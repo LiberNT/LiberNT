@@ -45,6 +45,7 @@ Open(PDEVICE_OBJECT Device)
     NTSTATUS Status = STATUS_PENDING, Result;
     ULONG i;
 
+    Irp->IoStatus.Information = FILE_OPENED;
     IoSetNextIrpStackLocation(Irp);
     HOST_CHECK(DxgkDisplayDispatchCreate(Device, Irp, &Status));
     Result = Irp->IoStatus.Status;
@@ -110,12 +111,44 @@ CheckOpens(const char *Case, ULONG Allowed)
     NTSTATUS Status;
     ULONG i;
 
+    HOST_CHECK_MSG(Bridge.Rundown.Count == 0, "%s: the bridge is still held", Case);
     for (i = 0; i < OUTPUTS + 1; i++)
     {
         Status = Open(i == 0 ? &BridgeDevice : &Devices[i - 1]);
         HOST_CHECK_MSG(Status == ((Allowed >> i) & 1 ? STATUS_SUCCESS : STATUS_DELETE_PENDING), "%s: an open of %u returns 0x%08X",
                        Case, i, Status);
     }
+}
+
+/* An output takes the display it has, then one that was given up, then a new one, which opens at once */
+static VOID
+TestClaim(VOID)
+{
+    PDXGKP_SOURCE_DISPLAY Claimed;
+    static DRIVER_OBJECT Driver;
+    static DEVICE_OBJECT Control = { .DriverObject = &Driver };
+    PDEVICE_OBJECT New;
+
+    GDxgControlDeviceObject = &Control;
+    (VOID)KeWaitForSingleObject(&g_SourceDisplayTableMutex, Executive, KernelMode, FALSE, NULL);
+    HOST_CHECK(DxgkpSourceDisplayClaim(&Adapter, 2, &Claimed) == STATUS_SUCCESS && Claimed == &Displays[1]);
+    HOST_CHECK(g_SourceDisplayDevices[OUTPUTS] == NULL);
+    HOST_CHECK(DxgkpSourceDisplayClaim(&Adapter, 3, &Claimed) == STATUS_SUCCESS);
+    New = g_SourceDisplayDevices[OUTPUTS];
+    HOST_CHECK(New != NULL && Claimed == New->DeviceExtension);
+    HOST_CHECK_MSG(Claimed->Adapter == &Adapter && Claimed->VidPnSourceId == 3 && !Claimed->RemovePending, "a new display has no adapter");
+    HOST_CHECK(KeReadStateMutex(&Claimed->Mutex) == 1);
+
+    (VOID)KeWaitForSingleObject(&Claimed->Mutex, Executive, KernelMode, FALSE, NULL);
+    DxgkpSourceDisplaySetAdapter(Claimed, NULL);
+    KeReleaseMutex(&Claimed->Mutex, FALSE);
+    HOST_CHECK(DxgkpSourceDisplayClaim(&OtherAdapter, 1, &Claimed) == STATUS_SUCCESS);
+    HOST_CHECK(Claimed == New->DeviceExtension && Claimed->Adapter == &OtherAdapter && Claimed->VidPnSourceId == 1 && !Claimed->RemovePending);
+    HOST_CHECK(KeReadStateMutex(&Claimed->Mutex) == 1 && g_SourceDisplayDevices[OUTPUTS + 1] == NULL);
+    g_SourceDisplayDevices[OUTPUTS] = NULL;
+    IoDeleteDevice(New);
+    GDxgControlDeviceObject = NULL;
+    KeReleaseMutex(&g_SourceDisplayTableMutex, FALSE);
 }
 
 static VOID
@@ -166,6 +199,18 @@ main(void)
     HOST_CHECK_MSG(Updates == 1, "win32k is told %u times that the outputs can be opened again", Updates);
     DxgkDisplaySetRemovePending(&Adapter, FALSE);
     HOST_CHECK_MSG(Updates == 1, "a cancel without a query tells win32k");
+
+    Start();
+    TestClaim();
+
+    /* The adapter has one output, the one of the bridge */
+    Start();
+    Displays[0].Adapter = Displays[1].Adapter = &OtherAdapter;
+    HOST_CHECK(DxgkDisplayBeginRemove(&Adapter));
+    CheckOpens("the only output is asked", 14);
+    DxgkDisplaySetRemovePending(&Adapter, FALSE);
+    CheckOpens("the only output stays", 15);
+    HOST_CHECK_MSG(Updates == 1, "win32k is told %u times about the only output", Updates);
 
     /* The query fails here because the first output is open: nothing stays refused */
     Start();

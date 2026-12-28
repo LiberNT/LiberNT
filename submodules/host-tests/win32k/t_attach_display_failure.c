@@ -23,7 +23,7 @@ static PDEVOBJ Global;
 PMDEVOBJ gpmdev;
 PGDI_HANDLE_TABLE GdiHandleTable;
 HSURF gahsurfHatch[HS_DDI_MAX];
-DRVFN gpDxFuncs[DXG_INDEX_DxDdEnableDirectDraw + 1];
+DRVFN gpDxFuncs[DXG_INDEX_DxDdDynamicModeChange + 1];
 
 VOID NTAPI UserQueueDisplayConfigurationUpdate(VOID) { HOST_CHECK(Held == 0); Updates++; }
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
@@ -139,6 +139,14 @@ static VOID TestLastUse(BOOL Removed)
     PDEVOBJ_vReference(ppdev);
     PDEVOBJ_vRelease(ppdev);
     HOST_CHECK(Updates == 0 && gppdevList == ppdev);
+    PDEVOBJ_vRelease(ppdev);
+    HOST_CHECK(gppdevList == NULL && Held == 0);
+    /* A printer or a metafile has no graphics device */
+    ppdev = PDEVOBJ_AllocPDEV();
+    Driver.cRefs++;
+    ppdev->pldev = &Driver;
+    ppdev->pfn = Driver.pfn;
+    gppdevList = ppdev;
     PDEVOBJ_vRelease(ppdev);
     HOST_CHECK(gppdevList == NULL && Held == 0);
     HOST_CHECK_MSG(Updates == (ULONG)Removed, "%u updates after the last use of a device that %s", Updates, Removed ? "was removed" : "is there");

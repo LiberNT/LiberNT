@@ -307,8 +307,9 @@ EngpIsGraphicsDeviceRegistered(
          pGraphicsDevice && !bFound;
          pGraphicsDevice = pGraphicsDevice->pNextGraphicsDevice)
     {
-        bFound = _wcsicmp(pGraphicsDevice->szNtDeviceName, pwszNtDeviceName) == 0 ||
-                 (pGraphicsDevice->pVgaDevice &&
+        /* A removed device that something still uses does not hold up the one that takes its name */
+        bFound = (!pGraphicsDevice->bRemoved && _wcsicmp(pGraphicsDevice->szNtDeviceName, pwszNtDeviceName) == 0) ||
+                 (pGraphicsDevice->pVgaDevice && !pGraphicsDevice->pVgaDevice->bRemoved &&
                   _wcsicmp(pGraphicsDevice->pVgaDevice->szNtDeviceName, pwszNtDeviceName) == 0);
     }
 

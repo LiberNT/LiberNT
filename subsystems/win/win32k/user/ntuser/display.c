@@ -3642,7 +3642,8 @@ UserSetDisplayTopology(
 
     if (Topology == SDC_TOPOLOGY_INTERNAL)
     {
-        if (bApply && gppdevDetached && !UserMoveDesktopDisplay(ppdev, NULL, NULL))
+        if (bApply && gppdevDetached &&
+            (EngpGraphicsDeviceRemoved(gppdevDetached->pGraphicsDevice) || !UserMoveDesktopDisplay(ppdev, NULL, NULL)))
             lRet = ERROR_GEN_FAILURE;
         goto leave;
     }
@@ -4397,14 +4398,9 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     LONG lResult, lMonitorEvent, lUpdate;
     BOOL bEventDevice;
 
-    if (InterlockedExchange(&gUserDisplayDetachPending, 0) != 0)
-    {
-        /* Of several displays only the removed one leaves, with the update below */
-        if (gpmdev == NULL || gpmdev->cDev == 1)
-            (VOID)UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE);
-        UserLeaveRemovedDisplays();
-        EngpReleaseRemovedGraphicsDevices();
-    }
+    /* A remote session returns to the display it parked; a removed display leaves with the update below */
+    if (InterlockedExchange(&gUserDisplayDetachPending, 0) != 0 && gppdevDetached != NULL)
+        (VOID)UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE);
 
     lUpdate = InterlockedExchange(&gUserDisplayConfigurationPending, 0);
     if (lUpdate == 0)
