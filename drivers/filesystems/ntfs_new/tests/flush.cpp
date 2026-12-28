@@ -65,7 +65,7 @@ static ULONGLONG Allocation = 1;
 static NtfsRetrievalExtent Mapping;
 static NTSTATUS MappingStatus;
 static bool SparsePrefix;
-static unsigned Moves;
+static unsigned Moves, MediaMoves;
 static File *Locked;
 static Volume *MetadataOwner;
 static ULONG Count;
@@ -120,11 +120,11 @@ static LONG ReadAcquire(LONG *Value) { return *Value; }
 static BOOLEAN ReadBooleanAcquire(BOOLEAN const volatile *Value) { return *Value; }
 static NTSTATUS NtfsApplyPendingArchive(Volume*, File*) { return Record("archive"); }
 static NTSTATUS NtfsFlushVolume(Volume*, BOOLEAN) { return Record("volume"); }
-static void MoveMetadata(void *Storage)
+static void MoveMetadata(void *Storage, unsigned &Remaining)
 {
-    if (Moves)
+    if (Remaining)
     {
-        --Moves;
+        --Remaining;
         ++static_cast<Volume*>(Storage)->MetadataMoveGeneration;
     }
 }
@@ -132,16 +132,21 @@ static void MoveMetadata(void *Storage)
 static NTSTATUS NtfsDiskFlushVolumeKm(void *Storage)
 {
     ASSERT(!MetadataOwner);
-    MoveMetadata(Storage);
+    MoveMetadata(Storage, Moves);
     return Record("blocks");
 }
-static NTSTATUS NtfsDiskFlushMediaKm(void*) { ASSERT(!MetadataOwner); return Record("media"); }
+static NTSTATUS NtfsDiskFlushMediaKm(void *Storage)
+{
+    ASSERT(!MetadataOwner);
+    MoveMetadata(Storage, MediaMoves);
+    return Record("media");
+}
 static NTSTATUS NtfsDiskFlushRangeKm(void *Device, ULONGLONG Offset, ULONG Length)
 {
     ASSERT(!MetadataOwner);
     if (Offset == 4096 && Length == 1024)
     {
-        MoveMetadata(Device);
+        MoveMetadata(Device, Moves);
         return Record("mft");
     }
     if (Offset == 200ULL * 4096 && Length == 4096)
@@ -256,6 +261,14 @@ int main()
     Expect(F, "removal during initial flush", "pages size blocks", STATUS_VOLUME_DISMOUNTED, "", "blocks");
     Expect(F, "first file flush", "pages size blocks media");
     Expect(F, "stable allocation", "pages size map data mft media");
+    MediaMoves = 1;
+    Expect(F, "record moved during media flush", "pages size map data mft media blocks media");
+    MediaMoves = 2;
+    Expect(F, "record moved during two media flushes", "pages size map data mft media blocks media blocks media");
+    MediaMoves = 3;
+    Expect(F, "record moved during every media flush", "pages size map data mft media blocks media blocks media", STATUS_RETRY);
+    MediaMoves = 0;
+    Expect(F, "retry after moves during media flush", "pages size blocks media");
     Moves = 2;
     Expect(F, "record moved twice during flush", "pages size map data mft media blocks media blocks media");
     Moves = 3;
@@ -333,6 +346,9 @@ int main()
     ExpectRange(F, "record moved during a range flush", 0, 1, "pages size map data mft media blocks media");
     Moves = 1;
     Expect(F, "record moved while two clusters are flushed", "pages size map both mft media blocks media");
+    Moves = 3;
+    ExpectRange(F, "moves on every range flush attempt", 0, 1, "pages size map data mft media blocks media blocks media", STATUS_RETRY);
+    ExpectRange(F, "range after continued moves", 0, 1, "pages size blocks media");
     Moves = 1;
     ExpectRange(F, "media refused while a record moves", 0, 1, "pages size map data mft media blocks media", STATUS_SUCCESS, "media");
     Moves = 0;
