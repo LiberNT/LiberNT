@@ -18,6 +18,42 @@ static HFONT Font;
 static HIMAGELIST SmallImages, NormalImages;
 static INT Cell;
 static INT Images;
+static HWND Parent;
+static WCHAR OwnerText[MAX_LABEL];
+static LPCWSTR TextToDraw;
+
+static LRESULT CALLBACK
+ParentProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    NMHDR *Hdr = (NMHDR *)lParam;
+    LVITEMW Item = {0};
+
+    if (Msg != WM_NOTIFY)
+        return DefWindowProcW(hWnd, Msg, wParam, lParam);
+
+    if (Hdr->code == LVN_GETDISPINFOW)
+    {
+        NMLVDISPINFOW *Info = (NMLVDISPINFOW *)lParam;
+
+        if (Info->item.mask & LVIF_TEXT)
+            lstrcpynW(Info->item.pszText, OwnerText, Info->item.cchTextMax);
+    }
+    else if (Hdr->code == LVN_ENDLABELEDITW)
+    {
+        return TRUE;
+    }
+    else if (Hdr->code == NM_CUSTOMDRAW && TextToDraw)
+    {
+        NMLVCUSTOMDRAW *Draw = (NMLVCUSTOMDRAW *)lParam;
+
+        if (Draw->nmcd.dwDrawStage == CDDS_PREPAINT)
+            return CDRF_NOTIFYITEMDRAW;
+        Item.pszText = (LPWSTR)TextToDraw;
+        TextToDraw = NULL;
+        SendMessageW(Hdr->hwndFrom, LVM_SETITEMTEXTW, 0, (LPARAM)&Item);
+    }
+    return 0;
+}
 
 static INT
 TextWidth(LPCWSTR Text)
@@ -79,7 +115,7 @@ CreateGroupList(DWORD Style, INT Width, INT Height, BOOL Image, BOOL CheckBoxes)
 
     hWnd = CreateWindowExW(0, WC_LISTVIEWW, NULL,
                            WS_POPUP | WS_VISIBLE | LVS_SMALLICON | LVS_AUTOARRANGE | LVS_SHAREIMAGELISTS | Style,
-                           0, 0, Width, Height, NULL, NULL, NULL, NULL);
+                           0, 0, Width, Height, Parent, NULL, NULL, NULL);
     ok(hWnd != NULL, "no window\n");
     if (!hWnd)
         return NULL;
@@ -373,11 +409,147 @@ TestHitTest(void)
     DestroyWindow(hWnd);
 }
 
+static void
+Paint(HWND hWnd)
+{
+    InvalidateRect(hWnd, NULL, TRUE);
+    UpdateWindow(hWnd);
+}
+
+static void
+TestNeighbours(void)
+{
+    /* cells of each label, and the items to the left and to the right of it on Windows 11 */
+    static const struct { INT Cells, Left, Right; } Items[] =
+    {
+        {3, -1, 5}, {1, 5, -1}, {3, -1, 5}, {1, 5, -1}, {1, -1, 5}, {2, 4, 6}, {1, 5, -1}, {3, -1, 5},
+    };
+    HWND hWnd = CreateGroupList(LVS_SINGLESEL, 900, 300, TRUE, FALSE);
+    LVITEMW Item = {0};
+    WCHAR Label[MAX_LABEL];
+    INT i, Pass;
+
+    if (!hWnd)
+        return;
+    SetWindowPos(hWnd, NULL, 0, 0, 4 * Cell + GetSystemMetrics(SM_CXVSCROLL), 300, SWP_NOMOVE | SWP_NOZORDER);
+    for (i = 0; i < (INT)_countof(Items); i++)
+    {
+        ok(MakeLabel(Label, Items[i].Cells * Cell - Images - LABEL_PADDING), "no label\n");
+        AddItem(hWnd, Label);
+    }
+    ExpectCell(hWnd, 5, 1, 2);
+    ExpectCell(hWnd, 7, 0, 3);
+    for (i = 0; i < (INT)_countof(Items); i++)
+    {
+        for (Pass = 0; Pass < 2; Pass++)
+        {
+            INT Next = Pass ? Items[i].Right : Items[i].Left;
+
+            winetest_push_context("item %d, %s", i, Pass ? "right" : "left");
+            ok_long((LONG)SendMessageW(hWnd, LVM_GETNEXTITEM, i, Pass ? LVNI_TORIGHT : LVNI_TOLEFT), Next);
+            Item.state = Item.stateMask = LVIS_FOCUSED | LVIS_SELECTED;
+            SendMessageW(hWnd, LVM_SETITEMSTATE, i, (LPARAM)&Item);
+            SendMessageW(hWnd, WM_KEYDOWN, Pass ? VK_RIGHT : VK_LEFT, 0);
+            ok_long((LONG)SendMessageW(hWnd, LVM_GETNEXTITEM, -1, LVNI_FOCUSED), Next == -1 ? i : Next);
+            winetest_pop_context();
+        }
+    }
+    DestroyWindow(hWnd);
+
+    hWnd = CreateGroupList(0, 900, 300, TRUE, FALSE);
+    if (!hWnd)
+        return;
+    SetWindowPos(hWnd, NULL, 0, 0, 4 * Cell + GetSystemMetrics(SM_CXVSCROLL), 300, SWP_NOMOVE | SWP_NOZORDER);
+    ok(MakeLabel(Label, 3 * Cell - Images - LABEL_PADDING), "no label\n");
+    AddItem(hWnd, Label);
+    AddItem(hWnd, L"b");
+    ok_long((LONG)SendMessageW(hWnd, LVM_GETNEXTITEM, 0, LVNI_TORIGHT), 1);
+    ok_long((LONG)SendMessageW(hWnd, LVM_GETNEXTITEM, 1, LVNI_TOLEFT), 0);
+    DestroyWindow(hWnd);
+}
+
+static void
+TestOwnerText(void)
+{
+    HWND hWnd = CreateGroupList(LVS_EDITLABELS, 900, 300, TRUE, FALSE), Edit;
+    WCHAR Long[MAX_LABEL];
+
+    if (!hWnd)
+        return;
+    ok(MakeLabel(Long, 2 * Cell - Images - LABEL_PADDING), "no label\n");
+    lstrcpyW(OwnerText, L"a");
+    AddItem(hWnd, LPSTR_TEXTCALLBACKW);
+    AddItem(hWnd, L"b");
+    Paint(hWnd);
+    ExpectCell(hWnd, 1, 1, 0);
+
+    /* a repaint alone does not measure the text again */
+    lstrcpyW(OwnerText, Long);
+    SendMessageW(hWnd, LVM_REDRAWITEMS, 0, 0);
+    Paint(hWnd);
+    ExpectCell(hWnd, 1, 1, 0);
+
+    SetText(hWnd, 0, LPSTR_TEXTCALLBACKW);
+    Paint(hWnd);
+    ExpectCell(hWnd, 1, 2, 0);
+    ok_long(GetRect(hWnd, 0, LVIR_BOUNDS).right, 2 * Cell);
+
+    lstrcpyW(OwnerText, L"a");
+    SetWindowPos(hWnd, NULL, 0, 0, 800, 300, SWP_NOMOVE | SWP_NOZORDER);
+    Paint(hWnd);
+    ExpectCell(hWnd, 1, 1, 0);
+
+    SetFocus(hWnd);
+    Edit = (HWND)SendMessageW(hWnd, LVM_EDITLABELW, 0, 0);
+    ok(Edit != NULL, "no edit box\n");
+    SetWindowTextW(Edit, Long);
+    lstrcpyW(OwnerText, Long);
+    SendMessageW(Edit, WM_KEYDOWN, VK_RETURN, 0);
+    Paint(hWnd);
+    ExpectCell(hWnd, 1, 2, 0);
+    DestroyWindow(hWnd);
+}
+
+static void
+TestLabelChanges(void)
+{
+    HWND hWnd = CreateGroupList(0, 900, 300, TRUE, FALSE);
+    WCHAR Long[MAX_LABEL];
+
+    if (!hWnd)
+        return;
+    ok(MakeLabel(Long, 2 * Cell - Images - LABEL_PADDING), "no label\n");
+    AddItem(hWnd, L"a");
+    AddItem(hWnd, L"b");
+    Paint(hWnd);
+    TextToDraw = Long;
+    Paint(hWnd);
+    ok(TextToDraw == NULL, "nothing was drawn\n");
+    /* the change asks for another paint */
+    UpdateWindow(hWnd);
+    ExpectCell(hWnd, 1, 2, 0);
+    ok_long(GetRect(hWnd, 0, LVIR_BOUNDS).right, 2 * Cell);
+
+    SetText(hWnd, 0, L"");
+    Paint(hWnd);
+    ExpectCell(hWnd, 1, 1, 0);
+    SendMessageW(hWnd, LVM_SETICONSPACING, 0, MAKELPARAM(Cell, 90));
+    ok_long(GetRect(hWnd, 0, LVIR_BOUNDS).right, Images + Cell);
+    ExpectCell(hWnd, 1, 2, 0);
+    DestroyWindow(hWnd);
+}
+
 START_TEST(ListViewGroupCells)
 {
     INITCOMMONCONTROLSEX Init = {sizeof(Init), ICC_LISTVIEW_CLASSES};
+    WNDCLASSW Class = {0};
 
     InitCommonControlsEx(&Init);
+    Class.lpfnWndProc = ParentProc;
+    Class.lpszClassName = L"ListViewGroupCellsParent";
+    RegisterClassW(&Class);
+    Parent = CreateWindowW(Class.lpszClassName, NULL, WS_POPUP | WS_VISIBLE, 0, 0, 100, 100, NULL, NULL, NULL, NULL);
+    ok(Parent != NULL, "no parent\n");
     Font = GetStockObject(DEFAULT_GUI_FONT);
     SmallImages = ImageList_Create(16, 16, ILC_COLOR32, 1, 1);
     NormalImages = ImageList_Create(32, 32, ILC_COLOR32, 1, 1);
@@ -393,7 +565,11 @@ START_TEST(ListViewGroupCells)
     TestColumns(LV_VIEW_ICON);
     TestColumns(LV_VIEW_TILE);
     TestHitTest();
+    TestNeighbours();
+    TestOwnerText();
+    TestLabelChanges();
 
+    DestroyWindow(Parent);
     ImageList_Destroy(SmallImages);
     ImageList_Destroy(NormalImages);
 }
