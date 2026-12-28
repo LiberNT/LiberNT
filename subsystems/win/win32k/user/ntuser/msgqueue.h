@@ -144,6 +144,7 @@ enum internal_event_message
 #define POSTEVENT_CMT 0x100
 #define POSTEVENT_DELEGATED 0x101
 #define POSTEVENT_PASSED 0x102
+#define POSTEVENT_MODEENDS 0x103
 #define POSTEVENT_NONE 0xFFFF
 
 extern LIST_ENTRY usmList;

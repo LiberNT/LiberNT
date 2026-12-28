@@ -2553,6 +2553,8 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
          MessageId = CurrentMessage->Id;
 
          UpdateKeyStateFromMsg(MessageQueue, &msg);
+         if (dwQEvent == POSTEVENT_MODEENDS)
+            SET_KEY_LOCKED(MessageQueue->afKeyState, msg.wParam & 0xFF, FALSE);
          AcceptMessage = co_IntProcessHardwareMessage(&msg, &RemoveMsg, &NotForUs, ExtraInfo, MsgFilterLow, MsgFilterHigh, Window, &ptiTransfer);
 
          if (pti->MessageQueue != MessageQueue)
