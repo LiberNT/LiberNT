@@ -670,7 +670,7 @@ VOID UnlockBuffers( PAFD_WSABUF Buf, UINT Count, BOOL Address ) {
 
 /* Produce a kernel-land handle array with handles replaced by object
  * pointers.  This will allow the system to do proper alerting */
-PAFD_HANDLE LockHandles( PAFD_HANDLE HandleArray, UINT HandleCount, PDEVICE_OBJECT DeviceObject ) {
+PAFD_HANDLE LockHandles( PAFD_HANDLE HandleArray, UINT HandleCount, PDEVICE_OBJECT DeviceObject, PNTSTATUS LockStatus ) {
     UINT i;
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -704,6 +704,8 @@ PAFD_HANDLE LockHandles( PAFD_HANDLE HandleArray, UINT HandleCount, PDEVICE_OBJE
             FileObjects[i].Handle = 0;
         }
     }
+
+    *LockStatus = FileObjects ? Status : STATUS_NO_MEMORY;
 
     if( !NT_SUCCESS(Status) ) {
         UnlockHandles( FileObjects, HandleCount );

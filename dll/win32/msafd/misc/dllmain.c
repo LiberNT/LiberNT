@@ -1683,6 +1683,22 @@ WSPSelect(IN int nfds,
         Status = IOSB.Status;
     }
 
+    if (!NT_SUCCESS(Status))
+    {
+        if (lpErrno)
+        {
+            if (Status == STATUS_INVALID_HANDLE || Status == STATUS_OBJECT_TYPE_MISMATCH)
+                *lpErrno = WSAENOTSOCK;
+            else if (Status == STATUS_CANCELLED)
+                *lpErrno = WSAEINTR;
+            else
+                *lpErrno = TranslateNtStatusError(Status);
+        }
+        HeapFree(GlobalHeap, 0, PollBuffer);
+        NtClose(SockEvent);
+        return SOCKET_ERROR;
+    }
+
     /* Loop through return structure */
     HandleCount = PollInfo->HandleCount;
 

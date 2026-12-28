@@ -394,14 +394,14 @@ AfdSelect( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                             (INT)(PollReq->Timeout.QuadPart)));
 
     SET_AFD_HANDLES(Irp,
-                    LockHandles( PollReq->Handles, PollReq->HandleCount, DeviceObject ));
+                    LockHandles( PollReq->Handles, PollReq->HandleCount, DeviceObject, &Status ));
 
     if( !AFD_HANDLES(Irp) ) {
-        Irp->IoStatus.Status = STATUS_NO_MEMORY;
+        Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = 0;
         AfdReleasePollRequest( Irp, PollReq );
         IoCompleteRequest( Irp, IO_NETWORK_INCREMENT );
-        return STATUS_NO_MEMORY;
+        return Status;
     }
 
     if( Exclusive ) {
