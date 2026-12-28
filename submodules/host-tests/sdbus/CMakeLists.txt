@@ -5,10 +5,11 @@
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/sdbus_power_clock_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/sd/fdo.c
     FUNCTIONS SdBusPowerUpBus)
-add_executable(sdbus_power_clock_order t_power_clock_order.c ${CMAKE_CURRENT_BINARY_DIR}/sdbus_power_clock_code.h)
-target_compile_options(sdbus_power_clock_order PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
-target_include_directories(sdbus_power_clock_order PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
-add_test(NAME sdbus.power_clock_order COMMAND sdbus_power_clock_order)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/sdbus_interrupt_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/sd/hotplug.c
+    FUNCTIONS SdBusInterruptService)
+host_c_test(NAME sdbus.power_clock_order SOURCE t_power_clock_order.c COMPONENT sdbus
+            INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}
+            SOURCES ${CMAKE_CURRENT_BINARY_DIR}/sdbus_power_clock_code.h ${CMAKE_CURRENT_BINARY_DIR}/sdbus_interrupt_code.h)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/sdbus_adma2_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/sd/request.c
     FUNCTIONS SdBusAdma2EncodeLength SdBusAdma2SetDescriptor SdBusAdma2MarkEnd SdBusAdma2AddressReachable
