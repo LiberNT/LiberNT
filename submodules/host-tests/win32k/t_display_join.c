@@ -1291,6 +1291,79 @@ static VOID TestInterleavings(VOID)
     printf("%u interleavings\n", Total);
 }
 
+static ULONG LeavingMeanwhile, LeavingAt;
+static BOOL ShrinksMeanwhile;
+
+/* A program takes a display off the desktop, or gives it another size */
+static VOID TakeOffMeanwhile(VOID)
+{
+    UNICODE_STRING Name;
+    DEVMODEW Mode;
+
+    if (Unlocks++ != LeavingAt)
+        return;
+    Unlocked = NULL;
+    RtlInitUnicodeString(&Name, Devices[LeavingMeanwhile].szWinDeviceName);
+    if (ShrinksMeanwhile)
+    {
+        Mode = Modes[LeavingMeanwhile][ModeCounts[LeavingMeanwhile] - 1];
+        Mode.dmFields &= ~DM_POSITION;
+        HOST_CHECK(Mode.dmPelsWidth != DesktopDisplay(LeavingMeanwhile)->pdmwDev->dmPelsWidth);
+        HOST_CHECK(IntChangeDisplaySettings(&Name, &Mode, 0, FALSE) == DISP_CHANGE_SUCCESSFUL);
+        return;
+    }
+    RtlZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    HOST_CHECK(IntChangeDisplaySettings(&Name, &Mode, 0, FALSE) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(DesktopDisplay(LeavingMeanwhile) == NULL && gpmdev->cDev >= 2);
+}
+
+/* A monitor goes, and before the others close the gap, a program takes one of them off, which stays off, or changes its size */
+static VOID TestLeavesMeanwhile(VOID)
+{
+    ULONG Fails, Gone, i, Total = 0;
+    char Case[120];
+    BOOL Reached;
+    LONG cx;
+
+    for (Gone = 0; Gone < 3; Gone++)
+    for (LeavingMeanwhile = Gone + 1; LeavingMeanwhile < 4; LeavingMeanwhile++)
+    for (ShrinksMeanwhile = 0; ShrinksMeanwhile < 2; ShrinksMeanwhile++)
+    for (Fails = 0; Fails < 2; Fails++)
+    for (LeavingAt = 0, Reached = TRUE; Reached && LeavingAt < 20; LeavingAt++)
+    {
+        Start(4, 4);
+        snprintf(Case, sizeof(Case), "monitor %u goes and display %u %s at unlock %u%s", Gone, LeavingMeanwhile,
+                 ShrinksMeanwhile ? "shrinks" : "leaves", LeavingAt, Fails ? ", attaching fails" : "");
+        Unlocks = 0;
+        Lost[Gone] = TRUE;
+        FailAttachMask = Fails ? 1u << LeavingMeanwhile : 0;
+        Unlocked = TakeOffMeanwhile;
+        UserQueueDisplayConfigurationUpdate();
+        FinishUpdates(Case);
+        Reached = Unlocked == NULL;
+        Unlocked = NULL;
+        Total += Reached;
+        HOST_CHECK_MSG(!Reached || ShrinksMeanwhile || (DesktopDisplay(LeavingMeanwhile) == NULL && !SourceOn[LeavingMeanwhile]),
+                       "%s: it is back, or its source is on", Case);
+        HOST_CHECK_MSG(DesktopDisplay(Gone) == NULL && gpmdev->cDev == (Reached && !ShrinksMeanwhile ? 2u : 3u), "%s: %u displays", Case, gpmdev->cDev);
+        for (i = 0, cx = 0; i < 4; i++)
+        {
+            if (DesktopDisplay(i) == NULL)
+                continue;
+            /* A program that takes one off when the others are in place leaves its gap */
+            HOST_CHECK_MSG(DesktopDisplay(i)->pdmwDev->dmPosition.x == cx || (LeavingAt != 0 && !ShrinksMeanwhile), "%s: display %u is at %d, not at %d", Case, i,
+                           (int)DesktopDisplay(i)->pdmwDev->dmPosition.x, (int)cx);
+            cx += (LONG)DesktopDisplay(i)->pdmwDev->dmPelsWidth;
+        }
+        CheckEnd(Case);
+    }
+    HOST_CHECK(Total >= 24);
+    printf("%u changes meanwhile\n", Total);
+    FailAttachMask = 0;
+}
+
 static ULONG Seed;
 
 static ULONG Random(ULONG Limit)
@@ -1383,6 +1456,7 @@ int main(void)
     TestSourceLeftOn();
     TestSourceForDesktop();
     TestInterleavings();
+    TestLeavesMeanwhile();
     for (i = 1; i <= 200; i++)
         TestRandomSteps(i, 500);
     ForgetLayouts();

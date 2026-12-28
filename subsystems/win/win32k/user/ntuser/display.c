@@ -4276,6 +4276,16 @@ UserQueueDisplayDetach(VOID)
     UserQueueDisplayConfigurationWorker();
 }
 
+static BOOL
+UserIsDesktopDisplay(
+    _In_ PPDEVOBJ ppdev)
+{
+    ULONG i;
+
+    for (i = 0; i < gpmdev->cDev && gpmdev->dev[i].ppdev != ppdev; i++);
+    return i < gpmdev->cDev;
+}
+
 /* The display given, or each display whose monitor went away, leaves the desktop and the others close the gap. When they
  * could not, as their monitors went too, a later update does it */
 static BOOL
@@ -4329,9 +4339,13 @@ UserDetachDisplaysRearranged(
             else
                 ERR("Could not take display %lu off the desktop\n", i);
         }
+        /* That gave up the user lock, so another display can have left meanwhile */
+        for (i = 0; i < cDev; i++)
+            abLeaving[i] |= !UserIsDesktopDisplay(appdev[i]);
+        (VOID)MultiLayoutWithout(arcl, cDev, abLeaving);
         for (i = 0; i < cDev && gpmdev->cDev > 1; i++)
         {
-            if (abLeaving[i] || appdev[i]->pGraphicsDevice == NULL || appdev[i]->pdmwDev == NULL ||
+            if (abLeaving[i] || !UserIsDesktopDisplay(appdev[i]) || appdev[i]->pGraphicsDevice == NULL || appdev[i]->pdmwDev == NULL ||
                 ((appdev[i]->pdmwDev->dmFields & DM_POSITION) &&
                  appdev[i]->pdmwDev->dmPosition.x == arcl[i].left && appdev[i]->pdmwDev->dmPosition.y == arcl[i].top))
             {
