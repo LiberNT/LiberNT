@@ -60,10 +60,11 @@ DxgkpFlipStop(PDXGKRNL_ADAPTER Adapter, D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId)
     ExReleaseFastMutex(&g_SourceOwnerMutex);
 }
 
-/* One line for each new reason: a window that stays composed asks again with every frame */
+/* One line for each new lasting reason: a window that stays composed asks again with every frame, before or after its flip */
 static VOID
 DxgkpFlipRefused(const RXGK_FLIP_REQUEST *Request, PDXGKP_COMPOSITOR_SOURCE_OWNER Owner)
 {
+    const ULONG Passing = 16 | 32;
     static ULONG Reported;
     PDXGKRNL_ADAPTER Adapter = Owner && Owner->Device ? Owner->Device->Adapter : NULL;
     ULONG Reason = 1u << 31 | (Request->Source & 15) << 16;
@@ -78,9 +79,9 @@ DxgkpFlipRefused(const RXGK_FLIP_REQUEST *Request, PDXGKP_COMPOSITOR_SOURCE_OWNE
         Reason |= (Adapter->FlipCaps.FlipIndependent ? 0 : 64) | (Adapter->FlipCaps.FlipOnVSyncMmIo ? 0 : 128) |
                   (DxgkDisableIndependentFlip ? 256 : 0) | (DxgkpFlipMode(Adapter, &Owner->Flip) ? 0 : 512) |
                   (DxgkpFlipPlaneAllowed(Adapter, Request->Source, Request->Frame.Set.Format) ? 0 : 1024);
-    if (Reason == Reported)
+    if ((Reason & ~Passing) == Reported)
         return;
-    Reported = Reason;
+    Reported = Reason & ~Passing;
     DXGKRNL_ERR("Direct display: no grant for source %u, reasons 0x%03X (1 owner changed, 2 flips not confirmed, "
                 "4 a direct flip was lost, 8 nothing shown yet, 0x10 flip pending, 0x20 other state, "
                 "0x40 no independent flip, 0x80 no vsync flip, 0x100 turned off, 0x200 mode or reset, 0x400 format)\n",

@@ -1404,6 +1404,46 @@ static VOID SourceGivenUpWhileAwayTest(VOID)
     HOST_CHECK_MSG(!HostObjectReferences, "leaked references %d", HostObjectReferences);
 }
 
+static ULONG RefusalLines;
+
+ULONG vDbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, va_list ap)
+{
+    RefusalLines += strstr(Format, "no grant for source") != NULL;
+    if (getenv("HOSTWDK_TRACE"))
+        vfprintf(stderr, Format, ap);
+    return 0;
+}
+
+/* A window whose format the screen never takes asks with every composed frame, sometimes before the frame is on screen */
+static VOID RefusedWindowLines(VOID)
+{
+    ULONG Frame;
+
+    PrepareGrant();
+    Request.Frame.Set.Format = DWM_DX_FORMAT_R16G16B16A16_FLOAT;
+    RefusalLines = 0;
+    for (Frame = 0; Frame < 20; ++Frame)
+    {
+        ++Request.Revision;
+        if (Frame & 1)
+        {
+            RunOther(Flip);
+            HOST_CHECK(OtherRuns);
+            HOST_CHECK(!NT_SUCCESS(Control(RXGK_FLIP_GRANT)));
+            VSync();
+            if (OtherRuns)
+                ResumeOther();
+        }
+        else
+        {
+            FlipIs(TRUE);
+            HOST_CHECK(!NT_SUCCESS(Control(RXGK_FLIP_GRANT)));
+        }
+    }
+    HOST_CHECK_MSG(RefusalLines == 1, "source %u: 20 frames of one refused window write %u lines", Shown, RefusalLines);
+    Finish(TRUE);
+}
+
 int main(void)
 {
     ULONG i;
@@ -1417,6 +1457,7 @@ int main(void)
         TestPlanes();
         SourceGivenUpTest();
         SourceGivenUpWhileAwayTest();
+        RefusedWindowLines();
     }
     Shown = 0;
     Start("a flip in the mode of the claim");
