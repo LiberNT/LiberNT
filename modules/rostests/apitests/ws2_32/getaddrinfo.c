@@ -107,6 +107,42 @@ TestNodeName(VOID)
 
 static
 VOID
+TestBracketedAddress(VOID)
+{
+    static const struct
+    {
+        PCWSTR NodeName;
+        INT Error;
+    } Tests[] =
+    {
+        { L"[::1]",         0 },
+        { L"[::1]:",        0 },
+        { L"[::1]:80",      0 },
+        { L"[::1%1]:80",    0 },
+        { L"[::1",          WSAHOST_NOT_FOUND },
+        { L"[::1]x",        WSAHOST_NOT_FOUND },
+        { L"[::1]:99999",   WSAHOST_NOT_FOUND },
+    };
+    ADDRINFOW Hints = {0};
+    PADDRINFOW Info;
+    INT Error;
+    ULONG i;
+
+    Hints.ai_flags = AI_NUMERICHOST;
+    Hints.ai_family = AF_INET6;
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        Info = NULL;
+        Error = GetAddrInfoW(Tests[i].NodeName, NULL, &Hints, &Info);
+        ok(Error == Tests[i].Error, "%S: GetAddrInfoW returned %d\n", Tests[i].NodeName, Error);
+        ok((Info != NULL) == (Tests[i].Error == 0), "%S: info %p\n", Tests[i].NodeName, Info);
+        if (Info)
+            FreeAddrInfoW(Info);
+    }
+}
+
+static
+VOID
 TestServiceName(VOID)
 {
     int Error;
@@ -271,6 +307,7 @@ START_TEST(getaddrinfo)
 
     TestNodeName();
     TestServiceName();
+    TestBracketedAddress();
     /* TODO: test passing both node name and service name */
     /* TODO: test hints */
     /* TODO: test IPv6 */
