@@ -343,6 +343,7 @@ TestAttach(
             CheckNoMove(&Queues[!Target], Name);
         Run(&Queues[Target], Name, CommandSettle);
     }
+    Queues[0].Name = Queues[1].Name = NULL;
 }
 
 static BOOL
