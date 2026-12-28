@@ -44,7 +44,7 @@ static TEST_PAD Pads[] =
     { L"\\\\?\\hid#vid_045e&pid_028e&ig_00#7&1&0&0000" HID_INTERFACE, AxisPad, sizeof(AxisPad) }
 };
 
-static UCHAR Written[64];
+static UCHAR Written[64], Motors[2];
 static ULONG WrittenLength, Writes, OutputReports, ReadLength, OpenHandles, Opened, HidSearches, Waits;
 static BOOL HoldWrites, FailWrites, FailOutputReports, NoNotification;
 static OVERLAPPED *PendingWrite, *CancelledWrite;
@@ -95,6 +95,8 @@ static VOID Pump(VOID)
 
 static VOID CompleteWrite(VOID)
 {
+    if (!FailWrites)
+        memcpy(Motors, &Written[4], sizeof(Motors));
     PendingWrite->Internal = FailWrites ? WAIT_TIMEOUT : 0;
     SetEvent(PendingWrite->hEvent);
     PendingWrite = NULL;
@@ -600,7 +602,7 @@ static VOID
 TestLostStop(VOID)
 {
     XINPUT_VIBRATION Full = { 65535, 65535 }, Stop = {0};
-    struct xinput_controller Usb = {{0}};
+    struct xinput_controller Usb = {{0}}, Empty;
 
     CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
     Pump();
@@ -630,6 +632,27 @@ TestLostStop(VOID)
     CHECK(OutputReports == 3);
     CHECK(HID_set_state(&Usb, &Stop) == ERROR_SUCCESS);
     CHECK(OutputReports == 3);
+
+    CHECK(HID_set_state(&Usb, &Full) == ERROR_SUCCESS);
+
+    /* A USB gamepad in an empty slot, with the events of that slot */
+    Empty = controllers[2];
+    controllers[2].device = &Pads[2];
+    controllers[2].enabled = TRUE;
+    controllers[2].vibration = Full;
+    controllers[2].caps = Usb.caps;
+    controllers[2].hid = Usb.hid;
+    FailOutputReports = TRUE;
+    XInputEnable(FALSE);
+    FailOutputReports = FALSE;
+    CHECK(OutputReports == 5);
+    XInputEnable(FALSE);
+    CHECK(OutputReports == 6);
+    XInputEnable(FALSE);
+    CHECK(OutputReports == 6);
+    controllers[2] = Empty;
+    XInputEnable(TRUE);
+    Pump();
     free(Usb.hid.output_report_buf);
 }
 
@@ -658,6 +681,86 @@ TestSlowWrite(VOID)
     HoldWrites = FALSE;
     Pump();
     CHECK(Writes == 3 && Sent(0, 0));
+}
+
+/* A stop is repeated before the update thread knows how the first one ended */
+static VOID
+TestRepeatedStop(VOID)
+{
+    XINPUT_VIBRATION Full = { 65535, 65535 }, Stop = {0};
+    ULONG Failed;
+
+    for (Failed = 0; Failed < 2; ++Failed)
+    {
+        CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+        Pump();
+        Writes = 0;
+        HoldWrites = TRUE;
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+        CHECK(Writes == 1 && PendingWrite);
+        HoldWrites = FALSE;
+        FailWrites = Failed;
+        if (PendingWrite)
+            CompleteWrite();
+        FailWrites = FALSE;
+        memset(Written, 0xCC, sizeof(Written));
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+        Pump();
+        CHECK(Writes == 1 + Failed);
+        CHECK(!Failed || Sent(0, 0));
+        CHECK(!Motors[0] && !Motors[1]);
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+        CHECK(Writes == 1 + Failed);
+
+        /* The other order: the update thread collects the first write after the second request */
+        CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+        Pump();
+        Writes = 0;
+        HoldWrites = TRUE;
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+        CHECK(Writes == 1 && PendingWrite);
+        HoldWrites = FALSE;
+        FailWrites = Failed;
+        if (PendingWrite)
+            CompleteWrite();
+        FailWrites = FALSE;
+        Pump();
+        CHECK(Writes == 1 + Failed && Sent(0, 0));
+        CHECK(!Motors[0] && !Motors[1]);
+    }
+}
+
+/* XInputEnable(FALSE) must be able to repeat its stop as well */
+static VOID
+TestRepeatedDisable(VOID)
+{
+    XINPUT_VIBRATION Full = { 65535, 65535 }, Stop = {0};
+    ULONG Order;
+
+    for (Order = 0; Order < 2; ++Order)
+    {
+        CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+        Pump();
+        Writes = 0;
+        HoldWrites = Order;
+        FailWrites = TRUE;
+        XInputEnable(FALSE);
+        CHECK(Writes == 1);
+        HoldWrites = FALSE;
+        if (PendingWrite)
+            CompleteWrite();
+        FailWrites = FALSE;
+        memset(Written, 0xCC, sizeof(Written));
+        XInputEnable(FALSE);
+        CHECK(Writes == 2 && Sent(0, 0));
+        XInputEnable(FALSE);
+        CHECK(Writes == 2);
+        XInputEnable(TRUE);
+        Pump();
+        CHECK(Writes == 3 && Sent(100, 100));
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+    }
 }
 
 static VOID
@@ -911,6 +1014,8 @@ main(void)
         TestPolling();
         TestFailedOpenWithTraffic();
         TestSlowWrite();
+        TestRepeatedStop();
+        TestRepeatedDisable();
 
         ReadError = ERROR_DEVICE_NOT_CONNECTED;
         Pads[0].Present = FALSE;

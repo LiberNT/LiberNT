@@ -392,6 +392,12 @@ static void controller_send_rumble(struct xinput_controller *controller)
     SetEvent(controller->rumble_event);
 }
 
+/* the last vibration may still have to be sent again, xinput_cs must be held */
+static BOOL controller_rumble_uncertain(const struct xinput_controller *controller)
+{
+    return controller->vibration_failed || (controller->hid.write && controller->hid.write->pending);
+}
+
 static DWORD HID_set_state(struct xinput_controller *controller, XINPUT_VIBRATION *state)
 {
     ULONG report_len = controller->hid.caps.OutputReportByteLength;
@@ -406,7 +412,7 @@ static DWORD HID_set_state(struct xinput_controller *controller, XINPUT_VIBRATIO
 
     if (controller->hid.pad.Active)
     {
-        if (!controller->vibration_failed && !memcmp(&controller->vibration, state, sizeof(*state))) return ERROR_SUCCESS;
+        if (!controller_rumble_uncertain(controller) && !memcmp(&controller->vibration, state, sizeof(*state))) return ERROR_SUCCESS;
         controller->vibration = *state;
         controller_request_rumble(controller);
         return ERROR_SUCCESS;
@@ -492,6 +498,22 @@ static void controller_disable(struct xinput_controller *controller)
     if (CancelIoEx(controller->device, &controller->hid.read_ovl) || !HasOverlappedIoCompleted(&controller->hid.read_ovl))
         WaitForSingleObject(controller->hid.read_ovl.hEvent, INFINITE);
     SetEvent(update_event);
+}
+
+/* the motors of a disabled controller may still run when stopping them failed, xinput_cs must be held */
+static void controller_repeat_stop(struct xinput_controller *controller)
+{
+    XINPUT_VIBRATION saved = controller->vibration, state = {0};
+
+    if (!controller_rumble_uncertain(controller)) return;
+    if (controller->hid.pad.Active) controller_request_rumble(controller);
+    else if (controller->caps.Flags & XINPUT_CAPS_FFB_SUPPORTED)
+    {
+        controller->enabled = TRUE;
+        HID_set_state(controller, &state);
+        controller->enabled = FALSE;
+        controller->vibration = saved;
+    }
 }
 
 /* opened a new controller device, xinput_cs must be held */
@@ -1073,7 +1095,8 @@ void WINAPI DECLSPEC_HOTPATCH XInputEnable(BOOL enable)
     for (index = 0; index < XUSER_MAX_COUNT; index++)
     {
         if (!controllers[index].device) continue;
-        if (!enable) controller_disable(&controllers[index]);
+        if (!enable && !controllers[index].enabled) controller_repeat_stop(&controllers[index]);
+        else if (!enable) controller_disable(&controllers[index]);
         else if (!controller_enable(&controllers[index])) controller_destroy(&controllers[index], TRUE);
     }
     LeaveCriticalSection(&xinput_cs);
