@@ -1183,6 +1183,52 @@ static VOID TestSourceLeftOn(VOID)
     }
 }
 
+/* The only display goes. Another one takes the desktop only when its source is known, and does so with the next update */
+static VOID TestSourceForDesktop(VOID)
+{
+    ULONG Query, On, State, Fail, Once, i;
+    BOOL Known, Moves;
+    char Case[160];
+
+    for (Query = 0; Query < Outcomes; Query++)
+    for (On = 0; On < NoData; On++)
+    for (State = 0; State < 2; State++)
+    for (Fail = 0; Fail < 2; Fail++)
+    for (Once = 0; Once < 2; Once++)
+    {
+        if ((Query >= NoRequest && Query <= NoDispatch) || (On >= NoRequest && On <= NoDispatch))
+            continue;
+        Start(2, 1);
+        snprintf(Case, sizeof(Case), "the only display goes, asking %s, on %s, the source is %s, the move %s%s", OutcomeNames[Query], OutcomeNames[On],
+                 State ? "on" : "off", Fail ? "fails" : "works", Once ? ", once" : "");
+        SourceOn[1] = State;
+        Devices[1].bSourceOff = State;
+        Removed[0] = TRUE;
+        RtlZeroMemory(Answer, sizeof(Answer));
+        AnswerOnce[AskSource] = AnswerOnce[SwitchOn] = AnswerOnce[SwitchOff] = Once;
+        Answer[AskSource] = (OUTCOME)Query;
+        Answer[SwitchOn] = (OUTCOME)On;
+        AnswerMask = 2;
+        FailMove = Fail;
+        Known = Query == Works || Once;
+        Moves = Known && !Fail && (On != NeverSent || State || (Once && Query == Works));
+        UserQueueDisplayConfigurationUpdate();
+        FinishUpdates(Case);
+        /* After a try that fails, the display can still join and stay when the one without a device leaves */
+        HOST_CHECK_MSG((GlobalPdev.pGraphicsDevice == &Devices[1]) == Moves || ((Fail || Once) && Known), "%s: the desktop %s", Case, Moves ? "stays" : "moves");
+        HOST_CHECK_MSG(DesktopDisplay(1) == NULL || Known, "%s: the display joins", Case);
+        HOST_CHECK_MSG(SourceOn[1] == (DesktopDisplay(1) != NULL || State), "%s: the source is %s, %u displays", Case, SourceOn[1] ? "on" : "off", gpmdev->cDev);
+        HOST_CHECK(!Devices[1].bSourceOnToJoin && !Devices[1].bSourceLeftOn);
+        FailMove = FALSE;
+        for (i = 0; i < Requests; i++)
+            Answer[i] = Works;
+        UserQueueDisplayConfigurationUpdate();
+        FinishUpdates(Case);
+        HOST_CHECK_MSG(GlobalPdev.pGraphicsDevice == &Devices[1] && SourceOn[1] && !Devices[1].bSourceOff, "%s: the desktop does not move later", Case);
+        CheckNothingHeld();
+    }
+}
+
 static ULONG Other, UnlockAt;
 
 static void *OtherThread(void *Context)
@@ -1335,6 +1381,7 @@ int main(void)
     TestFailures();
     TestSourceOutcomes();
     TestSourceLeftOn();
+    TestSourceForDesktop();
     TestInterleavings();
     for (i = 1; i <= 200; i++)
         TestRandomSteps(i, 500);
