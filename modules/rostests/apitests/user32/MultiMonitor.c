@@ -588,6 +588,8 @@ TestAttachDetach(LONG (*Apply)(PCWSTR, DEVMODEW *))
 {
     DISPLAY_DEVICEW Device;
     DEVMODEW Original, Detach;
+    MONITORINFOEXW Info;
+    HMONITOR Monitor;
     POINT Center;
     RECT Desktop, Rect;
     DWORD Index;
@@ -626,7 +628,12 @@ TestAttachDetach(LONG (*Apply)(PCWSTR, DEVMODEW *))
     ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching %ls returned %ld\n", Device.DeviceName, Result);
     ok(GetSystemMetrics(SM_CMONITORS) == Monitors - 1, "%d monitors after detaching %ls, expected %d\n",
        GetSystemMetrics(SM_CMONITORS), Device.DeviceName, Monitors - 1);
-    ok(MonitorFromPoint(Center, MONITOR_DEFAULTTONULL) == NULL, "a monitor is left at (%ld,%ld)\n", Center.x, Center.y);
+    /* A third monitor closes the gap */
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    Monitor = MonitorFromPoint(Center, MONITOR_DEFAULTTONULL);
+    ok(Monitor == NULL || (Monitors > 2 && GetMonitorInfoW(Monitor, (MONITORINFO *)&Info) && lstrcmpiW(Info.szDevice, Device.DeviceName)),
+       "a monitor is left at (%ld,%ld): '%ls'\n", Center.x, Center.y, Info.szDevice);
     Device.cb = sizeof(Device);
     ok(EnumDisplayDevicesW(NULL, Index - 1, &Device, 0) && !(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP),
        "%ls is still attached: %#lx\n", Device.DeviceName, Device.StateFlags);
@@ -1130,7 +1137,8 @@ TestMainDisplayLeaves(void)
     RECT Work = { 0, 0, 0, 0 }, Window;
     DWORD Index;
     LONG Result;
-    int Joined = 0;
+    POINT Corner;
+    int Joined = 0, Monitors;
     BOOL HaveMain = FALSE, HaveOther = FALSE, HaveInfo = FALSE;
 
     ZeroMemory(&Main, sizeof(Main));
@@ -1209,9 +1217,11 @@ TestMainDisplayLeaves(void)
     ZeroMemory(&Change, sizeof(Change));
     Change.dmSize = sizeof(Change);
     Change.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    Monitors = GetSystemMetrics(SM_CMONITORS);
     Result = ChangeDisplaySettingsExW(Main.DeviceName, &Change, NULL, 0, NULL);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching the main display %ls returned %ld\n", Main.DeviceName, Result);
-    ok(GetSystemMetrics(SM_CMONITORS) == 1, "%d monitors after the main display left\n", GetSystemMetrics(SM_CMONITORS));
+    ok(GetSystemMetrics(SM_CMONITORS) == Monitors - 1, "%d of %d monitors after the main display left\n",
+       GetSystemMetrics(SM_CMONITORS), Monitors);
 
     if (Result == DISP_CHANGE_SUCCESSFUL)
     {
@@ -1232,8 +1242,17 @@ TestMainDisplayLeaves(void)
                Other.DeviceName, Main.DeviceName);
         }
 
-        Wnd = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, OtherMode.dmPosition.x + 50, OtherMode.dmPosition.y + 50,
-                              300, 200, NULL, NULL, NULL, NULL);
+        /* A third monitor can have come to where the window opens */
+        Corner.x = OtherMode.dmPosition.x + 50;
+        Corner.y = OtherMode.dmPosition.y + 50;
+        if (HaveInfo && Monitors > 2 && MonitorFromPoint(Corner, MONITOR_DEFAULTTONULL) != NULL)
+        {
+            Monitor = MonitorFromPoint(Corner, MONITOR_DEFAULTTONULL);
+            HaveInfo = GetMonitorInfoW(Monitor, (MONITORINFO *)&Info);
+            ok(HaveInfo, "the monitor at (%ld,%ld) has no information: %lu\n", Corner.x, Corner.y, GetLastError());
+            Work = Info.rcWork;
+        }
+        Wnd = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, Corner.x, Corner.y, 300, 200, NULL, NULL, NULL, NULL);
         ok(Wnd != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
         if (Wnd != NULL)
         {
@@ -1243,12 +1262,12 @@ TestMainDisplayLeaves(void)
             if (HaveInfo && Window.bottom < Work.bottom && GetMonitorInfoW(Monitor, (MONITORINFO *)&Info))
                 Work = Info.rcWork;
             ok(HaveInfo && MonitorFromWindow(Wnd, MONITOR_DEFAULTTONULL) == Monitor,
-               "the window maximized to %s, which is not the primary monitor %s\n", wine_dbgstr_rect(&Window),
+               "the window maximized to %s, which is not on the monitor %s\n", wine_dbgstr_rect(&Window),
                wine_dbgstr_rect(&Info.rcMonitor));
             ok(Window.left <= Work.left && Window.left > Work.left - 20 && Window.right >= Work.right &&
                Window.right < Work.right + 20 && Window.top <= Work.top && Window.top > Work.top - 20 &&
                Window.bottom >= Work.bottom && Window.bottom < Work.bottom + 20,
-               "the window maximized to %s, the work area of %ls is %s\n", wine_dbgstr_rect(&Window), Other.DeviceName,
+               "the window maximized to %s, the work area of %ls is %s\n", wine_dbgstr_rect(&Window), Info.szDevice,
                wine_dbgstr_rect(&Work));
             DestroyWindow(Wnd);
         }
@@ -1746,8 +1765,8 @@ TestStagedMainDetach(void)
     ZeroMemory(&Info, sizeof(Info));
     Info.cbSize = sizeof(Info);
     ok(GetMonitorInfoW(MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Info) &&
-       !lstrcmpiW(Info.szDevice, Other.DeviceName) && GetSystemMetrics(SM_CMONITORS) == 1,
-       "after staging only %ls the primary monitor is %ls of %d\n", Other.DeviceName, Info.szDevice,
+       !lstrcmpiW(Info.szDevice, Other.DeviceName) && !(DeviceState(Main.DeviceName) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP),
+       "after staging %ls as the main display the primary monitor is %ls of %d\n", Other.DeviceName, Info.szDevice,
        GetSystemMetrics(SM_CMONITORS));
 
     Result = ChangeDisplaySettingsExW(Main.DeviceName, &MainMode, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
