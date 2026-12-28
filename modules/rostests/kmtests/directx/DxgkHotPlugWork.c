@@ -359,6 +359,8 @@ static VOID DxgkHotPlugWorkTestNewOutputs(VOID)
         { { 2, { 2, 1 } },   { 3, { 1, 2, 3 } }, { 2, { 2, 1 } } },
         { { 1, { 3 } },      { 2, { 1, 3 } },    { 1, { 3 } } },
         { { 1, { 4 } },      { 2, { 5, 7 } },    { 2, { 7, 5 } } },
+        { { 1, { 5 } },      { 2, { 5, 7 } },    { 1, { 5 } } },
+        { { 2, { 6, 7 } },   { 2, { 5, 7 } },    { 1, { 7 } } },
         { { 2, { 5, 6 } },   { 3, { 7, 6, 5 } }, { 3, { 7, 5, 6 } } },
         { { 1, { 6 } },      { 2, { 5, 6 } },    { 2, { 6, 5 } } },
         { { 2, { 1, 2 } },   { 0 },              { 0 } },
@@ -380,6 +382,26 @@ static VOID DxgkHotPlugWorkTestNewOutputs(VOID)
         ok(RtlEqualMemory(&Order, &Cases[Index].Expected, sizeof(Order)), "case %lu: %lu outputs, %lu, %lu, %lu\n", Index,
            Order.Count, Order.Target[0], Order.Target[1], Order.Target[2]);
     }
+}
+
+static VOID DxgkHotPlugWorkTestOverruledOrder(VOID)
+{
+    static const DXGK_HOTPLUG_OUTPUT_ORDER Two = { 2, { 1, 2 } }, Swapped = { 2, { 2, 1 } }, Three = { 3, { 2, 3, 1 } }, Other = { 2, { 4, 5 } };
+    DXGK_HOTPLUG_OUTPUT_ORDER Orders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
+
+    RtlZeroMemory(Orders, sizeof(Orders));
+    DxgkHotPlugWorkCoreRememberOutputOrder(Orders, &Other);
+    DxgkHotPlugWorkCoreRememberOutputOrder(Orders, &Swapped);
+    DxgkHotPlugWorkCoreForgetOverruledOrder(Orders, &Swapped, &Three);
+    ok(RtlEqualMemory(&Orders[0], &Swapped, sizeof(Swapped)), "an order that agrees is kept\n");
+    DxgkHotPlugWorkCoreRememberOutputOrder(Orders, &Two);
+    DxgkHotPlugWorkCoreForgetOverruledOrder(Orders, &Other, &Three);
+    DxgkHotPlugWorkCoreForgetOverruledOrder(Orders, &Two, &Swapped);
+    ok_eq_ulong(Orders[1].Count, 2UL);
+    ok(RtlEqualMemory(&Orders[0], &Two, sizeof(Two)), "only a larger desktop overrules an order\n");
+    DxgkHotPlugWorkCoreForgetOverruledOrder(Orders, &Two, &Three);
+    ok(RtlEqualMemory(&Orders[0], &Other, sizeof(Other)), "the order in between is still first\n");
+    ok_eq_ulong(Orders[1].Count, 0UL);
 }
 
 static VOID DxgkHotPlugWorkTestSavedOrders(VOID)
@@ -419,6 +441,7 @@ START_TEST(DxgkHotPlugWork)
 {
     DxgkHotPlugWorkTestSystemChoosesTopology();
     DxgkHotPlugWorkTestOutputOrder();
+    DxgkHotPlugWorkTestOverruledOrder();
     DxgkHotPlugWorkTestSavedOrders();
     DxgkHotPlugWorkTestNewOutputs();
     DxgkHotPlugWorkTestMonitorOnDetachedDisplay();

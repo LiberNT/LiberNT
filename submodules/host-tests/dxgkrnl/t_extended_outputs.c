@@ -61,7 +61,16 @@ static LONG Calls, Transactions;
 static DXGKRNL_ADAPTER Adapter;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
 
-BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a) { Transactions++; return TRUE; }
+static BOOLEAN RemovesAdapter;
+
+BOOLEAN
+DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a)
+{
+    if (RemovesAdapter)
+        return FALSE;
+    Transactions++;
+    return TRUE;
+}
 VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER a) { Transactions--; }
 BOOLEAN DxgkAcquireKmdCall(PDXGKRNL_ADAPTER a) { Calls++; return TRUE; }
 VOID DxgkReleaseKmdCall(PDXGKRNL_ADAPTER a) { Calls--; }
@@ -940,7 +949,9 @@ LostLinks(VOID)
     StopOutputs("lost links");
 }
 
-VOID DxgkNotifyDesktopDisplaysAdded(VOID) { }
+static ULONG MonitorEvents, OpenedKeys;
+
+VOID DxgkNotifyDesktopDisplaysAdded(VOID) { MonitorEvents++; }
 LONG DxgkPresentGetFrameCount(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source) { return 1; }
 BOOLEAN DxgkpBootLogHoldsDisplay(VOID) { return TRUE; }
 
@@ -973,7 +984,8 @@ ZwCreateKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, ULON
     HOST_CHECK(Attributes->ObjectName->Length == Expected.Length &&
                RtlEqualMemory(Attributes->ObjectName->Buffer, Expected.Buffer, Expected.Length));
     HOST_CHECK(Options == REG_OPTION_NON_VOLATILE);
-    HOST_CHECK(Transactions == 0 && Adapter.VidPnMutex.OwnerThread == NULL && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    OpenedKeys++;
+    HOST_CHECK(Adapter.VidPnMutex.OwnerThread == NULL && KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (Registry.FailOpen)
         return STATUS_ACCESS_DENIED;
     OpenKeys++;
@@ -1304,6 +1316,128 @@ LeaveAndReturn(PCSTR Case, const ULONG *Output)
     }
 }
 
+/* The outputs in use keep their sources when every display is off the desktop, and when a larger desktop had them in another order */
+static VOID
+KeepOutputsInUse(VOID)
+{
+    static const ULONG Orders[][CARD_OUTPUTS] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+    ULONG Order;
+
+    Kind = AnySource;
+    Outputs = CARD_OUTPUTS;
+    HasRegistry = TRUE;
+    for (Order = 0; Order < RTL_NUMBER_OF(Orders); Order++)
+    {
+        const ULONG *Output = Orders[Order];
+
+        RtlZeroMemory(&Registry, sizeof(Registry));
+        StartCard(Output[0], FALSE, 0);
+        SetOffDesktop(1);
+        Connect(Output[1], TRUE);
+        Rebuild();
+        CheckOrder("a second monitor while the first one is off", MAXULONG, Output[1], MAXULONG);
+        SetOffDesktop(0);
+        CheckOrder("the first one is on again", Output[0], Output[1], MAXULONG);
+        SetOffDesktop(3);
+        CheckOrder("both are off", MAXULONG, MAXULONG, MAXULONG);
+        Connect(Output[2], TRUE);
+        Rebuild();
+        CheckOrder("a third monitor while both are off", MAXULONG, MAXULONG, Output[2]);
+        SetOffDesktop(7);
+        SetOffDesktop(0);
+        CheckOrder("all are on again", Output[0], Output[1], Output[2]);
+        StopCard("all displays off");
+
+        RtlZeroMemory(&Registry, sizeof(Registry));
+        StartCard(Output[0], FALSE, 0);
+        Connect(Output[1], TRUE);
+        Rebuild();
+        Connect(Output[2], TRUE);
+        Rebuild();
+        Connect(Output[1], FALSE);
+        Rebuild();
+        Connect(Output[0], FALSE);
+        Rebuild();
+        CheckOrder("one monitor is left", Output[2], MAXULONG, MAXULONG);
+        Connect(Output[1], TRUE);
+        Rebuild();
+        CheckOrder("another one joins it", Output[2], Output[1], MAXULONG);
+
+        /* The desktop of all three has its order again, and the two that are left of it keep that one */
+        Connect(Output[0], TRUE);
+        Rebuild();
+        CheckOrder("all three are back", Output[0], Output[1], Output[2]);
+        Connect(Output[0], FALSE);
+        Rebuild();
+        CheckOrder("two of three are left", Output[1], Output[2], MAXULONG);
+        StopCard("a larger desktop");
+    }
+    HasRegistry = FALSE;
+    Outputs = OUTPUTS;
+}
+
+/* A monitor that goes is announced whatever the other sources show, or its display stays on the desktop */
+static VOID
+AnnounceLostOutput(VOID)
+{
+    ULONG First, Source;
+
+    Kind = AnySource;
+    for (First = 0; First < OUTPUTS; First++)
+    {
+        for (Source = 0; Source < OUTPUTS; Source++)
+        {
+            ULONG Output, Before;
+
+            StartCard(First, TRUE, 0);
+            SetOffDesktop(1 << (Source ^ 1));
+            Output = OutputOf(Source);
+            Before = MonitorEvents;
+            Rebuild();
+            HOST_CHECK(OutputOf(Source) == Output && MonitorEvents == Before);
+            Connect(Output, FALSE);
+            Rebuild();
+            HOST_CHECK_MSG(MonitorEvents == Before + 1, "source %u alone on the desktop loses its monitor: %u events", Source, MonitorEvents - Before);
+            Before = MonitorEvents;
+            Rebuild();
+            HOST_CHECK_MSG(MonitorEvents == Before, "nothing changed, %u events", MonitorEvents - Before);
+            Connect(Output, TRUE);
+            Rebuild();
+            HOST_CHECK_MSG(MonitorEvents == Before + 1 && OutputOf(Source) == Output, "source %u has its monitor again: %u events", Source, MonitorEvents - Before);
+
+            /* The desktop switches its last source off itself */
+            Before = MonitorEvents;
+            SetOffDesktop(3);
+            HOST_CHECK_MSG(MonitorEvents == Before, "switched off: %u events", MonitorEvents - Before);
+            StopOutputs("a lost output");
+        }
+    }
+}
+
+/* An adapter that is going has freed the path of its settings */
+static VOID
+RebuildWhileRemoved(VOID)
+{
+    ULONG Writes;
+
+    Kind = AnySource;
+    HasRegistry = TRUE;
+    RtlZeroMemory(&Registry, sizeof(Registry));
+    StartCard(0, TRUE, 0);
+    Writes = Registry.Writes;
+    Adapter.OutputOrdersLoaded = FALSE;
+    Adapter.OutputOrdersChanged = TRUE;
+    OpenedKeys = 0;
+    RemovesAdapter = TRUE;
+    HOST_CHECK(DxgkVidPnRebuildForHotPlug(&Adapter) == STATUS_DELETE_PENDING);
+    Adapter.OutputOrdersLoaded = TRUE;
+    HOST_CHECK(DxgkVidPnRebuildForHotPlug(&Adapter) == STATUS_DELETE_PENDING);
+    RemovesAdapter = FALSE;
+    HOST_CHECK_MSG(OpenedKeys == 0 && Registry.Writes == Writes, "the settings of a removed adapter were opened %u times", OpenedKeys);
+    StopCard("removed");
+    HasRegistry = FALSE;
+}
+
 /* A monitor that comes or goes does not make the others change places */
 static VOID
 ThreeOutputs(VOID)
@@ -1363,6 +1497,187 @@ ThreeOutputs(VOID)
     Outputs = OUTPUTS;
 }
 
+static DXGK_HOTPLUG_OUTPUT_ORDER
+MakeOrder(ULONG Count, ULONG First, ULONG Second, ULONG Third)
+{
+    DXGK_HOTPLUG_OUTPUT_ORDER Order = { Count, { First, Second, Third } };
+
+    return Order;
+}
+
+static BOOLEAN
+SameOrder(const DXGK_HOTPLUG_OUTPUT_ORDER *Order, DXGK_HOTPLUG_OUTPUT_ORDER Expected)
+{
+    return RtlEqualMemory(Order, &Expected, sizeof(Expected));
+}
+
+/* The rules for remembered orders, one by one */
+static VOID
+OutputOrderRules(VOID)
+{
+    static DXGKP_HOTPLUG_MONITOR_SNAPSHOT Snapshot;
+    DXGK_HOTPLUG_OUTPUT_ORDER Orders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS], Before[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS], InUse, Outputs, Order;
+    DXGK_HOTPLUG_SAVED_ORDERS Saved;
+    ULONG i;
+
+    /* Outputs that were only together in a larger desktop take its order, and not that of a desktop without them */
+    RtlZeroMemory(Orders, sizeof(Orders));
+    Orders[0] = MakeOrder(2, 8, 9, 0);
+    Orders[1] = MakeOrder(3, 2, 0, 1);
+    InUse = MakeOrder(1, 7, 0, 0);
+    Outputs = MakeOrder(2, 1, 2, 0);
+    DxgkHotPlugWorkCoreOrderOutputs(Orders, &InUse, &Outputs, &Order);
+    HOST_CHECK(SameOrder(&Order, MakeOrder(2, 2, 1, 0)));
+    /* What is in use comes first */
+    InUse = MakeOrder(2, 1, 5, 0);
+    DxgkHotPlugWorkCoreOrderOutputs(Orders, &InUse, &Outputs, &Order);
+    HOST_CHECK(SameOrder(&Order, MakeOrder(1, 1, 0, 0)));
+
+    /* An order in between is forgotten only when a larger one with the same outputs has them the other way round */
+    for (i = 0; i < DXGK_HOTPLUG_MAX_OUTPUT_ORDERS; i++)
+        Orders[i] = MakeOrder(2, 10 + i, 20 + i, 0);
+    Orders[2] = MakeOrder(2, 1, 0, 0);
+    RtlCopyMemory(Before, Orders, sizeof(Orders));
+#define CHECK_KEPT(Case, InUseOrder, NewOrder) \
+    InUse = InUseOrder; Order = NewOrder; \
+    DxgkHotPlugWorkCoreForgetOverruledOrder(Orders, &InUse, &Order); \
+    HOST_CHECK_MSG(RtlEqualMemory(Orders, Before, sizeof(Orders)), Case)
+    CHECK_KEPT("an order that agrees is forgotten", MakeOrder(2, 1, 0, 0), MakeOrder(3, 1, 2, 0));
+    CHECK_KEPT("an order that is not remembered changes the others", MakeOrder(2, 3, 2, 0), MakeOrder(3, 2, 3, 4));
+    CHECK_KEPT("an order of the same size is forgotten", MakeOrder(2, 1, 0, 0), MakeOrder(2, 0, 1, 0));
+    CHECK_KEPT("an order with another output is forgotten", MakeOrder(2, 1, 0, 0), MakeOrder(3, 0, 2, 3));
+#undef CHECK_KEPT
+    InUse = MakeOrder(2, 1, 0, 0);
+    Order = MakeOrder(3, 0, 1, 2);
+    DxgkHotPlugWorkCoreForgetOverruledOrder(Orders, &InUse, &Order);
+    HOST_CHECK(RtlEqualMemory(Orders, Before, 2 * sizeof(Orders[0])));
+    HOST_CHECK(RtlEqualMemory(&Orders[2], &Before[3], 5 * sizeof(Orders[0])));
+    HOST_CHECK(SameOrder(&Orders[7], MakeOrder(0, 0, 0, 0)));
+
+    /* Saved orders */
+#define CHECK_SAVED(Expected, Case) \
+    HOST_CHECK_MSG(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)) == (Expected), Case)
+    RtlZeroMemory(&Saved, sizeof(Saved));
+    Saved.Version = DXGK_HOTPLUG_SAVED_ORDERS_VERSION;
+    CHECK_SAVED(TRUE, "no order is refused");
+    Saved.Orders[0] = MakeOrder(2, 1, 0, 0);
+    Saved.Orders[1] = MakeOrder(3, 1, 0, 2);
+    CHECK_SAVED(TRUE, "two orders are refused");
+    Saved.Orders[0] = MakeOrder(1, 1, 0, 0);
+    CHECK_SAVED(FALSE, "an order of one output is taken");
+    RtlZeroMemory(&Saved.Orders[0], sizeof(Saved.Orders[0]));
+    CHECK_SAVED(FALSE, "a gap is taken");
+    Saved.Orders[0] = MakeOrder(3, 1, 0, 1);
+    CHECK_SAVED(FALSE, "an output that comes twice is taken");
+#undef CHECK_SAVED
+
+    /* Without a monitor there is no output, whatever else the snapshot says */
+    Snapshot.ChildUid = 5;
+    Snapshot.ExtraCount = 1;
+    Snapshot.Extra[0].ChildUid = 6;
+    HOST_CHECK(!DxgkpSnapshotHasOutput(&Snapshot, 5) && !DxgkpSnapshotHasOutput(&Snapshot, 6));
+    Snapshot.Connected = TRUE;
+    HOST_CHECK(DxgkpSnapshotHasOutput(&Snapshot, 5) && DxgkpSnapshotHasOutput(&Snapshot, 6) && !DxgkpSnapshotHasOutput(&Snapshot, 7));
+}
+
+/* Monitors that nobody knows get the sources in the order they came, and what is saved survives a lack of memory */
+static VOID
+OutputOrderLimits(VOID)
+{
+    static WCHAR LongKey[300];
+    ULONG Case, Before, Allocations;
+
+    Kind = AnySource;
+    Outputs = CARD_OUTPUTS;
+    for (Case = 0; Case < 2; Case++)
+    {
+        StartCard(0, FALSE, 0);
+        Connect(Case ? 2 : 1, TRUE);
+        Connect(Case ? 1 : 2, TRUE);
+        Rebuild();
+        CheckOrder("two monitors at once", 0, Case ? 2 : 1, Case ? 1 : 2);
+        StopCard("two monitors at once");
+    }
+
+    /* A monitor that comes while its source is off is announced, and no order is in use without a monitor */
+    StartCard(0, FALSE, 2);
+    Before = MonitorEvents;
+    Connect(1, TRUE);
+    Rebuild();
+    HOST_CHECK_MSG(MonitorEvents == Before + 1, "a monitor that its source does not show: %u events", MonitorEvents - Before);
+    HOST_CHECK(Adapter.OutputOrderInUse.Count == 2);
+    Connect(0, FALSE);
+    Connect(1, FALSE);
+    Rebuild();
+    HOST_CHECK_MSG(Adapter.OutputOrderInUse.Count == 0, "%u outputs are in use without a monitor", Adapter.OutputOrderInUse.Count);
+    StopCard("no monitor");
+
+    /* With every source off nothing is committed, and a monitor that comes or goes is announced all the same */
+    StartCard(0, FALSE, 0);
+    SetOffDesktop(7);
+    Before = MonitorEvents;
+    Rebuild();
+    HOST_CHECK_MSG(MonitorEvents == Before, "all sources are off, nothing changed: %u events", MonitorEvents - Before);
+    Connect(1, TRUE);
+    Rebuild();
+    HOST_CHECK_MSG(MonitorEvents == Before + 1, "a monitor comes while all sources are off: %u events", MonitorEvents - Before);
+    HOST_CHECK_MSG(Adapter.OutputOrderInUse.Count == 2, "%u outputs are in use while all sources are off", Adapter.OutputOrderInUse.Count);
+    Connect(0, FALSE);
+    Connect(1, FALSE);
+    Before = MonitorEvents;
+    Rebuild();
+    HOST_CHECK_MSG(MonitorEvents == Before + 1, "the monitors go while all sources are off: %u events", MonitorEvents - Before);
+    StopCard("all sources off");
+
+    HasRegistry = TRUE;
+    RtlZeroMemory(&Registry, sizeof(Registry));
+    StartCard(0, FALSE, 0);
+    HOST_CHECK(Adapter.OutputOrdersLoaded && !Adapter.OutputOrdersChanged);
+    (VOID)KeWaitForSingleObject(&Adapter.SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
+    Adapter.VidPnMutex.OwnerThread = NULL;
+
+    /* What is loaded or unchanged needs no registry */
+    OpenedKeys = 0;
+    Allocations = HostPoolAllocations;
+    DxgkDisplayLoadOutputOrders(&Adapter);
+    DxgkDisplaySaveOutputOrders(&Adapter);
+    HOST_CHECK_MSG(OpenedKeys == 0 && HostPoolAllocations == Allocations, "the registry is used for nothing");
+
+    /* Without memory both are tried again */
+    Adapter.OutputOrdersLoaded = FALSE;
+    HostPoolFailAfter = 0;
+    DxgkDisplayLoadOutputOrders(&Adapter);
+    HOST_CHECK(!Adapter.OutputOrdersLoaded && OpenedKeys == 0);
+    DxgkDisplayLoadOutputOrders(&Adapter);
+    HOST_CHECK(Adapter.OutputOrdersLoaded && OpenedKeys == 1);
+    Adapter.OutputOrders[0] = MakeOrder(2, TARGET_BASE, TARGET_BASE + 1, 0);
+    Adapter.OutputOrdersChanged = TRUE;
+    HostPoolFailAfter = 0;
+    DxgkDisplaySaveOutputOrders(&Adapter);
+    HOST_CHECK(Adapter.OutputOrdersChanged && Registry.Writes == 0);
+    DxgkDisplaySaveOutputOrders(&Adapter);
+    HOST_CHECK(!Adapter.OutputOrdersChanged && Registry.Writes == 1);
+
+    /* A value that is too long is not one of ours: it is read once, and the next one replaces it */
+    Registry.Size += sizeof(ULONG);
+    Adapter.OutputOrdersLoaded = FALSE;
+    DxgkDisplayLoadOutputOrders(&Adapter);
+    HOST_CHECK_MSG(Adapter.OutputOrdersLoaded, "a value that is too long is read again and again");
+
+    /* An adapter whose key has too long a name has no settings */
+    for (Case = 0; Case < RTL_NUMBER_OF(LongKey) - 1; Case++)
+        LongKey[Case] = L'a';
+    RtlInitUnicodeString(&Adapter.DeviceRegistryPath, LongKey);
+    Adapter.OutputOrdersLoaded = FALSE;
+    OpenedKeys = 0;
+    DxgkDisplayLoadOutputOrders(&Adapter);
+    HOST_CHECK_MSG(!Adapter.OutputOrdersLoaded && OpenedKeys == 0, "a key that cannot be named was read");
+    KeReleaseMutex(&Adapter.SharedPrimaryMutex, FALSE);
+    StopCard("the limits of saved orders");
+    HasRegistry = FALSE;
+    Outputs = OUTPUTS;
+}
+
 int
 main(void)
 {
@@ -1376,6 +1691,11 @@ main(void)
     KeepOutputs();
     RestartWithOutputs();
     ThreeOutputs();
+    KeepOutputsInUse();
+    AnnounceLostOutput();
+    RebuildWhileRemoved();
+    OutputOrderRules();
+    OutputOrderLimits();
     for (Kind = ListsOneOutput; Kind <= AnySource; Kind++)
     {
         for (Rasters = PlainFirst; Rasters <= BlankedOnly; Rasters++)

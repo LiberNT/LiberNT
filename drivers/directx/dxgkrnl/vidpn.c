@@ -2335,6 +2335,23 @@ typedef struct _DXGKP_HOTPLUG_MONITOR_SNAPSHOT
     DXGKP_HOTPLUG_EXTRA_TARGET Extra[DXGKP_MAX_PATHS - 1];
 } DXGKP_HOTPLUG_MONITOR_SNAPSHOT, *PDXGKP_HOTPLUG_MONITOR_SNAPSHOT;
 
+static BOOLEAN
+DxgkpSnapshotHasOutput(
+    _In_ const DXGKP_HOTPLUG_MONITOR_SNAPSHOT *Snapshot,
+    _In_ ULONG ChildUid)
+{
+    ULONG Extra;
+
+    if (!Snapshot->Connected || Snapshot->ChildUid == ChildUid)
+        return Snapshot->Connected;
+    for (Extra = 0; Extra < Snapshot->ExtraCount; Extra++)
+    {
+        if (Snapshot->Extra[Extra].ChildUid == ChildUid)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 /*
  * Bind the positional target slots to the miniport's child uids.
  *
@@ -4163,6 +4180,8 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     BOOLEAN MonitorDeparted = FALSE;
     BOOLEAN OutputDriven = FALSE;
     BOOLEAN PathHeldOff = FALSE;
+    BOOLEAN OutputLost = FALSE;
+    DXGK_HOTPLUG_OUTPUT_ORDER PreviousOrder;
     SIZE_T OutputPaths, KeptPaths;
     NTSTATUS Status;
 
@@ -4193,13 +4212,14 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     NewPaths = OldPaths + DXGKP_MAX_PATHS;
     (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
     DxgkpBeginSharedSurfaceMutationLocked(Adapter);
-    DxgkDisplayLoadOutputOrders(Adapter);
     if (!DxgkBeginKmdTransaction(Adapter))
     {
         Status = STATUS_DELETE_PENDING;
         goto Cleanup;
     }
     KmdTransaction = TRUE;
+    /* The transaction keeps the registry path of the adapter, which its removal frees */
+    DxgkDisplayLoadOutputOrders(Adapter);
     (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
     OldVidPn = (D3DKMDT_HVIDPN)Adapter->VidPn;
     if (!DxgkVidPnReference(OldVidPn))
@@ -4304,6 +4324,12 @@ DxgkpVidPnRebuildForHotPlugGeneration(
         PathsChanged = OutgoingVidPn == NULL || CandidateObject == NULL ||
                        OutgoingVidPn->NumPaths != CandidateObject->NumPaths;
 
+        for (OldIndex = 0; OutgoingVidPn != NULL && OldIndex < OutgoingVidPn->NumPaths; OldIndex++)
+        {
+            if (Adapter->VidPnCommitted && !DxgkpSnapshotHasOutput(Snapshot, OutgoingVidPn->Paths[OldIndex].VidPnTargetId))
+                OutputLost = TRUE;
+        }
+
         /* Paths that drive the same output from the same source before and
          * after; a changed transformation on one is announced below. */
         for (NewIndex = 0; OutgoingVidPn != NULL && CandidateObject != NULL &&
@@ -4340,9 +4366,10 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     MonitorDeparted = DxgkHotPlugWorkCoreMonitorDeparted(Adapter->MonitorEventValid, OutputDriven, Snapshot->Connected);
     if (MonitorDeparted)
         Adapter->MonitorEventValid = FALSE;
-    /* A source off the desktop keeps its output too */
+    /* A source off the desktop keeps its output too, also when all of them are off and there is nothing to commit */
+    PreviousOrder = Adapter->OutputOrderInUse;
     Adapter->OutputOrderInUse.Count = 0;
-    if (CommitResult.VidPnCommitted && Snapshot->Connected &&
+    if ((CommitResult.VidPnCommitted || KeptPaths == 0) && Snapshot->Connected &&
         CandidateObject->NumPaths == KeptPaths && OutputPaths == Snapshot->ExtraCount + 1)
     {
         DXGK_HOTPLUG_OUTPUT_ORDER Order;
@@ -4357,6 +4384,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
         Adapter->OutputOrderInUse = Order;
         if (Order.Count >= 2 && !RtlEqualMemory(&Adapter->OutputOrders[0], &Order, sizeof(Order)))
         {
+            DxgkHotPlugWorkCoreForgetOverruledOrder(Adapter->OutputOrders, &PreviousOrder, &Order);
             DxgkHotPlugWorkCoreRememberOutputOrder(Adapter->OutputOrders, &Order);
             Adapter->OutputOrdersChanged = TRUE;
         }
@@ -4381,7 +4409,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
                              CommitResult.CommittedWidth != 0 && CommitResult.CommittedHeight != 0,
                              PathsChanged,
                              CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight) ||
-                         MonitorDeparted || DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(MonitorArrived, PathHeldOff);
+                         MonitorDeparted || OutputLost || DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(MonitorArrived, PathHeldOff);
     if (CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight ||
         (!Snapshot->Connected && !CommitResult.HeadlessDesktop))
         DxgkpDestroySharedPrimaryLocked(Adapter);
@@ -4399,6 +4427,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
 Cleanup:
     if (KmdTransaction)
     {
+        DxgkDisplaySaveOutputOrders(Adapter);
         DxgkEndKmdTransaction(Adapter);
         KmdTransaction = FALSE;
     }
@@ -4408,7 +4437,6 @@ Cleanup:
 
         Status = NT_SUCCESS(RecoveryStatus) ? STATUS_RETRY : RecoveryStatus;
     }
-    DxgkDisplaySaveOutputOrders(Adapter);
     DxgkpEndSharedSurfaceMutationLocked(Adapter);
     KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
     if (DetachedVidPn != NULL)

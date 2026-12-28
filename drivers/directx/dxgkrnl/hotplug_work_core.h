@@ -159,7 +159,7 @@ FORCEINLINE const DXGK_HOTPLUG_OUTPUT_ORDER *DxgkHotPlugWorkCoreFindOutputOrder(
     return NULL;
 }
 
-/* Outputs never used together before stay in the order of the last desktop that had all of them, or else of the one in use;
+/* Outputs never used together before stay in the order in use, or else in that of the last desktop that had all of them;
  * those that neither knows are left out */
 FORCEINLINE VOID DxgkHotPlugWorkCoreOrderOutputs(
     _In_reads_(DXGK_HOTPLUG_MAX_OUTPUT_ORDERS) const DXGK_HOTPLUG_OUTPUT_ORDER *Orders,
@@ -170,6 +170,11 @@ FORCEINLINE VOID DxgkHotPlugWorkCoreOrderOutputs(
     const DXGK_HOTPLUG_OUTPUT_ORDER *Known = DxgkHotPlugWorkCoreFindOutputOrder(Orders, Outputs);
     ULONG Slot, Index;
 
+    for (Index = 0; Known == NULL && Index < InUse->Count; Index++)
+    {
+        if (DxgkHotPlugWorkCoreOutputRank(Outputs, InUse->Target[Index]) != MAXULONG)
+            Known = InUse;
+    }
     for (Slot = 0; Known == NULL && Slot < DXGK_HOTPLUG_MAX_OUTPUT_ORDERS; Slot++)
     {
         if (DxgkHotPlugWorkCoreOrderContains(&Orders[Slot], Outputs))
@@ -201,6 +206,31 @@ FORCEINLINE VOID DxgkHotPlugWorkCoreRememberOutputOrder(
     for (; Slot != 0; Slot--)
         Orders[Slot] = Orders[Slot - 1];
     Orders[0] = *Order;
+}
+
+/* While monitors appear one after the other, some of them are in use alone before the known order of all of them applies.
+ * An order in between that does not agree with it is not one to return to */
+FORCEINLINE VOID DxgkHotPlugWorkCoreForgetOverruledOrder(
+    _Inout_updates_(DXGK_HOTPLUG_MAX_OUTPUT_ORDERS) PDXGK_HOTPLUG_OUTPUT_ORDER Orders,
+    _In_ const DXGK_HOTPLUG_OUTPUT_ORDER *InUse,
+    _In_ const DXGK_HOTPLUG_OUTPUT_ORDER *Order)
+{
+    const DXGK_HOTPLUG_OUTPUT_ORDER *Known = DxgkHotPlugWorkCoreFindOutputOrder(Orders, InUse);
+    BOOLEAN Agrees = TRUE;
+    ULONG Slot, Index;
+
+    if (Known == NULL || InUse->Count >= Order->Count || !DxgkHotPlugWorkCoreOrderContains(Order, InUse))
+        return;
+    for (Index = 1; Index < InUse->Count; Index++)
+    {
+        if (DxgkHotPlugWorkCoreOutputRank(Order, InUse->Target[Index - 1]) > DxgkHotPlugWorkCoreOutputRank(Order, InUse->Target[Index]))
+            Agrees = FALSE;
+    }
+    if (Agrees)
+        return;
+    for (Slot = (ULONG)(Known - Orders); Slot < DXGK_HOTPLUG_MAX_OUTPUT_ORDERS - 1; Slot++)
+        Orders[Slot] = Orders[Slot + 1];
+    RtlZeroMemory(&Orders[Slot], sizeof(Orders[Slot]));
 }
 
 #define DXGK_HOTPLUG_SAVED_ORDERS_VERSION 1
