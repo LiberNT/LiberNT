@@ -551,30 +551,73 @@ UserThreadDestroy(PETHREAD Thread)
     return STATUS_SUCCESS;
 }
 
+#ifdef _WIN64
+/* The caller handles the exceptions */
+static
+PTEB32
+UserProbeWow64Teb(VOID)
+{
+    PTEB Teb = NtCurrentTeb();
+    PTEB32 Teb32;
+    LONG WowTebOffset;
+
+    if (!Teb || !PsGetCurrentProcessWow64Process())
+        return NULL;
+
+    ProbeForRead(&Teb->WowTebOffset, sizeof(Teb->WowTebOffset), sizeof(LONG));
+    WowTebOffset = *(volatile LONG *)&Teb->WowTebOffset;
+    if (WowTebOffset <= 0)
+        return NULL;
+
+    Teb32 = (PTEB32)((PUCHAR)Teb + WowTebOffset);
+    ProbeForWrite(Teb32, sizeof(*Teb32), sizeof(ULONG));
+    return Teb32;
+}
+#endif
+
+VOID
+UserSetClientInfoFlag(PTHREADINFO pti, ULONG Flag, BOOL Set)
+{
+    ASSERT(pti == PsGetCurrentThreadWin32Thread());
+
+    _SEH2_TRY
+    {
+#ifdef _WIN64
+        PTEB32 Teb32 = UserProbeWow64Teb();
+
+        if (Teb32)
+        {
+            PCLIENTINFO32 Info32 = (PCLIENTINFO32)Teb32->Win32ClientInfo;
+
+            Info32->CI_flags = Set ? (Info32->CI_flags | Flag) : (Info32->CI_flags & ~Flag);
+        }
+#endif
+        if (Set)
+            pti->pClientInfo->CI_flags |= Flag;
+        else
+            pti->pClientInfo->CI_flags &= ~(ULONG_PTR)Flag;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        NOTHING;
+    }
+    _SEH2_END;
+}
+
 VOID
 UserSyncWow64ClientInfo(PTHREADINFO pti)
 {
 #ifdef _WIN64
-    PTEB Teb;
     PTEB32 Teb32;
     PCLIENTINFO Source;
     PCLIENTINFO32 Destination;
-    LONG WowTebOffset;
-
-    if (!PsGetCurrentProcessWow64Process()) return;
-
-    Teb = NtCurrentTeb();
-    if (!Teb) return;
 
     _SEH2_TRY
     {
-        ProbeForRead(&Teb->WowTebOffset, sizeof(Teb->WowTebOffset), sizeof(LONG));
-        WowTebOffset = *(volatile LONG *)&Teb->WowTebOffset;
-        if (WowTebOffset <= 0) _SEH2_LEAVE;
+        Teb32 = UserProbeWow64Teb();
+        if (!Teb32) _SEH2_LEAVE;
 
         Source = pti->pClientInfo;
-        Teb32 = (PTEB32)((PUCHAR)Teb + WowTebOffset);
-        ProbeForWrite(Teb32, sizeof(*Teb32), sizeof(ULONG));
         Destination = (PCLIENTINFO32)Teb32->Win32ClientInfo;
 
         Teb32->Win32ThreadInfo = PtrToUlong(pti);

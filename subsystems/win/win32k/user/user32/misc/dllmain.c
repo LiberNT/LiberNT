@@ -553,6 +553,26 @@ DllMain(
     return TRUE;
 }
 
+static
+PFN_DISPATCHERCALLBACK
+User32GetDispatcherCallback(VOID)
+{
+  PTEB Teb = NtCurrentTeb();
+  PDISPATCHERRECORD Record = GetTebDispatcherRecord(Teb);
+
+#ifndef _WIN64
+  if (Teb->WowTebOffset)
+  {
+    ULONG64 Address = *(PULONG64)((PUCHAR)Teb + Teb->WowTebOffset + TEB64_DISPATCHER_RECORD);
+    PULONG64 Record64 = (PULONG64)(ULONG_PTR)Address;
+
+    return Record64 ? (PFN_DISPATCHERCALLBACK)(ULONG_PTR)*Record64 : NULL;
+  }
+#endif
+
+  return Record ? Record->pfnCallback : NULL;
+}
+
 NTSTATUS
 WINAPI
 User32CallClientThreadSetupFromKernel(PVOID Arguments, ULONG ArgumentLength)
@@ -560,14 +580,12 @@ User32CallClientThreadSetupFromKernel(PVOID Arguments, ULONG ArgumentLength)
   TRACE("User32CallClientThreadSetupFromKernel -->\n");
   // FIXME: Disabling this call is a HACK!! See also ClientThreadSetup...
   // ClientThreadSetupHelper(TRUE);
-#ifdef _WIN64
   {
-    PDISPATCHERRECORD Record = GetTebDispatcherRecord(NtCurrentTeb());
+    PFN_DISPATCHERCALLBACK pfnCallback = User32GetDispatcherCallback();
 
-    if (Record && Record->pfnCallback)
-      Record->pfnCallback(0, 0, NULL);
+    if (pfnCallback)
+      pfnCallback(0, 0, NULL);
   }
-#endif
   TRACE("<-- User32CallClientThreadSetupFromKernel\n");
   return ZwCallbackReturn(NULL, 0, STATUS_SUCCESS);
 }

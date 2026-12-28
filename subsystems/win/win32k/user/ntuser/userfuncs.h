@@ -55,6 +55,7 @@ BOOL APIENTRY IntDdeGetMessageHook(PMSG,LONG_PTR);
 
 NTSTATUS NTAPI InitThreadCallback(PETHREAD Thread);
 VOID UserSyncWow64ClientInfo(PTHREADINFO pti);
+VOID UserSetClientInfoFlag(PTHREADINFO pti, ULONG Flag, BOOL Set);
 
 /*************** WINSTA.C ***************/
 
