@@ -2352,6 +2352,29 @@ DxgkpSnapshotHasOutput(
     return FALSE;
 }
 
+static ULONG64
+DxgkpSnapshotConnectSequence(
+    _In_ const DXGKP_HOTPLUG_MONITOR_SNAPSHOT *Snapshot,
+    _In_ ULONG ChildUid)
+{
+    ULONG Extra;
+
+    if (Snapshot->Connected && Snapshot->ChildUid == ChildUid)
+        return Snapshot->ChildConnectSequence;
+    for (Extra = 0; Snapshot->Connected && Extra < Snapshot->ExtraCount; Extra++)
+    {
+        if (Snapshot->Extra[Extra].ChildUid == ChildUid)
+            return Snapshot->Extra[Extra].ChildConnectSequence;
+    }
+    return 0;
+}
+
+static VOID
+DxgkpRenewOffDesktopModesLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_reads_(DXGKRNL_MAX_SOURCE_PRIMARIES) const ULONG64 *ConnectSequences,
+    _In_ ULONG OffDesktop);
+
 /*
  * Bind the positional target slots to the miniport's child uids.
  *
@@ -4183,7 +4206,8 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     BOOLEAN OutputLost = FALSE;
     DXGK_HOTPLUG_OUTPUT_ORDER PreviousOrder;
     SIZE_T OutputPaths, KeptPaths;
-    ULONG OffDesktopTargets[DXGKRNL_MAX_SOURCE_PRIMARIES], OffDesktopTargetMask = 0;
+    ULONG OffDesktopTargets[DXGKRNL_MAX_SOURCE_PRIMARIES], OffDesktopTargetMask = 0, OffDesktop;
+    ULONG64 ConnectSequences[DXGKRNL_MAX_SOURCE_PRIMARIES];
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -4261,15 +4285,18 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     if (!NT_SUCCESS(Status))
         goto Cleanup;
     {
-        ULONG OffDesktop = (ULONG)InterlockedCompareExchange(&Adapter->OffDesktopSourceMask, 0, 0);
         ULONG Source;
         SIZE_T Index;
 
+        OffDesktop = (ULONG)InterlockedCompareExchange(&Adapter->OffDesktopSourceMask, 0, 0);
         KeptPaths = 0;
+        RtlZeroMemory(ConnectSequences, sizeof(ConnectSequences));
         RtlZeroMemory(OffDesktopTargets, sizeof(OffDesktopTargets));
         for (Index = 0; Index < CandidateObject->NumPaths; Index++)
         {
             Source = CandidateObject->Paths[Index].VidPnSourceId;
+            if (Source < RTL_NUMBER_OF(ConnectSequences) && ConnectSequences[Source] == 0)
+                ConnectSequences[Source] = DxgkpSnapshotConnectSequence(Snapshot, CandidateObject->Paths[Index].VidPnTargetId);
             if (DxgkHotPlugWorkCoreKeepsSourcePath(Source, OffDesktop))
             {
                 CandidateObject->Paths[KeptPaths++] = CandidateObject->Paths[Index];
@@ -4412,6 +4439,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     Candidate = NULL;
     KeReleaseSpinLock(&Adapter->ChildListLock, ChildOldIrql);
     KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
+    DxgkpRenewOffDesktopModesLocked(Adapter, ConnectSequences, OffDesktop);
     RtlCopyMemory(Adapter->OffDesktopTargets, OffDesktopTargets, sizeof(OffDesktopTargets));
     Adapter->OffDesktopTargetGeneration = ExpectedGeneration;
     Adapter->OffDesktopTargetMask = OffDesktopTargetMask;
@@ -9083,6 +9111,36 @@ DxgkpFreeDisplayModeCache(
     }
 }
 
+/* The modes kept for a source that is off are those of one connection of its monitor. The driver is asked again for them once
+ * other sources went on or off; the ones of a source that goes off now were listed beside the same others */
+static VOID
+DxgkpRenewOffDesktopModesLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_reads_(DXGKRNL_MAX_SOURCE_PRIMARIES) const ULONG64 *ConnectSequences,
+    _In_ ULONG OffDesktop)
+{
+    ULONG Source;
+
+    ASSERT(Adapter->SharedPrimaryMutex.OwnerThread == KeGetCurrentThread());
+    for (Source = 0; Source < RTL_NUMBER_OF(Adapter->OffDesktopModeCaches); Source++)
+    {
+        DXGKP_DISPLAY_MODE_CACHE *Cache = Adapter->OffDesktopModeCaches[Source];
+
+        if (Cache != NULL && (ConnectSequences[Source] == 0 || ConnectSequences[Source] != Adapter->SourceConnectSequences[Source]))
+        {
+            DxgkpFreeDisplayModeCache(Cache);
+            Adapter->OffDesktopModeCaches[Source] = NULL;
+        }
+        else if (Cache != NULL && OffDesktop != Adapter->OffDesktopRebuiltMask &&
+                 (OffDesktop & ~Adapter->OffDesktopRebuiltMask) != (1UL << Source))
+        {
+            Cache->HotPlugGeneration = -1;
+        }
+        Adapter->SourceConnectSequences[Source] = ConnectSequences[Source];
+    }
+    Adapter->OffDesktopRebuiltMask = OffDesktop;
+}
+
 /* The modes of the sources other than the desktop one */
 static VOID
 DxgkpFreeSourceModeCachesLocked(
@@ -9285,7 +9343,7 @@ DxgkpListOffDesktopModesLocked(
     if (NT_SUCCESS(Status))
         return Cache;
     /* These say nothing about the modes; any other answer stays until the next rebuild */
-    if (Status != STATUS_DELETE_PENDING && Status != STATUS_RETRY && Status != STATUS_INSUFFICIENT_RESOURCES)
+    if (Status != STATUS_DELETE_PENDING && Status != STATUS_RETRY && Status != STATUS_INSUFFICIENT_RESOURCES && Status != STATUS_NO_MEMORY)
         Adapter->OffDesktopRefusedMask |= 1UL << VidPnSourceId;
     return Kept;
 }

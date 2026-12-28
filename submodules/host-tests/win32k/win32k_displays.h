@@ -186,7 +186,8 @@ BOOL NTAPI EngpBuildDetachedModeList(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bRef
 {
     ULONG Index = IndexOfDevice(pGraphicsDevice);
 
-    HOST_CHECK(bRefresh);
+    if (!bRefresh && pGraphicsDevice->cDevModes != 0)
+        return TRUE;
     pGraphicsDevice->cDevModes = (SourceOn[Index] || ListsWhileOff) && !Lost[Index] ? ModeCounts[Index] : 0;
     return pGraphicsDevice->cDevModes != 0;
 }

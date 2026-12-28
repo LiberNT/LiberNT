@@ -723,9 +723,9 @@ UserEnumDisplaySettings(
             dmOrientation = ppdev->pdmwDev->dmDisplayOrientation;
         PDEVOBJ_vRelease(ppdev);
     }
-    else if (!EngpBuildDetachedModeList(pGraphicsDevice, FALSE))
+    else if (!EngpBuildDetachedModeList(pGraphicsDevice, iModeNum == 0))
     {
-        /* A display device that is not attached to the desktop still lists the modes of its output */
+        /* A display device that is not attached to the desktop still lists the modes of its output, beside those in use now */
         return STATUS_INVALID_PARAMETER_2;
     }
 

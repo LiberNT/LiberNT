@@ -1338,6 +1338,34 @@ static VOID TestStoreOnly(VOID)
     ListsWhileOff = FALSE;
 }
 
+NTSTATUS NTAPI EngpCaptureListedMode(PGRAPHICS_DEVICE pGraphicsDevice, ULONG iModeNum, BOOL bAllOrientations, DWORD dmOrientation, PDEVMODEW *ppdm)
+{
+    return iModeNum < pGraphicsDevice->cDevModes ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER_2;
+}
+
+/* A program that lists the modes of a display that is off gets the ones it has now, and one list from its start to its end */
+static VOID TestListModes(VOID)
+{
+    const ULONG Count = ModeCounts[1];
+    UNICODE_STRING Name;
+    PDEVMODEW Mode;
+
+    ListsWhileOff = TRUE;
+    Start(2);
+    SetLost(2);
+    Lost[1] = FALSE;
+    RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    ModeCounts[1] = 1;
+    HOST_CHECK(UserEnumDisplaySettings(&Name, 0, &Mode, 0) == STATUS_SUCCESS);
+    HOST_CHECK(UserEnumDisplaySettings(&Name, 1, &Mode, 0) == STATUS_INVALID_PARAMETER_2);
+    ModeCounts[1] = 2;
+    HOST_CHECK(UserEnumDisplaySettings(&Name, 1, &Mode, 0) == STATUS_INVALID_PARAMETER_2);
+    HOST_CHECK(UserEnumDisplaySettings(&Name, 0, &Mode, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(UserEnumDisplaySettings(&Name, 1, &Mode, 0) == STATUS_SUCCESS, "the list from before is still used");
+    ModeCounts[1] = Count;
+    ListsWhileOff = FALSE;
+}
+
 int main(void)
 {
     ULONG i, Change, First;
@@ -1391,6 +1419,7 @@ int main(void)
     TestKeptOff();
     TestTrial();
     TestStoreOnly();
+    TestListModes();
     ForgetLayouts();
     TestSharedPlace();
     TestSharedMainPlace(FALSE);

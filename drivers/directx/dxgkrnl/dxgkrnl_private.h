@@ -1317,6 +1317,9 @@ struct _DXGKRNL_ADAPTER
     ULONG                       OffDesktopTargets[DXGKRNL_MAX_SOURCE_PRIMARIES];
     ULONG                       OffDesktopTargetMask;
     ULONG                       OffDesktopRefusedMask;
+    /* The connection that each source showed or would show as of a rebuild, 0 without one, and the sources that were off */
+    ULONG64                     SourceConnectSequences[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    ULONG                       OffDesktopRebuiltMask;
     ULONG                       DisplayModeGeneration;
     DECLSPEC_ALIGN(8) volatile LONG64 HotPlugGeneration;
     LONG64                      HotPlugRebuiltGeneration;
