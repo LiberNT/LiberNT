@@ -181,6 +181,8 @@ VOID NTAPI PDEVOBJ_vRelease(PPDEVOBJ ppdev)
     ppdev->cPdevRefs--;
 }
 
+static ULONG ListRefreshes[DISPLAY_COUNT];
+
 /* A device lists the modes of its monitor only while its source is on the desktop, unless its driver answers for one that is off */
 BOOL NTAPI EngpBuildDetachedModeList(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bRefresh)
 {
@@ -188,6 +190,7 @@ BOOL NTAPI EngpBuildDetachedModeList(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bRef
 
     if (!bRefresh && pGraphicsDevice->cDevModes != 0)
         return TRUE;
+    ListRefreshes[Index] += bRefresh;
     pGraphicsDevice->cDevModes = (SourceOn[Index] || ListsWhileOff) && !Lost[Index] ? ModeCounts[Index] : 0;
     return pGraphicsDevice->cDevModes != 0;
 }

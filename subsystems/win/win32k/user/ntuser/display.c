@@ -2055,8 +2055,8 @@ UserChangeDisplayTopology(
 
     if (!(flags & CDS_TEST))
         pGraphicsDevice->bLeftThisSession = FALSE;
-    /* Settings that are only stored leave the output off when its device lists the mode without it */
-    if (!bOnDesktop && !(flags & CDS_TEST) && (flags & CDS_NORESET) && EngpBuildDetachedModeList(pGraphicsDevice, TRUE))
+    /* Settings that are only stored or tested leave the output off when its device lists the mode without it */
+    if (!bOnDesktop && (flags & (CDS_TEST | CDS_NORESET)) && EngpBuildDetachedModeList(pGraphicsDevice, !(flags & CDS_TEST)))
         bCaptured = UserCaptureDisplayMode(pGraphicsDevice, pdm, UserDuplicatesDesktop(pGraphicsDevice, pdm, NULL), &newDevMode);
     if (!bOnDesktop && !(flags & CDS_TEST) && !bCaptured)
     {

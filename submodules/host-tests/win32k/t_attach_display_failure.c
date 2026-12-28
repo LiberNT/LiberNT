@@ -23,7 +23,7 @@ static PDEVOBJ Global;
 PMDEVOBJ gpmdev;
 PGDI_HANDLE_TABLE GdiHandleTable;
 HSURF gahsurfHatch[HS_DDI_MAX];
-DRVFN gpDxFuncs[DXG_INDEX_DxDdDynamicModeChange + 1];
+DRVFN gpDxFuncs[DXG_INDEX_DxDdEnumLockedSurfaceRect + 1];
 
 VOID NTAPI UserQueueDisplayConfigurationUpdate(VOID) { HOST_CHECK(Held == 0); Updates++; }
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
@@ -69,7 +69,7 @@ static DHPDEV APIENTRY EnablePdev(DEVMODEW *Mode, LPWSTR Address, ULONG Patterns
     return (DHPDEV)&Enabled;
 }
 
-static BOOL APIENTRY EnableDirectDraw(HDEV Hdev, BOOL Enable) { return Failure != FailDirectDraw; }
+static BOOLEAN APIENTRY EnableDirectDraw(HDEV Hdev, BOOLEAN Enable) { return Failure != FailDirectDraw; }
 static VOID APIENTRY CompletePdev(DHPDEV Dhpdev, HDEV Hdev) { }
 static VOID APIENTRY DisablePdev(DHPDEV Dhpdev) { Disabled++; }
 static VOID APIENTRY DisableSurface(DHPDEV Dhpdev) { Surfaces--; }
@@ -156,6 +156,7 @@ static VOID TestLastUse(BOOL Removed)
 /* The first desktop of a session leaves a display out that cannot be set up; the display can join later */
 static VOID TestFailedCreation(PDEVMODEW Mode)
 {
+    PPDEVOBJ ppdev;
     ULONG Flags;
 
     for (Failure = 0; Failure < FailDesktop; Failure++)
@@ -169,6 +170,13 @@ static VOID TestFailedCreation(PDEVMODEW Mode)
             HOST_CHECK(gppdevList == NULL && Driver.cRefs == 1);
         }
     }
+    Joining.StateFlags = 0;
+    Failure = FailCount;
+    Driver.cRefs = 1;
+    ppdev = PDEVOBJ_Create(&Joining, Mode, 0, LDEV_DEVICE_DISPLAY);
+    HOST_CHECK(ppdev != NULL && gppdevList == ppdev);
+    HOST_CHECK_MSG(Joining.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, "a display that was set up is not on the desktop");
+    gppdevList = NULL;
     Joining.StateFlags = 0;
 }
 

@@ -1317,6 +1317,7 @@ static VOID TestStoredPlaces(VOID)
 static VOID TestStoreOnly(VOID)
 {
     ULONG Changes, Lists;
+    LONG Held;
 
     for (Lists = 0; Lists < 2; Lists++)
     {
@@ -1324,8 +1325,13 @@ static VOID TestStoreOnly(VOID)
         Start(2);
         SetLost(2);
         Lost[1] = FALSE;
+        Changes = ListRefreshes[1];
+        HOST_CHECK(ChangeSecond(CDS_NORESET | CDS_TEST, 1360) == (Lists ? DISP_CHANGE_SUCCESSFUL : DISP_CHANGE_BADMODE));
+        HOST_CHECK_MSG(ListRefreshes[1] == Changes, "a test of the settings reads the modes again");
         Changes = SourceChanges[1];
+        Held = HostPoolAllocations - HostPoolFrees;
         HOST_CHECK(ChangeSecond(CDS_NORESET, 1360) == DISP_CHANGE_SUCCESSFUL);
+        HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Held, "store only, lists while off %u: a mode is not freed", Lists);
         CheckDesktop("settings that are only stored", 1);
         HOST_CHECK_MSG(SourceChanges[1] - Changes == (Lists ? 0 : 2) && !SourceOn[1], "store only, lists while off %u: the source was set %u times",
                        Lists, SourceChanges[1] - Changes);
@@ -1334,6 +1340,9 @@ static VOID TestStoreOnly(VOID)
         HOST_CHECK(ChangeSecond(0, 1360) == DISP_CHANGE_SUCCESSFUL);
         CheckDesktop("after the settings were stored", 3);
         HOST_CHECK_MSG(SourceOn[1] && SourceChanges[1] != Changes, "a change that applies leaves the source off");
+        Changes = ListRefreshes[1];
+        HOST_CHECK(ChangeSecond(CDS_NORESET, 1360) == DISP_CHANGE_SUCCESSFUL);
+        HOST_CHECK_MSG(ListRefreshes[1] == Changes, "the modes of a display that is on are read again");
     }
     ListsWhileOff = FALSE;
 }
