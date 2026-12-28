@@ -57,6 +57,7 @@ extern void func_DisplayDeviceRemoval(void);
 extern void func_DisplayReturn(void);
 extern void func_DisplayOrientation(void);
 extern void func_DisplayTopology(void);
+extern void func_FocusInputLanguage(void);
 extern void func_ForegroundLastInput(void);
 extern void func_RemoteDisplayAdapter(void);
 extern void func_RemoteDisplayModeRemoval(void);
@@ -306,6 +307,7 @@ const struct test winetest_testlist[] =
     { "EditMirroring", func_EditMirroring },
     { "CompositionInputSink", func_CompositionInputSink },
     { "DelegateInput", func_DelegateInput },
+    { "FocusInputLanguage", func_FocusInputLanguage },
     { "FrameChangeUpdateRegion", func_FrameChangeUpdateRegion },
     { "FrameworkExports", func_FrameworkExports },
     { "LayeredHitTest", func_LayeredHitTest },

@@ -533,6 +533,23 @@ W32kGetDefaultKeyLayout(VOID)
     return gpklFallback;
 }
 
+PKL
+IntGetNewThreadKeyboardLayout(VOID)
+{
+    PKL pKL = gspklBaseLayout;
+
+    if (pKL && ghKLSentToShell)
+    {
+        do
+        {
+            if (pKL->hkl == ghKLSentToShell && !(pKL->dwKL_Flags & KL_UNLOAD))
+                return pKL;
+            pKL = pKL->pklNext;
+        } while (pKL != gspklBaseLayout);
+    }
+    return W32kGetDefaultKeyLayout();
+}
+
 /*
  * co_UserInitFallbackKeyLayout
  *

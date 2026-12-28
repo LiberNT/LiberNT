@@ -75,6 +75,7 @@ BOOL NTAPI UserKeyboardPresent(VOID);
 VOID NTAPI UserRefreshKeyboardIndicators(VOID);
 VOID NTAPI UserSendKeyboardControl(ULONG IoControlCode, PVOID Input, ULONG InputLength);
 PKL W32kGetDefaultKeyLayout(VOID);
+PKL IntGetNewThreadKeyboardLayout(VOID);
 VOID co_UserInitFallbackKeyLayout(VOID);
 VOID NTAPI UserProcessKeyboardInput(PKEYBOARD_INPUT_DATA pKeyInput);
 BOOL NTAPI UserSendKeyboardInput(KEYBDINPUT *pKbdInput, BOOL bInjected);
