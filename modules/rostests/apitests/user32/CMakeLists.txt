@@ -282,6 +282,7 @@ list(APPEND SOURCE
     UserHandleGrantAccess.c
     VirtualKey.c
     WaitForInputIdle.c
+    WaitMessage.c
     WaitWinEvent.c
     WindowBand.c
     WindowStationErrors.c
