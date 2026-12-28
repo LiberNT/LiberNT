@@ -8,6 +8,7 @@ extern void func_DxgiSurfaceLength(void);
 extern void func_EngineEvents(void);
 extern void func_MediaBufferWrapper(void);
 extern void func_PluginControl(void);
+extern void func_ResolverFailure(void);
 extern void func_StreamOwnership(void);
 
 const struct test winetest_testlist[] =
@@ -19,6 +20,7 @@ const struct test winetest_testlist[] =
     { "EngineEvents", func_EngineEvents },
     { "MediaBufferWrapper", func_MediaBufferWrapper },
     { "PluginControl", func_PluginControl },
+    { "ResolverFailure", func_ResolverFailure },
     { "StreamOwnership", func_StreamOwnership },
     { 0, 0 }
 };
