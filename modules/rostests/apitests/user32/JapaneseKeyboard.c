@@ -180,10 +180,10 @@ static void TestReleaseOrder(void)
 
 static DWORD WINAPI NewThread(PVOID Vk)
 {
-    return GetKeyState((INT)(ULONG_PTR)Vk) & 0x8001;
+    return GetKeyState((INT)(ULONG_PTR)Vk) & 1;
 }
 
-static UINT GetNewThreadKeyState(WORD Vk)
+static UINT GetAsyncState(WORD Vk)
 {
     HANDLE Thread = CreateThread(NULL, 0, NewThread, (PVOID)(ULONG_PTR)Vk, 0, NULL);
     DWORD State = ~0UL;
@@ -191,7 +191,7 @@ static UINT GetNewThreadKeyState(WORD Vk)
     WaitForSingleObject(Thread, INFINITE);
     GetExitCodeThread(Thread, &State);
     CloseHandle(Thread);
-    return State;
+    return State | (GetAsyncKeyState(Vk) & 0x8000);
 }
 
 static void TestState(void)
@@ -202,14 +202,14 @@ static void TestState(void)
     PressKey(SCAN_KANJI, 0);
     ok_int(GetKeyState(VK_DBE_SBCSCHAR) & 0x8001, 0);
     ok_int(GetKeyState(VK_DBE_DBCSCHAR) & 0x8001, 0x8001);
-    ok_int(GetNewThreadKeyState(VK_DBE_SBCSCHAR), 0);
-    ok_int(GetNewThreadKeyState(VK_DBE_DBCSCHAR), 0x8001);
+    ok_int(GetAsyncState(VK_DBE_SBCSCHAR), 0);
+    ok_int(GetAsyncState(VK_DBE_DBCSCHAR), 0x8001);
 
     PressKey(SCAN_KANA, 0);
     ok_int(GetKeyState(VK_DBE_ALPHANUMERIC) & 0x8001, 0);
     ok_int(GetKeyState(VK_DBE_HIRAGANA) & 0x8001, 0x8001);
-    ok_int(GetNewThreadKeyState(VK_DBE_ALPHANUMERIC), 0);
-    ok_int(GetNewThreadKeyState(VK_DBE_HIRAGANA), 0x8001);
+    ok_int(GetAsyncState(VK_DBE_ALPHANUMERIC), 0);
+    ok_int(GetAsyncState(VK_DBE_HIRAGANA), 0x8001);
     PressKey(SCAN_KANA, 0);
     ok_str(Events, "+F2");
 }
@@ -229,9 +229,9 @@ static void ClearKey(WORD Vk)
 {
     BYTE States[256];
 
-    if (GetNewThreadKeyState(Vk) & 0x8000)
+    if (GetAsyncState(Vk) & 0x8000)
         SendKey(Vk, TRUE);
-    if (GetNewThreadKeyState(Vk) & 1)
+    if (GetAsyncState(Vk) & 1)
     {
         SendKey(Vk, FALSE);
         SendKey(Vk, TRUE);
@@ -240,7 +240,7 @@ static void ClearKey(WORD Vk)
     States[Vk] = 0;
     ok_int(SetKeyboardState(States), TRUE);
     ok_int(GetKeyState(Vk) & 0x8001, 0);
-    ok_int(GetNewThreadKeyState(Vk), 0);
+    ok_int(GetAsyncState(Vk), 0);
 }
 
 static void TestPlainKeys(HKL UsLayout, HKL Layout, const WORD *Keys, UINT Count)
@@ -257,10 +257,10 @@ static void TestPlainKeys(HKL UsLayout, HKL Layout, const WORD *Keys, UINT Count
         Events[0] = 0;
         SendKey(Keys[i], FALSE);
         ok_int(GetKeyState(Keys[i]) & 0x8001, 0x8001);
-        ok_int(GetNewThreadKeyState(Keys[i]), 0x8001);
+        ok_int(GetAsyncState(Keys[i]), 0x8001);
         SendKey(Keys[i], TRUE);
         ok_int(GetKeyState(Keys[i]) & 0x8001, 1);
-        ok_int(GetNewThreadKeyState(Keys[i]), 1);
+        ok_int(GetAsyncState(Keys[i]), 1);
         StringCbPrintfA(Expected, sizeof(Expected), "+%02X -%02X", Keys[i], Keys[i]);
         ok_str(Events, Expected);
         ActivateKeyboardLayout(UsLayout, 0);
