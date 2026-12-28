@@ -14,5 +14,11 @@ host_c_test(NAME kdnet.realtek_transmit SOURCE t_realtek_transmit.c COMPONENT ba
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/kd_enable_extracted.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/kd64/kdenable.c
     FUNCTIONS KdEnableDebuggerWithLock KdDisableDebuggerWithLock)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/kd_lifecycle_extracted.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/kd/kdlifecycle.c
+    FUNCTIONS KdSave KdRestore)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/kd_netio_extracted.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/kd/kdnetio.c
+    FUNCTIONS KdpNetSleep? KdpNetPollBreakIn)
 host_c_test(NAME kdnet.poll_disabled SOURCE t_poll_disabled.c COMPONENT ntoskrnl
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/kd_enable_extracted.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/kd_enable_extracted.h ${CMAKE_CURRENT_BINARY_DIR}/kd_lifecycle_extracted.h
+            ${CMAKE_CURRENT_BINARY_DIR}/kd_netio_extracted.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT})
