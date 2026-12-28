@@ -87,6 +87,30 @@ static BOOL ResolverServersValid;
 static HKEY ResolverServersKey;
 static HANDLE ResolverServersChanged;
 
+BOOL
+WINAPI
+DllMain(HINSTANCE Instance, DWORD Reason, LPVOID Reserved)
+{
+    if (Reason == DLL_PROCESS_ATTACH)
+        DisableThreadLibraryCalls(Instance);
+    else if (Reason == DLL_PROCESS_DETACH && !Reserved)
+    {
+        ResolverServersValid = FALSE;
+        if (ResolverServersKey)
+        {
+            RegCloseKey(ResolverServersKey);
+            ResolverServersKey = NULL;
+        }
+        if (ResolverServersChanged)
+        {
+            CloseHandle(ResolverServersChanged);
+            ResolverServersChanged = NULL;
+        }
+    }
+
+    return TRUE;
+}
+
 static
 VOID
 ResolverStartWinsock(VOID)
