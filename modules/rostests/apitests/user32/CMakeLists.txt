@@ -31,6 +31,7 @@ list(APPEND SOURCE
     CharFuncs.c
     ClassicHiDpi.c
     ClipCursor.c
+    ClipCursorForeground.c
     CompositorWindows.c
     CloseWindow.c
     ConsoleControl.c

@@ -1480,6 +1480,7 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
     PTHREADINFO GroupBuffer[16];
     PTHREADINFO *Group = GroupBuffer;
     ULONG GroupCount, GroupMax, i;
+    BOOL Clipped;
 
     ASSERT(UserIsEnteredExclusive());
     ASSERT(!fThreadExit || !fAttach);
@@ -1551,8 +1552,10 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
               RtlCopyMemory(&NewQueue->CaretInfo,
                             &OldQueue->CaretInfo,
                             sizeof(NewQueue->CaretInfo));
+              Clipped = IntGetSysCursorInfo()->bClipped;
               IntSetFocusMessageQueue(NULL);
               IntSetFocusMessageQueue(NewQueue);
+              IntGetSysCursorInfo()->bClipped = Clipped;
               IntSetForegroundThread(ptiTo);
            }
            else
@@ -1686,8 +1689,10 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
                  OldQueue->spwndActive = 0;
                  if (OldQueue == gpqForeground)
                  {
+                    Clipped = IntGetSysCursorInfo()->bClipped;
                     IntSetFocusMessageQueue(NULL);
                     IntSetFocusMessageQueue(NewQueue);
+                    IntGetSysCursorInfo()->bClipped = Clipped;
                     IntSetForegroundThread(spwndActive->head.pti);
                  }
               }
