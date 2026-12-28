@@ -150,18 +150,6 @@ HANDLE WINAPI FindExecutableImage(PCSTR FileName, PCSTR SymbolPath, PSTR ImageFi
 }
 
 #ifdef __LIBERNT__
-/* LiberNT: SymGetSymbolFile is implemented here while upstream Wine keeps it
- * a stub.  dbghelp consumers such as DynamoRIO drsyms call it to locate the
- * PDB of a module (drsym_module_has_symbols); with the stub the call raises
- * EXCEPTION_WINE_STUB and kills the calling application.
- * Behavior matches Windows 11 as observed in black-box runs: the search only
- * consults the debug record path as-is and the effective symbol path elements
- * (no implicit image directory fallback), and on success SymbolFile receives
- * the fully qualified path of the located file while DbgFile stays empty -
- * the documentation implies the opposite outputs, which the drsyms consumer
- * also notes in its own comments.
- */
-
 static BOOL symgetsym_validate_pdb(PCWSTR candidate, const SYMSRV_INDEX_INFOW *want)
 {
     SYMSRV_INDEX_INFOW info;
@@ -178,7 +166,10 @@ static BOOL symgetsym_validate_pdb(PCWSTR candidate, const SYMSRV_INDEX_INFOW *w
 static BOOL symgetsym_try_candidate(PCWSTR candidate, const SYMSRV_INDEX_INFOW *want,
                                     BOOL validate, PWSTR found, size_t cch)
 {
-    if (GetFileAttributesW(candidate) == INVALID_FILE_ATTRIBUTES) return FALSE;
+    DWORD attributes = GetFileAttributesW(candidate);
+
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return FALSE;
     if (validate && !symgetsym_validate_pdb(candidate, want)) return FALSE;
     if (wcslen(candidate) + 1 > cch) return FALSE;
     wcscpy(found, candidate);
@@ -284,10 +275,13 @@ BOOL WINAPI SymGetSymbolFileW(HANDLE hProcess, PCWSTR SymPath, PCWSTR ImageFile,
         SetLastError(ERROR_FILE_NOT_FOUND);
         return FALSE;
     }
-    /* Windows 11 reports the fully qualified path in SymbolFile and does not
-     * write DbgFile at all, the documentation implies the opposite outputs
-     * (black-box run of the dbghelp apitest on 10.0.26300) */
-    if (SymbolFile && cSymbolFile) lstrcpynW(SymbolFile, found, cSymbolFile);
+    if (SymbolFile && cSymbolFile)
+    {
+        if (wcslen(found) < cSymbolFile)
+            wcscpy(SymbolFile, found);
+        else
+            SymbolFile[0] = 0;
+    }
     return TRUE;
 }
 
@@ -304,7 +298,8 @@ BOOL WINAPI SymGetSymbolFile(HANDLE hProcess, PCSTR SymPath, PCSTR ImageFile, DW
 
     if (SymPath)
     {
-        MultiByteToWideChar(CP_ACP, 0, SymPath, -1, symPathW, ARRAY_SIZE(symPathW));
+        if (!MultiByteToWideChar(CP_ACP, 0, SymPath, -1, symPathW, ARRAY_SIZE(symPathW)))
+            return FALSE;
         symPathPtr = symPathW;
     }
     if (!ImageFile || !MultiByteToWideChar(CP_ACP, 0, ImageFile, -1, imageFileW, ARRAY_SIZE(imageFileW)))
@@ -318,7 +313,14 @@ BOOL WINAPI SymGetSymbolFile(HANDLE hProcess, PCSTR SymPath, PCSTR ImageFile, DW
     if (ret)
     {
         if (SymbolFile && cSymbolFile)
-            WideCharToMultiByte(CP_ACP, 0, symbolFileW, -1, SymbolFile, cSymbolFile, NULL, NULL);
+        {
+            int size = WideCharToMultiByte(CP_ACP, 0, symbolFileW, -1, NULL, 0, NULL, NULL);
+
+            if (!size || (size_t)size > cSymbolFile)
+                SymbolFile[0] = 0;
+            else
+                WideCharToMultiByte(CP_ACP, 0, symbolFileW, -1, SymbolFile, size, NULL, NULL);
+        }
         if (DbgFile && cDbgFile)
             WideCharToMultiByte(CP_ACP, 0, dbgFileW, -1, DbgFile, cDbgFile, NULL, NULL);
     }
