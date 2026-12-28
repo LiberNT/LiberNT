@@ -1,0 +1,207 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ PROJECT:     LiberNT PowerShell modules
+ LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ PURPOSE:     Type extensions of the NetTCPIP module
+ COPYRIGHT:   Copyright 2026 LiberNT
+-->
+<Types>
+  <Type>
+    <Name>Microsoft.Management.Infrastructure.CimInstance#ROOT/StandardCimv2/MSFT_NetIPAddress</Name>
+    <Members>
+      <AliasProperty>
+        <Name>ifIndex</Name>
+        <ReferencedMemberName>InterfaceIndex</ReferencedMemberName>
+      </AliasProperty>
+      <ScriptProperty>
+        <Name>AddressFamily</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['AddressFamily'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPAddress.AddressFamily]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>AddressState</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['AddressState'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPAddress.AddressState]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>PrefixOrigin</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['PrefixOrigin'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPAddress.PrefixOrigin]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>Store</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['Store'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPAddress.Store]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>SuffixOrigin</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['SuffixOrigin'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPAddress.SuffixOrigin]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>Type</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['Type'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPAddress.Type]$v }</GetScriptBlock>
+      </ScriptProperty>
+    </Members>
+  </Type>
+  <Type>
+    <Name>Microsoft.Management.Infrastructure.CimInstance#ROOT/StandardCimv2/MSFT_NetIPInterface</Name>
+    <Members>
+      <AliasProperty>
+        <Name>ifIndex</Name>
+        <ReferencedMemberName>InterfaceIndex</ReferencedMemberName>
+      </AliasProperty>
+      <AliasProperty>
+        <Name>ifAlias</Name>
+        <ReferencedMemberName>InterfaceAlias</ReferencedMemberName>
+      </AliasProperty>
+      <ScriptProperty>
+        <Name>AddressFamily</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['AddressFamily'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.AddressFamily]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>AdvertiseDefaultRoute</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['AdvertiseDefaultRoute'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.AdvertiseDefaultRoute]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>Advertising</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['Advertising'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.Advertising]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>AutomaticMetric</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['AutomaticMetric'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.AutomaticMetric]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>ClampMss</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['ClampMss'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.ClampMss]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>ConnectionState</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['ConnectionState'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.ConnectionState]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>Dhcp</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['Dhcp'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.Dhcp]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>DirectedMacWolPattern</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['DirectedMacWolPattern'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.DirectedMacWolPattern]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>EcnMarking</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['EcnMarking'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.EcnMarking]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>ForceArpNdWolPattern</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['ForceArpNdWolPattern'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.ForceArpNdWolPattern]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>Forwarding</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['Forwarding'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.Forwarding]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>IgnoreDefaultRoutes</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['IgnoreDefaultRoutes'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.IgnoreDefaultRoutes]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>ManagedAddressConfiguration</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['ManagedAddressConfiguration'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.ManagedAddressConfiguration]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>NeighborDiscoverySupported</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['NeighborDiscoverySupported'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.NeighborDiscoverySupported]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>NeighborUnreachabilityDetection</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['NeighborUnreachabilityDetection'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.NeighborUnreachabilityDetection]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>OtherStatefulConfiguration</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['OtherStatefulConfiguration'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.OtherStatefulConfiguration]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>RouterDiscovery</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['RouterDiscovery'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.RouterDiscovery]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>Store</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['Store'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.Store]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>WeakHostReceive</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['WeakHostReceive'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.WeakHostReceive]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>WeakHostSend</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['WeakHostSend'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetIPInterface.WeakHostSend]$v }</GetScriptBlock>
+      </ScriptProperty>
+    </Members>
+  </Type>
+  <Type>
+    <Name>Microsoft.Management.Infrastructure.CimInstance#ROOT/StandardCimv2/MSFT_NetRoute</Name>
+    <Members>
+      <AliasProperty>
+        <Name>ifIndex</Name>
+        <ReferencedMemberName>InterfaceIndex</ReferencedMemberName>
+      </AliasProperty>
+      <ScriptProperty>
+        <Name>AddressFamily</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['AddressFamily'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetRoute.AddressFamily]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>Protocol</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['Protocol'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetRoute.Protocol]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>Publish</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['Publish'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetRoute.Publish]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>State</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['State'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetRoute.State]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>Store</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['Store'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetRoute.Store]$v }</GetScriptBlock>
+      </ScriptProperty>
+    </Members>
+  </Type>
+  <Type>
+    <Name>Microsoft.Management.Infrastructure.CimInstance#ROOT/StandardCimv2/MSFT_NetNeighbor</Name>
+    <Members>
+      <AliasProperty>
+        <Name>ifIndex</Name>
+        <ReferencedMemberName>InterfaceIndex</ReferencedMemberName>
+      </AliasProperty>
+      <ScriptProperty>
+        <Name>AddressFamily</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['AddressFamily'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetNeighbor.AddressFamily]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>State</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['State'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetNeighbor.State]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>Store</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['Store'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetNeighbor.Store]$v }</GetScriptBlock>
+      </ScriptProperty>
+    </Members>
+  </Type>
+  <Type>
+    <Name>Microsoft.Management.Infrastructure.CimInstance#ROOT/StandardCimv2/MSFT_NetTCPConnection</Name>
+    <Members>
+      <ScriptProperty>
+        <Name>AppliedSetting</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['AppliedSetting'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetTCPConnection.AppliedSetting]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>OffloadState</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['OffloadState'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetTCPConnection.OffloadState]$v }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>State</Name>
+        <GetScriptBlock>$v = $this.PSBase.CimInstanceProperties['State'].Value; if ($null -ne $v) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetTCPConnection.State]$v }</GetScriptBlock>
+      </ScriptProperty>
+    </Members>
+  </Type>
+  <Type>
+    <Name>Microsoft.Management.Infrastructure.CimInstance#ROOT/StandardCimv2/MSFT_NetUDPEndpoint</Name>
+    <Members>
+    </Members>
+  </Type>
+</Types>

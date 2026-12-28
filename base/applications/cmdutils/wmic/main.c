@@ -19,6 +19,9 @@
 
 #define COBJMACROS
 
+#ifdef __LIBERNT__
+#include <assert.h>
+#endif
 #include <fcntl.h>
 #include <io.h>
 #include <locale.h>
@@ -43,7 +46,7 @@ static const struct
 }
 alias_map[] =
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { L"baseboard", L"Win32_BaseBoard" },
     { L"bios", L"Win32_BIOS" },
     { L"bootconfig", L"Win32_BootConfiguration" },
@@ -142,7 +145,7 @@ alias_map[] =
 #endif
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static WCHAR *where_clause;
 static const WCHAR *raw_command;
 
@@ -306,7 +309,7 @@ error:
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void convert_to_bstr( VARIANT *v, CIMTYPE type )
 #else
 static void convert_to_bstr( VARIANT *v )
@@ -316,13 +319,13 @@ static void convert_to_bstr( VARIANT *v )
     VARTYPE vt;
 
     /* treat VT_I4 values as unsigned */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (V_VT(v) == VT_I4 && type != CIM_SINT32) V_VT(v) = VT_UI4;
 #else
     if (V_VT(v) == VT_I4) V_VT(v) = VT_UI4;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (V_VT(v) == VT_BOOL)
     {
         vt = VT_BOOL;
@@ -377,6 +380,131 @@ done:
         WINE_FIXME( "Could not convert variant, vt %u.\n", vt );
 }
 
+#ifdef __LIBERNT__
+static BOOL property_listed( const WCHAR *proplist, const WCHAR *name )
+{
+    const WCHAR *ptr = proplist, *end;
+    size_t len = wcslen( name ), token;
+
+    if (!wcscmp( proplist, L"*" )) return TRUE;
+    for (;;)
+    {
+        end = wcschr( ptr, ',' );
+        token = end ? (size_t)(end - ptr) : wcslen( ptr );
+        if (token == len && !wcsnicmp( ptr, name, len )) return TRUE;
+        if (!end) return FALSE;
+        ptr = end + 1;
+    }
+}
+
+static int __cdecl compare_names( const void *a, const void *b )
+{
+    return wcsicmp( *(const BSTR *)a, *(const BSTR *)b );
+}
+
+static ULONG collect_columns( IWbemClassObject *obj, const WCHAR *proplist, BSTR *names, ULONG capacity )
+{
+    ULONG columns = 0;
+    BSTR name;
+
+    IWbemClassObject_BeginEnumeration( obj, WBEM_FLAG_NONSYSTEM_ONLY );
+    while (IWbemClassObject_Next( obj, 0, &name, NULL, NULL, NULL ) == S_OK)
+    {
+        if (!property_listed( proplist, name ))
+        {
+            SysFreeString( name );
+            continue;
+        }
+        if (columns < capacity)
+            names[columns] = name;
+        else
+            SysFreeString( name );
+        columns++;
+    }
+    IWbemClassObject_EndEnumeration( obj );
+    return columns;
+}
+
+static BSTR column_value( IWbemClassObject *obj, const WCHAR *name, VARIANT *v )
+{
+    CIMTYPE type;
+
+    if (FAILED(IWbemClassObject_Get( obj, name, 0, v, &type, NULL )))
+    {
+        VariantInit( v );
+        type = CIM_EMPTY;
+    }
+    convert_to_bstr( v, type );
+    return V_BSTR( v );
+}
+
+/* FIXME: every character counts as one column, Windows counts characters above U+00FF as two */
+static int output_table( IEnumWbemClassObject *result, const WCHAR *proplist )
+{
+    IWbemClassObject *obj;
+    ULONG count, columns, i;
+    BSTR *names;
+    ULONG *widths;
+    VARIANT v;
+
+    IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
+    if (!count) return 0;
+    columns = collect_columns( obj, proplist, NULL, 0 );
+    names = calloc( columns ? columns : 1, sizeof(*names) );
+    widths = calloc( columns ? columns : 1, sizeof(*widths) );
+    if (!names || !widths)
+    {
+        IWbemClassObject_Release( obj );
+        free( names );
+        free( widths );
+        return -1;
+    }
+    count = collect_columns( obj, proplist, names, columns );
+    IWbemClassObject_Release( obj );
+    assert( count == columns );
+    columns = min( count, columns );
+    qsort( names, columns, sizeof(*names), compare_names );
+
+    for (i = 0; i < columns; i++) widths[i] = wcslen( names[i] );
+    IEnumWbemClassObject_Reset( result );
+    for (;;)
+    {
+        IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
+        if (!count) break;
+        for (i = 0; i < columns; i++)
+        {
+            ULONG width = wcslen( column_value( obj, names[i], &v ) );
+
+            widths[i] = max( widths[i], width );
+            VariantClear( &v );
+        }
+        IWbemClassObject_Release( obj );
+    }
+
+    for (i = 0; i < columns; i++) output_text( names[i], widths[i] + 2 );
+    output_newline();
+
+    IEnumWbemClassObject_Reset( result );
+    for (;;)
+    {
+        IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
+        if (!count) break;
+        for (i = 0; i < columns; i++)
+        {
+            output_text( column_value( obj, names[i], &v ), widths[i] + 2 );
+            VariantClear( &v );
+        }
+        output_newline();
+        IWbemClassObject_Release( obj );
+    }
+
+    for (i = 0; i < columns; i++) SysFreeString( names[i] );
+    free( names );
+    free( widths );
+    return 0;
+}
+#endif
+
 static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
 {
     HRESULT hr;
@@ -388,10 +516,14 @@ static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
     WCHAR *proplist = NULL;
     int len, ret = -1;
     IWbemClassObject *obj;
+#ifdef __LIBERNT__
+    ULONG count;
+#else
     ULONG count, width = 0;
+#endif
     VARIANT v;
     int i;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL list = FALSE;
     CIMTYPE type;
 #endif
@@ -421,7 +553,7 @@ static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
         goto done;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         int props = 0;
 
@@ -453,7 +585,7 @@ static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
         output_error( STRING_INVALID_QUERY );
         goto done;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!*proplist)
     {
         free( proplist );
@@ -461,7 +593,7 @@ static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
     }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     len = lstrlenW( class ) + lstrlenW( proplist ) + ARRAY_SIZE(L"SELECT * FROM ");
     if (where_clause) len += lstrlenW( where_clause ) + ARRAY_SIZE(L" WHERE ");
     if (!(query = SysAllocStringLen( NULL, len ))) goto done;
@@ -479,7 +611,7 @@ static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
     hr = IWbemServices_ExecQuery( services, wql, query, flags, NULL, &result );
     if (hr != S_OK) goto done;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (list)
     {
         for (;;)
@@ -503,13 +635,16 @@ static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
     }
 #endif
 
+#ifdef __LIBERNT__
+    ret = output_table( result, proplist );
+#else
     for (;;) /* get column width */
     {
         IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
         if (!count) break;
 
         IWbemClassObject_BeginEnumeration( obj, WBEM_FLAG_NONSYSTEM_ONLY );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         while (IWbemClassObject_Next( obj, 0, &name, &v, &type, NULL ) == S_OK)
         {
             convert_to_bstr( &v, type );
@@ -549,7 +684,7 @@ static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
         IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
         if (!count) break;
         IWbemClassObject_BeginEnumeration( obj, WBEM_FLAG_NONSYSTEM_ONLY );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         while (IWbemClassObject_Next( obj, 0, NULL, &v, &type, NULL ) == S_OK)
         {
             convert_to_bstr( &v, type );
@@ -565,6 +700,7 @@ static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
         IWbemClassObject_Release( obj );
     }
     ret = 0;
+#endif
 
 done:
     if (result) IEnumWbemClassObject_Release( result );
@@ -628,7 +764,7 @@ static int process_args( int argc, WCHAR *argv[] )
     if (++i >= argc)
         goto not_supported;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!wcsicmp( argv[i], L"where" ))
     {
         int first = ++i, len = 0, j;
@@ -657,7 +793,7 @@ static int process_args( int argc, WCHAR *argv[] )
 
     if (!wcsicmp( argv[i], L"get" ))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ++i;
         return query_prop( class, argc - i, argv + i );
 #else
@@ -702,7 +838,7 @@ int __cdecl wmain(int argc, WCHAR *argv[])
                 WCHAR **new_argv;
 
                 if (!(new_argv = CommandLineToArgvW( stripped, &new_argc ))) return 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 raw_command = stripped;
 #endif
                 ret = process_args( new_argc, new_argv );
@@ -715,7 +851,7 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         return ret;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     raw_command = GetCommandLineW();
 #endif
     return process_args( argc - 1, argv + 1 );

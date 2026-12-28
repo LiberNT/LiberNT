@@ -21,6 +21,11 @@ HRESULT d3d12_runtime_validate_heap_properties(const struct d3d12_runtime *runti
     if (!d3d12_runtime_valid_node_mask(runtime, properties->CreationNodeMask) || (properties->VisibleNodeMask
             && !(properties->VisibleNodeMask & (properties->CreationNodeMask ? properties->CreationNodeMask : 1))))
         return E_INVALIDARG;
+    if ((flags & D3D12_HEAP_FLAG_SHARED) && !(flags & D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER)
+            && (properties->Type == D3D12_HEAP_TYPE_UPLOAD || properties->Type == D3D12_HEAP_TYPE_READBACK
+            || (properties->Type == D3D12_HEAP_TYPE_CUSTOM
+            && properties->CPUPageProperty != D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE)))
+        return E_INVALIDARG;
     switch (properties->Type)
     {
         case D3D12_HEAP_TYPE_GPU_UPLOAD:
@@ -58,7 +63,11 @@ HRESULT d3d12_runtime_check_heap(const struct d3d12_runtime *runtime, const D3D1
 
     if (out)
         *out = NULL;
-    if (!desc || !desc->SizeInBytes || (desc->Flags & D3D12_HEAP_FLAG_ALLOW_DISPLAY))
+    if (!desc)
+        return E_INVALIDARG;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
+    if (!desc->SizeInBytes || (desc->Flags & D3D12_HEAP_FLAG_ALLOW_DISPLAY))
         return E_INVALIDARG;
     if (desc->SizeInBytes > ~0ull - D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT)
         return E_INVALIDARG;
@@ -94,6 +103,8 @@ HRESULT d3d12_runtime_check_committed_resource(const struct d3d12_runtime *runti
         return E_INVALIDARG;
     if (out)
         *out = NULL;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
     if (flags & (D3D12_HEAP_FLAG_DENY_BUFFERS | D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES
             | D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES))
         return E_INVALIDARG;
@@ -102,7 +113,7 @@ HRESULT d3d12_runtime_check_committed_resource(const struct d3d12_runtime *runti
     if (desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && desc->Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR
             && !(flags & D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER))
         return E_INVALIDARG;
-    if (FAILED(hr = d3d12_runtime_validate_resource(properties->Type, desc, state, clear_value)))
+    if (FAILED(hr = d3d12_runtime_validate_resource(runtime, properties->Type, flags, desc, state, clear_value)))
     {
         WARN("Invalid committed resource, dimension %u, format %#x, state %#x.\n", desc->Dimension, desc->Format, state);
         return hr;
@@ -115,13 +126,16 @@ HRESULT d3d12_runtime_check_committed_resource(const struct d3d12_runtime *runti
 }
 
 HRESULT d3d12_runtime_check_placed_resource(const struct d3d12_runtime *runtime, BOOL have_heap, D3D12_HEAP_TYPE heap_type,
+        D3D12_HEAP_FLAGS heap_flags,
         const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value, void **out)
 {
     if (out)
         *out = NULL;
     if (!have_heap || !desc)
         return E_INVALIDARG;
-    return d3d12_runtime_validate_resource(heap_type, desc, state, clear_value);
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
+    return d3d12_runtime_validate_resource(runtime, heap_type, heap_flags, desc, state, clear_value);
 }
 
 HRESULT d3d12_runtime_check_reserved_resource(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc,
@@ -131,9 +145,11 @@ HRESULT d3d12_runtime_check_reserved_resource(const struct d3d12_runtime *runtim
         *out = NULL;
     if (!desc)
         return E_INVALIDARG;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
     if (desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && desc->Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE)
         return E_INVALIDARG;
-    return d3d12_runtime_validate_resource(D3D12_HEAP_TYPE_DEFAULT, desc, state, clear_value);
+    return d3d12_runtime_validate_resource(runtime, D3D12_HEAP_TYPE_DEFAULT, D3D12_HEAP_FLAG_NONE, desc, state, clear_value);
 }
 
 UINT64 d3d12_resource_default_alignment(const D3D12_RESOURCE_DESC *desc)

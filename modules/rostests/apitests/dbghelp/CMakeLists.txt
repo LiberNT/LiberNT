@@ -7,7 +7,10 @@ include_directories(
 
 list(APPEND SOURCE
     LegacyHelpers.c
+    MiniDumpModules.c
+    MiniDumpSelf.c
     MiniDumpSnapshot.c
+    MiniDumpThreads.c
     pdb.c
     TypeFromName.c
     data.c

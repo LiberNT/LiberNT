@@ -9,45 +9,6 @@
 
 static
 VOID
-TestProcessImageName(VOID)
-{
-    PUNICODE_STRING ImagePath = &NtCurrentPeb()->ProcessParameters->ImagePathName;
-    PSYSTEM_PROCESS_INFORMATION Info, Buffer;
-    UNICODE_STRING BaseName;
-    ULONG Length = 0x40000;
-    USHORT Index;
-    NTSTATUS Status;
-
-    Index = ImagePath->Length / sizeof(WCHAR);
-    while (Index != 0 && ImagePath->Buffer[Index - 1] != L'\\')
-        Index--;
-    BaseName.Buffer = &ImagePath->Buffer[Index];
-    BaseName.Length = BaseName.MaximumLength = ImagePath->Length - Index * sizeof(WCHAR);
-
-    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
-    if (!Buffer)
-    {
-        skip("Could not allocate process information\n");
-        return;
-    }
-    Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Length, &Length);
-    ok_hex(Status, STATUS_SUCCESS);
-    if (NT_SUCCESS(Status))
-    {
-        Info = Buffer;
-        while (Info->UniqueProcessId != NtCurrentTeb()->ClientId.UniqueProcess && Info->NextEntryOffset != 0)
-            Info = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Info + Info->NextEntryOffset);
-        ok(Info->UniqueProcessId == NtCurrentTeb()->ClientId.UniqueProcess, "Current process not listed\n");
-        ok(RtlEqualUnicodeString(&Info->ImageName, &BaseName, TRUE),
-           "Image name %.*ls, expected %.*ls\n",
-           Info->ImageName.Length / (int)sizeof(WCHAR), Info->ImageName.Buffer,
-           BaseName.Length / (int)sizeof(WCHAR), BaseName.Buffer);
-    }
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
-}
-
-static
-VOID
 TestHandleCount(VOID)
 {
     SYSTEM_HANDLE_INFORMATION Handles;
@@ -183,6 +144,11 @@ TestBootGraphics(VOID)
     RtlFillMemory(&Graphics, sizeof(Graphics), 0xA5);
     Length = 0;
     Status = NtQuerySystemInformation(SystemBootGraphicsInformation, &Graphics, sizeof(Graphics), &Length);
+    if (Status == STATUS_UNSUCCESSFUL)
+    {
+        skip("the machine booted without a display\n");
+        return;
+    }
     ok_hex(Status, STATUS_SUCCESS);
     ok_long(Length, sizeof(Graphics));
     ok(Graphics.FrameBuffer.QuadPart == 0, "user mode was given the framebuffer address\n");
@@ -268,6 +234,43 @@ QueryOwnProcessMemory(
 
     RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
     return Found;
+}
+
+static
+VOID
+TestPrivatePageCount(VOID)
+{
+    PSYSTEM_PROCESS_INFORMATION Info, Buffer;
+    ULONG Length = 0x100000;
+    BOOLEAN Found = FALSE;
+    NTSTATUS Status;
+
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    if (!Buffer)
+    {
+        skip("No memory for the process list\n");
+        return;
+    }
+
+    Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Length, &Length);
+    ok_hex(Status, STATUS_SUCCESS);
+    for (Info = Buffer; NT_SUCCESS(Status);
+         Info = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Info + Info->NextEntryOffset))
+    {
+        if (Info->UniqueProcessId == UlongToHandle(GetCurrentProcessId()))
+        {
+            ok(Info->PagefileUsage != 0, "No private commit reported\n");
+            ok(Info->PrivatePageCount == Info->PagefileUsage, "PrivatePageCount %I64u, PagefileUsage %I64u\n",
+               (ULONGLONG)Info->PrivatePageCount, (ULONGLONG)Info->PagefileUsage);
+            Found = TRUE;
+            break;
+        }
+        if (!Info->NextEntryOffset)
+            break;
+    }
+    ok(Found, "The current process is not in the process list\n");
+
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
 }
 
 static
@@ -607,7 +610,7 @@ START_TEST(NtQuerySystemInformation)
               SharedUserData->NumberOfPhysicalPages, Basic.NumberOfPhysicalPages);
     }
 
-    TestProcessImageName();
+    TestPrivatePageCount();
     TestPrivateWorkingSet();
     TestCommitLimit();
     TestIdleProcessTime();

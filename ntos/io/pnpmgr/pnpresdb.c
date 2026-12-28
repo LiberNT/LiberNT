@@ -358,6 +358,7 @@ IopResDbCheck(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_N
     BOOLEAN found = FALSE;
     UINT64 Start = 0, Length = 0;
     BOOLEAN Report = FALSE;
+    CM_PARTIAL_RESOURCE_DESCRIPTOR Captured;
     CM_PARTIAL_RESOURCE_DESCRIPTOR Other;
     PDEVICE_OBJECT OtherPdo = NULL;
     PVOID OtherClaimant = NULL;
@@ -375,6 +376,9 @@ IopResDbCheck(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_N
 
     if (!IopResDbReady || !IopResClassFromType(Candidate->Type, &cls))
         return FALSE;
+
+    Captured = *Candidate;
+    Candidate = &Captured;
 
     KeAcquireSpinLock(&IopResBuckets[cls].Lock, &irql);
     for (le = IopResBuckets[cls].List.Flink; le != &IopResBuckets[cls].List; le = le->Flink)

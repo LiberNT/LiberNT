@@ -6,7 +6,8 @@ list(APPEND SOURCE
 add_library(d3d10core MODULE
     ${SOURCE}
     version.rc
-    ${CMAKE_CURRENT_BINARY_DIR}/d3d10core.def)
+    ${CMAKE_CURRENT_BINARY_DIR}/d3d10core.def
+    ${CMAKE_CURRENT_BINARY_DIR}/d3d10core_stubs.c)
 
 set_module_type(d3d10core win32dll)
 target_compile_definitions(d3d10core PRIVATE __WINESRC__)

@@ -22,6 +22,12 @@
 
 #include "windef.h"
 #include "winbase.h"
+#ifdef __LIBERNT__
+#include "winternl.h"
+#include "in6addr.h"
+#include "inaddr.h"
+#include "ip2string.h"
+#endif
 #include "winnls.h"
 #define CERT_CHAIN_PARA_HAS_EXTRA_FIELDS
 #define CERT_REVOCATION_PARA_HAS_EXTRA_FIELDS
@@ -121,7 +127,11 @@ HCERTCHAINENGINE CRYPT_CreateChainEngine(HCERTSTORE root, DWORD system_store, co
     if (root) {
         root = CertDuplicateStore(root);
     } else {
+#ifdef __LIBERNT__
+        if(config->cbSize >= FIELD_OFFSET(CERT_CHAIN_ENGINE_CONFIG, dwExclusiveFlags) && config->hExclusiveRoot)
+#else
         if(config->cbSize >= sizeof(CERT_CHAIN_ENGINE_CONFIG) && config->hExclusiveRoot)
+#endif
             root = CertDuplicateStore(config->hExclusiveRoot);
         else if (config->hRestrictedRoot)
             root = CertDuplicateStore(config->hRestrictedRoot);
@@ -258,8 +268,13 @@ BOOL WINAPI CertCreateCertificateChainEngine(PCERT_CHAIN_ENGINE_CONFIG pConfig,
     TRACE("MaximumCachedCertificates %lu\n", pConfig->MaximumCachedCertificates);
     TRACE("CycleDetectionModulus %lu\n", pConfig->CycleDetectionModulus);
     if (pConfig->cbSize != sizeof(CERT_CHAIN_ENGINE_CONFIG_NO_EXCLUSIVE_ROOT) &&
+#ifdef __LIBERNT__
+        (pConfig->cbSize < sizeof(CERT_CHAIN_ENGINE_CONFIG_NO_EXCLUSIVE_FLAGS) ||
+         pConfig->cbSize > sizeof(CERT_CHAIN_ENGINE_CONFIG)))
+#else
         pConfig->cbSize != sizeof(CERT_CHAIN_ENGINE_CONFIG_NO_EXCLUSIVE_FLAGS) &&
         pConfig->cbSize != sizeof(CERT_CHAIN_ENGINE_CONFIG))
+#endif
     {
         SetLastError(E_INVALIDARG);
         return FALSE;
@@ -849,6 +864,10 @@ static BOOL dns_name_matches(LPCWSTR constraint, LPCWSTR name,
     {
         match = !lstrcmpiW(name + lstrlenW(name) - lstrlenW(constraint),
          constraint);
+#ifdef __LIBERNT__
+        if (match && constraint[0] && constraint[0] != '.')
+            match = name[lstrlenW(name) - lstrlenW(constraint) - 1] == '.';
+#else
         if (match)
         {
             BOOL dot = FALSE;
@@ -864,6 +883,7 @@ static BOOL dns_name_matches(LPCWSTR constraint, LPCWSTR name,
                     dot = TRUE;
             match = dot;
         }
+#endif
     }
     /* else:  name is too short, no match */
 
@@ -974,8 +994,10 @@ static BOOL alt_name_matches(const CERT_ALT_NAME_ENTRY *name,
              CERT_TRUST_HAS_NOT_SUPPORTED_NAME_CONSTRAINT;
         }
     }
+#ifndef __LIBERNT__
     else if (present)
         *present = FALSE;
+#endif
     return match;
 }
 
@@ -1926,7 +1948,7 @@ static BOOL CRYPT_IsCertVersionValid(PCCERT_CONTEXT cert)
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void CRYPT_SetPreferredIssuerStatus(PCERT_SIMPLE_CHAIN chain)
 {
     BOOL all = TRUE;
@@ -2024,8 +2046,13 @@ static void CRYPT_CheckSimpleChain(CertificateChainEngine *engine,
                 chain->rgpElement[i]->TrustStatus.dwErrorStatus |=
                  CERT_TRUST_INVALID_BASIC_CONSTRAINTS;
         }
+#ifdef __LIBERNT__
+        if (!CRYPT_KeyUsageValid(engine, chain->rgpElement[i]->pCertContext,
+         isRoot, i != 0 || constraints.fCA, i))
+#else
         if (!CRYPT_KeyUsageValid(engine, chain->rgpElement[i]->pCertContext,
          isRoot, constraints.fCA, i))
+#endif
             chain->rgpElement[i]->TrustStatus.dwErrorStatus |=
              CERT_TRUST_IS_NOT_VALID_FOR_USAGE;
         if (CRYPT_IsSimpleChainCyclic(chain))
@@ -2055,12 +2082,12 @@ static void CRYPT_CheckSimpleChain(CertificateChainEngine *engine,
         CRYPT_CheckRootCert(engine->hRoot, rootElement);
     }
     CRYPT_CombineTrustStatus(&chain->TrustStatus, &rootElement->TrustStatus);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CRYPT_SetPreferredIssuerStatus(chain);
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL CRYPT_IsSameCert(const CERT_CONTEXT *cert, const CERT_CONTEXT *other)
 {
     return cert->cbCertEncoded == other->cbCertEncoded &&
@@ -2148,7 +2175,7 @@ static PCCERT_CONTEXT CRYPT_FindIssuer(const CertificateChainEngine *engine, con
     DWORD size;
     BOOL res;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     issuer = CRYPT_FindPreferredIssuer(cert, store, type, para, prev_issuer);
     if (prev_issuer) CertFreeCertificateContext(prev_issuer);
 #else
@@ -2800,7 +2827,7 @@ typedef struct _CERT_CHAIN_PARA_NO_EXTRA_FIELDS {
     CERT_USAGE_MATCH RequestedUsage;
 } CERT_CHAIN_PARA_NO_EXTRA_FIELDS;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define CHAIN_DEFAULT_ACCUMULATIVE_URL_TIMEOUT 20000
 #endif
 
@@ -2857,7 +2884,7 @@ static void CRYPT_VerifyChainRevocation(const CertificateChainEngine *engine,
             revocationPara.dwFreshnessTime =
              pChainPara->dwRevocationFreshnessTime;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* FIXME: Windows 11 spends 27-28 s on a single unreachable CRL URL of a chain built without a timeout; LiberNT spends the 15 s per-URL default */
         if (!revocationPara.dwUrlRetrievalTimeout)
             revocationPara.dwUrlRetrievalTimeout = engine->dwUrlRetrievalTimeout;
@@ -2893,13 +2920,13 @@ static void CRYPT_VerifyChainRevocation(const CertificateChainEngine *engine,
 
                     switch (revocationStatus.dwError)
                     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     case CRYPT_E_NO_REVOCATION_CHECK:
                         error = CERT_TRUST_REVOCATION_STATUS_UNKNOWN;
                         break;
 #endif
                     case CRYPT_E_REVOCATION_OFFLINE:
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                     case CRYPT_E_NO_REVOCATION_CHECK:
 #endif
                     case CRYPT_E_NO_REVOCATION_DLL:
@@ -3063,7 +3090,7 @@ static void dump_chain_para(const CERT_CHAIN_PARA *pChainPara)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Microsoft Trusted Root Program NotBefore: a root distrusts what it issued
  * after CERT_NOT_BEFORE_FILETIME_PROP_ID, for the usages listed in
  * CERT_NOT_BEFORE_ENHKEY_USAGE_PROP_ID, or entirely when that list is absent. */
@@ -3155,7 +3182,11 @@ BOOL WINAPI CertGetCertificateChain(HCERTCHAINENGINE hChainEngine,
         SetLastError(E_INVALIDARG);
         return FALSE;
     }
+#ifdef __LIBERNT__
+    if (!pCertContext->pCertInfo->SignatureAlgorithm.pszObjId || !*pCertContext->pCertInfo->SignatureAlgorithm.pszObjId)
+#else
     if (!pCertContext->pCertInfo->SignatureAlgorithm.pszObjId)
+#endif
     {
         SetLastError(ERROR_INVALID_DATA);
         return FALSE;
@@ -3189,7 +3220,7 @@ BOOL WINAPI CertGetCertificateChain(HCERTCHAINENGINE hChainEngine,
         CRYPT_VerifyChainRevocation(engine, pChain, pTime, hAdditionalStore,
          pChainPara, dwFlags);
         CRYPT_CheckUsages(pChain, pChainPara);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         CRYPT_CheckRootNotBefore(pChain, pChainPara);
 #endif
         TRACE_(chain)("error status: %08lx\n",
@@ -3271,7 +3302,7 @@ static BOOL find_chain_first_element_with_error(PCCERT_CHAIN_CONTEXT chain, DWOR
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void find_unknown_revocation(PCCERT_CHAIN_CONTEXT chain, DWORD checks,
  PCERT_CHAIN_POLICY_STATUS status)
 {
@@ -3303,7 +3334,89 @@ static void find_unknown_revocation(PCCERT_CHAIN_CONTEXT chain, DWORD checks,
     }
 }
 
-#endif
+struct policy_error
+{
+    DWORD errors;
+    DWORD ignore;
+    DWORD result;
+};
+
+static BOOL find_policy_error(PCCERT_CHAIN_CONTEXT chain, DWORD errors,
+ DWORD checks, const struct policy_error *table, DWORD count,
+ PCERT_CHAIN_POLICY_STATUS status)
+{
+    DWORD i, j;
+
+    status->lChainIndex = status->lElementIndex = -1;
+    status->dwError = NO_ERROR;
+    for (i = 0; i < count; i++)
+    {
+        if (!(errors & table[i].errors) || checks & table[i].ignore)
+            continue;
+        status->dwError = table[i].result;
+        if (table[i].errors & (CERT_TRUST_IS_PARTIAL_CHAIN | CERT_TRUST_IS_CYCLIC))
+        {
+            status->lChainIndex = 0;
+            for (j = 0; j < chain->cChain; j++)
+                if (chain->rgpChain[j]->TrustStatus.dwErrorStatus & table[i].errors)
+                {
+                    status->lChainIndex = j;
+                    break;
+                }
+        }
+        else
+            find_element_with_error(chain, table[i].errors, &status->lChainIndex,
+             &status->lElementIndex);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+#define CERT_TRUST_NAME_CONSTRAINT_ERRORS (CERT_TRUST_INVALID_NAME_CONSTRAINTS | \
+ CERT_TRUST_HAS_NOT_SUPPORTED_NAME_CONSTRAINT | \
+ CERT_TRUST_HAS_NOT_DEFINED_NAME_CONSTRAINT | \
+ CERT_TRUST_HAS_NOT_PERMITTED_NAME_CONSTRAINT | \
+ CERT_TRUST_HAS_EXCLUDED_NAME_CONSTRAINT)
+
+static const struct policy_error base_policy_errors[] =
+{
+    { CERT_TRUST_IS_NOT_SIGNATURE_VALID, 0, TRUST_E_CERT_SIGNATURE },
+    { CERT_TRUST_IS_CYCLIC, 0, CERT_E_CHAINING },
+    { CERT_TRUST_IS_UNTRUSTED_ROOT, CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG,
+      CERT_E_UNTRUSTEDROOT },
+    { CERT_TRUST_IS_PARTIAL_CHAIN, CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG,
+      CERT_E_CHAINING },
+    { CERT_TRUST_IS_REVOKED, 0, CRYPT_E_REVOKED },
+    { CERT_TRUST_IS_NOT_VALID_FOR_USAGE,
+      CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG, CERT_E_WRONG_USAGE },
+    { CERT_TRUST_IS_NOT_TIME_VALID,
+      CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG, CERT_E_EXPIRED },
+    { CERT_TRUST_NAME_CONSTRAINT_ERRORS,
+      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG, CERT_E_INVALID_NAME },
+    { CERT_TRUST_INVALID_POLICY_CONSTRAINTS | CERT_TRUST_NO_ISSUANCE_CHAIN_POLICY,
+      CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG, CERT_E_INVALID_POLICY },
+    { CERT_TRUST_INVALID_BASIC_CONSTRAINTS,
+      CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG,
+      TRUST_E_BASIC_CONSTRAINTS },
+    { CERT_TRUST_HAS_NOT_SUPPORTED_CRITICAL_EXT,
+      CERT_CHAIN_POLICY_IGNORE_NOT_SUPPORTED_CRITICAL_EXT_FLAG,
+      CERT_E_CRITICAL },
+};
+
+static BOOL WINAPI verify_base_policy(LPCSTR szPolicyOID,
+ PCCERT_CHAIN_CONTEXT pChainContext, PCERT_CHAIN_POLICY_PARA pPolicyPara,
+ PCERT_CHAIN_POLICY_STATUS pPolicyStatus)
+{
+    DWORD checks = pPolicyPara ? pPolicyPara->dwFlags : 0;
+
+    if (!find_policy_error(pChainContext,
+     pChainContext->TrustStatus.dwErrorStatus, checks, base_policy_errors,
+     ARRAY_SIZE(base_policy_errors), pPolicyStatus) &&
+     pChainContext->TrustStatus.dwErrorStatus & CERT_TRUST_REVOCATION_STATUS_UNKNOWN)
+        find_unknown_revocation(pChainContext, checks, pPolicyStatus);
+    return TRUE;
+}
+#else
 static BOOL WINAPI verify_base_policy(LPCSTR szPolicyOID,
  PCCERT_CHAIN_CONTEXT pChainContext, PCERT_CHAIN_POLICY_PARA pPolicyPara,
  PCERT_CHAIN_POLICY_STATUS pPolicyStatus)
@@ -3339,17 +3452,6 @@ static BOOL WINAPI verify_base_policy(LPCSTR szPolicyOID,
          CERT_TRUST_IS_UNTRUSTED_ROOT, &pPolicyStatus->lChainIndex,
          &pPolicyStatus->lElementIndex);
     }
-#ifdef __REACTOS__
-    if (!pPolicyStatus->dwError &&
-     pChainContext->TrustStatus.dwErrorStatus & CERT_TRUST_IS_PARTIAL_CHAIN &&
-     !(checks & CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG))
-    {
-        pPolicyStatus->dwError = CERT_E_CHAINING;
-        find_element_with_error(pChainContext,
-         CERT_TRUST_IS_PARTIAL_CHAIN, &pPolicyStatus->lChainIndex,
-         &pPolicyStatus->lElementIndex);
-    }
-#endif
     if (!pPolicyStatus->dwError &&
      pChainContext->TrustStatus.dwErrorStatus & CERT_TRUST_IS_NOT_TIME_VALID &&
      !(checks & CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG))
@@ -3379,13 +3481,9 @@ static BOOL WINAPI verify_base_policy(LPCSTR szPolicyOID,
          CERT_TRUST_HAS_NOT_SUPPORTED_CRITICAL_EXT, &pPolicyStatus->lChainIndex,
          &pPolicyStatus->lElementIndex);
     }
-#ifdef __REACTOS__
-    if (!pPolicyStatus->dwError &&
-     pChainContext->TrustStatus.dwErrorStatus & CERT_TRUST_REVOCATION_STATUS_UNKNOWN)
-        find_unknown_revocation(pChainContext, checks, pPolicyStatus);
-#endif
     return TRUE;
 }
+#endif
 
 static BYTE msTestPubKey1[] = {
 0x30,0x47,0x02,0x40,0x81,0x55,0x22,0xb9,0x8a,0xa4,0x6f,0xed,0xd6,0xe7,0xd9,
@@ -3416,8 +3514,15 @@ static BOOL WINAPI verify_authenticode_policy(LPCSTR szPolicyOID,
  PCCERT_CHAIN_CONTEXT pChainContext, PCERT_CHAIN_POLICY_PARA pPolicyPara,
  PCERT_CHAIN_POLICY_STATUS pPolicyStatus)
 {
+#ifdef __LIBERNT__
+    CERT_CHAIN_POLICY_PARA basePara = { sizeof(basePara), pPolicyPara ?
+     pPolicyPara->dwFlags & ~CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG : 0 };
+    BOOL ret = verify_base_policy(szPolicyOID, pChainContext, &basePara,
+     pPolicyStatus);
+#else
     BOOL ret = verify_base_policy(szPolicyOID, pChainContext, pPolicyPara,
      pPolicyStatus);
+#endif
     AUTHENTICODE_EXTRA_CERT_CHAIN_POLICY_PARA *extraPara = NULL;
 
     if (pPolicyPara)
@@ -3450,7 +3555,9 @@ static BOOL WINAPI verify_authenticode_policy(LPCSTR szPolicyOID,
         if (isMSTestRoot)
             pPolicyStatus->dwError = CERT_E_UNTRUSTEDTESTROOT;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    if (ret && pPolicyStatus->dwError == CRYPT_E_REVOKED)
+        pPolicyStatus->dwError = CERT_E_REVOKED;
     if (ret && (pPolicyStatus->dwError == CRYPT_E_NO_REVOCATION_CHECK ||
      pPolicyStatus->dwError == CRYPT_E_REVOCATION_OFFLINE))
     {
@@ -3503,6 +3610,17 @@ static BOOL match_dns_to_subject_alt_name(const CERT_EXTENSION *ext,
      &subjectName, &size))
     {
         DWORD i;
+#ifdef __LIBERNT__
+        union { IN_ADDR v4; IN6_ADDR v6; } address;
+        const WCHAR *end;
+        DWORD address_size = 0;
+
+        /* An iPAddress alternative name contains the network-order bytes. */
+        if (!RtlIpv4StringToAddressW(server_name, TRUE, &end, &address.v4) && !*end)
+            address_size = sizeof(address.v4);
+        else if (!RtlIpv6StringToAddressW(server_name, &end, &address.v6) && !*end)
+            address_size = sizeof(address.v6);
+#endif
 
         /* RFC 5280 states that multiple instances of each name type may exist,
          * in section 4.2.1.6:
@@ -3513,6 +3631,16 @@ static BOOL match_dns_to_subject_alt_name(const CERT_EXTENSION *ext,
          */
         for (i = 0; !matches && i < subjectName->cAltEntry; i++)
         {
+#ifdef __LIBERNT__
+            const CERT_ALT_NAME_ENTRY *entry = &subjectName->rgAltEntry[i];
+
+            if (entry->dwAltNameChoice == CERT_ALT_NAME_IP_ADDRESS)
+            {
+                matches = address_size && entry->IPAddress.cbData == address_size &&
+                          !memcmp(entry->IPAddress.pbData, &address, address_size);
+                continue;
+            }
+#endif
             if (subjectName->rgAltEntry[i].dwAltNameChoice ==
              CERT_ALT_NAME_DNS_NAME)
             {
@@ -3789,12 +3917,41 @@ static void dump_ssl_extra_chain_policy_para(HTTPSPolicyCallbackData *sslPara)
     }
 }
 
+#ifdef __LIBERNT__
+static const struct policy_error ssl_policy_errors[] =
+{
+    { CERT_TRUST_IS_NOT_SIGNATURE_VALID, 0, TRUST_E_CERT_SIGNATURE },
+    { CERT_TRUST_IS_UNTRUSTED_ROOT, CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG,
+      CERT_E_UNTRUSTEDROOT },
+    { CERT_TRUST_IS_PARTIAL_CHAIN, CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG,
+      CERT_E_UNTRUSTEDROOT },
+    { CERT_TRUST_IS_CYCLIC, 0, CERT_E_UNTRUSTEDROOT },
+    { CERT_TRUST_IS_REVOKED, 0, CRYPT_E_REVOKED },
+    { CERT_TRUST_IS_NOT_VALID_FOR_USAGE,
+      CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG, CERT_E_WRONG_USAGE },
+    { CERT_TRUST_IS_NOT_TIME_VALID,
+      CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG, CERT_E_EXPIRED },
+    { CERT_TRUST_NAME_CONSTRAINT_ERRORS,
+      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG, CERT_E_CN_NO_MATCH },
+    { CERT_TRUST_INVALID_POLICY_CONSTRAINTS | CERT_TRUST_NO_ISSUANCE_CHAIN_POLICY,
+      CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG, CERT_E_PURPOSE },
+    { CERT_TRUST_INVALID_BASIC_CONSTRAINTS,
+      CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG, CERT_E_ROLE },
+    { CERT_TRUST_HAS_NOT_SUPPORTED_CRITICAL_EXT,
+      CERT_CHAIN_POLICY_IGNORE_NOT_SUPPORTED_CRITICAL_EXT_FLAG,
+      CERT_E_CRITICAL },
+};
+#endif
+
 static BOOL WINAPI verify_ssl_policy(LPCSTR szPolicyOID,
  PCCERT_CHAIN_CONTEXT pChainContext, PCERT_CHAIN_POLICY_PARA pPolicyPara,
  PCERT_CHAIN_POLICY_STATUS pPolicyStatus)
 {
     HTTPSPolicyCallbackData *sslPara = NULL;
     DWORD checks = 0, baseChecks = 0;
+#ifdef __LIBERNT__
+    DWORD errors;
+#endif
 
     if (pPolicyPara)
     {
@@ -3805,6 +3962,27 @@ static BOOL WINAPI verify_ssl_policy(LPCSTR szPolicyOID,
         dump_ssl_extra_chain_policy_para(sslPara);
     if (sslPara && sslPara->cbSize >= sizeof(HTTPSPolicyCallbackData))
         checks = sslPara->fdwChecks;
+#ifdef __LIBERNT__
+    errors = pChainContext->TrustStatus.dwErrorStatus;
+    if (checks & SECURITY_FLAG_IGNORE_UNKNOWN_CA)
+        baseChecks |= CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG;
+    if (checks & SECURITY_FLAG_IGNORE_CERT_DATE_INVALID)
+        baseChecks |= CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG;
+    if (checks & SECURITY_FLAG_IGNORE_WRONG_USAGE)
+        baseChecks |= CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG;
+    if (checks & SECURITY_FLAG_IGNORE_CERT_CN_INVALID)
+        baseChecks |= CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG;
+    if (checks & SECURITY_FLAG_IGNORE_REVOCATION)
+        errors &= ~(CERT_TRUST_IS_REVOKED | CERT_TRUST_REVOCATION_STATUS_UNKNOWN);
+    if (!find_policy_error(pChainContext, errors, baseChecks, ssl_policy_errors,
+     ARRAY_SIZE(ssl_policy_errors), pPolicyStatus) &&
+     errors & CERT_TRUST_REVOCATION_STATUS_UNKNOWN &&
+     !(baseChecks & CERT_CHAIN_POLICY_IGNORE_END_REV_UNKNOWN_FLAG) &&
+     find_chain_first_element_with_error(pChainContext,
+     CERT_TRUST_REVOCATION_STATUS_UNKNOWN, &pPolicyStatus->lChainIndex,
+     &pPolicyStatus->lElementIndex))
+        pPolicyStatus->dwError = CRYPT_E_REVOCATION_OFFLINE;
+#else
     pPolicyStatus->lChainIndex = pPolicyStatus->lElementIndex = -1;
     if (pChainContext->TrustStatus.dwErrorStatus &
      CERT_TRUST_IS_NOT_SIGNATURE_VALID)
@@ -3878,6 +4056,7 @@ static BOOL WINAPI verify_ssl_policy(LPCSTR szPolicyOID,
     }
     else
         pPolicyStatus->dwError = NO_ERROR;
+#endif
     /* We only need bother checking whether the name in the end certificate
      * matches if the chain is otherwise okay.
      */
@@ -4125,7 +4304,7 @@ static BOOL WINAPI verify_ms_root_policy(LPCSTR szPolicyOID,
     if (isMSRoot)
         pPolicyStatus->dwError = 0;
     else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         pPolicyStatus->dwError = CERT_E_UNTRUSTEDROOT;
         pPolicyStatus->lChainIndex = pChainContext->cChain - 1;

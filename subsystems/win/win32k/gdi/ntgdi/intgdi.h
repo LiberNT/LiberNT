@@ -91,13 +91,16 @@ IntGdiCreateDC(PUNICODE_STRING Driver,
 /* Stock objects */
 
 VOID FASTCALL
-IntSetSysColors(UINT nColors, CONST INT *Elements, CONST COLORREF *Colors, BOOL UpdateDefaults);
+IntSetSysColors(UINT nColors, CONST INT *Elements, CONST COLORREF *Colors, FLONG Tables);
 
 HGDIOBJ FASTCALL
 IntGetSysColorBrush(INT Object);
 
 DWORD FASTCALL
 IntGetSysColor(INT nIndex);
+
+DWORD FASTCALL
+IntGetDefaultSysColor(INT nIndex);
 
 /* Other Stuff */
 
@@ -201,3 +204,7 @@ BOOL FASTCALL IntFillEllipse( PDC dc, INT XLeft, INT YLeft, INT Width, INT Heigh
 BOOL FASTCALL IntDrawEllipse( PDC dc, INT XLeft, INT YLeft, INT Width, INT Height, PBRUSH pbrush);
 BOOL FASTCALL IntFillRoundRect( PDC dc, INT Left, INT Top, INT Right, INT Bottom, INT Wellipse, INT Hellipse, PBRUSH pbrush);
 BOOL FASTCALL IntDrawRoundRect( PDC dc, INT Left, INT Top, INT Right, INT Bottom, INT Wellipse, INT Hellipse, PBRUSH pbrush);
+
+BOOL
+FASTCALL
+IntGdiCopyWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc);

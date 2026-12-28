@@ -131,17 +131,28 @@ static void destroy_test_window()
     UnhookWindowsHookEx(hMouseHook);
 }
 
-static void TmeStartTracking(HWND hwnd, DWORD Flags)
+static void TmeStartTrackingTime(HWND hwnd, DWORD Flags, DWORD HoverTime)
 {
     TRACKMOUSEEVENT tme;
     tme.cbSize = sizeof(tme);
     tme.dwFlags = Flags;
     tme.hwndTrack  = hwnd;
-    tme.dwHoverTime = 1;
+    tme.dwHoverTime = HoverTime;
     if(!TrackMouseEvent(&tme))
     {
         trace("failed!\n");
     }
+}
+
+static void TmeStartTracking(HWND hwnd, DWORD Flags)
+{
+    TmeStartTrackingTime(hwnd, Flags, 1);
+}
+
+/* Tracking whose hover can not end while the test runs */
+static void TmeStartLongTracking(HWND hwnd, DWORD Flags)
+{
+    TmeStartTrackingTime(hwnd, Flags, USER_TIMER_MAXIMUM);
 }
 
 DWORD TmeQuery(HWND hwnd)
@@ -160,8 +171,8 @@ DWORD TmeQuery(HWND hwnd)
     }
 
 #define MOVE_CURSOR(x,y) mouse_event(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE ,                           \
-                                     x*(65535/GetSystemMetrics(SM_CXVIRTUALSCREEN)),                     \
-                                     y*(65535/GetSystemMetrics(SM_CYVIRTUALSCREEN)) , 0,0);
+                                     x*(65535/GetSystemMetrics(SM_CXSCREEN)),                            \
+                                     y*(65535/GetSystemMetrics(SM_CYSCREEN)) , 0,0);
 
 /* the mouse moves over hwnd2 */
 static MSG_ENTRY mousemove2_chain[]={
@@ -315,10 +326,10 @@ void Test_TrackMouseEvent()
     COMPARE_CACHE(empty_chain);
 
     /* Begin tracking mouse events for hWnd2 */
-    TmeStartTracking(hWnd2, TME_HOVER|TME_LEAVE);
-    TmeStartTracking(hWnd2, TME_HOVER|TME_LEAVE);
-    TmeStartTracking(hWnd2, TME_HOVER|TME_LEAVE);
-    TmeStartTracking(hWnd2, TME_HOVER|TME_LEAVE);
+    TmeStartLongTracking(hWnd2, TME_HOVER|TME_LEAVE);
+    TmeStartLongTracking(hWnd2, TME_HOVER|TME_LEAVE);
+    TmeStartLongTracking(hWnd2, TME_HOVER|TME_LEAVE);
+    TmeStartLongTracking(hWnd2, TME_HOVER|TME_LEAVE);
     FLUSH_MESSAGES(0, QS_TIMER|QS_MOUSEMOVE);
     COMPARE_CACHE(empty_chain);
     EXPECT_TME_FLAGS(hWnd2, TME_HOVER|TME_LEAVE);
@@ -342,12 +353,13 @@ void Test_TrackMouseEvent()
     COMPARE_CACHE(empty_chain);
 
     /* Begin tracking mouse events for hWnd3 */
-    TmeStartTracking(hWnd3, TME_HOVER|TME_LEAVE);
+    TmeStartLongTracking(hWnd3, TME_HOVER|TME_LEAVE);
     FLUSH_MESSAGES(0, QS_TIMER|QS_MOUSEMOVE);
     COMPARE_CACHE(empty_chain);
     EXPECT_TME_FLAGS(hWnd2, TME_HOVER|TME_LEAVE);
 
     /* the mouse hovers hwnd3 */
+    TmeStartTracking(hWnd3, TME_HOVER|TME_LEAVE);
     MOVE_CURSOR(401,401);
     Sleep(100);
     EXPECT_TME_FLAGS(hWnd3, TME_HOVER|TME_LEAVE);
@@ -359,12 +371,13 @@ void Test_TrackMouseEvent()
     COMPARE_CACHE(empty_chain);
 
     /* Begin tracking mouse events for hWnd3 */
-    TmeStartTracking(hWnd3, TME_HOVER );
+    TmeStartLongTracking(hWnd3, TME_HOVER );
     FLUSH_MESSAGES(0, QS_TIMER|QS_MOUSEMOVE);
     COMPARE_CACHE(empty_chain);
     EXPECT_TME_FLAGS(hWnd3, TME_HOVER|TME_LEAVE);
 
     /* make sure that the timer will fire before the mouse moves */
+    TmeStartTracking(hWnd3, TME_HOVER );
     Sleep(100);
     FlushMessages();
     COMPARE_CACHE(mousehover3_nomove_chain);

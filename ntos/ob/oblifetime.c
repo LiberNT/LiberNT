@@ -899,7 +899,7 @@ ObpTypeKeyFromName(
         Key[Index] = (Char < 0x80) ? (CHAR)Char : '?';
     }
 
-    return ReadUnalignedU32((const unsigned long *)Key);
+    return ReadUnalignedU32((const ULONG *)Key);
 }
 
 static
@@ -947,8 +947,8 @@ ObpCompleteTypeInfo(
     Type->SeTrustConstraintMask = 0;
     if (Initializer->Length >= sizeof(*Initializer) + 2 * sizeof(ULONG))
     {
-        Type->SeMandatoryLabelMask = ReadUnalignedU32((const unsigned long *)Tail);
-        Type->SeTrustConstraintMask = ReadUnalignedU32((const unsigned long *)(Tail + sizeof(ULONG)));
+        Type->SeMandatoryLabelMask = ReadUnalignedU32((const ULONG *)Tail);
+        Type->SeTrustConstraintMask = ReadUnalignedU32((const ULONG *)(Tail + sizeof(ULONG)));
     }
 }
 
@@ -1333,9 +1333,9 @@ ObpQueryHandleFlags(
         return STATUS_INVALID_HANDLE;
     }
 
-    Flags->Inherit = ((Entry->ObAttributes & OBJ_INHERIT) != 0);
+    Flags->Inherit = ((ExGetEntryAttributes(Entry) & OBJ_INHERIT) != 0);
     Flags->ProtectFromClose =
-        ((Entry->GrantedAccess & ObpAccessProtectCloseBit) != 0);
+        ((ExGetEntryAttributes(Entry) & OBJ_PROTECT_CLOSE) != 0);
 
     ExUnlockHandleTableEntry(Table, Entry);
     KeLeaveCriticalRegion();

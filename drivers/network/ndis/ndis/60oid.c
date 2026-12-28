@@ -352,6 +352,7 @@ Ndis6CompleteOidRequestToOrigin(
 
         /* Restore the protocol's original RequestId and call its
          * completion handler. */
+        Ndis6CompleteOpenPacketFilter(Pending, OidRequest, Status);
         Ndis6ClearPendingOidContext(OidRequest);
         if (Binding->DriverBlock->Characteristics.OidRequestCompleteHandler != NULL)
         {

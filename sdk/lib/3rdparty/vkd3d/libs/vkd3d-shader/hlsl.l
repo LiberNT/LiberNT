@@ -28,7 +28,7 @@
 #include "hlsl.h"
 #include "hlsl.tab.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef stdin
 #undef stdout
 #undef stderr
@@ -84,7 +84,9 @@ ANY                     (.)
                                     "Reserved keyword \"%s\" used.", yytext);
                         }
 
+AppendStructuredBuffer  {return KW_APPENDSTRUCTUREDBUFFER; }
 BlendState              {return KW_BLENDSTATE;          }
+ConsumeStructuredBuffer {return KW_CONSUMESTRUCTUREDBUFFER; }
 break                   {return KW_BREAK;               }
 Buffer                  {return KW_BUFFER;              }
 ByteAddressBuffer       {return KW_BYTEADDRESSBUFFER;   }

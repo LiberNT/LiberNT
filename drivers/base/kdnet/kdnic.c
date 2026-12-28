@@ -39,6 +39,48 @@ static PWCHAR KdpShownErrorString;
 static ULONG KdpHardwareId;
 static BOOLEAN KdpNicStarted;
 
+#ifdef REMOTE_ASSISTANCE
+#define KDNET_STANDBY_COUNT     8
+#define KDNET_POWER_SETTLE      10000
+#define KDNET_RELEASE_TRIES     200
+
+typedef struct _KDNET_STANDBY
+{
+    KDNET_EXTENSIBILITY_EXPORTS Exports;
+    DEBUG_DEVICE_DESCRIPTOR Device;
+    ULONG Bars[PCI_TYPE0_ADDRESSES];
+} KDNET_STANDBY, *PKDNET_STANDBY;
+
+/* Everything a crashed machine needs to take these adapters from the system, which no longer runs */
+static KDNET_STANDBY KdpStandby[KDNET_STANDBY_COUNT];
+static ULONG KdpStandbyCount;
+static ULONG KdpStandbyActive = KDNET_STANDBY_COUNT;
+static ULONG KdpStandbyNext;
+
+/* A USB adapter taken from the running system; the worker thread prepares it, the debugger's own service starts using it */
+typedef enum _KDNET_CLAIM_STATE
+{
+    KdpClaimNone,
+    KdpClaimStarting,
+    KdpClaimReady,
+    KdpClaimActive,
+    KdpClaimLost
+} KDNET_CLAIM_STATE;
+
+static KDNET_SHARED_DATA KdpClaimShared;
+static DEBUG_DEVICE_DESCRIPTOR KdpClaimDevice;
+static UCHAR KdpClaimAddress[MAC_ADDRESS_SIZE];
+static UCHAR KdpClaimLink;
+static ULONG KdpClaimStandby;
+static ULONG KdpBaseStandby;
+static BOOLEAN KdpBaseStarted;
+static BOOLEAN KdpBaseLost;
+static volatile LONG KdpClaimState;
+#endif
+
+static PKDNET_EXTENSIBILITY_EXPORTS KdpActiveExports = &KdpExports;
+static PKDNET_SHARED_DATA KdpActiveShared = &KdpShared;
+
 static
 ULONG
 NTAPI
@@ -513,8 +555,21 @@ KdpPrepareDevice(
 }
 
 static
+VOID
+KdpChooseAddress(VOID)
+{
+    if (!(KdpSuggestedAddress[0] & 2))
+    {
+        KdCryptoRandom(KdpSuggestedAddress, sizeof(KdpSuggestedAddress));
+        KdpSuggestedAddress[0] = (KdpSuggestedAddress[0] & 0xFC) | 2;
+    }
+
+    RtlCopyMemory(KdNicAddress, KdpSuggestedAddress, sizeof(KdNicAddress));
+}
+
+static
 NTSTATUS
-KdpStartController(VOID)
+KdpStartHardware(VOID)
 {
     NTSTATUS Status;
 
@@ -527,26 +582,27 @@ KdpStartController(VOID)
     RtlZeroMemory(&KdpShared, sizeof(KdpShared));
     KdpShared.Hardware = KdNicDevice.Memory.VirtualAddress;
     KdpShared.Device = &KdNicDevice;
-    if (!(KdpSuggestedAddress[0] & 2))
-    {
-        KdCryptoRandom(KdpSuggestedAddress, sizeof(KdpSuggestedAddress));
-        KdpSuggestedAddress[0] = (KdpSuggestedAddress[0] & 0xFC) | 2;
-    }
-
-    RtlCopyMemory(KdNicAddress, KdpSuggestedAddress, sizeof(KdNicAddress));
+    KdpChooseAddress();
     KdpShared.TargetMacAddress = KdNicAddress;
     KdpShared.LinkState = &KdNicLinkState;
 
     Status = KdpExports.KdInitializeController(&KdpShared);
     KdpShowExtensionPrompt(NT_SUCCESS(Status) ? KdpErrorString : NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        KdpReleaseDevice(&KdNicDevice);
-        return Status;
-    }
+    KdNicDevice.Initialized = NT_SUCCESS(Status);
+    return Status;
+}
 
-    KdNicDevice.Initialized = TRUE;
-    return STATUS_SUCCESS;
+static
+NTSTATUS
+KdpStartController(VOID)
+{
+    NTSTATUS Status;
+
+    Status = KdpStartHardware();
+    if (!NT_SUCCESS(Status))
+        KdpReleaseDevice(&KdNicDevice);
+
+    return Status;
 }
 
 static
@@ -570,7 +626,7 @@ KdpIsPhone(VOID)
 
 static
 NTSTATUS
-KdpStartDevice(
+KdpPreparePciDevice(
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock,
     _In_ ULONG Bus,
     _In_ PCI_SLOT_NUMBER Slot,
@@ -600,7 +656,21 @@ KdpStartDevice(
         return Status;
 
     KdpMapDevice(&KdNicDevice, Config);
-    return KdpStartController();
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+KdpStartDevice(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock,
+    _In_ ULONG Bus,
+    _In_ PCI_SLOT_NUMBER Slot,
+    _In_ PPCI_COMMON_HEADER Config)
+{
+    NTSTATUS Status;
+
+    Status = KdpPreparePciDevice(LoaderBlock, Bus, Slot, Config);
+    return NT_SUCCESS(Status) ? KdpStartController() : Status;
 }
 
 static
@@ -967,8 +1037,401 @@ NextBus:
     return FALSE;
 }
 
+#ifdef REMOTE_ASSISTANCE
+static
+VOID
+KdpAddStandby(
+    _In_ PPCI_COMMON_HEADER Config)
+{
+    PKDNET_STANDBY Standby = &KdpStandby[KdpStandbyCount++];
+    ULONG i;
+
+    Standby->Exports = KdpExports;
+    Standby->Device = KdNicDevice;
+    for (i = 0; i < PCI_TYPE0_ADDRESSES; i++)
+        Standby->Bars[i] = Config->u.type0.BaseAddresses[i];
+}
+
+/* Maps the other adapters and allocates their memory now: a crashed machine can do neither */
+static
+VOID
+KdpPrepareStandby(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    KDNET_EXTENSIBILITY_EXPORTS Exports = KdpExports;
+    DEBUG_DEVICE_DESCRIPTOR Active = KdNicDevice;
+    PCI_COMMON_HEADER Config;
+    PCI_SLOT_NUMBER Slot;
+    ULONG Bus, Device, Function;
+    USHORT Command;
+
+    /* TODO: adapters the firmware tables describe outside PCI */
+    for (Bus = 0; Bus < PCI_MAX_BRIDGE_NUMBER + 1; Bus++)
+    {
+        for (Device = 0; Device < PCI_MAX_DEVICES; Device++)
+        {
+            for (Function = 0; Function < PCI_MAX_FUNCTION && KdpStandbyCount < KDNET_STANDBY_COUNT; Function++)
+            {
+                Slot.u.AsULONG = 0;
+                Slot.u.bits.DeviceNumber = Device;
+                Slot.u.bits.FunctionNumber = Function;
+                if (KdpGetPciData(Bus, Slot.u.AsULONG, &Config, 0, PCI_COMMON_HDR_LENGTH) < PCI_COMMON_HDR_LENGTH ||
+                    Config.VendorID == PCI_INVALID_VENDORID || Config.VendorID == 0)
+                {
+                    if (!Function)
+                        break;
+
+                    continue;
+                }
+
+                if (PCI_CONFIGURATION_TYPE(&Config) == PCI_DEVICE_TYPE &&
+                    (KdpIsUsbController(&Config) || Config.BaseClass == PCI_CLASS_NETWORK_CTLR))
+                {
+                    if (KdpNicStarted && Active.NameSpace == KdNameSpacePCI && Active.Bus == Bus &&
+                        Active.Slot == Slot.u.AsULONG)
+                    {
+                        KdpExports = Exports;
+                        KdNicDevice = Active;
+                        KdpStandbyActive = KdpStandbyCount;
+                        KdpAddStandby(&Config);
+                    }
+                    else if (NT_SUCCESS(KdpPreparePciDevice(LoaderBlock, Bus, Slot, &Config)))
+                    {
+                        KdpAddStandby(&Config);
+                        Command = Config.Command;
+                        KdpSetPciData(Bus, Slot.u.AsULONG, &Command, FIELD_OFFSET(PCI_COMMON_HEADER, Command),
+                                      sizeof(Command));
+                    }
+                }
+
+                if (!Function && !PCI_MULTIFUNCTION_DEVICE(&Config))
+                    break;
+            }
+        }
+    }
+
+    KdpExports = Exports;
+    KdNicDevice = Active;
+}
+
+static
+VOID
+KdpPowerDevice(
+    _In_ const DEBUG_DEVICE_DESCRIPTOR *Device,
+    _In_ PPCI_COMMON_HEADER Config)
+{
+    PCI_PM_CAPABILITY Power;
+    UCHAR Offset;
+    ULONG Count;
+
+    if (!(Config->Status & PCI_STATUS_CAPABILITIES_LIST))
+        return;
+
+    Offset = Config->u.type0.CapabilitiesPtr & ~3;
+    for (Count = 0; Offset >= PCI_COMMON_HDR_LENGTH && Count < 48; Count++)
+    {
+        if (KdpGetPciData(Device->Bus, Device->Slot, &Power, Offset, sizeof(Power)) < sizeof(Power))
+            return;
+
+        if (Power.Header.CapabilityID == PCI_CAPABILITY_ID_POWER_MANAGEMENT)
+        {
+            if (Power.PMCSR.ControlStatus.PowerState == 0)
+                return;
+
+            Power.PMCSR.ControlStatus.PowerState = 0;
+            KdpSetPciData(Device->Bus, Device->Slot, &Power.PMCSR.AsUSHORT,
+                          Offset + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR), sizeof(USHORT));
+            KdpStall(KDNET_POWER_SETTLE);
+            return;
+        }
+
+        Offset = Power.Header.Next & ~3;
+    }
+}
+
+static
+BOOLEAN
+KdpTakeStandby(
+    _In_ PKDNET_STANDBY Standby)
+{
+    PDEBUG_DEVICE_DESCRIPTOR Device = &Standby->Device;
+    PCI_COMMON_HEADER Config;
+    USHORT Command;
+
+    /* The mapping made at boot is good only while the registers are where they were */
+    if (KdpGetPciData(Device->Bus, Device->Slot, &Config, 0, PCI_COMMON_HDR_LENGTH) < PCI_COMMON_HDR_LENGTH ||
+        Config.VendorID != Device->VendorID || Config.DeviceID != Device->DeviceID ||
+        RtlCompareMemory(Config.u.type0.BaseAddresses, Standby->Bars, sizeof(Standby->Bars)) != sizeof(Standby->Bars))
+    {
+        return FALSE;
+    }
+
+    KdpPowerDevice(Device, &Config);
+    KdpSetPciData(Device->Bus, Device->Slot, Standby->Bars,
+                  FIELD_OFFSET(PCI_COMMON_HEADER, u.type0.BaseAddresses), sizeof(Standby->Bars));
+    Command = Config.Command | PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER;
+    KdpSetPciData(Device->Bus, Device->Slot, &Command, FIELD_OFFSET(PCI_COMMON_HEADER, Command), sizeof(Command));
+
+    KdpExports = Standby->Exports;
+    KdNicDevice = *Device;
+    if (!NT_SUCCESS(KdpStartHardware()))
+        return FALSE;
+
+    KdpNicStarted = TRUE;
+    return TRUE;
+}
+
+/* Only a crashed machine may call this: it takes the next adapter from whoever was using it */
+BOOLEAN
+KdNicTakeNext(VOID)
+{
+    ULONG Index;
+
+    if (!KdpStandbyCount)
+        return FALSE;
+
+    if (KdpNicStarted && KdpStandbyActive == KDNET_STANDBY_COUNT)
+        return FALSE;
+
+    if (KdpNicStarted)
+    {
+        ASSERT(KdpStandbyActive < KdpStandbyCount);
+        KdpNicStarted = FALSE;
+        KdNicLinkState = 0;
+        if (KdpActiveExports->KdShutdownController)
+            KdpActiveExports->KdShutdownController(KdpActiveShared->Hardware);
+    }
+
+    KdpActiveExports = &KdpExports;
+    KdpActiveShared = &KdpShared;
+    KdpClaimState = KdpClaimNone;
+
+    Index = KdpStandbyNext++ % KdpStandbyCount;
+    if (Index == KdpStandbyActive && KdpStandbyCount > 1)
+        Index = KdpStandbyNext++ % KdpStandbyCount;
+
+    KdpStandbyActive = Index;
+    if (!KdpTakeStandby(&KdpStandby[Index]))
+        KdNicLinkState = 0;
+
+    return KdpNicStarted;
+}
+
+static
+ULONG
+KdpFindUsbStandby(
+    _In_ ULONG64 Registers)
+{
+    PDEBUG_DEVICE_DESCRIPTOR Device;
+    ULONG i;
+
+    for (i = 0; i < KdpStandbyCount; i++)
+    {
+        Device = &KdpStandby[i].Device;
+        if (Device->BaseClass == PCI_CLASS_SERIAL_BUS_CTLR && KdpStandby[i].Exports.KdDeviceControl &&
+            MmGetPhysicalAddress(Device->BaseAddress[0].TranslatedAddress).QuadPart == (LONGLONG)Registers)
+        {
+            return i;
+        }
+    }
+
+    return KDNET_STANDBY_COUNT;
+}
+
+static
+BOOLEAN
+KdpStartClaim(
+    _Inout_ PKD_USB_OFFER Offer)
+{
+    KD_USB_ADOPT Adopt;
+    ULONG Index;
+
+    Index = KdpFindUsbStandby(Offer->Registers);
+    if (Index == KDNET_STANDBY_COUNT || !KdNetWantsAdapter() ||
+        InterlockedCompareExchange(&KdpClaimState, KdpClaimStarting, KdpClaimNone) != KdpClaimNone)
+    {
+        return FALSE;
+    }
+
+    /* A started adapter of this controller is one whose device is still there */
+    if (KdpBaseStarted && Index == KdpBaseStandby)
+    {
+        InterlockedExchange(&KdpClaimState, KdpClaimNone);
+        return FALSE;
+    }
+
+    KdpClaimStandby = Index;
+    KdpClaimDevice = KdpStandby[Index].Device;
+    RtlZeroMemory(&KdpClaimShared, sizeof(KdpClaimShared));
+    KdpClaimShared.Hardware = KdpClaimDevice.Memory.VirtualAddress;
+    KdpClaimShared.Device = &KdpClaimDevice;
+    KdpClaimShared.TargetMacAddress = KdpClaimAddress;
+    KdpClaimShared.LinkState = &KdpClaimLink;
+    KdpClaimLink = 0;
+    Adopt.KdNet = &KdpClaimShared;
+    Adopt.Offer = Offer;
+    if (!NT_SUCCESS(KdpStandby[Index].Exports.KdDeviceControl(KdpClaimShared.Hardware, KD_USB_ADOPT_PORT,
+                                                              &Adopt, sizeof(Adopt), NULL, 0)))
+    {
+        InterlockedExchange(&KdpClaimState, KdpClaimNone);
+        return FALSE;
+    }
+
+    InterlockedExchange(&KdpClaimState, KdpClaimReady);
+    return TRUE;
+}
+
+static
+BOOLEAN
+KdpEndClaim(
+    _In_ PKD_USB_OFFER Offer)
+{
+    LARGE_INTEGER Interval;
+    ULONG Index, i;
+    LONG State;
+
+    Index = KdpFindUsbStandby(Offer->Registers);
+    for (;;)
+    {
+        State = ReadAcquire(&KdpClaimState);
+        if (State == KdpClaimReady || State == KdpClaimActive)
+        {
+            if (Index != KdpClaimStandby)
+                return FALSE;
+        }
+        else if (State != KdpClaimNone || !KdpBaseStarted || Index != KdpBaseStandby)
+        {
+            return FALSE;
+        }
+
+        /* The debugger's service may have started using the adapter in between */
+        KdpBaseLost = State == KdpClaimNone;
+        if (InterlockedCompareExchange(&KdpClaimState, KdpClaimLost, State) == State)
+            break;
+    }
+
+    /* The debugger's service runs from the clock; until it lets go, the controller must keep the device's memory */
+    Interval.QuadPart = -10 * 10000LL;
+    for (i = 0; i < KDNET_RELEASE_TRIES; i++)
+    {
+        if (ReadAcquire(&KdpClaimState) == KdpClaimNone)
+            return TRUE;
+
+        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    }
+
+    return FALSE;
+}
+
+static
+VOID
+NTAPI
+KdpUsbOfferCallback(
+    _In_opt_ PVOID CallbackContext,
+    _In_opt_ PVOID Argument1,
+    _In_opt_ PVOID Argument2)
+{
+    PKD_USB_OFFER Offer = Argument1;
+
+    UNREFERENCED_PARAMETER(CallbackContext);
+    UNREFERENCED_PARAMETER(Argument2);
+
+    if (!Offer || Offer->Signature != KD_USB_OFFER_SIGNATURE || Offer->Size != sizeof(*Offer))
+        return;
+
+    switch (Offer->Request)
+    {
+        case KdUsbAskWanted:
+            Offer->Accepted = KdNetWantsAdapter() && ReadAcquire(&KdpClaimState) == KdpClaimNone &&
+                              KdpFindUsbStandby(Offer->Registers) != KDNET_STANDBY_COUNT;
+            break;
+
+        case KdUsbOfferPort:
+            Offer->Accepted = KdpStartClaim(Offer);
+            break;
+
+        case KdUsbPortLost:
+            Offer->Accepted = KdpEndClaim(Offer);
+            break;
+    }
+}
+
+/* Runs with the debugger port held. Returns TRUE when the network is no longer the one the address came from */
+BOOLEAN
+KdNicService(VOID)
+{
+    LONG State = ReadAcquire(&KdpClaimState);
+
+    if (State == KdpClaimReady &&
+        InterlockedCompareExchange(&KdpClaimState, KdpClaimActive, KdpClaimReady) == KdpClaimReady)
+    {
+        KdpClaimShared.LinkState = &KdNicLinkState;
+        KdpActiveExports = &KdpStandby[KdpClaimStandby].Exports;
+        KdpActiveShared = &KdpClaimShared;
+        KdpStandbyActive = KdpClaimStandby;
+        KdNicLinkState = KdpClaimLink;
+        KdpNicStarted = TRUE;
+        return TRUE;
+    }
+
+    if (State != KdpClaimLost)
+        return FALSE;
+
+    /* The claimed adapter goes back to the one from boot; without a claim it is the one from boot that is gone */
+    if (KdpBaseLost)
+        KdpBaseStarted = FALSE;
+
+    KdpActiveExports = &KdpExports;
+    KdpActiveShared = &KdpShared;
+    KdpStandbyActive = KdpBaseStandby;
+    KdpNicStarted = KdpBaseStarted;
+    KdNicLinkState = 0;
+    WriteRelease(&KdpClaimState, KdpClaimNone);
+    return TRUE;
+}
+
+/* A phone or a USB network card may come while the system runs */
+BOOLEAN
+KdNicMayAppear(VOID)
+{
+    ULONG i;
+
+    if (KdNetOptions.Broadcast)
+        return FALSE;
+
+    for (i = 0; i < KdpStandbyCount; i++)
+    {
+        if (KdpStandby[i].Device.BaseClass == PCI_CLASS_SERIAL_BUS_CTLR)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+static
+VOID
+KdpListenForAdapters(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(KD_USB_OFFER_CALLBACK);
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PCALLBACK_OBJECT Callback;
+
+    InitializeObjectAttributes(&ObjectAttributes, &Name,
+                               OBJ_CASE_INSENSITIVE | OBJ_PERMANENT | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (NT_SUCCESS(ExCreateCallback(&Callback, &ObjectAttributes, TRUE, FALSE)))
+        ExRegisterCallback(Callback, KdpUsbOfferCallback, NULL);
+}
+#endif
+
+BOOLEAN
+KdNicStarted(VOID)
+{
+    return KdpNicStarted;
+}
+
+static
 NTSTATUS
-KdNicInitialize(
+KdpSelectDevice(
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
     NTSTATUS Status = STATUS_NO_SUCH_DEVICE;
@@ -1021,21 +1484,53 @@ KdNicInitialize(
     return Status;
 }
 
+NTSTATUS
+KdNicInitialize(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    NTSTATUS Status;
+
+    Status = KdpSelectDevice(LoaderBlock);
+    if (!NT_SUCCESS(Status))
+        KdNicLinkState = 0;
+
+#ifdef REMOTE_ASSISTANCE
+    /* A chosen location is the only adapter the person allows */
+    if ((KdNetOptions.CrashRelay || !KdNetOptions.Broadcast) && !KdNetNative && !KdNetOptions.HaveLocation)
+        KdpPrepareStandby(LoaderBlock);
+
+    KdpBaseStandby = KdpStandbyActive;
+    KdpBaseStarted = KdpNicStarted;
+    if (KdNicMayAppear())
+    {
+        KdpListenForAdapters();
+
+        /* The system's adapter needs an address before there is one to lend */
+        if (!KdpNicStarted)
+            KdpChooseAddress();
+    }
+
+    if (KdpStandbyCount)
+        return STATUS_SUCCESS;
+#endif
+    return Status;
+}
+
 PUCHAR
 KdNicGetTxBuffer(
     _Out_ PULONG Handle)
 {
-    if (!KdpNicStarted || !NT_SUCCESS(KdpExports.KdGetTxPacket(KdpShared.Hardware, Handle)))
+    if (!KdpNicStarted || !NT_SUCCESS(KdpActiveExports->KdGetTxPacket(KdpActiveShared->Hardware, Handle)))
         return NULL;
 
-    return KdpExports.KdGetPacketAddress(KdpShared.Hardware, *Handle);
+    return KdpActiveExports->KdGetPacketAddress(KdpActiveShared->Hardware, *Handle);
 }
 
 PUCHAR
 KdNicGetTxBufferAddress(
     _In_ ULONG Handle)
 {
-    return KdpExports.KdGetPacketAddress(KdpShared.Hardware, Handle);
+    return KdpActiveExports->KdGetPacketAddress(KdpActiveShared->Hardware, Handle);
 }
 
 BOOLEAN
@@ -1043,7 +1538,7 @@ KdNicSend(
     _In_ ULONG Handle,
     _In_ ULONG Length)
 {
-    return NT_SUCCESS(KdpExports.KdSendTxPacket(KdpShared.Hardware, Handle, Length));
+    return NT_SUCCESS(KdpActiveExports->KdSendTxPacket(KdpActiveShared->Hardware, Handle, Length));
 }
 
 BOOLEAN
@@ -1055,7 +1550,7 @@ KdNicReceive(
     PVOID Packet;
 
     if (!KdpNicStarted ||
-        !NT_SUCCESS(KdpExports.KdGetRxPacket(KdpShared.Hardware, Handle, &Packet, Length)))
+        !NT_SUCCESS(KdpActiveExports->KdGetRxPacket(KdpActiveShared->Hardware, Handle, &Packet, Length)))
     {
         return FALSE;
     }
@@ -1068,5 +1563,17 @@ VOID
 KdNicRelease(
     _In_ ULONG Handle)
 {
-    KdpExports.KdReleaseRxPacket(KdpShared.Hardware, Handle);
+    KdpActiveExports->KdReleaseRxPacket(KdpActiveShared->Hardware, Handle);
+}
+
+ULONG
+KdNicLinkSpeed(VOID)
+{
+    return KdpActiveShared->LinkSpeed;
+}
+
+UCHAR
+KdNicLinkDuplex(VOID)
+{
+    return KdpActiveShared->LinkDuplex != 0;
 }

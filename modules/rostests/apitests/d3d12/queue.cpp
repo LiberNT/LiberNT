@@ -214,5 +214,5 @@ static void RunQueue(void *)
 
 START_TEST(queue)
 {
-    d3d12_test_bounded("queue", RunQueue, NULL, D3D12_TEST_BUDGET + D3D12_TEST_WAIT);
+    d3d12_test_bounded("queue", RunQueue, NULL, D3D12_TEST_BUDGET);
 }

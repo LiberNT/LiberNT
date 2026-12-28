@@ -40,6 +40,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
 #include "resource.h"
+#include <menuglyphs.h>
 
 
 #define USE_CUSTOM_CONMGR 1

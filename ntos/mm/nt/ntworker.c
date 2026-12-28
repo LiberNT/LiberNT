@@ -98,6 +98,8 @@ MiBalanceSetManager(
         }
 
         MmAvailablePages = (PFN_COUNT)MiPfnAvailablePages(&MiSystem.Pfn);
+        if (MmAvailablePages < MiProcessManager.AvailableHigh)
+            KeSetEvent(&MiModifiedWriterEvent, 0, FALSE);
         MiUpdateMemoryNotification(MmAvailablePages);
         MmQuerySystemCommitCharge(NULL);
     }
@@ -121,7 +123,7 @@ MiModifiedPageWriter(
     {
         KeWaitForSingleObject(&MiModifiedWriterEvent, WrPageOut, KernelMode, FALSE, &Period);
 
-        while (MiWriteModifiedPages(&MiSystem, 256) != 0)
+        while (MiWriteBackPages(&MiSystem, &MiProcessManager, 256) != 0)
             MiSignalMemoryAvailable();
     }
 }

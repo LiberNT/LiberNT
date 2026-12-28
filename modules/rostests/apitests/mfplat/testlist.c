@@ -1,10 +1,20 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AacEncoder(void);
+extern void func_ByteStreamClose(void);
+extern void func_D3D12Surface(void);
+extern void func_DxgiSurfaceLength(void);
 extern void func_MediaBufferWrapper(void);
+extern void func_PluginControl(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AacEncoder", func_AacEncoder },
+    { "ByteStreamClose", func_ByteStreamClose },
+    { "D3D12Surface", func_D3D12Surface },
+    { "DxgiSurfaceLength", func_DxgiSurfaceLength },
     { "MediaBufferWrapper", func_MediaBufferWrapper },
+    { "PluginControl", func_PluginControl },
     { 0, 0 }
 };

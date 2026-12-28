@@ -149,6 +149,15 @@ The preinstalled disk also carries LiberNT Setup. Run `C:\<architecture>\libernt
 
 See [INSTALL.md](INSTALL.md) for the full installation guide.
 
+If an Optional Components installer fails, its verified download is kept in
+`%TEMP%\LiberNT Components` for troubleshooting. The downloaded package is removed
+after a successful installation or failed verification.
+
+Optional Components recognizes installed Visual C++ runtimes using each
+architecture's `Installed` registry flag in either registry view. Catalog entries
+use `DetectVCRuntime = arm64`, `x64`, or `x86`; other components retain file-based
+`Detect` checks.
+
 ---
 
 ## Building LiberNT Yourself
@@ -219,6 +228,15 @@ Go to the output folder and run Ninja with the target you want:
 cd output-Clang-amd64-debug
 ninja liberntimg
 ```
+
+When FEX is enabled on ARM64, image targets build and include both the x86 and x64
+emulator DLLs; they are required parts of that configuration.
+
+The ARM64EC backend keeps native NTDLL loader and context imports. Its native
+import library excludes `DbgPrint` and `sprintf`, which bind to `ntdll_chpe.dll`
+along with `__chkstk_arm64ec`. Keep the native import library before the bridge:
+redirecting the backend's loader lookups through the bridge breaks initialization.
+This split follows the distinct [ARM64EC ABI](https://learn.microsoft.com/en-us/cpp/build/arm64ec-windows-abi-conventions).
 
 | Command | Creates | Use it to |
 | --- | --- | --- |

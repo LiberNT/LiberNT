@@ -283,6 +283,7 @@ const char *vsir_opcode_get_name(enum vkd3d_shader_opcode op, const char *error)
         [VSIR_OP_EQU                             ] = "eq_unord",
         [VSIR_OP_EVAL_CENTROID                   ] = "eval_centroid",
         [VSIR_OP_EVAL_SAMPLE_INDEX               ] = "eval_sample_index",
+        [VSIR_OP_EVAL_SNAPPED                    ] = "eval_snapped",
         [VSIR_OP_EXP                             ] = "exp",
         [VSIR_OP_EXPP                            ] = "expp",
         [VSIR_OP_F16TOF32                        ] = "f16tof32",
@@ -461,6 +462,7 @@ const char *vsir_opcode_get_name(enum vkd3d_shader_opcode op, const char *error)
         [VSIR_OP_TEXREG2AR                       ] = "texreg2ar",
         [VSIR_OP_TEXREG2GB                       ] = "texreg2gb",
         [VSIR_OP_TEXREG2RGB                      ] = "texreg2rgb",
+        [VSIR_OP_UADDC                           ] = "uaddc",
         [VSIR_OP_UBFE                            ] = "ubfe",
         [VSIR_OP_UDIV                            ] = "udiv",
         [VSIR_OP_UDIV_SIMPLE                     ] = "udiv_simple",
@@ -472,6 +474,7 @@ const char *vsir_opcode_get_name(enum vkd3d_shader_opcode op, const char *error)
         [VSIR_OP_UNO                             ] = "uno",
         [VSIR_OP_UREM                            ] = "urem",
         [VSIR_OP_USHR                            ] = "ushr",
+        [VSIR_OP_USUBB                           ] = "usubb",
         [VSIR_OP_UTOD                            ] = "utod",
         [VSIR_OP_UTOF                            ] = "utof",
         [VSIR_OP_UTOU                            ] = "utou",
@@ -1853,12 +1856,7 @@ static enum vkd3d_result vsir_program_lower_imul(struct vsir_program *program,
         struct vkd3d_shader_instruction *imul, struct vsir_transformation_context *ctx)
 {
     if (imul->dst[0].reg.type != VKD3DSPR_NULL)
-    {
-        vkd3d_shader_error(ctx->message_context, &imul->location,
-                VKD3D_SHADER_ERROR_VSIR_NOT_IMPLEMENTED,
-                "Extended multiplication is not implemented.");
-        return VKD3D_ERROR_NOT_IMPLEMENTED;
-    }
+        return VKD3D_OK;
 
     imul->dst[0] = imul->dst[1];
     imul->dst_count = 1;
@@ -4571,7 +4569,7 @@ struct io_normaliser
     struct vsir_dst_operand *output_dcl_params[MAX_REG_OUTPUT];
     struct vsir_dst_operand *pc_dcl_params[MAX_REG_OUTPUT];
     struct io_normaliser_register_data input_range_map[MAX_REG_OUTPUT];
-    struct io_normaliser_register_data output_range_map[MAX_REG_OUTPUT];
+    struct io_normaliser_register_data output_range_map[VKD3D_MAX_STREAM_COUNT * MAX_REG_OUTPUT];
     struct io_normaliser_register_data pc_range_map[MAX_REG_OUTPUT];
     uint32_t vpos_ssa, vface_ssa;
 
@@ -5249,6 +5247,195 @@ static void shader_instruction_normalise_io_params(struct vkd3d_shader_instructi
     }
 }
 
+static unsigned int vsir_get_compile_option(const struct vkd3d_shader_compile_info *compile_info,
+        enum vkd3d_shader_compile_option_name name)
+{
+    unsigned int i;
+
+    for (i = 0; i < compile_info->option_count; ++i)
+    {
+        if (compile_info->options[i].name == name)
+            return compile_info->options[i].value;
+    }
+
+    return 0;
+}
+
+static enum vkd3d_result vsir_program_lower_distance_inputs(struct vsir_program *program,
+        struct vsir_transformation_context *ctx)
+{
+    unsigned int i;
+
+    if (!vsir_get_compile_option(ctx->compile_info, VKD3D_SHADER_COMPILE_OPTION_ORDINARY_DISTANCE_INPUTS))
+        return VKD3D_OK;
+
+    for (i = 0; i < program->input_signature.element_count; ++i)
+    {
+        struct signature_element *e = &program->input_signature.elements[i];
+
+        if (e->sysval_semantic == VKD3D_SHADER_SV_CLIP_DISTANCE || e->sysval_semantic == VKD3D_SHADER_SV_CULL_DISTANCE)
+            e->sysval_semantic = VKD3D_SHADER_SV_NONE;
+    }
+
+    return VKD3D_OK;
+}
+
+static enum vkd3d_result vsir_program_emit_stream_copies(struct vsir_program *program,
+        struct vsir_program_iterator *it, unsigned int temp_idx, bool indexed)
+{
+    const struct shader_signature *signature = &program->output_signature;
+    struct vkd3d_shader_instruction *ins = vsir_program_iterator_current(it);
+    const struct vkd3d_shader_location location = ins->location;
+    const struct signature_element *e;
+    unsigned int i, stream_idx = 0;
+
+    if (ins->opcode == VSIR_OP_EMIT_STREAM)
+        stream_idx = ins->src[0].reg.idx[0].offset;
+
+    for (i = 0; i < signature->element_count; ++i)
+    {
+        struct vsir_dst_operand *dst;
+        struct vsir_src_operand *src;
+
+        e = &signature->elements[i];
+        if (e->stream_index != stream_idx || e->register_index == ~0u)
+            continue;
+
+        if (!(ins = vsir_program_iterator_insert_before_and_move(it, 1)))
+            return VKD3D_ERROR_OUT_OF_MEMORY;
+        if (!vsir_instruction_init_with_params(program, ins, &location, VSIR_OP_MOV, 1, 1))
+        {
+            vsir_instruction_init(ins, &location, VSIR_OP_NOP);
+            return VKD3D_ERROR_OUT_OF_MEMORY;
+        }
+
+        dst = &ins->dst[0];
+        vsir_dst_operand_init(dst, VKD3DSPR_OUTPUT, VSIR_DATA_U32, 1);
+        dst->reg.dimension = VSIR_DIMENSION_VEC4;
+        dst->reg.idx[0].offset = e->register_index;
+        dst->write_mask = e->mask;
+
+        src = &ins->src[0];
+        vsir_src_operand_init(src, indexed ? VKD3DSPR_IDXTEMP : VKD3DSPR_TEMP, VSIR_DATA_U32, indexed ? 2 : 1);
+        src->reg.dimension = VSIR_DIMENSION_VEC4;
+        src->reg.idx[0].offset = temp_idx;
+        src->reg.idx[indexed].offset += e->register_index % MAX_REG_OUTPUT;
+        src->swizzle = VKD3D_SHADER_NO_SWIZZLE;
+
+        vsir_program_iterator_next(it);
+    }
+
+    return VKD3D_OK;
+}
+
+/* The streams of a geometry shader share the output registers. Emitting a
+ * vertex latches those that are declared for its stream. Collect the writes in
+ * temporaries, and copy them to outputs that belong to a single stream when a
+ * vertex is emitted. */
+static enum vkd3d_result vsir_program_separate_output_streams(struct vsir_program *program,
+        struct vsir_transformation_context *ctx)
+{
+    struct vsir_program_iterator it = vsir_program_iterator(&program->instructions);
+    unsigned int rasterised_stream = vsir_get_compile_option(ctx->compile_info,
+            VKD3D_SHADER_COMPILE_OPTION_RASTERISED_STREAM);
+    struct shader_signature *signature = &program->output_signature;
+    unsigned int i, temp_idx = 0, register_count = 0;
+    struct vkd3d_shader_instruction *ins;
+    bool indexed = false, streams = false;
+    struct signature_element *e;
+    enum vkd3d_result ret;
+
+    if (program->shader_version.type != VKD3D_SHADER_TYPE_GEOMETRY)
+        return VKD3D_OK;
+
+    for (i = 0; i < signature->element_count; ++i)
+        streams |= !!signature->elements[i].stream_index;
+    if (!streams)
+        return VKD3D_OK;
+
+    for (i = 0; i < signature->element_count; ++i)
+    {
+        e = &signature->elements[i];
+        if (e->stream_index != rasterised_stream)
+            e->sysval_semantic = VKD3D_SHADER_SV_NONE;
+    }
+
+    if (program->shader_version.major >= 6)
+        return VKD3D_OK;
+
+    for (i = 0; i < signature->element_count; ++i)
+    {
+        e = &signature->elements[i];
+        if (e->register_index == ~0u)
+            continue;
+        VKD3D_ASSERT(e->register_index < MAX_REG_OUTPUT);
+        register_count = max(register_count, e->register_index + 1);
+        e->register_index += e->stream_index * MAX_REG_OUTPUT;
+    }
+
+    for (ins = vsir_program_iterator_head(&it); ins; ins = vsir_program_iterator_next(&it))
+    {
+        if (vsir_instruction_is_dcl(ins))
+            continue;
+        for (i = 0; i < ins->dst_count; ++i)
+            indexed |= ins->dst[i].reg.type == VKD3DSPR_OUTPUT && ins->dst[i].reg.idx[0].rel_addr;
+    }
+
+    if (indexed)
+    {
+        temp_idx = vsir_program_get_idxtemp_count(program);
+        ins = vsir_program_iterator_head(&it);
+        while (ins && (vsir_instruction_is_dcl(ins) || ins->opcode == VSIR_OP_NOP))
+            ins = vsir_program_iterator_next(&it);
+        if (ins && !vsir_program_iterator_dcl_indexable_temp_before(ctx, &it, temp_idx, register_count))
+            return VKD3D_ERROR_OUT_OF_MEMORY;
+    }
+    else
+    {
+        temp_idx = program->temp_count;
+        program->temp_count += register_count;
+    }
+
+    for (ins = vsir_program_iterator_head(&it); ins; ins = vsir_program_iterator_next(&it))
+    {
+        if (ins->opcode == VSIR_OP_DCL_INDEX_RANGE && ins->declaration.index_range.dst.reg.type == VKD3DSPR_OUTPUT)
+            vkd3d_shader_instruction_make_nop(ins);
+        if (vsir_instruction_is_dcl(ins))
+            continue;
+
+        if (ins->opcode == VSIR_OP_EMIT || ins->opcode == VSIR_OP_EMIT_STREAM)
+        {
+            if ((ret = vsir_program_emit_stream_copies(program, &it, temp_idx, indexed)) < 0)
+                return ret;
+            continue;
+        }
+
+        for (i = 0; i < ins->dst_count; ++i)
+        {
+            struct vsir_operand *reg = &ins->dst[i].reg;
+
+            if (reg->type != VKD3DSPR_OUTPUT)
+                continue;
+            VKD3D_ASSERT(reg->idx_count == 1);
+            if (indexed)
+            {
+                reg->type = VKD3DSPR_IDXTEMP;
+                reg->idx[1] = reg->idx[0];
+                memset(&reg->idx[0], 0, sizeof(reg->idx[0]));
+                reg->idx[0].offset = temp_idx;
+                reg->idx_count = 2;
+            }
+            else
+            {
+                reg->type = VKD3DSPR_TEMP;
+                reg->idx[0].offset += temp_idx;
+            }
+        }
+    }
+
+    return VKD3D_OK;
+}
+
 static enum vkd3d_result vsir_program_normalise_io_registers(struct vsir_program *program,
         struct vsir_transformation_context *ctx)
 {
@@ -5306,6 +5493,14 @@ static enum vkd3d_result vsir_program_normalise_io_registers(struct vsir_program
     for (ins = vsir_program_iterator_head(&it); ins; ins = vsir_program_iterator_next(&it))
     {
         shader_instruction_normalise_io_params(ins, &normaliser);
+    }
+
+    for (unsigned int i = 0; i < program->output_signature.element_count; ++i)
+    {
+        struct signature_element *e = &program->output_signature.elements[i];
+
+        if (e->register_index != ~0u && e->stream_index)
+            e->register_index -= e->stream_index * MAX_REG_OUTPUT;
     }
 
     program->use_vocp = normaliser.use_vocp;
@@ -9439,7 +9634,7 @@ static enum vkd3d_result sysval_array_normaliser_init(struct vsir_transformation
         const char *semantic_name, enum vkd3d_shader_sysval_semantic sysval_semantic,
         bool output, struct sysval_array_normaliser *normaliser)
 {
-    unsigned int component_count = 0, next_register_index;
+    unsigned int component_count = 0, next_register_index, stream_index = 0;
     struct shader_signature *signature;
     struct signature_element *element = NULL;
     enum vkd3d_result res;
@@ -9460,6 +9655,7 @@ static enum vkd3d_result sysval_array_normaliser_init(struct vsir_transformation
         if (element->sysval_semantic != sysval_semantic)
             continue;
 
+        stream_index = element->stream_index;
         for (unsigned int j = 0; j < element->register_count; ++j)
         {
             if ((res = sysval_array_normaliser_add_components(normaliser,
@@ -9475,6 +9671,7 @@ static enum vkd3d_result sysval_array_normaliser_init(struct vsir_transformation
             VKD3DSP_WRITEMASK_0, signature->element_count, element->interpolation_mode)))
         return VKD3D_ERROR_OUT_OF_MEMORY;
     element->sysval_semantic = sysval_semantic;
+    element->stream_index = stream_index;
     for (unsigned int q = 0; q < normaliser->reg_count; ++q)
     {
         component_count += vkd3d_popcount(normaliser->regs[q].mask);
@@ -11007,6 +11204,7 @@ bool vsir_src_is_masked(enum vkd3d_shader_opcode opcode, unsigned int src_idx)
         case VSIR_OP_SUB:
         case VSIR_OP_SWAPC:
         case VSIR_OP_TAN:
+        case VSIR_OP_UADDC:
         case VSIR_OP_UBFE:
         case VSIR_OP_UDIV:
         case VSIR_OP_UDIV_SIMPLE:
@@ -11018,6 +11216,7 @@ bool vsir_src_is_masked(enum vkd3d_shader_opcode opcode, unsigned int src_idx)
         case VSIR_OP_UNO:
         case VSIR_OP_UREM:
         case VSIR_OP_USHR:
+        case VSIR_OP_USUBB:
         case VSIR_OP_UTOD:
         case VSIR_OP_UTOF:
         case VSIR_OP_UTOU:
@@ -11219,6 +11418,7 @@ bool vsir_src_is_masked(enum vkd3d_shader_opcode opcode, unsigned int src_idx)
          * (It's silent about EVAL_*, but presumably they behave the same way.) */
         case VSIR_OP_EVAL_CENTROID:
         case VSIR_OP_EVAL_SAMPLE_INDEX:
+        case VSIR_OP_EVAL_SNAPPED:
         case VSIR_OP_SAMPLE_INFO:
         case VSIR_OP_SAMPLE_POS:
             return (src_idx == 0);
@@ -11370,8 +11570,10 @@ static void liveness_track_dst(struct liveness_tracker *tracker, struct vsir_dst
              * reallocated to a different set of components. */
         case VSIR_OP_IMUL:
         case VSIR_OP_SWAPC:
+        case VSIR_OP_UADDC:
         case VSIR_OP_UDIV:
         case VSIR_OP_UMUL:
+        case VSIR_OP_USUBB:
             /* These instructions don't have fixed destinations, but they have
              * multiple destination and are per-component, meaning that the
              * destination masks for each component have to match.
@@ -15589,6 +15791,7 @@ static bool vsir_instruction_has_side_effects(const struct vkd3d_shader_instruct
         case VSIR_OP_EQU:
         case VSIR_OP_EVAL_CENTROID:
         case VSIR_OP_EVAL_SAMPLE_INDEX:
+        case VSIR_OP_EVAL_SNAPPED:
         case VSIR_OP_EXP:
         case VSIR_OP_EXPP:
         case VSIR_OP_F16TOF32:
@@ -15735,6 +15938,7 @@ static bool vsir_instruction_has_side_effects(const struct vkd3d_shader_instruct
         case VSIR_OP_TEXREG2AR:
         case VSIR_OP_TEXREG2GB:
         case VSIR_OP_TEXREG2RGB:
+        case VSIR_OP_UADDC:
         case VSIR_OP_UBFE:
         case VSIR_OP_UDIV:
         case VSIR_OP_UDIV_SIMPLE:
@@ -15746,6 +15950,7 @@ static bool vsir_instruction_has_side_effects(const struct vkd3d_shader_instruct
         case VSIR_OP_UNO:
         case VSIR_OP_UREM:
         case VSIR_OP_USHR:
+        case VSIR_OP_USUBB:
         case VSIR_OP_UTOD:
         case VSIR_OP_UTOF:
         case VSIR_OP_UTOU:
@@ -16107,8 +16312,9 @@ static bool vsir_program_copy_propagate_relative_addresses(struct vsir_copy_prop
         if (!rel_addr || rel_addr->reg.type != VKD3DSPR_SSA)
             continue;
 
+        /* Byte code takes no other index than a temporary register. */
         if ((mov = state->ssa_sources[rel_addr->reg.idx[0].offset])
-                && vsir_rel_addr_reg_type_is_valid(mov->src[0].reg.type))
+                && vsir_rel_addr_reg_type_is_valid(mov->src[0].reg.type) && mov->src[0].reg.type != VKD3DSPR_OUTPOINTID)
         {
             *reg->idx[i].rel_addr = mov->src[0];
             TRACE("Propagating write to sr%u into relative address.\n", mov->src[0].reg.idx[0].offset);
@@ -16249,11 +16455,14 @@ struct vsir_output_copy_hoisting_state
          * The depth of A (source) is tracked in 'source_depth'.
          * Condition (2) should be impossible for SSAs. */
         uint32_t source_depth;
+        /* Emitting a vertex reads every output, so a write cannot move across it. */
+        unsigned int source_emit_count;
         bool invalid;
         bool read_once;
     } *ssas;
 
     unsigned int depth;
+    unsigned int emit_count;
 };
 
 static bool is_write_only(enum vkd3d_shader_register_type type)
@@ -16384,7 +16593,7 @@ static void vsir_program_output_copy_hoisting_record_mov(
     reg = &state->ssas[src->reg.idx[0].offset];
     if (reg->invalid)
         return;
-    if (reg->mov || reg->source_depth != state->depth)
+    if (reg->mov || reg->source_depth != state->depth || reg->source_emit_count != state->emit_count)
     {
         reg->invalid = true;
         return;
@@ -16439,6 +16648,11 @@ static enum vkd3d_result vsir_program_output_copy_hoisting(struct vsir_program *
                 --state.depth;
                 break;
 
+            case VSIR_OP_EMIT:
+            case VSIR_OP_EMIT_STREAM:
+                ++state.emit_count;
+                break;
+
             case VSIR_OP_MOV:
                 vsir_program_output_copy_hoisting_record_mov(&state, ins);
                 break;
@@ -16461,6 +16675,7 @@ static enum vkd3d_result vsir_program_output_copy_hoisting(struct vsir_program *
             reg->source = ins;
             reg->source_dst_index = j;
             reg->source_depth = state.depth;
+            reg->source_emit_count = state.emit_count;
         }
     }
 
@@ -16952,6 +17167,8 @@ enum vkd3d_result vsir_program_transform(struct vsir_program *program, uint64_t 
     struct vsir_transformation_context ctx;
 
     vsir_transformation_context_init(&ctx, program, config_flags, compile_info, message_context);
+    vsir_transform(&ctx, vsir_program_lower_distance_inputs);
+    vsir_transform(&ctx, vsir_program_separate_output_streams);
     vsir_transform(&ctx, vsir_program_lower_modifiers);
     vsir_transform(&ctx, vsir_program_lower_instructions);
 

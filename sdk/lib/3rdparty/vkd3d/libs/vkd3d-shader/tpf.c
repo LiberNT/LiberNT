@@ -288,6 +288,8 @@ enum vkd3d_sm4_opcode
     VKD3D_SM5_OP_RCP                              = 0x81,
     VKD3D_SM5_OP_F32TOF16                         = 0x82,
     VKD3D_SM5_OP_F16TOF32                         = 0x83,
+    VKD3D_SM5_OP_UADDC                            = 0x84,
+    VKD3D_SM5_OP_USUBB                            = 0x85,
     VKD3D_SM5_OP_COUNTBITS                        = 0x86,
     VKD3D_SM5_OP_FIRSTBIT_HI                      = 0x87,
     VKD3D_SM5_OP_FIRSTBIT_LO                      = 0x88,
@@ -357,6 +359,7 @@ enum vkd3d_sm4_opcode
     VKD3D_SM5_OP_DMOVC                            = 0xc8,
     VKD3D_SM5_OP_DTOF                             = 0xc9,
     VKD3D_SM5_OP_FTOD                             = 0xca,
+    VKD3D_SM5_OP_EVAL_SNAPPED                     = 0xcb,
     VKD3D_SM5_OP_EVAL_SAMPLE_INDEX                = 0xcc,
     VKD3D_SM5_OP_EVAL_CENTROID                    = 0xcd,
     VKD3D_SM5_OP_DCL_GS_INSTANCES                 = 0xce,
@@ -1581,6 +1584,8 @@ static void init_sm4_lookup_tables(struct vkd3d_sm4_lookup_tables *lookup)
         {VKD3D_SM5_OP_RCP,                              VSIR_OP_RCP,                              "f",    "f"},
         {VKD3D_SM5_OP_F32TOF16,                         VSIR_OP_F32TOF16,                         "u",    "f"},
         {VKD3D_SM5_OP_F16TOF32,                         VSIR_OP_F16TOF32,                         "f",    "u"},
+        {VKD3D_SM5_OP_UADDC,                            VSIR_OP_UADDC,                            "uu",   "uu"},
+        {VKD3D_SM5_OP_USUBB,                            VSIR_OP_USUBB,                            "uu",   "uu"},
         {VKD3D_SM5_OP_COUNTBITS,                        VSIR_OP_COUNTBITS,                        "u",    "u"},
         {VKD3D_SM5_OP_FIRSTBIT_HI,                      VSIR_OP_FIRSTBIT_HI,                      "u",    "u"},
         {VKD3D_SM5_OP_FIRSTBIT_LO,                      VSIR_OP_FIRSTBIT_LO,                      "u",    "u"},
@@ -1670,6 +1675,7 @@ static void init_sm4_lookup_tables(struct vkd3d_sm4_lookup_tables *lookup)
         {VKD3D_SM5_OP_DMOVC,                            VSIR_OP_DMOVC,                            "d",    "udd"},
         {VKD3D_SM5_OP_DTOF,                             VSIR_OP_DTOF,                             "f",    "d"},
         {VKD3D_SM5_OP_FTOD,                             VSIR_OP_FTOD,                             "d",    "f"},
+        {VKD3D_SM5_OP_EVAL_SNAPPED,                     VSIR_OP_EVAL_SNAPPED,                     "f",    "fi"},
         {VKD3D_SM5_OP_EVAL_SAMPLE_INDEX,                VSIR_OP_EVAL_SAMPLE_INDEX,                "f",    "fi"},
         {VKD3D_SM5_OP_EVAL_CENTROID,                    VSIR_OP_EVAL_CENTROID,                    "f",    "f"},
         {VKD3D_SM5_OP_DCL_GS_INSTANCES,                 VSIR_OP_DCL_GS_INSTANCES,                 "",     "",
@@ -2991,6 +2997,7 @@ bool sm4_register_from_semantic_name(const struct vkd3d_shader_version *version,
         {"sv_depth",            true,  VKD3D_SHADER_TYPE_PIXEL,    VKD3DSPR_DEPTHOUT,      false},
         {"sv_target",           true,  VKD3D_SHADER_TYPE_PIXEL,    VKD3DSPR_OUTPUT,        true},
         {"sv_coverage",         true,  VKD3D_SHADER_TYPE_PIXEL,    VKD3DSPR_SAMPLEMASK,    false},
+        {"sv_coverage",         false, VKD3D_SHADER_TYPE_PIXEL,    VKD3DSPR_COVERAGE,      false},
         {"sv_stencilref",       true,  VKD3D_SHADER_TYPE_PIXEL,    VKD3DSPR_OUTSTENCILREF, false},
     };
 
@@ -3136,6 +3143,7 @@ bool sm4_sysval_semantic_from_semantic_name(enum vkd3d_shader_sysval_semantic *s
         {"color",                       true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_TARGET},
         {"depth",                       true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_DEPTH},
         {"sv_coverage",                 true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_COVERAGE},
+        {"sv_coverage",                 false, VKD3D_SHADER_TYPE_PIXEL,     ~0u},
         {"sv_depth",                    true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_DEPTH},
         {"sv_stencilref",               true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_STENCIL_REF},
         {"sv_target",                   true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_TARGET},
@@ -3174,6 +3182,10 @@ bool sm4_sysval_semantic_from_semantic_name(enum vkd3d_shader_sysval_semantic *s
             *sysval_semantic = VKD3D_SHADER_SV_NONE;
         return true;
     }
+
+    if (version->type == VKD3D_SHADER_TYPE_PIXEL && !output && !vkd3d_shader_ver_ge(version, 5, 0)
+            && !ascii_strcasecmp(semantic_name, "sv_coverage"))
+        return false;
 
     if (is_patch_constant_func)
     {
@@ -3538,7 +3550,15 @@ static void sm4_write_dst_register(const struct tpf_compiler *tpf, const struct 
     unsigned int j;
 
     token = sm4_encode_register(tpf, &dst->reg, VKD3D_SM4_SWIZZLE_NONE, dst->write_mask);
-    put_u32(buffer, token);
+    if (dst->reg.non_uniform)
+    {
+        put_u32(buffer, token | VKD3D_SM4_EXTENDED_OPERAND);
+        put_u32(buffer, VKD3D_SM4_REGISTER_NON_UNIFORM_MASK | VKD3D_SM4_EXTENDED_OPERAND_MODIFIER);
+    }
+    else
+    {
+        put_u32(buffer, token);
+    }
 
     for (j = 0; j < dst->reg.idx_count; ++j)
         sm4_write_register_index(tpf, &dst->reg, j);
@@ -3580,7 +3600,10 @@ static void sm4_write_src_register(struct tpf_compiler *tpf, const struct vsir_s
             break;
     }
 
-    if (src->modifiers)
+    if (src->reg.non_uniform)
+        mod_token |= VKD3D_SM4_REGISTER_NON_UNIFORM_MASK | VKD3D_SM4_EXTENDED_OPERAND_MODIFIER;
+
+    if (mod_token)
     {
         token |= VKD3D_SM4_EXTENDED_OPERAND;
         put_u32(buffer, token);
@@ -4067,6 +4090,19 @@ static void tpf_write_dcl_output_topology(struct tpf_compiler *tpf, enum vkd3d_p
     write_sm4_instruction(tpf, &instr);
 }
 
+static void tpf_write_dcl_gs_instances(struct tpf_compiler *tpf, unsigned int count)
+{
+    struct sm4_instruction instr =
+    {
+        .opcode = VKD3D_SM5_OP_DCL_GS_INSTANCES,
+
+        .idx = {count},
+        .idx_count = 1,
+    };
+
+    write_sm4_instruction(tpf, &instr);
+}
+
 static void tpf_write_dcl_vertices_out(struct tpf_compiler *tpf, unsigned int count)
 {
     struct sm4_instruction instr =
@@ -4201,6 +4237,10 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vkd3d_
             tpf_dcl_constant_buffer(tpf, ins);
             break;
 
+        case VSIR_OP_DCL_GS_INSTANCES:
+            tpf_write_dcl_gs_instances(tpf, ins->declaration.count);
+            break;
+
         case VSIR_OP_DCL_TEMPS:
             tpf_dcl_temps(tpf, ins->declaration.count);
             break;
@@ -4218,7 +4258,11 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vkd3d_
             break;
 
         case VSIR_OP_DCL_INPUT_PS_SGV:
+#ifdef __LIBERNT__
+            tpf_dcl_siv_semantic(tpf, VKD3D_SM4_OP_DCL_INPUT_PS_SGV, &ins->declaration.register_semantic, ins->flags);
+#else
             tpf_dcl_siv_semantic(tpf, VKD3D_SM4_OP_DCL_INPUT_PS_SGV, &ins->declaration.register_semantic, 0);
+#endif
             break;
 
         case VSIR_OP_DCL_INPUT_PS_SIV:
@@ -4268,6 +4312,11 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vkd3d_
 
         case VSIR_OP_ADD:
         case VSIR_OP_ATOMIC_AND:
+        case VSIR_OP_BFREV:
+        case VSIR_OP_BUFINFO:
+        case VSIR_OP_IMM_ATOMIC_ALLOC:
+        case VSIR_OP_IMM_ATOMIC_CONSUME:
+        case VSIR_OP_MSAD:
         case VSIR_OP_ATOMIC_CMP_STORE:
         case VSIR_OP_ATOMIC_IADD:
         case VSIR_OP_ATOMIC_IMAX:
@@ -4349,6 +4398,7 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vkd3d_
         case VSIR_OP_LD_RAW:
         case VSIR_OP_LD_STRUCTURED:
         case VSIR_OP_LD_UAV_TYPED:
+        case VSIR_OP_LOD:
         case VSIR_OP_LOG:
         case VSIR_OP_LOOP:
         case VSIR_OP_LTO:

@@ -243,6 +243,8 @@ ExpRaiseHardError(
     PETHREAD Thread = PsGetCurrentThread();
     HARDERROR_MSG Message;
     SIZE_T BufferLength = sizeof(Message);
+    ULONG Flags = ALPC_MSGFLG_SYNC_REQUEST;
+    PVOID ErrorPort;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -286,8 +288,17 @@ ExpRaiseHardError(
      * raised by the listening process itself, has nowhere to go but the
      * debugger.
      */
-    if (!ExReadyForErrors || (ExpDefaultErrorPort == NULL) ||
-        (Process == ExpDefaultErrorPortProcess))
+    ErrorPort = NULL;
+    if (ExReadyForErrors && (Process != ExpDefaultErrorPortProcess))
+    {
+        ErrorPort = ReadPointerAcquire((PVOID volatile *)&Process->ExceptionPortData);
+        if (ErrorPort == NULL)
+        {
+            ErrorPort = ExpDefaultErrorPort;
+        }
+    }
+
+    if (ErrorPort == NULL)
     {
         ExpSystemErrorHandler(ErrorStatus,
                               NumberOfParameters,
@@ -302,6 +313,11 @@ ExpRaiseHardError(
     {
         return STATUS_UNSUCCESSFUL;
     }
+
+    ASSERT(ExReadyForErrors);
+    ASSERT(Process != ExpDefaultErrorPortProcess);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ObReferenceObject(ErrorPort);
 
     RtlZeroMemory(&Message, sizeof(Message));
 
@@ -326,12 +342,18 @@ ExpRaiseHardError(
                       NumberOfParameters * sizeof(ULONG_PTR));
     }
 
-    Status = LpcSendWaitReceivePort(ExpDefaultErrorPort,
-                                    ALPC_MSGFLG_SYNC_REQUEST,
+    if (ExGetPreviousMode() != KernelMode)
+    {
+        Flags |= ALPC_MSGFLG_WAIT_USER_MODE;
+    }
+
+    Status = LpcSendWaitReceivePort(ErrorPort,
+                                    Flags,
                                     &Message.h,
                                     &Message.h,
                                     &BufferLength,
                                     NULL);
+    ObDereferenceObject(ErrorPort);
     if (!NT_SUCCESS(Status))
     {
         ExpSystemErrorHandler(ErrorStatus,

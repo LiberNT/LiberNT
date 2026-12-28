@@ -277,6 +277,7 @@ Ndis6FilterTerminalSend(
         return;
     }
 
+    /* TODO: refuse sends and OID requests once the miniport has been shut down */
     Ext->DriverBlock->Characteristics.SendNetBufferListsHandler(Ext->MiniportAdapterContext, NetBufferList, PortNumber, SendFlags);
 }
 

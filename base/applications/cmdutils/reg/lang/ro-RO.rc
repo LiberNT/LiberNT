@@ -15,7 +15,8 @@ STRINGTABLE
     STRING_USAGE, "Utilizare:\n\
   REG [operațiune] [parametri]\n\n\
 Operațiuni suportate:\n\
-  ADD | COPY | DELETE | EXPORT | IMPORT | QUERY\n\n\
+  ADD | COPY | DELETE | EXPORT | IMPORT | LOAD |\n\
+  QUERY | UNLOAD\n\n\
 Pentru ajutor la o operațiune specifică, tastați:\n\
   REG [operațiune] /?\n\n"
 

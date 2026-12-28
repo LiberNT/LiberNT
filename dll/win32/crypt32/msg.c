@@ -17,7 +17,7 @@
  */
 
 #include <stdarg.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <wchar.h>
 #endif
 
@@ -766,7 +766,7 @@ static BOOL CRYPT_AddBlobArray(DWORD *outCBlobs,
 
             memset(*outPBlobs + *outCBlobs, 0, cBlobs * sizeof(CRYPT_DATA_BLOB));
             for (i = *outCBlobs; ret && i < *outCBlobs + cBlobs; i++)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 ret = CRYPT_ConstructBlob(&(*outPBlobs)[i], &pBlobs[i - *outCBlobs]);
 #else
                 ret = CRYPT_ConstructBlob(&(*outPBlobs)[i], &pBlobs[i]);
@@ -970,8 +970,9 @@ typedef struct _CSignerHandles
 {
     HCRYPTHASH contentHash;
     HCRYPTHASH authAttrHash;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HCRYPTPROV hashProv;
+    HCRYPTPROV_OR_NCRYPT_KEY_HANDLE key;
 #endif
 } CSignerHandles;
 
@@ -980,13 +981,13 @@ typedef struct _CSignedMsgData
     CRYPT_SIGNED_INFO *info;
     DWORD              cSignerHandle;
     CSignerHandles    *signerHandles;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPCSTR             innerOID;
     CRYPT_DATA_BLOB   *authAttrsEncoded;
 #endif
 } CSignedMsgData;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HCRYPTPROV CRYPT_AcquireAesProvForContainer(HCRYPTPROV prov)
 {
     DWORD type, keyset = 0, size, error = GetLastError();
@@ -1022,6 +1023,9 @@ static BOOL CSignedMsgData_ConstructSignerHandles(CSignedMsgData *msg_data,
  DWORD signerIndex, HCRYPTPROV *crypt_prov, DWORD *flags)
 {
     ALG_ID algID;
+#ifdef __LIBERNT__
+    HCRYPTPROV hash_prov;
+#endif
     BOOL ret;
 
     algID = CertOIDToAlgId(
@@ -1034,17 +1038,23 @@ static BOOL CSignedMsgData_ConstructSignerHandles(CSignedMsgData *msg_data,
         *flags &= ~CMSG_CRYPT_RELEASE_CONTEXT_FLAG;
     }
 
+#ifdef __LIBERNT__
+    hash_prov = CryptGetHashProvider(*crypt_prov, algID);
+    msg_data->signerHandles[signerIndex].key = *crypt_prov;
+    ret = CryptCreateHash(hash_prov, algID, 0, 0,
+#else
     ret = CryptCreateHash(*crypt_prov, algID, 0, 0,
+#endif
      &msg_data->signerHandles[signerIndex].contentHash);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret && GetLastError() == NTE_BAD_ALGID &&
      (msg_data->signerHandles[signerIndex].hashProv =
-     CRYPT_AcquireAesProvForContainer(*crypt_prov)))
+     CRYPT_AcquireAesProvForContainer(hash_prov)))
         ret = CryptCreateHash(msg_data->signerHandles[signerIndex].hashProv,
          algID, 0, 0, &msg_data->signerHandles[signerIndex].contentHash);
     if (ret && msg_data->info->rgSignerInfo[signerIndex].AuthAttrs.cAttr > 0)
         ret = CryptCreateHash(msg_data->signerHandles[signerIndex].hashProv ?
-         msg_data->signerHandles[signerIndex].hashProv : *crypt_prov, algID, 0, 0,
+         msg_data->signerHandles[signerIndex].hashProv : hash_prov, algID, 0, 0,
          &msg_data->signerHandles[signerIndex].authAttrHash);
 #else
     if (ret && msg_data->info->rgSignerInfo[signerIndex].AuthAttrs.cAttr > 0)
@@ -1095,7 +1105,7 @@ static void CSignedMsgData_CloseHandles(CSignedMsgData *msg_data)
             CryptDestroyHash(msg_data->signerHandles[i].contentHash);
         if (msg_data->signerHandles[i].authAttrHash)
             CryptDestroyHash(msg_data->signerHandles[i].authAttrHash);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (msg_data->signerHandles[i].hashProv)
             CryptReleaseContext(msg_data->signerHandles[i].hashProv, 0);
 #endif
@@ -1176,7 +1186,7 @@ static BOOL CSignedMsgData_UpdateAuthenticatedAttributes(
         {
             if (flag == Sign)
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 CRYPT_DATA_BLOB content = { 0, NULL };
                 char contentType[] = szOID_RSA_contentType;
                 CRYPT_ATTRIBUTE contentTypeAttr = { contentType, 1, &content };
@@ -1216,7 +1226,7 @@ static BOOL CSignedMsgData_UpdateAuthenticatedAttributes(
                 LPBYTE encodedAttrs;
                 DWORD size;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (flag == Verify && msg_data->authAttrsEncoded &&
                  msg_data->authAttrsEncoded[i].cbData)
                 {
@@ -1275,7 +1285,11 @@ static BOOL CSignedMsgData_Sign(CSignedMsgData *msg_data)
             hash = msg_data->signerHandles[i].authAttrHash;
         else
             hash = msg_data->signerHandles[i].contentHash;
+#ifdef __LIBERNT__
+        ret = CryptSignHashWithKey(msg_data->signerHandles[i].key, keySpec, hash, NULL,
+#else
         ret = CryptSignHashW(hash, keySpec, NULL, 0, NULL,
+#endif
          &msg_data->info->rgSignerInfo[i].EncryptedHash.cbData);
         if (ret)
         {
@@ -1284,7 +1298,11 @@ static BOOL CSignedMsgData_Sign(CSignedMsgData *msg_data)
              msg_data->info->rgSignerInfo[i].EncryptedHash.cbData);
             if (msg_data->info->rgSignerInfo[i].EncryptedHash.pbData)
             {
+#ifdef __LIBERNT__
+                ret = CryptSignHashWithKey(msg_data->signerHandles[i].key, keySpec, hash,
+#else
                 ret = CryptSignHashW(hash, keySpec, NULL, 0,
+#endif
                  msg_data->info->rgSignerInfo[i].EncryptedHash.pbData,
                  &msg_data->info->rgSignerInfo[i].EncryptedHash.cbData);
                 if (ret)
@@ -1298,7 +1316,7 @@ static BOOL CSignedMsgData_Sign(CSignedMsgData *msg_data)
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL CRYPT_GetContentOctets(const BYTE **pbData, DWORD *cbData)
 {
     const BYTE *data = *pbData;
@@ -1376,7 +1394,11 @@ static void CSignedEncodeMsg_Close(HCRYPTMSG hCryptMsg)
     if (msg->base.open_flags & CMSG_CRYPT_RELEASE_CONTEXT_FLAG)
         for (i = 0; i < msg->msg_data.info->cSignerInfo; i++)
             if (msg->prov[i])
+#ifdef __LIBERNT__
+                CryptReleaseSigningKey(msg->prov[i]);
+#else
                 CryptReleaseContext(msg->prov[i], 0);
+#endif
     CryptMemFree(msg->msg_data.info->signerKeySpec);
     CryptMemFree(msg->msg_data.info->rgSignerInfo);
     CryptMemFree(msg->msg_data.info);
@@ -1523,7 +1545,7 @@ static BOOL CSignedEncodeMsg_Update(HCRYPTMSG hCryptMsg, const BYTE *pbData,
             }
             else
                 ret = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (ret)
             {
                 const BYTE *content = pbData;
@@ -1592,7 +1614,7 @@ static HCRYPTMSG CSignedEncodeMsg_Open(DWORD dwFlags,
             msg->innerOID = NULL;
         msg->data.cbData = 0;
         msg->data.pbData = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         msg->msg_data.innerOID = msg->innerOID;
         msg->msg_data.authAttrsEncoded = NULL;
 #endif
@@ -1670,6 +1692,20 @@ static HCRYPTMSG CSignedEncodeMsg_Open(DWORD dwFlags,
     return msg;
 }
 
+#ifdef __LIBERNT__
+typedef struct _CEnvelopedEncodeMsg
+{
+    CryptMsgBase  base;
+    CMS_ENVELOPE *envelope;
+    HCRYPTPROV    release_prov;
+} CEnvelopedEncodeMsg;
+
+static BOOL CRYPT_ReturnError(DWORD error)
+{
+    if (error)
+        SetLastError(error);
+    return !error;
+#else
 typedef struct _CMSG_ENVELOPED_ENCODE_INFO_WITH_CMS
 {
     DWORD                       cbSize;
@@ -1984,12 +2020,18 @@ static void CRecipientInfo_Free(CMSG_KEY_TRANS_RECIPIENT_INFO *info)
     CryptMemFree(info->KeyEncryptionAlgorithm.pszObjId);
     CryptMemFree(info->KeyEncryptionAlgorithm.Parameters.pbData);
     CryptMemFree(info->EncryptedKey.pbData);
+#endif
 }
 
 static void CEnvelopedEncodeMsg_Close(HCRYPTMSG hCryptMsg)
 {
     CEnvelopedEncodeMsg *msg = hCryptMsg;
 
+#ifdef __LIBERNT__
+    CmsEnvelopeFree(msg->envelope);
+    if (msg->release_prov)
+        CryptReleaseContext(msg->release_prov, 0);
+#else
     CryptMemFree(msg->algo.pszObjId);
     CryptMemFree(msg->algo.Parameters.pbData);
     if (msg->base.open_flags & CMSG_CRYPT_RELEASE_CONTEXT_FLAG)
@@ -2004,17 +2046,33 @@ static void CEnvelopedEncodeMsg_Close(HCRYPTMSG hCryptMsg)
         CryptMemFree(msg->recipientInfo);
     }
     CryptMemFree(msg->data.pbData);
+#endif
 }
 
 static BOOL CEnvelopedEncodeMsg_GetParam(HCRYPTMSG hCryptMsg, DWORD dwParamType,
  DWORD dwIndex, void *pvData, DWORD *pcbData)
 {
     CEnvelopedEncodeMsg *msg = hCryptMsg;
+#ifndef __LIBERNT__
     BOOL ret = FALSE;
+#endif
 
     switch (dwParamType)
     {
     case CMSG_BARE_CONTENT_PARAM:
+#ifdef __LIBERNT__
+    case CMSG_CONTENT_PARAM:
+        if (msg->base.streamed)
+            return CRYPT_ReturnError(E_INVALIDARG);
+        return CRYPT_ReturnError(CmsEnvelopeEncode(msg->envelope,
+         dwParamType == CMSG_BARE_CONTENT_PARAM, pvData, pcbData));
+    case CMSG_VERSION_PARAM:
+        return CRYPT_ReturnError(CmsEnvelopeGetParam(msg->envelope, dwParamType,
+         dwIndex, pvData, pcbData));
+    default:
+        return CRYPT_ReturnError(CRYPT_E_INVALID_MSG_TYPE);
+    }
+#else
         if (msg->base.streamed)
             SetLastError(E_INVALIDARG);
         else
@@ -2066,6 +2124,7 @@ static BOOL CEnvelopedEncodeMsg_GetParam(HCRYPTMSG hCryptMsg, DWORD dwParamType,
         SetLastError(CRYPT_E_INVALID_MSG_TYPE);
     }
     return ret;
+#endif
 }
 
 static BOOL CEnvelopedEncodeMsg_Update(HCRYPTMSG hCryptMsg, const BYTE *pbData,
@@ -2093,6 +2152,10 @@ static BOOL CEnvelopedEncodeMsg_Update(HCRYPTMSG hCryptMsg, const BYTE *pbData,
         }
         else
         {
+#ifdef __LIBERNT__
+            ret = CRYPT_ReturnError(CmsEnvelopeEncrypt(msg->envelope, pbData,
+             cbData));
+#else
             if (cbData)
             {
                 DWORD dataLen = cbData;
@@ -2131,6 +2194,7 @@ static BOOL CEnvelopedEncodeMsg_Update(HCRYPTMSG hCryptMsg, const BYTE *pbData,
             }
             else
                 ret = TRUE;
+#endif
             msg->base.state = MsgStateFinalized;
         }
     }
@@ -2141,6 +2205,40 @@ static HCRYPTMSG CEnvelopedEncodeMsg_Open(DWORD dwFlags,
  const void *pvMsgEncodeInfo, LPCSTR pszInnerContentObjID,
  PCMSG_STREAM_INFO pStreamInfo)
 {
+#ifdef __LIBERNT__
+    const CMSG_ENVELOPED_ENCODE_INFO *info = pvMsgEncodeInfo;
+    CEnvelopedEncodeMsg *msg = NULL;
+    CMS_ENVELOPE *envelope = NULL;
+    HCRYPTPROV release_prov = 0;
+    DWORD error;
+
+    if (dwFlags & CMSG_CRYPT_RELEASE_CONTEXT_FLAG &&
+     info->cbSize >= sizeof(*info))
+        release_prov = info->hCryptProv;
+    error = CmsEnvelopeCreate(pvMsgEncodeInfo, pszInnerContentObjID, &envelope);
+    if (!error)
+    {
+        msg = CryptMemAlloc(sizeof(CEnvelopedEncodeMsg));
+        if (!msg)
+        {
+            CmsEnvelopeFree(envelope);
+            error = ERROR_OUTOFMEMORY;
+        }
+    }
+    if (msg)
+    {
+        CryptMsgBase_Init((CryptMsgBase *)msg, dwFlags, pStreamInfo,
+         CEnvelopedEncodeMsg_Close, CEnvelopedEncodeMsg_GetParam,
+         CEnvelopedEncodeMsg_Update, CRYPT_DefaultMsgControl);
+        msg->envelope = envelope;
+        msg->release_prov = release_prov;
+        return msg;
+    }
+    if (release_prov)
+        CryptReleaseContext(release_prov, 0);
+    SetLastError(error);
+    return NULL;
+#else
     CEnvelopedEncodeMsg *msg;
     const CMSG_ENVELOPED_ENCODE_INFO_WITH_CMS *info = pvMsgEncodeInfo;
     HCRYPTPROV prov;
@@ -2220,6 +2318,7 @@ static HCRYPTMSG CEnvelopedEncodeMsg_Open(DWORD dwFlags,
     if (!msg && (dwFlags & CMSG_CRYPT_RELEASE_CONTEXT_FLAG))
         CryptReleaseContext(prov, 0);
     return msg;
+#endif
 }
 
 HCRYPTMSG WINAPI CryptMsgOpenToEncode(DWORD dwMsgEncodingType, DWORD dwFlags,
@@ -2265,10 +2364,15 @@ HCRYPTMSG WINAPI CryptMsgOpenToEncode(DWORD dwMsgEncodingType, DWORD dwFlags,
 
 typedef struct _CEnvelopedDecodeMsg
 {
+#ifdef __LIBERNT__
+    CMS_ENVELOPE *envelope;
+    HCRYPTPROV    crypt_prov;
+#else
     CRYPT_ENVELOPED_DATA *data;
     HCRYPTPROV            crypt_prov;
     CRYPT_DATA_BLOB       content;
     BOOL                  decrypted;
+#endif
 } CEnvelopedDecodeMsg;
 
 typedef struct _CDecodeMsg
@@ -2284,7 +2388,7 @@ typedef struct _CDecodeMsg
     CRYPT_DATA_BLOB        msg_data;
     CRYPT_DATA_BLOB        detached_data;
     CONTEXT_PROPERTY_LIST *properties;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL                   modified;
     BOOL                   certs_owned;
     BOOL                  *unauth_owned;
@@ -2318,7 +2422,7 @@ typedef struct _CDecodeMsg
     } stream;
 #endif
 } CDecodeMsg;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void CRYPT_FreeAttributes(CRYPT_ATTRIBUTES *attrs)
 {
     DWORD i;
@@ -2388,13 +2492,17 @@ static void CDecodeMsg_Close(HCRYPTMSG hCryptMsg)
     case CMSG_ENVELOPED:
         if (msg->u.enveloped_data.crypt_prov)
             CryptReleaseContext(msg->u.enveloped_data.crypt_prov, 0);
+#ifdef __LIBERNT__
+        CmsEnvelopeFree(msg->u.enveloped_data.envelope);
+#else
         LocalFree(msg->u.enveloped_data.data);
         CryptMemFree(msg->u.enveloped_data.content.pbData);
+#endif
         break;
     case CMSG_SIGNED:
         if (msg->u.signed_data.info)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             DWORD i;
 
             if (msg->certs_owned && msg->u.signed_data.info->rgCertEncoded)
@@ -2540,6 +2648,18 @@ static BOOL CDecodeMsg_DecodeHashedContent(CDecodeMsg *msg,
 static BOOL CDecodeMsg_DecodeEnvelopedContent(CDecodeMsg *msg,
  const CRYPT_DER_BLOB *blob)
 {
+#ifdef __LIBERNT__
+    CMS_ENVELOPE *envelope = NULL;
+    DWORD error;
+
+    error = CmsEnvelopeDecode(blob->pbData, blob->cbData, &envelope);
+    if (!error)
+    {
+        CmsEnvelopeFree(msg->u.enveloped_data.envelope);
+        msg->u.enveloped_data.envelope = envelope;
+    }
+    return CRYPT_ReturnError(error);
+#else
     BOOL ret;
     CRYPT_ENVELOPED_DATA *envelopedData;
     DWORD size;
@@ -2550,9 +2670,10 @@ static BOOL CDecodeMsg_DecodeEnvelopedContent(CDecodeMsg *msg,
     if (ret)
         msg->u.enveloped_data.data = envelopedData;
     return ret;
+#endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL CRYPT_NextElement(const BYTE **ptr, const BYTE *end, BYTE *tag,
  const BYTE **content, DWORD *len)
 {
@@ -2657,7 +2778,7 @@ static BOOL CDecodeMsg_DecodeSignedContent(CDecodeMsg *msg,
      CRYPT_DECODE_ALLOC_FLAG, NULL, (CRYPT_SIGNED_INFO *)&signedInfo,
      &size);
     if (ret)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         msg->u.signed_data.info = signedInfo;
         CDecodeMsg_SaveEncodedAuthAttrs(msg, blob);
@@ -2777,6 +2898,13 @@ static BOOL CDecodeMsg_FinalizeHashedContent(CDecodeMsg *msg,
 static BOOL CDecodeMsg_FinalizeEnvelopedContent(CDecodeMsg *msg,
  CRYPT_DER_BLOB *blob)
 {
+#ifdef __LIBERNT__
+    if (!(msg->base.open_flags & CMSG_DETACHED_FLAG))
+        return TRUE;
+    return CRYPT_ReturnError(CmsEnvelopeSetContent(
+     msg->u.enveloped_data.envelope, msg->detached_data.pbData,
+     msg->detached_data.cbData));
+#else
     CRYPT_DATA_BLOB *content;
 
     if (msg->base.open_flags & CMSG_DETACHED_FLAG)
@@ -2786,6 +2914,7 @@ static BOOL CDecodeMsg_FinalizeEnvelopedContent(CDecodeMsg *msg,
          &msg->u.enveloped_data.data->encryptedContentInfo.encryptedContent;
 
     return CRYPT_ConstructBlob(&msg->u.enveloped_data.content, content);
+#endif
 }
 
 static BOOL CDecodeMsg_FinalizeSignedContent(CDecodeMsg *msg,
@@ -2833,7 +2962,7 @@ static BOOL CDecodeMsg_FinalizeSignedContent(CDecodeMsg *msg,
                 }
             }
             else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!(msg->base.open_flags & CMSG_DETACHED_FLAG))
             {
                 const BYTE *octets = content->pbData;
@@ -2873,7 +3002,7 @@ static BOOL CDecodeMsg_FinalizeContent(CDecodeMsg *msg, CRYPT_DER_BLOB *blob)
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 enum
 {
     StreamRoleOuter,
@@ -3228,7 +3357,7 @@ static BOOL CDecodeMsg_Update(HCRYPTMSG hCryptMsg, const BYTE *pbData,
         SetLastError(CRYPT_E_MSG_ERROR);
     else if (msg->base.streamed)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!CDecodeStream_Update(msg, pbData, &cbData, fFinal))
             return FALSE;
         if (msg->stream.passthrough)
@@ -3280,7 +3409,7 @@ static BOOL CDecodeMsg_Update(HCRYPTMSG hCryptMsg, const BYTE *pbData,
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!fFinal && (msg->base.open_flags & CMSG_DETACHED_FLAG) &&
          msg->base.state == MsgStateDataFinalized)
             ret = CDecodeMsg_CopyData(&msg->detached_data, pbData, cbData);
@@ -3308,7 +3437,7 @@ static BOOL CDecodeMsg_Update(HCRYPTMSG hCryptMsg, const BYTE *pbData,
             }
         }
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret && msg->base.streamed && msg->stream.active &&
      msg->stream.type == CMSG_DATA)
     {
@@ -3326,7 +3455,7 @@ static BOOL CDecodeMsg_Update(HCRYPTMSG hCryptMsg, const BYTE *pbData,
         ret = CDecodeMsg_DecodeContent(msg, &msg->msg_data, msg->type);
     if (ret && msg->base.state == MsgStateFinalized)
         ret = CDecodeMsg_FinalizeContent(msg, &msg->msg_data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret)
         SetLastError(ERROR_SUCCESS);
 #endif
@@ -3697,6 +3826,17 @@ static BOOL CRYPT_CopySignerCertInfo(void *pvData, DWORD *pcbData,
     return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL CDecodeEnvelopedMsg_GetParam(CDecodeMsg *msg, DWORD dwParamType,
+ DWORD dwIndex, void *pvData, DWORD *pcbData)
+{
+    if (dwParamType == CMSG_TYPE_PARAM)
+        return CRYPT_CopyParam(pvData, pcbData, &msg->type, sizeof(msg->type));
+    if (!msg->u.enveloped_data.envelope)
+        return CRYPT_ReturnError(CRYPT_E_INVALID_MSG_TYPE);
+    return CRYPT_ReturnError(CmsEnvelopeGetParam(msg->u.enveloped_data.envelope,
+     dwParamType, dwIndex, pvData, pcbData));
+#else
 static BOOL CRYPT_CopyRecipientInfo(void *pvData, DWORD *pcbData,
  const CERT_ISSUER_SERIAL_NUMBER *in)
 {
@@ -3778,6 +3918,7 @@ static BOOL CDecodeEnvelopedMsg_GetParam(CDecodeMsg *msg, DWORD dwParamType,
         SetLastError(CRYPT_E_INVALID_MSG_TYPE);
     }
     return ret;
+#endif
 }
 
 static BOOL CRYPT_CopyAttr(void *pvData, DWORD *pcbData, const CRYPT_ATTRIBUTES *attr)
@@ -3819,7 +3960,7 @@ static BOOL CDecodeSignedMsg_GetParam(CDecodeMsg *msg, DWORD dwParamType,
     case CMSG_CONTENT_PARAM:
         if (msg->u.signed_data.info)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (msg->u.signed_data.info->content.pszObjId &&
              !strcmp(msg->u.signed_data.info->content.pszObjId,
              szOID_RSA_data))
@@ -3851,7 +3992,7 @@ static BOOL CDecodeSignedMsg_GetParam(CDecodeMsg *msg, DWORD dwParamType,
             SetLastError(CRYPT_E_INVALID_MSG_TYPE);
         break;
     case CMSG_INNER_CONTENT_TYPE_PARAM:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (msg->u.signed_data.info && !msg->u.signed_data.info->content.pszObjId)
             ret = CRYPT_CopyParam(pvData, pcbData, "", 1);
         else
@@ -3948,7 +4089,7 @@ static BOOL CDecodeSignedMsg_GetParam(CDecodeMsg *msg, DWORD dwParamType,
             SetLastError(CRYPT_E_INVALID_MSG_TYPE);
         break;
     case CMSG_ENCODED_MESSAGE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (msg->modified && msg->u.signed_data.info)
         {
             char oid_rsa_signed[] = szOID_RSA_signedData;
@@ -3978,7 +4119,7 @@ static BOOL CDecodeSignedMsg_GetParam(CDecodeMsg *msg, DWORD dwParamType,
         {
             if (dwIndex >= msg->u.signed_data.info->cSignerInfo)
                 SetLastError(CRYPT_E_INVALID_INDEX);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             else if (msg->unauth_owned && msg->unauth_owned[dwIndex])
                 SetLastError(E_INVALIDARG);
 #endif
@@ -4040,7 +4181,7 @@ static BOOL CDecodeSignedMsg_GetParam(CDecodeMsg *msg, DWORD dwParamType,
         {
             if (dwIndex >= msg->u.signed_data.info->cSignerInfo)
                 SetLastError(CRYPT_E_INVALID_INDEX);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             else if (!msg->u.signed_data.info->rgSignerInfo[dwIndex].UnauthAttrs.cAttr ||
              (msg->unauth_owned && msg->unauth_owned[dwIndex]))
 #else
@@ -4061,7 +4202,7 @@ static BOOL CDecodeSignedMsg_GetParam(CDecodeMsg *msg, DWORD dwParamType,
                 SetLastError(CRYPT_E_INVALID_INDEX);
             else
                 ret = CRYPT_CopyParam(pvData, pcbData,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                  msg->u.signed_data.info->rgSignerInfo[dwIndex].EncryptedHash.pbData,
 #else
                  &msg->u.signed_data.info->rgSignerInfo[dwIndex].EncryptedHash.pbData,
@@ -4084,7 +4225,7 @@ static BOOL CDecodeMsg_GetParam(HCRYPTMSG hCryptMsg, DWORD dwParamType,
     CDecodeMsg *msg = hCryptMsg;
     BOOL ret = FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (msg->base.streamed && dwParamType == CMSG_CONTENT_PARAM)
     {
         SetLastError(E_INVALIDARG);
@@ -4144,7 +4285,7 @@ static BOOL CDecodeHashMsg_VerifyHash(CDecodeMsg *msg)
 
     ret = ContextPropertyList_FindProperty(msg->properties,
      CMSG_HASH_DATA_PARAM, &hashBlob);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         SetLastError(STATUS_ACCESS_VIOLATION);
 #endif
@@ -4365,6 +4506,17 @@ static BOOL CDecodeSignedMsg_VerifySignatureEx(CDecodeMsg *msg,
     return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL CDecodeEnvelopedMsg_CrtlDecrypt(CDecodeMsg *msg,
+ PCMSG_CTRL_DECRYPT_PARA para)
+{
+    if (para->cbSize != sizeof(CMSG_CTRL_DECRYPT_PARA))
+        return CRYPT_ReturnError(E_INVALIDARG);
+    if (!msg->u.enveloped_data.envelope)
+        return CRYPT_ReturnError(CRYPT_E_INVALID_MSG_TYPE);
+    return CRYPT_ReturnError(CmsEnvelopeDecrypt(msg->u.enveloped_data.envelope,
+     para));
+#else
 static BOOL WINAPI CRYPT_ImportKeyTrans(
  PCRYPT_ALGORITHM_IDENTIFIER pContentEncryptionAlgorithm,
  PCMSG_CTRL_KEY_TRANS_DECRYPT_PARA pKeyTransDecryptPara, DWORD dwFlags,
@@ -4475,6 +4627,7 @@ static BOOL CDecodeEnvelopedMsg_CrtlDecrypt(CDecodeMsg *msg,
     if (ret)
         enveloped_data->decrypted = TRUE;
     return ret;
+#endif
 }
 
 static BOOL CDecodeMsg_Control(HCRYPTMSG hCryptMsg, DWORD dwFlags,
@@ -4490,7 +4643,7 @@ static BOOL CDecodeMsg_Control(HCRYPTMSG hCryptMsg, DWORD dwFlags,
         {
         case CMSG_SIGNED:
             ret = CDecodeSignedMsg_VerifySignature(msg, (PCERT_INFO)pvCtrlPara);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (msg->base.state == MsgStateDataFinalized)
                 msg->base.state = MsgStateFinalized;
 #endif
@@ -4518,7 +4671,7 @@ static BOOL CDecodeMsg_Control(HCRYPTMSG hCryptMsg, DWORD dwFlags,
         {
         case CMSG_HASHED:
             ret = CDecodeHashMsg_VerifyHash(msg);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (msg->base.state == MsgStateDataFinalized)
                 msg->base.state = MsgStateFinalized;
 #endif
@@ -4533,7 +4686,7 @@ static BOOL CDecodeMsg_Control(HCRYPTMSG hCryptMsg, DWORD dwFlags,
         case CMSG_SIGNED:
             ret = CDecodeSignedMsg_VerifySignatureEx(msg,
              (PCMSG_CTRL_VERIFY_SIGNATURE_EX_PARA)pvCtrlPara);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (msg->base.state == MsgStateDataFinalized)
                 msg->base.state = MsgStateFinalized;
 #endif
@@ -4551,13 +4704,13 @@ static BOOL CDecodeMsg_Control(HCRYPTMSG hCryptMsg, DWORD dwFlags,
                 SetLastError(CRYPT_E_INVALID_MSG_TYPE);
                 break;
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!CDecodeMsg_OwnCerts(msg))
                 break;
 #endif
             ret = CRYPT_AddBlobArray(&msg->u.signed_data.info->cCertEncoded,
                  &msg->u.signed_data.info->rgCertEncoded, 1, (const CRYPT_DATA_BLOB *)pvCtrlPara);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (ret) msg->modified = TRUE;
 #endif
             break;
@@ -4583,21 +4736,21 @@ static BOOL CDecodeMsg_Control(HCRYPTMSG hCryptMsg, DWORD dwFlags,
                 SetLastError(CRYPT_E_INVALID_INDEX);
                 break;
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!CDecodeMsg_OwnCerts(msg))
                 break;
 #endif
             TRACE("CMSG_CTRL_DEL_CERT: index %lu of %lu\n", index, msg->u.signed_data.info->cCertEncoded);
             CryptMemFree(msg->u.signed_data.info->rgCertEncoded[index].pbData);
             memmove(&msg->u.signed_data.info->rgCertEncoded[index], &msg->u.signed_data.info->rgCertEncoded[index + 1],
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     (msg->u.signed_data.info->cCertEncoded - index - 1) * sizeof(*msg->u.signed_data.info->rgCertEncoded));
 #else
                     (msg->u.signed_data.info->cCertEncoded - index - 1) * sizeof(msg->u.signed_data.info->rgCertEncoded));
 #endif
             msg->u.signed_data.info->cCertEncoded--;
             ret = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             msg->modified = TRUE;
 #endif
             break;
@@ -4628,7 +4781,7 @@ static BOOL CDecodeMsg_Control(HCRYPTMSG hCryptMsg, DWORD dwFlags,
                 break;
             }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!CDecodeMsg_OwnUnauthAttrs(msg, param->dwSignerIndex))
                 break;
 #endif
@@ -4644,7 +4797,7 @@ static BOOL CDecodeMsg_Control(HCRYPTMSG hCryptMsg, DWORD dwFlags,
             TRACE("CRYPT_ATTRIBUTE: %p: pszObjId %s, cValue %lu, rgValue %p\n", attr, debugstr_a(attr->pszObjId), attr->cValue, attr->rgValue);
             ret = CRYPT_AddAttribute(&msg->u.signed_data.info->rgSignerInfo[param->dwSignerIndex].UnauthAttrs, attr);
             LocalFree(attr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (ret) msg->modified = TRUE;
 #endif
             break;
@@ -4654,7 +4807,7 @@ static BOOL CDecodeMsg_Control(HCRYPTMSG hCryptMsg, DWORD dwFlags,
             break;
         }
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CMSG_CTRL_DEL_SIGNER_UNAUTH_ATTR:
         switch (msg->type)
         {
@@ -4735,7 +4888,7 @@ HCRYPTMSG WINAPI CryptMsgOpenToDecode(DWORD dwMsgEncodingType, DWORD dwFlags,
         msg->msg_data.pbData = NULL;
         msg->detached_data.cbData = 0;
         msg->detached_data.pbData = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         msg->modified = FALSE;
         msg->certs_owned = FALSE;
         msg->unauth_owned = NULL;
@@ -4746,7 +4899,7 @@ HCRYPTMSG WINAPI CryptMsgOpenToDecode(DWORD dwMsgEncodingType, DWORD dwFlags,
     return msg;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BYTE *CRYPT_EncodeMsgForLength(DWORD dwMsgEncodingType, DWORD dwFlags,
  DWORD dwMsgType, const void *pvMsgEncodeInfo, LPSTR pszInnerContentObjID,
  const BYTE *pbData, DWORD cbData, DWORD *pcbEncoded)
@@ -5074,7 +5227,7 @@ BOOL WINAPI CryptMsgGetAndVerifySigner(HCRYPTMSG hCryptMsg, DWORD cSignerStore,
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL CRYPT_CountersignSignerInfo(const CMSG_SIGNER_INFO *signer,
  const CMSG_SIGNER_ENCODE_INFO_WITH_CMS *in, CRYPT_DER_BLOB *encoded)
 {

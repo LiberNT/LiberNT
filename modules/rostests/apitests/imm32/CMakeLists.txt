@@ -10,6 +10,7 @@ list(APPEND SOURCE
     himc.c
     ImeProperty.c
     imcc.c
+    ImmDisableLegacyIME.c
     ImmEnumInputContext.c
     ImmGetImeInfoEx.c
     ImmIsUIMessage.c

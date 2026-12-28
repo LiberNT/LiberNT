@@ -19,6 +19,7 @@ PropertyID propertyid(const std::string_view& name)
         {"d", PropertyID::D},
         {"dx", PropertyID::Dx},
         {"dy", PropertyID::Dy},
+        {"filterUnits", PropertyID::FilterUnits},
         {"fx", PropertyID::Fx},
         {"fy", PropertyID::Fy},
         {"gradientTransform", PropertyID::GradientTransform},
@@ -46,6 +47,7 @@ PropertyID propertyid(const std::string_view& name)
         {"rx", PropertyID::Rx},
         {"ry", PropertyID::Ry},
         {"spreadMethod", PropertyID::SpreadMethod},
+        {"stdDeviation", PropertyID::StdDeviation},
         {"style", PropertyID::Style},
         {"textLength", PropertyID::TextLength},
         {"transform", PropertyID::Transform},
@@ -84,6 +86,7 @@ PropertyID csspropertyid(const std::string_view& name)
         {"fill", PropertyID::Fill},
         {"fill-opacity", PropertyID::Fill_Opacity},
         {"fill-rule", PropertyID::Fill_Rule},
+        {"filter", PropertyID::Filter},
         {"font-family", PropertyID::Font_Family},
         {"font-size", PropertyID::Font_Size},
         {"font-style", PropertyID::Font_Style},
@@ -230,11 +233,11 @@ bool SVGAngle::parse(std::string_view input)
 
 bool Length::parse(std::string_view input, LengthNegativeMode mode)
 {
-    float value = 0.f;
+    double value = 0.0;
     stripLeadingAndTrailingSpaces(input);
-    if(!parseNumber(input, value))
+    if(!parseExactNumber(input, value))
         return false;
-    if(value < 0.f && mode == LengthNegativeMode::Forbid)
+    if(value < 0.0 && mode == LengthNegativeMode::Forbid)
         return false;
     if(input.empty()) {
         m_value = value;
@@ -242,7 +245,7 @@ bool Length::parse(std::string_view input, LengthNegativeMode mode)
         return true;
     }
 
-    constexpr auto dpi = 96.f;
+    constexpr auto dpi = 96.0;
     switch(input.front()) {
     case '%':
         m_value = value;
@@ -256,9 +259,9 @@ bool Length::parse(std::string_view input, LengthNegativeMode mode)
         else if(input.front() == 'x')
             m_value = value;
         else if(input.front() == 'c')
-            m_value = value * dpi / 6.f;
+            m_value = value * dpi / 6.0;
         else if(input.front() == 't')
-            m_value = value * dpi / 72.f;
+            m_value = value * dpi / 72.0;
         else
             return false;
         m_units = LengthUnits::Px;
@@ -280,7 +283,7 @@ bool Length::parse(std::string_view input, LengthNegativeMode mode)
         if(input.empty())
             return false;
         else if(input.front() == 'm')
-            m_value = value * dpi / 2.54f;
+            m_value = value * dpi / 2.54;
         else
             return false;
         m_units = LengthUnits::Px;
@@ -291,7 +294,7 @@ bool Length::parse(std::string_view input, LengthNegativeMode mode)
         if(input.empty())
             return false;
         else if(input.front() == 'm')
-            m_value = value * dpi / 25.4f;
+            m_value = value * dpi / 25.4;
         else
             return false;
         m_units = LengthUnits::Px;
@@ -330,6 +333,21 @@ float LengthContext::valueForLength(const Length& length, LengthDirection direct
     if(length.units() == LengthUnits::Em)
         return length.value() * m_element->font_size();
     return length.value();
+}
+
+double LengthContext::exactValueForLength(const Length& length, LengthDirection direction) const
+{
+    if(length.units() == LengthUnits::Percent) {
+        if(m_units == Units::UserSpaceOnUse)
+            return length.exactValue() * viewportDimension(direction) / 100.0;
+        return length.exactValue() / 100.0;
+    }
+
+    if(length.units() == LengthUnits::Ex)
+        return length.exactValue() * m_element->font_size() / 2.0;
+    if(length.units() == LengthUnits::Em)
+        return length.exactValue() * m_element->font_size();
+    return length.exactValue();
 }
 
 float LengthContext::viewportDimension(LengthDirection direction) const

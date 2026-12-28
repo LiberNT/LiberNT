@@ -151,11 +151,36 @@ DwmGpuSceneWindowSameForCapture(const DWM_WIN *Current, const DWM_WIN *Old,
         Dirty->left >= Dirty->right || Dirty->top >= Dirty->bottom)
         return FALSE;
 
+    RECTL Expanded = *Dirty;
+    if (Current->BaseClientWidth != 0 && Current->BaseClientHeight != 0 &&
+        Current->ClientWidth > 0 && Current->ClientHeight > 0)
+    {
+        LONG ClientR = Current->ClientX + Current->ClientWidth;
+        LONG ClientB = Current->ClientY + Current->ClientHeight;
+        LONG SrcR = Current->ClientX + (LONG)Current->BaseClientWidth;
+        LONG SrcB = Current->ClientY + (LONG)Current->BaseClientHeight;
+        LONG OvL = max(Expanded.left, Current->ClientX);
+        LONG OvT = max(Expanded.top, Current->ClientY);
+        LONG OvR = min(Expanded.right, SrcR);
+        LONG OvB = min(Expanded.bottom, SrcB);
+        if (OvL < OvR && OvT < OvB)
+        {
+            LONG ScL = Current->ClientX + (LONG)(((LONGLONG)(OvL - Current->ClientX) * Current->ClientWidth) / (LONG)Current->BaseClientWidth) - 1;
+            LONG ScT = Current->ClientY + (LONG)(((LONGLONG)(OvT - Current->ClientY) * Current->ClientHeight) / (LONG)Current->BaseClientHeight) - 1;
+            LONG ScR = Current->ClientX + (LONG)(((LONGLONG)(OvR - Current->ClientX) * Current->ClientWidth + (LONG)Current->BaseClientWidth - 1) / (LONG)Current->BaseClientWidth) + 1;
+            LONG ScB = Current->ClientY + (LONG)(((LONGLONG)(OvB - Current->ClientY) * Current->ClientHeight + (LONG)Current->BaseClientHeight - 1) / (LONG)Current->BaseClientHeight) + 1;
+            Expanded.left = min(Expanded.left, max(ScL, Current->ClientX));
+            Expanded.top = min(Expanded.top, max(ScT, Current->ClientY));
+            Expanded.right = max(Expanded.right, min(ScR, ClientR));
+            Expanded.bottom = max(Expanded.bottom, min(ScB, ClientB));
+        }
+    }
+
     if (DwmGpuDamageBounds(&Changed, Space->Width, Space->Height,
-                           (LONGLONG)Current->x - Space->OriginX + Dirty->left - 1,
-                           (LONGLONG)Current->y - Space->OriginY + Dirty->top - 1,
-                           (LONGLONG)Current->x - Space->OriginX + Dirty->right + 1,
-                           (LONGLONG)Current->y - Space->OriginY + Dirty->bottom + 1) &&
+                           (LONGLONG)Current->x - Space->OriginX + Expanded.left - 1,
+                           (LONGLONG)Current->y - Space->OriginY + Expanded.top - 1,
+                           (LONGLONG)Current->x - Space->OriginX + Expanded.right + 1,
+                           (LONGLONG)Current->y - Space->OriginY + Expanded.bottom + 1) &&
         (DwmGpuDamageIntersects(&Changed, CurrentInterest) ||
          DwmGpuDamageIntersects(&Changed, OldInterest)))
         return FALSE;
@@ -209,6 +234,24 @@ DwmGpuSceneWindowBounds(const DWM_WIN *Window, const DWM_GPU_SCENE_SPACE *Space,
     return DwmGpuDamageBounds(Bounds, Space->Width, Space->Height, Left, Top, Right, Bottom);
 }
 
+static inline LONGLONG
+DwmGpuOccluderHiddenArea(const DWM_WIN *Windows, ULONG Index,
+                         const DWM_GPU_SCENE_SPACE *Space, const RECT *Visible)
+{
+    LONGLONG Hidden = 0;
+    ULONG Lower;
+
+    for (Lower = 0; Lower < Index; ++Lower)
+    {
+        RECT Bounds, Overlap;
+
+        if (DwmGpuSceneWindowBounds(&Windows[Lower], Space, FALSE, &Bounds) &&
+            IntersectRect(&Overlap, &Bounds, Visible))
+            Hidden += (LONGLONG)(Overlap.right - Overlap.left) * (Overlap.bottom - Overlap.top);
+    }
+    return Hidden;
+}
+
 static inline void
 DwmGpuSceneOcclusion(const DWM_WIN *Windows, ULONG Count,
                       const DWM_GPU_SCENE_SPACE *Space, RECT *Occlusion)
@@ -231,9 +274,10 @@ DwmGpuSceneOcclusion(const DWM_WIN *Windows, ULONG Count,
             SetRectEmpty(&Cover);
         if (Captures || Window->Generation == 0 || Window->BaseUpdateId == 0 ||
             Window->AnimFlags != 0 ||
-            (Window->LayerFlags & DWM_LWA_COLORKEY) ||
+            (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_SHAPED)) ||
             (Window->LayerFlags & (DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_FRAME_ALPHA)) ||
             (Window->BlurFlags & DWM_BLUR_ENABLE) ||
+            (Window->ChromeFlags & (DWM_CHROME_NO_REDIRECTION | DWM_CHROME_DWM_CAPTION)) != 0 ||
             ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
             !DwmGpuWindowGeometry(Window, Space->OriginX, Space->OriginY, &Geometry))
             continue;

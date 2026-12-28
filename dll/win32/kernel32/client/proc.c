@@ -83,25 +83,68 @@ StuffStdHandle(IN HANDLE ProcessHandle,
                          &NumberOfBytesWritten);
 }
 
+/* The start of the 64-bit PEB and RTL_USER_PROCESS_PARAMETERS, laid out as winternl.h and the x64 public symbols give them */
+typedef struct _BASEP_NATIVE_PEB64
+{
+    UCHAR Flags[4];
+    UCHAR Padding0[4];
+    ULONG64 Mutant;
+    ULONG64 ImageBaseAddress;
+    ULONG64 Ldr;
+    ULONG64 ProcessParameters;
+} BASEP_NATIVE_PEB64;
+
+typedef struct _BASEP_NATIVE_PARAMETERS64
+{
+    ULONG MaximumLength;
+    ULONG Length;
+    ULONG Flags;
+    ULONG DebugFlags;
+    ULONG64 ConsoleHandle;
+    ULONG ConsoleFlags;
+    ULONG Padding0;
+    ULONG64 StandardInput;
+    ULONG64 StandardOutput;
+    ULONG64 StandardError;
+} BASEP_NATIVE_PARAMETERS64;
+
+C_ASSERT(FIELD_OFFSET(BASEP_NATIVE_PEB64, ProcessParameters) == 0x20);
+C_ASSERT(FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, ConsoleHandle) == 0x10);
+C_ASSERT(FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardInput) == 0x20);
+C_ASSERT(FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardOutput) == 0x28);
+C_ASSERT(FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardError) == 0x30);
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || FIELD_OFFSET(PEB, ProcessParameters) == FIELD_OFFSET(BASEP_NATIVE_PEB64, ProcessParameters));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, ConsoleHandle) == FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, ConsoleHandle));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardInput) == FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardInput));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardOutput) == FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardOutput));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardError) == FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardError));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG) || FIELD_OFFSET(PEB, ProcessParameters) == FIELD_OFFSET(PEB32, ProcessParameters));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, ConsoleHandle) == FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, ConsoleHandle));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardInput) == FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardInput));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardOutput) == FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardOutput));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardError) == FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardError));
+
 static
 VOID
 BasepWriteChildHandle(IN HANDLE ProcessHandle,
                       IN HANDLE TargetHandle,
-                      IN PRTL_USER_PROCESS_PARAMETERS RemoteParameters,
+                      IN ULONG64 RemoteParameters,
                       IN ULONG_PTR RemoteParameters32,
-                      IN ULONG Offset,
+                      IN ULONG Offset64,
                       IN ULONG Offset32)
 {
-    ULONG TargetHandle32;
+    ULONG64 TargetHandle64 = (ULONG64)(LONG_PTR)TargetHandle;
+    ULONG TargetHandle32 = HandleToUlong(TargetHandle);
 
-    NtWriteVirtualMemory(ProcessHandle,
-                         (PUCHAR)RemoteParameters + Offset,
-                         &TargetHandle,
-                         sizeof(TargetHandle),
-                         NULL);
+    ASSERT(RemoteParameters != 0);
+    ASSERT(Offset64 >= Offset32);
+
+    if (BasepNativePointerSize() == sizeof(ULONG64))
+        BasepWriteNativeMemory(ProcessHandle, RemoteParameters + Offset64, &TargetHandle64, sizeof(TargetHandle64));
+    else
+        BasepWriteNativeMemory(ProcessHandle, RemoteParameters + Offset32, &TargetHandle32, sizeof(TargetHandle32));
     if (RemoteParameters32)
     {
-        TargetHandle32 = HandleToUlong(TargetHandle);
         NtWriteVirtualMemory(ProcessHandle,
                              (PVOID)(RemoteParameters32 + Offset32),
                              &TargetHandle32,
@@ -114,9 +157,9 @@ static
 VOID
 BasepStuffChildHandle(IN HANDLE ProcessHandle,
                       IN HANDLE SourceHandle,
-                      IN PRTL_USER_PROCESS_PARAMETERS RemoteParameters,
+                      IN ULONG64 RemoteParameters,
                       IN ULONG_PTR RemoteParameters32,
-                      IN ULONG Offset,
+                      IN ULONG Offset64,
                       IN ULONG Offset32)
 {
     HANDLE TargetHandle = NULL;
@@ -132,29 +175,48 @@ BasepStuffChildHandle(IN HANDLE ProcessHandle,
         TargetHandle = NULL;
     }
 
-    BasepWriteChildHandle(ProcessHandle, TargetHandle, RemoteParameters, RemoteParameters32, Offset, Offset32);
+    BasepWriteChildHandle(ProcessHandle, TargetHandle, RemoteParameters, RemoteParameters32, Offset64, Offset32);
 }
 
 static
 VOID
 BasepInheritConsole(IN HANDLE ProcessHandle,
-                    IN PPEB RemotePeb,
+                    IN ULONG64 RemotePeb,
                     IN ULONG_PTR RemotePeb32,
                     IN HANDLE ConsoleHandle,
                     IN BOOLEAN DuplicateStdHandles,
                     IN ULONG SubSystemType)
 {
     PRTL_USER_PROCESS_PARAMETERS Parent = NtCurrentPeb()->ProcessParameters;
-    PRTL_USER_PROCESS_PARAMETERS RemoteParameters;
+    ULONG64 RemoteParameters = 0;
     ULONG RemoteParameters32 = 0;
+    ULONG NativePointerSize;
+    NTSTATUS Status;
 
     if ((LONG_PTR)ConsoleHandle <= 0 && !DuplicateStdHandles) return;
 
-    if (!NT_SUCCESS(NtReadVirtualMemory(ProcessHandle,
-                                        &RemotePeb->ProcessParameters,
-                                        &RemoteParameters,
-                                        sizeof(RemoteParameters),
-                                        NULL)))
+    ASSERT(RemotePeb != 0);
+    NativePointerSize = BasepNativePointerSize();
+    ASSERT(NativePointerSize == sizeof(ULONG64) || NativePointerSize == sizeof(ULONG));
+    ASSERT(NativePointerSize >= sizeof(PVOID));
+
+    if (NativePointerSize == sizeof(ULONG64))
+    {
+        Status = BasepReadNativeMemory(ProcessHandle,
+                                       RemotePeb + FIELD_OFFSET(BASEP_NATIVE_PEB64, ProcessParameters),
+                                       &RemoteParameters,
+                                       sizeof(RemoteParameters));
+    }
+    else
+    {
+        Status = BasepReadNativeMemory(ProcessHandle,
+                                       RemotePeb + FIELD_OFFSET(PEB32, ProcessParameters),
+                                       &RemoteParameters32,
+                                       sizeof(RemoteParameters32));
+        RemoteParameters = RemoteParameters32;
+        RemoteParameters32 = 0;
+    }
+    if (!NT_SUCCESS(Status) || !RemoteParameters)
     {
         return;
     }
@@ -171,39 +233,39 @@ BasepInheritConsole(IN HANDLE ProcessHandle,
     if ((LONG_PTR)ConsoleHandle > 0)
     {
         BasepStuffChildHandle(ProcessHandle, ConsoleHandle, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, ConsoleHandle),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, ConsoleHandle),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, ConsoleHandle));
     }
     if (!DuplicateStdHandles) return;
     if (SubSystemType != IMAGE_SUBSYSTEM_WINDOWS_CUI)
     {
         BasepWriteChildHandle(ProcessHandle, NULL, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardInput),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardInput),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardInput));
         BasepWriteChildHandle(ProcessHandle, NULL, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardOutput),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardOutput),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardOutput));
         BasepWriteChildHandle(ProcessHandle, NULL, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardError),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardError),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardError));
         return;
     }
     if (Parent->StandardInput)
     {
         BasepStuffChildHandle(ProcessHandle, Parent->StandardInput, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardInput),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardInput),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardInput));
     }
     if (Parent->StandardOutput)
     {
         BasepStuffChildHandle(ProcessHandle, Parent->StandardOutput, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardOutput),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardOutput),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardOutput));
     }
     if (Parent->StandardError)
     {
         BasepStuffChildHandle(ProcessHandle, Parent->StandardError, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardError),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardError),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardError));
     }
 }
@@ -2678,8 +2740,47 @@ typedef struct _BASE_CREATE_EXTENDED_ATTRIBUTES
     ULONG JobCount;
     COMPONENT_FILTER ComponentFilter;
     BOOL ComponentFilterPresent;
+    PS_PROTECTION Protection;
+    BOOL ProtectionPresent;
     HANDLE PseudoConsole;
+    HANDLE ConsoleReference;
 } BASE_CREATE_EXTENDED_ATTRIBUTES, *PBASE_CREATE_EXTENDED_ATTRIBUTES;
+
+static
+NTSTATUS
+BasepMapProtectionLevel(
+    _In_ DWORD Level,
+    _Out_ PPS_PROTECTION Protection)
+{
+    static const PS_PROTECTION Levels[] =
+    {
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerWinTcb },
+        { .Type = PsProtectedTypeProtected, .Signer = PsProtectedSignerWindows },
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerWindows },
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerAntimalware },
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerLsa },
+        { .Type = PsProtectedTypeProtected, .Signer = PsProtectedSignerWinTcb },
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerCodeGen },
+        { .Type = PsProtectedTypeProtected, .Signer = PsProtectedSignerAuthenticode },
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerApp },
+    };
+    C_ASSERT(ARRAYSIZE(Levels) == PROTECTION_LEVEL_PPL_APP + 1);
+
+    if (Level == PROTECTION_LEVEL_SAME)
+    {
+        return NtQueryInformationProcess(NtCurrentProcess(),
+                                         ProcessProtectionInformation,
+                                         Protection,
+                                         sizeof(*Protection),
+                                         NULL);
+    }
+
+    if (Level >= ARRAYSIZE(Levels))
+        return STATUS_INVALID_PARAMETER;
+
+    *Protection = Levels[Level];
+    return STATUS_SUCCESS;
+}
 
 static
 BOOL
@@ -2808,6 +2909,19 @@ BasepCaptureExtendedAttributes(
             Extended->ComponentFilter = *(PCOMPONENT_FILTER)Attribute->Value;
             Extended->ComponentFilterPresent = TRUE;
         }
+        else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_PROTECTION_LEVEL)
+        {
+            NTSTATUS Status = STATUS_INVALID_PARAMETER;
+
+            if (Attribute->Size == sizeof(DWORD))
+                Status = BasepMapProtectionLevel(*(PDWORD)Attribute->Value, &Extended->Protection);
+            if (!NT_SUCCESS(Status))
+            {
+                BaseSetLastNTError(Status);
+                return FALSE;
+            }
+            Extended->ProtectionPresent = TRUE;
+        }
         else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE)
         {
             if (Attribute->Size != sizeof(HPCON) || !Attribute->Value)
@@ -2816,6 +2930,15 @@ BasepCaptureExtendedAttributes(
                 return FALSE;
             }
             Extended->PseudoConsole = ((PBASE_PSEUDO_CONSOLE)Attribute->Value)->Reference;
+        }
+        else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE)
+        {
+            if (Attribute->Size != sizeof(HANDLE))
+            {
+                SetLastError(ERROR_INVALID_PARAMETER);
+                return FALSE;
+            }
+            Extended->ConsoleReference = *(PHANDLE)Attribute->Value;
         }
         else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_HANDLE_LIST)
         {
@@ -2843,6 +2966,42 @@ BasepCaptureExtendedAttributes(
     return TRUE;
 }
 
+static NTSTATUS
+BasepWriteShimData(
+    _In_ HANDLE ProcessHandle,
+    _In_ PPEB RemotePeb,
+    _In_ ULONG_PTR RemotePeb32,
+    _In_reads_bytes_(DataSize) PVOID Data,
+    _In_ ULONG DataSize)
+{
+    PVOID RemoteData = NULL;
+    SIZE_T Size = DataSize;
+    ULONG RemoteData32;
+    NTSTATUS Status;
+
+    Status = NtAllocateVirtualMemory(ProcessHandle, &RemoteData, RemotePeb32 ? MAXLONG : 0, &Size, MEM_COMMIT, PAGE_READWRITE);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = NtWriteVirtualMemory(ProcessHandle, RemoteData, Data, DataSize, NULL);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    /* TODO: a 32-bit caller does not reach the 64-bit PEB of the process, whose layout is not its own */
+    if (sizeof(PVOID) == sizeof(ULONGLONG) ||
+        SharedUserData->NativeProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL)
+    {
+        Status = NtWriteVirtualMemory(ProcessHandle, &RemotePeb->pShimData, &RemoteData, sizeof(RemoteData), NULL);
+        if (!NT_SUCCESS(Status)) return Status;
+    }
+    if (!RemotePeb32) return STATUS_SUCCESS;
+
+    RemoteData32 = PtrToUlong(RemoteData);
+    return NtWriteVirtualMemory(ProcessHandle,
+                                (PVOID)(RemotePeb32 + FIELD_OFFSET(PEB32, pShimData)),
+                                &RemoteData32,
+                                sizeof(RemoteData32),
+                                NULL);
+}
+
 static BOOL
 BasepCreateUserProcess(IN HANDLE UserToken,
                         IN HANDLE SaferToken,
@@ -2864,12 +3023,14 @@ BasepCreateUserProcess(IN HANDLE UserToken,
                         IN SIZE_T HandleCount,
                         IN PPROCESS_PRIORITY_CLASS PriorityClass,
                         IN PBASE_CREATE_EXTENDED_ATTRIBUTES Extended,
+                        IN PVOID AppCompatData OPTIONAL,
+                        IN ULONG AppCompatDataSize,
                         OUT LPPROCESS_INFORMATION ProcessInformation)
 {
     struct
     {
         SIZE_T TotalLength;
-        PS_ATTRIBUTE Attributes[12];
+        PS_ATTRIBUTE Attributes[13];
     } AttributeBuffer;
     HANDLE LowBoxToken = NULL;
     ULONG JobIndex;
@@ -2900,6 +3061,8 @@ BasepCreateUserProcess(IN HANDLE UserToken,
     NTSTATUS Status;
     PS_BNO_ISOLATION_PARAMETERS BnoIsolation;
     ULONG BnoPrefixLength;
+    ULONG LargePagePrivilege = SE_LOCK_MEMORY_PRIVILEGE;
+    PVOID PrivilegeState = NULL;
 
     if (CurrentDirectoryName)
     {
@@ -2968,6 +3131,8 @@ BasepCreateUserProcess(IN HANDLE UserToken,
 
     if (Extended->PseudoConsole)
         ProcessParameters->ConsoleHandle = Extended->PseudoConsole;
+    else if (Extended->ConsoleReference)
+        ProcessParameters->ConsoleHandle = Extended->ConsoleReference;
     else if (CreationFlags & CREATE_NEW_CONSOLE)
         ProcessParameters->ConsoleHandle = CONSOLE_HANDLE_ALLOC;
     else if (CreationFlags & DETACHED_PROCESS)
@@ -2982,14 +3147,17 @@ BasepCreateUserProcess(IN HANDLE UserToken,
 
     if (!(CreationFlags & (DETACHED_PROCESS | CREATE_NEW_CONSOLE | CREATE_NO_WINDOW)) &&
         !Extended->PseudoConsole &&
-        !(StartupInfo->dwFlags & (STARTF_USESTDHANDLES | STARTF_USEHOTKEY | STARTF_SHELLPRIVATE)))
+        !(StartupInfo->dwFlags & STARTF_USESTDHANDLES))
     {
         PRTL_USER_PROCESS_PARAMETERS Parent = NtCurrentPeb()->ProcessParameters;
 
-        ProcessParameters->StandardInput = Parent->StandardInput;
-        ProcessParameters->StandardOutput = Parent->StandardOutput;
-        ProcessParameters->StandardError = Parent->StandardError;
         DuplicateStdHandles = !InheritHandles;
+        if (!(StartupInfo->dwFlags & (STARTF_USEHOTKEY | STARTF_SHELLPRIVATE)))
+        {
+            ProcessParameters->StandardInput = Parent->StandardInput;
+            ProcessParameters->StandardOutput = Parent->StandardOutput;
+            ProcessParameters->StandardError = Parent->StandardError;
+        }
     }
     /* TODO: give a pseudo console child the parent's standard handles that are not console handles */
 
@@ -3013,6 +3181,7 @@ BasepCreateUserProcess(IN HANDLE UserToken,
     if (CreationFlags & CREATE_BREAKAWAY_FROM_JOB) ProcessFlags |= PROCESS_CREATE_FLAGS_BREAKAWAY;
     if (CreationFlags & DEBUG_ONLY_THIS_PROCESS) ProcessFlags |= PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT;
     if (InheritHandles) ProcessFlags |= PROCESS_CREATE_FLAGS_INHERIT_HANDLES;
+    if (CreationFlags & CREATE_PROTECTED_PROCESS) ProcessFlags |= PROCESS_CREATE_FLAGS_PROTECTED_PROCESS;
 
     RtlZeroMemory(&AttributeBuffer, sizeof(AttributeBuffer));
     AttributeList->Attributes[AttributeCount].Attribute = PS_ATTRIBUTE_IMAGE_NAME;
@@ -3119,6 +3288,14 @@ BasepCreateUserProcess(IN HANDLE UserToken,
         AttributeList->Attributes[AttributeCount].ValuePtr = &Extended->ComponentFilter;
         AttributeCount++;
     }
+    if (Extended->ProtectionPresent)
+    {
+        AttributeList->Attributes[AttributeCount].Attribute = PS_ATTRIBUTE_PROTECTION_LEVEL;
+        AttributeList->Attributes[AttributeCount].Size = sizeof(Extended->Protection);
+        AttributeList->Attributes[AttributeCount].Value = Extended->Protection.Level;
+        AttributeCount++;
+    }
+    ASSERT(AttributeCount <= ARRAYSIZE(AttributeBuffer.Attributes));
     AttributeList->TotalLength = FIELD_OFFSET(PS_ATTRIBUTE_LIST, Attributes) + AttributeCount * sizeof(PS_ATTRIBUTE);
 
     ProcessObjectAttributesPtr = BaseFormatObjectAttributes(&ProcessObjectAttributes, ProcessAttributes, NULL);
@@ -3126,7 +3303,19 @@ BasepCreateUserProcess(IN HANDLE UserToken,
     RtlZeroMemory(&CreateInfo, sizeof(CreateInfo));
     CreateInfo.Size = sizeof(CreateInfo);
     CreateInfo.State = PsCreateInitialState;
+
+    /* Without the privilege the kernel decides whether the image may have large pages */
+    if ((ProcessFlags & PROCESS_CREATE_FLAGS_LARGE_PAGES) &&
+        !NT_SUCCESS(RtlAcquirePrivilege(&LargePagePrivilege, 1, 0, &PrivilegeState)))
+    {
+        PrivilegeState = NULL;
+    }
     Status = NtCreateUserProcess(&ProcessHandle, &ThreadHandle, PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS, ProcessObjectAttributesPtr, ThreadObjectAttributesPtr, ProcessFlags, THREAD_CREATE_FLAGS_CREATE_SUSPENDED, ProcessParameters, &CreateInfo, AttributeList);
+    if (PrivilegeState)
+    {
+        RtlReleasePrivilege(PrivilegeState);
+        PrivilegeState = NULL;
+    }
     if (LowBoxToken)
     {
         NtClose(LowBoxToken);
@@ -3156,17 +3345,35 @@ BasepCreateUserProcess(IN HANDLE UserToken,
         goto Failure;
     }
 
+    if (ImageInformation.SubSystemType != IMAGE_SUBSYSTEM_WINDOWS_CUI &&
+        (StartupInfo->dwFlags & (STARTF_USEHOTKEY | STARTF_SHELLPRIVATE)))
+    {
+        DuplicateStdHandles = FALSE;
+    }
     BasepInheritConsole(ProcessHandle,
-                        (PPEB)(ULONG_PTR)CreateInfo.SuccessState.PebAddressNative,
+                        CreateInfo.SuccessState.PebAddressNative,
                         (ULONG_PTR)CreateInfo.SuccessState.PebAddressWow64,
                         ChildConsoleHandle,
                         DuplicateStdHandles,
                         ImageInformation.SubSystemType);
 
+    if (AppCompatData)
+    {
+        Status = BasepWriteShimData(ProcessHandle,
+                                    (PPEB)(ULONG_PTR)CreateInfo.SuccessState.PebAddressNative,
+                                    (ULONG_PTR)CreateInfo.SuccessState.PebAddressWow64,
+                                    AppCompatData,
+                                    AppCompatDataSize);
+        if (!NT_SUCCESS(Status)) goto Failure;
+    }
+
     LocalPriorityClass = *PriorityClass;
     if (LocalPriorityClass.PriorityClass)
     {
+        if (LocalPriorityClass.PriorityClass == PROCESS_PRIORITY_CLASS_REALTIME)
+            PrivilegeState = BasepIsRealtimeAllowed(TRUE);
         Status = NtSetInformationProcess(ProcessHandle, ProcessPriorityClass, &LocalPriorityClass, sizeof(LocalPriorityClass));
+        if (PrivilegeState) RtlReleasePrivilege(PrivilegeState);
         if (!NT_SUCCESS(Status)) goto Failure;
     }
     if (CreationFlags & CREATE_DEFAULT_ERROR_MODE)
@@ -3192,9 +3399,12 @@ BasepCreateUserProcess(IN HANDLE UserToken,
     CreateProcessMessage->ProcessorArchitecture = ImageInformation.Machine == IMAGE_FILE_MACHINE_I386 &&
                                                   !ImageInformation.ComPlusNativeReady ?
                                                   PROCESSOR_ARCHITECTURE_INTEL : SharedUserData->NativeProcessorArchitecture;
-    if (ImageInformation.SubSystemType == IMAGE_SUBSYSTEM_WINDOWS_GUI) AddToHandle(CreateProcessMessage->ProcessHandle, 2);
-    NtHeaders = RtlImageNtHeader(GetModuleHandle(NULL));
-    if (NtHeaders && NtHeaders->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI) AddToHandle(CreateProcessMessage->ProcessHandle, 1);
+    if (ImageInformation.SubSystemType == IMAGE_SUBSYSTEM_WINDOWS_GUI)
+    {
+        AddToHandle(CreateProcessMessage->ProcessHandle, 2);
+        NtHeaders = RtlImageNtHeader(GetModuleHandle(NULL));
+        if (NtHeaders && NtHeaders->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI) AddToHandle(CreateProcessMessage->ProcessHandle, 1);
+    }
     if (StartupInfo->dwFlags & STARTF_FORCEONFEEDBACK) AddToHandle(CreateProcessMessage->ProcessHandle, 1);
     if (StartupInfo->dwFlags & STARTF_FORCEOFFFEEDBACK) RemoveFromHandle(CreateProcessMessage->ProcessHandle, 1);
     if (!UserToken ||
@@ -3276,7 +3486,7 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     ULONG ParameterFlags, PrivilegeValue, HardErrorMode, ErrorResponse;
     ULONG_PTR ErrorParameters[2];
     BOOLEAN InJob, SaferNeeded, UseLargePages, HavePrivilege;
-    BOOLEAN QuerySection, SkipSaferAndAppCompat, KernelOpensImage;
+    BOOLEAN QuerySection, SkipSaferAndAppCompat;
     CONTEXT Context;
     BASE_API_MESSAGE CsrMsg[2];
     PBASE_CREATE_PROCESS CreateProcessMsg;
@@ -3360,6 +3570,12 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     UNICODE_STRING VdmString, VdmUnicodeEnv;
     BOOLEAN IsWowApp;
     PBASE_CHECK_VDM CheckVdmMsg;
+
+    if (!lpStartupInfo || !lpProcessInformation || (!lpApplicationName && !lpCommandLine))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
 
     /* Zero out the initial core variables and handles */
     QuerySection = FALSE;
@@ -3971,7 +4187,6 @@ StartScan:
                              PAGE_EXECUTE,
                              SEC_IMAGE,
                              FileHandle);
-    KernelOpensImage = FALSE;
     if (Status == STATUS_INVALID_IMAGE_HASH &&
         NT_SUCCESS(NtCreateSection(&SectionHandle,
                                    SECTION_QUERY,
@@ -3982,7 +4197,6 @@ StartScan:
                                    FileHandle)))
     {
         /* This process's signature policy covers the images it loads, not the image of a process it starts. */
-        KernelOpensImage = TRUE;
         Status = STATUS_SUCCESS;
     }
     DPRINT("Section status: %lx\n", Status);
@@ -4885,27 +5099,52 @@ StartScan:
         goto AppNameRetry;
     }
 
-    if (KernelOpensImage ||
-#if defined(_WIN64) || defined(WOW64_I386_RUNTIME)
-        ImageInformation.Machine == IMAGE_FILE_MACHINE_I386 ||
-#ifdef WOW64_I386_RUNTIME
-        NtCurrentTeb()->WOW32Reserved ||
-#endif
-#endif
-        ExtendedAttributes.MitigationCount
-        || ExtendedAttributes.ChildPolicyPresent
-        || ExtendedAttributes.AllAppPackagesPresent
-        || ExtendedAttributes.SecurityCapabilities
-        || InheritHandleList
-        || ExtendedAttributes.JobCount
-        || ExtendedAttributes.BnoIsolation
-        || ExtendedAttributes.ComponentFilterPresent
-        || ExtendedAttributes.PseudoConsole
-        || hUserToken
-        || TokenHandle
-       )
+    /* Insert quotes if needed */
+    if ((QuotesNeeded) || (CmdLineIsAppName))
     {
-        Result = BasepCreateUserProcess(hUserToken, TokenHandle, JobHandle, &PathName, lpApplicationName, lpCommandLine, lpEnvironment, lpCurrentDirectory, &StartupInfo, dwCreationFlags | NoWindow, bInheritHandles, lpProcessAttributes, lpThreadAttributes, ParameterFlags, Flags, ParentProcess, InheritHandleList, InheritHandleCount, &PriorityClass, &ExtendedAttributes, lpProcessInformation);
+        /* Allocate our buffer, plus enough space for quotes and a NULL */
+        QuotedCmdLine = RtlAllocateHeap(RtlGetProcessHeap(),
+                                        0,
+                                        (wcslen(lpCommandLine) * sizeof(WCHAR)) +
+                                        (2 * sizeof(L'\"') + sizeof(UNICODE_NULL)));
+        if (QuotedCmdLine)
+        {
+            /* Copy the first quote */
+            wcscpy(QuotedCmdLine, L"\"");
+
+            /* Save the current null-character */
+            if (QuotesNeeded)
+            {
+                SaveChar = *NullBuffer;
+                *NullBuffer = UNICODE_NULL;
+            }
+
+            /* Copy the command line and the final quote */
+            wcscat(QuotedCmdLine, lpCommandLine);
+            wcscat(QuotedCmdLine, L"\"");
+
+            /* Copy the null-char back */
+            if (QuotesNeeded)
+            {
+                *NullBuffer = SaveChar;
+                wcscat(QuotedCmdLine, NullBuffer);
+            }
+        }
+        else
+        {
+            /* We can't put quotes around the thing, so try it anyway */
+            if (QuotesNeeded) QuotesNeeded = FALSE;
+            if (CmdLineIsAppName) CmdLineIsAppName = FALSE;
+        }
+    }
+
+    /* Set the new command-line if needed */
+    if ((QuotesNeeded) || (CmdLineIsAppName)) lpCommandLine = QuotedCmdLine;
+
+    /* Only a 16-bit program still has its virtual machine prepared between the steps below */
+    if (!VdmBinaryType && !VdmReserve)
+    {
+        Result = BasepCreateUserProcess(hUserToken, TokenHandle, JobHandle, &PathName, lpApplicationName, lpCommandLine, lpEnvironment, lpCurrentDirectory, &StartupInfo, dwCreationFlags | NoWindow, bInheritHandles, lpProcessAttributes, lpThreadAttributes, ParameterFlags, Flags, ParentProcess, InheritHandleList, InheritHandleCount, &PriorityClass, &ExtendedAttributes, AppCompatData, AppCompatDataSize, lpProcessInformation);
         goto Quickie;
     }
 
@@ -5168,50 +5407,8 @@ StartScan:
         }
     }
 
-    /* Insert quotes if needed */
-    if ((QuotesNeeded) || (CmdLineIsAppName))
-    {
-        /* Allocate our buffer, plus enough space for quotes and a NULL */
-        QuotedCmdLine = RtlAllocateHeap(RtlGetProcessHeap(),
-                                        0,
-                                        (wcslen(lpCommandLine) * sizeof(WCHAR)) +
-                                        (2 * sizeof(L'\"') + sizeof(UNICODE_NULL)));
-        if (QuotedCmdLine)
-        {
-            /* Copy the first quote */
-            wcscpy(QuotedCmdLine, L"\"");
-
-            /* Save the current null-character */
-            if (QuotesNeeded)
-            {
-                SaveChar = *NullBuffer;
-                *NullBuffer = UNICODE_NULL;
-            }
-
-            /* Copy the command line and the final quote */
-            wcscat(QuotedCmdLine, lpCommandLine);
-            wcscat(QuotedCmdLine, L"\"");
-
-            /* Copy the null-char back */
-            if (QuotesNeeded)
-            {
-                *NullBuffer = SaveChar;
-                wcscat(QuotedCmdLine, NullBuffer);
-            }
-        }
-        else
-        {
-            /* We can't put quotes around the thing, so try it anyway */
-            if (QuotesNeeded) QuotesNeeded = FALSE;
-            if (CmdLineIsAppName) CmdLineIsAppName = FALSE;
-        }
-    }
-
     /* Use isolation if needed */
     if (CreateProcessMsg->Sxs.Flags & 1) ParameterFlags |= 1;
-
-    /* Set the new command-line if needed */
-    if ((QuotesNeeded) || (CmdLineIsAppName)) lpCommandLine = QuotedCmdLine;
 
     /* Call the helper function in charge of RTL_USER_PROCESS_PARAMETERS */
     Result = BasePushProcessParameters(ParameterFlags,
@@ -5230,7 +5427,7 @@ StartScan:
     if (Result &&
         !((dwCreationFlags | NoWindow) & (DETACHED_PROCESS | CREATE_NEW_CONSOLE | CREATE_NO_WINDOW)))
     {
-        BasepInheritConsole(ProcessHandle, RemotePeb, 0, Peb->ProcessParameters->ConsoleHandle, FALSE,
+        BasepInheritConsole(ProcessHandle, (ULONG_PTR)RemotePeb, 0, Peb->ProcessParameters->ConsoleHandle, FALSE,
                             ImageInformation.SubSystemType);
     }
     if (!Result)

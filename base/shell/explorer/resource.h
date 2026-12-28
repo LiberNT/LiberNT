@@ -1,7 +1,5 @@
 #pragma once
 
-#define IDC_STATIC -1
-
 /*******************************************************************************\
 |*                               Icon Resources                                *|
 \*******************************************************************************/
@@ -86,6 +84,11 @@
 #define IDI_FLU_SPK2_LIGHT         1311
 #define IDI_FLU_SPKMUTE_LIGHT      1312
 #define IDI_FLU_SPK3_LIGHT         1313
+#define IDI_FLU_SPK0_CLASSIC       2309
+#define IDI_FLU_SPK1_CLASSIC       2310
+#define IDI_FLU_SPK2_CLASSIC       2311
+#define IDI_FLU_SPKMUTE_CLASSIC    2312
+#define IDI_FLU_SPK3_CLASSIC       2313
 #define IDI_FLU_WIFIWARN_LIGHT     1354
 #define IDI_FLU_BATT0        355
 #define IDI_FLU_BATT1        356
@@ -128,30 +131,6 @@
 \*******************************************************************************/
 
 #define IDB_START                           143
-#define IDB_TASKBARPROP_AUTOHIDE            145
-#define IDB_TASKBARPROP_LOCK_GROUP_QL       146
-#define IDB_TASKBARPROP_NOLOCK_GROUP_QL     147
-#define IDB_TASKBARPROP_LOCK_NOGROUP_QL     148
-#define IDB_TASKBARPROP_NOLOCK_NOGROUP_QL   149
-#define IDB_TASKBARPROP_LOCK_GROUP_NOQL     150
-#define IDB_TASKBARPROP_NOLOCK_GROUP_NOQL   151
-#define IDB_TASKBARPROP_LOCK_NOGROUP_NOQL   152
-#define IDB_TASKBARPROP_NOLOCK_NOGROUP_NOQL 153
-#define IDB_SYSTRAYPROP_SHOW_SECONDS_NODESK 154
-#define IDB_SYSTRAYPROP_HIDE_SECONDS_NODESK 155
-#define IDB_STARTMENU                       158
-#define IDB_STARTPREVIEW                    170
-#define IDB_STARTPREVIEW_CLASSIC            171
-#define IDB_SYSTRAYPROP_HIDE_CLOCK_NODESK   180
-#define IDB_SYSTRAYPROP_HIDE_NOCLOCK_NODESK 181
-#define IDB_SYSTRAYPROP_SHOW_CLOCK_NODESK   182
-#define IDB_SYSTRAYPROP_SHOW_NOCLOCK_NODESK 183
-#define IDB_SYSTRAYPROP_SHOW_SECONDS_DESK   184
-#define IDB_SYSTRAYPROP_HIDE_SECONDS_DESK   185
-#define IDB_SYSTRAYPROP_HIDE_CLOCK_DESK     186
-#define IDB_SYSTRAYPROP_HIDE_NOCLOCK_DESK   187
-#define IDB_SYSTRAYPROP_SHOW_CLOCK_DESK     188
-#define IDB_SYSTRAYPROP_SHOW_NOCLOCK_DESK   189
 
 /*******************************************************************************\
 |*                                Menu Resources                               *|
@@ -169,6 +148,7 @@
 #define IDM_SETTINGS                508
 #define IDM_CONTROLPANEL            505
 #define IDM_SECURITY                5001
+#define IDM_SETTINGSAPP             5002
 #define IDM_NETWORKCONNECTIONS      557
 #define IDM_PRINTERSANDFAXES        510
 #define IDM_TASKBARANDSTARTMENU     413
@@ -180,22 +160,13 @@
 #define IDM_DISCONNECT              5000
 #define IDM_UNDOCKCOMPUTER          410
 #define IDM_SHUTDOWN                506
-#define IDM_LASTSTARTMENU_SEPARATOR 450
 
 /*******************************************************************************\
 |*                               Dialog Resources                              *|
 \*******************************************************************************/
 
-#define IDD_TASKBARPROP_TASKBAR       6
-#define IDD_NOTIFICATIONS_CUSTOMIZE   7
-#define IDD_CLASSICSTART_CUSTOMIZE    9
-#define IDD_FILENAME_WARNING          20
 #define IDD_STARTMENU_RENAME          21
 #define IDC_STARTMENU_NAME            100
-#define IDD_TASKBARPROP_STARTMENU     205
-#define IDD_TASKBARPROP_NOTIFY        206
-#define IDD_MODERNSTART_ADVANCED      1036
-#define IDD_MODERNSTART_GENERAL       1037
 
 /*******************************************************************************\
 |*                               String Resources                              *|
@@ -203,11 +174,7 @@
 
 #define IDS_STARTUP_ERROR                  105
 #define IDS_START                          595
-#define IDS_OPEN_ALL_USERS                 718
-#define IDS_EXPLORE_ALL_USERS              719
-#define IDS_PROPERTIES                     720
 #define IDS_HELP_COMMAND                   732
-#define IDS_TASKBAR_STARTMENU_PROP_CAPTION 810
 #define IDS_RESTORE_ALL                    811
 #define IDS_TRAYWND_UNDO_CASCADE           812
 #define IDS_TRAYWND_UNDO_TILE              813
@@ -217,6 +184,28 @@
 #define IDS_TRAYCLOCK_NEWNOTIFICATIONS     817
 #define IDS_TRAYQUICKSETTINGS_TOOLTIP      818
 #define IDS_SM2_SHUTDOWN                   832
+#define IDS_QL_INSTALLED_APPS              1600
+#define IDS_QL_POWER_OPTIONS               1601
+#define IDS_QL_EVENT_VIEWER                1602
+#define IDS_QL_SYSTEM                      1603
+#define IDS_QL_DEVICE_MANAGER              1604
+#define IDS_QL_NETWORK_CONNECTIONS         1605
+#define IDS_QL_DISK_MANAGEMENT             1606
+#define IDS_QL_COMPUTER_MANAGEMENT         1607
+#define IDS_QL_TERMINAL                    1608
+#define IDS_QL_TERMINAL_ADMIN              1609
+#define IDS_QL_TASK_MANAGER                1610
+#define IDS_QL_SETTINGS                    1611
+#define IDS_QL_FILE_EXPLORER               1612
+#define IDS_QL_SEARCH                      1613
+#define IDS_QL_RUN                         1614
+#define IDS_QL_POWER                       1615
+#define IDS_QL_SIGN_OUT                    1616
+#define IDS_QL_SLEEP                       1617
+#define IDS_QL_HIBERNATE                   1618
+#define IDS_QL_SHUT_DOWN                   1619
+#define IDS_QL_RESTART                     1620
+#define IDS_QL_DESKTOP                     1621
 #define IDS_SM2_RESTART                    833
 #define IDS_SM2_LOGOFF                     834
 #define IDS_SM2_LOCK                       835
@@ -238,90 +227,159 @@
 #define IDS_SM2_RENAME_FAILED              851
 #define IDS_SM2_REMOVE                     852
 #define IDS_SM2_SEARCH                     853
-
-/* These values must be synchronized with shell32 */
-#define IDS_ADVANCED_DISPLAY_FAVORITES              30466
-#define IDS_ADVANCED_DISPLAY_LOG_OFF                30467
-#define IDS_ADVANCED_EXPAND_CONTROL_PANEL           30468
-#define IDS_ADVANCED_EXPAND_MY_DOCUMENTS            30469
-#define IDS_ADVANCED_EXPAND_PRINTERS                30470
-#define IDS_ADVANCED_EXPAND_MY_PICTURES             30472
-#define IDS_ADVANCED_EXPAND_NET_CONNECTIONS         30473
-#define IDS_ADVANCED_DISPLAY_RUN                    30474
-#define IDS_ADVANCED_DISPLAY_ADMINTOOLS             30476
-#define IDS_ADVANCED_SMALL_START_MENU               30477
+#define IDS_SM2_APPS                       854
+#define IDS_SM2_RECENTFILES                855
+#define IDS_SM2_PLACES                     856
+#define IDS_SM2_NOFILES                    857
+#define IDS_SM2_MORE                       858
+#define IDS_KO_SEARCH                      860
+#define IDS_KO_APPLICATIONS                861
+#define IDS_KO_PLACES                      862
+#define IDS_KO_FAVORITES                   863
+#define IDS_KO_ALLAPPS                     864
+#define IDS_KO_COMPUTER                    865
+#define IDS_KO_HISTORY                     866
+#define IDS_KO_FREQUENT                    867
+#define IDS_KO_SLEEP                       868
+#define IDS_KO_HIBERNATE                   869
+#define IDS_KO_RESTART                     870
+#define IDS_KO_SHUTDOWN                    871
+#define IDS_KO_SESSION                     872
+#define IDS_KO_LOCK                        873
+#define IDS_KO_LOGOUT                      874
+#define IDS_KO_NOMATCH                     875
+#define IDS_KO_CONFIGURE                   876
+#define IDS_KO_PIN                         877
+#define IDS_KO_RESULTS                     878
+#define IDS_KO_SETTINGS                    879
+#define IDS_KO_HOME                        880
+#define IDS_KO_DOCUMENTS                   881
+#define IDS_KO_PICTURES                    882
+#define IDS_KO_MUSIC                       883
+#define IDS_KO_THISPC                      884
+#define IDS_KO_ADDFAV                      885
+#define IDS_KO_REMOVEFAV                   886
+#define IDS_KO_ADDDESKTOP                  887
+#define IDS_KO_PINTASK                     888
+#define IDS_KO_EDITAPP                     889
+#define IDS_KO_MANAGE                      890
+#define IDS_KO_STATUS                      891
+#define IDS_KO_BACK                        892
+#define IDS_KO_CONFIGTRAY                  893
+#define IDS_KO_NETWORKS                    894
+#define IDS_KO_BLUETOOTH                   895
+#define IDS_KO_AUDIO                       896
+#define IDS_KO_POWER                       897
+#define IDS_KO_MEDIA                       995
+#define IDS_PM_NOMEDIA                     996
+#define IDS_PM_NOTITLE                     997
+#define IDS_KO_NOTIFICATIONS               898
+#define IDS_PC_TODAY                       899
+#define IDS_PC_DAYS                        900
+#define IDS_PC_MONTHS                      901
+#define IDS_PC_YEARS                       902
+#define IDS_PN_DND                         903
+#define IDS_PN_HOUR                        904
+#define IDS_PN_FOURHOURS                   905
+#define IDS_PN_EVENING                     906
+#define IDS_PN_MORNING                     907
+#define IDS_PN_MONDAY                      908
+#define IDS_PN_MANUAL                      909
+#define IDS_PN_AUTOEND                     910
+#define IDS_PN_EMPTY                       911
+#define IDS_PN_CLEARALL                    912
+#define IDS_PN_CONFIGURE                   913
+#define IDS_PN_JUSTNOW                     914
+#define IDS_PN_MINAGO                      915
+#define IDS_PN_MINUTESAGO                  916
+#define IDS_PN_NOW                         917
+#define IDS_PN_INMINUTES                   918
+#define IDS_PN_TODAY                       919
+#define IDS_PN_YESTERDAY                   920
+#define IDS_PN_TOMORROW                    921
+#define IDS_PN_DATEAT                      922
+#define IDS_PA_DEVICES                     923
+#define IDS_PA_APPLICATIONS                924
+#define IDS_PA_OUTPUTDEVICES               925
+#define IDS_PA_INPUTDEVICES                926
+#define IDS_PA_OUTPUTSTREAMS               927
+#define IDS_PA_INPUTSTREAMS                928
+#define IDS_PA_NODEVICES                   929
+#define IDS_PA_NOAPPS                      930
+#define IDS_PA_CONFIGURE                   931
+#define IDS_PA_MOREACTIONS                 932
+#define IDS_PA_MUTEPLAYBACK                933
+#define IDS_PA_MUTEINPUT                   934
+#define IDS_PA_PLAYVIA                     935
+#define IDS_PA_RECORDVIA                   936
+#define IDS_PA_SYSTEMSOUNDS                937
+#define IDS_PP_TITLE                       938
+#define IDS_PP_TITLEBATTERY                939
+#define IDS_PP_CONFIGURE                   940
+#define IDS_PP_PROFILE                     941
+#define IDS_PP_POWERSAVE                   942
+#define IDS_PP_BALANCED                    943
+#define IDS_PP_PERFORMANCE                 944
+#define IDS_PP_NOTAVAILABLE                945
+#define IDS_PP_NOPROFILES                  946
+#define IDS_PP_BATTERY                     947
+#define IDS_PP_CHARGING                    948
+#define IDS_PP_DISCHARGING                 949
+#define IDS_PP_FULL                        950
+#define IDS_PP_NOTCHARGING                 951
+#define IDS_PP_UNKNOWN                     952
+#define IDS_PP_REMAINING                   953
+#define IDS_PP_TOFULL                      954
+#define IDS_PP_ESTIMATING                  955
+#define IDS_PP_BLOCK                       956
+#define IDS_PP_BLOCKHINT                   957
+#define IDS_PB_CONFIGURE                   958
+#define IDS_PB_PAIR                        959
+#define IDS_PB_ENABLE                      960
+#define IDS_PB_ENABLEBUTTON                961
+#define IDS_PB_NOADAPTERS                  962
+#define IDS_PB_DISABLED                    963
+#define IDS_PB_NODEVICES                   964
+#define IDS_PB_CONNECTED                   965
+#define IDS_PB_AVAILABLE                   966
+#define IDS_PB_HEADSET                     967
+#define IDS_PB_HEADPHONES                  968
+#define IDS_PB_AUDIO                       969
+#define IDS_PB_KEYBOARD                    970
+#define IDS_PB_MOUSE                       971
+#define IDS_PB_JOYPAD                      972
+#define IDS_PB_PHONE                       973
+#define IDS_PB_CAMERA                      974
+#define IDS_PB_PRINTER                     975
+#define IDS_PB_OTHER                       976
+#define IDS_PW_CONFIGURE                   977
+#define IDS_PW_SEARCH                      978
+#define IDS_PW_HOTSPOT                     979
+#define IDS_PW_CONNECT                     980
+#define IDS_PW_DISCONNECT                  981
+#define IDS_PW_CONNECTED                   982
+#define IDS_PW_AVAILABLE                   983
+#define IDS_PW_UNAVAILABLE                 984
+#define IDS_PW_AIRPLANE                    985
+#define IDS_PW_WIFIOFF                     986
+#define IDS_PW_LOOKING                     987
+#define IDS_PW_NOMATCHES                   988
+#define IDS_PW_NOCONNECTIONS               989
+#define IDS_PW_AIRPLANEHINT                990
+#define IDS_PW_WIFIHINT                    991
+#define IDS_PW_CONNECTING                  992
+#define IDS_PW_TRAFFIC                     993
+#define IDS_PW_PASSWORD                    994
+#define IDS_SM2_PIN                        998
+#define IDS_SM2_UNPIN                      999
+#define IDS_SM2_MOVELEFT                   1000
+#define IDS_SM2_MOVERIGHT                  1001
 
 /*******************************************************************************\
 |*                              Control Resources                              *|
 \*******************************************************************************/
 
-/* Taskbar Page */
-#define IDC_TASKBARPROP_FIRST_CMD            1114
-#define IDC_TASKBARPROP_ONTOP                1114
-#define IDC_TASKBARPROP_HIDE                 1115
-#define IDC_TASKBARPROP_GROUP                1116
-#define IDC_TASKBARPROP_LOCK                 1117
-#define IDC_TASKBARPROP_SHOWQL               1118
-#define IDC_TASKBARPROP_SMALLICONS           1119
-#define IDC_TASKBARPROP_LAST_CMD             1119
-#define IDC_TASKBARPROP_TASKBARBITMAP        1120
-
-/* Startmenu Page */
-#define IDC_TASKBARPROP_STARTMENUCLASSICCUST 1130
-#define IDC_TASKBARPROP_STARTMENUMODERNTEXT  1141
-#define IDC_TASKBARPROP_STARTMENUCUST        1131
-#define IDC_TASKBARPROP_STARTMENU            1132
-#define IDC_TASKBARPROP_STARTMENUCLASSIC     1133
-#define IDC_TASKBARPROP_STARTMENUCLASSICTEXT 1142
-#define IDC_TASKBARPROP_STARTMENU_BITMAP     1134
 #define IDC_STARTBTN                         1140
-
-/* Notification Area Page */
-#define IDC_TASKBARPROP_NOTIFY_FIRST_CMD     1000
-#define IDC_TASKBARPROP_HIDEICONS            1000
-#define IDC_TASKBARPROP_ICONCUST             1007
-#define IDC_TASKBARPROP_CLOCK                1103
-#define IDC_TASKBARPROP_SECONDS              1106
-#define IDC_TASKBARPROP_NOTIFICATIONBITMAP   1112
-#define IDC_TASKBARPROP_DESKTOP              1113
-#define IDC_TASKBARPROP_NOTIFY_LAST_CMD      1113
-
-/* Customize Notifications Dialog */
-#define IDC_TASKBARPROP_NOTIREST             1402
-#define IDC_NOTIFICATION_LIST                1005
-#define IDC_NOTIFICATION_BEHAVIOUR           1006
-
-/* Customize classic start menu dialog */
-#define IDC_CLASSICSTART_ADD                 1126
-#define IDC_CLASSICSTART_REMOVE              1127
-#define IDC_CLASSICSTART_ADVANCED            1128
-#define IDC_CLASSICSTART_SORT                1124
-#define IDC_CLASSICSTART_CLEAR               1125
-#define IDC_CLASSICSTART_SETTINGS            1135
-
-/* File Name Warning Dialog */
-#define IDC_FILE_RENAME                      1006
-#define IDC_NOTCHECK                         4610
-
-/* Customize modern start menu Advanced Page */
-#define IDC_AUTOOPEN                         1306
-#define IDC_HIGHLIGHT                        4326
-#define IDC_ITEMS                            1123
-#define IDC_RECENTLY                         1308
-#define IDC_CLEAR                            1309
-
-/* Customize modern start menu General Page */
-#define IDC_LARGEICON                       1301
-#define IDC_SMALLICON                       1300
-#define IDC_CHOOSELARGE                     1302
-#define IDC_CHOOSESMALL                     1303
-#define IDC_NUMBEROFPROGRAMS                1304
-#define IDC_NUMBERUPDOWN                    1305
-#define IDC_CLEARLIST                       1310
-#define IDC_SHOWINTERNET                    1320
-#define IDC_INTERNETDEFAULTAPP              1321
-#define IDC_SHOWEMAIL                       1322
-#define IDC_EMAILDEFAULTAPP                 1323
 
 /*******************************************************************************\
 |*                            Accelerator Resources                            *|
@@ -347,5 +405,3 @@
 #define ID_SHELL_CMD_CUST_NOTIF         (411)
 #define ID_SHELL_CMD_ADJUST_DAT         (412)
 #define ID_SHELL_CMD_RESTORE_ALL        (413)
-#define ID_SHELL_CMD_FIRST              ID_SHELL_CMD_PROPERTIES
-#define ID_SHELL_CMD_LAST               ID_SHELL_CMD_RESTORE_ALL

@@ -37,7 +37,8 @@ IntCreateDICW(
              (!_wcsnicmp(lpwszDriver, L"\\\\.\\DISPLAY", 11))))
         {
             Display = TRUE;
-            RtlInitUnicodeString(&Device, lpwszDriver);
+            RtlInitUnicodeString(&Device, (_wcsicmp(lpwszDriver, L"DISPLAY") == 0 && lpwszDevice != NULL &&
+                                           _wcsnicmp(lpwszDevice, L"\\\\.\\DISPLAY", 11) == 0) ? lpwszDevice : lpwszDriver);
         }
         else if ((lpwszDevice) && (wcslen(lpwszDevice) != 0))
         {
@@ -1505,10 +1506,20 @@ GdiSelectFont(
     _In_ HDC hdc,
     _In_ HFONT hfont)
 {
+    HANDLE_METADC(HFONT, SelectObject, NULL, hdc, hfont);
+
+    return GdiSelectFontUnrecorded(hdc, hfont);
+}
+
+/* For what only measures: a metafile does not record it */
+HFONT
+WINAPI
+GdiSelectFontUnrecorded(
+    _In_ HDC hdc,
+    _In_ HFONT hfont)
+{
     PDC_ATTR pdcattr;
     HFONT hfontOld;
-
-    HANDLE_METADC(HFONT, SelectObject, NULL, hdc, hfont);
 
     /* Get the DC attribute */
     pdcattr = GdiGetDcAttr(hdc);

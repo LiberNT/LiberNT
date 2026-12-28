@@ -642,6 +642,12 @@ SeGetLogonIdDeviceMap(
     _In_ PLUID LogonId,
     _Out_ PDEVICE_MAP *DeviceMap);
 
+NTSTATUS
+NTAPI
+SeGetTokenDeviceMap(
+    _In_ PACCESS_TOKEN Token,
+    _Out_ PDEVICE_MAP *DeviceMap);
+
 BOOLEAN
 NTAPI
 SeRmInitPhase1(VOID);
@@ -786,6 +792,20 @@ SepQueryTokenFlags(
 VOID
 SepReleaseTokenLock(
     _Inout_ PTOKEN Token);
+
+ULONG
+SepLimitGroups(
+    _Inout_updates_(Count) PSID_AND_ATTRIBUTES Groups,
+    _In_ ULONG Count);
+
+BOOLEAN
+SepLimitedTokenKeeps(
+    _In_ const LUID *Privilege,
+    _In_ BOOLEAN LostGroup);
+
+BOOLEAN
+SepTokenIsElevated(
+    _In_ PTOKEN Token);
 
 VOID
 NTAPI

@@ -289,6 +289,47 @@ FindDisplayStackTop(
     return Found;
 }
 
+static
+VOID
+TestComplexHeader(VOID)
+{
+    const ULONG HeaderLength = FIELD_OFFSET(ACPI_EVAL_INPUT_BUFFER_COMPLEX, Argument);
+    ULONG Buffer[16], Simple[16];
+    PACPI_EVAL_OUTPUT_BUFFER Result = (PVOID)Buffer;
+    ACPI_EVAL_INPUT_BUFFER_COMPLEX Input;
+    ULONG_PTR Information;
+    NTSTATUS Status;
+
+    RtlZeroMemory(Simple, sizeof(Simple));
+    Status = Evaluate('RDA_', Simple, sizeof(Simple), &Information);
+    ok(Status == STATUS_SUCCESS && Information == sizeof(ACPI_EVAL_OUTPUT_BUFFER), "simple _ADR: status=%lx information=%Iu\n",
+       Status, Information);
+
+    RtlZeroMemory(&Input, sizeof(Input));
+    Input.Signature = ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE;
+    Input.MethodNameAsUlong = 'RDA_';
+    Input.Size = HeaderLength;
+
+    /* Without arguments the request ends where the first one would begin */
+    RtlZeroMemory(Buffer, sizeof(Buffer));
+    Status = Send(IOCTL_ACPI_EVAL_METHOD, &Input, HeaderLength, Buffer, sizeof(Buffer), &Information);
+    ok(Status == STATUS_SUCCESS, "complex header of %lu bytes: status=%lx\n", HeaderLength, Status);
+    ok(Information == sizeof(ACPI_EVAL_OUTPUT_BUFFER) && Result->Count == 1, "complex header: information=%Iu count=%lu\n",
+       Information, Result->Count);
+    ok(RtlEqualMemory(Buffer, Simple, sizeof(Buffer)), "the complex form gave another _ADR\n");
+
+    RtlZeroMemory(Buffer, sizeof(Buffer));
+    Status = Send(IOCTL_ACPI_EVAL_METHOD, &Input, sizeof(Input), Buffer, sizeof(Buffer), &Information);
+    ok(Status == STATUS_SUCCESS && RtlEqualMemory(Buffer, Simple, sizeof(Buffer)), "complex with unused room: status=%lx\n",
+       Status);
+
+    Status = Send(IOCTL_ACPI_EVAL_METHOD, &Input, sizeof(ULONG), Buffer, sizeof(Buffer), &Information);
+    ok(Status == STATUS_INFO_LENGTH_MISMATCH, "complex of four bytes: status=%lx\n", Status);
+}
+
+/* A PCI bridge can have a long subtree under its namespace node */
+#define PCI_CHILDREN_LENGTH 0x10000
+
 START_TEST(IoAcpiIoctl)
 {
     UCHAR Buffer[1024], Second[1024];
@@ -304,6 +345,7 @@ START_TEST(IoAcpiIoctl)
     size_t Length;
     UNICODE_STRING AcpiName = RTL_CONSTANT_STRING(L"\\Driver\\ACPI");
     PDRIVER_OBJECT AcpiDriver;
+    PACPI_ENUM_CHILDREN_OUTPUT_BUFFER PciChildren;
 
     Status = ObReferenceObjectByName(&AcpiName, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType, KernelMode, NULL,
                                      (PVOID *)&AcpiDriver);
@@ -317,18 +359,22 @@ START_TEST(IoAcpiIoctl)
         ExFreePool(List);
 
     Target = FindPciDevice(&Address);
-    if (!skip(Target != NULL, "no PCI function with an ACPI namespace node\n"))
+    PciChildren = ExAllocatePoolUninitialized(NonPagedPoolNx, PCI_CHILDREN_LENGTH, 'cAmK');
+    ok(PciChildren != NULL, "no memory for the children of a PCI function\n");
+    if (!skip(Target != NULL, "no PCI function with an ACPI namespace node\n") && PciChildren != NULL)
     {
-        RtlFillMemory(Buffer, sizeof(Buffer), 0xEE);
+        TestComplexHeader();
+
+        RtlFillMemory(PciChildren, PCI_CHILDREN_LENGTH, 0xEE);
         Status = Enumerate(ACPI_ENUM_CHILDREN_INPUT_BUFFER_SIGNATURE, ENUM_CHILDREN_IMMEDIATE_ONLY, NULL,
-                           sizeof(ACPI_ENUM_CHILDREN_INPUT_BUFFER), Buffer, sizeof(Buffer), &Information);
+                           sizeof(ACPI_ENUM_CHILDREN_INPUT_BUFFER), PciChildren, PCI_CHILDREN_LENGTH, &Information);
         ok(Status == STATUS_SUCCESS, "PCI enumerate: status=%lx address=%lx\n", Status, Address);
         if (NT_SUCCESS(Status))
         {
-            Child = Children->Children;
-            ok(Children->Signature == ACPI_ENUM_CHILDREN_OUTPUT_BUFFER_SIGNATURE, "PCI enumerate: signature=%lx\n",
-               Children->Signature);
-            ok(Children->NumberOfChildren >= 1, "PCI enumerate: count=%lu\n", Children->NumberOfChildren);
+            Child = PciChildren->Children;
+            ok(PciChildren->Signature == ACPI_ENUM_CHILDREN_OUTPUT_BUFFER_SIGNATURE, "PCI enumerate: signature=%lx\n",
+               PciChildren->Signature);
+            ok(PciChildren->NumberOfChildren >= 1, "PCI enumerate: count=%lu\n", PciChildren->NumberOfChildren);
             ok(Child->NameLength >= 2 && Child->NameLength < 128 && Child->Name[0] == '\\',
                "PCI entry 0: length=%lu\n", Child->NameLength);
             if (Child->NameLength >= 2 && Child->NameLength < 128 && Child->Name[Child->NameLength - 1] == ANSI_NULL)
@@ -347,9 +393,11 @@ START_TEST(IoAcpiIoctl)
                 }
             }
         }
-
-        ObDereferenceObject(Target);
     }
+    if (Target != NULL)
+        ObDereferenceObject(Target);
+    if (PciChildren != NULL)
+        ExFreePoolWithTag(PciChildren, 'cAmK');
 
     Target = FindDisplayStackTop(&Address);
     if (!skip(Target != NULL, "no display adapter stack on a PCI function\n"))

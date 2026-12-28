@@ -618,7 +618,7 @@ E1000SetGeneralAttributes(
     GenAttrs.MediaType = NdisMedium802_3;
     GenAttrs.PhysicalMediumType = NdisPhysicalMedium802_3;
     GenAttrs.MtuSize = E1000_MTU;
-    GenAttrs.MaxXmitLinkSpeed = Adapter->IsIgc ? E1000_LINK_SPEED_2500MBPS : E1000_LINK_SPEED_1GBPS;
+    GenAttrs.MaxXmitLinkSpeed = Adapter->IsIgc && !Adapter->IsIgb ? E1000_LINK_SPEED_2500MBPS : E1000_LINK_SPEED_1GBPS;
     GenAttrs.MaxRcvLinkSpeed = GenAttrs.MaxXmitLinkSpeed;
     GenAttrs.XmitLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     GenAttrs.RcvLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;

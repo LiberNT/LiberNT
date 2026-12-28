@@ -1318,6 +1318,8 @@ bool hlsl_types_are_equal(const struct hlsl_type *t1, const struct hlsl_type *t2
         case HLSL_CLASS_UAV:
             if (t1->e.resource.rasteriser_ordered != t2->e.resource.rasteriser_ordered)
                 return false;
+            if (t1->e.resource.uav_access != t2->e.resource.uav_access)
+                return false;
             /* fall through */
         case HLSL_CLASS_TEXTURE:
             if (t1->sampler_dim != HLSL_SAMPLER_DIM_GENERIC
@@ -1465,6 +1467,7 @@ struct hlsl_type *hlsl_type_clone(struct hlsl_ctx *ctx, struct hlsl_type *old,
 
         case HLSL_CLASS_UAV:
             type->e.resource.rasteriser_ordered = old->e.resource.rasteriser_ordered;
+            type->e.resource.uav_access = old->e.resource.uav_access;
             /* fall through */
         case HLSL_CLASS_TEXTURE:
             type->e.resource.format = old->e.resource.format;
@@ -3454,7 +3457,9 @@ static void hlsl_dump_type(struct vkd3d_string_buffer *buffer, const struct hlsl
             if (type->sampler_dim == HLSL_SAMPLER_DIM_BUFFER)
                 vkd3d_string_buffer_printf(buffer, "RWBuffer<");
             else if (type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER)
-                vkd3d_string_buffer_printf(buffer, "RWStructuredBuffer<");
+                vkd3d_string_buffer_printf(buffer, "%sStructuredBuffer<",
+                        type->e.resource.uav_access == HLSL_UAV_APPEND ? "Append"
+                        : type->e.resource.uav_access == HLSL_UAV_CONSUME ? "Consume" : "RW");
             else
                 vkd3d_string_buffer_printf(buffer, "RWTexture%s<", dimensions[type->sampler_dim]);
             hlsl_dump_type(buffer, type->e.resource.format);
@@ -3568,6 +3573,8 @@ struct vkd3d_string_buffer *hlsl_modifiers_to_string(struct hlsl_ctx *ctx, uint3
         vkd3d_string_buffer_printf(string, "nointerpolation ");
     if (modifiers & HLSL_STORAGE_CENTROID)
         vkd3d_string_buffer_printf(string, "centroid ");
+    if (modifiers & HLSL_STORAGE_SAMPLE)
+        vkd3d_string_buffer_printf(string, "sample ");
     if (modifiers & HLSL_STORAGE_NOPERSPECTIVE)
         vkd3d_string_buffer_printf(string, "noperspective ");
     if (modifiers & HLSL_MODIFIER_PRECISE)
@@ -3835,6 +3842,7 @@ const char *debug_hlsl_expr_op(enum hlsl_ir_expr_op op)
         [HLSL_OP1_COS]          = "cos",
         [HLSL_OP1_COS_REDUCED]  = "cos_reduced",
         [HLSL_OP1_COUNTBITS]    = "countbits",
+        [HLSL_OP1_REVERSEBITS]  = "reversebits",
         [HLSL_OP1_CTZ]          = "ctz",
         [HLSL_OP1_DSX]          = "dsx",
         [HLSL_OP1_DSX_COARSE]   = "dsx_coarse",
@@ -3852,6 +3860,7 @@ const char *debug_hlsl_expr_op(enum hlsl_ir_expr_op op)
         [HLSL_OP1_LOG2]         = "log2",
         [HLSL_OP1_LOGIC_NOT]    = "!",
         [HLSL_OP1_NEG]          = "-",
+        [HLSL_OP1_NONUNIFORM]   = "nonuniform",
         [HLSL_OP1_NOISE]        = "noise",
         [HLSL_OP1_RCP]          = "rcp",
         [HLSL_OP1_REINTERPRET]  = "reinterpret",
@@ -3887,6 +3896,7 @@ const char *debug_hlsl_expr_op(enum hlsl_ir_expr_op op)
         [HLSL_OP3_DP2ADD]      = "dp2add",
         [HLSL_OP3_TERNARY]     = "ternary",
         [HLSL_OP3_MAD]         = "mad",
+        [HLSL_OP3_MSAD]        = "msad",
     };
 
     return op_names[op];
@@ -3984,6 +3994,7 @@ static void dump_ir_resource_load(struct vkd3d_string_buffer *buffer, const stru
         [HLSL_RESOURCE_GATHER_ALPHA] = "gather_alpha",
         [HLSL_RESOURCE_SAMPLE_INFO] = "sample_info",
         [HLSL_RESOURCE_RESINFO] = "resinfo",
+        [HLSL_RESOURCE_LOD] = "lod",
     };
 
     VKD3D_ASSERT(load->load_type < ARRAY_SIZE(type_names));
@@ -4122,6 +4133,8 @@ static void dump_ir_interlocked(struct vkd3d_string_buffer *buffer, const struct
         [HLSL_INTERLOCKED_MIN] = "min",
         [HLSL_INTERLOCKED_OR] = "or",
         [HLSL_INTERLOCKED_XOR] = "xor",
+        [HLSL_INTERLOCKED_INC_COUNTER] = "inc_counter",
+        [HLSL_INTERLOCKED_DEC_COUNTER] = "dec_counter",
     };
 
     VKD3D_ASSERT(interlocked->op < ARRAY_SIZE(op_names));
@@ -4137,8 +4150,11 @@ static void dump_ir_interlocked(struct vkd3d_string_buffer *buffer, const struct
         vkd3d_string_buffer_printf(buffer, ", cmp_value = ");
         dump_src(buffer, &interlocked->cmp_value);
     }
-    vkd3d_string_buffer_printf(buffer, ", value = ");
-    dump_src(buffer, &interlocked->value);
+    if (interlocked->value.node)
+    {
+        vkd3d_string_buffer_printf(buffer, ", value = ");
+        dump_src(buffer, &interlocked->value);
+    }
     vkd3d_string_buffer_printf(buffer, ")");
 }
 
@@ -4925,6 +4941,12 @@ static void declare_predefined_types(struct hlsl_ctx *ctx)
 
     static const char *const variants_float[] = {"min10float", "min16float"};
     static const char *const variants_int[] = {"min12int", "min16int"};
+#ifdef __LIBERNT__
+#define HLSL_VARIANT_PRECISION(base_type, variant) ((base_type) == HLSL_TYPE_INT ? VKD3D_SHADER_MINIMUM_PRECISION_INT_16 \
+        : (variant) ? VKD3D_SHADER_MINIMUM_PRECISION_FLOAT_16 : VKD3D_SHADER_MINIMUM_PRECISION_FIXED_8_2)
+#else
+#define HLSL_VARIANT_PRECISION(base_type, variant) 1
+#endif
 
     static const char *const sampler_names[] =
     {
@@ -5030,7 +5052,7 @@ static void declare_predefined_types(struct hlsl_ctx *ctx)
                     vkd3d_string_buffer_clear(name);
                     vkd3d_string_buffer_printf(name, "%s%ux%u", variants[v], y, x);
                     type = hlsl_new_type(ctx, name->buffer, HLSL_CLASS_MATRIX, bt, x, y);
-                    type->is_minimum_precision = 1;
+                    type->is_minimum_precision = HLSL_VARIANT_PRECISION(bt, v);
                     hlsl_scope_add_type(ctx->globals, type);
 
                     if (y == 1)
@@ -5038,7 +5060,7 @@ static void declare_predefined_types(struct hlsl_ctx *ctx)
                         vkd3d_string_buffer_clear(name);
                         vkd3d_string_buffer_printf(name, "%s%u", variants[v], x);
                         type = hlsl_new_type(ctx, name->buffer, HLSL_CLASS_VECTOR, bt, x, y);
-                        type->is_minimum_precision = 1;
+                        type->is_minimum_precision = HLSL_VARIANT_PRECISION(bt, v);
                         hlsl_scope_add_type(ctx->globals, type);
 
                         if (x == 1)
@@ -5046,7 +5068,7 @@ static void declare_predefined_types(struct hlsl_ctx *ctx)
                             vkd3d_string_buffer_clear(name);
                             vkd3d_string_buffer_printf(name, "%s", variants[v]);
                             type = hlsl_new_type(ctx, name->buffer, HLSL_CLASS_SCALAR, bt, x, y);
-                            type->is_minimum_precision = 1;
+                            type->is_minimum_precision = HLSL_VARIANT_PRECISION(bt, v);
                             hlsl_scope_add_type(ctx->globals, type);
                         }
                     }
@@ -5111,6 +5133,7 @@ void hlsl_ctx_init_entry_function_attributes(struct hlsl_ctx *ctx)
     ctx->input_control_point_type = NULL;
     ctx->input_primitive_param = NULL;
     ctx->max_vertex_count = 0;
+    ctx->gs_instance_count = 0;
     ctx->input_primitive_type = VKD3D_PT_UNDEFINED;
     ctx->output_topology_type = VKD3D_PT_UNDEFINED;
 
@@ -5223,6 +5246,10 @@ static bool hlsl_ctx_init(struct hlsl_ctx *ctx, struct vkd3d_shader_source_list 
 
             case VKD3D_SHADER_COMPILE_OPTION_INCLUDE_EMPTY_BUFFERS_IN_EFFECTS:
                 ctx->include_empty_buffers = option->value;
+                break;
+
+            case VKD3D_SHADER_COMPILE_OPTION_UNBOUNDED_DESCRIPTOR_ARRAYS:
+                ctx->unbounded_descriptor_arrays = option->value;
                 break;
 
             default:

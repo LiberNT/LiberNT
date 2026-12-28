@@ -109,7 +109,7 @@ static BOOL get_icon_size( HICON handle, SIZE *size )
     if (!GetIconInfo(handle, &info))
         return FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret = GetObjectW(info.hbmMask, sizeof(bmp), &bmp);
 #else
     ret = GetObjectW(info.hbmColor, sizeof(bmp), &bmp);
@@ -118,7 +118,7 @@ static BOOL get_icon_size( HICON handle, SIZE *size )
     {
         size->cx = bmp.bmWidth;
         size->cy = bmp.bmHeight;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /*
             If this structure defines a black and white icon, this bitmask is formatted
             so that the upper half is the icon AND bitmask and the lower half is
@@ -701,7 +701,7 @@ static void STATIC_PaintOwnerDrawfn( HWND hwnd, HDC hdc, HBRUSH hbrush, DWORD st
     if (font) SelectObject( hdc, oldFont );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL CALLBACK STATIC_DrawTextCallback(HDC hdc, LPARAM text, WPARAM format, int cx, int cy)
 {
     RECT rect;
@@ -750,6 +750,8 @@ static void STATIC_PaintTextfn( HWND hwnd, HDC hdc, HBRUSH hbrush, DWORD style )
 
     if (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_RIGHT)
         format = DT_RIGHT | (format & ~(DT_LEFT | DT_CENTER));
+    if (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_RTLREADING)
+        format |= DT_RTLREADING;
 
     if (style & SS_NOPREFIX)
         format |= DT_NOPREFIX;
@@ -795,12 +797,12 @@ static void STATIC_PaintTextfn( HWND hwnd, HDC hdc, HBRUSH hbrush, DWORD style )
         /* Windows uses the faster ExtTextOut() to draw the text and
            to paint the whole client rectangle with the text background
            color. Reference: "Static Controls" by Kyle Marsh, 1992 */
-        ExtTextOutW( hdc, rc.left, rc.top, ETO_CLIPPED | ETO_OPAQUE,
+        ExtTextOutW( hdc, rc.left, rc.top, ETO_CLIPPED | ETO_OPAQUE | (format & DT_RTLREADING ? ETO_RTLREADING : 0),
                      &rc, text, len, NULL );
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UINT flags = DST_COMPLEX;
         if (style & WS_DISABLED)
             flags |= DSS_DISABLED;

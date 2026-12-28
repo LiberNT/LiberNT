@@ -16,7 +16,7 @@ target_compile_definitions(ext4_core PRIVATE
 target_compile_options(ext4_core PRIVATE -w)
 
 # One run per on-disk layout the driver mounts; each needs mkfs.ext4 and e2fsck on the host and is skipped without them
-foreach(LAYOUT default nojournal nocsum ext3 ext2 bs1k)
+foreach(LAYOUT default nojournal nocsum ext3 ext2 bs1k groups staged)
     add_test(NAME ext4.core.${LAYOUT}
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/stress.sh $<TARGET_FILE:ext4_core> ${LAYOUT})
     set_tests_properties(ext4.core.${LAYOUT} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
@@ -28,3 +28,5 @@ foreach(LAYOUT default bs1k smalljournal)
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/powercut.sh $<TARGET_FILE:ext4_core> ${LAYOUT})
     set_tests_properties(ext4.powercut.${LAYOUT} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
 endforeach()
+
+host_c_test(NAME ext4.close_lock SOURCE t_close_lock.c COMPONENT ext4)

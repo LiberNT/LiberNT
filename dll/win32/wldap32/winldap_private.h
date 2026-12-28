@@ -626,7 +626,7 @@ static inline WCHAR *strnAtoW( const char *str, DWORD in_len, DWORD *out_len )
 static inline char *strreplace( const char *s, const char *before, const char *after )
 {
     char *ret = malloc( strlen( s ) + strlen( after ) / strlen( before ) + 1 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const char *cur, *prev = s;
 #else
     char *cur, *prev = ret;

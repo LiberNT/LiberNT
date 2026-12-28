@@ -1,0 +1,15 @@
+; PROJECT:     LiberNT Tegra display miniport
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Service keys of the Tegra 3 display driver
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\tegradc","ErrorControl",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\tegradc","Group",0x00000000,"Video"
+HKLM,"SYSTEM\CurrentControlSet\Services\tegradc","ImagePath",0x00020000,"system32\drivers\tegradc.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\tegradc","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\tegradc","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\tegradc\Video","Service",0x00000000,"tegradc"
+HKLM,"SYSTEM\CurrentControlSet\Services\tegradc\Device0","InstalledDisplayDrivers",0x00010000,"framebuf"
+HKLM,"SYSTEM\CurrentControlSet\Services\tegradc\Device0","Device Description",0x00000000,"Tegra 3 Display (WDDM)"
+HKLM,"SYSTEM\CurrentControlSet\Services\tegradc\Device0","VgaCompatible",0x00010001,0x00000000

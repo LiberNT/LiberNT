@@ -435,7 +435,11 @@ static HRESULT array_to_args(script_ctx_t *ctx, IDispatch *disp, unsigned *argc,
     if(length < 0)
         return JS_E_ARRAY_OR_ARGS_EXPECTED;
 
+#ifdef __LIBERNT__
+    argv = calloc(length, sizeof(*argv));
+#else
     argv = malloc(length * sizeof(*argv));
+#endif
     if(!argv)
         return E_OUTOFMEMORY;
 
@@ -511,7 +515,7 @@ static HRESULT Function_apply(script_ctx_t *ctx, jsval_t vthis, WORD flags, unsi
             hres = function->vtbl->call(ctx, function, this_val, flags, cnt, args, r);
         }else {
             jsval_t res;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             hres = disp_call_value(ctx, get_object(vthis), this_val, ctx->version < SCRIPTLANGUAGEVERSION_ES5
                     ? DISPATCH_METHOD | DISPATCH_JSCRIPT_NOPROPERTYGET : DISPATCH_METHOD, cnt, args, &res);
 #else
@@ -1058,7 +1062,7 @@ static HRESULT HostFunction_call(script_ctx_t *ctx, FunctionInstance *func, jsva
                                                 r ? &retv : NULL, &ei, &ctx->jscaller->IServiceProvider_iface);
         if(hres == DISP_E_EXCEPTION)
             handle_dispatch_exception(ctx, &ei);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if(FAILED(hres))
             hres = throw_host_object_error(ctx, obj, hres);
 #endif
@@ -1186,7 +1190,7 @@ static HRESULT HostConstructor_call(script_ctx_t *ctx, FunctionInstance *func, j
                                              &ctx->jscaller->IServiceProvider_iface);
         if(hres == DISP_E_EXCEPTION)
             handle_dispatch_exception(ctx, &ei);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if(FAILED(hres))
             hres = throw_host_object_error(ctx, function->host_iface, hres);
 #endif
@@ -1401,7 +1405,12 @@ static HRESULT create_bind_function(script_ctx_t *ctx, FunctionInstance *target,
 static HRESULT construct_function(script_ctx_t *ctx, unsigned argc, jsval_t *argv, IDispatch **ret)
 {
     WCHAR *str = NULL, *ptr;
+#ifdef __LIBERNT__
+    UINT64 len = 0;
+    unsigned i = 0;
+#else
     unsigned len = 0, i = 0;
+#endif
     bytecode_t *code;
     jsdisp_t *function;
     jsstr_t **params = NULL;
@@ -1418,7 +1427,11 @@ static HRESULT construct_function(script_ctx_t *ctx, unsigned argc, jsval_t *arg
             return E_OUTOFMEMORY;
 
         if(argc > 2)
+#ifdef __LIBERNT__
+            len = ((UINT64)argc-2)*2; /* separating commas */
+#else
             len = (argc-2)*2; /* separating commas */
+#endif
         for(i=0; i < argc; i++) {
             hres = to_string(ctx, argv[i], params+i);
             if(FAILED(hres))
@@ -1429,7 +1442,12 @@ static HRESULT construct_function(script_ctx_t *ctx, unsigned argc, jsval_t *arg
 
     if(SUCCEEDED(hres)) {
         len += ARRAY_SIZE(function_anonymousW) + ARRAY_SIZE(function_beginW) + ARRAY_SIZE(function_endW) - 2;
+#ifdef __LIBERNT__
+        if(len <= JSSTR_MAX_LENGTH)
+            str = malloc(len*sizeof(WCHAR));
+#else
         str = malloc(len*sizeof(WCHAR));
+#endif
         if(str) {
             memcpy(str, function_anonymousW, sizeof(function_anonymousW));
             ptr = str + ARRAY_SIZE(function_anonymousW) - 1;

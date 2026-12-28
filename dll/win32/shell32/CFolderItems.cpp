@@ -668,6 +668,75 @@ HRESULT STDMETHODCALLTYPE CFolderItem::GetParentAndItem(PIDLIST_ABSOLUTE *ppidlP
 }
 
 
+CFolderItemsEnum::~CFolderItemsEnum()
+{
+    for (int i = 0; i < m_Items.GetSize(); i++)
+        m_Items[i]->Release();
+}
+
+HRESULT CFolderItemsEnum::Add(IDispatch *pItem)
+{
+    if (!pItem)
+        return E_POINTER;
+    if (!m_Items.Add(pItem))
+        return E_OUTOFMEMORY;
+    pItem->AddRef();
+    return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE CFolderItemsEnum::Next(ULONG celt, VARIANT *rgVar, ULONG *pCeltFetched)
+{
+    if (!rgVar || (celt > 1 && !pCeltFetched))
+        return E_POINTER;
+
+    ULONG fetched = 0;
+    while (fetched < celt && m_Pos < (ULONG)m_Items.GetSize())
+    {
+        IDispatch *pItem = m_Items[m_Pos++];
+        pItem->AddRef();
+        V_VT(&rgVar[fetched]) = VT_DISPATCH;
+        V_DISPATCH(&rgVar[fetched]) = pItem;
+        fetched++;
+    }
+    if (pCeltFetched)
+        *pCeltFetched = fetched;
+    return fetched == celt ? S_OK : S_FALSE;
+}
+
+HRESULT STDMETHODCALLTYPE CFolderItemsEnum::Skip(ULONG celt)
+{
+    ULONG left = (ULONG)m_Items.GetSize() - m_Pos;
+    ULONG skipped = min(celt, left);
+    m_Pos += skipped;
+    return skipped == celt ? S_OK : S_FALSE;
+}
+
+HRESULT STDMETHODCALLTYPE CFolderItemsEnum::Reset()
+{
+    m_Pos = 0;
+    return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE CFolderItemsEnum::Clone(IEnumVARIANT **ppEnum)
+{
+    if (!ppEnum)
+        return E_POINTER;
+    *ppEnum = NULL;
+
+    CComPtr<CFolderItemsEnum> pEnum;
+    HRESULT hr = ShellObjectCreator(pEnum);
+    if (FAILED_UNEXPECTEDLY(hr))
+        return hr;
+    for (int i = 0; i < m_Items.GetSize(); i++)
+    {
+        hr = pEnum->Add(m_Items[i]);
+        if (FAILED(hr))
+            return hr;
+    }
+    pEnum->m_Pos = m_Pos;
+    return pEnum->QueryInterface(IID_PPV_ARG(IEnumVARIANT, ppEnum));
+}
+
 CFolderItems::CFolderItems()
     :m_Count(-1)
 {
@@ -853,7 +922,44 @@ HRESULT STDMETHODCALLTYPE CFolderItems::Item(VARIANT var, FolderItem **ppid)
 
 HRESULT STDMETHODCALLTYPE CFolderItems::_NewEnum(IUnknown **ppunk)
 {
-    return ShellObjectCreatorInit<CFolderItems>(static_cast<LPITEMIDLIST>(m_idlist), m_Folder, IID_FolderItems, reinterpret_cast<void**>(ppunk));
+    if (!ppunk)
+        return E_POINTER;
+    *ppunk = NULL;
+
+    HRESULT hr = EnumObjects();
+    if (FAILED(hr))
+        return hr;
+    hr = m_EnumIDList->Reset();
+    if (FAILED_UNEXPECTEDLY(hr))
+        return hr;
+
+    CComPtr<CFolderItemsEnum> pEnum;
+    hr = ShellObjectCreator(pEnum);
+    if (FAILED_UNEXPECTEDLY(hr))
+        return hr;
+
+    for (;;)
+    {
+        CComHeapPtr<ITEMIDLIST> pidlChild;
+        hr = GetNext(&pidlChild);
+        if (hr != S_OK)
+            break;
+
+        CComHeapPtr<ITEMIDLIST> pidlFull;
+        hr = SHILCombine(m_idlist, pidlChild, &pidlFull);
+        if (FAILED_UNEXPECTEDLY(hr))
+            return hr;
+        CComPtr<FolderItem> pItem;
+        hr = ShellObjectCreatorInit<CFolderItem>(m_Folder, pidlFull, IID_PPV_ARG(FolderItem, &pItem));
+        if (FAILED_UNEXPECTEDLY(hr))
+            return hr;
+        hr = pEnum->Add(pItem);
+        if (FAILED(hr))
+            return hr;
+    }
+    if (FAILED(hr))
+        return hr;
+    return pEnum->QueryInterface(IID_PPV_ARG(IUnknown, ppunk));
 }
 
 HRESULT STDMETHODCALLTYPE CFolderItems::InvokeVerbEx(VARIANT vVerb, VARIANT vArgs)

@@ -8,6 +8,7 @@
 #include <ntoskrnl.h>
 #include "kdpriv.h"
 #include "../kd/kd.h"
+#include "../kdbg/kdbbreak.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -85,7 +86,12 @@ KdIsThisAKdTrap(
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     UNREFERENCED_PARAMETER(Context);
+#ifdef KDBG
+    if (PreviousMode == UserMode && KdbIsUserBreakPointTrap(ExceptionRecord->ExceptionCode))
+        return TRUE;
+#else
     UNREFERENCED_PARAMETER(PreviousMode);
+#endif
 
     switch (KdpDebugService(ExceptionRecord))
     {
@@ -121,7 +127,12 @@ KdpReport(
 
     /* An exception in a process somebody else is debugging is not ours */
     if ((PreviousMode == UserMode) && KdIgnoreUmExceptions)
-        return FALSE;
+    {
+#ifdef KDBG
+        if (!KdbIsUserBreakPointTrap(ExceptionRecord->ExceptionCode))
+#endif
+            return FALSE;
+    }
 
     if (!KdDebuggerEnabled)
     {
@@ -136,9 +147,10 @@ KdpReport(
             return FALSE;
     }
 
+    /* After a failed freeze there is no debugger, and the owner of the stop has handlers of its own */
     Enable = KdEnterDebugger(TrapFrame, ExceptionFrame);
     if (KiHasFreezeFailure())
-        return TRUE;
+        return FALSE;
 
     KdpReportedMode = PreviousMode;
     KdpReportedFirstChance = !SecondChanceException;
@@ -152,7 +164,7 @@ KdpReport(
 
     KdExitDebugger(Enable);
     if (KiHasFreezeFailure())
-        return TRUE;
+        return Handled;
 
     /*
      * The machine was held for as long as somebody took to read a screen, and
@@ -320,7 +332,7 @@ KdpStub(
                 Output.Length = (USHORT)ExceptionRecord->ExceptionInformation[2];
                 Output.MaximumLength = Output.Length;
 
-                KdLogDbgPrint(&Output);
+                KdpLogPrintMessage(&Output);
                 KdpPrintToCallbacks(ComponentId,
                                     Level,
                                     Output.Buffer,

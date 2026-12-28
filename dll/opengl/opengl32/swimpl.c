@@ -9,6 +9,7 @@
 
 /* MESA includes */
 #include <context.h>
+#include <shared.h>
 #include <matrix.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(opengl32);
@@ -522,20 +523,14 @@ BOOL sw_CopyContext(DHGLRC dhglrcSrc, DHGLRC dhglrcDst, UINT mask)
 
 BOOL sw_ShareLists(DHGLRC dhglrcSrc, DHGLRC dhglrcDst)
 {
-#if 0
     struct sw_context* sw_ctx_src = (struct sw_context*)dhglrcSrc;
     struct sw_context* sw_ctx_dst = (struct sw_context*)dhglrcDst;
 
-    /* See if it was already shared */
-    if(sw_ctx_dst->gl_ctx->Shared->RefCount > 1)
+    if (!gl_share_lists(sw_ctx_src->gl_ctx, sw_ctx_dst->gl_ctx))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
-
-    /* Unreference the old, share the new */
-    gl_reference_shared_state(sw_ctx_dst->gl_ctx,
-        &sw_ctx_dst->gl_ctx->Shared,
-        sw_ctx_src->gl_ctx->Shared);
-#endif
-    FIXME("Unimplemented!\n");
+    }
     return TRUE;
 }
 

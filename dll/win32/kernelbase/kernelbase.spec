@@ -324,7 +324,7 @@
 @ stdcall FreeConsole()
 @ stdcall -thunk FreeEnvironmentStringsA(ptr) kernel32.FreeEnvironmentStringsA
 @ stdcall -thunk FreeEnvironmentStringsW(ptr) kernel32.FreeEnvironmentStringsW
-@ stdcall -thunk FreeLibrary(long) kernel32.FreeLibrary
+@ stdcall FreeLibrary(long)
 @ stdcall -thunk FreeLibraryAndExitThread(long long) kernel32.FreeLibraryAndExitThread
 @ stdcall -version=0x600+ FreeLibraryWhenCallbackReturns(ptr ptr) ntdll.TpCallbackUnloadDllOnCompletion
 @ stdcall -thunk FreeResource(long) kernel32.FreeResource
@@ -792,7 +792,7 @@
 @ stdcall LoadAppInitDlls()
 @ stdcall -thunk LoadLibraryA(str) kernel32.LoadLibraryA
 @ stdcall -thunk LoadLibraryExA(str long long) kernel32.LoadLibraryExA
-@ stdcall -thunk LoadLibraryExW(wstr long long) kernel32.LoadLibraryExW
+@ stdcall LoadLibraryExW(wstr long long)
 @ stdcall -thunk LoadLibraryW(wstr) kernel32.LoadLibraryW
 @ stdcall LoadPackagedLibrary(wstr long)
 @ stdcall -thunk LoadResource(long long) kernel32.LoadResource
@@ -1466,7 +1466,7 @@
 @ stdcall -thunk ZombifyActCtx(ptr) kernel32.ZombifyActCtx
 @ stdcall -arch=win64 __C_specific_handler() ntdll.__C_specific_handler
 @ stdcall -arch=x86_64,arm64 __chkstk() ntdll.__chkstk
-@ cdecl -arch=arm64ec __chkstk_arm64ec() ntdll.__chkstk_arm64ec
+@ cdecl -arch=arm64ec __chkstk_arm64ec() ntdll_chpe.__chkstk_arm64ec
 @ stdcall -arch=x86_64 _local_unwind() ntdll._local_unwind
 @ stdcall lstrcmp(str str) lstrcmpA
 @ stdcall lstrcmpA(str str)
@@ -1536,3 +1536,13 @@
 @ stdcall ClosePackageInfo(ptr)
 @ stdcall GetPackageInfo(ptr long ptr ptr ptr)
 @ stdcall OpenPackageInfoByFullName(wstr long ptr)
+@ stdcall FormatApplicationUserModelId(wstr wstr ptr ptr)
+@ stdcall IsDeveloperModeEnabled(ptr)
+@ stdcall OfferVirtualMemory(ptr long long)
+@ stdcall ReclaimVirtualMemory(ptr long)
+@ stdcall TerminateProcessOnMemoryExhaustion(long)
+@ stdcall VerifyApplicationUserModelId(wstr)
+@ stdcall VerifyPackageFamilyName(wstr)
+@ stdcall VerifyPackageFullName(wstr)
+@ stdcall VerifyPackageRelativeApplicationId(wstr)
+@ stdcall RegDisablePredefinedCacheEx() advapi32.RegDisablePredefinedCacheEx

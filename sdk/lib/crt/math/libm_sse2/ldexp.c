@@ -83,7 +83,7 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
 		{
 			val.u32[1] = sign | 0x00000000;
 			val.u32[0] = 0x00000000;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             return __amd_handle_error("ldexp", __amd_ldexp, val.u64, _UNDERFLOW, AMD_F_INEXACT|AMD_F_UNDERFLOW, 0, x, (double)n, 2);
 #else
             return __amd_handle_error("ldexp", __amd_ldexp, val.u64, _UNDERFLOW, AMD_F_INEXACT|AMD_F_UNDERFLOW, ERANGE, x, (double)n, 2);
@@ -99,6 +99,12 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
 		exponent += MULTIPLIER_DP;
 		val.u32[1] = sign | (exponent << 20) | (val.u32[1] & 0x000fffff);
 		val.f64 = val.f64 * VAL_2PMMULTIPLIER_DP;
+        if ((val.u32[1] & 0x7ff00000) == 0)
+        {
+            volatile double tiny = DBL_MIN;
+            volatile double underflow = tiny * tiny;
+            (void)underflow;
+        }
         return val.f64;
     }
 
@@ -108,7 +114,7 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
 	{
 		val.u32[1] = sign | 0x00000000;
 		val.u32[0] = 0x00000000;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return __amd_handle_error("ldexp", __amd_ldexp, val.u64, _UNDERFLOW, AMD_F_INEXACT|AMD_F_UNDERFLOW, 0, x, (double)n, 2);
 #else
         return __amd_handle_error("ldexp", __amd_ldexp, val.u64, _UNDERFLOW, AMD_F_INEXACT|AMD_F_UNDERFLOW, ERANGE, x, (double)n, 2);
@@ -120,6 +126,12 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
 		exponent += MULTIPLIER_DP;
 		val.u32[1] = sign | (exponent << 20) | (val.u32[1] & 0x000fffff);
 		val.f64 = val.f64 * VAL_2PMMULTIPLIER_DP;
+        if ((val.u32[1] & 0x7ff00000) == 0)
+        {
+            volatile double tiny = DBL_MIN;
+            volatile double underflow = tiny * tiny;
+            (void)underflow;
+        }
         return val.f64;
     }
 

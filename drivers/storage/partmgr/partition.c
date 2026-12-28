@@ -15,7 +15,8 @@ BOOLEAN
 PartitionReleaseHold(
     _In_ PPARTITION_EXTENSION PartExt,
     _In_ NTSTATUS HoldStatus,
-    _In_ BOOLEAN FailWrites)
+    _In_ BOOLEAN FailWrites,
+    _In_ BOOLEAN OnTimeout)
 {
     LIST_ENTRY writes;
     PLIST_ENTRY entry;
@@ -27,18 +28,21 @@ PartitionReleaseHold(
 
     KeAcquireSpinLock(&PartExt->HoldLock, &oldIrql);
     holdIrp = PartExt->HoldIrp;
+    if (holdIrp == NULL || (OnTimeout && !KeReadStateTimer(&PartExt->HoldTimer)))
+    {
+        // a timer that has not expired belongs to a later hold
+        KeReleaseSpinLock(&PartExt->HoldLock, oldIrql);
+        return FALSE;
+    }
+
     PartExt->HoldIrp = NULL;
+    KeCancelTimer(&PartExt->HoldTimer);
     while (!IsListEmpty(&PartExt->HeldWrites))
     {
         entry = RemoveHeadList(&PartExt->HeldWrites);
         InsertTailList(&writes, entry);
     }
     KeReleaseSpinLock(&PartExt->HoldLock, oldIrql);
-
-    if (holdIrp == NULL)
-        return FALSE;
-
-    KeCancelTimer(&PartExt->HoldTimer);
 
     while (!IsListEmpty(&writes))
     {
@@ -63,7 +67,7 @@ PartitionHoldTimeoutWorker(
 {
     PPARTITION_EXTENSION partExt = Context;
 
-    if (PartitionReleaseHold(partExt, STATUS_IO_TIMEOUT, FALSE))
+    if (PartitionReleaseHold(partExt, STATUS_IO_TIMEOUT, FALSE, TRUE))
         WARN("Released the writes held on %wZ after %u seconds\n", &partExt->DeviceName, PARTMGR_HOLD_TIMEOUT_SECONDS);
     ObDereferenceObject(partExt->DeviceObject);
 }
@@ -139,7 +143,6 @@ PartitionHoldWrites(
 
     IoMarkIrpPending(Irp);
     PartExt->HoldIrp = Irp;
-    KeReleaseSpinLock(&PartExt->HoldLock, oldIrql);
 
     dueTime.QuadPart = -(LONGLONG)PARTMGR_HOLD_TIMEOUT_SECONDS * 10000000;
     KeSetTimer(&PartExt->HoldTimer, dueTime, &PartExt->HoldDpc);
@@ -150,6 +153,9 @@ PartitionHoldWrites(
     {
         KeSetEvent(*(PKEVENT *)Irp->AssociatedIrp.SystemBuffer, IO_NO_INCREMENT, FALSE);
     }
+
+    // the IRP can be completed as soon as the lock is released
+    KeReleaseSpinLock(&PartExt->HoldLock, oldIrql);
 
     return STATUS_PENDING;
 }
@@ -243,6 +249,7 @@ PartitionCreateDevice(
     partExt->PartitionLength = PartitionEntry->PartitionLength.QuadPart;
     partExt->OnDiskNumber = PartitionEntry->PartitionNumber; // the "physical" partition number
     PartitionInitializeHold(partExt);
+    CountersInitialize(&partExt->Counters);
     partExt->DetectedNumber = PdoNumber; // counts only partitions with PDO created
     partExt->VolumeNumber = volumeNum;
 
@@ -512,10 +519,11 @@ PartitionHandleRemove(
 
     InterlockedExchange(&PartExt->Removed, TRUE);
     PartitionCancelUniqueIdChangeNotify(PartExt);
-    PartitionReleaseHold(PartExt, STATUS_DEVICE_DOES_NOT_EXIST, TRUE);
+    PartitionReleaseHold(PartExt, STATUS_DEVICE_DOES_NOT_EXIST, TRUE, FALSE);
     if (FinalRemove)
     {
         IoReleaseRemoveLockAndWait(&PartExt->RemoveLock, PartExt);
+        KeFlushQueuedDpcs(); // HoldDpc
 
         if (PartExt->Attached)
         {
@@ -570,6 +578,7 @@ PartitionHandleRemove(
         }
 
         PDEVICE_OBJECT parent = PartExt->LowerDevice;
+        CountersDelete(&PartExt->Counters);
         IoDeleteDevice(PartExt->DeviceObject);
         ObDereferenceObject(parent);
     }
@@ -727,6 +736,7 @@ PartitionHandleQueryCapabilities(
     devCaps->SilentInstall = TRUE;
     devCaps->RawDeviceOK = TRUE;
     devCaps->NoDisplayInUI = TRUE;
+    devCaps->SurpriseRemovalOK = TRUE;
     devCaps->Address = PartExt->OnDiskNumber;
     devCaps->UniqueID = FALSE;
 
@@ -1264,6 +1274,17 @@ PartitionHandleDeviceControl(
             verifyInfo->StartingOffset.QuadPart += partExt->StartingOffset;
             return ForwardIrpAndForget(DeviceObject, Irp);
         }
+        case IOCTL_DISK_PERFORMANCE:
+            if (!VerifyIrpOutBufferSize(Irp, sizeof(DISK_PERFORMANCE)))
+            {
+                status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            status = CountersQuery(&partExt->Counters, Irp, partExt->VolumeNumber, L"VOLMGR  ");
+            break;
+        case IOCTL_DISK_PERFORMANCE_OFF:
+            status = CountersDisable(&partExt->Counters, Irp);
+            break;
         case IOCTL_DISK_UPDATE_PROPERTIES:
         {
             fdoExtension->LayoutValid = FALSE;
@@ -1605,7 +1626,7 @@ PartitionHandleDeviceControl(
                 return status;
             break;
         case IOCTL_VOLSNAP_RELEASE_WRITES:
-            status = PartitionReleaseHold(partExt, STATUS_SUCCESS, FALSE) ? STATUS_SUCCESS : STATUS_INVALID_DEVICE_STATE;
+            status = PartitionReleaseHold(partExt, STATUS_SUCCESS, FALSE, FALSE) ? STATUS_SUCCESS : STATUS_INVALID_DEVICE_STATE;
             break;
         default:
             return ForwardIrpAndForget(DeviceObject, Irp);

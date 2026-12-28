@@ -825,3 +825,20 @@ HRESULT WINAPI TF_CreateLangBarItemMgr(ITfLangBarItemMgr **pplbim)
     TRACE("%p\n", pplbim);
     return LangBarItemMgr_Constructor(pplbim);
 }
+
+/***********************************************************************
+ *              TF_Notify (MSCTF.@)
+ *
+ * The caller reports input that the hooks of the thread do not see, such as
+ * a mouse message with its MOUSEHOOKSTRUCT. Windows 11 returns 0 for all.
+ */
+/* TODO: no text service can listen to the mouse yet, so nobody gets the message */
+EXTERN_C LRESULT WINAPI
+TF_Notify(
+    _In_ UINT uNotification,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    TRACE("(%x, %p, %p)\n", uNotification, (PVOID)wParam, (PVOID)lParam);
+    return 0;
+}

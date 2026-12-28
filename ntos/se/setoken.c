@@ -275,6 +275,7 @@ SepNoteTokenGroupFlags(
             Token->IntegrityLevelIndex = i;
             continue;
         }
+        if (Token->UserAndGroups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY) Token->TokenFlags |= TOKEN_IS_FILTERED;
     }
 
     if (Token->RestrictedSidCount != 0) Token->TokenFlags |= TOKEN_IS_RESTRICTED;
@@ -737,12 +738,13 @@ SepCloneToken(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    /* The user is always kept; a group that is off is kept only if it may
-     * still be turned on */
+    /* The user is always kept, and so is a group used for deny only: without
+     * it the copy would pass the deny ACEs that stop the token it copies */
     for (i = 0; i < Token->UserAndGroupCount; i++)
     {
         if (i != 0 && EffectiveOnly &&
             !(Token->UserAndGroups[i].Attributes & SE_GROUP_ENABLED) &&
+            !(Token->UserAndGroups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY) &&
             !(Token->UserAndGroups[i].Attributes & SE_GROUP_INTEGRITY))
         {
             continue;
@@ -1188,6 +1190,7 @@ SeFilterToken(
     ULONG RestrictedCount = 0;
     ULONG PrivilegeCount = 0;
     ULONG Added;
+    BOOLEAN LostGroup = FALSE;
     NTSTATUS Status;
     ULONG i;
 
@@ -1263,6 +1266,8 @@ SeFilterToken(
         GroupCount++;
     }
 
+    if (Flags & LUA_TOKEN) LostGroup = SepLimitGroups(Groups, GroupCount) != 0;
+
     ASSERT(Contents.DefaultOwnerIndex < GroupCount);
     if (Contents.DefaultOwnerIndex != 0 &&
         (Groups[Contents.DefaultOwnerIndex].Attributes & SE_GROUP_USE_FOR_DENY_ONLY))
@@ -1283,8 +1288,12 @@ SeFilterToken(
             continue;
         }
 
+        if ((Flags & LUA_TOKEN) && !SepLimitedTokenKeeps(&Token->Privileges[i].Luid, LostGroup))
+            continue;
+
         Privileges[PrivilegeCount++] = Token->Privileges[i];
     }
+    ASSERT(PrivilegeCount <= Token->PrivilegeCount);
 
     if (Token->RestrictedSidCount != 0)
     {
@@ -1336,7 +1345,9 @@ SeFilterToken(
     Contents.Level = Token->ImpersonationLevel;
     Contents.SessionId = Token->SessionId;
     Contents.MandatoryPolicy = Token->MandatoryPolicy;
-    Contents.Flags = Token->TokenFlags | TOKEN_IS_FILTERED;
+    Contents.Flags = Token->TokenFlags;
+    if (PrivilegeCount != Token->PrivilegeCount || RestrictedCount != Token->RestrictedSidCount)
+        Contents.Flags |= TOKEN_IS_FILTERED;
 
     if (Flags & SANDBOX_INERT) Contents.Flags |= TOKEN_SANDBOX_INERT;
     if (Flags & WRITE_RESTRICTED) Contents.Flags |= TOKEN_WRITE_RESTRICTED;
@@ -1447,9 +1458,9 @@ SepSecureTokenWithItself(
         Status = RtlAddMandatoryAce(Sacl,
                                     ACL_REVISION,
                                     0,
-                                    SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
+                                    LabelSid,
                                     SYSTEM_MANDATORY_LABEL_ACE_TYPE,
-                                    LabelSid);
+                                    SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
     }
 
     if (NT_SUCCESS(Status))
@@ -1978,6 +1989,12 @@ NtDuplicateToken(
         {
             Status = STATUS_BAD_IMPERSONATION_LEVEL;
         }
+        else if (Token->TokenType == TokenImpersonation &&
+                 TokenType == TokenPrimary &&
+                 Token->ImpersonationLevel < SecurityImpersonation)
+        {
+            Status = STATUS_BAD_IMPERSONATION_LEVEL;
+        }
         else
         {
             Status = SepCloneToken(Token,
@@ -2015,6 +2032,73 @@ NtDuplicateToken(
     if (Qos != NULL)
         SepReleaseSecurityQualityOfService(Qos, PreviousMode, FALSE);
 
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+SeGetLinkedToken(
+    _In_ TOKEN_ELEVATION_TYPE Type,
+    _In_ PACCESS_TOKEN Token,
+    _Outptr_ PACCESS_TOKEN *NewToken)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PTOKEN New = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *NewToken = NULL;
+
+    if (Type != TokenElevationTypeFull && Type != TokenElevationTypeLimited)
+        return STATUS_INVALID_PARAMETER;
+
+    /* TODO: tokens are not made in pairs, so the token asked about answers for its partner */
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+    Status = SepCloneToken(Token,
+                           FALSE,
+                           TokenPrimary,
+                           SecurityAnonymous,
+                           &ObjectAttributes,
+                           KernelMode,
+                           SepCopyKeepsModifiedId(Token, FALSE, TokenPrimary, SecurityAnonymous),
+                           &New);
+    if (NT_SUCCESS(Status))
+        *NewToken = New;
+
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+SeSetSessionIdTokenWithLinked(
+    _In_ HANDLE TokenHandle,
+    _In_ ULONG SessionId)
+{
+    PTOKEN Token;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ObReferenceObjectByHandle(TokenHandle,
+                                       TOKEN_QUERY,
+                                       SeTokenObjectType,
+                                       ExGetPreviousMode(),
+                                       (PVOID *)&Token,
+                                       NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    SepAcquireTokenLockExclusive(Token);
+
+    /* TODO: tokens are not made in pairs, so there is no partner to move along */
+    if (Token->TokenInUse)
+        Status = STATUS_TOKEN_ALREADY_IN_USE;
+    else
+        Token->SessionId = SessionId;
+
+    SepReleaseTokenLock(Token);
+    ObDereferenceObject(Token);
     return Status;
 }
 

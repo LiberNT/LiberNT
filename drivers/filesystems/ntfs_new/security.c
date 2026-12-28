@@ -442,6 +442,8 @@ NtfsFsdSetSecurity(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
+    if (NT_SUCCESS(Status))
+        NtfsUsnPostChange(VolCB, FileCB, USN_REASON_SECURITY_CHANGE, NULL);
 
 Done:
     Irp->IoStatus.Status = Status;

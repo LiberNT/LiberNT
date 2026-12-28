@@ -10,6 +10,7 @@
 #define WIN32_NO_STATUS
 #include <ndk/ntndk.h>
 #include <winreg.h>
+#include <dpfilter.h>
 #include <wchar.h>
 #include <libernt/fdtlib.h>
 

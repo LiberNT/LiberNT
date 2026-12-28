@@ -278,6 +278,14 @@ PortStartIoSerialized(
     return !DeviceExtension->Miniport.PortConfig.VirtualDevice && (DeviceExtension->PerfConcurrentChannels <= 1);
 }
 
+FORCEINLINE
+BOOLEAN
+PortHalfDuplex(
+    _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+    return DeviceExtension->Miniport.PortConfig.SynchronizationModel == StorSynchronizeHalfDuplex;
+}
+
 NTSTATUS PortInitializeDma(_In_ PFDO_DEVICE_EXTENSION FdoExtension,
                           _In_ PPORT_CONFIGURATION_INFORMATION Config);
 PVOID PortAllocateDmaBuffer(_In_ PFDO_DEVICE_EXTENSION FdoExtension,

@@ -17,13 +17,9 @@ add_registry_inf(
     hivesys.inf
     hivebcd.inf)
 
-if(REACTOS_USE_XPDM)
-    add_registry_inf(hivesys_xpdm.inf)
-endif()
-
 if(ARCH STREQUAL "arm64")
     add_registry_inf(hivesys_arm64.inf)
-    if(RPI3_SUPPORT OR RPI5_SUPPORT OR APPLE_SILICON_SUPPORT)
+    if(RPI3_SUPPORT OR RPI4_SUPPORT OR RPI5_SUPPORT OR APPLE_SILICON_SUPPORT)
         add_registry_inf(hivesys_cyw43455.inf)
     endif()
     if(APPLE_SILICON_SUPPORT)
@@ -32,9 +28,7 @@ if(ARCH STREQUAL "arm64")
     if(RPI3_SUPPORT)
         add_registry_inf(hivesys_rpi3.inf)
     endif()
-    if(RPI5_SUPPORT AND
-       (REACTOS_USE_XPDM OR
-        (REACTOS_USE_WDDM AND (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000))))
+    if(RPI5_SUPPORT)
         add_registry_inf(hivesys_rpi5.inf)
     endif()
 elseif(ARCH STREQUAL "arm")
@@ -56,10 +50,6 @@ elseif(ARCH STREQUAL "riscv64")
     endif()
 elseif(ARCH STREQUAL "ppc")
     add_registry_inf(hivesys_ppc.inf)
-endif()
-
-if(LATTEPANDAMU_SUPPORT)
-    add_registry_inf(hivesys_lattepandamu.inf)
 endif()
 
 if(_NT_VALUE GREATER_EQUAL 2560)
@@ -140,10 +130,8 @@ set(dir_allusers_desktop        "Users/Public/Desktop")
 set(dir_startmenu_programs      "ProgramData/Microsoft/Windows/Start Menu/Programs")
 set(dir_startmenu_admintools    "${dir_startmenu_programs}/Administrative Tools")
 set(dir_startmenu_accessories   "${dir_startmenu_programs}/Accessories")
-set(dir_startmenu_games         "${dir_startmenu_programs}/Games")
 set(dir_startmenu_accessibility "${dir_startmenu_accessories}/Accessibility")
 set(dir_startmenu_comms         "${dir_startmenu_accessories}/Communications")
-set(dir_startmenu_entertainment "${dir_startmenu_accessories}/Entertainment")
 set(dir_startmenu_systemtools   "${dir_startmenu_accessories}/System Tools")
 set(dir_quicklaunch             "reactos/system32/config/systemprofile/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch")
 
@@ -176,6 +164,9 @@ add_livecd_shortcut("Command Prompt"
     "shell:system\\cmd.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
+add_livecd_shortcut("Defragment and Optimize Drives"
+    "shell:system\\dfrgui.exe" ICON_INDEX 0
+    DESTINATION "${dir_startmenu_admintools}")
 add_livecd_shortcut("Device Manager"
     "shell:system\\devmgmt.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_admintools}")
@@ -201,19 +192,8 @@ add_livecd_shortcut("Remote Desktop Connection"
     "shell:system\\mstsc.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_comms}")
-add_livecd_shortcut("Multimedia Player"
-    "shell:system\\mplay32.exe" ICON_INDEX 0
-    WORKDIR "${envvar_homedrive}${envvar_homepath}"
-    DESTINATION "${dir_startmenu_entertainment}")
-add_livecd_shortcut("Sound Recorder"
-    "shell:system\\sndrec32.exe" ICON_INDEX 0
-    WORKDIR "${envvar_homedrive}${envvar_homepath}"
-    DESTINATION "${dir_startmenu_entertainment}")
 add_livecd_shortcut("Character Map"
     "shell:system\\charmap.exe" ICON_INDEX 0
-    DESTINATION "${dir_startmenu_systemtools}")
-add_livecd_shortcut("Clipboard Viewer"
-    "shell:system\\clipbrd.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("Keyboard Layout Switcher"
     "shell:system\\kbswitch.exe" ICON_INDEX 0
@@ -226,9 +206,6 @@ add_livecd_shortcut("Registry Editor"
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("Task Manager"
     "shell:system\\taskmgr.exe" ICON_INDEX 0
-    DESTINATION "${dir_startmenu_systemtools}")
-add_livecd_shortcut("Task Manager 11"
-    "shell:system\\taskmgr11.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("LntGet"
     "shell:system\\lntget.exe" ICON_INDEX 0 CMDLINE_ARGS "gui"
@@ -251,17 +228,4 @@ add_livecd_shortcut("Notepad"
     "shell:system\\notepad.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
-add_livecd_shortcut("WordPad"
-    "shell:system\\wordpad.exe" ICON_INDEX 0
-    WORKDIR "${envvar_homedrive}${envvar_homepath}"
-    DESTINATION "${dir_startmenu_accessories}")
-add_livecd_shortcut("Solitaire"
-    "shell:system\\sol.exe" ICON_INDEX 0
-    DESTINATION "${dir_startmenu_games}")
-add_livecd_shortcut("Spider Solitaire"
-    "shell:system\\spider.exe" ICON_INDEX 0
-    DESTINATION "${dir_startmenu_games}")
-add_livecd_shortcut("WineMine"
-    "shell:system\\winmine.exe" ICON_INDEX 0
-    DESTINATION "${dir_startmenu_games}")
 

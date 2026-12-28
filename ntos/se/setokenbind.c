@@ -201,9 +201,9 @@ SeSetObjectMandatoryLabel(
         Status = RtlAddMandatoryAce(Sacl,
                                     ACL_REVISION,
                                     0,
-                                    Policy,
+                                    LabelSid,
                                     SYSTEM_MANDATORY_LABEL_ACE_TYPE,
-                                    LabelSid);
+                                    Policy);
     }
 
     if (NT_SUCCESS(Status)) Status = RtlCreateSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);

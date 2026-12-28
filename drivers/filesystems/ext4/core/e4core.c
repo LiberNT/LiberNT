@@ -535,6 +535,39 @@ E4SetLabel(
     return E4Sync(Volume);
 }
 
+static
+int
+E4ArchiveMarker(
+    struct ext4_inode_ref *Ref,
+    bool *Cleared,
+    bool Write)
+{
+    static const char Name[] = "trusted.libernt.noarchive";
+    const char *Short;
+    size_t Length;
+    uint8_t Index;
+    bool Found;
+    int Result;
+
+    if (!ext4_sb_feature_com(&Ref->fs->sb, EXT4_FCOM_EXT_ATTR))
+        return Write ? ENOTSUP : EOK;
+
+    Short = ext4_extract_xattr_name(Name, sizeof(Name) - 1, &Index, &Length, &Found);
+    if (!Found)
+        return ENOTSUP;
+    if (!Write)
+    {
+        Result = ext4_xattr_get(Ref, Index, Short, Length, NULL, 0, NULL);
+        *Cleared = Result == EOK;
+    }
+    else if (*Cleared)
+        return ext4_xattr_set(Ref, Index, Short, Length, "1", 1);
+    else
+        Result = ext4_xattr_remove(Ref, Index, Short, Length);
+
+    return Result == ENODATA ? EOK : Result;
+}
+
 int
 E4GetAttr(
     E4_VOLUME *Volume,
@@ -553,6 +586,15 @@ E4GetAttr(
 
     memset(Attr, 0, sizeof(*Attr));
     Attr->Mode = ext4_inode_get_mode(Sb, Raw) & 0xFFFF;
+    if ((Attr->Mode & E4_S_IFMT) == E4_S_IFREG)
+    {
+        Result = E4ArchiveMarker(&Ref, &Attr->ArchiveCleared, false);
+        if (Result != EOK)
+        {
+            ext4_fs_put_inode_ref(&Ref);
+            return Result;
+        }
+    }
     Attr->Uid = ext4_inode_get_uid(Raw);
     Attr->Gid = ext4_inode_get_gid(Raw);
     Attr->Links = ext4_inode_get_links_cnt(Raw);
@@ -596,6 +638,17 @@ E4SetAttr(
     if (Result != EOK)
         return E4End(Volume, Result);
 
+    if (Mask & E4_SET_ARCHIVE)
+    {
+        bool Cleared = Attr->ArchiveCleared;
+
+        Result = E4ArchiveMarker(&Ref, &Cleared, true);
+        if (Result != EOK)
+        {
+            ext4_fs_put_inode_ref(&Ref);
+            return E4End(Volume, Result);
+        }
+    }
     if (Mask & E4_SET_MODE)
     {
         uint32_t Mode = ext4_inode_get_mode(Sb, Ref.inode);

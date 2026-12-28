@@ -235,7 +235,7 @@ DxgkEngAddRedirBitmapD3DDirtyRgn(
     _In_ UINT ContextCount)
 {
     CDDDXGK_REDIRBITMAPPRESENTINFO DirtyInfo;
-    PPDEVOBJ ppdev;
+    PFN_DrvAccumulateD3DDirtyRect pfnAccumulate;
     PSURFACE psurf;
     BOOLEAN Result = FALSE;
 
@@ -251,10 +251,8 @@ DxgkEngAddRedirBitmapD3DDirtyRgn(
     if (psurf == NULL)
         return FALSE;
 
-    ppdev = (PPDEVOBJ)psurf->SurfObj.hdev;
-    if ((psurf->flags & REDIRECTION_SURFACE) != 0 &&
-        ppdev != NULL && !(ppdev->flFlags & PDEV_DISABLED) &&
-        ppdev->DriverFunctions.AccumulateD3DDirtyRect != NULL)
+    pfnAccumulate = SURFACE_pfnAccumulateDirtyRect(psurf);
+    if (pfnAccumulate != NULL)
     {
         RtlZeroMemory(&DirtyInfo, sizeof(DirtyInfo));
         DirtyInfo.NumDirtyRects = DirtyRectCount;
@@ -266,8 +264,7 @@ DxgkEngAddRedirBitmapD3DDirtyRgn(
                           Contexts,
                           ContextCount * sizeof(Contexts[0]));
         }
-        Result = ppdev->DriverFunctions.AccumulateD3DDirtyRect(
-                     &psurf->SurfObj, &DirtyInfo);
+        Result = pfnAccumulate(&psurf->SurfObj, &DirtyInfo);
     }
 
     SURFACE_ShareUnlockSurface(psurf);

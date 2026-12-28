@@ -3,14 +3,17 @@ add_definitions(-DINITGUID)
 
 list(APPEND SOURCE
     category.cpp
+    compartment.cpp
     composition.cpp
     editsession.cpp
     inputmode.cpp
+    inputmodefocus.cpp
     keyroute.cpp
     langbar.cpp
     langbarmgr.cpp
     layouttip.cpp
     mtaproxy.cpp
+    notify.cpp
     owner.cpp
     profilemgr.cpp
     profiles.cpp

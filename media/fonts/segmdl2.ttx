@@ -46,7 +46,7 @@
   <hhea>
     <tableVersion value="0x00010000"/>
     <ascent value="1000"/>
-    <descent value="-100"/>
+    <descent value="0"/>
     <lineGap value="0"/>
     <advanceWidthMax value="1000"/>
     <minLeftSideBearing value="100"/>
@@ -122,10 +122,10 @@
     <usFirstCharIndex value="32"/>
     <usLastCharIndex value="61231"/>
     <sTypoAscender value="1000"/>
-    <sTypoDescender value="-100"/>
+    <sTypoDescender value="0"/>
     <sTypoLineGap value="0"/>
     <usWinAscent value="1000"/>
-    <usWinDescent value="100"/>
+    <usWinDescent value="0"/>
     <ulCodePageRange1 value="00000000 00000000 00000000 00000000"/>
     <ulCodePageRange2 value="00000000 00000000 00000000 00000000"/>
     <sxHeight value="0"/>

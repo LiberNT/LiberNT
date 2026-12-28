@@ -723,6 +723,16 @@ FwIsUsbVolume(
 }
 
 BOOLEAN
+FwIsUsbDisk(
+    _In_ PDK_DEVICE Device,
+    _Out_ PBOOLEAN Xhci)
+{
+    UNREFERENCED_PARAMETER(Device);
+    *Xhci = FALSE;
+    return FALSE;
+}
+
+BOOLEAN
 FwIsBootVolume(
     _In_ PVOID Device)
 {
@@ -838,11 +848,15 @@ FwDownloadFile(
     _In_ PCSTR Url,
     _In_opt_ PCSTR Address,
     _In_ BOOLEAN Wait,
+    _In_opt_ PFW_DOWNLOAD_WANTED Wanted,
+    _In_opt_ PVOID Context,
     _Out_ PULONG Size)
 {
     UNREFERENCED_PARAMETER(Url);
     UNREFERENCED_PARAMETER(Address);
     UNREFERENCED_PARAMETER(Wait);
+    UNREFERENCED_PARAMETER(Wanted);
+    UNREFERENCED_PARAMETER(Context);
     /* TODO: download files through the PXE TFTP services */
     *Size = 0;
     return NULL;
