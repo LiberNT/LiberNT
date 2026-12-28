@@ -385,6 +385,7 @@ START_TEST(JapaneseKeyboard)
         else
             skip("Windows does not use the 106-key layout\n");
     }
-    DestroyWindow(Window);
     ActivateKeyboardLayout(OldLayout, 0);
+    DispatchMessages();
+    DestroyWindow(Window);
 }
