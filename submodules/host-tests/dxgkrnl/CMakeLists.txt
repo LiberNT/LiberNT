@@ -38,6 +38,9 @@ host_c_test(NAME dxgkrnl.segment_space SOURCE t_segment_space.c COMPONENT dxgmms
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
             SOURCES rtl_tree.c)
 host_c_test(NAME dxgkrnl.queue_packet_cap SOURCE t_queue_packet_cap.c COMPONENT dxgmms2)
+host_c_test(NAME dxgkrnl.priority_preemption SOURCE t_priority_preemption.c COMPONENT dxgmms2)
+host_c_test(NAME dxgkrnl.live_preemption SOURCE t_live_preemption.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.paging_waiting_work SOURCE t_paging_waiting_work.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.resource_search SOURCE t_resource_search.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.page_tables SOURCE t_page_tables.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.page_sizes SOURCE t_page_sizes.c COMPONENT dxgkrnl
@@ -51,6 +54,11 @@ host_c_test(NAME dxgkrnl.map_alignment SOURCE t_map_alignment.c COMPONENT dxgkrn
                     ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/gpuva_core.c
                     ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
 host_c_test(NAME dxgkrnl.address_range_limit SOURCE t_address_range_limit.c COMPONENT dxgkrnl
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
+            SOURCES rtl_tree.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/gpuva_core.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
+host_c_test(NAME dxgkrnl.address_windows SOURCE t_address_windows.c COMPONENT dxgkrnl
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
             SOURCES rtl_tree.c
                     ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/gpuva_core.c
@@ -108,6 +116,8 @@ host_c_test(NAME dxgkrnl.failed_device_fences SOURCE t_failed_device_fences.c CO
                     ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/device_work_core.c)
 host_c_test(NAME dxgkrnl.lost_device_escape SOURCE t_lost_device_escape.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.periodic_fence_level SOURCE t_periodic_fence_level.c COMPONENT dxgkrnl
+    SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
+host_c_test(NAME dxgkrnl.monitored_fence_completion SOURCE t_monitored_fence_completion.c COMPONENT dxgkrnl
     SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
 host_c_test(NAME dxgkrnl.address_space_idle SOURCE t_address_space_idle.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.submit_during_reset SOURCE t_submit_during_reset.c COMPONENT dxgkrnl)

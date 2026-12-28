@@ -20,5 +20,5 @@ DOSKEY [/INSERT | /OVERSTRIKE] [/EXENAME=exe] [/HISTORY] [/LISTSIZE=size]\n\
   /MACROFILE=file     Loads macro definitions from a file.\n\
   macroname           Specifies the name of a macro to create.\n\
   text                Specifies the replacement text for the macro.\n"
-    IDS_INVALID_MACRO_DEF "Invalid macro definition: %s\n"
+    IDS_INVALID_MACRO_DEF "Invalid macro definition.\n"
 END

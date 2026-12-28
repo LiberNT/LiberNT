@@ -174,6 +174,7 @@ extern void func_NtQueryAttributesFile(void);
 extern void func_NtQueryInformationFile(void);
 extern void func_NtQueryDirectoryFile(void);
 extern void func_NtQueryInformationProcess(void);
+extern void func_NtRaiseHardErrorMode(void);
 extern void func_NtQueryInformationThread(void);
 extern void func_QueryInformationBufferProtect(void);
 extern void func_NtQueryInformationToken(void);
@@ -381,6 +382,7 @@ extern void func_UserModeException(void);
 
 extern void func_ProcessPoolQuota(void);
 extern void func_ProcessUserModeIopl(void);
+extern void func_ProcessVirtualSize(void);
 extern void func_LinkReparseLimit(void);
 extern void func_ObjectQuotaLimit(void);
 extern void func_ObHandleRace(void);
@@ -564,6 +566,7 @@ const struct test winetest_testlist[] =
     { "NtQueryInformationFile",         func_NtQueryInformationFile },
     { "NtQueryDirectoryFile",           func_NtQueryDirectoryFile },
     { "NtQueryInformationProcess",      func_NtQueryInformationProcess },
+    { "NtRaiseHardErrorMode",           func_NtRaiseHardErrorMode },
     { "NtQueryInformationThread",       func_NtQueryInformationThread },
     { "QueryInformationBufferProtect",  func_QueryInformationBufferProtect },
     { "NtQueryInformationToken",        func_NtQueryInformationToken },
@@ -776,6 +779,7 @@ const struct test winetest_testlist[] =
 
     { "ProcessPoolQuota",               func_ProcessPoolQuota },
     { "ProcessUserModeIopl",            func_ProcessUserModeIopl },
+    { "ProcessVirtualSize",             func_ProcessVirtualSize },
     { "LinkReparseLimit",               func_LinkReparseLimit },
     { "ObjectQuotaLimit",               func_ObjectQuotaLimit },
     { "ObHandleRace",                   func_ObHandleRace },

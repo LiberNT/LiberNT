@@ -121,12 +121,18 @@ MmGrowKernelStackEx(
     PKTHREAD Thread = KeGetCurrentThread();
     ULONG64 NewLimit = ((ULONG64)(ULONG_PTR)StackPointer - GrowSize) & ~((ULONG64)PAGE_SIZE - 1);
     NTSTATUS Status;
+    ULONG ReservePages;
+
+    ASSERT(Thread->StackBase != NULL);
+    ASSERT((ULONG_PTR)Thread->StackLimit <= (ULONG_PTR)Thread->StackBase);
 
     if (NewLimit >= (ULONG64)Thread->StackLimit)
         return STATUS_SUCCESS;
 
+    ReservePages = (ULONG)(((Thread->LargeStack || Thread->CalloutActive) ?
+                            MmLargeStackSize : KERNEL_STACK_SIZE) >> PAGE_SHIFT);
     Status = MiGrowKernelStack(&MiSystem, (ULONG64)(ULONG_PTR)Thread->StackBase,
-                               (ULONG)(MmLargeStackSize >> PAGE_SHIFT), NewLimit);
+                               ReservePages, NewLimit);
     if (NT_SUCCESS(Status))
         Thread->StackLimit = (ULONG_PTR)NewLimit;
 
@@ -391,11 +397,6 @@ MmCreateProcessCfgBitmap(
         break;
     }
     MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
-    if (NT_SUCCESS(Status))
-    {
-        Process->VirtualSize += (SIZE_T)Size;
-        Process->PeakVirtualSize = max(Process->PeakVirtualSize, Process->VirtualSize);
-    }
     return Status;
 }
 
@@ -480,17 +481,10 @@ MmInitializeProcessAddressSpace(
         Status = MiCloneAddressSpace(&Source->Space, &Target->Space);
         if (NT_SUCCESS(Status))
         {
-            PMI_VAD_NODE Node;
-
             RtlCopyMemory(Process->ImageFileName, ProcessClone->ImageFileName, sizeof(Process->ImageFileName));
             Process->SectionBaseAddress = ProcessClone->SectionBaseAddress;
             Process->Peb = ProcessClone->Peb;
             Target->Peb = (ULONG64)(ULONG_PTR)Process->Peb;
-            MI_RW_ACQUIRE_SHARED(&Target->Space.Lock);
-            for (Node = MiVadFirst(&Target->Space.VadRoot); Node != NULL; Node = MiVadNext(Node))
-                Process->VirtualSize += (SIZE_T)((Node->EndingVpn - Node->StartingVpn + 1) << PAGE_SHIFT);
-            MI_RW_RELEASE_SHARED(&Target->Space.Lock);
-            Process->PeakVirtualSize = Process->VirtualSize;
             if (Process->Peb != NULL)
             {
                 KeStackAttachProcess(&Process->Pcb, &ApcState);
@@ -586,7 +580,6 @@ MmCleanProcessAddressSpace(
     MiCleanAddressSpace(&Native->Space);
     Process->Vm.Instance.WorkingSetSize = 0;
     Process->Vm.Instance.WorkingSetPrivateSize = 0;
-    Process->VirtualSize = 0;
     Process->CommitCharge = 0;
 }
 

@@ -349,6 +349,14 @@ static HRESULT try_create_wg_transform(struct video_decoder *decoder, IMFMediaTy
     return wg_transform_create_mf(decoder->input_type, output_type, &decoder->wg_transform_attrs, &decoder->wg_transform);
 }
 
+static BOOL is_h264_type(IMFMediaType *type)
+{
+    GUID subtype;
+
+    return SUCCEEDED(IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &subtype))
+            && (IsEqualGUID(&subtype, &MFVideoFormat_H264) || IsEqualGUID(&subtype, &MFVideoFormat_H264_ES));
+}
+
 static HRESULT create_output_media_type(struct video_decoder *decoder, const GUID *subtype,
         IMFMediaType *output_type, IMFMediaType **media_type)
 {
@@ -357,12 +365,24 @@ static HRESULT create_output_media_type(struct video_decoder *decoder, const GUI
     IMFVideoMediaType *video_type;
     LONG default_stride, stride;
     UINT32 value, width, height;
-    GUID input_subtype;
+    BOOL h264 = is_h264_type(decoder->input_type);
     UINT64 ratio;
     HRESULT hr;
 
     if (FAILED(hr = MFCreateVideoMediaTypeFromSubtype(subtype, &video_type)))
         return hr;
+
+    if (output_type && h264)
+    {
+        hr = IMFMediaType_CopyAllItems(output_type, (IMFAttributes *)video_type);
+        if (SUCCEEDED(hr) && SUCCEEDED(hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_COMPRESSED, FALSE)))
+            hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_AVG_BIT_ERROR_RATE, 0);
+        if (FAILED(hr))
+            IMFVideoMediaType_Release(video_type);
+        else
+            *media_type = (IMFMediaType *)video_type;
+        return hr;
+    }
 
     if (FAILED(IMFMediaType_GetUINT64(stream_type, &MF_MT_FRAME_SIZE, &ratio)))
         ratio = (UINT64)1920 << 32 | 1080;
@@ -379,7 +399,8 @@ static HRESULT create_output_media_type(struct video_decoder *decoder, const GUI
     if (FAILED(hr = IMFVideoMediaType_SetUINT64(video_type, &MF_MT_FRAME_RATE, ratio)))
         goto done;
 
-    if (FAILED(IMFMediaType_GetUINT64(stream_type, &MF_MT_PIXEL_ASPECT_RATIO, &ratio)))
+    if (FAILED(IMFMediaType_GetUINT64(stream_type, &MF_MT_PIXEL_ASPECT_RATIO, &ratio))
+            && (!h264 || FAILED(IMFMediaType_GetUINT64(decoder->input_type, &MF_MT_PIXEL_ASPECT_RATIO, &ratio))))
         ratio = (UINT64)1 << 32 | 1;
     if (FAILED(hr = IMFVideoMediaType_SetUINT64(video_type, &MF_MT_PIXEL_ASPECT_RATIO, ratio)))
         goto done;
@@ -439,13 +460,6 @@ static HRESULT create_output_media_type(struct video_decoder *decoder, const GUI
         aperture = default_aperture;
     if (FAILED(hr = IMFVideoMediaType_SetBlob(video_type, &MF_MT_PAN_SCAN_APERTURE, (BYTE *)&aperture, sizeof(aperture))))
         goto done;
-
-    if (output_type && SUCCEEDED(IMFMediaType_GetGUID(decoder->input_type, &MF_MT_SUBTYPE, &input_subtype))
-            && (IsEqualGUID(&input_subtype, &MFVideoFormat_H264) || IsEqualGUID(&input_subtype, &MFVideoFormat_H264_ES)))
-    {
-        if (SUCCEEDED(hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_COMPRESSED, FALSE)))
-            hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_AVG_BIT_ERROR_RATE, 0);
-    }
 
 done:
     if (SUCCEEDED(hr))
@@ -755,6 +769,7 @@ static HRESULT WINAPI transform_SetOutputType(IMFTransform *iface, DWORD id, IMF
     UINT64 frame_size, stream_frame_size;
     IMFMediaType *output_type;
     GUID major, subtype;
+    UINT32 independent;
     HRESULT hr;
     ULONG i;
 
@@ -790,6 +805,10 @@ static HRESULT WINAPI transform_SetOutputType(IMFTransform *iface, DWORD id, IMF
         if (IsEqualGUID(&subtype, decoder->output_types[i]))
             break;
     if (i == decoder->output_type_count)
+        return MF_E_INVALIDMEDIATYPE;
+
+    if (is_h264_type(decoder->input_type)
+            && SUCCEEDED(IMFMediaType_GetUINT32(type, &MF_MT_ALL_SAMPLES_INDEPENDENT, &independent)) && !independent)
         return MF_E_INVALIDMEDIATYPE;
 
     if (FAILED(hr = IMFMediaType_GetUINT64(type, &MF_MT_FRAME_SIZE, &frame_size)))
@@ -835,7 +854,13 @@ static HRESULT WINAPI transform_SetOutputType(IMFTransform *iface, DWORD id, IMF
 
 static HRESULT WINAPI transform_GetInputCurrentType(IMFTransform *iface, DWORD id, IMFMediaType **type)
 {
+    static const GUID *const defaults[] =
+    {
+        &MF_MT_ALL_SAMPLES_INDEPENDENT, &MF_MT_DEFAULT_STRIDE, &MF_MT_FIXED_SIZE_SAMPLES, &MF_MT_AVG_BIT_ERROR_RATE
+    };
     struct video_decoder *decoder = impl_from_IMFTransform(iface);
+    IMFMediaType *current;
+    unsigned int i;
     HRESULT hr;
 
     TRACE("iface %p, id %#lx, type %p\n", iface, id, type);
@@ -843,10 +868,22 @@ static HRESULT WINAPI transform_GetInputCurrentType(IMFTransform *iface, DWORD i
     if (!decoder->input_type)
         return MF_E_TRANSFORM_TYPE_NOT_SET;
 
-    if (FAILED(hr = MFCreateMediaType(type)))
+    if (FAILED(hr = MFCreateMediaType(&current)))
         return hr;
 
-    return IMFMediaType_CopyAllItems(decoder->input_type, (IMFAttributes *)*type);
+    hr = IMFMediaType_CopyAllItems(decoder->input_type, (IMFAttributes *)current);
+    if (SUCCEEDED(hr) && is_h264_type(current))
+    {
+        hr = IMFMediaType_SetUINT32(current, &MF_MT_COMPRESSED, TRUE);
+        for (i = 0; SUCCEEDED(hr) && i < ARRAY_SIZE(defaults); ++i)
+            if (IMFMediaType_GetItem(current, defaults[i], NULL) == MF_E_ATTRIBUTENOTFOUND)
+                hr = IMFMediaType_SetUINT32(current, defaults[i], 0);
+    }
+    if (FAILED(hr))
+        IMFMediaType_Release(current);
+    else
+        *type = current;
+    return hr;
 }
 
 static HRESULT WINAPI transform_GetOutputCurrentType(IMFTransform *iface, DWORD id, IMFMediaType **type)

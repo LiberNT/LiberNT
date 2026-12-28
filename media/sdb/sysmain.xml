@@ -1,6 +1,6 @@
 <SDB>
     <DATABASE>
-        <NAME>ReactOS compatibility fix database</NAME>
+        <NAME>LiberNT compatibility fix database</NAME>
         <DATABASE_ID>{11111111-1111-1111-1111-111111111111}</DATABASE_ID>
         <LIBRARY>
             <INCLUDE MODULE="kernel32.dll" />
@@ -256,7 +256,7 @@
             </SHIM>
             <SHIM NAME="ShimTest">
                 <DLLFILE>acgenral.dll</DLLFILE>
-                <DESCRIPTION>Shim used to test ReactOS shim engine functionality</DESCRIPTION>
+                <DESCRIPTION>Shim used to test LiberNT shim engine functionality</DESCRIPTION>
             </SHIM>
             <SHIM NAME="VMHorizonSetup">
                 <DLLFILE>aclayers.dll</DLLFILE>

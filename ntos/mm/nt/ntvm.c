@@ -202,6 +202,22 @@ MmUpdateProcessCounters(
     MiSyncProcessCounters(Process);
 }
 
+VOID
+NTAPI
+MmQueryProcessVirtualSize(
+    _In_ PEPROCESS Process,
+    _Out_ PSIZE_T VirtualSize,
+    _Out_ PSIZE_T PeakVirtualSize)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+    ULONG64 Size = 0, Peak = 0;
+
+    if (Native != NULL)
+        MiProcessQueryVirtualSize(Native, &Size, &Peak);
+    *VirtualSize = (SIZE_T)Size;
+    *PeakVirtualSize = (SIZE_T)Peak;
+}
+
 static
 NTSTATUS
 MiCaptureRegion(
@@ -581,13 +597,6 @@ MiAllocateVirtualMemoryNt(
         if ((Type & MI_MEM_COMMIT) && (Protect & PAGE_GUARD))
             MiShrinkUserStackToGuard(Target.Process, Base, Size);
 
-        if ((Type & MI_MEM_RESERVE) && !(Type & MI_MEM_REPLACE_PLACEHOLDER))
-        {
-            Target.Process->VirtualSize += (SIZE_T)Size;
-            if (Target.Process->VirtualSize > Target.Process->PeakVirtualSize)
-                Target.Process->PeakVirtualSize = Target.Process->VirtualSize;
-        }
-
         MiSyncProcessCounters(Target.Process);
     }
 
@@ -833,12 +842,7 @@ NtFreeVirtualMemory(
                                  MI_MEM_RELEASE);
 
     if (NT_SUCCESS(Status))
-    {
-        if (FreeType == MEM_RELEASE)
-            Target.Process->VirtualSize -= min(Target.Process->VirtualSize, (SIZE_T)Size);
-
         MiSyncProcessCounters(Target.Process);
-    }
 
     MiReleaseTargetProcess(&Target);
 

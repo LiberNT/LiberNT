@@ -73,6 +73,7 @@ add_executable(dxgi_apitest
     window_across_displays.cpp
     detached_output.cpp
     duplicated_outputs.cpp
+    exclusive_frames.cpp
     testlist.c)
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)

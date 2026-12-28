@@ -194,6 +194,7 @@ list(APPEND SOURCE
     NtQueryDirectoryFile.c
     InformationClassWin11.c
     NtQueryInformationProcess.c
+    NtRaiseHardErrorMode.c
     NtQueryInformationThread.c
     QueryInformationBufferProtect.c
     NtQueryInformationToken.c
@@ -266,6 +267,7 @@ list(APPEND SOURCE
     RtlIsDosDeviceName_U.c
     ProcessPoolQuota.c
     ProcessUserModeIopl.c
+    ProcessVirtualSize.c
     MemoryImageInformation.c
     PartialImageMap.c
     ObjectQuotaLimit.c

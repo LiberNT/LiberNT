@@ -135,7 +135,7 @@ CiEqual(CI_DER Left, CI_DER Right)
 }
 
 static int
-CiReadAlgorithm(CI_CURSOR *Cursor, mbedtls_md_type_t *Type)
+CiReadAnyDigest(CI_CURSOR *Cursor, mbedtls_md_type_t *Type)
 {
     CI_DER Sequence, Oid, Null;
     CI_CURSOR Algorithm;
@@ -151,9 +151,19 @@ CiReadAlgorithm(CI_CURSOR *Cursor, mbedtls_md_type_t *Type)
     Buffer.tag = 6;
     Buffer.p = (unsigned char *)Oid.Data;
     Buffer.len = Oid.Size;
-    if (mbedtls_oid_get_md_alg(&Buffer, Type))
-        return 0;
-    return *Type == MBEDTLS_MD_SHA256 || *Type == MBEDTLS_MD_SHA384 || *Type == MBEDTLS_MD_SHA512;
+    return !mbedtls_oid_get_md_alg(&Buffer, Type);
+}
+
+static int
+CiTrustedDigest(mbedtls_md_type_t Type)
+{
+    return Type == MBEDTLS_MD_SHA256 || Type == MBEDTLS_MD_SHA384 || Type == MBEDTLS_MD_SHA512;
+}
+
+static int
+CiReadAlgorithm(CI_CURSOR *Cursor, mbedtls_md_type_t *Type)
+{
+    return CiReadAnyDigest(Cursor, Type) && CiTrustedDigest(*Type);
 }
 
 static int
@@ -175,7 +185,7 @@ CiParseSignedData(CI_DER Input, int Kind, CI_SIGNED_DATA *Signed)
     if (!CiReadDer(&Cursor, 0x31, &Value))
         return 0;
     Inner = CiContents(Value);
-    if (!CiReadAlgorithm(&Inner, &Signed->DigestType) || Inner.Size)
+    if (!CiReadAnyDigest(&Inner, &Signed->DigestType) || Inner.Size)
         return 0;
     if (!CiReadDer(&Cursor, 0x30, &Sequence))
         return 0;
@@ -220,7 +230,7 @@ CiParseSignedData(CI_DER Input, int Kind, CI_SIGNED_DATA *Signed)
     Fields = CiContents(Value);
     if (!CiReadDer(&Fields, 0x30, &Signed->Issuer) || !CiReadDer(&Fields, 2, &Signed->Serial) || Fields.Size)
         return 0;
-    if (!CiReadAlgorithm(&Inner, &SignerDigest) || SignerDigest != Signed->DigestType || !CiReadDer(&Inner, 0xa0, &Signed->Attributes))
+    if (!CiReadAnyDigest(&Inner, &SignerDigest) || SignerDigest != Signed->DigestType || !CiReadDer(&Inner, 0xa0, &Signed->Attributes))
         return 0;
     if (!CiReadDer(&Inner, 0x30, &Value))
         return 0;
@@ -377,7 +387,7 @@ CiVerifySigner(CI_SIGNED_DATA *Signed, uint64_t Time, int Timestamp)
         MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA256) | MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA384) | MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA512),
         MBEDTLS_X509_ID_FLAG(MBEDTLS_PK_RSA), 0, 2048};
 
-    if (!CiCheckAttributes(Signed, Digest))
+    if (!CiTrustedDigest(Signed->DigestType) || !CiCheckAttributes(Signed, Digest))
         return 0;
     mbedtls_x509_crt_init(&Chain);
     mbedtls_x509_crt_init(&Roots);

@@ -132,18 +132,6 @@ MiProbeAndLockNonpageablePages(
     return STATUS_SUCCESS;
 }
 
-NTSTATUS
-NTAPI
-MmPopulateContiguousUserPages(
-    _In_ PVOID Address,
-    _In_ ULONG Pages)
-{
-    PAGED_CODE();
-    ASSERT(BYTE_OFFSET(Address) == 0);
-
-    return MiPopulateContiguous(MiSpaceOfProcess(PsGetCurrentProcess()), (ULONG64)(ULONG_PTR)Address, Pages);
-}
-
 VOID
 NTAPI
 MmProbeAndLockPages(

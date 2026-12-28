@@ -8287,8 +8287,20 @@ DxgkpVidMmWaitForAllocationReferences(
                 ULONG Submitted = SubmittedAtDestroy[Node];
                 ULONG Terminal = Adapter->NodeLastTerminalFenceId[Node];
 
-                if (Submitted != 0 &&
-                    (Terminal == 0 || (LONG)(Terminal - Submitted) < 0))
+                ULONG Withdrawn = Adapter->NodeWithdrawnThrough[Node];
+                PSINGLE_LIST_ENTRY Entry;
+
+                if (!Submitted)
+                    continue;
+                for (Entry = Adapter->WithdrawnDma.Next; Entry; Entry = Entry->Next)
+                {
+                    PVIDSCH_DMA_PACKET Packet = CONTAINING_RECORD(Entry, VIDSCH_DMA_PACKET, WithdrawnEntry);
+
+                    if (Packet->NodeOrdinal == Node && (LONG)(Submitted - Packet->WithdrawnFence) >= 0)
+                        break;
+                }
+                if (Entry || ((!Terminal || (LONG)(Terminal - Submitted) < 0) &&
+                              (!Withdrawn || (LONG)(Withdrawn - Submitted) < 0)))
                 {
                     Outstanding = TRUE;
                     break;

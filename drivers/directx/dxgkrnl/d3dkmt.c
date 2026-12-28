@@ -11100,7 +11100,7 @@ DxgkCreatePagingQueue(
     RtlZeroMemory(&CreateSync, sizeof(CreateSync));
     CreateSync.hDevice = pData->hDevice;
     CreateSync.Info.Type = D3DDDI_MONITORED_FENCE;
-    CreateSync.Info.Flags.NoGPUAccess = 1;
+    CreateSync.Info.Flags.NoGPUAccess = !DxgkGpuVaCpuUpdatable(Adapter);
     CreateSync.Info.MonitoredFence.InitialFenceValue = 0;
     Status = DxgkCreateSynchronizationObject2(&CreateSync);
     if (!NT_SUCCESS(Status))

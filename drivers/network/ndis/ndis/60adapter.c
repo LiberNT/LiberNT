@@ -532,7 +532,7 @@ Ndis6ImSeedTcpipRegistry(_In_ PCUNICODE_STRING DeviceName)
     Key = Ndis6ImOpenKey(Path);
     if (Key != NULL)
     {
-        Ndis6ImSetSz(Key, L"DriverDesc", REG_SZ, L"ReactOS NDIS Virtual Miniport");
+        Ndis6ImSetSz(Key, L"DriverDesc", REG_SZ, L"LiberNT NDIS Virtual Miniport");
         Ndis6ImSetSz(Key, L"NetCfgInstanceId", REG_SZ, Guid);
         ZwClose(Key);
     }
@@ -735,6 +735,9 @@ Ndis6InitializeLogicalAdapter(
     InitializeListHead(&Ext->FilterModuleList);
     KeInitializeSpinLock(&Ext->FilterOidContextListLock);
     InitializeListHead(&Ext->FilterOidContextList);
+    KeInitializeSpinLock(&Ext->OidQueueLock);
+    InitializeListHead(&Ext->OidQueue);
+    ExInitializeWorkItem(&Ext->OidQueueWorkItem, Ndis6FilterOidQueueWorker, Adapter);
 
     /* Per-adapter native NDIS 6 protocol binding list. Populated by
      * NdisOpenAdapterEx, walked by the native send/receive datapath. */
@@ -2035,6 +2038,9 @@ Ndis6CreateImInstance(
     InitializeListHead(&Ext->FilterModuleList);
     KeInitializeSpinLock(&Ext->FilterOidContextListLock);
     InitializeListHead(&Ext->FilterOidContextList);
+    KeInitializeSpinLock(&Ext->OidQueueLock);
+    InitializeListHead(&Ext->OidQueue);
+    ExInitializeWorkItem(&Ext->OidQueueWorkItem, Ndis6FilterOidQueueWorker, Adapter);
     KeInitializeSpinLock(&Ext->ProtocolBindingListLock);
     InitializeListHead(&Ext->ProtocolBindingList);
 
