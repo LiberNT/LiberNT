@@ -45,6 +45,7 @@
 #define TAG_RESET_REQUEST   'RRtS'
 #define TAG_LU_EXTENSION    'ULtS'
 #define TAG_REGISTRY_BUFFER 'BRtS'
+#define TAG_POFX            'xFoP'
 
 /* Each SRB extension must be contiguous for the device, the whole pool need not be */
 #define PORT_SRB_EXTENSION_BLOCK (4 * 1024 * 1024)
@@ -245,6 +246,7 @@ typedef struct _FDO_DEVICE_EXTENSION
     KEVENT RequestsDrained;
     DEVICE_POWER_STATE DevicePowerState;
     SYSTEM_POWER_STATE SystemPowerState;
+    POHANDLE PoFxHandle;
     PORT_USAGE_COUNTS Usage;
 
     KSPIN_LOCK ActiveLock;

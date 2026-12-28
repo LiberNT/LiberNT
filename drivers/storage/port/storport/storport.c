@@ -1410,6 +1410,191 @@ PortRegistryStringType(
 
 
 static
+VOID
+NTAPI
+PortPoFxComponentActiveCondition(
+    _In_ PVOID Context,
+    _In_ ULONG Component)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Component);
+}
+
+static
+VOID
+NTAPI
+PortPoFxComponentIdleCondition(
+    _In_ PVOID Context,
+    _In_ ULONG Component)
+{
+    PFDO_DEVICE_EXTENSION DeviceExtension = Context;
+
+    if (DeviceExtension->PoFxHandle != NULL)
+        PoFxCompleteIdleCondition(DeviceExtension->PoFxHandle, Component);
+}
+
+static
+VOID
+NTAPI
+PortPoFxComponentIdleState(
+    _In_ PVOID Context,
+    _In_ ULONG Component,
+    _In_ ULONG State)
+{
+    PFDO_DEVICE_EXTENSION DeviceExtension = Context;
+
+    UNREFERENCED_PARAMETER(State);
+    if (DeviceExtension->PoFxHandle != NULL)
+        PoFxCompleteIdleState(DeviceExtension->PoFxHandle, Component);
+}
+
+static
+ULONG
+PortInitializePoFxPower(
+    _In_ PVOID HwDeviceExtension,
+    _In_opt_ PSTOR_ADDRESS Address,
+    _In_ PSTOR_POFX_DEVICE Device,
+    _Inout_opt_ PBOOLEAN D3ColdEnabled)
+{
+    PFDO_DEVICE_EXTENSION DeviceExtension;
+    PPO_FX_DEVICE_V2 PoFxDevice;
+    PPO_FX_COMPONENT_IDLE_STATE IdleStates;
+    POHANDLE PoFxHandle = NULL;
+    ULONG HeaderSize;
+    ULONG Offset;
+    ULONG Index;
+    ULONG StateIndex;
+    ULONG TotalStates = 0;
+    SIZE_T DeviceBytes;
+    SIZE_T StateBytes;
+    NTSTATUS RegStatus;
+
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STOR_STATUS_INVALID_IRQL;
+
+    if (!HwDeviceExtension || !Device)
+        return STOR_STATUS_INVALID_PARAMETER;
+
+    /* TODO: support unit-level PoFx registration when Address is non-NULL */
+    if (Address != NULL)
+        return STOR_STATUS_NOT_IMPLEMENTED;
+
+    DeviceExtension = PortMiniportFdo(HwDeviceExtension);
+    if (!DeviceExtension || !DeviceExtension->PhysicalDevice)
+        return STOR_STATUS_UNSUCCESSFUL;
+
+    if (DeviceExtension->PoFxHandle != NULL)
+        return STOR_STATUS_UNSUCCESSFUL;
+
+    switch (Device->Version)
+    {
+        case STOR_POFX_DEVICE_VERSION_V1:
+            HeaderSize = FIELD_OFFSET(STOR_POFX_DEVICE, Components);
+            break;
+        case STOR_POFX_DEVICE_VERSION_V2:
+            HeaderSize = STOR_POFX_DEVICE_V2_SIZE;
+            break;
+        case STOR_POFX_DEVICE_VERSION_V3:
+            HeaderSize = STOR_POFX_DEVICE_V3_SIZE;
+            break;
+        default:
+            return STOR_STATUS_INVALID_PARAMETER;
+    }
+
+    if (Device->Size < HeaderSize || Device->ComponentCount == 0)
+        return STOR_STATUS_INVALID_PARAMETER;
+
+    Offset = HeaderSize;
+    for (Index = 0; Index < Device->ComponentCount; Index++)
+    {
+        const STOR_POFX_COMPONENT *Component;
+        ULONG CompHeaderSize;
+
+        if (Device->Size - Offset < sizeof(ULONG) * 2)
+            return STOR_STATUS_INVALID_PARAMETER;
+        Component = (const STOR_POFX_COMPONENT *)((const UCHAR *)Device + Offset);
+        switch (Component->Version)
+        {
+            case STOR_POFX_COMPONENT_VERSION_V1:
+                CompHeaderSize = STOR_POFX_COMPONENT_SIZE;
+                break;
+            case STOR_POFX_COMPONENT_VERSION_V2:
+                CompHeaderSize = STOR_POFX_COMPONENT_V2_SIZE;
+                break;
+            default:
+                return STOR_STATUS_INVALID_PARAMETER;
+        }
+        if (Component->Size < CompHeaderSize || Device->Size - Offset < Component->Size)
+            return STOR_STATUS_INVALID_PARAMETER;
+        if (Component->FStateCount == 0 || Component->DeepestWakeableFState >= Component->FStateCount)
+            return STOR_STATUS_INVALID_PARAMETER;
+        if (Component->FStateCount > (Component->Size - CompHeaderSize) / sizeof(STOR_POFX_COMPONENT_IDLE_STATE))
+            return STOR_STATUS_INVALID_PARAMETER;
+        if (Component->FStateCount > MAXULONG - TotalStates)
+            return STOR_STATUS_INVALID_PARAMETER;
+        TotalStates += Component->FStateCount;
+        Offset += Component->Size;
+    }
+
+    DeviceBytes = FIELD_OFFSET(PO_FX_DEVICE_V2, Components);
+    if (Device->ComponentCount > (MAXSIZE_T - DeviceBytes) / sizeof(PO_FX_COMPONENT_V2))
+        return STOR_STATUS_INSUFFICIENT_RESOURCES;
+    DeviceBytes += Device->ComponentCount * sizeof(PO_FX_COMPONENT_V2);
+
+    if (TotalStates > (MAXSIZE_T - DeviceBytes) / sizeof(PO_FX_COMPONENT_IDLE_STATE))
+        return STOR_STATUS_INSUFFICIENT_RESOURCES;
+    StateBytes = TotalStates * sizeof(PO_FX_COMPONENT_IDLE_STATE);
+
+    PoFxDevice = ExAllocatePoolZero(NonPagedPool, DeviceBytes + StateBytes, TAG_POFX);
+    if (PoFxDevice == NULL)
+        return STOR_STATUS_INSUFFICIENT_RESOURCES;
+
+    PoFxDevice->Version = PO_FX_VERSION_V2;
+    PoFxDevice->ComponentActiveConditionCallback = PortPoFxComponentActiveCondition;
+    PoFxDevice->ComponentIdleConditionCallback = PortPoFxComponentIdleCondition;
+    PoFxDevice->ComponentIdleStateCallback = PortPoFxComponentIdleState;
+    PoFxDevice->DeviceContext = DeviceExtension;
+    PoFxDevice->ComponentCount = Device->ComponentCount;
+
+    IdleStates = (PPO_FX_COMPONENT_IDLE_STATE)((PUCHAR)PoFxDevice + DeviceBytes);
+    Offset = HeaderSize;
+    for (Index = 0; Index < Device->ComponentCount; Index++)
+    {
+        const STOR_POFX_COMPONENT *Component = (const STOR_POFX_COMPONENT *)((const UCHAR *)Device + Offset);
+        ULONG CompHeaderSize = (Component->Version == STOR_POFX_COMPONENT_VERSION_V2)
+                                   ? STOR_POFX_COMPONENT_V2_SIZE
+                                   : STOR_POFX_COMPONENT_SIZE;
+        const STOR_POFX_COMPONENT_IDLE_STATE *SrcStates =
+            (const STOR_POFX_COMPONENT_IDLE_STATE *)((const UCHAR *)Component + CompHeaderSize);
+        PPO_FX_COMPONENT_V2 Dst = &PoFxDevice->Components[Index];
+
+        Dst->Id = Component->Id;
+        Dst->DeepestWakeableIdleState = Component->DeepestWakeableFState;
+        Dst->IdleStateCount = Component->FStateCount;
+        Dst->IdleStates = IdleStates;
+        for (StateIndex = 0; StateIndex < Component->FStateCount; StateIndex++)
+        {
+            IdleStates[StateIndex].TransitionLatency = SrcStates[StateIndex].TransitionLatency;
+            IdleStates[StateIndex].ResidencyRequirement = SrcStates[StateIndex].ResidencyRequirement;
+            IdleStates[StateIndex].NominalPower = SrcStates[StateIndex].NominalPower;
+        }
+        IdleStates += Component->FStateCount;
+        Offset += Component->Size;
+    }
+
+    RegStatus = PoFxRegisterDevice(DeviceExtension->PhysicalDevice, (PPO_FX_DEVICE)PoFxDevice, &PoFxHandle);
+    ExFreePoolWithTag(PoFxDevice, TAG_POFX);
+    if (!NT_SUCCESS(RegStatus) || PoFxHandle == NULL)
+        return STOR_STATUS_UNSUCCESSFUL;
+
+    DeviceExtension->PoFxHandle = PoFxHandle;
+    PoFxStartDevicePowerManagement(PoFxHandle);
+    if (D3ColdEnabled != NULL)
+        *D3ColdEnabled = FALSE;
+    return STOR_STATUS_SUCCESS;
+}
+
+static
 NTSTATUS
 PortRegistryValueName(
     _In_ PUCHAR ValueName,
@@ -2978,25 +3163,69 @@ StorPortExtendedFunction(
         case ExtFunctionInitializePoFxPower:
         {
             PSTOR_ADDRESS Address = va_arg(Args, PSTOR_ADDRESS);
-            PVOID Device = va_arg(Args, PVOID);
+            PSTOR_POFX_DEVICE Device = va_arg(Args, PSTOR_POFX_DEVICE);
             PBOOLEAN D3ColdEnabled = va_arg(Args, PBOOLEAN);
 
-            UNREFERENCED_PARAMETER(Address);
-            UNREFERENCED_PARAMETER(Device);
+            Status = PortInitializePoFxPower(HwDeviceExtension, Address, Device, D3ColdEnabled);
+            break;
+        }
+
+        case ExtFunctionPoFxSetComponentLatency:
+        {
+            PSTOR_ADDRESS Address = va_arg(Args, PSTOR_ADDRESS);
+            ULONG Component = va_arg(Args, ULONG);
+            ULONGLONG Latency = va_arg(Args, ULONGLONG);
+            PFDO_DEVICE_EXTENSION DeviceExtension;
+
             if (!HwDeviceExtension)
             {
                 Status = STOR_STATUS_INVALID_PARAMETER;
                 break;
             }
-            /* TODO: implement PoFx runtime power management; report D3Cold disabled */
-            if (D3ColdEnabled != NULL)
-                *D3ColdEnabled = FALSE;
+            if (Address != NULL)
+            {
+                Status = STOR_STATUS_NOT_IMPLEMENTED;
+                break;
+            }
+            DeviceExtension = PortMiniportFdo(HwDeviceExtension);
+            if (!DeviceExtension || DeviceExtension->PoFxHandle == NULL)
+            {
+                Status = STOR_STATUS_UNSUCCESSFUL;
+                break;
+            }
+            PoFxSetComponentLatency(DeviceExtension->PoFxHandle, Component, Latency);
             Status = STOR_STATUS_SUCCESS;
             break;
         }
 
-        case ExtFunctionPoFxSetComponentLatency:
         case ExtFunctionPoFxSetComponentResidency:
+        {
+            PSTOR_ADDRESS Address = va_arg(Args, PSTOR_ADDRESS);
+            ULONG Component = va_arg(Args, ULONG);
+            ULONGLONG Residency = va_arg(Args, ULONGLONG);
+            PFDO_DEVICE_EXTENSION DeviceExtension;
+
+            if (!HwDeviceExtension)
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+            if (Address != NULL)
+            {
+                Status = STOR_STATUS_NOT_IMPLEMENTED;
+                break;
+            }
+            DeviceExtension = PortMiniportFdo(HwDeviceExtension);
+            if (!DeviceExtension || DeviceExtension->PoFxHandle == NULL)
+            {
+                Status = STOR_STATUS_UNSUCCESSFUL;
+                break;
+            }
+            PoFxSetComponentResidency(DeviceExtension->PoFxHandle, Component, Residency);
+            Status = STOR_STATUS_SUCCESS;
+            break;
+        }
+
         case ExtFunctionPoFxSetPerfState:
         case ExtFunctionMiniportEtwEvent2:
         case ExtFunctionMiniportEtwEvent4:
@@ -3007,7 +3236,7 @@ StorPortExtendedFunction(
         case ExtFunctionMiniportChannelEtwEvent4:
         case ExtFunctionMiniportChannelEtwEvent8:
         {
-            /* TODO: implement PoFx hints and ETW/telemetry emission */
+            /* TODO: implement PoFx perf states and ETW/telemetry emission */
             Status = STOR_STATUS_SUCCESS;
             break;
         }
