@@ -864,7 +864,7 @@ DxgkPresentBeginReset(
         return;
     InterlockedExchange(&Adapter->VBlankResetActive, 1);
     InterlockedIncrement64(&Adapter->VBlankResetGeneration);
-    DxgkpFlipStop(Adapter);
+    DxgkpFlipStop(Adapter, D3DDDI_ID_ALL);
     KeMemoryBarrier();
     if (!DxgkpAcquirePresentQueues(Adapter))
         return;
@@ -3444,6 +3444,27 @@ DxgkpReleaseUnconfirmedFlips(
     DxgkpReleaseUnconfirmedFlipList(&Queue->MmioUnconfirmedList);
 }
 
+static BOOLEAN
+DxgkpPrimaryFitsSource(
+    _In_ const DXGKVMM_ALLOCATION *Allocation,
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry)
+{
+    return Allocation->PrimaryVidPnSourceId == Entry->VidPnSourceId ||
+           (Entry->FlipRevision != 0 && Allocation->PrimaryVidPnSourceId != D3DDDI_ID_UNINITIALIZED);
+}
+
+/* A window's flip the display refused or never showed costs the window its grant, not its device */
+static NTSTATUS
+DxgkpWindowFlipStatus(
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry,
+    _In_ NTSTATUS Status)
+{
+    if (Entry->FlipRevision != 0 && !NT_SUCCESS(Status) && Status != STATUS_DEVICE_REMOVED &&
+        Status != STATUS_DELETE_PENDING && Status != STATUS_GRAPHICS_ADAPTER_WAS_RESET)
+        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    return Status;
+}
+
 /* A compositor that lost its device over the flip claims the source again; without this its source stays black until a mode set */
 static BOOLEAN
 DxgkpNewClaimEndsFault(
@@ -3454,7 +3475,8 @@ DxgkpNewClaimEndsFault(
     ULONG Unconfirmed = 0;
 
     ASSERT(Queue != NULL);
-    if (NT_SUCCESS(Queue->MmioFault.Status) || Queue->MmioFaultClaim == 0 || Claim <= Queue->MmioFaultClaim)
+    if (NT_SUCCESS(Queue->MmioFault.Status) || Queue->MmioFaultClaim == 0 ||
+        (Claim <= Queue->MmioFaultClaim && !Queue->MmioFaultFromWindow))
         return FALSE;
     for (Link = Queue->MmioUnconfirmedList.Flink; Link != &Queue->MmioUnconfirmedList; Link = Link->Flink)
         Unconfirmed++;
@@ -3504,7 +3526,7 @@ DxgkPresentRetireScanout(
     ULONG Index;
 
     PAGED_CODE();
-    DxgkpFlipStop(Adapter);
+    DxgkpFlipStop(Adapter, D3DDDI_ID_ALL);
     /* The caller owns a successful reset/stop or final RemoveDevice
      * boundary. A timeout or failed SetVidPnSourceAddress is insufficient. */
     ASSERT(Adapter->MiniportDeviceStopped || Adapter->MiniportRemoveDeviceComplete ||
@@ -6098,7 +6120,7 @@ DxgkpMmioFlipUsesMpo3(
 #endif
 }
 
-static BOOLEAN
+static NTSTATUS
 DxgkpCheckFlipPlane(
     PDXGKRNL_ADAPTER Adapter,
     const DXGKRNL_PRESENT_ENTRY *Frame,
@@ -6114,24 +6136,53 @@ DxgkpCheckFlipPlane(
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Frame->FlipRevision);
     ASSERT(Frame->SourceAllocation);
-    ASSERT(!Frame->VidPnSourceId);
+    ASSERT(Frame->VidPnSourceId < DXGKP_MAX_SOURCES);
     ASSERT(!Frame->OverlayCount);
     ASSERT(!Primary->LayerIndex);
     ASSERT(Primary->ColorSpace == D3DDDI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
-    if (!DxgkMpo3Supported(Adapter) || (InterlockedCompareExchange(&Adapter->MpoDisabledSources, 0, 0) & 1))
-        return FALSE;
+    if (!DxgkMpo3Supported(Adapter) || (InterlockedCompareExchange(&Adapter->MpoDisabledSources, 0, 0) & (1UL << Frame->VidPnSourceId)))
+        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
     Status = DxgkpGetSourceScanoutSize(Adapter, Frame->VidPnSourceId, Frame->CompositorGeneration, &Width, &Height);
     if (!NT_SUCCESS(Status) || !DxgkPresentCorePostCompositionRects(Width, Height, &Post->SrcRect, &Post->DstRect) ||
         !RtlEqualMemory(&Post->SrcRect, &Primary->SrcRect, sizeof(RECT)) ||
         !RtlEqualMemory(&Post->DstRect, &Primary->DstRect, sizeof(RECT)))
-        return FALSE;
+        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
     Post->VidPnSourceId = Frame->VidPnSourceId;
     Post->Rotation = D3DDDI_ROTATION_IDENTITY;
     Plane.VidPnSourceId = Frame->VidPnSourceId;
     Plane.hAllocation = Frame->SourceAllocation->MiniportHandle;
     Plane.Plane = *Primary;
     Status = DxgkCheckMultiPlaneOverlay(Adapter, 1, &Plane, 1, Post, &Supported, &Info);
-    return Status == STATUS_SUCCESS && Supported;
+    if (Status == STATUS_INSUFFICIENT_RESOURCES || Status == STATUS_DELETE_PENDING || Status == STATUS_GRAPHICS_ADAPTER_WAS_RESET)
+        return Status;
+    return Status == STATUS_SUCCESS && Supported ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+}
+
+/* Asked once for a grant, so that a driver that never shows the buffer is not asked again after every composed frame */
+NTSTATUS
+DxgkpCheckWindowFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry)
+{
+    DXGKP_MPO_POST_COMPOSITION Post = {0};
+    DXGKRNL_PRESENT_OVERLAY Primary;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Entry->SourceAllocation != NULL);
+    if (DxgkpMmioFlipUsesMpo3(Adapter))
+    {
+        DxgkMpoPrimaryPlane(&Entry->SrcRect, &Entry->DstRect, &Primary);
+        Status = DxgkpCheckFlipPlane(Adapter, Entry, &Primary, &Post);
+    }
+    else
+    {
+        Status = Entry->SourceAllocation->PrimaryVidPnSourceId == Entry->VidPnSourceId ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+    }
+    DXGKRNL_ERR("Direct display: source %u, buffer made for source %u: %s (status 0x%08lX)\n",
+                Entry->VidPnSourceId, Entry->SourceAllocation->PrimaryVidPnSourceId,
+                NT_SUCCESS(Status) ? "accepted" : "refused", Status);
+    return Status;
 }
 
 /*
@@ -6227,7 +6278,7 @@ DxgkpBuildMmioFlipOnce(
     *RefusedByReset = FALSE;
     if (Allocation == NULL || Entry->hDestination != 0 ||
         Allocation->MiniportHandle == NULL ||
-        Allocation->PrimaryVidPnSourceId != Entry->VidPnSourceId ||
+        !DxgkpPrimaryFitsSource(Allocation, Entry) ||
         DXGK_CB_FULL(Adapter, DxgkDdiPresent) == NULL)
     {
         return STATUS_NOT_SUPPORTED;
@@ -6440,7 +6491,7 @@ DxgkpExecuteMmioFlipOnce(
     if (Queue->VidPnSourceId >= RTL_NUMBER_OF(Adapter->VsyncSamples) ||
         Allocation == NULL || Entry->hDestination != 0 ||
         Allocation->MiniportHandle == NULL ||
-        Allocation->PrimaryVidPnSourceId != Entry->VidPnSourceId ||
+        !DxgkpPrimaryFitsSource(Allocation, Entry) ||
         (DXGK_CB_FULL(Adapter, DxgkDdiSetVidPnSourceAddress) == NULL && !DxgkpMmioFlipUsesMpo3(Adapter)))
     {
         return STATUS_NOT_SUPPORTED;
@@ -6573,7 +6624,7 @@ DxgkpExecuteMmioFlipOnce(
     /* The driver never shows a buffer of the mode before, and the wait for it would cost the device */
     if ((Entry->CompositorGeneration != 0 && !DxgkVidPnCompositorModeKept(Adapter, Entry->VidPnSourceId)) ||
         (Entry->FlipRevision && Allocation == Queue->MmioCurrentAllocation) ||
-        (Entry->FlipRevision && UseMpo3 && !DxgkpCheckFlipPlane(Adapter, Entry, &BasePlane, &CheckedPost)) ||
+        (Entry->FlipRevision && UseMpo3 && !NT_SUCCESS(DxgkpCheckFlipPlane(Adapter, Entry, &BasePlane, &CheckedPost))) ||
         !DxgkpFlipReserve(Adapter, Entry))
     {
         Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
@@ -6806,10 +6857,10 @@ DxgkpExecuteMmioFlipOnce(
         DxgkpFrameReachedScanout(Adapter, Queue, Epoch);
         if (Entry->FlipRevision)
         {
-            ASSERT(Queue->VidPnSourceId == 0);
-            InterlockedExchange64(&Entry->Device->PresentStatsRefresh[0], InterlockedCompareExchange64(&Queue->VBlankCount, 0, 0));
-            InterlockedExchange64(&Entry->Device->PresentStatsQpc[0], InterlockedCompareExchange64(&Queue->LastVBlankQpc, 0, 0));
-            InterlockedIncrement(&Entry->Device->PresentStatsCount[0]);
+            ASSERT(Queue->VidPnSourceId < RTL_NUMBER_OF(Entry->Device->PresentStatsCount));
+            InterlockedExchange64(&Entry->Device->PresentStatsRefresh[Queue->VidPnSourceId], InterlockedCompareExchange64(&Queue->VBlankCount, 0, 0));
+            InterlockedExchange64(&Entry->Device->PresentStatsQpc[Queue->VidPnSourceId], InterlockedCompareExchange64(&Queue->LastVBlankQpc, 0, 0));
+            InterlockedIncrement(&Entry->Device->PresentStatsCount[Queue->VidPnSourceId]);
         }
         /* A composed frame is on screen: overlays withdrawn by the miniport
          * may be offered again, subject to its check. */
@@ -6831,9 +6882,9 @@ Cleanup:
         {
             DxgkFlipCoreRecordFault(&Queue->MmioFault, Status, ModeSetGeneration);
             Queue->MmioFaultClaim = Entry->CompositorGeneration;
+            Queue->MmioFaultFromWindow = Entry->FlipRevision != 0;
         }
-        DxgkDeviceCompletePresent(Entry->Device, Entry->DeviceWork,
-                                  Entry->FlipRevision && Status == STATUS_RETRY ? STATUS_GRAPHICS_PRESENT_OCCLUDED : Status);
+        DxgkDeviceCompletePresent(Entry->Device, Entry->DeviceWork, DxgkpWindowFlipStatus(Entry, Status));
         (VOID)DxgkpReadVsyncSample(Adapter, Queue->VidPnSourceId, &Sequence, &Sample);
         DXGKRNL_WARN("DxgkpExecuteMmioFlip: PresentId=%llu failed 0x%08lX "
                      "source=0x%X address=0x%I64x observed=0x%I64x "
@@ -6877,8 +6928,7 @@ Cleanup:
             ((Sample.ReportsAddress && Address.QuadPart && Sample.Address == Address.QuadPart) ||
              (WaitPresentId && Sample.ReportsPresentId && (ULONG64)Sample.PresentId == WaitPresentId));
         DxgkpFlipComplete(Adapter, Entry, NT_SUCCESS(Status), !NT_SUCCESS(Status) && DriverCalled && Status != STATUS_RETRY, Reliable);
-        if (Entry->FlipRevision && Status == STATUS_RETRY)
-            Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
+        Status = DxgkpWindowFlipStatus(Entry, Status);
     }
     if (ScanoutLease)
         DxgkVidPnReleaseScanoutLease();
@@ -6913,7 +6963,7 @@ DxgkpExecuteMmioFlip(
     {
         Status = DxgkpExecuteMmioFlipOnce(Adapter, Queue, Entry, &RefusedByReset);
         if (!RefusedByReset)
-            return Status;
+            return DxgkpWindowFlipStatus(Entry, Status);
         ASSERT(Status == STATUS_DELETE_PENDING);
         if (!DxgkpWaitOutResetForFlip(Adapter, Entry, &RetriedOpen))
         {

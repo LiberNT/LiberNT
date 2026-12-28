@@ -387,6 +387,7 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     BOOLEAN                         HdrMetadataFromFlip;
     DXGK_FLIP_FAULT_CORE            MmioFault;
     ULONG64                         MmioFaultClaim;
+    BOOLEAN                         MmioFaultFromWindow;
     /* Flips that never reached the screen before a mode set or a new claim, pinned until a later one does. */
     LIST_ENTRY                      MmioUnconfirmedList;
     LONG64                          MmioLastFlipSequence;
@@ -623,6 +624,11 @@ NTSTATUS
 DxgkMpoCaptureOverlay(
     _In_ const RXGK_PRESENT_OVERLAY *Overlay,
     _Out_ PDXGKRNL_PRESENT_OVERLAY Plane);
+
+NTSTATUS
+DxgkpCheckWindowFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry);
 
 VOID
 DxgkMpoPrimaryPlane(

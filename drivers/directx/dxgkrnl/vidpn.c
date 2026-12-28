@@ -440,6 +440,7 @@ DxgkpSetCompositorSourceOwner(
         }
         RtlZeroMemory(NewOwner, sizeof(*NewOwner));
         KeInitializeSpinLock(&NewOwner->Flip.Lock);
+        NewOwner->Flip.SourceId = Packet->VidPnSourceId;
         NewOwner->AdapterLuid = AdapterLuid;
         NewOwner->SourceId = Packet->VidPnSourceId;
         NewOwner->Process = Process;
@@ -775,7 +776,7 @@ DxgkVidPnAcquireScanoutLease(
     else if (Frame && Frame->FlipRevision)
     {
         Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
-        if (!Owner && Compositor && Compositor->Generation == Generation && !SourceId &&
+        if (!Owner && Compositor && Compositor->Generation == Generation &&
             Frame->Device == Device && Frame->Window == Window && Frame->CompositorGeneration == Generation)
         {
             KIRQL Irql;
@@ -10362,9 +10363,12 @@ DxgkpSetVidPnSourceOwnerWithFlagsAndAccessMode(
             InsertTailList(&g_SourceOwnerAdapterList, &State->Entry);
         }
         RtlCopyMemory(State->Owners, StagedOwners, sizeof(State->Owners));
-        if (StagedOwners[0].OwnerDevice)
+        for (i = 0; i < DXGKP_MAX_SOURCES; ++i)
         {
-            PDXGKP_COMPOSITOR_SOURCE_OWNER Desktop = DxgkpFindCompositorSourceOwnerLocked(&Adapter->AdapterLuid, 0);
+            PDXGKP_COMPOSITOR_SOURCE_OWNER Desktop;
+            if (!StagedOwners[i].OwnerDevice)
+                continue;
+            Desktop = DxgkpFindCompositorSourceOwnerLocked(&Adapter->AdapterLuid, i);
             if (Desktop)
                 DxgkpWithdrawLocked(Desktop, TRUE);
         }

@@ -163,7 +163,7 @@ public:
     HANDLE shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HANDLE release_events[NATIVE12_SWAPCHAIN_SURFACES] = {};
     RXGK_PRIMARY_SET primaries = {};
-    HANDLE scanout_done[NATIVE12_SWAPCHAIN_BUFFERS] = {};
+    HANDLE scanout_done[NATIVE12_SWAPCHAIN_SURFACES] = {};
     DWM_DX_SURFACE_EXCHANGE publication = {};
     HANDLE completion = NULL;
     HANDLE latency = NULL;
@@ -290,6 +290,7 @@ public:
     HRESULT AcquireRecord(UINT flags, UINT *slot);
     void QueueRecord(UINT slot);
     void FreeRecord(UINT slot);
+    bool Superseded(const Native12PresentRecord &record);
     void CompleteRecord(UINT slot);
     void ArmRelease(UINT buffer, UINT64 value, bool published);
     void WorkerLoop();
@@ -1530,6 +1531,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     BOOL foreign_output = FALSE;
     D3DKMT_CURRENTDISPLAYMODE mode = {};
     BOOL display = windowed && window && !composition && NativeFlipCandidate(&requested) &&
+            requested.BufferCount + tearing <= ARRAYSIZE(set.Allocations) &&
             NativeFlipOutput(window, &device->render_luid, &foreign_output, &requested, &mode);
     for (;;)
     {
@@ -1550,7 +1552,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
             D3DKMT_HANDLE allocation = 0;
             hr = created[i]->Initialize(plan, NULL, display ? &allocation : NULL);
             primary = allocation != 0;
-            if (i < requested.BufferCount) set.Allocations[i] = allocation;
+            if (display) set.Allocations[n] = allocation;
             if (FAILED(hr) || (display && !primary)) break;
             hr = device->CreateSharedHandle(created[i], NULL, GENERIC_ALL, NULL, &created_shares[i]);
             if (FAILED(hr)) break;
@@ -1589,10 +1591,11 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     ReleaseBuffers();
     set.Device = device->km_device;
     set.Format = requested.Format;
-    set.Count = display ? requested.BufferCount : 0;
-    for (UINT i = 0; i < set.Count; ++i)
+    set.Count = display ? requested.BufferCount + tearing : 0;
+    for (UINT n = 0; n < set.Count; ++n)
     {
-        set.Shares[i] = HandleToULong(created_shares[i]);
+        UINT i = n < requested.BufferCount ? n : NATIVE12_SWAPCHAIN_BUFFERS + n - requested.BufferCount;
+        set.Shares[n] = HandleToULong(created_shares[i]);
         scanout_done[i] = CreateEventW(NULL, TRUE, TRUE, NULL);
         if (!scanout_done[i]) set.Count = 0;
         for (auto &reader : release_waits[i].readers)
@@ -1850,7 +1853,7 @@ void Native12SwapChain::ArmRelease(UINT buffer, UINT64 value, bool published)
     Native12ReleaseWait &wait = release_waits[buffer];
     if (wait.wait) UnregisterWaitEx(wait.wait, INVALID_HANDLE_VALUE);
     wait.wait = NULL;
-    if (buffer < primaries.Count)
+    if (primaries.Count)
     {
         for (auto reader : wait.readers)
             WaitForThreadpoolWaitCallbacks(reader, FALSE);
@@ -1871,6 +1874,18 @@ void Native12SwapChain::ArmRelease(UINT buffer, UINT64 value, bool published)
         return;
     wait.wait = NULL;
     wait.fence->Signal(value);
+}
+
+/* Without a sync interval a frame is not shown when a newer one is complete already. */
+bool Native12SwapChain::Superseded(const Native12PresentRecord &record)
+{
+    if (!record.independent || record.interval) return false;
+    AcquireSRWLockShared(&record_lock);
+    UINT next = record_order[(record_head + 1) % NATIVE12_SWAPCHAIN_RECORDS];
+    bool newer = record_count > 1 && !records[next].foreign && WaitForSingleObject(record_events[next], 0) == WAIT_OBJECT_0;
+    if (newer) SetEvent(record_events[next]);
+    ReleaseSRWLockShared(&record_lock);
+    return newer;
 }
 
 /* Runs on the worker thread, which never takes the swap chain lock. */
@@ -1898,7 +1913,7 @@ void Native12SwapChain::CompleteRecord(UINT slot)
     {
         HANDLE release = release_events[record.buffer];
         NTSTATUS status = STATUS_CANCELLED;
-        if (completed && !record.composition && !record.exchange.Window) SetEvent(release);
+        if (completed && !record.composition && (!record.exchange.Window || Superseded(record))) SetEvent(release);
         else if (completed)
         {
             ResetEvent(release);
@@ -1912,12 +1927,13 @@ void Native12SwapChain::CompleteRecord(UINT slot)
             {
                 DWM_PRIMARY_PUBLICATION extended = {};
                 extended.Exchange = record.exchange;
-                if (record.independent && record.buffer < primaries.Count)
+                if (record.independent)
                 {
                     extended.Exchange.Action = DWM_DX_SURFACE_PRIMARY;
                     extended.Frame.Set = primaries;
                     extended.Frame.Context = record.context;
-                    extended.Frame.Slot = record.buffer;
+                    extended.Frame.Slot = record.buffer < NATIVE12_SWAPCHAIN_BUFFERS ? record.buffer
+                            : desc.BufferCount + record.buffer - NATIVE12_SWAPCHAIN_BUFFERS;
                     extended.Frame.Interval = record.interval;
                     extended.Frame.Released = reinterpret_cast<ULONG_PTR>(scanout_done[record.buffer]);
                 }
@@ -2044,7 +2060,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         record.buffer = current;
         record.interval = interval;
         record.count = present_count + 1;
-        record.independent = primaries.Count && !tearing && fullscreen_desc.Windowed;
+        record.independent = primaries.Count && fullscreen_desc.Windowed;
         record.source_width = source_width;
         record.source_height = source_height;
         record.foreign = ForeignAdapter();

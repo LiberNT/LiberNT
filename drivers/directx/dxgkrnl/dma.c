@@ -1475,10 +1475,11 @@ DxgkpPresent(
     ModeWidth = Entry.SharedSurface.CommittedWidth;
     ModeHeight = Entry.SharedSurface.CommittedHeight;
     if (DxgkPresentCoreFlipTakesSourceMode(pPresent->Flags.Flip, Entry.VidPnSourceId == Entry.SharedSurface.VidPnSourceId,
-                                           Entry.CompositorGeneration != 0,
+                                           Entry.CompositorGeneration != 0 || Flip != NULL,
                                            PrimarySourceId != D3DDDI_ID_UNINITIALIZED && PrimarySourceId == Entry.VidPnSourceId))
     {
-        Status = DxgkpGetSourceScanoutSize(Adapter, Entry.VidPnSourceId, Entry.CompositorGeneration, &ModeWidth, &ModeHeight);
+        Status = DxgkpGetSourceScanoutSize(Adapter, Entry.VidPnSourceId, Flip ? Flip->Generation : Entry.CompositorGeneration,
+                                           &ModeWidth, &ModeHeight);
         if (!NT_SUCCESS(Status))
         {
             DxgkpReleasePresentEntry(&Entry);
@@ -1533,7 +1534,7 @@ DxgkpPresent(
             DxgkpReleasePresentEntry(&Entry);
             return Status;
         }
-        if (Entry.Type == DxgkPresentTypeFlip &&
+        if (Entry.Type == DxgkPresentTypeFlip && !Flip &&
             Entry.SourceAllocation->PrimaryVidPnSourceId != D3DDDI_ID_UNINITIALIZED &&
             Entry.SourceAllocation->PrimaryVidPnSourceId != Entry.VidPnSourceId)
         {
@@ -1751,6 +1752,16 @@ DxgkpPresent(
             DxgkpReleasePresentEntry(&Entry);
             return STATUS_GRAPHICS_PRESENT_OCCLUDED;
         }
+        if (!DxgkpFlipAccepted(Adapter, Flip, FALSE))
+        {
+            Status = DxgkpCheckWindowFlip(Adapter, &Entry);
+            if (!NT_SUCCESS(Status))
+            {
+                DxgkpReleasePresentEntry(&Entry);
+                return Status;
+            }
+            (VOID)DxgkpFlipAccepted(Adapter, Flip, TRUE);
+        }
         Status = ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Flip->Frame.Released, EVENT_MODIFY_STATE,
                                            *ExEventObjectType, UserMode, (PVOID *)&Entry.FlipReleased, NULL);
         if (!NT_SUCCESS(Status))
@@ -1809,7 +1820,7 @@ DxgkpFlipSubmit(const RXGK_FLIP_REQUEST *Request)
     if (!NT_SUCCESS(Status))
         return Status;
     ASSERT(Present.FlipInterval >= D3DDDI_FLIPINTERVAL_ONE);
-    ASSERT(Present.FlipInterval == Request->Frame.Interval);
+    ASSERT(!Request->Frame.Interval || Present.FlipInterval == Request->Frame.Interval);
     return DxgkpPresent(&Present, sizeof(Present), NULL, 0, RXGK_PRESENT_HDR_METADATA_UNCHANGED, NULL, Request);
 }
 

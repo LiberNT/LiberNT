@@ -1111,6 +1111,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWM_GPU_INITIALIZE_RESULT InitializeResult;
     DWM_SETTINGS Settings = {DWM_EFFECT_ALL, FALSE, DwmGpuComposeIsActive};
     BOOL forceFull = TRUE;
+    BOOL fading;
     BOOL backdropStale = TRUE;
     BOOL pointerChanged;
     ULONG screenRead = 0;
@@ -1381,13 +1382,6 @@ DwmComposeLoop(HANDLE hStopEvent)
         DptEnd(&g_DwmPresentTrace, FetchTrace, st >= 0, 0);
         DwmStatCounter(&statFetchEnd);
         g_frameFetchTicks = (ULONGLONG)(statFetchEnd.QuadPart - statFetchStart.QuadPart);
-        if (st == STATUS_PENDING)
-        {
-            HANDLE WaitHandles[2] = {hStopEvent, hWake};
-            if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0)
-                break;
-            continue;
-        }
         if (st == STATUS_ACCESS_DENIED)
         {
             DwmLog("DWM: composition was detached; attaching again\n");
@@ -1459,7 +1453,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                 forceFull = TRUE;
         }
         DwmGhostIntake(hdr);
-        if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))
+        fading = DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress);
+        if (fading)
             forceFull = TRUE;
         DwmRememberStack(wins, hdr->Count);
         if (DwmShadowConfigure(hdcScreen, hdr->Shadow))
@@ -1932,6 +1927,17 @@ DwmComposeLoop(HANDLE hStopEvent)
                     DptEnd(&g_DwmPresentTrace, AckTrace, TRUE, 0);
                 }
 
+                if (hdr->FlipDirect)
+                {
+                    RECT Direct = {hdr->FlipL, hdr->FlipT, hdr->FlipR, hdr->FlipB};
+
+                    OffsetRect(&Direct, -g_originX, -g_originY);
+                    DwmGpuComposeDirectOutput(&Direct);
+                }
+                else
+                {
+                    DwmGpuComposeDirectOutput(NULL);
+                }
                 gpuResult = gpuFrame ? DwmGpuComposeEnd() :
                             gpuStale ? DwmGpuComposeRetry() : DwmGpuComposeAbort();
                 if (FrameTrace.Epoch)
@@ -1947,7 +1953,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (gpuResult == DWM_GPU_COMPLETE)
                 {
-                    DwmObserveFlip(hdr, wins, g_pointer.Composed && hdr->PointerHandle, dcompAnimating || dcompChanged);
+                    DwmObserveFlip(hdr, wins, g_pointer.Composed && hdr->PointerHandle ? &g_pointer.Rect : NULL, dcompAnimating || dcompChanged || fading);
                     NtUserCallOneParam(DWM_PRESENTED_FRAME, DWM_ROUTINE_PRESENTED);
                     if (screenMirrorNeeded == 0 && screenCaptureProbes < 16)
                     {

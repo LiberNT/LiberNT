@@ -16101,6 +16101,9 @@ DxgkAdapterStart(
                     Adapter->FlipCaps.FlipImmediateMmIo =
                         DxgkPresentCoreFlipImmediateMmIo((BOOLEAN)Caps->FlipCaps.FlipImmediateMmIo, Caps->WDDMVersion);
                     ASSERT(Adapter->FlipCaps.FlipImmediateMmIo || !Caps->FlipCaps.FlipImmediateMmIo);
+                    DXGKRNL_ERR("Direct display: %lu sources, independent flip %u, flip on v-sync %u, flip at once %u, planes %u of %lu\n",
+                                Adapter->NumberOfVideoPresentSources, Caps->FlipCaps.FlipIndependent, Caps->FlipCaps.FlipOnVSyncMmIo,
+                                Caps->FlipCaps.FlipImmediateMmIo, Caps->SupportMultiPlaneOverlay, (ULONG)Caps->MaxOverlayPlanes);
                     if (DxgkCapsCoreInterfaceVersionAtLeast(Adapter->MiniportContext->InitData.s.Version, DXGK_CAPS_CORE_LEVEL_WDDM_1_3))
                     {
                         Adapter->SupportMultiPlaneOverlay = Caps->SupportMultiPlaneOverlay;

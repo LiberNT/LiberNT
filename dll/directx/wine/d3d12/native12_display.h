@@ -26,9 +26,9 @@ static inline D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS Native12Optimization(UINT Bas
     return (D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS)Base;
 }
 
-static inline BOOL Native12PrimaryAllocation(UINT Count, BOOL Primary, UINT Source)
+static inline BOOL Native12PrimaryAllocation(UINT Count, BOOL Primary)
 {
-    return Count == 1 && Primary && Source == 0;
+    return Count == 1 && Primary;
 }
 
 typedef struct _NATIVE12_DISPLAY_REQUEST
@@ -68,7 +68,7 @@ static inline void Native12RecordDisplay(NATIVE12_DISPLAY_LIST *List, HANDLE Ide
     {
         if (Request->Identity != Identity) continue;
         Request->Primary = !Request->Received && !Info->Flags.Stereo &&
-                           Native12PrimaryAllocation(Count, Info->Flags.Primary, Info->VidPnSourceId) ? Info->hAllocation : 0;
+                           Native12PrimaryAllocation(Count, Info->Flags.Primary) ? Info->hAllocation : 0;
         Request->Received = TRUE;
         break;
     }

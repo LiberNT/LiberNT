@@ -43,18 +43,11 @@ static inline DXGI_FORMAT NativeFlipFormat(const D3DKMT_DISPLAYMODE *Mode)
     }
 }
 
+/* A game often creates its chain before it makes the window cover the monitor; win32k checks the window for every frame */
 static inline BOOL NativeFlipFits(HWND Window, const RECT *Bounds, const DXGI_SWAP_CHAIN_DESC1 *Desc)
 {
-    RECT Frame, Client;
-    LONG Style = GetWindowLongW(Window, GWL_STYLE);
-    if (!(Style & WS_VISIBLE) || (Style & (WS_CHILD | WS_MINIMIZE | WS_CAPTION | WS_THICKFRAME)) ||
-        (GetWindowLongW(Window, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE)))
-        return FALSE;
-    return GetWindowRect(Window, &Frame) && GetClientRect(Window, &Client) &&
-           Frame.left == Bounds->left && Frame.top == Bounds->top &&
-           Frame.right == Bounds->right && Frame.bottom == Bounds->bottom &&
-           Client.right == Frame.right - Frame.left && Client.bottom == Frame.bottom - Frame.top &&
-           Desc->Width == (UINT)Client.right && Desc->Height == (UINT)Client.bottom;
+    return !(GetWindowLongW(Window, GWL_STYLE) & WS_CHILD) &&
+           Desc->Width == (UINT)(Bounds->right - Bounds->left) && Desc->Height == (UINT)(Bounds->bottom - Bounds->top);
 }
 
 static inline BOOL NativeFlipOutput(HWND Window, const LUID *Render, BOOL *Foreign,
@@ -70,7 +63,7 @@ static inline BOOL NativeFlipOutput(HWND Window, const LUID *Render, BOOL *Forei
     CopyMemory(Open.DeviceName, Info.szDevice, sizeof(Info.szDevice));
     if (D3DKMTOpenAdapterFromGdiDisplayName(&Open) < 0) return FALSE;
     *Foreign = Open.AdapterLuid.LowPart != Render->LowPart || Open.AdapterLuid.HighPart != Render->HighPart;
-    Eligible = !*Foreign && Open.VidPnSourceId == 0;
+    Eligible = !*Foreign;
     if (Eligible && Desc && NativeFlipFits(Window, &Info.rcMonitor, Desc))
     {
         D3DKMT_ADAPTERTYPE Type = {{{0}}};
@@ -84,8 +77,9 @@ static inline BOOL NativeFlipOutput(HWND Window, const LUID *Render, BOOL *Forei
         Query.Type = KMTQAITYPE_CURRENTDISPLAYMODE;
         Query.pPrivateDriverData = Mode;
         Query.PrivateDriverDataSize = sizeof(*Mode);
+        Mode->VidPnSourceId = Open.VidPnSourceId;
         Eligible = Eligible && D3DKMTQueryAdapterInfo(&Query) == STATUS_SUCCESS &&
-                   Mode->VidPnSourceId == 0 && NativeFlipFormat(&Mode->DisplayMode) != DXGI_FORMAT_UNKNOWN &&
+                   Mode->VidPnSourceId == Open.VidPnSourceId && NativeFlipFormat(&Mode->DisplayMode) != DXGI_FORMAT_UNKNOWN &&
                    NativeFlipPlaneFormat(Desc->Format) &&
                    Mode->DisplayMode.Width == Desc->Width && Mode->DisplayMode.Height == Desc->Height;
         if (Eligible && NativeFlipFormat(&Mode->DisplayMode) != Desc->Format)

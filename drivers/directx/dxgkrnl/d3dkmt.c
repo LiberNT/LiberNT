@@ -15091,7 +15091,7 @@ DxgkpDispatchBufferedIoctlWorker(
                 return STATUS_ACCESS_DENIED;
             if (InputLength != sizeof(*Request) || !Request || OutputLength)
                 return STATUS_INFO_LENGTH_MISMATCH;
-            if (DxgkDisableIndependentFlip || Request->Source || !Request->Generation || !Request->Revision)
+            if (DxgkDisableIndependentFlip || !Request->Generation || !Request->Revision)
                 return STATUS_NOT_SUPPORTED;
             if (Request->Action == RXGK_FLIP_SUBMIT)
                 return DxgkpFlipSubmit(Request);

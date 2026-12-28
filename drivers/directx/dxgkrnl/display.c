@@ -4562,8 +4562,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                 InterlockedExchange64(&Adapter->ScanoutSourceSize[SourceId], Size);
                 InterlockedExchange(&Adapter->ScanoutSourceFormat[SourceId], Format);
                 InterlockedIncrement64(&Adapter->ScanoutModeSetGeneration[SourceId]);
-                if (!SourceId)
-                    DxgkpFlipStop(Adapter);
+                DxgkpFlipStop(Adapter, SourceId);
             }
         }
     }

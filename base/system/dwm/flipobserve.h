@@ -9,16 +9,16 @@
 #include <libernt/dwmflip.h>
 
 static const char *
-DwmFlipRefusal(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Top, BOOL Pointer, BOOL DCompBusy)
+DwmFlipRefusal(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Top, const RECT *Pointer, BOOL DCompBusy)
 {
     const ULONG Required = DWM_WINDOW_ACTIVE | DWM_WINDOW_DX_RETAINED;
     const ULONG Excluded = DWM_WINDOW_SHAPED | DWM_WINDOW_DX_CLIPPED | DWM_WINDOW_DX_UNSCALED |
                            DWM_WINDOW_DX_PREMULTIPLIED_ALPHA | DWM_WINDOW_PREMULTIPLIED_ALPHA |
                            DWM_WINDOW_FRAME_ALPHA | DWM_LWA_COLORKEY | DWM_WINDOW_NC_SHADOW;
-    ULONG Width = Frame->ScreenW, Height = Frame->ScreenH;
+    ULONG Width = Frame->FlipR - Frame->FlipL, Height = Frame->FlipB - Frame->FlipT;
 
-    if (Frame->Displays != 1) return "multiple displays";
-    if (Pointer) return "composed pointer";
+    if (Pointer && Pointer->left < (LONG)Frame->FlipR && Pointer->right > (LONG)Frame->FlipL &&
+        Pointer->top < (LONG)Frame->FlipB && Pointer->bottom > (LONG)Frame->FlipT) return "composed pointer";
     if (Frame->ScreenReadRequest) return "capture";
     if (DCompBusy || Frame->ChromeRequest || Frame->ClosedCount || Frame->DCompPending) return "desktop changes";
     if (!Top->DxGlobalShare || !Top->WindowHandle) return "missing shared frame";
@@ -31,7 +31,7 @@ DwmFlipRefusal(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Top, BOOL Pointer, 
     if (Top->DxFormat != DWM_DX_FORMAT_B8G8R8A8_UNORM && Top->DxFormat != DWM_DX_FORMAT_R8G8B8A8_UNORM &&
         Top->DxFormat != DWM_DX_FORMAT_R10G10B10A2_UNORM) return "format";
     if (Top->DxRotation > DWM_DX_ROTATION_IDENTITY) return "rotation";
-    if (Top->x || Top->y || Top->cx != (LONG)Width || Top->cy != (LONG)Height) return "window bounds";
+    if (Top->x != Frame->FlipL || Top->y != Frame->FlipT || Top->cx != (LONG)Width || Top->cy != (LONG)Height) return "window bounds";
     if (Top->ClientX || Top->ClientY || Top->DxClientX || Top->DxClientY ||
         Top->ClientWidth != (LONG)Width || Top->ClientHeight != (LONG)Height) return "client bounds";
     if (Top->DxWidth != Width || Top->DxHeight != Height || Top->DxDrawWidth != Width || Top->DxDrawHeight != Height)
@@ -42,7 +42,7 @@ DwmFlipRefusal(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Top, BOOL Pointer, 
 }
 
 static void
-DwmObserveFlip(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Windows, BOOL Pointer, BOOL DCompBusy)
+DwmObserveFlip(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Windows, const RECT *Pointer, BOOL DCompBusy)
 {
     static const char *Last;
     static ULONGLONG Window;
@@ -51,8 +51,8 @@ DwmObserveFlip(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Windows, BOOL Point
     const DWM_WIN *Top;
     const char *Reason;
 
-    if (!Frame->Count) return;
-    Top = &Windows[Frame->Count - 1];
+    if (!Frame->FlipWindow || Frame->FlipWindow > Frame->Count || Frame->FlipDirect) return;
+    Top = &Windows[Frame->FlipWindow - 1];
     if (!Top->DxUpdateId) return;
     Reason = DwmFlipRefusal(Frame, Top, Pointer, DCompBusy);
     if (!Reason)

@@ -215,7 +215,8 @@ NTSTATUS DxgkpFlipSubmit(const RXGK_FLIP_REQUEST *Request);
 BOOLEAN DxgkpFlipAdmit(PDXGKRNL_ADAPTER Adapter, struct _DXGKRNL_PRESENT_ENTRY *Frame, const RXGK_FLIP_REQUEST *Request);
 BOOLEAN DxgkpFlipReserve(PDXGKRNL_ADAPTER Adapter, struct _DXGKRNL_PRESENT_ENTRY *Frame);
 VOID DxgkpFlipComplete(PDXGKRNL_ADAPTER Adapter, struct _DXGKRNL_PRESENT_ENTRY *Frame, BOOLEAN Latched, BOOLEAN Uncertain, BOOLEAN Reliable);
-VOID DxgkpFlipStop(PDXGKRNL_ADAPTER Adapter);
+BOOLEAN DxgkpFlipAccepted(PDXGKRNL_ADAPTER Adapter, const RXGK_FLIP_REQUEST *Request, BOOLEAN Accept);
+VOID DxgkpFlipStop(PDXGKRNL_ADAPTER Adapter, D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
 
 /* Device == NULL identifies CDD backing-only work. Program == TRUE owns a
  * programming lease until ReleaseScanoutLease; FALSE owns no lease. */

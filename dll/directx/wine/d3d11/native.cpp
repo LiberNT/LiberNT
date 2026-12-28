@@ -10133,7 +10133,8 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture, const DWM_DX_DIRTY &d
     else
     {
         RXGK_PRIMARY_FRAME frame = {};
-        HANDLE event = ScanoutDone(shared, &frame.Slot);
+        /* TODO: show the newest of these frames directly; one at a time they would wait for the display */
+        HANDLE event = interval ? ScanoutDone(shared, &frame.Slot) : NULL;
         if (event)
         {
             frame.Set = primaries;
@@ -10466,6 +10467,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested,
     BOOL display = window && !device->software_render &&
             NativeFlipOutput(window, &device->adapter_luid, &cross_adapter, candidate ? &requested : NULL, &mode) &&
             NativeOptionalPrimary(&optional, &mode.DisplayMode, requested.Format);
+    optional.VidPnSourceId = mode.VidPnSourceId;
     for (UINT i = 0; i < requested.BufferCount;)
     {
         ID3D11Texture2D *texture = NULL;

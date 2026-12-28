@@ -668,6 +668,7 @@ static volatile LONG   g_ScreenReadServed = 0;
 static DWM_SCREEN_COPY g_ScreenCopy;
 static DWM_SCREEN_COPY g_ChromeCopy;
 static VOID IntCompositionDropOldChrome(VOID);
+static LIST_ENTRY g_ChromeReads = { &g_ChromeReads, &g_ChromeReads };
 /* Waited on with a timeout, so its wait list is touched outside the session: nonpaged pool, not session data */
 static PKEVENT         g_ScreenReadEvent = NULL;
 /* The attached compositor process: every DWM entry point is rejected for
@@ -1193,6 +1194,7 @@ IntCompositionIdleDxPublication(_Inout_ DWM_DX_PUBLICATION *Publication)
     }
 }
 
+static ULONG g_DwmClosedCount;
 #include "independentflip.h"
 
 /* Wake dwm after marking damage (no-op when no dwm is attached). */
@@ -1216,7 +1218,8 @@ IntCompositionPointerChanged(VOID)
         {
             ASSERT(UserIsEnteredExclusive());
             ++g_Flip.Stats.Pointers;
-            IntFlipEvent();
+            if (IntFlipPointerOver(&g_Flip.Monitor))
+                IntFlipEvent();
         }
         IntCompositionDwmWake();
     }
@@ -1264,7 +1267,6 @@ typedef struct _DWM_FLUSH_TARGET
 
 static LIST_ENTRY g_DwmFlushWaiters = { &g_DwmFlushWaiters, &g_DwmFlushWaiters };
 static DWM_CLOSED_WINDOW g_DwmClosed[DWM_MAX_CLOSED_WINDOWS];
-static ULONG g_DwmClosedCount;
 static ULONGLONG g_DwmFrameIssued;
 static ULONGLONG g_DwmFramePresented;
 /* dwm's last present found its output occluded: it pulls no frames until the output returns. */
@@ -1889,6 +1891,24 @@ IntCompositionFind(_In_ PWND Wnd)
             return &g_Redirects[i];
     }
     return NULL;
+}
+
+/* Whether dwm gets the window with a frame */
+static BOOL
+IntCompositionHasPicture(_In_opt_ REDIRECT_ENTRY *Entry, _In_ PWND Wnd)
+{
+    ULONG Targets = IntDCompositionQueryWindowTargets(Wnd);
+
+    if (Entry == NULL)
+        return Targets != 0;
+    if (IntCompositionLayeredWithoutPicture(Entry, Wnd))
+        return FALSE;
+    if (!IntCompositionHasNoRedirectionBitmap(Wnd))
+        return Entry->Redirect.cx > 0 && Entry->Redirect.cy > 0;
+    return Wnd->rcWindow.right > Wnd->rcWindow.left && Wnd->rcWindow.bottom > Wnd->rcWindow.top &&
+           (Targets != 0 || IntCompositionWindowHasFrame(Wnd) || (Entry->BlurFlags & DWM_BLUR_ENABLE) != 0 ||
+            IntCompositionEffectiveBackdropType(Wnd) != 0 ||
+            (Entry->Redirect.DxGlobalShare != 0 && Entry->Redirect.DxPublishedUpdateId != 0));
 }
 
 static REDIRECT_ENTRY *
@@ -2762,7 +2782,6 @@ typedef struct _DWM_CHROME_READ
 
 #define DWM_CHROME_KEEP_TIME (1000 * 10000ULL)
 
-static LIST_ENTRY g_ChromeReads = { &g_ChromeReads, &g_ChromeReads };
 static ULONGLONG g_ChromeSequence;
 static DWM_CHROME_PICTURE *g_ChromeKept;
 
@@ -4200,6 +4219,7 @@ IntCompositionOnDisplayChangeBegin(VOID)
         return;
 
     IntFlipEvent();
+    RtlZeroMemory(&g_Flip.Refused, sizeof(g_Flip.Refused));
     for (i = 0; i < g_RedirectHighWater; i++)
     {
         REDIRECT_ENTRY *e = &g_Redirects[i];
@@ -5344,6 +5364,7 @@ IntCompositionExportDxLayer(
 NTSTATUS
 IntCompositionDwmGetFrame(_In_ PVOID pUser)
 {
+    ULONG FlipRetry;
     DWM_FRAME_HEADER Frame;
     DWM_FRAME_HEADER Input = {0};
     static PWND s_stack[DWM_MAX_WINDOWS];
@@ -5359,6 +5380,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     BOOL AnimRunning = FALSE;
     BOOL ResizeOnly;
     BOOL PositionDamageValid;
+    BOOLEAN Direct;
     RECTL PositionDamage;
     RECTL rcDmg = {0, 0, 0, 0};
     RECTL rcContent = {0, 0, 0, 0};
@@ -5386,8 +5408,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         return STATUS_INVALID_PARAMETER;
     if (Input.BufBytes < DWM_FRAME_BYTES)
         return STATUS_BUFFER_TOO_SMALL;
-    if (IntFlipSleeping())
-        return STATUS_PENDING;
+    IntFlipRecheck();
     if (IntCompositionHeld())
     {
         IntCompositionScreenReadServed(Input.ScreenReadServed);
@@ -5488,6 +5509,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         if (IntCompositionIsCompositable(pwndChild))
             s_stack[n++] = pwndChild;
     }
+    Direct = IntFlipStays(&Frame, s_stack, n);
 
     /* A D3D present may have written a CDD redirection bitmap through the
      * GPU after GDI last touched it. Complete those writes and make their
@@ -5551,31 +5573,12 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             IntCompositionOnWindowCreate(w);
             e = IntCompositionFind(w);
         }
-        if (e == NULL)
+        if (e == NULL || (Direct && (ULONG_PTR)UserHMGetHandle(w) == g_Flip.Window))
             continue;
-        if (IntCompositionLayeredWithoutPicture(e, w))
+        if (!IntCompositionHasPicture(e, w))
             continue;
         NoRedirection = IntCompositionHasNoRedirectionBitmap(w);
         ASSERT(!NoRedirection || IntCompositionFrontStateAbsent(&e->Redirect));
-        if (NoRedirection)
-        {
-            BOOLEAN HasFrame = IntCompositionWindowHasFrame(w);
-            BOOLEAN HasBackdrop = (e->BlurFlags & DWM_BLUR_ENABLE) != 0 ||
-                                  IntCompositionEffectiveBackdropType(w) != 0;
-
-            if (w->rcWindow.right <= w->rcWindow.left ||
-                w->rcWindow.bottom <= w->rcWindow.top ||
-                (DCompFlags == 0 && !HasFrame && !HasBackdrop &&
-                 (e->Redirect.DxGlobalShare == 0 ||
-                  e->Redirect.DxPublishedUpdateId == 0)))
-            {
-                continue;
-            }
-        }
-        else if (e->Redirect.cx <= 0 || e->Redirect.cy <= 0)
-        {
-            continue;
-        }
         if (w->style & WS_MINIMIZE)
         {
             PWND Desktop = UserGetInputDesktopWindow();
@@ -6403,6 +6406,9 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     if (g_DwmClosedCount != 0)
         Frame.Dirty = 1;
     ASSERT(Frame.IdleRetryMs == 0 || InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) != FALSE);
+    FlipRetry = IntFlipRetry();
+    if (FlipRetry && (!Frame.IdleRetryMs || FlipRetry < Frame.IdleRetryMs))
+        Frame.IdleRetryMs = FlipRetry;
     /* The damage was on no shown window: dwm's copy still shows the screen and answers the read */
     if (Frame.ScreenReadRequest != 0 && Frame.Dirty == 0 &&
         DwmScreenCopyIsCurrent(&g_ScreenCopy))
@@ -6434,6 +6440,9 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     Frame.ShapeRectCount = shapeRectCount;
     OutputBytes = shapeRectCount != 0 ? DWM_SHAPERECTARRAY_BASE + shapeRectCount * sizeof(RECTL) :
                                         DWM_BLURRECTARRAY_BASE + blurRectCount * sizeof(RECTL);
+
+    if (!Direct)
+        IntFlipChoose(&Frame, s_stack, n);
 
     _SEH2_TRY
     {
