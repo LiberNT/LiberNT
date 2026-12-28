@@ -160,7 +160,7 @@ static void TestForegroundProcess(void)
             RunChild(s_Languages[i]);
         }
 
-        hThread = CreateThread(NULL, 0, ThreadProc, ahkl, 0, NULL);
+        hThread = CreateThread(NULL, 0, ThreadProc, static_cast<LPVOID>(ahkl), 0, NULL);
         ok(hThread != NULL, "CreateThread failed\n");
         WaitAndDispatch(hThread);
         CloseHandle(hThread);
