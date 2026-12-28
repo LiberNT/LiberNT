@@ -13,6 +13,7 @@
 #define TARGET_BASE 4356
 #define SOURCES 4
 #define OUTPUTS 2
+#define CARD_OUTPUTS 3
 
 /* How a driver answers DxgkDdiEnumVidPnCofuncModality for several outputs */
 typedef enum _DRIVER_KIND
@@ -41,7 +42,8 @@ typedef struct _TIMED_OUTPUT
 /* What a set mode on one source does not get through */
 typedef enum _SET_FAILURE { SetWorks, DriverRefuses, DriverFails, NoPrimary, NoScanOut, MonitorArrives } SET_FAILURE;
 
-static const D3DKMDT_2DREGION MonitorSize[OUTPUTS] = { { 1024, 600 }, { 3840, 2160 } };
+static const D3DKMDT_2DREGION MonitorSize[CARD_OUTPUTS] = { { 1024, 600 }, { 3840, 2160 }, { 1920, 1200 } };
+static ULONG Outputs = OUTPUTS;
 static DRIVER_KIND Kind;
 static RASTERS Rasters;
 static BOOLEAN Portrait, TurnsOver, RefusesSmall;
@@ -53,8 +55,8 @@ static struct _PRIMARY { DXGKVMM_ALLOCATION Allocation; DXGKVMM_RESOURCE Resourc
 static NTSTATUS PinnedAnswer = STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
 static ULONG FirstTarget, Timed;
 static TIMED_OUTPUT TimedOutput[DXGKP_MAX_PATHS];
-static DXGK_PATH_UPDATE Update[OUTPUTS];
-static DXGK_CONNECTION_STATUS LinkAnswer[OUTPUTS];
+static DXGK_PATH_UPDATE Update[CARD_OUTPUTS];
+static DXGK_CONNECTION_STATUS LinkAnswer[CARD_OUTPUTS];
 static LONG Calls, Transactions;
 static DXGKRNL_ADAPTER Adapter;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
@@ -104,7 +106,7 @@ DxgkVidMmCreateAllocation(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE Device, DXGK_ALLOC
 {
     ULONG i;
 
-    HOST_CHECK(Source == 1);
+    HOST_CHECK(Source != 0 && Source < Outputs);
     if (Failure == NoPrimary)
         return STATUS_INSUFFICIENT_RESOURCES;
     for (i = 0; Primary[i].Used; i++);
@@ -164,7 +166,7 @@ DxgkpVidMmDestroyResourceWrapper(PDXGKRNL_ADAPTER a, PDXGKVMM_RESOURCE Resource)
 NTSTATUS
 DxgkPresentScanOutSourcePrimary(PDXGKRNL_ADAPTER a, PDXGKVMM_ALLOCATION Allocation, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, ULONG Width, ULONG Height)
 {
-    HOST_CHECK(Source == 1);
+    HOST_CHECK(Source != 0 && Source < Outputs);
     if (Failure == NoScanOut)
     {
         Failure = SetWorks;
@@ -411,21 +413,21 @@ StartAdapter(BOOLEAN Committed)
 }
 
 static PDXGKP_VIDPN
-NewVidPn(ULONG Paths, const ULONG *Outputs, BOOLEAN KnownMonitors, BOOLEAN Pinned)
+NewVidPn(ULONG Paths, const ULONG *PathOutputs, BOOLEAN KnownMonitors, BOOLEAN Pinned)
 {
     const D3DKMDT_2DREGION Default = { 1920, 1080 };
-    PDXGKP_VIDPN v = DxgkpAllocateVidPn(&Adapter, OUTPUTS);
+    PDXGKP_VIDPN v = DxgkpAllocateVidPn(&Adapter, Outputs);
     ULONG i;
 
     v->NumSources = SOURCES;
-    v->NumTargets = OUTPUTS;
+    v->NumTargets = Outputs;
     v->NumPaths = Paths;
     for (i = 0; i < SOURCES; i++)
     {
         v->SourceModeSets[i] = DxgkpAllocateSourceModeSet(v, i);
         ListSources(v->SourceModeSets[i], Default);
     }
-    for (i = 0; i < OUTPUTS; i++)
+    for (i = 0; i < Outputs; i++)
     {
         PDXGKP_MONITOR_SOURCE_MODESET Set = DxgkpAllocateMonitorModeSet(v, TARGET_BASE + i);
 
@@ -441,11 +443,11 @@ NewVidPn(ULONG Paths, const ULONG *Outputs, BOOLEAN KnownMonitors, BOOLEAN Pinne
     for (i = 0; i < Paths; i++)
     {
         v->Paths[i].VidPnSourceId = i;
-        v->Paths[i].VidPnTargetId = TARGET_BASE + Outputs[i];
+        v->Paths[i].VidPnTargetId = TARGET_BASE + PathOutputs[i];
         v->Paths[i].ContentTransformation.Scaling = Pinned ? D3DKMDT_VPPS_IDENTITY : D3DKMDT_VPPS_UNPINNED;
         v->Paths[i].ContentTransformation.Rotation = Pinned ? D3DKMDT_VPPR_IDENTITY : D3DKMDT_VPPR_UNPINNED;
         if (Pinned)
-            ListSources(v->SourceModeSets[i], MonitorSize[Outputs[i]]);
+            ListSources(v->SourceModeSets[i], MonitorSize[PathOutputs[i]]);
     }
     return v;
 }
@@ -942,7 +944,7 @@ VOID DxgkNotifyDesktopDisplaysAdded(VOID) { }
 LONG DxgkPresentGetFrameCount(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source) { return 1; }
 BOOLEAN DxgkpBootLogHoldsDisplay(VOID) { return TRUE; }
 
-static DXGK_CHILD_PDO_EXTENSION Child[OUTPUTS];
+static DXGK_CHILD_PDO_EXTENSION Child[CARD_OUTPUTS];
 
 /* The saved orders: a version, then 8 orders of a count and 16 outputs */
 #define ORDER_ULONGS 17
@@ -1057,7 +1059,7 @@ StartCard(ULONG First, BOOLEAN Both, LONG OffDesktop)
         RtlInitUnicodeString(&Adapter.DeviceRegistryPath, AdapterKey);
     Adapter.VidPn = NewVidPn(0, NULL, TRUE, FALSE);
     RtlZeroMemory(Child, sizeof(Child));
-    for (i = 0; i < OUTPUTS; i++)
+    for (i = 0; i < Outputs; i++)
     {
         Child[i].Present = TRUE;
         Child[i].Descriptor.ChildDeviceType = TypeVideoOutput;
@@ -1277,6 +1279,90 @@ RestartWithOutputs(VOID)
     HasRegistry = FALSE;
 }
 
+static VOID
+CheckOrder(PCSTR Case, ULONG First, ULONG Second, ULONG Third)
+{
+    HOST_CHECK_MSG(OutputOf(0) == First && OutputOf(1) == Second && OutputOf(2) == Third,
+                   "%s: the sources are on outputs %d, %d and %d, expected %d, %d and %d", Case,
+                   OutputOf(0), OutputOf(1), OutputOf(2), First, Second, Third);
+}
+
+/* One monitor leaves; the others stay in order, and it returns to its source */
+static VOID
+LeaveAndReturn(PCSTR Case, const ULONG *Output)
+{
+    ULONG i;
+
+    for (i = 0; i < CARD_OUTPUTS; i++)
+    {
+        Connect(Output[i], FALSE);
+        Rebuild();
+        CheckOrder(Case, Output[i == 0], Output[i == 2 ? 1 : 2], MAXULONG);
+        Connect(Output[i], TRUE);
+        Rebuild();
+        CheckOrder(Case, Output[0], Output[1], Output[2]);
+    }
+}
+
+/* A monitor that comes or goes does not make the others change places */
+static VOID
+ThreeOutputs(VOID)
+{
+    static const ULONG Orders[][CARD_OUTPUTS] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+    ULONG Order, Return, i;
+    LONG OffDesktop;
+
+    Kind = AnySource;
+    Outputs = CARD_OUTPUTS;
+    HasRegistry = TRUE;
+    for (Order = 0; Order < RTL_NUMBER_OF(Orders); Order++)
+    {
+        const ULONG *Output = Orders[Order];
+
+        for (OffDesktop = 0; OffDesktop < 3; OffDesktop++)
+        {
+            RtlZeroMemory(&Registry, sizeof(Registry));
+            StartCard(Output[0], FALSE, 0);
+            Connect(Output[1], TRUE);
+            Rebuild();
+            CheckOrder("two monitors", Output[0], Output[1], MAXULONG);
+            SetOffDesktop(OffDesktop);
+            Connect(Output[2], TRUE);
+            Rebuild();
+            CheckOrder("a third monitor", OffDesktop == 1 ? MAXULONG : Output[0], OffDesktop == 2 ? MAXULONG : Output[1], Output[2]);
+            SetOffDesktop(0);
+            CheckOrder("all on", Output[0], Output[1], Output[2]);
+            StopCard("a third monitor");
+        }
+
+        /* After a new start, whatever the order the monitors are found in */
+        for (Return = 0; Return < RTL_NUMBER_OF(Orders); Return++)
+        {
+            StartCard(Orders[Return][0], FALSE, 0);
+            for (i = 1; i < CARD_OUTPUTS; i++)
+            {
+                Connect(Orders[Return][i], TRUE);
+                Rebuild();
+            }
+            CheckOrder("a new start", Output[0], Output[1], Output[2]);
+            LeaveAndReturn("a new start", Output);
+            for (i = 0; i < CARD_OUTPUTS; i++)
+                Connect(i, FALSE);
+            Rebuild();
+            for (i = 0; i < CARD_OUTPUTS; i++)
+            {
+                Connect(Orders[Return][i], TRUE);
+                Rebuild();
+            }
+            CheckOrder("all return", Output[0], Output[1], Output[2]);
+            LeaveAndReturn("all return", Output);
+            StopCard("a new start");
+        }
+    }
+    HasRegistry = FALSE;
+    Outputs = OUTPUTS;
+}
+
 int
 main(void)
 {
@@ -1289,6 +1375,7 @@ main(void)
     LostLinks();
     KeepOutputs();
     RestartWithOutputs();
+    ThreeOutputs();
     for (Kind = ListsOneOutput; Kind <= AnySource; Kind++)
     {
         for (Rasters = PlainFirst; Rasters <= BlankedOnly; Rasters++)

@@ -348,6 +348,40 @@ static VOID DxgkHotPlugWorkTestOutputOrder(VOID)
     ok_eq_pointer(DxgkHotPlugWorkCoreFindOutputOrder(Orders, &Three), NULL);
 }
 
+static VOID DxgkHotPlugWorkTestNewOutputs(VOID)
+{
+    static const struct
+    {
+        DXGK_HOTPLUG_OUTPUT_ORDER InUse, Outputs, Expected;
+    } Cases[] =
+    {
+        { { 0 },             { 2, { 1, 2 } },    { 0 } },
+        { { 2, { 2, 1 } },   { 3, { 1, 2, 3 } }, { 2, { 2, 1 } } },
+        { { 1, { 3 } },      { 2, { 1, 3 } },    { 1, { 3 } } },
+        { { 1, { 4 } },      { 2, { 5, 7 } },    { 2, { 7, 5 } } },
+        { { 2, { 5, 6 } },   { 3, { 7, 6, 5 } }, { 3, { 7, 5, 6 } } },
+        { { 1, { 6 } },      { 2, { 5, 6 } },    { 2, { 6, 5 } } },
+        { { 2, { 1, 2 } },   { 0 },              { 0 } },
+    };
+    DXGK_HOTPLUG_OUTPUT_ORDER Orders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS], Order;
+    ULONG Index;
+
+    RtlZeroMemory(Orders, sizeof(Orders));
+    Orders[0].Count = 3;
+    Orders[0].Target[0] = 7;
+    Orders[0].Target[1] = 5;
+    Orders[0].Target[2] = 6;
+    Orders[1].Count = 2;
+    Orders[1].Target[0] = 6;
+    Orders[1].Target[1] = 5;
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); Index++)
+    {
+        DxgkHotPlugWorkCoreOrderOutputs(Orders, &Cases[Index].InUse, &Cases[Index].Outputs, &Order);
+        ok(RtlEqualMemory(&Order, &Cases[Index].Expected, sizeof(Order)), "case %lu: %lu outputs, %lu, %lu, %lu\n", Index,
+           Order.Count, Order.Target[0], Order.Target[1], Order.Target[2]);
+    }
+}
+
 static VOID DxgkHotPlugWorkTestSavedOrders(VOID)
 {
     static const DXGK_HOTPLUG_OUTPUT_ORDER Two = { 2, { 10, 11 } }, Swapped = { 2, { 11, 10 } }, Three = { 3, { 12, 11, 10 } };
@@ -386,6 +420,7 @@ START_TEST(DxgkHotPlugWork)
     DxgkHotPlugWorkTestSystemChoosesTopology();
     DxgkHotPlugWorkTestOutputOrder();
     DxgkHotPlugWorkTestSavedOrders();
+    DxgkHotPlugWorkTestNewOutputs();
     DxgkHotPlugWorkTestMonitorOnDetachedDisplay();
     DxgkHotPlugWorkTestMonitorDeparture();
     DxgkHotPlugWorkTestSourceLeavesDesktop();

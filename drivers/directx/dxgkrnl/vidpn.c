@@ -2500,8 +2500,7 @@ DxgkpSnapshotHotPlugMonitor(
     ULONG ConnectedCount = 0;
     BOOLEAN ConnectedDriven = FALSE;
     BOOLEAN Driven;
-    DXGK_HOTPLUG_OUTPUT_ORDER Outputs;
-    const DXGK_HOTPLUG_OUTPUT_ORDER *Order;
+    DXGK_HOTPLUG_OUTPUT_ORDER Outputs, Order;
 
     ASSERT(VidPn != NULL);
     RtlZeroMemory(Snapshot, sizeof(*Snapshot));
@@ -2530,7 +2529,7 @@ DxgkpSnapshotHotPlugMonitor(
             Outputs.Target[Outputs.Count++] = Child->Descriptor.ChildUid;
         }
     }
-    Order = DxgkHotPlugWorkCoreFindOutputOrder(Adapter->OutputOrders, &Outputs);
+    DxgkHotPlugWorkCoreOrderOutputs(Adapter->OutputOrders, &Adapter->OutputOrderInUse, &Outputs, &Order);
     for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
     {
         PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
@@ -2549,9 +2548,9 @@ DxgkpSnapshotHotPlugMonitor(
          * connected output rather than the last, so the choice is stable
          * across rebuilds instead of depending on child list order.
          */
-        if (Order != NULL)
+        if (Order.Count != 0)
         {
-            if (Child->Descriptor.ChildUid == Order->Target[0])
+            if (Child->Descriptor.ChildUid == Order.Target[0])
                 ConnectedChild = Child;
             continue;
         }
@@ -2589,7 +2588,7 @@ DxgkpSnapshotHotPlugMonitor(
             for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
             {
                 PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
-                ULONG Taken;
+                ULONG Taken, Rank, NextRank;
 
                 if (Child == ConnectedChild || !Child->Present || !Child->Connected ||
                     Child->EnumerationEpoch != Snapshot->ChildEnumerationEpoch ||
@@ -2606,13 +2605,10 @@ DxgkpSnapshotHotPlugMonitor(
                 }
                 if (Taken != Snapshot->ExtraCount)
                     continue;
-                if (Next == NULL ||
-                    (Order != NULL ? DxgkHotPlugWorkCoreOutputRank(Order, Child->Descriptor.ChildUid) <
-                                         DxgkHotPlugWorkCoreOutputRank(Order, Next->Descriptor.ChildUid) :
-                                     Child->ConnectSequence < Next->ConnectSequence))
-                {
+                Rank = DxgkHotPlugWorkCoreOutputRank(&Order, Child->Descriptor.ChildUid);
+                NextRank = Next != NULL ? DxgkHotPlugWorkCoreOutputRank(&Order, Next->Descriptor.ChildUid) : MAXULONG;
+                if (Next == NULL || Rank < NextRank || (Rank == NextRank && Child->ConnectSequence < Next->ConnectSequence))
                     Next = Child;
-                }
             }
             if (Next == NULL)
                 break;
@@ -4345,7 +4341,8 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     if (MonitorDeparted)
         Adapter->MonitorEventValid = FALSE;
     /* A source off the desktop keeps its output too */
-    if (CommitResult.VidPnCommitted && Snapshot->ExtraCount != 0 &&
+    Adapter->OutputOrderInUse.Count = 0;
+    if (CommitResult.VidPnCommitted && Snapshot->Connected &&
         CandidateObject->NumPaths == KeptPaths && OutputPaths == Snapshot->ExtraCount + 1)
     {
         DXGK_HOTPLUG_OUTPUT_ORDER Order;
@@ -4357,7 +4354,8 @@ DxgkpVidPnRebuildForHotPlugGeneration(
         Order.Target[0] = Snapshot->ChildUid;
         for (Extra = 0; Extra < Snapshot->ExtraCount; Extra++)
             Order.Target[1 + Extra] = Snapshot->Extra[Extra].ChildUid;
-        if (!RtlEqualMemory(&Adapter->OutputOrders[0], &Order, sizeof(Order)))
+        Adapter->OutputOrderInUse = Order;
+        if (Order.Count >= 2 && !RtlEqualMemory(&Adapter->OutputOrders[0], &Order, sizeof(Order)))
         {
             DxgkHotPlugWorkCoreRememberOutputOrder(Adapter->OutputOrders, &Order);
             Adapter->OutputOrdersChanged = TRUE;

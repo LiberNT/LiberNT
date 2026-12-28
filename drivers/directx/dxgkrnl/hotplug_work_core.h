@@ -128,29 +128,62 @@ FORCEINLINE ULONG DxgkHotPlugWorkCoreOutputRank(_In_ const DXGK_HOTPLUG_OUTPUT_O
     return MAXULONG;
 }
 
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreOrderContains(_In_ const DXGK_HOTPLUG_OUTPUT_ORDER *Order, _In_ const DXGK_HOTPLUG_OUTPUT_ORDER *Outputs)
+{
+    ULONG Index;
+
+    ASSERT(Outputs->Count <= DXGK_HOTPLUG_MAX_ORDER_OUTPUTS);
+    for (Index = 0; Index < Outputs->Count; Index++)
+    {
+        if (DxgkHotPlugWorkCoreOutputRank(Order, Outputs->Target[Index]) == MAXULONG)
+            return FALSE;
+    }
+    return TRUE;
+}
+
 /* The order last used with exactly these outputs, so each monitor returns to the source whose layout it had */
 FORCEINLINE const DXGK_HOTPLUG_OUTPUT_ORDER *DxgkHotPlugWorkCoreFindOutputOrder(
     _In_reads_(DXGK_HOTPLUG_MAX_OUTPUT_ORDERS) const DXGK_HOTPLUG_OUTPUT_ORDER *Orders,
     _In_ const DXGK_HOTPLUG_OUTPUT_ORDER *Outputs)
 {
-    ULONG Slot, Index;
+    ULONG Slot;
 
     ASSERT(Outputs->Count <= DXGK_HOTPLUG_MAX_ORDER_OUTPUTS);
     if (Outputs->Count < 2)
         return NULL;
     for (Slot = 0; Slot < DXGK_HOTPLUG_MAX_OUTPUT_ORDERS; Slot++)
     {
-        if (Orders[Slot].Count != Outputs->Count)
-            continue;
-        for (Index = 0; Index < Outputs->Count; Index++)
-        {
-            if (DxgkHotPlugWorkCoreOutputRank(&Orders[Slot], Outputs->Target[Index]) == MAXULONG)
-                break;
-        }
-        if (Index == Outputs->Count)
+        if (Orders[Slot].Count == Outputs->Count && DxgkHotPlugWorkCoreOrderContains(&Orders[Slot], Outputs))
             return &Orders[Slot];
     }
     return NULL;
+}
+
+/* Outputs never used together before stay in the order of the last desktop that had all of them, or else of the one in use;
+ * those that neither knows are left out */
+FORCEINLINE VOID DxgkHotPlugWorkCoreOrderOutputs(
+    _In_reads_(DXGK_HOTPLUG_MAX_OUTPUT_ORDERS) const DXGK_HOTPLUG_OUTPUT_ORDER *Orders,
+    _In_ const DXGK_HOTPLUG_OUTPUT_ORDER *InUse,
+    _In_ const DXGK_HOTPLUG_OUTPUT_ORDER *Outputs,
+    _Out_ PDXGK_HOTPLUG_OUTPUT_ORDER Order)
+{
+    const DXGK_HOTPLUG_OUTPUT_ORDER *Known = DxgkHotPlugWorkCoreFindOutputOrder(Orders, Outputs);
+    ULONG Slot, Index;
+
+    for (Slot = 0; Known == NULL && Slot < DXGK_HOTPLUG_MAX_OUTPUT_ORDERS; Slot++)
+    {
+        if (DxgkHotPlugWorkCoreOrderContains(&Orders[Slot], Outputs))
+            Known = &Orders[Slot];
+    }
+    if (Known == NULL)
+        Known = InUse;
+    RtlZeroMemory(Order, sizeof(*Order));
+    for (Index = 0; Index < Known->Count; Index++)
+    {
+        if (DxgkHotPlugWorkCoreOutputRank(Outputs, Known->Target[Index]) != MAXULONG)
+            Order->Target[Order->Count++] = Known->Target[Index];
+    }
+    ASSERT(Order->Count <= Outputs->Count);
 }
 
 /* The newest order comes first and the oldest one is forgotten */
