@@ -30,6 +30,16 @@ static BOOL Saved[DISPLAY_COUNT];
 PPDEVOBJ gppdevDetached;
 BOOLEAN gbConsoleSession = TRUE;
 
+/* The names of the devices decide, as in the driver */
+NTSTATUS NTAPI D3dkmtQueryDisplayDeviceSource(PCWSTR DeviceName, LUID *AdapterLuid, ULONG *VidPnSourceId)
+{
+    RtlZeroMemory(AdapterLuid, sizeof(*AdapterLuid));
+    if (DeviceName[0] == 0)
+        return STATUS_NOT_FOUND;
+    *VidPnSourceId = DeviceName[wcslen(DeviceName) - 1] - L'0';
+    return STATUS_SUCCESS;
+}
+
 /* No display has settings in the registry */
 NTSTATUS NTAPI RegOpenKey(LPCWSTR Name, PHKEY Key) { return STATUS_OBJECT_NAME_NOT_FOUND; }
 
@@ -725,6 +735,38 @@ static VOID TestAskedWhileParked(VOID)
     HOST_CHECK_MSG(Returns == 1 && DesktopDisplay(0) != NULL, "the desktop does not return to the parked display");
 }
 
+/* A removed device stays listed while it is in use, and the device that returned has its NT name: the path names the new one */
+static VOID TestPathOfReturned(ULONG Displays, BOOL WithMode)
+{
+    DISPLAYCONFIG_PATH_INFO Paths[2];
+    DISPLAYCONFIG_MODE_INFO Mode;
+    ULONG i;
+
+    StartOnOnly(0);
+    for (i = 0; i < DISCONNECTED; i++)
+        _swprintf(Devices[i].szNtDeviceName, L"\\Device\\Video%u", i == 2 ? 1 : i);
+    Removed[1] = TRUE;
+    RtlZeroMemory(Paths, sizeof(Paths));
+    RtlZeroMemory(&Mode, sizeof(Mode));
+    Mode.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+    Mode.sourceMode.width = 1360;
+    Mode.sourceMode.height = 765;
+    Mode.sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+    Mode.sourceMode.position.x = Displays == 2 ? 1360 : 0;
+    for (i = 0; i < 2; i++)
+    {
+        Paths[i].flags = DISPLAYCONFIG_PATH_ACTIVE;
+        Paths[i].sourceInfo.id = i;
+        Paths[i].sourceInfo.modeInfoIdx = i == 1 && WithMode ? 0 : DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    }
+    HOST_CHECK(UserSetSuppliedDisplayConfig(Displays, &Paths[2 - Displays], 1, &Mode, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY) == ERROR_SUCCESS);
+    HOST_CHECK_MSG(DesktopDisplay(2) != NULL && DesktopDisplay(1) == NULL && gpmdev->cDev == Displays, "%u displays, the returned one is %s",
+                   (ULONG)gpmdev->cDev, DesktopDisplay(2) != NULL ? "on" : "off");
+    Removed[1] = FALSE;
+    for (i = 0; i < DISCONNECTED; i++)
+        RtlZeroMemory(Devices[i].szNtDeviceName, sizeof(Devices[i].szNtDeviceName));
+}
+
 int main(void)
 {
     ULONG i, Balance;
@@ -743,6 +785,11 @@ int main(void)
     Run("the first device goes, no other has a monitor", 0, 1, 6, DISCONNECTED);
     Run("the third device goes, no other has a monitor", 2, 4, 3, DISCONNECTED);
     Run("every device goes", 0, 7, 0, DISCONNECTED);
+    for (i = 1; i <= 2; i++)
+    {
+        TestPathOfReturned(i, FALSE);
+        TestPathOfReturned(i, TRUE);
+    }
     TestReturn("the second comes back", 1, FALSE);
     TestReturn("the third comes back", 2, FALSE);
     TestReturn("the second comes back, its source off", 1, TRUE);

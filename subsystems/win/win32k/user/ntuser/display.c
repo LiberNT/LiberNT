@@ -3900,7 +3900,8 @@ UserSetSuppliedDisplayConfig(
         ppdev = EngpGetPDEV(&ustrName);
         if (NT_SUCCESS(D3dkmtQueryDisplayDeviceSource(pGraphicsDevice->szNtDeviceName, &AdapterLuid, &VidPnSourceId)))
         {
-            for (iPath = 0; pPath == NULL && iPath < cPaths; iPath++)
+            /* A removed device that is still in use can share its NT name with the device that returned */
+            for (iPath = EngpGraphicsDeviceRemoved(pGraphicsDevice) ? cPaths : 0; pPath == NULL && iPath < cPaths; iPath++)
             {
                 if ((aPaths[iPath].flags & DISPLAYCONFIG_PATH_ACTIVE) &&
                     aPaths[iPath].sourceInfo.adapterId.LowPart == AdapterLuid.LowPart &&
