@@ -112,11 +112,18 @@ LntSkipButtonPress(const RECT *Button)
 
         for (j = 0; j < 4 && !Target; j += 2)
         {
-            if (PeekMessageW(&Msg, NULL, Presses[i][j], Presses[i][j], PM_NOREMOVE) && PtInRect(Button, Msg.pt) &&
-                PeekMessageW(&Msg, NULL, Presses[i][j], Presses[i][j], PM_REMOVE))
+            if (PeekMessageW(&Msg, NULL, Presses[i][j], Presses[i][j], PM_NOREMOVE) && Msg.message == Presses[i][j] &&
+                PtInRect(Button, Msg.pt) && PeekMessageW(&Msg, NULL, Presses[i][j], Presses[i][j], PM_REMOVE))
             {
-                Target = Msg.hwnd;
-                Release = Presses[i][j + 1];
+                if (Msg.message == Presses[i][j])
+                {
+                    Target = Msg.hwnd;
+                    Release = Presses[i][j + 1];
+                }
+                else if (Msg.message == WM_QUIT)
+                {
+                    PostQuitMessage((INT)Msg.wParam);
+                }
             }
         }
         if (!Target)

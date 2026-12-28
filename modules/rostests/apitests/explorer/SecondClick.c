@@ -593,6 +593,50 @@ TwoThreadSkips(VOID)
     CloseHandle(Second.Done);
 }
 
+#define QUIT_EXIT 74
+
+typedef struct _QUIT_QUEUE
+{
+    UINT Message;
+    WPARAM Exit;
+} QUIT_QUEUE;
+
+/* A thread with a quit request in its queue and a button where no press is queued: the request must stay there */
+static DWORD WINAPI
+QuitOnThread(PVOID Param)
+{
+    QUIT_QUEUE *Quit = Param;
+    RECT Button;
+    MSG Msg;
+
+    PostQuitMessage(QUIT_EXIT);
+    SetRect(&Button, -32768, -32768, 32767, 32767);
+    LntSkipButtonPress(&Button);
+    if (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+    {
+        Quit->Message = Msg.message;
+        Quit->Exit = Msg.wParam;
+    }
+    return 0;
+}
+
+static VOID
+TestQuitNotSkipped(VOID)
+{
+    QUIT_QUEUE Quit = { 0 };
+    HANDLE Thread;
+
+    Thread = CreateThread(NULL, 0, QuitOnThread, &Quit, 0, NULL);
+    ok(Thread != NULL, "The thread was not created: %lu\n", GetLastError());
+    if (Thread)
+    {
+        WaitForSingleObject(Thread, WAIT_LIMIT);
+        CloseHandle(Thread);
+    }
+    ok(Quit.Message == WM_QUIT, "The quit request is message %u, not WM_QUIT\n", Quit.Message);
+    ok(Quit.Exit == QUIT_EXIT, "The quit request has exit code %Iu, not %u\n", Quit.Exit, QUIT_EXIT);
+}
+
 /* Other windows of the thread, or child windows of the button's own, have releases queued before the button's: only the
    release of the button's own window is the one that belongs to the press, and the others stay in their order */
 START_TEST(SecondClickQueue)
@@ -676,6 +720,7 @@ START_TEST(SecondClickQueue)
         }
     }
     TwoThreadSkips();
+    TestQuitNotSkipped();
     EmptyQueue();
     if (Menu)
         DestroyWindow(Menu);
