@@ -58,6 +58,11 @@ BOOLEAN NTAPI ExIsResourceAcquiredExclusiveLite(PERESOURCE Resource)
     return Exclusive;
 }
 
+ULONG NTAPI ExIsResourceAcquiredSharedLite(PERESOURCE Resource)
+{
+    return Holders;
+}
+
 VOID SepAcquireTokenLockExclusive(PTOKEN Token)
 {
     HOST_CHECK(Holders == 0);
