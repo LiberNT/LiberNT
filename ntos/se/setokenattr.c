@@ -1006,6 +1006,7 @@ SepQueryProcUnique(
     Numbers[0] = 0;
     Numbers[1] = 0;
 
+    ASSERT(!ExIsResourceAcquiredSharedLite(Token->TokenLock));
     SepAcquireTokenLockShared(Token);
     ASSERT(Token->pSecurityAttributes != NULL);
     Attribute = SepFindAttribute(&Token->pSecurityAttributes->SecurityAttributesList, &SepProcUniqueName);
