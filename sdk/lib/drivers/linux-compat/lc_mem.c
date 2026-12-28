@@ -287,7 +287,7 @@ struct page *lc_alloc_pages(gfp_t gfp, unsigned int order)
     if (order >= (sizeof(size_t) * 8 - PAGE_SHIFT))
         return NULL;
     count = (size_t)1 << order;
-    no_wait = (gfp & (__GFP_NORETRY | GFP_ATOMIC | GFP_NOWAIT)) != 0;
+    no_wait = (gfp & (GFP_ATOMIC | GFP_NOWAIT)) != 0;
     pages = kcalloc(count, sizeof(*pages), GFP_KERNEL);
     pfns = kcalloc(count, sizeof(*pfns), GFP_KERNEL);
     if (!pages || !pfns)

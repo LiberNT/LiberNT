@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Verify lc_alloc_pages propagates non-blocking GFP flags to MM_ALLOCATE_NO_WAIT
+ * PURPOSE:     Verify lc_alloc_pages propagates GFP_ATOMIC/GFP_NOWAIT to MM_ALLOCATE_NO_WAIT and guards order overflow
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -31,9 +31,29 @@ static SIZE_T LastBytes;
 static MEMORY_CACHING_TYPE LastCacheType;
 static ULONG AllocCalls;
 static ULONG FreePagesCalls;
+static ULONG PoolAllocCalls;
 static LONG LiveMdls;
 static BOOLEAN FailNextAlloc;
 static BOOLEAN ShortNextMdl;
+
+extern ULONG HostPoolAllocations, HostPoolFrees;
+
+PVOID NTAPI
+ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag)
+{
+    PVOID Block;
+
+    (void)PoolType;
+    (void)Tag;
+    PoolAllocCalls++;
+    Block = malloc(NumberOfBytes ? NumberOfBytes : 1);
+    if (Block)
+    {
+        memset(Block, 0xA5, NumberOfBytes);
+        HostPoolAllocations++;
+    }
+    return Block;
+}
 
 PMDL NTAPI
 MmAllocatePagesForMdlEx(
@@ -117,20 +137,40 @@ static void CheckAlloc(gfp_t gfp, unsigned int order, ULONG expected_flags)
     HOST_CHECK(LiveMdls == 0);
 }
 
+static void CheckOverflowOrder(unsigned int order)
+{
+    struct page *pages;
+    ULONG alloc_before = AllocCalls;
+    ULONG pool_before = PoolAllocCalls;
+
+    pages = lc_alloc_pages(TEST_GFP_KERNEL, order);
+    HOST_CHECK(pages == NULL);
+    HOST_CHECK(AllocCalls == alloc_before);
+    HOST_CHECK(PoolAllocCalls == pool_before);
+    HOST_CHECK(LiveMdls == 0);
+}
+
 int main(void)
 {
     struct page *pages;
     ULONG calls_before;
+    const unsigned int max_order = (unsigned int)(sizeof(size_t) * 8 - PAGE_SHIFT);
 
-    /* Blocking GFP_KERNEL must not set MM_ALLOCATE_NO_WAIT */
+    /* Blocking / reclaim-allowed flags must not set MM_ALLOCATE_NO_WAIT.
+     * In Linux, __GFP_NORETRY still permits lightweight reclaim/waiting. */
     CheckAlloc(TEST_GFP_KERNEL, 0, MM_ALLOCATE_FULLY_REQUIRED);
     CheckAlloc(TEST_GFP_KERNEL, 2, MM_ALLOCATE_FULLY_REQUIRED);
+    CheckAlloc(TEST_GFP_NORETRY, 0, MM_ALLOCATE_FULLY_REQUIRED);
+    CheckAlloc(TEST_GFP_KERNEL | TEST_GFP_NORETRY, 0, MM_ALLOCATE_FULLY_REQUIRED);
+    CheckAlloc(TEST_GFP_KERNEL | TEST_GFP_NORETRY, 2, MM_ALLOCATE_FULLY_REQUIRED);
 
-    /* Non-blocking GFP flags must propagate MM_ALLOCATE_NO_WAIT */
+    /* Non-blocking flags (alone or combined) must propagate MM_ALLOCATE_NO_WAIT */
     CheckAlloc(TEST_GFP_ATOMIC, 0, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_NO_WAIT);
     CheckAlloc(TEST_GFP_NOWAIT, 0, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_NO_WAIT);
-    CheckAlloc(TEST_GFP_NORETRY, 0, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_NO_WAIT);
-    CheckAlloc(TEST_GFP_KERNEL | TEST_GFP_NORETRY, 2, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_NO_WAIT);
+    CheckAlloc(TEST_GFP_ATOMIC | TEST_GFP_NORETRY, 0, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_NO_WAIT);
+    CheckAlloc(TEST_GFP_NOWAIT | TEST_GFP_NORETRY, 2, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_NO_WAIT);
+    CheckAlloc(TEST_GFP_KERNEL | TEST_GFP_ATOMIC, 0, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_NO_WAIT);
+    CheckAlloc(TEST_GFP_KERNEL | TEST_GFP_NOWAIT, 1, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_NO_WAIT);
 
     /* Allocation failure path returns NULL without leaking MDLs */
     FailNextAlloc = TRUE;
@@ -146,6 +186,13 @@ int main(void)
     HOST_CHECK(pages == NULL);
     HOST_CHECK(FreePagesCalls == calls_before + 1);
     HOST_CHECK(LiveMdls == 0);
+
+    /* Order boundary checks: count << PAGE_SHIFT overflow must fail before allocating */
+    CheckOverflowOrder(max_order);
+    CheckOverflowOrder(max_order + 1);
+    CheckOverflowOrder((unsigned int)(sizeof(size_t) * 8 - 1));
+
+    HOST_CHECK(HostPoolAllocations == HostPoolFrees);
 
     return HOST_CHECK_DONE();
 }
