@@ -117,6 +117,16 @@ static VOID Answer(PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information, PULO
     HOST_CHECK(SepAnswerSecurityAttributes(Information, NULL, 0, Buffer, Length, 0x1000, &Needed) == STATUS_SUCCESS);
 }
 
+static BOOLEAN AllPackages(PTOKEN Token)
+{
+    BOOLEAN Answers;
+
+    SepAcquireTokenLockShared(Token);
+    Answers = SepAnswersToAllPackages(Token);
+    SepReleaseTokenLock(Token);
+    return Answers;
+}
+
 static VOID TestSetFailures(VOID)
 {
     static ULONG64 First[] = {1, 2}, Second[] = {3, 4};
@@ -240,11 +250,63 @@ static VOID TestQueryRace(VOID)
     HOST_CHECK(Blocks == 0);
 }
 
+/* The attribute is replaced as NtSetInformationToken would: in place, and refused when it has another type */
+static VOID TestMarkLowBox(VOID)
+{
+    static ULONG64 Zero[] = {0}, Two[] = {2};
+    static UNICODE_STRING Name = RTL_CONSTANT_STRING(L"win://noallapppkg");
+    PSEP_SECURITY_ATTRIBUTE Attribute;
+    TOKEN Token = {0};
+    LONG Held, Allowed;
+    NTSTATUS Status;
+
+    HOST_CHECK(SepMakeSecurityAttributes(NULL, &Token.pSecurityAttributes) == STATUS_SUCCESS);
+    HOST_CHECK(SepMarkLessPrivilegedAppContainer(&Token) == STATUS_SUCCESS);
+    HOST_CHECK(Token.pSecurityAttributes->SecurityAttributeCount == 1);
+    HOST_CHECK(!SeSecurityAttributePresent(&Token, &Name, 0));
+
+    Token.LowBoxInfo = &Token;
+    HOST_CHECK(AllPackages(&Token));
+    HOST_CHECK(Set(&Token, L"WIN://NOALLAPPPKG", SEP_ATTRIBUTES_ADD, Zero, 1) == STATUS_SUCCESS);
+    HOST_CHECK(AllPackages(&Token));
+    HOST_CHECK(SeSecurityAttributePresent(&Token, &Name, 0));
+    HOST_CHECK(Set(&Token, L"WIN://NOALLAPPPKG", SEP_ATTRIBUTES_REPLACE, Two, 1) == STATUS_SUCCESS);
+    HOST_CHECK(!AllPackages(&Token));
+
+    Held = Blocks;
+    for (Allowed = 0; ; Allowed++)
+    {
+        AllocationsLeft = Allowed;
+        Status = SepMarkLessPrivilegedAppContainer(&Token);
+        AllocationsLeft = MAXLONG;
+        HOST_CHECK(Holders == 0);
+        HOST_CHECK_MSG(Blocks == Held, "allocation %d: %d blocks, %d before", (int)Allowed, (int)Blocks, (int)Held);
+        Attribute = SepFindAttribute(&Token.pSecurityAttributes->SecurityAttributesList, &Name);
+        HOST_CHECK(Attribute != NULL && Attribute->ValueCount == 1);
+        if (NT_SUCCESS(Status)) break;
+        HOST_CHECK(Status == STATUS_NO_MEMORY);
+        HOST_CHECK(Attribute->Values[0].Number == 2);
+    }
+    HOST_CHECK(Allowed > 2);
+    HOST_CHECK(Attribute->Values[0].Number == 1);
+    HOST_CHECK(!AllPackages(&Token));
+
+    Attribute->ValueType = CLAIM_SECURITY_ATTRIBUTE_TYPE_INT64;
+    Attribute->Values[0].Number = 0;
+    HOST_CHECK(SepMarkLessPrivilegedAppContainer(&Token) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(AllPackages(&Token));
+    HOST_CHECK(Blocks == Held);
+
+    SepFreeSecurityAttributes(Token.pSecurityAttributes);
+    HOST_CHECK(Blocks == 0);
+}
+
 int main(void)
 {
     TestSetFailures();
     TestCopyFailures();
     TestInheritFailure();
     TestQueryRace();
+    TestMarkLowBox();
     return HOST_CHECK_DONE();
 }

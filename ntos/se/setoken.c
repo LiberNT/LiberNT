@@ -395,7 +395,6 @@ SepMakeLowBoxInfo(
     _In_ ULONG HandleCount,
     _In_reads_opt_(HandleCount) PHANDLE Handles,
     _In_ KPROCESSOR_MODE HandleMode,
-    _In_ ULONG Flags,
     _In_ ULONG SessionId,
     _Out_ PSEP_LOWBOX_INFO *NewBox)
 {
@@ -423,7 +422,6 @@ SepMakeLowBoxInfo(
     if (Box == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
     RtlZeroMemory(Box, Size);
-    Box->Flags = Flags;
     Box->SessionId = SessionId;
 
     Status = SepReferenceLowBoxNumber(SessionId, Package, &Box->LowBoxNumber);
@@ -532,7 +530,6 @@ SepCopyLowBoxInfo(
                              Box->HandleCount,
                              (PHANDLE)Box->Handles,
                              KernelMode,
-                             Box->Flags,
                              Box->SessionId,
                              (PSEP_LOWBOX_INFO *)&Copy->LowBoxInfo);
 }
@@ -1532,22 +1529,6 @@ SepSetTokenFlags(
 {
     SepAcquireTokenLockExclusive((PTOKEN)Token);
     ((PTOKEN)Token)->TokenFlags |= Flags;
-    SepReleaseTokenLock((PTOKEN)Token);
-}
-
-/* A package that opted out of every-package entries answers only to its own name, its capabilities and every restricted package */
-VOID
-NTAPI
-SepMarkLessPrivilegedAppContainer(
-    _In_ PACCESS_TOKEN Token)
-{
-    PSEP_LOWBOX_INFO Box;
-
-    PAGED_CODE();
-
-    SepAcquireTokenLockExclusive((PTOKEN)Token);
-    Box = ((PTOKEN)Token)->LowBoxInfo;
-    if (Box != NULL) Box->Flags |= SEP_LOWBOX_LPAC;
     SepReleaseTokenLock((PTOKEN)Token);
 }
 
@@ -2559,7 +2540,6 @@ NtCreateLowBoxToken(
                                    HandleCount,
                                    Kept,
                                    PreviousMode,
-                                   0,
                                    New->SessionId,
                                    &Box);
     }

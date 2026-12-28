@@ -77,6 +77,7 @@ typedef struct _SEP_TOKEN_ATTRIBUTE_FQBN
 #define SEP_ATTRIBUTES_REPLACE     4
 
 static const UNICODE_STRING SepProcUniqueName = RTL_CONSTANT_STRING(L"TSA://ProcUnique");
+static const UNICODE_STRING SepNoAllPackagesName = RTL_CONSTANT_STRING(L"WIN://NOALLAPPPKG");
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -1021,6 +1022,61 @@ SepQueryProcUnique(
     SepReleaseTokenLock(Token);
 
     return Found;
+}
+
+/* A low box answers to every package unless this attribute says otherwise; its type, its flags and its other values do not count */
+BOOLEAN
+SepAnswersToAllPackages(
+    _In_ PTOKEN Token)
+{
+    PSEP_SECURITY_ATTRIBUTE Attribute;
+
+    PAGED_CODE();
+    ASSERT(ExIsResourceAcquiredSharedLite(Token->TokenLock));
+    ASSERT(Token->LowBoxInfo != NULL);
+    ASSERT(Token->pSecurityAttributes != NULL);
+
+    Attribute = SepFindAttribute(&Token->pSecurityAttributes->SecurityAttributesList, &SepNoAllPackagesName);
+    if (Attribute == NULL) return TRUE;
+
+    ASSERT(Attribute->ValueCount != 0);
+    return Attribute->Values[0].Number == 0 &&
+           (Attribute->Values[0].Length == 0 || Attribute->ValueType == CLAIM_SECURITY_ATTRIBUTE_TYPE_FQBN);
+}
+
+/* A package that opted out of every-package entries answers only to its own name, its capabilities and every restricted package */
+NTSTATUS
+SepMarkLessPrivilegedAppContainer(
+    _Inout_ PTOKEN Token)
+{
+    SEP_ATTRIBUTE_VALUE Value = {1, NULL, 0};
+    SEP_ATTRIBUTE_CHANGES Changes = {1, SEP_ATTRIBUTES_REPLACE, {{NULL, SEP_ATTRIBUTES_REPLACE}}};
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Token->LowBoxInfo == NULL) return STATUS_SUCCESS;
+
+    Status = SepMakeAttribute(&SepNoAllPackagesName,
+                              CLAIM_SECURITY_ATTRIBUTE_TYPE_UINT64,
+                              0,
+                              1,
+                              &Value,
+                              0,
+                              NULL,
+                              &Changes.Changes[0].Attribute);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    SepAcquireTokenLockExclusive(Token);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(Token->TokenLock));
+    ASSERT(Token->pSecurityAttributes != NULL);
+    Status = SepApplyAttributeChanges(Token->pSecurityAttributes, &Changes);
+    ASSERT(!NT_SUCCESS(Status) || !SepAnswersToAllPackages(Token));
+    ExAllocateLocallyUniqueId(&Token->ModifiedId);
+    SepReleaseTokenLock(Token);
+
+    SepFreeAttribute(Changes.Changes[0].Attribute);
+    return Status;
 }
 
 /* Windows 11 gives the same answer for every SidSet */

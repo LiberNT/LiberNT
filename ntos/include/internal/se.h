@@ -265,11 +265,8 @@ SepDumpAccessAndStatusList(
 
 #define SEP_SID_SET_CAPABILITIES 2
 
-#define SEP_LOWBOX_LPAC 0x1
-
 typedef struct _SEP_LOWBOX_INFO
 {
-    ULONG Flags;
     ULONG LowBoxNumber;
     ULONG SessionId;
     PSID PackageSid;
@@ -735,6 +732,10 @@ VOID
 SepFreeSecurityAttributes(
     _In_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information);
 
+BOOLEAN
+SepAnswersToAllPackages(
+    _In_ PTOKEN Token);
+
 NTSTATUS
 SepInheritSecurityAttributes(
     _Inout_ PTOKEN Token);
@@ -820,10 +821,9 @@ BOOLEAN
 NTAPI
 SepInitializeTokenImplementation(VOID);
 
-VOID
-NTAPI
+NTSTATUS
 SepMarkLessPrivilegedAppContainer(
-    _In_ PACCESS_TOKEN Token);
+    _Inout_ PTOKEN Token);
 
 VOID
 SepNoteTokenPrivilegeFlags(
