@@ -115,6 +115,8 @@ static VOID StartDesktop(ULONG Displays)
         Removed[i] = FALSE;
         SourceChanges[i] = SourceSwitches[i] = 0;
         Devices[i].bSourceOff = Devices[i].bSourceOnToJoin = Devices[i].bSourceLeftOn = Devices[i].bMonitorSeen = FALSE;
+        Devices[i].sizlStart.cx = Devices[i].sizlStart.cy = 0;
+        Devices[i].ulStartFrequency = 0;
         Pdevs[i].cPdevRefs = 1;
         Pdevs[i].pGraphicsDevice = &Devices[i];
         if (i >= Displays)
@@ -124,6 +126,7 @@ static VOID StartDesktop(ULONG Displays)
         Mode.dmPosition.x = x;
         x += (LONG)Mode.dmPelsWidth;
         SetMode(&Pdevs[i], &Mode);
+        EngpRememberStartMode(&Devices[i], &Mode);
         gpmdev->dev[i].ppdev = &Pdevs[i];
         DriverModes[i].VisScreenWidth = Mode.dmPelsWidth;
         DriverModes[i].VisScreenHeight = Mode.dmPelsHeight;
@@ -237,6 +240,12 @@ BOOL EngpIsNewDisplay(PGRAPHICS_DEVICE pGraphicsDevice)
 }
 BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE pGraphicsDevice) { return EngpIsNewDisplay(pGraphicsDevice); }
 BOOL EngpIsKeptOffForSession(PGRAPHICS_DEVICE pGraphicsDevice) { return pGraphicsDevice->bLeftThisSession; }
+/* Displays whose place on the desktop nobody chose: the driver stored a mode and the origin for them */
+static BOOL Seeded[DISPLAY_COUNT];
+/* The same registry values, but chosen by the user */
+static BOOL Chosen[DISPLAY_COUNT];
+
+BOOL EngpHasSavedDisplayAttach(PGRAPHICS_DEVICE pGraphicsDevice) { return !Seeded[pGraphicsDevice - Devices] || Chosen[pGraphicsDevice - Devices]; }
 BOOL EngpIsSavedOffDesktop(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }
 VOID EngpSetPrimaryGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice)
 {
@@ -252,19 +261,51 @@ VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { RemovedReleases++; }
 VOID NTAPI EngpAnswerRemovalQueries(VOID) { }
 VOID NTAPI PDEVOBJ_vRefreshModeList(PPDEVOBJ ppdev) { }
 
-BOOL LDEVOBJ_bProbeAndCaptureDevmode(PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW Requested, PDEVMODEW *Selected, BOOL Closest)
+static ULONG ModeDifference(ULONG Wanted, ULONG Listed) { return Wanted == 0 ? 0 : Wanted > Listed ? Wanted - Listed : Listed - Wanted; }
+
+/* As LDEVOBJ_bGetClosestMode, which skips a mode that is worse than the best one so far in anything */
+static const DEVMODEW *ClosestMode(PGRAPHICS_DEVICE pGraphicsDevice, const DEVMODEW *Wanted)
 {
-    DEVMODEW Mode;
+    const DEVMODEW *Best = NULL, *Mode;
     ULONG i;
 
     for (i = 0; i < pGraphicsDevice->cDevModes; i++)
     {
-        Mode = *pGraphicsDevice->pDevModeList[i].pdm;
-        if (Closest)
+        Mode = pGraphicsDevice->pDevModeList[i].pdm;
+        if (Best == NULL ||
+            (ModeDifference(Wanted->dmPelsWidth, Mode->dmPelsWidth) <= ModeDifference(Wanted->dmPelsWidth, Best->dmPelsWidth) &&
+             ModeDifference(Wanted->dmPelsHeight, Mode->dmPelsHeight) <= ModeDifference(Wanted->dmPelsHeight, Best->dmPelsHeight) &&
+             ModeDifference(Wanted->dmBitsPerPel, Mode->dmBitsPerPel) <= ModeDifference(Wanted->dmBitsPerPel, Best->dmBitsPerPel) &&
+             ModeDifference(Wanted->dmDisplayFrequency, Mode->dmDisplayFrequency) <= ModeDifference(Wanted->dmDisplayFrequency, Best->dmDisplayFrequency)))
         {
-            *Selected = CopyMode(&Mode);
-            return TRUE;
+            Best = Mode;
         }
+    }
+    return Best;
+}
+
+BOOL LDEVOBJ_bProbeAndCaptureDevmode(PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW Requested, PDEVMODEW *Selected, BOOL Closest)
+{
+    PPDEVOBJ ppdev = DesktopDisplay(IndexOfDevice(pGraphicsDevice));
+    DEVMODEW Mode, Wanted = *Requested;
+    ULONG i;
+
+    HOST_CHECK(!Closest || Unarranged[IndexOfDevice(pGraphicsDevice)] || Requested->dmPelsWidth != 0);
+    /* As the driver names the mode it shows, which is taken when neither the caller nor the settings have a size */
+    if (!(Requested->dmFields & DM_PELSWIDTH) || !(Requested->dmFields & DM_PELSHEIGHT))
+        Wanted.dmPelsWidth = 0;
+    if (Closest && Wanted.dmPelsWidth == 0 && ppdev != NULL)
+        Wanted = *ppdev->pdmwDev;
+    if (Closest)
+    {
+        if (pGraphicsDevice->cDevModes == 0)
+            return FALSE;
+        *Selected = CopyMode(Wanted.dmPelsWidth == 0 ? pGraphicsDevice->pDevModeList[0].pdm : ClosestMode(pGraphicsDevice, &Wanted));
+        return TRUE;
+    }
+    for (i = 0; i < pGraphicsDevice->cDevModes; i++)
+    {
+        Mode = *pGraphicsDevice->pDevModeList[i].pdm;
         if (Mode.dmPelsWidth != Requested->dmPelsWidth || Mode.dmPelsHeight != Requested->dmPelsHeight ||
             ((Requested->dmFields & DM_DISPLAYFREQUENCY) && Mode.dmDisplayFrequency != Requested->dmDisplayFrequency) ||
             ((Requested->dmFields & DM_BITSPERPEL) && Mode.dmBitsPerPel != Requested->dmBitsPerPel))

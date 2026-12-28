@@ -27,10 +27,14 @@ BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice) { ret
 VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID) { }
 ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return 1; }
 
-static BOOL MainSaved, MainPlaceSaved;
 /* The size, the place and the depth saved for the second display */
 static ULONG SecondSaved, SecondHeight, SecondDepth = 32;
 static LONG SecondLeft;
+static BOOL MainSaved, MainPlaceSaved;
+static LONG SeededX;
+static BOOL SeededEmpty;
+/* 1 leaves only the width of a seeded display empty, 2 only the height */
+static ULONG SeededHalf;
 
 /* Only the main display can have settings in the registry */
 /* With a writable registry every display has a key; only the main display has settings in it */
@@ -39,7 +43,7 @@ static ULONG KeyDevice, StoredAttach[DISPLAY_COUNT];
 
 NTSTATUS NTAPI RegOpenKey(LPCWSTR Name, PHKEY Key)
 {
-    if (!MainSaved && !Writable && SecondSaved == 0)
+    if (!MainSaved && !Writable && !Seeded[1] && SecondSaved == 0)
         return STATUS_OBJECT_NAME_NOT_FOUND;
     *Key = (HKEY)&MainSaved;
     return STATUS_SUCCESS;
@@ -52,7 +56,7 @@ NTSTATUS NTAPI RegQueryValue(HKEY Key, PCWSTR Name, ULONG Type, PVOID Data, PULO
 
     HOST_CHECK(Key == (HKEY)&MainSaved && Type == REG_SZ);
     for (i = 0; i < DISPLAY_COUNT && wcscmp(Name, Devices[i].szNtDeviceName) != 0; i++);
-    if (i == DISPLAY_COUNT || (!Writable && !(i == 0 && MainSaved) && !(i == 1 && SecondSaved != 0)))
+    if (i == DISPLAY_COUNT || (i == 0 ? !MainSaved && (!Writable || Seeded[1]) : !Writable && !Seeded[i] && !(i == 1 && SecondSaved != 0)))
         return STATUS_OBJECT_NAME_NOT_FOUND;
     DeviceKey[0] = (WCHAR)(L'0' + i);
     RtlCopyMemory(Data, DeviceKey, sizeof(DeviceKey));
@@ -78,6 +82,16 @@ BOOL NTAPI RegReadDWORD(HKEY Key, PCWSTR Name, PDWORD Value)
             return FALSE;
         return TRUE;
     }
+    if (Seeded[KeyDevice] && (SeededEmpty || (SeededHalf != 0 && wcscmp(Name, SeededHalf == 1 ? L"DefaultSettings.XResolution" : L"DefaultSettings.YResolution") == 0)))
+    {
+        *Value = 0;
+        return TRUE;
+    }
+    if (Seeded[KeyDevice])
+    {
+        *Value = Width ? 1360 : wcscmp(Name, L"DefaultSettings.YResolution") == 0 ? 765 : wcscmp(Name, L"Attach.RelativeX") == 0 ? SeededX : 0;
+        return Width || *Value != 0 || wcsncmp(Name, L"Attach.Relative", 15) == 0;
+    }
     if (MainPlaceSaved && KeyDevice == 0 && (wcscmp(Name, L"Attach.RelativeX") == 0 || wcscmp(Name, L"Attach.RelativeY") == 0))
     {
         *Value = 0;
@@ -99,7 +113,7 @@ VOID NTAPI RegWriteDWORD(HKEY Key, PCWSTR Name, DWORD Value)
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
 {
     KeyDevice = Attributes->ObjectName->Buffer[0] - L'0';
-    HOST_CHECK(KeyDevice < DISPLAY_COUNT && (Writable || (MainSaved && KeyDevice == 0) || (SecondSaved != 0 && KeyDevice == 1)));
+    HOST_CHECK(KeyDevice < DISPLAY_COUNT && (Writable || (MainSaved && KeyDevice == 0) || Seeded[KeyDevice] || (SecondSaved != 0 && KeyDevice == 1)));
     *Key = &MainSaved;
     return STATUS_SUCCESS;
 }
@@ -110,6 +124,7 @@ BOOL NTAPI MDEVOBJ_bNewDisplayMode(PMDEVOBJ pmdev, PGRAPHICS_DEVICE pGraphicsDev
 {
     ULONG i;
 
+    HOST_CHECK(pdm->dmSize == sizeof(*pdm) && pdm->dmDriverExtra == 0);
     pdm->dmPosition.x = pdm->dmPosition.y = 0;
     for (i = 0; i < pmdev->cDev; i++)
         pdm->dmPosition.x += (LONG)pmdev->dev[i].ppdev->pdmwDev->dmPelsWidth;
@@ -1001,6 +1016,244 @@ static VOID TestNothingMoved(VOID)
     }
 }
 
+/* The driver stores a mode at the origin for a display that nobody placed: going back to it moves the display nowhere */
+static VOID TestSeededPlace(BOOL AllDisplays, BOOL Changed)
+{
+    UNICODE_STRING Name;
+    DEVMODEW Mode;
+    LONG Result;
+
+    StartDesktop(2);
+    Unarranged[1] = TRUE;
+    RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    if (Changed)
+    {
+        Mode = Modes[1][1];
+        Result = IntChangeDisplaySettings(&Name, &Mode, CDS_FULLSCREEN, FALSE);
+        HOST_CHECK(Result == DISP_CHANGE_SUCCESSFUL && Pdevs[1].pdmwDev->dmPelsWidth == 1024);
+    }
+    Seeded[1] = MainSaved = MainPlaceSaved = TRUE;
+    Result = IntChangeDisplaySettings(AllDisplays ? NULL : &Name, NULL, 0, FALSE);
+    HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "all %u, changed %u: returned %d", AllDisplays, Changed, (int)Result);
+    HOST_CHECK_MSG(gpmdev->cDev == 2 && Pdevs[1].pdmwDev->dmPosition.x == 1360 && Pdevs[1].pdmwDev->dmPosition.y == 0 &&
+                   Pdevs[1].pdmwDev->dmPelsWidth == 1360, "all %u, changed %u: %u displays, the second is %u wide at %d,%d",
+                   AllDisplays, Changed, gpmdev->cDev, Pdevs[1].pdmwDev->dmPelsWidth, (int)Pdevs[1].pdmwDev->dmPosition.x,
+                   (int)Pdevs[1].pdmwDev->dmPosition.y);
+
+    CheckNothingHeld();
+
+    /* One that is off the desktop joins it beside the others */
+    StartDesktop(1);
+    Devices[1].cDevModes = ModeCounts[1];
+    Result = IntChangeDisplaySettings(AllDisplays ? NULL : &Name, NULL, 0, FALSE);
+    HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL && gpmdev->cDev == 2 && Pdevs[1].pdmwDev->dmPosition.x == 1360,
+                   "all %u: returned %d, %u displays, the second joined at %d", AllDisplays, (int)Result, gpmdev->cDev,
+                   gpmdev->cDev == 2 ? (int)Pdevs[1].pdmwDev->dmPosition.x : -1);
+    Seeded[1] = MainSaved = MainPlaceSaved = Unarranged[1] = FALSE;
+    CheckNothingHeld();
+}
+
+/* The driver stores no size for an output that was never on: going back to that is going back to the mode it starts with */
+static VOID TestNoStoredSize(VOID)
+{
+    UNICODE_STRING Name;
+    DEVMODEW Mode;
+    ULONG Case, Wide, Modes1;
+    LONG Result;
+
+    RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    for (Case = 0; Case < 4; Case++)
+    {
+        StartDesktop(2);
+        Unarranged[1] = TRUE;
+        Mode = Modes[1][1];
+        HOST_CHECK(IntChangeDisplaySettings(&Name, &Mode, CDS_FULLSCREEN, FALSE) == DISP_CHANGE_SUCCESSFUL);
+        HOST_CHECK(Pdevs[1].pdmwDev->dmPelsWidth == 1024);
+        Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = TRUE;
+        Modes1 = Devices[1].cDevModes;
+        /* Case 2 is a monitor event, which keeps the mode of the session; in case 3 the monitor lists nothing */
+        Wide = Case < 2 ? 1360 : 1024;
+        if (Case == 3)
+            Devices[1].cDevModes = 0;
+        if (Case == 2)
+        {
+            Result = UserApplyStoredDisplaySettings(0, TRUE);
+        }
+        else
+        {
+            Result = IntChangeDisplaySettings(Case == 1 ? NULL : &Name, NULL, CDS_TEST, FALSE);
+            HOST_CHECK(Case == 3 || Result == DISP_CHANGE_SUCCESSFUL);
+            HOST_CHECK_MSG(gpmdev->cDev == 2 && Pdevs[1].pdmwDev->dmPelsWidth == 1024, "case %u: a trial changed the display", Case);
+            Result = IntChangeDisplaySettings(Case == 1 ? NULL : &Name, NULL, 0, FALSE);
+        }
+        Devices[1].cDevModes = Modes1;
+        HOST_CHECK_MSG(Case == 3 || Result == DISP_CHANGE_SUCCESSFUL, "case %u: returned %d", Case, (int)Result);
+        HOST_CHECK_MSG(gpmdev->cDev == 2, "case %u: the display went off", Case);
+        HOST_CHECK_MSG(Pdevs[1].pdmwDev->dmPelsWidth == Wide && Pdevs[1].pdmwDev->dmPosition.x == 1360 && Pdevs[1].pdmwDev->dmPosition.y == 0,
+                       "case %u: the display is %u wide at %d,%d", Case, Pdevs[1].pdmwDev->dmPelsWidth,
+                       (int)Pdevs[1].pdmwDev->dmPosition.x, (int)Pdevs[1].pdmwDev->dmPosition.y);
+        Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Unarranged[1] = FALSE;
+        CheckNothingHeld();
+    }
+
+    /* One that the user took off, with no size either, goes off */
+    StartDesktop(2);
+    Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Chosen[1] = TRUE;
+    HOST_CHECK(IntChangeDisplaySettings(&Name, NULL, 0, FALSE) == DISP_CHANGE_SUCCESSFUL && gpmdev->cDev == 1);
+    Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Chosen[1] = FALSE;
+    CheckNothingHeld();
+}
+
+/* What the display goes back to is the mode it joined in, not the one it shows and not the first one of its list */
+static VOID TestStartMode(VOID)
+{
+    UNICODE_STRING Name;
+    DEVMODEW Mode, Listed = Modes[1][1];
+    ULONG Case;
+
+    RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    /* The second mode differs from the first one in the size, then only in the frequency */
+    for (Case = 0; Case < 8; Case++)
+    {
+        const BOOL Joined = Case & 1, Stored = Case & 2, Frequency = Case & 4;
+
+        if (Frequency)
+        {
+            Modes[1][1] = Modes[1][0];
+            Modes[1][1].dmDisplayFrequency = 75;
+        }
+        StartDesktop(Joined ? 1 : 2);
+        Unarranged[1] = TRUE;
+        if (Joined)
+        {
+            Devices[1].cDevModes = ModeCounts[1];
+            SourceOn[1] = TRUE;
+            Mode = Modes[1][1];
+            Mode.dmPosition.x = 1360;
+            HOST_CHECK(UserAttachDisplay(&Devices[1], &Mode) && gpmdev->cDev == 2);
+        }
+        Mode = Modes[1][Joined ? 0 : 1];
+        Mode.dmPosition.x = 1360;
+        Mode.dmFields |= DM_POSITION;
+        SetMode(&Pdevs[1], &Mode);
+        Seeded[1] = MainSaved = MainPlaceSaved = TRUE;
+        SeededEmpty = !Stored;
+        HOST_CHECK(UserEnumArrangedDisplaySettings(&Devices[1], &Pdevs[1], TRUE, &Mode) == STATUS_SUCCESS);
+        HOST_CHECK_MSG(Mode.dmPelsWidth == (Stored || !Joined || Frequency ? 1360 : 1024), "case %u: goes back to %u", Case, Mode.dmPelsWidth);
+        HOST_CHECK_MSG(Stored || Mode.dmDisplayFrequency == (Joined && Frequency ? 75 : 60), "case %u: goes back to %u Hz", Case, Mode.dmDisplayFrequency);
+        HOST_CHECK((Mode.dmFields & DM_POSITION) && Mode.dmPosition.x == 1360);
+        Modes[1][1] = Listed;
+        Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Unarranged[1] = FALSE;
+    }
+
+    /* A stored size that lacks one side is none, and the mode shown now stands in when the monitor lists nothing */
+    for (Case = 1; Case <= 2; Case++)
+    {
+        StartDesktop(2);
+        Unarranged[1] = Seeded[1] = MainSaved = MainPlaceSaved = TRUE;
+        SeededHalf = Case;
+        HOST_CHECK(UserEnumArrangedDisplaySettings(&Devices[1], &Pdevs[1], TRUE, &Mode) == STATUS_SUCCESS);
+        HOST_CHECK_MSG(Mode.dmPelsWidth == 1360 && Mode.dmPelsHeight == 765, "without size %u: %ux%u", Case, Mode.dmPelsWidth, Mode.dmPelsHeight);
+        Devices[1].cDevModes = 0;
+        Pdevs[1].pdmwDev->dmSize = FIELD_OFFSET(DEVMODEW, dmICMMethod);
+        Pdevs[1].pdmwDev->dmDriverExtra = 16;
+        HOST_CHECK(UserEnumArrangedDisplaySettings(&Devices[1], &Pdevs[1], TRUE, &Mode) == STATUS_SUCCESS);
+        HOST_CHECK(Mode.dmPelsWidth == 1360 && Mode.dmPelsHeight == 765 && Mode.dmSize == sizeof(Mode) && Mode.dmDriverExtra == 0);
+        SeededHalf = 0;
+        Seeded[1] = MainSaved = MainPlaceSaved = Unarranged[1] = FALSE;
+    }
+
+    /* Without a key there are no settings to go back to, and a display that was arranged is not a new one */
+    StartDesktop(2);
+    HOST_CHECK(!NT_SUCCESS(UserEnumArrangedDisplaySettings(&Devices[1], &Pdevs[1], TRUE, &Mode)));
+    HOST_CHECK(IntChangeDisplaySettings(&Name, NULL, 0, FALSE) != DISP_CHANGE_SUCCESSFUL && gpmdev->cDev == 2);
+    HOST_CHECK(!UserNewDisplayMode(&Devices[1], &Mode));
+    CheckNothingHeld();
+}
+
+/* A program that takes the display off and turns it on in another mode does not choose the mode that it goes back to */
+static VOID TestStartModeAfterRejoin(VOID)
+{
+    UNICODE_STRING Name;
+    DEVMODEW Mode;
+    ULONG Case;
+
+    RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    /* In case 1 the display was off at first and joined as a new one, in case 2 in the place of one that had another mode */
+    for (Case = 0; Case < 3; Case++)
+    {
+        Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Unarranged[1] = TRUE;
+        StartDesktop(Case == 0 ? 2 : 1);
+        if (Case == 2)
+            EngpRememberStartMode(&Devices[1], &Modes[1][1]);
+        if (Case != 0)
+        {
+            HOST_CHECK(IntChangeDisplaySettings(NULL, NULL, 0, FALSE) == DISP_CHANGE_SUCCESSFUL);
+            HOST_CHECK_MSG(gpmdev->cDev == 2 && Pdevs[1].pdmwDev->dmPelsWidth == 1360, "%u displays after the join", gpmdev->cDev);
+        }
+        RtlZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        Mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
+        HOST_CHECK(IntChangeDisplaySettings(&Name, &Mode, 0, FALSE) == DISP_CHANGE_SUCCESSFUL && gpmdev->cDev == 1);
+        Mode = Modes[1][1];
+        Mode.dmFields |= DM_POSITION;
+        Mode.dmPosition.x = 1360;
+        HOST_CHECK(IntChangeDisplaySettings(&Name, &Mode, 0, FALSE) == DISP_CHANGE_SUCCESSFUL);
+        HOST_CHECK(gpmdev->cDev == 2 && Pdevs[1].pdmwDev->dmPelsWidth == 1024);
+        HOST_CHECK(IntChangeDisplaySettings(&Name, NULL, 0, FALSE) == DISP_CHANGE_SUCCESSFUL && gpmdev->cDev == 2);
+        HOST_CHECK_MSG(Pdevs[1].pdmwDev->dmPelsWidth == 1360 && Pdevs[1].pdmwDev->dmPosition.x == 1360, "case %u: went back to %u at %d",
+                       Case, Pdevs[1].pdmwDev->dmPelsWidth, (int)Pdevs[1].pdmwDev->dmPosition.x);
+        Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Unarranged[1] = FALSE;
+        CheckNothingHeld();
+    }
+}
+
+/* Three displays: the second and the third have the same stored values */
+static VOID TestStoredPlaces(VOID)
+{
+    UNICODE_STRING Name;
+    ULONG Case, i;
+
+    MainSaved = MainPlaceSaved = TRUE;
+    Seeded[1] = Seeded[2] = Unarranged[1] = Unarranged[2] = TRUE;
+
+    /* Two that nobody placed join side by side; two that the user placed together stay together */
+    for (Case = 0; Case < 2; Case++)
+    {
+        Chosen[1] = Chosen[2] = Case != 0;
+        SeededX = Case ? 1360 : 0;
+        StartDesktop(1);
+        for (i = 1; i < 3; i++)
+            Devices[i].cDevModes = ModeCounts[i];
+        HOST_CHECK(IntChangeDisplaySettings(NULL, NULL, 0, FALSE) == DISP_CHANGE_SUCCESSFUL && gpmdev->cDev == 3);
+        HOST_CHECK_MSG(Pdevs[1].pdmwDev->dmPosition.x == 1360 && Pdevs[2].pdmwDev->dmPosition.x == (Case ? 1360 : 2720),
+                       "case %u: the displays joined at %d and %d", Case, (int)Pdevs[1].pdmwDev->dmPosition.x,
+                       (int)Pdevs[2].pdmwDev->dmPosition.x);
+        CheckNothingHeld();
+    }
+
+    /* Two on the desktop that show the same for this session go on doing so */
+    Chosen[1] = Chosen[2] = FALSE;
+    SeededX = 0;
+    StartDesktop(3);
+    SetPlace(2, 1360, 0);
+    HOST_CHECK(IntChangeDisplaySettings(NULL, NULL, 0, FALSE) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(gpmdev->cDev == 3 && Pdevs[1].pdmwDev->dmPosition.x == 1360 && Pdevs[2].pdmwDev->dmPosition.x == 1360);
+
+    /* The origin that the user chose is a place like any other */
+    Chosen[1] = Chosen[2] = TRUE;
+    StartDesktop(2);
+    RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    HOST_CHECK(IntChangeDisplaySettings(&Name, NULL, 0, FALSE) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK_MSG(Pdevs[1].pdmwDev->dmPosition.x == 0, "the display went to %d instead of its stored place",
+                   (int)Pdevs[1].pdmwDev->dmPosition.x);
+
+    MainSaved = MainPlaceSaved = FALSE;
+    for (i = 1; i < 3; i++)
+        Seeded[i] = Unarranged[i] = Chosen[i] = FALSE;
+    CheckNothingHeld();
+}
+
 int main(void)
 {
     ULONG i, Change, First;
@@ -1058,5 +1311,11 @@ int main(void)
     TestDuplicateFollows();
     TestMainAwayFromOrigin();
     TestNothingMoved();
+    for (i = 0; i < 4; i++)
+        TestSeededPlace((i & 1) != 0, (i & 2) != 0);
+    TestStoredPlaces();
+    TestNoStoredSize();
+    TestStartMode();
+    TestStartModeAfterRejoin();
     return HOST_CHECK_DONE();
 }

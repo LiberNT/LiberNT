@@ -1268,6 +1268,15 @@ EngpIsKeptOffForSession(
 }
 
 BOOL
+EngpHasSavedDisplayAttach(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+
+    return EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached);
+}
+
+BOOL
 EngpIsSavedOffDesktop(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {

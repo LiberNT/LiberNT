@@ -123,6 +123,22 @@ BOOL
 EngpFirstDisplayJoins(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);
 
+/* Whether the settings say if the display is part of the desktop; without that nobody chose its place either */
+BOOL
+EngpHasSavedDisplayAttach(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+FORCEINLINE
+VOID
+EngpRememberStartMode(
+    _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm)
+{
+    pGraphicsDevice->sizlStart.cx = (LONG)pdm->dmPelsWidth;
+    pGraphicsDevice->sizlStart.cy = (LONG)pdm->dmPelsHeight;
+    pGraphicsDevice->ulStartFrequency = pdm->dmDisplayFrequency;
+}
+
 BOOL
 EngpIsSavedOffDesktop(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);

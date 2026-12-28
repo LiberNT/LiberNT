@@ -1740,6 +1740,8 @@ UserAttachDisplay(
 
     ASSERT(gpmdev->cDev > 1);
     ASSERT(gpmdev->ppdevGlobal == ppdevGlobal);
+    if (pGraphicsDevice->sizlStart.cx == 0)
+        EngpRememberStartMode(pGraphicsDevice, ppdevDisplay->pdmwDev);
     if (bSingle)
         UserSetMonitorDevice((HDEV)ppdevGlobal, (HDEV)gpmdev->dev[0].ppdev);
     UserAttachMonitor((HDEV)ppdevDisplay);
@@ -2128,29 +2130,50 @@ UserListJoiningModes(
     return EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
 }
 
+/* The mode a display starts with when no settings are stored for it. The driver names the one that a display on the desktop
+ * shows, so that one goes back to the mode it joined in */
 static BOOL
-UserNewDisplayMode(
+UserDefaultDisplayMode(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ BOOL bOnDesktop,
     _Out_ PDEVMODEW pdm)
 {
     PDEVMODEW pdmDefault = NULL;
-    DEVMODEW dmEmpty;
+    DEVMODEW dmStart;
 
-    ASSERT(gpmdev != NULL);
-    if (!EngpIsNewDisplay(pGraphicsDevice))
-        return FALSE;
-    if (gpDisplayJoinThread != NULL)
-        (VOID)UserListJoiningModes(pGraphicsDevice);
-    RtlZeroMemory(&dmEmpty, sizeof(dmEmpty));
-    dmEmpty.dmSize = sizeof(dmEmpty);
-    if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &dmEmpty, &pdmDefault, TRUE))
+    RtlZeroMemory(&dmStart, sizeof(dmStart));
+    dmStart.dmSize = sizeof(dmStart);
+    if (bOnDesktop)
+    {
+        dmStart.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+        dmStart.dmPelsWidth = (DWORD)pGraphicsDevice->sizlStart.cx;
+        dmStart.dmPelsHeight = (DWORD)pGraphicsDevice->sizlStart.cy;
+        dmStart.dmDisplayFrequency = pGraphicsDevice->ulStartFrequency;
+    }
+    if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &dmStart, &pdmDefault, TRUE))
         return FALSE;
     ASSERT(pdmDefault->dmSize >= sizeof(DEVMODEW));
     RtlCopyMemory(pdm, pdmDefault, sizeof(*pdm));
     ExFreePoolWithTag(pdmDefault, GDITAG_DEVMODE);
     pdm->dmSize = sizeof(*pdm);
     pdm->dmDriverExtra = 0;
-    return MDEVOBJ_bNewDisplayMode(gpmdev, pGraphicsDevice, pdm);
+    return TRUE;
+}
+
+static BOOL
+UserNewDisplayMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_ PDEVMODEW pdm)
+{
+    ASSERT(gpmdev != NULL);
+    if (!EngpIsNewDisplay(pGraphicsDevice))
+        return FALSE;
+    if (gpDisplayJoinThread != NULL)
+        (VOID)UserListJoiningModes(pGraphicsDevice);
+    if (!UserDefaultDisplayMode(pGraphicsDevice, FALSE, pdm) || !MDEVOBJ_bNewDisplayMode(gpmdev, pGraphicsDevice, pdm))
+        return FALSE;
+    EngpRememberStartMode(pGraphicsDevice, pdm);
+    return TRUE;
 }
 
 typedef struct _STORED_DISPLAY
@@ -2806,6 +2829,45 @@ UserFitJoiningMode(
     ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
 }
 
+/* The driver stores a mode and the origin for a display that nobody arranged. Such a display keeps the place it has, or
+ * gets that of a new one */
+static NTSTATUS
+UserEnumArrangedDisplaySettings(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_opt_ PPDEVOBJ ppdev,
+    _In_ BOOL bDefaultMode,
+    _Out_ PDEVMODEW pdm)
+{
+    UNICODE_STRING ustrName;
+    NTSTATUS Status;
+    BOOL bNoSize;
+
+    ASSERT(gpmdev != NULL);
+    RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+    Status = UserEnumRegistryDisplaySettings(&ustrName, pdm);
+    if (!NT_SUCCESS(Status) || EngpHasSavedDisplayAttach(pGraphicsDevice))
+        return Status;
+    if (ppdev == NULL)
+    {
+        pdm->dmSize = sizeof(*pdm);
+        (VOID)MDEVOBJ_bNewDisplayMode(gpmdev, pGraphicsDevice, pdm);
+    }
+    else if (ppdev->pdmwDev != NULL)
+    {
+        /* The driver stores no size for an output that was never on. That does not turn a display off that is on */
+        bNoSize = pdm->dmPelsWidth == 0 || pdm->dmPelsHeight == 0;
+        if (bNoSize && bDefaultMode && !UserDefaultDisplayMode(pGraphicsDevice, TRUE, pdm))
+        {
+            RtlCopyMemory(pdm, ppdev->pdmwDev, FIELD_OFFSET(DEVMODEW, dmICMMethod));
+            pdm->dmSize = sizeof(*pdm);
+            pdm->dmDriverExtra = 0;
+        }
+        pdm->dmPosition = ppdev->pdmwDev->dmPosition;
+        pdm->dmFields |= DM_POSITION;
+    }
+    return Status;
+}
+
 /* Applies the stored settings of each display: a mode or position change, or a display joining the desktop */
 static LONG
 UserApplyStoredDisplaySettings(
@@ -2848,7 +2910,8 @@ UserApplyStoredDisplaySettings(
             cStored++;
             continue;
         }
-        if (!NT_SUCCESS(UserEnumRegistryDisplaySettings(&ustrName, &pStored->dm)) ||
+        pStored->bNew = ppdev == NULL && !EngpHasSavedDisplayAttach(pGraphicsDevice);
+        if (!NT_SUCCESS(UserEnumArrangedDisplaySettings(pGraphicsDevice, ppdev, !bKeepSessionDetach, &pStored->dm)) ||
             (pStored->dm.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT) ||
             pStored->dm.dmPelsWidth == 0 || pStored->dm.dmPelsHeight == 0)
         {
@@ -3190,6 +3253,7 @@ IntChangeDisplaySettings(
     LONG lResult = DISP_CHANGE_SUCCESSFUL;
     HKEY hkey;
     NTSTATUS Status;
+    PGRAPHICS_DEVICE pGraphicsDevice;
     PPDEVOBJ ppdev;
     WORD OrigBC;
     //PDESKTOP pdesk;
@@ -3200,7 +3264,18 @@ IntChangeDisplaySettings(
     if (!pdm)
     {
         /* Get the registry settings */
-        Status = UserEnumRegistryDisplaySettings(pustrDevice, &dm);
+        pGraphicsDevice = pustrDevice != NULL && gpmdev != NULL ? EngpFindGraphicsDevice(pustrDevice, 0) : NULL;
+        if (pGraphicsDevice != NULL)
+        {
+            ppdev = EngpGetPDEV(pustrDevice);
+            Status = UserEnumArrangedDisplaySettings(pGraphicsDevice, ppdev, TRUE, &dm);
+            if (ppdev != NULL)
+                PDEVOBJ_vRelease(ppdev);
+        }
+        else
+        {
+            Status = UserEnumRegistryDisplaySettings(pustrDevice, &dm);
+        }
         if (!NT_SUCCESS(Status))
         {
             ERR("Could not load registry settings\n");
