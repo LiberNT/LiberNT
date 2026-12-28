@@ -18,6 +18,7 @@ list(APPEND SOURCE
     ErrorRecords.c
     HttpChallenge.c
     InterfaceGroup.c
+    InterfaceIid.c
     Ndr64Exports.c
     ProxyFactory.c
     RpcMisc.c
