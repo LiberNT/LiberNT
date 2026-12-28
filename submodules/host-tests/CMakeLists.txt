@@ -353,6 +353,7 @@ if(BUILD_TESTING AND HOST_TEST_D3D12)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_SERVICES)
+    add_subdirectory(appxsvc)
     add_subdirectory(services)
 endif()
 
