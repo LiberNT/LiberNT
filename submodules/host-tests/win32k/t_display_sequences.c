@@ -17,12 +17,20 @@
 #define EngpFindGraphicsDevice FindInOrder
 #define EngpReleaseRemovedGraphicsDevices ReleaseNothing
 #define PDEVOBJ_bAttachDisplay AttachDisplay
+#define UserAttachMonitor IgnoreAttachMonitor
+#define UserDetachMonitor IgnoreDetachMonitor
+#define UserSetPrimaryMonitor IgnoreSetPrimaryMonitor
+#define UserSetMonitorDevice IgnoreSetMonitorDevice
 #include "win32k_displays.h"
 #undef EngDeviceIoControl
 #undef EngpIsDisplayAttached
 #undef EngpFindGraphicsDevice
 #undef EngpReleaseRemovedGraphicsDevices
 #undef PDEVOBJ_bAttachDisplay
+#undef UserAttachMonitor
+#undef UserDetachMonitor
+#undef UserSetPrimaryMonitor
+#undef UserSetMonitorDevice
 
 #define EVENTS 14
 #define ALL 7
@@ -39,6 +47,58 @@ BOOLEAN gbConsoleSession = TRUE;
 
 NTSTATUS NTAPI RegOpenKey(LPCWSTR Name, PHKEY Key) { return STATUS_OBJECT_NAME_NOT_FOUND; }
 BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE pGraphicsDevice) { return IndexOfDevice(pGraphicsDevice) != DISCONNECTED; }
+
+/* The monitor list, as monitor.c keeps it */
+static struct { HDEV hDev; BOOL IsPrimary; } Monitors[DISPLAY_COUNT + 1];
+static ULONG cMonitors;
+
+static ULONG FindMonitor(HDEV hDev)
+{
+    ULONG i;
+
+    for (i = 0; i < cMonitors && Monitors[i].hDev != hDev; i++);
+    return i;
+}
+
+NTSTATUS NTAPI UserAttachMonitor(HDEV hDev)
+{
+    ASSERT(cMonitors < RTL_NUMBER_OF(Monitors));
+    Monitors[cMonitors].hDev = hDev;
+    Monitors[cMonitors].IsPrimary = cMonitors == 0;
+    cMonitors++;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI UserDetachMonitor(HDEV hDev)
+{
+    ULONG i = FindMonitor(hDev);
+
+    if (i == cMonitors)
+        return STATUS_INVALID_PARAMETER;
+    if (Monitors[i].IsPrimary && i + 1 < cMonitors)
+        Monitors[i + 1].IsPrimary = TRUE;
+    for (cMonitors--; i < cMonitors; i++)
+        Monitors[i] = Monitors[i + 1];
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI UserSetMonitorDevice(HDEV hDevOld, HDEV hDevNew)
+{
+    ULONG i = FindMonitor(hDevOld);
+
+    if (i == cMonitors)
+        return STATUS_INVALID_PARAMETER;
+    Monitors[i].hDev = hDevNew;
+    return STATUS_SUCCESS;
+}
+
+VOID NTAPI UserSetPrimaryMonitor(HDEV hDev)
+{
+    ULONG i;
+
+    for (i = 0; FindMonitor(hDev) != cMonitors && i < cMonitors; i++)
+        Monitors[i].IsPrimary = Monitors[i].hDev == hDev;
+}
 
 static const char *Describe(void)
 {
@@ -242,9 +302,9 @@ static BOOL Alone;
 
 static VOID CheckState(VOID)
 {
-    ULONG i, j, cMain = 0, Usable = 0, On = 0;
+    ULONG i, j, cMain = 0, cPrimary = 0, Usable = 0, On = 0;
     RECTL Rect[DISPLAY_COUNT];
-    BOOL Origin = FALSE;
+    BOOL Origin = FALSE, Duplicate = FALSE;
 
     CHECK_STATE(gpmdev->cDev >= 1 && gppdevDetached == NULL && gpDisplayJoinThread == NULL && gDisplayBatch == DisplayBatchNone, "a change is left open");
     for (i = 0; i < DISPLAY_COUNT; i++)
@@ -264,9 +324,21 @@ static VOID CheckState(VOID)
     CHECK_STATE(cMain == 1, "%u main displays", cMain);
     CHECK_STATE(!(On & (1 << DISCONNECTED)) || gpmdev->cDev == 1, "the disconnected display is on a desktop of %u", gpmdev->cDev);
     if (!FailAll)
-        CHECK_STATE(Usable == 0 || (On & Usable) != 0 || (gpmdev->cDev == 1 && Alone), "the desktop is on %#x, but only %#x can show it", On, Usable);
+        CHECK_STATE(Usable == 0 || (On & Usable) != 0 || Alone, "the desktop is on %#x, but only %#x can show it", On, Usable);
     if ((On & Usable) != 0)
         CHECK_STATE((On & ~Usable) == 0 || FailAll, "displays %#x without a monitor stay beside %#x", On & ~Usable, On & Usable);
+    MultiDisplayRect(gpmdev->dev[0].ppdev, &Rect[0]);
+    CHECK_STATE(gpmdev->cDev > 1 || (Rect[0].left == 0 && Rect[0].top == 0), "the only display is at %d,%d", (int)Rect[0].left, (int)Rect[0].top);
+    CHECK_STATE(cMonitors == gpmdev->cDev, "%u monitors on a desktop of %u", cMonitors, gpmdev->cDev);
+    for (i = 0; i < cMonitors; i++)
+    {
+        for (j = 0; j < gpmdev->cDev && (HDEV)gpmdev->dev[j].ppdev != Monitors[i].hDev; j++);
+        CHECK_STATE(j < gpmdev->cDev, "monitor %u is not of the desktop", i);
+        cPrimary += Monitors[i].IsPrimary;
+    }
+    CHECK_STATE(cPrimary == 1, "%u main monitors", cPrimary);
+    for (i = 0; i < Length; i++)
+        Duplicate |= Sequence[i] == 9;
     for (i = 0; i < gpmdev->cDev; i++)
     {
         MultiDisplayRect(gpmdev->dev[i].ppdev, &Rect[i]);
@@ -278,6 +350,12 @@ static VOID CheckState(VOID)
         }
     }
     CHECK_STATE(Origin || gpmdev->cDev == 1 || (On & Usable) == 0, "no display is at the origin");
+    CHECK_STATE(gpmdev->cDev == 1 || (On & Usable) == 0 || MultiLayoutValid(Rect, gpmdev->cDev), "the displays have a gap");
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        for (j = 0; j < i; j++)
+            CHECK_STATE(Duplicate || (On & Usable) == 0 || !MultiLayoutSame(&Rect[i], &Rect[j]), "two displays show the same without being asked to");
+    }
     CHECK_STATE(GlobalPdev.cPdevRefs == 1 && Pdevs[0].cPdevRefs == 1 && Pdevs[1].cPdevRefs == 1 && Pdevs[2].cPdevRefs == 1 && Cursor == &Cursor,
                 "something is held");
 }
@@ -299,9 +377,13 @@ static VOID Begin(VOID)
         Gone[i] = i == DISCONNECTED;
     }
     gppdevDetached = NULL;
+    gbDisplayMoveFailed = FALSE;
     Unlocked = NULL;
     gUserDisplayDetachPending = gUserDisplayConfigurationPending = 0;
     StartDesktop(3);
+    cMonitors = 0;
+    for (i = 0; i < gpmdev->cDev; i++)
+        UserAttachMonitor((HDEV)gpmdev->dev[i].ppdev);
     Devices[DISCONNECTED].DeviceObject = NULL;
     Devices[DISCONNECTED].StateFlags = 0;
 }
@@ -365,6 +447,7 @@ static ULONG RunAll(ULONG cEvents)
 
 int main(int argc, char **argv)
 {
+    static const ULONG Staggered[][6] = { { 0, 1, 2, 0, 2, 1 }, { 0, 1, 2, 1, 2, 0 }, { 0, 1, 2, 2, 1, 0 }, { 2, 1, 0, 1, 0, 2 }, { 1, 0, 2, 2, 0, 1 }, { 0, 2, 1, 1, 2, 0 } };
     ULONG i, Total = 0, Depth = argc > 1 ? (ULONG)atoi(argv[1]) : 4;
 
     for (i = 0; i < DISPLAY_COUNT; i++)
@@ -375,6 +458,14 @@ int main(int argc, char **argv)
     Meanwhile = EVENTS;
     for (i = 1; i <= Depth; i++)
         Total += RunAll(i);
+    /* The monitors go one after another and come back in another order */
+    for (i = 0; i < RTL_NUMBER_OF(Staggered); i++)
+    {
+        Length = RTL_NUMBER_OF(Staggered[i]);
+        RtlCopyMemory(Sequence, Staggered[i], sizeof(Staggered[i]));
+        RunSequence();
+        Total++;
+    }
     FailAll = TRUE;
     for (i = 1; i < Depth; i++)
         Total += RunAll(i);

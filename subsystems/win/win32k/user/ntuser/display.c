@@ -1033,6 +1033,8 @@ UserNotifyDisplayChange(
 
 static volatile LONG gUserDisplayConfigurationPending;
 static volatile LONG gDisplayJoinEvents;
+/* A display could not go to its place, so nobody arranged the layout that the desktop has */
+static BOOL gbDisplayMoveFailed;
 /* The thread that lets displays join the desktop, which it does without giving up the user lock; the driver announces
  * the sources it switches on that thread */
 static PKTHREAD volatile gpDisplayJoinThread;
@@ -1571,6 +1573,13 @@ UserDetachDisplay(
 
     ASSERT(gpmdev->ppdevGlobal == ppdevGlobal);
     ASSERT(bSingle == (gpmdev->cDev == 1));
+    if (bSingle)
+    {
+        /* The next display to join is placed beside the one that is left, which is the whole desktop now */
+        if (ppdevGlobal->pdmwDev != NULL)
+            ppdevGlobal->pdmwDev->dmPosition.x = ppdevGlobal->pdmwDev->dmPosition.y = 0;
+        gbDisplayMoveFailed = FALSE;
+    }
     if (ppdevDisplay->pGraphicsDevice != NULL)
         (VOID)UserSetDisplayOnDesktop(ppdevDisplay->pGraphicsDevice, FALSE);
     UserDetachMonitor((HDEV)ppdevDisplay);
@@ -1667,6 +1676,7 @@ UserDisplayChangeDone(
         {
             /* The main display left; until another one can be moved to the origin, the mark must not stay with it */
             ASSERT(ppdevPrimary->pGraphicsDevice != NULL);
+            UserSetPrimaryMonitor((HDEV)ppdevPrimary);
             EngpSetPrimaryGraphicsDevice(ppdevPrimary->pGraphicsDevice);
         }
     }
@@ -2402,6 +2412,10 @@ UserApplyDisplaySettings(
     ASSERT(gDisplayBatch != DisplayBatchNone);
     bChanged = gDisplayBatch == DisplayBatchChanged;
     gDisplayBatch = DisplayBatchNone;
+    if (lResult != DISP_CHANGE_SUCCESSFUL)
+        gbDisplayMoveFailed |= bChanged;
+    else if (!(flags & (CDS_TEST | CDS_NORESET)))
+        gbDisplayMoveFailed = FALSE;
     UserEndDisplayJoin();
     if (bChanged)
     {
@@ -2487,6 +2501,17 @@ UserStoreUnarrangedDisplays(
         pdm->dmDisplayFrequency = ppdev->pdmwDev->dmDisplayFrequency;
         pdm->dmPosition.x = rcl.left;
         pdm->dmPosition.y = rcl.top;
+        /* Two displays that share a place since a move failed do not duplicate each other */
+        for (j = 0; gbDisplayMoveFailed && j < cStored; j++)
+        {
+            if (aStored[j].bAttach && (aStored[j].dm.dmFields & DM_POSITION) &&
+                aStored[j].dm.dmPosition.x == pdm->dmPosition.x && aStored[j].dm.dmPosition.y == pdm->dmPosition.y)
+            {
+                pdm->dmFields &= ~DM_POSITION;
+            }
+        }
+        if (!(pdm->dmFields & DM_POSITION))
+            UserPlaceJoiningDisplay(aStored, cStored + 1, cStored);
         cStored++;
     }
     return cStored;
@@ -2836,7 +2861,8 @@ UserApplyStoredDisplaySettings(
         pStored->bAttach = TRUE;
         cStored++;
     }
-    cStored = UserStoreDuplicatesOfMain(aStored, cStored);
+    if (!gbDisplayMoveFailed)
+        cStored = UserStoreDuplicatesOfMain(aStored, cStored);
     cStored = UserStoreUnarrangedDisplays(aStored, cStored);
     UserSeparateNewDisplays(aStored, cStored);
     if (bKeepSessionDetach)
@@ -4188,7 +4214,7 @@ UserDetachDisplaysRearranged(
     DEVMODEW dm;
     LONG lResult;
     ULONG cDev, cStay, i;
-    BOOL bLeaving = FALSE, bDetached = FALSE, bOrigin = FALSE;
+    BOOL bLeaving = FALSE, bDetached = FALSE;
 
     ASSERT(gpmdev != NULL);
     cDev = gpmdev->cDev;
@@ -4200,7 +4226,6 @@ UserDetachDisplaysRearranged(
         ASSERT(appdev[i] != gpmdev->ppdevGlobal);
         PDEVOBJ_vReference(appdev[i]);
         MultiDisplayRect(appdev[i], &arcl[i]);
-        bOrigin |= arcl[i].left == 0 && arcl[i].top == 0;
         abRemoved[i] = FALSE;
         if (ppdevLeaving != NULL)
             abLeaving[i] = appdev[i] == ppdevLeaving;
@@ -4211,11 +4236,9 @@ UserDetachDisplaysRearranged(
     }
     MultiLayoutKeepPresent(arcl, cDev, abRemoved, abLeaving);
     cStay = bLeaving ? MultiLayoutWithout(arcl, cDev, abLeaving) : cDev;
-    if (!bLeaving && !bOrigin)
-        MultiLayoutToOrigin(arcl, cDev);
-    if (cStay != 0 && (cStay != cDev || !bOrigin))
+    if (cStay != 0 && cStay != cDev)
     {
-        if (ppdevLeaving == NULL && cStay != cDev)
+        if (ppdevLeaving == NULL && !gbDisplayMoveFailed)
             UserRememberDisplayLayout();
         for (i = 0; ppdevLeaving == NULL && i < cDev; i++)
         {
@@ -4249,8 +4272,10 @@ UserDetachDisplaysRearranged(
             dm.dmPosition.x = arcl[i].left;
             dm.dmPosition.y = arcl[i].top;
             RtlInitUnicodeString(&ustrName, appdev[i]->pGraphicsDevice->szWinDeviceName);
-            if (UserChangeDisplayTopology(&ustrName, &dm, 0, &lResult) && lResult != DISP_CHANGE_SUCCESSFUL)
-                ERR("Could not move display %wZ after another left the desktop: %ld\n", &ustrName, lResult);
+            if (!UserChangeDisplayTopology(&ustrName, &dm, 0, &lResult) || lResult == DISP_CHANGE_SUCCESSFUL)
+                continue;
+            gbDisplayMoveFailed = TRUE;
+            ERR("Could not move display %wZ after another left the desktop: %ld\n", &ustrName, lResult);
         }
     }
     for (i = 0; i < cDev; i++)
@@ -4529,8 +4554,10 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
 
     EngpAnswerRemovalQueries();
 
-    /* A display that appears or gets a monitor after the start extends the desktop unless its own join was all that changed */
-    if ((lUpdate & DISPLAY_UPDATE_EVENT) && gpmdev != NULL && !UserOnDisconnectedDisplay() && UserHasNewDetachedDisplay(FALSE))
+    /* A display that appears or gets a monitor after the start extends the desktop unless its own join was all that changed.
+     * One that could not move without a monitor goes to its place now */
+    if ((lUpdate & DISPLAY_UPDATE_EVENT) && gpmdev != NULL && !UserOnDisconnectedDisplay() &&
+        (UserHasNewDetachedDisplay(FALSE) || (gbDisplayMoveFailed && gpmdev->cDev > 1)))
     {
         lResult = UserApplyStoredDisplaySettings(0, TRUE);
         if (lResult != DISP_CHANGE_SUCCESSFUL)

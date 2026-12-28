@@ -27,7 +27,7 @@ BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice) { ret
 VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID) { }
 ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return 1; }
 
-static BOOL MainSaved;
+static BOOL MainSaved, MainPlaceSaved;
 /* The size, the place and the depth saved for the second display */
 static ULONG SecondSaved, SecondHeight, SecondDepth = 32;
 static LONG SecondLeft;
@@ -76,6 +76,11 @@ BOOL NTAPI RegReadDWORD(HKEY Key, PCWSTR Name, PDWORD Value)
             *Value = (DWORD)SecondLeft;
         else
             return FALSE;
+        return TRUE;
+    }
+    if (MainPlaceSaved && KeyDevice == 0 && (wcscmp(Name, L"Attach.RelativeX") == 0 || wcscmp(Name, L"Attach.RelativeY") == 0))
+    {
+        *Value = 0;
         return TRUE;
     }
     if (!MainSaved || KeyDevice != 0 || (!Width && wcscmp(Name, L"DefaultSettings.YResolution") != 0))
@@ -854,6 +859,148 @@ static VOID TestTrial(VOID)
     CheckDesktop("after the trial", 3);
 }
 
+static VOID SetPlace(ULONG Index, LONG x, LONG y)
+{
+    Pdevs[Index].pdmwDev->dmFields |= DM_POSITION;
+    Pdevs[Index].pdmwDev->dmPosition.x = x;
+    Pdevs[Index].pdmwDev->dmPosition.y = y;
+}
+
+/* Three displays, two of them at the same place: they duplicate each other, unless a move failed */
+static VOID TestSharedPlace(VOID)
+{
+    STORED_DISPLAY aStored[MULTI_LAYOUT_MAX_DISPLAYS] = { 0 };
+    ULONG cStored, i;
+
+    StartDesktop(3);
+    for (i = 0; i < 2; i++)
+    {
+        SetPlace(0, 0, 0);
+        SetPlace(1, 1360, 0);
+        SetPlace(2, 1360, 0);
+        gbDisplayMoveFailed = i != 0;
+        cStored = UserStoreUnarrangedDisplays(aStored, 0);
+        HOST_CHECK(cStored == 3 && aStored[0].dm.dmPosition.x == 0 && aStored[1].dm.dmPosition.x == 1360);
+        HOST_CHECK_MSG(aStored[2].dm.dmPosition.x == (i ? 2720 : 1360) && aStored[2].dm.dmPosition.y == 0 && (aStored[2].dm.dmFields & DM_POSITION),
+                       "the third display goes to %d, move failed %u", (int)aStored[2].dm.dmPosition.x, i);
+    }
+
+    /* Below each other is another place */
+    SetPlace(2, 1360, 765);
+    HOST_CHECK(UserStoreUnarrangedDisplays(aStored, 0) == 3);
+    HOST_CHECK(aStored[2].dm.dmPosition.x == 1360 && aStored[2].dm.dmPosition.y == 765);
+
+    SetPlace(2, -1360, 0);
+    HOST_CHECK(UserStoreUnarrangedDisplays(aStored, 0) == 3);
+    HOST_CHECK(aStored[2].dm.dmPosition.x == -1360 && aStored[2].dm.dmPosition.y == 0);
+
+    /* The place of a display that leaves is free, and one without a place takes none */
+    for (i = 0; i < 2; i++)
+    {
+        RtlZeroMemory(aStored, sizeof(aStored));
+        aStored[0].pGraphicsDevice = &Devices[0];
+        aStored[0].bAttach = i != 0;
+        aStored[0].dm.dmFields = i ? 0 : DM_POSITION;
+        aStored[0].dm.dmPosition.y = 765;
+        SetPlace(1, 0, 0);
+        SetPlace(2, 0, 765);
+        HOST_CHECK(UserStoreUnarrangedDisplays(aStored, 1) == 3);
+        HOST_CHECK_MSG(aStored[1].dm.dmPosition.y == 0 && aStored[2].dm.dmPosition.x == 0 && aStored[2].dm.dmPosition.y == 765,
+                       "case %u: a free place is not taken", i);
+    }
+
+    /* With one display left there is no layout to arrange */
+    HOST_CHECK(UserDetachDisplay(&Pdevs[2]) && gbDisplayMoveFailed);
+    HOST_CHECK(UserDetachDisplay(&Pdevs[1]) && !gbDisplayMoveFailed);
+    gbDisplayMoveFailed = FALSE;
+}
+
+/* The main display has settings, and another one that shows the same has none */
+static VOID TestSharedMainPlace(BOOL Failed)
+{
+    StartDesktop(2);
+    SetPlace(0, 0, 0);
+    SetPlace(1, 0, 0);
+    MainSaved = MainPlaceSaved = TRUE;
+    gbDisplayMoveFailed = Failed;
+    HOST_CHECK(UserApplyStoredDisplaySettings(0, TRUE) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK_MSG(Pdevs[1].pdmwDev->dmPosition.x == (Failed ? 1360 : 0), "the other display is at %d, move failed %u",
+                   (int)Pdevs[1].pdmwDev->dmPosition.x, Failed);
+    HOST_CHECK(Pdevs[0].pdmwDev->dmPosition.x == 0 && !gbDisplayMoveFailed);
+    MainSaved = MainPlaceSaved = FALSE;
+    CheckNothingHeld();
+}
+
+/* The main display goes back to its saved size, and the one that shows the same follows it */
+static VOID TestDuplicateFollows(VOID)
+{
+    ULONG i;
+
+    StartDesktop(2);
+    for (i = 0; i < 2; i++)
+    {
+        SetMode(&Pdevs[i], &Modes[i][1]);
+        SetPlace(i, 0, 0);
+    }
+    MainSaved = MainPlaceSaved = TRUE;
+    HOST_CHECK(UserApplyStoredDisplaySettings(0, TRUE) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK_MSG(Pdevs[0].pdmwDev->dmPelsWidth == 1360 && Pdevs[1].pdmwDev->dmPelsWidth == 1360 && Pdevs[1].pdmwDev->dmPosition.x == 0,
+                   "the main display is %u wide, the other %u at %d", Pdevs[0].pdmwDev->dmPelsWidth, Pdevs[1].pdmwDev->dmPelsWidth,
+                   (int)Pdevs[1].pdmwDev->dmPosition.x);
+    MainSaved = MainPlaceSaved = FALSE;
+    CheckNothingHeld();
+}
+
+/* No display is at the origin, and the main one is not the nearest: it stays the main one */
+static VOID TestMainAwayFromOrigin(VOID)
+{
+    StartDesktop(3);
+    SetPlace(0, 2720, 0);
+    SetPlace(1, 1360, 0);
+    SetPlace(2, 4080, 0);
+    UserDisplayChangeDone(NULL);
+    HOST_CHECK_MSG((Devices[0].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) && !(Devices[1].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE),
+                   "the main display changed");
+    Pdevs[1].pGraphicsDevice = NULL;
+    UserDisplayChangeDone(NULL);
+    HOST_CHECK(Devices[0].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    Pdevs[1].pGraphicsDevice = &Devices[1];
+
+    /* The main display is the last one, after one without a device */
+    Devices[0].StateFlags &= ~DISPLAY_DEVICE_PRIMARY_DEVICE;
+    Devices[2].StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
+    Pdevs[0].pGraphicsDevice = NULL;
+    UserDisplayChangeDone(NULL);
+    HOST_CHECK((Devices[2].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) && !(Devices[1].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE));
+    Pdevs[0].pGraphicsDevice = &Devices[0];
+}
+
+/* A change that is refused before anything moved leaves the layout as arranged as it was, and a try repairs nothing */
+static VOID TestNothingMoved(VOID)
+{
+    static const DWORD Flags[] = { CDS_TEST, CDS_NORESET, 0 };
+    STORED_DISPLAY aStored[2];
+    ULONG i;
+
+    for (i = 0; i < 3; i++)
+    {
+        StartDesktop(2);
+        gbDisplayMoveFailed = FALSE;
+        RtlZeroMemory(aStored, sizeof(aStored));
+        HOST_CHECK(UserStoreUnarrangedDisplays(aStored, 0) == 2);
+        aStored[1].dm.dmPelsWidth = 77;
+        HOST_CHECK(UserApplyDisplaySettings(aStored, 2, Flags[i], NULL) != DISP_CHANGE_SUCCESSFUL);
+        HOST_CHECK_MSG(!gbDisplayMoveFailed, "flags %#x count as a failed move", Flags[i]);
+
+        RtlZeroMemory(aStored, sizeof(aStored));
+        HOST_CHECK(UserStoreUnarrangedDisplays(aStored, 0) == 2);
+        gbDisplayMoveFailed = TRUE;
+        HOST_CHECK(UserApplyDisplaySettings(aStored, 2, Flags[i], NULL) == DISP_CHANGE_SUCCESSFUL);
+        HOST_CHECK_MSG(gbDisplayMoveFailed == (Flags[i] != 0), "flags %#x: move failed %d afterwards", Flags[i], gbDisplayMoveFailed);
+        gbDisplayMoveFailed = FALSE;
+    }
+}
+
 int main(void)
 {
     ULONG i, Change, First;
@@ -905,5 +1052,11 @@ int main(void)
     TestKeptOff();
     TestTrial();
     ForgetLayouts();
+    TestSharedPlace();
+    TestSharedMainPlace(FALSE);
+    TestSharedMainPlace(TRUE);
+    TestDuplicateFollows();
+    TestMainAwayFromOrigin();
+    TestNothingMoved();
     return HOST_CHECK_DONE();
 }
