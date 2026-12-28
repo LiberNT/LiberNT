@@ -9,6 +9,27 @@
 #define NDEBUG
 #include <debug.h>
 
+/* A shared request queues behind a waiting writer, so two threads that hold one token each must not want the other's */
+static
+VOID
+SepAcquireTokenPairShared(
+    _Inout_ PTOKEN First,
+    _Inout_ PTOKEN Second)
+{
+    SepAcquireTokenLockShared(min(First, Second));
+    SepAcquireTokenLockShared(max(First, Second));
+}
+
+static
+VOID
+SepReleaseTokenPair(
+    _Inout_ PTOKEN First,
+    _Inout_ PTOKEN Second)
+{
+    SepReleaseTokenLock(max(First, Second));
+    SepReleaseTokenLock(min(First, Second));
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 /*
@@ -65,8 +86,7 @@ SeTokenCanImpersonate(
     /* Nothing is kept from anybody below the level where a token is acted on */
     if (ImpersonationLevel < SecurityImpersonation) return TRUE;
 
-    SepAcquireTokenLockShared(ProcessToken);
-    SepAcquireTokenLockShared(TokenToImpersonate);
+    SepAcquireTokenPairShared(ProcessToken, TokenToImpersonate);
 
     /* TODO: a token that a process of the caller's logon session made with explicit credentials is not recognised; LSA does not record that session as its origin */
     if (!RtlEqualLuid(&ProcessToken->AuthenticationId,
@@ -90,8 +110,7 @@ SeTokenCanImpersonate(
         Allowed = FALSE;
     }
 
-    SepReleaseTokenLock(TokenToImpersonate);
-    SepReleaseTokenLock(ProcessToken);
+    SepReleaseTokenPair(ProcessToken, TokenToImpersonate);
 
     return Allowed;
 }
@@ -609,8 +628,7 @@ NtCompareTokens(
     }
     else
     {
-        SepAcquireTokenLockShared(First);
-        SepAcquireTokenLockShared(Second);
+        SepAcquireTokenPairShared(First, Second);
 
         Same = (BOOLEAN)(First->UserAndGroupCount == Second->UserAndGroupCount &&
                          First->RestrictedSidCount == Second->RestrictedSidCount &&
@@ -623,8 +641,7 @@ NtCompareTokens(
                          SepEnabledPrivilegesWithin(First, Second) &&
                          SepEnabledPrivilegesWithin(Second, First));
 
-        SepReleaseTokenLock(Second);
-        SepReleaseTokenLock(First);
+        SepReleaseTokenPair(First, Second);
     }
 
     ObDereferenceObject(Second);
