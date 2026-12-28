@@ -62,6 +62,26 @@ static const struct { int fn; uint64_t x, y, z, r32, r64; int fp32, fp64, en32, 
 };
 
 
+static const struct { uint64_t x, y, r32, r64; int fp32, fp64, en32, en64; } rows_hypot[] = {
+    { 0x01a56e1fc2f8f358ULL, 0x01a56e1fc2f8f358ULL, 0x1ae4e8d12762225ULL, 0x1ae4e8d12762224ULL, 1, 1, 0, 0 },  /* hypot(1e-300-1ulp,same) */
+    { 0x01a56e1fc2f8f359ULL, 0x01a56e1fc2f8f359ULL, 0x1ae4e8d12762226ULL, 0x1ae4e8d12762225ULL, 1, 1, 0, 0 },  /* hypot(1e-300,same) */
+    { 0x01a56e1fc2f8f35aULL, 0x01a56e1fc2f8f35aULL, 0x1ae4e8d12762227ULL, 0x1ae4e8d12762227ULL, 1, 1, 0, 0 },  /* hypot(1e-300+1ulp,same) */
+    { 0x0000000000000001ULL, 0x0000000000000001ULL, 0x1ULL, 0x1ULL, 3, 3, 0, 0 },  /* hypot(minsub,minsub) */
+    { 0x20b0000000000000ULL, 0x20b0000000000000ULL, 0x20b6a09e667f3bcdULL, 0x20b6a09e667f3bcdULL, 1, 1, 0, 0 },  /* hypot(2^-500,2^-500) scaling-underflow */
+    { 0x20b0000000000000ULL, 0x1cb0000000000000ULL, 0x20b0000000000000ULL, 0x20b0000000000000ULL, 1, 1, 0, 0 },  /* hypot(2^-500,2^-564) exponent gap 64 */
+    { 0x20b0000000000000ULL, 0x1ca0000000000000ULL, 0x20b0000000000000ULL, 0x20b0000000000000ULL, 1, 1, 0, 0 },  /* hypot(2^-500,2^-565) exponent gap 65 */
+    { 0x6550000000000000ULL, 0x6550000000000000ULL, 0x6556a09e667f3bcdULL, 0x6556a09e667f3bcdULL, 1, 1, 0, 0 },  /* hypot(2^598,2^598) scaling-overflow */
+    { 0x7fe1ccf385ebc8a0ULL, 0x7fe1ccf385ebc8a0ULL, 0x7fe92c80954c51f5ULL, 0x7fe92c80954c51f5ULL, 1, 1, 0, 0 },  /* hypot(1e308,1e308) */
+    { 0x7fe69b53fe8f4909ULL, 0x7fe69b53fe8f4909ULL, 0x7feff88494a60beeULL, 0x7feff88494a60bedULL, 1, 1, 0, 0 },  /* hypot(1.27e308,1.27e308) below overflow */
+    { 0x7fe6c8e5ca239029ULL, 0x7fe6c8e5ca239029ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* hypot(1.28e308,1.28e308) overflow */
+};
+
+static const struct { uint32_t x, y, r32, r64; int fp32, fp64, en32, en64; } rows_hypotf[] = {
+    { 0x7f3504f2U, 0x7f3504f2U, 0x7f7ffffeU, 0x7f7ffffeU, 1, 1, 0, 0 },  /* hypotf largest finite equal operands */
+    { 0x7f3504f3U, 0x7f3504f3U, 0x7f800000U, 0x7f800000U, 5, 5, 0, 34 },  /* hypotf first overflowing equal operands */
+    { 0x7f7fffffU, 0x7f7fffffU, 0x7f800000U, 0x7f800000U, 5, 5, 0, 34 },  /* hypotf(FLT_MAX,FLT_MAX) */
+};
+
 static double narrowf(float f)
 {
     volatile float r = f;
@@ -659,4 +679,47 @@ START_TEST(fpflags)
     for (i = 0; i < sizeof(rows2)/sizeof(rows2[0]); i++)
         skip("fpflags row2 %d fn=%d: measured only on Windows 11 i386 and amd64\n", (int)i, rows2[i].fn);
 #endif
+    for (i = 0; i < sizeof(rows_hypot)/sizeof(rows_hypot[0]); i++)
+    {
+        double x, y, r;
+        uint64_t rb, want;
+        int fp, en, wantfp, wanten;
+        memcpy(&x, &rows_hypot[i].x, 8);
+        memcpy(&y, &rows_hypot[i].y, 8);
+        errno = 0; feclearexcept(FE_ALL_EXCEPT);
+        r = _hypot(x, y);
+        fp = (int)fetestexcept(FE_ALL_EXCEPT);
+        en = errno;
+        memcpy(&rb, &r, 8);
+#ifdef _M_IX86
+        want = rows_hypot[i].r32; wantfp = rows_hypot[i].fp32; wanten = rows_hypot[i].en32;
+#else
+        want = rows_hypot[i].r64; wantfp = rows_hypot[i].fp64; wanten = rows_hypot[i].en64;
+#endif
+        ok(rb == want && fp == wantfp && en == wanten,
+           "fpflags hypot row %d: bits %llx want %llx fp %x want %x errno %d want %d\n",
+           (int)i, (unsigned long long)rb,
+           (unsigned long long)want, fp, wantfp, en, wanten);
+    }
+    for (i = 0; i < sizeof(rows_hypotf)/sizeof(rows_hypotf[0]); i++)
+    {
+        float x, y, r;
+        uint32_t rb, want;
+        int fp, en, wantfp, wanten;
+        memcpy(&x, &rows_hypotf[i].x, 4);
+        memcpy(&y, &rows_hypotf[i].y, 4);
+        errno = 0; feclearexcept(FE_ALL_EXCEPT);
+        r = _hypotf(x, y);
+        fp = (int)fetestexcept(FE_ALL_EXCEPT);
+        en = errno;
+        memcpy(&rb, &r, 4);
+#ifdef _M_IX86
+        want = rows_hypotf[i].r32; wantfp = rows_hypotf[i].fp32; wanten = rows_hypotf[i].en32;
+#else
+        want = rows_hypotf[i].r64; wantfp = rows_hypotf[i].fp64; wanten = rows_hypotf[i].en64;
+#endif
+        ok(rb == want && fp == wantfp && en == wanten,
+           "fpflags hypotf row %d: bits %x want %x fp %x want %x errno %d want %d\n",
+           (int)i, rb, want, fp, wantfp, en, wanten);
+    }
 }

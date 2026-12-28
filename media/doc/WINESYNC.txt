@@ -478,7 +478,6 @@ base/applications/cmdutils/reg      # Synced to Wine-11.14
 base/applications/cmdutils/schtasks # Synced to Wine-11.14
 base/applications/cmdutils/start    # Synced to Wine-11.14
 base/applications/cmdutils/taskkill # Synced to Wine-11.14
-base/applications/cmdutils/wmic     # Synced to Wine-11.14
 base/applications/cmdutils/wscript  # Synced to Wine-11.14
 base/applications/cmdutils/xcopy    # Synced to Wine-11.14
 base/applications/extrac32          # Synced to Wine-11.14

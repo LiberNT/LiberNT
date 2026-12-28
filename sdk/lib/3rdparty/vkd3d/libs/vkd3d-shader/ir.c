@@ -11820,6 +11820,28 @@ static bool vsir_opcode_is_double(enum vkd3d_shader_opcode opcode)
     }
 }
 
+/* Return the precise flags for a result whose components move from the ones
+ * in "old_mask" to the ones in "new_mask". */
+static uint32_t vsir_remap_precise_flags(uint32_t flags, uint32_t old_mask, uint32_t new_mask)
+{
+    uint32_t remapped = 0;
+
+    VKD3D_ASSERT(vkd3d_popcount(old_mask) == vkd3d_popcount(new_mask));
+
+    for (unsigned int i = 0, j = 0; i < VKD3D_VEC4_SIZE; ++i)
+    {
+        if (!(old_mask & (1u << i)))
+            continue;
+        while (!(new_mask & (1u << j)))
+            ++j;
+        if (flags & (VKD3DSI_PRECISE_X << i))
+            remapped |= VKD3DSI_PRECISE_X << j;
+        ++j;
+    }
+
+    return remapped;
+}
+
 static void temp_allocator_set_dst(struct temp_allocator *allocator,
         struct vsir_dst_operand *dst, const struct vkd3d_shader_instruction *ins)
 {
@@ -12161,6 +12183,7 @@ enum vkd3d_result vsir_allocate_temp_registers(struct vsir_program *program,
     struct temp_allocator_reg *regs;
     struct liveness_tracker tracker;
     enum vkd3d_result ret;
+    uint32_t precise;
 
     if (!program->ssa_count && !program->temp_count)
         return VKD3D_OK;
@@ -12196,8 +12219,16 @@ enum vkd3d_result vsir_allocate_temp_registers(struct vsir_program *program,
          * to remap their swizzles. */
         for (unsigned int j = 0; j < ins->src_count; ++j)
             temp_allocator_set_src(&allocator, &ins->src[j]);
+        precise = 0;
         for (unsigned int j = 0; j < ins->dst_count; ++j)
+        {
+            uint32_t old_mask = ins->dst[j].write_mask;
+
             temp_allocator_set_dst(&allocator, &ins->dst[j], ins);
+            precise |= vsir_remap_precise_flags(ins->flags, old_mask, ins->dst[j].write_mask);
+        }
+        if (ins->flags & VKD3DSI_PRECISE_XYZW && ins->dst_count)
+            ins->flags = (ins->flags & ~VKD3DSI_PRECISE_XYZW) | precise;
     }
 
     program->ssa_count = 0;
@@ -16705,6 +16736,8 @@ static enum vkd3d_result vsir_program_output_copy_hoisting(struct vsir_program *
         source_dst->reg = reg->mov->dst[0].reg;
         source_dst->reg.data_type = orig_data_type;
         source_dst->write_mask = reg->mov->dst[0].write_mask;
+        if (reg->source->dst_count == 1)
+            reg->source->flags &= ~VKD3DSI_PRECISE_XYZW | (source_dst->write_mask << VKD3DSI_PRECISE_SHIFT);
         /* We validate that the modifiers must only be SATURATE, which is idempotent. */
         source_dst->modifiers |= reg->mov->dst[0].modifiers;
         vkd3d_shader_instruction_make_nop(reg->mov);

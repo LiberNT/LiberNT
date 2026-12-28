@@ -175,6 +175,7 @@ extern void func_NtQueryAttributesFile(void);
 extern void func_NtQueryInformationFile(void);
 extern void func_NtQueryDirectoryFile(void);
 extern void func_NtQueryInformationProcess(void);
+extern void func_NtRaiseHardErrorMode(void);
 extern void func_NtQueryInformationThread(void);
 extern void func_QueryInformationBufferProtect(void);
 extern void func_NtQueryInformationToken(void);
@@ -566,6 +567,7 @@ const struct test winetest_testlist[] =
     { "NtQueryInformationFile",         func_NtQueryInformationFile },
     { "NtQueryDirectoryFile",           func_NtQueryDirectoryFile },
     { "NtQueryInformationProcess",      func_NtQueryInformationProcess },
+    { "NtRaiseHardErrorMode",           func_NtRaiseHardErrorMode },
     { "NtQueryInformationThread",       func_NtQueryInformationThread },
     { "QueryInformationBufferProtect",  func_QueryInformationBufferProtect },
     { "NtQueryInformationToken",        func_NtQueryInformationToken },

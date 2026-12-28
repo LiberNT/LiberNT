@@ -89,6 +89,8 @@ static VOID Reset(VOID)
     InitializeListHead(&Ext.FilterModuleList);
     KeInitializeSpinLock(&Ext.FilterOidContextListLock);
     InitializeListHead(&Ext.FilterOidContextList);
+    KeInitializeSpinLock(&Ext.OidQueueLock);
+    InitializeListHead(&Ext.OidQueue);
     Block.Characteristics.OidRequestHandler = FakeOidRequest;
     Block.Characteristics.DirectOidRequestHandler = FakeOidRequest;
     Block.Characteristics.SynchronousOidRequestHandler = FakeOidRequest;

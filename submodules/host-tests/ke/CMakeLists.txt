@@ -83,6 +83,12 @@ host_c_test(NAME ke.kd_boot_log_ring SOURCE t_kd_boot_log_ring.c COMPONENT ntosk
 host_c_test(NAME ke.user_name_capture.object_by_name SOURCE t_user_name_capture_object.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.user_name_capture.paging_file_name SOURCE t_user_name_capture_paging.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.mdl_chunks_no_trim SOURCE t_mdl_chunks_no_trim.c COMPONENT ntoskrnl)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mm_contiguous_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/mm/nt/ntio.c FUNCTIONS MmAllocateContiguousNodeMemory)
+add_executable(mm_contiguous_irql t_mm_contiguous_irql.c ${CMAKE_CURRENT_BINARY_DIR}/mm_contiguous_code.h)
+target_include_directories(mm_contiguous_irql PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(mm_contiguous_irql PRIVATE -std=gnu11 -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME mm.contiguous_irql COMMAND mm_contiguous_irql)
 host_c_test(NAME kd.live_dump_copy SOURCE t_live_dump_copy.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.crash_dump_transfers SOURCE t_crash_dump_transfers.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_cache_range_flush SOURCE t_amd64_cache_range_flush.c COMPONENT ntoskrnl)

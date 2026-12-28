@@ -819,6 +819,7 @@ public:
     void Fail(HRESULT hr);
     bool Refused(HRESULT hr);
     bool Enter(UINT lists, UINT pass_rules = 0);
+    void EnhancedResourceBarrier(UINT count, const D3D12_RESOURCE_BARRIER *barriers);
     bool EnterRaytracing(UINT lists, UINT pass_rules = 0);
     void ResetIndirectArguments(const Native12CommandSignature *commands);
     bool graphics_bound = false, compute_bound = false, raytracing_bound = false, pipeline_set = false;
