@@ -174,6 +174,9 @@ MDEVOBJ_Create(
             dmDefault.dmSize = sizeof(dmDefault);
         }
 
+        /* The session that had the display before can have switched its source off */
+        if (gpmdev == NULL)
+            (VOID)UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
         dwAccelerationLevel = EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice);
 
         /* Get or create a PDEV for these settings */

@@ -38,6 +38,7 @@ host_c_test(NAME win32k.win_space_hotkey SOURCE t_win_space_hotkey.c COMPONENT w
 host_c_test(NAME win32k.keyboard_layout_filter SOURCE t_keyboard_layout_filter.c COMPONENT win32k)
 host_c_test(NAME win32k.printscreen_snap SOURCE t_printscreen_snap.c COMPONENT win32k)
 host_c_test(NAME win32k.video_callout SOURCE t_video_callout.c COMPONENT win32k)
+host_c_test(NAME win32k.first_desktop SOURCE t_first_desktop.c COMPONENT win32k)
 host_c_test(NAME win32k.freed_event_device SOURCE t_freed_event_device.c COMPONENT win32k)
 host_c_test(NAME win32k.user_handle_table SOURCE t_user_handle_table.c COMPONENT win32k)
 host_c_test(NAME win32k.removed_only_display SOURCE t_removed_only_display.c COMPONENT win32k)

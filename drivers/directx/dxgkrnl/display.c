@@ -5961,6 +5961,9 @@ DxgkpSetSourceOnDesktop(
     }
     if (!OnDesktop)
         InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~(LONG)(1UL << VidPnSourceId));
+    /* It becomes visible with its first picture */
+    else if (InterlockedCompareExchange(&Adapter->DeferredVisibleSourceMask, 0, 0) & (LONG)(1UL << VidPnSourceId))
+        return STATUS_SUCCESS;
     if (!DxgkBeginKmdTransaction(Adapter))
         return STATUS_DELETE_PENDING;
     if (DxgkAcquireKmdCall(Adapter))

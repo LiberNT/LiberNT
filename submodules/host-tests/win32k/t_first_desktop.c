@@ -1,0 +1,160 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The first desktop of a session switches the sources of its displays on, whatever the session before left off
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <ntifs.h>
+#include "subsystems/win/win32k/gdi/eng/mdevobj.c"
+#include <hostrt.h>
+
+#define DISPLAY_COUNT 3
+
+static GRAPHICS_DEVICE Devices[DISPLAY_COUNT];
+static PDEVOBJ Pdevs[DISPLAY_COUNT];
+static DEVMODEW Modes[DISPLAY_COUNT];
+static BOOL Joins[DISPLAY_COUNT], New[DISPLAY_COUNT], On[DISPLAY_COUNT];
+static ULONG Switched[DISPLAY_COUNT], FailPdev;
+
+static ULONG Index(PGRAPHICS_DEVICE pGraphicsDevice) { return (ULONG)(pGraphicsDevice - Devices); }
+
+BOOL
+UserSetDisplayOnDesktop(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bOnDesktop)
+{
+    HOST_CHECK(bOnDesktop);
+    On[Index(pGraphicsDevice)] = bOnDesktop;
+    Switched[Index(pGraphicsDevice)]++;
+    return TRUE;
+}
+
+PGRAPHICS_DEVICE NTAPI
+EngpFindGraphicsDevice(PUNICODE_STRING pustrDevice, ULONG iDevNum)
+{
+    if (pustrDevice)
+        return &Devices[1];
+    return iDevNum < DISPLAY_COUNT ? &Devices[iDevNum] : NULL;
+}
+
+BOOL EngpFirstDisplayJoins(PGRAPHICS_DEVICE pGraphicsDevice) { return Joins[Index(pGraphicsDevice)]; }
+BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE pGraphicsDevice) { return Joins[Index(pGraphicsDevice)]; }
+BOOL EngpIsNewDisplay(PGRAPHICS_DEVICE pGraphicsDevice) { return New[Index(pGraphicsDevice)]; }
+DWORD EngpGetDisplayDriverAccelerationLevel(PGRAPHICS_DEVICE pGraphicsDevice) { return 0; }
+BOOL EngpBuildDetachedModeList(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bRefresh) { return FALSE; }
+BOOLEAN SpiIsPortableChassis(VOID) { return FALSE; }
+
+/* A source that is off has no current mode to report, so it has to be on before its mode is read */
+static VOID
+CheckOn(PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    HOST_CHECK_MSG(On[Index(pGraphicsDevice)] || gpmdev != NULL, "display %u is asked for its mode with its source off", Index(pGraphicsDevice));
+}
+
+NTSTATUS
+EngpGetDisplayDriverParameters(PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW pdm)
+{
+    return STATUS_UNSUCCESSFUL;
+}
+
+BOOL
+LDEVOBJ_bProbeAndCaptureDevmode(PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW pdmRequested, PDEVMODEW *ppdmSelected, BOOL bSearchClosestMode)
+{
+    CheckOn(pGraphicsDevice);
+    *ppdmSelected = ExAllocatePoolZero(PagedPool, sizeof(DEVMODEW), GDITAG_DEVMODE);
+    (*ppdmSelected)->dmSize = sizeof(DEVMODEW);
+    (*ppdmSelected)->dmPelsWidth = 1024;
+    (*ppdmSelected)->dmPelsHeight = 768;
+    (*ppdmSelected)->dmBitsPerPel = 32;
+    (*ppdmSelected)->dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    return TRUE;
+}
+
+PPDEVOBJ
+PDEVOBJ_Create(PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW pdm, ULONG dwAccelerationLevel, ULONG ldevtype)
+{
+    CheckOn(pGraphicsDevice);
+    if (FailPdev & (1 << Index(pGraphicsDevice)))
+        return NULL;
+    Pdevs[Index(pGraphicsDevice)].pGraphicsDevice = pGraphicsDevice;
+    Pdevs[Index(pGraphicsDevice)].pdmwDev = &Modes[Index(pGraphicsDevice)];
+    RtlCopyMemory(&Modes[Index(pGraphicsDevice)], pdm, sizeof(DEVMODEW));
+    return &Pdevs[Index(pGraphicsDevice)];
+}
+
+VOID NTAPI PDEVOBJ_vRelease(PPDEVOBJ ppdev) { }
+PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
+
+VOID
+MultiDisplayRect(PPDEVOBJ ppdev, PRECTL prcl)
+{
+    prcl->left = ppdev->pdmwDev->dmPosition.x;
+    prcl->top = ppdev->pdmwDev->dmPosition.y;
+    prcl->right = prcl->left + ppdev->pdmwDev->dmPelsWidth;
+    prcl->bottom = prcl->top + ppdev->pdmwDev->dmPelsHeight;
+}
+
+/* Every start: which display is primary, which ones join or are new, which sources the session before left off */
+static VOID
+TestStart(ULONG Primary, ULONG JoinMask, ULONG NewMask, ULONG OffMask)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\\\.\\DISPLAY2");
+    ULONG i, Present = 0;
+    PMDEVOBJ pmdev;
+
+    for (i = 0; i < DISPLAY_COUNT; i++)
+    {
+        Devices[i].StateFlags = i == Primary ? DISPLAY_DEVICE_PRIMARY_DEVICE : 0;
+        Joins[i] = (JoinMask >> i) & 1;
+        New[i] = i != Primary && ((NewMask >> i) & 1);
+        On[i] = !((OffMask >> i) & 1);
+        Switched[i] = 0;
+    }
+    gpmdev = NULL;
+    pmdev = MDEVOBJ_Create(NULL, NULL);
+    HOST_CHECK(pmdev != NULL || FailPdev != 0);
+    for (i = 0; pmdev != NULL && i < pmdev->cDev; i++)
+        Present |= 1 << Index(pmdev->dev[i].ppdev->pGraphicsDevice);
+    for (i = 0; i < DISPLAY_COUNT; i++)
+    {
+        if (Present & (1 << i))
+        {
+            HOST_CHECK_MSG(On[i], "primary %u, joining 0x%x, new 0x%x, off 0x%x: display %u is dark on the desktop", Primary, JoinMask, NewMask,
+                           OffMask, i);
+        }
+        else if (FailPdev == 0)
+        {
+            HOST_CHECK_MSG(Switched[i] == 0 && On[i] == !((OffMask >> i) & 1),
+                           "primary %u, joining 0x%x, new 0x%x, off 0x%x: display %u, which stays off the desktop, was switched", Primary, JoinMask,
+                           NewMask, OffMask, i);
+        }
+    }
+
+    /* A desktop that is there switches its sources itself */
+    gpmdev = pmdev;
+    if (pmdev != NULL)
+    {
+        RtlZeroMemory(Switched, sizeof(Switched));
+        pmdev = MDEVOBJ_Create(&Name, NULL);
+        HOST_CHECK(Switched[0] == 0 && Switched[1] == 0 && Switched[2] == 0);
+        if (pmdev != NULL)
+            MDEVOBJ_vDestroy(pmdev);
+        pmdev = gpmdev;
+        gpmdev = NULL;
+        pmdev->ppdevGlobal = pmdev->dev[0].ppdev;
+        MDEVOBJ_vDestroy(pmdev);
+    }
+}
+
+int
+main(void)
+{
+    ULONG Primary, JoinMask, NewMask, OffMask;
+
+    for (FailPdev = 0; FailPdev < 8; FailPdev++)
+        for (Primary = 0; Primary < DISPLAY_COUNT; Primary++)
+            for (JoinMask = 0; JoinMask < 8; JoinMask++)
+                for (NewMask = 0; NewMask < 8; NewMask++)
+                    for (OffMask = 0; OffMask < 8; OffMask++)
+                        TestStart(Primary, JoinMask, NewMask, OffMask);
+    return HOST_CHECK_DONE();
+}

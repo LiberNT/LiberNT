@@ -1076,7 +1076,7 @@ UserQuerySourceOnDesktop(
 
 /* Returns FALSE when the source may not be as requested. A source goes on only when it is known how to put it back, and the
  * end of a join tries again to switch off one that did not go off. */
-static BOOL
+BOOL
 UserSetDisplayOnDesktop(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
     _In_ BOOL bOnDesktop)
