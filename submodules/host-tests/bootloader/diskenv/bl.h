@@ -38,6 +38,7 @@ BOOLEAN FwRescanDisks(VOID);
 BOOLEAN FwGetBootDiskIndex(PULONG Index);
 BOOLEAN FwGetBootDevice(PDK_DEVICE Device);
 BOOLEAN FwGetBootPartition(PULONG Number, PUCHAR Signature, PBOOLEAN IsGpt);
+BOOLEAN DkOpenPartition(PDK_DEVICE Disk, ULONGLONG Offset, ULONGLONG Length, ULONG Number, PDK_DEVICE Partition);
 BOOLEAN GptFindPartition(PDK_DEVICE Disk, const UCHAR* DiskId, const UCHAR* PartitionId, PDK_DEVICE Partition);
 BOOLEAN DkLocateBootPartition(PDK_DEVICE Partition);
 ULONG RtlComputeCrc32(ULONG Initial, const VOID* Data, ULONG Length);

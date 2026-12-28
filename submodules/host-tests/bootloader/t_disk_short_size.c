@@ -21,7 +21,8 @@
 
 static UCHAR TestHead[(2 + TEST_ENTRIES / 4) * TEST_SECTOR];
 static const UCHAR TestDiskId[16] = {1, 2, 3}, TestPartitionId[16] = {4, 5, 6};
-static ULONGLONG TestReported;
+static struct { ULONGLONG Reported, Sectors; } TestDisks[2];
+static ULONG TestDiskCount;
 static int Checks, Failures;
 
 #define CHECK(Condition, ...) \
@@ -34,10 +35,10 @@ static UCHAR TestByte(ULONGLONG Block)
 
 BOOLEAN FwReadBlocks(PVOID Firmware, ULONGLONG Block, ULONG Count, PVOID Buffer)
 {
+    ULONGLONG Sectors = TestDisks[(PUCHAR)Firmware - TestHead].Sectors;
     PUCHAR Output = Buffer;
 
-    UNREFERENCED_PARAMETER(Firmware);
-    if (Block >= TEST_SECTORS || Count > TEST_SECTORS - Block)
+    if (Block >= Sectors || Count > Sectors - Block)
         return FALSE;
     for (; Count != 0; Count--, Block++, Output += TEST_SECTOR)
     {
@@ -60,11 +61,11 @@ BOOLEAN FwWriteBlocks(PVOID Firmware, ULONGLONG Block, ULONG Count, PVOID Buffer
 
 BOOLEAN FwGetDisk(ULONG Index, PDK_DEVICE Disk)
 {
-    if (Index != 0)
+    if (Index >= TestDiskCount)
         return FALSE;
     memset(Disk, 0, sizeof(*Disk));
-    Disk->Firmware = TestHead;
-    Disk->Length = TestReported * TEST_SECTOR;
+    Disk->Firmware = TestHead + Index;
+    Disk->Length = TestDisks[Index].Reported * TEST_SECTOR;
     Disk->BlockSize = TEST_SECTOR;
     return TRUE;
 }
@@ -150,7 +151,14 @@ static BOOLEAN TestOpen(BCD_DEVICE_TYPE Type, ULONGLONG Start, PDK_DEVICE Partit
     return DkOpenBcdDevice(&Device, Partition);
 }
 
-static VOID TestFound(BCD_DEVICE_TYPE Type, ULONGLONG Sectors, const char* What)
+static VOID TestSetDisk(ULONG Index, ULONGLONG Reported, ULONGLONG Sectors)
+{
+    TestDisks[Index].Reported = Reported;
+    TestDisks[Index].Sectors = Sectors;
+    TestDiskCount = Index + 1;
+}
+
+static VOID TestFound(BCD_DEVICE_TYPE Type, ULONGLONG Sectors, ULONG DiskIndex, const char* What)
 {
     UCHAR Sector[TEST_SECTOR];
     DK_DEVICE Partition;
@@ -162,7 +170,8 @@ static VOID TestFound(BCD_DEVICE_TYPE Type, ULONGLONG Sectors, const char* What)
     }
     CHECK(Partition.Offset == (ULONGLONG)TEST_START * TEST_SECTOR && Partition.Length == Sectors * TEST_SECTOR,
           "%s: offset %llu length %llu", What, (unsigned long long)Partition.Offset, (unsigned long long)Partition.Length);
-    CHECK(Partition.PartitionNumber == 1, "%s: partition %u", What, Partition.PartitionNumber);
+    CHECK(Partition.PartitionNumber == 1 && Partition.DiskIndex == DiskIndex,
+          "%s: disk %u partition %u", What, Partition.DiskIndex, Partition.PartitionNumber);
     CHECK(DkRead(&Partition, (Sectors - 1) * TEST_SECTOR, sizeof(Sector), Sector) &&
           Sector[0] == TestByte(TEST_START + Sectors - 1) && Sector[TEST_SECTOR - 1] == Sector[0],
           "%s: the last sector does not read back", What);
@@ -176,11 +185,11 @@ int main(void)
 
     for (Pass = 0; Pass < 2; Pass++)
     {
-        TestReported = Pass ? TEST_REPORTED : TEST_SECTORS;
+        TestSetDisk(0, Pass ? TEST_REPORTED : TEST_SECTORS, TEST_SECTORS);
         TestMbr(TEST_START, TEST_SECTORS - TEST_START);
-        TestFound(BcdDeviceMbrPartition, TEST_SECTORS - TEST_START, Pass ? "MBR, short size" : "MBR, right size");
+        TestFound(BcdDeviceMbrPartition, TEST_SECTORS - TEST_START, 0, Pass ? "MBR, short size" : "MBR, right size");
         TestGpt(TEST_START, TEST_SECTORS - 34);
-        TestFound(BcdDeviceGptPartition, TEST_SECTORS - 33 - TEST_START, Pass ? "GPT, short size" : "GPT, right size");
+        TestFound(BcdDeviceGptPartition, TEST_SECTORS - 33 - TEST_START, 0, Pass ? "GPT, short size" : "GPT, right size");
 
         TestMbr(TEST_START, 0);
         CHECK(!TestOpen(BcdDeviceMbrPartition, TEST_START, &Partition), "an empty MBR partition was found");
@@ -192,6 +201,29 @@ int main(void)
         CHECK(!TestOpen(BcdDeviceGptPartition, 0, &Partition), "a GPT partition whose end has no byte offset was found");
         TestGpt(TEST_START, MAXULONGLONG / TEST_SECTOR);
         CHECK(!TestOpen(BcdDeviceGptPartition, 0, &Partition), "a GPT partition whose end is one sector too far was found");
+    }
+
+    /* The sectors around the last one may not exist */
+    TestSetDisk(0, TEST_REPORTED, TEST_SECTORS - 3);
+    TestMbr(TEST_START, TEST_SECTORS - 3 - TEST_START);
+    TestFound(BcdDeviceMbrPartition, TEST_SECTORS - 3 - TEST_START, 0, "MBR, end of the disk");
+    TestGpt(TEST_START, TEST_SECTORS - 4);
+    TestFound(BcdDeviceGptPartition, TEST_SECTORS - 3 - TEST_START, 0, "GPT, end of the disk");
+
+    /* The boot disk is a copy of the second disk, but it really is as short as the firmware reports */
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        TestSetDisk(0, TEST_REPORTED, TEST_REPORTED);
+        TestMbr(TEST_START, TEST_SECTORS - TEST_START);
+        CHECK(!TestOpen(BcdDeviceMbrPartition, TEST_START, &Partition), "an MBR partition was found on a disk that is too short");
+        TestSetDisk(1, Pass ? TEST_REPORTED : TEST_SECTORS, TEST_SECTORS);
+        TestFound(BcdDeviceMbrPartition, TEST_SECTORS - TEST_START, 1, Pass ? "MBR, copy, short size" : "MBR, copy");
+
+        TestSetDisk(0, TEST_REPORTED, TEST_REPORTED);
+        TestGpt(TEST_START, TEST_SECTORS - 34);
+        CHECK(!TestOpen(BcdDeviceGptPartition, 0, &Partition), "a GPT partition was found on a disk that is too short");
+        TestSetDisk(1, Pass ? TEST_REPORTED : TEST_SECTORS, TEST_SECTORS);
+        TestFound(BcdDeviceGptPartition, TEST_SECTORS - 33 - TEST_START, 1, Pass ? "GPT, copy, short size" : "GPT, copy");
     }
 
     free(DkCache);
