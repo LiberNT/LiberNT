@@ -217,7 +217,7 @@ HRESULT WINAPI EndBufferedPaint(HPAINTBUFFER bufferhandle, BOOL update)
 {
     struct paintbuffer *buffer = get_buffer_obj(bufferhandle);
 #ifdef __LIBERNT__
-    int saved, width, height;
+    int saved = 0, width, height;
     BOOL drawn;
 #endif
 
@@ -231,11 +231,12 @@ HRESULT WINAPI EndBufferedPaint(HPAINTBUFFER bufferhandle, BOOL update)
 #ifdef __LIBERNT__
         width = buffer->rect.right - buffer->rect.left;
         height = buffer->rect.bottom - buffer->rect.top;
-        saved = SaveDC(buffer->targetdc);
-        if (!IsRectEmpty(&buffer->exclude))
-            ExcludeClipRect(buffer->targetdc, buffer->exclude.left, buffer->exclude.top,
-                            buffer->exclude.right, buffer->exclude.bottom);
-        if (buffer->has_blend)
+        if (!IsRectEmpty(&buffer->exclude) &&
+            (!(saved = SaveDC(buffer->targetdc)) ||
+             ExcludeClipRect(buffer->targetdc, buffer->exclude.left, buffer->exclude.top,
+                             buffer->exclude.right, buffer->exclude.bottom) == ERROR))
+            drawn = FALSE;
+        else if (buffer->has_blend)
             drawn = GdiAlphaBlend(buffer->targetdc, buffer->rect.left, buffer->rect.top, width, height,
                                   buffer->memorydc, buffer->rect.left, buffer->rect.top, width, height,
                                   buffer->blend);
@@ -244,7 +245,8 @@ HRESULT WINAPI EndBufferedPaint(HPAINTBUFFER bufferhandle, BOOL update)
                            buffer->memorydc, buffer->rect.left, buffer->rect.top, SRCCOPY);
         if (!drawn)
             WARN("Failed to update the target\n");
-        RestoreDC(buffer->targetdc, saved);
+        if (saved)
+            RestoreDC(buffer->targetdc, saved);
 #else
         if (!BitBlt(buffer->targetdc, buffer->rect.left, buffer->rect.top,
                 buffer->rect.right - buffer->rect.left, buffer->rect.bottom - buffer->rect.top,
