@@ -82,6 +82,7 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    KernelDebuggerSwitch.c
     ExFatRename.c
     ExFatOverwrite.c
     FileStatInformation.c

@@ -125,6 +125,7 @@ extern void func_RtlVirtualUnwindEcContext(void);
 #ifdef _M_RISCV64
 extern void func_InstructionCacheMigration(void);
 #endif
+extern void func_KernelDebuggerSwitch(void);
 extern void func_NtCreateFile(void);
 extern void func_NtDeleteReadOnly(void);
 extern void func_NtCreateTrailingSlash(void);
@@ -516,6 +517,7 @@ const struct test winetest_testlist[] =
 #ifdef _M_RISCV64
     { "InstructionCacheMigration",      func_InstructionCacheMigration },
 #endif
+    { "KernelDebuggerSwitch",           func_KernelDebuggerSwitch },
     { "NtCreateFile",                   func_NtCreateFile },
     { "NtDeleteReadOnly",               func_NtDeleteReadOnly },
     { "NtCreateTrailingSlash",          func_NtCreateTrailingSlash },
