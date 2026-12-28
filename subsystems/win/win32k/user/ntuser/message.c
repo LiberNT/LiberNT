@@ -1835,6 +1835,10 @@ co_IntWaitMessage( PWND Window,
 
     do
     {
+        /* New input ends the wait and stays for the caller, sent messages included */
+        if (pti->pcti->fsChangeBits & GetWakeMask(MsgFilterMin, MsgFilterMax))
+            return TRUE;
+
         if ( co_IntPeekMessage( &Msg,       // Dont reenter!
                                  Window,
                                  MsgFilterMin,
