@@ -2682,8 +2682,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     }
     BOOL Frame = !Client && (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0;
     BOOL ShellGlass = !Client && DwmBackdropIsShellWindowGlass(Window);
-    BOOL Glass = ShellGlass;
-    BOOL Material = FALSE;
+    BOOL Material = !Client && !State.CapturingSnapshot && DwmBackdropIsKeyMaterial(Window);
+    DwmGpuBlurResult Blur = {};
+    assert(!Material || (!ShellGlass && !Frame));
     if (Frame)
     {
         RECTL Interior;
@@ -2721,7 +2722,14 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         Data.Flags[1] = 1.0f;
         Data.Extra[0] = min(Window->BackdropOpacity, 255u) / 255.0f;
     }
-    BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Premultiplied || ShellGlass;
+    if (Material)
+    {
+        if (!DwmBackdropKeyMaterial(Window, OriginX, OriginY, Data, &Blur))
+            return FALSE;
+        Material = Blur.Texture != NULL;
+    }
+    BOOL Glass = ShellGlass || Material;
+    BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Premultiplied || Glass;
     BOOL HasSourceCrop = !Client && (Window->SourceX != 0 || Window->SourceY != 0 ||
                                      (Window->BaseWidth != 0 && (LONG)Window->BaseWidth != Window->cx) ||
                                      (Window->BaseHeight != 0 && (LONG)Window->BaseHeight != Window->cy));
@@ -2741,9 +2749,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         TexelsX = Window->DxDrawWidth;
         TexelsY = Window->DxDrawHeight;
     }
-    BOOL Exact = Data.Flags[2] == 0 && Width > 0 && Height > 0 &&
+    BOOL Exact = Data.Flags[2] == 0 && Width > 0 && Height > 0 && !Material &&
                  TexelsX == (ULONGLONG)Width && TexelsY == (ULONGLONG)Height;
-    ID3D11ShaderResourceView *Backdrop = NULL;
+    ID3D11ShaderResourceView *Backdrop = Material ? Blur.Texture->View : NULL;
     BOOL Opaque = Alpha == 1.0f && Window->AnimFlags == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 && !Frame &&
                   !Premultiplied && !Glass && PlainVariant(DwmShaderWindow, Data) == DwmShaderWindowPlain;
     /* The content of a frame window is opaque: only its frame blends. */
@@ -2854,7 +2862,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     if (!Client && Window->BaseClientWidth > 0 && Window->BaseClientHeight > 0 &&
         Window->ClientWidth > 0 && Window->ClientHeight > 0 &&
         Window->BaseWidth > 0 && Window->BaseHeight > 0 &&
-        Window->cx > 0 && Window->cy > 0)
+        Window->cx > 0 && Window->cy > 0 &&
+        !(Material && (LONG)Window->BaseClientWidth == Window->ClientWidth &&
+          (LONG)Window->BaseClientHeight == Window->ClientHeight))
     {
         auto ClientEdge = [](LONGLONG Origin, LONG Edge, LONG Size, LONG ScaledSize) -> LONG
         {
@@ -3788,7 +3798,7 @@ OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
         (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_SHAPED)) ||
         (Window->BlurFlags & DWM_BLUR_ENABLE) ||
         ((Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) != 0) ||
-        DwmBackdropIsShellWindowGlass(Window) ||
+        DwmBackdropIsShellWindowGlass(Window) || DwmBackdropIsKeyMaterial(Window) ||
         !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Owner) ||
         !DwmGpuDamageBounds(Rect, State.Width, State.Height, Owner.Left, Owner.Top,
                             Owner.Left + Owner.Width, Owner.Top + Owner.Height))
