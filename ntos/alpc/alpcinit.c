@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include "handoff.h"
 
 POBJECT_TYPE AlpcPortObjectType;
 POBJECT_TYPE LpcPortObjectType;
@@ -599,10 +600,11 @@ AlpcpGetReceivePort(
     return Port;
 }
 
+static
 VOID
-NTAPI
-AlpcpSignalWaiter(
-    _In_ PETHREAD Thread)
+AlpcpSignalWaiterEx(
+    _In_ PETHREAD Thread,
+    _In_ BOOLEAN Handoff)
 {
     PKSPIN_LOCK Lock = AlpcpThreadLock(Thread);
     KIRQL OldIrql;
@@ -610,15 +612,27 @@ AlpcpSignalWaiter(
     KeAcquireSpinLock(Lock, &OldIrql);
     if (!KeReadStateSemaphore(&Thread->AlpcWaitSemaphore))
     {
-        KeReleaseSemaphore(&Thread->AlpcWaitSemaphore, 1, 1, FALSE);
+        if (Handoff)
+            KiSignalAlpcMessage(Thread);
+        else
+            KeReleaseSemaphore(&Thread->AlpcWaitSemaphore, SEMAPHORE_INCREMENT, 1, FALSE);
     }
     KeReleaseSpinLock(Lock, OldIrql);
 }
 
 VOID
 NTAPI
-AlpcpWakeWaiter(
-    _In_ PALPC_PORT Port)
+AlpcpSignalWaiter(
+    _In_ PETHREAD Thread)
+{
+    AlpcpSignalWaiterEx(Thread, FALSE);
+}
+
+static
+VOID
+AlpcpWakeWaiterEx(
+    _In_ PALPC_PORT Port,
+    _In_ BOOLEAN Handoff)
 {
     PLIST_ENTRY Entry;
     PETHREAD Thread;
@@ -628,7 +642,15 @@ AlpcpWakeWaiter(
     InitializeListHead(Entry);
     Port->Waiting--;
     Thread = CONTAINING_RECORD(Entry, ETHREAD, AlpcWaitListEntry);
-    AlpcpSignalWaiter(Thread);
+    AlpcpSignalWaiterEx(Thread, Handoff);
+}
+
+VOID
+NTAPI
+AlpcpWakeWaiter(
+    _In_ PALPC_PORT Port)
+{
+    AlpcpWakeWaiterEx(Port, FALSE);
 }
 
 VOID
@@ -668,7 +690,8 @@ AlpcpQueueMessage(
     {
         IoSetIoCompletion(Port->CompletionPort, Port->CompletionKey, NULL, STATUS_SUCCESS, 0, TRUE);
     }
-    AlpcpWakeWaiter(Port);
+    AlpcpWakeWaiterEx(Port, (Message->State & (ALPC_MSG_STATE_SYNC | ALPC_MSG_STATE_CONNECTION |
+                                              ALPC_MSG_STATE_REPLIED | ALPC_MSG_STATE_LPC_MODE)) == ALPC_MSG_STATE_SYNC);
 }
 
 static
@@ -1075,19 +1098,28 @@ AlpcpMakePending(
 
 VOID
 NTAPI
-AlpcpCompleteReply(
-    _In_ PKALPC_MESSAGE Message)
+AlpcpCompleteReplyEx(
+    _In_ PKALPC_MESSAGE Message,
+    _In_ BOOLEAN Handoff)
 {
     AlpcpRemovePending(Message);
     Message->State |= ALPC_MSG_STATE_REPLIED;
     if (Message->WaitingThread)
     {
-        AlpcpSignalWaiter(Message->WaitingThread);
+        AlpcpSignalWaiterEx(Message->WaitingThread, Handoff);
     }
     else if (!(Message->State & ALPC_MSG_STATE_IMPERSONATING))
     {
         AlpcpFreeMessage(Message);
     }
+}
+
+VOID
+NTAPI
+AlpcpCompleteReply(
+    _In_ PKALPC_MESSAGE Message)
+{
+    AlpcpCompleteReplyEx(Message, FALSE);
 }
 
 VOID
