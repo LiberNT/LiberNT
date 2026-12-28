@@ -41,6 +41,7 @@ typedef struct
 static FLIP_OBSERVER g_Flip;
 
 static VOID IntCompositionMarkDamage(BOOL Full);
+static BOOL IntCompositionAccumulatePositionDamage(_In_ const RECTL *Rect);
 static BOOL IntCompositionHasVisibleChild(_In_ PWND Wnd);
 static REDIRECT_ENTRY *IntCompositionFind(_In_ PWND Wnd);
 static BOOL IntCompositionHasPicture(_In_opt_ REDIRECT_ENTRY *Entry, _In_ PWND Wnd);
@@ -267,7 +268,7 @@ IntFlipRevoke(VOID)
         g_Flip.Stats.Scanout = FALSE;
         g_Flip.BehindSince = 0;
         (void)IntFlipControl(&g_Flip.Grant, RXGK_FLIP_WITHDRAW);
-        IntCompositionMarkDamage(TRUE);
+        IntCompositionMarkDamage(!IntCompositionAccumulatePositionDamage(&g_Flip.Monitor));
     }
     if (g_Flip.Phase == FlipIndependent)
     {
@@ -349,6 +350,7 @@ IntFlipSnapshot(const DWM_FRAME_HEADER *Frame, ULONGLONG Serial)
         ASSERT(g_Flip.Stats.Scanout);
         return;
     }
+    ASSERT(!g_Flip.Stats.Scanout);
     if (!Frame->FlipWindow || Frame->ScreenReadRequest)
     {
         IntFlipRevoke();

@@ -16,6 +16,7 @@ static ULONGLONG InterruptTime = 1;
 #define KeQueryInterruptTime() InterruptTime
 #undef PsGetCurrentProcess
 #define PsGetCurrentProcess() Caller
+#include "subsystems/win/win32k/gdi/ntgdi/rect.c"
 #include "subsystems/win/win32k/user/ntuser/composition.c"
 
 static WND Desktop, Window, Other;
@@ -366,6 +367,15 @@ Changed(PWND First, PWND Second)
     return IntFlipStays(&Next, Windows, 2);
 }
 
+/* The end of a direct display redraws the monitor it was on and no other */
+static BOOLEAN
+RedrawsOnly(ULONG Output)
+{
+    return g_CompositionDamaged && !g_CompositionFullDamage && g_CompositionPositionDamageValid &&
+           g_CompositionPositionDamage.left == (LONG)Output * 640 && g_CompositionPositionDamage.top == 0 &&
+           g_CompositionPositionDamage.right == (LONG)Output * 640 + 640 && g_CompositionPositionDamage.bottom == 480;
+}
+
 /* A game faster than dwm always has a newer picture waiting, which must not keep it composed for ever */
 static VOID
 TestFastGame(VOID)
@@ -381,6 +391,7 @@ TestFastGame(VOID)
 
             RtlZeroMemory(&g_Flip, sizeof(g_Flip));
             g_CompositionFullDamage = FALSE;
+            g_CompositionPositionDamageValid = FALSE;
             InterruptTime = 1000 * 10000;
             Compose(0);
             Events = g_Flip.Stats.EventRevocations;
@@ -396,7 +407,7 @@ TestFastGame(VOID)
                 InterruptTime += 40 * 10000;
                 IntFlipRecheck();
                 HOST_CHECK(!g_Flip.Stats.Scanout && g_Flip.Stats.EventRevocations == Events + 1);
-                HOST_CHECK(Asked.Action == RXGK_FLIP_WITHDRAW && g_CompositionFullDamage && !IntFlipRetry());
+                HOST_CHECK(Asked.Action == RXGK_FLIP_WITHDRAW && RedrawsOnly(0) && !IntFlipRetry());
                 continue;
             }
             /* The time runs out after the recheck of a frame: that frame still asks dwm to come back. */
@@ -464,7 +475,7 @@ TestTwoMonitors(VOID)
         HOST_CHECK(g_Flip.Stats.Scanout && Calls[RXGK_FLIP_GRANT] == Before + 1);
         HOST_CHECK(Asked.Source == !Output && Asked.Generation == 100 + Output);
         Events = g_Flip.Stats.EventRevocations;
-        g_CompositionDamaged = FALSE;
+        g_CompositionDamaged = g_CompositionFullDamage = FALSE;
         g_CompositionPositionDamageValid = FALSE;
         IntFlipRecheck();
         HOST_CHECK(g_Flip.Stats.Scanout);
@@ -506,7 +517,7 @@ TestTwoMonitors(VOID)
         else
             HOST_CHECK(!Changed(&Other, &Window) && !Next.FlipDirect);
         HOST_CHECK(!g_Flip.Stats.Scanout && g_Flip.Stats.EventRevocations == Events + 1);
-        HOST_CHECK(Asked.Action == RXGK_FLIP_WITHDRAW && g_CompositionFullDamage);
+        HOST_CHECK(Asked.Action == RXGK_FLIP_WITHDRAW && RedrawsOnly(Output));
 
         /* A window over the game that dwm never draws neither prevents nor ends it. */
         for (ULONG Way = 0; Way < 2; ++Way)
