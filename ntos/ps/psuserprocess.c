@@ -765,8 +765,9 @@ PspApplyCreateAttributes(
     {
         PACCESS_TOKEN Token = PsReferencePrimaryToken(Process);
 
-        SepMarkLessPrivilegedAppContainer(Token);
+        Status = SepMarkLessPrivilegedAppContainer(Token);
         PsDereferencePrimaryToken(Token);
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
     if (Attributes->DesktopAppPolicy != 0)

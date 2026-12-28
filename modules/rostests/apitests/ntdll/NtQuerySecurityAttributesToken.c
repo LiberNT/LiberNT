@@ -562,11 +562,161 @@ TestProcUnique(
     ok_str(Found, "");
 }
 
+typedef struct _PACKAGES_TEST
+{
+    PCWSTR Name;
+    USHORT ValueType;
+    ULONG Flags;
+    PVOID Values;
+    ULONG ValueCount;
+    BOOLEAN Allowed;
+} PACKAGES_TEST;
+
+static ULONG64 Zero = 0, ZeroOne[] = {0, 1}, OneZero[] = {1, 0}, HighBit = 0x100000000ULL;
+static UCHAR ZeroBytes[4];
+static TEST_OCTETS ZeroOctets = {ZeroBytes, sizeof(ZeroBytes)};
+static TEST_FQBN ZeroVersion = {0, RTL_CONSTANT_STRING(L"O=X")};
+
+/* Only the first eight bytes of the first value count, whatever its type and flags */
+static const PACKAGES_TEST PackagesTests[] =
+{
+    {L"WIN://NOALLAPPPKG",  UINT64_,  0,       &One,         1, FALSE},
+    {L"WIN://NOALLAPPPKG",  UINT64_,  0,       &Zero,        1, TRUE},
+    {L"WIN://NOALLAPPPKG",  UINT64_,  0,       &Two,         1, FALSE},
+    {L"WIN://NOALLAPPPKG",  UINT64_,  0,       &HighBit,     1, FALSE},
+    {L"WIN://NOALLAPPPKG",  UINT64_,  0,       ZeroOne,      2, TRUE},
+    {L"WIN://NOALLAPPPKG",  UINT64_,  0,       OneZero,      2, FALSE},
+    {L"WIN://NOALLAPPPKG",  INT64_,   0,       &Negative,    1, FALSE},
+    {L"WIN://NOALLAPPPKG",  INT64_,   0,       &Zero,        1, TRUE},
+    {L"WIN://NOALLAPPPKG",  BOOLEAN_, 0,       &One,         1, FALSE},
+    {L"WIN://NOALLAPPPKG",  BOOLEAN_, 0,       &Zero,        1, TRUE},
+    {L"WIN://NOALLAPPPKG",  STRING_,  0,       Texts,        1, FALSE},
+    {L"WIN://NOALLAPPPKG",  FQBN_,    0,       Names1,       1, FALSE},
+    {L"WIN://NOALLAPPPKG",  FQBN_,    0,       &ZeroVersion, 1, TRUE},
+    {L"WIN://NOALLAPPPKG",  SID_,     0,       &ZeroOctets,  1, FALSE},
+    {L"WIN://NOALLAPPPKG",  OCTETS_,  0,       &ZeroOctets,  1, FALSE},
+    {L"WIN://NOALLAPPPKG",  UINT64_,  0x1,     &One,         1, FALSE},
+    {L"WIN://NOALLAPPPKG",  UINT64_,  0x4,     &One,         1, FALSE},
+    {L"WIN://NOALLAPPPKG",  UINT64_,  0x10,    &One,         1, FALSE},
+    {L"win://noallapppkg",  UINT64_,  0,       &One,         1, FALSE},
+    {L"WIN://NOALLAPPPKGS", UINT64_,  0,       &One,         1, TRUE},
+    {L"WIN://NOALLAPPPK",   UINT64_,  0,       &One,         1, TRUE},
+};
+
+/* Whether a token may do what an object allows everyone and one kind of package */
+static
+BOOLEAN
+PackageAllowed(
+    _In_ HANDLE Token,
+    _In_ ULONG Kind)
+{
+    SID_IDENTIFIER_AUTHORITY PackageAuthority = {SECURITY_APP_PACKAGE_AUTHORITY};
+    SID Everyone = {SID_REVISION, 1, {SECURITY_WORLD_SID_AUTHORITY}, {SECURITY_WORLD_RID}};
+    GENERIC_MAPPING Mapping = {1, 2, 4, 7};
+    ULONG AclBuffer[32], PackagesBuffer[4], PrivilegesBuffer[32];
+    PACL Dacl = (PACL)AclBuffer;
+    PSID Packages = (PSID)PackagesBuffer;
+    SECURITY_DESCRIPTOR Descriptor;
+    ACCESS_MASK Granted = 0;
+    NTSTATUS Status, Answer = STATUS_UNSUCCESSFUL;
+    ULONG Length = sizeof(PrivilegesBuffer);
+    HANDLE Thread;
+
+    RtlInitializeSid(Packages, &PackageAuthority, 2);
+    *RtlSubAuthoritySid(Packages, 0) = SECURITY_APP_PACKAGE_BASE_RID;
+    *RtlSubAuthoritySid(Packages, 1) = Kind;
+    RtlCreateAcl(Dacl, sizeof(AclBuffer), ACL_REVISION);
+    RtlAddAccessAllowedAce(Dacl, ACL_REVISION, 1, &Everyone);
+    RtlAddAccessAllowedAce(Dacl, ACL_REVISION, 1, Packages);
+    RtlCreateSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);
+    RtlSetOwnerSecurityDescriptor(&Descriptor, &Everyone, FALSE);
+    RtlSetGroupSecurityDescriptor(&Descriptor, &Everyone, FALSE);
+    RtlSetDaclSecurityDescriptor(&Descriptor, TRUE, Dacl, FALSE);
+
+    Thread = CopyToken(Token, TOKEN_QUERY, TokenImpersonation);
+    Status = NtAccessCheck(&Descriptor, Thread, 1, &Mapping, (PPRIVILEGE_SET)PrivilegesBuffer, &Length, &Granted, &Answer);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    NtClose(Thread);
+    return NT_SUCCESS(Status) && NT_SUCCESS(Answer) && Granted == 1;
+}
+
+#define ALL_PACKAGES SECURITY_BUILTIN_PACKAGE_ANY_PACKAGE
+#define RESTRICTED_PACKAGES SECURITY_BUILTIN_PACKAGE_ANY_RESTRICTED_PACKAGE
+
+static
+HANDLE
+CreateLowBox(
+    _In_ HANDLE Token)
+{
+    SID_IDENTIFIER_AUTHORITY Authority = {SECURITY_APP_PACKAGE_AUTHORITY};
+    ULONG PackageBuffer[SECURITY_MAX_SID_SIZE / sizeof(ULONG)];
+    HANDLE LowBox = NULL;
+    ULONG i;
+
+    RtlInitializeSid(PackageBuffer, &Authority, SECURITY_APP_PACKAGE_RID_COUNT);
+    *RtlSubAuthoritySid(PackageBuffer, 0) = SECURITY_APP_PACKAGE_BASE_RID;
+    for (i = 1; i < SECURITY_APP_PACKAGE_RID_COUNT; i++)
+        *RtlSubAuthoritySid(PackageBuffer, i) = i;
+
+    ok_ntstatus(NtCreateLowBoxToken(&LowBox, Token, TOKEN_ALL_ACCESS, NULL, PackageBuffer, 0, NULL, 0, NULL), STATUS_SUCCESS);
+    ok(LowBox != NULL, "no low box token\n");
+    return LowBox;
+}
+
+static
+VOID
+TestAllPackages(
+    _In_ HANDLE Token)
+{
+    static const PCWSTR Name = L"WIN://NOALLAPPPKG";
+    const PACKAGES_TEST *Test;
+    HANDLE LowBox, Marked, Copy;
+    BOOLEAN Allowed;
+    ULONG i;
+
+    LowBox = CreateLowBox(Token);
+    if (LowBox == NULL) return;
+    ok(PackageAllowed(LowBox, ALL_PACKAGES), "a low box is not one of all packages\n");
+    ok(PackageAllowed(LowBox, RESTRICTED_PACKAGES), "a low box is not one of all restricted packages\n");
+
+    for (i = 0; i < RTL_NUMBER_OF(PackagesTests); i++)
+    {
+        Test = &PackagesTests[i];
+        Marked = CopyToken(LowBox, TOKEN_ALL_ACCESS, TokenPrimary);
+        ok_ntstatus(ChangeOne(Marked, ADD, Test->Name, Test->ValueType, Test->Flags, Test->Values, Test->ValueCount), STATUS_SUCCESS);
+        Allowed = PackageAllowed(Marked, ALL_PACKAGES);
+        ok(Allowed == Test->Allowed, "%lu: all packages %u, expected %u\n", i, Allowed, Test->Allowed);
+        ok(PackageAllowed(Marked, RESTRICTED_PACKAGES), "%lu: not one of all restricted packages\n", i);
+        NtClose(Marked);
+    }
+
+    Marked = CopyToken(LowBox, TOKEN_ALL_ACCESS, TokenPrimary);
+    ok_ntstatus(ChangeOne(Marked, ADD, Name, UINT64_, 0, &One, 1), STATUS_SUCCESS);
+    Copy = CopyToken(Marked, TOKEN_ALL_ACCESS, TokenPrimary);
+    ok_ntstatus(ChangeOne(Marked, REPLACE, Name, UINT64_, 0, &Zero, 1), STATUS_SUCCESS);
+    ok(PackageAllowed(Marked, ALL_PACKAGES), "replaced with 0: not one of all packages\n");
+    ok_ntstatus(ChangeOne(Marked, REPLACE, Name, UINT64_, 0, &One, 1), STATUS_SUCCESS);
+    ok(!PackageAllowed(Marked, ALL_PACKAGES), "replaced with 1: one of all packages\n");
+    ok_ntstatus(ChangeOne(Marked, DELETE_, Name, UINT64_, 0, NULL, 0), STATUS_SUCCESS);
+    ok(PackageAllowed(Marked, ALL_PACKAGES), "deleted: not one of all packages\n");
+    ok(!PackageAllowed(Copy, ALL_PACKAGES), "a copy made before: one of all packages\n");
+    NtClose(Copy);
+    NtClose(Marked);
+    NtClose(LowBox);
+
+    ok_ntstatus(ChangeOne(Token, ADD, Name, UINT64_, 0, &One, 1), STATUS_SUCCESS);
+    ok(PackageAllowed(Token, ALL_PACKAGES), "the mark counts without a low box\n");
+    LowBox = CreateLowBox(Token);
+    if (LowBox == NULL) return;
+    ok(!PackageAllowed(LowBox, ALL_PACKAGES), "a low box made from a marked token is one of all packages\n");
+    NtClose(LowBox);
+}
+
 static
 VOID
 TestSet(VOID)
 {
-    static VOID (*const Tests[])(HANDLE) = {TestRecord, TestChanges, TestCopies, TestProcUnique};
+    static VOID (*const Tests[])(HANDLE) = {TestRecord, TestChanges, TestCopies, TestProcUnique, TestAllPackages};
     HANDLE Own, Token;
     BOOLEAN Enabled;
     NTSTATUS Status;
