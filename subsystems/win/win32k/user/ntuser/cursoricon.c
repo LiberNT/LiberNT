@@ -305,6 +305,8 @@ IntCalcStartCursorHide(
     DWORD timeHide = 0;
     PPROCESSINFO ppiCur;
 
+    ASSERT(UserIsEnteredExclusive());
+
     if (ppi)
     {
         if (timeAdd)
