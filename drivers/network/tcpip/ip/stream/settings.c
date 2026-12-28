@@ -59,8 +59,11 @@ SetOption(PADDRESS_FILE File, PCONNECTION_ENDPOINT Connection, ULONG Option, PVO
         ASSERT_TCPIP_OBJECT_LOCKED(File);
         ASSERT(Connection == File->Connection);
     }
-    else if (Deferred)
-        return TDI_INVALID_STATE;
+    else
+    {
+        ASSERT(Connection != NULL);
+        ASSERT_TCPIP_OBJECT_LOCKED(Connection);
+    }
     if (Option == TCP_SOCKET_NODELAY)
         Length = sizeof(BOOLEAN);
     else if (Option == TCP_SOCKET_KEEPALIVEVALS)
@@ -69,6 +72,13 @@ SetOption(PADDRESS_FILE File, PCONNECTION_ENDPOINT Connection, ULONG Option, PVO
         Length = sizeof(ULONG);
     if (!Data || Size < Length)
         return TDI_INVALID_PARAMETER;
+    if (!File && Deferred)
+    {
+        /* Winsock retains TCP_NODELAY after the transport has detached. */
+        if (Option == TCP_SOCKET_NODELAY && !Connection->Closing && Connection->SendShutdown && Connection->ReceiveShutdown)
+            return TDI_SUCCESS;
+        return TDI_INVALID_STATE;
+    }
     RtlCopyMemory(Values, Data, Length);
     Enabled = Values[0] != 0;
     switch (Option)

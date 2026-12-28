@@ -419,6 +419,10 @@ AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->SharedData.State != SOCKET_STATE_CONNECTED)
         return UnlockAndMaybeComplete(FCB, STATUS_INVALID_CONNECTION, Irp, 0);
 
+    ASSERT(FCB->Mutex.OwnerThread == KeGetCurrentThread());
+    if (FCB->SendClosed)
+        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_DEVICE_STATE, Irp, 0);
+
     SocketStateUnlock(FCB);
 
     if ((ULONGLONG)(ULONG_PTR)Info->FileHandle != Info->FileHandle)
