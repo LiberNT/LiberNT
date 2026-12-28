@@ -1480,7 +1480,7 @@ USBPORT_FlushDoneTransfers(IN PDEVICE_OBJECT FdoDevice)
             }
 
             if (Endpoint)
-                InterlockedDecrement(&Endpoint->TimeoutPin);
+                USBPORT_ReleaseEndpointPin(Endpoint);
         }
     }
 
@@ -1640,7 +1640,7 @@ USBPORT_DpcHandler(IN PDEVICE_OBJECT FdoDevice)
             LockCounter ||
             Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0)
         {
-            InterlockedDecrement(&Endpoint->LockCounter);
+            USBPORT_ReleaseEndpointLock(Endpoint);
         }
         else
         {
@@ -1673,7 +1673,7 @@ USBPORT_DpcHandler(IN PDEVICE_OBJECT FdoDevice)
 
         USBPORT_EndpointWorker(Endpoint, TRUE);
         USBPORT_FlushPendingTransfers(Endpoint);
-        InterlockedDecrement(&Endpoint->TimeoutPin);
+        USBPORT_ReleaseEndpointPin(Endpoint);
     }
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->EndpointListSpinLock);
@@ -1776,7 +1776,7 @@ USBPORT_IsrDpcHandler(IN PDEVICE_OBJECT FdoDevice,
                                               Endpoint,
                                               INVALIDATE_ENDPOINT_WORKER_THREAD);
         }
-        InterlockedDecrement(&Endpoint->LockCounter);
+        USBPORT_ReleaseEndpointLock(Endpoint);
     }
 
     if (IsDpcHandler)
@@ -2148,7 +2148,7 @@ USBPORT_TtClearWorker(IN PDEVICE_OBJECT FdoDevice,
         USBPORT_InvalidateEndpointHandler(FdoDevice,
                                           Endpoint,
                                           INVALIDATE_ENDPOINT_WORKER_THREAD);
-        InterlockedDecrement(&Endpoint->LockCounter);
+        USBPORT_ReleaseEndpointLock(Endpoint);
         ExFreePoolWithTag(Context, USB_PORT_TAG);
         USBPORT_ReleaseTtClearRundown(FdoExtension);
     }
@@ -2875,7 +2875,7 @@ USBPORT_TimeoutAllEndpoints(IN PDEVICE_OBJECT FdoDevice)
             USBPORT_FlushCancelList(Endpoint);
         if (Expired)
             USBPORT_InvalidateEndpointHandler(FdoDevice, Endpoint, INVALIDATE_ENDPOINT_WORKER_THREAD);
-        InterlockedDecrement(&Endpoint->TimeoutPin);
+        USBPORT_ReleaseEndpointPin(Endpoint);
     }
 }
 
@@ -5062,161 +5062,6 @@ USBPORT_AllocateTransfer(IN PDEVICE_OBJECT FdoDevice,
                 USBDStatus);
 
     return USBDStatus;
-}
-
-NTSTATUS
-NTAPI
-USBPORT_Dispatch(IN PDEVICE_OBJECT DeviceObject,
-                 IN PIRP Irp)
-{
-    PUSBPORT_COMMON_DEVICE_EXTENSION DeviceExtension;
-    PIO_STACK_LOCATION IoStack;
-    NTSTATUS Status = STATUS_SUCCESS;
-
-    DeviceExtension = DeviceObject->DeviceExtension;
-    IoStack = IoGetCurrentIrpStackLocation(Irp);
-
-    if (DeviceExtension->PnpStateFlags & USBPORT_PNP_STATE_FAILED)
-    {
-        DPRINT1("USBPORT_Dispatch: device in failed state, rejecting IRP\n");
-        Irp->IoStatus.Status = STATUS_DEVICE_NOT_CONNECTED;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_DEVICE_NOT_CONNECTED;
-    }
-
-    switch (IoStack->MajorFunction)
-    {
-        case IRP_MJ_DEVICE_CONTROL:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO IRP_MJ_DEVICE_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_PdoDeviceControl(DeviceObject, Irp);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO IRP_MJ_DEVICE_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_FdoDeviceControl(DeviceObject, Irp);
-            }
-
-            break;
-
-        case IRP_MJ_INTERNAL_DEVICE_CONTROL:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO IRP_MJ_INTERNAL_DEVICE_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_PdoInternalDeviceControl(DeviceObject, Irp);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO IRP_MJ_INTERNAL_DEVICE_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_FdoInternalDeviceControl(DeviceObject, Irp);
-            }
-
-            break;
-
-        case IRP_MJ_POWER:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO IRP_MJ_POWER. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_PdoPower(DeviceObject, Irp);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO IRP_MJ_POWER. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_FdoPower(DeviceObject, Irp);
-            }
-
-            break;
-
-        case IRP_MJ_SYSTEM_CONTROL:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO IRP_MJ_SYSTEM_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = Irp->IoStatus.Status;
-                IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO IRP_MJ_SYSTEM_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                IoSkipCurrentIrpStackLocation(Irp);
-                Status = IoCallDriver(DeviceExtension->LowerDevice, Irp);
-            }
-
-            break;
-
-        case IRP_MJ_PNP:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO IRP_MJ_PNP. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_PdoPnP(DeviceObject, Irp);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO IRP_MJ_PNP. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_FdoPnP(DeviceObject, Irp);
-            }
-
-            break;
-
-        case IRP_MJ_CREATE:
-        case IRP_MJ_CLOSE:
-            DPRINT("USBPORT_Dispatch: IRP_MJ_CREATE | IRP_MJ_CLOSE\n");
-            Irp->IoStatus.Status = Status;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            break;
-
-        default:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO unhandled IRP_MJ_???. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO unhandled IRP_MJ_???. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-            }
-
-            Status = STATUS_INVALID_DEVICE_REQUEST;
-            Irp->IoStatus.Status = Status;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            break;
-    }
-
-    DPRINT("USBPORT_Dispatch: Status - %x\n", Status);
-    return Status;
 }
 
 ULONG

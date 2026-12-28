@@ -16,7 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #pragma once
 #endif
 
@@ -29,7 +29,7 @@
 #include "windef.h"
 #include "winbase.h"
 #include "winuser.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <winnls.h>
 #endif
 #include "ole2.h"
@@ -85,7 +85,7 @@ HRESULT get_dispatch_typeinfo(ITypeInfo**);
  * of execution.
  */
 #define DISPATCH_JSCRIPT_CALLEREXECSSOURCE  0x8000
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define DISPATCH_JSCRIPT_NOPROPERTYGET      0x2000
 #define DISPATCH_JSCRIPT_INTERNAL_MASK      (DISPATCH_JSCRIPT_CALLEREXECSSOURCE|DISPATCH_JSCRIPT_NOPROPERTYGET)
 #else
@@ -306,7 +306,7 @@ HRESULT Function_get_value(script_ctx_t*,jsdisp_t*,jsval_t*);
 struct _function_code_t *Function_get_code(jsdisp_t*);
 
 HRESULT throw_error(script_ctx_t*,HRESULT,const WCHAR*);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT throw_host_error(script_ctx_t*,HRESULT);
 HRESULT throw_host_object_error(script_ctx_t*,IWineJSDispatchHost*,HRESULT);
 #endif
@@ -352,7 +352,7 @@ HRESULT variant_date_to_string(script_ctx_t*,double,jsstr_t**);
 HRESULT decode_source(WCHAR*);
 
 HRESULT double_to_string(double,jsstr_t**);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT decimal_to_double(const WCHAR*,size_t,double*);
 #endif
 WCHAR *idx_to_str(DWORD,WCHAR*);
@@ -619,7 +619,7 @@ static inline HRESULT disp_call_value(script_ctx_t *ctx, IDispatch *disp, jsval_
 #define JS_E_ARRAYBUFFER_EXPECTED    MAKE_JSERROR(IDS_ARRAYBUFFER_EXPECTED)
 #define JS_E_PROP_DESC_MISMATCH      MAKE_JSERROR(IDS_PROP_DESC_MISMATCH)
 #define JS_E_INVALID_WRITABLE_PROP_DESC MAKE_JSERROR(IDS_INVALID_WRITABLE_PROP_DESC)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define JS_E_OVERFLOW                MAKE_JSERROR(IDS_OVERFLOW)
 #define JS_E_OUT_OF_MEMORY           MAKE_JSERROR(IDS_OUT_OF_MEMORY)
 #define JS_E_ARRAY_LOCKED            MAKE_JSERROR(IDS_ARRAY_LOCKED)

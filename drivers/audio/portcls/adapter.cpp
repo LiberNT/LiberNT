@@ -904,6 +904,48 @@ PcpStartDevice(
     return STATUS_SUCCESS;
 }
 
+static IO_WORKITEM_ROUTINE_EX PcpFinishStart;
+
+static
+VOID
+NTAPI
+PcpFinishStart(
+    _In_ PVOID IoObject,
+    _In_opt_ PVOID Context,
+    _In_ PIO_WORKITEM WorkItem)
+{
+    PPCP_DEVICE Device = PcpDevice(static_cast<PDEVICE_OBJECT>(IoObject));
+    PIRP Irp = static_cast<PIRP>(Context);
+
+    PAGED_CODE();
+    ASSERT(Irp != NULL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_START_DEVICE);
+    PcpCompleteIrp(Irp, PcpStartDevice(Device, Irp));
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+    IoFreeWorkItem(WorkItem);
+}
+
+/* The start routine of the adapter driver may take long, and the system starts other devices meanwhile. The work item owns the remove lock */
+static
+NTSTATUS
+PcpQueueStart(
+    _In_ PPCP_DEVICE Device,
+    _In_ PIRP Irp)
+{
+    PIO_WORKITEM WorkItem = IoAllocateWorkItem(Device->DeviceObject);
+
+    PAGED_CODE();
+    if (WorkItem == NULL)
+    {
+        PcpCompleteIrp(Irp, STATUS_INSUFFICIENT_RESOURCES);
+        IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    IoMarkIrpPending(Irp);
+    IoQueueWorkItemEx(WorkItem, PcpFinishStart, DelayedWorkQueue, Irp);
+    return STATUS_PENDING;
+}
+
 static
 VOID
 PcpStopDevice(
@@ -965,9 +1007,6 @@ PcpServicePnp(
 
     switch (IoGetCurrentIrpStackLocation(Irp)->MinorFunction)
     {
-        case IRP_MN_START_DEVICE:
-            return PcpCompleteIrp(Irp, PcpStartDevice(Device, Irp));
-
         case IRP_MN_QUERY_CAPABILITIES:
             return PcpCompleteIrp(Irp, PcpQueryCapabilities(Device, Irp));
 
@@ -1023,6 +1062,8 @@ PcpDispatchPnp(
         return PcpCompleteIrp(Irp, Status);
     if (IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_REMOVE_DEVICE)
         return PcpRemoveDevice(Device, Irp);
+    if (IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_START_DEVICE)
+        return PcpQueueStart(Device, Irp);
     Status = PcpServicePnp(Device, Irp);
     IoReleaseRemoveLock(&Device->RemoveLock, Irp);
     return Status;

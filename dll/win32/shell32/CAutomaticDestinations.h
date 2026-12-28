@@ -8,6 +8,7 @@
 #pragma once
 
 HRESULT JumpListPath(LPCWSTR pszAppID, LPCWSTR pszFolder, LPCWSTR pszExtension, BOOL bCreate, CStringW &Path);
+HRESULT OpenStore(LPCWSTR pszPath, BOOL bWrite, BOOL bCreate, IStream **ppStream);
 
 class CApplicationDocumentLists :
     public CComCoClass<CApplicationDocumentLists, &CLSID_ApplicationDocumentLists>,

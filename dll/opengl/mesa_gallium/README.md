@@ -20,9 +20,9 @@ Native i386, AMD64 and ARM64 builds using Clang enable
 `MESA_GALLIUM_FROM_SOURCE` by default. On ARM64, the normal profile contains
 V3D, VC4, and Softpipe. Enabling `MESA_LLVMPIPE_FROM_SOURCE` replaces Softpipe
 with LLVMpipe in that same DLL, producing exactly V3D, VC4, and LLVMpipe. The Pi
-display drivers and the software `MSOGL` fallback all register
-`mesa_gallium.dll`; the image packages one shared binary, not a second
-`mesadrv.dll`. Hardware is tried in V3D-then-VC4 order before the CPU fallback.
+display drivers register `mesa_gallium.dll`. With a shared BasicRender
+package the software `MSOGL` fallback instead names `mesa_llvmpipe.dll`.
+Hardware is tried in V3D-then-VC4 order before the CPU fallback.
 `GALLIUM_DRIVER=llvmpipe` forces LLVMpipe in the optional profile.
 
 The `mesa_gallium` target builds and stages the DLL. Mesa uses Release
@@ -41,7 +41,7 @@ Nested builds inherit the invoking `ninja -jN` or `cmake --build --parallel N`
 at build time, including ARM64EC and WoW64. `CMAKE_BUILD_PARALLEL_LEVEL` is also
 supported. The old fixed `MESA_BUILD_JOBS` cache setting is removed.
 `MESA_BISON`, `MESA_FLEX`, and `MESA_PYTHON` select the host generator tools.
-WGL and Lavapipe share one Mesa CMake configuration and generated-source graph.
+BasicRender uses a separate software-only Mesa configuration for its four drivers.
 See [Mesa's CMake notes](../../../submodules/mesa/cmake/README.md) for standalone
 build commands and supported profiles.
 
@@ -56,9 +56,9 @@ KMT support build disables the shared ICD to prevent recursive builds.
 There is no separate Softpipe build option. `ENABLE_MESA_LLVMPIPE` alone
 keeps this DLL unchanged and packages the prebuilt `mesa_llvmpipe.dll` and
 Lavapipe Vulkan ICD from the LiberNT release payload, with `mesa_llvmpipe.dll`
-as the `MSOGL` fallback. Adding `MESA_LLVMPIPE_FROM_SOURCE` selects LLVMpipe
-inside the same ICD and also packages the separate Lavapipe Vulkan ICD and
-Khronos loader.
+as the `MSOGL` fallback. Adding `MESA_LLVMPIPE_FROM_SOURCE` builds the shared
+BasicRender package even when this hardware ICD is disabled.
+Both paths use LiberNT's `vulkan-1.dll`, including under WoW64.
 Existing `RPI3VC4_MESA_FROM_SOURCE` caches seed the renamed
 option on migration. Explicit `RPI3VC4_MESA_VC4_ICD` and
 `RPI5VC4_MESA_V3D_ICD` paths override the shared ICD for the respective board

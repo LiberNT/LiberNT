@@ -323,6 +323,7 @@ static const char *ResultStage(DWORD Result)
         case SANDBOX_AUDIO_RELEASE_BUFFER: return "render buffer release";
         case SANDBOX_AUDIO_START: return "stream start";
         case SANDBOX_AUDIO_STOP: return "stream stop";
+        case SANDBOX_AUDIO_LOWER_TOKEN: return "low integrity";
         default: return "unknown";
     }
 }
@@ -524,5 +525,132 @@ Cleanup:
     if (Endpoint) IMMDevice_Release(Endpoint);
     if (Enumerator) IMMDeviceEnumerator_Release(Enumerator);
     if (Token) CloseHandle(Token);
+    CoUninitialize();
+}
+
+static BOOL OtherProcessHasSession(void)
+{
+    IAudioSessionEnumerator *Sessions = NULL;
+    IMMDeviceEnumerator *DeviceEnumerator = NULL;
+    IAudioSessionManager2 *Manager = NULL;
+    IMMDevice *Endpoint = NULL;
+    BOOL Found = FALSE;
+    int Count = 0, Index;
+
+    if (FAILED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator,
+                                (void **)&DeviceEnumerator)) ||
+        FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(DeviceEnumerator, eRender, eConsole, &Endpoint)) ||
+        FAILED(IMMDevice_Activate(Endpoint, &IID_IAudioSessionManager2, CLSCTX_INPROC_SERVER, NULL, (void **)&Manager)) ||
+        FAILED(IAudioSessionManager2_GetSessionEnumerator(Manager, &Sessions)) ||
+        FAILED(IAudioSessionEnumerator_GetCount(Sessions, &Count)))
+        Count = 0;
+
+    for (Index = 0; Index < Count && !Found; ++Index)
+    {
+        IAudioSessionControl2 *Control2 = NULL;
+        IAudioSessionControl *Control = NULL;
+        AudioSessionState State = AudioSessionStateExpired;
+        DWORD ProcessId = 0;
+
+        if (FAILED(IAudioSessionEnumerator_GetSession(Sessions, Index, &Control)))
+            continue;
+        if (SUCCEEDED(IAudioSessionControl_QueryInterface(Control, &IID_IAudioSessionControl2, (void **)&Control2)) &&
+            SUCCEEDED(IAudioSessionControl2_GetProcessId(Control2, &ProcessId)) &&
+            SUCCEEDED(IAudioSessionControl2_GetState(Control2, &State)))
+            Found = ProcessId && ProcessId != GetCurrentProcessId() && State != AudioSessionStateExpired;
+        if (Control2) IAudioSessionControl2_Release(Control2);
+        IAudioSessionControl_Release(Control);
+    }
+
+    if (Sessions) IAudioSessionEnumerator_Release(Sessions);
+    if (Manager) IAudioSessionManager2_Release(Manager);
+    if (Endpoint) IMMDevice_Release(Endpoint);
+    if (DeviceEnumerator) IMMDeviceEnumerator_Release(DeviceEnumerator);
+    return Found;
+}
+
+static void RunFirstRestrictedPlayer(HANDLE ReadyEvent, HANDLE StopEvent, HANDLE Token, HANDLE Initial)
+{
+    WCHAR Application[MAX_PATH], CommandLine[MAX_PATH * 2];
+    PROCESS_INFORMATION Process;
+    STARTUPINFOW Startup;
+    HANDLE WaitHandles[2];
+    DWORD ExitCode = MAXDWORD, Wait;
+
+    if (!GetChildPath(Application))
+    {
+        ok(0, "no path for the child\n");
+        return;
+    }
+    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" restricted-audio %lu", Application, GetCurrentProcessId());
+    ZeroMemory(&Startup, sizeof(Startup));
+    Startup.cb = sizeof(Startup);
+    if (!CreateProcessAsUserW(Token, Application, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                              NULL, NULL, &Startup, &Process))
+    {
+        ok(0, "cannot start the child: %lu\n", GetLastError());
+        return;
+    }
+    ok(SetThreadToken(&Process.hThread, Initial), "cannot set the initial token: %lu\n", GetLastError());
+    ResumeThread(Process.hThread);
+    CloseHandle(Process.hThread);
+
+    WaitHandles[0] = ReadyEvent;
+    WaitHandles[1] = Process.hProcess;
+    Wait = WaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE, SANDBOX_AUDIO_TIMEOUT);
+    if (Wait == WAIT_OBJECT_0)
+    {
+        ok(MixerSeesProcess(Process.dwProcessId), "the volume mixer does not show the restricted process\n");
+    }
+    else if (Wait == WAIT_OBJECT_0 + 1)
+    {
+        GetExitCodeProcess(Process.hProcess, &ExitCode);
+        ok(0, "the restricted process failed at %s (%lu)\n", ResultStage(ExitCode), ExitCode);
+    }
+    else
+    {
+        ok(0, "the restricted process did not start its stream: wait %lu\n", Wait);
+    }
+
+    SetEvent(StopEvent);
+    Wait = WaitForSingleObject(Process.hProcess, SANDBOX_AUDIO_TIMEOUT);
+    ok_eq_ulong(Wait, (ULONG)WAIT_OBJECT_0);
+    if (Wait != WAIT_OBJECT_0)
+        TerminateProcess(Process.hProcess, 0xdead);
+    GetExitCodeProcess(Process.hProcess, &ExitCode);
+    ok(ExitCode == 0, "the restricted process ended at %s (%lu)\n", ResultStage(ExitCode), ExitCode);
+    CloseHandle(Process.hProcess);
+}
+
+/* A browser's audio process is often the only one that plays, so it has to start the endpoint on its own */
+START_TEST(sandboxfirst)
+{
+    HANDLE ReadyEvent = NULL, StopEvent = NULL, Token, Initial;
+    HRESULT hr;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    if (OtherProcessHasSession())
+    {
+        skip("another process already has a session on the default output\n");
+        CoUninitialize();
+        return;
+    }
+
+    ok(CreateSyncEvents(&ReadyEvent, &StopEvent), "cannot create the events: %lu\n", GetLastError());
+    Token = CreateAudioSandboxToken(FALSE);
+    ok(Token != NULL, "no restricted token: %lu\n", GetLastError());
+    Initial = CreateInitialToken();
+    ok(Initial != NULL, "no initial token: %lu\n", GetLastError());
+    if (ReadyEvent && Token && Initial)
+        RunFirstRestrictedPlayer(ReadyEvent, StopEvent, Token, Initial);
+
+    if (Initial) CloseHandle(Initial);
+    if (Token) CloseHandle(Token);
+    if (StopEvent) CloseHandle(StopEvent);
+    if (ReadyEvent) CloseHandle(ReadyEvent);
     CoUninitialize();
 }

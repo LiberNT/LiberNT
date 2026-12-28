@@ -22,6 +22,13 @@
 #define LWIP_IPV6                       1
 
 #define LWIP_NETIF_LOOPBACK             1
+/* Bound work under the TCP core lock. Never wait to fill a batch. */
+#define LWIP_TCPIP_INPUT_BATCH          128
+struct tcpip_msg;
+struct pbuf;
+int LibIPMergeInput(struct tcpip_msg *Head, struct pbuf *Next);
+#define LWIP_HOOK_TCPIP_MERGE_INPUT     LibIPMergeInput
+#define LWIP_HOOK_TCPIP_APPEND_INPUT    LibIPAppendInput
 
 #define LWIP_HAVE_LOOPIF                0
 
@@ -67,7 +74,9 @@
 
 #define LWIP_HOOK_IP6_WEAK_SEND(src) LibIP6WeakSend(src)
 
+#define LWIP_TCP_PCB_NUM_EXT_ARGS       1
 #define LWIP_HOOK_TCP_INPACKET_PCB(pcb, hdr, optlen, opt1len, opt2, p) LibTCPWfpInPacket(pcb, hdr)
+#define LWIP_HOOK_TCP_INITIAL_RTO(pcb) LibTCPInitialRto(pcb)
 
 #define LWIP_IPV6_FORWARD               1
 
@@ -79,8 +88,11 @@
 
 unsigned int Random(void);
 #define LWIP_RAND() ((u32_t)Random())
-#define LWIP_HOOK_IP4_PATH_MTU(dest, netif) LibIP4PathMtu(dest, netif)
+#define LWIP_HOOK_IP4_PATH_MTU(pcb, netif) LibIP4PathMtu(pcb, netif)
 #define LWIP_TCP_PCB_BASE_MSS           1
+#define LWIP_PBUF_CUSTOM_DATA           u64_t path_id;
+#define LWIP_PBUF_INIT_CUSTOM_DATA(p)   ((p)->path_id = 0)
+#define LWIP_HOOK_TCP_SEGMENT_ACKED(pcb, p) LibTCPConfirmV4(pcb, p)
 
 #define ETH_PAD_SIZE                    2
 
@@ -104,12 +116,7 @@ unsigned int Random(void);
 
 #define SO_REUSE_RXTOALL                1
 
-/* FIXME: These MSS and TCP Window definitions assume an MTU
- * of 1500. We need to add some code to lwIP which would allow us
- * to change these values based upon the interface we are
- * using. Currently ReactOS only supports Ethernet so we're
- * fine for now but it does need to be fixed later when we
- * add support for other transport mediums */
+#define LWIP_LOOPBACK_MTU               65535
 #define TCP_MSS                         1460
 
 #define LWIP_WND_SCALE                  1

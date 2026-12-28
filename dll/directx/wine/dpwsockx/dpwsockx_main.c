@@ -1016,7 +1016,9 @@ static HRESULT DPWS_SendImpl( DPWS_DATA *dpwsData, DPWS_PLAYER *player, SGBUFFER
                               DWORD bufferCount, DWORD messageSize, BOOL guaranteed, BOOL system )
 {
     DPWS_CONNECTION_REF *connectionRef;
+#ifdef __LIBERNT__
     DPWS_OUT_CONNECTION *failedConnection = NULL;
+#endif
     DPSP_MSG_HEADER header = { 0 };
     HRESULT sendResult;
 
@@ -1080,9 +1082,14 @@ static HRESULT DPWS_SendImpl( DPWS_DATA *dpwsData, DPWS_PLAYER *player, SGBUFFER
                 if ( WSAGetLastError() != WSA_IO_PENDING )
                 {
                     ERR( "WSASend() failed\n" );
+#ifdef __LIBERNT__
                     sendResult = DPERR_UNAVAILABLE;
                     failedConnection = connection;
                     break;
+#else
+                    LeaveCriticalSection( &dpwsData->sendCs );
+                    return DPERR_UNAVAILABLE;
+#endif
                 }
             }
         }
@@ -1096,9 +1103,14 @@ static HRESULT DPWS_SendImpl( DPWS_DATA *dpwsData, DPWS_PLAYER *player, SGBUFFER
                 if ( WSAGetLastError() != WSA_IO_PENDING )
                 {
                     ERR( "WSASendTo() failed\n" );
+#ifdef __LIBERNT__
                     sendResult = DPERR_UNAVAILABLE;
                     failedConnection = connection;
                     break;
+#else
+                    LeaveCriticalSection( &dpwsData->sendCs );
+                    return DPERR_UNAVAILABLE;
+#endif
                 }
             }
         }
@@ -1108,7 +1120,7 @@ static HRESULT DPWS_SendImpl( DPWS_DATA *dpwsData, DPWS_PLAYER *player, SGBUFFER
     {
         DPWS_OUT_CONNECTION *connection = connectionRef->connection;
         DWORD transferred;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         DWORD flags;
 #endif
         SOCKET sock;
@@ -1116,13 +1128,15 @@ static HRESULT DPWS_SendImpl( DPWS_DATA *dpwsData, DPWS_PLAYER *player, SGBUFFER
         if ( connection->key.guaranteed != guaranteed )
             continue;
 
+#ifdef __LIBERNT__
         /* the failed send and everything past it in the same iteration order were never posted */
         if ( connection == failedConnection )
             break;
+#endif
 
         sock = guaranteed ? connection->tcpSock : dpwsData->udpSock;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ( !WSAGetOverlappedResult( sock, &connection->overlapped, &transferred, TRUE, &flags ) )
 #else
         if ( !WSAGetOverlappedResult( sock, &connection->overlapped, &transferred, TRUE, NULL ) )

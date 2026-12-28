@@ -38,21 +38,21 @@
 #include "shlwapi.h"
 #include "ocidl.h"
 #include "objsafe.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "docobj.h"
 #endif
 
 #include "wine/debug.h"
 
 #include "msxml_private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "domdoc_runtime.h"
 #endif
 #include "xpath.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(msxml);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const GUID domdoc_transform_target = {0xf5078f3a,0xc551,0x11d3,{0x89,0xb9,0x00,0x00,0xf8,0x1f,0xe2,0x21}};
 #endif
 
@@ -94,9 +94,11 @@ struct domdoc
     IConnectionPointContainer IConnectionPointContainer_iface;
     LONG refcount;
     VARIANT_BOOL async;
+#ifndef __LIBERNT__
     VARIANT_BOOL resolving;
+#endif
     HRESULT error;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int error_line;
     int error_linepos;
 #endif
@@ -105,10 +107,12 @@ struct domdoc
 
     /* IObjectWithSite */
     IUnknown *site;
+#ifndef __LIBERNT__
     IUri *base_uri;
 
     /* IObjectSafety */
     DWORD safeopt;
+#endif
 
     /* connection list */
     ConnectionPoint *cp_list;
@@ -120,7 +124,7 @@ struct domdoc
     IDispatch *events[EVENTID_LAST];
 
     IXMLDOMSchemaCollection2 *namespaces;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IUnknown *identity;
     IXMLDOMNode identity_iface;
     LONG identity_refcount;
@@ -295,7 +299,7 @@ static HRESULT domdoc_load_from_stream(domdoc *doc, ISequentialStream *stream)
     }
 
     hr = IStream_Seek(hstream, zero, STREAM_SEEK_SET, NULL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = parse_stream_ex((ISequentialStream *)hstream, false, doc->node->properties, &node,
             &doc->error_line, &doc->error_linepos);
 #else
@@ -306,7 +310,7 @@ static HRESULT domdoc_load_from_stream(domdoc *doc, ISequentialStream *stream)
     if (!node)
     {
         ERR("Failed to parse xml\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return FAILED(hr) ? hr : E_FAIL;
 #else
         return E_FAIL;
@@ -382,7 +386,7 @@ static HRESULT WINAPI domdoc_QueryInterface(IXMLDOMDocument3 *iface, REFIID riid
 
     *obj = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID(riid, &IID_IUnknown))
     {
         *obj = doc->identity;
@@ -427,7 +431,7 @@ static HRESULT WINAPI domdoc_QueryInterface(IXMLDOMDocument3 *iface, REFIID riid
     {
         *obj = &doc->IConnectionPointContainer_iface;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualGUID(riid, &IID_IProvideClassInfo))
     {
         *obj = &doc->IProvideClassInfo_iface;
@@ -474,15 +478,13 @@ static ULONG WINAPI domdoc_AddRef( IXMLDOMDocument3 *iface )
     return refcount;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void domdoc_destroy(domdoc *doc)
 {
     int eid;
 
     if (doc->site)
         IUnknown_Release(doc->site);
-    if (doc->base_uri)
-        IUri_Release(doc->base_uri);
     if (doc->moniker)
         IMoniker_Release(doc->moniker);
     if (doc->stream)
@@ -707,14 +709,14 @@ static HRESULT WINAPI domdoc_hasChildNodes(IXMLDOMDocument3 *iface, VARIANT_BOOL
 
 static HRESULT WINAPI domdoc_get_ownerDocument(IXMLDOMDocument3 *iface, IXMLDOMDocument **owner)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     domdoc *doc = impl_from_IXMLDOMDocument3(iface);
     HRESULT hr;
 #endif
 
     TRACE("%p, %p.\n", iface, owner);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = return_null_node((IXMLDOMNode **)owner);
     if (hr == S_FALSE && doc->node->properties->version == MSXML4)
         hr = S_OK;
@@ -829,7 +831,7 @@ static HRESULT WINAPI domdoc_selectNodes(IXMLDOMDocument3 *iface, BSTR p, IXMLDO
 
     TRACE("%p, %s, %p.\n", iface, debugstr_w(p), list);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (doc->node->flags & DOMNODE_SAX_BUILD)
     {
         if (list) *list = NULL;
@@ -846,7 +848,7 @@ static HRESULT WINAPI domdoc_selectSingleNode(IXMLDOMDocument3 *iface, BSTR p, I
 
     TRACE("%p, %s, %p.\n", iface, debugstr_w(p), node);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (doc->node->flags & DOMNODE_SAX_BUILD)
     {
         if (node) *node = NULL;
@@ -906,7 +908,7 @@ static HRESULT WINAPI domdoc_transformNodeToObject(IXMLDOMDocument3 *iface,
         if (!V_UNKNOWN(&output))
             return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (IUnknown_QueryInterface(V_UNKNOWN(&output), &domdoc_transform_target, (void **)&output_doc) == S_OK)
         {
             VARIANT_BOOL b;
@@ -968,7 +970,7 @@ static HRESULT WINAPI domdoc_get_doctype(IXMLDOMDocument3 *iface, IXMLDOMDocumen
     {
         if (node->type == NODE_DOCUMENT_TYPE)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             return create_node_typed(node, (void **)doctype);
 #else
             return create_node(node, (IXMLDOMNode **)doctype);
@@ -993,7 +995,7 @@ static HRESULT WINAPI domdoc_get_documentElement(IXMLDOMDocument3 *iface, IXMLDO
 {
     domdoc *doc = impl_from_IXMLDOMDocument3(iface);
     struct domnode *element;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     IXMLDOMNode *node;
     HRESULT hr;
 #endif
@@ -1007,7 +1009,7 @@ static HRESULT WINAPI domdoc_get_documentElement(IXMLDOMDocument3 *iface, IXMLDO
 
     if ((element = domnode_get_root_element(doc->node)))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return create_node_typed(element, (void **)ret);
 #else
         if (SUCCEEDED(hr = create_node(element, &node)))
@@ -1064,7 +1066,7 @@ static HRESULT WINAPI domdoc_createElement(IXMLDOMDocument3 *iface, BSTR tagname
     hr = IXMLDOMDocument3_createNode(iface, type, tagname, NULL, &node);
     if (hr == S_OK)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         create_node_typed(get_node_obj(node), (void **)element);
 #else
         IXMLDOMNode_QueryInterface(node, &IID_IXMLDOMElement, (void**)element);
@@ -1093,7 +1095,7 @@ static HRESULT WINAPI domdoc_createDocumentFragment(IXMLDOMDocument3 *iface, IXM
     hr = IXMLDOMDocument3_createNode(iface, type, NULL, NULL, &node);
     if (hr == S_OK)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         create_node_typed(get_node_obj(node), (void **)frag);
 #else
         IXMLDOMNode_QueryInterface(node, &IID_IXMLDOMDocumentFragment, (void**)frag);
@@ -1122,7 +1124,7 @@ static HRESULT WINAPI domdoc_createTextNode(IXMLDOMDocument3 *iface, BSTR data, 
     hr = IXMLDOMDocument3_createNode(iface, type, NULL, NULL, &node);
     if (hr == S_OK)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         create_node_typed(get_node_obj(node), (void **)text);
 #else
         IXMLDOMNode_QueryInterface(node, &IID_IXMLDOMText, (void**)text);
@@ -1152,7 +1154,7 @@ static HRESULT WINAPI domdoc_createComment(IXMLDOMDocument3 *iface, BSTR data, I
     hr = IXMLDOMDocument3_createNode(iface, type, NULL, NULL, &node);
     if (hr == S_OK)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         create_node_typed(get_node_obj(node), (void **)comment);
 #else
         IXMLDOMNode_QueryInterface(node, &IID_IXMLDOMComment, (void**)comment);
@@ -1182,7 +1184,7 @@ static HRESULT WINAPI domdoc_createCDATASection(IXMLDOMDocument3 *iface, BSTR da
     hr = IXMLDOMDocument3_createNode(iface, type, NULL, NULL, &node);
     if (hr == S_OK)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         create_node_typed(get_node_obj(node), (void **)cdata);
 #else
         IXMLDOMNode_QueryInterface(node, &IID_IXMLDOMCDATASection, (void**)cdata);
@@ -1201,7 +1203,7 @@ static HRESULT WINAPI domdoc_createProcessingInstruction(IXMLDOMDocument3 *iface
 
     TRACE("%p, %s, %s, %p.\n", iface, debugstr_w(target), debugstr_w(data), pi);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (doc->node->flags & DOMNODE_SAX_BUILD)
         return E_FAIL;
 #endif
@@ -1225,7 +1227,7 @@ static HRESULT WINAPI domdoc_createAttribute(IXMLDOMDocument3 *iface, BSTR name,
     hr = IXMLDOMDocument3_createNode(iface, type, name, NULL, &node);
     if (hr == S_OK)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         create_node_typed(get_node_obj(node), (void **)attribute);
 #else
         IXMLDOMNode_QueryInterface(node, &IID_IXMLDOMAttribute, (void**)attribute);
@@ -1254,7 +1256,7 @@ static HRESULT WINAPI domdoc_createEntityReference(IXMLDOMDocument3 *iface, BSTR
     hr = IXMLDOMDocument3_createNode(iface, type, name, NULL, &node);
     if (hr == S_OK)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         create_node_typed(get_node_obj(node), (void **)entityref);
 #else
         IXMLDOMNode_QueryInterface(node, &IID_IXMLDOMEntityReference, (void**)entityref);
@@ -1271,7 +1273,7 @@ static HRESULT WINAPI domdoc_getElementsByTagName(IXMLDOMDocument3 *iface, BSTR 
 
     TRACE("%p, %s, %p.\n", iface, debugstr_w(name), list);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (doc->node->flags & DOMNODE_SAX_BUILD)
     {
         if (list) *list = NULL;
@@ -1340,7 +1342,7 @@ static HRESULT WINAPI domdoc_createNode(IXMLDOMDocument3 *iface, VARIANT type, B
     if (FAILED(hr = get_node_type(&type, &node_type)))
         return hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((doc->node->flags & DOMNODE_SAX_BUILD) && (node_type == NODE_ELEMENT || node_type == NODE_ATTRIBUTE ||
             node_type == NODE_PROCESSING_INSTRUCTION || node_type == NODE_ENTITY_REFERENCE))
         return E_FAIL;
@@ -1406,7 +1408,7 @@ static HRESULT domdoc_onDataAvailable(void *obj, char *ptr, DWORD len)
     HRESULT hr;
 
     stream_wrapper_create(ptr, len, &stream);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = parse_stream_ex(stream, false, doc->node->properties, &node, &doc->error_line, &doc->error_linepos);
 #else
     hr = parse_stream(stream, false, doc->node->properties, &node);
@@ -1419,12 +1421,20 @@ static HRESULT domdoc_onDataAvailable(void *obj, char *ptr, DWORD len)
     return hr;
 }
 
+#ifdef __LIBERNT__
+static HRESULT domdoc_load_moniker(domdoc *This, IMoniker *mon, IUri *origin)
+#else
 static HRESULT domdoc_load_moniker(domdoc *This, IMoniker *mon)
+#endif
 {
     bsc_t *bsc;
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    hr = bind_url_from(mon, origin, domdoc_onDataAvailable, This, &bsc);
+#else
     hr = bind_url(mon, domdoc_onDataAvailable, This, &bsc);
+#endif
     if(FAILED(hr))
         return hr;
 
@@ -1481,7 +1491,7 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
                 }
                 SafeArrayGetUBound(psa, 1, &len);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (memchr(str, 0, len + 1))
                 {
                     SafeArrayUnaccessData(psa);
@@ -1555,7 +1565,7 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
             hr = doc->error = domdoc_load_from_stream(doc, stream);
             if (hr == S_OK)
                 *result = VARIANT_TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             else if (FAILED(hr))
                 hr = S_FALSE;
 #endif
@@ -1566,7 +1576,7 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
         FIXME("unsupported IUnknown type (%#lx) (%p)\n", hr, V_UNKNOWN(&source)->lpVtbl);
         break;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case VT_ARRAY|VT_UI2:
         return E_INVALIDARG;
 #endif
@@ -1578,6 +1588,9 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
     {
         IUri *uri = NULL;
         IMoniker *mon;
+#ifdef __LIBERNT__
+        IUri *origin = NULL;
+#endif
 
         if (doc->node->properties->uri)
         {
@@ -1585,12 +1598,26 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
             doc->node->properties->uri = NULL;
         }
 
+#ifdef __LIBERNT__
+        hr = create_uri(doc->node->properties->base_uri, filename, &uri);
+        if (SUCCEEDED(hr) && doc->node->properties->safeopt)
+        {
+            origin = doc->node->properties->base_uri;
+            if (FAILED(hr = check_uri_origin(origin, uri)))
+                WARN("Refused to load %s.\n", debugstr_w(filename));
+        }
+#else
         hr = create_uri(doc->base_uri, filename, &uri);
+#endif
         if (SUCCEEDED(hr))
             hr = CreateURLMonikerEx2(NULL, uri, &mon, 0);
         if (SUCCEEDED(hr))
         {
+#ifdef __LIBERNT__
+            hr = domdoc_load_moniker(doc, mon, origin);
+#else
             hr = domdoc_load_moniker(doc, mon);
+#endif
             IMoniker_Release(mon);
         }
 
@@ -1611,6 +1638,9 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
 
     if (!filename || FAILED(hr))
     {
+#ifdef __LIBERNT__
+        bool refused = hr == E_ACCESSDENIED && doc->node->properties->safeopt;
+#endif
         hr = domnode_create(NODE_DOCUMENT, NULL, 0, NULL, 0, NULL, &node);
         if (node)
         {
@@ -1619,6 +1649,10 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
         }
         if (SUCCEEDED(hr))
             hr = S_FALSE;
+#ifdef __LIBERNT__
+        if (refused)
+            doc->error = hr = E_ACCESSDENIED;
+#endif
     }
 
     TRACE("hr %#lx.\n", hr);
@@ -1628,7 +1662,7 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
 
 static HRESULT WINAPI domdoc_get_readyState(IXMLDOMDocument3 *iface, LONG *value)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     domdoc *doc = impl_from_IXMLDOMDocument3(iface);
 #endif
 
@@ -1637,7 +1671,7 @@ static HRESULT WINAPI domdoc_get_readyState(IXMLDOMDocument3 *iface, LONG *value
     if (!value)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = (doc->node->flags & DOMNODE_SAX_BUILD) ? READYSTATE_INTERACTIVE : READYSTATE_COMPLETE;
 #else
     *value = READYSTATE_COMPLETE;
@@ -1655,7 +1689,7 @@ static HRESULT WINAPI domdoc_get_parseError(IXMLDOMDocument3 *iface, IXMLDOMPars
     if (doc->error)
         error_string = SysAllocString(L"error");
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *obj = create_parseError(doc->error, NULL, error_string, NULL,
             doc->error ? doc->error_line : 0, doc->error ? doc->error_linepos : 0, 0);
 #else
@@ -1734,7 +1768,7 @@ static HRESULT WINAPI domdoc_loadXML(IXMLDOMDocument3 *iface, BSTR data, VARIANT
 
         if (SUCCEEDED(hr = stream_wrapper_create(ptr, lstrlenW(ptr) * sizeof(WCHAR), &stream)))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             hr = parse_stream_ex(stream, true, doc->node->properties, &node, &doc->error_line, &doc->error_linepos);
 #else
             hr = parse_stream(stream, true, doc->node->properties, &node);
@@ -1757,7 +1791,7 @@ static HRESULT WINAPI domdoc_loadXML(IXMLDOMDocument3 *iface, BSTR data, VARIANT
         domnode_create(NODE_DOCUMENT, NULL, 0, NULL, 0, NULL, &node);
         node->properties = domdoc_create_properties(doc->node->properties->version);
         attach_doc_node(doc, node);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         doc->error = E_SAX_MISSINGROOT;
         doc->error_line = 0;
         doc->error_linepos = 0;
@@ -1817,6 +1851,14 @@ static HRESULT WINAPI domdoc_save(IXMLDOMDocument3 *iface, VARIANT dest)
 
             path = V_VT(&dest) & VT_BYREF ? *V_BSTRREF(&dest) : V_BSTR(&dest);
 
+#ifdef __LIBERNT__
+            if (doc->node->properties->safeopt)
+            {
+                WARN("Refused to save to %s.\n", debugstr_w(path));
+                return E_ACCESSDENIED;
+            }
+
+#endif
             hr = SHCreateStreamOnFileEx(path, STGM_CREATE | STGM_WRITE, FILE_ATTRIBUTE_NORMAL, TRUE, NULL, &stream);
             if (FAILED(hr))
             {
@@ -1865,7 +1907,11 @@ static HRESULT WINAPI domdoc_get_resolveExternals(IXMLDOMDocument3 *iface, VARIA
 
     TRACE("%p, %p.\n", iface, v);
 
+#ifdef __LIBERNT__
+    *v = doc->node->properties->resolve_externals ? VARIANT_TRUE : VARIANT_FALSE;
+#else
     *v = doc->resolving;
+#endif
     return S_OK;
 }
 
@@ -1875,7 +1921,11 @@ static HRESULT WINAPI domdoc_put_resolveExternals(IXMLDOMDocument3 *iface, VARIA
 
     TRACE("%p, %d.\n", iface, v);
 
+#ifdef __LIBERNT__
+    doc->node->properties->resolve_externals = !!v;
+#else
     doc->resolving = v;
+#endif
     return S_OK;
 }
 
@@ -1897,7 +1947,7 @@ static HRESULT WINAPI domdoc_put_preserveWhiteSpace(IXMLDOMDocument3 *iface, VAR
 
     TRACE("%p, %d.\n", iface, v);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (node->flags & DOMNODE_SAX_BUILD)
         return E_FAIL;
 #endif
@@ -2116,11 +2166,31 @@ static HRESULT WINAPI domdoc_setProperty(IXMLDOMDocument3 *iface, BSTR p, VARIAN
             return S_OK;
         }
     }
+#ifdef __LIBERNT__
+    else if (wcsicmp(p, L"ResolveExternals") == 0 ||
+             wcsicmp(p, L"AllowXsltScript") == 0 ||
+             wcsicmp(p, L"AllowDocumentFunction") == 0)
+    {
+        if (FAILED(hr = variant_get_bool_property(&value, &b)))
+            return hr;
+
+        if (wcsicmp(p, L"ResolveExternals") == 0)
+            properties->resolve_externals = !!b;
+        else if (wcsicmp(p, L"AllowXsltScript") == 0)
+            properties->allow_xslt_script = !!b;
+        else
+            properties->allow_document_function = !!b;
+        return S_OK;
+    }
+    else if (wcsicmp(p, L"NewParser") == 0 ||
+             wcsicmp(p, L"UseInlineSchema") == 0)
+#else
     else if (wcsicmp(p, L"NewParser") == 0 ||
              wcsicmp(p, L"ResolveExternals") == 0 ||
              wcsicmp(p, L"AllowXsltScript") == 0 ||
              wcsicmp(p, L"AllowDocumentFunction") == 0 ||
              wcsicmp(p, L"UseInlineSchema") == 0)
+#endif
     {
         /* Ignore */
         FIXME("Ignoring property %s, value %s\n", debugstr_w(p), debugstr_variant(&value));
@@ -2193,6 +2263,28 @@ static HRESULT WINAPI domdoc_getProperty(IXMLDOMDocument3 *iface, BSTR p, VARIAN
             return S_OK;
         }
     }
+
+#ifdef __LIBERNT__
+    if (!wcsicmp(p, L"AllowXsltScript") || !wcsicmp(p, L"AllowDocumentFunction"))
+    {
+        bool allowed = wcsicmp(p, L"AllowXsltScript") ? properties->allow_document_function :
+                properties->allow_xslt_script;
+
+        V_VT(var) = VT_BOOL;
+        V_BOOL(var) = allowed ? VARIANT_TRUE : VARIANT_FALSE;
+        return S_OK;
+    }
+
+    if (!wcsicmp(p, L"ResolveExternals"))
+    {
+        if (properties->version < MSXML6)
+            return E_FAIL;
+
+        V_VT(var) = VT_BOOL;
+        V_BOOL(var) = properties->resolve_externals ? VARIANT_TRUE : VARIANT_FALSE;
+        return S_OK;
+    }
+#endif
 
     if (!wcscmp(p, L"SelectionNamespaces"))
     {
@@ -2325,7 +2417,7 @@ static const struct IXMLDOMDocument3Vtbl XMLDOMDocument3Vtbl =
     domdoc_importNode
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline domdoc *impl_from_identity(IXMLDOMNode *iface)
 {
     return CONTAINING_RECORD(iface, domdoc, identity_iface);
@@ -2912,7 +3004,7 @@ static HRESULT WINAPI domdoc_ObjectWithSite_GetSite(IObjectWithSite *iface, REFI
     return IUnknown_QueryInterface(doc->site, iid, obj);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static IUri *domdoc_get_parent_uri(IUnknown *site)
 {
     IXMLDOMDocument *parent = NULL;
@@ -2943,7 +3035,7 @@ static IUri *domdoc_get_parent_uri(IUnknown *site)
     return uri;
 }
 
-static IUri *domdoc_get_client_site_uri(IUnknown *site)
+IUri *get_client_site_uri(IUnknown *site)
 {
     IOleClientSite *client;
     IMoniker *moniker;
@@ -2978,11 +3070,35 @@ static IUri *domdoc_get_site_uri(IUnknown *site)
     IUri *uri = domdoc_get_parent_uri(site);
 
     if (!uri)
-        uri = domdoc_get_client_site_uri(site);
+        uri = get_client_site_uri(site);
     return uri ? uri : get_base_uri(site);
 }
-#endif
 
+static HRESULT WINAPI domdoc_ObjectWithSite_SetSite(IObjectWithSite *iface, IUnknown *punk)
+{
+    domdoc *doc = impl_from_IObjectWithSite(iface);
+    struct domdoc_properties *properties = doc->node->properties;
+    IUnknown *site = doc->site;
+
+    TRACE("%p, %p.\n", iface, punk);
+
+    if (punk)
+        IUnknown_AddRef(punk);
+    doc->site = punk;
+    if (site)
+        IUnknown_Release(site);
+
+    if (properties->base_uri)
+    {
+        IUri_Release(properties->base_uri);
+        properties->base_uri = NULL;
+    }
+    if (punk)
+        properties->base_uri = domdoc_get_site_uri(punk);
+
+    return S_OK;
+}
+#else
 static HRESULT WINAPI domdoc_ObjectWithSite_SetSite(IObjectWithSite *iface, IUnknown *punk)
 {
     domdoc *doc = impl_from_IObjectWithSite(iface);
@@ -3017,14 +3133,11 @@ static HRESULT WINAPI domdoc_ObjectWithSite_SetSite(IObjectWithSite *iface, IUnk
     }
 
     doc->site = punk;
-#ifdef __REACTOS__
-    doc->base_uri = domdoc_get_site_uri(doc->site);
-#else
     doc->base_uri = get_base_uri(doc->site);
-#endif
 
     return S_OK;
 }
+#endif
 
 static const IObjectWithSiteVtbl domdocObjectSite =
 {
@@ -3035,7 +3148,7 @@ static const IObjectWithSiteVtbl domdocObjectSite =
     domdoc_ObjectWithSite_GetSite
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline domdoc *impl_from_IOleCommandTarget(IOleCommandTarget *iface)
 {
     return CONTAINING_RECORD(iface, domdoc, IOleCommandTarget_iface);
@@ -3388,7 +3501,7 @@ static HRESULT WINAPI domdoc_PersistMoniker_Load(IPersistMoniker *iface, BOOL fu
         CoTaskMemFree(name);
     }
 
-    if (FAILED(hr = domdoc_load_moniker(doc, moniker)))
+    if (FAILED(hr = domdoc_load_moniker(doc, moniker, NULL)))
     {
         if (uri)
             IUri_Release(uri);
@@ -3526,7 +3639,11 @@ static HRESULT WINAPI domdoc_Safety_GetInterfaceSafetyOptions(IObjectSafety *ifa
         return E_POINTER;
 
     *supported = SAFETY_SUPPORTED_OPTIONS;
+#ifdef __LIBERNT__
+    *enabled = doc->node->properties->safeopt;
+#else
     *enabled = doc->safeopt;
+#endif
 
     return S_OK;
 }
@@ -3535,13 +3652,20 @@ static HRESULT WINAPI domdoc_Safety_SetInterfaceSafetyOptions(IObjectSafety *ifa
         DWORD mask, DWORD enabled)
 {
     domdoc *doc = impl_from_IObjectSafety(iface);
+#ifdef __LIBERNT__
+    struct domdoc_properties *properties = doc->node->properties;
+#endif
 
     TRACE("%p, %s, %lx, %lx.\n", iface, debugstr_guid(riid), mask, enabled);
 
     if ((mask & ~SAFETY_SUPPORTED_OPTIONS) != 0)
         return E_FAIL;
 
+#ifdef __LIBERNT__
+    properties->safeopt = (properties->safeopt & ~mask) | (mask & enabled);
+#else
     doc->safeopt = (doc->safeopt & ~mask) | (mask & enabled);
+#endif
 
     return S_OK;
 }
@@ -3589,7 +3713,19 @@ HRESULT dom_document_create(MSXML_VERSION version, void **obj)
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+void dom_document_set_safety(IXMLDOMDocument3 *iface, DWORD safeopt, IUri *base_uri)
+{
+    struct domdoc_properties *properties = impl_from_IXMLDOMDocument3(iface)->node->properties;
+
+    if (base_uri)
+        IUri_AddRef(base_uri);
+    if (properties->base_uri)
+        IUri_Release(properties->base_uri);
+    properties->base_uri = base_uri;
+    properties->safeopt = safeopt;
+}
+
 HRESULT dom_freethreaded_document_create(MSXML_VERSION version, void **obj)
 {
     struct domnode *node;
@@ -3626,7 +3762,7 @@ HRESULT create_domdoc(struct domnode *node, IUnknown **obj)
     object->IObjectWithSite_iface.lpVtbl = &domdocObjectSite;
     object->IObjectSafety_iface.lpVtbl = &domdocObjectSafetyVtbl;
     object->IConnectionPointContainer_iface.lpVtbl = &ConnectionPointContainerVtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     object->IProvideClassInfo_iface.lpVtbl = &domdocProvideClassInfoVtbl;
     object->IPersistMoniker_iface.lpVtbl = &domdocPersistMonikerVtbl;
     object->IOleCommandTarget_iface.lpVtbl = &domdocOleCommandTargetVtbl;
@@ -3643,7 +3779,7 @@ HRESULT create_domdoc(struct domnode *node, IUnknown **obj)
 
     init_dispex(&object->dispex, (IUnknown *)&object->IXMLDOMDocument3_iface, &domdoc_dispex);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     object->identity_iface.lpVtbl = &domdoc_identity_vtbl;
     if (!(object->identity = domnode_get_identity(node)))
     {

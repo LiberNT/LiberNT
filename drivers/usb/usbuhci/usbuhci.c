@@ -1112,6 +1112,10 @@ UhciResumeController(IN PVOID uhciExtension)
     BaseRegister = UhciExtension->BaseRegister;
 
     Command.AsUSHORT = READ_PORT_USHORT(&BaseRegister->HcCommand.AsUSHORT);
+    /* UHCI 1.1, 2.1.1: a reset clears the suspend bit, and the port driver has to start the controller anew */
+    if (!Command.GlobalSuspend)
+        return MP_STATUS_HW_ERROR;
+
     Command.GlobalSuspend = 0;
     Command.GlobalResume = 1;
     WRITE_PORT_USHORT(&BaseRegister->HcCommand.AsUSHORT, Command.AsUSHORT);

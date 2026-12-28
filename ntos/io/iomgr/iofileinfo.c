@@ -261,17 +261,12 @@ typedef struct _IOP_FILE_USER_SEARCH
  */
 static
 BOOLEAN
-NTAPI
 IopIsOtherOpenOfFile(
     _In_ PHANDLE_TABLE_ENTRY HandleTableEntry,
-    _In_ HANDLE Handle,
-    _In_opt_ PVOID Context)
+    _In_ PIOP_FILE_USER_SEARCH Search)
 {
-    PIOP_FILE_USER_SEARCH Search = Context;
     POBJECT_HEADER Header;
     PFILE_OBJECT Other;
-
-    UNREFERENCED_PARAMETER(Handle);
 
     ASSERT(Search != NULL);
     ASSERT(Search->FileObject != NULL);
@@ -284,10 +279,25 @@ IopIsOtherOpenOfFile(
     Other = (PFILE_OBJECT)&Header->Body;
     if (Other == Search->FileObject) return FALSE;
     if (Other->DeviceObject != Search->FileObject->DeviceObject) return FALSE;
-    if (Other->FsContext != Search->FileObject->FsContext) return FALSE;
+    return Other->FsContext == Search->FileObject->FsContext;
+}
 
-    Search->Found = TRUE;
-    return TRUE;
+static
+BOOLEAN
+NTAPI
+IopFindOtherOpenOfFile(
+    _In_ PHANDLE_TABLE HandleTable,
+    _Inout_ PHANDLE_TABLE_ENTRY HandleTableEntry,
+    _In_ HANDLE Handle,
+    _In_opt_ PVOID Context)
+{
+    PIOP_FILE_USER_SEARCH Search = Context;
+
+    UNREFERENCED_PARAMETER(Handle);
+
+    Search->Found = IopIsOtherOpenOfFile(HandleTableEntry, Search);
+    ExUnlockHandleTableEntry(HandleTable, HandleTableEntry);
+    return Search->Found;
 }
 
 /*
@@ -326,7 +336,7 @@ IopQueryProcessIdsUsingFile(
         if (HandleTable == NULL) continue;
 
         Search.Found = FALSE;
-        ExEnumHandleTable(HandleTable, IopIsOtherOpenOfFile, &Search, NULL);
+        ExEnumHandleTable(HandleTable, IopFindOtherOpenOfFile, &Search, NULL);
         ObDereferenceProcessHandleTable(Process);
 
         if (!Search.Found) continue;

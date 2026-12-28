@@ -478,8 +478,10 @@ ScrollChildren:
 
          if (!prcScroll || RECTL_bIntersectRect(&rcDummy, &rcChild, prcScroll))
          {
-            RECTL_vOffsetRect(&Child->rcWindow, ChildDx, ChildDy);
-            RECTL_vOffsetRect(&Child->rcClient, ChildDx, ChildDy);
+            if (Child->hrgnUpdate > HRGN_WINDOW)
+               NtGdiOffsetRgn(Child->hrgnUpdate, ChildDx, ChildDy);
+            WinPosInternalMoveWindow(Child, ChildDx, ChildDy);
+            DceResetActiveDCEs(Child);
             UserRefObjectCo(Child, &WndRef);
 
             lParam = MAKELONG(Child->rcClient.left - ClientOrigin.x,
@@ -573,6 +575,7 @@ NtUserScrollDC(
    RECTL rcScroll, rcClip, rcUpdate;
 
    TRACE("Enter NtUserScrollDC\n");
+   IntCompositionMergeFrame(hDC);
    UserEnterExclusive();
 
    _SEH2_TRY
@@ -682,6 +685,7 @@ NtUserScrollWindowEx(
    USER_REFERENCE_ENTRY Ref;
 
    TRACE("Enter NtUserScrollWindowEx\n");
+   IntCompositionMergeWindowFrame(hWnd);
    UserEnterExclusive();
 
    Window = UserGetWindowObject(hWnd);

@@ -244,7 +244,12 @@ struct hlsl_type
 
     bool is_typedef;
 
+#ifdef __LIBERNT__
+    /* The enum vkd3d_shader_minimum_precision of a variant of float or int. */
+    uint32_t is_minimum_precision : 3;
+#else
     uint32_t is_minimum_precision : 1;
+#endif
 };
 
 /* In HLSL, a semantic is a string linked to a variable (or a field) to be recognized across
@@ -378,6 +383,8 @@ struct hlsl_ir_node
      * true even for loops, since currently we can't have a reference to a
      * value generated in an earlier iteration of the loop. */
     unsigned int index, last_read;
+    /* The components that a precise value is computed from. */
+    unsigned int precise_mask;
     /* Temp. register allocated to store the result of this instruction (if any). */
     struct hlsl_reg reg;
 };
@@ -487,6 +494,10 @@ struct hlsl_ir_var
     struct hlsl_buffer *buffer;
     /* Bitfield for storage modifiers (type modifiers are stored in data_type->modifiers). */
     uint32_t storage_modifiers;
+#ifdef __LIBERNT__
+    /* The enum vkd3d_shader_minimum_precision that a semantic variable has in the signature. */
+    uint32_t min_precision;
+#endif
     /* Optional reservations of registers and/or offsets for variables within constant buffers. */
     struct hlsl_reg_reservation reg_reservation;
 
@@ -527,6 +538,8 @@ struct hlsl_ir_var
      *   range). The IR instructions are numerated starting from 2, because 0 means unused, and 1
      *   means function entry. */
     unsigned int first_write, last_read;
+    /* The first component of the variable among those that mark_precise_values() tracks. */
+    unsigned int precise_base;
     /* Whether the variable is read in any entry function. */
     bool is_read;
     /* Offset where the variable's value is stored within its buffer in numeric register components.
@@ -576,6 +589,7 @@ struct hlsl_ir_var
     uint32_t is_synthetic : 1;
     uint32_t is_tgsm : 1;
     uint32_t has_explicit_bind_point : 1;
+    uint32_t is_unbounded : 1;
 };
 
 /* This struct is used to represent assignments in state block entries:
@@ -726,6 +740,7 @@ struct hlsl_ir_loop
     unsigned int next_index; /* liveness index of the end of the loop */
     struct hlsl_src unroll_limit;
     enum hlsl_loop_unroll_type unroll_type;
+    bool has_nested_loop;
 
     /* Uniform variable that contains an int that defines a limit for the
      * number of iterations, if any. */
@@ -782,6 +797,7 @@ enum hlsl_ir_expr_op
     HLSL_OP1_LOGIC_NOT,
     HLSL_OP1_NOISE,
     HLSL_OP1_NEG,
+    HLSL_OP1_NONUNIFORM,
     HLSL_OP1_RCP,
     HLSL_OP1_REINTERPRET,
     HLSL_OP1_ROUND,
@@ -1296,6 +1312,13 @@ struct hlsl_ctx
     bool child_effect;
     bool include_empty_buffers;
     bool warn_implicit_truncation;
+    bool unbounded_descriptor_arrays;
+    bool ieee_strictness;
+    /* Whether the source uses the "precise" modifier. */
+    bool uses_precise;
+    /* Whether a value that is not a constant is stored to a precise variable. */
+    bool has_precise_values;
+    bool avoid_flow_control;
 };
 
 static inline bool hlsl_version_ge(const struct hlsl_ctx *ctx, unsigned int major, unsigned int minor)
@@ -1695,6 +1718,8 @@ struct hlsl_state_block_entry *clone_stateblock_entry(struct hlsl_ctx *ctx,
 
 void hlsl_lower_index_loads(struct hlsl_ctx *ctx, struct hlsl_block *body);
 void hlsl_run_const_passes(struct hlsl_ctx *ctx, struct hlsl_block *body);
+void hlsl_parse_root_signature(struct hlsl_ctx *ctx, const struct vkd3d_shader_location *loc,
+        const char *string, struct vkd3d_shader_code *rts0);
 int hlsl_emit_effect_binary(struct hlsl_ctx *ctx, struct vkd3d_shader_code *out);
 int hlsl_emit_vsir(struct hlsl_ctx *ctx, const struct vkd3d_shader_compile_info *compile_info,
         struct hlsl_ir_function_decl *entry_func, const struct hlsl_block *initializers,
@@ -1716,6 +1741,7 @@ void hlsl_free_ir_switch_case(struct hlsl_ir_switch_case *c);
 
 void hlsl_ctx_init_entry_function_attributes(struct hlsl_ctx *ctx);
 
+void hlsl_mark_precise(struct hlsl_ir_node *node, unsigned int mask);
 void hlsl_replace_node(struct hlsl_ir_node *old, struct hlsl_ir_node *new);
 
 void hlsl_free_attribute(struct hlsl_attribute *attr);
@@ -1937,6 +1963,7 @@ struct extern_resource
 
     enum hlsl_regset regset;
     unsigned int id, space, index, bind_count;
+    bool unbounded;
     bool uav_counter;
 
     struct vkd3d_shader_location loc;

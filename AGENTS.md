@@ -86,7 +86,7 @@ Most of the tree is still shared with ReactOS, and the components synchronised w
 ## Kernel structures and ABI
 
 - New kernel structure state goes in the field Windows 11 defines for it, at the offset its public symbols give. Fill in missing intermediate members from the symbols and add ARM64 `C_ASSERT(FIELD_OFFSET(...))` checks.
-- Never add LiberNT-private tail fields (`#if defined(__REACTOS__)`) to Windows structures. If Windows 11 has no field for the state, report `INFO_NEEDED`.
+- Never add LiberNT-private tail fields (`#if defined(__LIBERNT__)`) to Windows structures. If Windows 11 has no field for the state, report `INFO_NEEDED`.
 - For every ARM64 layout decision (field, offset, size, constant, intrinsic, generated assembler offset), use the first evidence that exists: the public headers, Windows 11 public symbols, a Windows 11 runtime dump, or an existing LiberNT consumer. Reject a change that has none.
 - A field backed only by an existing LiberNT consumer is LiberNT-private scaffolding. Keep it stable until that code moves to the Windows field.
 - A field missing from the public SDK is private, not gone. Delete a field only after proving that nothing consumes it and Windows does not need it.
@@ -153,6 +153,7 @@ Most of the tree is still shared with ReactOS, and the components synchronised w
 ## Testing against Windows 11
 
 - Every feature and every bug fix comes with a test that pins its exact behavior, checked against Windows 11: a unit test, an API test or a kernel-mode test. The tests let the maintainer hold the level the OS has reached as it develops; a feature without one is not finished.
+- Every fix or feature pull request carries a table of its tests, from runs of the same test binary: Windows 11, LiberNT before, LiberNT after, each cell as `checks / failures`. "Before" shows the bug. The Windows 11 column is always there: when there is no way to run a test on Windows 11, its cell says why, for example `n/a (host-native)`.
 - Before changing behavior to satisfy a LiberNT test, run the same test on Windows 11 and compare per-check results, not totals. Many LiberNT apitests are not Windows 11 clean.
 - If Windows 11 fails a check too, the expectation is the bug.
 - Run the Windows 11 baseline once per test binary and reuse its results. Rerun it only when the test binary changes in a way that alters results, and batch those reruns.

@@ -5,12 +5,12 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#include "dll/win32/mmdevapi/ksbackend.c"
+#include "dll/win32/audioses/ksbackend.c"
 #include <hostcheck.h>
 #include <pthread.h>
 #include <semaphore.h>
 
-static struct reactos_stream stream;
+static struct audio_stream stream;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static UINT32 slot_frames, seen;
 static pthread_t reader;

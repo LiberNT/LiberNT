@@ -208,6 +208,8 @@ list(APPEND ACPI_SOURCE
     interface.c
     opregion.c
     gsbregion.c
+    gpioevent.c
+    devcheck.c
     cmos.c
     cmos_core.c
     pnp.c

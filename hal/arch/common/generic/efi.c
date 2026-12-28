@@ -297,3 +297,25 @@ HalpEfiSetTime(
 
     return HalpEfiStatusToNtStatus(Status);
 }
+
+VOID
+NTAPI
+HalpEfiResetSystem(
+    _In_ ULONG ResetType)
+{
+    PVOID ResetSystem = (PVOID)HalpEfiRuntimeServices.ResetSystem;
+    ULONG_PTR Arguments[HALP_EFI_ARGUMENTS] = { 0 };
+    ULONG_PTR Status;
+
+    ASSERT(ResetType == HALP_EFI_RESET_COLD || ResetType == HALP_EFI_RESET_SHUTDOWN);
+
+    if (!ResetSystem)
+        return;
+
+    Arguments[0] = ResetType;
+    Arguments[1] = HALP_EFI_SUCCESS;
+
+    /* Tried even after another service faulted: this is the last call, and a fault only leaves the caller to halt. */
+    if (!HalpArchCallEfiRuntime(ResetSystem, Arguments, &Status))
+        DPRINT1("UEFI ResetSystem(%lu) faulted\n", ResetType);
+}

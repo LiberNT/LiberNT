@@ -157,13 +157,26 @@ UaGetLevel(
     _In_ LONG Channel,
     _Out_ PLONG Level)
 {
+    const UA_VOLUME *Volume;
     NTSTATUS Status;
+    UCHAR Mapped;
     LONG Value;
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Entity->Channels <= UA_MAX_CHANNELS);
     *Level = 0;
-    Status = UaGetFeature(Device, Entity, Selector, Channel, LevelSize(Selector), &Value);
-    if (NT_SUCCESS(Status))
+    Status = MapChannel(Entity, Selector, Channel, &Mapped);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Mapped <= Entity->Channels);
+    Volume = &Entity->Volumes[Mapped];
+    KeWaitForSingleObject(&Device->Mutex, Executive, KernelMode, FALSE, NULL);
+    Status = UaGetControl(Device, Entity->Id, Selector, Mapped, LevelSize(Selector), &Value);
+    if (NT_SUCCESS(Status) && Selector == UA_FEATURE_VOLUME && Volume->Known && Volume->Device == Value)
+        *Level = Volume->Level;
+    else if (NT_SUCCESS(Status))
         *Level = Selector == UA_FEATURE_VOLUME && Value == DEVICE_SILENCE ? SILENCE : Value * LevelUnit(Selector);
+    KeReleaseMutex(&Device->Mutex, FALSE);
     return Status;
 }
 
@@ -176,10 +189,16 @@ UaSetLevel(
     _In_ LONG Level)
 {
     const LONG Unit = LevelUnit(Selector);
+    const LONG Count = Channel == UA_ALL_CHANNELS ? (LONG)UaCountChannels(Entity, Selector) : 1, First = Channel == UA_ALL_CHANNELS ? 0 : Channel;
     LONGLONG Value = (LONGLONG)Level + Unit / 2;
+    PUA_VOLUME Volume;
     UA_RANGE Range;
     NTSTATUS Status;
+    UCHAR Mapped;
+    LONG Taken, i;
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Entity->Channels <= UA_MAX_CHANNELS);
     Status = GetDeviceRange(Device, Entity, Selector, &Range);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -188,7 +207,20 @@ UaSetLevel(
     Value = Value >= 0 ? Value / Unit : -((-Value + Unit - 1) / Unit);
     Value = max(min(Value, Range.Maximum), Range.Minimum);
     Value = Range.Minimum + (Value - Range.Minimum + Range.Step / 2) / Range.Step * Range.Step;
-    return UaSetFeature(Device, Entity, Selector, Channel, LevelSize(Selector), (LONG)min(Value, Range.Maximum));
+    KeWaitForSingleObject(&Device->Mutex, Executive, KernelMode, FALSE, NULL);
+    Status = UaSetFeature(Device, Entity, Selector, Channel, LevelSize(Selector), (LONG)min(Value, Range.Maximum));
+    for (i = 0; i < Count && NT_SUCCESS(Status) && Selector == UA_FEATURE_VOLUME; i++)
+    {
+        Status = MapChannel(Entity, Selector, First + i, &Mapped);
+        ASSERT(NT_SUCCESS(Status));
+        ASSERT(Mapped <= Entity->Channels);
+        Volume = &Entity->Volumes[Mapped];
+        Volume->Known = NT_SUCCESS(UaGetControl(Device, Entity->Id, Selector, Mapped, LevelSize(Selector), &Taken));
+        Volume->Device = (SHORT)Taken;
+        Volume->Level = max(min(Level, Range.Maximum * Unit), Range.Minimum * Unit);
+    }
+    KeReleaseMutex(&Device->Mutex, FALSE);
+    return Status;
 }
 
 NTSTATUS

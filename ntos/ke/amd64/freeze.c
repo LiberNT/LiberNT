@@ -341,6 +341,8 @@ KiFreezeIfRequested(VOID)
 
         KiFreezeWaitForThaw(CurrentPrcb);
 
+        KiRestoreProcessorControlState(&CurrentPrcb->ProcessorState);
+
         CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_RUNNING;
     }
     KeRestoreInterrupts(Enable);
@@ -506,6 +508,8 @@ KxFreezeExecution(VOID)
 
     KiNoteFreezeEpoch();
 
+    KiSaveProcessorControlState(&CurrentPrcb->ProcessorState);
+
     CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_OWNER | IPI_FROZEN_FLAG_ACTIVE;
 
     /* No processor becomes active between the snapshot and the thaw */
@@ -599,6 +603,9 @@ KxThawExecution(VOID)
         return;
     ASSERT(CurrentPrcb->IpiFrozen & IPI_FROZEN_FLAG_ACTIVE);
 
+    /* A processor held in the middle of a timed wait starts it over: how long it was held is not a wait */
+    KiNoteFreezeEpoch();
+
     /* Thaw the marked set, not whatever KeNumberProcessors says now */
     for (ULONG i = 0; i < KeProcessorCount; i++)
     {
@@ -637,6 +644,8 @@ KxThawExecution(VOID)
 
     if (KiFreezeFailureRequiresReturn(CurrentPrcb))
         return;
+
+    KiRestoreProcessorControlState(&CurrentPrcb->ProcessorState);
 
     CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_RUNNING;
 

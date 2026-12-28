@@ -215,7 +215,11 @@ SubtractRect(LPRECT lprcDst,
     if (!IntersectRect(&tempRect, lprcSrc1, lprcSrc2))
     {
         *lprcDst = *lprcSrc1;
+#ifdef __LIBERNT__
+        return !IsRectEmpty(lprcDst);
+#else
         return TRUE;
+#endif
     }
 
     if (EqualRect(&tempRect, lprcSrc1))

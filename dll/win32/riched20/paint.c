@@ -118,7 +118,7 @@ void editor_draw( ME_TextEditor *editor, HDC hDC, const RECT *update )
   }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void editor_draw_page( ME_TextEditor *editor, HDC hdc, const RECT *page, int doc_top, int doc_bottom )
 {
   ME_Paragraph *para;
@@ -181,7 +181,7 @@ void ME_UpdateRepaint(ME_TextEditor *editor, BOOL update_now)
     ME_UpdateScrollBar(editor);
 
   /* Ensure that the cursor is visible */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (editor->bHaveFocus || !(editor->props & TXTBIT_HIDESELECTION))
 #endif
   editor_ensure_visible( editor, &editor->pCursors[0] );
@@ -195,7 +195,7 @@ void ME_UpdateRepaint(ME_TextEditor *editor, BOOL update_now)
 
   if(editor->nEventMask & ENM_CHANGE)
   {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* FIXME: CN_NEWUNDO and CN_NEWREDO are not reported */
     struct CHANGENOTIFY change = { CN_TEXTCHANGED, NULL };
 

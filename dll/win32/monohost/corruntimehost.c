@@ -46,7 +46,7 @@ WINE_DEFAULT_DEBUG_CHANNEL( mscoree );
 #include "initguid.h"
 
 DEFINE_GUID(IID__AppDomain, 0x05f696dc,0x2b29,0x3663,0xad,0x8b,0xc4,0x38,0x9c,0xf2,0xa7,0x13);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DEFINE_GUID(IID_IHostMemoryManager, 0x7bc698d1, 0xf9e3, 0x4460, 0x9c, 0xde, 0xd0, 0x42, 0x48, 0xe9, 0xfa, 0x25);
 DEFINE_GUID(IID_IHostTaskManager, 0x997ff24c, 0x43b7, 0x4352, 0x86, 0x67, 0x0d, 0xc0, 0x4f, 0xaf, 0xd3, 0x54);
 DEFINE_GUID(IID_IHostThreadpoolManager, 0x983d50e2, 0xcb15, 0x466b, 0x80, 0xfc, 0x84, 0x5d, 0xc6, 0xe8, 0xc5, 0xfd);
@@ -78,7 +78,7 @@ static CRITICAL_SECTION fixup_list_cs = { &fixup_list_cs_debug, -1, 0, 0, 0, 0 }
 
 static struct list dll_fixups;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct clr_event_action
 {
     struct list entry;
@@ -149,7 +149,7 @@ struct clrclass_data
 
 static HRESULT RuntimeHost_GetIUnknownForObject(RuntimeHost *This, MonoObject *obj, IUnknown **ppUnk);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void RuntimeHost_InitializeDomainManager(RuntimeHost *This, MonoDomain *domain);
 
 static void RuntimeHost_SetAssemblyProbing(const WCHAR *config_path, const WCHAR *base_dir, SIZE_T base_dir_size)
@@ -203,7 +203,7 @@ static HRESULT RuntimeHost_GetDefaultDomain(RuntimeHost *This, const WCHAR *conf
     char *base_dirA, *config_pathA, *slash;
     HRESULT res=S_OK;
     static BOOL configured_domain;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL configured_now = FALSE;
 #endif
 
@@ -243,27 +243,27 @@ static HRESULT RuntimeHost_GetDefaultDomain(RuntimeHost *This, const WCHAR *conf
 
     TRACE("setting base_dir: %s, config_path: %s\n", base_dirA, config_pathA);
     mono_domain_set_config(*result, base_dirA, config_pathA);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (wcsrchr(base_dir, '\\'))
         RuntimeHost_SetAssemblyProbing(config_path, base_dir, wcsrchr(base_dir, '\\') - base_dir + 1);
 #endif
 
     free(config_pathA);
     free(base_dirA);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     configured_now = TRUE;
 #endif
 
 end:
 
     configured_domain = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->default_domain_started = TRUE;
 #endif
 
     LeaveCriticalSection(&This->lock);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (configured_now)
         RuntimeHost_InitializeDomainManager(This, *result);
 #endif
@@ -911,7 +911,7 @@ static HRESULT WINAPI CLRRuntimeHost_Stop(ICLRRuntimeHost* iface)
 static HRESULT WINAPI CLRRuntimeHost_SetHostControl(ICLRRuntimeHost* iface,
     IHostControl *pHostControl)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static const struct
     {
         const GUID *iid;
@@ -973,7 +973,7 @@ static HRESULT WINAPI CLRRuntimeHost_SetHostControl(ICLRRuntimeHost* iface,
 static HRESULT WINAPI CLRRuntimeHost_GetCLRControl(ICLRRuntimeHost* iface,
     ICLRControl **pCLRControl)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RuntimeHost *This = impl_from_ICLRRuntimeHost( iface );
 
     TRACE("(%p,%p)\n", iface, pCLRControl);
@@ -1103,7 +1103,7 @@ static HRESULT WINAPI CLRRuntimeHost_ExecuteInDefaultAppDomain(ICLRRuntimeHost* 
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline RuntimeHost *impl_from_ICLRControl( ICLRControl *iface )
 {
     return CONTAINING_RECORD(iface, RuntimeHost, ICLRControl_iface);
@@ -1639,26 +1639,26 @@ HRESULT RuntimeHost_GetIUnknownForObject(RuntimeHost *This, MonoObject *obj,
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL get_utf8_args(int *argc, char ***argv)
 #else
 static void get_utf8_args(int *argc, char ***argv)
 #endif
 {
     WCHAR **argvw;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int size, i, len;
 #else
     int size=0, i;
 #endif
     char *current_arg;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *argc = 0;
     *argv = NULL;
 #endif
     argvw = CommandLineToArgvW(GetCommandLineW(), argc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!argvw) return FALSE;
     if (*argc < 0 || (SIZE_T)*argc >= MAXLONG / sizeof(char *))
         goto failed;
@@ -1667,7 +1667,7 @@ static void get_utf8_args(int *argc, char ***argv)
 
     for (i=0; i<*argc; i++)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         len = WideCharToMultiByte(CP_UTF8, 0, argvw[i], -1, NULL, 0, NULL, NULL);
         if (!len || len > MAXLONG - size) goto failed;
         size += len;
@@ -1676,23 +1676,23 @@ static void get_utf8_args(int *argc, char ***argv)
         size += WideCharToMultiByte(CP_UTF8, 0, argvw[i], -1, NULL, 0, NULL, NULL);
 #endif
     }
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     size += sizeof(char*);
 #endif
 
     *argv = malloc(size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!*argv) goto failed;
 #endif
     current_arg = (char*)(*argv + *argc + 1);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     size -= ((SIZE_T)*argc + 1) * sizeof(char *);
 #endif
 
     for (i=0; i<*argc; i++)
     {
         (*argv)[i] = current_arg;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         len = WideCharToMultiByte(CP_UTF8, 0, argvw[i], -1, current_arg, size, NULL, NULL);
         if (!len) goto failed;
         current_arg += len;
@@ -1705,7 +1705,7 @@ static void get_utf8_args(int *argc, char ***argv)
     (*argv)[*argc] = NULL;
 
     LocalFree(argvw);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return TRUE;
 
 failed:
@@ -1851,7 +1851,7 @@ DWORD WINAPI GetTokenForVTableEntry(HINSTANCE hinst, BYTE **ppVTEntry)
     DWORD result = 0;
     DWORD rva;
     int i;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL found = FALSE;
 #endif
 
@@ -1868,14 +1868,14 @@ DWORD WINAPI GetTokenForVTableEntry(HINSTANCE hinst, BYTE **ppVTEntry)
             continue;
         i = (rva - fixup->fixup->rva) / sizeof(ULONG_PTR);
         result = ((ULONG_PTR*)fixup->tokens)[i];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         found = TRUE;
 #endif
         break;
     }
     LeaveCriticalSection(&fixup_list_cs);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!found)
         result = (DWORD)(ULONG_PTR)*ppVTEntry;
 #endif
@@ -1980,7 +1980,7 @@ static void FixupVTableEntry(HMODULE hmodule, VTableFixup *vtable_fixup)
     struct dll_fixup *fixup;
 
     fixup = malloc(sizeof(*fixup));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!fixup)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2003,7 +2003,7 @@ static void FixupVTableEntry(HMODULE hmodule, VTableFixup *vtable_fixup)
         struct vtable_fixup_thunk *thunks = fixup->thunk_code;
 
         tokens = fixup->tokens = malloc(sizeof(*tokens) * vtable_fixup->count);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!tokens)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2079,7 +2079,7 @@ __int32 WINAPI _CorExeMain(void)
     HRESULT hr;
     int i, number_of_private_paths = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!get_utf8_args(&argc, &argv)) return -1;
 #else
     get_utf8_args(&argc, &argv);
@@ -2110,7 +2110,7 @@ __int32 WINAPI _CorExeMain(void)
         if (parsed_config.private_path[wcslen(parsed_config.private_path) - 1] != ';') number_of_private_paths++;
         config_file_dir_size = (wcsrchr(config_file, '\\') - config_file) + 1;
         priv_path = malloc((number_of_private_paths + 1) * sizeof(WCHAR *));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!priv_path)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2246,7 +2246,7 @@ HRESULT RuntimeHost_Construct(CLRRuntimeInfo *runtime_version, RuntimeHost** res
 
     This->ICorRuntimeHost_iface.lpVtbl = &corruntimehost_vtbl;
     This->ICLRRuntimeHost_iface.lpVtbl = &CLRHostVtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->ICLRControl_iface.lpVtbl = &CLRControlVtbl;
     This->ICLRDomainManager_iface.lpVtbl = &CLRDomainManagerVtbl;
     This->host_control = NULL;
@@ -2380,7 +2380,7 @@ end:
 
 #define CHARS_IN_GUID 39
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT check_monodata_assembly(REFCLSID clsid)
 {
     WCHAR path[CHARS_IN_GUID + 22], classname[350], filename[MAX_PATH];
@@ -2576,7 +2576,7 @@ HRESULT create_monodata(REFCLSID clsid, LPVOID *ppObj)
 
     *ppObj = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GetFileAttributesW(filename) == INVALID_FILE_ATTRIBUTES)
     {
         hr = HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);

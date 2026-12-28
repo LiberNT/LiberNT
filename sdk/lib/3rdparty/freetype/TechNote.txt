@@ -23,7 +23,7 @@ ReactOS FreeType is a slightly hacked version of FreeType. See also the original
 ## ReactOS FreeType 2.10.0
 
 - FreeType in ReactOS is a static library. ftfd.dll (win32ss/drivers/font/ftfd) actually uses FreeType.
-- As usual for 3rd party libraries, the parts that differ are wrapped by #ifdef __REACTOS__ ... #endif.
+- As usual for 3rd party libraries, the parts that differ are wrapped by #ifdef __LIBERNT__ ... #endif.
 - Stack size is limited, so we have to use malloc/free instead of large stack variables.
 - malloc/realloc/free in ftfd.dll are wrappers implemented in win32ss/drivers/font/ftfd/rosglue.c.
 - FT_Bitmap_Convert_ReactOS_Hack function is an extension of FT_Bitmap_Convert function.

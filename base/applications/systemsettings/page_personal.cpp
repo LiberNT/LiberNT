@@ -58,7 +58,6 @@ typedef HRESULT(WINAPI *PFN_LNT_ENUM_THEMES)(LNT_ENUM_THEME_PROC, PVOID);
 typedef HRESULT(WINAPI *PFN_LNT_APPLY_GLOBAL)(PCWSTR);
 typedef HRESULT(WINAPI *PFN_LNT_CLEAR)(VOID);
 typedef HRESULT(WINAPI *PFN_LNT_SET_PART)(LNT_THEME_KIND, PCWSTR);
-typedef HRESULT(WINAPI *PFN_LNT_SHELL_COLORS)(PLNT_SHELL_COLORS);
 typedef HRESULT(WINAPI *PFN_LNT_GET_OPTION)(LNT_THEME_OPTION, PULONG);
 typedef HRESULT(WINAPI *PFN_LNT_SET_OPTION)(LNT_THEME_OPTION, ULONG);
 typedef HRESULT(WINAPI *PFN_LNT_CLEAR_OPTION)(LNT_THEME_OPTION);
@@ -75,7 +74,6 @@ struct PartOption
 };
 
 static std::wstring CurrentWallpaper();
-static void AddAccentChoice(PageBuilder &page, bool enabled, bool schemed);
 
 static HMODULE
 ThemeEngine()
@@ -104,16 +102,6 @@ ThemeSelection(LPCWSTR Value)
     if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, Value, RRF_RT_REG_SZ, NULL, Text, &Size) != ERROR_SUCCESS)
         Text[0] = 0;
     return Text;
-}
-
-static bool
-SchemeOwnsAccent()
-{
-    PFN_LNT_SHELL_COLORS pShell =
-        ThemeEngine() ? (PFN_LNT_SHELL_COLORS)GetProcAddress(ThemeEngine(), "LntThemeGetShellColors") : NULL;
-    LNT_SHELL_COLORS Colors = {};
-
-    return !pShell || pShell(&Colors) != S_OK || !Colors.AccentFromSystem;
 }
 
 static std::wstring
@@ -187,23 +175,33 @@ static void
 AddThemeLookOptions(PageBuilder &page)
 {
     static const THEME_CHOICE Tints[] = {
-        { LntSurfaceTintOff, IDS_OPT_TINT_OFF },
-        { LntSurfaceTintSoft, IDS_OPT_TINT_SOFT },
-        { LntSurfaceTintStrong, IDS_OPT_TINT_STRONG },
+        { LntSurfaceTintOff, IDS_OPT_OFF },
+        { LntSurfaceTintAzure, IDS_OPT_TINT_AZURE },
+        { LntSurfaceTintIndigo, IDS_OPT_TINT_INDIGO },
+        { LntSurfaceTintViolet, IDS_OPT_TINT_VIOLET },
+        { LntSurfaceTintPink, IDS_OPT_TINT_PINK },
+        { LntSurfaceTintRed, IDS_OPT_TINT_RED },
+        { LntSurfaceTintOrange, IDS_OPT_TINT_ORANGE },
+        { LntSurfaceTintAmber, IDS_OPT_TINT_AMBER },
+        { LntSurfaceTintGreen, IDS_OPT_TINT_GREEN },
+        { LntSurfaceTintTeal, IDS_OPT_TINT_TEAL },
+    };
+    static const THEME_CHOICE Blurs[] = {
+        { 0, IDS_OPT_OFF },
+        { 50, IDS_OPT_SOFT },
+        { LNT_BLUR_STRENGTH_MAX, IDS_OPT_STRONG },
     };
     static const THEME_CHOICE Speeds[] = {
         { 50, IDS_OPT_ANIMATION_FAST },
         { 100, IDS_OPT_ANIMATION_NORMAL },
         { 200, IDS_OPT_ANIMATION_SLOW },
     };
-    std::vector<std::pair<ULONG, std::wstring>> Levels;
+    static_assert(_countof(Tints) == LntSurfaceTintCount, "Every surface tint needs a name");
 
     AddThemeOption(page, IDS_OPT_SURFACE_TINT, IDS_OPT_SURFACE_TINT_DESC, L"color_20_regular", LntOptionSurfaceTint,
                    NamedChoices(Tints, _countof(Tints)));
-    for (ULONG Level = 0; Level <= LNT_BLUR_STRENGTH_MAX; Level += 25)
-        Levels.push_back({ Level, FormatOption(IDS_OPT_PERCENT, Level) });
     AddThemeOption(page, IDS_OPT_BLUR_STRENGTH, IDS_OPT_BLUR_STRENGTH_DESC, L"window_apps_20_regular",
-                   LntOptionBlurStrength, Levels);
+                   LntOptionBlurStrength, NamedChoices(Blurs, _countof(Blurs)));
     AddThemeOption(page, IDS_OPT_ANIMATION, IDS_OPT_ANIMATION_DESC, L"top_speed_20_regular", LntOptionAnimationDuration,
                    NamedChoices(Speeds, _countof(Speeds)));
 }
@@ -448,13 +446,6 @@ BuildPersonalization(PageBuilder &page)
         AddThemeMode(page, modes);
     }
 
-    page.Group(Str(IDS_COLOR));
-    {
-        bool accentSchemed = schemed && SchemeOwnsAccent();
-
-        AddAccentChoice(page, themed && !accentSchemed, accentSchemed);
-    }
-
     page.Group(Str(IDS_OPT_LOOK_GROUP));
     AddThemeLookOptions(page);
     AddThemeReset(page);
@@ -524,8 +515,6 @@ CurrentWallpaper()
     return path;
 }
 
-static void RefreshWallpaperAccent();
-
 static IDesktopWallpaper *
 DesktopWallpaperObject()
 {
@@ -546,8 +535,6 @@ SetWallpaper(HWND owner, const std::wstring &path)
         wallpaper->Release();
     if (FAILED(hr))
         ShowError(owner, HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : (DWORD)hr);
-    else
-        RefreshWallpaperAccent();
 }
 
 static bool
@@ -584,8 +571,6 @@ StartSlideshow(HWND owner, const std::wstring &folder)
         wallpaper->Release();
     if (FAILED(hr))
         ShowError(owner, HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : (DWORD)hr);
-    else
-        RefreshWallpaperAccent();
 }
 
 static bool
@@ -662,7 +647,6 @@ SetBackgroundColor(COLORREF color)
     WriteString(HKEY_CURRENT_USER, L"Control Panel\\Colors", L"Background",
                 Printf(L"%u %u %u", GetRValue(color), GetGValue(color), GetBValue(color)));
     SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)L"", SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
-    RefreshWallpaperAccent();
 }
 
 static bool
@@ -872,189 +856,6 @@ BuildBackground(PageBuilder &page)
                             SetBackgroundColor(BackgroundColors[index]);
                     });
     }
-}
-
-#define ACCENT_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"
-
-static const COLORREF AccentColors[] =
-{
-    RGB(0, 113, 224), RGB(87, 88, 223), RGB(137, 73, 208), RGB(203, 53, 134), RGB(212, 47, 52),
-    RGB(216, 90, 0), RGB(198, 131, 0), RGB(0, 141, 60), RGB(0, 136, 131), RGB(93, 100, 111),
-};
-
-static const COLORREF AccentDarkColors[] =
-{
-    RGB(121, 186, 255), RGB(161, 173, 255), RGB(201, 160, 255), RGB(252, 143, 193), RGB(255, 144, 136),
-    RGB(250, 157, 107), RGB(223, 174, 100), RGB(127, 204, 144), RGB(120, 200, 194), RGB(178, 184, 193),
-};
-
-static const UINT AccentNames[] =
-{
-    IDS_ACCENT_AZURE, IDS_ACCENT_INDIGO, IDS_ACCENT_VIOLET, IDS_ACCENT_PINK, IDS_ACCENT_RED, IDS_ACCENT_ORANGE,
-    IDS_ACCENT_AMBER, IDS_ACCENT_GREEN, IDS_ACCENT_TEAL, IDS_ACCENT_GRAPHITE,
-};
-
-C_ASSERT(_countof(AccentColors) == _countof(AccentDarkColors) && _countof(AccentColors) == _countof(AccentNames));
-
-static COLORREF
-MixColor(COLORREF color, COLORREF with, UINT percent)
-{
-    return RGB((GetRValue(color) * (100 - percent) + GetRValue(with) * percent + 50) / 100,
-               (GetGValue(color) * (100 - percent) + GetGValue(with) * percent + 50) / 100,
-               (GetBValue(color) * (100 - percent) + GetBValue(with) * percent + 50) / 100);
-}
-
-#define ACCENT_SWATCH_WALLPAPER SWATCH_CONIC
-#define ACCENT_MODE_VALUE L"AccentMode"
-
-static bool
-WallpaperAccent(COLORREF *accent, COLORREF *dark)
-{
-    typedef HRESULT(WINAPI * PFN_WALLPAPER_ACCENT)(COLORREF *, COLORREF *);
-    PFN_WALLPAPER_ACCENT pAccent =
-        ThemeEngine() ? (PFN_WALLPAPER_ACCENT)GetProcAddress(ThemeEngine(), "LntThemeGetWallpaperAccent") : NULL;
-
-    return pAccent && pAccent(accent, dark) == S_OK;
-}
-
-static void
-WriteAccentPalette(COLORREF accent, COLORREF dark)
-{
-    static const UINT Mix[] = { 70, 45, 20, 0, 15, 45, 70 };
-    BYTE palette[32];
-    HKEY key;
-
-    ZeroMemory(palette, sizeof(palette));
-    for (UINT i = 0; i < 8; i++)
-    {
-        COLORREF color = accent;
-
-        if (i == 1)
-            color = dark;
-        else if (i < 3)
-            color = MixColor(color, RGB(0xFF, 0xFF, 0xFF), Mix[i]);
-        else if (i > 3 && i < 7)
-            color = MixColor(color, RGB(0x00, 0x00, 0x00), Mix[i]);
-        palette[i * 4] = GetRValue(color);
-        palette[i * 4 + 1] = GetGValue(color);
-        palette[i * 4 + 2] = GetBValue(color);
-    }
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, ACCENT_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS)
-        return;
-    RegSetValueExW(key, L"AccentPalette", 0, REG_BINARY, palette, sizeof(palette));
-    RegCloseKey(key);
-    if (!SchemeOwnsAccent())
-    {
-        std::wstring global = ThemeSelection(LNT_THEME_VALUE_GLOBAL);
-        PFN_LNT_APPLY_GLOBAL pApply =
-            ThemeEngine() ? (PFN_LNT_APPLY_GLOBAL)GetProcAddress(ThemeEngine(), "LntThemeApplyGlobalTheme") : NULL;
-
-        if (!global.empty() && pApply)
-            pApply(global.c_str());
-    }
-    BroadcastSetting(L"ImmersiveColorSet");
-}
-
-static bool
-WallpaperAccentMode()
-{
-    WCHAR mode[32] = L"";
-    DWORD size = sizeof(mode);
-
-    return RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, ACCENT_MODE_VALUE, RRF_RT_REG_SZ, NULL, mode, &size) ==
-               ERROR_SUCCESS && !lstrcmpiW(mode, L"wallpaper");
-}
-
-static void
-SetAccentChoice(int choice)
-{
-    COLORREF accent, dark;
-
-    if (choice == 0)
-    {
-        if (!WallpaperAccent(&accent, &dark))
-            return;
-        WriteString(HKEY_CURRENT_USER, LNT_THEME_KEY, ACCENT_MODE_VALUE, L"wallpaper");
-    }
-    else if (choice > 0 && choice <= (int)_countof(AccentColors))
-    {
-        accent = AccentColors[choice - 1];
-        dark = AccentDarkColors[choice - 1];
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, ACCENT_MODE_VALUE);
-    }
-    else
-    {
-        return;
-    }
-    WriteAccentPalette(accent, dark);
-}
-
-static void
-RefreshWallpaperAccent()
-{
-    if (WallpaperAccentMode())
-        SetAccentChoice(0);
-}
-
-static int
-CurrentAccent()
-{
-    BYTE palette[32];
-    DWORD size = sizeof(palette);
-
-    if (WallpaperAccentMode())
-        return 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", RRF_RT_REG_BINARY, NULL, palette, &size) !=
-            ERROR_SUCCESS || size < sizeof(palette))
-        return 1;
-    for (UINT i = 0; i < _countof(AccentColors); i++)
-    {
-        if (RGB(palette[12], palette[13], palette[14]) == AccentColors[i])
-            return (int)i + 1;
-    }
-    return -1;
-}
-
-static std::vector<std::wstring>
-AccentChoiceNames()
-{
-    std::vector<std::wstring> names(1, Str(IDS_ACCENT_WALLPAPER));
-
-    for (UINT i = 0; i < _countof(AccentNames); i++)
-        names.push_back(Str(AccentNames[i]));
-    return names;
-}
-
-static void
-AddAccentChoice(PageBuilder &page, bool enabled, bool schemed)
-{
-    std::vector<std::wstring> names = AccentChoiceNames();
-    int current = page.Indexing ? 0 : CurrentAccent();
-    SettingRow *row;
-
-    row = &page.Choice(Str(IDS_ACCENT_COLOR), Str(schemed ? IDS_ACCENT_SCHEME : IDS_ACCENT_COLOR_DESC),
-                       L"color_20_regular", names, current, [](int index) { SetAccentChoice(index); });
-    row->Style = ChoiceStyle::Swatches;
-    row->Colors.assign(1, ACCENT_SWATCH_WALLPAPER);
-    row->Colors.insert(row->Colors.end(), AccentColors, AccentColors + _countof(AccentColors));
-    row->Enabled = enabled;
-    row->Keywords = Str(IDS_COLORS_KEYWORDS);
-}
-
-void
-BuildColors(PageBuilder &page)
-{
-    std::vector<std::wstring> names = AccentChoiceNames();
-    int current = page.Indexing ? 0 : CurrentAccent();
-
-    if (current < 0)
-    {
-        names.push_back(Str(IDS_ACCENT_CUSTOM));
-        current = (int)names.size() - 1;
-    }
-    page.Group();
-    page.Choice(Str(IDS_ACCENT_COLOR), Str(IDS_ACCENT_COLOR_DESC), L"color_20_regular", names, current,
-                [](int index) { SetAccentChoice(index); }).Keywords = Str(IDS_COLORS_KEYWORDS);
 }
 
 struct ScreenSaver

@@ -178,7 +178,7 @@ struct package_disk
 {
     MSIPACKAGE *package;
     UINT        id;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     INT_PTR     file;
 #endif
 };
@@ -241,7 +241,7 @@ static UINT CDECL cabinet_read_stream( INT_PTR hf, void *pv, UINT cb )
 static int CDECL cabinet_close_stream( INT_PTR hf )
 {
     IStream *stm = (IStream *)hf;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* FDICopy also closes the file it was extracting when it fails */
     if (hf == package_disk.file)
     {
@@ -561,7 +561,7 @@ static INT_PTR CDECL cabinet_notify_stream( FDINOTIFICATIONTYPE fdint, PFDINOTIF
         return cabinet_next_cabinet_stream( fdint, pfdin );
 
     case fdintCOPY_FILE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         package_disk.file = cabinet_copy_file( fdint, pfdin );
         return package_disk.file;
 #else
@@ -569,7 +569,7 @@ static INT_PTR CDECL cabinet_notify_stream( FDINOTIFICATIONTYPE fdint, PFDINOTIF
 #endif
 
     case fdintCLOSE_FILE_INFO:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         package_disk.file = 0;
 #endif
         return cabinet_close_file_info( fdint, pfdin );
@@ -642,7 +642,7 @@ static BOOL extract_cabinet_stream( MSIPACKAGE *package, MSIMEDIAINFO *mi, LPVOI
 
     package_disk.package = package;
     package_disk.id      = mi->disk_id;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     package_disk.file    = 0;
 #endif
 
@@ -897,7 +897,7 @@ UINT ready_media( MSIPACKAGE *package, BOOL compressed, MSIMEDIAINFO *mi )
             lstrcpyW( mi->sourcedir, temppath );
             PathAddBackslashW( mi->sourcedir );
             free( mi->cabinet );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             mi->cabinet = wcsdup( p ? p + 1 : temppath );
 #else
             mi->cabinet = wcsdup( p + 1 );

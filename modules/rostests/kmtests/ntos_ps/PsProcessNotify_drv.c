@@ -17,10 +17,17 @@ typedef struct _PROCESS_SLOT
     PSNOTIFY_PROCESS Data;
 } PROCESS_SLOT, *PPROCESS_SLOT;
 
+typedef enum _THREAD_ROUTINE_KIND
+{
+    PlainRoutine,
+    NonSystemRoutine,
+    SubsystemsRoutine
+} THREAD_ROUTINE_KIND;
+
 typedef struct _THREAD_SLOT
 {
     volatile LONG Ready;
-    BOOLEAN NonSystem;
+    THREAD_ROUTINE_KIND Kind;
     ULONG ThreadId;
     ULONG CurrentProcessId;
     ULONG CurrentThreadId;
@@ -97,14 +104,14 @@ static
 VOID
 RecordThread(
     _In_ HANDLE ThreadId,
-    _In_ BOOLEAN NonSystem)
+    _In_ THREAD_ROUTINE_KIND Kind)
 {
     LONG Slot = InterlockedIncrement(&ThreadSlotCount) - 1;
 
     if (Slot >= PSNOTIFY_SLOTS)
         return;
 
-    ThreadSlots[Slot].NonSystem = NonSystem;
+    ThreadSlots[Slot].Kind = Kind;
     ThreadSlots[Slot].ThreadId = HandleToUlong(ThreadId);
     ThreadSlots[Slot].CurrentProcessId = HandleToUlong(PsGetCurrentProcessId());
     ThreadSlots[Slot].CurrentThreadId = HandleToUlong(PsGetCurrentThreadId());
@@ -121,7 +128,7 @@ ThreadRoutine(
 {
     UNREFERENCED_PARAMETER(ProcessId);
     if (Create)
-        RecordThread(ThreadId, FALSE);
+        RecordThread(ThreadId, PlainRoutine);
 }
 
 static
@@ -134,7 +141,20 @@ NonSystemThreadRoutine(
 {
     UNREFERENCED_PARAMETER(ProcessId);
     if (Create)
-        RecordThread(ThreadId, TRUE);
+        RecordThread(ThreadId, NonSystemRoutine);
+}
+
+static
+VOID
+NTAPI
+SubsystemsThreadRoutine(
+    _In_ HANDLE ProcessId,
+    _In_ HANDLE ThreadId,
+    _In_ BOOLEAN Create)
+{
+    UNREFERENCED_PARAMETER(ProcessId);
+    if (Create)
+        RecordThread(ThreadId, SubsystemsRoutine);
 }
 
 static
@@ -170,6 +190,8 @@ TestEntry(
     ok_eq_hex(Status, STATUS_SUCCESS);
     Status = PsSetCreateThreadNotifyRoutineEx(PsCreateThreadNotifyNonSystem, (PVOID)NonSystemThreadRoutine);
     ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = PsSetCreateThreadNotifyRoutineEx(PsCreateThreadNotifySubsystems, (PVOID)SubsystemsThreadRoutine);
+    ok_eq_hex(Status, STATUS_SUCCESS);
     return STATUS_SUCCESS;
 }
 
@@ -180,6 +202,7 @@ TestUnload(
     UNREFERENCED_PARAMETER(DriverObject);
     PAGED_CODE();
 
+    PsRemoveCreateThreadNotifyRoutine(SubsystemsThreadRoutine);
     PsRemoveCreateThreadNotifyRoutine(NonSystemThreadRoutine);
     PsRemoveCreateThreadNotifyRoutine(ThreadRoutine);
     PsSetCreateProcessNotifyRoutineEx(ProcessRoutine, TRUE);
@@ -251,11 +274,17 @@ TestMessageHandler(
                     continue;
                 }
 
-                if (ThreadSlots[i].NonSystem)
+                if (ThreadSlots[i].Kind == NonSystemRoutine)
                 {
                     Result->NonSystemCreations++;
                     Result->NonSystemCurrentProcessId = ThreadSlots[i].CurrentProcessId;
                     Result->NonSystemCurrentThreadId = ThreadSlots[i].CurrentThreadId;
+                }
+                else if (ThreadSlots[i].Kind == SubsystemsRoutine)
+                {
+                    Result->SubsystemsCreations++;
+                    Result->SubsystemsCurrentProcessId = ThreadSlots[i].CurrentProcessId;
+                    Result->SubsystemsCurrentThreadId = ThreadSlots[i].CurrentThreadId;
                 }
                 else
                 {

@@ -55,7 +55,7 @@ typedef struct RpcStreamImpl
   DWORD pos;
 } RpcStreamImpl;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline unsigned char *ndr_buffer_end(const MIDL_STUB_MESSAGE *msg)
 {
     return (unsigned char *)msg->RpcMsg->Buffer + max(msg->BufferLength, msg->RpcMsg->BufferLength);
@@ -127,7 +127,7 @@ static HRESULT WINAPI RpcStream_Write(LPSTREAM iface,
                                      ULONG *pcbWritten)
 {
   RpcStreamImpl *This = impl_from_IStream(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (This->data + cb > ndr_buffer_end(This->pMsg))
 #else
   if (This->data + cb > (unsigned char *)This->pMsg->RpcMsg->Buffer + This->pMsg->BufferLength)
@@ -265,7 +265,7 @@ static HRESULT RpcStream_Create(PMIDL_STUB_MESSAGE pStubMsg, BOOL init, ULONG *s
   return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The data behind an array or structure starts after the maximum size of its interface pointers,
  * the reader expects it right after their data: fill the difference. */
 static HRESULT pad_embedded_interface(PMIDL_STUB_MESSAGE pStubMsg, IStream *stream, REFIID riid, IUnknown *unk)
@@ -310,10 +310,15 @@ unsigned char * WINAPI NdrInterfacePointerMarshall(PMIDL_STUB_MESSAGE pStubMsg,
   const IID *riid = get_ip_iid(pStubMsg, pMemory, pFormat);
   LPSTREAM stream;
   HRESULT hr;
+#ifdef __LIBERNT__
+  IID iid;
+
+  riid = memcpy(&iid, riid, sizeof(iid));
+#endif
 
   TRACE("(%p,%p,%p)\n", pStubMsg, pMemory, pFormat);
   pStubMsg->MaxCount = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (pStubMsg->Buffer + sizeof(DWORD) <= ndr_buffer_end(pStubMsg)) {
 #else
   if (pStubMsg->Buffer + sizeof(DWORD) <= (unsigned char *)pStubMsg->RpcMsg->Buffer + pStubMsg->BufferLength) {
@@ -324,7 +329,7 @@ unsigned char * WINAPI NdrInterfacePointerMarshall(PMIDL_STUB_MESSAGE pStubMsg,
         hr = CoMarshalInterface(stream, riid, (IUnknown *)pMemory,
                                 pStubMsg->dwDestContext, pStubMsg->pvDestContext,
                                 MSHLFLAGS_NORMAL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (hr == S_OK && pMemory && pStubMsg->PointerBufferMark)
         hr = pad_embedded_interface(pStubMsg, stream, riid, (IUnknown *)pMemory);
 #endif
@@ -356,7 +361,7 @@ unsigned char * WINAPI NdrInterfacePointerUnmarshall(PMIDL_STUB_MESSAGE pStubMsg
     IUnknown_Release(*unk);
 
   *unk = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (pStubMsg->Buffer + sizeof(DWORD) < ndr_buffer_end(pStubMsg)) {
 #else
   if (pStubMsg->Buffer + sizeof(DWORD) < (unsigned char *)pStubMsg->RpcMsg->Buffer + pStubMsg->BufferLength) {
@@ -386,6 +391,11 @@ void WINAPI NdrInterfacePointerBufferSize(PMIDL_STUB_MESSAGE pStubMsg,
 {
   const IID *riid = get_ip_iid(pStubMsg, pMemory, pFormat);
   ULONG size = 0;
+#ifdef __LIBERNT__
+  IID iid;
+
+  riid = memcpy(&iid, riid, sizeof(iid));
+#endif
 
   TRACE("(%p,%p,%p)\n", pStubMsg, pMemory, pFormat);
   CoGetMarshalSizeMax(&size, riid, (IUnknown *)pMemory,

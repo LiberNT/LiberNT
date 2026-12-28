@@ -259,6 +259,22 @@ NtfsFileRecordFlushFileNameUpdates(
     return reinterpret_cast<PFileRecord>(Fr)->FlushFileNameUpdates();
 }
 
+BOOLEAN
+NtfsFileRecordNamesAreOutdated(
+    _In_ PNtfsFileRecord Fr)
+{
+    NTFS_FILE_RECORD_OPERATION(Fr);
+    return reinterpret_cast<PFileRecord>(Fr)->NamesAreOutdated();
+}
+
+NTSTATUS
+NtfsFileRecordRefreshNames(
+    _In_ PNtfsFileRecord Fr)
+{
+    NTFS_FILE_RECORD_OPERATION(Fr);
+    return reinterpret_cast<PFileRecord>(Fr)->RefreshNames();
+}
+
 UINT32
 NtfsFileRecordGetAutomaticTimestampMask(
     _In_ PNtfsFileRecord Fr)

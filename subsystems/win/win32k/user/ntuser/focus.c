@@ -1057,7 +1057,8 @@ co_IntSetForegroundAndFocusWindow(
     _In_opt_ PWND Wnd,
     _In_ BOOL MouseActivate,
     _In_ BOOL bFlash,
-    _In_ BOOL bFocus )
+    _In_ BOOL bFocus,
+    _In_ BOOL IgnoreSFWLock )
 {
    HWND hWnd = Wnd ? UserHMGetHandle(Wnd) : NULL;
    PUSER_MESSAGE_QUEUE PrevForegroundQueue;
@@ -1106,7 +1107,7 @@ co_IntSetForegroundAndFocusWindow(
       }
    }
 
-   if ( (( !IsFGLocked() || pti->ppi == gppiInputProvider ) &&
+   if ( (( !IsFGLocked() || (IgnoreSFWLock && !guSFWLockCount) || pti->ppi == gppiInputProvider ) &&
          ( CanForceFG(pti->ppi) || pti->TIF_flags & (TIF_SYSTEMTHREAD|TIF_CSRSSTHREAD|TIF_ALLOWFOREGROUNDACTIVATE) )) ||
         pti->ppi == ppiScrnSaver
       )
@@ -1404,7 +1405,7 @@ IntUserSetActiveWindow(
       {
          pti->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
          //ERR("IntUserSetActiveWindow 3c FG set\n");
-         Ret = co_IntSetForegroundAndFocusWindow(Wnd, bMouse, TRUE, TRUE);
+         Ret = co_IntSetForegroundAndFocusWindow(Wnd, bMouse, TRUE, TRUE, FALSE);
          if (AllowFG)
          {
             pti->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
@@ -1423,10 +1424,22 @@ IntUserSetActiveWindow(
 BOOL FASTCALL
 co_IntMouseActivateWindow(PWND Wnd)
 {
+   PPROCESSINFO ppiLock;
+   BOOL Background;
+   BOOL Ret;
+
    TRACE("Mouse Active\n");
+   ASSERT(UserIsEnteredExclusive());
    if (Wnd && (Wnd->ExStyle & WS_EX_NOACTIVATE))
       return TRUE;
-   return co_IntSetForegroundAndFocusWindow(Wnd, TRUE, TRUE, TRUE);
+   Background = !gpqForeground || Wnd != gpqForeground->spwndActive;
+   ppiLock = Background ? gppiLockSFW : NULL;
+   Ret = co_IntSetForegroundAndFocusWindow(Wnd, TRUE, TRUE, TRUE, Background);
+   ASSERT(UserIsEnteredExclusive());
+   /* Clicking a background window releases LockSetForegroundWindow once it is the foreground */
+   if (ppiLock && gppiLockSFW == ppiLock && gpqForeground && gpqForeground->spwndActive == Wnd)
+      gppiLockSFW = NULL;
+   return Ret;
 }
 
 BOOL FASTCALL
@@ -1550,7 +1563,7 @@ co_UserSetFocus(PWND Window)
             {
                 pti->ppi->W32PF_flags |= W32PF_ALLOWFOREGROUNDACTIVATE;
             }
-            if (!co_IntSetForegroundAndFocusWindow(pwndTop, FALSE, TRUE, FALSE))
+            if (!co_IntSetForegroundAndFocusWindow(pwndTop, FALSE, TRUE, FALSE, FALSE))
             {
                ERR("SetFocus: Set Foreground and Focus Failed!\n");
                return 0;
@@ -1734,7 +1747,7 @@ co_IntSetForegroundWindow(PWND Window)
 {
    if (Window) ASSERT_REFS_CO(Window);
 
-   return co_IntSetForegroundAndFocusWindow(Window, FALSE, TRUE, TRUE);
+   return co_IntSetForegroundAndFocusWindow(Window, FALSE, TRUE, TRUE, FALSE);
 }
 
 /*
@@ -1745,7 +1758,7 @@ co_IntSetForegroundWindowMouse(PWND Window)
 {
    if (Window) ASSERT_REFS_CO(Window);
 
-   return co_IntSetForegroundAndFocusWindow(Window, TRUE, FALSE, TRUE);
+   return co_IntSetForegroundAndFocusWindow(Window, TRUE, FALSE, TRUE, FALSE);
 }
 
 /*

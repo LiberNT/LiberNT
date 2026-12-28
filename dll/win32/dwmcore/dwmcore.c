@@ -25,6 +25,7 @@ struct HMIL_CONNECTION__
     HANDLE StopEvent;
     HANDLE StartEvent;
     HANDLE Thread;
+    DWORD HostThread;
     UINT ComposedEventId;
 };
 
@@ -2778,7 +2779,12 @@ DwmEngineThread(LPVOID Parameter)
 
     if (WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, INFINITE) ==
         WAIT_OBJECT_0 + 1)
+    {
         DwmCoreCompositorThread(Connection->StopEvent);
+        /* Without a compositor the process has nothing left to do */
+        if (WaitForSingleObject(Connection->StopEvent, 0) != WAIT_OBJECT_0)
+            PostThreadMessageW(Connection->HostThread, WM_QUIT, (WPARAM)DWM_E_COMPOSITIONDISABLED, 0);
+    }
     return 0;
 }
 
@@ -2987,6 +2993,7 @@ MilCompositionEngine_Initialize(INT Flags, HMIL_CONNECTION **Connection)
 
     NewConnection->Magic = DWM_CONNECTION_MAGIC;
     NewConnection->Flags = Flags;
+    NewConnection->HostThread = GetCurrentThreadId();
     NewConnection->ComposedEventId =
         RegisterWindowMessageW(L"LiberNT.Dwm.Composed");
     if (NewConnection->ComposedEventId == 0)

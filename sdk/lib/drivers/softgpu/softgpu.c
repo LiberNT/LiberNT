@@ -1096,6 +1096,39 @@ SoftGpuQueryAcpiPanelEdid(
     Device->EdidLength = SOFTGPU_EDID_SIZE;
 }
 
+static BOOLEAN
+SoftGpuAcpiOutputHasBrightnessLevels(
+    _In_ PDXGK_INTERFACE DxgkInterface,
+    _In_ ULONG ChildAcpiUid)
+{
+    ACPI_EVAL_INPUT_BUFFER_COMPLEX Input;
+    PACPI_EVAL_OUTPUT_BUFFER Output;
+    PUCHAR End;
+    NTSTATUS Status;
+    BOOLEAN Found;
+
+    PAGED_CODE();
+
+    Output = ExAllocatePoolZero(PagedPool, SOFTGPU_ACPI_BCL_OUTPUT_SIZE, SOFTGPU_POOL_TAG);
+    if (Output == NULL)
+        return FALSE;
+
+    RtlZeroMemory(&Input, sizeof(Input));
+    Input.Signature = DXGK_ACPI_USE_ACPI_UID;
+    Input.MethodNameAsUlong = ACPI_METHOD_OUTPUT_BCL;
+    Status = DxgkInterface->DxgkCbEvalAcpiMethod(DxgkInterface->DeviceHandle,
+                                                 ChildAcpiUid,
+                                                 &Input,
+                                                 sizeof(Input),
+                                                 Output,
+                                                 SOFTGPU_ACPI_BCL_OUTPUT_SIZE);
+    Found = Status == STATUS_BUFFER_TOO_SMALL ||
+            Status == STATUS_BUFFER_OVERFLOW ||
+            (NT_SUCCESS(Status) && SoftGpuAcpiFirstArgument(Output, SOFTGPU_ACPI_BCL_OUTPUT_SIZE, &End) != NULL);
+    ExFreePoolWithTag(Output, SOFTGPU_POOL_TAG);
+    return Found;
+}
+
 static VOID
 SoftGpuQueryAcpiPanel(
     _Inout_ PSOFTGPU_DEVICE Device,
@@ -1106,6 +1139,8 @@ SoftGpuQueryAcpiPanel(
     PACPI_METHOD_ARGUMENT Argument;
     PUCHAR End;
     ULONG Index;
+    ULONG LegacyUids[SOFTGPU_ACPI_MAX_LEGACY_OUTPUTS];
+    ULONG LegacyCount = 0;
 
     PAGED_CODE();
 
@@ -1145,7 +1180,25 @@ SoftGpuQueryAcpiPanel(
                 Device->ChildOutputTechnology = D3DKMDT_VOT_INTERNAL;
                 break;
             }
+            if (Argument->Type == ACPI_METHOD_ARGUMENT_INTEGER &&
+                Argument->DataLength >= sizeof(ULONG) &&
+                LegacyCount < RTL_NUMBER_OF(LegacyUids))
+            {
+                LegacyUids[LegacyCount++] = Argument->Argument & SOFTGPU_ACPI_DOD_ADR_MASK;
+            }
             Argument = ACPI_METHOD_NEXT_ARGUMENT(Argument);
+        }
+
+        /* _BCL belongs to the integrated panel (ACPI spec), so it names the panel when no entry has the type */
+        for (Index = 0;
+             Device->ChildOutputTechnology != D3DKMDT_VOT_INTERNAL && Index < LegacyCount;
+             Index++)
+        {
+            if (SoftGpuAcpiOutputHasBrightnessLevels(DxgkInterface, LegacyUids[Index]))
+            {
+                Device->ChildAcpiUid = LegacyUids[Index];
+                Device->ChildOutputTechnology = D3DKMDT_VOT_INTERNAL;
+            }
         }
     }
 

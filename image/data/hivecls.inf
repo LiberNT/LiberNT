@@ -707,6 +707,11 @@ HKCR,"CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}","",0x00000000,"MMDeviceEnume
 HKCR,"CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InProcServer32","",0x00020000,"%SystemRoot%\system32\mmdevapi.dll"
 HKCR,"CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InProcServer32","ThreadingModel",0x00000000,"Both"
 
+; For audioses.dll
+HKCR,"CLSID\{41FCCC3A-1FA1-4949-953A-6EE61C46A4D1}","",0x00000000,"Microsoft.Audio.AudioClient Binder"
+HKCR,"CLSID\{41FCCC3A-1FA1-4949-953A-6EE61C46A4D1}\InProcServer32","",0x00020000,"%SystemRoot%\system32\audioses.dll"
+HKCR,"CLSID\{41FCCC3A-1FA1-4949-953A-6EE61C46A4D1}\InProcServer32","ThreadingModel",0x00000000,"Both"
+
 ; For dxdiagn.dll
 HKCR,"CLSID\{A65B8071-3BFE-4213-9A5B-491DA4461CA7}","",0x00000000,"DxDiagProvider Class"
 HKCR,"CLSID\{A65B8071-3BFE-4213-9A5B-491DA4461CA7}\InProcServer32","",0x00000000,"%SystemRoot%\system32\dxdiagn.dll"
@@ -1313,6 +1318,9 @@ TEST="測試"
 
 ;------------------------------------------------------------------------
 ; LANG_TURKISH SUBLANG_DEFAULT
+MSCFILE = "管理主控台文件"
+WMZFILE = "壓縮的增強型中繼檔"
+WSFFILE = "Windows 指令碼檔案"
 [Strings.041F]
 ;; In shell32.dll
 CPLFILE_OPENWITH="Denetim Masası'yla Aç"
@@ -1457,7 +1465,7 @@ MP4FILE="MP4 视频"
 
 ;; Misc file types without friendly (localized in .dll resources) name
 CSSFILE="层叠样式表文档"
-SCFFILE="LiberNT Explorer Command"
+SCFFILE = "LiberNT 资源管理器命令"
 ;WMZFILE="Compressed Enhanced Metafile"
 
 ;; For .reg files, right-click menu
@@ -1469,3 +1477,6 @@ INSTALL="安装"
 TEST="测试"
 
 ; EOF
+MSCFILE = "管理控制台文档"
+WMZFILE = "压缩的增强型图元文件"
+WSFFILE = "Windows 脚本文件"

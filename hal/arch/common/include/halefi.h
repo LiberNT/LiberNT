@@ -9,6 +9,9 @@
 
 #define HALP_EFI_ARGUMENTS 5
 
+#define HALP_EFI_RESET_COLD     0
+#define HALP_EFI_RESET_SHUTDOWN 2
+
 typedef ULONG_PTR (*PHALP_EFI_RUNTIME_SERVICE)(ULONG_PTR Argument0,
                                                ULONG_PTR Argument1,
                                                ULONG_PTR Argument2,
@@ -40,3 +43,8 @@ NTSTATUS
 NTAPI
 HalpEfiSetTime(
     _In_ PTIME_FIELDS TimeFields);
+
+VOID
+NTAPI
+HalpEfiResetSystem(
+    _In_ ULONG ResetType);

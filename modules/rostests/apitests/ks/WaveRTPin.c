@@ -130,6 +130,20 @@ static ULONG GetFifoSize(HANDLE Pin)
     return Latency.FifoSize;
 }
 
+static void TestStatesWithoutBuffer(HANDLE Pin)
+{
+    static const KSSTATE States[] = { KSSTATE_ACQUIRE, KSSTATE_PAUSE, KSSTATE_RUN };
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAY_SIZE(States); Index++)
+    {
+        SetLastError(0xdeadbeef);
+        ok(!SetPinState(Pin, States[Index]), "state %d without a buffer succeeded\n", States[Index]);
+        ok(GetLastError() == ERROR_BAD_COMMAND, "state %d without a buffer error %lu\n", States[Index], GetLastError());
+    }
+    ok(SetPinState(Pin, KSSTATE_STOP), "STOP without a buffer error %lu\n", GetLastError());
+}
+
 static void TestPosition(HANDLE Pin, KSPIN_DATAFLOW DataFlow, PKSDATAFORMAT_WAVEFORMATEX Format)
 {
     const ULONG Frame = Format->WaveFormatEx.nBlockAlign;
@@ -306,6 +320,7 @@ static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, KSPIN_DATA
         {
             SetShortFormat(Pin, 2 * sizeof(ULONG));
             SetShortFormat(Pin, sizeof(KSDATAFORMAT));
+            TestStatesWithoutBuffer(Pin);
             TestPosition(Pin, DataFlow, &Request.Format);
         }
         if (Opened)

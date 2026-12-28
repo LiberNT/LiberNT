@@ -98,6 +98,10 @@ typedef struct _PDO_DEVICE_DATA
     PVOID GpioRegion;
     PVOID GsbRegion;
     BOOLEAN GsbRegionClosed;
+    PVOID GpioEvents;
+    BOOLEAN Enumerated;
+    BOOLEAN Missing;
+    BOOLEAN ReportedMissing;
 
 } PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
 
@@ -159,6 +163,34 @@ typedef struct _FDO_DEVICE_DATA
 NTSTATUS
 ACPIEnumerateDevices(
   PFDO_DEVICE_DATA DeviceExtension);
+
+struct acpi_device;
+
+NTSTATUS
+Bus_PlugInDevice(
+    struct acpi_device *Device,
+    PFDO_DEVICE_DATA FdoData);
+
+BOOLEAN
+Bus_ShouldPlugInDevice(
+    _In_ struct acpi_device *Device);
+
+/* devcheck.c */
+
+VOID
+AcpiSystemNotify(
+    _In_ ACPI_HANDLE Handle,
+    _In_ UINT32 Type,
+    _In_opt_ PVOID Context);
+
+VOID
+AcpiDeviceCheckInitialize(
+    _In_ PFDO_DEVICE_DATA FdoData);
+
+VOID
+AcpiDeviceCheckStart(VOID);
+
+extern ACPI_HANDLE const AcpiDepartedHandle;
 
 NTSTATUS
 NTAPI
@@ -261,6 +293,10 @@ Bus_DestroyPdo (
     PDEVICE_OBJECT      Device,
     PPDO_DEVICE_DATA    PdoData
     );
+
+BOOLEAN
+Bus_UnlinkMissingPdo(
+    _In_ PPDO_DEVICE_DATA PdoData);
 
 VOID
 AcpiInterfaceResetNotifications(
@@ -516,6 +552,31 @@ AcpiGsbRegionUpdate(
 
 VOID
 AcpiGsbRegionClose(
+    _In_ PPDO_DEVICE_DATA DeviceData);
+
+NTSTATUS
+BuspAllocateSecondaryGsiv(
+    _In_ PDEVICE_OBJECT Controller,
+    _Out_ PULONG Gsiv);
+
+NTSTATUS
+BuspRegisterConnectionResource(
+    _In_ PPDO_DEVICE_DATA DeviceData,
+    _In_ ACPI_RESOURCE *Resource,
+    _In_ ULONGLONG ConnectionId,
+    _In_ UCHAR ConnectionClass,
+    _In_ UCHAR ConnectionType);
+
+VOID
+AcpiGpioEventsConnect(
+    _In_ PPDO_DEVICE_DATA DeviceData);
+
+VOID
+AcpiGpioEventsDisconnect(
+    _In_ PPDO_DEVICE_DATA DeviceData);
+
+VOID
+AcpiGpioEventsFree(
     _In_ PPDO_DEVICE_DATA DeviceData);
 
 /* EOF */

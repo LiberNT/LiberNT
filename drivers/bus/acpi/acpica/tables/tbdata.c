@@ -1187,6 +1187,9 @@ AcpiTbUnloadTable (
     ACPI_TABLE_HEADER       *Table;
     ACPI_OWNER_ID           OwnerId;
     ACPI_CPU_FLAGS          Flags;
+    ACPI_THREAD_ID          ThreadId;
+    ACPI_GENERIC_STATE      *Info;
+    UINT32                  Running;
 
 
     ACPI_FUNCTION_TRACE (TbUnloadTable);
@@ -1198,6 +1201,23 @@ AcpiTbUnloadTable (
     {
         return_ACPI_STATUS (AE_NOT_EXIST);
     }
+
+    /*
+     * A notify handler that unloads a table could wait for its own
+     * dispatch, or for one blocked on a lock the handler holds: refuse
+     * before anything of the table is torn down.
+     */
+    ThreadId = AcpiOsGetThreadId ();
+    Flags = AcpiOsAcquireLock (AcpiGbl_NotifyLock);
+    for (Info = AcpiGbl_NotifyRunning; Info; Info = Info->Notify.RunningNext)
+    {
+        if (Info->Notify.ThreadId == ThreadId)
+        {
+            AcpiOsReleaseLock (AcpiGbl_NotifyLock, Flags);
+            return_ACPI_STATUS (AE_ABORT_METHOD);
+        }
+    }
+    AcpiOsReleaseLock (AcpiGbl_NotifyLock, Flags);
 
     /* Invoke table handler */
 
@@ -1223,21 +1243,39 @@ AcpiTbUnloadTable (
 
     /*
      * Gate notify dispatch for this table's OwnerId so no new notifies
-     * are queued against namespace nodes that are about to be freed.
-     * If any notify dispatch is in-flight, abort the unload — the caller
-     * must retry after the dispatch completes.
+     * are queued against namespace nodes that are about to be freed,
+     * drop the queued ones and wait for the running ones.
      */
     OwnerId = AcpiGbl_RootTableList.Tables[TableIndex].OwnerId;
     if (OwnerId > 0 && OwnerId < ACPI_NOTIFY_COUNT_MAX_OWNER)
     {
+        Running = 0;
         Flags = AcpiOsAcquireLock (AcpiGbl_NotifyLock);
-        AcpiGbl_NotifyUnloading[OwnerId] = TRUE;
-
-        if (AcpiGbl_NotifyExecuteCount[OwnerId] > 0)
+        for (Info = AcpiGbl_NotifyRunning; Info; Info = Info->Notify.RunningNext)
         {
-            AcpiGbl_NotifyUnloading[OwnerId] = FALSE;
+            ASSERT (Info->Notify.ThreadId != ThreadId);
+            if (Info->Notify.OwnerId == OwnerId)
+            {
+                Running++;
+            }
+        }
+
+        ASSERT (Running == AcpiGbl_NotifyExecuteCount[OwnerId]);
+        AcpiGbl_NotifyUnloading[OwnerId] = TRUE;
+        AcpiGbl_NotifyGeneration[OwnerId]++;
+
+        while (AcpiGbl_NotifyExecuteCount[OwnerId] != 0)
+        {
+            AcpiGbl_NotifyDrainWaiters++;
             AcpiOsReleaseLock (AcpiGbl_NotifyLock, Flags);
-            return_ACPI_STATUS (AE_ABORT_METHOD);
+            Status = AcpiOsWaitSemaphore (AcpiGbl_NotifyDrainSemaphore, 1, ACPI_WAIT_FOREVER);
+            Flags = AcpiOsAcquireLock (AcpiGbl_NotifyLock);
+            if (ACPI_FAILURE (Status))
+            {
+                AcpiGbl_NotifyUnloading[OwnerId] = FALSE;
+                AcpiOsReleaseLock (AcpiGbl_NotifyLock, Flags);
+                return_ACPI_STATUS (Status);
+            }
         }
 
         AcpiOsReleaseLock (AcpiGbl_NotifyLock, Flags);

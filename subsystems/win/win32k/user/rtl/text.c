@@ -32,6 +32,7 @@
 DBG_DEFAULT_CHANNEL(UserMenu);
 #else
 #include <user32.h>
+#include <usp10.h>
 #include <wine/debug.h>
 WINE_DEFAULT_DEBUG_CHANNEL(text);
 #endif
@@ -287,7 +288,7 @@ static void TEXT_PathEllipsify (HDC hdc, WCHAR *str, unsigned int max_len,
     lastFwdSlash = strrchrW (str, FORWARD_SLASH);
 #endif
     lastSlash = lastBkSlash > lastFwdSlash ? lastBkSlash : lastFwdSlash;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!lastSlash) lastSlash = str + *len_str;
 #else
     if (!lastSlash) lastSlash = str;
@@ -891,11 +892,13 @@ static const WCHAR *TEXT_NextLineW( HDC hdc, const WCHAR *str, int *count,
  *   y          [in] The y location of where the underscore should appear
  *                   (logical coordinates)
  *   str        [in] The text of the line segment
+ *   len        [in] The number of characters in the line segment
  *   offset     [in] The offset of the underscored character within str
+ *   rtl        [in] The segment is read from right to left
  *   rect       [in] Clipping rectangle (if not NULL)
  */
 /* Synced with wine 1.1.32 */
-static void TEXT_DrawUnderscore (HDC hdc, int x, int y, const WCHAR *str, int offset, const RECT *rect)
+static void TEXT_DrawUnderscore (HDC hdc, int x, int y, const WCHAR *str, int len, int offset, BOOL rtl, const RECT *rect)
 {
     int prefix_x;
     int prefix_end;
@@ -915,6 +918,28 @@ static void TEXT_DrawUnderscore (HDC hdc, int x, int y, const WCHAR *str, int of
 #endif
     prefix_end = x + size.cx - 1;
     /* The above method may eventually be slightly wrong due to kerning etc. */
+#ifndef _WIN32K_
+    rtl = rtl || (GetLayout (hdc) & LAYOUT_RTL) || (GetTextAlign (hdc) & TA_RTLREADING);
+    if (rtl || ScriptIsComplex (str, len, SIC_COMPLEX) == S_OK)
+    {
+        SCRIPT_CONTROL control = { 0 };
+        SCRIPT_STATE state = { 0 };
+        SCRIPT_STRING_ANALYSIS analysis;
+        int leading, trailing;
+
+        if (ScriptStringAnalyse (hdc, str, len, 3 * len / 2 + 16, -1, SSA_GLYPHS | SSA_FALLBACK | (rtl ? SSA_RTL : 0), 0,
+                                 &control, &state, NULL, NULL, NULL, &analysis) == S_OK)
+        {
+            if (ScriptStringCPtoX (analysis, offset, FALSE, &leading) == S_OK &&
+                ScriptStringCPtoX (analysis, offset, TRUE, &trailing) == S_OK)
+            {
+                prefix_x = x + min (leading, trailing);
+                prefix_end = x + max (leading, trailing) - 1;
+            }
+            ScriptStringFree (&analysis);
+        }
+    }
+#endif
 
     /* Check for clipping */
     if (rect)
@@ -1220,7 +1245,7 @@ INT WINAPI DrawTextExWorker( HDC hdc,
             last_line = !(flags & DT_NOCLIP) && y + ((flags & DT_EDITCONTROL) ? 2*lh : lh) > rect->bottom;
 	strPtr = TEXT_NextLineW(hdc, strPtr, &count, line, &len, width, flags, &size, last_line, &p_retstr, tabwidth, &prefix_offset, &ellip);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (flags & DT_CENTER)
     {
         if (((rect->right - rect->left) < size.cx) && (flags & DT_CALCRECT))
@@ -1240,7 +1265,7 @@ INT WINAPI DrawTextExWorker( HDC hdc,
 
 	if (flags & DT_SINGLELINE)
 	{
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (flags & DT_VCENTER) y = rect->top +
             (rect->bottom - rect->top + (invert_y ? size.cy : -size.cy)) / 2;
         else if (flags & DT_BOTTOM)
@@ -1303,7 +1328,8 @@ INT WINAPI DrawTextExWorker( HDC hdc,
                 }
                 if (prefix_offset != -1 && prefix_offset < len_seg && !(flags & DT_HIDEPREFIX))
                 {
-                    TEXT_DrawUnderscore (hdc, xseg, y + tm.tmAscent + 1, str, prefix_offset, (flags & DT_NOCLIP) ? NULL : rect);
+                    TEXT_DrawUnderscore (hdc, xseg, y + tm.tmAscent + 1, str, len_seg, prefix_offset,
+                                         (flags & DT_RTLREADING) != 0, (flags & DT_NOCLIP) ? NULL : rect);
                 }
                 len -= len_seg;
                 str += len_seg;

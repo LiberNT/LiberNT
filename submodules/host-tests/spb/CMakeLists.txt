@@ -7,10 +7,12 @@ set(TEGRAI2C_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/base/tegrai2c/tegrai2c.c
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_defines.h SOURCE ${TEGRAI2C_SOURCE}
     BLOCKS "#define TEGRAI2C_SIZE" "#define TEGRAI2C_ACPI_I2C_LENGTH")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_types.h SOURCE ${TEGRAI2C_SOURCE}
-    BLOCKS "typedef struct _TEGRAI2C_PERIPHERAL" "} TEGRAI2C_CURSOR")
+    BLOCKS "typedef struct _TEGRAI2C_PERIPHERAL" "} TEGRAI2C, *PTEGRAI2C;")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_code.h SOURCE ${TEGRAI2C_SOURCE}
-    FUNCTIONS TegraI2cPeripheralOf TegraI2cClockSource TegraI2cSetSpeed TegraI2cResetController TegraI2cError
-              TegraI2cStall TegraI2cCursorNext TegraI2cTransferPacket TegraI2cTransfer)
+    FUNCTIONS TegraI2cIctlrSource TegraI2cPeripheralOf TegraI2cClockSource TegraI2cSetSpeed TegraI2cResetController
+              TegraI2cError TegraI2cCursorNext TegraI2cNextWord TegraI2cPump TegraI2cWantedInterrupts
+              TegraI2cStartPacket TegraI2cStartTransfer TegraI2cFinish TegraI2cService TegraI2cExpire
+              TegraI2cMaskInterrupt TegraI2cAdvance TegraI2cDeferred TegraI2cRunSequence)
 add_executable(spb_tegrai2c_packet t_tegrai2c_packet.c ${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_defines.h
     ${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_types.h ${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_code.h)
 target_compile_options(spb_tegrai2c_packet PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)

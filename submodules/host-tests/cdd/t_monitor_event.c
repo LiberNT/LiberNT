@@ -148,7 +148,12 @@ DWORD FASTCALL IntGetCharDimensions(HDC hdc, PTEXTMETRICW Metrics, PDWORD Height
 VOID EngpAnswerRemovalQueries(VOID) { }
 BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE p) { return TRUE; }
 BOOL EngpIsKeptOffForSession(PGRAPHICS_DEVICE p) { return TRUE; }
-BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE p) { return FALSE; }
+BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE p, PBOOL Removed)
+{
+    if (Removed)
+        *Removed = FALSE;
+    return FALSE;
+}
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
 
 /* The desktop thread handles an update each time it is woken */

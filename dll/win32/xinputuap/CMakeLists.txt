@@ -2,6 +2,7 @@
 spec2def(xinputuap.dll xinputuap.spec)
 
 list(APPEND SOURCE
+    ../xinput1_3/hidpad.c
     ../xinput1_3/main.c
     ${CMAKE_CURRENT_BINARY_DIR}/xinputuap_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/xinputuap.def)

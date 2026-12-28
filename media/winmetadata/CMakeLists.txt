@@ -1,5 +1,6 @@
 
 get_property(WINMD_SOURCES GLOBAL PROPERTY WINMD_SOURCES)
+list(APPEND WINMD_SOURCES ${REACTOS_SOURCE_DIR}/sdk/include/psdk/windows.applicationmodel.resources.core.idl)
 set(WINMD_CONTRACTS ${REACTOS_SOURCE_DIR}/sdk/include/psdk/windowscontracts.idl)
 
 set(WINMD_GROUPS "")
@@ -43,4 +44,7 @@ endforeach()
 add_custom_target(winmetadata DEPENDS ${WINMD_OUTPUTS})
 foreach(OUTPUT ${WINMD_OUTPUTS})
     add_cd_file(TARGET winmetadata FILE ${OUTPUT} DESTINATION reactos/system32/WinMetadata FOR all)
+    if(ENABLE_WOW64)
+        add_cd_file(TARGET winmetadata FILE ${OUTPUT} DESTINATION reactos/SysWOW64/WinMetadata FOR all)
+    endif()
 endforeach()

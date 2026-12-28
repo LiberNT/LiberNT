@@ -1104,7 +1104,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CHILD | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "接続先のルーターの名前または IP アドレスを入力してください。", 1535, 10, 8, 289, 18
-    LTEXT "ホスト名または IP アドレス (reactos.org、145.52.0.1 など)(&H):", 1537, 21, 35, 285, 8
+    LTEXT "ホスト名または IP アドレス (libernt.com、145.52.0.1 など)(&H):", 1537, 21, 35, 285, 8
     EDITTEXT 1536, 21, 47, 285, 14, ES_AUTOHSCROLL
 END
 
@@ -1460,7 +1460,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
 CAPTION "全般"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "接続先のホスト名または IP アドレス (reactos.org、145.52.0.1 など)(&H):", 1430, 7, 5, 217, 18
+    LTEXT "接続先のホスト名または IP アドレス (libernt.com、145.52.0.1 など)(&H):", 1430, 7, 5, 217, 18
     EDITTEXT 1427, 7, 25, 215, 14, ES_AUTOHSCROLL
     GROUPBOX "最初の接続", 1431, 9, 48, 213, 78
     LTEXT "LiberNT は、この仮想接続を確立しようとする前に、インターネットなどのパブリック ネットワークに最初に接続できます。", 1432, 17, 63, 199, 24
@@ -1493,7 +1493,7 @@ STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "接続先のコンピューターのホスト名またはインターネット プロトコル (IP) アドレスを入力してください。", -1, 10, 6, 275, 16
-    LTEXT "ホスト名または IP アドレス (例: reactos.org、145.52.0.1)(&H):", -1, 21, 28, 277, 11
+    LTEXT "ホスト名または IP アドレス (例: libernt.com、145.52.0.1)(&H):", -1, 21, 28, 277, 11
     EDITTEXT 1433, 21, 42, 275, 14, ES_AUTOHSCROLL
 END
 

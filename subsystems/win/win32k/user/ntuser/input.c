@@ -668,6 +668,8 @@ InputKeyboardConnected(
     UserRegisterHotKey(PWND_BOTTOM, IDHK_SNAP_RIGHT, MOD_WIN, VK_RIGHT);
     UserRegisterHotKey(PWND_BOTTOM, IDHK_SNAP_UP, MOD_WIN, VK_UP);
     UserRegisterHotKey(PWND_BOTTOM, IDHK_SNAP_DOWN, MOD_WIN, VK_DOWN);
+    UserRegisterHotKey(PWND_BOTTOM, IDHK_LANG_NEXT, MOD_WIN, VK_SPACE);
+    UserRegisterHotKey(PWND_BOTTOM, IDHK_LANG_PREV, MOD_WIN | MOD_SHIFT, VK_SPACE);
     SetDebugHotKeys();
     UserLeave();
 }
@@ -1398,12 +1400,86 @@ IsRemoveAttachThread(PTHREADINFO pti)
     return Ret;
 }
 
+static BOOL
+IntIsInThreadGroup(_In_reads_(Count) PTHREADINFO *Group, _In_ ULONG Count, _In_ PTHREADINFO pti)
+{
+    ULONG i;
+
+    for (i = 0; i < Count; i++)
+    {
+        if (Group[i] == pti)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Threads linked through the attach list, directly or not, share one queue. */
+static ULONG
+IntGetThreadGroup(_In_ PTHREADINFO pti, _Out_writes_(MaxCount) PTHREADINFO *Group, _In_ ULONG MaxCount)
+{
+    PATTACHINFO pai;
+    ULONG Count = 1;
+    BOOL Grown;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(MaxCount >= 1);
+    Group[0] = pti;
+    do
+    {
+        Grown = FALSE;
+        for (pai = gpai; pai; pai = pai->paiNext)
+        {
+            BOOL In1 = IntIsInThreadGroup(Group, Count, pai->pti1);
+            BOOL In2 = IntIsInThreadGroup(Group, Count, pai->pti2);
+
+            if (In1 == In2)
+                continue;
+            ASSERT(Count < MaxCount);
+            if (Count >= MaxCount)
+                return Count;
+            Group[Count++] = In1 ? pai->pti2 : pai->pti1;
+            Grown = TRUE;
+        }
+    } while (Grown);
+    return Count;
+}
+
+static VOID
+IntLeaveSharedQueue(_Inout_ PTHREADINFO pti)
+{
+    PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(MessageQueue->cThreads >= 1);
+    if (MessageQueue->cThreads == 1)
+    {
+        MsqDestroyMessageQueue(pti);
+        return;
+    }
+    MessageQueue->cThreads--;
+    if (MessageQueue->ptiSysLock == pti)
+        MessageQueue->ptiSysLock = NULL;
+    IntDereferenceMessageQueue(MessageQueue);
+}
+
+static VOID
+IntJoinQueue(_Inout_ PTHREADINFO pti, _Inout_ PUSER_MESSAGE_QUEUE MessageQueue)
+{
+    ASSERT(UserIsEnteredExclusive());
+    pti->MessageQueue = MessageQueue;
+    MessageQueue->cThreads++;
+    IntReferenceMessageQueue(MessageQueue);
+}
+
 static NTSTATUS FASTCALL
 IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL fThreadExit)
 {
     MSG msg;
     PATTACHINFO pai;
     PCURICON_OBJECT CurIcon;
+    PTHREADINFO GroupBuffer[16];
+    PTHREADINFO *Group = GroupBuffer;
+    ULONG GroupCount, GroupMax, i;
 
     ASSERT(UserIsEnteredExclusive());
     ASSERT(!fThreadExit || !fAttach);
@@ -1423,11 +1499,31 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
        Keyboard and mouse events received by both threads are processed by the thread specified by the idAttachTo.
      */
 
+    if (!fAttach && !gpai) return STATUS_INVALID_PARAMETER;
+
+    GroupMax = 2 * paiCount + 2;
+    if (GroupMax > RTL_NUMBER_OF(GroupBuffer))
+    {
+        Group = ExAllocatePoolWithTag(PagedPool, GroupMax * sizeof(PTHREADINFO), USERTAG_ATTACHINFO);
+        if (!Group) return STATUS_NO_MEMORY;
+    }
+    else
+    {
+        GroupMax = RTL_NUMBER_OF(GroupBuffer);
+    }
+
     /* If Attach set, allocate and link. */
     if (fAttach)
     {
+        GroupCount = IntGetThreadGroup(ptiFrom, Group, GroupMax);
+        ASSERT(GroupCount >= 1);
+
         pai = ExAllocatePoolWithTag(PagedPool, sizeof(ATTACHINFO), USERTAG_ATTACHINFO);
-        if (!pai) return STATUS_NO_MEMORY;
+        if (!pai)
+        {
+            if (Group != GroupBuffer) ExFreePoolWithTag(Group, USERTAG_ATTACHINFO);
+            return STATUS_NO_MEMORY;
+        }
 
         pai->paiNext = gpai;
         pai->pti1 = ptiFrom;
@@ -1439,40 +1535,48 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
 
         if (ptiTo->MessageQueue != ptiFrom->MessageQueue)
         {
+           PUSER_MESSAGE_QUEUE OldQueue = ptiFrom->MessageQueue;
+           PUSER_MESSAGE_QUEUE NewQueue = ptiTo->MessageQueue;
 
-           ptiTo->MessageQueue->iCursorLevel -= ptiFrom->iCursorLevel;
+           ASSERT(!IntIsInThreadGroup(Group, GroupCount, ptiTo));
+           ASSERT(OldQueue->cThreads == GroupCount);
 
-           if (ptiFrom->MessageQueue == gpqForeground)
+           if (OldQueue == gpqForeground)
            {
               TRACE("ptiFrom is Foreground\n");
-              ptiTo->MessageQueue->spwndActive  = ptiFrom->MessageQueue->spwndActive;
-              ptiTo->MessageQueue->spwndFocus   = ptiFrom->MessageQueue->spwndFocus;
-              ptiTo->MessageQueue->spwndCapture = ptiFrom->MessageQueue->spwndCapture;
-              ptiTo->MessageQueue->QF_flags    ^= ((ptiTo->MessageQueue->QF_flags ^ ptiFrom->MessageQueue->QF_flags) & QF_CAPTURELOCKED);
-              RtlCopyMemory(&ptiTo->MessageQueue->CaretInfo,
-                            &ptiFrom->MessageQueue->CaretInfo,
-                            sizeof(ptiTo->MessageQueue->CaretInfo));
+              NewQueue->spwndActive  = OldQueue->spwndActive;
+              NewQueue->spwndFocus   = OldQueue->spwndFocus;
+              NewQueue->spwndCapture = OldQueue->spwndCapture;
+              NewQueue->QF_flags    ^= ((NewQueue->QF_flags ^ OldQueue->QF_flags) & QF_CAPTURELOCKED);
+              RtlCopyMemory(&NewQueue->CaretInfo,
+                            &OldQueue->CaretInfo,
+                            sizeof(NewQueue->CaretInfo));
               IntSetFocusMessageQueue(NULL);
-              IntSetFocusMessageQueue(ptiTo->MessageQueue);
+              IntSetFocusMessageQueue(NewQueue);
               IntSetForegroundThread(ptiTo);
            }
            else
            {
               TRACE("ptiFrom NOT Foreground\n");
-              if ( ptiTo->MessageQueue->spwndActive == 0 )
-                  ptiTo->MessageQueue->spwndActive = ptiFrom->MessageQueue->spwndActive;
-              if ( ptiTo->MessageQueue->spwndFocus == 0 )
-                  ptiTo->MessageQueue->spwndFocus  = ptiFrom->MessageQueue->spwndFocus;
+              if ( NewQueue->spwndActive == 0 )
+                  NewQueue->spwndActive = OldQueue->spwndActive;
+              if ( NewQueue->spwndFocus == 0 )
+                  NewQueue->spwndFocus  = OldQueue->spwndFocus;
            }
 
-           CurIcon = ptiFrom->MessageQueue->CursorObject;
-
-           MsqDestroyMessageQueue(ptiFrom);
-
+           CurIcon = OldQueue->CursorObject;
            if (CurIcon)
            {
               // Could be global. Keep it above the water line!
               UserReferenceObject(CurIcon);
+           }
+
+           for (i = 0; i < GroupCount; i++)
+           {
+              ASSERT(Group[i]->MessageQueue == OldQueue);
+              NewQueue->iCursorLevel -= Group[i]->iCursorLevel;
+              IntLeaveSharedQueue(Group[i]);
+              IntJoinQueue(Group[i], NewQueue);
            }
 
            if (CurIcon && UserObjectInDestroy(UserHMGetHandle(CurIcon)))
@@ -1481,19 +1585,18 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
               CurIcon = NULL;
            }
 
-           ptiFrom->MessageQueue = ptiTo->MessageQueue;
-
            // Pass cursor From if To is null. Pass test_SetCursor parent_id == current pti ID.
-           if (CurIcon && ptiTo->MessageQueue->CursorObject == NULL)
+           if (CurIcon && NewQueue->CursorObject == NULL)
            {
               TRACE("ptiTo receiving ptiFrom Cursor\n");
-              ptiTo->MessageQueue->CursorObject = CurIcon;
+              NewQueue->CursorObject = CurIcon;
+           }
+           else if (CurIcon)
+           {
+              UserDereferenceObject(CurIcon);
            }
 
-           ptiFrom->MessageQueue->cThreads++;
-           TRACE("ptiTo S Share count %u\n", ptiFrom->MessageQueue->cThreads);
-
-           IntReferenceMessageQueue(ptiTo->MessageQueue);
+           TRACE("ptiTo S Share count %u\n", NewQueue->cThreads);
         }
         else
         {
@@ -1504,8 +1607,6 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
     {
         BOOL Hit = FALSE;
         PATTACHINFO *ppai;
-
-        if (!gpai) return STATUS_INVALID_PARAMETER;
 
         /* Search list and free if found or return false. */
         ppai = &gpai;
@@ -1525,62 +1626,89 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
            ppai = &((*ppai)->paiNext);
         }
 
-        if (!Hit) return STATUS_INVALID_PARAMETER;
+        if (!Hit)
+        {
+           if (Group != GroupBuffer) ExFreePoolWithTag(Group, USERTAG_ATTACHINFO);
+           return STATUS_INVALID_PARAMETER;
+        }
 
         TRACE("Attach Free! ptiFrom 0x%p  ptiTo 0x%p paiCount %d\n",ptiFrom,ptiTo,paiCount);
 
-        if (ptiTo->MessageQueue == ptiFrom->MessageQueue)
-        {
-           PWND spwndActive = ptiTo->MessageQueue->spwndActive;
-           PWND spwndFocus  = ptiTo->MessageQueue->spwndFocus;
-           PWND spwndCapture = ptiTo->MessageQueue->spwndCapture;
-           BOOL bForeground = (ptiTo->MessageQueue == gpqForeground);
+        GroupCount = IntGetThreadGroup(ptiFrom, Group, GroupMax);
 
-           if (gptiForeground == ptiFrom)
+        if (ptiTo->MessageQueue != ptiFrom->MessageQueue)
+        {
+           ERR("Detaching Threads are not associated!\n");
+        }
+        else if (IntIsInThreadGroup(Group, GroupCount, ptiTo))
+        {
+           TRACE("Threads stay associated through other attachments\n");
+        }
+        else
+        {
+           PUSER_MESSAGE_QUEUE OldQueue = ptiTo->MessageQueue;
+           PUSER_MESSAGE_QUEUE NewQueue;
+           PWND spwndActive = OldQueue->spwndActive;
+           PWND spwndFocus  = OldQueue->spwndFocus;
+           PWND spwndCapture = OldQueue->spwndCapture;
+           BOOL bForeground = (OldQueue == gpqForeground);
+
+           ASSERT(OldQueue->cThreads > GroupCount);
+
+           if (gptiForeground && IntIsInThreadGroup(Group, GroupCount, gptiForeground))
            {
               TRACE("ptiTo is now pti FG.\n");
               // MessageQueue foreground is set so switch threads.
               IntSetForegroundThread(ptiTo);
            }
-           ptiTo->MessageQueue->cThreads--;
-           TRACE("ptiTo E Share count %u\n", ptiTo->MessageQueue->cThreads);
-           ASSERT(ptiTo->MessageQueue->cThreads >= 1);
+           if (OldQueue->ptiMouse && IntIsInThreadGroup(Group, GroupCount, OldQueue->ptiMouse))
+              OldQueue->ptiMouse = ptiTo;
+           if (OldQueue->ptiKeyboard && IntIsInThreadGroup(Group, GroupCount, OldQueue->ptiKeyboard))
+              OldQueue->ptiKeyboard = ptiTo;
 
-           IntDereferenceMessageQueue(ptiTo->MessageQueue);
-
+           IntLeaveSharedQueue(ptiFrom);
            ptiFrom->MessageQueue = MsqCreateMessageQueue(ptiFrom);
-
-           if (spwndActive)
+           NewQueue = ptiFrom->MessageQueue;
+           for (i = 1; NewQueue && i < GroupCount; i++)
            {
-              if (spwndActive->head.pti == ptiFrom)
+              ASSERT(Group[i]->MessageQueue == OldQueue);
+              IntLeaveSharedQueue(Group[i]);
+              IntJoinQueue(Group[i], NewQueue);
+           }
+           TRACE("ptiTo E Share count %u\n", OldQueue->cThreads);
+           ASSERT(OldQueue->cThreads >= 1);
+
+           if (NewQueue && spwndActive)
+           {
+              if (IntIsInThreadGroup(Group, GroupCount, spwndActive->head.pti))
               {
-                 ptiFrom->MessageQueue->spwndActive = spwndActive;
-                 ptiTo->MessageQueue->spwndActive = 0;
-                 if (ptiTo->MessageQueue == gpqForeground)
+                 NewQueue->spwndActive = spwndActive;
+                 OldQueue->spwndActive = 0;
+                 if (OldQueue == gpqForeground)
                  {
                     IntSetFocusMessageQueue(NULL);
-                    IntSetFocusMessageQueue(ptiFrom->MessageQueue);
-                    IntSetForegroundThread(ptiFrom);
+                    IntSetFocusMessageQueue(NewQueue);
+                    IntSetForegroundThread(spwndActive->head.pti);
                  }
               }
            }
-           if (spwndFocus)
+           if (NewQueue && spwndFocus)
            {
-              if (spwndFocus->head.pti == ptiFrom)
+              if (IntIsInThreadGroup(Group, GroupCount, spwndFocus->head.pti))
               {
-                 ptiFrom->MessageQueue->spwndFocus = spwndFocus;
-                 ptiTo->MessageQueue->spwndFocus = 0;
+                 NewQueue->spwndFocus = spwndFocus;
+                 OldQueue->spwndFocus = 0;
               }
            }
-           if (spwndCapture && spwndCapture->head.pti == ptiFrom)
+           if (NewQueue && spwndCapture && IntIsInThreadGroup(Group, GroupCount, spwndCapture->head.pti))
            {
-              ptiFrom->MessageQueue->spwndCapture = spwndCapture;
-              ptiTo->MessageQueue->spwndCapture = NULL;
+              NewQueue->spwndCapture = spwndCapture;
+              OldQueue->spwndCapture = NULL;
            }
            if (bForeground && spwndActive &&
                (spwndActive->head.pti->TIF_flags & TIF_INCLEANUP))
            {
-              PTHREADINFO ptiLive = (spwndActive->head.pti == ptiTo) ? ptiFrom : ptiTo;
+              PTHREADINFO ptiLive = IntIsInThreadGroup(Group, GroupCount, spwndActive->head.pti) ? ptiTo : ptiFrom;
               PWND pwnd = NULL;
 
               if (!(ptiLive->TIF_flags & TIF_INCLEANUP) && ptiLive->pDeskInfo && ptiLive->pDeskInfo->spwnd)
@@ -1601,13 +1729,11 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
                  IntSetForegroundThread(ptiLive);
               }
            }
-           ptiTo->MessageQueue->iCursorLevel -= ptiFrom->iCursorLevel;
-        }
-        else
-        {
-           ERR("Detaching Threads are not associated!\n");
+           for (i = 0; i < GroupCount; i++)
+              OldQueue->iCursorLevel -= Group[i]->iCursorLevel;
         }
     }
+    if (Group != GroupBuffer) ExFreePoolWithTag(Group, USERTAG_ATTACHINFO);
     /* Note that key state, which can be ascertained by calls to the GetKeyState
        or GetKeyboardState function, is reset after a call to AttachThreadInput.
        ATM which one?

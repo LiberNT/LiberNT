@@ -22,7 +22,7 @@
 
 #pragma makedep po
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 
 STRINGTABLE
@@ -233,6 +233,9 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 #ifdef LANGUAGE_EN_US
     #include "lang/en-US.rc"
 #endif
+/* Compiled into every build: a block with no translation falls back to it */
+#include "lang/libernt-en-US.rc"
+/* TODO: translations of lang/libernt-en-US.rc */
 #ifdef LANGUAGE_ES_ES
     #include "lang/es-ES.rc"
 #endif
@@ -290,4 +293,4 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 #ifdef LANGUAGE_ZH_TW
     #include "lang/zh-TW.rc"
 #endif
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

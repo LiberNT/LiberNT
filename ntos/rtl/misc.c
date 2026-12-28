@@ -155,6 +155,71 @@ RtlInitializeSidEx(
     return STATUS_SUCCESS;
 }
 
+/* An app container counts only for a caller that asks for its kind */
+NTSTATUS
+NTAPI
+RtlCheckTokenMembershipEx(
+    _In_opt_ HANDLE TokenHandle,
+    _In_ PSID SidToCheck,
+    _In_ ULONG Flags,
+    _Out_ PBOOLEAN IsMember)
+{
+    SECURITY_SUBJECT_CONTEXT SubjectContext;
+    PSEP_LOWBOX_INFO Box;
+    PTOKEN Token;
+    ULONG Asked;
+    BOOLEAN Member;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    if (IsMember == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    *IsMember = FALSE;
+
+    if (SidToCheck == NULL || !RtlValidSid(SidToCheck) || (Flags & ~CTMF_VALID_FLAGS))
+        return STATUS_INVALID_PARAMETER;
+
+    if (TokenHandle != NULL)
+    {
+        Status = ObReferenceObjectByHandle(TokenHandle, TOKEN_QUERY, SeTokenObjectType, KernelMode, (PVOID *)&Token, NULL);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    else
+    {
+        SeCaptureSubjectContext(&SubjectContext);
+        Token = SubjectContext.ClientToken != NULL ? SubjectContext.ClientToken : SubjectContext.PrimaryToken;
+    }
+
+    if (Token->TokenType == TokenImpersonation && Token->ImpersonationLevel < SecurityImpersonation)
+    {
+        Status = STATUS_BAD_IMPERSONATION_LEVEL;
+    }
+    else
+    {
+        SepAcquireTokenLockShared(Token);
+        Box = Token->LowBoxInfo;
+        Asked = CTMF_VALID_FLAGS;
+        if (Box != NULL)
+            Asked = Flags & ((Box->Flags & SEP_LOWBOX_LPAC) ? CTMF_INCLUDE_LPAC : CTMF_VALID_FLAGS);
+        Member = Asked != 0 &&
+                 SepSidInToken(Token, SidToCheck) &&
+                 (Token->RestrictedSidCount == 0 ||
+                  SepSidInTokenEx(Token, NULL, SidToCheck, FALSE, SEP_SID_SET_RESTRICTED));
+        SepReleaseTokenLock(Token);
+        *IsMember = Member;
+    }
+
+    if (TokenHandle != NULL)
+        ObDereferenceObject(Token);
+    else
+        SeReleaseSubjectContext(&SubjectContext);
+
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 RtlCheckTokenMembership(
@@ -162,47 +227,9 @@ RtlCheckTokenMembership(
     _In_ PSID SidToCheck,
     _Out_ PBOOLEAN IsMember)
 {
-    SECURITY_SUBJECT_CONTEXT SubjectContext;
-    PACCESS_TOKEN Token;
-    BOOLEAN CapturedSubject = FALSE;
-    NTSTATUS Status = STATUS_SUCCESS;
+    PAGED_CODE();
 
-    if (IsMember == NULL || SidToCheck == NULL || !RtlValidSid(SidToCheck))
-        return STATUS_INVALID_PARAMETER;
-
-    *IsMember = FALSE;
-
-    if (TokenHandle != NULL)
-    {
-        Status = ObReferenceObjectByHandle(TokenHandle, TOKEN_QUERY, SeTokenObjectType, ExGetPreviousMode(), (PVOID *)&Token, NULL);
-        if (!NT_SUCCESS(Status))
-            return Status;
-
-        SepAcquireTokenLockShared((PTOKEN)Token);
-    }
-    else
-    {
-        SeCaptureSubjectContext(&SubjectContext);
-        SeLockSubjectContext(&SubjectContext);
-        CapturedSubject = TRUE;
-        Token = SubjectContext.ClientToken != NULL ?
-                    SubjectContext.ClientToken : SubjectContext.PrimaryToken;
-    }
-
-    *IsMember = SepSidInToken((PTOKEN)Token, SidToCheck);
-
-    if (CapturedSubject)
-    {
-        SeUnlockSubjectContext(&SubjectContext);
-        SeReleaseSubjectContext(&SubjectContext);
-    }
-    else
-    {
-        SepReleaseTokenLock((PTOKEN)Token);
-        ObDereferenceObject(Token);
-    }
-
-    return STATUS_SUCCESS;
+    return RtlCheckTokenMembershipEx(TokenHandle, SidToCheck, 0, IsMember);
 }
 
 NTSTATUS

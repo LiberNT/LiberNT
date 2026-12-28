@@ -11,7 +11,6 @@
 #define _VCRT_X86_INTRINSICS 1
 #define _VCRT_AMD64_INTRINSICS 1
 #define _INTRIN_H_
-#include <x86intrin.h>
 
 /* winnt.h includes this file before it defines the base types the declarations below use */
 typedef char CHAR;
@@ -80,6 +79,7 @@ typedef void *PVOID;
 #define _bittestandset64 HostIntrinsic_bittestandset64
 #define _bittestandreset64 HostIntrinsic_bittestandreset64
 #define _bittestandcomplement64 HostIntrinsic_bittestandcomplement64
+#define _byteswap_uint64 HostIntrinsic_byteswap_uint64
 #define __readgsbyte HostIntrinsic__readgsbyte
 #define __readgsword HostIntrinsic__readgsword
 #define __readgsdword HostIntrinsic__readgsdword
@@ -196,6 +196,7 @@ UCHAR _bittest64(LONG64 const *Base, LONG64 Bit);
 UCHAR _bittestandset64(LONG64 *Base, LONG64 Bit);
 UCHAR _bittestandreset64(LONG64 *Base, LONG64 Bit);
 UCHAR _bittestandcomplement64(LONG64 *Base, LONG64 Bit);
+ULONG64 _byteswap_uint64(ULONG64 Value);
 
 /* Barriers and plain volatile accesses */
 #define _ReadWriteBarrier() __atomic_signal_fence(__ATOMIC_SEQ_CST)
@@ -281,7 +282,6 @@ VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 #define __lzcnt64(x) ((x) ? (ULONG64)__builtin_clzll(x) : 64ULL)
 #define _byteswap_ushort(x) __builtin_bswap16(x)
 #define _byteswap_ulong(x) __builtin_bswap32(x)
-#define _byteswap_uint64(x) __builtin_bswap64(x)
 #define __umulh(a, b) ((ULONG64)(((unsigned __int128)(a) * (b)) >> 64))
 #define __mulh(a, b) ((LONG64)(((__int128)(a) * (b)) >> 64))
 #define _umul128(a, b, h) ({ unsigned __int128 _r = (unsigned __int128)(a) * (b); *(h) = (ULONG64)(_r >> 64); (ULONG64)_r; })
@@ -293,6 +293,9 @@ VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 #define __ull_rshift(Mask, Bit) ((ULONG64)(Mask) >> ((Bit) & 63))
 #define _AddressOfReturnAddress() __builtin_frame_address(0)
 #define _ReturnAddress() __builtin_return_address(0)
+#if !__has_builtin(__assume)
+#define __assume(x) ((void)0)
+#endif
 
 #ifdef _HOST_INTRIN_VOID
 #undef VOID

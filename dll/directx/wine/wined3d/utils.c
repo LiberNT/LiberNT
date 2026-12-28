@@ -32,7 +32,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WINED3D_FORMAT_FOURCC_BASE (WINED3DFMT_P010_PLANAR + 1)
 #else
 #define WINED3D_FORMAT_FOURCC_BASE (WINED3DFMT_BC7_UNORM_SRGB + 1)
@@ -94,7 +94,7 @@ static const struct wined3d_format_channels formats[] =
     {WINED3DFMT_YV12,                       0,  0,  0,  0,   0,  0,  0,  0,    1,   0,  0},
     {WINED3DFMT_NV12,                       0,  0,  0,  0,   0,  0,  0,  0,    1,   0,  0},
     {WINED3DFMT_NV12_PLANAR,                0,  0,  0,  0,   0,  0,  0,  0,    1,   0,  0},
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {WINED3DFMT_P010_PLANAR,                0,  0,  0,  0,   0,  0,  0,  0,    2,   0,  0},
 #endif
     {WINED3DFMT_DXT1,                       0,  0,  0,  0,   0,  0,  0,  0,    1,   0,  0},
@@ -727,7 +727,7 @@ static const struct
 format_plane_info[] =
 {
     {WINED3DFMT_NV12_PLANAR, {WINED3DFMT_R8_UINT, WINED3DFMT_R8G8_UINT}, 2, 2},
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {WINED3DFMT_P010_PLANAR, {WINED3DFMT_R16_UINT, WINED3DFMT_R16G16_UINT}, 2, 2},
 #endif
 };
@@ -3453,7 +3453,7 @@ static void apply_format_fixups(struct wined3d_adapter *adapter, struct wined3d_
 
         {WINED3DFMT_INTZ,                  "XXXX", FALSE, WINED3D_GL_EXT_NONE},
         {WINED3DFMT_INTZ,                  "XYZW", FALSE, WINED3D_GL_LEGACY_CONTEXT},
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* GLSL 1.30+ ignores GL_DEPTH_TEXTURE_MODE, so a legacy context needs the swizzle too */
         {WINED3DFMT_INTZ,                  "XXXX", FALSE, ARB_TEXTURE_SWIZZLE},
 #endif
@@ -4069,7 +4069,7 @@ BOOL wined3d_adapter_no3d_init_format_info(struct wined3d_adapter *adapter)
         WINED3DFMT_P8_UINT,
     };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static const enum wined3d_format_id srgb_render_targets[] =
     {
         WINED3DFMT_B8G8R8A8_UNORM_SRGB,
@@ -4093,7 +4093,7 @@ BOOL wined3d_adapter_no3d_init_format_info(struct wined3d_adapter *adapter)
 
         format->caps[WINED3D_GL_RES_TYPE_TEX_2D] |= WINED3D_FORMAT_CAP_BLIT;
         format->caps[WINED3D_GL_RES_TYPE_RB] |= WINED3D_FORMAT_CAP_BLIT;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (format->byte_count <= sizeof(DWORD) && format->red_size && format->green_size && format->blue_size)
         {
             format->caps[WINED3D_GL_RES_TYPE_TEX_2D] |= WINED3D_FORMAT_CAP_TEXTURE | WINED3D_FORMAT_CAP_FILTERING;
@@ -4106,7 +4106,7 @@ BOOL wined3d_adapter_no3d_init_format_info(struct wined3d_adapter *adapter)
 #endif
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     for (i = 0; i < ARRAY_SIZE(srgb_render_targets); ++i)
     {
         if (!(format = get_format_internal(adapter, srgb_render_targets[i])))
@@ -4244,7 +4244,7 @@ static void init_vulkan_format_info(struct wined3d_adapter *adapter, struct wine
         {WINED3DFMT_X32_TYPELESS_G8X24_UINT,    VK_FORMAT_D32_SFLOAT_S8_UINT,      },
         {WINED3DFMT_D24_UNORM_S8_UINT,          VK_FORMAT_D24_UNORM_S8_UINT,       },
         {WINED3DFMT_NV12_PLANAR,                VK_FORMAT_G8_B8R8_2PLANE_420_UNORM,},
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {WINED3DFMT_P010_PLANAR,                VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,},
 #endif
     };
@@ -4711,7 +4711,7 @@ const char *debug_d3dformat(enum wined3d_format_id format_id)
         FMT_TO_STR(WINED3DFMT_R8G8_B8G8_UNORM);
         FMT_TO_STR(WINED3DFMT_G8R8_G8B8_UNORM);
         FMT_TO_STR(WINED3DFMT_NV12_PLANAR);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FMT_TO_STR(WINED3DFMT_P010_PLANAR);
 #endif
         FMT_TO_STR(WINED3DFMT_BC1_TYPELESS);
@@ -5700,7 +5700,7 @@ static void compute_texture_matrix(const struct wined3d_matrix *matrix, uint32_t
 
 static unsigned int get_texcoord_attrib_count(const struct wined3d_vertex_declaration *decl, unsigned int index)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!decl)
         return 0;
 #endif
@@ -5755,7 +5755,7 @@ BOOL wined3d_get_primary_adapter_luid(LUID *luid)
         return FALSE;
 
     if (D3DKMTOpenAdapterFromGdiDisplayName(&open_adapter_param))
-#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
         return wined3d_get_first_wddm_adapter_luid(luid);
 #else
         return FALSE;
@@ -6196,7 +6196,7 @@ void wined3d_ffp_get_fs_settings(const struct wined3d_state *state,
             else
                 settings->op[i].color_fixup = texture->resource.format->color_fixup;
             settings->op[i].tex_type = texture->resource.gl_type;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             settings->op[i].shadow = texture->resource.gl_type == WINED3D_GL_RES_TYPE_TEX_2D
                     && (texture->resource.format_attrs & WINED3D_FORMAT_ATTR_SHADOW);
 #endif
@@ -6276,7 +6276,7 @@ void wined3d_ffp_get_fs_settings(const struct wined3d_state *state,
         }
         else
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* The vertex shader computes the EXP and EXP2 vertex fog factors. */
             settings->fog = WINED3D_FFP_PS_FOG_LINEAR;
 #else
@@ -6415,7 +6415,7 @@ void wined3d_ffp_get_vs_settings(const struct wined3d_state *state, const struct
         else if (state->extra_vs_args.pixel_fog)
         {
             settings->fog_mode = WINED3D_FFP_VS_FOG_DEPTH;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             settings->ortho_fog = state->extra_vs_args.ortho_fog;
             settings->pixel_fog = 1;
 #endif
@@ -6514,7 +6514,7 @@ void wined3d_ffp_get_vs_settings(const struct wined3d_state *state, const struct
     {
         settings->fog_mode = WINED3D_FFP_VS_FOG_DEPTH;
         settings->ortho_fog = state->extra_vs_args.ortho_fog;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         settings->pixel_fog = 1;
 #endif
     }
@@ -6524,7 +6524,7 @@ void wined3d_ffp_get_vs_settings(const struct wined3d_state *state, const struct
         settings->fog_mode = WINED3D_FFP_VS_FOG_RANGE;
     else
         settings->fog_mode = WINED3D_FFP_VS_FOG_DEPTH;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (settings->fog_mode == WINED3D_FFP_VS_FOG_RANGE || (settings->fog_mode == WINED3D_FFP_VS_FOG_DEPTH && !settings->pixel_fog))
     {
         if (state->render_states[WINED3D_RS_FOGVERTEXMODE] == WINED3D_FOG_EXP)
@@ -6721,7 +6721,7 @@ BOOL wined3d_array_reserve(void **elements, SIZE_T *capacity, SIZE_T count, SIZE
     if (new_capacity < count)
         new_capacity = count;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     old_size = *capacity * size;
     new_size = new_capacity * size;
     new_elements = realloc(*elements, new_size);
@@ -6731,7 +6731,7 @@ BOOL wined3d_array_reserve(void **elements, SIZE_T *capacity, SIZE_T count, SIZE
     if (!new_elements)
         return FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset((BYTE *)new_elements + old_size, 0, new_size - old_size);
 #endif
     *elements = new_elements;

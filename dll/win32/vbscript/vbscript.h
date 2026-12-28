@@ -16,7 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #pragma once
 #endif
 
@@ -194,7 +194,7 @@ typedef struct {
 typedef struct named_item_t {
     ScriptDisp *script_obj;
     IDispatch *disp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IDispatch *context_disp;
 #endif
     unsigned ref;
@@ -268,6 +268,9 @@ struct _script_ctx_t {
     unsigned error_loc_offset;
 
     struct list objects;
+#ifdef __LIBERNT__
+    BOOL releasing_objects;
+#endif
     struct list code_list;
     struct list named_items;
 
@@ -477,7 +480,7 @@ BOOL is_exec_local_scope(exec_ctx_t*);
 HRESULT exec_add_caller_dynamic_var(script_ctx_t*,exec_ctx_t*,const WCHAR*);
 void release_dynamic_var(dynamic_var_t*);
 named_item_t *lookup_named_item(script_ctx_t*,const WCHAR*,unsigned);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 named_item_t *lookup_context_named_item(script_ctx_t*,const WCHAR*);
 IDispatch *get_named_item_context_disp(script_ctx_t*,named_item_t*);
 #endif
@@ -489,6 +492,12 @@ HRESULT report_script_error(script_ctx_t*,vbscode_t*,unsigned,BOOL);
 void detach_global_objects(script_ctx_t*);
 HRESULT get_builtin_id(BuiltinDisp*,const WCHAR*,DISPID*);
 HRESULT array_access(SAFEARRAY *array, DISPPARAMS *dp, VARIANT **ret);
+#ifdef __LIBERNT__
+static inline BOOL is_array_in_use(const VARIANT *v)
+{
+    return V_VT(v) == (VT_ARRAY|VT_VARIANT) && V_ARRAY(v) && V_ARRAY(v)->cLocks;
+}
+#endif
 
 void release_regexp_typelib(void);
 void release_c_locale(void);

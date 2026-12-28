@@ -1189,6 +1189,68 @@ GpioCxEvtFileClose(
 
 static
 NTSTATUS
+GpioCxReadPinTable(
+    _In_ PGPIOCLX_DEVICE_CONTEXT Device,
+    _In_ PGPIOCLX_FILE_CONTEXT File,
+    _Out_writes_bytes_(Length) PUCHAR Buffer,
+    _In_ size_t Length)
+{
+    GPIO_READ_PINS_PARAMETERS Parameters;
+    NTSTATUS Status;
+
+    ASSERT(!Device->Info.Flags.FormatIoRequestsAsMasks);
+    ASSERT(File->PinCount != 0);
+    if (Device->Packet->CLIENT_ReadGpioPins == NULL)
+        return STATUS_NOT_SUPPORTED;
+
+    RtlZeroMemory(Buffer, Length);
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.BankId = File->BankId;
+    Parameters.PinNumberTable = File->Pins;
+    Parameters.PinCount = File->PinCount;
+    Parameters.Buffer = Buffer;
+    Parameters.Flags.WriteConfiguredPins = File->Mode == ConnectModeOutput;
+
+    if (!Device->Info.Flags.IndependentIoHwSupported)
+        GpioCxAcquireBankLock(Device, File->BankId);
+    Status = Device->Packet->CLIENT_ReadGpioPins(Device->Controller->Context, &Parameters);
+    if (!Device->Info.Flags.IndependentIoHwSupported)
+        GpioCxReleaseBankLock(Device, File->BankId);
+    return Status;
+}
+
+static
+NTSTATUS
+GpioCxWritePinTable(
+    _In_ PGPIOCLX_DEVICE_CONTEXT Device,
+    _In_ PGPIOCLX_FILE_CONTEXT File,
+    _In_reads_bytes_(Length) PUCHAR Buffer,
+    _In_ size_t Length)
+{
+    GPIO_WRITE_PINS_PARAMETERS Parameters;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(Length);
+    ASSERT(!Device->Info.Flags.FormatIoRequestsAsMasks);
+    ASSERT(Device->Packet->CLIENT_WriteGpioPins != NULL);
+    ASSERT(File->Mode == ConnectModeOutput);
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.BankId = File->BankId;
+    Parameters.PinNumberTable = File->Pins;
+    Parameters.PinCount = File->PinCount;
+    Parameters.Buffer = Buffer;
+
+    if (!Device->Info.Flags.IndependentIoHwSupported)
+        GpioCxAcquireBankLock(Device, File->BankId);
+    Status = Device->Packet->CLIENT_WriteGpioPins(Device->Controller->Context, &Parameters);
+    if (!Device->Info.Flags.IndependentIoHwSupported)
+        GpioCxReleaseBankLock(Device, File->BankId);
+    return Status;
+}
+
+static
+NTSTATUS
 GpioCxReadPins(
     _In_ PGPIOCLX_DEVICE_CONTEXT Device,
     _In_ PGPIOCLX_FILE_CONTEXT File,
@@ -1200,11 +1262,11 @@ GpioCxReadPins(
     ULONG Index;
     NTSTATUS Status;
 
-    if (!Device->Info.Flags.FormatIoRequestsAsMasks ||
-        Device->Packet->CLIENT_ReadGpioPinsUsingMask == NULL)
-    {
+    ASSERT(Length >= (size_t)(File->PinCount + 7) / 8);
+    if (!Device->Info.Flags.FormatIoRequestsAsMasks)
+        return GpioCxReadPinTable(Device, File, Buffer, Length);
+    if (Device->Packet->CLIENT_ReadGpioPinsUsingMask == NULL)
         return STATUS_NOT_SUPPORTED;
-    }
 
     RtlZeroMemory(&Parameters, sizeof(Parameters));
     Parameters.BankId = File->BankId;
@@ -1241,10 +1303,10 @@ GpioCxWritePins(
     ULONG Index;
     NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(Length);
-
-    if (!Device->Info.Flags.FormatIoRequestsAsMasks ||
-        Device->Packet->CLIENT_WriteGpioPinsUsingMask == NULL)
+    ASSERT(Length >= (size_t)(File->PinCount + 7) / 8);
+    if (Device->Info.Flags.FormatIoRequestsAsMasks ?
+        Device->Packet->CLIENT_WriteGpioPinsUsingMask == NULL :
+        Device->Packet->CLIENT_WriteGpioPins == NULL)
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -1259,6 +1321,9 @@ GpioCxWritePins(
         if (!NT_SUCCESS(Status))
             return Status;
     }
+
+    if (!Device->Info.Flags.FormatIoRequestsAsMasks)
+        return GpioCxWritePinTable(Device, File, Buffer, Length);
 
     RtlZeroMemory(&Parameters, sizeof(Parameters));
     Parameters.BankId = File->BankId;

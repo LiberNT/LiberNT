@@ -62,7 +62,7 @@ typedef struct
 {
     ENHMETAHEADER  *emh;
     BOOL           on_disk;   /* true if metafile is on disk */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HANDLE         file;
 #endif
 } ENHMETAFILEOBJ;
@@ -264,7 +264,7 @@ HENHMETAFILE EMF_Create_HENHMETAFILE(ENHMETAHEADER *emh, DWORD filesize, BOOL on
     HENHMETAFILE hmf;
     ENHMETAFILEOBJ *metaObj;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!emh || filesize < FIELD_OFFSET(ENHMETAHEADER, cbPixelFormat))
     {
         SetLastError(ERROR_INVALID_DATA);
@@ -294,7 +294,7 @@ HENHMETAFILE EMF_Create_HENHMETAFILE(ENHMETAHEADER *emh, DWORD filesize, BOOL on
 
     metaObj->emh = emh;
     metaObj->on_disk = on_disk;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     metaObj->file = NULL;
 #endif
 
@@ -303,7 +303,7 @@ HENHMETAFILE EMF_Create_HENHMETAFILE(ENHMETAHEADER *emh, DWORD filesize, BOOL on
     return hmf;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* A metafile recorded to disk keeps its file open for reading until it is deleted */
 VOID EMF_KeepFile( HENHMETAFILE hmf, HANDLE file )
 {
@@ -337,7 +337,7 @@ static BOOL EMF_Delete_HENHMETAFILE( HENHMETAFILE hmf )
             UnmapViewOfFile( metaObj->emh );
         else
             HeapFree( GetProcessHeap(), 0, metaObj->emh );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (metaObj->file) CloseHandle( metaObj->file );
 #endif
         HeapFree( GetProcessHeap(), 0, metaObj );
@@ -465,7 +465,7 @@ UINT WINAPI GetEnhMetaFileHeader(
     size = emh->nSize;
     if (!buf) return size;
     size = min(size, bufsize);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     size = min(size, emh->nBytes);
 #endif
     memmove(buf, emh, size);
@@ -473,7 +473,7 @@ UINT WINAPI GetEnhMetaFileHeader(
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL EMF_HasDescription( const ENHMETAHEADER *emh )
 {
     DWORD size = min(emh->nSize, emh->nBytes);
@@ -499,7 +499,7 @@ UINT WINAPI GetEnhMetaFileDescriptionA(
 
      if(!emh) return FALSE;
      if(emh->nDescription == 0 || emh->offDescription == 0) return 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
      if(!EMF_HasDescription(emh)) return GDI_ERROR;
 #endif
      descrW = (WCHAR *) ((char *) emh + emh->offDescription);
@@ -532,7 +532,7 @@ UINT WINAPI GetEnhMetaFileDescriptionW(
 
      if(!emh) return FALSE;
      if(emh->nDescription == 0 || emh->offDescription == 0) return 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
      if(!EMF_HasDescription(emh)) return GDI_ERROR;
 #endif
      if (!buf || !size ) return emh->nDescription;
@@ -550,7 +550,7 @@ HENHMETAFILE WINAPI SetEnhMetaFileBits(UINT bufsize, const BYTE *buf)
 {
     ENHMETAHEADER *emh = HeapAlloc( GetProcessHeap(), 0, bufsize );
     HENHMETAFILE hmf;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!emh) return 0;
 #endif
     memmove(emh, buf, bufsize);
@@ -817,7 +817,7 @@ static BOOL emr_produces_output(int type)
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Whether count items of the given size, offset bytes behind its start, are part of the record */
 static BOOL emr_holds( const ENHMETARECORD *mr, ULONGLONG offset, ULONGLONG count, DWORD size )
 {
@@ -1139,7 +1139,7 @@ BOOL WINAPI PlayEnhMetaFileRecord(
         hdc, handletable, mr, handles);
   if (!mr) return FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!emr_is_whole( mr ) || !emr_is_usable( mr, handles ))
   {
       WARN("record %s of %u bytes does not fit together\n", get_emr_name(mr->iType), mr->nSize);
@@ -1662,14 +1662,14 @@ BOOL WINAPI PlayEnhMetaFileRecord(
     case EMR_EXTSELECTCLIPRGN:
       {
 	const EMREXTSELECTCLIPRGN *lpRgn = (const EMREXTSELECTCLIPRGN *)mr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	const RGNDATA *pRgnData = (const RGNDATA *)lpRgn->RgnData;
 	DWORD dwSize = sizeof(RGNDATAHEADER) + pRgnData->rdh.nCount * sizeof(RECT);
 #endif
 	HRGN hRgn = 0;
 
         if (mr->nSize >= sizeof(*lpRgn) + sizeof(RGNDATAHEADER))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             hRgn = ExtCreateRegion( &info->init_transform, dwSize, pRgnData );
 #else
             hRgn = ExtCreateRegion( &info->init_transform, 0, (const RGNDATA *)lpRgn->RgnData );
@@ -2043,7 +2043,7 @@ BOOL WINAPI PlayEnhMetaFileRecord(
     case EMR_SETMITERLIMIT:
       {
         const EMRSETMITERLIMIT *lpSetMiterLimit = (const EMRSETMITERLIMIT *)mr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* The limit is stored as an integer */
         SetMiterLimit( hdc, (FLOAT)*(const DWORD *)&lpSetMiterLimit->eMiterLimit, NULL );
 #else
@@ -2353,7 +2353,7 @@ BOOL WINAPI PlayEnhMetaFileRecord(
             SetWorldTransform(hdcSrc, &pAlphaBlend->xformSrc);
 
             hBmp = CreateDIBSection(hdc, pbi, pAlphaBlend->iUsageSrc, &bits, NULL, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!hBmp)
             {
                 DeleteDC(hdcSrc);
@@ -2401,7 +2401,7 @@ BOOL WINAPI PlayEnhMetaFileRecord(
 	SelectObject(hdcSrc, hBrushOld);
 	DeleteObject(hBrush);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	hBmpMask = NULL;
 	if (pMaskBlt->offBmiMask)
 	{
@@ -2411,11 +2411,11 @@ BOOL WINAPI PlayEnhMetaFileRecord(
 	             1, 1, NULL);
 	SetDIBits(hdc, hBmpMask, 0, pbi->bmiHeader.biHeight,
 	  (const BYTE *)mr + pMaskBlt->offBitsMask, pbi, pMaskBlt->iUsageMask);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	}
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	hBmp = NULL;
 	if (pMaskBlt->offBmiSrc)
 	{
@@ -2423,7 +2423,7 @@ BOOL WINAPI PlayEnhMetaFileRecord(
 	pbi = (const BITMAPINFO *)((const BYTE *)mr + pMaskBlt->offBmiSrc);
 	hBmp = CreateDIBitmap(hdc, (const BITMAPINFOHEADER *)pbi, CBM_INIT,
 			      (const BYTE *)mr + pMaskBlt->offBitsSrc, pbi, pMaskBlt->iUsageSrc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	}
 #endif
 	hBmpOld = SelectObject(hdcSrc, hBmp);
@@ -2470,7 +2470,7 @@ BOOL WINAPI PlayEnhMetaFileRecord(
 	SelectObject(hdcSrc, hBrushOld);
 	DeleteObject(hBrush);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	hBmpMask = NULL;
 	if (pPlgBlt->offBmiMask)
 	{
@@ -2480,11 +2480,11 @@ BOOL WINAPI PlayEnhMetaFileRecord(
 	             1, 1, NULL);
 	SetDIBits(hdc, hBmpMask, 0, pbi->bmiHeader.biHeight,
 	  (const BYTE *)mr + pPlgBlt->offBitsMask, pbi, pPlgBlt->iUsageMask);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	}
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	hBmp = NULL;
 	if (pPlgBlt->offBmiSrc)
 	{
@@ -2492,7 +2492,7 @@ BOOL WINAPI PlayEnhMetaFileRecord(
 	pbi = (const BITMAPINFO *)((const BYTE *)mr + pPlgBlt->offBmiSrc);
 	hBmp = CreateDIBitmap(hdc, (const BITMAPINFOHEADER *)pbi, CBM_INIT,
 			      (const BYTE *)mr + pPlgBlt->offBitsSrc, pbi, pPlgBlt->iUsageSrc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	}
 #endif
 	hBmpOld = SelectObject(hdcSrc, hBmp);
@@ -2923,12 +2923,12 @@ BOOL WINAPI EnumEnhMetaFile(
             offset + emr->nSize > emh->nBytes)
         {
             WARN("record truncated\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ret = FALSE;
 #endif
             break;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (emr->nSize < sizeof(EMR) || (emr->nSize & 3))
         {
             WARN("record of %u bytes\n", emr->nSize);
@@ -2991,7 +2991,7 @@ static INT CALLBACK EMF_PlayEnhMetaFileCallback(HDC hdc, HANDLETABLE *ht,
 						const ENHMETARECORD *emr,
 						INT handles, LPARAM data)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (PlayEnhMetaFileRecord(hdc, ht, emr, handles)) return TRUE;
     *(BOOL *)data = FALSE;
     return emr_is_whole( emr );
@@ -3016,7 +3016,7 @@ BOOL WINAPI PlayEnhMetaFile(
        const RECT *lpRect /* [in] rectangle to place metafile inside */
       )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL ret = TRUE;
 
     return EnumEnhMetaFile(hdc, hmf, EMF_PlayEnhMetaFileCallback, &ret, lpRect) && ret;
@@ -3136,7 +3136,7 @@ typedef struct tagEMF_PaletteCopy
  *
  * NOTE: To be used by GetEnhMetaFilePaletteEntries only!
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static INT CALLBACK cbEnhPaletteCopy( HDC a,
                                HANDLETABLE *b,
                                const ENHMETARECORD *lpEMR,
@@ -3196,7 +3196,7 @@ UINT WINAPI GetEnhMetaFilePaletteEntries( HENHMETAFILE hEmf,
 					  LPPALETTEENTRY lpPe )
 {
   ENHMETAHEADER* enhHeader = EMF_GetEnhMetaHeader( hEmf );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   EMF_palette palette;
 #else
   EMF_PaletteCopy infoForCallBack;
@@ -3210,7 +3210,7 @@ UINT WINAPI GetEnhMetaFilePaletteEntries( HENHMETAFILE hEmf,
      this metafile. */
   if ( enhHeader->nPalEntries == 0 ) return 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   /* The header says how many there are, and the last record where */
   palette.count = enhHeader->nPalEntries;
   palette.entries = NULL;
