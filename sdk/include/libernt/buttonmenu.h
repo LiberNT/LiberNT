@@ -105,7 +105,6 @@ LntSkipButtonPress(const RECT *Button)
 
     for (i = 0; i < ARRAYSIZE(Presses); i++)
     {
-        const INT Key = (i == 0) == !GetSystemMetrics(SM_SWAPBUTTON) ? VK_LBUTTON : VK_RBUTTON;
         UINT Release = 0;
         HWND Target = NULL;
         HHOOK Old;
@@ -128,23 +127,6 @@ LntSkipButtonPress(const RECT *Button)
         }
         if (!Target)
             continue;
-        while (GetAsyncKeyState(Key) < 0)
-        {
-            MsgWaitForMultipleObjects(0, NULL, FALSE, 20, QS_ALLINPUT);
-            while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-            {
-                if (Msg.message == WM_QUIT)
-                {
-                    PostQuitMessage((INT)Msg.wParam);
-                    return;
-                }
-                if (Msg.message == Release && Msg.hwnd == Target)
-                    return;
-                TranslateMessage(&Msg);
-                DispatchMessageW(&Msg);
-            }
-        }
-        /* The button is up, so its release is queued */
         Old = (HHOOK)InterlockedExchangePointer((PVOID *)&Skipped->Hook, NULL);
         if (Old)
             UnhookWindowsHookEx(Old);
