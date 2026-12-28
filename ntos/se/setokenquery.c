@@ -1032,21 +1032,6 @@ SeGetTokenControlInformation(
     SepReleaseTokenLock(Token);
 }
 
-BOOLEAN
-NTAPI
-SeSecurityAttributePresent(
-    _In_ PACCESS_TOKEN Token,
-    _In_ PUNICODE_STRING AttributeName,
-    _In_ ULONG SidSet)
-{
-    UNREFERENCED_PARAMETER(Token);
-    UNREFERENCED_PARAMETER(AttributeName);
-    UNREFERENCED_PARAMETER(SidSet);
-
-    /* TODO: what SidSet selects is not known, so no attribute is reported as present */
-    return FALSE;
-}
-
 /*
  * Reads one thing out of a token into room the kernel takes for the caller,
  * which is how a driver asks without having to measure first.
