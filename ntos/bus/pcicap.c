@@ -108,6 +108,13 @@ LbpMoveControls(PBUS_DEVICE Device, BOOLEAN Restore)
     ASSERT(Count <= RTL_NUMBER_OF(Idle->Controls));
     for (I = 0; I < Count; ++I)
     {
+        if (Restore && Offsets[I] == FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, LinkControl) && LbpPhysicalLink(Device))
+        {
+            if (!Device->RestoreLink)
+                Device->SavedLink = Idle->Controls[I];
+            Device->RestoreLink = TRUE;
+            continue;
+        }
         if (Idle->Express + Offsets[I] > sizeof(PCI_COMMON_CONFIG) - sizeof(USHORT) ||
             !LbpConfig(Device, Idle->Express + Offsets[I], &Idle->Controls[I], sizeof(USHORT), Restore))
             return FALSE;
@@ -521,6 +528,8 @@ LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION A
         LbpPowerPme(Device, TRUE);
     ASSERT(!NT_SUCCESS(Status) || State != PowerDeviceD0 || (!Device->Idle.Saved && !Device->PowerLost));
     KeReleaseMutex(&Device->Lock, FALSE);
+    if (NT_SUCCESS(Status) && State == PowerDeviceD0 && LbpPhysicalLink(Device))
+        LbpUpdateLinkPower(Device);
     return Status;
 }
 
@@ -542,6 +551,8 @@ LbpSetFunctionSystem(PBUS_DEVICE Device, SYSTEM_POWER_STATE State)
     else if (State >= PowerSystemSleeping2 && State <= PowerSystemHibernate)
         LbpHoldFunction(Device);
     KeReleaseMutex(&Device->Lock, FALSE);
+    if (NT_SUCCESS(Status) && State == PowerSystemWorking && LbpPhysicalLink(Device))
+        LbpUpdateLinkPower(Device);
     return Status;
 }
 

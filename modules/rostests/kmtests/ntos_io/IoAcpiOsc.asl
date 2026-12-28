@@ -78,6 +78,7 @@ DefinitionBlock ("", "SSDT", 2, "LBRNT0", "OSCTEST", 1)
                     CreateDWordField (OLOG, Local0 + 12, CTRL)
                     CreateDWordField (Arg3, 8, CDW3)
                     CTRL = CDW3
+                    If (Arg4 == 1 && (CDW2 & 0x16) != 0x16) { CDW3 &= 0x1C CDW1 |= 0x10 }
                     If (Arg4 == 2 && CDW3) { CDW3 = Zero CDW1 |= 0x10 }
                     If (Arg4 == 3) { CDW1 |= 2 }
                     If (Arg4 == 7) { CDW3 &= 0x14 CDW1 |= 0x10 }

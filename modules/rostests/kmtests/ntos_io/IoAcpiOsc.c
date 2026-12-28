@@ -137,6 +137,18 @@ CheckRootControl(UCHAR Mode, BOOLEAN Present)
                     ok(!Port->RootControl.PMEInterruptEnable, "Root Control %x\n", Port->RootControl.AsUSHORT);
                     if (Mode)
                     {
+                        static const DEVPROPKEY DeviceType = {{0x3ab22e31, 0x8264, 0x4b4e, {0x9a, 0xf5, 0xa8, 0xd2, 0xd8, 0xe3, 0x3e, 0x62}}, 1};
+                        ULONG Kind = MAXULONG;
+                        DEVPROPTYPE Type;
+
+                        Status = IoGetDevicePropertyData(Device, &DeviceType, LOCALE_NEUTRAL, 0, sizeof(Kind), &Kind, &Length, &Type);
+                        ok_eq_hex(Status, STATUS_SUCCESS);
+                        if (NT_SUCCESS(Status))
+                        {
+                            ok_eq_ulong(Type, (DEVPROPTYPE)DEVPROP_TYPE_UINT32);
+                            ok_eq_ulong(Length, (ULONG)sizeof(Kind));
+                            ok_eq_ulong(Kind, Mode == 1 ? 8UL : 13UL);
+                        }
                         ok(Port->ExpressCapabilities.SlotImplemented && Port->SlotCapabilities.HotPlugCapable, "Slot %lx\n", Port->SlotCapabilities.AsULONG);
                         ok(Port->SlotControl.HotPlugInterruptEnable == (Mode == 1), "Interrupt enable %x\n", Port->SlotControl.AsUSHORT);
                         ok(Port->SlotControl.PresenceDetectEnable == (Mode == 1), "Presence enable %x\n", Port->SlotControl.AsUSHORT);
@@ -276,7 +288,7 @@ START_TEST(IoAcpiOsc)
         {
             OSC_CALL *Call = &Log[I].Call[J];
 
-            Support = I ? (Full ? 0x1f : 0x11) : (Full ? 0x2cde75 : 0x804);
+            Support = I ? (Full ? 0x1f : 0x17) : (Full ? 0x2cde75 : 0x804);
             Control = I ? (Full ? 0x9d : 0x1d) : 0;
             if (J)
                 Control &= Granted[I];

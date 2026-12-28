@@ -153,6 +153,13 @@ typedef struct _BUS_WINDOW
     ULONGLONG Length, Alignment, Maximum;
 } BUS_WINDOW, *PBUS_WINDOW;
 
+typedef struct _BUS_LINK_LIMIT
+{
+    ULONG L1Us;
+    UCHAR L0s;
+    BOOLEAN Endpoint, Blocked, Held, Online;
+} BUS_LINK_LIMIT;
+
 struct _BUS_DEVICE
 {
     PDEVICE_OBJECT Self, Lower, Physical;
@@ -177,6 +184,9 @@ struct _BUS_DEVICE
     PBUS_POWER_SET Power, Retiring;
     DEVICE_POWER_STATE PowerState;
     BUS_FUNCTION_POWER Idle;
+    BUS_LINK_LIMIT LinkLimit;
+    USHORT SavedLink;
+    BOOLEAN RestoreLink, RetrainLink;
     BUS_WAKE Wake;
     USHORT PowerAbility; /* The PMC register, 0 without the capability */
     BOOLEAN PowerLost, Quiet;
@@ -284,6 +294,21 @@ NTSTATUS LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER
 NTSTATUS LbpSetFunctionSystem(PBUS_DEVICE Device, SYSTEM_POWER_STATE State);
 VOID LbpAddWindows(PBUS_DEVICE Device, PCM_PARTIAL_RESOURCE_LIST List);
 VOID LbpInitializeBusList(VOID);
+VOID LbpUpdateLinkPower(PBUS_DEVICE Device);
+
+FORCEINLINE BOOLEAN
+LbpLinkPort(PBUS_DEVICE Device)
+{
+    return Device && (Device->Wake.ExpressType == PciExpressRootPort || Device->Wake.ExpressType == PciExpressDownstreamSwitchPort);
+}
+
+FORCEINLINE BOOLEAN
+LbpPhysicalLink(PBUS_DEVICE Device)
+{
+    return Device->NativeExpress && Device->Parent && Device->Parent->NativeExpress &&
+           (LbpLinkPort(Device) || LbpLinkPort(Device->Bridge));
+}
+
 VOID LbpListBus(PBUS_DEVICE Bus, BOOLEAN Listed);
 ULONG LbpReadRom(PBUS_DEVICE Device, PVOID Buffer, ULONG Offset, ULONG Length);
 NTSTATUS LbpQueryFunction(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
@@ -371,6 +396,7 @@ VOID LbpInitializeWake(VOID);
 VOID LbpCreateWake(PBUS_DEVICE Device);
 VOID LbpStartWake(PBUS_DEVICE Device);
 VOID LbpStopWake(PBUS_DEVICE Device);
+BOOLEAN LbpWakeStopped(PBUS_DEVICE Device);
 VOID LbpResetWake(PBUS_DEVICE Device);
 VOID LbpQueryPower(PBUS_DEVICE Device, PDEVICE_CAPABILITIES Caps);
 NTSTATUS LbpWaitWake(PBUS_DEVICE Device, PIRP Irp);

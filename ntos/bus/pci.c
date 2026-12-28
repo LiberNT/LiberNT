@@ -638,6 +638,8 @@ LbpRefreshPci(PBUS_DEVICE Bus)
     Last = Bus->Children.Blink;
     if (!NT_SUCCESS(LbpScanPci(Bus)))
         DPRINT1("PCI: not every device on bus %02lx could be added\n", Bus->BusNumber);
+    if (Last->Flink != &Bus->Children)
+        Bus->HotPlugged = Bus->Bridge && ReadAcquire(&Bus->Bridge->NativeSlot);
     if (Bus->Bridge && Last == &Bus->Children && !IsListEmpty(&Bus->Children))
     {
         PBUS_DEVICE Port = Bus->Bridge;

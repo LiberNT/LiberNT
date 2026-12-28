@@ -67,7 +67,10 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "FAULTDEV", 1)
             {
                 CALL++
                 CreateDWordField (Arg3, 0, STAT)
+                CreateDWordField (Arg3, 4, SUPP)
                 CreateDWordField (Arg3, 8, CTRL)
+                If (MODE == 20 && (SUPP & 0x16) != 0x16) { CTRL &= 0x1C STAT |= 0x10 }
+                If (MODE == 21) { CTRL &= 0x1C STAT |= 0x10 }
                 If (MODE == 1) { CTRL = Zero STAT |= 0x10 }
                 If (MODE == 2) { STAT |= 2 }
                 If (MODE == 3) { Return (Buffer (8) {}) }

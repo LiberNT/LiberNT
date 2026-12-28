@@ -20,12 +20,15 @@ static const GUID LbpQuietLinkInterface = {0x146cd41c, 0xdae3, 0x4437, {0x8a, 0x
 static LIST_ENTRY LbpPciBuses;
 static KMUTEX LbpPciBusLock;
 
+#include "linkpower.inl"
+
 VOID
 LbpInitializeBusList(VOID)
 {
     PAGED_CODE();
     InitializeListHead(&LbpPciBuses);
     KeInitializeMutex(&LbpPciBusLock, 0);
+    LbpWatchLinkPower();
 }
 
 /* The link of a bus device is free: only the children of a bus are on a list otherwise */
@@ -364,6 +367,8 @@ LbpExitQuietLink(PVOID Context)
     if (Bus->QuietOwner == Device)
         Status = LbpFreeLink(Bus);
     KeReleaseMutex(&Bus->Lock, FALSE);
+    if (NT_SUCCESS(Status) && Device->NativeExpress)
+        LbpUpdateLinkPower(Device);
     return Status;
 }
 
@@ -457,6 +462,8 @@ LbpReset(PVOID Context, DEVICE_RESET_TYPE Type, ULONG Flags, PVOID Options)
     KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
     Status = LbpResetFunction(Device);
     KeReleaseMutex(&Device->Lock, FALSE);
+    if (NT_SUCCESS(Status) && Device->NativeExpress)
+        LbpUpdateLinkPower(Device);
     if (Parameters && Parameters->Size >= sizeof(*Parameters) && Parameters->DeviceResetCompletion)
         Parameters->DeviceResetCompletion(Status, Parameters->CompletionContext);
     return Status;

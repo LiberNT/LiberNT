@@ -1268,6 +1268,19 @@ LbpStopWake(PBUS_DEVICE Device)
     }
 }
 
+BOOLEAN
+LbpWakeStopped(PBUS_DEVICE Device)
+{
+    BOOLEAN Stopped;
+    KIRQL Irql;
+
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    KeAcquireSpinLock(&LbpWakeLock, &Irql);
+    Stopped = Device->Wake.Removed;
+    KeReleaseSpinLock(&LbpWakeLock, Irql);
+    return Stopped;
+}
+
 VOID
 LbpStartWake(PBUS_DEVICE Device)
 {

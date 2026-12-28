@@ -537,6 +537,7 @@ TestSlotBounce(VOID)
     Bridge.SlotBlocked = FALSE;
     Retries = 3;
     HOST_CHECK(Relations() == 1);
+    HOST_CHECK(Bus.HotPlugged);
     HOST_CHECK(!Retries && Delays == 3);
     Retries = Delays = 0;
     StopBus();

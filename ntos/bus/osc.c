@@ -84,8 +84,8 @@ LbpPciOsc(AML_CONTEXT *Context, AML_NODE *Node, HAL_ACPI_PCI_OSC_INFO *Osc)
 
     Osc->Evaluated = TRUE;
     /* TODO: Support bit 3 needs configuration access to every segment. */
-    /* TODO: Some firmware withholds hot plug until we manage ASPM and clock PM and can set support bits 1 and 2. */
-    Osc->SupportSet = HAL_ACPI_OSC_SUPPORT_EXTENDED_CONFIG | HAL_ACPI_OSC_SUPPORT_MSI;
+    Osc->SupportSet = HAL_ACPI_OSC_SUPPORT_EXTENDED_CONFIG | HAL_ACPI_OSC_SUPPORT_ASPM |
+                      HAL_ACPI_OSC_SUPPORT_CLOCK_POWER | HAL_ACPI_OSC_SUPPORT_MSI;
     /* TODO: Control bit 1 needs the standard hot plug controller. */
     /* TODO: Control bit 5 needs latency tolerance reporting. */
     /* TODO: Control bit 7 needs downstream port containment. */

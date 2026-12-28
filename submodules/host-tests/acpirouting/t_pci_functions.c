@@ -22,6 +22,7 @@
 #define ROM_SIZE 0x20000
 #define RANGE 0xF0000000
 
+HAL_DISPATCH HalDispatchTable;
 static BUS_DEVICE Bus, Port, Devices[FUNCTIONS];
 static UCHAR Space[FUNCTIONS][256];
 static UCHAR Rom[ROM_SIZE];

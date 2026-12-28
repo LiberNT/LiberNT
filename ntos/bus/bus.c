@@ -1255,13 +1255,19 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
             Forward = TRUE;
         }
         else if (Stack->MinorFunction == IRP_MN_START_DEVICE)
+        {
             Status = LbpStart(Device, Irp);
+            if (NT_SUCCESS(Status) && Device->Pci)
+                LbpUpdateLinkPower(Device);
+        }
         else if (!Device->Fdo)
             Status = LbpPdo(Device, Irp, Stack);
         else if (Stack->MinorFunction == IRP_MN_QUERY_DEVICE_RELATIONS &&
                  Stack->Parameters.QueryDeviceRelations.Type == BusRelations)
         {
             Status = LbpRelations(Device, Irp, BusRelations);
+            if (NT_SUCCESS(Status) && Device->Pci)
+                LbpUpdateLinkPower(Device);
             Forward = NT_SUCCESS(Status);
             if (Forward)
                 Irp->IoStatus.Status = Status;

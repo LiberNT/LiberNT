@@ -164,6 +164,8 @@ CheckOsc(VOID)
         {2, 0, 21, 21, FALSE},
         {2, 16, 29, 21, FALSE},
         {2, 0, 0, 0, FALSE},
+        {2, 0, 29, 29, FALSE},
+        {2, 16, 0, 0, FALSE},
     };
     AML_NODE *Mode = Firmware("\\_SB.PCIF.MODE"), *Calls = Firmware("\\_SB.PCIF.CALL");
     ULONG I;
@@ -176,7 +178,7 @@ CheckOsc(VOID)
         Calls->Value.Number = 0;
         HOST_CHECK(Scan() == STATUS_SUCCESS && RootCount == 2);
         HOST_CHECK(!Roots[0].Osc.Evaluated && !Roots[0].Osc.ControlGranted);
-        HOST_CHECK(Osc->Evaluated && Osc->SupportSet == 0x11);
+        HOST_CHECK(Osc->Evaluated && Osc->SupportSet == 0x17);
         HOST_CHECK(Osc->Failed == Cases[I].Failed);
         HOST_CHECK(Osc->StatusFlags == Cases[I].Status);
         HOST_CHECK(Osc->ControlRequest == Cases[I].Requested);
