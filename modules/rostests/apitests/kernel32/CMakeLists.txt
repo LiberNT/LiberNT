@@ -322,6 +322,7 @@ list(APPEND SOURCE
     ThreadPreferredUILanguages.c
     LocaleDisplayName.c
     ProcessPowerThrottling.c
+    TimerPeriodRequests.c
     TimerResolutionSleep.c
     ThreadContextInCallback.c
     TransactedFileApis.c
