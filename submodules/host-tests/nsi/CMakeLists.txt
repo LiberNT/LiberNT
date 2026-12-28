@@ -3,8 +3,6 @@
 # PURPOSE:     Network store interface host-test build configuration
 # COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME nsi.luid_to_index COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/luid-to-index-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-endif()
+host_c_test(NAME nsi.luid_to_index SOURCE luid_to_index.c COMPONENT nsi
+    DEFINES _POSIX_C_SOURCE=200809L
+    SOURCES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/uuid/npi_moduleid.c)
