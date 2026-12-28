@@ -51,7 +51,8 @@ static const MI_ARCH_DESCRIPTOR MiArchDescriptor =
     FALSE,
     MI_I386_DIRECT_PAGES,
     FALSE,
-    MI_I386_SESSION_TOP_ENTRIES
+    MI_I386_SESSION_TOP_ENTRIES,
+    .RecursiveMapBase = MI_I386_SELF_BASE
 };
 
 const MI_ARCH_DESCRIPTOR *

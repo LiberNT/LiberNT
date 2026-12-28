@@ -1,13 +1,13 @@
+/*
+ * PROJECT:     LiberNT TCP/IP protocol driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Map the transport spin lock names to kernel primitives
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 #pragma once
 
-extern KIRQL TcpipGetCurrentIrql(VOID);
-extern VOID TcpipInitializeSpinLock( PKSPIN_LOCK SpinLock );
-extern VOID TcpipAcquireSpinLock( PKSPIN_LOCK SpinLock, PKIRQL Irql );
-extern VOID TcpipReleaseSpinLock( PKSPIN_LOCK SpinLock, KIRQL Irql );
-extern VOID TcpipAcquireSpinLockAtDpcLevel( PKSPIN_LOCK SpinLock );
-extern VOID TcpipReleaseSpinLockFromDpcLevel( PKSPIN_LOCK SpinLock );
-extern VOID TcpipInterlockedInsertTailList( PLIST_ENTRY ListHead,
-					    PLIST_ENTRY Item,
-					    PKSPIN_LOCK Lock );
-extern VOID TcpipAcquireFastMutex( PFAST_MUTEX Mutex );
-extern VOID TcpipReleaseFastMutex( PFAST_MUTEX Mutex );
+#define TcpipAcquireSpinLock KeAcquireSpinLock
+#define TcpipReleaseSpinLock KeReleaseSpinLock
+#define TcpipAcquireSpinLockAtDpcLevel KeAcquireSpinLockAtDpcLevel
+#define TcpipReleaseSpinLockFromDpcLevel KeReleaseSpinLockFromDpcLevel

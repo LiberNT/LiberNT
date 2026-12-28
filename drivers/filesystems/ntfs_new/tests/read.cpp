@@ -227,7 +227,8 @@ enum class ReadChange
     DismountingBeforeStamp,
     DismountBeforeStamp,
     DismountBeforeMap,
-    DismountAfterPost
+    DismountAfterPost,
+    SizeNotWritten
 };
 
 static BOOLEAN *PendingStamp;
@@ -239,6 +240,8 @@ static int RefreshCalls;
 static int CopyReadCalls;
 static int GetAttributeCalls;
 static NTSTATUS DurableStatus = STATUS_SUCCESS;
+static int PersistSizeCalls;
+static NTSTATUS PersistSizeStatus = STATUS_SUCCESS;
 static PDEVICE_OBJECT WorkDevice;
 static PIO_WORKITEM_ROUTINE WorkRoutine;
 static PVOID WorkContext;
@@ -354,7 +357,7 @@ static void IoQueueWorkItem(PIO_WORKITEM Item, PIO_WORKITEM_ROUTINE Routine, int
     WorkContext = Context;
 }
 static void IoMarkIrpPending(PIRP Irp) { Irp->Pending = true; }
-static BOOLEAN IoIsOperationSynchronous(PIRP) { return FALSE; }
+static BOOLEAN IoIsOperationSynchronous(PIRP Irp) { return BooleanFlagOn(Irp->Current.FileObject->Flags, FO_SYNCHRONOUS_IO) != 0; }
 static void IoCompleteRequest(PIRP Irp, int)
 {
     ++Irp->Completions;
@@ -390,6 +393,11 @@ static NTSTATUS NtfsRefreshDirectoryRecord(PVolumeContextBlock, PFileContextBloc
 {
     ++RefreshCalls;
     return STATUS_SUCCESS;
+}
+static NTSTATUS NtfsPersistPendingSize(PVolumeContextBlock, PFileContextBlock, BOOLEAN)
+{
+    ++PersistSizeCalls;
+    return PersistSizeStatus;
 }
 static NTSTATUS NtfsForwardVolumeIo(PVolumeContextBlock, PFileContextBlock, PIRP, BOOLEAN) { return STATUS_INVALID_DEVICE_REQUEST; }
 static BOOLEAN NtfsPagingFileIo(PVolumeContextBlock, PFileContextBlock, PIRP, BOOLEAN, NTSTATUS*) { return FALSE; }
@@ -585,6 +593,12 @@ static void RunFailedDirectRead(ReadChange Change)
     Irp.Current.Parameters.Read.ByteOffset.QuadPart = 0;
 
     RefreshCalls = 0;
+    PersistSizeCalls = 0;
+    if (Change == ReadChange::SizeNotWritten)
+    {
+        Object.Flags |= FO_SYNCHRONOUS_IO;
+        PersistSizeStatus = STATUS_DATA_ERROR;
+    }
     if (Change == ReadChange::DismountBeforeMap)
         ChangeOnMetadata = &Volume.Dismounted;
     if (Change == ReadChange::DismountOnAcquire)
@@ -613,6 +627,13 @@ static void RunFailedDirectRead(ReadChange Change)
             WorkRoutine(WorkDevice, WorkContext);
         Check(!WorkItem && GetAttributeCalls == Calls && Irp.IoStatus.Status == STATUS_VOLUME_DISMOUNTED,
               "posted read did not stop on dismount");
+    }
+    else if (Change == ReadChange::SizeNotWritten)
+    {
+        PersistSizeStatus = STATUS_SUCCESS;
+        Check(PersistSizeCalls == 1 && !GetAttributeCalls, "direct read went on without the size on the disk");
+        Check(!Irp.Pending && Status == STATUS_DATA_ERROR && Irp.IoStatus.Status == Status,
+              "direct read lost the error of the size");
     }
     else
     {
@@ -652,6 +673,7 @@ int main()
     RunFailedDirectRead(ReadChange::DismountOnAcquire);
     RunFailedDirectRead(ReadChange::DismountBeforeMap);
     RunFailedDirectRead(ReadChange::DismountAfterPost);
+    RunFailedDirectRead(ReadChange::SizeNotWritten);
     DurableStatus = STATUS_FILE_CORRUPT_ERROR;
     RunRead(STATUS_FILE_CORRUPT_ERROR, 0, 0);
     RunFailedDirectRead(ReadChange::None);

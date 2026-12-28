@@ -1835,6 +1835,18 @@ DwmpDxGetWindowGpuSurface(HWND Window,
     return E_PENDING;
 }
 
+/* S_OK when the caller has to draw the next frame into the window with GDI */
+HRESULT WINAPI
+DwmpDxBeginDirectPresent(HWND Window)
+{
+    DWM_DX_SURFACE_EXCHANGE Exchange = {0};
+
+    Exchange.StructSize = sizeof(Exchange);
+    Exchange.Action = DWM_DX_SURFACE_DIRECT;
+    Exchange.Window = (ULONG_PTR)Window;
+    return NT_SUCCESS((NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE)) ? S_OK : S_FALSE;
+}
+
 HRESULT WINAPI
 DwmpDxPublishWindowGpuSurface(HWND Window)
 {

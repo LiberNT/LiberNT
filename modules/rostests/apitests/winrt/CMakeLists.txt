@@ -3,6 +3,7 @@ list(APPEND SOURCE
     AnalyticsInfo.c
     AppInstallManager.c
     Calendar.c
+    CodecQuery.c
     CoreApplication.c
     DateTimeFormatting.c
     DesignMode.c
@@ -32,8 +33,9 @@ list(APPEND SOURCE
     testlist.c)
 
 add_executable(winrt_apitest ${SOURCE})
-target_link_libraries(winrt_apitest uuid)
+target_link_libraries(winrt_apitest uuid mfuuid)
 set_module_type(winrt_apitest win32cui)
 add_importlibs(winrt_apitest wintypes combase ole32 shell32 advapi32 user32 gdi32 ws2_32 msvcrt kernel32)
+add_delay_importlibs(winrt_apitest mfplat)
 add_dependencies(winrt_apitest psdk)
 add_rostests_file(TARGET winrt_apitest)

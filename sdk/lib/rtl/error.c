@@ -22,6 +22,12 @@
 
 #include <rtl.h>
 
+#ifndef _WIN64
+#define EXPLICIT_64BIT
+#include <ndk/peb_teb.h>
+#undef EXPLICIT_64BIT
+#endif
+
 #define NDEBUG
 #include <debug.h>
 
@@ -183,6 +189,18 @@ RtlMapSecurityErrorToNtStatus(IN ULONG SecurityError)
     return STATUS_NOT_IMPLEMENTED;
 }
 
+static
+PULONG
+RtlpGetThreadErrorModeField(VOID)
+{
+    PTEB Teb = NtCurrentTeb();
+
+    if (sizeof(PVOID) == sizeof(ULONG) && Teb->WowTebOffset != 0)
+        return &((PTEB64)((PUCHAR)Teb + Teb->WowTebOffset))->HardErrorMode;
+
+    return &Teb->HardErrorMode;
+}
+
 /*
  * @implemented
  */
@@ -191,7 +209,7 @@ NTAPI
 RtlSetThreadErrorMode(IN ULONG NewMode,
                       OUT PULONG OldMode OPTIONAL)
 {
-    PTEB Teb = NtCurrentTeb();
+    PULONG Mode = RtlpGetThreadErrorModeField();
 
     /* Ignore invalid error modes */
     if (NewMode & ~(RTL_SEM_FAILCRITICALERRORS |
@@ -203,10 +221,10 @@ RtlSetThreadErrorMode(IN ULONG NewMode,
     }
 
     /* Return old mode */
-    if (OldMode) *OldMode = Teb->HardErrorMode;
+    if (OldMode) *OldMode = *Mode;
 
     /* Set new one and return success */
-    Teb->HardErrorMode = NewMode;
+    *Mode = NewMode;
     return STATUS_SUCCESS;
 }
 
@@ -218,7 +236,7 @@ NTAPI
 RtlGetThreadErrorMode(VOID)
 {
     /* Return it from the TEB */
-    return NtCurrentTeb()->HardErrorMode;
+    return *RtlpGetThreadErrorModeField();
 }
 
 /* conversion tables */

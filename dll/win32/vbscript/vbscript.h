@@ -268,6 +268,9 @@ struct _script_ctx_t {
     unsigned error_loc_offset;
 
     struct list objects;
+#ifdef __LIBERNT__
+    BOOL releasing_objects;
+#endif
     struct list code_list;
     struct list named_items;
 
@@ -489,6 +492,12 @@ HRESULT report_script_error(script_ctx_t*,vbscode_t*,unsigned,BOOL);
 void detach_global_objects(script_ctx_t*);
 HRESULT get_builtin_id(BuiltinDisp*,const WCHAR*,DISPID*);
 HRESULT array_access(SAFEARRAY *array, DISPPARAMS *dp, VARIANT **ret);
+#ifdef __LIBERNT__
+static inline BOOL is_array_in_use(const VARIANT *v)
+{
+    return V_VT(v) == (VT_ARRAY|VT_VARIANT) && V_ARRAY(v) && V_ARRAY(v)->cLocks;
+}
+#endif
 
 void release_regexp_typelib(void);
 void release_c_locale(void);

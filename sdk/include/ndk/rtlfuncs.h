@@ -3497,6 +3497,13 @@ RtlGetCurrentDirectory_U(
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlSetSearchPathMode(
+    _In_ ULONG Flags
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlGetSearchPath(
     _Outptr_ PWSTR *Path
 );

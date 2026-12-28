@@ -1408,6 +1408,44 @@ static HRESULT create_metadata_handler(IStream *stream, const GUID *format, cons
     return hr;
 }
 
+#ifdef __LIBERNT__
+static HRESULT check_ifd_value_size(IStream *input, SHORT type, ULONG count, ULONG offset, BOOL big_endian)
+{
+    ULONGLONG size = count, stream_size;
+
+    switch (type)
+    {
+    case IFD_BYTE:
+    case IFD_SBYTE:
+    case IFD_ASCII:
+    case IFD_UNDEFINED:
+        break;
+    case IFD_SHORT:
+    case IFD_SSHORT:
+        size *= 2;
+        break;
+    case IFD_LONG:
+    case IFD_SLONG:
+    case IFD_FLOAT:
+        size *= 4;
+        break;
+    case IFD_RATIONAL:
+    case IFD_SRATIONAL:
+    case IFD_DOUBLE:
+        size *= 8;
+        break;
+    default:
+        return S_OK;
+    }
+    if (size > MAXDWORD && big_endian) return WINCODEC_ERR_VALUEOVERFLOW;
+    if (size >= MAXDWORD) return S_FALSE;
+    if (size > 4 && SUCCEEDED(stream_getsize(input, &stream_size)) &&
+            (offset > stream_size || size > stream_size - offset))
+        return S_FALSE;
+    return S_OK;
+}
+
+#endif
 static HRESULT load_IFD_entry(IStream *input, const GUID *vendor, DWORD options, const struct IFD_entry *entry,
         MetadataItem *item, bool resolve_pointer_tags, bool is_writer)
 {
@@ -1430,6 +1468,10 @@ static HRESULT load_IFD_entry(IStream *input, const GUID *vendor, DWORD options,
     item->value.vt = tag_to_vt(type);
     value = entry->value;
     SWAP_ULONG(value);
+#ifdef __LIBERNT__
+    hr = check_ifd_value_size(input, type, count, value, !native_byte_order);
+    if (hr != S_OK) return hr;
+#endif
 
     switch (type)
     {
@@ -1741,6 +1783,9 @@ static HRESULT load_ifd_metadata_internal(MetadataHandler *handler, IStream *inp
     struct IFD_entry *entry;
     BOOL native_byte_order;
     ULONG bytesread;
+#ifdef __LIBERNT__
+    USHORT item_count;
+#endif
 
     TRACE("\n");
 
@@ -1805,9 +1850,17 @@ static HRESULT load_ifd_metadata_internal(MetadataHandler *handler, IStream *inp
         return E_OUTOFMEMORY;
     }
 
+#ifdef __LIBERNT__
+    item_count = 0;
+#endif
     for (i = 0; i < count; i++)
     {
+#ifdef __LIBERNT__
+        hr = load_IFD_entry(input, vendor, persist_options, &entry[i], &result[item_count], resolve_pointer_tags, is_writer);
+        if (hr != S_FALSE) item_count++;
+#else
         hr = load_IFD_entry(input, vendor, persist_options, &entry[i], &result[i], resolve_pointer_tags, is_writer);
+#endif
         if (FAILED(hr))
         {
             free(entry);
@@ -1820,7 +1873,11 @@ static HRESULT load_ifd_metadata_internal(MetadataHandler *handler, IStream *inp
 
     MetadataHandler_FreeItems(handler);
     handler->items = result;
+#ifdef __LIBERNT__
+    handler->item_count = item_count;
+#else
     handler->item_count = count;
+#endif
 
     return S_OK;
 }

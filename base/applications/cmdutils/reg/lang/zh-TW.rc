@@ -111,8 +111,8 @@ STRINGTABLE
     STRING_YES, "Y"
     STRING_NO, "N"
     STRING_ALL, "A"
-    STRING_YESNO, " (Yes|No)"
-    STRING_YESNOALL, " (Yes|No|All)"
+    STRING_YESNO, " (是|否)"
+    STRING_YESNOALL, " (是|否|全部)"
     STRING_CANCELLED, "reg: 登錄操作已經取消\n"
     STRING_DEFAULT_VALUE, "(預設)"
     STRING_DELETE_VALUE, "您確定要刪除登錄值 '%1' 嗎?"
@@ -188,4 +188,93 @@ STRINGTABLE
 
     STRING_COPY_SRC_DEST_SAME, "reg: 來源和目標機碼不可以相同\n"
     STRING_COPY_CONFIRM, "目標機碼內的值 '%1\\%2' 已經存在。您要覆寫它嗎?"
+    STRING_HIVE_ROOT, "reg: 只能在 HKEY_LOCAL_MACHINE 或 HKEY_USERS 下載入登錄區\n"
+    STRING_LNT_BAD_HEX, "錯誤：語法無效。請為 '/d' 指定有效的十六進位值。\n請輸入 ""REG ADD /?"" 以取得使用方式。\n"
+    STRING_LNT_BAD_NUMBER, "錯誤：語法無效。請為 '/d' 指定有效的數值。\n請輸入 ""REG ADD /?"" 以取得使用方式。\n"
+    STRING_LNT_BAD_TYPE, "錯誤：語法無效。\n請輸入 ""REG ADD /?"" 以取得使用方式。\n"
+    STRING_LNT_BAD_VALUE, "錯誤：為 '/d' 指定的值無效。\n請輸入 ""REG ADD /?"" 以取得使用方式。\n"
+    STRING_LNT_COMPARE_DIFFERENT, "\n比較結果：不同\n"
+    STRING_LNT_COMPARE_IDENTICAL, "\n比較結果：相同\n"
+    STRING_LNT_COMPARE_INCOMPLETE, "\n無法成功存取所有機碼。您可能沒有足夠的權限執行此操作。\n"
+    STRING_LNT_COMPARE_ITSELF, "錯誤：正在將登錄項目與其自身進行比較。\n"
+    STRING_LNT_COMPARE_KEY, "%c 機碼：%s\\%s\n"
+    STRING_LNT_COMPARE_USAGE, "REG COMPARE key1 key2 [/v value_name | /ve] [/oa | /od | /os | /on] [/s]\n\
+\n\
+  比較兩個登錄機碼的值，或比較兩者的其中一個值。\n\
+\n\
+  key1, key2\n\
+     要比較的機碼，格式為 ROOT\\Subkey。若 key2 為 \\\\.，則表示 key1 本身。\n\
+\n\
+  /v <value_name>\n\
+     僅比較此值。\n\
+\n\
+  /ve\n\
+     僅比較未命名的（預設）值。\n\
+\n\
+  /oa  列出相符與相異的值及子機碼。\n\
+  /od  僅列出相異的值及子機碼；此為預設值。\n\
+  /os  僅列出相符的值及子機碼。\n\
+  /on  不列出任何項目，僅傳回結果。\n\
+     輸出選項須位於 /v 或 /ve 之前。\n\
+\n\
+  /s\n\
+     同時比較所有層級的子機碼。不可與 /v 或 /ve 並用。\n\
+\n\
+  以 = 開頭的行代表兩個機碼中相同的資料，< 代表 key1 中相異的資料，\n\
+  而 > 代表 key2 中相異的資料。\n\
+\n\
+  相同時傳回 0，失敗時傳回 1，相異時傳回 2。\n\
+\n"
+    STRING_LNT_COMPARE_VALUE, "%c 值：%s  %s %s %s\n"
+    STRING_LNT_COPY_ITSELF, "錯誤：無法將登錄項目複製到其自身。\n請輸入 ""REG COPY /?"" 以取得用法。\n"
+    STRING_LNT_DELETE_KEY, "永久刪除登錄機碼 %s (Yes/No)? "
+    STRING_LNT_DELETE_VALUE, "刪除登錄值 %s (Yes/No)? "
+    STRING_LNT_DELETE_VALUEALL, "刪除登錄機碼 %s 下的所有值 (Yes/No)? "
+    STRING_LNT_FILE_OPEN, "錯誤：開啟檔案時發生錯誤。可能是磁碟或檔案系統錯誤。\n"
+    STRING_LNT_FUNC_HELP, "請輸入 ""REG %s /?"" 以取得用法。\n"
+    STRING_LNT_HIVE_ROOT, "錯誤：對於 LOAD/UNLOAD，根機碼必須為 HKLM 或 HKU。\n請輸入 ""REG %s /?"" 以取得用法。\n"
+    STRING_LNT_INVALID_KEY, "錯誤：無效的機碼名稱。\n請輸入 ""REG %s /?"" 以取得用法。\n"
+    STRING_LNT_INVALID_OPTION, "錯誤：無效的引數/選項 - '%s'。\n"
+    STRING_LNT_INVALID_SYNTAX, "錯誤：無效的語法。\n"
+    STRING_LNT_NOT_FOUND, "錯誤：系統找不到指定的登錄機碼或值。\n"
+    STRING_LNT_OVERWRITE_FILE, "檔案 %s 已經存在。是否覆寫 (Yes/No)?"
+    STRING_LNT_OVERWRITE_VALUE, "值 %s 已存在，是否覆寫 (Yes/No)? "
+    STRING_LNT_REG_HELP, "請輸入 ""REG /?"" 以取得用法。\n"
+    STRING_LNT_USAGE, "用法：\n  REG operation [parameters]\n\n操作：\n  ADD | COMPARE | COPY | DELETE | EXPORT | IMPORT | LOAD | QUERY | UNLOAD\n\n若要查看操作的參數，請輸入：\n  REG operation /?\n\n當機碼相同時，REG COMPARE 傳回 0，失敗時傳回 1，相異時傳回 2；\n其他所有操作成功時傳回 0，失敗時傳回 1。\n"
+    STRING_LOAD_USAGE, "REG LOAD <key> <file>\n\
+\n\
+  將檔案中的登錄區載入到新的機碼中。\n\
+\n\
+  <key>\n\
+     要為登錄區建立的登錄機碼。\n\
+\n\
+     格式：ROOT\\Subkey\n\
+\n\
+     ROOT：預先定義的登錄機碼。必須為下列項目之一：\n\
+\n\
+         HKEY_LOCAL_MACHINE  | HKLM\n\
+         HKEY_USERS          | HKU\n\
+\n\
+     Subkey：直接位於指定 ROOT 機碼下的機碼名稱。\n\
+\n\
+  <file>\n\
+     登錄區檔案的名稱與路徑。如果該檔案不存在，\n\
+     將建立一個空的登錄區。\n\
+\n"
+    STRING_UNLOAD_USAGE, "REG UNLOAD <機碼>\n\
+\n\
+  卸載使用 REG LOAD 載入的登錄區。\n\
+\n\
+  <機碼>\n\
+     登錄區載入的登錄機碼。\n\
+\n\
+     格式：ROOT\\Subkey\n\
+\n\
+     ROOT：預先定義的登錄機碼。這必須是下列的其中一個：\n\
+\n\
+         HKEY_LOCAL_MACHINE  | HKLM\n\
+         HKEY_USERS          | HKU\n\
+\n\
+     Subkey：直接位於指定 ROOT 機碼下的機碼名稱。\n\
+\n"
 }

@@ -57,6 +57,7 @@ typedef struct _NDIS6_RX_PARENT_CONTEXT
 typedef struct _NDIS6_RX_NATIVE_CONTEXT
 {
     ULONG Magic;
+    volatile LONG References;
     PNDIS6_PROTOCOL_BINDING Binding;
     PNDIS6_RX_PARENT_CONTEXT Parent;
 } NDIS6_RX_NATIVE_CONTEXT, *PNDIS6_RX_NATIVE_CONTEXT;
@@ -150,6 +151,7 @@ Ndis6RxAllocateNativeClone(
     }
 
     Context->Magic = NDIS6_RX_NATIVE_CONTEXT_MAGIC;
+    Context->References = 1;
     Context->Binding = Binding;
     Context->Parent = Parent;
     Clone->NdisReserved[0] = Context;
@@ -175,7 +177,29 @@ Ndis6RxAllocateResourcesClone(
     return Clone;
 }
 
-BOOLEAN
+static VOID
+Ndis6RxReleaseChain(PNDIS6_RX_NATIVE_CONTEXT Context, LONG Count)
+{
+    LONG Remaining;
+
+    ASSERT(Context->Magic == NDIS6_RX_NATIVE_CONTEXT_MAGIC);
+    ASSERT(!Context->Parent);
+    ASSERT(Count > 0);
+    Remaining = InterlockedAdd(&Context->References, -Count);
+    ASSERT(Remaining >= 0);
+    if (!Remaining)
+    {
+        PNDIS6_PROTOCOL_BINDING Binding = Context->Binding;
+        PLOGICAL_ADAPTER Adapter = Binding->Adapter;
+
+        Context->Magic = 0;
+        ExFreeToNPagedLookasideList(&Ndis6RxNativeLookaside, Context);
+        Ndis6DereferenceProtocolBinding(Binding);
+        Ndis6DereferenceAdapterLifecycle(Adapter);
+    }
+}
+
+PNET_BUFFER_LIST
 Ndis6RxReturnNativeNetBufferList(
     _In_ PNDIS6_PROTOCOL_BINDING Binding,
     _In_ PNET_BUFFER_LIST NetBufferList,
@@ -183,21 +207,41 @@ Ndis6RxReturnNativeNetBufferList(
 {
     PNDIS6_RX_NATIVE_CONTEXT Context;
     PNDIS6_RX_PARENT_CONTEXT Parent;
+    PNET_BUFFER_LIST Next;
 
-    if (Binding == NULL || NetBufferList == NULL)
-        return FALSE;
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Binding && NetBufferList);
+    Next = NET_BUFFER_LIST_NEXT_NBL(NetBufferList);
 
     Context = (PNDIS6_RX_NATIVE_CONTEXT)NetBufferList->NdisReserved[0];
     if (Context == NULL ||
         Context->Magic != NDIS6_RX_NATIVE_CONTEXT_MAGIC ||
-        Context->Binding != Binding ||
-        Context->Parent == NULL ||
-        Context->Parent->Adapter != Binding->Adapter)
-    {
-        return FALSE;
-    }
+        Context->Binding != Binding)
+        return Next;
 
     Parent = Context->Parent;
+    if (!Parent)
+    {
+        PNET_BUFFER_LIST Last = NetBufferList;
+        LONG Count = 1;
+
+        while (Next && Next->NdisReserved[0] == Context)
+        {
+            Last->NdisReserved[0] = NULL;
+            Last = Next;
+            Next = NET_BUFFER_LIST_NEXT_NBL(Last);
+            ++Count;
+        }
+        Last->NdisReserved[0] = NULL;
+        NET_BUFFER_LIST_NEXT_NBL(Last) = NULL;
+        Ndis6FilterDispatchReturn(Binding->Adapter, NetBufferList, ReturnFlags);
+        Ndis6RxReleaseChain(Context, Count);
+        return Next;
+    }
+
+    if (Parent->Adapter != Binding->Adapter)
+        return Next;
+    NET_BUFFER_LIST_NEXT_NBL(NetBufferList) = NULL;
     NetBufferList->NdisReserved[0] = NULL;
     Context->Magic = 0;
     ExFreeToNPagedLookasideList(&Ndis6RxNativeLookaside, Context);
@@ -205,7 +249,7 @@ Ndis6RxReturnNativeNetBufferList(
     Ndis6DereferenceProtocolBinding(Binding);
     Ndis6RxReleaseParentContext(Parent, ReturnFlags);
 
-    return TRUE;
+    return Next;
 }
 
 /* ============================================================================
@@ -517,36 +561,40 @@ typedef struct _NDIS6_RX_BINDING_SNAPSHOT_ENTRY
 
 #define NDIS6_RX_INLINE_BINDINGS 4
 
-/* A binding that named frame types at open is not given frames of other types; frames NDIS cannot classify go to every binding */
 static BOOLEAN
-Ndis6RxBindingWantsFrame(
-    _In_ PNDIS6_PROTOCOL_BINDING Binding,
-    _In_ PNET_BUFFER_LIST NetBufferList)
+Ndis6RxFrameType(_In_ PNET_BUFFER_LIST NetBufferList, _Out_ NET_FRAME_TYPE *FrameType)
 {
     PNET_BUFFER NetBuffer = NET_BUFFER_LIST_FIRST_NB(NetBufferList);
     UCHAR Storage[18];
     PUCHAR Frame;
-    NET_FRAME_TYPE FrameType;
     ULONG TypeOffset = 12;
-    ULONG i;
 
-    ASSERT(Binding->FrameTypeCount <= ARRAYSIZE(Binding->FrameTypes));
-    if (Binding->FrameTypeCount == 0 || NetBuffer == NULL || NET_BUFFER_NEXT_NB(NetBuffer) != NULL)
-        return TRUE;
-
+    if (!NetBuffer || NET_BUFFER_NEXT_NB(NetBuffer))
+        return FALSE;
     Frame = NdisGetDataBuffer(NetBuffer, 14, Storage, 1, 0);
     if (Frame == NULL)
-        return TRUE;
+        return FALSE;
 
     if (Frame[12] == 0x81 && Frame[13] == 0x00)
     {
         Frame = NdisGetDataBuffer(NetBuffer, 18, Storage, 1, 0);
         if (Frame == NULL)
-            return TRUE;
+            return FALSE;
         TypeOffset = 16;
     }
 
-    RtlCopyMemory(&FrameType, Frame + TypeOffset, sizeof(FrameType));
+    RtlCopyMemory(FrameType, Frame + TypeOffset, sizeof(*FrameType));
+    return TRUE;
+}
+
+static BOOLEAN
+Ndis6RxAcceptsType(PNDIS6_PROTOCOL_BINDING Binding, NET_FRAME_TYPE FrameType)
+{
+    ULONG i;
+
+    ASSERT(Binding->FrameTypeCount <= ARRAYSIZE(Binding->FrameTypes));
+    if (!Binding->FrameTypeCount)
+        return TRUE;
     for (i = 0; i < Binding->FrameTypeCount; i++)
     {
         if (Binding->FrameTypes[i] == FrameType)
@@ -554,6 +602,15 @@ Ndis6RxBindingWantsFrame(
     }
 
     return FALSE;
+}
+
+/* Unclassified frames go to every binding. */
+static BOOLEAN
+Ndis6RxBindingWantsFrame(PNDIS6_PROTOCOL_BINDING Binding, PNET_BUFFER_LIST List)
+{
+    NET_FRAME_TYPE Type;
+
+    return !Binding->FrameTypeCount || !Ndis6RxFrameType(List, &Type) || Ndis6RxAcceptsType(Binding, Type);
 }
 
 static PNDIS6_RX_BINDING_SNAPSHOT_ENTRY
@@ -635,6 +692,74 @@ Ndis6RxSnapshotNativeBindings(
     return Snapshot;
 }
 
+static BOOLEAN
+Ndis6RxIndicateChain(PLOGICAL_ADAPTER Adapter, PNDIS6_RX_BINDING_SNAPSHOT_ENTRY Snapshot,
+                     SIZE_T SnapshotCount, PNET_BUFFER_LIST Lists, NDIS_PORT_NUMBER Port,
+                     ULONG Count, ULONG Flags)
+{
+    PNDIS6_RX_BINDING_SNAPSHOT_ENTRY Target = NULL;
+    PNDIS6_RX_NATIVE_CONTEXT Context;
+    PNET_BUFFER_LIST List;
+    ULONG Seen = 0;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(!(Flags & NDIS_RECEIVE_FLAGS_RESOURCES));
+    if (!SnapshotCount || !Count || Count >= MAXLONG)
+        return FALSE;
+
+    for (List = Lists; List; List = NET_BUFFER_LIST_NEXT_NBL(List))
+    {
+        PNDIS6_RX_BINDING_SNAPSHOT_ENTRY Match = NULL;
+        NET_FRAME_TYPE Type;
+        BOOLEAN Known;
+        SIZE_T Index;
+
+        if (List->NdisReserved[0] || ++Seen > Count)
+            return FALSE;
+        Known = Ndis6RxFrameType(List, &Type);
+        for (Index = 0; Index < SnapshotCount; ++Index)
+        {
+            if (Known && !Ndis6RxAcceptsType(Snapshot[Index].Binding, Type))
+                continue;
+            if (Match)
+                return FALSE;
+            Match = &Snapshot[Index];
+        }
+        if (!Match || (Target && Match != Target))
+            return FALSE;
+        Target = Match;
+    }
+    if (Seen != Count || !Target)
+        return FALSE;
+
+    Context = ExAllocateFromNPagedLookasideList(&Ndis6RxNativeLookaside);
+    if (!Context)
+        return FALSE;
+    if (!Ndis6ReferenceAdapterLifecycle(Adapter))
+        goto Free;
+    if (!Ndis6ReferenceProtocolBinding(Target->Binding))
+    {
+        Ndis6DereferenceAdapterLifecycle(Adapter);
+        goto Free;
+    }
+
+    ASSERT(Target->Binding->Adapter == Adapter);
+    Context->Magic = NDIS6_RX_NATIVE_CONTEXT_MAGIC;
+    /* Hold one reference through the callback, even on a synchronous return. */
+    Context->References = (LONG)Count + 1;
+    Context->Binding = Target->Binding;
+    Context->Parent = NULL;
+    for (List = Lists; List; List = NET_BUFFER_LIST_NEXT_NBL(List))
+        List->NdisReserved[0] = Context;
+    Target->ReceiveHandler(Target->Context, Lists, Port, Count, Flags);
+    Ndis6RxReleaseChain(Context, 1);
+    return TRUE;
+
+Free:
+    ExFreeToNPagedLookasideList(&Ndis6RxNativeLookaside, Context);
+    return FALSE;
+}
+
 /* ============================================================================
  *  Ndis6FilterTerminalReceive — top-of-chain RX handler. Called by
  *  Ndis6FilterDispatchReceive when no filters are attached, and by
@@ -675,6 +800,10 @@ Ndis6FilterTerminalReceive(
         NDIS_RETURN_FLAGS_DISPATCH_LEVEL : 0;
     Snapshot = Ndis6RxSnapshotNativeBindings(Ext, InlineSnapshot, ARRAYSIZE(InlineSnapshot), &SnapshotCount);
     LegacyBound = MiniHasReceiveBindings(Adapter);
+
+    if (!ResourcesFlag && !LegacyBound &&
+        Ndis6RxIndicateChain(Adapter, Snapshot, SnapshotCount, NetBufferLists, PortNumber, NumberOfNetBufferLists, ReceiveFlags))
+        goto CleanupSnapshot;
 
     if (ResourcesFlag)
     {

@@ -300,6 +300,13 @@ NtfsCommitFileRange(_In_ struct _VolumeContextBlock* VolCB,
                     _In_ ULONGLONG FileOffset,
                     _In_ ULONGLONG Length);
 
+NTSTATUS
+NtfsFlushFileRange(_In_ struct _VolumeContextBlock* VolCB,
+                   _Inout_ struct _FCB* FileCB,
+                   _In_ PFILE_OBJECT FileObject,
+                   _In_opt_ PLARGE_INTEGER Offset,
+                   _In_ ULONG Length);
+
 _Function_class_(IRP_MJ_QUERY_INFORMATION)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS

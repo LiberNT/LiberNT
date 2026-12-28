@@ -26,7 +26,7 @@ BEGIN
     IDS_PWR_AC "交流电源"
     IDS_PWR_HOURS_REMAINING "剩余 %1!u!:%2!02u!（%3!u!%%）"
     IDS_PWR_MINUTES_REMAINING "剩余 %1!u! 分钟（%2!u!%%）"
-    IDS_PWR_FULLY_CHARGED "Fully charged"
+    IDS_PWR_FULLY_CHARGED "已充满电"
 
     //Hotplug related strings
     IDS_HOTPLUG_REMOVE_1 "安全地删除硬件"
@@ -45,13 +45,13 @@ BEGIN
     IDS_VOL_ADJUST "调整音频属性(&A)"
     IDS_VOL_OPEN "打开音量控制(&O)"
     IDS_VOL_MUTED "（静音）"
-    IDS_VOL_NODEVICE "No Audio Output Device is installed."
+    IDS_VOL_NODEVICE "未安装音频输出设备。"
 
     //Keyboard-Mouse related strings
     IDS_KEYS_STICKY "粘滞键"
     IDS_KEYS_MOUSE "鼠标键"
     IDS_KEYS_FILTER "筛选键"
-    IDS_BT_DEVICES "Bluetooth Devices"
-    IDS_BT_SHOW "Show Bluetooth &Devices"
-    IDS_BT_SETTINGS "Open &Settings"
+    IDS_BT_DEVICES "蓝牙设备"
+    IDS_BT_SHOW "显示蓝牙设备(&D)"
+    IDS_BT_SETTINGS "打开设置(&S)"
 END
