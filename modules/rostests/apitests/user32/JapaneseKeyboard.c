@@ -178,6 +178,22 @@ static void TestReleaseOrder(void)
     }
 }
 
+static DWORD WINAPI NewThread(PVOID Vk)
+{
+    return GetKeyState((INT)(ULONG_PTR)Vk) & 0x8001;
+}
+
+static UINT GetNewThreadKeyState(WORD Vk)
+{
+    HANDLE Thread = CreateThread(NULL, 0, NewThread, (PVOID)(ULONG_PTR)Vk, 0, NULL);
+    DWORD State = ~0UL;
+
+    WaitForSingleObject(Thread, INFINITE);
+    GetExitCodeThread(Thread, &State);
+    CloseHandle(Thread);
+    return State;
+}
+
 static void TestState(void)
 {
     ResetModes();
@@ -186,12 +202,125 @@ static void TestState(void)
     PressKey(SCAN_KANJI, 0);
     ok_int(GetKeyState(VK_DBE_SBCSCHAR) & 0x8001, 0);
     ok_int(GetKeyState(VK_DBE_DBCSCHAR) & 0x8001, 0x8001);
+    ok_int(GetNewThreadKeyState(VK_DBE_SBCSCHAR), 0);
+    ok_int(GetNewThreadKeyState(VK_DBE_DBCSCHAR), 0x8001);
 
     PressKey(SCAN_KANA, 0);
     ok_int(GetKeyState(VK_DBE_ALPHANUMERIC) & 0x8001, 0);
     ok_int(GetKeyState(VK_DBE_HIRAGANA) & 0x8001, 0x8001);
+    ok_int(GetNewThreadKeyState(VK_DBE_ALPHANUMERIC), 0);
+    ok_int(GetNewThreadKeyState(VK_DBE_HIRAGANA), 0x8001);
     PressKey(SCAN_KANA, 0);
     ok_str(Events, "+F2");
+}
+
+static void SendKey(WORD Vk, BOOL Up)
+{
+    INPUT Input = { INPUT_KEYBOARD };
+
+    Input.ki.wVk = Vk;
+    Input.ki.dwFlags = Up ? KEYEVENTF_KEYUP : 0;
+    if (SendInput(1, &Input, sizeof(Input)) != 1)
+        ok(FALSE, "SendInput failed: %lu\n", GetLastError());
+    CollectEvents();
+}
+
+static void ClearKey(WORD Vk)
+{
+    BYTE States[256];
+
+    if (GetNewThreadKeyState(Vk) & 0x8000)
+        SendKey(Vk, TRUE);
+    if (GetNewThreadKeyState(Vk) & 1)
+    {
+        SendKey(Vk, FALSE);
+        SendKey(Vk, TRUE);
+    }
+    ok_int(GetKeyboardState(States), TRUE);
+    States[Vk] = 0;
+    ok_int(SetKeyboardState(States), TRUE);
+    ok_int(GetKeyState(Vk) & 0x8001, 0);
+    ok_int(GetNewThreadKeyState(Vk), 0);
+}
+
+static void TestPlainKeys(HKL UsLayout, HKL Layout, const WORD *Keys, UINT Count)
+{
+    char Expected[16];
+    UINT i;
+
+    for (i = 0; i < Count; ++i)
+    {
+        winetest_push_context("layout %p, key %02x", Layout, Keys[i]);
+        ActivateKeyboardLayout(UsLayout, 0);
+        ClearKey(Keys[i]);
+        ActivateKeyboardLayout(Layout, 0);
+        Events[0] = 0;
+        SendKey(Keys[i], FALSE);
+        ok_int(GetKeyState(Keys[i]) & 0x8001, 0x8001);
+        ok_int(GetNewThreadKeyState(Keys[i]), 0x8001);
+        SendKey(Keys[i], TRUE);
+        ok_int(GetKeyState(Keys[i]) & 0x8001, 1);
+        ok_int(GetNewThreadKeyState(Keys[i]), 1);
+        StringCbPrintfA(Expected, sizeof(Expected), "+%02X -%02X", Keys[i], Keys[i]);
+        ok_str(Events, Expected);
+        ActivateKeyboardLayout(UsLayout, 0);
+        ClearKey(Keys[i]);
+        winetest_pop_context();
+    }
+}
+
+static void TestModeSelection(HKL UsLayout)
+{
+    static const struct
+    {
+        WORD Scan;
+        UINT Modifiers;
+        WORD Keys[3];
+        const char *Expected[8];
+    } Tests[] =
+    {
+        { SCAN_KANJI, 0, { VK_DBE_SBCSCHAR, VK_DBE_DBCSCHAR }, { "-F3 +F4", "-F3 +F4", "-F4 +F3", "-F3 +F4" } },
+        { SCAN_KANA, 4, { VK_DBE_ROMAN, VK_DBE_NOROMAN }, { "s-F6 s+F5", "s-F5 s+F6", "s-F6 s+F5", "s-F6 s+F5" } },
+        { SCAN_CAPS, 6, { VK_DBE_CODEINPUT, VK_DBE_NOCODEINPUT }, { "-FB +FA", "-FA +FB", "-FB +FA", "-FB +FA" } },
+        {
+            SCAN_CAPS, 0, { VK_DBE_ALPHANUMERIC, VK_DBE_KATAKANA, VK_DBE_HIRAGANA },
+            { "-F0 +F0", "+F0", "-F1 +F0", "+F0", "-F2 +F0", "+F0", "-F2 +F0", "+F0" }
+        },
+        {
+            SCAN_KANA, 0, { VK_DBE_ALPHANUMERIC, VK_DBE_KATAKANA, VK_DBE_HIRAGANA },
+            { "-F0 +F2", "-F0 +F2", "-F1 +F2", "-F0 +F2", "+F2", "+F2", "+F2", "+F2" }
+        },
+        {
+            SCAN_KANA, 1, { VK_DBE_ALPHANUMERIC, VK_DBE_KATAKANA, VK_DBE_HIRAGANA },
+            { "-F0 +F1", "-F0 +F1", "+F1", "+F1", "-F2 +F1", "-F0 +F1", "+F1", "+F1" }
+        },
+    };
+    UINT i, j, Locked;
+
+    for (i = 0; i < RTL_NUMBER_OF(Tests); ++i)
+    {
+        for (Locked = 0; Locked < RTL_NUMBER_OF(Tests[i].Expected) && Tests[i].Expected[Locked]; ++Locked)
+        {
+            winetest_push_context("scan %02x, modifiers %u, locked %u", Tests[i].Scan, Tests[i].Modifiers, Locked);
+            ActivateKeyboardLayout(UsLayout, 0);
+            for (j = 0; j < RTL_NUMBER_OF(Tests[i].Keys) && Tests[i].Keys[j]; ++j)
+            {
+                ClearKey(Tests[i].Keys[j]);
+                if (Locked & (1 << j))
+                {
+                    SendKey(Tests[i].Keys[j], FALSE);
+                    SendKey(Tests[i].Keys[j], TRUE);
+                }
+            }
+            ActivateKeyboardLayout(LayoutUnderTest, 0);
+            PressKey(Tests[i].Scan, Tests[i].Modifiers);
+            ok_str(Events, Tests[i].Expected[Locked]);
+            ActivateKeyboardLayout(UsLayout, 0);
+            for (j = 0; j < RTL_NUMBER_OF(Tests[i].Keys) && Tests[i].Keys[j]; ++j)
+                ClearKey(Tests[i].Keys[j]);
+            winetest_pop_context();
+        }
+    }
 }
 
 static void DispatchMessages(void)
@@ -202,25 +331,38 @@ static void DispatchMessages(void)
         DispatchMessageW(&Msg);
 }
 
-START_TEST(JapaneseKeyboard)
+static void TestJapaneseLayout(HKL UsLayout)
 {
-    HKL OldLayout = GetKeyboardLayout(0);
-    HWND Window;
-
-    LayoutUnderTest = LoadKeyboardLayoutW(L"00000411", KLF_ACTIVATE);
-    ok(LayoutUnderTest != NULL, "LoadKeyboardLayoutW failed: %lu\n", GetLastError());
-    ActivateKeyboardLayout(LayoutUnderTest, 0);
-    if (!is_reactos() && MapVirtualKeyW(SCAN_KANJI, MAPVK_VSC_TO_VK) != VK_DBE_SBCSCHAR)
+    static const WORD UnconvertedKeys[] =
     {
-        skip("Windows does not use the 106-key layout\n");
-        ActivateKeyboardLayout(OldLayout, 0);
-        return;
-    }
+        VK_DBE_KATAKANA, VK_DBE_DBCSCHAR, VK_DBE_ROMAN, VK_DBE_NOROMAN, VK_DBE_CODEINPUT, VK_DBE_NOCODEINPUT
+    };
 
     ok_int(MapVirtualKeyW(SCAN_KANJI, MAPVK_VSC_TO_VK), VK_DBE_SBCSCHAR);
     ok_int(MapVirtualKeyW(SCAN_CAPS, MAPVK_VSC_TO_VK), VK_DBE_ALPHANUMERIC);
     ok_int(MapVirtualKeyW(SCAN_KANA, MAPVK_VSC_TO_VK), VK_DBE_HIRAGANA);
     ok_int(MapVirtualKeyW(VK_KANJI, MAPVK_VK_TO_VSC), 0);
+    TestPlainKeys(UsLayout, LayoutUnderTest, UnconvertedKeys, RTL_NUMBER_OF(UnconvertedKeys));
+    TestModeSelection(UsLayout);
+    TestKeys();
+    TestReleaseOrder();
+    TestState();
+}
+
+START_TEST(JapaneseKeyboard)
+{
+    static const WORD ModeKeys[] =
+    {
+        VK_DBE_ALPHANUMERIC, VK_DBE_KATAKANA, VK_DBE_HIRAGANA, VK_DBE_SBCSCHAR, VK_DBE_DBCSCHAR,
+        VK_DBE_ROMAN, VK_DBE_NOROMAN, VK_DBE_CODEINPUT, VK_DBE_NOCODEINPUT
+    };
+    HKL OldLayout = GetKeyboardLayout(0), UsLayout;
+    HWND Window;
+
+    UsLayout = LoadKeyboardLayoutW(L"00000409", 0);
+    ok(UsLayout != NULL, "LoadKeyboardLayoutW failed: %lu\n", GetLastError());
+    LayoutUnderTest = LoadKeyboardLayoutW(L"00000411", KLF_ACTIVATE);
+    ok(LayoutUnderTest != NULL, "LoadKeyboardLayoutW failed: %lu\n", GetLastError());
 
     Window = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"Japanese keyboard", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                              50, 50, 300, 200, NULL, NULL, NULL, NULL);
@@ -236,9 +378,12 @@ START_TEST(JapaneseKeyboard)
 
     if (GetForegroundWindow() == Window)
     {
-        TestKeys();
-        TestReleaseOrder();
-        TestState();
+        TestPlainKeys(UsLayout, UsLayout, ModeKeys, RTL_NUMBER_OF(ModeKeys));
+        ActivateKeyboardLayout(LayoutUnderTest, 0);
+        if (is_reactos() || MapVirtualKeyW(SCAN_KANJI, MAPVK_VSC_TO_VK) == VK_DBE_SBCSCHAR)
+            TestJapaneseLayout(UsLayout);
+        else
+            skip("Windows does not use the 106-key layout\n");
     }
     DestroyWindow(Window);
     ActivateKeyboardLayout(OldLayout, 0);

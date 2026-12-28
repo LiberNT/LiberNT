@@ -347,11 +347,7 @@ UpdateKeyState(PUSER_MESSAGE_QUEUE MessageQueue, WORD wVk, BOOL bIsDown)
         MessageQueue->afKeyRecentDown[wVk / 8] |= (1 << (wVk % 8));
     }
     else
-    {
         SET_KEY_DOWN(MessageQueue->afKeyState, wVk, FALSE);
-        if (UserIsInputModeKey(wVk))
-            SET_KEY_LOCKED(MessageQueue->afKeyState, wVk, FALSE);
-    }
 }
 
 /* update the input key state for a keyboard message */
@@ -2512,6 +2508,8 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
          MessageId = CurrentMessage->Id;
 
          UpdateKeyStateFromMsg(MessageQueue, &msg);
+         if (dwQEvent == POSTEVENT_MODEENDS)
+            SET_KEY_LOCKED(MessageQueue->afKeyState, msg.wParam & 0xFF, FALSE);
          AcceptMessage = co_IntProcessHardwareMessage(&msg, &RemoveMsg, &NotForUs, ExtraInfo, MsgFilterLow, MsgFilterHigh, Window, &ptiTransfer);
 
          if (pti->MessageQueue != MessageQueue)

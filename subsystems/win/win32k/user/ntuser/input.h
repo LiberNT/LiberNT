@@ -63,7 +63,6 @@ VOID NTAPI UserInitKeyboard(HANDLE hKeyboardDevice);
 VOID NTAPI UserGetKeyboardTypematic(PULONG Delay, PULONG Rate);
 VOID NTAPI UserSetKeyboardTypematic(VOID);
 BOOL NTAPI UserKeyboardPresent(VOID);
-BOOL FASTCALL UserIsInputModeKey(_In_ WORD wVk);
 VOID NTAPI UserRefreshKeyboardIndicators(VOID);
 VOID NTAPI UserSendKeyboardControl(ULONG IoControlCode, PVOID Input, ULONG InputLength);
 PKL W32kGetDefaultKeyLayout(VOID);

@@ -795,13 +795,6 @@ NtUserGetAsyncKeyState(INT Key)
     return wRet;
 }
 
-BOOL FASTCALL
-UserIsInputModeKey(_In_ WORD wVk)
-{
-    return (wVk >= VK_DBE_ALPHANUMERIC && wVk <= VK_DBE_NOROMAN) ||
-           wVk == VK_DBE_CODEINPUT || wVk == VK_DBE_NOCODEINPUT;
-}
-
 /*
  * UpdateAsyncKeyState
  *
@@ -821,11 +814,7 @@ UpdateAsyncKeyState(WORD wVk, BOOL bIsDown)
         gafAsyncKeyStateRecentDown[wVk / 8] |= (1 << (wVk % 8));
     }
     else
-    {
         SET_KEY_DOWN(gafAsyncKeyState, wVk, FALSE);
-        if (UserIsInputModeKey(wVk))
-            SET_KEY_LOCKED(gafAsyncKeyState, wVk, FALSE);
-    }
 }
 
 /*
@@ -1300,8 +1289,15 @@ IntIsKeyDownForQueue(PUSER_MESSAGE_QUEUE MessageQueue, WORD wSimpleVk)
  *
  * Process keyboard input from input devices and SendInput API
  */
-BOOL NTAPI
-ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD dwTime, DWORD dwExtraInfo)
+static BOOL
+IntProcessKeyEvent(
+    _In_ WORD wVk,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo,
+    _In_ BOOL bModeEnds)
 {
     WORD wSimpleVk, wFixedVk, wVk2;
     PUSER_MESSAGE_QUEUE pFocusQueue;
@@ -1417,6 +1413,8 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     /* Update async state of not simplified vk here.
        See user32_apitest:GetKeyState */
     UpdateAsyncKeyState(wFixedVk, bIsDown);
+    if (bModeEnds)
+        SET_KEY_LOCKED(gafAsyncKeyState, wFixedVk, FALSE);
 
     /* Alt-Tab/Esc Check. Use FocusQueue or RIT Queue */
     if (bIsSimpleDown && !bWasSimpleDown &&
@@ -1554,12 +1552,18 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
         else if (!RawInputIsNoLegacy(pti->ppi, RIM_TYPEKEYBOARD))
         {
             INPUT_MESSAGE_SOURCE KbdSource = { IMDT_KEYBOARD, bInjected ? IMO_INJECTED : IMO_HARDWARE };
-            MsqPostMessageEx(pti, &Msg, TRUE, QS_KEY, 0, dwExtraInfo, &KbdSource);
+            MsqPostMessageEx(pti, &Msg, TRUE, QS_KEY, bModeEnds ? POSTEVENT_MODEENDS : 0, dwExtraInfo, &KbdSource);
             if (bIsDown)
                 gppiLastInput = pti->ppi;
         }
     }
     return TRUE;
+}
+
+BOOL NTAPI
+ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD dwTime, DWORD dwExtraInfo)
+{
+    return IntProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo, FALSE);
 }
 
 static BOOL
@@ -1572,12 +1576,13 @@ IntToggleInputMode(
     _In_ DWORD dwTime,
     _In_ DWORD dwExtraInfo)
 {
-    BOOL bOn = IS_KEY_DOWN(gafAsyncKeyState, wVkOn);
+    BOOL bOn = IS_KEY_LOCKED(gafAsyncKeyState, wVkOn) && !IS_KEY_LOCKED(gafAsyncKeyState, wVkOff);
 
     if (dwFlags & KEYEVENTF_KEYUP)
         return TRUE;
 
-    ProcessKeyEvent(bOn ? wVkOn : wVkOff, wScanCode, dwFlags | KEYEVENTF_KEYUP, bInjected, dwTime, dwExtraInfo);
+    IntProcessKeyEvent(bOn ? wVkOn : wVkOff, wScanCode, dwFlags | KEYEVENTF_KEYUP,
+                       bInjected, dwTime, dwExtraInfo, TRUE);
     return ProcessKeyEvent(bOn ? wVkOff : wVkOn, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
 }
 
@@ -1590,15 +1595,22 @@ IntSelectInputMode(
     _In_ DWORD dwTime,
     _In_ DWORD dwExtraInfo)
 {
-    WORD wVkOther;
+    WORD wVkOld = VK_DBE_ALPHANUMERIC;
 
     if (dwFlags & KEYEVENTF_KEYUP)
         return TRUE;
 
-    for (wVkOther = VK_DBE_ALPHANUMERIC; wVkOther <= VK_DBE_HIRAGANA; ++wVkOther)
+    if (!IS_KEY_LOCKED(gafAsyncKeyState, wVk))
     {
-        if (wVkOther != wVk && IS_KEY_DOWN(gafAsyncKeyState, wVkOther))
-            ProcessKeyEvent(wVkOther, wScanCode, dwFlags | KEYEVENTF_KEYUP, bInjected, dwTime, dwExtraInfo);
+        if (!IS_KEY_LOCKED(gafAsyncKeyState, VK_DBE_ALPHANUMERIC))
+        {
+            if (IS_KEY_LOCKED(gafAsyncKeyState, VK_DBE_HIRAGANA))
+                wVkOld = VK_DBE_HIRAGANA;
+            else if (IS_KEY_LOCKED(gafAsyncKeyState, VK_DBE_KATAKANA))
+                wVkOld = VK_DBE_KATAKANA;
+        }
+        IntProcessKeyEvent(wVkOld, wScanCode, dwFlags | KEYEVENTF_KEYUP,
+                           bInjected, dwTime, dwExtraInfo, TRUE);
     }
     return ProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
 }
