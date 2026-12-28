@@ -6,6 +6,7 @@
  */
 
 #include <ntifs.h>
+#include <ndk/pstypes.h>
 #include <windef.h>
 #include <pseh/pseh2.h>
 #include <d3dkmthk.h>

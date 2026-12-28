@@ -887,6 +887,7 @@ VOID W32kExposeWindowPos(_Inout_ PW32K_WINDOW Window, _In_ const RECT *OldWindow
 NTSTATUS W32kCreateQueue(_Inout_ PW32K_THREAD W32Thread);
 VOID W32kDestroyQueue(_Inout_ PW32K_THREAD W32Thread);
 LRESULT W32kSendMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
+PW32K_QUEUE W32kWindowQueue(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kPostMessage(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 NTSTATUS W32kPostDdeMessage(_In_ PW32K_QUEUE Queue, _In_ HWND Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam,
                             _In_reads_bytes_opt_(Size) PVOID UserData, _In_ ULONG Size);

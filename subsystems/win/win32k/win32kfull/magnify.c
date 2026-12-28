@@ -25,7 +25,7 @@ typedef struct _W32K_MAG_SESSION
     POINT FullscreenOffset;
     BOOL FullscreenOffsetValid;
     DWORD DesktopMagnifierState;
-} W32K_MAG_SESSION;
+} W32K_MAG_SESSION, *PW32K_MAG_SESSION;
 
 W32K_DEFINE_SESSION_PART(W32kMagSession, W32K_MAG_SESSION, NULL);
 

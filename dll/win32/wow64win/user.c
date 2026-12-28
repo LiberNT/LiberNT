@@ -29,6 +29,7 @@
 #include "shellapi.h"
 #include "shlobj.h"
 #include "wow64win_private.h"
+#include "../wow64/iostatus32.h"
 #ifdef __REACTOS__
 #include "native_stubs.h"
 #endif

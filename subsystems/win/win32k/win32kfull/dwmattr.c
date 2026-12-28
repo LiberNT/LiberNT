@@ -234,7 +234,7 @@ W32kCaptureBlurRegion(
 
     W32kLockRegions();
     RegionCount = Region->Rgn.Count;
-    if (RegionCount > MAXSIZE_T / sizeof(RECT))
+    if (RegionCount != 0 && sizeof(RECT) > MAXSIZE_T / RegionCount)
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
     }

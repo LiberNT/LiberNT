@@ -7,6 +7,7 @@
 
 #include "userp.h"
 #include "gdi/gdip.h"
+#include <ntstrsafe.h>
 
 /* How the wallpaper covers a monitor, from the WallpaperStyle and TileWallpaper values the shell writes */
 typedef enum _W32K_WALLPAPER_FIT

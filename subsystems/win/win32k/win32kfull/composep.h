@@ -145,7 +145,7 @@ typedef struct _W32K_COMPOSE_SESSION
 {
     PEPROCESS Compositor;
     PKEVENT Wake;
-    EX_PUSH_LOCK DamageLock;
+    ULONG_PTR DamageLock;
     BOOLEAN Damaged;
     BOOLEAN FullDamage;
     BOOLEAN Occluded;
@@ -164,7 +164,7 @@ typedef struct _W32K_COMPOSE_SESSION
     ULONG FrameCount;
     ULONG FrameSurfaces[DWM_MAX_WINDOWS];
     ULONG FrameGenerations[DWM_MAX_WINDOWS];
-    EX_PUSH_LOCK OutputLock;
+    ULONG_PTR OutputLock;
     PKTHREAD OutputLockOwner;
     W32K_GPU_OUTPUT Outputs[DWM_MAX_GPU_OUTPUTS];
     ULONGLONG NextOutputGeneration;

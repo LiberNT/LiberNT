@@ -22,7 +22,7 @@ typedef struct _ENG_EVENT
     KEVENT Storage;
 } ENG_EVENT;
 
-static EX_PUSH_LOCK W32kEngSafeSemaphoreLock;
+static ULONG_PTR W32kEngSafeSemaphoreLock;
 
 ENGAPI
 BOOL

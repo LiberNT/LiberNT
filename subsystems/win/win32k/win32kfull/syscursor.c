@@ -7,6 +7,7 @@
 
 #define OEMRESOURCE
 #include "userp.h"
+#include <ntstrsafe.h>
 
 static const USHORT W32kSystemCursorIds[] = {
     OCR_NORMAL, OCR_IBEAM, OCR_WAIT, OCR_CROSS, OCR_UP, OCR_SIZENWSE, OCR_SIZENESW,

@@ -10,7 +10,6 @@
 #include <windef.h>
 #include <winbase.h>
 #include <wingdi.h>
-#include <winternl.h>
 #include <wine/ntgdi.h>
 #include <libernt/dwmframe.h>
 #include "../include/w32kdwm.h"

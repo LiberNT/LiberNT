@@ -22,6 +22,9 @@
  */
 
 #include <ntifs.h>
+#include <ndk/obtypes.h>
+#include <ndk/setypes.h>
+#include <ndk/sefuncs.h>
 #include <windef.h>
 #include <pseh/pseh2.h>
 #include <ntstrsafe.h>

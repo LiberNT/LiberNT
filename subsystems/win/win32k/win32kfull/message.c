@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include <dde.h>
 
 #define W32K_HWND_BROADCAST ((HWND)(ULONG_PTR)0xFFFF)
 #define W32K_HWND_TOPMOST ((HWND)(LONG_PTR)-1)
@@ -243,7 +244,6 @@ W32kCurrentQueue(VOID)
     return (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
 }
 
-static
 PW32K_QUEUE
 W32kWindowQueue(
     _In_ PW32K_WINDOW Window)

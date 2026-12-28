@@ -173,7 +173,7 @@ W32kEngFreeUserBits(
     PAGED_CODE();
     ASSERT(Bits != NULL);
 
-    KeStackAttachProcess(Process, &ApcState);
+    KeStackAttachProcess(&Process->Pcb, &ApcState);
     Status = ZwFreeVirtualMemory(NtCurrentProcess(), &Base, &RegionSize, MEM_RELEASE);
     KeUnstackDetachProcess(&ApcState);
     if (!NT_SUCCESS(Status))
