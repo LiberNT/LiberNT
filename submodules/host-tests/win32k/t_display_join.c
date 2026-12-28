@@ -482,6 +482,39 @@ static VOID TestNoHandOver(VOID)
     CheckEnd("the others leave");
 }
 
+/* The first display is to leave and the second to take its place, but another one cannot join: nobody shares a place */
+static VOID TestJoinFailsBeforeLeave(VOID)
+{
+    DISPLAYCONFIG_PATH_INFO Paths[3];
+    ULONG Failing, i, j;
+    RECTL Rect[4];
+
+    for (Failing = 1; Failing < 4; Failing++)
+    {
+        Start(4, 2);
+        FailAttachMask = Failing << 2;
+        RtlZeroMemory(Paths, sizeof(Paths));
+        for (i = 0; i < 3; i++)
+        {
+            Paths[i].flags = DISPLAYCONFIG_PATH_ACTIVE;
+            Paths[i].sourceInfo.adapterId.LowPart = 1;
+            Paths[i].sourceInfo.id = i + 1;
+            Paths[i].sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        }
+        HOST_CHECK(UserSetSuppliedDisplayConfig(3, Paths, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY) != ERROR_SUCCESS);
+        FinishUpdates("a join that fails before the first display leaves");
+        HOST_CHECK_MSG(DesktopDisplay(0) != NULL && DesktopDisplay(1) != NULL, "failing %u: a display left", Failing);
+        for (i = 0; i < gpmdev->cDev; i++)
+        {
+            MultiDisplayRect(gpmdev->dev[i].ppdev, &Rect[i]);
+            for (j = 0; j < i; j++)
+                HOST_CHECK_MSG(Rect[i].left >= Rect[j].right || Rect[j].left >= Rect[i].right, "failing %u: two displays share a place", Failing);
+        }
+        HOST_CHECK(MultiLayoutValid(Rect, gpmdev->cDev));
+        CheckEnd("a join that fails before the first display leaves");
+    }
+}
+
 /* A monitor that comes while another display fails to join is announced by that join, and still joins */
 static VOID TestMonitorArrives(VOID)
 {
@@ -1496,6 +1529,7 @@ int main(void)
     TestEventForAnother();
     TestOthersJoin();
     TestNoHandOver();
+    TestJoinFailsBeforeLeave();
     TestMonitorArrives();
     TestMonitorArrivesAfterTry();
     TestUpdatesEnd();
