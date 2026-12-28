@@ -1147,12 +1147,15 @@ EngpGraphicsDeviceRemoved(
 
 BOOL
 EngpDisplayLostMonitor(
-    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_opt_ PBOOL pbRemoved)
 {
     ULONG ulMonitor = 1;
     BOOL bAnswered = FALSE;
     BOOL bRemoved = EngpGraphicsDeviceRemoved(pGraphicsDevice);
 
+    if (pbRemoved)
+        *pbRemoved = bRemoved;
     if (!bRemoved && !EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) && !EngpHasVgaDriver(pGraphicsDevice))
     {
         bAnswered = EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor);
@@ -1237,78 +1240,6 @@ EngpGetDisplayDriverAccelerationLevel(
     ZwClose(hKey);
 
     return dwAccelerationLevel;
-}
-
-extern VOID
-UserRefreshDisplay(IN PPDEVOBJ ppdev);
-
-// PVIDEO_WIN32K_CALLOUT
-VOID
-NTAPI
-VideoPortCallout(
-    _In_ PVOID Params)
-{
-/*
- * IMPORTANT NOTICE!! On Windows XP/2003 this function triggers the creation of
- * a specific VideoPortCalloutThread() system thread using the same mechanism
- * as the RIT/desktop/Ghost system threads.
- */
-
-    PVIDEO_WIN32K_CALLBACKS_PARAMS CallbackParams = (PVIDEO_WIN32K_CALLBACKS_PARAMS)Params;
-
-    TRACE("VideoPortCallout(0x%p, 0x%x)\n",
-          CallbackParams, CallbackParams ? CallbackParams->CalloutType : -1);
-
-    if (!CallbackParams)
-        return;
-
-    switch (CallbackParams->CalloutType)
-    {
-        case VideoFindAdapterCallout:
-        {
-            TRACE("VideoPortCallout: VideoFindAdapterCallout called - Param = %s\n",
-                  CallbackParams->Param ? "TRUE" : "FALSE");
-            if (CallbackParams->Param == TRUE)
-            {
-                /* Re-enable the display */
-                UserRefreshDisplay(gpmdev->ppdevGlobal);
-            }
-            else
-            {
-                /* Disable the display */
-                NOTHING; // Nothing to do for the moment...
-            }
-
-            CallbackParams->Status = STATUS_SUCCESS;
-            break;
-        }
-
-        case VideoDxgkMonitorEventCallout:
-        {
-            if (CallbackParams->PhysDisp)
-                InterlockedExchange(&((PGRAPHICS_DEVICE)CallbackParams->PhysDisp)->lMonitorEvent, 1);
-            UserQueueDisplayConfigurationUpdate();
-            CallbackParams->Status = STATUS_SUCCESS;
-            break;
-        }
-
-        case VideoPowerNotifyCallout:
-        case VideoDisplaySwitchCallout:
-        case VideoEnumChildPdoNotifyCallout:
-        case VideoWakeupCallout:
-        case VideoChangeDisplaySettingsCallout:
-        case VideoPnpNotifyCallout:
-        case VideoDxgkDisplaySwitchCallout:
-        case VideoDxgkFindAdapterTdrCallout:
-            ERR("VideoPortCallout: CalloutType 0x%x is UNIMPLEMENTED!\n", CallbackParams->CalloutType);
-            CallbackParams->Status = STATUS_NOT_IMPLEMENTED;
-            break;
-
-        default:
-            ERR("VideoPortCallout: Unknown CalloutType 0x%x\n", CallbackParams->CalloutType);
-            CallbackParams->Status = STATUS_UNSUCCESSFUL;
-            break;
-    }
 }
 
 /* Sends a TargetDeviceRelation request to PDO

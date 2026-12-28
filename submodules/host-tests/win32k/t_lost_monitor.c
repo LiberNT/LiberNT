@@ -55,6 +55,26 @@ static VOID Run(const char *Case, ULONG Displays, ULONG LostMask, ULONG NewWidth
     CheckNothingHeld();
 }
 
+/* A device about to be removed leaves the desktop even when no other display has a monitor */
+static VOID RunRemoval(const char *Case, ULONG Displays, ULONG LostMask, ULONG RemovedMask, ULONG StayMask)
+{
+    ULONG i, Staying = 0;
+
+    ForgetLayouts();
+    StartDesktop(Displays);
+    for (i = 0; i < DISPLAY_COUNT; i++)
+    {
+        Lost[i] = (LostMask >> i) & 1;
+        Removed[i] = (RemovedMask >> i) & 1;
+        Staying += (StayMask >> i) & 1;
+    }
+    HOST_CHECK_MSG(UserDetachDisplaysRearranged(NULL) == (Staying != Displays), "%s: a display left", Case);
+    HOST_CHECK_MSG(gpmdev->cDev == Staying, "%s: %u displays on the desktop", Case, gpmdev->cDev);
+    for (i = 0; i < Displays; i++)
+        HOST_CHECK_MSG((DesktopDisplay(i) != NULL) == ((StayMask >> i) & 1), "%s: display %u", Case, i);
+    CheckNothingHeld();
+}
+
 int main(void)
 {
     ULONG i;
@@ -70,6 +90,16 @@ int main(void)
     Run("the second monitor leaves, the first has a new mode", 2, 2, 1024);
     Run("the third monitor leaves, the first has a new mode", 3, 4, 1024);
     Run("two monitors leave, the first has a new mode", 3, 6, 1024);
+    RunRemoval("the second device goes, the first has no monitor", 2, 1, 2, 1);
+    RunRemoval("the first device goes, the second has no monitor", 2, 2, 1, 2);
+    RunRemoval("the third device goes, the others have no monitor", 3, 3, 4, 1);
+    RunRemoval("the second device goes, the first has a monitor", 2, 0, 2, 1);
+    RunRemoval("no monitor is left and no device goes", 2, 3, 0, 3);
+    RunRemoval("every device goes", 2, 0, 3, 3);
+    CancelRemovalAfterRead = TRUE;
+    RunRemoval("the second removal is cancelled after it was observed", 2, 1, 2, 1);
+    HOST_CHECK(!Removed[1]);
+    CancelRemovalAfterRead = FALSE;
     ForgetLayouts();
     return HOST_CHECK_DONE();
 }

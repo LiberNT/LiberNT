@@ -21,6 +21,8 @@ ULONG DebugTraceLevel = MIN_TRACE;
 
 #endif /* DBG */
 
+#define NDIS_EVENT_LOG_HEADER_SIZE (sizeof(IO_ERROR_LOG_PACKET) - sizeof(ULONG))
+
 PDRIVER_OBJECT NdisDriverObject;
 LONG CancelId;
 
@@ -164,15 +166,72 @@ NdisWriteEventLogEntry(
  *     StringList: list of strings to log
  *     DataSize: number of bytes in Data
  *     Data: binary dump data to help analyzing the event
- * NOTES:
- *     - NTAPI, not CDECL like WriteError...
- *     - FIXME Needs to use the real log interface, once there is one
  */
 {
-  /*
-   * just returning true until we have an event log
-   */
-  NDIS_DbgPrint(MAX_TRACE, ("Called.\n"));
+  PCWSTR *Strings = StringsList;
+  PIO_ERROR_LOG_PACKET Packet;
+  SIZE_T StringLength;
+  ULONG StringsSize = 0;
+  ULONG DumpSize;
+  ULONG EntrySize;
+  PUCHAR Buffer;
+  USHORT i;
+
+  C_ASSERT(NDIS_EVENT_LOG_HEADER_SIZE + NDIS_MAX_EVENT_LOG_DATA_SIZE <= ERROR_LOG_MAXIMUM_SIZE);
+
+  ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+  ASSERT(LogHandle != NULL);
+  ASSERT(NumStrings == 0 || StringsList != NULL);
+  ASSERT(DataSize == 0 || Data != NULL);
+
+  NDIS_DbgPrint(MIN_TRACE, ("ERROR: EventCode 0x%x UniqueEventValue 0x%x\n", EventCode, UniqueEventValue));
+
+  if (DataSize > NDIS_MAX_EVENT_LOG_DATA_SIZE)
+      return NDIS_STATUS_BUFFER_TOO_SHORT;
+  DumpSize = ALIGN_UP_BY(DataSize, sizeof(ULONG));
+
+  for (i = 0; i < NumStrings; i++)
+  {
+      if (KeGetCurrentIrql() == PASSIVE_LEVEL)
+      {
+          NDIS_DbgPrint(MIN_TRACE, ("ERROR: String[%u] %S\n", i, Strings[i]));
+      }
+      StringLength = wcslen(Strings[i]) + 1;
+      if (StringLength > (NDIS_MAX_EVENT_LOG_DATA_SIZE - StringsSize) / sizeof(WCHAR))
+          return NDIS_STATUS_BUFFER_TOO_SHORT;
+      StringsSize += (ULONG)(StringLength * sizeof(WCHAR));
+  }
+
+  if (DumpSize + StringsSize > NDIS_MAX_EVENT_LOG_DATA_SIZE)
+      return NDIS_STATUS_BUFFER_TOO_SHORT;
+
+  EntrySize = max(NDIS_EVENT_LOG_HEADER_SIZE + DumpSize + StringsSize, sizeof(IO_ERROR_LOG_PACKET));
+  Packet = IoAllocateErrorLogEntry(LogHandle, (UCHAR)EntrySize);
+  if (Packet == NULL)
+      return NDIS_STATUS_RESOURCES;
+
+  RtlZeroMemory(Packet, EntrySize);
+  Packet->ErrorCode = EventCode;
+  Packet->UniqueErrorValue = UniqueEventValue;
+  Packet->DumpDataSize = (USHORT)DumpSize;
+  Packet->NumberOfStrings = NumStrings;
+  Packet->StringOffset = (USHORT)(NDIS_EVENT_LOG_HEADER_SIZE + DumpSize);
+
+  if (DataSize != 0)
+      RtlCopyMemory(Packet->DumpData, Data, DataSize);
+  for (i = 0; i < DumpSize / sizeof(ULONG); i++)
+      NDIS_DbgPrint(MIN_TRACE, ("ERROR: Data[%u] 0x%lx\n", i, Packet->DumpData[i]));
+
+  Buffer = (PUCHAR)Packet + Packet->StringOffset;
+  for (i = 0; i < NumStrings; i++)
+  {
+      StringLength = (wcslen(Strings[i]) + 1) * sizeof(WCHAR);
+      RtlCopyMemory(Buffer, Strings[i], StringLength);
+      Buffer += StringLength;
+  }
+  ASSERT(Buffer <= (PUCHAR)Packet + EntrySize);
+
+  IoWriteErrorLogEntry(Packet);
   return NDIS_STATUS_SUCCESS;
 }
 

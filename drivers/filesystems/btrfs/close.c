@@ -85,7 +85,7 @@ BtrfsDispatchCleanup(
     if (!Fcb->Directory && !Fcb->Volume) FsRtlFastUnlockAll(&Fcb->FileLock, FileObject, IoGetRequestorProcess(Irp), NULL);
 
     if (Ccb->DeleteOnClose && !Fcb->Volume && !Fcb->Removed && !Vcb->Dismounted)
-        BtrfsMarkDeletePending(Fcb, Ccb, FileObject, TRUE);
+        BtrfsMarkDeletePending(Fcb, Ccb, FileObject, TRUE, Ccb->IgnoreReadOnlyOnClose);
 
     IoRemoveShareAccess(FileObject, &Fcb->ShareAccess);
 
@@ -97,6 +97,7 @@ BtrfsDispatchCleanup(
     }
 
     ASSERT(Fcb->OpenHandles > 0 && Vcb->OpenHandles > 0);
+    if (!Fcb->Volume) RemoveEntryList(&Ccb->OpenEntry);
     Fcb->OpenHandles--;
     Vcb->OpenHandles--;
 
@@ -135,7 +136,7 @@ BtrfsDispatchClose(
     {
         ASSERT(Ccb->Signature == BTRFS_CCB_SIGNATURE);
         if (Ccb->SearchPattern.Buffer != NULL) ExFreePoolWithTag(Ccb->SearchPattern.Buffer, TAG_BTRFS);
-        if (Ccb->AllocatedName != NULL) ExFreePoolWithTag(Ccb->AllocatedName, TAG_BTRFS);
+        BtrfsReleaseRenameName(Ccb->AllocatedName);
         Ccb->Signature = 0;
         ExFreePoolWithTag(Ccb, TAG_BTRFS);
         FileObject->FsContext2 = NULL;

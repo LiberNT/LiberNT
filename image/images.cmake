@@ -263,6 +263,7 @@ function(image_list_command _image _var)
         -DOPTIONAL=${CMAKE_CURRENT_BINARY_DIR}/${_image}.optional.$<CONFIG>.lst
         -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/${_image}.effective.lst
         -DSYSTEM_DIR=Windows
+        -DSYSTEM_CATALOG=${CMAKE_CURRENT_BINARY_DIR}/${_image}
         -DINVENTORY=${CMAKE_CURRENT_BINARY_DIR}/${_image}.files
         "-DINVENTORY_HEADER=LiberNT ${KERNEL_VERSION} ${KERNEL_VERSION_BUILD}-${REVISION}"
         -DINVENTORY_BUILD=${LIBERNT_BUILD_NUMBER}
@@ -273,6 +274,9 @@ function(image_list_command _image _var)
             --osslsigncode ${OSSLSIGNCODE_PROGRAM} --cert ${LIBERNT_CODESIGN_CERT} --key ${LIBERNT_CODESIGN_KEY}
             --root ${REACTOS_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/${_image}.effective.lst)
     endif()
+    list(APPEND _command COMMAND native-syscatalog sign ${SYSCATALOG_DIR}/key.der ${SYSCATALOG_DIR}/certificate.der
+        ${REACTOS_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/${_image}.effective.lst
+        ${CMAKE_CURRENT_BINARY_DIR}/${_image}.sha1.cat ${CMAKE_CURRENT_BINARY_DIR}/${_image}.sha256.cat)
     set(${_var} ${_command} PARENT_SCOPE)
 endfunction()
 
@@ -386,6 +390,7 @@ string(ASCII 27 _escape)
 add_custom_target(bootcd
     COMMAND ${CMAKE_COMMAND} -E echo "${_escape}[33mWarning bootcd is deprecated as ninja liberntiso now builds LiberNT.iso${_escape}[0m"
     VERBATIM)
+add_dependencies(liberntiso native-syscatalog)
 add_dependencies(bootcd liberntiso)
 if(_bootcd_wim_command)
     add_dependencies(liberntiso preinstall_files)
@@ -695,6 +700,7 @@ set(_preinstall_list_always ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.alw
 add_custom_command(
     OUTPUT ${_preinstall_list_always}
     BYPRODUCTS ${_preinstall_list_file} ${CMAKE_CURRENT_BINARY_DIR}/preinstall.files
+        ${CMAKE_CURRENT_BINARY_DIR}/preinstall.sha1.cat ${CMAKE_CURRENT_BINARY_DIR}/preinstall.sha256.cat
         ${_rosprofiler_image_symbol_dir}/rosprofiler-symbols.txt
     COMMAND ${_preinstall_list_command}
     COMMAND ${CMAKE_COMMAND}
@@ -710,7 +716,7 @@ add_custom_command(
     VERBATIM)
 set_source_files_properties(${_preinstall_list_always} PROPERTIES SYMBOLIC TRUE)
 add_custom_target(preinstall_list DEPENDS ${_preinstall_list_always})
-add_dependencies(preinstall_list preinstall_files)
+add_dependencies(preinstall_list preinstall_files native-syscatalog)
 
 # Commands that build a disk image from the payload list read the payload files
 # it names; this depfile makes them depend on every one of those files.

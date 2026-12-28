@@ -49,8 +49,10 @@ list(APPEND SOURCE
     Int64ToString.cpp
     FolderViewClosing.cpp
     FolderViewDuplicateItems.cpp
+    FolderViewIconLoading.cpp
     FolderViewResize.cpp
     FolderViewSelectItem.cpp
+    NamespaceTreeNotify.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
     #OpenAs_RunDLL.cpp # Test hangs on Win 2003
@@ -63,9 +65,11 @@ list(APPEND SOURCE
     PreviewHandler.cpp
     ProgramFilesDir.cpp
     QuickAccessPin.cpp
+    QuickAccessPins.cpp
     SHGetFolderPathToken.cpp
     SHSetFolderPath.cpp
     RealShellExecuteEx.cpp
+    ScriptFiles.c
     RecycleBin.cpp
     RecentDocs.cpp
     RunFileDlg.cpp
@@ -93,8 +97,10 @@ list(APPEND SOURCE
     #ShellExecCmdLine.cpp # Broke on Windows
     ShellExecuteEx.cpp
     ShellExecuteSlash.cpp
+    TimeDateApplet.c
     ShellExecuteLink.cpp
     ShellApplicationScript.cpp
+    ShellExtensionNames.cpp
     ShellExecuteUrlExe.cpp
     #ShellExecuteW.cpp # Broke on Windows
     ShellHook.cpp

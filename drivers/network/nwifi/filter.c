@@ -397,6 +397,7 @@ NwifiCompleteRestart(
         NwifiMsmInterfaceArrival(Adapter);
     }
     NwifiIndicateLinkState(Adapter, Connected);
+    NwifiPowerQueueUpdate((PNWIFI_MSM)Adapter->MsmContext);
 }
 
 static

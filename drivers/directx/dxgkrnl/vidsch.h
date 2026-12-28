@@ -22,6 +22,9 @@
 #ifndef _VIDSCH_H_
 #define _VIDSCH_H_
 #include "presenttrace.h"
+#include "../dxgmms2/preemption_interface.h"
+
+PDXGMMS2_BEGIN_PREEMPTION DxgkpMms2QueryPreemption(_In_ DXGMMS2_ADAPTER_HANDLE Adapter);
 
 /* Pool tag: 'VScD' (DScV in tools) */
 #define TAG_VIDSCH  'DcSV'
@@ -153,6 +156,7 @@ typedef struct _VIDSCH_DMA_PACKET
      * doubly-reported packet can neither double-charge nor double-credit.
      */
     volatile LONG64             ExecutionChargeStart;
+    BOOLEAN                     ExecutionPaused;
 
     /* Back-pointer to the submitting context (for priority). */
     PVOID                       Context;        /* PDXGKRNL_CONTEXT */
@@ -179,6 +183,8 @@ typedef struct _VIDSCH_DMA_PACKET
     ULONG                       WrittenPrimaryCount;
     struct _VIDSCH_ENGINE      *OwnerEngine;
     LIST_ENTRY                  ActiveEngineEntry;
+    SINGLE_LIST_ENTRY           WithdrawnEntry;
+    ULONG                       WithdrawnFence;
     volatile LONG               ReferenceCount;
 
     /*
@@ -262,6 +268,7 @@ typedef struct _VIDSCH_DISPATCH_RECORD
     LONG64                      CompleteSequence;
     BOOLEAN                     Virtual;
     BOOLEAN                     Ordered;
+    BOOLEAN                     Preempted;
 } VIDSCH_DISPATCH_RECORD, *PVIDSCH_DISPATCH_RECORD;
 
 typedef struct _VIDSCH_ENGINE
@@ -316,6 +323,9 @@ typedef struct _VIDSCH_ENGINE
     volatile LONG               CompletedPreemptionFenceId;
     ULONG                       CompletedPreemptionEngineOrdinal;
     KEVENT                      PreemptionCompletedEvent;
+    volatile LONG               RetryAfterCompletion;
+    ULONG                       PriorityRequest;
+    ULONGLONG                   PriorityStart;
 
     /*
      * Fence tracking.  dxgmms2 owns the submitted watermark; dxgkrnl keeps
@@ -432,6 +442,9 @@ typedef struct _VIDSCH_CONTEXT
     /* TRUE once VidSchInitialize has completed successfully. */
     BOOLEAN                     Initialized;
 
+    BOOLEAN                     PreemptionDisabled;
+    D3DKMDT_PREEMPTION_CAPS      PreemptionCaps;
+    PDXGMMS2_BEGIN_PREEMPTION   BeginPreemption;
 } VIDSCH_CONTEXT, *PVIDSCH_CONTEXT;
 
 NTSTATUS
@@ -520,7 +533,12 @@ VidSchSubmitCommandVirtual(
     _In_ BOOLEAN NullRendering,
     _In_ BOOLEAN RedirectedPresent,
     _In_ ULONG NumPrimaries,
-    _In_reads_(NumPrimaries) CONST D3DKMT_HANDLE *WrittenPrimaries);
+    _In_reads_(NumPrimaries) CONST D3DKMT_HANDLE *WrittenPrimaries,
+    _Inout_ PVOID *ValidatedPrivateData);
+
+VOID
+VidSchFreeValidatedPrivateData(
+    _In_opt_ PVOID ValidatedPrivateData);
 
 /*
  * VidSchSubmitCommandTracked
@@ -679,6 +697,8 @@ VidSchFlipPresent(
  * Scheduler lifecycle and recovery interfaces
  * ====================================================================== */
 
+NTSTATUS VidSchQueryPriorityRequest(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONGLONG Now, _Out_ PULONG Request, _Out_ PULONG Fence);
+
 NTSTATUS
 VidSchPreemptEngine(
     _In_ struct _DXGKRNL_ADAPTER *Adapter,
@@ -774,9 +794,10 @@ BOOLEAN VidSchIsContextOrderPacketDispatchable(_In_ PVIDSCH_DMA_PACKET Packet);
 VOID VidSchDispatchClaimedContextOrderPacket(_Inout_ PVIDSCH_DMA_PACKET Packet);
 BOOLEAN VidSchIsContextOrderPacketResubmittable(_In_ PVIDSCH_DMA_PACKET Packet);
 BOOLEAN VidSchDispatchContextOrderPacketResubmission(_Inout_ PVIDSCH_DMA_PACKET Packet);
-NTSTATUS DxgkContextOrderAdmitPacket(_Inout_ PDXGKRNL_CONTEXT Context, _Inout_ PVIDSCH_DMA_PACKET Packet);
-NTSTATUS DxgkContextOrderCheckRoom(_Inout_ PDXGKRNL_CONTEXT Context);
-NTSTATUS DxgkContextOrderWaitForRoom(_Inout_ PDXGKRNL_CONTEXT Context, _In_ ULONGLONG Deadline);
+NTSTATUS DxgkContextOrderAdmitPacket(_Inout_ PDXGKRNL_CONTEXT Context, _Inout_ PVIDSCH_DMA_PACKET Packet, _In_ DXGK_CONTEXT_ORDER_ROOM Room);
+NTSTATUS DxgkContextOrderCheckRoom(_Inout_ PDXGKRNL_CONTEXT Context, _In_ DXGK_CONTEXT_ORDER_ROOM Room);
+NTSTATUS DxgkContextOrderWaitForRoom(_Inout_ PDXGKRNL_CONTEXT Context, _In_ DXGK_CONTEXT_ORDER_ROOM Room, _In_ ULONGLONG Deadline);
+NTSTATUS DxgkContextOrderHoldSubmission(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PDXGKRNL_CONTEXT Context, _In_ NTSTATUS SubmitStatus, _Inout_ PBOOLEAN TransactionHeld);
 VOID DxgkContextOrderKickContext(_Inout_ PDXGKRNL_CONTEXT Context);
 VOID DxgkContextOrderScheduleReferenced(_Inout_ PDXGKRNL_CONTEXT Context);
 VOID DxgkContextOrderCommitPacket(_Inout_ PVIDSCH_DMA_PACKET Packet, _In_ NTSTATUS SubmissionStatus);

@@ -147,6 +147,7 @@ extern const GUID SHELL32_AdvtShortcutComponent;
 #define SHV_FILL_LIST       (WM_USER + 0x1113)
 #define SHV_ARRANGE_COMPUTER (WM_USER + 0x1114)
 #define SHV_FILL_BACKGROUND_MENU (WM_USER + 0x1115)
+#define SHV_ICONS_LOADED    (WM_USER + 0x1116)
 
 extern inline
 BOOL

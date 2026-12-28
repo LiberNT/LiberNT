@@ -6,6 +6,7 @@
  */
 
 #include <apitest.h>
+#include <winuser.h>
 #include <FormatMessage.h>
 
 WCHAR First[] = L"This is a test message.\r\n";
@@ -61,6 +62,59 @@ static void TestRegistryClassMessages(void)
     }
 }
 
+static BOOL ContainsBytes(const BYTE *Data, DWORD Size, const void *Pattern, DWORD Length)
+{
+    DWORD i;
+
+    for (i = 0; i + Length <= Size; i++)
+    {
+        if (!memcmp(Data + i, Pattern, Length))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL CALLBACK CheckMessageTableLanguage(HMODULE Module, LPCWSTR Type, LPCWSTR Name, WORD Language, LONG_PTR Param)
+{
+    static const WCHAR WideName[] = L"ReactOS";
+    static const CHAR AnsiName[] = "ReactOS";
+    HRSRC Resource = FindResourceExW(Module, Type, Name, Language);
+    HGLOBAL Handle = Resource ? LoadResource(Module, Resource) : NULL;
+    const BYTE *Data = Handle ? LockResource(Handle) : NULL;
+    DWORD Size = Resource ? SizeofResource(Module, Resource) : 0;
+
+    ok(Data != NULL && Size != 0, "Language %04x: no message table, error %lu\n", Language, GetLastError());
+    if (Data)
+    {
+        ok(!ContainsBytes(Data, Size, WideName, sizeof(WideName) - sizeof(WCHAR)) &&
+           !ContainsBytes(Data, Size, AnsiName, sizeof(AnsiName) - sizeof(CHAR)),
+           "%S: the messages of language %04x name ReactOS\n", (PCWSTR)Param, Language);
+    }
+    return TRUE;
+}
+
+static BOOL CALLBACK CheckMessageTableName(HMODULE Module, LPCWSTR Type, LPWSTR Name, LONG_PTR Param)
+{
+    return EnumResourceLanguagesW(Module, Type, Name, CheckMessageTableLanguage, Param);
+}
+
+static void TestMessageTableBranding(PCWSTR FileName)
+{
+    HMODULE Module = LoadLibraryExW(FileName, NULL, LOAD_LIBRARY_AS_DATAFILE);
+
+    if (!Module && GetLastError() == ERROR_FILE_NOT_FOUND)
+    {
+        skip("%S is not installed\n", FileName);
+        return;
+    }
+    ok(Module != NULL, "%S: error %lu\n", FileName, GetLastError());
+    if (!Module)
+        return;
+    ok(EnumResourceNamesW(Module, (LPCWSTR)RT_MESSAGETABLE, CheckMessageTableName, (LONG_PTR)FileName),
+       "%S: no message table, error %lu\n", FileName, GetLastError());
+    FreeLibrary(Module);
+}
+
 START_TEST(FormatMessage)
 {
     PWSTR Buffer;
@@ -100,5 +154,7 @@ START_TEST(FormatMessage)
     ok(GetLastError() == 0x13d, "Unexpected error: %lx\n", GetLastError());
 
     TestSystemMessageBranding();
+    TestMessageTableBranding(L"kernel32.dll");
+    TestMessageTableBranding(L"netevent.dll");
     TestRegistryClassMessages();
 }

@@ -50,6 +50,7 @@ add_dependencies(ntdll_crt_test_lib psdk)
 set(ALPC_SOURCE
     AlpcCompletionList.c
     AlpcMessageAttribute.c
+    NtAlpcCallback.c
     NtAlpcConnectMatrix.c
     NtAlpcImpersonateConnection.c
     NtAlpcInformation.c
@@ -88,6 +89,7 @@ list(APPEND SOURCE
     wow64_startup.c
     wow64_native_process.c
     KnownDlls.c
+    FilterManagerErrors.c
     LdrBaseAddressIndex.c
     LdrBoundImports.c
     LdrEnumResources.c
@@ -100,11 +102,15 @@ list(APPEND SOURCE
     LdrLoadDll.c
     LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
+    LdrModuleLockFileOpen.c
     LdrQueryProcessModuleInformation.c
+    LdrTlsVector.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
+    DriverLoadSignature.c
     ExceptionLoaderList.c
+    ExceptionTrapFlag.c
     FastFail.c
     load_notifications.c
     LegacyDisplayDrivers.c
@@ -122,10 +128,12 @@ list(APPEND SOURCE
     NtAcceptConnectPort.c
     NtAccessCheck.c
     NtAccessCheckByType.c
+    AccessCheckAuditByHandle.c
     NtAccessCheckByTypeResultList.c
     NtAdjustGroupsToken.c
     NtAdjustPrivilegesToken.c
     NtAllocateVirtualMemory.c
+    NtAllocateVirtualMemoryProtect.c
     NtAllocateVirtualMemoryReset.c
     NtApphelpCacheControl.c
     NtCompareTokens.c
@@ -147,6 +155,7 @@ list(APPEND SOURCE
     NtDuplicateObject.c
     NtDuplicateToken.c
     NtFilterToken.c
+    NtFilterTokenLua.c
     NtFlushInstructionCache.c
     NtFreeVirtualMemory.c
     NtGetContextThread.c
@@ -185,6 +194,7 @@ list(APPEND SOURCE
     NtQueryDirectoryFile.c
     InformationClassWin11.c
     NtQueryInformationProcess.c
+    NtRaiseHardErrorMode.c
     NtQueryInformationThread.c
     QueryInformationBufferProtect.c
     NtQueryInformationToken.c
@@ -216,6 +226,7 @@ list(APPEND SOURCE
     NtReadFile.c
     NtReadFileLockWait.c
     NtSaveKey.c
+    NtSerializeBoot.c
     NtSetDefaultLocale.c
     NtSetInformationFile.c
     NtSetInformationFile_Rename.c
@@ -256,6 +267,7 @@ list(APPEND SOURCE
     RtlIsDosDeviceName_U.c
     ProcessPoolQuota.c
     ProcessUserModeIopl.c
+    ProcessVirtualSize.c
     MemoryImageInformation.c
     PartialImageMap.c
     ObjectQuotaLimit.c
@@ -271,6 +283,7 @@ list(APPEND SOURCE
     RtlDoesFileExists.c
     RtlDosApplyFileIsolationRedirection_Ustr.c
     RtlDosPathNameToNtPathName_U.c
+    RtlDosPathNameToNtPathName_U_PebLock.c
     RtlDosSearchPath_U.c
     RtlDosSearchPath_Ustr.c
     RtlExitUserProcess.c
@@ -291,6 +304,7 @@ list(APPEND SOURCE
     RtlHeapApis.c
     RtlGetProductInfo.c
     RtlGetThreadErrorMode.c
+    RtlSetSearchPathMode.c
     RtlPlaceholderCompatibilityMode.c
     RtlGetUnloadEventTrace.c
     RtlTryAcquirePebLock.c
@@ -340,10 +354,15 @@ list(APPEND SOURCE
     SatisfiedWait.c
     ScanfSecure.c
     SharedUserData.c
+    ThreadStackReserve.c
+    UserAddressLayout.c
     WorkingSetWatch.c
+    WorkingSetWatchRecords.c
     StackOverflow.c
     StackProbe.c
     SystemInfo.c
+    SystemProcessAccess.c
+    SystemProcessCounters.c
     SystemProcessProtection.c
     SystemProcessExtension.c
     SystemProcessNames.c
@@ -368,9 +387,10 @@ if(ARCH STREQUAL "i386")
         i386/NtCreateThread.S
     )
 elseif(ARCH STREQUAL "amd64")
-    list(APPEND SOURCE LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallStub.c x87Exception.c)
+    list(APPEND SOURCE ExceptionXState.c LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallStub.c x87Exception.c)
     add_asm_files(ntdll_apitest_asm
         ../crt/amd64/setjmp_helper.s
+        amd64/ExceptionXState.S
         amd64/LdrScp.S
         amd64/NtContinue.S
         amd64/NtCreateThread.S

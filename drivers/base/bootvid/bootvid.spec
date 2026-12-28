@@ -4,7 +4,6 @@
 @ stdcall VidDisplayString(str)
 @ stdcall VidDisplayStringXY(str long long long)
 @ stdcall VidInitialize(long)
-@ stdcall VidInitializeMemory(long long)
 @ stdcall VidQueryDisplayInfo(ptr)
 @ stdcall VidQueryFrameBufferInfo(ptr)
 @ stdcall VidRenderStatusText(str ptr long long)

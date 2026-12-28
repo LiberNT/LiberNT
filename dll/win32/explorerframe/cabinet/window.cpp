@@ -221,6 +221,7 @@ CCabinetWindow::CCabinetWindow() :
 
 CCabinetWindow::~CCabinetWindow()
 {
+    RevokeNavigationPinDrop();
     SignalReady();
     for (UINT i = 0; i < _countof(m_WindowIcons); i++)
     {
@@ -741,6 +742,7 @@ CCabinetWindow::ExtendFrame()
         margins.cyTopHeight = AddressBottom();
     }
 
+    SetPropW(m_hwnd, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1);
     DwmExtendFrameIntoClientArea(m_hwnd, &margins);
 }
 
@@ -2745,7 +2747,10 @@ CCabinetWindow::CreateNavigationPane()
         CabinetPalette palette;
 
         if (tree)
+        {
             SetWindowSubclass(tree, NavigationGlassProc, 0, (DWORD_PTR)this);
+            RegisterNavigationPinDrop(tree);
+        }
         ApplyNavigationTitles();
         CabinetGetPalette(&palette);
         SetNavigationBackground(GlassNavigation() ? GlassKey() : palette.Band);
@@ -3870,7 +3875,7 @@ BOOL
 CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item)
 {
     HWND tree = m_NavigationWindow ? FindWindowExW(m_NavigationWindow, NULL, WC_TREEVIEWW, NULL) : NULL;
-    TVHITTESTINFO hit = { { 0, rc.bottom - 1 } };
+    TVHITTESTINFO hit = { { 0, 0 } };
     TVITEMEXW data = { TVIF_CHILDREN | TVIF_INTEGRAL };
     CabinetPalette palette;
     COLORREF back, ink, fill;
@@ -3882,6 +3887,8 @@ CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOM
 
     if (!tree || !item)
         return FALSE;
+    GetClientRect(tree, &client);
+    hit.pt.y = min(rc.bottom, client.bottom) - 1;
     data.hItem = TreeView_HitTest(tree, &hit);
     if (!data.hItem || !TreeView_GetItem(tree, &data))
         return FALSE;
@@ -3892,7 +3899,6 @@ CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOM
     ink = TreeView_GetTextColor(tree);
     if (ink == CLR_NONE)
         ink = GetSysColor(COLOR_WINDOWTEXT);
-    GetClientRect(tree, &client);
     SetRect(&row, client.left, rc.top, client.right, rc.bottom);
     brush = CreateSolidBrush(back);
     FillRect(dc, &row, brush);
@@ -5913,6 +5919,7 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CloseTab(0);
             return 0;
         case WM_DESTROY:
+            RevokeNavigationPinDrop();
             for (int i = 0; i < m_TabCount; i++)
                 RevokeTab(&m_Tabs[i]);
             CancelSelectionSize();

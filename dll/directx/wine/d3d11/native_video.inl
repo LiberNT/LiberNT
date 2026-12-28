@@ -278,7 +278,7 @@ static HRESULT NativeCreateDecoderBuffers(NativeDevice *device, NativeVideoDecod
         buffer_desc.BindFlags = D3D11_BIND_DECODER;
         buffer_desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         ID3D11Buffer *buffer = NULL;
-        HRESULT hr = device->CreateBufferObject(buffer_desc, NULL, &buffer);
+        HRESULT hr = device->CreateBufferObject(buffer_desc, NULL, &buffer, info.Type);
         if (FAILED(hr)) return hr;
         decoder->buffers[slot] = static_cast<NativeBuffer *>(buffer);
         decoder->staging[slot] = info.Usage == D3D10_DDI_USAGE_STAGING;
@@ -508,6 +508,38 @@ static_assert(sizeof(D3D11_VIDEO_PROCESSOR_FILTER_RANGE) == sizeof(D3D11_1DDI_VI
 static_assert(sizeof(D3D11_VIDEO_COLOR) == sizeof(D3D11_1DDI_VIDEO_COLOR), "Video color ABI");
 static_assert(sizeof(D3D11_VIDEO_PROCESSOR_COLOR_SPACE) == sizeof(D3D11_1DDI_VIDEO_PROCESSOR_COLOR_SPACE),
         "Video processor color space ABI");
+
+/* What the older structure says about a color space; it cannot name most of them, which read as all 0. */
+static D3D11_VIDEO_PROCESSOR_COLOR_SPACE NativeOldColorSpace(DXGI_COLOR_SPACE_TYPE space)
+{
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE old = {};
+
+    switch (space)
+    {
+        case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709:
+        case DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601:
+            old.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
+            break;
+        case DXGI_COLOR_SPACE_RGB_STUDIO_G22_NONE_P709:
+            old.RGB_Range = 1;
+            old.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+            break;
+        case DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601:
+            old.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+            break;
+        case DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709:
+            old.YCbCr_Matrix = 1;
+            old.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+            break;
+        case DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709:
+            old.YCbCr_Matrix = 1;
+            old.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
+            break;
+        default:
+            break;
+    }
+    return old;
+}
 
 #define NATIVE_HDR_METADATA_BYTES 128
 
@@ -1757,6 +1789,7 @@ void STDMETHODCALLTYPE NativeContext::VideoProcessorSetOutputColorSpace1(ID3D11V
     if (!native || !device->video_functions.pfnVideoProcessorSetOutputColorSpace1) return;
     NativeLock guard(device);
     native->output_space1 = space;
+    native->output_space = NativeOldColorSpace(space);
     device->video_functions.pfnVideoProcessorSetOutputColorSpace1(device->driver_device, native->handle,
             static_cast<D3DDDI_COLOR_SPACE_TYPE>(space));
 }
@@ -1795,6 +1828,7 @@ void STDMETHODCALLTYPE NativeContext::VideoProcessorSetStreamColorSpace1(ID3D11V
     if (!stream || !device->video_functions.pfnVideoProcessorSetStreamColorSpace1) return;
     NativeLock guard(device);
     stream->color_space1 = space;
+    stream->color_space = NativeOldColorSpace(space);
     device->video_functions.pfnVideoProcessorSetStreamColorSpace1(device->driver_device, native->handle, index,
             static_cast<D3DDDI_COLOR_SPACE_TYPE>(space));
 }

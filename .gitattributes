@@ -32,6 +32,8 @@
 
 # Files with these extensions must always have LF (Unix) line endings.
 *.sh text eol=lf
+scripts/feeds text eol=lf
+feeds.conf.default text eol=lf
 
 # Files with these extensions end up in the built ReactOS system, so they
 # need to have CRLF line endings.

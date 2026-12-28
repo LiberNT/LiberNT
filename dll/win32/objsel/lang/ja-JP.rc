@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Japanese resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "ユーザーの選択"
+    IDS_SELECT_GROUPS "グループの選択"
+    IDS_SELECT_BOTH "ユーザーまたはグループの選択"
+    IDS_SELECT_USER "ユーザーの選択"
+    IDS_SELECT_GROUP "グループの選択"
+    IDS_SELECT_ONE "ユーザーまたはグループの選択"
+    IDS_ADVANCED_TITLE "%1 (詳細設定)"
+    IDS_NOT_FOUND_TITLE "名前が見つかりません"
+    IDS_MULTIPLE_TITLE "複数の名前が見つかりました"
+    IDS_TYPES_TITLE "オブジェクトの種類"
+    IDS_LOCATIONS_TITLE "場所"
+    IDS_KINDS + 1 "ユーザー"
+    IDS_KINDS + 2 "グループ"
+    IDS_KINDS + 3 "ユーザー または グループ"
+    IDS_KINDS + 4 "ビルトイン セキュリティ プリンシパル"
+    IDS_KINDS + 5 "ユーザー または ビルトイン セキュリティ プリンシパル"
+    IDS_KINDS + 6 "グループ または ビルトイン セキュリティ プリンシパル"
+    IDS_KINDS + 7 "ユーザー、グループ または ビルトイン セキュリティ プリンシパル"
+    IDS_LABEL_TYPES "オブジェクトの種類の選択(&S):"
+    IDS_LABEL_LOCATION "場所の指定(&F):"
+    IDS_LABEL_NAMES "選択するオブジェクト名を入力してください(&E):"
+    IDS_LABEL_NAME "オブジェクト名を入力してください(&E):"
+    IDS_BUTTON_TYPES "オブジェクトの種類(&O)..."
+    IDS_BUTTON_LOCATIONS "場所(&L)..."
+    IDS_BUTTON_CHECK "名前の確認(&C)"
+    IDS_BUTTON_ADVANCED "詳細設定(&A)..."
+    IDS_BUTTON_FIND "検索(&N)"
+    IDS_BUTTON_STOP "停止(&T)"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "キャンセル"
+    IDS_BUTTON_CLOSE "閉じる"
+    IDS_CORRECT "このオブジェクトの情報を修正してもう一度検索する(&C)"
+    IDS_REMOVE """%1"" を選択から削除する(&R)"
+    IDS_MATCHES "一致する名前(&M):"
+    IDS_RESULTS "検索結果(&U):"
+    IDS_TYPES_TOP "検索するオブジェクトの種類を選択してください。"
+    IDS_TYPES_LIST "オブジェクトの種類(&O):"
+    IDS_LOCATIONS_TOP "検索する場所を選択してください。"
+    IDS_LOCATIONS_LIST "場所(&L):"
+    IDS_COLUMN_NAME "名前"
+    IDS_COLUMN_FOLDER "フォルダー"
+    IDS_NOT_FOUND """%1"" という名前のオブジェクトが見つかりません。オブジェクトの種類、場所、および名前が正しいことを確認するか、このオブジェクトを選択から削除してください。"
+    IDS_OTHER_PLACE "次のオブジェクトは選択した場所のものではないため、無効です:\n%1"
+    IDS_MULTIPLE "複数のオブジェクトが ""%1"" という名前と一致しました。一覧から 1 つ以上の名前を選択するか、名前をもう一度入力してください。"
+    IDS_ONE_NAME "入力できる名前は 1 つだけです。名前にセミコロンを含めることはできません。有効な名前を入力してください。"
+    IDS_CHECKING "名前を確認しています..."
+    IDS_SEARCHING "検索しています..."
+    IDS_FOUND "見つかった数: %1!Iu!"
+    IDS_NO_ANSWER "%1 で名前を確認できませんでした。\n%2"
+    IDS_CANNOT_LIST "%1 はすべてのユーザーとグループを表示しません。名前を入力することはできます。\n%2"
+    IDS_NO_MEMORY "検索に必要なメモリが不足しています。"
+END

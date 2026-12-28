@@ -206,11 +206,11 @@ ScrubRegistryRoutine(IN PWSTR ValueName,
                                     ValueName);
     if (!NT_SUCCESS(Status))
     {
-        *Continue = TRUE;
+        *Continue = FALSE;
         return STATUS_UNSUCCESSFUL;
     }
 
-    *Continue = FALSE;
+    *Continue = TRUE;
     return Status;
 }
 
@@ -272,6 +272,18 @@ MountMgrCreatePoint(IN PDEVICE_EXTENSION DeviceExtension,
 
     /* The name gets a longer prefix and a terminator later, and its length has to stay a USHORT */
     if ((Point->SymbolicLinkNameLength & 1) || Point->SymbolicLinkNameLength > MAXSHORT)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* The link to create has to hold at least one character */
+    if (Point->SymbolicLinkNameLength < sizeof(WCHAR))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* A link whose first character is NUL is empty and cannot be created */
+    if (*(PWSTR)((ULONG_PTR)Point + Point->SymbolicLinkNameOffset) == UNICODE_NULL)
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -2514,6 +2526,7 @@ MountMgrVolumeMountPointDeleted(IN PDEVICE_EXTENSION DeviceExtension,
                                 IN PIRP Irp,
                                 IN NTSTATUS LockStatus)
 {
+    BOOLEAN StaleEntry;
     LONG Offset;
     NTSTATUS Status;
     PLIST_ENTRY Entry;
@@ -2638,9 +2651,15 @@ MountMgrVolumeMountPointDeleted(IN PDEVICE_EXTENSION DeviceExtension,
         FreePool(DatabaseEntry);
     }
 
-    /* Dereference ourselves */
-    DatabaseEntry->EntryReferences--;
-    if (DatabaseEntry->EntryReferences == 0)
+    /* A zero-reference entry is already stale: discard it instead of underflowing the count */
+    StaleEntry = (DatabaseEntry->EntryReferences == 0);
+    if (!StaleEntry)
+    {
+        /* Dereference ourselves */
+        DatabaseEntry->EntryReferences--;
+    }
+
+    if (DatabaseEntry->EntryReferences != 0)
     {
         /* If we're still referenced, just update the entry */
         Status = WriteRemoteDatabaseEntry(RemoteDatabase, Offset, DatabaseEntry);
@@ -2673,19 +2692,16 @@ MountMgrVolumeMountPointDeleted(IN PDEVICE_EXTENSION DeviceExtension,
             }
         }
 
-        /* It has to exist! */
-        if (Entry == &DeviceInformation->ReplicatedUniqueIdsListHead)
+        if (Entry != &DeviceInformation->ReplicatedUniqueIdsListHead)
         {
-            FreePool(DatabaseEntry);
-            FreePool(SourceSymbolicName.Buffer);
-            CloseRemoteDatabase(RemoteDatabase);
-            return STATUS_UNSUCCESSFUL;
+            RemoveEntryList(&UniqueIdReplicate->ReplicatedUniqueIdsListEntry);
+            FreePool(UniqueIdReplicate->UniqueId);
+            FreePool(UniqueIdReplicate);
         }
-
-        /* Remove it and free it */
-        RemoveEntryList(&UniqueIdReplicate->ReplicatedUniqueIdsListEntry);
-        FreePool(UniqueIdReplicate->UniqueId);
-        FreePool(UniqueIdReplicate);
+        else if (!StaleEntry)
+        {
+            Status = STATUS_UNSUCCESSFUL;
+        }
     }
 
     /* We're done with the remote database */

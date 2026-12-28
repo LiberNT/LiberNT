@@ -197,6 +197,7 @@ typedef struct _ATA_CONTROLLER
     PGET_SET_DEVICE_DATA SetBusData;
     PGET_SET_DEVICE_DATA GetBusData;
     PVOID BusInterfaceContext;
+    PINTERFACE_DEREFERENCE BusInterfaceDereference;
     PVOID ChanDataBlock;
     PCONTROLLER_OBJECT HwSyncObject;
     PCONTROLLER_START Start;

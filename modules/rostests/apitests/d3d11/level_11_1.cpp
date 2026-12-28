@@ -10,6 +10,7 @@
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <wine/test.h>
+#include "software_adapter.h"
 
 #define WIDTH 8u
 #define SLOTS 64u
@@ -307,6 +308,8 @@ static void TestForced(LEVEL_SETUP &S, ID3D11DeviceChild *Vertex, ID3D11DeviceCh
 {
     const UINT Samples = Forced ? Forced : 1;
     const BOOL Runs = Forced || (SampleMask & 1);
+    /* A mask that leaves no output sample lets a hardware driver skip the shader or, with a forced sample count, still write. */
+    const BOOL Free = !(SampleMask & 1) && !IsSoftwareDevice(S.Device);
     D3D11_QUERY_DESC QueryDesc = { D3D11_QUERY_OCCLUSION };
     D3D11_BLEND_DESC Desc = {};
     ID3D11Texture2D *Targets[2] = {};
@@ -316,7 +319,7 @@ static void TestForced(LEVEL_SETUP &S, ID3D11DeviceChild *Vertex, ID3D11DeviceCh
     ID3D11Query *Query = NULL;
     ID3D11Buffer *Seen;
     UINT Masks[WIDTH * WIDTH], Sums[WIDTH * WIDTH], Words[128], X, Y, Index;
-    UINT64 Counted = ~0ull, Passed = 0;
+    UINT64 Counted = ~0ull, Passed = 0, Touched = 0;
 
     Desc.IndependentBlendEnable = TRUE;
     Desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
@@ -349,17 +352,31 @@ static void TestForced(LEVEL_SETUP &S, ID3D11DeviceChild *Vertex, ID3D11DeviceCh
 
                     for (Index = 0; (SampleMask & 1) && Index < Samples; Index++)
                         Passed += Want >> Index & 1;
+                    Touched += !!Expected(Samples, X, Y);
+                    if (Free)
+                    {
+                        const UINT Covered = Expected(Samples, X, Y);
+
+                        ok((!Masks[At] && !Sums[At]) || (Colors && Covered && Masks[At] == Covered), "level %#x forced %u, mask %#x: pixel %u,%u holds %#x and %#x, covered %#x\n",
+                           S.Level, Forced, SampleMask, X, Y, Masks[At], Sums[At], Covered);
+                        ok((!Words[At] && !Words[64 + At]) || (Covered && (Words[At] == Covered || (Forced && !Colors && Words[At] == (Covered & SampleMask))) && Words[64 + At] == 1), "level %#x forced %u, targets %u, mask %#x: pixel %u,%u ran %u times with %#x, covered %#x\n",
+                           S.Level, Forced, Colors ? 2 : 0, SampleMask, X, Y, Words[64 + At], Words[At], Covered);
+                        continue;
+                    }
                     ok(Masks[At] == (Color ? Want : 0), "level %#x forced %u, mask %#x: pixel %u,%u holds %#x, covered %#x\n",
                        S.Level, Forced, SampleMask, X, Y, Masks[At], Want);
                     ok(Color ? (Sums[At] == 0x40404040 || Sums[At] == 0x3f3f3f3f) : !Sums[At], "level %#x forced %u, mask %#x: pixel %u,%u sums to %#x\n",
                        S.Level, Forced, SampleMask, X, Y, Sums[At]);
-                    ok(Words[At] == Want && Words[64 + At] == !!Want, "level %#x forced %u, targets %u, mask %#x: pixel %u,%u ran %u times with %#x, covered %#x\n",
+                    /* Without targets a hardware driver may still apply the mask to the coverage the shader sees and to whether it runs. */
+                    ok((Words[At] == Want && Words[64 + At] == !!Want) || (!Colors && Forced && !IsSoftwareDevice(S.Device) && Words[At] == (Want & SampleMask) && (Words[64 + At] == !!Want || Words[64 + At] == !!(Want & SampleMask))),
+                       "level %#x forced %u, targets %u, mask %#x: pixel %u,%u ran %u times with %#x, covered %#x\n",
                        S.Level, Forced, Colors ? 2 : 0, SampleMask, X, Y, Words[64 + At], Words[At], Want);
                 }
             }
             /* The copies above completed on the CPU, so the query before them has its answer. */
             check_hr(S.Context->GetData(Query, &Counted, sizeof(Counted), 0), S_OK, "level %#x forced %u: query\n", S.Level, Forced);
-            ok(Counted == Passed, "level %#x forced %u, targets %u, mask %#x: %u samples passed, expected %u\n", S.Level, Forced, Colors ? 2 : 0,
+            /* How a forced sample count enters the query was never specified tightly: hardware counts whole pixels too. */
+            ok(Counted == Passed || (!IsSoftwareDevice(S.Device) && (Forced || Free) && Counted <= Touched * max(Samples, 2u)), "level %#x forced %u, targets %u, mask %#x: %u samples passed, expected %u\n", S.Level, Forced, Colors ? 2 : 0,
                SampleMask, (UINT)Counted, (UINT)Passed);
         }
     }

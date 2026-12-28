@@ -269,7 +269,7 @@ static void resolveWhitespace(int baselevel, const WORD *pcls, BYTE *plevel, int
              Array of levels
 
 ------------------------------------------------------------------------*/
-static void BidiLines(int baselevel, LPWSTR pszOutLine, LPCWSTR pszLine, const WORD * pclsLine,
+static void BidiLines(int baselevel, LPWSTR pszOutLine, UINT *order, int first, LPCWSTR pszLine, const WORD * pclsLine,
                       BYTE * plevelLine, int cchPara, const BOOL * pbrk)
 {
     int cchLine = 0;
@@ -291,13 +291,18 @@ static void BidiLines(int baselevel, LPWSTR pszOutLine, LPCWSTR pszLine, const W
         /* resolve whitespace */
         resolveWhitespace(baselevel, pclsLine, plevelLine, cchLine);
 
-        if (pszOutLine)
+        if (pszOutLine || order)
         {
             int i;
             /* reorder each line in place */
             ScriptLayout(cchLine, plevelLine, NULL, run);
             for (i = 0; i < cchLine; i++)
-                pszOutLine[done+run[i]] = pszLine[i];
+            {
+                if (pszOutLine)
+                    pszOutLine[done+run[i]] = pszLine[i];
+                if (order)
+                    order[done + i] = first + done + run[i];
+            }
         }
 
         pszLine += cchLine;
@@ -541,36 +546,13 @@ BOOL BIDI_Reorder(
                     levels[k] = pItems[j].a.s.uBidiLevel;
             }
 
-        if (lpOutString)
+        if (lpOutString || lpOrder)
         {
             /* assign directional types again, but for WS, S this time */
             classify(lpString + done, chartype, i);
 
-            BidiLines(State.uBidiLevel, lpOutString + done, lpString + done,
-                        chartype, levels, i, 0);
-        }
-
-        if (lpOrder)
-        {
-            int k, lastgood;
-            for (j = lastgood = 0; j < i; ++j)
-                if (levels[j] != levels[lastgood])
-                {
-                    --j;
-                    if (odd(levels[lastgood]))
-                        for (k = j; k >= lastgood; --k)
-                            lpOrder[done + k] = done + j - k;
-                    else
-                        for (k = lastgood; k <= j; ++k)
-                            lpOrder[done + k] = done + k;
-                    lastgood = ++j;
-                }
-            if (odd(levels[lastgood]))
-                for (k = j - 1; k >= lastgood; --k)
-                    lpOrder[done + k] = done + j - 1 - k;
-            else
-                for (k = lastgood; k < j; ++k)
-                    lpOrder[done + k] = done + k;
+            BidiLines(State.uBidiLevel, lpOutString ? lpOutString + done : NULL, lpOrder ? lpOrder + done : NULL, done,
+                      lpString + done, chartype, levels, i, 0);
         }
 
         if (lpGlyphs && doGlyphs)

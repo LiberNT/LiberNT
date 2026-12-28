@@ -1,0 +1,15 @@
+/*
+ * PROJECT:     LiberNT msctf.dll
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Ukrainian (Ukraine) resource file
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_LANGBAR_HELP        "Довідка"
+    IDS_LANGBAR_LANGUAGE    "Мова"
+    IDS_LANGBAR_CORRECTION  "Виправлення"
+    IDS_LANGBAR_KEYBOARD    "Клавіатура"
+END

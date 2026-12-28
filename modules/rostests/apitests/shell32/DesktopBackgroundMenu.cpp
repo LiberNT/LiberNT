@@ -376,6 +376,7 @@ static void CheckFolderMenus(IShellFolder *desktop, CDesktopMenuBrowser &browser
                "The desktop folder background menu has item %u '%ls' with the verb '%ls'\n", i, Entries[i].Text,
                Entries[i].Verb);
         }
+        ok(FindItem(menu, hMenu, L"New", &Item) && Item.SubMenu, "The desktop folder background menu has no New submenu\n");
         DestroyMenu(hMenu);
     }
     menu.Release();
@@ -395,6 +396,32 @@ static void CheckFolderMenus(IShellFolder *desktop, CDesktopMenuBrowser &browser
         menu.Release();
         view->DestroyViewWindow();
     }
+}
+
+static void CheckNewInFolder(IShellFolder *desktop, HWND hwnd)
+{
+    CComHeapPtr<ITEMIDLIST> pidl;
+    CComPtr<IShellFolder> folder;
+    CComPtr<IContextMenu> menu;
+    WCHAR szFolder[MAX_PATH];
+    MENU_ENTRY Item;
+    HMENU hMenu;
+    HRESULT hr;
+
+    GetTempPathW(_countof(szFolder), szFolder);
+    hr = SHParseDisplayName(szFolder, NULL, &pidl, 0, NULL);
+    if (SUCCEEDED(hr))
+        hr = desktop->BindToObject(pidl, NULL, IID_PPV_ARG(IShellFolder, &folder));
+    if (SUCCEEDED(hr))
+        hr = folder->CreateViewObject(hwnd, IID_PPV_ARG(IContextMenu, &menu));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hMenu = CreatePopupMenu();
+    hr = menu->QueryContextMenu(hMenu, 0, 1, 0x7FFF, CMF_NORMAL);
+    ok(SUCCEEDED(hr), "QueryContextMenu returned 0x%lx\n", hr);
+    ok(FindItem(menu, hMenu, L"New", &Item) && Item.SubMenu, "The background menu of a folder has no New submenu\n");
+    DestroyMenu(hMenu);
 }
 
 START_TEST(DesktopBackgroundMenu)
@@ -439,6 +466,7 @@ START_TEST(DesktopBackgroundMenu)
         view->DestroyViewWindow();
     view.Release();
     CheckFolderMenus(desktop, browser);
+    CheckNewInFolder(desktop, browser.m_hwnd);
     desktop.Release();
     OleUninitialize();
 }
