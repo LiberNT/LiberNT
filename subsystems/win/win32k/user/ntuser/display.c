@@ -1599,6 +1599,22 @@ UserMainDisplayAtOrigin(
     return NULL;
 }
 
+static BOOL
+UserMainDisplayOnDesktop(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    ULONG i;
+
+    ASSERT(gpmdev != NULL);
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        pGraphicsDevice = gpmdev->dev[i].ppdev->pGraphicsDevice;
+        if (pGraphicsDevice != NULL && (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 /* Gives up the user lock: another change of the displays can start and end meanwhile */
 static VOID
 UserShowChangedDesktop(
@@ -1645,6 +1661,12 @@ UserDisplayChangeDone(
         {
             ASSERT(ppdevPrimary->pGraphicsDevice != NULL);
             UserSetPrimaryMonitor((HDEV)ppdevPrimary);
+            EngpSetPrimaryGraphicsDevice(ppdevPrimary->pGraphicsDevice);
+        }
+        else if (!UserMainDisplayOnDesktop())
+        {
+            /* The main display left; until another one can be moved to the origin, the mark must not stay with it */
+            ASSERT(ppdevPrimary->pGraphicsDevice != NULL);
             EngpSetPrimaryGraphicsDevice(ppdevPrimary->pGraphicsDevice);
         }
     }
@@ -4153,7 +4175,8 @@ UserQueueDisplayDetach(VOID)
     UserQueueDisplayConfigurationWorker();
 }
 
-/* The display given, or each display whose monitor went away, leaves the desktop and the others close the gap */
+/* The display given, or each display whose monitor went away, leaves the desktop and the others close the gap. When they
+ * could not, as their monitors went too, a later update does it */
 static BOOL
 UserDetachDisplaysRearranged(
     _In_opt_ PPDEVOBJ ppdevLeaving)
@@ -4165,7 +4188,7 @@ UserDetachDisplaysRearranged(
     DEVMODEW dm;
     LONG lResult;
     ULONG cDev, cStay, i;
-    BOOL bLeaving = FALSE, bDetached = FALSE;
+    BOOL bLeaving = FALSE, bDetached = FALSE, bOrigin = FALSE;
 
     ASSERT(gpmdev != NULL);
     cDev = gpmdev->cDev;
@@ -4177,6 +4200,7 @@ UserDetachDisplaysRearranged(
         ASSERT(appdev[i] != gpmdev->ppdevGlobal);
         PDEVOBJ_vReference(appdev[i]);
         MultiDisplayRect(appdev[i], &arcl[i]);
+        bOrigin |= arcl[i].left == 0 && arcl[i].top == 0;
         abRemoved[i] = FALSE;
         if (ppdevLeaving != NULL)
             abLeaving[i] = appdev[i] == ppdevLeaving;
@@ -4187,9 +4211,11 @@ UserDetachDisplaysRearranged(
     }
     MultiLayoutKeepPresent(arcl, cDev, abRemoved, abLeaving);
     cStay = bLeaving ? MultiLayoutWithout(arcl, cDev, abLeaving) : cDev;
-    if (cStay != 0 && cStay != cDev)
+    if (!bLeaving && !bOrigin)
+        MultiLayoutToOrigin(arcl, cDev);
+    if (cStay != 0 && (cStay != cDev || !bOrigin))
     {
-        if (ppdevLeaving == NULL)
+        if (ppdevLeaving == NULL && cStay != cDev)
             UserRememberDisplayLayout();
         for (i = 0; ppdevLeaving == NULL && i < cDev; i++)
         {
@@ -4509,6 +4535,9 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
         lResult = UserApplyStoredDisplaySettings(0, TRUE);
         if (lResult != DISP_CHANGE_SUCCESSFUL)
             ERR("Could not extend the desktop to a new display: %ld\n", lResult);
+        /* A display that lost its monitor while it was the only one can leave now */
+        if (gpmdev->cDev > 1)
+            UserDetachDisplaysRearranged(NULL);
     }
 }
 
