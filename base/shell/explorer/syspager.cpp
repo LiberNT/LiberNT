@@ -1211,7 +1211,17 @@ HRESULT CNotifyToolbar::GetIconRect(IN CONST NOTIFYICONIDENTIFIER *Identifier, O
         if (!Matches)
             continue;
 
-        if ((Data->dwState & NIS_HIDDEN) || !GetItemRect(Index, IconRect))
+        if (Data->dwState & NIS_HIDDEN)
+            return S_FALSE;
+
+        if (!IsItemVisible(Data))
+        {
+            HWND hWndNotify = ::GetParent(::GetParent(m_hWnd));
+
+            return ::SendMessageW(hWndNotify, TNWM_GETCHEVRONRECT, 0, (LPARAM)IconRect) ? S_OK : E_FAIL;
+        }
+
+        if (!GetItemRect(Index, IconRect))
             return E_FAIL;
 
         ClientToScreen(IconRect);

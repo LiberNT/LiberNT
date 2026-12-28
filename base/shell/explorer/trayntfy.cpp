@@ -920,6 +920,13 @@ public:
         return TRUE;
     }
 
+    LRESULT OnGetChevronRect(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        RECT *prc = (RECT *)lParam;
+
+        return prc && m_bChevron && m_Chevron.IsWindowVisible() && m_Chevron.GetWindowRect(prc);
+    }
+
     LRESULT OnGetIconAnchor(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
         POINT *ppt = (POINT *)lParam;
@@ -1119,6 +1126,7 @@ public:
         NOTIFY_CODE_HANDLER(NTNWM_ICONSCHANGED, OnIconsChanged)
         MESSAGE_HANDLER(TNWM_GETMINIMUMSIZE, OnGetMinimumSize)
         MESSAGE_HANDLER(TNWM_GETICONANCHOR, OnGetIconAnchor)
+        MESSAGE_HANDLER(TNWM_GETCHEVRONRECT, OnGetChevronRect)
         MESSAGE_HANDLER(TNWM_GETSHOWDESKTOPBUTTON, OnGetShowDesktopButton)
     END_MSG_MAP()
 };

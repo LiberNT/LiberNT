@@ -30,6 +30,50 @@ CheckQueryResult(SHELL_NOTIFYICONGETRECT GetRect, const NOTIFYICONIDENTIFIER& Id
     CheckRect(Rect, 0, 0, 0, 0);
 }
 
+static void
+TestNewIcons(SHELL_NOTIFYICONGETRECT GetRect, HWND Window)
+{
+    NOTIFYICONDATAW Icon = { 0 };
+    NOTIFYICONIDENTIFIER Identifier = { 0 };
+    MONITORINFO Monitor = { sizeof(Monitor) };
+    RECT Rect;
+    HRESULT Result;
+    UINT Index;
+
+    GetMonitorInfoW(MonitorFromWindow(FindWindowW(L"Shell_TrayWnd", NULL), MONITOR_DEFAULTTOPRIMARY), &Monitor);
+    Icon.cbSize = sizeof(Icon);
+    Icon.hWnd = Window;
+    Identifier.cbSize = sizeof(Identifier);
+    Identifier.hWnd = Window;
+
+    for (Index = 0; Index < 6; Index++)
+    {
+        Icon.uID = 100 + Index;
+        Icon.uFlags = NIF_ICON | NIF_MESSAGE;
+        Icon.uCallbackMessage = WM_APP + 1;
+        Icon.hIcon = LoadIconW(NULL, MAKEINTRESOURCEW(32512));
+        ok(Shell_NotifyIconW(NIM_ADD, &Icon), "NIM_ADD %u failed with %lu\n", Icon.uID, GetLastError());
+
+        Identifier.uID = Icon.uID;
+        Rect = g_SentinelRect;
+        Result = GetRect(&Identifier, &Rect);
+        trace("icon %u: 0x%08lx (%ld,%ld)-(%ld,%ld)\n", Icon.uID, Result,
+              Rect.left, Rect.top, Rect.right, Rect.bottom);
+        ok(Result == S_OK, "icon %u: 0x%08lx\n", Icon.uID, Result);
+        ok(Rect.right > Rect.left && Rect.bottom > Rect.top &&
+           Rect.left >= Monitor.rcMonitor.left && Rect.right <= Monitor.rcMonitor.right &&
+           Rect.top >= Monitor.rcMonitor.top && Rect.bottom <= Monitor.rcMonitor.bottom,
+           "icon %u: rect (%ld,%ld)-(%ld,%ld)\n", Icon.uID, Rect.left, Rect.top, Rect.right, Rect.bottom);
+    }
+
+    for (Index = 0; Index < 6; Index++)
+    {
+        Icon.uID = 100 + Index;
+        Icon.uFlags = 0;
+        ok(Shell_NotifyIconW(NIM_DELETE, &Icon), "NIM_DELETE %u failed with %lu\n", Icon.uID, GetLastError());
+    }
+}
+
 START_TEST(Shell_NotifyIconGetRect)
 {
     HMODULE Shell32 = GetModuleHandleW(L"shell32.dll");
@@ -112,11 +156,13 @@ START_TEST(Shell_NotifyIconGetRect)
         Icon.dwState = NIS_HIDDEN;
         ok(Shell_NotifyIconW(NIM_MODIFY, &Icon), "hiding icon failed with %lu\n", GetLastError());
         Sleep(100);
-        CheckQueryResult(GetRect, Identifier, E_FAIL);
+        CheckQueryResult(GetRect, Identifier, S_FALSE);
 
         ok(Shell_NotifyIconW(NIM_DELETE, &Icon), "NIM_DELETE failed with %lu\n", GetLastError());
         CheckQueryResult(GetRect, Identifier, E_FAIL);
     }
+
+    TestNewIcons(GetRect, Window);
 
     DestroyWindow(Window);
 }
