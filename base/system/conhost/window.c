@@ -3414,7 +3414,11 @@ BOOL init_window( struct console *console )
     wndclass.hCursor       = LoadCursorW( 0, (const WCHAR *)IDC_ARROW );
     wndclass.hbrBackground = GetStockObject( BLACK_BRUSH );
     wndclass.lpszMenuName  = NULL;
+#ifdef __LIBERNT__
+    wndclass.lpszClassName = L"ConsoleWindowClass";
+#else
     wndclass.lpszClassName = L"WineConsoleClass";
+#endif
     RegisterClassW(&wndclass);
 
     if (!CreateWindowW( wndclass.lpszClassName, NULL,
@@ -3451,7 +3455,11 @@ void init_message_window( struct console *console )
     wndclass.hCursor       = 0;
     wndclass.hbrBackground = GetStockObject( BLACK_BRUSH );
     wndclass.lpszMenuName  = NULL;
+#ifdef __LIBERNT__
+    wndclass.lpszClassName = L"PseudoConsoleWindow";
+#else
     wndclass.lpszClassName = L"WineConsoleClass";
+#endif
     RegisterClassW(&wndclass);
 
     CreateWindowW( wndclass.lpszClassName, NULL,
