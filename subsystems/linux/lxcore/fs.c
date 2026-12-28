@@ -1736,6 +1736,7 @@ LX_SYSCALL(LxSysFsync)
 {
     PLX_FILE File = LxCallFile(Call, 0);
     IO_STATUS_BLOCK Iosb;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     if (File == NULL)
         return -LX_EBADF;
@@ -1745,9 +1746,9 @@ LX_SYSCALL(LxSysFsync)
         return -LX_EINVAL;
     }
     if ((File->Handle != NULL) && !File->Directory && !File->NtPipe && ((File->Flags & LX_O_ACCMODE) != LX_O_RDONLY))
-        ZwFlushBuffersFile(File->Handle, &Iosb);
+        Status = ZwFlushBuffersFile(File->Handle, &Iosb);
     LxFileDereference(File);
-    return 0;
+    return NT_SUCCESS(Status) ? 0 : -LxStatusToErrno(Status);
 }
 
 static
