@@ -31,6 +31,7 @@ START_TEST(IoIommu)
     IOMMU_DMA_DOMAIN_CREATION_FLAGS DomainFlags = {0};
     DMA_IOMMU_INTERFACE LegacyInterface;
     DMA_IOMMU_INTERFACE_EX Interface;
+    PIOMMU_SET_DEVICE_FAULT_REPORTING_EX FaultReporting;
     PIOMMU_DMA_DOMAIN Domain;
     PVOID *Routines;
     NTSTATUS Status;
@@ -145,6 +146,10 @@ START_TEST(IoIommu)
         ok_eq_hex(Status, STATUS_NOT_SUPPORTED);
         ok_eq_pointer(Domain,
                       (PIOMMU_DMA_DOMAIN)(ULONG_PTR)0xA5A5A5A5);
+
+        FaultReporting = Version == 2 ? Interface.V2.SetDeviceFaultReportingEx : Interface.V3.SetDeviceFaultReportingEx;
+        ok_eq_hex(FaultReporting(NULL, 0, FALSE, NULL), STATUS_NOT_IMPLEMENTED);
+        ok_eq_hex(FaultReporting(NULL, 0, TRUE, NULL), STATUS_NOT_IMPLEMENTED);
     }
 
     RtlFillMemory(&Interface, sizeof(Interface), 0xA5);

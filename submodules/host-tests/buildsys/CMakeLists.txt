@@ -95,3 +95,11 @@ if(BUILDSYS_NINJA AND NOT CMAKE_HOST_WIN32)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/idl_header_dependency.cmake)
     set_tests_properties(buildsys.idl_header_dependency PROPERTIES TIMEOUT 60)
 endif()
+
+find_package(Git QUIET)
+if(GIT_FOUND)
+    add_test(NAME buildsys.version_from_tag
+        COMMAND ${CMAKE_COMMAND} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/version-from-tag
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/version_from_tag.cmake
+        WORKING_DIRECTORY ${REACTOS_HOST_SOURCE_ROOT})
+endif()

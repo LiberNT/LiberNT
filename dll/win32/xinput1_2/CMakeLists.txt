@@ -2,6 +2,7 @@
 spec2def(xinput1_2.dll xinput1_2.spec)
 
 list(APPEND SOURCE
+    ../xinput1_3/hidpad.c
     ../xinput1_3/main.c
     ${CMAKE_CURRENT_BINARY_DIR}/xinput1_2.def)
 

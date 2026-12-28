@@ -28,6 +28,7 @@ C_ASSERT(DWM_ROUTINE_FLUSH == ONEPARAM_ROUTINE_DWMFLUSH);
 C_ASSERT(DWM_ROUTINE_PRESENTED == ONEPARAM_ROUTINE_DWMPRESENTED);
 C_ASSERT(DWM_ROUTINE_DCOMP == ONEPARAM_ROUTINE_DWMDCOMP);
 C_ASSERT(DWM_ROUTINE_CHROME == ONEPARAM_ROUTINE_DWMCHROME);
+C_ASSERT(DWM_ROUTINE_CLOAK == TWOPARAM_ROUTINE_DWMCLOAK);
 
 BOOL FASTCALL
 co_IntRegisterLogonProcess(HANDLE ProcessId, BOOL Register)
@@ -1059,6 +1060,10 @@ NtUserCallTwoParam(
             Ret = IntUnhookWindowsHook((int)Param1, (HOOKPROC)Param2);
             break;
 
+        case TWOPARAM_ROUTINE_DWMCLOAK:
+            Ret = (DWORD_PTR)IntSetWindowCloak(UserGetWindowObject((HWND)Param1), Param2 != 0);
+            break;
+
         default:
             ERR("Calling invalid routine number 0x%x in NtUserCallTwoParam(), Param1=0x%x Parm2=0x%x\n",
                 Routine, Param1, Param2);
@@ -1788,34 +1793,16 @@ GetWindowLongExit:
         case HWNDPARAM_ROUTINE_ROS_NOTIFYWINEVENT:
         {
             PWND pWnd;
-            PNOTIFYEVENT pne;
+            NOTIFYEVENT ne;
+
+            if (!NT_SUCCESS(MmCopyFromCaller(&ne, (PVOID)Param, sizeof(ne))))
+                return 0;
             UserEnterExclusive();
-            pne = (PNOTIFYEVENT)Param;
             if (hWnd)
                 pWnd = UserGetWindowObject(hWnd);
             else
                 pWnd = NULL;
-            IntNotifyWinEvent(pne->event, pWnd, pne->idObject, pne->idChild, pne->flags);
-            UserLeave();
-            return 0;
-        }
-
-        case HWNDPARAM_ROUTINE_CLEARWINDOWSTATE:
-        {
-            PWND pWnd;
-            UserEnterExclusive();
-            pWnd = UserGetWindowObject(hWnd);
-            if (pWnd) IntClearWindowState(pWnd, (UINT)Param);
-            UserLeave();
-            return 0;
-        }
-
-        case HWNDPARAM_ROUTINE_SETWINDOWSTATE:
-        {
-            PWND pWnd;
-            UserEnterExclusive();
-            pWnd = UserGetWindowObject(hWnd);
-            if (pWnd) IntSetWindowState(pWnd, (UINT)Param);
+            IntNotifyWinEvent(ne.event, pWnd, ne.idObject, ne.idChild, ne.flags);
             UserLeave();
             return 0;
         }

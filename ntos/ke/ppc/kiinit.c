@@ -134,7 +134,7 @@ KiPpcSystemStartup(_Inout_ PLOADER_PARAMETER_BLOCK LoaderBlock)
     if (Failure != KiPpcStartupNoFailure)
         KiPpcStartupStop(Failure);
 
-    KiPpcConsoleWrite("\nReactOS PowerPC kernel starting, image base ", 44);
+    KiPpcConsoleWrite("\nLiberNT PowerPC kernel starting, image base ", 44);
     KiPpcStartupPrintHex((ULONG_PTR)&__ImageBase);
     KiPpcConsoleWrite("\n", 1);
 
@@ -156,7 +156,7 @@ KiPpcSystemStartup(_Inout_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 
     if (!KiPpcInstallVectors())
         KiPpcStartupStop(KiPpcStartupVectorFailure);
-    KiPpcConsoleWrite("ReactOS PowerPC kernel: vectors installed\n", 42);
+    KiPpcConsoleWrite("LiberNT PowerPC kernel: vectors installed\n", 42);
     KiPpcIdentifyProcessor(LoaderBlock);
 
     KeSetDmaIoCoherency(1);

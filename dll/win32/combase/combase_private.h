@@ -295,6 +295,12 @@ LSTATUS create_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *re
 LSTATUS open_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey);
 #endif
 
+#ifdef __LIBERNT__
+void surrogate_class_ready(void);
+void surrogate_object_exported(void);
+void surrogate_object_removed(void);
+#endif
+
 ULONG stub_manager_int_release(struct stub_manager *stub_manager);
 struct stub_manager * get_stub_manager_from_object(struct apartment *apt, IUnknown *object, BOOL alloc);
 void stub_manager_disconnect(struct stub_manager *m);

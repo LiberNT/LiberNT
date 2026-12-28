@@ -705,13 +705,14 @@ static
 BOOLEAN
 NTAPI
 PspCountHandle(
-    _In_ PHANDLE_TABLE_ENTRY HandleTableEntry,
+    _In_ PHANDLE_TABLE HandleTable,
+    _Inout_ PHANDLE_TABLE_ENTRY HandleTableEntry,
     _In_ HANDLE Handle,
-    _In_ PVOID Context)
+    _In_opt_ PVOID Context)
 {
     PPSP_HANDLE_WALK Walk = Context;
 
-    UNREFERENCED_PARAMETER(HandleTableEntry);
+    ExUnlockHandleTableEntry(HandleTable, HandleTableEntry);
 
     if (Walk->Count < Walk->Room) Walk->Handles[Walk->Count] = Handle;
 
@@ -992,8 +993,8 @@ NtQueryInformationProcess(
             MmUpdateProcessCounters(Process);
             RtlZeroMemory(&Counters, sizeof(Counters));
 
-            Counters.CountersEx.PeakVirtualSize = Process->PeakVirtualSize;
-            Counters.CountersEx.VirtualSize = Process->VirtualSize;
+            MmQueryProcessVirtualSize(Process, &Counters.CountersEx.VirtualSize,
+                                      &Counters.CountersEx.PeakVirtualSize);
             Counters.CountersEx.PageFaultCount =
                 Process->Vm.Instance.PageFaultCount;
             Counters.CountersEx.PeakWorkingSetSize =

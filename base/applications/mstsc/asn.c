@@ -26,6 +26,7 @@ ber_parse_header(STREAM s, int tagval, int *length)
 {
 	int tag, len;
 
+	*length = 0;
 	if (tagval > 0xff)
 	{
 		in_uint16_be(s, tag);
@@ -46,14 +47,18 @@ ber_parse_header(STREAM s, int tagval, int *length)
 	if (len & 0x80)
 	{
 		len &= ~0x80;
-		*length = 0;
 		while (len--)
 			next_be(s, *length);
 	}
 	else
 		*length = len;
 
-	return s_check(s);
+	if (*length < 0 || !s_check_rem(s, *length))
+	{
+		*length = 0;
+		return False;
+	}
+	return True;
 }
 
 /* Output an ASN.1 BER header */

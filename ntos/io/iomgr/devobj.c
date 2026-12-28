@@ -343,6 +343,13 @@ IopCheckDeviceAndDriver(
         return STATUS_DELETE_PENDING;
     }
 
+    /* Create requests fail until the start request completes (design guidelines for starting devices) */
+    if ((DeviceObject->Flags & DO_DEVICE_INITIALIZING) ||
+        (Extension->ExtensionFlags & DOE_START_PENDING))
+    {
+        return STATUS_NO_SUCH_DEVICE;
+    }
+
     if (DeviceObject->DriverObject->Flags & DRVO_UNLOAD_INVOKED) return STATUS_DELETE_PENDING;
 
     if (OpenPacket != NULL &&
@@ -1070,6 +1077,7 @@ IoAttachDeviceToDeviceStackSafe(
 
     SourceExtension = IoGetDevObjExtension(SourceDevice);
     SourceExtension->AttachedTo = Top;
+    SourceExtension->ExtensionFlags |= TargetExtension->ExtensionFlags & DOE_START_PENDING;
 
     SourceDevice->StackSize = (CCHAR)(Top->StackSize + 1);
     SourceDevice->AlignmentRequirement = Top->AlignmentRequirement;
@@ -1174,44 +1182,33 @@ IoEnumerateDeviceObjectList(
     PDEVICE_OBJECT DeviceObject;
     ULONG Capacity;
     ULONG Count = 0;
-    ULONG Stored = 0;
     KIRQL OldIrql;
 
-    Capacity = DeviceObjectListSize / (ULONG)sizeof(PDEVICE_OBJECT);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(DriverObject != NULL);
+    ASSERT(ActualNumberDeviceObjects != NULL);
+    Capacity = DeviceObjectList ? DeviceObjectListSize / sizeof(*DeviceObjectList) : 0;
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
 
     DeviceObject = DriverObject->DeviceObject;
     while (DeviceObject != NULL)
     {
-        Count++;
-
-        if (Stored < Capacity)
+        ASSERT(DeviceObject->DriverObject == DriverObject);
+        if (Count < Capacity)
         {
             ObReferenceObject(DeviceObject);
-            DeviceObjectList[Stored] = DeviceObject;
-            Stored++;
+            DeviceObjectList[Count] = DeviceObject;
         }
 
+        Count++;
         DeviceObject = DeviceObject->NextDevice;
     }
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 
     *ActualNumberDeviceObjects = Count;
-
-    if (Count > Capacity)
-    {
-        while (Stored != 0)
-        {
-            Stored--;
-            ObDereferenceObject(DeviceObjectList[Stored]);
-        }
-
-        return STATUS_BUFFER_TOO_SMALL;
-    }
-
-    return STATUS_SUCCESS;
+    return Count > Capacity ? STATUS_BUFFER_TOO_SMALL : STATUS_SUCCESS;
 }
 
 NTSTATUS

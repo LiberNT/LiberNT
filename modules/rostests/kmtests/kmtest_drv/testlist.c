@@ -100,9 +100,11 @@ KMT_TESTFUNC Test_Example;
 KMT_TESTFUNC Test_ExAuxKlibFirmwareTable;
 KMT_TESTFUNC Test_ExCallback;
 KMT_TESTFUNC Test_ExDoubleList;
+KMT_TESTFUNC Test_ExEnumHandleTable;
 KMT_TESTFUNC Test_ExFastMutex;
 KMT_TESTFUNC Test_ExHardError;
 KMT_TESTFUNC Test_ExHardErrorInteractive;
+KMT_TESTFUNC Test_ExHardErrorMode;
 KMT_TESTFUNC Test_ExInterlocked;
 KMT_TESTFUNC Test_ExPoolBench;
 KMT_TESTFUNC Test_ExPool2;
@@ -261,6 +263,7 @@ KMT_TESTFUNC Test_ExRundown;
 KMT_TESTFUNC Test_ExSequencedList;
 KMT_TESTFUNC Test_ExSingleList;
 KMT_TESTFUNC Test_ExSystemInformation;
+KMT_TESTFUNC Test_ExModuleInformation;
 KMT_TESTFUNC Test_ExSystemTimeCallback;
 KMT_TESTFUNC Test_ExTimer;
 KMT_TESTFUNC Test_ExUuid;
@@ -284,6 +287,7 @@ KMT_TESTFUNC Test_HalPortIo;
 #endif
 KMT_TESTFUNC Test_HalBusDataIrql;
 KMT_TESTFUNC Test_HalDmaAlignment;
+KMT_TESTFUNC Test_HalDmaMapRegisters;
 KMT_TESTFUNC Test_HdAudBusInterface;
 KMT_TESTFUNC Test_KsClockFunctions;
 KMT_TESTFUNC Test_KsClockObject;
@@ -354,6 +358,7 @@ KMT_TESTFUNC Test_PcAdapter;
 KMT_TESTFUNC Test_PcForward;
 KMT_TESTFUNC Test_PcStart;
 KMT_TESTFUNC Test_PcResources;
+KMT_TESTFUNC Test_PcRuntimePower;
 KMT_TESTFUNC Test_PcServiceGroup;
 KMT_TESTFUNC Test_PcTime;
 KMT_TESTFUNC Test_PcWaveCyclic;
@@ -379,6 +384,8 @@ KMT_TESTFUNC Test_IoCreateSystemThread;
 KMT_TESTFUNC Test_IoCustomTargetEventReport;
 KMT_TESTFUNC Test_IoPlugPlayEventReport;
 KMT_TESTFUNC Test_IoDeviceInterface;
+KMT_TESTFUNC Test_IoQueryFileDosDeviceName;
+KMT_TESTFUNC Test_IoEnumerateDeviceObjectList;
 KMT_TESTFUNC Test_IoDeviceTextProperties;
 KMT_TESTFUNC Test_IoDeviceSecurity;
 KMT_TESTFUNC Test_IoEvent;
@@ -432,6 +439,7 @@ KMT_TESTFUNC Test_KdBootLog;
 KMT_TESTFUNC Test_KdBreakContinue;
 KMT_TESTFUNC Test_KdFreezeThaw;
 KMT_TESTFUNC Test_KdTimeSlipEvent;
+KMT_TESTFUNC Test_KdTransportModule;
 KMT_TESTFUNC Test_KdbSchedulerCommands;
 KMT_TESTFUNC Test_KdbDeviceCommands;
 KMT_TESTFUNC Test_KdbCliCommands;
@@ -446,6 +454,7 @@ KMT_TESTFUNC Test_KdBootDebugger;
 KMT_TESTFUNC Test_KdComPortInUse;
 KMT_TESTFUNC Test_KdbSystemBreak;
 KMT_TESTFUNC Test_KdShutdownCrash;
+KMT_TESTFUNC Test_KdDebuggerDataBlock;
 KMT_TESTFUNC Test_KdDebuggerPresent;
 KMT_TESTFUNC Test_KdPrintComponent;
 KMT_TESTFUNC Test_KdPrintStatus;
@@ -453,6 +462,7 @@ KMT_TESTFUNC Test_KdSystemDebugControl;
 KMT_TESTFUNC Test_KdUsbNetRules;
 KMT_TESTFUNC Test_KsecBcrypt;
 KMT_TESTFUNC Test_KsecBcryptKeyPair;
+KMT_TESTFUNC Test_KsecBcryptSign;
 KMT_TESTFUNC Test_KeWddmExports;
 KMT_TESTFUNC Test_KeApc;
 KMT_TESTFUNC Test_KeApcInject;
@@ -472,6 +482,7 @@ KMT_TESTFUNC Test_KeDeferredReady;
 KMT_TESTFUNC Test_KeIdleSteal;
 KMT_TESTFUNC Test_KeCacheInvalidation;
 KMT_TESTFUNC Test_KeCrashDumpHeader;
+KMT_TESTFUNC Test_KePersistentThreadState;
 KMT_TESTFUNC Test_KeClockHeldOff;
 KMT_TESTFUNC Test_KeClockKeepAlive;
 KMT_TESTFUNC Test_KeClockWatchdog;
@@ -506,6 +517,7 @@ KMT_TESTFUNC Test_KeDpcFlush;
 KMT_TESTFUNC Test_KeDpcInsertRace;
 KMT_TESTFUNC Test_KeDpcReadyThread;
 KMT_TESTFUNC Test_KeDpcRemove;
+KMT_TESTFUNC Test_KeDriverExports;
 KMT_TESTFUNC Test_KeEvent;
 KMT_TESTFUNC Test_KeExpandKernelStack;
 KMT_TESTFUNC Test_KeFloatPointState;
@@ -529,6 +541,8 @@ KMT_TESTFUNC Test_ZwDuplicateKM;
 KMT_TESTFUNC Test_ZwFileKM;
 KMT_TESTFUNC Test_ZwStubLayout;
 KMT_TESTFUNC Test_KeIpiKM;
+KMT_TESTFUNC Test_KeBroadcastDpc;
+KMT_TESTFUNC Test_KePrcbAddress;
 KMT_TESTFUNC Test_KeIrql;
 KMT_TESTFUNC Test_KeMutex;
 KMT_TESTFUNC Test_KeAffinityKM;
@@ -536,6 +550,8 @@ KMT_TESTFUNC Test_KeBugCheckCbKM;
 KMT_TESTFUNC Test_KeBugCheckStop;
 KMT_TESTFUNC Test_KeBadInstructionPointer;
 KMT_TESTFUNC Test_KeKernelStackOverflow;
+KMT_TESTFUNC Test_KeServiceTable;
+KMT_TESTFUNC Test_PsCidTable;
 KMT_TESTFUNC Test_KeSystemThreadException;
 KMT_TESTFUNC Test_KeUnhandledException;
 KMT_TESTFUNC Test_KePcr;
@@ -577,6 +593,8 @@ KMT_TESTFUNC Test_MmSection;
 KMT_TESTFUNC Test_MmSectionPartition;
 KMT_TESTFUNC Test_MmSystemViewCache;
 KMT_TESTFUNC Test_MmSystemViewSpace;
+KMT_TESTFUNC Test_MmDriverImageAddress;
+KMT_TESTFUNC Test_MmUnloadedDrivers;
 KMT_TESTFUNC Test_MmWddmRanges;
 KMT_TESTFUNC Test_MmPhysicalAddressRace;
 KMT_TESTFUNC Test_MmWddmRotate;
@@ -592,6 +610,7 @@ KMT_TESTFUNC Test_NdisWdiStationCaps;
 KMT_TESTFUNC Test_NdisProcessorGroup;
 KMT_TESTFUNC Test_NdisLegacyHelpers;
 KMT_TESTFUNC Test_NdisMiniportCharacteristics;
+KMT_TESTFUNC Test_NdisWriteEventLogEntry;
 KMT_TESTFUNC Test_NpfsConnect;
 KMT_TESTFUNC Test_NpfsCreate;
 KMT_TESTFUNC Test_NpfsFileInfo;
@@ -619,6 +638,7 @@ KMT_TESTFUNC Test_PoFxState;
 KMT_TESTFUNC Test_PoRequestPowerIrpIrql;
 KMT_TESTFUNC Test_PoPowerLimit;
 KMT_TESTFUNC Test_TmTransactions;
+KMT_TESTFUNC Test_PoDefinedPowerSetting;
 KMT_TESTFUNC Test_PoPowerSettings;
 KMT_TESTFUNC Test_PoThermalZone;
 KMT_TESTFUNC Test_PoThermalZonePolicy;
@@ -680,6 +700,8 @@ KMT_TESTFUNC Test_IoPciEnumeration;
 KMT_TESTFUNC Test_IoPciBridgeWindow;
 KMT_TESTFUNC Test_IoPciMaxPayload;
 KMT_TESTFUNC Test_IoPciRom;
+KMT_TESTFUNC Test_IoSerialControl;
+KMT_TESTFUNC Test_IoSerialResources;
 KMT_TESTFUNC Test_IoStackLimits;
 KMT_TESTFUNC Test_IoStartPacket;
 KMT_TESTFUNC Test_IoTargetChangeAsync;
@@ -694,6 +716,7 @@ KMT_TESTFUNC Test_ObSdCache;
 KMT_TESTFUNC Test_ObSecurityMethod;
 KMT_TESTFUNC Test_ObSecurityDescKM;
 KMT_TESTFUNC Test_PsNotifyKM;
+KMT_TESTFUNC Test_PsNotifyLimit;
 KMT_TESTFUNC Test_RtlBitmapKM;
 KMT_TESTFUNC Test_RtlBitmapEx;
 KMT_TESTFUNC Test_RtlGuidKM;
@@ -703,6 +726,11 @@ KMT_TESTFUNC Test_RtlGenericTableKM;
 KMT_TESTFUNC Test_RtlTableElementKM;
 KMT_TESTFUNC Test_RtlMemory;
 KMT_TESTFUNC Test_RtlRangeList;
+KMT_TESTFUNC Test_RtlTokenMembership;
+KMT_TESTFUNC Test_RtlTokenMembershipLevel;
+KMT_TESTFUNC Test_RtlTokenMembershipLpac;
+KMT_TESTFUNC Test_RtlTokenMembershipDenied;
+KMT_TESTFUNC Test_RtlTokenMembershipRestricted;
 KMT_TESTFUNC Test_RtlCmResource;
 KMT_TESTFUNC Test_RtlCompareAltitudesKM;
 KMT_TESTFUNC Test_RtlDirectoryEnumKM;
@@ -812,8 +840,10 @@ const KMT_TEST TestList[] =
     { "ExAuxKlibFirmwareTable",             Test_ExAuxKlibFirmwareTable },
     { "ExCallback",                         Test_ExCallback },
     { "ExDoubleList",                       Test_ExDoubleList },
+    { "ExEnumHandleTable",                  Test_ExEnumHandleTable },
     { "ExFastMutex",                        Test_ExFastMutex },
     { "ExHardError",                        Test_ExHardError },
+    { "ExHardErrorMode",                    Test_ExHardErrorMode },
     /* Keep the UI-driven variant available by name, but out of automated runs. */
     { "-ExHardErrorInteractive",            Test_ExHardErrorInteractive },
     { "ExInterlocked",                      Test_ExInterlocked },
@@ -877,6 +907,7 @@ const KMT_TEST TestList[] =
     { "ExSequencedList",                    Test_ExSequencedList },
     { "ExSingleList",                       Test_ExSingleList },
     { "ExSystemInformation",                Test_ExSystemInformation },
+    { "ExModuleInformation",                Test_ExModuleInformation },
     { "ExSystemTimeCallback",               Test_ExSystemTimeCallback },
     { "ExTimer",                            Test_ExTimer },
     { "ExUuid",                             Test_ExUuid },
@@ -902,6 +933,7 @@ const KMT_TEST TestList[] =
 #endif
     { "HalBusDataIrql",                     Test_HalBusDataIrql },
     { "HalDmaAlignment",                    Test_HalDmaAlignment },
+    { "HalDmaMapRegisters",                 Test_HalDmaMapRegisters },
     { "HdAudBusInterface",                  Test_HdAudBusInterface },
     { "KsAvCapture",                        Test_KsAvCapture },
     { "KsAvClock",                          Test_KsAvClock },
@@ -984,6 +1016,7 @@ const KMT_TEST TestList[] =
     { "PcForward",                          Test_PcForward },
     { "PcStart",                            Test_PcStart },
     { "PcResources",                        Test_PcResources },
+    { "PcRuntimePower",                     Test_PcRuntimePower },
     { "PcServiceGroup",                     Test_PcServiceGroup },
     { "PcTime",                             Test_PcTime },
     { "PcWaveCyclic",                       Test_PcWaveCyclic },
@@ -1011,6 +1044,8 @@ const KMT_TEST TestList[] =
     { "-IoPlugPlayEventReport",             Test_IoPlugPlayEventReport },
     { "IoTargetChangeAsync",                Test_IoTargetChangeAsync },
     { "IoDeviceInterface",                  Test_IoDeviceInterface },
+    { "IoQueryFileDosDeviceName",           Test_IoQueryFileDosDeviceName },
+    { "IoEnumerateDeviceObjectList",        Test_IoEnumerateDeviceObjectList },
     { "IoDeviceTextProperties",             Test_IoDeviceTextProperties },
     { "IoDeviceSecurity",                   Test_IoDeviceSecurity },
     { "IoEvent",                            Test_IoEvent },
@@ -1088,6 +1123,8 @@ const KMT_TEST TestList[] =
     { "IoPciBridgeWindow",                  Test_IoPciBridgeWindow },
     { "IoPciMaxPayload",                    Test_IoPciMaxPayload },
     { "IoPciRom",                           Test_IoPciRom },
+    { "-IoSerialControl",                   Test_IoSerialControl },
+    { "IoSerialResources",                  Test_IoSerialResources },
     { "IoPciMessageEnable",                 Test_IoPciMessageEnable },
     { "IoPagingIrpRetire",                  Test_IoPagingIrpRetire },
     { "IoStackLimits",                      Test_IoStackLimits },
@@ -1105,6 +1142,7 @@ const KMT_TEST TestList[] =
     { "-KdBreakContinue",                   Test_KdBreakContinue },
     { "KdFreezeThaw",                       Test_KdFreezeThaw },
     { "-KdTimeSlipEvent",                   Test_KdTimeSlipEvent },
+    { "KdTransportModule",                  Test_KdTransportModule },
     { "-KdbSchedulerCommands",              Test_KdbSchedulerCommands },
     { "-KdbSystemBreak",                    Test_KdbSystemBreak },
     { "-KdShutdownCrash",                   Test_KdShutdownCrash },
@@ -1119,6 +1157,7 @@ const KMT_TEST TestList[] =
     { "KdChangeOption",                     Test_KdChangeOption },
     { "KdBootDebugger",                     Test_KdBootDebugger },
     { "KdComPortInUse",                     Test_KdComPortInUse },
+    { "KdDebuggerDataBlock",                Test_KdDebuggerDataBlock },
     { "KdDebuggerPresent",                  Test_KdDebuggerPresent },
     { "KdPrintComponent",                   Test_KdPrintComponent },
     { "KdPrintStatus",                      Test_KdPrintStatus },
@@ -1126,6 +1165,7 @@ const KMT_TEST TestList[] =
     { "KdUsbNetRules",                      Test_KdUsbNetRules },
     { "KsecBcrypt",                         Test_KsecBcrypt },
     { "KsecBcryptKeyPair",                  Test_KsecBcryptKeyPair },
+    { "KsecBcryptSign",                     Test_KsecBcryptSign },
     { "KeWddmExports",                      Test_KeWddmExports },
     { "KeApc",                              Test_KeApc },
     { "KeApcInject",                        Test_KeApcInject },
@@ -1145,6 +1185,7 @@ const KMT_TEST TestList[] =
     { "KeIdleSteal",                        Test_KeIdleSteal },
     { "KeCacheInvalidation",                Test_KeCacheInvalidation },
     { "KeCrashDumpHeader",                  Test_KeCrashDumpHeader },
+    { "KePersistentThreadState",            Test_KePersistentThreadState },
     { "KeClockHeldOff",                     Test_KeClockHeldOff },
     { "KeClockKeepAlive",                   Test_KeClockKeepAlive },
     { "KeCycleTime",                        Test_KeCycleTime },
@@ -1184,6 +1225,8 @@ const KMT_TEST TestList[] =
     { "-KeBugCheckStop",                    Test_KeBugCheckStop },
     { "-KeBadInstructionPointer",           Test_KeBadInstructionPointer },
     { "-KeKernelStackOverflow",             Test_KeKernelStackOverflow },
+    { "KeServiceTable",                     Test_KeServiceTable },
+    { "PsCidTable",                         Test_PsCidTable },
     { "-KeSystemThreadException",           Test_KeSystemThreadException },
     { "-KeUnhandledException",              Test_KeUnhandledException },
     { "KeCriticalRegionKM",                 Test_KeCriticalRegionKM },
@@ -1193,12 +1236,15 @@ const KMT_TEST TestList[] =
     { "KeDpcInsertRace",                    Test_KeDpcInsertRace },
     { "KeDpcReadyThread",                   Test_KeDpcReadyThread },
     { "KeDpcRemove",                        Test_KeDpcRemove },
+    { "KeDriverExports",                    Test_KeDriverExports },
     { "KeEvent",                            Test_KeEvent },
     { "KeExpandKernelStack",                Test_KeExpandKernelStack },
     { "KeFloatPointState",                  Test_KeFloatPointState },
     { "KeGuardedMutex",                     Test_KeGuardedMutex },
     { "KeIrql",                             Test_KeIrql },
     { "KeIpiKM",                            Test_KeIpiKM },
+    { "KeBroadcastDpc",                     Test_KeBroadcastDpc },
+    { "KePrcbAddress",                      Test_KePrcbAddress },
     { "KeMutex",                            Test_KeMutex },
     { "KePcr",                              Test_KePcr },
     { "KePerformanceCounter",               Test_KePerformanceCounter },
@@ -1232,6 +1278,8 @@ const KMT_TEST TestList[] =
     { "MmSectionPartition",                 Test_MmSectionPartition },
     { "MmSystemViewCache",                  Test_MmSystemViewCache },
     { "MmSystemViewSpace",                  Test_MmSystemViewSpace },
+    { "MmDriverImageAddress",               Test_MmDriverImageAddress },
+    { "MmUnloadedDrivers",                  Test_MmUnloadedDrivers },
     { "MmWddmRanges",                       Test_MmWddmRanges },
     { "MmPhysicalAddressRace",              Test_MmPhysicalAddressRace },
     { "MmWddmRotate",                       Test_MmWddmRotate },
@@ -1255,6 +1303,7 @@ const KMT_TEST TestList[] =
     { "NdisProcessorGroup",                 Test_NdisProcessorGroup },
     { "NdisLegacyHelpers",                  Test_NdisLegacyHelpers },
     { "NdisMiniportCharacteristics",        Test_NdisMiniportCharacteristics },
+    { "NdisWriteEventLogEntry",             Test_NdisWriteEventLogEntry },
     { "NpfsConnect",                        Test_NpfsConnect },
     { "NpfsCreate",                         Test_NpfsCreate },
     { "NpfsFileInfo",                       Test_NpfsFileInfo },
@@ -1286,6 +1335,7 @@ const KMT_TEST TestList[] =
     { "PoRequestPowerIrpIrql",              Test_PoRequestPowerIrpIrql },
     { "PoPowerLimit",                       Test_PoPowerLimit },
     { "TmTransactions",                     Test_TmTransactions },
+    { "PoDefinedPowerSetting",              Test_PoDefinedPowerSetting },
     { "PoPowerSettings",                    Test_PoPowerSettings },
     { "PoThermalZone",                      Test_PoThermalZone },
     { "PoThermalZonePolicy",                Test_PoThermalZonePolicy },
@@ -1363,6 +1413,7 @@ const KMT_TEST TestList[] =
     { "PsProcessInfo",                      Test_PsProcessInfo },
     { "PsProtection",                       Test_PsProtection },
     { "PsNotifyKM",                         Test_PsNotifyKM },
+    { "PsNotifyLimit",                      Test_PsNotifyLimit },
     { "PsGetVersion",                       Test_PsGetVersion },
     { "PsSystemThread",                     Test_PsSystemThread },
     { "PsPico",                             Test_PsPico },
@@ -1384,6 +1435,11 @@ const KMT_TEST TestList[] =
     { "RtlHashTableKM",                     Test_RtlHashTableKM },
     { "RtlMemoryKM",                        Test_RtlMemory },
     { "RtlRangeList",                       Test_RtlRangeList },
+    { "RtlTokenMembership",                 Test_RtlTokenMembership },
+    { "-RtlTokenMembershipLevel",           Test_RtlTokenMembershipLevel },
+    { "-RtlTokenMembershipLpac",            Test_RtlTokenMembershipLpac },
+    { "-RtlTokenMembershipDenied",          Test_RtlTokenMembershipDenied },
+    { "-RtlTokenMembershipRestricted",      Test_RtlTokenMembershipRestricted },
     { "RtlCmResource",                      Test_RtlCmResource },
     { "RtlCompareAltitudesKM",              Test_RtlCompareAltitudesKM },
     { "RtlDirectoryEnumKM",                 Test_RtlDirectoryEnumKM },
