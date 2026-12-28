@@ -432,6 +432,37 @@ static const LENGTH_ENTRY s_length_entries[] =
     { __LINE__, DT_SINGLELINE, L"&aa bbb", L"aaa bbb", 1, 7 },
     { __LINE__, DT_SINGLELINE | DT_EXPANDTABS, L"a\tb\tc", L"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1, 5 },
     { __LINE__, DT_SINGLELINE | DT_EXPANDTABS | DT_CALCRECT, L"a\tb\tc", L"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1, 5 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAAAAAAAAAA", 1, 12 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAAAAAAAAAA", 1, 12 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAAAAAA", 1, 8 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"AAA BBBBBB CC", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"AAA BBBBBB CC", L"AAA BBBBBB CC", 1, 13 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_MODIFYSTRING, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_WORD_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_WORD_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"&AAAAAAAAAA", L"AAAA", 1, 5 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT | DT_NOPREFIX, L"&AAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_CALCRECT,
+      L"C:\\abcdef\\ghij.txt", L"AAAAAAAAAAAA", 1, 12 },
+    { __LINE__, DT_SINGLELINE | DT_PATH_ELLIPSIS, L"C:\\abcdef\\ghij.txt", L"AAAAAAAAAAAA", 1, 12 },
+    { __LINE__, DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAA", 1, 12 },
+    { __LINE__, DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_END_ELLIPSIS | DT_CALCRECT,
+      L"C:\\abcdef\\ghij.txt", L"AAAAAAAA", 1, 8 },
+    { __LINE__, DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 2, 12 },
+    { __LINE__, DT_END_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAA", 1, 12 },
+    { __LINE__, DT_END_ELLIPSIS, L"AAAAAAAA\nBBBBBBBB", L"AAAA", 2, 13 },
+    { __LINE__, DT_WORD_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 12 },
+    { __LINE__, DT_WORDBREAK | DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_PATH_ELLIPSIS, L"C:\\abcdef\\ghij.txt", L"AAAAAAAAAAAA", 1, 12 },
+    { __LINE__, DT_PATH_ELLIPSIS | DT_CALCRECT, L"C:\\abcdef\\ghij.txt", L"AAAAAAAAAAAA", 1, 18 },
+    { __LINE__, DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_CALCRECT, L"/usr/lib/x.txt", L"AAAA", 1, 14 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_EXPANDTABS,
+      L"A\tBBBBBB\tCCCC", L"AAAAAAAAAAAAAAAAAAAAAAAA", 1, 13 },
+    { __LINE__, DT_END_ELLIPSIS, L"AAAAAAAAAAAA\n", L"AAAAAAAAAAAAAAAAAAAAAAAA", 1, 13 },
 };
 
 static void Test_LengthDrawn(void)
@@ -439,12 +470,13 @@ static void Test_LengthDrawn(void)
     static const WCHAR s_szSplit[] = L"aaa bbb ccc";
     HDC hdc;
     HBITMAP hbm;
-    HGDIOBJ hbmOld;
+    HGDIOBJ hbmOld, hFontOld;
     TEXTMETRICW tm;
     DRAWTEXTPARAMS dtp;
     RECT rc;
     SIZE siz;
     CHAR szTextA[] = "aaa\nbbb";
+    CHAR szLongA[] = "AAAAAAAAAAAA";
     WCHAR szText[32];
     UINT i, ich;
     INT cch, ret;
@@ -454,11 +486,13 @@ static void Test_LengthDrawn(void)
     ok(hdc != NULL, "CreateCompatibleDC failed\n");
     ok(hbm != NULL, "CreateBitmap failed\n");
     hbmOld = SelectObject(hdc, hbm);
+    hFontOld = SelectObject(hdc, GetStockObject(SYSTEM_FIXED_FONT));
     ok(GetTextMetricsW(hdc, &tm), "GetTextMetricsW failed\n");
 
-    for (i = 0; i < _countof(s_length_entries); ++i)
+    /* Every entry runs with an implicit and with an explicit length */
+    for (i = 0; i < 2 * _countof(s_length_entries); ++i)
     {
-        const LENGTH_ENTRY *entry = &s_length_entries[i];
+        const LENGTH_ENTRY *entry = &s_length_entries[i / 2];
 
         ok(GetTextExtentPoint32W(hdc, entry->pszWidth, lstrlenW(entry->pszWidth), &siz),
            "Line %d: GetTextExtentPoint32W failed\n", entry->line);
@@ -468,15 +502,22 @@ static void Test_LengthDrawn(void)
         dtp.uiLengthDrawn = 0xDEAD;
         lstrcpynW(szText, entry->pszText, _countof(szText));
 
-        ret = DrawTextExW(hdc, szText, -1, &rc, entry->uFormat, &dtp);
+        cch = (i % 2) ? lstrlenW(szText) : -1;
+        ret = DrawTextExW(hdc, szText, cch, &rc, entry->uFormat, &dtp);
         ok(ret != 0, "Line %d: DrawTextExW failed\n", entry->line);
-        ok(dtp.uiLengthDrawn == entry->cchDrawn, "Line %d: expected %u, got %u\n",
-           entry->line, entry->cchDrawn, dtp.uiLengthDrawn);
+        ok(dtp.uiLengthDrawn == entry->cchDrawn, "Line %d: cch %d: expected %u, got %u\n",
+           entry->line, cch, entry->cchDrawn, dtp.uiLengthDrawn);
     }
 
     SetRect(&rc, 0, 0, 512, tm.tmHeight - 1);
     dtp.uiLengthDrawn = 0xDEAD;
     ret = DrawTextExA(hdc, szTextA, -1, &rc, DT_LEFT, &dtp);
+    ok(ret != 0, "DrawTextExA failed\n");
+    ok(dtp.uiLengthDrawn == 4, "expected 4, got %u\n", dtp.uiLengthDrawn);
+
+    SetRect(&rc, 0, 0, 4 * tm.tmAveCharWidth, tm.tmHeight - 1);
+    dtp.uiLengthDrawn = 0xDEAD;
+    ret = DrawTextExA(hdc, szLongA, -1, &rc, DT_SINGLELINE | DT_END_ELLIPSIS, &dtp);
     ok(ret != 0, "DrawTextExA failed\n");
     ok(dtp.uiLengthDrawn == 4, "expected 4, got %u\n", dtp.uiLengthDrawn);
 
@@ -492,6 +533,7 @@ static void Test_LengthDrawn(void)
     }
     ok(ich == (UINT)cch, "expected %d, got %u\n", cch, ich);
 
+    SelectObject(hdc, hFontOld);
     SelectObject(hdc, hbmOld);
     DeleteObject(hbm);
     DeleteDC(hdc);
