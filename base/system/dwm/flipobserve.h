@@ -24,8 +24,14 @@ DwmFlipRefusal(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Top, const RECT *Po
     if (!Top->DxGlobalShare || !Top->WindowHandle) return "missing shared frame";
     if ((Top->LayerFlags & Required) != Required) return "inactive or not retained";
     if ((Top->LayerFlags & Excluded) || Top->Alpha != 255) return "layer flags or opacity";
-    if (Top->BlurFlags || Top->BackdropType || Top->ContentBackdrop || Top->CornerRadius ||
-        Top->DCompTargetFlags || Top->AnimFlags) return "window effects";
+    /* A frame's material lies outside the client area, which the bounds below make the whole window */
+    if (Top->BackdropType && (Top->BackdropRegion != DWM_BACKDROP_REGION_NONCLIENT || Top->BackdropNcExtend ||
+        Top->BackdropNcExtendLeft || Top->BackdropNcExtendRight || Top->BackdropNcExtendBottom)) return "window material";
+    if (Top->BlurFlags) return "blur";
+    if (Top->ContentBackdrop) return "content material";
+    if (Top->CornerRadius) return "round corners";
+    if (Top->DCompTargetFlags) return "composition target";
+    if (Top->AnimFlags) return "window animation";
     /* TODO: Keep FP16 and HDR composed until scanout matches DWM's colour processing. */
     if (Top->DxColorSpace) return "colour space";
     if (Top->DxFormat != DWM_DX_FORMAT_B8G8R8A8_UNORM && Top->DxFormat != DWM_DX_FORMAT_R8G8B8A8_UNORM &&

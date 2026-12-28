@@ -601,6 +601,31 @@ TestTwoMonitors(VOID)
     }
 }
 
+/* A window that dropped its frame keeps the frame's material, which lies under none of its pixels */
+static VOID
+TestFrameMaterial(VOID)
+{
+    DWM_WIN *Top = &g_DwmFrameWindows[0];
+
+    for (ULONG i = 0; i < 4; ++i)
+    {
+        ULONG Asked = Requests;
+
+        Prepare();
+        Top->BackdropType = DWM_BACKDROP_TRANSIENT;
+        Top->BackdropRegion = i == 1 ? DWM_BACKDROP_REGION_WINDOW : DWM_BACKDROP_REGION_NONCLIENT;
+        Top->BackdropNcExtend = i == 2;
+        Top->ClientHeight -= i == 3;
+        IntFlipSnapshot(&Frame, ++Serial);
+        DwmObserveFlip(&Frame, Top, NULL, FALSE);
+        HOST_CHECK_MSG(Requests == Asked + !i, "material %u: %u requests", i, Requests - Asked);
+        IntFlipPresented(Serial);
+        Top->ClientHeight += i == 3;
+        Top->BackdropType = Top->BackdropRegion = Top->BackdropNcExtend = 0;
+    }
+    IntFlipRevoke();
+}
+
 int main(void)
 {
     DWM_WIN *Top = &g_DwmFrameWindows[0];
@@ -699,6 +724,7 @@ int main(void)
     HOST_CHECK(g_Flip.Phase == FlipLeaving && !g_Flip.Stats.Window && g_Flip.Stats.Revocations == 1);
     IntFlipPresented(Serial);
     HOST_CHECK(g_Flip.Phase == FlipComposed && g_Flip.Stats.RevokedAt < g_Flip.Stats.Presented);
+    TestFrameMaterial();
     TestFastGame();
     TestPointer();
     TestTwoMonitors();
