@@ -24,6 +24,7 @@ extern void func_SocketCreateFails(void);
 extern void func_SocketTimeouts(void);
 extern void func_BindSharing(void);
 extern void func_ReuseDelivery(void);
+extern void func_SendAfterReset(void);
 extern void func_addresslistsort(void);
 extern void func_afunix(void);
 extern void func_bind(void);
@@ -97,6 +98,7 @@ const struct test winetest_testlist[] =
     { "SocketTimeouts", func_SocketTimeouts },
     { "BindSharing", func_BindSharing },
     { "ReuseDelivery", func_ReuseDelivery },
+    { "SendAfterReset", func_SendAfterReset },
     { "addresslistsort", func_addresslistsort },
     { "afunix", func_afunix },
     { "bind", func_bind },

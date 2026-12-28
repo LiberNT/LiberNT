@@ -391,7 +391,7 @@ WriteStream(PCONNECTION_ENDPOINT Connection, PVOID Buffer, ULONG Length, ULONG F
     *Count = 0;
     if (!Pcb || Connection->SendShutdown || Connection->Closing ||
         (Pcb->state != ESTABLISHED && Pcb->state != CLOSE_WAIT))
-        return STATUS_INVALID_CONNECTION;
+        return Connection->ResetStatus != STATUS_SUCCESS ? Connection->ResetStatus : STATUS_INVALID_CONNECTION;
     if (!Length)
         return STATUS_SUCCESS;
     if (!Buffer)
