@@ -9,6 +9,7 @@ list(APPEND SOURCE
      fsctrl.c
      ntblockio.c
      ntfsinit.c
+     openindex.c
      pagingfile.c
      pathname.c
      pnp.c
