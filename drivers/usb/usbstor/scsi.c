@@ -246,6 +246,14 @@ USBSTOR_CSWCompletionRoutine(
     // finally check for CSW errors
     if (Context->Csw->Status == CSW_STATUS_COMMAND_PASSED)
     {
+        ULONG Processed;
+
+        ASSERT(Context->Csw->DataResidue <= Context->Cbw->DataTransferLength);
+        Processed = Context->Cbw->DataTransferLength - Context->Csw->DataResidue;
+
+        if (Processed < Request->DataTransferLength)
+            Request->DataTransferLength = Processed;
+
         // should happen only when a sense request was sent
         if (Request != FDODeviceExtension->ActiveSrb)
         {
@@ -266,14 +274,6 @@ USBSTOR_CSWCompletionRoutine(
         }
         else if (Context->Csw->DataResidue != 0)
         {
-            ULONG Processed;
-
-            ASSERT(Context->Csw->DataResidue <= Context->Cbw->DataTransferLength);
-            Processed = Context->Cbw->DataTransferLength - Context->Csw->DataResidue;
-
-            if (Processed < Request->DataTransferLength)
-                Request->DataTransferLength = Processed;
-
             if (Request->SrbFlags & SRB_FLAGS_DATA_IN)
                 Request->SrbStatus = SRB_STATUS_DATA_OVERRUN;
             else
