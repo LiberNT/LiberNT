@@ -37,3 +37,4 @@ host_c_test(NAME input.mouclass_registry_type SOURCE t_class_registry_type.c DEF
 host_c_test(NAME input.kbdclass_registry_type SOURCE t_class_registry_type.c)
 host_c_test(NAME i8042.registry_type SOURCE t_i8042prt_registry_type.c)
 host_c_test(NAME i8042.resume SOURCE t_resume.c)
+host_c_test(NAME input.hid_sleep SOURCE t_hidclass_sleep.c)

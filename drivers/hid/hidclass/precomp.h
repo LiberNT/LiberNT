@@ -88,6 +88,8 @@ typedef struct
     ULONG WaitingReads;
     BOOLEAN ReadActive;
     BOOLEAN ReadStopped;
+    BOOLEAN ReadSuspended; /* the system sleeps */
+    BOOLEAN ReadRestart;   /* the read under way was sent before a sleep */
     KEVENT ReadIdleEvent;
     KDPC ReadDpc;
     KTIMER PollTimer;
