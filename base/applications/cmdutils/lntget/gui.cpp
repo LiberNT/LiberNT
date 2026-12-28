@@ -303,7 +303,8 @@ void CollectInstalledVersions(SourceManager *source, InstalledVersions &versions
     CollectInstalledPackages(source, packages);
     for (const InstalledPackage &package : packages)
     {
-        if (!package.correlated || package.packageId.empty())
+        /* TODO: show packaged applications as installed once the catalog can install them */
+        if (!package.correlated || package.packageId.empty() || !package.entry.packageFullName.empty())
             continue;
         const auto inserted = versions.insert(std::make_pair(AsciiLower(package.packageId), InstalledVersion()));
         InstalledVersion &entry = inserted.first->second;

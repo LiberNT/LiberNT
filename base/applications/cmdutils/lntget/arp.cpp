@@ -10,6 +10,7 @@
 
 #include "arp.hpp"
 #include "manifest.hpp"
+#include "msix.hpp"
 #include "portable.hpp"
 #include "source.hpp"
 #include "util.hpp"
@@ -265,6 +266,14 @@ private:
     bool armed_ = false;
 };
 
+void SortEntries(std::vector<ArpEntry> &entries)
+{
+    std::sort(entries.begin(), entries.end(), [](const ArpEntry &left, const ArpEntry &right) {
+        const int order = lstrcmpiW(left.name.c_str(), right.name.c_str());
+        return order ? order < 0 : left.Identity() < right.Identity();
+    });
+}
+
 int CompareVersionPart(const std::string &left, const std::string &right)
 {
     std::size_t leftDigits = 0;
@@ -427,6 +436,8 @@ Status RemovePathVariable(bool machine, const std::wstring &directory)
 
 std::string ArpEntry::Identity() const
 {
+    if (!packageFullName.empty())
+        return "MSIX\\" + Utf8FromWide(packageFullName);
     std::string architecture;
     if (wow64View)
     {
@@ -454,10 +465,7 @@ std::vector<ArpEntry> EnumerateArpEntries()
     EnumerateView(true, false, entries);
     if (HasWow64View())
         EnumerateView(true, true, entries);
-    std::sort(entries.begin(), entries.end(), [](const ArpEntry &left, const ArpEntry &right) {
-        const int order = lstrcmpiW(left.name.c_str(), right.name.c_str());
-        return order ? order < 0 : left.Identity() < right.Identity();
-    });
+    SortEntries(entries);
     return entries;
 }
 
@@ -597,13 +605,20 @@ Status CollectInstalledPackages(SourceManager *source, std::vector<InstalledPack
             tracked[AsciiLower(identity)] = package;
     }
     std::map<std::string, PackageRecord> productCodes;
+    std::map<std::string, PackageRecord> packageFamilies;
     std::map<std::string, PackageRecord> catalog;
     Status status = Status::Ok();
     if (source)
-        status = source->LoadArpCorrelation(productCodes, catalog);
+        status = source->LoadArpCorrelation(productCodes, packageFamilies, catalog);
 
-    for (const ArpEntry &entry : EnumerateArpEntries())
+    std::vector<ArpEntry> entries = EnumerateArpEntries();
+    const Status packaged = EnumerateMsixEntries(entries);
+    if (!packaged)
+        std::fprintf(stderr, "lntget: %s\n", packaged.message.c_str());
+    SortEntries(entries);
+    for (const ArpEntry &entry : entries)
     {
+        const bool msix = !entry.packageFullName.empty();
         InstalledPackage package;
         package.entry = entry;
         const auto record = tracked.find(AsciiLower(entry.Identity()));
@@ -615,8 +630,9 @@ Status CollectInstalledPackages(SourceManager *source, std::vector<InstalledPack
         }
         else
         {
-            const auto product = productCodes.find(AsciiLower(Utf8FromWide(entry.keyName)));
-            if (product != productCodes.end())
+            const std::map<std::string, PackageRecord> &keys = msix ? packageFamilies : productCodes;
+            const auto product = keys.find(AsciiLower(Utf8FromWide(msix ? entry.packageFamilyName : entry.keyName)));
+            if (product != keys.end())
             {
                 package.packageId = product->second.id;
                 package.correlated = true;
@@ -628,7 +644,8 @@ Status CollectInstalledPackages(SourceManager *source, std::vector<InstalledPack
             if (latest != catalog.end())
             {
                 package.packageName = latest->second.name;
-                if (!entry.version.empty() && CompareVersions(latest->second.version, Utf8FromWide(entry.version)) > 0)
+                /* TODO: offer the upgrades of packaged applications */
+                if (!msix && !entry.version.empty() && CompareVersions(latest->second.version, Utf8FromWide(entry.version)) > 0)
                     package.available = latest->second.version;
             }
         }
@@ -672,6 +689,8 @@ Status UninstallArpEntry(const ArpEntry &entry, const std::string &installerType
     Status status = lock.Acquire(lockWait);
     if (!status)
         return status;
+    if (!entry.packageFullName.empty())
+        return RemoveMsixPackage(entry.packageFullName);
     if (entry.portable)
         return UninstallPortable(entry);
     const std::wstring command = BuildUninstallCommand(entry, installerType, mode);
@@ -757,6 +776,11 @@ Status RunArpSelfTests()
     if (CommandExecutable(L"C:\\Program Files\\App\\uninst.exe /x") != L"C:\\Program Files\\App\\uninst.exe" ||
         CommandExecutable(L"\"C:\\A B\\u.exe\" /S") != L"C:\\A B\\u.exe")
         return Status::Fail(ERROR_ASSERTION_FAILURE, "uninstall executable parser self-test failed");
+
+    entry = ArpEntry();
+    entry.packageFullName = L"Example.App_1.2.0.0_x64__8wekyb3d8bbwe";
+    if (entry.Identity() != "MSIX\\Example.App_1.2.0.0_x64__8wekyb3d8bbwe")
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "packaged application identity self-test failed");
 
     ArpSnapshot before;
     before["ARP\\Machine\\X64\\A"] = L"1.0";

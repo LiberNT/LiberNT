@@ -124,8 +124,10 @@ void RunUninstaller(InstalledWindow &state)
     if (state.busy || selected < 0 || static_cast<std::size_t>(selected) >= state.apps.size())
         return;
     const InstalledPackage &app = state.apps[selected];
-    const std::wstring prompt = L"Run the uninstaller registered by \u201c" + app.entry.name +
-                                L"\u201d?\n\nThe application publisher controls the uninstaller.";
+    const std::wstring prompt = app.entry.packageFullName.empty() ?
+                                L"Run the uninstaller registered by \u201c" + app.entry.name +
+                                L"\u201d?\n\nThe application publisher controls the uninstaller." :
+                                L"Uninstall \u201c" + app.entry.name + L"\u201d and delete its data?";
     if (MessageBoxW(state.window, prompt.c_str(), L"Confirm uninstall", MB_OKCANCEL | MB_ICONWARNING) != IDOK)
         return;
 
@@ -237,8 +239,9 @@ LRESULT CALLBACK InstalledProc(HWND window, UINT message, WPARAM wParam, LPARAM 
                 const int selected = ListView_GetNextItem(state->list, -1, LVNI_SELECTED);
                 EnableWindow(state->uninstall, !state->busy && selected >= 0 &&
                              static_cast<std::size_t>(selected) < state->apps.size() &&
-                             !BuildUninstallCommand(state->apps[selected].entry, state->apps[selected].installerType,
-                                                    InstallMode::Default).empty());
+                             (!state->apps[selected].entry.packageFullName.empty() ||
+                              !BuildUninstallCommand(state->apps[selected].entry, state->apps[selected].installerType,
+                                                     InstallMode::Default).empty()));
             }
             return 0;
         case MessageUninstallWaiting:

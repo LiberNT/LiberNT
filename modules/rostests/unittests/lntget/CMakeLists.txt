@@ -5,16 +5,18 @@ include_directories(
     ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib
     ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/zlib/contrib)
 
-foreach(FILE arp category dependencies details hash http installed installer manifest opqueue portable source
-             scrollclip source_trust sqlite_index util yaml)
+foreach(FILE arp category dependencies details hash http installed installer manifest msix opqueue portable
+             source scrollclip source_trust sqlite_index util yaml)
     list(APPEND LNTGET_SOURCE ${REACTOS_SOURCE_DIR}/base/applications/cmdutils/lntget/${FILE}.cpp)
 endforeach()
 
 list(APPEND SOURCE
     OperationQueue.cpp
+    PackageCorrelation.cpp
     RowButtons.cpp
     ScrollClip.cpp
     ${LNTGET_SOURCE}
+    ${REACTOS_SOURCE_DIR}/base/applications/cmdutils/lntget/packagemanager.c
     ${REACTOS_SOURCE_DIR}/base/applications/cmdutils/lntget/lntget.rc
     testlist.c)
 
@@ -26,6 +28,6 @@ set_module_type(lntget_unittest win32cui)
 if(MSVC)
     set_target_cpp_properties(lntget_unittest WITH_EXCEPTIONS)
 endif()
-target_link_libraries(lntget_unittest cppstl cpprt minizip zlib)
-add_importlibs(lntget_unittest advapi32 bcrypt comctl32 crypt32 gdi32 shell32 user32 wininet msvcrt kernel32 ntdll)
+target_link_libraries(lntget_unittest cppstl cpprt minizip uuid zlib)
+add_importlibs(lntget_unittest advapi32 bcrypt combase comctl32 crypt32 gdi32 shell32 user32 wininet msvcrt kernel32 ntdll)
 add_rostests_file(TARGET lntget_unittest)

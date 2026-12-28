@@ -604,9 +604,11 @@ Status RunSQLiteIndexSelfTests()
 }
 
 Status SQLiteIndex::LoadArpCorrelation(std::map<std::string, PackageRecord> &productCodes,
+                                       std::map<std::string, PackageRecord> &packageFamilies,
                                        std::map<std::string, PackageRecord> &packages) const
 {
     productCodes.clear();
+    packageFamilies.clear();
     packages.clear();
     std::map<int64_t, PackageRecord> rows;
     Status status = ForEachPackage([&rows, &packages](int64_t rowid, PackageRecord &package) {
@@ -616,17 +618,21 @@ Status SQLiteIndex::LoadArpCorrelation(std::map<std::string, PackageRecord> &pro
     });
     if (!status)
         return status;
-    const uint32_t root = Root("productcodes2");
-    if (!root)
-        return Status::Ok();
-    return ScanIndex(root, [&productCodes, &rows](int64_t, const std::vector<Value> &values) {
-        if (values.size() < 2 || values[0].kind != Value::Kind::Text || values[1].kind != Value::Kind::Integer)
+    const auto load = [this, &rows](const char *table, std::map<std::string, PackageRecord> &keys) {
+        const uint32_t root = Root(table);
+        if (!root)
             return Status::Ok();
-        const auto package = rows.find(values[1].integer);
-        if (package != rows.end())
-            productCodes.insert(std::make_pair(AsciiLower(values[0].text), package->second));
-        return Status::Ok();
-    });
+        return ScanIndex(root, [&keys, &rows](int64_t, const std::vector<Value> &values) {
+            if (values.size() < 2 || values[0].kind != Value::Kind::Text || values[1].kind != Value::Kind::Integer)
+                return Status::Ok();
+            const auto package = rows.find(values[1].integer);
+            if (package != rows.end())
+                keys.insert(std::make_pair(AsciiLower(values[0].text), package->second));
+            return Status::Ok();
+        });
+    };
+    status = load("productcodes2", productCodes);
+    return status ? load("pfns2", packageFamilies) : status;
 }
 
 Status SQLiteIndex::LoadCatalog(Catalog &catalog) const

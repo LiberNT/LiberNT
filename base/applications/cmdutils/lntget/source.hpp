@@ -29,6 +29,7 @@ public:
     Status Resolve(const PackageQuery &query, PackageRecord &package);
     Status FetchInstallerManifest(const PackageRecord &package, std::string &yaml);
     Status LoadArpCorrelation(std::map<std::string, PackageRecord> &productCodes,
+                              std::map<std::string, PackageRecord> &packageFamilies,
                               std::map<std::string, PackageRecord> &packages);
     Status LoadCatalog(Catalog &catalog);
 

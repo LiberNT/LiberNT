@@ -36,6 +36,8 @@ struct ArpEntry
     bool filesTracked = false;
     std::vector<std::wstring> files;
     unsigned long long estimatedBytes = 0;
+    std::wstring packageFamilyName;
+    std::wstring packageFullName;
 
     std::string Identity() const;
 };

@@ -8,11 +8,13 @@ extern void func_exe(void);
 extern void func_gui(void);
 extern void func_guiagreements(void);
 extern void func_guiinstalllock(void);
+extern void func_guimsix(void);
 extern void func_guiuninstall(void);
 extern void func_guiunregistered(void);
 extern void func_guiupdate(void);
 extern void func_inno(void);
 extern void func_installlock(void);
+extern void func_msix(void);
 extern void func_nullsoft(void);
 extern void func_nullsoftdirectory(void);
 extern void func_options(void);
@@ -31,11 +33,13 @@ const struct test winetest_testlist[] =
     { "gui", func_gui },
     { "guiagreements", func_guiagreements },
     { "guiinstalllock", func_guiinstalllock },
+    { "guimsix", func_guimsix },
     { "guiuninstall", func_guiuninstall },
     { "guiunregistered", func_guiunregistered },
     { "guiupdate", func_guiupdate },
     { "inno", func_inno },
     { "installlock", func_installlock },
+    { "msix", func_msix },
     { "nullsoft", func_nullsoft },
     { "nullsoftdirectory", func_nullsoftdirectory },
     { "options", func_options },

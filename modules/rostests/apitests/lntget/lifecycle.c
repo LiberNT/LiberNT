@@ -11,6 +11,8 @@
 #include <string.h>
 #include <tlhelp32.h>
 
+#include "package.h"
+
 #define TOOL_TIMEOUT (15 * 60 * 1000)
 #define REMOVAL_TIMEOUT (20 * 1000)
 
@@ -958,4 +960,93 @@ START_TEST(installlock)
         ok(WaitForRemoval(&WixPackage), "%ls is still installed after uninstall\n", WixPackage.Id);
     }
     CloseHandle(Lock);
+}
+
+#define MSIX_PUBLISHER_ID L"3m4fkjhr2ab88"
+#define MSIX_FIRST L"LntGet.Test_1.2.0.0_neutral__" MSIX_PUBLISHER_ID
+#define MSIX_SECOND L"LntGet.Other_3.0.0.4_neutral__" MSIX_PUBLISHER_ID
+
+static void
+CheckRegistered(PCWSTR FullName, BOOL Expected)
+{
+    BOOL Registered;
+    HRESULT hr = QueryRegisteredPackage(FullName, &Registered);
+
+    ok(hr == S_OK, "the query of %ls returned 0x%08lx\n", FullName, hr);
+    ok(Registered == Expected, "%ls is %sregistered\n", FullName, Registered ? "" : "not ");
+}
+
+static BOOL
+NotFound(DWORD ExitCode)
+{
+    return wcsstr(GetTool(), L"winget") ? ExitCode != 0 : ExitCode == ERROR_NOT_FOUND;
+}
+
+START_TEST(msix)
+{
+    WCHAR First[MAX_PATH], Second[MAX_PATH], Base[MAX_PATH];
+    DWORD ExitCode, Previous;
+    HRESULT hr;
+    LONG Error;
+
+    Error = SetDeveloperMode(1, &Previous);
+    if (Error)
+    {
+        skip("developer mode cannot be turned on: %ld\n", Error);
+        return;
+    }
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(hr == S_OK, "CoInitializeEx returned 0x%08lx\n", hr);
+    ExpandEnvironmentStringsW(L"%ProgramData%", Base, _countof(Base));
+    StringCchPrintfW(First, _countof(First), L"%s\\lntget-msix-%lu-1", Base, GetCurrentProcessId());
+    StringCchPrintfW(Second, _countof(Second), L"%s\\lntget-msix-%lu-2", Base, GetCurrentProcessId());
+
+    if (RunTool(L"list --name \"LntGet Packaged Test\" -e --accept-source-agreements --disable-interactivity", &ExitCode))
+        ok(NotFound(ExitCode), "list finds a package that is not registered:\n%s\n", Output);
+
+    hr = RegisterTestPackage(First, "LntGet.Test", "1.2.0.0", "LntGet Packaged Test");
+    ok(hr == S_OK, "registering the first package returned 0x%08lx\n", hr);
+    hr = RegisterTestPackage(Second, "LntGet.Other", "3.0.0.4", "LntGet Other Test");
+    ok(hr == S_OK, "registering the second package returned 0x%08lx\n", hr);
+    CheckRegistered(MSIX_FIRST, TRUE);
+    CheckRegistered(MSIX_SECOND, TRUE);
+
+    if (RunTool(L"list --name \"LntGet Packaged Test\" -e --accept-source-agreements --disable-interactivity", &ExitCode))
+    {
+        ok(ExitCode == 0, "list returned 0x%08lx:\n%s\n", ExitCode, Output);
+        ok(OutputContains(L"LntGet Packaged Test"), "list output has no display name:\n%s\n", Output);
+        ok(OutputContains(L"MSIX\\" MSIX_FIRST), "list output has no identifier:\n%s\n", Output);
+        ok(OutputContains(L" 1.2.0.0 "), "list output has no version:\n%s\n", Output);
+        ok(!OutputContains(L"LntGet.Other"), "list output has the other package:\n%s\n", Output);
+    }
+    if (RunTool(L"list --id \"MSIX\\" MSIX_SECOND L"\" -e --accept-source-agreements --disable-interactivity", &ExitCode))
+    {
+        ok(ExitCode == 0, "list by identifier returned 0x%08lx:\n%s\n", ExitCode, Output);
+        ok(OutputContains(L"LntGet Other Test"), "list output has no second package:\n%s\n", Output);
+    }
+
+    if (RunTool(L"upgrade --name \"LntGet Packaged Test\" -e --accept-source-agreements --disable-interactivity", &ExitCode))
+        ok(wcsstr(GetTool(), L"winget") ? ExitCode != 0 : ExitCode == ERROR_NOT_SUPPORTED, "upgrade returned 0x%08lx:\n%s\n", ExitCode, Output);
+    CheckRegistered(MSIX_FIRST, TRUE);
+
+    if (RunTool(L"uninstall --name \"LntGet Packaged Test\" -e --accept-source-agreements --disable-interactivity", &ExitCode))
+        ok(ExitCode == 0, "uninstall returned 0x%08lx:\n%s\n", ExitCode, Output);
+    CheckRegistered(MSIX_FIRST, FALSE);
+    CheckRegistered(MSIX_SECOND, TRUE);
+    if (RunTool(L"list --name \"LntGet Packaged Test\" -e --accept-source-agreements --disable-interactivity", &ExitCode))
+        ok(NotFound(ExitCode), "list still finds the package:\n%s\n", Output);
+    if (RunTool(L"uninstall --name \"LntGet Packaged Test\" -e --accept-source-agreements --disable-interactivity", &ExitCode))
+        ok(NotFound(ExitCode), "a removed package was uninstalled again:\n%s\n", Output);
+    CheckRegistered(MSIX_SECOND, TRUE);
+
+    if (RunTool(L"uninstall --id \"MSIX\\" MSIX_SECOND L"\" -e --accept-source-agreements --disable-interactivity", &ExitCode))
+        ok(ExitCode == 0, "uninstall by identifier returned 0x%08lx:\n%s\n", ExitCode, Output);
+    CheckRegistered(MSIX_SECOND, FALSE);
+
+    RemoveRegisteredPackage(MSIX_FIRST);
+    RemoveRegisteredPackage(MSIX_SECOND);
+    DeleteTestPackage(First);
+    DeleteTestPackage(Second);
+    CoUninitialize();
+    SetDeveloperMode(Previous, NULL);
 }

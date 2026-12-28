@@ -429,6 +429,7 @@ struct InstalledGroup
     std::string name;
     std::string installerType;
     std::string available;
+    bool msix = false;
     std::vector<const InstalledPackage *> entries;
 };
 
@@ -472,8 +473,10 @@ std::vector<InstalledGroup> GroupInstalled(const std::vector<InstalledPackage> &
         if (!InstalledMatches(package, options))
             continue;
         const std::string id = InstalledId(package);
-        auto group = std::find_if(groups.begin(), groups.end(),
-                                  [&id](const InstalledGroup &candidate) { return AsciiEquals(candidate.id, id); });
+        const bool msix = !package.entry.packageFullName.empty();
+        auto group = std::find_if(groups.begin(), groups.end(), [&id, msix](const InstalledGroup &candidate) {
+            return candidate.msix == msix && AsciiEquals(candidate.id, id);
+        });
         if (group == groups.end())
         {
             groups.push_back(InstalledGroup());
@@ -481,6 +484,7 @@ std::vector<InstalledGroup> GroupInstalled(const std::vector<InstalledPackage> &
             group->id = id;
             group->name = Utf8FromWide(package.entry.name);
             group->installerType = package.installerType;
+            group->msix = msix;
         }
         if (!package.available.empty())
             group->available = package.available;
@@ -560,7 +564,7 @@ Status SelectInstalledGroup(const std::vector<InstalledGroup> &groups, Installed
     {
         std::printf("Multiple installed packages match:\n");
         for (const InstalledGroup &group : groups)
-            std::printf("  %s [%s]\n", group.name.c_str(), group.id.c_str());
+            std::printf("  %s [%s]\n", group.name.c_str(), group.msix ? group.entries[0]->entry.Identity().c_str() : group.id.c_str());
         return Status::Fail(ERROR_MORE_DATA, "multiple installed packages match; refine the query or use --id with -e");
     }
     selected = groups[0];
@@ -616,6 +620,10 @@ Status UpgradeCommand(SourceManager &source, const CommandOptions &options)
     std::vector<InstalledPackage> packages;
     CollectInstalled(source, packages);
     std::vector<InstalledGroup> groups = GroupInstalled(packages, options);
+    const bool matched = !groups.empty();
+    groups.erase(std::remove_if(groups.begin(), groups.end(), [](const InstalledGroup &group) { return group.msix; }), groups.end());
+    if (matched && groups.empty() && !options.all)
+        return Status::Fail(ERROR_NOT_SUPPORTED, "packaged applications cannot be upgraded yet");
     if (options.all)
     {
         std::size_t upgraded = 0;
@@ -715,6 +723,12 @@ Status SelfTestCommand()
     status = ParseOptions(std::vector<std::string>(VersionOption, VersionOption + sizeof(VersionOption) / sizeof(VersionOption[0])), 2, options);
     if (!status || !options.hasVersion || options.version != "1.8.1" || options.query != "jqlang.jq")
         return Status::Fail(ERROR_ASSERTION_FAILURE, "command version option self-test failed");
+    std::vector<InstalledPackage> packages(2);
+    packages[0].packageId = packages[1].packageId = "Example.App";
+    packages[0].correlated = packages[1].correlated = true;
+    packages[1].entry.packageFullName = L"Example.App_1.2.0.0_x64__8wekyb3d8bbwe";
+    if (GroupInstalled(packages, CommandOptions()).size() != 2)
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "a packaged application was grouped with a classic one");
     std::printf("LNTGET_SELFTEST_DONE architecture=%s\n", ArchitectureName(CurrentMachineArchitecture()).c_str());
     return Status::Ok();
 }
