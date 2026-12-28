@@ -1007,7 +1007,9 @@ UserStoreAwayDisplaysApart(
     {
         for (iDevNum = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, iDevNum)) != NULL; iDevNum++)
         {
-            if (pGraphicsDevice == pgdSaved || (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER) ||
+            /* A removed device can still be listed beside the one that came back with its settings */
+            if (wcscmp(pGraphicsDevice->szNtDeviceName, pgdSaved->szNtDeviceName) == 0 ||
+                (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER) ||
                 !UserSavedDisplayMode(pGraphicsDevice, &dm))
             {
                 continue;
@@ -4000,7 +4002,7 @@ IntChangeDisplaySettings(
 
             /* Close the registry key */
             ZwClose(hkey);
-            if (ppdev->pGraphicsDevice != NULL)
+            if (ppdev->pGraphicsDevice != NULL && !EngpIsSavedOffDesktop(ppdev->pGraphicsDevice))
                 UserStoreAwayDisplaysApart(ppdev->pGraphicsDevice, newDevMode, bOld ? &dmOld : NULL);
         }
         else
