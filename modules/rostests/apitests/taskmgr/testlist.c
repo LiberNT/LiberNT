@@ -20,6 +20,7 @@ extern void func_shell_restart(void);
 extern void func_shortcuts(void);
 extern void func_small_layout(void);
 extern void func_small_screen(void);
+extern void func_tray_icon(void);
 extern void func_wheel_scroll(void);
 
 const struct test winetest_testlist[] =
@@ -36,6 +37,7 @@ const struct test winetest_testlist[] =
     { "shortcuts", func_shortcuts },
     { "small_layout", func_small_layout },
     { "small_screen", func_small_screen },
+    { "tray_icon", func_tray_icon },
     { "wheel_scroll", func_wheel_scroll },
     { 0, 0 }
 };
