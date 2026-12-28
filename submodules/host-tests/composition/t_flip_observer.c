@@ -55,6 +55,9 @@ LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object)
 }
 
 BOOL FASTCALL UserIsEnteredExclusive(VOID) { return TRUE; }
+BOOL FASTCALL UserIsEntered(VOID) { return TRUE; }
+PWND FASTCALL co_GetDesktopWindow(PWND pWnd) { return &Desktop; }
+BOOL UserDpiIsVirtualWindow(PWND Wnd) { return FALSE; }
 VOID FASTCALL UserEnterExclusive(VOID) { }
 VOID FASTCALL UserLeave(VOID) { }
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
@@ -66,6 +69,42 @@ NTSTATUS WddmBridgeSetCompositorSourceOwner(const LUID *Luid, ULONG Source, HAND
                                             ULONGLONG Generation, ULONG Width, ULONG Height, BOOLEAN Own)
 {
     HOST_CHECK(!g_Flip.Stats.Scanout && !Own);
+    return STATUS_SUCCESS;
+}
+
+static SURFACE Picture;
+static UCHAR PicturePixels[10 * 10 * sizeof(ULONG)];
+POBJECT_TYPE MmSectionObjectType;
+
+PGDIOBJ NTAPI GDIOBJ_ShareLockObj(HGDIOBJ hobj, DWORD ObjectType) { return hobj; }
+BOOL NTAPI GreSetBitmapOwner(HBITMAP hbmp, ULONG ulOwner) { return TRUE; }
+NTSTATUS NTAPI ZwClose(HANDLE Handle) { return STATUS_SUCCESS; }
+
+HBITMAP NTAPI GreCreateBitmapEx(ULONG nWidth, ULONG nHeight, ULONG cjWidthBytes, ULONG iFormat, USHORT fjBitmap,
+                                ULONG cjSizeImage, PVOID pvBits, FLONG flags)
+{
+    HOST_CHECK(cjSizeImage <= sizeof(PicturePixels));
+    return (HBITMAP)&Picture;
+}
+
+NTSTATUS NTAPI ZwCreateSection(PHANDLE SectionHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
+                               PLARGE_INTEGER MaximumSize, ULONG Protection, ULONG Attributes, HANDLE FileHandle)
+{
+    *SectionHandle = &Picture;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK DesiredAccess, POBJECT_TYPE ObjectType,
+                                         KPROCESSOR_MODE AccessMode, PVOID *Object, POBJECT_HANDLE_INFORMATION HandleInformation)
+{
+    *Object = Handle;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI MmMapViewInSystemSpace(PVOID SectionObject, PVOID *MappedBase, PSIZE_T ViewSize)
+{
+    HOST_CHECK(*ViewSize <= sizeof(PicturePixels));
+    *MappedBase = PicturePixels;
     return STATUS_SUCCESS;
 }
 
@@ -626,6 +665,39 @@ TestFrameMaterial(VOID)
     IntFlipRevoke();
 }
 
+/* A window gets its picture when it is shown: over the game it ends the direct display at once */
+static VOID
+TestNewWindow(VOID)
+{
+    for (ULONG Case = 0; Case < 4; ++Case)
+    {
+        BOOL Over = Case & 1, Shown = Case & 2;
+        ULONGLONG Events;
+
+        RtlZeroMemory(&g_Flip, sizeof(g_Flip));
+        Compose(0);
+        RtlZeroMemory(&g_Redirects[1], sizeof(g_Redirects[1]));
+        g_RedirectWnds[1] = NULL;
+        Other.head.pti = &Thread;
+        Other.rcWindow.left = Over ? 20 : 660;
+        Other.rcWindow.right = Other.rcWindow.left + 10;
+        Events = g_Flip.Stats.EventRevocations;
+        gbCompositionEnabled = TRUE;
+        if (Shown)
+            IntCompositionOnWindowResize(&Other);
+        else
+            IntCompositionOnWindowCreate(&Other);
+        gbCompositionEnabled = FALSE;
+        HOST_CHECK(g_Redirects[1].Wnd == &Other && g_Redirects[1].Redirect.cx == 10);
+        HOST_CHECK_MSG(g_Flip.Stats.Scanout == !Over && g_Flip.Stats.EventRevocations == Events + Over,
+                       "a new window %s the game, %s: direct %d", Over ? "over" : "beside",
+                       Shown ? "shown" : "created", g_Flip.Stats.Scanout);
+        RtlZeroMemory(&g_Redirects[1], sizeof(g_Redirects[1]));
+        g_RedirectWnds[1] = &Other;
+        Other.head.pti = NULL;
+    }
+}
+
 int main(void)
 {
     DWM_WIN *Top = &g_DwmFrameWindows[0];
@@ -728,6 +800,7 @@ int main(void)
     TestFastGame();
     TestPointer();
     TestTwoMonitors();
+    TestNewWindow();
     RtlZeroMemory(&g_Flip, sizeof(g_Flip));
     RtlZeroMemory(g_DwmGpuOutputs, sizeof(g_DwmGpuOutputs));
     RtlZeroMemory(&Frame, sizeof(Frame));

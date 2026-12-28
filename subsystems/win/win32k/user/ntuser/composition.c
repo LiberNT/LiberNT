@@ -3613,6 +3613,7 @@ IntCompositionOnWindowCreate(_In_ PWND Wnd)
         return;
 
     IntCompositionEnsureSurface(Wnd, &e->Redirect);
+    IntFlipWindowChanged(Wnd);
     e->WindowRect = Wnd->rcWindow;
     e->WindowRectValid = TRUE;
     e->Minimized = (Wnd->style & WS_MINIMIZE) != 0;
