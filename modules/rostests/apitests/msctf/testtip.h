@@ -48,7 +48,7 @@ typedef HRESULT (WINAPI *FN_TESTTIP_COMPOSE)(LPCWSTR pszText, DWORD dwAction);
 extern TEST_TIP_STATE *g_pTip;
 extern FN_TESTTIP_COMPOSE g_pfnCompose;
 
-BOOL TestTip_Register(void);
+BOOL TestTip_Register(LANGID langid = 0);
 void TestTip_Unregister(void);
 BOOL TestTip_Activate(void);
 void TestTip_Deactivate(void);

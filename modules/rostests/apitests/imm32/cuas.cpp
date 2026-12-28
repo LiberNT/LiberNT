@@ -217,6 +217,32 @@ static DWORD WINAPI AppFirstThread(LPVOID pParam)
     return 0;
 }
 
+static DWORD WINAPI SelectLayoutThread(LPVOID pParam)
+{
+    HWND hwnd = CreateWindowW(L"STATIC", L"cuas layout", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 100, NULL, NULL,
+                              NULL, NULL);
+
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
+    Pump();
+    ActivateKeyboardLayout(static_cast<HKL>(pParam), 0);
+    Pump();
+    DestroyWindow(hwnd);
+    return 0;
+}
+
+static void SelectLayout(HKL hkl)
+{
+    HANDLE hThread = CreateThread(NULL, 0, SelectLayoutThread, hkl, 0, NULL);
+
+    ok(hThread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (hThread)
+    {
+        WaitForSingleObject(hThread, INFINITE);
+        CloseHandle(hThread);
+    }
+}
+
 START_TEST(cuas)
 {
     WNDCLASSW wc = { 0 };
@@ -227,14 +253,17 @@ START_TEST(cuas)
     WCHAR sz[64];
     HANDLE hThread;
     HRESULT hr;
-    HKL hklPrevious;
+    HKL hklPrevious = GetKeyboardLayout(0);
+    HKL hklJapanese = LoadKeyboardLayoutW(L"00000411", KLF_NOTELLSHELL);
 
+    SelectLayout(hklJapanese);
     CoInitialize(NULL);
-    if (!TestTip_Register())
+    if (!TestTip_Register(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT)))
     {
         skip("Cannot register the test text service; run as administrator\n");
         TestTip_Unregister();
         CoUninitialize();
+        SelectLayout(hklPrevious);
         return;
     }
 
@@ -247,7 +276,7 @@ START_TEST(cuas)
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
     Pump();
-    hklPrevious = ActivateKeyboardLayout(LoadKeyboardLayoutW(L"00000411", KLF_NOTELLSHELL), 0);
+    ActivateKeyboardLayout(hklJapanese, 0);
     Pump();
 
     CoCreateInstance(CLSID_TF_ThreadMgr, NULL, CLSCTX_INPROC_SERVER, IID_ITfThreadMgr, (void **)&pThreadMgr);

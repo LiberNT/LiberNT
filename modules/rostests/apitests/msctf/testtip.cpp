@@ -22,7 +22,7 @@ static WCHAR s_szLayoutOrTip[128];
 static HMODULE s_hTipDll;
 
 
-BOOL TestTip_Register(void)
+BOOL TestTip_Register(LANGID langid)
 {
     ITfInputProcessorProfiles *pProfiles = NULL;
     ITfCategoryMgr *pCategoryMgr = NULL;
@@ -56,7 +56,9 @@ BOOL TestTip_Register(void)
                           (void **)&pProfiles);
     if (FAILED(hr))
         return FALSE;
-    pProfiles->GetCurrentLanguage(&g_langid);
+    g_langid = langid;
+    if (!g_langid)
+        pProfiles->GetCurrentLanguage(&g_langid);
     hr = pProfiles->Register(CLSID_TestTip);
     if (SUCCEEDED(hr))
         hr = pProfiles->AddLanguageProfile(CLSID_TestTip, g_langid, GUID_TestTipProfile, L"Test TIP", 8, NULL, 0, 0);
