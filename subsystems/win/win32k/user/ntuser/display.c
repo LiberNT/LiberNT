@@ -4290,6 +4290,9 @@ UserTakeDesktopToPresentDisplay(
         if (UserIsExternalDisplay(pGraphicsDevice, ppdev) && !UserDetachedDisplayRejoins(pGraphicsDevice))
             UserSetDisplayOnDesktop(pGraphicsDevice, FALSE);
     }
+    /* What the tries announced starts no other one. For a monitor that came meanwhile, the driver queued an update */
+    for (i = 0; !bMoved && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+        InterlockedCompareExchange(&pGraphicsDevice->lMonitorEvent, MONITOR_EVENT_TRIED, MONITOR_EVENT_NEW);
     return bMoved;
 }
 

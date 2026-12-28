@@ -329,6 +329,43 @@ static VOID TakeOtherMeanwhile(VOID)
     HOST_CHECK(gpmdev->cDev == 2);
 }
 
+/* Switching one output raises an event for any display, which does not make the displays try again and again */
+static VOID TestNoneCanTake(ULONG Announced)
+{
+    ULONG i;
+
+    StartOnOnly(0);
+    for (i = 1; i < 3; i++)
+    {
+        SourceOn[i] = FALSE;
+        Devices[i].bSourceOff = TRUE;
+    }
+    FailMove = AnnounceSwitches = TRUE;
+    AnnouncedDevice = Announced;
+    Remove(1, 0);
+    HOST_CHECK_MSG(RunPasses() <= 6, "the driver names display %u: updates go on without end while no display can take the desktop", Announced);
+    CheckOn("no display can take the desktop", DISCONNECTED);
+    HOST_CHECK(!SourceOn[1] && !SourceOn[2]);
+    FailMove = AnnounceSwitches = FALSE;
+    CheckNothingHeld();
+}
+
+/* Another display took the desktop: an event of a third one, which lists nothing yet, is still tried once more at once */
+static VOID TestEventOfAnother(VOID)
+{
+    ULONG Before;
+
+    StartOnOnly(0);
+    SourceOn[2] = FALSE;
+    Devices[2].bSourceOff = Devices[2].bLeftThisSession = TRUE;
+    Remove(1, 0);
+    Devices[2].lMonitorEvent = 1;
+    Before = RunPasses();
+    CheckOn("another display takes the desktop", 1);
+    HOST_CHECK_MSG(Before == 2 && Devices[2].lMonitorEvent != 0, "%u updates, the event is %d", Before, (int)Devices[2].lMonitorEvent);
+    Devices[2].lMonitorEvent = 0;
+}
+
 static VOID TestChangeMeanwhile(VOID)
 {
     StartOnOnly(0);
@@ -712,6 +749,9 @@ int main(void)
     TestPreferred();
     TestSourceWasOff();
     TestSavedPosition();
+    for (i = 0; i < 3; i++)
+        TestNoneCanTake(i);
+    TestEventOfAnother();
     TestSavedCannot();
     TestParkedGone();
     TestReturnToParked(FALSE);
