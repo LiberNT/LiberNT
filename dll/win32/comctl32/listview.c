@@ -5453,16 +5453,26 @@ static BOOL LISTVIEW_SetItemT(LISTVIEW_INFO *infoPtr, LVITEMW *lpLVItem, BOOL is
 	return FALSE;
 
 #ifdef __LIBERNT__
-    if ((lpLVItem->mask & LVIF_TEXT) && !lpLVItem->iSubItem &&
-        (bChanged || lpLVItem->pszText == LPSTR_TEXTCALLBACKW))
+    /* setting the callback text again always counts as a change, so ignore it here or the list never stops painting */
+    if (bChanged && (lpLVItem->mask & LVIF_TEXT) && !lpLVItem->iSubItem &&
+        (lpLVItem->pszText != LPSTR_TEXTCALLBACKW || (!infoPtr->bIsDrawing && !infoPtr->groupMeasuring)))
     {
         ITEM_INFO *item = LISTVIEW_GetItemInfo(infoPtr, lpLVItem->iItem);
+        INT oldWidth = item ? item->groupLabelWidth : 0;
 
         if (item) item->groupLabelWidth = 0;
         /* the new label can move the items after it, Windows 11 does that when it paints */
-        infoPtr->groupLabelsChanged = TRUE;
-        if (bChanged && infoPtr->bIsDrawing && LISTVIEW_IsGroupCellLayout(infoPtr))
-            LISTVIEW_InvalidateList(infoPtr);
+        if (!infoPtr->bIsDrawing)
+            infoPtr->groupLabelsChanged = TRUE;
+        else if (item && LISTVIEW_IsGroupCellLayout(infoPtr))
+        {
+            LISTVIEW_GetItemDisplayWidth(infoPtr, lpLVItem->iItem);
+            if (item->groupLabelWidth != oldWidth)
+            {
+                infoPtr->groupLabelsChanged = TRUE;
+                LISTVIEW_InvalidateList(infoPtr);
+            }
+        }
     }
 #endif
 
@@ -13668,7 +13678,14 @@ static INT LISTVIEW_GetItemDisplayWidth(const LISTVIEW_INFO *infoPtr, INT nItem)
         if (LISTVIEW_GetItemW(infoPtr, &lvItem) && is_text(lvItem.pszText) && lvItem.pszText[0])
             width = LISTVIEW_GetStringWidthT(infoPtr, lvItem.pszText, TRUE) + GROUP_LABEL_PADDING;
         if (!IsWindow(hwndSelf)) return width;
-        if (LISTVIEW_GetItemInfo(infoPtr, nItem) == item) item->groupLabelWidth = width;
+        if (LISTVIEW_GetItemInfo(infoPtr, nItem) == item)
+            item->groupLabelWidth = width;
+        else
+        {
+            /* the owner moved the item, so its text was not read: measure it again, unless it is gone */
+            for (nItem = 0; nItem < infoPtr->nItemCount; nItem++)
+                if (LISTVIEW_GetItemInfo(infoPtr, nItem) == item) item->groupLabelWidth = 0;
+        }
     }
     return LISTVIEW_AddGroupImages(infoPtr, width);
 }
@@ -13739,6 +13756,8 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
         infoPtr->groupMeasuring = TRUE;
         for (i = 0; i < infoPtr->nItemCount; i++)
         {
+            item = LISTVIEW_GetItemInfo(infoPtr, i);
+            if (!item || item->groupLabelWidth) continue;
             LISTVIEW_GetItemDisplayWidth(infoPtr, i);
             if (!IsWindow(hwndSelf)) return;
         }
@@ -13805,12 +13824,13 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
                 item->groupPos.x = x;
                 item->groupPos.y = rowsBottom;
                 x += infoPtr->nItemWidth;
-                /* an item changed since the measure waits for the next paint */
                 if (cells && item->groupLabelWidth)
                 {
                     INT right = item->groupPos.x + LISTVIEW_AddGroupImages(infoPtr, item->groupLabelWidth);
                     while (x < right) x += infoPtr->nItemWidth;
                 }
+                /* the owner added or changed this item during the measure, the next paint measures it */
+                else if (cells) infoPtr->groupLabelsChanged = TRUE;
             }
             any = TRUE;
         }

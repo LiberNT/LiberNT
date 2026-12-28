@@ -20,7 +20,8 @@ static INT Cell;
 static INT Images;
 static HWND Parent;
 static WCHAR OwnerText[MAX_LABEL];
-static LPCWSTR TextToDraw;
+static LPCWSTR TextToDraw, TextToInsert;
+static BOOL KeepText;
 
 static LRESULT CALLBACK
 ParentProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
@@ -35,8 +36,17 @@ ParentProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
     {
         NMLVDISPINFOW *Info = (NMLVDISPINFOW *)lParam;
 
-        if (Info->item.mask & LVIF_TEXT)
-            lstrcpynW(Info->item.pszText, OwnerText, Info->item.cchTextMax);
+        if (!(Info->item.mask & LVIF_TEXT))
+            return 0;
+        lstrcpynW(Info->item.pszText, OwnerText, Info->item.cchTextMax);
+        if (TextToInsert)
+        {
+            Item.mask = LVIF_TEXT | LVIF_IMAGE | LVIF_GROUPID;
+            Item.iGroupId = 1;
+            Item.pszText = (LPWSTR)TextToInsert;
+            TextToInsert = NULL;
+            SendMessageW(Hdr->hwndFrom, LVM_INSERTITEMW, 0, (LPARAM)&Item);
+        }
     }
     else if (Hdr->code == LVN_ENDLABELEDITW)
     {
@@ -49,7 +59,8 @@ ParentProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
         if (Draw->nmcd.dwDrawStage == CDDS_PREPAINT)
             return CDRF_NOTIFYITEMDRAW;
         Item.pszText = (LPWSTR)TextToDraw;
-        TextToDraw = NULL;
+        if (!KeepText)
+            TextToDraw = NULL;
         SendMessageW(Hdr->hwndFrom, LVM_SETITEMTEXTW, 0, (LPARAM)&Item);
     }
     return 0;
@@ -72,7 +83,7 @@ static BOOL
 MakeLabel(WCHAR *Label, INT Width)
 {
     static const WCHAR Chars[] = L"nilmarft1W";
-    CHAR Last[600];
+    signed char Last[600];
     INT Advance[_countof(Chars) - 1], i, x, Count = 0;
     WCHAR One[2] = {0};
 
@@ -91,7 +102,7 @@ MakeLabel(WCHAR *Label, INT Width)
         {
             if (x >= Advance[i] && Last[x - Advance[i]] != -1)
             {
-                Last[x] = (CHAR)i;
+                Last[x] = (signed char)i;
                 break;
             }
         }
@@ -507,6 +518,19 @@ TestOwnerText(void)
     SendMessageW(Edit, WM_KEYDOWN, VK_RETURN, 0);
     Paint(hWnd);
     ExpectCell(hWnd, 1, 2, 0);
+
+    /* the owner inserts an item before the one it is asked about */
+    SendMessageW(hWnd, LVM_DELETEALLITEMS, 0, 0);
+    SendMessageW(hWnd, WM_SETREDRAW, FALSE, 0);
+    TextToInsert = L"b";
+    AddItem(hWnd, LPSTR_TEXTCALLBACKW);
+    SendMessageW(hWnd, WM_SETREDRAW, TRUE, 0);
+    Paint(hWnd);
+    ok(TextToInsert == NULL, "no text was asked for\n");
+    Paint(hWnd);
+    ExpectCell(hWnd, 1, 0, 0);
+    ExpectCell(hWnd, 0, 2, 0);
+    ok_long(GetRect(hWnd, 1, LVIR_BOUNDS).right, 2 * Cell);
     DestroyWindow(hWnd);
 }
 
@@ -529,6 +553,24 @@ TestLabelChanges(void)
     UpdateWindow(hWnd);
     ExpectCell(hWnd, 1, 2, 0);
     ok_long(GetRect(hWnd, 0, LVIR_BOUNDS).right, 2 * Cell);
+
+    /* an owner that sets the callback text each time it draws an item; Windows 11 paints without end */
+    if (is_reactos())
+    {
+        INT i;
+
+        SetText(hWnd, 0, LPSTR_TEXTCALLBACKW);
+        Paint(hWnd);
+        KeepText = TRUE;
+        TextToDraw = LPSTR_TEXTCALLBACKW;
+        for (i = 0; i < 3; i++)
+            UpdateWindow(hWnd);
+        Paint(hWnd);
+        UpdateWindow(hWnd);
+        ok(!GetUpdateRect(hWnd, NULL, FALSE), "the list is still not painted\n");
+        KeepText = FALSE;
+        TextToDraw = NULL;
+    }
 
     SetText(hWnd, 0, L"");
     Paint(hWnd);
