@@ -3,8 +3,4 @@
 # PURPOSE:     I/O manager host-test build configuration
 # COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME iomgr.irp_lookaside COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/irp-lookaside-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-endif()
+host_c_test(NAME iomgr.irp_lookaside SOURCE t_irp_lookaside.c COMPONENT ntoskrnl)
