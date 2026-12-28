@@ -56,8 +56,10 @@ extern void func_hwnd_source(void);
 extern void func_frameless_present(void);
 extern void func_window_cloak(void);
 extern void func_window_frames(void);
+extern void func_child_frames(void);
 extern void func_hwnd_damage(void);
 extern void func_window_read(void);
+extern void func_print_children(void);
 extern void func_print_content(void);
 extern void func_print_state(void);
 extern void func_composition_lifetime(void);
@@ -139,8 +141,10 @@ const struct test winetest_testlist[] =
     { "frameless_present", func_frameless_present },
     { "window_cloak", func_window_cloak },
     { "window_frames", func_window_frames },
+    { "child_frames", func_child_frames },
     { "hwnd_damage", func_hwnd_damage },
     { "window_read", func_window_read },
+    { "print_children", func_print_children },
     { "print_content", func_print_content },
     { "print_state", func_print_state },
     { "composition_lifetime", func_composition_lifetime },
