@@ -15,6 +15,8 @@
 #include <mferror.h>
 #include "RecorderStream.h"
 
+static RECORDER *Recorders[16];
+static ULONG RecorderCount;
 static HANDLE Completed;
 static IMFAsyncResult *Result;
 
@@ -54,6 +56,35 @@ static HRESULT WINAPI Invoke(IMFAsyncCallback *This, IMFAsyncResult *AsyncResult
 static const IMFAsyncCallbackVtbl CallbackVtbl = { QueryInterface, AddRef, Release, GetParameters, Invoke };
 static IMFAsyncCallback Callback = { &CallbackVtbl };
 
+static RECORDER *CreateRecorder(void)
+{
+    RECORDER *Recorder;
+
+    if (RecorderCount == ARRAYSIZE(Recorders) || !(Recorder = malloc(sizeof(*Recorder))))
+    {
+        ok(FALSE, "Cannot create recorder %lu\n", RecorderCount);
+        return NULL;
+    }
+    InitRecorder(Recorder, MFBYTESTREAM_IS_READABLE | MFBYTESTREAM_IS_SEEKABLE);
+    Recorders[RecorderCount++] = Recorder;
+    return Recorder;
+}
+
+/* The media platform must be shut down, because a source can use its stream until then */
+static void FreeRecorders(void)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < RecorderCount; Index++)
+    {
+        ok(Recorders[Index]->References == 1, "Stream %lu has %ld references\n", Index, Recorders[Index]->References);
+        if (Recorders[Index]->References != 1)
+            continue;
+        DeleteCriticalSection(&Recorders[Index]->Lock);
+        free(Recorders[Index]);
+    }
+}
+
 static void TestBegin(IMFSourceResolver *Resolver, const WCHAR *Url, DWORD Flags, BOOL Video)
 {
     HRESULT hr, Expected = Video ? S_OK : MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
@@ -61,9 +92,9 @@ static void TestBegin(IMFSourceResolver *Resolver, const WCHAR *Url, DWORD Flags
     MF_OBJECT_TYPE Type = MF_OBJECT_BYTESTREAM;
     RECORDER *Recorder;
 
+    if (!(Recorder = CreateRecorder()))
+        return;
     winetest_push_context("url %s, flags %#lx, video %d", wine_dbgstr_w(Url), Flags, Video);
-    Recorder = malloc(sizeof(*Recorder));
-    InitRecorder(Recorder, MFBYTESTREAM_IS_READABLE | MFBYTESTREAM_IS_SEEKABLE);
     if (Video)
         FillVideo(Recorder, BI_RGB, 32, 64);
     else
@@ -102,6 +133,35 @@ static void TestBegin(IMFSourceResolver *Resolver, const WCHAR *Url, DWORD Flags
         ok_hr(hr, MF_E_UNSUPPORTED_BYTESTREAM_TYPE);
         ok_int(Type, MF_OBJECT_BYTESTREAM);
     }
+    winetest_pop_context();
+}
+
+static void TestUrl(IMFSourceResolver *Resolver, const WCHAR *Url, HRESULT Expected)
+{
+    IUnknown *Object = NULL;
+    MF_OBJECT_TYPE Type = MF_OBJECT_BYTESTREAM;
+    HRESULT hr;
+
+    winetest_push_context("url %s", wine_dbgstr_w(Url));
+    hr = IMFSourceResolver_BeginCreateObjectFromURL(Resolver, Url, MF_RESOLUTION_MEDIASOURCE, NULL, NULL, &Callback, NULL);
+    ok_hr(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        WaitForSingleObject(Completed, INFINITE);
+        ok_hr(IMFAsyncResult_GetStatus(Result), Expected);
+        hr = IMFSourceResolver_EndCreateObjectFromURL(Resolver, Result, &Type, &Object);
+        ok_hr(hr, Expected);
+        ok(Object == NULL, "Unexpected object %p\n", Object);
+        ok_int(Type, MF_OBJECT_BYTESTREAM);
+        IMFAsyncResult_Release(Result);
+    }
+
+    Object = NULL;
+    Type = MF_OBJECT_BYTESTREAM;
+    hr = IMFSourceResolver_CreateObjectFromURL(Resolver, Url, MF_RESOLUTION_MEDIASOURCE, NULL, &Type, &Object);
+    ok_hr(hr, Expected);
+    ok(Object == NULL, "Unexpected object %p\n", Object);
+    ok_int(Type, MF_OBJECT_BYTESTREAM);
     winetest_pop_context();
 }
 
@@ -173,10 +233,12 @@ START_TEST(ResolverFailure)
         }
         if (Demuxer)
             TestBegin(Resolver, L"stream.avi", MF_RESOLUTION_MEDIASOURCE, TRUE);
+        TestUrl(Resolver, L"file:///C:/missing/stream.avi", HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND));
         TestArguments(Resolver);
         IMFSourceResolver_Release(Resolver);
     }
     CloseHandle(Completed);
     ok_hr(MFShutdown(), S_OK);
+    FreeRecorders();
     CoUninitialize();
 }
