@@ -38,8 +38,11 @@ typedef struct _RTLP_FLS_CALL
 {
     LIST_ENTRY ListEntry;
     PFLS_CALLBACK Slot;
+    PFLS_CALLBACK WaitingFor;
     HANDLE Thread;
     PTEB_FLS_DATA ExitingData;
+    BOOLEAN NeedsCaller;
+    BOOLEAN Awaited;
     BOOLEAN OnHeap;
 } RTLP_FLS_CALL, *PRTLP_FLS_CALL;
 
@@ -220,12 +223,113 @@ RtlpFindFlsCall(
 }
 
 static
-VOID
-RtlpWaitForFlsCall(VOID)
+BOOLEAN
+RtlpFlsWaitNeedsCaller(
+    _In_ PFLS_CALLBACK Slot,
+    _In_ HANDLE Caller)
 {
+    HANDLE FreeingThread = RTLP_FLS_FREEING_THREAD(Slot);
+    PRTLP_FLS_CALL Call;
+    PLIST_ENTRY Entry;
+
+    if (FreeingThread == Caller)
+        return TRUE;
+
+    for (Entry = RtlpFlsCalls.Flink; Entry != &RtlpFlsCalls; Entry = Entry->Flink)
+    {
+        Call = CONTAINING_RECORD(Entry, RTLP_FLS_CALL, ListEntry);
+        if (Call->Slot == Slot && Call->NeedsCaller &&
+            (!FreeingThread || Call->Awaited || Call->Thread == FreeingThread))
+        {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+static
+VOID
+RtlpMarkFlsCalls(
+    _In_ HANDLE Caller)
+{
+    PRTLP_FLS_CALL Call;
+    PLIST_ENTRY Entry;
+    BOOLEAN Changed;
+
+    for (Entry = RtlpFlsCalls.Flink; Entry != &RtlpFlsCalls; Entry = Entry->Flink)
+    {
+        Call = CONTAINING_RECORD(Entry, RTLP_FLS_CALL, ListEntry);
+        Call->NeedsCaller = Call->Thread == Caller;
+    }
+
+    do
+    {
+        Changed = FALSE;
+        for (Entry = RtlpFlsCalls.Flink; Entry != &RtlpFlsCalls; Entry = Entry->Flink)
+        {
+            Call = CONTAINING_RECORD(Entry, RTLP_FLS_CALL, ListEntry);
+            if (!Call->NeedsCaller && Call->WaitingFor && RtlpFlsWaitNeedsCaller(Call->WaitingFor, Caller))
+            {
+                Call->NeedsCaller = TRUE;
+                Changed = TRUE;
+            }
+        }
+    } while (Changed);
+}
+
+static
+BOOLEAN
+RtlpAwaitFlsCalls(
+    _In_ PFLS_CALLBACK Slot,
+    _In_ BOOLEAN Await)
+{
+    PRTLP_FLS_CALL Call;
+    PLIST_ENTRY Entry;
+    BOOLEAN Found = FALSE;
+
+    for (Entry = RtlpFlsCalls.Flink; Entry != &RtlpFlsCalls; Entry = Entry->Flink)
+    {
+        Call = CONTAINING_RECORD(Entry, RTLP_FLS_CALL, ListEntry);
+        if (Call->Slot != Slot)
+            continue;
+
+        Call->Awaited = Await && !Call->NeedsCaller;
+        if (Call->Awaited)
+            Found = TRUE;
+    }
+
+    return Found;
+}
+
+static
+VOID
+RtlpSetFlsWait(
+    _In_ HANDLE Thread,
+    _In_opt_ PFLS_CALLBACK Slot)
+{
+    PRTLP_FLS_CALL Call;
+    PLIST_ENTRY Entry;
+
+    for (Entry = RtlpFlsCalls.Flink; Entry != &RtlpFlsCalls; Entry = Entry->Flink)
+    {
+        Call = CONTAINING_RECORD(Entry, RTLP_FLS_CALL, ListEntry);
+        if (Call->Thread == Thread)
+            Call->WaitingFor = Slot;
+    }
+}
+
+static
+VOID
+RtlpWaitForFlsCall(
+    _In_ PFLS_CALLBACK Slot,
+    _In_ HANDLE Thread)
+{
+    RtlpSetFlsWait(Thread, Slot);
     RtlpFlsWaiters++;
     RtlSleepConditionVariableCS(&RtlpFlsCallDone, &RtlpFlsLock, NULL);
     RtlpFlsWaiters--;
+    RtlpSetFlsWait(Thread, NULL);
 }
 
 static
@@ -266,6 +370,9 @@ RtlpRunFlsCallback(
         Call->OnHeap = FALSE;
     }
     Call->Slot = Slot;
+    Call->WaitingFor = NULL;
+    Call->NeedsCaller = FALSE;
+    Call->Awaited = FALSE;
     Call->Thread = NtCurrentTeb()->ClientId.UniqueThread;
     Call->ExitingData = ExitingData;
     InsertTailList(&RtlpFlsCalls, &Call->ListEntry);
@@ -333,7 +440,7 @@ RtlFlsFree(
     _In_ ULONG Index)
 {
     HANDLE Thread = NtCurrentTeb()->ClientId.UniqueThread;
-    BOOLEAN Nested, Wait;
+    BOOLEAN Needed, Wait;
     HANDLE PreviousThread;
     ULONG ChunkIndex, IndexInChunk;
     PFLS_INFO_CHUNK Chunk;
@@ -358,19 +465,25 @@ RtlFlsFree(
     }
 
     Slot = &Chunk->Callbacks[IndexInChunk];
-    Nested = RtlpFindFlsCall(Slot, Thread, NULL) != NULL;
-    Wait = !Nested && !RtlpWaitCouldDeadlock();
-    while (Wait && (RTLP_FLS_FREEING_THREAD(Slot) || RtlpFindFlsCall(Slot, NULL, NULL)))
-        RtlpWaitForFlsCall();
+    Wait = !RtlpWaitCouldDeadlock();
+    for (;;)
+    {
+        RtlpMarkFlsCalls(Thread);
+        Needed = RtlpFindFlsCall(Slot, Thread, NULL) || RtlpFlsWaitNeedsCaller(Slot, Thread);
+        if (!Wait || Needed || (!RTLP_FLS_FREEING_THREAD(Slot) && !RtlpFindFlsCall(Slot, NULL, NULL)))
+            break;
+        RtlpWaitForFlsCall(Slot, Thread);
+    }
 
     PreviousThread = RTLP_FLS_FREEING_THREAD(Slot);
-    if (!Slot->Callback || (Nested && PreviousThread && PreviousThread != Thread))
+    if (!Slot->Callback || (Needed && PreviousThread && PreviousThread != Thread))
     {
         RtlLeaveCriticalSection(&RtlpFlsLock);
         return STATUS_INVALID_PARAMETER;
     }
 
     RTLP_FLS_FREEING_THREAD(Slot) = Thread;
+    RtlpAwaitFlsCalls(Slot, FALSE);
 
     for (;;)
     {
@@ -382,15 +495,14 @@ RtlFlsFree(
                 RtlLeaveCriticalSection(&RtlpFlsLock);
                 return STATUS_SUCCESS;
             }
+            continue;
         }
-        else if (Wait && RtlpFindFlsCall(Slot, NULL, NULL))
-        {
-            RtlpWaitForFlsCall();
-        }
-        else
-        {
+
+        RtlpMarkFlsCalls(Thread);
+        if (!Wait || !RtlpAwaitFlsCalls(Slot, TRUE))
             break;
-        }
+        RtlpWaitForFlsCall(Slot, Thread);
+        RtlpAwaitFlsCalls(Slot, FALSE);
     }
 
     while ((Call = RtlpFindFlsCall(Slot, NULL, NULL)))
