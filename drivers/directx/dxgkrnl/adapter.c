@@ -8943,15 +8943,16 @@ DxgkCbEvalAcpiMethod(
     if (DeviceUid == DISPLAY_ADAPTER_HW_ID &&
         (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_NOT_FOUND) &&
         (RtlCompareMemory(AcpiInputBuffer->MethodName, "ATPX", 4) == 4 ||
-         RtlCompareMemory(AcpiInputBuffer->MethodName, "ATRM", 4) == 4))
+         RtlCompareMemory(AcpiInputBuffer->MethodName, "ATRM", 4) == 4) &&
+        Adapter->HybridDiscrete)
     {
-        /* HP hybrid firmware keeps ATPX/ATRM on the integrated GPU's ACPI node */
-        PDXGKRNL_ADAPTER RetryAdapters[16];
-        ULONG RetryCount = 0;
-        ULONG RetryIndex;
-        BOOLEAN RetryAllocationFailed = FALSE;
+        /* The hybrid integrated adapter is the firmware owner of ATPX/ATRM. */
+        PDXGKRNL_ADAPTER Companion = NULL;
+        ULONG CompanionCount = 0;
         PLIST_ENTRY RetryEntry;
         KIRQL RetryIrql;
+        BOOLEAN RetryAllocationFailed = FALSE;
+        NTSTATUS RetryStatus;
 
         KeAcquireSpinLock(&DxgkAdapterGlobalListLock, &RetryIrql);
         for (RetryEntry = DxgkAdapterGlobalListHead.Flink;
@@ -8961,24 +8962,25 @@ DxgkCbEvalAcpiMethod(
             PDXGKRNL_ADAPTER Candidate =
                 CONTAINING_RECORD(RetryEntry, DXGKRNL_ADAPTER, GlobalAdapterListEntry);
 
-            if (Candidate == Adapter || Candidate->PhysicalDeviceObject == NULL)
+            if (Candidate == Adapter || Candidate->PhysicalDeviceObject == NULL ||
+                !Candidate->HybridIntegrated || Candidate->HybridDiscrete ||
+                Candidate->IsBasicDisplayFallback)
                 continue;
-            if (RetryCount == RTL_NUMBER_OF(RetryAdapters))
-                break;
-            if (ExAcquireRundownProtection(&Candidate->ReverseCallbackRundownRef))
-                RetryAdapters[RetryCount++] = Candidate;
+            Companion = Candidate;
+            CompanionCount++;
         }
+        if (CompanionCount != 1)
+            Companion = NULL;
+        else if (!ExAcquireRundownProtection(&Companion->ReverseCallbackRundownRef))
+            Companion = NULL;
         KeReleaseSpinLock(&DxgkAdapterGlobalListLock, RetryIrql);
 
-        for (RetryIndex = 0; RetryIndex < RetryCount; RetryIndex++)
+        if (Companion != NULL)
         {
-            PDXGKRNL_ADAPTER OtherAdapter = RetryAdapters[RetryIndex];
-            NTSTATUS RetryStatus;
-
             KeInitializeEvent(&Event, NotificationEvent, FALSE);
             RtlZeroMemory(&IoStatus, sizeof(IoStatus));
             Irp = IoBuildDeviceIoControlRequest(IoControlCode,
-                                                OtherAdapter->PhysicalDeviceObject,
+                                                Companion->PhysicalDeviceObject,
                                                 IoInputBuffer,
                                                 IoInputSize,
                                                 AcpiOutputBuffer,
@@ -8989,27 +8991,23 @@ DxgkCbEvalAcpiMethod(
             if (Irp == NULL)
             {
                 RetryAllocationFailed = TRUE;
-                continue;
             }
-
-            RetryStatus = IoCallDriver(OtherAdapter->PhysicalDeviceObject, Irp);
-            if (RetryStatus == STATUS_PENDING)
+            else
             {
-                KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-                RetryStatus = IoStatus.Status;
+                RetryStatus = IoCallDriver(Companion->PhysicalDeviceObject, Irp);
+                if (RetryStatus == STATUS_PENDING)
+                {
+                    KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+                    RetryStatus = IoStatus.Status;
+                }
+                DXGKRNL_TRACE("DxgkCbEvalAcpiMethod: companion adapter=%p method=%s -> 0x%08lx\n",
+                              Companion, AcpiInputBuffer->MethodName, RetryStatus);
+                if (RetryStatus != STATUS_OBJECT_NAME_NOT_FOUND &&
+                    RetryStatus != STATUS_NOT_FOUND)
+                    Status = RetryStatus;
             }
-            DXGKRNL_TRACE("DxgkCbEvalAcpiMethod: companion adapter=%p method=%s -> 0x%08lx\n",
-                          OtherAdapter, AcpiInputBuffer->MethodName, RetryStatus);
-            if (RetryStatus != STATUS_OBJECT_NAME_NOT_FOUND &&
-                RetryStatus != STATUS_NOT_FOUND)
-            {
-                Status = RetryStatus;
-                break;
-            }
+            ExReleaseRundownProtection(&Companion->ReverseCallbackRundownRef);
         }
-
-        for (RetryIndex = 0; RetryIndex < RetryCount; RetryIndex++)
-            ExReleaseRundownProtection(&RetryAdapters[RetryIndex]->ReverseCallbackRundownRef);
 
         if ((Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_NOT_FOUND) &&
             RetryAllocationFailed)
@@ -15934,6 +15932,19 @@ DxgkAdapterStart(
         /* TODO: keep boot output in a virtual frame buffer for the boot image relay instead of dropping it */
         DXGKRNL_TRACE("DxgkAdapterStart: POST display adapter %p takes the display from the boot screen\n", Adapter);
         InbvNotifyDisplayOwnershipLost(Adapter->MiniportContext->IsBasicDisplayFallback ? NULL : DxgkpInbvResetDisplay);
+    }
+
+    {
+        UCHAR EarlyCapsBuffer[DXGKP_DRIVERCAPS_QUERY_SIZE];
+        PDXGK_DRIVERCAPS EarlyCaps = (PDXGK_DRIVERCAPS)EarlyCapsBuffer;
+
+        Adapter->HybridDiscrete = FALSE;
+        Adapter->HybridIntegrated = FALSE;
+        if (NT_SUCCESS(DxgkpQueryDriverCaps(Adapter, EarlyCaps)))
+        {
+            Adapter->HybridDiscrete = EarlyCaps->HybridDiscrete;
+            Adapter->HybridIntegrated = EarlyCaps->HybridIntegrated;
+        }
     }
 
     /* Call miniport start. */

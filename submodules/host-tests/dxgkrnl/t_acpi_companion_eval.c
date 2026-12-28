@@ -176,6 +176,8 @@ InitializeAdapters(VOID)
     RtlZeroMemory(&CompanionAdapter, sizeof(CompanionAdapter));
     PrimaryAdapter.PhysicalDeviceObject = (PDEVICE_OBJECT)&PrimaryDevice;
     CompanionAdapter.PhysicalDeviceObject = (PDEVICE_OBJECT)&CompanionDevice;
+    PrimaryAdapter.HybridDiscrete = TRUE;
+    CompanionAdapter.HybridIntegrated = TRUE;
     KeInitializeSpinLock(&DxgkAdapterGlobalListLock);
     InitializeListHead(&DxgkAdapterGlobalListHead);
     InsertTailList(&DxgkAdapterGlobalListHead, &PrimaryAdapter.GlobalAdapterListEntry);
@@ -311,20 +313,101 @@ TestCompanionOverflowIsReported(VOID)
 }
 
 static VOID
-TestRemovedCompanionDoesNotStopTheRetry(VOID)
+TestNonHybridIntegratedAdapterIsNotUsed(VOID)
+{
+    NTSTATUS Status;
+
+    ResetRule();
+    CompanionAdapter.HybridIntegrated = FALSE;
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(Status == STATUS_OBJECT_NAME_NOT_FOUND,
+                   "an adapter that is not hybrid integrated answered the request: 0x%08lx", Status);
+    HOST_CHECK_MSG(CompanionCalls == 0,
+                   "a non-hybrid-integrated adapter was asked (%lu calls)", CompanionCalls);
+    CompanionAdapter.HybridIntegrated = TRUE;
+}
+
+static VOID
+TestNonHybridDiscreteCallerIsNotChained(VOID)
+{
+    NTSTATUS Status;
+
+    ResetRule();
+    PrimaryAdapter.HybridDiscrete = FALSE;
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(Status == STATUS_OBJECT_NAME_NOT_FOUND,
+                   "a caller that is not hybrid discrete reached the companion: 0x%08lx", Status);
+    HOST_CHECK_MSG(CompanionCalls == 0,
+                   "another adapter was asked for a non-hybrid-discrete caller (%lu calls)", CompanionCalls);
+    PrimaryAdapter.HybridDiscrete = TRUE;
+}
+
+static VOID
+TestHybridIntegrationSelectsTheSameAdapterInBothOrders(VOID)
 {
     NTSTATUS Status;
 
     InitializeThreeAdapters();
     ResetRule();
-    CompanionStatus = STATUS_OBJECT_NAME_NOT_FOUND;
-    SecondCompanionStatus = STATUS_SUCCESS;
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "the hybrid integrated adapter did not answer: 0x%08lx", Status);
+    HOST_CHECK_MSG(CompanionCalls == 1 && SecondCompanionCalls == 0,
+                   "the first order asked companion %lu, second %lu times", CompanionCalls, SecondCompanionCalls);
+
+    InitializeThreeAdapters();
+    RemoveEntryList(&SecondCompanionAdapter.GlobalAdapterListEntry);
+    InsertTailList(&CompanionAdapter.GlobalAdapterListEntry, &SecondCompanionAdapter.GlobalAdapterListEntry);
+    ResetRule();
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "the hybrid integrated adapter did not answer in the other order: 0x%08lx", Status);
+    HOST_CHECK_MSG(CompanionCalls == 1 && SecondCompanionCalls == 0,
+                   "the other order asked companion %lu, second %lu times", CompanionCalls, SecondCompanionCalls);
+
+    InitializeAdapters();
+    ResetRule();
+}
+
+static VOID
+TestAmbiguousHybridIntegratedAdaptersAreNotUsed(VOID)
+{
+    NTSTATUS Status;
+
+    InitializeThreeAdapters();
+    SecondCompanionAdapter.HybridIntegrated = TRUE;
+    ResetRule();
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(Status == STATUS_OBJECT_NAME_NOT_FOUND,
+                   "two hybrid integrated adapters changed the answer: 0x%08lx", Status);
+    HOST_CHECK_MSG(CompanionCalls == 0 && SecondCompanionCalls == 0,
+                   "an ambiguous hybrid integrated list was called (%lu, %lu)", CompanionCalls, SecondCompanionCalls);
+
+    InitializeThreeAdapters();
+    SecondCompanionAdapter.HybridIntegrated = TRUE;
+    RemoveEntryList(&SecondCompanionAdapter.GlobalAdapterListEntry);
+    InsertTailList(&CompanionAdapter.GlobalAdapterListEntry, &SecondCompanionAdapter.GlobalAdapterListEntry);
+    ResetRule();
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(Status == STATUS_OBJECT_NAME_NOT_FOUND,
+                   "the other order of two hybrid integrated adapters changed the answer: 0x%08lx", Status);
+    HOST_CHECK_MSG(CompanionCalls == 0 && SecondCompanionCalls == 0,
+                   "the other ambiguous hybrid integrated list was called (%lu, %lu)", CompanionCalls, SecondCompanionCalls);
+
+    InitializeAdapters();
+    ResetRule();
+}
+
+static VOID
+TestRemovedCompanionDoesNotStopTheRetry(VOID)
+{
+    NTSTATUS Status;
+
+    InitializeAdapters();
+    ResetRule();
     UnlinkOnRundownRelease = &CompanionAdapter;
     Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
-    HOST_CHECK_MSG(NT_SUCCESS(Status), "removing a tried companion stopped the retry: 0x%08lx", Status);
-    HOST_CHECK_MSG(PrimaryCalls == 1, "the adapter was asked %lu times instead of once", PrimaryCalls);
-    HOST_CHECK_MSG(CompanionCalls == 1, "the removed companion was asked %lu times instead of once", CompanionCalls);
-    HOST_CHECK_MSG(SecondCompanionCalls == 1, "the companion after the removed one was asked %lu times instead of once", SecondCompanionCalls);
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "removing the companion after its reference was released changed the result: 0x%08lx", Status);
+    HOST_CHECK_MSG(PrimaryCalls == 1 && CompanionCalls == 1,
+                   "the adapter was asked %lu and the companion %lu times", PrimaryCalls, CompanionCalls);
     InitializeAdapters();
     ResetRule();
 }
@@ -354,6 +437,10 @@ int main(void)
     TestOtherErrorsOnTheAdapterDoNotFallBack();
     TestCompanionNotFoundKeepsTheOriginalFailure();
     TestCompanionOverflowIsReported();
+    TestNonHybridIntegratedAdapterIsNotUsed();
+    TestNonHybridDiscreteCallerIsNotChained();
+    TestHybridIntegrationSelectsTheSameAdapterInBothOrders();
+    TestAmbiguousHybridIntegratedAdaptersAreNotUsed();
     TestRemovedCompanionDoesNotStopTheRetry();
     TestCompanionIoBuildFailureIsReported();
     return HOST_CHECK_DONE();
