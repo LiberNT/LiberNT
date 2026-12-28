@@ -21,6 +21,10 @@ static PGRAPHICS_DEVICE gpVgaGraphicsDevice;
 static PGRAPHICS_DEVICE gpGraphicsDeviceFirst = NULL;
 static PGRAPHICS_DEVICE gpGraphicsDeviceLast = NULL;
 static HSEMAPHORE ghsemGraphicsDeviceList;
+/* The graphics kernel names a device in a monitor event from any thread, also after win32k freed it. No other lock is taken
+ * under this one */
+static HSEMAPHORE ghsemMonitorEvents;
+static PGRAPHICS_DEVICE gpMonitorEventDevices;
 static ULONG giDevNum = 1;
 
 typedef struct _GRAPHICS_DEVICE_NOTIFY
@@ -67,6 +71,10 @@ NTAPI
 InitDeviceImpl(
     _In_ PDRIVER_OBJECT DriverObject)
 {
+    ghsemMonitorEvents = EngCreateSemaphore();
+    if (!ghsemMonitorEvents)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
     ghsemGraphicsDeviceList = EngCreateSemaphore();
     if (!ghsemGraphicsDeviceList)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -109,10 +117,16 @@ FreeDeviceImpl(VOID)
     ASSERT(gpGraphicsDeviceFirst == NULL);
     ASSERT(IsListEmpty(&gGraphicsDeviceNotifyList));
     ASSERT(gpAdapterNotification == NULL);
+    ASSERT(gpMonitorEventDevices == NULL);
     if (ghsemGraphicsDeviceList)
     {
         EngDeleteSemaphore(ghsemGraphicsDeviceList);
         ghsemGraphicsDeviceList = NULL;
+    }
+    if (ghsemMonitorEvents)
+    {
+        EngDeleteSemaphore(ghsemMonitorEvents);
+        ghsemMonitorEvents = NULL;
     }
 }
 
@@ -320,6 +334,52 @@ EngpIsGraphicsDeviceRegistered(
     return bFound;
 }
 
+VOID
+EngpAllowMonitorEvents(
+    _Inout_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    EngAcquireSemaphore(ghsemMonitorEvents);
+    pGraphicsDevice->pNextEventDevice = gpMonitorEventDevices;
+    gpMonitorEventDevices = pGraphicsDevice;
+    EngReleaseSemaphore(ghsemMonitorEvents);
+}
+
+VOID
+EngpEndMonitorEvents(
+    _Inout_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    PGRAPHICS_DEVICE *ppDevice;
+
+    EngAcquireSemaphore(ghsemMonitorEvents);
+    for (ppDevice = &gpMonitorEventDevices; *ppDevice != NULL; ppDevice = &(*ppDevice)->pNextEventDevice)
+    {
+        if (*ppDevice == pGraphicsDevice)
+        {
+            *ppDevice = pGraphicsDevice->pNextEventDevice;
+            break;
+        }
+    }
+    EngReleaseSemaphore(ghsemMonitorEvents);
+}
+
+VOID
+EngpNoteMonitorEvent(
+    _In_ PVOID pvDevice)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+
+    EngAcquireSemaphore(ghsemMonitorEvents);
+    for (pGraphicsDevice = gpMonitorEventDevices; pGraphicsDevice != NULL; pGraphicsDevice = pGraphicsDevice->pNextEventDevice)
+    {
+        if (pGraphicsDevice == pvDevice)
+        {
+            InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 1);
+            break;
+        }
+    }
+    EngReleaseSemaphore(ghsemMonitorEvents);
+}
+
 static
 VOID
 EngpReleaseRetiredNotifications(VOID)
@@ -352,6 +412,7 @@ EngpFreeGraphicsDevice(
     PLIST_ENTRY pEntry;
     ULONG i;
 
+    EngpEndMonitorEvents(pGraphicsDevice);
     EngAcquireSemaphore(ghsemGraphicsDeviceList);
     for (pEntry = gGraphicsDeviceNotifyList.Flink; pEntry != &gGraphicsDeviceNotifyList; pEntry = pEntry->Flink)
     {
@@ -1673,6 +1734,7 @@ EngpRegisterGraphicsDevice(
     pGraphicsDevice->FileObject = pFileObject;
 
     /* Initialize and register the device with videoprt for Win32k callbacks */
+    EngpAllowMonitorEvents(pGraphicsDevice);
     Win32kCallbacks.PhysDisp = pGraphicsDevice;
     Win32kCallbacks.Callout = NULL;
     // Reset the data being returned prior to the call.
@@ -1743,6 +1805,7 @@ EngpRegisterGraphicsDevice(
         ASSERT(FALSE); // FIXME
         if (pGraphicsDevice->PhysDeviceHandle)
             ObDereferenceObject(pGraphicsDevice->PhysDeviceHandle);
+        EngpEndMonitorEvents(pGraphicsDevice);
         ExFreePoolWithTag(pGraphicsDevice, GDITAG_GDEVICE);
         return NULL;
     }
