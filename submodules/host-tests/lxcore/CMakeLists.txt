@@ -7,3 +7,16 @@ set(PciFunctions ${CMAKE_CURRENT_BINARY_DIR}/pci_functions.inc)
 host_extract(${PciFunctions} SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/linux/lxcore/sysdev.c
     FUNCTIONS LxSysDevCollectPciFunctions)
 host_c_test(NAME lxcore.pci_functions SOURCE t_pci_functions.c SOURCES ${PciFunctions} INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+
+set(lxcore_dir "${REACTOS_HOST_SOURCE_ROOT}/subsystems/linux/lxcore")
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/interop_owner.h" SOURCE "${lxcore_dir}/interop.c"
+    BLOCKS "typedef struct _LX_ENDPOINT LX_ENDPOINT" "} LX_RELAY" "struct _LX_ENDPOINT" "}"
+    FUNCTIONS LxSameOwner LxFindBrokerLocked)
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/interop_env.h" SOURCE "${lxcore_dir}/driver.c"
+    FUNCTIONS LxCaptureStringList LxCaptureEnvironment)
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/interop_mount.h" SOURCE "${lxcore_dir}/vfs.c"
+    BLOCKS "#define LX_MOUNT_NESTING" "}"
+    FUNCTIONS LxMountIsBelow LxMountTargetLength LxPathBelow LxMountCovered LxMountFindLocked)
+host_c_test(NAME lxcore.interop SOURCE t_interop.c INCLUDES "${CMAKE_CURRENT_BINARY_DIR}" "${lxcore_dir}/amd64"
+    SOURCES "${CMAKE_CURRENT_BINARY_DIR}/interop_owner.h" "${CMAKE_CURRENT_BINARY_DIR}/interop_mount.h"
+            "${CMAKE_CURRENT_BINARY_DIR}/interop_env.h")

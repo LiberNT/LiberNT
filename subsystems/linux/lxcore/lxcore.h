@@ -22,6 +22,7 @@
 
 #include "lxabi.h"
 #include "../include/lxioctl.h"
+#include "../include/lxformat.h"
 #include "../include/lxwin.h"
 
 #define LX_TAG              'xcxL'
@@ -475,8 +476,27 @@ typedef struct _LX_FS_STATE
     PSTR Root;
 } LX_FS_STATE, *PLX_FS_STATE;
 
+typedef struct _LX_OWNER
+{
+    ULONG Sid[(SECURITY_MAX_SID_SIZE + 3) / 4];
+    LUID Logon, Token;
+    ULONG Session, Integrity, Restricted;
+    BOOLEAN System, Elevated;
+} LX_OWNER;
+
+typedef struct _LX_BROKER_SESSION
+{
+    ULONG Id;
+    CHAR Name[sizeof(LX_SERVER_ENV) + 10];
+} LX_BROKER_SESSION;
+
 struct _LX_INSTANCE
 {
+    LX_OWNER Owner;
+    LX_FORMAT Format;
+    ULONG InteropFlags;
+    LIST_ENTRY Brokers;
+    ULONG LastBrokerId;
     volatile LONG RefCount;
     LIST_ENTRY Link;
     UNICODE_STRING RootNt;
@@ -621,6 +641,7 @@ typedef struct _LX_CRED
     ULONG64 CapEffective;
     ULONG64 CapBounding;
     ULONG64 CapAmbient;
+    ULONG BrokerId;
 } LX_CRED, *PLX_CRED;
 
 struct _LX_PROCESS
@@ -782,6 +803,7 @@ typedef struct _LX_EXEC_REQUEST
 
 struct _LX_THREAD
 {
+    struct _LX_RELAY *Relay;
     PLX_PROCESS Process;
     ULONG Tid;
     ULONG NsTid[LX_PIDNS_MAX_LEVEL];
@@ -1637,6 +1659,23 @@ BOOLEAN LxMmAddressMapped(_In_ PLX_PROCESS Process, _In_ ULONG64 Address);
 BOOLEAN LxMmFaultIn(_In_ ULONG64 Address, _In_ SIZE_T Length, _In_ BOOLEAN Write);
 LONG LxMmZero(_In_ PLX_PROCESS Process, _In_ ULONG64 Address, _In_ ULONG64 End);
 ULONG LxProtToNt(_In_ ULONG Prot);
+
+VOID LxInteropInit(VOID);
+NTSTATUS LxStreamLabel(VOID);
+BOOLEAN LxInteropFile(PFILE_OBJECT File);
+NTSTATUS LxInteropOpen(PFILE_OBJECT File);
+VOID LxInteropClose(PFILE_OBJECT File, BOOLEAN Cleanup);
+NTSTATUS LxInteropBind(PLX_INSTANCE Instance, PLX_CREATE_PROCESS_IN In, BOOLEAN New, LX_BROKER_SESSION *Session);
+NTSTATUS LxInteropIoctl(PIRP Irp, PIO_STACK_LOCATION Stack);
+NTSTATUS LxInteropStream(PIRP Irp, PIO_STACK_LOCATION Stack);
+NTSTATUS LxInteropMounts(PIRP Irp, PIO_STACK_LOCATION Stack);
+BOOLEAN LxInteropAllowed(PLX_THREAD Thread, PSTR *Directory);
+LONG LxInteropStart(PLX_THREAD Thread, PLX_EXEC_REQUEST Request, PLX_FILE File);
+VOID LxInteropRun(PLX_THREAD Thread);
+VOID LxInteropCancel(PLX_THREAD Thread);
+LX_FORMAT LxFormatSnapshot(PLX_INSTANCE Instance);
+LONG LxFormatWrite(PLX_FILE File, PCSTR Data, ULONG Length);
+PLX_MOUNT LxMountFindLocked(PLX_NS Ns, PCSTR Path, PCSTR *Relative);
 
 NTSTATUS LxExecImage(_In_ PLX_THREAD Thread, _In_ PLX_EXEC_REQUEST Request, _Inout_ PKTRAP_FRAME TrapFrame, _Inout_opt_ PKEXCEPTION_FRAME ExceptionFrame, _Out_ PLONG Errno);
 
