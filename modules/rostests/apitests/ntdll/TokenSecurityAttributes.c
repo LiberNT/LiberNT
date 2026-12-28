@@ -470,6 +470,92 @@ TestInheritance(
     CloseHandle(Process.hProcess);
 }
 
+static
+NTSTATUS
+CreateWithPolicy(
+    _In_ HANDLE Token,
+    _In_ const ULONG *Policy,
+    _In_ SIZE_T Size,
+    _Out_ PHANDLE Process)
+{
+    struct
+    {
+        SIZE_T TotalLength;
+        PS_ATTRIBUTE Attributes[3];
+    } List = { sizeof(List) };
+    PRTL_USER_PROCESS_PARAMETERS Parameters;
+    PS_CREATE_INFO Info = { sizeof(Info) };
+    WCHAR Path[MAX_PATH];
+    UNICODE_STRING Image;
+    HANDLE Thread;
+    NTSTATUS Status;
+
+    *Process = NULL;
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    ok(RtlDosPathNameToNtPathName_U(Path, &Image, NULL, NULL), "RtlDosPathNameToNtPathName_U failed\n");
+    Status = RtlCreateProcessParametersEx(&Parameters, &Image, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                                          RTL_USER_PROCESS_PARAMETERS_NORMALIZED);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    List.Attributes[0].Attribute = PS_ATTRIBUTE_IMAGE_NAME;
+    List.Attributes[0].Size = Image.Length;
+    List.Attributes[0].ValuePtr = Image.Buffer;
+    List.Attributes[1].Attribute = PS_ATTRIBUTE_TOKEN;
+    List.Attributes[1].Size = sizeof(Token);
+    List.Attributes[1].ValuePtr = Token;
+    List.Attributes[2].Attribute = PS_ATTRIBUTE_DESKTOP_APP_POLICY;
+    List.Attributes[2].Size = Size;
+    List.Attributes[2].ValuePtr = (PVOID)Policy;
+    Status = NtCreateUserProcess(Process, &Thread, PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS, NULL, NULL, 0,
+                                 THREAD_CREATE_FLAGS_CREATE_SUSPENDED, Parameters, &Info, (PPS_ATTRIBUTE_LIST)&List);
+    if (NT_SUCCESS(Status))
+        NtClose(Thread);
+    RtlDestroyProcessParameters(Parameters);
+    RtlFreeUnicodeString(&Image);
+    return Status;
+}
+
+static
+VOID
+TestPolicy(
+    _In_ HANDLE Own)
+{
+    static ULONG64 Claim[] = { 0x400000005ULL };
+    static UNICODE_STRING Identity[] = { RTL_CONSTANT_STRING(L"Full"), RTL_CONSTANT_STRING(L"App"), RTL_CONSTANT_STRING(L"Family") };
+    static TEST_ATTRIBUTE Package = ATTRIBUTE("WIN://PKG", NUMBERS, 0, 1, Claim);
+    static TEST_ATTRIBUTE Application = ATTRIBUTE("WIN://SYSAPPID", TEXTS, 0, 3, Identity);
+    static TEST_ATTRIBUTE *const Changes[] = { &Package, &Application };
+    static const ULONG Operations[3] = { Add, Add };
+    static const struct { ULONG Policy; PCWSTR Attributes; } Kept[] =
+    {
+        { PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_DISABLE_PROCESS_TREE,
+          L"TSA://ProcUnique WIN://PKG/2/0=17179869221, WIN://SYSAPPID/3/0=Full,App,Family," },
+        { PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_OVERRIDE,
+          L"TSA://ProcUnique WIN://PKG/2/0=17179869189, WIN://SYSAPPID/3/0=Full,App,Family," },
+    };
+    HANDLE Token = CopyToken(Own, TokenPrimary), Process, Child;
+    NTSTATUS Status;
+    ULONG Index;
+
+    ok_ntstatus(ChangeAttributes(Token, 2, Changes, Operations), STATUS_SUCCESS);
+    ok_ntstatus(CreateWithPolicy(Token, &Kept[0].Policy, sizeof(ULONG64), &Process), STATUS_INVALID_PARAMETER);
+    ok_ntstatus(CreateWithPolicy(Token, (const ULONG *)2, sizeof(ULONG), &Process), STATUS_DATATYPE_MISALIGNMENT);
+    ok_ntstatus(CreateWithPolicy(Token, (const ULONG *)4, sizeof(ULONG), &Process), STATUS_ACCESS_VIOLATION);
+    for (Index = 0; Index < ARRAYSIZE(Kept); Index++)
+    {
+        Status = CreateWithPolicy(Token, &Kept[Index].Policy, sizeof(ULONG), &Process);
+        ok(Status == STATUS_SUCCESS, "policy %lu: 0x%lx\n", Kept[Index].Policy, Status);
+        if (!NT_SUCCESS(Status))
+            continue;
+        ok_ntstatus(NtOpenProcessToken(Process, TOKEN_QUERY, &Child), STATUS_SUCCESS);
+        CheckAttributes("policy", Child, Kept[Index].Attributes, 0);
+        NtClose(Child);
+        TerminateProcess(Process, 0);
+        WaitForSingleObject(Process, INFINITE);
+        NtClose(Process);
+    }
+    CloseHandle(Token);
+}
+
 START_TEST(TokenSecurityAttributes)
 {
     static TEST_ATTRIBUTE *const Change[] = { &A12 };
@@ -516,6 +602,7 @@ START_TEST(TokenSecurityAttributes)
     }
     TestNoAttributes(Own);
     TestCompare(Own);
+    TestPolicy(Own);
     TestMany(Own);
     TestCopies(Own);
     TestInheritance(Own);

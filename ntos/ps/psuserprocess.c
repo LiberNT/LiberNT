@@ -451,7 +451,14 @@ PspCaptureAttributes(
                 break;
 
             case PsAttributeDesktopAppPolicy:
-                Attributes->DesktopAppPolicy = (ULONG)Safe[Index].Value;
+                if (Safe[Index].Size != sizeof(ULONG))
+                    return STATUS_INVALID_PARAMETER;
+
+                Status = PspCaptureAttributeValue(Safe[Index].ValuePtr,
+                                                  sizeof(ULONG),
+                                                  PreviousMode,
+                                                  &Attributes->DesktopAppPolicy);
+                if (!NT_SUCCESS(Status)) return Status;
                 break;
 
             case PsAttributeEnableOptionalXStateFeatures:
@@ -769,10 +776,13 @@ PspApplyCreateAttributes(
         PsDereferencePrimaryToken(Token);
     }
 
-    if (Attributes->DesktopAppPolicy != 0)
+    /* TODO: without a policy Windows 11 looks at where the program is; only kernel32 does here */
     {
-        /* TODO: nothing in the kernel reads the desktop app policy yet */
-        NOTHING;
+        PACCESS_TOKEN Token = PsReferencePrimaryToken(Process);
+
+        Status = SepApplyDesktopAppPolicy(Token, Attributes->DesktopAppPolicy);
+        PsDereferencePrimaryToken(Token);
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
     if (Attributes->JobCount == 0) return STATUS_SUCCESS;

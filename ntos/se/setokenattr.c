@@ -19,7 +19,12 @@
 /* The flags Windows 11 refuses: the bits the claims leave reserved below the custom ones */
 #define SEP_ATTRIBUTE_BAD_FLAGS  0x0000FF00
 
+#define SEP_PACKAGE_KEEP_TREE    0x20ULL
+
 static const UNICODE_STRING SepProcUniqueName = RTL_CONSTANT_STRING(L"TSA://ProcUnique");
+static const UNICODE_STRING SepSysAppIdName = RTL_CONSTANT_STRING(L"WIN://SYSAPPID");
+static const UNICODE_STRING SepPackageName = RTL_CONSTANT_STRING(L"WIN://PKG");
+static const UNICODE_STRING SepPackageHostIdName = RTL_CONSTANT_STRING(L"WIN://PKGHOSTID");
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -713,5 +718,56 @@ SepDropUninheritedAttributes(
     }
 
     ExFreePoolWithTag((PVOID)Kept, TAG_SE_ATTRIBUTES);
+    return Status;
+}
+
+NTSTATUS
+SepApplyDesktopAppPolicy(
+    _Inout_ PTOKEN Token,
+    _In_ ULONG Policy)
+{
+    static const UNICODE_STRING *const Names[] = { &SepSysAppIdName, &SepPackageName, &SepPackageHostIdName };
+    const BOOLEAN Keep = (Policy & (SEP_DESKTOP_APP_KEEP_TREE | SEP_DESKTOP_APP_OVERRIDE)) != 0;
+    PSEP_SECURITY_ATTRIBUTES New;
+    const SEP_TOKEN_ATTRIBUTE *Held;
+    SEP_TOKEN_ATTRIBUTE Change;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG64 Claim;
+    ULONG i;
+
+    PAGED_CODE();
+
+    SepAcquireTokenLockExclusive(Token);
+
+    for (i = 0; i < RTL_NUMBER_OF(Names) && NT_SUCCESS(Status); i++)
+    {
+        Held = SepFindAttribute(Token->pSecurityAttributes, Names[i]);
+        if (Held == NULL) continue;
+
+        Change = *Held;
+        Change.ValueCount = 0;
+        if (Keep)
+        {
+            if (Names[i] != &SepPackageName || !(Policy & (SEP_DESKTOP_APP_LEAVE_TREE | SEP_DESKTOP_APP_KEEP_TREE)) ||
+                Held->ValueType != CLAIM_SECURITY_ATTRIBUTE_TYPE_UINT64 || Held->ValueCount != 1)
+            {
+                continue;
+            }
+
+            Claim = Held->Values[0] & ~SEP_PACKAGE_KEEP_TREE;
+            if (Policy & SEP_DESKTOP_APP_KEEP_TREE) Claim |= SEP_PACKAGE_KEEP_TREE;
+            Change.Values = &Claim;
+            Change.ValueCount = 1;
+        }
+
+        Status = SepChangeAttribute(Token->pSecurityAttributes, &Change, SepAttributeReplace, &New);
+        if (NT_SUCCESS(Status))
+        {
+            SepDereferenceAttributes(Token->pSecurityAttributes);
+            Token->pSecurityAttributes = New;
+        }
+    }
+
+    SepReleaseTokenLock(Token);
     return Status;
 }

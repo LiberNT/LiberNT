@@ -21,6 +21,7 @@ set(KERNEL32_API_SOURCE
     client/GetProcessGroupAffinity.c
     client/GetTickCount64.c
     client/InitOnce.c
+    client/PackagePolicy.c
     client/Packages.c
     client/ProcThreadAttributeList.c
     client/PrefetchVirtualMemory.c

@@ -254,6 +254,24 @@ CheckLoadPackagedLibrary(
 
 static
 VOID
+CheckTokenApplication(
+    _In_ HMODULE Module,
+    _In_ PCSTR ModuleName)
+{
+    LONG (WINAPI *Function)(HANDLE, UINT32 *, PWSTR) = (PVOID)GetProcAddress(Module, "GetApplicationUserModelIdFromToken");
+    HANDLE Token = NULL;
+    WCHAR Text[128];
+    UINT32 Length = ARRAYSIZE(Text);
+    LONG Result;
+
+    ok(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token), "OpenProcessToken failed with %lu\n", GetLastError());
+    Result = Function ? Function(Token, &Length, Text) : -1;
+    ok(Result == APPMODEL_ERROR_NO_APPLICATION, "%s: GetApplicationUserModelIdFromToken returned %ld\n", ModuleName, Result);
+    CloseHandle(Token);
+}
+
+static
+VOID
 CheckModule(
     _In_ HMODULE Module,
     _In_ PCSTR ModuleName)
@@ -279,5 +297,8 @@ START_TEST(PackageIdentity)
     KernelBase = GetModuleHandleW(L"kernelbase.dll");
     ok(KernelBase != NULL, "kernelbase.dll is not loaded\n");
     if (KernelBase)
+    {
         CheckModule(KernelBase, "kernelbase");
+        CheckTokenApplication(KernelBase, "kernelbase");
+    }
 }

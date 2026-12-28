@@ -305,6 +305,10 @@ typedef struct _SEP_TOKEN_ATTRIBUTES
 #define SEP_TOKEN_ATTRIBUTES_VERSION 1
 #define SEP_ATTRIBUTE_COMPARE_IGNORE 0x0040
 
+#define SEP_DESKTOP_APP_LEAVE_TREE   0x1
+#define SEP_DESKTOP_APP_KEEP_TREE    0x2
+#define SEP_DESKTOP_APP_OVERRIDE     0x4
+
 typedef enum _SEP_ATTRIBUTE_OPERATION
 {
     SepAttributeNone,
@@ -777,6 +781,11 @@ NTAPI
 SepCopyPrimaryToken(
     _In_ PACCESS_TOKEN Token,
     _Out_ PACCESS_TOKEN* NewToken);
+
+NTSTATUS
+SepApplyDesktopAppPolicy(
+    _Inout_ PTOKEN Token,
+    _In_ ULONG Policy);
 
 BOOLEAN
 SepAttributesMatch(

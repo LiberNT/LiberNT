@@ -22,12 +22,12 @@ add_library(kernelbase MODULE
     ConsoleLegacy.c
     CpuSets.c
     DllMain.c
-    AppModelToken.c
     IntegratedDisplay.c
     MemoryApi.c
     NlsScripts.c
     OfferMemory.c
     PackageFamily.c
+    PackageIdentity.c
     PackageIndex.c
     PackageInfo.c
     PackageNames.c
