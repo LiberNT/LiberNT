@@ -1119,6 +1119,7 @@ INT WINAPI DrawTextExWorker( HDC hdc,
     int tabwidth /* to keep gcc happy */ = 0;
     int prefix_offset;
     ellipsis_data ellip;
+    int total;
     BOOL invert_y=FALSE;
 
 #ifdef _WIN32K_
@@ -1202,6 +1203,7 @@ INT WINAPI DrawTextExWorker( HDC hdc,
         }
     }
 
+    total = count;
     if (dtp)
     {
         lmargin = dtp->iLeftMargin;
@@ -1361,7 +1363,7 @@ INT WINAPI DrawTextExWorker( HDC hdc,
 
         y += invert_y ? -lh : lh;
         if (dtp)
-            dtp->uiLengthDrawn += len;
+            dtp->uiLengthDrawn = total - count;
     }
     while (strPtr && !last_line);
 
