@@ -13,6 +13,7 @@ list(APPEND SOURCE
     CheckForReadOnlyResource.c
     CommReadTimeout.c
     DelayLoadFailureHook.c
+    GetCurrentThreadStackLimits.c
     HeapGrowInPlace.c
     IsDeveloperModeEnabled.c
     LoadStringByReference.c
