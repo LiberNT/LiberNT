@@ -285,6 +285,31 @@ BOOL NTAPI MDEVOBJ_bNewDisplayMode(PMDEVOBJ pmdev, PGRAPHICS_DEVICE pGraphicsDev
     return TRUE;
 }
 
+PPDEVOBJ NTAPI EngpGetDetachedPDEV(VOID)
+{
+    if (gppdevDetached != NULL)
+        PDEVOBJ_vReference(gppdevDetached);
+    return gppdevDetached;
+}
+
+VOID NTAPI EngpReleaseUnusedGraphicsDevices(VOID) { }
+
+NTSTATUS NTAPI D3dkmtQueryDisplayDeviceSource(PCWSTR DeviceName, LUID *AdapterLuid, ULONG *VidPnSourceId)
+{
+    ULONG i;
+
+    RtlZeroMemory(AdapterLuid, sizeof(*AdapterLuid));
+    for (i = 0; i < Present; i++)
+    {
+        if (Devices[i].szNtDeviceName == DeviceName)
+        {
+            *VidPnSourceId = i;
+            return STATUS_SUCCESS;
+        }
+    }
+    return STATUS_NOT_FOUND;
+}
+
 static VOID ForgetLayouts(VOID)
 {
     ULONG i;
@@ -718,6 +743,73 @@ static VOID TestConsoleReturns(ULONG Displays, ULONG Saved)
         HOST_CHECK_MSG(!(Devices[i].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) || DesktopDisplay(i) != NULL, "%s: main display %u is off", Case, i);
     HOST_CHECK(RunPasses() <= 6);
     Check(Case, Saved);
+}
+
+/* The displays that were chosen before the console went to another session are saved, so the desktop goes to them again */
+static VOID TestConsoleReturnsAfterChoice(ULONG Only)
+{
+    ULONG i;
+
+    StartOn(2, 3, TRUE);
+    HOST_CHECK(Change(Only ^ 1, 0, 0, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+    Check("the choice", 1 << Only);
+    HOST_CHECK(UserDetachConsole() == ERROR_SUCCESS && !gbConsoleSession);
+    HOST_CHECK(RunPasses() <= 6);
+    for (i = 0; i < 2; i++)
+    {
+        SourceOn[i] = TRUE;
+        Devices[i].bSourceOff = FALSE;
+    }
+    HOST_CHECK(UserAttachConsole() == ERROR_SUCCESS && gbConsoleSession);
+    HOST_CHECK(RunPasses() <= 6);
+    Check("the console is back after a choice", 1 << Only);
+}
+
+/* The saved display is away and two others hold the desktop in turn. The one that came back from the memory still only stands in. */
+static VOID TestStandInReturns(ULONG Saved, ULONG Holder)
+{
+    const ULONG Other = 3 - Saved - Holder;
+
+    StartSession(3, 1 << Saved, 1 << Holder);
+    UserFirstDesktopShown();
+    HOST_CHECK(RunPasses() <= 6);
+    Plug(7 & ~(1 << Saved));
+    HOST_CHECK_MSG(gpmdev->cDev == 1 && DesktopDisplay(Holder) != NULL, "display %u does not stand in for %u", Holder, Saved);
+    Plug(1 << Other);
+    Check("the second one that stands in", 1 << Other);
+    Plug((1 << Other) | (1 << Holder));
+    Check("the first one is back", 1 << Holder);
+    Plug(7);
+    Check("the saved one is back", 1 << Saved);
+}
+
+/* Only this display, as a program asks for it that gives the paths itself */
+static VOID ChoosePath(ULONG Index)
+{
+    DISPLAYCONFIG_PATH_INFO Path;
+
+    RtlZeroMemory(&Path, sizeof(Path));
+    Path.flags = DISPLAYCONFIG_PATH_ACTIVE;
+    Path.sourceInfo.id = Index;
+    Path.sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    HOST_CHECK(UserSetSuppliedDisplayConfig(1, &Path, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_SAVE_TO_DATABASE) == ERROR_SUCCESS);
+    HOST_CHECK(RunPasses() <= 6);
+}
+
+/* A choice for the session is saved when the user picks it for good, also when that changes nothing on the desktop */
+static VOID TestChoiceSavedLater(ULONG Only, BOOL Paths)
+{
+    StartOn(2, 1 << (Only ^ 1), TRUE);
+    HOST_CHECK(Change(Only, 1360, 1360, 0) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(Change(Only ^ 1, 0, 0, 0) == DISP_CHANGE_SUCCESSFUL);
+    Check("the choice for the session", 1 << Only);
+    HOST_CHECK(SavedAttach[Only] == 0 && SavedAttach[Only ^ 1] == 1);
+    if (Paths)
+        ChoosePath(Only);
+    else
+        Choose(Only == 0 ? SDC_TOPOLOGY_INTERNAL : SDC_TOPOLOGY_EXTERNAL);
+    Check("the same choice for good", 1 << Only);
+    HOST_CHECK_MSG(SavedAttach[Only] == 1 && SavedAttach[Only ^ 1] == 0, "display %u only: saved %u and %u", Only, SavedAttach[0], SavedAttach[1]);
 }
 
 /* One of three monitors drops out during the start and is back a moment later */
@@ -1188,6 +1280,21 @@ int main(void)
                 TestStart(i, Only, First);
             if (Only != 0)
                 TestConsoleReturns(i, Only);
+        }
+    }
+    for (i = 0; i < 2; i++)
+    {
+        TestConsoleReturnsAfterChoice(i);
+        TestChoiceSavedLater(i, FALSE);
+        TestChoiceSavedLater(i, TRUE);
+    }
+    for (i = 0; i < 3; i++)
+    {
+        for (Only = 0; Only < 3; Only++)
+        {
+            /* A start shows the desktop on the first display when the saved one is away */
+            if (Only != i && (i == 0 || Only == 0))
+                TestStandInReturns(i, Only);
         }
     }
     TestNewBesideHolder();

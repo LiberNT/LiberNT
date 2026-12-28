@@ -3061,8 +3061,8 @@ UserDisplayStandsIn(VOID)
     {
         if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
             continue;
-        /* The user chose this display for the session */
-        if (EngpIsKeptOffForSession(pGraphicsDevice))
+        /* The user keeps a display off that is saved on. One that is saved off left when another took over from it */
+        if (!EngpIsSavedOffDesktop(pGraphicsDevice) && EngpIsKeptOffForSession(pGraphicsDevice))
             return FALSE;
         bSavedReturns |= UserDetachedDisplayRejoins(pGraphicsDevice) && !EngpIsNewDisplay(pGraphicsDevice);
     }
@@ -3946,13 +3946,36 @@ UserSharedDisplaySize(
 }
 
 /* The first connected display whose device stays counts as the internal one */
+/* The displays that are off already, and the only one that is on the desktop already, take no change that saves them */
+static LONG
+UserStoreUnchangedDisplays(
+    _In_opt_ PCWSTR pszOn,
+    _In_reads_(cOff) WCHAR (*paszOff)[CCHDEVICENAME / 2],
+    _In_ ULONG cOff)
+{
+    UNICODE_STRING ustrName;
+    LONG lResult = DISP_CHANGE_SUCCESSFUL;
+    ULONG i;
+
+    for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && i <= cOff; i++)
+    {
+        if (i == cOff && pszOn == NULL)
+            break;
+        RtlInitUnicodeString(&ustrName, i == cOff ? pszOn : paszOff[i]);
+        /* The change gave up the user lock, and the device can have gone meanwhile */
+        if (EngpFindGraphicsDevice(&ustrName, 0) != NULL)
+            lResult = UserStoreDisplayTopology(&ustrName, NULL, i == cOff, 0);
+    }
+    return lResult;
+}
+
 static LONG
 UserSetSpanningTopology(
     _In_ UINT32 Topology,
     _In_ BOOL bApply,
     _In_ BOOL bStore)
 {
-    WCHAR aszOff[MULTI_LAYOUT_MAX_DISPLAYS][RTL_NUMBER_OF(((PGRAPHICS_DEVICE)0)->szWinDeviceName)];
+    WCHAR aszOff[MULTI_LAYOUT_MAX_DISPLAYS][CCHDEVICENAME / 2], szMain[CCHDEVICENAME / 2];
     STORED_DISPLAY *aStored;
     PGRAPHICS_DEVICE pGraphicsDevice, pgdMain;
     UNICODE_STRING ustrName;
@@ -4049,14 +4072,10 @@ UserSetSpanningTopology(
             cStored--;
         }
     }
+    RtlCopyMemory(szMain, pgdMain->szWinDeviceName, sizeof(szMain));
     lResult = UserApplyDisplaySettings(aStored, cStored, !bApply ? CDS_TEST : bStore ? CDS_UPDATEREGISTRY : 0, pgdMain);
-    for (i = 0; bStore && lResult == DISP_CHANGE_SUCCESSFUL && i < cOff; i++)
-    {
-        RtlInitUnicodeString(&ustrName, aszOff[i]);
-        /* The change gave up the user lock, and the device can have gone meanwhile */
-        if (EngpFindGraphicsDevice(&ustrName, 0) != NULL)
-            lResult = UserStoreDisplayTopology(&ustrName, NULL, FALSE, 0);
-    }
+    if (bStore && lResult == DISP_CHANGE_SUCCESSFUL)
+        lResult = UserStoreUnchangedDisplays(szMain, aszOff, cOff);
     if (lResult != DISP_CHANGE_SUCCESSFUL)
         lRet = lResult == DISP_CHANGE_BADMODE ? ERROR_BAD_CONFIGURATION : ERROR_GEN_FAILURE;
     ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
@@ -4242,6 +4261,8 @@ UserAttachConsole(VOID)
     PDEVOBJ_vReleaseDetachedDisplay();
     gulRemoteSessionId = MAXULONG;
     gbConsoleSession = TRUE;
+    /* The desktop is on the first display that took it */
+    gbDisplaysChosen = FALSE;
     UserChangeConsoleInput();
 
 leave:
@@ -4320,6 +4341,7 @@ UserSetSuppliedDisplayConfig(
     _In_reads_(cModes) const DISPLAYCONFIG_MODE_INFO *aModes,
     _In_ UINT32 flags)
 {
+    WCHAR aszOff[MULTI_LAYOUT_MAX_DISPLAYS][CCHDEVICENAME / 2], szOnly[CCHDEVICENAME / 2];
     const UINT32 iNoMode = (flags & SDC_VIRTUAL_MODE_AWARE) ? DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID
                                                             : DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
     STORED_DISPLAY *aStored;
@@ -4328,7 +4350,7 @@ UserSetSuppliedDisplayConfig(
     PPDEVOBJ ppdev, ppdevMain;
     PDEVMODEW pdm;
     LUID AdapterLuid;
-    ULONG VidPnSourceId, i, cStored = 0;
+    ULONG VidPnSourceId, i, cStored = 0, cOff = 0;
     UINT32 iPath, iMode, cActive = 0, cMatched = 0, iMainPath = MAXUINT32;
     LONG lRet = ERROR_SUCCESS, lResult;
 
@@ -4376,10 +4398,14 @@ UserSetSuppliedDisplayConfig(
             pStored->dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
             if (ppdev != NULL)
                 cStored++;
+            else if (cOff < RTL_NUMBER_OF(aszOff) && UserIsExternalDisplay(pGraphicsDevice, ppdevMain) &&
+                     !EngpDisplayLostMonitor(pGraphicsDevice, NULL))
+                RtlCopyMemory(aszOff[cOff++], pGraphicsDevice->szWinDeviceName, sizeof(aszOff[0]));
         }
         else
         {
             cMatched++;
+            RtlCopyMemory(szOnly, pGraphicsDevice->szWinDeviceName, sizeof(szOnly));
             iMode = (flags & SDC_VIRTUAL_MODE_AWARE) ? pPath->sourceInfo.sourceModeInfoIdx : pPath->sourceInfo.modeInfoIdx;
             if (iMode == iNoMode)
             {
@@ -4449,6 +4475,8 @@ UserSetSuppliedDisplayConfig(
         lResult = UserApplyDisplaySettings(aStored, cStored, (flags & SDC_VALIDATE) ? CDS_TEST :
                                                              (flags & SDC_SAVE_TO_DATABASE) ? CDS_UPDATEREGISTRY : 0,
                                            pgdMain);
+        if (lResult == DISP_CHANGE_SUCCESSFUL && (flags & SDC_SAVE_TO_DATABASE) && !(flags & SDC_VALIDATE))
+            lResult = UserStoreUnchangedDisplays(cMatched == 1 ? szOnly : NULL, aszOff, cOff);
         if (lResult == DISP_CHANGE_BADMODE)
             lRet = ERROR_BAD_CONFIGURATION;
         else if (lResult != DISP_CHANGE_SUCCESSFUL)
