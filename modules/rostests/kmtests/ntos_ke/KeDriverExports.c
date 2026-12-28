@@ -33,7 +33,13 @@ CheckProcess(VOID)
     Status = ZwQueryInformationProcess(NtCurrentProcess(), ProcessWow64Information, &Wow64, sizeof(Wow64), NULL);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
+    {
+#ifdef _WIN64
         ok_eq_bool(PsGetProcessWow64Process(Process) != NULL, Wow64 != 0);
+#else
+        ok_eq_ulongptr(Wow64, 0);
+#endif
+    }
 
     Status = PsAcquireProcessExitSynchronization(Process);
     ok_eq_hex(Status, STATUS_SUCCESS);
