@@ -1,7 +1,7 @@
 
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
 add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/appxsvc.idl)
-spec2def(appxdeploymentclient.dll appxdeploymentclient.spec)
+spec2def(appxdeploymentclient.dll appxdeploymentclient.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     deployment.c

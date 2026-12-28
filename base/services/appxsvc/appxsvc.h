@@ -78,8 +78,17 @@ LONG AppxIndexRecover(VOID);
 BOOL AppxIndexSameManifest(_In_ PCWSTR FullName, _In_reads_(APPX_HASH_SIZE) const BYTE *Hash);
 
 /* deploy.c */
+/* Held shared by a launch, so that the package cannot change before its process exists */
+extern SRWLOCK AppxDeploymentLock;
 HRESULT AppxDeployRegister(_In_ HANDLE Token, _In_ PCWSTR ManifestPath, _In_ DWORD Options, _Out_ HRESULT *Detail, _Outptr_result_maybenull_ PWSTR *Text);
 HRESULT AppxDeployRemove(_In_ HANDLE Token, _In_ PCWSTR FullName, _In_ DWORD Options, _Out_ HRESULT *Detail, _Outptr_result_maybenull_ PWSTR *Text);
+
+HRESULT LastErrorResult(VOID);
+LONG AppxReadCallerSid(_In_ HANDLE Token, _Out_writes_(APPX_INDEX_NAME_SIZE) PWSTR Sid);
+
+/* launch.c */
+HRESULT AppxLaunch(_In_ HANDLE CallerToken, _In_ PCWSTR ApplicationUserModelId, _In_opt_ PCWSTR Arguments,
+                   _In_ PCWSTR CallerDirectory, _Out_ DWORD *ProcessId);
 
 /* rpcserver.c */
 DWORD AppxStartRpcServer(VOID);

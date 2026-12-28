@@ -102,6 +102,27 @@ AppxRpcRemove(
     return hr;
 }
 
+HRESULT
+__stdcall
+AppxRpcLaunch(
+    handle_t Binding,
+    const WCHAR *ApplicationUserModelId,
+    const WCHAR *Arguments,
+    const WCHAR *Directory,
+    DWORD *ProcessId)
+{
+    HANDLE Token;
+    HRESULT hr;
+
+    *ProcessId = 0;
+    hr = OpenCallerToken(Binding, &Token);
+    if (FAILED(hr))
+        return hr;
+    hr = AppxLaunch(Token, ApplicationUserModelId, Arguments, Directory, ProcessId);
+    CloseHandle(Token);
+    return hr;
+}
+
 DWORD
 AppxStartRpcServer(VOID)
 {

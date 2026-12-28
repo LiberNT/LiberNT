@@ -32,4 +32,13 @@ interface IAppxDeployment
         [in] DWORD Options,
         [out, ref] LONG *Detail,
         [out, ref, string] WCHAR **Text);
+
+    LONG
+    __stdcall
+    AppxRpcLaunch(
+        [in] handle_t Binding,
+        [in, ref, string] const WCHAR *ApplicationUserModelId,
+        [in, unique, string] const WCHAR *Arguments,
+        [in, ref, string] const WCHAR *Directory,
+        [out, ref] DWORD *ProcessId);
 }

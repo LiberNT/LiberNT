@@ -7,6 +7,7 @@ add_library(appxsvc MODULE
     appxsvc.c
     deploy.c
     index.c
+    launch.c
     manifest.c
     rpcserver.c
     appxsvc.rc
@@ -16,6 +17,6 @@ add_library(appxsvc MODULE
 set_module_type(appxsvc win32dll UNICODE)
 target_link_libraries(appxsvc appxindex uuid)
 add_delay_importlibs(appxsvc shell32)
-add_importlibs(appxsvc bcrypt xmllite shlwapi ole32 rpcrt4 advapi32 msvcrt kernel32 ntdll)
+add_importlibs(appxsvc userenv bcrypt xmllite shlwapi ole32 rpcrt4 advapi32 msvcrt kernel32 ntdll)
 add_dependencies(appxsvc psdk)
 add_cd_file(TARGET appxsvc DESTINATION reactos/system32 FOR all)

@@ -6,6 +6,7 @@
  */
 
 #include "appxsvc.h"
+#include <psapi.h>
 #include <stdarg.h>
 #include <appmodel.h>
 #include <bcrypt.h>
@@ -42,7 +43,9 @@ typedef struct _DEPLOYMENT
     WCHAR RealFolder[APPX_PATH_SIZE];
 } DEPLOYMENT, *PDEPLOYMENT;
 
-static SRWLOCK DeploymentLock = SRWLOCK_INIT;
+SRWLOCK AppxDeploymentLock = SRWLOCK_INIT;
+
+#define END_TIMEOUT 5000
 
 static
 HRESULT
@@ -74,7 +77,6 @@ Fail(
 #define FAIL(Error, DetailCode, ...) Fail(HRESULT_FROM_WIN32(Error), DetailCode, Detail, Text, __VA_ARGS__)
 #define FAIL_SAME(Error, ...) FAIL(Error, HRESULT_FROM_WIN32(Error), __VA_ARGS__)
 
-static
 HRESULT
 LastErrorResult(VOID)
 {
@@ -485,9 +487,8 @@ ChangeDataFolder(
     return hr;
 }
 
-static
 LONG
-ReadCallerSid(
+AppxReadCallerSid(
     _In_ HANDLE Token,
     _Out_writes_(APPX_INDEX_NAME_SIZE) PWSTR Sid)
 {
@@ -561,9 +562,141 @@ FindInstalled(
 }
 
 static
+BOOL
+RunsPackage(
+    _In_ HANDLE Process,
+    _In_ PCWSTR Sid,
+    _In_ PCWSTR FullName)
+{
+    WCHAR Owner[APPX_INDEX_NAME_SIZE], Running[APPX_FULL_NAME_SIZE];
+    UINT32 Length = ARRAYSIZE(Running);
+    HANDLE Token;
+    LONG Error;
+
+    if (GetPackageFullName(Process, &Length, Running) != ERROR_SUCCESS || _wcsicmp(Running, FullName) ||
+        !OpenProcessToken(Process, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, &Token))
+    {
+        return FALSE;
+    }
+    Error = AppxReadCallerSid(Token, Owner);
+    CloseHandle(Token);
+    return Error == ERROR_SUCCESS && !_wcsicmp(Owner, Sid);
+}
+
+/* FIXME: misses a program whose parent ends in between; Windows 11 has a job for each application */
+static
+LONG
+FindRunning(
+    _In_ PCWSTR Sid,
+    _In_ PCWSTR FullName,
+    _In_ BOOL End,
+    _Outptr_result_maybenull_ HANDLE *Running)
+{
+    DWORD Size = 0, Used, Index, *List = NULL;
+    HANDLE Process;
+
+    *Running = NULL;
+    do
+    {
+        AppxIndexFree(List);
+        Size += 4096 * sizeof(*List);
+        List = HeapAlloc(GetProcessHeap(), 0, Size);
+        if (!List)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        if (!K32EnumProcesses(List, Size, &Used))
+        {
+            Used = GetLastError();
+            AppxIndexFree(List);
+            return Used;
+        }
+    } while (Used == Size);
+
+    for (Index = 0; Index < Used / sizeof(*List); Index++)
+    {
+        Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, List[Index]);
+        if (!Process)
+            continue;
+        if (WaitForSingleObject(Process, 0) == WAIT_TIMEOUT && RunsPackage(Process, Sid, FullName))
+        {
+            /* TODO: Windows 11 asks the windows of the application to close first */
+            if (End)
+                TerminateProcess(Process, STATUS_CONTROL_C_EXIT);
+            if (!*Running)
+            {
+                *Running = Process;
+                continue;
+            }
+        }
+        CloseHandle(Process);
+    }
+    AppxIndexFree(List);
+    return ERROR_SUCCESS;
+}
+
+static
+LONG
+EndRunning(
+    _In_ PCWSTR Sid,
+    _In_ PCWSTR FullName)
+{
+    const ULONGLONG Start = GetTickCount64();
+    ULONGLONG Spent;
+    HANDLE Running;
+    LONG Error;
+
+    for (;;)
+    {
+        Error = FindRunning(Sid, FullName, TRUE, &Running);
+        if (Error != ERROR_SUCCESS || !Running)
+            return Error;
+        Spent = GetTickCount64() - Start;
+        if (Spent >= END_TIMEOUT || WaitForSingleObject(Running, END_TIMEOUT - (DWORD)Spent) != WAIT_OBJECT_0)
+            Error = ERROR_PACKAGES_IN_USE;
+        CloseHandle(Running);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+    }
+}
+
+/* An installed package can be registered over once none of its applications runs */
+static
+HRESULT
+ReleasePackage(
+    _In_ const DEPLOYMENT *Deployment,
+    _In_ PCWSTR Installed,
+    _In_ DWORD Options,
+    _Out_ HRESULT *Detail,
+    _Inout_ PWSTR *Text)
+{
+    HANDLE Running;
+    LONG Error;
+
+    if (Options & (OPTION_FORCE_SHUTDOWN | OPTION_FORCE_TARGET_SHUTDOWN))
+        Error = EndRunning(Deployment->Sid, Installed);
+    else
+    {
+        Error = FindRunning(Deployment->Sid, Installed, FALSE, &Running);
+        if (Error == ERROR_SUCCESS && Running)
+        {
+            CloseHandle(Running);
+            Error = ERROR_PACKAGES_IN_USE;
+        }
+    }
+    if (Error == ERROR_PACKAGES_IN_USE)
+        return FAIL_SAME(ERROR_PACKAGES_IN_USE, L"The applications of the package %s need to be closed first.", Installed);
+    if (Error != ERROR_SUCCESS)
+    {
+        return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
+                    L"The running applications could not be read (error %ld).", Error);
+    }
+    return S_OK;
+}
+
+static
 HRESULT
 RegisterLocked(
     _In_ const DEPLOYMENT *Deployment,
+    _In_ DWORD Options,
     _Out_ HRESULT *Detail,
     _Inout_ PWSTR *Text)
 {
@@ -618,7 +751,14 @@ RegisterLocked(
                              L"The package %s is already registered with other contents. Raise its version or remove it first.",
                              Installed);
         }
-        return S_OK;
+        return ReleasePackage(Deployment, Installed, Options, Detail, Text);
+    }
+
+    if (Installed[0])
+    {
+        hr = ReleasePackage(Deployment, Installed, Options, Detail, Text);
+        if (FAILED(hr))
+            return hr;
     }
 
     hr = ChangeDataFolder(Deployment->Token, Deployment->Family, TRUE, &Created);
@@ -669,16 +809,16 @@ AppxDeployRegister(
     if (!Deployment)
         return FAIL(ERROR_INSTALL_FAILED, E_OUTOFMEMORY, L"There is not enough memory to register the package.");
     Deployment->Token = Token;
-    Error = ReadCallerSid(Token, Deployment->Sid);
+    Error = AppxReadCallerSid(Token, Deployment->Sid);
     if (Error != ERROR_SUCCESS)
         hr = FAIL(ERROR_INSTALL_FAILED, HRESULT_FROM_WIN32(Error), L"The calling user could not be read (error %ld).", Error);
     else
         hr = LoadPackage(Deployment, ManifestPath, Detail, Text);
     if (SUCCEEDED(hr))
     {
-        AcquireSRWLockExclusive(&DeploymentLock);
-        hr = RegisterLocked(Deployment, Detail, Text);
-        ReleaseSRWLockExclusive(&DeploymentLock);
+        AcquireSRWLockExclusive(&AppxDeploymentLock);
+        hr = RegisterLocked(Deployment, Options, Detail, Text);
+        ReleaseSRWLockExclusive(&AppxDeploymentLock);
     }
     AppxFreeManifest(&Deployment->Manifest);
     HeapFree(GetProcessHeap(), 0, Deployment);
@@ -703,6 +843,12 @@ RemoveLocked(
 
     if (!AppxIndexHasUser(Sid, FullName))
         return FAIL_SAME(ERROR_INSTALL_PACKAGE_NOT_FOUND, L"The package %s is not installed for the current user.", FullName);
+    Error = EndRunning(Sid, FullName);
+    if (Error != ERROR_SUCCESS)
+    {
+        return FAIL(ERROR_INSTALL_DEREGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
+                    L"The applications of the package %s could not be closed (error %ld).", FullName, Error);
+    }
     Error = AppxIndexUnregister(Sid, FullName);
     if (Error != ERROR_SUCCESS && AppxIndexHasUser(Sid, FullName))
     {
@@ -748,12 +894,12 @@ AppxDeployRemove(
         return FAIL(ERROR_REMOVE_FAILED, HRESULT_FROM_WIN32(ERROR_DEPLOYMENT_OPTION_NOT_SUPPORTED),
                     L"The removal options 0x%lX are not supported.", Options & ~OPTION_PRESERVE_DATA);
     }
-    Error = ReadCallerSid(Token, Sid);
+    Error = AppxReadCallerSid(Token, Sid);
     if (Error != ERROR_SUCCESS)
         return FAIL(ERROR_REMOVE_FAILED, HRESULT_FROM_WIN32(Error), L"The calling user could not be read (error %ld).", Error);
 
-    AcquireSRWLockExclusive(&DeploymentLock);
+    AcquireSRWLockExclusive(&AppxDeploymentLock);
     hr = RemoveLocked(Token, Sid, FullName, Options, Detail, Text);
-    ReleaseSRWLockExclusive(&DeploymentLock);
+    ReleaseSRWLockExclusive(&AppxDeploymentLock);
     return hr;
 }
