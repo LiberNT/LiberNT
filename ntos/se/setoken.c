@@ -34,6 +34,7 @@ typedef struct _SEP_TOKEN_CONTENTS
     ULONG PrivilegeCount;
     PSID PrimaryGroup;
     PACL DefaultDacl;
+    PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION SecurityAttributes;
     ULONG DefaultOwnerIndex;
     LUID AuthenticationId;
     LUID OriginatingLogonSession;
@@ -618,7 +619,6 @@ SepAssembleToken(
 
     ExAllocateLocallyUniqueId(&Token->TokenId);
     ExAllocateLocallyUniqueId(&Token->ModifiedId);
-    ExAllocateLocallyUniqueId(&Token->ProcUnique);
 
     Room = (PUCHAR)&Token->VariablePart;
 
@@ -648,6 +648,7 @@ SepAssembleToken(
                                     Contents->DefaultDacl,
                                     ChangeableSpare);
     if (NT_SUCCESS(Status)) Status = SepMakeTokenLock(Token);
+    if (NT_SUCCESS(Status)) Status = SepMakeSecurityAttributes(Contents->SecurityAttributes, &Token->pSecurityAttributes);
 
     if (NT_SUCCESS(Status))
     {
@@ -787,15 +788,13 @@ SepCloneToken(
     Contents.SessionId = Token->SessionId;
     Contents.MandatoryPolicy = Token->MandatoryPolicy;
     Contents.Flags = Token->TokenFlags;
+    Contents.SecurityAttributes = Token->pSecurityAttributes;
 
     Status = SepAssembleToken(&Contents,
                               ObjectAttributes,
                               AccessMode,
                               0,
                               NewToken);
-
-    /* A copy stands for the same process as the token it was made from */
-    if (NT_SUCCESS(Status)) (*NewToken)->ProcUnique = Token->ProcUnique;
 
     if (NT_SUCCESS(Status) && KeepModifiedId) (*NewToken)->ModifiedId = Token->ModifiedId;
 
@@ -870,6 +869,12 @@ SepDeleteToken(
     {
         SepFreeLowBoxInfo(Token->LowBoxInfo);
         Token->LowBoxInfo = NULL;
+    }
+
+    if (Token->pSecurityAttributes != NULL)
+    {
+        SepFreeSecurityAttributes(Token->pSecurityAttributes);
+        Token->pSecurityAttributes = NULL;
     }
 
     if (Token->BnoIsolationPrefix.Buffer != NULL)
@@ -1346,6 +1351,7 @@ SeFilterToken(
     Contents.SessionId = Token->SessionId;
     Contents.MandatoryPolicy = Token->MandatoryPolicy;
     Contents.Flags = Token->TokenFlags;
+    Contents.SecurityAttributes = Token->pSecurityAttributes;
     if (PrivilegeCount != Token->PrivilegeCount || RestrictedCount != Token->RestrictedSidCount)
         Contents.Flags |= TOKEN_IS_FILTERED;
 
@@ -1357,8 +1363,6 @@ SeFilterToken(
                               KernelMode,
                               0,
                               (PTOKEN *)FilteredToken);
-
-    if (NT_SUCCESS(Status)) ((PTOKEN)*FilteredToken)->ProcUnique = Token->ProcUnique;
 
     SepReleaseTokenLock(Token);
 
@@ -1574,9 +1578,8 @@ SepCopyPrimaryToken(
     ObDeleteCapturedInsertInfo(New);
 
     /* Every process is told apart from the one whose token it was given */
-    ExAllocateLocallyUniqueId(&New->ProcUnique);
-
-    Status = SepSecureTokenWithItself(New);
+    Status = SepInheritSecurityAttributes(New);
+    if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(New);
@@ -1631,9 +1634,8 @@ SeSubProcessToken(
 
     New->SessionId = SessionId;
     New->TokenInUse = InUse;
-    ExAllocateLocallyUniqueId(&New->ProcUnique);
-
-    Status = SepSecureTokenWithItself(New);
+    Status = SepInheritSecurityAttributes(New);
+    if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(New);

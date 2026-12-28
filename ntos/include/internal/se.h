@@ -279,6 +279,12 @@ typedef struct _SEP_LOWBOX_INFO
     PVOID *Handles;
 } SEP_LOWBOX_INFO, *PSEP_LOWBOX_INFO;
 
+typedef struct _SEP_TOKEN_ATTRIBUTES_CHANGE
+{
+    PVOID Attributes;
+    PULONG Operations;
+} SEP_TOKEN_ATTRIBUTES_CHANGE, *PSEP_TOKEN_ATTRIBUTES_CHANGE;
+
 extern ERESOURCE SepSubjectContextLock;
 
 NTSTATUS
@@ -714,6 +720,45 @@ SepAcquireTokenLockExclusive(
 VOID
 SepAcquireTokenLockShared(
     _Inout_ PTOKEN Token);
+
+NTSTATUS
+SepAnswerSecurityAttributes(
+    _In_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information,
+    _In_reads_opt_(NameCount) PCUNICODE_STRING Names,
+    _In_ ULONG NameCount,
+    _Out_writes_bytes_opt_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG_PTR Placed,
+    _Out_ PULONG Needed);
+
+VOID
+SepFreeSecurityAttributes(
+    _In_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information);
+
+NTSTATUS
+SepInheritSecurityAttributes(
+    _Inout_ PTOKEN Token);
+
+NTSTATUS
+SepMakeSecurityAttributes(
+    _In_opt_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Source,
+    _Outptr_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION *NewInformation);
+
+BOOLEAN
+SepQueryProcUnique(
+    _In_ PTOKEN Token,
+    _Out_writes_(2) PULONG64 Numbers);
+
+NTSTATUS
+SepReadSecurityAttributesAnswer(
+    _In_ PVOID Answer,
+    _Outptr_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION *NewInformation);
+
+NTSTATUS
+SepSetSecurityAttributes(
+    _Inout_ PTOKEN Token,
+    _In_ const SEP_TOKEN_ATTRIBUTES_CHANGE *Given,
+    _In_ KPROCESSOR_MODE PreviousMode);
 
 NTSTATUS
 NTAPI
