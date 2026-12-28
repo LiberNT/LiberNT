@@ -306,6 +306,14 @@ int main()
     ExpectWriteThrough(F, 0, 512, "map data mft media");
     SectorsPerCluster = 8;
     Stream.NonResident.AllocatedSize = 4096;
+    MediaMoves = 1;
+    ExpectWriteThrough(F, 0, 512, "map data mft media blocks media");
+    MediaMoves = 2;
+    ExpectWriteThrough(F, 0, 512, "map data mft media blocks media blocks media");
+    MediaMoves = 3;
+    ExpectWriteThrough(F, 0, 512, "map data mft media blocks media blocks media", STATUS_RETRY);
+    MediaMoves = 0;
+    ExpectWriteThrough(F, 0, 512, "blocks media");
     Moves = 2;
     ExpectWriteThrough(F, 0, 512, "map data mft media blocks media blocks media");
     Moves = 3;
