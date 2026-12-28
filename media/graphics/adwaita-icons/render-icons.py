@@ -164,7 +164,7 @@ TARGETS = (
     ("legacy:legacy/system-users", "dll/cpl/usrmgr/resources/", ("applet",)),
     ("legacy:legacy/accessories-calculator", "base/applications/calc/res/", ("calc",)),
     ("legacy:legacy/accessories-character-map", "base/applications/charmap/res/", ("charmap",)),
-    ("legacy:legacy/edit-clear-all", "base/applications/cleanmgr/cleanmgr/resources/", ("cleanmgr",)),
+    ("legacy:legacy/edit-clear-all", "base/applications/cleanmgr/", ("cleanmgr",)),
     ("legacy:legacy/preferences-system", "base/applications/control/resources/", ("config",)),
     ("legacy:legacy/preferences-desktop-display", "base/applications/dxdiag/res/", ("dxdiag",)),
     ("mimetypes/font-x-generic", "base/applications/fontview/", ("ttf",)),

@@ -127,6 +127,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,comdlg32.dll,1
 11,,cryptdlg.dll,1
 11,,cryptnet.dll,1
+11,,dataclen.dll,1
 11,,d3dxof.dll,1
 11,,ddraw.dll,1
 11,,evr.dll,1
