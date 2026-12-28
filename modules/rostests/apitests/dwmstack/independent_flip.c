@@ -433,6 +433,21 @@ ExitOwner(void)
        "Exit result %lu, grants %I64u, revocations %I64u, window %I64x\n", Result, After.Grants, After.Revocations, After.Window);
 }
 
+/* The shell raises and lowers its taskbars on its own time when a window stops or starts to fill the screen */
+static BOOL CALLBACK
+ShowTaskbar(HWND Taskbar, LPARAM Show)
+{
+    WCHAR Name[32];
+
+    if (GetClassNameW(Taskbar, Name, ARRAYSIZE(Name)) &&
+        (!lstrcmpW(Name, L"Shell_TrayWnd") || !lstrcmpW(Name, L"Shell_SecondaryTrayWnd")))
+    {
+        ShowWindow(Taskbar, Show ? SW_SHOWNA : SW_HIDE);
+        ok(IsWindowVisible(Taskbar) == Show, "Taskbar %p visible %d\n", Taskbar, IsWindowVisible(Taskbar));
+    }
+    return TRUE;
+}
+
 START_TEST(independent_flip)
 {
     WNDCLASSW Class = {0};
@@ -517,6 +532,7 @@ START_TEST(independent_flip)
         else if (View && Promote("initial", TRUE))
         {
             if (Child) ExitProcess(winetest_get_failures() != 0);
+            EnumWindows(ShowTaskbar, FALSE);
             Replacement();
             Events(Width, Height);
             ShowWindow(Window, SW_HIDE);
@@ -535,6 +551,7 @@ START_TEST(independent_flip)
             Window = NULL;
             DWM_FLIP_STATS Gone = Observe();
             ok(!Gone.Window && Gone.EventRevocations > Active.EventRevocations, "Destroyed owner retained\n");
+            EnumWindows(ShowTaskbar, TRUE);
         }
         if (View) ID3D11RenderTargetView_Release(View);
         if (Credit) CloseHandle(Credit);
