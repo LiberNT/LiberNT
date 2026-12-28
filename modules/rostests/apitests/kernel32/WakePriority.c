@@ -15,7 +15,7 @@ typedef enum
     Event, BoostEvent, Pulse, Semaphore, Mutant, Timer, Keyed, Address, AlertId,
     Critical, Srw, Condition, Apc, Alert, Packet, SyncFile, AsyncFile, PipeRead,
     PipeWrite, Request, Reply, Datagram, ProcessEnd, ThreadEnd, Resume,
-    NewThread, NewProcess, Posted, Sent, Replied, Twice, Decay, KindCount
+    NewThread, NewProcess, Posted, Sent, Replied, Returned, Twice, Decay, KindCount
 } WAKE_KIND;
 
 static const char * const Names[] =
@@ -23,7 +23,7 @@ static const char * const Names[] =
     "event", "boost", "pulse", "semaphore", "mutant", "timer", "keyed", "address", "alert-id",
     "critical", "srw", "condition", "apc", "alert", "packet", "sync-file", "async-file", "pipe-read",
     "pipe-write", "request", "reply", "datagram", "process-end", "thread-end", "resume",
-    "new-thread", "new-process", "posted", "sent", "replied", "twice", "decay"
+    "new-thread", "new-process", "posted", "sent", "replied", "returned", "twice", "decay"
 };
 C_ASSERT(ARRAYSIZE(Names) == KindCount);
 
@@ -467,7 +467,7 @@ MessageProc(HWND Window, UINT Message, WPARAM Word, LPARAM Param)
             Test->Priority = CurrentPriority();
             PostQuitMessage(0);
         }
-        else
+        else if (Test->Kind == Replied)
             ReplyMessage(1);
         return 1;
     }
@@ -579,6 +579,7 @@ Waiter(PVOID Parameter)
             Success = GetMessageW(&Message, NULL, WM_APP, WM_APP) == (Test->Kind == Posted);
             break;
         case Replied:
+        case Returned:
             Success = SendMessageW(Test->Window, WM_APP, 0, (LPARAM)Test) == 1;
             break;
         case Decay:
@@ -713,6 +714,7 @@ Prepare(WAKE *Test, LONG Base, ULONG Mode)
             Test->Object = CreateThread(NULL, 0, Finish, NULL, CREATE_SUSPENDED, NULL);
             break;
         case Replied:
+        case Returned:
             Test->Window = NewWindow();
             return Test->Window != NULL;
         case BoostEvent:
@@ -807,6 +809,7 @@ WakeWaiter(WAKE *Test, HANDLE Thread)
         case Sent:
             return SendMessageW(Test->Window, WM_APP, 0, (LPARAM)Test) == 1;
         case Replied:
+        case Returned:
             PeekMessageW(&Msg, NULL, 0, 0, PM_NOREMOVE);
             return TRUE;
         case Twice:
@@ -854,6 +857,7 @@ CheckPriority(WAKE *Test, LONG Base, ULONG Mode)
             case Posted:
             case Sent:
             case Replied:
+            case Returned:
             case Twice:
             case Decay:
                 Increment = 2;
@@ -979,7 +983,7 @@ RunCase(WAKE_KIND Kind, LONG Base, ULONG Mode, int Sender)
         ResumeThread(Test.Object);
         WaitForSingleObject(Test.Object, INFINITE);
     }
-    if (Kind == Replied && Test.Window)
+    if ((Kind == Replied || Kind == Returned) && Test.Window)
         DestroyWindow(Test.Window);
     if (Kind == Critical && Test.Started)
         DeleteCriticalSection(&Test.Section);
