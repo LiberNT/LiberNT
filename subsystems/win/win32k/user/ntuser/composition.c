@@ -3808,6 +3808,11 @@ IntCompositionKeepOnlyFrame(_Inout_ REDIRECT_ENTRY *Entry)
         IntCompositionMarkDamage(FALSE);
     IntCompositionRetirePulledFront(Entry);
     IntCompositionFreeSurface(&Entry->Redirect, TRUE);
+    IntCompositionSetDirect(&Entry->Redirect, 0);
+    IntCompositionForgetDxDirty(&Entry->Redirect);
+    Entry->Redirect.DxDirectLinger = 0;
+    Entry->Redirect.DxMergedUpdateId = 0;
+    Entry->Redirect.DxHiddenUpdateId = 0;
     Redirect = Entry->Redirect;
     RtlZeroMemory(Entry, sizeof(*Entry));
     Entry->Wnd = Wnd;
