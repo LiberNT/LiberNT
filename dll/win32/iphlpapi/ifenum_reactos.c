@@ -224,55 +224,72 @@ typedef struct _INTERFACE_SNAPSHOT {
     DWORD count;
 } INTERFACE_SNAPSHOT;
 
-static DWORD snapshotTls = TLS_OUT_OF_INDEXES;
+static volatile DWORD snapshotTls = TLS_OUT_OF_INDEXES;
 
 static INTERFACE_SNAPSHOT *currentInterfaceSnapshot(void)
 {
-    return snapshotTls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue( snapshotTls );
+    DWORD index = ReadULongAcquire(&snapshotTls);
+    INTERFACE_SNAPSHOT *snapshot = index == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(index);
+
+    return snapshot && snapshot->depth ? snapshot : NULL;
 }
 
 void enterInterfaceSnapshot(void)
 {
     INTERFACE_SNAPSHOT *snapshot;
-    DWORD index;
+    DWORD index = ReadULongAcquire(&snapshotTls);
 
-    if (snapshotTls == TLS_OUT_OF_INDEXES) {
+    if (index == TLS_OUT_OF_INDEXES)
+    {
+        DWORD previous;
+
         index = TlsAlloc();
         if (index == TLS_OUT_OF_INDEXES)
             return;
-        if ((DWORD)InterlockedCompareExchange( (LONG volatile *)&snapshotTls, (LONG)index,
-                                               (LONG)TLS_OUT_OF_INDEXES ) != TLS_OUT_OF_INDEXES)
-            TlsFree( index );
+        previous = (DWORD)InterlockedCompareExchange((volatile LONG *)&snapshotTls, (LONG)index, (LONG)TLS_OUT_OF_INDEXES);
+        if (previous != TLS_OUT_OF_INDEXES)
+        {
+            TlsFree(index);
+            index = previous;
+        }
     }
 
-    snapshot = TlsGetValue( snapshotTls );
-    if (!snapshot) {
-        snapshot = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*snapshot) );
+    snapshot = TlsGetValue(index);
+    if (!snapshot)
+    {
+        snapshot = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*snapshot));
         if (!snapshot)
             return;
-        TlsSetValue( snapshotTls, snapshot );
+        if (!TlsSetValue(index, snapshot))
+        {
+            HeapFree(GetProcessHeap(), 0, snapshot);
+            return;
+        }
     }
     snapshot->depth++;
 }
 
 void leaveInterfaceSnapshot(void)
 {
-    INTERFACE_SNAPSHOT *snapshot = currentInterfaceSnapshot();
+    DWORD index = ReadULongAcquire(&snapshotTls);
+    INTERFACE_SNAPSHOT *snapshot = index == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(index);
 
-    if (!snapshot || --snapshot->depth)
+    if (!snapshot || !snapshot->depth || --snapshot->depth)
         return;
-    TlsSetValue( snapshotTls, NULL );
     if (snapshot->info)
-        HeapFree( GetProcessHeap(), 0, snapshot->info );
-    HeapFree( GetProcessHeap(), 0, snapshot );
+        HeapFree(GetProcessHeap(), 0, snapshot->info);
+    if (TlsSetValue(index, NULL))
+        HeapFree(GetProcessHeap(), 0, snapshot);
+    else
+        ZeroMemory(snapshot, sizeof(*snapshot));
 }
 
 void freeInterfaceSnapshotTls(void)
 {
-    if (snapshotTls != TLS_OUT_OF_INDEXES) {
-        TlsFree( snapshotTls );
-        snapshotTls = TLS_OUT_OF_INDEXES;
-    }
+    DWORD index = (DWORD)InterlockedExchange((volatile LONG *)&snapshotTls, (LONG)TLS_OUT_OF_INDEXES);
+
+    if (index != TLS_OUT_OF_INDEXES)
+        TlsFree(index);
 }
 
 static NTSTATUS acquireInterfaceInfoSet( HANDLE tcpFile, IFInfo **infoSet, PDWORD numInterfaces )
