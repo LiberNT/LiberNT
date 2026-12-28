@@ -6,7 +6,9 @@
  */
 #pragma once
 
+#ifndef DISPLAY_COUNT
 #define DISPLAY_COUNT 3
+#endif
 #define DISPLAY_MODES 8
 
 static GRAPHICS_DEVICE Devices[DISPLAY_COUNT];
@@ -47,7 +49,7 @@ static PPDEVOBJ DesktopDisplay(ULONG Index)
 {
     ULONG i;
 
-    for (i = 0; i < gpmdev->cDev; i++)
+    for (i = 0; gpmdev != NULL && i < gpmdev->cDev; i++)
     {
         if (gpmdev->dev[i].ppdev->pGraphicsDevice == &Devices[Index])
             return gpmdev->dev[i].ppdev;
@@ -112,7 +114,7 @@ static VOID StartDesktop(ULONG Displays)
         Lost[i] = FALSE;
         Removed[i] = FALSE;
         SourceChanges[i] = SourceSwitches[i] = 0;
-        Devices[i].bSourceOff = Devices[i].bSourceOnToJoin = FALSE;
+        Devices[i].bSourceOff = Devices[i].bSourceOnToJoin = Devices[i].bMonitorSeen = FALSE;
         Pdevs[i].cPdevRefs = 1;
         Pdevs[i].pGraphicsDevice = &Devices[i];
         if (i >= Displays)
@@ -183,7 +185,7 @@ BOOL NTAPI EngpBuildDetachedModeList(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bRef
 
 DWORD APIENTRY EngDeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InSize, LPVOID Out, DWORD OutSize, LPDWORD Returned)
 {
-    ULONG Index = IndexOfDevice((PGRAPHICS_DEVICE)Device);
+    ULONG Index = IndexOfDevice((PGRAPHICS_DEVICE)Device), Before;
 
     *Returned = 0;
     if (Code == IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP)
@@ -196,7 +198,13 @@ DWORD APIENTRY EngDeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD In
             InterlockedExchange(&Devices[AnnouncedDevice].lMonitorEvent, 1);
             UserQueueDisplayConfigurationUpdate();
         }
+        Before = SourceOn[Index];
         SourceOn[Index] = *(PULONG)In != 0;
+        if (OutSize >= sizeof(ULONG))
+        {
+            *(PULONG)Out = Before;
+            *Returned = sizeof(ULONG);
+        }
         return ERROR_SUCCESS;
     }
     HOST_CHECK(Code == IOCTL_VIDEO_QUERY_CURRENT_MODE && OutSize == sizeof(DriverModes[Index]));

@@ -62,10 +62,15 @@ Control(ULONG Source, ULONG Code, PVOID Buffer, ULONG InputLength, ULONG OutputL
 static VOID
 SetOnDesktop(ULONG Source, ULONG OnDesktop)
 {
+    ULONG Was = (Adapter.OffDesktopSourceMask & (1u << Source)) == 0, Buffer = OnDesktop;
     ULONG_PTR Returned;
-    NTSTATUS Status = Control(Source, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP, &OnDesktop, sizeof(OnDesktop), 0, &Returned);
+    NTSTATUS Status = Control(Source, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP, &Buffer, sizeof(Buffer), sizeof(Buffer), &Returned);
 
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "source %u, on the desktop %u: 0x%08X", Source, OnDesktop, Status);
+    HOST_CHECK_MSG(Returned == sizeof(Buffer) && Buffer == Was, "source %u was on the desktop: %u, returned %u", Source, Was, Buffer);
+    Buffer = OnDesktop;
+    Status = Control(Source, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP, &Buffer, sizeof(Buffer), 0, &Returned);
+    HOST_CHECK(Status == STATUS_SUCCESS && Returned == 0 && Buffer == OnDesktop);
 }
 
 static VOID
@@ -120,7 +125,8 @@ Start(VOID)
 int
 main(void)
 {
-    ULONG Source, Other;
+    ULONG Source, Other, Buffer;
+    ULONG_PTR Returned;
 
     for (Source = 0; Source < 2; Source++)
     {
@@ -155,5 +161,10 @@ main(void)
     CheckModes("never connected", 2, FALSE);
     SetOnDesktop(2, FALSE);
     CheckModes("never connected, off the desktop", 2, FALSE);
+
+    /* The driver tells what the source was before even when the rebuild fails, and nothing about a source it lacks */
+    Buffer = TRUE;
+    HOST_CHECK(Control(SOURCES, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP, &Buffer, sizeof(Buffer), sizeof(Buffer), &Returned) == STATUS_SUCCESS);
+    HOST_CHECK(Returned == 0);
     return HOST_CHECK_DONE();
 }

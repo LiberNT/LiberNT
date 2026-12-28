@@ -1028,6 +1028,9 @@ UserNotifyDisplayChange(
 #define DISPLAY_UPDATE_EVENT 1
 #define DISPLAY_UPDATE_JOIN 2
 
+#define MONITOR_EVENT_NEW 1
+#define MONITOR_EVENT_TRIED 2
+
 static volatile LONG gUserDisplayConfigurationPending;
 static volatile LONG gDisplayJoinEvents;
 /* The thread that lets displays join the desktop, which it does without giving up the user lock; the driver announces
@@ -1046,15 +1049,20 @@ UserSetDisplayOnDesktop(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
     _In_ BOOL bOnDesktop)
 {
-    ULONG ulOnDesktop = bOnDesktop ? 1 : 0, cbReturned;
+    ULONG ulOnDesktop = bOnDesktop ? 1 : 0, ulWasOnDesktop = 1, cbReturned = 0;
 
+    pGraphicsDevice->bMonitorSeen = !EngpDisplayLostMonitor(pGraphicsDevice, NULL);
+    /* The session before this one may have switched the source off, which only the driver knows */
+    if (EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP, &ulOnDesktop, sizeof(ulOnDesktop),
+                           &ulWasOnDesktop, sizeof(ulWasOnDesktop), &cbReturned) != ERROR_SUCCESS)
+    {
+        ulWasOnDesktop = !pGraphicsDevice->bSourceOff;
+    }
     if (!bOnDesktop)
         pGraphicsDevice->bSourceOnToJoin = FALSE;
-    else if (pGraphicsDevice->bSourceOff && gpDisplayJoinThread == KeGetCurrentThread())
+    else if (!ulWasOnDesktop && gpDisplayJoinThread == KeGetCurrentThread())
         pGraphicsDevice->bSourceOnToJoin = TRUE;
     pGraphicsDevice->bSourceOff = !bOnDesktop;
-    (VOID)EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP,
-                             &ulOnDesktop, sizeof(ulOnDesktop), NULL, 0, &cbReturned);
 }
 
 /* A window of an unplugged monitor, or a minimized one of a moved monitor, by its restored rectangle relative to that monitor */
@@ -1975,24 +1983,34 @@ UserChangeDisplayTopology(
     return TRUE;
 }
 
+/* bUnseenOnly leaves out the displays that had their monitor when the session last looked */
 static BOOL
-UserHasNewDetachedDisplay(VOID)
+UserHasNewDetachedDisplay(
+    _In_ BOOL bUnseenOnly)
 {
     PGRAPHICS_DEVICE pGraphicsDevice;
     UNICODE_STRING ustrName;
     PPDEVOBJ ppdev;
     ULONG iDevNum;
-    BOOL bNew = FALSE;
+    BOOL bNew = FALSE, bLost, bSeen;
 
-    for (iDevNum = 0; !bNew && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, iDevNum)) != NULL; iDevNum++)
+    for (iDevNum = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, iDevNum)) != NULL; iDevNum++)
     {
         RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
         ppdev = EngpGetPDEV(&ustrName);
         if (ppdev != NULL)
+        {
             PDEVOBJ_vRelease(ppdev);
-        else
-            bNew = EngpDetachedDisplayRejoins(EngpIsDisplayAttached(pGraphicsDevice), EngpIsKeptOffForSession(pGraphicsDevice),
-                                              EngpDisplayLostMonitor(pGraphicsDevice, NULL));
+            continue;
+        }
+        bSeen = pGraphicsDevice->bMonitorSeen;
+        bLost = EngpDisplayLostMonitor(pGraphicsDevice, NULL);
+        pGraphicsDevice->bMonitorSeen = !bLost;
+        if (!(bUnseenOnly && bSeen) &&
+            EngpDetachedDisplayRejoins(EngpIsDisplayAttached(pGraphicsDevice), EngpIsKeptOffForSession(pGraphicsDevice), bLost))
+        {
+            bNew = TRUE;
+        }
     }
     return bNew;
 }
@@ -2164,6 +2182,39 @@ UserSwitchDesktopDisplays(
     return TRUE;
 }
 
+/* Settings saved for other monitors, or a display that could not join, can leave a gap, an overlap or no primary at the origin */
+static VOID
+UserCloseStoredLayout(
+    _Inout_updates_(cStored) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored)
+{
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG aiAttached[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG i, cAttached = 0;
+
+    ASSERT(cStored <= MULTI_LAYOUT_MAX_DISPLAYS);
+    for (i = 0; i < cStored; i++)
+    {
+        if (!aStored[i].bAttach)
+            continue;
+        arcl[cAttached].left = (aStored[i].dm.dmFields & DM_POSITION) ? aStored[i].dm.dmPosition.x : 0;
+        arcl[cAttached].top = (aStored[i].dm.dmFields & DM_POSITION) ? aStored[i].dm.dmPosition.y : 0;
+        arcl[cAttached].right = arcl[cAttached].left + (LONG)aStored[i].dm.dmPelsWidth;
+        arcl[cAttached].bottom = arcl[cAttached].top + (LONG)aStored[i].dm.dmPelsHeight;
+        aiAttached[cAttached++] = i;
+    }
+    if (cAttached < 2 || MultiLayoutValid(arcl, cAttached))
+        return;
+    MultiLayoutClose(arcl, cAttached);
+    ASSERT(MultiLayoutValid(arcl, cAttached));
+    for (i = 0; i < cAttached; i++)
+    {
+        aStored[aiAttached[i]].dm.dmPosition.x = arcl[i].left;
+        aStored[aiAttached[i]].dm.dmPosition.y = arcl[i].top;
+        aStored[aiAttached[i]].dm.dmFields |= DM_POSITION;
+    }
+}
+
 /* Displays that stay on the desktop change together; a display that joins or leaves does so on its own */
 static LONG
 UserApplyDisplayChanges(
@@ -2172,13 +2223,12 @@ UserApplyDisplayChanges(
     _In_ DWORD flags,
     _In_opt_ PGRAPHICS_DEVICE pgdMain)
 {
-    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
-    ULONG aiAttached[MULTI_LAYOUT_MAX_DISPLAYS], aPass[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG aPass[MULTI_LAYOUT_MAX_DISPLAYS];
     UNICODE_STRING ustrName;
     PDEVMODEW pdmOwn;
-    LONG lResult = DISP_CHANGE_SUCCESSFUL;
+    LONG lResult = DISP_CHANGE_SUCCESSFUL, lJoined = DISP_CHANGE_SUCCESSFUL;
     LONG lDisplay;
-    ULONG i, iPass, cAttached = 0;
+    ULONG i, iPass;
 
     ASSERT(gpmdev != NULL);
     ASSERT(cStored <= MULTI_LAYOUT_MAX_DISPLAYS);
@@ -2194,29 +2244,7 @@ UserApplyDisplayChanges(
         aStored[i].dm.dmPelsHeight = pdmOwn->dmPelsHeight;
         ExFreePoolWithTag(pdmOwn, GDITAG_DEVMODE);
     }
-    for (i = 0; i < cStored; i++)
-    {
-        if (!aStored[i].bAttach)
-            continue;
-        arcl[cAttached].left = (aStored[i].dm.dmFields & DM_POSITION) ? aStored[i].dm.dmPosition.x : 0;
-        arcl[cAttached].top = (aStored[i].dm.dmFields & DM_POSITION) ? aStored[i].dm.dmPosition.y : 0;
-        arcl[cAttached].right = arcl[cAttached].left + (LONG)aStored[i].dm.dmPelsWidth;
-        arcl[cAttached].bottom = arcl[cAttached].top + (LONG)aStored[i].dm.dmPelsHeight;
-        aiAttached[cAttached++] = i;
-    }
-
-    /* Settings saved for other monitors can leave a gap, an overlap or no primary at the origin */
-    if (cAttached > 1 && !MultiLayoutValid(arcl, cAttached))
-    {
-        MultiLayoutClose(arcl, cAttached);
-        ASSERT(MultiLayoutValid(arcl, cAttached));
-        for (i = 0; i < cAttached; i++)
-        {
-            aStored[aiAttached[i]].dm.dmPosition.x = arcl[i].left;
-            aStored[aiAttached[i]].dm.dmPosition.y = arcl[i].top;
-            aStored[aiAttached[i]].dm.dmFields |= DM_POSITION;
-        }
-    }
+    UserCloseStoredLayout(aStored, cStored);
     if (UserSwitchDesktopDisplays(aStored, cStored, flags, pgdMain, &lResult))
         return lResult;
 
@@ -2226,7 +2254,28 @@ UserApplyDisplayChanges(
         aPass[i] = !aStored[i].bAttach ? 2 :
                    (aStored[i].pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) ? 1 : 0;
     }
-    for (iPass = 0; iPass < 3; iPass++)
+    for (i = 0; i < cStored; i++)
+    {
+        if (aPass[i] != 0)
+            continue;
+        RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);
+        if (!UserChangeDisplayTopology(&ustrName, &aStored[i].dm, flags, &lDisplay) || lDisplay == DISP_CHANGE_SUCCESSFUL)
+            continue;
+        aStored[i].bAttach = FALSE;
+        if (lJoined == DISP_CHANGE_SUCCESSFUL)
+            lJoined = lDisplay;
+    }
+    if (lJoined != DISP_CHANGE_SUCCESSFUL)
+    {
+        /* The others stay and close up for now, and what is stored for them still counts on the one that failed */
+        if (flags & (CDS_TEST | CDS_NORESET))
+            return lJoined;
+        flags &= ~CDS_UPDATEREGISTRY;
+        UserCloseStoredLayout(aStored, cStored);
+        for (i = 0; i < cStored; i++)
+            aPass[i] = aStored[i].bAttach ? 1 : 3;
+    }
+    for (iPass = 1; iPass < 3; iPass++)
     {
         for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && i < cStored; i++)
         {
@@ -2237,6 +2286,8 @@ UserApplyDisplayChanges(
                 lResult = lDisplay;
         }
     }
+    if (lJoined != DISP_CHANGE_SUCCESSFUL)
+        return lJoined;
     if (lResult == DISP_CHANGE_SUCCESSFUL)
         UserKeepMainDisplay(pgdMain, flags);
     return lResult;
@@ -2475,7 +2526,7 @@ UserSeparateNewDisplays(
         ASSERT(aStored[i].bAttach && (pdm->dmFields & DM_POSITION));
         for (j = 0; j < cStored; j++)
         {
-            if (j != i && aStored[j].bAttach && (j < i || !aStored[j].bNew) && (aStored[j].dm.dmFields & DM_POSITION) &&
+            if (aStored[j].bAttach && (j < i || !aStored[j].bNew) && (aStored[j].dm.dmFields & DM_POSITION) &&
                 aStored[j].dm.dmPosition.x == pdm->dmPosition.x && aStored[j].dm.dmPosition.y == pdm->dmPosition.y)
             {
                 pdm->dmFields &= ~DM_POSITION;
@@ -2546,12 +2597,17 @@ static VOID
 UserBeginDisplayJoin(
     _In_ DWORD flags)
 {
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    ULONG i;
+
     if (flags & CDS_TEST)
         return;
     ASSERT(UserIsEnteredExclusive());
     ASSERT(gpDisplayJoinThread == NULL || gpDisplayJoinThread == KeGetCurrentThread());
     if (gpDisplayJoinThread != NULL)
         return;
+    for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+        pGraphicsDevice->bEventTried = ReadAcquire(&pGraphicsDevice->lMonitorEvent) == MONITOR_EVENT_TRIED;
     InterlockedExchange(&gDisplayJoinEvents, 0);
     InterlockedExchangePointer((PVOID volatile *)&gpDisplayJoinThread, KeGetCurrentThread());
 }
@@ -2587,9 +2643,15 @@ UserEndDisplayJoin(VOID)
         InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
         bSwitchedOff = TRUE;
     }
+    /* What the join announced does not make an event new again, or a display that cannot join is tried without end */
+    for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        if (pGraphicsDevice->bEventTried)
+            InterlockedCompareExchange(&pGraphicsDevice->lMonitorEvent, MONITOR_EVENT_TRIED, MONITOR_EVENT_NEW);
+    }
     InterlockedExchangePointer((PVOID volatile *)&gpDisplayJoinThread, NULL);
-    /* Without a failed join, a change this one announced may let another display join */
-    if (InterlockedExchange(&gDisplayJoinEvents, 0) != 0 && !bSwitchedOff)
+    /* After a failed join, only a monitor that came meanwhile makes the displays try again */
+    if (InterlockedExchange(&gDisplayJoinEvents, 0) != 0 && (!bSwitchedOff || UserHasNewDetachedDisplay(TRUE)))
         UserQueueDisplayConfigurationUpdate();
 }
 
@@ -3922,8 +3984,6 @@ UserQueueDisplayConfigurationUpdate(VOID)
     UserQueueDisplayConfigurationWorker();
 }
 
-#define MONITOR_EVENT_NEW 1
-#define MONITOR_EVENT_TRIED 2
 
 /* An event that could not be applied is tried again at once, and after that with the next update; a newer event starts over */
 static
@@ -4140,7 +4200,7 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     EngpAnswerRemovalQueries();
 
     /* A display that appears or gets a monitor after the start extends the desktop unless its own join was all that changed */
-    if ((lUpdate & DISPLAY_UPDATE_EVENT) && gpmdev != NULL && UserHasNewDetachedDisplay())
+    if ((lUpdate & DISPLAY_UPDATE_EVENT) && gpmdev != NULL && UserHasNewDetachedDisplay(FALSE))
     {
         lResult = UserApplyStoredDisplaySettings(0, TRUE);
         if (lResult != DISP_CHANGE_SUCCESSFUL)

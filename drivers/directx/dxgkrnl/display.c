@@ -5817,9 +5817,12 @@ static NTSTATUS
 DxgkpSetSourceOnDesktop(
     _In_opt_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
-    _In_ BOOLEAN OnDesktop)
+    _Inout_ PULONG Buffer,
+    _In_ ULONG OutputLength,
+    _Inout_ PULONG BytesReturned)
 {
     DXGKARG_SETVIDPNSOURCEVISIBILITY Visibility;
+    BOOLEAN OnDesktop = *Buffer != 0;
     NTSTATUS Status = STATUS_DELETE_PENDING;
     LONG SourceBit, Before;
     ULARGE_INTEGER Size;
@@ -5842,6 +5845,11 @@ DxgkpSetSourceOnDesktop(
         }
         Before = OnDesktop ? InterlockedAnd(&Adapter->OffDesktopSourceMask, ~SourceBit)
                            : InterlockedOr(&Adapter->OffDesktopSourceMask, SourceBit);
+        if (OutputLength >= sizeof(ULONG))
+        {
+            *Buffer = (Before & SourceBit) == 0;
+            *BytesReturned = sizeof(ULONG);
+        }
         Rebuild = OnDesktop ? (Before & SourceBit) != 0 : ((Before & SourceBit) == 0 && Adapter->VidPnCommitted);
         if (OnDesktop || (Before & SourceBit) == 0)
             InterlockedExchange64(&Adapter->OffDesktopSourceSize[VidPnSourceId], (LONG64)Size.QuadPart);
@@ -6379,7 +6387,8 @@ DxgkpDisplayDispatch(
                      Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(ULONG))
                 Status = STATUS_BUFFER_TOO_SMALL;
             else
-                Status = DxgkpSetSourceOnDesktop(Adapter, 0, *(PULONG)Irp->AssociatedIrp.SystemBuffer != 0);
+                Status = DxgkpSetSourceOnDesktop(Adapter, 0, Irp->AssociatedIrp.SystemBuffer,
+                                                 Stack->Parameters.DeviceIoControl.OutputBufferLength, &BytesReturned);
             break;
 
         case IOCTL_VIDEO_MAP_VIDEO_MEMORY:
@@ -7419,7 +7428,13 @@ DxgkpSourceDisplayControl(
                 return STATUS_ACCESS_DENIED;
             if (Buffer == NULL || InputLength < sizeof(ULONG))
                 return STATUS_BUFFER_TOO_SMALL;
-            return DxgkpSetSourceOnDesktop(Adapter, Display->VidPnSourceId, *(PULONG)Buffer != 0);
+        {
+            ULONG Returned = 0;
+
+            Status = DxgkpSetSourceOnDesktop(Adapter, Display->VidPnSourceId, Buffer, OutputLength, &Returned);
+            *BytesReturned = Returned;
+            return Status;
+        }
 
         case IOCTL_VIDEO_ENUM_MONITOR_PDO:
             if (Buffer == NULL || OutputLength < sizeof(PVOID))

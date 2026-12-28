@@ -599,12 +599,14 @@ static void *OtherThread(void *Context)
 static VOID ChangeOnOtherThread(VOID)
 {
     pthread_t Thread;
+    int Created, Joined;
 
     Unlocked = NULL;
     Unlocks++;
     CheckNoOperation();
-    HOST_CHECK(pthread_create(&Thread, NULL, OtherThread, NULL) == 0);
-    HOST_CHECK(pthread_join(Thread, NULL) == 0);
+    Created = pthread_create(&Thread, NULL, OtherThread, NULL);
+    Joined = Created == 0 ? pthread_join(Thread, NULL) : 0;
+    HOST_CHECK(Created == 0 && Joined == 0);
     CheckNoOperation();
 }
 
