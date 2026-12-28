@@ -463,6 +463,8 @@ static const LENGTH_ENTRY s_length_entries[] =
     { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_EXPANDTABS,
       L"A\tBBBBBB\tCCCC", L"AAAAAAAAAAAAAAAAAAAAAAAA", 1, 13 },
     { __LINE__, DT_END_ELLIPSIS, L"AAAAAAAAAAAA\n", L"AAAAAAAAAAAAAAAAAAAAAAAA", 1, 13 },
+    { __LINE__, DT_LEFT, L"", L"AAAA", 1, 0 },
+    { __LINE__, DT_SINGLELINE | DT_CALCRECT, L"", L"AAAA", 1, 0 },
 };
 
 static void Test_LengthDrawn(void)
@@ -477,6 +479,7 @@ static void Test_LengthDrawn(void)
     SIZE siz;
     CHAR szTextA[] = "aaa\nbbb";
     CHAR szLongA[] = "AAAAAAAAAAAA";
+    CHAR szEmptyA[] = "";
     WCHAR szText[32];
     UINT i, ich;
     INT cch, ret;
@@ -520,6 +523,11 @@ static void Test_LengthDrawn(void)
     ret = DrawTextExA(hdc, szLongA, -1, &rc, DT_SINGLELINE | DT_END_ELLIPSIS, &dtp);
     ok(ret != 0, "DrawTextExA failed\n");
     ok(dtp.uiLengthDrawn == 4, "expected 4, got %u\n", dtp.uiLengthDrawn);
+
+    dtp.uiLengthDrawn = 0xDEAD;
+    ret = DrawTextExA(hdc, szEmptyA, -1, &rc, DT_LEFT, &dtp);
+    ok(ret != 0, "DrawTextExA failed\n");
+    ok(dtp.uiLengthDrawn == 0, "expected 0, got %u\n", dtp.uiLengthDrawn);
 
     ok(GetTextExtentPoint32W(hdc, L"aaa b", 5, &siz), "GetTextExtentPoint32W failed\n");
     lstrcpynW(szText, s_szSplit, _countof(szText));

@@ -1245,6 +1245,8 @@ INT WINAPI DrawTextExWorker( HDC hdc,
 #endif
         if (count == 0)
         {
+            if (dtp)
+                dtp->uiLengthDrawn = 0;
             if( flags & DT_CALCRECT)
             {
                 rect->right = rect->left;
