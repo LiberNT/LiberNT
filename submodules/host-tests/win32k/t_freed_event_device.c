@@ -94,6 +94,9 @@ NTSTATUS NTAPI IoGetDeviceObjectPointer(PUNICODE_STRING Name, ACCESS_MASK Access
 
 BOOLEAN WddmHandOverIsActive(VOID) { return FALSE; }
 
+static NTSTATUS QueryStatus;
+static ULONG QueryMonitor, QuerySize;
+
 /* The request and its buffer stand for the driver that answers it */
 PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOID In, ULONG InSize, PVOID Out, ULONG OutSize,
                                          BOOLEAN Internal, PKEVENT Event, PIO_STATUS_BLOCK Iosb)
@@ -101,6 +104,13 @@ PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOI
     static IRP Irp;
 
     HOST_CHECK(Device == &NewDeviceObject);
+    if (Code == IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR)
+    {
+        HOST_CHECK(OutSize == sizeof(ULONG));
+        *(PULONG)Out = QueryMonitor;
+        Iosb->Information = QuerySize;
+        return &Irp;
+    }
     if (Code == IOCTL_VIDEO_USE_DEVICE_IN_SESSION)
         ((PVIDEO_DEVICE_SESSION_STATUS)Out)->bSuccess = TRUE;
     else
@@ -109,7 +119,7 @@ PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOI
     return &Irp;
 }
 
-NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT Device, PIRP Irp) { return STATUS_SUCCESS; }
+NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT Device, PIRP Irp) { return QueryStatus; }
 
 PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag)
 {
@@ -147,6 +157,29 @@ static VOID CheckFreed(const char *Case)
         Changed += ((PUCHAR)Freed)[i] != FREED;
     HOST_CHECK_MSG(Changed == 0, "%s: %u bytes of the freed device changed", Case, Changed);
     Frees = 0;
+}
+
+/* A driver that does not know the query, or answers it with less, says nothing about the monitor */
+static VOID TestMonitorQuery(VOID)
+{
+    static const struct { NTSTATUS Status; ULONG Monitor, Size; BOOL Answers; } Cases[] =
+    {
+        { STATUS_SUCCESS, 1, sizeof(ULONG), TRUE },
+        { STATUS_SUCCESS, 0, sizeof(ULONG), TRUE },
+        { STATUS_SUCCESS, 0, 0, FALSE },
+        { STATUS_NOT_IMPLEMENTED, 0, sizeof(ULONG), FALSE },
+    };
+    static GRAPHICS_DEVICE Device;
+    ULONG i;
+
+    Device.DeviceObject = &NewDeviceObject;
+    for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
+    {
+        QueryStatus = Cases[i].Status;
+        QueryMonitor = Cases[i].Monitor;
+        QuerySize = Cases[i].Size;
+        HOST_CHECK_MSG(EngpAnswersMonitorQuery(&Device) == Cases[i].Answers, "monitor query %u: answered", i);
+    }
 }
 
 int main(void)
@@ -201,5 +234,6 @@ int main(void)
     HOST_CHECK(EngpRegisterGraphicsDevice(&Name, &Drivers, &Name) == NULL);
     Registering = FALSE;
     HOST_CHECK_MSG(Named != NULL && gpMonitorEventDevices == NULL, "a device that was not registered can still be named");
+    TestMonitorQuery();
     return HOST_CHECK_DONE();
 }

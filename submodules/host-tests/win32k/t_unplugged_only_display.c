@@ -41,6 +41,8 @@ static ULONG Present;
 static BOOL FailMove, Gone[DISPLAY_COUNT];
 static PDEVOBJ ParkedPdev;
 static ULONG RegistryKey;
+/* The settings of this display cannot be opened for writing */
+static ULONG LockedKey = DISPLAY_COUNT;
 
 /* One window on each display */
 static BOOL HasWindows;
@@ -95,6 +97,8 @@ NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Att
 {
     KeyDevice = Attributes->ObjectName->Buffer[0] - L'0';
     HOST_CHECK(KeyDevice < DISPLAY_COUNT);
+    if (KeyDevice == LockedKey)
+        return STATUS_ACCESS_DENIED;
     *Key = &RegistryKey;
     return STATUS_SUCCESS;
 }
@@ -468,6 +472,8 @@ static VOID StartDevices(ULONG Displays, ULONG OnDesktop)
     ForgetLayouts();
     Present = Displays;
     StartDesktop(OnDesktop);
+    GlobalPdev.gdiinfo.cPlanes = 1;
+    GlobalPdev.gdiinfo.cBitsPixel = 32;
     Devices[DISCONNECTED].DeviceObject = NULL;
     Devices[DISCONNECTED].StateFlags = 0;
     for (i = 0; i < DISPLAY_COUNT; i++)
@@ -1215,7 +1221,7 @@ static VOID TestMemoryFull(VOID)
     ULONG i, j, Held = 0;
 
     ForgetLayouts();
-    for (i = 0; i <= RTL_NUMBER_OF(gapDisplayLayouts); i++)
+    for (i = 0; i <= 2 * RTL_NUMBER_OF(gapDisplayLayouts); i++)
     {
         Layout = ExAllocatePoolZero(PagedPool, sizeof(*Layout), USERTAG_DISPLAYINFO);
         Layout->cDisplays = Layout->cOff = 1;
@@ -1223,18 +1229,605 @@ static VOID TestMemoryFull(VOID)
         _swprintf(Layout->aszOff[0], L"off%u", i);
         UserKeepDisplayLayout(Layout);
     }
-    for (i = 0; i <= RTL_NUMBER_OF(gapDisplayLayouts); i++)
+    for (i = 0; i <= 2 * RTL_NUMBER_OF(gapDisplayLayouts); i++)
     {
         WCHAR Name[CCHDEVICENAME / 2];
         BOOL Found = FALSE;
 
         _swprintf(Name, L"on%u", i);
         for (j = 0; j < RTL_NUMBER_OF(gapDisplayLayouts); j++)
-            Found |= gapDisplayLayouts[j] != NULL && UserLayoutHasDisplay(gapDisplayLayouts[j], Name);
-        HOST_CHECK_MSG(Found == (i != 0), "layout %u is %s", i, Found ? "kept" : "forgotten");
+            Found |= gapDisplayLayouts[j] != NULL && UserLayoutHasDisplay(gapDisplayLayouts[j], Name, FALSE);
+        HOST_CHECK_MSG(Found == (i > RTL_NUMBER_OF(gapDisplayLayouts)), "layout %u is %s", i, Found ? "kept" : "forgotten");
         Held += Found;
     }
     HOST_CHECK(Held == RTL_NUMBER_OF(gapDisplayLayouts));
+}
+
+/* A layout with the displays 'a' + i that are on the desktop and those that are off */
+static PUSER_DISPLAY_LAYOUT NewLayout(ULONG On, ULONG Off)
+{
+    PUSER_DISPLAY_LAYOUT Layout = ExAllocatePoolZero(PagedPool, sizeof(*Layout), USERTAG_DISPLAYINFO);
+    ULONG i;
+
+    for (i = 0; i < 8; i++)
+    {
+        if ((On >> i) & 1)
+            Layout->aDisplay[Layout->cDisplays++].szWinDeviceName[0] = (WCHAR)(L'a' + i);
+        if ((Off >> i) & 1)
+            Layout->aszOff[Layout->cOff++][0] = (WCHAR)(L'a' + i);
+    }
+    return Layout;
+}
+
+static BOOL HoldsLayout(PUSER_DISPLAY_LAYOUT Layout)
+{
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(gapDisplayLayouts) && gapDisplayLayouts[i] != Layout; i++);
+    return i < RTL_NUMBER_OF(gapDisplayLayouts);
+}
+
+/* Which of two layouts is kept */
+static VOID TestKeepLayout(VOID)
+{
+    static const struct { ULONG OldOn, OldOff, NewOn, NewOff; BOOL KeepsOld, KeepsNew; } Cases[] =
+    {
+        { 1, 2, 2, 1, TRUE, FALSE },    /* one display stands in for the other */
+        { 1, 2, 1, 2, TRUE, FALSE },
+        { 1, 2, 3, 0, FALSE, TRUE },    /* the user put both on */
+        { 3, 4, 1, 6, TRUE, FALSE },
+        { 1, 6, 3, 4, FALSE, TRUE },
+        { 3, 4, 3, 0, FALSE, TRUE },    /* the same ones on, while another is not connected */
+        { 3, 0, 3, 4, FALSE, TRUE },
+        { 3, 4, 3, 8, FALSE, TRUE },
+        { 1, 2, 1, 4, TRUE, TRUE },     /* one display beside different others */
+        { 3, 4, 5, 0, TRUE, TRUE },
+        { 3, 4, 5, 8, TRUE, TRUE },
+    };
+    PUSER_DISPLAY_LAYOUT Old, New;
+    ULONG i, Slot;
+
+    for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
+    {
+        for (Slot = 0; Slot < RTL_NUMBER_OF(gapDisplayLayouts); Slot += RTL_NUMBER_OF(gapDisplayLayouts) - 1)
+        {
+            ForgetLayouts();
+            gapDisplayLayouts[Slot] = Old = NewLayout(Cases[i].OldOn, Cases[i].OldOff);
+            New = NewLayout(Cases[i].NewOn, Cases[i].NewOff);
+            HOST_CHECK(Old != New);
+            UserKeepDisplayLayout(New);
+            HOST_CHECK_MSG(HoldsLayout(New) == Cases[i].KeepsNew, "layout case %u, slot %u: the new one", i, Slot);
+            HOST_CHECK_MSG(!Cases[i].KeepsOld || HoldsLayout(Old), "layout case %u, slot %u: the old one", i, Slot);
+            HOST_CHECK_MSG((gapDisplayLayouts[0] != NULL) + (gapDisplayLayouts[1] != NULL) + (gapDisplayLayouts[7] != NULL) ==
+                           Cases[i].KeepsOld + Cases[i].KeepsNew, "layout case %u, slot %u: how many", i, Slot);
+        }
+    }
+    ForgetLayouts();
+}
+
+/* What is remembered: the place of each display, the main one, and those that are off */
+static VOID TestRememberedLayout(VOID)
+{
+    const USER_DISPLAY_LAYOUT *Layout;
+
+    /* The only display can still have the place it had beside others */
+    StartOn(3, 2, TRUE);
+    GlobalPdev.pdmwDev->dmPosition.x = 1360;
+    GlobalPdev.pdmwDev->dmPosition.y = 765;
+    UserRememberDisplayLayout();
+    Layout = gapDisplayLayouts[0];
+    HOST_CHECK(Layout != NULL && Layout->cDisplays == 1 && Layout->cOff == 2 && Layout->iMain == 0);
+    HOST_CHECK(Layout->aDisplay[0].dm.dmPosition.x == 0 && Layout->aDisplay[0].dm.dmPosition.y == 0);
+    HOST_CHECK(wcscmp(Layout->aszOff[0], Devices[0].szWinDeviceName) == 0 && wcscmp(Layout->aszOff[1], Devices[2].szWinDeviceName) == 0);
+
+    /* Two of three, one below the other, and the second one is main */
+    StartOn(3, 3, TRUE);
+    DesktopDisplay(0)->pdmwDev->dmPosition.x = 100;
+    DesktopDisplay(0)->pdmwDev->dmPosition.y = -765;
+    DesktopDisplay(1)->pdmwDev->dmPosition.x = DesktopDisplay(1)->pdmwDev->dmPosition.y = 0;
+    EngpSetPrimaryGraphicsDevice(&Devices[1]);
+    UserRememberDisplayLayout();
+    Layout = gapDisplayLayouts[0];
+    HOST_CHECK(Layout != NULL && Layout->cDisplays == 2 && Layout->cOff == 1 && Layout->iMain == 1);
+    HOST_CHECK(Layout->aDisplay[0].dm.dmPosition.x == 100 && Layout->aDisplay[0].dm.dmPosition.y == -765);
+    HOST_CHECK(Layout->aDisplay[1].dm.dmPosition.x == 0 && Layout->aDisplay[1].dm.dmPosition.y == 0);
+    /* Both leave, and come back as they were */
+    Plug(4);
+    Check("both of them go", 4);
+    Plug(7);
+    Check("both of them are back", 3);
+    HOST_CHECK_MSG(Devices[1].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE, "the main display is another one");
+    HOST_CHECK(DesktopDisplay(0) != NULL && DesktopDisplay(0)->pdmwDev->dmPosition.x == 100 && DesktopDisplay(0)->pdmwDev->dmPosition.y == -765);
+
+    /* A display that is about to join: with it the layout is not what the user chose */
+    StartOn(3, 1, TRUE);
+    SavedAttach[2] = NOT_SAVED;
+    Devices[2].bLeftThisSession = FALSE;
+    HOST_CHECK(UserDetachedDisplayRejoins(&Devices[2]));
+    UserRememberDisplayLayout();
+    HOST_CHECK(gapDisplayLayouts[0] == NULL);
+
+    /* Nothing is off */
+    StartOn(1, 1, TRUE);
+    UserRememberDisplayLayout();
+    HOST_CHECK(gapDisplayLayouts[0] == NULL);
+
+    /* No memory, or a display without a device or a mode */
+    StartOn(2, 1, TRUE);
+    HostPoolFailAfter = 0;
+    UserRememberDisplayLayout();
+    HostPoolFailAfter = -1;
+    HOST_CHECK(gapDisplayLayouts[0] == NULL);
+    GlobalPdev.pGraphicsDevice = NULL;
+    UserRememberDisplayLayout();
+    HOST_CHECK(gapDisplayLayouts[0] == NULL);
+}
+
+/* A layout that is there stays where it is while the desktop is not on the console, or on its way back from another display */
+static VOID TestLayoutWaits(VOID)
+{
+    ULONG Case;
+
+    for (Case = 0; Case < 3; Case++)
+    {
+        StartOn(2, 2, TRUE);
+        UserRememberDisplayLayout();
+        gbConsoleSession = Case != 0;
+        gppdevDetached = Case == 1 ? &ParkedPdev : NULL;
+        HOST_CHECK_MSG(UserRestoreDisplayLayout() == (Case == 2), "layout during case %u", Case);
+        HOST_CHECK((gapDisplayLayouts[0] == NULL) == (Case == 2));
+        gbConsoleSession = TRUE;
+        gppdevDetached = NULL;
+        Check("nothing to bring back", 2);
+    }
+    /* Without memory it comes back at the next event */
+    StartOn(2, 2, TRUE);
+    Plug(1);
+    Lost[1] = FALSE;
+    HostPoolFailAfter = 0;
+    HOST_CHECK(UserRestoreDisplayLayout() && gapDisplayLayouts[0] != NULL);
+    HostPoolFailAfter = -1;
+    UserQueueDisplayConfigurationUpdate();
+    HOST_CHECK(RunPasses() <= 6);
+    Check("back once there is memory", 2);
+}
+
+/* When the desktop is on displays without a monitor, and one that is off can take it */
+static VOID TestUnpluggedAnswer(VOID)
+{
+    PMDEVOBJ Saved;
+
+    StartOn(3, 3, TRUE);
+    HOST_CHECK(!UserOnUnpluggedDisplays());
+    Lost[0] = TRUE;
+    HOST_CHECK(!UserOnUnpluggedDisplays());
+    Lost[1] = TRUE;
+    HOST_CHECK(UserOnUnpluggedDisplays());
+    gbConsoleSession = FALSE;
+    HOST_CHECK(!UserOnUnpluggedDisplays());
+    gbConsoleSession = TRUE;
+    gppdevDetached = &ParkedPdev;
+    HOST_CHECK(!UserOnUnpluggedDisplays());
+    gppdevDetached = NULL;
+    Saved = gpmdev;
+    gpmdev = NULL;
+    HOST_CHECK(!UserOnUnpluggedDisplays());
+    gpmdev = Saved;
+    Removed[1] = TRUE;
+    HOST_CHECK(!UserOnUnpluggedDisplays());
+    Removed[1] = FALSE;
+    Lost[2] = TRUE;
+    HOST_CHECK(!UserOnUnpluggedDisplays());
+    Lost[2] = FALSE;
+    /* One that joins by itself needs no help */
+    SavedAttach[2] = NOT_SAVED;
+    Devices[2].bLeftThisSession = FALSE;
+    HOST_CHECK(UserDetachedDisplayRejoins(&Devices[2]) && !UserOnUnpluggedDisplays());
+
+    StartOn(2, 2, TRUE);
+    Lost[1] = TRUE;
+    HOST_CHECK(UserOnUnpluggedDisplays());
+    NoMonitorAnswer[0] = TRUE;
+    Devices[0].dwMonCnt = 0;
+    HOST_CHECK(!UserOnUnpluggedDisplays());
+    NoMonitorAnswer[0] = FALSE;
+}
+
+/* The outputs of displays that stay off are switched off only while the desktop has a display of its own */
+static VOID TestUnusedOutputs(VOID)
+{
+    PMDEVOBJ Saved;
+    ULONG Case;
+
+    for (Case = 0; Case < 8; Case++)
+    {
+        StartOn(2, 2, TRUE);
+        SourceOn[0] = TRUE;
+        Devices[0].bSourceOff = FALSE;
+        SourceSwitches[0] = 0;
+        Saved = gpmdev;
+        gbConsoleSession = Case != 1;
+        gppdevDetached = Case == 2 ? &ParkedPdev : NULL;
+        if (Case == 3)
+            GlobalPdev.pGraphicsDevice = &Devices[DISCONNECTED];
+        Lost[1] = Case == 4;
+        Lost[0] = Case == 5;
+        if (Case == 6)
+        {
+            SavedAttach[0] = NOT_SAVED;
+            Devices[0].bLeftThisSession = FALSE;
+        }
+        if (Case == 7)
+            gpmdev = NULL;
+        UserSwitchOffUnusedOutputs();
+        gpmdev = Saved;
+        HOST_CHECK_MSG(SourceSwitches[0] == (Case == 0), "case %u: the unused output is switched %u times", Case, SourceSwitches[0]);
+        gbConsoleSession = TRUE;
+        gppdevDetached = NULL;
+    }
+}
+
+/* Whether the only display holds the desktop for one that is saved on */
+static VOID TestStandsIn(VOID)
+{
+    StartOn(2, 1, FALSE);
+    SavedAttach[0] = 0;
+    SavedAttach[1] = 1;
+    Devices[1].bLeftThisSession = FALSE;
+    gbDisplaysChosen = FALSE;
+    HOST_CHECK(UserDisplayStandsIn());
+    gbDisplaysChosen = TRUE;
+    HOST_CHECK(!UserDisplayStandsIn());
+    gbDisplaysChosen = FALSE;
+    Devices[1].bLeftThisSession = TRUE;
+    HOST_CHECK(!UserDisplayStandsIn());
+    Devices[1].bLeftThisSession = FALSE;
+    SavedAttach[0] = 1;
+    HOST_CHECK(!UserDisplayStandsIn());
+    SavedAttach[0] = 0;
+    SavedAttach[1] = 0;
+    HOST_CHECK(!UserDisplayStandsIn());
+
+    /* Two on the desktop, one of them saved off, and a third one saved on */
+    StartOn(3, 3, FALSE);
+    SavedAttach[0] = SavedAttach[1] = 0;
+    SavedAttach[2] = 1;
+    Devices[2].bLeftThisSession = FALSE;
+    gbDisplaysChosen = FALSE;
+    HOST_CHECK(!UserDisplayStandsIn());
+}
+
+/* The user goes back to the saved settings: the desktop leaves the display that was chosen for the session */
+static VOID TestSavedSettings(VOID)
+{
+    StartOn(2, 1, FALSE);
+    SavedAttach[0] = 0;
+    SavedAttach[1] = 1;
+    gbDisplaysChosen = TRUE;
+    HOST_CHECK(NtUserChangeDisplaySettings(NULL, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(RunPasses() <= 6);
+    Check("the saved settings", 2);
+}
+
+/* The settings of a display cannot be written, or the change fails: the caller hears about it and nothing else is saved */
+static VOID TestChoiceNotSaved(VOID)
+{
+    DISPLAYCONFIG_PATH_INFO Path;
+    LONG Result;
+
+    StartOn(3, 1, TRUE);
+    SavedAttach[1] = SavedAttach[2] = 1;
+    LockedKey = 1;
+    HOST_CHECK(NtUserSetDisplayConfig(0, NULL, 0, NULL, SDC_TOPOLOGY_INTERNAL | SDC_APPLY) == ERROR_GEN_FAILURE);
+    HOST_CHECK(SavedAttach[2] == 1);
+    LockedKey = DISPLAY_COUNT;
+    HOST_CHECK(RunPasses() <= 6);
+
+    RtlZeroMemory(&Path, sizeof(Path));
+    Path.flags = DISPLAYCONFIG_PATH_ACTIVE;
+    Path.sourceInfo.id = 1;
+    Path.sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    StartOn(2, 1, TRUE);
+    SavedAttach[0] = 1;
+    SavedAttach[1] = 1;
+    FailAttach = TRUE;
+    Result = UserSetSuppliedDisplayConfig(1, &Path, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_SAVE_TO_DATABASE);
+    FailAttach = FALSE;
+    HOST_CHECK(Result == ERROR_GEN_FAILURE && SavedAttach[0] == 1 && SavedAttach[1] == 1);
+    HOST_CHECK(RunPasses() <= 6);
+}
+
+/* A trial neither saves anything nor forgets what was remembered for these displays, and a change of the user does both.
+ * A display without a monitor is not saved as off */
+static VOID TestTrial(VOID)
+{
+    DISPLAYCONFIG_PATH_INFO Path;
+
+    RtlZeroMemory(&Path, sizeof(Path));
+    Path.flags = DISPLAYCONFIG_PATH_ACTIVE;
+    Path.sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    StartOn(3, 1, TRUE);
+    UserRememberDisplayLayout();
+    SavedAttach[1] = SavedAttach[2] = 1;
+    Lost[2] = TRUE;
+    gapDisplayLayouts[0]->cOff = 1;
+    HOST_CHECK(UserSetSuppliedDisplayConfig(1, &Path, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_VALIDATE | SDC_SAVE_TO_DATABASE) == ERROR_SUCCESS);
+    HOST_CHECK(gapDisplayLayouts[0] != NULL && SavedAttach[1] == 1 && SavedAttach[2] == 1);
+    HOST_CHECK(UserSetSuppliedDisplayConfig(1, &Path, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_SAVE_TO_DATABASE) == ERROR_SUCCESS);
+    HOST_CHECK(gapDisplayLayouts[0] == NULL && SavedAttach[0] == 1 && SavedAttach[1] == 0 && SavedAttach[2] == 1);
+    HOST_CHECK(RunPasses() <= 6);
+}
+
+/* The card of the only display goes. A display that joins by itself gets the desktop before one that was taken off, and one
+ * whose driver knows of no monitor only when nothing else is there */
+static VOID TestCardAndOthers(VOID)
+{
+    StartOn(3, 4, TRUE);
+    SavedAttach[1] = 1;
+    Devices[1].bLeftThisSession = FALSE;
+    ToggleDevice(2);
+    Check("the one that joins by itself takes over", 2);
+
+    StartOn(2, 2, TRUE);
+    NoMonitorAnswer[0] = TRUE;
+    Devices[0].dwMonCnt = 0;
+    ToggleDevice(1);
+    Check("only one without a known monitor is left", 1);
+    NoMonitorAnswer[0] = FALSE;
+}
+
+/* Two displays without a monitor cannot leave the desktop: it stays, and the next event tries again */
+static VOID TestCannotLeave(VOID)
+{
+    ULONG Changes;
+
+    StartOn(3, 6, TRUE);
+    FailDetach = TRUE;
+    Changes = Broadcasts;
+    Plug(1);
+    HOST_CHECK(gpmdev->cDev == 2 && Moves == 0 && Broadcasts == Changes);
+    HOST_CHECK(glUnpluggedWait == UNPLUGGED_WAIT_NONE);
+    FailDetach = FALSE;
+    UserQueueDisplayConfigurationUpdate();
+    HOST_CHECK(RunPasses() <= 6);
+    Check("they can leave now", 1);
+}
+
+/* The applications hear once about the desktop that moved, not about one that could not, and the wait is over after both */
+static VOID TestMoveAnnounced(VOID)
+{
+    ULONG Changes;
+
+    StartOn(2, 2, TRUE);
+    Lost[1] = TRUE;
+    FailMove = TRUE;
+    Changes = Messages;
+    glUnpluggedWait = UNPLUGGED_WAIT_OVER;
+    UserLeaveUnpluggedDisplays();
+    HOST_CHECK(Messages == Changes && glUnpluggedWait == UNPLUGGED_WAIT_NONE);
+    FailMove = FALSE;
+    glUnpluggedWait = UNPLUGGED_WAIT_OVER;
+    UserLeaveUnpluggedDisplays();
+    HOST_CHECK_MSG(Messages == Changes + 1, "%u messages for a move", Messages - Changes);
+    HOST_CHECK(glUnpluggedWait == UNPLUGGED_WAIT_NONE);
+    HOST_CHECK(RunPasses() <= 6);
+    Check("the desktop moved", 1);
+
+    StartOn(2, 2, TRUE);
+    HoldTimer = TRUE;
+    Plug(1);
+    HOST_CHECK(glUnpluggedWait == UNPLUGGED_WAIT_RUNS);
+    Plug(3);
+    HOST_CHECK_MSG(glUnpluggedWait == UNPLUGGED_WAIT_NONE, "the wait goes on though the monitor is back");
+    HoldTimer = FALSE;
+    HOST_CHECK(RunPasses() <= 6);
+}
+
+/* The user chooses while a layout comes back of which one display cannot join yet: it does not come back later */
+static VOID TestChoiceDuringPartialReturn(VOID)
+{
+    ULONG Count = ModeCounts[2];
+
+    StartOn(3, 6, TRUE);
+    Plug(1);
+    ModeCounts[2] = 0;
+    Unlocked = ChooseBothMeanwhile;
+    Plug(7);
+    HOST_CHECK(Unlocked == NULL);
+    ModeCounts[2] = Count;
+    HOST_CHECK(NtUserSetDisplayConfig(0, NULL, 0, NULL, SDC_TOPOLOGY_EXTEND | SDC_APPLY) == ERROR_SUCCESS);
+    UserQueueDisplayConfigurationUpdate();
+    HOST_CHECK(RunPasses() <= 6);
+    Check("the choice during the return", 7);
+}
+
+/* Before the first desktop there is nothing to forget and nothing to move */
+static VOID TestWithoutDesktop(VOID)
+{
+    PMDEVOBJ Saved;
+
+    StartOn(2, 2, TRUE);
+    UserRememberDisplayLayout();
+    Saved = gpmdev;
+    gpmdev = NULL;
+    UserForgetConnectedLayout();
+    HOST_CHECK(gapDisplayLayouts[0] != NULL);
+    UserFirstDesktopShown();
+    InterlockedExchange(&gUserDisplayDetachPending, 1);
+    UserQueueDisplayConfigurationUpdate();
+    co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK(gpmdev == NULL && Moves == 0);
+    gpmdev = Saved;
+}
+
+/* The user chooses something else while a layout comes back of which one display cannot join: it is not kept for later */
+static VOID ForgetMeanwhile(VOID)
+{
+    Unlocked = NULL;
+    UserForgetConnectedLayout();
+}
+
+static VOID TestPartialReturnForgotten(VOID)
+{
+    ULONG Count = ModeCounts[2], i, Forget;
+
+    for (Forget = 0; Forget < 2; Forget++)
+    {
+        StartOn(3, 6, TRUE);
+        Plug(1);
+        ModeCounts[2] = 0;
+        Lost[1] = Lost[2] = FALSE;
+        Unlocked = Forget ? ForgetMeanwhile : NULL;
+        HOST_CHECK(UserRestoreDisplayLayout() && Unlocked == NULL);
+        for (i = 0; i < RTL_NUMBER_OF(gapDisplayLayouts) && gapDisplayLayouts[i] == NULL; i++);
+        HOST_CHECK_MSG((i == RTL_NUMBER_OF(gapDisplayLayouts)) == Forget, "forgotten %u: a layout is %skept", Forget, i < RTL_NUMBER_OF(gapDisplayLayouts) ? "" : "not ");
+        ModeCounts[2] = Count;
+        UserQueueDisplayConfigurationUpdate();
+        HOST_CHECK(RunPasses() <= 6);
+    }
+}
+
+/* No display of the layout lists its modes yet: the desktop stays on the one that holds it */
+static VOID TestReturnWithoutModes(VOID)
+{
+    ULONG Counts[2] = { ModeCounts[1], ModeCounts[2] };
+
+    StartOn(3, 6, TRUE);
+    Plug(1);
+    ModeCounts[1] = ModeCounts[2] = 0;
+    Plug(7);
+    Check("none of them lists a mode", 1);
+    ModeCounts[1] = Counts[0];
+    ModeCounts[2] = Counts[1];
+    UserQueueDisplayConfigurationUpdate();
+    HOST_CHECK(RunPasses() <= 6);
+    Check("both list their modes", 6);
+}
+
+/* Another monitor on the output differs in its height only */
+static VOID TestOtherHeight(VOID)
+{
+    StartOn(2, 2, TRUE);
+    Plug(1);
+    Modes[1][0].dmPelsHeight = Modes[1][1].dmPelsHeight = 900;
+    Plug(3);
+    HOST_CHECK(DesktopDisplay(1) != NULL && DesktopDisplay(1)->pdmwDev->dmPelsHeight == 900);
+    Modes[1][0].dmPelsHeight = Modes[1][1].dmPelsHeight = 765;
+}
+
+/* Which display takes the desktop, before anything else joins it */
+static VOID TestWhoTakesOver(VOID)
+{
+    ULONG Case;
+
+    StartOn(3, 4, TRUE);
+    SavedAttach[1] = 1;
+    Devices[1].bLeftThisSession = FALSE;
+    HOST_CHECK(UserDetachedDisplayRejoins(&Devices[1]) && !UserDetachedDisplayRejoins(&Devices[0]));
+    HOST_CHECK(UserTakeDesktopToPresentDisplay(&GlobalPdev) && Moves == 1);
+    HOST_CHECK_MSG(GlobalPdev.pGraphicsDevice == &Devices[1], "the desktop goes to a display that was kept off");
+    HOST_CHECK(RunPasses() <= 6);
+
+    /* One without a known monitor is taken only when the device of the last one is gone */
+    for (Case = 0; Case < 2; Case++)
+    {
+        StartOn(2, 2, TRUE);
+        NoMonitorAnswer[0] = TRUE;
+        Devices[0].dwMonCnt = 0;
+        Lost[1] = TRUE;
+        Removed[1] = Case;
+        HOST_CHECK_MSG(UserTakeDesktopToPresentDisplay(&GlobalPdev) == (BOOL)Case, "an unknown monitor, removed %u", Case);
+        NoMonitorAnswer[0] = Removed[1] = FALSE;
+        HOST_CHECK(RunPasses() <= 6);
+    }
+}
+
+/* All displays without a monitor leave in one go */
+static VOID TestAllLeaveAtOnce(VOID)
+{
+    StartOn(3, 6, TRUE);
+    Lost[1] = Lost[2] = TRUE;
+    glUnpluggedWait = UNPLUGGED_WAIT_OVER;
+    UserLeaveUnpluggedDisplays();
+    HOST_CHECK_MSG(gpmdev->cDev == 1 && GlobalPdev.pGraphicsDevice == &Devices[0], "%u displays are left", gpmdev->cDev);
+    HOST_CHECK(RunPasses() <= 6);
+}
+
+/* A removal of one of several displays, or of none, says nothing about what the user chose */
+static VOID TestChoiceAndRemoval(VOID)
+{
+    ULONG Case;
+
+    for (Case = 0; Case < 3; Case++)
+    {
+        StartOn(2, Case == 0 ? 1 : 3, TRUE);
+        gbDisplaysChosen = TRUE;
+        Removed[1] = Case == 2;
+        InterlockedExchange(&gUserDisplayDetachPending, 1);
+        UserQueueDisplayConfigurationUpdate();
+        HOST_CHECK(RunPasses() <= 6);
+        HOST_CHECK_MSG(gbDisplaysChosen, "case %u: the choice is forgotten", Case);
+        Removed[1] = FALSE;
+        gbDisplaysChosen = FALSE;
+    }
+}
+
+/* A mirroring device is no display: it is not saved, not counted, and no choice for the displays */
+static VOID TestMirror(VOID)
+{
+    DISPLAYCONFIG_PATH_INFO Path;
+    ULONG Save;
+
+    for (Save = 0; Save < 2; Save++)
+    {
+        StartOn(3, 2, Save);
+        Devices[2].StateFlags |= DISPLAY_DEVICE_MIRRORING_DRIVER;
+        Plug(5);
+        Check("beside a mirroring device the display goes", 1);
+        Plug(7);
+        Check("beside a mirroring device the display is back", 2);
+        Devices[2].StateFlags &= ~DISPLAY_DEVICE_MIRRORING_DRIVER;
+    }
+    StartOn(2, 2, TRUE);
+    Devices[0].StateFlags |= DISPLAY_DEVICE_MIRRORING_DRIVER;
+    Lost[1] = TRUE;
+    HOST_CHECK_MSG(!UserOnUnpluggedDisplays(), "a mirroring device can take the desktop");
+    Devices[0].StateFlags &= ~DISPLAY_DEVICE_MIRRORING_DRIVER;
+
+    StartOn(3, 1, FALSE);
+    Devices[2].StateFlags |= DISPLAY_DEVICE_MIRRORING_DRIVER;
+    SavedAttach[0] = SavedAttach[1] = 0;
+    SavedAttach[2] = 1;
+    gbDisplaysChosen = FALSE;
+    UserForgetConnectedLayout();
+    HOST_CHECK(!gbDisplaysChosen);
+    RtlZeroMemory(&Path, sizeof(Path));
+    Path.flags = DISPLAYCONFIG_PATH_ACTIVE;
+    Path.sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    HOST_CHECK(UserSetSuppliedDisplayConfig(1, &Path, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_SAVE_TO_DATABASE) == ERROR_SUCCESS);
+    HOST_CHECK_MSG(SavedAttach[2] == 1, "a mirroring device was saved as off");
+    HOST_CHECK(RunPasses() <= 6);
+    Devices[2].StateFlags &= ~DISPLAY_DEVICE_MIRRORING_DRIVER;
+}
+
+/* What is off is saved as off without naming a display that is on, and only after a change that worked */
+static VOID TestSaveUnchanged(VOID)
+{
+    WCHAR aszOff[1][CCHDEVICENAME / 2];
+
+    StartOn(3, 1, TRUE);
+    SavedAttach[1] = SavedAttach[2] = 1;
+    RtlCopyMemory(aszOff[0], Devices[2].szWinDeviceName, sizeof(aszOff[0]));
+    HOST_CHECK(UserStoreUnchangedDisplays(NULL, aszOff, 1) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(SavedAttach[0] == 1 && SavedAttach[1] == 1 && SavedAttach[2] == 0);
+
+    StartOn(3, 1, TRUE);
+    SavedAttach[1] = SavedAttach[2] = 1;
+    FailMove = FailAttach = TRUE;
+    HOST_CHECK(NtUserSetDisplayConfig(0, NULL, 0, NULL, SDC_TOPOLOGY_EXTERNAL | SDC_APPLY) != ERROR_SUCCESS);
+    FailMove = FailAttach = FALSE;
+    HOST_CHECK_MSG(SavedAttach[0] == 1 && SavedAttach[1] == 1 && SavedAttach[2] == 1, "a change that failed is saved: %u %u %u", SavedAttach[0], SavedAttach[1], SavedAttach[2]);
+    HOST_CHECK(RunPasses() <= 6);
 }
 
 /* The PDEV of the main display has no device: nothing tells which outputs are in use */
@@ -1343,6 +1936,35 @@ int main(void)
     TestOtherOutput();
     TestMemoryFull();
     TestMainWithoutDevice();
+    TestKeepLayout();
+    TestRememberedLayout();
+    TestLayoutWaits();
+    TestUnpluggedAnswer();
+    TestUnusedOutputs();
+    TestStandsIn();
+    TestSavedSettings();
+    TestChoiceNotSaved();
+    TestTrial();
+    TestCardAndOthers();
+    TestCannotLeave();
+    TestMoveAnnounced();
+    TestChoiceDuringPartialReturn();
+    TestWithoutDesktop();
+    TestPartialReturnForgotten();
+    TestReturnWithoutModes();
+    TestOtherHeight();
+    TestWhoTakesOver();
+    TestAllLeaveAtOnce();
+    TestChoiceAndRemoval();
+    TestMirror();
+    TestSaveUnchanged();
     ForgetLayouts();
+    for (i = 0; i < DISPLAY_COUNT; i++)
+    {
+        if (Pdevs[i].pdmwDev != NULL)
+            ExFreePoolWithTag(Pdevs[i].pdmwDev, GDITAG_DEVMODE);
+    }
+    ExFreePoolWithTag(GlobalPdev.pdmwDev, GDITAG_DEVMODE);
+    HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%lu allocations, %lu frees", (ULONG)HostPoolAllocations, (ULONG)HostPoolFrees);
     return HOST_CHECK_DONE();
 }

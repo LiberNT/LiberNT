@@ -2591,7 +2591,8 @@ UserDisplayOfLayout(
 static BOOL
 UserLayoutHasDisplay(
     _In_ const USER_DISPLAY_LAYOUT *pLayout,
-    _In_ PCWSTR pszWinDeviceName)
+    _In_ PCWSTR pszWinDeviceName,
+    _In_ BOOL bOnDesktopOnly)
 {
     ULONG i;
 
@@ -2600,7 +2601,7 @@ UserLayoutHasDisplay(
         if (wcscmp(pLayout->aDisplay[i].szWinDeviceName, pszWinDeviceName) == 0)
             return TRUE;
     }
-    for (i = 0; i < pLayout->cOff; i++)
+    for (i = 0; !bOnDesktopOnly && i < pLayout->cOff; i++)
     {
         if (wcscmp(pLayout->aszOff[i], pszWinDeviceName) == 0)
             return TRUE;
@@ -2620,12 +2621,12 @@ UserSameLayoutDisplays(
         return FALSE;
     for (i = 0; i < pLayout->cDisplays; i++)
     {
-        if (!UserLayoutHasDisplay(pOther, pLayout->aDisplay[i].szWinDeviceName))
+        if (!UserLayoutHasDisplay(pOther, pLayout->aDisplay[i].szWinDeviceName, bOnDesktopOnly))
             return FALSE;
     }
     for (i = 0; !bOnDesktopOnly && i < pLayout->cOff; i++)
     {
-        if (!UserLayoutHasDisplay(pOther, pLayout->aszOff[i]))
+        if (!UserLayoutHasDisplay(pOther, pLayout->aszOff[i], FALSE))
             return FALSE;
     }
     return TRUE;
@@ -2650,7 +2651,7 @@ UserLayoutOfConnectedDisplays(
         {
             continue;
         }
-        if (!UserLayoutHasDisplay(pLayout, pGraphicsDevice->szWinDeviceName))
+        if (!UserLayoutHasDisplay(pLayout, pGraphicsDevice->szWinDeviceName, FALSE))
             return FALSE;
         cConnected++;
     }
@@ -3199,7 +3200,7 @@ UserRestoreDisplayLayout(VOID)
                 aStored[cStored++].pGraphicsDevice = pGraphicsDevice;
                 cChanges++;
             }
-            else if (UserLayoutHasDisplay(pLayout, pGraphicsDevice->szWinDeviceName))
+            else if (UserLayoutHasDisplay(pLayout, pGraphicsDevice->szWinDeviceName, FALSE))
             {
                 pGraphicsDevice->bLeftThisSession = TRUE;
             }

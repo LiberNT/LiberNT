@@ -32,7 +32,7 @@ static SERVERINFO ServerInfo;
 static DESKTOP InputDesktop;
 static USER_SESSION DisplaySession;
 static PVOID Cursor = &Cursor;
-static ULONG ModeSets, FailedModeSets, Broadcasts, RemovedReleases;
+static ULONG ModeSets, FailedModeSets, Broadcasts, RemovedReleases, Messages;
 static VOID (*Unlocked)(VOID);
 
 PMDEVOBJ gpmdev;
@@ -456,6 +456,7 @@ VOID FASTCALL UserForEachSessionDesktop(PUSER_SESSION Session, VOID (FASTCALL *C
 BOOL FASTCALL UserSendNotifyMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
     Broadcasts += Msg == WM_DISPLAYCHANGE;
+    Messages++;
     return TRUE;
 }
 PCURICON_OBJECT FASTCALL UserSetCursor(PCURICON_OBJECT New, BOOL ForceChange)
