@@ -1428,6 +1428,8 @@ struct _DXGKRNL_ADAPTER
     WORK_QUEUE_ITEM             TdrWorkItem;
     volatile LONG               TdrWorkQueued;
     ULONG                       TdrWorkFence;
+    ULONG                       TdrWorkCompletedFence;
+    LONG64                      TdrWorkCompletedPreemptions;
     ULONG                       TdrWorkPreemption;
     ULONG                       TdrWorkNode;
     ULONG                       TdrWorkEngine;
@@ -1443,6 +1445,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       TdrLastObservedNode;
     ULONG                       TdrLastObservedEngine;
     ULONG                       TdrLastObservedCompletedFence;
+    LONG64                      TdrLastObservedPreemptions;
     ULONG                       TdrStuckTicks;
     ULONGLONG                   TdrLastProgressTime100ns;
     volatile LONG               TdrTimerActive;

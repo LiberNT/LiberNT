@@ -58,6 +58,18 @@ VidSchQueryPriorityRequest(PDXGKRNL_ADAPTER CallAdapter, ULONG Node, ULONGLONG N
     return RequestExpired ? STATUS_IO_TIMEOUT : STATUS_PENDING;
 }
 
+ULONG
+VidSchTimeoutHead(PDXGKRNL_ADAPTER CallAdapter, ULONG Node, ULONG Fence)
+{
+    return Fence;
+}
+
+BOOLEAN
+VidSchExpirePreemption(PDXGKRNL_ADAPTER CallAdapter, ULONG Node, ULONG Request, ULONG Fence)
+{
+    return RequestExpired && Request == ActiveRequest && Fence == ActiveFence;
+}
+
 PDXGKRNL_DEVICE
 VidSchReferenceDeviceOfFence(PDXGKRNL_ADAPTER CallAdapter, ULONG NodeOrdinal, ULONG FenceId)
 {

@@ -33,12 +33,15 @@ static ULONG Generation;
 static BOOLEAN HardwareDone[8];
 static LONG Calls;
 static BOOLEAN FixedSubmission, SubmissionBusy;
-static BOOLEAN Immediate, FixedTarget, ReadyInSubmit;
+static BOOLEAN Immediate, PresentTarget, ReadyInSubmit;
 static ULONG DeferredKicks;
 static DXGKRNL_SUBMIT_DMA_BUFFER Tracker;
 static ULONG TrackerCommits, TrackerRetired, Monitored[8];
 
 static VOID Notify(ULONG Id, ULONG Preemption, BOOLEAN Drain);
+static NTSTATUS (*DuringWait)(VOID);
+static VOID (*SchedulerClassChange)(BOOLEAN Enter);
+static BOOLEAN PhysicalPresent;
 
 PDXGMMS2_ADAPTER_CONTEXT Dxgmms2ReferenceAdapterContext(DXGMMS2_ADAPTER_HANDLE Handle) { return (PDXGMMS2_ADAPTER_CONTEXT)Handle; }
 VOID Dxgmms2DereferenceAdapterContext(PDXGMMS2_ADAPTER_CONTEXT Object) { (void)Object; }
@@ -47,8 +50,20 @@ BOOLEAN DxgkAcquireKmdCall(PDXGKRNL_ADAPTER A) { HOST_CHECK(A == &Adapter); ++Ca
 BOOLEAN DxgkAcquireKmdCallForDispatch(PDXGKRNL_ADAPTER A) { return DxgkAcquireKmdCall(A); }
 VOID DxgkReleaseKmdCall(PDXGKRNL_ADAPTER A) { HOST_CHECK(A == &Adapter && Calls > 0); --Calls; }
 VOID DxgkQueueEngineKick(PDXGKRNL_ADAPTER A) { HOST_CHECK(A == &Adapter); ++DeferredKicks; }
-VOID DxgkEnterSchedulerClass(PDXGKRNL_ADAPTER A) { HOST_CHECK(A == &Adapter && !AtDdi); ++AtDdi; }
-VOID DxgkLeaveSchedulerClass(PDXGKRNL_ADAPTER A) { HOST_CHECK(A == &Adapter && AtDdi == 1); --AtDdi; }
+VOID DxgkEnterSchedulerClass(PDXGKRNL_ADAPTER A)
+{
+    HOST_CHECK(A == &Adapter && !AtDdi);
+    ++AtDdi;
+    if (SchedulerClassChange)
+        SchedulerClassChange(TRUE);
+}
+VOID DxgkLeaveSchedulerClass(PDXGKRNL_ADAPTER A)
+{
+    HOST_CHECK(A == &Adapter && AtDdi == 1);
+    if (SchedulerClassChange)
+        SchedulerClassChange(FALSE);
+    --AtDdi;
+}
 BOOLEAN DxgkCapsCoreInterfaceVersionAtLeast(ULONG Version, ULONG Level) { (void)Version; (void)Level; return TRUE; }
 BOOLEAN DxgkGpuVaRootPageTableNeedsUpdate(PDXGKRNL_ADAPTER A, PDXGKRNL_PROCESS P, PDXGKRNL_CONTEXT C) { (void)A; (void)P; (void)C; return FALSE; }
 NTSTATUS DxgkGpuVaSetRootPageTable(PDXGKRNL_ADAPTER A, PDXGKRNL_PROCESS P, PDXGKRNL_CONTEXT C) { (void)A; (void)P; (void)C; return STATUS_SUCCESS; }
@@ -57,7 +72,7 @@ VOID DxgkContextOrderScheduleReferenced(PDXGKRNL_CONTEXT C) { (void)C; }
 VOID NTAPI DxgkCommitTrackedDmaBuffer(PDXGKRNL_ADAPTER A, PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
 {
     HOST_CHECK(A == &Adapter && Entry == &Tracker && !TrackerCommits);
-    HOST_CHECK(Entry->FenceIdentityOwned && Entry->SubmissionFenceId == 3);
+    HOST_CHECK(Entry->FenceIdentityOwned && Entry->SubmissionFenceId == Request + 1);
     ++TrackerCommits;
 }
 VOID DxgkRetireCompletedDmaBuffers(PDXGKRNL_ADAPTER A)
@@ -181,6 +196,8 @@ static NTSTATUS APIENTRY Preempt(HANDLE Handle, const DXGKARG_PREEMPTCOMMAND *Ar
 static VOID OnReset(VOID);
 static NTSTATUS APIENTRY ResetEngine(HANDLE Handle, DXGKARG_RESETENGINE *Reset);
 
+static VOID EnableTimeline(VOID);
+
 static VOID StartNodes(ULONG Nodes)
 {
     DXGMMS2_PRIORITY_INTERFACE Extended = {0};
@@ -192,7 +209,7 @@ static VOID StartNodes(ULONG Nodes)
     RtlZeroMemory(&Tracker, sizeof(Tracker));
     RtlZeroMemory(Monitored, sizeof(Monitored));
     TrackerCommits = TrackerRetired = 0;
-    FixedTarget = FALSE;
+    PresentTarget = FALSE;
     DeferredKicks = 0;
     RtlZeroMemory(Devices, sizeof(Devices));
     RtlZeroMemory(Contexts, sizeof(Contexts));
@@ -282,22 +299,36 @@ static VOID Admit(ULONG Id, ULONG Owner, LONG Class)
     Packet->OwnerEngine = &Engines[0];
     InitializeListHead(&Packet->ActiveEngineEntry);
     Packet->UnboundFence = !FixedSubmission;
-    Packet->VirtualAddressing = TRUE;
-    Packet->DmaBufferGpuVa = Id;
-    Packet->SubmissionFenceId = DxgkAllocateSubmissionFenceId(&Adapter);
-    Packet->FenceIdentityReserved = TRUE;
-    if (Id == 3 && FixedTarget)
+    Packet->VirtualAddressing = !PhysicalPresent;
+    if (PhysicalPresent)
     {
-        Packet->UnboundFence = FALSE;
+        Packet->IsPresent = TRUE;
+        Packet->SubmitFlags = VIDSCH_SUBMITFLAG_PRESENT;
+    }
+    Packet->DmaBufferGpuVa = Id;
+    if (Id == 3 && PresentTarget)
+    {
+        EnableTimeline();
+        Packet->FencePending = 1;
         Packet->IsPresent = TRUE;
         Packet->Tracked = TRUE;
         Packet->SubmitFlags = VIDSCH_SUBMITFLAG_PRESENT;
         Packet->TrackerReservation = &Tracker;
         Tracker.Adapter = &Adapter;
-        Tracker.SubmissionFenceId = Packet->SubmissionFenceId;
+        Tracker.PresentPending = TRUE;
     }
-    HOST_CHECK(Dxgmms2TimelineReserveFence(&Provider.Timeline, Generation, 0, Packet->SubmissionFenceId));
+    else
+    {
+        Packet->SubmissionFenceId = DxgkAllocateSubmissionFenceId(&Adapter);
+        Packet->FenceIdentityReserved = TRUE;
+        HOST_CHECK(Dxgmms2TimelineReserveFence(&Provider.Timeline, Generation, 0, Packet->SubmissionFenceId));
+    }
     HOST_CHECK(VidSchpAdmitPacket(&Adapter, Packet, 0, &Fence) == STATUS_SUCCESS);
+    if (Packet->FencePending)
+    {
+        HOST_CHECK(Packet->FenceIdentityReserved && !Packet->SubmissionFenceId && !Tracker.SubmissionFenceId);
+        Packet->FencePending = 0;
+    }
 }
 
 static VOID Dispatch(ULONG Id)
@@ -349,14 +380,14 @@ static VOID Notify(ULONG Id, ULONG Preemption, BOOLEAN Drain)
     KeLowerIrql(OldIrql);
 }
 
-static VOID Begin(BOOLEAN Fixed)
+static VOID Begin(BOOLEAN Present)
 {
     Start();
     Admit(1, 1, D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL);
     Dispatch(1);
     Admit(2, 1, D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL);
     Dispatch(2);
-    FixedTarget = Fixed;
+    PresentTarget = Present;
     Admit(3, 3, D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME);
     HOST_CHECK(!VidSchIsContextOrderPacketDispatchable(&Packets[3]));
     HOST_CHECK(Request != 0 && Attempts == 1);
@@ -373,7 +404,7 @@ static VOID End(ULONG Count)
         HOST_CHECK(Packets[Index].ReferenceCount == 1);
         HOST_CHECK(!Packets[Index].ExecutionChargeStart);
     }
-    HOST_CHECK(TrackerCommits == FixedTarget && TrackerRetired == FixedTarget);
+    HOST_CHECK(TrackerCommits == PresentTarget && TrackerRetired == PresentTarget);
     HOST_CHECK(Provider.SchedulerCore.TotalPackets == 0);
     HOST_CHECK(Provider.Timeline.LiveIdentityCount == 0);
     HOST_CHECK(IsListEmpty(&Engines[0].ActivePacketList));
@@ -384,11 +415,11 @@ static VOID End(ULONG Count)
     HOST_CHECK(!Adapter.VidSchActiveCalls && !Calls && !AtDdi);
 }
 
-static VOID CheckReplay(ULONG Prefix, ULONG Order, BOOLEAN Fixed)
+static VOID CheckReplay(ULONG Prefix, ULONG Order, BOOLEAN Present)
 {
     ULONG Id;
 
-    Begin(Fixed);
+    Begin(Present);
     if (!Request)
         return;
     if (Prefix && Order < 2)
@@ -404,13 +435,13 @@ static VOID CheckReplay(ULONG Prefix, ULONG Order, BOOLEAN Fixed)
     HOST_CHECK(!DxgkIsSubmittedFenceIdentity(&Adapter, 0, 1));
     HOST_CHECK(!DxgkIsSubmittedFenceIdentity(&Adapter, 0, 2));
     Dispatch(3);
-    HOST_CHECK(Packets[3].SubmissionFenceId == 3);
+    HOST_CHECK(Request == 3 && Packets[3].SubmissionFenceId == 4);
     Notify(3, 0, TRUE);
     HOST_CHECK(Success[3] == 1);
     HOST_CHECK(Adapter.NodeWithdrawnThrough[0] == 0);
     {
         static DXGKVMM_ALLOCATION Allocation;
-        DXGKVMM_RETIRE_SNAPSHOT Snapshot = {0};
+        DXGKVMM_RETIRE_SNAPSHOT Snapshot = { .SubmittedEpoch = Adapter.SubmittedFenceIdentityEpoch };
 
         Snapshot.SubmittedFenceId[0] = 2;
         HOST_CHECK(DxgkpVidMmWaitForAllocationReferences(&Adapter, &Allocation, 0, &Snapshot) == (Prefix == 2 ? STATUS_SUCCESS : STATUS_IO_TIMEOUT));
@@ -461,7 +492,7 @@ static VOID CheckCancellation(BOOLEAN Target, BOOLEAN Before)
 static NTSTATUS MemoryWait(ULONG Submitted)
 {
     static DXGKVMM_ALLOCATION Allocation;
-    DXGKVMM_RETIRE_SNAPSHOT Snapshot = {0};
+    DXGKVMM_RETIRE_SNAPSHOT Snapshot = { .SubmittedEpoch = Adapter.SubmittedFenceIdentityEpoch };
 
     Snapshot.SubmittedFenceId[0] = Submitted;
     return DxgkpVidMmWaitForAllocationReferences(&Adapter, &Allocation, 0, &Snapshot);
@@ -887,6 +918,8 @@ static NTSTATUS NTAPI WaitForObject(PVOID Object, KWAIT_REASON Reason, KPROCESSO
     HOST_CHECK(References == 1 && !Resets && !Recoveries);
     HOST_CHECK(Engines[0].PendingPreemptionFenceId == (LONG)Request);
     ++Waits;
+    if (DuringWait)
+        return DuringWait();
     if (Newcomer)
     {
         ULONG Before = Attempts;
@@ -938,16 +971,17 @@ static NTSTATUS WaitForReply(PDXGKRNL_ADAPTER A, ULONG Node, ULONG Engine, ULONG
     }
     NTSTATUS Status = VidSchWaitForPreemption(A, Node, Engine, Fence, Delay);
     if (Response == Expired)
-    {
         HOST_CHECK(Status == STATUS_TIMEOUT);
-        Notify(0, Request, TRUE);
-        HOST_CHECK(!Engines[0].CompletedPreemptionFenceId);
-    }
     return Status;
 }
 
 static NTSTATUS ResetWhileRunning(PDXGKRNL_ADAPTER A, ULONG Node, BOOLEAN Deadline, PBOOLEAN Paging)
 {
+    if (Response == Expired)
+    {
+        Notify(0, Request, TRUE);
+        HOST_CHECK(!Engines[0].CompletedPreemptionFenceId);
+    }
     HOST_CHECK(!A->VidSchStopping);
     if (!A->VidSchStopping)
         return VidSchResetEngine(A, Node, Deadline, Paging);
@@ -982,6 +1016,16 @@ __typeof__(DxgkRetireCompletedDmaBuffers) AdapterRetireCompletedDmaBuffers;
 #define DxgkNotifySubmissionFenceTermination AdapterNotifySubmissionFenceTermination
 #include "drivers/directx/dxgkrnl/adapter.c"
 
+static VOID EnableTimeline(VOID)
+{
+    Adapter.Mms2Timeline.TimelineHandle = &Provider.Timeline;
+    Adapter.Mms2Timeline.Generation = Generation;
+    Adapter.Mms2Timeline.ReserveFence = Dxgmms2ReserveFence;
+    Adapter.Mms2Timeline.IsFencePublished = Dxgmms2IsFencePublished;
+    Adapter.SubmittedFenceIdentityEpoch = 1;
+    DxgkpPublishMms2TimelineCalls(&Adapter);
+}
+
 static VOID StartTimeout(ULONG Count)
 {
     Start();
@@ -993,10 +1037,7 @@ static VOID StartTimeout(ULONG Count)
     Adapter.TdrConfig.TdrDebugMode = DXGKP_TDR_DEBUG_RECOVER_NO_PROMPT;
     Adapter.TdrConfig.TdrLimitCount = 5;
     Adapter.TdrConfig.TdrLimitTime = 60;
-    Adapter.Mms2Timeline.TimelineHandle = &Provider.Timeline;
-    Adapter.Mms2Timeline.Generation = Generation;
-    Adapter.Mms2Timeline.IsFencePublished = Dxgmms2IsFencePublished;
-    DxgkpPublishMms2TimelineCalls(&Adapter);
+    EnableTimeline();
     KeInitializeMutex(&Adapter.Level3TransitionMutex, 0);
     KeInitializeSpinLock(&Adapter.TdrHistoryLock);
     KeInitializeSpinLock(&Adapter.SubmitDmaLock);
@@ -1004,6 +1045,7 @@ static VOID StartTimeout(ULONG Count)
     ExInitializeRundownProtection(&Adapter.RundownRef);
     ExInitializeWorkItem(&Adapter.TdrWorkItem, DxgkpTdrWorker, &Adapter);
     DxgkDeviceWorkCoreInitializeLedger(&Devices[1].WorkLedger, NULL);
+    DxgkDeviceWorkCoreInitializeLedger(&Devices[2].WorkLedger, NULL);
     Devices[1].ExecutionState = Devices[2].ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
     for (ULONG Id = 1; Id <= Count; ++Id)
     {
@@ -1139,6 +1181,7 @@ static VOID CheckTimeoutRace(ULONG Action)
 static VOID CheckCannotReplay(BOOLEAN Fixed)
 {
     StartTimeout(0);
+    Scheduler.PreemptionDisabled = Fixed;
     FixedSubmission = Fixed;
     Admit(1, 1, D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL);
     FixedSubmission = FALSE;
@@ -1151,6 +1194,8 @@ static VOID CheckCannotReplay(BOOLEAN Fixed)
     }
     Timeout();
     HOST_CHECK(!Attempts && !Waits);
+    HOST_CHECK(!Engines[0].PendingPreemptionFenceId && !Engines[0].PreemptionDdiState);
+    HOST_CHECK(!Engines[0].PriorityRequest && Adapter.TdrDetectedCount == 1);
     HOST_CHECK(Resets == 1 && Recoveries == 1);
     HOST_CHECK(Devices[1].ExecutionState == D3DKMT_DEVICEEXECUTION_HUNG);
     if (!Fixed)
@@ -1168,7 +1213,15 @@ static VOID CheckBusySubmission(VOID)
     HOST_CHECK(Devices[1].ExecutionState == D3DKMT_DEVICEEXECUTION_ACTIVE);
     if (Resets || Attempts)
         return;
-    Timeout();
+    Tick(KeQueryInterruptTime() + 1000000, 1);
+    HOST_CHECK(Adapter.TdrWorkQueued);
+    HOST_CHECK(Adapter.TdrWorkNode == 0 && Adapter.TdrWorkEngine == 0);
+    HOST_CHECK(Adapter.TdrWorkFence == Packets[1].SubmissionFenceId);
+    HOST_CHECK(!Adapter.TdrWorkPreemption);
+    HOST_CHECK(HostRunWorkItems() == 1);
+    HOST_CHECK(!References && !Adapter.TdrWorkQueued && !Adapter.TdrDdiTimerArmed);
+    if (!Attempts)
+        return;
     HOST_CHECK(!Resets && !Recoveries && Waits == 1 && Attempts == 1);
     if (Resets)
         return;
@@ -1257,6 +1310,7 @@ static VOID CheckCancelTail(VOID)
     End(3);
 }
 
+#ifndef DXGKRNL_TIMEOUT_TEST
 int main(void)
 {
     ULONG Prefix, Order;
@@ -1296,3 +1350,4 @@ int main(void)
         CheckTimeoutRace(Action);
     return HOST_CHECK_DONE();
 }
+#endif

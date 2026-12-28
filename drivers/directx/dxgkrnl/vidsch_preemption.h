@@ -108,6 +108,7 @@ VidSchpCheckPriority(_In_ PVIDSCH_ENGINE Engine)
         Engine->CompletedPreemptionEngineOrdinal = 0;
         InterlockedExchange(&Engine->CompletedPreemptionFenceId, 0);
         KeResetEvent(&Engine->PreemptionCompletedEvent);
+        Engine->PreserveFences = FALSE;
         Engine->PriorityRequest = Args.PreemptionFenceId;
         Engine->PriorityStart = KeQueryInterruptTime();
         InterlockedExchange(&Engine->PreemptionDdiState, 1);

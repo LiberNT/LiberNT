@@ -2717,7 +2717,7 @@ VidSchpProcessCompletion(
                         InterlockedIncrement64(&Owner->PacketsPreempted[Type]);
                         CountedOwner = TRUE;
                     }
-                    if (Engine->PriorityRequest)
+                    if (Engine->PriorityRequest && !Engine->PreserveFences)
                         VidSchpTrackWithdrawalLocked(Engine, Packet);
                 }
 #endif
@@ -5344,6 +5344,85 @@ VidSchFlipPresent(
  * Preemption, reset, and recovery
  * ====================================================================== */
 
+ULONG
+VidSchTimeoutHead(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONG Fence)
+{
+    PVIDSCH_CONTEXT Context;
+    ULONG Head = Fence;
+    KIRQL OldIrql;
+
+    ASSERT(Fence);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!VidSchpAcquireCall(Adapter))
+        return 0;
+    Context = Adapter->VidSchContext;
+    if (Context && Context->Initialized && Node < Context->EngineCount)
+    {
+        PVIDSCH_ENGINE Engine = &Context->Engines[Node];
+        PVIDSCH_DMA_PACKET First;
+        PLIST_ENTRY Entry;
+
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        First = VidSchpFirstActivePacketLocked(Engine);
+        if (First)
+        {
+            ASSERT(First->OwnerEngine == Engine);
+            ASSERT(First->SubmissionFenceId);
+            Head = 0;
+            for (Entry = Engine->ActivePacketList.Flink; Entry != &Engine->ActivePacketList; Entry = Entry->Flink)
+            {
+                PVIDSCH_DMA_PACKET Packet = CONTAINING_RECORD(Entry, VIDSCH_DMA_PACKET, ActiveEngineEntry);
+
+                ASSERT(Packet->OwnerEngine == Engine);
+                if (Packet->SubmissionFenceId == Fence)
+                {
+                    Head = First->SubmissionFenceId;
+                    break;
+                }
+            }
+        }
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+    }
+    VidSchpReleaseCall(Adapter);
+    return Head;
+}
+
+BOOLEAN
+VidSchExpirePreemption(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONG Request, _In_ ULONG Fence)
+{
+    PVIDSCH_CONTEXT Context;
+    BOOLEAN Expired = FALSE;
+    KIRQL OldIrql;
+
+    ASSERT(Request);
+    ASSERT(Node < DXGK_MAX_TRACKED_NODES);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!VidSchpAcquireCall(Adapter))
+        return FALSE;
+    Context = Adapter->VidSchContext;
+    if (Context && Context->Initialized && Node < Context->EngineCount)
+    {
+        PVIDSCH_ENGINE Engine = &Context->Engines[Node];
+        PVIDSCH_DMA_PACKET First;
+
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        First = VidSchpFirstActivePacketLocked(Engine);
+        if (Engine->PriorityRequest == Request && VidSchpReadState(Engine) == VidSchEnginePreempting &&
+            (First ? First->SubmissionFenceId : 0) == Fence &&
+            (!Fence || !VidSchpFenceReached(ReadULongAcquire(&Adapter->NodeLastCompletedFenceId[Node]), Fence)))
+        {
+            LONG Previous = InterlockedCompareExchange(&Engine->PreemptionDdiState, VIDSCH_PREEMPTION_EXPIRED, 2);
+
+            ASSERT((ULONG)ReadAcquire(&Engine->PendingPreemptionFenceId) == Request);
+            ASSERT(Previous == 1 || Previous == 2 || Previous == 3);
+            Expired = Previous == 2;
+        }
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+    }
+    VidSchpReleaseCall(Adapter);
+    return Expired;
+}
+
 NTSTATUS
 VidSchQueryPriorityRequest(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -5361,7 +5440,7 @@ VidSchQueryPriorityRequest(
     if (!VidSchpAcquireCall(Adapter))
         return STATUS_NOT_FOUND;
     Context = Adapter->VidSchContext;
-    if (Context && Context->BeginPreemption && Node < Context->EngineCount)
+    if (Context && Context->Initialized && Node < Context->EngineCount)
     {
         PVIDSCH_ENGINE Engine = &Context->Engines[Node];
 
@@ -5393,6 +5472,7 @@ VidSchpBeginPreemptionLocked(
     BOOLEAN Replay = FALSE;
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(!KeTestSpinLock(&Engine->QueueLock));
     if (WorkFence)
     {
         PVIDSCH_DMA_PACKET First = VidSchpFirstActivePacketLocked(Engine);
@@ -5405,16 +5485,17 @@ VidSchpBeginPreemptionLocked(
             return STATUS_PENDING;
         if (!First)
             return STATUS_NOT_SUPPORTED;
-        /* TODO: Support fixed and physical DMA replay and spare fence exhaustion instead of falling back to reset. */
-        Replay = !(First->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING);
+        /* TODO: Rebind published nonpaging fences on replay. */
+        Replay = Context->BeginPreemption != NULL;
         for (Entry = Engine->ActivePacketList.Flink; Entry != &Engine->ActivePacketList; Entry = Entry->Flink)
         {
             PVIDSCH_DMA_PACKET Packet = CONTAINING_RECORD(Entry, VIDSCH_DMA_PACKET, ActiveEngineEntry);
 
-            if (Replay && (!Packet->UnboundFence || VidSchpPacketClass((ULONGLONG)(ULONG_PTR)Packet) == MAXULONG))
-                return STATUS_NOT_SUPPORTED;
-            if (!Replay && !(Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING))
-                return STATUS_NOT_SUPPORTED;
+            if (!Packet->UnboundFence || VidSchpPacketClass((ULONGLONG)(ULONG_PTR)Packet) == MAXULONG)
+            {
+                Replay = FALSE;
+                break;
+            }
         }
     }
 
@@ -5423,17 +5504,17 @@ VidSchpBeginPreemptionLocked(
         PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched = VidSchpScheduler(Adapter);
         DXGMMS2_PREEMPTION_STATE State = {0};
 
-        if (!Sched || !Context->BeginPreemption)
+        if (!Sched)
             return STATUS_NOT_SUPPORTED;
         State.NodeOrdinal = Engine->SchedulerOrdinal;
         Args->PreemptionFenceId = Context->BeginPreemption(Sched->SchedulerHandle, &State, NULL);
-        if (!Args->PreemptionFenceId)
-            return STATUS_NOT_SUPPORTED;
-        ASSERT(!Engine->PriorityRequest);
-        Engine->PriorityRequest = Args->PreemptionFenceId;
-        Engine->PriorityStart = KeQueryInterruptTime();
+        ASSERT(!State.RetryTimeout || !State.FixedFences);
+        ASSERT(!Args->PreemptionFenceId || (!State.RetryTimeout && !State.FixedFences));
+        if (!Args->PreemptionFenceId && !State.FixedFences)
+            return State.RetryTimeout ? STATUS_PENDING : STATUS_NOT_SUPPORTED;
+        Replay = !State.FixedFences;
     }
-    else
+    if (!Replay)
     {
         Args->PreemptionFenceId = DxgkAllocateSubmissionFenceId(Adapter);
         if (!Args->PreemptionFenceId)
@@ -5441,8 +5522,15 @@ VidSchpBeginPreemptionLocked(
         if (!VidSchpTryTransitionEngine(Engine, VidSchEngineRunning, VidSchEnginePreempting))
         {
             Args->PreemptionFenceId = 0;
-            return STATUS_SUCCESS;
+            return WorkFence ? STATUS_PENDING : STATUS_SUCCESS;
         }
+    }
+    if (WorkFence)
+    {
+        ASSERT(!Engine->PriorityRequest);
+        Engine->PreserveFences = !Replay;
+        Engine->PriorityRequest = Args->PreemptionFenceId;
+        Engine->PriorityStart = KeQueryInterruptTime();
     }
     ASSERT(VidSchpReadState(Engine) == VidSchEnginePreempting);
     ASSERT(!ReadAcquire(&Engine->PendingPreemptionFenceId));
@@ -5634,22 +5722,6 @@ VidSchWaitForPreemption(
     }
     Timeout.QuadPart = -(LONGLONG)TimeoutMs * 10 * 1000;
     Status = KeWaitForSingleObject(&Engine->PreemptionCompletedEvent, Executive, KernelMode, FALSE, &Timeout);
-    if (Status == STATUS_TIMEOUT)
-    {
-        KIRQL OldIrql;
-        ULONGLONG Now = KeQueryInterruptTime();
-        ULONGLONG Delay = (ULONGLONG)Adapter->TdrConfig.TdrDelay * 10000000ULL;
-
-        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
-        if (Engine->PriorityRequest == PreemptionFenceId && VidSchpReadState(Engine) == VidSchEnginePreempting &&
-            Now >= Engine->PriorityStart && Now - Engine->PriorityStart >= Delay)
-        {
-            LONG Previous = InterlockedCompareExchange(&Engine->PreemptionDdiState, VIDSCH_PREEMPTION_EXPIRED, 2);
-
-            ASSERT(Previous == 1 || Previous == 2 || Previous == 3 || Previous == VIDSCH_PREEMPTION_EXPIRED);
-        }
-        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
-    }
     if (Status == STATUS_SUCCESS && ((ULONG)InterlockedCompareExchange(&Engine->CompletedPreemptionFenceId, 0, 0) != PreemptionFenceId || Engine->CompletedPreemptionEngineOrdinal != EngineOrdinal))
         Status = STATUS_DEVICE_PROTOCOL_ERROR;
     VidSchpReleaseCall(Adapter);
@@ -6452,7 +6524,7 @@ VidSchpResetEngine(
     if (NT_SUCCESS(Status))
     {
         KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
-        if (Engine->PriorityRequest)
+        if (Engine->PriorityRequest && !Engine->PreserveFences)
         {
             PLIST_ENTRY Entry;
 

@@ -35,7 +35,6 @@ typedef struct _DXGMMS2_SCHED_PACKET
     BOOLEAN    Claimed;         /* a dispatch claim is outstanding */
     BOOLEAN    Ready;
     BOOLEAN    FenceBound;
-    BOOLEAN    PriorityReady;
     BOOLEAN    PriorityTarget;
     ULONG      ReplayFenceId;
     NTSTATUS   ReplayCancelStatus;

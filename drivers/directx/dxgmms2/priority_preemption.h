@@ -25,6 +25,8 @@ struct _DXGMMS2_PREEMPTION_STATE
     BOOLEAN Completing;
     BOOLEAN ResetHeld;
     BOOLEAN Stopping;
+    BOOLEAN RetryTimeout;
+    BOOLEAN FixedFences;
 };
 
 static __inline ULONGLONG
@@ -80,7 +82,7 @@ Dxgmms2PriorityPreemptionTarget(
             ++Running;
             continue;
         }
-        if (Packet->FenceBound && (LastMovable || !Info->FixedTargetReady))
+        if (Packet->FenceBound)
         {
             Barrier = Packet->SubmissionFenceId;
             break;
