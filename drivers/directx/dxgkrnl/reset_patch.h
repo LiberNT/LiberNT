@@ -7,7 +7,7 @@
 
 #pragma once
 
-typedef struct _VIDSCH_REPLAY_PATCH
+typedef struct DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) _VIDSCH_REPLAY_PATCH
 {
     ULONG Fence;
     ULONG AllocationCount;
