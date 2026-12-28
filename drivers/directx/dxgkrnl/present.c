@@ -1277,6 +1277,35 @@ DxgkpEndScanoutRead(PKEVENT *Event)
 }
 
 VOID
+DxgkPresentSourceGivenUp(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    PDXGKRNL_PRESENT_QUEUE Queue;
+    PLIST_ENTRY Link;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    if (!DxgkpAcquirePresentQueues(Adapter))
+        return;
+    Queue = Adapter->PresentQueues;
+    if (Queue != NULL && VidPnSourceId < Adapter->PresentQueueCount)
+    {
+        Queue += VidPnSourceId;
+        KeWaitForSingleObject(&Queue->MmioPresentMutex, Executive, KernelMode, FALSE, NULL);
+        if (DxgkVidPnGetCompositorGeneration(Adapter, VidPnSourceId) == 0)
+        {
+            DxgkpEndScanoutRead(&Queue->PendingReleased);
+            DxgkpEndScanoutRead(&Queue->CurrentReleased);
+            for (Link = Queue->MmioUnconfirmedList.Flink; Link != &Queue->MmioUnconfirmedList; Link = Link->Flink)
+                DxgkpEndScanoutRead(&CONTAINING_RECORD(Link, DXGKP_UNCONFIRMED_FLIP, ListEntry)->Released);
+        }
+        KeReleaseMutex(&Queue->MmioPresentMutex, FALSE);
+    }
+    DxgkpReleasePresentQueues(Adapter);
+}
+
+VOID
 DxgkpReleasePresentEntry(
     _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
 {

@@ -517,6 +517,12 @@ Cleanup:
     }
     if (RetiredOwner != NULL)
     {
+        Count = DxgkReferenceStartedAdapters(Adapters, RTL_NUMBER_OF(Adapters));
+        for (Index = 0; Index < Count; ++Index)
+        {
+            if (RtlEqualMemory(&Adapters[Index]->AdapterLuid, &AdapterLuid, sizeof(LUID)))
+                DxgkPresentSourceGivenUp(Adapters[Index], Packet->VidPnSourceId);
+        }
         ObDereferenceObject(RetiredOwner->Process);
         ExFreePoolWithTag(RetiredOwner, TAG_DXGK_SOURCE_OWNER);
     }
