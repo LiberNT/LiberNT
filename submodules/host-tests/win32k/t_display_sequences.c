@@ -298,8 +298,6 @@ static VOID Settle(VOID)
     CHECK_STATE(Passes < 12, "%u updates", Passes);
 }
 
-static BOOL Alone;
-
 static VOID CheckState(VOID)
 {
     ULONG i, j, cMain = 0, cPrimary = 0, Usable = 0, On = 0;
@@ -324,7 +322,7 @@ static VOID CheckState(VOID)
     CHECK_STATE(cMain == 1, "%u main displays", cMain);
     CHECK_STATE(!(On & (1 << DISCONNECTED)) || gpmdev->cDev == 1, "the disconnected display is on a desktop of %u", gpmdev->cDev);
     if (!FailAll)
-        CHECK_STATE(Usable == 0 || (On & Usable) != 0 || Alone, "the desktop is on %#x, but only %#x can show it", On, Usable);
+        CHECK_STATE(Usable == 0 || (On & Usable) != 0, "the desktop is on %#x, but only %#x can show it", On, Usable);
     if ((On & Usable) != 0)
         CHECK_STATE((On & ~Usable) == 0 || FailAll, "displays %#x without a monitor stay beside %#x", On & ~Usable, On & Usable);
     MultiDisplayRect(gpmdev->dev[0].ppdev, &Rect[0]);
@@ -394,7 +392,6 @@ static VOID RunSequence(VOID)
     ULONG i, At = MeanwhileAt;
 
     Begin();
-    Alone = FALSE;
     for (i = 0; i < Length; i++)
     {
         if (i == MeanwhileIn && Meanwhile < EVENTS)
@@ -403,7 +400,6 @@ static VOID RunSequence(VOID)
             (VOID)UserSetDisplayTopology(Topologies[Sequence[i] - 6], TRUE, FALSE);
         else
             Hardware(Sequence[i]);
-        Alone |= Sequence[i] == 6 || Sequence[i] == 7;
         Settle();
         Unlocked = NULL;
         MeanwhileAt = At;

@@ -19,6 +19,8 @@ static VIDEO_MODE_INFORMATION DriverModes[DISPLAY_COUNT];
 static BOOL Lost[DISPLAY_COUNT], Removed[DISPLAY_COUNT], SourceOn[DISPLAY_COUNT], FailSwitch, FailAttach, FailDetach;
 /* Displays without saved settings, which join the desktop when they have a monitor */
 static BOOL Unarranged[DISPLAY_COUNT];
+/* A driver without the query for monitors */
+static BOOL NoMonitorAnswer[DISPLAY_COUNT];
 static ULONG SourceChanges[DISPLAY_COUNT], SourceSwitches[DISPLAY_COUNT];
 /* The driver announces a display change when a source starts or stops driving an output */
 static BOOL AnnounceSwitches;
@@ -112,6 +114,8 @@ static VOID StartDesktop(ULONG Displays)
         Devices[i].bLeftThisSession = FALSE;
         SourceOn[i] = i < Displays;
         Lost[i] = FALSE;
+        NoMonitorAnswer[i] = FALSE;
+        Devices[i].dwMonCnt = 0;
         Removed[i] = FALSE;
         SourceChanges[i] = SourceSwitches[i] = 0;
         Devices[i].bSourceOff = Devices[i].bSourceOnToJoin = Devices[i].bSourceLeftOn = Devices[i].bMonitorSeen = FALSE;
@@ -232,6 +236,8 @@ BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE pGraphicsDevice, PBOOL WasRemoved)
     return Gone || Lost[Index];
 }
 
+BOOL EngpAnswersMonitorQuery(PGRAPHICS_DEVICE pGraphicsDevice) { return !NoMonitorAnswer[IndexOfDevice(pGraphicsDevice)]; }
+
 BOOL EngpIsNewDisplay(PGRAPHICS_DEVICE pGraphicsDevice)
 {
     ULONG Index = IndexOfDevice(pGraphicsDevice);
@@ -256,6 +262,8 @@ VOID EngpSetPrimaryGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice)
     pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
 }
 NTSTATUS EngpUpdateGraphicsDeviceList(VOID) { return STATUS_SUCCESS; }
+/* Without a timer thread the wait for a monitor is over at once */
+UINT_PTR FASTCALL IntSetTimer(PWND Window, UINT_PTR Id, UINT Elapse, TIMERPROC Procedure, INT Type) { return 0; }
 VOID FASTCALL UserWakeDesktopThread(PUSER_SESSION Session) { }
 VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { RemovedReleases++; }
 VOID NTAPI EngpAnswerRemovalQueries(VOID) { }

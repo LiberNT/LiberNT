@@ -1299,6 +1299,15 @@ EngpIsNewDisplay(
     return ulMonitor != 0;
 }
 
+BOOL
+EngpAnswersMonitorQuery(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG ulMonitor;
+
+    return EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor);
+}
+
 static
 BOOL
 EngpHasNoMonitor(

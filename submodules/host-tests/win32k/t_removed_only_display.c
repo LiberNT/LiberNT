@@ -120,11 +120,25 @@ BOOL NTAPI PDEVOBJ_bReturnToDetachedDisplay(PPDEVOBJ ppdev)
 }
 VOID NTAPI PDEVOBJ_vReleaseDetachedDisplay(VOID) { gppdevDetached = NULL; }
 
+static VOID ForgetLayouts(VOID)
+{
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(gapDisplayLayouts); i++)
+    {
+        if (gapDisplayLayouts[i] != NULL)
+            ExFreePoolWithTag(gapDisplayLayouts[i], USERTAG_DISPLAYINFO);
+        gapDisplayLayouts[i] = NULL;
+    }
+    giNextDisplayLayout = 0;
+}
+
 /* The desktop is on one display; the sources of the others are on, so their devices list modes */
 static VOID StartOnOnly(ULONG Only)
 {
     ULONG i;
 
+    ForgetLayouts();
     StartDesktop(1);
     Devices[DISCONNECTED].DeviceObject = NULL;
     Devices[DISCONNECTED].szWinDeviceName[0] = 0;
@@ -825,5 +839,6 @@ int main(void)
     HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Balance, "a move leaks memory");
     for (i = 0; i < 4; i++)
         TestRemovedAfterTopology(2 + (i >> 1), i & 1);
+    ForgetLayouts();
     return HOST_CHECK_DONE();
 }

@@ -1046,6 +1046,16 @@ UserBeginDisplayJoin(
 static VOID
 UserEndDisplayJoin(VOID);
 
+static BOOL
+UserIsExternalDisplay(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PPDEVOBJ ppdev);
+
+static PDEVMODEW
+UserSelectExternalDisplayMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PPDEVOBJ ppdev);
+
 /* What EngDeviceIoControl returns for a request that the driver does not have */
 static BOOL
 UserIsUnknownRequest(
@@ -2544,11 +2554,15 @@ UserStoreUnarrangedDisplays(
     return cStored;
 }
 
-/* The layout a set of displays had when a monitor of it was unplugged */
+/* The layout a set of displays had when a monitor of it was unplugged; the ones that had a monitor and were kept off the
+ * desktop belong to the set too */
 typedef struct _USER_DISPLAY_LAYOUT
 {
     ULONG cDisplays;
     ULONG iMain;
+    BOOL bChosen;
+    ULONG cOff;
+    WCHAR aszOff[MULTI_LAYOUT_MAX_DISPLAYS][CCHDEVICENAME / 2];
     struct
     {
         WCHAR szWinDeviceName[CCHDEVICENAME / 2];
@@ -2558,6 +2572,9 @@ typedef struct _USER_DISPLAY_LAYOUT
 
 static PUSER_DISPLAY_LAYOUT gapDisplayLayouts[8];
 static ULONG giNextDisplayLayout;
+static ULONG gcDisplayChoices;
+/* Whether the displays in use are the user's choice, and not what was left when monitors went or at start */
+static BOOL gbDisplaysChosen;
 
 static ULONG
 UserDisplayOfLayout(
@@ -2571,17 +2588,175 @@ UserDisplayOfLayout(
     return i;
 }
 
+static BOOL
+UserLayoutHasDisplay(
+    _In_ const USER_DISPLAY_LAYOUT *pLayout,
+    _In_ PCWSTR pszWinDeviceName)
+{
+    ULONG i;
+
+    for (i = 0; i < pLayout->cDisplays; i++)
+    {
+        if (wcscmp(pLayout->aDisplay[i].szWinDeviceName, pszWinDeviceName) == 0)
+            return TRUE;
+    }
+    for (i = 0; i < pLayout->cOff; i++)
+    {
+        if (wcscmp(pLayout->aszOff[i], pszWinDeviceName) == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL
+UserSameLayoutDisplays(
+    _In_ const USER_DISPLAY_LAYOUT *pLayout,
+    _In_ const USER_DISPLAY_LAYOUT *pOther,
+    _In_ BOOL bOnDesktopOnly)
+{
+    ULONG i;
+
+    if (pLayout->cDisplays + (bOnDesktopOnly ? 0 : pLayout->cOff) != pOther->cDisplays + (bOnDesktopOnly ? 0 : pOther->cOff))
+        return FALSE;
+    for (i = 0; i < pLayout->cDisplays; i++)
+    {
+        if (!UserLayoutHasDisplay(pOther, pLayout->aDisplay[i].szWinDeviceName))
+            return FALSE;
+    }
+    for (i = 0; !bOnDesktopOnly && i < pLayout->cOff; i++)
+    {
+        if (!UserLayoutHasDisplay(pOther, pLayout->aszOff[i]))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* Whether the displays that have a monitor now are the ones of the layout */
+static BOOL
+UserLayoutOfConnectedDisplays(
+    _In_ const USER_DISPLAY_LAYOUT *pLayout)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    PPDEVOBJ ppdevMain;
+    ULONG i, cConnected = 0;
+
+    ASSERT(gpmdev != NULL);
+    ppdevMain = MultiPrimaryDisplay(gpmdev);
+    for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        if ((!(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) &&
+             !UserIsExternalDisplay(pGraphicsDevice, ppdevMain)) ||
+            EngpDisplayLostMonitor(pGraphicsDevice, NULL))
+        {
+            continue;
+        }
+        if (!UserLayoutHasDisplay(pLayout, pGraphicsDevice->szWinDeviceName))
+            return FALSE;
+        cConnected++;
+    }
+    return cConnected == pLayout->cDisplays + pLayout->cOff;
+}
+
+static VOID
+UserFreeDisplayLayout(
+    _In_ ULONG iSlot)
+{
+    ASSERT(iSlot < RTL_NUMBER_OF(gapDisplayLayouts));
+    ASSERT(gapDisplayLayouts[iSlot] != NULL);
+    ExFreePoolWithTag(gapDisplayLayouts[iSlot], USERTAG_DISPLAYINFO);
+    gapDisplayLayouts[iSlot] = NULL;
+}
+
+/* A display that was kept off can take the desktop when a monitor is known to be there */
+static BOOL
+UserDisplayHasMonitor(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    return !EngpDisplayLostMonitor(pGraphicsDevice, NULL) &&
+           (EngpAnswersMonitorQuery(pGraphicsDevice) || ReadULongAcquire(&pGraphicsDevice->dwMonCnt) != 0);
+}
+
+/* What the user chooses for the displays that are connected replaces what was remembered for them. While all that are saved
+ * on are away, it says nothing about them. */
+static VOID
+UserForgetConnectedLayout(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    PPDEVOBJ ppdevMain;
+    ULONG i, iSlot;
+
+    ASSERT(UserIsEnteredExclusive());
+    gcDisplayChoices++;
+    ppdevMain = gpmdev != NULL ? MultiPrimaryDisplay(gpmdev) : NULL;
+    for (i = 0; ppdevMain != NULL && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        if (((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+                 ? !EngpDisplayLostMonitor(pGraphicsDevice, NULL)
+                 : UserIsExternalDisplay(pGraphicsDevice, ppdevMain) && UserDisplayHasMonitor(pGraphicsDevice)) &&
+            !EngpIsSavedOffDesktop(pGraphicsDevice))
+        {
+            gbDisplaysChosen = TRUE;
+        }
+    }
+    for (iSlot = 0; gpmdev != NULL && iSlot < RTL_NUMBER_OF(gapDisplayLayouts); iSlot++)
+    {
+        if (gapDisplayLayouts[iSlot] != NULL && UserLayoutOfConnectedDisplays(gapDisplayLayouts[iSlot]))
+            UserFreeDisplayLayout(iSlot);
+    }
+}
+
+/* Takes the layout. One that is there for the same displays is still to come back when only one display is on the desktop,
+ * which then stands in for others; a new one of several displays replaces it */
+static VOID
+UserKeepDisplayLayout(
+    _In_ PUSER_DISPLAY_LAYOUT pLayout)
+{
+    const USER_DISPLAY_LAYOUT *pOld;
+    ULONG iSlot, iFree = RTL_NUMBER_OF(gapDisplayLayouts);
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(pLayout->cDisplays > 1 || pLayout->cOff != 0);
+    ASSERT(pLayout->iMain < pLayout->cDisplays);
+    for (iSlot = 0; iSlot < RTL_NUMBER_OF(gapDisplayLayouts); iSlot++)
+    {
+        pOld = gapDisplayLayouts[iSlot];
+        if (pOld != NULL && pLayout->cDisplays == 1 && UserSameLayoutDisplays(pLayout, pOld, FALSE))
+        {
+            ExFreePoolWithTag(pLayout, USERTAG_DISPLAYINFO);
+            return;
+        }
+    }
+    for (iSlot = 0; iSlot < RTL_NUMBER_OF(gapDisplayLayouts); iSlot++)
+    {
+        pOld = gapDisplayLayouts[iSlot];
+        if (pOld != NULL && (UserSameLayoutDisplays(pLayout, pOld, FALSE) ||
+                             (pLayout->cDisplays > 1 && UserSameLayoutDisplays(pLayout, pOld, TRUE))))
+        {
+            UserFreeDisplayLayout(iSlot);
+        }
+        if (gapDisplayLayouts[iSlot] == NULL && iFree == RTL_NUMBER_OF(gapDisplayLayouts))
+            iFree = iSlot;
+    }
+    if (iFree == RTL_NUMBER_OF(gapDisplayLayouts))
+    {
+        iFree = giNextDisplayLayout;
+        giNextDisplayLayout = (giNextDisplayLayout + 1) % RTL_NUMBER_OF(gapDisplayLayouts);
+        UserFreeDisplayLayout(iFree);
+    }
+    gapDisplayLayouts[iFree] = pLayout;
+}
+
 static VOID
 UserRememberDisplayLayout(VOID)
 {
-    PUSER_DISPLAY_LAYOUT pLayout, pOld;
+    PUSER_DISPLAY_LAYOUT pLayout;
     PGRAPHICS_DEVICE pGraphicsDevice;
     PPDEVOBJ ppdev, ppdevMain;
     RECTL rcl;
-    ULONG i, iSlot;
+    ULONG i;
 
     ASSERT(gpmdev != NULL);
-    ASSERT(gpmdev->cDev > 1);
+    ASSERT(gpmdev->cDev >= 1);
     ASSERT(gpmdev->cDev <= MULTI_LAYOUT_MAX_DISPLAYS);
     ppdevMain = MultiPrimaryDisplay(gpmdev);
     pLayout = ExAllocatePoolZero(PagedPool, sizeof(*pLayout), USERTAG_DISPLAYINFO);
@@ -2603,8 +2778,9 @@ UserRememberDisplayLayout(VOID)
         MultiDisplayRect(ppdev, &rcl);
         pLayout->aDisplay[i].dm.dmSize = sizeof(DEVMODEW);
         pLayout->aDisplay[i].dm.dmDriverExtra = 0;
-        pLayout->aDisplay[i].dm.dmPosition.x = rcl.left;
-        pLayout->aDisplay[i].dm.dmPosition.y = rcl.top;
+        /* The only display can still have the place it had beside others */
+        pLayout->aDisplay[i].dm.dmPosition.x = gpmdev->cDev == 1 ? 0 : rcl.left;
+        pLayout->aDisplay[i].dm.dmPosition.y = gpmdev->cDev == 1 ? 0 : rcl.top;
         pLayout->aDisplay[i].dm.dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
         if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
             ppdevMain = ppdev;
@@ -2613,29 +2789,24 @@ UserRememberDisplayLayout(VOID)
     for (i = 0; i < gpmdev->cDev && gpmdev->dev[i].ppdev != ppdevMain; i++);
     ASSERT(i < gpmdev->cDev);
     pLayout->iMain = i;
+    pLayout->bChosen = gbDisplaysChosen;
 
-    for (iSlot = 0; iSlot < RTL_NUMBER_OF(gapDisplayLayouts); iSlot++)
+    for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
     {
-        pOld = gapDisplayLayouts[iSlot];
-        for (i = 0; pOld != NULL && i < gpmdev->cDev; i++)
+        if (!UserIsExternalDisplay(pGraphicsDevice, ppdevMain) || EngpDisplayLostMonitor(pGraphicsDevice, NULL))
+            continue;
+        /* One that is about to join was not kept off, so nobody arranged this set of displays yet */
+        if (UserDetachedDisplayRejoins(pGraphicsDevice) || pLayout->cDisplays + pLayout->cOff == MULTI_LAYOUT_MAX_DISPLAYS)
         {
-            if (pOld->cDisplays != gpmdev->cDev ||
-                UserDisplayOfLayout(pOld, gpmdev->dev[i].ppdev->pGraphicsDevice) == pOld->cDisplays)
-            {
-                break;
-            }
-        }
-        if (pOld != NULL && i == gpmdev->cDev)
+            pLayout->cOff = 0;
             break;
+        }
+        RtlCopyMemory(pLayout->aszOff[pLayout->cOff++], pGraphicsDevice->szWinDeviceName, sizeof(pLayout->aszOff[0]));
     }
-    if (iSlot == RTL_NUMBER_OF(gapDisplayLayouts))
-    {
-        iSlot = giNextDisplayLayout;
-        giNextDisplayLayout = (giNextDisplayLayout + 1) % RTL_NUMBER_OF(gapDisplayLayouts);
-    }
-    if (gapDisplayLayouts[iSlot] != NULL)
-        ExFreePoolWithTag(gapDisplayLayouts[iSlot], USERTAG_DISPLAYINFO);
-    gapDisplayLayouts[iSlot] = pLayout;
+    if (pLayout->cDisplays == 1 && pLayout->cOff == 0)
+        ExFreePoolWithTag(pLayout, USERTAG_DISPLAYINFO);
+    else
+        UserKeepDisplayLayout(pLayout);
 }
 
 /* A display that just came back lists no modes until its source is on the desktop */
@@ -2872,6 +3043,32 @@ UserEnumArrangedDisplaySettings(
     return Status;
 }
 
+/* Whether the only display of the desktop is saved off it and holds it for one that is saved on, whose monitor is there now */
+static BOOL
+UserDisplayStandsIn(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    BOOL bSavedReturns = FALSE;
+    ULONG i;
+
+    ASSERT(gpmdev != NULL);
+    if (gbDisplaysChosen || gpmdev->cDev != 1 || gpmdev->ppdevGlobal->pGraphicsDevice == NULL ||
+        !EngpIsSavedOffDesktop(gpmdev->ppdevGlobal->pGraphicsDevice))
+    {
+        return FALSE;
+    }
+    for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+            continue;
+        /* The user chose this display for the session */
+        if (EngpIsKeptOffForSession(pGraphicsDevice))
+            return FALSE;
+        bSavedReturns |= UserDetachedDisplayRejoins(pGraphicsDevice) && !EngpIsNewDisplay(pGraphicsDevice);
+    }
+    return bSavedReturns;
+}
+
 /* Applies the stored settings of each display: a mode or position change, or a display joining the desktop */
 static LONG
 UserApplyStoredDisplaySettings(
@@ -2884,11 +3081,13 @@ UserApplyStoredDisplaySettings(
     PPDEVOBJ ppdev;
     LONG lResult;
     ULONG i, cStored = 0;
+    BOOL bMainLeaves;
 
     ASSERT(gpmdev != NULL);
     aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
     if (aStored == NULL)
         return DISP_CHANGE_FAILED;
+    bMainLeaves = !bKeepSessionDetach || UserDisplayStandsIn();
     UserBeginDisplayJoin(flags);
     for (i = 0; cStored < MULTI_LAYOUT_MAX_DISPLAYS && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
     {
@@ -2902,9 +3101,9 @@ UserApplyStoredDisplaySettings(
             PDEVOBJ_vRelease(ppdev);
         pStored->pGraphicsDevice = pGraphicsDevice;
         pStored->dm.dmSize = sizeof(pStored->dm);
-        /* A monitor that comes or goes never takes the main display off the desktop */
+        /* A monitor that comes or goes takes the main display off the desktop only when that one stands in for it */
         if (((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
-                 ? !bKeepSessionDetach && EngpIsSavedOffDesktop(pGraphicsDevice) : !EngpIsDisplayAttached(pGraphicsDevice)) ||
+                 ? bMainLeaves && EngpIsSavedOffDesktop(pGraphicsDevice) : !EngpIsDisplayAttached(pGraphicsDevice)) ||
             (bKeepSessionDetach && ppdev == NULL &&
              (EngpIsKeptOffForSession(pGraphicsDevice) || EngpDisplayLostMonitor(pGraphicsDevice, NULL))))
         {
@@ -2945,6 +3144,127 @@ UserApplyStoredDisplaySettings(
     lResult = UserApplyDisplaySettings(aStored, cStored, flags & ~CDS_UPDATEREGISTRY, pgdMain);
     ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
     return lResult;
+}
+
+/* A monitor that only changes its mode or its input goes and is back at once, and the desktop does not leave it for that */
+#define UNPLUGGED_DISPLAY_WAIT 500
+#define UNPLUGGED_WAIT_NONE 0
+#define UNPLUGGED_WAIT_RUNS 1
+#define UNPLUGGED_WAIT_OVER 2
+
+static volatile LONG glUnpluggedWait;
+static UINT_PTR gUnpluggedTimer;
+
+/* A layout that kept displays off comes back when the same displays are connected again, as Windows 11 does it: the ones it
+ * showed the desktop on join and take over from the ones that stood in for them. Returns FALSE when there is none. */
+static BOOL
+UserRestoreDisplayLayout(VOID)
+{
+    PUSER_DISPLAY_LAYOUT pLayout = NULL;
+    STORED_DISPLAY *aStored;
+    PGRAPHICS_DEVICE pGraphicsDevice, pgdMain = NULL;
+    PDEVMODEW pdm;
+    PPDEVOBJ ppdevMain;
+    ULONG i, iSlot, iDisplay, cChoices, cStored = 0, cChanges = 0;
+    LONG lResult = DISP_CHANGE_SUCCESSFUL;
+    BOOL bComplete = TRUE;
+
+    ASSERT(gpmdev != NULL);
+    /* While the desktop waits for its monitor, the displays that are left are not the set that counts */
+    if (!gbConsoleSession || gppdevDetached != NULL || ReadAcquire(&glUnpluggedWait) == UNPLUGGED_WAIT_RUNS)
+        return FALSE;
+    for (iSlot = 0; iSlot < RTL_NUMBER_OF(gapDisplayLayouts); iSlot++)
+    {
+        pLayout = gapDisplayLayouts[iSlot];
+        if (pLayout != NULL && pLayout->cOff != 0 && UserLayoutOfConnectedDisplays(pLayout))
+            break;
+    }
+    if (iSlot == RTL_NUMBER_OF(gapDisplayLayouts))
+        return FALSE;
+    aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
+    if (aStored == NULL)
+        return TRUE;
+
+    ppdevMain = MultiPrimaryDisplay(gpmdev);
+    UserBeginDisplayJoin(0);
+    for (i = 0; cStored < MULTI_LAYOUT_MAX_DISPLAYS && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        iDisplay = UserDisplayOfLayout(pLayout, pGraphicsDevice);
+        if (iDisplay == pLayout->cDisplays)
+        {
+            if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+            {
+                aStored[cStored].dm.dmSize = sizeof(aStored[cStored].dm);
+                aStored[cStored].dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+                aStored[cStored++].pGraphicsDevice = pGraphicsDevice;
+                cChanges++;
+            }
+            else if (UserLayoutHasDisplay(pLayout, pGraphicsDevice->szWinDeviceName))
+            {
+                pGraphicsDevice->bLeftThisSession = TRUE;
+            }
+            continue;
+        }
+        /* One that lists no modes joins the others later */
+        if (!(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
+        {
+            if (!UserListJoiningModes(pGraphicsDevice))
+            {
+                bComplete = FALSE;
+                continue;
+            }
+            cChanges++;
+        }
+        aStored[cStored].pGraphicsDevice = pGraphicsDevice;
+        aStored[cStored].bAttach = TRUE;
+        aStored[cStored].dm = pLayout->aDisplay[iDisplay].dm;
+        if (iDisplay == pLayout->iMain)
+            pgdMain = pGraphicsDevice;
+        cStored++;
+    }
+    for (i = 0; i < cStored; i++)
+    {
+        pGraphicsDevice = aStored[i].pGraphicsDevice;
+        if (!aStored[i].bAttach)
+            continue;
+        if (pgdMain == NULL)
+            pgdMain = pGraphicsDevice;
+        /* Another monitor on the same output may lack the mode */
+        if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || UserStoredDuplicate(aStored, cStored, i) ||
+            UserDeviceListsSize(pGraphicsDevice, aStored[i].dm.dmPelsWidth, aStored[i].dm.dmPelsHeight))
+        {
+            continue;
+        }
+        pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdevMain);
+        if (pdm != NULL)
+        {
+            aStored[i].dm.dmPelsWidth = pdm->dmPelsWidth;
+            aStored[i].dm.dmPelsHeight = pdm->dmPelsHeight;
+            aStored[i].dm.dmBitsPerPel = pdm->dmBitsPerPel;
+            aStored[i].dm.dmDisplayFrequency = pdm->dmDisplayFrequency;
+            ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
+        }
+    }
+
+    /* Showing the changed desktop gives up the user lock, and the user can choose another layout meanwhile */
+    ASSERT(gapDisplayLayouts[iSlot] == pLayout);
+    gapDisplayLayouts[iSlot] = NULL;
+    cChoices = gcDisplayChoices;
+    gbDisplaysChosen = pLayout->bChosen;
+    if (cChanges != 0 && pgdMain != NULL)
+        lResult = UserApplyDisplaySettings(aStored, cStored, 0, pgdMain);
+    UserEndDisplayJoin();
+    if ((!bComplete || lResult != DISP_CHANGE_SUCCESSFUL) && cChoices == gcDisplayChoices)
+    {
+        ERR("Could not bring back all of %lu displays: %ld\n", pLayout->cDisplays, lResult);
+        UserKeepDisplayLayout(pLayout);
+    }
+    else
+    {
+        ExFreePoolWithTag(pLayout, USERTAG_DISPLAYINFO);
+    }
+    ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
+    return TRUE;
 }
 
 static
@@ -4121,6 +4441,8 @@ UserSetSuppliedDisplayConfig(
     }
     if (lRet == ERROR_SUCCESS)
     {
+        if (!(flags & SDC_VALIDATE))
+            UserForgetConnectedLayout();
         lResult = UserApplyDisplaySettings(aStored, cStored, (flags & SDC_VALIDATE) ? CDS_TEST :
                                                              (flags & SDC_SAVE_TO_DATABASE) ? CDS_UPDATEREGISTRY : 0,
                                            pgdMain);
@@ -4220,7 +4542,11 @@ NtUserSetDisplayConfig(
     if (UserGetRemoteDisplayDevice())
         lRet = ERROR_SUCCESS;
     else
+    {
+        if (bStore)
+            UserForgetConnectedLayout();
         lRet = UserSetDisplayTopology(Topology, (flags & SDC_APPLY) != 0, bStore);
+    }
     UserLeave();
     return lRet;
 }
@@ -4402,6 +4728,7 @@ UserTakeDesktopToDisplay(
         ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
     if (bMoved)
     {
+        gbDisplaysChosen = FALSE;
         ASSERT(ppdev->pGraphicsDevice == pGraphicsDevice);
         EngpSetPrimaryGraphicsDevice(pGraphicsDevice);
         PDEVOBJ_vReleaseDetachedDisplay();
@@ -4409,24 +4736,26 @@ UserTakeDesktopToDisplay(
     return bMoved;
 }
 
-/* Prefers a display that would join the desktop by itself to one that was taken off or has no monitor */
+/* Prefers a display that would join the desktop by itself to one that was taken off, and takes one without a monitor only
+ * when the display that is left has no device any more */
 static BOOL
 UserTakeDesktopToPresentDisplay(
     _In_ PPDEVOBJ ppdev)
 {
     PGRAPHICS_DEVICE pGraphicsDevice;
-    BOOL bMoved = FALSE;
-    ULONG iPass, i;
+    BOOL bMoved = FALSE, bRejoins;
+    ULONG iPass, i, cPasses;
 
-    for (iPass = 0; !bMoved && iPass < 2; iPass++)
+    cPasses = EngpIsDisconnectedGraphicsDevice(ppdev->pGraphicsDevice) || EngpGraphicsDeviceRemoved(ppdev->pGraphicsDevice) ? 3 : 2;
+    for (iPass = 0; !bMoved && iPass < cPasses; iPass++)
     {
         for (i = 0; !bMoved && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
         {
-            if (!UserIsExternalDisplay(pGraphicsDevice, ppdev) || EngpGraphicsDeviceRemoved(pGraphicsDevice) ||
-                UserDetachedDisplayRejoins(pGraphicsDevice) != (iPass == 0))
-            {
+            if (!UserIsExternalDisplay(pGraphicsDevice, ppdev) || EngpGraphicsDeviceRemoved(pGraphicsDevice))
                 continue;
-            }
+            bRejoins = UserDetachedDisplayRejoins(pGraphicsDevice);
+            if (iPass != (bRejoins ? 0u : UserDisplayHasMonitor(pGraphicsDevice) ? 1u : 2u))
+                continue;
             UserBeginDisplayJoin(0);
             bMoved = UserTakeDesktopToDisplay(ppdev, pGraphicsDevice);
             UserEndDisplayJoin();
@@ -4541,6 +4870,104 @@ UserOnDisconnectedDisplay(VOID)
            EngpIsDisconnectedGraphicsDevice(gpmdev->ppdevGlobal->pGraphicsDevice);
 }
 
+/* Whether no display of the desktop has a monitor any more, but one that was kept off does. One that joins by itself needs
+ * no help */
+static BOOL
+UserOnUnpluggedDisplays(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    PPDEVOBJ ppdevMain;
+    BOOL bRemoved, bConnected = FALSE;
+    ULONG i;
+
+    if (gpmdev == NULL || !gbConsoleSession || gppdevDetached != NULL || UserOnDisconnectedDisplay())
+        return FALSE;
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        pGraphicsDevice = gpmdev->dev[i].ppdev->pGraphicsDevice;
+        if (pGraphicsDevice == NULL || !EngpDisplayLostMonitor(pGraphicsDevice, &bRemoved) || bRemoved)
+            return FALSE;
+    }
+    ppdevMain = MultiPrimaryDisplay(gpmdev);
+    for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        if (!UserIsExternalDisplay(pGraphicsDevice, ppdevMain) || EngpDisplayLostMonitor(pGraphicsDevice, NULL))
+            continue;
+        if (UserDetachedDisplayRejoins(pGraphicsDevice))
+            return FALSE;
+        bConnected |= UserDisplayHasMonitor(pGraphicsDevice);
+    }
+    return bConnected;
+}
+
+static VOID CALLBACK
+UserUnpluggedDisplayTimer(
+    _In_ HWND hwnd,
+    _In_ UINT uMsg,
+    _In_ UINT_PTR idEvent,
+    _In_ DWORD dwTime)
+{
+    UNREFERENCED_PARAMETER(hwnd);
+    UNREFERENCED_PARAMETER(uMsg);
+    UNREFERENCED_PARAMETER(idEvent);
+    UNREFERENCED_PARAMETER(dwTime);
+    if (InterlockedCompareExchange(&glUnpluggedWait, UNPLUGGED_WAIT_OVER, UNPLUGGED_WAIT_RUNS) == UNPLUGGED_WAIT_RUNS)
+        UserQueueDisplayConfigurationUpdate();
+}
+
+/* The desktop goes to a display that was kept off until the monitors it was on are back. With no other monitor it stays */
+static VOID
+UserLeaveUnpluggedDisplays(VOID)
+{
+    PPDEVOBJ ppdev;
+    WORD OrigBC;
+    BOOL bMoved;
+    ULONG i;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (!UserOnUnpluggedDisplays())
+    {
+        InterlockedExchange(&glUnpluggedWait, UNPLUGGED_WAIT_NONE);
+        return;
+    }
+    if (InterlockedCompareExchange(&glUnpluggedWait, UNPLUGGED_WAIT_RUNS, UNPLUGGED_WAIT_NONE) == UNPLUGGED_WAIT_NONE)
+    {
+        gUnpluggedTimer = IntSetTimer(NULL, gUnpluggedTimer, UNPLUGGED_DISPLAY_WAIT, UserUnpluggedDisplayTimer,
+                                      TMRF_RIT | TMRF_ONESHOT);
+    }
+    if (gUnpluggedTimer != 0 && ReadAcquire(&glUnpluggedWait) == UNPLUGGED_WAIT_RUNS)
+        return;
+    InterlockedExchange(&glUnpluggedWait, UNPLUGGED_WAIT_NONE);
+    UserRememberDisplayLayout();
+    for (i = 0; i < gpmdev->cDev; i++)
+        UserRememberDepartedWindows(gpmdev->dev[i].ppdev->pGraphicsDevice);
+    /* Taking a display off gives up the user lock, so a monitor can be back meanwhile */
+    while (UserOnUnpluggedDisplays())
+    {
+        if (gpmdev->cDev > 1)
+        {
+            ppdev = gpmdev->dev[gpmdev->cDev - 1].ppdev;
+            PDEVOBJ_vReference(ppdev);
+            bMoved = UserDetachDisplay(ppdev);
+            PDEVOBJ_vRelease(ppdev);
+            if (bMoved)
+                continue;
+            ERR("Could not take a display without a monitor off the desktop\n");
+            return;
+        }
+
+        OrigBC = gpsi->BitCount;
+        ppdev = EngpGetPDEV(NULL);
+        bMoved = UserTakeDesktopToPresentDisplay(ppdev);
+        PDEVOBJ_vRelease(ppdev);
+        if (bMoved)
+            UserNotifyDisplayChange(OrigBC, 0);
+        else
+            ERR("Could not move the desktop off a display without a monitor\n");
+        return;
+    }
+}
+
 VOID
 NTAPI
 co_UserProcessDisplayConfigurationUpdate(VOID)
@@ -4555,8 +4982,13 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     BOOL bEventDevice;
 
     /* A remote session returns to the display it parked; a removed display leaves with the update below */
-    if (InterlockedExchange(&gUserDisplayDetachPending, 0) != 0 && gppdevDetached != NULL)
-        (VOID)UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE);
+    if (InterlockedExchange(&gUserDisplayDetachPending, 0) != 0)
+    {
+        if (gpmdev != NULL && gpmdev->cDev == 1 && UserAllDisplaysRemoved())
+            gbDisplaysChosen = FALSE;
+        if (gppdevDetached != NULL)
+            (VOID)UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE);
+    }
 
     lUpdate = InterlockedExchange(&gUserDisplayConfigurationPending, 0);
     if (lUpdate == 0)
@@ -4572,7 +5004,10 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
         UserLeaveRemovedDisplays();
     EngpReleaseRemovedGraphicsDevices();
     if (lUpdate & DISPLAY_UPDATE_EVENT)
+    {
         UserLeaveDisconnectedDisplay();
+        UserLeaveUnpluggedDisplays();
+    }
     for (iDevNum = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, iDevNum)) != NULL; ++iDevNum)
     {
         lMonitorEvent = InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
@@ -4651,7 +5086,7 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
 
     /* A display that appears or gets a monitor after the start extends the desktop unless its own join was all that changed.
      * One that could not move without a monitor goes to its place now */
-    if ((lUpdate & DISPLAY_UPDATE_EVENT) && gpmdev != NULL && !UserOnDisconnectedDisplay() &&
+    if ((lUpdate & DISPLAY_UPDATE_EVENT) && gpmdev != NULL && !UserOnDisconnectedDisplay() && !UserRestoreDisplayLayout() &&
         (UserHasNewDetachedDisplay(FALSE) || (gbDisplayMoveFailed && gpmdev->cDev > 1)))
     {
         lResult = UserApplyStoredDisplaySettings(0, TRUE);
@@ -4789,7 +5224,11 @@ NtUserChangeDisplaySettings(
     else if (!(dwflags & CDS_NORESET) && GetW32ThreadInfo()->rpdesk != gpdeskInputDesktop)
         lRet = DISP_CHANGE_FAILED;
     else
+    {
+        if (!(dwflags & CDS_TEST))
+            UserForgetConnectedLayout();
         lRet = UserChangeDisplaySettings(pustrDevice, lpDevMode, dwflags, NULL);
+    }
 
     /* Release lock */
     UserLeave();
