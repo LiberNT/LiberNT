@@ -12,6 +12,7 @@ add_message_headers(ANSI FormatMessage.mc)
 list(APPEND SOURCE
     CheckForReadOnlyResource.c
     CommReadTimeout.c
+    ConsoleUnicodeInput.c
     DelayLoadFailureHook.c
     GetCurrentThreadStackLimits.c
     HeapGrowInPlace.c

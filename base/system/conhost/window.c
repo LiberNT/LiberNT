@@ -1746,7 +1746,17 @@ static void record_key_input( struct console *console, BOOL down, WPARAM wparam,
     if (wparam == VK_PACKET)
     {
         ir.Event.KeyEvent.wVirtualScanCode  = 0;
+#ifdef __LIBERNT__
+        {
+            MSG msg = { console->win, WM_KEYDOWN, wparam, lparam };
+
+            TranslateMessage( &msg );
+            if (PeekMessageW( &msg, console->win, WM_CHAR, WM_CHAR, PM_REMOVE ))
+                ir.Event.KeyEvent.uChar.UnicodeChar = msg.wParam;
+        }
+#else
         ir.Event.KeyEvent.uChar.UnicodeChar = HIWORD(lparam);
+#endif
         write_console_input( console, &ir, 1, TRUE );
         return;
     }
