@@ -75,17 +75,27 @@ Replacement(void)
 {
     DWM_FLIP_STATS Before, After;
     HWND Desktop = GetDesktopWindow();
+    UINT Held;
 
     Before = Observe();
+    /* The third frame needs the buffer on the screen, which returns only when DWM composes */
+    Held = Before.Scanout ? 2 : 8;
     if (RequireLatch) ok(Before.Scanout, "Missing initial grant\n");
     ok(SetPropW(Desktop, DWM_PROP_COMPOSITION_HOLD, ULongToHandle(GetTickCount() | 1)), "Cannot hold composition\n");
     for (UINT i = 0; i < 8; ++i)
     {
+        if (i == Held) RemovePropW(Desktop, DWM_PROP_COMPOSITION_HOLD);
         DrawInterval(0, 0);
         if (Credit) ok(WaitForSingleObject(Credit, 0) == WAIT_TIMEOUT, "Duplicate credit %u\n", i);
         After = Observe();
         ok(!After.Scanout && After.Latches == Before.Latches, "Zero interval armed flip %u\n", i);
-        if (Before.Scanout) ok(After.Presented == Before.Presented, "Composition advanced during hold %u\n", i);
+        if (Before.Scanout && i < Held)
+        {
+            /* Under a hold the flush returns at once, without one it waits until DWM has composed */
+            ok_hr(DwmFlush(), S_OK);
+            After = Observe();
+            ok(After.Presented == Before.Presented, "Composition advanced during hold %u\n", i);
+        }
     }
     RemovePropW(Desktop, DWM_PROP_COMPOSITION_HOLD);
     ok_hr(DwmFlush(), S_OK);
@@ -93,7 +103,7 @@ Replacement(void)
     ok(After.Presented > Before.Presented && After.Latches == Before.Latches, "Replacement was not composed\n");
     if (Before.Scanout)
     {
-        ok(After.Fallbacks == Before.Fallbacks + 1, "Expected one fallback\n");
+        ok(After.Fallbacks == Before.Fallbacks, "Zero interval offered to the display\n");
         ok(After.EventRevocations > Before.EventRevocations, "Scanout grant not withdrawn\n");
     }
     CheckPixel("replacement", Latest);
