@@ -185,8 +185,7 @@ static void Build(HWND dialog, EffectState *state)
         Place(dialog, L"STATIC", text, SS_LEFT | SS_NOPREFIX, IDC_LABEL_FIRST + i, 10, y + 2, 66, 10, instance);
         track = Place(dialog, TRACKBAR_CLASSW, text, TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, IDC_TRACK_FIRST + i, 76, y, 114,
                       14, instance);
-        SendMessageW(track, TBM_SETRANGEMIN, FALSE, slider.Low);
-        SendMessageW(track, TBM_SETRANGEMAX, FALSE, slider.High);
+        SendMessageW(track, TBM_SETRANGE, TRUE, MAKELPARAM(slider.Low, slider.High));
         SendMessageW(track, TBM_SETPAGESIZE, 0, Max(1, (slider.High - slider.Low) / 20));
         Place(dialog, L"EDIT", L"", ES_RIGHT | ES_AUTOHSCROLL | WS_TABSTOP, IDC_VALUE_FIRST + i, 194, y, 32, 13, instance);
         SendDlgItemMessageW(dialog, IDC_VALUE_FIRST + i, EM_SETLIMITTEXT, 8, 0);

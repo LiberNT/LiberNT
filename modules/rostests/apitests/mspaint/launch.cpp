@@ -9,6 +9,7 @@
 #include "resource.h"
 #include <apitest.h>
 #include <windows.h>
+#include <commctrl.h>
 #include <strsafe.h>
 
 using namespace Paint;
@@ -199,6 +200,44 @@ CheckPlaces(HWND Dialog, int Command)
 }
 
 static void
+CheckThumbs(HWND Dialog, int Command, const Slider *Sliders, int Count)
+{
+    DWORD Id = 0;
+    HANDLE Process;
+    RECT *Remote;
+
+    GetWindowThreadProcessId(Dialog, &Id);
+    Process = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ, FALSE, Id);
+    Remote = (RECT *)VirtualAllocEx(Process, NULL, sizeof(RECT), MEM_COMMIT, PAGE_READWRITE);
+    ok(Remote != NULL, "No memory in Paint, error %lu\n", GetLastError());
+    for (int i = 0; Remote && i < Count; i++)
+    {
+        HWND Track = GetDlgItem(Dialog, IDC_TRACK_FIRST + i);
+        RECT Thumb = { 0 }, Channel = { 0 };
+        int At, Half, Center, Place;
+        DWORD_PTR Result;
+
+        if (Sliders[i].Switch)
+            continue;
+        SendMessageTimeoutW(Track, WM_PAINT, 0, 0, SMTO_NORMAL, 10000, &Result);
+        SendMessageTimeoutW(Track, TBM_GETTHUMBRECT, 0, (LPARAM)Remote, SMTO_NORMAL, 10000, &Result);
+        ReadProcessMemory(Process, Remote, &Thumb, sizeof(Thumb), NULL);
+        SendMessageTimeoutW(Track, TBM_GETCHANNELRECT, 0, (LPARAM)Remote, SMTO_NORMAL, 10000, &Result);
+        ReadProcessMemory(Process, Remote, &Channel, sizeof(Channel), NULL);
+        At = (int)SendMessageW(Track, TBM_GETPOS, 0, 0);
+        Half = (int)(Thumb.right - Thumb.left) / 2;
+        Center = (int)Thumb.left + Half;
+        Place = (int)Channel.left + Half + MulDiv(Channel.right - Channel.left - 2 * Half, At - Sliders[i].Low,
+                                             Sliders[i].High - Sliders[i].Low);
+        ok(Half > 0 && abs(Center - Place) <= Half, "Command %d: slider %d at %d is drawn at %d, not %d\n",
+           Command, i, At, Center, Place);
+    }
+    if (Remote)
+        VirtualFreeEx(Process, Remote, 0, MEM_RELEASE);
+    CloseHandle(Process);
+}
+
+static void
 ShowSet(HWND Dialog, int Set)
 {
     HWND Sets = GetDlgItem(Dialog, IDC_SET);
@@ -220,12 +259,13 @@ TestDialogs(HWND Main, DWORD Thread)
     SendMessageTimeoutW(Main, WM_COMMAND, CMD_SELECT_ALL, 0, SMTO_NORMAL, 10000, &Result);
     for (int Kind = 1; Kind < (int)Effect::Count; Kind++)
     {
-        int Command = CMD_EFFECT_FIRST + Kind;
-        if (!SlidersOf((Effect)Kind, &Sliders))
+        int Command = CMD_EFFECT_FIRST + Kind, Count = SlidersOf((Effect)Kind, &Sliders);
+        if (!Count)
             continue;
         if (!(Dialog = OpenDialog(Main, Thread, Command, &Finished)))
             return;
         CheckPlaces(Dialog, Command);
+        CheckThumbs(Dialog, Command, Sliders, Count);
         if (!EndDialogWith(Dialog, IDCANCEL, &Finished))
         {
             ok(0, "The dialog of command %d does not end\n", Command);
