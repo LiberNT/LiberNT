@@ -1550,7 +1550,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
                 break;
             }
             D3DKMT_HANDLE allocation = 0;
-            hr = created[i]->Initialize(plan, NULL, display ? &allocation : NULL);
+            hr = created[i]->Initialize(plan, NULL, display ? &allocation : NULL, mode.VidPnSourceId);
             primary = allocation != 0;
             if (display) set.Allocations[n] = allocation;
             if (FAILED(hr) || (display && !primary)) break;

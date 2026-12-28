@@ -127,8 +127,8 @@ static void TestAllocations(void)
     D3DDDI_ALLOCATIONINFO2 Info = {0};
     Info.hAllocation = 5;
     Info.Flags.Primary = 1;
-    Native12BeginDisplay(&List, &A, &A);
-    Native12BeginDisplay(&List, &B, &B);
+    Native12BeginDisplay(&List, &A, &A, 1);
+    Native12BeginDisplay(&List, &B, &B, 2);
     Native12RecordDisplay(&List, &Info, 1, &Info);
     CHECK(!A.Received && !B.Received);
     Native12RecordDisplay(&List, &A, 1, &Info);
@@ -140,24 +140,50 @@ static void TestAllocations(void)
     Native12RecordDisplay(&List, &B, 1, &Info);
     CHECK(!Native12EndDisplay(&List, &B));
     Info.Flags.Stereo = 0;
-    Native12BeginDisplay(&List, &A, &A);
+    Native12BeginDisplay(&List, &A, &A, 1);
     Native12RecordDisplay(&List, &A, 2, &Info);
     CHECK(!Native12EndDisplay(&List, &A));
     Info.VidPnSourceId = 1;
-    Native12BeginDisplay(&List, &A, &A);
+    Native12BeginDisplay(&List, &A, &A, 1);
     Native12RecordDisplay(&List, &A, 1, &Info);
     CHECK(Native12EndDisplay(&List, &A) == Info.hAllocation);
     Info.VidPnSourceId = 0;
-    Native12BeginDisplay(&List, &A, &A);
+    Native12BeginDisplay(&List, &A, &A, 1);
     Native12RecordDisplay(&List, &A, 1, &Info);
     Native12RecordDisplay(&List, &A, 1, &Info);
     CHECK(!Native12EndDisplay(&List, &A));
-    Native12BeginDisplay(&List, &A, &A);
+    Native12BeginDisplay(&List, &A, &A, 1);
     CHECK(!Native12EndDisplay(&List, &A));
-    Native12BeginDisplay(&List, &A, &A);
+    Native12BeginDisplay(&List, &A, &A, 1);
     Info.hAllocation = 0;
     Native12RecordDisplay(&List, &A, 1, &Info);
     CHECK(!Native12EndDisplay(&List, &A));
+    CHECK(!List.Head && !Held);
+}
+
+/* A driver that names no screen gets the one the buffer is asked for; one that names a screen keeps it */
+static void TestScreens(void)
+{
+    NATIVE12_DISPLAY_LIST List = {0};
+    NATIVE12_DISPLAY_REQUEST A, B;
+    D3DDDI_ALLOCATIONINFO2 Info[3] = {{0}};
+    Info[0].Flags.Primary = Info[1].Flags.Primary = 1;
+    Info[0].VidPnSourceId = Info[2].VidPnSourceId = D3DDDI_ID_UNINITIALIZED;
+    Info[1].VidPnSourceId = 3;
+    Native12BeginDisplay(&List, &A, &A, 1);
+    Native12BeginDisplay(&List, &B, &B, 2);
+    Native12NameDisplay(&List, &List, ARRAYSIZE(Info), Info);
+    CHECK(Info[0].VidPnSourceId == D3DDDI_ID_UNINITIALIZED);
+    Native12NameDisplay(&List, &A, ARRAYSIZE(Info), Info);
+    CHECK(Info[0].VidPnSourceId == 1);
+    CHECK(Info[1].VidPnSourceId == 3);
+    CHECK(Info[2].VidPnSourceId == D3DDDI_ID_UNINITIALIZED);
+    Info[0].VidPnSourceId = D3DDDI_ID_UNINITIALIZED;
+    Native12NameDisplay(&List, &B, 1, Info);
+    CHECK(Info[0].VidPnSourceId == 2);
+    Native12NameDisplay(&List, &B, 0, NULL);
+    Native12EndDisplay(&List, &A);
+    Native12EndDisplay(&List, &B);
     CHECK(!List.Head && !Held);
 }
 
@@ -434,6 +460,7 @@ int main(void)
 {
     TestPublication();
     TestAllocations();
+    TestScreens();
     TestMode();
     Chain.BufferCount = 3;
     Chain.Width = 1920;
