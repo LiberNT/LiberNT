@@ -944,6 +944,79 @@ BOOLEAN DxgkpBootLogHoldsDisplay(VOID) { return TRUE; }
 
 static DXGK_CHILD_PDO_EXTENSION Child[OUTPUTS];
 
+/* The saved orders: a version, then 8 orders of a count and 16 outputs */
+#define ORDER_ULONGS 17
+static struct { ULONG Data[1 + 8 * ORDER_ULONGS]; ULONG Size, Type, Writes; BOOLEAN FailRead, FailWrite, FailOpen; } Registry;
+static WCHAR AdapterKey[] = L"\\Registry\\Machine\\Adapter";
+static BOOLEAN HasRegistry;
+static ULONG OpenKeys;
+static ACCESS_MASK KeyAccess;
+
+static VOID
+CheckValueName(PUNICODE_STRING Name)
+{
+    UNICODE_STRING Expected;
+
+    RtlInitUnicodeString(&Expected, L"OutputOrders");
+    HOST_CHECK(Name->Length == Expected.Length && RtlEqualMemory(Name->Buffer, Expected.Buffer, Expected.Length));
+}
+
+NTSTATUS NTAPI
+ZwCreateKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, ULONG TitleIndex, PUNICODE_STRING Class,
+            ULONG Options, PULONG Disposition)
+{
+    UNICODE_STRING Expected;
+
+    RtlInitUnicodeString(&Expected, L"\\Registry\\Machine\\Adapter\\Display");
+    HOST_CHECK(Attributes->ObjectName->Length == Expected.Length &&
+               RtlEqualMemory(Attributes->ObjectName->Buffer, Expected.Buffer, Expected.Length));
+    HOST_CHECK(Options == REG_OPTION_NON_VOLATILE);
+    HOST_CHECK(Transactions == 0 && Adapter.VidPnMutex.OwnerThread == NULL && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Registry.FailOpen)
+        return STATUS_ACCESS_DENIED;
+    OpenKeys++;
+    KeyAccess = Access;
+    *Key = &Registry;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwClose(HANDLE Key) { OpenKeys--; return STATUS_SUCCESS; }
+
+NTSTATUS NTAPI
+ZwQueryValueKey(HANDLE Key, PUNICODE_STRING Name, KEY_VALUE_INFORMATION_CLASS Class, PVOID Information, ULONG Length, PULONG Needed)
+{
+    PKEY_VALUE_PARTIAL_INFORMATION Info = Information;
+
+    HOST_CHECK(Class == KeyValuePartialInformation && (KeyAccess & KEY_QUERY_VALUE));
+    CheckValueName(Name);
+    if (Registry.FailRead)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    if (Registry.Size == 0)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    *Needed = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + Registry.Size;
+    if (Length < *Needed)
+        return STATUS_BUFFER_OVERFLOW;
+    Info->Type = Registry.Type;
+    Info->DataLength = Registry.Size;
+    RtlCopyMemory(Info->Data, Registry.Data, Registry.Size);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI
+ZwSetValueKey(HANDLE Key, PUNICODE_STRING Name, ULONG TitleIndex, ULONG Type, PVOID Data, ULONG Size)
+{
+    CheckValueName(Name);
+    HOST_CHECK(KeyAccess & KEY_SET_VALUE);
+    HOST_CHECK(Type == REG_BINARY && Size == sizeof(Registry.Data));
+    if (Registry.FailWrite)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(Registry.Data, Data, min(Size, sizeof(Registry.Data)));
+    Registry.Size = Size;
+    Registry.Type = Type;
+    Registry.Writes++;
+    return STATUS_SUCCESS;
+}
+
 /* Outputs that stop are sent too, without a path */
 static NTSTATUS APIENTRY
 DriverTakesTimings(IN_CONST_HANDLE Context, IN_OUT_PDXGKARG_SETTIMINGSFROMVIDPN Args)
@@ -980,6 +1053,8 @@ StartCard(ULONG First, BOOLEAN Both, LONG OffDesktop)
     KeInitializeSpinLock(&Adapter.ChildListLock);
     Adapter.ChildRelationsEnumerated = 1;
     Adapter.OffDesktopSourceMask = OffDesktop;
+    if (HasRegistry)
+        RtlInitUnicodeString(&Adapter.DeviceRegistryPath, AdapterKey);
     Adapter.VidPn = NewVidPn(0, NULL, TRUE, FALSE);
     RtlZeroMemory(Child, sizeof(Child));
     for (i = 0; i < OUTPUTS; i++)
@@ -1065,6 +1140,143 @@ KeepOutputs(VOID)
     }
 }
 
+static VOID
+StopCard(PCSTR Case)
+{
+    StopOutputs(Case);
+    HOST_CHECK_MSG(OpenKeys == 0, "%s: %u keys are open", Case, OpenKeys);
+}
+
+/* The other output is connected after the first one, which keeps the first source; returns the output of the second */
+static ULONG
+ConnectLater(ULONG First)
+{
+    StartCard(First, FALSE, 0);
+    HOST_CHECK(OutputOf(0) == First);
+    Connect(First ^ 1, TRUE);
+    Rebuild();
+    HOST_CHECK(OutputOf(0) == First && OutputOf(1) == (First ^ 1));
+    return First ^ 1;
+}
+
+/* A new start gives each source the output it had, so that a display that was chosen alone is on its monitor */
+static VOID
+RestartWithOutputs(VOID)
+{
+    static const struct { ULONG Index, Value; } Damage[] =
+    {
+        { 0, 0 }, { 0, 2 }, { 1, 1 }, { 1, 17 }, { 1, MAXULONG }, { 3, TARGET_BASE }, { 1 + ORDER_ULONGS, 1 },
+        { 1 + 2 * ORDER_ULONGS, 2 }
+    };
+    ULONG First, i, Second, Fresh, Writes;
+
+    Kind = AnySource;
+    HasRegistry = TRUE;
+    for (First = 0; First < OUTPUTS; First++)
+    {
+        RtlZeroMemory(&Registry, sizeof(Registry));
+        StartCard(First, TRUE, 0);
+        Fresh = OutputOf(1);
+        StopCard("without saved orders");
+
+        RtlZeroMemory(&Registry, sizeof(Registry));
+        Second = ConnectLater(First);
+        HOST_CHECK(Second != Fresh);
+        HOST_CHECK_MSG(Registry.Writes == 1, "%u writes for one order", Registry.Writes);
+        Rebuild();
+        SetOffDesktop(1);
+        SetOffDesktop(0);
+        HOST_CHECK_MSG(Registry.Writes == 1, "%u writes without a change", Registry.Writes);
+        StopCard("the monitor is connected later");
+
+        for (i = 0; i < 2; i++)
+        {
+            StartCard(First, TRUE, i ? 1 : 0);
+            HOST_CHECK_MSG(OutputOf(1) == Second, "off %u: source 1 was on output %u and is on output %d after a new start", i, Second, OutputOf(1));
+            HOST_CHECK(Registry.Writes == 1);
+            StopCard("a new start");
+        }
+
+        /* A monitor drops out during the start and returns */
+        StartCard(First, TRUE, 0);
+        Connect(First, FALSE);
+        Rebuild();
+        Connect(First, TRUE);
+        Rebuild();
+        HOST_CHECK_MSG(OutputOf(0) == First && OutputOf(1) == Second, "the monitor dropped out: the sources are on outputs %d and %d", OutputOf(0), OutputOf(1));
+        StopCard("a monitor drops out during the start");
+
+        /* Anything dxgkrnl would not have written is ignored as a whole */
+        for (i = 0; i < RTL_NUMBER_OF(Damage) + 3; i++)
+        {
+            RtlZeroMemory(&Registry, sizeof(Registry));
+            (VOID)ConnectLater(First);
+            StopCard("saved");
+            if (i < RTL_NUMBER_OF(Damage))
+                Registry.Data[Damage[i].Index] = Damage[i].Value;
+            else if (i == RTL_NUMBER_OF(Damage))
+                Registry.Size -= sizeof(ULONG);
+            else if (i == RTL_NUMBER_OF(Damage) + 1)
+                Registry.Type = REG_DWORD;
+            else
+                RtlCopyMemory(&Registry.Data[1 + ORDER_ULONGS], &Registry.Data[1], ORDER_ULONGS * sizeof(ULONG));
+            if (i < RTL_NUMBER_OF(Damage) && Damage[i].Index == 3)
+                Registry.Data[2] = TARGET_BASE;
+            StartCard(First, TRUE, 0);
+            HOST_CHECK_MSG(OutputOf(1) == Fresh, "damaged value %u: source 1 is on output %d", i, OutputOf(1));
+            HOST_CHECK_MSG(Registry.Writes == 2, "damaged value %u: %u writes", i, Registry.Writes);
+            StopCard("a damaged value");
+        }
+
+        /* What could not be saved is saved with the next rebuild */
+        for (i = 0; i < 2; i++)
+        {
+            RtlZeroMemory(&Registry, sizeof(Registry));
+            Registry.FailWrite = i == 0;
+            Registry.FailOpen = i == 1;
+            (VOID)ConnectLater(First);
+            HOST_CHECK(Registry.Writes == 0);
+            Registry.FailWrite = Registry.FailOpen = FALSE;
+            Writes = Registry.Writes;
+            Rebuild();
+            HOST_CHECK_MSG(Registry.Writes == Writes + 1, "the orders are not saved after a failure");
+            StopCard("a failed write");
+        }
+
+        /* Orders that cannot be read now are read with the next rebuild, and what was in use meanwhile is newer */
+        for (i = 0; i < 2; i++)
+        {
+            RtlZeroMemory(&Registry, sizeof(Registry));
+            Second = ConnectLater(First);
+            StopCard("saved");
+            Registry.FailRead = i == 0;
+            Registry.FailOpen = i == 1;
+            StartCard(First, FALSE, 0);
+            HOST_CHECK_MSG(Registry.Writes == 1, "orders that could not be read are written over");
+            Registry.FailRead = Registry.FailOpen = FALSE;
+            Rebuild();
+            Connect(First, FALSE);
+            Connect(Second, TRUE);
+            Rebuild();
+            Connect(First, TRUE);
+            Rebuild();
+            HOST_CHECK_MSG(OutputOf(0) == First && OutputOf(1) == Second, "read later: the sources are on outputs %d and %d", OutputOf(0), OutputOf(1));
+            StopCard("read later");
+
+            Registry.FailRead = i == 0;
+            Registry.FailOpen = i == 1;
+            StartCard(First, TRUE, 0);
+            Fresh = OutputOf(1);
+            HOST_CHECK(Registry.Writes == 1 && Fresh == First);
+            Registry.FailRead = Registry.FailOpen = FALSE;
+            Rebuild();
+            HOST_CHECK_MSG(OutputOf(1) == Fresh && Registry.Writes == 2, "the outputs in use changed when the saved orders were read");
+            StopCard("read while other outputs are in use");
+        }
+    }
+    HasRegistry = FALSE;
+}
+
 int
 main(void)
 {
@@ -1076,6 +1288,7 @@ main(void)
     SetFormats();
     LostLinks();
     KeepOutputs();
+    RestartWithOutputs();
     for (Kind = ListsOneOutput; Kind <= AnySource; Kind++)
     {
         for (Rasters = PlainFirst; Rasters <= BlankedOnly; Rasters++)

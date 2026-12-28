@@ -1306,6 +1306,8 @@ struct _DXGKRNL_ADAPTER
     ULONG                       MonitorEventChildUid;
     ULONG64                     MonitorEventConnectSequence;
     DXGK_HOTPLUG_OUTPUT_ORDER   OutputOrders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
+    BOOLEAN                     OutputOrdersLoaded;
+    BOOLEAN                     OutputOrdersChanged;
     struct _DXGKP_DISPLAY_MODE_CACHE *DisplayModeCache;
     struct _DXGKP_DISPLAY_MODE_CACHE *SourceModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
     struct _DXGKP_DISPLAY_MODE_CACHE *OffDesktopModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
@@ -4642,6 +4644,14 @@ DxgkDisplayNotifyDisplaysAdded(
 
 VOID
 DxgkDisplayNotifyWin32kSessions(VOID);
+
+VOID
+DxgkDisplayLoadOutputOrders(
+    _Inout_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkDisplaySaveOutputOrders(
+    _Inout_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
 DxgkDisplayRepaintDesktop(

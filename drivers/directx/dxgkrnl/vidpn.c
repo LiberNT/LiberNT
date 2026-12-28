@@ -4197,6 +4197,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     NewPaths = OldPaths + DXGKP_MAX_PATHS;
     (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
     DxgkpBeginSharedSurfaceMutationLocked(Adapter);
+    DxgkDisplayLoadOutputOrders(Adapter);
     if (!DxgkBeginKmdTransaction(Adapter))
     {
         Status = STATUS_DELETE_PENDING;
@@ -4350,12 +4351,17 @@ DxgkpVidPnRebuildForHotPlugGeneration(
         DXGK_HOTPLUG_OUTPUT_ORDER Order;
         ULONG Extra;
 
+        RtlZeroMemory(&Order, sizeof(Order));
         Order.Count = Snapshot->ExtraCount + 1;
         ASSERT(Order.Count <= RTL_NUMBER_OF(Order.Target));
         Order.Target[0] = Snapshot->ChildUid;
         for (Extra = 0; Extra < Snapshot->ExtraCount; Extra++)
             Order.Target[1 + Extra] = Snapshot->Extra[Extra].ChildUid;
-        DxgkHotPlugWorkCoreRememberOutputOrder(Adapter->OutputOrders, &Order);
+        if (!RtlEqualMemory(&Adapter->OutputOrders[0], &Order, sizeof(Order)))
+        {
+            DxgkHotPlugWorkCoreRememberOutputOrder(Adapter->OutputOrders, &Order);
+            Adapter->OutputOrdersChanged = TRUE;
+        }
     }
     DxgkVidPnPublishVsyncTargetMap(Adapter, CommitResult.VidPnCommitted ? Candidate : NULL);
     if (Snapshot->Connected && Snapshot->EdidValid && MatchingChild != NULL)
@@ -4404,6 +4410,7 @@ Cleanup:
 
         Status = NT_SUCCESS(RecoveryStatus) ? STATUS_RETRY : RecoveryStatus;
     }
+    DxgkDisplaySaveOutputOrders(Adapter);
     DxgkpEndSharedSurfaceMutationLocked(Adapter);
     KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
     if (DetachedVidPn != NULL)

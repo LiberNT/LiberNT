@@ -170,6 +170,52 @@ FORCEINLINE VOID DxgkHotPlugWorkCoreRememberOutputOrder(
     Orders[0] = *Order;
 }
 
+#define DXGK_HOTPLUG_SAVED_ORDERS_VERSION 1
+
+/* The remembered orders as they are saved for the next start */
+typedef struct _DXGK_HOTPLUG_SAVED_ORDERS
+{
+    ULONG Version;
+    DXGK_HOTPLUG_OUTPUT_ORDER Orders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
+} DXGK_HOTPLUG_SAVED_ORDERS, *PDXGK_HOTPLUG_SAVED_ORDERS;
+
+C_ASSERT(sizeof(DXGK_HOTPLUG_SAVED_ORDERS) ==
+         sizeof(ULONG) * (1 + DXGK_HOTPLUG_MAX_OUTPUT_ORDERS * (1 + DXGK_HOTPLUG_MAX_ORDER_OUTPUTS)));
+
+/* Saved orders come from the registry, so one that dxgkrnl would not have written makes all of them invalid */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSavedOrdersValid(_In_reads_bytes_(Length) const DXGK_HOTPLUG_SAVED_ORDERS *Saved, _In_ ULONG Length)
+{
+    const DXGK_HOTPLUG_OUTPUT_ORDER *Order;
+    ULONG Slot, Index;
+
+    if (Length != sizeof(*Saved) || Saved->Version != DXGK_HOTPLUG_SAVED_ORDERS_VERSION)
+        return FALSE;
+    for (Slot = 0; Slot < DXGK_HOTPLUG_MAX_OUTPUT_ORDERS; Slot++)
+    {
+        Order = &Saved->Orders[Slot];
+        if (Order->Count == 0)
+            continue;
+        if (Order->Count < 2 || Order->Count > DXGK_HOTPLUG_MAX_ORDER_OUTPUTS ||
+            (Slot != 0 && Saved->Orders[Slot - 1].Count == 0))
+        {
+            return FALSE;
+        }
+        for (Index = 0; Index < Order->Count; Index++)
+        {
+            if (DxgkHotPlugWorkCoreOutputRank(Order, Order->Target[Index]) != Index)
+                return FALSE;
+        }
+    }
+    /* Only now is every count in range */
+    for (Slot = 0; Slot < DXGK_HOTPLUG_MAX_OUTPUT_ORDERS; Slot++)
+    {
+        Order = &Saved->Orders[Slot];
+        if (Order->Count != 0 && DxgkHotPlugWorkCoreFindOutputOrder(Saved->Orders, Order) != Order)
+            return FALSE;
+    }
+    return TRUE;
+}
+
 /* A further source of an extended desktop scans out a primary of its own; the desktop source keeps the adapter's shared primary */
 FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSourceHasOwnPrimary(_In_ ULONG SourceId, _In_ ULONG DesktopSourceId, _In_ ULONG NumSources, _In_ ULONG MaxSourcePrimaries)
 {

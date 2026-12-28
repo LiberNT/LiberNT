@@ -348,10 +348,44 @@ static VOID DxgkHotPlugWorkTestOutputOrder(VOID)
     ok_eq_pointer(DxgkHotPlugWorkCoreFindOutputOrder(Orders, &Three), NULL);
 }
 
+static VOID DxgkHotPlugWorkTestSavedOrders(VOID)
+{
+    static const DXGK_HOTPLUG_OUTPUT_ORDER Two = { 2, { 10, 11 } }, Swapped = { 2, { 11, 10 } }, Three = { 3, { 12, 11, 10 } };
+    DXGK_HOTPLUG_SAVED_ORDERS Saved;
+
+    RtlZeroMemory(&Saved, sizeof(Saved));
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "a value without a version");
+    Saved.Version = DXGK_HOTPLUG_SAVED_ORDERS_VERSION;
+    ok_bool_true(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "no order");
+    Saved.Orders[0] = Two;
+    Saved.Orders[1] = Three;
+    ok_bool_true(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "two orders");
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved) - 1), "a short value");
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, 0), "an empty value");
+    Saved.Version++;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "another version");
+    Saved.Version--;
+    Saved.Orders[1] = Swapped;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "the same outputs twice");
+    Saved.Orders[1] = Three;
+    Saved.Orders[1].Target[2] = 12;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "an output twice in an order");
+    Saved.Orders[1] = Three;
+    Saved.Orders[0].Count = 1;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "an order of one output");
+    Saved.Orders[0].Count = DXGK_HOTPLUG_MAX_ORDER_OUTPUTS + 1;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "too many outputs");
+    Saved.Orders[0].Count = MAXULONG;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "a count out of range");
+    Saved.Orders[0].Count = 0;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "an order after an empty one");
+}
+
 START_TEST(DxgkHotPlugWork)
 {
     DxgkHotPlugWorkTestSystemChoosesTopology();
     DxgkHotPlugWorkTestOutputOrder();
+    DxgkHotPlugWorkTestSavedOrders();
     DxgkHotPlugWorkTestMonitorOnDetachedDisplay();
     DxgkHotPlugWorkTestMonitorDeparture();
     DxgkHotPlugWorkTestSourceLeavesDesktop();
