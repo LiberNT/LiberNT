@@ -168,9 +168,15 @@ IopResDbConflict(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR a, _In_opt_ PDEVICE_NODE a
             bLast = IopResDbLast(bStart, bLength);
             if (aStart > bLast || bStart > aLast)
                 return FALSE;
-            /* A window only forwards addresses, so it does not conflict with a plain resource already in the database */
-            if ((a->Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE) && !(b->Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE))
+            /* A bus window only forwards addresses, so it does not conflict with a plain resource of an unrelated device */
+            if ((a->Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE) &&
+                !(b->Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE) &&
+                aOwner != bOwner &&
+                !IopResDbIsAncestorOrSelf(aOwner, bOwner) &&
+                !IopResDbIsAncestorOrSelf(bOwner, aOwner))
+            {
                 return FALSE;
+            }
             return !IopResDbWindowHolds(a, CM_RESOURCE_MEMORY_WINDOW_DECODE, aStart, aLast, aOwner, bStart, bLast, bOwner) &&
                    !IopResDbWindowHolds(b, CM_RESOURCE_MEMORY_WINDOW_DECODE, bStart, bLast, bOwner, aStart, aLast, aOwner);
         }
@@ -184,9 +190,15 @@ IopResDbConflict(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR a, _In_opt_ PDEVICE_NODE a
             bLast = IopResDbLast(bStart, b->u.Port.Length);
             if (aStart > bLast || bStart > aLast)
                 return FALSE;
-            /* A window only forwards addresses, so it does not conflict with a plain resource already in the database */
-            if ((a->Flags & CM_RESOURCE_PORT_WINDOW_DECODE) && !(b->Flags & CM_RESOURCE_PORT_WINDOW_DECODE))
+            /* A bus window only forwards addresses, so it does not conflict with a plain resource of an unrelated device */
+            if ((a->Flags & CM_RESOURCE_PORT_WINDOW_DECODE) &&
+                !(b->Flags & CM_RESOURCE_PORT_WINDOW_DECODE) &&
+                aOwner != bOwner &&
+                !IopResDbIsAncestorOrSelf(aOwner, bOwner) &&
+                !IopResDbIsAncestorOrSelf(bOwner, aOwner))
+            {
                 return FALSE;
+            }
             return !IopResDbWindowHolds(a, CM_RESOURCE_PORT_WINDOW_DECODE, aStart, aLast, aOwner, bStart, bLast, bOwner) &&
                    !IopResDbWindowHolds(b, CM_RESOURCE_PORT_WINDOW_DECODE, bStart, bLast, bOwner, aStart, aLast, aOwner);
         }
