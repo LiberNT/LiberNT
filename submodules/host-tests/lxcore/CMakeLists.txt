@@ -22,10 +22,12 @@ host_c_test(NAME lxcore.interop SOURCE t_interop.c INCLUDES "${CMAKE_CURRENT_BIN
             "${CMAKE_CURRENT_BINARY_DIR}/interop_env.h")
 
 host_extract("${CMAKE_CURRENT_BINARY_DIR}/sync_open.h" SOURCE "${lxcore_dir}/vfs.c"
-    FUNCTIONS LxOpenFileFlags? LxNtOpenHandle LxNtCreateById LxNtReopenById LxVfsOpenNode)
+    FUNCTIONS LxOpenFileFlags? LxNtOpenAs LxNtOpenHandle LxNtCreateById LxNtReopenById LxVfsOpenNode)
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/sync_client.h" SOURCE "${lxcore_dir}/drvfs.c"
+    FUNCTIONS LxClientCapture LxClientReference LxClientRelease LxCurrentClient LxClientEnter LxClientLeave LxNtCreate LxNtQueryAttributes LxNtReopenFile LxNtCheckExecute LxNtSetName)
 host_extract("${CMAKE_CURRENT_BINARY_DIR}/sync_flush.h" SOURCE "${lxcore_dir}/fs.c"
     BLOCKS "LX_SYSCALL(LxSysFsync)" "}")
 host_extract("${CMAKE_CURRENT_BINARY_DIR}/sync_error.h" SOURCE "${lxcore_dir}/process.c" FUNCTIONS LxStatusToErrno)
 host_c_test(NAME lxcore.sync SOURCE t_sync.c INCLUDES "${CMAKE_CURRENT_BINARY_DIR}" "${lxcore_dir}/amd64"
-    SOURCES "${CMAKE_CURRENT_BINARY_DIR}/sync_open.h" "${CMAKE_CURRENT_BINARY_DIR}/sync_flush.h"
+    SOURCES "${CMAKE_CURRENT_BINARY_DIR}/sync_client.h" "${CMAKE_CURRENT_BINARY_DIR}/sync_open.h" "${CMAKE_CURRENT_BINARY_DIR}/sync_flush.h"
             "${CMAKE_CURRENT_BINARY_DIR}/sync_error.h")
