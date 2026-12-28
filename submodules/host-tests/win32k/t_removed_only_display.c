@@ -127,6 +127,9 @@ static VOID StartOnOnly(ULONG Only)
     for (i = 0; i < DISPLAY_COUNT; i++)
     {
         SourceOn[i] = TRUE;
+        DriverModes[i].VisScreenWidth = Modes[i][0].dmPelsWidth;
+        DriverModes[i].VisScreenHeight = Modes[i][0].dmPelsHeight;
+        DriverModes[i].Frequency = 60;
         Devices[i].bSourceOff = Devices[i].bSourceOnToJoin = FALSE;
         Devices[i].StateFlags &= ~DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
     }
@@ -219,6 +222,20 @@ static VOID TestReturn(const char *Case, ULONG Returning, BOOL SourceWasOff)
 }
 
 /* The settings of the display that takes the desktop place it to the right of a display that went */
+/* The output of the display that takes over was off: the driver announces the switch, and the desktop changes once */
+static VOID TestSourceWasOff(VOID)
+{
+    StartOnOnly(0);
+    Saved[1] = TRUE;
+    SourceOn[1] = FALSE;
+    Devices[1].bSourceOff = TRUE;
+    Broadcasts = 0;
+    Remove(1, 4);
+    HOST_CHECK(RunPasses() <= 4);
+    CheckOn("the display whose output was off takes over", 1);
+    HOST_CHECK_MSG(Broadcasts == 1 && Devices[1].lMonitorEvent == 0, "the desktop changed %u times", Broadcasts);
+}
+
 static VOID TestSavedPosition(VOID)
 {
     Modes[1][0].dmPosition.x = 1360;
@@ -693,6 +710,7 @@ int main(void)
     TestReturn("the third comes back", 2, FALSE);
     TestReturn("the second comes back, its source off", 1, TRUE);
     TestPreferred();
+    TestSourceWasOff();
     TestSavedPosition();
     TestSavedCannot();
     TestParkedGone();

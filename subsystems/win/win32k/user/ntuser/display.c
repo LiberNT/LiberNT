@@ -4243,6 +4243,12 @@ UserTakeDesktopToDisplay(
     ASSERT(gpmdev->cDev == 1 && ppdev == gpmdev->ppdevGlobal);
     ASSERT(ppdev->pGraphicsDevice != pGraphicsDevice);
     ASSERT(gppdevDetached == NULL);
+    if (pGraphicsDevice->DeviceObject != NULL && !EngpDisplayLostMonitor(pGraphicsDevice, NULL))
+    {
+        UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
+        /* The list and the mode set below cover the event that turning the display on raised */
+        InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
+    }
     pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdev);
     bMoved = pdm != NULL && UserSwitchDesktopDisplay(ppdev, pGraphicsDevice, pdm);
     if (pdm != NULL)
