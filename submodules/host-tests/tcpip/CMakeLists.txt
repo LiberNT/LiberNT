@@ -223,3 +223,13 @@ host_extract("${stats}" SOURCE "${tcpip}/include/ip.h"
 add_executable(tcpip_octets octets.c "${stats}")
 target_include_directories(tcpip_octets PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME tcpip.octets COMMAND tcpip_octets)
+
+set(core_lock "${CMAKE_CURRENT_BINARY_DIR}/core-lock.h")
+host_extract("${core_lock}" SOURCE "${tcpip}/ip/lwip_glue/corelock.c"
+    FUNCTIONS LiftThread RestoreThread LibTCPInitCore LibTCPLockCore LibTCPUnlockCore LibTCPCoreHeld
+    BLOCKS "#define LIFTED_INCREMENT" "static BOOLEAN CoreLifted;")
+add_executable(tcpip_core_lock core-lock.c "${core_lock}")
+target_include_directories(tcpip_core_lock PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../hostwdk/include")
+target_compile_features(tcpip_core_lock PRIVATE c_std_11)
+add_test(NAME tcpip.core_lock COMMAND tcpip_core_lock)

@@ -6,6 +6,7 @@ list(APPEND SOURCE
     lwip_glue/ip6cfg.c
     lwip_glue/pool.c
     lwip_glue/runtime.c
+    lwip_glue/corelock.c
     lwip_glue/wfpreceive.c
     lwip_glue/wfpsend.c
     ipv4/address.c

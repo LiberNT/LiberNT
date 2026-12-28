@@ -24,6 +24,7 @@ typedef struct _QUEUE_ENTRY
     LIST_ENTRY ListEntry;
 } QUEUE_ENTRY, *PQUEUE_ENTRY;
 
+VOID LibTCPInitCore(VOID);
 BOOLEAN LibTCPCoreHeld(void);
 PCONNECTION_ENDPOINT TCPReferenceWfpConnection(ULONG64 EndpointId);
 VOID LibTCPWfpEstablish(PCONNECTION_ENDPOINT Connection, PTCP_PCB Pcb, BOOLEAN Outbound);
