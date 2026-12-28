@@ -398,8 +398,7 @@ extern HRESULT fontface_resolve_axes(const struct fontface_desc *desc, DWRITE_FO
 extern HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, REFIID riid, void **obj);
 extern void factory_detach_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 *collection);
 extern void factory_detach_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 *interop);
-extern struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *factory, IDWriteFontFile *file,
-        IDWriteFontFace7 *fontface);
+extern void factory_cache_fontface(IDWriteFactory7 *factory, IDWriteFontFile *file, struct dwrite_fontface *fontface);
 extern IDWriteFontFile *get_fontfile_from_font(IDWriteFont *font);
 extern void    get_logfont_from_font(IDWriteFont*,LOGFONTW*);
 extern void    get_logfont_from_fontface(IDWriteFontFace*,LOGFONTW*);

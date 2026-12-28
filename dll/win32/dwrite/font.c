@@ -1025,13 +1025,14 @@ static ULONG WINAPI dwritefontface_Release(IDWriteFontFace7 *iface)
     {
         UINT32 i;
 
+        factory_lock(fontface->factory);
         if (fontface->cached)
         {
-            factory_lock(fontface->factory);
             list_remove(&fontface->cached->entry);
-            factory_unlock(fontface->factory);
             free(fontface->cached);
+            fontface->cached = NULL;
         }
+        factory_unlock(fontface->factory);
         release_scriptshaping_cache(fontface->shaping_cache);
         if (fontface->vdmx.context)
             IDWriteFontFace7_ReleaseFontTable(iface, fontface->vdmx.context);
@@ -7064,7 +7065,7 @@ HRESULT create_fontface(const struct fontface_desc *desc, IDWriteFontFace7 **ret
         return DWRITE_E_FILEFORMAT;
     }
 #endif
-    fontface->cached = factory_cache_fontface(fontface->factory, desc->file, &fontface->IDWriteFontFace7_iface);
+    factory_cache_fontface(fontface->factory, desc->file, fontface);
     fontface->get_font_object = dwrite_fontface_get_font_object;
 
     *ret = &fontface->IDWriteFontFace7_iface;
