@@ -392,6 +392,7 @@ extern void func_WinSqmSession(void);
 extern void func_RtlCheckPortableOperatingSystem(void);
 
 extern void func_RtlEncodableLength(void);
+extern void func_RtlIpv6StringToAddressEx(void);
 extern void func_RtlUserHeapBoundary(void);
 const struct test winetest_testlist[] =
 {
@@ -788,6 +789,7 @@ const struct test winetest_testlist[] =
     { "WinSqmSession", func_WinSqmSession },
     { "RtlCheckPortableOperatingSystem", func_RtlCheckPortableOperatingSystem },
     { "RtlEncodableLength", func_RtlEncodableLength },
+    { "RtlIpv6StringToAddressEx",       func_RtlIpv6StringToAddressEx },
     { "RtlUserHeapBoundary",            func_RtlUserHeapBoundary },
     { 0, 0 }
 };
