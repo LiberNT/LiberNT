@@ -36,16 +36,34 @@ IsTopmost(HWND Window)
     return (GetWindowLongW(Window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
 }
 
-/* WindowChanged wakes this thread for each change of the window order */
 static BOOL
-WaitForOrder(HWND Window, HWND Tray, BOOL Covered)
+IsCovered(HWND Window, HWND Tray)
+{
+    return IsAbove(Window, Tray);
+}
+
+static BOOL
+IsRaised(HWND Window, HWND Tray)
+{
+    return IsTopmost(Tray);
+}
+
+static BOOL
+IsForeground(HWND Window, HWND Tray)
+{
+    return GetForegroundWindow() == Window;
+}
+
+/* WindowChanged wakes this thread for each change of the windows */
+static BOOL
+WaitForState(BOOL (*IsReached)(HWND, HWND), HWND Window, HWND Tray)
 {
     ULONGLONG Limit = GetTickCount64() + WAIT_LIMIT, Now;
     MSG Msg;
 
     for (;;)
     {
-        if (Covered ? IsAbove(Window, Tray) : IsTopmost(Tray))
+        if (IsReached(Window, Tray))
             return TRUE;
         Now = GetTickCount64();
         if (Now >= Limit)
@@ -68,7 +86,7 @@ AllowForeground(VOID)
 }
 
 static VOID
-TestDisplay(HWND Tray, HWND Other)
+TestDisplay(HWND Tray, HWND Other, HWND Desktop)
 {
     MONITORINFO Info = {sizeof(Info)};
     HWND Window;
@@ -85,12 +103,17 @@ TestDisplay(HWND Tray, HWND Other)
     AllowForeground();
     SetForegroundWindow(Window);
     ok(GetForegroundWindow() == Window, "The window is not in the foreground\n");
-    ok(WaitForOrder(Window, Tray, TRUE), "The taskbar stays above the full-screen window at %s\n",
+    ok(WaitForState(IsCovered, Window, Tray), "The taskbar stays above the full-screen window at %s\n",
        wine_dbgstr_rect(&Info.rcMonitor));
     ok(IsTopmost(Other), "The taskbar of the other display went down as well\n");
 
+    if (Desktop)
+    {
+        SetForegroundWindow(Desktop);
+        ok(WaitForState(IsForeground, Desktop, Tray), "The desktop is not in the foreground\n");
+    }
     ShowWindow(Window, SW_HIDE);
-    ok(WaitForOrder(Window, Tray, FALSE), "The taskbar did not come back to the top at %s\n",
+    ok(WaitForState(IsRaised, Window, Tray), "The taskbar did not come back to the top at %s\n",
        wine_dbgstr_rect(&Info.rcMonitor));
     DestroyWindow(Window);
 }
@@ -98,6 +121,7 @@ TestDisplay(HWND Tray, HWND Other)
 START_TEST(SecondaryTaskbarFullScreen)
 {
     HWND Main = FindWindowW(L"Shell_TrayWnd", NULL), Side = FindWindowW(L"Shell_SecondaryTrayWnd", NULL);
+    HWND Desktop;
     HWINEVENTHOOK Hook;
 
     if (!Main || !Side || !IsWindowVisible(Side))
@@ -107,8 +131,12 @@ START_TEST(SecondaryTaskbarFullScreen)
     }
     Hook = SetWinEventHook(EVENT_MIN, EVENT_MAX, NULL, WindowChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
     ok(Hook != NULL, "SetWinEventHook failed with %lu\n", GetLastError());
-    TestDisplay(Side, Main);
-    TestDisplay(Main, Side);
+    TestDisplay(Side, Main, NULL);
+    TestDisplay(Main, Side, NULL);
+    Desktop = FindWindowW(L"Progman", NULL);
+    ok(Desktop != NULL, "No desktop window\n");
+    TestDisplay(Side, Main, Desktop);
+    TestDisplay(Main, Side, Desktop);
     if (Hook)
         UnhookWinEvent(Hook);
 }
