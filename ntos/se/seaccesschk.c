@@ -175,8 +175,7 @@ SepEvaluateCondition(
     PUCHAR Cursor = (PUCHAR)Sid;
     PUCHAR Nested;
     ULONG64 Values[2];
-    ULONG64 High;
-    ULONG64 Low;
+    ULONG64 Held[2];
     ULONG Length;
     ULONG Index;
     WCHAR Character;
@@ -243,13 +242,9 @@ SepEvaluateCondition(
         if (*Cursor++ != 0) return SepConditionUnknown;
     }
 
-    if (Context->Token->ProcUnique.LowPart == 0 && Context->Token->ProcUnique.HighPart == 0)
-        return SepConditionFalse;
+    if (!SepQueryProcUnique(Context->Token, Held)) return SepConditionFalse;
 
-    High = (ULONG)Context->Token->ProcUnique.HighPart;
-    Low = Context->Token->ProcUnique.LowPart;
-
-    if ((Values[0] == High && Values[1] == Low) || (Values[0] == Low && Values[1] == High))
+    if ((Values[0] == Held[0] && Values[1] == Held[1]) || (Values[0] == Held[1] && Values[1] == Held[0]))
         return SepConditionTrue;
 
     return SepConditionFalse;

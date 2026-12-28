@@ -190,6 +190,24 @@ typedef struct _SECURITY_TOKEN_PROXY_DATA
 } SECURITY_TOKEN_PROXY_DATA, *PSECURITY_TOKEN_PROXY_DATA;
 
 //
+// Token Security Attributes
+//
+typedef struct _AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION
+{
+    ULONG SecurityAttributeCount;
+    LIST_ENTRY SecurityAttributesList;
+    ULONG WorkingSecurityAttributeCount;
+    LIST_ENTRY WorkingSecurityAttributesList;
+} AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION, *PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION;
+#ifdef _WIN64
+C_ASSERT(FIELD_OFFSET(AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION, SecurityAttributeCount) == 0x00);
+C_ASSERT(FIELD_OFFSET(AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION, SecurityAttributesList) == 0x08);
+C_ASSERT(FIELD_OFFSET(AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION, WorkingSecurityAttributeCount) == 0x18);
+C_ASSERT(FIELD_OFFSET(AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION, WorkingSecurityAttributesList) == 0x20);
+C_ASSERT(sizeof(AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION) == 0x30);
+#endif
+
+//
 // Token and auxiliary data
 //
 // ===================!!!IMPORTANT NOTE!!!=====================
@@ -234,7 +252,7 @@ typedef struct _TOKEN
     LUID OriginatingLogonSession;                     /* 0x9C */
     ULONG IntegrityLevelIndex;
     ULONG MandatoryPolicy;
-    LUID ProcUnique;
+    PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION pSecurityAttributes;
     PVOID LowBoxInfo;
     UNICODE_STRING BnoIsolationPrefix;
 #if DBG
