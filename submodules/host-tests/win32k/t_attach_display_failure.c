@@ -1,0 +1,120 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     A display that cannot join the desktop leaves no trace on its device or its driver
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#include <ntifs.h>
+#include "subsystems/win/win32k/gdi/eng/pdevobj.c"
+#include <hostrt.h>
+
+typedef enum { FailDriver, FailMemory, FailEnable, FailSurface, FailDirectDraw, FailDesktop, FailCount } FAILURE;
+
+static FAILURE Failure;
+static LONG Held;
+static ULONG Enabled, Disabled, Surfaces;
+static LDEVOBJ Driver;
+static SURFACE Surface;
+static GRAPHICS_DEVICE Present, Joining;
+static PDEVOBJ Global;
+
+PMDEVOBJ gpmdev;
+HSURF gahsurfHatch[HS_DDI_MAX];
+DRVFN gpDxFuncs[DXG_INDEX_DxDdEnableDirectDraw + 1];
+
+PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
+VOID APIENTRY EngAcquireSemaphore(HSEMAPHORE Semaphore) { Held++; }
+VOID NTAPI EngAcquireSemaphoreShared(HSEMAPHORE Semaphore) { Held++; }
+VOID APIENTRY EngReleaseSemaphore(HSEMAPHORE Semaphore) { Held--; }
+HSEMAPHORE APIENTRY EngCreateSemaphore(VOID) { return Failure == FailMemory ? NULL : (HSEMAPHORE)&Held; }
+VOID APIENTRY EngDeleteSemaphore(HSEMAPHORE Semaphore) { HOST_CHECK(Semaphore == (HSEMAPHORE)&Held); }
+VOID APIENTRY EngUnloadImage(HANDLE Module) { HOST_CHECK(Module == &Driver); Driver.cRefs--; }
+VOID NTAPI SURFACE_vMoveRedirection(PPDEVOBJ ppdevOld, PPDEVOBJ ppdevNew) { }
+VOID NTAPI GDIOBJ_vReferenceObjectByPointer(POBJ pobj) { }
+VOID NTAPI GDIOBJ_vDereferenceObject(POBJ pobj) { }
+PGDIOBJ NTAPI GDIOBJ_ShareLockObj(HGDIOBJ Object, DWORD Type) { return (PGDIOBJ)Object; }
+VOID NTAPI EngpReleasePointer(PPDEVOBJ ppdev) { }
+DWORD EngpGetDisplayDriverAccelerationLevel(PGRAPHICS_DEVICE pGraphicsDevice) { return 0; }
+UINT NTAPI UserGetSystemDpi(VOID) { return 96; }
+BOOL NTAPI LDEVOBJ_bCaptureScreenMode(PGRAPHICS_DEVICE pGraphicsDevice, const DEVMODEW *pdm, PDEVMODEW *ppdm) { return FALSE; }
+
+/* A display that works holds the driver too */
+PLDEVOBJ NTAPI LDEVOBJ_pLoadDriver(PWSTR Name, ULONG Type)
+{
+    if (Failure == FailDriver)
+        return NULL;
+    Driver.cRefs++;
+    return &Driver;
+}
+
+/* Only the desktop of several displays has an internal driver, and it comes last */
+PLDEVOBJ NTAPI LDEVOBJ_pLoadInternal(PFN_DrvEnableDriver Enable, ULONG Type)
+{
+    HOST_CHECK(Failure == FailDesktop && Type == LDEV_DEVICE_META);
+    return NULL;
+}
+
+static DHPDEV APIENTRY EnablePdev(DEVMODEW *Mode, LPWSTR Address, ULONG Patterns, HSURF *Surfs, ULONG CapsSize, ULONG *Caps,
+                                  ULONG InfoSize, DEVINFO *Info, HDEV Hdev, LPWSTR Name, HANDLE Device)
+{
+    HOST_CHECK(Joining.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP);
+    if (Failure == FailEnable)
+        return NULL;
+    Enabled++;
+    return (DHPDEV)&Enabled;
+}
+
+static BOOL APIENTRY EnableDirectDraw(HDEV Hdev, BOOL Enable) { return Failure != FailDirectDraw; }
+static VOID APIENTRY CompletePdev(DHPDEV Dhpdev, HDEV Hdev) { }
+static VOID APIENTRY DisablePdev(DHPDEV Dhpdev) { Disabled++; }
+static VOID APIENTRY DisableSurface(DHPDEV Dhpdev) { Surfaces--; }
+
+static HSURF APIENTRY EnableSurface(DHPDEV Dhpdev)
+{
+    if (Failure == FailSurface)
+        return NULL;
+    Surfaces++;
+    return (HSURF)&Surface;
+}
+
+int main(void)
+{
+    MDEVOBJ *Desktop, *Before;
+    PPDEVOBJ Added;
+    DEVMODEW Mode;
+    ULONG Flags;
+
+    gpDxFuncs[DXG_INDEX_DxDdEnableDirectDraw].pfn = (PFN)EnableDirectDraw;
+    Driver.pfn.EnablePDEV = EnablePdev;
+    Driver.pfn.CompletePDEV = CompletePdev;
+    Driver.pfn.DisablePDEV = DisablePdev;
+    Driver.pfn.EnableSurface = EnableSurface;
+    Driver.pfn.DisableSurface = DisableSurface;
+    for (Failure = 0; Failure < FailCount; Failure++)
+    {
+        for (Flags = 0; Flags <= DISPLAY_DEVICE_REMOVABLE; Flags += DISPLAY_DEVICE_REMOVABLE)
+        {
+            Desktop = Before = ExAllocatePoolZero(PagedPool, sizeof(*Desktop) + sizeof(MDEVDISPLAY), GDITAG_MDEV);
+            Global.pGraphicsDevice = &Present;
+            Global.cPdevRefs = 2;
+            Desktop->cDev = 1;
+            Desktop->ppdevGlobal = Desktop->dev[0].ppdev = &Global;
+            Joining.StateFlags = Flags;
+            Enabled = Disabled = Surfaces = 0;
+            Driver.cRefs = 1;
+            RtlZeroMemory(&Mode, sizeof(Mode));
+            Mode.dmSize = sizeof(Mode);
+            Mode.dmPelsWidth = 1024;
+            Mode.dmPelsHeight = 768;
+            Mode.dmBitsPerPel = 32;
+            HOST_CHECK(!PDEVOBJ_bAttachDisplay(&Desktop, &Joining, &Mode, &Added));
+            HOST_CHECK(Desktop == Before && Desktop->cDev == 1 && Added == NULL && Global.cPdevRefs == 2);
+            HOST_CHECK_MSG(Joining.StateFlags == Flags, "failure %u: flags %#lx, were %#lx", Failure, Joining.StateFlags, Flags);
+            HOST_CHECK_MSG(Driver.cRefs == 1, "failure %u: the driver has %d references left of 1", Failure, (int)Driver.cRefs);
+            HOST_CHECK(gppdevList == NULL && Enabled == Disabled && Surfaces == 0 && Held == 0);
+            ExFreePoolWithTag(Desktop, GDITAG_MDEV);
+        }
+    }
+    return HOST_CHECK_DONE();
+}
