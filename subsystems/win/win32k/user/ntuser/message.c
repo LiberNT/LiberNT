@@ -1116,6 +1116,16 @@ CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize, SIZE_T
     return STATUS_SUCCESS;
 }
 
+/* The pointer belongs to everybody: the caller of IdlePing needs the exclusive lock when this is TRUE */
+BOOL FASTCALL
+IdlePingEndsStartPointer(VOID)
+{
+    PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
+
+    ASSERT(UserIsEntered());
+    return ppi && (ppi->W32PF_flags & W32PF_STARTGLASS);
+}
+
 //
 // Wakeup any thread/process waiting on idle input.
 //
@@ -1142,7 +1152,7 @@ IdlePing(VOID)
    }
 
    TRACE("IdlePing ppi %p\n", ppi);
-   if ( ppi && (ppi->W32PF_flags & W32PF_STARTGLASS) )
+   if (IdlePingEndsStartPointer())
    {
       IntCalcStartCursorHide(ppi, 0);
    }
