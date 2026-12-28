@@ -4248,7 +4248,8 @@ UserAttachConsole(VOID)
             break;
     }
     UserBeginDisplayJoin(0);
-    if (pGraphicsDevice)
+    /* Listing the modes leaves a source without a monitor off */
+    if (pGraphicsDevice && UserSetDisplayOnDesktop(pGraphicsDevice, TRUE))
         pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdev);
     if (!pdm)
     {
@@ -4747,19 +4748,22 @@ UserTakeDesktopToDisplay(
     _In_ PPDEVOBJ ppdev,
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {
-    PDEVMODEW pdm;
-    BOOL bMoved;
+    PDEVMODEW pdm = NULL;
+    BOOL bMoved, bLost, bOn = TRUE;
 
     ASSERT(gpmdev->cDev == 1 && ppdev == gpmdev->ppdevGlobal);
     ASSERT(ppdev->pGraphicsDevice != pGraphicsDevice);
     ASSERT(gppdevDetached == NULL);
-    if (pGraphicsDevice->DeviceObject != NULL && !EngpDisplayLostMonitor(pGraphicsDevice, NULL))
-    {
-        UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
-        /* The list and the mode set below cover the event that turning the display on raised */
+    bLost = EngpDisplayLostMonitor(pGraphicsDevice, NULL);
+    /* A monitor that comes to a display on the desktop switches nothing on, so the source goes on without one too */
+    if (pGraphicsDevice->DeviceObject != NULL)
+        bOn = UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
+    /* The list and the mode set below cover the event that turning the display on raised */
+    if (pGraphicsDevice->DeviceObject != NULL && !bLost)
         InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
-    }
-    pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdev);
+    /* With a monitor, listing the modes tries once more */
+    if (bOn || !bLost)
+        pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdev);
     bMoved = pdm != NULL && UserSwitchDesktopDisplay(ppdev, pGraphicsDevice, pdm);
     if (pdm != NULL)
         ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
