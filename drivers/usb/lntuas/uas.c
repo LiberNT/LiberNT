@@ -1050,8 +1050,20 @@ UasBuildDataMdl(
         Original = NULL;
     if (Original)
     {
+        ULONG_PTR RangeStart, RangeEnd, DataEnd;
+
+        /*
+         * The original MDL can carry a null virtual address when it was built
+         * over locked pages rather than a buffer. The containment arithmetic
+         * is still required, so compare the address values themselves: pointer
+         * arithmetic on a null base is undefined behavior and the kernel UBSan
+         * instrumentation reports it.
+         */
         Start = MmGetMdlVirtualAddress((PMDL)Original);
-        if (Buffer < Start || Buffer + Srb->DataTransferLength > Start + MmGetMdlByteCount((PMDL)Original))
+        RangeStart = (ULONG_PTR)Start;
+        RangeEnd = RangeStart + MmGetMdlByteCount((PMDL)Original);
+        DataEnd = (ULONG_PTR)Buffer + Srb->DataTransferLength;
+        if ((ULONG_PTR)Buffer < RangeStart || DataEnd > RangeEnd)
             Original = NULL;
         else if (Start == Buffer)
             return Original;
