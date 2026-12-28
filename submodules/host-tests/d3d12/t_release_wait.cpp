@@ -30,7 +30,7 @@ static UINT Step, SignalStep, SignalReader;
 extern "C" int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File,
                            const char *Function, const int Line, const char *Format, ...) { return 0; }
 
-extern "C" void __assert_fail(const char *Expression, const char *File, unsigned Line, const char *Function) noexcept(false)
+extern "C" void __assert_fail(const char *Expression, const char *File, unsigned Line, const char *Function) noexcept
 {
     longjmp(AssertionFailed, 1);
 }
