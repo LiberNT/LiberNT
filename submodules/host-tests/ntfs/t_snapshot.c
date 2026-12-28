@@ -12,16 +12,18 @@ unsigned int HostChecks, HostCheckFailures;
 #define _In_
 #define _Inout_
 #define NTAPI
+#define ReadBooleanAcquire(p) (*(p))
 #define NT_SUCCESS(s) ((s) >= 0)
 #define ASSERT HOST_CHECK
 #define IO_NO_INCREMENT 0
 typedef int NTSTATUS;
 
-enum { STATUS_INVALID_PARAMETER = -1, STATUS_UNSUCCESSFUL = -2, STATUS_INVALID_DEVICE_REQUEST = -5, FlushError = -3, LowerError = -4 };
+enum { STATUS_INVALID_PARAMETER = -1, STATUS_UNSUCCESSFUL = -2, FlushError = -3, LowerError = -4,
+       STATUS_INVALID_DEVICE_REQUEST = -5, STATUS_VOLUME_DISMOUNTED = -6 };
 enum { IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES = 1 };
 typedef struct { int IsVolumeOpen; } *PFileContextBlock, *PFILE_OBJECT;
 typedef struct { void *DeviceExtension; } Device, *PDEVICE_OBJECT;
-typedef struct { PDEVICE_OBJECT StorageDevice; } Volume, *PVolumeContextBlock;
+typedef struct { PDEVICE_OBJECT StorageDevice; int DeviceRemoved; } Volume, *PVolumeContextBlock;
 typedef struct {
     struct { NTSTATUS Status; unsigned Information; } IoStatus;
     PFILE_OBJECT FileObject;
@@ -62,13 +64,13 @@ static void IoCompleteRequest(PIRP Irp, int Boost)
 
 #include "snapshot.h"
 
-static void Check(NTSTATUS Flush, int Forward, NTSTATUS Lower, NTSTATUS Expected)
+static void Check(int Removed, NTSTATUS Flush, int Forward, NTSTATUS Lower, NTSTATUS Expected)
 {
-    Volume V = { &Disk };
+    Volume V = { &Disk, Removed };
     Device D = { &V };
     Request Irp = {0};
     Irp.Parameters.DeviceIoControl.IoControlCode = IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES;
-    Irp.IoStatus.Information = Flush ? 123 : 0;
+    Irp.IoStatus.Information = (Removed || Flush) ? 123 : 0;
     Flushes = Forwards = Completions = 0;
     FlushStatus = Flush;
     CanForward = Forward;
@@ -76,14 +78,15 @@ static void Check(NTSTATUS Flush, int Forward, NTSTATUS Lower, NTSTATUS Expected
     NTSTATUS Status = NtfsFsdDeviceControl(&D, &Irp);
     HOST_CHECK(Status == Expected && Irp.IoStatus.Status == Expected);
     HOST_CHECK(Irp.IoStatus.Information == 0 && Completions == 1);
-    HOST_CHECK(Flushes == 1 && Forwards == (Flush == 0));
+    HOST_CHECK(Flushes == !Removed && Forwards == (!Removed && Flush == 0));
 }
 
 int main(void)
 {
-    Check(FlushError, 1, 0, FlushError);
-    Check(0, 1, 0, 0);
-    Check(0, 1, LowerError, LowerError);
-    Check(0, 0, 0, STATUS_UNSUCCESSFUL);
+    Check(0, FlushError, 1, 0, FlushError);
+    Check(0, 0, 1, 0, 0);
+    Check(0, 0, 1, LowerError, LowerError);
+    Check(0, 0, 0, 0, STATUS_UNSUCCESSFUL);
+    Check(1, 0, 1, 0, STATUS_VOLUME_DISMOUNTED);
     return HOST_CHECK_DONE();
 }
