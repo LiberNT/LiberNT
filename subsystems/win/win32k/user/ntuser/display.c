@@ -1977,6 +1977,7 @@ UserHasNewDetachedDisplay(VOID)
 static BOOL
 UserNewDisplayMode(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ DWORD flags,
     _Out_ PDEVMODEW pdm)
 {
     PDEVMODEW pdmDefault = NULL;
@@ -1985,6 +1986,12 @@ UserNewDisplayMode(
     ASSERT(gpmdev != NULL);
     if (!EngpIsNewDisplay(pGraphicsDevice))
         return FALSE;
+    /* A source that was taken off the desktop drives no output, so it lists no modes for the monitor it got since */
+    if (!(flags & CDS_TEST))
+    {
+        UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
+        (VOID)EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
+    }
     RtlZeroMemory(&dmEmpty, sizeof(dmEmpty));
     dmEmpty.dmSize = sizeof(dmEmpty);
     if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &dmEmpty, &pdmDefault, TRUE))
@@ -2515,7 +2522,7 @@ UserApplyStoredDisplaySettings(
         {
             RtlZeroMemory(&pStored->dm, sizeof(pStored->dm));
             pStored->dm.dmSize = sizeof(pStored->dm);
-            if (ppdev != NULL || !UserNewDisplayMode(pGraphicsDevice, &pStored->dm))
+            if (ppdev != NULL || !UserNewDisplayMode(pGraphicsDevice, flags, &pStored->dm))
                 continue;
         }
         pStored->bAttach = TRUE;
