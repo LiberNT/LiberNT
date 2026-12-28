@@ -202,6 +202,7 @@ list(APPEND SOURCE
     PagingFileOpen.c
     ProcessMitigationPolicy.c
     PriorityBoost.c
+    WakePriority.c
     QuantumRoundRobin.c
     RegisterWaitPeriodic.c
     VirtualUnlock.c
