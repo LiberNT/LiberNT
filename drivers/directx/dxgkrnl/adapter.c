@@ -1793,6 +1793,7 @@ DxgkpRegisterBugCheckCallback(VOID)
 
 #define DXGKP_TDR_TICK_MS 100
 #define DXGKP_TDR_IDLE_TICKS 10
+#include "reset_watch.h"
 
 static DECLSPEC_NORETURN VOID
 DxgkpBugCheckTdrFailure(
@@ -2430,8 +2431,11 @@ DxgkpTdrWorkOutstanding(
         return TRUE;
     for (Node = 0; Node < Adapter->NodeCount && Node < DXGK_MAX_TRACKED_NODES; ++Node)
     {
+        DXGMMS2_SCHED_WATCH Watch;
         ULONG Request;
 
+        if (VidSchpReadWatch(Adapter, Node, &Watch) && Watch.Status.OldestKickedFenceId)
+            return TRUE;
         if (VidSchQueryPriorityRequest(Adapter, Node, KeQueryInterruptTime(), &Request, &Fence) != STATUS_NOT_FOUND)
             return TRUE;
     }
@@ -2496,10 +2500,11 @@ DxgkpTdrDpcRoutine(
     ULONG SchedulerFence = 0;
     ULONG SchedulerNode = 0;
     ULONG SchedulerEngine = 0;
+    ULONGLONG WatchStart = 0;
     ULONGLONG Delay100ns;
     ULONGLONG Now100ns;
     BOOLEAN Outstanding = FALSE;
-    BOOLEAN SchedulerOutstanding;
+    BOOLEAN EngineWatches;
     ULONG PriorityRequest = 0;
     ULONG Node;
     BOOLEAN Waiting = FALSE;
@@ -2526,8 +2531,16 @@ DxgkpTdrDpcRoutine(
     }
     KeReleaseSpinLockFromDpcLevel(&Adapter->SubmitDmaLock);
 
-    SchedulerOutstanding = VidSchGetOldestKickedPacket(Adapter, &SchedulerFence, &SchedulerNode, &SchedulerEngine);
-    if (SchedulerOutstanding && (!Outstanding || (LONG)(SchedulerFence - HeadFence) < 0))
+    EngineWatches = VidSchpReadEngineWatches(Adapter, &SchedulerFence, &SchedulerNode, &WatchStart, &Waiting);
+    if (EngineWatches)
+    {
+        HeadFence = SchedulerFence;
+        HeadNode = SchedulerNode;
+        HeadEngine = 0;
+        Outstanding = HeadFence != 0;
+    }
+    else if (VidSchGetOldestKickedPacket(Adapter, &SchedulerFence, &SchedulerNode, &SchedulerEngine) &&
+             (!Outstanding || (LONG)(SchedulerFence - HeadFence) < 0))
     {
         HeadFence = SchedulerFence;
         HeadNode = SchedulerNode;
@@ -2582,7 +2595,9 @@ DxgkpTdrDpcRoutine(
         }
         Adapter->TdrIdleTicks = 0;
 
-        if (HeadFence != Adapter->TdrLastObservedFence || HeadNode != Adapter->TdrLastObservedNode ||
+        if (EngineWatches)
+            Adapter->TdrLastProgressTime100ns = WatchStart;
+        else if (HeadFence != Adapter->TdrLastObservedFence || HeadNode != Adapter->TdrLastObservedNode ||
             HeadEngine != Adapter->TdrLastObservedEngine || CompletedFence != Adapter->TdrLastObservedCompletedFence ||
             CompletedPreemptions != Adapter->TdrLastObservedPreemptions)
         {
