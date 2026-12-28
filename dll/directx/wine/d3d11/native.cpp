@@ -8698,6 +8698,10 @@ public:
     NativePublishRecord publish_records[16] = {};
     CRITICAL_SECTION publish_lock;
     HANDLE publishes_drained = NULL;
+    struct { DWM_DX_SURFACE_EXCHANGE exchange; RXGK_PRIMARY_FRAME primary; UINT count; HANDLE release; } newest = {};
+    bool newest_waiting = false;
+    HANDLE display = NULL, display_wake = NULL, display_idle = NULL, display_stop = NULL;
+    UINT spare = 0;
     UINT queued_publishes = 0;
     HMODULE retirement_module = NULL;
     UINT present_count = 0;
@@ -8870,6 +8874,7 @@ public:
     {
         Detach();
         DrainPublishes();
+        StopDisplay();
         if (latency_semaphore) CloseHandle(latency_semaphore);
         DumpTrace();
         RetirePublication();
@@ -8938,6 +8943,15 @@ public:
     HRESULT QueuePublish(const DWM_DX_SURFACE_EXCHANGE *, const DWM_DCOMP_EXCHANGE *, HANDLE release, const RXGK_PRIMARY_FRAME * = NULL);
     void CompletePublish(NativePublishRecord *);
     void DrainPublishes();
+    bool StartDisplay();
+    void StopDisplay();
+    bool ShowNewest(const NativePublishRecord *);
+    void DisplayLoop();
+    static DWORD WINAPI DisplayMain(void *context)
+    {
+        static_cast<NativeSwapChain *>(context)->DisplayLoop();
+        return 0;
+    }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
     {
         if (!out) return E_INVALIDARG;
@@ -9529,8 +9543,12 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
     /* Device removal also sets the completion event. A frame whose GPU work
      * never retires is dropped rather than shown incomplete. */
     NTSTATUS status = STATUS_CANCELLED;
-    if (WaitForSingleObject(record->completion, 5000) == WAIT_OBJECT_0)
+    bool completed = WaitForSingleObject(record->completion, 5000) == WAIT_OBJECT_0;
+    if (completed && record->primary.Set.Count && !record->primary.Interval && ShowNewest(record))
+        status = STATUS_SUCCESS;
+    else if (completed)
     {
+        if (display) WaitForSingleObject(display_idle, INFINITE);
         status = record->composition
                 ? static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->surface), DWM_ROUTINE_DCOMP))
                 : SendPublication(&record->exchange, &record->primary);
@@ -9538,7 +9556,10 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
             statistics.Latched(record->count, record->primary.Set.Device);
     }
     else if (!record->composition)
+    {
+        if (display) WaitForSingleObject(display_idle, INFINITE);
         send_lost = true;
+    }
     bool published = status >= 0;
     if (!record->composition && !published && status != STATUS_CANCELLED) InterlockedExchange(&surface_reserved, 0);
     EnterCriticalSection(&publish_lock);
@@ -9565,6 +9586,80 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
 void NativeSwapChain::DrainPublishes()
 {
     if (publishes_drained) WaitForSingleObject(publishes_drained, INFINITE);
+    if (display) WaitForSingleObject(display_idle, INFINITE);
+}
+
+bool NativeSwapChain::StartDisplay()
+{
+    if (display) return true;
+    if (!display_wake) display_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!display_idle) display_idle = CreateEventW(NULL, TRUE, TRUE, NULL);
+    if (!display_stop) display_stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (display_wake && display_idle && display_stop) display = CreateThread(NULL, 0, DisplayMain, this, 0, NULL);
+    return display != NULL;
+}
+
+void NativeSwapChain::StopDisplay()
+{
+    if (display)
+    {
+        SetEvent(display_stop);
+        WaitForSingleObject(display, INFINITE);
+        CloseHandle(display);
+        display = NULL;
+        assert(!newest_waiting);
+    }
+    HANDLE handles[] = {display_wake, display_idle, display_stop};
+    for (UINT i = 0; i < ARRAYSIZE(handles); ++i) if (handles[i]) CloseHandle(handles[i]);
+    display_wake = display_idle = display_stop = NULL;
+}
+
+/* Without a sync interval a complete frame waits for the display alone, and a newer one takes its place. */
+bool NativeSwapChain::ShowNewest(const NativePublishRecord *record)
+{
+    assert(!record->composition);
+    assert(record->exchange.Action == DWM_DX_SURFACE_PUBLISH);
+    if (!StartDisplay()) return false;
+    EnterCriticalSection(&publish_lock);
+    HANDLE dropped = newest_waiting ? newest.release : NULL;
+    assert(dropped != record->release);
+    newest.exchange = record->exchange;
+    newest.primary = record->primary;
+    newest.count = record->count;
+    newest.release = record->release;
+    if (dropped) newest.exchange.Dirty.Count = 0;
+    newest_waiting = true;
+    ResetEvent(display_idle);
+    LeaveCriticalSection(&publish_lock);
+    SetEvent(display_wake);
+    if (dropped) SetEvent(dropped);
+    return true;
+}
+
+void NativeSwapChain::DisplayLoop()
+{
+    HANDLE wake[2] = {display_stop, display_wake};
+    for (;;)
+    {
+        EnterCriticalSection(&publish_lock);
+        bool waiting = newest_waiting;
+        auto frame = newest;
+        newest_waiting = false;
+        if (!waiting) SetEvent(display_idle);
+        LeaveCriticalSection(&publish_lock);
+        if (!waiting)
+        {
+            if (WaitForMultipleObjects(2, wake, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) return;
+            continue;
+        }
+        NTSTATUS status = SendPublication(&frame.exchange, &frame.primary);
+        if (status < 0)
+        {
+            InterlockedExchange(&surface_reserved, 0);
+            SetEvent(frame.release);
+        }
+        else if (status == DWM_PRIMARY_LATCHED) statistics.Latched(frame.count, frame.primary.Set.Device);
+    }
 }
 
 /* The release event of the buffer allocation currently behind texture. */
@@ -10258,8 +10353,8 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture, const DWM_DX_DIRTY &d
     else
     {
         RXGK_PRIMARY_FRAME frame = {};
-        /* TODO: show the newest of these frames directly; one at a time they would wait for the display */
-        HANDLE event = interval ? ScanoutDone(shared, &frame.Slot) : NULL;
+        /* TODO: show the newest frame of a chain that does not allow tearing directly */
+        HANDLE event = interval || spare ? ScanoutDone(shared, &frame.Slot) : NULL;
         if (event)
         {
             frame.Set = primaries;
@@ -10634,7 +10729,9 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested,
             NativeFlipOutput(window, &device->adapter_luid, &cross_adapter, candidate ? &requested : NULL, &mode) &&
             NativeOptionalPrimary(&optional, &mode.DisplayMode, requested.Format);
     optional.VidPnSourceId = mode.VidPnSourceId;
-    for (UINT i = 0; i < requested.BufferCount;)
+    const bool tearing = (requested.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) &&
+            requested.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD && requested.BufferCount < ARRAYSIZE(buffers);
+    for (UINT i = 0; i < requested.BufferCount + (display && tearing);)
     {
         ID3D11Texture2D *texture = NULL;
         optional.DriverFlags = 0;
@@ -10732,6 +10829,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested,
         transport = NULL;
         transport_valid = false;
         desc = requested;
+        spare = display && tearing;
         source_width = desc.Width;
         source_height = desc.Height;
         publish_format = new_publish_format;
@@ -10742,7 +10840,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested,
         {
             set.Device = device->km_device;
             set.Format = desc.Format;
-            set.Count = desc.BufferCount;
+            set.Count = desc.BufferCount + spare;
             for (UINT i = 0; i < set.Count; ++i)
             {
                 scanout_done[i] = CreateEventW(NULL, TRUE, TRUE, NULL);
@@ -11279,7 +11377,7 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::ResizeBuffers(UINT count, UINT width,
 
 bool NativeSwapChain::BuffersBusy()
 {
-    if (!transports[0]) return desc.BufferCount > 2 && !Released(buffers[1]);
+    if (!transports[0]) return desc.BufferCount > 2 && !Released(buffers[1]) && !(spare && Released(buffers[desc.BufferCount]));
     for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i)
         if (transports[i] != transport && Released(transports[i])) return false;
     return true;
@@ -11306,7 +11404,7 @@ HRESULT NativeSwapChain::PaceWindow(UINT interval, UINT flags)
                     (buffers[0]->pending_scanout && WaitForSingleObject(buffers[0]->pending_scanout, 0) != WAIT_OBJECT_0))
                     return DXGI_ERROR_WAS_STILL_DRAWING;
             }
-            else if (full) DrainPublishes();
+            else if (full) WaitForSingleObject(publishes_drained, INFINITE);
             if (statistics.LatchedCount() == present_count && present_count)
                 return S_OK;
         }
@@ -11703,11 +11801,11 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
             }
         }
         if (!interval && desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD &&
-            window && !transports[0] && !exclusive && desc.BufferCount > 2 && !Released(buffers[0]))
+            window && !transports[0] && !exclusive && desc.BufferCount + spare > 2 && !Released(buffers[0]))
         {
-            for (UINT k = 1; k + 1 < desc.BufferCount; ++k)
+            for (UINT k = 1; k < desc.BufferCount + spare; ++k)
             {
-                if (Released(buffers[k]))
+                if (k != desc.BufferCount - 1 && Released(buffers[k]))
                 {
                     DXGI_DDI_HRESOURCE pair_res[2] = {
                         reinterpret_cast<DXGI_DDI_HRESOURCE>(buffers[0]->handle.pDrvPrivate),
