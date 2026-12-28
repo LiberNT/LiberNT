@@ -1229,6 +1229,32 @@ static VOID TestSavedOneByOne(VOID)
     HOST_CHECK_MSG(SavedLeft[1] == 1360, "the display that is away is moved to %d", SavedLeft[1]);
 }
 
+/* Displays that are away keep their saved places when nothing takes them */
+static VOID TestPlacesNotTaken(VOID)
+{
+    WCHAR Name[RTL_NUMBER_OF(Devices[1].szNtDeviceName)];
+
+    /* The first display is saved off and holds the desktop while the monitors of the others are away */
+    StartOn(3, 7, TRUE);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    HOST_CHECK(ChoosePlaces(3, (LONG[]){ -1, 0, 1360 }, NULL) == ERROR_SUCCESS);
+    Plug(1);
+    Check("the first display holds the desktop", 1);
+    HOST_CHECK(Change(0, 1024, 0, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK_MSG(SavedAttach[0] == 0 && SavedLeft[1] == 0 && SavedLeft[2] == 1360, "saved %u, the others at %d and %d", SavedAttach[0], SavedLeft[1], SavedLeft[2]);
+
+    /* The removed device of a display is still listed beside the one it returned as, with the same settings */
+    StartOn(3, 7, TRUE);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    Plug(5);
+    RtlCopyMemory(Name, Devices[1].szNtDeviceName, sizeof(Name));
+    RtlCopyMemory(Devices[1].szNtDeviceName, Devices[2].szNtDeviceName, sizeof(Name));
+    SavedLeft[1] = 2720;
+    HOST_CHECK(Change(2, 1360, 1360, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK_MSG(SavedLeft[1] == 1360, "the display is saved at %d", SavedLeft[1]);
+    RtlCopyMemory(Devices[1].szNtDeviceName, Name, sizeof(Name));
+}
+
 /* The displays end where they were asked to when others leave one after the other */
 static VOID TestPlacesAfterLeaving(VOID)
 {
@@ -2361,6 +2387,7 @@ int main(void)
     }
     TestSavedPlaces();
     TestSavedOneByOne();
+    TestPlacesNotTaken();
     TestPlacesAfterLeaving();
     TestNotSaved();
     TestSeparate();
