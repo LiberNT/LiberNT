@@ -56,6 +56,7 @@
 #include "gpuva_core.h"
 #include "vidsch.h"
 #include "present.h"
+#include "present_dispatch.h"
 #include "pnp.h"
 #include "context.h"
 #include "dxgmms2_client.h"
@@ -4645,7 +4646,7 @@ DxgkPrepareTrackedDmaBuffer(
     return STATUS_SUCCESS;
 }
 
-static VOID
+VOID
 DxgkpStampTrackedDmaReferencesLocked(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
@@ -4698,6 +4699,22 @@ DxgkpStampTrackedDmaReferencesLocked(
 }
 
 VOID
+DxgkQueueTrackedPresent(PDXGKRNL_SUBMIT_DMA_BUFFER Tracker)
+{
+    PDXGKRNL_ADAPTER Adapter = Tracker->Adapter;
+    KIRQL OldIrql;
+    LONG Active;
+
+    KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
+    DxgkpSetPresentPendingLocked(Tracker, TRUE);
+    Active = InterlockedExchange(&Tracker->ReservationActive, 0);
+    ASSERT(Active == 1);
+    if (Active)
+        DxgkpReleaseSubmitDmaReservationLocked(Adapter);
+    KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+}
+
+VOID
 DxgkStampTrackedDmaBufferReferences(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
@@ -4707,6 +4724,7 @@ DxgkStampTrackedDmaBufferReferences(
     if (Adapter == NULL || Entry == NULL || Entry->Adapter != Adapter)
         return;
     KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
+    ASSERT(Entry->SubmissionFenceId != 0);
     DxgkpStampTrackedDmaReferencesLocked(Adapter, Entry);
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
 }
@@ -4816,6 +4834,8 @@ DxgkCancelTrackedDmaBuffer(
         KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
         PreviousState = DxgkTrackedWorkCoreGetState(&Entry->TrackedWork);
         Cancelled = DxgkTrackedWorkCoreCancel(&Entry->TrackedWork);
+        if (Cancelled && Entry->PresentPending)
+            DxgkpSetPresentPendingLocked(Entry, FALSE);
         if (Cancelled && PreviousState == DxgkTrackedWorkCommitted)
         {
             RemoveEntryList(&Entry->ListEntry);
