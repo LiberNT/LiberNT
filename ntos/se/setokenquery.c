@@ -1738,13 +1738,13 @@ NtSetInformationToken(
                 break;
             }
 
-            if (*(PULONG)Given != 0) Token->TokenFlags |= TOKEN_VIRTUALIZE_ALLOWED;
-            else Token->TokenFlags &= ~TOKEN_VIRTUALIZE_ALLOWED;
+            if (*(PULONG)Given != 0) InterlockedOr((PLONG)&Token->TokenFlags, TOKEN_VIRTUALIZE_ALLOWED);
+            else InterlockedAnd((PLONG)&Token->TokenFlags, ~TOKEN_VIRTUALIZE_ALLOWED);
             break;
 
         case TokenVirtualizationEnabled:
-            if (*(PULONG)Given != 0) Token->TokenFlags |= TOKEN_VIRTUALIZE_ENABLED;
-            else Token->TokenFlags &= ~TOKEN_VIRTUALIZE_ENABLED;
+            if (*(PULONG)Given != 0) InterlockedOr((PLONG)&Token->TokenFlags, TOKEN_VIRTUALIZE_ENABLED);
+            else InterlockedAnd((PLONG)&Token->TokenFlags, ~TOKEN_VIRTUALIZE_ENABLED);
             break;
 
         case TokenUIAccess:
@@ -1754,8 +1754,8 @@ NtSetInformationToken(
                 break;
             }
 
-            if (*(PULONG)Given != 0) Token->TokenFlags |= TOKEN_UIACCESS;
-            else Token->TokenFlags &= ~TOKEN_UIACCESS;
+            if (*(PULONG)Given != 0) InterlockedOr((PLONG)&Token->TokenFlags, TOKEN_UIACCESS);
+            else InterlockedAnd((PLONG)&Token->TokenFlags, ~TOKEN_UIACCESS);
             break;
 
         case TokenIntegrityLevel:

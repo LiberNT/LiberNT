@@ -218,11 +218,12 @@ SepNoteTokenPrivilegeFlags(
             Flags |= TOKEN_HAS_IMPERSONATE_PRIVILEGE;
     }
 
-    Token->TokenFlags &= ~(TOKEN_HAS_TRAVERSE_PRIVILEGE |
-                           TOKEN_HAS_BACKUP_PRIVILEGE |
-                           TOKEN_HAS_RESTORE_PRIVILEGE |
-                           TOKEN_HAS_IMPERSONATE_PRIVILEGE);
-    Token->TokenFlags |= Flags;
+    InterlockedAnd((PLONG)&Token->TokenFlags,
+                   ~(TOKEN_HAS_TRAVERSE_PRIVILEGE |
+                     TOKEN_HAS_BACKUP_PRIVILEGE |
+                     TOKEN_HAS_RESTORE_PRIVILEGE |
+                     TOKEN_HAS_IMPERSONATE_PRIVILEGE));
+    InterlockedOr((PLONG)&Token->TokenFlags, Flags);
 }
 
 /* Takes one privilege away, the array staying whole by moving the last up */
@@ -1527,7 +1528,7 @@ SepSetTokenFlags(
     _In_ ULONG Flags)
 {
     SepAcquireTokenLockExclusive((PTOKEN)Token);
-    ((PTOKEN)Token)->TokenFlags |= Flags;
+    InterlockedOr((PLONG)&((PTOKEN)Token)->TokenFlags, Flags);
     SepReleaseTokenLock((PTOKEN)Token);
 }
 
@@ -1543,7 +1544,7 @@ SepMarkLessPrivilegedAppContainer(
 
     SepAcquireTokenLockExclusive((PTOKEN)Token);
     Box = ((PTOKEN)Token)->LowBoxInfo;
-    if (Box != NULL) Box->Flags |= SEP_LOWBOX_LPAC;
+    if (Box != NULL) InterlockedOr((PLONG)&Box->Flags, SEP_LOWBOX_LPAC);
     SepReleaseTokenLock((PTOKEN)Token);
 }
 
