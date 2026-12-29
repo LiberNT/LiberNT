@@ -670,7 +670,7 @@ static ULONG query_reg_ascii_value( HKEY hkey, const char *name, KEY_VALUE_PARTI
 static DWORD get_ascii_config_key( HKEY defkey, HKEY appkey, const char *name,
                                    char *buffer, DWORD size )
 {
-    char buf[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data[4096])];
+    char buf[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + 4096];
     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)buf;
 
     if (appkey && query_reg_ascii_value( appkey, name, info, sizeof(buf) ))
