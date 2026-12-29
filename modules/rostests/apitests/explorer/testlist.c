@@ -3,6 +3,8 @@
 
 extern void func_AddressCommand(void);
 extern void func_AutostartUser(void);
+extern void func_DesktopShellExit(void);
+extern void func_DesktopShellWindow(void);
 extern void func_ExplorerPin(void);
 extern void func_DisplayChangeInDisplayChange(void);
 extern void func_FilesChrome(void);
@@ -45,6 +47,7 @@ extern void func_RunOnceEntries(void);
 extern void func_RunOnceLogon(void);
 extern void func_RunOnceSetup(void);
 extern void func_SecondaryClockPanel(void);
+extern void func_SecondaryTaskbarFullScreen(void);
 extern void func_SecondaryTaskbarStays(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_ShowDesktopHotkey(void);
@@ -75,6 +78,8 @@ extern void func_ZoomedWorkArea(void);
 const struct test winetest_testlist[] =
 {
     { "AddressCommand", func_AddressCommand },
+    { "DesktopShellExit", func_DesktopShellExit },
+    { "DesktopShellWindow", func_DesktopShellWindow },
     { "ExplorerPin", func_ExplorerPin },
     { "DisplayChangeInDisplayChange", func_DisplayChangeInDisplayChange },
     { "FilesChrome", func_FilesChrome },
@@ -117,6 +122,7 @@ const struct test winetest_testlist[] =
     { "RunOnceLogon", func_RunOnceLogon },
     { "RunOnceSetup", func_RunOnceSetup },
     { "SecondaryClockPanel", func_SecondaryClockPanel },
+    { "SecondaryTaskbarFullScreen", func_SecondaryTaskbarFullScreen },
     { "SecondaryTaskbarStays", func_SecondaryTaskbarStays },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "ShowDesktopHotkey", func_ShowDesktopHotkey },

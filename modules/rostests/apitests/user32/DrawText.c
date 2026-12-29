@@ -400,6 +400,153 @@ static void DoEntry(HDC hdc, const TEST_ENTRY *pEntry)
     DeleteObject(hFont);
 }
 
+typedef struct LENGTH_ENTRY
+{
+    INT line;
+    UINT uFormat;
+    LPCWSTR pszText;
+    LPCWSTR pszWidth;
+    INT cLines;
+    UINT cchDrawn;
+} LENGTH_ENTRY;
+
+static const LENGTH_ENTRY s_length_entries[] =
+{
+    { __LINE__, DT_WORDBREAK, L"aaa bbb", L"aaa b", 1, 4 },
+    { __LINE__, DT_WORDBREAK, L"aaa bbb", L"aaa b", 2, 7 },
+    { __LINE__, DT_WORDBREAK, L"aaa bbb ccc", L"aaa b", 2, 8 },
+    { __LINE__, DT_WORDBREAK | DT_NOPREFIX | DT_EXPANDTABS | DT_EXTERNALLEADING | DT_BOTTOM,
+      L"aaa bbb", L"aaa b", 1, 4 },
+    { __LINE__, DT_WORDBREAK | DT_NOCLIP, L"aaa bbb", L"aaa b", 1, 7 },
+    { __LINE__, DT_WORDBREAK | DT_CALCRECT, L"aaa bbb", L"aaa b", 1, 7 },
+    { __LINE__, DT_WORDBREAK | DT_EDITCONTROL, L"aaa bbb", L"aaa b", 1, 4 },
+    { __LINE__, DT_LEFT, L"aaa\nbbb\nccc", L"aaaaaa", 1, 4 },
+    { __LINE__, DT_LEFT, L"aaa\nbbb\nccc", L"aaaaaa", 2, 8 },
+    { __LINE__, DT_LEFT, L"aaa\nbbb\nccc", L"aaaaaa", 3, 11 },
+    { __LINE__, DT_LEFT, L"aaa\r\nbbb", L"aaaaaa", 1, 5 },
+    { __LINE__, DT_LEFT, L"aaa\n", L"aaaaaa", 1, 4 },
+    { __LINE__, DT_LEFT | DT_CALCRECT, L"aaa\nbbb\nccc", L"aaaaaa", 1, 11 },
+    { __LINE__, DT_LEFT, L"&aa\nbbb", L"aaaaaa", 1, 4 },
+    { __LINE__, DT_LEFT | DT_NOPREFIX, L"&aa\nbbb", L"aaaaaa", 1, 4 },
+    { __LINE__, DT_SINGLELINE, L"aaa bbb", L"aaa bbb", 1, 7 },
+    { __LINE__, DT_SINGLELINE, L"&aa bbb", L"aaa bbb", 1, 7 },
+    { __LINE__, DT_SINGLELINE | DT_EXPANDTABS, L"a\tb\tc", L"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1, 5 },
+    { __LINE__, DT_SINGLELINE | DT_EXPANDTABS | DT_CALCRECT, L"a\tb\tc", L"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1, 5 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAAAAAAAAAA", 1, 12 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAAAAAAAAAA", 1, 12 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAAAAAA", 1, 8 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"AAA BBBBBB CC", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"AAA BBBBBB CC", L"AAA BBBBBB CC", 1, 13 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_MODIFYSTRING, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_WORD_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_WORD_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT, L"&AAAAAAAAAA", L"AAAA", 1, 5 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CALCRECT | DT_NOPREFIX, L"&AAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_CALCRECT,
+      L"C:\\abcdef\\ghij.txt", L"AAAAAAAAAAAA", 1, 12 },
+    { __LINE__, DT_SINGLELINE | DT_PATH_ELLIPSIS, L"C:\\abcdef\\ghij.txt", L"AAAAAAAAAAAA", 1, 12 },
+    { __LINE__, DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAA", 1, 12 },
+    { __LINE__, DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_END_ELLIPSIS | DT_CALCRECT,
+      L"C:\\abcdef\\ghij.txt", L"AAAAAAAA", 1, 8 },
+    { __LINE__, DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 2, 12 },
+    { __LINE__, DT_END_ELLIPSIS | DT_CALCRECT, L"AAAAAAAAAAAA", L"AAAA", 1, 12 },
+    { __LINE__, DT_END_ELLIPSIS, L"AAAAAAAA\nBBBBBBBB", L"AAAA", 2, 13 },
+    { __LINE__, DT_WORD_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 12 },
+    { __LINE__, DT_WORDBREAK | DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS, L"AAAAAAAAAAAA", L"AAAA", 1, 4 },
+    { __LINE__, DT_PATH_ELLIPSIS, L"C:\\abcdef\\ghij.txt", L"AAAAAAAAAAAA", 1, 12 },
+    { __LINE__, DT_PATH_ELLIPSIS | DT_CALCRECT, L"C:\\abcdef\\ghij.txt", L"AAAAAAAAAAAA", 1, 18 },
+    { __LINE__, DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_CALCRECT, L"/usr/lib/x.txt", L"AAAA", 1, 14 },
+    { __LINE__, DT_SINGLELINE | DT_END_ELLIPSIS | DT_EXPANDTABS,
+      L"A\tBBBBBB\tCCCC", L"AAAAAAAAAAAAAAAAAAAAAAAA", 1, 13 },
+    { __LINE__, DT_END_ELLIPSIS, L"AAAAAAAAAAAA\n", L"AAAAAAAAAAAAAAAAAAAAAAAA", 1, 13 },
+    { __LINE__, DT_LEFT, L"", L"AAAA", 1, 0 },
+    { __LINE__, DT_SINGLELINE | DT_CALCRECT, L"", L"AAAA", 1, 0 },
+};
+
+static void Test_LengthDrawn(void)
+{
+    static const WCHAR s_szSplit[] = L"aaa bbb ccc";
+    HDC hdc;
+    HBITMAP hbm;
+    HGDIOBJ hbmOld, hFontOld;
+    TEXTMETRICW tm;
+    DRAWTEXTPARAMS dtp;
+    RECT rc;
+    SIZE siz;
+    CHAR szTextA[] = "aaa\nbbb";
+    CHAR szLongA[] = "AAAAAAAAAAAA";
+    CHAR szEmptyA[] = "";
+    WCHAR szText[32];
+    UINT i, ich;
+    INT cch, ret;
+
+    hdc = CreateCompatibleDC(NULL);
+    hbm = CreateBitmap(1024, 256, 1, 1, NULL);
+    ok(hdc != NULL, "CreateCompatibleDC failed\n");
+    ok(hbm != NULL, "CreateBitmap failed\n");
+    hbmOld = SelectObject(hdc, hbm);
+    hFontOld = SelectObject(hdc, GetStockObject(SYSTEM_FIXED_FONT));
+    ok(GetTextMetricsW(hdc, &tm), "GetTextMetricsW failed\n");
+
+    /* Every entry runs with an implicit and with an explicit length */
+    for (i = 0; i < 2 * _countof(s_length_entries); ++i)
+    {
+        const LENGTH_ENTRY *entry = &s_length_entries[i / 2];
+
+        ok(GetTextExtentPoint32W(hdc, entry->pszWidth, lstrlenW(entry->pszWidth), &siz),
+           "Line %d: GetTextExtentPoint32W failed\n", entry->line);
+        SetRect(&rc, 0, 0, siz.cx, entry->cLines * tm.tmHeight - 1);
+        ZeroMemory(&dtp, sizeof(dtp));
+        dtp.cbSize = sizeof(dtp);
+        dtp.uiLengthDrawn = 0xDEAD;
+        lstrcpynW(szText, entry->pszText, _countof(szText));
+
+        cch = (i % 2) ? lstrlenW(szText) : -1;
+        ret = DrawTextExW(hdc, szText, cch, &rc, entry->uFormat, &dtp);
+        ok(ret != 0, "Line %d: DrawTextExW failed\n", entry->line);
+        ok(dtp.uiLengthDrawn == entry->cchDrawn, "Line %d: cch %d: expected %u, got %u\n",
+           entry->line, cch, entry->cchDrawn, dtp.uiLengthDrawn);
+    }
+
+    SetRect(&rc, 0, 0, 512, tm.tmHeight - 1);
+    dtp.uiLengthDrawn = 0xDEAD;
+    ret = DrawTextExA(hdc, szTextA, -1, &rc, DT_LEFT, &dtp);
+    ok(ret != 0, "DrawTextExA failed\n");
+    ok(dtp.uiLengthDrawn == 4, "expected 4, got %u\n", dtp.uiLengthDrawn);
+
+    SetRect(&rc, 0, 0, 4 * tm.tmAveCharWidth, tm.tmHeight - 1);
+    dtp.uiLengthDrawn = 0xDEAD;
+    ret = DrawTextExA(hdc, szLongA, -1, &rc, DT_SINGLELINE | DT_END_ELLIPSIS, &dtp);
+    ok(ret != 0, "DrawTextExA failed\n");
+    ok(dtp.uiLengthDrawn == 4, "expected 4, got %u\n", dtp.uiLengthDrawn);
+
+    dtp.uiLengthDrawn = 0xDEAD;
+    ret = DrawTextExA(hdc, szEmptyA, -1, &rc, DT_LEFT, &dtp);
+    ok(ret != 0, "DrawTextExA failed\n");
+    ok(dtp.uiLengthDrawn == 0, "expected 0, got %u\n", dtp.uiLengthDrawn);
+
+    ok(GetTextExtentPoint32W(hdc, L"aaa b", 5, &siz), "GetTextExtentPoint32W failed\n");
+    lstrcpynW(szText, s_szSplit, _countof(szText));
+    cch = lstrlenW(szText);
+    for (i = 0, ich = 0; i < 3; ++i)
+    {
+        SetRect(&rc, 0, 0, siz.cx, tm.tmHeight - 1);
+        dtp.uiLengthDrawn = 0xDEAD;
+        DrawTextExW(hdc, &szText[min(ich, (UINT)cch)], cch - min(ich, (UINT)cch), &rc, DT_WORDBREAK | DT_NOPREFIX, &dtp);
+        ich += dtp.uiLengthDrawn;
+    }
+    ok(ich == (UINT)cch, "expected %d, got %u\n", cch, ich);
+
+    SelectObject(hdc, hFontOld);
+    SelectObject(hdc, hbmOld);
+    DeleteObject(hbm);
+    DeleteDC(hdc);
+}
+
 START_TEST(DrawText)
 {
     SIZE_T i;
@@ -422,4 +569,6 @@ START_TEST(DrawText)
     SelectObject(hdc, hbmOld);
     DeleteObject(hbm);
     DeleteDC(hdc);
+
+    Test_LengthDrawn();
 }

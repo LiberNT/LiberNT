@@ -432,6 +432,87 @@ TestModeChange(void)
         CheckDisplaySize(Device.DeviceName, Original.dmPelsWidth, Original.dmPelsHeight, "restored");
 }
 
+typedef struct _DISPLAY_LAYOUT
+{
+    ULONG Count;
+    WCHAR Names[MAX_MONITORS][CCHDEVICENAME];
+    DEVMODEW Modes[MAX_MONITORS];
+} DISPLAY_LAYOUT;
+
+static void
+SaveLayout(DISPLAY_LAYOUT *Layout)
+{
+    DISPLAY_DEVICEW Device;
+    DEVMODEW *Mode;
+    DWORD Index;
+
+    ZeroMemory(Layout, sizeof(*Layout));
+    for (Index = 0; Layout->Count < MAX_MONITORS; Index++)
+    {
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (!(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || (Device.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER))
+            continue;
+        Mode = &Layout->Modes[Layout->Count];
+        Mode->dmSize = sizeof(*Mode);
+        ok(EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, Mode), "%ls has no current settings\n", Device.DeviceName);
+        Mode->dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+        lstrcpynW(Layout->Names[Layout->Count++], Device.DeviceName, CCHDEVICENAME);
+    }
+}
+
+static BOOL
+IsAtSavedPlace(const DISPLAY_LAYOUT *Layout, ULONG Display, DEVMODEW *Current)
+{
+    const DEVMODEW *Saved = &Layout->Modes[Display];
+
+    ZeroMemory(Current, sizeof(*Current));
+    Current->dmSize = sizeof(*Current);
+    return EnumDisplaySettingsW(Layout->Names[Display], ENUM_CURRENT_SETTINGS, Current) &&
+           Current->dmPosition.x == Saved->dmPosition.x && Current->dmPosition.y == Saved->dmPosition.y &&
+           Current->dmPelsWidth == Saved->dmPelsWidth && Current->dmPelsHeight == Saved->dmPelsHeight;
+}
+
+/* The displays that moved when another one left go back in the same step as that one, or two of them get one place */
+static ULONG
+StageMovedDisplays(DISPLAY_LAYOUT *Layout, PCWSTR Returning)
+{
+    DEVMODEW Current;
+    ULONG Display, Staged = 0;
+    LONG Result;
+
+    for (Display = 0; Display < Layout->Count; Display++)
+    {
+        if ((Returning != NULL && !lstrcmpiW(Layout->Names[Display], Returning)) || IsAtSavedPlace(Layout, Display, &Current))
+            continue;
+        Result = ChangeDisplaySettingsExW(Layout->Names[Display], &Layout->Modes[Display], NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+        ok(Result == DISP_CHANGE_SUCCESSFUL, "staging %ls back at (%ld,%ld) returned %ld\n", Layout->Names[Display],
+           Layout->Modes[Display].dmPosition.x, Layout->Modes[Display].dmPosition.y, Result);
+        Staged++;
+    }
+    return Staged;
+}
+
+static void
+CheckLayout(const DISPLAY_LAYOUT *Layout, const char *When)
+{
+    DEVMODEW Current;
+    ULONG Display;
+    BOOL Same;
+
+    for (Display = 0; Display < Layout->Count; Display++)
+    {
+        Same = IsAtSavedPlace(Layout, Display, &Current);
+        ok(Same, "%s: %ls is %lux%lu at (%ld,%ld), expected %lux%lu at (%ld,%ld)\n", When, Layout->Names[Display],
+           Current.dmPelsWidth, Current.dmPelsHeight, Current.dmPosition.x, Current.dmPosition.y,
+           Layout->Modes[Display].dmPelsWidth, Layout->Modes[Display].dmPelsHeight, Layout->Modes[Display].dmPosition.x,
+           Layout->Modes[Display].dmPosition.y);
+    }
+    ok(GetSystemMetrics(SM_CMONITORS) == (int)Layout->Count, "%s: %d monitors, expected %lu\n", When,
+       GetSystemMetrics(SM_CMONITORS), Layout->Count);
+}
+
 static LONG
 ApplyStored(PCWSTR Device, DEVMODEW *Mode)
 {
@@ -586,8 +667,11 @@ TestInactiveTarget(PCWSTR Device, LUID AdapterId, UINT32 TargetId, PCWSTR Monito
 static void
 TestAttachDetach(LONG (*Apply)(PCWSTR, DEVMODEW *))
 {
+    DISPLAY_LAYOUT Layout;
     DISPLAY_DEVICEW Device;
     DEVMODEW Original, Detach;
+    MONITORINFOEXW Info;
+    HMONITOR Monitor;
     POINT Center;
     RECT Desktop, Rect;
     DWORD Index;
@@ -610,6 +694,7 @@ TestAttachDetach(LONG (*Apply)(PCWSTR, DEVMODEW *))
         skip("no display beside the primary one\n");
         return;
     }
+    SaveLayout(&Layout);
     ZeroMemory(&Original, sizeof(Original));
     Original.dmSize = sizeof(Original);
     ok(EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Original), "%ls has no current settings\n", Device.DeviceName);
@@ -626,7 +711,12 @@ TestAttachDetach(LONG (*Apply)(PCWSTR, DEVMODEW *))
     ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching %ls returned %ld\n", Device.DeviceName, Result);
     ok(GetSystemMetrics(SM_CMONITORS) == Monitors - 1, "%d monitors after detaching %ls, expected %d\n",
        GetSystemMetrics(SM_CMONITORS), Device.DeviceName, Monitors - 1);
-    ok(MonitorFromPoint(Center, MONITOR_DEFAULTTONULL) == NULL, "a monitor is left at (%ld,%ld)\n", Center.x, Center.y);
+    /* A third monitor closes the gap */
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    Monitor = MonitorFromPoint(Center, MONITOR_DEFAULTTONULL);
+    ok(Monitor == NULL || (Monitors > 2 && GetMonitorInfoW(Monitor, (MONITORINFO *)&Info) && lstrcmpiW(Info.szDevice, Device.DeviceName)),
+       "a monitor is left at (%ld,%ld): '%ls'\n", Center.x, Center.y, Info.szDevice);
     Device.cb = sizeof(Device);
     ok(EnumDisplayDevicesW(NULL, Index - 1, &Device, 0) && !(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP),
        "%ls is still attached: %#lx\n", Device.DeviceName, Device.StateFlags);
@@ -640,6 +730,7 @@ TestAttachDetach(LONG (*Apply)(PCWSTR, DEVMODEW *))
     if (Window != NULL)
         DestroyWindow(Window);
 
+    StageMovedDisplays(&Layout, Device.DeviceName);
     Original.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
     Result = Apply(Device.DeviceName, &Original);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "attaching %ls again returned %ld\n", Device.DeviceName, Result);
@@ -651,6 +742,7 @@ TestAttachDetach(LONG (*Apply)(PCWSTR, DEVMODEW *))
         if (MonitorFromPoint(Center, MONITOR_DEFAULTTONULL) != NULL)
             TestDrawingOnMonitor(MonitorFromPoint(Center, MONITOR_DEFAULTTONULL));
     }
+    CheckLayout(&Layout, "attached again");
 }
 
 static void
@@ -1124,13 +1216,15 @@ TestMainDisplayLeaves(void)
 {
     DISPLAY_DEVICEW Device, Main, Other;
     DEVMODEW MainMode, OtherMode, Change;
+    DISPLAY_LAYOUT Layout;
     MONITORINFOEXW Info;
     HMONITOR Monitor = NULL;
     HWND Wnd;
     RECT Work = { 0, 0, 0, 0 }, Window;
     DWORD Index;
     LONG Result;
-    int Joined = 0;
+    POINT Corner;
+    int Joined = 0, Monitors;
     BOOL HaveMain = FALSE, HaveOther = FALSE, HaveInfo = FALSE;
 
     ZeroMemory(&Main, sizeof(Main));
@@ -1209,9 +1303,12 @@ TestMainDisplayLeaves(void)
     ZeroMemory(&Change, sizeof(Change));
     Change.dmSize = sizeof(Change);
     Change.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    Monitors = GetSystemMetrics(SM_CMONITORS);
+    SaveLayout(&Layout);
     Result = ChangeDisplaySettingsExW(Main.DeviceName, &Change, NULL, 0, NULL);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching the main display %ls returned %ld\n", Main.DeviceName, Result);
-    ok(GetSystemMetrics(SM_CMONITORS) == 1, "%d monitors after the main display left\n", GetSystemMetrics(SM_CMONITORS));
+    ok(GetSystemMetrics(SM_CMONITORS) == Monitors - 1, "%d of %d monitors after the main display left\n",
+       GetSystemMetrics(SM_CMONITORS), Monitors);
 
     if (Result == DISP_CHANGE_SUCCESSFUL)
     {
@@ -1232,8 +1329,17 @@ TestMainDisplayLeaves(void)
                Other.DeviceName, Main.DeviceName);
         }
 
-        Wnd = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, OtherMode.dmPosition.x + 50, OtherMode.dmPosition.y + 50,
-                              300, 200, NULL, NULL, NULL, NULL);
+        /* A third monitor can have come to where the window opens */
+        Corner.x = OtherMode.dmPosition.x + 50;
+        Corner.y = OtherMode.dmPosition.y + 50;
+        if (HaveInfo && Monitors > 2 && MonitorFromPoint(Corner, MONITOR_DEFAULTTONULL) != NULL)
+        {
+            Monitor = MonitorFromPoint(Corner, MONITOR_DEFAULTTONULL);
+            HaveInfo = GetMonitorInfoW(Monitor, (MONITORINFO *)&Info);
+            ok(HaveInfo, "the monitor at (%ld,%ld) has no information: %lu\n", Corner.x, Corner.y, GetLastError());
+            Work = Info.rcWork;
+        }
+        Wnd = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, Corner.x, Corner.y, 300, 200, NULL, NULL, NULL, NULL);
         ok(Wnd != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
         if (Wnd != NULL)
         {
@@ -1243,18 +1349,22 @@ TestMainDisplayLeaves(void)
             if (HaveInfo && Window.bottom < Work.bottom && GetMonitorInfoW(Monitor, (MONITORINFO *)&Info))
                 Work = Info.rcWork;
             ok(HaveInfo && MonitorFromWindow(Wnd, MONITOR_DEFAULTTONULL) == Monitor,
-               "the window maximized to %s, which is not the primary monitor %s\n", wine_dbgstr_rect(&Window),
+               "the window maximized to %s, which is not on the monitor %s\n", wine_dbgstr_rect(&Window),
                wine_dbgstr_rect(&Info.rcMonitor));
             ok(Window.left <= Work.left && Window.left > Work.left - 20 && Window.right >= Work.right &&
                Window.right < Work.right + 20 && Window.top <= Work.top && Window.top > Work.top - 20 &&
                Window.bottom >= Work.bottom && Window.bottom < Work.bottom + 20,
-               "the window maximized to %s, the work area of %ls is %s\n", wine_dbgstr_rect(&Window), Other.DeviceName,
+               "the window maximized to %s, the work area of %ls is %s\n", wine_dbgstr_rect(&Window), Info.szDevice,
                wine_dbgstr_rect(&Work));
             DestroyWindow(Wnd);
         }
     }
 
-    Result = ChangeDisplaySettingsExW(Main.DeviceName, &MainMode, NULL, 0, NULL);
+    /* The other displays moved together: with more than two, all of them go back in one step */
+    if (Monitors > 2 && StageMovedDisplays(&Layout, NULL) != 0)
+        Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
+    else
+        Result = ChangeDisplaySettingsExW(Main.DeviceName, &MainMode, NULL, 0, NULL);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "attaching the main display %ls again returned %ld\n", Main.DeviceName, Result);
     Result = ChangeDisplaySettingsExW(Other.DeviceName, Joined ? &Change : &OtherMode, NULL, 0, NULL);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "%ls %s returned %ld\n", Other.DeviceName, Joined ? "leaving again" : "moving back",
@@ -1746,8 +1856,8 @@ TestStagedMainDetach(void)
     ZeroMemory(&Info, sizeof(Info));
     Info.cbSize = sizeof(Info);
     ok(GetMonitorInfoW(MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Info) &&
-       !lstrcmpiW(Info.szDevice, Other.DeviceName) && GetSystemMetrics(SM_CMONITORS) == 1,
-       "after staging only %ls the primary monitor is %ls of %d\n", Other.DeviceName, Info.szDevice,
+       !lstrcmpiW(Info.szDevice, Other.DeviceName) && !(DeviceState(Main.DeviceName) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP),
+       "after staging %ls as the main display the primary monitor is %ls of %d\n", Other.DeviceName, Info.szDevice,
        GetSystemMetrics(SM_CMONITORS));
 
     Result = ChangeDisplaySettingsExW(Main.DeviceName, &MainMode, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
@@ -2747,9 +2857,23 @@ BringDisplaysBack(ULONG Attached)
     trace("extending the desktop again returned %ld, %lu of %lu displays are on it\n", Result, CountAttachedDevices(), Attached);
 }
 
+/* The next case starts from the layout that this one found */
+static void
+EndCase(DISPLAY_LAYOUT *Layout, const char *Case)
+{
+    BringDisplaysBack(Layout->Count);
+    CheckLayout(Layout, Case);
+    if (StageMovedDisplays(Layout, NULL) != 0)
+    {
+        ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
+        trace("%s: the displays are put back\n", Case);
+    }
+}
+
 START_TEST(MultiMonitor)
 {
     MONITOR_LIST List;
+    DISPLAY_LAYOUT Layout;
     RECT Union, Virtual;
     ULONG Primaries = 0;
     ULONG Index, Attached = CountAttachedDevices();
@@ -2811,38 +2935,39 @@ START_TEST(MultiMonitor)
        wine_dbgstr_rect(&Virtual));
     TestDisplayConfig(&List);
     TestModeLists();
+    SaveLayout(&Layout);
     TestModeChange();
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestModeChange");
     TestAttachDetach(ApplyStored);
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestAttachDetach(ApplyStored)");
     TestAttachDetach(ApplyStoredByName);
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestAttachDetach(ApplyStoredByName)");
     TestDetachedDisplay();
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestDetachedDisplay");
     TestDisplayDcAfterDetach();
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestDisplayDcAfterDetach");
     TestMainDisplayLeaves();
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestMainDisplayLeaves");
     TestPictureOfMovedWindow();
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestPictureOfMovedWindow");
     TestDriverModeOfReturnedDisplay();
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestDriverModeOfReturnedDisplay");
     TestStagedMainDetach();
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestStagedMainDetach");
     TestSetDisplayConfigRollback();
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestSetDisplayConfigRollback");
     TestPreferredTargetMode();
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestPreferredTargetMode");
     TestSetDisplayConfigExtend(LAYOUT_EXTEND);
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestSetDisplayConfigExtend(LAYOUT_EXTEND)");
     TestSetDisplayConfigExtend(LAYOUT_PRIMARY);
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestSetDisplayConfigExtend(LAYOUT_PRIMARY)");
     TestSetDisplayConfigExtend(LAYOUT_CLONE);
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestSetDisplayConfigExtend(LAYOUT_CLONE)");
     TestSetDisplayConfigExtend(LAYOUT_SAVED);
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestSetDisplayConfigExtend(LAYOUT_SAVED)");
     TestSetDisplayConfigExtend(LAYOUT_ONLY);
-    BringDisplaysBack(Attached);
+    EndCase(&Layout, "TestSetDisplayConfigExtend(LAYOUT_ONLY)");
 
     if (List.Count < 2)
         skip("one monitor: no drawing beyond the primary display\n");

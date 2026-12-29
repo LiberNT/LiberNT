@@ -205,6 +205,9 @@ MDEVOBJ_Create(
 
         if (ppdev)
         {
+            if (!pdm)
+                EngpRememberStartMode(pGraphicsDevice, ppdev->pdmwDev);
+
             /* Great. We have a found a matching PDEV. Store it in MDEV */
             if (pmdev->cDev >= 1)
             {

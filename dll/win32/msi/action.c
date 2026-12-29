@@ -2259,6 +2259,37 @@ static BOOL is_admin_install( MSIPACKAGE *package )
     return ret;
 }
 
+#ifdef __LIBERNT__
+static void load_installed_folders( MSIPACKAGE *package )
+{
+    const WCHAR *sid = package->Context == MSIINSTALLCONTEXT_MACHINE ? L"S-1-5-18" : NULL;
+    WCHAR squashed_pc[SQUASHED_GUID_SIZE], *path, *name;
+    MSICOMPONENT *comp;
+    MSIFOLDER *folder;
+    HKEY hkey;
+
+    if (is_admin_install( package ) || !msi_get_property_int( package->db, L"Installed", 0 ) ||
+        !squash_guid( package->ProductCode, squashed_pc )) return;
+
+    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
+    {
+        if (!comp->ComponentId || comp->assembly) continue;
+        if (comp->KeyPath && !msi_get_loaded_file( package, comp->KeyPath )) continue;
+        if (!(folder = msi_get_loaded_folder( package, comp->Directory )) || folder->InstalledTarget) continue;
+        if (MSIREG_OpenUserDataComponentKey( comp->ComponentId, sid, &hkey, FALSE )) continue;
+
+        path = msi_reg_get_val_str( hkey, squashed_pc );
+        RegCloseKey( hkey );
+        if (path && path[0] && (path[1] == ':' || path[1] == '\\') && (name = wcsrchr( path, '\\' )))
+        {
+            name[1] = 0;
+            folder->InstalledTarget = msi_normalize_path( path );
+        }
+        free( path );
+    }
+}
+#endif
+
 void msi_resolve_target_folder( MSIPACKAGE *package, const WCHAR *name, BOOL load_prop )
 {
     FolderList *fl;
@@ -2269,6 +2300,11 @@ void msi_resolve_target_folder( MSIPACKAGE *package, const WCHAR *name, BOOL loa
 
     if (!(folder = msi_get_loaded_folder( package, name ))) return;
 
+#ifdef __LIBERNT__
+    if (folder->InstalledTarget)
+        path = wcsdup( folder->InstalledTarget );
+    else
+#endif
     if (!wcscmp( folder->Directory, L"TARGETDIR" )) /* special resolving for target root dir */
     {
         if (!(path = get_install_location( package )) &&
@@ -2324,6 +2360,9 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
     UINT rc;
 
     TRACE("Building directory properties\n");
+#ifdef __LIBERNT__
+    load_installed_folders( package );
+#endif
     msi_resolve_target_folder( package, L"TARGETDIR", TRUE );
 
     TRACE("Evaluating component conditions\n");
@@ -3472,7 +3511,11 @@ static UINT ACTION_ProcessComponents(MSIPACKAGE *package)
 
         squash_guid( comp->ComponentId, squashed_cc );
         free( comp->FullKeypath );
+#ifdef __LIBERNT__
+        comp->FullKeypath = comp->Enabled ? build_full_keypath( package, comp ) : NULL;
+#else
         comp->FullKeypath = build_full_keypath( package, comp );
+#endif
 
         refcount_component( package, comp );
 
