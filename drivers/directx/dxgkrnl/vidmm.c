@@ -17115,23 +17115,132 @@ DxgkpVidMmSaveOwned(
     return Status;
 }
 
-static NTSTATUS
-DxgkpVidMmChangePower(
+static VOID
+DxgkpVidMmCollectSavedAllocation(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ BOOLEAN Save)
+    _In_opt_ PDXGKVMM_ALLOCATION Allocation,
+    _Inout_ PLIST_ENTRY Saved)
 {
-    DXGKVMM_ALLOCATION_SNAPSHOT Snapshot;
-    NTSTATUS FirstFailure = STATUS_SUCCESS;
+    if (Allocation == NULL || Allocation->Adapter != Adapter || !Allocation->SavedInPlace || Allocation->RestoreEntry.Flink != NULL)
+        return;
+    /* Without a reference the allocation is about to be freed, and nothing reads it any more */
+    if (DxgkVidMmDuplicateAllocationReference(Allocation))
+        InsertTailList(Saved, &Allocation->RestoreEntry);
+}
+
+#define DXGKP_RESTORE_RETRIES 10
+#define DXGKP_RESTORE_RETRY_MS 10
+
+static NTSTATUS
+DxgkpVidMmRestoreOwned(
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN Exclusive,
+    _Inout_ PULONG Retries)
+{
+    LARGE_INTEGER Interval;
+    BOOLEAN NoMemory;
     NTSTATUS Status;
+
+    if (!Allocation->SavedInPlace)
+        return STATUS_SUCCESS;
+    ASSERT(Allocation->Resident);
+    ASSERT(Allocation->SystemMemory != NULL);
+    for (;;)
+    {
+        Status = DxgkpVidMmTransferAllocationContent(Allocation->Adapter, Allocation, TRUE);
+        NoMemory = Status == STATUS_INSUFFICIENT_RESOURCES || Status == STATUS_NO_MEMORY;
+        /* The exclusive owner cannot use the hardware for the copy, so what is left waits for the restore after it */
+        if (Exclusive && (Status == STATUS_NOT_SUPPORTED || NoMemory))
+            return STATUS_SUCCESS;
+        if (!NoMemory || *Retries == DXGKP_RESTORE_RETRIES)
+            break;
+        ++*Retries;
+        Interval.QuadPart = -10000LL * DXGKP_RESTORE_RETRY_MS;
+        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    }
+    if (!NT_SUCCESS(Status))
+        Allocation->ContentLost = TRUE;
+    Allocation->SavedInPlace = FALSE;
+    return Status;
+}
+
+NTSTATUS
+DxgkVidMmRestoreAfterPowerUp(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS FirstFailure = STATUS_SUCCESS;
+    ULONG Retries = 0;
+    LIST_ENTRY Saved;
+    PLIST_ENTRY Entry;
     BOOLEAN Exclusive;
-    SIZE_T Index;
+    NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(Adapter != NULL);
     Exclusive = Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread();
-    ASSERT(!Save || Exclusive);
+    DxgkpVidMmEnsureGlobalsInitialized();
+    InitializeListHead(&Saved);
 
-    Status = DxgkpVidMmCaptureAdapterAllocations(Adapter, Exclusive, &Snapshot);
+    ExAcquireFastMutex(&DxgkVidMmAllocationListLock);
+    for (Entry = DxgkVidMmAllocationListHead.Flink; Entry != &DxgkVidMmAllocationListHead; Entry = Entry->Flink)
+        DxgkpVidMmCollectSavedAllocation(Adapter, CONTAINING_RECORD(Entry, DXGKVMM_ALLOCATION, GlobalAllocationEntry), &Saved);
+    ExReleaseFastMutex(&DxgkVidMmAllocationListLock);
+
+    ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
+    for (Entry = DxgkVidMmDestroyBatchListHead.Flink; Entry != &DxgkVidMmDestroyBatchListHead; Entry = Entry->Flink)
+    {
+        PDXGKVMM_DESTROY_BATCH Batch = CONTAINING_RECORD(Entry, DXGKVMM_DESTROY_BATCH, QuarantineEntry);
+        UINT Index;
+
+        /* The worker frees the allocations only after the last one has drained under this lock */
+        if (Batch->Adapter != Adapter || InterlockedCompareExchange(&Batch->Listed, 0, 0) == 0 ||
+            InterlockedCompareExchange(&Batch->PendingAllocationCount, 0, 0) == 0)
+            continue;
+        for (Index = 0; Index < Batch->AllocationCount; ++Index)
+            DxgkpVidMmCollectSavedAllocation(Adapter, Batch->Allocations[Index], &Saved);
+    }
+    ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+
+    while (!IsListEmpty(&Saved))
+    {
+        PDXGKVMM_ALLOCATION Allocation = CONTAINING_RECORD(RemoveHeadList(&Saved), DXGKVMM_ALLOCATION, RestoreEntry);
+        ULONG OwnerToken;
+
+        Allocation->RestoreEntry.Flink = NULL;
+        Status = DxgkpVidMmBeginResidencyTransactionInternal(Allocation, &OwnerToken, Exclusive, FALSE);
+        if (NT_SUCCESS(Status))
+        {
+            Status = DxgkpVidMmRestoreOwned(Allocation, Exclusive, &Retries);
+            DxgkpVidMmEndResidencyTransaction(Allocation, &OwnerToken);
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("DxgkVidMmRestoreAfterPowerUp: allocation %p lost its content 0x%08lX, segment %lu\n", Allocation, Status, Allocation->SegmentId);
+                if (NT_SUCCESS(FirstFailure))
+                    FirstFailure = Status;
+            }
+        }
+        DxgkVidMmDereferenceAllocation(Allocation);
+    }
+    return FirstFailure;
+}
+
+/* Memory loses its content with the power, so everything leaves it; what the CPU still points to keeps its place and is copied. */
+NTSTATUS
+DxgkVidMmPrepareForPowerDown(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    DXGKVMM_ALLOCATION_SNAPSHOT Snapshot;
+    NTSTATUS FirstFailure = STATUS_SUCCESS;
+    NTSTATUS Status;
+    SIZE_T Index;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    if (InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) == 0)
+        return STATUS_INVALID_DEVICE_STATE;
+    ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+
+    Status = DxgkpVidMmCaptureAdapterAllocations(Adapter, TRUE, &Snapshot);
     if (!NT_SUCCESS(Status))
         return Status;
     for (Index = 0; Index < Snapshot.EntryCount; ++Index)
@@ -17139,43 +17248,23 @@ DxgkpVidMmChangePower(
         PDXGKVMM_ALLOCATION Allocation = Snapshot.Entries[Index].Allocation;
         ULONG OwnerToken;
 
-        Status = DxgkpVidMmBeginResidencyTransactionInternal(Allocation, &OwnerToken, Exclusive, FALSE);
+        Status = DxgkpVidMmBeginResidencyTransactionInternal(Allocation, &OwnerToken, TRUE, FALSE);
         if (!NT_SUCCESS(Status))
         {
-            if (Save && NT_SUCCESS(FirstFailure))
+            if (NT_SUCCESS(FirstFailure))
                 FirstFailure = Status;
             continue;
         }
-        if (Save)
+        Status = DxgkpVidMmSaveOwned(Allocation);
+        if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
         {
-            Status = DxgkpVidMmSaveOwned(Allocation);
-            if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
-            {
-                DPRINT1("DxgkpVidMmChangePower: allocation %p loses its content 0x%08lX\n", Allocation, Status);
-                Status = DxgkpVidMmRecoverAllocationOwned(Allocation);
-            }
-        }
-        else if (Allocation->SavedInPlace)
-        {
-            ASSERT(Allocation->Resident);
-            ASSERT(Allocation->SystemMemory != NULL);
-            Status = DxgkpVidMmTransferAllocationContent(Adapter, Allocation, TRUE);
-            /* Only the hardware reaches this memory, and it takes no work from the exclusive owner */
-            if (Status == STATUS_NOT_SUPPORTED && Exclusive)
-            {
-                Status = STATUS_SUCCESS;
-            }
-            else
-            {
-                if (!NT_SUCCESS(Status))
-                    Allocation->ContentLost = TRUE;
-                Allocation->SavedInPlace = FALSE;
-            }
+            DPRINT1("DxgkVidMmPrepareForPowerDown: allocation %p loses its content 0x%08lX\n", Allocation, Status);
+            Status = DxgkpVidMmRecoverAllocationOwned(Allocation);
         }
         DxgkpVidMmEndResidencyTransaction(Allocation, &OwnerToken);
         if (NT_SUCCESS(FirstFailure) && !NT_SUCCESS(Status))
         {
-            DPRINT1("DxgkpVidMmChangePower: allocation %p %s failed 0x%08lX, segment %lu, pins %ld\n", Allocation, Save ? "save" : "restore",
+            DPRINT1("DxgkVidMmPrepareForPowerDown: allocation %p failed 0x%08lX, segment %lu, pins %ld\n", Allocation,
                     Status, Allocation->SegmentId, InterlockedCompareExchange(&Allocation->SubmissionResidencyPinCount, 0, 0));
             FirstFailure = Status;
         }
@@ -17229,23 +17318,6 @@ DxgkVidMmSaveBeforeSleep(
             break;
     }
     DxgkpVidMmReleaseAllocationSnapshot(&Snapshot);
-}
-
-/* Memory loses its content with the power, so everything leaves it; what the CPU still points to keeps its place and is copied. */
-NTSTATUS
-DxgkVidMmPrepareForPowerDown(
-    _In_ PDXGKRNL_ADAPTER Adapter)
-{
-    if (InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) == 0)
-        return STATUS_INVALID_DEVICE_STATE;
-    return DxgkpVidMmChangePower(Adapter, TRUE);
-}
-
-NTSTATUS
-DxgkVidMmRestoreAfterPowerUp(
-    _In_ PDXGKRNL_ADAPTER Adapter)
-{
-    return DxgkpVidMmChangePower(Adapter, FALSE);
 }
 
 NTSTATUS

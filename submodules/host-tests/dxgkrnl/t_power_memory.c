@@ -18,7 +18,7 @@ static DECLSPEC_ALIGN(4096) UCHAR Video[Count * SIZE], System[Count][SIZE];
 static DXGKVMM_ALLOCATION Allocations[Count];
 static DXGKRNL_SEGMENT Segment;
 static DXGKRNL_ADAPTER Adapter;
-static ULONG Releases, Copies;
+static ULONG Releases, Copies, NoMemory;
 static BOOLEAN HardwareCopies;
 static NTSTATUS CopyStatus;
 
@@ -38,6 +38,11 @@ DxgkPagingExecuteSynchronous(PDXGKRNL_ADAPTER Owner, PDXGKRNL_DEVICE Device, con
 
     HOST_CHECK_MSG(Owner->KmdExclusiveOwnerThread == NULL, "the hardware takes no work from the exclusive owner");
     Copies++;
+    if (NoMemory)
+    {
+        NoMemory--;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     if (!NT_SUCCESS(CopyStatus))
     {
         if (CopyStatus == STATUS_IO_TIMEOUT)
@@ -135,7 +140,7 @@ Setup(VOID)
     Allocations[Persistent].PersistentCpuMapping = TRUE;
     for (Index = 0; Index < Reserved; ++Index)
         Allocations[Index].ResidencyReferenceCount = 0;
-    Releases = Copies = 0;
+    Releases = Copies = NoMemory = 0;
     HardwareCopies = FALSE;
     CopyStatus = STATUS_SUCCESS;
 }
@@ -161,10 +166,26 @@ PowerCycle(VOID)
     HOST_CHECK(DxgkVidMmRestoreAfterPowerUp(&Adapter) == STATUS_SUCCESS);
 }
 
+static VOID
+CheckRestored(const char *Case)
+{
+    ULONG Index;
+
+    for (Index = Locked; Index < Count; ++Index)
+    {
+        HOST_CHECK_MSG(!Allocations[Index].SavedInPlace && !Allocations[Index].ContentLost && Differences(Video + Index * SIZE, Index) == 0,
+                       "%s, %s: %u bytes lost", Case, Names[Index], (unsigned)Differences(Video + Index * SIZE, Index));
+        HOST_CHECK_MSG(Allocations[Index].ReferenceCount == 1, "%s, %s: %d references", Case, Names[Index], (int)Allocations[Index].ReferenceCount);
+    }
+}
+
 int main(void)
 {
+    static DXGKVMM_DESTROY_BATCH Batch;
+    PDXGKVMM_ALLOCATION Waiting = &Allocations[Locked];
     NTSTATUS Status;
     ULONG Index;
+    LONG Fail;
 
     DxgkpVidMmEnsureGlobalsInitialized();
     Setup();
@@ -234,6 +255,71 @@ int main(void)
     HOST_CHECK_MSG(Copies == 1, "%u copies tried on hung hardware", (unsigned)Copies);
     PowerCycle();
     HOST_CHECK(!Allocations[Reserved].Resident && Allocations[Reserved].ContentLost);
+
+    /* Whichever request for memory fails at the wake, the content comes back */
+    for (Fail = 0; Fail < 8; ++Fail)
+    {
+        Setup();
+        HOST_CHECK(DxgkVidMmPrepareForPowerDown(&Adapter) == STATUS_SUCCESS);
+        memset(Video, 0x5A, sizeof(Video));
+        HostPoolFailAfter = Fail;
+        DxgkVidMmRestoreAfterPowerUp(&Adapter);
+        Adapter.KmdExclusiveOwnerThread = NULL;
+        DxgkVidMmRestoreAfterPowerUp(&Adapter);
+        HostPoolFailAfter = -1;
+        CheckRestored("a wake without memory");
+
+        SetupHidden();
+        DxgkVidMmSaveBeforeSleep(&Adapter, 5000);
+        Adapter.KmdExclusiveOwnerThread = PsGetCurrentThread();
+        HOST_CHECK(DxgkVidMmPrepareForPowerDown(&Adapter) == STATUS_SUCCESS);
+        memset(Video, 0x5A, sizeof(Video));
+        HostPoolFailAfter = Fail;
+        DxgkVidMmRestoreAfterPowerUp(&Adapter);
+        Adapter.KmdExclusiveOwnerThread = NULL;
+        DxgkVidMmRestoreAfterPowerUp(&Adapter);
+        HostPoolFailAfter = -1;
+        CheckRestored("a wake without memory for the hardware");
+    }
+
+    /* The hardware's copy finds no memory for a while */
+    for (Index = 1; Index <= 10; ++Index)
+    {
+        SetupHidden();
+        DxgkVidMmSaveBeforeSleep(&Adapter, 5000);
+        NoMemory = Index;
+        PowerCycle();
+        CheckRestored("a wake short of memory");
+    }
+
+    /* Without any memory the content is lost, and the wake ends */
+    SetupHidden();
+    DxgkVidMmSaveBeforeSleep(&Adapter, 5000);
+    Adapter.KmdExclusiveOwnerThread = PsGetCurrentThread();
+    HOST_CHECK(DxgkVidMmPrepareForPowerDown(&Adapter) == STATUS_SUCCESS);
+    Adapter.KmdExclusiveOwnerThread = NULL;
+    NoMemory = MAXLONG;
+    HOST_CHECK(DxgkVidMmRestoreAfterPowerUp(&Adapter) == STATUS_INSUFFICIENT_RESOURCES);
+    for (Index = Locked; Index < Count; ++Index)
+        HOST_CHECK(!Allocations[Index].SavedInPlace && Allocations[Index].ContentLost && Allocations[Index].ReferenceCount == 1);
+
+    /* An allocation that waits for its destruction comes back too, as the hardware may still read it */
+    Setup();
+    RemoveEntryList(&Allocations[Locked].GlobalAllocationEntry);
+    InitializeListHead(&Allocations[Locked].GlobalAllocationEntry);
+    Batch.Adapter = &Adapter;
+    Batch.Listed = Batch.LifetimeReferenceCount = Batch.PendingAllocationCount = 1;
+    Batch.AllocationCount = 1;
+    Batch.Allocations = &Waiting;
+    InsertTailList(&DxgkVidMmDestroyBatchListHead, &Batch.QuarantineEntry);
+    HOST_CHECK(DxgkVidMmPrepareForPowerDown(&Adapter) == STATUS_SUCCESS);
+    memset(Video, 0x5A, sizeof(Video));
+    HostPoolFailAfter = 0;
+    HOST_CHECK(DxgkVidMmRestoreAfterPowerUp(&Adapter) == STATUS_SUCCESS);
+    HostPoolFailAfter = -1;
+    CheckRestored("waiting for destruction");
+    HOST_CHECK(Batch.LifetimeReferenceCount == 1 && Batch.PendingAllocationCount == 1);
+    RemoveEntryList(&Batch.QuarantineEntry);
 
     SetupHidden();
     DxgkVidMmSaveBeforeSleep(&Adapter, 0);

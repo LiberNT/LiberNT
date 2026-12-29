@@ -427,6 +427,7 @@ typedef struct _DXGKVMM_ALLOCATION
 
     /* The placement stayed owned while the adapter lost power; SystemMemory holds its content. */
     BOOLEAN             SavedInPlace;
+    LIST_ENTRY          RestoreEntry; /* Links the saved allocations at the wake, which must not need memory */
     BOOLEAN             ExplicitResidencyNotification;
 
     /* Miniport-declared capture buffer; required by GetCaptureAddress. */
