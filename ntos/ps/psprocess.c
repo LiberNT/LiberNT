@@ -678,7 +678,7 @@ PspReserveUserStack(
 }
 
 /*
- * Reserves a user stack in another process. The guard page sits inside the
+ * Reserves a user stack in another process. The guard region sits inside the
  * reservation, below what is committed, so a stack that still has room grows
  * instead of overflowing.
  */
@@ -704,7 +704,7 @@ PspAllocateUserStack(
 
     RtlZeroMemory(InitialTeb, sizeof(*InitialTeb));
 
-    Guard = (GuardSize != 0) ? ROUND_TO_PAGES(GuardSize) : PAGE_SIZE;
+    Guard = (GuardSize != 0) ? ROUND_TO_PAGES(GuardSize) : MM_USER_STACK_GUARD_PAGES * PAGE_SIZE;
     Reserve = ROUND_TO_PAGES(StackReserve);
     Commit = ROUND_TO_PAGES(StackCommit);
 

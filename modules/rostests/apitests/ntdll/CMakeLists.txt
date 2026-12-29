@@ -371,6 +371,7 @@ list(APPEND SOURCE
     WorkingSetWatchRecords.c
     StackOverflow.c
     StackProbe.c
+    UserStackGuard.c
     SystemInfo.c
     SystemProcessAccess.c
     SystemProcessCounters.c
