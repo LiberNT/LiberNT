@@ -1341,7 +1341,10 @@ DxgkPagingWaitForFence(
         /* Waits are rounded to the timer resolution. Count elapsed time,
          * not requested waits, and never report a timeout as success. */
         if (KeQueryInterruptTime() - Start100ns >= (ULONGLONG)TimeoutMs * 10000)
+        {
+            DXGKRNL_WARN("DxgkPaging: the GPU did not finish paging fence %u in %lu ms\n", PagingFenceId, TimeoutMs);
             return STATUS_IO_TIMEOUT;
+        }
         (VOID)KeWaitForSingleObject(&Adapter->FenceProgressEvent, Executive, KernelMode, FALSE, &Interval);
     }
 }

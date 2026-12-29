@@ -16982,7 +16982,10 @@ DxgkAcquirePagingDmaBuffer(
         }
         KeReleaseSpinLock(&Adapter->PagingBufferPoolLock, OldIrql);
         if (KeWaitForSingleObject(&Adapter->PagingBufferPoolEvent, Executive, KernelMode, FALSE, &Timeout) == STATUS_TIMEOUT)
+        {
+            DXGKRNL_WARN("DxgkPaging: no free paging buffer in time\n");
             return STATUS_IO_TIMEOUT;
+        }
     }
 }
 
