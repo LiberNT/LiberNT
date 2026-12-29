@@ -2,7 +2,7 @@
  * PROJECT:     ReactOS CRT
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Implementation of _dexp and _fdexp.
- * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <errno.h>
