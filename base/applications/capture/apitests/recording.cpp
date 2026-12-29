@@ -30,6 +30,18 @@ static void WaitForFrames(const Recorder &recorder, LONGLONG after)
         SwitchToThread();
 }
 
+static void PointAt(int x, int y)
+{
+    INPUT move;
+
+    ZeroMemory(&move, sizeof(move));
+    move.type = INPUT_MOUSE;
+    move.mi.dx = 1;
+    move.mi.dwFlags = MOUSEEVENTF_MOVE;
+    ok(SendInput(1, &move, sizeof(move)) == 1, "SendInput failed, error %lu\n", GetLastError());
+    SetCursorPos(x, y);
+}
+
 static void TestKeys(const Settings &options, Pixel color)
 {
     static const struct { bool Keys, Pointer; } shown[] = { { true, false }, { false, true }, { true, true }, { false, false } };
@@ -42,7 +54,7 @@ static void TestKeys(const Settings &options, Pixel color)
 
     settings.Keys = settings.Pointer = 1;
     GetCursorPos(&old);
-    SetCursorPos(60 + 160, 60 + 145);
+    PointAt(60 + 160, 60 + 145);
     ok(recorder.Start(target, settings, NULL, 0), "The recording with keys did not start\n");
     WaitForFrames(recorder, 0);
     pressed = recorder.Elapsed();
@@ -130,7 +142,7 @@ static void TestShortClick(const Settings &options)
     click[0].mi.dwFlags = MOUSEEVENTF_MIDDLEDOWN;
     click[1].mi.dwFlags = MOUSEEVENTF_MIDDLEUP;
     GetCursorPos(&old);
-    SetCursorPos(60 + 160, 60 + 90);
+    PointAt(60 + 160, 60 + 90);
     ok(recorder.Start(target, options, NULL, 0), "The recording did not start\n");
     WaitForFrames(recorder, 0);
     pressed = recorder.Elapsed();
