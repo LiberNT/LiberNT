@@ -139,7 +139,7 @@ KiArmThreadWaitTimer(
     if (Timer->DueTime.QuadPart == 0)
     {
         KiReleaseDispatcherObject(&Timer->Header);
-        Thread->TimerActive = FALSE;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
         return FALSE;
     }
 
@@ -161,7 +161,7 @@ KiArmThreadWaitTimer(
         ASSERT(TimerBlock->WaitListEntry.Flink != NULL);
         KiUnlinkWaitBlock(TimerBlock);
         KiReleaseDispatcherObject(&Timer->Header);
-        Thread->TimerActive = FALSE;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
         return FALSE;
     }
 
@@ -225,7 +225,7 @@ KeWaitForSingleObject(
          */
         if (Thread->WaitNext)
         {
-            Thread->WaitNext = FALSE;
+            KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
         }
         else
         {
@@ -306,7 +306,7 @@ KeWaitForSingleObject(
             }
         }
 
-        Thread->Alertable = Alertable;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_ALERTABLE_BIT, Alertable);
         Thread->WaitMode = WaitMode;
         Thread->WaitReason = (UCHAR)WaitReason;
         Thread->WaitListEntry.Flink = NULL;
@@ -412,7 +412,7 @@ KeWaitForMultipleObjects(
     {
         if (Thread->WaitNext)
         {
-            Thread->WaitNext = FALSE;
+            KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
         }
         else
         {
@@ -433,7 +433,7 @@ KeWaitForMultipleObjects(
         Thread->WaitBlockList = WaitBlockArray;
         Thread->WaitStatus = STATUS_WAIT_0;
         Thread->WaitBlockCount = 0;
-        Thread->TimerActive = FALSE;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
         TimerBlock->WaitListEntry.Flink = NULL;
         TimerBlock->WaitListEntry.Blink = NULL;
 
@@ -553,7 +553,7 @@ KeWaitForMultipleObjects(
             }
         }
 
-        Thread->Alertable = Alertable;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_ALERTABLE_BIT, Alertable);
         Thread->WaitMode = WaitMode;
         Thread->WaitReason = (UCHAR)WaitReason;
         Thread->WaitListEntry.Flink = NULL;
@@ -623,7 +623,7 @@ KeDelayExecutionThread(
     {
         if (Thread->WaitNext)
         {
-            Thread->WaitNext = FALSE;
+            KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
         }
         else
         {
@@ -655,14 +655,14 @@ KeDelayExecutionThread(
         if (!KiArmThreadWaitTimer(Thread, Interval, WaitMode, &DueTime))
         {
             /* Nothing left to wait for; give the processor up and come back */
-            Thread->TimerActive = FALSE;
+            KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
             Thread->WaitBlockList = NULL;
             KiExitDispatcher(Thread->WaitIrql);
             KiYieldDelayExecution();
             return STATUS_SUCCESS;
         }
 
-        Thread->Alertable = Alertable;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_ALERTABLE_BIT, Alertable);
         Thread->WaitMode = WaitMode;
         Thread->WaitReason = DelayExecution;
         Thread->WaitListEntry.Flink = NULL;
@@ -766,14 +766,14 @@ KeWaitForAlertByThreadId(
         {
             if (!KiArmThreadWaitTimer(Thread, Timeout, WaitMode, &DueTime))
             {
-                Thread->TimerActive = FALSE;
+                KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
                 Thread->WaitBlockList = NULL;
                 KiExitDispatcher(Thread->WaitIrql);
                 return STATUS_TIMEOUT;
             }
         }
 
-        Thread->Alertable = FALSE;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_ALERTABLE_BIT, FALSE);
         Thread->WaitMode = WaitMode;
         Thread->WaitReason = WrAlertByThreadId;
         Thread->WaitListEntry.Flink = NULL;

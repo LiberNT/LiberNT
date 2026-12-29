@@ -1422,25 +1422,25 @@ KxCommitThreadWait(IN PKTHREAD Thread,
 
 #define KxChainTimerOnly()                                                  \
     Thread->WaitBlockCount = 1;                                             \
-    Thread->TimerActive = FALSE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE)
 
 #define KxChainNextBlock(Array, Index)                                      \
     NOTHING
 
 #define KxChainLastBlock(Array, Count)                                      \
     Thread->WaitBlockCount = (UCHAR)(Count);                                \
-    Thread->TimerActive = FALSE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE)
 
 #define KxChainTimerToArray(Array)                                          \
-    Thread->TimerActive = TRUE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, TRUE)
 
 #define KxChainSingleWithTimer()                                            \
     Thread->WaitBlockCount = 1;                                             \
-    Thread->TimerActive = TRUE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, TRUE)
 
 #define KxChainSingleOnly()                                                 \
     Thread->WaitBlockCount = 1;                                             \
-    Thread->TimerActive = FALSE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE)
 
 #define KxPublishTimerWaitBlock()                                           \
     InsertTailList(&Timer->Header.WaitListHead,                             \
@@ -1503,7 +1503,7 @@ KiCompleteThreadSwitch(
     ASSERT(OldThread->NextProcessor == Prcb->Number);
     ReadyTransition = OldThread->ReadyTransition;
     if (ReadyTransition)
-        OldThread->ReadyTransition = FALSE;
+        KiClearThreadMiscFlag(OldThread, KTHREAD_READY_TRANSITION_BIT);
     ReapThread = (OldThread->State == Terminated);
     ASSERT(!ReadyTransition || (OldThread->State == DeferredReady));
     ASSERT(!ReadyTransition || !ReapThread);
@@ -1573,7 +1573,7 @@ KiDeferReadyWhileLeavingProcessor(
     if (Leaving)
     {
         ASSERT(!Thread->ReadyTransition);
-        Thread->ReadyTransition = TRUE;
+        KiSetThreadMiscFlag(Thread, KTHREAD_READY_TRANSITION_BIT);
     }
     KiReleasePrcbLock(Prcb);
     return Leaving;
