@@ -1910,6 +1910,7 @@ NtSetInformationToken(
             if (Count == 0 && *RtlSubAuthorityCountSid(Current) != 0)
             {
                 *RtlSubAuthoritySid(Current, *RtlSubAuthorityCountSid(Current) - 1) = Asked;
+                SepLimitPrivilegesToIntegrity(Token);
                 break;
             }
 
@@ -1921,6 +1922,7 @@ NtSetInformationToken(
             }
 
             RtlCopyMemory(Current, Label->Label.Sid, Asked);
+            SepLimitPrivilegesToIntegrity(Token);
             break;
         }
 

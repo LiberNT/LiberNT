@@ -619,8 +619,8 @@ SepAssembleToken(
 
     if (NT_SUCCESS(Status))
     {
-        SepNoteTokenPrivilegeFlags(Token);
         SepNoteTokenGroupFlags(Token);
+        SepLimitPrivilegesToIntegrity(Token);
 
         /* A token belongs to the logon it was made for, and holds it open */
         Status = SepRmInsertLogonSessionIntoToken(Token);
@@ -2404,6 +2404,7 @@ SepLowerToPackage(
             Label->SubAuthority[Label->SubAuthorityCount - 1] > SECURITY_MANDATORY_LOW_RID)
         {
             Label->SubAuthority[Label->SubAuthorityCount - 1] = SECURITY_MANDATORY_LOW_RID;
+            SepLimitPrivilegesToIntegrity(Token);
         }
     }
 

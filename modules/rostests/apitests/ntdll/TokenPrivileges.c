@@ -30,6 +30,9 @@ C_ASSERT(sizeof(ENTRY) == sizeof(LUID_AND_ATTRIBUTES));
 C_ASSERT(FIELD_OFFSET(LIST, Entry) == FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges));
 
 static LIST List;
+static ULONG Level = SECURITY_MANDATORY_SYSTEM_RID;
+
+#define NO_LABEL MAXULONG
 
 #define ENTRIES(...) (const ENTRY[]){__VA_ARGS__}, sizeof((const ENTRY[]){__VA_ARGS__}) / sizeof(ENTRY)
 
@@ -99,7 +102,9 @@ Create(PHANDLE Token)
     RtlInitializeSid(Group, &Authority, 1);
     *RtlSubAuthoritySid(Group, 0) = SECURITY_LOCAL_SYSTEM_RID;
     RtlInitializeSid(Label, &LabelAuthority, 1);
-    *RtlSubAuthoritySid(Label, 0) = SECURITY_MANDATORY_SYSTEM_RID;
+    *RtlSubAuthoritySid(Label, 0) = Level;
+    if (Level == NO_LABEL)
+        Groups.GroupCount = 0;
     InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
     ObjectAttributes.SecurityQualityOfService = &Quality;
     *Token = NULL;
@@ -482,6 +487,78 @@ TestCopies(VOID)
     NtClose(Token);
 }
 
+static ULONG
+FillAll(ENTRY *All, ULONG64 Enabled)
+{
+    ULONG i;
+
+    for (i = 0; i <= 36; i++)
+    {
+        All[i].Low = i;
+        All[i].High = 0;
+        All[i].Attributes = (Enabled >> i & 1) ? ON : 0;
+    }
+    return 37;
+}
+
+static VOID
+TestIntegrity(VOID)
+{
+#define BIT(n) (1ULL << (n))
+    static const ULONG64 High = BIT(2) | BIT(7) | BIT(9) | BIT(10) | BIT(17) | BIT(18) | BIT(20) | BIT(29) | BIT(32) | BIT(36);
+    static const ULONG64 Low = BIT(23) | BIT(25) | BIT(33);
+    const struct { ULONG Level; ULONG64 Enabled; } Levels[] =
+    {
+        {SECURITY_MANDATORY_UNTRUSTED_RID, Low}, {SECURITY_MANDATORY_LOW_RID, Low}, {SECURITY_MANDATORY_MEDIUM_RID - 1, Low},
+        {SECURITY_MANDATORY_MEDIUM_RID, ~High}, {SECURITY_MANDATORY_MEDIUM_RID + 0x100, ~High}, {SECURITY_MANDATORY_HIGH_RID - 1, ~High},
+        {NO_LABEL, ~High}, {SECURITY_MANDATORY_HIGH_RID, ~0ULL}, {SECURITY_MANDATORY_SYSTEM_RID, ~0ULL},
+    };
+    SID_IDENTIFIER_AUTHORITY Authority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
+    UCHAR Sid[SECURITY_MAX_SID_SIZE];
+    TOKEN_MANDATORY_LABEL Label = {{Sid, SE_GROUP_INTEGRITY}};
+    ENTRY All[37];
+    HANDLE Token;
+    LUID Id, Next;
+    NTSTATUS Status;
+    ULONG i, j;
+
+    RtlInitializeSid(Sid, &Authority, 1);
+
+    for (i = 0; i < RTL_NUMBER_OF(Levels); i++)
+    {
+        trace("level 0x%lx\n", Levels[i].Level);
+        Level = Levels[i].Level;
+        Status = CreateFrom(All, FillAll(All, ~0ULL), &Token);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+            continue;
+        Id = CheckToken(__LINE__, Token, All, FillAll(All, Levels[i].Enabled));
+
+        ASK({20, 0, EN}, {23, 0, EN}, {17, 0, EN});
+        if (Levels[i].Enabled & BIT(20))
+            NO_CHANGE(Token, STATUS_SUCCESS);
+        else
+            CHANGES(Token, STATUS_NOT_ALL_ASSIGNED, {20, 0, 0}, {17, 0, 0});
+        Next = CheckToken(__LINE__, Token, All, FillAll(All, Levels[i].Enabled));
+        ok(SAME_ID(Id, Next) == !!(Levels[i].Enabled & BIT(20)), "modified ID\n");
+        NtClose(Token);
+    }
+
+    Level = SECURITY_MANDATORY_SYSTEM_RID;
+    Status = CreateFrom(All, FillAll(All, ~0ULL), &Token);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    for (j = RTL_NUMBER_OF(Levels); j-- > 0;)
+    {
+        if (Levels[j].Level == NO_LABEL)
+            continue;
+        *RtlSubAuthoritySid(Sid, 0) = Levels[j].Level;
+        Status = NtSetInformationToken(Token, TokenIntegrityLevel, &Label, sizeof(Label));
+        ok(Status == STATUS_SUCCESS, "level 0x%lx returned 0x%lx\n", Levels[j].Level, Status);
+        CheckToken(__LINE__, Token, All, FillAll(All, Levels[j].Enabled));
+    }
+    NtClose(Token);
+}
+
 START_TEST(TokenPrivileges)
 {
     if (!BorrowCreateToken())
@@ -493,5 +570,6 @@ START_TEST(TokenPrivileges)
     TestCreate();
     TestAdjust();
     TestCopies();
+    TestIntegrity();
     SetThreadToken(NULL, NULL);
 }
