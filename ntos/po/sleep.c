@@ -40,6 +40,7 @@ typedef struct _POP_SLEEP_TRAVERSE
 {
     SYSTEM_POWER_STATE SystemState;
     POWER_ACTION PowerAction;
+    SYSTEM_POWER_STATE_CONTEXT StateContext;
     PDEVICE_OBJECT PowerDevice;
     ULONG Level;
     UCHAR MinorFunction;
@@ -67,7 +68,6 @@ typedef struct _POP_SLEEP_DISABLE
 
 static POWER_STATE_HANDLER PopStateHandlers[PowerStateMaximum];
 static KGUARDED_MUTEX PopStateHandlerLock;
-static volatile LONG PopSleepInProgress;
 static LIST_ENTRY PopSleepDisableList;
 static POP_SLEEP_DISABLE PopAoAcDisable;
 volatile LONG64 PopLastSleepTime;
@@ -847,6 +847,7 @@ PopSleepDeviceTraverse(
     Stack = IoGetNextIrpStackLocation(Irp);
     Stack->MajorFunction = IRP_MJ_POWER;
     Stack->MinorFunction = Traverse->MinorFunction;
+    Stack->Parameters.Power.SystemPowerStateContext = Traverse->StateContext;
     Stack->Parameters.Power.Type = SystemPowerState;
     Stack->Parameters.Power.State.SystemState = Traverse->SystemState;
     Stack->Parameters.Power.ShutdownType = Traverse->PowerAction;
@@ -893,9 +894,9 @@ PopSleepSendToPowerDevice(
         return STATUS_SUCCESS;
 
     if (Traverse->MinorFunction == IRP_MN_QUERY_POWER)
-        Status = PopSendQuerySystemPowerState(Traverse->PowerDevice, Traverse->SystemState, Traverse->PowerAction);
+        Status = PopSendQuerySystemPowerState(Traverse->PowerDevice, Traverse->SystemState, Traverse->PowerAction, Traverse->StateContext.ContextAsUlong);
     else
-        Status = PopSendSetSystemPowerState(Traverse->PowerDevice, Traverse->SystemState, Traverse->PowerAction);
+        Status = PopSendSetSystemPowerState(Traverse->PowerDevice, Traverse->SystemState, Traverse->PowerAction, Traverse->StateContext.ContextAsUlong);
 
     if (Status == STATUS_NOT_SUPPORTED)
         Status = STATUS_SUCCESS;
@@ -913,16 +914,29 @@ PopSleepSendDevices(
     _In_ PDEVICE_OBJECT PowerDevice,
     _In_ UCHAR MinorFunction,
     _In_ SYSTEM_POWER_STATE SystemState,
-    _In_ POWER_ACTION PowerAction)
+    _In_ POWER_ACTION PowerAction,
+    _In_ SYSTEM_POWER_STATE CurrentState)
 {
     POP_SLEEP_TRAVERSE Traverse;
     DEVICETREE_TRAVERSE_CONTEXT Context;
     ULONG DeepestLevel = 0;
     ULONG Level;
     NTSTATUS Status;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(MinorFunction == IRP_MN_QUERY_POWER || MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(SystemState >= PowerSystemWorking && SystemState <= PowerSystemShutdown);
+    ASSERT(CurrentState >= PowerSystemWorking && CurrentState <= PowerSystemHibernate);
+    ASSERT(CurrentState == PowerSystemWorking || SystemState == PowerSystemWorking);
+    ASSERT(PowerAction != PowerActionNone);
 
     Traverse.SystemState = SystemState;
     Traverse.PowerAction = PowerAction;
+    Traverse.StateContext.ContextAsUlong = 0;
+    Traverse.StateContext.CurrentSystemState = CurrentState;
+    Traverse.StateContext.TargetSystemState = SystemState;
+    Traverse.StateContext.EffectiveSystemState = SystemState;
     Traverse.PowerDevice = PowerDevice;
     Traverse.MinorFunction = MinorFunction;
     Traverse.Status = STATUS_SUCCESS;
@@ -934,6 +948,13 @@ PopSleepSendDevices(
                                      &DeepestLevel);
     IopTraverseDeviceTree(&Context);
 
+    KeAcquireSpinLock(&PopDopeGlobalLock, &OldIrql);
+    ASSERT(PopAction.IrpMinor == 0);
+    PopAction.Action = PowerAction;
+    PopAction.SystemState = SystemState;
+    PopAction.IrpMinor = MinorFunction;
+    KeReleaseSpinLock(&PopDopeGlobalLock, OldIrql);
+
     if (SystemState == PowerSystemWorking)
     {
         Status = PopSleepSendToPowerDevice(&Traverse);
@@ -942,17 +963,25 @@ PopSleepSendDevices(
 
         for (Level = 1; Level <= DeepestLevel; Level++)
             PopSleepSendToLevel(&Traverse, Level);
+    }
+    else
+    {
+        for (Level = DeepestLevel; Level > 0; Level--)
+            PopSleepSendToLevel(&Traverse, Level);
 
-        return Traverse.Status;
+        if (NT_SUCCESS(Traverse.Status))
+            Traverse.Status = PopSleepSendToPowerDevice(&Traverse);
     }
 
-    for (Level = DeepestLevel; Level > 0; Level--)
-        PopSleepSendToLevel(&Traverse, Level);
-
-    if (!NT_SUCCESS(Traverse.Status))
-        return Traverse.Status;
-
-    return PopSleepSendToPowerDevice(&Traverse);
+    KeAcquireSpinLock(&PopDopeGlobalLock, &OldIrql);
+    ASSERT(PopAction.IrpMinor == MinorFunction);
+    ASSERT(PopAction.Action == PowerAction);
+    ASSERT(PopAction.SystemState == SystemState);
+    PopAction.IrpMinor = 0;
+    PopAction.Action = PowerActionNone;
+    PopAction.SystemState = PowerSystemWorking;
+    KeReleaseSpinLock(&PopDopeGlobalLock, OldIrql);
+    return Traverse.Status;
 }
 
 /* Win32k lives in session space, which a thread outside the console session reaches only through a process of that session */
@@ -1108,7 +1137,7 @@ PopShutdownSendDevices(
         PowerDevice = IoGetAttachedDeviceReference(PowerPdo);
     }
 
-    Status = PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemShutdown, SystemAction);
+    Status = PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemShutdown, SystemAction, PowerSystemWorking);
 
     if (PowerDevice != NULL)
         ObDereferenceObject(PowerDevice);
@@ -1132,6 +1161,9 @@ PopSleepSystem(
     if (SystemAction != PowerActionSleep && SystemAction != PowerActionHibernate)
         return STATUS_NOT_SUPPORTED;
 
+    if (!PopBeginSleep())
+        return STATUS_DEVICE_BUSY;
+
     RtlZeroMemory(&Call, sizeof(Call));
     SystemState = PowerSystemUnspecified;
     if (SystemAction == PowerActionSleep)
@@ -1143,6 +1175,7 @@ PopSleepSystem(
         {
             DPRINT1("No sleep state at or below S%u is available\n",
                     LightestSystemState - PowerSystemWorking);
+            PopEndSleep();
             return STATUS_NOT_SUPPORTED;
         }
 
@@ -1150,12 +1183,9 @@ PopSleepSystem(
         SystemState = PowerSystemHibernate;
     }
 
-    if (InterlockedCompareExchange(&PopSleepInProgress, TRUE, FALSE) != FALSE)
-        return STATUS_DEVICE_BUSY;
-
     if (!PopSnapshotAlarm(&Call.Alarm))
     {
-        InterlockedExchange(&PopSleepInProgress, FALSE);
+        PopEndSleep();
         return STATUS_CANCELLED;
     }
 
@@ -1164,7 +1194,7 @@ PopSleepSystem(
         Status = PopHiberPrepare(&Call.SystemContext);
         if (!NT_SUCCESS(Status))
         {
-            InterlockedExchange(&PopSleepInProgress, FALSE);
+            PopEndSleep();
             return Status;
         }
         Call.SystemHandler = PopHiberSystemHandler;
@@ -1195,19 +1225,16 @@ PopSleepSystem(
         MmPrepareHibernation();
 
     /* Windows 11 asks whatever the flags say, sends every device back to S0 if one refuses, and sleeps all the same */
-    Status = PopSleepSendDevices(PowerDevice, IRP_MN_QUERY_POWER, SystemState, SystemAction);
+    Status = PopSleepSendDevices(PowerDevice, IRP_MN_QUERY_POWER, SystemState, SystemAction, PowerSystemWorking);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("A device refused the sleep: 0x%08lx\n", Status);
-        PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, SystemAction);
+        PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionSleep, PowerSystemWorking);
     }
 
-    PopAction.Action = SystemAction;
-    PopAction.SystemState = SystemState;
-    PopAction.IrpMinor = IRP_MN_SET_POWER;
     Status = PopArmAlarm(&Call.Alarm, SystemState, Call.Handler.RtcWake);
     if (NT_SUCCESS(Status))
-        Status = PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, SystemState, SystemAction);
+        Status = PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, SystemState, SystemAction, PowerSystemWorking);
     if (NT_SUCCESS(Status) && !PopCheckAlarm(&Call.Alarm))
         Status = STATUS_CANCELLED;
     if (NT_SUCCESS(Status))
@@ -1239,10 +1266,7 @@ PopSleepSystem(
 
     if (Call.Alarm.Rtc)
         PopDisarmAlarm(&Call.Alarm);
-    PopAction.IrpMinor = 0;
-    PopAction.Action = PowerActionNone;
-    PopAction.SystemState = PowerSystemWorking;
-    PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, SystemAction);
+    PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionSleep, NT_SUCCESS(Status) ? SystemState : PowerSystemWorking);
 
     if (Call.Alarm.File && !NT_SUCCESS(PopDisarmAlarm(&Call.Alarm)) && NT_SUCCESS(Status))
         Status = STATUS_IO_DEVICE_ERROR;
@@ -1268,6 +1292,6 @@ PopSleepSystem(
     if (PowerDevice)
         ObDereferenceObject(PowerDevice);
 
-    InterlockedExchange(&PopSleepInProgress, FALSE);
+    PopEndSleep();
     return Status;
 }
