@@ -3441,6 +3441,66 @@ static void test_Folder_Move(void)
     RemoveDirectoryW(dst_path);
 }
 
+static BOOL can_open(const WCHAR *path, DWORD access, DWORD share)
+{
+    HANDLE file = CreateFileW(path, access, share, NULL, OPEN_EXISTING, 0, NULL);
+
+    if (file == INVALID_HANDLE_VALUE)
+        return FALSE;
+    CloseHandle(file);
+    return TRUE;
+}
+
+static void test_textstream_sharing(void)
+{
+    static const struct
+    {
+        IOMode mode;
+        BOOL create;
+        BOOL read_share_read, read_share_write, write;
+    }
+    tests[] =
+    {
+        { ForReading,   FALSE, TRUE,  FALSE, TRUE },
+        { ForWriting,   FALSE, FALSE, TRUE,  FALSE },
+        { ForAppending, FALSE, FALSE, FALSE, FALSE },
+        { ForWriting,   TRUE,  FALSE, TRUE,  FALSE },
+    };
+    WCHAR path[MAX_PATH];
+    ITextStream *stream;
+    unsigned int i;
+    HRESULT hr;
+    BSTR name;
+
+    GetTempPathW(ARRAY_SIZE(path), path);
+    lstrcatW(path, L"scrrun_sharing.txt");
+    name = SysAllocString(path);
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        winetest_push_context("%u", i);
+        create_file(path);
+
+        if (tests[i].create)
+            hr = IFileSystem3_CreateTextFile(fs3, name, VARIANT_TRUE, VARIANT_FALSE, &stream);
+        else
+            hr = IFileSystem3_OpenTextFile(fs3, name, tests[i].mode, VARIANT_FALSE, TristateFalse, &stream);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+        ok(!can_open(path, GENERIC_READ, 0), "Expected exclusive open to fail.\n");
+        ok(can_open(path, GENERIC_READ, FILE_SHARE_READ) == tests[i].read_share_read, "Unexpected read sharing.\n");
+        ok(can_open(path, GENERIC_READ, FILE_SHARE_WRITE) == tests[i].read_share_write, "Unexpected write sharing.\n");
+        ok(can_open(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE), "Expected a reader to be allowed.\n");
+        ok(can_open(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE) == tests[i].write, "Unexpected writer.\n");
+        ok(!DeleteFileW(path), "Expected deletion to fail.\n");
+
+        ITextStream_Release(stream);
+        ok(DeleteFileW(path), "Failed to delete file, error %lu.\n", GetLastError());
+        winetest_pop_context();
+    }
+    SysFreeString(name);
+}
+
 START_TEST(filesystem)
 {
     HRESULT hr;
@@ -3478,6 +3538,7 @@ START_TEST(filesystem)
     test_FileCollection();
     test_DriveCollection();
     test_CreateTextFile();
+    test_textstream_sharing();
     test_FolderCreateTextFile();
     test_WriteLine();
     test_WriteBlankLines();
