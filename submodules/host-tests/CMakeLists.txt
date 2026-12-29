@@ -80,6 +80,7 @@ option(HOST_TEST_APPLAUNCH "Build native application disk launcher tests" ON)
 option(HOST_TEST_NSLOOKUP "Build native nslookup tests" ON)
 option(HOST_TEST_NWIFI "Build native Wi-Fi filter tests" ON)
 option(HOST_TEST_MRVLWIFI "Build native Marvell Wi-Fi miniport tests" ON)
+option(HOST_TEST_RTL8188EU "Build native RTL8188EU Wi-Fi miniport tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSADO15 "Build native ADO tests" ON)
 option(HOST_TEST_MSCTF "Build native text services tests" ON)
@@ -314,6 +315,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MRVLWIFI)
     add_subdirectory(mrvlwifi)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_RTL8188EU)
+    add_subdirectory(rtl8188eu)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_BUILDSYS)
