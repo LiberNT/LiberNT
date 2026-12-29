@@ -313,16 +313,18 @@ SerialPnp(PDEVICE_OBJECT Device, PIRP Irp)
     return SerialForward(Port, Irp);
 }
 
-static VOID
+static BOOLEAN
 SerialSetPower(PSERIAL_PORT Port, BOOLEAN Down)
 {
     KIRQL Old, Sync;
+    BOOLEAN Changed = FALSE;
 
     KeAcquireSpinLock(&Port->Lock, &Old);
     if (Port->Started && Down != Port->StoppedPower)
     {
         Sync = KeAcquireInterruptSpinLock(Port->Interrupt);
         Port->StoppedPower = Down;
+        Changed = TRUE;
         if (Port->Owner && !Port->Closing)
         {
             if (Down)
@@ -337,24 +339,66 @@ SerialSetPower(PSERIAL_PORT Port, BOOLEAN Down)
             KeInsertQueueDpc(&Port->Work, NULL, NULL);
     }
     KeReleaseSpinLock(&Port->Lock, Old);
+    return Changed;
 }
 
 static NTSTATUS NTAPI
 SerialPowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
 {
-    PSERIAL_PORT Port = Context;
-    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
-    POWER_STATE Power = Stack->Parameters.Power.State;
-    BOOLEAN Down = Power.DeviceState != PowerDeviceD0;
+    PSERIAL_PORT Port = Device->DeviceExtension;
+    POWER_STATE Power = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State;
+    BOOLEAN Up = Power.DeviceState == PowerDeviceD0;
 
-    if (NT_SUCCESS(Irp->IoStatus.Status))
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if ((Up && NT_SUCCESS(Irp->IoStatus.Status)) || (Context && !NT_SUCCESS(Irp->IoStatus.Status)))
     {
-        if (!Down)
-            SerialSetPower(Port, FALSE);
+        SerialSetPower(Port, FALSE);
+        Power.DeviceState = PowerDeviceD0;
         PoSetPowerState(Device, DevicePowerState, Power);
     }
-    else if (Down)
-        SerialSetPower(Port, FALSE);
+    return SerialForwarded(Device, Irp, Port);
+}
+
+static VOID NTAPI
+SerialDevicePowerDone(PDEVICE_OBJECT Device, UCHAR Minor, POWER_STATE State, PVOID Context, PIO_STATUS_BLOCK Result)
+{
+    PSERIAL_PORT Port = Device->DeviceExtension;
+    PIRP Irp = Context;
+
+    UNREFERENCED_PARAMETER(Minor);
+    UNREFERENCED_PARAMETER(State);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type == SystemPowerState);
+    PoStartNextPowerIrp(Irp);
+    UNREFERENCED_PARAMETER(Result);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    IoReleaseRemoveLock(&Port->Remove, Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static NTSTATUS NTAPI
+SerialSystemPowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
+{
+    PSERIAL_PORT Port = Context;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE Target;
+    NTSTATUS Status;
+    KIRQL Old;
+    BOOLEAN Started;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
+    KeAcquireSpinLock(&Port->Lock, &Old);
+    Started = Port->Started;
+    KeReleaseSpinLock(&Port->Lock, Old);
+    if (Started && NT_SUCCESS(Irp->IoStatus.Status))
+    {
+        Target.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+        Status = PoRequestPowerIrp(Device, IRP_MN_SET_POWER, Target, SerialDevicePowerDone, Irp, NULL);
+        if (Status == STATUS_PENDING)
+            return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PoStartNextPowerIrp(Irp);
     return SerialForwarded(Device, Irp, Port);
 }
 
@@ -363,13 +407,27 @@ SerialPower(PSERIAL_PORT Port, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
 
+    if (Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == SystemPowerState)
+    {
+        IoMarkIrpPending(Irp);
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoSetCompletionRoutine(Irp, SerialSystemPowerDone, Port, TRUE, TRUE, TRUE);
+        PoCallDriver(Port->Lower, Irp);
+        return STATUS_PENDING;
+    }
+
     PoStartNextPowerIrp(Irp);
     IoCopyCurrentIrpStackLocationToNext(Irp);
     if (Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == DevicePowerState)
     {
+        BOOLEAN Stopped = FALSE;
+
         if (Stack->Parameters.Power.State.DeviceState != PowerDeviceD0)
-            SerialSetPower(Port, TRUE);
-        IoSetCompletionRoutine(Irp, SerialPowerDone, Port, TRUE, TRUE, TRUE);
+        {
+            Stopped = SerialSetPower(Port, TRUE);
+            PoSetPowerState(Stack->DeviceObject, DevicePowerState, Stack->Parameters.Power.State);
+        }
+        IoSetCompletionRoutine(Irp, SerialPowerDone, Stopped ? Port : NULL, TRUE, TRUE, TRUE);
     }
     else
         IoSetCompletionRoutine(Irp, SerialForwarded, Port, TRUE, TRUE, TRUE);
@@ -452,6 +510,9 @@ SerialDispatch(PDEVICE_OBJECT Device, PIRP Irp)
 
     if (!NT_SUCCESS(Status))
     {
+        if (Stack->MajorFunction == IRP_MJ_POWER && Stack->MinorFunction == IRP_MN_SET_POWER &&
+            Stack->Parameters.Power.Type == SystemPowerState)
+            Status = STATUS_SUCCESS;
         Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = 0;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
