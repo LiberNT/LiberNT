@@ -11,6 +11,7 @@ extern void func_H264Encoder(void);
 extern void func_MediaBufferWrapper(void);
 extern void func_PluginControl(void);
 extern void func_ResolverFailure(void);
+extern void func_SinkWriter(void);
 extern void func_StreamOwnership(void);
 
 const struct test winetest_testlist[] =
@@ -25,6 +26,7 @@ const struct test winetest_testlist[] =
     { "MediaBufferWrapper", func_MediaBufferWrapper },
     { "PluginControl", func_PluginControl },
     { "ResolverFailure", func_ResolverFailure },
+    { "SinkWriter", func_SinkWriter },
     { "StreamOwnership", func_StreamOwnership },
     { 0, 0 }
 };

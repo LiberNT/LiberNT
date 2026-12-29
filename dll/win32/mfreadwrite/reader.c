@@ -1165,7 +1165,10 @@ static HRESULT source_reader_media_stream_state_handler(struct source_reader *re
                         }
                         /* Wake the synchronous reader loop to break on EOS in case nothing was drained. */
                         if (!reader->async_callback)
+                        {
+                            stream->requests = 0;
                             WakeAllConditionVariable(&reader->sample_event);
+                        }
                     }
                     else while (stream->requests)
                         source_reader_queue_response(reader, stream, S_OK, MF_SOURCE_READERF_ENDOFSTREAM, 0, NULL);
