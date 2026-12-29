@@ -48,11 +48,13 @@
 #define FLUSH_QUIET_MS 10
 #define WAIT_IDLE_DELAY_MS 32
 #define WAIT_IDLE_TIMEOUT_MS 160
+#define WAIT_IDLE_SUCCESS_MS 1000
 #else
 #define FLUSH_EVENTS_MS 200
 #define FLUSH_QUIET_MS 100
 #define WAIT_IDLE_DELAY_MS 200
 #define WAIT_IDLE_TIMEOUT_MS 1000
+#define WAIT_IDLE_SUCCESS_MS WAIT_IDLE_TIMEOUT_MS
 #endif
 
 /* undocumented SWP flags - from SDK 3.1 */
@@ -19848,7 +19850,8 @@ static void test_WaitForInputIdle( char *argv0 )
             ok( ret == WAIT_OBJECT_0, "%u: WaitForSingleObject failed\n", i );
             if (ret == WAIT_OBJECT_0)
             {
-                ret = WaitForInputIdle( pi.hProcess, WAIT_IDLE_TIMEOUT_MS );
+                ret = WaitForInputIdle( pi.hProcess,
+                                        wait_idle_expect[i].exp ? WAIT_IDLE_TIMEOUT_MS : WAIT_IDLE_SUCCESS_MS );
                 if (ret == WAIT_FAILED)
                     ok( console_app ||
                         ret == wait_idle_expect[i].exp ||
