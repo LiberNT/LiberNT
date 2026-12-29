@@ -72,6 +72,7 @@ list(APPEND SOURCE
     client/path.c
     client/pathansi.c
     client/performance.c
+    client/scale.c
     client/power.c
     client/privatens.c
     client/proc.c
@@ -125,7 +126,6 @@ list(APPEND SOURCE
     wine/actctx.c
     wine/comm.c
     wine/lzexpand.c
-    wine/muldiv.c
     wine/profile.c
     wine/res.c
     wine/timezone.c
