@@ -263,6 +263,7 @@ windows/system32/cabinet.dll
 windows/system32/cabview.dll
 windows/system32/cacls.exe
 windows/system32/calc.exe
+windows/system32/capture.exe
 windows/system32/cdd.dll
 windows/system32/certlm.msc
 windows/system32/certmgr.dll

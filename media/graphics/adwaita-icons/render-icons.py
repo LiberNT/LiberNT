@@ -207,6 +207,7 @@ TARGETS = (
     ("legacy:legacy/preferences-desktop-screensaver", "base/applications/screensavers/scrnsave/res/", ("scrnsave",)),
     ("legacy:legacy/multimedia-volume-control", "base/applications/sndvol/res/", ("sndvol",)),
     ("legacy:legacy/applications-games", "base/applications/sudoku/res/", ("sudoku",)),
+    ("legacy:legacy/camera-photo", "base/applications/capture/res/", ("capture",)),
     ("legacy:legacy/preferences-desktop-accessibility", "base/applications/utilman/res/", ("utilman",)),
     ("legacy:legacy/help-contents", "base/applications/winhlp32/", ("winhelp",)),
     ("legacy:legacy/system-software-update", "base/applications/wusa/res/", ("setup",)),
