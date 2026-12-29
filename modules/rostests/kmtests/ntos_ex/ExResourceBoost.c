@@ -506,6 +506,7 @@ LockOwnerThread(PVOID Parameter)
     TEST_CASE *Test = Parameter;
     ULONG Index;
 
+    KeSetSystemAffinityThread(AFFINITY_MASK(0));
     Test->Owner = KeGetCurrentThread();
     KeSetBasePriorityThread(Test->Owner, 0);
     Test->SystemBase = KeQueryPriorityThread(Test->Owner);
@@ -529,6 +530,7 @@ LockOwnerThread(PVOID Parameter)
         Signal(&Test->Ready);
     }
     Wait(&Test->Next);
+    KeRevertToUserAffinityThread();
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
@@ -538,6 +540,7 @@ LockWaiterThread(PVOID Parameter)
     WAITER *Waiter = Parameter;
     PVOID Objects[] = { &Waiter->Lock->Mutex, &Waiter->Cancelled };
 
+    KeSetSystemAffinityThread(AFFINITY_MASK(0));
     Wait(&Waiter->Start);
     if (!Waiter->Stop)
     {
@@ -560,6 +563,7 @@ LockWaiterThread(PVOID Parameter)
         if (!Waiter->Try && !Waiter->Cancel)
             Wait(&Waiter->Finish);
     }
+    KeRevertToUserAffinityThread();
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
@@ -751,6 +755,7 @@ ObserverThread(PVOID Context)
     LOCK_KIND Kind = Test->Kind, End = Kind == Exclusive ? Fast : (Kind == Fast ? Guarded : LockCount);
     CASE_KIND Scenario;
 
+    KeSetSystemAffinityThread(AFFINITY_MASK(0));
     for (; Kind < End; ++Kind)
     {
         for (Scenario = Contended; Scenario < CaseCount; ++Scenario)
@@ -760,6 +765,7 @@ ObserverThread(PVOID Context)
             RunCase(Context, Kind, Scenario);
         }
     }
+    KeRevertToUserAffinityThread();
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
