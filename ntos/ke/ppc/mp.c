@@ -107,7 +107,7 @@ NTAPI
 KxSwitchKdProcessor(_In_ ULONG ProcessorIndex)
 {
     UNREFERENCED_PARAMETER(ProcessorIndex);
-    return ContinueSuccess;
+    return ContinueProcessorReselected;
 }
 
 /* Every thread owns the FP registers in its trap and switch frames, so a

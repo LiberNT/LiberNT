@@ -41,6 +41,6 @@ NTAPI
 KxSwitchKdProcessor(
     _In_ ULONG ProcessorIndex)
 {
-    UNIMPLEMENTED;
-    return ContinueError;
+    UNREFERENCED_PARAMETER(ProcessorIndex);
+    return ContinueProcessorReselected;
 }
