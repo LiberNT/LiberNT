@@ -405,7 +405,7 @@ NTSTATUS IopNormalizeImagePath(_Inout_ PUNICODE_STRING ImagePath,
 BOOLEAN IopCheckSafeBootDriver(_In_ HANDLE ServiceHandle, _In_ PUNICODE_STRING ServiceName);
 BOOLEAN IopIsSafeBootDeviceClass(_In_ PUNICODE_STRING ClassGuid);
 NTSTATUS IopLoadDriverForDevice(_In_ HANDLE ServiceHandle, _In_ BOOLEAN SafeBootClassAllowed,
-                                _Out_ PDRIVER_OBJECT *DriverObject);
+                                _Out_ PDRIVER_OBJECT *DriverObject, _Out_ PBOOLEAN EntryFailed);
 BOOLEAN NTAPI IopConfigureDeviceFromDriverDatabase(_In_ PDEVICE_NODE DeviceNode);
 VOID IopEnsureDeviceDriverKey(_In_ HANDLE InstanceKey);
 
@@ -425,7 +425,7 @@ NTSTATUS LdrProcessDriverModule(_In_ PKLDR_DATA_TABLE_ENTRY LdrEntry,
                                 _In_ PUNICODE_STRING FileName,
                                 _Out_ PKLDR_DATA_TABLE_ENTRY *ModuleObject);
 NTSTATUS IopLoadServiceModule(_In_ HANDLE ServiceHandle,
-                              _Out_ PDRIVER_OBJECT *DriverObject);
+                              _Out_ PDRIVER_OBJECT *DriverObject, _Out_ PBOOLEAN EntryFailed);
 
 extern ULONG InitSafeBootMode;
 
@@ -462,6 +462,7 @@ extern LIST_ENTRY PpDeviceReferenceTable;
 extern KGUARDED_MUTEX PpDeviceReferenceTableLock;
 extern ERESOURCE PpRegistryDeviceResource;
 
+VOID PiSetDevNodeProblemStatus(_In_ PDEVICE_NODE DeviceNode, _In_ UINT32 Problem, _In_ NTSTATUS Status);
 VOID PpInitializeDeviceReferenceTable(VOID);
 PIOP_DEVICE_REFERENCE PiAllocateGenericTableEntry(_In_ PUNICODE_STRING InstancePath);
 VOID PiFreeGenericTableEntry(_In_ PIOP_DEVICE_REFERENCE Entry);
@@ -580,5 +581,6 @@ NTSTATUS PpSetCustomTargetEvent(
 NTSTATUS IopCreateArcName(_In_ PUNICODE_STRING ArcName,
                           _In_ PUNICODE_STRING DeviceName);
 VOID IopMarkBootPartition(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock);
+NTSTATUS IopAnnounceBootDevice(_In_ PDEVICE_OBJECT DeviceObject);
 
 #endif /* _IOINT_H */

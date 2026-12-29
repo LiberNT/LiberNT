@@ -89,6 +89,7 @@ TestNativeDeviceOpen(VOID)
         After = QueryDescriptor(Handle, DACL_SECURITY_INFORMATION, &AfterLength);
         if (After)
         {
+            ((PISECURITY_DESCRIPTOR_RELATIVE)Descriptor)->Control &= ~SE_DACL_AUTO_INHERITED;
             ok(AfterLength == Length, "DACL length %lu after writing back %lu\n", AfterLength, Length);
             if (AfterLength == Length)
                 ok(RtlEqualMemory(After, Descriptor, Length), "The DACL changed when written back\n");

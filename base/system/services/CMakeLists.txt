@@ -6,18 +6,26 @@ include_directories(
 
 add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/svcctl.idl)
 
+# Named so the host-native services test can order its build against this generated header
+add_custom_target(services_svcctl_s_header DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/svcctl_s.h)
+
 list(APPEND SOURCE
     bootconfig.c
     config.c
     database.c
-    driver.c
+    dependents.c
+    delayedstart.c
+    drvctl.c
     failure.c
     groupdb.c
     lock.c
+    objsecurity.c
     rpcserver.c
     security.c
     services.c
+    startrules.c
     trigger.c
+    handles.h
     services.h
     ${CMAKE_CURRENT_BINARY_DIR}/svcctl_s.c)
 

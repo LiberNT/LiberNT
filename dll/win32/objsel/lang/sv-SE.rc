@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Swedish resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_SWEDISH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Välj användare"
+    IDS_SELECT_GROUPS "Välj grupper"
+    IDS_SELECT_BOTH "Välj användare eller grupper"
+    IDS_SELECT_USER "Välj användare"
+    IDS_SELECT_GROUP "Välj grupp"
+    IDS_SELECT_ONE "Välj användare eller grupp"
+    IDS_ADVANCED_TITLE "%1 (Avancerat)"
+    IDS_NOT_FOUND_TITLE "Namnet hittades inte"
+    IDS_MULTIPLE_TITLE "Flera namn hittades"
+    IDS_TYPES_TITLE "Objekttyper"
+    IDS_LOCATIONS_TITLE "Platser"
+    IDS_KINDS + 1 "Användare"
+    IDS_KINDS + 2 "Grupper"
+    IDS_KINDS + 3 "Användare eller Grupper"
+    IDS_KINDS + 4 "Inbyggda säkerhetsobjekt"
+    IDS_KINDS + 5 "Användare eller Inbyggda säkerhetsobjekt"
+    IDS_KINDS + 6 "Grupper eller Inbyggda säkerhetsobjekt"
+    IDS_KINDS + 7 "Användare, Grupper eller Inbyggda säkerhetsobjekt"
+    IDS_LABEL_TYPES "&Välj den här objekttypen:"
+    IDS_LABEL_LOCATION "&Från den här platsen:"
+    IDS_LABEL_NAMES "Ange &objektnamnen som ska väljas:"
+    IDS_LABEL_NAME "Ange &objektnamnet:"
+    IDS_BUTTON_TYPES "O&bjekttyper..."
+    IDS_BUTTON_LOCATIONS "&Platser..."
+    IDS_BUTTON_CHECK "&Kontrollera namn"
+    IDS_BUTTON_ADVANCED "&Avancerat..."
+    IDS_BUTTON_FIND "&Sök nu"
+    IDS_BUTTON_STOP "S&toppa"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Avbryt"
+    IDS_BUTTON_CLOSE "Stäng"
+    IDS_CORRECT "&Rätta objektets uppgifter och sök igen"
+    IDS_REMOVE "&Ta bort ""%1"" från urvalet"
+    IDS_MATCHES "&Matchande namn:"
+    IDS_RESULTS "Sök&resultat:"
+    IDS_TYPES_TOP "Välj de typer av objekt som du vill söka efter."
+    IDS_TYPES_LIST "&Objekttyper:"
+    IDS_LOCATIONS_TOP "Välj den plats som du vill söka på."
+    IDS_LOCATIONS_LIST "&Plats:"
+    IDS_COLUMN_NAME "Namn"
+    IDS_COLUMN_FOLDER "I mapp"
+    IDS_NOT_FOUND "Det går inte att hitta ett objekt med namnet ""%1"". Kontrollera objekttyperna, platsen och att namnet är rätt stavat, eller ta bort objektet från urvalet."
+    IDS_OTHER_PLACE "Följande objekt kommer inte från den valda platsen och är därför inte giltigt:\n%1"
+    IDS_MULTIPLE "Flera objekt matchar namnet ""%1"". Välj ett eller flera namn i listan eller ange namnet på nytt."
+    IDS_ONE_NAME "Endast ett namn kan anges och namnet får inte innehålla semikolon. Ange ett giltigt namn."
+    IDS_CHECKING "Namnen kontrolleras..."
+    IDS_SEARCHING "Sökning pågår..."
+    IDS_FOUND "Hittade: %1!Iu!"
+    IDS_NO_ANSWER "Det gick inte att kontrollera namnen på %1.\n%2"
+    IDS_CANNOT_LIST "%1 visar inte alla användare och grupper. Du kan ändå skriva ett namn.\n%2"
+    IDS_NO_MEMORY "Det finns inte tillräckligt med minne för sökningen."
+END

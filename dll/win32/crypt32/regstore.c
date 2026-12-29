@@ -45,6 +45,7 @@ typedef struct _WINE_REGSTOREINFO
     struct list      ctlsToDelete;
     HANDLE           key_modified_event;
 #ifdef __LIBERNT__
+    LONG             auto_resync;
     struct list      notify_events;
     WCHAR           *roaming_dir;
 #endif
@@ -860,8 +861,12 @@ static BOOL WINAPI CRYPT_RegControl(HCERTSTORE hCertStore, DWORD dwFlags,
          dwFlags & CERT_STORE_CTRL_COMMIT_FORCE_FLAG);
         break;
     case CERT_STORE_CTRL_AUTO_RESYNC:
+#ifdef __LIBERNT__
+        return CRYPT_EnableAutoResync(&store->auto_resync);
+#else
         FIXME("CERT_STORE_CTRL_AUTO_RESYNC: stub\n");
         break;
+#endif
     case CERT_STORE_CTRL_NOTIFY_CHANGE:
 #ifdef __LIBERNT__
         if (pvCtrlPara)
@@ -898,6 +903,15 @@ static BOOL WINAPI CRYPT_RegControl(HCERTSTORE hCertStore, DWORD dwFlags,
     }
     return ret;
 }
+
+#ifdef __LIBERNT__
+BOOL CRYPT_RegStartEnum(PFN_CERT_STORE_PROV_CONTROL control, HCERTSTOREPROV provider, const context_t *prev)
+{
+    WINE_REGSTOREINFO *store = provider;
+
+    return prev || control != CRYPT_RegControl || CRYPT_AutoResync(&store->auto_resync, control, provider);
+}
+#endif
 
 static void *regProvFuncs[] = {
     CRYPT_RegCloseStore,
@@ -1062,6 +1076,7 @@ WINECRYPT_CERTSTORE *CRYPT_RegOpenStore(HCRYPTPROV hCryptProv, DWORD dwFlags,
                     list_init(&regInfo->crlsToDelete);
                     list_init(&regInfo->ctlsToDelete);
 #ifdef __LIBERNT__
+                    regInfo->auto_resync = FALSE;
                     list_init(&regInfo->notify_events);
                     regInfo->roaming_dir = NULL;
                     if (roaming && (regInfo->roaming_dir = CryptMemAlloc(

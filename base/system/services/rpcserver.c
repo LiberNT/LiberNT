@@ -17,51 +17,13 @@
 
 #include <pseh/pseh2.h>
 
+#include "handles.h"
+#include "startrules.h"
+
 #define NDEBUG
 #include <debug.h>
 
 /* GLOBALS *****************************************************************/
-
-#define MANAGER_TAG 0x72674D68  /* 'hMgr' */
-#define SERVICE_TAG 0x63765368  /* 'hSvc' */
-#define NOTIFY_TAG  0x7966744E
-#define INVALID_TAG 0xAABBCCDD
-
-typedef struct _SCMGR_HANDLE
-{
-    DWORD Tag;
-    DWORD DesiredAccess;
-} SCMGR_HANDLE;
-
-
-typedef struct _NOTIFY_HANDLE
-{
-    SCMGR_HANDLE Handle;
-    LONG RefCount;
-    HANDLE hEvent;
-    DWORD dwNotifyMask;
-    PSC_RPC_NOTIFY_PARAMS_LIST pParamsList;
-} NOTIFY_HANDLE, *PNOTIFY_HANDLE;
-
-
-typedef struct _MANAGER_HANDLE
-{
-    SCMGR_HANDLE Handle;
-    LIST_ENTRY ManagerListEntry;
-    PNOTIFY_HANDLE pNotify;
-    WCHAR DatabaseName[1];
-} MANAGER_HANDLE, *PMANAGER_HANDLE;
-
-
-typedef struct _SERVICE_HANDLE
-{
-    SCMGR_HANDLE Handle;
-    PSERVICE ServiceEntry;
-    LIST_ENTRY HandleListEntry;
-    BOOL bStatusNotified;
-    PNOTIFY_HANDLE pNotify;
-} SERVICE_HANDLE, *PSERVICE_HANDLE;
-
 
 #define SC_MANAGER_READ \
   (STANDARD_RIGHTS_READ | \
@@ -103,13 +65,13 @@ typedef struct _SERVICE_HANDLE
 
 /* VARIABLES ***************************************************************/
 
-static GENERIC_MAPPING
+GENERIC_MAPPING
 ScmManagerMapping = {SC_MANAGER_READ,
                      SC_MANAGER_WRITE,
                      SC_MANAGER_EXECUTE,
                      SC_MANAGER_ALL_ACCESS};
 
-static GENERIC_MAPPING
+GENERIC_MAPPING
 ScmServiceMapping = {SERVICE_READ,
                      SERVICE_WRITE,
                      SERVICE_EXECUTE,
@@ -352,7 +314,7 @@ ScmNotifyServiceStatus(PSERVICE lpService)
 }
 
 
-static VOID
+VOID
 ScmNotifyServiceDatabase(LPCWSTR lpServiceName,
                          DWORD dwEvent)
 {
@@ -550,8 +512,16 @@ ScmCheckAccess(SC_HANDLE Handle,
     hMgr = (PMANAGER_HANDLE)Handle;
     if (hMgr->Handle.Tag == MANAGER_TAG)
     {
-        pSecurityDescriptor = ScmGetManagerSD();
-        pGenericMapping = &ScmManagerMapping;
+        dwError = ScmCopyManagerDescriptor(&pSecurityDescriptor);
+        if (dwError == ERROR_SUCCESS)
+        {
+            dwError = ScmCheckClientAccess(pSecurityDescriptor, &ScmManagerMapping,
+                                           dwDesiredAccess, &dwGrantedAccess);
+            RtlFreeHeap(RtlGetProcessHeap(), 0, pSecurityDescriptor);
+        }
+        if (dwError == ERROR_SUCCESS)
+            hMgr->Handle.DesiredAccess = dwGrantedAccess;
+        return dwError;
     }
     else if (hMgr->Handle.Tag == SERVICE_TAG)
     {
@@ -1097,158 +1067,6 @@ ScmCanonDriverImagePath(DWORD dwStartType,
 }
 
 
-/* Recursively search for every dependency on every service */
-DWORD
-Int_EnumDependentServicesW(HKEY hServicesKey,
-                           PSERVICE lpService,
-                           DWORD dwServiceState,
-                           PSERVICE *lpServices,
-                           LPDWORD pcbBytesNeeded,
-                           LPDWORD lpServicesReturned)
-{
-    DWORD dwError = ERROR_SUCCESS;
-    WCHAR szNameBuf[MAX_PATH];
-    WCHAR szValueBuf[MAX_PATH];
-    WCHAR *lpszNameBuf = szNameBuf;
-    WCHAR *lpszValueBuf = szValueBuf;
-    DWORD dwSize;
-    DWORD dwNumSubKeys;
-    DWORD dwIteration;
-    PSERVICE lpCurrentService;
-    HKEY hServiceEnumKey;
-    DWORD dwCurrentServiceState = SERVICE_ACTIVE;
-    DWORD dwDependServiceStrPtr = 0;
-    DWORD dwRequiredSize = 0;
-
-    /* Get the number of service keys */
-    dwError = RegQueryInfoKeyW(hServicesKey,
-                               NULL,
-                               NULL,
-                               NULL,
-                               &dwNumSubKeys,
-                               NULL,
-                               NULL,
-                               NULL,
-                               NULL,
-                               NULL,
-                               NULL,
-                               NULL);
-    if (dwError != ERROR_SUCCESS)
-    {
-        DPRINT("ERROR! Unable to get number of services keys\n");
-        return dwError;
-    }
-
-    /* Iterate the service keys to see if another service depends on the this service */
-    for (dwIteration = 0; dwIteration < dwNumSubKeys; dwIteration++)
-    {
-        dwSize = MAX_PATH;
-        dwError = RegEnumKeyExW(hServicesKey,
-                                dwIteration,
-                                lpszNameBuf,
-                                &dwSize,
-                                NULL,
-                                NULL,
-                                NULL,
-                                NULL);
-        if (dwError != ERROR_SUCCESS)
-            return dwError;
-
-        /* Open the Service key */
-        dwError = RegOpenKeyExW(hServicesKey,
-                                lpszNameBuf,
-                                0,
-                                KEY_READ,
-                                &hServiceEnumKey);
-        if (dwError != ERROR_SUCCESS)
-            return dwError;
-
-        dwSize = MAX_PATH * sizeof(WCHAR);
-
-        /* Check for the DependOnService Value */
-        dwError = RegQueryValueExW(hServiceEnumKey,
-                                   L"DependOnService",
-                                   NULL,
-                                   NULL,
-                                   (LPBYTE)lpszValueBuf,
-                                   &dwSize);
-
-        /* FIXME: Handle load order. */
-
-        /* If the service found has a DependOnService value */
-        if (dwError == ERROR_SUCCESS)
-        {
-            dwDependServiceStrPtr = 0;
-
-            /* Can be more than one Dependencies in the DependOnService string */
-            while (wcslen(lpszValueBuf + dwDependServiceStrPtr) > 0)
-            {
-                if (_wcsicmp(lpszValueBuf + dwDependServiceStrPtr, lpService->lpServiceName) == 0)
-                {
-                    /* Get the current enumed service pointer */
-                    lpCurrentService = ScmGetServiceEntryByName(lpszNameBuf);
-
-                    /* Check for valid Service */
-                    if (!lpCurrentService)
-                    {
-                        /* This should never happen! */
-                        DPRINT("This should not happen at this point, report to Developer\n");
-                        return ERROR_NOT_FOUND;
-                    }
-
-                    /* Determine state the service is in */
-                    dwCurrentServiceState = (lpCurrentService->Status.dwCurrentState == SERVICE_STOPPED) ?
-                                            SERVICE_INACTIVE : SERVICE_ACTIVE;
-
-                    /* If the ServiceState matches that requested or searching for SERVICE_STATE_ALL */
-                    if ((dwCurrentServiceState == dwServiceState) ||
-                        (dwServiceState == SERVICE_STATE_ALL))
-                    {
-                        /* Calculate the required size */
-                        dwRequiredSize += sizeof(SERVICE_STATUS);
-                        dwRequiredSize += (DWORD)((wcslen(lpCurrentService->lpServiceName) + 1) * sizeof(WCHAR));
-                        dwRequiredSize += (DWORD)((wcslen(lpCurrentService->lpDisplayName) + 1) * sizeof(WCHAR));
-
-                        /* Add the size for service name and display name pointers */
-                        dwRequiredSize += (2 * sizeof(DWORD));
-
-                        /* increase the BytesNeeded size */
-                        *pcbBytesNeeded = *pcbBytesNeeded + dwRequiredSize;
-
-                        /* Don't fill callers buffer yet, as MSDN read that the last service with dependency
-                           comes first */
-
-                        /* Recursive call to check for its dependencies */
-                        Int_EnumDependentServicesW(hServicesKey,
-                                                   lpCurrentService,
-                                                   dwServiceState,
-                                                   lpServices,
-                                                   pcbBytesNeeded,
-                                                   lpServicesReturned);
-
-                        /* If the lpServices is valid set the service pointer */
-                        if (lpServices)
-                            lpServices[*lpServicesReturned] = lpCurrentService;
-
-                        *lpServicesReturned = *lpServicesReturned + 1;
-                    }
-                }
-
-                dwDependServiceStrPtr += (DWORD)(wcslen(lpszValueBuf + dwDependServiceStrPtr) + 1);
-            }
-        }
-        else
-        {
-            dwError = ERROR_SUCCESS;
-        }
-
-        RegCloseKey(hServiceEnumKey);
-    }
-
-    return dwError;
-}
-
-
 /* Function 0 */
 DWORD
 WINAPI
@@ -1352,11 +1170,10 @@ ScmSendControl(
     PSERVICE lpService;
     ACCESS_MASK DesiredAccess;
     DWORD dwError = ERROR_SUCCESS;
-    DWORD pcbBytesNeeded = 0;
-    DWORD dwServicesReturned = 0;
+    PSERVICE *lpDependents;
+    DWORD dwDependents;
     DWORD dwControlsAccepted;
     DWORD dwCurrentState;
-    HKEY hServicesKey = NULL;
     LPCWSTR lpLogStrings[2];
     WCHAR szLogBuffer[80];
     UINT uID;
@@ -1422,34 +1239,13 @@ ScmSendControl(
 
     if (dwControl == SERVICE_CONTROL_STOP)
     {
-        /* Check if the service has dependencies running as windows
-           doesn't stop a service that does */
-
-        /* Open the Services Reg key */
-        dwError = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                                L"System\\CurrentControlSet\\Services",
-                                0,
-                                KEY_READ,
-                                &hServicesKey);
+        ScmLockDatabaseShared();
+        dwError = ScmGetDependentServices(lpService, SERVICE_ACTIVE, &lpDependents, &dwDependents);
+        ScmUnlockDatabase();
         if (dwError != ERROR_SUCCESS)
-        {
-            DPRINT("Failed to open services key\n");
             return dwError;
-        }
-
-        /* Call the internal function with NULL, just to get bytes we need */
-        Int_EnumDependentServicesW(hServicesKey,
-                                   lpService,
-                                   SERVICE_ACTIVE,
-                                   NULL,
-                                   &pcbBytesNeeded,
-                                   &dwServicesReturned);
-
-        RegCloseKey(hServicesKey);
-
-        /* If pcbBytesNeeded is not zero then there are services running that
-           are dependent on this service */
-        if (pcbBytesNeeded != 0)
+        HeapFree(GetProcessHeap(), 0, lpDependents);
+        if (dwDependents != 0)
         {
             DPRINT("Service has running dependencies. Failed to stop service\n");
             return ERROR_DEPENDENT_SERVICES_RUNNING;
@@ -1634,8 +1430,6 @@ RDeleteService(
     lpService->bDeleted = TRUE;
 
     dwError = ScmMarkServiceForDelete(lpService);
-    if (dwError == ERROR_SUCCESS)
-        ScmNotifyServiceDatabase(lpService->lpServiceName, SERVICE_NOTIFY_DELETED);
 
 Done:
     /* Unlock the service database */
@@ -1672,224 +1466,6 @@ RLockServiceDatabase(
         return ERROR_ACCESS_DENIED;
 
     return ScmAcquireServiceStartLock(FALSE, lpLock);
-}
-
-
-/* Function 4 */
-DWORD
-WINAPI
-RQueryServiceObjectSecurity(
-    SC_RPC_HANDLE hService,
-    SECURITY_INFORMATION dwSecurityInformation,
-    LPBYTE lpSecurityDescriptor,
-    DWORD cbBufSize,
-    LPBOUNDED_DWORD_256K pcbBytesNeeded)
-{
-    PSERVICE_HANDLE hSvc;
-    PSERVICE lpService;
-    ULONG DesiredAccess = 0;
-    NTSTATUS Status;
-    DWORD dwBytesNeeded;
-    DWORD dwError;
-
-    DPRINT("RQueryServiceObjectSecurity() called\n");
-
-    hSvc = ScmGetServiceFromHandle(hService);
-    if (hSvc == NULL)
-    {
-        DPRINT1("Invalid service handle\n");
-        return ERROR_INVALID_HANDLE;
-    }
-
-    if (dwSecurityInformation & (DACL_SECURITY_INFORMATION |
-                                 GROUP_SECURITY_INFORMATION |
-                                 OWNER_SECURITY_INFORMATION))
-        DesiredAccess |= READ_CONTROL;
-
-    if (dwSecurityInformation & SACL_SECURITY_INFORMATION)
-        DesiredAccess |= ACCESS_SYSTEM_SECURITY;
-
-    if (!RtlAreAllAccessesGranted(hSvc->Handle.DesiredAccess,
-                                  DesiredAccess))
-    {
-        DPRINT("Insufficient access rights! 0x%lx\n", hSvc->Handle.DesiredAccess);
-        return ERROR_ACCESS_DENIED;
-    }
-
-    lpService = hSvc->ServiceEntry;
-    if (lpService == NULL)
-    {
-        DPRINT("lpService == NULL\n");
-        return ERROR_INVALID_HANDLE;
-    }
-
-    /* Lock the service database */
-    ScmLockDatabaseShared();
-
-    /* Retrieve the security descriptor */
-    Status = RtlQuerySecurityObject(lpService->pSecurityDescriptor,
-                                    dwSecurityInformation,
-                                    (PSECURITY_DESCRIPTOR)lpSecurityDescriptor,
-                                    cbBufSize,
-                                    &dwBytesNeeded);
-
-    /* Unlock the service database */
-    ScmUnlockDatabase();
-
-    if (NT_SUCCESS(Status))
-    {
-        *pcbBytesNeeded = dwBytesNeeded;
-        dwError = STATUS_SUCCESS;
-    }
-    else if (Status == STATUS_BUFFER_TOO_SMALL)
-    {
-        *pcbBytesNeeded = dwBytesNeeded;
-        dwError = ERROR_INSUFFICIENT_BUFFER;
-    }
-    else if (Status == STATUS_BAD_DESCRIPTOR_FORMAT)
-    {
-        dwError = ERROR_GEN_FAILURE;
-    }
-    else
-    {
-        dwError = RtlNtStatusToDosError(Status);
-    }
-
-    return dwError;
-}
-
-
-/* Function 5 */
-DWORD
-WINAPI
-RSetServiceObjectSecurity(
-    SC_RPC_HANDLE hService,
-    DWORD dwSecurityInformation,
-    LPBYTE lpSecurityDescriptor,
-    DWORD dwSecurityDescriptorSize)
-{
-    PSERVICE_HANDLE hSvc;
-    PSERVICE lpService;
-    ACCESS_MASK DesiredAccess = 0;
-    HANDLE hToken = NULL;
-    HKEY hServiceKey = NULL;
-    BOOL bDatabaseLocked = FALSE;
-    NTSTATUS Status;
-    DWORD dwError;
-
-    DPRINT("RSetServiceObjectSecurity() called\n");
-
-    hSvc = ScmGetServiceFromHandle(hService);
-    if (hSvc == NULL)
-    {
-        DPRINT1("Invalid service handle\n");
-        return ERROR_INVALID_HANDLE;
-    }
-
-    if (dwSecurityInformation == 0 ||
-        dwSecurityInformation & ~(OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION
-        | DACL_SECURITY_INFORMATION | SACL_SECURITY_INFORMATION))
-    {
-        return ERROR_INVALID_PARAMETER;
-    }
-
-    if (!RtlValidSecurityDescriptor((PSECURITY_DESCRIPTOR)lpSecurityDescriptor))
-        return ERROR_INVALID_PARAMETER;
-
-    if (dwSecurityInformation & SACL_SECURITY_INFORMATION)
-        DesiredAccess |= ACCESS_SYSTEM_SECURITY;
-
-    if (dwSecurityInformation & DACL_SECURITY_INFORMATION)
-        DesiredAccess |= WRITE_DAC;
-
-    if (dwSecurityInformation & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION))
-        DesiredAccess |= WRITE_OWNER;
-
-    if ((dwSecurityInformation & OWNER_SECURITY_INFORMATION) &&
-        (((PISECURITY_DESCRIPTOR)lpSecurityDescriptor)->Owner == NULL))
-    {
-        return ERROR_INVALID_PARAMETER;
-    }
-
-    if ((dwSecurityInformation & GROUP_SECURITY_INFORMATION) &&
-        (((PISECURITY_DESCRIPTOR)lpSecurityDescriptor)->Group == NULL))
-    {
-        return ERROR_INVALID_PARAMETER;
-    }
-
-    if (!RtlAreAllAccessesGranted(hSvc->Handle.DesiredAccess,
-                                  DesiredAccess))
-    {
-        DPRINT1("Insufficient access rights! 0x%lx\n", hSvc->Handle.DesiredAccess);
-        return ERROR_ACCESS_DENIED;
-    }
-
-    lpService = hSvc->ServiceEntry;
-    if (lpService == NULL)
-    {
-        DPRINT1("lpService == NULL\n");
-        return ERROR_INVALID_HANDLE;
-    }
-
-    if (lpService->bDeleted)
-        return ERROR_SERVICE_MARKED_FOR_DELETE;
-
-#if 0
-    RpcImpersonateClient(NULL);
-
-    Status = NtOpenThreadToken(NtCurrentThread(),
-                               8,
-                               TRUE,
-                               &hToken);
-    if (!NT_SUCCESS(Status))
-        return RtlNtStatusToDosError(Status);
-
-    RpcRevertToSelf();
-#endif
-
-    /* Build the new security descriptor */
-    Status = RtlSetSecurityObject(dwSecurityInformation,
-                                  (PSECURITY_DESCRIPTOR)lpSecurityDescriptor,
-                                  &lpService->pSecurityDescriptor,
-                                  &ScmServiceMapping,
-                                  hToken);
-    if (!NT_SUCCESS(Status))
-    {
-        dwError = RtlNtStatusToDosError(Status);
-        goto Done;
-    }
-
-    /* Lock the service database exclusive */
-    ScmLockDatabaseExclusive();
-    bDatabaseLocked = TRUE;
-
-    /* Open the service key */
-    dwError = ScmOpenServiceKey(lpService->lpServiceName,
-                                READ_CONTROL | KEY_CREATE_SUB_KEY | KEY_SET_VALUE,
-                                &hServiceKey);
-    if (dwError != ERROR_SUCCESS)
-        goto Done;
-
-    /* Store the new security descriptor */
-    dwError = ScmWriteSecurityDescriptor(hServiceKey,
-                                         lpService->pSecurityDescriptor);
-
-    RegFlushKey(hServiceKey);
-
-Done:
-    if (hServiceKey != NULL)
-        RegCloseKey(hServiceKey);
-
-    /* Unlock service database */
-    if (bDatabaseLocked == TRUE)
-        ScmUnlockDatabase();
-
-    if (hToken != NULL)
-        NtClose(hToken);
-
-    DPRINT("RSetServiceObjectSecurity() done (Error %lu)\n", dwError);
-
-    return dwError;
 }
 
 
@@ -2420,15 +1996,6 @@ RChangeServiceConfigW(
         return ERROR_INVALID_PARAMETER;
     }
 
-    /* Only drivers can be boot start or system start services */
-    if ((dwStartType == SERVICE_BOOT_START) ||
-        (dwStartType == SERVICE_SYSTEM_START))
-    {
-        if ((dwServiceType != SERVICE_KERNEL_DRIVER) &&
-            (dwServiceType != SERVICE_FILE_SYSTEM_DRIVER))
-            return ERROR_INVALID_PARAMETER;
-    }
-
     /* Check for invalid error control value */
     if ((dwErrorControl != SERVICE_NO_CHANGE) &&
         (dwErrorControl != SERVICE_ERROR_IGNORE) &&
@@ -2453,6 +2020,12 @@ RChangeServiceConfigW(
 
     /* Lock the service database exclusively */
     ScmLockDatabaseExclusive();
+
+    if (!ScmIsValidStartChange(lpService, dwServiceType, dwStartType))
+    {
+        ScmUnlockDatabase();
+        return ERROR_INVALID_PARAMETER;
+    }
 
     if (lpService->bDeleted)
     {
@@ -3070,8 +2643,9 @@ RCreateServiceW(
     if (dwError != ERROR_SUCCESS)
         goto done;
 
-    dwError = ScmCheckAccess(hServiceHandle,
-                             dwDesiredAccess);
+    ASSERT(((PSERVICE_HANDLE)hServiceHandle)->Handle.DesiredAccess == 0);
+    if (dwDesiredAccess != 0)
+        dwError = ScmCheckAccess(hServiceHandle, dwDesiredAccess);
     if (dwError != ERROR_SUCCESS)
         goto done;
 
@@ -3128,6 +2702,58 @@ done:
 }
 
 
+static
+DWORD
+ScmEnumDependentServices(
+    SC_RPC_HANDLE hService,
+    DWORD dwServiceState,
+    LPBYTE lpServices,
+    DWORD cbBufSize,
+    LPBOUNDED_DWORD_256K pcbBytesNeeded,
+    LPBOUNDED_DWORD_256K lpServicesReturned,
+    BOOL bUnicode)
+{
+    PSERVICE *lpDependents;
+    PSERVICE_HANDLE hSvc;
+    DWORD dwDependents, dwError;
+
+    *pcbBytesNeeded = 0;
+    *lpServicesReturned = 0;
+
+    if (dwServiceState == 0 || (dwServiceState & ~SERVICE_STATE_ALL) != 0)
+        return ERROR_INVALID_PARAMETER;
+
+    hSvc = ScmGetServiceFromHandle(hService);
+    if (hSvc == NULL)
+    {
+        DPRINT1("Invalid service handle\n");
+        return ERROR_INVALID_HANDLE;
+    }
+
+    if (!RtlAreAllAccessesGranted(hSvc->Handle.DesiredAccess, SERVICE_ENUMERATE_DEPENDENTS))
+    {
+        DPRINT("Insufficient access rights! 0x%lx\n", hSvc->Handle.DesiredAccess);
+        return ERROR_ACCESS_DENIED;
+    }
+
+    ScmLockDatabaseShared();
+
+    dwError = ScmGetDependentServices(hSvc->ServiceEntry, dwServiceState, &lpDependents, &dwDependents);
+    if (dwError != ERROR_SUCCESS)
+    {
+        ScmUnlockDatabase();
+        return dwError;
+    }
+
+    dwError = ScmPackDependentServices(lpDependents, dwDependents, lpServices, cbBufSize, bUnicode,
+                                       pcbBytesNeeded, lpServicesReturned);
+
+    ScmUnlockDatabase();
+    HeapFree(GetProcessHeap(), 0, lpDependents);
+    return dwError;
+}
+
+
 /* Function 13 */
 DWORD
 WINAPI
@@ -3139,127 +2765,8 @@ REnumDependentServicesW(
     LPBOUNDED_DWORD_256K pcbBytesNeeded,
     LPBOUNDED_DWORD_256K lpServicesReturned)
 {
-    DWORD dwError = ERROR_SUCCESS;
-    DWORD dwServicesReturned = 0;
-    DWORD dwServiceCount;
-    HKEY hServicesKey = NULL;
-    PSERVICE_HANDLE hSvc;
-    PSERVICE lpService = NULL;
-    PSERVICE *lpServicesArray = NULL;
-    LPENUM_SERVICE_STATUS_WIRE lpServicesPtr = NULL;
-    LPWSTR lpStr;
-
-    *pcbBytesNeeded = 0;
-    *lpServicesReturned = 0;
-
-    DPRINT("REnumDependentServicesW() called\n");
-
-    hSvc = ScmGetServiceFromHandle(hService);
-    if (hSvc == NULL)
-    {
-        DPRINT1("Invalid service handle\n");
-        return ERROR_INVALID_HANDLE;
-    }
-
-    lpService = hSvc->ServiceEntry;
-
-    /* Check access rights */
-    if (!RtlAreAllAccessesGranted(hSvc->Handle.DesiredAccess,
-                                  SERVICE_ENUMERATE_DEPENDENTS))
-    {
-        DPRINT("Insufficient access rights! 0x%lx\n",
-               hSvc->Handle.DesiredAccess);
-        return ERROR_ACCESS_DENIED;
-    }
-
-    /* Open the Services Reg key */
-    dwError = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                            L"System\\CurrentControlSet\\Services",
-                            0,
-                            KEY_READ,
-                            &hServicesKey);
-    if (dwError != ERROR_SUCCESS)
-        return dwError;
-
-    /* First determine the bytes needed and get the number of dependent services */
-    dwError = Int_EnumDependentServicesW(hServicesKey,
-                                         lpService,
-                                         dwServiceState,
-                                         NULL,
-                                         pcbBytesNeeded,
-                                         &dwServicesReturned);
-    if (dwError != ERROR_SUCCESS)
-        goto Done;
-
-    /* If buffer size is less than the bytes needed or pointer is null */
-    if ((!lpServices) || (cbBufSize < *pcbBytesNeeded))
-    {
-        dwError = ERROR_MORE_DATA;
-        goto Done;
-    }
-
-    /* Allocate memory for array of service pointers */
-    lpServicesArray = HeapAlloc(GetProcessHeap(),
-                                HEAP_ZERO_MEMORY,
-                                (dwServicesReturned + 1) * sizeof(PSERVICE));
-    if (!lpServicesArray)
-    {
-        DPRINT1("Could not allocate buffer\n");
-        dwError = ERROR_NOT_ENOUGH_MEMORY;
-        goto Done;
-    }
-
-    dwServicesReturned = 0;
-    *pcbBytesNeeded = 0;
-
-    dwError = Int_EnumDependentServicesW(hServicesKey,
-                                         lpService,
-                                         dwServiceState,
-                                         lpServicesArray,
-                                         pcbBytesNeeded,
-                                         &dwServicesReturned);
-    if (dwError != ERROR_SUCCESS)
-    {
-        goto Done;
-    }
-
-    lpServicesPtr = (LPENUM_SERVICE_STATUS_WIRE)lpServices;
-    lpStr = (LPWSTR)(lpServices + (dwServicesReturned * sizeof(ENUM_SERVICE_STATUS_WIRE)));
-
-    /* Copy EnumDepenedentService to Buffer */
-    for (dwServiceCount = 0; dwServiceCount < dwServicesReturned; dwServiceCount++)
-    {
-        lpService = lpServicesArray[dwServiceCount];
-
-        /* Copy status info */
-        memcpy(&lpServicesPtr->ServiceStatus,
-               &lpService->Status,
-               sizeof(SERVICE_STATUS));
-
-        /* Copy display name */
-        wcscpy(lpStr, lpService->lpDisplayName);
-        lpServicesPtr->dwDisplayNameOffset = (DWORD)((ULONG_PTR)lpStr - (ULONG_PTR)lpServices);
-        lpStr += (wcslen(lpService->lpDisplayName) + 1);
-
-        /* Copy service name */
-        wcscpy(lpStr, lpService->lpServiceName);
-        lpServicesPtr->dwServiceNameOffset = (DWORD)((ULONG_PTR)lpStr - (ULONG_PTR)lpServices);
-        lpStr += (wcslen(lpService->lpServiceName) + 1);
-
-        lpServicesPtr++;
-    }
-
-    *lpServicesReturned = dwServicesReturned;
-
-Done:
-    if (lpServicesArray != NULL)
-        HeapFree(GetProcessHeap(), 0, lpServicesArray);
-
-    RegCloseKey(hServicesKey);
-
-    DPRINT("REnumDependentServicesW() done (Error %lu)\n", dwError);
-
-    return dwError;
+    return ScmEnumDependentServices(hService, dwServiceState, lpServices, cbBufSize,
+                                    pcbBytesNeeded, lpServicesReturned, TRUE);
 }
 
 
@@ -4181,146 +3688,8 @@ REnumDependentServicesA(
     LPBOUNDED_DWORD_256K pcbBytesNeeded,
     LPBOUNDED_DWORD_256K lpServicesReturned)
 {
-    DWORD dwError = ERROR_SUCCESS;
-    DWORD dwServicesReturned = 0;
-    DWORD dwServiceCount;
-    HKEY hServicesKey = NULL;
-    PSERVICE_HANDLE hSvc;
-    PSERVICE lpService = NULL;
-    PSERVICE *lpServicesArray = NULL;
-    LPENUM_SERVICE_STATUS_WIRE lpServicesPtr = NULL;
-    LPSTR lpStr;
-
-    *pcbBytesNeeded = 0;
-    *lpServicesReturned = 0;
-
-    DPRINT("REnumDependentServicesA() called\n");
-
-    hSvc = ScmGetServiceFromHandle(hService);
-    if (hSvc == NULL)
-    {
-        DPRINT1("Invalid service handle\n");
-        return ERROR_INVALID_HANDLE;
-    }
-
-    lpService = hSvc->ServiceEntry;
-
-    /* Check access rights */
-    if (!RtlAreAllAccessesGranted(hSvc->Handle.DesiredAccess,
-                                  SERVICE_ENUMERATE_DEPENDENTS))
-    {
-        DPRINT("Insufficient access rights! 0x%lx\n",
-               hSvc->Handle.DesiredAccess);
-        return ERROR_ACCESS_DENIED;
-    }
-
-    /* Open the Services Reg key */
-    dwError = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                            L"System\\CurrentControlSet\\Services",
-                            0,
-                            KEY_READ,
-                            &hServicesKey);
-
-    if (dwError != ERROR_SUCCESS)
-        return dwError;
-
-    /* NOTE: Windows calculates the pcbBytesNeeded based on WCHAR strings for
-             both EnumDependentServicesA and EnumDependentServicesW. So returned pcbBytesNeeded
-             are the same for both. Verified in WINXP. */
-
-    /* First determine the bytes needed and get the number of dependent services*/
-    dwError = Int_EnumDependentServicesW(hServicesKey,
-                                         lpService,
-                                         dwServiceState,
-                                         NULL,
-                                         pcbBytesNeeded,
-                                         &dwServicesReturned);
-    if (dwError != ERROR_SUCCESS)
-        goto Done;
-
-    /* If buffer size is less than the bytes needed or pointer is null*/
-    if ((!lpServices) || (cbBufSize < *pcbBytesNeeded))
-    {
-        dwError = ERROR_MORE_DATA;
-        goto Done;
-    }
-
-    /* Allocate memory for array of service pointers */
-    lpServicesArray = HeapAlloc(GetProcessHeap(),
-                                HEAP_ZERO_MEMORY,
-                                (dwServicesReturned + 1) * sizeof(PSERVICE));
-    if (!lpServicesArray)
-    {
-        DPRINT("Could not allocate buffer\n");
-        dwError = ERROR_NOT_ENOUGH_MEMORY;
-        goto Done;
-    }
-
-    dwServicesReturned = 0;
-    *pcbBytesNeeded = 0;
-
-    dwError = Int_EnumDependentServicesW(hServicesKey,
-                                         lpService,
-                                         dwServiceState,
-                                         lpServicesArray,
-                                         pcbBytesNeeded,
-                                         &dwServicesReturned);
-    if (dwError != ERROR_SUCCESS)
-    {
-        goto Done;
-    }
-
-    lpServicesPtr = (LPENUM_SERVICE_STATUS_WIRE)lpServices;
-    lpStr = (LPSTR)(lpServices + (dwServicesReturned * sizeof(ENUM_SERVICE_STATUS_WIRE)));
-
-    /* Copy EnumDepenedentService to Buffer */
-    for (dwServiceCount = 0; dwServiceCount < dwServicesReturned; dwServiceCount++)
-    {
-        lpService = lpServicesArray[dwServiceCount];
-
-        /* Copy the status info */
-        memcpy(&lpServicesPtr->ServiceStatus,
-               &lpService->Status,
-               sizeof(SERVICE_STATUS));
-
-        /* Copy display name */
-        WideCharToMultiByte(CP_ACP,
-                            0,
-                            lpService->lpDisplayName,
-                            -1,
-                            lpStr,
-                            (int)wcslen(lpService->lpDisplayName),
-                            0,
-                            0);
-        lpServicesPtr->dwDisplayNameOffset = (DWORD)((ULONG_PTR)lpStr - (ULONG_PTR)lpServices);
-        lpStr += strlen(lpStr) + 1;
-
-        /* Copy service name */
-        WideCharToMultiByte(CP_ACP,
-                            0,
-                            lpService->lpServiceName,
-                            -1,
-                            lpStr,
-                            (int)wcslen(lpService->lpServiceName),
-                            0,
-                            0);
-        lpServicesPtr->dwServiceNameOffset = (DWORD)((ULONG_PTR)lpStr - (ULONG_PTR)lpServices);
-        lpStr += strlen(lpStr) + 1;
-
-        lpServicesPtr++;
-    }
-
-    *lpServicesReturned = dwServicesReturned;
-
-Done:
-    if (lpServicesArray)
-        HeapFree(GetProcessHeap(), 0, lpServicesArray);
-
-    RegCloseKey(hServicesKey);
-
-    DPRINT("REnumDependentServicesA() done (Error %lu)\n", dwError);
-
-    return dwError;
+    return ScmEnumDependentServices(hService, dwServiceState, lpServices, cbBufSize,
+                                    pcbBytesNeeded, lpServicesReturned, FALSE);
 }
 
 
@@ -5438,12 +4807,13 @@ Done:
 }
 
 
-/* TODO: SERVICE_CONFIG_DELAYED_AUTO_START_INFO, SERVICE_SID_INFO, REQUIRED_PRIVILEGES_INFO and PRESHUTDOWN_INFO */
+/* TODO: SERVICE_CONFIG_SERVICE_SID_INFO, REQUIRED_PRIVILEGES_INFO and PRESHUTDOWN_INFO */
 static BOOL
 ScmIsSupportedConfigLevel(DWORD dwInfoLevel)
 {
     return dwInfoLevel == SERVICE_CONFIG_DESCRIPTION ||
            dwInfoLevel == SERVICE_CONFIG_FAILURE_ACTIONS ||
+           dwInfoLevel == SERVICE_CONFIG_DELAYED_AUTO_START_INFO ||
            dwInfoLevel == SERVICE_CONFIG_FAILURE_ACTIONS_FLAG ||
            dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO;
 }
@@ -5499,6 +4869,8 @@ RChangeServiceConfig2A(
     InfoW.dwInfoLevel = Info.dwInfoLevel;
     if (Info.dwInfoLevel == SERVICE_CONFIG_FAILURE_ACTIONS_FLAG)
         InfoW.psfaf = Info.psfaf;
+    else if (Info.dwInfoLevel == SERVICE_CONFIG_DELAYED_AUTO_START_INFO)
+        InfoW.psda = Info.psda;
     else if (Info.dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO)
         InfoW.psti = Info.psti;
 
@@ -5955,6 +5327,10 @@ RChangeServiceConfig2W(
     {
         dwError = ScmSetFailureActionsFlag(hServiceKey, Info.psfaf);
     }
+    else if (Info.dwInfoLevel == SERVICE_CONFIG_DELAYED_AUTO_START_INFO)
+    {
+        dwError = ScmSetDelayedAutoStart(hServiceKey, Info.psda);
+    }
     else if (Info.dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO)
     {
         dwError = ScmSetServiceTriggers(hServiceKey, Info.psti);
@@ -6181,6 +5557,10 @@ RQueryServiceConfig2A(
     {
         dwError = ScmQueryFailureActionsFlag(hServiceKey, lpBuffer, cbBufSize, pcbBytesNeeded);
     }
+    else if (dwInfoLevel == SERVICE_CONFIG_DELAYED_AUTO_START_INFO)
+    {
+        dwError = ScmQueryDelayedAutoStart(hServiceKey, lpBuffer, cbBufSize, pcbBytesNeeded);
+    }
     else if (dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO)
     {
         dwError = ScmQueryServiceTriggers(hServiceKey, lpBuffer, cbBufSize, pcbBytesNeeded);
@@ -6396,6 +5776,10 @@ RQueryServiceConfig2W(
     else if (dwInfoLevel == SERVICE_CONFIG_FAILURE_ACTIONS_FLAG)
     {
         dwError = ScmQueryFailureActionsFlag(hServiceKey, lpBuffer, cbBufSize, pcbBytesNeeded);
+    }
+    else if (dwInfoLevel == SERVICE_CONFIG_DELAYED_AUTO_START_INFO)
+    {
+        dwError = ScmQueryDelayedAutoStart(hServiceKey, lpBuffer, cbBufSize, pcbBytesNeeded);
     }
     else if (dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO)
     {

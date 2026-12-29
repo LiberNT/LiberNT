@@ -95,20 +95,21 @@ CreateNotificationParam(LONG wEventId, UINT uFlags, LPCITEMIDLIST pidl1, LPCITEM
 {
     // pidl1 and pidl2 have variable length. To store them into the delivery ticket,
     // we have to consider the offsets and the sizes of pidl1 and pidl2.
-    DWORD cbPidl1 = 0, cbPidl2 = 0, ibOffset1 = 0, ibOffset2 = 0;
+    DWORD cbSize = sizeof(DELITICKET), cbPidl1 = 0, cbPidl2 = 0, ibOffset1 = 0, ibOffset2 = 0;
     if (pidl1)
     {
         cbPidl1 = ILGetSize(pidl1);
-        ibOffset1 = DWORD_ALIGNMENT(sizeof(DELITICKET));
+        ibOffset1 = DWORD_ALIGNMENT(cbSize);
+        cbSize = ibOffset1 + cbPidl1;
     }
     if (pidl2)
     {
         cbPidl2 = ILGetSize(pidl2);
-        ibOffset2 = DWORD_ALIGNMENT(ibOffset1 + cbPidl1);
+        ibOffset2 = DWORD_ALIGNMENT(cbSize);
+        cbSize = ibOffset2 + cbPidl2;
     }
 
     // allocate the delivery ticket
-    DWORD cbSize = ibOffset2 + cbPidl2;
     HANDLE hTicket = SHAllocShared(NULL, cbSize, dwOwnerPID);
     if (hTicket == NULL)
     {
@@ -129,6 +130,7 @@ CreateNotificationParam(LONG wEventId, UINT uFlags, LPCITEMIDLIST pidl1, LPCITEM
     pTicket->dwMagic  = DELITICKET_MAGIC;
     pTicket->wEventId = wEventId;
     pTicket->uFlags = uFlags;
+    pTicket->dwTick = dwTick;
     pTicket->ibOffset1 = ibOffset1;
     pTicket->ibOffset2 = ibOffset2;
     if (pidl1)

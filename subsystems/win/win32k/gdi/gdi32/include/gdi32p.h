@@ -576,6 +576,12 @@ GdiSelectPen(
 
 HFONT
 WINAPI
+GdiSelectFontUnrecorded(
+    _In_ HDC hdc,
+    _In_ HFONT hfont);
+
+HFONT
+WINAPI
 GdiSelectFont(
     _In_ HDC hdc,
     _In_ HFONT hfont);

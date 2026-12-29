@@ -3,6 +3,7 @@ list(APPEND SOURCE
     AdapterMulticastList.c
     AdapterPacketFilter.c
     AdapterStart.c
+    AdapterGateways.c
     DeleteIpForwardEntry.c
     GetBestRoute.c
     GetExtendedTcpTable.c
@@ -11,6 +12,7 @@ list(APPEND SOURCE
     GetIfStackTable.c
     GetInterfaceDnsSettings.c
     GetInterfaceName.c
+    GetIpErrorString.c
     GetIpForwardTable.c
     GetIpNetEntry2.c
     GetNetworkParams.c
@@ -20,6 +22,7 @@ list(APPEND SOURCE
     GetTcpStatistics.c
     GetUdpStatistics.c
     IcmpEchoTimeChange.c
+    IcmpReplyData.c
     IcmpRequestFlags.c
     IfPacketCounters.c
     icmp.c
@@ -33,6 +36,7 @@ list(APPEND SOURCE
     NotifyIpInterfaceChange.c
     PacketFilter.c
     SendARP.c
+    StableUnicastTable.c
     TcpTableAccepted.c
     UnicastIpAddressChange.c
     UnicastIpAddressTimeChange.c

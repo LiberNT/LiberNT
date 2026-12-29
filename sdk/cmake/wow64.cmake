@@ -334,12 +334,25 @@ add_custom_target(wow64_i386 ALL
     VERBATIM)
 add_dependencies(wow64_i386 wow64_i386_configure)
 
-add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_FILES} DESTINATION reactos/SysWOW64 FOR all)
+_wow64_get_target_file(w32time _wow64_w32time_file)
+add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_FILES} ${_wow64_w32time_file} DESTINATION reactos/SysWOW64 FOR all)
 
 _wow64_get_target_file(wbemprox _wow64_wbemprox_file)
 _wow64_get_target_file(wbemdisp _wow64_wbemdisp_file)
 _wow64_get_target_file(wmiutils _wow64_wmiutils_file)
-add_cd_file(TARGET wow64_i386 FILE ${_wow64_wbemprox_file} ${_wow64_wbemdisp_file} ${_wow64_wmiutils_file} DESTINATION reactos/SysWOW64/wbem FOR all)
+_wow64_get_target_file(mofd _wow64_mofd_file)
+add_cd_file(TARGET wow64_i386 FILE ${_wow64_wbemprox_file} ${_wow64_wbemdisp_file} ${_wow64_wmiutils_file} ${_wow64_mofd_file} DESTINATION reactos/SysWOW64/wbem FOR all)
+
+add_cd_file(FILE
+    ${REACTOS_SOURCE_DIR}/dll/win32/perfos/perfc009.dat
+    ${REACTOS_SOURCE_DIR}/dll/win32/perfos/perfh009.dat
+    DESTINATION reactos/SysWOW64 FOR all)
+
+_wow64_get_target_file(powershell _wow64_powershell_file)
+add_cd_file(TARGET wow64_i386 FILE ${_wow64_powershell_file} DESTINATION reactos/SysWOW64/WindowsPowerShell/v1.0 FOR all)
+
+_wow64_get_target_file(iexplore _wow64_iexplore_file)
+add_cd_file(TARGET wow64_i386 FILE ${_wow64_iexplore_file} DESTINATION "Program Files (x86)/Internet Explorer" FOR all)
 
 if(WOW64_I386_OPTIONAL_FILES)
     add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_OPTIONAL_FILES}

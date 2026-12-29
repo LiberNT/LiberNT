@@ -3269,7 +3269,7 @@ LsarRemoveAccountRights(
     ACCESS_MASK SystemAccess = 0;
     ULONG Size, Value, i, j, Index;
     PPRIVILEGE_SET PrivilegeSet = NULL;
-    ULONG PrivilegeCount;
+    ULONG OldPrivilegeCount, PrivilegeCount = 0;
     PLUID pLuid;
     NTSTATUS Status;
 
@@ -3285,7 +3285,7 @@ LsarRemoveAccountRights(
         return STATUS_INVALID_PARAMETER;
 
     /* Validate the privilege and account right names */
-    for (i = 0; i < UserRights->Entries; i++)
+    for (i = 0; !AllRights && i < UserRights->Entries; i++)
     {
         if (LsarpLookupPrivilegeValue(&UserRights->UserRights[i]) != NULL)
         {
@@ -3314,9 +3314,9 @@ LsarRemoveAccountRights(
     /* Open the account */
     Status = LsarpOpenAccount(PolicyObject,
                               AccountSid,
-                              AllRights ? DELETE :
-                              (((PrivilegesToRemove > 0) ? ACCOUNT_ADJUST_PRIVILEGES : 0) |
-                               ((RightsToRemove > 0) ? ACCOUNT_ADJUST_SYSTEM_ACCESS : 0)),
+                              DELETE |
+                              ((PrivilegesToRemove > 0) ? ACCOUNT_ADJUST_PRIVILEGES : 0) |
+                              ((RightsToRemove > 0) ? ACCOUNT_ADJUST_SYSTEM_ACCESS : 0),
                               &AccountObject);
     if (!NT_SUCCESS(Status))
     {
@@ -3335,7 +3335,7 @@ LsarRemoveAccountRights(
         if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
             goto done;
 
-        if ((Size != 0) && (PrivilegesToRemove != 0))
+        if (Size != 0)
         {
             /* Allocate the privilege set buffer */
             PrivilegeSet = RtlAllocateHeap(RtlGetProcessHeap(),
@@ -3358,7 +3358,7 @@ LsarRemoveAccountRights(
                 goto done;
             }
 
-            PrivilegeCount = PrivilegeSet->PrivilegeCount;
+            OldPrivilegeCount = PrivilegeSet->PrivilegeCount;
 
             for (i = 0; i < UserRights->Entries; i++)
             {
@@ -3394,7 +3394,8 @@ LsarRemoveAccountRights(
             }
 
             /* Store the extended privilege set */
-            if (PrivilegeCount != PrivilegeSet->PrivilegeCount)
+            PrivilegeCount = PrivilegeSet->PrivilegeCount;
+            if (OldPrivilegeCount != PrivilegeCount)
             {
                 Size = sizeof(PRIVILEGE_SET) +
                        (PrivilegeSet->PrivilegeCount - 1) * sizeof(LUID_AND_ATTRIBUTES);
@@ -3412,7 +3413,7 @@ LsarRemoveAccountRights(
         }
 
         /* Get the system access flags, if the attribute exists */
-        Size = 0;
+        Size = sizeof(SystemAccess);
         Status = LsapGetObjectAttribute(AccountObject,
                                         L"ActSysAc",
                                         &SystemAccess,
@@ -3421,9 +3422,9 @@ LsarRemoveAccountRights(
             goto done;
         Status = STATUS_SUCCESS;
 
-        if ((Size != 0) && (RightsToRemove != 0))
+        if ((SystemAccess != 0) && (RightsToRemove != 0))
         {
-            ERR("Rights: 0x%lx\n", SystemAccess);
+            TRACE("Rights: 0x%lx\n", SystemAccess);
 
             /* Set the new access rights */
             for (i = 0; i < UserRights->Entries; i++)
@@ -3432,7 +3433,7 @@ LsarRemoveAccountRights(
                 if (Value != 0)
                     SystemAccess &= ~Value;
             }
-            ERR("New Rights: 0x%lx\n", SystemAccess);
+            TRACE("New Rights: 0x%lx\n", SystemAccess);
 
             /* Set the system access flags */
             Status = LsapSetObjectAttribute(AccountObject,
@@ -3441,8 +3442,12 @@ LsarRemoveAccountRights(
                                             sizeof(ACCESS_MASK));
         }
     }
-    else
+
+    /* Windows deletes an account that has no rights left */
+    if (NT_SUCCESS(Status) && PrivilegeCount == 0 && SystemAccess == 0)
     {
+        Status = LsapDeleteDbObject(AccountObject);
+        AccountObject = NULL;
     }
 
 done:
