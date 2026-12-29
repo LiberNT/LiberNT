@@ -195,14 +195,6 @@ C_ASSERT(sizeof(AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION) == 0x30);
 //
 // Token and auxiliary data
 //
-// ===================!!!IMPORTANT NOTE!!!=====================
-// ImageFileName, ProcessCid, ThreadCid and CreateMethod field
-// names are taken from Windows Server 2003 SP2 checked build
-// WinDBG debug extensions command purposes (such as !logonsession
-// command respectively). As such names are hardcoded, we have
-// to be compatible with them. THESE FIELD NAMES MUST NOT BE
-// CHANGED!!!
-// ============================================================
 typedef struct _TOKEN
 {
     TOKEN_SOURCE TokenSource;                         /* 0x00 */
@@ -231,8 +223,6 @@ typedef struct _TOKEN
     SECURITY_IMPERSONATION_LEVEL ImpersonationLevel;  /* 0x84 */
     ULONG TokenFlags;                                 /* 0x88 */
     BOOLEAN TokenInUse;                               /* 0x8C */
-    PSECURITY_TOKEN_PROXY_DATA ProxyData;             /* 0x90 */
-    PSECURITY_TOKEN_AUDIT_DATA AuditData;             /* 0x94 */
     PSEP_LOGON_SESSION_REFERENCES LogonSession;       /* 0x98 */
     LUID OriginatingLogonSession;                     /* 0x9C */
     ULONG IntegrityLevelIndex;
@@ -240,12 +230,6 @@ typedef struct _TOKEN
     PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION pSecurityAttributes;
     PVOID LowBoxInfo;
     UNICODE_STRING BnoIsolationPrefix;
-#if DBG
-    UCHAR ImageFileName[16];                          /* 0xA4 */
-    HANDLE ProcessCid;                                /* 0xB4 */
-    HANDLE ThreadCid;                                 /* 0xB8 */
-    ULONG CreateMethod;                               /* 0xBC */
-#endif
     ULONG VariablePart;                               /* 0xC0 */
 } TOKEN, *PTOKEN;
 
