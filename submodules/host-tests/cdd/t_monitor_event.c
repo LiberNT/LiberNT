@@ -149,6 +149,7 @@ VOID EngpAnswerRemovalQueries(VOID) { }
 BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE p) { return TRUE; }
 BOOL EngpIsKeptOffForSession(PGRAPHICS_DEVICE p) { return TRUE; }
 BOOLEAN gbConsoleSession = TRUE;
+PPDEVOBJ gppdevDetached;
 BOOL EngpGraphicsDeviceRemoved(PGRAPHICS_DEVICE p) { return FALSE; }
 BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE p) { return FALSE; }
 VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID) { }
