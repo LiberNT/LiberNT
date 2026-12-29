@@ -16,7 +16,11 @@ SeverityNames=(Success=0x0:STATUS_SEVERITY_SUCCESS
               )
 
 FacilityNames=(System=0x0:FACILITY_SYSTEM
+               RPC=0x1:FACILITY_RPC
+               DISPATCH=0x2:FACILITY_DISPATCH
+               STORAGE=0x3:FACILITY_STORAGE
                ITF=0x4:FACILITY_ITF
+               WINDOWS=0x8:FACILITY_WINDOWS
                WIN32=0x7:FACILITY_GENERAL
                CERT=0xB:FACILITY_CERT
               )
@@ -57967,4 +57971,12822 @@ Language=Chinese
 .
 Language=Taiwanese
 憑證具有無效的名稱。該名稱未包含在允許清單中，或是已明確排除。
+.
+
+MessageId=0x0001
+Severity=Warning
+Facility=System
+SymbolicName=E_NOTIMPL
+Language=English
+Not implemented
+.
+Language=Russian
+Not implemented
+.
+Language=Polish
+Not implemented
+.
+Language=Romanian
+Not implemented
+.
+Language=Japanese
+Not implemented
+.
+Language=Chinese
+Not implemented
+.
+Language=Taiwanese
+Not implemented
+.
+
+MessageId=0x0002
+Severity=Warning
+Facility=System
+SymbolicName=E_OUTOFMEMORY
+Language=English
+Ran out of memory
+.
+Language=Russian
+Ran out of memory
+.
+Language=Polish
+Ran out of memory
+.
+Language=Romanian
+Ran out of memory
+.
+Language=Japanese
+Ran out of memory
+.
+Language=Chinese
+Ran out of memory
+.
+Language=Taiwanese
+Ran out of memory
+.
+
+MessageId=0x0003
+Severity=Warning
+Facility=System
+SymbolicName=E_INVALIDARG
+Language=English
+One or more arguments are invalid
+.
+Language=Russian
+One or more arguments are invalid
+.
+Language=Polish
+One or more arguments are invalid
+.
+Language=Romanian
+One or more arguments are invalid
+.
+Language=Japanese
+One or more arguments are invalid
+.
+Language=Chinese
+One or more arguments are invalid
+.
+Language=Taiwanese
+One or more arguments are invalid
+.
+
+MessageId=0x0004
+Severity=Warning
+Facility=System
+SymbolicName=E_NOINTERFACE
+Language=English
+No such interface supported
+.
+Language=Russian
+No such interface supported
+.
+Language=Polish
+No such interface supported
+.
+Language=Romanian
+No such interface supported
+.
+Language=Japanese
+No such interface supported
+.
+Language=Chinese
+No such interface supported
+.
+Language=Taiwanese
+No such interface supported
+.
+
+MessageId=0x0005
+Severity=Warning
+Facility=System
+SymbolicName=E_POINTER
+Language=English
+Invalid pointer
+.
+Language=Russian
+Invalid pointer
+.
+Language=Polish
+Invalid pointer
+.
+Language=Romanian
+Invalid pointer
+.
+Language=Japanese
+Invalid pointer
+.
+Language=Chinese
+Invalid pointer
+.
+Language=Taiwanese
+Invalid pointer
+.
+
+MessageId=0x0006
+Severity=Warning
+Facility=System
+SymbolicName=E_HANDLE
+Language=English
+Invalid handle
+.
+Language=Russian
+Invalid handle
+.
+Language=Polish
+Invalid handle
+.
+Language=Romanian
+Invalid handle
+.
+Language=Japanese
+Invalid handle
+.
+Language=Chinese
+Invalid handle
+.
+Language=Taiwanese
+Invalid handle
+.
+
+MessageId=0x0007
+Severity=Warning
+Facility=System
+SymbolicName=E_ABORT
+Language=English
+Operation aborted
+.
+Language=Russian
+Operation aborted
+.
+Language=Polish
+Operation aborted
+.
+Language=Romanian
+Operation aborted
+.
+Language=Japanese
+Operation aborted
+.
+Language=Chinese
+Operation aborted
+.
+Language=Taiwanese
+Operation aborted
+.
+
+MessageId=0x0008
+Severity=Warning
+Facility=System
+SymbolicName=E_FAIL
+Language=English
+Unspecified error
+.
+Language=Russian
+Unspecified error
+.
+Language=Polish
+Unspecified error
+.
+Language=Romanian
+Unspecified error
+.
+Language=Japanese
+Unspecified error
+.
+Language=Chinese
+Unspecified error
+.
+Language=Taiwanese
+Unspecified error
+.
+
+MessageId=0x0009
+Severity=Warning
+Facility=System
+SymbolicName=E_ACCESSDENIED
+Language=English
+General access denied error
+.
+Language=Russian
+General access denied error
+.
+Language=Polish
+General access denied error
+.
+Language=Romanian
+General access denied error
+.
+Language=Japanese
+General access denied error
+.
+Language=Chinese
+General access denied error
+.
+Language=Taiwanese
+General access denied error
+.
+
+MessageId=0x000A
+Severity=Warning
+Facility=System
+SymbolicName=E_PENDING
+Language=English
+The data necessary to complete this operation is not yet available.
+.
+Language=Russian
+The data necessary to complete this operation is not yet available.
+.
+Language=Polish
+The data necessary to complete this operation is not yet available.
+.
+Language=Romanian
+The data necessary to complete this operation is not yet available.
+.
+Language=Japanese
+The data necessary to complete this operation is not yet available.
+.
+Language=Chinese
+The data necessary to complete this operation is not yet available.
+.
+Language=Taiwanese
+The data necessary to complete this operation is not yet available.
+.
+
+MessageId=0x000B
+Severity=Warning
+Facility=System
+SymbolicName=E_BOUNDS
+Language=English
+The operation attempted to access data outside the valid range
+.
+Language=Russian
+The operation attempted to access data outside the valid range
+.
+Language=Polish
+The operation attempted to access data outside the valid range
+.
+Language=Romanian
+The operation attempted to access data outside the valid range
+.
+Language=Japanese
+The operation attempted to access data outside the valid range
+.
+Language=Chinese
+The operation attempted to access data outside the valid range
+.
+Language=Taiwanese
+The operation attempted to access data outside the valid range
+.
+
+MessageId=0x000C
+Severity=Warning
+Facility=System
+SymbolicName=E_CHANGED_STATE
+Language=English
+A concurrent or interleaved operation changed the state of the object, invalidating this operation.
+.
+Language=Russian
+A concurrent or interleaved operation changed the state of the object, invalidating this operation.
+.
+Language=Polish
+A concurrent or interleaved operation changed the state of the object, invalidating this operation.
+.
+Language=Romanian
+A concurrent or interleaved operation changed the state of the object, invalidating this operation.
+.
+Language=Japanese
+A concurrent or interleaved operation changed the state of the object, invalidating this operation.
+.
+Language=Chinese
+A concurrent or interleaved operation changed the state of the object, invalidating this operation.
+.
+Language=Taiwanese
+A concurrent or interleaved operation changed the state of the object, invalidating this operation.
+.
+
+MessageId=0x000D
+Severity=Warning
+Facility=System
+SymbolicName=E_ILLEGAL_STATE_CHANGE
+Language=English
+An illegal state change was requested.
+.
+Language=Russian
+An illegal state change was requested.
+.
+Language=Polish
+An illegal state change was requested.
+.
+Language=Romanian
+An illegal state change was requested.
+.
+Language=Japanese
+An illegal state change was requested.
+.
+Language=Chinese
+An illegal state change was requested.
+.
+Language=Taiwanese
+An illegal state change was requested.
+.
+
+MessageId=0x000E
+Severity=Warning
+Facility=System
+SymbolicName=E_ILLEGAL_METHOD_CALL
+Language=English
+A method was called at an unexpected time.
+.
+Language=Russian
+A method was called at an unexpected time.
+.
+Language=Polish
+A method was called at an unexpected time.
+.
+Language=Romanian
+A method was called at an unexpected time.
+.
+Language=Japanese
+A method was called at an unexpected time.
+.
+Language=Chinese
+A method was called at an unexpected time.
+.
+Language=Taiwanese
+A method was called at an unexpected time.
+.
+
+MessageId=0x000F
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_METADATA_NAME_NOT_FOUND
+Language=English
+Typename or Namespace was not found in metadata file.
+.
+Language=Russian
+Typename or Namespace was not found in metadata file.
+.
+Language=Polish
+Typename or Namespace was not found in metadata file.
+.
+Language=Romanian
+Typename or Namespace was not found in metadata file.
+.
+Language=Japanese
+Typename or Namespace was not found in metadata file.
+.
+Language=Chinese
+Typename or Namespace was not found in metadata file.
+.
+Language=Taiwanese
+Typename or Namespace was not found in metadata file.
+.
+
+MessageId=0x0010
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_METADATA_NAME_IS_NAMESPACE
+Language=English
+Name is an existing namespace rather than a typename.
+.
+Language=Russian
+Name is an existing namespace rather than a typename.
+.
+Language=Polish
+Name is an existing namespace rather than a typename.
+.
+Language=Romanian
+Name is an existing namespace rather than a typename.
+.
+Language=Japanese
+Name is an existing namespace rather than a typename.
+.
+Language=Chinese
+Name is an existing namespace rather than a typename.
+.
+Language=Taiwanese
+Name is an existing namespace rather than a typename.
+.
+
+MessageId=0x0011
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_METADATA_INVALID_TYPE_FORMAT
+Language=English
+Typename has an invalid format.
+.
+Language=Russian
+Typename has an invalid format.
+.
+Language=Polish
+Typename has an invalid format.
+.
+Language=Romanian
+Typename has an invalid format.
+.
+Language=Japanese
+Typename has an invalid format.
+.
+Language=Chinese
+Typename has an invalid format.
+.
+Language=Taiwanese
+Typename has an invalid format.
+.
+
+MessageId=0x0012
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_INVALID_METADATA_FILE
+Language=English
+Metadata file is invalid or corrupted.
+.
+Language=Russian
+Metadata file is invalid or corrupted.
+.
+Language=Polish
+Metadata file is invalid or corrupted.
+.
+Language=Romanian
+Metadata file is invalid or corrupted.
+.
+Language=Japanese
+Metadata file is invalid or corrupted.
+.
+Language=Chinese
+Metadata file is invalid or corrupted.
+.
+Language=Taiwanese
+Metadata file is invalid or corrupted.
+.
+
+MessageId=0x0013
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_CLOSED
+Language=English
+The object has been closed.
+.
+Language=Russian
+The object has been closed.
+.
+Language=Polish
+The object has been closed.
+.
+Language=Romanian
+The object has been closed.
+.
+Language=Japanese
+The object has been closed.
+.
+Language=Chinese
+The object has been closed.
+.
+Language=Taiwanese
+The object has been closed.
+.
+
+MessageId=0x0014
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_EXCLUSIVE_WRITE
+Language=English
+Only one thread may access the object during a write operation.
+.
+Language=Russian
+Only one thread may access the object during a write operation.
+.
+Language=Polish
+Only one thread may access the object during a write operation.
+.
+Language=Romanian
+Only one thread may access the object during a write operation.
+.
+Language=Japanese
+Only one thread may access the object during a write operation.
+.
+Language=Chinese
+Only one thread may access the object during a write operation.
+.
+Language=Taiwanese
+Only one thread may access the object during a write operation.
+.
+
+MessageId=0x0015
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_CHANGE_NOTIFICATION_IN_PROGRESS
+Language=English
+Operation is prohibited during change notification.
+.
+Language=Russian
+Operation is prohibited during change notification.
+.
+Language=Polish
+Operation is prohibited during change notification.
+.
+Language=Romanian
+Operation is prohibited during change notification.
+.
+Language=Japanese
+Operation is prohibited during change notification.
+.
+Language=Chinese
+Operation is prohibited during change notification.
+.
+Language=Taiwanese
+Operation is prohibited during change notification.
+.
+
+MessageId=0x0016
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_ERROR_STRING_NOT_FOUND
+Language=English
+The text associated with this error code could not be found.
+.
+Language=Russian
+The text associated with this error code could not be found.
+.
+Language=Polish
+The text associated with this error code could not be found.
+.
+Language=Romanian
+The text associated with this error code could not be found.
+.
+Language=Japanese
+The text associated with this error code could not be found.
+.
+Language=Chinese
+The text associated with this error code could not be found.
+.
+Language=Taiwanese
+The text associated with this error code could not be found.
+.
+
+MessageId=0x0017
+Severity=Warning
+Facility=System
+SymbolicName=E_STRING_NOT_NULL_TERMINATED
+Language=English
+String not null terminated.
+.
+Language=Russian
+String not null terminated.
+.
+Language=Polish
+String not null terminated.
+.
+Language=Romanian
+String not null terminated.
+.
+Language=Japanese
+String not null terminated.
+.
+Language=Chinese
+String not null terminated.
+.
+Language=Taiwanese
+String not null terminated.
+.
+
+MessageId=0x0018
+Severity=Warning
+Facility=System
+SymbolicName=E_ILLEGAL_DELEGATE_ASSIGNMENT
+Language=English
+A delegate was assigned when not allowed.
+.
+Language=Russian
+A delegate was assigned when not allowed.
+.
+Language=Polish
+A delegate was assigned when not allowed.
+.
+Language=Romanian
+A delegate was assigned when not allowed.
+.
+Language=Japanese
+A delegate was assigned when not allowed.
+.
+Language=Chinese
+A delegate was assigned when not allowed.
+.
+Language=Taiwanese
+A delegate was assigned when not allowed.
+.
+
+MessageId=0x0019
+Severity=Warning
+Facility=System
+SymbolicName=E_ASYNC_OPERATION_NOT_STARTED
+Language=English
+An async operation was not properly started.
+.
+Language=Russian
+An async operation was not properly started.
+.
+Language=Polish
+An async operation was not properly started.
+.
+Language=Romanian
+An async operation was not properly started.
+.
+Language=Japanese
+An async operation was not properly started.
+.
+Language=Chinese
+An async operation was not properly started.
+.
+Language=Taiwanese
+An async operation was not properly started.
+.
+
+MessageId=0x001A
+Severity=Warning
+Facility=System
+SymbolicName=E_APPLICATION_EXITING
+Language=English
+The application is exiting and cannot service this request
+.
+Language=Russian
+The application is exiting and cannot service this request
+.
+Language=Polish
+The application is exiting and cannot service this request
+.
+Language=Romanian
+The application is exiting and cannot service this request
+.
+Language=Japanese
+The application is exiting and cannot service this request
+.
+Language=Chinese
+The application is exiting and cannot service this request
+.
+Language=Taiwanese
+The application is exiting and cannot service this request
+.
+
+MessageId=0x001B
+Severity=Warning
+Facility=System
+SymbolicName=E_APPLICATION_VIEW_EXITING
+Language=English
+The application view is exiting and cannot service this request
+.
+Language=Russian
+The application view is exiting and cannot service this request
+.
+Language=Polish
+The application view is exiting and cannot service this request
+.
+Language=Romanian
+The application view is exiting and cannot service this request
+.
+Language=Japanese
+The application view is exiting and cannot service this request
+.
+Language=Chinese
+The application view is exiting and cannot service this request
+.
+Language=Taiwanese
+The application view is exiting and cannot service this request
+.
+
+MessageId=0x001C
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_MUST_BE_AGILE
+Language=English
+The object must support the IAgileObject interface
+.
+Language=Russian
+The object must support the IAgileObject interface
+.
+Language=Polish
+The object must support the IAgileObject interface
+.
+Language=Romanian
+The object must support the IAgileObject interface
+.
+Language=Japanese
+The object must support the IAgileObject interface
+.
+Language=Chinese
+The object must support the IAgileObject interface
+.
+Language=Taiwanese
+The object must support the IAgileObject interface
+.
+
+MessageId=0x001D
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_UNSUPPORTED_FROM_MTA
+Language=English
+Activating a single-threaded class from MTA is not supported
+.
+Language=Russian
+Activating a single-threaded class from MTA is not supported
+.
+Language=Polish
+Activating a single-threaded class from MTA is not supported
+.
+Language=Romanian
+Activating a single-threaded class from MTA is not supported
+.
+Language=Japanese
+Activating a single-threaded class from MTA is not supported
+.
+Language=Chinese
+Activating a single-threaded class from MTA is not supported
+.
+Language=Taiwanese
+Activating a single-threaded class from MTA is not supported
+.
+
+MessageId=0x001E
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_COMMITTED
+Language=English
+The object has been committed.
+.
+Language=Russian
+The object has been committed.
+.
+Language=Polish
+The object has been committed.
+.
+Language=Romanian
+The object has been committed.
+.
+Language=Japanese
+The object has been committed.
+.
+Language=Chinese
+The object has been committed.
+.
+Language=Taiwanese
+The object has been committed.
+.
+
+MessageId=0x001F
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_BLOCKED_CROSS_ASTA_CALL
+Language=English
+A COM call to an ASTA was blocked because the call chain originated in or passed through another ASTA. This call pattern is deadlock-prone and disallowed by apartment call control.
+.
+Language=Russian
+A COM call to an ASTA was blocked because the call chain originated in or passed through another ASTA. This call pattern is deadlock-prone and disallowed by apartment call control.
+.
+Language=Polish
+A COM call to an ASTA was blocked because the call chain originated in or passed through another ASTA. This call pattern is deadlock-prone and disallowed by apartment call control.
+.
+Language=Romanian
+A COM call to an ASTA was blocked because the call chain originated in or passed through another ASTA. This call pattern is deadlock-prone and disallowed by apartment call control.
+.
+Language=Japanese
+A COM call to an ASTA was blocked because the call chain originated in or passed through another ASTA. This call pattern is deadlock-prone and disallowed by apartment call control.
+.
+Language=Chinese
+A COM call to an ASTA was blocked because the call chain originated in or passed through another ASTA. This call pattern is deadlock-prone and disallowed by apartment call control.
+.
+Language=Taiwanese
+A COM call to an ASTA was blocked because the call chain originated in or passed through another ASTA. This call pattern is deadlock-prone and disallowed by apartment call control.
+.
+
+MessageId=0x0020
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_CANNOT_ACTIVATE_FULL_TRUST_SERVER
+Language=English
+A universal application process cannot activate a packaged WinRT server that is declared to run full trust.
+.
+Language=Russian
+A universal application process cannot activate a packaged WinRT server that is declared to run full trust.
+.
+Language=Polish
+A universal application process cannot activate a packaged WinRT server that is declared to run full trust.
+.
+Language=Romanian
+A universal application process cannot activate a packaged WinRT server that is declared to run full trust.
+.
+Language=Japanese
+A universal application process cannot activate a packaged WinRT server that is declared to run full trust.
+.
+Language=Chinese
+A universal application process cannot activate a packaged WinRT server that is declared to run full trust.
+.
+Language=Taiwanese
+A universal application process cannot activate a packaged WinRT server that is declared to run full trust.
+.
+
+MessageId=0x0021
+Severity=Warning
+Facility=System
+SymbolicName=RO_E_CANNOT_ACTIVATE_UNIVERSAL_APPLICATION_SERVER
+Language=English
+A full trust packaged application process cannot activate a packaged WinRT server unless it is also declared to run full trust.
+.
+Language=Russian
+A full trust packaged application process cannot activate a packaged WinRT server unless it is also declared to run full trust.
+.
+Language=Polish
+A full trust packaged application process cannot activate a packaged WinRT server unless it is also declared to run full trust.
+.
+Language=Romanian
+A full trust packaged application process cannot activate a packaged WinRT server unless it is also declared to run full trust.
+.
+Language=Japanese
+A full trust packaged application process cannot activate a packaged WinRT server unless it is also declared to run full trust.
+.
+Language=Chinese
+A full trust packaged application process cannot activate a packaged WinRT server unless it is also declared to run full trust.
+.
+Language=Taiwanese
+A full trust packaged application process cannot activate a packaged WinRT server unless it is also declared to run full trust.
+.
+
+MessageId=0x4002
+Severity=Warning
+Facility=System
+SymbolicName=E_NOINTERFACE
+Language=English
+No such interface supported
+.
+Language=Russian
+No such interface supported
+.
+Language=Polish
+No such interface supported
+.
+Language=Romanian
+No such interface supported
+.
+Language=Japanese
+No such interface supported
+.
+Language=Chinese
+No such interface supported
+.
+Language=Taiwanese
+No such interface supported
+.
+
+MessageId=0x4003
+Severity=Warning
+Facility=System
+SymbolicName=E_POINTER
+Language=English
+Invalid pointer
+.
+Language=Russian
+Invalid pointer
+.
+Language=Polish
+Invalid pointer
+.
+Language=Romanian
+Invalid pointer
+.
+Language=Japanese
+Invalid pointer
+.
+Language=Chinese
+Invalid pointer
+.
+Language=Taiwanese
+Invalid pointer
+.
+
+MessageId=0x4006
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_TLS
+Language=English
+Thread local storage failure
+.
+Language=Russian
+Thread local storage failure
+.
+Language=Polish
+Thread local storage failure
+.
+Language=Romanian
+Thread local storage failure
+.
+Language=Japanese
+Thread local storage failure
+.
+Language=Chinese
+Thread local storage failure
+.
+Language=Taiwanese
+Thread local storage failure
+.
+
+MessageId=0x4007
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_SHARED_ALLOCATOR
+Language=English
+Get shared memory allocator failure
+.
+Language=Russian
+Get shared memory allocator failure
+.
+Language=Polish
+Get shared memory allocator failure
+.
+Language=Romanian
+Get shared memory allocator failure
+.
+Language=Japanese
+Get shared memory allocator failure
+.
+Language=Chinese
+Get shared memory allocator failure
+.
+Language=Taiwanese
+Get shared memory allocator failure
+.
+
+MessageId=0x4008
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_MEMORY_ALLOCATOR
+Language=English
+Get memory allocator failure
+.
+Language=Russian
+Get memory allocator failure
+.
+Language=Polish
+Get memory allocator failure
+.
+Language=Romanian
+Get memory allocator failure
+.
+Language=Japanese
+Get memory allocator failure
+.
+Language=Chinese
+Get memory allocator failure
+.
+Language=Taiwanese
+Get memory allocator failure
+.
+
+MessageId=0x4009
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_CLASS_CACHE
+Language=English
+Unable to initialize class cache
+.
+Language=Russian
+Unable to initialize class cache
+.
+Language=Polish
+Unable to initialize class cache
+.
+Language=Romanian
+Unable to initialize class cache
+.
+Language=Japanese
+Unable to initialize class cache
+.
+Language=Chinese
+Unable to initialize class cache
+.
+Language=Taiwanese
+Unable to initialize class cache
+.
+
+MessageId=0x400A
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_RPC_CHANNEL
+Language=English
+Unable to initialize RPC services
+.
+Language=Russian
+Unable to initialize RPC services
+.
+Language=Polish
+Unable to initialize RPC services
+.
+Language=Romanian
+Unable to initialize RPC services
+.
+Language=Japanese
+Unable to initialize RPC services
+.
+Language=Chinese
+Unable to initialize RPC services
+.
+Language=Taiwanese
+Unable to initialize RPC services
+.
+
+MessageId=0x400B
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_TLS_SET_CHANNEL_CONTROL
+Language=English
+Cannot set thread local storage channel control
+.
+Language=Russian
+Cannot set thread local storage channel control
+.
+Language=Polish
+Cannot set thread local storage channel control
+.
+Language=Romanian
+Cannot set thread local storage channel control
+.
+Language=Japanese
+Cannot set thread local storage channel control
+.
+Language=Chinese
+Cannot set thread local storage channel control
+.
+Language=Taiwanese
+Cannot set thread local storage channel control
+.
+
+MessageId=0x400C
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_TLS_CHANNEL_CONTROL
+Language=English
+Could not allocate thread local storage channel control
+.
+Language=Russian
+Could not allocate thread local storage channel control
+.
+Language=Polish
+Could not allocate thread local storage channel control
+.
+Language=Romanian
+Could not allocate thread local storage channel control
+.
+Language=Japanese
+Could not allocate thread local storage channel control
+.
+Language=Chinese
+Could not allocate thread local storage channel control
+.
+Language=Taiwanese
+Could not allocate thread local storage channel control
+.
+
+MessageId=0x400D
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_UNACCEPTED_USER_ALLOCATOR
+Language=English
+The user supplied memory allocator is unacceptable
+.
+Language=Russian
+The user supplied memory allocator is unacceptable
+.
+Language=Polish
+The user supplied memory allocator is unacceptable
+.
+Language=Romanian
+The user supplied memory allocator is unacceptable
+.
+Language=Japanese
+The user supplied memory allocator is unacceptable
+.
+Language=Chinese
+The user supplied memory allocator is unacceptable
+.
+Language=Taiwanese
+The user supplied memory allocator is unacceptable
+.
+
+MessageId=0x400E
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_SCM_MUTEX_EXISTS
+Language=English
+The OLE service mutex already exists
+.
+Language=Russian
+The OLE service mutex already exists
+.
+Language=Polish
+The OLE service mutex already exists
+.
+Language=Romanian
+The OLE service mutex already exists
+.
+Language=Japanese
+The OLE service mutex already exists
+.
+Language=Chinese
+The OLE service mutex already exists
+.
+Language=Taiwanese
+The OLE service mutex already exists
+.
+
+MessageId=0x400F
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_SCM_FILE_MAPPING_EXISTS
+Language=English
+The OLE service file mapping already exists
+.
+Language=Russian
+The OLE service file mapping already exists
+.
+Language=Polish
+The OLE service file mapping already exists
+.
+Language=Romanian
+The OLE service file mapping already exists
+.
+Language=Japanese
+The OLE service file mapping already exists
+.
+Language=Chinese
+The OLE service file mapping already exists
+.
+Language=Taiwanese
+The OLE service file mapping already exists
+.
+
+MessageId=0x4010
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_SCM_MAP_VIEW_OF_FILE
+Language=English
+Unable to map view of file for OLE service
+.
+Language=Russian
+Unable to map view of file for OLE service
+.
+Language=Polish
+Unable to map view of file for OLE service
+.
+Language=Romanian
+Unable to map view of file for OLE service
+.
+Language=Japanese
+Unable to map view of file for OLE service
+.
+Language=Chinese
+Unable to map view of file for OLE service
+.
+Language=Taiwanese
+Unable to map view of file for OLE service
+.
+
+MessageId=0x4011
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_SCM_EXEC_FAILURE
+Language=English
+Failure attempting to launch OLE service
+.
+Language=Russian
+Failure attempting to launch OLE service
+.
+Language=Polish
+Failure attempting to launch OLE service
+.
+Language=Romanian
+Failure attempting to launch OLE service
+.
+Language=Japanese
+Failure attempting to launch OLE service
+.
+Language=Chinese
+Failure attempting to launch OLE service
+.
+Language=Taiwanese
+Failure attempting to launch OLE service
+.
+
+MessageId=0x4012
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_INIT_ONLY_SINGLE_THREADED
+Language=English
+There was an attempt to call CoInitialize a second time while single threaded
+.
+Language=Russian
+There was an attempt to call CoInitialize a second time while single threaded
+.
+Language=Polish
+There was an attempt to call CoInitialize a second time while single threaded
+.
+Language=Romanian
+There was an attempt to call CoInitialize a second time while single threaded
+.
+Language=Japanese
+There was an attempt to call CoInitialize a second time while single threaded
+.
+Language=Chinese
+There was an attempt to call CoInitialize a second time while single threaded
+.
+Language=Taiwanese
+There was an attempt to call CoInitialize a second time while single threaded
+.
+
+MessageId=0x4013
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_CANT_REMOTE
+Language=English
+A Remote activation was necessary but was not allowed
+.
+Language=Russian
+A Remote activation was necessary but was not allowed
+.
+Language=Polish
+A Remote activation was necessary but was not allowed
+.
+Language=Romanian
+A Remote activation was necessary but was not allowed
+.
+Language=Japanese
+A Remote activation was necessary but was not allowed
+.
+Language=Chinese
+A Remote activation was necessary but was not allowed
+.
+Language=Taiwanese
+A Remote activation was necessary but was not allowed
+.
+
+MessageId=0x4014
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_BAD_SERVER_NAME
+Language=English
+A Remote activation was necessary but the server name provided was invalid
+.
+Language=Russian
+A Remote activation was necessary but the server name provided was invalid
+.
+Language=Polish
+A Remote activation was necessary but the server name provided was invalid
+.
+Language=Romanian
+A Remote activation was necessary but the server name provided was invalid
+.
+Language=Japanese
+A Remote activation was necessary but the server name provided was invalid
+.
+Language=Chinese
+A Remote activation was necessary but the server name provided was invalid
+.
+Language=Taiwanese
+A Remote activation was necessary but the server name provided was invalid
+.
+
+MessageId=0x4015
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_WRONG_SERVER_IDENTITY
+Language=English
+The class is configured to run as a security id different from the caller
+.
+Language=Russian
+The class is configured to run as a security id different from the caller
+.
+Language=Polish
+The class is configured to run as a security id different from the caller
+.
+Language=Romanian
+The class is configured to run as a security id different from the caller
+.
+Language=Japanese
+The class is configured to run as a security id different from the caller
+.
+Language=Chinese
+The class is configured to run as a security id different from the caller
+.
+Language=Taiwanese
+The class is configured to run as a security id different from the caller
+.
+
+MessageId=0x4016
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_OLE1DDE_DISABLED
+Language=English
+Use of Ole1 services requiring DDE windows is disabled
+.
+Language=Russian
+Use of Ole1 services requiring DDE windows is disabled
+.
+Language=Polish
+Use of Ole1 services requiring DDE windows is disabled
+.
+Language=Romanian
+Use of Ole1 services requiring DDE windows is disabled
+.
+Language=Japanese
+Use of Ole1 services requiring DDE windows is disabled
+.
+Language=Chinese
+Use of Ole1 services requiring DDE windows is disabled
+.
+Language=Taiwanese
+Use of Ole1 services requiring DDE windows is disabled
+.
+
+MessageId=0x4017
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_RUNAS_SYNTAX
+Language=English
+A RunAs specification must be <domain name>\<user name> or simply <user name>
+.
+Language=Russian
+A RunAs specification must be <domain name>\<user name> or simply <user name>
+.
+Language=Polish
+A RunAs specification must be <domain name>\<user name> or simply <user name>
+.
+Language=Romanian
+A RunAs specification must be <domain name>\<user name> or simply <user name>
+.
+Language=Japanese
+A RunAs specification must be <domain name>\<user name> or simply <user name>
+.
+Language=Chinese
+A RunAs specification must be <domain name>\<user name> or simply <user name>
+.
+Language=Taiwanese
+A RunAs specification must be <domain name>\<user name> or simply <user name>
+.
+
+MessageId=0x4018
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_CREATEPROCESS_FAILURE
+Language=English
+The server process could not be started. The pathname may be incorrect.
+.
+Language=Russian
+The server process could not be started. The pathname may be incorrect.
+.
+Language=Polish
+The server process could not be started. The pathname may be incorrect.
+.
+Language=Romanian
+The server process could not be started. The pathname may be incorrect.
+.
+Language=Japanese
+The server process could not be started. The pathname may be incorrect.
+.
+Language=Chinese
+The server process could not be started. The pathname may be incorrect.
+.
+Language=Taiwanese
+The server process could not be started. The pathname may be incorrect.
+.
+
+MessageId=0x4019
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_RUNAS_CREATEPROCESS_FAILURE
+Language=English
+The server process could not be started as the configured identity. The pathname may be incorrect or unavailable.
+.
+Language=Russian
+The server process could not be started as the configured identity. The pathname may be incorrect or unavailable.
+.
+Language=Polish
+The server process could not be started as the configured identity. The pathname may be incorrect or unavailable.
+.
+Language=Romanian
+The server process could not be started as the configured identity. The pathname may be incorrect or unavailable.
+.
+Language=Japanese
+The server process could not be started as the configured identity. The pathname may be incorrect or unavailable.
+.
+Language=Chinese
+The server process could not be started as the configured identity. The pathname may be incorrect or unavailable.
+.
+Language=Taiwanese
+The server process could not be started as the configured identity. The pathname may be incorrect or unavailable.
+.
+
+MessageId=0x401A
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_RUNAS_LOGON_FAILURE
+Language=English
+The server process could not be started because the configured identity is incorrect. Check the username and password.
+.
+Language=Russian
+The server process could not be started because the configured identity is incorrect. Check the username and password.
+.
+Language=Polish
+The server process could not be started because the configured identity is incorrect. Check the username and password.
+.
+Language=Romanian
+The server process could not be started because the configured identity is incorrect. Check the username and password.
+.
+Language=Japanese
+The server process could not be started because the configured identity is incorrect. Check the username and password.
+.
+Language=Chinese
+The server process could not be started because the configured identity is incorrect. Check the username and password.
+.
+Language=Taiwanese
+The server process could not be started because the configured identity is incorrect. Check the username and password.
+.
+
+MessageId=0x401B
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_LAUNCH_PERMSSION_DENIED
+Language=English
+The client is not allowed to launch this server.
+.
+Language=Russian
+The client is not allowed to launch this server.
+.
+Language=Polish
+The client is not allowed to launch this server.
+.
+Language=Romanian
+The client is not allowed to launch this server.
+.
+Language=Japanese
+The client is not allowed to launch this server.
+.
+Language=Chinese
+The client is not allowed to launch this server.
+.
+Language=Taiwanese
+The client is not allowed to launch this server.
+.
+
+MessageId=0x401C
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_START_SERVICE_FAILURE
+Language=English
+The service providing this server could not be started.
+.
+Language=Russian
+The service providing this server could not be started.
+.
+Language=Polish
+The service providing this server could not be started.
+.
+Language=Romanian
+The service providing this server could not be started.
+.
+Language=Japanese
+The service providing this server could not be started.
+.
+Language=Chinese
+The service providing this server could not be started.
+.
+Language=Taiwanese
+The service providing this server could not be started.
+.
+
+MessageId=0x401D
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_REMOTE_COMMUNICATION_FAILURE
+Language=English
+This computer was unable to communicate with the computer providing the server.
+.
+Language=Russian
+This computer was unable to communicate with the computer providing the server.
+.
+Language=Polish
+This computer was unable to communicate with the computer providing the server.
+.
+Language=Romanian
+This computer was unable to communicate with the computer providing the server.
+.
+Language=Japanese
+This computer was unable to communicate with the computer providing the server.
+.
+Language=Chinese
+This computer was unable to communicate with the computer providing the server.
+.
+Language=Taiwanese
+This computer was unable to communicate with the computer providing the server.
+.
+
+MessageId=0x401E
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_SERVER_START_TIMEOUT
+Language=English
+The server did not respond after being launched.
+.
+Language=Russian
+The server did not respond after being launched.
+.
+Language=Polish
+The server did not respond after being launched.
+.
+Language=Romanian
+The server did not respond after being launched.
+.
+Language=Japanese
+The server did not respond after being launched.
+.
+Language=Chinese
+The server did not respond after being launched.
+.
+Language=Taiwanese
+The server did not respond after being launched.
+.
+
+MessageId=0x401F
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_CLSREG_INCONSISTENT
+Language=English
+The registration information for this server is inconsistent or incomplete.
+.
+Language=Russian
+The registration information for this server is inconsistent or incomplete.
+.
+Language=Polish
+The registration information for this server is inconsistent or incomplete.
+.
+Language=Romanian
+The registration information for this server is inconsistent or incomplete.
+.
+Language=Japanese
+The registration information for this server is inconsistent or incomplete.
+.
+Language=Chinese
+The registration information for this server is inconsistent or incomplete.
+.
+Language=Taiwanese
+The registration information for this server is inconsistent or incomplete.
+.
+
+MessageId=0x4020
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_IIDREG_INCONSISTENT
+Language=English
+The registration information for this interface is inconsistent or incomplete.
+.
+Language=Russian
+The registration information for this interface is inconsistent or incomplete.
+.
+Language=Polish
+The registration information for this interface is inconsistent or incomplete.
+.
+Language=Romanian
+The registration information for this interface is inconsistent or incomplete.
+.
+Language=Japanese
+The registration information for this interface is inconsistent or incomplete.
+.
+Language=Chinese
+The registration information for this interface is inconsistent or incomplete.
+.
+Language=Taiwanese
+The registration information for this interface is inconsistent or incomplete.
+.
+
+MessageId=0x4021
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_NOT_SUPPORTED
+Language=English
+The operation attempted is not supported.
+.
+Language=Russian
+The operation attempted is not supported.
+.
+Language=Polish
+The operation attempted is not supported.
+.
+Language=Romanian
+The operation attempted is not supported.
+.
+Language=Japanese
+The operation attempted is not supported.
+.
+Language=Chinese
+The operation attempted is not supported.
+.
+Language=Taiwanese
+The operation attempted is not supported.
+.
+
+MessageId=0x4022
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_RELOAD_DLL
+Language=English
+A dll must be loaded.
+.
+Language=Russian
+A dll must be loaded.
+.
+Language=Polish
+A dll must be loaded.
+.
+Language=Romanian
+A dll must be loaded.
+.
+Language=Japanese
+A dll must be loaded.
+.
+Language=Chinese
+A dll must be loaded.
+.
+Language=Taiwanese
+A dll must be loaded.
+.
+
+MessageId=0x4023
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_MSI_ERROR
+Language=English
+A Microsoft Software Installer error was encountered.
+.
+Language=Russian
+A Microsoft Software Installer error was encountered.
+.
+Language=Polish
+A Microsoft Software Installer error was encountered.
+.
+Language=Romanian
+A Microsoft Software Installer error was encountered.
+.
+Language=Japanese
+A Microsoft Software Installer error was encountered.
+.
+Language=Chinese
+A Microsoft Software Installer error was encountered.
+.
+Language=Taiwanese
+A Microsoft Software Installer error was encountered.
+.
+
+MessageId=0x4024
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_ATTEMPT_TO_CREATE_OUTSIDE_CLIENT_CONTEXT
+Language=English
+The specified activation could not occur in the client context as specified.
+.
+Language=Russian
+The specified activation could not occur in the client context as specified.
+.
+Language=Polish
+The specified activation could not occur in the client context as specified.
+.
+Language=Romanian
+The specified activation could not occur in the client context as specified.
+.
+Language=Japanese
+The specified activation could not occur in the client context as specified.
+.
+Language=Chinese
+The specified activation could not occur in the client context as specified.
+.
+Language=Taiwanese
+The specified activation could not occur in the client context as specified.
+.
+
+MessageId=0x4025
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_SERVER_PAUSED
+Language=English
+Activations on the server are paused.
+.
+Language=Russian
+Activations on the server are paused.
+.
+Language=Polish
+Activations on the server are paused.
+.
+Language=Romanian
+Activations on the server are paused.
+.
+Language=Japanese
+Activations on the server are paused.
+.
+Language=Chinese
+Activations on the server are paused.
+.
+Language=Taiwanese
+Activations on the server are paused.
+.
+
+MessageId=0x4026
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_SERVER_NOT_PAUSED
+Language=English
+Activations on the server are not paused.
+.
+Language=Russian
+Activations on the server are not paused.
+.
+Language=Polish
+Activations on the server are not paused.
+.
+Language=Romanian
+Activations on the server are not paused.
+.
+Language=Japanese
+Activations on the server are not paused.
+.
+Language=Chinese
+Activations on the server are not paused.
+.
+Language=Taiwanese
+Activations on the server are not paused.
+.
+
+MessageId=0x4027
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_CLASS_DISABLED
+Language=English
+The component or application containing the component has been disabled.
+.
+Language=Russian
+The component or application containing the component has been disabled.
+.
+Language=Polish
+The component or application containing the component has been disabled.
+.
+Language=Romanian
+The component or application containing the component has been disabled.
+.
+Language=Japanese
+The component or application containing the component has been disabled.
+.
+Language=Chinese
+The component or application containing the component has been disabled.
+.
+Language=Taiwanese
+The component or application containing the component has been disabled.
+.
+
+MessageId=0x4028
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_CLRNOTAVAILABLE
+Language=English
+The common language runtime is not available
+.
+Language=Russian
+The common language runtime is not available
+.
+Language=Polish
+The common language runtime is not available
+.
+Language=Romanian
+The common language runtime is not available
+.
+Language=Japanese
+The common language runtime is not available
+.
+Language=Chinese
+The common language runtime is not available
+.
+Language=Taiwanese
+The common language runtime is not available
+.
+
+MessageId=0x4029
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_ASYNC_WORK_REJECTED
+Language=English
+The thread-pool rejected the submitted asynchronous work.
+.
+Language=Russian
+The thread-pool rejected the submitted asynchronous work.
+.
+Language=Polish
+The thread-pool rejected the submitted asynchronous work.
+.
+Language=Romanian
+The thread-pool rejected the submitted asynchronous work.
+.
+Language=Japanese
+The thread-pool rejected the submitted asynchronous work.
+.
+Language=Chinese
+The thread-pool rejected the submitted asynchronous work.
+.
+Language=Taiwanese
+The thread-pool rejected the submitted asynchronous work.
+.
+
+MessageId=0x402A
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_SERVER_INIT_TIMEOUT
+Language=English
+The server started, but did not finish initializing in a timely fashion.
+.
+Language=Russian
+The server started, but did not finish initializing in a timely fashion.
+.
+Language=Polish
+The server started, but did not finish initializing in a timely fashion.
+.
+Language=Romanian
+The server started, but did not finish initializing in a timely fashion.
+.
+Language=Japanese
+The server started, but did not finish initializing in a timely fashion.
+.
+Language=Chinese
+The server started, but did not finish initializing in a timely fashion.
+.
+Language=Taiwanese
+The server started, but did not finish initializing in a timely fashion.
+.
+
+MessageId=0x402B
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_NO_SECCTX_IN_ACTIVATE
+Language=English
+Unable to complete the call since there is no COM+ security context inside IObjectControl.Activate.
+.
+Language=Russian
+Unable to complete the call since there is no COM+ security context inside IObjectControl.Activate.
+.
+Language=Polish
+Unable to complete the call since there is no COM+ security context inside IObjectControl.Activate.
+.
+Language=Romanian
+Unable to complete the call since there is no COM+ security context inside IObjectControl.Activate.
+.
+Language=Japanese
+Unable to complete the call since there is no COM+ security context inside IObjectControl.Activate.
+.
+Language=Chinese
+Unable to complete the call since there is no COM+ security context inside IObjectControl.Activate.
+.
+Language=Taiwanese
+Unable to complete the call since there is no COM+ security context inside IObjectControl.Activate.
+.
+
+MessageId=0x4030
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_TRACKER_CONFIG
+Language=English
+The provided tracker configuration is invalid
+.
+Language=Russian
+The provided tracker configuration is invalid
+.
+Language=Polish
+The provided tracker configuration is invalid
+.
+Language=Romanian
+The provided tracker configuration is invalid
+.
+Language=Japanese
+The provided tracker configuration is invalid
+.
+Language=Chinese
+The provided tracker configuration is invalid
+.
+Language=Taiwanese
+The provided tracker configuration is invalid
+.
+
+MessageId=0x4031
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_THREADPOOL_CONFIG
+Language=English
+The provided thread pool configuration is invalid
+.
+Language=Russian
+The provided thread pool configuration is invalid
+.
+Language=Polish
+The provided thread pool configuration is invalid
+.
+Language=Romanian
+The provided thread pool configuration is invalid
+.
+Language=Japanese
+The provided thread pool configuration is invalid
+.
+Language=Chinese
+The provided thread pool configuration is invalid
+.
+Language=Taiwanese
+The provided thread pool configuration is invalid
+.
+
+MessageId=0x4032
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_SXS_CONFIG
+Language=English
+The provided side-by-side configuration is invalid
+.
+Language=Russian
+The provided side-by-side configuration is invalid
+.
+Language=Polish
+The provided side-by-side configuration is invalid
+.
+Language=Romanian
+The provided side-by-side configuration is invalid
+.
+Language=Japanese
+The provided side-by-side configuration is invalid
+.
+Language=Chinese
+The provided side-by-side configuration is invalid
+.
+Language=Taiwanese
+The provided side-by-side configuration is invalid
+.
+
+MessageId=0x4033
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_MALFORMED_SPN
+Language=English
+The server principal name (SPN) obtained during security negotiation is malformed.
+.
+Language=Russian
+The server principal name (SPN) obtained during security negotiation is malformed.
+.
+Language=Polish
+The server principal name (SPN) obtained during security negotiation is malformed.
+.
+Language=Romanian
+The server principal name (SPN) obtained during security negotiation is malformed.
+.
+Language=Japanese
+The server principal name (SPN) obtained during security negotiation is malformed.
+.
+Language=Chinese
+The server principal name (SPN) obtained during security negotiation is malformed.
+.
+Language=Taiwanese
+The server principal name (SPN) obtained during security negotiation is malformed.
+.
+
+MessageId=0x4034
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_UNREVOKED_REGISTRATION_ON_APARTMENT_SHUTDOWN
+Language=English
+The caller failed to revoke a per-apartment registration before apartment shutdown.
+.
+Language=Russian
+The caller failed to revoke a per-apartment registration before apartment shutdown.
+.
+Language=Polish
+The caller failed to revoke a per-apartment registration before apartment shutdown.
+.
+Language=Romanian
+The caller failed to revoke a per-apartment registration before apartment shutdown.
+.
+Language=Japanese
+The caller failed to revoke a per-apartment registration before apartment shutdown.
+.
+Language=Chinese
+The caller failed to revoke a per-apartment registration before apartment shutdown.
+.
+Language=Taiwanese
+The caller failed to revoke a per-apartment registration before apartment shutdown.
+.
+
+MessageId=0x4035
+Severity=Warning
+Facility=System
+SymbolicName=CO_E_PREMATURE_STUB_RUNDOWN
+Language=English
+The object has been rundown by the stub manager while there are external clients.
+.
+Language=Russian
+The object has been rundown by the stub manager while there are external clients.
+.
+Language=Polish
+The object has been rundown by the stub manager while there are external clients.
+.
+Language=Romanian
+The object has been rundown by the stub manager while there are external clients.
+.
+Language=Japanese
+The object has been rundown by the stub manager while there are external clients.
+.
+Language=Chinese
+The object has been rundown by the stub manager while there are external clients.
+.
+Language=Taiwanese
+The object has been rundown by the stub manager while there are external clients.
+.
+
+MessageId=0x0001
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CALL_REJECTED
+Language=English
+Call was rejected by callee.
+.
+Language=Russian
+Call was rejected by callee.
+.
+Language=Polish
+Call was rejected by callee.
+.
+Language=Romanian
+Call was rejected by callee.
+.
+Language=Japanese
+Call was rejected by callee.
+.
+Language=Chinese
+Call was rejected by callee.
+.
+Language=Taiwanese
+Call was rejected by callee.
+.
+
+MessageId=0x0002
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CALL_CANCELED
+Language=English
+Call was canceled by the message filter.
+.
+Language=Russian
+Call was canceled by the message filter.
+.
+Language=Polish
+Call was canceled by the message filter.
+.
+Language=Romanian
+Call was canceled by the message filter.
+.
+Language=Japanese
+Call was canceled by the message filter.
+.
+Language=Chinese
+Call was canceled by the message filter.
+.
+Language=Taiwanese
+Call was canceled by the message filter.
+.
+
+MessageId=0x0003
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CANTPOST_INSENDCALL
+Language=English
+The caller is dispatching an intertask SendMessage call and cannot call out via PostMessage.
+.
+Language=Russian
+The caller is dispatching an intertask SendMessage call and cannot call out via PostMessage.
+.
+Language=Polish
+The caller is dispatching an intertask SendMessage call and cannot call out via PostMessage.
+.
+Language=Romanian
+The caller is dispatching an intertask SendMessage call and cannot call out via PostMessage.
+.
+Language=Japanese
+The caller is dispatching an intertask SendMessage call and cannot call out via PostMessage.
+.
+Language=Chinese
+The caller is dispatching an intertask SendMessage call and cannot call out via PostMessage.
+.
+Language=Taiwanese
+The caller is dispatching an intertask SendMessage call and cannot call out via PostMessage.
+.
+
+MessageId=0x0004
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CANTCALLOUT_INASYNCCALL
+Language=English
+The caller is dispatching an asynchronous call and cannot make an outgoing call on behalf of this call.
+.
+Language=Russian
+The caller is dispatching an asynchronous call and cannot make an outgoing call on behalf of this call.
+.
+Language=Polish
+The caller is dispatching an asynchronous call and cannot make an outgoing call on behalf of this call.
+.
+Language=Romanian
+The caller is dispatching an asynchronous call and cannot make an outgoing call on behalf of this call.
+.
+Language=Japanese
+The caller is dispatching an asynchronous call and cannot make an outgoing call on behalf of this call.
+.
+Language=Chinese
+The caller is dispatching an asynchronous call and cannot make an outgoing call on behalf of this call.
+.
+Language=Taiwanese
+The caller is dispatching an asynchronous call and cannot make an outgoing call on behalf of this call.
+.
+
+MessageId=0x0005
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CANTCALLOUT_INEXTERNALCALL
+Language=English
+It is illegal to call out while inside message filter.
+.
+Language=Russian
+It is illegal to call out while inside message filter.
+.
+Language=Polish
+It is illegal to call out while inside message filter.
+.
+Language=Romanian
+It is illegal to call out while inside message filter.
+.
+Language=Japanese
+It is illegal to call out while inside message filter.
+.
+Language=Chinese
+It is illegal to call out while inside message filter.
+.
+Language=Taiwanese
+It is illegal to call out while inside message filter.
+.
+
+MessageId=0x0006
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CONNECTION_TERMINATED
+Language=English
+The connection terminated or is in a bogus state and cannot be used any more. Other connections are still valid.
+.
+Language=Russian
+The connection terminated or is in a bogus state and cannot be used any more. Other connections are still valid.
+.
+Language=Polish
+The connection terminated or is in a bogus state and cannot be used any more. Other connections are still valid.
+.
+Language=Romanian
+The connection terminated or is in a bogus state and cannot be used any more. Other connections are still valid.
+.
+Language=Japanese
+The connection terminated or is in a bogus state and cannot be used any more. Other connections are still valid.
+.
+Language=Chinese
+The connection terminated or is in a bogus state and cannot be used any more. Other connections are still valid.
+.
+Language=Taiwanese
+The connection terminated or is in a bogus state and cannot be used any more. Other connections are still valid.
+.
+
+MessageId=0x0007
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_SERVER_DIED
+Language=English
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call may have executed.
+.
+Language=Russian
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call may have executed.
+.
+Language=Polish
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call may have executed.
+.
+Language=Romanian
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call may have executed.
+.
+Language=Japanese
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call may have executed.
+.
+Language=Chinese
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call may have executed.
+.
+Language=Taiwanese
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call may have executed.
+.
+
+MessageId=0x0008
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CLIENT_DIED
+Language=English
+The caller (client) disappeared while the callee (server) was processing a call.
+.
+Language=Russian
+The caller (client) disappeared while the callee (server) was processing a call.
+.
+Language=Polish
+The caller (client) disappeared while the callee (server) was processing a call.
+.
+Language=Romanian
+The caller (client) disappeared while the callee (server) was processing a call.
+.
+Language=Japanese
+The caller (client) disappeared while the callee (server) was processing a call.
+.
+Language=Chinese
+The caller (client) disappeared while the callee (server) was processing a call.
+.
+Language=Taiwanese
+The caller (client) disappeared while the callee (server) was processing a call.
+.
+
+MessageId=0x0009
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_INVALID_DATAPACKET
+Language=English
+The data packet with the marshalled parameter data is incorrect.
+.
+Language=Russian
+The data packet with the marshalled parameter data is incorrect.
+.
+Language=Polish
+The data packet with the marshalled parameter data is incorrect.
+.
+Language=Romanian
+The data packet with the marshalled parameter data is incorrect.
+.
+Language=Japanese
+The data packet with the marshalled parameter data is incorrect.
+.
+Language=Chinese
+The data packet with the marshalled parameter data is incorrect.
+.
+Language=Taiwanese
+The data packet with the marshalled parameter data is incorrect.
+.
+
+MessageId=0x000A
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CANTTRANSMIT_CALL
+Language=English
+The call was not transmitted properly; the message queue was full and was not emptied after yielding.
+.
+Language=Russian
+The call was not transmitted properly; the message queue was full and was not emptied after yielding.
+.
+Language=Polish
+The call was not transmitted properly; the message queue was full and was not emptied after yielding.
+.
+Language=Romanian
+The call was not transmitted properly; the message queue was full and was not emptied after yielding.
+.
+Language=Japanese
+The call was not transmitted properly; the message queue was full and was not emptied after yielding.
+.
+Language=Chinese
+The call was not transmitted properly; the message queue was full and was not emptied after yielding.
+.
+Language=Taiwanese
+The call was not transmitted properly; the message queue was full and was not emptied after yielding.
+.
+
+MessageId=0x000B
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CLIENT_CANTMARSHAL_DATA
+Language=English
+The client (caller) cannot marshall the parameter data - low memory, etc.
+.
+Language=Russian
+The client (caller) cannot marshall the parameter data - low memory, etc.
+.
+Language=Polish
+The client (caller) cannot marshall the parameter data - low memory, etc.
+.
+Language=Romanian
+The client (caller) cannot marshall the parameter data - low memory, etc.
+.
+Language=Japanese
+The client (caller) cannot marshall the parameter data - low memory, etc.
+.
+Language=Chinese
+The client (caller) cannot marshall the parameter data - low memory, etc.
+.
+Language=Taiwanese
+The client (caller) cannot marshall the parameter data - low memory, etc.
+.
+
+MessageId=0x000C
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CLIENT_CANTUNMARSHAL_DATA
+Language=English
+The client (caller) cannot unmarshall the return data - low memory, etc.
+.
+Language=Russian
+The client (caller) cannot unmarshall the return data - low memory, etc.
+.
+Language=Polish
+The client (caller) cannot unmarshall the return data - low memory, etc.
+.
+Language=Romanian
+The client (caller) cannot unmarshall the return data - low memory, etc.
+.
+Language=Japanese
+The client (caller) cannot unmarshall the return data - low memory, etc.
+.
+Language=Chinese
+The client (caller) cannot unmarshall the return data - low memory, etc.
+.
+Language=Taiwanese
+The client (caller) cannot unmarshall the return data - low memory, etc.
+.
+
+MessageId=0x000D
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_SERVER_CANTMARSHAL_DATA
+Language=English
+The server (callee) cannot marshall the return data - low memory, etc.
+.
+Language=Russian
+The server (callee) cannot marshall the return data - low memory, etc.
+.
+Language=Polish
+The server (callee) cannot marshall the return data - low memory, etc.
+.
+Language=Romanian
+The server (callee) cannot marshall the return data - low memory, etc.
+.
+Language=Japanese
+The server (callee) cannot marshall the return data - low memory, etc.
+.
+Language=Chinese
+The server (callee) cannot marshall the return data - low memory, etc.
+.
+Language=Taiwanese
+The server (callee) cannot marshall the return data - low memory, etc.
+.
+
+MessageId=0x000E
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_SERVER_CANTUNMARSHAL_DATA
+Language=English
+The server (callee) cannot unmarshall the parameter data - low memory, etc.
+.
+Language=Russian
+The server (callee) cannot unmarshall the parameter data - low memory, etc.
+.
+Language=Polish
+The server (callee) cannot unmarshall the parameter data - low memory, etc.
+.
+Language=Romanian
+The server (callee) cannot unmarshall the parameter data - low memory, etc.
+.
+Language=Japanese
+The server (callee) cannot unmarshall the parameter data - low memory, etc.
+.
+Language=Chinese
+The server (callee) cannot unmarshall the parameter data - low memory, etc.
+.
+Language=Taiwanese
+The server (callee) cannot unmarshall the parameter data - low memory, etc.
+.
+
+MessageId=0x000F
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_INVALID_DATA
+Language=English
+Received data is invalid; could be server or client data.
+.
+Language=Russian
+Received data is invalid; could be server or client data.
+.
+Language=Polish
+Received data is invalid; could be server or client data.
+.
+Language=Romanian
+Received data is invalid; could be server or client data.
+.
+Language=Japanese
+Received data is invalid; could be server or client data.
+.
+Language=Chinese
+Received data is invalid; could be server or client data.
+.
+Language=Taiwanese
+Received data is invalid; could be server or client data.
+.
+
+MessageId=0x0010
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_INVALID_PARAMETER
+Language=English
+A particular parameter is invalid and cannot be (un)marshalled.
+.
+Language=Russian
+A particular parameter is invalid and cannot be (un)marshalled.
+.
+Language=Polish
+A particular parameter is invalid and cannot be (un)marshalled.
+.
+Language=Romanian
+A particular parameter is invalid and cannot be (un)marshalled.
+.
+Language=Japanese
+A particular parameter is invalid and cannot be (un)marshalled.
+.
+Language=Chinese
+A particular parameter is invalid and cannot be (un)marshalled.
+.
+Language=Taiwanese
+A particular parameter is invalid and cannot be (un)marshalled.
+.
+
+MessageId=0x0011
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CANTCALLOUT_AGAIN
+Language=English
+There is no second outgoing call on same channel in DDE conversation.
+.
+Language=Russian
+There is no second outgoing call on same channel in DDE conversation.
+.
+Language=Polish
+There is no second outgoing call on same channel in DDE conversation.
+.
+Language=Romanian
+There is no second outgoing call on same channel in DDE conversation.
+.
+Language=Japanese
+There is no second outgoing call on same channel in DDE conversation.
+.
+Language=Chinese
+There is no second outgoing call on same channel in DDE conversation.
+.
+Language=Taiwanese
+There is no second outgoing call on same channel in DDE conversation.
+.
+
+MessageId=0x0012
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_SERVER_DIED_DNE
+Language=English
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call did not execute.
+.
+Language=Russian
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call did not execute.
+.
+Language=Polish
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call did not execute.
+.
+Language=Romanian
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call did not execute.
+.
+Language=Japanese
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call did not execute.
+.
+Language=Chinese
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call did not execute.
+.
+Language=Taiwanese
+The callee (server [not server application]) is not available and disappeared; all connections are invalid. The call did not execute.
+.
+
+MessageId=0x0100
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_SYS_CALL_FAILED
+Language=English
+System call failed.
+.
+Language=Russian
+System call failed.
+.
+Language=Polish
+System call failed.
+.
+Language=Romanian
+System call failed.
+.
+Language=Japanese
+System call failed.
+.
+Language=Chinese
+System call failed.
+.
+Language=Taiwanese
+System call failed.
+.
+
+MessageId=0x0101
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_OUT_OF_RESOURCES
+Language=English
+Could not allocate some required resource (memory, events, ...)
+.
+Language=Russian
+Could not allocate some required resource (memory, events, ...)
+.
+Language=Polish
+Could not allocate some required resource (memory, events, ...)
+.
+Language=Romanian
+Could not allocate some required resource (memory, events, ...)
+.
+Language=Japanese
+Could not allocate some required resource (memory, events, ...)
+.
+Language=Chinese
+Could not allocate some required resource (memory, events, ...)
+.
+Language=Taiwanese
+Could not allocate some required resource (memory, events, ...)
+.
+
+MessageId=0x0102
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_ATTEMPTED_MULTITHREAD
+Language=English
+Attempted to make calls on more than one thread in single threaded mode.
+.
+Language=Russian
+Attempted to make calls on more than one thread in single threaded mode.
+.
+Language=Polish
+Attempted to make calls on more than one thread in single threaded mode.
+.
+Language=Romanian
+Attempted to make calls on more than one thread in single threaded mode.
+.
+Language=Japanese
+Attempted to make calls on more than one thread in single threaded mode.
+.
+Language=Chinese
+Attempted to make calls on more than one thread in single threaded mode.
+.
+Language=Taiwanese
+Attempted to make calls on more than one thread in single threaded mode.
+.
+
+MessageId=0x0103
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_NOT_REGISTERED
+Language=English
+The requested interface is not registered on the server object.
+.
+Language=Russian
+The requested interface is not registered on the server object.
+.
+Language=Polish
+The requested interface is not registered on the server object.
+.
+Language=Romanian
+The requested interface is not registered on the server object.
+.
+Language=Japanese
+The requested interface is not registered on the server object.
+.
+Language=Chinese
+The requested interface is not registered on the server object.
+.
+Language=Taiwanese
+The requested interface is not registered on the server object.
+.
+
+MessageId=0x0104
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_FAULT
+Language=English
+RPC could not call the server or could not return the results of calling the server.
+.
+Language=Russian
+RPC could not call the server or could not return the results of calling the server.
+.
+Language=Polish
+RPC could not call the server or could not return the results of calling the server.
+.
+Language=Romanian
+RPC could not call the server or could not return the results of calling the server.
+.
+Language=Japanese
+RPC could not call the server or could not return the results of calling the server.
+.
+Language=Chinese
+RPC could not call the server or could not return the results of calling the server.
+.
+Language=Taiwanese
+RPC could not call the server or could not return the results of calling the server.
+.
+
+MessageId=0x0105
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_SERVERFAULT
+Language=English
+The server threw an exception.
+.
+Language=Russian
+The server threw an exception.
+.
+Language=Polish
+The server threw an exception.
+.
+Language=Romanian
+The server threw an exception.
+.
+Language=Japanese
+The server threw an exception.
+.
+Language=Chinese
+The server threw an exception.
+.
+Language=Taiwanese
+The server threw an exception.
+.
+
+MessageId=0x0106
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CHANGED_MODE
+Language=English
+Cannot change thread mode after it is set.
+.
+Language=Russian
+Cannot change thread mode after it is set.
+.
+Language=Polish
+Cannot change thread mode after it is set.
+.
+Language=Romanian
+Cannot change thread mode after it is set.
+.
+Language=Japanese
+Cannot change thread mode after it is set.
+.
+Language=Chinese
+Cannot change thread mode after it is set.
+.
+Language=Taiwanese
+Cannot change thread mode after it is set.
+.
+
+MessageId=0x0107
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_INVALIDMETHOD
+Language=English
+The method called does not exist on the server.
+.
+Language=Russian
+The method called does not exist on the server.
+.
+Language=Polish
+The method called does not exist on the server.
+.
+Language=Romanian
+The method called does not exist on the server.
+.
+Language=Japanese
+The method called does not exist on the server.
+.
+Language=Chinese
+The method called does not exist on the server.
+.
+Language=Taiwanese
+The method called does not exist on the server.
+.
+
+MessageId=0x0108
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_DISCONNECTED
+Language=English
+The object invoked has disconnected from its clients.
+.
+Language=Russian
+The object invoked has disconnected from its clients.
+.
+Language=Polish
+The object invoked has disconnected from its clients.
+.
+Language=Romanian
+The object invoked has disconnected from its clients.
+.
+Language=Japanese
+The object invoked has disconnected from its clients.
+.
+Language=Chinese
+The object invoked has disconnected from its clients.
+.
+Language=Taiwanese
+The object invoked has disconnected from its clients.
+.
+
+MessageId=0x0109
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_RETRY
+Language=English
+The object invoked chose not to process the call now. Try again later.
+.
+Language=Russian
+The object invoked chose not to process the call now. Try again later.
+.
+Language=Polish
+The object invoked chose not to process the call now. Try again later.
+.
+Language=Romanian
+The object invoked chose not to process the call now. Try again later.
+.
+Language=Japanese
+The object invoked chose not to process the call now. Try again later.
+.
+Language=Chinese
+The object invoked chose not to process the call now. Try again later.
+.
+Language=Taiwanese
+The object invoked chose not to process the call now. Try again later.
+.
+
+MessageId=0x010A
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_SERVERCALL_RETRYLATER
+Language=English
+The message filter indicated that the application is busy.
+.
+Language=Russian
+The message filter indicated that the application is busy.
+.
+Language=Polish
+The message filter indicated that the application is busy.
+.
+Language=Romanian
+The message filter indicated that the application is busy.
+.
+Language=Japanese
+The message filter indicated that the application is busy.
+.
+Language=Chinese
+The message filter indicated that the application is busy.
+.
+Language=Taiwanese
+The message filter indicated that the application is busy.
+.
+
+MessageId=0x010B
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_SERVERCALL_REJECTED
+Language=English
+The message filter rejected the call.
+.
+Language=Russian
+The message filter rejected the call.
+.
+Language=Polish
+The message filter rejected the call.
+.
+Language=Romanian
+The message filter rejected the call.
+.
+Language=Japanese
+The message filter rejected the call.
+.
+Language=Chinese
+The message filter rejected the call.
+.
+Language=Taiwanese
+The message filter rejected the call.
+.
+
+MessageId=0x010C
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_INVALID_CALLDATA
+Language=English
+A call control interfaces was called with invalid data.
+.
+Language=Russian
+A call control interfaces was called with invalid data.
+.
+Language=Polish
+A call control interfaces was called with invalid data.
+.
+Language=Romanian
+A call control interfaces was called with invalid data.
+.
+Language=Japanese
+A call control interfaces was called with invalid data.
+.
+Language=Chinese
+A call control interfaces was called with invalid data.
+.
+Language=Taiwanese
+A call control interfaces was called with invalid data.
+.
+
+MessageId=0x010D
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CANTCALLOUT_ININPUTSYNCCALL
+Language=English
+An outgoing call cannot be made since the application is dispatching an input-synchronous call.
+.
+Language=Russian
+An outgoing call cannot be made since the application is dispatching an input-synchronous call.
+.
+Language=Polish
+An outgoing call cannot be made since the application is dispatching an input-synchronous call.
+.
+Language=Romanian
+An outgoing call cannot be made since the application is dispatching an input-synchronous call.
+.
+Language=Japanese
+An outgoing call cannot be made since the application is dispatching an input-synchronous call.
+.
+Language=Chinese
+An outgoing call cannot be made since the application is dispatching an input-synchronous call.
+.
+Language=Taiwanese
+An outgoing call cannot be made since the application is dispatching an input-synchronous call.
+.
+
+MessageId=0x010E
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_WRONG_THREAD
+Language=English
+The application called an interface that was marshalled for a different thread.
+.
+Language=Russian
+The application called an interface that was marshalled for a different thread.
+.
+Language=Polish
+The application called an interface that was marshalled for a different thread.
+.
+Language=Romanian
+The application called an interface that was marshalled for a different thread.
+.
+Language=Japanese
+The application called an interface that was marshalled for a different thread.
+.
+Language=Chinese
+The application called an interface that was marshalled for a different thread.
+.
+Language=Taiwanese
+The application called an interface that was marshalled for a different thread.
+.
+
+MessageId=0x010F
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_THREAD_NOT_INIT
+Language=English
+CoInitialize has not been called on the current thread.
+.
+Language=Russian
+CoInitialize has not been called on the current thread.
+.
+Language=Polish
+CoInitialize has not been called on the current thread.
+.
+Language=Romanian
+CoInitialize has not been called on the current thread.
+.
+Language=Japanese
+CoInitialize has not been called on the current thread.
+.
+Language=Chinese
+CoInitialize has not been called on the current thread.
+.
+Language=Taiwanese
+CoInitialize has not been called on the current thread.
+.
+
+MessageId=0x0110
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_VERSION_MISMATCH
+Language=English
+The version of OLE on the client and server machines does not match.
+.
+Language=Russian
+The version of OLE on the client and server machines does not match.
+.
+Language=Polish
+The version of OLE on the client and server machines does not match.
+.
+Language=Romanian
+The version of OLE on the client and server machines does not match.
+.
+Language=Japanese
+The version of OLE on the client and server machines does not match.
+.
+Language=Chinese
+The version of OLE on the client and server machines does not match.
+.
+Language=Taiwanese
+The version of OLE on the client and server machines does not match.
+.
+
+MessageId=0x0111
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_INVALID_HEADER
+Language=English
+OLE received a packet with an invalid header.
+.
+Language=Russian
+OLE received a packet with an invalid header.
+.
+Language=Polish
+OLE received a packet with an invalid header.
+.
+Language=Romanian
+OLE received a packet with an invalid header.
+.
+Language=Japanese
+OLE received a packet with an invalid header.
+.
+Language=Chinese
+OLE received a packet with an invalid header.
+.
+Language=Taiwanese
+OLE received a packet with an invalid header.
+.
+
+MessageId=0x0112
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_INVALID_EXTENSION
+Language=English
+OLE received a packet with an invalid extension.
+.
+Language=Russian
+OLE received a packet with an invalid extension.
+.
+Language=Polish
+OLE received a packet with an invalid extension.
+.
+Language=Romanian
+OLE received a packet with an invalid extension.
+.
+Language=Japanese
+OLE received a packet with an invalid extension.
+.
+Language=Chinese
+OLE received a packet with an invalid extension.
+.
+Language=Taiwanese
+OLE received a packet with an invalid extension.
+.
+
+MessageId=0x0113
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_INVALID_IPID
+Language=English
+The requested object or interface does not exist.
+.
+Language=Russian
+The requested object or interface does not exist.
+.
+Language=Polish
+The requested object or interface does not exist.
+.
+Language=Romanian
+The requested object or interface does not exist.
+.
+Language=Japanese
+The requested object or interface does not exist.
+.
+Language=Chinese
+The requested object or interface does not exist.
+.
+Language=Taiwanese
+The requested object or interface does not exist.
+.
+
+MessageId=0x0114
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_INVALID_OBJECT
+Language=English
+The requested object does not exist.
+.
+Language=Russian
+The requested object does not exist.
+.
+Language=Polish
+The requested object does not exist.
+.
+Language=Romanian
+The requested object does not exist.
+.
+Language=Japanese
+The requested object does not exist.
+.
+Language=Chinese
+The requested object does not exist.
+.
+Language=Taiwanese
+The requested object does not exist.
+.
+
+MessageId=0x0115
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_S_CALLPENDING
+Language=English
+OLE has sent a request and is waiting for a reply.
+.
+Language=Russian
+OLE has sent a request and is waiting for a reply.
+.
+Language=Polish
+OLE has sent a request and is waiting for a reply.
+.
+Language=Romanian
+OLE has sent a request and is waiting for a reply.
+.
+Language=Japanese
+OLE has sent a request and is waiting for a reply.
+.
+Language=Chinese
+OLE has sent a request and is waiting for a reply.
+.
+Language=Taiwanese
+OLE has sent a request and is waiting for a reply.
+.
+
+MessageId=0x0116
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_S_WAITONTIMER
+Language=English
+OLE is waiting before retrying a request.
+.
+Language=Russian
+OLE is waiting before retrying a request.
+.
+Language=Polish
+OLE is waiting before retrying a request.
+.
+Language=Romanian
+OLE is waiting before retrying a request.
+.
+Language=Japanese
+OLE is waiting before retrying a request.
+.
+Language=Chinese
+OLE is waiting before retrying a request.
+.
+Language=Taiwanese
+OLE is waiting before retrying a request.
+.
+
+MessageId=0x0117
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_CALL_COMPLETE
+Language=English
+Call context cannot be accessed after call completed.
+.
+Language=Russian
+Call context cannot be accessed after call completed.
+.
+Language=Polish
+Call context cannot be accessed after call completed.
+.
+Language=Romanian
+Call context cannot be accessed after call completed.
+.
+Language=Japanese
+Call context cannot be accessed after call completed.
+.
+Language=Chinese
+Call context cannot be accessed after call completed.
+.
+Language=Taiwanese
+Call context cannot be accessed after call completed.
+.
+
+MessageId=0x0118
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_UNSECURE_CALL
+Language=English
+Impersonate on unsecure calls is not supported.
+.
+Language=Russian
+Impersonate on unsecure calls is not supported.
+.
+Language=Polish
+Impersonate on unsecure calls is not supported.
+.
+Language=Romanian
+Impersonate on unsecure calls is not supported.
+.
+Language=Japanese
+Impersonate on unsecure calls is not supported.
+.
+Language=Chinese
+Impersonate on unsecure calls is not supported.
+.
+Language=Taiwanese
+Impersonate on unsecure calls is not supported.
+.
+
+MessageId=0x0119
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_TOO_LATE
+Language=English
+Security must be initialized before any interfaces are marshalled or unmarshalled. It cannot be changed once initialized.
+.
+Language=Russian
+Security must be initialized before any interfaces are marshalled or unmarshalled. It cannot be changed once initialized.
+.
+Language=Polish
+Security must be initialized before any interfaces are marshalled or unmarshalled. It cannot be changed once initialized.
+.
+Language=Romanian
+Security must be initialized before any interfaces are marshalled or unmarshalled. It cannot be changed once initialized.
+.
+Language=Japanese
+Security must be initialized before any interfaces are marshalled or unmarshalled. It cannot be changed once initialized.
+.
+Language=Chinese
+Security must be initialized before any interfaces are marshalled or unmarshalled. It cannot be changed once initialized.
+.
+Language=Taiwanese
+Security must be initialized before any interfaces are marshalled or unmarshalled. It cannot be changed once initialized.
+.
+
+MessageId=0x011A
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_NO_GOOD_SECURITY_PACKAGES
+Language=English
+No security packages are installed on this machine or the user is not logged on or there are no compatible security packages between the client and server.
+.
+Language=Russian
+No security packages are installed on this machine or the user is not logged on or there are no compatible security packages between the client and server.
+.
+Language=Polish
+No security packages are installed on this machine or the user is not logged on or there are no compatible security packages between the client and server.
+.
+Language=Romanian
+No security packages are installed on this machine or the user is not logged on or there are no compatible security packages between the client and server.
+.
+Language=Japanese
+No security packages are installed on this machine or the user is not logged on or there are no compatible security packages between the client and server.
+.
+Language=Chinese
+No security packages are installed on this machine or the user is not logged on or there are no compatible security packages between the client and server.
+.
+Language=Taiwanese
+No security packages are installed on this machine or the user is not logged on or there are no compatible security packages between the client and server.
+.
+
+MessageId=0x011B
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_ACCESS_DENIED
+Language=English
+Access is denied.
+.
+Language=Russian
+Access is denied.
+.
+Language=Polish
+Access is denied.
+.
+Language=Romanian
+Access is denied.
+.
+Language=Japanese
+Access is denied.
+.
+Language=Chinese
+Access is denied.
+.
+Language=Taiwanese
+Access is denied.
+.
+
+MessageId=0x011C
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_REMOTE_DISABLED
+Language=English
+Remote calls are not allowed for this process.
+.
+Language=Russian
+Remote calls are not allowed for this process.
+.
+Language=Polish
+Remote calls are not allowed for this process.
+.
+Language=Romanian
+Remote calls are not allowed for this process.
+.
+Language=Japanese
+Remote calls are not allowed for this process.
+.
+Language=Chinese
+Remote calls are not allowed for this process.
+.
+Language=Taiwanese
+Remote calls are not allowed for this process.
+.
+
+MessageId=0x011D
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_INVALID_OBJREF
+Language=English
+The marshaled interface data packet (OBJREF) has an invalid or unknown format.
+.
+Language=Russian
+The marshaled interface data packet (OBJREF) has an invalid or unknown format.
+.
+Language=Polish
+The marshaled interface data packet (OBJREF) has an invalid or unknown format.
+.
+Language=Romanian
+The marshaled interface data packet (OBJREF) has an invalid or unknown format.
+.
+Language=Japanese
+The marshaled interface data packet (OBJREF) has an invalid or unknown format.
+.
+Language=Chinese
+The marshaled interface data packet (OBJREF) has an invalid or unknown format.
+.
+Language=Taiwanese
+The marshaled interface data packet (OBJREF) has an invalid or unknown format.
+.
+
+MessageId=0x011E
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_NO_CONTEXT
+Language=English
+No context is associated with this call. This happens for some custom marshalled calls and on the client side of the call.
+.
+Language=Russian
+No context is associated with this call. This happens for some custom marshalled calls and on the client side of the call.
+.
+Language=Polish
+No context is associated with this call. This happens for some custom marshalled calls and on the client side of the call.
+.
+Language=Romanian
+No context is associated with this call. This happens for some custom marshalled calls and on the client side of the call.
+.
+Language=Japanese
+No context is associated with this call. This happens for some custom marshalled calls and on the client side of the call.
+.
+Language=Chinese
+No context is associated with this call. This happens for some custom marshalled calls and on the client side of the call.
+.
+Language=Taiwanese
+No context is associated with this call. This happens for some custom marshalled calls and on the client side of the call.
+.
+
+MessageId=0x011F
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_TIMEOUT
+Language=English
+This operation returned because the timeout period expired.
+.
+Language=Russian
+This operation returned because the timeout period expired.
+.
+Language=Polish
+This operation returned because the timeout period expired.
+.
+Language=Romanian
+This operation returned because the timeout period expired.
+.
+Language=Japanese
+This operation returned because the timeout period expired.
+.
+Language=Chinese
+This operation returned because the timeout period expired.
+.
+Language=Taiwanese
+This operation returned because the timeout period expired.
+.
+
+MessageId=0x0120
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_NO_SYNC
+Language=English
+There are no synchronize objects to wait on.
+.
+Language=Russian
+There are no synchronize objects to wait on.
+.
+Language=Polish
+There are no synchronize objects to wait on.
+.
+Language=Romanian
+There are no synchronize objects to wait on.
+.
+Language=Japanese
+There are no synchronize objects to wait on.
+.
+Language=Chinese
+There are no synchronize objects to wait on.
+.
+Language=Taiwanese
+There are no synchronize objects to wait on.
+.
+
+MessageId=0x0121
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_FULLSIC_REQUIRED
+Language=English
+Full subject issuer chain SSL principal name expected from the server.
+.
+Language=Russian
+Full subject issuer chain SSL principal name expected from the server.
+.
+Language=Polish
+Full subject issuer chain SSL principal name expected from the server.
+.
+Language=Romanian
+Full subject issuer chain SSL principal name expected from the server.
+.
+Language=Japanese
+Full subject issuer chain SSL principal name expected from the server.
+.
+Language=Chinese
+Full subject issuer chain SSL principal name expected from the server.
+.
+Language=Taiwanese
+Full subject issuer chain SSL principal name expected from the server.
+.
+
+MessageId=0x0122
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_INVALID_STD_NAME
+Language=English
+Principal name is not a valid MSSTD name.
+.
+Language=Russian
+Principal name is not a valid MSSTD name.
+.
+Language=Polish
+Principal name is not a valid MSSTD name.
+.
+Language=Romanian
+Principal name is not a valid MSSTD name.
+.
+Language=Japanese
+Principal name is not a valid MSSTD name.
+.
+Language=Chinese
+Principal name is not a valid MSSTD name.
+.
+Language=Taiwanese
+Principal name is not a valid MSSTD name.
+.
+
+MessageId=0x0123
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_FAILEDTOIMPERSONATE
+Language=English
+Unable to impersonate DCOM client
+.
+Language=Russian
+Unable to impersonate DCOM client
+.
+Language=Polish
+Unable to impersonate DCOM client
+.
+Language=Romanian
+Unable to impersonate DCOM client
+.
+Language=Japanese
+Unable to impersonate DCOM client
+.
+Language=Chinese
+Unable to impersonate DCOM client
+.
+Language=Taiwanese
+Unable to impersonate DCOM client
+.
+
+MessageId=0x0124
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_FAILEDTOGETSECCTX
+Language=English
+Unable to obtain server's security context
+.
+Language=Russian
+Unable to obtain server's security context
+.
+Language=Polish
+Unable to obtain server's security context
+.
+Language=Romanian
+Unable to obtain server's security context
+.
+Language=Japanese
+Unable to obtain server's security context
+.
+Language=Chinese
+Unable to obtain server's security context
+.
+Language=Taiwanese
+Unable to obtain server's security context
+.
+
+MessageId=0x0125
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_FAILEDTOOPENTHREADTOKEN
+Language=English
+Unable to open the access token of the current thread
+.
+Language=Russian
+Unable to open the access token of the current thread
+.
+Language=Polish
+Unable to open the access token of the current thread
+.
+Language=Romanian
+Unable to open the access token of the current thread
+.
+Language=Japanese
+Unable to open the access token of the current thread
+.
+Language=Chinese
+Unable to open the access token of the current thread
+.
+Language=Taiwanese
+Unable to open the access token of the current thread
+.
+
+MessageId=0x0126
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_FAILEDTOGETTOKENINFO
+Language=English
+Unable to obtain user info from an access token
+.
+Language=Russian
+Unable to obtain user info from an access token
+.
+Language=Polish
+Unable to obtain user info from an access token
+.
+Language=Romanian
+Unable to obtain user info from an access token
+.
+Language=Japanese
+Unable to obtain user info from an access token
+.
+Language=Chinese
+Unable to obtain user info from an access token
+.
+Language=Taiwanese
+Unable to obtain user info from an access token
+.
+
+MessageId=0x0127
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_TRUSTEEDOESNTMATCHCLIENT
+Language=English
+The client who called IAccessControl::IsAccessPermitted was not the trustee provided to the method
+.
+Language=Russian
+The client who called IAccessControl::IsAccessPermitted was not the trustee provided to the method
+.
+Language=Polish
+The client who called IAccessControl::IsAccessPermitted was not the trustee provided to the method
+.
+Language=Romanian
+The client who called IAccessControl::IsAccessPermitted was not the trustee provided to the method
+.
+Language=Japanese
+The client who called IAccessControl::IsAccessPermitted was not the trustee provided to the method
+.
+Language=Chinese
+The client who called IAccessControl::IsAccessPermitted was not the trustee provided to the method
+.
+Language=Taiwanese
+The client who called IAccessControl::IsAccessPermitted was not the trustee provided to the method
+.
+
+MessageId=0x0128
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_FAILEDTOQUERYCLIENTBLANKET
+Language=English
+Unable to obtain the client's security blanket
+.
+Language=Russian
+Unable to obtain the client's security blanket
+.
+Language=Polish
+Unable to obtain the client's security blanket
+.
+Language=Romanian
+Unable to obtain the client's security blanket
+.
+Language=Japanese
+Unable to obtain the client's security blanket
+.
+Language=Chinese
+Unable to obtain the client's security blanket
+.
+Language=Taiwanese
+Unable to obtain the client's security blanket
+.
+
+MessageId=0x0129
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_FAILEDTOSETDACL
+Language=English
+Unable to set a discretionary ACL into a security descriptor
+.
+Language=Russian
+Unable to set a discretionary ACL into a security descriptor
+.
+Language=Polish
+Unable to set a discretionary ACL into a security descriptor
+.
+Language=Romanian
+Unable to set a discretionary ACL into a security descriptor
+.
+Language=Japanese
+Unable to set a discretionary ACL into a security descriptor
+.
+Language=Chinese
+Unable to set a discretionary ACL into a security descriptor
+.
+Language=Taiwanese
+Unable to set a discretionary ACL into a security descriptor
+.
+
+MessageId=0x012A
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_ACCESSCHECKFAILED
+Language=English
+The system function, AccessCheck, returned false
+.
+Language=Russian
+The system function, AccessCheck, returned false
+.
+Language=Polish
+The system function, AccessCheck, returned false
+.
+Language=Romanian
+The system function, AccessCheck, returned false
+.
+Language=Japanese
+The system function, AccessCheck, returned false
+.
+Language=Chinese
+The system function, AccessCheck, returned false
+.
+Language=Taiwanese
+The system function, AccessCheck, returned false
+.
+
+MessageId=0x012B
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_NETACCESSAPIFAILED
+Language=English
+Either NetAccessDel or NetAccessAdd returned an error code.
+.
+Language=Russian
+Either NetAccessDel or NetAccessAdd returned an error code.
+.
+Language=Polish
+Either NetAccessDel or NetAccessAdd returned an error code.
+.
+Language=Romanian
+Either NetAccessDel or NetAccessAdd returned an error code.
+.
+Language=Japanese
+Either NetAccessDel or NetAccessAdd returned an error code.
+.
+Language=Chinese
+Either NetAccessDel or NetAccessAdd returned an error code.
+.
+Language=Taiwanese
+Either NetAccessDel or NetAccessAdd returned an error code.
+.
+
+MessageId=0x012C
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_WRONGTRUSTEENAMESYNTAX
+Language=English
+One of the trustee strings provided by the user did not conform to the <Domain>\<Name> syntax and it was not the "*" string
+.
+Language=Russian
+One of the trustee strings provided by the user did not conform to the <Domain>\<Name> syntax and it was not the "*" string
+.
+Language=Polish
+One of the trustee strings provided by the user did not conform to the <Domain>\<Name> syntax and it was not the "*" string
+.
+Language=Romanian
+One of the trustee strings provided by the user did not conform to the <Domain>\<Name> syntax and it was not the "*" string
+.
+Language=Japanese
+One of the trustee strings provided by the user did not conform to the <Domain>\<Name> syntax and it was not the "*" string
+.
+Language=Chinese
+One of the trustee strings provided by the user did not conform to the <Domain>\<Name> syntax and it was not the "*" string
+.
+Language=Taiwanese
+One of the trustee strings provided by the user did not conform to the <Domain>\<Name> syntax and it was not the "*" string
+.
+
+MessageId=0x012D
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_INVALIDSID
+Language=English
+One of the security identifiers provided by the user was invalid
+.
+Language=Russian
+One of the security identifiers provided by the user was invalid
+.
+Language=Polish
+One of the security identifiers provided by the user was invalid
+.
+Language=Romanian
+One of the security identifiers provided by the user was invalid
+.
+Language=Japanese
+One of the security identifiers provided by the user was invalid
+.
+Language=Chinese
+One of the security identifiers provided by the user was invalid
+.
+Language=Taiwanese
+One of the security identifiers provided by the user was invalid
+.
+
+MessageId=0x012E
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_CONVERSIONFAILED
+Language=English
+Unable to convert a wide character trustee string to a multibyte trustee string
+.
+Language=Russian
+Unable to convert a wide character trustee string to a multibyte trustee string
+.
+Language=Polish
+Unable to convert a wide character trustee string to a multibyte trustee string
+.
+Language=Romanian
+Unable to convert a wide character trustee string to a multibyte trustee string
+.
+Language=Japanese
+Unable to convert a wide character trustee string to a multibyte trustee string
+.
+Language=Chinese
+Unable to convert a wide character trustee string to a multibyte trustee string
+.
+Language=Taiwanese
+Unable to convert a wide character trustee string to a multibyte trustee string
+.
+
+MessageId=0x012F
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_NOMATCHINGSIDFOUND
+Language=English
+Unable to find a security identifier that corresponds to a trustee string provided by the user
+.
+Language=Russian
+Unable to find a security identifier that corresponds to a trustee string provided by the user
+.
+Language=Polish
+Unable to find a security identifier that corresponds to a trustee string provided by the user
+.
+Language=Romanian
+Unable to find a security identifier that corresponds to a trustee string provided by the user
+.
+Language=Japanese
+Unable to find a security identifier that corresponds to a trustee string provided by the user
+.
+Language=Chinese
+Unable to find a security identifier that corresponds to a trustee string provided by the user
+.
+Language=Taiwanese
+Unable to find a security identifier that corresponds to a trustee string provided by the user
+.
+
+MessageId=0x0130
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_LOOKUPACCSIDFAILED
+Language=English
+The system function, LookupAccountSID, failed
+.
+Language=Russian
+The system function, LookupAccountSID, failed
+.
+Language=Polish
+The system function, LookupAccountSID, failed
+.
+Language=Romanian
+The system function, LookupAccountSID, failed
+.
+Language=Japanese
+The system function, LookupAccountSID, failed
+.
+Language=Chinese
+The system function, LookupAccountSID, failed
+.
+Language=Taiwanese
+The system function, LookupAccountSID, failed
+.
+
+MessageId=0x0131
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_NOMATCHINGNAMEFOUND
+Language=English
+Unable to find a trustee name that corresponds to a security identifier provided by the user
+.
+Language=Russian
+Unable to find a trustee name that corresponds to a security identifier provided by the user
+.
+Language=Polish
+Unable to find a trustee name that corresponds to a security identifier provided by the user
+.
+Language=Romanian
+Unable to find a trustee name that corresponds to a security identifier provided by the user
+.
+Language=Japanese
+Unable to find a trustee name that corresponds to a security identifier provided by the user
+.
+Language=Chinese
+Unable to find a trustee name that corresponds to a security identifier provided by the user
+.
+Language=Taiwanese
+Unable to find a trustee name that corresponds to a security identifier provided by the user
+.
+
+MessageId=0x0132
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_LOOKUPACCNAMEFAILED
+Language=English
+The system function, LookupAccountName, failed
+.
+Language=Russian
+The system function, LookupAccountName, failed
+.
+Language=Polish
+The system function, LookupAccountName, failed
+.
+Language=Romanian
+The system function, LookupAccountName, failed
+.
+Language=Japanese
+The system function, LookupAccountName, failed
+.
+Language=Chinese
+The system function, LookupAccountName, failed
+.
+Language=Taiwanese
+The system function, LookupAccountName, failed
+.
+
+MessageId=0x0133
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_SETSERLHNDLFAILED
+Language=English
+Unable to set or reset a serialization handle
+.
+Language=Russian
+Unable to set or reset a serialization handle
+.
+Language=Polish
+Unable to set or reset a serialization handle
+.
+Language=Romanian
+Unable to set or reset a serialization handle
+.
+Language=Japanese
+Unable to set or reset a serialization handle
+.
+Language=Chinese
+Unable to set or reset a serialization handle
+.
+Language=Taiwanese
+Unable to set or reset a serialization handle
+.
+
+MessageId=0x0134
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_FAILEDTOGETWINDIR
+Language=English
+Unable to obtain the Windows directory
+.
+Language=Russian
+Unable to obtain the Windows directory
+.
+Language=Polish
+Unable to obtain the Windows directory
+.
+Language=Romanian
+Unable to obtain the Windows directory
+.
+Language=Japanese
+Unable to obtain the Windows directory
+.
+Language=Chinese
+Unable to obtain the Windows directory
+.
+Language=Taiwanese
+Unable to obtain the Windows directory
+.
+
+MessageId=0x0135
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_PATHTOOLONG
+Language=English
+Path too long
+.
+Language=Russian
+Path too long
+.
+Language=Polish
+Path too long
+.
+Language=Romanian
+Path too long
+.
+Language=Japanese
+Path too long
+.
+Language=Chinese
+Path too long
+.
+Language=Taiwanese
+Path too long
+.
+
+MessageId=0x0136
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_FAILEDTOGENUUID
+Language=English
+Unable to generate a uuid.
+.
+Language=Russian
+Unable to generate a uuid.
+.
+Language=Polish
+Unable to generate a uuid.
+.
+Language=Romanian
+Unable to generate a uuid.
+.
+Language=Japanese
+Unable to generate a uuid.
+.
+Language=Chinese
+Unable to generate a uuid.
+.
+Language=Taiwanese
+Unable to generate a uuid.
+.
+
+MessageId=0x0137
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_FAILEDTOCREATEFILE
+Language=English
+Unable to create file
+.
+Language=Russian
+Unable to create file
+.
+Language=Polish
+Unable to create file
+.
+Language=Romanian
+Unable to create file
+.
+Language=Japanese
+Unable to create file
+.
+Language=Chinese
+Unable to create file
+.
+Language=Taiwanese
+Unable to create file
+.
+
+MessageId=0x0138
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_FAILEDTOCLOSEHANDLE
+Language=English
+Unable to close a serialization handle or a file handle.
+.
+Language=Russian
+Unable to close a serialization handle or a file handle.
+.
+Language=Polish
+Unable to close a serialization handle or a file handle.
+.
+Language=Romanian
+Unable to close a serialization handle or a file handle.
+.
+Language=Japanese
+Unable to close a serialization handle or a file handle.
+.
+Language=Chinese
+Unable to close a serialization handle or a file handle.
+.
+Language=Taiwanese
+Unable to close a serialization handle or a file handle.
+.
+
+MessageId=0x0139
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_EXCEEDSYSACLLIMIT
+Language=English
+The number of ACEs in an ACL exceeds the system limit.
+.
+Language=Russian
+The number of ACEs in an ACL exceeds the system limit.
+.
+Language=Polish
+The number of ACEs in an ACL exceeds the system limit.
+.
+Language=Romanian
+The number of ACEs in an ACL exceeds the system limit.
+.
+Language=Japanese
+The number of ACEs in an ACL exceeds the system limit.
+.
+Language=Chinese
+The number of ACEs in an ACL exceeds the system limit.
+.
+Language=Taiwanese
+The number of ACEs in an ACL exceeds the system limit.
+.
+
+MessageId=0x013A
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_ACESINWRONGORDER
+Language=English
+Not all the DENY_ACCESS ACEs are arranged in front of the GRANT_ACCESS ACEs in the stream.
+.
+Language=Russian
+Not all the DENY_ACCESS ACEs are arranged in front of the GRANT_ACCESS ACEs in the stream.
+.
+Language=Polish
+Not all the DENY_ACCESS ACEs are arranged in front of the GRANT_ACCESS ACEs in the stream.
+.
+Language=Romanian
+Not all the DENY_ACCESS ACEs are arranged in front of the GRANT_ACCESS ACEs in the stream.
+.
+Language=Japanese
+Not all the DENY_ACCESS ACEs are arranged in front of the GRANT_ACCESS ACEs in the stream.
+.
+Language=Chinese
+Not all the DENY_ACCESS ACEs are arranged in front of the GRANT_ACCESS ACEs in the stream.
+.
+Language=Taiwanese
+Not all the DENY_ACCESS ACEs are arranged in front of the GRANT_ACCESS ACEs in the stream.
+.
+
+MessageId=0x013B
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_INCOMPATIBLESTREAMVERSION
+Language=English
+The version of ACL format in the stream is not supported by this implementation of IAccessControl
+.
+Language=Russian
+The version of ACL format in the stream is not supported by this implementation of IAccessControl
+.
+Language=Polish
+The version of ACL format in the stream is not supported by this implementation of IAccessControl
+.
+Language=Romanian
+The version of ACL format in the stream is not supported by this implementation of IAccessControl
+.
+Language=Japanese
+The version of ACL format in the stream is not supported by this implementation of IAccessControl
+.
+Language=Chinese
+The version of ACL format in the stream is not supported by this implementation of IAccessControl
+.
+Language=Taiwanese
+The version of ACL format in the stream is not supported by this implementation of IAccessControl
+.
+
+MessageId=0x013C
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_FAILEDTOOPENPROCESSTOKEN
+Language=English
+Unable to open the access token of the server process
+.
+Language=Russian
+Unable to open the access token of the server process
+.
+Language=Polish
+Unable to open the access token of the server process
+.
+Language=Romanian
+Unable to open the access token of the server process
+.
+Language=Japanese
+Unable to open the access token of the server process
+.
+Language=Chinese
+Unable to open the access token of the server process
+.
+Language=Taiwanese
+Unable to open the access token of the server process
+.
+
+MessageId=0x013D
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_DECODEFAILED
+Language=English
+Unable to decode the ACL in the stream provided by the user
+.
+Language=Russian
+Unable to decode the ACL in the stream provided by the user
+.
+Language=Polish
+Unable to decode the ACL in the stream provided by the user
+.
+Language=Romanian
+Unable to decode the ACL in the stream provided by the user
+.
+Language=Japanese
+Unable to decode the ACL in the stream provided by the user
+.
+Language=Chinese
+Unable to decode the ACL in the stream provided by the user
+.
+Language=Taiwanese
+Unable to decode the ACL in the stream provided by the user
+.
+
+MessageId=0x013F
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_ACNOTINITIALIZED
+Language=English
+The COM IAccessControl object is not initialized
+.
+Language=Russian
+The COM IAccessControl object is not initialized
+.
+Language=Polish
+The COM IAccessControl object is not initialized
+.
+Language=Romanian
+The COM IAccessControl object is not initialized
+.
+Language=Japanese
+The COM IAccessControl object is not initialized
+.
+Language=Chinese
+The COM IAccessControl object is not initialized
+.
+Language=Taiwanese
+The COM IAccessControl object is not initialized
+.
+
+MessageId=0x0140
+Severity=Warning
+Facility=RPC
+SymbolicName=CO_E_CANCEL_DISABLED
+Language=English
+Call Cancellation is disabled
+.
+Language=Russian
+Call Cancellation is disabled
+.
+Language=Polish
+Call Cancellation is disabled
+.
+Language=Romanian
+Call Cancellation is disabled
+.
+Language=Japanese
+Call Cancellation is disabled
+.
+Language=Chinese
+Call Cancellation is disabled
+.
+Language=Taiwanese
+Call Cancellation is disabled
+.
+
+MessageId=0xFFFF
+Severity=Warning
+Facility=RPC
+SymbolicName=RPC_E_UNEXPECTED
+Language=English
+An internal error occurred.
+.
+Language=Russian
+An internal error occurred.
+.
+Language=Polish
+An internal error occurred.
+.
+Language=Romanian
+An internal error occurred.
+.
+Language=Japanese
+An internal error occurred.
+.
+Language=Chinese
+An internal error occurred.
+.
+Language=Taiwanese
+An internal error occurred.
+.
+
+MessageId=0x0001
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_UNKNOWNINTERFACE
+Language=English
+Unknown interface.
+.
+Language=Russian
+Unknown interface.
+.
+Language=Polish
+Unknown interface.
+.
+Language=Romanian
+Unknown interface.
+.
+Language=Japanese
+Unknown interface.
+.
+Language=Chinese
+Unknown interface.
+.
+Language=Taiwanese
+Unknown interface.
+.
+
+MessageId=0x0003
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_MEMBERNOTFOUND
+Language=English
+Member not found.
+.
+Language=Russian
+Member not found.
+.
+Language=Polish
+Member not found.
+.
+Language=Romanian
+Member not found.
+.
+Language=Japanese
+Member not found.
+.
+Language=Chinese
+Member not found.
+.
+Language=Taiwanese
+Member not found.
+.
+
+MessageId=0x0004
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_PARAMNOTFOUND
+Language=English
+Parameter not found.
+.
+Language=Russian
+Parameter not found.
+.
+Language=Polish
+Parameter not found.
+.
+Language=Romanian
+Parameter not found.
+.
+Language=Japanese
+Parameter not found.
+.
+Language=Chinese
+Parameter not found.
+.
+Language=Taiwanese
+Parameter not found.
+.
+
+MessageId=0x0005
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_TYPEMISMATCH
+Language=English
+Type mismatch.
+.
+Language=Russian
+Type mismatch.
+.
+Language=Polish
+Type mismatch.
+.
+Language=Romanian
+Type mismatch.
+.
+Language=Japanese
+Type mismatch.
+.
+Language=Chinese
+Type mismatch.
+.
+Language=Taiwanese
+Type mismatch.
+.
+
+MessageId=0x0006
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_UNKNOWNNAME
+Language=English
+Unknown name.
+.
+Language=Russian
+Unknown name.
+.
+Language=Polish
+Unknown name.
+.
+Language=Romanian
+Unknown name.
+.
+Language=Japanese
+Unknown name.
+.
+Language=Chinese
+Unknown name.
+.
+Language=Taiwanese
+Unknown name.
+.
+
+MessageId=0x0007
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_NONAMEDARGS
+Language=English
+No named arguments.
+.
+Language=Russian
+No named arguments.
+.
+Language=Polish
+No named arguments.
+.
+Language=Romanian
+No named arguments.
+.
+Language=Japanese
+No named arguments.
+.
+Language=Chinese
+No named arguments.
+.
+Language=Taiwanese
+No named arguments.
+.
+
+MessageId=0x0008
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_BADVARTYPE
+Language=English
+Bad variable type.
+.
+Language=Russian
+Bad variable type.
+.
+Language=Polish
+Bad variable type.
+.
+Language=Romanian
+Bad variable type.
+.
+Language=Japanese
+Bad variable type.
+.
+Language=Chinese
+Bad variable type.
+.
+Language=Taiwanese
+Bad variable type.
+.
+
+MessageId=0x0009
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_EXCEPTION
+Language=English
+Exception occurred.
+.
+Language=Russian
+Exception occurred.
+.
+Language=Polish
+Exception occurred.
+.
+Language=Romanian
+Exception occurred.
+.
+Language=Japanese
+Exception occurred.
+.
+Language=Chinese
+Exception occurred.
+.
+Language=Taiwanese
+Exception occurred.
+.
+
+MessageId=0x000A
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_OVERFLOW
+Language=English
+Out of present range.
+.
+Language=Russian
+Out of present range.
+.
+Language=Polish
+Out of present range.
+.
+Language=Romanian
+Out of present range.
+.
+Language=Japanese
+Out of present range.
+.
+Language=Chinese
+Out of present range.
+.
+Language=Taiwanese
+Out of present range.
+.
+
+MessageId=0x000B
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_BADINDEX
+Language=English
+Invalid index.
+.
+Language=Russian
+Invalid index.
+.
+Language=Polish
+Invalid index.
+.
+Language=Romanian
+Invalid index.
+.
+Language=Japanese
+Invalid index.
+.
+Language=Chinese
+Invalid index.
+.
+Language=Taiwanese
+Invalid index.
+.
+
+MessageId=0x000C
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_UNKNOWNLCID
+Language=English
+Unknown language.
+.
+Language=Russian
+Unknown language.
+.
+Language=Polish
+Unknown language.
+.
+Language=Romanian
+Unknown language.
+.
+Language=Japanese
+Unknown language.
+.
+Language=Chinese
+Unknown language.
+.
+Language=Taiwanese
+Unknown language.
+.
+
+MessageId=0x000D
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_ARRAYISLOCKED
+Language=English
+Memory is locked.
+.
+Language=Russian
+Memory is locked.
+.
+Language=Polish
+Memory is locked.
+.
+Language=Romanian
+Memory is locked.
+.
+Language=Japanese
+Memory is locked.
+.
+Language=Chinese
+Memory is locked.
+.
+Language=Taiwanese
+Memory is locked.
+.
+
+MessageId=0x000E
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_BADPARAMCOUNT
+Language=English
+Invalid number of parameters.
+.
+Language=Russian
+Invalid number of parameters.
+.
+Language=Polish
+Invalid number of parameters.
+.
+Language=Romanian
+Invalid number of parameters.
+.
+Language=Japanese
+Invalid number of parameters.
+.
+Language=Chinese
+Invalid number of parameters.
+.
+Language=Taiwanese
+Invalid number of parameters.
+.
+
+MessageId=0x000F
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_PARAMNOTOPTIONAL
+Language=English
+Parameter not optional.
+.
+Language=Russian
+Parameter not optional.
+.
+Language=Polish
+Parameter not optional.
+.
+Language=Romanian
+Parameter not optional.
+.
+Language=Japanese
+Parameter not optional.
+.
+Language=Chinese
+Parameter not optional.
+.
+Language=Taiwanese
+Parameter not optional.
+.
+
+MessageId=0x0010
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_BADCALLEE
+Language=English
+Invalid callee.
+.
+Language=Russian
+Invalid callee.
+.
+Language=Polish
+Invalid callee.
+.
+Language=Romanian
+Invalid callee.
+.
+Language=Japanese
+Invalid callee.
+.
+Language=Chinese
+Invalid callee.
+.
+Language=Taiwanese
+Invalid callee.
+.
+
+MessageId=0x0011
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_NOTACOLLECTION
+Language=English
+Does not support a collection.
+.
+Language=Russian
+Does not support a collection.
+.
+Language=Polish
+Does not support a collection.
+.
+Language=Romanian
+Does not support a collection.
+.
+Language=Japanese
+Does not support a collection.
+.
+Language=Chinese
+Does not support a collection.
+.
+Language=Taiwanese
+Does not support a collection.
+.
+
+MessageId=0x0012
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_DIVBYZERO
+Language=English
+Division by zero.
+.
+Language=Russian
+Division by zero.
+.
+Language=Polish
+Division by zero.
+.
+Language=Romanian
+Division by zero.
+.
+Language=Japanese
+Division by zero.
+.
+Language=Chinese
+Division by zero.
+.
+Language=Taiwanese
+Division by zero.
+.
+
+MessageId=0x0013
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=DISP_E_BUFFERTOOSMALL
+Language=English
+Buffer too small
+.
+Language=Russian
+Buffer too small
+.
+Language=Polish
+Buffer too small
+.
+Language=Romanian
+Buffer too small
+.
+Language=Japanese
+Buffer too small
+.
+Language=Chinese
+Buffer too small
+.
+Language=Taiwanese
+Buffer too small
+.
+
+MessageId=0x8016
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_BUFFERTOOSMALL
+Language=English
+Buffer too small.
+.
+Language=Russian
+Buffer too small.
+.
+Language=Polish
+Buffer too small.
+.
+Language=Romanian
+Buffer too small.
+.
+Language=Japanese
+Buffer too small.
+.
+Language=Chinese
+Buffer too small.
+.
+Language=Taiwanese
+Buffer too small.
+.
+
+MessageId=0x8017
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_FIELDNOTFOUND
+Language=English
+Field name not defined in the record.
+.
+Language=Russian
+Field name not defined in the record.
+.
+Language=Polish
+Field name not defined in the record.
+.
+Language=Romanian
+Field name not defined in the record.
+.
+Language=Japanese
+Field name not defined in the record.
+.
+Language=Chinese
+Field name not defined in the record.
+.
+Language=Taiwanese
+Field name not defined in the record.
+.
+
+MessageId=0x8018
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_INVDATAREAD
+Language=English
+Old format or invalid type library.
+.
+Language=Russian
+Old format or invalid type library.
+.
+Language=Polish
+Old format or invalid type library.
+.
+Language=Romanian
+Old format or invalid type library.
+.
+Language=Japanese
+Old format or invalid type library.
+.
+Language=Chinese
+Old format or invalid type library.
+.
+Language=Taiwanese
+Old format or invalid type library.
+.
+
+MessageId=0x8019
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_UNSUPFORMAT
+Language=English
+Old format or invalid type library.
+.
+Language=Russian
+Old format or invalid type library.
+.
+Language=Polish
+Old format or invalid type library.
+.
+Language=Romanian
+Old format or invalid type library.
+.
+Language=Japanese
+Old format or invalid type library.
+.
+Language=Chinese
+Old format or invalid type library.
+.
+Language=Taiwanese
+Old format or invalid type library.
+.
+
+MessageId=0x801C
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_REGISTRYACCESS
+Language=English
+Error accessing the OLE registry.
+.
+Language=Russian
+Error accessing the OLE registry.
+.
+Language=Polish
+Error accessing the OLE registry.
+.
+Language=Romanian
+Error accessing the OLE registry.
+.
+Language=Japanese
+Error accessing the OLE registry.
+.
+Language=Chinese
+Error accessing the OLE registry.
+.
+Language=Taiwanese
+Error accessing the OLE registry.
+.
+
+MessageId=0x801D
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_LIBNOTREGISTERED
+Language=English
+Library not registered.
+.
+Language=Russian
+Library not registered.
+.
+Language=Polish
+Library not registered.
+.
+Language=Romanian
+Library not registered.
+.
+Language=Japanese
+Library not registered.
+.
+Language=Chinese
+Library not registered.
+.
+Language=Taiwanese
+Library not registered.
+.
+
+MessageId=0x8027
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_UNDEFINEDTYPE
+Language=English
+Bound to unknown type.
+.
+Language=Russian
+Bound to unknown type.
+.
+Language=Polish
+Bound to unknown type.
+.
+Language=Romanian
+Bound to unknown type.
+.
+Language=Japanese
+Bound to unknown type.
+.
+Language=Chinese
+Bound to unknown type.
+.
+Language=Taiwanese
+Bound to unknown type.
+.
+
+MessageId=0x8028
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_QUALIFIEDNAMEDISALLOWED
+Language=English
+Qualified name disallowed.
+.
+Language=Russian
+Qualified name disallowed.
+.
+Language=Polish
+Qualified name disallowed.
+.
+Language=Romanian
+Qualified name disallowed.
+.
+Language=Japanese
+Qualified name disallowed.
+.
+Language=Chinese
+Qualified name disallowed.
+.
+Language=Taiwanese
+Qualified name disallowed.
+.
+
+MessageId=0x8029
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_INVALIDSTATE
+Language=English
+Invalid forward reference, or reference to uncompiled type.
+.
+Language=Russian
+Invalid forward reference, or reference to uncompiled type.
+.
+Language=Polish
+Invalid forward reference, or reference to uncompiled type.
+.
+Language=Romanian
+Invalid forward reference, or reference to uncompiled type.
+.
+Language=Japanese
+Invalid forward reference, or reference to uncompiled type.
+.
+Language=Chinese
+Invalid forward reference, or reference to uncompiled type.
+.
+Language=Taiwanese
+Invalid forward reference, or reference to uncompiled type.
+.
+
+MessageId=0x802A
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_WRONGTYPEKIND
+Language=English
+Type mismatch.
+.
+Language=Russian
+Type mismatch.
+.
+Language=Polish
+Type mismatch.
+.
+Language=Romanian
+Type mismatch.
+.
+Language=Japanese
+Type mismatch.
+.
+Language=Chinese
+Type mismatch.
+.
+Language=Taiwanese
+Type mismatch.
+.
+
+MessageId=0x802B
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_ELEMENTNOTFOUND
+Language=English
+Element not found.
+.
+Language=Russian
+Element not found.
+.
+Language=Polish
+Element not found.
+.
+Language=Romanian
+Element not found.
+.
+Language=Japanese
+Element not found.
+.
+Language=Chinese
+Element not found.
+.
+Language=Taiwanese
+Element not found.
+.
+
+MessageId=0x802C
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_AMBIGUOUSNAME
+Language=English
+Ambiguous name.
+.
+Language=Russian
+Ambiguous name.
+.
+Language=Polish
+Ambiguous name.
+.
+Language=Romanian
+Ambiguous name.
+.
+Language=Japanese
+Ambiguous name.
+.
+Language=Chinese
+Ambiguous name.
+.
+Language=Taiwanese
+Ambiguous name.
+.
+
+MessageId=0x802D
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_NAMECONFLICT
+Language=English
+Name already exists in the library.
+.
+Language=Russian
+Name already exists in the library.
+.
+Language=Polish
+Name already exists in the library.
+.
+Language=Romanian
+Name already exists in the library.
+.
+Language=Japanese
+Name already exists in the library.
+.
+Language=Chinese
+Name already exists in the library.
+.
+Language=Taiwanese
+Name already exists in the library.
+.
+
+MessageId=0x802E
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_UNKNOWNLCID
+Language=English
+Unknown LCID.
+.
+Language=Russian
+Unknown LCID.
+.
+Language=Polish
+Unknown LCID.
+.
+Language=Romanian
+Unknown LCID.
+.
+Language=Japanese
+Unknown LCID.
+.
+Language=Chinese
+Unknown LCID.
+.
+Language=Taiwanese
+Unknown LCID.
+.
+
+MessageId=0x802F
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_DLLFUNCTIONNOTFOUND
+Language=English
+Function not defined in specified DLL.
+.
+Language=Russian
+Function not defined in specified DLL.
+.
+Language=Polish
+Function not defined in specified DLL.
+.
+Language=Romanian
+Function not defined in specified DLL.
+.
+Language=Japanese
+Function not defined in specified DLL.
+.
+Language=Chinese
+Function not defined in specified DLL.
+.
+Language=Taiwanese
+Function not defined in specified DLL.
+.
+
+MessageId=0x88BD
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_BADMODULEKIND
+Language=English
+Wrong module kind for the operation.
+.
+Language=Russian
+Wrong module kind for the operation.
+.
+Language=Polish
+Wrong module kind for the operation.
+.
+Language=Romanian
+Wrong module kind for the operation.
+.
+Language=Japanese
+Wrong module kind for the operation.
+.
+Language=Chinese
+Wrong module kind for the operation.
+.
+Language=Taiwanese
+Wrong module kind for the operation.
+.
+
+MessageId=0x88C5
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_SIZETOOBIG
+Language=English
+Size may not exceed 64K.
+.
+Language=Russian
+Size may not exceed 64K.
+.
+Language=Polish
+Size may not exceed 64K.
+.
+Language=Romanian
+Size may not exceed 64K.
+.
+Language=Japanese
+Size may not exceed 64K.
+.
+Language=Chinese
+Size may not exceed 64K.
+.
+Language=Taiwanese
+Size may not exceed 64K.
+.
+
+MessageId=0x88C6
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_DUPLICATEID
+Language=English
+Duplicate ID in inheritance hierarchy.
+.
+Language=Russian
+Duplicate ID in inheritance hierarchy.
+.
+Language=Polish
+Duplicate ID in inheritance hierarchy.
+.
+Language=Romanian
+Duplicate ID in inheritance hierarchy.
+.
+Language=Japanese
+Duplicate ID in inheritance hierarchy.
+.
+Language=Chinese
+Duplicate ID in inheritance hierarchy.
+.
+Language=Taiwanese
+Duplicate ID in inheritance hierarchy.
+.
+
+MessageId=0x88CF
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_INVALIDID
+Language=English
+Incorrect inheritance depth in standard OLE hmember.
+.
+Language=Russian
+Incorrect inheritance depth in standard OLE hmember.
+.
+Language=Polish
+Incorrect inheritance depth in standard OLE hmember.
+.
+Language=Romanian
+Incorrect inheritance depth in standard OLE hmember.
+.
+Language=Japanese
+Incorrect inheritance depth in standard OLE hmember.
+.
+Language=Chinese
+Incorrect inheritance depth in standard OLE hmember.
+.
+Language=Taiwanese
+Incorrect inheritance depth in standard OLE hmember.
+.
+
+MessageId=0x8CA0
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_TYPEMISMATCH
+Language=English
+Type mismatch.
+.
+Language=Russian
+Type mismatch.
+.
+Language=Polish
+Type mismatch.
+.
+Language=Romanian
+Type mismatch.
+.
+Language=Japanese
+Type mismatch.
+.
+Language=Chinese
+Type mismatch.
+.
+Language=Taiwanese
+Type mismatch.
+.
+
+MessageId=0x8CA1
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_OUTOFBOUNDS
+Language=English
+Invalid number of arguments.
+.
+Language=Russian
+Invalid number of arguments.
+.
+Language=Polish
+Invalid number of arguments.
+.
+Language=Romanian
+Invalid number of arguments.
+.
+Language=Japanese
+Invalid number of arguments.
+.
+Language=Chinese
+Invalid number of arguments.
+.
+Language=Taiwanese
+Invalid number of arguments.
+.
+
+MessageId=0x8CA2
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_IOERROR
+Language=English
+I/O Error.
+.
+Language=Russian
+I/O Error.
+.
+Language=Polish
+I/O Error.
+.
+Language=Romanian
+I/O Error.
+.
+Language=Japanese
+I/O Error.
+.
+Language=Chinese
+I/O Error.
+.
+Language=Taiwanese
+I/O Error.
+.
+
+MessageId=0x8CA3
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_CANTCREATETMPFILE
+Language=English
+Error creating unique tmp file.
+.
+Language=Russian
+Error creating unique tmp file.
+.
+Language=Polish
+Error creating unique tmp file.
+.
+Language=Romanian
+Error creating unique tmp file.
+.
+Language=Japanese
+Error creating unique tmp file.
+.
+Language=Chinese
+Error creating unique tmp file.
+.
+Language=Taiwanese
+Error creating unique tmp file.
+.
+
+MessageId=0x9C4A
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_CANTLOADLIBRARY
+Language=English
+Error loading type library/DLL.
+.
+Language=Russian
+Error loading type library/DLL.
+.
+Language=Polish
+Error loading type library/DLL.
+.
+Language=Romanian
+Error loading type library/DLL.
+.
+Language=Japanese
+Error loading type library/DLL.
+.
+Language=Chinese
+Error loading type library/DLL.
+.
+Language=Taiwanese
+Error loading type library/DLL.
+.
+
+MessageId=0x9C83
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_INCONSISTENTPROPFUNCS
+Language=English
+Inconsistent property functions.
+.
+Language=Russian
+Inconsistent property functions.
+.
+Language=Polish
+Inconsistent property functions.
+.
+Language=Romanian
+Inconsistent property functions.
+.
+Language=Japanese
+Inconsistent property functions.
+.
+Language=Chinese
+Inconsistent property functions.
+.
+Language=Taiwanese
+Inconsistent property functions.
+.
+
+MessageId=0x9C84
+Severity=Warning
+Facility=DISPATCH
+SymbolicName=TYPE_E_CIRCULARTYPE
+Language=English
+Circular dependency between types/modules.
+.
+Language=Russian
+Circular dependency between types/modules.
+.
+Language=Polish
+Circular dependency between types/modules.
+.
+Language=Romanian
+Circular dependency between types/modules.
+.
+Language=Japanese
+Circular dependency between types/modules.
+.
+Language=Chinese
+Circular dependency between types/modules.
+.
+Language=Taiwanese
+Circular dependency between types/modules.
+.
+
+MessageId=0x0001
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_INVALIDFUNCTION
+Language=English
+Unable to perform requested operation.
+.
+Language=Russian
+Unable to perform requested operation.
+.
+Language=Polish
+Unable to perform requested operation.
+.
+Language=Romanian
+Unable to perform requested operation.
+.
+Language=Japanese
+Unable to perform requested operation.
+.
+Language=Chinese
+Unable to perform requested operation.
+.
+Language=Taiwanese
+Unable to perform requested operation.
+.
+
+MessageId=0x0002
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_FILENOTFOUND
+Language=English
+%1 could not be found.
+.
+Language=Russian
+%1 could not be found.
+.
+Language=Polish
+%1 could not be found.
+.
+Language=Romanian
+%1 could not be found.
+.
+Language=Japanese
+%1 could not be found.
+.
+Language=Chinese
+%1 could not be found.
+.
+Language=Taiwanese
+%1 could not be found.
+.
+
+MessageId=0x0003
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_PATHNOTFOUND
+Language=English
+The path %1 could not be found.
+.
+Language=Russian
+The path %1 could not be found.
+.
+Language=Polish
+The path %1 could not be found.
+.
+Language=Romanian
+The path %1 could not be found.
+.
+Language=Japanese
+The path %1 could not be found.
+.
+Language=Chinese
+The path %1 could not be found.
+.
+Language=Taiwanese
+The path %1 could not be found.
+.
+
+MessageId=0x0004
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_TOOMANYOPENFILES
+Language=English
+There are insufficient resources to open another file.
+.
+Language=Russian
+There are insufficient resources to open another file.
+.
+Language=Polish
+There are insufficient resources to open another file.
+.
+Language=Romanian
+There are insufficient resources to open another file.
+.
+Language=Japanese
+There are insufficient resources to open another file.
+.
+Language=Chinese
+There are insufficient resources to open another file.
+.
+Language=Taiwanese
+There are insufficient resources to open another file.
+.
+
+MessageId=0x0005
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_ACCESSDENIED
+Language=English
+Access Denied.
+.
+Language=Russian
+Access Denied.
+.
+Language=Polish
+Access Denied.
+.
+Language=Romanian
+Access Denied.
+.
+Language=Japanese
+Access Denied.
+.
+Language=Chinese
+Access Denied.
+.
+Language=Taiwanese
+Access Denied.
+.
+
+MessageId=0x0006
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_INVALIDHANDLE
+Language=English
+Attempted an operation on an invalid object.
+.
+Language=Russian
+Attempted an operation on an invalid object.
+.
+Language=Polish
+Attempted an operation on an invalid object.
+.
+Language=Romanian
+Attempted an operation on an invalid object.
+.
+Language=Japanese
+Attempted an operation on an invalid object.
+.
+Language=Chinese
+Attempted an operation on an invalid object.
+.
+Language=Taiwanese
+Attempted an operation on an invalid object.
+.
+
+MessageId=0x0008
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_INSUFFICIENTMEMORY
+Language=English
+There is insufficient memory available to complete operation.
+.
+Language=Russian
+There is insufficient memory available to complete operation.
+.
+Language=Polish
+There is insufficient memory available to complete operation.
+.
+Language=Romanian
+There is insufficient memory available to complete operation.
+.
+Language=Japanese
+There is insufficient memory available to complete operation.
+.
+Language=Chinese
+There is insufficient memory available to complete operation.
+.
+Language=Taiwanese
+There is insufficient memory available to complete operation.
+.
+
+MessageId=0x0009
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_INVALIDPOINTER
+Language=English
+Invalid pointer error.
+.
+Language=Russian
+Invalid pointer error.
+.
+Language=Polish
+Invalid pointer error.
+.
+Language=Romanian
+Invalid pointer error.
+.
+Language=Japanese
+Invalid pointer error.
+.
+Language=Chinese
+Invalid pointer error.
+.
+Language=Taiwanese
+Invalid pointer error.
+.
+
+MessageId=0x0012
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_NOMOREFILES
+Language=English
+There are no more entries to return.
+.
+Language=Russian
+There are no more entries to return.
+.
+Language=Polish
+There are no more entries to return.
+.
+Language=Romanian
+There are no more entries to return.
+.
+Language=Japanese
+There are no more entries to return.
+.
+Language=Chinese
+There are no more entries to return.
+.
+Language=Taiwanese
+There are no more entries to return.
+.
+
+MessageId=0x0013
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_DISKISWRITEPROTECTED
+Language=English
+Disk is write-protected.
+.
+Language=Russian
+Disk is write-protected.
+.
+Language=Polish
+Disk is write-protected.
+.
+Language=Romanian
+Disk is write-protected.
+.
+Language=Japanese
+Disk is write-protected.
+.
+Language=Chinese
+Disk is write-protected.
+.
+Language=Taiwanese
+Disk is write-protected.
+.
+
+MessageId=0x0019
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_SEEKERROR
+Language=English
+An error occurred during a seek operation.
+.
+Language=Russian
+An error occurred during a seek operation.
+.
+Language=Polish
+An error occurred during a seek operation.
+.
+Language=Romanian
+An error occurred during a seek operation.
+.
+Language=Japanese
+An error occurred during a seek operation.
+.
+Language=Chinese
+An error occurred during a seek operation.
+.
+Language=Taiwanese
+An error occurred during a seek operation.
+.
+
+MessageId=0x001D
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_WRITEFAULT
+Language=English
+A disk error occurred during a write operation.
+.
+Language=Russian
+A disk error occurred during a write operation.
+.
+Language=Polish
+A disk error occurred during a write operation.
+.
+Language=Romanian
+A disk error occurred during a write operation.
+.
+Language=Japanese
+A disk error occurred during a write operation.
+.
+Language=Chinese
+A disk error occurred during a write operation.
+.
+Language=Taiwanese
+A disk error occurred during a write operation.
+.
+
+MessageId=0x001E
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_READFAULT
+Language=English
+A disk error occurred during a read operation.
+.
+Language=Russian
+A disk error occurred during a read operation.
+.
+Language=Polish
+A disk error occurred during a read operation.
+.
+Language=Romanian
+A disk error occurred during a read operation.
+.
+Language=Japanese
+A disk error occurred during a read operation.
+.
+Language=Chinese
+A disk error occurred during a read operation.
+.
+Language=Taiwanese
+A disk error occurred during a read operation.
+.
+
+MessageId=0x0020
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_SHAREVIOLATION
+Language=English
+A share violation has occurred.
+.
+Language=Russian
+A share violation has occurred.
+.
+Language=Polish
+A share violation has occurred.
+.
+Language=Romanian
+A share violation has occurred.
+.
+Language=Japanese
+A share violation has occurred.
+.
+Language=Chinese
+A share violation has occurred.
+.
+Language=Taiwanese
+A share violation has occurred.
+.
+
+MessageId=0x0021
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_LOCKVIOLATION
+Language=English
+A lock violation has occurred.
+.
+Language=Russian
+A lock violation has occurred.
+.
+Language=Polish
+A lock violation has occurred.
+.
+Language=Romanian
+A lock violation has occurred.
+.
+Language=Japanese
+A lock violation has occurred.
+.
+Language=Chinese
+A lock violation has occurred.
+.
+Language=Taiwanese
+A lock violation has occurred.
+.
+
+MessageId=0x0050
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_FILEALREADYEXISTS
+Language=English
+%1 already exists.
+.
+Language=Russian
+%1 already exists.
+.
+Language=Polish
+%1 already exists.
+.
+Language=Romanian
+%1 already exists.
+.
+Language=Japanese
+%1 already exists.
+.
+Language=Chinese
+%1 already exists.
+.
+Language=Taiwanese
+%1 already exists.
+.
+
+MessageId=0x0057
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_INVALIDPARAMETER
+Language=English
+Invalid parameter error.
+.
+Language=Russian
+Invalid parameter error.
+.
+Language=Polish
+Invalid parameter error.
+.
+Language=Romanian
+Invalid parameter error.
+.
+Language=Japanese
+Invalid parameter error.
+.
+Language=Chinese
+Invalid parameter error.
+.
+Language=Taiwanese
+Invalid parameter error.
+.
+
+MessageId=0x0070
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_MEDIUMFULL
+Language=English
+There is insufficient disk space to complete operation.
+.
+Language=Russian
+There is insufficient disk space to complete operation.
+.
+Language=Polish
+There is insufficient disk space to complete operation.
+.
+Language=Romanian
+There is insufficient disk space to complete operation.
+.
+Language=Japanese
+There is insufficient disk space to complete operation.
+.
+Language=Chinese
+There is insufficient disk space to complete operation.
+.
+Language=Taiwanese
+There is insufficient disk space to complete operation.
+.
+
+MessageId=0x00F0
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_PROPSETMISMATCHED
+Language=English
+Illegal write of non-simple property to simple property set.
+.
+Language=Russian
+Illegal write of non-simple property to simple property set.
+.
+Language=Polish
+Illegal write of non-simple property to simple property set.
+.
+Language=Romanian
+Illegal write of non-simple property to simple property set.
+.
+Language=Japanese
+Illegal write of non-simple property to simple property set.
+.
+Language=Chinese
+Illegal write of non-simple property to simple property set.
+.
+Language=Taiwanese
+Illegal write of non-simple property to simple property set.
+.
+
+MessageId=0x00FA
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_ABNORMALAPIEXIT
+Language=English
+An API call exited abnormally.
+.
+Language=Russian
+An API call exited abnormally.
+.
+Language=Polish
+An API call exited abnormally.
+.
+Language=Romanian
+An API call exited abnormally.
+.
+Language=Japanese
+An API call exited abnormally.
+.
+Language=Chinese
+An API call exited abnormally.
+.
+Language=Taiwanese
+An API call exited abnormally.
+.
+
+MessageId=0x00FB
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_INVALIDHEADER
+Language=English
+The file %1 is not a valid compound file.
+.
+Language=Russian
+The file %1 is not a valid compound file.
+.
+Language=Polish
+The file %1 is not a valid compound file.
+.
+Language=Romanian
+The file %1 is not a valid compound file.
+.
+Language=Japanese
+The file %1 is not a valid compound file.
+.
+Language=Chinese
+The file %1 is not a valid compound file.
+.
+Language=Taiwanese
+The file %1 is not a valid compound file.
+.
+
+MessageId=0x00FC
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_INVALIDNAME
+Language=English
+The name %1 is not valid.
+.
+Language=Russian
+The name %1 is not valid.
+.
+Language=Polish
+The name %1 is not valid.
+.
+Language=Romanian
+The name %1 is not valid.
+.
+Language=Japanese
+The name %1 is not valid.
+.
+Language=Chinese
+The name %1 is not valid.
+.
+Language=Taiwanese
+The name %1 is not valid.
+.
+
+MessageId=0x00FD
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_UNKNOWN
+Language=English
+An unexpected error occurred.
+.
+Language=Russian
+An unexpected error occurred.
+.
+Language=Polish
+An unexpected error occurred.
+.
+Language=Romanian
+An unexpected error occurred.
+.
+Language=Japanese
+An unexpected error occurred.
+.
+Language=Chinese
+An unexpected error occurred.
+.
+Language=Taiwanese
+An unexpected error occurred.
+.
+
+MessageId=0x00FE
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_UNIMPLEMENTEDFUNCTION
+Language=English
+That function is not implemented.
+.
+Language=Russian
+That function is not implemented.
+.
+Language=Polish
+That function is not implemented.
+.
+Language=Romanian
+That function is not implemented.
+.
+Language=Japanese
+That function is not implemented.
+.
+Language=Chinese
+That function is not implemented.
+.
+Language=Taiwanese
+That function is not implemented.
+.
+
+MessageId=0x00FF
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_INVALIDFLAG
+Language=English
+Invalid flag error.
+.
+Language=Russian
+Invalid flag error.
+.
+Language=Polish
+Invalid flag error.
+.
+Language=Romanian
+Invalid flag error.
+.
+Language=Japanese
+Invalid flag error.
+.
+Language=Chinese
+Invalid flag error.
+.
+Language=Taiwanese
+Invalid flag error.
+.
+
+MessageId=0x0100
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_INUSE
+Language=English
+Attempted to use an object that is busy.
+.
+Language=Russian
+Attempted to use an object that is busy.
+.
+Language=Polish
+Attempted to use an object that is busy.
+.
+Language=Romanian
+Attempted to use an object that is busy.
+.
+Language=Japanese
+Attempted to use an object that is busy.
+.
+Language=Chinese
+Attempted to use an object that is busy.
+.
+Language=Taiwanese
+Attempted to use an object that is busy.
+.
+
+MessageId=0x0101
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_NOTCURRENT
+Language=English
+The storage has been changed since the last commit.
+.
+Language=Russian
+The storage has been changed since the last commit.
+.
+Language=Polish
+The storage has been changed since the last commit.
+.
+Language=Romanian
+The storage has been changed since the last commit.
+.
+Language=Japanese
+The storage has been changed since the last commit.
+.
+Language=Chinese
+The storage has been changed since the last commit.
+.
+Language=Taiwanese
+The storage has been changed since the last commit.
+.
+
+MessageId=0x0102
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_REVERTED
+Language=English
+Attempted to use an object that has ceased to exist.
+.
+Language=Russian
+Attempted to use an object that has ceased to exist.
+.
+Language=Polish
+Attempted to use an object that has ceased to exist.
+.
+Language=Romanian
+Attempted to use an object that has ceased to exist.
+.
+Language=Japanese
+Attempted to use an object that has ceased to exist.
+.
+Language=Chinese
+Attempted to use an object that has ceased to exist.
+.
+Language=Taiwanese
+Attempted to use an object that has ceased to exist.
+.
+
+MessageId=0x0103
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_CANTSAVE
+Language=English
+Can't save.
+.
+Language=Russian
+Can't save.
+.
+Language=Polish
+Can't save.
+.
+Language=Romanian
+Can't save.
+.
+Language=Japanese
+Can't save.
+.
+Language=Chinese
+Can't save.
+.
+Language=Taiwanese
+Can't save.
+.
+
+MessageId=0x0104
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_OLDFORMAT
+Language=English
+The compound file %1 was produced with an incompatible version of storage.
+.
+Language=Russian
+The compound file %1 was produced with an incompatible version of storage.
+.
+Language=Polish
+The compound file %1 was produced with an incompatible version of storage.
+.
+Language=Romanian
+The compound file %1 was produced with an incompatible version of storage.
+.
+Language=Japanese
+The compound file %1 was produced with an incompatible version of storage.
+.
+Language=Chinese
+The compound file %1 was produced with an incompatible version of storage.
+.
+Language=Taiwanese
+The compound file %1 was produced with an incompatible version of storage.
+.
+
+MessageId=0x0105
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_OLDDLL
+Language=English
+The compound file %1 was produced with a newer version of storage.
+.
+Language=Russian
+The compound file %1 was produced with a newer version of storage.
+.
+Language=Polish
+The compound file %1 was produced with a newer version of storage.
+.
+Language=Romanian
+The compound file %1 was produced with a newer version of storage.
+.
+Language=Japanese
+The compound file %1 was produced with a newer version of storage.
+.
+Language=Chinese
+The compound file %1 was produced with a newer version of storage.
+.
+Language=Taiwanese
+The compound file %1 was produced with a newer version of storage.
+.
+
+MessageId=0x0106
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_SHAREREQUIRED
+Language=English
+Share.exe or equivalent is required for operation.
+.
+Language=Russian
+Share.exe or equivalent is required for operation.
+.
+Language=Polish
+Share.exe or equivalent is required for operation.
+.
+Language=Romanian
+Share.exe or equivalent is required for operation.
+.
+Language=Japanese
+Share.exe or equivalent is required for operation.
+.
+Language=Chinese
+Share.exe or equivalent is required for operation.
+.
+Language=Taiwanese
+Share.exe or equivalent is required for operation.
+.
+
+MessageId=0x0107
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_NOTFILEBASEDSTORAGE
+Language=English
+Illegal operation called on non-file based storage.
+.
+Language=Russian
+Illegal operation called on non-file based storage.
+.
+Language=Polish
+Illegal operation called on non-file based storage.
+.
+Language=Romanian
+Illegal operation called on non-file based storage.
+.
+Language=Japanese
+Illegal operation called on non-file based storage.
+.
+Language=Chinese
+Illegal operation called on non-file based storage.
+.
+Language=Taiwanese
+Illegal operation called on non-file based storage.
+.
+
+MessageId=0x0108
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_EXTANTMARSHALLINGS
+Language=English
+Illegal operation called on object with extant marshallings.
+.
+Language=Russian
+Illegal operation called on object with extant marshallings.
+.
+Language=Polish
+Illegal operation called on object with extant marshallings.
+.
+Language=Romanian
+Illegal operation called on object with extant marshallings.
+.
+Language=Japanese
+Illegal operation called on object with extant marshallings.
+.
+Language=Chinese
+Illegal operation called on object with extant marshallings.
+.
+Language=Taiwanese
+Illegal operation called on object with extant marshallings.
+.
+
+MessageId=0x0109
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_DOCFILECORRUPT
+Language=English
+The docfile has been corrupted.
+.
+Language=Russian
+The docfile has been corrupted.
+.
+Language=Polish
+The docfile has been corrupted.
+.
+Language=Romanian
+The docfile has been corrupted.
+.
+Language=Japanese
+The docfile has been corrupted.
+.
+Language=Chinese
+The docfile has been corrupted.
+.
+Language=Taiwanese
+The docfile has been corrupted.
+.
+
+MessageId=0x0110
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_BADBASEADDRESS
+Language=English
+OLE32.DLL has been loaded at the wrong address.
+.
+Language=Russian
+OLE32.DLL has been loaded at the wrong address.
+.
+Language=Polish
+OLE32.DLL has been loaded at the wrong address.
+.
+Language=Romanian
+OLE32.DLL has been loaded at the wrong address.
+.
+Language=Japanese
+OLE32.DLL has been loaded at the wrong address.
+.
+Language=Chinese
+OLE32.DLL has been loaded at the wrong address.
+.
+Language=Taiwanese
+OLE32.DLL has been loaded at the wrong address.
+.
+
+MessageId=0x0111
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_DOCFILETOOLARGE
+Language=English
+The compound file is too large for the current implementation
+.
+Language=Russian
+The compound file is too large for the current implementation
+.
+Language=Polish
+The compound file is too large for the current implementation
+.
+Language=Romanian
+The compound file is too large for the current implementation
+.
+Language=Japanese
+The compound file is too large for the current implementation
+.
+Language=Chinese
+The compound file is too large for the current implementation
+.
+Language=Taiwanese
+The compound file is too large for the current implementation
+.
+
+MessageId=0x0112
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_NOTSIMPLEFORMAT
+Language=English
+The compound file was not created with the STGM_SIMPLE flag
+.
+Language=Russian
+The compound file was not created with the STGM_SIMPLE flag
+.
+Language=Polish
+The compound file was not created with the STGM_SIMPLE flag
+.
+Language=Romanian
+The compound file was not created with the STGM_SIMPLE flag
+.
+Language=Japanese
+The compound file was not created with the STGM_SIMPLE flag
+.
+Language=Chinese
+The compound file was not created with the STGM_SIMPLE flag
+.
+Language=Taiwanese
+The compound file was not created with the STGM_SIMPLE flag
+.
+
+MessageId=0x0201
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_INCOMPLETE
+Language=English
+The file download was aborted abnormally. The file is incomplete.
+.
+Language=Russian
+The file download was aborted abnormally. The file is incomplete.
+.
+Language=Polish
+The file download was aborted abnormally. The file is incomplete.
+.
+Language=Romanian
+The file download was aborted abnormally. The file is incomplete.
+.
+Language=Japanese
+The file download was aborted abnormally. The file is incomplete.
+.
+Language=Chinese
+The file download was aborted abnormally. The file is incomplete.
+.
+Language=Taiwanese
+The file download was aborted abnormally. The file is incomplete.
+.
+
+MessageId=0x0202
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_TERMINATED
+Language=English
+The file download has been terminated.
+.
+Language=Russian
+The file download has been terminated.
+.
+Language=Polish
+The file download has been terminated.
+.
+Language=Romanian
+The file download has been terminated.
+.
+Language=Japanese
+The file download has been terminated.
+.
+Language=Chinese
+The file download has been terminated.
+.
+Language=Taiwanese
+The file download has been terminated.
+.
+
+MessageId=0x0208
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_FIRMWARE_SLOT_INVALID
+Language=English
+The specified firmware slot is invalid.
+.
+Language=Russian
+The specified firmware slot is invalid.
+.
+Language=Polish
+The specified firmware slot is invalid.
+.
+Language=Romanian
+The specified firmware slot is invalid.
+.
+Language=Japanese
+The specified firmware slot is invalid.
+.
+Language=Chinese
+The specified firmware slot is invalid.
+.
+Language=Taiwanese
+The specified firmware slot is invalid.
+.
+
+MessageId=0x0209
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_FIRMWARE_IMAGE_INVALID
+Language=English
+The specified firmware image is invalid.
+.
+Language=Russian
+The specified firmware image is invalid.
+.
+Language=Polish
+The specified firmware image is invalid.
+.
+Language=Romanian
+The specified firmware image is invalid.
+.
+Language=Japanese
+The specified firmware image is invalid.
+.
+Language=Chinese
+The specified firmware image is invalid.
+.
+Language=Taiwanese
+The specified firmware image is invalid.
+.
+
+MessageId=0x020A
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_DEVICE_UNRESPONSIVE
+Language=English
+The storage device is unresponsive.
+.
+Language=Russian
+The storage device is unresponsive.
+.
+Language=Polish
+The storage device is unresponsive.
+.
+Language=Romanian
+The storage device is unresponsive.
+.
+Language=Japanese
+The storage device is unresponsive.
+.
+Language=Chinese
+The storage device is unresponsive.
+.
+Language=Taiwanese
+The storage device is unresponsive.
+.
+
+MessageId=0x0305
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_STATUS_COPY_PROTECTION_FAILURE
+Language=English
+Generic Copy Protection Error.
+.
+Language=Russian
+Generic Copy Protection Error.
+.
+Language=Polish
+Generic Copy Protection Error.
+.
+Language=Romanian
+Generic Copy Protection Error.
+.
+Language=Japanese
+Generic Copy Protection Error.
+.
+Language=Chinese
+Generic Copy Protection Error.
+.
+Language=Taiwanese
+Generic Copy Protection Error.
+.
+
+MessageId=0x0306
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_CSS_AUTHENTICATION_FAILURE
+Language=English
+Copy Protection Error - DVD CSS Authentication failed.
+.
+Language=Russian
+Copy Protection Error - DVD CSS Authentication failed.
+.
+Language=Polish
+Copy Protection Error - DVD CSS Authentication failed.
+.
+Language=Romanian
+Copy Protection Error - DVD CSS Authentication failed.
+.
+Language=Japanese
+Copy Protection Error - DVD CSS Authentication failed.
+.
+Language=Chinese
+Copy Protection Error - DVD CSS Authentication failed.
+.
+Language=Taiwanese
+Copy Protection Error - DVD CSS Authentication failed.
+.
+
+MessageId=0x0307
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_CSS_KEY_NOT_PRESENT
+Language=English
+Copy Protection Error - The given sector does not have a valid CSS key.
+.
+Language=Russian
+Copy Protection Error - The given sector does not have a valid CSS key.
+.
+Language=Polish
+Copy Protection Error - The given sector does not have a valid CSS key.
+.
+Language=Romanian
+Copy Protection Error - The given sector does not have a valid CSS key.
+.
+Language=Japanese
+Copy Protection Error - The given sector does not have a valid CSS key.
+.
+Language=Chinese
+Copy Protection Error - The given sector does not have a valid CSS key.
+.
+Language=Taiwanese
+Copy Protection Error - The given sector does not have a valid CSS key.
+.
+
+MessageId=0x0308
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_CSS_KEY_NOT_ESTABLISHED
+Language=English
+Copy Protection Error - DVD session key not established.
+.
+Language=Russian
+Copy Protection Error - DVD session key not established.
+.
+Language=Polish
+Copy Protection Error - DVD session key not established.
+.
+Language=Romanian
+Copy Protection Error - DVD session key not established.
+.
+Language=Japanese
+Copy Protection Error - DVD session key not established.
+.
+Language=Chinese
+Copy Protection Error - DVD session key not established.
+.
+Language=Taiwanese
+Copy Protection Error - DVD session key not established.
+.
+
+MessageId=0x0309
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_CSS_SCRAMBLED_SECTOR
+Language=English
+Copy Protection Error - The read failed because the sector is encrypted.
+.
+Language=Russian
+Copy Protection Error - The read failed because the sector is encrypted.
+.
+Language=Polish
+Copy Protection Error - The read failed because the sector is encrypted.
+.
+Language=Romanian
+Copy Protection Error - The read failed because the sector is encrypted.
+.
+Language=Japanese
+Copy Protection Error - The read failed because the sector is encrypted.
+.
+Language=Chinese
+Copy Protection Error - The read failed because the sector is encrypted.
+.
+Language=Taiwanese
+Copy Protection Error - The read failed because the sector is encrypted.
+.
+
+MessageId=0x030A
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_CSS_REGION_MISMATCH
+Language=English
+Copy Protection Error - The current DVD's region does not correspond to the region setting of the drive.
+.
+Language=Russian
+Copy Protection Error - The current DVD's region does not correspond to the region setting of the drive.
+.
+Language=Polish
+Copy Protection Error - The current DVD's region does not correspond to the region setting of the drive.
+.
+Language=Romanian
+Copy Protection Error - The current DVD's region does not correspond to the region setting of the drive.
+.
+Language=Japanese
+Copy Protection Error - The current DVD's region does not correspond to the region setting of the drive.
+.
+Language=Chinese
+Copy Protection Error - The current DVD's region does not correspond to the region setting of the drive.
+.
+Language=Taiwanese
+Copy Protection Error - The current DVD's region does not correspond to the region setting of the drive.
+.
+
+MessageId=0x030B
+Severity=Warning
+Facility=STORAGE
+SymbolicName=STG_E_RESETS_EXHAUSTED
+Language=English
+Copy Protection Error - The drive's region setting may be permanent or the number of user resets has been exhausted.
+.
+Language=Russian
+Copy Protection Error - The drive's region setting may be permanent or the number of user resets has been exhausted.
+.
+Language=Polish
+Copy Protection Error - The drive's region setting may be permanent or the number of user resets has been exhausted.
+.
+Language=Romanian
+Copy Protection Error - The drive's region setting may be permanent or the number of user resets has been exhausted.
+.
+Language=Japanese
+Copy Protection Error - The drive's region setting may be permanent or the number of user resets has been exhausted.
+.
+Language=Chinese
+Copy Protection Error - The drive's region setting may be permanent or the number of user resets has been exhausted.
+.
+Language=Taiwanese
+Copy Protection Error - The drive's region setting may be permanent or the number of user resets has been exhausted.
+.
+
+MessageId=0x0103
+Severity=Warning
+Facility=ITF
+SymbolicName=DRAGDROP_E_CONCURRENT_DRAG_ATTEMPTED
+Language=English
+A drag operation is already in progress
+.
+Language=Russian
+A drag operation is already in progress
+.
+Language=Polish
+A drag operation is already in progress
+.
+Language=Romanian
+A drag operation is already in progress
+.
+Language=Japanese
+A drag operation is already in progress
+.
+Language=Chinese
+A drag operation is already in progress
+.
+Language=Taiwanese
+A drag operation is already in progress
+.
+
+MessageId=0x0140
+Severity=Warning
+Facility=ITF
+SymbolicName=VIEW_E_DRAW
+Language=English
+Error drawing view
+.
+Language=Russian
+Error drawing view
+.
+Language=Polish
+Error drawing view
+.
+Language=Romanian
+Error drawing view
+.
+Language=Japanese
+Error drawing view
+.
+Language=Chinese
+Error drawing view
+.
+Language=Taiwanese
+Error drawing view
+.
+
+MessageId=0x0160
+Severity=Warning
+Facility=ITF
+SymbolicName=CAT_E_CATIDNOEXIST
+Language=English
+CATID does not exist
+.
+Language=Russian
+CATID does not exist
+.
+Language=Polish
+CATID does not exist
+.
+Language=Romanian
+CATID does not exist
+.
+Language=Japanese
+CATID does not exist
+.
+Language=Chinese
+CATID does not exist
+.
+Language=Taiwanese
+CATID does not exist
+.
+
+MessageId=0x0161
+Severity=Warning
+Facility=ITF
+SymbolicName=CAT_E_NODESCRIPTION
+Language=English
+Description not found
+.
+Language=Russian
+Description not found
+.
+Language=Polish
+Description not found
+.
+Language=Romanian
+Description not found
+.
+Language=Japanese
+Description not found
+.
+Language=Chinese
+Description not found
+.
+Language=Taiwanese
+Description not found
+.
+
+MessageId=0x0164
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_PACKAGE_NOTFOUND
+Language=English
+No package in the software installation data in the Active Directory meets this criteria.
+.
+Language=Russian
+No package in the software installation data in the Active Directory meets this criteria.
+.
+Language=Polish
+No package in the software installation data in the Active Directory meets this criteria.
+.
+Language=Romanian
+No package in the software installation data in the Active Directory meets this criteria.
+.
+Language=Japanese
+No package in the software installation data in the Active Directory meets this criteria.
+.
+Language=Chinese
+No package in the software installation data in the Active Directory meets this criteria.
+.
+Language=Taiwanese
+No package in the software installation data in the Active Directory meets this criteria.
+.
+
+MessageId=0x0165
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_NOT_DELETABLE
+Language=English
+Deleting this will break the referential integrity of the software installation data in the Active Directory.
+.
+Language=Russian
+Deleting this will break the referential integrity of the software installation data in the Active Directory.
+.
+Language=Polish
+Deleting this will break the referential integrity of the software installation data in the Active Directory.
+.
+Language=Romanian
+Deleting this will break the referential integrity of the software installation data in the Active Directory.
+.
+Language=Japanese
+Deleting this will break the referential integrity of the software installation data in the Active Directory.
+.
+Language=Chinese
+Deleting this will break the referential integrity of the software installation data in the Active Directory.
+.
+Language=Taiwanese
+Deleting this will break the referential integrity of the software installation data in the Active Directory.
+.
+
+MessageId=0x0166
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_CLASS_NOTFOUND
+Language=English
+The CLSID was not found in the software installation data in the Active Directory.
+.
+Language=Russian
+The CLSID was not found in the software installation data in the Active Directory.
+.
+Language=Polish
+The CLSID was not found in the software installation data in the Active Directory.
+.
+Language=Romanian
+The CLSID was not found in the software installation data in the Active Directory.
+.
+Language=Japanese
+The CLSID was not found in the software installation data in the Active Directory.
+.
+Language=Chinese
+The CLSID was not found in the software installation data in the Active Directory.
+.
+Language=Taiwanese
+The CLSID was not found in the software installation data in the Active Directory.
+.
+
+MessageId=0x0167
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_INVALID_VERSION
+Language=English
+The software installation data in the Active Directory is corrupt.
+.
+Language=Russian
+The software installation data in the Active Directory is corrupt.
+.
+Language=Polish
+The software installation data in the Active Directory is corrupt.
+.
+Language=Romanian
+The software installation data in the Active Directory is corrupt.
+.
+Language=Japanese
+The software installation data in the Active Directory is corrupt.
+.
+Language=Chinese
+The software installation data in the Active Directory is corrupt.
+.
+Language=Taiwanese
+The software installation data in the Active Directory is corrupt.
+.
+
+MessageId=0x0168
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_NO_CLASSSTORE
+Language=English
+There is no software installation data in the Active Directory.
+.
+Language=Russian
+There is no software installation data in the Active Directory.
+.
+Language=Polish
+There is no software installation data in the Active Directory.
+.
+Language=Romanian
+There is no software installation data in the Active Directory.
+.
+Language=Japanese
+There is no software installation data in the Active Directory.
+.
+Language=Chinese
+There is no software installation data in the Active Directory.
+.
+Language=Taiwanese
+There is no software installation data in the Active Directory.
+.
+
+MessageId=0x0169
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_OBJECT_NOTFOUND
+Language=English
+There is no software installation data object in the Active Directory.
+.
+Language=Russian
+There is no software installation data object in the Active Directory.
+.
+Language=Polish
+There is no software installation data object in the Active Directory.
+.
+Language=Romanian
+There is no software installation data object in the Active Directory.
+.
+Language=Japanese
+There is no software installation data object in the Active Directory.
+.
+Language=Chinese
+There is no software installation data object in the Active Directory.
+.
+Language=Taiwanese
+There is no software installation data object in the Active Directory.
+.
+
+MessageId=0x016A
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_OBJECT_ALREADY_EXISTS
+Language=English
+The software installation data object in the Active Directory already exists.
+.
+Language=Russian
+The software installation data object in the Active Directory already exists.
+.
+Language=Polish
+The software installation data object in the Active Directory already exists.
+.
+Language=Romanian
+The software installation data object in the Active Directory already exists.
+.
+Language=Japanese
+The software installation data object in the Active Directory already exists.
+.
+Language=Chinese
+The software installation data object in the Active Directory already exists.
+.
+Language=Taiwanese
+The software installation data object in the Active Directory already exists.
+.
+
+MessageId=0x016B
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_INVALID_PATH
+Language=English
+The path to the software installation data in the Active Directory is not correct.
+.
+Language=Russian
+The path to the software installation data in the Active Directory is not correct.
+.
+Language=Polish
+The path to the software installation data in the Active Directory is not correct.
+.
+Language=Romanian
+The path to the software installation data in the Active Directory is not correct.
+.
+Language=Japanese
+The path to the software installation data in the Active Directory is not correct.
+.
+Language=Chinese
+The path to the software installation data in the Active Directory is not correct.
+.
+Language=Taiwanese
+The path to the software installation data in the Active Directory is not correct.
+.
+
+MessageId=0x016C
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_NETWORK_ERROR
+Language=English
+A network error interrupted the operation.
+.
+Language=Russian
+A network error interrupted the operation.
+.
+Language=Polish
+A network error interrupted the operation.
+.
+Language=Romanian
+A network error interrupted the operation.
+.
+Language=Japanese
+A network error interrupted the operation.
+.
+Language=Chinese
+A network error interrupted the operation.
+.
+Language=Taiwanese
+A network error interrupted the operation.
+.
+
+MessageId=0x016D
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_ADMIN_LIMIT_EXCEEDED
+Language=English
+The size of this object exceeds the maximum size set by the Administrator.
+.
+Language=Russian
+The size of this object exceeds the maximum size set by the Administrator.
+.
+Language=Polish
+The size of this object exceeds the maximum size set by the Administrator.
+.
+Language=Romanian
+The size of this object exceeds the maximum size set by the Administrator.
+.
+Language=Japanese
+The size of this object exceeds the maximum size set by the Administrator.
+.
+Language=Chinese
+The size of this object exceeds the maximum size set by the Administrator.
+.
+Language=Taiwanese
+The size of this object exceeds the maximum size set by the Administrator.
+.
+
+MessageId=0x016E
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_SCHEMA_MISMATCH
+Language=English
+The schema for the software installation data in the Active Directory does not match the required schema.
+.
+Language=Russian
+The schema for the software installation data in the Active Directory does not match the required schema.
+.
+Language=Polish
+The schema for the software installation data in the Active Directory does not match the required schema.
+.
+Language=Romanian
+The schema for the software installation data in the Active Directory does not match the required schema.
+.
+Language=Japanese
+The schema for the software installation data in the Active Directory does not match the required schema.
+.
+Language=Chinese
+The schema for the software installation data in the Active Directory does not match the required schema.
+.
+Language=Taiwanese
+The schema for the software installation data in the Active Directory does not match the required schema.
+.
+
+MessageId=0x016F
+Severity=Warning
+Facility=ITF
+SymbolicName=CS_E_INTERNAL_ERROR
+Language=English
+An error occurred in the software installation data in the Active Directory.
+.
+Language=Russian
+An error occurred in the software installation data in the Active Directory.
+.
+Language=Polish
+An error occurred in the software installation data in the Active Directory.
+.
+Language=Romanian
+An error occurred in the software installation data in the Active Directory.
+.
+Language=Japanese
+An error occurred in the software installation data in the Active Directory.
+.
+Language=Chinese
+An error occurred in the software installation data in the Active Directory.
+.
+Language=Taiwanese
+An error occurred in the software installation data in the Active Directory.
+.
+
+MessageId=0x0170
+Severity=Warning
+Facility=ITF
+SymbolicName=CACHE_E_NOCACHE_UPDATED
+Language=English
+Cache not updated
+.
+Language=Russian
+Cache not updated
+.
+Language=Polish
+Cache not updated
+.
+Language=Romanian
+Cache not updated
+.
+Language=Japanese
+Cache not updated
+.
+Language=Chinese
+Cache not updated
+.
+Language=Taiwanese
+Cache not updated
+.
+
+MessageId=0x0180
+Severity=Warning
+Facility=ITF
+SymbolicName=OLEOBJ_E_NOVERBS
+Language=English
+No verbs for OLE object
+.
+Language=Russian
+No verbs for OLE object
+.
+Language=Polish
+No verbs for OLE object
+.
+Language=Romanian
+No verbs for OLE object
+.
+Language=Japanese
+No verbs for OLE object
+.
+Language=Chinese
+No verbs for OLE object
+.
+Language=Taiwanese
+No verbs for OLE object
+.
+
+MessageId=0x0181
+Severity=Warning
+Facility=ITF
+SymbolicName=OLEOBJ_E_INVALIDVERB
+Language=English
+Invalid verb for OLE object
+.
+Language=Russian
+Invalid verb for OLE object
+.
+Language=Polish
+Invalid verb for OLE object
+.
+Language=Romanian
+Invalid verb for OLE object
+.
+Language=Japanese
+Invalid verb for OLE object
+.
+Language=Chinese
+Invalid verb for OLE object
+.
+Language=Taiwanese
+Invalid verb for OLE object
+.
+
+MessageId=0x01A0
+Severity=Warning
+Facility=ITF
+SymbolicName=INPLACE_E_NOTUNDOABLE
+Language=English
+Undo is not available
+.
+Language=Russian
+Undo is not available
+.
+Language=Polish
+Undo is not available
+.
+Language=Romanian
+Undo is not available
+.
+Language=Japanese
+Undo is not available
+.
+Language=Chinese
+Undo is not available
+.
+Language=Taiwanese
+Undo is not available
+.
+
+MessageId=0x01A1
+Severity=Warning
+Facility=ITF
+SymbolicName=INPLACE_E_NOTOOLSPACE
+Language=English
+Space for tools is not available
+.
+Language=Russian
+Space for tools is not available
+.
+Language=Polish
+Space for tools is not available
+.
+Language=Romanian
+Space for tools is not available
+.
+Language=Japanese
+Space for tools is not available
+.
+Language=Chinese
+Space for tools is not available
+.
+Language=Taiwanese
+Space for tools is not available
+.
+
+MessageId=0x01C0
+Severity=Warning
+Facility=ITF
+SymbolicName=CONVERT10_E_OLESTREAM_GET
+Language=English
+OLESTREAM Get method failed
+.
+Language=Russian
+OLESTREAM Get method failed
+.
+Language=Polish
+OLESTREAM Get method failed
+.
+Language=Romanian
+OLESTREAM Get method failed
+.
+Language=Japanese
+OLESTREAM Get method failed
+.
+Language=Chinese
+OLESTREAM Get method failed
+.
+Language=Taiwanese
+OLESTREAM Get method failed
+.
+
+MessageId=0x01C1
+Severity=Warning
+Facility=ITF
+SymbolicName=CONVERT10_E_OLESTREAM_PUT
+Language=English
+OLESTREAM Put method failed
+.
+Language=Russian
+OLESTREAM Put method failed
+.
+Language=Polish
+OLESTREAM Put method failed
+.
+Language=Romanian
+OLESTREAM Put method failed
+.
+Language=Japanese
+OLESTREAM Put method failed
+.
+Language=Chinese
+OLESTREAM Put method failed
+.
+Language=Taiwanese
+OLESTREAM Put method failed
+.
+
+MessageId=0x01C2
+Severity=Warning
+Facility=ITF
+SymbolicName=CONVERT10_E_OLESTREAM_FMT
+Language=English
+Contents of the OLESTREAM not in correct format
+.
+Language=Russian
+Contents of the OLESTREAM not in correct format
+.
+Language=Polish
+Contents of the OLESTREAM not in correct format
+.
+Language=Romanian
+Contents of the OLESTREAM not in correct format
+.
+Language=Japanese
+Contents of the OLESTREAM not in correct format
+.
+Language=Chinese
+Contents of the OLESTREAM not in correct format
+.
+Language=Taiwanese
+Contents of the OLESTREAM not in correct format
+.
+
+MessageId=0x01C3
+Severity=Warning
+Facility=ITF
+SymbolicName=CONVERT10_E_OLESTREAM_BITMAP_TO_DIB
+Language=English
+There was an error in a Windows GDI call while converting the bitmap to a DIB
+.
+Language=Russian
+There was an error in a Windows GDI call while converting the bitmap to a DIB
+.
+Language=Polish
+There was an error in a Windows GDI call while converting the bitmap to a DIB
+.
+Language=Romanian
+There was an error in a Windows GDI call while converting the bitmap to a DIB
+.
+Language=Japanese
+There was an error in a Windows GDI call while converting the bitmap to a DIB
+.
+Language=Chinese
+There was an error in a Windows GDI call while converting the bitmap to a DIB
+.
+Language=Taiwanese
+There was an error in a Windows GDI call while converting the bitmap to a DIB
+.
+
+MessageId=0x01C4
+Severity=Warning
+Facility=ITF
+SymbolicName=CONVERT10_E_STG_FMT
+Language=English
+Contents of the IStorage not in correct format
+.
+Language=Russian
+Contents of the IStorage not in correct format
+.
+Language=Polish
+Contents of the IStorage not in correct format
+.
+Language=Romanian
+Contents of the IStorage not in correct format
+.
+Language=Japanese
+Contents of the IStorage not in correct format
+.
+Language=Chinese
+Contents of the IStorage not in correct format
+.
+Language=Taiwanese
+Contents of the IStorage not in correct format
+.
+
+MessageId=0x01C5
+Severity=Warning
+Facility=ITF
+SymbolicName=CONVERT10_E_STG_NO_STD_STREAM
+Language=English
+Contents of IStorage is missing one of the standard streams
+.
+Language=Russian
+Contents of IStorage is missing one of the standard streams
+.
+Language=Polish
+Contents of IStorage is missing one of the standard streams
+.
+Language=Romanian
+Contents of IStorage is missing one of the standard streams
+.
+Language=Japanese
+Contents of IStorage is missing one of the standard streams
+.
+Language=Chinese
+Contents of IStorage is missing one of the standard streams
+.
+Language=Taiwanese
+Contents of IStorage is missing one of the standard streams
+.
+
+MessageId=0x01C6
+Severity=Warning
+Facility=ITF
+SymbolicName=CONVERT10_E_STG_DIB_TO_BITMAP
+Language=English
+There was an error in a Windows GDI call while converting the DIB to a bitmap.
+.
+Language=Russian
+There was an error in a Windows GDI call while converting the DIB to a bitmap.
+.
+Language=Polish
+There was an error in a Windows GDI call while converting the DIB to a bitmap.
+.
+Language=Romanian
+There was an error in a Windows GDI call while converting the DIB to a bitmap.
+.
+Language=Japanese
+There was an error in a Windows GDI call while converting the DIB to a bitmap.
+.
+Language=Chinese
+There was an error in a Windows GDI call while converting the DIB to a bitmap.
+.
+Language=Taiwanese
+There was an error in a Windows GDI call while converting the DIB to a bitmap.
+.
+
+MessageId=0x01C7
+Severity=Warning
+Facility=ITF
+SymbolicName=CONVERT10_E_OLELINK_DISABLED
+Language=English
+OLE Links in OLESTREAM are disabled while converting the OLESTREAM to IStorage
+.
+Language=Russian
+OLE Links in OLESTREAM are disabled while converting the OLESTREAM to IStorage
+.
+Language=Polish
+OLE Links in OLESTREAM are disabled while converting the OLESTREAM to IStorage
+.
+Language=Romanian
+OLE Links in OLESTREAM are disabled while converting the OLESTREAM to IStorage
+.
+Language=Japanese
+OLE Links in OLESTREAM are disabled while converting the OLESTREAM to IStorage
+.
+Language=Chinese
+OLE Links in OLESTREAM are disabled while converting the OLESTREAM to IStorage
+.
+Language=Taiwanese
+OLE Links in OLESTREAM are disabled while converting the OLESTREAM to IStorage
+.
+
+MessageId=0x01D0
+Severity=Warning
+Facility=ITF
+SymbolicName=CLIPBRD_E_CANT_OPEN
+Language=English
+OpenClipboard Failed
+.
+Language=Russian
+OpenClipboard Failed
+.
+Language=Polish
+OpenClipboard Failed
+.
+Language=Romanian
+OpenClipboard Failed
+.
+Language=Japanese
+OpenClipboard Failed
+.
+Language=Chinese
+OpenClipboard Failed
+.
+Language=Taiwanese
+OpenClipboard Failed
+.
+
+MessageId=0x01D1
+Severity=Warning
+Facility=ITF
+SymbolicName=CLIPBRD_E_CANT_EMPTY
+Language=English
+EmptyClipboard Failed
+.
+Language=Russian
+EmptyClipboard Failed
+.
+Language=Polish
+EmptyClipboard Failed
+.
+Language=Romanian
+EmptyClipboard Failed
+.
+Language=Japanese
+EmptyClipboard Failed
+.
+Language=Chinese
+EmptyClipboard Failed
+.
+Language=Taiwanese
+EmptyClipboard Failed
+.
+
+MessageId=0x01D2
+Severity=Warning
+Facility=ITF
+SymbolicName=CLIPBRD_E_CANT_SET
+Language=English
+SetClipboard Failed
+.
+Language=Russian
+SetClipboard Failed
+.
+Language=Polish
+SetClipboard Failed
+.
+Language=Romanian
+SetClipboard Failed
+.
+Language=Japanese
+SetClipboard Failed
+.
+Language=Chinese
+SetClipboard Failed
+.
+Language=Taiwanese
+SetClipboard Failed
+.
+
+MessageId=0x01D3
+Severity=Warning
+Facility=ITF
+SymbolicName=CLIPBRD_E_BAD_DATA
+Language=English
+Data on clipboard is invalid
+.
+Language=Russian
+Data on clipboard is invalid
+.
+Language=Polish
+Data on clipboard is invalid
+.
+Language=Romanian
+Data on clipboard is invalid
+.
+Language=Japanese
+Data on clipboard is invalid
+.
+Language=Chinese
+Data on clipboard is invalid
+.
+Language=Taiwanese
+Data on clipboard is invalid
+.
+
+MessageId=0x01D4
+Severity=Warning
+Facility=ITF
+SymbolicName=CLIPBRD_E_CANT_CLOSE
+Language=English
+CloseClipboard Failed
+.
+Language=Russian
+CloseClipboard Failed
+.
+Language=Polish
+CloseClipboard Failed
+.
+Language=Romanian
+CloseClipboard Failed
+.
+Language=Japanese
+CloseClipboard Failed
+.
+Language=Chinese
+CloseClipboard Failed
+.
+Language=Taiwanese
+CloseClipboard Failed
+.
+
+MessageId=0x01E0
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_CONNECTMANUALLY
+Language=English
+Moniker needs to be connected manually
+.
+Language=Russian
+Moniker needs to be connected manually
+.
+Language=Polish
+Moniker needs to be connected manually
+.
+Language=Romanian
+Moniker needs to be connected manually
+.
+Language=Japanese
+Moniker needs to be connected manually
+.
+Language=Chinese
+Moniker needs to be connected manually
+.
+Language=Taiwanese
+Moniker needs to be connected manually
+.
+
+MessageId=0x01E1
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_EXCEEDEDDEADLINE
+Language=English
+Operation exceeded deadline
+.
+Language=Russian
+Operation exceeded deadline
+.
+Language=Polish
+Operation exceeded deadline
+.
+Language=Romanian
+Operation exceeded deadline
+.
+Language=Japanese
+Operation exceeded deadline
+.
+Language=Chinese
+Operation exceeded deadline
+.
+Language=Taiwanese
+Operation exceeded deadline
+.
+
+MessageId=0x01E2
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_NEEDGENERIC
+Language=English
+Moniker needs to be generic
+.
+Language=Russian
+Moniker needs to be generic
+.
+Language=Polish
+Moniker needs to be generic
+.
+Language=Romanian
+Moniker needs to be generic
+.
+Language=Japanese
+Moniker needs to be generic
+.
+Language=Chinese
+Moniker needs to be generic
+.
+Language=Taiwanese
+Moniker needs to be generic
+.
+
+MessageId=0x01E3
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_UNAVAILABLE
+Language=English
+Operation unavailable
+.
+Language=Russian
+Operation unavailable
+.
+Language=Polish
+Operation unavailable
+.
+Language=Romanian
+Operation unavailable
+.
+Language=Japanese
+Operation unavailable
+.
+Language=Chinese
+Operation unavailable
+.
+Language=Taiwanese
+Operation unavailable
+.
+
+MessageId=0x01E4
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_SYNTAX
+Language=English
+Invalid syntax
+.
+Language=Russian
+Invalid syntax
+.
+Language=Polish
+Invalid syntax
+.
+Language=Romanian
+Invalid syntax
+.
+Language=Japanese
+Invalid syntax
+.
+Language=Chinese
+Invalid syntax
+.
+Language=Taiwanese
+Invalid syntax
+.
+
+MessageId=0x01E5
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_NOOBJECT
+Language=English
+No object for moniker
+.
+Language=Russian
+No object for moniker
+.
+Language=Polish
+No object for moniker
+.
+Language=Romanian
+No object for moniker
+.
+Language=Japanese
+No object for moniker
+.
+Language=Chinese
+No object for moniker
+.
+Language=Taiwanese
+No object for moniker
+.
+
+MessageId=0x01E6
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_INVALIDEXTENSION
+Language=English
+Bad extension for file
+.
+Language=Russian
+Bad extension for file
+.
+Language=Polish
+Bad extension for file
+.
+Language=Romanian
+Bad extension for file
+.
+Language=Japanese
+Bad extension for file
+.
+Language=Chinese
+Bad extension for file
+.
+Language=Taiwanese
+Bad extension for file
+.
+
+MessageId=0x01E7
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_INTERMEDIATEINTERFACENOTSUPPORTED
+Language=English
+Intermediate operation failed
+.
+Language=Russian
+Intermediate operation failed
+.
+Language=Polish
+Intermediate operation failed
+.
+Language=Romanian
+Intermediate operation failed
+.
+Language=Japanese
+Intermediate operation failed
+.
+Language=Chinese
+Intermediate operation failed
+.
+Language=Taiwanese
+Intermediate operation failed
+.
+
+MessageId=0x01E8
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_NOTBINDABLE
+Language=English
+Moniker is not bindable
+.
+Language=Russian
+Moniker is not bindable
+.
+Language=Polish
+Moniker is not bindable
+.
+Language=Romanian
+Moniker is not bindable
+.
+Language=Japanese
+Moniker is not bindable
+.
+Language=Chinese
+Moniker is not bindable
+.
+Language=Taiwanese
+Moniker is not bindable
+.
+
+MessageId=0x01E9
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_NOTBOUND
+Language=English
+Moniker is not bound
+.
+Language=Russian
+Moniker is not bound
+.
+Language=Polish
+Moniker is not bound
+.
+Language=Romanian
+Moniker is not bound
+.
+Language=Japanese
+Moniker is not bound
+.
+Language=Chinese
+Moniker is not bound
+.
+Language=Taiwanese
+Moniker is not bound
+.
+
+MessageId=0x01EA
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_CANTOPENFILE
+Language=English
+Moniker cannot open file
+.
+Language=Russian
+Moniker cannot open file
+.
+Language=Polish
+Moniker cannot open file
+.
+Language=Romanian
+Moniker cannot open file
+.
+Language=Japanese
+Moniker cannot open file
+.
+Language=Chinese
+Moniker cannot open file
+.
+Language=Taiwanese
+Moniker cannot open file
+.
+
+MessageId=0x01EB
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_MUSTBOTHERUSER
+Language=English
+User input required for operation to succeed
+.
+Language=Russian
+User input required for operation to succeed
+.
+Language=Polish
+User input required for operation to succeed
+.
+Language=Romanian
+User input required for operation to succeed
+.
+Language=Japanese
+User input required for operation to succeed
+.
+Language=Chinese
+User input required for operation to succeed
+.
+Language=Taiwanese
+User input required for operation to succeed
+.
+
+MessageId=0x01EC
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_NOINVERSE
+Language=English
+Moniker class has no inverse
+.
+Language=Russian
+Moniker class has no inverse
+.
+Language=Polish
+Moniker class has no inverse
+.
+Language=Romanian
+Moniker class has no inverse
+.
+Language=Japanese
+Moniker class has no inverse
+.
+Language=Chinese
+Moniker class has no inverse
+.
+Language=Taiwanese
+Moniker class has no inverse
+.
+
+MessageId=0x01ED
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_NOSTORAGE
+Language=English
+Moniker does not refer to storage
+.
+Language=Russian
+Moniker does not refer to storage
+.
+Language=Polish
+Moniker does not refer to storage
+.
+Language=Romanian
+Moniker does not refer to storage
+.
+Language=Japanese
+Moniker does not refer to storage
+.
+Language=Chinese
+Moniker does not refer to storage
+.
+Language=Taiwanese
+Moniker does not refer to storage
+.
+
+MessageId=0x01EE
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_NOPREFIX
+Language=English
+No common prefix
+.
+Language=Russian
+No common prefix
+.
+Language=Polish
+No common prefix
+.
+Language=Romanian
+No common prefix
+.
+Language=Japanese
+No common prefix
+.
+Language=Chinese
+No common prefix
+.
+Language=Taiwanese
+No common prefix
+.
+
+MessageId=0x01EF
+Severity=Warning
+Facility=ITF
+SymbolicName=MK_E_ENUMERATION_FAILED
+Language=English
+Moniker could not be enumerated
+.
+Language=Russian
+Moniker could not be enumerated
+.
+Language=Polish
+Moniker could not be enumerated
+.
+Language=Romanian
+Moniker could not be enumerated
+.
+Language=Japanese
+Moniker could not be enumerated
+.
+Language=Chinese
+Moniker could not be enumerated
+.
+Language=Taiwanese
+Moniker could not be enumerated
+.
+
+MessageId=0x01F0
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_NOTINITIALIZED
+Language=English
+CoInitialize has not been called.
+.
+Language=Russian
+CoInitialize has not been called.
+.
+Language=Polish
+CoInitialize has not been called.
+.
+Language=Romanian
+CoInitialize has not been called.
+.
+Language=Japanese
+CoInitialize has not been called.
+.
+Language=Chinese
+CoInitialize has not been called.
+.
+Language=Taiwanese
+CoInitialize has not been called.
+.
+
+MessageId=0x01F1
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_ALREADYINITIALIZED
+Language=English
+CoInitialize has already been called.
+.
+Language=Russian
+CoInitialize has already been called.
+.
+Language=Polish
+CoInitialize has already been called.
+.
+Language=Romanian
+CoInitialize has already been called.
+.
+Language=Japanese
+CoInitialize has already been called.
+.
+Language=Chinese
+CoInitialize has already been called.
+.
+Language=Taiwanese
+CoInitialize has already been called.
+.
+
+MessageId=0x01F2
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_CANTDETERMINECLASS
+Language=English
+Class of object cannot be determined
+.
+Language=Russian
+Class of object cannot be determined
+.
+Language=Polish
+Class of object cannot be determined
+.
+Language=Romanian
+Class of object cannot be determined
+.
+Language=Japanese
+Class of object cannot be determined
+.
+Language=Chinese
+Class of object cannot be determined
+.
+Language=Taiwanese
+Class of object cannot be determined
+.
+
+MessageId=0x01F3
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_CLASSSTRING
+Language=English
+Invalid class string
+.
+Language=Russian
+Invalid class string
+.
+Language=Polish
+Invalid class string
+.
+Language=Romanian
+Invalid class string
+.
+Language=Japanese
+Invalid class string
+.
+Language=Chinese
+Invalid class string
+.
+Language=Taiwanese
+Invalid class string
+.
+
+MessageId=0x01F4
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_IIDSTRING
+Language=English
+Invalid interface string
+.
+Language=Russian
+Invalid interface string
+.
+Language=Polish
+Invalid interface string
+.
+Language=Romanian
+Invalid interface string
+.
+Language=Japanese
+Invalid interface string
+.
+Language=Chinese
+Invalid interface string
+.
+Language=Taiwanese
+Invalid interface string
+.
+
+MessageId=0x01F5
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_APPNOTFOUND
+Language=English
+Application not found
+.
+Language=Russian
+Application not found
+.
+Language=Polish
+Application not found
+.
+Language=Romanian
+Application not found
+.
+Language=Japanese
+Application not found
+.
+Language=Chinese
+Application not found
+.
+Language=Taiwanese
+Application not found
+.
+
+MessageId=0x01F6
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_APPSINGLEUSE
+Language=English
+Application cannot be run more than once
+.
+Language=Russian
+Application cannot be run more than once
+.
+Language=Polish
+Application cannot be run more than once
+.
+Language=Romanian
+Application cannot be run more than once
+.
+Language=Japanese
+Application cannot be run more than once
+.
+Language=Chinese
+Application cannot be run more than once
+.
+Language=Taiwanese
+Application cannot be run more than once
+.
+
+MessageId=0x01F7
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_ERRORINAPP
+Language=English
+Some error in application program
+.
+Language=Russian
+Some error in application program
+.
+Language=Polish
+Some error in application program
+.
+Language=Romanian
+Some error in application program
+.
+Language=Japanese
+Some error in application program
+.
+Language=Chinese
+Some error in application program
+.
+Language=Taiwanese
+Some error in application program
+.
+
+MessageId=0x01F8
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_DLLNOTFOUND
+Language=English
+DLL for class not found
+.
+Language=Russian
+DLL for class not found
+.
+Language=Polish
+DLL for class not found
+.
+Language=Romanian
+DLL for class not found
+.
+Language=Japanese
+DLL for class not found
+.
+Language=Chinese
+DLL for class not found
+.
+Language=Taiwanese
+DLL for class not found
+.
+
+MessageId=0x01F9
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_ERRORINDLL
+Language=English
+Error in the DLL
+.
+Language=Russian
+Error in the DLL
+.
+Language=Polish
+Error in the DLL
+.
+Language=Romanian
+Error in the DLL
+.
+Language=Japanese
+Error in the DLL
+.
+Language=Chinese
+Error in the DLL
+.
+Language=Taiwanese
+Error in the DLL
+.
+
+MessageId=0x01FA
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_WRONGOSFORAPP
+Language=English
+Wrong OS or OS version for application
+.
+Language=Russian
+Wrong OS or OS version for application
+.
+Language=Polish
+Wrong OS or OS version for application
+.
+Language=Romanian
+Wrong OS or OS version for application
+.
+Language=Japanese
+Wrong OS or OS version for application
+.
+Language=Chinese
+Wrong OS or OS version for application
+.
+Language=Taiwanese
+Wrong OS or OS version for application
+.
+
+MessageId=0x01FB
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_OBJNOTREG
+Language=English
+Object is not registered
+.
+Language=Russian
+Object is not registered
+.
+Language=Polish
+Object is not registered
+.
+Language=Romanian
+Object is not registered
+.
+Language=Japanese
+Object is not registered
+.
+Language=Chinese
+Object is not registered
+.
+Language=Taiwanese
+Object is not registered
+.
+
+MessageId=0x01FC
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_OBJISREG
+Language=English
+Object is already registered
+.
+Language=Russian
+Object is already registered
+.
+Language=Polish
+Object is already registered
+.
+Language=Romanian
+Object is already registered
+.
+Language=Japanese
+Object is already registered
+.
+Language=Chinese
+Object is already registered
+.
+Language=Taiwanese
+Object is already registered
+.
+
+MessageId=0x01FD
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_OBJNOTCONNECTED
+Language=English
+Object is not connected to server
+.
+Language=Russian
+Object is not connected to server
+.
+Language=Polish
+Object is not connected to server
+.
+Language=Romanian
+Object is not connected to server
+.
+Language=Japanese
+Object is not connected to server
+.
+Language=Chinese
+Object is not connected to server
+.
+Language=Taiwanese
+Object is not connected to server
+.
+
+MessageId=0x01FE
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_APPDIDNTREG
+Language=English
+Application was launched but it didn't register a class factory
+.
+Language=Russian
+Application was launched but it didn't register a class factory
+.
+Language=Polish
+Application was launched but it didn't register a class factory
+.
+Language=Romanian
+Application was launched but it didn't register a class factory
+.
+Language=Japanese
+Application was launched but it didn't register a class factory
+.
+Language=Chinese
+Application was launched but it didn't register a class factory
+.
+Language=Taiwanese
+Application was launched but it didn't register a class factory
+.
+
+MessageId=0x01FF
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_RELEASED
+Language=English
+Object has been released
+.
+Language=Russian
+Object has been released
+.
+Language=Polish
+Object has been released
+.
+Language=Romanian
+Object has been released
+.
+Language=Japanese
+Object has been released
+.
+Language=Chinese
+Object has been released
+.
+Language=Taiwanese
+Object has been released
+.
+
+MessageId=0x0201
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_ALL_SUBSCRIBERS_FAILED
+Language=English
+An event was unable to invoke any of the subscribers
+.
+Language=Russian
+An event was unable to invoke any of the subscribers
+.
+Language=Polish
+An event was unable to invoke any of the subscribers
+.
+Language=Romanian
+An event was unable to invoke any of the subscribers
+.
+Language=Japanese
+An event was unable to invoke any of the subscribers
+.
+Language=Chinese
+An event was unable to invoke any of the subscribers
+.
+Language=Taiwanese
+An event was unable to invoke any of the subscribers
+.
+
+MessageId=0x0203
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_QUERYSYNTAX
+Language=English
+A syntax error occurred trying to evaluate a query string
+.
+Language=Russian
+A syntax error occurred trying to evaluate a query string
+.
+Language=Polish
+A syntax error occurred trying to evaluate a query string
+.
+Language=Romanian
+A syntax error occurred trying to evaluate a query string
+.
+Language=Japanese
+A syntax error occurred trying to evaluate a query string
+.
+Language=Chinese
+A syntax error occurred trying to evaluate a query string
+.
+Language=Taiwanese
+A syntax error occurred trying to evaluate a query string
+.
+
+MessageId=0x0204
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_QUERYFIELD
+Language=English
+An invalid field name was used in a query string
+.
+Language=Russian
+An invalid field name was used in a query string
+.
+Language=Polish
+An invalid field name was used in a query string
+.
+Language=Romanian
+An invalid field name was used in a query string
+.
+Language=Japanese
+An invalid field name was used in a query string
+.
+Language=Chinese
+An invalid field name was used in a query string
+.
+Language=Taiwanese
+An invalid field name was used in a query string
+.
+
+MessageId=0x0205
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_INTERNALEXCEPTION
+Language=English
+An unexpected exception was raised
+.
+Language=Russian
+An unexpected exception was raised
+.
+Language=Polish
+An unexpected exception was raised
+.
+Language=Romanian
+An unexpected exception was raised
+.
+Language=Japanese
+An unexpected exception was raised
+.
+Language=Chinese
+An unexpected exception was raised
+.
+Language=Taiwanese
+An unexpected exception was raised
+.
+
+MessageId=0x0206
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_INTERNALERROR
+Language=English
+An unexpected internal error was detected
+.
+Language=Russian
+An unexpected internal error was detected
+.
+Language=Polish
+An unexpected internal error was detected
+.
+Language=Romanian
+An unexpected internal error was detected
+.
+Language=Japanese
+An unexpected internal error was detected
+.
+Language=Chinese
+An unexpected internal error was detected
+.
+Language=Taiwanese
+An unexpected internal error was detected
+.
+
+MessageId=0x0207
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_INVALID_PER_USER_SID
+Language=English
+The owner SID on a per-user subscription doesn't exist
+.
+Language=Russian
+The owner SID on a per-user subscription doesn't exist
+.
+Language=Polish
+The owner SID on a per-user subscription doesn't exist
+.
+Language=Romanian
+The owner SID on a per-user subscription doesn't exist
+.
+Language=Japanese
+The owner SID on a per-user subscription doesn't exist
+.
+Language=Chinese
+The owner SID on a per-user subscription doesn't exist
+.
+Language=Taiwanese
+The owner SID on a per-user subscription doesn't exist
+.
+
+MessageId=0x0208
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_USER_EXCEPTION
+Language=English
+A user-supplied component or subscriber raised an exception
+.
+Language=Russian
+A user-supplied component or subscriber raised an exception
+.
+Language=Polish
+A user-supplied component or subscriber raised an exception
+.
+Language=Romanian
+A user-supplied component or subscriber raised an exception
+.
+Language=Japanese
+A user-supplied component or subscriber raised an exception
+.
+Language=Chinese
+A user-supplied component or subscriber raised an exception
+.
+Language=Taiwanese
+A user-supplied component or subscriber raised an exception
+.
+
+MessageId=0x0209
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_TOO_MANY_METHODS
+Language=English
+An interface has too many methods to fire events from
+.
+Language=Russian
+An interface has too many methods to fire events from
+.
+Language=Polish
+An interface has too many methods to fire events from
+.
+Language=Romanian
+An interface has too many methods to fire events from
+.
+Language=Japanese
+An interface has too many methods to fire events from
+.
+Language=Chinese
+An interface has too many methods to fire events from
+.
+Language=Taiwanese
+An interface has too many methods to fire events from
+.
+
+MessageId=0x020A
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_MISSING_EVENTCLASS
+Language=English
+A subscription cannot be stored unless its event class already exists
+.
+Language=Russian
+A subscription cannot be stored unless its event class already exists
+.
+Language=Polish
+A subscription cannot be stored unless its event class already exists
+.
+Language=Romanian
+A subscription cannot be stored unless its event class already exists
+.
+Language=Japanese
+A subscription cannot be stored unless its event class already exists
+.
+Language=Chinese
+A subscription cannot be stored unless its event class already exists
+.
+Language=Taiwanese
+A subscription cannot be stored unless its event class already exists
+.
+
+MessageId=0x020B
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_NOT_ALL_REMOVED
+Language=English
+Not all the objects requested could be removed
+.
+Language=Russian
+Not all the objects requested could be removed
+.
+Language=Polish
+Not all the objects requested could be removed
+.
+Language=Romanian
+Not all the objects requested could be removed
+.
+Language=Japanese
+Not all the objects requested could be removed
+.
+Language=Chinese
+Not all the objects requested could be removed
+.
+Language=Taiwanese
+Not all the objects requested could be removed
+.
+
+MessageId=0x020C
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_COMPLUS_NOT_INSTALLED
+Language=English
+COM+ is required for this operation, but is not installed
+.
+Language=Russian
+COM+ is required for this operation, but is not installed
+.
+Language=Polish
+COM+ is required for this operation, but is not installed
+.
+Language=Romanian
+COM+ is required for this operation, but is not installed
+.
+Language=Japanese
+COM+ is required for this operation, but is not installed
+.
+Language=Chinese
+COM+ is required for this operation, but is not installed
+.
+Language=Taiwanese
+COM+ is required for this operation, but is not installed
+.
+
+MessageId=0x020D
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_CANT_MODIFY_OR_DELETE_UNCONFIGURED_OBJECT
+Language=English
+Cannot modify or delete an object that was not added using the COM+ Admin SDK
+.
+Language=Russian
+Cannot modify or delete an object that was not added using the COM+ Admin SDK
+.
+Language=Polish
+Cannot modify or delete an object that was not added using the COM+ Admin SDK
+.
+Language=Romanian
+Cannot modify or delete an object that was not added using the COM+ Admin SDK
+.
+Language=Japanese
+Cannot modify or delete an object that was not added using the COM+ Admin SDK
+.
+Language=Chinese
+Cannot modify or delete an object that was not added using the COM+ Admin SDK
+.
+Language=Taiwanese
+Cannot modify or delete an object that was not added using the COM+ Admin SDK
+.
+
+MessageId=0x020E
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_CANT_MODIFY_OR_DELETE_CONFIGURED_OBJECT
+Language=English
+Cannot modify or delete an object that was added using the COM+ Admin SDK
+.
+Language=Russian
+Cannot modify or delete an object that was added using the COM+ Admin SDK
+.
+Language=Polish
+Cannot modify or delete an object that was added using the COM+ Admin SDK
+.
+Language=Romanian
+Cannot modify or delete an object that was added using the COM+ Admin SDK
+.
+Language=Japanese
+Cannot modify or delete an object that was added using the COM+ Admin SDK
+.
+Language=Chinese
+Cannot modify or delete an object that was added using the COM+ Admin SDK
+.
+Language=Taiwanese
+Cannot modify or delete an object that was added using the COM+ Admin SDK
+.
+
+MessageId=0x020F
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_INVALID_EVENT_CLASS_PARTITION
+Language=English
+The event class for this subscription is in an invalid partition
+.
+Language=Russian
+The event class for this subscription is in an invalid partition
+.
+Language=Polish
+The event class for this subscription is in an invalid partition
+.
+Language=Romanian
+The event class for this subscription is in an invalid partition
+.
+Language=Japanese
+The event class for this subscription is in an invalid partition
+.
+Language=Chinese
+The event class for this subscription is in an invalid partition
+.
+Language=Taiwanese
+The event class for this subscription is in an invalid partition
+.
+
+MessageId=0x0210
+Severity=Warning
+Facility=ITF
+SymbolicName=EVENT_E_PER_USER_SID_NOT_LOGGED_ON
+Language=English
+The owner of the PerUser subscription is not logged on to the system specified
+.
+Language=Russian
+The owner of the PerUser subscription is not logged on to the system specified
+.
+Language=Polish
+The owner of the PerUser subscription is not logged on to the system specified
+.
+Language=Romanian
+The owner of the PerUser subscription is not logged on to the system specified
+.
+Language=Japanese
+The owner of the PerUser subscription is not logged on to the system specified
+.
+Language=Chinese
+The owner of the PerUser subscription is not logged on to the system specified
+.
+Language=Taiwanese
+The owner of the PerUser subscription is not logged on to the system specified
+.
+
+MessageId=0x0212
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_NO_DEFAULT_TABLET
+Language=English
+TabletPC inking error code. No default tablet
+.
+Language=Russian
+TabletPC inking error code. No default tablet
+.
+Language=Polish
+TabletPC inking error code. No default tablet
+.
+Language=Romanian
+TabletPC inking error code. No default tablet
+.
+Language=Japanese
+TabletPC inking error code. No default tablet
+.
+Language=Chinese
+TabletPC inking error code. No default tablet
+.
+Language=Taiwanese
+TabletPC inking error code. No default tablet
+.
+
+MessageId=0x0219
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_INVALID_INPUT_RECT
+Language=English
+TabletPC inking error code. An invalid input rectangle was specified
+.
+Language=Russian
+TabletPC inking error code. An invalid input rectangle was specified
+.
+Language=Polish
+TabletPC inking error code. An invalid input rectangle was specified
+.
+Language=Romanian
+TabletPC inking error code. An invalid input rectangle was specified
+.
+Language=Japanese
+TabletPC inking error code. An invalid input rectangle was specified
+.
+Language=Chinese
+TabletPC inking error code. An invalid input rectangle was specified
+.
+Language=Taiwanese
+TabletPC inking error code. An invalid input rectangle was specified
+.
+
+MessageId=0x021B
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_UNKNOWN_PROPERTY
+Language=English
+TabletPC inking error code. Unknown property specified
+.
+Language=Russian
+TabletPC inking error code. Unknown property specified
+.
+Language=Polish
+TabletPC inking error code. Unknown property specified
+.
+Language=Romanian
+TabletPC inking error code. Unknown property specified
+.
+Language=Japanese
+TabletPC inking error code. Unknown property specified
+.
+Language=Chinese
+TabletPC inking error code. Unknown property specified
+.
+Language=Taiwanese
+TabletPC inking error code. Unknown property specified
+.
+
+MessageId=0x0222
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_INVALID_STROKE
+Language=English
+TabletPC inking error code. The stroke object was deleted
+.
+Language=Russian
+TabletPC inking error code. The stroke object was deleted
+.
+Language=Polish
+TabletPC inking error code. The stroke object was deleted
+.
+Language=Romanian
+TabletPC inking error code. The stroke object was deleted
+.
+Language=Japanese
+TabletPC inking error code. The stroke object was deleted
+.
+Language=Chinese
+TabletPC inking error code. The stroke object was deleted
+.
+Language=Taiwanese
+TabletPC inking error code. The stroke object was deleted
+.
+
+MessageId=0x0223
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_INITIALIZE_FAIL
+Language=English
+TabletPC inking error code. Initialization failure
+.
+Language=Russian
+TabletPC inking error code. Initialization failure
+.
+Language=Polish
+TabletPC inking error code. Initialization failure
+.
+Language=Romanian
+TabletPC inking error code. Initialization failure
+.
+Language=Japanese
+TabletPC inking error code. Initialization failure
+.
+Language=Chinese
+TabletPC inking error code. Initialization failure
+.
+Language=Taiwanese
+TabletPC inking error code. Initialization failure
+.
+
+MessageId=0x0232
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_NOT_RELEVANT
+Language=English
+TabletPC inking error code. The data required for the operation was not supplied
+.
+Language=Russian
+TabletPC inking error code. The data required for the operation was not supplied
+.
+Language=Polish
+TabletPC inking error code. The data required for the operation was not supplied
+.
+Language=Romanian
+TabletPC inking error code. The data required for the operation was not supplied
+.
+Language=Japanese
+TabletPC inking error code. The data required for the operation was not supplied
+.
+Language=Chinese
+TabletPC inking error code. The data required for the operation was not supplied
+.
+Language=Taiwanese
+TabletPC inking error code. The data required for the operation was not supplied
+.
+
+MessageId=0x0233
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_INVALID_PACKET_DESCRIPTION
+Language=English
+TabletPC inking error code. Invalid packet description
+.
+Language=Russian
+TabletPC inking error code. Invalid packet description
+.
+Language=Polish
+TabletPC inking error code. Invalid packet description
+.
+Language=Romanian
+TabletPC inking error code. Invalid packet description
+.
+Language=Japanese
+TabletPC inking error code. Invalid packet description
+.
+Language=Chinese
+TabletPC inking error code. Invalid packet description
+.
+Language=Taiwanese
+TabletPC inking error code. Invalid packet description
+.
+
+MessageId=0x0235
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_RECOGNIZER_NOT_REGISTERED
+Language=English
+TabletPC inking error code. There are no handwriting recognizers registered
+.
+Language=Russian
+TabletPC inking error code. There are no handwriting recognizers registered
+.
+Language=Polish
+TabletPC inking error code. There are no handwriting recognizers registered
+.
+Language=Romanian
+TabletPC inking error code. There are no handwriting recognizers registered
+.
+Language=Japanese
+TabletPC inking error code. There are no handwriting recognizers registered
+.
+Language=Chinese
+TabletPC inking error code. There are no handwriting recognizers registered
+.
+Language=Taiwanese
+TabletPC inking error code. There are no handwriting recognizers registered
+.
+
+MessageId=0x0236
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_INVALID_RIGHTS
+Language=English
+TabletPC inking error code. User does not have the necessary rights to read recognizer information
+.
+Language=Russian
+TabletPC inking error code. User does not have the necessary rights to read recognizer information
+.
+Language=Polish
+TabletPC inking error code. User does not have the necessary rights to read recognizer information
+.
+Language=Romanian
+TabletPC inking error code. User does not have the necessary rights to read recognizer information
+.
+Language=Japanese
+TabletPC inking error code. User does not have the necessary rights to read recognizer information
+.
+Language=Chinese
+TabletPC inking error code. User does not have the necessary rights to read recognizer information
+.
+Language=Taiwanese
+TabletPC inking error code. User does not have the necessary rights to read recognizer information
+.
+
+MessageId=0x0237
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_OUT_OF_ORDER_CALL
+Language=English
+TabletPC inking error code. API calls were made in an incorrect order
+.
+Language=Russian
+TabletPC inking error code. API calls were made in an incorrect order
+.
+Language=Polish
+TabletPC inking error code. API calls were made in an incorrect order
+.
+Language=Romanian
+TabletPC inking error code. API calls were made in an incorrect order
+.
+Language=Japanese
+TabletPC inking error code. API calls were made in an incorrect order
+.
+Language=Chinese
+TabletPC inking error code. API calls were made in an incorrect order
+.
+Language=Taiwanese
+TabletPC inking error code. API calls were made in an incorrect order
+.
+
+MessageId=0x0238
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_QUEUE_FULL
+Language=English
+TabletPC inking error code. Queue is full
+.
+Language=Russian
+TabletPC inking error code. Queue is full
+.
+Language=Polish
+TabletPC inking error code. Queue is full
+.
+Language=Romanian
+TabletPC inking error code. Queue is full
+.
+Language=Japanese
+TabletPC inking error code. Queue is full
+.
+Language=Chinese
+TabletPC inking error code. Queue is full
+.
+Language=Taiwanese
+TabletPC inking error code. Queue is full
+.
+
+MessageId=0x0239
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_INVALID_CONFIGURATION
+Language=English
+TabletPC inking error code. RtpEnabled called multiple times
+.
+Language=Russian
+TabletPC inking error code. RtpEnabled called multiple times
+.
+Language=Polish
+TabletPC inking error code. RtpEnabled called multiple times
+.
+Language=Romanian
+TabletPC inking error code. RtpEnabled called multiple times
+.
+Language=Japanese
+TabletPC inking error code. RtpEnabled called multiple times
+.
+Language=Chinese
+TabletPC inking error code. RtpEnabled called multiple times
+.
+Language=Taiwanese
+TabletPC inking error code. RtpEnabled called multiple times
+.
+
+MessageId=0x023A
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_INVALID_DATA_FROM_RECOGNIZER
+Language=English
+TabletPC inking error code. A recognizer returned invalid data
+.
+Language=Russian
+TabletPC inking error code. A recognizer returned invalid data
+.
+Language=Polish
+TabletPC inking error code. A recognizer returned invalid data
+.
+Language=Romanian
+TabletPC inking error code. A recognizer returned invalid data
+.
+Language=Japanese
+TabletPC inking error code. A recognizer returned invalid data
+.
+Language=Chinese
+TabletPC inking error code. A recognizer returned invalid data
+.
+Language=Taiwanese
+TabletPC inking error code. A recognizer returned invalid data
+.
+
+MessageId=0x0241
+Severity=Warning
+Facility=ITF
+SymbolicName=TPC_E_INVALID_PROPERTY
+Language=English
+TabletPC inking error code. The property was not found, or supported by the recognizer
+.
+Language=Russian
+TabletPC inking error code. The property was not found, or supported by the recognizer
+.
+Language=Polish
+TabletPC inking error code. The property was not found, or supported by the recognizer
+.
+Language=Romanian
+TabletPC inking error code. The property was not found, or supported by the recognizer
+.
+Language=Japanese
+TabletPC inking error code. The property was not found, or supported by the recognizer
+.
+Language=Chinese
+TabletPC inking error code. The property was not found, or supported by the recognizer
+.
+Language=Taiwanese
+TabletPC inking error code. The property was not found, or supported by the recognizer
+.
+
+MessageId=0x1309
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_TRIGGER_NOT_FOUND
+Language=English
+Trigger not found.
+.
+Language=Russian
+Trigger not found.
+.
+Language=Polish
+Trigger not found.
+.
+Language=Romanian
+Trigger not found.
+.
+Language=Japanese
+Trigger not found.
+.
+Language=Chinese
+Trigger not found.
+.
+Language=Taiwanese
+Trigger not found.
+.
+
+MessageId=0x130A
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_TASK_NOT_READY
+Language=English
+One or more of the properties that are needed to run this task have not been set.
+.
+Language=Russian
+One or more of the properties that are needed to run this task have not been set.
+.
+Language=Polish
+One or more of the properties that are needed to run this task have not been set.
+.
+Language=Romanian
+One or more of the properties that are needed to run this task have not been set.
+.
+Language=Japanese
+One or more of the properties that are needed to run this task have not been set.
+.
+Language=Chinese
+One or more of the properties that are needed to run this task have not been set.
+.
+Language=Taiwanese
+One or more of the properties that are needed to run this task have not been set.
+.
+
+MessageId=0x130B
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_TASK_NOT_RUNNING
+Language=English
+There is no running instance of the task.
+.
+Language=Russian
+There is no running instance of the task.
+.
+Language=Polish
+There is no running instance of the task.
+.
+Language=Romanian
+There is no running instance of the task.
+.
+Language=Japanese
+There is no running instance of the task.
+.
+Language=Chinese
+There is no running instance of the task.
+.
+Language=Taiwanese
+There is no running instance of the task.
+.
+
+MessageId=0x130C
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_SERVICE_NOT_INSTALLED
+Language=English
+The Task Scheduler Service is not installed on this computer.
+.
+Language=Russian
+The Task Scheduler Service is not installed on this computer.
+.
+Language=Polish
+The Task Scheduler Service is not installed on this computer.
+.
+Language=Romanian
+The Task Scheduler Service is not installed on this computer.
+.
+Language=Japanese
+The Task Scheduler Service is not installed on this computer.
+.
+Language=Chinese
+The Task Scheduler Service is not installed on this computer.
+.
+Language=Taiwanese
+The Task Scheduler Service is not installed on this computer.
+.
+
+MessageId=0x130D
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_CANNOT_OPEN_TASK
+Language=English
+The task object could not be opened.
+.
+Language=Russian
+The task object could not be opened.
+.
+Language=Polish
+The task object could not be opened.
+.
+Language=Romanian
+The task object could not be opened.
+.
+Language=Japanese
+The task object could not be opened.
+.
+Language=Chinese
+The task object could not be opened.
+.
+Language=Taiwanese
+The task object could not be opened.
+.
+
+MessageId=0x130E
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_INVALID_TASK
+Language=English
+The object is either an invalid task object or is not a task object.
+.
+Language=Russian
+The object is either an invalid task object or is not a task object.
+.
+Language=Polish
+The object is either an invalid task object or is not a task object.
+.
+Language=Romanian
+The object is either an invalid task object or is not a task object.
+.
+Language=Japanese
+The object is either an invalid task object or is not a task object.
+.
+Language=Chinese
+The object is either an invalid task object or is not a task object.
+.
+Language=Taiwanese
+The object is either an invalid task object or is not a task object.
+.
+
+MessageId=0x130F
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_ACCOUNT_INFORMATION_NOT_SET
+Language=English
+No account information could be found in the Task Scheduler security database for the task indicated.
+.
+Language=Russian
+No account information could be found in the Task Scheduler security database for the task indicated.
+.
+Language=Polish
+No account information could be found in the Task Scheduler security database for the task indicated.
+.
+Language=Romanian
+No account information could be found in the Task Scheduler security database for the task indicated.
+.
+Language=Japanese
+No account information could be found in the Task Scheduler security database for the task indicated.
+.
+Language=Chinese
+No account information could be found in the Task Scheduler security database for the task indicated.
+.
+Language=Taiwanese
+No account information could be found in the Task Scheduler security database for the task indicated.
+.
+
+MessageId=0x1310
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_ACCOUNT_NAME_NOT_FOUND
+Language=English
+Unable to establish existence of the account specified.
+.
+Language=Russian
+Unable to establish existence of the account specified.
+.
+Language=Polish
+Unable to establish existence of the account specified.
+.
+Language=Romanian
+Unable to establish existence of the account specified.
+.
+Language=Japanese
+Unable to establish existence of the account specified.
+.
+Language=Chinese
+Unable to establish existence of the account specified.
+.
+Language=Taiwanese
+Unable to establish existence of the account specified.
+.
+
+MessageId=0x1311
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_ACCOUNT_DBASE_CORRUPT
+Language=English
+Corruption was detected in the Task Scheduler security database; the database has been reset.
+.
+Language=Russian
+Corruption was detected in the Task Scheduler security database; the database has been reset.
+.
+Language=Polish
+Corruption was detected in the Task Scheduler security database; the database has been reset.
+.
+Language=Romanian
+Corruption was detected in the Task Scheduler security database; the database has been reset.
+.
+Language=Japanese
+Corruption was detected in the Task Scheduler security database; the database has been reset.
+.
+Language=Chinese
+Corruption was detected in the Task Scheduler security database; the database has been reset.
+.
+Language=Taiwanese
+Corruption was detected in the Task Scheduler security database; the database has been reset.
+.
+
+MessageId=0x1312
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_NO_SECURITY_SERVICES
+Language=English
+Task Scheduler security services are available only on Windows NT.
+.
+Language=Russian
+Task Scheduler security services are available only on Windows NT.
+.
+Language=Polish
+Task Scheduler security services are available only on Windows NT.
+.
+Language=Romanian
+Task Scheduler security services are available only on Windows NT.
+.
+Language=Japanese
+Task Scheduler security services are available only on Windows NT.
+.
+Language=Chinese
+Task Scheduler security services are available only on Windows NT.
+.
+Language=Taiwanese
+Task Scheduler security services are available only on Windows NT.
+.
+
+MessageId=0x1313
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_UNKNOWN_OBJECT_VERSION
+Language=English
+The task object version is either unsupported or invalid.
+.
+Language=Russian
+The task object version is either unsupported or invalid.
+.
+Language=Polish
+The task object version is either unsupported or invalid.
+.
+Language=Romanian
+The task object version is either unsupported or invalid.
+.
+Language=Japanese
+The task object version is either unsupported or invalid.
+.
+Language=Chinese
+The task object version is either unsupported or invalid.
+.
+Language=Taiwanese
+The task object version is either unsupported or invalid.
+.
+
+MessageId=0x1314
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_UNSUPPORTED_ACCOUNT_OPTION
+Language=English
+The task has been configured with an unsupported combination of account settings and run time options.
+.
+Language=Russian
+The task has been configured with an unsupported combination of account settings and run time options.
+.
+Language=Polish
+The task has been configured with an unsupported combination of account settings and run time options.
+.
+Language=Romanian
+The task has been configured with an unsupported combination of account settings and run time options.
+.
+Language=Japanese
+The task has been configured with an unsupported combination of account settings and run time options.
+.
+Language=Chinese
+The task has been configured with an unsupported combination of account settings and run time options.
+.
+Language=Taiwanese
+The task has been configured with an unsupported combination of account settings and run time options.
+.
+
+MessageId=0x1315
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_SERVICE_NOT_RUNNING
+Language=English
+The Task Scheduler Service is not running.
+.
+Language=Russian
+The Task Scheduler Service is not running.
+.
+Language=Polish
+The Task Scheduler Service is not running.
+.
+Language=Romanian
+The Task Scheduler Service is not running.
+.
+Language=Japanese
+The Task Scheduler Service is not running.
+.
+Language=Chinese
+The Task Scheduler Service is not running.
+.
+Language=Taiwanese
+The Task Scheduler Service is not running.
+.
+
+MessageId=0x1316
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_UNEXPECTEDNODE
+Language=English
+The task XML contains an unexpected node.
+.
+Language=Russian
+The task XML contains an unexpected node.
+.
+Language=Polish
+The task XML contains an unexpected node.
+.
+Language=Romanian
+The task XML contains an unexpected node.
+.
+Language=Japanese
+The task XML contains an unexpected node.
+.
+Language=Chinese
+The task XML contains an unexpected node.
+.
+Language=Taiwanese
+The task XML contains an unexpected node.
+.
+
+MessageId=0x1317
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_NAMESPACE
+Language=English
+The task XML contains an element or attribute from an unexpected namespace.
+.
+Language=Russian
+The task XML contains an element or attribute from an unexpected namespace.
+.
+Language=Polish
+The task XML contains an element or attribute from an unexpected namespace.
+.
+Language=Romanian
+The task XML contains an element or attribute from an unexpected namespace.
+.
+Language=Japanese
+The task XML contains an element or attribute from an unexpected namespace.
+.
+Language=Chinese
+The task XML contains an element or attribute from an unexpected namespace.
+.
+Language=Taiwanese
+The task XML contains an element or attribute from an unexpected namespace.
+.
+
+MessageId=0x1318
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_INVALIDVALUE
+Language=English
+The task XML contains a value which is incorrectly formatted or out of range.
+.
+Language=Russian
+The task XML contains a value which is incorrectly formatted or out of range.
+.
+Language=Polish
+The task XML contains a value which is incorrectly formatted or out of range.
+.
+Language=Romanian
+The task XML contains a value which is incorrectly formatted or out of range.
+.
+Language=Japanese
+The task XML contains a value which is incorrectly formatted or out of range.
+.
+Language=Chinese
+The task XML contains a value which is incorrectly formatted or out of range.
+.
+Language=Taiwanese
+The task XML contains a value which is incorrectly formatted or out of range.
+.
+
+MessageId=0x1319
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_MISSINGNODE
+Language=English
+The task XML is missing a required element or attribute.
+.
+Language=Russian
+The task XML is missing a required element or attribute.
+.
+Language=Polish
+The task XML is missing a required element or attribute.
+.
+Language=Romanian
+The task XML is missing a required element or attribute.
+.
+Language=Japanese
+The task XML is missing a required element or attribute.
+.
+Language=Chinese
+The task XML is missing a required element or attribute.
+.
+Language=Taiwanese
+The task XML is missing a required element or attribute.
+.
+
+MessageId=0x131A
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_MALFORMEDXML
+Language=English
+The task XML is malformed.
+.
+Language=Russian
+The task XML is malformed.
+.
+Language=Polish
+The task XML is malformed.
+.
+Language=Romanian
+The task XML is malformed.
+.
+Language=Japanese
+The task XML is malformed.
+.
+Language=Chinese
+The task XML is malformed.
+.
+Language=Taiwanese
+The task XML is malformed.
+.
+
+MessageId=0x131D
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_TOO_MANY_NODES
+Language=English
+The task XML contains too many nodes of the same type.
+.
+Language=Russian
+The task XML contains too many nodes of the same type.
+.
+Language=Polish
+The task XML contains too many nodes of the same type.
+.
+Language=Romanian
+The task XML contains too many nodes of the same type.
+.
+Language=Japanese
+The task XML contains too many nodes of the same type.
+.
+Language=Chinese
+The task XML contains too many nodes of the same type.
+.
+Language=Taiwanese
+The task XML contains too many nodes of the same type.
+.
+
+MessageId=0x131E
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_PAST_END_BOUNDARY
+Language=English
+The task cannot be started after the trigger's end boundary.
+.
+Language=Russian
+The task cannot be started after the trigger's end boundary.
+.
+Language=Polish
+The task cannot be started after the trigger's end boundary.
+.
+Language=Romanian
+The task cannot be started after the trigger's end boundary.
+.
+Language=Japanese
+The task cannot be started after the trigger's end boundary.
+.
+Language=Chinese
+The task cannot be started after the trigger's end boundary.
+.
+Language=Taiwanese
+The task cannot be started after the trigger's end boundary.
+.
+
+MessageId=0x131F
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_ALREADY_RUNNING
+Language=English
+An instance of this task is already running.
+.
+Language=Russian
+An instance of this task is already running.
+.
+Language=Polish
+An instance of this task is already running.
+.
+Language=Romanian
+An instance of this task is already running.
+.
+Language=Japanese
+An instance of this task is already running.
+.
+Language=Chinese
+An instance of this task is already running.
+.
+Language=Taiwanese
+An instance of this task is already running.
+.
+
+MessageId=0x1320
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_USER_NOT_LOGGED_ON
+Language=English
+The task will not run because the user is not logged on.
+.
+Language=Russian
+The task will not run because the user is not logged on.
+.
+Language=Polish
+The task will not run because the user is not logged on.
+.
+Language=Romanian
+The task will not run because the user is not logged on.
+.
+Language=Japanese
+The task will not run because the user is not logged on.
+.
+Language=Chinese
+The task will not run because the user is not logged on.
+.
+Language=Taiwanese
+The task will not run because the user is not logged on.
+.
+
+MessageId=0x1321
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_INVALID_TASK_HASH
+Language=English
+The task image is corrupt or has been tampered with.
+.
+Language=Russian
+The task image is corrupt or has been tampered with.
+.
+Language=Polish
+The task image is corrupt or has been tampered with.
+.
+Language=Romanian
+The task image is corrupt or has been tampered with.
+.
+Language=Japanese
+The task image is corrupt or has been tampered with.
+.
+Language=Chinese
+The task image is corrupt or has been tampered with.
+.
+Language=Taiwanese
+The task image is corrupt or has been tampered with.
+.
+
+MessageId=0x1322
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_SERVICE_NOT_AVAILABLE
+Language=English
+The Task Scheduler service is not available.
+.
+Language=Russian
+The Task Scheduler service is not available.
+.
+Language=Polish
+The Task Scheduler service is not available.
+.
+Language=Romanian
+The Task Scheduler service is not available.
+.
+Language=Japanese
+The Task Scheduler service is not available.
+.
+Language=Chinese
+The Task Scheduler service is not available.
+.
+Language=Taiwanese
+The Task Scheduler service is not available.
+.
+
+MessageId=0x1323
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_SERVICE_TOO_BUSY
+Language=English
+The Task Scheduler service is too busy to handle your request. Please try again later.
+.
+Language=Russian
+The Task Scheduler service is too busy to handle your request. Please try again later.
+.
+Language=Polish
+The Task Scheduler service is too busy to handle your request. Please try again later.
+.
+Language=Romanian
+The Task Scheduler service is too busy to handle your request. Please try again later.
+.
+Language=Japanese
+The Task Scheduler service is too busy to handle your request. Please try again later.
+.
+Language=Chinese
+The Task Scheduler service is too busy to handle your request. Please try again later.
+.
+Language=Taiwanese
+The Task Scheduler service is too busy to handle your request. Please try again later.
+.
+
+MessageId=0x1324
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_TASK_ATTEMPTED
+Language=English
+The Task Scheduler service attempted to run the task, but the task did not run due to one of the constraints in the task definition.
+.
+Language=Russian
+The Task Scheduler service attempted to run the task, but the task did not run due to one of the constraints in the task definition.
+.
+Language=Polish
+The Task Scheduler service attempted to run the task, but the task did not run due to one of the constraints in the task definition.
+.
+Language=Romanian
+The Task Scheduler service attempted to run the task, but the task did not run due to one of the constraints in the task definition.
+.
+Language=Japanese
+The Task Scheduler service attempted to run the task, but the task did not run due to one of the constraints in the task definition.
+.
+Language=Chinese
+The Task Scheduler service attempted to run the task, but the task did not run due to one of the constraints in the task definition.
+.
+Language=Taiwanese
+The Task Scheduler service attempted to run the task, but the task did not run due to one of the constraints in the task definition.
+.
+
+MessageId=0x1326
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_TASK_DISABLED
+Language=English
+The task is disabled.
+.
+Language=Russian
+The task is disabled.
+.
+Language=Polish
+The task is disabled.
+.
+Language=Romanian
+The task is disabled.
+.
+Language=Japanese
+The task is disabled.
+.
+Language=Chinese
+The task is disabled.
+.
+Language=Taiwanese
+The task is disabled.
+.
+
+MessageId=0x1327
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_TASK_NOT_V1_COMPAT
+Language=English
+The task has properties that are not compatible with previous versions of Windows.
+.
+Language=Russian
+The task has properties that are not compatible with previous versions of Windows.
+.
+Language=Polish
+The task has properties that are not compatible with previous versions of Windows.
+.
+Language=Romanian
+The task has properties that are not compatible with previous versions of Windows.
+.
+Language=Japanese
+The task has properties that are not compatible with previous versions of Windows.
+.
+Language=Chinese
+The task has properties that are not compatible with previous versions of Windows.
+.
+Language=Taiwanese
+The task has properties that are not compatible with previous versions of Windows.
+.
+
+MessageId=0x1328
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_START_ON_DEMAND
+Language=English
+The task settings do not allow the task to start on demand.
+.
+Language=Russian
+The task settings do not allow the task to start on demand.
+.
+Language=Polish
+The task settings do not allow the task to start on demand.
+.
+Language=Romanian
+The task settings do not allow the task to start on demand.
+.
+Language=Japanese
+The task settings do not allow the task to start on demand.
+.
+Language=Chinese
+The task settings do not allow the task to start on demand.
+.
+Language=Taiwanese
+The task settings do not allow the task to start on demand.
+.
+
+MessageId=0x1329
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_TASK_NOT_UBPM_COMPAT
+Language=English
+The combination of properties that task is using is not compatible with the scheduling engine.
+.
+Language=Russian
+The combination of properties that task is using is not compatible with the scheduling engine.
+.
+Language=Polish
+The combination of properties that task is using is not compatible with the scheduling engine.
+.
+Language=Romanian
+The combination of properties that task is using is not compatible with the scheduling engine.
+.
+Language=Japanese
+The combination of properties that task is using is not compatible with the scheduling engine.
+.
+Language=Chinese
+The combination of properties that task is using is not compatible with the scheduling engine.
+.
+Language=Taiwanese
+The combination of properties that task is using is not compatible with the scheduling engine.
+.
+
+MessageId=0x1330
+Severity=Warning
+Facility=ITF
+SymbolicName=SCHED_E_DEPRECATED_FEATURE_USED
+Language=English
+The task definition uses a deprecated feature.
+.
+Language=Russian
+The task definition uses a deprecated feature.
+.
+Language=Polish
+The task definition uses a deprecated feature.
+.
+Language=Romanian
+The task definition uses a deprecated feature.
+.
+Language=Japanese
+The task definition uses a deprecated feature.
+.
+Language=Chinese
+The task definition uses a deprecated feature.
+.
+Language=Taiwanese
+The task definition uses a deprecated feature.
+.
+
+MessageId=0xD000
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_ALREADYOTHERSINGLEPHASE
+Language=English
+Another single phase resource manager has already been enlisted in this transaction.
+.
+Language=Russian
+Another single phase resource manager has already been enlisted in this transaction.
+.
+Language=Polish
+Another single phase resource manager has already been enlisted in this transaction.
+.
+Language=Romanian
+Another single phase resource manager has already been enlisted in this transaction.
+.
+Language=Japanese
+Another single phase resource manager has already been enlisted in this transaction.
+.
+Language=Chinese
+Another single phase resource manager has already been enlisted in this transaction.
+.
+Language=Taiwanese
+Another single phase resource manager has already been enlisted in this transaction.
+.
+
+MessageId=0xD001
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_CANTRETAIN
+Language=English
+A retaining commit or abort is not supported
+.
+Language=Russian
+A retaining commit or abort is not supported
+.
+Language=Polish
+A retaining commit or abort is not supported
+.
+Language=Romanian
+A retaining commit or abort is not supported
+.
+Language=Japanese
+A retaining commit or abort is not supported
+.
+Language=Chinese
+A retaining commit or abort is not supported
+.
+Language=Taiwanese
+A retaining commit or abort is not supported
+.
+
+MessageId=0xD002
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_COMMITFAILED
+Language=English
+The transaction failed to commit for an unknown reason. The transaction was aborted.
+.
+Language=Russian
+The transaction failed to commit for an unknown reason. The transaction was aborted.
+.
+Language=Polish
+The transaction failed to commit for an unknown reason. The transaction was aborted.
+.
+Language=Romanian
+The transaction failed to commit for an unknown reason. The transaction was aborted.
+.
+Language=Japanese
+The transaction failed to commit for an unknown reason. The transaction was aborted.
+.
+Language=Chinese
+The transaction failed to commit for an unknown reason. The transaction was aborted.
+.
+Language=Taiwanese
+The transaction failed to commit for an unknown reason. The transaction was aborted.
+.
+
+MessageId=0xD003
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_COMMITPREVENTED
+Language=English
+Cannot call commit on this transaction object because the calling application did not initiate the transaction.
+.
+Language=Russian
+Cannot call commit on this transaction object because the calling application did not initiate the transaction.
+.
+Language=Polish
+Cannot call commit on this transaction object because the calling application did not initiate the transaction.
+.
+Language=Romanian
+Cannot call commit on this transaction object because the calling application did not initiate the transaction.
+.
+Language=Japanese
+Cannot call commit on this transaction object because the calling application did not initiate the transaction.
+.
+Language=Chinese
+Cannot call commit on this transaction object because the calling application did not initiate the transaction.
+.
+Language=Taiwanese
+Cannot call commit on this transaction object because the calling application did not initiate the transaction.
+.
+
+MessageId=0xD004
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_HEURISTICABORT
+Language=English
+Instead of committing, the resource heuristically aborted.
+.
+Language=Russian
+Instead of committing, the resource heuristically aborted.
+.
+Language=Polish
+Instead of committing, the resource heuristically aborted.
+.
+Language=Romanian
+Instead of committing, the resource heuristically aborted.
+.
+Language=Japanese
+Instead of committing, the resource heuristically aborted.
+.
+Language=Chinese
+Instead of committing, the resource heuristically aborted.
+.
+Language=Taiwanese
+Instead of committing, the resource heuristically aborted.
+.
+
+MessageId=0xD005
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_HEURISTICCOMMIT
+Language=English
+Instead of aborting, the resource heuristically committed.
+.
+Language=Russian
+Instead of aborting, the resource heuristically committed.
+.
+Language=Polish
+Instead of aborting, the resource heuristically committed.
+.
+Language=Romanian
+Instead of aborting, the resource heuristically committed.
+.
+Language=Japanese
+Instead of aborting, the resource heuristically committed.
+.
+Language=Chinese
+Instead of aborting, the resource heuristically committed.
+.
+Language=Taiwanese
+Instead of aborting, the resource heuristically committed.
+.
+
+MessageId=0xD006
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_HEURISTICDAMAGE
+Language=English
+Some of the states of the resource were committed while others were aborted, likely because of heuristic decisions.
+.
+Language=Russian
+Some of the states of the resource were committed while others were aborted, likely because of heuristic decisions.
+.
+Language=Polish
+Some of the states of the resource were committed while others were aborted, likely because of heuristic decisions.
+.
+Language=Romanian
+Some of the states of the resource were committed while others were aborted, likely because of heuristic decisions.
+.
+Language=Japanese
+Some of the states of the resource were committed while others were aborted, likely because of heuristic decisions.
+.
+Language=Chinese
+Some of the states of the resource were committed while others were aborted, likely because of heuristic decisions.
+.
+Language=Taiwanese
+Some of the states of the resource were committed while others were aborted, likely because of heuristic decisions.
+.
+
+MessageId=0xD007
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_HEURISTICDANGER
+Language=English
+Some of the states of the resource may have been committed while others may have been aborted, likely because of heuristic decisions.
+.
+Language=Russian
+Some of the states of the resource may have been committed while others may have been aborted, likely because of heuristic decisions.
+.
+Language=Polish
+Some of the states of the resource may have been committed while others may have been aborted, likely because of heuristic decisions.
+.
+Language=Romanian
+Some of the states of the resource may have been committed while others may have been aborted, likely because of heuristic decisions.
+.
+Language=Japanese
+Some of the states of the resource may have been committed while others may have been aborted, likely because of heuristic decisions.
+.
+Language=Chinese
+Some of the states of the resource may have been committed while others may have been aborted, likely because of heuristic decisions.
+.
+Language=Taiwanese
+Some of the states of the resource may have been committed while others may have been aborted, likely because of heuristic decisions.
+.
+
+MessageId=0xD008
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_ISOLATIONLEVEL
+Language=English
+The requested isolation level is not valid or supported.
+.
+Language=Russian
+The requested isolation level is not valid or supported.
+.
+Language=Polish
+The requested isolation level is not valid or supported.
+.
+Language=Romanian
+The requested isolation level is not valid or supported.
+.
+Language=Japanese
+The requested isolation level is not valid or supported.
+.
+Language=Chinese
+The requested isolation level is not valid or supported.
+.
+Language=Taiwanese
+The requested isolation level is not valid or supported.
+.
+
+MessageId=0xD009
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_NOASYNC
+Language=English
+The transaction manager doesn't support an asynchronous operation for this method.
+.
+Language=Russian
+The transaction manager doesn't support an asynchronous operation for this method.
+.
+Language=Polish
+The transaction manager doesn't support an asynchronous operation for this method.
+.
+Language=Romanian
+The transaction manager doesn't support an asynchronous operation for this method.
+.
+Language=Japanese
+The transaction manager doesn't support an asynchronous operation for this method.
+.
+Language=Chinese
+The transaction manager doesn't support an asynchronous operation for this method.
+.
+Language=Taiwanese
+The transaction manager doesn't support an asynchronous operation for this method.
+.
+
+MessageId=0xD00A
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_NOENLIST
+Language=English
+Unable to enlist in the transaction.
+.
+Language=Russian
+Unable to enlist in the transaction.
+.
+Language=Polish
+Unable to enlist in the transaction.
+.
+Language=Romanian
+Unable to enlist in the transaction.
+.
+Language=Japanese
+Unable to enlist in the transaction.
+.
+Language=Chinese
+Unable to enlist in the transaction.
+.
+Language=Taiwanese
+Unable to enlist in the transaction.
+.
+
+MessageId=0xD00B
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_NOISORETAIN
+Language=English
+The requested semantics of retention of isolation across retaining commit and abort boundaries cannot be supported by this transaction implementation, or isoFlags was not equal to zero.
+.
+Language=Russian
+The requested semantics of retention of isolation across retaining commit and abort boundaries cannot be supported by this transaction implementation, or isoFlags was not equal to zero.
+.
+Language=Polish
+The requested semantics of retention of isolation across retaining commit and abort boundaries cannot be supported by this transaction implementation, or isoFlags was not equal to zero.
+.
+Language=Romanian
+The requested semantics of retention of isolation across retaining commit and abort boundaries cannot be supported by this transaction implementation, or isoFlags was not equal to zero.
+.
+Language=Japanese
+The requested semantics of retention of isolation across retaining commit and abort boundaries cannot be supported by this transaction implementation, or isoFlags was not equal to zero.
+.
+Language=Chinese
+The requested semantics of retention of isolation across retaining commit and abort boundaries cannot be supported by this transaction implementation, or isoFlags was not equal to zero.
+.
+Language=Taiwanese
+The requested semantics of retention of isolation across retaining commit and abort boundaries cannot be supported by this transaction implementation, or isoFlags was not equal to zero.
+.
+
+MessageId=0xD00C
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_NORESOURCE
+Language=English
+There is no resource presently associated with this enlistment
+.
+Language=Russian
+There is no resource presently associated with this enlistment
+.
+Language=Polish
+There is no resource presently associated with this enlistment
+.
+Language=Romanian
+There is no resource presently associated with this enlistment
+.
+Language=Japanese
+There is no resource presently associated with this enlistment
+.
+Language=Chinese
+There is no resource presently associated with this enlistment
+.
+Language=Taiwanese
+There is no resource presently associated with this enlistment
+.
+
+MessageId=0xD00D
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_NOTCURRENT
+Language=English
+The transaction failed to commit due to the failure of optimistic concurrency control in at least one of the resource managers.
+.
+Language=Russian
+The transaction failed to commit due to the failure of optimistic concurrency control in at least one of the resource managers.
+.
+Language=Polish
+The transaction failed to commit due to the failure of optimistic concurrency control in at least one of the resource managers.
+.
+Language=Romanian
+The transaction failed to commit due to the failure of optimistic concurrency control in at least one of the resource managers.
+.
+Language=Japanese
+The transaction failed to commit due to the failure of optimistic concurrency control in at least one of the resource managers.
+.
+Language=Chinese
+The transaction failed to commit due to the failure of optimistic concurrency control in at least one of the resource managers.
+.
+Language=Taiwanese
+The transaction failed to commit due to the failure of optimistic concurrency control in at least one of the resource managers.
+.
+
+MessageId=0xD00E
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_NOTRANSACTION
+Language=English
+The transaction has already been implicitly or explicitly committed or aborted
+.
+Language=Russian
+The transaction has already been implicitly or explicitly committed or aborted
+.
+Language=Polish
+The transaction has already been implicitly or explicitly committed or aborted
+.
+Language=Romanian
+The transaction has already been implicitly or explicitly committed or aborted
+.
+Language=Japanese
+The transaction has already been implicitly or explicitly committed or aborted
+.
+Language=Chinese
+The transaction has already been implicitly or explicitly committed or aborted
+.
+Language=Taiwanese
+The transaction has already been implicitly or explicitly committed or aborted
+.
+
+MessageId=0xD00F
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_NOTSUPPORTED
+Language=English
+An invalid combination of flags was specified
+.
+Language=Russian
+An invalid combination of flags was specified
+.
+Language=Polish
+An invalid combination of flags was specified
+.
+Language=Romanian
+An invalid combination of flags was specified
+.
+Language=Japanese
+An invalid combination of flags was specified
+.
+Language=Chinese
+An invalid combination of flags was specified
+.
+Language=Taiwanese
+An invalid combination of flags was specified
+.
+
+MessageId=0xD010
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_UNKNOWNRMGRID
+Language=English
+The resource manager id is not associated with this transaction or the transaction manager.
+.
+Language=Russian
+The resource manager id is not associated with this transaction or the transaction manager.
+.
+Language=Polish
+The resource manager id is not associated with this transaction or the transaction manager.
+.
+Language=Romanian
+The resource manager id is not associated with this transaction or the transaction manager.
+.
+Language=Japanese
+The resource manager id is not associated with this transaction or the transaction manager.
+.
+Language=Chinese
+The resource manager id is not associated with this transaction or the transaction manager.
+.
+Language=Taiwanese
+The resource manager id is not associated with this transaction or the transaction manager.
+.
+
+MessageId=0xD011
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_WRONGSTATE
+Language=English
+This method was called in the wrong state
+.
+Language=Russian
+This method was called in the wrong state
+.
+Language=Polish
+This method was called in the wrong state
+.
+Language=Romanian
+This method was called in the wrong state
+.
+Language=Japanese
+This method was called in the wrong state
+.
+Language=Chinese
+This method was called in the wrong state
+.
+Language=Taiwanese
+This method was called in the wrong state
+.
+
+MessageId=0xD012
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_WRONGUOW
+Language=English
+The indicated unit of work does not match the unit of work expected by the resource manager.
+.
+Language=Russian
+The indicated unit of work does not match the unit of work expected by the resource manager.
+.
+Language=Polish
+The indicated unit of work does not match the unit of work expected by the resource manager.
+.
+Language=Romanian
+The indicated unit of work does not match the unit of work expected by the resource manager.
+.
+Language=Japanese
+The indicated unit of work does not match the unit of work expected by the resource manager.
+.
+Language=Chinese
+The indicated unit of work does not match the unit of work expected by the resource manager.
+.
+Language=Taiwanese
+The indicated unit of work does not match the unit of work expected by the resource manager.
+.
+
+MessageId=0xD013
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_XTIONEXISTS
+Language=English
+An enlistment in a transaction already exists.
+.
+Language=Russian
+An enlistment in a transaction already exists.
+.
+Language=Polish
+An enlistment in a transaction already exists.
+.
+Language=Romanian
+An enlistment in a transaction already exists.
+.
+Language=Japanese
+An enlistment in a transaction already exists.
+.
+Language=Chinese
+An enlistment in a transaction already exists.
+.
+Language=Taiwanese
+An enlistment in a transaction already exists.
+.
+
+MessageId=0xD014
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_NOIMPORTOBJECT
+Language=English
+An import object for the transaction could not be found.
+.
+Language=Russian
+An import object for the transaction could not be found.
+.
+Language=Polish
+An import object for the transaction could not be found.
+.
+Language=Romanian
+An import object for the transaction could not be found.
+.
+Language=Japanese
+An import object for the transaction could not be found.
+.
+Language=Chinese
+An import object for the transaction could not be found.
+.
+Language=Taiwanese
+An import object for the transaction could not be found.
+.
+
+MessageId=0xD015
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_INVALIDCOOKIE
+Language=English
+The transaction cookie is invalid.
+.
+Language=Russian
+The transaction cookie is invalid.
+.
+Language=Polish
+The transaction cookie is invalid.
+.
+Language=Romanian
+The transaction cookie is invalid.
+.
+Language=Japanese
+The transaction cookie is invalid.
+.
+Language=Chinese
+The transaction cookie is invalid.
+.
+Language=Taiwanese
+The transaction cookie is invalid.
+.
+
+MessageId=0xD016
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_INDOUBT
+Language=English
+The transaction status is in doubt. A communication failure occurred, or a transaction manager or resource manager has failed
+.
+Language=Russian
+The transaction status is in doubt. A communication failure occurred, or a transaction manager or resource manager has failed
+.
+Language=Polish
+The transaction status is in doubt. A communication failure occurred, or a transaction manager or resource manager has failed
+.
+Language=Romanian
+The transaction status is in doubt. A communication failure occurred, or a transaction manager or resource manager has failed
+.
+Language=Japanese
+The transaction status is in doubt. A communication failure occurred, or a transaction manager or resource manager has failed
+.
+Language=Chinese
+The transaction status is in doubt. A communication failure occurred, or a transaction manager or resource manager has failed
+.
+Language=Taiwanese
+The transaction status is in doubt. A communication failure occurred, or a transaction manager or resource manager has failed
+.
+
+MessageId=0xD017
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_NOTIMEOUT
+Language=English
+A time-out was specified, but time-outs are not supported.
+.
+Language=Russian
+A time-out was specified, but time-outs are not supported.
+.
+Language=Polish
+A time-out was specified, but time-outs are not supported.
+.
+Language=Romanian
+A time-out was specified, but time-outs are not supported.
+.
+Language=Japanese
+A time-out was specified, but time-outs are not supported.
+.
+Language=Chinese
+A time-out was specified, but time-outs are not supported.
+.
+Language=Taiwanese
+A time-out was specified, but time-outs are not supported.
+.
+
+MessageId=0xD018
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_ALREADYINPROGRESS
+Language=English
+The requested operation is already in progress for the transaction.
+.
+Language=Russian
+The requested operation is already in progress for the transaction.
+.
+Language=Polish
+The requested operation is already in progress for the transaction.
+.
+Language=Romanian
+The requested operation is already in progress for the transaction.
+.
+Language=Japanese
+The requested operation is already in progress for the transaction.
+.
+Language=Chinese
+The requested operation is already in progress for the transaction.
+.
+Language=Taiwanese
+The requested operation is already in progress for the transaction.
+.
+
+MessageId=0xD019
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_ABORTED
+Language=English
+The transaction has already been aborted.
+.
+Language=Russian
+The transaction has already been aborted.
+.
+Language=Polish
+The transaction has already been aborted.
+.
+Language=Romanian
+The transaction has already been aborted.
+.
+Language=Japanese
+The transaction has already been aborted.
+.
+Language=Chinese
+The transaction has already been aborted.
+.
+Language=Taiwanese
+The transaction has already been aborted.
+.
+
+MessageId=0xD01A
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_LOGFULL
+Language=English
+The Transaction Manager returned a log full error.
+.
+Language=Russian
+The Transaction Manager returned a log full error.
+.
+Language=Polish
+The Transaction Manager returned a log full error.
+.
+Language=Romanian
+The Transaction Manager returned a log full error.
+.
+Language=Japanese
+The Transaction Manager returned a log full error.
+.
+Language=Chinese
+The Transaction Manager returned a log full error.
+.
+Language=Taiwanese
+The Transaction Manager returned a log full error.
+.
+
+MessageId=0xD01B
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_TMNOTAVAILABLE
+Language=English
+The Transaction Manager is not available.
+.
+Language=Russian
+The Transaction Manager is not available.
+.
+Language=Polish
+The Transaction Manager is not available.
+.
+Language=Romanian
+The Transaction Manager is not available.
+.
+Language=Japanese
+The Transaction Manager is not available.
+.
+Language=Chinese
+The Transaction Manager is not available.
+.
+Language=Taiwanese
+The Transaction Manager is not available.
+.
+
+MessageId=0xD01C
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_CONNECTION_DOWN
+Language=English
+A connection with the transaction manager was lost.
+.
+Language=Russian
+A connection with the transaction manager was lost.
+.
+Language=Polish
+A connection with the transaction manager was lost.
+.
+Language=Romanian
+A connection with the transaction manager was lost.
+.
+Language=Japanese
+A connection with the transaction manager was lost.
+.
+Language=Chinese
+A connection with the transaction manager was lost.
+.
+Language=Taiwanese
+A connection with the transaction manager was lost.
+.
+
+MessageId=0xD01D
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_CONNECTION_DENIED
+Language=English
+A request to establish a connection with the transaction manager was denied.
+.
+Language=Russian
+A request to establish a connection with the transaction manager was denied.
+.
+Language=Polish
+A request to establish a connection with the transaction manager was denied.
+.
+Language=Romanian
+A request to establish a connection with the transaction manager was denied.
+.
+Language=Japanese
+A request to establish a connection with the transaction manager was denied.
+.
+Language=Chinese
+A request to establish a connection with the transaction manager was denied.
+.
+Language=Taiwanese
+A request to establish a connection with the transaction manager was denied.
+.
+
+MessageId=0xD01E
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_REENLISTTIMEOUT
+Language=English
+Resource manager reenlistment to determine transaction status timed out.
+.
+Language=Russian
+Resource manager reenlistment to determine transaction status timed out.
+.
+Language=Polish
+Resource manager reenlistment to determine transaction status timed out.
+.
+Language=Romanian
+Resource manager reenlistment to determine transaction status timed out.
+.
+Language=Japanese
+Resource manager reenlistment to determine transaction status timed out.
+.
+Language=Chinese
+Resource manager reenlistment to determine transaction status timed out.
+.
+Language=Taiwanese
+Resource manager reenlistment to determine transaction status timed out.
+.
+
+MessageId=0xD01F
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_TIP_CONNECT_FAILED
+Language=English
+This transaction manager failed to establish a connection with another TIP transaction manager.
+.
+Language=Russian
+This transaction manager failed to establish a connection with another TIP transaction manager.
+.
+Language=Polish
+This transaction manager failed to establish a connection with another TIP transaction manager.
+.
+Language=Romanian
+This transaction manager failed to establish a connection with another TIP transaction manager.
+.
+Language=Japanese
+This transaction manager failed to establish a connection with another TIP transaction manager.
+.
+Language=Chinese
+This transaction manager failed to establish a connection with another TIP transaction manager.
+.
+Language=Taiwanese
+This transaction manager failed to establish a connection with another TIP transaction manager.
+.
+
+MessageId=0xD020
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_TIP_PROTOCOL_ERROR
+Language=English
+This transaction manager encountered a protocol error with another TIP transaction manager.
+.
+Language=Russian
+This transaction manager encountered a protocol error with another TIP transaction manager.
+.
+Language=Polish
+This transaction manager encountered a protocol error with another TIP transaction manager.
+.
+Language=Romanian
+This transaction manager encountered a protocol error with another TIP transaction manager.
+.
+Language=Japanese
+This transaction manager encountered a protocol error with another TIP transaction manager.
+.
+Language=Chinese
+This transaction manager encountered a protocol error with another TIP transaction manager.
+.
+Language=Taiwanese
+This transaction manager encountered a protocol error with another TIP transaction manager.
+.
+
+MessageId=0xD021
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_TIP_PULL_FAILED
+Language=English
+This transaction manager could not propagate a transaction from another TIP transaction manager.
+.
+Language=Russian
+This transaction manager could not propagate a transaction from another TIP transaction manager.
+.
+Language=Polish
+This transaction manager could not propagate a transaction from another TIP transaction manager.
+.
+Language=Romanian
+This transaction manager could not propagate a transaction from another TIP transaction manager.
+.
+Language=Japanese
+This transaction manager could not propagate a transaction from another TIP transaction manager.
+.
+Language=Chinese
+This transaction manager could not propagate a transaction from another TIP transaction manager.
+.
+Language=Taiwanese
+This transaction manager could not propagate a transaction from another TIP transaction manager.
+.
+
+MessageId=0xD022
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_DEST_TMNOTAVAILABLE
+Language=English
+The Transaction Manager on the destination machine is not available.
+.
+Language=Russian
+The Transaction Manager on the destination machine is not available.
+.
+Language=Polish
+The Transaction Manager on the destination machine is not available.
+.
+Language=Romanian
+The Transaction Manager on the destination machine is not available.
+.
+Language=Japanese
+The Transaction Manager on the destination machine is not available.
+.
+Language=Chinese
+The Transaction Manager on the destination machine is not available.
+.
+Language=Taiwanese
+The Transaction Manager on the destination machine is not available.
+.
+
+MessageId=0xD023
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_TIP_DISABLED
+Language=English
+The Transaction Manager has disabled its support for TIP.
+.
+Language=Russian
+The Transaction Manager has disabled its support for TIP.
+.
+Language=Polish
+The Transaction Manager has disabled its support for TIP.
+.
+Language=Romanian
+The Transaction Manager has disabled its support for TIP.
+.
+Language=Japanese
+The Transaction Manager has disabled its support for TIP.
+.
+Language=Chinese
+The Transaction Manager has disabled its support for TIP.
+.
+Language=Taiwanese
+The Transaction Manager has disabled its support for TIP.
+.
+
+MessageId=0xD024
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_NETWORK_TX_DISABLED
+Language=English
+The transaction manager has disabled its support for remote/network transactions.
+.
+Language=Russian
+The transaction manager has disabled its support for remote/network transactions.
+.
+Language=Polish
+The transaction manager has disabled its support for remote/network transactions.
+.
+Language=Romanian
+The transaction manager has disabled its support for remote/network transactions.
+.
+Language=Japanese
+The transaction manager has disabled its support for remote/network transactions.
+.
+Language=Chinese
+The transaction manager has disabled its support for remote/network transactions.
+.
+Language=Taiwanese
+The transaction manager has disabled its support for remote/network transactions.
+.
+
+MessageId=0xD025
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_PARTNER_NETWORK_TX_DISABLED
+Language=English
+The partner transaction manager has disabled its support for remote/network transactions.
+.
+Language=Russian
+The partner transaction manager has disabled its support for remote/network transactions.
+.
+Language=Polish
+The partner transaction manager has disabled its support for remote/network transactions.
+.
+Language=Romanian
+The partner transaction manager has disabled its support for remote/network transactions.
+.
+Language=Japanese
+The partner transaction manager has disabled its support for remote/network transactions.
+.
+Language=Chinese
+The partner transaction manager has disabled its support for remote/network transactions.
+.
+Language=Taiwanese
+The partner transaction manager has disabled its support for remote/network transactions.
+.
+
+MessageId=0xD026
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_XA_TX_DISABLED
+Language=English
+The transaction manager has disabled its support for XA transactions.
+.
+Language=Russian
+The transaction manager has disabled its support for XA transactions.
+.
+Language=Polish
+The transaction manager has disabled its support for XA transactions.
+.
+Language=Romanian
+The transaction manager has disabled its support for XA transactions.
+.
+Language=Japanese
+The transaction manager has disabled its support for XA transactions.
+.
+Language=Chinese
+The transaction manager has disabled its support for XA transactions.
+.
+Language=Taiwanese
+The transaction manager has disabled its support for XA transactions.
+.
+
+MessageId=0xD027
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_UNABLE_TO_READ_DTC_CONFIG
+Language=English
+MSDTC was unable to read its configuration information.
+.
+Language=Russian
+MSDTC was unable to read its configuration information.
+.
+Language=Polish
+MSDTC was unable to read its configuration information.
+.
+Language=Romanian
+MSDTC was unable to read its configuration information.
+.
+Language=Japanese
+MSDTC was unable to read its configuration information.
+.
+Language=Chinese
+MSDTC was unable to read its configuration information.
+.
+Language=Taiwanese
+MSDTC was unable to read its configuration information.
+.
+
+MessageId=0xD028
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_UNABLE_TO_LOAD_DTC_PROXY
+Language=English
+MSDTC was unable to load the dtc proxy dll.
+.
+Language=Russian
+MSDTC was unable to load the dtc proxy dll.
+.
+Language=Polish
+MSDTC was unable to load the dtc proxy dll.
+.
+Language=Romanian
+MSDTC was unable to load the dtc proxy dll.
+.
+Language=Japanese
+MSDTC was unable to load the dtc proxy dll.
+.
+Language=Chinese
+MSDTC was unable to load the dtc proxy dll.
+.
+Language=Taiwanese
+MSDTC was unable to load the dtc proxy dll.
+.
+
+MessageId=0xD029
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_ABORTING
+Language=English
+The local transaction has aborted.
+.
+Language=Russian
+The local transaction has aborted.
+.
+Language=Polish
+The local transaction has aborted.
+.
+Language=Romanian
+The local transaction has aborted.
+.
+Language=Japanese
+The local transaction has aborted.
+.
+Language=Chinese
+The local transaction has aborted.
+.
+Language=Taiwanese
+The local transaction has aborted.
+.
+
+MessageId=0xD02A
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_PUSH_COMM_FAILURE
+Language=English
+The MSDTC transaction manager was unable to push the transaction to the destination transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Russian
+The MSDTC transaction manager was unable to push the transaction to the destination transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Polish
+The MSDTC transaction manager was unable to push the transaction to the destination transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Romanian
+The MSDTC transaction manager was unable to push the transaction to the destination transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Japanese
+The MSDTC transaction manager was unable to push the transaction to the destination transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Chinese
+The MSDTC transaction manager was unable to push the transaction to the destination transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Taiwanese
+The MSDTC transaction manager was unable to push the transaction to the destination transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+
+MessageId=0xD02B
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_PULL_COMM_FAILURE
+Language=English
+The MSDTC transaction manager was unable to pull the transaction from the source transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Russian
+The MSDTC transaction manager was unable to pull the transaction from the source transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Polish
+The MSDTC transaction manager was unable to pull the transaction from the source transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Romanian
+The MSDTC transaction manager was unable to pull the transaction from the source transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Japanese
+The MSDTC transaction manager was unable to pull the transaction from the source transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Chinese
+The MSDTC transaction manager was unable to pull the transaction from the source transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+Language=Taiwanese
+The MSDTC transaction manager was unable to pull the transaction from the source transaction manager due to communication problems. Possible causes are: a firewall is present and it doesn't have an exception for the MSDTC process, the two machines cannot find each other by their NetBIOS names, or the support for network transactions is not enabled for one of the two transaction managers.
+.
+
+MessageId=0xD02C
+Severity=Warning
+Facility=ITF
+SymbolicName=XACT_E_LU_TX_DISABLED
+Language=English
+The MSDTC transaction manager has disabled its support for SNA LU 6.2 transactions.
+.
+Language=Russian
+The MSDTC transaction manager has disabled its support for SNA LU 6.2 transactions.
+.
+Language=Polish
+The MSDTC transaction manager has disabled its support for SNA LU 6.2 transactions.
+.
+Language=Romanian
+The MSDTC transaction manager has disabled its support for SNA LU 6.2 transactions.
+.
+Language=Japanese
+The MSDTC transaction manager has disabled its support for SNA LU 6.2 transactions.
+.
+Language=Chinese
+The MSDTC transaction manager has disabled its support for SNA LU 6.2 transactions.
+.
+Language=Taiwanese
+The MSDTC transaction manager has disabled its support for SNA LU 6.2 transactions.
+.
+
+MessageId=0xE002
+Severity=Warning
+Facility=ITF
+SymbolicName=CONTEXT_E_ABORTED
+Language=English
+The root transaction wanted to commit, but transaction aborted
+.
+Language=Russian
+The root transaction wanted to commit, but transaction aborted
+.
+Language=Polish
+The root transaction wanted to commit, but transaction aborted
+.
+Language=Romanian
+The root transaction wanted to commit, but transaction aborted
+.
+Language=Japanese
+The root transaction wanted to commit, but transaction aborted
+.
+Language=Chinese
+The root transaction wanted to commit, but transaction aborted
+.
+Language=Taiwanese
+The root transaction wanted to commit, but transaction aborted
+.
+
+MessageId=0xE003
+Severity=Warning
+Facility=ITF
+SymbolicName=CONTEXT_E_ABORTING
+Language=English
+You made a method call on a COM+ component that has a transaction that has already aborted or in the process of aborting.
+.
+Language=Russian
+You made a method call on a COM+ component that has a transaction that has already aborted or in the process of aborting.
+.
+Language=Polish
+You made a method call on a COM+ component that has a transaction that has already aborted or in the process of aborting.
+.
+Language=Romanian
+You made a method call on a COM+ component that has a transaction that has already aborted or in the process of aborting.
+.
+Language=Japanese
+You made a method call on a COM+ component that has a transaction that has already aborted or in the process of aborting.
+.
+Language=Chinese
+You made a method call on a COM+ component that has a transaction that has already aborted or in the process of aborting.
+.
+Language=Taiwanese
+You made a method call on a COM+ component that has a transaction that has already aborted or in the process of aborting.
+.
+
+MessageId=0xE004
+Severity=Warning
+Facility=ITF
+SymbolicName=CONTEXT_E_NOCONTEXT
+Language=English
+There is no MTS object context
+.
+Language=Russian
+There is no MTS object context
+.
+Language=Polish
+There is no MTS object context
+.
+Language=Romanian
+There is no MTS object context
+.
+Language=Japanese
+There is no MTS object context
+.
+Language=Chinese
+There is no MTS object context
+.
+Language=Taiwanese
+There is no MTS object context
+.
+
+MessageId=0xE005
+Severity=Warning
+Facility=ITF
+SymbolicName=CONTEXT_E_WOULD_DEADLOCK
+Language=English
+The component is configured to use synchronization and this method call would cause a deadlock to occur.
+.
+Language=Russian
+The component is configured to use synchronization and this method call would cause a deadlock to occur.
+.
+Language=Polish
+The component is configured to use synchronization and this method call would cause a deadlock to occur.
+.
+Language=Romanian
+The component is configured to use synchronization and this method call would cause a deadlock to occur.
+.
+Language=Japanese
+The component is configured to use synchronization and this method call would cause a deadlock to occur.
+.
+Language=Chinese
+The component is configured to use synchronization and this method call would cause a deadlock to occur.
+.
+Language=Taiwanese
+The component is configured to use synchronization and this method call would cause a deadlock to occur.
+.
+
+MessageId=0xE006
+Severity=Warning
+Facility=ITF
+SymbolicName=CONTEXT_E_SYNCH_TIMEOUT
+Language=English
+The component is configured to use synchronization and a thread has timed out waiting to enter the context.
+.
+Language=Russian
+The component is configured to use synchronization and a thread has timed out waiting to enter the context.
+.
+Language=Polish
+The component is configured to use synchronization and a thread has timed out waiting to enter the context.
+.
+Language=Romanian
+The component is configured to use synchronization and a thread has timed out waiting to enter the context.
+.
+Language=Japanese
+The component is configured to use synchronization and a thread has timed out waiting to enter the context.
+.
+Language=Chinese
+The component is configured to use synchronization and a thread has timed out waiting to enter the context.
+.
+Language=Taiwanese
+The component is configured to use synchronization and a thread has timed out waiting to enter the context.
+.
+
+MessageId=0xE007
+Severity=Warning
+Facility=ITF
+SymbolicName=CONTEXT_E_OLDREF
+Language=English
+You made a method call on a COM+ component that has a transaction that has already committed or aborted.
+.
+Language=Russian
+You made a method call on a COM+ component that has a transaction that has already committed or aborted.
+.
+Language=Polish
+You made a method call on a COM+ component that has a transaction that has already committed or aborted.
+.
+Language=Romanian
+You made a method call on a COM+ component that has a transaction that has already committed or aborted.
+.
+Language=Japanese
+You made a method call on a COM+ component that has a transaction that has already committed or aborted.
+.
+Language=Chinese
+You made a method call on a COM+ component that has a transaction that has already committed or aborted.
+.
+Language=Taiwanese
+You made a method call on a COM+ component that has a transaction that has already committed or aborted.
+.
+
+MessageId=0xE00C
+Severity=Warning
+Facility=ITF
+SymbolicName=CONTEXT_E_ROLENOTFOUND
+Language=English
+The specified role was not configured for the application
+.
+Language=Russian
+The specified role was not configured for the application
+.
+Language=Polish
+The specified role was not configured for the application
+.
+Language=Romanian
+The specified role was not configured for the application
+.
+Language=Japanese
+The specified role was not configured for the application
+.
+Language=Chinese
+The specified role was not configured for the application
+.
+Language=Taiwanese
+The specified role was not configured for the application
+.
+
+MessageId=0xE00F
+Severity=Warning
+Facility=ITF
+SymbolicName=CONTEXT_E_TMNOTAVAILABLE
+Language=English
+COM+ was unable to talk to the Microsoft Distributed Transaction Coordinator
+.
+Language=Russian
+COM+ was unable to talk to the Microsoft Distributed Transaction Coordinator
+.
+Language=Polish
+COM+ was unable to talk to the Microsoft Distributed Transaction Coordinator
+.
+Language=Romanian
+COM+ was unable to talk to the Microsoft Distributed Transaction Coordinator
+.
+Language=Japanese
+COM+ was unable to talk to the Microsoft Distributed Transaction Coordinator
+.
+Language=Chinese
+COM+ was unable to talk to the Microsoft Distributed Transaction Coordinator
+.
+Language=Taiwanese
+COM+ was unable to talk to the Microsoft Distributed Transaction Coordinator
+.
+
+MessageId=0xE021
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_ACTIVATIONFAILED
+Language=English
+An unexpected error occurred during COM+ Activation.
+.
+Language=Russian
+An unexpected error occurred during COM+ Activation.
+.
+Language=Polish
+An unexpected error occurred during COM+ Activation.
+.
+Language=Romanian
+An unexpected error occurred during COM+ Activation.
+.
+Language=Japanese
+An unexpected error occurred during COM+ Activation.
+.
+Language=Chinese
+An unexpected error occurred during COM+ Activation.
+.
+Language=Taiwanese
+An unexpected error occurred during COM+ Activation.
+.
+
+MessageId=0xE022
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_ACTIVATIONFAILED_EVENTLOGGED
+Language=English
+COM+ Activation failed. Check the event log for more information
+.
+Language=Russian
+COM+ Activation failed. Check the event log for more information
+.
+Language=Polish
+COM+ Activation failed. Check the event log for more information
+.
+Language=Romanian
+COM+ Activation failed. Check the event log for more information
+.
+Language=Japanese
+COM+ Activation failed. Check the event log for more information
+.
+Language=Chinese
+COM+ Activation failed. Check the event log for more information
+.
+Language=Taiwanese
+COM+ Activation failed. Check the event log for more information
+.
+
+MessageId=0xE023
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_ACTIVATIONFAILED_CATALOGERROR
+Language=English
+COM+ Activation failed due to a catalog or configuration error.
+.
+Language=Russian
+COM+ Activation failed due to a catalog or configuration error.
+.
+Language=Polish
+COM+ Activation failed due to a catalog or configuration error.
+.
+Language=Romanian
+COM+ Activation failed due to a catalog or configuration error.
+.
+Language=Japanese
+COM+ Activation failed due to a catalog or configuration error.
+.
+Language=Chinese
+COM+ Activation failed due to a catalog or configuration error.
+.
+Language=Taiwanese
+COM+ Activation failed due to a catalog or configuration error.
+.
+
+MessageId=0xE024
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_ACTIVATIONFAILED_TIMEOUT
+Language=English
+COM+ activation failed because the activation could not be completed in the specified amount of time.
+.
+Language=Russian
+COM+ activation failed because the activation could not be completed in the specified amount of time.
+.
+Language=Polish
+COM+ activation failed because the activation could not be completed in the specified amount of time.
+.
+Language=Romanian
+COM+ activation failed because the activation could not be completed in the specified amount of time.
+.
+Language=Japanese
+COM+ activation failed because the activation could not be completed in the specified amount of time.
+.
+Language=Chinese
+COM+ activation failed because the activation could not be completed in the specified amount of time.
+.
+Language=Taiwanese
+COM+ activation failed because the activation could not be completed in the specified amount of time.
+.
+
+MessageId=0xE025
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_INITIALIZATIONFAILED
+Language=English
+COM+ Activation failed because an initialization function failed. Check the event log for more information.
+.
+Language=Russian
+COM+ Activation failed because an initialization function failed. Check the event log for more information.
+.
+Language=Polish
+COM+ Activation failed because an initialization function failed. Check the event log for more information.
+.
+Language=Romanian
+COM+ Activation failed because an initialization function failed. Check the event log for more information.
+.
+Language=Japanese
+COM+ Activation failed because an initialization function failed. Check the event log for more information.
+.
+Language=Chinese
+COM+ Activation failed because an initialization function failed. Check the event log for more information.
+.
+Language=Taiwanese
+COM+ Activation failed because an initialization function failed. Check the event log for more information.
+.
+
+MessageId=0xE026
+Severity=Warning
+Facility=ITF
+SymbolicName=CONTEXT_E_NOJIT
+Language=English
+The requested operation requires that JIT be in the current context and it is not
+.
+Language=Russian
+The requested operation requires that JIT be in the current context and it is not
+.
+Language=Polish
+The requested operation requires that JIT be in the current context and it is not
+.
+Language=Romanian
+The requested operation requires that JIT be in the current context and it is not
+.
+Language=Japanese
+The requested operation requires that JIT be in the current context and it is not
+.
+Language=Chinese
+The requested operation requires that JIT be in the current context and it is not
+.
+Language=Taiwanese
+The requested operation requires that JIT be in the current context and it is not
+.
+
+MessageId=0xE027
+Severity=Warning
+Facility=ITF
+SymbolicName=CONTEXT_E_NOTRANSACTION
+Language=English
+The requested operation requires that the current context have a Transaction, and it does not
+.
+Language=Russian
+The requested operation requires that the current context have a Transaction, and it does not
+.
+Language=Polish
+The requested operation requires that the current context have a Transaction, and it does not
+.
+Language=Romanian
+The requested operation requires that the current context have a Transaction, and it does not
+.
+Language=Japanese
+The requested operation requires that the current context have a Transaction, and it does not
+.
+Language=Chinese
+The requested operation requires that the current context have a Transaction, and it does not
+.
+Language=Taiwanese
+The requested operation requires that the current context have a Transaction, and it does not
+.
+
+MessageId=0xE028
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_THREADINGMODEL_CHANGED
+Language=English
+The components threading model has changed after install into a COM+ Application. Please re-install component.
+.
+Language=Russian
+The components threading model has changed after install into a COM+ Application. Please re-install component.
+.
+Language=Polish
+The components threading model has changed after install into a COM+ Application. Please re-install component.
+.
+Language=Romanian
+The components threading model has changed after install into a COM+ Application. Please re-install component.
+.
+Language=Japanese
+The components threading model has changed after install into a COM+ Application. Please re-install component.
+.
+Language=Chinese
+The components threading model has changed after install into a COM+ Application. Please re-install component.
+.
+Language=Taiwanese
+The components threading model has changed after install into a COM+ Application. Please re-install component.
+.
+
+MessageId=0xE029
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_NOIISINTRINSICS
+Language=English
+IIS intrinsics not available. Start your work with IIS.
+.
+Language=Russian
+IIS intrinsics not available. Start your work with IIS.
+.
+Language=Polish
+IIS intrinsics not available. Start your work with IIS.
+.
+Language=Romanian
+IIS intrinsics not available. Start your work with IIS.
+.
+Language=Japanese
+IIS intrinsics not available. Start your work with IIS.
+.
+Language=Chinese
+IIS intrinsics not available. Start your work with IIS.
+.
+Language=Taiwanese
+IIS intrinsics not available. Start your work with IIS.
+.
+
+MessageId=0xE02A
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_NOCOOKIES
+Language=English
+An attempt to write a cookie failed.
+.
+Language=Russian
+An attempt to write a cookie failed.
+.
+Language=Polish
+An attempt to write a cookie failed.
+.
+Language=Romanian
+An attempt to write a cookie failed.
+.
+Language=Japanese
+An attempt to write a cookie failed.
+.
+Language=Chinese
+An attempt to write a cookie failed.
+.
+Language=Taiwanese
+An attempt to write a cookie failed.
+.
+
+MessageId=0xE02B
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_DBERROR
+Language=English
+An attempt to use a database generated a database specific error.
+.
+Language=Russian
+An attempt to use a database generated a database specific error.
+.
+Language=Polish
+An attempt to use a database generated a database specific error.
+.
+Language=Romanian
+An attempt to use a database generated a database specific error.
+.
+Language=Japanese
+An attempt to use a database generated a database specific error.
+.
+Language=Chinese
+An attempt to use a database generated a database specific error.
+.
+Language=Taiwanese
+An attempt to use a database generated a database specific error.
+.
+
+MessageId=0xE02C
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_NOTPOOLED
+Language=English
+The COM+ component you created must use object pooling to work.
+.
+Language=Russian
+The COM+ component you created must use object pooling to work.
+.
+Language=Polish
+The COM+ component you created must use object pooling to work.
+.
+Language=Romanian
+The COM+ component you created must use object pooling to work.
+.
+Language=Japanese
+The COM+ component you created must use object pooling to work.
+.
+Language=Chinese
+The COM+ component you created must use object pooling to work.
+.
+Language=Taiwanese
+The COM+ component you created must use object pooling to work.
+.
+
+MessageId=0xE02D
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_NOTCONSTRUCTED
+Language=English
+The COM+ component you created must use object construction to work correctly.
+.
+Language=Russian
+The COM+ component you created must use object construction to work correctly.
+.
+Language=Polish
+The COM+ component you created must use object construction to work correctly.
+.
+Language=Romanian
+The COM+ component you created must use object construction to work correctly.
+.
+Language=Japanese
+The COM+ component you created must use object construction to work correctly.
+.
+Language=Chinese
+The COM+ component you created must use object construction to work correctly.
+.
+Language=Taiwanese
+The COM+ component you created must use object construction to work correctly.
+.
+
+MessageId=0xE02E
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_NOSYNCHRONIZATION
+Language=English
+The COM+ component requires synchronization, and it is not configured for it.
+.
+Language=Russian
+The COM+ component requires synchronization, and it is not configured for it.
+.
+Language=Polish
+The COM+ component requires synchronization, and it is not configured for it.
+.
+Language=Romanian
+The COM+ component requires synchronization, and it is not configured for it.
+.
+Language=Japanese
+The COM+ component requires synchronization, and it is not configured for it.
+.
+Language=Chinese
+The COM+ component requires synchronization, and it is not configured for it.
+.
+Language=Taiwanese
+The COM+ component requires synchronization, and it is not configured for it.
+.
+
+MessageId=0xE02F
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_ISOLEVELMISMATCH
+Language=English
+The TxIsolation Level property for the COM+ component being created is stronger than the TxIsolationLevel for the "root" component for the transaction. The creation failed.
+.
+Language=Russian
+The TxIsolation Level property for the COM+ component being created is stronger than the TxIsolationLevel for the "root" component for the transaction. The creation failed.
+.
+Language=Polish
+The TxIsolation Level property for the COM+ component being created is stronger than the TxIsolationLevel for the "root" component for the transaction. The creation failed.
+.
+Language=Romanian
+The TxIsolation Level property for the COM+ component being created is stronger than the TxIsolationLevel for the "root" component for the transaction. The creation failed.
+.
+Language=Japanese
+The TxIsolation Level property for the COM+ component being created is stronger than the TxIsolationLevel for the "root" component for the transaction. The creation failed.
+.
+Language=Chinese
+The TxIsolation Level property for the COM+ component being created is stronger than the TxIsolationLevel for the "root" component for the transaction. The creation failed.
+.
+Language=Taiwanese
+The TxIsolation Level property for the COM+ component being created is stronger than the TxIsolationLevel for the "root" component for the transaction. The creation failed.
+.
+
+MessageId=0xE030
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_CALL_OUT_OF_TX_SCOPE_NOT_ALLOWED
+Language=English
+The component attempted to make a cross-context call between invocations of EnterTransactionScopeand ExitTransactionScope. This is not allowed. Cross-context calls cannot be made while inside of a transaction scope.
+.
+Language=Russian
+The component attempted to make a cross-context call between invocations of EnterTransactionScopeand ExitTransactionScope. This is not allowed. Cross-context calls cannot be made while inside of a transaction scope.
+.
+Language=Polish
+The component attempted to make a cross-context call between invocations of EnterTransactionScopeand ExitTransactionScope. This is not allowed. Cross-context calls cannot be made while inside of a transaction scope.
+.
+Language=Romanian
+The component attempted to make a cross-context call between invocations of EnterTransactionScopeand ExitTransactionScope. This is not allowed. Cross-context calls cannot be made while inside of a transaction scope.
+.
+Language=Japanese
+The component attempted to make a cross-context call between invocations of EnterTransactionScopeand ExitTransactionScope. This is not allowed. Cross-context calls cannot be made while inside of a transaction scope.
+.
+Language=Chinese
+The component attempted to make a cross-context call between invocations of EnterTransactionScopeand ExitTransactionScope. This is not allowed. Cross-context calls cannot be made while inside of a transaction scope.
+.
+Language=Taiwanese
+The component attempted to make a cross-context call between invocations of EnterTransactionScopeand ExitTransactionScope. This is not allowed. Cross-context calls cannot be made while inside of a transaction scope.
+.
+
+MessageId=0xE031
+Severity=Warning
+Facility=ITF
+SymbolicName=CO_E_EXIT_TRANSACTION_SCOPE_NOT_CALLED
+Language=English
+The component made a call to EnterTransactionScope, but did not make a corresponding call to ExitTransactionScope before returning.
+.
+Language=Russian
+The component made a call to EnterTransactionScope, but did not make a corresponding call to ExitTransactionScope before returning.
+.
+Language=Polish
+The component made a call to EnterTransactionScope, but did not make a corresponding call to ExitTransactionScope before returning.
+.
+Language=Romanian
+The component made a call to EnterTransactionScope, but did not make a corresponding call to ExitTransactionScope before returning.
+.
+Language=Japanese
+The component made a call to EnterTransactionScope, but did not make a corresponding call to ExitTransactionScope before returning.
+.
+Language=Chinese
+The component made a call to EnterTransactionScope, but did not make a corresponding call to ExitTransactionScope before returning.
+.
+Language=Taiwanese
+The component made a call to EnterTransactionScope, but did not make a corresponding call to ExitTransactionScope before returning.
+.
+
+MessageId=0x0001
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=CO_E_CLASS_CREATE_FAILED
+Language=English
+Attempt to create a class object failed
+.
+Language=Russian
+Attempt to create a class object failed
+.
+Language=Polish
+Attempt to create a class object failed
+.
+Language=Romanian
+Attempt to create a class object failed
+.
+Language=Japanese
+Attempt to create a class object failed
+.
+Language=Chinese
+Attempt to create a class object failed
+.
+Language=Taiwanese
+Attempt to create a class object failed
+.
+
+MessageId=0x0002
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=CO_E_SCM_ERROR
+Language=English
+OLE service could not bind object
+.
+Language=Russian
+OLE service could not bind object
+.
+Language=Polish
+OLE service could not bind object
+.
+Language=Romanian
+OLE service could not bind object
+.
+Language=Japanese
+OLE service could not bind object
+.
+Language=Chinese
+OLE service could not bind object
+.
+Language=Taiwanese
+OLE service could not bind object
+.
+
+MessageId=0x0003
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=CO_E_SCM_RPC_FAILURE
+Language=English
+RPC communication failed with OLE service
+.
+Language=Russian
+RPC communication failed with OLE service
+.
+Language=Polish
+RPC communication failed with OLE service
+.
+Language=Romanian
+RPC communication failed with OLE service
+.
+Language=Japanese
+RPC communication failed with OLE service
+.
+Language=Chinese
+RPC communication failed with OLE service
+.
+Language=Taiwanese
+RPC communication failed with OLE service
+.
+
+MessageId=0x0004
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=CO_E_BAD_PATH
+Language=English
+Bad path to object
+.
+Language=Russian
+Bad path to object
+.
+Language=Polish
+Bad path to object
+.
+Language=Romanian
+Bad path to object
+.
+Language=Japanese
+Bad path to object
+.
+Language=Chinese
+Bad path to object
+.
+Language=Taiwanese
+Bad path to object
+.
+
+MessageId=0x0005
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=CO_E_SERVER_EXEC_FAILURE
+Language=English
+Server execution failed
+.
+Language=Russian
+Server execution failed
+.
+Language=Polish
+Server execution failed
+.
+Language=Romanian
+Server execution failed
+.
+Language=Japanese
+Server execution failed
+.
+Language=Chinese
+Server execution failed
+.
+Language=Taiwanese
+Server execution failed
+.
+
+MessageId=0x0006
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=CO_E_OBJSRV_RPC_FAILURE
+Language=English
+OLE service could not communicate with the object server
+.
+Language=Russian
+OLE service could not communicate with the object server
+.
+Language=Polish
+OLE service could not communicate with the object server
+.
+Language=Romanian
+OLE service could not communicate with the object server
+.
+Language=Japanese
+OLE service could not communicate with the object server
+.
+Language=Chinese
+OLE service could not communicate with the object server
+.
+Language=Taiwanese
+OLE service could not communicate with the object server
+.
+
+MessageId=0x0007
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=MK_E_NO_NORMALIZED
+Language=English
+Moniker path could not be normalized
+.
+Language=Russian
+Moniker path could not be normalized
+.
+Language=Polish
+Moniker path could not be normalized
+.
+Language=Romanian
+Moniker path could not be normalized
+.
+Language=Japanese
+Moniker path could not be normalized
+.
+Language=Chinese
+Moniker path could not be normalized
+.
+Language=Taiwanese
+Moniker path could not be normalized
+.
+
+MessageId=0x0008
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=CO_E_SERVER_STOPPING
+Language=English
+Object server is stopping when OLE service contacts it
+.
+Language=Russian
+Object server is stopping when OLE service contacts it
+.
+Language=Polish
+Object server is stopping when OLE service contacts it
+.
+Language=Romanian
+Object server is stopping when OLE service contacts it
+.
+Language=Japanese
+Object server is stopping when OLE service contacts it
+.
+Language=Chinese
+Object server is stopping when OLE service contacts it
+.
+Language=Taiwanese
+Object server is stopping when OLE service contacts it
+.
+
+MessageId=0x0009
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=MEM_E_INVALID_ROOT
+Language=English
+An invalid root block pointer was specified
+.
+Language=Russian
+An invalid root block pointer was specified
+.
+Language=Polish
+An invalid root block pointer was specified
+.
+Language=Romanian
+An invalid root block pointer was specified
+.
+Language=Japanese
+An invalid root block pointer was specified
+.
+Language=Chinese
+An invalid root block pointer was specified
+.
+Language=Taiwanese
+An invalid root block pointer was specified
+.
+
+MessageId=0x0010
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=MEM_E_INVALID_LINK
+Language=English
+An allocation chain contained an invalid link pointer
+.
+Language=Russian
+An allocation chain contained an invalid link pointer
+.
+Language=Polish
+An allocation chain contained an invalid link pointer
+.
+Language=Romanian
+An allocation chain contained an invalid link pointer
+.
+Language=Japanese
+An allocation chain contained an invalid link pointer
+.
+Language=Chinese
+An allocation chain contained an invalid link pointer
+.
+Language=Taiwanese
+An allocation chain contained an invalid link pointer
+.
+
+MessageId=0x0011
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=MEM_E_INVALID_SIZE
+Language=English
+The requested allocation size was too large
+.
+Language=Russian
+The requested allocation size was too large
+.
+Language=Polish
+The requested allocation size was too large
+.
+Language=Romanian
+The requested allocation size was too large
+.
+Language=Japanese
+The requested allocation size was too large
+.
+Language=Chinese
+The requested allocation size was too large
+.
+Language=Taiwanese
+The requested allocation size was too large
+.
+
+MessageId=0x0015
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=CO_E_MISSING_DISPLAYNAME
+Language=English
+The activation requires a display name to be present under the CLSID key.
+.
+Language=Russian
+The activation requires a display name to be present under the CLSID key.
+.
+Language=Polish
+The activation requires a display name to be present under the CLSID key.
+.
+Language=Romanian
+The activation requires a display name to be present under the CLSID key.
+.
+Language=Japanese
+The activation requires a display name to be present under the CLSID key.
+.
+Language=Chinese
+The activation requires a display name to be present under the CLSID key.
+.
+Language=Taiwanese
+The activation requires a display name to be present under the CLSID key.
+.
+
+MessageId=0x0016
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=CO_E_RUNAS_VALUE_MUST_BE_AAA
+Language=English
+The activation requires that the RunAs value for the application is Activate As Activator.
+.
+Language=Russian
+The activation requires that the RunAs value for the application is Activate As Activator.
+.
+Language=Polish
+The activation requires that the RunAs value for the application is Activate As Activator.
+.
+Language=Romanian
+The activation requires that the RunAs value for the application is Activate As Activator.
+.
+Language=Japanese
+The activation requires that the RunAs value for the application is Activate As Activator.
+.
+Language=Chinese
+The activation requires that the RunAs value for the application is Activate As Activator.
+.
+Language=Taiwanese
+The activation requires that the RunAs value for the application is Activate As Activator.
+.
+
+MessageId=0x0017
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=CO_E_ELEVATION_DISABLED
+Language=English
+The class is not configured to support Elevated activation.
+.
+Language=Russian
+The class is not configured to support Elevated activation.
+.
+Language=Polish
+The class is not configured to support Elevated activation.
+.
+Language=Romanian
+The class is not configured to support Elevated activation.
+.
+Language=Japanese
+The class is not configured to support Elevated activation.
+.
+Language=Chinese
+The class is not configured to support Elevated activation.
+.
+Language=Taiwanese
+The class is not configured to support Elevated activation.
+.
+
+MessageId=0x0200
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_PACKAGING_INTERNAL
+Language=English
+Appx packaging API has encountered an internal error.
+.
+Language=Russian
+Appx packaging API has encountered an internal error.
+.
+Language=Polish
+Appx packaging API has encountered an internal error.
+.
+Language=Romanian
+Appx packaging API has encountered an internal error.
+.
+Language=Japanese
+Appx packaging API has encountered an internal error.
+.
+Language=Chinese
+Appx packaging API has encountered an internal error.
+.
+Language=Taiwanese
+Appx packaging API has encountered an internal error.
+.
+
+MessageId=0x0201
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INTERLEAVING_NOT_ALLOWED
+Language=English
+The file is not a valid Appx package because its contents are interleaved.
+.
+Language=Russian
+The file is not a valid Appx package because its contents are interleaved.
+.
+Language=Polish
+The file is not a valid Appx package because its contents are interleaved.
+.
+Language=Romanian
+The file is not a valid Appx package because its contents are interleaved.
+.
+Language=Japanese
+The file is not a valid Appx package because its contents are interleaved.
+.
+Language=Chinese
+The file is not a valid Appx package because its contents are interleaved.
+.
+Language=Taiwanese
+The file is not a valid Appx package because its contents are interleaved.
+.
+
+MessageId=0x0202
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_RELATIONSHIPS_NOT_ALLOWED
+Language=English
+The file is not a valid Appx package because it contains OPC relationships.
+.
+Language=Russian
+The file is not a valid Appx package because it contains OPC relationships.
+.
+Language=Polish
+The file is not a valid Appx package because it contains OPC relationships.
+.
+Language=Romanian
+The file is not a valid Appx package because it contains OPC relationships.
+.
+Language=Japanese
+The file is not a valid Appx package because it contains OPC relationships.
+.
+Language=Chinese
+The file is not a valid Appx package because it contains OPC relationships.
+.
+Language=Taiwanese
+The file is not a valid Appx package because it contains OPC relationships.
+.
+
+MessageId=0x0203
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_MISSING_REQUIRED_FILE
+Language=English
+The file is not a valid Appx package because it is missing a manifest or block map, or missing a signature file when the code integrity file is present.
+.
+Language=Russian
+The file is not a valid Appx package because it is missing a manifest or block map, or missing a signature file when the code integrity file is present.
+.
+Language=Polish
+The file is not a valid Appx package because it is missing a manifest or block map, or missing a signature file when the code integrity file is present.
+.
+Language=Romanian
+The file is not a valid Appx package because it is missing a manifest or block map, or missing a signature file when the code integrity file is present.
+.
+Language=Japanese
+The file is not a valid Appx package because it is missing a manifest or block map, or missing a signature file when the code integrity file is present.
+.
+Language=Chinese
+The file is not a valid Appx package because it is missing a manifest or block map, or missing a signature file when the code integrity file is present.
+.
+Language=Taiwanese
+The file is not a valid Appx package because it is missing a manifest or block map, or missing a signature file when the code integrity file is present.
+.
+
+MessageId=0x0204
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_MANIFEST
+Language=English
+The Appx package's manifest is invalid.
+.
+Language=Russian
+The Appx package's manifest is invalid.
+.
+Language=Polish
+The Appx package's manifest is invalid.
+.
+Language=Romanian
+The Appx package's manifest is invalid.
+.
+Language=Japanese
+The Appx package's manifest is invalid.
+.
+Language=Chinese
+The Appx package's manifest is invalid.
+.
+Language=Taiwanese
+The Appx package's manifest is invalid.
+.
+
+MessageId=0x0205
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_BLOCKMAP
+Language=English
+The Appx package's block map is invalid.
+.
+Language=Russian
+The Appx package's block map is invalid.
+.
+Language=Polish
+The Appx package's block map is invalid.
+.
+Language=Romanian
+The Appx package's block map is invalid.
+.
+Language=Japanese
+The Appx package's block map is invalid.
+.
+Language=Chinese
+The Appx package's block map is invalid.
+.
+Language=Taiwanese
+The Appx package's block map is invalid.
+.
+
+MessageId=0x0206
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_CORRUPT_CONTENT
+Language=English
+The Appx package's content cannot be read because it is corrupt.
+.
+Language=Russian
+The Appx package's content cannot be read because it is corrupt.
+.
+Language=Polish
+The Appx package's content cannot be read because it is corrupt.
+.
+Language=Romanian
+The Appx package's content cannot be read because it is corrupt.
+.
+Language=Japanese
+The Appx package's content cannot be read because it is corrupt.
+.
+Language=Chinese
+The Appx package's content cannot be read because it is corrupt.
+.
+Language=Taiwanese
+The Appx package's content cannot be read because it is corrupt.
+.
+
+MessageId=0x0207
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_BLOCK_HASH_INVALID
+Language=English
+The computed hash value of the block does not match the one stored in the block map.
+.
+Language=Russian
+The computed hash value of the block does not match the one stored in the block map.
+.
+Language=Polish
+The computed hash value of the block does not match the one stored in the block map.
+.
+Language=Romanian
+The computed hash value of the block does not match the one stored in the block map.
+.
+Language=Japanese
+The computed hash value of the block does not match the one stored in the block map.
+.
+Language=Chinese
+The computed hash value of the block does not match the one stored in the block map.
+.
+Language=Taiwanese
+The computed hash value of the block does not match the one stored in the block map.
+.
+
+MessageId=0x0208
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_REQUESTED_RANGE_TOO_LARGE
+Language=English
+The requested byte range is over 4GB when translated to byte range of blocks.
+.
+Language=Russian
+The requested byte range is over 4GB when translated to byte range of blocks.
+.
+Language=Polish
+The requested byte range is over 4GB when translated to byte range of blocks.
+.
+Language=Romanian
+The requested byte range is over 4GB when translated to byte range of blocks.
+.
+Language=Japanese
+The requested byte range is over 4GB when translated to byte range of blocks.
+.
+Language=Chinese
+The requested byte range is over 4GB when translated to byte range of blocks.
+.
+Language=Taiwanese
+The requested byte range is over 4GB when translated to byte range of blocks.
+.
+
+MessageId=0x0209
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_SIP_CLIENT_DATA
+Language=English
+The SIP_SUBJECTINFO structure used to sign the package didn't contain the required data.
+.
+Language=Russian
+The SIP_SUBJECTINFO structure used to sign the package didn't contain the required data.
+.
+Language=Polish
+The SIP_SUBJECTINFO structure used to sign the package didn't contain the required data.
+.
+Language=Romanian
+The SIP_SUBJECTINFO structure used to sign the package didn't contain the required data.
+.
+Language=Japanese
+The SIP_SUBJECTINFO structure used to sign the package didn't contain the required data.
+.
+Language=Chinese
+The SIP_SUBJECTINFO structure used to sign the package didn't contain the required data.
+.
+Language=Taiwanese
+The SIP_SUBJECTINFO structure used to sign the package didn't contain the required data.
+.
+
+MessageId=0x020A
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_KEY_INFO
+Language=English
+The APPX_KEY_INFO structure used to encrypt or decrypt the package contains invalid data.
+.
+Language=Russian
+The APPX_KEY_INFO structure used to encrypt or decrypt the package contains invalid data.
+.
+Language=Polish
+The APPX_KEY_INFO structure used to encrypt or decrypt the package contains invalid data.
+.
+Language=Romanian
+The APPX_KEY_INFO structure used to encrypt or decrypt the package contains invalid data.
+.
+Language=Japanese
+The APPX_KEY_INFO structure used to encrypt or decrypt the package contains invalid data.
+.
+Language=Chinese
+The APPX_KEY_INFO structure used to encrypt or decrypt the package contains invalid data.
+.
+Language=Taiwanese
+The APPX_KEY_INFO structure used to encrypt or decrypt the package contains invalid data.
+.
+
+MessageId=0x020B
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_CONTENTGROUPMAP
+Language=English
+The Appx package's content group map is invalid.
+.
+Language=Russian
+The Appx package's content group map is invalid.
+.
+Language=Polish
+The Appx package's content group map is invalid.
+.
+Language=Romanian
+The Appx package's content group map is invalid.
+.
+Language=Japanese
+The Appx package's content group map is invalid.
+.
+Language=Chinese
+The Appx package's content group map is invalid.
+.
+Language=Taiwanese
+The Appx package's content group map is invalid.
+.
+
+MessageId=0x020C
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_APPINSTALLER
+Language=English
+The .appinstaller file is invalid.
+.
+Language=Russian
+The .appinstaller file is invalid.
+.
+Language=Polish
+The .appinstaller file is invalid.
+.
+Language=Romanian
+The .appinstaller file is invalid.
+.
+Language=Japanese
+The .appinstaller file is invalid.
+.
+Language=Chinese
+The .appinstaller file is invalid.
+.
+Language=Taiwanese
+The .appinstaller file is invalid.
+.
+
+MessageId=0x020D
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_DELTA_BASELINE_VERSION_MISMATCH
+Language=English
+The baseline package version in delta package does not match the version in the baseline package to be updated.
+.
+Language=Russian
+The baseline package version in delta package does not match the version in the baseline package to be updated.
+.
+Language=Polish
+The baseline package version in delta package does not match the version in the baseline package to be updated.
+.
+Language=Romanian
+The baseline package version in delta package does not match the version in the baseline package to be updated.
+.
+Language=Japanese
+The baseline package version in delta package does not match the version in the baseline package to be updated.
+.
+Language=Chinese
+The baseline package version in delta package does not match the version in the baseline package to be updated.
+.
+Language=Taiwanese
+The baseline package version in delta package does not match the version in the baseline package to be updated.
+.
+
+MessageId=0x020E
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_DELTA_PACKAGE_MISSING_FILE
+Language=English
+The delta package is missing a file from the updated package.
+.
+Language=Russian
+The delta package is missing a file from the updated package.
+.
+Language=Polish
+The delta package is missing a file from the updated package.
+.
+Language=Romanian
+The delta package is missing a file from the updated package.
+.
+Language=Japanese
+The delta package is missing a file from the updated package.
+.
+Language=Chinese
+The delta package is missing a file from the updated package.
+.
+Language=Taiwanese
+The delta package is missing a file from the updated package.
+.
+
+MessageId=0x020F
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_DELTA_PACKAGE
+Language=English
+The delta package is invalid.
+.
+Language=Russian
+The delta package is invalid.
+.
+Language=Polish
+The delta package is invalid.
+.
+Language=Romanian
+The delta package is invalid.
+.
+Language=Japanese
+The delta package is invalid.
+.
+Language=Chinese
+The delta package is invalid.
+.
+Language=Taiwanese
+The delta package is invalid.
+.
+
+MessageId=0x0210
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_DELTA_APPENDED_PACKAGE_NOT_ALLOWED
+Language=English
+The delta appended package is not allowed for the current operation.
+.
+Language=Russian
+The delta appended package is not allowed for the current operation.
+.
+Language=Polish
+The delta appended package is not allowed for the current operation.
+.
+Language=Romanian
+The delta appended package is not allowed for the current operation.
+.
+Language=Japanese
+The delta appended package is not allowed for the current operation.
+.
+Language=Chinese
+The delta appended package is not allowed for the current operation.
+.
+Language=Taiwanese
+The delta appended package is not allowed for the current operation.
+.
+
+MessageId=0x0211
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_PACKAGING_LAYOUT
+Language=English
+The packaging layout file is invalid.
+.
+Language=Russian
+The packaging layout file is invalid.
+.
+Language=Polish
+The packaging layout file is invalid.
+.
+Language=Romanian
+The packaging layout file is invalid.
+.
+Language=Japanese
+The packaging layout file is invalid.
+.
+Language=Chinese
+The packaging layout file is invalid.
+.
+Language=Taiwanese
+The packaging layout file is invalid.
+.
+
+MessageId=0x0212
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_PACKAGESIGNCONFIG
+Language=English
+The packageSignConfig file is invalid.
+.
+Language=Russian
+The packageSignConfig file is invalid.
+.
+Language=Polish
+The packageSignConfig file is invalid.
+.
+Language=Romanian
+The packageSignConfig file is invalid.
+.
+Language=Japanese
+The packageSignConfig file is invalid.
+.
+Language=Chinese
+The packageSignConfig file is invalid.
+.
+Language=Taiwanese
+The packageSignConfig file is invalid.
+.
+
+MessageId=0x0213
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_RESOURCESPRI_NOT_ALLOWED
+Language=English
+The resources.pri file is not allowed when there are no resource elements in the package manifest.
+.
+Language=Russian
+The resources.pri file is not allowed when there are no resource elements in the package manifest.
+.
+Language=Polish
+The resources.pri file is not allowed when there are no resource elements in the package manifest.
+.
+Language=Romanian
+The resources.pri file is not allowed when there are no resource elements in the package manifest.
+.
+Language=Japanese
+The resources.pri file is not allowed when there are no resource elements in the package manifest.
+.
+Language=Chinese
+The resources.pri file is not allowed when there are no resource elements in the package manifest.
+.
+Language=Taiwanese
+The resources.pri file is not allowed when there are no resource elements in the package manifest.
+.
+
+MessageId=0x0214
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_FILE_COMPRESSION_MISMATCH
+Language=English
+The compression state of file in baseline and updated package does not match.
+.
+Language=Russian
+The compression state of file in baseline and updated package does not match.
+.
+Language=Polish
+The compression state of file in baseline and updated package does not match.
+.
+Language=Romanian
+The compression state of file in baseline and updated package does not match.
+.
+Language=Japanese
+The compression state of file in baseline and updated package does not match.
+.
+Language=Chinese
+The compression state of file in baseline and updated package does not match.
+.
+Language=Taiwanese
+The compression state of file in baseline and updated package does not match.
+.
+
+MessageId=0x0215
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_PAYLOAD_PACKAGE_EXTENSION
+Language=English
+Non appx extensions are not allowed for payload packages targeting older platforms.
+.
+Language=Russian
+Non appx extensions are not allowed for payload packages targeting older platforms.
+.
+Language=Polish
+Non appx extensions are not allowed for payload packages targeting older platforms.
+.
+Language=Romanian
+Non appx extensions are not allowed for payload packages targeting older platforms.
+.
+Language=Japanese
+Non appx extensions are not allowed for payload packages targeting older platforms.
+.
+Language=Chinese
+Non appx extensions are not allowed for payload packages targeting older platforms.
+.
+Language=Taiwanese
+Non appx extensions are not allowed for payload packages targeting older platforms.
+.
+
+MessageId=0x0216
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_ENCRYPTION_EXCLUSION_FILE_LIST
+Language=English
+The encryptionExclusionFileList file is invalid.
+.
+Language=Russian
+The encryptionExclusionFileList file is invalid.
+.
+Language=Polish
+The encryptionExclusionFileList file is invalid.
+.
+Language=Romanian
+The encryptionExclusionFileList file is invalid.
+.
+Language=Japanese
+The encryptionExclusionFileList file is invalid.
+.
+Language=Chinese
+The encryptionExclusionFileList file is invalid.
+.
+Language=Taiwanese
+The encryptionExclusionFileList file is invalid.
+.
+
+MessageId=0x0217
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_PACKAGE_FOLDER_ACLS
+Language=English
+The package folder ACLs are invalid.
+.
+Language=Russian
+The package folder ACLs are invalid.
+.
+Language=Polish
+The package folder ACLs are invalid.
+.
+Language=Romanian
+The package folder ACLs are invalid.
+.
+Language=Japanese
+The package folder ACLs are invalid.
+.
+Language=Chinese
+The package folder ACLs are invalid.
+.
+Language=Taiwanese
+The package folder ACLs are invalid.
+.
+
+MessageId=0x0218
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_INVALID_PUBLISHER_BRIDGING
+Language=English
+The publisher bridging artifact is invalid.
+.
+Language=Russian
+The publisher bridging artifact is invalid.
+.
+Language=Polish
+The publisher bridging artifact is invalid.
+.
+Language=Romanian
+The publisher bridging artifact is invalid.
+.
+Language=Japanese
+The publisher bridging artifact is invalid.
+.
+Language=Chinese
+The publisher bridging artifact is invalid.
+.
+Language=Taiwanese
+The publisher bridging artifact is invalid.
+.
+
+MessageId=0x0219
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=APPX_E_DIGEST_MISMATCH
+Language=English
+The expected digest value did not match the actual digest value of the content.
+.
+Language=Russian
+The expected digest value did not match the actual digest value of the content.
+.
+Language=Polish
+The expected digest value did not match the actual digest value of the content.
+.
+Language=Romanian
+The expected digest value did not match the actual digest value of the content.
+.
+Language=Japanese
+The expected digest value did not match the actual digest value of the content.
+.
+Language=Chinese
+The expected digest value did not match the actual digest value of the content.
+.
+Language=Taiwanese
+The expected digest value did not match the actual digest value of the content.
+.
+
+MessageId=0x0300
+Severity=Warning
+Facility=WINDOWS
+SymbolicName=BT_E_SPURIOUS_ACTIVATION
+Language=English
+The background task activation is spurious.
+.
+Language=Russian
+The background task activation is spurious.
+.
+Language=Polish
+The background task activation is spurious.
+.
+Language=Romanian
+The background task activation is spurious.
+.
+Language=Japanese
+The background task activation is spurious.
+.
+Language=Chinese
+The background task activation is spurious.
+.
+Language=Taiwanese
+The background task activation is spurious.
 .
