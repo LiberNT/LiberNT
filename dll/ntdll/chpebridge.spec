@@ -49,6 +49,7 @@
 377 stdcall NtNotifyChangeKey(ptr ptr ptr ptr ptr long long ptr long long) ChpeAutoNtNotifyChangeKey
 378 stdcall NtNotifyChangeMultipleKeys(ptr long ptr ptr ptr ptr ptr long long ptr long long) ChpeAutoNtNotifyChangeMultipleKeys
 383 stdcall NtOpenFile(ptr long ptr ptr long long) ChpeAutoNtOpenFile
+420 stdcall NtQueryAttributesFile(ptr ptr) ChpeAutoNtQueryAttributesFile
 418 stdcall NtProtectVirtualMemory(long ptr ptr long ptr) ChpeAutoNtProtectVirtualMemory
 426 stdcall NtQueryDirectoryFile(long long ptr ptr ptr ptr long long long ptr long) ChpeAutoNtQueryDirectoryFile
 436 stdcall NtQueryInformationFile(long ptr ptr long long) ChpeAutoNtQueryInformationFile
@@ -627,7 +628,6 @@
 416 stdcall -version=0x600+ NtPropagationComplete(ptr long long ptr) ChpeAutoNtPropagationComplete
 417 stdcall -version=0x600+ NtPropagationFailed(ptr long long) ChpeAutoNtPropagationFailed
 419 stdcall NtPulseEvent(long ptr) ChpeAutoNtPulseEvent
-420 stdcall NtQueryAttributesFile(ptr ptr) ChpeAutoNtQueryAttributesFile
 421 stdcall NtQueryBootEntryOrder(ptr ptr) ChpeAutoNtQueryBootEntryOrder
 422 stdcall NtQueryBootOptions(ptr ptr) ChpeAutoNtQueryBootOptions
 423 stdcall NtQueryDebugFilterState(long long) ChpeAutoNtQueryDebugFilterState

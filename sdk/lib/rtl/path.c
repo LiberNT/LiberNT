@@ -1488,7 +1488,7 @@ RtlDoesFileExists_UstrEx(IN PCUNICODE_STRING FileName,
                                NULL);
 
     /* Query the attributes and free the buffer now */
-    Status = ZwQueryAttributesFile(&ObjectAttributes, &BasicInformation);
+    Status = NtQueryAttributesFile(&ObjectAttributes, &BasicInformation);
     RtlReleaseRelativeName(&RelativeName);
     RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
 
