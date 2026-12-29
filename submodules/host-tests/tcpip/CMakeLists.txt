@@ -224,6 +224,7 @@ add_executable(tcpip_octets octets.c "${stats}")
 target_include_directories(tcpip_octets PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME tcpip.octets COMMAND tcpip_octets)
 
+host_c_test(NAME tcpip.entity_list SOURCE t_entity_list.c COMPONENT tcpip DEFINES _POSIX_C_SOURCE=200809L)
 set(core_lock "${CMAKE_CURRENT_BINARY_DIR}/core-lock.h")
 host_extract("${core_lock}" SOURCE "${tcpip}/ip/lwip_glue/corelock.c"
     FUNCTIONS LiftThread RestoreThread LibTCPInitCore LibTCPLockCore LibTCPUnlockCore LibTCPCoreHeld

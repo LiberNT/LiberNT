@@ -60,11 +60,13 @@ VOID IPRegisterProtocol(UINT Number, IP_PROTOCOL_HANDLER Routine)
     Handler = Routine;
 }
 
-VOID IPDispatchProtocol(PIP_INTERFACE Interface, PIP_PACKET Packet)
+BOOLEAN IPDispatchProtocol(PIP_INTERFACE Interface, PIP_PACKET Packet, UCHAR Protocol)
 {
-    ASSERT(((PIPv4_HEADER)Packet->Header)->Protocol == IPPROTO_ICMP);
+    ASSERT(Protocol == IPPROTO_ICMP);
+    ASSERT(((PIPv4_HEADER)Packet->Header)->Protocol == Protocol);
     ASSERT(Handler);
     Handler(Interface, Packet);
+    return TRUE;
 }
 
 BOOLEAN NBQueuePacket(PNEIGHBOR_CACHE_ENTRY Hop, PNDIS_PACKET Frame, PNEIGHBOR_PACKET_COMPLETE Complete, PVOID Context)

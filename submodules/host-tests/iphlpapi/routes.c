@@ -5,52 +5,41 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "dll/win32/iphlpapi/ipstats_reactos.c"
 #undef NDEBUG
 #include <assert.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
+#include <hostcheck.h>
 #include <string.h>
 
-typedef uint32_t DWORD, ULONG, ULONG32;
-typedef uintptr_t ULONG_PTR;
-typedef void *PVOID;
-typedef size_t SIZE_T;
-typedef int BOOL, NTSTATUS, HANDLE;
-#include <tdiinfo.h>
+HANDLE WINAPI GetProcessHeap(void)
+{
+    return NULL;
+}
 
-#define STATUS_SUCCESS 0
-#define STATUS_UNSUCCESSFUL (-1)
-#define NT_SUCCESS(s) ((s) >= 0)
-#define FIELD_OFFSET(t, f) offsetof(t, f)
-#define MAXDWORD UINT32_MAX
-#define MAXSIZE_T SIZE_MAX
-#define ASSERT assert
-#define TRACE(...) ((void)0)
-#define ERR(...) ((void)0)
-
-@route_types@
-@ip_route_type@
+int ros_dbg_log(enum __wine_debug_class cls, struct __wine_debug_channel *channel, const char *file,
+                const char *func, int line, const char *format, ...)
+{
+    return 0;
+}
 
 static unsigned handles, buffers, snapshots, queries, allocations;
 static unsigned fail_query, fail_alloc;
 static int fail_open, fail_list, empty_list;
 static DWORD rows[2] = {1, 1};
 
-static NTSTATUS openTcpFile(HANDLE *file, DWORD access)
+NTSTATUS openTcpFile(HANDLE *file, DWORD access)
 {
     if (fail_open)
         return STATUS_UNSUCCESSFUL;
     assert(!handles && !access);
-    *file = 1;
+    *file = (HANDLE)1;
     handles++;
     return STATUS_SUCCESS;
 }
 
-static void closeTcpFile(HANDLE file)
+void closeTcpFile(HANDLE file)
 {
-    assert(file == 1 && handles == 1);
+    assert(file == (HANDLE)1 && handles == 1);
     handles--;
 }
 
@@ -74,16 +63,32 @@ static void release(void *p)
     free(p);
 }
 
-#define HeapAlloc(heap, flags, bytes) allocate(NULL, bytes)
-#define HeapReAlloc(heap, flags, p, bytes) allocate(p, bytes)
-#define HeapFree(heap, flags, p) release(p)
-#define tdiFreeThingSet release
+void *WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes)
+{
+    return allocate(NULL, bytes);
+}
 
-static NTSTATUS tdiGetEntityIDSet(HANDLE file, TDIEntityID **set, DWORD *count)
+void *WINAPI HeapReAlloc(HANDLE heap, DWORD flags, void *p, SIZE_T bytes)
+{
+    return allocate(p, bytes);
+}
+
+BOOL WINAPI HeapFree(HANDLE heap, DWORD flags, void *p)
+{
+    release(p);
+    return TRUE;
+}
+
+void tdiFreeThingSet(void *p)
+{
+    release(p);
+}
+
+NTSTATUS tdiGetEntityIDSet(HANDLE file, TDIEntityID **set, DWORD *count)
 {
     TDIEntityID providers[] = {{CL_NL_ENTITY, 1}, {IF_ENTITY, 7}, {CL_NL_ENTITY, 2}};
 
-    assert(file == 1 && handles);
+    assert(file == (HANDLE)1 && handles);
     if (fail_list)
         return STATUS_UNSUCCESSFUL;
     if (snapshots++ % 2)
@@ -99,18 +104,11 @@ static NTSTATUS tdiGetEntityIDSet(HANDLE file, TDIEntityID **set, DWORD *count)
     return STATUS_SUCCESS;
 }
 
-typedef struct { DWORD dwNumRoutes; } MIB_IPSTATS;
-static NTSTATUS tdiGetMibForIpEntity(HANDLE file, TDIEntityID *entity, MIB_IPSTATS *stats)
-{
-    stats->dwNumRoutes = rows[entity->tei_instance - 1];
-    return STATUS_SUCCESS;
-}
-
-static NTSTATUS tdiGetRoutesForIpEntity(HANDLE file, TDIEntityID *entity, IPRouteEntry **set, DWORD *count)
+static NTSTATUS Routes(HANDLE file, TDIEntityID *entity, IPRouteEntry **set, DWORD *count)
 {
     DWORD i, id = entity->tei_instance;
 
-    assert(file == 1 && handles && entity->tei_entity == CL_NL_ENTITY);
+    assert(file == (HANDLE)1 && handles && entity->tei_entity == CL_NL_ENTITY);
     assert(id == 1 || id == 2);
     if (++queries == fail_query)
         return STATUS_UNSUCCESSFUL;
@@ -129,9 +127,14 @@ static NTSTATUS tdiGetRoutesForIpEntity(HANDLE file, TDIEntityID *entity, IPRout
     return STATUS_SUCCESS;
 }
 
-@entities@
-@count_routes@
-@routes@
+NTSTATUS tdiGetSetOfThings(HANDLE file, DWORD cls, DWORD type, DWORD id, DWORD kind, DWORD instance,
+                           DWORD fixed, DWORD size, void **set, PDWORD count)
+{
+    TDIEntityID entity = { kind, instance };
+
+    assert(id == IP_MIB_ARPTABLE_ENTRY_ID && size == sizeof(IPRouteEntry));
+    return Routes(file, &entity, (IPRouteEntry **)set, count);
+}
 
 static void check_table(int failure)
 {
@@ -140,13 +143,22 @@ static void check_table(int failure)
 
     snapshots = queries = allocations = 0;
     table = getRouteTable();
-    assert(!handles);
+    HOST_CHECK(!handles);
     if (failure)
     {
-        assert(!table && !buffers);
+        HOST_CHECK(!table && !buffers);
+        if (table)
+            release(table);
         return;
     }
-    assert(table && table->numRoutes == (empty_list ? 0 : rows[0] + rows[1]));
+    HOST_CHECK(table && table->numRoutes == (empty_list ? 0 : rows[0] + rows[1]));
+    if (!table)
+        return;
+    if (table->numRoutes != (empty_list ? 0 : rows[0] + rows[1]))
+    {
+        release(table);
+        return;
+    }
     if (snapshots > 1 && table->numRoutes == 2)
         fprintf(stderr, "collected %u,%u\n", table->routes[0].dest, table->routes[1].dest);
     for (i = 1; !empty_list && i <= 2; i++)
@@ -154,19 +166,19 @@ static void check_table(int failure)
         for (j = 0; j < rows[i - 1]; j++)
         {
             RouteEntry *row;
-            assert(index < table->numRoutes);
+            HOST_CHECK(index < table->numRoutes);
             row = &table->routes[index++];
             if (row->dest != i * 10 + j + 1)
                 fprintf(stderr, "row %u: expected %u, got %u after %u snapshots\n", index, i * 10 + j + 1, row->dest, snapshots);
-            assert(row->dest == i * 10 + j + 1);
-            assert(row->mask == 100 + i && row->gateway == 200 + i);
-            assert(row->ifIndex == i && row->metric == 300 + i);
+            HOST_CHECK(row->dest == i * 10 + j + 1);
+            HOST_CHECK(row->mask == 100 + i && row->gateway == 200 + i);
+            HOST_CHECK(row->ifIndex == i && row->metric == 300 + i);
         }
     }
-    assert(index == table->numRoutes);
-    assert(snapshots == 1 && queries == (empty_list ? 0 : 2));
+    HOST_CHECK(index == table->numRoutes);
+    HOST_CHECK(snapshots == 1 && queries == (empty_list ? 0 : 2));
     release(table);
-    assert(!buffers);
+    HOST_CHECK(!buffers);
 }
 
 int main(void)
@@ -198,5 +210,5 @@ int main(void)
     check_table(1);
     fail_open = 0;
     check_table(0);
-    return 0;
+    return HOST_CHECK_DONE();
 }

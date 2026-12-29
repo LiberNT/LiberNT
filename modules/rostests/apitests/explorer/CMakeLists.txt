@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     AddressCommand.c
     Autostart.c
+    DesktopShellWindow.c
     ExplorerPin.c
     DockRunningDots.c
     FilesChrome.c
@@ -19,6 +20,7 @@ list(APPEND SOURCE
     RoundShapes.c
     RunOnce.c
     SecondaryClockPanel.c
+    SecondaryTaskbarFullScreen.c
     SecondaryTaskbars.c
     ShowDesktopHotkey.c
     StartButton.c
