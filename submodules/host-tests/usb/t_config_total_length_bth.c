@@ -111,7 +111,10 @@ static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
     HostRunWorkItems();
     HOST_CHECK(Passed && Requests == 1);
     HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
-    HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
+    if (State == PowerSystemSleeping3 && FailIssue)
+        HOST_CHECK(Awake); /* The bus never received D3. */
+    else
+        HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
     Awake = State == PowerSystemWorking && !FailIssue && !FailWake;
     free(Irp);
 }
@@ -208,6 +211,19 @@ static void Cycle(ULONG Flags)
     SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(Poll && Polls == 3);
     free(Held);
+
+    /* Allocation failure must not leave the poll or a command on a sleeping bus. */
+    FailIssue = TRUE;
+    SystemSet(Object, PowerSystemSleeping3);
+    FailIssue = FALSE;
+    HOST_CHECK(!Poll);
+    First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(CcidDeviceControl(Object, First) == STATUS_PENDING);
+    HOST_CHECK(Accesses == 1 && First->CurrentLocation == 2);
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(Poll && Polls == 4 && Accesses == 2);
+    HOST_CHECK(First->CurrentLocation == 3 && First->IoStatus.Status == STATUS_SUCCESS);
+    free(First);
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
     PIRP Irp = Packet(Object, IRP_MJ_PNP);
     IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
