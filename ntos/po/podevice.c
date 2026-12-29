@@ -421,9 +421,21 @@ PoRequestPowerIrp(
     }
     else
     {
+        Stack->Parameters.Power.SystemContext = 0;
         Stack->Parameters.Power.Type = DevicePowerState;
         Stack->Parameters.Power.State = PowerState;
         Stack->Parameters.Power.ShutdownType = PowerActionNone;
+        if (PowerState.DeviceState >= PowerDeviceD1 && PowerState.DeviceState <= PowerDeviceD3)
+        {
+            KeAcquireSpinLock(&PopDopeGlobalLock, &OldIrql);
+            if (PopAction.IrpMinor != 0 && PopAction.SystemState != PowerSystemWorking)
+            {
+                ASSERT(PopAction.IrpMinor == IRP_MN_QUERY_POWER || PopAction.IrpMinor == IRP_MN_SET_POWER);
+                ASSERT(PopAction.Action != PowerActionNone);
+                Stack->Parameters.Power.ShutdownType = PopAction.Action;
+            }
+            KeReleaseSpinLock(&PopDopeGlobalLock, OldIrql);
+        }
     }
 
     if (IrpOut != NULL) *IrpOut = Irp;

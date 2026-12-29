@@ -5,6 +5,259 @@
  * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
  */
 
+#ifdef TEST_USBCCID_POWER
+#include <ntddk.h>
+#include <hostrt.h>
+#include <stdlib.h>
+
+static BOOLEAN Awake, Passed, FailWake, FailFirstWake, FailIssue;
+static ULONG Requests, Accesses;
+
+#define CcidPower CcidCardPower
+#include "drivers/smartcard/usbccid/ccid.c"
+#undef CcidPower
+#include "drivers/smartcard/usbccid/usbccid.c"
+
+NTSTATUS NTAPI IoRegisterDeviceInterface(PDEVICE_OBJECT Object, const GUID *Guid, PUNICODE_STRING Name, PUNICODE_STRING Link)
+{
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI Remove(PDEVICE_OBJECT Object, PIRP Irp)
+{
+    HOST_CHECK(IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_REMOVE_DEVICE);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static PIRP Packet(PDEVICE_OBJECT Object, UCHAR Major)
+{
+    PIRP Irp = HostAllocateIrp(2);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+
+    Stack->DeviceObject = Object;
+    Stack->MajorFunction = Major;
+    if (Major == IRP_MJ_POWER)
+        Stack->MinorFunction = IRP_MN_SET_POWER;
+    return Irp;
+}
+
+static NTSTATUS NTAPI BusPower(PDEVICE_OBJECT Object, PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    KIRQL Old = HostIrql;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    HOST_CHECK(!(Object->Flags & DO_POWER_PAGABLE) || Old == PASSIVE_LEVEL);
+    if (Stack->Parameters.Power.Type == SystemPowerState)
+        Passed = TRUE;
+    else if (FailWake && Stack->Parameters.Power.State.DeviceState == PowerDeviceD0)
+        Status = STATUS_DEVICE_REMOVED;
+    else
+        Awake = Stack->Parameters.Power.State.DeviceState == PowerDeviceD0;
+    Irp->IoStatus.Status = Status;
+    HostIrql = DISPATCH_LEVEL;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    HostIrql = Old;
+    return Status;
+}
+
+POWER_STATE NTAPI PoSetPowerState(PDEVICE_OBJECT Object, POWER_STATE_TYPE Type, POWER_STATE State)
+{
+    HOST_CHECK(Type == DevicePowerState && (State.DeviceState != PowerDeviceD0 || Awake));
+    HOST_CHECK(State.DeviceState == PowerDeviceD0 || HostIrql == PASSIVE_LEVEL);
+    return State;
+}
+
+NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, POWER_STATE State,
+                                 PREQUEST_POWER_COMPLETE Done, PVOID Context, PIRP *Out)
+{
+    PIRP Irp;
+    PIO_STACK_LOCATION Stack;
+    KIRQL Old = HostIrql;
+
+    Requests++;
+    HOST_CHECK(Passed && Minor == IRP_MN_SET_POWER && !Out);
+    if (FailIssue || (FailFirstWake && Requests == 1))
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Irp = Packet(Object, IRP_MJ_POWER);
+    Stack = IoGetCurrentIrpStackLocation(Irp);
+    Stack->Parameters.Power.Type = DevicePowerState;
+    Stack->Parameters.Power.State = State;
+    HostIrql = (Object->Flags & DO_POWER_PAGABLE) ? PASSIVE_LEVEL : DISPATCH_LEVEL;
+    CcidPower(Object, Irp);
+    HostIrql = PASSIVE_LEVEL;
+    HostRunWorkItems();
+    HOST_CHECK(Irp->CurrentLocation == 3 && ((PIRP)Context)->CurrentLocation == 2);
+    HostIrql = Old;
+    Done(Object, Minor, State, Context, &Irp->IoStatus);
+    free(Irp);
+    return STATUS_PENDING;
+}
+
+static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
+{
+    PIRP Irp = Packet(Object, IRP_MJ_POWER);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+
+    Requests = 0;
+    Passed = FALSE;
+    Stack->Parameters.Power.Type = SystemPowerState;
+    Stack->Parameters.Power.State.SystemState = State;
+    HostIrql = (Object->Flags & DO_POWER_PAGABLE) ? PASSIVE_LEVEL : DISPATCH_LEVEL;
+    CcidPower(Object, Irp);
+    HostIrql = PASSIVE_LEVEL;
+    HostRunWorkItems();
+    ULONG Expected = State == PowerSystemWorking && (FailFirstWake || FailIssue) ? 2 : 1;
+    HOST_CHECK(Passed && Requests == Expected);
+    HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
+    if (State == PowerSystemSleeping3 && FailIssue)
+        HOST_CHECK(Awake); /* The bus never received D3. */
+    else
+        HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
+    Awake = State == PowerSystemWorking && !FailIssue && !FailWake;
+    free(Irp);
+}
+
+static ULONG Polls;
+static PIRP Poll;
+
+static VOID NTAPI CancelPoll(PDEVICE_OBJECT Object, PIRP Irp)
+{
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    HOST_CHECK(Irp == Poll);
+    Poll = NULL;
+    Irp->IoStatus.Status = STATUS_CANCELLED;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static NTSTATUS NTAPI Interrupt(PDEVICE_OBJECT Object, PIRP Irp)
+{
+    HOST_CHECK(Awake && !Poll);
+    Polls++;
+    Poll = Irp;
+    IoMarkIrpPending(Irp);
+    IoSetCancelRoutine(Irp, CancelPoll);
+    return STATUS_PENDING;
+}
+
+NTSTATUS NTAPI SmartcardDeviceControl(PSMARTCARD_EXTENSION Card, PIRP Irp)
+{
+    HOST_CHECK(Awake && HostIrql == PASSIVE_LEVEL);
+    Accesses++;
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI IoSetDeviceInterfaceState(PUNICODE_STRING Name, BOOLEAN Enable)
+{
+    return STATUS_SUCCESS;
+}
+
+static void Cycle(ULONG Flags)
+{
+    DRIVER_OBJECT Driver = {0}, Bus = {0};
+    DEVICE_OBJECT Lower = {0};
+    PDEVICE_OBJECT Object;
+    PCCID_DEVICE Device;
+
+    Awake = TRUE;
+    Accesses = 0;
+    Lower.DriverObject = &Bus;
+    Lower.StackSize = 1;
+    Lower.Flags = Flags;
+    Bus.MajorFunction[IRP_MJ_POWER] = BusPower;
+    HOST_CHECK(CcidAddDevice(&Driver, &Lower) == STATUS_SUCCESS);
+    Object = Driver.DeviceObject;
+    if (!Object)
+        return;
+    HOST_CHECK((Object->Flags & DO_POWER_PAGABLE) == Flags);
+    Device = Object->DeviceExtension;
+    Device->Started = TRUE;
+    PREADER_EXTENSION Reader = &Device->Reader;
+    Bus.MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = Interrupt;
+    Reader->InterruptIrp = IoAllocateIrp(Lower.StackSize, FALSE);
+    Reader->Interrupt = (USBD_PIPE_HANDLE)Reader;
+    Reader->InterruptLength = sizeof(Reader->InterruptBuffer);
+    KeInitializeEvent(&Reader->InterruptStopped, NotificationEvent, FALSE);
+    Polls = 0;
+    CcidSubmitInterrupt(Reader);
+    HOST_CHECK(Polls == 1 && Poll);
+    SystemSet(Object, PowerSystemSleeping3);
+    PIRP First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    PIRP Second = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(!Poll);
+    HOST_CHECK(CcidDeviceControl(Object, First) == STATUS_PENDING);
+    HOST_CHECK(CcidDeviceControl(Object, Second) == STATUS_PENDING);
+    HOST_CHECK(!Accesses && First->CurrentLocation == 2);
+    HOST_CHECK(Second->CurrentLocation == 2 && IoCancelIrp(Second));
+    HOST_CHECK(Second->IoStatus.Status == STATUS_CANCELLED && Second->CurrentLocation == 3);
+    free(Second);
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(Poll && Polls == 2 && Accesses == 1);
+    HOST_CHECK(First->CurrentLocation == 3 && First->IoStatus.Status == STATUS_SUCCESS);
+    free(First);
+    SystemSet(Object, PowerSystemSleeping3);
+    PIRP Held = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(CcidDeviceControl(Object, Held) == STATUS_PENDING);
+    FailIssue = TRUE;
+    SystemSet(Object, PowerSystemWorking);
+    FailIssue = FALSE;
+    HOST_CHECK(Held->CurrentLocation == 3 && Held->IoStatus.Status == STATUS_DEVICE_NOT_READY);
+    FailWake = TRUE;
+    SystemSet(Object, PowerSystemWorking);
+    FailWake = FALSE;
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(Poll && Polls == 3);
+    free(Held);
+
+    /* Allocation failure must not leave the poll or a command on a sleeping bus. */
+    FailIssue = TRUE;
+    SystemSet(Object, PowerSystemSleeping3);
+    FailIssue = FALSE;
+    HOST_CHECK(!Poll);
+    First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(CcidDeviceControl(Object, First) == STATUS_PENDING);
+    HOST_CHECK(Accesses == 1 && First->CurrentLocation == 2);
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(Poll && Polls == 4 && Accesses == 2);
+    HOST_CHECK(First->CurrentLocation == 3 && First->IoStatus.Status == STATUS_SUCCESS);
+    free(First);
+
+    SystemSet(Object, PowerSystemSleeping3);
+    First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(CcidDeviceControl(Object, First) == STATUS_PENDING);
+    FailFirstWake = TRUE;
+    SystemSet(Object, PowerSystemWorking);
+    FailFirstWake = FALSE;
+    HOST_CHECK(First->CurrentLocation == 3 && First->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK(Poll && Polls == 5 && Accesses == 3 && !HostQueuedWorkItems());
+    free(First);
+    First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(CcidDeviceControl(Object, First) == STATUS_SUCCESS);
+    HOST_CHECK(First->CurrentLocation == 3 && First->IoStatus.Status == STATUS_SUCCESS && Accesses == 4);
+    free(First);
+    HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
+    PIRP Irp = Packet(Object, IRP_MJ_PNP);
+    IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
+    Bus.MajorFunction[IRP_MJ_PNP] = Remove;
+    HOST_CHECK(CcidPnp(Object, Irp) == STATUS_SUCCESS);
+    HOST_CHECK(!Lower.AttachedDevice && !Driver.DeviceObject && Irp->CurrentLocation == 3);
+    free(Irp);
+    HOST_CHECK(!HostQueuedWorkItems() && HostPoolAllocations == HostPoolFrees);
+}
+
+int main(void)
+{
+    Cycle(0);
+    Cycle(DO_POWER_PAGABLE);
+    return HOST_CHECK_DONE();
+}
+
+#else
+
 #include "drivers/bluetooth/bthusb/usb.c"
 #include <hostrt.h>
 #include "usbdescmodel.h"
@@ -80,3 +333,5 @@ int main(void)
     }
     return HOST_CHECK_DONE();
 }
+
+#endif

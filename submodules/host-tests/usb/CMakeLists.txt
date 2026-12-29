@@ -16,6 +16,7 @@ host_c_test(NAME usb.config_total_length.usbccgp SOURCE t_config_total_length_cc
 host_c_test(NAME usb.config_total_length.usbstor SOURCE t_config_total_length_stor.c COMPONENT usbstor)
 host_c_test(NAME usb.usbstor_reply_length SOURCE t_usbstor_reply_length.c COMPONENT usbstor)
 host_c_test(NAME usb.usbstor_adapter_requests SOURCE t_usbstor_adapter_requests.c COMPONENT usbstor)
+host_c_test(NAME usb.usbccid_power SOURCE t_config_total_length_bth.c DEFINES TEST_USBCCID_POWER)
 host_c_test(NAME usb.config_total_length.bthusb SOURCE t_config_total_length_bth.c COMPONENT bthusb)
 host_c_test(NAME usb.hidusb_select_config SOURCE t_hidusb_select_config.c COMPONENT hidusb)
 host_c_test(NAME usb.usbohci_split_halt SOURCE t_usbohci_split_halt.c COMPONENT usbohci)
@@ -38,6 +39,7 @@ host_c_test(NAME usb.usbaudio_descriptors SOURCE t_usbaudio_descriptors.c COMPON
     INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/kmtests/include)
 host_c_test(NAME usb.usbport_closed_endpoint SOURCE t_usbport_closed_endpoint.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_select_interface SOURCE t_usbport_select_interface.c COMPONENT usbport)
+host_c_test(NAME usb.winusb_power SOURCE t_hidusb_select_config.c DEFINES TEST_WINUSB_POWER)
 host_c_test(NAME usb.usbaudio_volume SOURCE t_usbaudio_volume.c COMPONENT usbaudio)
 host_c_test(NAME usb.usbstor_csw_residue SOURCE t_usbstor_csw_residue.c COMPONENT usbstor)
 
