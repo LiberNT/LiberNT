@@ -32,6 +32,10 @@ host_c_test(NAME ke.thread_misc_flags SOURCE t_thread_misc_flags.c COMPONENT nto
 host_c_test(NAME ke.pnp_software_device_database SOURCE t_pnp_software_device_database.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pool_kdbg_region SOURCE t_pool_kdbg_region.c COMPONENT ntoskrnl)
 
+if(TARGET ke_smp_check)
+    add_test(NAME ke.smp_check_release_low COMMAND ke_smp_check release-low)
+endif()
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_ecam_offset.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/armcommon/acpi/halacpi.c
     FUNCTIONS HalpAcpiEcamOffsetInAllocation HalpAcpiFindMcfgAllocation HalpAcpiAccessConfigEcam)
 add_executable(hal_acpi_ecam_offset t_acpi_ecam_offset.c ${CMAKE_CURRENT_BINARY_DIR}/acpi_ecam_offset.h)
