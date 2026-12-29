@@ -1667,6 +1667,7 @@ NtSetInformationToken(
         case TokenSessionReference:
         case TokenOrigin:
         case TokenUIAccess:
+        case TokenIntegrityLevel:
         case TokenPrivateNameSpace:
         case TokenChildProcessFlags:
             Allowed = SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode);
@@ -1896,8 +1897,13 @@ NtSetInformationToken(
             Asked = (Count != 0) ? *RtlSubAuthoritySid(Label->Label.Sid, Count - 1) :
                                    SECURITY_MANDATORY_UNTRUSTED_RID;
 
-            /* Nobody may make itself more trusted than it already is */
-            if (Asked > SepGetTokenIntegrityRid(Token))
+            if (Asked > SECURITY_MANDATORY_SYSTEM_RID)
+            {
+                Status = STATUS_INVALID_LABEL;
+                break;
+            }
+
+            if (Asked > SepGetTokenIntegrityRid(Token) && !Allowed)
             {
                 Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
