@@ -16,6 +16,9 @@ const GUID GUID_BUS_TYPE_PCI = {3};
 static BOOLEAN FirmwareScreen = TRUE, ScreenOnPciDevice;
 static DEVICE_OBJECT PciDevices[3];
 static LONG OwnershipDepth;
+static PDXGKRNL_ADAPTER Starting;
+static BOOLEAN FailRegistration;
+static ULONG StartWaits;
 
 BOOLEAN NTAPI InbvIsBootDriverInstalled(VOID)
 {
@@ -71,9 +74,26 @@ NTSTATUS NTAPI RtlQueryRegistryValues(ULONG RelativeTo, PCWSTR Path, PRTL_QUERY_
     return STATUS_SUCCESS;
 }
 
+/* A restartable failed start drops ownership before publishing completion. */
+static VOID FinishStart(VOID)
+{
+    if (FailRegistration)
+        DxgkpClearPostDisplayOwner(Starting);
+    KeSetEvent(&Starting->AdapterStartCompletedEvent, IO_NO_INCREMENT, FALSE);
+    Starting = NULL;
+}
+
 NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
                                      PLARGE_INTEGER Timeout)
 {
+    if (Starting && Object == &Starting->AdapterStartCompletedEvent)
+    {
+        HOST_CHECK(!OwnershipDepth && !Timeout && !Alertable && WaitMode == KernelMode);
+        HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && HostObjectReferences == 2);
+        StartWaits++;
+        FinishStart();
+        return STATUS_SUCCESS;
+    }
     HOST_CHECK(Object == &g_PostDisplayOwnershipMutex && Timeout == NULL);
     OwnershipDepth++;
     return STATUS_SUCCESS;
@@ -97,6 +117,7 @@ static VOID TestLateFallback(VOID)
     KeInitializeSpinLock(&g_PostDisplayOwnerLock);
     for (i = 0; i < RTL_NUMBER_OF(Adapters); i++)
     {
+        KeInitializeEvent(&Adapters[i]->AdapterStartCompletedEvent, NotificationEvent, TRUE);
         Adapters[i]->MiniportContext = &FullContext;
         Adapters[i]->PhysicalDeviceObject = &PciDevices[i];
         Adapters[i]->FunctionalDeviceObject = &PciDevices[i];
@@ -118,6 +139,27 @@ static VOID TestLateFallback(VOID)
     DxgkpClearPostDisplayOwner(&First);
     HOST_CHECK_MSG(!DxgkpFallbackYieldsDisplay(&Fallback), "the fallback stays retired for an adapter that stopped");
 
+    /* The fallback arrives after the GPU claimed the bridge but before
+     * DxgkDisplayRegister returned. It only gets one start request. */
+    for (i = 0; i < 2; ++i)
+    {
+        BOOLEAN Yields;
+
+        Starting = &First;
+        FailRegistration = i == 0;
+        StartWaits = 0;
+        KeResetEvent(&First.AdapterStartCompletedEvent);
+        HOST_CHECK(DxgkpShouldRegisterDisplayBridge(&First));
+        Yields = DxgkpFallbackYieldsDisplay(&Fallback);
+        if (Starting)
+            FinishStart();
+        HOST_CHECK_MSG(Yields == !FailRegistration, "the fallback retired before display registration failed");
+        HOST_CHECK(StartWaits == 1 && !OwnershipDepth);
+        HOST_CHECK(DxgkpIsPostDisplayOwner(&First) == !FailRegistration);
+        DxgkpClearPostDisplayOwner(&First);
+        HOST_CHECK(HostObjectReferences == 0);
+    }
+
     FirmwareScreen = ScreenOnPciDevice = TRUE;
     HOST_CHECK_MSG(DxgkpShouldRegisterDisplayBridge(&First), "an adapter beside the firmware's screen did not get a desktop");
     HOST_CHECK_MSG(!DxgkpIsPostDisplayOwner(&First), "an adapter owns a firmware screen that another device shows");
@@ -126,6 +168,8 @@ static VOID TestLateFallback(VOID)
     HOST_CHECK_MSG(DxgkpIsPostDisplayOwner(&Second), "the device of the firmware's screen is not its owner");
     HOST_CHECK_MSG(DxgkpFallbackYieldsDisplay(&Fallback), "a late fallback takes the firmware's screen from its own adapter");
 
+    DxgkpClearPostDisplayOwner(&Second);
+    HOST_CHECK(HostObjectReferences == 0);
     HOST_CHECK(OwnershipDepth == 0);
 }
 
