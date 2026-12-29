@@ -123,6 +123,17 @@ AtaReqLbaFromTaskFile(
     PATAPORT_IO_CONTEXT Device = (PATAPORT_IO_CONTEXT)Request->Device;
     ULONG64 Lba;
 
+    /* A saved result identifies the failing sector for ordinary LBA reads, writes and verifies. Keep queued recovery separate. */
+    if ((Device->DeviceFlags & DEVICE_LBA_MODE) &&
+        (Request->Flags & (REQUEST_FLAG_HAS_TASK_FILE | REQUEST_FLAG_NCQ |
+                           REQUEST_FLAG_PACKET_COMMAND | REQUEST_FLAG_PASSTHROUGH)) ==
+            REQUEST_FLAG_HAS_TASK_FILE &&
+        ((Request->Flags & REQUEST_FLAG_READ_WRITE) ||
+         TaskFile->Command == IDE_COMMAND_VERIFY || TaskFile->Command == IDE_COMMAND_VERIFY_EXT))
+    {
+        TaskFile = &Request->Output;
+    }
+
     if (Device->DeviceFlags & DEVICE_LBA_MODE)
     {
         Lba = ((ULONG64)TaskFile->LowLba << 0) |

@@ -12,3 +12,4 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/scsi_sense.h SOURCE ${REACTOS_HOST_SOUR
     FUNCTIONS AtaReqSetFixedSenseData AtaReqSetLbaInformation)
 host_c_test(NAME atapi.error_lba SOURCE t_error_lba.c COMPONENT atapi
             INCLUDES ${CMAKE_CURRENT_BINARY_DIR} SOURCES ${CMAKE_CURRENT_BINARY_DIR}/scsi_sense.h)
+host_c_test(NAME atapi.saved_result_lba SOURCE t_saved_result_lba.c COMPONENT atapi)
