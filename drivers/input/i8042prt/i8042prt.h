@@ -94,6 +94,7 @@ typedef struct _PORT_DEVICE_EXTENSION
 	KIRQL HighestDirql;
 	KMUTEX PnpMutex;
 	volatile LONG ControllerSleeping; /* The system slept since the controller was last set up */
+	BOOLEAN ControllerFailed; /* The controller did not answer after the sleep; PnpMutex */
 
 	OUTPUT_PACKET Packet;
 	ULONG PacketResends;
@@ -149,6 +150,17 @@ typedef struct _FDO_DEVICE_EXTENSION
 	PIO_WORKITEM ResumeWorkItem;
 	PIRP SettingsIrp;
 	PIRP WakeIrp;
+
+	/* A controller that does not answer in time is set up later */
+	PIO_WORKITEM RetryWorkItem;
+	KSEMAPHORE ResumeSemaphore;
+	KSPIN_LOCK RetryLock;
+	KTIMER RetryTimer;
+	KDPC RetryDpc;
+	ULONG Retries;
+	BOOLEAN RetryAllowed;
+	BOOLEAN RetryActive; /* The timer is set, or its worker has not finished */
+	BOOLEAN SettingsLost; /* PnpMutex */
 } FDO_DEVICE_EXTENSION, *PFDO_DEVICE_EXTENSION;
 
 typedef struct _I8042_KEYBOARD_EXTENSION
@@ -436,6 +448,10 @@ i8042ChangeMode(
 VOID
 i8042RestoreController(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension);
+
+VOID
+i8042StopResumeRetry(
+	IN PFDO_DEVICE_EXTENSION DeviceExtension);
 
 _Dispatch_type_(IRP_MJ_PNP)
 DRIVER_DISPATCH i8042Pnp;

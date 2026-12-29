@@ -529,9 +529,11 @@ i8042RestoreController(
     PI8042_MOUSE_EXTENSION MouseExtension;
     UCHAR FlagsToDisable = 0;
     UCHAR FlagsToEnable = CCB_TRANSLATE | CCB_SYSTEM_FLAG;
+    BOOLEAN IsSet;
 
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
+    DeviceExtension->ControllerFailed = FALSE;
     if (!i8042AcquireInterrupt(DeviceExtension, &Lock))
     {
         InterlockedExchange(&DeviceExtension->ControllerSleeping, FALSE);
@@ -552,13 +554,18 @@ i8042RestoreController(
     }
 
     /* A byte of a device must not be taken for the mode */
-    i8042Write(DeviceExtension, DeviceExtension->ControlPort, KBD_CLK_DISABLE);
-    i8042Write(DeviceExtension, DeviceExtension->ControlPort, MOUSE_DISAB);
-    i8042Flush(DeviceExtension);
-
-    if (!i8042ChangeMode(DeviceExtension, FlagsToDisable, FlagsToEnable))
+    IsSet = i8042Write(DeviceExtension, DeviceExtension->ControlPort, KBD_CLK_DISABLE) &&
+            i8042Write(DeviceExtension, DeviceExtension->ControlPort, MOUSE_DISAB);
+    if (IsSet)
     {
-        WARN_(I8042PRT, "The controller did not come back after the sleep\n");
+        i8042Flush(DeviceExtension);
+        IsSet = i8042ChangeMode(DeviceExtension, FlagsToDisable, FlagsToEnable);
+    }
+
+    if (!IsSet)
+    {
+        WARN_(I8042PRT, "The controller does not answer after the sleep\n");
+        DeviceExtension->ControllerFailed = TRUE;
     }
     else if (DeviceExtension->Flags & MOUSE_INITIALIZED)
     {
@@ -768,10 +775,12 @@ i8042RemoveDevice(
     PortDeviceExtension = DeviceExtension->PortDeviceExtension;
 
     /* A wake under way still uses the device */
+    i8042StopResumeRetry(DeviceExtension);
     Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
     ASSERT(NT_SUCCESS(Status));
     IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);
     ASSERT(DeviceExtension->WakeIrp == NULL);
+    ASSERT(!DeviceExtension->RetryActive);
 
     KeWaitForSingleObject(&PortDeviceExtension->PnpMutex, Executive, KernelMode, FALSE, NULL);
 
@@ -817,6 +826,7 @@ i8042RemoveDevice(
 
     IoFreeIrp(DeviceExtension->SettingsIrp);
     IoFreeWorkItem(DeviceExtension->ResumeWorkItem);
+    IoFreeWorkItem(DeviceExtension->RetryWorkItem);
     IoDeleteDevice(DeviceObject);
     return Status;
 }

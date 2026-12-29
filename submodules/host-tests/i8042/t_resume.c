@@ -30,7 +30,7 @@ static VOID WritePort(PUCHAR Port, UCHAR Value);
 ULONG i8042HwFlags;
 
 /* The controller and the two devices behind it */
-static struct { UCHAR Mode, Command; BOOLEAN Busy, Endless; struct { UCHAR Value; BOOLEAN Mouse; } Out[64]; int Count; } Chip;
+static struct { UCHAR Mode, Command; int Silent; BOOLEAN Busy, Endless; struct { UCHAR Value; BOOLEAN Mouse; } Out[64]; int Count; } Chip;
 static struct { UCHAR Lights, Repeat, Command; } Keys;
 static struct { UCHAR Id, Command, Rates[3]; BOOLEAN Streaming; int Resets; } Mice;
 
@@ -42,7 +42,7 @@ static DEVICE_OBJECT KeyboardDevice, MouseDevice, Lower, MouseLower;
 static DRIVER_OBJECT Driver, LowerDriver;
 static KEYBOARD_INPUT_DATA KeyBuffer[8], LastKey;
 static MOUSE_INPUT_DATA MouseBuffer[8], LastMove;
-static int KeyCount, MoveCount, Locked, Deleted;
+static int KeyCount, MoveCount, Locked, Deleted, Tries;
 static ULONG StatusReads;
 static BOOLEAN LateKey;
 
@@ -135,7 +135,13 @@ static VOID WritePort(PUCHAR Address, UCHAR Value)
     {
         switch (Value)
         {
-            case KBD_READ_MODE: Answer(Chip.Mode, 2); break;
+            case KBD_READ_MODE:
+                Tries++;
+                if (Chip.Silent > 0)
+                    Chip.Silent--;
+                else
+                    Answer(Chip.Mode, 2);
+                break;
             case MOUSE_DISAB: Chip.Mode |= CCB_MOUSE_DISAB; break;
             case MOUSE_ENAB: Chip.Mode &= ~CCB_MOUSE_DISAB; break;
             case KBD_CLK_DISABLE: Chip.Mode |= CCB_KBD_DISAB; break;
@@ -242,7 +248,7 @@ NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR
             HostRunWorkItems();
     }
     HOST_CHECK_MSG(Header->SignalState > 0, "wait that nothing ends");
-    if (Object == &Port.PnpMutex)
+    if (Object == &Port.PnpMutex || Object == &KeyboardFdo.Common.ResumeSemaphore || Object == &MouseFdo.Common.ResumeSemaphore)
         Header->SignalState--;
     return STATUS_SUCCESS;
 }
@@ -337,6 +343,50 @@ static VOID SetSystemPower(PDEVICE_OBJECT Device, SYSTEM_POWER_STATE State)
     HOST_CHECK_MSG(HostCompletedIrps > Before && Result.Status == STATUS_SUCCESS, "power request not completed");
     Interrupts();
     HOST_CHECK(Port.PnpMutex.Header.SignalState == 1 && !Locked);
+    HOST_CHECK(State == PowerSystemWorking || !HostTimerSet(&((PFDO_DEVICE_EXTENSION)Device->DeviceExtension)->RetryTimer));
+}
+
+static BOOLEAN IsRetryDue(PDEVICE_OBJECT Device)
+{
+    return HostTimerSet(&((PFDO_DEVICE_EXTENSION)Device->DeviceExtension)->RetryTimer);
+}
+
+static VOID QueueRetry(PDEVICE_OBJECT Device)
+{
+    PFDO_DEVICE_EXTENSION Fdo = Device->DeviceExtension;
+
+    HOST_CHECK(IsRetryDue(Device));
+    if (!IsRetryDue(Device))
+        return;
+    HostExpireTimer(&Fdo->RetryTimer);
+    HOST_CHECK(Fdo->RetryDpc.DpcData != NULL);
+    HostRunDpc(&Fdo->RetryDpc);
+}
+
+/* Lets both devices retry in turn until neither wants to, and returns how often they did */
+static int Retry(PDEVICE_OBJECT First, PDEVICE_OBJECT Second)
+{
+    ULONGLONG Total[2] = { 0 };
+    int i, Count = 0;
+
+    while (Count < 100 && (IsRetryDue(First) || IsRetryDue(Second)))
+    {
+        for (i = 0; i < 2; i++)
+        {
+            PDEVICE_OBJECT Device = i ? Second : First;
+            if (!IsRetryDue(Device))
+                continue;
+            Total[i] += (ULONGLONG)-(LONGLONG)((PFDO_DEVICE_EXTENSION)Device->DeviceExtension)->RetryTimer.DueTime.QuadPart / 10000;
+            QueueRetry(Device);
+            HostRunWorkItems();
+            Interrupts();
+            Count++;
+            HOST_CHECK(Port.PnpMutex.Header.SignalState == 1 && !Locked);
+        }
+    }
+    HOST_CHECK_MSG(Count <= 21 && Total[0] <= 102400 && Total[1] <= 102400, "%d retries over %llu and %llu ms", Count,
+                   (unsigned long long)Total[0], (unsigned long long)Total[1]);
+    return Count;
 }
 
 static VOID Remove(PDEVICE_OBJECT Device)
@@ -587,6 +637,49 @@ int main(void)
     HOST_CHECK_MSG(!LateKey && KeyCount == 0, "%d wrong keys just before the setup", KeyCount);
     PressEnter("after a key just before the setup");
 
+    /* A controller that answers late is set up later, and one that never does is left alone after a while */
+    for (i = 0; i <= 30 * 2 + 1; i++)
+    {
+        PDEVICE_OBJECT First = i & 1 ? &MouseDevice : &KeyboardDevice, Second = i & 1 ? &KeyboardDevice : &MouseDevice;
+        int Failures = i / 2;
+        Start(TRUE);
+        SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+        SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+        LosePower(Modes[0]);
+        Chip.Silent = Failures;
+        Tries = 0;
+        SetSystemPower(First, PowerSystemWorking);
+        SetSystemPower(Second, PowerSystemWorking);
+        HOST_CHECK_MSG((IsRetryDue(First) || IsRetryDue(Second)) == (Failures > 0), "%d failures and no retry", Failures);
+        Retry(First, Second);
+        if (Failures >= 22)
+        {
+            HOST_CHECK_MSG(Tries == 22 && Port.ControllerFailed, "tried %d times", Tries);
+            Sleep(First, Second, Modes[0]);
+            HOST_CHECK(!IsRetryDue(First) && !IsRetryDue(Second));
+        }
+        HOST_CHECK_MSG(!Port.ControllerFailed && Keys.Lights == KBD_LED_NUM &&
+                       Keys.Repeat == i8042KbdTypematicByte(&KeyboardFdo.KeyboardTypematic), "%d failures: lights %x", Failures, Keys.Lights);
+        PressEnter("after a late controller");
+        MoveMouse("after a late controller");
+        HOST_CHECK_MSG(Mice.Id == 4, "%d failures: mouse type %u", Failures, Mice.Id);
+    }
+
+    /* A controller that takes no command at first */
+    Start(TRUE);
+    SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+    SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+    LosePower(Modes[0]);
+    Chip.Busy = TRUE;
+    SetSystemPower(&KeyboardDevice, PowerSystemWorking);
+    SetSystemPower(&MouseDevice, PowerSystemWorking);
+    HOST_CHECK(IsRetryDue(&KeyboardDevice) && IsRetryDue(&MouseDevice));
+    Chip.Busy = FALSE;
+    Retry(&KeyboardDevice, &MouseDevice);
+    PressEnter("after a busy controller");
+    MoveMouse("after a busy controller");
+    HOST_CHECK(Keys.Lights == KBD_LED_NUM);
+
     /* A controller that stays busy, or never runs out of bytes, does not stop the machine */
     for (i = 0; i < 2; i++)
     {
@@ -596,6 +689,31 @@ int main(void)
         StatusReads = 0;
         i8042Flush(&Port);
         HOST_CHECK_MSG(StatusReads <= Port.Settings.PollingIterations + 1, "%u reads of the status", StatusReads);
+    }
+
+    /* The next sleep ends the retries, also one that is queued */
+    for (i = 0; i < 2; i++)
+    {
+        Start(TRUE);
+        SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+        SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+        LosePower(Modes[0]);
+        Chip.Silent = 100;
+        SetSystemPower(&KeyboardDevice, PowerSystemWorking);
+        SetSystemPower(&MouseDevice, PowerSystemWorking);
+        if (i)
+            QueueRetry(&KeyboardDevice);
+        SendSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+        Tries = 0;
+        HostRunWorkItems();
+        HOST_CHECK_MSG(Tries == 0 && !IsRetryDue(&KeyboardDevice), "the controller is used in the sleep");
+        SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+        LosePower(Modes[0]);
+        SetSystemPower(&KeyboardDevice, PowerSystemWorking);
+        SetSystemPower(&MouseDevice, PowerSystemWorking);
+        HOST_CHECK(!IsRetryDue(&KeyboardDevice) && !IsRetryDue(&MouseDevice));
+        PressEnter("after a sleep that ended the retries");
+        MoveMouse("after a sleep that ended the retries");
     }
 
     /* Many sleeps use the same memory */
@@ -611,7 +729,7 @@ int main(void)
     HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Memory, "sleeps keep memory");
 
     /* A device can go while it sleeps, and while its wake waits for a worker */
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < 8; i++)
     {
         PDEVICE_OBJECT Gone = i & 1 ? &MouseDevice : &KeyboardDevice, Stays = i & 1 ? &KeyboardDevice : &MouseDevice;
         Memory = HostPoolAllocations - HostPoolFrees;
@@ -619,8 +737,17 @@ int main(void)
         SetSystemPower(&MouseDevice, PowerSystemSleeping3);
         SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
         LosePower(Modes[0]);
+        if (i >= 4)
+            Chip.Silent = 1;
         if (i >= 2)
             SendSystemPower(Gone, PowerSystemWorking);
+        if (i >= 4)
+        {
+            HostRunWorkItems();
+            HOST_CHECK(IsRetryDue(Gone));
+        }
+        if (i >= 6)
+            QueueRetry(Gone);
         Remove(Gone);
         HOST_CHECK_MSG(i < 2 || Result.Status == STATUS_SUCCESS, "the wake of a removed device is lost");
         SetSystemPower(Stays, PowerSystemWorking);
@@ -633,7 +760,7 @@ int main(void)
     }
 
     /* A device without memory for its wake is not added */
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < 4; i++)
     {
         KeyboardDevice.DriverObject = MouseDevice.DriverObject = NULL;
         Lower.AttachedDevice = NULL;
@@ -643,11 +770,11 @@ int main(void)
         HostPoolFailAfter = i;
         if (i8042AddDevice(&Driver, &Lower) == STATUS_SUCCESS)
         {
-            HOST_CHECK(i == 2 && !IsListEmpty(&DriverData.DeviceListHead));
+            HOST_CHECK(i == 3 && !IsListEmpty(&DriverData.DeviceListHead));
         }
         else
         {
-            HOST_CHECK(i < 2 && Deleted == Resets + 1 && IsListEmpty(&DriverData.DeviceListHead));
+            HOST_CHECK(i < 3 && Deleted == Resets + 1 && IsListEmpty(&DriverData.DeviceListHead));
             HOST_CHECK(HostPoolAllocations - HostPoolFrees == Memory);
         }
         HostPoolFailAfter = -1;
