@@ -3466,39 +3466,62 @@ static void test_textstream_sharing(void)
         { ForAppending, FALSE, FALSE, FALSE, FALSE },
         { ForWriting,   TRUE,  FALSE, TRUE,  FALSE },
     };
-    WCHAR path[MAX_PATH];
+    WCHAR dir[MAX_PATH], path[MAX_PATH];
     ITextStream *stream;
     unsigned int i;
+    DWORD length;
     HRESULT hr;
     BSTR name;
 
-    GetTempPathW(ARRAY_SIZE(path), path);
-    lstrcatW(path, L"scrrun_sharing.txt");
-    name = SysAllocString(path);
+    length = GetTempPathW(ARRAY_SIZE(dir), dir);
+    if (!length || length >= ARRAY_SIZE(dir))
+    {
+        ok(0, "Invalid temporary path length %lu.\n", length);
+        return;
+    }
 
     for (i = 0; i < ARRAY_SIZE(tests); i++)
     {
-        winetest_push_context("%u", i);
-        create_file(path);
+        BOOL deleted = FALSE;
 
+        if (!GetTempFileNameW(dir, L"scr", 0, path))
+        {
+            ok(0, "Failed to create a file, error %lu.\n", GetLastError());
+            return;
+        }
+
+        winetest_push_context("%u", i);
+        name = SysAllocString(path);
+        if (!name)
+        {
+            ok(0, "Failed to allocate the file name.\n");
+            goto cleanup;
+        }
+
+        stream = NULL;
         if (tests[i].create)
             hr = IFileSystem3_CreateTextFile(fs3, name, VARIANT_TRUE, VARIANT_FALSE, &stream);
         else
             hr = IFileSystem3_OpenTextFile(fs3, name, tests[i].mode, VARIANT_FALSE, TristateFalse, &stream);
-        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(hr == S_OK && stream, "Unexpected hr %#lx, stream %p.\n", hr, stream);
+        if (FAILED(hr) || !stream)
+            goto cleanup;
 
         ok(!can_open(path, GENERIC_READ, 0), "Expected exclusive open to fail.\n");
         ok(can_open(path, GENERIC_READ, FILE_SHARE_READ) == tests[i].read_share_read, "Unexpected read sharing.\n");
         ok(can_open(path, GENERIC_READ, FILE_SHARE_WRITE) == tests[i].read_share_write, "Unexpected write sharing.\n");
         ok(can_open(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE), "Expected a reader to be allowed.\n");
         ok(can_open(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE) == tests[i].write, "Unexpected writer.\n");
-        ok(!DeleteFileW(path), "Expected deletion to fail.\n");
-
+        deleted = DeleteFileW(path);
+        ok(!deleted, "Expected deletion to fail.\n");
         ITextStream_Release(stream);
-        ok(DeleteFileW(path), "Failed to delete file, error %lu.\n", GetLastError());
+
+    cleanup:
+        SysFreeString(name);
+        if (!deleted)
+            ok(DeleteFileW(path), "Failed to delete file, error %lu.\n", GetLastError());
         winetest_pop_context();
     }
-    SysFreeString(name);
 }
 
 START_TEST(filesystem)
