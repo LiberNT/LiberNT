@@ -65,6 +65,8 @@ static DWORD start_service(void)
 
 static RPC_STATUS bind_service( handle_t *binding )
 {
+    RPC_SECURITY_QOS qos = { RPC_C_SECURITY_QOS_VERSION, RPC_C_QOS_CAPABILITIES_DEFAULT, RPC_C_QOS_IDENTITY_STATIC,
+                             RPC_C_IMP_LEVEL_IMPERSONATE };
     RPC_WSTR string;
     RPC_STATUS status;
 
@@ -73,12 +75,64 @@ static RPC_STATUS bind_service( handle_t *binding )
     if (status != RPC_S_OK) return status;
     status = RpcBindingFromStringBindingW( string, binding );
     RpcStringFreeW( &string );
+    if (status != RPC_S_OK) return status;
+    /* Without this the service gets a token that has lost the disabled privileges, and starts programs with it */
+    status = RpcBindingSetAuthInfoExW( *binding, NULL, RPC_C_AUTHN_LEVEL_NONE, RPC_C_AUTHN_NONE, NULL, RPC_C_AUTHZ_NONE, &qos );
+    if (status != RPC_S_OK) RpcBindingFree( binding );
     return status;
 }
 
 /* The service acts for the user the connection was made as. RPC keeps idle connections for the next call on the same
  * endpoint, so calls take turns and each closes its connection: none can go out as the user of another thread. */
 static SRWLOCK call_lock = SRWLOCK_INIT;
+
+static BOOL is_low_integrity(void)
+{
+    ULONGLONG buffer[(sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE) / sizeof(ULONGLONG) + 1];
+    DWORD size;
+    PSID sid;
+
+    if (!GetTokenInformation( GetCurrentThreadEffectiveToken(), TokenIntegrityLevel, buffer, sizeof(buffer), &size )) return FALSE;
+    sid = ((TOKEN_MANDATORY_LABEL *)buffer)->Label.Sid;
+    return *GetSidSubAuthority( sid, *GetSidSubAuthorityCount( sid ) - 1 ) < SECURITY_MANDATORY_MEDIUM_RID;
+}
+
+/* For twinui.appcore.dll, which has to take turns with the other calls of the process */
+HRESULT WINAPI LntActivateApplication( const WCHAR *id, const WCHAR *arguments, DWORD *pid )
+{
+    WCHAR directory[MAX_PATH];
+    handle_t binding;
+    HRESULT hr = E_FAIL;
+    DWORD error, length;
+
+    *pid = 0;
+    /* RPC does not let such a caller connect, but gives another error */
+    if (is_low_integrity()) return E_ACCESSDENIED;
+    length = GetCurrentDirectoryW( ARRAY_SIZE(directory), directory );
+    if (!length || length >= ARRAY_SIZE(directory)) directory[0] = 0;
+    AcquireSRWLockExclusive( &call_lock );
+    if (!(error = start_service()) && !(error = bind_service( &binding )))
+    {
+        RpcTryExcept
+        {
+            hr = AppxRpcLaunch( binding, id, arguments, directory, pid );
+        }
+        RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+        {
+            error = RpcExceptionCode();
+        }
+        RpcEndExcept
+        RpcBindingFree( &binding );
+    }
+    ReleaseSRWLockExclusive( &call_lock );
+
+    if (error)
+    {
+        ERR( "The deployment service cannot be reached, error %lu.\n", error );
+        return HRESULT_FROM_WIN32( error );
+    }
+    return hr;
+}
 
 HRESULT deployment_service_call( enum deployment_action action, const WCHAR *target, DWORD options,
                                  HRESULT *detail, WCHAR **text )

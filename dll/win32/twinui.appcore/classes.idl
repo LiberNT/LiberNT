@@ -1,0 +1,15 @@
+/*
+ * PROJECT:     LiberNT twinui.appcore.dll
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Registration of the classes
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma makedep register
+
+[
+    helpstring("Application Activation Manager"),
+    threading(both),
+    uuid(45ba127d-10a8-46ea-8ab7-56ea9078943c)
+]
+coclass ApplicationActivationManager { interface IApplicationActivationManager; }

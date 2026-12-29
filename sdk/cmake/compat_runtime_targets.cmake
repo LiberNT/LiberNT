@@ -392,6 +392,7 @@ set(COMPAT_RUNTIME_MODULES
     traffic
     twinapi
     twinapi_appcore
+    twinui_appcore
     tzres
     ucrtbase
     uianimation
