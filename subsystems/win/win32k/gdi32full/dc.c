@@ -220,9 +220,13 @@ static const WCHAR printer_env[] = L"w32x86";
 #elif defined __x86_64__
 static const WCHAR printer_env[] = L"x64";
 #elif defined __arm__
-static const WCHAR printer_env[] = L"arm";
+static const WCHAR printer_env[] = L"ARM";
 #elif defined __aarch64__
 static const WCHAR printer_env[] = L"arm64";
+#elif defined(_M_RISCV64) || (defined(__riscv) && (__riscv_xlen == 64))
+static const WCHAR printer_env[] = L"riscv64";
+#elif defined(_M_PPC)
+static const WCHAR printer_env[] = L"w32ppc";
 #else
 #error not defined for this cpu
 #endif
