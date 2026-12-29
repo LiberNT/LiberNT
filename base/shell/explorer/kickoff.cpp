@@ -2335,7 +2335,7 @@ public:
         POINT ptRef = { prcBtn->left, prcBtn->top };
         INT x, y;
 
-        if (IsWindowVisible() || (bFromClick && ShellClosedByPress(m_LastDismiss, 300)))
+        if (IsWindowVisible() || (bFromClick && ShellClosedByPress(m_LastDismiss, SHELL_REOPEN_GUARD_MS)))
         {
             ShellClosePlasmaStyle(&Style);
             return S_FALSE;

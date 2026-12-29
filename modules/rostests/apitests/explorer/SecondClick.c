@@ -308,7 +308,7 @@ IconProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
     return 0;
 }
 
-/* The taskbar made a key for the icon when it was added. Finds it by the program and the number of the icon. */
+/* The taskbar made a key for the icon when it was added */
 static BOOL
 FindIconSettings(PWSTR Name, DWORD Length)
 {
@@ -451,8 +451,7 @@ START_TEST(TrayIconSecondClick)
     SetCursorPos(Original.x, Original.y);
 }
 
-/* The windows that the queued messages of a type are for, in queue order. The messages are taken out; one that a hook
-   dropped is not counted. */
+/* The windows of the queued messages of a type, in queue order; a message that a hook changed is not counted */
 static UINT
 DrainQueue(UINT Message, HWND *Windows, UINT Limit)
 {
@@ -480,6 +479,28 @@ EmptyQueue(VOID)
         ;
 }
 
+static VOID
+ButtonAround(RECT *Button, POINT Point)
+{
+    SetRect(Button, Point.x - 1, Point.y - 1, Point.x + 1, Point.y + 1);
+}
+
+static VOID
+DiscardMessages(VOID)
+{
+    MSG Msg;
+
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        ;
+}
+
+static VOID
+CancelPendingSkip(VOID)
+{
+    PostThreadMessageW(GetCurrentThreadId(), WM_RBUTTONDOWN, 0, 0);
+    DiscardMessages();
+}
+
 #define SKIP_UNRELATED (WM_APP + 10)
 
 typedef struct _SKIP_QUEUE
@@ -492,8 +513,6 @@ typedef struct _SKIP_QUEUE
     UINT Messages[4];
 } SKIP_QUEUE;
 
-/* Each thread queues a press, an unrelated message and a release for its own window, then skips the press. Its queue is
-   read when the main thread says so. */
 static DWORD WINAPI
 SkipOnThread(PVOID Param)
 {
@@ -509,7 +528,7 @@ SkipOnThread(PVOID Param)
     PostMessageW(Queue->Window, WM_LBUTTONUP, 0, 0);
     if (PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
     {
-        SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+        ButtonAround(&Button, Msg.pt);
         LntSkipButtonPress(&Button);
         Queue->Skip = TRUE;
     }
@@ -528,8 +547,7 @@ SkipOnThread(PVOID Param)
     return 0;
 }
 
-/* The second thread skips its press while the first one's hook still waits for its release. Each release must be
-   consumed by its own thread, and the unrelated message must stay ahead of it in that queue. */
+/* Each release must be consumed by its own thread, with the unrelated message still ahead of it */
 static VOID
 TwoThreadSkips(VOID)
 {
@@ -684,7 +702,7 @@ TestHeldPressKeepsQueue(VOID)
         if (Sent && MsgWaitForMultipleObjects(0, NULL, FALSE, WAIT_LIMIT, QS_MOUSEBUTTON) == WAIT_OBJECT_0 &&
             PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
         {
-            SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+            ButtonAround(&Button, Msg.pt);
             ok(PostThreadMessageW(GetCurrentThreadId(), HELD_THREAD, 0, 0), "The thread message was not posted: %lu\n",
                GetLastError());
             ok(PostMessageW(Window, WM_KEYDOWN, VK_F6, 0), "The key was not posted: %lu\n", GetLastError());
@@ -746,8 +764,7 @@ ModulePath(PWSTR Path, DWORD Length)
     return TRUE;
 }
 
-/* A module that uses the helper loads, skips a press, has the skip cancelled by a second press, and unloads. Each round must
-   leave the next free TLS index where the round before left it, and no hook pending */
+/* Each round must leave the next free TLS index where the round before left it, and no hook pending */
 static VOID
 TestModuleCancelUnload(HWND Window)
 {
@@ -776,13 +793,12 @@ TestModuleCancelUnload(HWND Window)
             if (Skip && Pending && PostMessageW(Window, WM_LBUTTONDOWN, 0, 0) &&
                 PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
             {
-                SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+                ButtonAround(&Button, Msg.pt);
                 Skip(&Button);
                 ok(Pending(), "Round %u: the skip is not pending\n", Round);
                 ok(PostThreadMessageW(GetCurrentThreadId(), WM_RBUTTONDOWN, 0, 0), "Round %u: the cancel was not posted: %lu\n",
                    Round, GetLastError());
-                while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-                    ;
+                DiscardMessages();
                 ok(Pending() == FALSE, "Round %u: the skip is still pending after the cancel\n", Round);
             }
             ok(FreeLibrary(Module), "Round %u: FreeLibrary failed: %lu\n", Round, GetLastError());
@@ -819,7 +835,7 @@ PoolHelperThread(PVOID Param)
     if (Window && PostMessageW(Window, WM_LBUTTONDOWN, 0, 0) &&
         PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
     {
-        SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+        ButtonAround(&Button, Msg.pt);
         LntSkipButtonPress(&Button);
         Helper->Skipped = !PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE);
     }
@@ -831,8 +847,7 @@ PoolHelperThread(PVOID Param)
     return 0;
 }
 
-/* Threads that skip and then exit without pumping their queue fill the pool. The pool refuses a skip when it is full, and
-   the press stays in the queue. Once those threads have exited, their entries must be taken again by the next skip */
+/* The pool refuses a skip only while every entry belongs to a live thread */
 static VOID
 TestPoolFullAndDeadThreads(HWND Window)
 {
@@ -844,9 +859,7 @@ TestPoolFullAndDeadThreads(HWND Window)
     RECT Button;
     MSG Msg;
 
-    PostThreadMessageW(GetCurrentThreadId(), WM_RBUTTONDOWN, 0, 0);
-    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-        ;
+    CancelPendingSkip();
     ok(!LntSkipPending(), "The main thread starts with a skip pending\n");
 
     Release = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -875,7 +888,7 @@ TestPoolFullAndDeadThreads(HWND Window)
 
     if (PostMessageW(Window, WM_LBUTTONDOWN, 0, 0) && PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
     {
-        SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+        ButtonAround(&Button, Msg.pt);
         LntSkipButtonPress(&Button);
     }
     ok(PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_REMOVE), "A full pool took the press out of the queue\n");
@@ -887,14 +900,12 @@ TestPoolFullAndDeadThreads(HWND Window)
 
     if (PostMessageW(Window, WM_LBUTTONDOWN, 0, 0) && PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
     {
-        SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+        ButtonAround(&Button, Msg.pt);
         LntSkipButtonPress(&Button);
     }
     ok(!PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE),
        "The entries of exited threads were not taken again: the press was not taken out\n");
-    PostThreadMessageW(GetCurrentThreadId(), WM_RBUTTONDOWN, 0, 0);
-    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-        ;
+    CancelPendingSkip();
     ok(!LntSkipPending(), "The skip of the main thread is still pending after the cancel\n");
 
     for (i = 0; i < Count; i++)
@@ -916,8 +927,7 @@ StaleCountHook(INT Code, WPARAM Remove, LPARAM Param)
     return CallNextHookEx(StaleHook, Code, Remove, Param);
 }
 
-/* An entry that names this thread but was left by an earlier thread with the same ID is not this thread's. A skip takes it over
-   and must not unhook the hook it holds, because that hook belongs to the earlier thread */
+/* A skip takes over an entry that an earlier thread with the same ID left, and must not unhook its hook */
 static VOID
 TestStaleEntryHook(HWND Window)
 {
@@ -925,9 +935,7 @@ TestStaleEntryHook(HWND Window)
     MSG Msg;
     UINT i, Slot = 0;
 
-    PostThreadMessageW(GetCurrentThreadId(), WM_RBUTTONDOWN, 0, 0);
-    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-        ;
+    CancelPendingSkip();
     ok(!LntSkipPending(), "The main thread starts with a skip pending\n");
 
     StaleHook = SetWindowsHookExW(WH_GETMESSAGE, StaleCountHook, NULL, GetCurrentThreadId());
@@ -950,7 +958,7 @@ TestStaleEntryHook(HWND Window)
 
     if (PostMessageW(Window, WM_LBUTTONDOWN, 0, 0) && PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
     {
-        SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+        ButtonAround(&Button, Msg.pt);
         LntSkipButtonPress(&Button);
     }
     InterlockedExchange(&StaleHookCalls, 0);
@@ -959,16 +967,13 @@ TestStaleEntryHook(HWND Window)
     ok(InterlockedCompareExchange(&StaleHookCalls, 0, 0) > 0,
        "The skip unhooked the hook of an entry that was not its own\n");
 
-    PostThreadMessageW(GetCurrentThreadId(), WM_RBUTTONDOWN, 0, 0);
-    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-        ;
+    CancelPendingSkip();
     ok(!LntSkipPending(), "The skip is still pending after the cancel\n");
     UnhookWindowsHookEx(StaleHook);
     StaleHook = NULL;
 }
 
-/* Other windows of the thread, or child windows of the button's own, have releases queued before the button's: only the
-   release of the button's own window is the one that belongs to the press, and the others stay in their order */
+/* Releases of other windows keep their order ahead of the button's own release, which belongs to the press */
 START_TEST(SecondClickQueue)
 {
     static const struct
@@ -1025,14 +1030,13 @@ START_TEST(SecondClickQueue)
                    Cases[i].Name);
             ok(PostMessageW(Menu, Cases[i].Release, 0, 0), "%s: the release was not posted\n", Cases[i].Name);
 
-            /* A posted message carries no position of its own: the button is where the press says it is, and the
-               releases are there too, so only the window tells them apart */
+            /* A posted message has no position, so only the window tells the releases apart */
             if (!PeekMessageW(&Msg, NULL, Cases[i].Press, Cases[i].Press, PM_NOREMOVE))
             {
                 ok(FALSE, "%s, %s: the press is not queued\n", Cases[i].Name, Orders[j].Kind);
                 continue;
             }
-            SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+            ButtonAround(&Button, Msg.pt);
 
             LntSkipButtonPress(&Button);
 

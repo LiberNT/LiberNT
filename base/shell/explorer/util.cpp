@@ -695,8 +695,9 @@ BOOL ShellClosedByPress(ULONGLONG Dismissed, UINT Guard)
 
     if (Now - Dismissed < Guard)
         return TRUE;
-    /* The button may be held for any time. Other ways to open the pop-up, such as a key, come long after a release. */
-    if (!g_PressTick || (g_ReleaseTick && Now - g_ReleaseTick > 100) || (!g_ReleaseTick && Now - g_PressTick > 10000))
+    /* A key that opens the pop-up does so long after a release, so an old release does not count as the click */
+    if (!g_PressTick || (g_ReleaseTick && Now - g_ReleaseTick > SHELL_CLICK_AFTER_RELEASE_MS) ||
+        (!g_ReleaseTick && Now - g_PressTick > SHELL_CLICK_HELD_MS))
         return FALSE;
-    return Dismissed + 150 >= g_PressTick;
+    return Dismissed + SHELL_CLICK_BEFORE_PRESS_MS >= g_PressTick;
 }

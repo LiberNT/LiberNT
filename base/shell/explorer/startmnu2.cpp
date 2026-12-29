@@ -3403,7 +3403,7 @@ public:
         if (IsMenuVisible())
             return S_FALSE;
 
-        if (bFromClick && ShellClosedByPress(m_LastDismiss, 300))
+        if (bFromClick && ShellClosedByPress(m_LastDismiss, SHELL_REOPEN_GUARD_MS))
             return S_FALSE;
 
         m_uPosition = uPos;

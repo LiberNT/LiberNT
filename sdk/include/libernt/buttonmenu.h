@@ -35,8 +35,7 @@ LntButtonAt(POINT Point, RECT *Button)
     return TRUE;
 }
 
-/* The release that LntSkipButtonPress leaves in the queue for a hook to take out as it is read. Each thread, and each
-   source file that includes this, has its own: a second skip on the same thread replaces one that is still waiting. */
+/* Each source file that includes this has its own pool; a second skip on a thread replaces the release still waiting */
 /* FIXME: a module that unloads with a hook still installed leaves the hook pointing into unloaded code; nothing pins the module */
 /* FIXME: a hook that an exited thread left installed is not unhooked when its entry is reclaimed, because Windows' handling of it at thread exit is not verified */
 /* FIXME: when every entry is in use, LntSkipButtonPress returns without taking the press out of the queue */
@@ -90,7 +89,7 @@ LntSkipCreated(VOID)
     return ((ULONGLONG)Created.dwHighDateTime << 32) | Created.dwLowDateTime;
 }
 
-/* Caller holds LntSkipLock. Finds this thread's entry, or with Claim takes a free one or one an earlier thread left. */
+/* Caller holds LntSkipLock */
 static inline LNT_SKIP_ENTRY *
 LntSkipFind(BOOL Claim)
 {
@@ -140,8 +139,7 @@ LntIsButtonPress(UINT Message)
            Message == WM_NCMBUTTONDOWN || Message == WM_NCXBUTTONDOWN;
 }
 
-/* Turns the skipped release into WM_NULL when it is taken out of the queue. Gives up at the next press, or when the window
-   is gone, because then the release is not coming. */
+/* Gives up at the next press or when the window is gone, because then the release is not coming */
 static inline LRESULT CALLBACK
 LntSkipReleaseHook(INT Code, WPARAM Remove, LPARAM Param)
 {
@@ -196,10 +194,7 @@ LntSkipReleaseHook(INT Code, WPARAM Remove, LPARAM Param)
     return Result;
 }
 
-/* A click outside a menu closes it and then goes to the window under the mouse. When that is the button that opened the
-   menu, the click would open it again, so the press is taken out of the queue, and its release is dropped when it is read.
-   The release is the one for the window that got the press. Nothing else is taken out or posted again, so releases for
-   other windows of the thread, and for its child windows, keep their place in the queue. */
+/* The press is taken out of the queue so the click does not open the menu again; other windows keep their place */
 static inline VOID
 LntSkipButtonPress(const RECT *Button)
 {

@@ -897,7 +897,7 @@ public:
             Hide();
             return;
         }
-        if (ShellClosedByPress(m_LastDismiss, 300))
+        if (ShellClosedByPress(m_LastDismiss, SHELL_REOPEN_GUARD_MS))
         {
             ShellClosePlasmaStyle(&Style);
             return;

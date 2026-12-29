@@ -342,7 +342,7 @@ class CNotifyToolbar :
     INT m_iPressed;
     POINT m_ptPressed;
     BOOL m_bDragging;
-    HWND m_hwndMenuIcon; /* the icon that got the last right click */
+    HWND m_hwndMenuIcon;
     UINT m_uMenuIcon;
 
     CBalloonQueue * m_BalloonQueue;
@@ -1951,8 +1951,7 @@ TrayMenuClosed(HWINEVENTHOOK Hook, DWORD Event, HWND hwnd, LONG idObject, LONG i
     g_MenuClosedTick = GetTickCount64();
 }
 
-/* The menu of an icon belongs to the program that owns the icon. A right click on the icon closes it; the program must
-   not hear of that click, or it would open the menu again. */
+/* A right click that closes the menu of an icon is not passed on, or the program would open the menu again */
 BOOL CNotifyToolbar::RightClickClosesMenu(InternalIconData *pItem)
 {
     static HWINEVENTHOOK s_Hook;
@@ -1964,7 +1963,7 @@ BOOL CNotifyToolbar::RightClickClosesMenu(InternalIconData *pItem)
         s_Hook = SetWinEventHook(EVENT_SYSTEM_MENUPOPUPEND, EVENT_SYSTEM_MENUPOPUPEND, NULL, TrayMenuClosed, 0, 0,
                                  WINEVENT_OUTOFCONTEXT);
     bCloses = pItem->hWnd == m_hwndMenuIcon && pItem->uID == m_uMenuIcon &&
-              g_MenuClosedTick + 150 >= ShellPressTick() &&
+              g_MenuClosedTick + SHELL_CLICK_BEFORE_PRESS_MS >= ShellPressTick() &&
               g_MenuClosedThread == GetWindowThreadProcessId(pItem->hWnd, NULL);
     m_hwndMenuIcon = bCloses ? NULL : pItem->hWnd;
     m_uMenuIcon = pItem->uID;

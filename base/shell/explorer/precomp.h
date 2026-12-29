@@ -516,6 +516,11 @@ DECLARE_INTERFACE_(ITrayBandSite, IUnknown)
 
 HRESULT CTrayBandSite_CreateInstance(IN ITrayWindow *tray, IN IDeskBand* pTaskBand, OUT ITrayBandSite** pBandSite);
 
+#define SHELL_CLICK_BEFORE_PRESS_MS 150
+#define SHELL_CLICK_AFTER_RELEASE_MS 100
+#define SHELL_CLICK_HELD_MS 10000
+#define SHELL_REOPEN_GUARD_MS 300
+
 /* The last press of a mouse button that the taskbar took out of its queue */
 VOID ShellNotePress(const MSG *Msg);
 ULONGLONG ShellPressTick(VOID);
