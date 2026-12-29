@@ -475,6 +475,8 @@ static DWORD WINAPI network_change_notification_worker(PVOID parameter)
     return ERROR_SUCCESS;
 }
 
+DWORD IphlpapiCancelHintNotification(HANDLE handle);
+
 DWORD IphlpapiCancelMibChangeNotify2(HANDLE handle)
 {
     struct network_change_notification **cursor;
@@ -489,7 +491,7 @@ DWORD IphlpapiCancelMibChangeNotify2(HANDLE handle)
         break;
     }
     ReleaseSRWLockExclusive(&network_change_notification_list_lock);
-    if (!notification) return ERROR_INVALID_HANDLE;
+    if (!notification) return IphlpapiCancelHintNotification(handle);
 
     EnterCriticalSection(&notification->lock);
     InterlockedExchange(&notification->cancelled, TRUE);
