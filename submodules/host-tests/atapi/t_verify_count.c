@@ -11,6 +11,17 @@
 
 static ATAPORT_DEVICE_EXTENSION Extension;
 static UCHAR SenseBuffer[32];
+static ULONG AssertCount;
+
+VOID
+RtlAssert(PVOID FailedAssertion, PVOID FileName, ULONG LineNumber, PCHAR Message)
+{
+    (void)FailedAssertion;
+    (void)FileName;
+    (void)LineNumber;
+    (void)Message;
+    AssertCount++;
+}
 
 static VOID
 SetDevice(_In_ ULONG DeviceFlags)
@@ -32,6 +43,7 @@ TranslateVerify(
     RtlZeroMemory(Request, sizeof(*Request));
     RtlZeroMemory(Srb, sizeof(*Srb));
     RtlZeroMemory(SenseBuffer, sizeof(SenseBuffer));
+    AssertCount = 0;
     memcpy(Srb->Cdb, Cdb, CdbLength);
     Srb->CdbLength = CdbLength;
     Srb->DataTransferLength = TransferLength;
@@ -99,6 +111,7 @@ CheckInvalidField(_In_ UCHAR Status, _In_ PATA_DEVICE_REQUEST Request, _In_ PSCS
 
     HOST_CHECK_MSG(Status == (SRB_STATUS_INVALID_REQUEST | SRB_STATUS_AUTOSENSE_VALID),
                    "an invalid VERIFY returns status %#x", (unsigned)Status);
+    HOST_CHECK_MSG(AssertCount == 0, "an invalid VERIFY raises %lu assertion(s)", (unsigned long)AssertCount);
     HOST_CHECK_MSG(Request->TaskFile.Command == 0,
                    "an invalid VERIFY selects command 0x%02x", (unsigned)Request->TaskFile.Command);
     HOST_CHECK(Request->DataTransferLength == 0);
@@ -172,6 +185,63 @@ int main(void)
     HOST_CHECK(Request.Flags & REQUEST_FLAG_LBA48);
     HOST_CHECK(Request.TaskFile.SectorCount == 1 && Request.TaskFile.SectorCountEx == 0);
     HOST_CHECK(Request.TaskFile.LowLba == 0 && Request.TaskFile.MidLbaEx == 1);
+
+    /* 256 blocks at 4 GiB on a 48-bit device: VERIFY EXT with the count bytes 0 and 1 */
+    MakeVerify16(Cdb, 0x100000000ULL, 256, 0);
+    Status = TranslateVerify(Cdb, 16, 0, &Request, &Srb);
+    HOST_CHECK(Status == SRB_STATUS_PENDING);
+    HOST_CHECK(Request.TaskFile.Command == IDE_COMMAND_VERIFY_EXT);
+    HOST_CHECK(Request.Flags & REQUEST_FLAG_LBA48);
+    HOST_CHECK_MSG(Request.TaskFile.SectorCount == 0 && Request.TaskFile.SectorCountEx == 1,
+                   "256 blocks at 4 GiB encode count bytes %u and %u, not 0 and 1",
+                   (unsigned)Request.TaskFile.SectorCount, (unsigned)Request.TaskFile.SectorCountEx);
+
+    /* 255, 256 and 257 blocks through all three CDBs: 256 is the zero-encoded count, 257 is rejected */
+    SetDevice(DEVICE_LBA_MODE);
+    MakeVerify10(Cdb, 100, 255, 0);
+    Status = TranslateVerify(Cdb, 10, 0, &Request, &Srb);
+    HOST_CHECK(Status == SRB_STATUS_PENDING);
+    HOST_CHECK(Request.TaskFile.Command == IDE_COMMAND_VERIFY);
+    HOST_CHECK(Request.TaskFile.SectorCount == 255);
+    HOST_CHECK(AssertCount == 0);
+
+    MakeVerify12(Cdb, 100, 255, 0);
+    Status = TranslateVerify(Cdb, 12, 0, &Request, &Srb);
+    HOST_CHECK(Status == SRB_STATUS_PENDING);
+    HOST_CHECK(Request.TaskFile.Command == IDE_COMMAND_VERIFY);
+    HOST_CHECK(Request.TaskFile.SectorCount == 255);
+    HOST_CHECK(AssertCount == 0);
+
+    MakeVerify16(Cdb, 100, 255, 0);
+    Status = TranslateVerify(Cdb, 16, 0, &Request, &Srb);
+    HOST_CHECK(Status == SRB_STATUS_PENDING);
+    HOST_CHECK(Request.TaskFile.Command == IDE_COMMAND_VERIFY);
+    HOST_CHECK(Request.TaskFile.SectorCount == 255);
+    HOST_CHECK(AssertCount == 0);
+
+    MakeVerify12(Cdb, 100, 256, 0);
+    Status = TranslateVerify(Cdb, 12, 0, &Request, &Srb);
+    HOST_CHECK(Status == SRB_STATUS_PENDING);
+    HOST_CHECK(Request.TaskFile.Command == IDE_COMMAND_VERIFY);
+    HOST_CHECK(Request.TaskFile.SectorCount == 0);
+
+    MakeVerify16(Cdb, 100, 256, 0);
+    Status = TranslateVerify(Cdb, 16, 0, &Request, &Srb);
+    HOST_CHECK(Status == SRB_STATUS_PENDING);
+    HOST_CHECK(Request.TaskFile.Command == IDE_COMMAND_VERIFY);
+    HOST_CHECK(Request.TaskFile.SectorCount == 0);
+
+    MakeVerify10(Cdb, 100, 257, 0);
+    Status = TranslateVerify(Cdb, 10, 0, &Request, &Srb);
+    CheckInvalidField(Status, &Request, &Srb);
+
+    MakeVerify12(Cdb, 100, 257, 0);
+    Status = TranslateVerify(Cdb, 12, 0, &Request, &Srb);
+    CheckInvalidField(Status, &Request, &Srb);
+
+    MakeVerify16(Cdb, 100, 257, 0);
+    Status = TranslateVerify(Cdb, 16, 0, &Request, &Srb);
+    CheckInvalidField(Status, &Request, &Srb);
 
     /* The CDB length must match the opcode */
     SetDevice(DEVICE_LBA_MODE);
