@@ -315,6 +315,8 @@ static void TestApplications(void)
     "<uap:DisplayName>Not a type</uap:DisplayName><uap:SupportedFileTypes>" Types "</uap:SupportedFileTypes></uap:FileTypeAssociation></uap:Extension>"
 #define TYPE(Type) "<uap:FileType ContentType=\"a/b\">" Type "</uap:FileType>"
 #define PROTOCOL(Attributes) "<uap:Extension Category=\"windows.protocol\"><uap:Protocol " Attributes "><uap:Logo>a.png</uap:Logo></uap:Protocol></uap:Extension>"
+#define ALIASES(Names) "<Extension Category=\"windows.appExecutionAlias\"><AppExecutionAlias>" Names "</AppExecutionAlias></Extension>"
+#define ALIAS(Name) "<ExecutionAlias Alias=\"" Name "\"/>"
 #define STARTUP(Attributes) "<Extension Category=\"windows.startupTask\"><StartupTask " Attributes "/></Extension>"
 
 static void TestAssociation(const APPX_ASSOCIATION *Association, BOOL IsProtocol, PCWSTR Group, PCWSTR Name, PCWSTR Parameters)
@@ -358,6 +360,7 @@ static void TestExtensions(void)
     static const char *const NoProtocols[] = { "", "a", "Ab", "1a", "a_b", "a b", "a\\b", "a:", "a234567890123456789012345678901234567890" };
     static const char *const Groups[] = { "a", "a-b_c.1", "1" };
     static const char *const NoGroups[] = { "", "A", "a b", "a\\b" };
+    static const char *const BadAliases[] = { "", ".exe", "a", "a.com", "a.exe.", "b\\a.exe", "b/a.exe", "..\\a.exe", "a:b.exe", "a*.exe", "a?.exe", "a|.exe" };
     static char Text[1u << 20];
     const APPX_ASSOCIATION *Association;
     unsigned Index, Length;
@@ -411,7 +414,30 @@ static void TestExtensions(void)
                                       "<Extension Category=\"windows.mailProvider\"/><Extension Category=\"windows.desktopAppMigration\"/>"), L"");
     Unsupported("ignored outside an application", PACKAGE IDENTITY PROPERTIES DEPENDENCIES
                 "<Extensions><Extension Category=\"windows.mailProvider\"/></Extensions>" END, L"windows.mailProvider");
-    Unsupported("alias", EXTENSIONS("<Extension Category=\"windows.appExecutionAlias\"/>"), L"windows.appExecutionAlias");
+    Refused("empty alias", EXTENSIONS("<Extension Category=\"windows.appExecutionAlias\"/>"), APPX_E_INVALID_MANIFEST);
+    Unsupported("no alias", EXTENSIONS(ALIASES("")), L"");
+    CHECK(!Manifest.AliasCount && !Manifest.Aliases);
+    Unsupported("aliases", EXTENSIONS(ALIASES(ALIAS("a b.EXE") ALIAS("cmd.exe")) ALIASES(ALIAS("..exe"))), L"");
+    CHECK(Manifest.AliasCount == 3);
+    if (Manifest.AliasCount == 3)
+    {
+        CHECK(!wcscmp(Manifest.Aliases->Name, L"a b.EXE") && !Manifest.Aliases->Application);
+        CHECK(!wcscmp(Manifest.Aliases->Next->Name, L"cmd.exe"));
+        CHECK(!wcscmp(Manifest.Aliases->Next->Next->Name, L"..exe") && !Manifest.Aliases->Next->Next->Next);
+    }
+    Unsupported("alias elsewhere", EXTENSIONS("<Extension Category=\"windows.appExecutionAlias\"><AppExecutionAlias/><Other>"
+                ALIAS("a.exe") "</Other></Extension>"), L"");
+    CHECK(!Manifest.AliasCount);
+    Unsupported("alias of another program", EXTENSIONS("<Extension Category=\"windows.appExecutionAlias\" Executable=\"c.exe\">"
+                "<AppExecutionAlias>" ALIAS("a.exe") "</AppExecutionAlias></Extension>"), L"windows.appExecutionAlias");
+    for (Index = 0; Index < ARRAYSIZE(BadAliases); Index++)
+    {
+        sprintf(Text, EXTENSIONS(ALIASES(ALIAS("%s"))), BadAliases[Index]);
+        Refused(BadAliases[Index], Text, SCHEMA_E_VALUE);
+    }
+    Refused("alias without a name", EXTENSIONS(ALIASES("<ExecutionAlias/>")), SCHEMA_E_MISSING_ATTRIBUTE);
+    Refused("same alias in two extensions", EXTENSIONS(ALIASES(ALIAS("a.exe")) ALIASES(ALIAS("a.exe"))), SCHEMA_E_DUPLICATE);
+    Refused("same alias", EXTENSIONS(ALIASES(ALIAS("a.exe") ALIAS("A.exe"))), SCHEMA_E_DUPLICATE);
     Unsupported("startup off", EXTENSIONS(STARTUP("TaskId=\"T\" Enabled=\"false\"")), L"");
     Unsupported("startup on", EXTENSIONS(STARTUP("TaskId=\"T\" Enabled=\"true\"")), L"windows.startupTask");
     Unsupported("startup by default", EXTENSIONS(STARTUP("TaskId=\"T\"")), L"windows.startupTask");

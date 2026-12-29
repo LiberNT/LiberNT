@@ -30,6 +30,8 @@
 #define APPX_ASSOCIATION_GROUP_SIZE 101
 #define APPX_PARAMETERS_SIZE 1025
 #define APPX_MAX_ASSOCIATIONS 4096
+#define APPX_ALIAS_SIZE 256
+#define APPX_MAX_ALIASES 1000
 #define APPX_FULL_TRUST_ENTRY_POINT L"Windows.FullTrustApplication"
 
 typedef struct _APPX_APPLICATION
@@ -49,6 +51,13 @@ typedef struct _APPX_ASSOCIATION
     WCHAR Name[APPX_ASSOCIATION_NAME_SIZE];
     WCHAR Parameters[APPX_PARAMETERS_SIZE];
 } APPX_ASSOCIATION, *PAPPX_ASSOCIATION;
+
+typedef struct _APPX_ALIAS
+{
+    struct _APPX_ALIAS *Next;
+    ULONG Application;
+    WCHAR Name[APPX_ALIAS_SIZE];
+} APPX_ALIAS, *PAPPX_ALIAS;
 
 typedef struct _APPX_MANIFEST
 {
@@ -71,6 +80,8 @@ typedef struct _APPX_MANIFEST
     PAPPX_APPLICATION Applications;
     ULONG AssociationCount;
     PAPPX_ASSOCIATION Associations;
+    ULONG AliasCount;
+    PAPPX_ALIAS Aliases;
 } APPX_MANIFEST, *PAPPX_MANIFEST;
 
 typedef struct _APPX_INDEX_ENTRY
@@ -108,6 +119,11 @@ LONG AppxReadCallerSid(_In_ HANDLE Token, _Out_writes_(APPX_INDEX_NAME_SIZE) PWS
 /* extensions.c */
 LONG AppxExtensionsRegister(_In_ HANDLE Token, _In_ PCWSTR FullName, _In_ PCWSTR Folder, _In_ const APPX_MANIFEST *Manifest);
 LONG AppxExtensionsRemove(_In_ HANDLE Token, _In_ PCWSTR FullName);
+
+/* aliases.c */
+LONG AppxAliasesRegister(_In_ HANDLE Token, _In_ PCWSTR Sid, _In_ PCWSTR FullName, _In_ PCWSTR Folder,
+                         _In_ const APPX_MANIFEST *Manifest);
+LONG AppxAliasesRemove(_In_ HANDLE Token, _In_ PCWSTR Sid, _In_ PCWSTR FullName);
 
 /* launch.c */
 HRESULT AppxLaunch(_In_ HANDLE CallerToken, _In_ PCWSTR ApplicationUserModelId, _In_opt_ PCWSTR Arguments,

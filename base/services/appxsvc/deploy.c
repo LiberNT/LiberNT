@@ -734,7 +734,14 @@ RegisterExtensions(
     LONG Error = AppxExtensionsRegister(Deployment->Token, Deployment->FullName, Deployment->Folder, &Deployment->Manifest);
 
     if (Error == ERROR_SUCCESS)
-        return S_OK;
+    {
+        Error = AppxAliasesRegister(Deployment->Token, Deployment->Sid, Deployment->FullName, Deployment->Folder,
+                                    &Deployment->Manifest);
+        if (Error == ERROR_SUCCESS)
+            return S_OK;
+        return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
+                    L"The command names of the package %s could not be registered (error %ld).", Deployment->FullName, Error);
+    }
     return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
                 L"The file types and protocols of the package %s could not be registered (error %ld).", Deployment->FullName, Error);
 }
@@ -841,6 +848,7 @@ RegisterLocked(
     /* An update stays, since the older version is gone by now */
     if (FAILED(hr) && !Installed[0])
     {
+        AppxAliasesRemove(Deployment->Token, Deployment->Sid, Deployment->FullName);
         AppxExtensionsRemove(Deployment->Token, Deployment->FullName);
         AppxIndexUnregister(Deployment->Sid, Deployment->FullName);
         if (Created)
@@ -913,6 +921,9 @@ RemoveLocked(
         return FAIL(ERROR_INSTALL_DEREGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
                     L"The applications of the package %s could not be closed (error %ld).", FullName, Error);
     }
+    Error = AppxAliasesRemove(Token, Sid, FullName);
+    if (Error != ERROR_SUCCESS)
+        DbgPrint("AppXSvc: the command names of %S were not removed completely (error %ld)\n", FullName, Error);
     Error = AppxExtensionsRemove(Token, FullName);
     if (Error != ERROR_SUCCESS)
         DbgPrint("AppXSvc: the file types and protocols of %S were not removed completely (error %ld)\n", FullName, Error);

@@ -29,6 +29,7 @@ typedef enum _EXTENSION_KIND
     ExtensionOther,
     ExtensionFileType,
     ExtensionProtocol,
+    ExtensionAlias,
     ExtensionStartupTask
 } EXTENSION_KIND;
 
@@ -383,6 +384,47 @@ AddAssociation(
 }
 
 static
+BOOL
+IsAliasName(
+    _In_ PCWSTR Name)
+{
+    SIZE_T Length = wcslen(Name);
+
+    return Length > 4 && !_wcsicmp(Name + Length - 4, L".exe") && !Name[wcscspn(Name, L"\\/<>\":%|?*")];
+}
+
+static
+HRESULT
+AddAlias(
+    _Inout_ PMANIFEST_READER Reader)
+{
+    PAPPX_MANIFEST Manifest = Reader->Manifest;
+    WCHAR Name[APPX_ALIAS_SIZE];
+    PAPPX_ALIAS *Link;
+    HRESULT hr;
+
+    hr = GetAttribute(Reader->Xml, L"Alias", TRUE, Name, ARRAYSIZE(Name));
+    if (FAILED(hr))
+        return hr;
+    if (!IsAliasName(Name))
+        return SCHEMA_E_VALUE;
+    for (Link = &Manifest->Aliases; *Link; Link = &(*Link)->Next)
+    {
+        if (!_wcsicmp((*Link)->Name, Name))
+            return SCHEMA_E_DUPLICATE;
+    }
+    if (Manifest->AliasCount == APPX_MAX_ALIASES)
+        return SCHEMA_E_UNEXPECTED_ELEMENT;
+    *Link = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(**Link));
+    if (!*Link)
+        return E_OUTOFMEMORY;
+    (*Link)->Application = Manifest->ApplicationCount - 1;
+    StringCchCopyW((*Link)->Name, ARRAYSIZE((*Link)->Name), Name);
+    Manifest->AliasCount++;
+    return S_OK;
+}
+
+static
 HRESULT
 ReadParameters(
     _Inout_ PMANIFEST_READER Reader)
@@ -437,6 +479,8 @@ ReadExtension(
         Reader->Extension = ExtensionStartupTask;
     else if (!wcscmp(Category, L"windows.fileTypeAssociation"))
         Reader->Extension = ExtensionFileType;
+    else if (!wcscmp(Category, L"windows.appExecutionAlias"))
+        Reader->Extension = ExtensionAlias;
     else if (!wcscmp(Category, L"windows.protocol"))
         Reader->Extension = ExtensionProtocol;
     else
@@ -503,6 +547,13 @@ ReadInsideExtension(
             return SCHEMA_E_VALUE;
         }
         return AddAssociation(Reader);
+    }
+    if (Reader->Extension == ExtensionAlias && Reader->Depth == EXTENSION_DEPTH + 1 && !wcscmp(Name, L"AppExecutionAlias"))
+        Reader->NeedsElement = FALSE;
+    if (Reader->Extension == ExtensionAlias && Reader->Depth == EXTENSION_DEPTH + 2 && !wcscmp(Name, L"ExecutionAlias") &&
+        !wcscmp(Reader->Path[EXTENSION_DEPTH + 1], L"AppExecutionAlias"))
+    {
+        return AddAlias(Reader);
     }
     if (Reader->Extension != ExtensionFileType)
         return S_OK;
@@ -846,6 +897,14 @@ AppxFreeManifest(
         Manifest->Associations = Next;
     }
     Manifest->AssociationCount = 0;
+    while (Manifest->Aliases)
+    {
+        PAPPX_ALIAS Next = Manifest->Aliases->Next;
+
+        AppxIndexFree(Manifest->Aliases);
+        Manifest->Aliases = Next;
+    }
+    Manifest->AliasCount = 0;
 }
 
 HRESULT
