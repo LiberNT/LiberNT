@@ -5,6 +5,7 @@ extern void func_basicui(void);
 extern void func_database(void);
 extern void func_exeaction(void);
 extern void func_filesource(void);
+extern void func_inifile(void);
 extern void func_installend(void);
 extern void func_logfile(void);
 extern void func_logpolicy(void);
@@ -22,6 +23,7 @@ const struct test winetest_testlist[] =
     { "database", func_database },
     { "exeaction", func_exeaction },
     { "filesource", func_filesource },
+    { "inifile", func_inifile },
     { "installend", func_installend },
     { "logfile", func_logfile },
     { "logpolicy", func_logpolicy },

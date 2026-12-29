@@ -6018,7 +6018,10 @@ static void test_ini_values(void)
     len = GetPrivateProfileStringA("sectionA", "keyA", NULL, buf, sizeof(buf), inifile);
     ok(!len, "got %lu expected 0\n", len);
 
-    todo_wine ok(!delete_pf("msitest\\test.ini", TRUE), "file removed\n");
+#ifndef __LIBERNT__
+    todo_wine
+#endif
+    ok(!delete_pf("msitest\\test.ini", TRUE), "file removed\n");
     ok(!delete_pf("msitest\\inifile.txt", TRUE), "file not removed\n");
     ok(delete_pf("msitest", FALSE), "directory removed\n");
 
