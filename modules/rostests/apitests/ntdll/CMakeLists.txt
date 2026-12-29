@@ -238,6 +238,7 @@ list(APPEND SOURCE
     BnoIsolation.c
     LowBoxCapabilities.c
     LowBoxHandles.c
+    TokenLongSids.c
     TokenPrivileges.c
     TokenSidHash.c
     NtSetValueKey.c

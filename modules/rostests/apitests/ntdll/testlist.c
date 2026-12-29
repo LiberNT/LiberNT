@@ -226,6 +226,7 @@ extern void func_LinkedToken(void);
 extern void func_BnoIsolation(void);
 extern void func_LowBoxCapabilities(void);
 extern void func_LowBoxHandles(void);
+extern void func_TokenLongSids(void);
 extern void func_TokenPrivileges(void);
 extern void func_TokenSidHash(void);
 extern void func_NtSetTimerEx(void);
@@ -627,6 +628,7 @@ const struct test winetest_testlist[] =
     { "BnoIsolation", func_BnoIsolation },
     { "LowBoxCapabilities", func_LowBoxCapabilities },
     { "LowBoxHandles", func_LowBoxHandles },
+    { "TokenLongSids",                     func_TokenLongSids },
     { "TokenPrivileges",                   func_TokenPrivileges },
     { "TokenSidHash",                      func_TokenSidHash },
     { "NtSetTimerEx",                   func_NtSetTimerEx },
