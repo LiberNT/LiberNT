@@ -81,6 +81,7 @@ typedef struct _INTELPMC_DEVICE_EXTENSION
     PDEVICE_OBJECT LowerDevice;
     IO_REMOVE_LOCK RemoveLock;
     PIO_WORKITEM PowerWork;
+    PIO_WORKITEM WakeWork;
     BOOLEAN Suspended;
     UNICODE_STRING InterfaceName;
     KSPIN_LOCK RegisterLock;
@@ -636,6 +637,7 @@ IntelPmcPnp(
             RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            IoFreeWorkItem(DeviceExtension->WakeWork);
             IoFreeWorkItem(DeviceExtension->PowerWork);
             IoDeleteDevice(DeviceObject);
             return Status;
@@ -668,6 +670,33 @@ IntelPmcSystemDone(
     IoReleaseRemoveLock(&Device->RemoveLock, Irp);
 }
 
+/* The system IRP keeps the remove lock until the retry or its completion. */
+static
+VOID
+NTAPI
+IntelPmcRetryWake(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PINTELPMC_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State;
+    BOOLEAN Retry;
+    KIRQL Irql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type == SystemPowerState);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    KeAcquireSpinLock(&Device->RegisterLock, &Irql);
+    Retry = Device->Started && Device->RegisterBase != NULL;
+    KeReleaseSpinLock(&Device->RegisterLock, Irql);
+
+    State.DeviceState = PowerDeviceD0;
+    if (Retry && PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, IntelPmcSystemDone, Irp, NULL) == STATUS_PENDING)
+        return;
+    IntelPmcSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
 static
 NTSTATUS
 NTAPI
@@ -684,6 +713,14 @@ IntelPmcSystemPassed(
     ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
     State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
     Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, IntelPmcSystemDone, Irp, NULL);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES && State.DeviceState == PowerDeviceD0)
+    {
+        PINTELPMC_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+
+        ASSERT(Device->WakeWork != NULL);
+        IoQueueWorkItem(Device->WakeWork, IntelPmcRetryWake, DelayedWorkQueue, Irp);
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
     if (Status != STATUS_PENDING)
         IntelPmcSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
     return STATUS_MORE_PROCESSING_REQUIRED;
@@ -836,8 +873,12 @@ IntelPmcAddDevice(
         return Status;
     }
     DeviceExtension->PowerWork = IoAllocateWorkItem(DeviceObject);
-    if (!DeviceExtension->PowerWork)
+    if (DeviceExtension->PowerWork)
+        DeviceExtension->WakeWork = IoAllocateWorkItem(DeviceObject);
+    if (!DeviceExtension->WakeWork)
     {
+        if (DeviceExtension->PowerWork)
+            IoFreeWorkItem(DeviceExtension->PowerWork);
         IoDetachDevice(DeviceExtension->LowerDevice);
         RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
         IoDeleteDevice(DeviceObject);
