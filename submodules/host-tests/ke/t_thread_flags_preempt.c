@@ -122,7 +122,7 @@ int main(void)
     HostFaultHook = AlertBeforeStore;
     CheckByteStore();
     HOST_CHECK(mprotect(Pages, PAGE, PROT_READ) == 0);
-    KiPlaceReadyThread(&Waker, 0);
+    KiDeferredReadyThread(&Waker);
     CheckAlertKept("preemption deferred");
     HOST_CHECK(Thread->QueueDeferPreemption == 1 && Thread->DeferPreemption == 1);
     HOST_CHECK(Prcb->NextThread == NULL && Waker.State == Ready);
