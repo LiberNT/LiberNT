@@ -5,17 +5,19 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#ifndef MKHIVE_HOST
 #include <rtl.h>
 #include <debug.h>
+#endif
 
 CCHAR
 NTAPI
 RtlFindLeastSignificantBit(ULONGLONG Value)
 {
     ULONG Index;
-    if (_BitScanForward(&Index, (ULONG)Value))
+    if (BitScanForward(&Index, (ULONG)Value))
         return (CCHAR)Index;
-    if (_BitScanForward(&Index, (ULONG)(Value >> 32)))
+    if (BitScanForward(&Index, (ULONG)(Value >> 32)))
         return (CCHAR)(Index + 32);
     return -1;
 }
@@ -25,9 +27,9 @@ NTAPI
 RtlFindMostSignificantBit(ULONGLONG Value)
 {
     ULONG Index;
-    if (_BitScanReverse(&Index, (ULONG)(Value >> 32)))
+    if (BitScanReverse(&Index, (ULONG)(Value >> 32)))
         return (CCHAR)(Index + 32);
-    if (_BitScanReverse(&Index, (ULONG)Value))
+    if (BitScanReverse(&Index, (ULONG)Value))
         return (CCHAR)Index;
     return -1;
 }
