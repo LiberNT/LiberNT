@@ -36,7 +36,7 @@ static const char *Case;
 static ucontext_t Turn[2];
 static char EventStack[256 * 1024];
 static ULONG Self, Blocked, Requests, SwitchAt, EventAt, Closed, Late;
-static BOOLEAN InTurns, EventDone, HoldRequest;
+static BOOLEAN InTurns, EventDone, HoldRequest, NoLimit;
 static VOID (*Event)(VOID);
 static PIRP Held;
 
@@ -97,8 +97,14 @@ static BOOLEAN ExpireRequest(VOID)
     return !Held;
 }
 
+/* The request whose time limit finds no memory must not reach the controller without one */
 PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag)
 {
+    if (NoLimit && InTurns && !Self && Size == sizeof(USBHUB_URB_TIMEOUT_CONTEXT) && Requests + 1 == SwitchAt)
+    {
+        NoLimit = FALSE;
+        return NULL;
+    }
     if (HostPoolFailAfter >= 0 && HostPoolFailAfter-- == 0)
         return NULL;
     HostPoolAllocations++;
@@ -1027,7 +1033,7 @@ static VOID TestEnds(VOID)
 
 typedef enum { EventStop, EventStopStart, EventStopFailedStart, EventStopSleepStart, EventCancelStop, EventSurprise,
                EventRemove, EventSurpriseRemove, EventSleep, EventSleepNoPower, EventCount } EVENT_KIND;
-typedef enum { MomentQueued, MomentRunning, MomentHeld, MomentDone } MOMENT;
+typedef enum { MomentQueued, MomentRunning, MomentHeld, MomentHeldNoLimit, MomentDone } MOMENT;
 
 static const char *const EventNames[] = { "stop", "stop and start", "stop and failed start", "stop, sleep and start", "query and cancel stop",
                                           "surprise removal", "removal", "surprise removal and removal", "sleep and wake",
@@ -1090,7 +1096,8 @@ static BOOLEAN RunCase(BOOLEAN IsAttached, BOOLEAN IsRetry, MOMENT Moment, EVENT
     ULONG Index;
 
     snprintf(Name, sizeof(Name), "%s worker %s at %u, %s", IsRetry ? "retry" : "first",
-             Moment == MomentQueued ? "queued" : Moment == MomentRunning ? "running" : Moment == MomentHeld ? "held" : "done", At, EventNames[Kind]);
+             Moment == MomentQueued ? "queued" : Moment == MomentRunning ? "running" : Moment == MomentHeld ? "held" :
+             Moment == MomentHeldNoLimit ? "held without memory" : "done", At, EventNames[Kind]);
     Start(Name);
     Event = RunEvent;
     EventKind = Kind;
@@ -1127,7 +1134,8 @@ static BOOLEAN RunCase(BOOLEAN IsAttached, BOOLEAN IsRetry, MOMENT Moment, EVENT
     else
     {
         SwitchAt = Moment == MomentDone ? 0 : At;
-        HoldRequest = Moment == MomentHeld;
+        HoldRequest = Moment == MomentHeld || Moment == MomentHeldNoLimit;
+        NoLimit = Moment == MomentHeldNoLimit;
         InTurns = Moment != MomentDone;
         Retrying = IsRetry;
         HostRunWorkItems();
@@ -1138,7 +1146,7 @@ static BOOLEAN RunCase(BOOLEAN IsAttached, BOOLEAN IsRetry, MOMENT Moment, EVENT
             SwitchTurn();
             HostRunWorkItems();
         }
-        Retrying = InTurns = HoldRequest = FALSE;
+        Retrying = InTurns = HoldRequest = NoLimit = FALSE;
         if (Moment == MomentDone)
             RunEvent();
         else if (!EventDone)
