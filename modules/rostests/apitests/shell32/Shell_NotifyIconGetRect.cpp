@@ -36,8 +36,8 @@ START_TEST(Shell_NotifyIconGetRect)
     SHELL_NOTIFYICONGETRECT GetRect;
     NOTIFYICONIDENTIFIER Identifier = { 0 };
     NOTIFYICONDATAW Icon = { 0 };
-    RECT Rect;
-    HRESULT Result;
+    RECT Rect, Shown;
+    HRESULT Result, ShownResult;
     HWND Window;
     BOOL Added;
 
@@ -112,7 +112,13 @@ START_TEST(Shell_NotifyIconGetRect)
         Icon.dwState = NIS_HIDDEN;
         ok(Shell_NotifyIconW(NIM_MODIFY, &Icon), "hiding icon failed with %lu\n", GetLastError());
         Sleep(100);
-        CheckQueryResult(GetRect, Identifier, E_FAIL);
+        /* A hidden icon keeps its last place; it has none in an overflow that was never opened */
+        ShownResult = Result;
+        Shown = Rect;
+        Rect = g_SentinelRect;
+        Result = GetRect(&Identifier, &Rect);
+        ok_hex(Result, ShownResult);
+        CheckRect(Rect, Shown.left, Shown.top, Shown.right, Shown.bottom);
 
         ok(Shell_NotifyIconW(NIM_DELETE, &Icon), "NIM_DELETE failed with %lu\n", GetLastError());
         CheckQueryResult(GetRect, Identifier, E_FAIL);
@@ -283,10 +289,11 @@ START_TEST(Shell_NotifyIconGetRectOverflow)
         Center.x = (Rect[i].left + Rect[i].right) / 2;
         Center.y = (Rect[i].top + Rect[i].bottom) / 2;
         /* On Windows 11 the reported top still moves while the overflow opens */
+        GetWindowRect(g_Overflow, &Bounds);
         if (Chevron)
             Inside = GetAncestor(WindowFromPoint(Center), GA_ROOT) == g_Overflow;
         else
-            Inside = GetWindowRect(g_Overflow, &Bounds) && Center.x >= Bounds.left && Center.x < Bounds.right;
+            Inside = Center.x >= Bounds.left && Center.x < Bounds.right;
         ok(Inside, "icon %u is not in the overflow at (%ld,%ld)\n", i + 1, Center.x, Center.y);
     }
     ok(!IntersectRect(&Common, &Rect[0], &Rect[1]), "the two icons share (%ld,%ld)-(%ld,%ld)\n",
@@ -297,6 +304,26 @@ START_TEST(Shell_NotifyIconGetRectOverflow)
     else
         PressKey(0, VK_ESCAPE);
     while (IsWindowVisible(g_Overflow) && WaitForEvent());
+
+    for (i = 0; i < OVERFLOW_ICONS; i++)
+    {
+        ok_hex(QueryIcon(GetRect, Window, i + 1, &Rect[i]), S_OK);
+        ok(!IsRectEmpty(&Rect[i]), "closed: icon %u has the empty rect (%ld,%ld)-(%ld,%ld)\n", i + 1,
+           Rect[i].left, Rect[i].top, Rect[i].right, Rect[i].bottom);
+        /* On Windows 11 the icons still move down for a moment */
+        ok(Rect[i].left < Bounds.left && (!Chevron || Rect[i].top >= GetSystemMetrics(SM_CYSCREEN)),
+           "closed: icon %u is at (%ld,%ld)\n", i + 1, Rect[i].left, Rect[i].top);
+    }
+    ok(!IntersectRect(&Common, &Rect[0], &Rect[1]), "closed: the two icons share (%ld,%ld)-(%ld,%ld)\n",
+       Common.left, Common.top, Common.right, Common.bottom);
+
+    Icon.uID = 1;
+    Icon.uFlags = NIF_STATE;
+    Icon.dwState = Icon.dwStateMask = NIS_HIDDEN;
+    ok(Shell_NotifyIconW(NIM_MODIFY, &Icon), "NIM_MODIFY failed with %lu\n", GetLastError());
+    ok_hex(QueryIcon(GetRect, Window, 1, &Common), S_OK);
+    ok(Common.left == Rect[0].left && Common.right == Rect[0].right && (!Chevron || EqualRect(&Common, &Rect[0])),
+       "hidden: icon 1 moved from (%ld,%ld) to (%ld,%ld)\n", Rect[0].left, Rect[0].top, Common.left, Common.top);
 
 Done:
     Icon.uFlags = 0;
