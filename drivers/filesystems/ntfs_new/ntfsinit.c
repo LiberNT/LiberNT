@@ -363,6 +363,8 @@ NtfsShutdownVolume(_In_ PDEVICE_OBJECT Device)
 
     ASSERT(VolCB->StorageDevice != NULL);
     Status = NtfsFlushVolume(VolCB, FALSE);
+    if (NT_SUCCESS(Status))
+        Status = NtfsSettleVolume(VolCB);
     if (Status != STATUS_VOLUME_DISMOUNTED && !ReadBooleanAcquire(&VolCB->DeviceRemoved))
     {
         if (!NT_SUCCESS(Status))
@@ -1223,6 +1225,7 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
         if (NotifyUnlock)
         {
+            NtfsUpdateUseTracking(VolCB);
             FsRtlNotifyVolumeEvent(IrpSp->FileObject,
                                    FSRTL_VOLUME_UNLOCK);
         }

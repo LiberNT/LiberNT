@@ -315,6 +315,28 @@ NtfsVolumeSetFlags(
     return reinterpret_cast<PVolume>(DiskVolume)->SetVolumeFlags(Set, Clear);
 }
 
+NTSTATUS
+NtfsVolumeTrackUse(
+    _In_ PNtfsVolume DiskVolume,
+    _In_ BOOLEAN Enable)
+{
+    PVolume Volume = reinterpret_cast<PVolume>(DiskVolume);
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (!Enable)
+        Status = Volume->SettleUse();
+    if (NT_SUCCESS(Status))
+        Volume->TracksUse = Enable && !Volume->IsReadOnly;
+    return Status;
+}
+
+NTSTATUS
+NtfsVolumeSettle(
+    _In_ PNtfsVolume DiskVolume)
+{
+    return reinterpret_cast<PVolume>(DiskVolume)->SettleUse();
+}
+
 BOOLEAN
 NtfsVolumeNeedsStartupRepair(
     _In_ USHORT Flags)

@@ -192,6 +192,12 @@ VOID
 NtfsForgetAllMissingNames(_In_ PVolumeContextBlock VolCB);
 
 NTSTATUS
+NtfsUpdateUseTracking(_In_ PVolumeContextBlock VolCB);
+
+NTSTATUS
+NtfsSettleVolume(_In_ PVolumeContextBlock VolCB);
+
+NTSTATUS
 NtfsFlushVolume(_In_ PVolumeContextBlock VolCB,
                 _In_ BOOLEAN Purge);
 

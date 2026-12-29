@@ -11,6 +11,8 @@
 #include <hostrt.h>
 
 PDEVICE_OBJECT NtfsDiskFileSystemDeviceObject;
+NTSTATUS NtfsVolumeTrackUse(PNtfsVolume DiskVolume, BOOLEAN Enable) { return STATUS_SUCCESS; }
+
 BOOLEAN gShowVersionInfo;
 static VolumeContextBlock Volume;
 static DEVICE_OBJECT Device, Storage;

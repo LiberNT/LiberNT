@@ -626,6 +626,9 @@ public:
     class MasterFileTable* MFT;
     class LogFileService* LFS;
     BOOLEAN IsReadOnly = FALSE;
+    BOOLEAN TracksUse = FALSE;
+    BOOLEAN MarkedInUse = FALSE;
+    USHORT FlagsBeforeUse = 0;
     BOOLEAN ShowMetadataFiles = FALSE;
     BOOLEAN Generate8dot3Names = FALSE;
     /* Zero until $MFT record 0 is read; new records follow it. */
@@ -898,6 +901,13 @@ public:
     NTSTATUS
     SetVolumeFlags(_In_ USHORT Set,
                    _In_ USHORT Clear);
+
+    /* Marks the volume dirty on the disk before its metadata changes. The caller holds the metadata exclusively. */
+    NTSTATUS
+    BeginUse();
+
+    NTSTATUS
+    SettleUse();
 
     /**
      * Copies a specified number of bytes into a buffer from the volume at a
@@ -1917,6 +1927,11 @@ public:
     NTSTATUS
     VisitNames(PFileRecord File, PNtfsDirectoryNameCallback Callback, void* Context);
 
+    /* Walks the whole index from its root and fails unless every entry collates after the one before it. */
+    NTSTATUS
+    VerifyOrder(_In_ PFileRecord File,
+                _Out_ PULONGLONG Entries);
+
     // ./editdir.cpp
     NTSTATUS
     AddIndexEntry(
@@ -1949,6 +1964,11 @@ public:
 
     NTSTATUS
     PushDownResidentRoot(
+        _In_ PFileRecord DirectoryFile);
+
+    /* Leaves an index without entries; its allocation stays, with every node free. */
+    NTSTATUS
+    EmptyIndex(
         _In_ PFileRecord DirectoryFile);
 
 private:
@@ -2213,6 +2233,12 @@ public:
     GetFileRecordDiskOffset(_In_ ULONGLONG RecordNumber,
                             _Out_ PULONGLONG DiskOffset);
 
+    /* Edits the flags on the disk without the cached $MFT record, which can be half changed when the first write comes. */
+    NTSTATUS
+    ReplaceVolumeFlags(_In_ USHORT Set,
+                       _In_ USHORT Clear,
+                       _Out_ PUSHORT Previous);
+
     NTSTATUS
     IsFileRecordNumberInUse(_In_  ULONG FileRecordNumber,
                             _Out_ PBOOLEAN InUse);
@@ -2348,10 +2374,18 @@ public:
         _In_opt_ PWCHAR NewName);
 
     NTSTATUS
+    EnumerateFileNames(
+        _In_ PFileRecord File,
+        _Inout_ PULONG Offset,
+        _Out_ PAttribute* Attribute,
+        _Out_ PFileNameEx* FileName);
+
+    NTSTATUS
     RemoveFileNamesUnderParent(
         _In_ PFileRecord File,
         _In_ ULONGLONG ParentReference,
-        _Out_ PULONG Removed);
+        _Out_ PULONG Removed,
+        _In_opt_ const FileNameEx* Only = NULL);
 
     NTSTATUS
     GetPathFromFileReference(
@@ -2434,13 +2468,6 @@ private:
         _Out_ PFileRecord* Parent,
         _Out_ PWCHAR* Name,
         _Out_ PULONG NameLength);
-
-    NTSTATUS
-    EnumerateFileNames(
-        _In_ PFileRecord File,
-        _Inout_ PULONG Offset,
-        _Out_ PAttribute* Attribute,
-        _Out_ PFileNameEx* FileName);
 
     NTSTATUS
     FindFileNamePair(

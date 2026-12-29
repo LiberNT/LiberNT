@@ -118,6 +118,11 @@ Volume::QueryVolumeFlags(_Out_ PUSHORT Flags)
 
     if (!Flags)
         return STATUS_INVALID_PARAMETER;
+    if (MarkedInUse)
+    {
+        *Flags = FlagsBeforeUse;
+        return STATUS_SUCCESS;
+    }
 
     Status = MFT->GetFileAttributeFromFileRecordNumber(TypeVolumeInformation,
                                                        NULL,
@@ -159,6 +164,9 @@ Volume::SetVolumeFlags(_In_ USHORT Set,
 
     if (IsReadOnly)
         return STATUS_MEDIA_WRITE_PROTECTED;
+    Status = BeginUse();
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Status = MFT->GetFileAttributeFromFileRecordNumber(TypeVolumeInformation,
                                                        NULL,
@@ -191,5 +199,46 @@ Volume::SetVolumeFlags(_In_ USHORT Set,
     }
 
     delete VolumeFile;
+    if (NT_SUCCESS(Status) && MarkedInUse)
+        FlagsBeforeUse = (USHORT)((FlagsBeforeUse & ~Clear) | Set);
     return Status;
+}
+
+NTSTATUS
+Volume::BeginUse()
+{
+    USHORT Previous;
+    NTSTATUS Status;
+
+    if (!TracksUse || MarkedInUse)
+        return STATUS_SUCCESS;
+    ASSERT(!IsReadOnly);
+
+    Status = MFT->ReplaceVolumeFlags(VOL_DIRTY, VOL_ONLINE_SCAN, &Previous);
+    if (NT_SUCCESS(Status))
+        Status = FlushVolume();
+    if (!NT_SUCCESS(Status))
+        return Status;
+    FlagsBeforeUse = Previous;
+    MarkedInUse = TRUE;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+Volume::SettleUse()
+{
+    USHORT Marked;
+    NTSTATUS Status;
+
+    if (!MarkedInUse)
+        return STATUS_SUCCESS;
+    ASSERT(TracksUse);
+
+    Status = FlushVolume();
+    if (NT_SUCCESS(Status))
+        Status = MFT->ReplaceVolumeFlags(FlagsBeforeUse, (USHORT)~FlagsBeforeUse, &Marked);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    MarkedInUse = FALSE;
+    return FlushVolume();
 }

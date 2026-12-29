@@ -91,6 +91,13 @@ static NTSTATUS NtfsFlushVolume(Volume *V, int Purge)
         V->DeviceRemoved = V->Dismounted = 1;
     return V->StorageDevice == &A ? WriteStatus : STATUS_SUCCESS;
 }
+static NTSTATUS NtfsSettleVolume(Volume *V)
+{
+    if (V->DeviceRemoved)
+        return STATUS_VOLUME_DISMOUNTED;
+    Order = Order * 10 + (V->StorageDevice == &A ? 7 : 8);
+    return STATUS_SUCCESS;
+}
 static NTSTATUS NtfsDiskFlushVolumeKm(Device *D)
 {
     Volume *V = D->DeviceExtension;
@@ -162,7 +169,7 @@ int main(void)
     Starting.Flags = DO_DEVICE_INITIALIZING;
     Removed.DeviceExtension = &Gone;
     Gone.Dismounted = 1;
-    Check(&A, STATUS_SUCCESS, 12);
+    Check(&A, STATUS_SUCCESS, 172);
     EmptyList = 1;
     Check(&Control, STATUS_SUCCESS, 0);
     HOST_CHECK(!GlobalFlushes);
@@ -172,18 +179,18 @@ int main(void)
     HOST_CHECK(GlobalFlushes == 1);
     EnumerationError = GlobalFlushes = 0;
     Grow = 1;
-    Check(&Control, STATUS_SUCCESS, 1234);
+    Check(&Control, STATUS_SUCCESS, 172384);
     DiskStatus = DiskError;
-    Check(&Control, DiskError, 1234);
+    Check(&Control, DiskError, 172384);
     WriteStatus = WriteError;
-    Check(&Control, WriteError, 15234);
+    Check(&Control, WriteError, 152384);
     WriteStatus = DiskStatus = STATUS_SUCCESS;
     First.ShutdownFlushes = -1;
-    Check(&Control, STATUS_SUCCESS, 34);
+    Check(&Control, STATUS_SUCCESS, 384);
     HOST_CHECK(First.ShutdownFlushes == -1 && !Second.ShutdownFlushes && !Gone.ShutdownFlushes);
     First.ShutdownFlushes = 0;
     First.FileWrites = -1;
-    Check(&Control, STATUS_DEVICE_BUSY, 34);
+    Check(&Control, STATUS_DEVICE_BUSY, 384);
     HOST_CHECK(First.FileWrites == -1 && !Second.FileWrites && !Gone.FileWrites);
     FailAllocation = 1;
     GlobalFlushes = 0;
@@ -192,7 +199,7 @@ int main(void)
     FailAllocation = GlobalFlushes = Enumerations = 0;
     First.FileWrites = 0;
     GrowingCalls = 7;
-    Check(&Control, STATUS_SUCCESS, 1234);
+    Check(&Control, STATUS_SUCCESS, 172384);
     HOST_CHECK(Enumerations == 8 && !GlobalFlushes);
     Enumerations = 0;
     GrowingCalls = 9;
@@ -201,29 +208,29 @@ int main(void)
     GrowingCalls = 0;
     Grow = 0;
     WriteStatus = STATUS_VOLUME_DISMOUNTED;
-    Check(&Control, STATUS_VOLUME_DISMOUNTED, 134);
+    Check(&Control, STATUS_VOLUME_DISMOUNTED, 1384);
     HOST_CHECK(!First.FileWrites && !First.ShutdownFlushes);
     WriteStatus = STATUS_SUCCESS;
     RemoveDuring = DuringFlush;
-    Check(&Control, STATUS_VOLUME_DISMOUNTED, 134);
+    Check(&Control, STATUS_VOLUME_DISMOUNTED, 1384);
     HOST_CHECK(!First.FileWrites && !First.ShutdownFlushes);
     First.DeviceRemoved = First.Dismounted = 0;
     WriteStatus = WriteError;
-    Check(&Control, WriteError, 134);
+    Check(&Control, WriteError, 1384);
     First.DeviceRemoved = First.Dismounted = 0;
     RemoveDuring = DuringRetry;
-    Check(&Control, WriteError, 1534);
+    Check(&Control, WriteError, 15384);
     First.DeviceRemoved = First.Dismounted = 0;
     WriteStatus = STATUS_SUCCESS;
     RemoveDuring = DuringMedia;
-    Check(&Control, STATUS_VOLUME_DISMOUNTED, 1234);
+    Check(&Control, STATUS_VOLUME_DISMOUNTED, 172384);
     HOST_CHECK(!First.FileWrites && !First.ShutdownFlushes);
     First.DeviceRemoved = First.Dismounted = 0;
     DiskStatus = DiskError;
-    Check(&Control, DiskError, 1234);
+    Check(&Control, DiskError, 172384);
     DiskStatus = STATUS_SUCCESS;
     RemoveDuring = 0;
-    Check(&Control, STATUS_SUCCESS, 34);
+    Check(&Control, STATUS_SUCCESS, 384);
     First.DeviceRemoved = First.Dismounted = 0;
     static Vpb V = { VPB_MOUNTED | VPB_DIRECT_WRITES_ALLOWED | VPB_PERSISTENT };
     A.Vpb = &V;

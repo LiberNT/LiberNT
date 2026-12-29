@@ -16,6 +16,8 @@ static DEVICE_OBJECT Device, Storage;
 static VPB Vpb;
 static FILE_OBJECT Object, ClosingObject;
 static FileContextBlock File, ClosingFile;
+NTSTATUS NtfsVolumeTrackUse(PNtfsVolume DiskVolume, BOOLEAN Enable) { return STATUS_SUCCESS; }
+
 static BOOLEAN DismountOnRelease, CleanupOnProbe, CancelOnInsert;
 static BOOLEAN ChangeOnJournalLock, ChangeOnMetadata;
 static PFILE_OBJECT NewLockOwner;

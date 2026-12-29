@@ -2399,6 +2399,68 @@ Directory::PushDownResidentRoot(
 }
 
 NTSTATUS
+Directory::EmptyIndex(
+    _In_ PFileRecord DirectoryFile)
+{
+    alignas(IndexEntry) UCHAR EndEntry[FIELD_OFFSET(IndexEntry, IndexStream)] = {};
+    IndexRootEx Prefix = {};
+    PAttribute AllocationAttribute, BitmapAttribute;
+    PUCHAR RootValue = NULL, FreeNodes = NULL;
+    ULONG RootValueLength, BitmapLength = 0, Written;
+    LARGE_INTEGER Start = {};
+    NTSTATUS Status;
+
+    if (DiskVolume->IsReadOnly || !(DirectoryFile->Header->Flags & FR_IS_DIRECTORY))
+        return STATUS_INVALID_PARAMETER;
+
+    AllocationAttribute = DirectoryFile->GetAttribute(TypeIndexAllocation, const_cast<PWSTR>(NtfsI30Name));
+    BitmapAttribute = DirectoryFile->GetAttribute(TypeBitmap, const_cast<PWSTR>(NtfsI30Name));
+    if (!AllocationAttribute != !BitmapAttribute ||
+        (AllocationAttribute &&
+         (!AllocationAttribute->IsNonResident ||
+          GetAttributeDataSize(AllocationAttribute) % BytesPerIndexRecord(DiskVolume) != 0 ||
+          GetAttributeDataSize(BitmapAttribute) > MAXULONG)))
+    {
+        return STATUS_FILE_CORRUPT_ERROR;
+    }
+
+    Prefix.AttributeType = TypeFileName;
+    Prefix.CollationRule = ATTRDEF_COLLATION_FILENAME;
+    Prefix.BytesPerIndexRec = BytesPerIndexRecord(DiskVolume);
+    Prefix.ClusPerIndexRec = IndexRootClustersPerIndexRecord(DiskVolume);
+    reinterpret_cast<PIndexEntry>(EndEntry)->EntryLength = sizeof(EndEntry);
+    reinterpret_cast<PIndexEntry>(EndEntry)->Flags = INDEX_ENTRY_END;
+    Status = BuildRootValueFromList(&Prefix, EndEntry, sizeof(EndEntry), FALSE, &RootValue, &RootValueLength);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (BitmapAttribute)
+    {
+        BitmapLength = (ULONG)GetAttributeDataSize(BitmapAttribute);
+        FreeNodes = new(PagedPool, TAG_BTREE) UCHAR[BitmapLength];
+        if (!FreeNodes)
+        {
+            delete[] RootValue;
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        RtlZeroMemory(FreeNodes, BitmapLength);
+    }
+
+    Status = ReplaceIndexRootValue(DiskVolume, DirectoryFile, NtfsI30Name, RootValue, RootValueLength);
+    if (NT_SUCCESS(Status) && BitmapLength)
+    {
+        Written = BitmapLength;
+        Status = DirectoryFile->WriteFileData(TypeBitmap, const_cast<PWSTR>(NtfsI30Name), FreeNodes, &Written, &Start);
+        if (NT_SUCCESS(Status) && Written != BitmapLength)
+            Status = STATUS_END_OF_FILE;
+    }
+    DiskVolume->ForgetLookupNodes();
+    delete[] FreeNodes;
+    delete[] RootValue;
+    return Status;
+}
+
+NTSTATUS
 Directory::AddIndexEntry(
     _In_ PFileRecord DirectoryFile,
     _In_ PCWSTR IndexName,

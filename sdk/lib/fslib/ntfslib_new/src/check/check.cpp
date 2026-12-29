@@ -45,6 +45,7 @@ struct LostFile
 {
     ULONGLONG Number;
     ULONGLONG Parent;
+    BOOLEAN Taken;
     USHORT NameLength;
     WCHAR Name[NTFS_MAX_FILE_NAME_LENGTH + 1];
 };
@@ -86,6 +87,7 @@ public:
         delete[] NameKeys;
         delete[] ExtensionOwner;
         delete[] AttrListMap;
+        delete[] BrokenMap;
     }
 
     NTSTATUS Run(_In_ BOOLEAN Repair);
@@ -124,6 +126,7 @@ private:
     BOOLEAN NameKeysIncomplete = FALSE;
     PULONG ExtensionOwner = NULL;
     PUCHAR AttrListMap = NULL;
+    PUCHAR BrokenMap = NULL;
     DanglingEntry* Dangling = NULL;
     ULONG DanglingCount = 0;
     ULONG DanglingCapacity = 0;
@@ -183,7 +186,7 @@ private:
             Kind != NtfsCheckNameRelinked && Kind != NtfsCheckCrossLinkResolved &&
             Kind != NtfsCheckLostAndFound && Kind != NtfsCheckFileRecovered &&
             Kind != NtfsCheckAttributeListFixed && Kind != NtfsCheckDataAttributeInserted &&
-            Kind != NtfsCheckLostNameRemoved)
+            Kind != NtfsCheckLostNameRemoved && Kind != NtfsCheckIndexRebuilt)
         {
             Out->Errors++;
         }
@@ -197,6 +200,8 @@ private:
         {
             RecordFaults++;
         }
+        if (Kind == NtfsCheckIndexCorrupt)
+            SetBit(BrokenMap, Arg1);
         if (Report)
             Report(ReportContext, Kind, Arg1, Arg2);
     }
@@ -230,7 +235,8 @@ private:
     NTSTATUS WriteMftBitmap();
     void RepairRecordsPass();
     void RelinkOrphans();
-    void RememberLost(_In_ ULONGLONG Number, _In_ const FileNameEx* Name);
+    void RememberLost(_In_ ULONGLONG Number, _In_ const FileNameEx* Name, _In_ BOOLEAN Taken);
+    BOOLEAN IsSameLostGroup(_In_ ULONG First, _In_ ULONG Second) const;
     void RememberNameKey(_In_ ULONGLONG Owner, _In_ ULONG Hash);
     void SortNameKeys();
     BOOLEAN HasNameKey(_In_ ULONGLONG Owner, _In_ ULONG Hash);
@@ -246,6 +252,9 @@ private:
                             _In_ ULONGLONG Vcn,
                             _In_ BOOLEAN AllowFix);
     void CheckDirectory(_In_ ULONGLONG Directory);
+    void RestoreEntries(_In_ PFileRecord File, _In_ PIndexNodeHeader Node, _In_ ULONG Available);
+    BOOLEAN RebuildIndex(_In_ ULONGLONG Number);
+    void RebuildIndexes();
 };
 
 NTSTATUS
@@ -738,52 +747,75 @@ VolumeCheck::RepairRecordsPass()
 void
 VolumeCheck::RelinkOrphans()
 {
-    PUCHAR Record = new(PagedPool, TAG_NTFS) UCHAR[RecordSize];
-    PFileRecordHeader Header = reinterpret_cast<PFileRecordHeader>(Record);
     WCHAR NameBuffer[256];
-
-    if (!Record)
-        return;
 
     for (ULONG Index = 0; Index < OrphanCount; Index++)
     {
         ULONGLONG Number = Orphans[Index];
-        ULONGLONG DiskOffset;
-        ULONG Offset, Relinked = 0, NameCount = 0, DeadNames = 0, DeadParentCount = 0;
+        PFileRecord Orphan;
+        ULONG Offset = 0, Relinked = 0, NameCount = 0, DeadNames = 0, DeadParentCount = 0;
         ULONGLONG DeadParents[8];
-        PFileNameEx DeadName = NULL;
-        BOOLEAN Failed = FALSE, OtherFailures = FALSE;
+        PFileNameEx DeadName = NULL, TakenNames[8];
+        ULONG TakenCount = 0;
+        BOOLEAN Failed = FALSE, OtherFailures = FALSE, Taken = FALSE, LongTaken = FALSE, Reachable = FALSE, ShortKept = FALSE;
 
-        if (!NT_SUCCESS(V->MFT->GetFileRecordDiskOffset(Number, &DiskOffset)) ||
-            !NT_SUCCESS(V->ReadVolume(DiskOffset, RecordSize, Record)) ||
-            RtlCompareMemory(Header->Header.TypeID, "FILE", 4) != 4 ||
-            !NT_SUCCESS(NtfsApplyFixup(&Header->Header, RecordSize, V->BytesPerSector)) ||
-            Header->ActualSize > RecordSize)
-        {
+        if (!NT_SUCCESS(V->MFT->GetFileRecord((ULONG)Number, &Orphan)))
             continue;
-        }
 
-        for (Offset = Header->AttributeOffset; Offset + FIELD_OFFSET(Attribute, Resident) + 8 <= Header->ActualSize;)
+        for (;;)
         {
-            PAttribute Attr = reinterpret_cast<PAttribute>(Record + Offset);
+            PAttribute Attr;
             PFileNameEx Name;
             ULONGLONG Parent;
-            PFileRecord ParentFile, Found;
+            PFileRecord ParentFile = NULL, Found;
+            BOOLEAN Homeless, NameTaken;
 
-            if (Attr->AttributeType == TypeAttributeEndMarker || Attr->Length == 0 ||
-                Attr->Length > Header->ActualSize - Offset)
+            if (!NT_SUCCESS(V->MFT->EnumerateFileNames(Orphan, &Offset, &Attr, &Name)))
             {
+                Failed = TRUE;
+                OtherFailures = TRUE;
                 break;
             }
-            Offset += Attr->Length;
-            if (Attr->AttributeType != TypeFileName || Attr->IsNonResident)
-                continue;
+            if (!Attr)
+                break;
 
-            Name = reinterpret_cast<PFileNameEx>(reinterpret_cast<PUCHAR>(Attr) + Attr->Resident.DataOffset);
             Parent = Name->ParentFileReference & 0x0000FFFFFFFFFFFFULL;
             NameCount++;
-            if (Parent >= RecordCount || !TestBit(InUseMap, Parent) || !TestBit(DirectoryMap, Parent) ||
-                Sequence[Parent] != (USHORT)(Name->ParentFileReference >> 48))
+            /* A short name goes with the long name it belongs to. */
+            NameTaken = LongTaken && Name->NameType == NAME_TYPE_DOS;
+            Homeless = Parent >= RecordCount || !TestBit(InUseMap, Parent) || !TestBit(DirectoryMap, Parent) ||
+                       Sequence[Parent] != (USHORT)(Name->ParentFileReference >> 48) || NameTaken;
+            if (!Homeless)
+            {
+                if (!NT_SUCCESS(V->MFT->GetFileRecord((ULONG)Parent, &ParentFile)))
+                {
+                    Failed = TRUE;
+                    OtherFailures = TRUE;
+                    continue;
+                }
+
+                RtlCopyMemory(NameBuffer, Name->Name, Name->NameLength * sizeof(WCHAR));
+                NameBuffer[Name->NameLength] = 0;
+                if (NT_SUCCESS(V->MFT->GetFileRecordInDirectory(ParentFile, NameBuffer, &Found)))
+                {
+                    BOOLEAN Same = Found->RecordNumber == (UINT32)Number;
+
+                    delete Found;
+                    delete ParentFile;
+                    if (Same)
+                    {
+                        if (Name->NameType == NAME_TYPE_DOS)
+                            ShortKept = TRUE;
+                        else
+                            Reachable = TRUE;
+                        continue;
+                    }
+                    Homeless = NameTaken = TRUE;
+                    if (Name->NameType == NAME_TYPE_WIN32)
+                        LongTaken = TRUE;
+                }
+            }
+            if (Homeless)
             {
                 ULONG Known;
 
@@ -791,6 +823,17 @@ VolumeCheck::RelinkOrphans()
                                   Name->ParentFileReference == DeadName->ParentFileReference))
                 {
                     DeadName = Name;
+                }
+                DeadNames++;
+                Failed = TRUE;
+                if (NameTaken)
+                {
+                    Taken = TRUE;
+                    if (TakenCount < RTL_NUMBER_OF(TakenNames))
+                        TakenNames[TakenCount++] = Name;
+                    else
+                        OtherFailures = TRUE;
+                    continue;
                 }
                 for (Known = 0; Known < DeadParentCount && DeadParents[Known] != Name->ParentFileReference; Known++)
                 {
@@ -802,31 +845,8 @@ VolumeCheck::RelinkOrphans()
                     else
                         OtherFailures = TRUE;
                 }
-                DeadNames++;
-                Failed = TRUE;
                 continue;
             }
-            if (!NT_SUCCESS(V->MFT->GetFileRecord((ULONG)Parent, &ParentFile)))
-            {
-                Failed = TRUE;
-                OtherFailures = TRUE;
-                continue;
-            }
-
-            RtlCopyMemory(NameBuffer, Name->Name, Name->NameLength * sizeof(WCHAR));
-            NameBuffer[Name->NameLength] = 0;
-            if (NT_SUCCESS(V->MFT->GetFileRecordInDirectory(ParentFile, NameBuffer, &Found)))
-            {
-                BOOLEAN Same = Found->RecordNumber == (UINT32)Number;
-
-                delete Found;
-                if (Same)
-                {
-                    delete ParentFile;
-                    continue;
-                }
-            }
-
             {
                 Directory ParentIndex(V);
 
@@ -835,6 +855,10 @@ VolumeCheck::RelinkOrphans()
                                                               Name)))
                 {
                     Relinked++;
+                    if (Name->NameType == NAME_TYPE_DOS)
+                        ShortKept = TRUE;
+                    else
+                        Reachable = TRUE;
                     Event(NtfsCheckNameRelinked, Number, Parent);
                 }
                 else
@@ -846,7 +870,7 @@ VolumeCheck::RelinkOrphans()
             delete ParentFile;
         }
 
-        if (DeadNames && DeadNames < NameCount && !OtherFailures)
+        if (DeadNames && DeadNames < NameCount && !OtherFailures && Reachable && !(LongTaken && ShortKept))
         {
             ULONG RemovedTotal = 0, Removed;
             PFileRecord File;
@@ -857,6 +881,16 @@ VolumeCheck::RelinkOrphans()
                 {
                     if (NT_SUCCESS(V->MFT->RemoveFileNamesUnderParent(File, DeadParents[Dead], &Removed)))
                         RemovedTotal += Removed;
+                }
+                for (ULONG Dead = 0; Dead < TakenCount; Dead++)
+                {
+                    if (NT_SUCCESS(V->MFT->RemoveFileNamesUnderParent(File,
+                                                                      TakenNames[Dead]->ParentFileReference,
+                                                                      &Removed,
+                                                                      TakenNames[Dead])))
+                    {
+                        RemovedTotal += Removed;
+                    }
                 }
                 delete File;
             }
@@ -875,11 +909,11 @@ VolumeCheck::RelinkOrphans()
         }
         else if (!Relinked && DeadName && DeadNames == NameCount)
         {
-            RememberLost(Number, DeadName);
+            RememberLost(Number, DeadName, Taken);
         }
+        delete Orphan;
     }
 
-    delete[] Record;
     if (OrphanCount)
         V->FlushVolume();
 }
@@ -1075,7 +1109,7 @@ VolumeCheck::CheckAttributeLists()
 }
 
 void
-VolumeCheck::RememberLost(_In_ ULONGLONG Number, _In_ const FileNameEx* Name)
+VolumeCheck::RememberLost(_In_ ULONGLONG Number, _In_ const FileNameEx* Name, _In_ BOOLEAN Taken)
 {
     if (LostCount == LostCapacity)
     {
@@ -1092,10 +1126,19 @@ VolumeCheck::RememberLost(_In_ ULONGLONG Number, _In_ const FileNameEx* Name)
     }
     Lost[LostCount].Number = Number;
     Lost[LostCount].Parent = Name->ParentFileReference;
+    Lost[LostCount].Taken = Taken;
     Lost[LostCount].NameLength = Name->NameLength;
     RtlCopyMemory(Lost[LostCount].Name, Name->Name, Name->NameLength * sizeof(WCHAR));
     Lost[LostCount].Name[Name->NameLength] = 0;
     LostCount++;
+}
+
+/* Files whose name was taken can share that name, so each gets a name of its own. */
+BOOLEAN
+VolumeCheck::IsSameLostGroup(_In_ ULONG First, _In_ ULONG Second) const
+{
+    return First == Second ||
+           (!Lost[First].Taken && !Lost[Second].Taken && Lost[First].Parent == Lost[Second].Parent);
 }
 
 static const UCHAR LostAndFoundSecurity[] =
@@ -1182,14 +1225,14 @@ VolumeCheck::RecoverLostFiles()
         ULONG Members = 0, First;
         PFileRecord Target = NULL;
 
-        for (First = 0; First < LostCount && Lost[First].Parent != Lost[Index].Parent; First++)
+        for (First = 0; First < LostCount && !IsSameLostGroup(First, Index); First++)
         {
         }
         if (First < Index)
             continue;
         for (ULONG Other = Index; Other < LostCount; Other++)
         {
-            if (Lost[Other].Parent == Lost[Index].Parent)
+            if (IsSameLostGroup(Other, Index))
                 Members++;
         }
 
@@ -1214,7 +1257,7 @@ VolumeCheck::RecoverLostFiles()
             PWCHAR NewName = NULL;
             NTSTATUS Status;
 
-            if (Lost[Other].Parent != Lost[Index].Parent)
+            if (!IsSameLostGroup(Other, Index))
                 continue;
             if (Members == 1)
             {
@@ -1573,6 +1616,9 @@ VolumeCheck::RemoveDangling()
         PFileRecord File;
         NTSTATUS Status;
 
+        /* The rebuild leaves such entries out. */
+        if (TestBit(BrokenMap, Entry->Directory))
+            continue;
         if (!NT_SUCCESS(V->MFT->GetFileRecord((ULONG)Entry->Directory, &File)))
             continue;
 
@@ -1592,6 +1638,10 @@ VolumeCheck::RemoveDangling()
             StructuralErrors--;
             Event(NtfsCheckIndexEntryRemoved, Entry->Directory, Entry->Target);
         }
+        else
+        {
+            SetBit(BrokenMap, Entry->Directory);
+        }
     }
     if (DanglingCount)
         V->FlushVolume();
@@ -1607,6 +1657,7 @@ VolumeCheck::CheckDirectory(_In_ ULONGLONG Directory)
     ULONG AllocationLength = 0, BitmapLength = 0;
     PDataRun Runs = NULL;
     ULONG Fixed;
+    ULONGLONG Known = Out->IndexEntries, Reachable;
     BOOLEAN RootInBase;
     NTSTATUS Status;
 
@@ -1707,6 +1758,18 @@ VolumeCheck::CheckDirectory(_In_ ULONGLONG Directory)
         Event(NtfsCheckIndexCorrupt, Directory, 0);
     }
 
+    if (!TestBit(BrokenMap, Directory))
+    {
+        class Directory Index(V);
+
+        Status = Index.VerifyOrder(File, &Reachable);
+        if (Status != STATUS_INSUFFICIENT_RESOURCES &&
+            (!NT_SUCCESS(Status) || Reachable != Out->IndexEntries - Known))
+        {
+            Event(NtfsCheckIndexCorrupt, Directory, 0);
+        }
+    }
+
     if (Runs)
         FreeDataRun(Runs);
     if (RepairIndexes)
@@ -1714,6 +1777,103 @@ VolumeCheck::CheckDirectory(_In_ ULONGLONG Directory)
     delete[] Allocation;
     delete[] Bitmap;
     delete File;
+}
+
+void
+VolumeCheck::RestoreEntries(_In_ PFileRecord File, _In_ PIndexNodeHeader Node, _In_ ULONG Available)
+{
+    ULONG Offset = Node->IndexOffset, End = Node->TotalIndexSize;
+
+    if (Offset < sizeof(IndexNodeHeader) || End > Available || (Offset & 7) != 0)
+        return;
+    while (Offset < End)
+    {
+        PIndexEntry Entry = reinterpret_cast<PIndexEntry>(reinterpret_cast<PUCHAR>(Node) + Offset);
+        PFileNameEx Key = reinterpret_cast<PFileNameEx>(Entry->IndexStream);
+        ULONGLONG Ordinal;
+
+        if (!NtfsIsDirectoryIndexEntryValid(Entry, End - Offset) || (Entry->Flags & INDEX_ENTRY_END))
+            return;
+        Offset += Entry->EntryLength;
+        Ordinal = Entry->Data.Directory.IndexedFile & 0x0000FFFFFFFFFFFFULL;
+        if (Ordinal < RecordCount && TestBit(InUseMap, Ordinal) &&
+            Key->ParentFileReference == MakeFileReference(File) && HasNameKey(Ordinal, HashName(Key)))
+        {
+            Directory Index(V);
+
+            /* An entry that finds its name taken, or no room, leaves its file to RelinkOrphans in the next pass. */
+            (void)Index.AddFileToDirectory(File, Ordinal | ((ULONGLONG)Sequence[Ordinal] << 48), Key);
+        }
+    }
+}
+
+/* The old entries go back before RelinkOrphans adds names: of two files that claim one name, the index knew the current one. */
+BOOLEAN
+VolumeCheck::RebuildIndex(_In_ ULONGLONG Number)
+{
+    PFileRecord File;
+    PAttribute RootAttr, AllocationAttr, BitmapAttr;
+    PUCHAR OldRoot = NULL, Allocation = NULL, Bitmap = NULL;
+    ULONG RootLength = 0, AllocationLength = 0, BitmapLength = 0, BlockSize = BytesPerIndexRecord(V);
+    BOOLEAN Rebuilt = FALSE;
+
+    ASSERT(RepairIndexes);
+    if (!NT_SUCCESS(V->MFT->GetFileRecord((ULONG)Number, &File)))
+        return FALSE;
+
+    RootAttr = File->GetAttribute(TypeIndexRoot, const_cast<PWSTR>(NtfsI30Name));
+    AllocationAttr = File->GetAttribute(TypeIndexAllocation, const_cast<PWSTR>(NtfsI30Name));
+    BitmapAttr = File->GetAttribute(TypeBitmap, const_cast<PWSTR>(NtfsI30Name));
+    if (RootAttr && !RootAttr->IsNonResident &&
+        NT_SUCCESS(File->ReadAttributeAlloc(RootAttr, &OldRoot, &RootLength)) &&
+        (!AllocationAttr || NT_SUCCESS(File->ReadAttributeAlloc(AllocationAttr, &Allocation, &AllocationLength))) &&
+        (!BitmapAttr || NT_SUCCESS(File->ReadAttributeAlloc(BitmapAttr, &Bitmap, &BitmapLength))))
+    {
+        Directory Index(V);
+
+        Rebuilt = NT_SUCCESS(Index.EmptyIndex(File));
+    }
+    if (Rebuilt)
+    {
+        if (RootLength >= sizeof(IndexRootEx))
+        {
+            RestoreEntries(File,
+                           &reinterpret_cast<PIndexRootEx>(OldRoot)->Header,
+                           RootLength - FIELD_OFFSET(IndexRootEx, Header));
+        }
+        for (ULONG Block = 0; Block < AllocationLength / BlockSize && Block / 8 < BitmapLength; Block++)
+        {
+            PIndexBuffer Buffer = reinterpret_cast<PIndexBuffer>(Allocation + Block * BlockSize);
+
+            if (TestBit(Bitmap, Block) &&
+                RtlCompareMemory(Buffer->RecordHeader.TypeID, "INDX", 4) == 4 &&
+                NT_SUCCESS(NtfsApplyFixup(&Buffer->RecordHeader, BlockSize, V->BytesPerSector)))
+            {
+                RestoreEntries(File, &Buffer->IndexHeader, BlockSize - FIELD_OFFSET(IndexBuffer, IndexHeader));
+            }
+        }
+    }
+
+    delete[] OldRoot;
+    delete[] Allocation;
+    delete[] Bitmap;
+    delete File;
+    return Rebuilt;
+}
+
+void
+VolumeCheck::RebuildIndexes()
+{
+    for (ULONGLONG Number = 0; Number < RecordCount; Number++)
+    {
+        if (TestBit(BrokenMap, Number) && RebuildIndex(Number))
+        {
+            Out->RebuiltIndexes++;
+            Event(NtfsCheckIndexRebuilt, Number, 0);
+        }
+    }
+    if (Out->RebuiltIndexes)
+        V->FlushVolume();
 }
 
 NTSTATUS
@@ -1745,7 +1905,9 @@ VolumeCheck::Run(_In_ BOOLEAN Repair)
     Records = new(PagedPool, TAG_NTFS) UCHAR[CHECK_RECORD_CHUNK * RecordSize];
     ExtensionOwner = new(PagedPool, TAG_NTFS) ULONG[(ULONG)RecordCount];
     AttrListMap = AllocateMap(RecordCount);
-    if (!UsedMap || !DirectoryMap || !InUseMap || !Sequence || !Names || !Records || !ExtensionOwner || !AttrListMap)
+    BrokenMap = AllocateMap(RecordCount);
+    if (!UsedMap || !DirectoryMap || !InUseMap || !Sequence || !Names || !Records || !ExtensionOwner || !AttrListMap ||
+        !BrokenMap)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(ExtensionOwner, (ULONG)RecordCount * sizeof(ULONG));
     RtlZeroMemory(Sequence, (ULONG)RecordCount * sizeof(USHORT));
@@ -1802,6 +1964,7 @@ VolumeCheck::Run(_In_ BOOLEAN Repair)
     if (NT_SUCCESS(Status) && RepairIndexes)
     {
         RemoveDangling();
+        RebuildIndexes();
         RelinkOrphans();
         RecoverLostFiles();
     }
@@ -1835,7 +1998,7 @@ NtfsVolumeCheck(
     if (!NT_SUCCESS(Status) || !Repair ||
         !(Result->RemovedIndexEntries || Result->RelinkedNames || Result->FreedRecords ||
           Result->ResolvedCrossLinks || Result->RecoveredFiles || Result->RepairedAttributeLists ||
-          Result->RemovedNames))
+          Result->RemovedNames || Result->RebuiltIndexes))
     {
         return Status;
     }
@@ -1857,6 +2020,7 @@ NtfsVolumeCheck(
         Pass.RecoveredFiles += Result->RecoveredFiles;
         Pass.RepairedAttributeLists += Result->RepairedAttributeLists;
         Pass.RemovedNames += Result->RemovedNames;
+        Pass.RebuiltIndexes += Result->RebuiltIndexes;
         *Result = Pass;
     }
     return Status;

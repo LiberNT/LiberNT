@@ -29,6 +29,7 @@ NtfsUnlockVolumeForPnp(
         IoReleaseVpbSpinLock(OldIrql);
     }
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
+    NtfsUpdateUseTracking(VolCB);
 }
 
 static
@@ -62,6 +63,8 @@ NtfsLockVolumeForPnp(
         return Status;
 
     Status = NtfsFlushVolume(VolCB, TRUE);
+    if (NT_SUCCESS(Status))
+        Status = NtfsUpdateUseTracking(VolCB);
     if (!NT_SUCCESS(Status))
         NtfsUnlockVolumeForPnp(VolumeDeviceObject, VolCB);
     return Status;

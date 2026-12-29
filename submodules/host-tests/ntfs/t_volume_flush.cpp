@@ -36,6 +36,8 @@ static NTSTATUS NtfsDiskFlushMediaKm(PDEVICE_OBJECT Disk)
     return Disk->FlushStatus;
 }
 
+#define STATUS_INVALID_DEVICE_REQUEST ((NTSTATUS)0xC0000010L)
+#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBL)
 #define PAGED_CODE() ((void)0)
 #include "volume_flush.h"
 
@@ -79,6 +81,14 @@ int main()
     CHECK(NtfsFlushVolumeContext(&Disk) == STATUS_SUCCESS);
     CHECK(Disk.Persistent == 2);
     CHECK(Disk.Writes == 2 && Disk.Flushes == 3);
+
+    Disk.Cached = 3;
+    Disk.FlushStatus = STATUS_INVALID_DEVICE_REQUEST;
+    CHECK(NtfsFlushVolumeContext(&Disk) == STATUS_SUCCESS);
+    CHECK(Disk.Volatile == 3 && Disk.Flushes == 4);
+    Disk.FlushStatus = STATUS_NOT_SUPPORTED;
+    CHECK(NtfsFlushVolumeContext(&Disk) == STATUS_SUCCESS);
+    CHECK(Disk.Flushes == 5);
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
 }

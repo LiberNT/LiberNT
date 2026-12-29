@@ -74,6 +74,7 @@ NtfsCheckEventIsRepair(
         case NtfsCheckAttributeListFixed:
         case NtfsCheckDataAttributeInserted:
         case NtfsCheckLostNameRemoved:
+        case NtfsCheckIndexRebuilt:
             return TRUE;
         default:
             return FALSE;
@@ -213,8 +214,11 @@ NtfsCheckReport(
             break;
         case NtfsCheckLostNameRemoved:
             NtfsCheckPrint(Check->Callback,
-                             "Removed %I64u names of file %I64X that belonged to a deleted directory.\n",
+                             "Removed %I64u names of file %I64X that belonged to a deleted directory or another file.\n",
                              Argument2, Argument1);
+            break;
+        case NtfsCheckIndexRebuilt:
+            NtfsCheckPrint(Check->Callback, "Rebuilt index $I30 of file %I64X.\n", Argument1);
             break;
         case NtfsCheckIndexNameMissing:
             NtfsCheckPrint(Check->Callback,
@@ -237,6 +241,9 @@ NtfsCheckControl(
     return NtFsControlFile(Handle, NULL, NULL, NULL, &IoStatusBlock, Code, NULL, 0, Output, OutputLength);
 }
 
+static BOOLEAN NtfsIsSystemVolume(IN HANDLE Volume);
+static BOOLEAN NtfsLockForCheck(IN HANDLE Handle, IN BOOLEAN System);
+
 static
 BOOLEAN
 NtfsNeedsOnlineScanOnly(
@@ -245,7 +252,11 @@ NtfsNeedsOnlineScanOnly(
     PNtfsVolume Volume = NULL;
     ULONG BytesPerSector = 0;
     USHORT Flags = 0;
+    BOOLEAN Locked;
     NTSTATUS Status;
+
+    /* A volume in use is marked dirty on the disk, and the lock puts its own flags back. */
+    Locked = NtfsLockForCheck(Handle, NtfsIsSystemVolume(Handle));
 
     Status = NtfsDiskInitializeUm(Handle, &BytesPerSector);
     if (NT_SUCCESS(Status))
@@ -258,6 +269,8 @@ NtfsNeedsOnlineScanOnly(
         Status = NtfsVolumeQueryFlags(Volume, &Flags);
     if (Volume)
         NtfsVolumeDestroy(Volume);
+    if (Locked)
+        NtfsCheckControl(Handle, FSCTL_UNLOCK_VOLUME, NULL, 0);
     return NT_SUCCESS(Status) && (Flags & VOL_DIRTY) && !NtfsVolumeNeedsStartupRepair(Flags);
 }
 
@@ -351,6 +364,25 @@ NtfsReleaseCurrentDirectory(VOID)
     RtlReleasePebLock();
     if (Handle)
         NtClose(Handle);
+}
+
+static
+BOOLEAN
+NtfsLockForCheck(
+    IN HANDLE Handle,
+    IN BOOLEAN System)
+{
+    NTSTATUS Status;
+
+    if (System && NtCurrentPeb()->ImageSubsystem == IMAGE_SUBSYSTEM_NATIVE)
+    {
+        /* The devices start beside the boot, and each driver they load is an open file on this volume */
+        Status = NtSerializeBoot();
+        if (!NT_SUCCESS(Status))
+            DPRINT1("The device start could not be waited for (Status 0x%08lx)\n", Status);
+        NtfsReleaseCurrentDirectory();
+    }
+    return NT_SUCCESS(NtfsCheckControl(Handle, FSCTL_LOCK_VOLUME, NULL, 0));
 }
 
 /* The caller keeps the volume locked: the mounted file system still holds what the repair replaced. */
@@ -455,16 +487,7 @@ NtfsChkdsk(
     if (FixErrors)
     {
         System = NtfsIsSystemVolume(Handle);
-        if (System && NtCurrentPeb()->ImageSubsystem == IMAGE_SUBSYSTEM_NATIVE)
-        {
-            /* The devices start beside the boot, and each driver they load is an open file on this volume */
-            Status = NtSerializeBoot();
-            if (!NT_SUCCESS(Status))
-                DPRINT1("The device start could not be waited for (Status 0x%08lx)\n", Status);
-            NtfsReleaseCurrentDirectory();
-        }
-        Status = NtfsCheckControl(Handle, FSCTL_LOCK_VOLUME, NULL, 0);
-        Locked = NT_SUCCESS(Status);
+        Locked = NtfsLockForCheck(Handle, System);
         if (!Locked)
             NtfsCheckPrint(Callback, "The volume is in use, so problems will be reported but not fixed.\n");
     }

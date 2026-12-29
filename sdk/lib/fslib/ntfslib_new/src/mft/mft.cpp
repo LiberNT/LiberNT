@@ -300,6 +300,86 @@ MasterFileTable::GetFileRecordDiskOffset(_In_ ULONGLONG RecordNumber,
 }
 
 NTSTATUS
+MasterFileTable::ReplaceVolumeFlags(_In_ USHORT Set,
+                                    _In_ USHORT Clear,
+                                    _Out_ PUSHORT Previous)
+{
+    PUCHAR Record;
+    PFileRecordHeader Header;
+    PVolumeInformationEx Info = NULL;
+    PDataRun MirrorRun;
+    ULONGLONG DiskOffset;
+    ULONG Offset;
+    NTSTATUS Status;
+
+    Status = GetFileRecordDiskOffset(_Volume, &DiskOffset);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Record = new(PagedPool, TAG_MFT) UCHAR[FileRecordSize];
+    if (!Record)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Header = reinterpret_cast<PFileRecordHeader>(Record);
+
+    Status = DiskVolume->ReadVolume(DiskOffset, FileRecordSize, Record);
+    if (NT_SUCCESS(Status) && RtlCompareMemory(Header->Header.TypeID, "FILE", 4) != 4)
+        Status = STATUS_FILE_CORRUPT_ERROR;
+    if (NT_SUCCESS(Status))
+        Status = NtfsApplyFixup(&Header->Header, FileRecordSize, DiskVolume->BytesPerSector);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+
+    for (Offset = Header->AttributeOffset;
+         Offset <= FileRecordSize - FIELD_OFFSET(Attribute, Resident) - sizeof(((PAttribute)0)->Resident);)
+    {
+        PAttribute Attr = reinterpret_cast<PAttribute>(Record + Offset);
+
+        if (Attr->AttributeType == TypeAttributeEndMarker || Attr->Length == 0 ||
+            Attr->Length > FileRecordSize - Offset)
+        {
+            break;
+        }
+        if (Attr->AttributeType == TypeVolumeInformation)
+        {
+            if (!Attr->IsNonResident &&
+                Attr->Resident.DataLength >= FIELD_OFFSET(VolumeInformationEx, Reserved2) &&
+                Attr->Resident.DataOffset <= Attr->Length &&
+                Attr->Resident.DataLength <= Attr->Length - Attr->Resident.DataOffset)
+            {
+                Info = reinterpret_cast<PVolumeInformationEx>(GetResidentDataPointer(Attr));
+            }
+            break;
+        }
+        Offset += Attr->Length;
+    }
+    if (!Info)
+    {
+        Status = STATUS_FILE_CORRUPT_ERROR;
+        goto Done;
+    }
+
+    *Previous = Info->Flags;
+    Info->Flags = (USHORT)((Info->Flags & ~Clear) | Set);
+    if (Info->Flags == *Previous)
+        goto Done;
+    Status = NtfsCommitFixup(&Header->Header, FileRecordSize, DiskVolume->BytesPerSector);
+    if (NT_SUCCESS(Status))
+        Status = NtfsWriteVolumeContext(DiskVolume->IoContext, DiskVolume->BytesPerSector, DiskOffset, FileRecordSize, Record);
+    if (NT_SUCCESS(Status) && MFTMirrFile)
+    {
+        MirrorRun = MFTMirrFile->GetCachedDataRuns(MFTMirrDataAttr);
+        if (MirrorRun && !MirrorRun->IsSparse && GetRunSize(MirrorRun) >= FileRecordOffset(_Volume + 1))
+        {
+            Status = NtfsWriteVolumeContext(DiskVolume->IoContext, DiskVolume->BytesPerSector,
+                                            GetOffset(MirrorRun->LCN) + FileRecordOffset(_Volume), FileRecordSize, Record);
+        }
+    }
+
+Done:
+    delete[] Record;
+    return Status;
+}
+
+NTSTATUS
 MasterFileTable::WriteFileRecordToMFT(_In_ PFileRecord File)
 {
     PUCHAR CommittedImage = NULL;
@@ -318,6 +398,24 @@ MasterFileTable::WriteFileRecordToMFT(_In_ PFileRecord File)
     Status = File->CheckDurableState();
     if (!NT_SUCCESS(Status))
         return Status;
+
+    /* This record carries the mark, and the copy to be written can be older than the mark. */
+    if (File->RecordNumber == _Volume && DiskVolume->TracksUse)
+    {
+        PAttribute InfoAttr;
+
+        Status = DiskVolume->BeginUse();
+        if (!NT_SUCCESS(Status))
+            return Status;
+        InfoAttr = File->GetAttribute(TypeVolumeInformation, NULL);
+        if (!InfoAttr || InfoAttr->IsNonResident ||
+            InfoAttr->Resident.DataLength < FIELD_OFFSET(VolumeInformationEx, Reserved2))
+        {
+            return STATUS_FILE_CORRUPT_ERROR;
+        }
+        PVolumeInformationEx Info = reinterpret_cast<PVolumeInformationEx>(GetResidentDataPointer(InfoAttr));
+        Info->Flags = (USHORT)((Info->Flags & ~VOL_ONLINE_SCAN) | VOL_DIRTY);
+    }
 
     /* A record is rewritten for every change it holds, an index entry as
      * much as a descriptor, so drop the cached descriptor only when the

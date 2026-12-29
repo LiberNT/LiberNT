@@ -1955,6 +1955,8 @@ NtfsDismountVolume(
         Status = ReadBooleanAcquire(&VolCB->DeviceRemoved)
                      ? STATUS_VOLUME_DISMOUNTED
                      : NtfsDiskFlushVolumeKm(VolCB->StorageDevice);
+        if (NT_SUCCESS(Status))
+            Status = NtfsSettleVolume(VolCB);
         if (!NT_SUCCESS(Status))
             ExReInitializeRundownProtection(&VolCB->PagingWrites);
     }
@@ -1983,6 +1985,7 @@ NtfsDismountVolume(
 
     if (NT_SUCCESS(Status))
     {
+        NtfsUpdateUseTracking(VolCB);
         NtfsUsnDismountVolume(VolCB);
         if (NewVpb)
         {

@@ -966,6 +966,14 @@ NtfsFileRecordSnapshotRuns(_In_ NtfsFileRecord *Record, _In_ PAttribute Attribut
     return reinterpret_cast<PFileRecord>(Record)->FindNonResidentData(Attribute);
 }
 
+/* The driver writes a snapshot without the metadata lock, which Volume::WriteVolume needs for its own routine. */
+static NTSTATUS
+WriteSnapshotData(_In_opt_ void *Context, _In_ ULONG BytesPerSector, _In_ ULONGLONG Offset, _In_ ULONG Length,
+                  _Inout_ PUCHAR Buffer)
+{
+    return NtfsWriteVolumeContext(Context, BytesPerSector, Offset, Length, Buffer);
+}
+
 NTSTATUS
 NtfsWriteAndFreeRunSnapshot(_In_ NtfsVolume *Volume, _In_ PDataRun Runs, _In_ ULONGLONG Valid,
                             _In_ ULONGLONG Offset, _In_reads_bytes_(Length) PUCHAR Data, _In_ ULONG Length,
@@ -975,9 +983,9 @@ NtfsWriteAndFreeRunSnapshot(_In_ NtfsVolume *Volume, _In_ PDataRun Runs, _In_ UL
     ASSERT(Runs != NULL);
     ASSERT(Valid <= Offset);
     ASSERT(Length != 0);
-    NTSTATUS Status = ZeroRunBytes(DiskVolume, Runs, Valid, Offset - Valid);
+    NTSTATUS Status = ZeroRunBytes(DiskVolume, Runs, Valid, Offset - Valid, WriteSnapshotData);
     if (NT_SUCCESS(Status))
-        Status = WriteRunBytes(DiskVolume, Runs, Offset, Data, Length, Write ? Write : NtfsWriteVolumeContext);
+        Status = WriteRunBytes(DiskVolume, Runs, Offset, Data, Length, Write ? Write : WriteSnapshotData);
     FreeDataRun(Runs);
     return Status;
 }
