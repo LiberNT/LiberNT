@@ -1,0 +1,95 @@
+/*
+ * PROJECT:     LiberNT SDK
+ * LICENSE:     GPL-3.0 (https://spdx.org/licenses/GPL-3.0)
+ * PURPOSE:     LoongArch64 register and unwind records
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#define CONTEXT_LOONGARCH64         0x00800000
+#define CONTEXT_CONTROL             (CONTEXT_LOONGARCH64 | 1)
+#define CONTEXT_INTEGER             (CONTEXT_LOONGARCH64 | 2)
+#define CONTEXT_FLOATING_POINT      (CONTEXT_LOONGARCH64 | 4)
+#define CONTEXT_DEBUG_REGISTERS     (CONTEXT_LOONGARCH64 | 8)
+#define CONTEXT_FULL                (CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_FLOATING_POINT)
+#define CONTEXT_ALL                 (CONTEXT_FULL | CONTEXT_DEBUG_REGISTERS)
+#define CONTEXT_LSX                 0x10
+#define CONTEXT_LASX                0x20
+#define CONTEXT_EXCEPTION_ACTIVE    0x8000000
+#define CONTEXT_SERVICE_ACTIVE      0x10000000
+#define CONTEXT_UNWOUND_TO_CALL     0x20000000
+#define CONTEXT_EXCEPTION_REQUEST   0x40000000
+#define CONTEXT_EXCEPTION_REPORTING 0x80000000
+
+#define EXCEPTION_READ_FAULT        0
+#define EXCEPTION_WRITE_FAULT       1
+#define EXCEPTION_EXECUTE_FAULT     8
+
+typedef struct DECLSPEC_ALIGN(16) _CONTEXT
+{
+    ULONG ContextFlags;
+    ULONG64 R0, Ra, Tp, Sp;
+    ULONG64 A0, A1, A2, A3, A4, A5, A6, A7;
+    ULONG64 T0, T1, T2, T3, T4, T5, T6, T7, T8;
+    ULONG64 X0, Fp;
+    ULONG64 S0, S1, S2, S3, S4, S5, S6, S7, S8;
+    ULONG64 Pc;
+    ULONG64 F[32 * 4];
+    ULONG64 Fcc;
+    ULONG Fcsr;
+} CONTEXT, *PCONTEXT, *LPCONTEXT;
+
+typedef struct _KNONVOLATILE_CONTEXT_POINTERS
+{
+    PULONG64 S0, S1, S2, S3, S4, S5, S6, S7, S8;
+    PULONG64 Fp, Ra;
+    PULONG64 F24, F25, F26, F27, F28, F29, F30, F31;
+} KNONVOLATILE_CONTEXT_POINTERS, *PKNONVOLATILE_CONTEXT_POINTERS;
+
+typedef struct _RUNTIME_FUNCTION
+{
+    ULONG BeginAddress;
+    ULONG UnwindData;
+} RUNTIME_FUNCTION, *PRUNTIME_FUNCTION;
+
+typedef struct _UNWIND_HISTORY_TABLE *PUNWIND_HISTORY_TABLE;
+
+typedef struct _DISPATCHER_CONTEXT
+{
+    ULONG64 ControlPc;
+    ULONG64 ImageBase;
+    PRUNTIME_FUNCTION FunctionEntry;
+    ULONG64 EstablisherFrame;
+    ULONG64 TargetPc;
+    PCONTEXT ContextRecord;
+    PEXCEPTION_ROUTINE LanguageHandler;
+    PVOID HandlerData;
+    PUNWIND_HISTORY_TABLE HistoryTable;
+    ULONG ScopeIndex;
+    ULONG Reserved;
+} DISPATCHER_CONTEXT, *PDISPATCHER_CONTEXT;
+
+typedef struct _SCOPE_TABLE_LOONGARCH64
+{
+    ULONG Count;
+    struct
+    {
+        ULONG BeginAddress;
+        ULONG EndAddress;
+        ULONG HandlerAddress;
+        ULONG JumpTarget;
+    } ScopeRecord[1];
+} SCOPE_TABLE_LOONGARCH64, *PSCOPE_TABLE_LOONGARCH64;
+
+typedef SCOPE_TABLE_LOONGARCH64 SCOPE_TABLE, *PSCOPE_TABLE;
+
+struct _EXCEPTION_POINTERS;
+
+typedef LONG
+(*PEXCEPTION_FILTER)(
+    struct _EXCEPTION_POINTERS *ExceptionPointers,
+    PVOID EstablisherFrame);
+
+typedef VOID
+(*PTERMINATION_HANDLER)(
+    BOOLEAN AbnormalTermination,
+    PVOID EstablisherFrame);

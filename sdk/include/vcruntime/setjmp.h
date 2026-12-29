@@ -179,6 +179,22 @@ typedef struct __JUMP_BUFFER {
     double D[8];
   } _JUMP_BUFFER;
 
+#elif defined(_M_LOONGARCH64)
+
+#define _JBLEN 24
+#define _JBTYPE unsigned __int64
+
+typedef struct __JUMP_BUFFER {
+    unsigned __int64 Frame;
+    unsigned __int64 Ra;
+    unsigned __int64 Sp;
+    unsigned __int64 Fp;
+    unsigned __int64 S[9];
+    unsigned __int64 Fcsr;
+    double F[8];
+    unsigned __int64 Reserved[2];
+} _JUMP_BUFFER;
+
 #elif defined(_M_RISCV64)
 
 /* ReactOS RV64 integer-call ABI: sp and s0-s11 are nonvolatile.

@@ -47,6 +47,13 @@ if(USE_DUMMY_PSEH)
     add_definitions(-D_USE_DUMMY_PSEH=1)
 endif()
 
+if(ARCH STREQUAL "loongarch64")
+    add_compile_options("--target=loongarch64-pc-windows-msvc")
+    add_definitions(-D_CRT_NONSTDC_NO_DEPRECATE -D_CRT_NONSTDC_NO_WARNINGS)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fno-threadsafe-statics>")
+    add_link_options("-Wl,-Xlink=-nodefaultlib")
+endif()
+
 # Clang implements native SEH for these targets.
 if(NOT ARCH STREQUAL "i386")
     set(CLANG_NATIVE_SEH TRUE)
@@ -128,6 +135,9 @@ endif()
 
 # Warnings, errors
 add_compile_options(-Werror -Wall -Wpointer-arith "-Wno-error=#pragma-messages")
+if(ARCH STREQUAL "loongarch64")
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-ignored-pragma-intrinsic;-Wno-ignored-pragmas;-Wno-unknown-pragmas;-Wno-microsoft-enum-forward-reference;-Wno-deprecated-non-prototype;-Wno-inconsistent-dllimport>")
+endif()
 
 add_compile_options(-Wunused-comparison -Wunused-result)
 
@@ -229,6 +239,8 @@ elseif(ARCH STREQUAL "arm64")
     endif()
 elseif(ARCH STREQUAL "riscv64")
     set(LLVM_DLLTOOL_MACHINE riscv64)
+elseif(ARCH STREQUAL "loongarch64")
+    set(LLVM_DLLTOOL_MACHINE loongarch64)
 elseif(ARCH STREQUAL "ppc")
     set(LLVM_DLLTOOL_MACHINE ppc)
 endif()
@@ -729,6 +741,8 @@ elseif(ARCH STREQUAL "riscv64")
     set(_clang_builtins_name libclang_rt.builtins-riscv64.a)
 elseif(ARCH STREQUAL "ppc")
     set(_clang_builtins_name libclang_rt.builtins-powerpcle.a)
+elseif(ARCH STREQUAL "loongarch64")
+    set(_clang_builtins_name libclang_rt.builtins-loongarch64.a)
 else()
     message(FATAL_ERROR "Unsupported ARCH for the LLVM runtimes: ${ARCH}")
 endif()
@@ -747,14 +761,20 @@ if(NOT EXISTS "${_clang_rt_builtins}" OR NOT EXISTS "${_llvm_libcxx}" OR
 endif()
 
 add_library(libgcc INTERFACE)
-target_link_libraries(libgcc INTERFACE ${_clang_rt_builtins} libkernel32)
+if(EXISTS "${_clang_rt_builtins}" OR NOT ARCH STREQUAL "loongarch64")
+    target_link_libraries(libgcc INTERFACE ${_clang_rt_builtins} libkernel32)
+else()
+    target_link_libraries(libgcc INTERFACE libkernel32)
+endif()
 if(ARCH STREQUAL "arm64" AND NOT ARM64EC_RUNTIME)
     link_libraries("$<TARGET_PROPERTY:REACTOS_LSE_ATOMICS>")
 endif()
 if(ARCH MATCHES "^(i386|arm|arm64)$")
     link_libraries("$<TARGET_PROPERTY:REACTOS_STACK_PROBE>")
 endif()
-link_libraries(${_clang_rt_builtins})
+if(EXISTS "${_clang_rt_builtins}" OR NOT ARCH STREQUAL "loongarch64")
+    link_libraries(${_clang_rt_builtins})
+endif()
 add_link_options(-Wl,--allow-multiple-definition)
 add_compile_options(
     "$<$<COMPILE_LANGUAGE:CXX>:-D__LARGE_MBSTATE_T>"
@@ -763,6 +783,15 @@ add_compile_options(
 
 add_library(libwinpthread INTERFACE)
 
+if(ARCH STREQUAL "loongarch64" AND NOT EXISTS "${_llvm_libcxx}")
+    # TODO: build the LLVM C++ runtimes for LoongArch64
+    add_library(libunwind INTERFACE)
+    add_library(libsupc++ INTERFACE)
+    add_library(libstdc++ INTERFACE)
+    target_include_directories(libstdc++ INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:${REACTOS_SOURCE_DIR}/sdk/include/c++>")
+    target_link_libraries(libstdc++ INTERFACE cpprt)
+    add_library(cppstl ALIAS libstdc++)
+else()
 add_library(libunwind STATIC IMPORTED GLOBAL)
 set_target_properties(libunwind PROPERTIES IMPORTED_LOCATION ${_llvm_libunwind})
 target_link_libraries(libunwind INTERFACE libkernel32 libntdll)
@@ -788,6 +817,7 @@ set(CMAKE_CXX_COMPILE_OBJECT "<CMAKE_CXX_COMPILER> <DEFINES>${_reactos_cppstl_pr
 
 # Create our alias libraries
 add_library(cppstl ALIAS libstdc++)
+endif()
 
 else() # NOT _REACTOS_CLANG_BUILD_CONFIG
 

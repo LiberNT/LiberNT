@@ -763,6 +763,12 @@ int main(int argc,char *argv[])
     set_everything(TRUE);
   }
 
+  if (target.cpu == CPU_LOONGARCH64)
+  {
+      if (pointer_size != 8)
+          error( "LoongArch64 requires 64-bit pointers\n" );
+  }
+
   if (do_header + do_typelib + do_proxies + do_client +
       do_server + do_regscript + do_idfile + do_dlldata + do_metadata == 1 && output_name)
   {

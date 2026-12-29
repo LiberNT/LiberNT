@@ -704,6 +704,7 @@ typedef struct _CFG_CALL_TARGET_INFO {
 #define IMAGE_FILE_MACHINE_EBC        0xebc
 #define IMAGE_FILE_MACHINE_I386       0x14c
 #define IMAGE_FILE_MACHINE_IA64       0x200
+#define IMAGE_FILE_MACHINE_LOONGARCH64 0x6264
 #define IMAGE_FILE_MACHINE_M32R       0x9041
 #define IMAGE_FILE_MACHINE_MIPS16     0x266
 #define IMAGE_FILE_MACHINE_MIPSFPU    0x366
@@ -2636,6 +2637,8 @@ typedef struct _DISPATCHER_CONTEXT {
     BOOLEAN ControlPcIsUnwound;
     PBYTE  NonVolatileRegisters;
 } DISPATCHER_CONTEXT, *PDISPATCHER_CONTEXT;
+#elif defined(_M_LOONGARCH64)
+$include(loongarch64/ketypes.h)
 #elif defined(_M_RISCV64)
 $include(riscv64/ketypes.h)
 #else
@@ -5694,6 +5697,16 @@ FORCEINLINE PVOID GetCurrentFiber(VOID)
     /* NT_TIB.FiberData, which is an anonymous union member. */
     return *(PVOID *)((PUCHAR)NtCurrentTeb() + 0x10);
 }
+#elif defined(_M_LOONGARCH64)
+struct _TEB *NtCurrentTeb(VOID);
+FORCEINLINE PVOID GetCurrentFiber(VOID)
+{
+#ifdef NONAMELESSUNION
+    return ((PNT_TIB)NtCurrentTeb())->DUMMYUNIONNAME.FiberData;
+#else
+    return ((PNT_TIB)NtCurrentTeb())->FiberData;
+#endif
+}
 #elif defined(_M_RISCV64)
 /* ReactOS-private NT TEB register; not ELF thread-pointer-relative TLS. */
 FORCEINLINE struct _TEB * NtCurrentTeb(VOID)
@@ -5739,6 +5752,8 @@ DbgRaiseAssertionFailure(VOID)
 #define YieldProcessor __yield
 #elif _VCRT_ARM64_INTRINSICS
 #define YieldProcessor __yield
+#elif defined(_M_LOONGARCH64)
+$include(loongarch64/ke.h)
 #elif defined(_M_RISCV64)
 #ifndef _RISCV64_YIELD_PROCESSOR_DEFINED
 #define _RISCV64_YIELD_PROCESSOR_DEFINED

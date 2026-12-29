@@ -7,7 +7,9 @@
 #include "vcruntime.h"
 #include "intrin_target.h"
 #include "intrin0.inl.h"
+#if !defined(__STDC_HOSTED__) || __STDC_HOSTED__
 #include "setjmp.h"
+#endif
 #include <stddef.h>
 
 #if _VCRT_X86_INTRINSICS
@@ -761,7 +763,7 @@ __m64 _mm_sub_si64(__m64, __m64);
 
 #endif /* _VCRT_I386_INTRINSICS */
 
-#if _VCRT_ARM64_CODEGEN
+#if _VCRT_ARM64_CODEGEN || defined(_M_LOONGARCH64)
 
 unsigned char _BitScanForward64(unsigned long * _Index, unsigned __int64 _Mask);
 unsigned char _BitScanReverse64(unsigned long * _Index, unsigned __int64 _Mask);
@@ -770,6 +772,11 @@ unsigned __int64 __umulh(unsigned __int64, unsigned __int64);
 long _InterlockedAdd(_Interlocked_operand_ long volatile * _Addend, long _Value);
 __int64 _InterlockedAdd64(_Interlocked_operand_ __int64 volatile * _Addend, __int64 _Value);
 __int64 _InterlockedAdd64_nf(_Interlocked_operand_ __int64 volatile * _Addend, __int64 _Value);
+unsigned char _interlockedbittestandreset64(__int64 volatile *, __int64);
+unsigned char _interlockedbittestandset64(__int64 volatile *, __int64);
+#endif
+
+#if _VCRT_ARM64_CODEGEN
 unsigned char _InterlockedCompareExchange128(_Interlocked_operand_ __int64 volatile * _Destination, __int64 _ExchangeHigh, __int64 _ExchangeLow, __int64 * _ComparandResult);
 unsigned char _InterlockedCompareExchange128_acq(_Interlocked_operand_ __int64 volatile * _Destination, __int64 _ExchangeHigh, __int64 _ExchangeLow, __int64 * _ComparandResult);
 unsigned char _InterlockedCompareExchange128_nf(_Interlocked_operand_ __int64 volatile * _Destination, __int64 _ExchangeHigh, __int64 _ExchangeLow, __int64 * _ComparandResult);
@@ -793,8 +800,6 @@ void __writex18byte(unsigned long, unsigned char);
 void __writex18word(unsigned long, unsigned short);
 void __writex18dword(unsigned long, unsigned long);
 void __writex18qword(unsigned long, unsigned __int64);
-unsigned char _interlockedbittestandreset64(__int64 volatile *, __int64);
-unsigned char _interlockedbittestandset64(__int64 volatile *, __int64);
 
 #endif /* _VCRT_ARM64_CODEGEN */
 

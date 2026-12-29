@@ -686,6 +686,10 @@ function(set_module_type MODULE TYPE)
         target_compile_definitions(${MODULE} PRIVATE UNICODE _UNICODE)
     endif()
 
+    if(ARCH STREQUAL "loongarch64" AND TYPE MATCHES "^(win32cui|win32gui|win32dll|win32ocx|cpl)$" AND NOT MODULE MATCHES "^ntdll")
+        cmake_language(EVAL CODE "cmake_language(DEFER CALL target_link_libraries [[${MODULE}]] libntdll)")
+    endif()
+
     if(TYPE IN_LIST KERNEL_MODULE_TYPES)
         if(ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN)
             if(NOT TARGET kernel-sanitized-drivers)

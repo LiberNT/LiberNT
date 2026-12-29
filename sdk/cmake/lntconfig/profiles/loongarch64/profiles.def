@@ -1,0 +1,14 @@
+# PROJECT:     LiberNT build configuration
+# LICENSE:     GPL-3.0 (https://spdx.org/licenses/GPL-3.0)
+# PURPOSE:     Generic LoongArch64 UEFI profile
+# COPYRIGHT:   Copyright 2026 LiberNT
+
+config PROFILE_LOONGARCH64
+    prompt "Target profile"
+    type choice
+    var LNTCONFIG_PROFILE
+    value generic "Generic LoongArch64 UEFI"
+    default generic
+    depends ARCH=loongarch64
+    help
+      Build the UEFI boot manager and loader with LiberNT Clang.

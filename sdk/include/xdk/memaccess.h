@@ -22,7 +22,7 @@ $endif()
 #define PF_TEMPORAL_LEVEL_3         2
 #define PF_NON_TEMPORAL_LEVEL_ALL   3
 #define ReadForWriteAccess(p)                (*(p))
-#elif defined(_M_RISCV64)
+#elif defined(_M_RISCV64) || defined(_M_LOONGARCH64)
 #define PreFetchCacheLine(l,a)               __builtin_prefetch((const void *) (a))
 #define PrefetchForWrite(p)                  __builtin_prefetch((const void *) (p), 1)
 #define PF_TEMPORAL_LEVEL_1         0
@@ -67,6 +67,12 @@ MemoryBarrier (
 # define _ReleaseBarrier()                    __asm__ __volatile__("fence rw, w" ::: "memory")
 # define _DataSynchronizationBarrier()        MemoryBarrier()
 # define _InstructionSynchronizationBarrier() __asm__ __volatile__("fence.i" ::: "memory")
+#elif defined(_M_LOONGARCH64)
+# define MemoryBarrier()                      __asm__ __volatile__("dbar 0" ::: "memory")
+# define _AcquireBarrier()                    __atomic_thread_fence(__ATOMIC_ACQUIRE)
+# define _ReleaseBarrier()                    __atomic_thread_fence(__ATOMIC_RELEASE)
+# define _DataSynchronizationBarrier()        MemoryBarrier()
+# define _InstructionSynchronizationBarrier() __asm__ __volatile__("ibar 0" ::: "memory")
 #elif defined(_M_PPC)
 /* lwsync orders everything except store-load; it executes as sync on cores
  * that predate it. */

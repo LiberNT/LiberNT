@@ -480,6 +480,36 @@ Zw\Name:
     .set SyscallId, SyscallId + 1
     .endm
 
+#elif defined(_M_LOONGARCH64)
+
+#define SYSCALLS_GNU_AS_STUBS
+
+    .set SyscallId, 0
+
+    .macro STUB_K Name, ArgCount
+    .p2align 2
+    .globl Zw\Name
+Zw\Name:
+    syscall SyscallId
+    jr $ra
+    .set SyscallId, SyscallId + 1
+    .endm
+
+    .macro STUB_U Name, ArgCount
+    .p2align 2
+    .globl Nt\Name
+    .globl Zw\Name
+Nt\Name:
+Zw\Name:
+    syscall SyscallId
+    jr $ra
+    .set SyscallId, SyscallId + 1
+    .endm
+
+    .macro STUB_WRAP Name, ArgCount
+    STUB_U \Name, \ArgCount
+    .endm
+
 #elif defined(_M_PPC)
 
 #include <asm/ksppc.h>

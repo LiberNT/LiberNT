@@ -61,6 +61,7 @@ enum _ARCH
     ARCH_ARM64,
     ARCH_ARM64EC,
     ARCH_RISCV64,
+    ARCH_LOONGARCH64,
     ARCH_PPC
 };
 
@@ -1889,7 +1890,7 @@ void usage(void)
            "  --thunk-imports         with --implib, list only the aliases -thunk exports of other DLLs import\n"
            "  --forward-resolution    with --implib, list only the private and data exports, as code\n"
            "  --no-private-warnings   suppress warnings about symbols that should be -private\n"
-           "  -a=<arch>               set architecture to <arch> (i386, x86_64, arm, arm64, arm64ec, riscv64)\n"
+           "  -a=<arch>               set architecture to <arch> (i386, x86_64, arm, arm64, arm64ec, riscv64, loongarch64)\n"
            "  --with-tracing          generate wine-like \"+relay\" trace trampolines (needs -s)\n");
 }
 
@@ -1998,11 +1999,12 @@ int main(int argc, char *argv[])
     else if (strcasecmp(pszArchString, "arm64") == 0) giArch = ARCH_ARM64;
     else if (strcasecmp(pszArchString, "arm64ec") == 0) giArch = ARCH_ARM64EC;
     else if (strcasecmp(pszArchString, "riscv64") == 0) giArch = ARCH_RISCV64;
+    else if (strcasecmp(pszArchString, "loongarch64") == 0) giArch = ARCH_LOONGARCH64;
     else if (strcasecmp(pszArchString, "ppc") == 0) giArch = ARCH_PPC;
 
     if ((giArch == ARCH_AMD64) || (giArch == ARCH_IA64) ||
         (giArch == ARCH_ARM64) || (giArch == ARCH_ARM64EC) ||
-        (giArch == ARCH_RISCV64))
+        (giArch == ARCH_RISCV64) || (giArch == ARCH_LOONGARCH64))
     {
         pszArchString2 = "win64";
     }
