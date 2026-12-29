@@ -18,4 +18,4 @@ The first `capture.exe` owns a hidden window. Later starts hand their command li
 
 - A recording is an ordinary MP4 file. A `uuid` box at its end holds the pointer and the separate sound sources, so that they stay editable. Other players skip it.
 - An edit never changes the recording. It is kept in an `.edit` file under `%LOCALAPPDATA%\LiberNT\Capture`, and Export writes a new file.
-- A film is at least 64 pixels wide and high, because the Windows 11 H.264 encoder refuses smaller ones. A smaller region is padded with black.
+- A film is at least 64 pixels wide and high, because the Windows 11 H.264 encoder refuses very small ones. A smaller region is padded with black.
