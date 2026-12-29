@@ -4376,6 +4376,7 @@ HRESULT WINAPI SHGetNameFromIDList(PCIDLIST_ABSOLUTE pidl, SIGDN sigdnName, PWST
             else
             {
                 CoTaskMemFree(*ppszName);
+                *ppszName = NULL;
                 ret = E_INVALIDARG;
             }
             break;
