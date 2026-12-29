@@ -246,6 +246,7 @@ target_link_options(acpi_regions PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.cmos_region COMMAND acpi_regions)
 
 host_c_test(NAME acpi.dispatch_tables SOURCE t_dispatch_tables.c COMPONENT ntoskrnl)
+host_c_test(NAME acpi.tpm2_power SOURCE t_register_pages.c DEFINES TEST_TPM2_POWER)
 host_c_test(NAME acpi.register_pages SOURCE t_register_pages.c COMPONENT ntoskrnl)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/memio.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/cmresource.c
     FUNCTIONS RtlCmDecodeMemIoResource RtlCmEncodeMemIoResource RtlpMemIoLargeShift RtlIoDecodeMemIoResource RtlIoEncodeMemIoResource)
