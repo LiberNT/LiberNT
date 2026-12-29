@@ -12,6 +12,7 @@
 #include <objbase.h>
 #include <oleauto.h>
 #include <ocidl.h>
+#include <propvarutil.h>
 #include <string.h>
 #include <wchar.h>
 #include <pseh/pseh2.h>
@@ -19,6 +20,8 @@
 typedef HRESULT (WINAPI *FN_PSPropertyBag_WriteDWORD)(IPropertyBag *, LPCWSTR, DWORD);
 
 static FN_PSPropertyBag_WriteDWORD pPSPropertyBag_WriteDWORD;
+
+static const GUID TestGuid = { 0x00112233, 0x4455, 0x6677, { 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff } };
 
 typedef struct _TESTBAG
 {
@@ -298,6 +301,47 @@ Test_WithoutCom(void)
     ok(bag.vtLast == VT_UI4, "expected VT_UI4, got %u\n", bag.vtLast);
 }
 
+static void
+Test_VariantToGUID(void)
+{
+    VARIANT var;
+    GUID guid;
+    HRESULT hr;
+    UINT i;
+
+    V_VT(&var) = VT_BSTR;
+    V_BSTR(&var) = SysAllocString(L"{00112233-4455-6677-8899-AABBCCDDEEFF} 7");
+    memset(&guid, 0, sizeof(guid));
+    hr = VariantToGUID(&var, &guid);
+    ok(hr == S_OK && IsEqualGUID(&guid, &TestGuid), "text after the GUID: 0x%08lx\n", hr);
+    VariantClear(&var);
+    V_VT(&var) = VT_BSTR;
+    V_BSTR(&var) = SysAllocString(L"{00112233-4455-6677-8899-AABBCCDDEEFF");
+    hr = VariantToGUID(&var, &guid);
+    ok(hr == E_FAIL, "no closing brace: 0x%08lx\n", hr);
+    VariantClear(&var);
+
+    for (i = sizeof(GUID) - 1; i <= sizeof(GUID) + 1; i++)
+    {
+        V_VT(&var) = VT_ARRAY | VT_UI1;
+        V_ARRAY(&var) = SafeArrayCreateVector(VT_UI1, 0, i);
+        memcpy(V_ARRAY(&var)->pvData, &TestGuid, min(i, sizeof(GUID)));
+        memset(&guid, 0, sizeof(guid));
+        hr = VariantToGUID(&var, &guid);
+        if (i < sizeof(GUID))
+            ok(hr == E_FAIL, "%u bytes: 0x%08lx\n", i, hr);
+        else
+            ok(hr == S_OK && IsEqualGUID(&guid, &TestGuid), "%u bytes: 0x%08lx\n", i, hr);
+        VariantClear(&var);
+    }
+
+    hr = VariantToGUID(&var, &guid);
+    ok(hr == E_INVALIDARG, "VT_EMPTY: 0x%08lx\n", hr);
+    V_VT(&var) = VT_I4;
+    hr = VariantToGUID(&var, &guid);
+    ok(hr == E_INVALIDARG, "VT_I4: 0x%08lx\n", hr);
+}
+
 START_TEST(PSPropertyBag)
 {
     HMODULE hPropsys;
@@ -325,6 +369,7 @@ START_TEST(PSPropertyBag)
     Test_FailurePropagation();
     Test_Churn();
     Test_Threaded();
+    Test_VariantToGUID();
     CoUninitialize();
 
     FreeLibrary(hPropsys);
