@@ -13,6 +13,7 @@
 #include <stdarg.h>
 
 static HMODULE s_hShlwapi;
+static WCHAR s_szUnique[64];
 
 template <typename T>
 static bool Get(T &fn, PCSTR pszName)
@@ -340,46 +341,105 @@ static void Test_Conversions(void)
         ok_int(fnToAnsiCP(CP_ACP, L"abc", szA, -1), 0);
         ok_str(szA, "");
     }
+
+    /* The size is in bytes, and a multibyte character can be cut in two */
+    static const WCHAR szDate[] = L"2024\x5E74" L"3\x6708" L"5\x65E5 14:07";
+    static const UINT CodePages[] = { CP_ACP, 932, CP_UTF8 };
+    for (UINT i = 0; i < _countof(CodePages); i++)
+    {
+        char szFull[50], szBuffer[50];
+        int cbFull = WideCharToMultiByte(CodePages[i], 0, szDate, -1, szFull, sizeof(szFull), NULL, NULL);
+
+        if (!cbFull)
+        {
+            skip("code page %u is not installed\n", CodePages[i]);
+            continue;
+        }
+        for (int cb = 1; cb <= cbFull + 1; cb++)
+        {
+            int cbExpected = min(cb, cbFull);
+            if (fnToAnsiCP)
+            {
+                memset(szBuffer, '#', sizeof(szBuffer));
+                int ret = fnToAnsiCP(CodePages[i], szDate, szBuffer, cb);
+                ok(ret == cbExpected, "code page %u, %d bytes: returned %d\n", CodePages[i], cb, ret);
+                ok(!memcmp(szBuffer, szFull, cbExpected - 1) && !szBuffer[cbExpected - 1] && szBuffer[cb] == '#',
+                   "code page %u, %d bytes: wrong string\n", CodePages[i], cb);
+            }
+            if (fnToAnsi && CodePages[i] == CP_ACP)
+            {
+                memset(szBuffer, '#', sizeof(szBuffer));
+                int ret = fnToAnsi(szDate, szBuffer, cb);
+                ok(ret == cbExpected, "%d bytes: returned %d\n", cb, ret);
+                ok(!memcmp(szBuffer, szFull, cbExpected - 1) && !szBuffer[cbExpected - 1] && szBuffer[cb] == '#',
+                   "%d bytes: wrong string\n", cb);
+            }
+        }
+    }
 }
 
 static void Test_Guid(void)
 {
-    static const struct { PCWSTR psz; BOOL ret; } Cases[] =
+    /* Fields are stored on the way: a failure leaves the first cbStored bytes of the GUID */
+    static const struct { PCWSTR psz; BOOL ret; UINT cbStored; } Cases[] =
     {
-        { L"{00021401-0000-0000-C000-000000000046}", TRUE },
-        { L"{00021401-0000-0000-C000-000000000046}x", TRUE },
-        { L" {00021401-0000-0000-C000-000000000046}", FALSE },
-        { L"00021401-0000-0000-C000-000000000046", FALSE },
-        { L"{00021401-0000-0000-C000-000000000046", FALSE },
-        { L"{00021401-0000-0000-C000-00000000004g}", FALSE },
-        { L"", FALSE },
-        { L"{", FALSE },
-        { L"Shell.Application", FALSE },
+        { L"{00021401-0000-0000-C000-000000000046}", TRUE, 16 },
+        { L"{00021401-0000-0000-c000-000000000046}", TRUE, 16 },
+        { L"{00021401-0000-0000-C000-000000000046}x", TRUE, 16 },
+        { L"{00021401-0000-0000-C000-000000000046} and more text", TRUE, 16 },
+        { L" {00021401-0000-0000-C000-000000000046}", FALSE, 0 },
+        { L"00021401-0000-0000-C000-000000000046", FALSE, 0 },
+        { L"", FALSE, 0 },
+        { L"{", FALSE, 0 },
+        { L"Shell.Application", FALSE, 0 },
+        { L"{ 0021401-0000-0000-C000-000000000046}", FALSE, 0 },
+        { L"{+0021401-0000-0000-C000-000000000046}", FALSE, 0 },
+        { L"{0x021401-0000-0000-C000-000000000046}", FALSE, 0 },
+        { L"{0002140", FALSE, 0 },
+        { L"{00021401", FALSE, 4 },
+        { L"{00021401x0000-0000-C000-000000000046}", FALSE, 4 },
+        { L"{00021401-", FALSE, 4 },
+        { L"{00021401-0000", FALSE, 4 },
+        { L"{00021401-0000-", FALSE, 6 },
+        { L"{00021401-0000-0000", FALSE, 6 },
+        { L"{00021401-0000-0000-", FALSE, 8 },
+        { L"{00021401-0000-0000-C0", FALSE, 9 },
+        { L"{00021401-0000-0000-C000", FALSE, 9 },
+        { L"{00021401-0000-0000-C000-", FALSE, 10 },
+        { L"{00021401-0000-0000-C000-0000g0000046}", FALSE, 12 },
+        { L"{00021401-0000-0000-C000-000000000046", FALSE, 15 },
+        { L"{00021401-0000-0000-C000-00000000004g}", FALSE, 15 },
     };
     BOOL (WINAPI *fnFromString)(PCWSTR, GUID *);
     BOOL (WINAPI *fnFromStringA)(PCSTR, GUID *);
     HMODULE (WINAPI *fnPin)(REFCLSID);
-
-    if (Get(fnFromString, "GUIDFromStringW"))
-    {
-        for (UINT i = 0; i < _countof(Cases); i++)
-        {
-            GUID guid = GUID_NULL;
-            BOOL ret = fnFromString(Cases[i].psz, &guid);
-            ok(ret == Cases[i].ret, "%u: returned %d\n", i, ret);
-            ok((guid == CLSID_ShellLink) == Cases[i].ret, "%u: wrong GUID\n", i);
-        }
-    }
+    bool bW = Get(fnFromString, "GUIDFromStringW");
 
     fnFromStringA = reinterpret_cast<decltype(fnFromStringA)>(GetProcAddress(s_hShlwapi, MAKEINTRESOURCEA(269)));
+    ok(fnFromStringA != NULL, "ordinal 269 is not exported\n");
+
     for (UINT i = 0; i < _countof(Cases); i++)
     {
-        GUID guid = GUID_NULL;
-        char sz[50];
-        WideCharToMultiByte(CP_ACP, 0, Cases[i].psz, -1, sz, sizeof(sz), NULL, NULL);
-        BOOL ret = fnFromStringA(sz, &guid);
-        ok(ret == Cases[i].ret, "%u: A returned %d\n", i, ret);
-        ok((guid == CLSID_ShellLink) == Cases[i].ret, "%u: wrong GUID from A\n", i);
+        GUID Expected, guid;
+        memset(&Expected, 0x5A, sizeof(Expected));
+        memcpy(&Expected, &CLSID_ShellLink, Cases[i].cbStored);
+
+        if (bW)
+        {
+            memset(&guid, 0x5A, sizeof(guid));
+            BOOL ret = fnFromString(Cases[i].psz, &guid);
+            ok(ret == Cases[i].ret, "%u: returned %d\n", i, ret);
+            ok(guid == Expected, "%u: got %s\n", i, wine_dbgstr_guid(&guid));
+        }
+        if (fnFromStringA)
+        {
+            char sz[80];
+            WideCharToMultiByte(CP_ACP, 0, Cases[i].psz, -1, sz, sizeof(sz), NULL, NULL);
+            memset(&guid, 0x5A, sizeof(guid));
+            BOOL ret = fnFromStringA(sz, &guid);
+            ok(ret == Cases[i].ret, "%u: A returned %d\n", i, ret);
+            ok(guid == Expected, "%u: A got %s\n", i, wine_dbgstr_guid(&guid));
+        }
     }
 
     if (Get(fnPin, "SHPinDllOfCLSID"))
@@ -406,7 +466,7 @@ static void Test_Windows(void)
     DWORD (WINAPI *fnSend)(UINT, WPARAM, LPARAM);
     WCHAR szClass[20] = L"";
 
-    s_uMsg = RegisterWindowMessageW(L"NamedExportsTest");
+    s_uMsg = RegisterWindowMessageW(s_szUnique);
     if (!Get(fnWorker, "SHCreateWorkerWindowW"))
         return;
 
@@ -442,7 +502,12 @@ static void Test_Windows(void)
     DestroyWindow(hWnd);
 }
 
-#define TEST_KEY L"Software\\LiberNT_NamedExports"
+static bool SetValue(HKEY hKey, PCWSTR pszName, DWORD dwType, const void *pvData, DWORD cbData)
+{
+    LONG lError = RegSetValueExW(hKey, pszName, 0, dwType, (const BYTE *)pvData, cbData);
+    ok(lError == ERROR_SUCCESS, "writing a value of type %lu returned %ld\n", dwType, lError);
+    return lError == ERROR_SUCCESS;
+}
 
 static void Test_Registry(void)
 {
@@ -460,19 +525,28 @@ static void Test_Registry(void)
     BOOL (WINAPI *fnBool)(PCWSTR, PCWSTR, BOOL);
     int (WINAPI *fnInt)(HKEY, PCWSTR, int);
     ULONGLONG ullValue;
-    DWORD dwValue;
+    DWORD dwValue, dwDisposition;
+    WCHAR szKey[80];
     HKEY hKey;
 
-    LONG lError = RegCreateKeyExW(HKEY_CURRENT_USER, TEST_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hKey, NULL);
+    wsprintfW(szKey, L"Software\\%s", s_szUnique);
+    LONG lError = RegCreateKeyExW(HKEY_CURRENT_USER, szKey, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hKey, &dwDisposition);
     ok_long(lError, ERROR_SUCCESS);
     if (lError != ERROR_SUCCESS)
         return;
+    ok_long(dwDisposition, REG_CREATED_NEW_KEY);
+    if (dwDisposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(hKey);
+        return;
+    }
 
     if (Get(fnInt, "SHRegGetIntW"))
     {
         for (UINT i = 0; i < _countof(Ints); i++)
         {
-            RegSetValueExW(hKey, L"v", 0, REG_SZ, (const BYTE *)Ints[i].psz, (lstrlenW(Ints[i].psz) + 1) * sizeof(WCHAR));
+            if (!SetValue(hKey, L"v", REG_SZ, Ints[i].psz, (lstrlenW(Ints[i].psz) + 1) * sizeof(WCHAR)))
+                continue;
             int ret = fnInt(hKey, L"v", 99);
             ok(ret == Ints[i].ret, "\"%S\": %d\n", Ints[i].psz, ret);
         }
@@ -483,35 +557,36 @@ static void Test_Registry(void)
     {
         for (UINT i = 0; i < _countof(Bools); i++)
         {
-            RegSetValueExW(hKey, L"v", 0, REG_SZ, (const BYTE *)Bools[i].psz, (lstrlenW(Bools[i].psz) + 1) * sizeof(WCHAR));
-            int ret = fnBool(TEST_KEY, L"v", 5);
+            if (!SetValue(hKey, L"v", REG_SZ, Bools[i].psz, (lstrlenW(Bools[i].psz) + 1) * sizeof(WCHAR)))
+                continue;
+            int ret = fnBool(szKey, L"v", 5);
             ok(ret == Bools[i].ret, "\"%S\": %d\n", Bools[i].psz, ret);
         }
-        RegSetValueExW(hKey, L"v", 0, REG_EXPAND_SZ, (const BYTE *)L"1", sizeof(L"1"));
-        ok_int(fnBool(TEST_KEY, L"v", 5), TRUE);
-        RegSetValueExW(hKey, L"v", 0, REG_MULTI_SZ, (const BYTE *)L"1\0", sizeof(L"1\0"));
-        ok_int(fnBool(TEST_KEY, L"v", 5), 5);
+        if (SetValue(hKey, L"v", REG_EXPAND_SZ, L"1", sizeof(L"1")))
+            ok_int(fnBool(szKey, L"v", 5), TRUE);
+        if (SetValue(hKey, L"v", REG_MULTI_SZ, L"1\0", sizeof(L"1\0")))
+            ok_int(fnBool(szKey, L"v", 5), 5);
         dwValue = 42;
-        RegSetValueExW(hKey, L"v", 0, REG_DWORD, (const BYTE *)&dwValue, sizeof(dwValue));
-        ok_int(fnBool(TEST_KEY, L"v", 5), TRUE);
-        RegSetValueExW(hKey, L"v", 0, REG_BINARY, (const BYTE *)&dwValue, sizeof(dwValue));
-        ok_int(fnBool(TEST_KEY, L"v", 5), TRUE);
+        if (SetValue(hKey, L"v", REG_DWORD, &dwValue, sizeof(dwValue)))
+            ok_int(fnBool(szKey, L"v", 5), TRUE);
+        if (SetValue(hKey, L"v", REG_BINARY, &dwValue, sizeof(dwValue)))
+            ok_int(fnBool(szKey, L"v", 5), TRUE);
         dwValue = 0;
-        RegSetValueExW(hKey, L"v", 0, REG_BINARY, (const BYTE *)&dwValue, sizeof(dwValue));
-        ok_int(fnBool(TEST_KEY, L"v", 5), FALSE);
-        RegSetValueExW(hKey, L"v", 0, REG_DWORD, (const BYTE *)&dwValue, sizeof(dwValue));
-        ok_int(fnBool(TEST_KEY, L"v", 5), FALSE);
+        if (SetValue(hKey, L"v", REG_BINARY, &dwValue, sizeof(dwValue)))
+            ok_int(fnBool(szKey, L"v", 5), FALSE);
+        if (SetValue(hKey, L"v", REG_DWORD, &dwValue, sizeof(dwValue)))
+            ok_int(fnBool(szKey, L"v", 5), FALSE);
         ullValue = 42;
-        RegSetValueExW(hKey, L"v", 0, REG_QWORD, (const BYTE *)&ullValue, sizeof(ullValue));
-        ok_int(fnBool(TEST_KEY, L"v", 5), TRUE);
+        if (SetValue(hKey, L"v", REG_QWORD, &ullValue, sizeof(ullValue)))
+            ok_int(fnBool(szKey, L"v", 5), TRUE);
         ullValue = 1ULL << 32;
-        RegSetValueExW(hKey, L"v", 0, REG_QWORD, (const BYTE *)&ullValue, sizeof(ullValue));
-        ok_int(fnBool(TEST_KEY, L"v", 5), TRUE);
-        ok_int(fnBool(TEST_KEY, L"missing", 5), 5);
+        if (SetValue(hKey, L"v", REG_QWORD, &ullValue, sizeof(ullValue)))
+            ok_int(fnBool(szKey, L"v", 5), TRUE);
+        ok_int(fnBool(szKey, L"missing", 5), 5);
     }
 
     RegCloseKey(hKey);
-    RegDeleteKeyW(HKEY_CURRENT_USER, TEST_KEY);
+    ok_long(RegDeleteKeyW(HKEY_CURRENT_USER, szKey), ERROR_SUCCESS);
 }
 
 static HRESULT WINAPIV PackParams(DISPPARAMS *pParams, VARIANTARG *pArgs, UINT cArgs, ...)
@@ -556,7 +631,7 @@ static void Test_DateTime(void)
         { DATE_LONGDATE, 0, FDTF_LONGDATE | FDTF_LONGTIME, L", " },
     };
     WCHAR szDate[80], szTime[80], szExpected[164], szBuffer[170];
-    char szBufferA[170], szExpectedA[164];
+    char szBufferA[500], szExpectedA[492];
     FILETIME ft;
 
     SystemTimeToFileTime(&st, &ft);
@@ -600,12 +675,24 @@ static void Test_DateTime(void)
 
         if (Get(fnA, "SHFormatDateTimeA"))
         {
-            wsprintfA(szExpectedA, "%S%S%S", szDate, Cases[i].pszSeparator, szTime);
-            ok_int(fnA(&ft, &dwFlags, szBufferA, _countof(szBufferA)), cchFull + 1);
-            ok_str(szBufferA, szExpectedA);
-            ok_int(fnA(&ft, &dwFlags, szBufferA, 5), 5);
-            szExpectedA[4] = 0;
-            ok_str(szBufferA, szExpectedA);
+            lstrcpyW(szExpected, szDate);
+            lstrcatW(szExpected, Cases[i].pszSeparator);
+            lstrcatW(szExpected, szTime);
+            int cbFull = WideCharToMultiByte(CP_ACP, 0, szExpected, -1, szExpectedA, sizeof(szExpectedA), NULL, NULL);
+            ok(cbFull > 0, "%u: the date was not converted\n", i);
+
+            /* The whole string is converted, then cut to the size in bytes */
+            for (int cb = 1; cbFull && cb <= cbFull + 2; cb++)
+            {
+                int cbExpected = min(cb, cbFull);
+                memset(szBufferA, '#', sizeof(szBufferA));
+                int ret = fnA(&ft, &dwFlags, szBufferA + 2, cb);
+                ok(szBufferA[0] == '#' && szBufferA[1] == '#' && szBufferA[2 + cb] == '#' && szBufferA[3 + cb] == '#',
+                   "%u, %d bytes: A wrote outside the buffer\n", i, cb);
+                ok(ret == cbExpected, "%u, %d bytes: A returned %d, expected %d\n", i, cb, ret, cbExpected);
+                ok(!memcmp(szBufferA + 2, szExpectedA, cbExpected - 1) && !szBufferA[2 + cbExpected - 1],
+                   "%u, %d bytes: wrong string from A\n", i, cb);
+            }
         }
     }
 }
@@ -616,7 +703,10 @@ static void Test_Misc(void)
     UINT (WINAPI *fnPlatform)(void);
     int (WINAPI *fnCheckA)(HWND, PCSTR, PCSTR, UINT, int, PCSTR);
     int (WINAPI *fnCheckW)(HWND, PCWSTR, PCWSTR, UINT, int, PCWSTR);
+    static const WCHAR szDialogs[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\DontShowMeThisDialogAgain";
     WCHAR szPath[MAX_PATH];
+    char szUniqueA[_countof(s_szUnique)];
+    DWORD dwDisposition, cSubKeys, cValues;
     HKEY hKey;
 
     if (Get(fnAttributes, "PathFileExistsAndAttributesW"))
@@ -638,16 +728,26 @@ static void Test_Misc(void)
         ok_int(fnPlatform(), 2);
 
     /* A stored "no" makes the message box return its default answer without being shown */
-    if (Get(fnCheckA, "SHMessageBoxCheckA") && Get(fnCheckW, "SHMessageBoxCheckW") &&
-        !RegCreateKeyExW(HKEY_CURRENT_USER,
-                         L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\DontShowMeThisDialogAgain",
-                         0, NULL, 0, KEY_ALL_ACCESS, NULL, &hKey, NULL))
+    if (Get(fnCheckA, "SHMessageBoxCheckA") && Get(fnCheckW, "SHMessageBoxCheckW"))
     {
-        RegSetValueExW(hKey, L"NamedExportsTest", 0, REG_SZ, (const BYTE *)L"no", sizeof(L"no"));
-        ok_int(fnCheckA(NULL, "text", "title", MB_OK, 1234, "NamedExportsTest"), 1234);
-        ok_int(fnCheckW(NULL, L"text", L"title", MB_OK, 1235, L"NamedExportsTest"), 1235);
-        RegDeleteValueW(hKey, L"NamedExportsTest");
+        LONG lError = RegCreateKeyExW(HKEY_CURRENT_USER, szDialogs, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hKey, &dwDisposition);
+        ok_long(lError, ERROR_SUCCESS);
+        if (lError != ERROR_SUCCESS)
+            return;
+
+        if (SetValue(hKey, s_szUnique, REG_SZ, L"no", sizeof(L"no")))
+        {
+            WideCharToMultiByte(CP_ACP, 0, s_szUnique, -1, szUniqueA, sizeof(szUniqueA), NULL, NULL);
+            ok_int(fnCheckA(NULL, "text", "title", MB_OK, 1234, szUniqueA), 1234);
+            ok_int(fnCheckW(NULL, L"text", L"title", MB_OK, 1235, s_szUnique), 1235);
+            ok_long(RegDeleteValueW(hKey, s_szUnique), ERROR_SUCCESS);
+        }
+
+        bool bEmpty = !RegQueryInfoKeyW(hKey, NULL, NULL, NULL, &cSubKeys, NULL, NULL, &cValues, NULL, NULL, NULL, NULL) &&
+                      !cSubKeys && !cValues;
         RegCloseKey(hKey);
+        if (dwDisposition == REG_CREATED_NEW_KEY && bEmpty)
+            RegDeleteKeyW(HKEY_CURRENT_USER, szDialogs);
     }
 }
 
@@ -705,6 +805,15 @@ static void Test_StreamsAndThreads(void)
 START_TEST(NamedExports)
 {
     HRESULT hr = CoInitialize(NULL);
+    GUID guid;
+
+    /* Names of this run only, in the registry and for the window message */
+    HRESULT hrGuid = CoCreateGuid(&guid);
+    ok_hex(hrGuid, S_OK);
+    if (FAILED(hrGuid))
+        return;
+    lstrcpyW(s_szUnique, L"NamedExports");
+    StringFromGUID2(guid, s_szUnique + lstrlenW(s_szUnique), _countof(s_szUnique) - lstrlenW(s_szUnique));
 
     s_hShlwapi = GetModuleHandleW(L"shlwapi.dll");
     Test_Ordinals();

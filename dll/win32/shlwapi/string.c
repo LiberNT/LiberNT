@@ -1344,6 +1344,20 @@ DWORD WINAPI SHUnicodeToAnsiCP(UINT CodePage, LPCWSTR lpSrcStr, LPSTR lpDstStr, 
     if (reqLen)
     {
       mem = malloc(reqLen);
+#ifdef __LIBERNT__
+      if (!mem)
+      {
+        *lpDstStr = '\0';
+        return 0;
+      }
+      WideCharToMultiByte(CodePage, 0, lpSrcStr, len, mem, reqLen, NULL, NULL);
+
+      /* Windows can cut a multibyte character in two */
+      memcpy(lpDstStr, mem, dstlen - 1);
+      lpDstStr[dstlen - 1] = '\0';
+      free(mem);
+      reqLen = dstlen;
+#else
       if (mem)
       {
         WideCharToMultiByte(CodePage, 0, lpSrcStr, len, mem, reqLen, NULL, NULL);
@@ -1355,6 +1369,7 @@ DWORD WINAPI SHUnicodeToAnsiCP(UINT CodePage, LPCWSTR lpSrcStr, LPSTR lpDstStr, 
         free(mem);
         lpDstStr[reqLen-1] = '\0';
       }
+#endif
     }
   }
   return reqLen;

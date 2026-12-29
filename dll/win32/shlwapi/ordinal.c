@@ -2581,19 +2581,55 @@ BOOL WINAPI GUIDFromStringA(LPCSTR idstr, CLSID *id)
  * Unicode version of GUIDFromStringA.
  */
 #ifdef __LIBERNT__
+static BOOL parse_hex_field(LPCWSTR *str, int digits, WCHAR delimiter, DWORD *value)
+{
+    LPCWSTR s = *str;
+
+    for (*value = 0; digits; digits--, s++)
+    {
+        if (*s >= '0' && *s <= '9')
+            *value = *value << 4 | (*s - '0');
+        else if (*s >= 'a' && *s <= 'f')
+            *value = *value << 4 | (*s - 'a' + 10);
+        else if (*s >= 'A' && *s <= 'F')
+            *value = *value << 4 | (*s - 'A' + 10);
+        else
+            return FALSE;
+    }
+    if (delimiter && *s++ != delimiter)
+        return FALSE;
+
+    *str = s;
+    return TRUE;
+}
+
+/* Like Windows, store each field on the way: a failure can leave a partial GUID */
 BOOL WINAPI GUIDFromStringW(LPCWSTR idstr, CLSID *id)
 {
-    UNICODE_STRING str;
-    GUID guid;
+    DWORD value;
+    int i;
 
-    if (!idstr || idstr[0] != '{' || !idstr[1])
+    if (!idstr || *idstr++ != '{')
         return FALSE;
 
-    RtlInitUnicodeString(&str, idstr);
-    if (RtlGUIDFromString(&str, &guid))
+    if (!parse_hex_field(&idstr, 8, 0, &value))
         return FALSE;
+    id->Data1 = value;
+    if (*idstr++ != '-')
+        return FALSE;
+    if (!parse_hex_field(&idstr, 4, '-', &value))
+        return FALSE;
+    id->Data2 = value;
+    if (!parse_hex_field(&idstr, 4, '-', &value))
+        return FALSE;
+    id->Data3 = value;
 
-    *id = guid;
+    for (i = 0; i < 8; i++)
+    {
+        if (!parse_hex_field(&idstr, 2, i == 1 ? '-' : i == 7 ? '}' : 0, &value))
+            return FALSE;
+        id->Data4[i] = value;
+    }
     return TRUE;
 }
 #else
