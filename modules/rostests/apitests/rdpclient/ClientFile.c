@@ -99,6 +99,89 @@ static void TestWriteFile(void)
     freerdp_client_rdp_file_free(file);
 }
 
+static BOOL WriteText(const WCHAR *path, const char *text)
+{
+    DWORD written = 0, length = (DWORD)strlen(text);
+    HANDLE handle = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    BOOL result;
+    if (handle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    result = WriteFile(handle, text, length, &written, NULL) && written == length;
+    CloseHandle(handle);
+    return result;
+}
+
+static void TestLongValues(void)
+{
+    static const char *const keys[] = { "full address", "username", "alternate shell", "drivestoredirect" };
+    static const size_t lengths[] = { 1, 255, 256, 257, 1024, 5000 };
+    WCHAR folder[MAX_PATH], path[MAX_PATH];
+    char value[5001], text[5100];
+    size_t i, j;
+    if (!TemporaryFolder(folder, ARRAYSIZE(folder), L"long"))
+    {
+        skip("Cannot prepare the file\n");
+        return;
+    }
+    _snwprintf(path, ARRAYSIZE(path), L"%ls\\long.rdp", folder);
+    for (i = 0; i < ARRAYSIZE(keys); ++i)
+    {
+        for (j = 0; j < ARRAYSIZE(lengths); ++j)
+        {
+            rdpFile *file;
+            const char *found;
+            memset(value, 'x', lengths[j]);
+            value[lengths[j]] = '\0';
+            _snprintf(text, sizeof(text), "%s:s:%s\r\nsession bpp:i:24\r\n", keys[i], value);
+            ok(WriteText(path, text), "Cannot write %ls\n", path);
+            file = RdpClientReadFile(path);
+            found = file ? freerdp_client_rdp_file_get_string_option(file, keys[i]) : NULL;
+            ok(found && !strcmp(found, value), "%s with %Iu characters came back with %Iu\n", keys[i], lengths[j],
+               found ? strlen(found) : 0);
+            ok(file && freerdp_client_rdp_file_get_integer_option(file, "session bpp") == 24,
+               "The line after %s with %Iu characters was lost\n", keys[i], lengths[j]);
+            freerdp_client_rdp_file_free(file);
+        }
+    }
+    DeleteFileW(path);
+    RemoveDirectoryW(folder);
+}
+
+static void TestDamagedLines(void)
+{
+    static const char *const lines[] =
+    {
+        "", ":", "::", ":s:", "full address", "full address:", "full address:s", "full address:s:", "session bpp:i",
+        "session bpp:i:", "session bpp:i:text", "session bpp:i:99999999999999999999", "full address:x:alpha",
+    };
+    static const char *const ends[] = { "", "\r\n", "\n", "\r" };
+    WCHAR folder[MAX_PATH], path[MAX_PATH];
+    char text[100];
+    size_t i, j;
+    if (!TemporaryFolder(folder, ARRAYSIZE(folder), L"damaged"))
+    {
+        skip("Cannot prepare the file\n");
+        return;
+    }
+    _snwprintf(path, ARRAYSIZE(path), L"%ls\\damaged.rdp", folder);
+    for (i = 0; i < ARRAYSIZE(lines); ++i)
+    {
+        for (j = 0; j < ARRAYSIZE(ends); ++j)
+        {
+            rdpFile *file;
+            const char *address;
+            _snprintf(text, sizeof(text), "%s%s", lines[i], ends[j]);
+            ok(WriteText(path, text), "Cannot write %ls\n", path);
+            file = RdpClientReadFile(path);
+            address = file ? freerdp_client_rdp_file_get_string_option(file, "full address") : NULL;
+            ok(!address || !address[0], "\"%s\" gave the address %s\n", lines[i], address);
+            freerdp_client_rdp_file_free(file);
+        }
+    }
+    DeleteFileW(path);
+    RemoveDirectoryW(folder);
+}
+
 static void TestWriteAllKeys(void)
 {
     static const char Expected[] =
@@ -240,6 +323,8 @@ START_TEST(ClientFile)
     TestDefaultFile();
     TestWriteToMissingFolder();
     TestWriteFile();
+    TestLongValues();
+    TestDamagedLines();
     TestWriteAllKeys();
     TestRecent();
 }
