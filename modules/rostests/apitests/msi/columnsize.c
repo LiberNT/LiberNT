@@ -147,38 +147,35 @@ CheckExport(MSIHANDLE Database, PCWSTR Directory)
     DWORD Size = 0;
     UINT Result;
 
-    GetTempFileNameW(Directory, L"idt", 0, Path);
+    Result = GetTempFileNameW(Directory, L"idt", 0, Path);
+    ok(Result != 0, "GetTempFileNameW failed with %lu\n", GetLastError());
+    if (!Result)
+        return;
     Result = MsiDatabaseExportW(Database, L"t", Directory, wcsrchr(Path, L'\\') + 1);
     ok(Result == ERROR_SUCCESS, "MsiDatabaseExportW returned %u\n", Result);
     File = CreateFileW(Path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
     if (File != INVALID_HANDLE_VALUE)
     {
-        ReadFile(File, Text, sizeof(Expected) - 1, &Size, NULL);
+        ok(ReadFile(File, Text, sizeof(Expected) - 1, &Size, NULL), "ReadFile failed with %lu\n", GetLastError());
         CloseHandle(File);
     }
     ok(!strcmp(Text, Expected), "The exported table starts with %s\n", Text);
     DeleteFileW(Path);
 }
 
-START_TEST(columnsize)
+static void
+CheckDatabase(PCWSTR Path, PCWSTR Directory)
 {
-    WCHAR Directory[MAX_PATH], Path[MAX_PATH], Query[128];
+    WCHAR Query[128];
     INT Byte, Short, Long;
     MSIHANDLE Database = 0;
     UINT Result, Index;
 
-    GetTempPathW(_countof(Directory), Directory);
-    GetTempFileNameW(Directory, L"msi", 0, Path);
-    if (!WriteDatabase(Path))
-    {
-        ok(FALSE, "Cannot write the database\n");
-        DeleteFileW(Path);
-        return;
-    }
-
     Result = MsiOpenDatabaseW(Path, (LPCWSTR)MSIDBOPEN_TRANSACT, &Database);
     ok(Result == ERROR_SUCCESS, "MsiOpenDatabaseW returned %u\n", Result);
+    if (Result != ERROR_SUCCESS)
+        return;
     CheckExport(Database, Directory);
 
     /* Numbers from the file */
@@ -217,7 +214,9 @@ START_TEST(columnsize)
 
     Database = 0;
     Result = MsiOpenDatabaseW(Path, (LPCWSTR)MSIDBOPEN_READONLY, &Database);
-    ok(Result == ERROR_SUCCESS, "MsiOpenDatabaseW returned %u\n", Result);
+    ok(Result == ERROR_SUCCESS, "MsiOpenDatabaseW returned %u for the committed database\n", Result);
+    if (Result != ERROR_SUCCESS)
+        return;
     CheckRow(Database, 1, 58);
     for (Index = 1; Index < _countof(Values); Index++)
         CheckRow(Database, Index + 1, Values[Index]);
@@ -225,5 +224,27 @@ START_TEST(columnsize)
         if (Values[Index] >= 0 || Values[Index] == MSI_NULL_INTEGER)
             CheckRow(Database, Index + 101, Values[Index]);
     MsiCloseHandle(Database);
+}
+
+START_TEST(columnsize)
+{
+    WCHAR Directory[MAX_PATH], Path[MAX_PATH];
+    DWORD Length;
+    UINT Result;
+    BOOL Written;
+
+    Length = GetTempPathW(_countof(Directory), Directory);
+    ok(Length != 0 && Length < _countof(Directory), "GetTempPathW returned %lu\n", Length);
+    if (Length == 0 || Length >= _countof(Directory))
+        return;
+    Result = GetTempFileNameW(Directory, L"msi", 0, Path);
+    ok(Result != 0, "GetTempFileNameW failed with %lu\n", GetLastError());
+    if (!Result)
+        return;
+
+    Written = WriteDatabase(Path);
+    ok(Written, "Cannot write the database\n");
+    if (Written)
+        CheckDatabase(Path, Directory);
     DeleteFileW(Path);
 }
