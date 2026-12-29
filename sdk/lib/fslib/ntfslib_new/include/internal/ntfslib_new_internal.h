@@ -328,10 +328,10 @@ FileRecordNumber < ((DiskVolume->SectorsPerCluster * DiskVolume->BytesPerSector)
  ? (1UL << (-(DiskVolume)->ClustersPerIndexRecord)) \
  : (BytesPerCluster(DiskVolume) * (DiskVolume)->ClustersPerIndexRecord))
 
-// INDEX_ROOT holds the index record size in clusters, or in index VCN units when a record is smaller than a cluster
+// INDEX_ROOT holds the index record size in clusters, or in 512-byte VCN units when a record is smaller than a cluster
 #define IndexRootClustersPerIndexRecord(DiskVolume) \
 ((UCHAR)((BytesPerIndexRecord(DiskVolume) < BytesPerCluster(DiskVolume)) \
- ? (BytesPerIndexRecord(DiskVolume) / (DiskVolume)->BytesPerSector) \
+ ? (BytesPerIndexRecord(DiskVolume) / 512) \
  : (BytesPerIndexRecord(DiskVolume) / BytesPerCluster(DiskVolume))))
 
 #define IsRootFile(Path) \

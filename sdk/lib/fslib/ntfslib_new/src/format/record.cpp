@@ -36,7 +36,7 @@ static UCHAR
 FormatIndexRootClusters(_In_ PFormatContext Ctx)
 {
     if (Ctx->IndexRecordSize < Ctx->ClusterSize)
-        return (UCHAR)(Ctx->IndexRecordSize / Ctx->BytesPerSector);
+        return (UCHAR)(Ctx->IndexRecordSize / NTFS_FORMAT_FIXUP_STRIDE);
 
     return (UCHAR)(Ctx->IndexRecordSize / Ctx->ClusterSize);
 }
@@ -48,7 +48,7 @@ FormatBeginRecord(_In_ PFormatContext Ctx,
                   _In_ USHORT Flags)
 {
     PFileRecordHeader Header = (PFileRecordHeader)Ctx->RecordBuffer;
-    USHORT UsaCount = (USHORT)(Ctx->MftRecordSize / Ctx->BytesPerSector + 1);
+    USHORT UsaCount = (USHORT)(Ctx->MftRecordSize / NTFS_FORMAT_FIXUP_STRIDE + 1);
 
     RtlZeroMemory(Ctx->RecordBuffer, Ctx->MftRecordSize);
 
@@ -240,13 +240,13 @@ FormatCommitFixupBuffer(_In_ PFormatContext Ctx,
     /* A fresh record starts at update sequence number 1. */
     Usa[0] = 1;
 
-    SectorTail = (PUSHORT)(Buffer + Ctx->BytesPerSector - sizeof(USHORT));
+    SectorTail = (PUSHORT)(Buffer + NTFS_FORMAT_FIXUP_STRIDE - sizeof(USHORT));
 
     for (Index = 1; Index < Header->SizeOfUpdateSequence; Index++)
     {
         Usa[Index] = *SectorTail;
         *SectorTail = Usa[0];
-        SectorTail = (PUSHORT)((PUCHAR)SectorTail + Ctx->BytesPerSector);
+        SectorTail = (PUSHORT)((PUCHAR)SectorTail + NTFS_FORMAT_FIXUP_STRIDE);
     }
 }
 

@@ -228,11 +228,8 @@ FormatComputeLayout(_In_ PFormatContext Ctx)
     ULONGLONG BlockClusters;
 
     Ctx->BytesPerSector = Params->BytesPerSector;
-    if (Ctx->BytesPerSector < 512 ||
-        (Ctx->BytesPerSector & (Ctx->BytesPerSector - 1)) != 0)
-    {
+    if (Ctx->BytesPerSector != 512 && Ctx->BytesPerSector != 4096)
         return STATUS_INVALID_PARAMETER;
-    }
 
     /* NTFS reserves the final sector of the partition for the backup boot
      * sector, so it is not part of the addressable cluster space. */
