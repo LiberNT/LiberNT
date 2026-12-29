@@ -321,21 +321,21 @@ TestRecordDelimiters(VOID)
 
     for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
     {
-        WriteBytes(L"nul.txt", Cases[Index].Input, Cases[Index].Size);
+        WriteBytes(L"nulrec.txt", Cases[Index].Input, Cases[Index].Size);
         Length = (DWORD)strlen(Cases[Index].Expected);
-        Result = RunTool(L"sort", L"nul.txt", NULL);
-        CheckRecordResult(Index, L"nul.txt", Result, 0, Cases[Index].Expected, Length, "");
+        Result = RunTool(L"sort", L"nulrec.txt", NULL);
+        CheckRecordResult(Index, L"nulrec.txt", Result, 0, Cases[Index].Expected, Length, "");
         for (Character = 0; Character < Length; ++Character)
             Wide[Character] = (UCHAR)Cases[Index].Expected[Character];
-        Result = RunTool(L"sort", L"/U nul.txt", NULL);
-        CheckRecordResult(Index, L"/U nul.txt", Result, 0, Wide, Length * sizeof(WCHAR), "");
+        Result = RunTool(L"sort", L"/U nulrec.txt", NULL);
+        CheckRecordResult(Index, L"/U nulrec.txt", Result, 0, Wide, Length * sizeof(WCHAR), "");
     }
 
     if (GetOEMCP() == 437)
     {
-        WriteBytes(L"nul.txt", BigEndian, sizeof(BigEndian));
-        Result = RunTool(L"sort", L"/L C nul.txt", NULL);
-        CheckRecordResult(Index, L"/L C nul.txt", Result, 0, BigEndianExpected, sizeof(BigEndianExpected) - 1, "");
+        WriteBytes(L"nulrec.txt", BigEndian, sizeof(BigEndian));
+        Result = RunTool(L"sort", L"/L C nulrec.txt", NULL);
+        CheckRecordResult(Index, L"/L C nulrec.txt", Result, 0, BigEndianExpected, sizeof(BigEndianExpected) - 1, "");
     }
     else
     {
@@ -355,15 +355,15 @@ TestRecordDelimiters(VOID)
     memcpy(ExpectedLong, "b\r\n", 3);
     memset(ExpectedLong + 3, 'x', 126);
     memcpy(ExpectedLong + 129, "\r\n", 2);
-    WriteBytes(L"nul.txt", Long, 131);
-    Result = RunTool(L"sort", L"/REC 128 nul.txt", NULL);
-    CheckRecordResult(Index, L"/REC 128 nul.txt (126)", Result, 0, ExpectedLong, sizeof(ExpectedLong), "");
+    WriteBytes(L"nulrec.txt", Long, 131);
+    Result = RunTool(L"sort", L"/REC 128 nulrec.txt", NULL);
+    CheckRecordResult(Index, L"/REC 128 nulrec.txt (126)", Result, 0, ExpectedLong, sizeof(ExpectedLong), "");
 
     memset(Long, 'x', 127);
     memcpy(Long + 127, "\r\0b\r\n", 5);
-    WriteBytes(L"nul.txt", Long, sizeof(Long));
-    Result = RunTool(L"sort", L"/REC 128 nul.txt", NULL);
-    CheckRecordResult(Index, L"/REC 128 nul.txt (127)", Result, 1, "", 0, LONG_RECORD);
+    WriteBytes(L"nulrec.txt", Long, sizeof(Long));
+    Result = RunTool(L"sort", L"/REC 128 nulrec.txt", NULL);
+    CheckRecordResult(Index, L"/REC 128 nulrec.txt (127)", Result, 1, "", 0, LONG_RECORD);
 }
 
 #undef RECORD_CASE
@@ -587,14 +587,33 @@ START_TEST(sort)
         { L"missing.txt", NULL, 1, "", "missing.txt" NOT_FOUND },
         { L"folder", NULL, 1, "", "folderAccess is denied.\r\r\n" },
     };
-    WCHAR Folder[MAX_PATH];
+    WCHAR Folder[MAX_PATH], Missing[MAX_PATH];
+    CHAR Sentinel[16];
     ULONG Index;
 
     if (!CreateTestFolder(Folder))
         return;
     CreateTestFile(Folder, L"in.txt", "banana\r\napple\r\ncherry\r\n");
     CreateTestFile(Folder, L"folder", NULL);
-    EnterTestFolder(Folder);
+
+    ok(GetFileAttributesW(L"caller.txt") == INVALID_FILE_ATTRIBUTES,
+       "caller.txt already exists in the caller folder\n");
+    if (GetFileAttributesW(L"caller.txt") != INVALID_FILE_ATTRIBUTES)
+    {
+        DeleteTestFolder(Folder);
+        return;
+    }
+    WriteBytes(L"caller.txt", "caller", 6);
+    _snwprintf(Missing, ARRAYSIZE(Missing), L"%ls\\missing", Folder);
+    ok(!TryEnterTestFolder(Missing), "entered nonexistent '%ls'\n", Missing);
+    ok(ReadBytes(L"caller.txt", Sentinel, sizeof(Sentinel)) == 6 && !memcmp(Sentinel, "caller", 6),
+       "failed folder entry changed caller caller.txt to '%s'\n", Visible(0, Sentinel, (DWORD)strlen(Sentinel)));
+    if (!EnterTestFolder(Folder))
+    {
+        DeleteFileW(L"caller.txt");
+        DeleteTestFolder(Folder);
+        return;
+    }
 
     for (Index = 0; Index < ARRAYSIZE(Tests); ++Index)
         CheckSort(Index, &Tests[Index]);
@@ -607,6 +626,9 @@ START_TEST(sort)
     TestDecodedRecordDelimiters();
 
     LeaveTestFolder();
+    ok(ReadBytes(L"caller.txt", Sentinel, sizeof(Sentinel)) == 6 && !memcmp(Sentinel, "caller", 6),
+       "test writes changed caller caller.txt to '%s'\n", Visible(0, Sentinel, (DWORD)strlen(Sentinel)));
+    DeleteFileW(L"caller.txt");
     DeleteTestFolder(Folder);
 }
 
@@ -621,7 +643,11 @@ START_TEST(sort_file_output)
 
     if (!CreateTestFolder(Folder))
         return;
-    EnterTestFolder(Folder);
+    if (!EnterTestFolder(Folder))
+    {
+        DeleteTestFolder(Folder);
+        return;
+    }
     for (Index = 0; Index < Records; ++Index)
     {
         Offset = (size_t)Index * 8;
