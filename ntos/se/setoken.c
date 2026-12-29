@@ -73,6 +73,10 @@ static EX_PUSH_LOCK SepLowBoxNumberLock;
 /* A privilege the token holds without it being on: the caller enables it */
 #define SEP_PRIVILEGE_HELD 0
 
+/* Windows 11 leaves a low box token these two, on or off as they were */
+#define SEP_LOWBOX_PRIVILEGES                                                 \
+    (SEP_PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_INC_WORKING_SET_PRIVILEGE))
+
 #define SEP_GROUP_ON                                                          \
     (SE_GROUP_ENABLED | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_MANDATORY)
 
@@ -2614,6 +2618,10 @@ NtCreateLowBoxToken(
 
         New->LowBoxInfo = Box;
         New->TokenFlags |= TOKEN_LOWBOX;
+        New->Privileges.Present &= SEP_LOWBOX_PRIVILEGES;
+        New->Privileges.Enabled &= SEP_LOWBOX_PRIVILEGES;
+        New->Privileges.EnabledByDefault &= SEP_LOWBOX_PRIVILEGES;
+        SepNoteTokenPrivilegeFlags(New);
 
         Status = SepLowerToPackage(New, Package);
     }
