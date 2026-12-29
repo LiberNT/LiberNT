@@ -26,7 +26,8 @@ enum
 {
     DeviceCommit = 3, DeviceWait = 4, DeviceCreateVisual = 6, DeviceTargetForHwnd = 24, DeviceSurfaceFromHwnd = 26,
     DeviceCreateShared = 27, DeviceGetHandle = 28, DeviceOpenShared = 29,
-    VisualSetOffsetX = 4, VisualSetContent = 15, VisualAdd = 16, VisualRemove = 17, VisualRemoveAll = 18,
+    VisualSetOffsetX = 4, VisualSetOffsetY = 6,
+    VisualSetContent = 15, VisualAdd = 16, VisualRemove = 17, VisualRemoveAll = 18,
     TargetSetRoot = 3
 };
 
@@ -840,6 +841,363 @@ Cleanup:
     DestroyWindow(Source);
     Release(&Surface);
     Release(&Foreign);
+    Release(&Root);
+    Release(&Target);
+    Release(&Devices[0]);
+    Release(&Devices[1]);
+    DestroyWindow(Host);
+}
+
+/* A solid frame for a window. The hardware driver type matters: a WARP frame reaches the compositor another way. */
+static IDXGISwapChain1 *
+CreateWindowChain(ID3D11Device *Device, HWND Window, UINT Size)
+{
+    DXGI_SWAP_CHAIN_DESC1 Desc = { 0 };
+    IDXGISwapChain1 *Chain = NULL;
+    IDXGIFactory2 *Factory = NULL;
+    IDXGIAdapter *Adapter = NULL;
+    IDXGIDevice *Dxgi2 = NULL;
+    HRESULT hr;
+
+    ID3D11Device_QueryInterface(Device, &IID_IDXGIDevice, (void **)&Dxgi2);
+    IDXGIDevice_GetAdapter(Dxgi2, &Adapter);
+    IDXGIAdapter_GetParent(Adapter, &IID_IDXGIFactory2, (void **)&Factory);
+    Desc.Width = Desc.Height = Size;
+    Desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    Desc.SampleDesc.Count = 1;
+    Desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    Desc.BufferCount = 2;
+    Desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    hr = IDXGIFactory2_CreateSwapChainForHwnd(Factory, (IUnknown *)Device, Window, &Desc, NULL, NULL, &Chain);
+    ok(hr == S_OK, "no swap chain, 0x%08lx\n", hr);
+    IDXGIFactory2_Release(Factory);
+    IDXGIAdapter_Release(Adapter);
+    IDXGIDevice_Release(Dxgi2);
+    return Chain;
+}
+
+static void
+PresentColor(ID3D11Device *Device, IDXGISwapChain1 *Chain, COLORREF Color)
+{
+    FLOAT Values[4] = { GetRValue(Color) / 255.0f, GetGValue(Color) / 255.0f, GetBValue(Color) / 255.0f, 1.0f };
+    ID3D11RenderTargetView *View = NULL;
+    ID3D11DeviceContext *Context = NULL;
+    ID3D11Texture2D *Texture = NULL;
+    HRESULT hr;
+    UINT i;
+
+    IDXGISwapChain1_GetBuffer(Chain, 0, &IID_ID3D11Texture2D, (void **)&Texture);
+    ID3D11Device_CreateRenderTargetView(Device, (ID3D11Resource *)Texture, NULL, &View);
+    ID3D11Device_GetImmediateContext(Device, &Context);
+    ID3D11DeviceContext_ClearRenderTargetView(Context, View, Values);
+    hr = IDXGISwapChain1_Present(Chain, 1, 0);
+    ok(hr == S_OK, "Present gave 0x%08lx\n", hr);
+    ID3D11DeviceContext_Release(Context);
+    ID3D11RenderTargetView_Release(View);
+    ID3D11Texture2D_Release(Texture);
+    /* The frame is shown when its drawing is done, not at the next flush */
+    for (i = 0; i < 20; i++)
+        pFlush();
+}
+
+static BOOL
+BeginSources(IUnknown **Devices, HWND *Host, IUnknown **Target, IUnknown **Root)
+{
+    WNDCLASSW Class = { 0 };
+
+    if (!CreateDevices(Devices, 2))
+    {
+        skip("no composition device\n");
+        return FALSE;
+    }
+    Class.lpfnWndProc = SourceProc;
+    Class.lpszClassName = L"WindowSurfaceSource";
+    RegisterClassW(&Class);
+    *Host = CreateHost();
+    ok(CALL3(Devices[0], DeviceTargetForHwnd, *Host, TRUE, Target) == S_OK, "no window target\n");
+    ok(CALL1(Devices[0], DeviceCreateVisual, Root) == S_OK, "no root\n");
+    ok(CALL1(*Target, TargetSetRoot, *Root) == S_OK, "no root set\n");
+    return TRUE;
+}
+
+static void
+SetSource(IUnknown *Device, IUnknown *Visual, HWND Source)
+{
+    IUnknown *Surface;
+    HRESULT hr;
+
+    hr = FromWindow(Device, Source, &Surface);
+    ok(hr == S_OK, "the window gave 0x%08lx\n", hr);
+    if (FAILED(hr))
+        return;
+    ok(CALL1(Visual, VisualSetContent, Surface) == S_OK, "no content set\n");
+    Release(&Surface);
+    Show(Device);
+    Settle();
+}
+
+START_TEST(window_surface_child_frames)
+{
+    IUnknown *Devices[2], *Root = NULL, *Target = NULL, *Topmost = NULL, *Content = NULL;
+    IDXGISwapChain1 *First = NULL, *Second = NULL;
+    HRESULT (WINAPI *pSetAttribute)(HWND, DWORD, LPCVOID, DWORD);
+    HWND Host, Source, Children[2];
+    ID3D11Device *Device = NULL;
+    DWORD Round = 2;
+    HRESULT hr;
+    UINT i;
+
+    if (!BeginSources(Devices, &Host, &Target, &Root))
+        return;
+    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
+                           D3D11_SDK_VERSION, &Device, NULL, NULL);
+    if (FAILED(hr))
+        skip("no device of the hardware type, 0x%08lx\n", hr);
+    Source = CreateSource(0, WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN, NULL, 100, BLUE);
+    for (i = 0; i < 2; i++)
+    {
+        Children[i] = CreateWindowExW(0, L"SharedResource", L"", WS_CHILD | WS_VISIBLE, i * 60, 0, 60 - i * 20, 60,
+                                      Source, NULL, NULL, NULL);
+        ValidateRect(Children[i], NULL);
+    }
+    if (FAILED(hr) || !(First = CreateWindowChain(Device, Children[0], 60)))
+        goto Cleanup;
+    PresentColor(Device, First, RED);
+    SetSource(Devices[0], Root, Source);
+    ok(PixelOf(Source) == RED, "the window: 0x%06lx\n", PixelOf(Source));
+    ok(PixelOf(Host) == RED, "the frame of its child: 0x%06lx\n", PixelOf(Host));
+    PresentColor(Device, First, GREEN);
+    ok(PixelOf(Host) == GREEN, "the next frame: 0x%06lx\n", PixelOf(Host));
+
+    if (!(Second = CreateWindowChain(Device, Children[1], 40)))
+        goto Cleanup;
+    PresentColor(Device, Second, RED);
+    SetOffset(Root, -60.0f);
+    Show(Devices[0]);
+    ok(PixelOf(Host) == RED, "the frame of the second child: 0x%06lx\n", PixelOf(Host));
+    PresentColor(Device, Second, WHITE);
+    PresentColor(Device, First, RED);
+    PresentColor(Device, Second, GREEN);
+    ok(PixelOf(Host) == GREEN, "the next frame of the second child: 0x%06lx\n", PixelOf(Host));
+    SetOffset(Root, 0.0f);
+    Show(Devices[0]);
+    ok(PixelOf(Host) == RED, "the first child again: 0x%06lx\n", PixelOf(Host));
+
+    ok(CALL3(Devices[1], DeviceTargetForHwnd, Source, TRUE, &Topmost) == S_OK, "no topmost target\n");
+    Content = CreateContent(Devices[1], GREEN);
+    ok(CALL1(Topmost, TargetSetRoot, Content) == S_OK, "no topmost root\n");
+    Show(Devices[1]);
+    Settle();
+    ok(PixelOf(Source) == GREEN, "the window with a topmost visual: 0x%06lx\n", PixelOf(Source));
+    ok(PixelOf(Host) == GREEN, "a topmost visual above the frames: 0x%06lx\n", PixelOf(Host));
+    SetOffset(Content, 200.0f);
+    Show(Devices[1]);
+    Settle();
+    ok(PixelOf(Host) == RED, "without it: 0x%06lx\n", PixelOf(Host));
+
+    /* The corners of the window on the screen are not those of its picture */
+    pSetAttribute = (void *)GetProcAddress(GetModuleHandleW(L"dwmapi.dll"), "DwmSetWindowAttribute");
+    pSetAttribute(Source, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &Round, sizeof(Round));
+    SetOffset(Root, 30.0f);
+    ok(METHOD(Root, VisualSetOffsetY, (void *, FLOAT))(Root, 30.0f) == S_OK, "no vertical offset\n");
+    Show(Devices[0]);
+    PresentColor(Device, First, GREEN);
+    ok(PixelOf(Host) == GREEN, "the corner of a round window: 0x%06lx\n", PixelOf(Host));
+    SetOffset(Root, 0.0f);
+    ok(METHOD(Root, VisualSetOffsetY, (void *, FLOAT))(Root, 0.0f) == S_OK, "no vertical offset\n");
+    Show(Devices[0]);
+
+    ShowWindow(Children[0], SW_HIDE);
+    Paint(Source, BLUE);
+    Settle();
+    ok(PixelOf(Host) == BLUE, "with the child hidden: 0x%06lx\n", PixelOf(Host));
+
+Cleanup:
+    if (First)
+        IDXGISwapChain1_Release(First);
+    if (Second)
+        IDXGISwapChain1_Release(Second);
+    if (Device)
+        ID3D11Device_Release(Device);
+    DestroyWindow(Source);
+    Release(&Content);
+    Release(&Topmost);
+    Release(&Root);
+    Release(&Target);
+    Release(&Devices[0]);
+    Release(&Devices[1]);
+    DestroyWindow(Host);
+}
+
+/* A window with more pixels in a row than a Direct3D 11 texture can have */
+START_TEST(window_surface_large)
+{
+    IUnknown *Devices[2], *Root = NULL, *Target = NULL;
+    HWND Host, Source, Other;
+    RECT Client;
+
+    if (!BeginSources(Devices, &Host, &Target, &Root))
+        return;
+    Source = CreateSource(0, WS_POPUP | WS_VISIBLE, NULL, 80, RED);
+    Other = CreateSource(WS_EX_TOPMOST, WS_POPUP | WS_VISIBLE, NULL, 80, BLUE);
+    SetWindowPos(Other, NULL, 200, 400, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(Source, NULL, 0, 0, 16384, 80, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    Paint(Source, RED);
+    SetSource(Devices[0], Root, Source);
+    ok(PixelOf(Host) == RED, "16384 wide: 0x%06lx\n", PixelOf(Host));
+    SetWindowPos(Source, NULL, 0, 0, 16385, 80, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    Paint(Source, GREEN);
+    Settle();
+    ok(GetClientRect(Source, &Client) && Client.right == 16385, "it is %ld wide\n", Client.right);
+    ok(PixelOf(Host) == GREEN, "16385 wide: 0x%06lx\n", PixelOf(Host));
+    Paint(Other, GREEN);
+    ok(PixelOf(Other) == GREEN, "another window meanwhile: 0x%06lx\n", PixelOf(Other));
+    SetWindowPos(Source, NULL, 0, 0, 80, 16385, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    Paint(Source, BLUE);
+    Settle();
+    ok(GetClientRect(Source, &Client) && Client.bottom == 16385, "it is %ld high\n", Client.bottom);
+    ok(PixelOf(Host) == BLUE, "16385 high: 0x%06lx\n", PixelOf(Host));
+    SetWindowPos(Source, NULL, 0, 0, 80, 80, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    Paint(Source, RED);
+    Settle();
+    ok(PixelOf(Host) == RED, "made smaller: 0x%06lx\n", PixelOf(Host));
+
+    DestroyWindow(Other);
+    DestroyWindow(Source);
+    Release(&Root);
+    Release(&Target);
+    Release(&Devices[0]);
+    Release(&Devices[1]);
+    DestroyWindow(Host);
+}
+
+/* Windows whose visuals show the next one, in both orders on the screen */
+START_TEST(window_surface_chain)
+{
+    IUnknown *Devices[2], *Root = NULL, *Target = NULL, *Targets[2], *Visuals[2];
+    HWND Host, Windows[3];
+    UINT Order, i;
+
+    if (!BeginSources(Devices, &Host, &Target, &Root))
+        return;
+    for (Order = 0; Order < 2; Order++)
+    {
+        for (i = 0; i < 3; i++)
+        {
+            Windows[i] = CreateSource(0, WS_POPUP | WS_VISIBLE, NULL, 80, i == 2 ? RED : WHITE);
+            SetWindowPos(Windows[i], Order ? HWND_BOTTOM : HWND_TOP, 500 + i * 100, 200, 0, 0,
+                         SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        for (i = 0; i < 2; i++)
+        {
+            ok(CALL3(Devices[1], DeviceTargetForHwnd, Windows[i], TRUE, &Targets[i]) == S_OK, "no target\n");
+            ok(CALL1(Devices[1], DeviceCreateVisual, &Visuals[i]) == S_OK, "no visual\n");
+            ok(CALL1(Targets[i], TargetSetRoot, Visuals[i]) == S_OK, "no root\n");
+            SetSource(Devices[1], Visuals[i], Windows[i + 1]);
+        }
+        SetSource(Devices[0], Root, Windows[0]);
+        ok(PixelOf(Host) == RED, "order %u: 0x%06lx\n", Order, PixelOf(Host));
+        Paint(Windows[2], GREEN);
+        Settle();
+        if (Order == 0) /* otherwise it can be covered */
+            ok(PixelOf(Windows[0]) == GREEN, "the first window: 0x%06lx\n", PixelOf(Windows[0]));
+        ok(PixelOf(Host) == GREEN, "order %u, painted again: 0x%06lx\n", Order, PixelOf(Host));
+        DestroyWindow(Windows[2]);
+        Settle();
+        ok(PixelOf(Host) == WHITE, "order %u, the last window destroyed: 0x%06lx\n", Order, PixelOf(Host));
+        for (i = 0; i < 2; i++)
+        {
+            Release(&Visuals[i]);
+            Release(&Targets[i]);
+            DestroyWindow(Windows[i]);
+        }
+        Settle();
+    }
+    Release(&Root);
+    Release(&Target);
+    Release(&Devices[0]);
+    Release(&Devices[1]);
+    DestroyWindow(Host);
+}
+
+/* Two windows whose visuals, below their child windows, show each other. The first has a child that presents and is
+ * shown by a third window too. */
+START_TEST(window_surface_mutual)
+{
+    IUnknown *Devices[2], *Root = NULL, *Target = NULL, *Targets[3] = { NULL }, *Visuals[3] = { NULL }, *Extra = NULL;
+    IDXGISwapChain1 *Chain = NULL;
+    ID3D11Device *Device = NULL;
+    HWND Host, Windows[3], Child;
+    COLORREF Color;
+    HRESULT hr;
+    UINT i;
+
+    if (!BeginSources(Devices, &Host, &Target, &Root))
+        return;
+    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
+                           D3D11_SDK_VERSION, &Device, NULL, NULL);
+    if (FAILED(hr))
+        skip("no device of the hardware type, 0x%08lx\n", hr);
+    for (i = 0; i < 3; i++)
+    {
+        Windows[i] = CreateSource(0, WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN, NULL, 100, i == 1 ? RED : WHITE);
+        SetWindowPos(Windows[i], i == 2 ? HWND_BOTTOM : HWND_TOP, 500 + i * 120, 200, 0, 0,
+                     SWP_NOSIZE | SWP_NOACTIVATE);
+        ok(CALL3(Devices[1], DeviceTargetForHwnd, Windows[i], FALSE, &Targets[i]) == S_OK, "no target\n");
+        ok(CALL1(Devices[1], DeviceCreateVisual, &Visuals[i]) == S_OK, "no visual\n");
+        ok(CALL1(Targets[i], TargetSetRoot, Visuals[i]) == S_OK, "no root\n");
+    }
+    Child = CreateWindowExW(0, L"SharedResource", L"", WS_CHILD | WS_VISIBLE, 60, 0, 40, 60,
+                            Windows[0], NULL, NULL, NULL);
+    ValidateRect(Child, NULL);
+    if (FAILED(hr) || !(Chain = CreateWindowChain(Device, Child, 40)))
+        goto Cleanup;
+    PresentColor(Device, Chain, BLUE);
+    SetSource(Devices[1], Visuals[0], Windows[1]);
+    SetSource(Devices[0], Root, Windows[0]);
+    ok(PixelOf(Host) == RED, "a visual below a child: 0x%06lx\n", PixelOf(Host));
+    SetOffset(Visuals[1], 60.0f);
+    SetSource(Devices[1], Visuals[1], Windows[0]);
+    ok(CALL1(Devices[1], DeviceCreateVisual, &Extra) == S_OK, "no second visual\n");
+    ok(CALL3(Visuals[1], VisualAdd, Extra, TRUE, NULL) == S_OK, "no child visual\n");
+    SetSource(Devices[1], Extra, Windows[0]);
+    for (i = 0; i < 6; i++)
+    {
+        Color = i & 1 ? RED : GREEN;
+        Paint(Windows[1], Color);
+        Settle();
+        ok(PixelOf(Host) == Color, "round %u: 0x%06lx\n", i, PixelOf(Host));
+    }
+    SetSource(Devices[1], Visuals[2], Windows[0]);
+    SetSource(Devices[0], Root, Windows[2]);
+    for (i = 0; i < 6; i++)
+    {
+        Color = i & 1 ? RED : GREEN;
+        /* All three change at once */
+        SetWindowLongPtrW(Windows[1], GWLP_USERDATA, Color);
+        RedrawWindow(Windows[1], NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        SetOffset(Visuals[2], i & 1 ? 0.0f : 1.0f);
+        Show(Devices[1]);
+        Settle();
+        ok(PixelOf(Host) == Color, "the third window, round %u: 0x%06lx\n", i, PixelOf(Host));
+    }
+    PresentColor(Device, Chain, GREEN);
+    SetOffset(Root, -60.0f);
+    Show(Devices[0]);
+    ok(PixelOf(Host) == GREEN, "the child: 0x%06lx\n", PixelOf(Host));
+
+Cleanup:
+    if (Chain)
+        IDXGISwapChain1_Release(Chain);
+    if (Device)
+        ID3D11Device_Release(Device);
+    Release(&Extra);
+    for (i = 0; i < 3; i++)
+    {
+        Release(&Visuals[i]);
+        Release(&Targets[i]);
+        DestroyWindow(Windows[i]);
+    }
     Release(&Root);
     Release(&Target);
     Release(&Devices[0]);

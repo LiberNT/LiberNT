@@ -27,6 +27,10 @@ extern void func_visual_tree_nested_and_3d_clips(void);
 extern void func_visual_tree_cross_adapter_warp(void);
 extern void func_visual3_overloads(void);
 extern void func_window_surface(void);
+extern void func_window_surface_chain(void);
+extern void func_window_surface_child_frames(void);
+extern void func_window_surface_large(void);
+extern void func_window_surface_mutual(void);
 
 const struct test winetest_testlist[] =
 {
@@ -56,5 +60,9 @@ const struct test winetest_testlist[] =
     { "visual_tree_cross_adapter_warp", func_visual_tree_cross_adapter_warp },
     { "visual3_overloads", func_visual3_overloads },
     { "window_surface", func_window_surface },
+    { "window_surface_chain", func_window_surface_chain },
+    { "window_surface_child_frames", func_window_surface_child_frames },
+    { "window_surface_large", func_window_surface_large },
+    { "window_surface_mutual", func_window_surface_mutual },
     { 0, 0 }
 };

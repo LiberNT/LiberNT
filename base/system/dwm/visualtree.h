@@ -70,12 +70,12 @@ BOOL DwmVisualTreeRenderWindow(ULONGLONG WindowHandle, BOOL Topmost,
 
 /* Windows whose client area is the content of a visual */
 BOOL DwmVisualTreeUpdateSources(const DWM_WIN *Windows, ULONG Count, BOOL TreeChanged);
-BOOL DwmVisualTreeWantsSource(const DWM_WIN *Window);
+BOOL DwmVisualTreeNextSource(const DWM_WIN *Windows, ULONG Count, ULONG *Index);
 BOOL DwmVisualTreeCaptureSource(const DWM_WIN *Window, const BYTE *Pixels);
 
 /* Implemented by gpud3d.cpp */
 BOOL DwmD3dVisualHasCapture(ULONGLONG SurfaceToken);
-BOOL DwmD3dVisualCaptureWindow(ULONGLONG SurfaceToken, const DWM_WIN *Window, const BYTE *Pixels);
+BOOL DwmD3dVisualCaptureWindow(ULONGLONG SurfaceToken, const DWM_WIN *Window, const BYTE *Pixels, SIZE *Size);
 BOOL DwmD3dVisualDrawSurface(const DWM_VISUAL_SURFACE_DESC *Surface,
                              const FLOAT WorldMatrix[16],
                              const DWM_VISUAL_CLIP_STACK *Clips,

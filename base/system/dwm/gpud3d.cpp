@@ -4296,17 +4296,27 @@ DrawExistingWindowLayers(const DWM_WIN *Window, LONG OriginX, LONG OriginY,
     return TRUE;
 }
 
+/* The largest side of a texture. A larger window shows only this much of its picture in a visual. */
+static LONG
+MaxTextureSize(void)
+{
+    return State.Device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+                                                                     : D3D10_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+}
+
 static BOOL
 FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
                        Texture &Out, BOOL UseExistingSurfacesOnly, BOOL ChromeOnly = FALSE,
                        Texture *ReadClient = NULL, LONG SceneX = 0, LONG SceneY = 0, BOOL ReadVisuals = FALSE,
-                       ULONG Children = 0)
+                       ULONG Children = 0, BOOL VisualSource = FALSE)
 {
     if (!State.Active || Window == NULL || Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
-    if (Out.Resource == NULL || Out.Width != Window->cx || Out.Height != Window->cy || Out.Target == NULL)
+    const LONG Width = VisualSource ? min(Window->cx, MaxTextureSize()) : Window->cx;
+    const LONG Height = VisualSource ? min(Window->cy, MaxTextureSize()) : Window->cy;
+    if (Out.Resource == NULL || Out.Width != Width || Out.Height != Height || Out.Target == NULL)
     {
-        if (!CreateTexture(Out, Window->cx, Window->cy, TRUE))
+        if (!CreateTexture(Out, Width, Height, TRUE))
             return FALSE;
     }
 
@@ -4340,9 +4350,9 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     BOOL SavedCapturing = State.CapturingSnapshot;
 
     State.Canvas = Out;
-    State.Width = Window->cx;
-    State.Height = Window->cy;
-    SetRect(&State.Draw, 0, 0, Window->cx, Window->cy);
+    State.Width = Width;
+    State.Height = Height;
+    SetRect(&State.Draw, 0, 0, Width, Height);
     State.Clip.Count = 1;
     State.Clip.Parts[0] = State.Draw;
     State.OccluderActive = FALSE;
@@ -4353,10 +4363,12 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     Flat.AnimFlags = 0;
     Flat.Alpha = 255;
     Flat.LayerFlags &= ~DWM_LWA_ALPHA;
+    if (VisualSource)
+        Flat.CornerRadius = 0;
     LONG OrgX = Flat.x;
     LONG OrgY = Flat.y;
     DWM_WIN Whole = Flat;
-    if (ReadVisuals)
+    if (ReadVisuals || Children != 0)
         Whole.LayerFlags &= ~DWM_WINDOW_HAS_CHILD_LAYERS;
 
     if (ChromeOnly)
@@ -4420,11 +4432,13 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
         DWM_WIN Child = Window[Index];
 
         /* The backing already holds a frame without an update */
-        if (Child.DxUpdateId == 0 || (!ReadVisuals && (Child.LayerFlags & DWM_WINDOW_DX_FLIP)))
+        if (Child.DxUpdateId == 0 || (ChromeOnly && !ReadVisuals && (Child.LayerFlags & DWM_WINDOW_DX_FLIP)))
             continue;
         Child.AnimFlags = 0;
         Child.LayerFlags &= ~DWM_LWA_ALPHA;
-        Ok = DrawClientLayer(&Child, OrgX, OrgY, NULL);
+        if (VisualSource)
+            Child.CornerRadius = 0;
+        Ok = ChromeOnly ? DrawClientLayer(&Child, OrgX, OrgY, NULL) : DwmD3dWindow(&Child, NULL, OrgX, OrgY);
     }
     if (Ok && (!ChromeOnly || ReadVisuals))
         Ok = DwmD3dVisualTree(&Whole, TRUE, OrgX, OrgY);
@@ -5032,19 +5046,27 @@ DwmD3dVisualHasCapture(ULONGLONG SurfaceToken)
 }
 
 extern "C" BOOL
-DwmD3dVisualCaptureWindow(ULONGLONG SurfaceToken, const DWM_WIN *Window, const BYTE *Pixels)
+DwmD3dVisualCaptureWindow(ULONGLONG SurfaceToken, const DWM_WIN *Window, const BYTE *Pixels, SIZE *Size)
 {
     LONG Left = max(Window->ClientX, 0), Top = max(Window->ClientY, 0);
-    LONG Right = min(Window->ClientX + Window->ClientWidth, Window->cx);
-    LONG Bottom = min(Window->ClientY + Window->ClientHeight, Window->cy);
+    LONG Width, Height, Right, Bottom;
     DCompGpuSurface *Slot = NULL, *Oldest = NULL;
-    DWM_WIN Source = *Window;
+    ULONG Children = 0;
 
     if (!State.Active || SurfaceToken == 0 || State.LayerDepth != 0)
         return FALSE;
-    Source.CornerRadius = 0;
-    if (!FlattenWindowToTexture(&Source, Pixels, State.WindowCapture, FALSE))
+    if (Window->LayerFlags & DWM_WINDOW_HAS_CHILD_LAYERS)
+    {
+        do
+            ++Children;
+        while (!(Window[Children].LayerFlags & DWM_WINDOW_LAST_CHILD_LAYER));
+    }
+    if (!FlattenWindowToTexture(Window, Pixels, State.WindowCapture, FALSE, FALSE, NULL, 0, 0, FALSE, Children, TRUE))
         return FALSE;
+    Width = min(Window->ClientWidth, MaxTextureSize());
+    Height = min(Window->ClientHeight, MaxTextureSize());
+    Right = min(Window->ClientX + Width, State.WindowCapture.Width);
+    Bottom = min(Window->ClientY + Height, State.WindowCapture.Height);
 
     for (ULONG i = 0; i < ARRAYSIZE(State.DCompSurfaces); ++i)
     {
@@ -5063,13 +5085,13 @@ DwmD3dVisualCaptureWindow(ULONGLONG SurfaceToken, const DWM_WIN *Window, const B
         Slot = Oldest;
 
     if (!Slot->Used || Slot->Token != SurfaceToken || !Slot->Retained ||
-        Slot->Width != Window->ClientWidth || Slot->Height != Window->ClientHeight ||
+        Slot->Width != Width || Slot->Height != Height ||
         Slot->Format != DXGI_FORMAT_B8G8R8A8_UNORM)
     {
         Texture Image = {};
 
         Slot->Reset();
-        if (!CreateTexture(Image, Window->ClientWidth, Window->ClientHeight, TRUE))
+        if (!CreateTexture(Image, Width, Height, TRUE))
             return FALSE;
         FLOAT Clear[4] = {};
         State.Context->ClearRenderTargetView(Image.Target, Clear);
@@ -5077,13 +5099,15 @@ DwmD3dVisualCaptureWindow(ULONGLONG SurfaceToken, const DWM_WIN *Window, const B
         Slot->Resource = Image.Resource;
         Slot->View = Image.View;
         Slot->Token = SurfaceToken;
-        Slot->Width = Window->ClientWidth;
-        Slot->Height = Window->ClientHeight;
+        Slot->Width = Width;
+        Slot->Height = Height;
         Slot->Format = Image.Format;
         Slot->Foreign = TRUE;
         Slot->Retained = TRUE;
         Slot->Used = TRUE;
     }
+    Size->cx = Width;
+    Size->cy = Height;
     Slot->LastFrame = State.Frame;
     UnbindTextures();
     if (Right > Left && Bottom > Top)

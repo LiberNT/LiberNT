@@ -1861,12 +1861,10 @@ DwmComposeLoop(HANDLE hStopEvent)
                     TraceDrawStart = DptNow();
 
                 DwmStatThreadTime(&statDrawCpuStart);
-                for (i = 0; gpuFrame && i < hdr->Count; i++)
+                while (gpuFrame && DwmVisualTreeNextSource(wins, hdr->Count, &i))
                 {
                     const BYTE *sourcePixels = NULL;
 
-                    if (!DwmVisualTreeWantsSource(&wins[i]))
-                        continue;
                     if (DwmGpuComposeNeedsSurfacePixels(&wins[i]))
                     {
                         sourcePixels = DwmGetSurfaceView(&wins[i]);

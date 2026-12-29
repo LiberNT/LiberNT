@@ -15,6 +15,7 @@
 #include <libernt/ntdcomp.h>
 
 #include "visualtree.h"
+#include "windowshape.h"
 #include "dcompdetach.h"
 
 extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
@@ -24,6 +25,7 @@ namespace
 
 const FLOAT kPi = 3.14159265358979323846f;
 const ULONG kMaxVisualDepth = 64;
+const ULONG kMaxCaptureRounds = 4; /* more windows than this in a ring can keep an older picture */
 
 struct Matrix4x4
 {
@@ -231,7 +233,12 @@ struct DCompSurfaceEntry
     ULONG WindowGeneration;
     ULONGLONG WindowBaseId;
     ULONGLONG WindowClientId;
+    ULONGLONG WindowLayersId;
     LONG WindowBounds[6];
+    BOOL Dropped; /* it lost its picture in this frame */
+    ULONG Rounds; /* captures in this frame */
+    BOOL Shown;   /* scratch of MarkShownWindows */
+    BOOL Walked;  /* scratch of CountStaleBehind */
 };
 
 struct VisualTreeState
@@ -1706,16 +1713,145 @@ DwmVisualTreePull(ULONGLONG *OutBatchSeq, BOOL *OutTreeChanged, BOOL *OutAnimati
     return TRUE;
 }
 
+static BOOL TargetMatchesTopWindow(ULONGLONG TargetWindow, ULONGLONG TopWindowHandle, BOOL *IsChildOut);
+
+/* Identifies how the frames of a window and of the child windows that follow it are shown */
+static ULONGLONG
+WindowLayersId(const DWM_WIN *Window)
+{
+    ULONGLONG Id = 14695981039346656037ull;
+    BOOL More = (Window->LayerFlags & DWM_WINDOW_HAS_CHILD_LAYERS) != 0;
+
+    for (;; ++Window)
+    {
+        const LONG Values[] = {(LONG)Window->SurfaceId, (LONG)Window->DxGeneration,
+                               (LONG)Window->DxUpdateId, (LONG)(Window->DxUpdateId >> 32),
+                               Window->DxClientX, Window->DxClientY,
+                               (LONG)Window->DxDrawWidth, (LONG)Window->DxDrawHeight,
+                               (LONG)Window->DxSourceX, (LONG)Window->DxSourceY,
+                               (LONG)Window->DxSourceWidth, (LONG)Window->DxSourceHeight,
+                               Window->DxClip.left, Window->DxClip.top, Window->DxClip.right, Window->DxClip.bottom};
+        RECT Shown;
+
+        for (ULONG i = 0; i < ARRAYSIZE(Values); ++i)
+            Id = (Id ^ (ULONG)Values[i]) * 1099511628211ull;
+        for (ULONG i = 0; (Window->LayerFlags & DWM_WINDOW_DX_CLIPPED) &&
+                          DwmFrameShownRect(Window, i, Window->x, Window->y, &Shown); ++i)
+        {
+            Id = (Id ^ (ULONG)Shown.left) * 1099511628211ull;
+            Id = (Id ^ (ULONG)Shown.top) * 1099511628211ull;
+            Id = (Id ^ (ULONG)Shown.right) * 1099511628211ull;
+            Id = (Id ^ (ULONG)Shown.bottom) * 1099511628211ull;
+        }
+        if (!More)
+            return Id;
+        More = !(Window[1].LayerFlags & DWM_WINDOW_LAST_CHILD_LAYER);
+    }
+}
+
+/* Marks the other windows that a visual of a window shows */
+static VOID
+MarkShownByVisual(DCompChannel *Ch, const DCompResource *Visual, ULONGLONG Window, ULONG Depth)
+{
+    if (Visual == NULL || Visual->Type != DCOMP_RESOURCE_VISUAL || !Visual->Visible || Depth >= kMaxVisualDepth)
+        return;
+
+    const DCompResource *Content = Visual->ContentRef ? FindResource(Ch, Visual->ContentRef) : NULL;
+    if (Content != NULL && Content->Type == DCOMP_RESOURCE_SURFACE && Content->SurfaceToken != 0)
+    {
+        DCompSurfaceEntry *S = FindSurface(Content->SurfaceToken);
+        if (S != NULL && S->Window != 0 && S->Window != Window && !S->Destroyed)
+            S->Shown = TRUE;
+    }
+    for (ULONG c = 0; Visual->SharedToken != 0 && c < g_Tree.ChannelCount; ++c)
+    {
+        DCompChannel *Other = &g_Tree.Channels[c];
+        for (ULONG r = 0; r < Other->Count; ++r)
+        {
+            const DCompResource *Target = &Other->Resources[r];
+            if (Target->Type == DCOMP_RESOURCE_SHARED_TARGET && Target->SharedToken == Visual->SharedToken &&
+                Target->TargetRootRef != 0)
+            {
+                MarkShownByVisual(Other, FindResource(Other, Target->TargetRootRef), Window, Depth + 1);
+            }
+        }
+    }
+    for (ULONG i = 0; i < Visual->ChildCount; ++i)
+        MarkShownByVisual(Ch, FindResource(Ch, Visual->Children[i]), Window, Depth + 1);
+}
+
+static VOID
+MarkShownWindows(ULONGLONG Window)
+{
+    for (ULONG c = 0; c < g_Tree.ChannelCount; ++c)
+    {
+        DCompChannel *Ch = &g_Tree.Channels[c];
+        for (ULONG r = 0; r < Ch->Count; ++r)
+        {
+            const DCompResource *Target = &Ch->Resources[r];
+            if (Target->Type == DCOMP_RESOURCE_HWND_TARGET && !Target->TargetDetached && Target->TargetRootRef != 0 &&
+                TargetMatchesTopWindow(Target->TargetWindow, Window, NULL))
+            {
+                MarkShownByVisual(Ch, FindResource(Ch, Target->TargetRootRef), Window, 0);
+            }
+        }
+    }
+}
+
+/* Whether a window shows another one that waits for its capture or lost its picture */
+static BOOL
+ShowsChangedWindow(ULONGLONG Window)
+{
+    for (ULONG i = 0; i < g_Tree.SurfaceCount; ++i)
+        g_Tree.Surfaces[i].Shown = FALSE;
+    MarkShownWindows(Window);
+    for (ULONG i = 0; i < g_Tree.SurfaceCount; ++i)
+        if (g_Tree.Surfaces[i].Shown && (g_Tree.Surfaces[i].Stale || g_Tree.Surfaces[i].Dropped))
+            return TRUE;
+    return FALSE;
+}
+
+/* Counts the other stale windows whose pictures are in that of a window, directly or through windows it shows */
+static ULONG
+CountStaleBehind(ULONGLONG Window)
+{
+    ULONG Total = 0;
+    BOOL Again;
+
+    for (ULONG i = 0; i < g_Tree.SurfaceCount; ++i)
+        g_Tree.Surfaces[i].Shown = g_Tree.Surfaces[i].Walked = FALSE;
+    MarkShownWindows(Window);
+    do
+    {
+        Again = FALSE;
+        for (ULONG i = 0; i < g_Tree.SurfaceCount; ++i)
+        {
+            DCompSurfaceEntry *S = &g_Tree.Surfaces[i];
+            if (!S->Shown || !S->Stale || S->Walked || S->Window == Window)
+                continue;
+            /* Several surfaces can name one window */
+            for (ULONG k = 0; k < g_Tree.SurfaceCount; ++k)
+                g_Tree.Surfaces[k].Walked |= g_Tree.Surfaces[k].Window == S->Window;
+            Again = TRUE;
+            ++Total;
+            MarkShownWindows(S->Window);
+        }
+    } while (Again);
+    return Total;
+}
+
 extern "C" BOOL
 DwmVisualTreeUpdateSources(const DWM_WIN *Windows, ULONG Count, BOOL TreeChanged)
 {
-    BOOL Changed = FALSE;
+    BOOL Changed = FALSE, Again;
 
     for (ULONG i = 0; i < g_Tree.SurfaceCount; ++i)
     {
         DCompSurfaceEntry *S = &g_Tree.Surfaces[i];
         const DWM_WIN *Window = NULL;
 
+        S->Dropped = FALSE;
+        S->Rounds = 0;
         if (S->Window == 0 || S->Destroyed)
             continue;
         for (ULONG w = 0; w < Count && Window == NULL; ++w)
@@ -1729,6 +1865,7 @@ DwmVisualTreeUpdateSources(const DWM_WIN *Windows, ULONG Count, BOOL TreeChanged
             {
                 S->HasRetained = FALSE;
                 S->Captured = FALSE;
+                S->Dropped = TRUE;
                 Changed = TRUE;
             }
             continue;
@@ -1737,9 +1874,10 @@ DwmVisualTreeUpdateSources(const DWM_WIN *Windows, ULONG Count, BOOL TreeChanged
         LONG Bounds[6] = {Window->cx, Window->cy, Window->ClientX, Window->ClientY,
                           Window->ClientWidth, Window->ClientHeight};
         BOOL HasTargets = Window->DCompTargetFlags != 0;
-        if (!S->Captured || S->HasTargets != HasTargets || (HasTargets && TreeChanged) ||
+        if (S->Stale || !S->Captured || S->HasTargets != HasTargets || (HasTargets && TreeChanged) ||
             S->WindowSurfaceId != Window->SurfaceId || S->WindowGeneration != Window->Generation ||
             S->WindowBaseId != Window->BaseUpdateId || S->WindowClientId != Window->DxUpdateId ||
+            S->WindowLayersId != WindowLayersId(Window) ||
             memcmp(S->WindowBounds, Bounds, sizeof(Bounds)) != 0 ||
             (S->HasRetained && !DwmD3dVisualHasCapture(S->Desc.SurfaceToken)))
         {
@@ -1747,19 +1885,64 @@ DwmVisualTreeUpdateSources(const DWM_WIN *Windows, ULONG Count, BOOL TreeChanged
             Changed = TRUE;
         }
     }
+
+    /* A window whose visuals show a changed window changes with it */
+    do
+    {
+        Again = FALSE;
+        for (ULONG i = 0; Changed && i < g_Tree.SurfaceCount; ++i)
+        {
+            DCompSurfaceEntry *S = &g_Tree.Surfaces[i];
+            if (S->Window != 0 && !S->Destroyed && !S->Stale && S->Captured && S->HasTargets &&
+                ShowsChangedWindow(S->Window))
+            {
+                S->Stale = Again = TRUE;
+            }
+        }
+    } while (Again);
     return Changed;
 }
 
-extern "C" BOOL
-DwmVisualTreeWantsSource(const DWM_WIN *Window)
+static BOOL
+WantsSource(const DWM_WIN *Window, ULONG *Rounds)
 {
+    /* The last child has the handle of its top-level window, which comes first */
+    if (Window->LayerFlags & DWM_WINDOW_LAST_CHILD_LAYER)
+        return FALSE;
     for (ULONG i = 0; i < g_Tree.SurfaceCount; ++i)
     {
         const DCompSurfaceEntry *S = &g_Tree.Surfaces[i];
         if (S->Window != 0 && S->Window == Window->WindowHandle && S->Stale && !S->Destroyed)
+        {
+            *Rounds = S->Rounds;
             return TRUE;
+        }
     }
     return FALSE;
+}
+
+/* The next window to capture. A window has more stale windows behind it than those it shows, so it comes after them.
+ * Windows that show each other have equally many and take turns. */
+extern "C" BOOL
+DwmVisualTreeNextSource(const DWM_WIN *Windows, ULONG Count, ULONG *Index)
+{
+    ULONG Fewest = 0, FewestRounds = 0, Rounds;
+    BOOL Found = FALSE;
+
+    for (ULONG i = 0; i < Count; ++i)
+    {
+        if (!WantsSource(&Windows[i], &Rounds))
+            continue;
+        ULONG Behind = CountStaleBehind(Windows[i].WindowHandle);
+        if (!Found || Behind < Fewest || (Behind == Fewest && Rounds < FewestRounds))
+        {
+            *Index = i;
+            Fewest = Behind;
+            FewestRounds = Rounds;
+            Found = TRUE;
+        }
+    }
+    return Found;
 }
 
 extern "C" BOOL
@@ -1768,6 +1951,8 @@ DwmVisualTreeCaptureSource(const DWM_WIN *Window, const BYTE *Pixels)
     LONG Bounds[6] = {Window->cx, Window->cy, Window->ClientX, Window->ClientY,
                       Window->ClientWidth, Window->ClientHeight};
     BOOL Resized = FALSE;
+    /* Windows that show each other need more captures to have the new picture of the others */
+    ULONG Behind = min(CountStaleBehind(Window->WindowHandle), kMaxCaptureRounds);
 
     for (ULONG i = 0; i < g_Tree.SurfaceCount; ++i)
     {
@@ -1777,12 +1962,12 @@ DwmVisualTreeCaptureSource(const DWM_WIN *Window, const BYTE *Pixels)
 
         BOOL Visible = Window->ClientWidth > 0 && Window->ClientHeight > 0;
         S->HasRetained = FALSE;
-        if (Visible && !DwmD3dVisualCaptureWindow(S->Desc.SurfaceToken, Window, Pixels))
+        SIZE Size = {};
+        if (Visible && !DwmD3dVisualCaptureWindow(S->Desc.SurfaceToken, Window, Pixels, &Size))
             return FALSE;
-        Resized = Resized || S->Desc.SourceWidth != (ULONG)Window->ClientWidth ||
-                  S->Desc.SourceHeight != (ULONG)Window->ClientHeight;
-        S->Desc.Width = S->Desc.SourceWidth = (ULONG)Window->ClientWidth;
-        S->Desc.Height = S->Desc.SourceHeight = (ULONG)Window->ClientHeight;
+        Resized = Resized || S->Desc.SourceWidth != (ULONG)Size.cx || S->Desc.SourceHeight != (ULONG)Size.cy;
+        S->Desc.Width = S->Desc.SourceWidth = (ULONG)Size.cx;
+        S->Desc.Height = S->Desc.SourceHeight = (ULONG)Size.cy;
         S->Desc.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
         S->Desc.Flags = DWM_DCOMP_SURFACE_PREMULTIPLIED;
         S->HasRetained = Visible;
@@ -1791,9 +1976,10 @@ DwmVisualTreeCaptureSource(const DWM_WIN *Window, const BYTE *Pixels)
         S->WindowGeneration = Window->Generation;
         S->WindowBaseId = Window->BaseUpdateId;
         S->WindowClientId = Window->DxUpdateId;
+        S->WindowLayersId = WindowLayersId(Window);
         memcpy(S->WindowBounds, Bounds, sizeof(Bounds));
         S->Captured = TRUE;
-        S->Stale = FALSE;
+        S->Stale = S->Rounds++ < Behind;
     }
     if (Resized)
         PublishInputRegions();
