@@ -183,6 +183,7 @@ list(APPEND SOURCE
     HeapLowFragmentation.c
     HighResolutionTimerClock.c
     HeapSummary.c
+    Hfile.c
     IdleClockAccounting.c
     InitOnce.c
     interlck.c

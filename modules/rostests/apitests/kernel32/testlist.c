@@ -175,6 +175,7 @@ extern void func_HardwareDescription(void);
 extern void func_HeapLowFragmentation(void);
 extern void func_HighResolutionTimerClock(void);
 extern void func_HeapSummary(void);
+extern void func_Hfile(void);
 extern void func_IdleClockAccounting(void);
 extern void func_InitOnce(void);
 extern void func_interlck(void);
@@ -548,6 +549,7 @@ const struct test winetest_testlist[] =
     { "HeapLowFragmentation",        func_HeapLowFragmentation },
     { "HighResolutionTimerClock",    func_HighResolutionTimerClock },
     { "HeapSummary",                 func_HeapSummary },
+    { "Hfile",                       func_Hfile },
     { "IdleClockAccounting",         func_IdleClockAccounting },
     { "InitOnce",                    func_InitOnce },
     { "interlck",                    func_interlck },
