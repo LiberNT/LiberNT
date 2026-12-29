@@ -642,10 +642,7 @@ IntCreateCurIconHandle(BOOLEAN Animated)
         Animated ? sizeof(ACON) : sizeof(CURICON_OBJECT));
 
     if (!CurIcon)
-    {
-        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+        return NULL;
 
     if (Animated)
     {

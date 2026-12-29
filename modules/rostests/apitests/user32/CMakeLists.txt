@@ -289,6 +289,7 @@ list(APPEND SOURCE
     UpdateRegion.c
     UserHandleCount.c
     UserHandleGrantAccess.c
+    UserObjectQuota.c
     VirtualKey.c
     WaitForInputIdle.c
     WaitMessage.c

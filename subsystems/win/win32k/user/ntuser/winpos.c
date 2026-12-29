@@ -4734,6 +4734,17 @@ END:
     return retvalue;
 }
 
+BOOLEAN
+UserDestroySetWindowPos(PVOID Object)
+{
+    PSMWP pDWP = Object;
+
+    if (pDWP->acvr)
+        ExFreePoolWithTag(pDWP->acvr, USERTAG_SWP);
+    UserDereferenceObject(pDWP);
+    return UserDeleteObject(UserHMGetHandle(pDWP), TYPE_SETWINDOWPOS);
+}
+
 BOOL FASTCALL IntEndDeferWindowPosEx(HDWP hdwp, BOOL bAsync)
 {
     PSMWP pDWP;
@@ -4819,9 +4830,7 @@ BOOL FASTCALL IntEndDeferWindowPosEx(HDWP hdwp, BOOL bAsync)
     }
     WinPosBatchFree(&Batch);
 
-    ExFreePoolWithTag(pDWP->acvr, USERTAG_SWP);
-    UserDereferenceObject(pDWP);
-    UserDeleteObject(hdwp, TYPE_SETWINDOWPOS);
+    UserDestroySetWindowPos(pDWP);
     return res;
 }
 

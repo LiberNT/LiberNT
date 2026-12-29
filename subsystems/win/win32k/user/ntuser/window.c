@@ -2231,7 +2231,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
 
    if (!pWnd)
    {
-      goto AllocError;
+      return NULL;
    }
 
    /* A thread that ends inside a creation callout releases the co-reference in its cleanup */
@@ -2505,9 +2505,6 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
 
    return pWnd;
 
-AllocError:
-   ERR("IntCreateWindow Allocation Error.\n");
-   SetLastNtError(STATUS_INSUFFICIENT_RESOURCES);
 Error:
    if(pWnd)
    {
