@@ -150,6 +150,7 @@ option(HOST_TEST_CLASSPNP "Build native storage class driver library tests" ON)
 option(HOST_TEST_PCIIDEX "Build native IDE controller driver tests" ON)
 option(HOST_TEST_SCSIPORT "Build native SCSI port driver tests" ON)
 option(HOST_TEST_STORPORT "Build native storage port driver tests" ON)
+option(HOST_TEST_STORNVME "Build native Storport NVMe miniport tests" ON)
 option(HOST_TEST_SERIAL "Build native serial enumerator driver tests" ON)
 option(HOST_TEST_BLUETOOTH "Build native Bluetooth driver tests" ON)
 option(HOST_TEST_EXFAT "Build native exFAT driver tests" ON)
@@ -467,6 +468,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_STORPORT)
     add_subdirectory(storport)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_STORNVME)
+    add_subdirectory(stornvme)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_SERIAL)
