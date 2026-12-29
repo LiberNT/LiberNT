@@ -447,15 +447,26 @@ CcidFailWake(
 static
 VOID
 NTAPI
-CcidWakeNotIssued(
+CcidRetryWake(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_opt_ PVOID Context)
 {
+    PCCID_DEVICE Device = DeviceObject->DeviceExtension;
     PIRP Irp = Context;
     POWER_STATE State;
+    BOOLEAN Retry;
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    KeWaitForSingleObject(&Device->ReaderLock, Executive, KernelMode, FALSE, NULL);
+    Retry = Device->Started && Device->Suspended;
+    KeReleaseMutex(&Device->ReaderLock, FALSE);
     State.DeviceState = PowerDeviceD0;
-    CcidFailWake(DeviceObject->DeviceExtension);
+    if (Retry && PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, CcidSystemDone, Irp, NULL) == STATUS_PENDING)
+        return;
+
+    if (Retry)
+        CcidFailWake(Device);
     CcidSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
 }
 
@@ -481,7 +492,7 @@ CcidSystemPassed(
     {
         PCCID_DEVICE Device = DeviceObject->DeviceExtension;
         if (State.DeviceState == PowerDeviceD0)
-            IoQueueWorkItem(Device->PowerWork, CcidWakeNotIssued, CriticalWorkQueue, Irp);
+            IoQueueWorkItem(Device->PowerWork, CcidRetryWake, CriticalWorkQueue, Irp);
         else if (Status == STATUS_INSUFFICIENT_RESOURCES)
             IoQueueWorkItem(Device->PowerWork, CcidChangePower, CriticalWorkQueue, Irp);
         else
