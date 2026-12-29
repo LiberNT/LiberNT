@@ -390,7 +390,8 @@ PopInitializeStandby(VOID);
 VOID
 NTAPI
 PopNoteDisplayActivity(
-    _In_ EXECUTION_STATE Reason);
+    _In_ EXECUTION_STATE Reason,
+    _In_ BOOLEAN TurnOn);
 
 VOID
 NTAPI

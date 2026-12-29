@@ -1291,7 +1291,7 @@ NtSetThreadExecutionState(
     }
 
     if (NewFlags & ES_DISPLAY_REQUIRED)
-        PopNoteDisplayActivity(ES_DISPLAY_REQUIRED);
+        PopNoteDisplayActivity(ES_DISPLAY_REQUIRED, !(NewFlags & ES_CONTINUOUS));
 
     _SEH2_TRY
     {

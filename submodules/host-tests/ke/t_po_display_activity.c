@@ -1,37 +1,47 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Input and display requirements switch the display on whenever they come, also while a driver holds the change up
+ * PURPOSE:     What switches the display on, and what only keeps it on, also while a driver holds the change up
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #define INITGUID
 #include <ntoskrnl.h>
 
+#include <debug.h>
+
 static ULONG HostSmaller(ULONG First, ULONG Second);
+static VOID HostPrinted(VOID);
 
 #undef min
 #define min(First, Second) HostSmaller(First, Second)
+#undef DPRINT1
+#define DPRINT1(...) HostPrinted()
 #include "ntos/po/standby.c"
 #include "ntos/po/podevice.c"
 #include <hostrt.h>
 
 #define TIMEOUT 60
 
-typedef enum { NoActivity, DisplayRequired, UserInput, KeptOn } ACTIVITY;
+typedef enum { NoActivity, DisplayRequired, UserInput, DriverRequired, KeptOn, OffThenDriver, OffThenKeptOn, OffThenInput } ACTIVITY;
 
 PKWIN32_POWEREVENT_CALLOUT PopEventCallout;
 static ACTIVITY WhileJudging;
+static ACTIVITY AfterIdleOut;
 static ACTIVITY WhileHeld;
 static ULONG HeldSeconds;
 static ULONG Published;
 static ULONG Start;
 static ULONG Reports;
 static PVOID KeepOn;
+static ULONG VideoTimeout = TIMEOUT;
+static BOOLEAN TimeoutWatched;
 
 static VOID Act(ACTIVITY Activity);
 static VOID SetTime(ULONG Seconds);
 static VOID CheckHeld(VOID);
+static VOID Begin(VOID);
+static VOID CheckAt(ULONG Seconds, ULONG Expected, PCSTR What);
 
 PVOID NTAPI RtlPcToFileHeader(PVOID PcValue, PVOID *BaseOfImage) { Reports++; *BaseOfImage = NULL; return NULL; }
 BOOLEAN NTAPI PopEnterConsoleSession(PVOID *Session, PKAPC_STATE ApcState) { return FALSE; }
@@ -40,7 +50,7 @@ BOOLEAN NTAPI PopLockConsoleOnWake(VOID) { return FALSE; }
 VOID PopSleepCallWin32(POWERSTATETASK Task, POWER_ACTION SystemAction, SYSTEM_POWER_STATE SystemState, ULONG Flags) { }
 
 VOID NTAPI PopWaitForSettingCalls(VOID) { }
-ULONG NTAPI PopGetVideoTimeout(VOID) { return TIMEOUT; }
+ULONG NTAPI PopGetVideoTimeout(VOID) { return VideoTimeout; }
 
 NTSTATUS NTAPI PopSetPowerSettingValue(LPCGUID Guid, SYSTEM_POWER_CONDITION Condition, PVOID Value, ULONG Length)
 {
@@ -54,7 +64,8 @@ NTSTATUS NTAPI PopSetPowerSettingValue(LPCGUID Guid, SYSTEM_POWER_CONDITION Cond
 
 NTSTATUS NTAPI PoRegisterPowerSettingCallback(PDEVICE_OBJECT DeviceObject, LPCGUID Guid, PPOWER_SETTING_CALLBACK Callback, PVOID Context, PVOID *Handle)
 {
-    HOST_CHECK(Callback == PopVideoTimeoutChanged);
+    HOST_CHECK(Callback == PopVideoTimeoutChanged && IsEqualGUID(Guid, &GUID_VIDEO_POWERDOWN_TIMEOUT));
+    TimeoutWatched = TRUE;
     return STATUS_SUCCESS;
 }
 
@@ -74,8 +85,16 @@ LONG NTAPI KeReleaseMutex(PKMUTEX Mutex, BOOLEAN Wait)
 
 static VOID Act(ACTIVITY Activity)
 {
+    /* The power button turns the display off first */
+    if (Activity >= OffThenDriver)
+    {
+        PopRequestDisplayState(PowerMonitorOff);
+        Activity = Activity == OffThenDriver ? DriverRequired : Activity == OffThenKeptOn ? KeptOn : UserInput;
+    }
     if (Activity == KeptOn)
         KeepOn = PoRegisterSystemState(NULL, ES_DISPLAY_REQUIRED | ES_CONTINUOUS);
+    else if (Activity == DisplayRequired)
+        PopNoteDisplayActivity(ES_DISPLAY_REQUIRED, TRUE);
     else if (Activity != NoActivity)
         PoSetSystemState(Activity == UserInput ? ES_USER_PRESENT : ES_DISPLAY_REQUIRED);
 }
@@ -108,6 +127,56 @@ static VOID CheckHeld(VOID)
 #endif
 }
 
+/* What keeps the display on leaves it off once it is off */
+static VOID CheckKeptOff(VOID)
+{
+    Begin();
+    CheckAt(Start + TIMEOUT + 1, PowerMonitorOff, "before a driver asks");
+    Act(DriverRequired);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(PopDisplayState == PowerMonitorOff, "PoSetSystemState turned the display on");
+    Act(KeptOn);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(PopDisplayState == PowerMonitorOff, "a standing requirement turned the display on");
+    PopNoteDisplayActivity(ES_DISPLAY_REQUIRED, FALSE);
+    HostRunWorkItems();
+    HOST_CHECK(PopDisplayState == PowerMonitorOff);
+    Act(DisplayRequired);
+    HostRunWorkItems();
+    HOST_CHECK(PopDisplayState == PowerMonitorOn);
+    CheckAt(Start + 3 * TIMEOUT, PowerMonitorOn, "the standing requirement does not keep the display on");
+    PoUnregisterSystemState(KeepOn);
+}
+
+/* A new timeout counts the time already spent idle, without the periodic check */
+static VOID CheckNewTimeout(VOID)
+{
+    HOST_CHECK(TimeoutWatched);
+    Begin();
+    SetTime(Start + TIMEOUT / 2);
+    PopVideoTimeoutChanged(&GUID_VIDEO_POWERDOWN_TIMEOUT, &VideoTimeout, sizeof(VideoTimeout), NULL);
+    HostRunWorkItems();
+    HOST_CHECK(PopDisplayState == PowerMonitorOn);
+    VideoTimeout = 1;
+    PopVideoTimeoutChanged(&GUID_VIDEO_POWERDOWN_TIMEOUT, &VideoTimeout, sizeof(VideoTimeout), NULL);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(PopDisplayState == PowerMonitorOff, "a new timeout waits for the periodic check");
+    VideoTimeout = TIMEOUT;
+}
+
+static VOID CheckRequests(VOID)
+{
+    POWER_PLATFORM_INFORMATION Information;
+    ULONG State = PowerMonitorOn;
+
+    HOST_CHECK(PopSetSessionDisplayState(UserMode, &State, sizeof(State)) == STATUS_ACCESS_DENIED);
+    HOST_CHECK(PopSetSessionDisplayState(KernelMode, &State, sizeof(State)) == STATUS_SUCCESS);
+    HOST_CHECK(PopSetSessionDisplayState(KernelMode, &State, sizeof(USHORT)) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(PopQueryPlatformInformation(NULL, 0, &Information, 0) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(PopQueryPlatformInformation(NULL, 0, &Information, sizeof(Information)) == STATUS_SUCCESS);
+    HostRunWorkItems();
+}
+
 static ULONG HostSmaller(ULONG First, ULONG Second)
 {
     ACTIVITY Activity = WhileJudging;
@@ -115,6 +184,15 @@ static ULONG HostSmaller(ULONG First, ULONG Second)
     WhileJudging = NoActivity;
     Act(Activity);
     return First < Second ? First : Second;
+}
+
+/* The first message of the idle check comes right after it asked the display off */
+static VOID HostPrinted(VOID)
+{
+    ACTIVITY Activity = AfterIdleOut;
+
+    AfterIdleOut = NoActivity;
+    Act(Activity);
 }
 
 static VOID SetTime(ULONG Seconds)
@@ -192,6 +270,36 @@ int main(void)
         HostRunWorkItems();
         HOST_CHECK_MSG(PopDisplayState == PowerMonitorOn, "activity %u is ignored after an earlier wake was taken back", (unsigned)Activity);
     }
+
+    /* A driver's requirement restarts the idle time */
+    Begin();
+    SetTime(Start + TIMEOUT - 1);
+    Act(DriverRequired);
+    CheckAt(Start + TIMEOUT + 5, PowerMonitorOn, "a driver asks just before the timeout");
+    CheckAt(Start + 2 * TIMEOUT + 5, PowerMonitorOff, "the timeout after a driver asked");
+    Begin();
+    WhileJudging = DriverRequired;
+    CheckAt(Start + TIMEOUT + 1, PowerMonitorOn, "a driver asks while the idle time is judged");
+
+    for (Activity = OffThenDriver; Activity <= OffThenInput; Activity++)
+    {
+        Begin();
+        WhileJudging = Activity;
+        CheckAt(Start + TIMEOUT + 1, Activity == OffThenInput ? PowerMonitorOn : PowerMonitorOff, "the display is turned off while the idle time is judged");
+        if (Activity == OffThenKeptOn)
+            PoUnregisterSystemState(KeepOn);
+
+        Begin();
+        AfterIdleOut = Activity;
+        CheckAt(Start + TIMEOUT + 1, Activity == OffThenInput ? PowerMonitorOn : PowerMonitorOff, "the display is turned off just after it idled out");
+        HOST_CHECK(AfterIdleOut == NoActivity);
+        if (Activity == OffThenKeptOn)
+            PoUnregisterSystemState(KeepOn);
+    }
+
+    CheckKeptOff();
+    CheckNewTimeout();
+    CheckRequests();
 
     Begin();
     WhileJudging = KeptOn;

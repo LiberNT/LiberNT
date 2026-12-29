@@ -26,6 +26,9 @@ BOOLEAN PopAoAc;
 static KMUTEX PopDisplayLock;
 static WORK_QUEUE_ITEM PopDisplayWorkItem;
 static volatile LONG PopDisplayQueued;
+/* The state asked for, and above it a count of the requests, so that one can tell whether another came after it */
+#define POP_DISPLAY_STATE_MASK 0xFFUL
+#define POP_DISPLAY_REQUEST    0x100UL
 static volatile LONG PopDisplayTarget = PowerMonitorOn;
 static MONITOR_DISPLAY_STATE PopDisplayState = PowerMonitorOn;
 static LIST_ENTRY PopStandbyPausedList;
@@ -254,8 +257,34 @@ PopDisplayWorker(
 
     KeWaitForSingleObject(&PopDisplayLock, Executive, KernelMode, FALSE, NULL);
     InterlockedExchange(&PopDisplayQueued, 0);
-    PopApplyDisplayState((MONITOR_DISPLAY_STATE)InterlockedCompareExchange(&PopDisplayTarget, 0, 0));
+    PopApplyDisplayState(PopGetDisplayState());
     KeReleaseMutex(&PopDisplayLock, FALSE);
+}
+
+static
+VOID
+PopQueueDisplayWorker(VOID)
+{
+    if (InterlockedExchange(&PopDisplayQueued, 1) == 0)
+        ExQueueWorkItem(&PopDisplayWorkItem, DelayedWorkQueue);
+}
+
+/* Asks for a state unless another request came after the target was read */
+static
+BOOLEAN
+PopReplaceDisplayTarget(
+    _Inout_ PLONG Target,
+    _In_ MONITOR_DISPLAY_STATE State)
+{
+    LONG New = (LONG)((((ULONG)*Target & ~POP_DISPLAY_STATE_MASK) + POP_DISPLAY_REQUEST) | State);
+
+    ASSERT((ULONG)State <= POP_DISPLAY_STATE_MASK);
+
+    if (InterlockedCompareExchange(&PopDisplayTarget, New, *Target) != *Target)
+        return FALSE;
+
+    *Target = New;
+    return TRUE;
 }
 
 VOID
@@ -263,9 +292,14 @@ NTAPI
 PopRequestDisplayState(
     _In_ MONITOR_DISPLAY_STATE State)
 {
-    InterlockedExchange(&PopDisplayTarget, State);
-    if (InterlockedExchange(&PopDisplayQueued, 1) == 0)
-        ExQueueWorkItem(&PopDisplayWorkItem, DelayedWorkQueue);
+    LONG Target;
+
+    do
+    {
+        Target = InterlockedCompareExchange(&PopDisplayTarget, 0, 0);
+    } while (!PopReplaceDisplayTarget(&Target, State));
+
+    PopQueueDisplayWorker();
 }
 
 VOID
@@ -282,7 +316,7 @@ MONITOR_DISPLAY_STATE
 NTAPI
 PopGetDisplayState(VOID)
 {
-    return (MONITOR_DISPLAY_STATE)InterlockedCompareExchange(&PopDisplayTarget, 0, 0);
+    return (MONITOR_DISPLAY_STATE)(InterlockedCompareExchange(&PopDisplayTarget, 0, 0) & POP_DISPLAY_STATE_MASK);
 }
 
 NTSTATUS
@@ -295,7 +329,7 @@ PopSetSessionDisplayState(
     ULONG State;
 
     if (PreviousMode != KernelMode)
-        return STATUS_NOT_IMPLEMENTED;
+        return STATUS_ACCESS_DENIED;
 
     if (InputBuffer == NULL || InputBufferLength != sizeof(ULONG))
         return STATUS_INVALID_PARAMETER;
@@ -322,7 +356,7 @@ PopQueryPlatformInformation(
         return STATUS_INVALID_PARAMETER;
 
     if (OutputBufferLength < sizeof(Information))
-        return STATUS_BUFFER_TOO_SMALL;
+        return STATUS_INVALID_PARAMETER;
 
     RtlZeroMemory(&Information, sizeof(Information));
     Information.AoAc = PopAoAc;
@@ -334,14 +368,15 @@ PopQueryPlatformInformation(
 VOID
 NTAPI
 PopNoteDisplayActivity(
-    _In_ EXECUTION_STATE Reason)
+    _In_ EXECUTION_STATE Reason,
+    _In_ BOOLEAN TurnOn)
 {
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     ASSERT(Reason & (ES_DISPLAY_REQUIRED | ES_USER_PRESENT));
 
     InterlockedExchange(&PopDisplayActivityTick, (LONG)PopTickMilliseconds());
     InterlockedIncrement(&PopDisplayActivityCount);
-    if (PopGetDisplayState() != PowerMonitorOn)
+    if (TurnOn && PopGetDisplayState() != PowerMonitorOn)
     {
         DPRINT1("The console display is asked on by %s\n", (Reason & ES_USER_PRESENT) ? "input" : "a display requirement");
         PopRequestDisplayState(PowerMonitorOn);
@@ -389,9 +424,11 @@ PopCheckDisplayIdle(VOID)
     ULONG Now;
     ULONG Idle;
     LONG Activity;
+    LONG Target;
 
+    Target = InterlockedCompareExchange(&PopDisplayTarget, 0, 0);
     Timeout = PopGetVideoTimeout();
-    if (Timeout == 0 || PopGetDisplayState() != PowerMonitorOn || PopIsDisplayRequired())
+    if (Timeout == 0 || (Target & POP_DISPLAY_STATE_MASK) != PowerMonitorOn || PopIsDisplayRequired())
         return;
 
     Activity = InterlockedCompareExchange(&PopDisplayActivityCount, 0, 0);
@@ -401,13 +438,17 @@ PopCheckDisplayIdle(VOID)
     if (Idle / 1000 < Timeout)
         return;
 
-    DPRINT1("The display idled out after %lu seconds\n", Timeout);
     /* TODO: the sleep idle timeout (GUID_STANDBY_TIMEOUT), which enters modern standby on AoAc systems */
-    PopRequestDisplayState(PowerMonitorOff);
+    if (!PopReplaceDisplayTarget(&Target, PowerMonitorOff))
+        return;
+
+    DPRINT1("The display idled out after %lu seconds\n", Timeout);
 
     /* Activity since the idle time was read may have seen the display on and asked for nothing */
     if (InterlockedCompareExchange(&PopDisplayActivityCount, 0, 0) != Activity || PopIsDisplayRequired())
-        PopRequestDisplayState(PowerMonitorOn);
+        PopReplaceDisplayTarget(&Target, PowerMonitorOn);
+
+    PopQueueDisplayWorker();
 }
 
 static

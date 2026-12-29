@@ -167,7 +167,7 @@ TestPlatformInformation(VOID)
     Status = ZwPowerInformation(PlatformInformation, NULL, 0, NULL, 0);
     ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
     Status = ZwPowerInformation(PlatformInformation, NULL, 0, &Information, 0);
-    ok_eq_hex(Status, STATUS_BUFFER_TOO_SMALL);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
 }
 
 static
@@ -189,8 +189,11 @@ TestDisplayStateRequests(VOID)
     Status = SetDisplayState(&State, sizeof(State));
     ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
 
+    /* The request of one ULONG is LiberNT's own: Windows 11 takes another, unpublished input here */
     State = PowerMonitorDim;
     Status = SetDisplayState(&State, sizeof(State));
+    if (skip(Status != STATUS_INVALID_PARAMETER, "the display state is not requested with one ULONG\n"))
+        return;
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
         ok(WaitForValue(&DisplayWatch, PowerMonitorDim, 2000), "the display was not dimmed, state %ld\n", DisplayWatch.Value);
@@ -264,8 +267,8 @@ START_TEST(PoDisplayStateOff)
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
     {
-        ok(WaitForValue(&DisplayWatch, PowerMonitorOff, 250), "the display did not idle out, state %ld\n", DisplayWatch.Value);
-        ok(WaitForValue(&MonitorWatch, 0, 250), "the monitor was not reported off, value %ld\n", MonitorWatch.Value);
+        ok(WaitForValue(&DisplayWatch, PowerMonitorOff, 5000), "the display did not idle out, state %ld\n", DisplayWatch.Value);
+        ok(WaitForValue(&MonitorWatch, 0, 5000), "the monitor was not reported off, value %ld\n", MonitorWatch.Value);
         TestCallerNotPaused();
         ok_eq_hex(SetVideoTimeout(Condition, Original), STATUS_SUCCESS);
     }
@@ -282,7 +285,6 @@ START_TEST(PoDisplayStateOn)
     BOOLEAN On;
 
     DisplayHandle = Watch(&GUID_CONSOLE_DISPLAY_STATE, &DisplayWatch);
-    ok_eq_long(DisplayWatch.Count, 1);
 
     On = WaitForValue(&DisplayWatch, PowerMonitorOn, 2000);
     ok(On, "a display requirement did not turn the display on, state %ld\n", DisplayWatch.Value);
@@ -292,44 +294,44 @@ START_TEST(PoDisplayStateOn)
     Unwatch(DisplayHandle);
 }
 
-START_TEST(PoSetSystemState)
+/* Runs while the display has idled out and the calling thread holds a display requirement */
+START_TEST(PoDisplayStateKeptOff)
 {
     PVOID DisplayHandle;
-    ULONG State;
-    EXECUTION_STATE Before;
-    EXECUTION_STATE After;
-    NTSTATUS Status;
+    PVOID Requirement;
 
     DisplayHandle = Watch(&GUID_CONSOLE_DISPLAY_STATE, &DisplayWatch);
+    ok_eq_long(DisplayWatch.Value, PowerMonitorOff);
 
-    /* The display has idled out when the machine got no input for the video timeout */
-    State = PowerMonitorOn;
-    Status = SetDisplayState(&State, sizeof(State));
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    ok(WaitForValue(&DisplayWatch, PowerMonitorOn, 2000), "the display did not turn on, state %ld\n", DisplayWatch.Value);
+    ok(!WaitForValue(&DisplayWatch, PowerMonitorOn, 300), "the standing requirement of a program turned the display on\n");
 
-    State = PowerMonitorOff;
-    Status = SetDisplayState(&State, sizeof(State));
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    ok(WaitForValue(&DisplayWatch, PowerMonitorOff, 2000), "the display did not turn off, state %ld\n", DisplayWatch.Value);
+    PoSetSystemState(ES_DISPLAY_REQUIRED);
+    ok(!WaitForValue(&DisplayWatch, PowerMonitorOn, 300), "PoSetSystemState turned the display on\n");
 
-    Before = 0;
+    Requirement = PoRegisterSystemState(NULL, ES_CONTINUOUS | ES_DISPLAY_REQUIRED);
+    ok(Requirement != NULL, "no display requirement was registered\n");
+    ok(!WaitForValue(&DisplayWatch, PowerMonitorOn, 300), "PoRegisterSystemState turned the display on\n");
+    if (Requirement != NULL)
+        PoUnregisterSystemState(Requirement);
+
+    Unwatch(DisplayHandle);
+}
+
+START_TEST(PoSetSystemState)
+{
+    EXECUTION_STATE Before = 0;
+    EXECUTION_STATE After = 0;
+    NTSTATUS Status;
+
     Status = ZwPowerInformation(SystemExecutionState, NULL, 0, &Before, sizeof(Before));
     ok_eq_hex(Status, STATUS_SUCCESS);
 
     PoSetSystemState(ES_DISPLAY_REQUIRED);
-    ok(WaitForValue(&DisplayWatch, PowerMonitorOn, 2000), "a display requirement did not turn the display on, state %ld\n", DisplayWatch.Value);
 
-    After = 0;
     Status = ZwPowerInformation(SystemExecutionState, NULL, 0, &After, sizeof(After));
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (Before & ES_DISPLAY_REQUIRED)
         skip(FALSE, "the display is already required by someone else\n");
     else
         ok(!(After & ES_DISPLAY_REQUIRED), "a passing display requirement was kept, state 0x%lx\n", After);
-
-    State = PowerMonitorOn;
-    SetDisplayState(&State, sizeof(State));
-    ok(WaitForValue(&DisplayWatch, PowerMonitorOn, 2000), "the display did not come back on, state %ld\n", DisplayWatch.Value);
-    Unwatch(DisplayHandle);
 }

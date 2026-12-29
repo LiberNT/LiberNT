@@ -104,6 +104,19 @@ static VOID ReleaseLock(PKGUARDED_MUTEX Mutex)
 }
 
 VOID NTAPI PopNoteDisplayCallback(PVOID Routine) { }
+
+static ULONG DisplayTurnedOn, DisplayKeptOn;
+static ULONG KeepOn;
+
+VOID NTAPI PopNoteDisplayActivity(EXECUTION_STATE Reason, BOOLEAN TurnOn)
+{
+    HOST_CHECK(Reason == ES_DISPLAY_REQUIRED);
+    if (TurnOn) DisplayTurnedOn++; else DisplayKeptOn++;
+}
+
+VOID NTAPI PoSetSystemState(EXECUTION_STATE Flags) { HOST_CHECK(!(Flags & ES_CONTINUOUS)); }
+PVOID NTAPI PoRegisterSystemState(PVOID StateHandle, EXECUTION_STATE Flags) { KeepOn = Flags; return &KeepOn; }
+EXECUTION_STATE NTAPI PopQuerySystemState(PVOID StateHandle) { return StateHandle != NULL ? KeepOn : 0; }
 BOOLEAN NTAPI MmIsSessionAddress(PVOID Address) { return FALSE; }
 
 static void *RunWork(void *Item)
@@ -521,6 +534,22 @@ static VOID SetFromCallers(VOID)
     HostPoolFailAfter = -1;
 }
 
+/* Only a display requirement that is not to stand turns the display on */
+static VOID RequireDisplay(VOID)
+{
+    EXECUTION_STATE Was;
+
+    HOST_CHECK(NtSetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED, &Was) == STATUS_SUCCESS);
+    HOST_CHECK(Was == ES_CONTINUOUS && KeepOn == ES_DISPLAY_REQUIRED);
+    HOST_CHECK_MSG(DisplayTurnedOn == 0 && DisplayKeptOn == 1, "a standing requirement turns the display on");
+    HOST_CHECK(NtSetThreadExecutionState(ES_CONTINUOUS, &Was) == STATUS_SUCCESS);
+    HOST_CHECK(Was == (ES_CONTINUOUS | ES_DISPLAY_REQUIRED) && KeepOn == 0);
+    HOST_CHECK(NtSetThreadExecutionState(ES_SYSTEM_REQUIRED, &Was) == STATUS_SUCCESS);
+    HOST_CHECK(DisplayTurnedOn == 0 && DisplayKeptOn == 1);
+    HOST_CHECK(NtSetThreadExecutionState(ES_DISPLAY_REQUIRED, &Was) == STATUS_SUCCESS);
+    HOST_CHECK(DisplayTurnedOn == 1 && DisplayKeptOn == 1);
+}
+
 /* One setting more than there is room for */
 static VOID FillSettings(VOID)
 {
@@ -673,6 +702,7 @@ int main(void)
     UnregisterEachOther();
     StoreSource();
     SetFromCallers();
+    RequireDisplay();
     FillSettings();
     CheckReferences();
     HOST_CHECK(IsListEmpty(&PopSettingWatchers) && IsListEmpty(&PopPendingWatchers));
