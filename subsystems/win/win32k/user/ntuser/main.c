@@ -821,6 +821,8 @@ InitThreadCallback(PETHREAD Thread)
        from the moment it appears, not from the next time the job is touched */
     if (ptiCurrent->ppi->W32PF_flags & W32PF_JOBRESTRICTED)
         ptiCurrent->TIF_flags |= TIF_JOBRESTRICTED;
+    if (ptiCurrent->ppi->W32PF_flags & W32PF_DISABLEIME)
+        ptiCurrent->TIF_flags |= TIF_DISABLEIME;
 
     /* Initialize the CLIENTINFO */
     pci = (PCLIENTINFO)pTeb->Win32ClientInfo;

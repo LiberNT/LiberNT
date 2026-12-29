@@ -1012,6 +1012,8 @@ IntLanguageToggle(
     pkl = pti->KeyboardLayout;
     if (!pkl)
         return;
+    if ((pti->TIF_flags & TIF_DISABLEIME) && Filter == KeyboardLayoutOtherLanguages)
+        return;
 
     if (nKeyState == INPUTLANGCHANGE_FORWARD)
         pkl = IntGetNextKL(pkl, TRUE, Filter);
@@ -1019,7 +1021,10 @@ IntLanguageToggle(
         pkl = IntGetNextKL(pkl, FALSE, Filter);
 
     if (pkl)
+    {
         IntSetForegroundKeyboardLayout(pkl->hkl);
+        pti->LanguageKeyPending = TRUE;
+    }
 }
 
 /* Check Language Toggle by [Left Alt]+Shift or Ctrl+Shift */

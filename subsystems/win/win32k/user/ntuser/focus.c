@@ -207,6 +207,8 @@ UpdateShellHook(PWND Window)
 {
    /* The shell reads the layout of a window it is told was activated */
    ghKLSentToShell = Window->head.pti->KeyboardLayout ? Window->head.pti->KeyboardLayout->hkl : NULL;
+   if (!(Window->head.pti->TIF_flags & TIF_DISABLEIME))
+       ghklNewThread = ghKLSentToShell;
 
    if (IntCheckFullscreen(Window))
        return;

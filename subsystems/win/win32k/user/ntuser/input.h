@@ -240,4 +240,5 @@ extern BYTE gafAsyncKeyState[256 * 2 / 8]; // 2 bits per key
 
 extern PKL gspklBaseLayout;
 extern HKL ghKLSentToShell;
+extern HKL ghklNewThread;
 extern KEYBOARD_ATTRIBUTES gKeyboardInfo;

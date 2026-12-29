@@ -182,6 +182,7 @@ typedef struct _THREADINFO
     HANDLE hCompletionPortClient;
     PVOID pCompletionPort;
     BOOLEAN MouseInPointerEnabled;
+    BOOLEAN LanguageKeyPending;
     LIST_ENTRY CompletionWindows;
     LIST_ENTRY DispatchNotifications;
     SINGLE_LIST_ENTRY  ReferencesList;

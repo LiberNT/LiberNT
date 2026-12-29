@@ -1,0 +1,302 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test how the input language changes in a process without IME
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "precomp.h"
+
+#include <winreg.h>
+#include <imm.h>
+
+#define CLASSNAME L"DisabledImeInputLanguage"
+
+typedef enum
+{
+    PeerRead,
+    PeerActivate,
+    PeerTakeFocus,
+    PeerExit
+} PEER_ACTION;
+
+static HANDLE s_Command, s_Done;
+static PEER_ACTION s_Action;
+static HKL s_Layout, s_LastLayout;
+static HWND s_MainWnd, s_PeerWnd;
+static DWORD s_PeerTid;
+static UINT s_MainChanges, s_PeerChanges;
+static BOOL s_KeyUp;
+
+static LRESULT CALLBACK
+WindowProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_INPUTLANGCHANGE)
+    {
+        if (hwnd == s_PeerWnd)
+            s_PeerChanges++;
+        else
+            s_MainChanges++;
+        s_LastLayout = (HKL)lParam;
+    }
+    if (Message == WM_KEYUP && wParam == VK_F24)
+        s_KeyUp = TRUE;
+    return DefWindowProcW(hwnd, Message, wParam, lParam);
+}
+
+static HWND
+CreateTestWindow(int x)
+{
+    return CreateWindowW(CLASSNAME, CLASSNAME, WS_OVERLAPPEDWINDOW | WS_VISIBLE, x, 50, 200, 150, NULL, NULL,
+                         GetModuleHandleW(NULL), NULL);
+}
+
+static void
+ReadMessages(void)
+{
+    MSG Msg;
+
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
+}
+
+static BOOL
+WaitAndReadMessages(HANDLE Object)
+{
+    DWORD Result;
+
+    do
+    {
+        Result = MsgWaitForMultipleObjectsEx(1, &Object, 10000, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        ReadMessages();
+    } while (Result == WAIT_OBJECT_0 + 1);
+    return Result == WAIT_OBJECT_0;
+}
+
+static BOOL
+WaitForMain(const volatile BOOL *Flag, const volatile UINT *Count)
+{
+    DWORD End = GetTickCount() + 10000;
+
+    while (!(Flag ? *Flag : *Count != 0))
+    {
+        if ((LONG)(End - GetTickCount()) <= 0)
+            return FALSE;
+        MsgWaitForMultipleObjectsEx(0, NULL, 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        ReadMessages();
+    }
+    return TRUE;
+}
+
+static DWORD WINAPI
+PeerThread(PVOID Param)
+{
+    s_PeerWnd = CreateTestWindow(300);
+    ReadMessages();
+    SetEvent(s_Done);
+    while (WaitAndReadMessages(s_Command) && s_Action != PeerExit)
+    {
+        if (s_Action == PeerActivate)
+            ActivateKeyboardLayout(s_Layout, 0);
+        else if (s_Action == PeerTakeFocus)
+            SetForegroundWindow(s_PeerWnd);
+        else
+            ReadMessages();
+        SetEvent(s_Done);
+    }
+    DestroyWindow(s_PeerWnd);
+    return 0;
+}
+
+static void
+RunPeer(PEER_ACTION Action, HKL Layout)
+{
+    s_Action = Action;
+    s_Layout = Layout;
+    SetEvent(s_Command);
+    ok(WaitAndReadMessages(s_Done), "the peer thread did not answer\n");
+}
+
+static DWORD WINAPI
+LayoutThread(PVOID Param)
+{
+    *(HKL *)Param = GetKeyboardLayout(0);
+    return 0;
+}
+
+static void
+Check(PCSTR Case, HKL Main, HKL Peer, HKL New, UINT MainChanges)
+{
+    HKL NewLayout = NULL;
+    HANDLE Thread;
+
+    ReadMessages();
+    RunPeer(PeerRead, NULL);
+    Thread = CreateThread(NULL, 0, LayoutThread, &NewLayout, 0, NULL);
+    ok(Thread != NULL && WaitAndReadMessages(Thread), "%s: the new thread did not end\n", Case);
+    if (Thread)
+        CloseHandle(Thread);
+    ok(GetKeyboardLayout(0) == Main, "%s: the thread has %p, expected %p\n", Case, GetKeyboardLayout(0), Main);
+    ok(GetKeyboardLayout(s_PeerTid) == Peer, "%s: the peer thread has %p, expected %p\n", Case,
+       GetKeyboardLayout(s_PeerTid), Peer);
+    ok(NewLayout == New, "%s: a new thread has %p, expected %p\n", Case, NewLayout, New);
+    ok(s_MainChanges == MainChanges, "%s: the window got %u WM_INPUTLANGCHANGE, expected %u\n", Case, s_MainChanges,
+       MainChanges);
+    ok(s_PeerChanges == 0, "%s: the peer window got %u WM_INPUTLANGCHANGE\n", Case, s_PeerChanges);
+}
+
+static BOOL
+Prepare(PCSTR Case, HKL Layout, HKL Other)
+{
+    SetForegroundWindow(s_MainWnd);
+    ReadMessages();
+    RunPeer(PeerActivate, Layout);
+    ActivateKeyboardLayout(Other, 0);
+    ActivateKeyboardLayout(Layout, 0);
+    ReadMessages();
+    RunPeer(PeerRead, NULL);
+    if (GetForegroundWindow() != s_MainWnd || GetFocus() != s_MainWnd)
+    {
+        skip("%s: the test window is not the foreground window with the keyboard focus\n", Case);
+        return FALSE;
+    }
+    s_MainChanges = s_PeerChanges = 0;
+    return TRUE;
+}
+
+static void
+SendKeys(const WORD *Keys, UINT Count)
+{
+    INPUT Input[8];
+    UINT i;
+
+    ZeroMemory(Input, sizeof(Input));
+    for (i = 0; i < 2 * Count; i++)
+    {
+        WORD Key = Keys[i < Count ? i : 2 * Count - 1 - i];
+
+        Input[i].type = INPUT_KEYBOARD;
+        Input[i].ki.wVk = Key;
+        Input[i].ki.wScan = (WORD)MapVirtualKeyW(Key, MAPVK_VK_TO_VSC);
+        Input[i].ki.dwFlags = (i < Count ? 0 : KEYEVENTF_KEYUP) | (Key == VK_LWIN ? KEYEVENTF_EXTENDEDKEY : 0);
+    }
+    ok(SendInput(2 * Count, Input, sizeof(Input[0])) == 2 * Count, "SendInput failed with error %lu\n", GetLastError());
+}
+
+static void
+TestLayouts(HKL First, HKL Second)
+{
+    if (Prepare("focus", First, Second))
+    {
+        ActivateKeyboardLayout(Second, 0);
+        Check("ActivateKeyboardLayout", Second, First, Second, 1);
+        RunPeer(PeerTakeFocus, NULL);
+        ok(GetForegroundWindow() == s_PeerWnd, "the peer window is not the foreground window\n");
+        Check("focus", Second, First, Second, 1);
+    }
+    if (Prepare("KLF_SETFORPROCESS", First, Second))
+    {
+        ActivateKeyboardLayout(Second, KLF_SETFORPROCESS);
+        Check("KLF_SETFORPROCESS", Second, Second, First, 0);
+    }
+    if (Prepare("WM_INPUTLANGCHANGEREQUEST", First, Second))
+    {
+        SendMessageW(s_MainWnd, WM_INPUTLANGCHANGEREQUEST, 0, (LPARAM)Second);
+        Check("WM_INPUTLANGCHANGEREQUEST", Second, Second, First, 0);
+    }
+}
+
+static BOOL
+IsPreloaded(HKL Layout)
+{
+    WCHAR Name[16], Value[KL_NAMELENGTH];
+    DWORD i, NameLength, Size;
+    BOOL Found = FALSE;
+    HKEY Key;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Keyboard Layout\\Preload", 0, KEY_READ, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    for (i = 0; !Found; i++)
+    {
+        NameLength = _countof(Name);
+        Size = sizeof(Value);
+        if (RegEnumValueW(Key, i, Name, &NameLength, NULL, NULL, (BYTE *)Value, &Size) != ERROR_SUCCESS)
+            break;
+        Value[_countof(Value) - 1] = UNICODE_NULL;
+        Found = LOWORD(wcstoul(Value, NULL, 16)) == LOWORD(Layout);
+    }
+    RegCloseKey(Key);
+    return Found;
+}
+
+static void
+TestKeys(HKL First, HKL Second)
+{
+    static const WORD AltShift[] = { VK_LMENU, VK_LSHIFT }, WinSpace[] = { VK_LWIN, VK_SPACE }, Marker[] = { VK_F24 };
+
+    if (GetKeyboardLayoutList(0, NULL) != 2)
+    {
+        skip("the keys need exactly two input languages\n");
+        return;
+    }
+    if (Prepare("Alt+Shift", First, Second))
+    {
+        s_KeyUp = FALSE;
+        SendKeys(AltShift, _countof(AltShift));
+        SendKeys(Marker, _countof(Marker));
+        ok(WaitForMain(&s_KeyUp, NULL), "the window did not get the last key\n");
+        Check("Alt+Shift", First, First, First, 0);
+        s_MainChanges = 0;
+        SendKeys(WinSpace, _countof(WinSpace));
+        if (!WaitForMain(NULL, &s_MainChanges) && !(IsPreloaded(First) && IsPreloaded(Second)))
+        {
+            skip("Win+Space needs both languages in the language list of the user\n");
+            return;
+        }
+        ok(s_MainChanges != 0, "Win+Space did not change the input language\n");
+        ok(s_LastLayout == Second, "Win+Space changed to %p, expected %p\n", s_LastLayout, Second);
+        Check("Win+Space", Second, First, Second, 1);
+    }
+}
+
+START_TEST(DisabledImeInputLanguage)
+{
+    WNDCLASSW wc = { 0 };
+    HKL OldLayout = GetKeyboardLayout(0);
+    HKL English, Japanese;
+    HANDLE Thread;
+
+    ok(ImmDisableIME((DWORD)-1), "ImmDisableIME failed with error %lu\n", GetLastError());
+    English = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
+    Japanese = LoadKeyboardLayoutW(L"00000411", KLF_NOTELLSHELL);
+    ok(English != NULL && Japanese != NULL && English != Japanese, "the layouts are %p and %p\n", English, Japanese);
+
+    wc.lpfnWndProc = WindowProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = CLASSNAME;
+    ok(RegisterClassW(&wc) != 0, "RegisterClassW failed with error %lu\n", GetLastError());
+    s_MainWnd = CreateTestWindow(50);
+    ok(s_MainWnd != NULL, "CreateWindowW failed with error %lu\n", GetLastError());
+
+    s_Command = CreateEventW(NULL, FALSE, FALSE, NULL);
+    s_Done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Thread = CreateThread(NULL, 0, PeerThread, NULL, 0, &s_PeerTid);
+    ok(Thread != NULL, "CreateThread failed with error %lu\n", GetLastError());
+    if (!Thread)
+        return;
+    ok(WaitAndReadMessages(s_Done), "the peer thread did not start\n");
+
+    TestLayouts(English, Japanese);
+    TestLayouts(Japanese, English);
+    TestKeys(English, Japanese);
+
+    s_Action = PeerExit;
+    SetEvent(s_Command);
+    ok(WaitAndReadMessages(Thread), "the peer thread did not exit\n");
+    CloseHandle(Thread);
+    CloseHandle(s_Command);
+    CloseHandle(s_Done);
+    DestroyWindow(s_MainWnd);
+    UnregisterClassW(CLASSNAME, wc.hInstance);
+    ActivateKeyboardLayout(OldLayout, 0);
+}

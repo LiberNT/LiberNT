@@ -28,6 +28,7 @@ PKBDFILE gpkfList = NULL;
 DWORD gSystemFS = 0;
 UINT gSystemCPCharSet = 0;
 HKL ghKLSentToShell = NULL;
+HKL ghklNewThread = NULL;
 
 typedef PVOID (*PFN_KBDLAYERDESCRIPTOR)(VOID);
 
@@ -542,11 +543,11 @@ IntGetNewThreadKeyboardLayout(VOID)
 {
     PKL pKL = gspklBaseLayout;
 
-    if (pKL && ghKLSentToShell)
+    if (pKL && ghklNewThread)
     {
         do
         {
-            if (pKL->hkl == ghKLSentToShell && !(pKL->dwKL_Flags & KL_UNLOAD))
+            if (pKL->hkl == ghklNewThread && !(pKL->dwKL_Flags & KL_UNLOAD))
                 return pKL;
             pKL = pKL->pklNext;
         } while (pKL != gspklBaseLayout);
@@ -755,6 +756,7 @@ co_UserActivateKeyboardLayout(
     USER_REFERENCE_ENTRY Ref1, Ref2;
     PCLIENTINFO ClientInfo;
     BOOL bSetForProcess = !!(uFlags & KLF_SETFORPROCESS);
+    BOOL bOnlyThreads = bSetForProcess && (pti->TIF_flags & TIF_DISABLEIME);
 
     IntReferenceThreadInfo(pti);
     ClientInfo = pti->pClientInfo;
@@ -800,12 +802,14 @@ co_UserActivateKeyboardLayout(
         ClientInfo->hKL = pKL->hkl;
     }
 
-    if (IntIsKeyboardInputThread(pti) && !(pti->TIF_flags & TIF_CSRSSTHREAD))
+    if (!bOnlyThreads && IntIsKeyboardInputThread(pti) && !(pti->TIF_flags & TIF_CSRSSTHREAD))
         ghklForeground = pKL->hkl;
 
     /* Send shell message if necessary */
-    if (gptiForeground && (gptiForeground->ppi == pti->ppi))
+    if (!bOnlyThreads && gptiForeground && (gptiForeground->ppi == pti->ppi))
     {
+        ghklNewThread = pKL->hkl;
+
         /* Send the HKL if needed and remember it */
         if (ghKLSentToShell != pKL->hkl)
         {
@@ -814,7 +818,7 @@ co_UserActivateKeyboardLayout(
         }
     }
 
-    if (pti->MessageQueue)
+    if (pti->MessageQueue && !bOnlyThreads)
     {
         /* Determine the target window */
         pTargetWnd = pti->MessageQueue->spwndFocus;
@@ -870,8 +874,13 @@ co_IntSyncForegroundKeyboardLayout(_Inout_ PTHREADINFO pti)
 {
     PTHREADINFO ptiPrev;
     PKL pKL;
+    BOOLEAN KeyPending = pti->LanguageKeyPending;
 
     ASSERT(pti == PsGetCurrentThreadWin32Thread());
+
+    pti->LanguageKeyPending = FALSE;
+    if ((pti->TIF_flags & TIF_DISABLEIME) && !KeyPending)
+        return;
 
     if (!ghklForeground || !IntIsKeyboardInputThread(pti) || !pti->KeyboardLayout ||
         pti->KeyboardLayout->hkl == ghklForeground || gptiSyncingLayout == pti ||
@@ -956,6 +965,7 @@ co_IntUnloadKeyboardLayoutEx(
     {
         co_IntShellHookNotify(HSHELL_LANGUAGE, 0, 0);
         ghKLSentToShell = NULL;
+        ghklNewThread = NULL;
     }
 
     return TRUE;

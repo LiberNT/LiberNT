@@ -85,6 +85,7 @@ list(APPEND SOURCE
     DialogDpiChangeBehavior.c
     DialogShellFont.c
     DialogOwnerDestroyed.c
+    DisabledImeInputLanguage.c
     DisplayConfigTarget.c
     DM_REPOSITION.c
     Dpi.c
