@@ -265,6 +265,31 @@ int main(void)
     HOST_CHECK(Starved->Priority == 15 && Starved->BasePriority == 8);
     HOST_CHECK(StillQueued(0) == CROWD - 1 && Lifted(CROWD) == 1);
 
+    /* Threads that rejoin the tail of a lower priority must not extend
+     * the scan of that list indefinitely. */
+    Reset();
+    Starved = Queue(0, 0, 4000, FALSE);
+    for (Index = 1; Index < CROWD; ++Index)
+        QueueAt(Index, 0, 1, 1, FALSE);
+    for (Scans = 0; Scans < 4 && Starved->Priority == 8; ++Scans)
+    {
+        KiScanReadyQueues();
+        HostIrql = SYNCH_LEVEL;
+        KiAcquirePrcbLock(&Pcr[0].Prcb);
+        for (Index = 0; Index < 32; ++Index)
+        {
+            PLIST_ENTRY Head = &Pcr[0].Prcb.DispatcherReadyListHead[1];
+            PKTHREAD First = CONTAINING_RECORD(Head->Flink, KTHREAD, WaitListEntry);
+
+            KiReadyQueueRemove(&Pcr[0].Prcb, First, 1);
+            KiReadyQueueInsert(&Pcr[0].Prcb, First, 1, FALSE);
+        }
+        KiReleasePrcbLock(&Pcr[0].Prcb);
+        HostIrql = PASSIVE_LEVEL;
+    }
+    HOST_CHECK(Starved->Priority == 15 && Starved->BasePriority == 8);
+    HOST_CHECK(StillQueued(0) == 0 && Lifted(CROWD) == 1);
+
     /* However many threads of lower priority stand below it: the scans get to a starved one */
     for (Preempted = 1; Preempted < CROWD; Preempted++)
     {
