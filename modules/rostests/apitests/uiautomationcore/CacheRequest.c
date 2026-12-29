@@ -5942,6 +5942,18 @@ static void test_rectangles(IUIAutomation *uia)
     }
 }
 
+static HRESULT set_test_value(IUIAutomationValuePattern *pattern, const WCHAR *value)
+{
+    BSTR text = SysAllocString(value);
+    HRESULT hr;
+
+    if (!text)
+        return E_OUTOFMEMORY;
+    hr = IUIAutomationValuePattern_SetValue(pattern, text);
+    SysFreeString(text);
+    return hr;
+}
+
 static void test_value_pattern(IUIAutomation *uia, HWND hwnd)
 {
     IUIAutomationValuePattern *pattern = NULL, *cached_pattern = NULL;
@@ -5986,7 +5998,7 @@ static void test_value_pattern(IUIAutomation *uia, HWND hwnd)
 
         native_value_calls = 0;
         memset(native_value_text, 0, sizeof(native_value_text));
-        hr = IUIAutomationValuePattern_SetValue(pattern, (BSTR)L"pattern value");
+        hr = set_test_value(pattern, L"pattern value");
         ok(hr == S_OK && native_value_calls == 1 && !lstrcmpW(native_value_text, L"pattern value"),
                 "SetValue returned %#lx, calls %u, text %s\n", hr, native_value_calls,
                 wine_dbgstr_w(native_value_text));
@@ -6074,7 +6086,7 @@ static void test_value_pattern(IUIAutomation *uia, HWND hwnd)
         ok(hr == S_OK && read_only, "IsReadOnly after the pattern disappeared returned %#lx, %d\n", hr, read_only);
 
         native_value_calls = 0;
-        hr = IUIAutomationValuePattern_SetValue(pattern, (BSTR)L"ignored value");
+        hr = set_test_value(pattern, L"ignored value");
         ok(hr == UIA_E_INVALIDOPERATION && !native_value_calls,
                 "SetValue after the pattern disappeared returned %#lx, calls %u\n", hr, native_value_calls);
         Root.support_value = TRUE;
@@ -6161,7 +6173,7 @@ static void test_native_edit_value(IUIAutomation *uia, HWND parent)
         ok(hr == S_OK && read_only == cases[i].read_only, "Edit IsReadOnly returned %#lx, %d, expected %d\n",
                 hr, read_only, cases[i].read_only);
 
-        hr = IUIAutomationValuePattern_SetValue(pattern, (BSTR)L"changed text");
+        hr = set_test_value(pattern, L"changed text");
         ok(hr == cases[i].set_hr, "Edit SetValue returned %#lx, expected %#lx\n", hr, cases[i].set_hr);
         memset(window_text, 0, sizeof(window_text));
         GetWindowTextW(edit, window_text, ARRAY_SIZE(window_text));
@@ -6188,7 +6200,7 @@ static void test_native_edit_value(IUIAutomation *uia, HWND parent)
         hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(pattern, &read_only);
         ok(hr == S_OK && !read_only, "Destroyed edit IsReadOnly returned %#lx, %d\n", hr, read_only);
 
-        hr = IUIAutomationValuePattern_SetValue(pattern, (BSTR)L"ignored text");
+        hr = set_test_value(pattern, L"ignored text");
         ok(hr == UIA_E_ELEMENTNOTENABLED, "Destroyed edit SetValue returned %#lx\n", hr);
 
         IUIAutomationValuePattern_Release(pattern);
@@ -11949,7 +11961,7 @@ static void test_native_edit_value_other_thread(IUIAutomation *uia)
     hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(pattern, &read_only);
     ok(hr == S_OK && !read_only, "Cross-thread edit IsReadOnly returned %#lx, %d\n", hr, read_only);
 
-    hr = IUIAutomationValuePattern_SetValue(pattern, (BSTR)L"remote changed");
+    hr = set_test_value(pattern, L"remote changed");
     ok(hr == S_OK, "Cross-thread edit SetValue returned %#lx\n", hr);
     memset(window_text, 0, sizeof(window_text));
     GetWindowTextW(data.edit, window_text, ARRAY_SIZE(window_text));

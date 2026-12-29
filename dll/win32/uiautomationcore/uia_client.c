@@ -4072,7 +4072,11 @@ static HRESULT create_wine_uia_nested_node_provider(struct uia_node *node, LRESU
     {
         prov = calloc(1, sizeof(*prov));
         if (!prov)
+        {
+            IWineUiaNode_Release(nested_node);
+            uia_stop_client_thread();
             return E_OUTOFMEMORY;
+        }
 
         prov->IWineUiaProvider_iface.lpVtbl = &uia_nested_node_provider_vtbl;
         prov->nested_node = nested_node;
