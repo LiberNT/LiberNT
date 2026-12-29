@@ -664,6 +664,7 @@ KMT_TESTFUNC Test_SeSddl;
 KMT_TESTFUNC Test_SeSddlListOrder;
 KMT_TESTFUNC Test_SeQueryInfoToken;
 KMT_TESTFUNC Test_SeTokenFiltering;
+KMT_TESTFUNC Test_SeTokenLayoutKM;
 KMT_TESTFUNC Test_SePrimaryTokenRelease;
 KMT_TESTFUNC Test_SeAccessState;
 KMT_TESTFUNC Test_RtlAvlTree;
@@ -1484,6 +1485,7 @@ const KMT_TEST TestList[] =
     { "SeSddlListOrder",                    Test_SeSddlListOrder },
     { "SeQueryInfoToken",                   Test_SeQueryInfoToken },
     { "SeTokenFiltering",                   Test_SeTokenFiltering },
+    { "-SeTokenLayoutKM",                   Test_SeTokenLayoutKM },
     { "SePrimaryTokenRelease",              Test_SePrimaryTokenRelease },
     { "SeAccessState",                      Test_SeAccessState },
     { "ZwAllocateVirtualMemory",            Test_ZwAllocateVirtualMemory },

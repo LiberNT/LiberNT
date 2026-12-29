@@ -552,6 +552,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_se/SeSddl.c
     ntos_se/SeQueryInfoToken.c
     ntos_se/SeTokenFiltering.c
+    ntos_se/SeTokenLayout.c
     ntos_se/SeAccessState.c
     ntos_se/SePrimaryTokenRelease.c
     ntos_tm/TmTransactions.c
@@ -834,6 +835,7 @@ list(APPEND KMTEST_SOURCE
     ntos_se/NtFilterToken.c
     ntos_se/SeLowBoxToken.c
     ntos_se/SeLinkedPair_user.c
+    ntos_se/SeTokenLayout_user.c
     rtl/RtlTokenMembership_user.c
     ntos_se/SeAuditAlarm.c
     ntos_se/SeSecurityDirectory.c
