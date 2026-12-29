@@ -10,6 +10,7 @@ extern void func_OverlappedResultApc(void);
 extern void func_RefusedConnectClose(void);
 extern void func_RefusedConnectPoll(void);
 extern void func_ConnectPeerName(void);
+extern void func_ConnectionErrors(void);
 extern void func_BusyLoopback(void);
 extern void func_CloseCompletion(void);
 extern void func_UdpDisconnect(void);
@@ -83,6 +84,7 @@ const struct test winetest_testlist[] =
     { "RefusedConnectClose", func_RefusedConnectClose },
     { "RefusedConnectPoll", func_RefusedConnectPoll },
     { "ConnectPeerName", func_ConnectPeerName },
+    { "ConnectionErrors", func_ConnectionErrors },
     { "BusyLoopback", func_BusyLoopback },
     { "CloseCompletion", func_CloseCompletion },
     { "UdpDisconnect", func_UdpDisconnect },
