@@ -149,6 +149,16 @@ bool Edit::Touched() const
     return !m_Undo.empty() && !Same(m_Undo.front(), Now);
 }
 
+bool Edit::CanUndo() const
+{
+    for (const Cut &cut : m_Undo)
+    {
+        if (!Same(cut, Now))
+            return true;
+    }
+    return false;
+}
+
 void Edit::Mark()
 {
     if (!m_Undo.empty() && Same(m_Undo.back(), Now))
@@ -167,6 +177,8 @@ void Edit::Forget()
 
 bool Edit::Undo()
 {
+    while (!m_Undo.empty() && Same(m_Undo.back(), Now))
+        m_Undo.pop_back();
     if (m_Undo.empty())
         return false;
     m_Redo.push_back(Now);

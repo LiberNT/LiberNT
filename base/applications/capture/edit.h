@@ -89,7 +89,7 @@ public:
     void Forget();
     bool Undo();
     bool Redo();
-    bool CanUndo() const { return !m_Undo.empty(); }
+    bool CanUndo() const;
     bool CanRedo() const { return !m_Redo.empty(); }
     bool Touched() const;
     int Version() const { return m_Version; }

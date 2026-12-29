@@ -55,6 +55,9 @@ static void TestSplit()
     ok(!edit.Touched(), "The film still counts as touched\n");
     ok(edit.Redo() && edit.Redo() && edit.Redo() && !edit.Redo(), "The redo steps are wrong\n");
     CheckClips(edit, closed, 2, "Redone");
+    edit.Mark();
+    ok(edit.Undo(), "No undo after an edit that changed nothing\n");
+    CheckClips(edit, three, 3, "Undone past the empty step");
     edit.Remove(0);
     edit.Remove(1);
     edit.CloseGaps();
