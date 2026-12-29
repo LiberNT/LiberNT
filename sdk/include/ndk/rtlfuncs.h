@@ -3475,7 +3475,6 @@ RtlDosPathNameToRelativeNtPathName_U(
     _Out_ PRTL_RELATIVE_NAME_U RelativeName
 );
 
-_At_(Destination->Buffer, _Out_bytecap_(Destination->MaximumLength))
 NTSYSAPI
 NTSTATUS
 NTAPI
@@ -3488,6 +3487,7 @@ RtlExpandEnvironmentStrings(
     _Out_opt_ PSIZE_T ReturnLength
 );
 
+_At_(Destination->Buffer, _Out_bytecap_(Destination->MaximumLength))
 NTSYSAPI
 NTSTATUS
 NTAPI
