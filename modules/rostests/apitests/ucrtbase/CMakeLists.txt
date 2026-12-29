@@ -70,7 +70,6 @@ list(APPEND SOURCE
     runtime_abort_behavior.c
     runtime_handlers.c
     runtime_fpreset.c
-    runtime_onexit.c
     runtime_controlfp_secure.c
     runtime_handler_state.c
     runtime_terminate.c
