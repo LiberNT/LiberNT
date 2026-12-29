@@ -48,7 +48,7 @@ void Document::Close()
     Voices.clear();
 }
 
-static const DWORD StoreMagic = '1tdE';
+static const DWORD StoreMagic = '2tdE';
 
 bool Document::StorePath(wchar_t *path) const
 {
@@ -98,7 +98,7 @@ void Document::Keep()
     file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (file == INVALID_HANDLE_VALUE)
         return;
-    good = Put(file, head, 4) && Put(file, Edit.Now.Crop, 4) && Put(file, Edit.Now.Quiet, 2) &&
+    good = Put(file, head, 4) && Put(file, Edit.Now.Crop, 4) && Put(file, Edit.Now.Quiet, 2) && Put(file, &Edit.Now.Saved, 1) &&
            Put(file, &Edit.Now.Clips[0], head[1]) && (!head[2] || Put(file, &Edit.Now.Items[0], head[2]));
     for (size_t i = 0; good && i < Voices.size(); i++)
     {
@@ -126,7 +126,9 @@ void Document::Recall()
     if (file == INVALID_HANDLE_VALUE)
         return;
     good = GetFileSizeEx(file, &size) && Take(file, head, 4) && head[0] == StoreMagic && head[1] >= 1 &&
-           head[1] <= 10000 && head[2] <= 10000 && head[3] <= 1000 && Take(file, cut.Crop, 4) && Take(file, cut.Quiet, 2);
+           head[1] <= 10000 && head[2] <= 10000 && head[3] <= 1000 && Take(file, cut.Crop, 4) && Take(file, cut.Quiet, 2) &&
+           Take(file, &cut.Saved, 1) && cut.Saved.Size >= 10 && cut.Saved.Size <= 100 && cut.Saved.Rate >= 0 &&
+           cut.Saved.Rate <= 240;
     if (good)
     {
         cut.Clips.resize(head[1]);
@@ -313,32 +315,22 @@ bool Document::SaveBeside()
     return false;
 }
 
-bool Document::SaveFrame()
+void Document::CopyFrame()
 {
-    wchar_t path[MAX_PATH];
     Renderer renderer;
     Bitmap picture;
     int width, height;
 
     OutputSize(Film, Edit.Now, &width, &height);
-    if (!Options.NewPath(Str(IDS_PICTURE), L"png", path) || !renderer.Open(Film) || !picture.Resize(width, height) ||
-        !renderer.Draw(Edit, Position, picture) || !SavePicture(path, picture))
-        return false;
-    CopyPicture(m_Window, picture);
-    StringCchCopyW(Saved, ARRAYSIZE(Saved), path);
-    return true;
+    if (renderer.Open(Film) && picture.Resize(width, height) && renderer.Draw(Edit, Position, picture))
+        CopyPicture(m_Window, picture);
 }
 
 void Document::Copy()
 {
     if (Film.Picture)
     {
-        Renderer renderer;
-        Bitmap picture;
-        int width, height;
-        OutputSize(Film, Edit.Now, &width, &height);
-        if (renderer.Open(Film) && picture.Resize(width, height) && renderer.Draw(Edit, 0, picture))
-            CopyPicture(m_Window, picture);
+        CopyFrame();
         return;
     }
     if (!Edit.Touched())
@@ -405,12 +397,12 @@ void CopyFileName(HWND window, const wchar_t *path)
     ToClipboard(window, CF_HDROP, data);
 }
 
-void FormatTime(wchar_t *text, size_t size, double seconds, bool hundredths)
+void FormatTime(wchar_t *text, size_t size, double seconds, bool tenths)
 {
     int whole = (int)seconds;
 
-    if (hundredths)
-        StringCchPrintfW(text, size, L"%d:%02d.%02d", whole / 60, whole % 60, (int)((seconds - whole) * 100 + 0.5) % 100);
+    if (tenths)
+        StringCchPrintfW(text, size, L"%d:%02d.%d", whole / 60, whole % 60, (int)((seconds - whole) * 10 + 0.01));
     else
         StringCchPrintfW(text, size, L"%d:%02d", whole / 60, whole % 60);
 }
@@ -425,12 +417,26 @@ bool DrawSaved(UI &ui, const Document &document, int center, int bottom)
     if (!name || document.Exporter.Running())
         return false;
     StringCchPrintfW(text, ARRAYSIZE(text), Str(SUCCEEDED(document.Exporter.Result()) ? IDS_SAVED : IDS_NOT_SAVED), name + 1);
-    width = ui.TextWidth(text, 13 * ui.Scale, false) + ui.S(24);
+    width = ui.Wide(text) + ui.S(24);
     box = MakeBox(center - width / 2, bottom - ui.S(28), width, ui.S(28));
     ui.Round(box, ui.S(4) * 1.0f, Colors.Base, 0.9f);
     ui.Frame(box, ui.S(4) * 1.0f, 1, Colors.Line);
     ui.Label(box, text, Align::Center);
     return ui.Click(43, box);
+}
+
+void DrawProgress(UI &ui, Document &document, const Box &box)
+{
+    float done = document.Exporter.Progress();
+    wchar_t text[64];
+
+    ui.Round(box, ui.S(3) * 1.0f, Colors.Field);
+    ui.Fill(MakeBox(box.Left, box.Bottom - ui.S(2), (int)(box.Width() * done), ui.S(2)), Colors.Accent);
+    StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_SAVING), (int)(done * 100));
+    ui.Label(MakeBox(box.Left + ui.S(8), box.Top, box.Width(), box.Height()), text);
+    if (ui.Button(40, MakeBox(box.Right - box.Height(), box.Top, box.Height(), box.Height()), Icon::Dismiss, NULL, Look::Plain,
+                  true, Str(IDS_CANCEL)))
+        document.Exporter.Cancel();
 }
 
 void DrawHatch(UI &ui, const Box &box)

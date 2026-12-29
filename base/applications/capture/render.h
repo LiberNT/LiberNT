@@ -18,6 +18,7 @@ namespace Capture
 typedef std::vector<std::vector<short> > VoiceList;
 
 void OutputSize(const Film &film, const Cut &cut, int *width, int *height);
+float OutputRate(const Film &film, const Cut &cut);
 void MixSound(const Film &film, const Edit &edit, const VoiceList &voices, LONGLONG at, short *out, int count);
 
 class Renderer

@@ -319,35 +319,43 @@ void App::Command(const wchar_t *command)
         OpenStudio();
 }
 
-void App::Menu(HWND window, const RECT &place)
+void App::Menu(HWND window, const Box &place, bool quality)
 {
     static const DWORD rates[] = { 15, 30, 60 }, qualities[] = { 10, 40, 66, 100 }, delays[] = { 0, 3, 5, 10 };
-    HMENU menu = CreatePopupMenu(), rate = CreatePopupMenu(), quality = CreatePopupMenu(), delay = CreatePopupMenu();
+    HMENU menu = CreatePopupMenu(), delay;
+    RECT at = { place.Left, place.Top, place.Right, place.Bottom };
     wchar_t text[64];
     int chosen;
 
-    for (int i = 0; i < 3; i++)
+    MapWindowPoints(window, NULL, (POINT *)&at, 2);
+    if (quality)
     {
-        StringCchPrintfW(text, ARRAYSIZE(text), L"%u", rates[i]);
-        AppendMenuW(rate, Options.Rate == rates[i] ? MF_CHECKED : 0, (UINT_PTR)(100 + i), text);
+        for (int i = 0; i < 4; i++)
+            AppendMenuW(menu, Options.Quality == qualities[i] ? MF_CHECKED : 0, (UINT_PTR)(110 + i), Str(IDS_LOW + i));
+        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        for (int i = 0; i < 3; i++)
+        {
+            StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_PER_SECOND), (int)rates[i]);
+            AppendMenuW(menu, Options.Rate == rates[i] ? MF_CHECKED : 0, (UINT_PTR)(100 + i), text);
+        }
     }
-    for (int i = 0; i < 4; i++)
-        AppendMenuW(quality, Options.Quality == qualities[i] ? MF_CHECKED : 0, (UINT_PTR)(110 + i), Str(IDS_LOW + i));
-    for (int i = 0; i < 4; i++)
+    else
     {
-        StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_SECONDS), delays[i]);
-        AppendMenuW(delay, Options.Delay == delays[i] ? MF_CHECKED : 0, (UINT_PTR)(120 + i), i ? text : Str(IDS_AT_ONCE));
+        delay = CreatePopupMenu();
+        for (int i = 0; i < 4; i++)
+        {
+            StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_SECONDS), delays[i]);
+            AppendMenuW(delay, Options.Delay == delays[i] ? MF_CHECKED : 0, (UINT_PTR)(120 + i), i ? text : Str(IDS_AT_ONCE));
+        }
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)delay, Str(IDS_START_AFTER));
+        AppendMenuW(menu, Options.Keys ? MF_CHECKED : 0, 2, Str(IDS_KEYS));
+        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(menu, 0, 3, Str(IDS_SAVE_TO));
+        if (!m_Studio)
+            AppendMenuW(menu, 0, 4, Str(IDS_OPEN_STUDIO));
     }
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)rate, Str(IDS_RATE));
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)quality, Str(IDS_QUALITY));
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)delay, Str(IDS_START_AFTER));
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(menu, Options.Clicks ? MF_CHECKED : 0, 1, Str(IDS_CLICKS));
-    AppendMenuW(menu, Options.Keys ? MF_CHECKED : 0, 2, Str(IDS_KEYS));
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(menu, 0, 3, Str(IDS_SAVE_TO));
-    AppendMenuW(menu, 0, 4, Str(IDS_OPEN_STUDIO));
-    chosen = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, place.right, place.bottom, 0, window, NULL);
+    chosen = (int)TrackPopupMenu(menu, TPM_RETURNCMD | (quality ? 0 : TPM_RIGHTALIGN), quality ? at.left : at.right, at.bottom, 0,
+                                 window, NULL);
     DestroyMenu(menu);
     if (chosen >= 100 && chosen < 103)
         Options.Rate = rates[chosen - 100];
@@ -355,8 +363,6 @@ void App::Menu(HWND window, const RECT &place)
         Options.Quality = qualities[chosen - 110];
     else if (chosen >= 120 && chosen < 124)
         Options.Delay = delays[chosen - 120];
-    else if (chosen == 1)
-        Options.Clicks = !Options.Clicks;
     else if (chosen == 2)
         Options.Keys = !Options.Keys;
     else if (chosen == 3)

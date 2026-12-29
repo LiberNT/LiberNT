@@ -61,7 +61,6 @@ private:
     void LoadSources();
     void DrawCapture(UI &ui);
     void DrawSources(UI &ui, const Box &box);
-    void DrawOptions(UI &ui, const Box &box);
 
     void DrawEditor(UI &ui);
     void DrawTop(UI &ui, const Box &box);
@@ -75,15 +74,20 @@ private:
     void DrawPanel(UI &ui, const Box &box);
     void DrawItemPanel(UI &ui, Box row, Item &item);
     void DrawCropPanel(UI &ui, Box row);
+    int Rows(UI &ui, int *heights) const;
+    void Head(UI &ui, Box *row, const wchar_t *title, const wchar_t *shown);
+    void Part(UI &ui, Box *row);
+    bool Check(UI &ui, int id, Box *row, int name, bool *value);
+    void PickRow(UI &ui, Box *row, int name, const wchar_t *shown, int what);
     bool Slide(UI &ui, int id, Box *row, int name, const wchar_t *shown, float value, float *changed);
     bool Swatches(UI &ui, Box *row, uint32_t *color);
     void Keys(UI &ui);
 
     void SplitHere();
     void DeleteSelected();
-    void CloseGap();
     void RemoveSilence();
     void SpeedMenu();
+    void Pick(int what);
     void ToggleVoice();
     void PumpVoice(bool last);
     void ExportAs();

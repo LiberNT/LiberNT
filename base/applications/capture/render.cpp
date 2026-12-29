@@ -16,7 +16,8 @@ namespace Capture
 
 void OutputSize(const Film &film, const Cut &cut, int *width, int *height)
 {
-    float wide = Max(1.0f, (cut.Crop[2] - cut.Crop[0]) * film.Width), high = Max(1.0f, (cut.Crop[3] - cut.Crop[1]) * film.Height);
+    float part = cut.Saved.Size / 100.0f, wide = Max(1.0f, (cut.Crop[2] - cut.Crop[0]) * film.Width * part);
+    float high = Max(1.0f, (cut.Crop[3] - cut.Crop[1]) * film.Height * part);
     float scale = Max(1.0f, SmallestFilm / Min(wide, high));
 
     *width = (int)(wide + 0.5f);
@@ -26,6 +27,11 @@ void OutputSize(const Film &film, const Cut &cut, int *width, int *height)
         *width = Clamp((int)(wide * scale + 0.5f) & ~1, SmallestFilm, LargestFilm);
         *height = Clamp((int)(high * scale + 0.5f) & ~1, SmallestFilm, LargestFilm);
     }
+}
+
+float OutputRate(const Film &film, const Cut &cut)
+{
+    return cut.Saved.Rate && cut.Saved.Rate < film.Rate ? (float)cut.Saved.Rate : film.Rate;
 }
 
 static float JoinVolume(const Edit &edit, int index, double into)
@@ -694,8 +700,7 @@ bool Exporter::Start(const wchar_t *film, const Edit &edit, const VoiceList &voi
     m_BitRate = bitRate;
     m_Notify = notify;
     m_Message = message;
-    m_Cancel = m_Done = 0;
-    m_Total = Max(1, edit.Length());
+    m_Cancel = m_Done = m_Total = 0;
     InterlockedExchange(&m_Running, 1);
     m_Thread = CreateThread(NULL, 0, Thread, this, 0, NULL);
     if (!m_Thread)
@@ -723,13 +728,17 @@ HRESULT Exporter::Run()
     FilmWriter writer;
     Bitmap picture;
     LONGLONG sent = 0;
-    int width, height, length = m_Edit.Length();
+    int width, height, length;
+    float rate;
     bool sound;
     HRESULT hr;
 
     if (!film.Open(m_Film) || !renderer.Open(film))
         return E_FAIL;
     OutputSize(film, m_Edit.Now, &width, &height);
+    rate = OutputRate(film, m_Edit.Now);
+    length = Max(1, (int)(m_Edit.Length() * (double)rate / film.Rate + 0.5));
+    InterlockedExchange(&m_Total, length);
     if (!picture.Resize(width, height))
         return E_OUTOFMEMORY;
     if (film.Picture)
@@ -740,7 +749,7 @@ HRESULT Exporter::Run()
     while (!film.SoundDone && !m_Cancel)
         Sleep(10);
     sound = film.Tracks[0].Count() || film.Tracks[1].Count() || !m_Voices.empty();
-    hr = writer.Open(m_Path, width, height, (DWORD)(film.Rate + 0.5f), m_BitRate, sound);
+    hr = writer.Open(m_Path, width, height, (DWORD)(rate + 0.5f), m_BitRate, sound);
     for (int frame = 0; frame < length && SUCCEEDED(hr); frame++)
     {
         if (m_Cancel)
@@ -748,9 +757,9 @@ HRESULT Exporter::Run()
             hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
             break;
         }
-        renderer.Draw(m_Edit, frame, picture);
+        renderer.Draw(m_Edit, Min(m_Edit.Length() - 1, (int)(frame * (double)film.Rate / rate)), picture);
         hr = writer.Picture(picture, frame);
-        for (LONGLONG until = (LONGLONG)((frame + 1) * (double)SoundRate / film.Rate);
+        for (LONGLONG until = (LONGLONG)((frame + 1) * (double)SoundRate / rate);
              SUCCEEDED(hr) && sound && sent < until; sent += 1024)
         {
             MixSound(film, m_Edit, m_Voices, sent, block, 1024);

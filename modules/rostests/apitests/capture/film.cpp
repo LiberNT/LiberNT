@@ -22,14 +22,14 @@ static void Mark(Bitmap &picture, int frame)
     }
 }
 
-static int ReadMark(const Bitmap &picture)
+static int ReadMark(const Bitmap &picture, int part = 1)
 {
     int frame = 0;
 
-    if (picture.Width != Width || picture.Height != Height)
+    if (picture.Width != Width / part || picture.Height != Height / part)
         return -1;
     for (int bit = 0; bit < 9; bit++)
-        frame |= (GreenOf(picture.Row(90)[32 + bit * 32]) > 127) << bit;
+        frame |= (GreenOf(picture.Row(90 / part)[(32 + bit * 32) / part]) > 127) << bit;
     return frame;
 }
 
@@ -161,6 +161,40 @@ static void TestExport(const wchar_t *path, const wchar_t *out)
     ok(!wrong, "%d exported frames are wrong\n", wrong);
 }
 
+static void TestSmaller(const wchar_t *path, const wchar_t *out)
+{
+    Film film;
+    Decoder decoder;
+    Bitmap picture;
+    Exporter exporter;
+    VoiceList voices;
+    Edit edit;
+    int got, wrong = 0;
+
+    edit.Open(Frames, Rate);
+    ok(OutputRate(film, edit.Now) == film.Rate, "An untouched film changes its rate\n");
+    edit.Mark();
+    edit.Now.Saved.Size = 50;
+    edit.Now.Saved.Rate = 15;
+    ok(edit.Touched(), "The saved size does not count as an edit\n");
+    ok(exporter.Start(path, edit, voices, out, 2000000, NULL, 0), "The export did not start\n");
+    exporter.Wait();
+    ok(exporter.Result() == S_OK, "The export returned 0x%08lx\n", exporter.Result());
+    ok(exporter.Progress() == 1, "The export stopped at %f\n", exporter.Progress());
+    ok(film.Open(out, true) && film.WaitSound() && decoder.Open(film), "The exported film did not open\n");
+    ok(film.Width == Width / 2 && film.Height == Height / 2 && film.Rate == 15 && film.Frames == Frames / 2,
+       "%d x %d, %d frames, rate %f\n", film.Width, film.Height, film.Frames, film.Rate);
+    ok(llabs(film.Tracks[0].Count() - (LONGLONG)Frames * SoundRate / Rate) < 4096, "%d sound samples\n",
+       (int)film.Tracks[0].Count());
+    for (int frame = 0; frame < film.Frames; frame++)
+    {
+        got = decoder.Get(frame, picture) ? ReadMark(picture, 2) : -1;
+        if (got != 2 * frame && !wrong++)
+            trace("Frame %d shows %d, not %d\n", frame, got, 2 * frame);
+    }
+    ok(!wrong, "%d exported frames are wrong\n", wrong);
+}
+
 static void TestMarks(const wchar_t *path, const wchar_t *out)
 {
     static const float crops[][4] = { { 0, 0, 1, 1 }, { 0.077f, 0.078f, 1, 1 }, { 0.1f, 0, 0.45f, 0.9f }, { 0.2f, 0.3f, 0.21f, 0.31f } };
@@ -247,6 +281,7 @@ START_TEST(Film)
         TestSound(path);
         TestCancel(path, out);
         TestExport(path, out);
+        TestSmaller(path, out);
         TestMarks(path, out);
     }
     ok(DeleteFileW(path) && DeleteFileW(out), "A film is still open, error %lu\n", GetLastError());

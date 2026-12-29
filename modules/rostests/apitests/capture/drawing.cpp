@@ -47,6 +47,63 @@ private:
     bool m_Inside;
 };
 
+class Controls : public Window
+{
+public:
+    Controls() : On(false), Part(0), Picks(0) {}
+    using Window::m_Ui;
+    bool On;
+    float Part;
+    int Picks;
+
+private:
+    void Draw(UI &ui)
+    {
+        ui.Toggle(1, MakeBox(0, 0, 224, 24), L"Check", On);
+        ui.Slider(2, MakeBox(0, 24, 224, 24), L"Slide", L"100%", Part);
+        if (ui.Pick(3, MakeBox(0, 48, 224, 24), L"Pick", L"One"))
+            Picks++;
+    }
+
+    void Act(int, int) {}
+};
+
+static void Click(HWND window, int x, int y)
+{
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+    SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+}
+
+START_TEST(Panel)
+{
+    RECT place = { 50, 50, 300, 150 };
+    Controls panel;
+    float scale;
+
+    LoadTheme();
+    ok(panel.Create(L"Panel", WS_POPUP | WS_VISIBLE, WS_EX_TOOLWINDOW | WS_EX_TOPMOST, place, NULL), "No window\n");
+    UpdateWindow(panel.Handle());
+    scale = panel.m_Ui.Scale;
+    ok(scale == 1, "The test needs a scale of 1, not %f\n", scale);
+    Click(panel.Handle(), 7, 12);
+    ok(panel.On, "The mark of the check box does nothing\n");
+    Click(panel.Handle(), 40, 12);
+    ok(!panel.On, "The text of the check box does nothing\n");
+    Click(panel.Handle(), 30, 36);
+    ok(panel.Part == 0, "The name of the slider moves it to %f\n", panel.Part);
+    Click(panel.Handle(), 127, 36);
+    ok(panel.Part > 0.45f && panel.Part < 0.55f, "The middle of the slider is %f\n", panel.Part);
+    Click(panel.Handle(), 178, 36);
+    ok(panel.Part == 1, "The end of the slider is %f\n", panel.Part);
+    Click(panel.Handle(), 30, 60);
+    ok(!panel.Picks, "The name of the list opens it\n");
+    Click(panel.Handle(), 150, 60);
+    ok(panel.Picks == 1, "The list opened %d times\n", panel.Picks);
+    ok(panel.m_Ui.PickBox.Left == 78 && panel.m_Ui.PickBox.Right == 224 && panel.m_Ui.PickBox.Bottom == 71,
+       "The list opens at %d, %d, %d\n", panel.m_Ui.PickBox.Left, panel.m_Ui.PickBox.Right, panel.m_Ui.PickBox.Bottom);
+    DestroyWindow(panel.Handle());
+}
+
 START_TEST(Drawing)
 {
     RECT place = { 50, 50, 250, 150 };

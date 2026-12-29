@@ -49,12 +49,18 @@ struct Item
     wchar_t Text[64];
 };
 
+struct SavedAs
+{
+    int Size, Rate;
+};
+
 struct Cut
 {
     std::vector<Clip> Clips;
     std::vector<Item> Items;
     float Crop[4];
     bool Quiet[2];
+    SavedAs Saved;
 };
 
 struct Place

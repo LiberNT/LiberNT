@@ -37,6 +37,8 @@ void Edit::Open(int frames, float rate)
     Now.Crop[0] = Now.Crop[1] = 0;
     Now.Crop[2] = Now.Crop[3] = 1;
     Now.Quiet[0] = Now.Quiet[1] = false;
+    Now.Saved.Size = 100;
+    Now.Saved.Rate = 0;
     Forget();
     Changed();
 }
@@ -128,7 +130,8 @@ double Edit::SourceTime(double seconds, int *clip) const
 static bool Same(const Cut &a, const Cut &b)
 {
     if (a.Clips.size() != b.Clips.size() || a.Items.size() != b.Items.size() || memcmp(a.Crop, b.Crop, sizeof(a.Crop)) ||
-        a.Quiet[0] != b.Quiet[0] || a.Quiet[1] != b.Quiet[1])
+        a.Quiet[0] != b.Quiet[0] || a.Quiet[1] != b.Quiet[1] || a.Saved.Size != b.Saved.Size ||
+        a.Saved.Rate != b.Saved.Rate)
         return false;
     for (size_t i = 0; i < a.Clips.size(); i++)
     {
