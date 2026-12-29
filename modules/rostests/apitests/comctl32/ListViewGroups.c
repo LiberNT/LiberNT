@@ -1150,3 +1150,730 @@ cleanup_parent:
 cleanup_class:
     UnregisterClassW(name, cls.hInstance);
 }
+
+/* Lists the items of a group from the first to the last one shown, by their one letter names */
+static LPCSTR
+ShownItems(HWND hWnd, INT GroupId)
+{
+    static CHAR Names[32];
+    INT Count = (INT)SendMessageW(hWnd, LVM_GETITEMCOUNT, 0, 0), Found = 0, Index, Slot;
+    RECT Rects[_countof(Names)], Rect;
+
+    /* Windows 11 lays the groups out again on a new size */
+    SetWindowPos(hWnd, NULL, 0, 0, 301, 400, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(hWnd, NULL, 0, 0, 300, 400, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    for (Index = 0; Index < Count && Found < _countof(Names) - 1; Index++)
+    {
+        LVITEMW Item = {0};
+
+        Item.mask = LVIF_PARAM | LVIF_GROUPID;
+        Item.iItem = Index;
+        SendMessageW(hWnd, LVM_GETITEMW, 0, (LPARAM)&Item);
+        if (Item.iGroupId != GroupId || !ItemRect(hWnd, Index, &Rect))
+            continue;
+        for (Slot = Found++; Slot > 0; Slot--)
+        {
+            if (Rects[Slot - 1].top < Rect.top ||
+                (Rects[Slot - 1].top == Rect.top && Rects[Slot - 1].left <= Rect.left))
+                break;
+            Rects[Slot] = Rects[Slot - 1];
+            Names[Slot] = Names[Slot - 1];
+        }
+        Rects[Slot] = Rect;
+        Names[Slot] = (CHAR)Item.lParam;
+    }
+    Names[Found] = 0;
+    return Names;
+}
+
+#define ok_shown(hWnd, GroupId, Expected) \
+    do { \
+        LPCSTR Shown = ShownItems(hWnd, GroupId); \
+        ok(!strcmp(Shown, Expected), "view %lu, group %d shows '%s', expected '%s'\n", \
+           (ULONG)SendMessageW(hWnd, LVM_GETVIEW, 0, 0), GroupId, Shown, Expected); \
+    } while (0)
+
+static void
+AddNamed(HWND hWnd, INT Index, CHAR Name, INT GroupId)
+{
+    WCHAR Text[] = {Name, 0};
+    LVITEMW Item = {0};
+
+    Item.mask = LVIF_TEXT | LVIF_PARAM | LVIF_GROUPID;
+    Item.iItem = Index;
+    Item.iGroupId = GroupId;
+    Item.pszText = Text;
+    Item.lParam = Name;
+    ok(SendMessageW(hWnd, LVM_INSERTITEMW, 0, (LPARAM)&Item) != -1, "item %c was not inserted\n", Name);
+}
+
+static INT
+FindNamed(HWND hWnd, CHAR Name)
+{
+    LVFINDINFOW Find = {0};
+
+    Find.flags = LVFI_PARAM;
+    Find.lParam = Name;
+    return (INT)SendMessageW(hWnd, LVM_FINDITEMW, (WPARAM)-1, (LPARAM)&Find);
+}
+
+static void
+MoveNamed(HWND hWnd, CHAR Name, INT GroupId)
+{
+    LVITEMW Item = {0};
+
+    Item.mask = LVIF_GROUPID;
+    Item.iItem = FindNamed(hWnd, Name);
+    Item.iGroupId = GroupId;
+    ok_long((LONG)SendMessageW(hWnd, LVM_SETITEMW, 0, (LPARAM)&Item), TRUE);
+}
+
+static INT
+FirstItem(HWND hWnd, INT GroupId)
+{
+    LVGROUP Group = {0};
+
+    Group.cbSize = sizeof(Group);
+    Group.mask = LVGF_ITEMS;
+    SendMessageW(hWnd, LVM_GETGROUPINFO, GroupId, (LPARAM)&Group);
+    return Group.iFirstItem;
+}
+
+static HWND
+CreateGroupedList(DWORD Style, DWORD View)
+{
+    HWND hWnd = CreateList(LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SHOWSELALWAYS | Style);
+
+    ok(hWnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
+    if (!hWnd)
+        return NULL;
+    SendMessageW(hWnd, LVM_SETVIEW, View, 0);
+    InsertGroup(hWnd, -1, 1, L"One");
+    InsertGroup(hWnd, -1, 2, L"Two");
+    SendMessageW(hWnd, LVM_ENABLEGROUPVIEW, TRUE, 0);
+    return hWnd;
+}
+
+static INT CALLBACK
+CompareNames(LPARAM First, LPARAM Second, LPARAM Direction)
+{
+    return (INT)(Direction * (First - Second));
+}
+
+static INT CALLBACK
+CompareIndices(LPARAM First, LPARAM Second, LPARAM Context)
+{
+    HWND hWnd = (HWND)Context;
+    LVITEMW Item = {0};
+    LPARAM Name;
+
+    Item.mask = LVIF_PARAM;
+    Item.iItem = (INT)First;
+    SendMessageW(hWnd, LVM_GETITEMW, 0, (LPARAM)&Item);
+    Name = Item.lParam;
+    Item.iItem = (INT)Second;
+    SendMessageW(hWnd, LVM_GETITEMW, 0, (LPARAM)&Item);
+    return (INT)(Name - Item.lParam);
+}
+
+static void
+TestShownOrder(DWORD View)
+{
+    HWND hWnd = CreateGroupedList(0, View);
+
+    if (!hWnd)
+        return;
+
+    /* every item goes to the end of its group, whatever its index */
+    AddNamed(hWnd, 0, 'a', 1);
+    AddNamed(hWnd, 0, 'b', 1);
+    AddNamed(hWnd, 0, 'c', 2);
+    AddNamed(hWnd, 0, 'd', 1);
+    AddNamed(hWnd, 1, 'e', 2);
+    ok_shown(hWnd, 1, "abd");
+    ok_shown(hWnd, 2, "ce");
+    ok_int(FirstItem(hWnd, 1), FindNamed(hWnd, 'a'));
+    ok_int(FirstItem(hWnd, 2), FindNamed(hWnd, 'c'));
+
+    /* a new group puts an item last, the same group leaves it alone */
+    MoveNamed(hWnd, 'a', 2);
+    ok_shown(hWnd, 1, "bd");
+    ok_shown(hWnd, 2, "cea");
+    ok_int(FirstItem(hWnd, 1), FindNamed(hWnd, 'b'));
+    MoveNamed(hWnd, 'c', 2);
+    ok_shown(hWnd, 2, "cea");
+    MoveNamed(hWnd, 'c', I_GROUPIDNONE);
+    ok_shown(hWnd, 2, "ea");
+    MoveNamed(hWnd, 'c', 2);
+    ok_shown(hWnd, 2, "eac");
+
+    ok(SendMessageW(hWnd, LVM_DELETEITEM, FindNamed(hWnd, 'a'), 0), "item a was not deleted\n");
+    ok_shown(hWnd, 2, "ec");
+    AddNamed(hWnd, 0, 'a', 2);
+    ok_shown(hWnd, 2, "eca");
+
+    SendMessageW(hWnd, LVM_ENABLEGROUPVIEW, FALSE, 0);
+    SendMessageW(hWnd, LVM_ENABLEGROUPVIEW, TRUE, 0);
+    ok_shown(hWnd, 1, "bd");
+    ok_shown(hWnd, 2, "eca");
+
+    ok_long((LONG)SendMessageW(hWnd, LVM_SORTGROUPS, (WPARAM)CompareDescending, (LPARAM)0x1234), 1);
+    ok_shown(hWnd, 2, "eca");
+    DestroyWindow(hWnd);
+}
+
+static void
+TestShownOrderSort(DWORD View)
+{
+    HWND hWnd = CreateGroupedList(0, View);
+
+    if (!hWnd)
+        return;
+
+    AddNamed(hWnd, 0, 'c', 1);
+    AddNamed(hWnd, 0, 'd', 2);
+    AddNamed(hWnd, 0, 'a', 1);
+    AddNamed(hWnd, 0, 'b', 2);
+    AddNamed(hWnd, 0, 'e', 1);
+    ok_shown(hWnd, 1, "cae");
+    ok_shown(hWnd, 2, "db");
+
+    /* sorting the items also sorts them inside their groups */
+    ok_long((LONG)SendMessageW(hWnd, LVM_SORTITEMS, 1, (LPARAM)CompareNames), TRUE);
+    ok_shown(hWnd, 1, "ace");
+    ok_shown(hWnd, 2, "bd");
+    ok_long((LONG)SendMessageW(hWnd, LVM_SORTITEMS, (WPARAM)-1, (LPARAM)CompareNames), TRUE);
+    ok_shown(hWnd, 1, "eca");
+    ok_shown(hWnd, 2, "db");
+    ok_int(FirstItem(hWnd, 1), 0);
+    ok_long((LONG)SendMessageW(hWnd, LVM_SORTITEMSEX, (WPARAM)hWnd, (LPARAM)CompareIndices), TRUE);
+    ok_shown(hWnd, 1, "ace");
+    ok_shown(hWnd, 2, "bd");
+
+    /* a later item is not sorted in, until the next sort: this one keeps the indices */
+    AddNamed(hWnd, 0, 'f', 1);
+    ok_shown(hWnd, 1, "acef");
+    ok_long((LONG)SendMessageW(hWnd, LVM_SORTITEMS, 0, (LPARAM)CompareNames), TRUE);
+    ok_int(FindNamed(hWnd, 'f'), 0);
+    ok_shown(hWnd, 1, "face");
+    DestroyWindow(hWnd);
+
+    /* the sorting styles order the indices only */
+    hWnd = CreateGroupedList(LVS_SORTASCENDING, View);
+    if (!hWnd)
+        return;
+    AddNamed(hWnd, 0, 'c', 1);
+    AddNamed(hWnd, 0, 'a', 1);
+    AddNamed(hWnd, 0, 'b', 1);
+    ok_int(FindNamed(hWnd, 'a'), 0);
+    ok_int(FindNamed(hWnd, 'c'), 2);
+    ok_shown(hWnd, 1, "cab");
+    DestroyWindow(hWnd);
+}
+
+static void
+PressKey(HWND hWnd, WPARAM Key, BOOL Shift)
+{
+    BYTE Keys[256];
+
+    GetKeyboardState(Keys);
+    Keys[VK_SHIFT] = Shift ? 0x80 : 0;
+    SetKeyboardState(Keys);
+    SendMessageW(hWnd, WM_KEYDOWN, Key, 1);
+    SendMessageW(hWnd, WM_KEYUP, Key, 0xC0000001);
+    Keys[VK_SHIFT] = 0;
+    SetKeyboardState(Keys);
+}
+
+static void
+FocusNamed(HWND hWnd, CHAR Name)
+{
+    INT Index = FindNamed(hWnd, Name);
+
+    ListView_SetItemState(hWnd, -1, 0, LVIS_SELECTED);
+    ListView_SetItemState(hWnd, Index, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    SendMessageW(hWnd, LVM_SETSELECTIONMARK, 0, Index);
+}
+
+static void
+ClickNamed(HWND hWnd, CHAR Name, UINT Modifiers)
+{
+    BYTE Keys[256];
+    RECT Rect = {LVIR_LABEL};
+    LPARAM Point;
+    MSG Msg;
+
+    SendMessageW(hWnd, LVM_GETITEMRECT, FindNamed(hWnd, Name), (LPARAM)&Rect);
+    Point = MAKELPARAM(Rect.left + 3, (Rect.top + Rect.bottom) / 2);
+    GetKeyboardState(Keys);
+    Keys[VK_SHIFT] = (Modifiers & MK_SHIFT) ? 0x80 : 0;
+    Keys[VK_CONTROL] = (Modifiers & MK_CONTROL) ? 0x80 : 0;
+    SetKeyboardState(Keys);
+    PostMessageW(hWnd, WM_LBUTTONUP, Modifiers, Point);
+    SendMessageW(hWnd, WM_LBUTTONDOWN, MK_LBUTTON | Modifiers, Point);
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
+    Keys[VK_SHIFT] = Keys[VK_CONTROL] = 0;
+    SetKeyboardState(Keys);
+}
+
+static CHAR
+FocusedName(HWND hWnd)
+{
+    LVITEMW Item = {0};
+
+    Item.mask = LVIF_PARAM;
+    Item.iItem = (INT)SendMessageW(hWnd, LVM_GETNEXTITEM, (WPARAM)-1, LVNI_FOCUSED);
+    if (Item.iItem == -1 || !SendMessageW(hWnd, LVM_GETITEMW, 0, (LPARAM)&Item))
+        return '-';
+    return (CHAR)Item.lParam;
+}
+
+static void
+CheckSelected(HWND hWnd, LPCSTR All, LPCSTR Selected, INT Line)
+{
+    for (; *All; All++)
+    {
+        UINT State = (UINT)SendMessageW(hWnd, LVM_GETITEMSTATE, FindNamed(hWnd, *All), LVIS_SELECTED);
+        ok_(__FILE__, Line)(!State == !strchr(Selected, *All), "item %c has state %#x, selected should be '%s'\n",
+                            *All, State, Selected);
+    }
+}
+
+static void
+TestShownOrderClicks(DWORD View)
+{
+    HWND hWnd = CreateGroupedList(0, View);
+    LVGROUP Group = {0};
+
+    if (!hWnd)
+        return;
+
+    /* shown as a b c d, then e f; their indices are 2 4 5 3 and 1 0 */
+    AddNamed(hWnd, 0, 'a', 1);
+    AddNamed(hWnd, 1, 'b', 1);
+    AddNamed(hWnd, 2, 'c', 1);
+    AddNamed(hWnd, 1, 'd', 1);
+    AddNamed(hWnd, 0, 'e', 2);
+    AddNamed(hWnd, 0, 'f', 2);
+    ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+    ok_shown(hWnd, 1, "abcd");
+    ok_shown(hWnd, 2, "ef");
+
+    ClickNamed(hWnd, 'b', 0);
+    CheckSelected(hWnd, "abcdef", "b", __LINE__);
+    ClickNamed(hWnd, 'd', MK_SHIFT);
+    CheckSelected(hWnd, "abcdef", "bcd", __LINE__);
+    ClickNamed(hWnd, 'a', MK_SHIFT);
+    CheckSelected(hWnd, "abcdef", "ab", __LINE__);
+    ClickNamed(hWnd, 'e', MK_SHIFT);
+    CheckSelected(hWnd, "abcdef", "bcde", __LINE__);
+    ClickNamed(hWnd, 'f', 0);
+    ClickNamed(hWnd, 'a', MK_CONTROL);
+    CheckSelected(hWnd, "abcdef", "af", __LINE__);
+    ClickNamed(hWnd, 'c', MK_CONTROL | MK_SHIFT);
+    CheckSelected(hWnd, "abcdef", "abcf", __LINE__);
+
+    /* a range also takes the items of a collapsed group */
+    InsertGroup(hWnd, 1, 3, L"Three");
+    AddNamed(hWnd, 0, 'x', 3);
+    Group.cbSize = sizeof(Group);
+    Group.mask = LVGF_STATE;
+    Group.state = Group.stateMask = LVGS_COLLAPSIBLE | LVGS_COLLAPSED;
+    SendMessageW(hWnd, LVM_SETGROUPINFO, 3, (LPARAM)&Group);
+    UpdateWindow(hWnd);
+    ClickNamed(hWnd, 'd', 0);
+    ClickNamed(hWnd, 'e', MK_SHIFT);
+    CheckSelected(hWnd, "abcdefx", "dxe", __LINE__);
+    DestroyWindow(hWnd);
+}
+
+static void
+TestShownOrderKeys(void)
+{
+    HWND hWnd = CreateGroupedList(0, LV_VIEW_DETAILS);
+    CHAR Name;
+    INT Presses;
+    RECT Rect;
+
+    if (!hWnd)
+        return;
+
+    /* shown as a b c d e, at the indices 1 3 4 2 0 */
+    AddNamed(hWnd, 0, 'a', 1);
+    AddNamed(hWnd, 1, 'b', 1);
+    AddNamed(hWnd, 2, 'c', 1);
+    AddNamed(hWnd, 1, 'd', 1);
+    AddNamed(hWnd, 0, 'e', 1);
+    ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+    ok_shown(hWnd, 1, "abcde");
+
+    FocusNamed(hWnd, 'c');
+    PressKey(hWnd, VK_HOME, FALSE);
+    ok_char(FocusedName(hWnd), 'a');
+    CheckSelected(hWnd, "abcde", "a", __LINE__);
+    PressKey(hWnd, VK_DOWN, FALSE);
+    ok_char(FocusedName(hWnd), 'b');
+    PressKey(hWnd, VK_END, FALSE);
+    ok_char(FocusedName(hWnd), 'e');
+    CheckSelected(hWnd, "abcde", "e", __LINE__);
+    PressKey(hWnd, VK_UP, FALSE);
+    ok_char(FocusedName(hWnd), 'd');
+
+    /* Shift selects what is shown between the two items */
+    FocusNamed(hWnd, 'b');
+    PressKey(hWnd, VK_DOWN, TRUE);
+    CheckSelected(hWnd, "abcde", "bc", __LINE__);
+    PressKey(hWnd, VK_DOWN, TRUE);
+    CheckSelected(hWnd, "abcde", "bcd", __LINE__);
+    PressKey(hWnd, VK_END, TRUE);
+    CheckSelected(hWnd, "abcde", "bcde", __LINE__);
+    PressKey(hWnd, VK_HOME, TRUE);
+    CheckSelected(hWnd, "abcde", "ab", __LINE__);
+
+    /* an item in no group is not shown, and comes before the first one */
+    AddNamed(hWnd, 3, 'z', I_GROUPIDNONE);
+    ok_shown(hWnd, 1, "abcde");
+    FocusNamed(hWnd, 'z');
+    PressKey(hWnd, VK_NEXT, FALSE);
+    ok_char(FocusedName(hWnd), 'e');
+    CheckSelected(hWnd, "abcdez", "e", __LINE__);
+    FocusNamed(hWnd, 'z');
+    PressKey(hWnd, VK_END, TRUE);
+    ok_char(FocusedName(hWnd), 'e');
+    CheckSelected(hWnd, "abcdez", "abcde", __LINE__);
+    FocusNamed(hWnd, 'c');
+    SendMessageW(hWnd, LVM_SETSELECTIONMARK, 0, FindNamed(hWnd, 'z'));
+    PressKey(hWnd, VK_HOME, TRUE);
+    CheckSelected(hWnd, "abcdez", "a", __LINE__);
+    DestroyWindow(hWnd);
+
+    /* the page keys go through every item in the order shown */
+    hWnd = CreateGroupedList(0, LV_VIEW_DETAILS);
+    if (!hWnd)
+        return;
+    for (Name = 'a'; Name <= 'z'; Name++)
+        AddNamed(hWnd, 0, Name, 1);
+    SetWindowPos(hWnd, NULL, 0, 0, 300, 150, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+    FocusNamed(hWnd, 'a');
+    for (Presses = 0; Presses < 26 && FocusedName(hWnd) != 'z'; Presses++)
+    {
+        Name = FocusedName(hWnd);
+        PressKey(hWnd, VK_NEXT, FALSE);
+        ok(FocusedName(hWnd) > Name, "page down went from %c to %c\n", Name, FocusedName(hWnd));
+    }
+    ok_char(FocusedName(hWnd), 'z');
+    ok(Presses > 1 && Presses < 26, "%d presses\n", Presses);
+    Name = FocusedName(hWnd);
+    PressKey(hWnd, VK_PRIOR, FALSE);
+    ok(FocusedName(hWnd) < Name && FocusedName(hWnd) >= 'a', "page up went from %c to %c\n", Name, FocusedName(hWnd));
+    ItemRect(hWnd, FindNamed(hWnd, FocusedName(hWnd)), &Rect);
+    ok(Rect.top >= 0 && Rect.top < 150, "the focused item is out of view at %ld\n", Rect.top);
+    DestroyWindow(hWnd);
+}
+
+static void
+TestShownOrderPage(DWORD View)
+{
+    HWND hWnd = CreateGroupedList(0, View);
+
+    if (!hWnd)
+        return;
+
+    /* everything fits in one page: Page Down goes to the last item */
+    AddNamed(hWnd, 0, 'a', 1);
+    AddNamed(hWnd, 0, 'b', 1);
+    AddNamed(hWnd, 0, 'c', 1);
+    AddNamed(hWnd, 0, 'd', 1);
+    AddNamed(hWnd, 0, 'e', 1);
+    ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+    ok_shown(hWnd, 1, "abcde");
+    FocusNamed(hWnd, 'a');
+    PressKey(hWnd, VK_NEXT, FALSE);
+    ok_char(FocusedName(hWnd), 'e');
+    PressKey(hWnd, VK_NEXT, FALSE);
+    ok_char(FocusedName(hWnd), 'e');
+    DestroyWindow(hWnd);
+}
+
+static INT
+ScrollPos(HWND hWnd, INT *Max)
+{
+    SCROLLINFO Info = {sizeof(Info), SIF_POS | SIF_RANGE | SIF_PAGE};
+
+    GetScrollInfo(hWnd, SB_VERT, &Info);
+    if (Max)
+        *Max = Info.nMax;
+    return Info.nPos;
+}
+
+static void
+TestShownOrderCollapsed(DWORD View)
+{
+    static const CHAR All[] = "abcdefghijklmnopqrstuvwxyzYZ";
+    HWND hWnd = CreateGroupedList(0, View);
+    LVGROUP Group = {0};
+    INT Bottom, Max, NewMax;
+    CHAR Name;
+
+    if (!hWnd)
+        return;
+
+    for (Name = 'a'; Name <= 'z'; Name++)
+        AddNamed(hWnd, 0, Name, 1);
+    AddNamed(hWnd, 0, 'Y', 2);
+    AddNamed(hWnd, 0, 'Z', 2);
+    Group.cbSize = sizeof(Group);
+    Group.mask = LVGF_STATE;
+    Group.state = Group.stateMask = LVGS_COLLAPSIBLE | LVGS_COLLAPSED;
+    SendMessageW(hWnd, LVM_SETGROUPINFO, 2, (LPARAM)&Group);
+    SetWindowPos(hWnd, NULL, 0, 0, 200, 120, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+    UpdateWindow(hWnd);
+
+    /* the last item is in a collapsed group: its header is brought into view */
+    SendMessageW(hWnd, LVM_SCROLL, 0, 30000);
+    Bottom = ScrollPos(hWnd, NULL);
+    ok(Bottom > 0, "the list does not scroll\n");
+    SendMessageW(hWnd, LVM_SCROLL, 0, -30000);
+    ok_int(ScrollPos(hWnd, NULL), 0);
+    FocusNamed(hWnd, 'c');
+    PressKey(hWnd, VK_END, FALSE);
+    ok(SendMessageW(hWnd, LVM_GETITEMSTATE, FindNamed(hWnd, 'Z'), LVIS_SELECTED), "End did not select the last item\n");
+    ok(!SendMessageW(hWnd, LVM_GETITEMSTATE, FindNamed(hWnd, 'z'), LVIS_SELECTED), "End selected item z\n");
+    ok_int(ScrollPos(hWnd, NULL), Bottom);
+
+    FocusNamed(hWnd, 'c');
+    PressKey(hWnd, VK_END, TRUE);
+    CheckSelected(hWnd, All, All + 2, __LINE__);
+
+    SendMessageW(hWnd, LVM_SCROLL, 0, -30000);
+    ok_long((LONG)SendMessageW(hWnd, LVM_ENSUREVISIBLE, FindNamed(hWnd, 'Y'), FALSE), TRUE);
+    ok_int(ScrollPos(hWnd, NULL), Bottom);
+
+    /* an item in no group cannot be brought into view */
+    AddNamed(hWnd, 0, 'N', I_GROUPIDNONE);
+    ok_long((LONG)SendMessageW(hWnd, LVM_ENSUREVISIBLE, FindNamed(hWnd, 'N'), FALSE), FALSE);
+    ok_int(ScrollPos(hWnd, NULL), Bottom);
+    SendMessageW(hWnd, LVM_DELETEITEM, FindNamed(hWnd, 'N'), 0);
+
+    /* no row is left below z */
+    FocusNamed(hWnd, 'z');
+    PressKey(hWnd, VK_NEXT, FALSE);
+    ok(SendMessageW(hWnd, LVM_GETITEMSTATE, FindNamed(hWnd, 'Z'), LVIS_SELECTED), "Page Down did not select the last item\n");
+
+    /* the scroll range follows a deletion at once */
+    ScrollPos(hWnd, &Max);
+    for (Name = 'a'; Name <= 'm'; Name++)
+        SendMessageW(hWnd, LVM_DELETEITEM, FindNamed(hWnd, Name), 0);
+    ScrollPos(hWnd, &NewMax);
+    ok(NewMax < Max, "the scroll range is still %d\n", NewMax);
+    DestroyWindow(hWnd);
+}
+
+static void
+TestShownOrderRepaint(DWORD View)
+{
+    HWND hWnd = CreateGroupedList(0, View);
+    RECT Update, Moved;
+
+    if (!hWnd)
+        return;
+
+    AddNamed(hWnd, 0, 'a', 1);
+    AddNamed(hWnd, 0, 'b', 1);
+    AddNamed(hWnd, 0, 'c', 1);
+    AddNamed(hWnd, 0, 'd', 1);
+    ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+    ok_shown(hWnd, 1, "abcd");
+    UpdateWindow(hWnd);
+    ok(!GetUpdateRect(hWnd, NULL, FALSE), "the list still has something to paint\n");
+
+    /* a has the last index and the first place: every other item moves */
+    ok(SendMessageW(hWnd, LVM_DELETEITEM, FindNamed(hWnd, 'a'), 0), "item a was not deleted\n");
+    SetRectEmpty(&Update);
+    ok(GetUpdateRect(hWnd, &Update, FALSE), "nothing to paint\n");
+    ItemRect(hWnd, FindNamed(hWnd, 'b'), &Moved);
+    ok(Update.top <= Moved.top && Update.bottom >= Moved.bottom, "paints %ld to %ld, item b is at %ld to %ld\n",
+       Update.top, Update.bottom, Moved.top, Moved.bottom);
+    DestroyWindow(hWnd);
+}
+
+/* an unusual number of items, so that few other allocations have the size of a layout array */
+#define FAILED_ITEMS 29
+
+static SIZE_T FailedSize;
+static UINT FailedCount;
+
+static HLOCAL WINAPI
+HookLocalAlloc(UINT Flags, SIZE_T Size)
+{
+    if (!FailedSize || Size != FailedSize)
+        return LocalAlloc(Flags, Size);
+    FailedCount++;
+    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return NULL;
+}
+
+static PULONG_PTR
+FindImport(HMODULE Module, PCSTR Name)
+{
+    PBYTE Base = (PBYTE)Module;
+    PIMAGE_NT_HEADERS Headers = (PIMAGE_NT_HEADERS)(Base + ((PIMAGE_DOS_HEADER)Base)->e_lfanew);
+    PIMAGE_IMPORT_DESCRIPTOR Import;
+    PIMAGE_THUNK_DATA Names, Functions;
+
+    Import = (PIMAGE_IMPORT_DESCRIPTOR)(Base +
+             Headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+    for (; Import->Name; Import++)
+    {
+        Names = (PIMAGE_THUNK_DATA)(Base + Import->OriginalFirstThunk);
+        Functions = (PIMAGE_THUNK_DATA)(Base + Import->FirstThunk);
+        for (; Names->u1.AddressOfData; Names++, Functions++)
+        {
+            if (!IMAGE_SNAP_BY_ORDINAL(Names->u1.Ordinal) &&
+                !strcmp((PCSTR)((PIMAGE_IMPORT_BY_NAME)(Base + Names->u1.AddressOfData))->Name, Name))
+                return (PULONG_PTR)&Functions->u1.Function;
+        }
+    }
+    return NULL;
+}
+
+static ULONG_PTR
+ReplaceImport(PULONG_PTR Import, ULONG_PTR Function)
+{
+    ULONG_PTR Old;
+    DWORD Protect;
+
+    if (!Import || !VirtualProtect(Import, sizeof(*Import), PAGE_READWRITE, &Protect))
+        return 0;
+    Old = *Import;
+    *Import = Function;
+    VirtualProtect(Import, sizeof(*Import), Protect, &Protect);
+    return Old;
+}
+
+/* calls the function that the list view imports */
+static HLOCAL
+LocalAllocOfList(PULONG_PTR Import, SIZE_T Size)
+{
+    return ((HLOCAL (WINAPI *)(UINT, SIZE_T))*Import)(LPTR, Size);
+}
+
+static void
+CheckOrderKeys(HWND hWnd, LPCSTR All)
+{
+    FocusNamed(hWnd, All[5]);
+    PressKey(hWnd, VK_HOME, FALSE);
+    ok_char(FocusedName(hWnd), All[0]);
+    FocusNamed(hWnd, All[5]);
+    PressKey(hWnd, VK_END, FALSE);
+    ok_char(FocusedName(hWnd), All[FAILED_ITEMS - 1]);
+    FocusNamed(hWnd, All[5]);
+    PressKey(hWnd, VK_END, TRUE);
+    ok_char(FocusedName(hWnd), All[FAILED_ITEMS - 1]);
+    CheckSelected(hWnd, All, All + 5, __LINE__);
+    FocusNamed(hWnd, All[5]);
+    PressKey(hWnd, VK_HOME, TRUE);
+    ok_char(FocusedName(hWnd), All[0]);
+    ok_long((LONG)SendMessageW(hWnd, LVM_GETSELECTEDCOUNT, 0, 0), 6);
+}
+
+/* the headers must be above the first item, and the arrows and the page keys follow the shown order */
+static void
+CheckPositions(HWND hWnd, LPCSTR All, DWORD View)
+{
+    RECT Header = {0, LVGGR_HEADER}, Item = {LVIR_BOUNDS};
+
+    ok_long((LONG)SendMessageW(hWnd, LVM_GETGROUPRECT, 1, (LPARAM)&Header), TRUE);
+    ok(Header.bottom > Header.top, "the header is from %ld to %ld\n", Header.top, Header.bottom);
+    ok_long(ListView_GetItemRect(hWnd, FindNamed(hWnd, All[0]), &Item, LVIR_BOUNDS), TRUE);
+    ok(Item.top >= Header.bottom, "the first item is at %ld, the header ends at %ld\n", Item.top, Header.bottom);
+    FocusNamed(hWnd, All[0]);
+    PressKey(hWnd, VK_DOWN, FALSE);
+    if (View == LV_VIEW_DETAILS)
+        ok_char(FocusedName(hWnd), All[1]);
+    else
+        ok(FocusedName(hWnd) > All[0], "Down went from %c to %c\n", All[0], FocusedName(hWnd));
+    PressKey(hWnd, VK_UP, FALSE);
+    ok_char(FocusedName(hWnd), All[0]);
+    PressKey(hWnd, VK_NEXT, FALSE);
+    ok(FocusedName(hWnd) > All[0], "Page Down stayed on %c\n", All[0]);
+}
+
+/* the layout must follow a sort and a change of view when no array of one element for each item can be allocated */
+static void
+TestShownOrderLowMemory(void)
+{
+    /* for each item: an index, a position, and a number with an index */
+    static const SIZE_T Sizes[] = {sizeof(INT), sizeof(POINT), sizeof(ULONGLONG) + 2 * sizeof(INT)};
+    CHAR All[FAILED_ITEMS + 1] = "";
+    PULONG_PTR Import;
+    ULONG_PTR Old;
+    HWND hWnd;
+    UINT i, j;
+
+    for (i = 0; i < _countof(Sizes); i++)
+    {
+        hWnd = CreateGroupedList(0, LV_VIEW_DETAILS);
+        if (!hWnd)
+            return;
+        for (j = 0; j < FAILED_ITEMS; j++)
+        {
+            All[j] = (CHAR)('A' + j);
+            AddNamed(hWnd, 0, All[j], 1);
+        }
+        ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+        UpdateWindow(hWnd);
+        ok_shown(hWnd, 1, All);
+
+        Import = FindImport((HMODULE)GetClassLongPtrW(hWnd, GCLP_HMODULE), "LocalAlloc");
+        Old = ReplaceImport(Import, (ULONG_PTR)HookLocalAlloc);
+        ok(Old != 0, "LocalAlloc of the list view was not replaced\n");
+        if (!Old)
+        {
+            DestroyWindow(hWnd);
+            return;
+        }
+        FailedCount = 0;
+        FailedSize = FAILED_ITEMS * Sizes[i];
+        ok(LocalAllocOfList(Import, FailedSize) == NULL, "the allocation did not fail\n");
+        ok_long((LONG)SendMessageW(hWnd, LVM_SORTITEMS, 1, (LPARAM)CompareNames), TRUE);
+        CheckOrderKeys(hWnd, All);
+        CheckPositions(hWnd, All, LV_VIEW_DETAILS);
+        SendMessageW(hWnd, LVM_SETVIEW, LV_VIEW_SMALLICON, 0);
+        CheckOrderKeys(hWnd, All);
+        CheckPositions(hWnd, All, LV_VIEW_SMALLICON);
+        ok_shown(hWnd, 1, All);
+        trace("%u allocations failed\n", FailedCount - 1);
+        FailedSize = 0;
+
+        /* and again with memory */
+        SendMessageW(hWnd, LVM_SETVIEW, LV_VIEW_DETAILS, 0);
+        CheckOrderKeys(hWnd, All);
+        CheckPositions(hWnd, All, LV_VIEW_DETAILS);
+        ok_shown(hWnd, 1, All);
+        ReplaceImport(Import, Old);
+        DestroyWindow(hWnd);
+    }
+}
+
+START_TEST(ListViewGroupOrder)
+{
+    static const DWORD Views[] = {LV_VIEW_DETAILS, LV_VIEW_ICON, LV_VIEW_SMALLICON, LV_VIEW_TILE};
+    UINT i;
+
+    InitCommonControls();
+    for (i = 0; i < _countof(Views); i++)
+    {
+        TestShownOrder(Views[i]);
+        TestShownOrderSort(Views[i]);
+        TestShownOrderClicks(Views[i]);
+        TestShownOrderRepaint(Views[i]);
+        TestShownOrderPage(Views[i]);
+        TestShownOrderCollapsed(Views[i]);
+    }
+    TestShownOrderKeys();
+    TestShownOrderLowMemory();
+}

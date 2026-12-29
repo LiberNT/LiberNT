@@ -12,6 +12,7 @@ list(APPEND SOURCE
     ClassList.c
     CloseThemeData.c
     ColorPreference.c
+    CurrentThemeName.c
     DarkModeSubApp.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c

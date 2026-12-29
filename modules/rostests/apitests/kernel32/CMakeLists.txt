@@ -12,7 +12,10 @@ add_message_headers(ANSI FormatMessage.mc)
 list(APPEND SOURCE
     CheckForReadOnlyResource.c
     CommReadTimeout.c
+    ConsoleUnicodeInput.c
+    ConsoleWindowClass.c
     DelayLoadFailureHook.c
+    GetCurrentThreadStackLimits.c
     HeapGrowInPlace.c
     IsDeveloperModeEnabled.c
     LoadStringByReference.c
@@ -110,6 +113,7 @@ list(APPEND SOURCE
     ProcessIdToSessionId.c
     ProcessImageRename.c
     PipeRelisten.c
+    PipeTransactMoreData.c
     PipeZeroLengthRead.c
     WaitNamedPipeName.c
     DefaultActCtx.c
@@ -133,6 +137,7 @@ list(APPEND SOURCE
     EnumDateTimeFormats.c
     EnumSystemCodePages.c
     EventLogMessages.c
+    ExpandEnvironmentStrings.c
     FindActCtxSectionStringW.c
     FileStorageInfo.c
     FileIoOverlappedRange.c
@@ -323,6 +328,7 @@ list(APPEND SOURCE
     ThreadPreferredUILanguages.c
     LocaleDisplayName.c
     ProcessPowerThrottling.c
+    TimerPeriodRequests.c
     TimerResolutionSleep.c
     ThreadContextInCallback.c
     TransactedFileApis.c
@@ -335,6 +341,7 @@ list(APPEND SOURCE
     WaitForMultipleObjects.c
     WakeIdleProcessor.c
     WorkItemException.c
+    WorkItemLoaderLock.c
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c

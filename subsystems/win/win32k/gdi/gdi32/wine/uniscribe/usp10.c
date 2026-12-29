@@ -968,6 +968,11 @@ static enum usp10_script get_char_script(const WCHAR *str, unsigned int index,
     if (str[index] == 0x2212 || str[index] == 0x2044)
         return Script_Punctuation;
 
+#ifdef __LIBERNT__
+    if (str[index] == 0xad)
+        return Script_Latin;
+#endif
+
     /* Currency Symbols by Unicode point */
     switch (str[index])
     {

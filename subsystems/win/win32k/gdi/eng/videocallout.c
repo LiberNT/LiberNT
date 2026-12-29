@@ -21,7 +21,6 @@ VideoPortCallout(
     _In_ PVOID Params)
 {
     PVIDEO_WIN32K_CALLBACKS_PARAMS Callout = Params;
-    PGRAPHICS_DEVICE Device;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
@@ -37,9 +36,8 @@ VideoPortCallout(
             break;
 
         case VideoDxgkMonitorEventCallout:
-            Device = Callout->PhysDisp;
-            if (Device != NULL)
-                InterlockedExchange(&Device->lMonitorEvent, 1);
+            if (Callout->PhysDisp != NULL)
+                EngpNoteMonitorEvent(Callout->PhysDisp);
             UserQueueDisplayConfigurationUpdate();
             Callout->Status = STATUS_SUCCESS;
             break;

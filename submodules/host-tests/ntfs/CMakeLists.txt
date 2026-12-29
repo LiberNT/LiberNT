@@ -53,6 +53,7 @@ host_c_test(NAME ntfs.dismount_vpb SOURCE t_dismount_vpb.c COMPONENT ntfs SOURCE
 host_c_test(NAME ntfs.volume_information SOURCE t_volume_information.c COMPONENT ntfs)
 host_c_test(NAME ntfs.dismount_information SOURCE t_dismount_information.c COMPONENT ntfs)
 host_c_test(NAME ntfs.write_flush SOURCE t_write_flush.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.write_pieces SOURCE t_write_pieces.c COMPONENT ntfs)
 host_c_test(NAME ntfs.write_through SOURCE t_write_through.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.pending_size SOURCE t_pending_size.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.system_volume_lock SOURCE t_system_volume_lock.c COMPONENT ntfs)
@@ -123,6 +124,14 @@ host_extract("${overwrite}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesyst
            "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
 host_c_test(NAME ntfs.overwrite_attributes SOURCE t_overwrite_attributes.c COMPONENT ntfs
     SOURCES "${backing}" "${overwrite}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/shutdown.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/ntfsinit.c FUNCTIONS NtfsShutdownVolume? NtfsShutdownVolumes? NtfsFsdShutdown)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/shutdown_pnp.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c FUNCTIONS NtfsMarkVolumeRemoved)
+add_executable(ntfs_shutdown t_shutdown.c ${CMAKE_CURRENT_BINARY_DIR}/shutdown.h ${CMAKE_CURRENT_BINARY_DIR}/shutdown_pnp.h)
+target_include_directories(ntfs_shutdown PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ntfs.shutdown COMMAND ntfs_shutdown)
 
 set(overwrite_streams "${CMAKE_CURRENT_BINARY_DIR}/overwrite_streams.h")
 host_extract("${overwrite_streams}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
