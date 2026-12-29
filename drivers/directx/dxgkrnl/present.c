@@ -1715,7 +1715,7 @@ DxgkpAcquireSharedSurfaceSnapshot(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Out_ PDXGKRNL_SHARED_SURFACE_SNAPSHOT Snapshot)
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status;
 
     PAGED_CODE();
 
@@ -1724,15 +1724,10 @@ DxgkpAcquireSharedSurfaceSnapshot(
 
     RtlZeroMemory(Snapshot, sizeof(*Snapshot));
     (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
-    if (!ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
-    {
+    if (ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
+        Status = DxgkpCaptureSharedSurface(Adapter, Snapshot);
+    else
         Status = STATUS_DELETE_PENDING;
-        goto Cleanup;
-    }
-
-    Status = DxgkpCaptureSharedSurface(Adapter, Snapshot);
-
-Cleanup:
     KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
     if (!NT_SUCCESS(Status))
         DxgkpReleaseSharedSurfaceSnapshot(Snapshot);
@@ -7452,6 +7447,21 @@ DxgkpRetakeSharedSurface(
     return DxgkpRenewQueuedPresent(Adapter, Entry);
 }
 
+/* Ends a present that is not queued yet, with everything that DxgkpQueuePresent holds for it */
+static NTSTATUS
+DxgkpRejectPresent(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
+    _In_ PDXGKRNL_DEVICE_WORK DeviceWork,
+    _In_ NTSTATUS Status)
+{
+    ASSERT(!NT_SUCCESS(Status));
+    DxgkDeviceWorkDestroy(DeviceWork);
+    DxgkpReleasePresentEntry(Entry);
+    DxgkpReleasePresentQueues(Adapter);
+    return Status;
+}
+
 /* ========================================================================
  * DxgkpQueuePresent
  *
@@ -7643,7 +7653,7 @@ DxgkpQueuePresent(
 
     Status = DxgkpRetakeSharedSurface(Adapter, Entry);
     if (!NT_SUCCESS(Status))
-        goto RejectPresent;
+        return DxgkpRejectPresent(Adapter, Entry, DeviceWork, Status);
 
     if (DxgkpIsMmioFlip(Adapter, Entry))
     {
@@ -7738,7 +7748,7 @@ DxgkpQueuePresent(
         KeWaitForMultipleObjects(ARRAYSIZE(WaitObjects), WaitObjects, WaitAny, Executive, KernelMode, FALSE, &WaitTimeout, NULL);
         Status = DxgkpRetakeSharedSurface(Adapter, Entry);
         if (!NT_SUCCESS(Status))
-            goto RejectPresent;
+            return DxgkpRejectPresent(Adapter, Entry, DeviceWork, Status);
     }
 
     if (InterlockedCompareExchange(&Entry->Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Entry->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE || (Entry->Context != NULL && InterlockedCompareExchange(&Entry->Context->Destroying, 0, 0) != 0))
@@ -7822,10 +7832,7 @@ DxgkpQueuePresent(
     return STATUS_SUCCESS;
 
 RejectPresent:
-    DxgkDeviceWorkDestroy(DeviceWork);
-    DxgkpReleasePresentEntry(Entry);
-    DxgkpReleasePresentQueues(Adapter);
-    return Status;
+    return DxgkpRejectPresent(Adapter, Entry, DeviceWork, Status);
 }
 
 static NTSTATUS
