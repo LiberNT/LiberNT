@@ -514,8 +514,12 @@ TestIntegrity(VOID)
         {NO_LABEL, ~High}, {SECURITY_MANDATORY_HIGH_RID, ~0ULL}, {SECURITY_MANDATORY_SYSTEM_RID, ~0ULL},
     };
     SID_IDENTIFIER_AUTHORITY Authority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
+    SID_IDENTIFIER_AUTHORITY PackageAuthority = {SECURITY_APP_PACKAGE_AUTHORITY};
+    UCHAR Package[SECURITY_MAX_SID_SIZE];
+    HANDLE LowBox;
     UCHAR Sid[SECURITY_MAX_SID_SIZE];
     TOKEN_MANDATORY_LABEL Label = {{Sid, SE_GROUP_INTEGRITY}};
+    ENTRY Kept[] = {{23, 0, ON}, {33, 0, ON}};
     ENTRY All[37];
     HANDLE Token;
     LUID Id, Next;
@@ -555,6 +559,20 @@ TestIntegrity(VOID)
         Status = NtSetInformationToken(Token, TokenIntegrityLevel, &Label, sizeof(Label));
         ok(Status == STATUS_SUCCESS, "level 0x%lx returned 0x%lx\n", Levels[j].Level, Status);
         CheckToken(__LINE__, Token, All, FillAll(All, Levels[j].Enabled));
+    }
+    NtClose(Token);
+
+    Status = CreateFrom(All, FillAll(All, ~0ULL), &Token);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    RtlInitializeSid(Package, &PackageAuthority, SECURITY_APP_PACKAGE_RID_COUNT);
+    for (i = 0; i < SECURITY_APP_PACKAGE_RID_COUNT; i++)
+        *RtlSubAuthoritySid(Package, i) = i == 0 ? SECURITY_APP_PACKAGE_BASE_RID : i;
+    Status = NtCreateLowBoxToken(&LowBox, Token, TOKEN_ALL_ACCESS, NULL, Package, 0, NULL, 0, NULL);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        CheckToken(__LINE__, LowBox, Kept, RTL_NUMBER_OF(Kept));
+        NtClose(LowBox);
     }
     NtClose(Token);
 }
