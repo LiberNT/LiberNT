@@ -115,6 +115,7 @@ extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlLookupFunctionEntryIndirect(void);
 extern void func_RtlVirtualUnwindFragment(void);
 extern void func_RtlVirtualUnwindTailJump(void);
+extern void func_SyscallDirectCall(void);
 extern void func_SyscallStub(void);
 extern void func_x87Exception(void);
 #endif
@@ -220,6 +221,15 @@ extern void func_NtSetInformationFile_Rename(void);
 extern void func_NtSetInformationProcess(void);
 extern void func_NtSetInformationThread(void);
 extern void func_NtSetInformationToken(void);
+extern void func_NtSetInformationTokenTcb(void);
+extern void func_LinkedToken(void);
+extern void func_BnoIsolation(void);
+extern void func_LowBoxCapabilities(void);
+extern void func_LowBoxHandles(void);
+extern void func_TokenDynamicSpace(void);
+extern void func_TokenLongSids(void);
+extern void func_TokenPrivileges(void);
+extern void func_TokenSidHash(void);
 extern void func_NtSetTimerEx(void);
 extern void func_NtSetValueKey(void);
 extern void func_NtSetVolumeInformationFile(void);
@@ -509,6 +519,7 @@ const struct test winetest_testlist[] =
     { "RtlLookupFunctionEntryIndirect", func_RtlLookupFunctionEntryIndirect },
     { "RtlVirtualUnwindFragment",       func_RtlVirtualUnwindFragment },
     { "RtlVirtualUnwindTailJump",       func_RtlVirtualUnwindTailJump },
+    { "SyscallDirectCall",              func_SyscallDirectCall },
     { "SyscallStub",                    func_SyscallStub },
     { "x87Exception",                   func_x87Exception },
 #endif
@@ -613,6 +624,15 @@ const struct test winetest_testlist[] =
     { "NtSetInformationProcess",        func_NtSetInformationProcess },
     { "NtSetInformationThread",         func_NtSetInformationThread },
     { "NtSetInformationToken",          func_NtSetInformationToken },
+    { "NtSetInformationTokenTcb",          func_NtSetInformationTokenTcb },
+    { "LinkedToken",                       func_LinkedToken },
+    { "BnoIsolation", func_BnoIsolation },
+    { "LowBoxCapabilities", func_LowBoxCapabilities },
+    { "LowBoxHandles", func_LowBoxHandles },
+    { "TokenDynamicSpace",                 func_TokenDynamicSpace },
+    { "TokenLongSids",                     func_TokenLongSids },
+    { "TokenPrivileges",                   func_TokenPrivileges },
+    { "TokenSidHash",                      func_TokenSidHash },
     { "NtSetTimerEx",                   func_NtSetTimerEx },
     { "NtSetValueKey",                  func_NtSetValueKey},
     { "NtSetVolumeInformationFile",     func_NtSetVolumeInformationFile },

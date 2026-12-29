@@ -137,6 +137,7 @@ list(APPEND SOURCE
     EnumDateTimeFormats.c
     EnumSystemCodePages.c
     EventLogMessages.c
+    ExpandEnvironmentStrings.c
     FindActCtxSectionStringW.c
     FileStorageInfo.c
     FileIoOverlappedRange.c
@@ -204,8 +205,10 @@ list(APPEND SOURCE
     OpenFileModes.c
     LoaderLock.c
     PagingFileOpen.c
+    ChildProcessPolicy.c
     ProcessMitigationPolicy.c
     PriorityBoost.c
+    WakePriority.c
     QuantumRoundRobin.c
     RegisterWaitPeriodic.c
     VirtualUnlock.c
@@ -340,6 +343,7 @@ list(APPEND SOURCE
     WaitForMultipleObjects.c
     WakeIdleProcessor.c
     WorkItemException.c
+    WorkItemLoaderLock.c
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c

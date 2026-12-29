@@ -209,7 +209,7 @@ KeWaitForSingleObject(
     PKWAIT_BLOCK TimerBlock = &Thread->WaitBlock[TIMER_WAIT_BLOCK];
     PLARGE_INTEGER OriginalDueTime = Timeout;
     LARGE_INTEGER DueTime, NewDueTime;
-    BOOLEAN Swappable;
+    BOOLEAN Satisfied, Swappable;
     NTSTATUS Status;
     LONG_PTR WaitStatus;
 
@@ -318,9 +318,12 @@ KeWaitForSingleObject(
         {
             KiEndThreadWait(Thread);
             Thread->WaitBlockList = NULL;
+            Satisfied = (BOOLEAN)(Thread->WaitRegister.State == KI_WAIT_SATISFIED);
+            WaitStatus = Thread->WaitStatus;
+            /* A kernel APC that runs here may wait itself, and that wait uses the same fields of the thread */
             KxExitDispatcherForRetry(Thread);
-            if (Thread->WaitRegister.State == KI_WAIT_SATISFIED)
-                return Thread->WaitStatus;
+            if (Satisfied)
+                return (NTSTATUS)WaitStatus;
             if ((Timeout != NULL) && (DueTime.QuadPart != 0))
             {
                 Timeout = KiRecalculateDueTime(OriginalDueTime,
@@ -375,7 +378,7 @@ KeWaitForMultipleObjects(
     PKWAIT_BLOCK TimerBlock = &Thread->WaitBlock[TIMER_WAIT_BLOCK];
     PLARGE_INTEGER OriginalDueTime = Timeout;
     LARGE_INTEGER DueTime, NewDueTime;
-    BOOLEAN Swappable, AllSignalled, Poll;
+    BOOLEAN Satisfied, Swappable, AllSignalled, Poll;
     NTSTATUS Status;
     LONG_PTR WaitStatus;
     ULONG Index;
@@ -561,9 +564,12 @@ KeWaitForMultipleObjects(
         {
             KiEndThreadWait(Thread);
             Thread->WaitBlockList = NULL;
+            Satisfied = (BOOLEAN)(Thread->WaitRegister.State == KI_WAIT_SATISFIED);
+            WaitStatus = Thread->WaitStatus;
+            /* A kernel APC that runs here may wait itself, and that wait uses the same fields of the thread */
             KxExitDispatcherForRetry(Thread);
-            if (Thread->WaitRegister.State == KI_WAIT_SATISFIED)
-                return Thread->WaitStatus;
+            if (Satisfied)
+                return (NTSTATUS)WaitStatus;
             if ((Timeout != NULL) && (DueTime.QuadPart != 0))
             {
                 Timeout = KiRecalculateDueTime(OriginalDueTime,

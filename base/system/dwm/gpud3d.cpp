@@ -2710,7 +2710,18 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
                                Window->BackdropType <= DWM_BACKDROP_TABBED &&
                                Window->BackdropRegion != 0;
     COLORREF FrameFill;
-    if (Frame && !HasLayer1NcBackdrop && DwmFrameFillColor(Window, &FrameFill))
+    if (Frame && (Window->ChromeFlags & DWM_CHROME_CLASSIC))
+    {
+        BOOL Gradient = FALSE;
+        BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
+
+        SystemParametersInfoW(SPI_GETGRADIENTCAPTIONS, 0, &Gradient, 0);
+        SetColor(Data.Brush, GetSysColor(Active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION));
+        if (Gradient)
+            SetColor(Data.Colorization, GetSysColor(Active ? COLOR_GRADIENTACTIVECAPTION : COLOR_GRADIENTINACTIVECAPTION));
+        Data.Extra[2] = 2.0f;
+    }
+    else if (Frame && !HasLayer1NcBackdrop && DwmFrameFillColor(Window, &FrameFill))
     {
         SetColor(Data.Brush, FrameFill);
         Data.Brush[3] = 1.0f;

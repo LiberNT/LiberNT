@@ -1243,6 +1243,32 @@ IntFindWindowToRepaint(PWND Window, PTHREADINFO Thread)
    return Window;
 }
 
+/* The desktop thread owns the window of every desktop, not only of the one it is on */
+static PWND
+IntFindDesktopToRepaint(PTHREADINFO Thread)
+{
+   PUSER_SESSION Session = UserGetDesktopThreadSession(Thread);
+   PLIST_ENTRY Head, Entry;
+   PDESKTOP Desktop;
+   PWND Window;
+
+   ASSERT(UserIsEnteredExclusive());
+   if (Session == NULL || Session->InputWindowStation == NULL)
+      return NULL;
+
+   Head = &Session->InputWindowStation->DesktopListHead;
+   for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
+   {
+      Desktop = CONTAINING_RECORD(Entry, DESKTOP, ListEntry);
+      if (Desktop->pDeskInfo == NULL || Desktop->pDeskInfo->spwnd == NULL)
+         continue;
+      Window = IntFindWindowToRepaint(Desktop->pDeskInfo->spwnd, Thread);
+      if (Window != NULL)
+         return Window;
+   }
+   return NULL;
+}
+
 //
 // Internal painting of windows.
 //
@@ -1291,6 +1317,8 @@ IntGetPaintMessage(
 
    StartWnd = UserGetDesktopWindow();
    PaintWnd = IntFindWindowToRepaint(StartWnd, Thread);
+   if (PaintWnd == NULL && Thread->cPaintsReady)
+      PaintWnd = IntFindDesktopToRepaint(Thread);
 
    Message->hwnd = PaintWnd ? UserHMGetHandle(PaintWnd) : NULL;
 

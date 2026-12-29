@@ -127,6 +127,7 @@ extern void func_DateTimeFormatFlags(void);
 extern void func_EnumDateTimeFormats(void);
 extern void func_EnumSystemCodePages(void);
 extern void func_EventLogMessages(void);
+extern void func_ExpandEnvironmentStrings(void);
 extern void func_FindActCtxSectionStringW(void);
 extern void func_FileStorageInfo(void);
 extern void func_FileIoOverlappedRange(void);
@@ -194,7 +195,9 @@ extern void func_LockFileEx(void);
 extern void func_QuantumRoundRobin(void);
 extern void func_RegisterWaitPeriodic(void);
 extern void func_ProcessMitigationPolicy(void);
+extern void func_ChildProcessPolicy(void);
 extern void func_PriorityBoost(void);
+extern void func_WakePriority(void);
 extern void func_ProcessWorkingSetSize(void);
 extern void func_RemoteThreadInit(void);
 extern void func_SandboxLaunch(void);
@@ -334,6 +337,7 @@ extern void func_WaitFileHandle(void);
 extern void func_WaitForMultipleObjects(void);
 extern void func_WakeIdleProcessor(void);
 extern void func_WorkItemException(void);
+extern void func_WorkItemLoaderLock(void);
 extern void func_WerRegisterFile(void);
 extern void func_WerRegistration(void);
 extern void func_WerCrashPrompt(void);
@@ -494,6 +498,7 @@ const struct test winetest_testlist[] =
     { "EnumDateTimeFormats",         func_EnumDateTimeFormats },
     { "EnumSystemCodePages",         func_EnumSystemCodePages },
     { "EventLogMessages",            func_EventLogMessages },
+    { "ExpandEnvironmentStrings",    func_ExpandEnvironmentStrings },
     { "FindActCtxSectionStringW",    func_FindActCtxSectionStringW },
     { "FileStorageInfo",             func_FileStorageInfo },
     { "FileIoOverlappedRange",       func_FileIoOverlappedRange },
@@ -568,7 +573,9 @@ const struct test winetest_testlist[] =
     { "QuantumRoundRobin",           func_QuantumRoundRobin },
     { "RegisterWaitPeriodic",        func_RegisterWaitPeriodic },
     { "ProcessMitigationPolicy",     func_ProcessMitigationPolicy },
+    { "ChildProcessPolicy",          func_ChildProcessPolicy },
     { "PriorityBoost",               func_PriorityBoost },
+    { "WakePriority",                func_WakePriority },
     { "ProcessWorkingSetSize",       func_ProcessWorkingSetSize },
     { "RemoteThreadInit",            func_RemoteThreadInit },
     { "SandboxLaunch",               func_SandboxLaunch },
@@ -699,6 +706,7 @@ const struct test winetest_testlist[] =
     { "WaitForMultipleObjects",      func_WaitForMultipleObjects },
     { "WakeIdleProcessor",           func_WakeIdleProcessor },
     { "WorkItemException",           func_WorkItemException },
+    { "WorkItemLoaderLock",          func_WorkItemLoaderLock },
     { "WerRegisterFile",             func_WerRegisterFile },
     { "WerRegistration",             func_WerRegistration },
     { "WerCrashPrompt",              func_WerCrashPrompt },

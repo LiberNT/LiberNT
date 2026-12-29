@@ -1867,6 +1867,8 @@ EngpRegisterGraphicsDevice(
         if (pGraphicsDevice->PhysDeviceHandle)
             ObDereferenceObject(pGraphicsDevice->PhysDeviceHandle);
         EngpEndMonitorEvents(pGraphicsDevice);
+        (VOID)EngpUseGraphicsDeviceInSession(pDeviceObject, FALSE);
+        ObDereferenceObject(pFileObject);
         ExFreePoolWithTag(pGraphicsDevice, GDITAG_GDEVICE);
         return NULL;
     }

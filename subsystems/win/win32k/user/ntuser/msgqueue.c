@@ -1319,7 +1319,7 @@ co_MsqDispatchOneSentMessage(
    /* Notify the sender. */
    if (Message->pkCompletionEvent != NULL)
    {
-      KeSetEvent(Message->pkCompletionEvent, EVENT_INCREMENT, FALSE);
+      KeSetEvent(Message->pkCompletionEvent, MESSAGE_QUEUE_INCREMENT, FALSE);
    }
 
    /* free the message */
@@ -3216,7 +3216,7 @@ co_MsqReplyMessage( LRESULT lResult )
          UserDomainUnlockExclusive(DLT_QUEUE, bDom14);
       }
       if (Message->pkCompletionEvent != NULL)
-         KeSetEvent(Message->pkCompletionEvent, EVENT_INCREMENT, FALSE);
+         KeSetEvent(Message->pkCompletionEvent, MESSAGE_QUEUE_INCREMENT, FALSE);
    // See co_MsqDispatchOneSentMessage, change bits already accounted for and cleared and this msg is going away..
    }
    return TRUE;

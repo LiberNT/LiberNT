@@ -1171,6 +1171,10 @@ DxgkpAcquirePostDisplayOwnership(
     _Out_opt_ PDXGK_DISPLAY_OWNERSHIP_FLAGS Flags);
 
 static BOOLEAN
+DxgkpIsPostDisplayDevice(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+static BOOLEAN
 DxgkpShouldRegisterDisplayBridge(
     _In_ PDXGKRNL_ADAPTER Claimant)
 {
@@ -1178,6 +1182,7 @@ DxgkpShouldRegisterDisplayBridge(
     PDXGKRNL_ADAPTER Owner;
     BOOLEAN RegisterDisplayBridge;
     BOOLEAN TakeOverFromFallback;
+    BOOLEAN ClaimantOwnsFramebuffer;
 
     PAGED_CODE();
 
@@ -1187,6 +1192,8 @@ DxgkpShouldRegisterDisplayBridge(
         return TRUE;
     }
 
+    ClaimantOwnsFramebuffer = DxgkpIsPostDisplayDevice(Claimant);
+
     (VOID)KeWaitForSingleObject(&g_PostDisplayOwnershipMutex,
                                 Executive,
                                 KernelMode,
@@ -1195,6 +1202,12 @@ DxgkpShouldRegisterDisplayBridge(
 
     Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
     RegisterDisplayBridge = (Owner == NULL || Owner == Claimant);
+    if (Owner == NULL && ClaimantOwnsFramebuffer)
+    {
+        /* A miniport need not announce itself: a fallback that starts later has to find the owner */
+        DxgkpSetPostDisplayOwner(Claimant);
+        ASSERT(DxgkpIsPostDisplayOwner(Claimant));
+    }
     /*
      * The basic-display fallback is root-enumerated and starts before any PCI
      * display adapter, so it claims the POST framebuffer first every time.  It
@@ -1325,20 +1338,36 @@ DxgkpFallbackYieldsDisplay(
     if (Adapter->MiniportContext == NULL || !Adapter->IsBasicDisplayFallback)
         return FALSE;
 
-    (VOID)KeWaitForSingleObject(&g_PostDisplayOwnershipMutex,
-                                Executive,
-                                KernelMode,
-                                FALSE,
-                                NULL);
-    Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
-    Yields = Owner != NULL &&
-             Owner != Adapter &&
-             Owner->MiniportContext != NULL &&
-             !Owner->IsBasicDisplayFallback;
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    for (;;)
+    {
+        (VOID)KeWaitForSingleObject(&g_PostDisplayOwnershipMutex, Executive, KernelMode, FALSE, NULL);
+        Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
+        Yields = Owner != NULL &&
+                 Owner != Adapter &&
+                 Owner->MiniportContext != NULL &&
+                 !Owner->IsBasicDisplayFallback;
+        if (!Yields)
+            break;
+
+        /* A restartable failure clears the owner before signalling start
+         * completion. Check ownership again even if completion raced us. */
+        ASSERT(OwnerDeviceObject != NULL);
+        if (KeReadStateEvent(&Owner->AdapterStartCompletedEvent))
+        {
+            Yields = DxgkpIsPostDisplayOwner(Owner);
+            break;
+        }
+
+        /* Pin the event with the FDO reference. The starting miniport can
+         * need the ownership mutex before it can finish or roll back. */
+        KeReleaseMutex(&g_PostDisplayOwnershipMutex, FALSE);
+        KeWaitForSingleObject(&Owner->AdapterStartCompletedEvent, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(OwnerDeviceObject);
+    }
+    KeReleaseMutex(&g_PostDisplayOwnershipMutex, FALSE);
     if (OwnerDeviceObject != NULL)
         ObDereferenceObject(OwnerDeviceObject);
-    KeReleaseMutex(&g_PostDisplayOwnershipMutex, FALSE);
-
     return Yields;
 }
 

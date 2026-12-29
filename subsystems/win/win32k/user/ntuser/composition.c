@@ -469,16 +469,19 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
     ASSERT(Wnd != NULL);
     ASSERT(Window != NULL);
 
-    /* Classic mode: never enable Modern frame-alpha/extended margins, but
-     * publish exact Classic caption button rects for the unified DWM GPU frame. */
     if (!gspv.bThemeActive)
     {
-        if ((Window->ChromeFlags & (DWM_CHROME_CLASSIC | DWM_CHROME_HAS_CAPTION)) ==
-            (DWM_CHROME_CLASSIC | DWM_CHROME_HAS_CAPTION))
+        if (!(Window->ChromeFlags & DWM_CHROME_CLASSIC))
+            return;
+        if ((Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) ||
+            Window->ClientY > Window->FrameBorderY ||
+            IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtend) == 0 ||
+            !IntCompositionFrameProperty(Wnd, AtomDwmFrameAlpha))
         {
-            IntCompositionClassicCaptionButtons(Wnd, Window);
+            if (Window->ChromeFlags & DWM_CHROME_HAS_CAPTION)
+                IntCompositionClassicCaptionButtons(Wnd, Window);
+            return;
         }
-        return;
     }
 
     if (IntCompositionFrameProperty(Wnd, AtomDwmFrameAlpha) != 0 &&
@@ -499,7 +502,6 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
     if ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) ||
         (Window->ChromeFlags & (DWM_CHROME_NO_REDIRECTION | DWM_CHROME_DWM_CAPTION)))
     {
-        /* Single source of truth: Modern caption button rects come solely from uxtheme. */
         IntCompositionReadCaptionButtons(Wnd, Window);
     }
 }

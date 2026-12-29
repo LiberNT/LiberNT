@@ -45,6 +45,20 @@ static void TestRegistryClassMessages(void)
         { REGDB_E_IIDNOTREG, L"Interface not registered\r\n" },
         { REGDB_E_BADTHREADINGMODEL, L"Threading model entry is not valid\r\n" },
         { REGDB_E_PACKAGEPOLICYVIOLATION, L"A registration in a package violates package-specific policies\r\n" },
+        { E_UNEXPECTED, L"Catastrophic failure\r\n" },
+        { CO_E_INIT_TLS, L"Thread local storage failure\r\n" },
+        { RPC_E_CALL_REJECTED, L"Call was rejected by callee.\r\n" },
+        { RPC_E_DISCONNECTED, L"The object invoked has disconnected from its clients.\r\n" },
+        { RPC_E_CHANGED_MODE, L"Cannot change thread mode after it is set.\r\n" },
+        { DISP_E_MEMBERNOTFOUND, L"Member not found.\r\n" },
+        { DISP_E_TYPEMISMATCH, L"Type mismatch.\r\n" },
+        { DISP_E_UNKNOWNNAME, L"Unknown name.\r\n" },
+        { DISP_E_BADPARAMCOUNT, L"Invalid number of parameters.\r\n" },
+        { TYPE_E_CANTLOADLIBRARY, L"Error loading type library/DLL.\r\n" },
+        { STG_E_FILENOTFOUND, L"%1 could not be found.\r\n" },
+        { CO_E_NOTINITIALIZED, L"CoInitialize has not been called.\r\n" },
+        { MK_E_UNAVAILABLE, L"Operation unavailable\r\n" },
+        { CO_E_SERVER_EXEC_FAILURE, L"Server execution failed\r\n" },
     };
     WCHAR Buffer[512];
     DWORD Written;
