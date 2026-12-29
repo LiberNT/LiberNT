@@ -68,7 +68,7 @@ list(APPEND SOURCE
     error.c
     exception.c
     fls.c
-    generictable.c
+    orderedtable.c
     hashtable.c
     handles.c
     heap.c

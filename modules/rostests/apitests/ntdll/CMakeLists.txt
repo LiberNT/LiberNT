@@ -338,6 +338,7 @@ list(APPEND SOURCE
     RtlCopyMemoryNonTemporal.c
     RtlEnumerateGenericTableLikeADirectory.c
     RtlSplayLinks.c
+    RtlOrderedTable.c
     RtlIpv6StringToAddressEx.c
     RtlMemIoResource.c
     RtlMultipleAllocateHeap.c
