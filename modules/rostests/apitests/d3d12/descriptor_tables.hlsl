@@ -1,3 +1,17 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Shaders of descriptor_tables.h, compiled with fxc 10.0.26100.0 and
+ *              /Qstrip_reflect /Qstrip_debug /enable_unbounded_descriptor_tables
+ *              TablesCompute:          /T cs_5_1 /E compute
+ *              TablesComputeUnbounded: /T cs_5_1 /E compute /DUNBOUNDED
+ *              TablesVertex:           /T vs_5_1 /E vertex
+ *              TablesPixel:            /T ps_5_1 /E pixel
+ *              TablesPixelUnbounded:   /T ps_5_1 /E pixel /DUNBOUNDED
+ *              TablesMore:             /T cs_5_1 /E more /DMORE
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 #ifdef MORE
 Texture2D<float> replaced : register(t0);
 #define T1(n) Texture2D<float> single##n : register(t##n, space2);

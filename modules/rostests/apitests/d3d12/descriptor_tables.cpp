@@ -40,6 +40,7 @@ struct tables_test
     ID3D12PipelineState *compute[2], *graphics[2];
     ID3D12DescriptorHeap *views, *staging, *samplers, *targets;
     ID3D12Resource *images[IMAGES], *numbers[NUMBERS], *unused, *written, *upload, *result, *readback, *target;
+    BOOL software;
 };
 
 static UINT ImageWidth(UINT image)
@@ -364,7 +365,7 @@ static void TestThreads(struct tables_test *t, UINT unbounded)
     for (UINT i = 0; i < IMAGES; ++i, values += STRIDE)
     {
         /* The Windows software adapter answers size queries with one index for four threads. */
-        const UINT queried = is_reactos() ? i : i & ~3u;
+        const UINT queried = t->software && !is_reactos() ? i & ~3u : i;
         const float size = queried == NULL_IMAGE ? 0.0f : ImageWidth(queried) * 100.0f + ImageHeight(queried);
         const float border = i == NULL_IMAGE ? 0.0f : 2.0f + i % SAMPLERS;
         const float expected[VALUES] = { i == NULL_IMAGE ? 0.0f : 100.0f + i, border, i == NULL_IMAGE ? 0.0f : FIXED_BORDER, size, border,
@@ -586,7 +587,9 @@ static void Run(void *argument)
     {
         hr = test.context.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
         ok(hr == S_OK, "options: %#lx\n", hr);
-        ok(options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2, "resource binding tier %d\n", options.ResourceBindingTier);
+        test.software = d3d12_test_is_software(test.context.device);
+        if (test.software && is_reactos())
+            ok(options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2, "resource binding tier %d\n", options.ResourceBindingTier);
         if (options.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_2) skip("The tables need resource binding tier 2\n");
         else if (Init(&test))
         {
