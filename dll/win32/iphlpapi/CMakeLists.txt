@@ -25,10 +25,12 @@ add_pch(iphlpapi_native iphlpapi_private.h NATIVE_SOURCE)
 list(APPEND SOURCE
     dnssettings.c
     icmp.c
+    iferrors.c
     iphlpapi_reactos.c
     iphlpapi_main.c
     media.c
     netio_reactos.c
+    stableaddress.c
     iphlpapi_private.h
     ${CMAKE_CURRENT_BINARY_DIR}/iphlpapi_stubs.c)
 

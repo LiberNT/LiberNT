@@ -101,6 +101,7 @@ list(APPEND SOURCE
     resource.c
     rxact.c
     sd.c
+    sectoken.c
     security.c
     sid.c
     sidhash.c

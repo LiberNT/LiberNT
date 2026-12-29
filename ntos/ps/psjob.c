@@ -1110,8 +1110,7 @@ PspCreateJob(
         HANDLE_TABLE_ENTRY Entry;
         HANDLE Id;
 
-        RtlZeroMemory(&Entry, sizeof(Entry));
-        Entry.Object = Job;
+        ExInitializeEntry(&Entry, Job, 0, 0);
         Id = ExCreateHandle(PspJobIdTable, &Entry);
         if (Id == NULL)
         {

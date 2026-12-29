@@ -1318,8 +1318,14 @@ int wmain(int argc, WCHAR* argv[])
 
             if (!*argStr || _wcsnicmp(argStr, L"/STA", 4) == 0)
                 ret = ShowConsoleCPStatus();
+            else if (*argStr == L'/')
+                goto invalid_console_switch;
             else
                 ret = SetConsoleCPState(argStr);
+        }
+        else if (*argStr == L'/')
+        {
+            goto invalid_console_switch;
         }
         else
         {
@@ -1337,6 +1343,14 @@ int wmain(int argc, WCHAR* argv[])
 
 show_status:
     EnumerateDevices();
+    goto Quit;
+
+invalid_console_switch:
+    while (argStr > ArgStr && argStr[-1] != L' ')
+        --argStr;
+    ((PWSTR)argStr)[wcscspn(argStr, L" ")] = UNICODE_NULL;
+    ConResPrintf(StdOut, IDS_ERROR_INVALID_PARAMETER, argStr);
+    ret = -1;
     goto Quit;
 
 invalid_parameter:

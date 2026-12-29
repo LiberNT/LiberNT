@@ -82,6 +82,7 @@ NwifiMsmCreate(
     KeInitializeEvent(&Msm->WorkItemsDrainedEvent, NotificationEvent, TRUE);
     KeInitializeTimer(&Msm->HandshakeTimer);
     KeInitializeDpc(&Msm->HandshakeDpc, NwifiMsmHandshakeDpc, Msm);
+    KeInitializeMutex(&Msm->PowerMutex, 0);
 
     Adapter->MsmContext = Msm;
     return NDIS_STATUS_SUCCESS;
@@ -993,6 +994,7 @@ NwifiMsmDisconnectLower(
     if (WasRoaming)
         NwifiQueueNotification(Adapter->InterfaceIndex, NwifiNotifyRoamingEnd, NDIS_STATUS_DOT11_ROAMING_COMPLETION);
     NwifiIndicateLinkState(Adapter, FALSE);
+    NwifiPowerQueueUpdate(Msm);
     NwifiQueueNotification(Adapter->InterfaceIndex, Code, Status);
 
     Status = NwifiDoRequest(Adapter, NdisRequestSetInformation,
@@ -1074,6 +1076,7 @@ NwifiMsmReturnLowerToInit(
     if (NeedsReset)
         Msm->NeedsLowerReset = FALSE;
     NdisReleaseSpinLock(&Msm->Lock);
+    NwifiPowerLevelReset(Msm);
 }
 
 /* ===========================================================================
@@ -1113,6 +1116,7 @@ NwifiMsmLinkUp(
     NdisReleaseSpinLock(&Adapter->DataLock);
 
     NwifiIndicateLinkState(Adapter, TRUE);
+    NwifiPowerQueueUpdate(Msm);
     NwifiQueueNotification(Adapter->InterfaceIndex,
                            Reassociated ? NwifiNotifyLinkUp : NwifiNotifyConnectComplete,
                            NDIS_STATUS_SUCCESS);
@@ -1307,6 +1311,7 @@ NwifiMsmIndicateStatus(
                     Adapter->Associated = FALSE;
                     NdisReleaseSpinLock(&Adapter->DataLock);
                     NwifiIndicateLinkState(Adapter, FALSE);
+                    NwifiPowerQueueUpdate(Msm);
                     NwifiQueueNotification(Adapter->InterfaceIndex,
                                            NwifiNotifyConnectComplete,
                                            P->uStatus == DOT11_CONNECTION_STATUS_FAILURE
@@ -1374,6 +1379,7 @@ NwifiMsmIndicateStatus(
             NdisReleaseSpinLock(&Adapter->DataLock);
 
             NwifiIndicateLinkState(Adapter, FALSE);
+            NwifiPowerQueueUpdate(Msm);
             NwifiQueueNotification(Adapter->InterfaceIndex, NwifiNotifyDisconnected,
                                    NDIS_STATUS_DOT11_DISASSOCIATION);
             break;
@@ -1426,6 +1432,7 @@ NwifiMsmIndicateStatus(
                     Adapter->Associated = FALSE;
                     NdisReleaseSpinLock(&Adapter->DataLock);
                     NwifiIndicateLinkState(Adapter, FALSE);
+                    NwifiPowerQueueUpdate(Msm);
                     NwifiQueueNotification(Adapter->InterfaceIndex, NwifiNotifyDisconnected,
                                            NDIS_STATUS_DOT11_ROAMING_COMPLETION);
                 }

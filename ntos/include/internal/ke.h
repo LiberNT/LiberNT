@@ -25,6 +25,10 @@
 #define KiArchSetInitialServiceTable(Thread) ((VOID)(Thread))
 #endif
 
+#ifndef KiArchPrepareServiceTable
+#define KiArchPrepareServiceTable(Table, ArgumentBytes, Limit) ((VOID)0)
+#endif
+
 #ifndef KiArchInitializeProcess
 #define KiArchInitializeProcess(Process) ((VOID)(Process))
 #endif
@@ -495,6 +499,12 @@ typedef struct DECLSPEC_CACHEALIGN _KI_READY_MARKS
 {
     PLIST_ENTRY Chosen[MAXIMUM_PRIORITY];
     KAFFINITY Placed[KE_MAXIMUM_GROUPS];
+
+    /* First unexamined entry, or the list head at the end of a pass. Protected by the PRCB lock. */
+    PLIST_ENTRY ScanNext;
+    PLIST_ENTRY ScanLast;
+    KPRIORITY ScanPriority;
+
     KI_READY_PLACE Place;
 } KI_READY_MARKS, *PKI_READY_MARKS;
 
@@ -687,6 +697,10 @@ KiDispatchException(
     PKTRAP_FRAME Tf,
     KPROCESSOR_MODE PreviousMode,
     BOOLEAN SearchFrames);
+
+VOID
+KiReportProcessFault(
+    _In_ const EXCEPTION_RECORD *ExceptionRecord);
 
 BOOLEAN
 KiDispatchExceptionToUser(
@@ -1382,13 +1396,20 @@ KiTimerExpiration(
 
 VOID
 FASTCALL
-KiAcquireFastMutex(
-    _In_ PFAST_MUTEX FastMutex);
+KiWaitForMutex(
+    _Inout_ PVOID Mutex,
+    _In_ BOOLEAN Guarded);
 
 VOID
 FASTCALL
-KiAcquireGuardedMutex(
-    _Inout_ PKGUARDED_MUTEX GuardedMutex);
+KiInheritMutexPriority(
+    _In_ PVOID Mutex);
+
+VOID
+FASTCALL
+KiReleaseContendedMutex(
+    _Inout_ PVOID Mutex,
+    _In_ BOOLEAN Guarded);
 
 BOOLEAN
 KiConnectPassiveInterrupt(

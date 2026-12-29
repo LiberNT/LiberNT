@@ -30,3 +30,14 @@ foreach(LAYOUT default bs1k smalljournal)
 endforeach()
 
 host_c_test(NAME ext4.close_lock SOURCE t_close_lock.c COMPONENT ext4)
+host_c_test(NAME ext4.readonly_delete SOURCE t_readonly_delete.c COMPONENT ext4)
+host_c_test(NAME ext4.rename_delete SOURCE t_rename_delete.c COMPONENT ext4)
+
+# The trusted.libernt.dosattrib round-trip on a real image: files and directories, remount persistence, the explicit all-clear
+add_executable(ext4_dosattrib t_dosattrib.c ${EXT4_CORE_DIR}/e4core.c ${EXT4_CORE_DIR}/e4resize.c ${EXT4_CORE_DIR}/e4stage.c ${LWEXT4_SOURCE})
+target_include_directories(ext4_dosattrib PRIVATE ${LWEXT4_DIR}/include ${EXT4_CORE_DIR})
+target_compile_definitions(ext4_dosattrib PRIVATE
+    CONFIG_USE_DEFAULT_CFG=1 CONFIG_HAVE_PORT_DEBUG=1 CONFIG_HAVE_OWN_ERRNO=1 CONFIG_UNALIGNED_ACCESS=1)
+target_compile_options(ext4_dosattrib PRIVATE -w)
+add_test(NAME ext4.dosattrib COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/dosattrib.sh $<TARGET_FILE:ext4_dosattrib>)
+set_tests_properties(ext4.dosattrib PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)

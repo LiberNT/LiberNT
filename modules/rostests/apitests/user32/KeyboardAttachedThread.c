@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <imm.h>
 
 #define CLASSNAME L"KeyboardAttachedThread"
 #define TEST_KEY VK_F8
@@ -83,6 +84,7 @@ START_TEST(KeyboardAttachedThread)
     MSG Msg;
     UINT Down = 0, Up = 0, Other = 0;
 
+    ok(ImmDisableIME(-1), "ImmDisableIME failed\n");
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = CLASSNAME;

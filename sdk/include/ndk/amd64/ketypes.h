@@ -461,7 +461,7 @@ typedef enum
 #define ISR_STACK_SIZE 0x6000
 
 /* Number of bytes reserved for syscall parameters */
-#define MAX_SYSCALL_PARAM_SIZE (16 * 8)
+#define MAX_SYSCALL_PARAM_SIZE (18 * 8)
 
 //
 // Synchronization-level IRQL

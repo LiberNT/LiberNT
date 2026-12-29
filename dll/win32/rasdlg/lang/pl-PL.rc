@@ -1105,7 +1105,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CHILD | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "Wprowadź nazwę albo adres IP routera, z którym się chcesz połączyć.", 1535, 10, 8, 289, 18
-    LTEXT "&Nazwa hosta albo adres IP (na przykład: reactos.org albo 145.52.0.1):", 1537, 21, 35, 285, 8
+    LTEXT "&Nazwa hosta albo adres IP (na przykład: libernt.com albo 145.52.0.1):", 1537, 21, 35, 285, 8
     EDITTEXT 1536, 21, 47, 285, 14, ES_AUTOHSCROLL
 END
 
@@ -1461,7 +1461,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
 CAPTION "Ogólne"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "Wprowadź &nazwę hosta albo adres IP celu (na przykład reactos.org albo 145.52.0.1):", 1430, 7, 5, 217, 18
+    LTEXT "Wprowadź &nazwę hosta albo adres IP celu (na przykład libernt.com albo 145.52.0.1):", 1430, 7, 5, 217, 18
     EDITTEXT 1427, 7, 25, 215, 14, ES_AUTOHSCROLL
     GROUPBOX "Połączenie wstępne", 1431, 9, 48, 213, 78
     LTEXT "LiberNT może wpierw połączyć się z siecią publiczną, np z Internetem, przed próbą ustanowienia tego połączenia z VPN.", 1432, 17, 63, 199, 24
@@ -1494,7 +1494,7 @@ STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "Wprowadź nazwę hosta albo adres IP komputera z którym chcesz się połączyć.", -1, 10, 6, 275, 16
-    LTEXT "&Nazwa hosta albo adres IP (na przykład, reactos.org or 145.52.0.1 ):", -1, 21, 28, 277, 11
+    LTEXT "&Nazwa hosta albo adres IP (na przykład, libernt.com or 145.52.0.1 ):", -1, 21, 28, 277, 11
     EDITTEXT 1433, 21, 42, 275, 14, ES_AUTOHSCROLL
 END
 

@@ -8,6 +8,7 @@
 #include "native12.h"
 #include "native12_device.h"
 #include "native12_objects.h"
+#include "native12_barriers.h"
 #include <winternl.h>
 #include <assert.h>
 #include <float.h>
@@ -170,23 +171,37 @@ static D3D12DDIARG_BUFFER_PLACEMENT Native12Placement(ID3D12Resource *resource, 
     return placement;
 }
 
-HRESULT Native12CommandList::Initialize(D3D12_COMMAND_LIST_TYPE list_type, Native12CommandAllocator *pool,
-        ID3D12PipelineState *initial_state)
+Native12CommandList::Native12CommandList(Native12Device *owner) : Native12Child(owner)
 {
-    type = list_type;
-    id = static_cast<UINT64>(InterlockedIncrement64(&device->list_sequence));
+    driver.pDrvPrivate = reinterpret_cast<BYTE *>(this) + Native12PartOffset<Native12CommandList>();
     table = &Native12NoListFunctions;
     driver_table = &device->list_functions;
+}
 
+HRESULT Native12CommandList::Create(Native12Device *device, D3D12_COMMAND_LIST_TYPE type,
+        Native12CommandAllocator *pool, ID3D12PipelineState *initial_state, Native12CommandList **out)
+{
     D3D12DDIARG_CREATE_COMMAND_LIST_0040 args = {};
     args.Type = type == D3D12_COMMAND_LIST_TYPE_BUNDLE ? D3D12DDI_COMMAND_LIST_TYPE_BUNDLE
             : D3D12DDI_COMMAND_LIST_TYPE_DIRECT;
     args.QueueFlags = Native12QueueFlags(type);
-    args.ID = id;
+    args.ID = static_cast<UINT64>(InterlockedIncrement64(&device->list_sequence));
     args.NodeMask = 1;
-    SIZE_T size = device->functions.pfnCalcPrivateCommandListSize(device->driver_device, &args);
-    driver.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
-    if (!driver.pDrvPrivate) return E_OUTOFMEMORY;
+    const Native12DriverPart part = { Native12PartOffset<Native12CommandList>(),
+            device->functions.pfnCalcPrivateCommandListSize(device->driver_device, &args) };
+    Native12CommandList *list = new (part) Native12CommandList(device);
+    if (!list) return E_OUTOFMEMORY;
+    list->type = type;
+    list->id = args.ID;
+    HRESULT hr = list->Initialize(args, pool, initial_state);
+    if (FAILED(hr)) list->Release();
+    else *out = list;
+    return hr;
+}
+
+HRESULT Native12CommandList::Initialize(const D3D12DDIARG_CREATE_COMMAND_LIST_0040 &args,
+        Native12CommandAllocator *pool, ID3D12PipelineState *initial_state)
+{
     D3D12DDI_HRTCOMMANDLIST runtime = {};
     runtime.handle = this;
     HRESULT hr = device->functions.pfnCreateCommandList(device->driver_device, &args, driver, runtime);
@@ -199,7 +214,7 @@ HRESULT Native12CommandList::Initialize(D3D12_COMMAND_LIST_TYPE list_type, Nativ
 
     D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 recorder_args = {};
     recorder_args.QueueFlags = args.QueueFlags;
-    size = device->functions.pfnCalcPrivateCommandRecorderSize(device->driver_device, &recorder_args);
+    SIZE_T size = device->functions.pfnCalcPrivateCommandRecorderSize(device->driver_device, &recorder_args);
     recorder.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
     if (!recorder.pDrvPrivate) return E_OUTOFMEMORY;
     if (FAILED(hr = device->functions.pfnCreateCommandRecorder(device->driver_device, &recorder_args, recorder)))
@@ -243,7 +258,6 @@ Native12CommandList::~Native12CommandList()
     if (recording && allocator)
         InterlockedCompareExchangePointer(reinterpret_cast<void *volatile *>(&allocator->recording_list), NULL, this);
     if (driver_created) device->functions.pfnDestroyCommandList(device->driver_device, driver);
-    if (driver.pDrvPrivate) HeapFree(GetProcessHeap(), 0, driver.pDrvPrivate);
     if (recorder_created) device->functions.pfnDestroyCommandRecorder(device->driver_device, recorder);
     if (recorder.pDrvPrivate) HeapFree(GetProcessHeap(), 0, recorder.pDrvPrivate);
     if (dred_enabled) device->DredListDestroyed(this);
@@ -343,6 +357,7 @@ void Native12CommandList::SetDefaultState(ID3D12PipelineState *pipeline_state)
     static const FLOAT blend_factor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     static const D3D12DDI_VERTEX_BUFFER_VIEW vertex_buffers[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
     static const D3D12DDI_STREAM_OUTPUT_BUFFER_VIEW stream_buffers[D3D12_SO_BUFFER_SLOT_COUNT] = {};
+    static const D3D12DDI_RECT scissors[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
     static const D3D12DDI_SHADING_RATE_COMBINER_0062 combiners[D3D12_RS_SET_SHADING_RATE_COMBINER_COUNT] = {};
     const D3D12DDI_HRESOURCE no_resource = {};
 
@@ -363,7 +378,7 @@ void Native12CommandList::SetDefaultState(ID3D12PipelineState *pipeline_state)
         table->pfnSOSetTargets(driver, 0, ARRAYSIZE(stream_buffers), stream_buffers);
         table->pfnOMSetRenderTargets(driver, 0, NULL, FALSE, NULL);
         table->pfnRsSetViewports(driver, 0, NULL);
-        table->pfnRsSetScissorRects(driver, 0, NULL);
+        table->pfnRsSetScissorRects(driver, ARRAYSIZE(scissors), scissors);
         table->pfnOmSetBlendFactor(driver, blend_factor);
         table->pfnOmSetStencilRef(driver, 0);
         if (device->options.DepthBoundsTestSupported)
@@ -591,6 +606,24 @@ void STDMETHODCALLTYPE Native12CommandList::SetPipelineState(ID3D12PipelineState
     table->pfnSetPipelineState(driver, pipeline->driver);
 }
 
+static void Native12AliasingBarrier(ID3D12Resource *resource, UINT flags, D3D12DDIARG_RESOURCE_BARRIER_0022 *barrier)
+{
+    ZeroMemory(barrier, sizeof(*barrier));
+    barrier->Type = D3D12DDI_RESOURCE_BARRIER_TYPE_0022_RANGED;
+    barrier->Flags = static_cast<D3D12DDI_RESOURCE_BARRIER_FLAGS>(D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING | flags);
+    if (resource) barrier->Ranged.hResource = Native12UnwrapResource(resource)->driver;
+    barrier->Ranged.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier->Ranged.Range.End = ~static_cast<UINT64>(0);
+}
+
+D3D12DDIARG_RESOURCE_BARRIER_0022 *Native12AllocateBarriers(UINT count)
+{
+    SIZE_T bytes;
+
+    if (!Native12BarrierBytes(count, &bytes)) return NULL;
+    return static_cast<D3D12DDIARG_RESOURCE_BARRIER_0022 *>(HeapAlloc(GetProcessHeap(), 0, bytes));
+}
+
 UINT Native12ConvertResourceBarriers(UINT count, const D3D12_RESOURCE_BARRIER *barriers,
         D3D12DDIARG_RESOURCE_BARRIER_0022 *converted)
 {
@@ -618,19 +651,56 @@ UINT Native12ConvertResourceBarriers(UINT count, const D3D12_RESOURCE_BARRIER *b
                 if (barriers[i].UAV.pResource)
                     target.UAV.hResource = Native12UnwrapResource(barriers[i].UAV.pResource)->driver;
                 break;
+            case D3D12_RESOURCE_BARRIER_TYPE_ALIASING:
+                if (!barriers[i].Aliasing.pResourceBefore && !barriers[i].Aliasing.pResourceAfter)
+                {
+                    Native12AliasingBarrier(NULL, D3D12DDI_RESOURCE_BARRIER_FLAG_NONE, &target);
+                    break;
+                }
+                Native12AliasingBarrier(barriers[i].Aliasing.pResourceBefore, D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY,
+                        &target);
+                Native12AliasingBarrier(barriers[i].Aliasing.pResourceAfter, D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY,
+                        &converted[++used]);
+                break;
             default:
-            {
-                static LONG reported;
-
-                /* FIXME: aliasing barriers are dropped; INFO_NEEDED how the 0022 DDI ranged form encodes them */
-                if (!InterlockedExchange(&reported, 1))
-                    FIXME("Barrier type %u is not implemented.\n", barriers[i].Type);
                 continue;
-            }
         }
         ++used;
     }
     return used;
+}
+
+void Native12CommandList::EnhancedResourceBarrier(UINT count, const D3D12_RESOURCE_BARRIER *barriers)
+{
+    D3D12DDIARG_BARRIER_0094 local[16];
+    D3D12DDIARG_BARRIER_0094 *converted = local;
+    const UINT64 bytes = static_cast<UINT64>(count) * sizeof(*converted);
+
+    if (count > ARRAYSIZE(local) && (static_cast<SIZE_T>(bytes) != bytes
+            || !(converted = static_cast<D3D12DDIARG_BARRIER_0094 *>(HeapAlloc(GetProcessHeap(), 0, static_cast<SIZE_T>(bytes))))))
+    {
+        Fail(E_OUTOFMEMORY);
+        return;
+    }
+    for (UINT i = 0; i < count; ++i)
+    {
+        ID3D12Resource *resource = barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION ? barriers[i].Transition.pResource
+                : barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_UAV ? barriers[i].UAV.pResource : NULL;
+        const Native12Resource *native = resource ? Native12UnwrapResource(resource) : NULL;
+        Native12BarrierTarget target = NATIVE12_BARRIER_TEXTURE;
+        D3D12DDI_HRESOURCE handle = {};
+
+        if (native)
+        {
+            handle = native->driver;
+            if (native->desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) target = NATIVE12_BARRIER_BUFFER;
+            else if (native->desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)
+                target = NATIVE12_BARRIER_SIMULTANEOUS_TEXTURE;
+        }
+        Native12EnhancedBarrier(&barriers[i], target, handle, &converted[i]);
+    }
+    table->pfnBarrier(driver, count, converted);
+    if (converted != local) HeapFree(GetProcessHeap(), 0, converted);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::ResourceBarrier(UINT count, const D3D12_RESOURCE_BARRIER *barriers)
@@ -653,10 +723,14 @@ void STDMETHODCALLTYPE Native12CommandList::ResourceBarrier(UINT count, const D3
                 Native12ListResource(second).Get())))
             return;
     }
-    if (count > ARRAYSIZE(local))
+    if (device->EnhancedBarriersSupported() && table->pfnBarrier)
     {
-        converted = static_cast<D3D12DDIARG_RESOURCE_BARRIER_0022 *>(
-                HeapAlloc(GetProcessHeap(), 0, count * sizeof(*converted)));
+        EnhancedResourceBarrier(count, barriers);
+        return;
+    }
+    if (count > ARRAYSIZE(local) / NATIVE12_DDI_PER_BARRIER)
+    {
+        converted = Native12AllocateBarriers(count);
         if (!converted)
         {
             Fail(E_OUTOFMEMORY);
@@ -1741,10 +1815,11 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList(UINT node_mask, D3D1
         video->Release();
         return hr;
     }
-    Native12CommandList *list = new Native12CommandList(this);
-    if (!list) return E_OUTOFMEMORY;
-    HRESULT hr = list->Initialize(type, static_cast<Native12CommandAllocator *>(allocator), initial_state);
-    if (SUCCEEDED(hr)) hr = list->QueryInterface(iid, out);
+    Native12CommandList *list;
+    HRESULT hr = Native12CommandList::Create(this, type, static_cast<Native12CommandAllocator *>(allocator),
+            initial_state, &list);
+    if (FAILED(hr)) return hr;
+    hr = list->QueryInterface(iid, out);
     list->Release();
     return hr;
 }
@@ -1753,10 +1828,9 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateHeap(const D3D12_HEAP_DESC *desc
 {
     HRESULT hr = d3d12_runtime_check_heap(&validation, desc, out);
     if (hr != S_OK) return hr;
-    Native12Heap *heap = new Native12Heap(this);
-    if (!heap) return E_OUTOFMEMORY;
-    hr = heap->Initialize(desc);
-    if (SUCCEEDED(hr)) hr = heap->QueryInterface(iid, out);
+    Native12Heap *heap;
+    if (FAILED(hr = Native12Heap::Create(this, desc, &heap))) return hr;
+    hr = heap->QueryInterface(iid, out);
     heap->Release();
     return hr;
 }
@@ -1778,13 +1852,12 @@ HRESULT Native12Device::CreatePlacedResourceRegion(ID3D12Heap *heap, UINT64 offs
             clear_value, out);
     if (FAILED(hr)) return hr;
     if (!mip_region && Native12FeedbackFormat(desc->Format)) return E_INVALIDARG;
-    Native12Resource *resource = new Native12Resource(this);
+    Native12ResourcePlan plan;
+    hr = plan.Placed(this, static_cast<Native12Heap *>(heap), offset, desc, initial_state, mip_region, layout);
+    if (FAILED(hr)) return hr;
+    Native12Resource *resource = Native12Resource::Allocate(this, plan.sizes.Resource);
     if (!resource) return E_OUTOFMEMORY;
-    if (mip_region) resource->mip_region = *mip_region;
-    resource->creation_layout = layout;
-    hr = resource->InitializePlaced(static_cast<Native12Heap *>(heap), offset, desc, initial_state,
-            clear_value);
-    resource->creation_layout = NULL;
+    hr = resource->InitializePlaced(plan, static_cast<Native12Heap *>(heap), offset, clear_value);
     if (SUCCEEDED(hr)) DredTrack(resource);
     if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : E_UNEXPECTED;
     resource->Release();
@@ -1804,11 +1877,11 @@ HRESULT Native12Device::CreateReservedResourceRegion(const D3D12_RESOURCE_DESC *
     HRESULT hr = d3d12_runtime_check_reserved_resource(&validation, desc, initial_state, clear_value, out);
     if (FAILED(hr)) return hr;
     if (Native12FeedbackFormat(desc->Format)) return E_INVALIDARG;
-    Native12Resource *resource = new Native12Resource(this);
+    Native12ResourcePlan plan;
+    if (FAILED(hr = plan.Reserved(this, desc, initial_state, layout))) return hr;
+    Native12Resource *resource = Native12Resource::Allocate(this, plan.sizes.Resource);
     if (!resource) return E_OUTOFMEMORY;
-    resource->creation_layout = layout;
-    hr = resource->InitializeReserved(desc, initial_state, clear_value);
-    resource->creation_layout = NULL;
+    hr = resource->InitializeReserved(plan, clear_value);
     if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : S_FALSE;
     resource->Release();
     return hr;
@@ -2060,20 +2133,14 @@ HRESULT STDMETHODCALLTYPE Native12Device::OpenSharedHandle(HANDLE handle, REFIID
         bool adopted = false;
         if (object12 && object_data.type == NATIVE12_SHARED_HEAP)
         {
-            if (!(heap = new Native12Heap(this)))
-                hr = E_OUTOFMEMORY;
-            else
-                hr = heap->InitializeOpened(object_data, open.hResource, open.NumAllocations, allocations,
-                        open.pResourcePrivateDriverData, open.ResourcePrivateDriverDataSize, &adopted);
+            hr = Native12Heap::Open(this, object_data, open.hResource, open.NumAllocations, allocations,
+                    open.pResourcePrivateDriverData, open.ResourcePrivateDriverDataSize, &adopted, &heap);
             if (SUCCEEDED(hr)) hr = out ? heap->QueryInterface(iid, out) : S_FALSE;
         }
         else
         {
-            if (!(resource = new Native12Resource(this)))
-                hr = E_OUTOFMEMORY;
-            else
-                hr = resource->InitializeOpened(&desc, &heap_properties, heap_flags, open.hResource, open.NumAllocations,
-                        allocations, open.pResourcePrivateDriverData, open.ResourcePrivateDriverDataSize, &adopted);
+            hr = Native12Resource::Open(this, &desc, &heap_properties, heap_flags, open.hResource, open.NumAllocations,
+                    allocations, open.pResourcePrivateDriverData, open.ResourcePrivateDriverDataSize, &adopted, &resource);
             if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : S_FALSE;
         }
         if (adopted) open.hResource = 0;

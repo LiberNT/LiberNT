@@ -787,6 +787,118 @@ break
     }
 }
 
+typedef struct tagCOutputLayout {
+    size_t cbSample;
+    size_t cStep;
+    size_t cSamples;
+    size_t cShiftX;
+    size_t cShiftY;
+} COutputLayout;
+
+static Int getOutputLayout(const CWMImageStrCodec * pSC, COutputLayout * pLayout)
+{
+    const CWMImageInfo * pII = &pSC->WMII;
+    const COLORFORMAT cfExt = (pSC->m_param.cfColorFormat == Y_ONLY ? Y_ONLY : pII->cfColorFormat);
+    const Bool bAlpha = !pSC->m_bSecondary && pSC->m_param.bAlphaChannel && pSC->WMISCP.uAlphaMode > 0;
+
+    pLayout->cShiftX = pLayout->cShiftY = 0;
+
+    switch(pII->bdBitDepth){
+        case BD_1:
+            pLayout->cbSample = pLayout->cStep = pLayout->cSamples = 1;
+            return pSC->m_param.cfColorFormat == Y_ONLY && !bAlpha ? ICERR_OK : ICERR_ERROR;
+
+        case BD_5:
+        case BD_565:
+        case BD_10:
+            pLayout->cbSample = pII->bdBitDepth == BD_10 ? 4 : 2;
+            pLayout->cStep = pLayout->cSamples = 1;
+            return cfExt == CF_RGB && !bAlpha ? ICERR_OK : ICERR_ERROR;
+
+        case BD_8:
+            pLayout->cbSample = 1;
+            break;
+
+        case BD_16:
+        case BD_16S:
+        case BD_16F:
+            pLayout->cbSample = 2;
+            break;
+
+        case BD_32:
+        case BD_32S:
+        case BD_32F:
+            pLayout->cbSample = 4;
+            break;
+
+        default:
+            return ICERR_ERROR;
+    }
+    pLayout->cStep = (pII->cBitsPerUnit >> 3) / pLayout->cbSample;
+
+    switch(cfExt){
+        case Y_ONLY:
+            pLayout->cSamples = pII->cfColorFormat == CF_RGB ? 3 : 1;
+            break;
+
+        case YUV_420:
+        case YUV_422:
+            if(pII->bdBitDepth != BD_8 && pII->bdBitDepth != BD_16)
+                return ICERR_ERROR;
+            pLayout->cShiftX = 1;
+            pLayout->cShiftY = cfExt == YUV_420 ? 1 : 0;
+            pLayout->cStep = pLayout->cSamples = cfExt == YUV_420 ? 6 : 4;
+            break;
+
+        case YUV_444:
+        case NCOMPONENT:
+            pLayout->cSamples = pSC->WMISCP.cChannel;
+            break;
+
+        case CF_RGB:
+            pLayout->cSamples = 3;
+            break;
+
+        case CMYK:
+            if(pII->bdBitDepth != BD_8 && pII->bdBitDepth != BD_16 && pII->bdBitDepth != BD_16S)
+                return ICERR_ERROR;
+            pLayout->cSamples = 4;
+            break;
+
+        case CF_RGBE:
+            if(pII->bdBitDepth != BD_8)
+                return ICERR_ERROR;
+            pLayout->cSamples = 4;
+            break;
+
+        default:
+            return ICERR_ERROR;
+    }
+    if(bAlpha){
+        if(pII->cfColorFormat != CF_RGB && pII->cfColorFormat != CMYK)
+            return ICERR_ERROR;
+        pLayout->cSamples = pII->cfColorFormat == CMYK ? 5 : 4;
+    }
+
+    return pLayout->cSamples && pII->cLeadingPadding <= pLayout->cStep &&
+        pLayout->cSamples <= pLayout->cStep - pII->cLeadingPadding ? ICERR_OK : ICERR_ERROR;
+}
+
+static Int checkOutputBuffer(CWMImageStrCodec * pSC, size_t cColumns, size_t cRows)
+{
+    COutputLayout layout;
+
+    if(checkImageBuffer(pSC, cColumns, cRows) != ICERR_OK)
+        return ICERR_ERROR;
+    if(pSC->WMISCP.bYUVData || pSC->WMII.bdBitDepth == BD_1)
+        return ICERR_OK;
+    if(getOutputLayout(pSC, &layout) != ICERR_OK)
+        return ICERR_ERROR;
+
+    cColumns = (cColumns + ((size_t)1 << layout.cShiftX) - 1) >> layout.cShiftX;
+    return cColumns > pSC->WMIBI.cbStride / layout.cbSample / layout.cStep ? ICERR_ERROR : ICERR_OK;
+}
+
 // centralized alpha channel color conversion, small perf penalty
 Int outputMBRowAlpha(CWMImageStrCodec * pSC)
 {
@@ -895,7 +1007,7 @@ Int outputMBRow(CWMImageStrCodec * pSC)
     }
 
     // guard output buffer
-    if(checkImageBuffer(pSC, pSC->WMII.oOrientation >= O_RCW ? pSC->WMII.cROIHeight : pSC->WMII.cROIWidth, cHeight - iFirstRow) != ICERR_OK)
+    if(checkOutputBuffer(pSC, pSC->WMII.oOrientation >= O_RCW ? pSC->WMII.cROIHeight : pSC->WMII.cROIWidth, cHeight - iFirstRow) != ICERR_OK)
         return ICERR_ERROR;
 
     if(pSC->m_bUVResolutionChange)
@@ -2566,12 +2678,16 @@ Int StrIODecTerm(CWMImageStrCodec* pSC)
 
 Int initLookupTables(CWMImageStrCodec* pSC)
 {
-    static const U8 cbChannels[BDB_MAX] = {1, 1, 2, 2, 2, 4, 4, 4, (U8) -1, (U8) -1, (U8) -1 };
-
     CWMImageInfo * pII = &pSC->WMII;
+    COutputLayout layout;
     size_t cStrideX, cStrideY;
-    size_t w, h, i, iFirst = 0;
+    size_t w, h, i, iFirst = 0, cVisible;
     Bool bReverse;
+
+    if(getOutputLayout(pSC, &layout) != ICERR_OK)
+        return ICERR_ERROR;
+    if((layout.cShiftX && (pSC->m_Dparam->cROILeftX & 1)) || (layout.cShiftY && (pSC->m_Dparam->cROITopY & 1)))
+        return ICERR_ERROR;
 
     // lookup tables for rotation and flipping
     if(pSC->m_Dparam->cThumbnailScale > 1) // thumbnail
@@ -2581,45 +2697,10 @@ Int initLookupTables(CWMImageStrCodec* pSC)
     w += (pSC->m_Dparam->cROILeftX + pSC->m_Dparam->cThumbnailScale - 1) / pSC->m_Dparam->cThumbnailScale;
     h += (pSC->m_Dparam->cROITopY + pSC->m_Dparam->cThumbnailScale - 1) / pSC->m_Dparam->cThumbnailScale;
 
-    switch(pII->bdBitDepth){
-        case BD_16:
-        case BD_16S:
-        case BD_5:
-        case BD_565:
-        case BD_16F:
-            cStrideY = pSC->WMIBI.cbStride / 2;
-            break;
-
-        case BD_32:
-        case BD_32S:
-        case BD_32F:
-        case BD_10:
-            cStrideY = pSC->WMIBI.cbStride / 4;
-            break;
-
-        default: //BD_8, BD_1
-            cStrideY = pSC->WMIBI.cbStride;
-            break;
-    }
-
-    switch(pII->cfColorFormat){
-        case YUV_420:
-            cStrideX = 6;
-            w >>= 1, h >>= 1;
-            break;
-
-        case YUV_422:
-            cStrideX = 4;
-            w >>= 1;
-            break;
-
-        default:
-            cStrideX = (pII->cBitsPerUnit >> 3) / cbChannels[pII->bdBitDepth];
-            break;
-    }
-
-    if(pII->bdBitDepth == BD_1 || pII->bdBitDepth == BD_5 || pII->bdBitDepth == BD_10 ||  pII->bdBitDepth == BD_565)
-        cStrideX = 1;
+    cStrideX = layout.cStep;
+    cStrideY = pSC->WMIBI.cbStride / layout.cbSample;
+    w = (w + layout.cShiftX) >> layout.cShiftX;
+    h = (h + layout.cShiftY) >> layout.cShiftY;
 
     if(pII->oOrientation > O_FLIPVH) // rotated !!
         i =cStrideX, cStrideX = cStrideY, cStrideY = i;
@@ -2634,10 +2715,10 @@ Int initLookupTables(CWMImageStrCodec* pSC)
     bReverse = (pII->oOrientation == O_FLIPH || pII->oOrientation == O_FLIPVH || 
         pII->oOrientation == O_RCW_FLIPV || pII->oOrientation == O_RCW_FLIPVH);
     if(!pSC->m_Dparam->bDecodeFullFrame) // take care of region decode here!
-        iFirst = (pSC->m_Dparam->cROILeftX + pSC->m_Dparam->cThumbnailScale - 1) / pSC->m_Dparam->cThumbnailScale;
+        iFirst = ((pSC->m_Dparam->cROILeftX + pSC->m_Dparam->cThumbnailScale - 1) / pSC->m_Dparam->cThumbnailScale) >> layout.cShiftX;
+    cVisible = ((pSC->m_Dparam->cROIRightX - pSC->m_Dparam->cROILeftX + pSC->m_Dparam->cThumbnailScale) / pSC->m_Dparam->cThumbnailScale + layout.cShiftX) >> layout.cShiftX;
     for(i = 0; i + iFirst < w; i ++){
-        pSC->m_Dparam->pOffsetX[i + iFirst] = pII->cLeadingPadding + (bReverse ? (pSC->m_Dparam->bDecodeFullFrame ? w : 
-    (pSC->m_Dparam->cROIRightX - pSC->m_Dparam->cROILeftX + pSC->m_Dparam->cThumbnailScale) / pSC->m_Dparam->cThumbnailScale / ((pII->cfColorFormat == YUV_420 || pII->cfColorFormat == YUV_422) ? 2 : 1)) - 1 - i : i) * cStrideX;
+        pSC->m_Dparam->pOffsetX[i + iFirst] = pII->cLeadingPadding + (bReverse ? cVisible - 1 - i : i) * cStrideX;
     }
 
     pSC->m_Dparam->pOffsetY = (size_t *)malloc(h * sizeof(size_t));
@@ -2650,10 +2731,10 @@ Int initLookupTables(CWMImageStrCodec* pSC)
     bReverse = (pII->oOrientation == O_FLIPV || pII->oOrientation == O_FLIPVH || 
         pII->oOrientation == O_RCW || pII->oOrientation == O_RCW_FLIPV);
     if(!pSC->m_Dparam->bDecodeFullFrame) // take care of region decode here!
-        iFirst = (pSC->m_Dparam->cROITopY + pSC->m_Dparam->cThumbnailScale - 1) / pSC->m_Dparam->cThumbnailScale;
+        iFirst = ((pSC->m_Dparam->cROITopY + pSC->m_Dparam->cThumbnailScale - 1) / pSC->m_Dparam->cThumbnailScale) >> layout.cShiftY;
+    cVisible = ((pSC->m_Dparam->cROIBottomY - pSC->m_Dparam->cROITopY + pSC->m_Dparam->cThumbnailScale) / pSC->m_Dparam->cThumbnailScale + layout.cShiftY) >> layout.cShiftY;
     for(i = 0; i + iFirst < h; i ++){
-        pSC->m_Dparam->pOffsetY[i + iFirst] = (bReverse ? (pSC->m_Dparam->bDecodeFullFrame ? h : 
-    (pSC->m_Dparam->cROIBottomY - pSC->m_Dparam->cROITopY + pSC->m_Dparam->cThumbnailScale) / pSC->m_Dparam->cThumbnailScale / (pII->cfColorFormat == YUV_420 ? 2 : 1)) - 1 - i : i) * cStrideY;
+        pSC->m_Dparam->pOffsetY[i + iFirst] = (bReverse ? cVisible - 1 - i : i) * cStrideY;
     }
 
     return ICERR_OK;
@@ -3468,6 +3549,8 @@ Int ImageStrDecDecode(
     cMBRow = (pSC->m_Dparam->bDecodeFullFrame ? pSC->cmbHeight : ((pSC->m_Dparam->cROIBottomY + 16) >> 4));
 
 #ifdef REENTRANT_MODE
+    if (pSC->WMIBI.uiLastMBRow > cMBRow)
+        return ICERR_ERROR;
     if (0 == pSC->WMIBI.uiFirstMBRow)
     {
         if(initLookupTables(pSC) != ICERR_OK)

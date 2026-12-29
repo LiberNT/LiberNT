@@ -1,5 +1,8 @@
 #include "precomp.h"
 #include "starttools.h"
+#include "uninstlink.h"
+#include "taskbarpin.h"
+#include <msi.h>
 #include <libernt/startpins.h>
 #include <commctrl.h>
 #include <menuglyphs.h>
@@ -50,6 +53,7 @@ enum
     SM2_CONTEXT_UNPIN = 0x7002,
     SM2_CONTEXT_MOVE_LEFT = 0x7003,
     SM2_CONTEXT_MOVE_RIGHT = 0x7004,
+    SM2_CONTEXT_UNINSTALL = 0x7005,
     SM2M_FLYOUTCMD = WM_APP + 41,
     SM2M_FLYOUTGONE = WM_APP + 42
 };
@@ -848,6 +852,24 @@ SM2DoShutdownCmd(HWND hwndOwner, int nCmd)
         ::MessageBoxW(hwndOwner, szError, SM2Str(nAction), MB_OK | MB_ICONERROR);
     }
     bInProgress = FALSE;
+}
+
+/* The page of Settings that uninstalls the app the item starts */
+BOOL
+StartMenu2_UninstallLink(const SM2ITEM *pItem, CStringW &Link)
+{
+    WCHAR szProduct[39], szFeature[MAX_FEATURE_CHARS + 1], szComponent[39], szKey[256], szLink[1024];
+    CStringW Target;
+    BOOL bTarget = TaskbarPin_ResolveTarget(pItem->szPath, Target);
+    BOOL bProduct = MsiGetShortcutTargetW(pItem->szPath, szProduct, szFeature, szComponent) == ERROR_SUCCESS;
+
+    if (!UninstallFindApp(bTarget ? (PCWSTR)Target : NULL, pItem->szName, bProduct ? szProduct : NULL, szKey, _countof(szKey)) ||
+        !UninstallPageLink(szKey, szLink, _countof(szLink)))
+    {
+        return FALSE;
+    }
+    Link = szLink;
+    return TRUE;
 }
 
 static VOID
@@ -3937,7 +3959,7 @@ public:
             return;
 
         SM2ROW Row = m_Rows[iRow];
-        CStringW ItemPath = Row.pItem->szPath;
+        CStringW ItemPath = Row.pItem->szPath, UninstallLink;
         PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(Row.pItem->szPath);
         if (!pidl)
             return;
@@ -4008,6 +4030,14 @@ public:
             ShellFrame::SetMenuGlyph(hMenu, SM2_CONTEXT_REMOVE_RECENT, FALSE, L"dismiss_16_regular");
         }
 
+        if (SUCCEEDED(hr) && !Row.pItem->bFolder && StartMenu2_UninstallLink(Row.pItem, UninstallLink))
+        {
+            if (GetMenuItemCount(hMenu) > 0)
+                AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(hMenu, MF_STRING, SM2_CONTEXT_UNINSTALL, SM2Str(IDS_SM2_UNINSTALL));
+            ShellFrame::SetMenuGlyph(hMenu, SM2_CONTEXT_UNINSTALL, FALSE, L"delete_16_regular");
+        }
+
         if (SUCCEEDED(hr) && GetMenuItemCount(hMenu) > 0)
         {
             m_ContextMenu2.Release();
@@ -4029,6 +4059,11 @@ public:
             if (idCommand == SM2_CONTEXT_REMOVE_RECENT)
             {
                 RemoveRecentItem(Row.pItem);
+            }
+            else if (idCommand == SM2_CONTEXT_UNINSTALL)
+            {
+                Hide();
+                StartMenu2_Execute(NULL, UninstallLink);
             }
             else if (idCommand >= SM2_CONTEXT_PIN && idCommand <= SM2_CONTEXT_MOVE_RIGHT)
             {

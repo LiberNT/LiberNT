@@ -528,6 +528,18 @@ static HRESULT avi_decompressor_source_query_accept(struct strmbase_pin *iface, 
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static BOOL get_output_size(const BITMAPINFOHEADER *header, WORD bpp, LONG *size)
+{
+    LONGLONG stride = (((LONGLONG)header->biWidth * bpp + 31) / 8) & ~3;
+
+    if (stride < 0 || stride > MAXLONG || stride * llabs(header->biHeight) > MAXLONG)
+        return FALSE;
+    *size = header->biHeight * stride;
+    return TRUE;
+}
+#endif
+
 static HRESULT avi_decompressor_source_get_media_type(struct strmbase_pin *iface,
         unsigned int index, AM_MEDIA_TYPE *mt)
 {
@@ -552,6 +564,9 @@ static HRESULT avi_decompressor_source_get_media_type(struct strmbase_pin *iface
     struct avi_decompressor *filter = impl_from_strmbase_filter(iface->filter);
     const VIDEOINFOHEADER *sink_format;
     VIDEOINFO *format;
+#ifdef __LIBERNT__
+    LONG size_image;
+#endif
 
     if (!filter->sink.pin.peer)
         return VFW_S_NO_MORE_ITEMS;
@@ -562,6 +577,11 @@ static HRESULT avi_decompressor_source_get_media_type(struct strmbase_pin *iface
 
     if (index < ARRAY_SIZE(formats))
     {
+#ifdef __LIBERNT__
+        if (!get_output_size(&sink_format->bmiHeader, formats[index].bpp, &size_image))
+            return VFW_S_NO_MORE_ITEMS;
+
+#endif
         /* In theory we could allocate less than this, but gcc generates
          * -Warray-bounds warnings if we access the structure through a
          * VIDEOINFO pointer, even if we only access valid fields. */
@@ -581,8 +601,12 @@ static HRESULT avi_decompressor_source_get_media_type(struct strmbase_pin *iface
         format->bmiHeader.biPlanes = sink_format->bmiHeader.biPlanes;
         format->bmiHeader.biBitCount = formats[index].bpp;
         format->bmiHeader.biCompression = formats[index].compression;
+#ifdef __LIBERNT__
+        format->bmiHeader.biSizeImage = size_image;
+#else
         format->bmiHeader.biSizeImage = format->bmiHeader.biHeight * (((format->bmiHeader.biWidth
                 * formats[index].bpp + 31) / 8) & ~3);
+#endif
 
         if (IsEqualGUID(formats[index].subtype, &MEDIASUBTYPE_RGB565))
         {

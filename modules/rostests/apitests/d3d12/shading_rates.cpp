@@ -352,7 +352,7 @@ static void TestRates(struct d3d12_test_context *Context, const D3D12_FEATURE_DA
     Context->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &Options7, sizeof(Options7));
     Context->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS10, &Options10, sizeof(Options10));
     Context->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &Options12, sizeof(Options12));
-    if (Options7.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED)
+    if (Options7.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED && Options10.MeshShaderPerPrimitiveShadingRateSupported)
     {
         MeshPipeline = CreateMeshPipeline(Context->device, Signature);
         List->QueryInterface(__uuidof(ID3D12GraphicsCommandList6), reinterpret_cast<void **>(&MeshList));

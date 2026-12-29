@@ -1,0 +1,81 @@
+/*
+ * PROJECT:     LiberNT 3D Text Screen Saver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDD_SETTINGS DIALOGEX 0, 0, 400, 254
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Параметри об’ємного тексту"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    DEFPUSHBUTTON   "ОК", IDOK, 324, 12, 69, 14
+    PUSHBUTTON      "Скасувати", IDCANCEL, 324, 30, 69, 14
+    PUSHBUTTON      "&Параметри екрана", IDC_DISPLAY, 324, 48, 69, 14
+
+    GROUPBOX        "Текст", IDC_STATIC, 7, 7, 310, 94
+    AUTORADIOBUTTON "Ч&ас", IDC_TIME, 16, 24, 80, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Власний текст:", IDC_CUSTOM_TEXT, 16, 41, 62, 10
+    EDITTEXT        IDC_TEXT, 80, 39, 100, 14, ES_AUTOHSCROLL | WS_GROUP
+    PUSHBUTTON      "Вибрати &шрифт", IDC_CHOOSE_FONT, 80, 60, 78, 14
+    GROUPBOX        "&Роздільність", IDC_STATIC, 194, 15, 116, 39
+    LTEXT           "Низька", IDC_STATIC, 202, 24, 40, 8
+    RTEXT           "Висока", IDC_STATIC, 262, 24, 40, 8
+    CONTROL         "Роздільність", IDC_RESOLUTION, TRACKBAR_CLASSW, TBS_AUTOTICKS | TBS_TOP | WS_TABSTOP, 200, 33, 104, 18
+    GROUPBOX        "Ро&змір", IDC_STATIC, 194, 56, 116, 39
+    LTEXT           "Малий", IDC_STATIC, 202, 65, 40, 8
+    RTEXT           "Великий", IDC_STATIC, 262, 65, 40, 8
+    CONTROL         "Розмір", IDC_TEXT_SIZE, TRACKBAR_CLASSW, TBS_AUTOTICKS | TBS_TOP | WS_TABSTOP, 200, 74, 104, 18
+
+    GROUPBOX        "Рух", IDC_STATIC, 7, 105, 310, 56
+    LTEXT           "&Тип обертання:", IDC_STATIC, 16, 128, 56, 8
+    COMBOBOX        IDC_STYLE, 80, 126, 100, 80, CBS_DROPDOWNLIST | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX        "&Швидкість обертання", IDC_STATIC, 194, 113, 116, 39
+    LTEXT           "Повільно", IDC_STATIC, 202, 122, 40, 8
+    RTEXT           "Швидко", IDC_STATIC, 262, 122, 40, 8
+    CONTROL         "Швидкість обертання", IDC_SPEED, TRACKBAR_CLASSW, TBS_AUTOTICKS | TBS_TOP | WS_TABSTOP, 200, 131, 104, 18
+
+    GROUPBOX        "Стиль поверхні", IDC_STATIC, 7, 165, 310, 82
+    AUTORADIOBUTTON "Суцільний &колір", IDC_SOLID, 16, 180, 90, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Те&кстура", IDC_TEXTURE, 16, 197, 90, 10
+    AUTORADIOBUTTON "Від&биття", IDC_REFLECTION, 16, 214, 90, 10
+    AUTOCHECKBOX    "Власний колір:", IDC_CUSTOM_COLOR, 114, 180, 90, 10, WS_GROUP | WS_TABSTOP
+    PUSHBUTTON      "Вибрати колір", IDC_CHOOSE_COLOR, 220, 177, 84, 14
+    AUTOCHECKBOX    "Власна текстура:", IDC_CUSTOM_TEXTURE, 114, 197, 90, 10
+    PUSHBUTTON      "Вибрати текстуру", IDC_CHOOSE_TEXTURE, 220, 194, 84, 14
+    AUTOCHECKBOX    "Власне відбиття:", IDC_CUSTOM_REFLECTION, 114, 214, 90, 10
+    PUSHBUTTON      "Вибрати відбиття", IDC_CHOOSE_REFLECTION, 220, 211, 84, 14
+    AUTOCHECKBOX    "Показувати &дзеркальні відблиски", IDC_SPECULAR, 16, 231, 180, 10
+END
+
+IDD_DISPLAY DIALOGEX 0, 0, 254, 92
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Параметри екрана"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    GROUPBOX        "Відеоадаптер", IDC_STATIC, 7, 7, 240, 58
+    LTEXT           "Ім’я:", IDC_STATIC, 16, 20, 44, 8
+    LTEXT           "", IDC_ADAPTER, 62, 20, 178, 8
+    LTEXT           "OpenGL:", IDC_STATIC, 16, 33, 44, 8
+    LTEXT           "", IDC_RENDERING, 62, 33, 178, 8
+    AUTOCHECKBOX    "&Вимкнути апаратний 3D-рендеринг", IDC_DISABLE_HARDWARE, 16, 48, 224, 10
+    DEFPUSHBUTTON   "ОК", IDOK, 143, 71, 50, 14
+    PUSHBUTTON      "Скасувати", IDCANCEL, 197, 71, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_NAME                "Об’ємний текст"
+    IDS_DEFAULT_TEXT        "LiberNT"
+    IDS_STYLE_FIRST         "Немає"
+    IDS_STYLE_FIRST + 1     "Обертання"
+    IDS_STYLE_FIRST + 2     "Гойдалка"
+    IDS_STYLE_FIRST + 3     "Коливання"
+    IDS_STYLE_FIRST + 4     "Перекидання"
+    IDS_BITMAP_FILTER       "Точкові рисунки (*.bmp)|*.bmp|"
+    IDS_CHOOSE_TEXTURE      "Виберіть текстуру"
+    IDS_CHOOSE_REFLECTION   "Виберіть відбиття"
+END

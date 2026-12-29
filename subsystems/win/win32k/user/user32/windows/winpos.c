@@ -32,9 +32,9 @@ WinPosGetMinMaxInfo(HWND hwnd, POINT* maxSize, POINT* maxPos,
     HMONITOR monitor;
     INT xinc, yinc;
     LONG style = GetWindowLongW( hwnd, GWL_STYLE );
-    LONG adjustedStyle;
     LONG exstyle = GetWindowLongW( hwnd, GWL_EXSTYLE );
     RECT rc;
+    SIZE Borders;
     PWND win;
 
     /* Compute default values */
@@ -43,13 +43,9 @@ WinPosGetMinMaxInfo(HWND hwnd, POINT* maxSize, POINT* maxPos,
     MinMax.ptReserved.x = rc.left;
     MinMax.ptReserved.y = rc.top;
 
-    if ((style & WS_CAPTION) == WS_CAPTION)
-        adjustedStyle = style & ~WS_BORDER; /* WS_CAPTION = WS_DLGFRAME | WS_BORDER */
-    else
-        adjustedStyle = style;
-
     GetClientRect(GetAncestor(hwnd,GA_PARENT), &rc);
-    AdjustWindowRectEx(&rc, adjustedStyle, ((style & WS_POPUP) && GetMenu(hwnd)), exstyle);
+    UserGetWindowBorders(style & ~WS_MINIMIZE, exstyle, &Borders, TRUE);
+    InflateRect(&rc, Borders.cx, Borders.cy);
 
     xinc = -rc.left;
     yinc = -rc.top;

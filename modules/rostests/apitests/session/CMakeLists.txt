@@ -31,3 +31,15 @@ add_custom_command(OUTPUT "${port_label}"
     VERBATIM)
 target_sources(session_apitest PRIVATE ApiPortLabel.c "${port_label}")
 target_include_directories(session_apitest PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
+set(active_name "${CMAKE_CURRENT_BINARY_DIR}/active-name.h")
+set(boot_name "${CMAKE_CURRENT_BINARY_DIR}/boot-name.h")
+add_custom_command(OUTPUT "${active_name}" "${boot_name}"
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${smss_init} -DOUTPUT=${active_name}
+            -DFUNCTIONS=SmpCreateActiveComputerName -P "${extract}"
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${smss_init} -DOUTPUT=${boot_name}
+            "-DBLOCKS=    NtInitializeRegistry(CM_BOOT_FLAG_SMSS);    Status = SmpCreateDynamicEnvironmentVariables()"
+            -P "${extract}"
+    DEPENDS "${smss_init}" "${extract}"
+    VERBATIM)
+target_sources(session_apitest PRIVATE ActiveComputerName.c "${active_name}" "${boot_name}")
