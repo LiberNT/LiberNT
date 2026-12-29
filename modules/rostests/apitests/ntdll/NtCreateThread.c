@@ -177,7 +177,8 @@ START_TEST(NtCreateThread)
                             &InitialTeb,
                             FALSE);
 
-    ok_hex(Status, STATUS_ACCESS_VIOLATION);
+    ok(Status == STATUS_ACCESS_VIOLATION, "The call with an invalid context returned 0x%08lx, expected 0x%08lx\n",
+       Status, STATUS_ACCESS_VIOLATION);
 
 #if !defined(_M_IX86) && !defined(_M_AMD64)
     skip("No thread startup thunk for this architecture\n");
@@ -206,7 +207,9 @@ START_TEST(NtCreateThread)
                             &Context,
                             &InitialTeb,
                             TRUE);
-    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Status == STATUS_SUCCESS, "The call that starts the thread returned 0x%08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
 
     NtResumeThread(ThreadHandle, NULL);
     WaitForSingleObject(ThreadHandle, INFINITE);
@@ -359,7 +362,9 @@ START_TEST(NtCreateThread)
                             &Context,
                             &InitialTeb,
                             TRUE);
-    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Status == STATUS_SUCCESS, "The call with EFlags 0 returned 0x%08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
     NtResumeThread(ThreadHandle, NULL);
     WaitForSingleObject(ThreadHandle, INFINITE);
     CloseHandle(ThreadHandle);
