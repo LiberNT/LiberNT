@@ -60,13 +60,13 @@ CheckHasRestrictions(
     _In_ HANDLE Token,
     _In_ ULONG Expected)
 {
-    ULONG Value = 0xdeadbeef;
+    DECLSPEC_ALIGN(4) BOOLEAN Value = 0xcc;
     ULONG Length = 0;
     NTSTATUS Status;
 
     Status = NtQueryInformationToken(Token, TokenHasRestrictions, &Value, sizeof(Value), &Length);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    ok(!!Value == !!Expected, "TokenHasRestrictions %lu, expected %lu\n", Value, Expected);
+    ok(Value == !!Expected, "TokenHasRestrictions %u, expected %lu\n", Value, Expected);
 }
 
 /* Whether the current thread can wear the token at the level it is acted on */

@@ -9,7 +9,9 @@ list(APPEND SOURCE
     DefaultProperties.cpp
     ILLoadFromStreamEx.cpp
     ItemPropertyStores.cpp
+    KnownFolderThreading.cpp
     KnownFolderName.cpp
+    KnownFolderX64.cpp
     LocalizedName.cpp
     AssocUserChoice.cpp
     SHAssocEnumHandlers.cpp
@@ -124,7 +126,6 @@ list(APPEND SOURCE
 list(APPEND PCH_SKIP_SOURCE
     LargeFileSize.c
     DeleteLongPath.c
-    LegacyPrograms.c
     ProgressDialog.c
     ModernShell.c
     StartMenuPin.c

@@ -10,6 +10,7 @@ add_executable(dxgi_apitest
     hwnd_source.cpp
     hwnd_damage.cpp
     window_read.cpp
+    print_children.cpp
     print_content.cpp
     print_state.cpp
     frameless_present.c
@@ -56,6 +57,7 @@ add_executable(dxgi_apitest
     wait_vblank.cpp
     window_cloak.cpp
     window_frames.cpp
+    child_frames.cpp
     dwm_render.cpp
     viewport_levels.cpp
     sampler_default.cpp

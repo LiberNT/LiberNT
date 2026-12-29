@@ -550,7 +550,7 @@ UdfsVerifyVolume(
 
     if (NT_SUCCESS(Status))
     {
-        Vpb->RealDevice->Flags &= ~DO_VERIFY_VOLUME;
+        InterlockedAnd((PLONG)&Vpb->RealDevice->Flags, ~DO_VERIFY_VOLUME);
         return STATUS_SUCCESS;
     }
 

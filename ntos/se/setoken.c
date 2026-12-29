@@ -30,10 +30,14 @@ typedef struct _SEP_TOKEN_CONTENTS
     ULONG UserAndGroupCount;
     PSID_AND_ATTRIBUTES RestrictedSids;
     ULONG RestrictedSidCount;
-    PLUID_AND_ATTRIBUTES Privileges;
-    ULONG PrivilegeCount;
+    SEP_TOKEN_PRIVILEGES Privileges;
     PSID PrimaryGroup;
     PACL DefaultDacl;
+    PSID Package;
+    PSID_AND_ATTRIBUTES Capabilities;
+    ULONG CapabilityCount;
+    PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION SecurityAttributes;
+    SEP_AUDIT_POLICY AuditPolicy;
     ULONG DefaultOwnerIndex;
     LUID AuthenticationId;
     LUID OriginatingLogonSession;
@@ -56,21 +60,14 @@ typedef struct _SEP_SYSTEM_PRIVILEGE
 
 #define SEP_PRIVILEGE_ON (SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT)
 
-/* The number a package is known by in one session, shared by every token made for it there */
-typedef struct _SEP_LOWBOX_NUMBER
-{
-    LIST_ENTRY Link;
-    ULONG SessionId;
-    ULONG Number;
-    ULONG References;
-    PSID Package;
-} SEP_LOWBOX_NUMBER, *PSEP_LOWBOX_NUMBER;
-
-static LIST_ENTRY SepLowBoxNumbers = {&SepLowBoxNumbers, &SepLowBoxNumbers};
-static EX_PUSH_LOCK SepLowBoxNumberLock;
-
 /* A privilege the token holds without it being on: the caller enables it */
 #define SEP_PRIVILEGE_HELD 0
+
+/* Windows 11 leaves a low box token these two, on or off as they were */
+#define SEP_LOWBOX_PRIVILEGES                                                 \
+    (SEP_PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_INC_WORKING_SET_PRIVILEGE))
+
+#define SEP_MAX_CAPABILITIES 4096
 
 #define SEP_GROUP_ON                                                          \
     (SE_GROUP_ENABLED | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_MANDATORY)
@@ -143,116 +140,41 @@ SepWriteSids(
     return Bodies;
 }
 
-/* The two things a token keeps apart from the rest, because they can change */
-static
-NTSTATUS
-SepWriteChangeablePart(
-    _Inout_ PTOKEN Token,
-    _In_opt_ PSID PrimaryGroup,
-    _In_opt_ PACL DefaultDacl,
-    _In_ ULONG Spare)
-{
-    ULONG GroupLength = (PrimaryGroup != NULL) ? RtlLengthSid(PrimaryGroup) : 0;
-    ULONG DaclLength = (DefaultDacl != NULL) ? DefaultDacl->AclSize : 0;
-    ULONG Room = ALIGN_UP(GroupLength + DaclLength + Spare, ULONG);
-    PUCHAR Where;
-
-    if (Room == 0) Room = sizeof(ULONG);
-
-    Token->DynamicPart = ExAllocatePoolWithTag(PagedPool, Room, TAG_SE);
-    if (Token->DynamicPart == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    RtlZeroMemory(Token->DynamicPart, Room);
-
-    Token->DynamicCharged = Room;
-    Token->DynamicAvailable = Room - GroupLength - DaclLength;
-
-    Where = (PUCHAR)Token->DynamicPart;
-
-    if (GroupLength != 0)
-    {
-        RtlCopyMemory(Where, PrimaryGroup, GroupLength);
-        Token->PrimaryGroup = (PSID)Where;
-        Where += GroupLength;
-    }
-    else
-    {
-        Token->PrimaryGroup = NULL;
-    }
-
-    if (DaclLength != 0)
-    {
-        RtlCopyMemory(Where, DefaultDacl, DaclLength);
-        Token->DefaultDacl = (PACL)Where;
-    }
-    else
-    {
-        Token->DefaultDacl = NULL;
-    }
-
-    return STATUS_SUCCESS;
-}
-
-/*
- * Reads the privileges a token holds and remembers the few the rest of the
- * system asks about often enough that walking the array each time would show.
- */
 VOID
 SepNoteTokenPrivilegeFlags(
     _Inout_ PTOKEN Token)
 {
+    ULONG64 Enabled = Token->Privileges.Enabled;
     ULONG Flags = 0;
-    ULONG i;
 
-    for (i = 0; i < Token->PrivilegeCount; i++)
-    {
-        if (!(Token->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED)) continue;
+    ASSERT((Enabled & ~Token->Privileges.Present) == 0);
 
-        if (RtlEqualLuid(&Token->Privileges[i].Luid, &SeChangeNotifyPrivilege))
-            Flags |= TOKEN_HAS_TRAVERSE_PRIVILEGE;
-        else if (RtlEqualLuid(&Token->Privileges[i].Luid, &SeBackupPrivilege))
-            Flags |= TOKEN_HAS_BACKUP_PRIVILEGE;
-        else if (RtlEqualLuid(&Token->Privileges[i].Luid, &SeRestorePrivilege))
-            Flags |= TOKEN_HAS_RESTORE_PRIVILEGE;
-        else if (RtlEqualLuid(&Token->Privileges[i].Luid, &SeImpersonatePrivilege))
-            Flags |= TOKEN_HAS_IMPERSONATE_PRIVILEGE;
-    }
+    if (Enabled & SEP_PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE)) Flags |= TOKEN_HAS_TRAVERSE_PRIVILEGE;
+    if (Enabled & SEP_PRIVILEGE_BIT(SE_BACKUP_PRIVILEGE)) Flags |= TOKEN_HAS_BACKUP_PRIVILEGE;
+    if (Enabled & SEP_PRIVILEGE_BIT(SE_RESTORE_PRIVILEGE)) Flags |= TOKEN_HAS_RESTORE_PRIVILEGE;
+    if (Enabled & SEP_PRIVILEGE_BIT(SE_IMPERSONATE_PRIVILEGE)) Flags |= TOKEN_HAS_IMPERSONATE_PRIVILEGE;
 
-    Token->TokenFlags &= ~(TOKEN_HAS_TRAVERSE_PRIVILEGE |
-                           TOKEN_HAS_BACKUP_PRIVILEGE |
-                           TOKEN_HAS_RESTORE_PRIVILEGE |
-                           TOKEN_HAS_IMPERSONATE_PRIVILEGE);
-    Token->TokenFlags |= Flags;
+    InterlockedAnd((PLONG)&Token->TokenFlags,
+                   ~(TOKEN_HAS_TRAVERSE_PRIVILEGE |
+                     TOKEN_HAS_BACKUP_PRIVILEGE |
+                     TOKEN_HAS_RESTORE_PRIVILEGE |
+                     TOKEN_HAS_IMPERSONATE_PRIVILEGE));
+    InterlockedOr((PLONG)&Token->TokenFlags, Flags);
 }
 
-/* Takes one privilege away, the array staying whole by moving the last up */
+/* Access checks look a SID up without the token lock, so no other group may be missing from the hash meanwhile */
 VOID
-SepDropTokenPrivilege(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Index)
+SepRenewSidHash(
+    _Inout_ PTOKEN Token)
 {
-    if (Index >= Token->PrivilegeCount) return;
+    SID_AND_ATTRIBUTES_HASH Renewed;
 
-    Token->Privileges[Index] = Token->Privileges[Token->PrivilegeCount - 1];
-    Token->PrivilegeCount--;
+    ASSERT(Token->SidHash.SidCount == Token->UserAndGroupCount);
+    ASSERT(Token->SidHash.SidAttr == Token->UserAndGroups);
 
-    SepNoteTokenPrivilegeFlags(Token);
-}
-
-/* Takes one group away the same way, the user at the front never moving */
-VOID
-SepDropTokenGroup(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Index)
-{
-    if (Index == 0 || Index >= Token->UserAndGroupCount) return;
-
-    Token->UserAndGroups[Index] =
-        Token->UserAndGroups[Token->UserAndGroupCount - 1];
-    Token->UserAndGroupCount--;
-
-    if (Token->DefaultOwnerIndex >= Token->UserAndGroupCount)
-        Token->DefaultOwnerIndex = 0;
+    RtlSidHashInitialize(Token->UserAndGroups, Token->UserAndGroupCount, &Renewed);
+    ASSERT(Renewed.SidCount == Token->UserAndGroupCount);
+    RtlCopyMemory(Token->SidHash.Hash, Renewed.Hash, sizeof(Renewed.Hash));
 }
 
 /*
@@ -279,261 +201,6 @@ SepNoteTokenGroupFlags(
     }
 
     if (Token->RestrictedSidCount != 0) Token->TokenFlags |= TOKEN_IS_RESTRICTED;
-}
-
-/*
- * Finds the number a package already has in a session, or gives it the
- * lowest one nobody there holds.
- */
-static
-NTSTATUS
-SepReferenceLowBoxNumber(
-    _In_ ULONG SessionId,
-    _In_ PSID Package,
-    _Out_ PULONG Number)
-{
-    PSEP_LOWBOX_NUMBER Entry;
-    PLIST_ENTRY Link;
-    ULONG Candidate = 1;
-    BOOLEAN Taken = TRUE;
-    ULONG Length;
-
-    PAGED_CODE();
-
-    KeEnterCriticalRegion();
-    ExAcquirePushLockExclusive(&SepLowBoxNumberLock);
-
-    for (Link = SepLowBoxNumbers.Flink; Link != &SepLowBoxNumbers; Link = Link->Flink)
-    {
-        Entry = CONTAINING_RECORD(Link, SEP_LOWBOX_NUMBER, Link);
-        if (Entry->SessionId != SessionId || !RtlEqualSid(Entry->Package, Package)) continue;
-
-        Entry->References++;
-        *Number = Entry->Number;
-        ExReleasePushLockExclusive(&SepLowBoxNumberLock);
-        KeLeaveCriticalRegion();
-        return STATUS_SUCCESS;
-    }
-
-    while (Taken)
-    {
-        Taken = FALSE;
-        for (Link = SepLowBoxNumbers.Flink; Link != &SepLowBoxNumbers; Link = Link->Flink)
-        {
-            Entry = CONTAINING_RECORD(Link, SEP_LOWBOX_NUMBER, Link);
-            if (Entry->SessionId != SessionId || Entry->Number != Candidate) continue;
-
-            Candidate++;
-            Taken = TRUE;
-            break;
-        }
-    }
-
-    Length = RtlLengthSid(Package);
-    Entry = ExAllocatePoolWithTag(PagedPool, sizeof(*Entry) + Length, TAG_SE);
-    if (Entry == NULL)
-    {
-        ExReleasePushLockExclusive(&SepLowBoxNumberLock);
-        KeLeaveCriticalRegion();
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    Entry->SessionId = SessionId;
-    Entry->Number = Candidate;
-    Entry->References = 1;
-    Entry->Package = (PSID)(Entry + 1);
-    RtlCopyMemory(Entry->Package, Package, Length);
-    InsertTailList(&SepLowBoxNumbers, &Entry->Link);
-
-    *Number = Candidate;
-
-    ExReleasePushLockExclusive(&SepLowBoxNumberLock);
-    KeLeaveCriticalRegion();
-    return STATUS_SUCCESS;
-}
-
-/* The last token of a package in a session gives its number back */
-static
-VOID
-SepDereferenceLowBoxNumber(
-    _In_ ULONG SessionId,
-    _In_ ULONG Number)
-{
-    PSEP_LOWBOX_NUMBER Entry;
-    PLIST_ENTRY Link;
-
-    PAGED_CODE();
-
-    KeEnterCriticalRegion();
-    ExAcquirePushLockExclusive(&SepLowBoxNumberLock);
-
-    for (Link = SepLowBoxNumbers.Flink; Link != &SepLowBoxNumbers; Link = Link->Flink)
-    {
-        Entry = CONTAINING_RECORD(Link, SEP_LOWBOX_NUMBER, Link);
-        if (Entry->SessionId != SessionId || Entry->Number != Number) continue;
-
-        if (--Entry->References == 0)
-        {
-            RemoveEntryList(&Entry->Link);
-            ExFreePoolWithTag(Entry, TAG_SE);
-        }
-        break;
-    }
-
-    ExReleasePushLockExclusive(&SepLowBoxNumberLock);
-    KeLeaveCriticalRegion();
-}
-
-/* FIXME: the kept handles are each token's own, not shared per package and logon session */
-static
-NTSTATUS
-SepMakeLowBoxInfo(
-    _In_ PSID Package,
-    _In_ ULONG CapabilityCount,
-    _In_reads_opt_(CapabilityCount) PSID_AND_ATTRIBUTES Capabilities,
-    _In_ ULONG HandleCount,
-    _In_reads_opt_(HandleCount) PHANDLE Handles,
-    _In_ KPROCESSOR_MODE HandleMode,
-    _In_ ULONG Flags,
-    _In_ ULONG SessionId,
-    _Out_ PSEP_LOWBOX_INFO *NewBox)
-{
-    PSEP_LOWBOX_INFO Box;
-    PVOID Object;
-    SIZE_T Size;
-    PUCHAR Cursor;
-    NTSTATUS Status = STATUS_SUCCESS;
-    ULONG Length;
-    ULONG i;
-
-    PAGED_CODE();
-
-    *NewBox = NULL;
-
-    Size = sizeof(SEP_LOWBOX_INFO) +
-           (SIZE_T)CapabilityCount * sizeof(SID_AND_ATTRIBUTES) +
-           (SIZE_T)HandleCount * sizeof(PVOID) +
-           RtlLengthSid(Package);
-
-    for (i = 0; i < CapabilityCount; i++)
-        Size += RtlLengthSid(Capabilities[i].Sid);
-
-    Box = ExAllocatePoolWithTag(PagedPool, Size, TAG_SE);
-    if (Box == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    RtlZeroMemory(Box, Size);
-    Box->Flags = Flags;
-    Box->SessionId = SessionId;
-
-    Status = SepReferenceLowBoxNumber(SessionId, Package, &Box->LowBoxNumber);
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Box, TAG_SE);
-        return Status;
-    }
-
-    Cursor = (PUCHAR)(Box + 1);
-
-    Box->CapabilityCount = CapabilityCount;
-    if (CapabilityCount != 0)
-    {
-        Box->Capabilities = (PSID_AND_ATTRIBUTES)Cursor;
-        Cursor += CapabilityCount * sizeof(SID_AND_ATTRIBUTES);
-    }
-
-    if (HandleCount != 0)
-    {
-        Box->Handles = (PVOID *)Cursor;
-        Cursor += HandleCount * sizeof(PVOID);
-    }
-
-    Length = RtlLengthSid(Package);
-    RtlCopyMemory(Cursor, Package, Length);
-    Box->PackageSid = (PSID)Cursor;
-    Cursor += Length;
-
-    for (i = 0; i < CapabilityCount; i++)
-    {
-        Length = RtlLengthSid(Capabilities[i].Sid);
-        RtlCopyMemory(Cursor, Capabilities[i].Sid, Length);
-        Box->Capabilities[i].Sid = (PSID)Cursor;
-        Box->Capabilities[i].Attributes = Capabilities[i].Attributes;
-        Cursor += Length;
-    }
-
-    for (i = 0; i < HandleCount && NT_SUCCESS(Status); i++)
-    {
-        Status = ObReferenceObjectByHandle(Handles[i],
-                                           0,
-                                           NULL,
-                                           HandleMode,
-                                           &Object,
-                                           NULL);
-        if (!NT_SUCCESS(Status)) break;
-
-        Status = ObOpenObjectByPointer(Object,
-                                       OBJ_KERNEL_HANDLE,
-                                       NULL,
-                                       0,
-                                       NULL,
-                                       KernelMode,
-                                       (PHANDLE)&Box->Handles[i]);
-        ObDereferenceObject(Object);
-
-        if (NT_SUCCESS(Status)) Box->HandleCount++;
-    }
-
-    if (!NT_SUCCESS(Status))
-    {
-        for (i = 0; i < Box->HandleCount; i++)
-            ObCloseHandle(Box->Handles[i], KernelMode);
-
-        SepDereferenceLowBoxNumber(Box->SessionId, Box->LowBoxNumber);
-        ExFreePoolWithTag(Box, TAG_SE);
-        return Status;
-    }
-
-    *NewBox = Box;
-    return STATUS_SUCCESS;
-}
-
-static
-VOID
-SepFreeLowBoxInfo(
-    _In_ PSEP_LOWBOX_INFO Box)
-{
-    ULONG i;
-
-    PAGED_CODE();
-
-    for (i = 0; i < Box->HandleCount; i++)
-        ObCloseHandle(Box->Handles[i], KernelMode);
-
-    SepDereferenceLowBoxNumber(Box->SessionId, Box->LowBoxNumber);
-    ExFreePoolWithTag(Box, TAG_SE);
-}
-
-static
-NTSTATUS
-SepCopyLowBoxInfo(
-    _In_ PTOKEN Source,
-    _Inout_ PTOKEN Copy)
-{
-    PSEP_LOWBOX_INFO Box = Source->LowBoxInfo;
-
-    PAGED_CODE();
-
-    if (Box == NULL) return STATUS_SUCCESS;
-
-    return SepMakeLowBoxInfo(Box->PackageSid,
-                             Box->CapabilityCount,
-                             Box->Capabilities,
-                             Box->HandleCount,
-                             (PHANDLE)Box->Handles,
-                             KernelMode,
-                             Box->Flags,
-                             Box->SessionId,
-                             (PSEP_LOWBOX_INFO *)&Copy->LowBoxInfo);
 }
 
 /* A token carries its own lock, since what it says may be changed under it */
@@ -572,7 +239,7 @@ SepAssembleToken(
     _In_ const SEP_TOKEN_CONTENTS *Contents,
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ KPROCESSOR_MODE AccessMode,
-    _In_ ULONG ChangeableSpare,
+    _In_ ULONG DynamicCharged,
     _Out_ PTOKEN *NewToken)
 {
     ULONG Fixed;
@@ -588,7 +255,8 @@ SepAssembleToken(
 
     Fixed = SepRoomForSids(Contents->UserAndGroupCount, Contents->UserAndGroups) +
             SepRoomForSids(Contents->RestrictedSidCount, Contents->RestrictedSids) +
-            Contents->PrivilegeCount * (ULONG)sizeof(LUID_AND_ATTRIBUTES);
+            SepRoomForSids(Contents->CapabilityCount, Contents->Capabilities) +
+            ((Contents->Package != NULL) ? RtlLengthSid(Contents->Package) : 0);
 
     Status = ObCreateObject(AccessMode,
                             SeTokenObjectType,
@@ -613,12 +281,14 @@ SepAssembleToken(
     Token->SessionId = Contents->SessionId;
     Token->MandatoryPolicy = Contents->MandatoryPolicy;
     Token->TokenFlags = Contents->Flags;
+    Token->AuditPolicy = Contents->AuditPolicy;
     Token->DefaultOwnerIndex = Contents->DefaultOwnerIndex;
     Token->VariableLength = Fixed;
 
+    /* TODO: claims, trust levels, the shared SID values, IndexEntry, DiagnosticInfo and SessionObject are not filled */
+
     ExAllocateLocallyUniqueId(&Token->TokenId);
     ExAllocateLocallyUniqueId(&Token->ModifiedId);
-    ExAllocateLocallyUniqueId(&Token->ProcUnique);
 
     Room = (PUCHAR)&Token->VariablePart;
 
@@ -634,25 +304,35 @@ SepAssembleToken(
                         Contents->RestrictedSids,
                         Room);
 
-    Token->PrivilegeCount = Contents->PrivilegeCount;
-    if (Contents->PrivilegeCount != 0)
+    Token->CapabilityCount = Contents->CapabilityCount;
+    Room = SepWriteSids(&Token->Capabilities, Contents->CapabilityCount, Contents->Capabilities, Room);
+
+    if (Contents->Package != NULL)
     {
-        Token->Privileges = (PLUID_AND_ATTRIBUTES)Room;
-        RtlCopyMemory(Token->Privileges,
-                      Contents->Privileges,
-                      Contents->PrivilegeCount * sizeof(LUID_AND_ATTRIBUTES));
+        Token->Package = (PSID)Room;
+        Room += RtlLengthSid(Contents->Package);
+        RtlCopyMemory(Token->Package, Contents->Package, RtlLengthSid(Contents->Package));
     }
 
-    Status = SepWriteChangeablePart(Token,
-                                    Contents->PrimaryGroup,
-                                    Contents->DefaultDacl,
-                                    ChangeableSpare);
+    ASSERT(Room == (PUCHAR)&Token->VariablePart + Fixed);
+
+    RtlSidHashInitialize(Token->UserAndGroups, Token->UserAndGroupCount, &Token->SidHash);
+    RtlSidHashInitialize(Token->RestrictedSids, Token->RestrictedSidCount, &Token->RestrictedSidHash);
+    RtlSidHashInitialize(Token->Capabilities, Token->CapabilityCount, &Token->CapabilitiesHash);
+
+    Token->Privileges = Contents->Privileges;
+
+    Token->DynamicCharged = DynamicCharged;
+    if (DynamicCharged == 0)
+        Token->DynamicCharged = max(SEP_DYNAMIC_CHARGE, SepChangeableLength(Contents->PrimaryGroup, Contents->DefaultDacl));
+    Status = SepWriteChangeablePart(Token, Contents->PrimaryGroup, Contents->DefaultDacl);
     if (NT_SUCCESS(Status)) Status = SepMakeTokenLock(Token);
+    if (NT_SUCCESS(Status)) Status = SepMakeSecurityAttributes(Contents->SecurityAttributes, &Token->pSecurityAttributes);
 
     if (NT_SUCCESS(Status))
     {
-        SepNoteTokenPrivilegeFlags(Token);
         SepNoteTokenGroupFlags(Token);
+        SepLimitPrivilegesToIntegrity(Token);
 
         /* A token belongs to the logon it was made for, and holds it open */
         Status = SepRmInsertLogonSessionIntoToken(Token);
@@ -685,6 +365,43 @@ SepCopyKeepsModifiedId(
            (Token->TokenType == TokenImpersonation && Level == Token->ImpersonationLevel);
 }
 
+static
+VOID
+SepShareTokenEntries(
+    _In_ PTOKEN Source,
+    _Inout_ PTOKEN Copy,
+    _In_ BOOLEAN SamePackage)
+{
+    ASSERT(ExIsResourceAcquiredSharedLite(Source->TokenLock));
+    ASSERT(Copy->LowboxNumberEntry == NULL);
+    ASSERT(Copy->LowboxHandlesEntry == NULL);
+    ASSERT(Copy->BnoIsolationHandlesEntry == NULL);
+
+    if (Source->BnoIsolationHandlesEntry != NULL)
+    {
+        ASSERT(Source->LogonSession != NULL);
+        ASSERT(Source->LogonSession == Copy->LogonSession);
+        SepShareCachedHandles(Source->LogonSession, Source->BnoIsolationHandlesEntry);
+        Copy->BnoIsolationHandlesEntry = Source->BnoIsolationHandlesEntry;
+    }
+
+    if (!SamePackage) return;
+
+    if (Source->LowboxNumberEntry != NULL)
+    {
+        SepShareLowboxNumber(Source->LowboxNumberEntry);
+        Copy->LowboxNumberEntry = Source->LowboxNumberEntry;
+    }
+
+    if (Source->LowboxHandlesEntry != NULL)
+    {
+        ASSERT(Source->LogonSession != NULL);
+        ASSERT(Source->LogonSession == Copy->LogonSession);
+        SepShareCachedHandles(Source->LogonSession, Source->LowboxHandlesEntry);
+        Copy->LowboxHandlesEntry = Source->LowboxHandlesEntry;
+    }
+}
+
 /*
  * Makes a second token that says what the first one says. What was turned off
  * at the time can be dropped for good, which is what a caller asks for when
@@ -692,7 +409,7 @@ SepCopyKeepsModifiedId(
  */
 static
 NTSTATUS
-SepCloneToken(
+SepCloneTokenForPackage(
     _In_ PTOKEN Token,
     _In_ BOOLEAN EffectiveOnly,
     _In_ TOKEN_TYPE Type,
@@ -700,13 +417,14 @@ SepCloneToken(
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ KPROCESSOR_MODE AccessMode,
     _In_ BOOLEAN KeepModifiedId,
+    _In_opt_ PSID Package,
+    _In_ ULONG CapabilityCount,
+    _In_reads_opt_(CapabilityCount) PSID_AND_ATTRIBUTES Capabilities,
     _Out_ PTOKEN *NewToken)
 {
     SEP_TOKEN_CONTENTS Contents;
     PSID_AND_ATTRIBUTES Groups = NULL;
-    PLUID_AND_ATTRIBUTES Privileges = NULL;
     ULONG GroupCount = 0;
-    ULONG PrivilegeCount = 0;
     NTSTATUS Status;
     ULONG i;
 
@@ -722,19 +440,9 @@ SepCloneToken(
                                    Token->UserAndGroupCount *
                                        sizeof(SID_AND_ATTRIBUTES),
                                    TAG_SE);
-    if (Token->PrivilegeCount != 0)
-    {
-        Privileges = ExAllocatePoolWithTag(PagedPool,
-                                           Token->PrivilegeCount *
-                                               sizeof(LUID_AND_ATTRIBUTES),
-                                           TAG_SE);
-    }
-
-    if (Groups == NULL || (Token->PrivilegeCount != 0 && Privileges == NULL))
+    if (Groups == NULL)
     {
         SepReleaseTokenLock(Token);
-        if (Groups != NULL) ExFreePoolWithTag(Groups, TAG_SE);
-        if (Privileges != NULL) ExFreePoolWithTag(Privileges, TAG_SE);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -757,23 +465,17 @@ SepCloneToken(
         GroupCount++;
     }
 
-    for (i = 0; i < Token->PrivilegeCount; i++)
+    Contents.Privileges = Token->Privileges;
+    if (EffectiveOnly)
     {
-        if (EffectiveOnly &&
-            !(Token->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED))
-        {
-            continue;
-        }
-
-        Privileges[PrivilegeCount++] = Token->Privileges[i];
+        Contents.Privileges.Present &= Token->Privileges.Enabled;
+        Contents.Privileges.EnabledByDefault &= Token->Privileges.Enabled;
     }
 
     Contents.UserAndGroups = Groups;
     Contents.UserAndGroupCount = GroupCount;
     Contents.RestrictedSids = Token->RestrictedSids;
     Contents.RestrictedSidCount = Token->RestrictedSidCount;
-    Contents.Privileges = Privileges;
-    Contents.PrivilegeCount = PrivilegeCount;
     Contents.PrimaryGroup = Token->PrimaryGroup;
     Contents.DefaultDacl = Token->DefaultDacl;
     Contents.AuthenticationId = Token->AuthenticationId;
@@ -786,35 +488,87 @@ SepCloneToken(
     Contents.Level = Level;
     Contents.SessionId = Token->SessionId;
     Contents.MandatoryPolicy = Token->MandatoryPolicy;
-    Contents.Flags = Token->TokenFlags;
+    Contents.Flags = Token->TokenFlags & ~TOKEN_SESSION_NOT_REFERENCED;
+    Contents.AuditPolicy = Token->AuditPolicy;
+    Contents.SecurityAttributes = Token->pSecurityAttributes;
+    Contents.Package = (Package != NULL) ? Package : Token->Package;
+    Contents.Capabilities = (Package != NULL) ? Capabilities : Token->Capabilities;
+    Contents.CapabilityCount = (Package != NULL) ? CapabilityCount : Token->CapabilityCount;
 
     Status = SepAssembleToken(&Contents,
                               ObjectAttributes,
                               AccessMode,
-                              0,
+                              Token->DynamicCharged,
                               NewToken);
 
-    /* A copy stands for the same process as the token it was made from */
-    if (NT_SUCCESS(Status)) (*NewToken)->ProcUnique = Token->ProcUnique;
-
     if (NT_SUCCESS(Status) && KeepModifiedId) (*NewToken)->ModifiedId = Token->ModifiedId;
+    if (NT_SUCCESS(Status)) SepShareTokenEntries(Token, *NewToken, Package == NULL);
 
     SepReleaseTokenLock(Token);
 
     ExFreePoolWithTag(Groups, TAG_SE);
-    if (Privileges != NULL) ExFreePoolWithTag(Privileges, TAG_SE);
-
-    if (NT_SUCCESS(Status))
-    {
-        Status = SepCopyLowBoxInfo(Token, *NewToken);
-        if (!NT_SUCCESS(Status))
-        {
-            ObDereferenceObject(*NewToken);
-            *NewToken = NULL;
-        }
-    }
 
     return Status;
+}
+
+static
+NTSTATUS
+SepCloneToken(
+    _In_ PTOKEN Token,
+    _In_ BOOLEAN EffectiveOnly,
+    _In_ TOKEN_TYPE Type,
+    _In_ SECURITY_IMPERSONATION_LEVEL Level,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_ BOOLEAN KeepModifiedId,
+    _Out_ PTOKEN *NewToken)
+{
+    return SepCloneTokenForPackage(Token, EffectiveOnly, Type, Level, ObjectAttributes, AccessMode, KeepModifiedId, NULL, 0, NULL, NewToken);
+}
+
+/* The handles belong to the logon session, so the token gives them back while it still has one */
+static
+VOID
+SepReleaseTokenHandles(
+    _In_ PTOKEN Token,
+    _Inout_ PSEP_CACHED_HANDLES_ENTRY *Entry)
+{
+    if (*Entry == NULL) return;
+
+    ASSERT(Token->LogonSession != NULL);
+    SepDereferenceCachedHandles(Token->LogonSession, *Entry);
+    *Entry = NULL;
+}
+
+static
+NTSTATUS
+SepMakeSessionToken(
+    _In_ PTOKEN Token,
+    _Out_ PTOKEN *SessionToken)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+    Status = SepCloneToken(Token,
+                           FALSE,
+                           TokenPrimary,
+                           SecurityAnonymous,
+                           &ObjectAttributes,
+                           KernelMode,
+                           TRUE,
+                           SessionToken);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    ObDeleteCapturedInsertInfo(*SessionToken);
+    (*SessionToken)->TokenFlags |= TOKEN_SESSION_NOT_REFERENCED;
+    SepReleaseTokenHandles(*SessionToken, &(*SessionToken)->LowboxHandlesEntry);
+    SepReleaseTokenHandles(*SessionToken, &(*SessionToken)->BnoIsolationHandlesEntry);
+    Status = SepRmRemoveLogonSessionFromToken(*SessionToken);
+    ASSERT(NT_SUCCESS(Status));
+    return STATUS_SUCCESS;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -856,6 +610,9 @@ SepDeleteToken(
 
     PAGED_CODE();
 
+    SepReleaseTokenHandles(Token, &Token->LowboxHandlesEntry);
+    SepReleaseTokenHandles(Token, &Token->BnoIsolationHandlesEntry);
+
     if (Token->LogonSession != NULL) SepRmRemoveLogonSessionFromToken(Token);
 
     if (Token->DynamicPart != NULL)
@@ -866,16 +623,16 @@ SepDeleteToken(
         Token->DefaultDacl = NULL;
     }
 
-    if (Token->LowBoxInfo != NULL)
+    if (Token->LowboxNumberEntry != NULL)
     {
-        SepFreeLowBoxInfo(Token->LowBoxInfo);
-        Token->LowBoxInfo = NULL;
+        SepDereferenceLowboxNumber(Token->LowboxNumberEntry);
+        Token->LowboxNumberEntry = NULL;
     }
 
-    if (Token->BnoIsolationPrefix.Buffer != NULL)
+    if (Token->pSecurityAttributes != NULL)
     {
-        ExFreePoolWithTag(Token->BnoIsolationPrefix.Buffer, TAG_SE_BNO);
-        RtlInitEmptyUnicodeString(&Token->BnoIsolationPrefix, NULL, 0);
+        SepFreeSecurityAttributes(Token->pSecurityAttributes);
+        Token->pSecurityAttributes = NULL;
     }
 
     SepBreakTokenLock(Token);
@@ -943,30 +700,6 @@ SepGetTokenIntegrityRid(
 }
 
 /*
- * Makes more room for the two things a token may be told to change, keeping
- * what it already says in the new room.
- */
-NTSTATUS
-SepGrowChangeablePart(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Needed)
-{
-    PULONG Old = Token->DynamicPart;
-    PSID Group = Token->PrimaryGroup;
-    PACL Dacl = Token->DefaultDacl;
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    Status = SepWriteChangeablePart(Token, Group, Dacl, Needed);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    if (Old != NULL) ExFreePoolWithTag(Old, TAG_SE);
-
-    return STATUS_SUCCESS;
-}
-
-/*
  * The token the system itself runs with: it stands for the system, belongs to
  * the administrators, may do everything, and nothing it holds expires.
  */
@@ -1012,7 +745,6 @@ SepCreateSystemProcessToken(VOID)
         {&SeDelegateSessionUserImpersonatePrivilege, SEP_PRIVILEGE_ON},
     };
     SID_AND_ATTRIBUTES Groups[5];
-    LUID_AND_ATTRIBUTES Privileges[RTL_NUMBER_OF(Held)];
     SEP_TOKEN_CONTENTS Contents;
     PTOKEN Token = NULL;
     ULONG i;
@@ -1030,17 +762,20 @@ SepCreateSystemProcessToken(VOID)
     Groups[4].Sid = SeSystemMandatorySid;
     Groups[4].Attributes = SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED;
 
+    RtlZeroMemory(&Contents, sizeof(Contents));
+
     for (i = 0; i < RTL_NUMBER_OF(Held); i++)
     {
-        Privileges[i].Luid = *Held[i].Privilege;
-        Privileges[i].Attributes = Held[i].Attributes;
+        ULONG64 Bit = SepPrivilegeBit(Held[i].Privilege);
+
+        ASSERT(!(Contents.Privileges.Present & Bit));
+        Contents.Privileges.Present |= Bit;
+        if (Held[i].Attributes & SE_PRIVILEGE_ENABLED) Contents.Privileges.Enabled |= Bit;
+        if (Held[i].Attributes & SE_PRIVILEGE_ENABLED_BY_DEFAULT) Contents.Privileges.EnabledByDefault |= Bit;
     }
 
-    RtlZeroMemory(&Contents, sizeof(Contents));
     Contents.UserAndGroups = Groups;
     Contents.UserAndGroupCount = RTL_NUMBER_OF(Groups);
-    Contents.Privileges = Privileges;
-    Contents.PrivilegeCount = RTL_NUMBER_OF(Privileges);
     Contents.PrimaryGroup = SeLocalSystemSid;
     Contents.DefaultDacl = SeSystemDefaultDacl;
     Contents.DefaultOwnerIndex = 1;
@@ -1148,24 +883,6 @@ SepNamedInGroups(
     return FALSE;
 }
 
-static
-BOOLEAN
-SepNamedInPrivileges(
-    _In_opt_ PTOKEN_PRIVILEGES Named,
-    _In_ PLUID Privilege)
-{
-    ULONG i;
-
-    if (Named == NULL) return FALSE;
-
-    for (i = 0; i < Named->PrivilegeCount; i++)
-    {
-        if (RtlEqualLuid(&Named->Privileges[i].Luid, Privilege)) return TRUE;
-    }
-
-    return FALSE;
-}
-
 /*
  * Cuts a token down. What is named is turned into a holder that can only
  * count against its holder, what is named among the privileges is dropped,
@@ -1184,11 +901,10 @@ SeFilterToken(
     PTOKEN Token = ExistingToken;
     PSID_AND_ATTRIBUTES Groups = NULL;
     PSID_AND_ATTRIBUTES Restricted = NULL;
-    PLUID_AND_ATTRIBUTES Privileges = NULL;
     SEP_TOKEN_CONTENTS Contents;
     ULONG GroupCount = 0;
     ULONG RestrictedCount = 0;
-    ULONG PrivilegeCount = 0;
+    ULONG64 Kept;
     ULONG Added;
     BOOLEAN LostGroup = FALSE;
     NTSTATUS Status;
@@ -1219,14 +935,6 @@ SeFilterToken(
                                        sizeof(SID_AND_ATTRIBUTES),
                                    TAG_SE);
 
-    if (Token->PrivilegeCount != 0)
-    {
-        Privileges = ExAllocatePoolWithTag(PagedPool,
-                                           Token->PrivilegeCount *
-                                               sizeof(LUID_AND_ATTRIBUTES),
-                                           TAG_SE);
-    }
-
     if (Token->RestrictedSidCount + Added != 0)
     {
         Restricted = ExAllocatePoolWithTag(PagedPool,
@@ -1236,13 +944,11 @@ SeFilterToken(
     }
 
     if (Groups == NULL ||
-        (Token->PrivilegeCount != 0 && Privileges == NULL) ||
         (Token->RestrictedSidCount + Added != 0 && Restricted == NULL))
     {
         SepReleaseTokenLock(Token);
 
         if (Groups != NULL) ExFreePoolWithTag(Groups, TAG_SE);
-        if (Privileges != NULL) ExFreePoolWithTag(Privileges, TAG_SE);
         if (Restricted != NULL) ExFreePoolWithTag(Restricted, TAG_SE);
 
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -1275,25 +981,18 @@ SeFilterToken(
         Contents.DefaultOwnerIndex = 0;
     }
 
-    for (i = 0; i < Token->PrivilegeCount; i++)
+    Kept = Token->Privileges.Present;
+    if (PrivilegesToDelete != NULL)
     {
-        if (SepNamedInPrivileges(PrivilegesToDelete, &Token->Privileges[i].Luid))
-            continue;
-
-        /* Keeping the most a caller may do means keeping only what nobody
-         * has to be trusted for */
-        if ((Flags & DISABLE_MAX_PRIVILEGE) &&
-            !RtlEqualLuid(&Token->Privileges[i].Luid, &SeChangeNotifyPrivilege))
+        for (i = 0; i < PrivilegesToDelete->PrivilegeCount; i++)
         {
-            continue;
+            /* Unlike an adjustment, a filter does not take 72 for 8 */
+            if (PrivilegesToDelete->Privileges[i].Luid.LowPart < 64)
+                Kept &= ~SepPrivilegeBit(&PrivilegesToDelete->Privileges[i].Luid);
         }
-
-        if ((Flags & LUA_TOKEN) && !SepLimitedTokenKeeps(&Token->Privileges[i].Luid, LostGroup))
-            continue;
-
-        Privileges[PrivilegeCount++] = Token->Privileges[i];
     }
-    ASSERT(PrivilegeCount <= Token->PrivilegeCount);
+    if (Flags & DISABLE_MAX_PRIVILEGE) Kept &= SEP_PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE);
+    if (Flags & LUA_TOKEN) Kept &= SepLimitedTokenPrivileges(LostGroup);
 
     if (Token->RestrictedSidCount != 0)
     {
@@ -1309,7 +1008,6 @@ SeFilterToken(
         {
             SepReleaseTokenLock(Token);
             ExFreePoolWithTag(Groups, TAG_SE);
-            if (Privileges != NULL) ExFreePoolWithTag(Privileges, TAG_SE);
             if (Restricted != NULL) ExFreePoolWithTag(Restricted, TAG_SE);
             return STATUS_INVALID_PARAMETER;
         }
@@ -1332,8 +1030,9 @@ SeFilterToken(
     Contents.UserAndGroupCount = GroupCount;
     Contents.RestrictedSids = Restricted;
     Contents.RestrictedSidCount = RestrictedCount;
-    Contents.Privileges = Privileges;
-    Contents.PrivilegeCount = PrivilegeCount;
+    Contents.Privileges.Present = Kept;
+    Contents.Privileges.Enabled = Token->Privileges.Enabled & Kept;
+    Contents.Privileges.EnabledByDefault = Token->Privileges.EnabledByDefault & Kept;
     Contents.PrimaryGroup = Token->PrimaryGroup;
     Contents.DefaultDacl = Token->DefaultDacl;
     Contents.AuthenticationId = Token->AuthenticationId;
@@ -1346,7 +1045,12 @@ SeFilterToken(
     Contents.SessionId = Token->SessionId;
     Contents.MandatoryPolicy = Token->MandatoryPolicy;
     Contents.Flags = Token->TokenFlags;
-    if (PrivilegeCount != Token->PrivilegeCount || RestrictedCount != Token->RestrictedSidCount)
+    Contents.AuditPolicy = Token->AuditPolicy;
+    Contents.SecurityAttributes = Token->pSecurityAttributes;
+    Contents.Package = Token->Package;
+    Contents.Capabilities = Token->Capabilities;
+    Contents.CapabilityCount = Token->CapabilityCount;
+    if (Kept != Token->Privileges.Present || RestrictedCount != Token->RestrictedSidCount)
         Contents.Flags |= TOKEN_IS_FILTERED;
 
     if (Flags & SANDBOX_INERT) Contents.Flags |= TOKEN_SANDBOX_INERT;
@@ -1355,26 +1059,15 @@ SeFilterToken(
     Status = SepAssembleToken(&Contents,
                               NULL,
                               KernelMode,
-                              0,
+                              Token->DynamicCharged,
                               (PTOKEN *)FilteredToken);
 
-    if (NT_SUCCESS(Status)) ((PTOKEN)*FilteredToken)->ProcUnique = Token->ProcUnique;
+    if (NT_SUCCESS(Status)) SepShareTokenEntries(Token, *FilteredToken, TRUE);
 
     SepReleaseTokenLock(Token);
 
     if (Groups != NULL) ExFreePoolWithTag(Groups, TAG_SE);
-    if (Privileges != NULL) ExFreePoolWithTag(Privileges, TAG_SE);
     if (Restricted != NULL) ExFreePoolWithTag(Restricted, TAG_SE);
-
-    if (NT_SUCCESS(Status))
-    {
-        Status = SepCopyLowBoxInfo(Token, *FilteredToken);
-        if (!NT_SUCCESS(Status))
-        {
-            ObDereferenceObject(*FilteredToken);
-            *FilteredToken = NULL;
-        }
-    }
 
     return Status;
 }
@@ -1527,23 +1220,7 @@ SepSetTokenFlags(
     _In_ ULONG Flags)
 {
     SepAcquireTokenLockExclusive((PTOKEN)Token);
-    ((PTOKEN)Token)->TokenFlags |= Flags;
-    SepReleaseTokenLock((PTOKEN)Token);
-}
-
-/* A package that opted out of every-package entries answers only to its own name, its capabilities and every restricted package */
-VOID
-NTAPI
-SepMarkLessPrivilegedAppContainer(
-    _In_ PACCESS_TOKEN Token)
-{
-    PSEP_LOWBOX_INFO Box;
-
-    PAGED_CODE();
-
-    SepAcquireTokenLockExclusive((PTOKEN)Token);
-    Box = ((PTOKEN)Token)->LowBoxInfo;
-    if (Box != NULL) Box->Flags |= SEP_LOWBOX_LPAC;
+    InterlockedOr((PLONG)&((PTOKEN)Token)->TokenFlags, Flags);
     SepReleaseTokenLock((PTOKEN)Token);
 }
 
@@ -1573,10 +1250,11 @@ SepCopyPrimaryToken(
 
     ObDeleteCapturedInsertInfo(New);
 
-    /* Every process is told apart from the one whose token it was given */
-    ExAllocateLocallyUniqueId(&New->ProcUnique);
+    SepReleaseTokenHandles(New, &New->BnoIsolationHandlesEntry);
 
-    Status = SepSecureTokenWithItself(New);
+    /* Every process is told apart from the one whose token it was given */
+    Status = SepInheritSecurityAttributes(New);
+    if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(New);
@@ -1598,7 +1276,6 @@ SeSubProcessToken(
 {
     PTOKEN New = NULL;
     NTSTATUS Status;
-    ULONG Index;
 
     PAGED_CODE();
 
@@ -1619,21 +1296,15 @@ SeSubProcessToken(
      * not with whatever its parent had switched on for itself at the moment
      * it created the process.
      */
-    for (Index = 0; Index < New->PrivilegeCount; Index++)
-    {
-        if (New->Privileges[Index].Attributes & SE_PRIVILEGE_ENABLED_BY_DEFAULT)
-            New->Privileges[Index].Attributes |= SE_PRIVILEGE_ENABLED;
-        else
-            New->Privileges[Index].Attributes &= ~SE_PRIVILEGE_ENABLED;
-    }
+    New->Privileges.Enabled = New->Privileges.EnabledByDefault;
 
     SepNoteTokenPrivilegeFlags(New);
 
     New->SessionId = SessionId;
     New->TokenInUse = InUse;
-    ExAllocateLocallyUniqueId(&New->ProcUnique);
-
-    Status = SepSecureTokenWithItself(New);
+    SepReleaseTokenHandles(New, &New->BnoIsolationHandlesEntry);
+    Status = SepInheritSecurityAttributes(New);
+    if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(New);
@@ -1778,6 +1449,8 @@ NtCreateToken(
                                                 &Length);
     }
 
+    if (NT_SUCCESS(Status) && PrivilegeCount > SEP_MAX_PRIVILEGE_ENTRIES) Status = STATUS_INVALID_PARAMETER;
+
     if (NT_SUCCESS(Status) && PrivilegeCount != 0)
     {
         Length = 0;
@@ -1790,6 +1463,7 @@ NtCreateToken(
                                                  TRUE,
                                                  &Privileges,
                                                  &Length);
+        if (NT_SUCCESS(Status)) Status = SepPackPrivileges(Privileges, PrivilegeCount, &Contents.Privileges);
     }
 
     if (NT_SUCCESS(Status) && TokenOwner != NULL)
@@ -1841,8 +1515,6 @@ NtCreateToken(
 
             Contents.UserAndGroups = All;
             Contents.UserAndGroupCount = GroupCount + 1;
-            Contents.Privileges = Privileges;
-            Contents.PrivilegeCount = PrivilegeCount;
             Contents.PrimaryGroup = PrimaryGroup;
             Contents.DefaultDacl = DefaultDacl;
             Contents.Type = TokenType;
@@ -2043,8 +1715,10 @@ SeGetLinkedToken(
     _Outptr_ PACCESS_TOKEN *NewToken)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
+    PTOKEN Own, Partner;
+    PTOKEN Source = Token;
     PTOKEN New = NULL;
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_NO_SUCH_LOGON_SESSION;
 
     PAGED_CODE();
 
@@ -2053,22 +1727,127 @@ SeGetLinkedToken(
     if (Type != TokenElevationTypeFull && Type != TokenElevationTypeLimited)
         return STATUS_INVALID_PARAMETER;
 
-    /* TODO: tokens are not made in pairs, so the token asked about answers for its partner */
-    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
-    Status = SepCloneToken(Token,
-                           FALSE,
-                           TokenPrimary,
-                           SecurityAnonymous,
-                           &ObjectAttributes,
-                           KernelMode,
-                           SepCopyKeepsModifiedId(Token, FALSE, TokenPrimary, SecurityAnonymous),
-                           &New);
-    if (NT_SUCCESS(Status))
-        *NewToken = New;
+    SepRmReferenceLinkedTokens(Token, &Own, &Partner);
+    if (Own != NULL && SepRmTokenElevationType(Token) != Type) Source = Partner;
+
+    if (Source != NULL)
+    {
+        InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+        Status = SepCloneToken(Source,
+                               FALSE,
+                               TokenPrimary,
+                               SecurityAnonymous,
+                               &ObjectAttributes,
+                               KernelMode,
+                               TRUE,
+                               &New);
+        if (NT_SUCCESS(Status)) *NewToken = New;
+    }
+
+    if (Own != NULL) ObDereferenceObject(Own);
+    if (Partner != NULL) ObDereferenceObject(Partner);
 
     return Status;
 }
 
+NTSTATUS
+SepQueryLinkedToken(
+    _In_ PTOKEN Token,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PHANDLE LinkedToken)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PTOKEN Own, Partner;
+    PTOKEN New = NULL;
+    BOOLEAN Trusted;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *LinkedToken = NULL;
+
+    SepRmReferenceLinkedTokens(Token, &Own, &Partner);
+    if (Own != NULL) ObDereferenceObject(Own);
+    if (Partner == NULL) return STATUS_NO_SUCH_LOGON_SESSION;
+
+    Trusted = SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode);
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+    Status = SepCloneToken(Partner,
+                           FALSE,
+                           Trusted ? TokenPrimary : TokenImpersonation,
+                           Trusted ? SecurityAnonymous : SecurityIdentification,
+                           &ObjectAttributes,
+                           KernelMode,
+                           TRUE,
+                           &New);
+    ObDereferenceObject(Partner);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    return ObInsertObject(New, NULL, TOKEN_ALL_ACCESS, 0, NULL, LinkedToken);
+}
+
+NTSTATUS
+SepSetLinkedToken(
+    _In_ PTOKEN Token,
+    _In_ HANDLE LinkedToken,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PTOKEN Partner;
+    PTOKEN TokenCopy = NULL;
+    PTOKEN PartnerCopy = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!SeSinglePrivilegeCheck(SeCreateTokenPrivilege, PreviousMode)) return STATUS_PRIVILEGE_NOT_HELD;
+    if (!SepRmTokenTakesPartner(Token)) return STATUS_INVALID_PARAMETER;
+
+    Status = ObReferenceObjectByHandle(LinkedToken,
+                                       TOKEN_QUERY | TOKEN_ADJUST_DEFAULT,
+                                       SeTokenObjectType,
+                                       PreviousMode,
+                                       (PVOID *)&Partner,
+                                       NULL);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    /* Windows 11 accepts two tokens of one session, and loses count of that session's references */
+    if (Token->TokenType != TokenPrimary ||
+        Partner->TokenType != TokenPrimary ||
+        RtlEqualLuid(&Token->AuthenticationId, &Partner->AuthenticationId))
+    {
+        Status = STATUS_INVALID_PARAMETER;
+    }
+
+    if (NT_SUCCESS(Status)) Status = SepMakeSessionToken(Token, &TokenCopy);
+    if (NT_SUCCESS(Status)) Status = SepMakeSessionToken(Partner, &PartnerCopy);
+    if (NT_SUCCESS(Status)) Status = SepRmLinkLogonSessions(Token, TokenCopy, Partner, PartnerCopy);
+
+    if (!NT_SUCCESS(Status))
+    {
+        if (TokenCopy != NULL) ObDereferenceObject(TokenCopy);
+        if (PartnerCopy != NULL) ObDereferenceObject(PartnerCopy);
+    }
+
+    ObDereferenceObject(Partner);
+    return Status;
+}
+
+static
+VOID
+SepMoveSessionToken(
+    _In_opt_ PTOKEN Token,
+    _In_ ULONG SessionId)
+{
+    if (Token == NULL) return;
+
+    ASSERT(Token->TokenFlags & TOKEN_SESSION_NOT_REFERENCED);
+    SepAcquireTokenLockExclusive(Token);
+    Token->SessionId = SessionId;
+    SepReleaseTokenLock(Token);
+    ObDereferenceObject(Token);
+}
+
+/* Windows 11 moves only the copies the two logon sessions keep, and leaves the token itself where it is */
 NTSTATUS
 NTAPI
 SeSetSessionIdTokenWithLinked(
@@ -2076,6 +1855,7 @@ SeSetSessionIdTokenWithLinked(
     _In_ ULONG SessionId)
 {
     PTOKEN Token;
+    PTOKEN Own, Partner;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -2089,15 +1869,18 @@ SeSetSessionIdTokenWithLinked(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    SepAcquireTokenLockExclusive(Token);
-
-    /* TODO: tokens are not made in pairs, so there is no partner to move along */
-    if (Token->TokenInUse)
-        Status = STATUS_TOKEN_ALREADY_IN_USE;
-    else
-        Token->SessionId = SessionId;
-
+    SepAcquireTokenLockShared(Token);
+    if (Token->TokenInUse) Status = STATUS_TOKEN_ALREADY_IN_USE;
     SepReleaseTokenLock(Token);
+
+    if (NT_SUCCESS(Status))
+    {
+        SepRmReferenceLinkedTokens(Token, &Own, &Partner);
+        if (Own != NULL && Partner == NULL) Status = STATUS_NO_SUCH_LOGON_SESSION;
+        SepMoveSessionToken(Own, SessionId);
+        SepMoveSessionToken(Partner, SessionId);
+    }
+
     ObDereferenceObject(Token);
     return Status;
 }
@@ -2201,8 +1984,7 @@ SepCaptureTokenPrivileges(
                      sizeof(ULONG));
         Count = Privileges->PrivilegeCount;
 
-        if (Count <= (MAXULONG - FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges)) /
-                     sizeof(LUID_AND_ATTRIBUTES))
+        if (Count <= SEP_MAX_PRIVILEGE_ENTRIES)
         {
             Size = FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges) +
                    (SIZE_T)Count * sizeof(LUID_AND_ATTRIBUTES);
@@ -2261,6 +2043,7 @@ NtFilterToken(
     PTOKEN_GROUPS Restrict = NULL;
     PTOKEN Token = NULL;
     PTOKEN New = NULL;
+    PTOKEN Primary;
     HANDLE Handle;
     NTSTATUS Status;
 
@@ -2293,6 +2076,16 @@ NtFilterToken(
                                            PreviousMode,
                                            (PVOID *)&Token,
                                            NULL);
+    }
+
+    /* Only a process that runs as the system may lift software restriction, whoever its thread impersonates */
+    if (NT_SUCCESS(Status) && (Flags & SANDBOX_INERT) && PreviousMode != KernelMode)
+    {
+        Primary = PsReferencePrimaryToken(PsGetCurrentProcess());
+        ASSERT(Primary != NULL);
+        ASSERT(Primary->UserAndGroupCount != 0);
+        if (!RtlEqualSid(Primary->UserAndGroups[0].Sid, SeLocalSystemSid)) Flags &= ~SANDBOX_INERT;
+        PsDereferencePrimaryToken(Primary);
     }
 
     if (NT_SUCCESS(Status))
@@ -2359,39 +2152,25 @@ SepLowerToPackage(
             Label->SubAuthority[Label->SubAuthorityCount - 1] > SECURITY_MANDATORY_LOW_RID)
         {
             Label->SubAuthority[Label->SubAuthorityCount - 1] = SECURITY_MANDATORY_LOW_RID;
+            SepRenewSidHash(Token);
+            SepLimitPrivilegesToIntegrity(Token);
         }
     }
 
-    Size = ((Old != NULL) ? Old->AclSize : sizeof(ACL)) +
-           FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) + RtlLengthSid(Package);
+    if (Old == NULL) return STATUS_SUCCESS;
+    if (Old->AceCount == 0) return STATUS_INVALID_PARAMETER;
+
+    Size = Old->AclSize + FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) + RtlLengthSid(Package);
     if (Size > MAXUSHORT) return STATUS_INVALID_ACL;
 
     Dacl = ExAllocatePoolWithTag(PagedPool, Size, TAG_SE);
     if (Dacl == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
-    if (Old != NULL)
-    {
-        RtlCopyMemory(Dacl, Old, Old->AclSize);
-        Dacl->AclSize = (USHORT)Size;
-        Status = STATUS_SUCCESS;
-    }
-    else
-    {
-        Status = RtlCreateAcl(Dacl, Size, ACL_REVISION);
-    }
+    RtlCopyMemory(Dacl, Old, Old->AclSize);
+    Dacl->AclSize = (USHORT)Size;
 
-    if (NT_SUCCESS(Status)) Status = RtlAddAccessAllowedAce(Dacl, ACL_REVISION, GENERIC_ALL, Package);
-    if (NT_SUCCESS(Status)) Status = SepGrowChangeablePart(Token, Size);
-
-    if (NT_SUCCESS(Status))
-    {
-        RtlCopyMemory((PUCHAR)Token->DynamicPart + Token->DynamicCharged - Token->DynamicAvailable,
-                      Dacl,
-                      Size);
-        Token->DefaultDacl = (PACL)((PUCHAR)Token->DynamicPart + Token->DynamicCharged -
-                                    Token->DynamicAvailable);
-        Token->DynamicAvailable -= Size;
-    }
+    Status = RtlAddAccessAllowedAce(Dacl, ACL_REVISION, GENERIC_ALL, Package);
+    if (NT_SUCCESS(Status)) Status = SepWriteChangeablePart(Token, Token->PrimaryGroup, Dacl);
 
     ExFreePoolWithTag(Dacl, TAG_SE);
     return Status;
@@ -2420,6 +2199,39 @@ SepCheckPackageSid(
     return STATUS_SUCCESS;
 }
 
+static
+NTSTATUS
+SepCheckCapabilities(
+    _In_ ULONG Count,
+    _In_reads_opt_(Count) PSID_AND_ATTRIBUTES Capabilities)
+{
+    static const SID_IDENTIFIER_AUTHORITY PackageAuthority = {SECURITY_APP_PACKAGE_AUTHORITY};
+    ULONG i, j;
+
+    ASSERT(Count <= SEP_MAX_CAPABILITIES);
+    ASSERT(Count == 0 || Capabilities != NULL);
+
+    for (i = 0; i < Count; i++)
+    {
+        PISID Sid = Capabilities[i].Sid;
+
+        ASSERT(RtlValidSid(Sid));
+        if (!RtlEqualMemory(&Sid->IdentifierAuthority, &PackageAuthority, sizeof(PackageAuthority)) ||
+            Sid->SubAuthorityCount < 2 ||
+            Sid->SubAuthority[0] != SECURITY_CAPABILITY_BASE_RID ||
+            (Capabilities[i].Attributes & ~SE_GROUP_VALID_ATTRIBUTES))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+
+        for (j = 0; j < i; j++)
+        {
+            if (RtlEqualSid(Capabilities[j].Sid, Sid)) return STATUS_INVALID_PARAMETER;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
 /* A token that stands for one package and nothing else */
 __kernel_entry
 NTSTATUS
@@ -2436,7 +2248,7 @@ NtCreateLowBoxToken(
     _In_reads_opt_(HandleCount) HANDLE *Handles)
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    PSEP_LOWBOX_INFO Box = NULL;
+    SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR Descriptor = {SepCachedHandlesEntryLowbox};
     PSID Package = NULL;
     PSID_AND_ATTRIBUTES Caps = NULL;
     PHANDLE Kept = NULL;
@@ -2449,6 +2261,7 @@ NtCreateLowBoxToken(
     PAGED_CODE();
 
     if (PackageSid == NULL) return STATUS_INVALID_PARAMETER;
+    if (HandleCount != 0 && Handles == NULL) return STATUS_INVALID_PARAMETER_MIX;
 
     if (PreviousMode != KernelMode)
     {
@@ -2463,9 +2276,19 @@ NtCreateLowBoxToken(
         _SEH2_END;
     }
 
-    Status = SepCaptureSid(PackageSid, PreviousMode, PagedPool, TRUE, &Package);
+    Status = ObReferenceObjectByHandle(ExistingTokenHandle,
+                                       TOKEN_DUPLICATE,
+                                       SeTokenObjectType,
+                                       PreviousMode,
+                                       (PVOID *)&Token,
+                                       NULL);
     if (!NT_SUCCESS(Status)) return Status;
-    Status = SepCheckPackageSid(Package);
+
+    if (Token->TokenType == TokenImpersonation && Token->ImpersonationLevel < SecurityImpersonation)
+        Status = STATUS_BAD_IMPERSONATION_LEVEL;
+    else if (CapabilityCount > SEP_MAX_CAPABILITIES)
+        Status = STATUS_INVALID_PARAMETER;
+    if (NT_SUCCESS(Status)) Status = SepCaptureSid(PackageSid, PreviousMode, PagedPool, TRUE, &Package);
 
     if (NT_SUCCESS(Status) && CapabilityCount != 0)
     {
@@ -2479,6 +2302,9 @@ NtCreateLowBoxToken(
                                                 &Caps,
                                                 &Length);
     }
+
+    if (NT_SUCCESS(Status)) Status = SepCheckPackageSid(Package);
+    if (NT_SUCCESS(Status)) Status = SepCheckCapabilities(CapabilityCount, Caps);
 
     if (NT_SUCCESS(Status) && HandleCount != 0)
     {
@@ -2528,47 +2354,44 @@ NtCreateLowBoxToken(
 
     if (NT_SUCCESS(Status))
     {
-        Status = ObReferenceObjectByHandle(ExistingTokenHandle,
-                                           TOKEN_DUPLICATE,
-                                           SeTokenObjectType,
-                                           PreviousMode,
-                                           (PVOID *)&Token,
-                                           NULL);
+        /* A package cannot make a token for another one, nor again for itself */
+        if (Token->Package != NULL)
+        {
+            Status = STATUS_ACCESS_DENIED;
+        }
+        else
+        {
+            Status = SepCloneTokenForPackage(Token,
+                                             FALSE,
+                                             TokenPrimary,
+                                             SecurityAnonymous,
+                                             ObjectAttributes,
+                                             PreviousMode,
+                                             FALSE,
+                                             Package,
+                                             CapabilityCount,
+                                             Caps,
+                                             &New);
+        }
+    }
+
+    ObDereferenceObject(Token);
+
+    if (NT_SUCCESS(Status)) Status = SepReferenceLowboxNumber(New->SessionId, Package, &New->LowboxNumberEntry);
+
+    if (NT_SUCCESS(Status))
+    {
+        Descriptor.PackageSid = Package;
+        Status = SepReferenceCachedHandles(New->LogonSession, &Descriptor, New->SessionId, HandleCount, Kept, PreviousMode, &New->LowboxHandlesEntry);
     }
 
     if (NT_SUCCESS(Status))
     {
-        Status = SepCloneToken(Token,
-                               FALSE,
-                               Token->TokenType,
-                               Token->ImpersonationLevel,
-                               ObjectAttributes,
-                               PreviousMode,
-                               FALSE,
-                               &New);
-        ObDereferenceObject(Token);
-    }
-
-    if (NT_SUCCESS(Status))
-    {
-        Status = SepMakeLowBoxInfo(Package,
-                                   CapabilityCount,
-                                   Caps,
-                                   HandleCount,
-                                   Kept,
-                                   PreviousMode,
-                                   0,
-                                   New->SessionId,
-                                   &Box);
-    }
-
-    if (NT_SUCCESS(Status))
-    {
-        /* A token made from a package's token stands for the new package */
-        if (New->LowBoxInfo != NULL) SepFreeLowBoxInfo(New->LowBoxInfo);
-
-        New->LowBoxInfo = Box;
         New->TokenFlags |= TOKEN_LOWBOX;
+        New->Privileges.Present &= SEP_LOWBOX_PRIVILEGES;
+        New->Privileges.Enabled &= SEP_LOWBOX_PRIVILEGES;
+        New->Privileges.EnabledByDefault &= SEP_LOWBOX_PRIVILEGES;
+        SepNoteTokenPrivilegeFlags(New);
 
         Status = SepLowerToPackage(New, Package);
     }

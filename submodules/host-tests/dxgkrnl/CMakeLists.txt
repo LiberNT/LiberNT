@@ -18,6 +18,8 @@ host_c_test(NAME dxgkrnl.off_desktop_mode SOURCE t_off_desktop_mode.c COMPONENT 
 host_c_test(NAME dxgkrnl.child_status SOURCE t_child_status.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.children_at_start SOURCE t_children_at_start.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.source_display_surfaces SOURCE t_source_display_surfaces.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.display_arrival SOURCE t_display_arrival.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.source_display_removal SOURCE t_source_display_removal.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.primary_placement SOURCE t_primary_placement.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.invalid_memory_ranges SOURCE t_invalid_memory_ranges.c COMPONENT dxgkrnl
             SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c
@@ -40,6 +42,8 @@ host_c_test(NAME dxgkrnl.segment_space SOURCE t_segment_space.c COMPONENT dxgmms
 host_c_test(NAME dxgkrnl.queue_packet_cap SOURCE t_queue_packet_cap.c COMPONENT dxgmms2)
 host_c_test(NAME dxgkrnl.priority_preemption SOURCE t_priority_preemption.c COMPONENT dxgmms2)
 host_c_test(NAME dxgkrnl.live_preemption SOURCE t_live_preemption.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.timeout_preemption SOURCE t_timeout_preemption.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.present_dispatch_fence SOURCE t_present_dispatch_fence.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.paging_waiting_work SOURCE t_paging_waiting_work.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.resource_search SOURCE t_resource_search.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.page_tables SOURCE t_page_tables.c COMPONENT dxgkrnl)
@@ -161,3 +165,4 @@ host_c_test(NAME dxgkrnl.resident_placement SOURCE t_resident_placement.c COMPON
                     ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/submit_reservation_core.c)
 host_c_test(NAME dxgkrnl.primary_reuse SOURCE t_primary_reuse.c COMPONENT dxgkrnl
             SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/present_queue_core.c)
+host_c_test(NAME dxgkrnl.hdgfx_flip SOURCE t_hdgfx_flip.c COMPONENT hdgfx)

@@ -98,26 +98,26 @@ foreach(item ${FONT_FILES})
 endforeach(item)
 
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSans/LICENSE.txt"
-    DESTINATION reactos NAME_ON_CD NotoSans-LICENSE.txt NO_CAB FOR all)
+    DESTINATION reactos/3rdParty NAME_ON_CD NotoSans-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansJP/LICENSE.txt"
-    DESTINATION reactos NAME_ON_CD NotoSansJP-LICENSE.txt NO_CAB FOR all)
+    DESTINATION reactos/3rdParty NAME_ON_CD NotoSansJP-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansKR/LICENSE.txt"
-    DESTINATION reactos NAME_ON_CD NotoSansKR-LICENSE.txt NO_CAB FOR all)
+    DESTINATION reactos/3rdParty NAME_ON_CD NotoSansKR-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansSC/LICENSE.txt"
-    DESTINATION reactos NAME_ON_CD NotoSansSC-LICENSE.txt NO_CAB FOR all)
+    DESTINATION reactos/3rdParty NAME_ON_CD NotoSansSC-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansTC/LICENSE.txt"
-    DESTINATION reactos NAME_ON_CD NotoSansTC-LICENSE.txt NO_CAB FOR all)
+    DESTINATION reactos/3rdParty NAME_ON_CD NotoSansTC-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansThai/LICENSE.txt"
-    DESTINATION reactos NAME_ON_CD NotoSansThai-LICENSE.txt NO_CAB FOR all)
+    DESTINATION reactos/3rdParty NAME_ON_CD NotoSansThai-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansKhmer/LICENSE.txt"
-    DESTINATION reactos NAME_ON_CD NotoSansKhmer-LICENSE.txt NO_CAB FOR all)
+    DESTINATION reactos/3rdParty NAME_ON_CD NotoSansKhmer-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansSinhala/LICENSE.txt"
-    DESTINATION reactos NAME_ON_CD NotoSansSinhala-LICENSE.txt NO_CAB FOR all)
+    DESTINATION reactos/3rdParty NAME_ON_CD NotoSansSinhala-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoEmoji/LICENSE.txt"
-    DESTINATION reactos NAME_ON_CD NotoEmoji-LICENSE.txt NO_CAB FOR all)
+    DESTINATION reactos/3rdParty NAME_ON_CD NotoEmoji-LICENSE.txt NO_CAB FOR all)
 
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoColorEmoji/LICENSE.txt"
-    DESTINATION reactos NAME_ON_CD NotoColorEmoji-LICENSE.txt NO_CAB FOR all)
+    DESTINATION reactos/3rdParty NAME_ON_CD NotoColorEmoji-LICENSE.txt NO_CAB FOR all)
 
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/Cascadia/OFL.txt"
-    DESTINATION reactos NAME_ON_CD Cascadia-OFL.txt NO_CAB FOR all)
+    DESTINATION reactos/3rdParty NAME_ON_CD Cascadia-OFL.txt NO_CAB FOR all)

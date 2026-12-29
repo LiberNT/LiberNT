@@ -74,6 +74,9 @@ static BOOL unicodeOutput = FALSE;
 /* input handling */
 static HANDLE console_input;
 BOOL echo_mode = TRUE;
+#ifdef __LIBERNT__
+static BOOL quiet_mode; /* /q: never show the commands as they run, whatever ECHO says */
+#endif
 
 /* Variables pertaining to paging */
 static BOOL paged_mode;
@@ -2261,7 +2264,11 @@ static RETURN_CODE run_command_file(const WCHAR *file, WCHAR *full_cmdline)
 
     return_code = WCMD_call_batch(file, full_cmdline);
 
+#ifdef __LIBERNT__
+    if (!WCMD_is_in_context(NULL))
+#else
     if (!context)
+#endif
         echo_mode = prev_echo_mode;
     return return_code;
 }
@@ -5385,6 +5392,9 @@ static RETURN_CODE node_execute_with_echo(CMD_NODE *node, BOOL with_echo)
     int test;
 
     if (!node) return NO_ERROR;
+#ifdef __LIBERNT__
+    if (quiet_mode) with_echo = FALSE;
+#endif
     if (with_echo && node->do_echo && (node->op != CMD_SINGLE || node->command[0] != L':'))
         node_echo(node);
     if (!push_std_redirections(node->redirects, saved))
@@ -5726,7 +5736,11 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
     WCMD_setup();
 
     parse_command_line_parameters(&parameters);
+#ifdef __LIBERNT__
+    quiet_mode = parameters.opt_q;
+#else
     if (parameters.opt_q) WCMD_echo(L"OFF");
+#endif
 
     control_c_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     SetConsoleCtrlHandler(my_event_handler, TRUE);

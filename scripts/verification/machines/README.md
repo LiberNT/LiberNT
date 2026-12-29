@@ -12,8 +12,8 @@ python3 machines/valpipe.py --job FILE.cmd --kit DIR --results DIR --timeout SEC
 - `--kit` is copied recursively to the same payload root. Put every tool, DLL, test script and data file the job needs in this directory. Symlinks, FAT-illegal names, case-insensitive duplicate names, a root `launcher.cmd`, and a root `RESULTS` entry are rejected.
 - `--results` must be absent or empty. This prevents stale artifacts from being read as a fresh pass.
 - `--timeout` is the hard guest budget in seconds. The adapter terminates only the QEMU process it started.
-- `--image` is the read-only master OS image. The default is the validated amd64 CI master in `/home/xor/reactos/work/lnt-master-store/os-master-adaaef50347.qcow2`. The adapter always boots a qcow2 overlay backed by that image and never opens the master writable.
-- `--workdir` is fixed scratch space for the overlay, payload image and serial log. The scratch files are removed after harvesting. `/home/xor/reactos/work/valpipe-work` is the default.
+- Set `--image` to your read-only LiberNT master. The adapter boots a temporary qcow2 overlay.
+- Set `--workdir` to scratch space for the overlay, payload and serial log. It is cleaned after harvest.
 
 The payload is a raw disk with one MBR FAT32 partition at LBA 2048 (byte offset 1 MiB). QEMU attaches it as removable USB storage. The system image is IDE/AHCI. LiberNT `applaunch` is enabled by the SMBIOS OEM string `libernt.applaunch`; at logon it locates `launcher.cmd`, executes it, and emits `APPLAUNCH_*` lines on the serial log.
 
@@ -31,9 +31,9 @@ After the VM exits or is stopped, the adapter compares every payload file with t
 
 ## Firmware and lane notes
 
-The default is the OVMF 4M pflash UEFI lane with a throwaway variables file, matching the historical validation pipeline and avoiding SeaBIOS x86-emulator noise. `VALPIPE_FIRMWARE=seabios` selects QEMU's PC/AT BIOS lane instead. Do not use a firmware selection merely to explain a guest failure; record it in the evidence.
-
-On LiberNT validation hosts the adapter checks QEMU process occupancy and lane files under `/home/xor/reactos/work` (`VALPIPE_LANE_DIR` overrides that directory). It refuses parallel VMs and creates `lnt-guest-lane.lock` with its numeric PID while running. Legacy lane files without a numeric live owner are noted in `result.json`; actual QEMU occupancy remains the hard exclusion. Never kill a QEMU process not started by the adapter.
+Use OVMF 4M (default) or set `VALPIPE_FIRMWARE=seabios`. Record the
+firmware in the results. Set `VALPIPE_LANE_DIR` to a shared lock directory.
+The adapter refuses concurrent QEMU runs. Let the active job finish.
 
 ## `xshell.py`: Windows 11 reverse shell
 
@@ -44,20 +44,15 @@ python3 machines/xshell.py --job FILE.cmd --kit DIR --results DIR --timeout SECS
     [--image PATH] [--workdir DIR] [--keep-vm] [--memory MIB] [--smp N]
 ```
 
-The default image is `/home/xor/win11vm/win11-cleanbase.qcow2`, backed by `win11-debloated.qcow2`. Other reverse-xshell-capable checkpoints such as `w11repaired.qcow2` or `win11-nodefender-base.qcow2` can be selected with `--image`. The adapter always creates a qcow2 overlay in `--workdir`; it never modifies a backing image. `--workdir` defaults to `/home/xor/reactos/work/xshell-work`, and run scratch is deleted after evidence is copied unless `--keep-vm` is set.
+Set `XSHELL_BASE_IMAGE` or `--image` to a prepared image with administrative
+test access and automatic logon. The adapter uses a disposable overlay and
+deletes scratch files after harvest unless `--keep-vm` is set. Keep
+`guest.py` next to both adapters when copying the scripts to a worker.
 
-The stock image runs every xshell process as a UAC-filtered administrator at medium integrity: `verifier.exe` arming exits 1 with "operation requires administrator privileges" and silent elevation is impossible (EnableLUA=1, ConsentPromptBehaviorAdmin=5, the secure-desktop prompt has nobody to approve it). The elevated variant is an overlay whose SOFTWARE hive carries `EnableLUA=0`, produced offline and entirely in userland by `mknoalu.py` (qemu-storage-daemon FUSE export of the NTFS partition slice, ntfsprogs extraction, a verified inline patch of the vk cell, write-back with readback verification — no sudo, no nbd, no image boot). Select it with `--image` or `XSHELL_BASE_IMAGE`; a machine entry in the lab can pin it through the machine-level `env` object. On that image the xshell session is high integrity (S-1-16-12288) and verifier arming succeeds — measured in probe5: level 0x001209bb with 11 enabled flags and the target driver named. Note verifier.exe exits 2 on a successful state-changing operation; the generated driver jobs accept 0/2 and treat 1 as failure.
+The guest reconnects to `10.0.2.2:2324` after reboot. The listener binds to
+`127.0.0.1:2324` and accepts one job at a time. Use an isolated lab network.
+The second NIC is for test traffic. The adapter verifies the compressed
+kit before launch and checks the size and hash of each returned file.
 
-QEMU uses q35/KVM, OVMF 4M pflash firmware, a throwaway variables file, one e1000 NIC on `10.0.2.0/24` for xshell and a second on `10.0.3.0/24` for link-sensitive tests. It runs headless, logs serial to `xshell-serial.log`, and exposes the historical monitor socket `/home/xor/win11vm/mon-w11run.sock`. The adapter verifies real `info status` and `info network` monitor responses before accepting the guest connection.
-
-The guest connects outward to `10.0.2.2:2324`; the host listener is bound on `127.0.0.1:2324`. That port serializes all Windows xshell work. The adapter owns `/home/xor/reactos/work/win11-xshell-lane.lock` with a numeric live PID: first the adapter PID, then the QEMU PID. A legacy `win11-lane.lock` is treated as a foreign lane and left untouched. A `lnt-guest-lane.lock` is recorded but may coexist; total QEMU occupancy is still limited to one other VM. `XSHELL_LANE_LOCK` can relocate the xshell lock for controlled tests. The adapter never kills a foreign VM or removes a foreign lock.
-
-Kit staging matches the valpipe name rules, rejects symlinks and case-insensitive collisions, reserves root `launcher.cmd` and `RESULTS`, requires ASCII job text, and packs the job plus kit into a SHA-256-verified ZIP inside a gzip stream. The gzip stream is uploaded as base64 through `B64:` cmd batches in 192 KiB raw chunks, decoded and extracted under `%USERPROFILE%\lntkit`, and verified by file count and ZIP hash. A generated `cmd.exe` launcher runs the job under the interactive `apitest` user and writes `RESULTS/job.stdout.txt`, `job.stderr.txt`, `job.exitcode`, `job.status`, `launcher.log`, inventory files and `DONE.TXT`.
-
-The channel survives a guest reboot. The guest `xshell5.ps1` client loops forever and redials after every disconnect, so when a job reboots the machine (the driver-verifier lifecycle needs exactly that) the adapter re-accepts the reverse connection with a fresh banner handshake and keeps polling the same workspace — the qcow2 overlay persists guest state across the reboot. A job orchestrates the second phase itself: phase one registers a continuation batch in `HKCU\...\Run` (executed at the autologon that follows the reboot) and the continuation writes the completion contract files the pre-reboot launcher can no longer write. The probes that pinned this down are in `verify-evidence/reboot-orchestration-proof`: reconnection after 143 seconds of reboot, continuation completion in the harvest. Write the continuation through certutil-decoded base64 — cmd.exe escaping provably mangles echoed redirection sequences (`2>&1` loses the trailing digit).
-
-Completion is polled over `PS64:` PowerShell control commands. The channel is strictly sequential and every response ends in a terminator line (`===EOF===`); when a command deadline expires mid-response the adapter drains the remainder to that terminator so later control commands stay aligned, and only declares the channel dead when the drain itself fails. `--timeout` is the hard QEMU budget; the adapter reserves up to about 100 seconds at the end for harvest and VM shutdown. A job that misses its execution deadline is stopped with `taskkill /T /F` through the recorded guest PID, then the adapter harvests partial results and returns incomplete. A complete required set is `/RESULTS/DONE.TXT`, `job.exitcode`, `job.stdout.txt`, `job.stderr.txt`, `job.status` and `launcher.log`.
-
-Harvest enumerates the guest workspace, hashes every remote file, skips files unchanged from the uploaded kit, downloads new/modified files in verified batches, and preserves workspace-relative paths under `<results>/harvested`. Small files are batched to avoid one PowerShell process per file; larger files use 8 MiB verified chunks. `harvest-manifest.json` records new, modified and deleted files plus per-file errors. `result.json` follows the valpipe schema shape and adds monitor/channel timing, upload metadata, completion checks and console-tail summaries.
-
-Exit status is `0` when the required completion files harvest cleanly, even if the job's own exit code is nonzero; the job oracle belongs to the job files and `collect.py`. Exit `1` means the guest/control channel ran but the job or harvest is incomplete. Exit `2` means prerequisites, lane arbitration, QEMU, the monitor or reverse channel failed before a harvestable job. `--keep-vm` is diagnostic only: it leaves QEMU, the overlay, monitor socket and lane lock for manual inspection; a later run still creates a fresh lane rather than reusing that VM. `--memory` defaults to 3072 MiB (`XSHELL_MEM`) and is capped at 4096; `--smp` defaults to 2 (`XSHELL_SMP`) and is capped at 4 on the shared host.
+Inspect `result.json`, `xshell-console.log`, `serial.log` and `harvested/`.
+Read the job exit code and status markers even when the adapter exits 0.

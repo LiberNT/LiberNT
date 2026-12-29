@@ -92,6 +92,7 @@ enum class PageId
     Search,
     Legacy,
     DefaultApp,
+    InstalledApp,
     Count
 };
 
@@ -485,6 +486,9 @@ struct InstalledAppsWatch
 
 void BuildApps(PageBuilder &page);
 void BuildInstalledApps(PageBuilder &page);
+void BuildInstalledApp(PageBuilder &page);
+bool InstalledAppExists(const std::wstring &key);
+void SearchInstalledApps(PageBuilder &page, LPCWSTR query);
 void BuildDefaultApps(PageBuilder &page);
 void BuildDefaultApp(PageBuilder &page);
 void BuildStartup(PageBuilder &page);

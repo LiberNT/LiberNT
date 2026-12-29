@@ -44,6 +44,9 @@ struct paintbuffer
     void *bits;
 #ifdef __LIBERNT__
     BP_BUFFERFORMAT format;
+    RECT exclude;
+    BLENDFUNCTION blend;
+    BOOL has_blend;
 #endif
 };
 
@@ -58,6 +61,37 @@ static struct paintbuffer *get_buffer_obj(HPAINTBUFFER handle)
 {
     return handle;
 }
+
+#ifdef __LIBERNT__
+static void clip_to_window(struct paintbuffer *buffer, DWORD flags)
+{
+    HWND window = WindowFromDC(buffer->targetdc);
+    POINT origin = { 0, 0 }, offset = { 0, 0 };
+    RECT rect;
+    HRGN region;
+
+    if (!window || (flags & BPPF_NOCLIP) || (GetLayout(buffer->targetdc) & LAYOUT_RTL))
+        return;
+
+    if (flags & BPPF_NONCLIENT)
+    {
+        GetWindowRect(window, &rect);
+        origin.x = rect.left;
+        origin.y = rect.top;
+    }
+    else
+        ClientToScreen(window, &origin);
+    LPtoDP(buffer->targetdc, &offset, 1);
+
+    region = CreateRectRgn(0, 0, 0, 0);
+    if (GetRandomRgn(buffer->targetdc, region, SYSRGN) == 1)
+    {
+        OffsetRgn(region, -origin.x - offset.x - buffer->rect.left, -origin.y - offset.y - buffer->rect.top);
+        SelectClipRgn(buffer->memorydc, region);
+    }
+    DeleteObject(region);
+}
+#endif
 
 /***********************************************************************
  *      BufferedPaintInit                                  (UXTHEME.@)
@@ -96,8 +130,14 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
     if (!targetdc || IsRectEmpty(rect))
         return NULL;
 
+#ifdef __LIBERNT__
+    if (params && (params->cbSize != sizeof(*params) ||
+                   (params->prcExclude && IsRectEmpty(params->prcExclude))))
+        return NULL;
+#else
     if (params)
         FIXME("painting parameters are ignored\n");
+#endif
 
     buffer = malloc(sizeof(*buffer));
 #ifdef __LIBERNT__
@@ -108,6 +148,13 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
     buffer->rect = *rect;
 #ifdef __LIBERNT__
     buffer->format = format;
+    if (params && params->prcExclude)
+        buffer->exclude = *params->prcExclude;
+    else
+        SetRectEmpty(&buffer->exclude);
+    buffer->has_blend = params && params->pBlendFunction;
+    if (buffer->has_blend)
+        buffer->blend = *params->pBlendFunction;
 #endif
     buffer->memorydc = CreateCompatibleDC(targetdc);
 
@@ -129,6 +176,10 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
         bmi->bmiHeader.biBitCount = format == BPBF_TOPDOWNMONODIB ? 1 : 32;
         bmi->bmiHeader.biPlanes = 1;
         bmi->bmiHeader.biCompression = BI_RGB;
+#ifdef __LIBERNT__
+        if (format == BPBF_TOPDOWNMONODIB)
+            bmi->bmiColors[0].rgbRed = bmi->bmiColors[0].rgbGreen = bmi->bmiColors[0].rgbBlue = 0xff;
+#endif
         buffer->bitmap = CreateDIBSection(buffer->memorydc, bmi, DIB_RGB_COLORS, &buffer->bits, NULL, 0);
         break;
     default:
@@ -148,7 +199,11 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
     /* a mirrored DC maps its coordinates with the width of its bitmap */
     DeleteObject(SelectObject(buffer->memorydc, buffer->bitmap));
     SetWindowOrgEx(buffer->memorydc, rect->left, rect->top, NULL);
+#ifdef __LIBERNT__
+    clip_to_window(buffer, params ? params->dwFlags : 0);
+#else
     IntersectClipRect(buffer->memorydc, rect->left, rect->top, rect->right, rect->bottom);
+#endif
 
     *retdc = buffer->memorydc;
 
@@ -161,6 +216,10 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
 HRESULT WINAPI EndBufferedPaint(HPAINTBUFFER bufferhandle, BOOL update)
 {
     struct paintbuffer *buffer = get_buffer_obj(bufferhandle);
+#ifdef __LIBERNT__
+    int saved = 0, width, height;
+    BOOL drawn;
+#endif
 
     TRACE("(%p %d)\n", bufferhandle, update);
 
@@ -169,12 +228,33 @@ HRESULT WINAPI EndBufferedPaint(HPAINTBUFFER bufferhandle, BOOL update)
 
     if (update)
     {
+#ifdef __LIBERNT__
+        width = buffer->rect.right - buffer->rect.left;
+        height = buffer->rect.bottom - buffer->rect.top;
+        if (!IsRectEmpty(&buffer->exclude) &&
+            (!(saved = SaveDC(buffer->targetdc)) ||
+             ExcludeClipRect(buffer->targetdc, buffer->exclude.left, buffer->exclude.top,
+                             buffer->exclude.right, buffer->exclude.bottom) == ERROR))
+            drawn = FALSE;
+        else if (buffer->has_blend)
+            drawn = GdiAlphaBlend(buffer->targetdc, buffer->rect.left, buffer->rect.top, width, height,
+                                  buffer->memorydc, buffer->rect.left, buffer->rect.top, width, height,
+                                  buffer->blend);
+        else
+            drawn = BitBlt(buffer->targetdc, buffer->rect.left, buffer->rect.top, width, height,
+                           buffer->memorydc, buffer->rect.left, buffer->rect.top, SRCCOPY);
+        if (!drawn)
+            WARN("Failed to update the target\n");
+        if (saved)
+            RestoreDC(buffer->targetdc, saved);
+#else
         if (!BitBlt(buffer->targetdc, buffer->rect.left, buffer->rect.top,
                 buffer->rect.right - buffer->rect.left, buffer->rect.bottom - buffer->rect.top,
                 buffer->memorydc, buffer->rect.left, buffer->rect.top, SRCCOPY))
         {
             WARN("BitBlt() failed\n");
         }
+#endif
     }
 
     free_paintbuffer(buffer);

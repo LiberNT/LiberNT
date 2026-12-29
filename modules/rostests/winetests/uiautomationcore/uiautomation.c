@@ -3401,6 +3401,13 @@ static void test_UiaHostProviderFromHwnd(void)
     /* Test behavior post Window destruction. */
     DestroyWindow(hwnd);
 
+#ifdef __LIBERNT__
+    p2 = (void *)0xdeadbeef;
+    hr = UiaHostProviderFromHwnd(hwnd, &p2);
+    ok(hr == UIA_E_ELEMENTNOTAVAILABLE, "Unexpected hr %#lx.\n", hr);
+    ok(!p2, "Unexpected provider %p.\n", p2);
+#endif
+
     hr = IRawElementProviderSimple_GetPropertyValue(p, UIA_NativeWindowHandlePropertyId, &v);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
     ok(V_VT(&v) == VT_I4, "V_VT(&v) = %d\n", V_VT(&v));
