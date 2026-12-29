@@ -22,7 +22,12 @@
 #define SECOND_ID  L"ROOT\\VDRVROOT"
 #define MOUSE_ID   L"HID_DEVICE_SYSTEM_MOUSE"
 #define UNKNOWN_ID L"LNTIDCHANGEUNKNOWN"
+#define UNKNOWN_INF L"oem4095.inf"
 #define MARKER     L"LntIdChange"
+
+/* What the previous installation is no longer known by */
+#define LOST_CONFIGURATION 1
+#define LOST_INF           2
 
 static const struct
 {
@@ -33,6 +38,7 @@ static const struct
     PCWSTR Service;
     BOOL Kept;
     BOOL KeyKept;
+    ULONG Lost;
 } Steps[] =
 {
     { "first",                      FIRST_ID L"\0",                   NULL,             FIRST_ID,  L"swenum",   FALSE, FALSE },
@@ -51,6 +57,12 @@ static const struct
     { "mouse to system device",     FIRST_ID L"\0",                   NULL,             FIRST_ID,  L"swenum",   FALSE, FALSE },
     { "system device to mouse",     MOUSE_ID L"\0",                   NULL,             MOUSE_ID,  L"mouhid",   FALSE, FALSE },
     { "mouse to unknown",           UNKNOWN_ID L"\0",                 NULL,             NULL,      NULL,        FALSE, FALSE },
+    { "first once more",            FIRST_ID L"\0",                   NULL,             FIRST_ID,  L"swenum",   FALSE, FALSE },
+    { "no configuration, new ID",   UNKNOWN_ID L"\0" FIRST_ID L"\0",  NULL,             FIRST_ID,  L"swenum",   TRUE, TRUE, LOST_CONFIGURATION },
+    { "no configuration, second",   SECOND_ID L"\0",                  NULL,             SECOND_ID, L"vdrvroot", FALSE, TRUE, LOST_CONFIGURATION },
+    { "INF gone, new ID",           UNKNOWN_ID L"\0" SECOND_ID L"\0", NULL,             SECOND_ID, L"vdrvroot", TRUE, TRUE, LOST_INF },
+    { "both gone, new ID",          SECOND_ID L"\0",                  NULL,             SECOND_ID, L"vdrvroot", TRUE, TRUE, LOST_CONFIGURATION | LOST_INF },
+    { "second to unknown",          UNKNOWN_ID L"\0",                 NULL,             NULL,      NULL,        FALSE, FALSE },
 };
 
 typedef struct _CREATION
@@ -191,6 +203,58 @@ CheckDevice(
     RegCloseKey(Key);
 }
 
+static VOID
+ForgetInstallation(
+    _In_ ULONG Step,
+    _In_ PCWSTR DriverKey,
+    _Out_writes_bytes_(InfSize) PWSTR InfName,
+    _In_ DWORD InfSize)
+{
+    PCSTR Name = Steps[Step].Name;
+    DEVINST Node;
+    CONFIGRET Cr;
+    LONG Error;
+    HKEY Key;
+
+    if (Steps[Step].Lost & LOST_CONFIGURATION)
+    {
+        Cr = CM_Locate_DevNodeW(&Node, (DEVINSTID_W)DEVICE_ID, CM_LOCATE_DEVNODE_PHANTOM);
+        ok(Cr == CR_SUCCESS, "%s: locating the absent device returned %lu\n", Name, Cr);
+        Cr = CM_Set_DevNode_PropertyW(Node, &DEVPKEY_Device_ConfigurationId, DEVPROP_TYPE_EMPTY, NULL, 0, 0);
+        ok(Cr == CR_SUCCESS || Cr == CR_NO_SUCH_VALUE, "%s: removing the configuration ID returned %lu\n", Name, Cr);
+    }
+    if (Steps[Step].Lost & LOST_INF)
+    {
+        Error = OpenDriverKey(DriverKey, &Key);
+        ok(Error == ERROR_SUCCESS, "%s: opening the driver key %ls returned %ld\n", Name, DriverKey, Error);
+        if (Error != ERROR_SUCCESS)
+            return;
+        Error = RegGetValueW(Key, NULL, L"InfPath", RRF_RT_REG_SZ, NULL, InfName, &InfSize);
+        ok(Error == ERROR_SUCCESS, "%s: reading the INF returned %ld\n", Name, Error);
+        Error = RegSetValueExW(Key, L"InfPath", 0, REG_SZ, (const BYTE *)UNKNOWN_INF, sizeof(UNKNOWN_INF));
+        ok(Error == ERROR_SUCCESS, "%s: changing the INF returned %ld\n", Name, Error);
+        RegCloseKey(Key);
+    }
+}
+
+static VOID
+RestoreInf(
+    _In_ ULONG Step,
+    _In_ PCWSTR DriverKey,
+    _In_ PCWSTR InfName)
+{
+    LONG Error;
+    HKEY Key;
+
+    Error = OpenDriverKey(DriverKey, &Key);
+    ok(Error == ERROR_SUCCESS, "%s: opening the driver key %ls returned %ld\n", Steps[Step].Name, DriverKey, Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+    Error = RegSetValueExW(Key, L"InfPath", 0, REG_SZ, (const BYTE *)InfName, (lstrlenW(InfName) + 1) * sizeof(WCHAR));
+    ok(Error == ERROR_SUCCESS, "%s: restoring the INF returned %ld\n", Steps[Step].Name, Error);
+    RegCloseKey(Key);
+}
+
 static BOOL
 CheckStep(
     _In_ ULONG Step,
@@ -261,13 +325,17 @@ Uninstall(VOID)
 START_TEST(DeviceIdChange)
 {
     INSTALLATION Installation = { 0 };
+    WCHAR InfName[MAX_PATH] = L"";
     ULONG i;
 
     Uninstall();
     for (i = 0; i < ARRAYSIZE(Steps); i++)
     {
+        ForgetInstallation(i, Installation.DriverKey, InfName, sizeof(InfName));
         if (!CheckStep(i, &Installation))
             break;
+        if (Steps[i].Lost & LOST_INF)
+            RestoreInf(i, Installation.DriverKey, InfName);
     }
     Uninstall();
 }
