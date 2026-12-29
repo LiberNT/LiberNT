@@ -72,6 +72,7 @@ BasepIsWideMachine(
         case IMAGE_FILE_MACHINE_ARM64:
         case IMAGE_FILE_MACHINE_IA64:
         case IMAGE_FILE_MACHINE_RISCV64:
+        case IMAGE_FILE_MACHINE_ALPHA64:
             return TRUE;
     }
     return FALSE;
