@@ -4667,6 +4667,7 @@ DxgkPrepareTrackedDmaBuffer(
                 DxgkCancelTrackedDmaBuffer(Entry);
                 return Status;
             }
+            InterlockedIncrement(&Entry->AllocationReferenceList[Index]->TrackedWorkReferences);
             Entry->AllocationReferenceCount++;
         }
     }
@@ -5371,6 +5372,8 @@ DxgkpFreeTrackedDmaBufferEntry(
     {
         UINT Index;
 
+        if (Entry->AllocationReferenceCount != 0)
+            DxgkVidMmTrackedWorkEnded(Entry->Adapter, Entry->AllocationReferenceList, Entry->AllocationReferenceCount);
         for (Index = 0; Index < Entry->AllocationReferenceCount; ++Index)
         {
             DxgkVidMmReleaseSubmissionResidencyPin(Entry->AllocationReferenceList[Index]);

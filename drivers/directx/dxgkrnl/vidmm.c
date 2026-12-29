@@ -5005,6 +5005,8 @@ DxgkpVidMmFinalizeAllocation(
     ASSERT(InterlockedCompareExchange(&Allocation->LogicalReferenceCount, 0, 0) == 0);
     ASSERT(!DxgkSubmissionResidencyPinIsHeld(&Allocation->SubmissionResidencyPinCount));
     ASSERT(IsListEmpty(&Allocation->TrackedSubmissions));
+    ASSERT(Allocation->TrackedWorkReferences == 0);
+    ASSERT(Allocation->TrackedWorkWaiters == NULL);
     ASSERT(InterlockedCompareExchangePointer(
                &Allocation->ResidencyTransactionOwner,
                NULL,
@@ -8714,6 +8716,69 @@ DxgkpVidMmQueuedWorkEnded(
     KeSetEvent(&DxgkVidMmRetirementEvent, IO_NO_INCREMENT, FALSE);
 }
 
+VOID
+DxgkVidMmTrackedWorkEnded(
+    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _In_reads_(Count) PDXGKVMM_ALLOCATION *Allocations,
+    _In_ UINT Count)
+{
+    KIRQL OldIrql;
+    UINT Index;
+
+    KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
+    for (Index = 0; Index < Count; ++Index)
+    {
+        PDXGKVMM_ALLOCATION Allocation = Allocations[Index];
+        PDXGKVMM_ALLOCATION Waiter;
+        LONG References;
+
+        ASSERT(Allocation->Adapter == Adapter);
+        References = InterlockedDecrement(&Allocation->TrackedWorkReferences);
+        ASSERT(References >= 0);
+        if (References != 0)
+            continue;
+        Waiter = Allocation->TrackedWorkWaiters;
+        Allocation->TrackedWorkWaiters = NULL;
+        while (Waiter != NULL)
+        {
+            PDXGKVMM_ALLOCATION Next = Waiter->NextTrackedWorkWaiter;
+
+            ASSERT(Waiter->DestroyBatch != NULL);
+            Waiter->NextTrackedWorkWaiter = NULL;
+            DxgkpVidMmQueuedWorkEnded(Waiter->DestroyBatch);
+            Waiter = Next;
+        }
+    }
+    KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+}
+
+/* A mode set replaces the shared surfaces while jobs that use the old ones may still wait for a fence. */
+static VOID
+DxgkpVidMmHoldForTrackedWork(
+    _Inout_ PDXGKVMM_DESTROY_BATCH Batch)
+{
+    PDXGKRNL_ADAPTER Adapter = Batch->Adapter;
+    KIRQL OldIrql;
+    UINT Index;
+
+    ASSERT(Batch->RetirementState == DxgkVmmRetirementHeld);
+    KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
+    for (Index = 0; Index < Batch->AllocationCount; ++Index)
+    {
+        PDXGKVMM_ALLOCATION Allocation = Batch->Allocations[Index];
+        PDXGKVMM_ALLOCATION Backing = Allocation->BackingAllocation != NULL ? Allocation->BackingAllocation : Allocation;
+
+        ASSERT(Allocation->DestroyBatch == Batch);
+        ASSERT(Allocation->NextTrackedWorkWaiter == NULL);
+        if (Backing->Device != NULL || ReadNoFence(&Backing->TrackedWorkReferences) == 0)
+            continue;
+        InterlockedIncrement(&Batch->PendingWorkMarkers);
+        Allocation->NextTrackedWorkWaiter = Backing->TrackedWorkWaiters;
+        Backing->TrackedWorkWaiters = Allocation;
+    }
+    KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+}
+
 static VOID
 NTAPI
 DxgkpVidMmRetirementThread(
@@ -8845,6 +8910,7 @@ DxgkpVidMmQueueRetirement(
 
     ASSERT(Batch->PendingWorkMarkers == 0);
     InterlockedExchange(&Batch->PendingWorkMarkers, 1);
+    DxgkpVidMmHoldForTrackedWork(Batch);
     if (QueuedWorkDevice != NULL && QueuedWorkDevice->ProcessRecord != NULL)
     {
         DxgkProcessPlaceWorkMarkers(QueuedWorkDevice->ProcessRecord, Batch->WorkMarkers,

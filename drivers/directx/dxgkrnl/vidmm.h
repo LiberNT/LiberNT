@@ -343,6 +343,9 @@ typedef struct _DXGKVMM_ALLOCATION
      */
     ULONG               PendingPresentReferences;
     ULONG               PendingPresentWrites;
+    LONG                TrackedWorkReferences;
+    struct _DXGKVMM_ALLOCATION *TrackedWorkWaiters;
+    struct _DXGKVMM_ALLOCATION *NextTrackedWorkWaiter;
     volatile ULONG      LastRefFenceId[DXGK_MAX_TRACKED_NODES];
     volatile ULONG      LastWriteFenceId[DXGK_MAX_TRACKED_NODES];
 
@@ -872,6 +875,12 @@ DxgkVidMmProcessCleanup(
 BOOLEAN
 DxgkVidMmLeaveDeviceToBatches(
     _Inout_ PDXGKRNL_DEVICE Device);
+
+VOID
+DxgkVidMmTrackedWorkEnded(
+    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _In_reads_(Count) PDXGKVMM_ALLOCATION *Allocations,
+    _In_ UINT Count);
 
 VOID
 DxgkVidMmReleaseKeptMappings(
