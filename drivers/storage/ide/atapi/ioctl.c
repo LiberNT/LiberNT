@@ -457,6 +457,9 @@ AtaPdoHandleScsiMiniport(
     else
         Status = STATUS_INVALID_PARAMETER;
 
+    if (NT_SUCCESS(Status))
+        Irp->IoStatus.Information = min(BufferSize, IoStack->Parameters.DeviceIoControl.OutputBufferLength);
+
     return Status;
 }
 
@@ -593,6 +596,9 @@ AtaPdoGetDumpInterface(
     PROS_STORAGE_DUMP_INTERFACE Interface = Irp->AssociatedIrp.SystemBuffer;
     PATAPORT_PORT_DATA PortData = DevExt->Device.PortData;
     PATA_DUMP_CONTEXT Dump;
+
+    if (Irp->RequestorMode != KernelMode)
+        return STATUS_INVALID_DEVICE_REQUEST;
 
     if ((Interface == NULL) ||
         (IoStack->Parameters.DeviceIoControl.InputBufferLength < sizeof(*Interface)) ||

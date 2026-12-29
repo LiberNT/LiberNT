@@ -1,0 +1,69 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Check boot medium selection after the firmware reads a WIM
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <wchar.h>
+
+typedef struct
+{
+    void *Memory;
+    unsigned Size;
+} RD_SOURCE;
+
+static unsigned IsoReads;
+static bool IsoReadable;
+
+#define FALSE false
+#define OslTrace(...) ((void)0)
+
+static bool RdLoadIsoFile(RD_SOURCE *Medium, unsigned char *Descriptor, const wchar_t *Path, RD_SOURCE *File)
+{
+    (void)Medium;
+    (void)Descriptor;
+    (void)Path;
+    ++IsoReads;
+    if (IsoReadable)
+        File->Size = 16;
+    return IsoReadable;
+}
+
+static int Check(const char *Name, void *Memory, bool HaveMedium, bool CanReadIso,
+                 bool ExpectMedium, unsigned ExpectSize, unsigned ExpectReads)
+{
+    RD_SOURCE File = {Memory, 0};
+    RD_SOURCE Medium = {0};
+    unsigned char Descriptor[1] = {0};
+    unsigned FileSize = Memory ? 8 : 0;
+    const wchar_t *Path = L"boot.wim";
+
+    IsoReads = 0;
+    IsoReadable = CanReadIso;
+@RAMDISK_WIM_SELECTION@
+
+    if (HaveMedium == ExpectMedium && File.Size == ExpectSize && IsoReads == ExpectReads)
+        return 0;
+
+    fprintf(stderr, "%s: medium=%d size=%u fallback reads=%u, expected %d/%u/%u\n",
+            Name, HaveMedium, File.Size, IsoReads, ExpectMedium, ExpectSize, ExpectReads);
+    return 1;
+}
+
+int main(void)
+{
+    static unsigned char FirmwareFile;
+    int Failures = 0;
+
+    Failures += Check("firmware WIM and boot medium", &FirmwareFile, true, true, true, 8, 0);
+    Failures += Check("firmware WIM without a boot medium", &FirmwareFile, false, false, false, 8, 0);
+    Failures += Check("ISO fallback reads the WIM", NULL, true, true, true, 16, 1);
+    Failures += Check("ISO fallback cannot read the WIM", NULL, true, false, true, 0, 1);
+    Failures += Check("no firmware file or ISO medium", NULL, false, false, false, 0, 0);
+    printf("5 boot medium cases, %d failures\n", Failures);
+    return Failures != 0;
+}

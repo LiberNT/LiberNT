@@ -1508,72 +1508,22 @@ CmBattQueryInformation(IN PCMBATT_DEVICE_EXTENSION FdoExtension,
 
         case BatteryEstimatedTime:
 
-            /* Check if it's been more than 15 seconds since the last change */
+            RemainingTime = BATTERY_UNKNOWN_TIME;
             if (KeQueryInterruptTime() > (FdoExtension->InterruptTime + CMBATT_DISCHARGE_TIME))
             {
-                /* Get new battery status */
-                CmBattGetBatteryStatus(FdoExtension, FdoExtension->Tag);
+                Status = CmBattGetBatteryStatus(FdoExtension, Tag);
+                if (!NT_SUCCESS(Status))
+                    break;
 
-                /* If the caller didn't specify a rate, use our static one */
-                Rate = AtRate;
-                if (!Rate) Rate = FdoExtension->Rate;
-
-                /* If we don't have a valid negative rate, use unknown value */
-                if (Rate >= 0) Rate = BATTERY_UNKNOWN_RATE;
-
-                /* Grab the remaining capacity */
+                /* An unavailable measurement is a valid unknown estimate. */
+                Rate = AtRate ? AtRate : (LONG)FdoExtension->Rate;
                 RemainingCapacity = FdoExtension->RemainingCapacity;
-
-                /* Default time to unknown if we fail the request later */
-                RemainingTime = BATTERY_UNKNOWN_TIME;
-
-                /* See if we don't know one or the other */
-                if ((Rate == BATTERY_UNKNOWN_RATE) ||
-                    (RemainingCapacity == BATTERY_UNKNOWN_CAPACITY))
+                if (Rate < 0 && Rate != (LONG)BATTERY_UNKNOWN_RATE &&
+                    RemainingCapacity <= CMBATT_CAPACITY_BOGUS)
                 {
-                    /* If the battery is discharging, we can't give out a time */
-                    if ((FdoExtension->BstData.State & ACPI_BATT_STAT_DISCHARG) &&
-                        (CmBattDebug & CMBATT_GENERIC_WARNING))
-                            DbgPrint("CmBattQueryInformation: Can't calculate EstimatedTime.\n");
-
-                    /* Check if we don't have a rate and capacity is going down */
-                    if ((FdoExtension->Rate == BATTERY_UNKNOWN_RATE) &&
-                        (FdoExtension->BstData.State & ACPI_BATT_STAT_DISCHARG))
-                    {
-                        /* We have to fail, since we lack data */
-                        Status = STATUS_INVALID_DEVICE_REQUEST;
-                        if (CmBattDebug & CMBATT_GENERIC_WARNING)
-                            DbgPrint("----------------------   PresentRate = BATTERY_UNKNOWN_RATE\n");
-                    }
-
-                    /* If we don't have capacity, the rate is useless */
-                    if (RemainingCapacity == BATTERY_UNKNOWN_CAPACITY)
-                    {
-                        /* We have to fail the request */
-                        Status = STATUS_INVALID_DEVICE_REQUEST;
-                        if (CmBattDebug & CMBATT_GENERIC_WARNING)
-                            DbgPrint("----------------------   RemainingCapacity = BATTERY_UNKNOWN_CAPACITY\n");
-                    }
+                    C_ASSERT(CMBATT_CAPACITY_BOGUS <= MAXULONG / 3600);
+                    RemainingTime = (RemainingCapacity * 3600) / (ULONG)-Rate;
                 }
-                else
-                {
-                    /* We have data, but is it valid? */
-                    if (RemainingCapacity > CMBATT_CAPACITY_BOGUS)
-                    {
-                        /* The capacity seems bogus, so don't use it */
-                        if (CmBattDebug & CMBATT_ACPI_WARNING)
-                            DbgPrint("CmBattQueryInformation: Data Overflow in calculating Remaining Capacity.\n");
-                    }
-                    else
-                    {
-                        /* Compute the remaining time in seconds, based on rate */
-                        RemainingTime = (RemainingCapacity * 3600) / -Rate;
-                    }
-                }
-            }
-            else
-            {
-                RemainingTime = BATTERY_UNKNOWN_TIME;
             }
 
             /* Return the remaining time */

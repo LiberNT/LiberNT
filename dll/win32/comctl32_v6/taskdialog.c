@@ -1504,6 +1504,9 @@ static INT_PTR CALLBACK taskdialog_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         {
             PNMLINK pnmLink = (PNMLINK)lParam;
             HWND hwndFrom = pnmLink->hdr.hwndFrom;
+#ifdef __LIBERNT__
+            if (!dialog_info) return FALSE;
+#endif
             if ((taskdialog_hyperlink_enabled(dialog_info))
                 && (hwndFrom == dialog_info->content || hwndFrom == dialog_info->expanded_info
                     || hwndFrom == dialog_info->footer_text)

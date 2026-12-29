@@ -96,3 +96,22 @@ target_compile_options(halext_real_time_clock PRIVATE -std=gnu11 -g -Wall -Wextr
 target_link_options(halext_real_time_clock PRIVATE -fsanitize=address,undefined)
 target_include_directories(halext_real_time_clock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME halext.real_time_clock COMMAND halext_real_time_clock)
+
+set(HALX86 ${REACTOS_HOST_SOURCE_ROOT}/hal/halx86)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/dma_grow_item.h SOURCE ${HALX86}/include/haldma.h
+    BLOCKS "typedef struct _GROW_WORK_ITEM" "} GROW_WORK_ITEM")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/dma_map_registers_code.h SOURCE ${HALX86}/generic/dma.c
+    BLOCKS "#define MAX_MAP_REGISTERS" "#define TAG_DMA"
+    FUNCTIONS HalpMapRegisterNeedsGap HalpMapRegisterEntriesNeeded HalpGrowMapBuffers HalpDmaAllocateMasterAdapter
+              HalpTakeMapRegisters? HalpReserveMapRegisters? HalpFreeMapRegisters? HalpGrowMapBufferWorker
+              HalAllocateAdapterChannel IoFreeAdapterChannel IoFreeMapRegisters)
+add_executable(halext_dma_map_registers t_dma_map_registers.c ${CMAKE_CURRENT_BINARY_DIR}/dma_grow_item.h
+    ${CMAKE_CURRENT_BINARY_DIR}/dma_map_registers_code.h)
+target_compile_options(halext_dma_map_registers PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter
+    -Wno-unused-function -Wno-multichar -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(halext_dma_map_registers PRIVATE -fsanitize=address,undefined)
+target_include_directories(halext_dma_map_registers PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+foreach(Case grow parked reserved_buffer adapter_gone free_once)
+    add_test(NAME halext.dma_map_registers.${Case} COMMAND halext_dma_map_registers ${Case})
+    set_tests_properties(halext.dma_map_registers.${Case} PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+endforeach()

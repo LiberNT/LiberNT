@@ -21,4 +21,6 @@
 
 /* Compiled into every build: a language with no translation falls back to it */
 #include "lang/en-US.rc"
-/* TODO: translations of these strings */
+#ifdef LANGUAGE_UK_UA
+    #include "lang/uk-UA.rc"
+#endif

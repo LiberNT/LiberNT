@@ -51,6 +51,19 @@ static void TestUniqueWord(PCWSTR Dir)
     }
 }
 
+static void TestNoPath(PCWSTR Path)
+{
+    WCHAR Name[MAX_PATH] = L"";
+    UINT Id = 0;
+
+    StartSeh()
+        Id = GetTempFileNameW(Path, L"abc", 0x1234, Name);
+    EndSeh(STATUS_SUCCESS);
+
+    ok(Id == 0x1234, "GetTempFileNameW returned %x, error %lu\n", Id, GetLastError());
+    ok(!_wcsicmp(Name, L"\\abc1234.tmp"), "unexpected name '%S'\n", Name);
+}
+
 static void CleanupDir(PCWSTR Dir)
 {
     WCHAR Pattern[MAX_PATH], Path[MAX_PATH];
@@ -78,6 +91,9 @@ START_TEST(GetTempFileName)
     DWORD Length, Error;
     HANDLE File;
     BOOL Valid;
+
+    TestNoPath(L"");
+    TestNoPath(NULL);
 
     Length = GetTempPathW(ARRAYSIZE(TempPath), TempPath);
     ok(Length && Length < ARRAYSIZE(TempPath), "GetTempPathW returned %lu, error %lu\n", Length, GetLastError());

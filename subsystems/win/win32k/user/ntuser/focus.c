@@ -756,6 +756,9 @@ IntSendFocusMessages( PTHREADINFO pti, PWND pWnd)
             IntFocusSetInputContext(pWndPrev, FALSE, FALSE);
          }
       }
+      if (ThreadQueue->spwndFocus == pWnd && pWnd->head.pti == PsGetCurrentThreadWin32Thread())
+         co_IntSyncForegroundKeyboardLayout(pWnd->head.pti);
+
       if (ThreadQueue->spwndFocus == pWnd)
       {
          if (IS_IMM_MODE())

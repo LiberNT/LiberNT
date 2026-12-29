@@ -97,6 +97,11 @@ BthRadioFreeRemotes(
     _In_ PBTHMINI_DEVICE Dev)
 {
     BthConnCancelAll(Dev);
+    Dev->LeConnectPending = NULL;
+    Dev->LeInitiator = LE_INITIATOR_IDLE;
+    Dev->LeConnectCancelled = FALSE;
+    Dev->LeConnectDeadline = 0;
+    Dev->LeAutoConnectAfter = 0;
     while (!IsListEmpty(&Dev->Remotes))
     {
         PBTHMINI_REMOTE Remote = CONTAINING_RECORD(RemoveHeadList(&Dev->Remotes), BTHMINI_REMOTE, Link);

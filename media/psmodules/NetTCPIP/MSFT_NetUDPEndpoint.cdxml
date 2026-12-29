@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ PROJECT:     LiberNT PowerShell modules
+ LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ PURPOSE:     Cmdlet definition of Get-NetUDPEndpoint
+ COPYRIGHT:   Copyright 2026 LiberNT
+-->
+<PowerShellMetadata xmlns="http://schemas.microsoft.com/cmdlets-over-objects/2009/11">
+  <Class ClassName="ROOT/StandardCimv2/MSFT_NetUDPEndpoint" ClassVersion="1.0.0">
+    <Version>1.0.0</Version>
+    <DefaultNoun>NetUDPEndpoint</DefaultNoun>
+    <InstanceCmdlets>
+      <GetCmdletParameters DefaultCmdletParameterSet="ByName">
+        <QueryableProperties>
+          <Property PropertyName="LocalAddress">
+            <Type PSType="System.String" />
+            <RegularQuery AllowGlobbing="true">
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" Aliases="IPAddress" CmdletParameterSets="ByName" Position="0" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="LocalPort">
+            <Type PSType="System.UInt16" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" Position="1" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="OwningProcess">
+            <Type PSType="System.UInt32" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="CreationTime">
+            <Type PSType="System.DateTime" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+        </QueryableProperties>
+      </GetCmdletParameters>
+    </InstanceCmdlets>
+  </Class>
+</PowerShellMetadata>

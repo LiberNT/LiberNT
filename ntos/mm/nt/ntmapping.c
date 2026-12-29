@@ -163,9 +163,10 @@ MmUnmapReservedMapping(
 
     UNREFERENCED_PARAMETER(PoolTag);
 
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Mdl != NULL);
     ASSERT(Mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA);
     ASSERT(Mdl->MappedSystemVa != NULL);
     MiSystemUnmap(&MiSystem, Base, ADDRESS_AND_SIZE_TO_SPAN_PAGES(MmGetMdlVirtualAddress(Mdl), Mdl->ByteCount), FALSE);
     Mdl->MdlFlags &= ~(MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED);
-    Mdl->MappedSystemVa = NULL;
 }

@@ -64,6 +64,175 @@ TestIpiGenericCall(VOID)
     ok_eq_ulong(Delivered, 256ul);
 }
 
+typedef PKPRCB (NTAPI *PQUERY_PRCB)(ULONG);
+
+START_TEST(KePrcbAddress)
+{
+    PQUERY_PRCB Query = (PQUERY_PRCB)KmtGetSystemRoutineAddress(L"KeQueryPrcbAddress");
+    ULONG Count = KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
+    ULONG Index;
+    PROCESSOR_NUMBER Number;
+    GROUP_AFFINITY Affinity = {0}, Previous;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    if (!ok(Query != NULL, "KeQueryPrcbAddress missing\n"))
+        return;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        Status = KeGetProcessorNumberFromIndex(Index, &Number);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        Affinity.Group = Number.Group;
+        Affinity.Mask = (KAFFINITY)1 << Number.Number;
+        KeSetSystemGroupAffinityThread(&Affinity, &Previous);
+        ok_eq_ulong(KeGetProcessorIndexFromNumber(&Number), Index);
+        ok_eq_ulong(KeGetCurrentProcessorNumberEx(NULL), Index);
+        ok_eq_pointer(Query(Index), KeGetCurrentPrcb());
+        OldIrql = KeRaiseIrqlToDpcLevel();
+        ok_eq_pointer(Query(KeGetProcessorIndexFromNumber(&Number)), KeGetCurrentPrcb());
+        ok_irql(DISPATCH_LEVEL);
+        KeLowerIrql(OldIrql);
+        KeRevertToUserGroupAffinityThread(&Previous);
+    }
+    ok_eq_pointer(Query(Count), NULL);
+    ok_eq_pointer(Query(Count + 1), NULL);
+    Number.Group = KeQueryActiveGroupCount();
+    Number.Number = 0;
+    Number.Reserved = 0;
+    ok_eq_ulong(KeGetProcessorIndexFromNumber(&Number), INVALID_PROCESSOR_INDEX);
+    ok_irql(PASSIVE_LEVEL);
+}
+
+typedef struct _DPC_VISIT
+{
+    LONG Visits;
+    PVOID Done;
+    PVOID Sync;
+    BOOLEAN First;
+    BOOLEAN Second;
+} DPC_VISIT;
+
+typedef struct _DPC_CALL
+{
+    KEVENT Ready;
+    PKEVENT Start;
+    ULONG Count;
+    LONG Arrived;
+    KIRQL Level;
+    DPC_VISIT *Visit;
+} DPC_CALL;
+
+static
+VOID
+NTAPI
+CaptureCall(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID Context,
+    _In_opt_ PVOID Done,
+    _In_opt_ PVOID Sync)
+{
+    DPC_CALL *Call = Context;
+    ULONG Cpu = KeGetCurrentProcessorNumberEx(NULL);
+    DPC_VISIT *Visit;
+    BOOLEAN First, Second;
+
+    ok_eq_pointer(Dpc, &KeGetCurrentPrcb()->CallDpc);
+    ok_irql(DISPATCH_LEVEL);
+    if (Dpc)
+    {
+        ok_eq_pointer(Dpc->DeferredRoutine, CaptureCall);
+        ok_eq_pointer(Dpc->DeferredContext, Context);
+    }
+    ok(Done && Sync && Done != Sync, "Invalid generic call arguments\n");
+    InterlockedIncrement(&Call->Arrived);
+    First = KeSignalCallDpcSynchronize(Sync);
+    ok_eq_long(InterlockedCompareExchange(&Call->Arrived, 0, 0), (LONG)Call->Count);
+    Second = KeSignalCallDpcSynchronize(Sync);
+    ok_irql(DISPATCH_LEVEL);
+    if (ok(Cpu < Call->Count, "Unexpected processor %lu\n", Cpu))
+    {
+        Visit = &Call->Visit[Cpu];
+        InterlockedIncrement(&Visit->Visits);
+        Visit->Done = Done;
+        Visit->Sync = Sync;
+        Visit->First = First;
+        Visit->Second = Second;
+    }
+    KeSignalCallDpcDone(Done);
+}
+
+static
+VOID
+NTAPI
+CallFromThread(
+    _In_ PVOID Context)
+{
+    DPC_CALL *Call = Context;
+    KIRQL OldIrql, Returned;
+
+    KeSetEvent(&Call->Ready, IO_NO_INCREMENT, FALSE);
+    KeWaitForSingleObject(Call->Start, Executive, KernelMode, FALSE, NULL);
+    KeRaiseIrql(Call->Level, &OldIrql);
+    KeGenericCallDpc(CaptureCall, Call);
+    Returned = KeGetCurrentIrql();
+    KeLowerIrql(OldIrql);
+    ok_eq_uint(Returned, Call->Level);
+}
+
+START_TEST(KeBroadcastDpc)
+{
+    DPC_CALL Calls[2] = {0};
+    PKTHREAD Threads[2];
+    ULONG Count = KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
+    ULONG Index, Cpu, First, Second;
+    KEVENT Start;
+    DPC_VISIT *Visits, *Visit;
+
+    Visits = ExAllocatePoolZero(NonPagedPool, 2 * Count * sizeof(*Visits), 'vDpK');
+    if (!ok(Visits != NULL, "No storage for DPC results\n"))
+        return;
+
+    KeInitializeEvent(&Start, NotificationEvent, FALSE);
+    for (Index = 0; Index < 2; Index++)
+    {
+        Calls[Index].Count = Count;
+        Calls[Index].Visit = &Visits[Count * Index];
+        Calls[Index].Level = Index ? APC_LEVEL : PASSIVE_LEVEL;
+        Calls[Index].Start = &Start;
+        KeInitializeEvent(&Calls[Index].Ready, NotificationEvent, FALSE);
+        Threads[Index] = KmtStartThread(CallFromThread, &Calls[Index]);
+        if (Threads[Index])
+            KeWaitForSingleObject(&Calls[Index].Ready, Executive, KernelMode, FALSE, NULL);
+    }
+
+    KeSetEvent(&Start, IO_NO_INCREMENT, FALSE);
+    for (Index = 0; Index < 2; Index++)
+    {
+        if (!Threads[Index])
+            continue;
+        KmtFinishThread(Threads[Index], NULL);
+        First = Second = 0;
+        for (Cpu = 0; Cpu < Count; Cpu++)
+        {
+            Visit = &Calls[Index].Visit[Cpu];
+            ok_eq_long(Visit->Visits, 1);
+            ok_eq_pointer(Visit->Done, Calls[Index].Visit[0].Done);
+            ok_eq_pointer(Visit->Sync, Calls[Index].Visit[0].Sync);
+            ok(Visit->First <= TRUE && Visit->Second <= TRUE, "Bad boolean on processor %lu\n", Cpu);
+            First += Visit->First;
+            Second += Visit->Second;
+        }
+        ok_eq_ulong(First, 1);
+        ok_eq_ulong(Second, 1);
+    }
+    KeFlushQueuedDpcs();
+    ExFreePoolWithTag(Visits, 'vDpK');
+}
+
 static volatile LONG *DpcVisits;
 static ULONG DpcProcessorCount;
 static volatile LONG DpcCalls;

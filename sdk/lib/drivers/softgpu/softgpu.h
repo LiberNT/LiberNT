@@ -318,6 +318,10 @@ typedef struct _SOFTGPU_DEVICE
     SIZE_T              ScanoutSize;
     ULONG               ScanoutPitch;
     BOOLEAN             ScanoutShadowed;
+    /* The memory of the screen has another owner: Scanout is a picture in pool that nothing shows */
+    BOOLEAN             ScanoutGivenUp;
+    BOOLEAN             FirmwareScreen;
+    PVOID               ScreenOwnerRegistration;
     KSPIN_LOCK          ScanoutLock;
     KMUTEX              ScanoutMutex;
     KMUTEX              PointerMutex;

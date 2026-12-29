@@ -735,6 +735,8 @@ void
 CCabinetWindow::ExtendFrame()
 {
     MARGINS margins = { 0, 0, ClientCaption() ? TabStripHeight() : 0, 0 };
+    CabinetPalette palette;
+    BOOL dark;
 
     if (m_Spec && ClientCaption())
     {
@@ -742,7 +744,11 @@ CCabinetWindow::ExtendFrame()
         margins.cyTopHeight = AddressBottom();
     }
 
+    SetPropW(m_hwnd, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1);
     DwmExtendFrameIntoClientArea(m_hwnd, &margins);
+    CabinetGetPalette(&palette);
+    dark = GetRValue(palette.Body) * 299 + GetGValue(palette.Body) * 587 + GetBValue(palette.Body) * 114 < 128000;
+    DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 }
 
 BOOL
@@ -3874,7 +3880,7 @@ BOOL
 CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item)
 {
     HWND tree = m_NavigationWindow ? FindWindowExW(m_NavigationWindow, NULL, WC_TREEVIEWW, NULL) : NULL;
-    TVHITTESTINFO hit = { { 0, rc.bottom - 1 } };
+    TVHITTESTINFO hit = { { 0, 0 } };
     TVITEMEXW data = { TVIF_CHILDREN | TVIF_INTEGRAL };
     CabinetPalette palette;
     COLORREF back, ink, fill;
@@ -3886,6 +3892,8 @@ CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOM
 
     if (!tree || !item)
         return FALSE;
+    GetClientRect(tree, &client);
+    hit.pt.y = min(rc.bottom, client.bottom) - 1;
     data.hItem = TreeView_HitTest(tree, &hit);
     if (!data.hItem || !TreeView_GetItem(tree, &data))
         return FALSE;
@@ -3896,7 +3904,6 @@ CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOM
     ink = TreeView_GetTextColor(tree);
     if (ink == CLR_NONE)
         ink = GetSysColor(COLOR_WINDOWTEXT);
-    GetClientRect(tree, &client);
     SetRect(&row, client.left, rc.top, client.right, rc.bottom);
     brush = CreateSolidBrush(back);
     FillRect(dc, &row, brush);

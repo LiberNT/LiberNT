@@ -63,6 +63,7 @@ extern void func_StrToInt(void);
 
 extern void func_UrlGetPartA(void);
 extern void func_UrlGetPartW(void);
+extern void func_UrlBounds(void);
 extern void func_UrlCanonicalizeA(void);
 extern void func_UrlCanonicalizeW(void);
 extern void func_UrlEscapeA(void);
@@ -134,6 +135,7 @@ const struct test winetest_testlist[] =
     { "StrChrNIW", func_StrChrNIW },
     { "UrlGetPartA", func_UrlGetPartA },
     { "UrlGetPartW", func_UrlGetPartW },
+    { "UrlBounds", func_UrlBounds },
     { "UrlCanonicalizeA", func_UrlCanonicalizeA },
     { "UrlCanonicalizeW", func_UrlCanonicalizeW },
     { "UrlEscapeA", func_UrlEscapeA },

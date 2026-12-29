@@ -12,6 +12,7 @@ list(APPEND SOURCE
     spapisup/infsupp.c
     account.c
     alongside.c
+    bootstorage.c
     diskinfo.c
     diskpage.c
     filesec.c
@@ -40,7 +41,7 @@ set_module_type(libernt win32gui UNICODE ANYHOST)
 target_sources(libernt PRIVATE $<TARGET_OBJECTS:loadconfig_system32>)
 target_link_libraries(libernt uuid tzlib volresize libwimcore)
 add_delay_importlibs(libernt setuplib shell32 uxtheme)
-add_importlibs(libernt advapi32 gdi32 user32 comctl32 dwmapi shlwapi setupapi ole32 oleaut32 version bcrypt msvcrt kernel32 ntdll)
+add_importlibs(libernt advapi32 cfgmgr32 gdi32 user32 comctl32 dwmapi shlwapi setupapi ole32 oleaut32 version bcrypt msvcrt kernel32 ntdll)
 add_cd_file(TARGET libernt DESTINATION reactos NO_CAB FOR bootcd livecd)
 add_cd_file(TARGET libernt DESTINATION ${ARCH} FOR preinstall)
 add_cd_file(TARGET libernt DESTINATION root NO_CAB NAME_ON_CD setup.exe FOR bootcd)
@@ -61,9 +62,10 @@ add_pch(oobe libernt.h OOBE_SOURCE)
 set_module_type(oobe win32gui UNICODE)
 target_link_libraries(oobe uuid tzlib pkgqueue)
 add_delay_importlibs(oobe shell32 uxtheme)
-add_importlibs(oobe advapi32 gdi32 user32 comctl32 dwmapi setupapi ole32 oleaut32 msi wintrust crypt32 bcrypt netapi32 samlib userenv syssetup msvcrt kernel32 ntdll)
+add_importlibs(oobe advapi32 gdi32 user32 comctl32 dwmapi setupapi ole32 oleaut32 msi wintrust crypt32 bcrypt netapi32 samlib userenv syssetup version msvcrt kernel32 ntdll)
 add_cd_file(TARGET oobe DESTINATION reactos/system32/oobe FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/oobeapps.inf" DESTINATION reactos/system32/oobe FOR all)
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/terms/1033/vcredist.rtf" DESTINATION reactos/system32/oobe/terms/1033 FOR all)
 
 list(APPEND UPDATE_SOURCE
     frame.c

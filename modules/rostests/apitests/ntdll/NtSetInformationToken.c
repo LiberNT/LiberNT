@@ -384,6 +384,26 @@ DuplicatePrimaryToken(
     return Copy;
 }
 
+/* The privileges of the process depend on who runs the test, so the refusals are checked with none */
+static
+BOOL
+DropPrivileges(
+    _In_ HANDLE Token)
+{
+    HANDLE Caller;
+    BOOL Success;
+
+    Success = DuplicateTokenEx(Token, TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES | TOKEN_IMPERSONATE,
+                               NULL, SecurityImpersonation, TokenImpersonation, &Caller);
+    ok(Success, "DuplicateTokenEx failed with %lu\n", GetLastError());
+    if (!Success) return FALSE;
+
+    Success = AdjustTokenPrivileges(Caller, TRUE, NULL, 0, NULL, NULL) && SetThreadToken(NULL, Caller);
+    ok(Success, "Impersonating without privileges failed with %lu\n", GetLastError());
+    CloseHandle(Caller);
+    return Success;
+}
+
 static
 PVOID
 QueryTokenAlloc(
@@ -555,9 +575,11 @@ SetTokenIntegrityLevelTests(
     ok_ntstatus(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status)) goto Done;
 
+    if (!DropPrivileges(Token)) goto Done;
     *RtlSubAuthoritySid((PSID)LabelSid, 0) = SECURITY_MANDATORY_MEDIUM_RID;
     Status = NtSetInformationToken(Copy, TokenIntegrityLevel, &Label, sizeof(Label));
     ok_ntstatus(Status, STATUS_PRIVILEGE_NOT_HELD);
+    RevertToSelf();
 
     RtlInitializeSid((PSID)OtherSid, &NtAuthority, 1);
     *RtlSubAuthoritySid((PSID)OtherSid, 0) = SECURITY_LOCAL_SYSTEM_RID;
@@ -604,6 +626,12 @@ SetTokenPrivilegedClassTraces(
         trace("TokenMandatoryPolicy returned 0x%lx\n", Status);
     }
 
+    if (!DropPrivileges(Token))
+    {
+        CloseHandle(Copy);
+        return;
+    }
+
     Status = NtQueryInformationToken(Copy, TokenOrigin, &Origin, sizeof(Origin), &Length);
     ok_ntstatus(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
@@ -624,6 +652,61 @@ SetTokenPrivilegedClassTraces(
     Status = NtSetInformationToken(Copy, TokenUIAccess, &Value, sizeof(Value));
     ok_ntstatus(Status, STATUS_PRIVILEGE_NOT_HELD);
 
+    RevertToSelf();
+    CloseHandle(Copy);
+}
+
+static
+VOID
+SetTokenLengthTests(
+    _In_ HANDLE Token)
+{
+    static const struct { ULONG Class; ULONG Size; } Cases[] =
+    {
+        { TokenSessionId, sizeof(ULONG) },
+        { TokenSessionReference, sizeof(ULONG) },
+        { TokenOrigin, sizeof(TOKEN_ORIGIN) },
+        { TokenVirtualizationAllowed, sizeof(ULONG) },
+        { TokenVirtualizationEnabled, sizeof(ULONG) },
+        { TokenUIAccess, sizeof(ULONG) },
+        { TokenMandatoryPolicy, sizeof(ULONG) },
+    };
+    ULONG64 Space[2] = {0};
+    TOKEN_LINKED_TOKEN Linked;
+    ULONG Index, Length;
+    NTSTATUS Status;
+    HANDLE Copy;
+
+    Copy = DuplicatePrimaryToken(Token);
+    if (!Copy) return;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); Index++)
+    {
+        for (Length = 0; Length <= sizeof(Space); Length++)
+        {
+            if (Length == Cases[Index].Size) continue;
+            Status = NtSetInformationToken(Copy, Cases[Index].Class, Space, Length);
+            ok(Status == STATUS_INFO_LENGTH_MISMATCH, "class %lu with %lu bytes returned 0x%lx\n", Cases[Index].Class, Length, Status);
+        }
+
+        Status = NtSetInformationToken(Copy, Cases[Index].Class, NULL, sizeof(Space));
+        ok(Status == STATUS_INFO_LENGTH_MISMATCH, "class %lu without a buffer returned 0x%lx\n", Cases[Index].Class, Status);
+        Status = NtSetInformationToken(Copy, Cases[Index].Class, (PUCHAR)Space + 1, sizeof(Space) - 1);
+        ok(Status == STATUS_DATATYPE_MISALIGNMENT, "class %lu, unaligned and too long, returned 0x%lx\n", Cases[Index].Class, Status);
+        Status = NtSetInformationToken(NULL, Cases[Index].Class, Space, sizeof(Space));
+        ok(Status == STATUS_INVALID_HANDLE, "class %lu, no token and too long, returned 0x%lx\n", Cases[Index].Class, Status);
+    }
+
+    for (Length = 0; Length < sizeof(Linked); Length++)
+    {
+        Status = NtSetInformationToken(Copy, TokenLinkedToken, Space, Length);
+        ok(Status == STATUS_INFO_LENGTH_MISMATCH, "TokenLinkedToken with %lu bytes returned 0x%lx\n", Length, Status);
+    }
+
+    Linked.LinkedToken = Token;
+    Status = NtSetInformationToken(Copy, TokenLinkedToken, &Linked, sizeof(Linked));
+    ok_ntstatus(Status, STATUS_PRIVILEGE_NOT_HELD);
+
     CloseHandle(Copy);
 }
 
@@ -632,20 +715,23 @@ START_TEST(NtSetInformationToken)
     NTSTATUS Status;
     ULONG DummyReturnLength = 0;
     HANDLE Token;
+    BOOL Wow64 = FALSE;
+
+    IsWow64Process(GetCurrentProcess(), &Wow64);
 
     /* Everything else is NULL */
     Status = NtSetInformationToken(NULL,
                                    TokenOwner,
                                    NULL,
                                    0);
-    ok_ntstatus(Status, STATUS_INVALID_HANDLE);
+    ok_ntstatus(Status, Wow64 ? STATUS_INFO_LENGTH_MISMATCH : STATUS_INVALID_HANDLE);
 
     /* We don't give a token */
     Status = NtSetInformationToken(NULL,
                                    TokenOwner,
                                    NULL,
                                    DummyReturnLength);
-    ok_ntstatus(Status, STATUS_INVALID_HANDLE);
+    ok_ntstatus(Status, Wow64 ? STATUS_INFO_LENGTH_MISMATCH : STATUS_INVALID_HANDLE);
 
     Token = OpenCurrentToken();
 
@@ -665,6 +751,7 @@ START_TEST(NtSetInformationToken)
     SetTokenOwnerAndPrimaryGroupTests(Token);
     SetTokenIntegrityLevelTests(Token);
     SetTokenPrivilegedClassTraces(Token);
+    SetTokenLengthTests(Token);
 
     CloseHandle(Token);
 }

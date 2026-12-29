@@ -2,10 +2,13 @@
 list(APPEND SOURCE
     AddressCommand.c
     Autostart.c
+    DesktopShellWindow.c
     ExplorerPin.c
     DockRunningDots.c
     ExplorerStrings.c
     FilesChrome.c
+    FilesDarkFrame.c
+    FilesNavCutRow.c
     FilesNavLane.c
     FilesQuickAccess.c
     FilesRows.c
@@ -20,10 +23,12 @@ list(APPEND SOURCE
     RoundShapes.c
     RunOnce.c
     SecondaryClockPanel.c
+    SecondaryTaskbarFullScreen.c
     SecondaryTaskbars.c
     ShowDesktopHotkey.c
     StartButton.c
     StartSearchCommand.c
+    TaskbarAddTab.c
     TaskPreview.c
     TaskIconScale.c
     TaskIconWait.c
@@ -33,6 +38,7 @@ list(APPEND SOURCE
     TrayChevron.c
     TrayNotify.c
     TrayPanelFullScreen.c
+    UninstallLink.c
     VolumeOsd.c
     ZoomedWorkArea.c
     testlist.c)
@@ -40,7 +46,7 @@ list(APPEND SOURCE
 add_executable(explorer_apitest ${SOURCE})
 target_link_libraries(explorer_apitest wine uuid)
 set_module_type(explorer_apitest win32cui)
-add_importlibs(explorer_apitest setupapi advapi32 cfgmgr32 ole32 oleaut32 shlwapi shell32 uxtheme user32 gdi32 msvcrt kernel32 ntdll)
+add_importlibs(explorer_apitest dwmapi setupapi advapi32 cfgmgr32 ole32 oleaut32 shlwapi shell32 uxtheme user32 gdi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET explorer_apitest)
 
 add_executable(explorer_apitest_window explorer_apitest_window.c)

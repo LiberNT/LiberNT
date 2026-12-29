@@ -21,8 +21,7 @@ LANGID PsInstallUILanguageId = LANG_ENGLISH;
 #define EXP_LOCALE_TAG 'colL'
 
 /* Where a user's own choice of locale and language is kept */
-#define EXP_LOCALE_USER_KEY \
-    L"\\Registry\\User\\.Default\\Control Panel\\International"
+#define EXP_LOCALE_USER_KEY L"Control Panel\\International"
 
 #define EXP_LOCALE_USER_VALUE L"Locale"
 #define EXP_LOCALE_USER_UI_VALUE L"MultiUILanguageId"
@@ -66,18 +65,40 @@ ExpOpenLocaleKey(
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING KeyName;
+    HANDLE UserKey = NULL;
+    NTSTATUS Status;
+
+    /* Winlogon impersonates the user. Never redirect a missing user hive
+     * to .Default, which is also the template for future profiles. */
+    if (Path[0] != L'\\')
+    {
+        Status = RtlFormatCurrentUserKeyPath(&KeyName);
+        if (!NT_SUCCESS(Status))
+            return Status;
+
+        InitializeObjectAttributes(&ObjectAttributes,
+                                   &KeyName,
+                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                                   NULL,
+                                   NULL);
+        Status = ZwOpenKey(&UserKey, KEY_READ, &ObjectAttributes);
+        RtlFreeUnicodeString(&KeyName);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
 
     RtlInitUnicodeString(&KeyName, Path);
-
     InitializeObjectAttributes(&ObjectAttributes,
                                &KeyName,
                                OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-                               NULL,
+                               UserKey,
                                NULL);
 
-    return ZwOpenKey(Key,
-                     Write ? (KEY_READ | KEY_WRITE) : KEY_READ,
-                     &ObjectAttributes);
+    Status = ZwOpenKey(Key, Write ? (KEY_READ | KEY_WRITE) : KEY_READ, &ObjectAttributes);
+    if (UserKey)
+        ZwClose(UserKey);
+
+    return Status;
 }
 
 static
@@ -240,8 +261,6 @@ ExpSetCurrentUserUILanguage(
 
     UNREFERENCED_PARAMETER(MuiName);
 
-    PsDefaultUILanguageId = LanguageId;
-
     return ExpWriteLocaleValue(EXP_LOCALE_USER_KEY,
                                EXP_LOCALE_USER_UI_VALUE,
                                LanguageId,
@@ -314,8 +333,6 @@ NtSetDefaultLocale(
 
     if (UserProfile)
     {
-        PsDefaultThreadLocaleId = DefaultLocaleId;
-
         return ExpWriteLocaleValue(EXP_LOCALE_USER_KEY,
                                    EXP_LOCALE_USER_VALUE,
                                    DefaultLocaleId,
