@@ -1947,6 +1947,9 @@ USBH_SyncClearPortStatus(IN PUSBHUB_FDO_EXTENSION HubExtension,
            Port,
            RequestValue);
 
+    if (RequestValue == USBHUB_FEATURE_C_PORT_CONNECTION)
+        USBH_NoteConnectChange(HubExtension, Port);
+
     RequestType.B = 0;
     RequestType.Recipient = BMREQUEST_TO_OTHER;
     RequestType.Type = BMREQUEST_CLASS;

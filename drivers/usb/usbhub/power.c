@@ -548,6 +548,8 @@ USBH_PowerOnPorts(
             return STATUS_CANCELLED;
 
         Status = USBH_SyncGetPortStatus(HubExtension, Port, &PortStatus, sizeof(PortStatus));
+        if (NT_SUCCESS(Status) && USBH_PortChangeHasConnect(&PortStatus))
+            USBH_NoteConnectChange(HubExtension, Port);
         if (NT_SUCCESS(Status) && !USBH_PortHasPower(HubExtension, &PortStatus) &&
             !PortStatus.PortStatus.Usb20PortStatus.OverCurrent && PortData->RestoreAttempts < USBH_RESTORE_ATTEMPTS)
         {
@@ -641,8 +643,13 @@ USBH_RestorePort(
 
     PortExtension = PortData->DeviceObject->DeviceExtension;
     ASSERT(PortExtension->PortNumber == Port);
-    if (!PortExtension->DeviceHandle || USBH_PortStatusIsResetComplete(&PortStatus))
+
+    /* A SuperSpeed port enables itself for a device that attaches, which then has lost its state (xHCI 4.3) */
+    if (!PortExtension->DeviceHandle ||
+        (USBH_PortStatusIsResetComplete(&PortStatus) && !USBH_PortChangeHasConnect(&PortStatus) && !PortExtension->ConnectChanged))
+    {
         return STATUS_SUCCESS;
+    }
 
     if (!USBH_PortStatusIsConnected(&PortStatus) && !USBH_WaitForPortReattach(HubExtension, PortExtension))
     {
@@ -884,6 +891,25 @@ USBH_BlockPortRestore(
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     KeWaitForSingleObject(&HubExtension->RestoreSemaphore, Executive, KernelMode, FALSE, NULL);
     KeReleaseSemaphore(&HubExtension->RestoreSemaphore, LOW_REALTIME_PRIORITY, 1, FALSE);
+}
+
+static
+VOID
+USBH_ForgetConnectChanges(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension)
+{
+    PDEVICE_OBJECT PortDevice;
+    USHORT Port;
+
+    if (!HubExtension->PortData || !HubExtension->HubDescriptor)
+        return;
+
+    for (Port = 0; Port < HubExtension->HubDescriptor->bNumberOfPorts; Port++)
+    {
+        PortDevice = HubExtension->PortData[Port].DeviceObject;
+        if (PortDevice)
+            ((PUSBHUB_PORT_PDO_EXTENSION)PortDevice->DeviceExtension)->ConnectChanged = FALSE;
+    }
 }
 
 /* The hub has started, which is the only way back from a stop; nothing leads back from a removal */
@@ -1225,6 +1251,7 @@ USBH_FdoPower(IN PUSBHUB_FDO_EXTENSION HubExtension,
                 if (PowerState.SystemState != PowerSystemWorking)
                 {
                     USBH_BlockPortRestore(HubExtension, USBH_RESTORE_SLEEPING);
+                    USBH_ForgetConnectChanges(HubExtension);
                     USBH_GetRootHubExtension(HubExtension)->SystemPowerState.SystemState =
                                                             PowerState.SystemState;
                 }

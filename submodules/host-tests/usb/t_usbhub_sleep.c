@@ -1278,6 +1278,43 @@ int main(void)
     for (Index = 0; Index < PORTS - 1; Index++)
         CheckRestored(Index, 0);
 
+    /* A port of a SuperSpeed hub enables itself for a device that lost its state; only the change bit tells */
+    for (Lost = 0; Lost < 4; Lost++)
+    {
+        Start(Lost == 0 ? "ports that enable themselves" : Lost == 3 ? "ports that enable themselves later" : Lost == 1 ? "the hub takes the change first" :
+                          "the hub takes the change last");
+        SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+        for (Index = 0; Index < PORTS - 1; Index++)
+            Port[Index].Reconnected = !(Port[Index].IsLate = Lost == 3);
+        HoldWorker = Lost == 1;
+        SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        HoldWorker = FALSE;
+        for (Index = 0; (Lost == 1 || Lost == 2) && Index < PORTS - 1; Index++)
+        {
+            USB_PORT_STATUS_AND_CHANGE Status;
+
+            Removing = TRUE;
+            if (Lost == 2)
+                Port[Index].Reconnected = TRUE;
+            HOST_CHECK(USBH_SyncGetPortStatus(&Hub, (USHORT)(Index + 1), &Status, sizeof(Status)) == STATUS_SUCCESS);
+            HOST_CHECK(USBH_PortChangeHasConnect(&Status));
+            USBH_ProcessPortStateChange(&Hub, (USHORT)(Index + 1), &Status);
+            Removing = FALSE;
+        }
+        if (Lost == 1)
+            HostRunWorkItems();
+        for (Index = 0; Index < PORTS - 1; Index++)
+        {
+            CheckRestored(Index, 1);
+            HOST_CHECK_MSG(PortData[Index].ConnectionStatus == DeviceConnected && IsListEmpty(&Hub.PdoList),
+                           "%s: port %u has its device twice", Case, Index + 1);
+        }
+        SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+        SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        for (Index = 0; Index < PORTS - 1; Index++)
+            CheckRestored(Index, 1);
+    }
+
     Start("device unplugged");
     SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
     LosePorts(FALSE);

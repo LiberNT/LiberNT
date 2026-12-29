@@ -304,6 +304,7 @@ typedef struct _USBHUB_PORT_PDO_EXTENSION {
   USHORT PortNumber;
   USHORT SN_DescriptorLength;
   BOOL IgnoringHwSerial;
+  BOOLEAN ConnectChanged; /* The device attached again since the last sleep, and the change bit is cleared already */
   LPWSTR SerialNumber; // serial number string
   LIST_ENTRY SerialNumberLink;
   USHORT SelectedLanguageId;
@@ -922,6 +923,18 @@ USBH_BlockPortRestore(
 VOID
 USBH_AllowPortRestore(
     _Inout_ PUSBHUB_FDO_EXTENSION HubExtension);
+
+FORCEINLINE
+VOID
+USBH_NoteConnectChange(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ USHORT Port)
+{
+    PDEVICE_OBJECT PortDevice = HubExtension->PortData[Port - 1].DeviceObject;
+
+    if (PortDevice)
+        ((PUSBHUB_PORT_PDO_EXTENSION)PortDevice->DeviceExtension)->ConnectChanged = TRUE;
+}
 
 FORCEINLINE
 BOOLEAN
