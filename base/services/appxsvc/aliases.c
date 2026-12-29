@@ -16,7 +16,7 @@
 /* The layout was read from the files that build 26100 creates */
 #define ALIAS_REPARSE_TAG 0x8000001B
 #define ALIAS_VERSION 3
-/* Far more than a package needs; the service holds its lock while it walks what the user can add to */
+/* Far more than a package needs; the user can add to what the service walks */
 #define MAX_ENTRIES 4096
 
 typedef struct _ALIAS_DATA
@@ -42,7 +42,7 @@ typedef struct _ALIAS_WORK
     ALIAS_DATA New;
 } ALIAS_WORK, *PALIAS_WORK;
 
-/* A file that the user holds an oplock on is given up, so that nobody can keep the service waiting */
+/* A file that the user holds an oplock on is given up instead of waiting for it. The folders above it can still be slow. */
 static
 LONG
 OpenItem(

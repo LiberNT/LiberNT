@@ -443,7 +443,8 @@ AppxLaunch(
     return hr;
 }
 
-/* The caller gains no rights by this: it can already copy the token of any program of the package that runs for the user */
+/* The caller gains no rights by this: AppxLaunch starts the application for it, whose token it can copy */
+/* FIXME: the package can be updated or removed before the caller has started the program */
 /* TODO: Windows 11 takes the program of any application of the package, not only of the one that is named */
 HRESULT
 AppxOpenApplicationToken(

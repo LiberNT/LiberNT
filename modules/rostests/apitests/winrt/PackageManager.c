@@ -2857,6 +2857,214 @@ Done:
         IPackageManager_Release(Manager);
 }
 
+#ifndef FSCTL_REQUEST_OPLOCK
+#define FSCTL_REQUEST_OPLOCK CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 144, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define OPLOCK_LEVEL_CACHE_READ 1
+#define OPLOCK_LEVEL_CACHE_HANDLE 2
+#define REQUEST_OPLOCK_INPUT_FLAG_REQUEST 1
+#define REQUEST_OPLOCK_CURRENT_VERSION 1
+
+typedef struct _REQUEST_OPLOCK_INPUT_BUFFER
+{
+    WORD StructureVersion;
+    WORD StructureLength;
+    DWORD RequestedOplockLevel;
+    DWORD Flags;
+} REQUEST_OPLOCK_INPUT_BUFFER;
+
+typedef struct _REQUEST_OPLOCK_OUTPUT_BUFFER
+{
+    WORD StructureVersion;
+    WORD StructureLength;
+    DWORD OriginalOplockLevel;
+    DWORD NewOplockLevel;
+    DWORD Flags;
+    ACCESS_MASK AccessMode;
+    WORD ShareMode;
+} REQUEST_OPLOCK_OUTPUT_BUFFER;
+#endif
+
+static DWORD WINAPI
+RemoveInThread(
+    _In_ void *Context)
+{
+    IPackageManager *Manager = Context;
+    HRESULT hr, Detail;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_V1, "remove a package with a held file"), S_OK, S_OK);
+    CoUninitialize();
+    return 0;
+}
+
+static void
+DeleteFolder(
+    _In_ const WCHAR *Folder)
+{
+    WIN32_FIND_DATAW Data;
+    WCHAR Path[MAX_PATH];
+    HANDLE Find;
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\*", Folder);
+    Find = FindFirstFileW(Path, &Data);
+    if (Find != INVALID_HANDLE_VALUE)
+    {
+        do
+        {
+            swprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", Folder, Data.cFileName);
+            if (!wcscmp(Data.cFileName, L".") || !wcscmp(Data.cFileName, L".."))
+                continue;
+            if (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                DeleteFolder(Path);
+            else
+                DeleteFileW(Path);
+        } while (FindNextFileW(Find, &Data));
+        FindClose(Find);
+    }
+    RemoveDirectoryW(Folder);
+}
+
+/* An update that cannot write a command name must not cost the user the data folder */
+static void
+TestLostData(
+    _In_ IInspectable *Instance)
+{
+    WCHAR Common[MAX_PATH], Alias[MAX_PATH], Path[MAX_PATH];
+    IPackageManager *Manager = NULL;
+    HRESULT hr, Detail;
+
+    IInspectable_QueryInterface(Instance, &IID_IPackageManager, (void **)&Manager);
+    if (!Manager || !MakeLooseRoot())
+        goto Done;
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%", Common, ARRAYSIZE(Common));
+    CHECK_DEPLOYMENT(REGISTER(L"alias", "package that loses its data folder"), S_OK, S_OK);
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\Packages\\" LOOSE_FAMILY, Common);
+    DeleteFolder(Path);
+    ok(!DataFolderExists(), "The data folder is still there\n");
+
+    swprintf(Alias, ARRAYSIZE(Alias), L"%ls\\Microsoft\\WindowsApps\\" LOOSE_FAMILY L"\\lntalias1.exe", Common);
+    ok(DeleteFileW(Alias), "Deleting %ls failed, error %lu\n", Alias, GetLastError());
+    ok(CreateDirectoryW(Alias, NULL), "Creating the folder %ls failed, error %lu\n", Alias, GetLastError());
+    hr = REGISTER(L"alias2", "update without its command name");
+    if (SUCCEEDED(hr))
+        skip("The update replaced the folder, as on Windows 11\n");
+    ok(DataFolderExists(), "The update left no data folder\n");
+    RemoveDirectoryW(Alias);
+
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_V2, "remove the update"), S_OK, S_OK);
+    ok(!DataFolderExists(), "The data folder stayed\n");
+    /* The removal finds the command names through the folder of the package, where this one was missing */
+    swprintf(Alias, ARRAYSIZE(Alias), L"%ls\\Microsoft\\WindowsApps\\lntalias1.exe", Common);
+    ok(DeleteFileW(Alias) || GetLastError() == ERROR_FILE_NOT_FOUND, "Deleting %ls failed, error %lu\n", Alias, GetLastError());
+    RemoveLooseRoot();
+
+Done:
+    if (Manager)
+        IPackageManager_Release(Manager);
+}
+
+/* Another process, since calls to the service from one process can take turns */
+static HANDLE
+StartMeanwhile(VOID)
+{
+    WCHAR Path[MAX_PATH], CommandLine[3 * MAX_PATH];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    BOOL Ret;
+
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    swprintf(CommandLine, ARRAYSIZE(CommandLine), L"\"%ls\" PackageManager meanwhile \"%ls\"", Path, LooseRoot);
+    Ret = CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process);
+    ok(Ret, "Starting the child failed, error %lu\n", GetLastError());
+    if (!Ret)
+        return NULL;
+    CloseHandle(Process.hThread);
+    return Process.hProcess;
+}
+
+static void
+RunMeanwhile(
+    _In_ const char *Root)
+{
+    WCHAR Alias[MAX_PATH];
+
+    MultiByteToWideChar(CP_ACP, 0, Root, -1, LooseRoot, ARRAYSIZE(LooseRoot));
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Microsoft\\WindowsApps\\" ALIAS_OTHER_FAMILY L"\\lntalias1.exe", Alias, ARRAYSIZE(Alias));
+    CheckAliasRuns_(__LINE__, NULL, NULL, CountPrivileges(NULL), Alias, L"meanwhile", L"",
+                    ALIAS_OTHER L"_1.0.0.0_neutral__3m4fkjhr2ab88", L"aliasother", ALIAS_OTHER_FAMILY, 0);
+}
+
+/* The removal waits for a file while its user does not answer the break of an oplock. Other packages still start. */
+static void
+TestHeldFile(
+    _In_ IInspectable *Instance)
+{
+    static const WCHAR *const Copies[] = { L"alias\\opening.exe", L"aliasother\\opening.exe" };
+    REQUEST_OPLOCK_INPUT_BUFFER Input = { REQUEST_OPLOCK_CURRENT_VERSION, sizeof(Input),
+                                          OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_HANDLE, REQUEST_OPLOCK_INPUT_FLAG_REQUEST };
+    WCHAR Common[MAX_PATH], Data[MAX_PATH], Text[MAX_PATH], Program[MAX_PATH];
+    REQUEST_OPLOCK_OUTPUT_BUFFER Output;
+    IPackageManager *Manager = NULL;
+    OVERLAPPED Broken = { 0 };
+    HRESULT hr, Detail;
+    HANDLE File, Thread, Child;
+    DWORD Size;
+    UINT Index;
+    BOOL Ret;
+
+    IInspectable_QueryInterface(Instance, &IID_IPackageManager, (void **)&Manager);
+    if (!Manager || !MakeLooseRoot())
+        goto Done;
+    GetModuleFileNameW(NULL, Text, ARRAYSIZE(Text));
+    for (Index = 0; Index < ARRAYSIZE(Copies); Index++)
+    {
+        swprintf(Program, ARRAYSIZE(Program), L"%ls\\%ls", LooseRoot, Copies[Index]);
+        ok(CopyFileW(Text, Program, TRUE), "Copying %ls failed, error %lu\n", Program, GetLastError());
+    }
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%", Common, ARRAYSIZE(Common));
+    swprintf(Data, ARRAYSIZE(Data), L"%ls\\Packages\\" LOOSE_FAMILY L"\\LocalState\\held.txt", Common);
+    CHECK_DEPLOYMENT(REGISTER(L"alias", "package with a file to hold"), S_OK, S_OK);
+    CHECK_DEPLOYMENT(REGISTER(L"aliasother", "package to start meanwhile"), S_OK, S_OK);
+
+    Broken.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    File = CreateFileW(Data, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, CREATE_NEW,
+                       FILE_FLAG_OVERLAPPED, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Creating %ls failed, error %lu\n", Data, GetLastError());
+    Ret = DeviceIoControl(File, FSCTL_REQUEST_OPLOCK, &Input, sizeof(Input), &Output, sizeof(Output), &Size, &Broken);
+    ok(!Ret && GetLastError() == ERROR_IO_PENDING, "The oplock returned %d, error %lu\n", Ret, GetLastError());
+
+    Thread = CreateThread(NULL, 0, RemoveInThread, Manager, 0, NULL);
+    ok(WaitForSingleObject(Broken.hEvent, 60000) == WAIT_OBJECT_0, "The removal did not reach the file\n");
+    Child = StartMeanwhile();
+    ok(WaitForSingleObject(Child, 90000) == WAIT_OBJECT_0, "Another package did not start during the removal\n");
+    ok(WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT, "The removal did not wait for the file\n");
+    CloseHandle(File);
+    Size = WaitForSingleObject(Thread, 60000);
+    ok(Size == WAIT_OBJECT_0, "The removal did not end\n");
+    /* The thread still uses the manager */
+    if (Size != WAIT_OBJECT_0)
+        return;
+    winetest_wait_child_process(Child);
+    CloseHandle(Child);
+    CloseHandle(Thread);
+    CloseHandle(Broken.hEvent);
+
+    ok(!DataFolderExists(), "The data folder stayed\n");
+    CHECK_DEPLOYMENT(REMOVE(ALIAS_OTHER L"_1.0.0.0_neutral__3m4fkjhr2ab88", "remove the package started meanwhile"), S_OK, S_OK);
+    for (Index = 0; Index < ARRAYSIZE(Copies); Index++)
+    {
+        swprintf(Program, ARRAYSIZE(Program), L"%ls\\%ls", LooseRoot, Copies[Index]);
+        DeleteFileW(Program);
+    }
+    swprintf(Text, ARRAYSIZE(Text), L"%ls\\aliased.txt", LooseRoot);
+    DeleteFileW(Text);
+    RemoveLooseRoot();
+
+Done:
+    if (Manager)
+        IPackageManager_Release(Manager);
+}
+
 static void
 TestAssociations(
     _In_ IInspectable *Instance)
@@ -3170,6 +3378,11 @@ START_TEST(PackageManager)
         ReportChild(Arguments[3], Count > 4 ? atoi(Arguments[4]) : 0);
     if (Count > 3 && !strcmp(Arguments[2], "aliased"))
         ReportAliased(Arguments[3], Count > 4 ? Arguments[4] : NULL);
+    if (Count > 3 && !strcmp(Arguments[2], "meanwhile"))
+    {
+        RunMeanwhile(Arguments[3]);
+        return;
+    }
     if (Count > 2 && !strcmp(Arguments[2], "activate"))
         ActivateOnly();
     if (Count > 3 && !strcmp(Arguments[2], "waiting"))
@@ -3249,6 +3462,8 @@ START_TEST(PackageManager)
         TestAssociations(Instance);
         TestAliases(Instance);
         TestAliasLaunch(Instance);
+        TestHeldFile(Instance);
+        TestLostData(Instance);
         if (!StandardUser && IsAdministrator())
             TestTwoAccounts(Instance);
 

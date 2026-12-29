@@ -34,6 +34,15 @@ HRESULT WINAPI IsDeveloperModeEnabled(_Out_ BOOL *Enabled);
 /* The publisher attribute that marks an unsigned package, from "Create an unsigned MSIX package" on Microsoft Learn */
 #define UNSIGNED_PUBLISHER L"OID.2.25.311729368913984317654407730594956997722=1"
 
+/* What the user can make slow, so that it is done while the lock is not held */
+typedef enum _DEPLOYMENT_NEED
+{
+    NeedFiles,
+    NeedClosed,
+    NeedData,
+    NeedFolderName
+} DEPLOYMENT_NEED;
+
 typedef struct _DEPLOYMENT
 {
     HANDLE Token;
@@ -48,22 +57,41 @@ typedef struct _DEPLOYMENT
     PAPPX_SOURCE Source;
     APPX_SOURCE_INFO Info;
     PWSTR StagedFolder;
+    DEPLOYMENT_NEED Need;
+    /* The folder that the same unpacked package is registered from, and whether it is this one */
+    WCHAR OldFolder[APPX_PATH_SIZE];
+    BOOL FolderCompared;
+    BOOL SameFolder;
+    /* The applications of this package are to be closed */
+    WCHAR OldName[APPX_INDEX_NAME_SIZE];
+    ULONG Closings;
+    /* The user has an older package, which keeps its data when it cannot be updated */
+    BOOL Update;
+    BOOL DataReady;
+    BOOL DataCreated;
+    BOOL Registered;
+    BOOL Added;
 } DEPLOYMENT, *PDEPLOYMENT;
 
+/*
+ * Holds up all users, so what a user can make wait is done without it: they can leave a break of their oplock unanswered.
+ * FIXME: a folder of a package is renamed with it, which another file system may keep waiting for the files in it
+ */
 SRWLOCK AppxDeploymentLock = SRWLOCK_INIT;
 
-/* The users for whom a package file is being read, one file for each */
-typedef struct _READER
+/* The users who have a deployment running, one for each */
+typedef struct _DEPLOYING_USER
 {
     LIST_ENTRY Entry;
     PCWSTR Sid;
-} READER, *PREADER;
+} DEPLOYING_USER, *PDEPLOYING_USER;
 
-static SRWLOCK ReadersLock = SRWLOCK_INIT;
-static CONDITION_VARIABLE ReadersChanged = CONDITION_VARIABLE_INIT;
-static LIST_ENTRY Readers = { &Readers, &Readers };
+static SRWLOCK DeployingLock = SRWLOCK_INIT;
+static CONDITION_VARIABLE DeployingChanged = CONDITION_VARIABLE_INIT;
+static LIST_ENTRY DeployingUsers = { &DeployingUsers, &DeployingUsers };
 
 #define END_TIMEOUT 5000
+#define END_TRIES 3
 
 static
 HRESULT
@@ -748,11 +776,11 @@ FindFiles(
     return FAIL_SAME(ERROR_PACKAGE_ALREADY_EXISTS, L"The package %s is already installed with other contents.", Deployment->FullName);
 }
 
-/* An installed package can be registered over once none of its applications runs */
+/* An installed package can be registered over once none of its applications runs. Returns S_FALSE when they are to be closed first. */
 static
 HRESULT
 ReleasePackage(
-    _In_ const DEPLOYMENT *Deployment,
+    _Inout_ PDEPLOYMENT Deployment,
     _In_ PCWSTR Installed,
     _In_ DWORD Options,
     _Out_ HRESULT *Detail,
@@ -761,19 +789,19 @@ ReleasePackage(
     HANDLE Running;
     LONG Error;
 
-    if (Options & (OPTION_FORCE_SHUTDOWN | OPTION_FORCE_TARGET_SHUTDOWN))
-        Error = EndRunning(Deployment->Sid, Installed);
-    else
+    Error = FindRunning(Deployment->Sid, Installed, FALSE, &Running);
+    if (Error == ERROR_SUCCESS && Running)
     {
-        Error = FindRunning(Deployment->Sid, Installed, FALSE, &Running);
-        if (Error == ERROR_SUCCESS && Running)
+        CloseHandle(Running);
+        if ((Options & (OPTION_FORCE_SHUTDOWN | OPTION_FORCE_TARGET_SHUTDOWN)) && Deployment->Closings < END_TRIES)
         {
-            CloseHandle(Running);
-            Error = ERROR_PACKAGES_IN_USE;
+            StringCchCopyW(Deployment->OldName, ARRAYSIZE(Deployment->OldName), Installed);
+            Deployment->Closings++;
+            Deployment->Need = NeedClosed;
+            return S_FALSE;
         }
-    }
-    if (Error == ERROR_PACKAGES_IN_USE)
         return FAIL_SAME(ERROR_PACKAGES_IN_USE, L"The applications of the package %s need to be closed first.", Installed);
+    }
     if (Error != ERROR_SUCCESS)
     {
         return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
@@ -792,23 +820,32 @@ RegisterExtensions(
     LONG Error = AppxExtensionsRegister(Deployment->Token, Deployment->FullName, Deployment->Folder, &Deployment->Manifest);
 
     if (Error == ERROR_SUCCESS)
-    {
-        Error = AppxAliasesRegister(Deployment->Token, Deployment->Sid, Deployment->FullName, Deployment->Folder,
-                                    &Deployment->Manifest);
-        if (Error == ERROR_SUCCESS)
-            return S_OK;
-        return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
-                    L"The command names of the package %s could not be registered (error %ld).", Deployment->FullName, Error);
-    }
+        return S_OK;
     return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
                 L"The file types and protocols of the package %s could not be registered (error %ld).", Deployment->FullName, Error);
 }
 
-/* Returns S_FALSE, having changed nothing, when the files of a signed package have to be extracted first */
+static
+HRESULT
+RegisterAliases(
+    _In_ const DEPLOYMENT *Deployment,
+    _Out_ HRESULT *Detail,
+    _Inout_ PWSTR *Text)
+{
+    LONG Error = AppxAliasesRegister(Deployment->Token, Deployment->Sid, Deployment->FullName, Deployment->Folder,
+                                     &Deployment->Manifest);
+
+    if (Error == ERROR_SUCCESS)
+        return S_OK;
+    return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
+                L"The command names of the package %s could not be registered (error %ld).", Deployment->FullName, Error);
+}
+
+/* Returns S_FALSE, having registered nothing, when Need has to be done first */
 static
 HRESULT
 RegisterLocked(
-    _In_ const DEPLOYMENT *Deployment,
+    _Inout_ PDEPLOYMENT Deployment,
     _In_ DWORD Options,
     _Out_ HRESULT *Detail,
     _Inout_ PWSTR *Text)
@@ -818,7 +855,7 @@ RegisterLocked(
     ULARGE_INTEGER Time;
     FILETIME Now;
     PWSTR Path;
-    BOOL Found = FALSE, Created;
+    BOOL Found = FALSE;
     HRESULT hr;
     LONG Error;
 
@@ -856,27 +893,39 @@ RegisterLocked(
         if (FAILED(hr))
             return hr;
         if (!Found && !Deployment->StagedFolder)
+        {
+            Deployment->Need = NeedFiles;
             return S_FALSE;
+        }
         if (CompareStringOrdinal(Installed, -1, Deployment->FullName, -1, TRUE) == CSTR_EQUAL)
+        {
+            Deployment->Registered = TRUE;
             return RegisterExtensions(Deployment, Detail, Text);
+        }
         Entry.BlockMapHash = Deployment->Info.BlockMapHash;
         Entry.StagedFolder = Deployment->StagedFolder;
     }
     else if (CompareStringOrdinal(Installed, -1, Deployment->FullName, -1, TRUE) == CSTR_EQUAL)
     {
-        Error = AppxIndexReadString(Installed, APPX_VALUE_PATH, &Path);
-        if (Error != ERROR_SUCCESS)
+        if (!Deployment->FolderCompared)
         {
-            return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
-                        L"The package index could not be read (error %ld).", Error);
+            Error = AppxIndexReadString(Installed, APPX_VALUE_PATH, &Path);
+            if (Error == ERROR_SUCCESS)
+            {
+                hr = StringCchCopyW(Deployment->OldFolder, ARRAYSIZE(Deployment->OldFolder), Path);
+                AppxIndexFree(Path);
+                if (FAILED(hr))
+                    Error = ERROR_FILENAME_EXCED_RANGE;
+            }
+            if (Error != ERROR_SUCCESS)
+            {
+                return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
+                            L"The package index could not be read (error %ld).", Error);
+            }
+            Deployment->Need = NeedFolderName;
+            return S_FALSE;
         }
-        hr = NamesRealFolder(Deployment->Token, Path, Deployment->RealFolder, &Found);
-        AppxIndexFree(Path);
-        if (FAILED(hr))
-        {
-            return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, hr, L"The folder of the package %s could not be checked (0x%08lX).",
-                        Installed, hr);
-        }
+        Found = Deployment->SameFolder;
         if (Found && !AppxIndexSameManifest(Installed, Deployment->Hash))
         {
             return FAIL_SAME(ERROR_PACKAGE_ALREADY_EXISTS,
@@ -884,48 +933,89 @@ RegisterLocked(
                              Installed);
         }
         hr = ReleasePackage(Deployment, Installed, Options, Detail, Text);
+        if (hr != S_OK)
+            return hr;
         /* Repeating the registration repairs one that was interrupted */
-        return SUCCEEDED(hr) && Found ? RegisterExtensions(Deployment, Detail, Text) : hr;
+        Deployment->Registered = Found;
+        return Deployment->Registered ? RegisterExtensions(Deployment, Detail, Text) : hr;
     }
 
+    Deployment->Update = Installed[0] != UNICODE_NULL;
+    if (!Deployment->DataReady)
+    {
+        Deployment->Need = NeedData;
+        return S_FALSE;
+    }
     if (Installed[0])
     {
         hr = ReleasePackage(Deployment, Installed, Options, Detail, Text);
-        if (FAILED(hr))
+        if (hr != S_OK)
             return hr;
     }
 
-    hr = ChangeDataFolder(Deployment->Token, Deployment->Family, TRUE, &Created);
-    if (SUCCEEDED(hr))
+    CopyMemory(Entry.ManifestHash, Deployment->Hash, sizeof(Entry.ManifestHash));
+    GetSystemTimeAsFileTime(&Now);
+    Time.LowPart = Now.dwLowDateTime;
+    Time.HighPart = Now.dwHighDateTime;
+    Error = AppxIndexUpdate(Deployment->Sid, &Entry, Installed[0] ? Installed : NULL, Time.QuadPart);
+    if (Error != ERROR_SUCCESS)
     {
-        CopyMemory(Entry.ManifestHash, Deployment->Hash, sizeof(Entry.ManifestHash));
-        GetSystemTimeAsFileTime(&Now);
-        Time.LowPart = Now.dwLowDateTime;
-        Time.HighPart = Now.dwHighDateTime;
-        Error = AppxIndexUpdate(Deployment->Sid, &Entry, Installed[0] ? Installed : NULL, Time.QuadPart);
-        if (Error != ERROR_SUCCESS)
-            hr = HRESULT_FROM_WIN32(Error);
-    }
-    if (FAILED(hr))
-    {
-        if (Created)
-            ChangeDataFolder(Deployment->Token, Deployment->Family, FALSE, NULL);
-        return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, hr, L"The package %s could not be registered (0x%08lX).",
-                    Deployment->FullName, hr);
+        return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
+                    L"The package %s could not be registered (0x%08lX).", Deployment->FullName, HRESULT_FROM_WIN32(Error));
     }
     assert(AppxIndexHasUser(Deployment->Sid, Deployment->FullName));
+    Deployment->Registered = TRUE;
+    Deployment->Added = !Deployment->Update;
+    return RegisterExtensions(Deployment, Detail, Text);
+}
 
-    hr = RegisterExtensions(Deployment, Detail, Text);
-    /* An update stays, since the older version is gone by now */
-    if (FAILED(hr) && !Installed[0])
+/* Takes the lock when none of the applications runs any more */
+static
+LONG
+EndRunningAndLock(
+    _In_ PCWSTR Sid,
+    _In_ PCWSTR FullName)
+{
+    ULONG Tries;
+    HANDLE Running;
+    LONG Error;
+
+    for (Tries = 0; Tries < END_TRIES; Tries++)
     {
-        AppxAliasesRemove(Deployment->Token, Deployment->Sid, Deployment->FullName);
-        AppxExtensionsRemove(Deployment->Token, Deployment->FullName);
-        AppxIndexUnregister(Deployment->Sid, Deployment->FullName);
-        if (Created)
-            ChangeDataFolder(Deployment->Token, Deployment->Family, FALSE, NULL);
+        Error = EndRunning(Sid, FullName);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+        AcquireSRWLockExclusive(&AppxDeploymentLock);
+        /* One may have been started since */
+        Error = FindRunning(Sid, FullName, FALSE, &Running);
+        if (Error == ERROR_SUCCESS && !Running)
+            return ERROR_SUCCESS;
+        ReleaseSRWLockExclusive(&AppxDeploymentLock);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+        CloseHandle(Running);
     }
-    return hr;
+    return ERROR_PACKAGES_IN_USE;
+}
+
+static
+VOID
+UndoRegistration(
+    _In_ const DEPLOYMENT *Deployment)
+{
+    LONG Error;
+
+    AppxAliasesRemove(Deployment->Token, Deployment->Sid, Deployment->FullName);
+    /* An application may have been started as soon as the package was registered */
+    Error = EndRunningAndLock(Deployment->Sid, Deployment->FullName);
+    if (Error != ERROR_SUCCESS)
+    {
+        DbgPrint("AppXSvc: the applications of %S were not closed (error %ld)\n", Deployment->FullName, Error);
+        AcquireSRWLockExclusive(&AppxDeploymentLock);
+    }
+    AppxExtensionsRemove(Deployment->Token, Deployment->FullName);
+    AppxIndexUnregister(Deployment->Sid, Deployment->FullName);
+    ReleaseSRWLockExclusive(&AppxDeploymentLock);
 }
 
 static
@@ -947,38 +1037,90 @@ ExtractPackage(
     return S_OK;
 }
 
-/* A user waits for the end of their other installation, so nobody can fill the disk with many copies at once */
+static
+HRESULT
+Prepare(
+    _Inout_ PDEPLOYMENT Deployment,
+    _Out_ HRESULT *Detail,
+    _Inout_ PWSTR *Text)
+{
+    HRESULT hr;
+    LONG Error;
+
+    switch (Deployment->Need)
+    {
+        case NeedClosed:
+            Error = EndRunning(Deployment->Sid, Deployment->OldName);
+            if (Error == ERROR_SUCCESS)
+                return S_OK;
+            if (Error == ERROR_PACKAGES_IN_USE)
+            {
+                return FAIL_SAME(ERROR_PACKAGES_IN_USE, L"The applications of the package %s need to be closed first.",
+                                 Deployment->OldName);
+            }
+            return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
+                        L"The running applications could not be read (error %ld).", Error);
+
+        case NeedFiles:
+            assert(Deployment->Source && !Deployment->StagedFolder);
+            return ExtractPackage(Deployment, Detail, Text);
+
+        case NeedData:
+            assert(!Deployment->DataReady);
+            hr = ChangeDataFolder(Deployment->Token, Deployment->Family, TRUE, &Deployment->DataCreated);
+            Deployment->DataReady = TRUE;
+            if (SUCCEEDED(hr))
+                return S_OK;
+            return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, hr, L"The package %s could not be registered (0x%08lX).",
+                        Deployment->FullName, hr);
+
+        default:
+            assert(Deployment->Need == NeedFolderName && !Deployment->FolderCompared);
+            hr = NamesRealFolder(Deployment->Token, Deployment->OldFolder, Deployment->RealFolder, &Deployment->SameFolder);
+            Deployment->FolderCompared = TRUE;
+            if (SUCCEEDED(hr))
+                return S_OK;
+            return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, hr, L"The folder of the package %s could not be checked (0x%08lX).",
+                        Deployment->FullName, hr);
+    }
+}
+
+/*
+ * A user waits for the end of their other deployment. Nobody can fill the disk with many copies at once, and what is read
+ * about the packages of the user stays true while the lock is not held.
+ * FIXME: each waiting call takes one of the threads that RPC has for all users
+ */
 static
 VOID
-EnterReader(
-    _Out_ PREADER Reader,
+EnterUser(
+    _Out_ PDEPLOYING_USER User,
     _In_ PCWSTR Sid)
 {
     PLIST_ENTRY Entry;
 
-    Reader->Sid = Sid;
-    AcquireSRWLockExclusive(&ReadersLock);
-    for (Entry = Readers.Flink; Entry != &Readers; Entry = Entry->Flink)
+    User->Sid = Sid;
+    AcquireSRWLockExclusive(&DeployingLock);
+    for (Entry = DeployingUsers.Flink; Entry != &DeployingUsers; Entry = Entry->Flink)
     {
-        if (!wcscmp(CONTAINING_RECORD(Entry, READER, Entry)->Sid, Sid))
+        if (!wcscmp(CONTAINING_RECORD(Entry, DEPLOYING_USER, Entry)->Sid, Sid))
         {
-            SleepConditionVariableSRW(&ReadersChanged, &ReadersLock, INFINITE, 0);
-            Entry = &Readers;
+            SleepConditionVariableSRW(&DeployingChanged, &DeployingLock, INFINITE, 0);
+            Entry = &DeployingUsers;
         }
     }
-    InsertTailList(&Readers, &Reader->Entry);
-    ReleaseSRWLockExclusive(&ReadersLock);
+    InsertTailList(&DeployingUsers, &User->Entry);
+    ReleaseSRWLockExclusive(&DeployingLock);
 }
 
 static
 VOID
-LeaveReader(
-    _In_ PREADER Reader)
+LeaveUser(
+    _In_ PDEPLOYING_USER User)
 {
-    AcquireSRWLockExclusive(&ReadersLock);
-    RemoveEntryList(&Reader->Entry);
-    ReleaseSRWLockExclusive(&ReadersLock);
-    WakeAllConditionVariable(&ReadersChanged);
+    AcquireSRWLockExclusive(&DeployingLock);
+    RemoveEntryList(&User->Entry);
+    ReleaseSRWLockExclusive(&DeployingLock);
+    WakeAllConditionVariable(&DeployingChanged);
 }
 
 static
@@ -992,7 +1134,7 @@ Deploy(
     _Inout_ PWSTR *Text)
 {
     PDEPLOYMENT Deployment;
-    READER Reader = { { NULL } };
+    DEPLOYING_USER User = { { NULL } };
     HRESULT hr;
     LONG Error;
 
@@ -1003,13 +1145,11 @@ Deploy(
     Error = AppxReadCallerSid(Token, Deployment->Sid);
     if (Error != ERROR_SUCCESS)
         hr = FAIL(ERROR_INSTALL_FAILED, HRESULT_FROM_WIN32(Error), L"The calling user could not be read (error %ld).", Error);
-    else if (Signed)
-    {
-        EnterReader(&Reader, Deployment->Sid);
-        hr = LoadSigned(Deployment, Path, Detail, Text);
-    }
     else
-        hr = LoadUnpacked(Deployment, Path, Detail, Text);
+    {
+        EnterUser(&User, Deployment->Sid);
+        hr = Signed ? LoadSigned(Deployment, Path, Detail, Text) : LoadUnpacked(Deployment, Path, Detail, Text);
+    }
     while (SUCCEEDED(hr))
     {
         AcquireSRWLockExclusive(&AppxDeploymentLock);
@@ -1017,15 +1157,20 @@ Deploy(
         ReleaseSRWLockExclusive(&AppxDeploymentLock);
         if (hr != S_FALSE)
             break;
-        /* Applications can start while the files are written */
-        assert(Signed && !Deployment->StagedFolder);
-        hr = ExtractPackage(Deployment, Detail, Text);
+        hr = Prepare(Deployment, Detail, Text);
     }
-    /* Nothing is left there once the package is installed */
+    if (SUCCEEDED(hr) && Deployment->Registered)
+        hr = RegisterAliases(Deployment, Detail, Text);
+    /* An update stays, since the older version is gone by now */
+    if (FAILED(hr) && Deployment->Added)
+        UndoRegistration(Deployment);
+    if (FAILED(hr) && Deployment->DataCreated && !Deployment->Update)
+        ChangeDataFolder(Token, Deployment->Family, FALSE, NULL);
+    /* Nothing is left there once the package is installed. The next deployment of the user waits for this, so copies do not pile up. */
     AppxStageDiscard(Deployment->StagedFolder);
     AppxSourceClose(Deployment->Source);
-    if (Reader.Sid)
-        LeaveReader(&Reader);
+    if (User.Sid)
+        LeaveUser(&User);
     AppxFreeManifest(&Deployment->Manifest);
     HeapFree(GetProcessHeap(), 0, Deployment);
     return hr;
@@ -1069,31 +1214,22 @@ AppxDeployAdd(
     return Deploy(Token, PackagePath, TRUE, Options, Detail, Text);
 }
 
+/* Tells whether the user has no other package of the family, whose data is no longer needed then */
 static
 HRESULT
 RemoveLocked(
     _In_ HANDLE Token,
     _In_ PCWSTR Sid,
     _In_ PCWSTR FullName,
-    _In_ DWORD Options,
+    _In_ PCWSTR Family,
+    _Out_ PBOOL Last,
     _Out_ HRESULT *Detail,
     _Inout_ PWSTR *Text)
 {
-    WCHAR Family[APPX_FAMILY_NAME_SIZE];
     BOOL InUse;
     LONG Error;
 
-    if (!AppxIndexHasUser(Sid, FullName))
-        return FAIL_SAME(ERROR_INSTALL_PACKAGE_NOT_FOUND, L"The package %s is not installed for the current user.", FullName);
-    Error = EndRunning(Sid, FullName);
-    if (Error != ERROR_SUCCESS)
-    {
-        return FAIL(ERROR_INSTALL_DEREGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
-                    L"The applications of the package %s could not be closed (error %ld).", FullName, Error);
-    }
-    Error = AppxAliasesRemove(Token, Sid, FullName);
-    if (Error != ERROR_SUCCESS)
-        DbgPrint("AppXSvc: the command names of %S were not removed completely (error %ld)\n", FullName, Error);
+    *Last = FALSE;
     Error = AppxExtensionsRemove(Token, FullName);
     if (Error != ERROR_SUCCESS)
         DbgPrint("AppXSvc: the file types and protocols of %S were not removed completely (error %ld)\n", FullName, Error);
@@ -1104,13 +1240,7 @@ RemoveLocked(
                     L"The package %s could not be removed (error %ld).", FullName, Error);
     }
 
-    if (!(Options & OPTION_PRESERVE_DATA) && AppxNameFamily(FullName, Family) &&
-        FindFamily(Sid, Family, &InUse) == ERROR_SUCCESS)
-    {
-        /* The package is gone by now, so a file that cannot be deleted stays behind and does not fail the removal */
-        if (!InUse && FAILED(ChangeDataFolder(Token, Family, FALSE, NULL)))
-            DbgPrint("AppXSvc: the data folder of %S was not deleted completely\n", Family);
-    }
+    *Last = FindFamily(Sid, Family, &InUse) == ERROR_SUCCESS && !InUse;
     return S_OK;
 }
 
@@ -1122,13 +1252,16 @@ AppxDeployRemove(
     _Out_ HRESULT *Detail,
     _Outptr_result_maybenull_ PWSTR *Text)
 {
-    WCHAR Sid[APPX_INDEX_NAME_SIZE];
+    WCHAR Sid[APPX_INDEX_NAME_SIZE], Family[APPX_FAMILY_NAME_SIZE];
+    DEPLOYING_USER User;
     HRESULT hr;
     LONG Error;
+    BOOL Installed, Last = FALSE;
 
     *Detail = S_OK;
     *Text = NULL;
-    if (wcslen(FullName) >= APPX_FULL_NAME_SIZE || VerifyPackageFullName(FullName) != ERROR_SUCCESS)
+    if (wcslen(FullName) >= APPX_FULL_NAME_SIZE || VerifyPackageFullName(FullName) != ERROR_SUCCESS ||
+        !AppxNameFamily(FullName, Family))
         return FAIL(ERROR_REMOVE_FAILED, E_INVALIDARG, L"The package name is not valid.");
     /* TODO: RemoveForAllUsers */
     if (Options & ~OPTION_PRESERVE_DATA)
@@ -1140,8 +1273,41 @@ AppxDeployRemove(
     if (Error != ERROR_SUCCESS)
         return FAIL(ERROR_REMOVE_FAILED, HRESULT_FROM_WIN32(Error), L"The calling user could not be read (error %ld).", Error);
 
-    AcquireSRWLockExclusive(&AppxDeploymentLock);
-    hr = RemoveLocked(Token, Sid, FullName, Options, Detail, Text);
-    ReleaseSRWLockExclusive(&AppxDeploymentLock);
+    EnterUser(&User, Sid);
+    AcquireSRWLockShared(&AppxDeploymentLock);
+    Installed = AppxIndexHasUser(Sid, FullName);
+    ReleaseSRWLockShared(&AppxDeploymentLock);
+    if (!Installed)
+    {
+        LeaveUser(&User);
+        return FAIL_SAME(ERROR_INSTALL_PACKAGE_NOT_FOUND, L"The package %s is not installed for the current user.", FullName);
+    }
+
+    Error = EndRunning(Sid, FullName);
+    if (Error == ERROR_SUCCESS)
+    {
+        /*
+         * Before the package is gone, so that a removal that is interrupted can be repeated.
+         * One that fails leaves the package without its command names until it is repeated or the package is registered again.
+         */
+        Error = AppxAliasesRemove(Token, Sid, FullName);
+        if (Error != ERROR_SUCCESS)
+            DbgPrint("AppXSvc: the command names of %S were not removed completely (error %ld)\n", FullName, Error);
+        Error = EndRunningAndLock(Sid, FullName);
+    }
+    if (Error == ERROR_SUCCESS)
+    {
+        hr = RemoveLocked(Token, Sid, FullName, Family, &Last, Detail, Text);
+        ReleaseSRWLockExclusive(&AppxDeploymentLock);
+    }
+    else
+    {
+        hr = FAIL(ERROR_INSTALL_DEREGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
+                  L"The applications of the package %s could not be closed (error %ld).", FullName, Error);
+    }
+    /* The package is gone by now, so a file that cannot be deleted stays behind and does not fail the removal */
+    if (SUCCEEDED(hr) && Last && !(Options & OPTION_PRESERVE_DATA) && FAILED(ChangeDataFolder(Token, Family, FALSE, NULL)))
+        DbgPrint("AppXSvc: the data folder of %S was not deleted completely\n", Family);
+    LeaveUser(&User);
     return hr;
 }

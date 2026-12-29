@@ -59,6 +59,16 @@
 static const GUID PackageSubject = { 0x0AC5DF4B, 0xCE07, 0x4DE2, { 0xB7, 0x6E, 0x23, 0xC8, 0x39, 0xA0, 0x9F, 0xD1 } };
 static const GUID BundleSubject = { 0x0F5F58B3, 0xAADE, 0x4B9A, { 0xA4, 0x34, 0x95, 0x74, 0x2D, 0x92, 0xEC, 0xEB } };
 
+typedef struct _DELETED_ITEM
+{
+    LIST_ENTRY Entry;
+    WCHAR Path[ANYSIZE_ARRAY];
+} DELETED_ITEM, *PDELETED_ITEM;
+
+static SRWLOCK DeletedLock = SRWLOCK_INIT;
+static LIST_ENTRY DeletedItems = { &DeletedItems, &DeletedItems };
+static BOOL Deleting;
+
 typedef struct _APPX_SIGNED_FILE
 {
     HANDLE File;
@@ -189,6 +199,58 @@ AppxDeleteTree(
         hr = DeleteTreeAt(Copy);
     Free(Copy);
     return hr;
+}
+
+static
+DWORD
+WINAPI
+DeleteFolders(
+    _In_ PVOID Context)
+{
+    PDELETED_ITEM Item;
+    DWORD Attributes;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    AcquireSRWLockExclusive(&DeletedLock);
+    while (!IsListEmpty(&DeletedItems))
+    {
+        Item = CONTAINING_RECORD(RemoveHeadList(&DeletedItems), DELETED_ITEM, Entry);
+        ReleaseSRWLockExclusive(&DeletedLock);
+        Attributes = GetFileAttributesW(Item->Path);
+        if (Attributes != INVALID_FILE_ATTRIBUTES &&
+            !((Attributes & FILE_ATTRIBUTE_DIRECTORY) ? SUCCEEDED(AppxDeleteTree(Item->Path)) : DeleteFileW(Item->Path)))
+        {
+            DbgPrint("AppXSvc: %S was not deleted completely\n", Item->Path);
+        }
+        Free(Item);
+        AcquireSRWLockExclusive(&DeletedLock);
+    }
+    Deleting = FALSE;
+    ReleaseSRWLockExclusive(&DeletedLock);
+    return 0;
+}
+
+/*
+ * Any user can open a file of a package and keep its deletion waiting. One thread deletes all, so this only delays the others
+ * and the disk space. What is left goes at the next start of the service.
+ */
+static
+VOID
+DeleteLater(
+    _In_ PCWSTR Path)
+{
+    const SIZE_T Size = (wcslen(Path) + 1) * sizeof(WCHAR);
+    PDELETED_ITEM Item = Allocate(FIELD_OFFSET(DELETED_ITEM, Path) + Size);
+
+    if (!Item)
+        return;
+    CopyMemory(Item->Path, Path, Size);
+    AcquireSRWLockExclusive(&DeletedLock);
+    InsertTailList(&DeletedItems, &Item->Entry);
+    if (!Deleting)
+        Deleting = QueueUserWorkItem(DeleteFolders, NULL, WT_EXECUTELONGFUNCTION);
+    ReleaseSRWLockExclusive(&DeletedLock);
 }
 
 HRESULT
@@ -1003,11 +1065,11 @@ AppxStageRemove(
         return Error;
     }
     Error = FlushVolume(Path);
-    AppxStageDiscard(Deleted);
+    DeleteLater(Deleted);
+    Free(Deleted);
     return Error;
 }
 
-/* A folder that cannot be deleted does not keep the others */
 VOID
 AppxStageSweep(VOID)
 {
@@ -1030,8 +1092,7 @@ AppxStageSweep(VOID)
         Path[Root + 1] = UNICODE_NULL;
         if (FAILED(StringCchCatW(Path, ARRAYSIZE(Path), Data.cFileName)))
             continue;
-        if (!((Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? SUCCEEDED(AppxDeleteTree(Path)) : DeleteFileW(Path)))
-            DbgPrint("AppXSvc: %S was not deleted completely\n", Path);
+        DeleteLater(Path);
     } while (FindNextFileW(Find, &Data));
     FindClose(Find);
 }
