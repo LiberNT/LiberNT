@@ -494,7 +494,7 @@ MupRemoveKnownPrefixEntry(PMUP_PFX Prefix)
 }
 
 VOID
-MupInvalidatePrefixTable(VOID)
+MupInvalidateProviderPrefixes(PMUP_UNC UncProvider)
 {
     PMUP_PFX Prefix;
     PLIST_ENTRY Entry, NextEntry;
@@ -508,8 +508,8 @@ MupInvalidatePrefixTable(VOID)
         NextEntry = Entry->Flink;
         Prefix = CONTAINING_RECORD(Entry, MUP_PFX, PrefixListEntry);
 
-        /* And remove any entry in it */
-        if (Prefix->InTable)
+        /* And remove any entry this provider claimed */
+        if (Prefix->InTable && Prefix->UncProvider == UncProvider)
         {
             MupRemoveKnownPrefixEntry(Prefix);
         }
@@ -2334,10 +2334,9 @@ CreateRedirectedFile(PIRP Irp,
 
         /* If so, check whether the prefix is still valid */
         KeQuerySystemTime(&CurrentTime);
-        if (Prefix->ValidityTimeout.QuadPart < CurrentTime.QuadPart)
+        if (Prefix->ValidityTimeout.QuadPart > CurrentTime.QuadPart && Prefix->UncProvider->Registered)
         {
-            /* It is: so, update its validity period and reroute file opening */
-            MupCalculateTimeout(&Prefix->ValidityTimeout);
+            /* It is: so, reroute file opening */
             Status = MupRerouteOpen(FileObject, Prefix->UncProvider);
             ExReleaseResourceLite(&MupPrefixTableLock);
 
@@ -2352,7 +2351,7 @@ CreateRedirectedFile(PIRP Irp,
             return Status;
         }
 
-        /* When here, we found a matching prefix, but expired, remove it from the table
+        /* When here, we found a matching prefix, but expired or left by its provider, remove it from the table
          * We'll redo a full search
          */
         if (Prefix->InTable)
@@ -2729,6 +2728,8 @@ MupCloseUncProvider(PMUP_UNC UncProvider)
         UncProvider->NodeStatus = NODE_STATUS_CLEANUP;
         UncProvider->Registered = FALSE;
         ExReleaseResourceLite(&MupGlobalLock);
+
+        MupInvalidateProviderPrefixes(UncProvider);
 
         if (UncProvider->FileObject != NULL)
         {

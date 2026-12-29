@@ -701,6 +701,41 @@ TestProviderOrder(VOID)
 
 static
 VOID
+MoveSystemTime(
+    IN LONGLONG Minutes)
+{
+    LARGE_INTEGER Time;
+
+    KeQuerySystemTime(&Time);
+    Time.QuadPart += Minutes * 60 * 1000 * 1000 * 10;
+    ok_eq_hex(ZwSetSystemTime(&Time, NULL), STATUS_SUCCESS);
+}
+
+/* MUP remembers a claimed prefix for 15 minutes, and asks again once that is over or the provider is gone */
+static
+VOID
+TestRememberedPrefix(VOID)
+{
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b1\\file", FALSE, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 1, 0);
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b1\\other", FALSE, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 0, 0);
+    CheckOrderedCreates(1, 0);
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b2\\file", FALSE, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_PATH, 1, 1);
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b2\\file", FALSE, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_PATH, 1, 1);
+
+    MoveSystemTime(16);
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b1\\file", FALSE, STATUS_BAD_NETWORK_NAME, STATUS_SUCCESS, STATUS_SUCCESS, 1, 1);
+    CheckOrderedCreates(0, 1);
+    MoveSystemTime(-16);
+
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b3\\file", FALSE, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 1, 0);
+    FsRtlDeregisterUncProvider(Ordered[0].Handle);
+    Ordered[0].Handle = NULL;
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b3\\file", FALSE, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 0, 1);
+    CheckOrderedCreates(0, 1);
+}
+
+static
+VOID
 TestOrderedProviders(VOID)
 {
     NTSTATUS Status = STATUS_SUCCESS;
@@ -728,6 +763,7 @@ TestOrderedProviders(VOID)
     if (NT_SUCCESS(Status))
     {
         TestProviderOrder();
+        TestRememberedPrefix();
     }
 
     for (i = 0; i < RTL_NUMBER_OF(Ordered); i++)
