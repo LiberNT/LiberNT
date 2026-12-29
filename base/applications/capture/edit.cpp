@@ -28,7 +28,7 @@ Edit::Edit() : m_Frames(0), m_Version(0), m_Rate(30)
 
 void Edit::Open(int frames, float rate)
 {
-    Clip clip = { 0, frames > 0 ? frames : 1, 1, 1, 1, false, false, true, true, Join::Cut };
+    Clip clip = { 0, frames > 0 ? frames : 1, 1, 1, 1, false, false, true, true, true, Join::Cut };
 
     m_Frames = clip.End;
     m_Rate = rate > 0 ? rate : 30;
@@ -138,7 +138,7 @@ static bool Same(const Cut &a, const Cut &b)
         const Clip &x = a.Clips[i], &y = b.Clips[i];
         if (x.Start != y.Start || x.End != y.End || x.Speed != y.Speed || x.Volume != y.Volume ||
             x.PointerSize != y.PointerSize || x.Gap != y.Gap || x.Muted != y.Muted || x.Pointer != y.Pointer ||
-            x.Marks != y.Marks || x.Next != y.Next)
+            x.Marks != y.Marks || x.Keys != y.Keys || x.Next != y.Next)
             return false;
     }
     return a.Items.empty() || !memcmp(&a.Items[0], &b.Items[0], a.Items.size() * sizeof(Item));

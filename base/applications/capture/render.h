@@ -30,6 +30,7 @@ public:
 
 private:
     bool DrawPlain(const Edit &edit, int frame, Bitmap &out);
+    void Restore(int layer, int source);
     void RedrawPointer(const Clip &clip, int source);
 
     Film *m_Film;

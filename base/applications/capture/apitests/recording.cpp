@@ -8,6 +8,113 @@
 #include "precomp.h"
 #include <dwmapi.h>
 
+static int Changed(const Bitmap &picture, Pixel color)
+{
+    int count = 0;
+
+    for (int y = 0; y < picture.Height; y++)
+    {
+        for (int x = 0; x < picture.Width; x++)
+        {
+            Pixel seen = picture.Row(y)[x];
+            count += abs(RedOf(seen) - RedOf(color)) > 40 || abs(GreenOf(seen) - GreenOf(color)) > 40 ||
+                     abs(BlueOf(seen) - BlueOf(color)) > 40;
+        }
+    }
+    return count;
+}
+
+static void WaitForFrames(const Recorder &recorder, LONGLONG after)
+{
+    while (recorder.Elapsed() <= after)
+        SwitchToThread();
+}
+
+static void TestKeys(const Settings &options, Pixel color)
+{
+    static const struct { bool Keys, Pointer; } shown[] = { { true, false }, { false, true }, { true, true }, { false, false } };
+    Settings settings = options;
+    Target target = { Source::Region, { 60, 60, 380, 240 }, NULL };
+    Recorder recorder;
+    int changed[ARRAYSIZE(shown)] = { 0 }, frame;
+    LONGLONG pressed;
+    POINT old;
+
+    settings.Keys = settings.Pointer = 1;
+    GetCursorPos(&old);
+    SetCursorPos(60 + 160, 60 + 145);
+    ok(recorder.Start(target, settings, NULL, 0), "The recording with keys did not start\n");
+    WaitForFrames(recorder, 0);
+    pressed = recorder.Elapsed();
+    keybd_event(VK_F9, 0x43, 0, 0);
+    WaitForFrames(recorder, pressed + 3 * Second / settings.Rate);
+    recorder.Stop();
+    recorder.Wait();
+    keybd_event(VK_F9, 0x43, KEYEVENTF_KEYUP, 0);
+    SetCursorPos(old.x, old.y);
+    {
+        Film film;
+        Renderer renderer;
+        Bitmap picture;
+        Edit edit;
+        ok(film.Open(recorder.Path()) && renderer.Open(film) && picture.Resize(film.Width, film.Height), "It does not open\n");
+        ok(film.Keys.size() == 1 && !wcscmp(film.Keys[0].Text, L"F9"), "%d keys, %ls\n", (int)film.Keys.size(),
+           film.Keys.empty() ? L"" : film.Keys[0].Text);
+        frame = film.Keys.empty() ? 0 : film.Keys[0].Frame;
+        ok(film.KeysAt(frame) && film.KeysAt(frame + 45) && !film.KeysAt(frame + 46) && !film.KeysAt(frame - 1),
+           "The keys show for another time\n");
+        for (size_t i = 0; i < ARRAYSIZE(shown); i++)
+        {
+            edit.Open(film.Frames, film.Rate);
+            edit.Now.Clips[0].Keys = shown[i].Keys;
+            edit.Now.Clips[0].Pointer = shown[i].Pointer;
+            edit.Now.Clips[0].Marks = false;
+            ok(renderer.Draw(edit, frame, picture), "No picture %d\n", (int)i);
+            changed[i] = Changed(picture, color);
+        }
+        ok(changed[0] > 500, "The keys changed %d pixels\n", changed[0]);
+        ok(changed[1] > 20 && changed[1] < changed[0], "The pointer changed %d pixels\n", changed[1]);
+        ok(changed[2] > 500, "The keys and the pointer changed %d pixels\n", changed[2]);
+        ok(changed[3] == 0, "%d pixels stay after both are hidden\n", changed[3]);
+    }
+    ok(DeleteFileW(recorder.Path()), "The recording is still open, error %lu\n", GetLastError());
+}
+
+static void TestShortPress(const Settings &options, WORD key, WORD scan, const wchar_t *name)
+{
+    Settings settings = options;
+    Target target = { Source::Region, { 60, 60, 380, 240 }, NULL };
+    INPUT press[4];
+    Recorder recorder;
+    LONGLONG pressed;
+    Film film;
+
+    ZeroMemory(press, sizeof(press));
+    for (int i = 0; i < 4; i++)
+    {
+        press[i].type = INPUT_KEYBOARD;
+        press[i].ki.wVk = (WORD)(i == 0 || i == 3 ? VK_CONTROL : key);
+        press[i].ki.wScan = (WORD)(i == 0 || i == 3 ? 0x1D : scan);
+        press[i].ki.dwFlags = i > 1 ? KEYEVENTF_KEYUP : 0;
+    }
+    settings.Keys = 1;
+    ok(SendInput(4, press, sizeof(press[0])) == 4, "SendInput failed, error %lu\n", GetLastError());
+    ok(recorder.Start(target, settings, NULL, 0), "The recording did not start\n");
+    WaitForFrames(recorder, 0);
+    pressed = recorder.Elapsed();
+    ok(SendInput(4, press, sizeof(press[0])) == 4, "SendInput failed, error %lu\n", GetLastError());
+    GetAsyncKeyState(VK_CONTROL);
+    GetAsyncKeyState(key);
+    WaitForFrames(recorder, pressed + 3 * Second / settings.Rate);
+    recorder.Stop();
+    recorder.Wait();
+    ok(film.Open(recorder.Path()), "It does not open\n");
+    ok(film.Keys.size() == 1 && !wcscmp(film.Keys[0].Text, name), "%ls: %d keys, %ls\n", name, (int)film.Keys.size(),
+       film.Keys.empty() ? L"" : film.Keys[0].Text);
+    film.Close();
+    ok(DeleteFileW(recorder.Path()), "The recording is still open, error %lu\n", GetLastError());
+}
+
 START_TEST(Recording)
 {
     static const int sizes[][2] = { { 320, 180 }, { 400, 300 }, { 64, 64 } };
@@ -76,6 +183,9 @@ START_TEST(Recording)
                abs(BlueOf(seen) - BlueOf(color)) < 10, "Recording %d shows %08lx\n", i, (ULONG)seen);
         }
     }
+    TestKeys(settings, color);
+    TestShortPress(settings, VK_F9, 0x43, L"Ctrl + F9");
+    TestShortPress(settings, 'Z', 0x2C, L"Ctrl + Z");
     DestroyWindow(window);
     ok(DeleteFileW(paths[0]) && DeleteFileW(paths[1]) && DeleteFileW(paths[2]), "A recording is still open, error %lu\n", GetLastError());
 unregister:

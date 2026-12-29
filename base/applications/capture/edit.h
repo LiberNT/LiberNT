@@ -24,7 +24,7 @@ struct Clip
 {
     int Start, End;
     float Speed, Volume, PointerSize;
-    bool Gap, Muted, Pointer, Marks;
+    bool Gap, Muted, Pointer, Marks, Keys;
     Join Next;
 
     int Length() const;

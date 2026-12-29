@@ -48,7 +48,7 @@ void Document::Close()
     Voices.clear();
 }
 
-static const DWORD StoreMagic = '2tdE';
+static const DWORD StoreMagic = '3tdE';
 
 bool Document::StorePath(wchar_t *path) const
 {

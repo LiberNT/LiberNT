@@ -101,23 +101,29 @@ bool Renderer::Open(Film &film)
     return m_Decoder.Open(film);
 }
 
+void Renderer::Restore(int layer, int source)
+{
+    const Patch *patch = m_Film->PatchAt(source, layer);
+
+    if (!patch || !m_Film->LoadPatch(*patch, &m_Pixels))
+        return;
+    for (int y = 0; y < patch->Head.Height && patch->Head.Y + y < m_Work.Height; y++)
+    {
+        int width = Min(patch->Head.Width, m_Work.Width - patch->Head.X);
+        if (width > 0)
+            CopyMemory(m_Work.Row(patch->Head.Y + y) + patch->Head.X, &m_Pixels[(size_t)y * (size_t)patch->Head.Width],
+                       (size_t)width * sizeof(Pixel));
+    }
+}
+
 void Renderer::RedrawPointer(const Clip &clip, int source)
 {
     const PointerState *state = m_Film->PointerAt(source);
-    const Patch *patch = m_Film->PatchAt(source);
 
     if (!state || state->Shape < 0)
         return;
-    if (m_Film->PointerBurned() && patch && m_Film->LoadPatch(*patch, &m_Pixels))
-    {
-        for (int y = 0; y < patch->Head.Height && patch->Head.Y + y < m_Work.Height; y++)
-        {
-            int width = Min(patch->Head.Width, m_Work.Width - patch->Head.X);
-            if (width > 0)
-                CopyMemory(m_Work.Row(patch->Head.Y + y) + patch->Head.X,
-                           &m_Pixels[(size_t)y * (size_t)patch->Head.Width], (size_t)width * sizeof(Pixel));
-        }
-    }
+    if (m_Film->PointerBurned())
+        Restore(0, source);
     if (clip.Marks && state->Buttons)
         DrawClick(m_Work, state->X, state->Y, state->Buttons, clip.PointerSize);
     if (clip.Pointer)
@@ -160,6 +166,7 @@ bool Renderer::DrawPlain(const Edit &edit, int frame, Bitmap &out)
     const Clip &clip = edit.Now.Clips[(size_t)place.Clip];
     const Bitmap *picture = &m_Source;
     float x, y, zoom, width, height;
+    const wchar_t *keys;
     bool pointer, change;
     Area from;
 
@@ -180,7 +187,8 @@ bool Renderer::DrawPlain(const Edit &edit, int frame, Bitmap &out)
     }
     pointer = !m_Film->Pointers.empty() && (clip.Pointer != m_Film->PointerBurned() ||
               (clip.Pointer && (clip.PointerSize != 1 || clip.Marks != m_Film->MarksBurned())));
-    change = pointer;
+    keys = m_Film->KeysAt(place.Source);
+    change = pointer || (keys && !clip.Keys);
     for (const Item &item : edit.Now.Items)
         change = change || ((item.What == Kind::Blur || item.What == Kind::Arrow) && place.Source >= item.Start &&
                             place.Source < item.End);
@@ -188,8 +196,12 @@ bool Renderer::DrawPlain(const Edit &edit, int frame, Bitmap &out)
     {
         CopyMemory(m_Work.Data, m_Source.Data, (size_t)m_Source.Width * (size_t)m_Source.Height * sizeof(Pixel));
         picture = &m_Work;
+        if (keys && (pointer || !clip.Keys))
+            Restore(1, place.Source);
         if (pointer)
             RedrawPointer(clip, place.Source);
+        if (keys && pointer && clip.Keys)
+            DrawKeyText(m_Canvas, m_Work, keys);
         for (const Item &item : edit.Now.Items)
         {
             if (place.Source < item.Start || place.Source >= item.End)

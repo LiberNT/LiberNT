@@ -12,6 +12,7 @@
 #include <assert.h>
 #include <dwmapi.h>
 #include <functiondiscoverykeys_devpkey.h>
+#include <hidusage.h>
 #include <mferror.h>
 #include <mmreg.h>
 #include <shlobj.h>
@@ -379,13 +380,12 @@ float SoundInput::Level()
 }
 
 Recorder::Recorder() : m_Notify(NULL), m_Message(0), m_Thread(NULL), m_State((LONG)State::Idle), m_Elapsed(0),
-    m_Result(S_OK), m_Frame(-1), m_Written(0), m_PatchHash(0),
-    m_ClickEnd(0), m_ClickButtons(0), m_KeysEnd(0)
+    m_Result(S_OK), m_Frame(-1), m_Written(0), m_ClickEnd(0), m_ClickButtons(0), m_KeyWindow(NULL)
 {
     ULONG size = 0, fragment = 0;
 
     m_Path[0] = 0;
-    m_Keys[0] = 0;
+    m_Keys.Text[0] = 0;
     RtlGetCompressionWorkSpaceSize(COMPRESSION_FORMAT_LZNT1, &size, &fragment);
     m_Workspace.resize(Max<ULONG>(size, 1));
 }
@@ -538,14 +538,49 @@ int Recorder::ShapeFor(HCURSOR cursor)
     return (int)m_Shapes.size() - 1;
 }
 
+void Recorder::KeepUnder(int layer, int frame, const Box &under)
+{
+    Box area = { under.Left & ~1, under.Top & ~1, (under.Right + 1) & ~1, (under.Bottom + 1) & ~1 };
+    ChunkType type = layer ? ChunkType::KeyPatch : ChunkType::Patch;
+    PatchHead &patch = m_Patch[layer];
+    ULONGLONG hash = 14695981039346656037ULL;
+    ULONG packed;
+
+    assert(!area.Empty());
+    assert(area.Width() <= 1024 && area.Height() <= 1024);
+    m_Clean.clear();
+    for (int y = area.Top; y < area.Bottom; y++)
+        m_Clean.insert(m_Clean.end(), m_Picture.Row(y) + area.Left, m_Picture.Row(y) + area.Right);
+    for (size_t i = 0; i < m_Clean.size(); i++)
+    {
+        m_Clean[i] |= 0xFF000000u;
+        hash = (hash ^ m_Clean[i]) * 1099511628211ULL;
+    }
+    if (patch.Frame < 0 || hash != m_PatchHash[layer] || area.Left != patch.X || area.Top != patch.Y ||
+        area.Width() != patch.Width || area.Height() != patch.Height)
+    {
+        ULONG size = (ULONG)(m_Clean.size() * sizeof(Pixel));
+        patch.Frame = frame;
+        patch.X = area.Left;
+        patch.Y = area.Top;
+        patch.Width = area.Width();
+        patch.Height = area.Height();
+        m_PatchHash[layer] = hash;
+        m_Packed.resize(size);
+        if (RtlCompressBuffer(COMPRESSION_FORMAT_LZNT1, (PUCHAR)&m_Clean[0], size, &m_Packed[0], size - 1, 4096, &packed,
+                              &m_Workspace[0]) == 0 && packed && packed < size)
+            m_Side.Add(type, &patch, sizeof(patch), &m_Packed[0], packed);
+        else
+            m_Side.Add(type, &patch, sizeof(patch), &m_Clean[0], size);
+    }
+}
+
 void Recorder::DrawPointer(int frame)
 {
     CURSORINFO info = { sizeof(info) };
     PointerState state = { frame, 0, 0, -1, 0 };
-    ULONGLONG hash = 14695981039346656037ULL;
     int down = 0;
     Box area;
-    ULONG packed;
 
     if (GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING) && info.hCursor)
     {
@@ -589,77 +624,87 @@ void Recorder::DrawPointer(int frame)
     area = Intersect(area, m_Picture.Bounds());
     if (area.Empty())
         return;
-    m_Clean.clear();
-    for (int y = area.Top; y < area.Bottom; y++)
-        m_Clean.insert(m_Clean.end(), m_Picture.Row(y) + area.Left, m_Picture.Row(y) + area.Right);
-    for (size_t i = 0; i < m_Clean.size(); i++)
-    {
-        m_Clean[i] |= 0xFF000000u;
-        hash = (hash ^ m_Clean[i]) * 1099511628211ULL;
-    }
-    if (m_Patch.Frame < 0 || hash != m_PatchHash || area.Left != m_Patch.X || area.Top != m_Patch.Y ||
-        area.Width() != m_Patch.Width || area.Height() != m_Patch.Height)
-    {
-        ULONG size = (ULONG)(m_Clean.size() * sizeof(Pixel));
-        m_Patch.Frame = frame;
-        m_Patch.X = area.Left;
-        m_Patch.Y = area.Top;
-        m_Patch.Width = area.Width();
-        m_Patch.Height = area.Height();
-        m_PatchHash = hash;
-        m_Packed.resize(size);
-        if (RtlCompressBuffer(COMPRESSION_FORMAT_LZNT1, (PUCHAR)&m_Clean[0], size, &m_Packed[0], size - 1, 4096, &packed,
-                              &m_Workspace[0]) == 0 && packed && packed < size)
-            m_Side.Add(ChunkType::Patch, &m_Patch, sizeof(m_Patch), &m_Packed[0], packed);
-        else
-            m_Side.Add(ChunkType::Patch, &m_Patch, sizeof(m_Patch), &m_Clean[0], size);
-    }
+    KeepUnder(0, frame, area);
     if (state.Buttons && m_Settings.Clicks)
         DrawClick(m_Picture, state.X, state.Y, state.Buttons, 1);
     DrawShape(m_Picture, m_Shapes[(size_t)state.Shape], state.X, state.Y, 1);
 }
 
-void Recorder::DrawKeys(int frame)
+void Recorder::WatchKeys(bool watch)
+{
+    RAWINPUTDEVICE device = { HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_KEYBOARD, watch ? RIDEV_INPUTSINK : RIDEV_REMOVE, NULL };
+
+    if (watch)
+    {
+        ZeroMemory(m_KeyDown, sizeof(m_KeyDown));
+        m_KeyWindow = CreateWindowExW(0, L"Static", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+        device.hwndTarget = m_KeyWindow;
+    }
+    if (m_KeyWindow)
+        RegisterRawInputDevices(&device, 1, sizeof(device));
+    if (!watch && m_KeyWindow)
+    {
+        DestroyWindow(m_KeyWindow);
+        m_KeyWindow = NULL;
+    }
+}
+
+bool Recorder::ReadKeys(wchar_t *text, size_t length)
 {
     static const struct { int Key; const wchar_t *Name; } Modifiers[] =
     {
         { VK_LWIN, L"Win + " }, { VK_CONTROL, L"Ctrl + " }, { VK_MENU, L"Alt + " }, { VK_SHIFT, L"Shift + " }
     };
-    bool command = GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_CONTROL) < 0 || GetAsyncKeyState(VK_MENU) < 0;
-    float size = Clamp(m_Picture.Height / 32.0f, 14.0f, 40.0f);
+    bool pressed = false;
+    MSG message;
 
-    for (int key = VK_BACK; key < VK_LSHIFT; key++)
+    while (m_KeyWindow && PeekMessageW(&message, m_KeyWindow, WM_INPUT, WM_INPUT, PM_REMOVE))
     {
-        bool down = GetAsyncKeyState(key) < 0, fresh = down && !m_KeyDown[key];
+        RAWINPUT raw = { { 0 } };
+        UINT size = sizeof(raw);
+        bool good = GetRawInputData((HRAWINPUT)message.lParam, RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1;
+        int key = raw.data.keyboard.VKey == VK_RWIN ? VK_LWIN : raw.data.keyboard.VKey;
         bool plain = (key >= '0' && key <= 'Z') || (key >= VK_NUMPAD0 && key <= VK_DIVIDE) || key == VK_SPACE;
-        wchar_t name[32];
-        LONG code;
+        wchar_t name[32] = { (wchar_t)key };
+        DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
+        if (!good || raw.header.dwType != RIM_TYPEKEYBOARD || key >= (int)ARRAYSIZE(m_KeyDown))
+            continue;
+        bool down = !(raw.data.keyboard.Flags & RI_KEY_BREAK), fresh = down && !m_KeyDown[key];
         m_KeyDown[key] = down;
-        if (!fresh || key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU || key == VK_LWIN || key == VK_RWIN ||
-            (plain && !command))
+        if (!fresh || key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU || key == VK_LWIN ||
+            (plain && !m_KeyDown[VK_LWIN] && !m_KeyDown[VK_CONTROL] && !m_KeyDown[VK_MENU]))
             continue;
-        code = (LONG)MapVirtualKeyW((UINT)key, MAPVK_VK_TO_VSC) << 16;
-        if ((key >= VK_PRIOR && key <= VK_DOWN) || key == VK_INSERT || key == VK_DELETE)
-            code |= 1 << 24;
-        if (!GetKeyNameTextW(code, name, ARRAYSIZE(name)))
+        if (!(key >= '0' && key <= 'Z') &&
+            !GetKeyNameTextW(raw.data.keyboard.MakeCode << 16 | (raw.data.keyboard.Flags & RI_KEY_E0 ? 1 << 24 : 0), name,
+                             ARRAYSIZE(name)))
             continue;
-        m_Keys[0] = 0;
+        text[0] = 0;
         for (size_t i = 0; i < ARRAYSIZE(Modifiers); i++)
         {
-            if (GetAsyncKeyState(Modifiers[i].Key) < 0)
-                StringCchCatW(m_Keys, ARRAYSIZE(m_Keys), Modifiers[i].Name);
+            if (m_KeyDown[Modifiers[i].Key])
+                StringCchCatW(text, length, Modifiers[i].Name);
         }
-        StringCchCatW(m_Keys, ARRAYSIZE(m_Keys), name);
-        m_KeysEnd = frame + (int)m_Settings.Rate * 3 / 2;
+        StringCchCatW(text, length, name);
+        pressed = true;
     }
-    if (!m_Keys[0] || frame > m_KeysEnd)
+    return pressed;
+}
+
+void Recorder::DrawKeys(int frame)
+{
+    TitleMark mark;
+
+    ZeroMemory(&mark, sizeof(mark));
+    mark.Frame = frame;
+    if (ReadKeys(mark.Text, ARRAYSIZE(mark.Text)))
+    {
+        m_Keys = mark;
+        m_Side.Add(ChunkType::Keys, &mark, sizeof(mark), NULL, 0);
+    }
+    if (!m_Keys.Text[0] || frame > m_Keys.Frame + KeyFrames((int)m_Settings.Rate))
         return;
-    int width = m_Canvas.TextWidth(m_Keys, size, true) + (int)(size * 1.6f), height = (int)(size * 2);
-    Box box = MakeBox((m_Picture.Width - width) / 2, m_Picture.Height - height - (int)size, width, height);
-    m_Canvas.Begin(m_Picture);
-    m_Canvas.Round(box, size * 0.4f, Rgb(16, 20, 28), 0.85f);
-    m_Canvas.Text(m_Keys, box, size, true, Align::Center, Rgb(255, 255, 255));
-    m_Canvas.End();
+    KeepUnder(1, frame, Intersect(KeyBox(m_Canvas, m_Picture.Width, m_Picture.Height, m_Keys.Text), m_Picture.Bounds()));
+    DrawKeyText(m_Canvas, m_Picture, m_Keys.Text);
 }
 
 void Recorder::NoteTitle(int frame)
@@ -678,16 +723,15 @@ void Recorder::NoteTitle(int frame)
 void Recorder::Run()
 {
     LONGLONG origin, now, pausedAt = 0;
-    wchar_t side[MAX_PATH];
+    wchar_t side[MAX_PATH], ignored[64];
     HRESULT hr;
 
     ZeroMemory(m_Adpcm, sizeof(m_Adpcm));
-    ZeroMemory(m_KeyDown, sizeof(m_KeyDown));
     m_Cursors.clear();
     m_Shapes.clear();
-    m_Pointer.Frame = m_Patch.Frame = -1;
-    m_ClickEnd = m_KeysEnd = -1;
-    m_Keys[0] = m_Title.Text[0] = 0;
+    m_Pointer.Frame = m_Patch[0].Frame = m_Patch[1].Frame = -1;
+    m_ClickEnd = -1;
+    m_Keys.Text[0] = m_Title.Text[0] = 0;
     m_Written = 0;
     StringCchPrintfW(side, ARRAYSIZE(side), L"%s.tmp", m_Path);
     m_Side.Open(side);
@@ -697,6 +741,8 @@ void Recorder::Run()
         m_Sound[1].Open(false);
     hr = m_Writer.Open(m_Path, m_Picture.Width, m_Picture.Height, m_Settings.Rate,
                        m_Settings.BitRate(m_Picture.Width, m_Picture.Height), m_Sound[0].IsOpen() || m_Sound[1].IsOpen());
+    if (m_Settings.Keys)
+        WatchKeys(true);
     origin = Clock();
     m_Sound[0].Restart();
     m_Sound[1].Restart();
@@ -713,6 +759,7 @@ void Recorder::Run()
                 pausedAt = now;
             m_Sound[0].Pump(origin, false);
             m_Sound[1].Pump(origin, false);
+            ReadKeys(ignored, ARRAYSIZE(ignored));
             Sleep(10);
             continue;
         }
@@ -759,6 +806,7 @@ void Recorder::Run()
                        (m_Settings.Pointer && m_Settings.Clicks ? 8 : 0);
         m_Side.Add(ChunkType::Head, &head, sizeof(head), NULL, 0);
     }
+    WatchKeys(false);
     hr = m_Writer.Close(hr, m_Frame + 1);
     m_Sound[0].Close();
     m_Sound[1].Close();

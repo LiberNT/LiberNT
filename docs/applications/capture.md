@@ -22,6 +22,8 @@ A recording from the command line owns a mutex for as long as it runs and listen
 
 ## Recordings and edits
 
-- A recording is an ordinary MP4 file. A `uuid` box at its end holds the pointer and the separate sound sources, so that they stay editable. Other players skip it.
+- A recording is an ordinary MP4 file. A `uuid` box at its end holds the pointer, the pressed keys and the separate sound sources, so that they stay editable. Other players skip it.
+- The pointer and the pressed keys are part of the picture, for players that skip the box. The box keeps the clean pixels under each of them. `Recorder` stores the pixels under the pointer first and those under the keys second, so `Renderer` restores the keys first and the pointer second.
+- The recorder reads the keyboard as raw input. `GetAsyncKeyState` reports a short press only once for the whole desktop, so another program can take it away.
 - An edit never changes the recording. It is kept in an `.edit` file under `%LOCALAPPDATA%\LiberNT\Capture`, and Export writes a new file.
 - A film is at least 64 pixels wide and high, because the Windows 11 H.264 encoder refuses very small ones. A smaller region is padded with black.

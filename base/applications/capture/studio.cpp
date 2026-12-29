@@ -1469,6 +1469,8 @@ void Studio::DrawPanel(UI &ui, const Box &box)
                 edit.Changed();
             }
             Check(ui, 76, &row, IDS_CLICKS, &clip.Marks);
+            if (!m_Document.Film.Keys.empty())
+                Check(ui, 77, &row, IDS_KEYS, &clip.Keys);
             Part(ui, &row);
         }
     }
