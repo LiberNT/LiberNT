@@ -15,7 +15,7 @@ static DXGKRNL_ADAPTER Adapter;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
 static BOOLEAN Connected[SOURCES];
 static NTSTATUS RebuildStatus, VisibilityStatus;
-static ULONG Rebuilds, Forgotten;
+static ULONG Rebuilds, Shown, Hidden, Forgotten;
 
 static NTSTATUS APIENTRY
 DriverCommit(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG_COMMITVIDPN_CONST Args)
@@ -26,6 +26,10 @@ DriverCommit(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG_COMMITVIDPN_CONST Args)
 static NTSTATUS APIENTRY
 DriverSetVisibility(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG_SETVIDPNSOURCEVISIBILITY Args)
 {
+    if (Args->Visible)
+        Shown++;
+    else
+        Hidden++;
     return VisibilityStatus;
 }
 
@@ -165,6 +169,30 @@ Start(VOID)
     Rebuilds = Forgotten = 0;
 }
 
+/* The first desktop switches its displays on. A source that waits for its first picture shows nothing before it. */
+static VOID
+TestFirstPicture(ULONG Source)
+{
+    Start();
+    Miniport.InitData.s.DxgkDdiSetVidPnSourceVisibility = DriverSetVisibility;
+    Shown = Hidden = 0;
+    Adapter.DeferredVisibleSourceMask = 1 << Source;
+    SetOnDesktop(Source, TRUE);
+    HOST_CHECK_MSG(Shown == 0 && Rebuilds == 0, "source %u was shown before its first picture", Source);
+    HOST_CHECK(Adapter.DeferredVisibleSourceMask == (1 << Source));
+
+    SetOnDesktop(Source ^ 1, TRUE);
+    HOST_CHECK(Shown == 1 && Adapter.DeferredVisibleSourceMask == (1 << Source));
+
+    /* Going off ends the wait */
+    RebuildStatus = STATUS_UNSUCCESSFUL;
+    SetOnDesktop(Source, FALSE);
+    HOST_CHECK(Hidden == 1 && Adapter.DeferredVisibleSourceMask == 0);
+    SetOnDesktop(Source, TRUE);
+    HOST_CHECK(Shown == 2);
+    Miniport.InitData.s.DxgkDdiSetVidPnSourceVisibility = NULL;
+}
+
 /* A source that did not go on: the next rebuild, for example after a monitor event, still switches it on, and the caller that
  * gives up switches it off again. It lists its mode then as before. */
 static VOID
@@ -264,6 +292,8 @@ main(void)
     ULONG Source, Other, Buffer;
     ULONG_PTR Returned;
 
+    TestFirstPicture(0);
+    TestFirstPicture(1);
     for (Source = 0; Source < 2; Source++)
     {
         Other = Source ^ 1;

@@ -1076,7 +1076,7 @@ UserQuerySourceOnDesktop(
 
 /* Returns FALSE when the source may not be as requested. A source goes on only when it is known how to put it back, and the
  * end of a join tries again to switch off one that did not go off. */
-static BOOL
+BOOL
 UserSetDisplayOnDesktop(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
     _In_ BOOL bOnDesktop)
@@ -1093,8 +1093,9 @@ UserSetDisplayOnDesktop(
             if (dwError != ERROR_SUCCESS && !UserIsUnknownRequest(dwError))
                 return FALSE;
         }
+        /* The displays of the first desktop join without the state of a join */
         pGraphicsDevice->bSourceOnToJoin = (pGraphicsDevice->bSourceOff || pGraphicsDevice->bSourceLeftOn) &&
-                                           gpDisplayJoinThread == KeGetCurrentThread();
+                                           (gpDisplayJoinThread == KeGetCurrentThread() || gpmdev == NULL);
         pGraphicsDevice->bSourceLeftOn = FALSE;
     }
     dwError = pGraphicsDevice->DeviceObject == NULL ? ERROR_INVALID_FUNCTION :
@@ -1908,6 +1909,7 @@ UserSwitchDuplicatedDisplays(
     _In_ DWORD flags)
 {
     PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS], ppdevOther;
+    WCHAR aszName[MULTI_LAYOUT_MAX_DISPLAYS][RTL_NUMBER_OF(((PGRAPHICS_DEVICE)0)->szWinDeviceName)];
     PDEVMODEW apdm[MULTI_LAYOUT_MAX_DISPLAYS];
     const DEVMODEW *pdmOld = ppdev->pdmwDev;
     UNICODE_STRING ustrName;
@@ -1935,14 +1937,16 @@ UserSwitchDuplicatedDisplays(
         dm.dmPosition = pdm->dmPosition;
         if (!UserCaptureDisplayMode(ppdevOther->pGraphicsDevice, &dm, TRUE, &apdm[cDisplays]))
             continue;
+        RtlCopyMemory(aszName[cDisplays], ppdevOther->pGraphicsDevice->szWinDeviceName, sizeof(aszName[0]));
         appdev[cDisplays++] = ppdevOther;
     }
+    /* Gives up the user lock at its end, so the other displays can be gone after it */
     bSuccess = UserSwitchMultiDisplayMode(cDisplays, appdev, apdm, NULL);
     for (i = 1; i < cDisplays; i++)
     {
         if (bSuccess && (flags & CDS_UPDATEREGISTRY))
         {
-            RtlInitUnicodeString(&ustrName, appdev[i]->pGraphicsDevice->szWinDeviceName);
+            RtlInitUnicodeString(&ustrName, aszName[i]);
             (VOID)UserStoreDisplayTopology(&ustrName, apdm[i], TRUE, flags);
         }
         ExFreePoolWithTag(apdm[i], GDITAG_DEVMODE);
@@ -3628,7 +3632,7 @@ UserSetSpanningTopology(
     _In_ BOOL bApply,
     _In_ BOOL bStore)
 {
-    PGRAPHICS_DEVICE apgdOff[MULTI_LAYOUT_MAX_DISPLAYS];
+    WCHAR aszOff[MULTI_LAYOUT_MAX_DISPLAYS][RTL_NUMBER_OF(((PGRAPHICS_DEVICE)0)->szWinDeviceName)];
     STORED_DISPLAY *aStored;
     PGRAPHICS_DEVICE pGraphicsDevice, pgdMain;
     UNICODE_STRING ustrName;
@@ -3661,7 +3665,7 @@ UserSetSpanningTopology(
             /* It stays off, which takes no mode */
             if (UserIsExternalDisplay(pGraphicsDevice, ppdevMain) && !EngpDisplayLostMonitor(pGraphicsDevice, NULL))
             {
-                apgdOff[cOff++] = pGraphicsDevice;
+                RtlCopyMemory(aszOff[cOff++], pGraphicsDevice->szWinDeviceName, sizeof(aszOff[0]));
                 if (cStored == 0)
                     iExternal = 0;
             }
@@ -3719,8 +3723,8 @@ UserSetSpanningTopology(
         /* A trial joins no display, so in one no display can hand over and leave either */
         if (!aStored[i].bAttach && (ppdev == NULL || !bApply))
         {
-            ASSERT(cOff < RTL_NUMBER_OF(apgdOff));
-            apgdOff[cOff++] = aStored[i].pGraphicsDevice;
+            ASSERT(cOff < RTL_NUMBER_OF(aszOff));
+            RtlCopyMemory(aszOff[cOff++], aStored[i].pGraphicsDevice->szWinDeviceName, sizeof(aszOff[0]));
             RtlMoveMemory(&aStored[i], &aStored[i + 1], (cStored - i - 1) * sizeof(*aStored));
             cStored--;
         }
@@ -3728,8 +3732,10 @@ UserSetSpanningTopology(
     lResult = UserApplyDisplaySettings(aStored, cStored, !bApply ? CDS_TEST : bStore ? CDS_UPDATEREGISTRY : 0, pgdMain);
     for (i = 0; bStore && lResult == DISP_CHANGE_SUCCESSFUL && i < cOff; i++)
     {
-        RtlInitUnicodeString(&ustrName, apgdOff[i]->szWinDeviceName);
-        lResult = UserStoreDisplayTopology(&ustrName, NULL, FALSE, 0);
+        RtlInitUnicodeString(&ustrName, aszOff[i]);
+        /* The change gave up the user lock, and the device can have gone meanwhile */
+        if (EngpFindGraphicsDevice(&ustrName, 0) != NULL)
+            lResult = UserStoreDisplayTopology(&ustrName, NULL, FALSE, 0);
     }
     if (lResult != DISP_CHANGE_SUCCESSFUL)
         lRet = lResult == DISP_CHANGE_BADMODE ? ERROR_BAD_CONFIGURATION : ERROR_GEN_FAILURE;

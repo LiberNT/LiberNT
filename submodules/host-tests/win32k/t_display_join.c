@@ -351,9 +351,9 @@ static VOID TestJoinState(VOID)
     HOST_CHECK(gpDisplayJoinThread == NULL);
 
     UserBeginDisplayJoin(0);
-    UserSetDisplayOnDesktop(&Devices[1], TRUE);
+    HOST_CHECK(UserSetDisplayOnDesktop(&Devices[1], TRUE));
     HOST_CHECK(Devices[1].bSourceOnToJoin && !Devices[1].bSourceOff && SourceOn[1]);
-    UserSetDisplayOnDesktop(&Devices[1], FALSE);
+    HOST_CHECK(UserSetDisplayOnDesktop(&Devices[1], FALSE));
     HOST_CHECK(!Devices[1].bSourceOnToJoin && Devices[1].bSourceOff && !SourceOn[1]);
     UserQueueDisplayConfigurationUpdate();
     HOST_CHECK_MSG(gUserDisplayConfigurationPending == DISPLAY_UPDATE_JOIN, "an event of the join is pending as %d",
