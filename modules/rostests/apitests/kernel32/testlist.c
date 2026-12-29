@@ -139,6 +139,7 @@ extern void func_FileNames(void);
 extern void func_FileTransfer(void);
 extern void func_FindFileNames(void);
 extern void func_FileInfoByHandleEx(void);
+extern void func_FileMetadata(void);
 extern void func_FileObjectId(void);
 extern void func_FiberFloatSwitch(void);
 extern void func_FindFiles(void);
@@ -519,6 +520,7 @@ const struct test winetest_testlist[] =
     { "FileTransfer",                func_FileTransfer },
     { "FindFileNames",               func_FindFileNames },
     { "FileInfoByHandleEx",          func_FileInfoByHandleEx },
+    { "FileMetadata",                func_FileMetadata },
     { "FileObjectId",                func_FileObjectId },
     { "FiberFloatSwitch",            func_FiberFloatSwitch },
     { "FindFiles",                   func_FindFiles },

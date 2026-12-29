@@ -149,6 +149,7 @@ list(APPEND SOURCE
     FileTransfer.c
     FindFileNames.c
     FileInfoByHandleEx.c
+    FileMetadata.c
     FileObjectId.c
     FiberFloatSwitch.c
     FindFiles.c

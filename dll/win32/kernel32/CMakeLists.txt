@@ -103,8 +103,7 @@ list(APPEND SOURCE
     client/file/dir.c
     client/file/diransi.c
     client/file/disk.c
-    client/file/fileinfo.c
-    client/file/fileinfoansi.c
+    client/file/metadata.c
     client/file/filemap.c
     client/file/filenames.c
     client/file/find.c
