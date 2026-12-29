@@ -69,37 +69,69 @@ CheckAll(_In_ PCSTR What, _In_ HANDLE File, _In_ ULONGLONG Tag)
     }
 }
 
-START_TEST(FarOffset)
+static BOOL
+FindTestPath(_Out_writes_(MAX_PATH) PWSTR Path)
 {
-    WCHAR Temp[MAX_PATH], Path[MAX_PATH], Volume[MAX_PATH], FileSystem[MAX_PATH];
-    HANDLE Cached, Direct, Section;
-    LARGE_INTEGER End;
-    DWORD Returned;
-    ULONG i;
+    WCHAR Temp[MAX_PATH], Volume[MAX_PATH], FileSystem[MAX_PATH];
+    DWORD Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
 
-    GetTempPathW(ARRAYSIZE(Temp), Temp);
+    ok(Length != 0 && Length < ARRAYSIZE(Temp), "GetTempPathW returned %lu, error %lu\n", Length, GetLastError());
+    if (Length == 0 || Length >= ARRAYSIZE(Temp))
+        return FALSE;
     if (!GetVolumePathNameW(Temp, Volume, ARRAYSIZE(Volume)) ||
-        !GetVolumeInformationW(Volume, NULL, 0, NULL, NULL, NULL, FileSystem, ARRAYSIZE(FileSystem)) ||
-        wcscmp(FileSystem, L"NTFS") != 0)
+        !GetVolumeInformationW(Volume, NULL, 0, NULL, NULL, NULL, FileSystem, ARRAYSIZE(FileSystem)))
+    {
+        ok(FALSE, "the volume query failed: %lu\n", GetLastError());
+        return FALSE;
+    }
+    if (wcscmp(FileSystem, L"NTFS") != 0)
     {
         skip("The temporary folder is not on NTFS\n");
-        return;
+        return FALSE;
     }
+    if (GetTempFileNameW(Temp, L"far", 0, Path) == 0)
+    {
+        ok(FALSE, "GetTempFileNameW failed: %lu\n", GetLastError());
+        return FALSE;
+    }
+    return TRUE;
+}
 
-    ok(GetTempFileNameW(Temp, L"far", 0, Path) != 0, "GetTempFileNameW failed: %lu\n", GetLastError());
-    Cached = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS,
-                         0, NULL);
-    ok(Cached != INVALID_HANDLE_VALUE, "CreateFileW failed: %lu\n", GetLastError());
-    if (Cached == INVALID_HANDLE_VALUE)
-        return;
-    ok(DeviceIoControl(Cached, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &Returned, NULL), "FSCTL_SET_SPARSE failed: %lu\n",
-       GetLastError());
+static BOOL
+MakeSparse(_In_ HANDLE File)
+{
+    LARGE_INTEGER End;
+    DWORD Returned;
+
+    if (!DeviceIoControl(File, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &Returned, NULL))
+    {
+        ok(FALSE, "FSCTL_SET_SPARSE failed: %lu\n", GetLastError());
+        return FALSE;
+    }
     End.QuadPart = Offsets[ARRAYSIZE(Offsets) - 1] + GRANULARITY;
-    ok(SetFilePointerEx(Cached, End, NULL, FILE_BEGIN) && SetEndOfFile(Cached), "SetEndOfFile failed: %lu\n",
-       GetLastError());
-    Direct = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
-                         FILE_FLAG_NO_BUFFERING, NULL);
-    ok(Direct != INVALID_HANDLE_VALUE, "CreateFileW failed: %lu\n", GetLastError());
+    if (!SetFilePointerEx(File, End, NULL, FILE_BEGIN) || !SetEndOfFile(File))
+    {
+        ok(FALSE, "SetEndOfFile failed: %lu\n", GetLastError());
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static HANDLE
+OpenTestFile(_In_ PCWSTR Path, _In_ DWORD Disposition, _In_ DWORD Flags)
+{
+    HANDLE File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                              Disposition, Flags, NULL);
+
+    ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed: %lu\n", GetLastError());
+    return File;
+}
+
+static VOID
+TestFile(_In_ HANDLE Cached, _In_ HANDLE Direct)
+{
+    HANDLE Section;
+    ULONG i;
 
     for (i = 0; i < ARRAYSIZE(Offsets); i++)
         Transfer(Cached, Offsets[i], TRUE, Offsets[i] | 1);
@@ -113,16 +145,35 @@ START_TEST(FarOffset)
 
     Section = CreateFileMappingW(Cached, NULL, PAGE_READWRITE, 0, 0, NULL);
     ok(Section != NULL, "CreateFileMappingW failed: %lu\n", GetLastError());
-    if (Section != NULL)
-    {
-        for (i = 0; i < ARRAYSIZE(Offsets); i++)
-            MappedWrite(Section, Offsets[i], Offsets[i] | 2, Offsets[i] | 3);
-        CloseHandle(Section);
-        ok(FlushFileBuffers(Cached), "FlushFileBuffers failed: %lu\n", GetLastError());
-        CheckAll("mapped data on the disk", Direct, 3);
-    }
+    if (Section == NULL)
+        return;
+    for (i = 0; i < ARRAYSIZE(Offsets); i++)
+        MappedWrite(Section, Offsets[i], Offsets[i] | 2, Offsets[i] | 3);
+    CloseHandle(Section);
+    ok(FlushFileBuffers(Cached), "FlushFileBuffers failed: %lu\n", GetLastError());
+    CheckAll("mapped data on the disk", Direct, 3);
+}
 
-    CloseHandle(Direct);
-    CloseHandle(Cached);
+START_TEST(FarOffset)
+{
+    WCHAR Path[MAX_PATH];
+    HANDLE Cached, Direct;
+
+    if (!FindTestPath(Path))
+        return;
+    Cached = OpenTestFile(Path, CREATE_ALWAYS, 0);
+    if (Cached != INVALID_HANDLE_VALUE)
+    {
+        if (MakeSparse(Cached))
+        {
+            Direct = OpenTestFile(Path, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING);
+            if (Direct != INVALID_HANDLE_VALUE)
+            {
+                TestFile(Cached, Direct);
+                CloseHandle(Direct);
+            }
+        }
+        CloseHandle(Cached);
+    }
     ok(DeleteFileW(Path), "DeleteFileW failed: %lu\n", GetLastError());
 }
