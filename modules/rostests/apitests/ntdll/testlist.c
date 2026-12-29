@@ -325,6 +325,7 @@ extern void func_CountedUnicodeCompare(void);
 extern void func_RtlHashUnicodeString(void);
 extern void func_RtlCopyMemoryNonTemporal(void);
 extern void func_RtlEnumerateGenericTableLikeADirectory(void);
+extern void func_RtlSplayLinks(void);
 extern void func_RtlMemIoResource(void);
 extern void func_RtlMultipleAllocateHeap(void);
 extern void func_RtlNtPathNameToDosPathName(void);
@@ -734,6 +735,7 @@ const struct test winetest_testlist[] =
     { "RtlHashUnicodeString", func_RtlHashUnicodeString },
     { "RtlCopyMemoryNonTemporal", func_RtlCopyMemoryNonTemporal },
     { "RtlEnumerateGenericTableLikeADirectory", func_RtlEnumerateGenericTableLikeADirectory },
+    { "RtlSplayLinks", func_RtlSplayLinks },
     { "RtlMemIoResource", func_RtlMemIoResource },
     { "RtlMultipleAllocateHeap",        func_RtlMultipleAllocateHeap },
     { "RtlNtPathNameToDosPathName",     func_RtlNtPathNameToDosPathName },

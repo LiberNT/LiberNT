@@ -108,7 +108,7 @@ list(APPEND SOURCE
     sidhash.c
     boundary.c
     slist.c
-    splaytree.c
+    splay.c
     sxsmanifest.c
     sysvol.c
     thread.c
