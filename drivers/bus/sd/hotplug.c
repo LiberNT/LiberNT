@@ -300,11 +300,14 @@ SdBusEnumerateInsertedCard(
     /* A pure-SDIO card exposes only its function PDOs to PnP. */
     NewPdo->IsInternalSdioHost = (NewPdo->CardType == SdCardTypeSdio);
 
-    Status = SdBusSetTransferClock(FdoExtension, NewPdo);
-    if (!NT_SUCCESS(Status))
+    if (NewPdo->CardType != SdCardTypeEmmc && NewPdo->CardType != SdCardTypeMmc)
     {
-        DPRINT1("SdBusEnumerateInsertedCard: clock raise failed "
-                "(0x%08lx), continuing at init speed\n", Status);
+        Status = SdBusSetTransferClock(FdoExtension, NewPdo, FALSE);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("SdBusEnumerateInsertedCard: clock raise failed "
+                    "(0x%08lx), continuing at init speed\n", Status);
+        }
     }
 
     KeAcquireSpinLock(&FdoExtension->Lock, &OldIrql);

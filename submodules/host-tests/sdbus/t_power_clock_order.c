@@ -6,6 +6,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #include <ntifs.h>
+#include <ntddsd.h>
 #include <libernt/drivers/sd/sdhci.h>
 #include <setjmp.h>
 #include <string.h>
@@ -23,6 +24,14 @@ static BOOLEAN CommandsRun, TransferRuns, InterruptLate, InterruptHolds;
 static ULONG CardAnswer, IssuedAddress[4], IssuedCount;
 static ucontext_t RequestSide, InterruptSide;
 static VOID InterruptGoesOn(VOID);
+static ULONG StatusAsked, Stopped;
+static BOOLEAN EmmcRun, InterruptLocked, ClockGlitch, HoldReady, LostCardEvent;
+static ULONG SpuriousWakes, NextSector;
+static VOID EmmcPoll(ULONG Register);
+static VOID EmmcInterrupt(VOID);
+static ULONG EmmcData(VOID);
+static VOID EmmcBusyReleased(VOID);
+static VOID EmmcWrite(ULONG Register, ULONG Value, ULONG Size);
 
 static ULONG ModelOffset(volatile VOID *Address, ULONG Size)
 {
@@ -45,6 +54,15 @@ static ULONG ModelRead(volatile VOID *Address, ULONG Size)
     RtlCopyMemory(&Value, &Registers[Register], Size);
     if (CommandsRun && Register == SDHCI_SDMA_ADDRESS && InterruptHolds)
         swapcontext(&InterruptSide, &RequestSide);
+    if (EmmcRun)
+    {
+        if (Register == SDHCI_BUFFER_DATA_PORT)
+            Value = EmmcData();
+        if (Register == SDHCI_PRESENT_STATE)
+            EmmcBusyReleased();
+        EmmcPoll(Register);
+        EmmcInterrupt();
+    }
     return Value;
 }
 
@@ -54,7 +72,21 @@ static VOID ModelWrite(volatile VOID *Address, ULONG Value, ULONG Size)
 
     if (!ControllerPowered)
         return;
-    if (CommandsRun && Register == SDHCI_INT_STATUS)
+    if (CommandsRun && Register == SDHCI_COMMAND)
+    {
+        UCHAR Index = Value >> SDHCI_CMD_INDEX_SHIFT;
+
+        if (Index == SDCMD_SEND_STATUS)
+            StatusAsked++;
+        if (Index == SDCMD_STOP_TRANSMISSION)
+            Stopped++;
+        RegisterFile[SDHCI_RESPONSE0 / 4] = SD_STATUS_READY_FOR_DATA | (SD_STATE_TRANSFER << SD_STATUS_CURRENT_STATE_SHIFT);
+        RegisterFile[SDHCI_INT_STATUS / 4] |= SDHCI_INT_CMD_COMPLETE;
+    }
+    if (EmmcRun && Register == SDHCI_INT_STATUS &&
+        (Value & RegisterFile[SDHCI_INT_STATUS / 4] & (SDHCI_INT_CARD_INSERTION | SDHCI_INT_CARD_REMOVAL)))
+        LostCardEvent = TRUE;
+    if ((CommandsRun || EmmcRun) && Register == SDHCI_INT_STATUS)
         Value = RegisterFile[SDHCI_INT_STATUS / 4] & ~Value;
     if (CommandsRun && Register == SDHCI_TRANSFER_MODE && Size == 4)
     {
@@ -67,7 +99,7 @@ static VOID ModelWrite(volatile VOID *Address, ULONG Value, ULONG Size)
     }
     if (Register == SDHCI_POWER_CONTROL)
         PowerWrittenAt = ++Events;
-    if (Register == SDHCI_SOFTWARE_RESET && !ResetSticks)
+    if (Register == SDHCI_SOFTWARE_RESET && (Value & SDHCI_RESET_ALL) && !ResetSticks)
     {
         RtlZeroMemory(RegisterFile, sizeof(RegisterFile));
         Value = 0;
@@ -81,7 +113,21 @@ static VOID ModelWrite(volatile VOID *Address, ULONG Value, ULONG Size)
         if (!ClockWrittenAt)
             ClockWrittenAt = ++Events;
     }
+    if (EmmcRun && Register == SDHCI_HOST_CONTROL2 &&
+        ((*(PUSHORT)&Registers[Register] ^ Value) & SDHCI_HC2_UHS_MODE_MASK) &&
+        (Registers[SDHCI_CLOCK_CONTROL] & SDHCI_CLK_SD_CLK_ENABLE))
+        ClockGlitch = TRUE;
     RtlCopyMemory(&Registers[Register], &Value, Size);
+    if (EmmcRun)
+    {
+        if (HoldReady && Register == SDHCI_INT_STATUS)
+        {
+            HoldReady = FALSE;
+            swapcontext(&InterruptSide, &RequestSide);
+        }
+        EmmcWrite(Register, Value, Size);
+        EmmcInterrupt();
+    }
 }
 
 #undef READ_REGISTER_UCHAR
@@ -104,13 +150,21 @@ static ULONG SignalsNow(VOID) { return *(PULONG)&Registers[SDHCI_INT_SIGNAL_ENAB
 
 #define NDEBUG
 #include <debug.h>
+#include <drivers/bus/sd/sdhost.h>
+#include <drivers/bus/sd/dwmmc.h>
 #include "sdbus_power_clock_code.h"
 #include "sdbus_interrupt_code.h"
 /* Bits 23, 22 and 19 of the card status, as the answer to CMD3 holds them */
 #define SD_R6_COM_CRC_ERROR 0x00008000
 #define SD_R6_ILLEGAL_CMD   0x00004000
-#define SD_R6_ERROR         0x00002000
-#include "sdbus_response_code.h"
+#define SdBusWaitForBusyRelease SdBusEnumWaitForBusyRelease
+#define SdBusEnumerateCard SdBusEnumerateEmmc
+#define SdBusSetTransferClock SdBusSetEmmcClock
+#include <drivers/bus/sd/enum.c>
+#undef SdBusSetTransferClock
+#undef SdBusEnumerateCard
+#undef SdBusWaitForBusyRelease
+#include <drivers/bus/sd/emmc.c>
 #include "sdbus_sdio_response_code.h"
 #include <sdk/lib/drivers/csq/csq.c>
 #include <drivers/bus/sd/request.c>
@@ -155,12 +209,17 @@ static VOID (*DuringRequest)(VOID);
 
 NTSTATUS SdBusEnumerateCard(PFDO_EXTENSION FdoExtension, PPDO_EXTENSION PdoExtension, BOOLEAN ForceNoUhs)
 {
-    UNREFERENCED_PARAMETER(FdoExtension);
-    UNREFERENCED_PARAMETER(ForceNoUhs);
     Identified++;
     if (!ControllerPowered || !(ClockNow() & SDHCI_CLK_SD_CLK_ENABLE))
         return STATUS_IO_TIMEOUT;
     Note(EvCard);
+    if (EmmcRun)
+    {
+        NTSTATUS Status = SdBusEnumerateEmmc(FdoExtension, PdoExtension, ForceNoUhs);
+
+        CardKnown = NT_SUCCESS(Status);
+        return Status;
+    }
     if (CardSwapped)
         PdoExtension->Cid.ManufacturerId ^= 0xFF;
     CardKnown = TRUE;
@@ -183,9 +242,20 @@ static NTSTATUS NTAPI RunRequest(PVOID Context, PVOID Request)
     return STATUS_SUCCESS;
 }
 
-NTSTATUS SdBusSetTransferClock(PFDO_EXTENSION FdoExtension, PPDO_EXTENSION PdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); UNREFERENCED_PARAMETER(PdoExtension); return STATUS_SUCCESS; }
+NTSTATUS SdBusSetTransferClock(PFDO_EXTENSION FdoExtension, PPDO_EXTENSION PdoExtension, BOOLEAN AfterHs200)
+{
+    return EmmcRun ? SdBusSetEmmcClock(FdoExtension, PdoExtension, AfterHs200) : STATUS_SUCCESS;
+}
+
+VOID SdBusHardwareSetPllClock(PFDO_EXTENSION FdoExtension, ULONG TargetClockKhz)
+{
+    /* A 208 MHz PLL can supply exactly 52 MHz with the SDHCI divider. */
+    if (EmmcRun)
+        FdoExtension->MaxClockFrequency = TargetClockKhz == 52000 ? 208000 : 200000;
+}
+
+VOID SdBusHardwareSelectPins(PFDO_EXTENSION FdoExtension, BOOLEAN MmcTiming) { UNREFERENCED_PARAMETER(FdoExtension); UNREFERENCED_PARAMETER(MmcTiming); }
 NTSTATUS SdBusSetSdioFunctionEnabled(PPDO_EXTENSION PdoExtension, BOOLEAN Enable) { UNREFERENCED_PARAMETER(PdoExtension); UNREFERENCED_PARAMETER(Enable); return STATUS_SUCCESS; }
-NTSTATUS SdBusEnumerateInsertedCard(PFDO_EXTENSION FdoExtension, BOOLEAN Notify, BOOLEAN Hotplug) { UNREFERENCED_PARAMETER(FdoExtension); UNREFERENCED_PARAMETER(Notify); UNREFERENCED_PARAMETER(Hotplug); return STATUS_SUCCESS; }
 VOID SdBusHardwareInitializeController(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
 VOID SdBusProcessPendingSdioEnables(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
 VOID SdBusRefreshCardInterrupt(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
@@ -228,6 +298,12 @@ NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR
     UNREFERENCED_PARAMETER(WaitMode);
     UNREFERENCED_PARAMETER(Alertable);
     HOST_CHECK(KeGetCurrentIrql() < DISPATCH_LEVEL || (Timeout && !Timeout->QuadPart));
+    if (Object == &Fdo.CommandEvent && SpuriousWakes)
+    {
+        SpuriousWakes--;
+        HostSetInterruptTime(KeQueryInterruptTime() + SD_CMD_TIMEOUT_MS * 10000ULL);
+        return STATUS_SUCCESS;
+    }
     if (Object == &WorkerThreadObject)
     {
         RunWorker();
@@ -457,7 +533,15 @@ static VOID HardwareSleeps(VOID)
     ControllerPowered = CardKnown = FALSE;
 }
 
-typedef struct { SDBUS_REQUEST_PACKET Packet; PIRP Irp; BOOLEAN Done; NTSTATUS Status; } REQUEST;
+typedef struct
+{
+    SDBUS_REQUEST_PACKET Packet;
+    PIRP Irp;
+    BOOLEAN Done;
+    NTSTATUS Status;
+    ULONG Data[128];
+} REQUEST;
+
 static NTSTATUS NTAPI RequestDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 {
     REQUEST *Request = Context;
@@ -466,6 +550,8 @@ static NTSTATUS NTAPI RequestDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID C
     HOST_CHECK(!Request->Done);
     Request->Done = TRUE;
     Request->Status = Irp->IoStatus.Status;
+    if (Request->Packet.Parameters.DeviceCommand.Mdl)
+        IoFreeMdl(Request->Packet.Parameters.DeviceCommand.Mdl);
     free(Irp);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
@@ -476,6 +562,21 @@ static VOID Submit(REQUEST *Request)
 
     RtlZeroMemory(Request, sizeof(*Request));
     Request->Packet.RequestFunction = SDRF_DEVICE_COMMAND;
+    if (EmmcRun)
+    {
+        SDCMD_DESCRIPTOR *Command = &Request->Packet.Parameters.DeviceCommand.CmdDesc;
+        PMDL Mdl = IoAllocateMdl(Request->Data, sizeof(Request->Data), FALSE, FALSE, NULL);
+
+        MmBuildMdlForNonPagedPool(Mdl);
+        Command->Cmd = SDCMD_READ_SINGLE_BLOCK;
+        Command->CmdClass = SDCC_STANDARD;
+        Command->TransferDirection = SDTD_READ;
+        Command->TransferType = SDTT_SINGLE_BLOCK;
+        Command->ResponseType = SDRT_1;
+        Request->Packet.Parameters.DeviceCommand.Argument = ++NextSector;
+        Request->Packet.Parameters.DeviceCommand.Length = sizeof(Request->Data);
+        Request->Packet.Parameters.DeviceCommand.Mdl = Mdl;
+    }
     Request->Irp = HostAllocateIrp(2);
     Stack = IoGetNextIrpStackLocation(Request->Irp);
     Stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
@@ -831,6 +932,18 @@ static VOID InterruptGoesOn(VOID)
     HOST_CHECK(!InterruptHolds);
 }
 
+static VOID PauseInterrupt(VOID)
+{
+    InterruptHolds = TRUE;
+    getcontext(&InterruptSide);
+    InterruptSide.uc_stack.ss_sp = InterruptStack;
+    InterruptSide.uc_stack.ss_size = sizeof(InterruptStack);
+    InterruptSide.uc_link = &RequestSide;
+    makecontext(&InterruptSide, InterruptBody, 0);
+    swapcontext(&RequestSide, &InterruptSide);
+    HOST_CHECK(InterruptHolds);
+}
+
 VOID KeStallExecutionProcessor(ULONG MicroSeconds)
 {
     HostSetInterruptTime(KeQueryInterruptTime() + (ULONGLONG)MicroSeconds * 10);
@@ -843,41 +956,26 @@ VOID KeStallExecutionProcessor(ULONG MicroSeconds)
     {
         /* It stops right after it has read the DMA address */
         InterruptLate = FALSE;
-        InterruptHolds = TRUE;
-        getcontext(&InterruptSide);
-        InterruptSide.uc_stack.ss_sp = InterruptStack;
-        InterruptSide.uc_stack.ss_size = sizeof(InterruptStack);
-        InterruptSide.uc_link = &RequestSide;
-        makecontext(&InterruptSide, InterruptBody, 0);
-        swapcontext(&RequestSide, &InterruptSide);
-        HOST_CHECK(InterruptHolds);
+        PauseInterrupt();
     }
 }
 
 /* Whoever wants the interrupt lock waits for the interrupt routine */
 BOOLEAN KeSynchronizeExecution(PKINTERRUPT Interrupt, PKSYNCHRONIZE_ROUTINE Routine, PVOID Context)
 {
+    BOOLEAN Result;
+
     UNREFERENCED_PARAMETER(Interrupt);
-    InterruptGoesOn();
-    return Routine(Context);
+    if (InterruptHolds)
+        InterruptGoesOn();
+    InterruptLocked = TRUE;
+    Result = Routine(Context);
+    InterruptLocked = FALSE;
+    if (EmmcRun)
+        EmmcInterrupt();
+    return Result;
 }
 
-static ULONG StatusAsked, Stopped;
-NTSTATUS SdBusSendCommand(PFDO_EXTENSION FdoExtension, UCHAR CommandIndex, ULONG Argument, USHORT CommandFlags, PULONG Response)
-{
-    UNREFERENCED_PARAMETER(FdoExtension);
-    UNREFERENCED_PARAMETER(Argument);
-    UNREFERENCED_PARAMETER(CommandFlags);
-    if (CommandIndex == SDCMD_SEND_STATUS)
-        StatusAsked++;
-    if (CommandIndex == SDCMD_STOP_TRANSMISSION)
-        Stopped++;
-    if (Response)
-        *Response = SD_STATUS_READY_FOR_DATA | (SD_STATE_TRANSFER << SD_STATUS_CURRENT_STATE_SHIFT);
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS SdBusResetHost(PFDO_EXTENSION FdoExtension, UCHAR ResetMask) { UNREFERENCED_PARAMETER(FdoExtension); UNREFERENCED_PARAMETER(ResetMask); return STATUS_SUCCESS; }
 static VOID NTAPI CommandDpc(PKDPC Dpc, PVOID Context, PVOID Argument1, PVOID Argument2)
 {
     UNREFERENCED_PARAMETER(Dpc);
@@ -1022,6 +1120,751 @@ static VOID TestCardAnswers(VOID)
     HOST_CHECK(SdBusR6Status(0x12340500 | SD_R6_ERROR | SD_R6_COM_CRC_ERROR | SD_R6_ILLEGAL_CMD) == STATUS_DEVICE_DATA_ERROR);
 }
 
+#define HC2 (*(PUSHORT)&Registers[SDHCI_HOST_CONTROL2])
+#define PRESENT RegisterFile[SDHCI_PRESENT_STATE / 4]
+#define PENDING RegisterFile[SDHCI_INT_STATUS / 4]
+#define TUNING_BITS (SDHCI_HC2_EXEC_TUNING | SDHCI_HC2_SAMPLING_CLK_SELECT)
+
+enum TUNE_FAULT
+{
+    Clean, LastBlock, MissOnce, NoWindow, NeverEnds, NoReady, ReadyAndError,
+    LateError, StuckData, StuckReset, BadEntry, LostEntry, BadFinal,
+    HeldReady, Expired, BadState, FinalState, DatActive, EntryCrc, EntrySilent, EntryCardCrc, EntryState, Refused, BusyForever,
+    SlowReady, SlowIdle, SlowCommand, LegacyOnly, ProbeCrc, ProbeTimeout, ProbeIndex, ProbeEnd,
+    FinalTimeout, FinalIndex, FinalEnd
+};
+
+enum EXIT_FAULT
+{
+    ExitOk, NoClock, NoSwitch, Rejected, NoStatus, NotReady, NotTran, BusyError, NoReply, BadCrc, SlowState, DeadCard, NewCid, BadRetry,
+    HighSwitch, HighBusy, HighHost, HighClock, HighTimeout, HighRejected, HighState, NoHighSpeed
+};
+
+static struct
+{
+    enum TUNE_FAULT Fault;
+    enum EXIT_FAULT Exit;
+    BOOLEAN Busy, Buffered, ReadingCsd, Switching, EntryChecked, ExitChecked, ClockFailed;
+    ULONG Attempts, Blocks, Resets, Words, PortReads, EmptyReads, Interrupts;
+    ULONG Switches, Exits, Probes, ResetsAtStart, CardResets, Width;
+    ULONG HighSwitches, HighChecks;
+    ULONG Signals, Unsafe, OpConds, Identities, Selected, Verified, SlowChecks;
+    ULONG DelayReady, DelayIdle, DelayCommand, Sector, Reads[5], SubmitAt;
+    ULONG Media[5][128];
+    UCHAR Csd[512];
+    REQUEST *During;
+} Card;
+
+NTSTATUS SdBusHardwareSetHs400EnhancedStrobe(PFDO_EXTENSION FdoExtension, BOOLEAN Enable)
+{
+    UNREFERENCED_PARAMETER(FdoExtension);
+    UNREFERENCED_PARAMETER(Enable);
+    Card.Unsafe++;
+    return STATUS_NOT_SUPPORTED;
+}
+
+VOID SdBusInitializeDeviceUsage(PSDBUS_COMMON_EXTENSION Common, BOOLEAN Pagable)
+{
+    Common->PowerPagable = Pagable;
+}
+
+static VOID EmmcInterrupt(VOID)
+{
+    BOOLEAN Ready;
+
+    if (InterruptLocked || !Fdo.InterruptObject || !ControllerPowered)
+        return;
+
+    InterruptLocked = TRUE;
+    Ready = (PENDING & SDHCI_INT_BUFFER_READ_READY) != 0;
+    if (SdBusInterruptService(Fdo.InterruptObject, &Fdo) && Card.Attempts && Ready)
+        Card.Interrupts++;
+    InterruptLocked = FALSE;
+}
+
+static VOID EmmcPoll(ULONG Register)
+{
+    if (Card.Fault == Expired && Card.Attempts &&
+        (Register == SDHCI_INT_STATUS || Register == SDHCI_PRESENT_STATE))
+        HostSetInterruptTime(KeQueryInterruptTime() + 200 * 10000ULL);
+    if (Register == SDHCI_INT_STATUS && Card.DelayReady)
+    {
+        Card.DelayReady = 0;
+        HostSetInterruptTime(KeQueryInterruptTime() + 200 * 10000ULL);
+        PENDING |= SDHCI_INT_BUFFER_READ_READY;
+    }
+    if (Register == SDHCI_PRESENT_STATE && Card.DelayIdle)
+    {
+        Card.DelayIdle--;
+        if (!Card.DelayIdle)
+        {
+            HostSetInterruptTime(KeQueryInterruptTime() + 200 * 10000ULL);
+            PRESENT &= ~SDHCI_PS_DATA_INHIBIT;
+        }
+    }
+    if (Register == SDHCI_INT_STATUS && Card.DelayCommand && !SpuriousWakes)
+    {
+        Card.DelayCommand = 0;
+        PENDING |= SDHCI_INT_CMD_COMPLETE;
+    }
+}
+
+static ULONG EmmcData(VOID)
+{
+    ULONG Value = 0;
+
+    if (!Card.Words || !(PRESENT & SDHCI_PS_BUFFER_READ_ENABLE))
+    {
+        Card.EmptyReads++;
+        return 0;
+    }
+    if (Card.ReadingCsd)
+        RtlCopyMemory(&Value, Card.Csd + sizeof(Card.Csd) - Card.Words * sizeof(Value), sizeof(Value));
+    else if (Card.Sector)
+        Value = Card.Media[Card.Sector][128 - Card.Words];
+    else
+        Card.PortReads++;
+    if (!--Card.Words)
+    {
+        PRESENT &= ~(SDHCI_PS_BUFFER_READ_ENABLE | SDHCI_PS_DATA_INHIBIT);
+        if (Card.Sector)
+        {
+            Card.Sector = 0;
+            PENDING |= SDHCI_INT_XFER_COMPLETE;
+        }
+        else if (Card.ReadingCsd)
+        {
+            PENDING |= SDHCI_INT_XFER_COMPLETE;
+            if (Card.Fault == DatActive && Card.CardResets == 1 && Fdo.CurrentBusWidth > 1)
+                PRESENT |= SDHCI_PS_DATA_INHIBIT;
+        }
+        else if (Card.Attempts == 1 && Card.Fault == LateError)
+            PENDING |= SDHCI_INT_ERROR | SDHCI_INT_DATA_CRC;
+        Card.ReadingCsd = FALSE;
+    }
+    return Value;
+}
+
+static VOID EmmcBlock(VOID)
+{
+    ULONG Size = RegisterFile[SDHCI_BLOCK_SIZE / 4] & SDHCI_BLOCK_SIZE_MASK;
+
+    if (!Card.EntryChecked || Card.Csd[EMMC_EXT_CSD_HS_TIMING] != EMMC_TIMING_HS200 ||
+        !(HC2 & SDHCI_HC2_EXEC_TUNING) || Fdo.CurrentClockKhz != 200000 ||
+        (PRESENT & (SDHCI_PS_CMD_INHIBIT | SDHCI_PS_DATA_INHIBIT)) ||
+        Size != Card.Width * 16 || Card.Words)
+        Card.Unsafe++;
+    Card.Blocks++;
+    if (Card.Fault == NeverEnds || ((Card.Fault == LastBlock || Card.Fault == Expired) && Card.Blocks < 40))
+    {
+        PENDING |= SDHCI_INT_BUFFER_READ_READY;
+        return;
+    }
+    if (Card.Fault == NoReady && Card.Attempts == 1)
+    {
+        PRESENT |= SDHCI_PS_CMD_INHIBIT | SDHCI_PS_DATA_INHIBIT;
+        return;
+    }
+    HC2 &= ~SDHCI_HC2_EXEC_TUNING;
+    if (Card.Fault != NoWindow && Card.Fault != StuckReset &&
+        !(Card.Fault == MissOnce && Card.Attempts == 1))
+        HC2 |= SDHCI_HC2_SAMPLING_CLK_SELECT;
+    if (Card.Fault == StuckData && Card.Attempts == 1)
+        PRESENT |= SDHCI_PS_DATA_INHIBIT;
+    if (Card.Buffered)
+    {
+        Card.Words = Size / 4;
+        PRESENT |= SDHCI_PS_BUFFER_READ_ENABLE | SDHCI_PS_DATA_INHIBIT;
+    }
+    PENDING |= SDHCI_INT_BUFFER_READ_READY | SDHCI_INT_CARD_INSERTION;
+    if (Card.Fault == SlowReady)
+    {
+        PENDING &= ~SDHCI_INT_BUFFER_READ_READY;
+        Card.DelayReady = 1;
+    }
+    if (Card.Fault == SlowIdle)
+    {
+        PRESENT |= SDHCI_PS_DATA_INHIBIT;
+        Card.DelayIdle = 2;
+    }
+    if (Card.Fault == HeldReady && !InterruptHolds)
+    {
+        InterruptLocked = HoldReady = TRUE;
+        PauseInterrupt();
+        Card.Interrupts++;
+    }
+    if (Card.Fault == ReadyAndError && Card.Attempts == 1)
+        PENDING |= SDHCI_INT_ERROR | SDHCI_INT_DATA_CRC;
+}
+
+static VOID EmmcBusyReleased(VOID)
+{
+    if (!Card.Busy)
+        return;
+
+    Card.Busy = FALSE;
+    PRESENT &= ~SDHCI_PS_DATA_INHIBIT;
+    if ((Card.Exits && Card.Exit == BusyError) || (Card.HighSwitches && Card.Exit == HighBusy))
+        PENDING |= SDHCI_INT_ERROR | SDHCI_INT_DATA_TIMEOUT;
+    else
+        PENDING |= SDHCI_INT_XFER_COMPLETE;
+}
+
+static ULONG EmmcStatus(VOID)
+{
+    if (!Card.Switching)
+    {
+        if (Card.Csd[EMMC_EXT_CSD_HS_TIMING] == EMMC_TIMING_HS200)
+        {
+            static const struct { enum TUNE_FAULT Probe, Final; ULONG Bit; } Errors[] =
+            {
+                { ProbeCrc, BadFinal, SDHCI_INT_CMD_CRC },
+                { ProbeTimeout, FinalTimeout, SDHCI_INT_CMD_TIMEOUT },
+                { ProbeIndex, FinalIndex, SDHCI_INT_CMD_INDEX },
+                { ProbeEnd, FinalEnd, SDHCI_INT_CMD_END_BIT }
+            };
+
+            Card.Probes++;
+            for (ULONG i = 0; i < RTL_NUMBER_OF(Errors); i++)
+            {
+                if ((Card.Probes == 1 && Card.Fault == Errors[i].Probe) ||
+                    (Card.Probes == 2 && Card.Fault == Errors[i].Final))
+                    PENDING |= SDHCI_INT_ERROR | Errors[i].Bit;
+            }
+            if ((Card.Probes == 1 && Card.Fault == BadState) || (Card.Probes == 2 && Card.Fault == FinalState))
+                return EMMC_STATE_DATA << EMMC_STATUS_CURRENT_STATE_SHIFT;
+            if (Card.Probes == 2 && !(PENDING & SDHCI_INT_ERROR))
+                Card.Verified++;
+        }
+        else if (Card.Fault == LegacyOnly && Card.CardResets == 1 && Fdo.CurrentBusWidth > 1)
+        {
+            PENDING |= SDHCI_INT_ERROR | SDHCI_INT_CMD_TIMEOUT;
+        }
+        else if ((Card.CardResets > 1 || Card.Switches) && Fdo.CurrentBusWidth > 1)
+        {
+            if ((HC2 & (TUNING_BITS | SDHCI_HC2_UHS_MODE_MASK)) || Fdo.HostHighSpeed || Fdo.CurrentClockKhz > 26000)
+                Card.Unsafe++;
+            if (Card.CardResets > 1 && Card.Exit == BadRetry)
+                return CARD_READY | EMMC_STATUS_SWITCH_ERROR;
+            if (Card.Exit == SlowState && Card.CardResets == 1)
+                return EMMC_STATE_DATA << EMMC_STATUS_CURRENT_STATE_SHIFT;
+            Card.SlowChecks++;
+            Card.Verified++;
+        }
+        return CARD_READY;
+    }
+
+    Card.Switching = FALSE;
+    if (Card.HighSwitches)
+    {
+        Card.HighChecks++;
+        if ((HC2 & (TUNING_BITS | SDHCI_HC2_UHS_MODE_MASK)) || !Fdo.HostHighSpeed ||
+            !(Registers[SDHCI_HOST_CONTROL] & SDHCI_HC_HIGH_SPEED) || Fdo.CurrentClockKhz != 52000 ||
+            (PRESENT & SDHCI_PS_DATA_INHIBIT))
+            Card.Unsafe++;
+        if (Card.Exit == HighTimeout)
+            PENDING |= SDHCI_INT_ERROR | SDHCI_INT_CMD_TIMEOUT;
+        else if (Card.Exit == HighRejected)
+            return CARD_READY | EMMC_STATUS_SWITCH_ERROR;
+        else if (Card.Exit == HighState)
+            return EMMC_STATE_DATA << EMMC_STATUS_CURRENT_STATE_SHIFT;
+        else
+            Card.Verified++;
+    }
+    else if (!Card.Exits)
+    {
+        if ((HC2 & SDHCI_HC2_UHS_MODE_MASK) != SDHCI_HC2_UHS_SDR104 ||
+            Fdo.CurrentClockKhz > 26000)
+            Card.Unsafe++;
+        if (Card.Fault == BadEntry)
+            return CARD_READY | EMMC_STATUS_SWITCH_ERROR;
+        Card.EntryChecked = TRUE;
+        if (Card.Fault == EntryCrc)
+            PENDING |= SDHCI_INT_ERROR | SDHCI_INT_CMD_CRC;
+        if (Card.Fault == EntryCardCrc)
+            return CARD_READY | SD_STATUS_COM_CRC_ERROR;
+        if (Card.Fault == EntrySilent)
+            SpuriousWakes = 1;
+        if (Card.Fault == EntryState)
+            return EMMC_STATE_DATA << EMMC_STATUS_CURRENT_STATE_SHIFT;
+    }
+    else
+    {
+        if ((HC2 & (TUNING_BITS | SDHCI_HC2_UHS_MODE_MASK)) || Fdo.HostHighSpeed ||
+            Fdo.CurrentClockKhz > 26000)
+            Card.Unsafe++;
+        switch (Card.Exit)
+        {
+            case Rejected: return CARD_READY | EMMC_STATUS_SWITCH_ERROR;
+            case BadCrc: return CARD_READY | SD_STATUS_COM_CRC_ERROR;
+            case NoReply: SpuriousWakes = 3; break;
+            case DeadCard:
+            case BadRetry:
+            case NewCid:
+            case NoStatus: PENDING |= SDHCI_INT_ERROR | SDHCI_INT_CMD_TIMEOUT; break;
+            case NotReady: return CARD_READY & ~SD_STATUS_READY_FOR_DATA;
+            case NotTran: return SD_STATUS_READY_FOR_DATA;
+            default: Card.ExitChecked = TRUE; Card.Verified++; break;
+        }
+    }
+    return CARD_READY;
+}
+
+static LONG EmmcClock(UCHAR Timing)
+{
+    return Timing == EMMC_TIMING_HS200 ? 200000 : Timing == EMMC_TIMING_HIGH_SPEED ? 52000 : 25000;
+}
+
+static VOID EmmcWrite(ULONG Register, ULONG Value, ULONG Size)
+{
+    ULONG Index, Argument, Response = CARD_READY;
+
+    if (Register == SDHCI_SOFTWARE_RESET && Value)
+    {
+        if (InterruptHolds)
+        {
+            InterruptGoesOn();
+            InterruptLocked = FALSE;
+        }
+        if (Value & SDHCI_RESET_CMD)
+            PRESENT &= ~SDHCI_PS_CMD_INHIBIT;
+        if (Value & SDHCI_RESET_DATA)
+        {
+            PRESENT &= ~(SDHCI_PS_DATA_INHIBIT | SDHCI_PS_BUFFER_READ_ENABLE);
+            Card.Words = 0;
+            PENDING &= ~(SDHCI_INT_BUFFER_READ_READY | SDHCI_INT_XFER_COMPLETE);
+        }
+        if (Card.Attempts && Value == (SDHCI_RESET_CMD | SDHCI_RESET_DATA))
+        {
+            if (HC2 & TUNING_BITS)
+                Card.Unsafe++;
+            Card.Resets++;
+            if (Card.Fault == StuckReset && Card.Resets == 1)
+                return;
+        }
+        Registers[Register] = 0;
+    }
+    if (Register == SDHCI_HOST_CONTROL2 && (Value & SDHCI_HC2_EXEC_TUNING))
+    {
+        if ((Value & SDHCI_HC2_SAMPLING_CLK_SELECT) ||
+            (Card.Attempts && Card.Resets == Card.ResetsAtStart))
+            Card.Unsafe++;
+        Card.ResetsAtStart = Card.Resets;
+        Card.Attempts++;
+        Card.Signals = SignalsNow();
+        PENDING |= SDHCI_INT_CARD_REMOVAL;
+    }
+    if (Register == SDHCI_HOST_CONTROL && Card.HighSwitches && Card.Exit == HighHost)
+        Registers[Register] &= ~SDHCI_HC_HIGH_SPEED;
+    if (Register == SDHCI_CLOCK_CONTROL && !Card.ClockFailed && (Value & SDHCI_CLK_FREQ_SEL_MASK) &&
+        ((Card.Exit == NoClock && Card.Attempts) || (Card.Exit == HighClock && Fdo.MaxClockFrequency == 208000)))
+    {
+        Registers[Register] &= ~SDHCI_CLK_INT_CLK_STABLE;
+        Card.ClockFailed = TRUE;
+    }
+    if (Register == SDHCI_COMMAND)
+        Index = Value >> SDHCI_CMD_INDEX_SHIFT;
+    else if (Register == SDHCI_TRANSFER_MODE && Size == 4)
+        Index = Value >> (16 + SDHCI_CMD_INDEX_SHIFT);
+    else
+        return;
+
+    Argument = RegisterFile[SDHCI_ARGUMENT / 4];
+    if (Card.During && Index == Card.SubmitAt)
+    {
+        Submit(Card.During);
+        HOST_CHECK(!Card.During->Done && !Executed);
+        HOST_CHECK(SdBusAcquireRequestAdmission(&Fdo) == STATUS_DEVICE_NOT_READY);
+        Card.During = NULL;
+    }
+    if (Index == SDCMD_SEND_TUNING_BLOCK_MMC)
+    {
+        EmmcBlock();
+        return;
+    }
+    if (Index == SDCMD_READ_SINGLE_BLOCK)
+    {
+        UCHAR Timing = Card.Csd[EMMC_EXT_CSD_HS_TIMING];
+
+        Executed++;
+        if (!CardKnown || !(ClockNow() & SDHCI_CLK_SD_CLK_ENABLE) || !Card.Verified || !Argument || Argument >= RTL_NUMBER_OF(Card.Media) ||
+            Timing != Child.ExtCsd[EMMC_EXT_CSD_HS_TIMING] || Fdo.HostHighSpeed != (Timing != EMMC_TIMING_LEGACY) ||
+            Fdo.CurrentBusWidth != Card.Width || (PRESENT & SDHCI_PS_DATA_INHIBIT) ||
+            Fdo.CurrentClockKhz != EmmcClock(Timing) ||
+            (HC2 & TUNING_BITS) != (Timing == EMMC_TIMING_HS200 ? SDHCI_HC2_SAMPLING_CLK_SELECT : 0))
+        {
+            Card.Unsafe++;
+            PENDING |= SDHCI_INT_ERROR | SDHCI_INT_CMD_INDEX;
+            return;
+        }
+        Card.Reads[Argument]++;
+        Card.Sector = Argument;
+        Card.Words = 128;
+        PRESENT |= SDHCI_PS_BUFFER_READ_ENABLE | SDHCI_PS_DATA_INHIBIT;
+        PENDING |= SDHCI_INT_BUFFER_READ_READY;
+    }
+    if (Index == SDCMD_GO_IDLE_STATE)
+    {
+        Card.CardResets++;
+        if (Card.CardResets > 1 && ((HC2 & (TUNING_BITS | SDHCI_HC2_UHS_MODE_MASK)) ||
+            Fdo.HostHighSpeed || Fdo.CurrentClockKhz > SD_INIT_CLOCK_KHZ || Fdo.CurrentBusWidth != 1 ||
+            !(ClockNow() & SDHCI_CLK_SD_CLK_ENABLE) || Argument))
+            Card.Unsafe++;
+        if (Card.CardResets == 2 && Card.Exit == NoReply && !SpuriousWakes)
+            Card.Unsafe++;
+        Card.Switching = Card.Busy = FALSE;
+        Card.Verified = 0;
+        SpuriousWakes = 0;
+        Card.Csd[EMMC_EXT_CSD_HS_TIMING] = EMMC_TIMING_LEGACY;
+    }
+    if (Index == SDCMD_IO_SEND_OP_COND || (Index == SDCMD_SEND_IF_COND && Argument))
+    {
+        if (Card.CardResets > 1)
+            Card.Unsafe++;
+        PENDING |= SDHCI_INT_ERROR | SDHCI_INT_CMD_TIMEOUT;
+        return;
+    }
+    if (Index == SDCMD_SEND_OP_COND)
+    {
+        Card.OpConds++;
+        if (Card.Exit == DeadCard && Card.CardResets >= 2)
+        {
+            PENDING |= SDHCI_INT_ERROR | SDHCI_INT_CMD_TIMEOUT;
+            return;
+        }
+        Response = MMC_OCR_BUSY | MMC_OCR_SECTOR_MODE;
+    }
+    if (Index == SDCMD_SELECT_CARD)
+        Card.Selected++;
+    if (Index == SDCMD_SET_BLOCKLEN)
+        PENDING |= SDHCI_INT_CARD_REMOVAL;
+    if (Index == SDCMD_ALL_SEND_CID)
+    {
+        Card.Identities++;
+        Response = (Card.Exit == NewCid && Card.CardResets == 2) ? 0x10000 : 0;
+    }
+    if (Index == SDCMD_SEND_IF_COND)
+    {
+        PENDING |= SDHCI_INT_CARD_REMOVAL;
+        Card.Words = 128;
+        Card.ReadingCsd = TRUE;
+        PRESENT |= SDHCI_PS_BUFFER_READ_ENABLE | SDHCI_PS_DATA_INHIBIT;
+        PENDING |= SDHCI_INT_BUFFER_READ_READY;
+    }
+    if (Index == SDCMD_SWITCH_FUNC && (UCHAR)(Argument >> 16) == EMMC_EXT_CSD_HS_TIMING)
+    {
+        UCHAR Timing = Argument >> 8;
+
+        Card.Switches++;
+        if (Card.CardResets > 1)
+            Card.Unsafe++;
+        if (Timing == EMMC_TIMING_HIGH_SPEED)
+        {
+            Card.HighSwitches++;
+            if (!Card.Verified || Card.Csd[EMMC_EXT_CSD_HS_TIMING] != EMMC_TIMING_LEGACY ||
+                Fdo.HostHighSpeed || Fdo.CurrentClockKhz > 25000 || (HC2 & (TUNING_BITS | SDHCI_HC2_UHS_MODE_MASK)))
+                Card.Unsafe++;
+            Card.Verified = 0;
+            if (Card.Exit == HighSwitch)
+            {
+                PENDING |= SDHCI_INT_ERROR | SDHCI_INT_CMD_TIMEOUT;
+                return;
+            }
+        }
+        if (Timing == EMMC_TIMING_HS200 && Card.Fault == Refused)
+        {
+            RegisterFile[SDHCI_RESPONSE0 / 4] = CARD_READY | SD_STATUS_ERROR;
+            PENDING |= SDHCI_INT_CMD_COMPLETE;
+            return;
+        }
+        Card.Switching = TRUE;
+        if (Timing == EMMC_TIMING_LEGACY)
+        {
+            Card.Exits++;
+            if ((HC2 & SDHCI_HC2_UHS_MODE_MASK) != SDHCI_HC2_UHS_SDR104 ||
+                !Fdo.HostHighSpeed || Fdo.CurrentClockKhz > 26000 ||
+                (PRESENT & SDHCI_PS_DATA_INHIBIT) || (HC2 & TUNING_BITS))
+                Card.Unsafe++;
+            if (Card.Exit == NoSwitch)
+            {
+                PENDING |= SDHCI_INT_ERROR | SDHCI_INT_CMD_TIMEOUT;
+                return;
+            }
+        }
+        if (PRESENT & SDHCI_PS_DATA_INHIBIT)
+            Card.Unsafe++;
+        if (Card.Fault == LostEntry && !Card.Exits)
+        {
+            PENDING |= SDHCI_INT_ERROR | SDHCI_INT_CMD_TIMEOUT;
+            return;
+        }
+        Card.Busy = Card.Fault != BusyForever;
+        PRESENT |= SDHCI_PS_DATA_INHIBIT;
+        if (!(Timing == EMMC_TIMING_HS200 && Card.Fault == BadEntry) &&
+            !(Timing == EMMC_TIMING_HIGH_SPEED && Card.Exit == HighRejected) &&
+            !(Timing == EMMC_TIMING_LEGACY && Card.Exit == Rejected))
+            Card.Csd[EMMC_EXT_CSD_HS_TIMING] = Timing;
+    }
+    if (Index == SDCMD_SEND_STATUS)
+    {
+        if (Argument != (1UL << 16))
+            Card.Unsafe++;
+        Response = EmmcStatus();
+        if (SpuriousWakes)
+            return;
+        if (Card.Fault == SlowCommand && Card.Probes == 2)
+        {
+            RegisterFile[SDHCI_RESPONSE0 / 4] = Response;
+            Card.DelayCommand = SpuriousWakes = 1;
+            return;
+        }
+    }
+    RegisterFile[SDHCI_RESPONSE0 / 4] = Response;
+    PENDING |= SDHCI_INT_CMD_COMPLETE;
+}
+
+static VOID StartEmmc(enum TUNE_FAULT Fault, enum EXIT_FAULT Exit, ULONG Width)
+{
+    Start();
+    ClockGlitch = LostCardEvent = FALSE;
+    EmmcRun = TRUE;
+    Fdo.UseMiniportDispatch = FALSE;
+    RtlZeroMemory(&Card, sizeof(Card));
+    Card.Fault = Fault;
+    Card.Exit = Exit;
+    Card.Width = Width;
+    NextSector = 0;
+    for (ULONG Sector = 1; Sector < RTL_NUMBER_OF(Card.Media); Sector++)
+        for (ULONG Word = 0; Word < 128; Word++)
+            Card.Media[Sector][Word] = (Sector << 16) | Word;
+    if (Fault != LegacyOnly)
+        Card.Csd[EMMC_EXT_CSD_DEVICE_TYPE] = EMMC_DEVICE_TYPE_HS200_18 | EMMC_DEVICE_TYPE_HS_52;
+    if (Fault == NoWindow && Exit == ExitOk)
+    {
+        Card.Csd[EMMC_EXT_CSD_DEVICE_TYPE] |= EMMC_DEVICE_TYPE_HS400_18;
+        Card.Csd[EMMC_EXT_CSD_STROBE_SUPPORT] = 1;
+    }
+    if (Exit == NoHighSpeed || Exit == SlowState)
+        Card.Csd[EMMC_EXT_CSD_DEVICE_TYPE] &= ~EMMC_DEVICE_TYPE_HS_52;
+    Card.Csd[EMMC_EXT_CSD_SEC_COUNT + 2] = 1;
+    KeInitializeDpc(&Fdo.CommandDpc, CommandDpc, NULL);
+    Fdo.InterruptObject = (PKINTERRUPT)&WorkerThreadObject;
+    Fdo.HostCapabilities |= SDHCI_CAP_HIGH_SPEED | SDHCI_CAP_SLOT_TYPE_EMBEDDED;
+    if (Width == 8)
+        Fdo.HostCapabilities |= SDHCI_CAP_8BIT_SUPPORT;
+    Fdo.HostCapabilities2 = SDHCI_CAP2_SDR104_SUPPORT;
+}
+
+static VOID EndEmmc(VOID)
+{
+    HOST_CHECK(!InterruptHolds && !InterruptLocked);
+    HOST_CHECK_MSG(!Card.Unsafe, "unsafe command, fault %u exit %u", (unsigned)Card.Fault, (unsigned)Card.Exit);
+    HOST_CHECK(!ClockGlitch && !Card.Busy);
+    HOST_CHECK(!Card.EmptyReads);
+    HOST_CHECK(!LostCardEvent);
+    HOST_CHECK(!DeadAccesses);
+    HOST_CHECK(Card.OpConds == Card.CardResets);
+    HOST_CHECK(!Card.DelayCommand && !Card.DelayReady && !Card.DelayIdle);
+    HOST_CHECK(Card.Identities == Card.CardResets - (Card.Exit == DeadCard));
+    HOST_CHECK(Card.Selected == Card.Identities);
+    HOST_CHECK(Child.RemoveLock.Common.IoCount == 1 && !Fdo.OutstandingRequestCount);
+    EmmcRun = FALSE;
+    Fdo.InterruptObject = NULL;
+    TearDown();
+}
+
+static BOOLEAN RetryEmmc(enum TUNE_FAULT Fault, enum EXIT_FAULT Exit)
+{
+    return (Exit != ExitOk && Exit != NoHighSpeed) || Fault == StuckReset || Fault == LostEntry ||
+           Fault == BusyForever || Fault == DatActive || Fault == EntryState || Fault == LegacyOnly;
+}
+
+static BOOLEAN LeaveHs200(enum TUNE_FAULT Fault)
+{
+    return Fault == NoWindow || Fault == NeverEnds || Fault == BadFinal ||
+           Fault == BadState || Fault == FinalState || Fault >= ProbeCrc;
+}
+
+static VOID CheckEmmcTiming(PPDO_EXTENSION Pdo)
+{
+    BOOLEAN Retry = RetryEmmc(Card.Fault, Card.Exit);
+    BOOLEAN Refusal = Card.Fault == BadEntry || Card.Fault == Refused;
+    BOOLEAN Leave = LeaveHs200(Card.Fault);
+    BOOLEAN High = (Leave || Refusal) && (Card.Exit == ExitOk || (Card.Exit >= HighSwitch && Card.Exit <= HighState));
+    UCHAR Timing = Retry || Card.Exit == NoHighSpeed ? EMMC_TIMING_LEGACY : High ? EMMC_TIMING_HIGH_SPEED : EMMC_TIMING_HS200;
+
+    HOST_CHECK(Card.HighSwitches == High);
+    HOST_CHECK(Card.HighChecks == (High && (Card.Exit == ExitOk || Card.Exit >= HighTimeout)));
+    HOST_CHECK(Card.Exit != HighClock || Card.ClockFailed);
+    HOST_CHECK(!Refusal || Card.SlowChecks == 1 + (Card.Exit == NoHighSpeed || Retry));
+    HOST_CHECK(!Leave || (Retry && !High) || Card.ExitChecked);
+    HOST_CHECK(Card.Fault != NoWindow || Card.Attempts == 2);
+    HOST_CHECK(!Refusal || !Card.Attempts);
+    HOST_CHECK(Card.Csd[EMMC_EXT_CSD_HS_TIMING] == Timing && Pdo->ExtCsd[EMMC_EXT_CSD_HS_TIMING] == Timing);
+    HOST_CHECK(Fdo.HostHighSpeed == (Timing != EMMC_TIMING_LEGACY));
+    HOST_CHECK(!!(Registers[SDHCI_HOST_CONTROL] & SDHCI_HC_HIGH_SPEED) == Fdo.HostHighSpeed);
+    HOST_CHECK(Fdo.CurrentClockKhz == EmmcClock(Timing));
+    HOST_CHECK((HC2 & TUNING_BITS) == (Timing == EMMC_TIMING_HS200 ? SDHCI_HC2_SAMPLING_CLK_SELECT : 0));
+    HOST_CHECK(Card.Verified && (Timing != EMMC_TIMING_HS200 || Card.Probes == 2));
+    HOST_CHECK(Timing != EMMC_TIMING_LEGACY || Card.SlowChecks);
+}
+
+static VOID WakeEmmc(enum TUNE_FAULT Fault, enum EXIT_FAULT Exit, ULONG Attempts, BOOLEAN Buffered, BOOLEAN Poll)
+{
+    REQUEST First, Canceled, During = { 0 }, After;
+    BOOLEAN Failed = Exit == DeadCard || Exit == NewCid || Exit == BadRetry;
+    BOOLEAN Retry = RetryEmmc(Fault, Exit);
+    ULONG Signals = SDHCI_INT_BUFFER_READ_READY | SDHCI_INT_ERROR |
+                    SDHCI_INT_CMD_ERROR_MASK | SDHCI_INT_DATA_ERROR_MASK;
+
+    StartEmmc(Fault, Exit, Buffered ? 4 : 8);
+    if (Poll)
+        Fdo.InterruptObject = NULL;
+    Card.Buffered = Buffered;
+    SendSystem(PowerSystemSleeping3);
+    Settle();
+    Submit(&First);
+    Submit(&Canceled);
+    Settle();
+    HOST_CHECK(!First.Done && !Canceled.Done);
+    if (!Canceled.Done)
+        IoCancelIrp(Canceled.Irp);
+    HOST_CHECK(Canceled.Done && Canceled.Status == STATUS_CANCELLED);
+    Card.During = &During;
+    Card.SubmitAt = Attempts ? SDCMD_SEND_TUNING_BLOCK_MMC : SDCMD_GO_IDLE_STATE;
+    SendSystem(PowerSystemWorking);
+    Settle();
+    HOST_CHECK(SystemDone && !Asked.Used && SystemStatus == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Card.Attempts == Attempts, "fault %u exit %u, %u attempts", (unsigned)Fault, (unsigned)Exit, Card.Attempts);
+    HOST_CHECK(Card.Blocks == Attempts * ((Fault == LastBlock || Fault == NeverEnds || Fault == Expired) ? 40 : 1));
+    HOST_CHECK(Card.CardResets == 1 + Retry);
+    HOST_CHECK(!Attempts || (Card.Signals & Signals) == Signals);
+    HOST_CHECK(!Attempts || Poll || Card.Interrupts);
+    HOST_CHECK(!Attempts || Card.EntryChecked);
+    HOST_CHECK(!Attempts || (Card.Signals == SignalsNow()));
+    HOST_CHECK(!Attempts || !(HC2 & SDHCI_HC2_EXEC_TUNING));
+    HOST_CHECK(!Buffered || Card.PortReads == Card.Width * 4 * Attempts);
+    HOST_CHECK(Card.Resets == (Fault == NeverEnds || Fault == NoWindow ? 2 :
+                               Attempts == 2 || Fault == StuckReset ? 1 : 0) + (Retry && Attempts));
+    HOST_CHECK(Card.Switches == (Fault == DatActive || Fault == LegacyOnly ? 0 :
+                                 LeaveHs200(Fault) && Exit != NoClock ? 2 : 1) + Card.HighSwitches);
+    SpuriousWakes = 0;
+    Submit(&After);
+    Settle();
+    HOST_CHECK(First.Done && After.Done && During.Done && !Card.During);
+    HOST_CHECK(!Card.Reads[2] && Canceled.Status == STATUS_CANCELLED);
+    if (Failed)
+    {
+        HOST_CHECK(First.Status == STATUS_SD_CARD_REMOVED && After.Status == STATUS_SD_CARD_REMOVED);
+        HOST_CHECK(During.Status == STATUS_SD_CARD_REMOVED);
+        HOST_CHECK(!Executed && !Child.Present && Child.ReportedMissing);
+        HOST_CHECK(!Card.Reads[1] && !Card.Reads[3] && !Card.Reads[4]);
+    }
+    else
+    {
+        HOST_CHECK(First.Status == STATUS_SUCCESS && During.Status == STATUS_SUCCESS && After.Status == STATUS_SUCCESS);
+        HOST_CHECK(!Card.During && Executed == 3 && Child.Present);
+        CheckEmmcTiming(&Child);
+        HOST_CHECK(Card.Reads[1] == 1 && Card.Reads[3] == 1 && Card.Reads[4] == 1);
+        HOST_CHECK(First.Packet.Information == sizeof(First.Data) && !memcmp(First.Data, Card.Media[1], sizeof(First.Data)));
+        HOST_CHECK(During.Packet.Information == sizeof(During.Data) && !memcmp(During.Data, Card.Media[3], sizeof(During.Data)));
+        HOST_CHECK(After.Packet.Information == sizeof(After.Data) && !memcmp(After.Data, Card.Media[4], sizeof(After.Data)));
+        HOST_CHECK(Fdo.CurrentBusWidth == Card.Width && Child.TotalSectors == 65536);
+        HOST_CHECK(!(Fdo.CommandInterruptStatus & (SDHCI_INT_BUFFER_READ_READY | SDHCI_INT_ERROR_MASK)));
+    }
+    EndEmmc();
+}
+
+static VOID StartCard(enum TUNE_FAULT Fault, enum EXIT_FAULT Exit)
+{
+    PPDO_EXTENSION Pdo;
+    NTSTATUS Status;
+    BOOLEAN Failed = Exit == DeadCard || Exit == BadRetry;
+    BOOLEAN Retry = RetryEmmc(Fault, Exit);
+
+    StartEmmc(Fault, Exit, 8);
+    Card.Buffered = TRUE;
+    RemoveEntryList(&Child.ListEntry);
+    PRESENT = SDHCI_PS_CARD_INSERTED | SDHCI_PS_CARD_STATE_STABLE;
+    SdBusEnableRuntimeInterrupts(&Fdo);
+    RegisterFile[SDHCI_INT_STATUS_ENABLE / 4] = SignalsNow() | SDHCI_INT_CARD_INSERTION | SDHCI_INT_CARD_REMOVAL;
+    Status = SdBusEnumerateInsertedCard(&Fdo, FALSE, FALSE);
+    HOST_CHECK(NT_SUCCESS(Status) == !Failed);
+    HOST_CHECK(IsListEmpty(&Fdo.ChildPdoList) == Failed && Fdo.ChildPdoCount == !Failed);
+    HOST_CHECK(Card.CardResets == 1 + Retry);
+    HOST_CHECK((!Card.Blocks || Card.Interrupts) && Card.PortReads == Card.Blocks * 32);
+    if (!IsListEmpty(&Fdo.ChildPdoList))
+    {
+        Pdo = CONTAINING_RECORD(Fdo.ChildPdoList.Flink, PDO_EXTENSION, ListEntry);
+        HOST_CHECK(Pdo->Present && Card.Verified);
+        CheckEmmcTiming(Pdo);
+        RemoveEntryList(&Pdo->ListEntry);
+        IoDeleteDevice(Pdo->Common.Self);
+    }
+    EndEmmc();
+}
+
+static VOID TestTuning(VOID)
+{
+    enum EXIT_FAULT Exit;
+    enum TUNE_FAULT Fault;
+
+    StartCard(Refused, ExitOk);
+    StartCard(BadEntry, ExitOk);
+    StartCard(NoWindow, ExitOk);
+    StartCard(Refused, HighSwitch);
+    StartCard(BadFinal, HighTimeout);
+    StartCard(ProbeTimeout, ExitOk);
+    StartCard(BadFinal, ExitOk);
+    for (Exit = HighSwitch; Exit <= NoHighSpeed; Exit++)
+        StartCard(NoWindow, Exit);
+    StartCard(Clean, ExitOk);
+    StartCard(LostEntry, ExitOk);
+    StartCard(LegacyOnly, ExitOk);
+    StartCard(BusyForever, ExitOk);
+    StartCard(NoWindow, SlowState);
+    StartCard(BadFinal, DeadCard);
+    StartCard(BadFinal, BadRetry);
+    StartCard(NoWindow, Rejected);
+    StartCard(BadFinal, NoSwitch);
+    WakeEmmc(Clean, ExitOk, 1, TRUE, FALSE);
+    WakeEmmc(Clean, ExitOk, 1, FALSE, TRUE);
+    WakeEmmc(LastBlock, ExitOk, 1, FALSE, FALSE);
+    WakeEmmc(HeldReady, ExitOk, 1, TRUE, FALSE);
+    WakeEmmc(Expired, ExitOk, 1, FALSE, TRUE);
+    WakeEmmc(SlowReady, ExitOk, 1, FALSE, TRUE);
+    WakeEmmc(SlowIdle, ExitOk, 1, FALSE, TRUE);
+    WakeEmmc(SlowCommand, ExitOk, 1, FALSE, TRUE);
+    WakeEmmc(EntryCrc, ExitOk, 1, FALSE, FALSE);
+    WakeEmmc(EntrySilent, ExitOk, 1, FALSE, FALSE);
+    WakeEmmc(EntryCardCrc, ExitOk, 1, FALSE, FALSE);
+    WakeEmmc(EntryState, ExitOk, 0, FALSE, FALSE);
+    WakeEmmc(Refused, ExitOk, 0, FALSE, FALSE);
+    WakeEmmc(Refused, HighSwitch, 0, FALSE, FALSE);
+    WakeEmmc(BadFinal, HighTimeout, 1, FALSE, FALSE);
+    WakeEmmc(BusyForever, ExitOk, 0, FALSE, FALSE);
+    WakeEmmc(BadState, ExitOk, 1, FALSE, FALSE);
+    WakeEmmc(FinalState, ExitOk, 1, FALSE, FALSE);
+    WakeEmmc(DatActive, ExitOk, 0, FALSE, FALSE);
+    WakeEmmc(MissOnce, ExitOk, 2, FALSE, FALSE);
+    for (Fault = ProbeCrc; Fault <= FinalEnd; Fault++)
+        WakeEmmc(Fault, ExitOk, 1, FALSE, FALSE);
+    WakeEmmc(NoReady, ExitOk, 2, FALSE, TRUE);
+    WakeEmmc(ReadyAndError, ExitOk, 2, FALSE, TRUE);
+    WakeEmmc(ReadyAndError, ExitOk, 2, FALSE, FALSE);
+    WakeEmmc(LateError, ExitOk, 2, TRUE, FALSE);
+    WakeEmmc(StuckData, ExitOk, 2, FALSE, TRUE);
+    WakeEmmc(StuckReset, ExitOk, 1, FALSE, FALSE);
+    WakeEmmc(NeverEnds, ExitOk, 2, FALSE, FALSE);
+    WakeEmmc(BadEntry, ExitOk, 0, FALSE, FALSE);
+    WakeEmmc(LostEntry, ExitOk, 0, FALSE, FALSE);
+    WakeEmmc(LegacyOnly, ExitOk, 0, FALSE, FALSE);
+    WakeEmmc(BadFinal, ExitOk, 1, FALSE, FALSE);
+    WakeEmmc(BadFinal, NoSwitch, 1, FALSE, FALSE);
+    for (Exit = ExitOk; Exit <= NoHighSpeed; Exit++)
+        WakeEmmc(NoWindow, Exit, 2, FALSE, FALSE);
+}
+
 int main(void)
 {
     TestStartOrder();
@@ -1031,5 +1874,6 @@ int main(void)
     TestRemoval();
     TestLateInterrupt();
     TestCardAnswers();
+    TestTuning();
     return HOST_CHECK_DONE();
 }

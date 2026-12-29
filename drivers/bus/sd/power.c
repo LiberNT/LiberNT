@@ -505,7 +505,8 @@ SdBusReIdentifyChildren(
         return;
     }
 
-    (VOID)SdBusSetTransferClock(FdoExtension, PdoExtension);
+    if (CachedCardType != SdCardTypeEmmc && CachedCardType != SdCardTypeMmc)
+        (VOID)SdBusSetTransferClock(FdoExtension, PdoExtension, FALSE);
     SdBusRestoreManagedSdioFunctions(FdoExtension, InsertionGeneration);
     ObDereferenceObject(PdoDeviceObject);
 }

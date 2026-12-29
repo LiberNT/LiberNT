@@ -435,7 +435,8 @@ SdBusEnumerateCard(
 NTSTATUS
 SdBusSetTransferClock(
     _In_ PFDO_EXTENSION FdoExtension,
-    _In_ PPDO_EXTENSION PdoExtension);
+    _In_ PPDO_EXTENSION PdoExtension,
+    _In_ BOOLEAN AfterHs200);
 
 VOID
 SdBusHardwareSetPllClock(
@@ -624,6 +625,11 @@ SdBusWaitForInterrupt(
     _In_ ULONG ErrorBits,
     _In_ ULONG TimeoutMs,
     _Out_ PULONG ResultBits);
+
+ULONG
+SdBusCaptureInterruptStatus(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONG Mask);
 
 NTSTATUS
 SdBusInterruptErrorToStatus(
