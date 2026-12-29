@@ -18518,17 +18518,30 @@ DxgkpChildApplyDevicePower(
     NTSTATUS         Status = STATUS_SUCCESS;
     POWER_STATE      State;
     LONG             WasBlocked;
+    ULONGLONG        Start;
+    BOOLEAN          Called = FALSE;
 
     PAGED_CODE();
 
     if (NewState == Child->DevicePowerState)
         return;
 
+    DXGKRNL_INFO("monitor 0x%lx power D%d -> D%d\n",
+                 Child->Descriptor.ChildUid, Child->DevicePowerState - PowerDeviceD0, NewState - PowerDeviceD0);
+    Start = KeQueryInterruptTime();
     if (Adapter != NULL &&
         InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) == 0 &&
         ExAcquireRundownProtection(&Adapter->RemoveRundownRef))
     {
         (VOID)KeWaitForSingleObject(&Adapter->KmdExclusiveMutex, Executive, KernelMode, FALSE, NULL);
+        if (NewState == Child->DevicePowerState)
+        {
+            KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
+            ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+            DXGKRNL_INFO("monitor 0x%lx power D%d done: by another request\n",
+                         Child->Descriptor.ChildUid, NewState - PowerDeviceD0);
+            return;
+        }
         if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
             InterlockedExchange(&Adapter->KmdMonitorPowerWindow, 1);
         DxgkpBeginKmdExclusiveCapture(Adapter, &WasBlocked);
@@ -18537,6 +18550,7 @@ DxgkpChildApplyDevicePower(
         /* FIXME: Level Three also guarantees idle hardware and no DMA in the scheduler; GPU work keeps running. */
         if (!WasBlocked && Adapter->DevicePowerState == PowerDeviceD0)
         {
+            Called = TRUE;
             Status = DxgkpCallMiniportSetPowerState(
                 Adapter, Child->Descriptor.ChildUid, NewState, Action);
         }
@@ -18552,9 +18566,14 @@ DxgkpChildApplyDevicePower(
         }
         DxgkEndKmdExclusive(Adapter, WasBlocked == 0);
         InterlockedExchange(&Adapter->KmdMonitorPowerWindow, 0);
+        Child->DevicePowerState = NewState;
         KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
         DxgkQueueEngineKick(Adapter);
         ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+    }
+    else
+    {
+        Child->DevicePowerState = NewState;
     }
 
     if (!NT_SUCCESS(Status))
@@ -18567,7 +18586,9 @@ DxgkpChildApplyDevicePower(
                      Status);
     }
 
-    Child->DevicePowerState = NewState;
+    DXGKRNL_INFO("monitor 0x%lx power D%d done: %s, 0x%08lx, %lu ms\n",
+                 Child->Descriptor.ChildUid, NewState - PowerDeviceD0, Called ? "driver called" : "only recorded",
+                 Status, (ULONG)((KeQueryInterruptTime() - Start) / 10000));
     State.DeviceState = NewState;
     PoSetPowerState(DeviceObject, DevicePowerState, State);
 }

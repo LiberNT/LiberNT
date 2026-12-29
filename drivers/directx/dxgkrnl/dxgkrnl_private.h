@@ -1237,6 +1237,7 @@ struct _DXGKRNL_ADAPTER
     LIST_ENTRY                  ChildListHead;
     ULONG                       ChildPdoCount;
     PVOID                       DisplayPowerSettingHandle;
+    volatile LONG               ConsoleDisplayOff;
 
     /*
      * List of DXGKRNL_DEVICE instances created against this adapter.
@@ -4312,6 +4313,11 @@ DxgkAcpiEventsStart(
 VOID
 DxgkAcpiEventsStop(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkpChildFollowDisplayState(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDEVICE_OBJECT Monitor);
 
 /* adapter.c: IRP_MN_QUERY_INTERFACE to the top of the adapter's stack. */
 NTSTATUS
