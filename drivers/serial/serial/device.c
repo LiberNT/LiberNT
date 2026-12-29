@@ -420,6 +420,12 @@ SerialSystemPowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
         Status = PoRequestPowerIrp(Device, IRP_MN_SET_POWER, Target, SerialDevicePowerDone, Irp, NULL);
         if (Status == STATUS_PENDING)
             return STATUS_MORE_PROCESSING_REQUIRED;
+        /* S3 can erase the UART registers even without a device IRP. */
+        if (Status == STATUS_INSUFFICIENT_RESOURCES && Target.DeviceState == PowerDeviceD3)
+        {
+            if (SerialSetPower(Port, TRUE))
+                PoSetPowerState(Device, DevicePowerState, Target);
+        }
         if (Status == STATUS_INSUFFICIENT_RESOURCES && Target.DeviceState == PowerDeviceD0)
         {
             IoQueueWorkItem(Port->WakeWork, SerialRetryWake, DelayedWorkQueue, Irp);
