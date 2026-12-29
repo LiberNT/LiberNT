@@ -296,10 +296,16 @@ static void FailedPoll(void)
         CcidResumeReader(Reader);
         HOST_CHECK(Poll != NULL);
         Polls = 0;
-        ResetStatus = STATUS_DEVICE_NOT_CONNECTED;
         FinishPoll(Reader, STATUS_DEVICE_NOT_CONNECTED, 0);
+        HOST_CHECK_MSG(Resets == 2, "a reader that is gone gets a request to reset its pipe");
+        HOST_CHECK(!Polls && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
+        CcidPauseReader(Reader);
+        CcidResumeReader(Reader);
+        Resets = Polls = 0;
+        ResetStatus = STATUS_UNSUCCESSFUL;
+        FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
         ResetStatus = STATUS_SUCCESS;
-        HOST_CHECK(Resets == 3 && !Polls && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
+        HOST_CHECK(Resets == 1 && !Polls && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
         CcidPauseReader(Reader);
         CcidResumeReader(Reader);
         Resets = 0;
