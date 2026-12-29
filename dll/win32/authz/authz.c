@@ -33,6 +33,76 @@
 
 HINSTANCE hDllInstance;
 
+#define SECURITY_LOG_KEY L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\Security"
+
+static
+LONG
+WriteString(HKEY Key, PCWSTR Name, DWORD Type, PCWSTR String)
+{
+    if (!String)
+        return ERROR_SUCCESS;
+
+    return RegSetValueExW(Key, Name, 0, Type, (const BYTE *)String, (wcslen(String) + 1) * sizeof(WCHAR));
+}
+
+static
+LONG
+WriteDword(HKEY Key, PCWSTR Name, DWORD Value)
+{
+    return RegSetValueExW(Key, Name, 0, REG_DWORD, (const BYTE *)&Value, sizeof(Value));
+}
+
+/* Windows leaves the key behind when one of the values cannot be written */
+static
+LONG
+WriteEventSource(HKEY SourceKey, PAUTHZ_SOURCE_SCHEMA_REGISTRATION Registration)
+{
+    PAUTHZ_REGISTRATION_OBJECT_TYPE_NAME_OFFSET ObjectType = Registration->ObjectTypeNames;
+    UNICODE_STRING GuidString;
+    HKEY ObjectKey;
+    DWORD i;
+    LONG Error;
+
+    Error = WriteDword(SourceKey, L"EventSourceFlags", Registration->dwFlags);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+
+    if (Registration->dwFlags & AUTHZ_MIGRATED_LEGACY_PUBLISHER)
+    {
+        if (!Registration->pProviderGuid)
+            return ERROR_INVALID_PARAMETER;
+
+        if (!NT_SUCCESS(RtlStringFromGUID(Registration->pProviderGuid, &GuidString)))
+            return ERROR_NOT_ENOUGH_MEMORY;
+
+        Error = WriteString(SourceKey, L"ProviderGuid", REG_EXPAND_SZ, GuidString.Buffer);
+        RtlFreeUnicodeString(&GuidString);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+    }
+
+    Error = WriteString(SourceKey, L"EventMessageFile", REG_EXPAND_SZ, Registration->szEventMessageFile);
+    if (Error == ERROR_SUCCESS)
+        Error = WriteString(SourceKey, L"ParameterMessageFile", REG_EXPAND_SZ, Registration->szEventAccessStringsFile);
+    if (Error == ERROR_SUCCESS)
+        Error = WriteString(SourceKey, L"XmlSchemaFile", REG_SZ, Registration->szEventSourceXmlSchemaFile);
+    /* A single path, without the second terminator of a list, like Windows */
+    if (Error == ERROR_SUCCESS)
+        Error = WriteString(SourceKey, L"ExecutableImagePath", REG_MULTI_SZ, Registration->szExecutableImagePath);
+    if (Error != ERROR_SUCCESS || !Registration->dwObjectTypeNameCount)
+        return Error;
+
+    Error = RegCreateKeyExW(SourceKey, L"ObjectNames", 0, NULL, 0, KEY_WRITE, NULL, &ObjectKey, NULL);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+
+    for (i = 0; i < Registration->dwObjectTypeNameCount && Error == ERROR_SUCCESS; i++)
+        Error = WriteDword(ObjectKey, ObjectType[i].szObjectTypeName, ObjectType[i].dwOffset);
+
+    RegCloseKey(ObjectKey);
+    return Error;
+}
+
 /*
  * @unimplemented
  */
@@ -212,7 +282,7 @@ AuthzInitializeObjectAccessAuditEvent2(IN DWORD Flags,
 
 
 /*
- * @unimplemented
+ * @implemented
  */
 AUTHZAPI
 BOOL
@@ -220,8 +290,54 @@ WINAPI
 AuthzInstallSecurityEventSource(IN DWORD dwFlags,
                                 IN PAUTHZ_SOURCE_SCHEMA_REGISTRATION pRegistration)
 {
-    UNIMPLEMENTED;
-    return FALSE;
+    HKEY LogKey, SourceKey;
+    DWORD Disposition;
+    LONG Error;
+
+    if (!pRegistration)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    if (!pRegistration->szEventSourceName)
+    {
+        SetLastError(ERROR_BADKEY);
+        return FALSE;
+    }
+
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, SECURITY_LOG_KEY, 0, KEY_WRITE, &LogKey);
+    if (Error != ERROR_SUCCESS)
+    {
+        SetLastError(Error);
+        return FALSE;
+    }
+
+    Error = RegCreateKeyExW(LogKey,
+                            pRegistration->szEventSourceName,
+                            0,
+                            NULL,
+                            REG_OPTION_NON_VOLATILE,
+                            KEY_WRITE,
+                            NULL,
+                            &SourceKey,
+                            &Disposition);
+    RegCloseKey(LogKey);
+    if (Error == ERROR_SUCCESS)
+    {
+        if (Disposition == REG_CREATED_NEW_KEY)
+            Error = WriteEventSource(SourceKey, pRegistration);
+        else
+            Error = ERROR_OBJECT_ALREADY_EXISTS;
+        RegCloseKey(SourceKey);
+    }
+
+    if (Error != ERROR_SUCCESS)
+    {
+        SetLastError(Error);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 
@@ -296,7 +412,7 @@ AuthzReportSecurityEventFromParams(IN DWORD dwFlags,
 
 
 /*
- * @unimplemented
+ * @implemented
  */
 AUTHZAPI
 BOOL
@@ -304,8 +420,29 @@ WINAPI
 AuthzUninstallSecurityEventSource(IN DWORD dwFlags,
                                   IN PWSTR szEventSourceName)
 {
-    UNIMPLEMENTED;
-    return FALSE;
+    HKEY LogKey;
+    LONG Error;
+
+    /* An empty name would delete the key of the whole security log */
+    if (!szEventSourceName || !*szEventSourceName)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, SECURITY_LOG_KEY, 0, KEY_READ | KEY_WRITE | DELETE, &LogKey);
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = RegDeleteTreeW(LogKey, szEventSourceName);
+        RegCloseKey(LogKey);
+    }
+
+    if (Error != ERROR_SUCCESS)
+    {
+        SetLastError(Error);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 

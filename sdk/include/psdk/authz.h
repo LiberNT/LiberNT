@@ -92,6 +92,10 @@ typedef struct _AUTHZ_ACCESS_REPLY
     PDWORD Error;
 } AUTHZ_ACCESS_REPLY, *PAUTHZ_ACCESS_REPLY;
 
+/* AUTHZ_SOURCE_SCHEMA_REGISTRATION.dwFlags */
+#define AUTHZ_ALLOW_MULTIPLE_SOURCE_INSTANCES 0x1
+#define AUTHZ_MIGRATED_LEGACY_PUBLISHER       0x2
+
 typedef struct _AUTHZ_REGISTRATION_OBJECT_TYPE_NAME_OFFSET
 {
     PWSTR szObjectTypeName;
@@ -106,7 +110,11 @@ typedef struct _AUTHZ_SOURCE_SCHEMA_REGISTRATION
     PWSTR szEventSourceXmlSchemaFile;
     PWSTR szEventAccessStringsFile;
     PWSTR szExecutableImagePath;
-    PVOID pReserved;
+    union
+    {
+        PVOID pReserved;
+        GUID *pProviderGuid;
+    } DUMMYUNIONNAME;
     DWORD dwObjectTypeNameCount;
     AUTHZ_REGISTRATION_OBJECT_TYPE_NAME_OFFSET ObjectTypeNames[ANYSIZE_ARRAY];
 } AUTHZ_SOURCE_SCHEMA_REGISTRATION, *PAUTHZ_SOURCE_SCHEMA_REGISTRATION;

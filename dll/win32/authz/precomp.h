@@ -11,6 +11,8 @@
 
 #include <windef.h>
 #include <winbase.h>
+#include <winreg.h>
+#include <ndk/rtlfuncs.h>
 
 #include <authz.h>
 
