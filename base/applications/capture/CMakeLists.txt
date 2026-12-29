@@ -21,7 +21,8 @@ add_self_test(SOURCE
     apitests/editing.cpp
     apitests/film.cpp
     apitests/launch.cpp
-    apitests/recording.cpp)
+    apitests/recording.cpp
+    apitests/studio.cpp)
 
 file(GLOB capture_rc_deps res/*.* res/icons/*.*)
 add_rc_deps(capture.rc ${capture_rc_deps})

@@ -93,20 +93,46 @@ Place Edit::At(int frame) const
     return place;
 }
 
+int Edit::FrameIn(int clip, int source) const
+{
+    int start = StartOf(clip), offset, last;
+
+    assert(clip < (int)Now.Clips.size() && source >= Now.Clips[clip].Start && source < Now.Clips[clip].End);
+    offset = (int)ceilf((source - Now.Clips[clip].Start) / Now.Clips[clip].Speed);
+    last = Now.Clips[clip].Length() - 1;
+    return start + (offset < last ? offset : last);
+}
+
 int Edit::FrameOf(int source) const
 {
-    int start = 0;
-
-    for (const Clip &clip : Now.Clips)
+    for (int i = 0; i < (int)Now.Clips.size(); i++)
     {
-        if (source >= clip.Start && source < clip.End)
-        {
-            int offset = (int)ceilf((source - clip.Start) / clip.Speed);
-            return start + (offset < clip.Length() ? offset : clip.Length() - 1);
-        }
-        start += clip.Length();
+        if (source >= Now.Clips[i].Start && source < Now.Clips[i].End)
+            return FrameIn(i, source);
     }
     return -1;
+}
+
+bool Edit::VoiceAt(const Item &item, int *from, int *to, int *skipped) const
+{
+    int source = item.End;
+
+    assert(item.What == Kind::Voice && item.End > item.Start);
+    *from = FrameOf(item.Start);
+    if (*from >= 0)
+        source = item.Start;
+    else
+    {
+        for (const Clip &clip : Now.Clips)
+        {
+            if (clip.Start > item.Start && clip.Start < source)
+                source = clip.Start;
+        }
+        *from = FrameOf(source);
+    }
+    *skipped = source - item.Start;
+    *to = *from + item.End - source;
+    return *from >= 0 && source < item.End;
 }
 
 double Edit::SourceTime(double seconds, int *clip) const
@@ -311,7 +337,9 @@ Item MakeItem(Kind what, int start, int end)
     item.End = end > start ? end : start + 1;
     item.X0 = item.Y0 = 0.35f;
     item.X1 = item.Y1 = 0.65f;
-    item.Amount = what == Kind::Zoom ? 1.5f : what == Kind::Text ? 0.06f : what == Kind::Arrow ? 0.012f : 0.5f;
+    if (what == Kind::Voice)
+        item.X0 = 0;
+    item.Amount = what == Kind::Voice ? 1 : what == Kind::Zoom ? 1.5f : what == Kind::Text ? 0.06f : what == Kind::Arrow ? 0.012f : 0.5f;
     item.Color = what == Kind::Arrow ? 0xFFE5342Bu : 0xFFFFFFFFu;
     item.Sound = -1;
     return item;

@@ -73,20 +73,30 @@ void MixSound(const Film &film, const Edit &edit, const VoiceList &voices, LONGL
                 for (int c = 0; c < 2; c++)
                     sum[c] += data[c] + (data[c + 2] - data[c]) * part;
             }
-            for (const Item &item : edit.Now.Items)
-            {
-                LONGLONG place = one - (LONGLONG)(item.Start * perFrame);
-                if (item.What != Kind::Voice || item.Sound < 0 || item.Sound >= (int)voices.size() || place < 0 ||
-                    place * 2 + 1 >= (LONGLONG)voices[(size_t)item.Sound].size() || one >= item.End * perFrame)
-                    continue;
-                sum[0] += voices[(size_t)item.Sound][(size_t)place * 2];
-                sum[1] += voices[(size_t)item.Sound][(size_t)place * 2 + 1];
-            }
             volume = clip.Volume * JoinVolume(edit, index, into / perFrame);
             out[2 * done] = (short)Clamp((int)(sum[0] * volume), -32768, 32767);
             out[2 * done + 1] = (short)Clamp((int)(sum[1] * volume), -32768, 32767);
         }
         start = end;
+    }
+    for (const Item &item : edit.Now.Items)
+    {
+        int from, to, skipped;
+        if (item.What != Kind::Voice || item.Sound < 0 || item.Sound >= (int)voices.size() || edit.Now.Quiet[1] ||
+            !edit.VoiceAt(item, &from, &to, &skipped))
+            continue;
+        const std::vector<short> &voice = voices[(size_t)item.Sound];
+        LONGLONG first = (LONGLONG)(from * perFrame), last = Min((LONGLONG)(to * perFrame), at + count);
+        LONGLONG shift = (LONGLONG)(skipped * perFrame + item.X0 * (double)SoundRate) - first;
+        last = Min(last, (LONGLONG)voice.size() / 2 - shift);
+        for (LONGLONG place = Max(first, at); place < last; place++)
+        {
+            for (int c = 0; c < 2; c++)
+            {
+                short *sample = &out[2 * (place - at) + c];
+                *sample = (short)Clamp((int)(*sample + voice[(size_t)(2 * (place + shift) + c)] * item.Amount), -32768, 32767);
+            }
+        }
     }
 }
 

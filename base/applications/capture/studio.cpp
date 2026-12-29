@@ -199,7 +199,7 @@ void Lens::Run()
 
 Studio::Studio() : m_Editing(false), m_Chosen(-1), m_TileScroll(0), m_Ticks(0), m_Picked(NULL), m_Document(false),
     m_Sliding(false), m_Zoom(0), m_Scroll(0), m_PerFrame(1), m_DragItem(-1), m_DragPart(0), m_DragFrom(0), m_DragStart(0),
-    m_DragEnd(0), m_DragClip(-1), m_TakeOrigin(0), m_TakeStart(0), m_Taking(false)
+    m_DragEnd(0), m_DragClip(-1), m_DragSkip(0), m_TakeOrigin(0), m_TakeStart(0), m_Taking(false)
 {
     ZeroMemory(&m_Lane, sizeof(m_Lane));
 }
@@ -690,7 +690,9 @@ void Studio::ToggleVoice()
             return;
         }
         m_Take.clear();
-        m_TakeStart = m_Document.Source();
+        if (m_Document.Position >= m_Document.LengthFrames() - 1)
+            m_Document.Go(0);
+        m_TakeStart = m_Document.Position;
         m_TakeOrigin = Clock();
         m_Mic.Restart();
         m_Taking = true;
@@ -706,7 +708,8 @@ void Studio::ToggleVoice()
     frames = (int)((double)m_Take.size() / 2 * edit.Rate() / SoundRate);
     if (frames < 3)
         return;
-    Item item = MakeItem(Kind::Voice, m_TakeStart, Min(m_Document.Film.Frames, m_TakeStart + frames));
+    int source = edit.At(m_TakeStart).Source;
+    Item item = MakeItem(Kind::Voice, source, source + Min(frames, m_Document.LengthFrames() - m_TakeStart));
     edit.Mark();
     item.Sound = (int)m_Document.Voices.size();
     m_Document.Voices.push_back(m_Take);
@@ -1040,9 +1043,14 @@ static int KindRow(Kind what)
 
 int Studio::Lanes(int kind, std::vector<int> *lanes) const
 {
-    const std::vector<Item> &items = m_Document.Edit.Now.Items;
-    int count = 1;
+    std::vector<Item> items = m_Document.Edit.Now.Items;
+    int count = 1, skipped;
 
+    for (Item &item : items)
+    {
+        if (item.What == Kind::Voice && !m_Document.Edit.VoiceAt(item, &item.Start, &item.End, &skipped))
+            item.Start = item.End;
+    }
     lanes->assign(items.size(), 0);
     for (size_t i = 0; i < items.size(); i++)
     {
@@ -1075,21 +1083,17 @@ void Studio::DrawBlocks(UI &ui, const Box &row, int kind)
     for (int i = 0; i < (int)edit.Now.Items.size(); i++)
     {
         const Item &item = edit.Now.Items[(size_t)i];
-        int start = 0;
+        int start = 0, first, last, skipped;
         if (KindRow(item.What) != kind)
             continue;
         if (item.What == Kind::Zoom)
             StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(item.Amount * 100 + 0.5f));
         else
             StringCchCopyW(text, ARRAYSIZE(text), item.What == Kind::Text ? item.Text : Str(names[(int)item.What]));
-        for (const Clip &clip : edit.Now.Clips)
+        auto block = [&](double from, double to)
         {
-            int from = Max(item.Start, clip.Start), to = Min(item.End, clip.End), begin = start;
-            start += clip.Length();
-            if (clip.Gap || from >= to)
-                continue;
-            Box box = { XOf(begin + (from - clip.Start) / clip.Speed), row.Top + row.Height() * lanes[(size_t)i] / count + ui.S(1),
-                        XOf(begin + (to - clip.Start) / clip.Speed), row.Top + row.Height() * (lanes[(size_t)i] + 1) / count - ui.S(1) };
+            Box box = { XOf(from), row.Top + row.Height() * lanes[(size_t)i] / count + ui.S(1),
+                        XOf(to), row.Top + row.Height() * (lanes[(size_t)i] + 1) / count - ui.S(1) };
             box.Right = Max(box.Right, box.Left + ui.S(6));
             ui.Round(box, ui.S(3) * 1.0f, color, kind == 2 ? 0.85f : 1);
             if (i == m_Stage.Selected)
@@ -1097,21 +1101,56 @@ void Studio::DrawBlocks(UI &ui, const Box &row, int kind)
             Box label = { Max(box.Left, row.Left) + ui.S(6), box.Top, box.Right - ui.S(2), box.Bottom };
             if (label.Width() > ui.S(12))
                 ui.Label(label, text);
-            if (ui.Pressed(box))
-            {
-                m_Stage.Selected = m_DragItem = i;
-                m_Stage.Tool = Tool::Select;
-                m_DragClip = -1;
-                m_DragFrom = ui.In.X;
-                m_DragStart = item.Start;
-                m_DragEnd = item.End;
-                m_DragPart = ui.In.X < box.Left + edge ? 1 : ui.In.X >= box.Right - edge ? 2 : 0;
-                edit.Mark();
-                if (m_Document.Source() < item.Start || m_Document.Source() >= item.End)
-                    m_Document.Go(Max(0, edit.FrameOf(from)));
-                ui.Again = true;
-            }
+            if (!ui.Pressed(box))
+                return;
+            m_Stage.Selected = m_DragItem = i;
+            m_Stage.Tool = Tool::Select;
+            m_DragClip = -1;
+            m_DragFrom = ui.In.X;
+            m_DragStart = kind == 2 ? first : item.Start;
+            m_DragEnd = kind == 2 ? last : item.End;
+            m_DragSkip = kind == 2 ? item.X0 + skipped / edit.Rate() : 0;
+            m_DragPart = ui.In.X < box.Left + edge ? 1 : ui.In.X >= box.Right - edge ? 2 : 0;
+            edit.Mark();
+            if (m_Document.Position < from || m_Document.Position >= to)
+                m_Document.Go((int)ceil(from));
+            ui.Again = true;
+        };
+        if (kind == 2)
+        {
+            if (edit.VoiceAt(item, &first, &last, &skipped))
+                block(first, last);
+            continue;
         }
+        for (const Clip &clip : edit.Now.Clips)
+        {
+            int from = Max(item.Start, clip.Start), to = Min(item.End, clip.End), begin = start;
+            start += clip.Length();
+            if (!clip.Gap && from < to)
+                block(begin + (from - clip.Start) / clip.Speed, begin + (to - clip.Start) / clip.Speed);
+        }
+    }
+}
+
+void Studio::DragVoice(Item &item, int x)
+{
+    Edit &edit = m_Document.Edit;
+    int moved = (int)((x - m_DragFrom) / m_PerFrame), start = m_DragStart, end = m_DragEnd;
+    int held = (int)((m_Document.Voices[(size_t)item.Sound].size() / 2 / (float)SoundRate - m_DragSkip) * edit.Rate());
+    Item next = item;
+
+    if (m_DragPart == 2)
+        end = Clamp(end + moved, start + 1, Max(end, Min(edit.Length(), start + held)));
+    else
+        start = Clamp(start + moved, m_DragPart ? Max(0, start - (int)(m_DragSkip * edit.Rate())) : 0,
+                      m_DragPart ? end - 1 : edit.Length() - 1);
+    next.Start = edit.At(start).Source;
+    next.End = next.Start + end - (m_DragPart ? start : m_DragStart);
+    next.X0 = m_DragSkip + (m_DragPart == 1 ? (start - m_DragStart) / edit.Rate() : 0);
+    if (next.Start != item.Start || next.End != item.End || next.X0 != item.X0)
+    {
+        item = next;
+        edit.Changed();
     }
 }
 
@@ -1222,7 +1261,13 @@ void Studio::DrawTimeline(UI &ui, const Box &box)
         }
     }
     ui.Limit(Intersect(m_Lane, old));
-    if (m_DragItem >= 0 && m_DragItem < (int)edit.Now.Items.size() && ui.In.X != m_DragFrom)
+    if (m_DragItem >= 0 && m_DragItem < (int)edit.Now.Items.size() && ui.In.X != m_DragFrom &&
+        edit.Now.Items[(size_t)m_DragItem].What == Kind::Voice)
+    {
+        DragVoice(edit.Now.Items[(size_t)m_DragItem], ui.In.X);
+        ui.Again = true;
+    }
+    else if (m_DragItem >= 0 && m_DragItem < (int)edit.Now.Items.size() && ui.In.X != m_DragFrom)
     {
         Item &item = edit.Now.Items[(size_t)m_DragItem];
         int moved = (int)((ui.In.X - m_DragFrom) / m_PerFrame * edit.Now.Clips[(size_t)m_Document.CurrentClip()].Speed);

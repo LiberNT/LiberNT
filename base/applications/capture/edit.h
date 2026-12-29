@@ -83,6 +83,8 @@ public:
     int StartOf(int clip) const;
     Place At(int frame) const;
     int FrameOf(int source) const;
+    int FrameIn(int clip, int source) const;
+    bool VoiceAt(const Item &item, int *from, int *to, int *skipped) const;
     double SourceTime(double seconds, int *clip) const;
 
     void Mark();

@@ -125,10 +125,70 @@ static void TestZoom()
         ok(ZoomAt(edit.Now, frame, &x, &y) < ZoomAt(edit.Now, frame + 1, &x, &y), "The zoom does not grow at %d\n", frame);
 }
 
+static int VoiceAt(const Edit &edit, double seconds)
+{
+    VoiceList voices(1);
+    short out[2 * 2];
+    Film film;
+
+    for (int i = 0; i < SoundRate; i++)
+        voices[0].insert(voices[0].end(), 2, (short)(i / (SoundRate / 100) + 1));
+    MixSound(film, edit, voices, (LONGLONG)(seconds * SoundRate + 0.5) + 10, out, 2);
+    return out[0];
+}
+
+static void TestVoice()
+{
+    static const struct { float Speed, Volume; bool Muted, Gap; } clips[] =
+    {
+        { 1, 1, false, false }, { 1, 1, true, false }, { 1, 0, false, false }, { 1, 1, false, true }, { 2, 1, false, false },
+        { 0.5f, 1, false, false }
+    };
+
+    for (size_t i = 0; i < ARRAYSIZE(clips); i++)
+    {
+        Edit edit;
+        double start;
+
+        edit.Open(300, 30);
+        edit.Split(60);
+        edit.Now.Clips[1].Speed = clips[i].Speed;
+        edit.Now.Clips[1].Volume = clips[i].Volume;
+        edit.Now.Clips[1].Muted = clips[i].Muted;
+        edit.Now.Clips[1].Gap = clips[i].Gap;
+        edit.Now.Items.push_back(MakeItem(Kind::Voice, 90, 120));
+        edit.Now.Items[0].Sound = 0;
+        start = edit.FrameOf(90) / 30.0;
+        ok(VoiceAt(edit, start - 0.1) == 0, "Clip %d: the voice starts too early\n", (int)i);
+        ok(VoiceAt(edit, start) == 1, "Clip %d: the voice starts with %d\n", (int)i, VoiceAt(edit, start));
+        ok(VoiceAt(edit, start + 0.5) == 51, "Clip %d: after half a second it is at %d\n", (int)i, VoiceAt(edit, start + 0.5));
+        ok(VoiceAt(edit, start + 1.1) == 0, "Clip %d: the voice does not end\n", (int)i);
+        edit.Now.Items[0].Amount = 2;
+        edit.Now.Items[0].X0 = 0.25f;
+        ok(VoiceAt(edit, start) == 52, "Clip %d: twice as loud, a quarter in, it is %d\n", (int)i, VoiceAt(edit, start));
+        edit.Now.Quiet[1] = true;
+        ok(VoiceAt(edit, start) == 0, "Clip %d: the muted voice can be heard\n", (int)i);
+    }
+
+    Edit edit;
+    int first, last;
+    edit.Open(300, 30);
+    edit.Range(75, 105, &first, &last);
+    edit.Remove(first);
+    edit.CloseGaps();
+    edit.Now.Items.push_back(MakeItem(Kind::Voice, 90, 120));
+    edit.Now.Items[0].Sound = 0;
+    ok(VoiceAt(edit, 2.4) == 0 && VoiceAt(edit, 2.5) == 51 && VoiceAt(edit, 3.1) == 0, "With its start cut the voice is %d\n",
+       VoiceAt(edit, 2.5));
+    edit.Now.Items[0].End = 100;
+    ok(VoiceAt(edit, 2.5) == 0, "The voice of a closed gap can be heard\n");
+}
+
 START_TEST(Editing)
 {
     TestSplit();
     TestSpeed();
     TestQuiet();
     TestZoom();
+    TestVoice();
 }

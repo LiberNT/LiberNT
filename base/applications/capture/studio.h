@@ -52,7 +52,7 @@ public:
     bool Open();
     bool OpenFile(const wchar_t *path);
 
-private:
+protected:
     void Draw(UI &ui);
     void Act(int action, int index);
     bool Message(UINT message, WPARAM wParam, LPARAM lParam, LRESULT *result);
@@ -70,6 +70,7 @@ private:
     void DrawTimeline(UI &ui, const Box &box);
     void DrawClips(UI &ui, const Box &row, int kind);
     int Lanes(int kind, std::vector<int> *lanes) const;
+    void DragVoice(Item &item, int x);
     void DrawBlocks(UI &ui, const Box &row, int kind);
     void DrawPanel(UI &ui, const Box &box);
     void DrawItemPanel(UI &ui, Box row, Item &item);
@@ -109,6 +110,7 @@ private:
     double m_Scroll, m_PerFrame;
     Box m_Lane;
     int m_DragItem, m_DragPart, m_DragFrom, m_DragStart, m_DragEnd, m_DragClip;
+    float m_DragSkip;
     SoundInput m_Mic;
     std::vector<short> m_Take;
     LONGLONG m_TakeOrigin;

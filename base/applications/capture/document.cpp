@@ -15,6 +15,8 @@
 namespace Capture
 {
 
+static const int MaxFrames = 1 << 24;
+
 Document::Document(bool skipGaps) : Position(0), m_Window(NULL), m_Skip(skipGaps), m_CopyAfter(false),
     m_ViewVersion(-1), m_ShownVersion(-1), m_ShownFrame(-1), m_ShownWidth(0), m_ShownHeight(0), m_ViewWhole(false)
 {
@@ -158,7 +160,8 @@ void Document::Recall()
         Item &item = cut.Items[i];
         item.Text[ARRAYSIZE(item.Text) - 1] = 0;
         good = item.What >= Kind::Zoom && item.What <= Kind::Voice && item.Start >= 0 && item.End > item.Start &&
-               item.Amount > 0 && item.Amount <= 16 && item.Sound < (int)voices.size();
+               item.End <= MaxFrames && item.Amount > 0 && item.Amount <= 16 && item.Sound < (int)voices.size() &&
+               (item.What != Kind::Voice || (item.Sound >= 0 && item.X0 >= 0 && item.X0 <= MaxFrames));
     }
     good = good && cut.Crop[0] >= 0 && cut.Crop[1] >= 0 && cut.Crop[2] <= 1 && cut.Crop[3] <= 1 &&
            cut.Crop[2] > cut.Crop[0] && cut.Crop[3] > cut.Crop[1];
