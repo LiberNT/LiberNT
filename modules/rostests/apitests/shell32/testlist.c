@@ -11,6 +11,7 @@ extern void func_DriveRemovedNotify(void);
 extern void func_ILLoadFromStreamEx(void);
 extern void func_ItemPropertyStores(void);
 extern void func_KnownFolderName(void);
+extern void func_KnownFolderThreading(void);
 extern void func_LocalizedName(void);
 extern void func_AssocFileMenu(void);
 extern void func_AssocUserChoice(void);
@@ -203,6 +204,7 @@ const struct test winetest_testlist[] =
     { "ILLoadFromStreamEx", func_ILLoadFromStreamEx },
     { "ItemPropertyStores", func_ItemPropertyStores },
     { "KnownFolderName", func_KnownFolderName },
+    { "KnownFolderThreading", func_KnownFolderThreading },
     { "LocalizedName", func_LocalizedName },
     { "AssocFileMenu", func_AssocFileMenu },
     { "AssocUserChoice", func_AssocUserChoice },
