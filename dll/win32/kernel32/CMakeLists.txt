@@ -54,6 +54,7 @@ list(APPEND SOURCE
     client/actctx.c
     client/appcache.c
     client/atomnames.c
+    client/clock.c
     client/compname.c
     client/cputime.c
     client/debugger.c
@@ -82,7 +83,6 @@ list(APPEND SOURCE
     client/synchansi.c
     client/sysinfo.c
     client/sysinfoansi.c
-    client/time.c
     client/timerperiod.c
     client/timerqueue.c
     client/toolhelp.c
