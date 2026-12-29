@@ -500,9 +500,9 @@ typedef struct DECLSPEC_CACHEALIGN _KI_READY_MARKS
     PLIST_ENTRY Chosen[MAXIMUM_PRIORITY];
     KAFFINITY Placed[KE_MAXIMUM_GROUPS];
 
-    /* The last entry the starvation scan looked at in a list it has not finished */
-    PLIST_ENTRY Passed;
-    KPRIORITY PassedPriority;
+    /* First unexamined entry, or the list head at the end of a pass. Protected by the PRCB lock. */
+    PLIST_ENTRY ScanNext;
+    KPRIORITY ScanPriority;
 
     KI_READY_PLACE Place;
 } KI_READY_MARKS, *PKI_READY_MARKS;

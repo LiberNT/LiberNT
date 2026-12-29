@@ -99,17 +99,18 @@ KiFindStarvedThread(
 {
     PKI_READY_MARKS Marks = &KiReadyMarks[Prcb->Number];
     PLIST_ENTRY ListHead = &Prcb->DispatcherReadyListHead[Priority];
-    PLIST_ENTRY Entry = ListHead;
+    PLIST_ENTRY Entry;
     PKTHREAD Thread;
     ULONG TickNow;
 
     ASSERT(Prcb->PrcbLock != 0);
     KiAssertReadyQueue(Prcb, Priority);
 
-    if (Marks->Passed != NULL)
+    Entry = ListHead->Flink;
+    if (Marks->ScanNext != NULL)
     {
-        ASSERT(Marks->PassedPriority == Priority);
-        Entry = Marks->Passed;
+        ASSERT(Marks->ScanPriority == Priority);
+        Entry = Marks->ScanNext;
         ASSERT(Entry->Flink->Blink == Entry);
         ASSERT(Entry->Blink->Flink == Entry);
     }
@@ -118,7 +119,7 @@ KiFindStarvedThread(
     TickNow = KeTickCount.LowPart;
 
     /* A preempted thread goes back to the head with a fresh tick: the ones behind it may have waited longer */
-    for (Entry = Entry->Flink; (Entry != ListHead) && (*Share != 0); Entry = Entry->Flink)
+    for (; (Entry != ListHead) && (*Share != 0); Entry = Entry->Flink)
     {
         (*Share)--;
         Thread = CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry);
@@ -127,20 +128,20 @@ KiFindStarvedThread(
         if ((Thread->State == Ready) &&
             ((TickNow - Thread->WaitTime) >= KI_STARVATION_TICKS))
         {
-            Marks->Passed = Entry;
-            Marks->PassedPriority = Priority;
+            Marks->ScanNext = Entry->Flink;
+            Marks->ScanPriority = Priority;
             return Thread;
         }
     }
 
     if (*Share != 0)
     {
-        Marks->Passed = NULL;
+        Marks->ScanNext = NULL;
     }
     else
     {
-        Marks->Passed = Entry->Blink;
-        Marks->PassedPriority = Priority;
+        Marks->ScanNext = Entry;
+        Marks->ScanPriority = Priority;
     }
 
     return NULL;
@@ -194,24 +195,22 @@ KiScanReadyQueues(VOID)
 
         OldIrql = KeRaiseIrqlToSynchLevel();
 
-        /* Only this scan sets the mark, and a set mark keeps its priority: it can be read without the lock */
-        Priority = (ReadPointerNoFence((PVOID *)&Marks->Passed) != NULL) ? Marks->PassedPriority : 1;
+        KiAcquirePrcbLock(Prcb);
+        Priority = (Marks->ScanNext != NULL) ? Marks->ScanPriority : 1;
         ASSERT((Priority >= 1) && (Priority < KI_STARVATION_PRIORITY));
 
         while ((Priority < KI_STARVATION_PRIORITY) && (Share != 0))
         {
             if (((Prcb->ReadySummary & PRIORITY_MASK(Priority)) == 0) &&
-                (ReadPointerNoFence((PVOID *)&Marks->Passed) == NULL))
+                (Marks->ScanNext == NULL))
             {
                 Priority++;
                 continue;
             }
 
-            KiAcquirePrcbLock(Prcb);
             Thread = KiFindStarvedThread(Prcb, Priority, &Share);
             if (Thread == NULL)
             {
-                KiReleasePrcbLock(Prcb);
                 Priority++;
                 continue;
             }
@@ -228,8 +227,11 @@ KiScanReadyQueues(VOID)
                 KiReadyScanLast = (Processor + 1) % Count;
                 return;
             }
+
+            KiAcquirePrcbLock(Prcb);
         }
 
+        KiReleasePrcbLock(Prcb);
         KeLowerIrql(OldIrql);
     }
 

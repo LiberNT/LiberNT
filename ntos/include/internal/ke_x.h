@@ -1654,10 +1654,10 @@ KiReadyQueueRemove(
     if (Marks->Chosen[Priority] == &Thread->WaitListEntry)
         Marks->Chosen[Priority] = NULL;
 
-    if (Marks->Passed == &Thread->WaitListEntry)
+    if (Marks->ScanNext == &Thread->WaitListEntry)
     {
-        ASSERT(Marks->PassedPriority == Priority);
-        Marks->Passed = Thread->WaitListEntry.Blink;
+        ASSERT(Marks->ScanPriority == Priority);
+        Marks->ScanNext = Thread->WaitListEntry.Flink;
     }
 
     if (RemoveEntryList(&Thread->WaitListEntry))
