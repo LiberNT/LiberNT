@@ -69,6 +69,109 @@ TestServableCapture(void)
     TestCapture(&Window, NULL, 0, 0, 0, 0, 0, "Glass under a visual tree");
 }
 
+static void
+TestStripChanges(const DWM_WIN *Lower, const DWM_GPU_SCENE_SPACE *Space)
+{
+    DWM_WIN Windows[2] = {*Lower};
+    ULONG Changes[2], Count, Index;
+    RECT Strips[4];
+
+    Windows[1].x = 200;
+    Windows[1].y = 150;
+    Windows[1].cx = 500;
+    Windows[1].cy = 400;
+    Windows[1].ClientX = 8;
+    Windows[1].ClientY = 32;
+    Windows[1].ClientWidth = 484;
+    Windows[1].ClientHeight = 360;
+    Windows[1].SurfaceId = 2;
+    Windows[1].Generation = 1;
+    Windows[1].BaseUpdateId = 1;
+    Windows[1].Alpha = 255;
+    Windows[1].LayerFlags = DWM_WINDOW_FRAME_ALPHA;
+    Windows[1].BackdropType = DWM_BACKDROP_TRANSIENT;
+    Windows[1].BackdropRegion = DWM_BACKDROP_REGION_NONCLIENT;
+    Windows[1].CaptionColor = DWM_COLOR_DEFAULT;
+    Count = DwmGpuFrameBlurInterests(&Windows[1], Space->BlurRadius, 0, 0, Space->Width, Space->Height, Strips);
+    ok(Count == 4, "The frame has %lu strips\n", Count);
+    for (Index = 0; Index <= Count; ++Index)
+    {
+        const LONG X = Index < Count ? (Strips[Index].left + Strips[Index].right) / 2 : 450;
+        const LONG Y = Index < Count ? (Strips[Index].top + Strips[Index].bottom) / 2 : 350;
+        const ULONG Expected = Index < Count ? 1u << Index : 0;
+        RECT *Dirty = (RECT *)&Windows[0].DxDirty.Rects[0];
+
+        Windows[0] = *Lower;
+        ZeroMemory(&Cache, sizeof(Cache));
+        DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, Space, TRUE, Changes);
+        ok(Changes[1] == DWM_GPU_LOWER_UNKNOWN, "The first scene reports the changes %#lx\n", Changes[1]);
+        Cache.Valid = TRUE;
+        Windows[0].DxPreviousUpdateId = Windows[0].DxUpdateId++;
+        Windows[0].DxDirty.Count = 1;
+        SetRect(Dirty, X, Y, X + 4, Y + 4);
+        OffsetRect(Dirty, -Lower->x - Lower->DxClientX, -Lower->y - Lower->DxClientY);
+        DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, Space, FALSE, Changes);
+        ok(Changes[1] == Expected, "A change at %ld,%ld reports the strips %#lx\n", X, Y, Changes[1]);
+    }
+}
+
+/* The upper glass shows the lower one, which blurs what lies out of the reach of the upper one. */
+static void
+TestStackedChanges(const DWM_WIN *Lower, const DWM_GPU_SCENE_SPACE *Space)
+{
+    static const struct { LONG Offset; BOOL Stacked, Changed; } Cases[] =
+    {
+        {-2, FALSE, FALSE}, {-2, TRUE, TRUE}, {2, FALSE, TRUE}, {2, TRUE, TRUE}, {-60, TRUE, FALSE},
+    };
+    DWM_WIN Windows[3] = {*Lower}, Glass = {0};
+    ULONG Changes[3], Count, Index;
+    RECT Strips[4];
+
+    Glass.x = 200;
+    Glass.y = 150;
+    Glass.cx = 500;
+    Glass.cy = 400;
+    Glass.ClientX = 8;
+    Glass.ClientY = 32;
+    Glass.ClientWidth = 484;
+    Glass.ClientHeight = 360;
+    Glass.SurfaceId = 3;
+    Glass.Generation = 1;
+    Glass.BaseUpdateId = 1;
+    Glass.Alpha = 255;
+    Glass.LayerFlags = DWM_WINDOW_FRAME_ALPHA;
+    Glass.BackdropType = DWM_BACKDROP_TRANSIENT;
+    Glass.BackdropRegion = DWM_BACKDROP_REGION_NONCLIENT;
+    Glass.CaptionColor = DWM_COLOR_DEFAULT;
+    Count = DwmGpuFrameBlurInterests(&Glass, Space->BlurRadius, 0, 0, Space->Width, Space->Height, Strips);
+    ok(Count == 4, "The frame has %lu strips\n", Count);
+    if (Count != 4)
+        return;
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        const ULONG Top = Cases[Index].Stacked ? 2 : 1;
+        const LONG X = Strips[2].left + Cases[Index].Offset, Y = 350;
+        RECT *Dirty = (RECT *)&Windows[0].DxDirty.Rects[0];
+
+        Windows[0] = *Lower;
+        Windows[1] = Glass;
+        Windows[1].SurfaceId = 2;
+        Windows[1].x -= 24;
+        Windows[Top] = Glass;
+        ZeroMemory(&Cache, sizeof(Cache));
+        DwmGpuCacheScene(&Cache, Windows, Top + 1, NULL, 0, Space, TRUE, Changes);
+        Cache.Valid = TRUE;
+        Windows[0].DxPreviousUpdateId = Windows[0].DxUpdateId++;
+        Windows[0].DxDirty.Count = 1;
+        SetRect(Dirty, X, Y, X + 1, Y + 4);
+        OffsetRect(Dirty, -Lower->x - Lower->DxClientX, -Lower->y - Lower->DxClientY);
+        DwmGpuCacheScene(&Cache, Windows, Top + 1, NULL, 0, Space, FALSE, Changes);
+        ok(((Changes[Top] >> 2) & 1) == (ULONG)Cases[Index].Changed && Changes[Top] != DWM_GPU_LOWER_UNKNOWN,
+           "A change %ld pixels from the reach of the %s glass reports the strips %#lx\n", Cases[Index].Offset,
+           Cases[Index].Stacked ? "stacked" : "single", Changes[Top]);
+    }
+}
+
 START_TEST(scene_cache)
 {
     DWM_GPU_SCENE_SPACE Space = {0, 0, 1280, 720, 10, {24, 12, 24, 32}};
@@ -76,7 +179,7 @@ START_TEST(scene_cache)
     RECT ShadowCapture = {0, 662, 1280, 720};
     RECT ClientCapture = {100, 100, 200, 200};
     RECT EdgeCapture = {100, 644, 200, 650};
-    BOOL Same[2];
+    ULONG Changes[2];
 
     Old.x = Old.y = 12;
     Old.cx = 808;
@@ -133,6 +236,34 @@ START_TEST(scene_cache)
     SetRect((RECT *)&Current.BaseDirtyRect, 0, 610, 100, 636);
     ok(!SAME(&ClientCapture, &ClientCapture), "Client change cannot be hidden by unrelated GDI damage\n");
 
+    /* The client starts at 16,44 on the screen. */
+    Current = Old; Current.DxUpdateId += 3;
+    Current.DxPreviousUpdateId = Old.DxUpdateId;
+    Current.DxDirty.Count = 2;
+    SetRect((RECT *)&Current.DxDirty.Rects[0], 0, 0, 20, 20);
+    SetRect((RECT *)&Current.DxDirty.Rects[1], 700, 500, 720, 520);
+    ok(SAME(&ClientCapture, &ClientCapture), "Client changes on both sides of the capture invalidated it\n");
+    SetRect((RECT *)&Current.DxDirty.Rects[1], 100, 100, 101, 101);
+    ok(!SAME(&ClientCapture, &ShadowCapture), "The second change is inside the current capture\n");
+    ok(!SAME(&ShadowCapture, &ClientCapture), "The second change is inside the previous capture\n");
+    SetRect((RECT *)&Current.DxDirty.Rects[1], 184, 100, 190, 110);
+    ok(!SAME(&ClientCapture, &ClientCapture), "The sampling guard of a change was lost\n");
+    SetRect((RECT *)&Current.DxDirty.Rects[1], 185, 100, 190, 110);
+    ok(SAME(&ClientCapture, &ClientCapture), "A change two pixels from the capture invalidated it\n");
+    Current.DxPreviousUpdateId = Old.DxUpdateId - 1;
+    ok(SAME(&ClientCapture, &ClientCapture), "Changes since an earlier frame also hold those since the last\n");
+    Current.DxPreviousUpdateId = Old.DxUpdateId + 1;
+    ok(!SAME(&ClientCapture, &ClientCapture), "Changes since a later frame miss some\n");
+    Current.DxPreviousUpdateId = 0;
+    ok(!SAME(&ClientCapture, &ClientCapture), "Unknown client changes kept the capture\n");
+    Current = Old;
+    Current.DxPreviousUpdateId = Old.DxUpdateId;
+    Current.DxDirty.Count = 1;
+    ok(SAME(&ClientCapture, &ClientCapture), "The history of an unchanged frame invalidated the capture\n");
+
+    TestStripChanges(&Old, &Space);
+    TestStackedChanges(&Old, &Space);
+
     ZeroMemory(Windows, sizeof(Windows));
     Windows[0] = Old;
     Windows[1].x = 0; Windows[1].y = 672;
@@ -141,17 +272,17 @@ START_TEST(scene_cache)
     Windows[1].Alpha = 255;
     Windows[1].BlurFlags = DWM_BLUR_ENABLE | DWM_BLUR_REGION_ENTIRE_WINDOW;
     ZeroMemory(&Cache, sizeof(Cache));
-    DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, &Space, TRUE, Same);
+    DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, &Space, TRUE, Changes);
     Cache.Valid = TRUE;
     ++Windows[0].DxUpdateId;
-    DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, &Space, FALSE, Same);
-    ok(Same[1], "Taskbar blur should reuse its unchanged shadow backdrop\n");
+    DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, &Space, FALSE, Changes);
+    ok(Changes[1] == 0, "Taskbar blur should reuse its unchanged shadow backdrop\n");
     Windows[0].y += 30;
-    DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, &Space, FALSE, Same);
-    ok(!Same[1], "Moved client entering taskbar capture must invalidate\n");
+    DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, &Space, FALSE, Changes);
+    ok(Changes[1] == DWM_GPU_LOWER_UNKNOWN, "Moved client entering taskbar capture must invalidate\n");
     ++Windows[0].DxUpdateId;
-    DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, &Space, FALSE, Same);
-    ok(!Same[1], "Overlapping client updates must refresh taskbar blur\n");
+    DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, &Space, FALSE, Changes);
+    ok(Changes[1] == DWM_GPU_LOWER_UNKNOWN, "Overlapping client updates must refresh taskbar blur\n");
 
     {
         DWM_BACKDROP_PLAN Plan;

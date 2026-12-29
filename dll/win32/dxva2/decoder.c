@@ -75,6 +75,8 @@ struct dxva2_decoder_buffer
 {
     HANDLE resource;
     D3DDDIFORMAT format;
+    void *memory;
+    UINT pitch;
     UINT size;
     BOOL locked;
 };
@@ -142,10 +144,10 @@ static HRESULT dxva2_decoder_copy_output(struct dxva2_decoder *decoder,
 static HRESULT dxva2_decoder_hide_overlay(struct dxva2_decoder *decoder);
 
 static HRESULT dxva2_umd_lock_resource(struct dxva2_umd_runtime *runtime,
-        HANDLE resource, BOOL read_only, D3DDDIARG_LOCK *lock);
+        HANDLE resource, BOOL read_only, BOOL notify_only, D3DDDIARG_LOCK *lock);
 
 static HRESULT dxva2_umd_unlock_resource(struct dxva2_umd_runtime *runtime,
-        HANDLE resource);
+        HANDLE resource, BOOL notify_only);
 
 static HRESULT dxva2_decoder_unlock_shared_surface(
         struct dxva2_decoder *decoder, UINT surface_index);
@@ -155,6 +157,22 @@ static HRESULT dxva2_surface_fence_begin_call(
         struct dxva2_decoder **decoder, UINT *surface_index);
 
 static void dxva2_surface_fence_end_call(struct dxva2_surface_fence *fence);
+
+/* The chroma plane follows the rows the surface was created with, unless the driver reports a taller picture:
+ * the slice pitch of a decoded surface covers both planes on some drivers and the luma plane on others. */
+static UINT dxva2_decoder_storage_height(const struct dxva2_decoder *decoder, const D3DDDIARG_LOCK *lock)
+{
+    const UINT height = decoder->video_desc.SampleHeight;
+    UINT rows;
+
+    if (!lock->pSurfData || (height & 1) || lock->Pitch < decoder->video_desc.SampleWidth ||
+            height > UINT_MAX / 2 / lock->Pitch)
+        return 0;
+    rows = lock->SlicePitch / lock->Pitch;
+    if (lock->SlicePitch % lock->Pitch || rows % 3 || rows / 3 * 2 < height)
+        return height;
+    return rows / 3 * 2;
+}
 
 static HRESULT dxva2_decoder_get_presentation_flags(
         const struct dxva2_decoder *decoder, DWORD *flags)
@@ -335,10 +353,9 @@ static HRESULT WINAPI dxva2_surface_fence_GetSharedMemory(
     struct dxva2_surface_fence *fence = impl_from_IReactOSDxvaSurfaceFence(iface);
     struct dxva2_decoder_surface *surface;
     struct dxva2_decoder *decoder;
-    ULONGLONG chroma_offset;
+    UINT chroma_offset;
     UINT surface_index;
     UINT storage_height;
-    UINT row_count;
     HRESULT hr;
 
     if (!memory)
@@ -361,50 +378,29 @@ static HRESULT WINAPI dxva2_surface_fence_GetSharedMemory(
         if (FAILED(hr = dxva2_decoder_hide_overlay(decoder)))
             goto unlock;
         if (FAILED(hr = dxva2_umd_lock_resource(&decoder->runtime,
-                surface->resource, TRUE, &surface->shared_lock)))
+                surface->resource, TRUE, FALSE, &surface->shared_lock)))
             goto unlock;
         surface->shared_locked = TRUE;
     }
 
-    if (!surface->shared_lock.pSurfData ||
-            (decoder->video_desc.SampleHeight & 1) ||
-            surface->shared_lock.Pitch < decoder->video_desc.SampleWidth ||
-            !surface->shared_lock.SlicePitch ||
-            surface->shared_lock.SlicePitch % surface->shared_lock.Pitch)
+    storage_height = dxva2_decoder_storage_height(decoder, &surface->shared_lock);
+    if (!storage_height)
     {
         hr = E_FAIL;
         (void)dxva2_decoder_unlock_shared_surface(decoder, surface_index);
         goto unlock;
     }
-    row_count = surface->shared_lock.SlicePitch / surface->shared_lock.Pitch;
-    if ((ULONGLONG)row_count * 2 % 3)
-    {
-        hr = E_FAIL;
-        (void)dxva2_decoder_unlock_shared_surface(decoder, surface_index);
-        goto unlock;
-    }
-    storage_height = row_count * 2 / 3;
-    chroma_offset = (ULONGLONG)surface->shared_lock.Pitch * storage_height;
-    if (storage_height < decoder->video_desc.SampleHeight ||
-            chroma_offset > surface->shared_lock.SlicePitch ||
-            decoder->video_desc.SampleHeight / 2 >
-            (surface->shared_lock.SlicePitch - chroma_offset) /
-            surface->shared_lock.Pitch)
-    {
-        hr = E_FAIL;
-        (void)dxva2_decoder_unlock_shared_surface(decoder, surface_index);
-        goto unlock;
-    }
+    chroma_offset = surface->shared_lock.Pitch * storage_height;
 
     memory->Data = surface->shared_lock.pSurfData;
-    memory->Size = surface->shared_lock.SlicePitch;
+    memory->Size = chroma_offset + surface->shared_lock.Pitch * (storage_height / 2);
     memory->Width = decoder->video_desc.SampleWidth;
     memory->Height = decoder->video_desc.SampleHeight;
     memory->Pitch = surface->shared_lock.Pitch;
     memory->StorageHeight = storage_height;
     memory->PlaneCount = 2;
     memory->PlaneOffsets[0] = 0;
-    memory->PlaneOffsets[1] = (UINT)chroma_offset;
+    memory->PlaneOffsets[1] = chroma_offset;
     memory->PlanePitches[0] = surface->shared_lock.Pitch;
     memory->PlanePitches[1] = surface->shared_lock.Pitch;
     memory->Generation = surface->generation;
@@ -1025,7 +1021,7 @@ C_ASSERT(FIELD_OFFSET(D3DDDIARG_CREATERESOURCE2, Rotation) == FIELD_OFFSET(D3DDD
 
 static HRESULT dxva2_umd_create_resource(struct dxva2_umd_runtime *runtime, D3DDDIFORMAT format,
         UINT width, UINT height, D3DDDI_POOL pool, D3DDDI_RESOURCEFLAGS flags,
-        void *runtime_cookie, HANDLE *resource)
+        const void *memory, UINT pitch, void *runtime_cookie, HANDLE *resource)
 {
     D3DDDI_SURFACEINFO surface;
     D3DDDIARG_CREATERESOURCE2 create;
@@ -1033,7 +1029,8 @@ static HRESULT dxva2_umd_create_resource(struct dxva2_umd_runtime *runtime, D3DD
 
     if (!runtime || !runtime->umd_device ||
             (!runtime->device_funcs.pfnCreateResource2 && !runtime->device_funcs.pfnCreateResource) ||
-            !width || !height || !runtime_cookie || !resource)
+            !width || !height || !runtime_cookie || !resource ||
+            (pool == D3DDDIPOOL_SYSTEMMEM) != (memory != NULL))
         return E_INVALIDARG;
     *resource = NULL;
 
@@ -1041,6 +1038,8 @@ static HRESULT dxva2_umd_create_resource(struct dxva2_umd_runtime *runtime, D3DD
     surface.Width = width;
     surface.Height = height;
     surface.Depth = 1;
+    surface.pSysMem = memory;
+    surface.SysMemPitch = pitch;
 
     memset(&create, 0, sizeof(create));
     create.Format = format;
@@ -1064,7 +1063,7 @@ static HRESULT dxva2_umd_create_resource(struct dxva2_umd_runtime *runtime, D3DD
 }
 
 static HRESULT dxva2_umd_lock_resource(struct dxva2_umd_runtime *runtime, HANDLE resource,
-        BOOL read_only, D3DDDIARG_LOCK *lock)
+        BOOL read_only, BOOL notify_only, D3DDDIARG_LOCK *lock)
 {
     HRESULT hr;
 
@@ -1074,13 +1073,14 @@ static HRESULT dxva2_umd_lock_resource(struct dxva2_umd_runtime *runtime, HANDLE
     memset(lock, 0, sizeof(*lock));
     lock->hResource = resource;
     lock->Flags.ReadOnly = read_only;
+    lock->Flags.NotifyOnly = notify_only;
     dxva2_umd_enter(runtime);
     hr = runtime->device_funcs.pfnLock(runtime->umd_device, lock);
     dxva2_umd_leave(runtime);
     return hr;
 }
 
-static HRESULT dxva2_umd_unlock_resource(struct dxva2_umd_runtime *runtime, HANDLE resource)
+static HRESULT dxva2_umd_unlock_resource(struct dxva2_umd_runtime *runtime, HANDLE resource, BOOL notify_only)
 {
     D3DDDIARG_UNLOCK unlock;
     HRESULT hr;
@@ -1089,6 +1089,7 @@ static HRESULT dxva2_umd_unlock_resource(struct dxva2_umd_runtime *runtime, HAND
         return E_INVALIDARG;
     memset(&unlock, 0, sizeof(unlock));
     unlock.hResource = resource;
+    unlock.Flags.NotifyOnly = notify_only;
     dxva2_umd_enter(runtime);
     hr = runtime->device_funcs.pfnUnlock(runtime->umd_device, &unlock);
     dxva2_umd_leave(runtime);
@@ -1108,7 +1109,7 @@ static HRESULT dxva2_decoder_unlock_shared_surface(
     if (!surface->shared_locked)
         return S_OK;
 
-    hr = dxva2_umd_unlock_resource(&decoder->runtime, surface->resource);
+    hr = dxva2_umd_unlock_resource(&decoder->runtime, surface->resource, FALSE);
     if (SUCCEEDED(hr))
     {
         memset(&surface->shared_lock, 0, sizeof(surface->shared_lock));
@@ -1419,7 +1420,7 @@ static void dxva2_decoder_destroy(struct dxva2_decoder *decoder)
     for (i = 0; decoder->buffers && i < decoder->buffer_count; ++i)
     {
         if (decoder->buffers[i].locked)
-            dxva2_umd_unlock_resource(&decoder->runtime, decoder->buffers[i].resource);
+            dxva2_umd_unlock_resource(&decoder->runtime, decoder->buffers[i].resource, decoder->buffers[i].memory != NULL);
     }
 
     if (decoder->runtime.device_funcs.pfnDestroyResource)
@@ -1458,6 +1459,11 @@ static void dxva2_decoder_destroy(struct dxva2_decoder *decoder)
     if (decoder->copy_wake_event)
         CloseHandle(decoder->copy_wake_event);
     DeleteCriticalSection(&decoder->copy_lock);
+    for (i = 0; decoder->buffers && i < decoder->buffer_count; ++i)
+    {
+        if (decoder->buffers[i].memory)
+            VirtualFree(decoder->buffers[i].memory, 0, MEM_RELEASE);
+    }
     free(decoder->buffers);
     free(decoder->surfaces);
     if (decoder->device)
@@ -1532,11 +1538,16 @@ static HRESULT WINAPI dxva2_decoder_GetBuffer(IDirectXVideoDecoder *iface, UINT 
         return E_INVALIDARG;
     if (buffer->locked)
         return D3DERR_WASSTILLDRAWING;
-    if (FAILED(hr = dxva2_umd_lock_resource(&decoder->runtime, buffer->resource, FALSE, &lock)))
+    if (FAILED(hr = dxva2_umd_lock_resource(&decoder->runtime, buffer->resource, FALSE, buffer->memory != NULL, &lock)))
         return hr;
+    if (buffer->memory)
+    {
+        lock.pSurfData = buffer->memory;
+        lock.SlicePitch = buffer->size;
+    }
     if (!lock.pSurfData || !lock.SlicePitch)
     {
-        dxva2_umd_unlock_resource(&decoder->runtime, buffer->resource);
+        dxva2_umd_unlock_resource(&decoder->runtime, buffer->resource, buffer->memory != NULL);
         return E_FAIL;
     }
     buffer->locked = TRUE;
@@ -1554,7 +1565,7 @@ static HRESULT WINAPI dxva2_decoder_ReleaseBuffer(IDirectXVideoDecoder *iface, U
 
     if (!(buffer = dxva2_decoder_find_buffer(decoder, type)) || !buffer->locked)
         return E_INVALIDARG;
-    hr = dxva2_umd_unlock_resource(&decoder->runtime, buffer->resource);
+    hr = dxva2_umd_unlock_resource(&decoder->runtime, buffer->resource, buffer->memory != NULL);
     if (SUCCEEDED(hr))
         buffer->locked = FALSE;
     return hr;
@@ -1654,7 +1665,6 @@ static HRESULT dxva2_decoder_copy_output(struct dxva2_decoder *decoder, UINT sur
     POINT point = {0, 0};
     BOOL unlock_source = FALSE;
     UINT source_storage_height;
-    UINT source_rows;
     HRESULT unlock_hr;
     HRESULT hr;
 
@@ -1665,23 +1675,16 @@ static HRESULT dxva2_decoder_copy_output(struct dxva2_decoder *decoder, UINT sur
     else
     {
         if (FAILED(hr = dxva2_umd_lock_resource(&decoder->runtime,
-                surface->resource, TRUE, &source_lock)))
+                surface->resource, TRUE, FALSE, &source_lock)))
             return hr;
         unlock_source = TRUE;
     }
-    if (!source_lock.pSurfData || source_lock.Pitch < decoder->video_desc.SampleWidth ||
-            !source_lock.SlicePitch || source_lock.SlicePitch % source_lock.Pitch)
+    source_storage_height = dxva2_decoder_storage_height(decoder, &source_lock);
+    if (!source_storage_height)
     {
         hr = E_FAIL;
         goto done;
     }
-    source_rows = source_lock.SlicePitch / source_lock.Pitch;
-    if ((source_rows * 2) % 3)
-    {
-        hr = E_FAIL;
-        goto done;
-    }
-    source_storage_height = source_rows * 2 / 3;
 
     memset(&target_lock, 0, sizeof(target_lock));
     hr = IDirect3DSurface9_LockRect(target, &target_lock, NULL, 0);
@@ -1723,7 +1726,7 @@ done:
     if (staging)
         IDirect3DSurface9_Release(staging);
     unlock_hr = unlock_source
-            ? dxva2_umd_unlock_resource(&decoder->runtime, surface->resource)
+            ? dxva2_umd_unlock_resource(&decoder->runtime, surface->resource, FALSE)
             : S_OK;
     return FAILED(hr) ? hr : unlock_hr;
 }
@@ -1736,11 +1739,11 @@ static HRESULT dxva2_decoder_wait_output(struct dxva2_decoder *decoder,
     HRESULT hr;
 
     hr = dxva2_umd_lock_resource(&decoder->runtime,
-            decoder->surfaces[surface_index].resource, TRUE, &lock);
+            decoder->surfaces[surface_index].resource, TRUE, FALSE, &lock);
     if (FAILED(hr))
         return hr;
     unlock_hr = dxva2_umd_unlock_resource(&decoder->runtime,
-            decoder->surfaces[surface_index].resource);
+            decoder->surfaces[surface_index].resource, FALSE);
     return FAILED(hr) ? hr : unlock_hr;
 }
 
@@ -2039,7 +2042,7 @@ HRESULT dxva2_decoder_create(IDirectXVideoDecoderService *service, IDirect3DDevi
     {
         if (FAILED(hr = dxva2_umd_create_resource(&decoder->runtime, (D3DDDIFORMAT)video_desc->Format,
                 video_desc->SampleWidth, video_desc->SampleHeight, D3DDDIPOOL_VIDEOMEMORY,
-                flags, &decoder->surfaces[i], &decoder->surfaces[i].resource)))
+                flags, NULL, 0, &decoder->surfaces[i], &decoder->surfaces[i].resource)))
             goto failed;
     }
 
@@ -2081,17 +2084,27 @@ HRESULT dxva2_decoder_create(IDirectXVideoDecoderService *service, IDirect3DDevi
                 goto failed;
             }
         }
-        decoder->buffers[i].format = buffer_info[i].CompressedBufferType;
-        if (FAILED(hr = dxva2_umd_create_resource(&decoder->runtime, buffer_info[i].CompressedBufferType,
-                buffer_info[i].CreationWidth, buffer_info[i].CreationHeight, buffer_info[i].CreationPool,
-                flags, &decoder->buffers[i], &decoder->buffers[i].resource)))
-            goto failed;
         if (buffer_info[i].CreationWidth > UINT_MAX / buffer_info[i].CreationHeight)
         {
             hr = E_OUTOFMEMORY;
             goto failed;
         }
+        decoder->buffers[i].format = buffer_info[i].CompressedBufferType;
         decoder->buffers[i].size = buffer_info[i].CreationWidth * buffer_info[i].CreationHeight;
+        if (buffer_info[i].CreationPool == D3DDDIPOOL_SYSTEMMEM)
+        {
+            decoder->buffers[i].pitch = buffer_info[i].CreationWidth;
+            decoder->buffers[i].memory = VirtualAlloc(NULL, decoder->buffers[i].size, MEM_COMMIT, PAGE_READWRITE);
+            if (!decoder->buffers[i].memory)
+            {
+                hr = E_OUTOFMEMORY;
+                goto failed;
+            }
+        }
+        if (FAILED(hr = dxva2_umd_create_resource(&decoder->runtime, buffer_info[i].CompressedBufferType,
+                buffer_info[i].CreationWidth, buffer_info[i].CreationHeight, buffer_info[i].CreationPool,
+                flags, decoder->buffers[i].memory, decoder->buffers[i].pitch, &decoder->buffers[i], &decoder->buffers[i].resource)))
+            goto failed;
     }
 
     memset(&create_decode, 0, sizeof(create_decode));

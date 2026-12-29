@@ -62,6 +62,30 @@ DwmGpuPrepareStart(DWM_GPU_PREPARE *Prepare, DWM_GPU_PREPARE_ROUTINE Routine, vo
     }
 }
 
+/* FALSE when Stop is signaled before the preparation ends */
+static __inline BOOL
+DwmGpuPrepareWait(DWM_GPU_PREPARE *Prepare, HANDLE Stop)
+{
+    HANDLE Handles[2] = { Stop, Prepare->Thread };
+    DWORD Wait;
+    MSG Message;
+
+    while (DwmGpuPrepareRunning(Prepare))
+    {
+        Wait = MsgWaitForMultipleObjects(2, Handles, FALSE, INFINITE, QS_ALLINPUT);
+        if (Wait == WAIT_OBJECT_0)
+            return FALSE;
+        if (Wait == WAIT_FAILED)
+            break;
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&Message);
+            DispatchMessageW(&Message);
+        }
+    }
+    return TRUE;
+}
+
 static __inline BOOL
 DwmGpuPrepareFinish(DWM_GPU_PREPARE *Prepare)
 {

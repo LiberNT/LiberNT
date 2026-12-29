@@ -66,6 +66,10 @@ VOID NTAPI InbvRestoreDriverDisplay(VOID)
     DisplayRestores++;
 }
 
+/* A page a breakpoint kept is given back only once the locks of the frozen processors can move again */
+VOID KdbReleaseBreakPointPages(VOID) { HOST_CHECK(Thaws == 1 && PortUnlocks == 1); }
+BOOLEAN KdbIsUserBreakPointTrap(NTSTATUS Code) { (void)Code; return FALSE; }
+
 VOID KiFreezeInterruptTime(VOID) { }
 VOID KiThawInterruptTime(VOID) { }
 VOID NTAPI KdpPortLock(VOID) { PortLocks++; }

@@ -44,6 +44,7 @@ list(APPEND SOURCE
     service/rpc.c
     service/scm.c
     service/sctrl.c
+    service/svcsecurity.c
     service/winreg.c
     token/token.c
     wine/cred.c

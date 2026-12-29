@@ -9,7 +9,7 @@
 #include <hostrt.h>
 
 #define TABLE_BYTES 0x10000
-#define INDEX_BITS 9
+#define INDEX_BITS 13
 #define DIRTY 0xCC
 #define POOL_VA 0x7000000ULL
 #define PAGING_FENCE 7
@@ -18,6 +18,7 @@ typedef enum _PLACE
 {
     PlacePool,
     PlaceLocal,
+    PlaceUnseen,
     PlaceMapped,
     PlaceCount
 } PLACE;
@@ -25,6 +26,7 @@ typedef enum _PLACE
 static DECLSPEC_ALIGN(16) UCHAR Backing[TABLE_BYTES], Local[TABLE_BYTES];
 static DXGKRNL_SEGMENT Segment;
 static DXGKRNL_ADAPTER Adapter;
+static DXGKP_GPUVA_TABLE_POOL Pool;
 static DXGKRNL_DEVICE PagingDevice;
 static DXGKRNL_PROCESS Process;
 static PDXGKRNL_GPUVA_PAGE_TABLE Shared;
@@ -89,11 +91,12 @@ NTSTATUS
 DxgkVidMmPlaceLocalPageTable(PDXGKRNL_ADAPTER a, ULONG SegmentId, ULONG Size, ULONG Alignment, ULONGLONG OwnerCookie, BOOLEAN CpuAccess,
                              PULONGLONG OutSegmentOffset, PVOID *OutCpuVa, PDXGKVMM_HOST_APERTURE_RUN OutRun)
 {
-    if (Place != PlaceLocal)
+    if (Place != PlaceLocal && Place != PlaceUnseen)
         return STATUS_NOT_SUPPORTED;
+    HOST_CHECK_MSG(IsFilled(Backing, DIRTY), "place %d: system memory that the GPU never reads is cleared", Place);
     RtlFillMemory(Local, sizeof(Local), DIRTY);
     *OutSegmentOffset = 0x200000;
-    *OutCpuVa = Local;
+    *OutCpuVa = Place == PlaceLocal ? Local : NULL;
     return STATUS_SUCCESS;
 }
 
@@ -245,9 +248,11 @@ Create(ULONG SegmentId, PLACE Where)
     Adapter.PageTableLevels[0].PageTableSizeInBytes = TABLE_BYTES;
     Adapter.PageTableLevels[0].PageTableSegmentId = SegmentId;
     Adapter.PagingSystemDevice = &PagingDevice;
-    Adapter.PageTablePoolVa = Where == PlacePool ? POOL_VA : 0;
+    Pool.Size = 1024 * PAGE_SIZE;
+    Pool.PagingVa = POOL_VA;
+    Pool.Bitmap.SizeOfBitMap = 1024;
+    Adapter.PageTablePools = Where == PlacePool ? &Pool : NULL;
     Adapter.PageTablePoolSegmentId = 1;
-    Adapter.PageTablePoolBitmap.SizeOfBitMap = 1024;
     Process.Adapter = &Adapter;
     Process.GpuVaPageTableBudget = 1ULL << 30;
     InitializeListHead(&Process.GpuVaPageTableList);
@@ -301,6 +306,12 @@ TestClear(VOID)
         else if (Where == PlaceLocal)
         {
             HOST_CHECK(Table->KernelVa == Local && Table->ShadowVa == Backing && IsFilled(Local, 0));
+            HOST_CHECK_MSG(IsFilled(Backing, DIRTY), "system memory of a local table is cleared");
+        }
+        else if (Where == PlaceUnseen)
+        {
+            HOST_CHECK(Table->KernelVa == Backing && Maps == 0);
+            HOST_CHECK_MSG(IsFilled(Backing, DIRTY), "system memory of a table that only the GPU writes is cleared");
         }
         else
         {

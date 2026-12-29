@@ -1310,9 +1310,19 @@ BOOL  WINAPI EnumerateLoadedModulesW64(HANDLE process,
     HANDLE              snapshot;
     MODULEENTRY32W      me;
 
+#ifdef __LIBERNT__
+    /* Windows also accepts the legacy process-id-as-handle form. */
+    if (!pid && (ULONG_PTR)process <= MAXDWORD)
+        pid = HandleToUlong(process);
+#endif
+
     if (!pid)
     {
+#ifdef __LIBERNT__
+        SetLastError(process == NULL ? STATUS_INVALID_HANDLE : STATUS_INVALID_CID);
+#else
         SetLastError(STATUS_INVALID_CID);
+#endif
         return FALSE;
     }
 
@@ -1330,8 +1340,17 @@ BOOL  WINAPI EnumerateLoadedModulesW64(HANDLE process,
         snapshot_flags |= TH32CS_SNAPMODULE32;
 
     snapshot = CreateToolhelp32Snapshot( snapshot_flags, pid );
+#ifdef __LIBERNT__
+    if (snapshot == NULL || snapshot == INVALID_HANDLE_VALUE)
+    {
+        if (GetLastError() == ERROR_INVALID_PARAMETER)
+            SetLastError(STATUS_INVALID_CID);
+        return FALSE;
+    }
+#else
     if (snapshot == INVALID_HANDLE_VALUE)
         return FALSE;
+#endif
 
     me.dwSize = sizeof(me);
     if (Module32FirstW( snapshot, &me ))

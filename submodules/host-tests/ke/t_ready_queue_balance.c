@@ -5,7 +5,9 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "ntos/ke/dpcobj.c"
 #include "ntos/ke/schedule.c"
+#include "ntos/ke/dispint.c"
 #include <hostrt.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -26,7 +28,6 @@ BOOLEAN SmpDbgEnabled;
 VOID FASTCALL KiGetNonParkedProcessorSet(KAFFINITY *NonParkedSet) { KiCopyProcessorSet(NonParkedSet, KeActiveProcessors.Bitmap); }
 VOID FASTCALL KiHeteroPreferredProcessorSet(PKTHREAD Thread, KAFFINITY *ProcessorSet) { (void)Thread; (void)ProcessorSet; }
 VOID FASTCALL KiCheckProcessorUnpark(PKTHREAD Thread) { (void)Thread; }
-BOOLEAN FASTCALL KiIsDpcThreadBusy(PKPRCB Prcb, PKTHREAD Thread) { (void)Prcb; (void)Thread; return FALSE; }
 BOOLEAN FASTCALL KiShouldVacateProcessor(PKTHREAD Thread, PKPRCB Prcb) { (void)Thread; (void)Prcb; return FALSE; }
 
 /* The switch itself is the processor block's business: by now it names the thread that runs next */
@@ -39,15 +40,18 @@ static PKTHREAD Gone;
 static PLONG ReleaseWatch;
 static VOID (*AfterRelease)(VOID);
 static ULONG Preempting;
+static KI_THREAD_AFFINITY Affinities[ARRAYSIZE(Busy) + ARRAYSIZE(Crowd) + ARRAYSIZE(Late) + 4];
+static ULONG UsedAffinities;
 
 /* Every processor of the test may run the thread */
 static VOID AllowAll(PKTHREAD Thread)
 {
     ULONG Cpu;
 
-#ifdef KTHREAD_AFFINITY_EX
-    KiAttachThreadAffinity(Thread, calloc(1, sizeof(KI_THREAD_AFFINITY)));
-#endif
+    if (UsedAffinities == ARRAYSIZE(Affinities))
+        abort();
+    KiAttachThreadAffinity(Thread, &Affinities[UsedAffinities]);
+    UsedAffinities++;
     KiClearProcessorSet(KiThreadAffinity(Thread));
     for (Cpu = 0; Cpu < CPUS; Cpu++)
         KiAddProcessorToSet(KiThreadAffinity(Thread), Cpu);
@@ -57,6 +61,7 @@ static VOID Reset(VOID)
 {
     ULONG Cpu, Level;
 
+    UsedAffinities = 0;
     RtlZeroMemory(Pcr, sizeof(Pcr));
     RtlZeroMemory(Idle, sizeof(Idle));
     RtlZeroMemory(Busy, sizeof(Busy));
@@ -73,6 +78,7 @@ static VOID Reset(VOID)
         Busy[Cpu].Priority = 8;
         Busy[Cpu].BasePriority = 8;
         Busy[Cpu].State = Running;
+        Busy[Cpu].NextProcessor = Cpu;
         Busy[Cpu].QuantumReset = 6;
         AllowAll(&Busy[Cpu]);
         Prcb->CurrentThread = &Busy[Cpu];
@@ -164,7 +170,7 @@ static VOID RunAndFree(VOID)
 /* The chosen thread may now run on processor 3 only; it stays in that queue */
 static VOID Narrow(VOID)
 {
-    static KAFFINITY Only3[1] = { (KAFFINITY)1 << 3 };
+    static KI_PROCESSOR_SET Only3 = { (KAFFINITY)1 << 3 };
     PKTHREAD Thread = CONTAINING_RECORD(Pcr[3].Prcb.DispatcherReadyListHead[8].Flink, KTHREAD, WaitListEntry);
 
     KiAcquireThreadLock(Thread);
@@ -210,6 +216,41 @@ static BOOLEAN PrefixInPlace(ULONG Count, KPRIORITY Priority)
 }
 
 static BOOLEAN QueuedOn(PKTHREAD Thread, ULONG Cpu);
+
+/* Force deferral so that a higher-priority thread is ready but has not been selected. */
+static VOID CheckDeferredYield(VOID)
+{
+    static KTHREAD Higher;
+    PKPRCB Prcb = &Pcr[1].Prcb;
+
+    Reset();
+    Busy[1].DeferPreemption = TRUE;
+    Higher.State = DeferredReady;
+    Higher.Priority = Higher.BasePriority = Busy[1].Priority + 1;
+    Higher.NextProcessor = Higher.IdealProcessor = 1;
+    AllowAll(&Higher);
+    PinTo(&Higher, 1);
+    KiDeferredReadyThread(&Higher);
+
+    HOST_CHECK(Prcb->CurrentThread == &Busy[1]);
+    HOST_CHECK(Higher.Priority > Busy[1].Priority);
+    HOST_CHECK(QueuedOn(&Higher, 1));
+    HOST_CHECK(Prcb->ReadySummary == PRIORITY_MASK(Higher.Priority));
+    HOST_CHECK(Busy[1].QueueDeferPreemption);
+    HOST_CHECK(Prcb->NextThread == NULL);
+    HOST_CHECK(Prcb->DpcData[DPC_NORMAL].DpcQueueDepth == 0);
+    HOST_CHECK(!Prcb->QuantumEnd);
+    HOST_CHECK(!KeShouldYieldProcessor());
+
+    /* At quantum end the processor must yield and run the queued thread. */
+    Prcb->QuantumEnd = TRUE;
+    HOST_CHECK(KeShouldYieldProcessor());
+    KiQuantumEnd();
+    HOST_CHECK(Prcb->CurrentThread == &Higher);
+    HOST_CHECK(Higher.State == Running);
+    HOST_CHECK(!Busy[1].QueueDeferPreemption);
+    HOST_CHECK(!Busy[1].DeferPreemption);
+}
 
 /* Processors 3 and Cpu may run the thread */
 static VOID SharedWith(PKTHREAD Thread, ULONG Cpu)
@@ -282,10 +323,314 @@ static BOOLEAN QueuedOn(PKTHREAD Thread, ULONG Cpu)
     return FALSE;
 }
 
+static ULONG DispatchMask;
+
+VOID FASTCALL KiIpiSendProcessor(ULONG Number, ULONG Request)
+{
+    HOST_CHECK(Number < CPUS);
+    HOST_CHECK(Number != KeGetCurrentPrcb()->Number);
+    HOST_CHECK(Request == IPI_DPC);
+    HOST_CHECK(KiProcessorBlock[Number]->PrcbLock == 0);
+    DispatchMask |= 1u << Number;
+}
+
+LIST_ENTRY PspReaperListHead;
+static ETHREAD Reaping;
+
+void _mm_pause(void)
+{
+    HOST_CHECK(PspReaperListHead.Flink == (PLIST_ENTRY)&Reaping);
+    if (ReadAcquire(&KiPriorityScans[2].Sequence) != 1)
+        abort();
+    WriteRelease(&KiPriorityScans[2].Sequence, 2);
+    WriteRelease(&KiPriorityScans[2].Sequence, 3);
+}
+
+static VOID CheckScanLifetime(VOID)
+{
+    static ETHREAD Departing;
+
+    Reset();
+    Departing.Tcb.State = Terminated;
+    PspReaperListHead.Flink = (PLIST_ENTRY)&Reaping;
+    WriteRelease(&KiPriorityScans[2].Sequence, 1);
+    KiQueueThreadForReaping(&Departing.Tcb);
+    HOST_CHECK(ReadAcquire(&KiPriorityScans[2].Sequence) == 3);
+    HOST_CHECK(PspReaperListHead.Flink == (PLIST_ENTRY)&Departing);
+    HOST_CHECK(Departing.ReaperLink == &Reaping);
+    WriteRelease(&KiPriorityScans[2].Sequence, 4);
+    PspReaperListHead.Flink = NULL;
+}
+
+static ULONG LockedProcessors;
+static BOOLEAN ChangeCandidate;
+
+LONG _InterlockedExchange(LONG volatile *Target, LONG Value)
+{
+    ULONG Cpu;
+
+    for (Cpu = 0; Cpu < CPUS; ++Cpu)
+    {
+        if (Target != (PLONG)&Pcr[Cpu].Prcb.PrcbLock)
+            continue;
+        LockedProcessors |= 1u << Cpu;
+        if (Cpu == 2 && ChangeCandidate)
+        {
+            ChangeCandidate = FALSE;
+            HOST_CHECK(!(ReadAcquire(&KiPriorityScans[1].Sequence) & 1));
+            HOST_CHECK(Pcr[Cpu].Prcb.PrcbLock == 0);
+            HOST_CHECK(Busy[Cpu].Priority == 7);
+            Busy[Cpu].Priority = Busy[Cpu].BasePriority = 11;
+        }
+        break;
+    }
+    return __atomic_exchange_n(Target, Value, __ATOMIC_SEQ_CST);
+}
+
+static VOID CheckCandidates(BOOLEAN Boost, BOOLEAN Change, BOOLEAN Saturated)
+{
+    static KTHREAD Woken, Next;
+    ULONG Cpu, Target = Saturated ? 3 : (Change ? 1 : 2);
+
+    Reset();
+    RtlZeroMemory(&Woken, sizeof(Woken));
+    Woken.Priority = Woken.BasePriority = Boost ? 9 : 10;
+    Woken.DisableBoost = !Boost;
+    Woken.AdjustReason = AdjustUnwait;
+    Woken.AdjustIncrement = 1;
+    Woken.State = DeferredReady;
+    Woken.NextProcessor = Woken.IdealProcessor = 3;
+    AllowAll(&Woken);
+    Busy[3].Priority = Busy[3].BasePriority = 10;
+    Busy[2].Priority = Busy[2].BasePriority = Saturated ? 11 : 7;
+    Busy[1].Priority = Busy[1].BasePriority = Saturated ? 10 : 9;
+    Busy[0].Priority = Busy[0].BasePriority = 6;
+    RtlZeroMemory(&Next, sizeof(Next));
+    Next.State = Standby;
+    Next.Priority = Next.BasePriority = 10;
+    Next.NextProcessor = 0;
+    AllowAll(&Next);
+    Pcr[0].Prcb.NextThread = &Next;
+
+    DispatchMask = LockedProcessors = 0;
+    ChangeCandidate = Change;
+    KiDeferredReadyThread(&Woken);
+    HOST_CHECK(!ChangeCandidate);
+    ChangeCandidate = FALSE;
+    HOST_CHECK(Woken.Priority == 10);
+    HOST_CHECK(Woken.ThreadLock == 0);
+    HOST_CHECK(Woken.NextProcessor == Target);
+    HOST_CHECK(Pcr[0].Prcb.NextThread == &Next);
+    HOST_CHECK(Next.State == Standby);
+    HOST_CHECK(LockedProcessors == ((1u << 3) | (1u << Target) | (Change ? 1u << 2 : 0)));
+    HOST_CHECK(DispatchMask == (Target == 2 ? 1u << 2 : 0));
+    for (Cpu = 0; Cpu < CPUS; ++Cpu)
+    {
+        HOST_CHECK(Pcr[Cpu].Prcb.PrcbLock == 0);
+        HOST_CHECK(Busy[Cpu].Preempted == (!Saturated && Cpu == Target));
+    }
+    if (Saturated)
+    {
+        HOST_CHECK(Woken.State == Ready);
+        HOST_CHECK(QueuedOn(&Woken, 3));
+    }
+    else
+    {
+        HOST_CHECK(Pcr[Target].Prcb.NextThread == &Woken);
+        HOST_CHECK(Woken.State == Standby);
+        HOST_CHECK(!QueuedOn(&Woken, 3));
+    }
+    if (Change)
+    {
+        HOST_CHECK(Busy[2].Priority == 11);
+        HOST_CHECK(Pcr[2].Prcb.NextThread == NULL);
+    }
+}
+
+static VOID CheckPreemption(ULONG Target, BOOLEAN HasNext, BOOLEAN Restricted)
+{
+    static KTHREAD Woken, Next;
+    PKPRCB Ideal = &Pcr[3].Prcb;
+    PKPRCB Selected = &Pcr[Target].Prcb;
+
+    Reset();
+    DispatchMask = 0;
+    RtlZeroMemory(&Woken, sizeof(Woken));
+    Woken.Priority = Woken.BasePriority = 8;
+    Woken.QuantumReset = 6;
+    Woken.AdjustReason = AdjustUnwait;
+    Woken.AdjustIncrement = 1;
+    Woken.State = DeferredReady;
+    Woken.NextProcessor = Woken.IdealProcessor = 3;
+    AllowAll(&Woken);
+    PinTo(&Woken, 3);
+    if (!Restricted)
+        KiAddProcessorToSet(KiThreadAffinity(&Woken), Target);
+    if (HasNext)
+    {
+        RtlZeroMemory(&Next, sizeof(Next));
+        Next.State = DeferredReady;
+        Next.Priority = Next.BasePriority = Target == 3 && !Restricted ? 8 : 9;
+        Busy[3].Priority = Busy[3].BasePriority = Next.Priority - 1;
+        Next.NextProcessor = Next.IdealProcessor = 3;
+        AllowAll(&Next);
+        PinTo(&Next, 3);
+        KiDeferredReadyThread(&Next);
+        HOST_CHECK(Ideal->NextThread == &Next);
+        HOST_CHECK(DispatchMask == 1u << 3);
+    }
+    else if (Target != 3 || Restricted)
+        Busy[3].Priority = Busy[3].BasePriority = 9;
+
+    Queue(&Crowd[0], Target, Busy[Target].Priority, 1);
+    KiDeferredReadyThread(&Woken);
+    HOST_CHECK(Woken.Priority == 9);
+    HOST_CHECK(Woken.ThreadLock == 0);
+    if (Restricted)
+    {
+        HOST_CHECK(QueuedOn(&Woken, 3));
+        HOST_CHECK(DispatchMask == (HasNext ? 1u << 3 : 0));
+        return;
+    }
+    HOST_CHECK(Selected->NextThread == &Woken);
+    HOST_CHECK(Woken.State == Standby);
+    HOST_CHECK(Woken.NextProcessor == Target);
+    HOST_CHECK(Busy[Target].Preempted);
+    HOST_CHECK(DispatchMask == ((HasNext ? 1u << 3 : 0) | (Target == 1 ? 0 : 1u << Target)));
+    if (HasNext)
+    {
+        if (Target == 3)
+            HOST_CHECK(QueuedOn(&Next, 3));
+        else
+            HOST_CHECK(Ideal->NextThread == &Next);
+    }
+    HostUseProcessorBlock(&Pcr[Target]);
+    KiFinishDispatchInterrupt(Selected);
+    HOST_CHECK(Selected->CurrentThread == &Woken);
+    HOST_CHECK(Selected->NextThread == NULL);
+    HOST_CHECK(QueuedOn(&Busy[Target], Target));
+    HOST_CHECK(Selected->DispatcherReadyListHead[Busy[Target].Priority].Flink == &Busy[Target].WaitListEntry);
+    HOST_CHECK(QueuedOn(&Crowd[0], Target));
+    HOST_CHECK(Selected->PrcbLock == 0);
+}
+
+static VOID CheckBalancedPreemption(VOID)
+{
+    PKPRCB Target = &Pcr[2].Prcb;
+
+    Reset();
+    DispatchMask = 0;
+    Queue(&Crowd[0], 3, 8, 2);
+    Queue(&Crowd[1], 3, 9, 1);
+    Crowd[1].BasePriority = 8;
+    Crowd[1].DecayBoost = 1;
+    HOST_CHECK(KiBalanceReadyQueues(Target, KiBalanceQuantum));
+    HOST_CHECK(QueuedOn(&Crowd[0], 3));
+    HOST_CHECK(Target->NextThread == &Crowd[1]);
+    HOST_CHECK(Crowd[1].Priority == 9);
+    HOST_CHECK(DispatchMask == 1u << 2);
+    HostUseProcessorBlock(&Pcr[2]);
+    Target->QuantumEnd = TRUE;
+    KiSetThreadQuantum(&Busy[2], 0);
+    KiFinishDispatchInterrupt(Target);
+    HOST_CHECK(Target->CurrentThread == &Crowd[1]);
+    HOST_CHECK(Crowd[1].Priority == 9);
+    HOST_CHECK(QueuedOn(&Busy[2], 2));
+}
+
+static VOID Adjust(PKTHREAD Thread, UCHAR Reason, SCHAR Increment)
+{
+    KiAcquireThreadLock(Thread);
+    Thread->State = DeferredReady;
+    Thread->AdjustReason = Reason;
+    Thread->AdjustIncrement = Increment;
+    KiApplyThreadAdjustment(Thread);
+    HOST_CHECK(Thread->AdjustReason == AdjustNone);
+    HOST_CHECK(Thread->AdjustIncrement == 0);
+    Thread->State = Running;
+    KiReleaseThreadLock(Thread);
+}
+
+static VOID CheckWakePriority(VOID)
+{
+    PKTHREAD Thread = &Busy[1];
+
+    Reset();
+    KiCyclesPerClockQuantum = 100;
+    Thread->NextProcessor = 1;
+    Adjust(Thread, AdjustUnwait, 1);
+    HOST_CHECK(Thread->Priority == 9);
+    Adjust(Thread, AdjustUnwait, 1);
+    HOST_CHECK(Thread->Priority == 9);
+    Adjust(Thread, AdjustUnwait, 2);
+    HOST_CHECK(Thread->Priority == 10);
+    HOST_CHECK(Thread->DecayBoost == 2);
+    Adjust(Thread, AdjustUnwait, 0);
+    HOST_CHECK(Thread->Priority == 10);
+    Adjust(Thread, AdjustUnwait, 1);
+    HOST_CHECK(Thread->Priority == 10);
+    KiQuantumEnd();
+    HOST_CHECK(Thread->Priority == 10);
+    KiSetThreadQuantum(Thread, 0);
+    KiQuantumEnd();
+    HOST_CHECK(Thread->Priority == 9);
+    HOST_CHECK(Thread->DecayBoost == 1);
+    KiSetThreadQuantum(Thread, 0);
+    KiQuantumEnd();
+    HOST_CHECK(Thread->Priority == 8);
+    HOST_CHECK(Thread->DecayBoost == 0);
+
+    Thread->DisableBoost = TRUE;
+    Adjust(Thread, AdjustUnwait, 2);
+    HOST_CHECK(Thread->Priority == 8);
+    Adjust(Thread, AdjustBoost, 15);
+    HOST_CHECK(Thread->Priority == 15);
+    KiSetThreadQuantum(Thread, 0);
+    KiQuantumEnd();
+    HOST_CHECK(Thread->Priority == 8);
+    HOST_CHECK(Thread->PriorityDecrement == 0);
+    Thread->DisableBoost = FALSE;
+
+    Thread->PriorityFloorSummary = PRIORITY_MASK(12);
+    Thread->Priority = 12;
+    Adjust(Thread, AdjustUnwait, 2);
+    HOST_CHECK(Thread->Priority == 12);
+    HOST_CHECK(KiGetUnflooredPriority(Thread) == 10);
+    Thread->PriorityFloorSummary = 0;
+    Thread->Priority = Thread->BasePriority = 14;
+    Adjust(Thread, AdjustUnwait, 2);
+    HOST_CHECK(Thread->Priority == 15);
+    Thread->Priority = Thread->BasePriority = 24;
+    Thread->DecayBoost = 0;
+    Thread->PriorityDecrement = 0;
+    Adjust(Thread, AdjustUnwait, 2);
+    HOST_CHECK(Thread->Priority == 24);
+    Adjust(Thread, AdjustBoost, 15);
+    HOST_CHECK(Thread->Priority == 24);
+}
+
 int main(void)
 {
     static KTHREAD Recent, Starved, Background, Pinned;
     ULONG Index, Passes, Took1, Took2;
+
+    CheckScanLifetime();
+    CheckCandidates(FALSE, FALSE, FALSE);
+    CheckCandidates(TRUE, FALSE, FALSE);
+    CheckCandidates(FALSE, TRUE, FALSE);
+    CheckCandidates(TRUE, TRUE, FALSE);
+    CheckCandidates(FALSE, FALSE, TRUE);
+    CheckCandidates(TRUE, FALSE, TRUE);
+    CheckWakePriority();
+    CheckBalancedPreemption();
+    CheckPreemption(3, FALSE, FALSE);
+    CheckPreemption(3, TRUE, FALSE);
+    CheckPreemption(2, FALSE, FALSE);
+    CheckPreemption(2, TRUE, FALSE);
+    CheckPreemption(1, FALSE, FALSE);
+    CheckPreemption(1, TRUE, FALSE);
+    CheckPreemption(3, FALSE, TRUE);
+    CheckPreemption(3, TRUE, TRUE);
 
     /* Processor 1 ran out of work; processor 0 queued a thread just now, processor 3 one twenty ticks ago */
     Reset();
@@ -586,5 +931,6 @@ int main(void)
     HOST_CHECK(QueuedOn(&Busy[1], 1));
     HOST_CHECK(Pcr[3].Prcb.ReadySummary == 0);
 
+    CheckDeferredYield();
     return HOST_CHECK_DONE();
 }

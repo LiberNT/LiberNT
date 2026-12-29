@@ -2,16 +2,6 @@
 
 #include <ndk/kbd.h>
  
-typedef struct tagKBDNLSLAYER
-{
-    USHORT OEMIdentifier;
-    USHORT LayoutInformation;
-    UINT NumOfVkToF;
-    struct _VK_TO_FUNCTION_TABLE *pVkToF;
-    INT NumOfMouseVKey;
-    PUSHORT pusMouseVKey;
-} KBDNLSLAYER, *PKBDNLSLAYER;
- 
 typedef struct tagKBDFILE
 {
     HEAD head;
@@ -20,7 +10,8 @@ typedef struct tagKBDFILE
     HANDLE hBase;
     struct _KBDTABLES *pKbdTbl;
     ULONG Size;
-    PKBDNLSLAYER pKbdNlsTbl;
+    PKBDNLSTABLES pKbdNlsTbl;
+    ULONG afNlsAlternate[256 / 32];
 } KBDFILE, *PKBDFILE;
 
 typedef struct tagKL
@@ -75,6 +66,7 @@ BOOL NTAPI UserKeyboardPresent(VOID);
 VOID NTAPI UserRefreshKeyboardIndicators(VOID);
 VOID NTAPI UserSendKeyboardControl(ULONG IoControlCode, PVOID Input, ULONG InputLength);
 PKL W32kGetDefaultKeyLayout(VOID);
+PKL IntGetNewThreadKeyboardLayout(VOID);
 VOID co_UserInitFallbackKeyLayout(VOID);
 VOID NTAPI UserProcessKeyboardInput(PKEYBOARD_INPUT_DATA pKeyInput);
 BOOL NTAPI UserSendKeyboardInput(KEYBDINPUT *pKbdInput, BOOL bInjected);

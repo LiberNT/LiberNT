@@ -438,10 +438,10 @@
 #define IDS_LOCK_TASKBAR_DESC          453
 #define IDS_SMALL_BUTTONS              454
 #define IDS_COMBINE_BUTTONS            455
-#define IDS_COMBINE_BUTTONS_OTHER      1070
-#define IDS_COMBINE_ALWAYS             1071
-#define IDS_COMBINE_WHEN_FULL          1072
-#define IDS_COMBINE_NEVER              1073
+#define IDS_COMBINE_BUTTONS_OTHER      1080
+#define IDS_COMBINE_ALWAYS             1081
+#define IDS_COMBINE_WHEN_FULL          1082
+#define IDS_COMBINE_NEVER              1083
 #define IDS_SHOW_DESKTOP_CORNER        457
 #define IDS_SHOW_DESKTOP_CORNER_DESC   458
 #define IDS_START_CENTER               931
@@ -888,6 +888,12 @@
 #define IDS_TASKBAR_APPS_MAIN_WINDOW   1017
 #define IDS_TASKBAR_APPS_WINDOW        1018
 #define IDS_DISCONNECT_DISPLAY         1019
+#define IDS_PREFERRED_LANGUAGES        1070
+#define IDS_ADD_LANGUAGE               1071
+#define IDS_ADD_LANGUAGE_DESC          1072
+#define IDS_PAGE_LANGUAGE_OPTIONS      1073
+#define IDS_REMOVE_LANGUAGE            1074
+#define IDS_REMOVE_LANGUAGE_DESC       1075
 
 #define IDS_NETWORK_SERVICES           1024
 #define IDS_VPN_UNAVAILABLE            1025

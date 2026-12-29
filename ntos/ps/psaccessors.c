@@ -1068,9 +1068,12 @@ PspQueryOtherMitigationFlags(
             Token = PsReferencePrimaryToken(Process);
             TokenFlags = SepQueryTokenFlags(Token);
             PsDereferencePrimaryToken(Token);
-            if (TokenFlags & (TOKEN_NO_CHILD_PROCESS | TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE)) Flags |= 0x1;
             if (TokenFlags & TOKEN_AUDIT_NO_CHILD_PROCESS) Flags |= 0x2;
-            if (TokenFlags & TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE) Flags |= 0x4;
+            if (TokenFlags & TOKEN_NO_CHILD_PROCESS)
+            {
+                Flags |= 0x1;
+                if (TokenFlags & TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE) Flags |= 0x4;
+            }
             break;
 
         case PSP_REDIRECTION_TRUST_POLICY:
@@ -1114,7 +1117,10 @@ PspStoreOtherMitigationFlags(
 
         case PSP_CHILD_PROCESS_POLICY:
             if (Flags & 0x1)
-                TokenFlags |= (Flags & 0x4) ? TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE : TOKEN_NO_CHILD_PROCESS;
+            {
+                TokenFlags |= TOKEN_NO_CHILD_PROCESS;
+                if (Flags & 0x4) TokenFlags |= TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE;
+            }
             if (Flags & 0x2) TokenFlags |= TOKEN_AUDIT_NO_CHILD_PROCESS;
             if (TokenFlags == 0) break;
 
@@ -1454,7 +1460,8 @@ NTAPI
 PsWatchWorkingSet(
     _In_ PEPROCESS Process,
     _In_ PVOID FaultingPc,
-    _In_ PVOID FaultingVa)
+    _In_ PVOID FaultingVa,
+    _In_ BOOLEAN SoftFault)
 {
     PPSP_WS_WATCH Watch = (PPSP_WS_WATCH)Process->WorkingSetWatch;
     KIRQL OldIrql;
@@ -1472,7 +1479,7 @@ PsWatchWorkingSet(
     if (Watch->Count < PSP_WS_WATCH_RECORDS)
     {
         Watch->Records[Watch->Count].FaultingPc = FaultingPc;
-        Watch->Records[Watch->Count].FaultingVa = FaultingVa;
+        Watch->Records[Watch->Count].FaultingVa = (PVOID)(((ULONG_PTR)FaultingVa & ~(ULONG_PTR)1) | (SoftFault != FALSE));
         Watch->Records[Watch->Count].FaultingThreadId = PsGetCurrentThreadId();
         Watch->Count++;
     }
