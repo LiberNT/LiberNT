@@ -11,7 +11,6 @@
 
 typedef NTSTATUS (NTAPI *PGET_LINKED)(ULONG, PACCESS_TOKEN, PACCESS_TOKEN *);
 typedef NTSTATUS (NTAPI *PSET_SESSION)(HANDLE, ULONG);
-typedef NTSTATUS (NTAPI *PSET_INFORMATION)(HANDLE, TOKEN_INFORMATION_CLASS, PVOID, ULONG);
 
 static PGET_LINKED pGetLinked;
 static LUID Awaited;
@@ -86,7 +85,6 @@ CheckLinked(
 START_TEST(SeLinkedPairKM)
 {
     PSET_SESSION pSetSession = Routine(L"SeSetSessionIdTokenWithLinked");
-    PSET_INFORMATION pSetInformation = Routine(L"ZwSetInformationToken");
     HANDLE Handles[SE_LINKED_TOKENS] = {NULL};
     PACCESS_TOKEN Full, Limited;
     TOKEN_LINKED_TOKEN Partner;
@@ -95,9 +93,9 @@ START_TEST(SeLinkedPairKM)
     NTSTATUS Status = STATUS_SUCCESS;
 
     pGetLinked = Routine(L"SeGetLinkedToken");
-    if (!pGetLinked || !pSetSession || !pSetInformation)
+    if (!pGetLinked || !pSetSession)
     {
-        skip(FALSE, "SeGetLinkedToken, SeSetSessionIdTokenWithLinked or ZwSetInformationToken missing\n");
+        skip(FALSE, "SeGetLinkedToken or SeSetSessionIdTokenWithLinked missing\n");
         return;
     }
 
@@ -129,7 +127,7 @@ START_TEST(SeLinkedPairKM)
     CHECK_LINKED(3, Full, STATUS_SUCCESS, &FullId, FullSession);
 
     Partner.LinkedToken = Handles[SE_LINKED_LIMITED];
-    Status = pSetInformation(Handles[SE_LINKED_FULL], TokenLinkedToken, &Partner, sizeof(Partner));
+    Status = ZwSetInformationToken(Handles[SE_LINKED_FULL], TokenLinkedToken, &Partner, sizeof(Partner));
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status)) goto Done;
 
@@ -151,7 +149,7 @@ START_TEST(SeLinkedPairKM)
     CHECK_LINKED(3, Limited, STATUS_SUCCESS, &LimitedId, LimitedSession);
 
     Session = FullSession + 9;
-    ok_eq_hex(pSetInformation(Handles[SE_LINKED_FULL], TokenSessionId, &Session, sizeof(Session)), STATUS_SUCCESS);
+    ok_eq_hex(ZwSetInformationToken(Handles[SE_LINKED_FULL], TokenSessionId, &Session, sizeof(Session)), STATUS_SUCCESS);
     CHECK_LINKED(2, Full, STATUS_SUCCESS, &FullId, FullSession + 9);
     CHECK_LINKED(2, Limited, STATUS_SUCCESS, &FullId, FullSession + 7);
 
