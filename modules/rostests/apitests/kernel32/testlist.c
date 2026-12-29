@@ -315,6 +315,7 @@ extern void func_SleepTickRounding(void);
 extern void func_SleepZeroPriority(void);
 extern void func_SwitchToThreadPriority(void);
 extern void func_QueryInterruptTimePrecise(void);
+extern void func_QueryPerformanceCounter(void);
 extern void func_ProcessAffinityQueued(void);
 extern void func_SwitchToThreadRoundRobin(void);
 extern void func_YieldStealSwitch(void);
@@ -688,6 +689,7 @@ const struct test winetest_testlist[] =
     { "SleepZeroPriority",           func_SleepZeroPriority },
     { "SwitchToThreadPriority",      func_SwitchToThreadPriority },
     { "QueryInterruptTimePrecise",   func_QueryInterruptTimePrecise },
+    { "QueryPerformanceCounter",     func_QueryPerformanceCounter },
     { "ProcessAffinityQueued",       func_ProcessAffinityQueued },
     { "SwitchToThreadRoundRobin",    func_SwitchToThreadRoundRobin },
     { "YieldStealSwitch",            func_YieldStealSwitch },

@@ -328,6 +328,7 @@ list(APPEND SOURCE
     SleepZeroPriority.c
     SwitchToThreadPriority.c
     QueryInterruptTimePrecise.c
+    QueryPerformanceCounter.c
     ProcessAffinityQueued.c
     SwitchToThreadRoundRobin.c
     YieldStealSwitch.c
