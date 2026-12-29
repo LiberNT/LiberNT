@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    Compression.c
     DamagedCabinets.c
     testlist.c)
 
