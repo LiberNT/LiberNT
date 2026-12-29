@@ -1838,6 +1838,24 @@ SffdiskSystemPowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
         Status = PoRequestPowerIrp(Device, IRP_MN_SET_POWER, Target, SffdiskRequestedPowerDone, Irp, NULL);
         if (Status == STATUS_PENDING)
             return STATUS_MORE_PROCESSING_REQUIRED;
+        if (Status == STATUS_INSUFFICIENT_RESOURCES && Target.DeviceState == PowerDeviceD3)
+        {
+            PSFFDISK_DEVICE_EXTENSION Extension = Device->DeviceExtension;
+            KIRQL Old;
+            BOOLEAN Defer;
+
+            /* No device IRP will close the channel. Hold the system IRP
+             * instead until the last outstanding bus transfer returns. */
+            KeAcquireSpinLock(&Extension->BusRequestLock, &Old);
+            ASSERT(!Extension->DownIrp);
+            Extension->DevicePowerState = PowerDeviceD3;
+            Defer = Extension->OutstandingBusRequests != 0;
+            if (Defer)
+                Extension->DownIrp = Irp;
+            KeReleaseSpinLock(&Extension->BusRequestLock, Old);
+            if (Defer)
+                return STATUS_MORE_PROCESSING_REQUIRED;
+        }
     }
     if (Stack->Parameters.Power.State.SystemState == PowerSystemWorking)
         SffdiskFailResume(Device->DeviceExtension);
@@ -1886,8 +1904,18 @@ SffdiskDevicePowerDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 static VOID
 SffdiskSendPower(PSFFDISK_DEVICE_EXTENSION Extension, PIRP Irp)
 {
-    POWER_STATE State = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State = Stack->Parameters.Power.State;
 
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    if (Stack->Parameters.Power.Type == SystemPowerState)
+    {
+        /* The lower stack has already completed the system request. */
+        ASSERT(State.SystemState != PowerSystemWorking);
+        State.DeviceState = PowerDeviceD3;
+        SffdiskRequestedPowerDone(Extension->Self, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+        return;
+    }
     if (State.DeviceState != PowerDeviceD0)
         PoSetPowerState(Extension->Self, DevicePowerState, State);
     PoCallDriver(Extension->LowerDevice, Irp);
