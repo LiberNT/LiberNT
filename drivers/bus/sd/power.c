@@ -668,6 +668,32 @@ SdBusQueueDevicePowerIrp(
     return Queued;
 }
 
+/* Keep the original remove lock until the worker has closed the controller
+ * for sleep or made one more attempt to allocate the wake request. */
+static BOOLEAN
+SdBusDeferSystemPower(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _Inout_ PIRP Irp,
+    _In_ DEVICE_POWER_STATE Target)
+{
+    KIRQL OldIrql;
+    BOOLEAN Queued = FALSE;
+
+    KeAcquireSpinLock(&FdoExtension->RequestQueueLock, &OldIrql);
+    if (FdoExtension->WorkerStarted && !InterlockedCompareExchange(&FdoExtension->WorkerShutdown, 0, 0))
+    {
+        ASSERT(Target == PowerDeviceD0 || Target == PowerDeviceD3);
+        ASSERT(!FdoExtension->SystemPowerIrp);
+        if (Target == PowerDeviceD3)
+            InterlockedExchange(&FdoExtension->PowerGate, SdBusPowerGateHeld);
+        FdoExtension->SystemPowerIrp = Irp;
+        Queued = TRUE;
+        KeSetEvent(&FdoExtension->RequestArrived, IO_NO_INCREMENT, FALSE);
+    }
+    KeReleaseSpinLock(&FdoExtension->RequestQueueLock, OldIrql);
+    return Queued;
+}
+
 static VOID
 NTAPI
 SdBusFdoDevicePowerRequested(
@@ -682,16 +708,78 @@ SdBusFdoDevicePowerRequested(
 
     UNREFERENCED_PARAMETER(DeviceObject);
     UNREFERENCED_PARAMETER(MinorFunction);
-    UNREFERENCED_PARAMETER(PowerState);
 
     ASSERT(SystemIrp != NULL);
     FdoExtension = (PFDO_EXTENSION)
         IoGetCurrentIrpStackLocation(SystemIrp)->DeviceObject->DeviceExtension;
     ASSERT(FdoExtension->Common.IsFdo);
 
+    if (!NT_SUCCESS(IoStatus->Status))
+    {
+        if (PowerState.DeviceState == PowerDeviceD3 && SdBusDeferSystemPower(FdoExtension, SystemIrp, PowerDeviceD3))
+            return;
+        if (PowerState.DeviceState == PowerDeviceD0)
+            SdBusFailHeldRequests(FdoExtension);
+    }
     PoStartNextPowerIrp(SystemIrp);
-    SystemIrp->IoStatus.Status = IoStatus->Status;
+    SystemIrp->IoStatus.Status = STATUS_SUCCESS;
     SdBusCompleteFdoPowerIrp(FdoExtension, SystemIrp, IO_NO_INCREMENT);
+}
+
+VOID
+SdBusProcessMissedPower(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    PIRP Irp;
+    BOOLEAN Stopping;
+    POWER_STATE State;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeAcquireSpinLock(&FdoExtension->RequestQueueLock, &OldIrql);
+    Irp = FdoExtension->SystemPowerIrp;
+    Stopping = InterlockedCompareExchange(&FdoExtension->WorkerShutdown, 0, 0) != 0;
+    if (!Irp ||
+        (!Stopping &&
+         IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState != PowerSystemWorking &&
+         InterlockedCompareExchange(&FdoExtension->OutstandingRequestCount, 0, 0) != 0))
+    {
+        KeReleaseSpinLock(&FdoExtension->RequestQueueLock, OldIrql);
+        return;
+    }
+    FdoExtension->SystemPowerIrp = NULL;
+    KeReleaseSpinLock(&FdoExtension->RequestQueueLock, OldIrql);
+
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type == SystemPowerState);
+    if (!Stopping && FdoExtension->Common.DeviceState == SdBusDeviceStateStarted)
+    {
+        if (IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking)
+        {
+            State.DeviceState = PowerDeviceD0;
+            if (PoRequestPowerIrp(FdoExtension->Common.Self,
+                                  IRP_MN_SET_POWER,
+                                  State,
+                                  SdBusFdoDevicePowerRequested,
+                                  Irp,
+                                  NULL) == STATUS_PENDING)
+            {
+                return;
+            }
+            SdBusFailHeldRequests(FdoExtension);
+        }
+        else if (FdoExtension->Common.DevicePowerState == PowerDeviceD0)
+        {
+            LONG Gate = InterlockedCompareExchange(&FdoExtension->PowerGate, 0, 0);
+
+            ASSERT(Gate == SdBusPowerGateHeld);
+            UNREFERENCED_PARAMETER(Gate);
+            SdBusCloseRegisters(FdoExtension);
+        }
+    }
+
+    PoStartNextPowerIrp(Irp);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    SdBusCompleteFdoPowerIrp(FdoExtension, Irp, IO_NO_INCREMENT);
 }
 
 /* The lower drivers are done with a system power request: the device follows it */
@@ -733,7 +821,15 @@ SdBusFdoSystemPowerCompletion(
             {
                 return STATUS_MORE_PROCESSING_REQUIRED;
             }
-            Irp->IoStatus.Status = Status;
+            if (Target.DeviceState == PowerDeviceD0 && Status == STATUS_INSUFFICIENT_RESOURCES &&
+                SdBusDeferSystemPower(FdoExtension, Irp, PowerDeviceD0))
+            {
+                return STATUS_MORE_PROCESSING_REQUIRED;
+            }
+        }
+        if (Target.DeviceState == PowerDeviceD3 && SdBusDeferSystemPower(FdoExtension, Irp, PowerDeviceD3))
+        {
+            return STATUS_MORE_PROCESSING_REQUIRED;
         }
         if (Target.DeviceState == PowerDeviceD0)
         {
@@ -741,6 +837,8 @@ SdBusFdoSystemPowerCompletion(
         }
     }
 
+    /* Device errors affect I/O, never the system set-power request. */
+    Irp->IoStatus.Status = STATUS_SUCCESS;
     PoStartNextPowerIrp(Irp);
     IoReleaseRemoveLock(&FdoExtension->RemoveLock, Irp);
     return STATUS_CONTINUE_COMPLETION;
@@ -775,6 +873,8 @@ SdBusFdoPower(
     Status = IoAcquireRemoveLock(&FdoExtension->RemoveLock, Irp);
     if (!NT_SUCCESS(Status))
     {
+        if (IoStack->MinorFunction == IRP_MN_SET_POWER && IoStack->Parameters.Power.Type == SystemPowerState)
+            Status = STATUS_SUCCESS;
         PoStartNextPowerIrp(Irp);
         Irp->IoStatus.Status = Status;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);

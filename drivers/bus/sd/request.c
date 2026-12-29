@@ -3561,7 +3561,7 @@ SdBusAcquireRequestAdmission(
         InterlockedCompareExchange(&FdoExtension->RequestsBlocked, 0, 0) != 0 ||
         InterlockedCompareExchange(&FdoExtension->PowerGate, 0, 0) != SdBusPowerGateOpen)
     {
-        InterlockedDecrement(&FdoExtension->OutstandingRequestCount);
+        SdBusReleaseRequestAdmission(FdoExtension);
         return STATUS_DEVICE_NOT_READY;
     }
 
@@ -3575,7 +3575,8 @@ SdBusReleaseRequestAdmission(
     LONG Count = InterlockedDecrement(&FdoExtension->OutstandingRequestCount);
 
     ASSERT(Count >= 0);
-    UNREFERENCED_PARAMETER(Count);
+    if (!Count && InterlockedCompareExchange(&FdoExtension->PowerGate, 0, 0) == SdBusPowerGateHeld)
+        KeSetEvent(&FdoExtension->RequestArrived, IO_NO_INCREMENT, FALSE);
 }
 
 static NTSTATUS
@@ -3732,6 +3733,7 @@ SdBusRequestWorker(
             break;
         }
 
+        SdBusProcessMissedPower(FdoExtension);
         SdBusProcessPendingSdioEnables(FdoExtension);
 
         for (;;)
@@ -3835,6 +3837,7 @@ SdBusInitializeRequestQueue(
 {
     NTSTATUS Status;
     PVOID ThreadObject;
+    KIRQL OldIrql;
 
     if (FdoExtension->WorkerStarted)
     {
@@ -3903,7 +3906,9 @@ SdBusInitializeRequestQueue(
     FdoExtension->WorkerThread = ThreadObject;
     ZwClose(FdoExtension->WorkerThreadHandle);
     FdoExtension->WorkerThreadHandle = NULL;
+    KeAcquireSpinLock(&FdoExtension->RequestQueueLock, &OldIrql);
     FdoExtension->WorkerStarted = TRUE;
+    KeReleaseSpinLock(&FdoExtension->RequestQueueLock, OldIrql);
 
     return STATUS_SUCCESS;
 }
@@ -3918,7 +3923,11 @@ SdBusTearDownRequestQueue(
 
     if (FdoExtension->WorkerStarted)
     {
+        KIRQL OldIrql;
+
+        KeAcquireSpinLock(&FdoExtension->RequestQueueLock, &OldIrql);
         InterlockedExchange(&FdoExtension->WorkerShutdown, 1);
+        KeReleaseSpinLock(&FdoExtension->RequestQueueLock, OldIrql);
         KeSetEvent(&FdoExtension->RequestArrived, IO_NO_INCREMENT, FALSE);
 
         if (FdoExtension->WorkerThread != NULL)
@@ -3932,7 +3941,10 @@ SdBusTearDownRequestQueue(
             FdoExtension->WorkerThread = NULL;
         }
 
+        KeAcquireSpinLock(&FdoExtension->RequestQueueLock, &OldIrql);
         FdoExtension->WorkerStarted = FALSE;
+        KeReleaseSpinLock(&FdoExtension->RequestQueueLock, OldIrql);
+        SdBusProcessMissedPower(FdoExtension);
 
         /* The lower drivers still have to see a power request the worker did not reach */
         Irp = SdBusTakeDevicePowerIrp(FdoExtension);
