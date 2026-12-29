@@ -222,6 +222,22 @@ main(void)
     CheckBuffers(NO_SOURCE);
     CheckPresents(Chain, 2);
     CHECK(Presented.Flags.RestrictVidPnSource);
+
+    /* A failed way back leaves the output on the other adapter. */
+    CreatesUntilFailure = 1;
+    CHECK(Resize(Chain, RenderAdapter, 0, 1024, 600) == E_OUTOFMEMORY);
+    CHECK(Created == 2);
+    CreatesUntilFailure = UINT_MAX;
+    Device->operation_error = S_OK;
+    DisplayAdapter = OtherAdapter;
+    DisplaySource = 2;
+    DisplayWidth = 1920;
+    DisplayHeight = 1080;
+    CHECK(static_cast<NativeSwapChain *>(Chain)->primary_adapter_luid.LowPart == OtherAdapter.LowPart);
+    CHECK(static_cast<NativeSwapChain *>(Chain)->cross_adapter_primary);
+    CheckPresents(Chain, 2);
+    CHECK(Presented.Flags.RestrictVidPnSource);
+
     CHECK(Resize(Chain, RenderAdapter, 1, 3840, 2160) == S_OK);
     CheckBuffers(1);
     CheckPresents(Chain, 1);
