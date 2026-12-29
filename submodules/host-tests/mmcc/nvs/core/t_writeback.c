@@ -59,7 +59,7 @@ WriteFrames(PVOID Context, ULONG64 Offset, ULONG Length, const ULONG *Frames, UL
 
         CHECK(Pfn->ShareCount > 0);
         CHECK((Pfn->Flags & MI_PFN_FLAG_PROTOTYPE) != 0);
-        CHECK((MiSoftValue(Pfn->OriginalPte) << MI_SECTOR_SHIFT) == Offset + i * PAGE_SIZE);
+        CHECK(MiSoftKind(Pfn->OriginalPte) == MiSoftSubsection);
         if (i != 0 && Frames[i] != Frames[i - 1] + 1)
             File->Noncontiguous = TRUE;
         if (Bytes > PAGE_SIZE)

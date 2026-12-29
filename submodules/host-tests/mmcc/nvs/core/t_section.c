@@ -3195,6 +3195,120 @@ SectionPrefetchClusters(void)
     WorldDestroy(&World);
 }
 
+typedef struct _FAR_FILE
+{
+    ULONG64 Read, Write, Pages, Async, ModWrite;
+    ULONG Reads, Writes;
+} FAR_FILE;
+
+static NTSTATUS
+FarRead(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
+{
+    FAR_FILE *File = Context;
+
+    File->Read = Offset;
+    File->Reads++;
+    MachineCopyToRam(MachineCurrent, Buffer, &Offset, sizeof(Offset));
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+FarWrite(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
+{
+    FAR_FILE *File = Context;
+
+    File->Write = Offset;
+    File->Writes++;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+FarReadPages(PVOID Context, ULONG64 Offset, const ULONG *Frames, ULONG PageCount, PULONG Transferred)
+{
+    ((FAR_FILE *)Context)->Pages = Offset;
+    *Transferred = PageCount * PAGE_SIZE;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+FarReadAsync(PVOID Context, ULONG64 Offset, ULONG Frame, PVOID Buffer, MI_READ_COMPLETION Completion,
+             PVOID CompletionContext)
+{
+    ((FAR_FILE *)Context)->Async = Offset;
+    Completion(CompletionContext, STATUS_SUCCESS);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+FarAcquireForModWrite(PVOID Context, ULONG64 EndingOffset, PVOID *Token)
+{
+    ((FAR_FILE *)Context)->ModWrite = EndingOffset;
+    *Token = NULL;
+    return STATUS_SUCCESS;
+}
+
+static void
+SectionFarFileOffsets(void)
+{
+    static const ULONG64 Offsets[] =
+    {
+        0x3000, 0x1FFFF000, 0x20000000, 0x20003000, 0x80000000, 0xFFFFF000, 0x100000000ULL, 0x280005000ULL
+    };
+    TEST_WORLD World;
+    ULONG i;
+
+    WorldCreate(&World, 1024, 1, 100000);
+    for (i = 0; i < RTL_NUMBER_OF(Offsets); i++)
+    {
+        ULONG64 Offset = Offsets[i];
+        FAR_FILE File = {0};
+        MI_FILE_OPS Ops = { .Read = FarRead, .Write = FarWrite, .AcquireForModWrite = FarAcquireForModWrite };
+        MI_SEGMENT_LAYOUT Layout = { 0, 2, Offset + 0x200, 2 * PAGE_SIZE, MI_PROT_READONLY };
+        MI_ADDRESS_SPACE Space;
+        PMI_SEGMENT Segment;
+        ULONG64 Base = 0;
+        NTSTATUS Status;
+
+        CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, Offset + 2 * PAGE_SIZE, MI_PROT_READWRITE,
+                                         &Ops, &File, NULL, 0, &Segment)));
+        SpaceCreate(&World, 0, &Space);
+        CHECK(NT_SUCCESS(Map(&Space, Segment, &Base, Offset & ~(ULONG64)(MI_ALLOCATION_GRANULARITY - 1), 0,
+                             MI_PROT_READONLY)));
+        CHECK(UserRead64(&World, 0, Base + (Offset & (MI_ALLOCATION_GRANULARITY - 1)), &Status) == Offset);
+        CHECK(NT_SUCCESS(Status) && File.Read == Offset);
+        SpaceDestroy(&World, 0, &Space);
+
+        File.Write = ~0ULL;
+        CHECK(NT_SUCCESS(MiSegmentMarkDirty(Segment, Offset, PAGE_SIZE)));
+        CHECK(NT_SUCCESS(MiSegmentFlush(Segment, Offset, PAGE_SIZE)));
+        CHECK(File.Writes == 1 && File.Write == Offset);
+
+        File.Write = ~0ULL;
+        CHECK(NT_SUCCESS(MiSegmentMarkDirty(Segment, Offset, PAGE_SIZE)));
+        CHECK(MiWriteModifiedPages(&World.System, 16) == 1);
+        CHECK(File.Writes == 2 && File.Write == Offset && File.ModWrite == Offset + PAGE_SIZE);
+
+        CHECK(MiSegmentPurge(Segment, 0, 0) == TRUE);
+        Segment->FileOps.ReadPages = FarReadPages;
+        CHECK(NT_SUCCESS(MiSegmentMakeResident(Segment, Offset, 2 * PAGE_SIZE)));
+        CHECK(File.Pages == Offset);
+
+        CHECK(MiSegmentPurge(Segment, 0, 0) == TRUE);
+        Segment->FileOps.ReadAsync = FarReadAsync;
+        CHECK(NT_SUCCESS(MiSegmentPrefetch(Segment, Offset, PAGE_SIZE)));
+        CHECK(File.Async == Offset);
+        MiSegmentDereference(Segment);
+
+        CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentImage, 2 * PAGE_SIZE, MI_PROT_READONLY, &Ops, &File,
+                                         &Layout, 1, &Segment)));
+        CHECK(NT_SUCCESS(MiSegmentMakeResident(Segment, PAGE_SIZE, PAGE_SIZE)));
+        CHECK(File.Read == Offset + 0x200 + PAGE_SIZE);
+        MiSegmentDereference(Segment);
+    }
+    WorldExpectClean(&World, 1024);
+    WorldDestroy(&World);
+}
+
 typedef struct _READ_RACE
 {
     TEST_FILE File;
@@ -3463,6 +3577,7 @@ TestSection(void)
 {
     SectionPrefetchVirtualRange();
     SectionPrefetchClusters();
+    SectionFarFileOffsets();
     SectionReadWithoutLock();
     SectionTrimConcurrentDirty();
     SectionWriterAdmission();
