@@ -774,8 +774,9 @@ i8042RemoveDevice(
     DeviceExtension = (PFDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
     PortDeviceExtension = DeviceExtension->PortDeviceExtension;
 
-    /* A wake under way still uses the device */
-    i8042StopResumeRetry(DeviceExtension);
+    i8042BlockResume(DeviceExtension, RESUME_REMOVED);
+
+    /* A worker that was queued still completes its wake */
     Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
     ASSERT(NT_SUCCESS(Status));
     IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);
@@ -919,6 +920,14 @@ i8042Pnp(
         case IRP_MN_CANCEL_REMOVE_DEVICE:
         {
             TRACE_(I8042PRT, "IRP_MJ_PNP / IRP_MN_CANCEL_REMOVE_DEVICE\n");
+            return ForwardIrpAndForget(DeviceObject, Irp);
+        }
+        case IRP_MN_SURPRISE_REMOVAL:
+        {
+            TRACE_(I8042PRT, "IRP_MJ_PNP / IRP_MN_SURPRISE_REMOVAL\n");
+            if (DeviceType != PhysicalDeviceObject)
+                i8042BlockResume(FdoExtension, RESUME_REMOVED);
+            Irp->IoStatus.Status = STATUS_SUCCESS;
             return ForwardIrpAndForget(DeviceObject, Irp);
         }
         case IRP_MN_REMOVE_DEVICE:

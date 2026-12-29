@@ -127,6 +127,10 @@ typedef enum _I8042_DEVICE_TYPE
 	PhysicalDeviceObject
 } I8042_DEVICE_TYPE, *PI8042_DEVICE_TYPE;
 
+/* Reasons why no worker may use the controller for a device */
+#define RESUME_SLEEPING 0x1
+#define RESUME_REMOVED  0x2
+
 typedef struct _FDO_DEVICE_EXTENSION
 {
 	I8042_DEVICE_TYPE Type;
@@ -158,7 +162,7 @@ typedef struct _FDO_DEVICE_EXTENSION
 	KTIMER RetryTimer;
 	KDPC RetryDpc;
 	ULONG Retries;
-	BOOLEAN RetryAllowed;
+	ULONG ResumeBlocks; /* RESUME_*, RetryLock; the controller is set up only at zero */
 	BOOLEAN RetryActive; /* The timer is set, or its worker has not finished */
 	BOOLEAN SettingsLost; /* PnpMutex */
 } FDO_DEVICE_EXTENSION, *PFDO_DEVICE_EXTENSION;
@@ -450,8 +454,9 @@ i8042RestoreController(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension);
 
 VOID
-i8042StopResumeRetry(
-	IN PFDO_DEVICE_EXTENSION DeviceExtension);
+i8042BlockResume(
+	IN PFDO_DEVICE_EXTENSION DeviceExtension,
+	IN ULONG Reason);
 
 _Dispatch_type_(IRP_MJ_PNP)
 DRIVER_DISPATCH i8042Pnp;

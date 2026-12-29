@@ -7,6 +7,7 @@
 
 #include "drivers/input/i8042prt/i8042prt.h"
 #include <hostrt.h>
+#include <ucontext.h>
 
 static UCHAR ReadPort(PUCHAR Port);
 static VOID WritePort(PUCHAR Port, UCHAR Value);
@@ -48,6 +49,48 @@ static BOOLEAN LateKey;
 
 static VOID Answer(UCHAR Value, BOOLEAN Mouse);
 
+/* A removal on another processor runs up to its first wait when the worker uses the controller for the SwitchAt-th time */
+static ucontext_t Worker, Remover;
+static char RemoverStack[256 * 1024];
+static PDEVICE_OBJECT Unplugged;
+static ULONG Accesses, SwitchAt, AccessesAfter;
+static BOOLEAN InRemover, IsRemoverWaiting;
+
+static VOID SurpriseRemove(PDEVICE_OBJECT Device);
+
+static VOID RemoverThread(VOID)
+{
+    SurpriseRemove(Unplugged);
+    AccessesAfter = Accesses;
+    IsRemoverWaiting = InRemover = FALSE;
+    setcontext(&Worker);
+}
+
+static VOID RunRemover(VOID)
+{
+    KIRQL Irql = HostIrql;
+    int WasLocked = Locked;
+
+    HostIrql = PASSIVE_LEVEL;
+    Locked = 0;
+    InRemover = TRUE;
+    swapcontext(&Worker, &Remover);
+    HostIrql = Irql;
+    Locked = WasLocked;
+}
+
+static VOID CountAccess(VOID)
+{
+    if (++Accesses != SwitchAt)
+        return;
+    getcontext(&Remover);
+    Remover.uc_stack.ss_sp = RemoverStack;
+    Remover.uc_stack.ss_size = sizeof(RemoverStack);
+    Remover.uc_link = NULL;
+    makecontext(&Remover, RemoverThread, 0);
+    RunRemover();
+}
+
 static VOID Answer(UCHAR Value, BOOLEAN Mouse)
 {
     HOST_CHECK(Chip.Count < 64);
@@ -69,6 +112,8 @@ static UCHAR ReadPort(PUCHAR Address)
 {
     int Index = Next();
     UCHAR Value;
+
+    CountAccess();
     if (Address == CONTROL)
     {
         HOST_CHECK_MSG(++StatusReads < 1000000, "the status is read without end");
@@ -131,6 +176,8 @@ static VOID ToMouse(UCHAR Value)
 static VOID WritePort(PUCHAR Address, UCHAR Value)
 {
     UCHAR Command = Chip.Command;
+
+    CountAccess();
     if (Address == CONTROL)
     {
         switch (Value)
@@ -241,7 +288,13 @@ NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR
     (void)Alertable;
     (void)Timeout;
     HOST_CHECK(!Locked && HostIrql == PASSIVE_LEVEL);
-    if (Object != &Port.PnpMutex)
+    while (InRemover && Header->SignalState <= 0)
+    {
+        IsRemoverWaiting = TRUE;
+        InRemover = FALSE;
+        swapcontext(&Remover, &Worker);
+    }
+    if (Object != &Port.PnpMutex && !InRemover)
     {
         Interrupts();
         if (Header->SignalState <= 0)
@@ -400,6 +453,17 @@ static VOID Remove(PDEVICE_OBJECT Device)
     HOST_CHECK(Deleted == Before + 1 && Port.PnpMutex.Header.SignalState == 1 && !Locked);
 }
 
+static VOID SurpriseRemove(PDEVICE_OBJECT Device)
+{
+    PIRP Irp = HostAllocateIrp(3);
+    ULONG Before = HostCompletedIrps;
+
+    IoGetNextIrpStackLocation(Irp)->MajorFunction = IRP_MJ_PNP;
+    IoGetNextIrpStackLocation(Irp)->MinorFunction = IRP_MN_SURPRISE_REMOVAL;
+    IoCallDriver(Device, Irp);
+    HOST_CHECK(HostCompletedIrps > Before);
+}
+
 /* The way the machine is before a sleep: started, lights on, wheel mouse running */
 static VOID Start(BOOLEAN WithMouse)
 {
@@ -508,6 +572,54 @@ static VOID MoveMouse(const char *What)
     }
     Interrupts();
     HOST_CHECK_MSG(MoveCount == Before + 1 && LastMove.LastX == 5, "%s: a mouse move does not arrive", What);
+}
+
+/* No worker of a device that is gone may use the controller, whether it is queued, running or due, and its wake still ends */
+static ULONG RemoveBySurprise(PDEVICE_OBJECT Gone, BOOLEAN IsRetry, ULONG At)
+{
+    PDEVICE_OBJECT Stays = Gone == &MouseDevice ? &KeyboardDevice : &MouseDevice;
+    ULONG Used;
+
+    Start(TRUE);
+    SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+    SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+    LosePower(0);
+    Chip.Silent = IsRetry ? 1 : 0;
+    SendSystemPower(Gone, PowerSystemWorking);
+    if (IsRetry)
+    {
+        HostRunWorkItems();
+        QueueRetry(Gone);
+    }
+    HOST_CHECK(HostQueuedWorkItems() == 1);
+    Unplugged = Gone;
+    Accesses = 0;
+    SwitchAt = At;
+    if (At == 0)
+    {
+        SurpriseRemove(Gone);
+        AccessesAfter = Accesses;
+    }
+    HostRunWorkItems();
+    if (IsRemoverWaiting)
+        RunRemover();
+    HOST_CHECK(!IsRemoverWaiting);
+    Used = Accesses;
+    if (At <= Used)
+        HOST_CHECK_MSG(Used == AccessesAfter, "%s worker at %u: the controller is used %u times after the %s is gone",
+                       IsRetry ? "retry" : "first", At, Used - AccessesAfter, Gone == &MouseDevice ? "mouse" : "keyboard");
+    SwitchAt = 0;
+    HOST_CHECK_MSG(Result.Status == STATUS_SUCCESS && !IsRetryDue(Gone) && !HostQueuedWorkItems(), "work is left for a device that is gone");
+    Interrupts();
+    SetSystemPower(Stays, PowerSystemWorking);
+    HOST_CHECK(!IsRetryDue(Gone));
+    if (Gone == &MouseDevice)
+        PressEnter("after the mouse was unplugged");
+    else
+        MoveMouse("after the keyboard was unplugged");
+    Remove(Gone);
+    Remove(Stays);
+    return Used;
 }
 
 static VOID Sleep(PDEVICE_OBJECT First, PDEVICE_OBJECT Second, UCHAR Mode)
@@ -758,6 +870,28 @@ int main(void)
         Remove(Stays);
         HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Memory, "a removed device keeps memory");
     }
+
+    for (i = 0; i < 4; i++)
+    {
+        PDEVICE_OBJECT Gone = i & 1 ? &MouseDevice : &KeyboardDevice;
+        ULONG At, Most = 1;
+
+        for (At = 0; At <= Most; At++)
+            Most = max(Most, RemoveBySurprise(Gone, i >= 2, At));
+        HOST_CHECK_MSG(At > 10, "the worker uses the controller only %u times", At);
+    }
+
+    /* A device that is unplugged while it sleeps is not set up after the sleep */
+    Start(TRUE);
+    SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+    SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+    SurpriseRemove(&KeyboardDevice);
+    Accesses = 0;
+    SetSystemPower(&KeyboardDevice, PowerSystemWorking);
+    HOST_CHECK_MSG(!Accesses, "the controller is used %u times for a device that is gone", Accesses);
+    SetSystemPower(&MouseDevice, PowerSystemWorking);
+    Remove(&KeyboardDevice);
+    Remove(&MouseDevice);
 
     /* A device without memory for its wake is not added */
     for (i = 0; i < 4; i++)

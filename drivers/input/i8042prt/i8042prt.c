@@ -542,7 +542,7 @@ i8042SetResumeTimer(
 {
 	LARGE_INTEGER DueTime;
 
-	ASSERT(DeviceExtension->RetryAllowed);
+	ASSERT(!DeviceExtension->ResumeBlocks);
 	ASSERT(!DeviceExtension->RetryActive);
 	ASSERT(DeviceExtension->Retries < RESUME_RETRIES);
 
@@ -561,7 +561,7 @@ i8042StartResumeRetry(
 	KIRQL Irql;
 
 	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
-	if (DeviceExtension->RetryAllowed && !DeviceExtension->RetryActive)
+	if (!DeviceExtension->ResumeBlocks && !DeviceExtension->RetryActive)
 	{
 		DeviceExtension->Retries = 0;
 		i8042SetResumeTimer(DeviceExtension);
@@ -569,16 +569,30 @@ i8042StartResumeRetry(
 	KeReleaseSpinLock(&DeviceExtension->RetryLock, Irql);
 }
 
-/* A worker under way finishes, but nothing starts another one before the next wake */
-VOID
-i8042StopResumeRetry(
+static BOOLEAN
+i8042IsResumeBlocked(
 	IN PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+	BOOLEAN IsBlocked;
+	KIRQL Irql;
+
+	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
+	IsBlocked = DeviceExtension->ResumeBlocks != 0;
+	KeReleaseSpinLock(&DeviceExtension->RetryLock, Irql);
+	return IsBlocked;
+}
+
+/* A worker that is queued does nothing any more. A removal also waits for the one that uses the controller, and is never undone */
+VOID
+i8042BlockResume(
+	IN PFDO_DEVICE_EXTENSION DeviceExtension,
+	IN ULONG Reason)
 {
 	BOOLEAN IsCancelled;
 	KIRQL Irql;
 
 	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
-	DeviceExtension->RetryAllowed = FALSE;
+	DeviceExtension->ResumeBlocks |= Reason;
 	IsCancelled = KeCancelTimer(&DeviceExtension->RetryTimer);
 	ASSERT(!IsCancelled || DeviceExtension->RetryActive);
 	if (IsCancelled)
@@ -587,6 +601,13 @@ i8042StopResumeRetry(
 
 	if (IsCancelled)
 		IoReleaseRemoveLock(&DeviceExtension->RemoveLock, &DeviceExtension->RetryTimer);
+
+	if (Reason == RESUME_REMOVED)
+	{
+		ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+		KeWaitForSingleObject(&DeviceExtension->ResumeSemaphore, Executive, KernelMode, FALSE, NULL);
+		KeReleaseSemaphore(&DeviceExtension->ResumeSemaphore, IO_NO_INCREMENT, 1, FALSE);
+	}
 }
 
 /* Returns FALSE when the controller did not answer. ResumeSemaphore is held */
@@ -637,12 +658,12 @@ i8042RetryWorkItem(
 	ASSERT(DeviceExtension->RetryActive);
 
 	KeWaitForSingleObject(&DeviceExtension->ResumeSemaphore, Executive, KernelMode, FALSE, NULL);
-	if (DeviceExtension->RetryAllowed)
+	if (!i8042IsResumeBlocked(DeviceExtension))
 		IsDone = i8042ResumeDevice(DeviceExtension);
 
 	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
 	DeviceExtension->RetryActive = FALSE;
-	if (!IsDone && DeviceExtension->RetryAllowed)
+	if (!IsDone && !DeviceExtension->ResumeBlocks)
 	{
 		if (++DeviceExtension->Retries < RESUME_RETRIES)
 			i8042SetResumeTimer(DeviceExtension);
@@ -677,17 +698,13 @@ i8042ResumeWorkItem(
 {
 	PFDO_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
 	PIRP Irp = Context;
-	KIRQL Irql;
 
 	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 	ASSERT(DeviceExtension->WakeIrp == Irp);
 
 	KeWaitForSingleObject(&DeviceExtension->ResumeSemaphore, Executive, KernelMode, FALSE, NULL);
-	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
-	DeviceExtension->RetryAllowed = TRUE;
-	KeReleaseSpinLock(&DeviceExtension->RetryLock, Irql);
 	DeviceExtension->SettingsLost = DeviceExtension->Type == Keyboard;
-	if (!i8042ResumeDevice(DeviceExtension))
+	if (!i8042IsResumeBlocked(DeviceExtension) && !i8042ResumeDevice(DeviceExtension))
 		i8042StartResumeRetry(DeviceExtension);
 	KeReleaseSemaphore(&DeviceExtension->ResumeSemaphore, IO_NO_INCREMENT, 1, FALSE);
 
@@ -705,10 +722,15 @@ i8042ResumeCompletion(
 	IN PVOID Context)
 {
 	PFDO_DEVICE_EXTENSION DeviceExtension = Context;
+	KIRQL Irql;
 
 	UNREFERENCED_PARAMETER(DeviceObject);
 
 	ASSERT(DeviceExtension->WakeIrp == Irp);
+
+	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
+	DeviceExtension->ResumeBlocks &= ~RESUME_SLEEPING;
+	KeReleaseSpinLock(&DeviceExtension->RetryLock, Irql);
 
 	IoQueueWorkItem(DeviceExtension->ResumeWorkItem, i8042ResumeWorkItem, DelayedWorkQueue, Irp);
 	return STATUS_MORE_PROCESSING_REQUIRED;
@@ -727,7 +749,7 @@ i8042Power(
 	{
 		if (Stack->Parameters.Power.State.SystemState != PowerSystemWorking)
 		{
-			i8042StopResumeRetry(DeviceExtension);
+			i8042BlockResume(DeviceExtension, RESUME_SLEEPING);
 			InterlockedExchange(&DeviceExtension->PortDeviceExtension->ControllerSleeping, TRUE);
 		}
 		else if (NT_SUCCESS(IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp)))
