@@ -18,7 +18,7 @@ static const UINT64 Change = 133564896000000000ULL;
 static BOOL CreateDataFile(const WCHAR *path, LONGLONG offset)
 {
     LARGE_INTEGER position;
-    DWORD returned, written = 0;
+    DWORD returned, error, written = 0;
     BOOL result;
     HANDLE file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     ok(file != INVALID_HANDLE_VALUE, "CreateFileW failed: %lu\n", GetLastError());
@@ -30,7 +30,8 @@ static BOOL CreateDataFile(const WCHAR *path, LONGLONG offset)
         position.QuadPart = offset;
         result = SetFilePointerEx(file, position, NULL, FILE_BEGIN) &&
                  WriteFile(file, Data, sizeof(Data), &written, NULL) && written == sizeof(Data);
-        ok(result, "Writing %ls at %I64d failed: %lu\n", path, offset, GetLastError());
+        error = result ? ERROR_SUCCESS : GetLastError();
+        ok(result || (offset && error == ERROR_DISK_FULL), "Writing %ls at %I64d failed: %lu\n", path, offset, error);
     }
     CloseHandle(file);
     return result;
