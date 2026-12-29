@@ -30,43 +30,30 @@ list(APPEND SOURCE
     ${NTOS_RTL_SOURCE_DIR}/unicode.c
     ${NTOS_RTL_SOURCE_DIR}/rtl.h)
 
+list(APPEND SOURCE
+    ${NTOS_RTL_SOURCE_DIR}/byteorder.c
+    ${NTOS_RTL_SOURCE_DIR}/memory.c)
+if(ARCH STREQUAL "arm64")
+    list(APPEND SOURCE ${NTOS_RTL_SOURCE_DIR}/arm64/wordmatch.c)
+else()
+    list(APPEND SOURCE ${NTOS_RTL_SOURCE_DIR}/wordmatch.c)
+endif()
+if(NOT ARCH STREQUAL "amd64")
+    list(APPEND SOURCE ${NTOS_RTL_SOURCE_DIR}/wordfill.c)
+endif()
+
 if(ARCH STREQUAL "i386")
-    list(APPEND ASM_SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/i386/debug_asm.S
-        ${NTOS_RTL_SOURCE_DIR}/i386/rtlmem.s
-        ${NTOS_RTL_SOURCE_DIR}/i386/rtlswap.S
-        ## ${NTOS_RTL_SOURCE_DIR}/i386/res_asm.s
-        )
+    list(APPEND ASM_SOURCE ${NTOS_RTL_SOURCE_DIR}/i386/debug_asm.S)
 elseif(ARCH STREQUAL "amd64")
-    list(APPEND ASM_SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/amd64/debug_asm.S
-        ## ${NTOS_RTL_SOURCE_DIR}/amd64/rtlmem.S
-        )
-    list(APPEND SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/bitset64.c
-        ${NTOS_RTL_SOURCE_DIR}/byteswap.c
-        ${NTOS_RTL_SOURCE_DIR}/mem.c)
+    list(APPEND ASM_SOURCE ${NTOS_RTL_SOURCE_DIR}/amd64/debug_asm.S)
+    list(APPEND SOURCE ${NTOS_RTL_SOURCE_DIR}/bitset64.c)
 elseif(ARCH STREQUAL "arm")
-    list(APPEND ASM_SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/arm/debug_asm.S)
-    list(APPEND SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/byteswap.c
-        ${NTOS_RTL_SOURCE_DIR}/mem.c)
+    list(APPEND ASM_SOURCE ${NTOS_RTL_SOURCE_DIR}/arm/debug_asm.S)
 elseif(ARCH STREQUAL "arm64")
-    list(APPEND ASM_SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/arm64/debug_asm.S)
-    list(APPEND SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/bitset64.c
-        ${NTOS_RTL_SOURCE_DIR}/byteswap.c
-        ${NTOS_RTL_SOURCE_DIR}/mem.c)
-elseif(ARCH STREQUAL "ppc")
-    list(APPEND SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/mem.c)
+    list(APPEND ASM_SOURCE ${NTOS_RTL_SOURCE_DIR}/arm64/debug_asm.S)
+    list(APPEND SOURCE ${NTOS_RTL_SOURCE_DIR}/bitset64.c)
 elseif(ARCH STREQUAL "riscv64")
-    list(APPEND SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/bitset64.c
-        ${NTOS_RTL_SOURCE_DIR}/byteswap.c
-        ${NTOS_RTL_SOURCE_DIR}/mem.c)
+    list(APPEND SOURCE ${NTOS_RTL_SOURCE_DIR}/bitset64.c)
 endif()
 
 add_asm_files(blrtl_asm ${ASM_SOURCE})

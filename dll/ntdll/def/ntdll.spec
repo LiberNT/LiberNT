@@ -2183,3 +2183,7 @@
 @ stdcall -arch=arm64 ChpeVDbgPrintReturnControlC(str ptr)
 @ stdcall -version=0x602+ -ret64 RtlGetSystemTimePrecise()
 @ stdcall -version=0x601+ RtlSetSearchPathMode(long)
+@ fastcall -arch=arm64 RtlUshortByteSwap(long)
+@ fastcall -arch=arm64 RtlUlongByteSwap(long)
+@ fastcall -arch=arm64 -ret64 RtlUlonglongByteSwap(int64)
+@ stdcall -arch=arm64 RtlFillMemoryUlonglong(ptr long int64)

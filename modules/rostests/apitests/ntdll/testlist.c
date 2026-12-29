@@ -325,6 +325,7 @@ extern void func_RtlCompareAltitudes(void);
 extern void func_CountedUnicodeCompare(void);
 extern void func_RtlHashUnicodeString(void);
 extern void func_RtlCopyMemoryNonTemporal(void);
+extern void func_RtlMemoryOperations(void);
 extern void func_RtlEnumerateGenericTableLikeADirectory(void);
 extern void func_RtlSplayLinks(void);
 extern void func_RtlOrderedTable(void);
@@ -739,6 +740,7 @@ const struct test winetest_testlist[] =
     { "CountedUnicodeCompare", func_CountedUnicodeCompare },
     { "RtlHashUnicodeString", func_RtlHashUnicodeString },
     { "RtlCopyMemoryNonTemporal", func_RtlCopyMemoryNonTemporal },
+    { "RtlMemoryOperations", func_RtlMemoryOperations },
     { "RtlEnumerateGenericTableLikeADirectory", func_RtlEnumerateGenericTableLikeADirectory },
     { "RtlSplayLinks", func_RtlSplayLinks },
     { "RtlOrderedTable", func_RtlOrderedTable },

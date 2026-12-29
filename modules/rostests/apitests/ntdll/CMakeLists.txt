@@ -337,6 +337,7 @@ list(APPEND SOURCE
     RtlAtomNames.c
     RtlCompareAltitudes.c
     RtlCopyMemoryNonTemporal.c
+    RtlMemoryOperations.c
     RtlEnumerateGenericTableLikeADirectory.c
     RtlSplayLinks.c
     RtlOrderedTable.c

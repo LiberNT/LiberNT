@@ -55,6 +55,7 @@ list(APPEND SOURCE
     bitset.c
     bitmaprun.c
     bootdata.c
+    byteorder.c
     calendar.c
     cmresource.c
     compress.c
@@ -82,6 +83,7 @@ list(APPEND SOURCE
     largeint.c
     locale.c
     luid.c
+    memory.c
     memstream.c
     message.c
     network.c
@@ -126,8 +128,6 @@ if(ARCH STREQUAL "i386")
         i386/debug_asm.S
         i386/except_asm.s
         i386/interlck.S
-        i386/rtlmem.s
-        i386/rtlswap.S
         i386/res_asm.s)
     list(APPEND SOURCE
         i386/except.c
@@ -140,12 +140,10 @@ elseif(ARCH STREQUAL "amd64")
         amd64/unwind-asm.s)
     list(APPEND SOURCE
         bitset64.c
-        byteswap.c
         dynfntbl.c
         amd64/except.c
         amd64/unwind.c
         amd64/stubs.c
-        mem.c
         unwind2.c)
 
     # RtlWalkFrameChain protects arbitrary stack reads with native SEH. Clang
@@ -162,9 +160,7 @@ elseif(ARCH STREQUAL "arm")
     list(APPEND SOURCE
         arm/context.c
         arm/except.c
-        arm/unwind.c
-        byteswap.c
-        mem.c)
+        arm/unwind.c)
 elseif(ARCH STREQUAL "arm64")
     list(APPEND ASM_SOURCE
         arm64/context_asm.S
@@ -178,9 +174,7 @@ elseif(ARCH STREQUAL "arm64")
         arm64/context.c
         arm64/except.c
         arm64/unwind.c
-        byteswap.c
         dynfntbl.c
-        mem.c
         unwind2.c)
 elseif(ARCH STREQUAL "riscv64")
     list(REMOVE_ITEM SOURCE slist.c)
@@ -190,9 +184,7 @@ elseif(ARCH STREQUAL "riscv64")
         riscv64/except_asm.S)
     list(APPEND SOURCE
         bitset64.c
-        byteswap.c
         dynfntbl.c
-        mem.c
         riscv64/except.c
         riscv64/context.c
         riscv64/dispatch.c
@@ -202,10 +194,18 @@ elseif(ARCH STREQUAL "ppc")
     list(APPEND ASM_SOURCE
         ppc/context_asm.S)
     list(APPEND SOURCE
-        byteswap.c
-        mem.c
         ppc/except.c
         ppc/unwind.c)
+endif()
+
+if(ARCH STREQUAL "arm64")
+    list(APPEND SOURCE arm64/wordmatch.c)
+else()
+    list(APPEND SOURCE wordmatch.c)
+endif()
+# AMD64 uses the WDK inline fill operations.
+if(NOT ARCH STREQUAL "amd64")
+    list(APPEND SOURCE wordfill.c)
 endif()
 
 add_asm_files(rtl_asm ${ASM_SOURCE})
