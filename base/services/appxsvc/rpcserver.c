@@ -125,6 +125,69 @@ AppxRpcLaunch(
     return hr;
 }
 
+static
+HRESULT
+OpenCallerProcess(
+    _In_ handle_t Binding,
+    _In_ LONGLONG ProcessCreated,
+    _Out_ PHANDLE Process)
+{
+    FILETIME Created, Exited, Kernel, User;
+    RPC_STATUS Status;
+    HRESULT hr = S_OK;
+
+    Status = I_RpcOpenClientProcess(Binding, PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION, Process);
+    if (Status != RPC_S_OK)
+        return HRESULT_FROM_WIN32(Status);
+    if (!GetProcessTimes(*Process, &Created, &Exited, &Kernel, &User))
+        hr = LastErrorResult();
+    else if (Created.dwLowDateTime != (DWORD)ProcessCreated || Created.dwHighDateTime != (DWORD)(ProcessCreated >> 32))
+        hr = E_ACCESSDENIED;
+    if (FAILED(hr))
+        CloseHandle(*Process);
+    return hr;
+}
+
+HRESULT
+__stdcall
+AppxRpcOpenToken(
+    handle_t Binding,
+    const WCHAR *Family,
+    const WCHAR *ApplicationUserModelId,
+    const WCHAR *Program,
+    hyper ProcessCreated,
+    DWORD *Token)
+{
+    HANDLE CallerToken, NewToken, Process, Remote;
+    HRESULT hr;
+
+    *Token = 0;
+    hr = OpenCallerToken(Binding, &CallerToken);
+    if (FAILED(hr))
+        return hr;
+    hr = AppxOpenApplicationToken(CallerToken, Family, ApplicationUserModelId, Program, &NewToken);
+    CloseHandle(CallerToken);
+    if (FAILED(hr))
+        return hr;
+
+    hr = OpenCallerProcess(Binding, ProcessCreated, &Process);
+    if (SUCCEEDED(hr))
+    {
+        if (DuplicateHandle(GetCurrentProcess(), NewToken, Process, &Remote,
+                            TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, FALSE, 0))
+        {
+            *Token = HandleToULong(Remote);
+        }
+        else
+        {
+            hr = LastErrorResult();
+        }
+        CloseHandle(Process);
+    }
+    CloseHandle(NewToken);
+    return hr;
+}
+
 DWORD
 AppxStartRpcServer(VOID)
 {

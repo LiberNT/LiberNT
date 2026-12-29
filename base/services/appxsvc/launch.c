@@ -298,6 +298,45 @@ OpenProgram(
     return E_INVALIDARG;
 }
 
+static
+HRESULT
+SplitApplicationUserModelId(
+    _In_ PCWSTR ApplicationUserModelId,
+    _Out_writes_(APPX_FAMILY_NAME_SIZE) PWSTR Family,
+    _Outptr_ PCWSTR *ApplicationId)
+{
+    PCWSTR Mark = wcschr(ApplicationUserModelId, L'!');
+
+    if (!Mark || !Mark[1] || FAILED(StringCchCopyNW(Family, APPX_FAMILY_NAME_SIZE, ApplicationUserModelId, Mark - ApplicationUserModelId)))
+        return E_INVALIDARG;
+    *ApplicationId = Mark + 1;
+    return S_OK;
+}
+
+static
+HRESULT
+MakeToken(
+    _In_ HANDLE CallerToken,
+    _In_ PCWSTR FullName,
+    _In_ PCWSTR ApplicationId,
+    _Out_ PHANDLE Token)
+{
+    WCHAR Family[APPX_FAMILY_NAME_SIZE];
+    HRESULT hr;
+
+    if (!AppxNameFamily(FullName, Family))
+        return E_INVALIDARG;
+    if (!DuplicateTokenEx(CallerToken, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT |
+                          TOKEN_IMPERSONATE, NULL, SecurityImpersonation, TokenPrimary, Token))
+    {
+        return LastErrorResult();
+    }
+    hr = SetIdentity(*Token, FullName, ApplicationId, Family);
+    if (FAILED(hr))
+        CloseHandle(*Token);
+    return hr;
+}
+
 /* TODO: Windows 11 puts the process in a job of its own and starts it from a DllHost.exe of the user */
 static
 HRESULT
@@ -309,18 +348,15 @@ LaunchOnce(
     _Out_ DWORD *ProcessId)
 {
     WCHAR Family[APPX_FAMILY_NAME_SIZE], FullName[APPX_FULL_NAME_SIZE], NewName[APPX_FULL_NAME_SIZE], System[MAX_PATH];
-    PCWSTR ApplicationId = wcschr(ApplicationUserModelId, L'!');
+    PCWSTR ApplicationId;
     PWSTR PackageFolder, Program, Command, NewFolder, NewProgram, NewCommand, RealProgram, Directory;
     HANDLE Token = NULL, File = NULL, Folder = NULL;
     PVOID Environment = NULL;
     HRESULT hr;
 
-    if (!ApplicationId || !ApplicationId[1] ||
-        FAILED(StringCchCopyNW(Family, ARRAYSIZE(Family), ApplicationUserModelId, ApplicationId - ApplicationUserModelId)))
-    {
-        return E_INVALIDARG;
-    }
-    ApplicationId++;
+    hr = SplitApplicationUserModelId(ApplicationUserModelId, Family, &ApplicationId);
+    if (FAILED(hr))
+        return hr;
     AcquireSRWLockShared(&AppxDeploymentLock);
     hr = FindProgram(CallerToken, Family, ApplicationId, Arguments, FullName, &PackageFolder, &Program, &Command);
     ReleaseSRWLockShared(&AppxDeploymentLock);
@@ -336,18 +372,10 @@ LaunchOnce(
         hr = OpenProgram(CallerToken, PackageFolder, Program, &File, RealProgram, Directory);
     if (FAILED(hr))
         File = NULL;
-    if (SUCCEEDED(hr) &&
-        !DuplicateTokenEx(CallerToken, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT |
-                          TOKEN_IMPERSONATE, NULL, SecurityImpersonation, TokenPrimary, &Token))
-    {
-        Token = NULL;
-        hr = LastErrorResult();
-    }
     if (SUCCEEDED(hr))
-    {
-        AppxNameFamily(FullName, Family);
-        hr = SetIdentity(Token, FullName, ApplicationId, Family);
-    }
+        hr = MakeToken(CallerToken, FullName, ApplicationId, &Token);
+    if (FAILED(hr))
+        Token = NULL;
     if (SUCCEEDED(hr) && !CreateEnvironmentBlock(&Environment, Token, FALSE))
     {
         Environment = NULL;
@@ -412,5 +440,41 @@ AppxLaunch(
     do
         hr = LaunchOnce(CallerToken, ApplicationUserModelId, Arguments, CallerDirectory, ProcessId);
     while (hr == HRESULT_FROM_WIN32(ERROR_RETRY) && --Tries);
+    return hr;
+}
+
+/* The token is a copy of the one of the caller, with its restrictions, so the caller gains no rights by this */
+/* TODO: Windows 11 takes the program of any application of the package, not only of the one that is named */
+HRESULT
+AppxOpenApplicationToken(
+    _In_ HANDLE CallerToken,
+    _In_ PCWSTR Family,
+    _In_ PCWSTR ApplicationUserModelId,
+    _In_ PCWSTR Program,
+    _Out_ PHANDLE Token)
+{
+    WCHAR FullName[APPX_FULL_NAME_SIZE], NamedFamily[APPX_FAMILY_NAME_SIZE];
+    PWSTR Folder, Expected, Command;
+    PCWSTR ApplicationId;
+    HRESULT hr;
+
+    *Token = NULL;
+    hr = SplitApplicationUserModelId(ApplicationUserModelId, NamedFamily, &ApplicationId);
+    if (FAILED(hr))
+        return hr;
+    if (_wcsicmp(Family, NamedFamily))
+        return E_INVALIDARG;
+
+    AcquireSRWLockShared(&AppxDeploymentLock);
+    hr = FindProgram(CallerToken, Family, ApplicationId, NULL, FullName, &Folder, &Expected, &Command);
+    ReleaseSRWLockShared(&AppxDeploymentLock);
+    if (FAILED(hr))
+        return hr;
+    hr = _wcsicmp(Program, Expected) ? E_INVALIDARG : MakeToken(CallerToken, FullName, ApplicationId, Token);
+    AppxIndexFree(Folder);
+    AppxIndexFree(Expected);
+    AppxIndexFree(Command);
+    if (FAILED(hr))
+        *Token = NULL;
     return hr;
 }

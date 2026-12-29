@@ -128,6 +128,8 @@ LONG AppxAliasesRemove(_In_ HANDLE Token, _In_ PCWSTR Sid, _In_ PCWSTR FullName)
 /* launch.c */
 HRESULT AppxLaunch(_In_ HANDLE CallerToken, _In_ PCWSTR ApplicationUserModelId, _In_opt_ PCWSTR Arguments,
                    _In_ PCWSTR CallerDirectory, _Out_ DWORD *ProcessId);
+HRESULT AppxOpenApplicationToken(_In_ HANDLE CallerToken, _In_ PCWSTR Family, _In_ PCWSTR ApplicationUserModelId,
+                                 _In_ PCWSTR Program, _Out_ PHANDLE Token);
 
 /* rpcserver.c */
 DWORD AppxStartRpcServer(VOID);

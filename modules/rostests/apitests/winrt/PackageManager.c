@@ -1665,6 +1665,7 @@ CountPrivileges(
         Token = Opened;
     if (GetTokenInformation(Token, TokenPrivileges, Buffer, sizeof(Buffer), &Size))
         Count = ((TOKEN_PRIVILEGES *)Buffer)->PrivilegeCount;
+    ok(Count != ~0u, "The privileges cannot be read, error %lu\n", GetLastError());
     if (Opened)
         CloseHandle(Opened);
     return Count;
@@ -2449,6 +2450,413 @@ Done:
         IPackageManager_Release(Manager);
 }
 
+#define ALIASED_RAN 42
+#define OTHER_ACCOUNT L"LntLooseTest"
+#define OTHER_PASSWORD L"Loose-Pack4ge!"
+
+static DECLSPEC_NORETURN void
+ReportAliased(
+    _In_ const char *Report,
+    _In_opt_ const char *Next)
+{
+    static const char *const Names[] = { "GetCurrentPackageFullName", "GetCurrentApplicationUserModelId" };
+    WCHAR Path[MAX_PATH], Program[MAX_PATH], Folder[MAX_PATH], Texts[2][160] = { L"", L"" }, Text[2048];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    DWORD Code = ALIASED_RAN;
+    UINT Index;
+
+    MultiByteToWideChar(CP_ACP, 0, Report, -1, Path, ARRAYSIZE(Path));
+    if (Next)
+    {
+        MultiByteToWideChar(CP_ACP, 0, Next, -1, Program, ARRAYSIZE(Program));
+        swprintf(Text, ARRAYSIZE(Text), L"next PackageManager aliased \"%ls\"", Path);
+        if (!CreateProcessW(Program, Text, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+            ExitProcess(GetLastError());
+        WaitForSingleObject(Process.hProcess, 60000);
+        GetExitCodeProcess(Process.hProcess, &Code);
+        ExitProcess(Code);
+    }
+    for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+    {
+        PFN_CURRENT_TEXT Function = (PFN_CURRENT_TEXT)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), Names[Index]);
+        UINT32 Length = ARRAYSIZE(Texts[Index]);
+
+        if (Function)
+            Function(&Length, Texts[Index]);
+    }
+    GetModuleFileNameW(NULL, Program, ARRAYSIZE(Program));
+    GetCurrentDirectoryW(ARRAYSIZE(Folder), Folder);
+    swprintf(Text, ARRAYSIZE(Text), L"%ls|%ls|%ls|%ls|%ls|%lu", GetCommandLineW(), Program, Folder, Texts[0], Texts[1],
+             CountPrivileges(NULL));
+    WriteBytes(Path, Text, (wcslen(Text) + 1) * sizeof(WCHAR));
+    ExitProcess(Code);
+}
+
+static void
+CheckReport(
+    _In_ int Line,
+    _In_ const WCHAR *Expected)
+{
+    WCHAR Report[MAX_PATH], Text[2048] = L"";
+    HANDLE File;
+    DWORD Size;
+
+    swprintf(Report, ARRAYSIZE(Report), L"%ls\\aliased.txt", LooseRoot);
+    File = CreateFileW(Report, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok_(__FILE__, Line)(File != INVALID_HANDLE_VALUE, "No report, error %lu, expected %ls\n", GetLastError(), Expected);
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    ReadFile(File, Text, sizeof(Text) - sizeof(WCHAR), &Size, NULL);
+    CloseHandle(File);
+    ok_(__FILE__, Line)(!_wcsicmp(Text, Expected), "The program saw %ls, expected %ls\n", Text, Expected);
+}
+
+/* Starts an alias and compares what the program saw; Error is what CreateProcess gives instead */
+static void
+CheckAliasRuns_(
+    _In_ int Line,
+    _In_opt_ HANDLE Token,
+    _In_opt_ HANDLE Parent,
+    _In_ DWORD Privileges,
+    _In_opt_ const WCHAR *Application,
+    _In_ const WCHAR *Start,
+    _In_ const WCHAR *Next,
+    _In_ const WCHAR *Package,
+    _In_ const WCHAR *Folder,
+    _In_ const WCHAR *Family,
+    _In_ DWORD Error)
+{
+    WCHAR Report[MAX_PATH], CommandLine[1024], Typed[1024], Expected[2048];
+    STARTUPINFOEXW Startup = { { sizeof(Startup) } };
+    PROCESS_INFORMATION Process;
+    BYTE List[128];
+    SIZE_T ListSize = sizeof(List);
+    /* On Windows 11, a program cannot always join the console of another parent */
+    const DWORD Console = Parent ? CREATE_NO_WINDOW : 0;
+    DWORD Code = 0;
+    BOOL Ret;
+
+    Startup.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)List;
+    InitializeProcThreadAttributeList(Startup.lpAttributeList, 1, 0, &ListSize);
+    if (Parent)
+    {
+        Ret = UpdateProcThreadAttribute(Startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &Parent, sizeof(Parent),
+                                        NULL, NULL);
+        ok_(__FILE__, Line)(Ret, "Setting the parent failed, error %lu\n", GetLastError());
+    }
+    swprintf(Report, ARRAYSIZE(Report), L"%ls\\aliased.txt", LooseRoot);
+    DeleteFileW(Report);
+    swprintf(Typed, ARRAYSIZE(Typed), L"%ls PackageManager aliased \"%ls\"%ls%ls%ls", Start, Report, *Next ? L" \"" : L"", Next,
+             *Next ? L"\"" : L"");
+    wcscpy(CommandLine, Typed);
+    SetLastError(0xdeadbeef);
+    Ret = Token ? CreateProcessAsUserW(Token, Application, CommandLine, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL,
+                                       LooseRoot, &Startup.StartupInfo, &Process)
+                : CreateProcessW(Application, CommandLine, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT | Console, NULL,
+                                 LooseRoot, &Startup.StartupInfo, &Process);
+    if (Error)
+    {
+        ok_(__FILE__, Line)(!Ret && GetLastError() == Error, "Starting %ls returned %d, error %lu\n", Start, Ret, GetLastError());
+        if (!Ret)
+            return;
+    }
+    ok_(__FILE__, Line)(Ret, "Starting %ls failed, error %lu\n", Start, GetLastError());
+    if (!Ret)
+        return;
+    if (WaitForSingleObject(Process.hProcess, 60000) != WAIT_OBJECT_0)
+        TerminateProcess(Process.hProcess, ERROR_TIMEOUT);
+    GetExitCodeProcess(Process.hProcess, &Code);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+    if (Error)
+        return;
+    ok_(__FILE__, Line)(Code == ALIASED_RAN, "%ls ended with %#lx\n", Start, Code);
+
+    if (*Next)
+        swprintf(Typed, ARRAYSIZE(Typed), L"next PackageManager aliased \"%ls\"", Report);
+    swprintf(Expected, ARRAYSIZE(Expected), L"%ls|%ls\\%ls\\opening.exe|%ls|%ls|%ls!Opening|%lu", Typed, LooseRoot, Folder,
+             LooseRoot, Package, Family, Privileges);
+    CheckReport(Line, Expected);
+}
+#define RUNS_AS(Token, Parent, Privileges, Application, Start) \
+    CheckAliasRuns_(__LINE__, Token, Parent, Privileges, Application, Start, L"", LOOSE_V1, L"alias", LOOSE_FAMILY, 0)
+#define RUNS(Application, Start) RUNS_AS(NULL, NULL, CountPrivileges(NULL), Application, Start)
+#define REFUSED(Application, Error) \
+    CheckAliasRuns_(__LINE__, NULL, NULL, 0, Application, L"refused", L"", L"", L"", L"", Error)
+
+static void
+ForgeAlias(
+    _In_ const WCHAR *Path,
+    _In_ ULONG Version,
+    _In_ const WCHAR *Family,
+    _In_ const WCHAR *Id,
+    _In_ const WCHAR *Program,
+    _In_ USHORT Limit)
+{
+    struct { ULONG Tag; USHORT Length; USHORT Reserved; ULONG Version; WCHAR Text[1024]; } Data = { 0x8000001B, 0, 0, Version };
+    const WCHAR *Texts[] = { Family, Id, Program, L"0" };
+    WCHAR *Text = Data.Text;
+    HANDLE File;
+    DWORD Size;
+    UINT Index;
+    BOOL Ret;
+
+    for (Index = 0; Index < ARRAYSIZE(Texts); Index++)
+        Text += swprintf(Text, ARRAYSIZE(Data.Text) - (Text - Data.Text), L"%ls", Texts[Index]) + 1;
+    Data.Length = min((USHORT)((BYTE *)Text - (BYTE *)&Data.Version), Limit);
+    DeleteFileW(Path);
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    Ret = DeviceIoControl(File, FSCTL_SET_REPARSE_POINT, &Data, Data.Length + 8, NULL, 0, &Size, NULL);
+    ok(Ret, "Writing the alias %ls failed, error %lu\n", Path, GetLastError());
+    CloseHandle(File);
+}
+
+static void
+CheckCommandLine(
+    _In_ const WCHAR *Alias)
+{
+    LONG (WINAPI *Query)(HANDLE, ULONG, void *, ULONG, ULONG *) =
+        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess");
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    ULONG_PTR Basic[6] = { 0 };
+    ULONGLONG Buffer[256];
+    COUNTED_TEXT *Text = (COUNTED_TEXT *)Buffer;
+    WCHAR Expected[MAX_PATH + 2];
+    LONG Status;
+    BOOL Ret;
+
+    Ret = CreateProcessW(Alias, NULL, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &Startup, &Process);
+    ok(Ret, "Starting %ls without a command line failed, error %lu\n", Alias, GetLastError());
+    if (!Ret)
+        return;
+    Status = Query(Process.hProcess, 60 /* ProcessCommandLineInformation */, Buffer, sizeof(Buffer), NULL);
+    swprintf(Expected, ARRAYSIZE(Expected), L"\"%ls\"", Alias);
+    ok(Status == 0 && Text->Length == wcslen(Expected) * sizeof(WCHAR) && !_wcsnicmp(Text->Buffer, Expected, wcslen(Expected)),
+       "The command line is %.*ls, status %#lx\n", Status ? 0 : (int)(Text->Length / sizeof(WCHAR)), Text->Buffer, Status);
+    Status = Query(Process.hProcess, 0 /* ProcessBasicInformation */, Basic, sizeof(Basic), NULL);
+    ok(Status == 0 && Basic[5] == GetCurrentProcessId(), "The parent is %lu, status %#lx\n", (ULONG)Basic[5], Status);
+    TerminateProcess(Process.hProcess, 0);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+}
+
+static void
+CheckOtherTokens(
+    _In_ const WCHAR *Alias)
+{
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Parent;
+    HANDLE Token, Filtered, Thread;
+    WCHAR Path[MAX_PATH];
+    BOOL Ret;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &Token))
+    {
+        ok(GetLastError() == ERROR_ACCESS_DENIED, "OpenProcessToken failed, error %lu\n", GetLastError());
+        skip("The own token cannot be copied\n");
+        return;
+    }
+    Ret = CreateRestrictedToken(Token, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, 0, NULL, &Thread);
+    ok(Ret, "CreateRestrictedToken failed, error %lu\n", GetLastError());
+    CloseHandle(Token);
+    if (!Ret)
+        return;
+    /* Windows 11 wants more than the three rights above */
+    Ret = DuplicateTokenEx(Thread, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &Filtered);
+    ok(Ret, "DuplicateTokenEx failed, error %lu\n", GetLastError());
+    CloseHandle(Thread);
+    if (!Ret)
+        return;
+    ok(CountPrivileges(Filtered) == 1 && CountPrivileges(NULL) > 1, "%lu privileges are left of %lu\n", CountPrivileges(Filtered),
+       CountPrivileges(NULL));
+
+    RUNS_AS(Filtered, NULL, 1, Alias, L"token");
+    ok(ImpersonateLoggedOnUser(Filtered), "ImpersonateLoggedOnUser failed, error %lu\n", GetLastError());
+    RUNS(Alias, L"impersonating");
+    ok(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &Thread), "The thread lost its token, error %lu\n", GetLastError());
+    ok(CountPrivileges(Thread) == 1, "The thread has another token\n");
+    CloseHandle(Thread);
+    RevertToSelf();
+
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    Ret = CreateProcessAsUserW(Filtered, Path, NULL, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &Startup, &Parent);
+    ok(Ret, "Starting the parent failed, error %lu\n", GetLastError());
+    if (Ret)
+    {
+        RUNS_AS(NULL, Parent.hProcess, CountPrivileges(NULL), Alias, L"parent");
+        TerminateProcess(Parent.hProcess, 0);
+        CloseHandle(Parent.hThread);
+        CloseHandle(Parent.hProcess);
+    }
+    CloseHandle(Filtered);
+}
+
+static void
+CheckShellRuns(
+    _In_ const WCHAR *Name,
+    _In_ const WCHAR *Alias)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info), SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS };
+    WCHAR Parameters[2 * MAX_PATH], Expected[2048];
+    DWORD Code = 0;
+    BOOL Ret;
+
+    swprintf(Parameters, ARRAYSIZE(Parameters), L"PackageManager aliased \"%ls\\aliased.txt\"", LooseRoot);
+    Info.lpFile = Name;
+    Info.lpDirectory = LooseRoot;
+    Info.lpParameters = Parameters;
+    Info.nShow = SW_SHOWNORMAL;
+    swprintf(Expected, ARRAYSIZE(Expected), L"%ls\\aliased.txt", LooseRoot);
+    DeleteFileW(Expected);
+    Ret = ShellExecuteExW(&Info);
+    ok(Ret && Info.hProcess, "ShellExecuteEx of %ls returned %d, error %lu\n", Name, Ret, GetLastError());
+    if (!Ret || !Info.hProcess)
+        return;
+    if (WaitForSingleObject(Info.hProcess, 60000) != WAIT_OBJECT_0)
+        TerminateProcess(Info.hProcess, ERROR_TIMEOUT);
+    GetExitCodeProcess(Info.hProcess, &Code);
+    ok(Code == ALIASED_RAN, "%ls ended with %#lx\n", Name, Code);
+    CloseHandle(Info.hProcess);
+    swprintf(Expected, ARRAYSIZE(Expected), L"\"%ls\" %ls|%ls\\alias\\opening.exe|%ls|" LOOSE_V1 L"|" LOOSE_FAMILY L"!Opening|%lu",
+             Alias, Parameters, LooseRoot, LooseRoot, CountPrivileges(NULL));
+    CheckReport(__LINE__, Expected);
+}
+
+static void
+CheckOtherUser(
+    _In_ const WCHAR *Alias)
+{
+    USER_INFO_1 User = { (WCHAR *)OTHER_ACCOUNT, (WCHAR *)OTHER_PASSWORD, 0, USER_PRIV_USER, NULL, NULL, UF_SCRIPT, NULL };
+    DWORD Error = NetUserAdd(NULL, 1, (BYTE *)&User, NULL);
+    DWORD Privileges = CountPrivileges(NULL);
+    HANDLE Token = NULL;
+    BOOL Ret;
+
+    ok(Error == NERR_Success, "NetUserAdd returned %lu\n", Error);
+    Ret = LogonUserW(OTHER_ACCOUNT, L".", OTHER_PASSWORD, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, &Token);
+    if (!Ret && GetLastError() == ERROR_NO_SUCH_PACKAGE)
+    {
+        skip("LogonUser does not work in this process\n");
+        NetUserDel(NULL, OTHER_ACCOUNT);
+        return;
+    }
+    Ret = Ret && ImpersonateLoggedOnUser(Token);
+    ok(Ret, "Acting as the other user failed, error %lu\n", GetLastError());
+    if (Ret)
+    {
+        RUNS_AS(NULL, NULL, Privileges, Alias, L"otheruser");
+        RevertToSelf();
+    }
+    if (Token)
+        CloseHandle(Token);
+    NetUserDel(NULL, OTHER_ACCOUNT);
+}
+
+static void
+TestAliasLaunch(
+    _In_ IInspectable *Instance)
+{
+    static const WCHAR *const Copies[] = { L"alias\\opening.exe", L"aliasother\\opening.exe" };
+    static const WCHAR Id[] = LOOSE_FAMILY L"!Opening";
+    WCHAR Common[MAX_PATH], Alias[MAX_PATH], Own[MAX_PATH], Other[MAX_PATH], Forged[MAX_PATH], Program[MAX_PATH], Text[MAX_PATH];
+    WCHAR *OldPath = NULL, *NewPath;
+    IPackageManager *Manager = NULL;
+    HRESULT hr, Detail;
+    DWORD Length;
+    UINT Index;
+
+    IInspectable_QueryInterface(Instance, &IID_IPackageManager, (void **)&Manager);
+    if (!Manager || !MakeLooseRoot())
+        goto Done;
+    GetModuleFileNameW(NULL, Text, ARRAYSIZE(Text));
+    for (Index = 0; Index < ARRAYSIZE(Copies); Index++)
+    {
+        swprintf(Program, ARRAYSIZE(Program), L"%ls\\%ls", LooseRoot, Copies[Index]);
+        ok(CopyFileW(Text, Program, TRUE), "Copying %ls failed, error %lu\n", Program, GetLastError());
+    }
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Microsoft\\WindowsApps", Common, ARRAYSIZE(Common));
+    swprintf(Alias, ARRAYSIZE(Alias), L"%ls\\lntalias1.exe", Common);
+    swprintf(Own, ARRAYSIZE(Own), L"%ls\\" LOOSE_FAMILY L"\\lntalias1.exe", Common);
+    swprintf(Other, ARRAYSIZE(Other), L"%ls\\" ALIAS_OTHER_FAMILY L"\\lntalias1.exe", Common);
+    swprintf(Forged, ARRAYSIZE(Forged), L"%ls\\forged.exe", LooseRoot);
+    swprintf(Program, ARRAYSIZE(Program), L"%ls\\alias\\opening.exe", LooseRoot);
+    CHECK_DEPLOYMENT(REGISTER(L"alias", "aliases to start"), S_OK, S_OK);
+    CHECK_DEPLOYMENT(REGISTER(L"aliasother", "another package to start"), S_OK, S_OK);
+
+    Length = GetEnvironmentVariableW(L"PATH", NULL, 0);
+    OldPath = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Length * sizeof(WCHAR));
+    NewPath = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (Length + MAX_PATH) * sizeof(WCHAR));
+    GetEnvironmentVariableW(L"PATH", OldPath, Length);
+    swprintf(NewPath, Length + MAX_PATH, L"%ls;%ls", Common, OldPath);
+    SetEnvironmentVariableW(L"PATH", NewPath);
+    HeapFree(GetProcessHeap(), 0, NewPath);
+
+    RUNS(NULL, L"lntalias1.exe");
+    RUNS(NULL, L"lntalias1");
+    RUNS(NULL, L"\"lntalias 2.exe\"");
+    swprintf(Text, ARRAYSIZE(Text), L"\"%ls\"", Alias);
+    RUNS(NULL, Text);
+    RUNS(Alias, L"words");
+    RUNS(Own, L"own");
+    CheckCommandLine(Alias);
+    CheckShellRuns(L"lntalias1.exe", Alias);
+    CheckShellRuns(Alias, Alias);
+    CheckAliasRuns_(__LINE__, NULL, NULL, CountPrivileges(NULL), Alias, L"first", Other, ALIAS_OTHER L"_1.0.0.0_neutral__3m4fkjhr2ab88", L"aliasother",
+                    ALIAS_OTHER_FAMILY, 0);
+    CheckAliasRuns_(__LINE__, NULL, NULL, CountPrivileges(NULL), NULL, L"cmd.exe /c lntalias1.exe", Other, ALIAS_OTHER L"_1.0.0.0_neutral__3m4fkjhr2ab88",
+                    L"aliasother", ALIAS_OTHER_FAMILY, 0);
+
+    CheckOtherTokens(Alias);
+
+    ForgeAlias(Forged, 3, LOOSE_FAMILY, Id, Program, 0xFFFF);
+    RUNS(Forged, L"copied");
+    if (IsAdministrator())
+        CheckOtherUser(Forged);
+    GetSystemDirectoryW(Text, ARRAYSIZE(Text));
+    wcscat(Text, L"\\cmd.exe");
+    ForgeAlias(Forged, 3, LOOSE_FAMILY, Id, Text, 0xFFFF);
+    REFUSED(Forged, ERROR_CANT_ACCESS_FILE);
+    ForgeAlias(Forged, 3, LOOSE_FAMILY, Id, L"", 0xFFFF);
+    REFUSED(Forged, ERROR_CANT_ACCESS_FILE);
+    ForgeAlias(Forged, 3, LOOSE_FAMILY, LOOSE_FAMILY L"!Missing", Program, 0xFFFF);
+    REFUSED(Forged, ERROR_CANT_ACCESS_FILE);
+    ForgeAlias(Forged, 3, ALIAS_OTHER_FAMILY, Id, Program, 0xFFFF);
+    REFUSED(Forged, ERROR_CANT_ACCESS_FILE);
+    ForgeAlias(Forged, 3, LOOSE_FAMILY, L"LiberNT.MissingPackage_ya2fgkz3nks94!Opening", Program, 0xFFFF);
+    REFUSED(Forged, ERROR_CANT_ACCESS_FILE);
+    ForgeAlias(Forged, 4, LOOSE_FAMILY, Id, Program, 0xFFFF);
+    REFUSED(Forged, ERROR_CANT_ACCESS_FILE);
+
+    ForgeAlias(Forged, 3, LOOSE_FAMILY, Id, Program, sizeof(ULONG));
+    REFUSED(Forged, ERROR_CANT_ACCESS_FILE);
+    ForgeAlias(Forged, 3, LOOSE_FAMILY, Id, Program, sizeof(ULONG) + sizeof(LOOSE_FAMILY) + sizeof(Id));
+    REFUSED(Forged, ERROR_CANT_ACCESS_FILE);
+    ForgeAlias(Forged, 3, LOOSE_FAMILY, Id, Program, 0);
+    REFUSED(Forged, ERROR_CANT_ACCESS_FILE);
+
+    ForgeAlias(Forged, 3, LOOSE_FAMILY, Id, Program, 0xFFFF);
+    ok(DeleteFileW(Program), "Deleting %ls failed, error %lu\n", Program, GetLastError());
+    REFUSED(Alias, ERROR_FILE_NOT_FOUND);
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_V1, "remove the started package"), S_OK, S_OK);
+    REFUSED(Forged, ERROR_CANT_ACCESS_FILE);
+    CHECK_DEPLOYMENT(REMOVE(ALIAS_OTHER L"_1.0.0.0_neutral__3m4fkjhr2ab88", "remove the other started package"), S_OK, S_OK);
+
+    SetEnvironmentVariableW(L"PATH", OldPath);
+    HeapFree(GetProcessHeap(), 0, OldPath);
+    DeleteFileW(Forged);
+    swprintf(Text, ARRAYSIZE(Text), L"%ls\\aliased.txt", LooseRoot);
+    DeleteFileW(Text);
+    swprintf(Text, ARRAYSIZE(Text), L"%ls\\%ls", LooseRoot, Copies[1]);
+    DeleteFileW(Text);
+    RemoveLooseRoot();
+
+Done:
+    if (Manager)
+        IPackageManager_Release(Manager);
+}
+
 static void
 TestAssociations(
     _In_ IInspectable *Instance)
@@ -2548,9 +2956,6 @@ Done:
     if (Manager)
         IPackageManager_Release(Manager);
 }
-
-#define OTHER_ACCOUNT L"LntLooseTest"
-#define OTHER_PASSWORD L"Loose-Pack4ge!"
 
 /* Runs as another account while the first one has version 1 registered from the folder a */
 static void
@@ -2764,6 +3169,8 @@ START_TEST(PackageManager)
     Count = winetest_get_mainargs(&Arguments);
     if (Count > 3 && !strcmp(Arguments[2], "child"))
         ReportChild(Arguments[3], Count > 4 ? atoi(Arguments[4]) : 0);
+    if (Count > 3 && !strcmp(Arguments[2], "aliased"))
+        ReportAliased(Arguments[3], Count > 4 ? Arguments[4] : NULL);
     if (Count > 2 && !strcmp(Arguments[2], "activate"))
         ActivateOnly();
     if (Count > 3 && !strcmp(Arguments[2], "waiting"))
@@ -2842,6 +3249,7 @@ START_TEST(PackageManager)
         TestLaunch(Instance);
         TestAssociations(Instance);
         TestAliases(Instance);
+        TestAliasLaunch(Instance);
         if (!StandardUser && IsAdministrator())
             TestTwoAccounts(Instance);
 

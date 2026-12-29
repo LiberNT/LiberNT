@@ -2708,6 +2708,13 @@ CreateAppContainerToken(
     _In_ PSECURITY_CAPABILITIES SecurityCapabilities,
     _Out_ PHANDLE OutToken);
 
+NTSTATUS
+BasepOpenAlias(
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ HANDLE UserToken,
+    _Outptr_ PWSTR *Program,
+    _Out_ PHANDLE Token);
+
 ULONG
 BasepGetDesktopAppPolicy(
     _In_opt_ HANDLE Token,
@@ -3577,6 +3584,9 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     HANDLE DebugHandle, TokenHandle, JobHandle, KeyHandle, ThreadHandle;
     HANDLE FileHandle, SectionHandle, ProcessHandle;
     HANDLE ParentProcess, *InheritHandleList;
+    HANDLE AliasToken = NULL;
+    const HANDLE CallerToken = hUserToken;
+    PWSTR AliasProgram = NULL;
     SIZE_T InheritHandleCount;
     BASE_CREATE_EXTENDED_ATTRIBUTES ExtendedAttributes;
     ULONG ResumeCount;
@@ -3930,6 +3940,16 @@ AppNameRetry:
         FileHandle = NULL;
     }
 
+    /* New iteration -- a debugger does not get the identity of the package */
+    if (AliasToken)
+    {
+        NtClose(AliasToken);
+        AliasToken = NULL;
+        hUserToken = CallerToken;
+        RtlFreeHeap(RtlGetProcessHeap(), 0, AliasProgram);
+        AliasProgram = NULL;
+    }
+
     /* Set the initial parsing state. This code can loop -- don't move this! */
     ErrorCode = 0;
     SearchRetry = TRUE;
@@ -4126,6 +4146,8 @@ StartScan:
         lpCommandLine = (LPWSTR)lpApplicationName;
     }
 
+    /* The program behind an alias comes back here, with the command line of the alias */
+OpenProgram:
     /* Convert the application name to its NT path */
     TranslationStatus = RtlDosPathNameToRelativeNtPathName_U(lpApplicationName,
                                                              &PathName,
@@ -4225,6 +4247,17 @@ StartScan:
     /* Failure path, display which file failed to open */
     if (!NT_SUCCESS(Status))
         DPRINT1("Open file failed: %lx (%wZ)\n", Status, &PathName);
+
+    if (Status == STATUS_IO_REPARSE_TAG_NOT_HANDLED && !AliasToken &&
+        NT_SUCCESS(BasepOpenAlias(&LocalObjectAttributes, hUserToken, &AliasProgram, &AliasToken)))
+    {
+        RtlReleaseRelativeName(&SxsWin32RelativePath);
+        RtlFreeHeap(RtlGetProcessHeap(), 0, FreeBuffer);
+        FreeBuffer = NULL;
+        hUserToken = AliasToken;
+        lpApplicationName = AliasProgram;
+        goto OpenProgram;
+    }
 
     /* Cleanup in preparation for failure or success */
     RtlReleaseRelativeName(&SxsWin32RelativePath);
@@ -5220,6 +5253,9 @@ StartScan:
     /* Only a 16-bit program still has its virtual machine prepared between the steps below */
     if (!VdmBinaryType && !VdmReserve)
     {
+        /* BasepGetDesktopAppPolicy looks for the package of the user of the thread, who can be another than that of the token */
+        if (AliasToken)
+            ExtendedAttributes.DesktopAppPolicy |= PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_OVERRIDE;
         Result = BasepCreateUserProcess(hUserToken, TokenHandle, JobHandle, &PathName, lpApplicationName, lpCommandLine, lpEnvironment, lpCurrentDirectory, &StartupInfo, dwCreationFlags | NoWindow, bInheritHandles, lpProcessAttributes, lpThreadAttributes, ParameterFlags, Flags, ParentProcess, InheritHandleList, InheritHandleCount, &PriorityClass, &ExtendedAttributes, AppCompatData, AppCompatDataSize, lpProcessInformation);
         goto Quickie;
     }
@@ -5966,7 +6002,7 @@ Quickie:
     if (TokenHandle)
     {
         /* And if the user asked for one */
-        if ((hUserToken) && (hNewToken))
+        if ((CallerToken) && (hNewToken))
         {
             /* Then return it */
             *hNewToken = TokenHandle;
@@ -5977,6 +6013,9 @@ Quickie:
             NtClose(TokenHandle);
         }
     }
+
+    if (AliasToken) NtClose(AliasToken);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, AliasProgram);
 
     /* Free any temporary app compatibility data, it's no longer needed */
     BasepFreeAppCompatData(AppCompatData, AppCompatSxsData);
