@@ -4,3 +4,4 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME npfs.write_quota_accounting SOURCE t_write_quota_accounting.c COMPONENT npfs)
+host_c_test(NAME npfs.driver_entry SOURCE t_driver_entry.c COMPONENT npfs)
