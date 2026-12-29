@@ -280,7 +280,7 @@ SffdiskReadWrite(
 
     if (!DeviceExtension->MediaPresent)
     {
-        DeviceObject->Flags |= DO_VERIFY_VOLUME;
+        InterlockedOr((PLONG)&DeviceObject->Flags, DO_VERIFY_VOLUME);
         Status = STATUS_NO_MEDIA_IN_DEVICE;
         goto Complete;
     }

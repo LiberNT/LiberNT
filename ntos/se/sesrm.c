@@ -98,6 +98,7 @@ SepCreateLogonSession(
 
     /* TODO: the tokens of a session are not threaded onto this list, because
      * the published token has nowhere to hold a link */
+    /* TODO: AccountName, AuthorityName, the shared claims and SID values, RevocationBlock, ServerSilo and SiblingAuthId are not filled */
     InitializeListHead(&Session->TokenList);
 
     KeAcquireGuardedMutex(&SepLogonSessionLock);
@@ -183,6 +184,7 @@ SepFreeLogonSession(
     if (Session->Flags & SEP_LOGON_SESSION_LIMITED)
         SepRmDereferenceLogonSession(&Session->BuddyLogonId);
 
+    SepDeleteCachedHandlesTable(&Session->CachedHandlesTable);
     ExFreePoolWithTag(Session, TAG_SE);
 }
 
@@ -873,7 +875,7 @@ SeMarkLogonSessionForTerminationNotification(
     if (Session == NULL)
         Status = STATUS_NOT_FOUND;
     else
-        Session->Flags |= SEP_LOGON_SESSION_NOTIFY_TERMINATION;
+        InterlockedOr((PLONG)&Session->Flags, SEP_LOGON_SESSION_NOTIFY_TERMINATION);
 
     KeReleaseGuardedMutex(&SepLogonSessionLock);
 

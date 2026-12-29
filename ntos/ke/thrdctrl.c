@@ -1524,7 +1524,7 @@ KiSetSystemAffinityThread(
         }
     }
 
-    Thread->SystemAffinityActive = TRUE;
+    KiSetThreadMiscFlag(Thread, KTHREAD_SYSTEM_AFFINITY_ACTIVE_BIT);
     KiSetAffinityThread(Thread, NewAffinity);
 
     KiReleaseThreadLock(Thread);
@@ -1579,7 +1579,7 @@ KiRevertToUserGroupAffinityThread(
     }
     else
     {
-        Thread->SystemAffinityActive = FALSE;
+        KiClearThreadMiscFlag(Thread, KTHREAD_SYSTEM_AFFINITY_ACTIVE_BIT);
         KiThreadCpuSetAffinity(Thread, KiThreadUserAffinity(Thread), NewAffinity);
         KiSetAffinityThread(Thread, NewAffinity);
     }

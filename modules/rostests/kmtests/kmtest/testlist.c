@@ -145,6 +145,7 @@ KMT_TESTFUNC Test_RtlStack;
 KMT_TESTFUNC Test_RtlStrSafe;
 KMT_TESTFUNC Test_RtlTokenMembership;
 KMT_TESTFUNC Test_SeLinkedPair;
+KMT_TESTFUNC Test_SeTokenLayout;
 KMT_TESTFUNC Test_RtlUnicodeString;
 KMT_TESTFUNC Test_TcpIpIoctl;
 KMT_TESTFUNC Test_TcpIpTdi;
@@ -299,6 +300,7 @@ const KMT_TEST TestList[] =
     { "RtlStrSafe",                   Test_RtlStrSafe },
     { "RtlTokenMembership",           Test_RtlTokenMembership },
     { "SeLinkedPair",                 Test_SeLinkedPair },
+    { "SeTokenLayout",                Test_SeTokenLayout },
     { "RtlUnicodeString",             Test_RtlUnicodeString },
     { "TcpIpTdi",                     Test_TcpIpTdi },
     { "TcpIpEcmp",                    Test_TcpIpEcmp },

@@ -407,6 +407,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/se/sesddl.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seaudit.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seinit.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/selowbox.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seobject.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesid.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seqos.c

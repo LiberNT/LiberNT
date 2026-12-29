@@ -406,8 +406,8 @@ AlpcpRegisterCompletionList(
     else
     {
         Port->CompletionList = CompletionList;
-        Port->Flags |= ALPC_PORT_FLAG_HAS_COMPLETION_LIST;
-        Port->Flags &= ~ALPC_PORT_FLAG_COMPLETION_RUNDOWN;
+        InterlockedOr((PLONG)&Port->Flags, ALPC_PORT_FLAG_HAS_COMPLETION_LIST);
+        InterlockedAnd((PLONG)&Port->Flags, ~ALPC_PORT_FLAG_COMPLETION_RUNDOWN);
         CompletionList = NULL;
     }
     AlpcpReleasePortLock(Port);
@@ -450,7 +450,7 @@ AlpcpRundownCompletionList(
         AlpcpReleasePortLock(Port);
         return STATUS_INVALID_PARAMETER;
     }
-    Port->Flags |= ALPC_PORT_FLAG_COMPLETION_RUNDOWN;
+    InterlockedOr((PLONG)&Port->Flags, ALPC_PORT_FLAG_COMPLETION_RUNDOWN);
     State = (ULONGLONG)CompletionList->Header->State & 0xFFFF000000000000ULL;
     State |= (ALPC_COMPLETION_LIST_EMPTY << ALPC_COMPLETION_LIST_TAIL_SHIFT) |
              ALPC_COMPLETION_LIST_EMPTY;
@@ -484,8 +484,7 @@ AlpcpUnregisterCompletionList(
         return STATUS_RESOURCE_IN_USE;
     }
     Port->CompletionList = NULL;
-    Port->Flags &= ~(ALPC_PORT_FLAG_HAS_COMPLETION_LIST |
-                     ALPC_PORT_FLAG_COMPLETION_RUNDOWN);
+    InterlockedAnd((PLONG)&Port->Flags, ~(ALPC_PORT_FLAG_HAS_COMPLETION_LIST | ALPC_PORT_FLAG_COMPLETION_RUNDOWN));
     AlpcpReleasePortLock(Port);
 
     AlpcpFreeCompletionList(CompletionList);

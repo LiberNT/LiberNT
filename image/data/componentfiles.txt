@@ -316,6 +316,7 @@ windows/system32/d3d8thk.dll
 windows/system32/d3d9.dll
 windows/system32/d3dcompiler_47.dll
 windows/system32/d3dim700.dll
+windows/system32/dataclen.dll
 windows/system32/dbgcore.dll
 windows/system32/dbgeng.dll
 windows/system32/dbghelp.dll
@@ -899,6 +900,7 @@ windows/system32/stobject.dll
 windows/system32/storprop.dll
 windows/system32/streamci.dll
 windows/system32/subst.exe
+windows/system32/sudoku.exe
 windows/system32/svchost.exe
 windows/system32/sxs.dll
 windows/system32/sysdm.cpl
@@ -1146,6 +1148,7 @@ windows/syswow64/d3d9.dll
 windows/syswow64/d3dcompiler_47.dll
 windows/syswow64/d3dim700.dll
 windows/syswow64/d3dxof.dll
+windows/syswow64/dataclen.dll
 windows/syswow64/dbgcore.dll
 windows/syswow64/dbghelp.dll
 windows/syswow64/dciman32.dll

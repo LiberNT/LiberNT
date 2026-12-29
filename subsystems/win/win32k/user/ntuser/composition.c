@@ -8706,6 +8706,39 @@ IntCompositionFrameIsOverlapped(_In_ PWND TopWnd, _In_ PWND SourceWnd)
     return FALSE;
 }
 
+/* Returns the part of the composition targets of a window that the windows above them leave visible, NULL for all of it. */
+static PREGION
+IntCompositionTargetVisRgn(_In_ PWND TopWnd)
+{
+    PREGION Region = NULL, Part;
+    BOOLEAN Overlapped = FALSE;
+    UINT BindingId = 0;
+    PWND Wnd;
+
+    ASSERT(UserIsEnteredExclusive());
+    /* FIXME: with several targets, a parent target also shows through the transparent parts of a child target */
+    while ((Wnd = IntDCompositionNextTargetWindow(TopWnd, &BindingId)) != NULL)
+    {
+        Part = IntCompositionVisRgnBounded(Wnd, TopWnd, TRUE, (Wnd->style & WS_CLIPCHILDREN) != 0, FALSE);
+        if (Part == NULL)
+            continue;
+        Overlapped |= IntCompositionFrameIsOverlapped(TopWnd, Wnd);
+        if (Region == NULL)
+        {
+            Region = Part;
+            continue;
+        }
+        IntGdiCombineRgn(Region, Region, Part, RGN_OR);
+        REGION_Delete(Part);
+    }
+    if (Region != NULL && !Overlapped)
+    {
+        REGION_Delete(Region);
+        Region = NULL;
+    }
+    return Region;
+}
+
 /* Reports the part of a frame that the windows above it leave visible. Returns whether it changed. */
 static BOOLEAN
 IntCompositionPublishShown(
@@ -8729,8 +8762,8 @@ IntCompositionPublishShown(
     Window->DxShownCount = 0;
     if (Window->DxGlobalShare != 0 && !(Redirect->DxFlags & DWM_DX_PUBLISH_LAYER))
         SourceWnd = ValidateHwndNoErr((HWND)(ULONG_PTR)Redirect->DxWindow);
-    else if (DCompFlags != 0)
-        SourceWnd = TopWnd;
+    else if (DCompFlags != 0 && !(TopWnd->style & WS_MINIMIZE) && !Redirect->FrontHeld)
+        Region = IntCompositionTargetVisRgn(TopWnd);
     if (SourceWnd != NULL && !(TopWnd->style & WS_MINIMIZE) && !Redirect->FrontHeld &&
         IntCompositionTopLevel(SourceWnd) == TopWnd && IntCompositionFrameIsOverlapped(TopWnd, SourceWnd))
     {
@@ -8740,7 +8773,7 @@ IntCompositionPublishShown(
     {
         REGION_bOffsetRgn(Region, -TopWnd->rcWindow.left, -TopWnd->rcWindow.top);
         Count = Region->rdh.nCount;
-        Client = *(PRECTL)&SourceWnd->rcClient;
+        Client = *(PRECTL)&(SourceWnd != NULL ? SourceWnd : TopWnd)->rcClient;
         RECTL_vOffsetRect(&Client, -TopWnd->rcWindow.left, -TopWnd->rcWindow.top);
         if (Count == 1 && RtlEqualMemory(Region->Buffer, &Client, sizeof(Client)))
         {

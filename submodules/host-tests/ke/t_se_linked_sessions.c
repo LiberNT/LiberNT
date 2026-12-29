@@ -26,6 +26,8 @@ VOID NTAPI ExFreePoolWithTag(PVOID P, ULONG Tag)
     free(P);
 }
 
+VOID SepDeleteCachedHandlesTable(PSEP_CACHED_HANDLES_TABLE Table) { HOST_CHECK(!Held); }
+
 VOID NTAPI KeAcquireGuardedMutex(PKGUARDED_MUTEX Mutex)
 {
     if (Mutex != &SepLogonSessionLock) return;

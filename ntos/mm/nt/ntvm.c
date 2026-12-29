@@ -60,6 +60,56 @@ MmQuerySystemCommitCharge(
     return Committed;
 }
 
+NTSTATUS
+NTAPI
+MmSetMemoryListInformation(
+    _In_ ULONG Command,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    enum
+    {
+        MemoryEmptyWorkingSets = 2,
+        MemoryFlushModifiedList = 3,
+        MemoryPurgeStandbyList = 4,
+        MemoryPurgeLowPriorityStandbyList = 5
+    };
+
+    PAGED_CODE();
+    ASSERT(PreviousMode == UserMode || PreviousMode == KernelMode);
+
+    if (Command > MemoryPurgeLowPriorityStandbyList)
+        return STATUS_INVALID_PARAMETER;
+
+    if (Command != MemoryFlushModifiedList && !SeSinglePrivilegeCheck(SeProfileSingleProcessPrivilege, PreviousMode))
+        return STATUS_PRIVILEGE_NOT_HELD;
+
+    switch (Command)
+    {
+        case MemoryEmptyWorkingSets:
+            MiEmptyWorkingSets(&MiProcessManager);
+            break;
+
+        case MemoryFlushModifiedList:
+        {
+            ULONG64 Pages = MiPfnListCount(&MiSystem.Pfn, MiPageModified);
+
+            MiWriteModifiedPages(&MiSystem, (ULONG)min(Pages, MAXULONG));
+            break;
+        }
+
+        case MemoryPurgeStandbyList:
+        case MemoryPurgeLowPriorityStandbyList:
+            MiPfnPurgeStandby(&MiSystem.Pfn);
+            break;
+
+        default:
+            /* TODO: Support the two memory list capture commands. */
+            return STATUS_NOT_IMPLEMENTED;
+    }
+
+    return STATUS_SUCCESS;
+}
+
 VOID
 NTAPI
 MmQueryPageListCounts(

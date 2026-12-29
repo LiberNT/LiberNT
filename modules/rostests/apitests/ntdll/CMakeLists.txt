@@ -82,6 +82,7 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    KernelDebuggerSwitch.c
     ExFatRename.c
     ExFatOverwrite.c
     FileStatInformation.c
@@ -235,6 +236,13 @@ list(APPEND SOURCE
     NtSetInformationToken.c
     NtSetInformationTokenTcb.c
     LinkedToken.c
+    BnoIsolation.c
+    LowBoxCapabilities.c
+    LowBoxHandles.c
+    TokenDynamicSpace.c
+    TokenLongSids.c
+    TokenPrivileges.c
+    TokenSidHash.c
     NtSetValueKey.c
     NtSetTimerEx.c
     NtSetVolumeInformationFile.c
@@ -289,6 +297,7 @@ list(APPEND SOURCE
     RtlDosPathNameToNtPathName_U_PebLock.c
     RtlDosSearchPath_U.c
     RtlDosSearchPath_Ustr.c
+    RtlExecutableHeap.c
     RtlExitUserProcess.c
     RtlFirstFreeAce.c
     RtlGenerate8dot3Name.c
@@ -364,6 +373,7 @@ list(APPEND SOURCE
     WorkingSetWatchRecords.c
     StackOverflow.c
     StackProbe.c
+    UserStackGuard.c
     SystemInfo.c
     SystemProcessAccess.c
     SystemProcessCounters.c
