@@ -14,14 +14,13 @@
  */
 #define WM_FOLDER       (WM_APP + 1)
 #define WM_DESKTOP      (WM_APP + 2)
-#define LIMIT           30000
 #define MARKERS         100
 
 /* the same share by another name of its server, which to the server is another client */
 #define UNC_OTHER_ENV L"APITEST_UNC_OTHER"
 
-static WCHAR Watched[MAX_PATH], Changed[MAX_PATH], Heard[2048], Awaited[MAX_PATH];
-static BOOL Arrived;
+static WCHAR Watched[MAX_PATH], Changed[MAX_PATH], Heard[2048], Awaited[MAX_PATH], Next[MAX_PATH];
+static BOOL Arrived, Missed;
 static UINT DesktopRenames;
 
 static PCWSTR
@@ -64,6 +63,8 @@ WindowProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
         DesktopRenames++;
     else if (Event == SHCNE_CREATE && !_wcsnicmp(NameOf(Pidls[0], Path), L"marker", 6))
         Arrived |= !Awaited[0] || !_wcsicmp(PathFindFileNameW(Path), Awaited);
+    else if (Event == SHCNE_CREATE && !_wcsnicmp(NameOf(Pidls[0], Path), L"next", 4))
+        Missed |= !_wcsicmp(PathFindFileNameW(Path), Next);
     else if (Event == SHCNE_CREATE)
         Add(L"create", Pidls[0], NULL);
     else if (Event == SHCNE_MKDIR)
@@ -76,6 +77,8 @@ WindowProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
         Add(L"rename", Pidls[0], Pidls[1]);
     else if (Event == SHCNE_RENAMEFOLDER)
         Add(L"rename folder", Pidls[0], Pidls[1]);
+    else if (Event == SHCNE_UPDATEDIR && !_wcsicmp(NameOf(Pidls[0], Path), PathFindFileNameW(Watched)))
+        Missed = TRUE;
     SHChangeNotification_Unlock(Lock);
     return 0;
 }
@@ -97,22 +100,33 @@ MakeFile(_In_ PCWSTR Name)
     CloseHandle(File);
 }
 
+/* Without a limit a lost announcement ends the wait too: the one for the next file comes first, or the shell says that
+ * the whole folder changed. */
 static BOOL
 HearMarker(_In_ UINT Number, _In_ DWORD Limit)
 {
-    DWORD Start = GetTickCount(), Passed;
-    WCHAR Name[32];
+    WCHAR Name[32], Path[MAX_PATH];
     MSG Message;
 
     StringCchPrintfW(Name, _countof(Name), L"marker%u.txt", Number);
     StringCchCopyW(Awaited, _countof(Awaited), Number < MARKERS ? L"" : Name);
-    Arrived = FALSE;
+    Arrived = Missed = FALSE;
+    DeleteFileW(In(Name, Path));
     MakeFile(Name);
-    while (!Arrived && (Passed = GetTickCount() - Start) < Limit)
+    StringCchPrintfW(Next, _countof(Next), L"next%u.txt", Number);
+    if (Limit == INFINITE)
     {
-        MsgWaitForMultipleObjects(0, NULL, FALSE, Limit - Passed, QS_ALLINPUT);
+        DeleteFileW(In(Next, Path));
+        MakeFile(Next);
+    }
+    while (!Arrived && !Missed)
+    {
+        DWORD Wait = MsgWaitForMultipleObjects(0, NULL, FALSE, Limit, QS_ALLINPUT);
+
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
+        if (Wait == WAIT_TIMEOUT)
+            break;
     }
     return Arrived;
 }
@@ -129,9 +143,11 @@ Clean(VOID)
         DeleteFileW(In(Names[i], Path));
         RemoveDirectoryW(Path);
     }
-    for (i = 0; i < MARKERS + 4; i++)
+    for (i = 0; i <= MARKERS + 4; i++)
     {
         StringCchPrintfW(Name, _countof(Name), L"marker%lu.txt", i);
+        DeleteFileW(In(Name, Path));
+        StringCchPrintfW(Name, _countof(Name), L"next%lu.txt", i);
         DeleteFileW(In(Name, Path));
     }
     RemoveDirectoryW(Changed);
@@ -150,7 +166,7 @@ Rename(_In_ PCWSTR Old, _In_ PCWSTR New, _In_ UINT Marker, _In_ PCWSTR Expected,
 
     Heard[0] = UNICODE_NULL;
     ok(MoveFileW(In(Old, Path1), In(New, Path2)), "%ls: error %lu\n", Old, GetLastError());
-    ok(HearMarker(Marker, LIMIT), "%ls: no announcement of the marker\n", Old);
+    ok(HearMarker(Marker, INFINITE), "%ls: the shell missed changes\n", Old);
     ok(!wcscmp(Heard, Expected) || !wcscmp(Heard, Expected2), "%ls: \"%ls\", not \"%ls\"\n", Old, Heard, Expected);
 }
 
@@ -202,36 +218,35 @@ START_TEST(UncChangeNotify)
     Desktop.pidl = DesktopPidl;
     FolderId = SHChangeNotifyRegister(Window, SHCNRF_InterruptLevel | SHCNRF_NewDelivery,
                                       SHCNE_CREATE | SHCNE_MKDIR | SHCNE_DELETE | SHCNE_RMDIR | SHCNE_RENAMEITEM |
-                                      SHCNE_RENAMEFOLDER, WM_FOLDER, 1, &Entry);
+                                      SHCNE_RENAMEFOLDER | SHCNE_UPDATEDIR, WM_FOLDER, 1, &Entry);
     ok(FolderId != 0, "not registered\n");
     DesktopId = SHChangeNotifyRegister(Window, SHCNRF_InterruptLevel | SHCNRF_NewDelivery,
                                        SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER, WM_DESKTOP, 1, &Desktop);
     ok(DesktopId != 0, "not registered\n");
 
     /* the watch starts at some moment after the registration, any of these markers shows that it did */
-    for (Marker = 0; Marker < MARKERS && !HearMarker(Marker, 300); Marker++)
+    for (Marker = 0; !HearMarker(Marker % MARKERS, 300) && !Missed; Marker++)
         ;
-    ok(Marker < MARKERS, "The shell announces nothing for %ls\n", Watched);
-    if (Marker < MARKERS)
+    /* the announcements of the other markers end with this one */
+    while (!HearMarker(MARKERS + 4, INFINITE))
+        ;
+    Rename(L"old.txt", L"new.txt", MARKERS, L"rename old.txt > new.txt;", L"");
+    /* Windows 11 announces a folder both ways */
+    Rename(L"old folder", L"new folder", MARKERS + 1, L"rename folder old folder > new folder;",
+           L"rename folder old folder > new folder;rename old folder > new folder;");
+    if (Other[0])
     {
-        Rename(L"old.txt", L"new.txt", MARKERS, L"rename old.txt > new.txt;", L"");
-        /* Windows 11 announces a folder both ways */
-        Rename(L"old folder", L"new folder", MARKERS + 1, L"rename folder old folder > new folder;",
-               L"rename folder old folder > new folder;rename old folder > new folder;");
-        if (Other[0])
-        {
-            StringCchPrintfW(Changed, _countof(Changed), L"%s\\%snotify", Other, UNC_SCRATCH_PREFIX);
-            Rename(L"new.txt", L"old.txt", MARKERS + 2, L"rename new.txt > old.txt;", L"");
-            Rename(L"new folder", L"old folder", MARKERS + 3, L"rename folder new folder > old folder;",
-                   L"rename folder new folder > old folder;rename new folder > old folder;");
-            StringCchCopyW(Changed, _countof(Changed), Watched);
-        }
-        else
-        {
-            skip("APITEST_UNC_OTHER does not name the share a second time\n");
-        }
-        ok(DesktopRenames == 0, "%u renames on the desktop\n", DesktopRenames);
+        StringCchPrintfW(Changed, _countof(Changed), L"%s\\%snotify", Other, UNC_SCRATCH_PREFIX);
+        Rename(L"new.txt", L"old.txt", MARKERS + 2, L"rename new.txt > old.txt;", L"");
+        Rename(L"new folder", L"old folder", MARKERS + 3, L"rename folder new folder > old folder;",
+               L"rename folder new folder > old folder;rename new folder > old folder;");
+        StringCchCopyW(Changed, _countof(Changed), Watched);
     }
+    else
+    {
+        skip("APITEST_UNC_OTHER does not name the share a second time\n");
+    }
+    ok(DesktopRenames == 0, "%u renames on the desktop\n", DesktopRenames);
 
     SHChangeNotifyDeregister(DesktopId);
     SHChangeNotifyDeregister(FolderId);
