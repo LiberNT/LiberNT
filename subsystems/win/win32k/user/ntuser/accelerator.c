@@ -198,7 +198,7 @@ NtUserCopyAcceleratorTable(
 
     _SEH2_TRY
     {
-        ProbeForWrite(Entries, EntriesCount*sizeof(Entries[0]), 4);
+        ProbeForWrite(Entries, EntriesCount*sizeof(Entries[0]), TYPE_ALIGNMENT(ACCEL));
 
         for (Ret = 0; Ret < EntriesCount; Ret++)
         {
@@ -275,7 +275,7 @@ NtUserCreateAcceleratorTable(
 
     _SEH2_TRY
     {
-        ProbeForRead(Entries, EntriesCount * sizeof(ACCEL), 4);
+        ProbeForRead(Entries, EntriesCount * sizeof(ACCEL), TYPE_ALIGNMENT(ACCEL));
 
         for (Index = 0; Index < EntriesCount; Index++)
         {
@@ -307,6 +307,7 @@ NtUserCreateAcceleratorTable(
         ExFreePoolWithTag(Accel->Table, USERTAG_ACCEL);
         UserDereferenceObject(Accel);
         UserDeleteObject(hAccel, TYPE_ACCELTABLE);
+        SetLastNtError(Status);
         goto Exit; // Return NULL
     }
 

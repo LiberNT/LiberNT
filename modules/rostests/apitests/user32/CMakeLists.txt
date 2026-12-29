@@ -11,6 +11,7 @@ list(APPEND SOURCE
     PointerData.c
     ThreadCompletions.c
     TouchProximity.c
+    AcceleratorAlignment.c
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
