@@ -222,7 +222,7 @@ PcAddAdapterDevice(
         return STATUS_DEVICE_REMOVED;
     }
     KsSetDevicePnpAndBaseObject(Device->Header, Device->LowerDevice, DeviceObject);
-    DeviceObject->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
+    DeviceObject->Flags |= DO_DIRECT_IO | (Device->LowerDevice->Flags & DO_POWER_PAGABLE);
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
 }
@@ -1082,6 +1082,9 @@ PcpDispatchPowerIrp(
     Status = IoAcquireRemoveLock(&Device->RemoveLock, Irp);
     if (!NT_SUCCESS(Status))
     {
+        PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+        if (Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == SystemPowerState)
+            Status = STATUS_SUCCESS;
         PoStartNextPowerIrp(Irp);
         return PcpCompleteIrp(Irp, Status);
     }
