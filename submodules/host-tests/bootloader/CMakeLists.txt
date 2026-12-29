@@ -17,6 +17,26 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.nls_pages COMMAND bootloader_nls pages)
     add_test(NAME bootloader.nls_sizes COMMAND bootloader_nls sizes)
 
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/la64_efi_call.h
+            SOURCE ${BOOTLOADER_TEST_ROOT}/ntos/hal/loongarch64/halinit.c
+            FUNCTIONS HalpArchCallEfiRuntime)
+        add_executable(bootloader_loongarch64_uefi t_loongarch64_uefi.c
+            ${CMAKE_CURRENT_BINARY_DIR}/la64_efi_call.h)
+        target_compile_features(bootloader_loongarch64_uefi PRIVATE c_std_17)
+        target_compile_definitions(bootloader_loongarch64_uefi PRIVATE _WIN64 _WIN32 _M_LOONGARCH64=1)
+        target_compile_options(bootloader_loongarch64_uefi PRIVATE
+            -O1 -g -fshort-wchar -fms-extensions -fsanitize=address,undefined
+            -fno-sanitize-recover=all -fno-omit-frame-pointer)
+        target_link_options(bootloader_loongarch64_uefi PRIVATE -fsanitize=address,undefined)
+        target_include_directories(bootloader_loongarch64_uefi PRIVATE
+            ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/uefienv
+            ${BOOTLOADER_TEST_ROOT}/bootloader/arch/loongarch64 ${BOOTLOADER_TEST_ROOT}/hal/arch/common/include)
+        target_include_directories(bootloader_loongarch64_uefi SYSTEM PRIVATE
+            ${BOOTLOADER_TEST_ROOT}/sdk/include/psdk ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/edk2)
+        add_test(NAME bootloader.loongarch64_uefi COMMAND bootloader_loongarch64_uefi)
+    endif()
+
     add_executable(bootloader_ntfs_hostile t_ntfs_hostile.c ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfs.c)
     target_compile_features(bootloader_ntfs_hostile PRIVATE c_std_11)
     target_compile_definitions(bootloader_ntfs_hostile PRIVATE _DEFAULT_SOURCE)

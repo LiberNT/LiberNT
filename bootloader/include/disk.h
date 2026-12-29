@@ -56,6 +56,12 @@ GptFindPartition(
     _In_reads_bytes_(16) const UCHAR* PartitionId,
     _Out_ PDK_DEVICE Partition);
 
+BOOLEAN
+GptFindPartitionByType(
+    _In_ PDK_DEVICE Disk,
+    _In_reads_bytes_(16) const UCHAR* PartitionType,
+    _Out_ PDK_DEVICE Partition);
+
 PVOID
 FsReadFile(
     _In_ PDK_DEVICE Device,

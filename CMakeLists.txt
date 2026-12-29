@@ -30,7 +30,7 @@ set(CMAKE_CXX_STANDARD 11)
 
 # check that the ARCH (target architecture) variable is defined
 if(NOT ARCH)
-    message(FATAL_ERROR "Target architecture (ARCH) is not defined. Please, choose one of: i386, amd64, arm, arm64, riscv64, ppc")
+    message(FATAL_ERROR "Target architecture (ARCH) is not defined. Please, choose one of: i386, amd64, arm, arm64, riscv64, loongarch64, ppc")
 endif()
 # Now the ARCH variable will be in lowercase.
 # It is needed because STREQUAL comparison
@@ -40,7 +40,7 @@ endif()
 string(TOLOWER ${ARCH} ARCH)
 
 # set possible values for cmake GUI
-set_property(CACHE ARCH PROPERTY STRINGS "i386" "amd64" "arm" "arm64" "riscv64" "ppc")
+set_property(CACHE ARCH PROPERTY STRINGS "i386" "amd64" "arm" "arm64" "riscv64" "loongarch64" "ppc")
 
 # Alternative WinNT-compatible architecture string
 if(ARCH STREQUAL "i386")
@@ -304,6 +304,8 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
             add_compile_definitions(_M_ARM=7 _M_ARMT=7 _M_THUMB=7)
         endif()
         add_definitions(-D_ARM_ -D__arm__ -DWIN32)
+    elseif(ARCH STREQUAL "loongarch64")
+        set(ARCH_64BIT TRUE)
     elseif(ARCH STREQUAL "riscv64")
         # Clang defines _M_RISCV64 with the Microsoft-compatible value (100).
         add_compile_definitions(_RISCV64_ _WIN64)
@@ -332,6 +334,21 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
         add_definitions(-DUSE_COMPILER_EXCEPTIONS -D_USE_32BIT_TIME_T)
     else()
         add_compile_definitions(USE_COMPILER_EXCEPTIONS)
+    endif()
+
+    option(LA64_REGULAR_BUILD "Configure the regular module tree for LoongArch64" OFF)
+    if(ARCH STREQUAL "loongarch64" AND NOT LA64_REGULAR_BUILD)
+        message(STATUS "LoongArch64 bring-up builds the UEFI, kernel and native user-mode test image")
+        include(sdk/cmake/CMakeMacros.cmake)
+        include(sdk/cmake/widl-support.cmake)
+        list(APPEND IDL_FLAGS "-I${REACTOS_SOURCE_DIR}/sdk/include" "-I${REACTOS_SOURCE_DIR}/sdk/include/ddk"
+            "-I${REACTOS_SOURCE_DIR}/sdk/include/libernt" "-I${REACTOS_SOURCE_DIR}/sdk/include/dxsdk")
+        add_subdirectory(sdk/include/libernt/mc EXCLUDE_FROM_ALL)
+        add_subdirectory(sdk/include/xdk)
+        add_subdirectory(sdk/include/psdk EXCLUDE_FROM_ALL)
+        add_dependencies(xdk bugcodes)
+        add_subdirectory(bootloader/arch/loongarch64 bootloader)
+        return()
     endif()
 
     # Activate support for assembly source files

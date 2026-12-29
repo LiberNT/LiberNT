@@ -108,6 +108,7 @@ LiberNT brings modern hardware and platforms to the NT architecture.
 | **i386** | ✓ | ✓ | 32-bit x86 |
 
 Release builds also include PowerPC images.
+The [LoongArch64 bring-up](bootloader/arch/loongarch64/README.md) boots a UEFI test disk through kernel initialization and a native user-mode test on one QEMU CPU. It requires a separate LoongArch64 Windows COFF toolchain.
 
 ---
 
@@ -195,7 +196,7 @@ With no options, this sets up an AMD64 Debug build with Clang in the folder `out
 
 | Option | What it does |
 | --- | --- |
-| `-a`, `--arch <arch>` | Chooses the target architecture: `amd64` (default), `i386`, `arm64` or `riscv64`. |
+| `-a`, `--arch <arch>` | Chooses `amd64` (default), `i386`, `arm64`, `riscv64`, `ppc` or [`loongarch64` (UEFI only)](bootloader/arch/loongarch64/README.md). |
 | `--clang` | Builds with Clang/LLVM from RosBE. This is the default. |
 | `--gcc` | Builds with GCC from RosBE instead of Clang. The macOS RosBE does not include GCC. |
 | `-r`, `--release` | Makes an optimized Release build. Without it you get a Debug build, which is easier to debug. |

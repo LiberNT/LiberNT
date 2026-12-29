@@ -6,6 +6,7 @@
  */
 
 #include <bl.h>
+#include <peexport.h>
 
 #define PE_COOKIE_DEFAULT_64 0x00002B992DDFA232ULL
 #define PE_COOKIE_DEFAULT_32 0xBB40E64EUL
@@ -22,29 +23,6 @@ static const PCSTR PeSearchDirectories[] =
 };
 
 static CHAR PeSystemRoot[PE_PATH_CHARS];
-
-static
-BOOLEAN
-PeImageRange(
-    _In_ ULONG ImageSize,
-    _In_ ULONG_PTR Rva,
-    _In_ ULONGLONG Size)
-{
-    return Rva <= ImageSize && Size <= ImageSize - Rva;
-}
-
-static
-PCSTR
-PeImageString(
-    _In_ PUCHAR Base,
-    _In_ ULONG ImageSize,
-    _In_ ULONG_PTR Rva)
-{
-    if (Rva >= ImageSize || !memchr(Base + Rva, ANSI_NULL, ImageSize - Rva))
-        return NULL;
-
-    return (PCSTR)(Base + Rva);
-}
 
 static
 BOOLEAN
@@ -466,60 +444,18 @@ PeFindExport(
 {
     PUCHAR Base = VaToPa(Module->DllBase);
     PIMAGE_EXPORT_DIRECTORY Exports;
-    PULONG Names, Functions;
-    PUSHORT Ordinals;
     PKLDR_DATA_TABLE_ENTRY Target;
-    PCSTR Forwarder, Dot, ExportName, Digit;
-    ULONG Size, Index, Rva;
-    LONG Low, High, Middle, Compare;
+    PCSTR Forwarder, Dot, Digit;
+    ULONG Size = 0, Rva;
 
     Exports = RtlImageDirectoryEntryToData(Base, TRUE, IMAGE_DIRECTORY_ENTRY_EXPORT, &Size);
-    if (!Exports || Size < sizeof(*Exports) ||
-        !PeImageRange(Module->SizeOfImage, Exports->AddressOfNames, (ULONGLONG)Exports->NumberOfNames * sizeof(*Names)) ||
-        !PeImageRange(Module->SizeOfImage, Exports->AddressOfNameOrdinals, (ULONGLONG)Exports->NumberOfNames * sizeof(*Ordinals)) ||
-        !PeImageRange(Module->SizeOfImage, Exports->AddressOfFunctions, (ULONGLONG)Exports->NumberOfFunctions * sizeof(*Functions)))
-        return NULL;
-
-    Names = (PULONG)(Base + Exports->AddressOfNames);
-    Ordinals = (PUSHORT)(Base + Exports->AddressOfNameOrdinals);
-    Functions = (PULONG)(Base + Exports->AddressOfFunctions);
-
-    if (Name)
-    {
-        Index = MAXULONG;
-        Low = 0;
-        High = (LONG)Exports->NumberOfNames - 1;
-        while (Low <= High)
-        {
-            Middle = Low + (High - Low) / 2;
-            ExportName = PeImageString(Base, Module->SizeOfImage, Names[Middle]);
-            if (!ExportName)
-                return NULL;
-            Compare = strcmp(Name, ExportName);
-            if (Compare == 0)
-            {
-                Index = Ordinals[Middle];
-                break;
-            }
-
-            if (Compare < 0)
-                High = Middle - 1;
-            else
-                Low = Middle + 1;
-        }
-    }
-    else
-    {
-        if (Ordinal < Exports->Base)
-            return NULL;
-        Index = Ordinal - Exports->Base;
-    }
-
-    if (Index >= Exports->NumberOfFunctions || Functions[Index] == 0)
-        return NULL;
-
-    Rva = Functions[Index];
-    if (Rva >= Module->SizeOfImage)
+    Rva = PeExportRva(Base,
+                      Module->SizeOfImage,
+                      Exports,
+                      Size,
+                      Name,
+                      Ordinal);
+    if (!Rva)
         return NULL;
 
     if (Rva < (ULONG)((PUCHAR)Exports - Base) || Rva >= (ULONG)((PUCHAR)Exports - Base) + Size)
