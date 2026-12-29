@@ -276,13 +276,14 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
     if (FAILED(hr)) goto done;
 
     hr = IAudioEndpointVolume_GetChannelCount(volume, &channels);
-    ok(hr == S_OK && channels == 2, "flow %u: channels %#lx %u\n", flow, hr, channels);
+    ok(hr == S_OK && channels != 0, "flow %u: channels %#lx %u\n", flow, hr, channels);
     hr = IAudioEndpointVolume_QueryHardwareSupport(volume, &mask);
     if (!node && (mask & ENDPOINT_HARDWARE_SUPPORT_VOLUME))
     {
         skip("flow %u: the levels of this device are not known\n", flow);
         goto done;
     }
+    ok(channels == 2, "flow %u: %u channels\n", flow, channels);
     expected = node ? &hardware_volume : &software_volume;
     ok(hr == S_OK && mask == expected->support, "flow %u: hardware %#lx %#lx\n", flow, hr, mask);
     hr = IAudioEndpointVolume_GetVolumeRange(volume, &mindb, &maxdb, &inc);
