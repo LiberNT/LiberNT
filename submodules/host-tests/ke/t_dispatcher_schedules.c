@@ -6,6 +6,7 @@
  */
 
 #include <ucontext.h>
+#include <ntoskrnl.h>
 
 static VOID LowerIrql(KIRQL NewIrql);
 #undef KeLowerIrql
