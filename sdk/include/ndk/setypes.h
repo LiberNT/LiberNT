@@ -292,12 +292,15 @@ typedef struct _TOKEN
     BOOLEAN TokenInUse;                               /* 0x8C */
     PSEP_LOGON_SESSION_REFERENCES LogonSession;       /* 0x98 */
     LUID OriginatingLogonSession;                     /* 0x9C */
+    SID_AND_ATTRIBUTES_HASH SidHash;
+    SID_AND_ATTRIBUTES_HASH RestrictedSidHash;
     ULONG IntegrityLevelIndex;
     ULONG MandatoryPolicy;
     PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION pSecurityAttributes;
     PSID Package;
     PSID_AND_ATTRIBUTES Capabilities;
     ULONG CapabilityCount;
+    SID_AND_ATTRIBUTES_HASH CapabilitiesHash;
     PSEP_LOWBOX_NUMBER_ENTRY LowboxNumberEntry;
     PSEP_CACHED_HANDLES_ENTRY LowboxHandlesEntry;
     PSEP_CACHED_HANDLES_ENTRY BnoIsolationHandlesEntry;

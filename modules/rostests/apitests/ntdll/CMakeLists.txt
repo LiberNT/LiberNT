@@ -239,6 +239,7 @@ list(APPEND SOURCE
     LowBoxCapabilities.c
     LowBoxHandles.c
     TokenPrivileges.c
+    TokenSidHash.c
     NtSetValueKey.c
     NtSetTimerEx.c
     NtSetVolumeInformationFile.c

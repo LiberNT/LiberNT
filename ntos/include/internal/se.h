@@ -865,9 +865,8 @@ SepDeleteToken(
     _In_ PVOID ObjectBody);
 
 VOID
-SepDropTokenGroup(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Index);
+SepRenewSidHash(
+    _Inout_ PTOKEN Token);
 
 ULONG
 NTAPI

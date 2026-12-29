@@ -211,20 +211,19 @@ SepNoteTokenPrivilegeFlags(
     Token->TokenFlags |= Flags;
 }
 
-/* Takes one group away the same way, the user at the front never moving */
+/* Access checks look a SID up without the token lock, so no other group may be missing from the hash meanwhile */
 VOID
-SepDropTokenGroup(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Index)
+SepRenewSidHash(
+    _Inout_ PTOKEN Token)
 {
-    if (Index == 0 || Index >= Token->UserAndGroupCount) return;
+    SID_AND_ATTRIBUTES_HASH Renewed;
 
-    Token->UserAndGroups[Index] =
-        Token->UserAndGroups[Token->UserAndGroupCount - 1];
-    Token->UserAndGroupCount--;
+    ASSERT(Token->SidHash.SidCount == Token->UserAndGroupCount);
+    ASSERT(Token->SidHash.SidAttr == Token->UserAndGroups);
 
-    if (Token->DefaultOwnerIndex >= Token->UserAndGroupCount)
-        Token->DefaultOwnerIndex = 0;
+    RtlSidHashInitialize(Token->UserAndGroups, Token->UserAndGroupCount, &Renewed);
+    ASSERT(Renewed.SidCount == Token->UserAndGroupCount);
+    RtlCopyMemory(Token->SidHash.Hash, Renewed.Hash, sizeof(Renewed.Hash));
 }
 
 /*
@@ -363,6 +362,10 @@ SepAssembleToken(
     }
 
     ASSERT(Room == (PUCHAR)&Token->VariablePart + Fixed);
+
+    RtlSidHashInitialize(Token->UserAndGroups, Token->UserAndGroupCount, &Token->SidHash);
+    RtlSidHashInitialize(Token->RestrictedSids, Token->RestrictedSidCount, &Token->RestrictedSidHash);
+    RtlSidHashInitialize(Token->Capabilities, Token->CapabilityCount, &Token->CapabilitiesHash);
 
     Token->Privileges = Contents->Privileges;
 
@@ -2220,6 +2223,7 @@ SepLowerToPackage(
             Label->SubAuthority[Label->SubAuthorityCount - 1] > SECURITY_MANDATORY_LOW_RID)
         {
             Label->SubAuthority[Label->SubAuthorityCount - 1] = SECURITY_MANDATORY_LOW_RID;
+            SepRenewSidHash(Token);
             SepLimitPrivilegesToIntegrity(Token);
         }
     }
