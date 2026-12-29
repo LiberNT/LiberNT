@@ -42,7 +42,7 @@ target_include_directories(config_cmlib PUBLIC
     ${CMLIB} ${MKHIVE} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
     ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/host ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/inflib)
 target_compile_options(config_cmlib PUBLIC
-    -g -O1 -std=gnu99 -fshort-wchar -Wno-multichar -w -fsanitize=address -fno-omit-frame-pointer)
+    -g -O1 -std=gnu99 -fshort-wchar -fno-builtin-wcslen -Wno-multichar -w -fsanitize=address -fno-omit-frame-pointer)
 target_link_options(config_cmlib PUBLIC -fsanitize=address)
 
 set(bigdata "${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmbigdata.c")
