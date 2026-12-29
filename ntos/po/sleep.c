@@ -42,6 +42,7 @@ typedef struct _POP_SLEEP_TRAVERSE
     POWER_ACTION PowerAction;
     SYSTEM_POWER_STATE_CONTEXT StateContext;
     PDEVICE_OBJECT PowerDevice;
+    PDEVICE_OBJECT PowerOffPdo;
     ULONG Level;
     UCHAR MinorFunction;
     NTSTATUS Status;
@@ -809,6 +810,7 @@ PopSleepDeviceTraverse(
     _In_ PDEVICE_NODE DeviceNode,
     _In_ PVOID Context)
 {
+    static const UNICODE_STRING AcpiService = RTL_CONSTANT_STRING(L"acpi");
     PPOP_SLEEP_TRAVERSE Traverse = Context;
     PPOP_SLEEP_IRP_CONTEXT IrpContext;
     PDEVICE_OBJECT TopDeviceObject;
@@ -817,6 +819,22 @@ PopSleepDeviceTraverse(
 
     if (DeviceNode->Level != Traverse->Level || !PopSleepIsActiveNode(DeviceNode))
         return STATUS_SUCCESS;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+
+    /* The ACPI bus enters S5 in its set-power dispatch, before the IRP can complete. */
+    if (Traverse->SystemState == PowerSystemShutdown &&
+        Traverse->PowerAction != PowerActionShutdownReset &&
+        Traverse->MinorFunction == IRP_MN_SET_POWER &&
+        Traverse->PowerOffPdo == NULL &&
+        DeviceNode->PhysicalDeviceObject->DeviceType == FILE_DEVICE_BUS_EXTENDER &&
+        RtlEqualUnicodeString(&DeviceNode->ServiceName, &AcpiService, TRUE))
+    {
+        Traverse->PowerOffPdo = DeviceNode->PhysicalDeviceObject;
+        ObReferenceObject(Traverse->PowerOffPdo);
+        return STATUS_SUCCESS;
+    }
 
     TopDeviceObject = IoGetAttachedDeviceReference(DeviceNode->PhysicalDeviceObject);
     if (TopDeviceObject == Traverse->PowerDevice)
@@ -938,6 +956,7 @@ PopSleepSendDevices(
     Traverse.StateContext.TargetSystemState = SystemState;
     Traverse.StateContext.EffectiveSystemState = SystemState;
     Traverse.PowerDevice = PowerDevice;
+    Traverse.PowerOffPdo = NULL;
     Traverse.MinorFunction = MinorFunction;
     Traverse.Status = STATUS_SUCCESS;
     KeInitializeEvent(&Traverse.Event, NotificationEvent, FALSE);
@@ -969,8 +988,27 @@ PopSleepSendDevices(
         for (Level = DeepestLevel; Level > 0; Level--)
             PopSleepSendToLevel(&Traverse, Level);
 
-        if (NT_SUCCESS(Traverse.Status))
-            Traverse.Status = PopSleepSendToPowerDevice(&Traverse);
+        if (NT_SUCCESS(Traverse.Status) ||
+            (SystemState == PowerSystemShutdown && MinorFunction == IRP_MN_SET_POWER))
+        {
+            Status = PopSleepSendToPowerDevice(&Traverse);
+            if (NT_SUCCESS(Traverse.Status))
+                Traverse.Status = Status;
+        }
+
+        if (Traverse.PowerOffPdo)
+        {
+            ASSERT(SystemState == PowerSystemShutdown);
+            ASSERT(MinorFunction == IRP_MN_SET_POWER);
+            ASSERT(Traverse.Pending == 0);
+            ASSERT(!ExIsResourceAcquiredSharedLite(&IopDeviceTreeResource));
+            DPRINT1("Shutdown: sending the S5 set request to the ACPI bus\n");
+            Traverse.PowerDevice = Traverse.PowerOffPdo;
+            Status = PopSleepSendToPowerDevice(&Traverse);
+            ObDereferenceObject(Traverse.PowerOffPdo);
+            if (NT_SUCCESS(Traverse.Status))
+                Traverse.Status = Status;
+        }
     }
 
     KeAcquireSpinLock(&PopDopeGlobalLock, &OldIrql);
