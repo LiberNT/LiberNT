@@ -203,9 +203,7 @@ C_ASSERT(FIELD_OFFSET(AFD_ENUM_NETWORK_EVENTS_INFO32, EventStatus) == 8);
 C_ASSERT(sizeof(AFD_TDI_HANDLE_DATA32) == 8);
 C_ASSERT(FIELD_OFFSET(SOCK_SHARED_INFO32, hWnd) == 84);
 C_ASSERT(sizeof(SOCK_SHARED_INFO32) == 368);
-#ifndef _WIN64
-C_ASSERT(sizeof(SOCK_SHARED_INFO32) == sizeof(SOCK_SHARED_INFO));
-#endif
+C_ASSERT(sizeof(void *) == 8 || sizeof(SOCK_SHARED_INFO32) == sizeof(SOCK_SHARED_INFO));
 
 typedef struct _AFD_MAPBUF {
     PVOID BufferAddress;

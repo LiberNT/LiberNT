@@ -33,6 +33,11 @@ CheckConnectEx(SOCKET Socket, const SOCKADDR_IN *Address, int Expected)
     int Error = NO_ERROR;
 
     Overlapped.hEvent = WSACreateEvent();
+    if (Overlapped.hEvent == WSA_INVALID_EVENT)
+    {
+        ok(FALSE, "WSACreateEvent failed with %d\n", WSAGetLastError());
+        return FALSE;
+    }
     if (!ConnectExFn(Socket, (const SOCKADDR *)Address, sizeof(*Address), NULL, 0, NULL, &Overlapped))
         Error = WSAGetLastError();
     if (Error == WSA_IO_PENDING)
@@ -54,12 +59,63 @@ CheckPeer(SOCKET Socket, int Expected, PCSTR When)
         ok(Peer.sin_port == Open.sin_port && Peer.sin_addr.s_addr == Open.sin_addr.s_addr, "%s: wrong peer\n", When);
 }
 
-static void
+static BOOL
 CheckShutdown(SOCKET Socket, int How, int Expected, PCSTR When)
 {
     int Error = shutdown(Socket, How) ? WSAGetLastError() : NO_ERROR;
 
     ok(Error == Expected, "%s: shutdown(%d) error %d, expected %d\n", When, How, Error, Expected);
+    return Error == Expected;
+}
+
+/* Fails if the accepted connection is not the one of Socket, so that no receive waits for data sent elsewhere */
+static SOCKET
+AcceptPeer(SOCKET Socket)
+{
+    SOCKADDR_IN Local = {0}, Remote = {0};
+    int LocalLength = sizeof(Local), RemoteLength = sizeof(Remote);
+    SOCKET Peer = accept(Listener, (SOCKADDR *)&Remote, &RemoteLength);
+    BOOL Accepted;
+
+    Accepted = Peer != INVALID_SOCKET && !getsockname(Socket, (SOCKADDR *)&Local, &LocalLength) && Local.sin_port == Remote.sin_port;
+    ok(Accepted, "No connection from port %u: accepted port %u, error %d\n", ntohs(Local.sin_port), ntohs(Remote.sin_port), WSAGetLastError());
+    if (Accepted)
+        return Peer;
+    closesocket(Peer);
+    return INVALID_SOCKET;
+}
+
+static BOOL
+StartAcceptEx(SOCKET Socket, PVOID Addresses, WSAOVERLAPPED *Overlapped)
+{
+    DWORD Bytes;
+    BOOL Started;
+
+    Overlapped->hEvent = WSACreateEvent();
+    Started = Overlapped->hEvent != WSA_INVALID_EVENT &&
+              !AcceptExFn(Listener, Socket, Addresses, 0, sizeof(SOCKADDR_IN) + 16, sizeof(SOCKADDR_IN) + 16, &Bytes, Overlapped) &&
+              WSAGetLastError() == WSA_IO_PENDING;
+    ok(Started, "AcceptEx error %d\n", WSAGetLastError());
+    return Started;
+}
+
+static void
+StopAcceptEx(WSAOVERLAPPED *Overlapped)
+{
+    BOOL Cancelled = CancelIo((HANDLE)Listener);
+    DWORD Bytes, Flags;
+
+    ok(Cancelled, "CancelIo failed with %lu\n", GetLastError());
+    if (!Cancelled)
+    {
+        /* Closing the listener ends the operation too, and the remaining tests fail without a connection */
+        closesocket(Listener);
+        Listener = INVALID_SOCKET;
+        WaitForSingleObject(Overlapped->hEvent, INFINITE);
+        return;
+    }
+    ok(!WSAGetOverlappedResult(Listener, Overlapped, &Bytes, TRUE, &Flags) && WSAGetLastError() == WSA_OPERATION_ABORTED,
+       "Cancelled AcceptEx error %d\n", WSAGetLastError());
 }
 
 static void
@@ -76,8 +132,7 @@ CloseWithPeer(SOCKET Socket, BOOL Connected)
 
     if (Connected)
     {
-        Peer = accept(Listener, NULL, NULL);
-        ok(Peer != INVALID_SOCKET, "accept failed with %d\n", WSAGetLastError());
+        Peer = AcceptPeer(Socket);
         closesocket(Peer);
     }
     closesocket(Socket);
@@ -127,14 +182,9 @@ CancelAcceptEx(SOCKET Socket)
 {
     CHAR Addresses[2 * (sizeof(SOCKADDR_IN) + 16)];
     WSAOVERLAPPED Overlapped = {0};
-    DWORD Bytes, Flags;
 
-    Overlapped.hEvent = WSACreateEvent();
-    ok(!AcceptExFn(Listener, Socket, Addresses, 0, sizeof(SOCKADDR_IN) + 16, sizeof(SOCKADDR_IN) + 16, &Bytes, &Overlapped) &&
-       WSAGetLastError() == WSA_IO_PENDING, "AcceptEx error %d\n", WSAGetLastError());
-    ok(CancelIo((HANDLE)Listener), "CancelIo failed with %lu\n", GetLastError());
-    ok(!WSAGetOverlappedResult(Listener, &Overlapped, &Bytes, TRUE, &Flags) && WSAGetLastError() == WSA_OPERATION_ABORTED,
-       "Cancelled AcceptEx error %d\n", WSAGetLastError());
+    if (StartAcceptEx(Socket, Addresses, &Overlapped))
+        StopAcceptEx(&Overlapped);
     WSACloseEvent(Overlapped.hEvent);
 }
 
@@ -153,8 +203,7 @@ TestInherited(BOOL AcceptFirst)
         closesocket(Socket);
         return;
     }
-    Peer = accept(Listener, NULL, NULL);
-    ok(Peer != INVALID_SOCKET, "accept failed with %d\n", WSAGetLastError());
+    Peer = AcceptPeer(Socket);
     Update(Socket);
     CheckInherited(Socket, Peer);
     closesocket(Peer);
@@ -167,22 +216,26 @@ TestAcceptEx(void)
     SOCKET Socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP), Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     CHAR Addresses[2 * (sizeof(SOCKADDR_IN) + 16)], Byte = 0;
     WSAOVERLAPPED Overlapped = {0};
-    SOCKADDR_IN Name, Peer = {0};
+    SOCKADDR_IN Name = {0}, Peer = {0};
     int Length = sizeof(Name);
     DWORD Bytes, Flags;
-    BOOL Sent;
+    BOOL Sent, Matched;
 
     winetest_push_context("AcceptEx");
-    Overlapped.hEvent = WSACreateEvent();
-    ok(AcceptExFn(Listener, Socket, Addresses, 0, sizeof(SOCKADDR_IN) + 16, sizeof(SOCKADDR_IN) + 16, &Bytes, &Overlapped) ||
-       WSAGetLastError() == WSA_IO_PENDING, "AcceptEx failed with %d\n", WSAGetLastError());
+    if (!StartAcceptEx(Socket, Addresses, &Overlapped))
+        goto Cleanup;
     CheckPeer(Socket, WSAENOTCONN, "waiting");
     if (connect(Client, (SOCKADDR *)&Open, sizeof(Open)))
     {
         ok(FALSE, "connect failed with %d\n", WSAGetLastError());
-        CancelIo((HANDLE)Listener);
+        StopAcceptEx(&Overlapped);
+        goto Cleanup;
     }
-    ok(WSAGetOverlappedResult(Listener, &Overlapped, &Bytes, TRUE, &Flags), "AcceptEx failed with %d\n", WSAGetLastError());
+    if (!WSAGetOverlappedResult(Listener, &Overlapped, &Bytes, TRUE, &Flags))
+    {
+        ok(FALSE, "AcceptEx failed with %d\n", WSAGetLastError());
+        goto Cleanup;
+    }
 
     CheckPeer(Socket, WSAENOTCONN, "before");
     CheckShutdown(Socket, SD_SEND, WSAENOTCONN, "before");
@@ -192,12 +245,16 @@ TestAcceptEx(void)
        "SO_UPDATE_ACCEPT_CONTEXT failed with %d\n", WSAGetLastError());
     ok(!getpeername(Socket, (SOCKADDR *)&Peer, &Length), "getpeername failed with %d\n", WSAGetLastError());
     ok(!getsockname(Client, (SOCKADDR *)&Name, &Length), "getsockname failed with %d\n", WSAGetLastError());
-    ok(Peer.sin_port == Name.sin_port && Peer.sin_addr.s_addr == Name.sin_addr.s_addr, "Wrong peer\n");
+    Matched = Peer.sin_port == Name.sin_port && Peer.sin_addr.s_addr == Name.sin_addr.s_addr;
+    ok(Matched, "Wrong peer\n");
     CheckShutdown(Socket, SD_RECEIVE, NO_ERROR, "updated");
-    if (Sent && recv(Client, &Byte, 1, 0) == 1)
+    if (Sent && Matched)
+    {
+        ok(recv(Client, &Byte, 1, 0) == 1 && Byte == 'a', "The client received %d, error %d\n", Byte, WSAGetLastError());
         CheckInherited(Socket, Client);
-    ok(Byte == 'a', "The client received %d\n", Byte);
+    }
 
+Cleanup:
     WSACloseEvent(Overlapped.hEvent);
     closesocket(Client);
     closesocket(Socket);
@@ -211,6 +268,7 @@ TestUpdate(int How, BOOL NonBlocking)
     SOCKET Socket = BoundSocket(), Peer;
     char Byte = 0;
     int Length = 0;
+    BOOL Finished;
 
     winetest_push_context("how %d, nonblocking %d", How, NonBlocking);
     ok(!ioctlsocket(Socket, FIONBIO, &Mode), "FIONBIO failed with %d\n", WSAGetLastError());
@@ -220,8 +278,7 @@ TestUpdate(int How, BOOL NonBlocking)
         winetest_pop_context();
         return;
     }
-    Peer = accept(Listener, NULL, NULL);
-    ok(Peer != INVALID_SOCKET, "accept failed with %d\n", WSAGetLastError());
+    Peer = AcceptPeer(Socket);
 
     CheckPeer(Socket, WSAENOTCONN, "before");
     ok(getpeername(Socket, NULL, &Length) == SOCKET_ERROR && WSAGetLastError() == WSAENOTCONN,
@@ -237,15 +294,17 @@ TestUpdate(int How, BOOL NonBlocking)
         ok(recv(Peer, &Byte, 1, 0) == 1 && Byte == 'c', "The peer received %d, error %d\n", Byte, WSAGetLastError());
     Mode = FALSE;
     ok(!ioctlsocket(Socket, FIONBIO, &Mode), "FIONBIO failed with %d\n", WSAGetLastError());
-    ok(send(Peer, "p", 1, 0) == 1, "Peer send failed with %d\n", WSAGetLastError());
-    ok(recv(Socket, &Byte, 1, 0) == 1 && Byte == 'p', "Received %d, error %d\n", Byte, WSAGetLastError());
+    Length = send(Peer, "p", 1, 0);
+    ok(Length == 1, "Peer send failed with %d\n", WSAGetLastError());
+    if (Length == 1)
+        ok(recv(Socket, &Byte, 1, 0) == 1 && Byte == 'p', "Received %d, error %d\n", Byte, WSAGetLastError());
 
     Update(Socket);
     CheckPeer(Socket, NO_ERROR, "updated");
     CheckShutdown(Socket, SD_BOTH + 1, WSAEINVAL, "updated");
-    CheckShutdown(Socket, How, NO_ERROR, "updated");
+    Finished = CheckShutdown(Socket, How, NO_ERROR, "updated") && How != SD_RECEIVE;
     CheckPeer(Socket, NO_ERROR, "after shutdown");
-    if (How != SD_RECEIVE)
+    if (Finished)
         ok(recv(Peer, &Byte, 1, 0) == 0, "The peer saw no end of stream, error %d\n", WSAGetLastError());
     closesocket(Peer);
     closesocket(Socket);
@@ -287,25 +346,39 @@ TestEvent(BOOL Extended, BOOL RefuseFirst)
     SOCKET Socket = BoundSocket();
     int Expected = Extended ? WSAENOTCONN : NO_ERROR;
     DWORD Bytes, Flags;
-    BOOL Connected;
+    BOOL Connected = FALSE, Started;
 
     winetest_push_context("%s, refused before %d", Extended ? "ConnectEx" : "connect", RefuseFirst);
     Overlapped.hEvent = WSACreateEvent();
-    ok(!WSAEventSelect(Socket, Event, FD_CONNECT), "WSAEventSelect failed with %d\n", WSAGetLastError());
+    Started = Overlapped.hEvent != WSA_INVALID_EVENT && !WSAEventSelect(Socket, Event, FD_CONNECT);
+    ok(Started, "WSAEventSelect failed with %d\n", WSAGetLastError());
+    if (!Started)
+        goto Cleanup;
     if (RefuseFirst)
     {
-        ok(connect(Socket, (SOCKADDR *)&Closed, sizeof(Closed)) == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK,
-           "connect error %d\n", WSAGetLastError());
+        Started = connect(Socket, (SOCKADDR *)&Closed, sizeof(Closed)) == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK;
+        ok(Started, "connect error %d\n", WSAGetLastError());
+        if (!Started)
+            goto Cleanup;
         ok(WaitForSingleObject(Event, INFINITE) == WAIT_OBJECT_0, "The event was not signaled\n");
         ok(!WSAEnumNetworkEvents(Socket, Event, &Events), "WSAEnumNetworkEvents failed with %d\n", WSAGetLastError());
         ok(Events.iErrorCode[FD_CONNECT_BIT] == WSAECONNREFUSED, "FD_CONNECT error %d\n", Events.iErrorCode[FD_CONNECT_BIT]);
     }
     if (Extended)
-        ok(ConnectExFn(Socket, (SOCKADDR *)&Open, sizeof(Open), NULL, 0, NULL, &Overlapped) || WSAGetLastError() == WSA_IO_PENDING,
-           "ConnectEx failed with %d\n", WSAGetLastError());
+        Started = ConnectExFn(Socket, (SOCKADDR *)&Open, sizeof(Open), NULL, 0, NULL, &Overlapped) || WSAGetLastError() == WSA_IO_PENDING;
     else
-        ok(connect(Socket, (SOCKADDR *)&Open, sizeof(Open)) == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK,
-           "connect error %d\n", WSAGetLastError());
+        Started = connect(Socket, (SOCKADDR *)&Open, sizeof(Open)) == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK;
+    ok(Started, "%s error %d\n", Extended ? "ConnectEx" : "connect", WSAGetLastError());
+    if (!Started)
+        goto Cleanup;
+    if (Extended)
+    {
+        /* Windows 11 does not signal FD_CONNECT when ConnectEx fails */
+        Started = WSAGetOverlappedResult(Socket, &Overlapped, &Bytes, TRUE, &Flags);
+        ok(Started, "ConnectEx failed with %d\n", WSAGetLastError());
+        if (!Started)
+            goto Cleanup;
+    }
     ok(WaitForSingleObject(Event, INFINITE) == WAIT_OBJECT_0, "The event was not signaled\n");
     ok(!WSAEnumNetworkEvents(Socket, Event, &Events), "WSAEnumNetworkEvents failed with %d\n", WSAGetLastError());
     Connected = (Events.lNetworkEvents & FD_CONNECT) && Events.iErrorCode[FD_CONNECT_BIT] == NO_ERROR;
@@ -316,11 +389,12 @@ TestEvent(BOOL Extended, BOOL RefuseFirst)
     CheckShutdown(Socket, SD_SEND, Expected, "signaled");
     if (Extended)
     {
-        ok(WSAGetOverlappedResult(Socket, &Overlapped, &Bytes, TRUE, &Flags), "ConnectEx failed with %d\n", WSAGetLastError());
         Update(Socket);
         CheckPeer(Socket, NO_ERROR, "updated");
         CheckShutdown(Socket, SD_SEND, NO_ERROR, "updated");
     }
+
+Cleanup:
     CloseWithPeer(Socket, Connected);
     WSACloseEvent(Overlapped.hEvent);
     WSACloseEvent(Event);
