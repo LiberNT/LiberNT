@@ -19,6 +19,7 @@
  */
 
 #include "bltcoords.h"
+#include <stdlib.h>
 
 static void w32k_offset_rect( RECT *rect, INT x, INT y )
 {

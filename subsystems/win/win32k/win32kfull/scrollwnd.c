@@ -21,6 +21,7 @@
 
 #include "userp.h"
 #include "gdi/gdip.h"
+#include <stdlib.h>
 
 static
 BOOLEAN
