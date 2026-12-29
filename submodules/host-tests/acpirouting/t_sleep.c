@@ -5,6 +5,226 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#ifdef TEST_INTELPMC_POWER
+#include <ntddk.h>
+#include <hostrt.h>
+#include <stdlib.h>
+
+static BOOLEAN Awake, Passed, FailWake, FailIssue;
+static ULONG Requests, Accesses;
+
+#include <intrin.h>
+static ULONG Registers[0x2000 / sizeof(ULONG)];
+static ULONG64 Msr;
+#undef READ_REGISTER_ULONG
+#undef WRITE_REGISTER_ULONG
+#undef READ_REGISTER_UCHAR
+#undef KeGetCurrentProcessorIndex
+#define KeGetCurrentProcessorIndex() 0
+#define READ_REGISTER_ULONG(Address) (Accesses++, *(Address))
+#define WRITE_REGISTER_ULONG(Address, Value) (Accesses++, *(Address) = (Value))
+#define READ_REGISTER_UCHAR(Address) (Accesses++, *(Address))
+#include "drivers/platform/intelpmc/intelpmc.c"
+
+NTSTATUS NTAPI IoRegisterDeviceInterface(PDEVICE_OBJECT Object, const GUID *Guid, PUNICODE_STRING Name, PUNICODE_STRING Link)
+{
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI Remove(PDEVICE_OBJECT Object, PIRP Irp)
+{
+    HOST_CHECK(IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_REMOVE_DEVICE);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static PIRP Packet(PDEVICE_OBJECT Object, UCHAR Major)
+{
+    PIRP Irp = HostAllocateIrp(2);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+
+    Stack->DeviceObject = Object;
+    Stack->MajorFunction = Major;
+    if (Major == IRP_MJ_POWER)
+        Stack->MinorFunction = IRP_MN_SET_POWER;
+    return Irp;
+}
+
+static NTSTATUS NTAPI BusPower(PDEVICE_OBJECT Object, PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    KIRQL Old = HostIrql;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    HOST_CHECK(!(Object->Flags & DO_POWER_PAGABLE) || Old == PASSIVE_LEVEL);
+    if (Stack->Parameters.Power.Type == SystemPowerState)
+        Passed = TRUE;
+    else if (FailWake && Stack->Parameters.Power.State.DeviceState == PowerDeviceD0)
+        Status = STATUS_DEVICE_REMOVED;
+    else
+        Awake = Stack->Parameters.Power.State.DeviceState == PowerDeviceD0;
+    Irp->IoStatus.Status = Status;
+    HostIrql = DISPATCH_LEVEL;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    HostIrql = Old;
+    return Status;
+}
+
+POWER_STATE NTAPI PoSetPowerState(PDEVICE_OBJECT Object, POWER_STATE_TYPE Type, POWER_STATE State)
+{
+    HOST_CHECK(Type == DevicePowerState && (State.DeviceState != PowerDeviceD0 || Awake));
+    HOST_CHECK(State.DeviceState == PowerDeviceD0 || HostIrql == PASSIVE_LEVEL);
+    return State;
+}
+
+NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, POWER_STATE State,
+                                 PREQUEST_POWER_COMPLETE Done, PVOID Context, PIRP *Out)
+{
+    PIRP Irp;
+    PIO_STACK_LOCATION Stack;
+    KIRQL Old = HostIrql;
+
+    Requests++;
+    HOST_CHECK(Passed && Minor == IRP_MN_SET_POWER && !Out);
+    if (FailIssue)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Irp = Packet(Object, IRP_MJ_POWER);
+    Stack = IoGetCurrentIrpStackLocation(Irp);
+    Stack->Parameters.Power.Type = DevicePowerState;
+    Stack->Parameters.Power.State = State;
+    HostIrql = (Object->Flags & DO_POWER_PAGABLE) ? PASSIVE_LEVEL : DISPATCH_LEVEL;
+    IntelPmcPower(Object, Irp);
+    HostIrql = PASSIVE_LEVEL;
+    HostRunWorkItems();
+    HOST_CHECK(Irp->CurrentLocation == 3 && ((PIRP)Context)->CurrentLocation == 2);
+    HostIrql = Old;
+    Done(Object, Minor, State, Context, &Irp->IoStatus);
+    free(Irp);
+    return STATUS_PENDING;
+}
+
+static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
+{
+    PIRP Irp = Packet(Object, IRP_MJ_POWER);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+
+    Requests = 0;
+    Passed = FALSE;
+    Stack->Parameters.Power.Type = SystemPowerState;
+    Stack->Parameters.Power.State.SystemState = State;
+    HostIrql = (Object->Flags & DO_POWER_PAGABLE) ? PASSIVE_LEVEL : DISPATCH_LEVEL;
+    IntelPmcPower(Object, Irp);
+    HostIrql = PASSIVE_LEVEL;
+    HostRunWorkItems();
+    HOST_CHECK(Passed && Requests == 1);
+    HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
+    Awake = State == PowerSystemWorking && !FailIssue && !FailWake;
+    free(Irp);
+}
+
+ULONG64 __readmsr(ULONG Register)
+{
+    HOST_CHECK(Register == INTELPMC_MSR_PKG_CST_CONFIG);
+    return Msr;
+}
+
+VOID __writemsr(ULONG Register, ULONG64 Value)
+{
+    HOST_CHECK(Register == INTELPMC_MSR_PKG_CST_CONFIG);
+    Msr = Value;
+}
+
+ULONG_PTR NTAPI KeIpiGenericCall(PKIPI_BROADCAST_WORKER Worker, ULONG_PTR Context)
+{
+    HOST_CHECK(HostIrql == PASSIVE_LEVEL);
+    return Worker(Context);
+}
+
+static NTSTATUS Query(PDEVICE_OBJECT Object, PINTELPMC_INFORMATION Info)
+{
+    PIRP Irp = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    Stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTELPMC_QUERY_INFORMATION;
+    Stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(*Info);
+    Irp->AssociatedIrp.SystemBuffer = Info;
+    NTSTATUS Status = IntelPmcDeviceControl(Object, Irp);
+    free(Irp);
+    return Status;
+}
+
+NTSTATUS NTAPI IoSetDeviceInterfaceState(PUNICODE_STRING Name, BOOLEAN Enable)
+{
+    return STATUS_SUCCESS;
+}
+
+VOID NTAPI MmUnmapIoSpace(PVOID Address, SIZE_T Length)
+{
+    HOST_CHECK(Address != NULL && Length != 0);
+}
+
+static void Cycle(ULONG Flags)
+{
+    DRIVER_OBJECT Driver = {0}, Bus = {0};
+    DEVICE_OBJECT Lower = {0};
+    PDEVICE_OBJECT Object;
+    PINTELPMC_DEVICE_EXTENSION Device;
+
+    Awake = TRUE;
+    Accesses = 0;
+    Lower.DriverObject = &Bus;
+    Lower.StackSize = 1;
+    Lower.Flags = Flags;
+    Bus.MajorFunction[IRP_MJ_POWER] = BusPower;
+    HOST_CHECK(IntelPmcAddDevice(&Driver, &Lower) == STATUS_SUCCESS);
+    Object = Driver.DeviceObject;
+    if (!Object)
+        return;
+    HOST_CHECK((Object->Flags & DO_POWER_PAGABLE) == Flags);
+    Device = Object->DeviceExtension;
+    Device->Started = TRUE;
+    INTELPMC_INFORMATION Info;
+    PULONG Ignore = &Registers[INTELPMC_LTR_IGNORE_OFFSET / sizeof(ULONG)];
+    Device->RegisterBase = (PUCHAR)Registers;
+    *Ignore = 0x10;
+    Msr = INTELPMC_C1_AUTO_DEMOTE | 1;
+    SystemSet(Object, PowerSystemSleeping3);
+    HOST_CHECK(*Ignore == (0x10 | INTELPMC_LTR_IGNORE_GBE) && Msr == 1);
+    *Ignore = 0;
+    Accesses = 0;
+    HOST_CHECK(Query(Object, &Info) == STATUS_DEVICE_NOT_READY && !Accesses);
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(!Device->SleepPrepared && *Ignore == 0x10 && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
+    HOST_CHECK(Query(Object, &Info) == STATUS_SUCCESS && Info.LtrIgnore == 0x10);
+    SystemSet(Object, PowerSystemSleeping3);
+    FailIssue = TRUE;
+    SystemSet(Object, PowerSystemWorking);
+    FailIssue = FALSE;
+    FailWake = TRUE;
+    SystemSet(Object, PowerSystemWorking);
+    FailWake = FALSE;
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(!Device->SleepPrepared && *Ignore == 0x10 && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
+    HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
+    PIRP Irp = Packet(Object, IRP_MJ_PNP);
+    IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
+    Bus.MajorFunction[IRP_MJ_PNP] = Remove;
+    HOST_CHECK(IntelPmcPnp(Object, Irp) == STATUS_SUCCESS);
+    HOST_CHECK(!Lower.AttachedDevice && !Driver.DeviceObject && Irp->CurrentLocation == 3);
+    free(Irp);
+    HOST_CHECK(!HostQueuedWorkItems() && HostPoolAllocations == HostPoolFrees);
+}
+
+int main(void)
+{
+    Cycle(0);
+    Cycle(DO_POWER_PAGABLE);
+    return HOST_CHECK_DONE();
+}
+
+#else
+
 #include "aml_host.h"
 #include <libernt/drivers/acpi/acpi.h>
 
@@ -883,3 +1103,5 @@ main(void)
     TestRtc();
     return HOST_CHECK_DONE();
 }
+
+#endif

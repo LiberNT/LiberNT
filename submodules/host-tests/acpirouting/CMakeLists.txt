@@ -257,6 +257,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_remove_power.h SOURCE ${BUS_DIR}/bu
 host_c_test(NAME acpi.pci_start SOURCE t_pci_start.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/pci_remove_power.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_c_test(NAME acpi.pci_functions SOURCE t_pci_functions.c COMPONENT ntoskrnl)
+host_c_test(NAME acpi.intelpmc_power SOURCE t_sleep.c DEFINES TEST_INTELPMC_POWER)
 host_c_test(NAME acpi.pci_linkpower SOURCE t_pci_linkpower.c COMPONENT ntoskrnl)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_query.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpResources LbpQueryResources)
 host_c_test(NAME acpi.bus_resources SOURCE t_resources.c COMPONENT ntoskrnl
