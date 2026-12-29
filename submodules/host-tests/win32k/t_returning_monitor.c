@@ -39,7 +39,7 @@ static ULONG SeededHalf;
 /* Only the main display can have settings in the registry */
 /* With a writable registry every display has a key; only the main display has settings in it */
 static BOOL Writable;
-static ULONG KeyDevice, StoredAttach[DISPLAY_COUNT];
+static ULONG KeyDevice, StoredAttach[DISPLAY_COUNT], Stores[DISPLAY_COUNT];
 
 NTSTATUS NTAPI RegOpenKey(LPCWSTR Name, PHKEY Key)
 {
@@ -107,7 +107,10 @@ VOID NTAPI RegWriteDWORD(HKEY Key, PCWSTR Name, DWORD Value)
 {
     HOST_CHECK(Writable && Key == (HKEY)&MainSaved);
     if (wcscmp(Name, L"Attach.ToDesktop") == 0)
+    {
         StoredAttach[KeyDevice] = Value;
+        Stores[KeyDevice]++;
+    }
 }
 
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
@@ -845,15 +848,67 @@ static VOID TestFailedJoinMeanwhile(VOID)
     MainSaved = FALSE;
 }
 
+/* The device of a display that is not in use goes while the lock is free, and its memory gets another use */
+static ULONG FreedDevice, ReusedAs;
+
+static VOID DeviceFreedMeanwhile(VOID)
+{
+    Unlocked = NULL;
+    Unlocks++;
+    RtlCopyMemory(Devices[FreedDevice].szWinDeviceName, Devices[ReusedAs].szWinDeviceName, sizeof(Devices[FreedDevice].szWinDeviceName));
+}
+
+static VOID TestOffDisplayFreed(VOID)
+{
+    Start(3);
+    HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+    CheckDesktop("internal only before", 1);
+    Writable = TRUE;
+    StoredAttach[1] = 2;
+    Unlocks = 0;
+    FreedDevice = 2;
+    ReusedAs = 1;
+    Unlocked = DeviceFreedMeanwhile;
+    HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_EXTERNAL, TRUE, TRUE) == ERROR_SUCCESS);
+    HOST_CHECK(Unlocks == 1 && DesktopDisplay(1) != NULL);
+    HOST_CHECK_MSG(StoredAttach[1] == 1, "the display that shows the desktop is stored as %u, through a freed device", StoredAttach[1]);
+    Writable = FALSE;
+}
+
+static VOID TestDuplicateFreed(VOID)
+{
+    UNICODE_STRING Name;
+    DEVMODEW Mode;
+
+    StartOnly(3, 0);
+    HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_CLONE, TRUE, FALSE) == ERROR_SUCCESS);
+    FinishUpdates("duplicate");
+    HOST_CHECK(gpmdev->cDev == 3 && UserIsDuplicateOf(DesktopDisplay(0), DesktopDisplay(1)) &&
+               UserIsDuplicateOf(DesktopDisplay(0), DesktopDisplay(2)));
+    Mode = Modes[0][DesktopDisplay(0)->pdmwDev->dmPelsWidth == 1360 ? 1 : 0];
+    Mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    Writable = TRUE;
+    RtlZeroMemory(Stores, sizeof(Stores));
+    Unlocks = 0;
+    FreedDevice = 2;
+    ReusedAs = 1;
+    Unlocked = DeviceFreedMeanwhile;
+    RtlInitUnicodeString(&Name, Devices[0].szWinDeviceName);
+    HOST_CHECK(UserChangeDisplaySettings(&Name, &Mode, CDS_UPDATEREGISTRY, NULL) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK_MSG(Unlocks == 1, "the lock was given up %u times", Unlocks);
+    HOST_CHECK_MSG(Stores[1] == 1, "the second display is stored %u times, also through a freed device", Stores[1]);
+    Writable = FALSE;
+}
+
 static VOID TestKeptOff(VOID)
 {
     ULONG Changes;
 
     Start(2);
-    SetLost(2);
+    SetLost(6);
     Devices[1].bLeftThisSession = TRUE;
     Changes = SourceChanges[1];
-    SetLost(0);
+    SetLost(4);
     CheckDesktop("taken off for the session", 1);
     HOST_CHECK_MSG(SourceChanges[1] == Changes && !SourceOn[1], "a display taken off for the session stays off");
 }
@@ -1306,6 +1361,8 @@ int main(void)
     for (ULONG Case = 0; Case < 8; Case++)
         TestStoredTopology(Case & 1, (Case & 2) != 0, (Case & 4) != 0);
     TestSuppliedConfig();
+    TestOffDisplayFreed();
+    TestDuplicateFreed();
     TestKeptOff();
     TestTrial();
     ForgetLayouts();

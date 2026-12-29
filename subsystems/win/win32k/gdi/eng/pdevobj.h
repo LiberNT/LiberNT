@@ -77,6 +77,7 @@ typedef struct _GRAPHICS_DEVICE
     PFILE_OBJECT     FileObject;
     DWORD            ProtocolType;
     volatile LONG    lMonitorEvent;
+    struct _GRAPHICS_DEVICE * pNextEventDevice;     /* Protected by the lock of the monitor events */
     BOOLEAN          bLeftThisSession;
     BOOLEAN          bRemoved;                       /* Plug and Play removed it; it is freed once nothing uses it */
     BOOLEAN          bSourceOff;                     /* This session switched its source off */

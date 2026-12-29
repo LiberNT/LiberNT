@@ -9,6 +9,7 @@ extern void func_installend(void);
 extern void func_logfile(void);
 extern void func_logpolicy(void);
 extern void func_msgbox(void);
+extern void func_multisz(void);
 extern void func_protectedfile(void);
 extern void func_reboot(void);
 extern void func_shareddll(void);
@@ -26,6 +27,7 @@ const struct test winetest_testlist[] =
     { "logfile", func_logfile },
     { "logpolicy", func_logpolicy },
     { "msgbox", func_msgbox },
+    { "multisz", func_multisz },
     { "protectedfile", func_protectedfile },
     { "reboot", func_reboot },
     { "shareddll", func_shareddll },

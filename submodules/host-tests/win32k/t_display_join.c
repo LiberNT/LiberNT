@@ -36,6 +36,8 @@ static BOOL Writable, FailMove, IoFailed, FailAfterSwitch, FailLate, OtherSessio
 static BOOL WasOff[DISPLAY_COUNT];
 static LONG StoredX[DISPLAY_COUNT];
 static DWORD QueryError, QueryLength;
+/* The driver lists the modes from before for a source without an output */
+static BOOL KeepsModes;
 /* The driver call that fails, counted from the start of a change; none without one */
 static LONG FailCall = -1;
 static ULONG Calls;
@@ -133,6 +135,11 @@ BOOL NTAPI DriverBuildModeList(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bRefresh)
 {
     BOOL Result = EngpBuildDetachedModeList(pGraphicsDevice, bRefresh);
 
+    if (KeepsModes)
+    {
+        pGraphicsDevice->cDevModes = ModeCounts[IndexOfDevice(pGraphicsDevice)];
+        Result = TRUE;
+    }
     if (!CallFails())
         return Result;
     pGraphicsDevice->cDevModes = 0;
@@ -351,9 +358,9 @@ static VOID TestJoinState(VOID)
     HOST_CHECK(gpDisplayJoinThread == NULL);
 
     UserBeginDisplayJoin(0);
-    UserSetDisplayOnDesktop(&Devices[1], TRUE);
+    HOST_CHECK(UserSetDisplayOnDesktop(&Devices[1], TRUE));
     HOST_CHECK(Devices[1].bSourceOnToJoin && !Devices[1].bSourceOff && SourceOn[1]);
-    UserSetDisplayOnDesktop(&Devices[1], FALSE);
+    HOST_CHECK(UserSetDisplayOnDesktop(&Devices[1], FALSE));
     HOST_CHECK(!Devices[1].bSourceOnToJoin && Devices[1].bSourceOff && !SourceOn[1]);
     UserQueueDisplayConfigurationUpdate();
     HOST_CHECK_MSG(gUserDisplayConfigurationPending == DISPLAY_UPDATE_JOIN, "an event of the join is pending as %d",
@@ -1229,6 +1236,56 @@ static VOID TestSourceForDesktop(VOID)
     }
 }
 
+/* The desktop goes to a display without a monitor whose source was off: a monitor that comes later shows it */
+static VOID TestDesktopWithoutMonitor(VOID)
+{
+    ULONG Console, Announce, On, Fails;
+    char Case[120];
+
+    for (Console = 0; Console < 2; Console++)
+    for (Announce = 0; Announce < 2; Announce++)
+    for (On = 0; On < NoData; On++)
+    for (Fails = 0; Fails < 2; Fails++)
+    {
+        BOOL Moves = !Fails && On != NeverSent;
+
+        if (On >= NoRequest && On <= NoDispatch)
+            continue;
+        Start(2, 1);
+        snprintf(Case, sizeof(Case), "a display without a monitor%s%s, on %s, the move %s", Console ? ", the console" : "",
+                 Announce ? ", announced" : "", OutcomeNames[On], Fails ? "fails" : "works");
+        Lost[1] = KeepsModes = TRUE;
+        AnnounceSwitches = Announce;
+        AnnouncedDevice = 1;
+        FailMove = Fails;
+        RtlZeroMemory(Answer, sizeof(Answer));
+        RtlZeroMemory(AnswerOnce, sizeof(AnswerOnce));
+        Answer[SwitchOn] = (OUTCOME)On;
+        AnswerMask = 2;
+        if (Console)
+        {
+            gbConsoleSession = FALSE;
+            HOST_CHECK_MSG((UserAttachConsole() == ERROR_SUCCESS) == Moves, "%s", Case);
+        }
+        else
+        {
+            Removed[0] = TRUE;
+            UserQueueDisplayConfigurationUpdate();
+            FinishUpdates(Case);
+        }
+        HOST_CHECK_MSG((GlobalPdev.pGraphicsDevice == &Devices[1]) == Moves, "%s: the desktop %s", Case, Moves ? "stays" : "moves");
+        HOST_CHECK_MSG(SourceOn[1] == Moves, "%s: the source is %s", Case, SourceOn[1] ? "on" : "off");
+        HOST_CHECK(!Devices[1].bSourceOnToJoin && !Devices[1].bSourceLeftOn);
+        Lost[1] = AnnounceSwitches = FALSE;
+        InterlockedExchange(&Devices[1].lMonitorEvent, 1);
+        UserQueueDisplayConfigurationUpdate();
+        FinishUpdates(Case);
+        HOST_CHECK_MSG(!Moves || (DesktopDisplay(1) != NULL && SourceOn[1]), "%s: the monitor that comes shows nothing", Case);
+        CheckNothingHeld();
+        KeepsModes = FALSE;
+    }
+}
+
 static ULONG Other, UnlockAt;
 
 static void *OtherThread(void *Context)
@@ -1455,6 +1512,7 @@ int main(void)
     TestSourceOutcomes();
     TestSourceLeftOn();
     TestSourceForDesktop();
+    TestDesktopWithoutMonitor();
     TestInterleavings();
     TestLeavesMeanwhile();
     for (i = 1; i <= 200; i++)

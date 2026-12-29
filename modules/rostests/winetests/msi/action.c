@@ -4950,7 +4950,10 @@ static void test_write_registry_values(void)
     res = RegQueryValueExA(hkey, "Value7", NULL, NULL, NULL, NULL);
     ok(res == ERROR_FILE_NOT_FOUND, "got %ld\n", res);
 
-todo_wine {
+#ifndef __LIBERNT__
+todo_wine
+#endif
+{
     CHECK_REG_MULTI(hkey, "Value2", "one\0");
     CHECK_REG_MULTI(hkey, "Value3", "two\0");
 }

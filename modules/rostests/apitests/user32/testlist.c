@@ -161,6 +161,7 @@ extern void func_IsServerSideWindow(void);
 extern void func_JapaneseKeyboard(void);
 extern void func_JobUiWindowAccess(void);
 extern void func_KbdLayout(void);
+extern void func_KeepLastError(void);
 extern void func_LargeMessageBuffers(void);
 extern void func_keybd_event(void);
 extern void func_ListBoxSort(void);
@@ -309,6 +310,7 @@ extern void func_WindowProcCallbackFailure(void);
 extern void func_WindowProcRegisters(void);
 extern void func_WindowCreateTerminate(void);
 extern void func_CallWindowProc(void);
+extern void func_WindowOrderEvents(void);
 extern void func_WndProc(void);
 extern void func_wsprintfApi(void);
 
@@ -472,6 +474,7 @@ const struct test winetest_testlist[] =
     { "JapaneseKeyboard", func_JapaneseKeyboard },
     { "JobUiWindowAccess", func_JobUiWindowAccess },
     { "KbdLayout", func_KbdLayout },
+    { "KeepLastError", func_KeepLastError },
     { "LargeMessageBuffers", func_LargeMessageBuffers },
     { "keybd_event", func_keybd_event },
     { "ListBoxSort", func_ListBoxSort },
@@ -621,6 +624,7 @@ const struct test winetest_testlist[] =
     { "WindowCreateTerminate", func_WindowCreateTerminate },
     { "CallWindowProc", func_CallWindowProc },
     { "ClassicHiDpi", func_ClassicHiDpi },
+    { "WindowOrderEvents", func_WindowOrderEvents },
     { "WndProc", func_WndProc },
     { "wsprintfApi", func_wsprintfApi },
     { 0, 0 }
