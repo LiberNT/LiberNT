@@ -782,7 +782,7 @@ typedef struct _RTL_BITMAP_RUN
 typedef struct _GENERATE_NAME_CONTEXT
 {
     USHORT Checksum;
-    BOOLEAN CheckSumInserted;
+    BOOLEAN ChecksumInserted;
     UCHAR NameLength;
     WCHAR NameBuffer[8];
     ULONG ExtensionLength;

@@ -63,7 +63,6 @@ list(APPEND SOURCE
     critical.c
     dbgbuffer.c
     debug.c
-    dos8dot3.c
     encode.c
     processenv.c
     error.c
@@ -110,6 +109,7 @@ list(APPEND SOURCE
     sidhash.c
     boundary.c
     slist.c
+    shortname.c
     splay.c
     sxsmanifest.c
     sysvol.c
