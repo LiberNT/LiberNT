@@ -1,4 +1,5 @@
 add_executable(dcomp_apitest
+    child_target.c
     composition_minimize.c
     composition_modechange.c
     composition_present.c
