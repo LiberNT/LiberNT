@@ -28,22 +28,12 @@
 #define SDBUS_FW_UHS_SDR50   0x04
 #define SDBUS_FW_UHS_SDR104  0x08
 
-#define SD_R6_COM_CRC_ERROR  0x00008000
-#define SD_R6_ILLEGAL_CMD    0x00004000
 #define SD_R6_ERROR          0x00002000
 
 NTSTATUS
 SdBusR6Status(
     _In_ ULONG Response)
 {
-    if (Response & SD_R6_COM_CRC_ERROR)
-    {
-        return STATUS_SD_CMD_CRC_ERROR;
-    }
-    if (Response & SD_R6_ILLEGAL_CMD)
-    {
-        return STATUS_INVALID_DEVICE_REQUEST;
-    }
     if (Response & SD_R6_ERROR)
     {
         return STATUS_DEVICE_DATA_ERROR;
@@ -1903,7 +1893,7 @@ SdBusEnumerateCard(
                                       &Response[0]);
             if (NT_SUCCESS(Status))
             {
-                Status = SdBusR1Status(Response[0] & ~(SD_STATUS_ILLEGAL_COMMAND | SD_STATUS_COM_CRC_ERROR));
+                Status = SdBusR1Status(Response[0]);
             }
         }
         else
