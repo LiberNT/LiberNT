@@ -155,6 +155,7 @@ host_c_test(NAME dxgkrnl.tile_driver_protection SOURCE t_tile_driver_protection.
                     ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
 host_c_test(NAME dxgkrnl.gpuva_update_failures SOURCE t_gpuva_update_failures.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.paging_fence_node SOURCE t_paging_fence_node.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.paging_buffer_wait SOURCE t_paging_buffer_wait.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.open_resource_reset SOURCE t_open_resource_reset.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.vram_cpu_cache SOURCE t_vram_cpu_cache.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.tdr_hung_device SOURCE t_tdr_hung_device.c COMPONENT dxgkrnl

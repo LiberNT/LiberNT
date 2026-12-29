@@ -4717,6 +4717,21 @@ DxgkPrepareTrackedDmaBuffer(
     return STATUS_SUCCESS;
 }
 
+static VOID
+DxgkpReturnPagingBufferLocked(
+    _Inout_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
+{
+    PDXGKRNL_DMA_BUFFER DmaBuffer = Entry->DmaBuffer;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(DmaBuffer != NULL);
+    if (!DmaBuffer->PagingPoolOwned)
+        return;
+    ASSERT(DmaBuffer->OwnerAdapter == Entry->Adapter);
+    Entry->DmaBuffer = NULL;
+    DxgkFreeDmaBuffer(DmaBuffer);
+}
+
 VOID
 DxgkpStampTrackedDmaReferencesLocked(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -4832,6 +4847,7 @@ DxgkCommitTrackedDmaBuffer(
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
         Entry->CleanupAsCompleted = TRUE;
 #endif
+        DxgkpReturnPagingBufferLocked(Entry);
         InsertTailList(&Adapter->SubmitDmaRetireListHead, &Entry->ListEntry);
         KeClearEvent(&Adapter->SubmitDmaRetireDrainedEvent);
     }
@@ -4968,6 +4984,7 @@ DxgkFailTrackedDmaBuffer(
     ASSERT(DxgkTrackedWorkCoreOwnsExternalCleanup(&Entry->TrackedWork));
 
     Entry->CleanupAsCompleted = FALSE;
+    DxgkpReturnPagingBufferLocked(Entry);
     InsertTailList(&Adapter->SubmitDmaRetireListHead, &Entry->ListEntry);
     if (InterlockedExchange(&Entry->ReservationActive, 0) != 0)
         DxgkpReleaseSubmitDmaReservationLocked(Adapter);
@@ -5484,6 +5501,7 @@ DxgkRetireCompletedDmaBuffers(
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
                     Entry->CleanupAsCompleted = TRUE;
 #endif
+                    DxgkpReturnPagingBufferLocked(Entry);
                     RemoveEntryList(Link);
                     InsertTailList(&RetireList, Link);
                 }
