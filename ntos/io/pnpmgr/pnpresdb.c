@@ -168,8 +168,9 @@ IopResDbConflict(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR a, _In_opt_ PDEVICE_NODE a
             bLast = IopResDbLast(bStart, bLength);
             if (aStart > bLast || bStart > aLast)
                 return FALSE;
-            /* A bus window only forwards addresses, so it does not conflict with a plain resource of an unrelated device */
-            if ((a->Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE) &&
+            /* A bus window only forwards addresses, so it does not conflict with a plain resource of another known, unrelated device; a reservation with no owner is not one */
+            if (aOwner != NULL && bOwner != NULL &&
+                (a->Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE) &&
                 !(b->Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE) &&
                 aOwner != bOwner &&
                 !IopResDbIsAncestorOrSelf(aOwner, bOwner) &&
@@ -190,8 +191,9 @@ IopResDbConflict(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR a, _In_opt_ PDEVICE_NODE a
             bLast = IopResDbLast(bStart, b->u.Port.Length);
             if (aStart > bLast || bStart > aLast)
                 return FALSE;
-            /* A bus window only forwards addresses, so it does not conflict with a plain resource of an unrelated device */
-            if ((a->Flags & CM_RESOURCE_PORT_WINDOW_DECODE) &&
+            /* A bus window only forwards addresses, so it does not conflict with a plain resource of another known, unrelated device; a reservation with no owner is not one */
+            if (aOwner != NULL && bOwner != NULL &&
+                (a->Flags & CM_RESOURCE_PORT_WINDOW_DECODE) &&
                 !(b->Flags & CM_RESOURCE_PORT_WINDOW_DECODE) &&
                 aOwner != bOwner &&
                 !IopResDbIsAncestorOrSelf(aOwner, bOwner) &&

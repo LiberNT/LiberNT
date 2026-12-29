@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A bus window does not conflict with a plain resource of an unrelated device, while a plain resource stays out of another bus's window and related owners keep conflicting
+ * PURPOSE:     A bus window does not conflict with a plain resource of an unrelated device, while a plain resource stays out of another bus's window, related owners keep conflicting and a reservation with no owner still conflicts
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -39,10 +39,17 @@ MakeMemory(_In_ ULONG Flags, _In_ ULONGLONG Start, _In_ ULONG Length)
     return Desc;
 }
 
+ULONG64
+MmGetPhysicalAddressLimit(VOID)
+{
+    return 1ULL << 40;
+}
+
 int main(void)
 {
     static DEVICE_NODE PciRoot, Bridge, Rtc, OtherBus, RtcChild, SameDevice;
-    CM_PARTIAL_RESOURCE_DESCRIPTOR Window, Plain, Other;
+    CM_PARTIAL_RESOURCE_DESCRIPTOR Window, Plain, Other, Reserved, Conflicting;
+    CM_RESOURCE_LIST Reservation;
 
     Window = MakePort(PORT_IO_FLAGS | CM_RESOURCE_PORT_WINDOW_DECODE, 0x70, 8);
     Plain = MakePort(PORT_IO_FLAGS, 0x70, 8);
@@ -117,6 +124,58 @@ int main(void)
                    "a bus window conflicts with a plain memory range of its child it does not cover");
     HOST_CHECK_MSG(IopResDbConflict(&Window, &Bridge, &Plain, &PciRoot),
                    "a bus window conflicts with a plain memory range of its parent it does not cover");
+
+    /* A reservation with no owner is not another device: a window that only partly overlaps it keeps conflicting */
+    IopResDbInitialize();
+    RtlZeroMemory(&Reservation, sizeof(Reservation));
+    Reservation.Count = 1;
+    Reservation.List[0].InterfaceType = Isa;
+    Reservation.List[0].PartialResourceList.Version = 1;
+    Reservation.List[0].PartialResourceList.Revision = 1;
+    Reservation.List[0].PartialResourceList.Count = 1;
+    Reservation.List[0].PartialResourceList.PartialDescriptors[0] = MakePort(PORT_IO_FLAGS, 0x74, 8);
+    IopResDbReserveList(NULL, NULL, &Reservation, FALSE, FALSE, NULL);
+    Reserved = Reservation.List[0].PartialResourceList.PartialDescriptors[0];
+
+    Window = MakePort(PORT_IO_FLAGS | CM_RESOURCE_PORT_WINDOW_DECODE, 0x70, 8);
+    HOST_CHECK_MSG(IopResDbConflict(&Window, &PciRoot, &Reserved, NULL),
+                   "a bus window conflicts with a partially overlapping port reservation with no owner");
+    HOST_CHECK_MSG(IopResDbConflict(&Reserved, NULL, &Window, &PciRoot),
+                   "a port reservation with no owner is placed inside a partially overlapping bus window");
+    RtlZeroMemory(&Conflicting, sizeof(Conflicting));
+    HOST_CHECK_MSG(IopResDbCheckDescriptor(&Window, &PciRoot, NULL, &Conflicting),
+                   "the resource database reports a port window overlapping a reservation with no owner");
+    HOST_CHECK_MSG(Conflicting.Type == CmResourceTypePort &&
+                   Conflicting.u.Port.Start.QuadPart == 0x74 && Conflicting.u.Port.Length == 8,
+                   "the conflicting descriptor is the port reservation with no owner");
+    HOST_CHECK_MSG(IopResDbCheckBootDescriptor(&Window, &PciRoot, NULL, FALSE),
+                   "a boot port window conflicts with a partially overlapping reservation with no owner");
+    Window = MakePort(PORT_IO_FLAGS | CM_RESOURCE_PORT_WINDOW_DECODE, 0x70, 16);
+    HOST_CHECK_MSG(!IopResDbConflict(&Window, &PciRoot, &Reserved, NULL) &&
+                   !IopResDbCheckDescriptor(&Window, &PciRoot, NULL, NULL),
+                   "a bus window that covers the port reservation with no owner accepts it");
+
+    Reservation.List[0].PartialResourceList.PartialDescriptors[0] = MakeMemory(CM_RESOURCE_MEMORY_READ_WRITE, 0x101000, 0x2000);
+    IopResDbReserveList(NULL, NULL, &Reservation, FALSE, FALSE, NULL);
+    Reserved = Reservation.List[0].PartialResourceList.PartialDescriptors[0];
+
+    Window = MakeMemory(CM_RESOURCE_MEMORY_WINDOW_DECODE, 0x100000, 0x2000);
+    HOST_CHECK_MSG(IopResDbConflict(&Window, &PciRoot, &Reserved, NULL),
+                   "a bus window conflicts with a partially overlapping memory reservation with no owner");
+    HOST_CHECK_MSG(IopResDbConflict(&Reserved, NULL, &Window, &PciRoot),
+                   "a memory reservation with no owner is placed inside a partially overlapping bus window");
+    RtlZeroMemory(&Conflicting, sizeof(Conflicting));
+    HOST_CHECK_MSG(IopResDbCheckDescriptor(&Window, &PciRoot, NULL, &Conflicting),
+                   "the resource database reports a memory window overlapping a reservation with no owner");
+    HOST_CHECK_MSG(Conflicting.Type == CmResourceTypeMemory &&
+                   Conflicting.u.Memory.Start.QuadPart == 0x101000 && Conflicting.u.Memory.Length == 0x2000,
+                   "the conflicting descriptor is the memory reservation with no owner");
+    HOST_CHECK_MSG(IopResDbCheckBootDescriptor(&Window, &PciRoot, NULL, FALSE),
+                   "a boot memory window conflicts with a partially overlapping reservation with no owner");
+    Window = MakeMemory(CM_RESOURCE_MEMORY_WINDOW_DECODE, 0x100000, 0x4000);
+    HOST_CHECK_MSG(!IopResDbConflict(&Window, &PciRoot, &Reserved, NULL) &&
+                   !IopResDbCheckDescriptor(&Window, &PciRoot, NULL, NULL),
+                   "a bus window that covers the memory reservation with no owner accepts it");
 
     return HOST_CHECK_DONE();
 }
