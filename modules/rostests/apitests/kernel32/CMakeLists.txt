@@ -52,6 +52,7 @@ list(APPEND SOURCE
     ApiSetCoreSynch.c
     ApplicationRecovery.c
     ApplicationRestart.c
+    AtomNames.c
     AuditAlarmApis.c
     BaseSetLastNTError.c
     BaseThreadInitThunk.c
