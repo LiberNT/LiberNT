@@ -256,6 +256,162 @@ static UINT check_transform_applicable( MSIPACKAGE *package, IStorage *transform
     return ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
+static BOOL parse_transform_product( const WCHAR **str, WCHAR **code, WCHAR **version )
+{
+    const WCHAR *p = *str, *end = p + wcscspn( p, L";" ), *q = wcschr( p, '}' );
+
+    if (*p == '{' && q && q < end)
+    {
+        if (!(*code = msi_strdupW( p, q + 1 - p ))) return FALSE;
+        p = q + 1;
+    }
+    *str = *end ? end + 1 : end;
+    return (*version = msi_strdupW( p, end - p )) != NULL;
+}
+
+static struct transform_desc *parse_transform_revision( const WCHAR *str )
+{
+    struct transform_desc *ret;
+    WCHAR *version = NULL;
+
+    if (!(ret = calloc( 1, sizeof(*ret) ))) return NULL;
+
+    if (!parse_transform_product( &str, &ret->product_code_from, &ret->version_from ) ||
+        !parse_transform_product( &str, &ret->product_code_to, &ret->version_to ) ||
+        !parse_transform_product( &str, &ret->upgrade_code, &version ))
+    {
+        free_transform_desc( ret );
+        return NULL;
+    }
+    free( version );
+    return ret;
+}
+
+struct transform_target
+{
+    WCHAR *product_code;
+    WCHAR *upgrade_code;
+    WCHAR *version;
+};
+
+static void get_transform_target( MSIPACKAGE *package, struct transform_target *target )
+{
+    target->product_code = msi_dup_property( package->db, L"ProductCode" );
+    target->upgrade_code = msi_dup_property( package->db, L"UpgradeCode" );
+    target->version = msi_dup_property( package->db, L"ProductVersion" );
+}
+
+static void free_transform_target( struct transform_target *target )
+{
+    free( target->product_code );
+    free( target->upgrade_code );
+    free( target->version );
+}
+
+static BOOL match_transform_language( MSIPACKAGE *package, MSISUMMARYINFO *si )
+{
+    WCHAR *template = msi_suminfo_dup_string( si, PID_TEMPLATE ), *p, *end;
+    LANGID langid;
+    BOOL ret;
+
+    if (!template) return FALSE;
+    p = wcschr( template, ';' );
+    p = p ? p + 1 : template;
+    langid = wcstol( p, &end, 10 );
+    ret = end != p && !*end && langid == (package->num_langids ? package->langids[0] : 0);
+    free( template );
+    return ret;
+}
+
+static BOOL match_transform_version( const WCHAR *target, UINT flags, const WCHAR *version )
+{
+    DWORD target_ms, target_ls, base_ms, base_ls;
+    int diff;
+
+    if (!target) return FALSE;
+    msi_parse_version_string( target, &target_ms, &target_ls );
+    msi_parse_version_string( version, &base_ms, &base_ls );
+
+    diff = HIWORD( target_ms ) - HIWORD( base_ms );
+    if (!diff && !(flags & MSITRANSFORM_VALIDATE_MAJORVERSION))
+    {
+        diff = LOWORD( target_ms ) - LOWORD( base_ms );
+        if (!diff && !(flags & MSITRANSFORM_VALIDATE_MINORVERSION))
+            diff = HIWORD( target_ls ) - HIWORD( base_ls );
+    }
+    if ((flags & MSITRANSFORM_VALIDATE_NEWLESSBASEVERSION) && diff >= 0) return FALSE;
+    if ((flags & MSITRANSFORM_VALIDATE_NEWLESSEQUALBASEVERSION) && diff > 0) return FALSE;
+    if ((flags & MSITRANSFORM_VALIDATE_NEWEQUALBASEVERSION) && diff) return FALSE;
+    if ((flags & MSITRANSFORM_VALIDATE_NEWGREATEREQUALBASEVERSION) && diff < 0) return FALSE;
+    if ((flags & MSITRANSFORM_VALIDATE_NEWGREATERBASEVERSION) && diff <= 0) return FALSE;
+    return TRUE;
+}
+
+static UINT validate_transform( MSIPACKAGE *package, const struct transform_target *target,
+                                IStorage *transform, BOOL *view_only )
+{
+    static const UINT version_fields =
+        MSITRANSFORM_VALIDATE_MAJORVERSION | MSITRANSFORM_VALIDATE_MINORVERSION |
+        MSITRANSFORM_VALIDATE_UPDATEVERSION;
+    static const UINT version_relations =
+        MSITRANSFORM_VALIDATE_NEWLESSBASEVERSION | MSITRANSFORM_VALIDATE_NEWLESSEQUALBASEVERSION |
+        MSITRANSFORM_VALIDATE_NEWEQUALBASEVERSION | MSITRANSFORM_VALIDATE_NEWGREATEREQUALBASEVERSION |
+        MSITRANSFORM_VALIDATE_NEWGREATERBASEVERSION;
+    struct transform_desc *desc;
+    MSISUMMARYINFO *si;
+    WCHAR *revision;
+    BOOL valid = TRUE;
+    UINT r, flags;
+
+    r = msi_get_suminfo( transform, 0, &si );
+    if (r != ERROR_SUCCESS)
+    {
+        WARN("no summary information!\n");
+        return r;
+    }
+    flags = msi_suminfo_get_int32( si, PID_CHARCOUNT );
+    if (flags == ~0u) flags = 0;
+    *view_only = (flags & MSITRANSFORM_ERROR_VIEWTRANSFORM) != 0;
+    flags >>= 16;
+    TRACE("validation flags 0x%04x\n", flags);
+
+    if (flags & MSITRANSFORM_VALIDATE_LANGUAGE)
+        valid = match_transform_language( package, si );
+    revision = msi_suminfo_dup_string( si, PID_REVNUMBER );
+    msiobj_release( &si->hdr );
+
+    desc = parse_transform_revision( revision ? revision : L"" );
+    free( revision );
+    if (!desc) return ERROR_OUTOFMEMORY;
+    if (valid && (flags & MSITRANSFORM_VALIDATE_PRODUCT))
+        valid = desc->product_code_from && target->product_code &&
+                !wcsicmp( desc->product_code_from, target->product_code );
+    if (valid && (flags & MSITRANSFORM_VALIDATE_UPGRADECODE) && desc->upgrade_code)
+        valid = target->upgrade_code && !wcsicmp( desc->upgrade_code, target->upgrade_code );
+    if (valid && (flags & version_fields) && (flags & version_relations))
+        valid = match_transform_version( target->version, flags, desc->version_from );
+    free_transform_desc( desc );
+    return valid ? ERROR_SUCCESS : ERROR_FUNCTION_FAILED;
+}
+
+static UINT apply_transform( MSIPACKAGE *package, const struct transform_target *target, IStorage *transform,
+                             BOOL embedded )
+{
+    BOOL view_only;
+    STATSTG stat;
+    UINT r;
+
+    if (FAILED(IStorage_Stat( transform, &stat, STATFLAG_NONAME ))) return ERROR_FUNCTION_FAILED;
+    if (!IsEqualGUID( &stat.clsid, &CLSID_MsiTransform )) return ERROR_FUNCTION_FAILED;
+
+    r = validate_transform( package, target, transform, &view_only );
+    if (r != ERROR_SUCCESS || view_only) return r;
+    if (embedded) msi_table_apply_transform( package->db, transform, MSITRANSFORM_ERROR_VIEWTRANSFORM );
+    return msi_table_apply_transform( package->db, transform, 0 );
+}
+#endif
+
 static UINT apply_substorage_transform( MSIPACKAGE *package, MSIDATABASE *patch_db, LPCWSTR name )
 {
     UINT ret = ERROR_FUNCTION_FAILED;
@@ -959,6 +1115,101 @@ UINT msi_apply_patches( MSIPACKAGE *package )
     return r;
 }
 
+#ifdef __LIBERNT__
+static UINT msi_split_transforms( const WCHAR *list, WCHAR ***transforms )
+{
+    UINT i, count = 0;
+    WCHAR prefix = 0;
+
+    *transforms = NULL;
+    if (!list) return ERROR_SUCCESS;
+
+    while (*list == ' ') list++;
+    if (*list == '@' || *list == '|') prefix = *list++;
+    if (!(*transforms = msi_split_string( list, ';' ))) return ERROR_OUTOFMEMORY;
+
+    for (i = 0; (*transforms)[i]; i++)
+    {
+        WCHAR *name = (*transforms)[i];
+
+        StrTrimW( name, L" " );
+        if (!*name) continue;
+        if (prefix && *name != ':' && PathIsRelativeW( name ) != (prefix == '@'))
+        {
+            free( *transforms );
+            *transforms = NULL;
+            return ERROR_INSTALL_TRANSFORM_FAILURE;
+        }
+        (*transforms)[count++] = name;
+    }
+    (*transforms)[count] = NULL;
+    return ERROR_SUCCESS;
+}
+
+static WCHAR *msi_get_transform_path( const WCHAR *package_path, const WCHAR *name )
+{
+    const WCHAR *p = wcsrchr( package_path, '\\' );
+    size_t len = p ? p - package_path + 1 : 0;
+    WCHAR *ret;
+
+    if (!PathIsRelativeW( name )) return wcsdup( name );
+
+    if (!(ret = malloc( (len + wcslen( name ) + 1) * sizeof(WCHAR) ))) return NULL;
+    memcpy( ret, package_path, len * sizeof(WCHAR) );
+    wcscpy( ret + len, name );
+    return ret;
+}
+
+static UINT msi_apply_transform_list( MSIPACKAGE *package, const WCHAR *list, const WCHAR *package_path )
+{
+    struct transform_target target;
+    WCHAR **transforms, *path;
+    UINT i, r;
+
+    if ((r = msi_split_transforms( list, &transforms ))) return r;
+
+    get_transform_target( package, &target );
+    for (i = 0; transforms && transforms[i] && r == ERROR_SUCCESS; i++)
+    {
+        const WCHAR *name = transforms[i];
+        IStorage *stg;
+        HRESULT hr;
+
+        if (*name == ':')
+            hr = IStorage_OpenStorage( package->db->storage, name + 1, NULL, STGM_SHARE_EXCLUSIVE, NULL, 0, &stg );
+        else
+        {
+            if (!(path = msi_get_transform_path( package_path, name )))
+            {
+                r = ERROR_OUTOFMEMORY;
+                break;
+            }
+            hr = StgOpenStorage( path, NULL, STGM_DIRECT | STGM_READ | STGM_SHARE_DENY_WRITE, NULL, 0, &stg );
+            free( path );
+        }
+        if (FAILED(hr))
+        {
+            WARN("failed to open transform %s %#lx\n", debugstr_w(name), hr);
+            r = ERROR_OPEN_FAILED;
+            break;
+        }
+        r = apply_transform( package, &target, stg, *name == ':' );
+        IStorage_Release( stg );
+    }
+    free_transform_target( &target );
+    free( transforms );
+    return r == ERROR_SUCCESS ? ERROR_SUCCESS : ERROR_INSTALL_TRANSFORM_FAILURE;
+}
+
+UINT msi_apply_transforms( MSIPACKAGE *package )
+{
+    WCHAR *list = msi_dup_property( package->db, L"TRANSFORMS" );
+    UINT r = msi_apply_transform_list( package, list, package->PackagePath );
+
+    free( list );
+    return r;
+}
+#else
 UINT msi_apply_transforms( MSIPACKAGE *package )
 {
     LPWSTR xform_list, *xforms;
@@ -998,6 +1249,7 @@ UINT msi_apply_transforms( MSIPACKAGE *package )
     free( xform_list );
     return r;
 }
+#endif
 
 UINT msi_apply_registered_patch( MSIPACKAGE *package, LPCWSTR patch_code )
 {
