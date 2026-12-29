@@ -35,6 +35,7 @@ extern void func_RevocationDate(void);
 extern void func_RevocationTimeout(void);
 extern void func_RootProgram(void);
 extern void func_StoredKeySign(void);
+extern void func_StoreRemoval(void);
 extern void func_StrToName(void);
 extern void func_SystemStoreCa(void);
 extern void func_SerializedStore(void);
@@ -80,6 +81,7 @@ const struct test winetest_testlist[] =
     { "RevocationTimeout", func_RevocationTimeout },
     { "RootProgram", func_RootProgram },
     { "StoredKeySign", func_StoredKeySign },
+    { "StoreRemoval", func_StoreRemoval },
     { "StrToName", func_StrToName },
     { "SystemStoreCa", func_SystemStoreCa },
     { "SerializedStore", func_SerializedStore },

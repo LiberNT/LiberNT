@@ -263,12 +263,19 @@ void CRYPT_RegReadSerializedFromReg(HKEY key, DWORD contextType, HCERTSTORE stor
     } while (!rc);
 }
 
+#ifdef __LIBERNT__
+static BOOL CRYPT_RegReadFromReg(HKEY key, HCERTSTORE store, DWORD disposition)
+#else
 static void CRYPT_RegReadFromReg(HKEY key, HCERTSTORE store, DWORD disposition)
+#endif
 {
     static const WCHAR * const subKeys[] = { L"Certificates", L"CRLs", L"CTLs" };
     static const DWORD contextFlags[] = { CERT_STORE_CERTIFICATE_CONTEXT_FLAG,
      CERT_STORE_CRL_CONTEXT_FLAG, CERT_STORE_CTL_CONTEXT_FLAG };
     DWORD i;
+#ifdef __LIBERNT__
+    BOOL ret = TRUE;
+#endif
 
     for (i = 0; i < ARRAY_SIZE(subKeys); i++)
     {
@@ -277,12 +284,24 @@ static void CRYPT_RegReadFromReg(HKEY key, HCERTSTORE store, DWORD disposition)
 
         rc = RegCreateKeyExW(key, subKeys[i], 0, NULL, 0, KEY_READ, NULL,
          &hKey, NULL);
+#ifdef __LIBERNT__
+        /* A read-only caller cannot create a missing key, which only means that it is empty */
+        if (rc)
+            rc = RegOpenKeyExW(key, subKeys[i], 0, KEY_READ, &hKey);
+#endif
         if (!rc)
         {
             CRYPT_RegReadSerializedFromReg(hKey, contextFlags[i], store, disposition);
             RegCloseKey(hKey);
         }
+#ifdef __LIBERNT__
+        else if (rc != ERROR_FILE_NOT_FOUND && rc != ERROR_KEY_DELETED)
+            ret = FALSE;
+#endif
     }
+#ifdef __LIBERNT__
+    return ret;
+#endif
 }
 
 #ifdef __LIBERNT__
@@ -809,6 +828,9 @@ static BOOL WINAPI CRYPT_RegControl(HCERTSTORE hCertStore, DWORD dwFlags,
     {
         HCERTSTORE memStore;
         DWORD ret;
+#ifdef __LIBERNT__
+        BOOL complete = TRUE;
+#endif
 
         EnterCriticalSection(&store->cs);
         CRYPT_RegFlushStore(store, FALSE);
@@ -836,9 +858,16 @@ static BOOL WINAPI CRYPT_RegControl(HCERTSTORE hCertStore, DWORD dwFlags,
             if (store->roaming_dir)
                 CRYPT_RoamingReadFromDir(store->roaming_dir, memStore, CERT_STORE_ADD_REPLACE_EXISTING);
             else
-#endif
+                complete = CRYPT_RegReadFromReg(store->key, memStore, CERT_STORE_ADD_REPLACE_EXISTING);
+            /* FIXME: Windows 11 also fails the resync with ERROR_ACCESS_DENIED when the registry cannot be read */
+            if (complete && memStore)
+                I_CertUpdateStore(store->memStore, memStore, 0, 0);
+            else
+                SetEvent(store->key_modified_event);
+#else
             CRYPT_RegReadFromReg(store->key, memStore, CERT_STORE_ADD_REPLACE_EXISTING);
             I_CertUpdateStore(store->memStore, memStore, 0, 0);
+#endif
             CertCloseStore(memStore, 0);
         }
 #ifdef __LIBERNT__

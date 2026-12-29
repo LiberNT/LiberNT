@@ -35,6 +35,7 @@ list(APPEND SOURCE
     RootProgram.c
     SerializedStore.c
     StoredKeySign.c
+    StoreRemoval.c
     StrToName.c
     SystemStoreCa.c
     SystemStoreLowIntegrity.c
