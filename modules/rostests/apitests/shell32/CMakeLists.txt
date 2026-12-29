@@ -47,6 +47,7 @@ list(APPEND SOURCE
     DesktopIconPlaces.cpp
     IconPositions.cpp
     ImageAssociations.cpp
+    LinkPropertiesSlow.cpp
     LockServer.cpp
     NewMenuLocal.cpp
     Int64ToString.cpp

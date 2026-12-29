@@ -1628,32 +1628,144 @@ BOOL CShellLink::GetTargetPath(PWSTR Path)
     return m_sPath && *m_sPath && SUCCEEDED(StringCchCopyW(Path, MAX_PATH, m_sPath));
 }
 
-HRESULT CShellLink::ResolveTarget(PWSTR Path)
+/* How long a caller without a window waits for the target when it names no time of its own, in milliseconds */
+#define LINK_RESOLVE_WAIT 3000
+
+struct TARGET_CHECK
 {
-    WCHAR Current[MAX_PATH], Other[MAX_PATH];
-    LPWSTR Relative = NULL;
-    BOOL Found;
+    volatile LONG References;
+    HANDLE Done;
+    HANDLE Token;
+    HMODULE Module;
+    CComHeapPtr<WCHAR> Stored, Relative, Link;
+    WCHAR Path[MAX_PATH];
+    BOOL Moved;
+    HRESULT Result;
+
+    void Run()
+    {
+        WCHAR Other[MAX_PATH];
+        LPWSTR Beside = NULL;
+
+        Result = CheckTarget(Path);
+        /* TODO: search for the moved target and offer to delete the shortcut */
+        if (Result != S_FALSE)
+            return;
+        Moved = Stored && SUCCEEDED(StringCchCopyW(Other, _countof(Other), Stored)) && !PathIsRelativeW(Other) &&
+                CheckTarget(Other) == S_OK;
+        if (!Moved && Relative && Link)
+        {
+            ShellLink_UpdatePath(Relative, Link, NULL, &Beside);
+            Moved = Beside && SUCCEEDED(StringCchCopyW(Other, _countof(Other), Beside)) && !PathIsRelativeW(Other) &&
+                    CheckTarget(Other) == S_OK;
+            HeapFree(GetProcessHeap(), 0, Beside);
+        }
+        if (Moved)
+            StringCchCopyW(Path, _countof(Path), Other);
+    }
+
+    void Release()
+    {
+        LONG Left = InterlockedDecrement(&References);
+
+        ATLASSERT(Left >= 0);
+        if (Left)
+            return;
+        if (Done)
+            CloseHandle(Done);
+        if (Token)
+            CloseHandle(Token);
+        delete this;
+    }
+};
+
+static DWORD WINAPI TargetCheckThread(LPVOID Parameter)
+{
+    TARGET_CHECK *Check = (TARGET_CHECK *)Parameter;
+    HMODULE Module = Check->Module;
+
+    if (!Check->Token || SetThreadToken(NULL, Check->Token))
+        Check->Run();
+    SetEvent(Check->Done);
+    Check->Release();
+    FreeLibraryAndExitThread(Module, 0);
+}
+
+/* FALSE when the time ran out: the check then belongs to its thread */
+static BOOL RunInTime(TARGET_CHECK *Check, DWORD Limit)
+{
+    HANDLE Thread;
+
+    if (Limit == INFINITE ||
+        (!LntIsSlowPath(Check->Path) && !(Check->Stored && LntIsSlowPath(Check->Stored)) &&
+         !(Check->Relative && Check->Link && LntIsSlowPath(Check->Link))))
+    {
+        Check->Run();
+        return TRUE;
+    }
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_IMPERSONATE, TRUE, &Check->Token))
+    {
+        Check->Token = NULL;
+        if (GetLastError() != ERROR_NO_TOKEN)
+            return TRUE;
+    }
+    Check->Done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!Check->Done ||
+        !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)TargetCheckThread, &Check->Module))
+    {
+        Check->Result = E_OUTOFMEMORY;
+        return TRUE;
+    }
+    InterlockedIncrement(&Check->References);
+    Thread = CreateThread(NULL, 0, TargetCheckThread, Check, 0, NULL);
+    if (!Thread)
+    {
+        FreeLibrary(Check->Module);
+        Check->Release();
+        Check->Result = E_OUTOFMEMORY;
+        return TRUE;
+    }
+    CloseHandle(Thread);
+    return WaitForSingleObject(Check->Done, Limit) == WAIT_OBJECT_0;
+}
+
+HRESULT CShellLink::ResolveTarget(PWSTR Path, DWORD Limit)
+{
+    WCHAR Current[MAX_PATH];
+    TARGET_CHECK *Check;
+    BOOL Moved = FALSE;
     HRESULT hr;
 
     if (!GetTargetPath(Path))
         return S_OK;
 
-    hr = CheckTarget(Path);
-    /* TODO: search for the moved target and offer to delete the shortcut */
-    if (hr == S_FALSE)
+    Check = new TARGET_CHECK();
+    if (!Check)
+        return E_OUTOFMEMORY;
+    Check->References = 1;
+    Check->Result = E_ACCESSDENIED;
+    hr = StringCchCopyW(Check->Path, _countof(Check->Path), Path);
+    if (SUCCEEDED(hr) && m_sPath && (m_Header.dwFlags & SLDF_HAS_LINK_INFO))
+        hr = SHStrDupW(m_sPath, &Check->Stored);
+    if (SUCCEEDED(hr) && m_sPathRel && m_sLinkPath)
+        hr = SHStrDupW(m_sPathRel, &Check->Relative);
+    if (SUCCEEDED(hr) && Check->Relative)
+        hr = SHStrDupW(m_sLinkPath, &Check->Link);
+    if (SUCCEEDED(hr) && !RunInTime(Check, Limit))
     {
-        Found = m_sPath && (m_Header.dwFlags & SLDF_HAS_LINK_INFO) && SUCCEEDED(StringCchCopyW(Other, _countof(Other), m_sPath)) &&
-                !PathIsRelativeW(Other) && CheckTarget(Other) == S_OK;
-        if (!Found && m_sPathRel && m_sLinkPath)
-        {
-            ShellLink_UpdatePath(m_sPathRel, m_sLinkPath, NULL, &Relative);
-            Found = Relative && SUCCEEDED(StringCchCopyW(Other, _countof(Other), Relative)) &&
-                    !PathIsRelativeW(Other) && CheckTarget(Other) == S_OK;
-            HeapFree(GetProcessHeap(), 0, Relative);
-        }
-        if (!Found)
-            return S_FALSE;
-        StringCchCopyW(Path, MAX_PATH, Other);
+        hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+    }
+    else if (SUCCEEDED(hr))
+    {
+        hr = Check->Result;
+        Moved = Check->Moved;
+        ATLASSERT(!Moved || hr == S_FALSE);
+        StringCchCopyW(Path, MAX_PATH, Check->Path);
+    }
+    Check->Release();
+
+    if (Moved)
+    {
         m_Header.dwFlags &= ~SLDF_HAS_EXP_SZ;
         RemoveDataBlock(EXP_SZ_LINK_SIG);
         return SetTargetFromPIDLOrPath(NULL, Path);
@@ -1667,6 +1779,17 @@ HRESULT CShellLink::ResolveTarget(PWSTR Path)
 }
 
 HRESULT STDMETHODCALLTYPE CShellLink::Resolve(HWND hwnd, DWORD fFlags)
+{
+    DWORD Limit = HIWORD(fFlags);
+
+    if (!(fFlags & SLR_NO_UI))
+        Limit = INFINITE;
+    else if (!Limit || Limit == 0xFFFF)
+        Limit = LINK_RESOLVE_WAIT;
+    return ResolveInTime(hwnd, fFlags, Limit);
+}
+
+HRESULT CShellLink::ResolveInTime(HWND hwnd, DWORD fFlags, DWORD Limit)
 {
     HRESULT hr = S_OK;
     BOOL bSuccess;
@@ -1735,7 +1858,7 @@ HRESULT STDMETHODCALLTYPE CShellLink::Resolve(HWND hwnd, DWORD fFlags)
         return hr;
 
     WCHAR Target[MAX_PATH];
-    hr = ResolveTarget(Target);
+    hr = ResolveTarget(Target, Limit);
     if (hr == S_FALSE && !(fFlags & SLR_NO_UI))
         ShowMissingTarget(hwnd, Target);
     return hr;
@@ -3087,7 +3210,7 @@ HRESULT STDMETHODCALLTYPE CShellLink::InvokeCommand(LPCMINVOKECOMMANDINFO lpici)
     /* FIXME: get using interface set from IObjectWithSite?? */
     // NOTE: We might need an extended version of Resolve that provides us with paths...
     BOOL bStarts = idCmd != IDCMD_OPENFILELOCATION;
-    HRESULT hr = Resolve(lpici->hwnd, (!bStarts || (lpici->fMask & CMIC_MASK_FLAG_NO_UI)) ? SLR_NO_UI : 0);
+    HRESULT hr = ResolveInTime(lpici->hwnd, (!bStarts || (lpici->fMask & CMIC_MASK_FLAG_NO_UI)) ? SLR_NO_UI : 0, INFINITE);
     if (FAILED(hr) && (bStarts || hr != E_ACCESSDENIED))
     {
         TRACE("failed to resolve component error 0x%08x\n", hr);

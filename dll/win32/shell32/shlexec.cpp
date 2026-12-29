@@ -2372,11 +2372,13 @@ static BOOL ShellExecute_ShellLinkWithProcess(LPSHELLEXECUTEINFOW psei)
 
     CComPtr<IPersistFile> file;
     if (FAILED(link->QueryInterface(IID_PPV_ARG(IPersistFile, &file))) ||
-        FAILED(file->Load(psei->lpFile, STGM_READ)) ||
-        link->Resolve(psei->hwnd, SLR_NO_UI) != S_OK)
+        FAILED(file->Load(psei->lpFile, STGM_READ)))
     {
         return FALSE;
     }
+    HRESULT hr = link->Resolve(psei->hwnd, MAKELONG(SLR_NO_UI, 0xFFFE));
+    if (hr != S_OK && hr != HRESULT_FROM_WIN32(ERROR_TIMEOUT))
+        return FALSE;
 
     WCHAR target[MAX_PATH], args[MAX_PATH * 4], dir[MAX_PATH], expanded[MAX_PATH];
     INT show = SW_SHOWNORMAL;

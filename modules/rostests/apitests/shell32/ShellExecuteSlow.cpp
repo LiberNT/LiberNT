@@ -9,6 +9,7 @@
 #include <winsock2.h>
 #include <shellutils.h>
 #include <heldserver.h>
+#include <unaskedlink.h>
 #include "../include/waitlimit.h"
 
 static void TestSlow(PCSTR What, SHELLEXECUTEINFOW *Info)
@@ -78,59 +79,6 @@ static void TestProcessHandle(void)
     CloseHandle(Info.hProcess);
 }
 
-/* a file that nobody has to ask the server for */
-class CUnaskedFile : public IFileSystemBindData
-{
-public:
-    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
-    {
-        *ppv = riid == IID_IUnknown || riid == IID_IFileSystemBindData ? static_cast<IFileSystemBindData *>(this) : NULL;
-        return *ppv ? S_OK : E_NOINTERFACE;
-    }
-    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
-    STDMETHODIMP_(ULONG) Release() override { return 1; }
-    STDMETHODIMP SetFindData(const WIN32_FIND_DATAW *) override { return S_OK; }
-    STDMETHODIMP GetFindData(WIN32_FIND_DATAW *Data) override
-    {
-        ZeroMemory(Data, sizeof(*Data));
-        Data->dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
-        return S_OK;
-    }
-};
-
-/* written by hand ([MS-SHLLINK] 2.1 and 2.2), because IShellLinkW asks the server when it gets a target */
-static BOOL CreateLink(PCWSTR Path, PCWSTR Target)
-{
-    struct
-    {
-        DWORD Size;
-        CLSID Class;
-        DWORD Flags;
-        BYTE Rest[52];
-        WORD ListSize;
-    } Header = { 0x4C, CLSID_ShellLink, SLDF_HAS_ID_LIST | SLDF_UNICODE };
-    CComPtr<IBindCtx> Context;
-    CComHeapPtr<ITEMIDLIST> Item;
-    CUnaskedFile Data;
-    DWORD Written;
-    HANDLE File;
-    BOOL Done;
-
-    C_ASSERT(FIELD_OFFSET(decltype(Header), ListSize) == 0x4C);
-    if (FAILED(CreateBindCtx(0, &Context)) || FAILED(Context->RegisterObjectParam((LPOLESTR)STR_FILE_SYS_BIND_DATA, &Data)) ||
-        FAILED(SHParseDisplayName(Target, Context, &Item, 0, NULL)))
-        return FALSE;
-    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (File == INVALID_HANDLE_VALUE)
-        return FALSE;
-    *(int *)&Header.Rest[36] = SW_SHOWNORMAL;
-    Header.ListSize = (WORD)ILGetSize(Item);
-    Done = WriteFile(File, &Header, FIELD_OFFSET(decltype(Header), ListSize) + sizeof(WORD), &Written, NULL) &&
-           WriteFile(File, Item, Header.ListSize, &Written, NULL);
-    CloseHandle(File);
-    return Done;
-}
-
 START_TEST(ShellExecuteSlow)
 {
     CCoInit Init;
@@ -163,7 +111,7 @@ START_TEST(ShellExecuteSlow)
     HeldServerPath(14, L"\\lntheld\\file.txt", File, _countof(File));
     GetTempPathW(_countof(Link), Link);
     PathAppendW(Link, L"lntslow.lnk");
-    if (!CreateLink(Link, File))
+    if (!CreateUnaskedLink(Link, File))
     {
         ok(FALSE, "The shortcut could not be created, error %lu\n", GetLastError());
         DeleteFileW(Link);
@@ -177,10 +125,10 @@ START_TEST(ShellExecuteSlow)
     TestSlow("A shortcut", &Info);
 
     HeldServerPath(15, L"\\lntheld\\file.txt", File, _countof(File));
-    ok(CreateLink(Link, File), "The shortcut could not be created, error %lu\n", GetLastError());
+    ok(CreateUnaskedLink(Link, File), "The shortcut could not be created, error %lu\n", GetLastError());
     TestSlowMenu("The menu of a shortcut", Link, NULL);
     HeldServerPath(16, L"\\lntheld\\file.txt", File, _countof(File));
-    ok(CreateLink(Link, File), "The shortcut could not be created, error %lu\n", GetLastError());
+    ok(CreateUnaskedLink(Link, File), "The shortcut could not be created, error %lu\n", GetLastError());
     TestSlowMenu("The menu of a shortcut, with parameters", Link, L"parameter");
     DeleteFileW(Link);
     WSACleanup();
