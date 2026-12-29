@@ -1191,6 +1191,136 @@ SelectDriverFromOtherPackage(
     return SetupDiSetSelectedDriverW(DevInstData->hDevInfo, &DevInstData->devInfoData, &BestDriver);
 }
 
+static BOOL
+RemoveDevice(
+    IN HDEVINFO DeviceInfoSet,
+    IN PSP_DEVINFO_DATA DeviceInfoData,
+    IN OUT PBOOL RebootNeeded)
+{
+    DEVINSTDATA DevInstData;
+
+    if (!SetupDiCallClassInstaller(DIF_REMOVE, DeviceInfoSet, DeviceInfoData))
+        return FALSE;
+
+    ZeroMemory(&DevInstData, sizeof(DevInstData));
+    DevInstData.hDevInfo = DeviceInfoSet;
+    DevInstData.devInfoData = *DeviceInfoData;
+    if (InstallNeedsReboot(&DevInstData))
+        *RebootNeeded = TRUE;
+
+    return TRUE;
+}
+
+static BOOL
+IsDeviceRegistered(
+    IN HDEVINFO DeviceInfoSet,
+    IN PSP_DEVINFO_DATA DeviceInfoData)
+{
+    static const WCHAR EnumPath[] = L"SYSTEM\\CurrentControlSet\\Enum\\";
+    WCHAR KeyName[_countof(EnumPath) + MAX_DEVICE_ID_LEN];
+    DWORD Phantom = 0, Size = sizeof(Phantom);
+
+    wcscpy(KeyName, EnumPath);
+    if (!SetupDiGetDeviceInstanceIdW(DeviceInfoSet, DeviceInfoData, KeyName + wcslen(KeyName), MAX_DEVICE_ID_LEN, NULL))
+        return FALSE;
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, KeyName, L"Phantom", RRF_RT_REG_DWORD, NULL, &Phantom, &Size) == ERROR_SUCCESS &&
+        Phantom != 0)
+    {
+        SetLastError(ERROR_NO_SUCH_DEVINST);
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+/* TODO: Remove the child devices that are not present. */
+static VOID
+RemoveChildDevices(
+    IN DEVINST DevInst,
+    IN OUT PBOOL RebootNeeded)
+{
+    WCHAR InstanceId[MAX_DEVICE_ID_LEN];
+    SP_DEVINFO_DATA DeviceInfoData = { sizeof(DeviceInfoData) };
+    HDEVINFO DeviceInfoSet;
+    DEVINST Child, Sibling;
+    CONFIGRET Status;
+
+    Status = CM_Get_Child(&Child, DevInst, 0);
+    while (Status == CR_SUCCESS)
+    {
+        Status = CM_Get_Sibling(&Sibling, Child, 0);
+        RemoveChildDevices(Child, RebootNeeded);
+
+        if (CM_Get_Device_IDW(Child, InstanceId, _countof(InstanceId), 0) == CR_SUCCESS)
+        {
+            DeviceInfoSet = SetupDiCreateDeviceInfoList(NULL, NULL);
+            if (DeviceInfoSet != INVALID_HANDLE_VALUE)
+            {
+                if (SetupDiOpenDeviceInfoW(DeviceInfoSet, InstanceId, NULL, 0, &DeviceInfoData))
+                    RemoveDevice(DeviceInfoSet, &DeviceInfoData, RebootNeeded);
+                SetupDiDestroyDeviceInfoList(DeviceInfoSet);
+            }
+        }
+
+        Child = Sibling;
+    }
+}
+
+BOOL WINAPI
+DiUninstallDevice(
+    IN HWND hwndParent OPTIONAL,
+    IN HDEVINFO DeviceInfoSet,
+    IN PSP_DEVINFO_DATA DeviceInfoData,
+    IN DWORD Flags,
+    OUT PBOOL NeedReboot OPTIONAL)
+{
+    BOOL RebootNeeded = FALSE;
+
+    TRACE("DiUninstallDevice(%p %p %p 0x%lx %p)\n", hwndParent, DeviceInfoSet, DeviceInfoData, Flags, NeedReboot);
+
+    if (Flags)
+    {
+        SetLastError(ERROR_INVALID_FLAGS);
+        return FALSE;
+    }
+
+    if (NeedReboot)
+        *NeedReboot = FALSE;
+
+    if (!DeviceInfoSet || DeviceInfoSet == INVALID_HANDLE_VALUE)
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (!DeviceInfoData)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!IsUserAdmin())
+    {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+
+    if (!IsDeviceRegistered(DeviceInfoSet, DeviceInfoData))
+        return FALSE;
+
+    RemoveChildDevices(DeviceInfoData->DevInst, &RebootNeeded);
+
+    if (!RemoveDevice(DeviceInfoSet, DeviceInfoData, &RebootNeeded))
+        return FALSE;
+
+    if (NeedReboot)
+        *NeedReboot = RebootNeeded;
+    else if (RebootNeeded)
+        SetupPromptReboot(NULL, hwndParent, FALSE);
+
+    SetLastError(ERROR_SUCCESS);
+    return TRUE;
+}
+
 BOOL WINAPI
 DiUninstallDriverW(
     IN HWND hwndParent OPTIONAL,
