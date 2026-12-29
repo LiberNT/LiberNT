@@ -187,6 +187,15 @@ RPC_STATUS RpcServerAssoc_GetAssociation(LPCSTR Protseq, LPCSTR NetworkAddr,
     return RPC_S_OK;
 }
 
+#ifdef __LIBERNT__
+void RpcAssoc_AddRef(RpcAssoc *assoc)
+{
+    EnterCriticalSection(&assoc_list_cs);
+    assoc->refs++;
+    LeaveCriticalSection(&assoc_list_cs);
+}
+#endif
+
 ULONG RpcAssoc_Release(RpcAssoc *assoc)
 {
     ULONG refs;

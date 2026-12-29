@@ -1023,7 +1023,11 @@ RPC_STATUS RPC_ENTRY RpcBindingCopy(
   DestBinding->Endpoint = strdup(SrcBinding->Endpoint);
   DestBinding->NetworkOptions = wcsdup(SrcBinding->NetworkOptions);
   DestBinding->CookieAuth = wcsdup(SrcBinding->CookieAuth);
+#ifdef __LIBERNT__
+  if (SrcBinding->Assoc) RpcAssoc_AddRef(SrcBinding->Assoc);
+#else
   if (SrcBinding->Assoc) SrcBinding->Assoc->refs++;
+#endif
   DestBinding->Assoc = SrcBinding->Assoc;
 
   if (SrcBinding->AuthInfo) RpcAuthInfo_AddRef(SrcBinding->AuthInfo);
