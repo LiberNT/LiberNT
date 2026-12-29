@@ -290,6 +290,8 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
     hr = IAudioEndpointVolume_GetChannelCount(volume, &channels);
     ok(hr == S_OK && channels != 0, "flow %u: channels %#lx %u\n", flow, hr, channels);
     hr = IAudioEndpointVolume_QueryHardwareSupport(volume, &mask);
+    ok(hr == S_OK, "flow %u: QueryHardwareSupport %#lx\n", flow, hr);
+    if (FAILED(hr)) goto done;
     if (!node && (mask & ENDPOINT_HARDWARE_SUPPORT_VOLUME))
     {
         skip("flow %u: the levels of this device are not known\n", flow);
@@ -297,6 +299,7 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
     }
     if (node)
     {
+        ok(mask & ENDPOINT_HARDWARE_SUPPORT_VOLUME, "flow %u: the device has a volume node, hardware %#lx\n", flow, mask);
         ok(channels == node->channels, "flow %u: %u channels, the device has %lu\n", flow, channels, node->channels);
         if (node->minimum != DB(-74) || node->maximum != 0 || node->step != DB(1) || channels != 2)
         {
@@ -310,7 +313,7 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
     }
     ok(channels == 2, "flow %u: %u channels\n", flow, channels);
     expected = node ? &hardware_volume : &software_volume;
-    ok(hr == S_OK && mask == expected->support, "flow %u: hardware %#lx %#lx\n", flow, hr, mask);
+    ok(mask == expected->support, "flow %u: hardware %#lx\n", flow, mask);
     hr = IAudioEndpointVolume_GetVolumeRange(volume, &mindb, &maxdb, &inc);
     ok(hr == S_OK && mindb == expected->mindb && maxdb == 0.0f && inc == expected->inc, "flow %u: range %#lx %f..%f %f\n", flow, hr, mindb, maxdb, inc);
     hr = IAudioEndpointVolume_GetMute(volume, &mute);
