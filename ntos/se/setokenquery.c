@@ -269,6 +269,20 @@ SepAnswerWithOneHolder(
     return Room;
 }
 
+static
+VOID
+SepAnswerWithHash(
+    _Out_ PSID_AND_ATTRIBUTES_HASH Answer,
+    _In_ const SID_AND_ATTRIBUTES_HASH *Hash,
+    _In_ PSID_AND_ATTRIBUTES Holders,
+    _In_ ULONG Count)
+{
+    ASSERT(Hash->SidCount == Count);
+
+    *Answer = *Hash;
+    Answer->SidAttr = (Count != 0) ? Holders : NULL;
+}
+
 /*
  * Everything an access check reads from a token, gathered in one block: the
  * holders with their lookup hashes, the privileges and what identifies the
@@ -345,9 +359,9 @@ SepAnswerAccessInformation(
     }
     ASSERT(Bodies == (PUCHAR)Buffer + Room);
 
-    RtlSidHashInitialize(Holders, Token->UserAndGroupCount, SidHash);
-    RtlSidHashInitialize(Restricted, Token->RestrictedSidCount, RestrictedHash);
-    RtlSidHashInitialize(Capabilities, CapabilityCount, CapabilitiesHash);
+    SepAnswerWithHash(SidHash, &Token->SidHash, Holders, Token->UserAndGroupCount);
+    SepAnswerWithHash(RestrictedHash, &Token->RestrictedSidHash, Restricted, Token->RestrictedSidCount);
+    SepAnswerWithHash(CapabilitiesHash, &Token->CapabilitiesHash, Capabilities, CapabilityCount);
 
     if ((ULONG_PTR)Buffer != Placed)
     {
@@ -1897,6 +1911,7 @@ NtSetInformationToken(
             if (Count == 0 && *RtlSubAuthorityCountSid(Current) != 0)
             {
                 *RtlSubAuthoritySid(Current, *RtlSubAuthorityCountSid(Current) - 1) = Asked;
+                SepRenewSidHash(Token);
                 SepLimitPrivilegesToIntegrity(Token);
                 break;
             }
@@ -1909,6 +1924,7 @@ NtSetInformationToken(
             }
 
             RtlCopyMemory(Current, Label->Label.Sid, Asked);
+            SepRenewSidHash(Token);
             SepLimitPrivilegesToIntegrity(Token);
             break;
         }

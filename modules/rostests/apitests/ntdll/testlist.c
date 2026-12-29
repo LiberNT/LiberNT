@@ -227,6 +227,7 @@ extern void func_BnoIsolation(void);
 extern void func_LowBoxCapabilities(void);
 extern void func_LowBoxHandles(void);
 extern void func_TokenPrivileges(void);
+extern void func_TokenSidHash(void);
 extern void func_NtSetTimerEx(void);
 extern void func_NtSetValueKey(void);
 extern void func_NtSetVolumeInformationFile(void);
@@ -627,6 +628,7 @@ const struct test winetest_testlist[] =
     { "LowBoxCapabilities", func_LowBoxCapabilities },
     { "LowBoxHandles", func_LowBoxHandles },
     { "TokenPrivileges",                   func_TokenPrivileges },
+    { "TokenSidHash",                      func_TokenSidHash },
     { "NtSetTimerEx",                   func_NtSetTimerEx },
     { "NtSetValueKey",                  func_NtSetValueKey},
     { "NtSetVolumeInformationFile",     func_NtSetVolumeInformationFile },

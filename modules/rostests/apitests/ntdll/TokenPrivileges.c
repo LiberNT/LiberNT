@@ -44,7 +44,7 @@ Hold(HANDLE Token, ULONG Privilege)
     return NtAdjustPrivilegesToken(Token, FALSE, &New, 0, NULL, NULL) == STATUS_SUCCESS;
 }
 
-static BOOLEAN
+BOOLEAN
 BorrowCreateToken(VOID)
 {
     PROCESSENTRY32W Entry = {sizeof(Entry)};
