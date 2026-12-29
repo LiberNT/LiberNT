@@ -573,6 +573,7 @@ START_TEST(RestrictedToken)
     WCHAR Sddl[512];
     HANDLE Event, Opened;
     DWORD Error, Value, Length, Iteration;
+    BOOL Success, Wow64 = FALSE;
     ULONG Failures = 0;
 
     Base = SbxOpenToken(TOKEN_ALL_ACCESS);
@@ -594,8 +595,13 @@ START_TEST(RestrictedToken)
     ok(Restricted != NULL, "CreateRestrictedToken failed %lu\n", GetLastError());
     if (!Restricted) goto Cleanup;
 
-    ok(GetTokenInformation(Restricted, TokenIsRestricted, &Value, sizeof(Value), &Length) && Value == 1,
-       "TokenIsRestricted not reported\n");
+    IsWow64Process(GetCurrentProcess(), &Wow64);
+    Success = GetTokenInformation(Restricted, TokenIsRestricted, &Value, sizeof(Value), &Length);
+    if (Wow64)
+        ok(!Success && GetLastError() == ERROR_INVALID_PARAMETER, "TokenIsRestricted answered a 32-bit program\n");
+    else
+        ok(Success && Value == 1, "TokenIsRestricted not reported\n");
+    Value = 0;
     ok(GetTokenInformation(Restricted, TokenHasRestrictions, &Value, sizeof(Value), &Length) && Value == 1,
        "TokenHasRestrictions not reported\n");
     ok(!IsTokenRestricted(Base), "base token reports restricted\n");
