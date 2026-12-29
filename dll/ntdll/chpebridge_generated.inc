@@ -4478,7 +4478,7 @@ NTSTATUS NTAPI ChpeAutoRtlDuplicateUnicodeString(ULONG a0, PCUNICODE_STRING a1, 
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlDuplicateUnicodeString), __typeof__(&RtlDuplicateUnicodeString)), "RtlDuplicateUnicodeString bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/atom.c */
+/* Native definition: sdk/lib/rtl/atomtable.c */
 #ifdef RtlEmptyAtomTable
 #undef RtlEmptyAtomTable
 #endif
@@ -5100,7 +5100,7 @@ NTSTATUS NTAPI ChpeAutoRtlGetGroupSecurityDescriptor(PSECURITY_DESCRIPTOR a0, PS
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlGetGroupSecurityDescriptor), __typeof__(&RtlGetGroupSecurityDescriptor)), "RtlGetGroupSecurityDescriptor bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/atom.c */
+/* Native definition: sdk/lib/rtl/atomtable.c */
 #ifdef RtlGetIntegerAtom
 #undef RtlGetIntegerAtom
 #endif

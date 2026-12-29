@@ -50,7 +50,7 @@ list(APPEND SOURCE
     altitude.c
     appverifier.c
     assert.c
-    atom.c
+    atomtable.c
     avltable.c
     bitmap.c
     bitmaprun.c

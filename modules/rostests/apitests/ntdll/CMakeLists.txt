@@ -333,6 +333,7 @@ list(APPEND SOURCE
     PfxPrefixTable.c
     RtlAddressInSectionTable.c
     RtlAddMandatoryAce.c
+    RtlAtomNames.c
     RtlCompareAltitudes.c
     RtlCopyMemoryNonTemporal.c
     RtlEnumerateGenericTableLikeADirectory.c
