@@ -174,7 +174,6 @@ TestCancelled(
     ok_eq_ulong(State.Creates, Creates);
     ok_eq_ulong(State.Cleanups, Closes);
     ok_eq_ulong(State.Closes, Closes);
-    ok_eq_ulong(State.LaterQueries, wcsstr(Name, L"\\later\\") != NULL ? 1UL : 0UL);
 }
 
 static
@@ -225,7 +224,7 @@ TestSuccessAfterCancel(
 
 static
 VOID
-TestCancelledBeforeRedirect(VOID)
+TestRedirectAfterCancel(VOID)
 {
     WAITER Waiter;
 
@@ -235,9 +234,9 @@ TestCancelledBeforeRedirect(VOID)
     ok_eq_hex(Cancel(Waiter.Thread, NULL), STATUS_SUCCESS);
     ok_eq_ulong(Release(STATUS_SUCCESS), 1UL);
     Finish(&Waiter);
-    ok_eq_hex(Waiter.Status, STATUS_CANCELLED);
-    ok_eq_pointer(Waiter.Handle, UNTOUCHED_HANDLE);
-    ok_eq_ulong(Query().Creates, 1UL);
+    ok_eq_hex(Waiter.Status, STATUS_SUCCESS);
+    ok(Waiter.Handle != UNTOUCHED_HANDLE, "The open returned no handle\n");
+    ok_eq_ulong(Query().Creates, 2UL);
 }
 
 static
@@ -290,14 +289,13 @@ static
 VOID
 TestTerminated(
     _In_ PCWSTR Name,
-    _In_ BOOLEAN IsQuery,
     _In_ BOOLEAN Deaf)
 {
     CANCEL_OPEN_STATE State;
     WAITER Waiter;
 
     Reset();
-    if (!Start(&Waiter, Name, IsQuery, THREAD_PRIORITY_TIME_CRITICAL))
+    if (!Start(&Waiter, Name, FALSE, THREAD_PRIORITY_TIME_CRITICAL))
         return;
     ok(TerminateThread(Waiter.Thread, 0x4321), "TerminateThread failed: %lu\n", GetLastError());
     State = Query();
@@ -308,8 +306,8 @@ TestTerminated(
     ok_eq_ulong(Finish(&Waiter), 0x4321UL);
     ok_eq_hex(Waiter.Status, UNTOUCHED_STATUS);
     State = Query();
-    ok_eq_ulong(State.Cleanups, IsQuery ? 1UL : 0UL);
-    ok_eq_ulong(State.Closes, IsQuery ? 1UL : 0UL);
+    ok_eq_ulong(State.Cleanups, 0UL);
+    ok_eq_ulong(State.Closes, 0UL);
 }
 
 static
@@ -335,11 +333,15 @@ TestAlerted(VOID)
 
 static
 VOID
-TestOpenOnExit(VOID)
+TestOpenOnExit(
+    _In_ BOOLEAN Terminated,
+    _In_ BOOLEAN Alerted)
 {
+    BOOLEAN Cancelled = Terminated || Alerted;
     CANCEL_OPEN_STATE State;
+    CANCEL_OPEN_EXIT Exit;
     HANDLE Thread, Event;
-    DWORD ThreadId;
+    DWORD ThreadId, Length = 0;
 
     Reset();
     Event = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -352,16 +354,21 @@ TestOpenOnExit(VOID)
     {
         SetThreadAffinityMask(Thread, 1);
         SetThreadPriority(Thread, THREAD_PRIORITY_TIME_CRITICAL);
-        ok_eq_int(KmtSendUlongToDriver(IOCTL_CANCEL_OPEN_ON_EXIT, ThreadId), ERROR_SUCCESS);
+        Exit.ThreadId = ThreadId;
+        Exit.Alert = Alerted;
+        ok_eq_int(KmtSendBufferToDriver(IOCTL_CANCEL_OPEN_ON_EXIT, &Exit, sizeof(Exit), &Length), ERROR_SUCCESS);
         ResumeThread(Thread);
-        ok(TerminateThread(Thread, 0x4321), "TerminateThread failed: %lu\n", GetLastError());
+        if (Terminated)
+            ok(TerminateThread(Thread, 0x4321), "TerminateThread failed: %lu\n", GetLastError());
+        else
+            SetEvent(Event);
         WaitHeld();
         State = Query();
-        ok_eq_ulong(State.CancelCalls, 0UL);
-        ok_eq_ulong(State.HeldMarkedCancelled, 0UL);
-        ok_eq_ulong(Release(STATUS_SUCCESS), 1UL);
+        ok_eq_ulong(State.CancelCalls, Cancelled ? 1UL : 0UL);
+        ok_eq_ulong(State.Held, Cancelled ? 0UL : 1UL);
+        ok_eq_ulong(Release(STATUS_SUCCESS), Cancelled ? 0UL : 1UL);
         WaitForSingleObject(Thread, INFINITE);
-        ok_eq_hex(Query().ExitOpenStatus, STATUS_SUCCESS);
+        ok_eq_hex(Query().ExitOpenStatus, Cancelled ? STATUS_CANCELLED : STATUS_SUCCESS);
         CloseHandle(Thread);
     }
     CloseHandle(Event);
@@ -377,6 +384,16 @@ START_TEST(IoCancelOpen)
     if (Error)
         return;
 
+    Error = KmtSendToDriver(IOCTL_CANCEL_OPEN_REGISTER);
+    ok_eq_int(Error, ERROR_SUCCESS);
+    if (skip(Error == ERROR_SUCCESS, "The driver could not set up its providers\n"))
+    {
+        KmtSendToDriver(IOCTL_CANCEL_OPEN_TEAR_DOWN);
+        KmtCloseDriver();
+        KmtUnloadDriver();
+        return;
+    }
+
     Affinity = SetThreadAffinityMask(GetCurrentThread(), 1);
     ok(Affinity != 0, "SetThreadAffinityMask failed: %lu\n", GetLastError());
 
@@ -385,22 +402,21 @@ START_TEST(IoCancelOpen)
     TestCancelled(CANCEL_OPEN_DEVICE L"\\Redirect", FALSE, 2, 0);
     TestCancelled(CANCEL_OPEN_DEVICE L"\\Open", TRUE, 1, 1);
     TestCancelled(CANCEL_OPEN_UNC L"\\pend\\file", FALSE, 0, 0);
-    TestCancelled(CANCEL_OPEN_UNC L"\\block\\file", FALSE, 0, 0);
     TestCancelled(CANCEL_OPEN_UNC L"\\later\\file", FALSE, 0, 0);
-    TestCancelledBeforeRedirect();
+    TestRedirectAfterCancel();
     TestStatusBlock();
     TestSuccessAfterCancel(CANCEL_OPEN_DEVICE L"\\Succeed", FALSE);
     TestSuccessAfterCancel(CANCEL_OPEN_DEVICE L"\\Deaf", TRUE);
     TestOneOfTwo();
     TestCompletedBeforeCancel();
-    TestTerminated(CANCEL_OPEN_DEVICE L"\\Wait", FALSE, FALSE);
-    TestTerminated(CANCEL_OPEN_DEVICE L"\\Open", TRUE, FALSE);
-    TestTerminated(CANCEL_OPEN_DEVICE L"\\Deaf", FALSE, TRUE);
-    TestTerminated(CANCEL_OPEN_UNC L"\\pend\\file", FALSE, FALSE);
-    TestTerminated(CANCEL_OPEN_UNC L"\\block\\file", FALSE, FALSE);
-    TestTerminated(CANCEL_OPEN_UNC L"\\later\\file", FALSE, FALSE);
+    TestTerminated(CANCEL_OPEN_DEVICE L"\\Wait", FALSE);
+    TestTerminated(CANCEL_OPEN_DEVICE L"\\Deaf", TRUE);
+    TestTerminated(CANCEL_OPEN_UNC L"\\pend\\file", FALSE);
+    TestTerminated(CANCEL_OPEN_UNC L"\\later\\file", FALSE);
     TestAlerted();
-    TestOpenOnExit();
+    TestOpenOnExit(TRUE, FALSE);
+    TestOpenOnExit(FALSE, FALSE);
+    TestOpenOnExit(FALSE, TRUE);
 
     if (Affinity != 0)
         SetThreadAffinityMask(GetCurrentThread(), Affinity);

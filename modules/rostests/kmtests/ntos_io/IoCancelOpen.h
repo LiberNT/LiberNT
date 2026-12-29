@@ -17,6 +17,13 @@
 #define IOCTL_CANCEL_OPEN_ALERT        5
 #define IOCTL_CANCEL_OPEN_ON_EXIT      6
 #define IOCTL_CANCEL_OPEN_TEAR_DOWN    7
+#define IOCTL_CANCEL_OPEN_REGISTER     8
+
+typedef struct _CANCEL_OPEN_EXIT
+{
+    ULONG ThreadId;
+    ULONG Alert;
+} CANCEL_OPEN_EXIT, *PCANCEL_OPEN_EXIT;
 
 typedef struct _CANCEL_OPEN_STATE
 {
@@ -26,6 +33,5 @@ typedef struct _CANCEL_OPEN_STATE
     ULONG Creates;
     ULONG Cleanups;
     ULONG Closes;
-    ULONG LaterQueries;
     LONG ExitOpenStatus;
 } CANCEL_OPEN_STATE, *PCANCEL_OPEN_STATE;
