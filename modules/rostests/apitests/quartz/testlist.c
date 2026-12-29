@@ -8,10 +8,12 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_DecoderFrameSize(void);
 extern void func_FilterGraphPosition(void);
 
 const struct test winetest_testlist[] =
 {
+    { "DecoderFrameSize", func_DecoderFrameSize },
     { "FilterGraphPosition", func_FilterGraphPosition },
     { 0, 0 }
 };

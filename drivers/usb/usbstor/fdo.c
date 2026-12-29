@@ -107,6 +107,9 @@ USBSTOR_FdoHandleRemoveDevice(
     PPDO_DEVICE_EXTENSION PDODeviceExtension;
 
     DPRINT("Handling FDO removal %p\n", DeviceObject);
+    USBSTOR_SetAvailability(DeviceExtension, TRUE, TRUE);
+    if (NT_SUCCESS(IoAcquireRemoveLock(&DeviceExtension->PowerLock, Irp)))
+        IoReleaseRemoveLockAndWait(&DeviceExtension->PowerLock, Irp);
 
     for (Index = 0; Index < USB_MAXCHILDREN; Index++)
     {
@@ -118,8 +121,7 @@ USBSTOR_FdoHandleRemoveDevice(
         }
     }
 
-    if (DeviceExtension->IrpPendingCount != 0 || DeviceExtension->ActiveSrb != NULL)
-        USBSTOR_QueueWaitForPendingRequests(DeviceObject);
+    USBSTOR_QueueWaitForPendingRequests(DeviceObject);
 
     KeCancelTimer(&DeviceExtension->RequestTimer);
     KeRemoveQueueDpc(&DeviceExtension->RequestTimerDpc);
@@ -147,6 +149,8 @@ USBSTOR_FdoHandleRemoveDevice(
         ExFreePoolWithTag(DeviceExtension->InterfaceInformation, USB_STOR_TAG);
     if (DeviceExtension->ResetDeviceWorkItem)
         IoFreeWorkItem(DeviceExtension->ResetDeviceWorkItem);
+    if (DeviceExtension->PowerWorkItem)
+        IoFreeWorkItem(DeviceExtension->PowerWorkItem);
     if (DeviceExtension->SerialNumber)
         ExFreePoolWithTag(DeviceExtension->SerialNumber, USB_STOR_TAG);
     if (DeviceExtension->UsbdHandle)
@@ -205,9 +209,6 @@ USBSTOR_FdoHandleStartDevice(
             return STATUS_INSUFFICIENT_RESOURCES;
         }
     }
-
-    // initialize irp queue
-    USBSTOR_QueueInitialize(DeviceExtension);
 
     if (!DeviceExtension->UsbdHandle)
     {
@@ -333,6 +334,7 @@ USBSTOR_FdoHandlePnp(
         case IRP_MN_SURPRISE_REMOVAL:
         {
             DPRINT("IRP_MN_SURPRISE_REMOVAL %p\n", DeviceObject);
+            USBSTOR_SetAvailability(DeviceExtension, TRUE, TRUE);
             Irp->IoStatus.Status = STATUS_SUCCESS;
 
             // forward irp to next device object

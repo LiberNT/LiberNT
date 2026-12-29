@@ -22,7 +22,7 @@ DefaultDestDir = 12
 %LiberNT% = LiberNT
 
 [LiberNT]
-%Tpm2.DeviceDesc% = Tpm2_Inst,ACPI\MSFT0101
+%Tpm2.DeviceDesc% = Tpm2_Inst,ACPI\MSFT0101,ACPI\INTC6001
 
 [Tpm2_Inst.NT]
 CopyFiles = Tpm2_CopyFiles

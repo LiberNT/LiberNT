@@ -6,6 +6,9 @@ include_directories(
     ${CMAKE_CURRENT_BINARY_DIR})
 
 add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/eventlogrpc.idl)
+
+# Named so the host-native eventlog test can order its build against this generated header
+add_custom_target(eventlog_eventlogrpc_s_header DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/eventlogrpc_s.h)
 spec2def(wevtsvc.dll wevtsvc.spec)
 
 list(APPEND SOURCE

@@ -3272,48 +3272,6 @@ QueryServiceLockStatusW(SC_HANDLE hSCManager,
 
 
 /**********************************************************************
- *  QueryServiceObjectSecurity
- *
- * @implemented
- */
-BOOL WINAPI
-QueryServiceObjectSecurity(SC_HANDLE hService,
-                           SECURITY_INFORMATION dwSecurityInformation,
-                           PSECURITY_DESCRIPTOR lpSecurityDescriptor,
-                           DWORD cbBufSize,
-                           LPDWORD pcbBytesNeeded)
-{
-    DWORD dwError = 0;
-
-    TRACE("QueryServiceObjectSecurity(%p %lu %p)\n",
-           hService, dwSecurityInformation, lpSecurityDescriptor);
-
-    RpcTryExcept
-    {
-        dwError = RQueryServiceObjectSecurity((SC_RPC_HANDLE)hService,
-                                              dwSecurityInformation,
-                                              (LPBYTE)lpSecurityDescriptor,
-                                              cbBufSize,
-                                              pcbBytesNeeded);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwError = ScmRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    if (dwError != ERROR_SUCCESS)
-    {
-        TRACE("QueryServiceObjectSecurity() failed (Error %lu)\n", dwError);
-        SetLastError(dwError);
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
-
-/**********************************************************************
  *  SetServiceObjectSecurity
  *
  * @implemented

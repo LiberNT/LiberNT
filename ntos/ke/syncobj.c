@@ -6,8 +6,11 @@
  */
 
 #include <ntoskrnl.h>
+#include "keprivate.h"
 #define NDEBUG
 #include <debug.h>
+
+#define KI_EVENT_BOOST_LIMIT 13
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -218,6 +221,7 @@ KeSetEventBoostPriority(
     KIRQL OldIrql;
     PKWAIT_BLOCK WaitBlock;
     PKTHREAD WaitThread;
+    KPRIORITY Sender;
 
     ASSERT((Event->Header.Type & KOBJECT_TYPE_MASK) ==
            EventSynchronizationObject);
@@ -256,7 +260,13 @@ KeSetEventBoostPriority(
         if (Thread != NULL)
             *Thread = WaitThread;
 
-        KiUnwaitThread(WaitThread, STATUS_SUCCESS, EVENT_INCREMENT);
+        ASSERT(WaitThread->ThreadLock != 0);
+        Sender = (UCHAR)ReadNoFence8((volatile CHAR *)&KeGetCurrentThread()->Priority);
+        ASSERT(Sender <= HIGH_PRIORITY);
+        if (WaitThread->DisableBoost)
+            KiUnwaitThread(WaitThread, STATUS_SUCCESS, IO_NO_INCREMENT);
+        else
+            KiUnwaitThreadWithAdjustment(WaitThread, STATUS_SUCCESS, min(Sender + EVENT_INCREMENT, KI_EVENT_BOOST_LIMIT), AdjustBoost);
         KiReleaseThreadLock(WaitThread);
         KiUnlinkWaitBlock(WaitBlock);
         break;

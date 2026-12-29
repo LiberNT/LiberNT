@@ -114,7 +114,7 @@ PspChangeNotifyRoutine(
     }
 
     ExFreeCallBack(New);
-    return STATUS_INVALID_PARAMETER;
+    return Table == PspProcessNotifyRoutine ? STATUS_INVALID_PARAMETER : STATUS_INSUFFICIENT_RESOURCES;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/

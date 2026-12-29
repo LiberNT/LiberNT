@@ -12,6 +12,7 @@ extern void func_PowerShellSip(void);
 extern void func_Registration(void);
 extern void func_SignedCatalog(void);
 extern void func_SipCaps(void);
+extern void func_SystemCatalog(void);
 extern void func_TrustHelpers(void);
 extern void func_TrustSteps(void);
 extern void func_TrustedRoot(void);
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
     { "Registration", func_Registration },
     { "SignedCatalog", func_SignedCatalog },
     { "SipCaps", func_SipCaps },
+    { "SystemCatalog", func_SystemCatalog },
     { "TrustHelpers", func_TrustHelpers },
     { "TrustSteps", func_TrustSteps },
     { "TrustedRoot", func_TrustedRoot },

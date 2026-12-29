@@ -190,6 +190,36 @@ ExFatCompleteDelete(
     }
 }
 
+/* The volume and FatFs resources still protect this newly created name. */
+static FRESULT
+ExFatSetCreationAttributes(
+    PEXFAT_VCB Vcb,
+    const TCHAR *Path,
+    FIL *File,
+    BYTE Attributes)
+{
+    FRESULT Result, Cleanup;
+
+    Result = f_chmod(Path, Attributes, AM_RDO | AM_HID | AM_SYS | AM_ARC);
+    if (Result == FR_OK)
+        return FR_OK;
+
+    /* A failed sync can leave the read-only bit on the new entry. */
+    if (File)
+        f_close(File);
+    Cleanup = f_unlink(Path);
+    if (Cleanup == FR_DENIED && (Attributes & AM_RDO) && f_chmod(Path, 0, AM_RDO) == FR_OK)
+        Cleanup = f_unlink(Path);
+    if (Cleanup != FR_OK)
+    {
+        /* The new entry may still exist. Discard both cached absence results. */
+        Vcb->NamespaceGeneration++;
+        ExFatDropDirIndexes(Vcb);
+    }
+
+    return Result;
+}
+
 NTSTATUS
 ExFatCreate(
     PDEVICE_OBJECT DeviceObject,
@@ -211,6 +241,7 @@ ExFatCreate(
     ACCESS_MASK DesiredAccess;
     ULONG Options;
     ULONG Disposition;
+    ULONG CreateAttributes;
     ULONG CreateInformation = 0;
     BYTE OpenMode;
     FRESULT Result;
@@ -246,6 +277,11 @@ ExFatCreate(
     DesiredAccess = Stack->Parameters.Create.SecurityContext->DesiredAccess;
     Options = Stack->Parameters.Create.Options & 0x00FFFFFF;
     Disposition = (Stack->Parameters.Create.Options >> 24) & 0xFF;
+    CreateAttributes = Stack->Parameters.Create.FileAttributes & FILE_ATTRIBUTE_VALID_SET_FLAGS;
+    if ((CreateAttributes & ~FILE_ATTRIBUTE_NORMAL) != 0)
+        CreateAttributes &= ~FILE_ATTRIBUTE_NORMAL;
+    if (!(Options & FILE_DIRECTORY_FILE))
+        CreateAttributes = (CreateAttributes & ~FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_ARCHIVE;
 
     Status = ExFatBuildFullPath(FileObject,
                                 &FullPath,
@@ -432,13 +468,15 @@ ExFatCreate(
                 goto Failure;
             ExFatAcquireFatFs(Vcb);
             Result = f_mkdir(FatPath);
+            if (Result == FR_OK && ExFatNtAttributesToFat(CreateAttributes))
+                Result = ExFatSetCreationAttributes(Vcb, FatPath, NULL, ExFatNtAttributesToFat(CreateAttributes));
             ExFatReleaseFatFs(Vcb);
             if (Result != FR_OK)
             {
                 Status = ExFatMapResult(Result);
                 goto Failure;
             }
-            ExFatStampNewInfo(&Information, AM_DIR);
+            ExFatStampNewInfo(&Information, AM_DIR | ExFatNtAttributesToFat(CreateAttributes));
             CreateInformation = FILE_CREATED;
         }
         else
@@ -559,10 +597,15 @@ ExFatCreate(
             Result = Fcb ? ExFatCloseFcbFile(Fcb) : FR_OK;
             if (Result == FR_OK)
                 Result = f_open(&NewFile, FatPath, OpenMode);
+            /* FatFs already sets archive on new files. */
+            if (Result == FR_OK && CreateInformation == FILE_CREATED &&
+                (CreateAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+                Result = ExFatSetCreationAttributes(Vcb, FatPath, &NewFile, ExFatNtAttributesToFat(CreateAttributes));
             if (Result == FR_OK)
             {
                 NewFileOpen = TRUE;
-                ExFatStampNewInfo(&Information, AM_ARC);
+                ExFatStampNewInfo(&Information, CreateInformation == FILE_CREATED ?
+                                  ExFatNtAttributesToFat(CreateAttributes) : AM_ARC);
                 if (Fcb)
                 {
                     Fcb->FatFile = NewFile;
@@ -591,6 +634,14 @@ ExFatCreate(
         {
             Status = STATUS_INSUFFICIENT_RESOURCES;
             goto Failure;
+        }
+        /* TEMPORARY never reaches the disk — Windows keeps it in memory only — so the
+           creation carries it in the FCB, and the index insert below remembers it */
+        if (CreateInformation == FILE_CREATED)
+        {
+            Fcb->FileAttributes |= (CreateAttributes & FILE_ATTRIBUTE_TEMPORARY);
+            if ((Fcb->FileAttributes & ~FILE_ATTRIBUTE_NORMAL) != 0)
+                Fcb->FileAttributes &= ~FILE_ATTRIBUTE_NORMAL;
         }
         Status = ExFatSetShareAccess(Fcb,
                                      Ccb,

@@ -178,6 +178,42 @@ DxgkDeviceWorkWaitUntil(
     return DxgkDeviceWorkCoreWaitForItemUntil(&Work->CoreItem, Deadline);
 }
 
+static VOID
+NTAPI
+DxgkpDeviceFailureWorker(
+    _In_ PVOID Parameter)
+{
+    PDXGKRNL_DEVICE Device = Parameter;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+    ASSERT(InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE);
+    DxgkTdrResetDeviceSynchronizationObjects(Device);
+    DxgkDereferenceDevice(Device);
+}
+
+/* The first error of a device is the one it keeps. Its fences are signalled at PASSIVE_LEVEL; a closing device ends its waits itself. */
+static BOOLEAN
+DxgkpDeviceFail(
+    _In_opt_ PDXGKRNL_DEVICE Device,
+    _In_ D3DKMT_DEVICEEXECUTION_STATE ExecutionState)
+{
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE);
+    if (Device == NULL ||
+        !DxgkDeviceWorkCoreTryTransitionTerminal(&Device->WorkLedger, &Device->ExecutionState, D3DKMT_DEVICEEXECUTION_ACTIVE, ExecutionState))
+    {
+        return FALSE;
+    }
+    DXGKRNL_ERR("device %p handle 0x%X entered error state %u\n", Device, Device->Handle, ExecutionState);
+    if (DxgkReferenceDevice(Device))
+    {
+        ExInitializeWorkItem(&Device->FailureWorkItem, DxgkpDeviceFailureWorker, Device);
+        ExQueueWorkItem(&Device->FailureWorkItem, CriticalWorkQueue);
+    }
+    return TRUE;
+}
+
 VOID
 DxgkDeviceCompletePresent(
     _In_ PDXGKRNL_DEVICE Device,
@@ -225,11 +261,7 @@ DxgkDeviceCompletePresent(
                 ExecutionState = D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT;
                 break;
         }
-        DxgkDeviceWorkCoreTryTransitionTerminal(
-            &Device->WorkLedger,
-            &Device->ExecutionState,
-            D3DKMT_DEVICEEXECUTION_ACTIVE,
-            ExecutionState);
+        (VOID)DxgkpDeviceFail(Device, ExecutionState);
     }
 
     /* This retires only the present whose execution has finished. Other
@@ -498,6 +530,11 @@ DxgkDeviceSetExecutionState(
 {
     if (Device == NULL)
         return;
+    if (ExecutionState == D3DKMT_DEVICEEXECUTION_ERROR_OUTOFMEMORY)
+    {
+        (VOID)DxgkpDeviceFail(Device, ExecutionState);
+        return;
+    }
     if (ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE &&
         !(ExecutionState == D3DKMT_DEVICEEXECUTION_STOPPED &&
           InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0))
@@ -533,46 +570,18 @@ DxgkDeviceCompleteHungRecovery(
     DxgkTdrResetDeviceSynchronizationObjects(Device);
 }
 
-static BOOLEAN
-DxgkpDeviceSetFaultExecutionState(
-    _In_ PDXGKRNL_DEVICE Device,
-    _In_ D3DKMT_DEVICEEXECUTION_STATE ExecutionState)
-{
-    BOOLEAN Transitioned;
-
-    if (Device == NULL)
-        return FALSE;
-    Transitioned = DxgkDeviceWorkCoreTryTransitionTerminal(
-                       &Device->WorkLedger,
-                       &Device->ExecutionState,
-                       D3DKMT_DEVICEEXECUTION_ACTIVE,
-                       ExecutionState);
-    if (Transitioned)
-    {
-        DXGKRNL_ERR("device %p handle 0x%X entered DMA error state %u\n",
-                    Device, Device->Handle, ExecutionState);
-        DxgkSyncObjectCancelDeviceWaits(
-            Device,
-            STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE,
-            TRUE);
-    }
-    return Transitioned;
-}
-
 BOOLEAN
 DxgkDeviceSetPageFaultExecutionState(
     _In_ PDXGKRNL_DEVICE Device)
 {
-    return DxgkpDeviceSetFaultExecutionState(
-        Device, D3DKMT_DEVICEEXECUTION_ERROR_DMAPAGEFAULT);
+    return DxgkpDeviceFail(Device, D3DKMT_DEVICEEXECUTION_ERROR_DMAPAGEFAULT);
 }
 
 BOOLEAN
 DxgkDeviceSetDmaFaultExecutionState(
     _In_ PDXGKRNL_DEVICE Device)
 {
-    return DxgkpDeviceSetFaultExecutionState(
-        Device, D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT);
+    return DxgkpDeviceFail(Device, D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT);
 }
 
 VOID
@@ -919,13 +928,14 @@ DxgkMarkAdapterProcessTablesLost(
 }
 #endif
 
-VOID
+BOOLEAN
 DxgkRefreshAllocationMappings(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKVMM_ALLOCATION Allocation,
     _In_ BOOLEAN Flush)
 {
     PDXGKRNL_PROCESS Previous = NULL;
+    BOOLEAN Flushed = TRUE;
 
     PAGED_CODE();
     ASSERT(Adapter != NULL);
@@ -966,7 +976,7 @@ DxgkRefreshAllocationMappings(
         ExReleaseFastMutex(&DxgkProcessListLock);
         DxgkDereferenceProcessRecord(Previous);
         if (ProcessRecord == NULL)
-            return;
+            return Flushed;
 
         if (DxgkGpuVaRefreshAllocation(Adapter, ProcessRecord, Allocation) && Flush)
         {
@@ -974,6 +984,7 @@ DxgkRefreshAllocationMappings(
 
             if (!NT_SUCCESS(Status))
             {
+                Flushed = FALSE;
                 DPRINT1("DxgkRefreshAllocationMappings: page tables of process %p not flushed after allocation %p moved 0x%08lx\n",
                         ProcessRecord, Allocation, Status);
             }
@@ -1409,6 +1420,7 @@ DxgkpCreateContextStream(_Inout_ PDXGKRNL_CONTEXT Context)
     Info.Version = DXGMMS2_CONTEXT_STREAM_VERSION_1;
     Info.NodeOrdinal = Context->NodeOrdinal;
     Info.QueueDepth = VIDSCH_CONTEXT_QUEUE_DEPTH;
+    Info.Flags = DXGMMS2_CONTEXT_STREAM_CREATE_GROWABLE;
     Stream = NULL;
     Status = Interface.CreateContextStream(Interface.AdapterHandle, &Info, &Stream);
     if (!NT_SUCCESS(Status))

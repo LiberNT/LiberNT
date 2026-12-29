@@ -974,8 +974,9 @@ fill_gap:
             if (*str == ':')
             {
                 str++;
-                if (!parse_ipv4_component(&str, FALSE, &port_component)) goto error;
-                if (!port_component || port_component > 0xFFFF || *str) goto error;
+                /* Unlike for IPv4, Windows takes an empty port, "0" and "0x" as port 0 */
+                if (*str == '.' || (!parse_ipv4_component(&str, FALSE, &port_component) && *str)) goto error;
+                if (port_component > 0xFFFF || *str) goto error;
                 port_component = RtlUshortByteSwap(port_component);
             }
         }

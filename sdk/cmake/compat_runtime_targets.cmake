@@ -17,7 +17,9 @@ set(COMPAT_RUNTIME_MODULES
     amstream
     apphelp
     appxalluserstore
+    appxdeploymentclient
     atl
+    atlthunk
     audioses
     authz
     avicap32
@@ -29,6 +31,7 @@ set(COMPAT_RUNTIME_MODULES
     bcryptprimitives
     bluetoothapis
     browseui
+    bthprops
     cabinet
     cabview
     cfgmgr32
@@ -41,6 +44,7 @@ set(COMPAT_RUNTIME_MODULES
     comdlg32
     coml2
     compstui
+    comsvcs
     concrt140
     credui
     crypt32
@@ -385,6 +389,7 @@ set(COMPAT_RUNTIME_MODULES
     thumbcache
     traffic
     twinapi
+    twinapi_appcore
     tzres
     ucrtbase
     uianimation
