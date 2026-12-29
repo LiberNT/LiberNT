@@ -1396,13 +1396,20 @@ KiTimerExpiration(
 
 VOID
 FASTCALL
-KiAcquireFastMutex(
-    _In_ PFAST_MUTEX FastMutex);
+KiWaitForMutex(
+    _Inout_ PVOID Mutex,
+    _In_ BOOLEAN Guarded);
 
 VOID
 FASTCALL
-KiAcquireGuardedMutex(
-    _Inout_ PKGUARDED_MUTEX GuardedMutex);
+KiInheritMutexPriority(
+    _In_ PVOID Mutex);
+
+VOID
+FASTCALL
+KiReleaseContendedMutex(
+    _Inout_ PVOID Mutex,
+    _In_ BOOLEAN Guarded);
 
 BOOLEAN
 KiConnectPassiveInterrupt(

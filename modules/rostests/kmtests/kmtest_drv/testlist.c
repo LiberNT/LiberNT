@@ -258,6 +258,9 @@ KMT_TESTFUNC Test_MmPteWin11KM;
 KMT_TESTFUNC Test_ExResource;
 KMT_TESTFUNC Test_ExResourceDeleteHeld;
 KMT_TESTFUNC Test_ExResourceBoost;
+KMT_TESTFUNC Test_ExLockOwnerResource;
+KMT_TESTFUNC Test_ExLockOwnerFast;
+KMT_TESTFUNC Test_ExLockOwnerOther;
 KMT_TESTFUNC Test_ExResourceBoostOwnerPointer;
 KMT_TESTFUNC Test_ExRundown;
 KMT_TESTFUNC Test_ExSequencedList;
@@ -904,6 +907,9 @@ const KMT_TEST TestList[] =
     { "ExResource",                         Test_ExResource },
     { "ExResourceDeleteHeld",               Test_ExResourceDeleteHeld },
     { "ExResourceBoost",                    Test_ExResourceBoost },
+    { "ExLockOwnerResource",                Test_ExLockOwnerResource },
+    { "ExLockOwnerFast",                    Test_ExLockOwnerFast },
+    { "ExLockOwnerOther",                   Test_ExLockOwnerOther },
     { "ExResourceBoostOwnerPointer",        Test_ExResourceBoostOwnerPointer },
     { "ExRundown",                          Test_ExRundown },
     { "ExSequencedList",                    Test_ExSequencedList },
