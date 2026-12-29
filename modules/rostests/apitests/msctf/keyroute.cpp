@@ -324,15 +324,69 @@ static void CheckAltKey(CRealKeySink *pSink)
     ok_long(s_cWndSysChar, 1);
 }
 
-static void RestoreLayout(HKL hklTest, HKL hklOld, const HKL *phkl, int cLayouts)
+struct USED_LAYOUT
 {
-    ActivateKeyboardLayout(hklOld, 0);
+    HKL hkl;
+    HKL hklOld;
+    BOOL fWasLoaded;
+};
+
+static BOOL IsLayoutLoaded(HKL hkl, BOOL *pfLoaded)
+{
+    HKL ahkl[64];
+    int cLayouts = GetKeyboardLayoutList(_countof(ahkl), ahkl);
+
+    *pfLoaded = FALSE;
+    if (cLayouts <= 0 || cLayouts >= (int)_countof(ahkl))
+        return FALSE;
     for (int i = 0; i < cLayouts; i++)
     {
-        if (phkl[i] == hklTest)
-            return;
+        if (ahkl[i] == hkl)
+            *pfLoaded = TRUE;
     }
-    UnloadKeyboardLayout(hklTest);
+    return TRUE;
+}
+
+static BOOL UseLayout(USED_LAYOUT *pUsed, LPCWSTR pszLayout)
+{
+    LANGID LangId = (LANGID)wcstoul(pszLayout, NULL, 16);
+
+    pUsed->hkl = NULL;
+    pUsed->hklOld = GetKeyboardLayout(0);
+    if (!pUsed->hklOld || !IsLayoutLoaded((HKL)(ULONG_PTR)MAKELONG(LangId, LangId), &pUsed->fWasLoaded))
+    {
+        ok(FALSE, "the layout %p or the list of layouts is not known\n", pUsed->hklOld);
+        return FALSE;
+    }
+    pUsed->hkl = LoadKeyboardLayoutW(pszLayout, KLF_ACTIVATE);
+    ok(pUsed->hkl == (HKL)(ULONG_PTR)MAKELONG(LangId, LangId), "layout %S is %p, error %lu\n", pszLayout, pUsed->hkl,
+       GetLastError());
+    return pUsed->hkl != NULL;
+}
+
+static void ReleaseLayout(const USED_LAYOUT *pUsed)
+{
+    ActivateKeyboardLayout(pUsed->hklOld, 0);
+    HKL hkl = GetKeyboardLayout(0);
+    ok(hkl == pUsed->hklOld, "the layout is %p after going back to %p\n", hkl, pUsed->hklOld);
+    if (hkl == pUsed->hklOld && !pUsed->fWasLoaded)
+        ok(UnloadKeyboardLayout(pUsed->hkl), "UnloadKeyboardLayout failed with error %lu\n", GetLastError());
+}
+
+static void CheckLoadedLayoutStays(void)
+{
+    USED_LAYOUT German, English;
+    BOOL fLoaded;
+
+    if (!UseLayout(&German, L"00000407"))
+        return;
+    if (UseLayout(&English, L"00000409"))
+    {
+        ok(English.fWasLoaded, "the English layout is not in the list\n");
+        ReleaseLayout(&English);
+        ok(IsLayoutLoaded(English.hkl, &fLoaded) && fLoaded, "the English layout was unloaded\n");
+    }
+    ReleaseLayout(&German);
 }
 
 START_TEST(keyroute)
@@ -343,9 +397,11 @@ START_TEST(keyroute)
     CRealKeySink sink;
     TSF_FIXTURE fixture;
     HWND hwnd;
-    HKL hklOld = GetKeyboardLayout(0), ahkl[64];
-    int cLayouts = GetKeyboardLayoutList(_countof(ahkl), ahkl);
+    USED_LAYOUT English;
 
+    if (!UseLayout(&English, L"00000409"))
+        return;
+    CheckLoadedLayoutStays();
     CoInitialize(NULL);
     wc.lpfnWndProc = RealKeyWndProc;
     wc.hInstance = GetModuleHandleW(NULL);
@@ -354,13 +410,11 @@ START_TEST(keyroute)
     hwnd = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, L"key route", WS_OVERLAPPEDWINDOW, 0, 0, 300, 100, NULL,
                            NULL, wc.hInstance, NULL);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-    HKL hklEnglish = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE);
-    ok(hklEnglish != NULL, "no English keyboard layout, error %lu\n", GetLastError());
     PumpFor(300);
     if (!TestTip_Register())
     {
         skip("Cannot register the test text service; run as administrator\n");
-        RestoreLayout(hklEnglish, hklOld, ahkl, cLayouts);
+        ReleaseLayout(&English);
         DestroyWindow(hwnd);
         CoUninitialize();
         return;
@@ -409,7 +463,7 @@ START_TEST(keyroute)
     g_pTip->hActivated = NULL;
     CloseHandle(hActivated);
     TestTip_Unregister();
-    RestoreLayout(hklEnglish, hklOld, ahkl, cLayouts);
+    ReleaseLayout(&English);
     DestroyWindow(hwnd);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     CoUninitialize();
