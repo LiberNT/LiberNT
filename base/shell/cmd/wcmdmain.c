@@ -2695,7 +2695,8 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
                 }
                 if (!*option)
                     break;
-                p = option;
+                if (*option != L'"')
+                    p = option;
             }
         }
     }
