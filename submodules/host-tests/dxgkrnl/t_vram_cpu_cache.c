@@ -211,6 +211,36 @@ HostApertureViews(PCSTR What, BOOLEAN SupportsCached, BOOLEAN AllocationCached)
     HOST_CHECK_MSG(Again == MappedType, "%s: a lock of the held run %d, kernel view %d", What, (int)Again, (int)MappedType);
 }
 
+static VOID
+SystemMemorySegmentViews(PCSTR What, BOOLEAN Coherent)
+{
+    MEMORY_CACHING_TYPE Want = Coherent ? MmCached : MmWriteCombined;
+    MEMORY_CACHING_TYPE UserType;
+    NTSTATUS Status;
+
+    Setup(FALSE, Coherent, FALSE);
+    Segment.Flags.PopulatedFromSystemMemory = 1;
+
+    if (VidMmMapsWholeSegments())
+    {
+        Status = VidMmMapSegmentCpu(&Segment);
+        HOST_CHECK_MSG(NT_SUCCESS(Status), "%s: kernel segment mapping: 0x%08x", What, (unsigned)Status);
+        HOST_CHECK_MSG(Segment.CpuBase == Window, "%s: whole system-memory segment mapped", What);
+    }
+    else
+    {
+        Status = DxgkpVidMmMapAllocationSegmentRange(&Allocation, &Segment);
+        HOST_CHECK_MSG(NT_SUCCESS(Status), "%s: kernel range mapping: 0x%08x", What, (unsigned)Status);
+        HOST_CHECK_MSG(Allocation.SegmentCpuMapping == Window + OFFSET, "%s: allocation range mapped", What);
+    }
+    HOST_CHECK_MSG(Maps == 1, "%s: mapped once, %u time(s)", What, (unsigned)Maps);
+    HOST_CHECK_MSG(MappedType == Want, "%s: kernel view %d, expected %d", What, (int)MappedType, (int)Want);
+
+    UserType = UserMapping(What, (PFN_NUMBER)((WINDOW + OFFSET) >> PAGE_SHIFT));
+    HOST_CHECK_MSG(UserType == Want, "%s: process view %d, expected %d", What, (int)UserType, (int)Want);
+    HOST_CHECK_MSG(UserType == MappedType, "%s: kernel and process views share one cache type", What);
+}
+
 int main(void)
 {
     LockedCachedAllocationInVideoMemory();
@@ -219,6 +249,8 @@ int main(void)
     LockedSwizzledCachedAllocation();
     LockedCachedAllocationInAperture();
     KernelMappingOfCoherentClaimedVideoMemory();
+    SystemMemorySegmentViews("coherent system-memory segment", TRUE);
+    SystemMemorySegmentViews("write-combined system-memory segment", FALSE);
     HostApertureViews("cached allocation, window without cached CPU access", FALSE, TRUE);
     HostApertureViews("uncached allocation, window without cached CPU access", FALSE, FALSE);
     HostApertureViews("cached allocation, window with cached CPU access", TRUE, TRUE);

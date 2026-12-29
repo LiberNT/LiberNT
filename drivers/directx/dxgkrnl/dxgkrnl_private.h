@@ -862,6 +862,7 @@ struct _DXGKRNL_ADAPTER
     PDEVICE_OBJECT             PostDisplayFallbackDeviceObject;
     BOOLEAN                    PostDisplayFallbackRemoveRundownHeld;
     volatile LONG              PostDisplayTakeOverDeferred;
+    volatile LONG              DisplaysAddedPending;
 
     /*
      * Native dxgkrnl disables its Basic Display fallback while a real
@@ -1305,9 +1306,20 @@ struct _DXGKRNL_ADAPTER
     ULONG                       MonitorEventChildUid;
     ULONG64                     MonitorEventConnectSequence;
     DXGK_HOTPLUG_OUTPUT_ORDER   OutputOrders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
+    DXGK_HOTPLUG_OUTPUT_ORDER   OutputOrderInUse;
+    BOOLEAN                     OutputOrdersLoaded;
+    BOOLEAN                     OutputOrdersChanged;
     struct _DXGKP_DISPLAY_MODE_CACHE *DisplayModeCache;
     struct _DXGKP_DISPLAY_MODE_CACHE *SourceModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
     struct _DXGKP_DISPLAY_MODE_CACHE *OffDesktopModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    /* The outputs that sources off the desktop would drive, as of a rebuild; the sources with one, and those whose modes the driver refused to list */
+    LONG64                      OffDesktopTargetGeneration;
+    ULONG                       OffDesktopTargets[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    ULONG                       OffDesktopTargetMask;
+    ULONG                       OffDesktopRefusedMask;
+    /* The connection that each source showed or would show as of a rebuild, 0 without one, and the sources that were off */
+    ULONG64                     SourceConnectSequences[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    ULONG                       OffDesktopRebuiltMask;
     ULONG                       DisplayModeGeneration;
     DECLSPEC_ALIGN(8) volatile LONG64 HotPlugGeneration;
     LONG64                      HotPlugRebuiltGeneration;
@@ -4635,9 +4647,20 @@ VOID
 DxgkDisplayNotifyMonitorEvent(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
-VOID
+BOOLEAN
 DxgkDisplayNotifyDisplaysAdded(
     _In_ PDXGKRNL_ADAPTER DesktopAdapter);
+
+VOID
+DxgkDisplayNotifyWin32kSessions(VOID);
+
+VOID
+DxgkDisplayLoadOutputOrders(
+    _Inout_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkDisplaySaveOutputOrders(
+    _Inout_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
 DxgkDisplayRepaintDesktop(

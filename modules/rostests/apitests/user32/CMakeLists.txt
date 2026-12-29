@@ -22,6 +22,7 @@ list(APPEND SOURCE
     CharLowerUpper.c
     CallWndProcHookThread.c
     MinimizeSizeMessage.c
+    MaximizedFrameChange.c
     MinimizeZOrder.c
     CallWindowProc.c
     CallbackCallerRegisters.c
@@ -125,6 +126,7 @@ list(APPEND SOURCE
     GetKeyboardLayoutName.c
     GetKeyState.c
     MouseLLNoMotion.c
+    MouseMoveExtraInfo.c
     MouseMoveOnWindowChange.c
     MoveSizeCapture.c
     GuiThreadConversion.c
@@ -155,8 +157,10 @@ list(APPEND SOURCE
     IsThreadDesktopComposited.c
     IsTopLevelWindow.c
     IsServerSideWindow.c
+    JapaneseKeyboard.c
     JobUiWindowAccess.c
     KbdLayout.c
+    KeepLastError.c
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
@@ -297,6 +301,7 @@ list(APPEND SOURCE
     WindowProcCallbackFailure.c
     WindowProcRegisters.c
     WindowCreateTerminate.c
+    WindowOrderEvents.c
     WndProc.c
     wsprintf.c)
 
@@ -315,6 +320,7 @@ target_link_libraries(user32_apitest wine win32ksys ${PSEH_LIB})
 set_module_type(user32_apitest win32cui)
 add_importlibs(user32_apitest usp10 advapi32 imm32 gdi32 gdiplus user32 comctl32 setupapi msvcrt kernel32 ntdll)
 add_importlibs(user32_apitest usp10 advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)
+add_delay_importlibs(user32_apitest uxtheme)
 add_pch(user32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET user32_apitest)
 

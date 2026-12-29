@@ -833,14 +833,27 @@ DxgkNotifyDesktopDisplaysAdded(VOID)
 {
     PDEVICE_OBJECT OwnerDeviceObject;
     PDXGKRNL_ADAPTER Owner;
+    BOOLEAN Delivered = FALSE;
 
     PAGED_CODE();
 
     Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
-    if (Owner == NULL)
-        return;
-    DxgkDisplayNotifyDisplaysAdded(Owner);
-    ObDereferenceObject(OwnerDeviceObject);
+    if (Owner != NULL)
+    {
+        Delivered = DxgkDisplayNotifyDisplaysAdded(Owner);
+        ObDereferenceObject(OwnerDeviceObject);
+    }
+    if (!Delivered)
+        DxgkDisplayNotifyWin32kSessions();
+}
+
+static VOID
+DxgkpAnnounceAddedDisplays(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PAGED_CODE();
+    if (InterlockedExchange(&Adapter->DisplaysAddedPending, 0) != 0)
+        DxgkNotifyDesktopDisplaysAdded();
 }
 
 BOOLEAN
@@ -1292,6 +1305,7 @@ DxgkpCompleteDeferredTakeOver(
                  Adapter,
                  Status);
     DxgkpCompletePostDisplayHandoff(Adapter, Status, TRUE);
+    DxgkpAnnounceAddedDisplays(Adapter);
     if (NT_SUCCESS(Status))
         (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
 }
@@ -14904,6 +14918,7 @@ DxgkpCompleteAdapterStart(
             (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
         else
             DxgkpSharedPowerEnableInterface(Adapter);
+        DxgkpAnnounceAddedDisplays(Adapter);
     }
 }
 
@@ -18024,7 +18039,7 @@ DxgkpMiniportPnpDispatch(
 
         case IRP_MN_QUERY_REMOVE_DEVICE:
         {
-            if (DxgkIsDisplayAdapter(Adapter) && !DxgkDisplayBeginRemove(Adapter))
+            if (!DxgkDisplayBeginRemove(Adapter))
             {
                 Irp->IoStatus.Status = STATUS_DEVICE_BUSY;
                 IoCompleteRequest(Irp, IO_NO_INCREMENT);

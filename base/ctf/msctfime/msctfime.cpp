@@ -393,11 +393,7 @@ ImeProcessKey(
             pDocMgr->Release();
     }
 
-    LANGID LangID = LOWORD(::GetKeyboardLayout(0));
-    if (((pTLS->m_dwFlags2 & 1) && MsimtfIsGuidMapEnable(hIMC, NULL)) ||
-        ((lParam & (KF_ALTDOWN << 16)) &&
-         (LangID == MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT)) &&
-         IsVKDBEKey(uVirtKey)))
+    if (((pTLS->m_dwFlags2 & 1) && MsimtfIsGuidMapEnable(hIMC, NULL)) || IsAltVKDBEKey(uVirtKey, lParam))
     {
         return FALSE;
     }
@@ -868,12 +864,40 @@ ProcessAppDocumentKey(ITfThreadMgrEx *pThreadMgr, WPARAM wParam, LPARAM lParam)
     return SUCCEEDED(hr) && fEaten;
 }
 
+static BOOL
+ToggleOpenStatus(ITfThreadMgrEx *pThreadMgr, WPARAM wParam, LPARAM lParam)
+{
+    if (wParam != VK_KANJI || (lParam & 0x80000000) ||
+        ((lParam & (KF_ALTDOWN << 16)) && !(::GetKeyState(VK_CONTROL) & 0x8000)) ||
+        LOWORD(::GetKeyboardLayout(0)) != MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT))
+    {
+        return FALSE;
+    }
+
+    ITfDocumentMgr *pDocMgr = NULL;
+    if (FAILED(pThreadMgr->GetFocus(&pDocMgr)) || !pDocMgr)
+        return FALSE;
+    BOOL fOwn = CicBridge::IsOwnDim(pDocMgr);
+    pDocMgr->Release();
+    if (!fOwn)
+        return FALSE;
+
+    HWND hWnd = ::GetFocus();
+    HIMC hIMC = ::ImmGetContext(hWnd);
+    if (!hIMC)
+        return FALSE;
+    ::ImmSetOpenStatus(hIMC, !::ImmGetOpenStatus(hIMC));
+    ::ImmReleaseContext(hWnd, hIMC);
+    return TRUE;
+}
+
 static LRESULT CALLBACK
 KeyboardHookProc(INT nCode, WPARAM wParam, LPARAM lParam)
 {
     TLS *pTLS = TLS::PeekTLS();
     if (nCode == HC_ACTION && pTLS && pTLS->m_pBridge && pTLS->m_pThreadMgr &&
-        ProcessAppDocumentKey(pTLS->m_pThreadMgr, wParam, lParam))
+        (ToggleOpenStatus(pTLS->m_pThreadMgr, wParam, lParam) ||
+         ProcessAppDocumentKey(pTLS->m_pThreadMgr, wParam, lParam)))
     {
         return 1;
     }
@@ -1026,7 +1050,7 @@ CtfImeProcessCicHotkey(
     TRACE("(%p, %u, %p)\n", hIMC, vKey, lParam);
 
     TLS *pTLS = TLS::GetTLS();
-    if (!pTLS)
+    if (!pTLS || !IsAltVKDBEKey(vKey, lParam))
         return S_OK;
 
     HRESULT hr = S_OK;

@@ -327,6 +327,7 @@ LdrpPendingImports(
 }
 
 VOID LdrpFreePendingImports(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry);
+NTSTATUS LdrpInitializePendingModule(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry);
 
 NTSTATUS NTAPI
 LdrpLoadDll(IN BOOLEAN Redirected,

@@ -667,19 +667,22 @@ ListenComplete(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In_ PVOID Conte
     }
     ListenSocket->ListenIrp = NULL;
 
+    /* And wait for the next incoming connection.
+     * This is done in a separate thread at IRQL = PASSIVE_LEVEL.
+     * Queuing precedes the dereferences, as in ListenEventWorker:
+     * the listen IRP reference this completion drops can be the last one,
+     * and setting the event in a freed socket is a use-after-free.
+     */
+
+    if (Requeue)
+        QueueListening(ListenSocket);
+
     DereferenceSocket(AcceptSocket);
     DereferenceSocket(ListenSocket);
 
     ExFreePoolWithTag(ListenContext->ReturnConnectionInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     ExFreePoolWithTag(ListenContext->RequestConnectionInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     ExFreePoolWithTag(ListenContext, TAG_NETIO);
-
-    /* And wait for the next incoming connection.
-     * This is done in a separate thread at IRQL = PASSIVE_LEVEL
-     */
-
-    if (Requeue)
-        QueueListening(ListenSocket);
 
     return STATUS_SUCCESS;
 }

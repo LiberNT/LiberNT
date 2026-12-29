@@ -122,6 +122,9 @@ static logic_error* (__thiscall *p_logic_error_ctor_bstr)(logic_error*, const ba
 static void (__thiscall *p_logic_error_dtor)(logic_error*);
 static const char *(__thiscall *p_logic_error_what)(logic_error*);
 
+#ifdef __LIBERNT__
+static size_t (__cdecl *p_mbsrtowcs)(wchar_t*, const char**, size_t, mbstate_t*);
+#endif
 size_t (__cdecl *p_wcsrtombs)(char*, const wchar_t**, size_t, mbstate_t*);
 
 /* Emulate a __thiscall */
@@ -370,6 +373,9 @@ static BOOL init(void)
                 "?what@logic_error@std@@UBEPBDXZ");
     }
 
+#ifdef __LIBERNT__
+    SET(p_mbsrtowcs, "mbsrtowcs");
+#endif
     SET(p_wcsrtombs, "wcsrtombs");
 
     init_thiscall_thunk();
@@ -762,6 +768,75 @@ static void test_basic_string_wchar_swap(void) {
     call_func1(p_basic_string_wchar_dtor, &str2);
 }
 
+#ifdef __LIBERNT__
+static void test_mbsrtowcs(void)
+{
+    const char text[] = "Ab";
+    const char japanese[] = "A\x82\xa0" "b";
+    const char incomplete[] = "A\x82";
+    const char *src = text;
+    wchar_t buf[4] = { 'x', 'x', 'x', 'x' };
+    mbstate_t state = {0};
+    size_t ret;
+
+    if (!p_mbsrtowcs) return;
+
+    ret = p_mbsrtowcs(NULL, &src, 0, &state);
+    ok(ret == 2 && src == text, "query returned %Iu, src %p\n", ret, src);
+    ret = p_mbsrtowcs(buf, &src, 0, &state);
+    ok(!ret && src == text && buf[0] == 'x', "empty buffer returned %Iu, src %p\n", ret, src);
+    ret = p_mbsrtowcs(buf, &src, 1, &state);
+    ok(ret == 1 && src == text + 1, "partial copy returned %Iu, src %p\n", ret, src);
+    ok(buf[0] == 'A' && buf[1] == 'x', "partial output %x %x\n", buf[0], buf[1]);
+    if (src)
+    {
+        ret = p_mbsrtowcs(buf + 1, &src, 2, &state);
+        ok(ret == 1 && !src, "resumed copy returned %Iu, src %p\n", ret, src);
+        ok(buf[1] == 'b' && !buf[2] && buf[3] == 'x', "resumed output %x %x %x\n", buf[1], buf[2], buf[3]);
+    }
+
+    src = text;
+    buf[2] = 'x';
+    ret = p_mbsrtowcs(buf, &src, 2, NULL);
+    ok(ret == 2 && src == text + 2, "exact copy returned %Iu, src %p\n", ret, src);
+    ok(buf[0] == 'A' && buf[1] == 'b' && buf[2] == 'x', "exact output %x %x %x\n", buf[0], buf[1], buf[2]);
+    src = text + 2;
+    ret = p_mbsrtowcs(buf + 2, &src, 1, NULL);
+    ok(!ret && !src && !buf[2] && buf[3] == 'x', "terminator returned %Iu, src %p\n", ret, src);
+
+    if (!setlocale(LC_CTYPE, ".932"))
+    {
+        win_skip("Japanese code page unavailable\n");
+        return;
+    }
+    src = japanese;
+    buf[2] = 'x';
+    ret = p_mbsrtowcs(buf, &src, 2, &state);
+    ok(ret == 2 && src == japanese + 3, "multibyte copy returned %Iu, src %p\n", ret, src);
+    ok(buf[0] == 'A' && buf[1] == 0x3042 && buf[2] == 'x', "multibyte output %x %x %x\n", buf[0], buf[1], buf[2]);
+    src = japanese;
+    ret = p_mbsrtowcs(buf, &src, 4, &state);
+    ok(ret == 3 && !src && buf[2] == 'b' && !buf[3], "full copy returned %Iu, src %p\n", ret, src);
+
+    src = japanese + 4;
+    state = 0x82;
+    buf[0] = 'x';
+    ret = p_mbsrtowcs(buf, &src, 1, &state);
+    ok(!ret && !src && !buf[0], "empty string returned %Iu, src %p, output %x\n", ret, src, buf[0]);
+    ok(state == 0x82, "empty string changed state to %x\n", state);
+
+    state = 0;
+    buf[1] = buf[2] = 'x';
+    src = incomplete;
+    ret = p_mbsrtowcs(NULL, &src, 0, &state);
+    ok(ret == (size_t)-1 && src == incomplete, "invalid query returned %Iu, src %p\n", ret, src);
+    ret = p_mbsrtowcs(buf, &src, 3, &state);
+    ok(ret == (size_t)-1 && src == incomplete + 1, "invalid copy returned %Iu, src %p\n", ret, src);
+    ok(buf[0] == 'A' && !buf[1] && buf[2] == 'x', "invalid output %x %x %x\n", buf[0], buf[1], buf[2]);
+    setlocale(LC_CTYPE, "C");
+}
+#endif
+
 static void test_wcsrtombs(void)
 {
     const wchar_t test_str1[] = L"\x3042";
@@ -912,6 +987,9 @@ START_TEST(string)
     test_basic_string_wchar();
     test_basic_string_wchar_swap();
     test_wcsrtombs();
+#ifdef __LIBERNT__
+    test_mbsrtowcs();
+#endif
     test_exception();
 
     FreeLibrary(msvcp);
