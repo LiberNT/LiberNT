@@ -161,6 +161,10 @@ static void free_package_structures( MSIPACKAGE *package )
     struct list *item, *cursor;
     int i;
 
+#ifdef __LIBERNT__
+    msi_free_backups( package );
+#endif
+
     LIST_FOR_EACH_SAFE( item, cursor, &package->features )
     {
         MSIFEATURE *feature = LIST_ENTRY( item, MSIFEATURE, entry );
@@ -995,6 +999,10 @@ static MSIPACKAGE *alloc_package( void )
         list_init( &package->files );
         list_init( &package->filepatches );
         list_init( &package->tempfiles );
+#ifdef __LIBERNT__
+        list_init( &package->backups );
+        list_init( &package->backup_folders );
+#endif
         list_init( &package->folders );
         list_init( &package->subscriptions );
         list_init( &package->appids );

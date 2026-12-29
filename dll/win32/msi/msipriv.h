@@ -425,6 +425,10 @@ typedef struct tagMSIPACKAGE
     struct list files;
     struct list filepatches;
     struct list tempfiles;
+#ifdef __LIBERNT__
+    struct list backups;
+    struct list backup_folders;
+#endif
     struct list folders;
     struct list binaries;
     struct list cabinet_streams;
@@ -500,6 +504,8 @@ typedef struct tagMSIPACKAGE
     unsigned char install_validated : 1;
     unsigned char short_file_names : 1;
     unsigned char no_component_paths : 1;
+    unsigned char backup_files : 1;
+    unsigned char backup_failed : 1;
 #endif
 } MSIPACKAGE;
 
@@ -657,6 +663,25 @@ typedef struct tagMSIFILE
     MSIFILEHASHINFO hash;
     UINT disk_id;
 } MSIFILE;
+
+#ifdef __LIBERNT__
+typedef struct tagMSIBACKUP
+{
+    struct list entry;
+    WCHAR *path;
+    WCHAR *saved;
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    BOOL moved;
+} MSIBACKUP;
+
+typedef struct tagMSIBACKUPFOLDER
+{
+    struct list entry;
+    WCHAR *volume;
+    WCHAR *path;
+    UINT count;
+} MSIBACKUPFOLDER;
+#endif
 
 typedef struct tagMSIFILEPATCH
 {
@@ -1161,6 +1186,11 @@ extern BOOL msi_set_file_attributes( MSIPACKAGE *, const WCHAR *, DWORD );
 extern HANDLE msi_find_first_file( MSIPACKAGE *, const WCHAR *, WIN32_FIND_DATAW * );
 extern BOOL msi_find_next_file( MSIPACKAGE *, HANDLE, WIN32_FIND_DATAW * );
 extern BOOL msi_move_file( MSIPACKAGE *, const WCHAR *, const WCHAR *, DWORD );
+#ifdef __LIBERNT__
+extern void msi_free_backups(MSIPACKAGE *);
+extern void msi_restore_backups(MSIPACKAGE *);
+extern WCHAR *get_user_sid(void);
+#endif
 extern BYTE *msi_get_file_version_info( MSIPACKAGE *, const WCHAR * );
 extern BOOL msi_create_full_path( MSIPACKAGE *, const WCHAR * );
 extern DWORD msi_get_disk_file_size( MSIPACKAGE *, const WCHAR * );
