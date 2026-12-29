@@ -2,20 +2,6 @@
 
 The scheduler and the wait code have no global lock. Each process, thread, object, processor and group of timer buckets has its own, and this page gives the only order in which they may be nested.
 
-## The locks
-
-| Lock | Protects | Taken with |
-|---|---|---|
-| Process: `KPROCESS.ProcessLock` | The thread list, and settings applied to every thread of the process | `KiAcquireProcessLockRaiseToSynch` |
-| APC: `KTHREAD.ApcQueueLock` | The APC queues, the suspend and freeze counts, attaching to a process | `KiAcquireApcLockRaiseToSynch`, `KiAcquireApcLockAtSynchLevel` |
-| Object: `KOBJECT_LOCK_BIT` in `DISPATCHER_HEADER.Lock` | The signal state and the wait list of one object | `KiAcquireDispatcherObject` |
-| Timer bucket | A part of the timer table: 16 locks share its 512 buckets | `KiAcquireTimerLock` |
-| Thread: `KTHREAD.ThreadLock` | The state, priority, affinity and wait register of one thread | `KiAcquireThreadLock` |
-| PRCB: `KPRCB.PrcbLock` | The ready queues and the next thread of one processor | `KiAcquirePrcbLock` |
-| Wait: `KPRCB.WaitLock` | The list of threads that went to sleep on one processor | `KiAcquireWaitLock` |
-
-On i386 the wait lock is the PRCB lock, so the two are never nested.
-
 ## The order
 
 | While holding | You may take | You may only try |
@@ -29,6 +15,20 @@ On i386 the wait lock is the PRCB lock, so the two are never nested.
 | Wait | | |
 
 Everything a lock allows may follow in turn: process, then object, then thread, then PRCB is a valid chain.
+
+## The locks
+
+| Lock | In the source | Protects |
+|---|---|---|
+| Process | `KPROCESS.ProcessLock` | The thread list, and settings applied to every thread of the process |
+| APC | `KTHREAD.ApcQueueLock` | The APC queues, the suspend and freeze counts, attaching to a process |
+| Object | `KOBJECT_LOCK_BIT` in the header | The signal state and the wait list of one object |
+| Timer bucket | 16 queued spin locks | The 512 buckets of the timer table |
+| Thread | `KTHREAD.ThreadLock` | The state, priority, affinity and wait register of one thread |
+| PRCB | `KPRCB.PrcbLock` | The ready queues and the next thread of one processor |
+| Wait | `KPRCB.WaitLock` | The list of threads that went to sleep on one processor |
+
+Take a lock only with its own function in `ke_x.h`, such as `KiAcquireThreadLock` or `KiAcquireDispatcherObject`. They assert the IRQL, and most of them feed the checker. On i386 the wait lock is the PRCB lock, so the two are never nested.
 
 ## Rules
 
