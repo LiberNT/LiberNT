@@ -555,11 +555,12 @@ W32kRegisterGdiCleanup(
     ASSERT(Previous == NULL || Previous == (PVOID)Cleanup);
 }
 
+static
 BOOLEAN
-NTAPI
-W32kDeleteGdiHandle(
+W32kDeleteGdiHandleInternal(
     _In_ HANDLE Handle,
-    _In_ W32K_GDI_TYPE Type)
+    _In_ W32K_GDI_TYPE Type,
+    _In_ BOOLEAN OwnedOnly)
 {
     PW32K_GDI_ENTRY Entry;
     PW32K_GDI_OBJECT Object;
@@ -572,7 +573,8 @@ W32kDeleteGdiHandle(
 
     W32kAcquireGdiExclusive();
     Entry = W32kLookupGdiEntry(Handle, Type);
-    if (Entry == NULL || (Entry->Flags & W32K_GDI_ENTRY_STOCK))
+    if (Entry == NULL || (Entry->Flags & W32K_GDI_ENTRY_STOCK) ||
+        (OwnedOnly && Entry->OwnerProcessId != PsGetCurrentProcessId()))
     {
         W32kReleaseGdiExclusive();
         return FALSE;
@@ -596,6 +598,24 @@ W32kDeleteGdiHandle(
 
     W32kDereferenceGdiObject(Object);
     return TRUE;
+}
+
+BOOLEAN
+NTAPI
+W32kDeleteGdiHandle(
+    _In_ HANDLE Handle,
+    _In_ W32K_GDI_TYPE Type)
+{
+    return W32kDeleteGdiHandleInternal(Handle, Type, FALSE);
+}
+
+BOOLEAN
+NTAPI
+W32kDeleteOwnedGdiHandle(
+    _In_ HANDLE Handle,
+    _In_ W32K_GDI_TYPE Type)
+{
+    return W32kDeleteGdiHandleInternal(Handle, Type, TRUE);
 }
 
 /* An undeletable object outlives DeleteObject, which still reports success, until its holder marks it deletable */

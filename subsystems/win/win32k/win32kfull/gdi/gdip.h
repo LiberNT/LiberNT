@@ -93,7 +93,8 @@ typedef enum _W32K_DC_KIND
 {
     W32kDcDisplay = 0,
     W32kDcMemory,
-    W32kDcInfo
+    W32kDcInfo,
+    W32kDcPrinter
 } W32K_DC_KIND;
 
 #define W32K_OPEN_DC_DIRECT 0
@@ -138,6 +139,12 @@ typedef struct _W32K_DC_FONT
     ULONG Nesting;
 } W32K_DC_FONT, *PW32K_DC_FONT;
 
+typedef struct _W32K_PRINTER_PDEV
+{
+    LONG References;
+    GDIINFO Info;
+} W32K_PRINTER_PDEV, *PW32K_PRINTER_PDEV;
+
 typedef struct _W32K_DC
 {
     W32K_GDI_OBJECT Header;
@@ -145,6 +152,12 @@ typedef struct _W32K_DC
     W32K_DC_KIND Kind;
     ULONG Flags;
     PW32K_PDEV Pdev;
+    PW32K_PRINTER_PDEV Printer;
+    PW32K_PRINTER_PDEV ResetPrinter;
+    PW32K_SURFACE ResetSurface;
+    INT PrintJob;
+    BOOLEAN PrintPageOpen;
+    BOOLEAN PrintAborted;
     PW32K_DC_ATTR Attr;
     PW32K_GDI_PROCESS AttrOwner;
     W32K_DC_ATTR KernelAttr;
@@ -217,6 +230,7 @@ VOID W32kFreeDibBits(_Inout_ PW32K_BITMAP Bitmap);
 PW32K_BITMAP W32kCreateBitmapObject(_In_ LONG Width, _In_ LONG Height, _In_ ULONG BitsPerPixel, _In_ ULONG CreateFlags, _Out_ HBITMAP *Handle);
 
 PW32K_DC W32kReferenceDc(_In_opt_ HDC Handle);
+BOOL W32kAssociatePrinterSurface(_In_ HDC Handle, _In_ HSURF Surface, _In_ FLONG Hooks);
 PW32K_DC W32kCreateDc(_In_ W32K_DC_KIND Kind, _In_opt_ PW32K_PDEV Pdev, _In_ BOOLEAN Public, _Out_ HDC *Handle);
 VOID W32kSetDcVisibleRegion(_Inout_ PW32K_DC Dc, _In_opt_ const W32K_RGN *Vis, _In_ const RECT *Device);
 BOOLEAN W32kSetDcOwner(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Current);

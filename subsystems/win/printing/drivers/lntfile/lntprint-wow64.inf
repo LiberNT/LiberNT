@@ -1,0 +1,8 @@
+; Register the packaged 32-bit driver for the Print to File queue.
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows NT x86\Drivers\Version-3\LiberNT Print to File","Version",0x00010001,3
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows NT x86\Drivers\Version-3\LiberNT Print to File","Driver",,"lntfile.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows NT x86\Drivers\Version-3\LiberNT Print to File","Data File",,"lntfile.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows NT x86\Drivers\Version-3\LiberNT Print to File","Configuration File",,"lntfileui.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows NT x86\Drivers\Version-3\LiberNT Print to File","Datatype",,"RAW"

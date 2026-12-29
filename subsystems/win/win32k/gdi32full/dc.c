@@ -26,6 +26,8 @@
 #include "ddrawgdi.h"
 #include "winnls.h"
 #include "winppi.h"
+#include "printerdc.h"
+#include <w32kprint.h>
 #include <w32kshared.h>
 C_ASSERT(sizeof(DC_ATTR) == sizeof(W32K_DC_ATTR));
 C_ASSERT(FIELD_OFFSET(DC_ATTR, save_level) == FIELD_OFFSET(W32K_DC_ATTR, SaveLevel));
@@ -91,6 +93,7 @@ struct print
     WCHAR *output;
     enum print_flags flags;
     DEVMODEW *devmode;
+    struct printer_driver *native;
 };
 
 BOOL WINAPI SeekPrinter( HANDLE, LARGE_INTEGER, LARGE_INTEGER*, DWORD, BOOL );
@@ -300,6 +303,77 @@ static BOOL print_copy_devmode( struct print *print, const DEVMODEW *devmode )
  */
 #define OPEN_DC_INFO 2
 
+HDC printer_kernel_request(ULONG type, HDC dc, void *data)
+{
+    return NtGdiOpenDCW(NULL, NULL, NULL, type, FALSE, FALSE, dc, data, NULL);
+}
+
+BOOL printer_kernel_phase(HDC dc, enum printer_phase phase, INT job)
+{
+    switch (phase)
+    {
+        case PRINTER_START_DOCUMENT: return NtGdiStartDoc(dc, NULL, NULL, job) > 0;
+        case PRINTER_START_PAGE: return NtGdiStartPage(dc) > 0;
+        case PRINTER_END_PAGE: return NtGdiEndPage(dc) > 0;
+        case PRINTER_END_DOCUMENT: return NtGdiEndDoc(dc) > 0;
+        case PRINTER_ABORT_DOCUMENT: return NtGdiAbortDoc(dc) > 0;
+    }
+    return FALSE;
+}
+
+static HDC create_native_printer_dc(HANDLE queue, const WCHAR *device, const WCHAR *output,
+                                    const DEVMODEW *devmode, ULONG type)
+{
+    struct print *print;
+    DC_ATTR *attr;
+    SIZE_T bytes;
+    DWORD error;
+    HDC dc = NULL;
+
+    print = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*print));
+    if (!print)
+    {
+        ClosePrinter(queue);
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    if (output)
+    {
+        bytes = (lstrlenW(output) + (SIZE_T)1) * sizeof(WCHAR);
+        print->output = HeapAlloc(GetProcessHeap(), 0, bytes);
+        if (!print->output)
+        {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            goto failed;
+        }
+        memcpy(print->output, output, bytes);
+    }
+
+    dc = printer_driver_open_dc(queue, device, devmode,
+        type == OPEN_DC_INFO ? W32K_OPEN_DC_PRINTER_INFO : W32K_OPEN_DC_PRINTER, &print->native);
+    if (!dc)
+        goto failed;
+    if (!(attr = get_dc_attr(dc)))
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
+        goto failed;
+    }
+    print->printer = queue;
+    attr->print = (UINT_PTR)print;
+    return dc;
+
+failed:
+    error = GetLastError();
+    printer_driver_close(print->native);
+    if (dc)
+        NtGdiDeleteObjectApp(dc);
+    ClosePrinter(queue);
+    HeapFree(GetProcessHeap(), 0, print->output);
+    HeapFree(GetProcessHeap(), 0, print);
+    SetLastError(error);
+    return NULL;
+}
+
 static HDC create_dc( LPCWSTR driver, LPCWSTR device, LPCWSTR output,
                       const DEVMODEW *devmode, ULONG type )
 {
@@ -321,6 +395,19 @@ static HDC create_dc( LPCWSTR driver, LPCWSTR device, LPCWSTR output,
 
     /* Without a driver, Windows takes a \\.\DISPLAYn name for the display, never "display" itself */
     if (!driver && device && !wcsicmp( device, L"display" )) return 0;
+
+    if (device && !is_display_device(device) && (!driver || !wcsicmp(driver, L"WINSPOOL")))
+    {
+        if (OpenPrinterW((WCHAR *)device, &hspool, &prn_defaults))
+        {
+            ret = create_native_printer_dc(hspool, device, output, devmode, type);
+            if (ret || GetLastError() != ERROR_PROC_NOT_FOUND)
+                return ret;
+            hspool = NULL;
+        }
+        else if (driver)
+            return NULL;
+    }
 
     if (!device || !get_driver_name( device, buf, 300 ))
     {
@@ -549,15 +636,19 @@ void print_call_start_page( DC_ATTR *dc_attr )
     if (print->flags & CALL_START_PAGE) StartPage( UlongToHandle(dc_attr->hdc) );
 }
 
-static void delete_print_dc( DC_ATTR *dc_attr )
+static BOOL delete_print_dc( DC_ATTR *dc_attr )
 {
     struct print *print = get_dc_print( dc_attr );
 
+    if (print->native && !printer_driver_begin_close(print->native))
+        return FALSE;
+    dc_attr->print = 0;
+    printer_driver_close(print->native);
     ClosePrinter( print->printer );
     HeapFree( GetProcessHeap(), 0, print->output );
     HeapFree( GetProcessHeap(), 0, print->devmode );
     HeapFree( GetProcessHeap(), 0, print );
-    dc_attr->print = 0;
+    return TRUE;
 }
 
 /***********************************************************************
@@ -573,7 +664,7 @@ BOOL WINAPI DeleteDC( HDC hdc )
     {
         if (dc_attr->emf)
             AbortDoc( hdc );
-        delete_print_dc( dc_attr );
+        if (!delete_print_dc( dc_attr )) return FALSE;
     }
     if (dc_attr->emf) EMFDC_DeleteDC( dc_attr );
     return NtGdiDeleteObjectApp( hdc );
@@ -607,6 +698,8 @@ HDC WINAPI ResetDCW( HDC hdc, const DEVMODEW *devmode )
     if (!(dc_attr = get_dc_attr( hdc ))) return 0;
     print = get_dc_print( dc_attr );
     if (print && print->flags & CALL_END_PAGE) return 0;
+    if (print && print->native)
+        return printer_driver_reset(print->native, hdc, devmode) ? hdc : NULL;
     if (!NtGdiResetDC( hdc, devmode, NULL, NULL, NULL )) return 0;
     if (print)
     {
@@ -2527,9 +2620,61 @@ INT WINAPI StartDocW( HDC hdc, const DOCINFOW *doc )
     if (dc_attr->print && dc_attr->emf) return SP_ERROR;
 
     proc = (ABORTPROC)(UINT_PTR)dc_attr->abort_proc;
-    if (proc && !proc( hdc, 0 )) return 0;
+    if (proc)
+    {
+        if (!proc(hdc, 0)) return 0;
+        if (!(dc_attr = get_dc_attr(hdc))) return SP_ERROR;
+    }
 
     print = get_dc_print( dc_attr );
+    if (print && print->native)
+    {
+        if (!info.lpszOutput)
+            info.lpszOutput = print->output;
+        output = StartDocDlgW(print->printer, &info);
+        if (output == (WCHAR *)SP_APPABORT || output == (WCHAR *)SP_ERROR)
+            return (INT)(INT_PTR)output;
+        if (output)
+        {
+            DWORD error = GetLastError();
+            DWORD attributes = GetFileAttributesW(output);
+            DWORD failure = ERROR_SUCCESS;
+
+            if (attributes == INVALID_FILE_ATTRIBUTES)
+            {
+                if (GetLastError() == ERROR_PATH_NOT_FOUND)
+                    failure = ERROR_PATH_NOT_FOUND;
+            }
+            else if (attributes & FILE_ATTRIBUTE_READONLY)
+                failure = ERROR_SPL_NO_STARTDOC;
+
+            if (failure)
+            {
+                HeapFree(GetProcessHeap(), 0, output);
+                SetLastError(failure);
+                return SP_ERROR;
+            }
+
+            SetLastError(error);
+            info.lpszOutput = output;
+        }
+        if (!(dc_attr = get_dc_attr(hdc)) || get_dc_print(dc_attr) != print)
+        {
+            HeapFree(GetProcessHeap(), 0, output);
+            SetLastError(ERROR_INVALID_HANDLE);
+            return SP_ERROR;
+        }
+        ret = printer_driver_start_doc(print->native, &info);
+        if (output)
+        {
+            DWORD error = GetLastError();
+            HeapFree(GetProcessHeap(), 0, output);
+            SetLastError(error);
+        }
+        if (ret > 0)
+            print->flags |= CALL_START_PAGE;
+        return ret;
+    }
     if (print)
     {
         if (!info.lpszOutput) info.lpszOutput = print->output;
@@ -2615,6 +2760,16 @@ INT WINAPI StartPage( HDC hdc )
 
     if (!(dc_attr = get_dc_attr( hdc ))) return SP_ERROR;
     print = get_dc_print( dc_attr );
+    if (print && print->native)
+    {
+        INT result;
+
+        result = printer_driver_start_page(print->native);
+        print->flags &= ~(CALL_START_PAGE | CALL_END_PAGE);
+        if (result > 0)
+            print->flags |= CALL_END_PAGE;
+        return result;
+    }
     if (print)
     {
         print->flags = (print->flags & ~CALL_START_PAGE) | CALL_END_PAGE;
@@ -2634,6 +2789,16 @@ INT WINAPI EndPage( HDC hdc )
 
     if (!(dc_attr = get_dc_attr( hdc ))) return SP_ERROR;
     print = get_dc_print( dc_attr );
+    if (print && print->native)
+    {
+        INT result;
+
+        result = printer_driver_end_page(print->native);
+        print->flags &= ~(CALL_START_PAGE | CALL_END_PAGE);
+        if (result > 0)
+            print->flags |= CALL_START_PAGE;
+        return result;
+    }
     if (print)
     {
         BOOL write = print->flags & WRITE_DEVMODE;
@@ -2656,6 +2821,14 @@ INT WINAPI EndDoc( HDC hdc )
 
     if (!(dc_attr = get_dc_attr( hdc ))) return SP_ERROR;
     print = get_dc_print( dc_attr );
+    if (print && print->native)
+    {
+        INT result;
+
+        result = printer_driver_end_doc(print->native);
+        print->flags &= ~(CALL_START_PAGE | CALL_END_PAGE);
+        return result;
+    }
     if (print)
     {
         if (print->flags & CALL_END_PAGE) EndPage( hdc );
@@ -2676,6 +2849,14 @@ INT WINAPI AbortDoc( HDC hdc )
 
     if (!(dc_attr = get_dc_attr( hdc ))) return SP_ERROR;
     print = get_dc_print( dc_attr );
+    if (print && print->native)
+    {
+        INT result;
+
+        result = printer_driver_abort(print->native);
+        print->flags &= ~(CALL_START_PAGE | CALL_END_PAGE);
+        return result;
+    }
     if (print)
     {
         print->flags &= ~(CALL_START_PAGE | CALL_END_PAGE);

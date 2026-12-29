@@ -143,3 +143,9 @@ set_module_type(gdi32_apitest win32cui)
 add_importlibs(gdi32_apitest usp10 gdi32 user32 msvcrt kernel32 ntdll)
 add_pch(gdi32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET gdi32_apitest)
+
+# This test uses public GDI imports and can run independently of the GDI suite.
+add_executable(printerdocument_apitest PrinterDocument.c)
+set_module_type(printerdocument_apitest win32cui)
+add_importlibs(printerdocument_apitest gdi32 msvcrt kernel32 ntdll)
+add_rostests_file(TARGET printerdocument_apitest)

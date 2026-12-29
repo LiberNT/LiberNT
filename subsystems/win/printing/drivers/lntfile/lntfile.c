@@ -27,6 +27,18 @@
 #define LNTFILE_RLE_MAX_RUN     128
 #define LNTFILE_WRITE_BUFFER    0x10000
 
+typedef struct _LNTFILE_DOCUMENT
+{
+    LONG References;
+    BOOL bWriteFailed;
+    ULONGLONG cbWritten;
+    DWORD cjBuffered;
+    ULONG cPages;
+    ULONG cOffsets;
+    ULONGLONG* pullOffsets;
+    BYTE ajBuffer[LNTFILE_WRITE_BUFFER];
+} LNTFILE_DOCUMENT, *PLNTFILE_DOCUMENT;
+
 typedef struct _LNTFILE_PDEV
 {
     HDEV hdev;
@@ -34,14 +46,8 @@ typedef struct _LNTFILE_PDEV
     HPALETTE hpal;
     HSURF hsurf;
     SIZEL sizlPage;
-    BOOL bInDoc;
-    BOOL bWriteFailed;
-    ULONGLONG cbWritten;
-    PBYTE pjBuffer;
-    DWORD cjBuffered;
-    ULONG cPages;
-    ULONG cOffsets;
-    ULONGLONG* pullOffsets;
+    PLNTFILE_DOCUMENT pDoc;
+    BOOL bResumed;
 } LNTFILE_PDEV, *PLNTFILE_PDEV;
 
 static VOID LntFileResetDoc(PLNTFILE_PDEV ppdev);
@@ -273,41 +279,41 @@ LntFileWritePrinter(PLNTFILE_PDEV ppdev, const VOID* pv, DWORD cb)
     DWORD cbDone = 0;
 
     if (!EngWritePrinter(ppdev->hPrinter, (LPVOID)pv, cb, &cbDone) || cbDone != cb)
-        ppdev->bWriteFailed = TRUE;
+        ppdev->pDoc->bWriteFailed = TRUE;
 }
 
 static BOOL
 LntFileFlush(PLNTFILE_PDEV ppdev)
 {
-    assert(ppdev->cjBuffered <= LNTFILE_WRITE_BUFFER);
+    assert(ppdev->pDoc->cjBuffered <= LNTFILE_WRITE_BUFFER);
 
-    if (!ppdev->bWriteFailed && ppdev->cjBuffered)
-        LntFileWritePrinter(ppdev, ppdev->pjBuffer, ppdev->cjBuffered);
+    if (!ppdev->pDoc->bWriteFailed && ppdev->pDoc->cjBuffered)
+        LntFileWritePrinter(ppdev, ppdev->pDoc->ajBuffer, ppdev->pDoc->cjBuffered);
 
-    ppdev->cjBuffered = 0;
-    return !ppdev->bWriteFailed;
+    ppdev->pDoc->cjBuffered = 0;
+    return !ppdev->pDoc->bWriteFailed;
 }
 
 static VOID
 LntFileWrite(PLNTFILE_PDEV ppdev, const VOID* pv, DWORD cb)
 {
-    if (ppdev->bWriteFailed || !cb)
+    if (ppdev->pDoc->bWriteFailed || !cb)
         return;
 
-    assert(ppdev->pjBuffer);
+    assert(ppdev->pDoc);
 
-    if (cb > LNTFILE_WRITE_BUFFER - ppdev->cjBuffered && !LntFileFlush(ppdev))
+    if (cb > LNTFILE_WRITE_BUFFER - ppdev->pDoc->cjBuffered && !LntFileFlush(ppdev))
         return;
 
     if (cb >= LNTFILE_WRITE_BUFFER)
         LntFileWritePrinter(ppdev, pv, cb);
     else
     {
-        CopyMemory(ppdev->pjBuffer + ppdev->cjBuffered, pv, cb);
-        ppdev->cjBuffered += cb;
+        CopyMemory(ppdev->pDoc->ajBuffer + ppdev->pDoc->cjBuffered, pv, cb);
+        ppdev->pDoc->cjBuffered += cb;
     }
 
-    ppdev->cbWritten += cb;
+    ppdev->pDoc->cbWritten += cb;
 }
 
 static VOID
@@ -319,9 +325,9 @@ LntFileWritef(PLNTFILE_PDEV ppdev, PCSTR pszFormat, ...)
 
     va_start(args, pszFormat);
     if (FAILED(StringCchVPrintfExA(szBuffer, ARRAYSIZE(szBuffer), NULL, &cchRemaining, 0, pszFormat, args)))
-        ppdev->bWriteFailed = TRUE;
+        ppdev->pDoc->bWriteFailed = TRUE;
     else
-        LntFileWrite(ppdev, szBuffer, (DWORD)(ARRAYSIZE(szBuffer) - 1 - cchRemaining));
+        LntFileWrite(ppdev, szBuffer, (DWORD)(ARRAYSIZE(szBuffer) - cchRemaining));
     va_end(args);
 }
 
@@ -331,45 +337,60 @@ LntFileBeginObject(PLNTFILE_PDEV ppdev, ULONG iObject)
     ULONGLONG* pullOffsets;
     ULONG cOffsets;
 
-    if (iObject >= ppdev->cOffsets)
+    if (iObject >= ppdev->pDoc->cOffsets)
     {
-        cOffsets = max(iObject + 1, ppdev->cOffsets * 2);
-        pullOffsets = ppdev->pullOffsets ?
-            HeapReAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, ppdev->pullOffsets, cOffsets * sizeof(ULONGLONG)) :
+        cOffsets = max(iObject + 1, ppdev->pDoc->cOffsets * 2);
+        pullOffsets = ppdev->pDoc->pullOffsets ?
+            HeapReAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, ppdev->pDoc->pullOffsets, cOffsets * sizeof(ULONGLONG)) :
             HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, cOffsets * sizeof(ULONGLONG));
         if (!pullOffsets)
         {
-            ppdev->bWriteFailed = TRUE;
+            ppdev->pDoc->bWriteFailed = TRUE;
             return FALSE;
         }
 
-        ppdev->pullOffsets = pullOffsets;
-        ppdev->cOffsets = cOffsets;
+        ppdev->pDoc->pullOffsets = pullOffsets;
+        ppdev->pDoc->cOffsets = cOffsets;
     }
 
-    ppdev->pullOffsets[iObject] = ppdev->cbWritten;
+    ppdev->pDoc->pullOffsets[iObject] = ppdev->pDoc->cbWritten;
     LntFileWritef(ppdev, "%lu 0 obj\n", iObject);
-    return !ppdev->bWriteFailed;
+    return !ppdev->pDoc->bWriteFailed;
 }
 
 static VOID
 LntFileResetDoc(PLNTFILE_PDEV ppdev)
 {
-    if (ppdev->pullOffsets)
-        HeapFree(GetProcessHeap(), 0, ppdev->pullOffsets);
+    PLNTFILE_DOCUMENT pDoc = ppdev->pDoc;
 
-    if (ppdev->pjBuffer)
-        HeapFree(GetProcessHeap(), 0, ppdev->pjBuffer);
+    ppdev->pDoc = NULL;
+    ppdev->bResumed = FALSE;
+    if (pDoc && InterlockedDecrement(&pDoc->References) == 0)
+    {
+        if (pDoc->pullOffsets)
+            HeapFree(GetProcessHeap(), 0, pDoc->pullOffsets);
+        HeapFree(GetProcessHeap(), 0, pDoc);
+    }
+}
 
-    ppdev->pjBuffer = NULL;
-    ppdev->cjBuffered = 0;
+BOOL APIENTRY
+DrvResetPDEV(DHPDEV dhpdevOld, DHPDEV dhpdevNew)
+{
+    PLNTFILE_PDEV pOld = (PLNTFILE_PDEV)dhpdevOld;
+    PLNTFILE_PDEV pNew = (PLNTFILE_PDEV)dhpdevNew;
 
-    ppdev->pullOffsets = NULL;
-    ppdev->cOffsets = 0;
-    ppdev->cPages = 0;
-    ppdev->cbWritten = 0;
-    ppdev->bWriteFailed = FALSE;
-    ppdev->bInDoc = FALSE;
+    if (pNew->pDoc)
+    {
+        SetLastError(ERROR_INVALID_PRINTER_STATE);
+        return FALSE;
+    }
+    if (pOld->pDoc)
+    {
+        InterlockedIncrement(&pOld->pDoc->References);
+        pNew->pDoc = pOld->pDoc;
+        pNew->bResumed = TRUE;
+    }
+    return TRUE;
 }
 
 static DWORD
@@ -426,19 +447,19 @@ LntFileWritePageImage(PLNTFILE_PDEV ppdev, SURFOBJ* pso)
             HeapFree(GetProcessHeap(), 0, pjRow);
         if (pjRle)
             HeapFree(GetProcessHeap(), 0, pjRle);
-        ppdev->bWriteFailed = TRUE;
+        ppdev->pDoc->bWriteFailed = TRUE;
         return FALSE;
     }
 
-    iObject = LNTFILE_OBJ_PAGES + 1 + ppdev->cPages * LNTFILE_OBJS_PER_PAGE + 2;
+    iObject = LNTFILE_OBJ_PAGES + 1 + ppdev->pDoc->cPages * LNTFILE_OBJS_PER_PAGE + 2;
     LntFileBeginObject(ppdev, iObject);
     LntFileWritef(ppdev,
                   "<< /Type /XObject /Subtype /Image /Width %ld /Height %ld /ColorSpace /DeviceRGB "
                   "/BitsPerComponent 8 /Filter /RunLengthDecode /Length %lu 0 R >>\nstream\n",
                   pso->sizlBitmap.cx, pso->sizlBitmap.cy, iObject + 1);
-    cbStart = ppdev->cbWritten;
+    cbStart = ppdev->pDoc->cbWritten;
 
-    for (y = 0; y < pso->sizlBitmap.cy && !ppdev->bWriteFailed; y++)
+    for (y = 0; y < pso->sizlBitmap.cy && !ppdev->pDoc->bWriteFailed; y++)
     {
         pjScan = (const BYTE*)pso->pvScan0 + (LONG_PTR)y * pso->lDelta;
         for (x = 0; x < pso->sizlBitmap.cx; x++)
@@ -458,11 +479,11 @@ LntFileWritePageImage(PLNTFILE_PDEV ppdev, SURFOBJ* pso)
     HeapFree(GetProcessHeap(), 0, pjRow);
     HeapFree(GetProcessHeap(), 0, pjRle);
 
-    cbStart = ppdev->cbWritten - cbStart;
+    cbStart = ppdev->pDoc->cbWritten - cbStart;
     LntFileWritef(ppdev, "\nendstream\nendobj\n");
     LntFileBeginObject(ppdev, iObject + 1);
     LntFileWritef(ppdev, "%I64u\nendobj\n", cbStart);
-    return !ppdev->bWriteFailed;
+    return !ppdev->pDoc->bWriteFailed;
 }
 
 BOOL APIENTRY
@@ -473,19 +494,24 @@ DrvStartDoc(SURFOBJ* pso, LPWSTR pwszDocName, DWORD dwJobId)
     UNREFERENCED_PARAMETER(pwszDocName);
     UNREFERENCED_PARAMETER(dwJobId);
 
+    if (ppdev->bResumed)
+    {
+        ppdev->bResumed = FALSE;
+        return !ppdev->pDoc->bWriteFailed;
+    }
+
     LntFileResetDoc(ppdev);
-    ppdev->pjBuffer = HeapAlloc(GetProcessHeap(), 0, LNTFILE_WRITE_BUFFER);
-    if (!ppdev->pjBuffer)
+    ppdev->pDoc = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*ppdev->pDoc));
+    if (!ppdev->pDoc)
     {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
     }
-
-    ppdev->bInDoc = TRUE;
+    ppdev->pDoc->References = 1;
 
     /* TODO: put the document name in the document information dictionary */
     LntFileWritef(ppdev, "%%PDF-1.4\n%%\xE2\xE3\xCF\xD3\n");
-    return !ppdev->bWriteFailed;
+    return !ppdev->pDoc->bWriteFailed;
 }
 
 BOOL APIENTRY
@@ -496,7 +522,7 @@ DrvEndDoc(SURFOBJ* pso, FLONG fl)
     ULONG i, cObjects;
     BOOL bRet;
 
-    if (!ppdev->bInDoc)
+    if (!ppdev->pDoc)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -508,21 +534,21 @@ DrvEndDoc(SURFOBJ* pso, FLONG fl)
         return TRUE;
     }
 
-    cObjects = LNTFILE_OBJ_PAGES + 1 + ppdev->cPages * LNTFILE_OBJS_PER_PAGE;
+    cObjects = LNTFILE_OBJ_PAGES + 1 + ppdev->pDoc->cPages * LNTFILE_OBJS_PER_PAGE;
 
     LntFileBeginObject(ppdev, LNTFILE_OBJ_PAGES);
     LntFileWritef(ppdev, "<< /Type /Pages /Kids [");
-    for (i = 0; i < ppdev->cPages; i++)
+    for (i = 0; i < ppdev->pDoc->cPages; i++)
         LntFileWritef(ppdev, " %lu 0 R", LNTFILE_OBJ_PAGES + 1 + i * LNTFILE_OBJS_PER_PAGE);
-    LntFileWritef(ppdev, " ] /Count %lu >>\nendobj\n", ppdev->cPages);
+    LntFileWritef(ppdev, " ] /Count %lu >>\nendobj\n", ppdev->pDoc->cPages);
 
     LntFileBeginObject(ppdev, LNTFILE_OBJ_CATALOG);
     LntFileWritef(ppdev, "<< /Type /Catalog /Pages %lu 0 R >>\nendobj\n", LNTFILE_OBJ_PAGES);
 
-    cbXref = ppdev->cbWritten;
+    cbXref = ppdev->pDoc->cbWritten;
     LntFileWritef(ppdev, "xref\n0 %lu\n0000000000 65535 f \n", cObjects);
-    for (i = 1; i < cObjects && !ppdev->bWriteFailed; i++)
-        LntFileWritef(ppdev, "%010I64u 00000 n \n", ppdev->pullOffsets[i]);
+    for (i = 1; i < cObjects && !ppdev->pDoc->bWriteFailed; i++)
+        LntFileWritef(ppdev, "%010I64u 00000 n \n", ppdev->pDoc->pullOffsets[i]);
     LntFileWritef(ppdev, "trailer\n<< /Size %lu /Root %lu 0 R >>\nstartxref\n%I64u\n%%%%EOF\n",
                   cObjects, LNTFILE_OBJ_CATALOG, cbXref);
 
@@ -536,7 +562,7 @@ DrvStartPage(SURFOBJ* pso)
 {
     PLNTFILE_PDEV ppdev = (PLNTFILE_PDEV)pso->dhpdev;
 
-    if (!ppdev->bInDoc || !pso->pvBits)
+    if (!ppdev->pDoc || !pso->pvBits)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -553,14 +579,14 @@ DrvSendPage(SURFOBJ* pso)
     ULONG iPage;
     ULONG cxPoints100, cyPoints100;
 
-    if (!ppdev->bInDoc || !pso->pvScan0 || pso->iBitmapFormat != BMF_24BPP)
+    if (!ppdev->pDoc || !pso->pvScan0 || pso->iBitmapFormat != BMF_24BPP)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
     /* TODO: honor dmCopies and dmCollate */
-    iPage = LNTFILE_OBJ_PAGES + 1 + ppdev->cPages * LNTFILE_OBJS_PER_PAGE;
+    iPage = LNTFILE_OBJ_PAGES + 1 + ppdev->pDoc->cPages * LNTFILE_OBJS_PER_PAGE;
     cxPoints100 = MulDiv(pso->sizlBitmap.cx, 7200, LNTFILE_RESOLUTION);
     cyPoints100 = MulDiv(pso->sizlBitmap.cy, 7200, LNTFILE_RESOLUTION);
 
@@ -580,19 +606,19 @@ DrvSendPage(SURFOBJ* pso)
                                       "q %lu.%02lu 0 0 %lu.%02lu 0 0 cm /Im0 Do Q\n",
                                       cxPoints100 / 100, cxPoints100 % 100, cyPoints100 / 100, cyPoints100 % 100)))
         {
-            ppdev->bWriteFailed = TRUE;
+            ppdev->pDoc->bWriteFailed = TRUE;
             return FALSE;
         }
 
-        LntFileWritef(ppdev, "<< /Length %lu >>\nstream\n", (ULONG)(ARRAYSIZE(szContent) - 1 - cchRemaining));
-        LntFileWrite(ppdev, szContent, (DWORD)(ARRAYSIZE(szContent) - 1 - cchRemaining));
+        LntFileWritef(ppdev, "<< /Length %lu >>\nstream\n", (ULONG)(ARRAYSIZE(szContent) - cchRemaining));
+        LntFileWrite(ppdev, szContent, (DWORD)(ARRAYSIZE(szContent) - cchRemaining));
         LntFileWritef(ppdev, "endstream\nendobj\n");
     }
 
     if (!LntFileWritePageImage(ppdev, pso) || !LntFileFlush(ppdev))
         return FALSE;
 
-    ppdev->cPages++;
+    ppdev->pDoc->cPages++;
     return TRUE;
 }
 
@@ -601,6 +627,7 @@ static DRVFN LntFileDrvFn[] =
     { INDEX_DrvEnablePDEV, (PFN)DrvEnablePDEV },
     { INDEX_DrvCompletePDEV, (PFN)DrvCompletePDEV },
     { INDEX_DrvDisablePDEV, (PFN)DrvDisablePDEV },
+    { INDEX_DrvResetPDEV, (PFN)DrvResetPDEV },
     { INDEX_DrvEnableSurface, (PFN)DrvEnableSurface },
     { INDEX_DrvDisableSurface, (PFN)DrvDisableSurface },
     { INDEX_DrvStartDoc, (PFN)DrvStartDoc },

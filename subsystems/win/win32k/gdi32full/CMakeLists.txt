@@ -5,6 +5,7 @@ spec2def(gdi32full.dll gdi32full.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     dc.c
+    printerdc.c
     emfdc.c
     enhmetafile.c
     icm.c

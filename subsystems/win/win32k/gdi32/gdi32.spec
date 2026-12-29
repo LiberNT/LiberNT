@@ -322,10 +322,10 @@
 @ stdcall EngDeleteSemaphore(ptr) gdi32full.EngDeleteSemaphore
 @ stdcall EngReleaseSemaphore(ptr) gdi32full.EngReleaseSemaphore
 @ stdcall EngAssociateSurface(ptr ptr long) win32u.NtGdiEngAssociateSurface
-@ stdcall EngCreateBitmap(ptr ptr ptr ptr ptr ptr) gdi32full.EngCreateBitmap
+@ stdcall EngCreateBitmap(int64 long long long ptr) gdi32full.EngCreateBitmap
 @ stdcall EngCreateDeviceBitmap(ptr ptr ptr ptr) gdi32full.EngCreateDeviceBitmap
 @ stdcall EngCreateDeviceSurface(ptr ptr ptr ptr) gdi32full.EngCreateDeviceSurface
-@ stdcall EngCreatePalette(ptr ptr ptr ptr ptr ptr) gdi32full.EngCreatePalette
+@ stdcall EngCreatePalette(long long ptr long long long) gdi32full.EngCreatePalette
 @ stdcall EngDeletePalette(ptr) gdi32full.EngDeletePalette
 @ stdcall EngDeleteSurface(ptr) gdi32full.EngDeleteSurface
 @ stdcall EnumEnhMetaFile(ptr ptr ptr ptr ptr) gdi32full.EnumEnhMetaFile

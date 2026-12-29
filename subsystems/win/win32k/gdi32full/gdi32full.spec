@@ -131,12 +131,12 @@
 @ stdcall EngCreateSemaphore()
 @ stdcall EngDeleteSemaphore(ptr)
 @ stdcall EngReleaseSemaphore(ptr)
-@ stdcall EngCreateBitmap(ptr ptr ptr ptr ptr ptr)
+@ stdcall EngCreateBitmap(int64 long long long ptr) win32u.NtGdiEngCreateBitmap
 @ stdcall EngCreateDeviceBitmap(ptr ptr ptr ptr)
 @ stdcall EngCreateDeviceSurface(ptr ptr ptr ptr)
-@ stdcall EngCreatePalette(ptr ptr ptr ptr ptr ptr)
-@ stdcall EngDeletePalette(ptr)
-@ stdcall EngDeleteSurface(ptr)
+@ stdcall EngCreatePalette(long long ptr long long long) win32u.NtGdiEngCreatePalette
+@ stdcall EngDeletePalette(ptr) win32u.NtGdiEngDeletePalette
+@ stdcall EngDeleteSurface(ptr) win32u.NtGdiEngDeleteSurface
 @ stdcall EnumEnhMetaFile(long long ptr ptr ptr)
 @ stdcall EnumFontFamiliesA(long str ptr long)
 @ stdcall EnumFontFamiliesExA(long ptr ptr long long)

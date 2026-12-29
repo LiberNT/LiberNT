@@ -183,6 +183,86 @@ W32kEngFreeUserBits(
 
 static
 VOID
+W32kEngFreeSharedBitmap(
+    _Inout_ W32K_SHARED_BITMAP *Bitmap)
+{
+    KAPC_STATE ApcState;
+    BOOLEAN Attached;
+
+    PAGED_CODE();
+    if (Bitmap->UserView != NULL)
+    {
+        Attached = PsGetCurrentProcess() != Bitmap->Process;
+        if (Attached)
+            KeStackAttachProcess((PRKPROCESS)Bitmap->Process, &ApcState);
+        if (Bitmap->Secure != NULL)
+            MmUnsecureVirtualMemory(Bitmap->Secure);
+        ZwUnmapViewOfSection(NtCurrentProcess(), Bitmap->UserView);
+        if (Attached)
+            KeUnstackDetachProcess(&ApcState);
+        ObDereferenceObject(Bitmap->Process);
+    }
+    if (Bitmap->SystemView != NULL)
+        MmUnmapViewInSystemSpace(Bitmap->SystemView);
+    RtlZeroMemory(Bitmap, sizeof(*Bitmap));
+}
+
+static
+BOOLEAN
+W32kEngAllocateSharedBitmap(
+    _Out_ W32K_SHARED_BITMAP *Bitmap,
+    _In_ SIZE_T Size)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    LARGE_INTEGER SectionSize;
+    HANDLE Handle;
+    PVOID Section, UserView = NULL;
+    SIZE_T ViewSize;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    RtlZeroMemory(Bitmap, sizeof(*Bitmap));
+    if (Size == 0 || Size > MAXULONG)
+        return FALSE;
+    SectionSize.QuadPart = (LONGLONG)Size;
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateSection(&Handle, SECTION_MAP_READ | SECTION_MAP_WRITE, &Attributes,
+                             &SectionSize, PAGE_READWRITE, SEC_COMMIT, NULL);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    Status = ObReferenceObjectByHandle(Handle, SECTION_MAP_READ | SECTION_MAP_WRITE,
+                                       MmSectionObjectType, KernelMode, &Section, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        ViewSize = Size;
+        Status = MmMapViewInSystemSpace(Section, &Bitmap->SystemView, &ViewSize);
+        ObDereferenceObject(Section);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        ViewSize = Size;
+        Status = ZwMapViewOfSection(Handle, NtCurrentProcess(), &UserView, 0, 0,
+                                    NULL, &ViewSize, ViewUnmap, 0, PAGE_READWRITE);
+        if (NT_SUCCESS(Status))
+        {
+            Bitmap->UserView = UserView;
+            Bitmap->Process = PsGetCurrentProcess();
+            ObReferenceObject(Bitmap->Process);
+            Bitmap->Secure = MmSecureVirtualMemory(Bitmap->UserView, Size, PAGE_READWRITE);
+            if (Bitmap->Secure == NULL)
+                Status = STATUS_NO_MEMORY;
+        }
+    }
+    ZwClose(Handle);
+    if (NT_SUCCESS(Status))
+        return TRUE;
+    W32kEngFreeSharedBitmap(Bitmap);
+    return FALSE;
+}
+
+static
+VOID
 NTAPI
 W32kEngCleanupSurface(
     _Inout_ PW32K_GDI_OBJECT Object)
@@ -194,6 +274,11 @@ W32kEngCleanupSurface(
     if (Surface->BitmapCleanup != NULL)
     {
         Surface->BitmapCleanup(Object);
+        return;
+    }
+    if (Surface->SharedBitmap.SystemView != NULL)
+    {
+        W32kEngFreeSharedBitmap(&Surface->SharedBitmap);
         return;
     }
     if (Surface->OwnedBits != NULL && Surface->UserBitsProcess != NULL)
@@ -251,11 +336,13 @@ W32kEngCreateSurface(
     _In_ ULONG Format,
     _In_ FLONG Flags,
     _In_opt_ PVOID Bits,
-    _In_ LONG Width)
+    _In_ LONG Width,
+    _In_ BOOLEAN Public)
 {
     PW32K_SURFACE Surface;
     PVOID Owned = NULL;
     SIZE_T OwnedSize = 0;
+    W32K_SHARED_BITMAP Shared = {0};
     PEPROCESS UserProcess = NULL;
     HANDLE Handle;
     ULONG Stride;
@@ -276,7 +363,12 @@ W32kEngCreateSurface(
                 return NULL;
             if ((Size.cy != 0 && OwnedSize / (SIZE_T)Size.cy != Stride) || OwnedSize > MAXULONG)
                 return NULL;
-            if (OwnedSize != 0 && (Flags & BMF_USERMEM))
+            if (OwnedSize != 0 && !Public)
+            {
+                if (!W32kEngAllocateSharedBitmap(&Shared, OwnedSize))
+                    return NULL;
+            }
+            else if (OwnedSize != 0 && (Flags & BMF_USERMEM))
             {
                 Owned = W32kEngAllocateUserBits(OwnedSize);
                 if (Owned == NULL)
@@ -292,7 +384,7 @@ W32kEngCreateSurface(
                 if (!(Flags & BMF_NOZEROINIT))
                     RtlZeroMemory(Owned, OwnedSize);
             }
-            Bits = Owned;
+            Bits = Shared.SystemView != NULL ? Shared.SystemView : Owned;
         }
         else
         {
@@ -308,16 +400,19 @@ W32kEngCreateSurface(
         Delta = 0;
     }
 
-    Surface = W32kCreateGdiObject(W32kGdiTypeSurface, sizeof(W32K_SURFACE), W32K_GDI_CREATE_PUBLIC, &Handle);
+    Surface = W32kCreateGdiObject(W32kGdiTypeSurface, sizeof(W32K_SURFACE), Public ? W32K_GDI_CREATE_PUBLIC : 0, &Handle);
     if (Surface == NULL)
     {
-        if (UserProcess != NULL)
+        if (Shared.SystemView != NULL)
+            W32kEngFreeSharedBitmap(&Shared);
+        else if (UserProcess != NULL)
             W32kEngFreeUserBits(UserProcess, Owned);
         else if (Owned != NULL)
             ExFreePoolWithTag(Owned, W32K_TAG_SURFACE);
         return NULL;
     }
 
+    Surface->SharedBitmap = Shared;
     Surface->OwnedBits = Owned;
     Surface->OwnedSize = OwnedSize;
     Surface->UserBitsProcess = UserProcess;
@@ -352,7 +447,17 @@ EngCreateBitmap(
     _In_ FLONG Flags,
     _In_opt_ PVOID Bits)
 {
-    return (HBITMAP)W32kEngCreateSurface(STYPE_BITMAP, NULL, Size, Format, Flags, Bits, Width);
+    return (HBITMAP)W32kEngCreateSurface(STYPE_BITMAP, NULL, Size, Format, Flags, Bits, Width, TRUE);
+}
+
+HBITMAP
+NTAPI
+W32kEngCreateOwnedBitmap(
+    _In_ SIZEL Size,
+    _In_ ULONG Format,
+    _In_ FLONG Flags)
+{
+    return (HBITMAP)W32kEngCreateSurface(STYPE_BITMAP, NULL, Size, Format, Flags, NULL, 0, FALSE);
 }
 
 ENGAPI
@@ -363,7 +468,7 @@ EngCreateDeviceSurface(
     _In_ SIZEL Size,
     _In_ ULONG FormatCompatible)
 {
-    return W32kEngCreateSurface(STYPE_DEVICE, DeviceSurface, Size, FormatCompatible, 0, NULL, 0);
+    return W32kEngCreateSurface(STYPE_DEVICE, DeviceSurface, Size, FormatCompatible, 0, NULL, 0, TRUE);
 }
 
 ENGAPI
@@ -374,7 +479,7 @@ EngCreateDeviceBitmap(
     _In_ SIZEL Size,
     _In_ ULONG FormatCompatible)
 {
-    return (HBITMAP)W32kEngCreateSurface(STYPE_DEVBITMAP, DeviceSurface, Size, FormatCompatible, 0, NULL, 0);
+    return (HBITMAP)W32kEngCreateSurface(STYPE_DEVBITMAP, DeviceSurface, Size, FormatCompatible, 0, NULL, 0, TRUE);
 }
 
 ENGAPI
@@ -385,7 +490,7 @@ EngCreateRedirectionDeviceBitmap(
     _In_ SIZEL Size,
     _In_ ULONG FormatCompatible)
 {
-    return (HBITMAP)W32kEngCreateSurface(STYPE_DEVBITMAP, DeviceSurface, Size, FormatCompatible, 0, NULL, 0);
+    return (HBITMAP)W32kEngCreateSurface(STYPE_DEVBITMAP, DeviceSurface, Size, FormatCompatible, 0, NULL, 0, TRUE);
 }
 
 ENGAPI

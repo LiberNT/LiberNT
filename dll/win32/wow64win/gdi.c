@@ -3142,6 +3142,8 @@ NTSTATUS WINAPI wow64_NtGdiStartDoc( UINT *args )
     INT job = get_ulong( &args );
 
     DOCINFOW doc;
+    if (!doc32) return NtGdiStartDoc( hdc, NULL, banding, job );
+
     doc.cbSize = sizeof(doc);
     doc.lpszDocName = UlongToPtr( doc32->lpszDocName );
     doc.lpszOutput = UlongToPtr( doc32->lpszOutput );

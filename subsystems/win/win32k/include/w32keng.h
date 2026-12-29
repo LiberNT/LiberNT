@@ -12,6 +12,14 @@
 typedef struct _W32K_PDEV W32K_PDEV, *PW32K_PDEV;
 typedef struct _W32K_PALETTE W32K_PALETTE, *PW32K_PALETTE;
 
+typedef struct _W32K_SHARED_BITMAP
+{
+    PVOID SystemView;
+    PVOID UserView;
+    HANDLE Secure;
+    PEPROCESS Process;
+} W32K_SHARED_BITMAP;
+
 typedef struct _W32K_SURFACE
 {
     W32K_GDI_OBJECT Header;
@@ -24,6 +32,8 @@ typedef struct _W32K_SURFACE
     PW32K_PDEV Pdev;
     PW32K_GDI_CLEANUP BitmapCleanup;
     PVOID Redirection;
+    HANDLE PrinterDc;
+    W32K_SHARED_BITMAP SharedBitmap;
 } W32K_SURFACE, *PW32K_SURFACE;
 
 #define W32K_SURFACE_OF(pso) CONTAINING_RECORD((pso), W32K_SURFACE, SurfObj)
@@ -42,6 +52,7 @@ typedef struct _W32K_PALETTE
     ULONG Storage[ANYSIZE_ARRAY];
 } W32K_PALETTE;
 
+#define W32K_PALETTE_MAX_ENTRIES 0x10000UL
 #define W32K_PALETTE_LOGICAL 0x00000001UL
 
 #define W32K_PALETTE_OF(ppalo) CONTAINING_RECORD((ppalo), W32K_PALETTE, PalObj)
@@ -211,6 +222,7 @@ typedef struct _W32K_PDEV
 #define W32K_PDEV_FUNCTION(Pdev, Index) ((Pdev)->Driver->Functions[(Index)])
 
 W32KBASEAPI ULONG NTAPI W32kEngBitsPerPixel(_In_ ULONG Format);
+W32KBASEAPI HBITMAP NTAPI W32kEngCreateOwnedBitmap(_In_ SIZEL Size, _In_ ULONG Format, _In_ FLONG Flags);
 W32KBASEAPI ULONG NTAPI W32kEngStride(_In_ ULONG Format, _In_ LONG Width);
 W32KBASEAPI ULONG NTAPI W32kEngGetPixel(_In_ SURFOBJ *Surface, _In_ LONG X, _In_ LONG Y);
 W32KBASEAPI VOID NTAPI W32kEngPutPixel(_In_ SURFOBJ *Surface, _In_ LONG X, _In_ LONG Y, _In_ ULONG Color);
@@ -223,6 +235,9 @@ W32KBASEAPI BOOLEAN NTAPI W32kEngInitLineStyle(_In_opt_ SURFOBJ *Surface, _In_ c
 W32KBASEAPI ULONG NTAPI W32kEngLineStyleAdvance(_In_ const W32K_LINE_STYLE *Style, _In_ LONGLONG Ax, _In_ LONGLONG Ay);
 W32KBASEAPI LONG NTAPI W32kEngLineStyleState(_In_ const W32K_LINE_STYLE *Style);
 W32KBASEAPI VOID NTAPI W32kEngInitXlate(_Out_ PW32K_XLATE Xlate, _In_opt_ PW32K_PALETTE Source, _In_opt_ PW32K_PALETTE Destination);
+W32KBASEAPI HPALETTE NTAPI W32kEngCreatePalette(_In_ ULONG Mode, _In_ ULONG Count,
+    _In_opt_ const ULONG *Colors, _In_ FLONG Red, _In_ FLONG Green, _In_ FLONG Blue,
+    _In_ BOOLEAN Public);
 W32KBASEAPI PW32K_PALETTE NTAPI W32kEngReferencePalette(_In_opt_ HPALETTE Palette);
 W32KBASEAPI ULONG NTAPI W32kEngBrushColor(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);
 W32KBASEAPI BOOLEAN NTAPI W32kEngBrushTransparent(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);

@@ -722,8 +722,13 @@ NtGdiCreateCompatibleBitmap(
     if (Dc == NULL)
         return NULL;
     Kind = Dc->Kind;
-    Planes = Dc->Pdev != NULL ? Dc->Pdev->GdiInfo.cPlanes : 1;
-    BitCount = Dc->Pdev != NULL ? Dc->Pdev->GdiInfo.cBitsPixel : 32;
+    Planes = (ULONG)W32kDcGetDeviceCaps(Dc, PLANES);
+    BitCount = (ULONG)W32kDcGetDeviceCaps(Dc, BITSPIXEL);
+    if (!Planes || !BitCount)
+    {
+        Planes = 1;
+        BitCount = 32;
+    }
     if (W32kDcGetDeviceCaps(Dc, TECHNOLOGY) == DT_RASDISPLAY)
         DisplayBits = (ULONG)W32kDcGetDeviceCaps(Dc, BITSPIXEL);
     Selected = Dc->Bitmap;

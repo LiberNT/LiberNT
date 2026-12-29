@@ -7,7 +7,6 @@
 
 #include "gdip.h"
 
-/* TODO: printer DCs of kernel and user-mode printer drivers; win32k opens none, so every DC refuses the document calls */
 /* FIXME: the result and last error a display, memory or information DC gets stand in until measured */
 static
 BOOL
@@ -21,10 +20,96 @@ W32kRefusePrintDc(
         W32kSetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
     }
-    ASSERT(Dc->Kind == W32kDcDisplay || Dc->Kind == W32kDcMemory || Dc->Kind == W32kDcInfo);
     W32kDereferenceGdiObject(Dc);
     W32kSetLastError(ERROR_INVALID_PARAMETER);
     return FALSE;
+}
+
+typedef enum _W32K_PRINT_CHANGE
+{
+    W32kStartDocument,
+    W32kStartPrintPage,
+    W32kEndPrintPage,
+    W32kEndDocument,
+    W32kAbortDocument
+} W32K_PRINT_CHANGE;
+
+static
+BOOL
+W32kChangePrintState(
+    _In_ HDC Handle,
+    _In_ W32K_PRINT_CHANGE Change,
+    _In_ INT Job,
+    _Out_opt_ BOOL *Banding)
+{
+    PW32K_DC Dc;
+    BOOL Changed = FALSE;
+    DWORD Error = ERROR_INVALID_PRINTER_STATE;
+
+    PAGED_CODE();
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    if (Dc->Kind != W32kDcPrinter || Dc->Surface == NULL)
+        Error = ERROR_INVALID_PARAMETER;
+    else if (Dc->ResetPrinter == NULL)
+    {
+        switch (Change)
+        {
+            case W32kStartDocument:
+                if (Job > 0 && Dc->PrintJob == 0 && !Dc->PrintAborted)
+                {
+                    if (Banding != NULL)
+                    {
+                        _SEH2_TRY
+                        {
+                            ProbeForWrite(Banding, sizeof(*Banding), sizeof(BOOL));
+                            *Banding = FALSE;
+                        }
+                        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+                        {
+                            Job = 0;
+                            Error = ERROR_NOACCESS;
+                        }
+                        _SEH2_END;
+                    }
+                    if (Job > 0)
+                    {
+                        Dc->PrintJob = Job;
+                        Changed = TRUE;
+                    }
+                }
+                break;
+            case W32kStartPrintPage:
+                if (Dc->PrintJob && !Dc->PrintPageOpen)
+                {
+                    Dc->PrintPageOpen = TRUE;
+                    Changed = TRUE;
+                }
+                break;
+            case W32kEndPrintPage:
+                if (Dc->PrintJob && Dc->PrintPageOpen)
+                {
+                    Dc->PrintPageOpen = FALSE;
+                    Changed = TRUE;
+                }
+                break;
+            case W32kEndDocument:
+            case W32kAbortDocument:
+                if (Dc->PrintJob && (!Dc->PrintPageOpen || Change == W32kAbortDocument))
+                {
+                    Dc->PrintPageOpen = FALSE;
+                    Dc->PrintJob = 0;
+                    Dc->PrintAborted = Change == W32kAbortDocument;
+                    Changed = TRUE;
+                }
+                break;
+        }
+    }
+    W32kUnlockDc(Dc);
+    if (!Changed)
+        W32kSetLastError(Error);
+    return Changed;
 }
 
 INT
@@ -35,12 +120,8 @@ NtGdiStartDoc(
     _Out_opt_ BOOL *Banding,
     _In_ INT Job)
 {
-    PAGED_CODE();
-
     UNREFERENCED_PARAMETER(Info);
-    UNREFERENCED_PARAMETER(Banding);
-    UNREFERENCED_PARAMETER(Job);
-    return W32kRefusePrintDc(Handle);
+    return W32kChangePrintState(Handle, W32kStartDocument, Job, Banding) ? Job : 0;
 }
 
 BOOL
@@ -48,9 +129,7 @@ APIENTRY
 NtGdiStartPage(
     _In_ HDC Handle)
 {
-    PAGED_CODE();
-
-    return W32kRefusePrintDc(Handle);
+    return W32kChangePrintState(Handle, W32kStartPrintPage, 0, NULL);
 }
 
 BOOL
@@ -58,9 +137,7 @@ APIENTRY
 NtGdiEndPage(
     _In_ HDC Handle)
 {
-    PAGED_CODE();
-
-    return W32kRefusePrintDc(Handle);
+    return W32kChangePrintState(Handle, W32kEndPrintPage, 0, NULL);
 }
 
 BOOL
@@ -68,9 +145,7 @@ APIENTRY
 NtGdiEndDoc(
     _In_ HDC Handle)
 {
-    PAGED_CODE();
-
-    return W32kRefusePrintDc(Handle);
+    return W32kChangePrintState(Handle, W32kEndDocument, 0, NULL);
 }
 
 BOOL
@@ -78,9 +153,7 @@ APIENTRY
 NtGdiAbortDoc(
     _In_ HDC Handle)
 {
-    PAGED_CODE();
-
-    return W32kRefusePrintDc(Handle);
+    return W32kChangePrintState(Handle, W32kAbortDocument, 0, NULL);
 }
 
 BOOL

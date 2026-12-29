@@ -7,7 +7,6 @@
 
 #include "engp.h"
 
-#define W32K_PALETTE_MAX_ENTRIES 0x10000UL
 
 static
 ULONG
@@ -154,16 +153,16 @@ W32kEngPaletteFromRgb(
     return W32kPaletteFromRgb(Palette, Rgb);
 }
 
-ENGAPI
 HPALETTE
-APIENTRY
-EngCreatePalette(
+NTAPI
+W32kEngCreatePalette(
     _In_ ULONG Mode,
     _In_ ULONG Count,
-    _In_ ULONG *Colors,
+    _In_opt_ const ULONG *Colors,
     _In_ FLONG Red,
     _In_ FLONG Green,
-    _In_ FLONG Blue)
+    _In_ FLONG Blue,
+    _In_ BOOLEAN Public)
 {
     PW32K_PALETTE Palette;
     HANDLE Handle;
@@ -188,7 +187,7 @@ EngCreatePalette(
     }
 
     Size = FIELD_OFFSET(W32K_PALETTE, Storage) + (SIZE_T)max(Count, 1) * sizeof(ULONG);
-    Palette = W32kCreateGdiObject(W32kGdiTypePalette, Size, W32K_GDI_CREATE_PUBLIC, &Handle);
+    Palette = W32kCreateGdiObject(W32kGdiTypePalette, Size, Public ? W32K_GDI_CREATE_PUBLIC : 0, &Handle);
     if (Palette == NULL)
         return NULL;
 
@@ -208,6 +207,20 @@ EngCreatePalette(
 
     W32kDereferenceGdiObject(Palette);
     return (HPALETTE)Handle;
+}
+
+ENGAPI
+HPALETTE
+APIENTRY
+EngCreatePalette(
+    _In_ ULONG Mode,
+    _In_ ULONG Count,
+    _In_ ULONG *Colors,
+    _In_ FLONG Red,
+    _In_ FLONG Green,
+    _In_ FLONG Blue)
+{
+    return W32kEngCreatePalette(Mode, Count, Colors, Red, Green, Blue, TRUE);
 }
 
 ENGAPI

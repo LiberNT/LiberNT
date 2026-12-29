@@ -153,7 +153,8 @@ W32kDrawBegin(
     ASSERT(Dc->Lock != 0);
     RtlZeroMemory(Draw, FIELD_OFFSET(W32K_DRAW, Local));
     Draw->Dc = Dc;
-    if (Dc->Surface == NULL || Dc->Kind == W32kDcInfo)
+    if (Dc->Surface == NULL || Dc->Kind == W32kDcInfo ||
+        (Dc->Kind == W32kDcPrinter && !Dc->PrintPageOpen))
         return FALSE;
     Draw->Surface = &Dc->Surface->SurfObj;
     if (Dc->Bitmap != NULL && &Dc->Bitmap->Surface.SurfObj == Draw->Surface)
@@ -211,7 +212,8 @@ W32kDrawBeginSource(
     ASSERT(Dc->Lock != 0);
     RtlZeroMemory(Draw, FIELD_OFFSET(W32K_DRAW, Local));
     Draw->Dc = Dc;
-    if (Dc->Surface == NULL || Dc->Kind == W32kDcInfo)
+    if (Dc->Surface == NULL || Dc->Kind == W32kDcInfo ||
+        (Dc->Kind == W32kDcPrinter && !Dc->PrintPageOpen))
         return FALSE;
     Draw->Surface = &Dc->Surface->SurfObj;
     if (Dc->Bitmap != NULL && &Dc->Bitmap->Surface.SurfObj == Draw->Surface)

@@ -6,6 +6,7 @@
  */
 
 #include "gdip.h"
+#include "../../include/w32kprint.h"
 
 #define W32K_DC_ATTR_BUCKET_SIZE 0x10000UL
 #define W32K_DC_ATTR_PER_BUCKET (W32K_DC_ATTR_BUCKET_SIZE / sizeof(W32K_DC_ATTR))
@@ -335,6 +336,25 @@ W32kValidColorAdjustment(
 
 static
 VOID
+W32kReleasePrinterPdev(
+    _In_opt_ PW32K_PRINTER_PDEV Printer)
+{
+    if (Printer != NULL && InterlockedDecrement(&Printer->References) == 0)
+        ExFreePoolWithTag(Printer, W32K_TAG_GDIFULL);
+}
+
+static
+const GDIINFO *
+W32kDcGdiInfo(
+    _In_ const W32K_DC *Dc)
+{
+    if (Dc->Printer != NULL)
+        return &Dc->Printer->Info;
+    return Dc->Pdev != NULL ? &Dc->Pdev->GdiInfo : NULL;
+}
+
+static
+VOID
 NTAPI
 W32kCleanupDc(
     _Inout_ PW32K_GDI_OBJECT Object)
@@ -361,6 +381,19 @@ W32kCleanupDc(
     }
     W32kFreeGdiPath(Dc->Path);
     Dc->Path = NULL;
+
+    if (Dc->Kind == W32kDcPrinter && Dc->Surface != NULL)
+    {
+        InterlockedExchangePointer((PVOID volatile *)&Dc->Surface->PrinterDc, NULL);
+        W32kDereferenceGdiObject(Dc->Surface);
+    }
+    W32kReleasePrinterPdev(Dc->Printer);
+    if (Dc->ResetSurface != NULL)
+    {
+        InterlockedExchangePointer((PVOID volatile *)&Dc->ResetSurface->PrinterDc, NULL);
+        W32kDereferenceGdiObject(Dc->ResetSurface);
+    }
+    W32kReleasePrinterPdev(Dc->ResetPrinter);
 
     if (Dc->Redirection != NULL)
     {
@@ -1165,6 +1198,7 @@ NtGdiCreateCompatibleDC(
     _In_opt_ HDC Handle)
 {
     PW32K_PDEV Pdev = NULL;
+    PW32K_PRINTER_PDEV Printer = NULL;
     PW32K_DC Source, Dc;
     HDC Result;
 
@@ -1174,6 +1208,9 @@ NtGdiCreateCompatibleDC(
         if (Source == NULL)
             return NULL;
         Pdev = Source->Pdev;
+        Printer = Source->Printer;
+        if (Printer != NULL)
+            InterlockedIncrement(&Printer->References);
         W32kDereferenceGdiObject(Source);
     }
     else
@@ -1184,10 +1221,254 @@ NtGdiCreateCompatibleDC(
     Dc = W32kCreateDc(W32kDcMemory, Pdev, FALSE, &Result);
     if (Dc == NULL)
     {
+        W32kReleasePrinterPdev(Printer);
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
+    Dc->Printer = Printer;
     W32kDereferenceGdiObject(Dc);
+    return Result;
+}
+
+static
+PW32K_PRINTER_PDEV
+W32kCapturePrinterPdev(
+    _In_ const GDIINFO *UserInfo)
+{
+    GDIINFO Info;
+    BOOLEAN Captured = FALSE;
+    PW32K_PRINTER_PDEV Printer;
+
+    RtlZeroMemory(&Info, sizeof(Info));
+    _SEH2_TRY
+    {
+        ProbeForRead(UserInfo, W32K_PRINTER_INFO_SIZE, sizeof(ULONG));
+        RtlCopyMemory(&Info, UserInfo, W32K_PRINTER_INFO_SIZE);
+        Captured = TRUE;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+    _SEH2_END;
+    if (!Captured || Info.ulTechnology != DT_RASPRINTER ||
+        !Info.ulHorzRes || Info.ulHorzRes > MAXLONG ||
+        !Info.ulVertRes || Info.ulVertRes > MAXLONG ||
+        !Info.ulHorzSize || Info.ulHorzSize > MAXLONG / 1000 ||
+        !Info.ulVertSize || Info.ulVertSize > MAXLONG / 1000 ||
+        !Info.ulLogPixelsX || Info.ulLogPixelsX > MAXLONG ||
+        !Info.ulLogPixelsY || Info.ulLogPixelsY > MAXLONG ||
+        Info.cPlanes != 1 || Info.cBitsPixel != 24)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    Printer = ExAllocatePoolWithTag(PagedPool, sizeof(*Printer), W32K_TAG_GDIFULL);
+    if (Printer == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    Printer->References = 1;
+    Printer->Info = Info;
+    return Printer;
+}
+
+static
+HDC
+W32kOpenPrinterDc(
+    _In_ ULONG Type,
+    _In_ const GDIINFO *UserInfo)
+{
+    PW32K_PRINTER_PDEV Printer;
+    PW32K_DC Dc;
+    HDC Handle;
+
+    Printer = W32kCapturePrinterPdev(UserInfo);
+    if (Printer == NULL)
+        return NULL;
+
+    Dc = W32kCreateDc(Type == W32K_OPEN_DC_PRINTER ? W32kDcPrinter : W32kDcInfo,
+                     NULL, FALSE, &Handle);
+    if (Dc == NULL)
+    {
+        W32kReleasePrinterPdev(Printer);
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    Dc->Printer = Printer;
+    W32kDereferenceGdiObject(Dc);
+    return Handle;
+}
+
+static
+BOOLEAN
+W32kResetDcState(
+    _Inout_ PW32K_DC Dc,
+    _In_ BOOLEAN ResetPrinter);
+
+static
+BOOL
+W32kPreparePrinterReset(
+    _In_ HDC Handle,
+    _In_ const GDIINFO *UserInfo)
+{
+    PW32K_PRINTER_PDEV Printer;
+    PW32K_DC Dc;
+
+    Printer = W32kCapturePrinterPdev(UserInfo);
+    if (Printer == NULL)
+        return FALSE;
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+    {
+        W32kReleasePrinterPdev(Printer);
+        return FALSE;
+    }
+    if (Dc->Header.OwnerProcessId != PsGetCurrentProcessId() || Dc->Printer == NULL ||
+        (Dc->Kind != W32kDcPrinter && Dc->Kind != W32kDcInfo) ||
+        Dc->ResetPrinter != NULL || Dc->PrintPageOpen || Dc->PrintAborted)
+    {
+        W32kUnlockDc(Dc);
+        W32kReleasePrinterPdev(Printer);
+        W32kSetLastError(ERROR_INVALID_PRINTER_STATE);
+        return FALSE;
+    }
+
+    ASSERT(Dc->ResetSurface == NULL);
+    Dc->ResetPrinter = Printer;
+    W32kUnlockDc(Dc);
+    return TRUE;
+}
+
+static
+BOOL
+W32kCancelPrinterReset(
+    _In_ HDC Handle)
+{
+    PW32K_PRINTER_PDEV Printer;
+    PW32K_SURFACE Surface;
+    PW32K_DC Dc = W32kLockDc(Handle);
+
+    if (Dc == NULL)
+        return FALSE;
+    if (Dc->Header.OwnerProcessId != PsGetCurrentProcessId() || Dc->ResetPrinter == NULL)
+    {
+        W32kUnlockDc(Dc);
+        return FALSE;
+    }
+    Printer = Dc->ResetPrinter;
+    Surface = Dc->ResetSurface;
+    Dc->ResetPrinter = NULL;
+    Dc->ResetSurface = NULL;
+    if (Surface != NULL)
+        InterlockedExchangePointer((PVOID volatile *)&Surface->PrinterDc, NULL);
+    W32kUnlockDc(Dc);
+
+    if (Surface != NULL)
+        W32kDereferenceGdiObject(Surface);
+    W32kReleasePrinterPdev(Printer);
+    return TRUE;
+}
+
+BOOL
+W32kAssociatePrinterSurface(
+    _In_ HDC Handle,
+    _In_ HSURF SurfaceHandle,
+    _In_ FLONG Hooks)
+{
+    PW32K_SURFACE Surface;
+    PW32K_DC Dc;
+    BOOL Result = FALSE;
+
+    PAGED_CODE();
+    /* This path uses the engine's software rendering, without user drawing hooks. */
+    if (Hooks != 0)
+        return FALSE;
+
+    Surface = W32kReferenceGdiHandle((HANDLE)SurfaceHandle, W32kGdiTypeSurface);
+    if (Surface == NULL)
+        return FALSE;
+    Dc = W32kLockDcQuiet(Handle);
+    if (Dc != NULL)
+    {
+        BOOLEAN Reset = Dc->ResetPrinter != NULL;
+        PW32K_PRINTER_PDEV Printer = Reset ? Dc->ResetPrinter : Dc->Printer;
+        PW32K_SURFACE *Target = Reset ? &Dc->ResetSurface : &Dc->Surface;
+
+        if ((Dc->Kind == W32kDcPrinter || (Reset && Dc->Kind == W32kDcInfo)) &&
+            Dc->Header.OwnerProcessId == PsGetCurrentProcessId() && Printer != NULL && *Target == NULL &&
+            Surface->Header.OwnerProcessId == PsGetCurrentProcessId() &&
+            Surface->SurfObj.iType == STYPE_BITMAP &&
+            Surface->SurfObj.iBitmapFormat == BMF_24BPP &&
+            Surface->SharedBitmap.Process == PsGetCurrentProcess() &&
+            (Surface->SurfObj.fjBitmap & BMF_TOPDOWN) &&
+            Surface->SurfObj.sizlBitmap.cx == (LONG)Printer->Info.ulHorzRes &&
+            Surface->SurfObj.sizlBitmap.cy == (LONG)Printer->Info.ulVertRes &&
+            InterlockedCompareExchangePointer((PVOID volatile *)&Surface->PrinterDc, Handle, NULL) == NULL)
+        {
+            *Target = Surface;
+            if (!Reset)
+            {
+                W32K_DC_ATTR Attr;
+
+                W32kDcResetVisible(Dc);
+                W32kDcReadAttr(Dc, &Attr);
+                Attr.VisRect = Dc->Vis.Extents;
+                W32kDcWriteAttr(Dc, &Attr);
+            }
+            Result = TRUE;
+        }
+        W32kUnlockDc(Dc);
+    }
+    if (!Result)
+        W32kDereferenceGdiObject(Surface);
+    return Result;
+}
+
+static
+BOOL
+W32kQueryPrinterSurface(
+    _In_ HDC Handle,
+    _Out_ W32K_PRINTER_SURFACE *UserSurface,
+    _In_ BOOLEAN Reset)
+{
+    W32K_PRINTER_SURFACE Info;
+    PW32K_SURFACE Surface;
+    PW32K_DC Dc;
+    BOOL Result = FALSE;
+
+    PAGED_CODE();
+
+    Dc = W32kLockDcQuiet(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    Surface = Reset ? Dc->ResetSurface : Dc->Surface;
+    if ((!Reset && Dc->Kind != W32kDcPrinter) || Surface == NULL ||
+        Surface->SharedBitmap.Process != PsGetCurrentProcess())
+    {
+        W32kUnlockDc(Dc);
+        return FALSE;
+    }
+
+    Info.UserBits = (ULONG_PTR)Surface->SharedBitmap.UserView;
+    Info.Width = Surface->SurfObj.sizlBitmap.cx;
+    Info.Height = Surface->SurfObj.sizlBitmap.cy;
+    Info.Stride = Surface->SurfObj.lDelta;
+    Info.Bytes = Surface->SurfObj.cjBits;
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserSurface, sizeof(Info), sizeof(ULONG));
+        *UserSurface = Info;
+        Result = TRUE;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+    _SEH2_END;
+
+    W32kUnlockDc(Dc);
     return Result;
 }
 
@@ -1214,13 +1495,27 @@ NtGdiOpenDCW(
 
     UNREFERENCED_PARAMETER(DevMode);
     UNREFERENCED_PARAMETER(LogicalAddress);
-    UNREFERENCED_PARAMETER(Spool);
-    UNREFERENCED_PARAMETER(DriverInfo);
     UNREFERENCED_PARAMETER(UserModePdev);
-    UNREFERENCED_PARAMETER(Display);
+
+    if (!Display && (Type == W32K_QUERY_DC_PRINTER_SURFACE || Type == W32K_QUERY_DC_RESET_SURFACE))
+        return W32kQueryPrinterSurface((HDC)Spool, DriverInfo, Type == W32K_QUERY_DC_RESET_SURFACE) ? (HDC)Spool : NULL;
+    if (!Display && Type == W32K_PREPARE_DC_PRINTER_RESET)
+        return W32kPreparePrinterReset((HDC)Spool, DriverInfo) ? (HDC)Spool : NULL;
+    if (!Display && Type == W32K_CANCEL_DC_PRINTER_RESET)
+        return W32kCancelPrinterReset((HDC)Spool) ? (HDC)Spool : NULL;
+    if (!Display && Type == W32K_COMMIT_DC_PRINTER_RESET)
+    {
+        Dc = W32kReferenceDc((HDC)Spool);
+        if (Dc == NULL)
+            return NULL;
+        Result = W32kResetDcState(Dc, TRUE) ? (HDC)Spool : NULL;
+        W32kDereferenceGdiObject(Dc);
+        return Result;
+    }
+    if (!Display && (Type == W32K_OPEN_DC_PRINTER || Type == W32K_OPEN_DC_PRINTER_INFO))
+        return W32kOpenPrinterDc(Type, DriverInfo);
     /* TODO: a DC that skips the redirection of its window once redirection surfaces exist */
     UNREFERENCED_PARAMETER(SkipRedirection);
-    /* TODO: printer DCs; a named device that is not a display fails below */
     if (Device == NULL && Type > W32K_OPEN_DC_INFO)
         return NULL;
 
@@ -1281,6 +1576,8 @@ NtGdiCreateMetafileDC(
 {
     W32K_RGN Visible;
     PW32K_PDEV Pdev;
+    PW32K_PRINTER_PDEV Printer = NULL;
+    const GDIINFO *Info;
     RECT Device;
     PW32K_DC Dc;
     HDC Result;
@@ -1292,13 +1589,16 @@ NtGdiCreateMetafileDC(
             return NULL;
         /* FIXME: the device capabilities come from the device of the reference DC, not from its selected bitmap */
         Pdev = Dc->Pdev;
+        Printer = Dc->Printer;
+        if (Printer != NULL)
+            InterlockedIncrement(&Printer->References);
         W32kUnlockDc(Dc);
     }
     else
     {
         Pdev = W32kGetDisplayPdev(NULL);
     }
-    if (Pdev == NULL)
+    if (Pdev == NULL && Printer == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
@@ -1306,13 +1606,16 @@ NtGdiCreateMetafileDC(
     Dc = W32kCreateDcOfType(W32kDcInfo, W32kGdiTypeEnhMetaDc, Pdev, FALSE, &Result);
     if (Dc == NULL)
     {
+        W32kReleasePrinterPdev(Printer);
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
+    Dc->Printer = Printer;
+    Info = W32kDcGdiInfo(Dc);
     Device.left = 0;
     Device.top = 0;
-    Device.right = (LONG)min(Pdev->GdiInfo.ulHorzRes, (ULONG)MAXLONG);
-    Device.bottom = (LONG)min(Pdev->GdiInfo.ulVertRes, (ULONG)MAXLONG);
+    Device.right = (LONG)min(Info->ulHorzRes, (ULONG)MAXLONG);
+    Device.bottom = (LONG)min(Info->ulVertRes, (ULONG)MAXLONG);
     W32kRgnInitialize(&Visible);
     W32kRgnSetRect(&Visible, Device.left, Device.top, Device.right, Device.bottom);
     W32kSetDcVisibleRegion(Dc, &Visible, &Device);
@@ -1787,14 +2090,16 @@ W32kDcMetrics(
     _Out_ PSIZE Size,
     _Out_ PSIZE Resolution)
 {
+    const GDIINFO *Info = W32kDcGdiInfo(Dc);
+
     Size->cx = Size->cy = 0;
     Resolution->cx = Resolution->cy = 1;
-    if (Dc->Pdev != NULL)
+    if (Info != NULL)
     {
-        Size->cx = W32kDeviceMicrometres((LONG)Dc->Pdev->GdiInfo.ulHorzSize);
-        Size->cy = W32kDeviceMicrometres((LONG)Dc->Pdev->GdiInfo.ulVertSize);
-        Resolution->cx = (LONG)Dc->Pdev->GdiInfo.ulHorzRes;
-        Resolution->cy = (LONG)Dc->Pdev->GdiInfo.ulVertRes;
+        Size->cx = W32kDeviceMicrometres((LONG)Info->ulHorzSize);
+        Size->cy = W32kDeviceMicrometres((LONG)Info->ulVertSize);
+        Resolution->cx = (LONG)Info->ulHorzRes;
+        Resolution->cy = (LONG)Info->ulVertRes;
     }
     if (Attr->VirtualResolution.cx != 0 && Attr->VirtualSize.cx != 0)
     {
@@ -2346,9 +2651,11 @@ W32kFreeSave(
     ExFreePoolWithTag(Save, W32K_TAG_GDIFULL);
 }
 
-VOID
-W32kResetDc(
-    _Inout_ PW32K_DC Dc)
+static
+BOOLEAN
+W32kResetDcState(
+    _Inout_ PW32K_DC Dc,
+    _In_ BOOLEAN ResetPrinter)
 {
     PW32K_GDI_BRUSH Brush = W32kReferenceStock(WHITE_BRUSH);
     PW32K_GDI_PEN Pen = W32kReferenceStock(BLACK_PEN);
@@ -2359,6 +2666,8 @@ W32kResetDc(
     PW32K_GDI_FONT OldFont;
     PW32K_PALETTE OldPalette;
     PW32K_COLORSPACE OldColorSpace;
+    PW32K_PRINTER_PDEV OldPrinter = NULL;
+    PW32K_SURFACE OldSurface = NULL;
     struct _W32K_GDI_PATH *OldPath;
     W32K_DC_ATTR Attr, Reset;
     LIST_ENTRY Saves;
@@ -2368,14 +2677,43 @@ W32kResetDc(
     ASSERT(Pen != NULL);
     ASSERT(Font != NULL);
     ASSERT(Palette != NULL);
-    ASSERT(Dc->Bitmap == NULL);
 
     InitializeListHead(&Saves);
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
     W32kDcReadAttr(Dc, &Attr);
     W32kDefaultDcAttr(&Reset, Dc->Header.Handle);
+    if (ResetPrinter)
+    {
+        if (Dc->Header.OwnerProcessId != PsGetCurrentProcessId() || Dc->ResetPrinter == NULL ||
+            Dc->ResetSurface == NULL || Dc->PrintPageOpen || Dc->PrintAborted)
+        {
+            ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
+            KeLeaveCriticalRegion();
+            W32kDereferenceGdiObject(Brush);
+            W32kDereferenceGdiObject(Pen);
+            W32kDereferenceGdiObject(Font);
+            W32kDereferenceGdiObject(Palette);
+            W32kSetLastError(ERROR_INVALID_PRINTER_STATE);
+            return FALSE;
+        }
+
+        OldPrinter = Dc->Printer;
+        OldSurface = Dc->Surface;
+        Dc->Printer = Dc->ResetPrinter;
+        Dc->Surface = Dc->ResetSurface;
+        Dc->ResetPrinter = NULL;
+        Dc->ResetSurface = NULL;
+        Dc->Kind = W32kDcPrinter;
+        if (OldSurface != NULL)
+            InterlockedExchangePointer((PVOID volatile *)&OldSurface->PrinterDc, NULL);
+        W32kDcResetVisible(Dc);
+        Attr.VisRect = Dc->Vis.Extents;
+        Reset.Print = Attr.Print;
+        Reset.AbortProc = Attr.AbortProc;
+    }
     W32kDefaultColorAdjustment(&Dc->ColorAdjustment);
+    ASSERT(Dc->Bitmap == NULL);
     Reset.VisRect = Attr.VisRect;
     Reset.Disabled = Attr.Disabled;
     OldBrush = Dc->Brush;
@@ -2420,6 +2758,17 @@ W32kResetDc(
         W32kDereferenceGdiObject(OldColorSpace);
     while (!IsListEmpty(&Saves))
         W32kFreeSave(CONTAINING_RECORD(RemoveHeadList(&Saves), W32K_DC_SAVE, Link));
+    if (OldSurface != NULL)
+        W32kDereferenceGdiObject(OldSurface);
+    W32kReleasePrinterPdev(OldPrinter);
+    return TRUE;
+}
+
+VOID
+W32kResetDc(
+    _Inout_ PW32K_DC Dc)
+{
+    W32kResetDcState(Dc, FALSE);
 }
 
 BOOL
@@ -2942,13 +3291,12 @@ W32kDcGetDeviceCaps(
     _In_ PW32K_DC Dc,
     _In_ INT Index)
 {
-    const GDIINFO *Info;
+    const GDIINFO *Info = W32kDcGdiInfo(Dc);
     INT Result = 0;
 
     ASSERT(Dc->Lock != 0);
-    if (Dc->Pdev == NULL)
+    if (Info == NULL)
         return 0;
-    Info = &Dc->Pdev->GdiInfo;
     switch (Index)
     {
         case DRIVERVERSION:
@@ -3029,9 +3377,17 @@ W32kDcGetDeviceCaps(
             Result = CP_RECTANGLE;
             break;
         case PHYSICALWIDTH:
+            Result = Dc->Printer != NULL ? Info->szlPhysSize.cx : 0;
+            break;
         case PHYSICALHEIGHT:
+            Result = Dc->Printer != NULL ? Info->szlPhysSize.cy : 0;
+            break;
         case PHYSICALOFFSETX:
+            Result = Dc->Printer != NULL ? Info->ptlPhysOffset.x : 0;
+            break;
         case PHYSICALOFFSETY:
+            Result = Dc->Printer != NULL ? Info->ptlPhysOffset.y : 0;
+            break;
         case SCALINGFACTORX:
         case SCALINGFACTORY:
             Result = 0;

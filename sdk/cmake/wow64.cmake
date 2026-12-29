@@ -8,7 +8,8 @@
 include("${REACTOS_SOURCE_DIR}/sdk/cmake/wow64_targets.cmake")
 
 set(WOW64_I386_BINARY_DIR "${REACTOS_BINARY_DIR}/_wow64_i386")
-set(WOW64_I386_TARGETS ${WOW64_I386_MODULES} ${WOW64_I386_AUXILIARY_MODULES} ${WOW64_I386_EXECUTABLES})
+set(WOW64_I386_TARGETS ${WOW64_I386_MODULES} ${WOW64_I386_AUXILIARY_MODULES}
+    ${WOW64_I386_EXECUTABLES} ${WOW64_I386_PRINT_DRIVERS})
 
 # The 32-bit OpenGL loader resolves its ICD from SysWOW64.  Build the matching
 # i386 Mesa target whenever the native image includes Mesa; the native and
@@ -186,7 +187,14 @@ if(WOW64_I386_MESA_VULKAN_LOADER_FILE)
     list(APPEND WOW64_I386_DATA_FILES "${WOW64_I386_MESA_LAVAPIPE_MANIFEST_FILE}")
 endif()
 
-set(WOW64_I386_VALIDATION_FILES ${WOW64_I386_FILES} ${WOW64_I386_OPTIONAL_FILES})
+set(WOW64_I386_PRINT_DRIVER_FILES)
+foreach(_target IN LISTS WOW64_I386_PRINT_DRIVERS)
+    _wow64_get_target_file("${_target}" _file)
+    list(APPEND WOW64_I386_PRINT_DRIVER_FILES "${_file}")
+endforeach()
+
+set(WOW64_I386_VALIDATION_FILES ${WOW64_I386_FILES} ${WOW64_I386_OPTIONAL_FILES}
+    ${WOW64_I386_PRINT_DRIVER_FILES})
 foreach(_target IN LISTS WOW64_I386_AUXILIARY_MODULES)
     _wow64_get_target_file("${_target}" _file)
     list(APPEND WOW64_I386_VALIDATION_FILES "${_file}")
@@ -338,6 +346,9 @@ add_custom_target(wow64_i386 ALL
 add_dependencies(wow64_i386 wow64_i386_configure)
 
 add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_FILES} DESTINATION reactos/SysWOW64 FOR all)
+add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_PRINT_DRIVER_FILES}
+    DESTINATION reactos/system32/spool/drivers/w32x86/3 FOR all)
+add_registry_inf("${REACTOS_SOURCE_DIR}/subsystems/win/printing/drivers/lntfile/lntprint-wow64.inf")
 
 _wow64_get_target_file(wbemprox _wow64_wbemprox_file)
 _wow64_get_target_file(wbemdisp _wow64_wbemdisp_file)

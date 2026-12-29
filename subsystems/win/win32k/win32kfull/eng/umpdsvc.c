@@ -8,11 +8,12 @@
 /*
  * TODO: user-mode printer drivers. These services hand the engine to a printer
  * driver running in a user process on the objects the kernel lent it; LiberNT
- * lends none yet (NtGdiSetPUMPDOBJ fails), so every call names an object that
- * does not exist and fails.
+ * does not yet lend a printer device or surface. Palettes are process-owned
+ * objects that can be allocated before device association.
  */
 
-#include "engfullp.h"
+#include "../gdi/gdip.h"
+#include <pseh/pseh2.h>
 
 BOOL
 APIENTRY
@@ -130,10 +131,7 @@ NtGdiEngAssociateSurface(
     HDEV hdev,
     FLONG flHooks)
 {
-    UNREFERENCED_PARAMETER(hsurf);
-    UNREFERENCED_PARAMETER(hdev);
-    UNREFERENCED_PARAMETER(flHooks);
-    return FALSE;
+    return W32kAssociatePrinterSurface((HDC)hdev, hsurf, flHooks);
 }
 
 BOOL
@@ -215,12 +213,17 @@ NtGdiEngCreateBitmap(
     FLONG fl,
     PVOID pvBits)
 {
-    UNREFERENCED_PARAMETER(sizl);
-    UNREFERENCED_PARAMETER(lWidth);
-    UNREFERENCED_PARAMETER(iFormat);
-    UNREFERENCED_PARAMETER(fl);
-    UNREFERENCED_PARAMETER(pvBits);
-    return NULL;
+    ULONG Stride;
+
+    PAGED_CODE();
+
+    /* The engine owns the backing store of these bitmaps. */
+    if (pvBits != NULL || sizl.cx <= 0 || sizl.cy <= 0 || (fl & ~BMF_TOPDOWN))
+        return NULL;
+    Stride = W32kEngStride(iFormat, sizl.cx);
+    if (Stride == 0 || (lWidth != 0 && (ULONG)lWidth != Stride))
+        return NULL;
+    return W32kEngCreateOwnedBitmap(sizl, iFormat, fl);
 }
 
 CLIPOBJ *
@@ -266,13 +269,42 @@ NtGdiEngCreatePalette(
     FLONG flGreen,
     FLONG flBlue)
 {
-    UNREFERENCED_PARAMETER(iMode);
-    UNREFERENCED_PARAMETER(cColors);
-    UNREFERENCED_PARAMETER(pulColors);
-    UNREFERENCED_PARAMETER(flRed);
-    UNREFERENCED_PARAMETER(flGreen);
-    UNREFERENCED_PARAMETER(flBlue);
-    return NULL;
+    HPALETTE Palette;
+    PULONG Colors = NULL;
+    SIZE_T Bytes;
+    BOOLEAN Copied = FALSE;
+
+    PAGED_CODE();
+
+    if (iMode == PAL_INDEXED)
+    {
+        if (!pulColors || !cColors || cColors > W32K_PALETTE_MAX_ENTRIES)
+            return NULL;
+        Bytes = (SIZE_T)cColors * sizeof(ULONG);
+        Colors = ExAllocatePoolWithTag(PagedPool, Bytes, W32K_TAG_GDIFULL);
+        if (Colors == NULL)
+            return NULL;
+        _SEH2_TRY
+        {
+            ProbeForRead(pulColors, Bytes, sizeof(ULONG));
+            RtlCopyMemory(Colors, pulColors, Bytes);
+            Copied = TRUE;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+        }
+        _SEH2_END;
+        if (!Copied)
+        {
+            ExFreePoolWithTag(Colors, W32K_TAG_GDIFULL);
+            return NULL;
+        }
+    }
+
+    Palette = W32kEngCreatePalette(iMode, cColors, Colors, flRed, flGreen, flBlue, FALSE);
+    if (Colors != NULL)
+        ExFreePoolWithTag(Colors, W32K_TAG_GDIFULL);
+    return Palette;
 }
 
 NTSTATUS
@@ -289,8 +321,7 @@ APIENTRY
 NtGdiEngDeletePalette(
     HPALETTE hPal)
 {
-    UNREFERENCED_PARAMETER(hPal);
-    return FALSE;
+    return W32kDeleteOwnedGdiHandle((HANDLE)hPal, W32kGdiTypePalette);
 }
 
 NTSTATUS
@@ -307,8 +338,7 @@ APIENTRY
 NtGdiEngDeleteSurface(
     HSURF hsurf)
 {
-    UNREFERENCED_PARAMETER(hsurf);
-    return FALSE;
+    return W32kDeleteOwnedGdiHandle((HANDLE)hsurf, W32kGdiTypeSurface);
 }
 
 BOOL

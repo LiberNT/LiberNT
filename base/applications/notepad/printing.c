@@ -393,6 +393,7 @@ static BOOL DoPrintDocument(PPRINT_DATA printData)
     TEXTMETRIC tmHeader;
     BOOL ret = FALSE;
     HFONT hOldFont;
+    INT jobId;
 
     GetLocalTime(&printData->stNow);
 
@@ -426,9 +427,11 @@ static BOOL DoPrintDocument(PPRINT_DATA printData)
     ZeroMemory(&docInfo, sizeof(docInfo));
     docInfo.cbSize = sizeof(DOCINFO);
     docInfo.lpszDocName = Globals.szFileTitle;
-    if (StartDoc(pPrinter->hDC, &docInfo) <= 0)
+    jobId = StartDoc(pPrinter->hDC, &docInfo);
+    if (jobId <= 0)
     {
-        printData->status = STRING_PRINTFAILED;
+        printData->status = (jobId == SP_APPABORT || jobId == SP_USERABORT)
+            ? STRING_PRINTCANCELED : STRING_PRINTFAILED;
         goto Quit;
     }
 

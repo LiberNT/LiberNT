@@ -37,6 +37,8 @@ if(ENABLE_LNTWEB)
 endif()
 set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90)
 set(WOW64_I386_ALIASES ${COMPAT_RUNTIME_ALIASES})
+# The version-3 spooler environment loads these from its driver directory.
+set(WOW64_I386_PRINT_DRIVERS lntfile lntfileui)
 
 set(WOW64_I386_EXECUTABLES
     arp
