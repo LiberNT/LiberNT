@@ -709,7 +709,7 @@ PspDeleteThread(
             KeEnterCriticalRegion();
             ExAcquirePushLockExclusive(&Process->ProcessLock);
             RemoveEntryList(&Thread->ThreadListEntry);
-            Thread->ThreadInserted = FALSE;
+            PspClearCrossThreadFlag(Thread, CT_THREAD_INSERTED_BIT);
             ExReleasePushLockExclusive(&Process->ProcessLock);
             KeLeaveCriticalRegion();
         }
@@ -732,7 +732,7 @@ PspDeleteProcess(
 
     PAGED_CODE();
 
-    Process->ProcessDelete = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_DELETE_BIT);
 
     /* FIXME: a process deleted without ever having had a thread keeps the handles it inherited open */
 
@@ -752,7 +752,7 @@ PspDeleteProcess(
         RemoveEntryList(&Process->ActiveProcessLinks);
         ExReleasePushLockExclusive(&PspActiveProcessLock);
         KeLeaveCriticalRegion();
-        Process->ProcessInserted = FALSE;
+        PspClearProcessFlag(Process, PSF_PROCESS_INSERTED_BIT);
     }
 
     PspDeleteProcessSecurity(Process);
@@ -818,7 +818,7 @@ PspDeleteProcess(
     if (Process->HasAddressSpace)
     {
         MmDeleteProcessAddressSpace(Process);
-        Process->HasAddressSpace = FALSE;
+        PspClearProcessFlag(Process, PSF_HAS_ADDRESS_SPACE_BIT);
     }
 
     KeUninitializeProcess(&Process->Pcb);
