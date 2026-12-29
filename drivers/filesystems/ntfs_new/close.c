@@ -70,6 +70,14 @@ NtfsCloseFileContext(_In_ PVolumeContextBlock VolCB,
         NtfsRemoveOpenLink(VolCB, FileCB);
     KeLeaveCriticalRegion();
 
+    if (FileCB->StreamCB && ReadBooleanAcquire(&FileCB->StreamCB->Unlinked))
+    {
+        ASSERT(FileCB->FileRec != NULL);
+        ASSERT(FileCB->FileName.Length != 0);
+        if (FileCB->FileRec && FileCB->FileName.Length != 0)
+            NtfsFinalizePendingDelete(VolCB, FileCB, FileObject, FALSE);
+    }
+
     if (FileCB->CachedRecord)
         NtfsReleaseCachedRecord(VolCB, FileCB->CachedRecord);
     else if (FileCB->FileRec)

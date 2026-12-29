@@ -185,6 +185,8 @@ ExpReadLoadOptions(
         DPRINT1("EXECUTE requested\n");
     }
 
+    MmInitializeCodeIntegrity(ExpFindLoadOption(Options, "DISABLE_INTEGRITY_CHECKS") != NULL);
+
     if (ExpFindLoadOption(Options, "SAFEBOOT") != NULL)
     {
         Value = ExpFindLoadOption(Options, "SAFEBOOT:MINIMAL");
@@ -1149,6 +1151,7 @@ Phase1InitializationDiscard(
     PLOADER_PARAMETER_BLOCK LoaderBlock = Context;
     RTL_USER_PROCESS_INFORMATION ProcessInformation;
     LARGE_INTEGER BootTime;
+    LONGLONG FirstBootTime;
 
     ExpInitializationPhase = 1;
 
@@ -1253,10 +1256,12 @@ Phase1InitializationDiscard(
 
     ExRefreshTimeZoneInformation(&BootTime);
 
+    FirstBootTime = KeBootTime.QuadPart;
     if (!ExpRealTimeIsUniversal)
     {
         ExUpdateSystemTimeFromCmos(FALSE, 0);
     }
+    PspMoveSystemCreateTime(KeBootTime.QuadPart - FirstBootTime);
 
     if (!FsRtlInitSystem())
     {
@@ -1283,6 +1288,7 @@ Phase1InitializationDiscard(
     if (ExpFindLoadOption(LoaderBlock->LoadOptions, "SMPDIAG") != NULL)
     {
         SmpDbgEnabled = TRUE;
+        KI_SMP_CHECK(KiConfigureSmpJitter(ExpFindLoadOption(LoaderBlock->LoadOptions, "SMPJITTER=")));
         SmpDbgStartWatchdog();
     }
 

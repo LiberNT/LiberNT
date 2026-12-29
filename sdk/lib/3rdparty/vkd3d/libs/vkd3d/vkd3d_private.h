@@ -1784,6 +1784,7 @@ struct d3d12_device
 
     HRESULT removed_reason;
     struct d3d12_runtime validation;
+    struct d3d12_runtime_formats validation_formats;
 
     const struct vkd3d_format *depth_stencil_formats;
     unsigned int format_compatibility_list_count;

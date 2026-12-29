@@ -11,32 +11,6 @@
 
 LONG
 WINAPI
-FindPackagesByPackageFamily(
-    _In_ PCWSTR PackageFamilyName,
-    _In_ UINT32 PackageFilters,
-    _Inout_ UINT32 *Count,
-    _Out_writes_opt_(*Count) PWSTR *PackageFullNames,
-    _Inout_ UINT32 *BufferLength,
-    _Out_writes_opt_(*BufferLength) WCHAR *Buffer,
-    _Out_writes_opt_(*Count) UINT32 *PackageProperties)
-{
-    UNREFERENCED_PARAMETER(PackageFilters);
-    UNREFERENCED_PARAMETER(PackageProperties);
-
-    if (!PackageFamilyName || !Count || !BufferLength ||
-        (!PackageFullNames && *Count) || (!Buffer && *BufferLength) ||
-        !IsValidPackageFamilyName(PackageFamilyName, lstrlenW(PackageFamilyName)))
-    {
-        return ERROR_INVALID_PARAMETER;
-    }
-
-    *Count = 0;
-    *BufferLength = 0;
-    return ERROR_SUCCESS;
-}
-
-LONG
-WINAPI
 PackageFamilyNameFromFullName(
     _In_ PCWSTR packageFullName,
     _Inout_ UINT32 *packageFamilyNameLength,

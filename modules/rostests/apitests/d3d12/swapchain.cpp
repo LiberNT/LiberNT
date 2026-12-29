@@ -424,6 +424,60 @@ static void TestLatencyWaitsForFrame(struct d3d12_test_context *context, IDXGIFa
     chain->Release();
 }
 
+static void TestQueuedFrameLimit(struct d3d12_test_context *context, IDXGIFactory2 *factory, HWND window)
+{
+    static const struct { UINT flags, interval, present; } cases[] =
+    {
+        {0, 0, 0},
+        {0, 1, 0},
+        {DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, 0, DXGI_PRESENT_ALLOW_TEARING},
+    };
+    IDXGIFactory5 *factory5 = NULL;
+    BOOL tearing = FALSE;
+    HRESULT hr;
+
+    if (SUCCEEDED(factory->QueryInterface(__uuidof(IDXGIFactory5), reinterpret_cast<void **>(&factory5))))
+    {
+        factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing));
+        factory5->Release();
+    }
+    for (UINT i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        IDXGISwapChain3 *chain;
+        ID3D12Fence *gate = NULL;
+        UINT accepted = 0;
+
+        if (cases[i].flags && !tearing)
+        {
+            skip("No tearing\n");
+            continue;
+        }
+        chain = CreateChain(context, factory, window, cases[i].flags);
+        if (!chain)
+            continue;
+        hr = context->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), reinterpret_cast<void **>(&gate));
+        ok(hr == S_OK && gate, "CreateFence: %#lx\n", hr);
+        if (gate)
+        {
+            hr = context->queue->Wait(gate, 1);
+            ok(hr == S_OK, "Wait: %#lx\n", hr);
+            while (accepted < 8 && (hr = chain->Present(cases[i].interval, cases[i].present | DXGI_PRESENT_DO_NOT_WAIT)) == S_OK)
+                ++accepted;
+            ok(accepted == 3 && hr == DXGI_ERROR_WAS_STILL_DRAWING, "Case %u: %u frames were queued, then %#lx\n", i, accepted, hr);
+            ok(chain->GetCurrentBackBufferIndex() == accepted % 2, "Case %u: the back buffer is %u\n", i, chain->GetCurrentBackBufferIndex());
+            hr = chain->Present(0, DXGI_PRESENT_TEST);
+            ok(hr == S_OK, "Case %u: a test present returned %#lx\n", i, hr);
+            hr = gate->Signal(1);
+            ok(hr == S_OK, "Signal: %#lx\n", hr);
+            hr = chain->Present(cases[i].interval, cases[i].present);
+            ok(hr == S_OK, "Case %u: the present after the wait returned %#lx\n", i, hr);
+            ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT), "The queue did not go idle\n");
+            gate->Release();
+        }
+        chain->Release();
+    }
+}
+
 static BOOL GetFrames(IDXGISwapChain3 *chain, LIBERNT_SWAPCHAIN_FRAMES *frames)
 {
     UINT size = sizeof(*frames);
@@ -678,6 +732,8 @@ START_TEST(swapchain)
     if (chain1) chain1->Release();
     if (factory && window && screen)
         TestLatencyWaitsForFrame(&context, factory, window, screen, origin);
+    if (factory && window)
+        TestQueuedFrameLimit(&context, factory, window);
     if (factory && window)
         TestDroppedFrameSignal(&context, factory, window);
     if (factory)

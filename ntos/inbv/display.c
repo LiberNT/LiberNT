@@ -10,6 +10,7 @@
 #include "inbvp.h"
 #include "inbvgop.h"
 #include <libernt/drivers/bootvid/framebuf.h>
+#include <libernt/drivers/bootvid/screenowner.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -61,6 +62,11 @@ static BOOLEAN InbvSnapshotTaken = FALSE;
 /* What the boot loader said about the firmware framebuffer */
 static LOADER_PARAMETER_FRAMEBUFFER InbvGopFrameBuffer;
 static BOOLEAN InbvGopFrameBufferValid = FALSE;
+/* The memory of that screen belongs to someone else: the boot driver draws in this copy */
+static volatile BOOLEAN InbvScreenGivenUp = FALSE;
+static PVOID InbvScreenCopy;
+static EX_PUSH_LOCK InbvScreenOwnerLock;
+static BOOLEAN InbvDrawsInMemory = FALSE;
 static LOADER_PARAMETER_FRAMEBUFFER_TRANSFORM InbvGopTransform;
 static BOOLEAN InbvGopTransformValid = FALSE;
 static LOADER_PARAMETER_BGRT InbvBgrtInfo;
@@ -760,14 +766,11 @@ InbvRestoreDisplaySnapshot(VOID)
     InbvReleaseLock();
 }
 
-/* What the loader found as the firmware framebuffer, if it found one */
+static
 BOOLEAN
-NTAPI
-InbvGetGopFrameBufferInfo(
+InbvQueryFirmwareScreen(
     _Out_ PLOADER_PARAMETER_FRAMEBUFFER FrameBufferInfo)
 {
-    if (FrameBufferInfo == NULL) return FALSE;
-
     if (InbvBootDriverInstalled && VidQueryFrameBufferInfo(FrameBufferInfo))
     {
         return TRUE;
@@ -777,6 +780,17 @@ InbvGetGopFrameBufferInfo(
 
     *FrameBufferInfo = InbvGopFrameBuffer;
     return TRUE;
+}
+
+/* What the loader found as the firmware framebuffer, if it found one and it is still this system's */
+BOOLEAN
+NTAPI
+InbvGetGopFrameBufferInfo(
+    _Out_ PLOADER_PARAMETER_FRAMEBUFFER FrameBufferInfo)
+{
+    if (FrameBufferInfo == NULL || InbvScreenGivenUp) return FALSE;
+
+    return InbvQueryFirmwareScreen(FrameBufferInfo);
 }
 
 BOOLEAN
@@ -886,7 +900,7 @@ InbvSetVirtualFrameBuffer(
     {
         Buffer = VirtualFrameBuffer->Buffer;
         if (Buffer == NULL) return STATUS_INVALID_PARAMETER;
-        if (InbvGetGopFrameBufferInfo(&FrameBufferInfo) &&
+        if (InbvQueryFirmwareScreen(&FrameBufferInfo) &&
             VirtualFrameBuffer->Size < FrameBufferInfo.FrameBufferSize)
         {
             return STATUS_BUFFER_TOO_SMALL;
@@ -895,9 +909,108 @@ InbvSetVirtualFrameBuffer(
 
     /* Drawing holds this lock, so none is still going to the previous frame buffer once this returns */
     InbvAcquireLock();
-    Status = VidSetVirtualFrameBuffer(Buffer);
+    ASSERT(!InbvScreenGivenUp || InbvScreenCopy != NULL);
+    Status = VidSetVirtualFrameBuffer((Buffer == NULL && InbvScreenGivenUp) ? InbvScreenCopy : Buffer);
+    if (NT_SUCCESS(Status)) InbvDrawsInMemory = (Buffer != NULL);
     InbvReleaseLock();
 
+    return Status;
+}
+
+/* Sets the flag before any display driver is told, so that none that starts now takes the screen again */
+static
+NTSTATUS
+InbvLeaveFirmwareScreen(
+    _In_ const INBV_SCREEN_GIVEN_UP *GivenUp,
+    _Out_ PBOOLEAN Left)
+{
+    LOADER_PARAMETER_FRAMEBUFFER Screen;
+    NTSTATUS Status = STATUS_SUCCESS;
+    PVOID Copy;
+
+    *Left = FALSE;
+    if (InbvScreenGivenUp ||
+        !InbvQueryFirmwareScreen(&Screen) ||
+        !InbvScreenMemoryOverlaps(GivenUp, (ULONG64)Screen.FrameBufferBase.QuadPart, Screen.FrameBufferSize))
+    {
+        return STATUS_SUCCESS;
+    }
+
+    Copy = ExAllocatePoolZero(NonPagedPoolNx, Screen.FrameBufferSize, INBV_TAG);
+    if (Copy == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    /* Drawing holds this lock, so none is still going to the screen once it is released */
+    InbvAcquireLock();
+    if (InbvBootDriverInstalled && !InbvDrawsInMemory) Status = VidSetVirtualFrameBuffer(Copy);
+    if (NT_SUCCESS(Status))
+    {
+        InbvScreenCopy = Copy;
+        InbvScreenGivenUp = TRUE;
+    }
+    InbvReleaseLock();
+
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Copy, INBV_TAG);
+        return Status;
+    }
+    *Left = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+InbvReturnToFirmwareScreen(VOID)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    PVOID Copy = NULL;
+
+    ASSERT(InbvScreenGivenUp);
+    ASSERT(InbvScreenCopy != NULL);
+
+    InbvAcquireLock();
+    if (InbvBootDriverInstalled && !InbvDrawsInMemory) Status = VidSetVirtualFrameBuffer(NULL);
+    if (NT_SUCCESS(Status))
+    {
+        Copy = InbvScreenCopy;
+        InbvScreenCopy = NULL;
+        InbvScreenGivenUp = FALSE;
+    }
+    InbvReleaseLock();
+
+    if (Copy != NULL) ExFreePoolWithTag(Copy, INBV_TAG);
+}
+
+/*
+ * This memory goes to another owner, as the device of a virtual machine. When it holds the screen, nothing of this
+ * system draws there any more once this succeeds: not the boot driver, not the debugger and no display driver.
+ */
+NTSTATUS
+NTAPI
+InbvGiveUpScreenMemory(
+    _In_ ULONG64 Address,
+    _In_ ULONG64 Length)
+{
+    INBV_SCREEN_GIVEN_UP GivenUp = { Address, Length, STATUS_SUCCESS };
+    NTSTATUS Status;
+    BOOLEAN Left;
+
+    PAGED_CODE();
+    ASSERT(Length != 0);
+    ASSERT(Address + (Length - 1) >= Address);
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&InbvScreenOwnerLock);
+    Status = InbvLeaveFirmwareScreen(&GivenUp, &Left);
+    if (NT_SUCCESS(Status))
+    {
+        ASSERT(BootScreenGivenUpCallback != NULL);
+        ExNotifyCallback(BootScreenGivenUpCallback, &GivenUp, NULL);
+        Status = GivenUp.Status;
+        if (!NT_SUCCESS(Status) && Left) InbvReturnToFirmwareScreen();
+    }
+    ExReleasePushLockExclusive(&InbvScreenOwnerLock);
+    KeLeaveCriticalRegion();
     return Status;
 }
 

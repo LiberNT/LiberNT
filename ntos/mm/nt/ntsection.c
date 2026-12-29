@@ -2032,7 +2032,11 @@ MiCreateSectionWithMode(
         }
 
         if (NT_SUCCESS(Status))
-            Status = MiCreateDataControlArea(File, Size, &Control);
+        {
+            ULONG64 WholeSize = min((ULONG64)FileSize.QuadPart, MI_MAXIMUM_SEGMENT_PAGES * PAGE_SIZE);
+
+            Status = MiCreateDataControlArea(File, max(Size, WholeSize), &Control);
+        }
     }
 
     if (FileReferenced)
@@ -2423,13 +2427,6 @@ MiMapViewOfSectionInProcess(
     Status = MiMapSectionView(Section, MiSpaceOfProcess(Process), BaseAddress, ZeroBits, SectionOffset, ViewSize,
                               AllocationType, Protect, (BOOLEAN)(InheritDisposition == ViewShare), LowestAddress,
                               HighestEndingAddress);
-
-    if (NT_SUCCESS(Status) && !(AllocationType & MEM_REPLACE_PLACEHOLDER))
-    {
-        Process->VirtualSize += *ViewSize;
-        if (Process->VirtualSize > Process->PeakVirtualSize)
-            Process->PeakVirtualSize = Process->VirtualSize;
-    }
 
     if (Attached)
         KeUnstackDetachProcess(&ApcState);

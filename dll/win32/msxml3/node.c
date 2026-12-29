@@ -36,6 +36,9 @@
 #include <libxslt/xsltInternals.h>
 #include <libxslt/documents.h>
 #include <libxslt/extensions.h>
+#ifdef __LIBERNT__
+#include <libxslt/security.h>
+#endif
 #include <libxslt/xsltInternals.h>
 
 #include "windef.h"
@@ -1692,6 +1695,11 @@ struct domdoc_properties *domdoc_create_properties(MSXML_VERSION version)
     properties->prohibit_dtd = version == MSXML6;
     properties->normalize_attribute_values = false;
     properties->max_element_depth = version > MSXML3 ? 256 : 5000;
+#ifdef __LIBERNT__
+    properties->allow_xslt_script = version != MSXML6;
+    properties->allow_document_function = version != MSXML6;
+    properties->resolve_externals = version != MSXML6;
+#endif
 
     return properties;
 }
@@ -1705,6 +1713,10 @@ static void domdoc_properties_destroy(struct domdoc_properties *properties)
     properties->namespaces.value = NULL;
     if (properties->uri)
         IUri_Release(properties->uri);
+#ifdef __LIBERNT__
+    if (properties->base_uri)
+        IUri_Release(properties->base_uri);
+#endif
     free(properties);
 }
 
@@ -1735,6 +1747,13 @@ static struct domdoc_properties* domdoc_properties_clone(struct domdoc_propertie
 #ifdef __LIBERNT__
         pcopy->free_threaded = properties->free_threaded;
         pcopy->runtime = properties->runtime;
+        pcopy->safeopt = properties->safeopt;
+        pcopy->base_uri = properties->base_uri;
+        if (pcopy->base_uri)
+            IUri_AddRef(pcopy->base_uri);
+        pcopy->allow_xslt_script = properties->allow_xslt_script;
+        pcopy->allow_document_function = properties->allow_document_function;
+        pcopy->resolve_externals = properties->resolve_externals;
 #endif
     }
 
@@ -1822,8 +1841,14 @@ HRESULT node_clone_domnode(struct domnode *node, bool deep, struct domnode **clo
 
     *cloned = NULL;
 
+#ifdef __LIBERNT__
+    hr = domnode_create(node->type, node->qname, SysStringLen(node->qname), node->uri, SysStringLen(node->uri),
+            node->owner, &object);
+    if (FAILED(hr))
+#else
     if (FAILED(hr = domnode_create(node->type, node->name, SysStringLen(node->name), node->uri, SysStringLen(node->uri),
             node->owner, &object)))
+#endif
     {
         return hr;
     }
@@ -3059,6 +3084,46 @@ static HRESULT xslt_doc_get_uri(const xmlChar *uri, void *_ctxt, xsltLoadType ty
     return hr;
 }
 
+#ifdef __LIBERNT__
+struct xslt_access
+{
+    const struct domdoc_properties *sheet;
+    const struct domdoc_properties *source;
+    HRESULT hr;
+};
+
+static struct xslt_access *xslt_get_access(void *ctxt, xsltLoadType type)
+{
+    xsltStylesheetPtr style = ctxt;
+
+    if (type == XSLT_LOAD_DOCUMENT)
+        return ((xsltTransformContextPtr)ctxt)->_private;
+
+    while (style->parent)
+        style = style->parent;
+    return style->_private;
+}
+
+static void xslt_refuse_load(void *ctxt, xsltLoadType type, HRESULT hr)
+{
+    struct xslt_access *access = xslt_get_access(ctxt, type);
+
+    if (type == XSLT_LOAD_DOCUMENT)
+        ((xsltTransformContextPtr)ctxt)->state = XSLT_STATE_STOPPED;
+    else if (access->sheet->version == MSXML6)
+        hr = E_FAIL;
+
+    access->hr = hr;
+}
+
+static const char xslt_restricted_parser;
+
+bool xslt_is_restricted_parser(xmlParserCtxtPtr ctxt)
+{
+    return ctxt && ctxt->_private == &xslt_restricted_parser;
+}
+#endif
+
 xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int options,
     void *_ctxt, xsltLoadType type)
 {
@@ -3070,8 +3135,22 @@ xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int optio
     HRESULT hr;
     bsc_t *bsc;
     BSTR uriW;
+#ifdef __LIBERNT__
+    const struct xslt_access *access = xslt_get_access(_ctxt, type);
+    const struct domdoc_properties *properties = type == XSLT_LOAD_DOCUMENT ? access->source : access->sheet;
+    IUri *origin = NULL;
+#endif
 
     TRACE("%s, %p, %#x, %p, %d\n", debugstr_a((const char *)uri), dict, options, _ctxt, type);
+
+#ifdef __LIBERNT__
+    if (type == XSLT_LOAD_DOCUMENT && !access->sheet->allow_document_function)
+    {
+        WARN("The document() function is not allowed.\n");
+        xslt_refuse_load(_ctxt, type, E_FAIL);
+        return NULL;
+    }
+#endif
 
     pctxt = xmlNewParserCtxt();
     if (!pctxt)
@@ -3091,15 +3170,47 @@ xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int optio
 
     xmlCtxtUseOptions(pctxt, options);
 
+#ifdef __LIBERNT__
+    if (type == XSLT_LOAD_STYLESHEET && !access->sheet->resolve_externals)
+    {
+        static const char empty[] =
+                "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"/>";
+
+        WARN("External stylesheet %s is ignored.\n", debugstr_a((const char *)uri));
+        doc = xmlCtxtReadMemory(pctxt, empty, sizeof(empty) - 1, NULL, NULL, options);
+        goto failed;
+    }
+#endif
+
     hr = xslt_doc_get_uri(uri, _ctxt, type, &import_uri);
     if (FAILED(hr))
         goto failed;
+
+#ifdef __LIBERNT__
+    if (properties->safeopt)
+    {
+        origin = properties->base_uri;
+        pctxt->_private = (void *)&xslt_restricted_parser;
+        if (FAILED(check_uri_origin(origin, import_uri)))
+        {
+            WARN("Refused to load %s.\n", debugstr_a((const char *)uri));
+            xslt_refuse_load(_ctxt, type, E_ACCESSDENIED);
+            goto failed;
+        }
+    }
+#endif
 
     hr = CreateURLMonikerEx2(NULL, import_uri, &moniker, 0);
     if (FAILED(hr))
         goto failed;
 
+#ifdef __LIBERNT__
+    hr = bind_url_from(moniker, origin, import_loader_onDataAvailable, &input, &bsc);
+    if (hr == E_ACCESSDENIED && properties->safeopt)
+        xslt_refuse_load(_ctxt, type, hr);
+#else
     hr = bind_url(moniker, import_loader_onDataAvailable, &input, &bsc);
+#endif
     IMoniker_Release(moniker);
     if (FAILED(hr))
         goto failed;
@@ -3523,6 +3634,91 @@ static HRESULT msxsl_create_script_site(IXMLDOMDocument *doc, IActiveScriptSite 
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static xsltSecurityPrefsPtr xslt_security_prefs;
+
+static int xslt_refuse_output(xsltSecurityPrefsPtr prefs, xsltTransformContextPtr ctxt, const char *value)
+{
+    struct xslt_access *access = ctxt->_private;
+
+    WARN("Refused to write %s.\n", debugstr_a(value));
+
+    access->hr = E_FAIL;
+    ctxt->state = XSLT_STATE_STOPPED;
+    return 0;
+}
+
+void xslt_init_security(void)
+{
+    xsltSecurityPrefsPtr prefs;
+
+    if (!(prefs = xsltNewSecurityPrefs()))
+        return;
+
+    if (xsltSetSecurityPrefs(prefs, XSLT_SECPREF_WRITE_FILE, xslt_refuse_output)
+            || xsltSetSecurityPrefs(prefs, XSLT_SECPREF_CREATE_DIRECTORY, xslt_refuse_output)
+            || xsltSetSecurityPrefs(prefs, XSLT_SECPREF_WRITE_NETWORK, xslt_refuse_output))
+    {
+        xsltFreeSecurityPrefs(prefs);
+        return;
+    }
+
+    xslt_security_prefs = prefs;
+}
+
+void xslt_cleanup_security(void)
+{
+    xsltFreeSecurityPrefs(xslt_security_prefs);
+    xslt_security_prefs = NULL;
+}
+
+static HRESULT xslt_check_script(IXMLDOMDocument *doc)
+{
+    IInternetHostSecurityManager *manager = NULL;
+    DWORD policy = URLPOLICY_DISALLOW;
+    IServiceProvider *provider = NULL;
+    IObjectWithSite *ows;
+    HRESULT hr;
+
+    if (SUCCEEDED(IXMLDOMDocument_QueryInterface(doc, &IID_IObjectWithSite, (void **)&ows)))
+    {
+        if (FAILED(IObjectWithSite_GetSite(ows, &IID_IServiceProvider, (void **)&provider)))
+            provider = NULL;
+        IObjectWithSite_Release(ows);
+    }
+    if (!provider)
+        return E_FAIL;
+
+    hr = IServiceProvider_QueryService(provider, &SID_SInternetHostSecurityManager,
+            &IID_IInternetHostSecurityManager, (void **)&manager);
+    IServiceProvider_Release(provider);
+    if (FAILED(hr) || !manager)
+        return E_FAIL;
+
+    hr = IInternetHostSecurityManager_ProcessUrlAction(manager, URLACTION_SCRIPT_RUN, (BYTE *)&policy,
+            sizeof(policy), NULL, 0, 0, 0);
+    IInternetHostSecurityManager_Release(manager);
+
+    return hr == S_OK && GetUrlPolicyPermissions(policy) == URLPOLICY_ALLOW ? S_OK : E_FAIL;
+}
+
+static HRESULT xslt_restrict_engine(IActiveScript *script)
+{
+    static const DWORD options = INTERFACE_USES_DISPEX | INTERFACE_USES_SECURITY_MANAGER
+            | INTERFACESAFE_FOR_UNTRUSTED_DATA;
+    IObjectSafety *safety;
+    HRESULT hr;
+
+    if (FAILED(hr = IActiveScript_QueryInterface(script, &IID_IObjectSafety, (void **)&safety)))
+        return hr;
+
+    hr = IObjectSafety_SetInterfaceSafetyOptions(safety, &IID_IActiveScriptParse, options, options);
+    IObjectSafety_Release(safety);
+
+    return hr;
+}
+#endif
+
 static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDocument *owner_doc,
         xmlDocPtr sheet, struct xsl_scripts *scripts)
 {
@@ -3531,6 +3727,9 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
     DWORD supported, enabled = 0;
     IObjectSafety *object_safety;
     xmlNsPtr ns;
+#ifdef __LIBERNT__
+    struct xslt_access *access = ctxt->_private;
+#endif
 
     IXMLDOMDocument_QueryInterface(owner_doc, &IID_IObjectSafety, (void **)&object_safety);
     IObjectSafety_GetInterfaceSafetyOptions(object_safety, NULL, &supported, &enabled);
@@ -3561,6 +3760,15 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
                  CLSID clsid;
                  HRESULT hr;
 
+#ifdef __LIBERNT__
+                 if (!access->sheet->allow_xslt_script || (enabled && FAILED(xslt_check_script(owner_doc))))
+                 {
+                     WARN("Scripts are not allowed in this stylesheet.\n");
+                     access->hr = E_FAIL;
+                     break;
+                 }
+
+#endif
                  if (!(prefix = xmlGetProp(node, BAD_CAST "implements-prefix")))
                  {
                      WARN("<msxsl:script> without 'implements-prefix'.\n");
@@ -3590,9 +3798,19 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
                      continue;
                  }
 
+#ifdef __LIBERNT__
+                 if (enabled && FAILED(xslt_restrict_engine(active_script)))
+                 {
+                     WARN("The script engine can't be restricted.\n");
+                     IActiveScript_Release(active_script);
+                     access->hr = E_FAIL;
+                     break;
+                 }
+#else
                  IActiveScript_QueryInterface(active_script, &IID_IObjectSafety, (void **)&object_safety);
                  IObjectSafety_SetInterfaceSafetyOptions(object_safety, NULL, enabled, enabled);
                  IObjectSafety_Release(object_safety);
+#endif
 
                  IActiveScript_QueryInterface(active_script, &IID_IActiveScriptParse, (void **)&parser);
                  IActiveScript_SetScriptSite(active_script, script_site);
@@ -3655,11 +3873,19 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
     xsltStylesheetPtr xsltSS;
     xmlNodePtr xmlnode;
     HRESULT hr = S_OK;
+#ifdef __LIBERNT__
+    struct xslt_access access = { 0 };
+#endif
 
     if (!stylesheet || (!p && !stream))
         return E_INVALIDARG;
 
     if (p) *p = NULL;
+
+#ifdef __LIBERNT__
+    if (!xslt_security_prefs)
+        return E_OUTOFMEMORY;
+#endif
 
     if (FAILED(IXMLDOMNode_QueryInterface(stylesheet, &IID_IXMLDOMDocument, (void **)&owner_doc)))
     {
@@ -3677,7 +3903,22 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
     sheet_doc = create_xmldoc_from_domdoc(sheet_domdoc, &xmlnode);
     node_doc = create_xmldoc_from_domdoc(node, &xmlnode);
 
+#ifdef __LIBERNT__
+    access.sheet = sheet_domdoc->properties;
+    access.source = access.sheet->version == MSXML6 ? access.sheet : node_get_doc(node)->properties;
+    if ((xsltSS = xsltNewStylesheet()))
+    {
+        xsltSS->_private = &access;
+        if (xsltParseStylesheetUser(xsltSS, sheet_doc) || FAILED(access.hr))
+        {
+            xsltSS->doc = NULL;
+            xsltFreeStylesheet(xsltSS);
+            xsltSS = NULL;
+        }
+    }
+#else
     xsltSS = xsltParseStylesheetDoc(sheet_doc);
+#endif
     if (xsltSS)
     {
         struct xsl_scripts scripts = { 0 };
@@ -3706,6 +3947,10 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         }
 
         ctxt = xsltNewTransformContext(xsltSS, node_doc);
+#ifdef __LIBERNT__
+        ctxt->_private = &access;
+        xsltSetCtxtSecurityPrefs(xslt_security_prefs, ctxt);
+#endif
 
         node_transform_bind_scripts(ctxt, owner_doc, sheet_doc, &scripts);
         ctxt->userData = &scripts;
@@ -3714,6 +3959,11 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         {
             /* push parameters to user context */
             xsltQuoteUserParams(ctxt, xslparams);
+#ifdef __LIBERNT__
+            if (FAILED(access.hr))
+                result = NULL;
+            else
+#endif
             result = xsltApplyStylesheetUser(xsltSS, node_doc, NULL, NULL, NULL, ctxt);
 
             for (i = 0; i < params->count*2; i++)
@@ -3722,6 +3972,11 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         }
         else
         {
+#ifdef __LIBERNT__
+            if (FAILED(access.hr))
+                result = NULL;
+            else
+#endif
             result = xsltApplyStylesheetUser(xsltSS, node_doc, NULL, NULL, NULL, ctxt);
         }
 
@@ -3735,6 +3990,15 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         ctxt->userData = NULL;
         xsltFreeTransformContext(ctxt);
 
+#ifdef __LIBERNT__
+        hr = access.hr;
+        if (result && FAILED(hr))
+        {
+            xmlFreeDoc(result);
+            result = NULL;
+        }
+#endif
+
         if (result)
         {
             if (stream)
@@ -3747,11 +4011,20 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         xsltFreeStylesheet(xsltSS);
     }
     else
+    {
+#ifdef __LIBERNT__
+        hr = access.hr;
+#endif
         xmlFreeDoc(sheet_doc);
+    }
 
     xmlFreeDoc(node_doc);
 
+#ifdef __LIBERNT__
+    if (p && !*p && SUCCEEDED(hr)) *p = SysAllocStringLen(NULL, 0);
+#else
     if (p && !*p) *p = SysAllocStringLen(NULL, 0);
+#endif
 
     IXMLDOMDocument_Release(owner_doc);
 

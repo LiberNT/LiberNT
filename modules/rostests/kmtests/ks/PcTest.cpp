@@ -211,6 +211,7 @@ START_TEST(PcPorts)
 
         /* Only streams that share their buffer take part in these */
         CheckInterface(Port, IID_IPortClsPnp, i == 1 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER, __LINE__);
+        CheckInterface(Port, IID_IPortClsRuntimePower, i == 1 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER, __LINE__);
         CheckInterface(Port, IID_IPortClsEtwHelper, i == 1 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER, __LINE__);
         CheckInterface(Port, IID_IPortClsStreamResourceManager, i == 1 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER, __LINE__);
         CheckInterface(Port, IID_IPortClsStreamResourceManager2, i == 1 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER, __LINE__);

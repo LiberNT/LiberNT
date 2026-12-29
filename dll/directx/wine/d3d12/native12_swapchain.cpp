@@ -27,6 +27,8 @@ extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 #define NATIVE12_SWAPCHAIN_SURFACES (NATIVE12_SWAPCHAIN_BUFFERS + NATIVE12_SWAPCHAIN_TEARING)
 #define NATIVE12_SWAPCHAIN_WAIT 5000
 #define NATIVE12_SWAPCHAIN_RECORDS 16
+#define NATIVE12_SWAPCHAIN_QUEUED_FRAMES 3
+#define NATIVE12_SWAPCHAIN_FRAME_WAIT 2000
 
 struct Native12PresentRecord
 {
@@ -136,6 +138,8 @@ public:
     ULONGLONG dcomp_surface_token = 0;
     bool dcomp_published = false;
     DXGI_SWAP_CHAIN_DESC1 desc = {};
+    DXGI_MODE_ROTATION rotation = DXGI_MODE_ROTATION_IDENTITY;
+    DXGI_COLOR_SPACE_TYPE color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     UINT source_width = 0, source_height = 0;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc = {};
     DXGI_RGBA background = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -192,10 +196,13 @@ public:
     ID3D12Resource *record_readback[NATIVE12_SWAPCHAIN_RECORDS] = {};
     ID3D12CommandAllocator *record_allocator[NATIVE12_SWAPCHAIN_RECORDS] = {};
     ID3D12GraphicsCommandList *record_list[NATIVE12_SWAPCHAIN_RECORDS] = {};
+    void *record_data[NATIVE12_SWAPCHAIN_RECORDS] = {};
     UINT record_order[NATIVE12_SWAPCHAIN_RECORDS] = {};
     bool record_busy[NATIVE12_SWAPCHAIN_RECORDS] = {};
     UINT record_head = 0, record_count = 0;
     LONG frames_completed = 0, frames_dropped = 0;
+    /* Queued frames publish after Present returned, so the first one makes sure that the window has a surface */
+    LONG surface_reserved = 0;
     SRWLOCK record_lock = SRWLOCK_INIT;
     HANDLE worker = NULL, worker_wake = NULL, worker_space = NULL, worker_idle = NULL, worker_stop = NULL;
     HANDLE worker_copy = NULL;
@@ -257,15 +264,17 @@ public:
     HRESULT OpenRecordList(UINT slot);
     HRESULT PresentToDriver(UINT slot, UINT buffer, ID3D12Resource *source);
     bool TryTakeTearingSurface(UINT slot, UINT *surface);
-    HRESULT AcquireTearingSurface(UINT *surface);
+    HRESULT AcquireTearingSurface(UINT flags, UINT *surface);
     HRESULT ConvertReadBack(ID3D12Resource *readback, UINT width_limit, UINT height_limit, BYTE *target, UINT target_pitch,
             UINT target_width, UINT target_height);
     HRESULT WriteForeign(RECT *rect, ID3D12Resource *readback, UINT width_limit, UINT height_limit);
     HRESULT WriteWindow(ID3D12Resource *readback, UINT width_limit, UINT height_limit);
     HRESULT PrepareExchange(UINT slot, UINT buffer);
+    HRESULT ReserveSurface();
+    void ReturnReservation();
     HRESULT StartWorker();
     void StopWorker();
-    HRESULT AcquireRecord(UINT *slot);
+    HRESULT AcquireRecord(UINT flags, UINT *slot);
     void QueueRecord(UINT slot);
     void FreeRecord(UINT slot);
     void CompleteRecord(UINT slot);
@@ -390,7 +399,7 @@ public:
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
         if (output) output->AddRef();
-        else if (FAILED(hr = GetContainingOutput(&output))) return hr;
+        else if (FAILED(hr = GetContainingOutput(&output))) return !fullscreen && fullscreen_desc.Windowed ? S_OK : hr;
         if (InterlockedExchange(&in_set_fullscreen_state, 1))
         {
             output->Release();
@@ -615,13 +624,19 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION rotation) override
     {
-        return DxgiCheckRotation(desc.SwapEffect, rotation);
+        HRESULT hr = DxgiCheckRotation(desc.SwapEffect, composition, rotation);
+        if (hr != S_OK) return hr;
+        AcquireSRWLockExclusive(&lock);
+        this->rotation = rotation;
+        ReleaseSRWLockExclusive(&lock);
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *out) override
     {
-        if (!out) return DXGI_ERROR_INVALID_CALL;
-        *out = DXGI_MODE_ROTATION_IDENTITY;
-        return S_OK;
+        AcquireSRWLockShared(&lock);
+        HRESULT hr = DxgiGetRotation(desc.SwapEffect, rotation, out);
+        ReleaseSRWLockShared(&lock);
+        return hr;
     }
     HRESULT STDMETHODCALLTYPE SetSourceSize(UINT width, UINT height) override
     {
@@ -673,13 +688,17 @@ public:
     HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE color_space, UINT *support) override
     {
         if (!support) return E_INVALIDARG;
-        *support = color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
+        *support = DxgiIsColorSpaceSupported(desc, composition, color_space)
                 ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE color_space) override
     {
-        return color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
+        AcquireSRWLockExclusive(&lock);
+        HRESULT hr = DxgiIsColorSpaceSupported(desc, composition, color_space) ? S_OK : E_INVALIDARG;
+        if (hr == S_OK) this->color_space = color_space;
+        ReleaseSRWLockExclusive(&lock);
+        return hr;
     }
     HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
             const UINT *node_masks, IUnknown *const *queues) override
@@ -1244,15 +1263,17 @@ HRESULT Native12SwapChain::PresentToDriver(UINT slot, UINT buffer, ID3D12Resourc
     args.Flags.Blt = 1;
     if (device->functions.pfnGetPresentPrivateDriverDataSize)
         args.PrivateDriverDataSize = device->functions.pfnGetPresentPrivateDriverDataSize(device->driver_device, &args);
-    if (args.PrivateDriverDataSize
-            && !(args.pPrivateDriverData = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, args.PrivateDriverDataSize)))
+    HeapFree(GetProcessHeap(), 0, record_data[slot]);
+    record_data[slot] = args.PrivateDriverDataSize
+            ? HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, args.PrivateDriverDataSize) : NULL;
+    if (args.PrivateDriverDataSize && !record_data[slot])
     {
         record_list[slot]->Close();
         return E_OUTOFMEMORY;
     }
+    args.pPrivateDriverData = record_data[slot];
     device->list_functions.pfnPresent(static_cast<Native12CommandList *>(record_list[slot])->driver,
             queue->driver, &args, &output, &contexts, &hw_queues);
-    HeapFree(GetProcessHeap(), 0, args.pPrivateDriverData);
     if (FAILED(hr = record_list[slot]->Close())) return hr;
     if (output.AddedGpuWork || source)
     {
@@ -1331,7 +1352,7 @@ HRESULT Native12SwapChain::ConvertReadBack(ID3D12Resource *readback, UINT width_
     UINT width = readback_layout.Footprint.Width, height = readback_layout.Footprint.Height;
     DXGI_FORMAT format = readback_layout.Footprint.Format;
     if (format == DXGI_FORMAT_R16G16B16A16_FLOAT) InitOnceExecuteOnce(&native12_srgb_once, Native12InitSrgbTable, NULL, NULL);
-    /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+    /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
     if (width_limit && height_limit && (width_limit < width || height_limit < height))
     {
         width = width_limit;
@@ -1437,10 +1458,12 @@ void Native12SwapChain::ReleaseForeign()
         if (record_readback[i]) record_readback[i]->Release();
         if (record_list[i]) record_list[i]->Release();
         if (record_allocator[i]) record_allocator[i]->Release();
+        HeapFree(GetProcessHeap(), 0, record_data[i]);
         if (record_events[i]) CloseHandle(record_events[i]);
         record_readback[i] = NULL;
         record_list[i] = NULL;
         record_allocator[i] = NULL;
+        record_data[i] = NULL;
         record_events[i] = NULL;
     }
     if (copy_fence) copy_fence->Release();
@@ -1480,13 +1503,16 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     for (UINT n = 0; n < requested.BufferCount + tearing && SUCCEEDED(hr); ++n)
     {
         UINT i = n < requested.BufferCount ? n : NATIVE12_SWAPCHAIN_BUFFERS + n - requested.BufferCount;
-        created[i] = new Native12Resource(device);
+        Native12ResourcePlan plan;
+        hr = plan.Committed(device, &properties, D3D12_HEAP_FLAG_SHARED, &texture, D3D12_RESOURCE_STATE_COMMON, NULL, NULL);
+        if (FAILED(hr)) break;
+        created[i] = Native12Resource::Allocate(device, plan.sizes.Resource);
         if (!created[i])
         {
             hr = E_OUTOFMEMORY;
             break;
         }
-        hr = created[i]->Initialize(&properties, D3D12_HEAP_FLAG_SHARED, &texture, D3D12_RESOURCE_STATE_COMMON, NULL);
+        hr = created[i]->Initialize(plan, NULL);
         if (FAILED(hr)) break;
         hr = device->CreateSharedHandle(created[i], NULL, GENERIC_ALL, NULL, &created_shares[i]);
         if (FAILED(hr)) break;
@@ -1548,13 +1574,21 @@ HRESULT Native12SwapChain::RetirePublication()
         }
         return S_OK;
     }
-    if (!publication.GlobalShare) return S_OK;
+    if (!publication.GlobalShare)
+    {
+        ReturnReservation();
+        return S_OK;
+    }
     DWM_DX_SURFACE_EXCHANGE exchange = publication;
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
     NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange),
             DWM_ROUTINE_DXSURFACE));
     HRESULT hr = status == STATUS_NOT_FOUND ? S_OK : Native12StatusToHresult(status);
-    if (SUCCEEDED(hr)) ZeroMemory(&publication, sizeof(publication));
+    if (SUCCEEDED(hr))
+    {
+        ZeroMemory(&publication, sizeof(publication));
+        InterlockedExchange(&surface_reserved, 0);
+    }
     DWORD started = GetTickCount();
     for (UINT i = 0; i < NATIVE12_SWAPCHAIN_SURFACES && SUCCEEDED(hr); ++i)
     {
@@ -1637,14 +1671,18 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         exchange.Info.Format = desc.Format;
         exchange.Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP | DWM_DX_PUBLISH_NT_HANDLE;
         if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED) exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
-        /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+        /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
         if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
         {
             exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
             exchange.SourceWidth = source_width;
             exchange.SourceHeight = source_height;
         }
+        if (desc.Scaling == DXGI_SCALING_NONE) exchange.Flags |= DWM_DX_PUBLISH_UNSCALED;
+        exchange.Rotation = rotation;
+        exchange.ColorSpace = DwmDxColorSpaceSupported(desc.Format, color_space) ? color_space : 0;
         exchange.ReadyEvent = reinterpret_cast<ULONG_PTR>(release_events[buffer]);
+        /* TODO: only the dirty rectangles; DWM shows the whole buffer */
         exchange.UpdateRect.right = desc.Width;
         exchange.UpdateRect.bottom = desc.Height;
     }
@@ -1655,6 +1693,33 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
     if (FAILED(hr = SetEventAfterQueue(record_events[slot]))) return hr;
     record.release_value = ++release_values[buffer];
     return S_OK;
+}
+
+HRESULT Native12SwapChain::ReserveSurface()
+{
+    if (composition || ForeignAdapter() || InterlockedCompareExchange(&surface_reserved, 0, 0)) return S_OK;
+    DWM_DX_SURFACE_EXCHANGE exchange = {};
+    exchange.StructSize = sizeof(exchange);
+    exchange.Action = DWM_DX_SURFACE_RESERVE;
+    exchange.Window = reinterpret_cast<ULONG_PTR>(window);
+    exchange.Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP;
+    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange),
+            DWM_ROUTINE_DXSURFACE));
+    if (status == STATUS_INSUFFICIENT_RESOURCES) return E_OUTOFMEMORY;
+    if (status >= 0) InterlockedExchange(&surface_reserved, 1);
+    return S_OK;
+}
+
+/* Nothing is published or queued, so the surface kept for the first frame goes back */
+void Native12SwapChain::ReturnReservation()
+{
+    assert(!publication.GlobalShare && !record_count);
+    if (!InterlockedExchange(&surface_reserved, 0)) return;
+    DWM_DX_SURFACE_EXCHANGE exchange = {};
+    exchange.StructSize = sizeof(exchange);
+    exchange.Action = DWM_DX_SURFACE_UNREGISTER;
+    exchange.Window = reinterpret_cast<ULONG_PTR>(window);
+    NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE);
 }
 
 HRESULT Native12SwapChain::StartWorker()
@@ -1690,12 +1755,21 @@ void Native12SwapChain::StopWorker()
     }
 }
 
-HRESULT Native12SwapChain::AcquireRecord(UINT *slot)
+/* On Windows 11 a chain without a waitable object holds three frames, and a present that may wait goes on after two seconds. */
+HRESULT Native12SwapChain::AcquireRecord(UINT flags, UINT *slot)
 {
+    DWORD start = GetTickCount();
+
     for (;;)
     {
+        DWORD elapsed = GetTickCount() - start;
+        UINT busy = 0;
+
         AcquireSRWLockExclusive(&record_lock);
-        for (UINT i = 0; i < NATIVE12_SWAPCHAIN_RECORDS; ++i)
+        for (UINT i = 0; i < NATIVE12_SWAPCHAIN_RECORDS; ++i) busy += record_busy[i];
+        bool full = !latency && busy >= NATIVE12_SWAPCHAIN_QUEUED_FRAMES
+                && ((flags & DXGI_PRESENT_DO_NOT_WAIT) || elapsed < NATIVE12_SWAPCHAIN_FRAME_WAIT);
+        for (UINT i = 0; i < NATIVE12_SWAPCHAIN_RECORDS && !full; ++i)
         {
             if (record_busy[i]) continue;
             record_busy[i] = true;
@@ -1705,8 +1779,10 @@ HRESULT Native12SwapChain::AcquireRecord(UINT *slot)
             return S_OK;
         }
         ReleaseSRWLockExclusive(&record_lock);
-        if (WaitForSingleObject(worker_space, NATIVE12_SWAPCHAIN_WAIT) != WAIT_OBJECT_0)
-            return DXGI_ERROR_WAS_STILL_DRAWING;
+        if (flags & DXGI_PRESENT_DO_NOT_WAIT) return DXGI_ERROR_WAS_STILL_DRAWING;
+        DWORD limit = full ? NATIVE12_SWAPCHAIN_FRAME_WAIT : NATIVE12_SWAPCHAIN_WAIT;
+        if (elapsed >= limit) return DXGI_ERROR_WAS_STILL_DRAWING;
+        WaitForSingleObject(worker_space, limit - elapsed);
     }
 }
 
@@ -1783,6 +1859,7 @@ void Native12SwapChain::CompleteRecord(UINT slot)
                 status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record.exchange),
                         DWM_ROUTINE_DXSURFACE));
                 if (status >= 0) publication = record.exchange;
+                else InterlockedExchange(&surface_reserved, 0);
             }
             if (status < 0)
             {
@@ -1832,7 +1909,7 @@ bool Native12SwapChain::TryTakeTearingSurface(UINT slot, UINT *surface)
 }
 
 /* Tearing presents publish a copy, so the compositor never holds a back buffer and the next one is free at once. */
-HRESULT Native12SwapChain::AcquireTearingSurface(UINT *surface)
+HRESULT Native12SwapChain::AcquireTearingSurface(UINT flags, UINT *surface)
 {
     DWORD start = GetTickCount();
 
@@ -1844,6 +1921,7 @@ HRESULT Native12SwapChain::AcquireTearingSurface(UINT *surface)
             if (!buffers[NATIVE12_SWAPCHAIN_BUFFERS + slot]) return DXGI_ERROR_INVALID_CALL;
             if (TryTakeTearingSurface(slot, surface)) return S_OK;
         }
+        if (flags & DXGI_PRESENT_DO_NOT_WAIT) return DXGI_ERROR_WAS_STILL_DRAWING;
         if (!tearing_release && !(tearing_release = CreateEventW(NULL, FALSE, FALSE, NULL))) break;
         ResetEvent(tearing_release);
         bool armed = true;
@@ -1888,13 +1966,14 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         return DXGI_STATUS_OCCLUDED;
     }
     if (flags & DXGI_PRESENT_TEST) return S_OK;
-    if (FAILED(device->removed_reason)) return DXGI_ERROR_DEVICE_REMOVED;
+    if (FAILED(device->RefreshRemovedReason())) return DXGI_ERROR_DEVICE_REMOVED;
 
     AcquireSRWLockExclusive(&lock);
     if (composition && window && !IsWindow(window)) window = NULL;
     UINT slot = 0;
-    hr = StartWorker();
-    if (SUCCEEDED(hr)) hr = AcquireRecord(&slot);
+    hr = ReserveSurface();
+    if (SUCCEEDED(hr)) hr = StartWorker();
+    if (SUCCEEDED(hr)) hr = AcquireRecord(flags, &slot);
     if (SUCCEEDED(hr))
     {
         Native12PresentRecord &record = records[slot];
@@ -1906,7 +1985,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         else
         {
             UINT published = current;
-            if (tearing) hr = AcquireTearingSurface(&published);
+            if (tearing) hr = AcquireTearingSurface(flags, &published);
             if (SUCCEEDED(hr)) hr = PresentToDriver(slot, published, tearing ? buffers[current] : NULL);
             record.buffer = published;
             if (SUCCEEDED(hr)) hr = PrepareExchange(slot, published);
@@ -1921,6 +2000,14 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         current = (current + 1) % desc.BufferCount;
         if (release_values[current]) hr = queue->Wait(release_fences[current], release_values[current]);
     }
+    if (FAILED(hr))
+    {
+        AcquireSRWLockShared(&record_lock);
+        bool idle = !record_count;
+        ReleaseSRWLockShared(&record_lock);
+        if (idle && !publication.GlobalShare) ReturnReservation();
+    }
+    if (FAILED(hr) && FAILED(device->RefreshRemovedReason())) hr = DXGI_ERROR_DEVICE_REMOVED;
     ReleaseSRWLockExclusive(&lock);
     return hr;
 }
