@@ -162,6 +162,12 @@ static HRESULT member_sid(BSTR path, PSID *sid)
     }
 
     hr = parse_path(path, container, name, cls, ARRAYSIZE(cls));
+    /* The container of a member may also be a domain, such as NT SERVICE */
+    if (hr == HRESULT_FROM_WIN32(ERROR_BAD_NETPATH) && name[0] &&
+        wcschr(path + ARRAYSIZE(WinNTPrefix) - 1, '/') == wcsrchr(path, '/'))
+    {
+        hr = S_OK;
+    }
     if (FAILED(hr))
         return hr;
     if (!name[0])
@@ -169,7 +175,11 @@ static HRESULT member_sid(BSTR path, PSID *sid)
 
     _snwprintf(account, ARRAYSIZE(account) - 1, L"%s\\%s", container, name);
     if (!LookupAccountNameW(NULL, account, buffer, &sid_size, domain, &domain_size, &use))
-        return HRESULT_FROM_WIN32(GetLastError());
+    {
+        DWORD error = GetLastError();
+
+        return HRESULT_FROM_WIN32(error == ERROR_NONE_MAPPED ? ERROR_NO_SUCH_MEMBER : error);
+    }
 
     *sid = LocalAlloc(LMEM_FIXED, sid_size);
     if (!*sid)
@@ -477,6 +487,8 @@ static HRESULT WINAPI group_IsMember(IADsGroup *iface, BSTR member, VARIANT_BOOL
 
     *is_member = VARIANT_FALSE;
     hr = member_sid(member, &sid);
+    if (hr == HRESULT_FROM_WIN32(ERROR_NO_SUCH_MEMBER))
+        return S_OK;
     if (FAILED(hr))
         return hr;
 

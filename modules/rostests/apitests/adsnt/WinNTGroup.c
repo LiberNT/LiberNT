@@ -249,3 +249,97 @@ done:
     SysFreeString(Class);
     CoUninitialize();
 }
+
+/* Accounts outside the local computer's own database are named by their domain */
+START_TEST(WinNTMembers)
+{
+    static const PCWSTR Accounts[] =
+    {
+        L"WinNT://NT SERVICE/EventLog",
+        L"WinNT://nt service/eventlog",
+        L"WinNT://NT AUTHORITY/LOCAL SERVICE",
+        L"WinNT://NT AUTHORITY/Authenticated Users",
+    };
+    static const PCWSTR Missing[] =
+    {
+        L"NT SERVICE/LiberNTNoSuchService",
+        L"NT AUTHORITY/LiberNTNoSuchAccount",
+        L"LiberNTNoDom/LiberNTNoSuchAccount",
+        NULL, /* an account of the local computer */
+    };
+    WCHAR Computer[MAX_COMPUTERNAME_LENGTH + 1], Text[256], GroupName[40];
+    LOCALGROUP_INFO_0 Info = { GroupName };
+    DWORD Size = ARRAYSIZE(Computer);
+    IADsGroup *Group = NULL;
+    VARIANT_BOOL Member;
+    NET_API_STATUS Status;
+    HRESULT hr;
+    GUID Guid;
+    BSTR Path;
+    int i;
+
+    ok(GetComputerNameW(Computer, &Size), "GetComputerNameW failed: %lu\n", GetLastError());
+    hr = CoCreateGuid(&Guid);
+    ok(hr == S_OK, "CoCreateGuid returned %08lx\n", hr);
+    StringFromGUID2(&Guid, GroupName, ARRAYSIZE(GroupName));
+    Status = NetLocalGroupAdd(NULL, 0, (LPBYTE)&Info, NULL);
+    ok(Status == NERR_Success, "NetLocalGroupAdd returned %lu\n", Status);
+    if (Status != NERR_Success)
+        return;
+
+    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(hr == S_OK, "CoInitializeEx returned %08lx\n", hr);
+    _snwprintf(Text, ARRAYSIZE(Text), L"WinNT://%s/%s,group", Computer, GroupName);
+    hr = ADsGetObject(Text, &IID_IADsGroup, (void **)&Group);
+    ok(hr == S_OK, "ADsGetObject returned %08lx\n", hr);
+    for (i = 0; Group && i < ARRAYSIZE(Accounts); i++)
+    {
+        winetest_push_context("%ls", Accounts[i]);
+        Path = SysAllocString(Accounts[i]);
+        Member = VARIANT_TRUE;
+        hr = IADsGroup_IsMember(Group, Path, &Member);
+        ok(hr == S_OK && Member == VARIANT_FALSE, "IsMember before Add returned %08lx, %d\n", hr, Member);
+        hr = IADsGroup_Add(Group, Path);
+        ok(hr == S_OK, "Add returned %08lx\n", hr);
+        hr = IADsGroup_IsMember(Group, Path, &Member);
+        ok(hr == S_OK && Member == VARIANT_TRUE, "IsMember after Add returned %08lx, %d\n", hr, Member);
+        hr = IADsGroup_Add(Group, Path);
+        ok(hr == HRESULT_FROM_WIN32(ERROR_MEMBER_IN_ALIAS), "Adding twice returned %08lx\n", hr);
+        hr = IADsGroup_Remove(Group, Path);
+        ok(hr == S_OK, "Remove returned %08lx\n", hr);
+        hr = IADsGroup_IsMember(Group, Path, &Member);
+        ok(hr == S_OK && Member == VARIANT_FALSE, "IsMember after Remove returned %08lx, %d\n", hr, Member);
+        SysFreeString(Path);
+        winetest_pop_context();
+    }
+    for (i = 0; Group && i < ARRAYSIZE(Missing); i++)
+    {
+        _snwprintf(Text, ARRAYSIZE(Text), L"WinNT://%s", Missing[i] ? Missing[i] : L"");
+        if (!Missing[i])
+            _snwprintf(Text, ARRAYSIZE(Text), L"WinNT://%s/LiberNTNoSuchAccount", Computer);
+        winetest_push_context("missing %d", i);
+        Path = SysAllocString(Text);
+        hr = IADsGroup_Add(Group, Path);
+        ok(hr == HRESULT_FROM_WIN32(ERROR_NO_SUCH_MEMBER), "Add returned %08lx\n", hr);
+        hr = IADsGroup_Remove(Group, Path);
+        ok(hr == HRESULT_FROM_WIN32(ERROR_NO_SUCH_MEMBER), "Remove returned %08lx\n", hr);
+        Member = VARIANT_TRUE;
+        hr = IADsGroup_IsMember(Group, Path, &Member);
+        ok(hr == S_OK && Member == VARIANT_FALSE, "IsMember returned %08lx, %d\n", hr, Member);
+        SysFreeString(Path);
+        winetest_pop_context();
+    }
+    Status = NetLocalGroupDel(NULL, GroupName);
+    ok(Status == NERR_Success, "NetLocalGroupDel returned %lu\n", Status);
+    if (Group)
+    {
+        Path = SysAllocString(L"WinNT://NT AUTHORITY/LiberNTNoSuchAccount");
+        Member = VARIANT_TRUE;
+        hr = IADsGroup_IsMember(Group, Path, &Member);
+        ok(hr == S_OK && Member == VARIANT_FALSE, "IsMember of a deleted group returned %08lx, %d\n", hr, Member);
+        SysFreeString(Path);
+    }
+    if (Group)
+        IADsGroup_Release(Group);
+    CoUninitialize();
+}
