@@ -29,6 +29,28 @@ target_include_directories(afd_sendwindow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/af
 target_compile_options(afd_sendwindow PRIVATE -Wall -Wextra -UNDEBUG)
 add_test(NAME afd.send_window_lifetime COMMAND afd_sendwindow)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/afd_packets.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/transmit.c
+    FUNCTIONS AfdTransmitSend AfdTransmitPacketsThread)
+add_executable(afd_packets afd/packets-test.c ${CMAKE_CURRENT_BINARY_DIR}/afd_packets.h)
+target_include_directories(afd_packets PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(afd_packets PRIVATE -Wall -Wextra -UNDEBUG)
+add_test(NAME afd.packet_completion_bytes COMMAND afd_packets)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/afd_position.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/transmit.c
+    FUNCTIONS AfdTransmitFileData AfdTransmitPktFileData AfdTransmitPktFileIntoBuffer)
+add_executable(afd_position afd/position-test.c ${CMAKE_CURRENT_BINARY_DIR}/afd_position.h)
+target_include_directories(afd_position PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(afd_position PRIVATE -Wall -Wextra -UNDEBUG)
+add_test(NAME afd.transmit_position COMMAND afd_position)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/packets-shutdown.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msafd/misc/stubs.c
+    FUNCTIONS WSPTransmitPackets)
+add_executable(afd_packets_shutdown afd/packets-shutdown-test.c ${CMAKE_CURRENT_BINARY_DIR}/packets-shutdown.h)
+target_include_directories(afd_packets_shutdown PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(afd_packets_shutdown PRIVATE -Wall -Wextra -UNDEBUG)
+add_test(NAME afd.packet_disconnect_status COMMAND afd_packets_shutdown)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/fast-send.h
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/main.c
     FUNCTIONS AfdFastIoDeviceControl)
@@ -63,6 +85,10 @@ host_c_test(NAME ndis.ndis6_oid_queue SOURCE t_ndis6_oid_queue.c COMPONENT ndis)
 host_c_test(NAME ndis.e1000_rx_return SOURCE t_e1000_rx_return.c COMPONENT e1000e)
 host_c_test(NAME ndis.e1000_wake SOURCE t_e1000_wake.c COMPONENT e1000e)
 host_c_test(NAME ndis.dc21x4_power SOURCE t_dc21x4_power.c COMPONENT dc21x4)
+host_c_test(NAME ndis.basicnet_power SOURCE t_dc21x4_power.c DEFINES TEST_BASICNET_POWER NDIS620_MINIPORT NDIS_MINIPORT_DRIVER
+    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/basicnet)
+host_c_test(NAME ndis.netkvm_power SOURCE t_dc21x4_power.c DEFINES TEST_NETKVM_POWER NDIS60_MINIPORT NDIS_MINIPORT_DRIVER
+    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/netkvm/Common ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/drivers/virtio)
 enable_language(CXX)
 host_c_test(NAME ndis.netcx_address_type SOURCE t_netcx_address_type.cpp COMPONENT netadaptercx DEFINES __nullptr=nullptr)
 host_c_test(NAME ndis.wificx_task_completion SOURCE t_wificx_task_completion.cpp COMPONENT wificx DEFINES __nullptr=nullptr)

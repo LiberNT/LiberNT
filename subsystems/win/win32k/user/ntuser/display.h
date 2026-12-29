@@ -11,6 +11,9 @@ UserSetDisplayOnDesktop(
     _In_ struct _GRAPHICS_DEVICE *pGraphicsDevice,
     _In_ BOOL bOnDesktop);
 
+VOID
+UserFirstDesktopShown(VOID);
+
 LONG
 NTAPI
 UserAttachConsole(VOID);

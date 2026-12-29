@@ -392,6 +392,7 @@ ExfAcquirePushLockExclusive(
 
         ASSERT(OldValue.Locked);
 
+        /* TODO: raise the owner to the priority of its waiters */
         ExpSleepOnWaitBlock(&WaitBlock, NULL);
         Spun = FALSE;
     }

@@ -471,7 +471,7 @@ FsRtlDisallowLegacyFilterOnDevice(
 
     /* TODO: the flag is set; attaching a legacy filter to the device is not refused for it */
     OldIrql = KeAcquireQueuedSpinLock(LockQueueIoDatabaseLock);
-    IoGetDevObjExtension(DeviceObject)->ExtensionFlags |= FSRTLP_DOE_NO_LEGACY_FILTERS;
+    InterlockedOr((PLONG)&IoGetDevObjExtension(DeviceObject)->ExtensionFlags, FSRTLP_DOE_NO_LEGACY_FILTERS);
     KeReleaseQueuedSpinLock(LockQueueIoDatabaseLock, OldIrql);
 
     return STATUS_SUCCESS;

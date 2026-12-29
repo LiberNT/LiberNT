@@ -6462,15 +6462,15 @@ static const CSIDL_DATA CSIDL_Data[] =
     },
     { /* 0x54 */
         &FOLDERID_ProgramFilesX64,
-        CSIDL_Type_NonExistent,
-        NULL,
-        NULL
+        sizeof(void *) == 8 ? CSIDL_Type_CurrVer : CSIDL_Type_NonExistent,
+        L"ProgramFilesDir",
+        L"Program Files"
     },
     { /* 0x55 */
         &FOLDERID_ProgramFilesCommonX64,
-        CSIDL_Type_NonExistent,
-        NULL,
-        NULL
+        sizeof(void *) == 8 ? CSIDL_Type_CurrVer : CSIDL_Type_NonExistent,
+        L"CommonFilesDir",
+        L"Program Files\\Common Files"
     },
     { /* 0x56 */
         &FOLDERID_Public,

@@ -1005,7 +1005,7 @@ Return Value:
 
     // Keep the system-wide CDROM count accurate, as programs use this info to
     // know when they have found all the cdroms in a system.
-    IoGetConfigurationInformation()->CdRomCount--;
+    InterlockedDecrement((PLONG)&IoGetConfigurationInformation()->CdRomCount);
 
     deviceExtension->PartitionLength.QuadPart = 0;
 
@@ -1224,7 +1224,7 @@ Return Value:
     }
 
     // Bumping the media  change count  will force the file system to verify the volume when we resume
-    SET_FLAG(deviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+    InterlockedOr((PLONG)&deviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
     InterlockedIncrement((PLONG)&deviceExtension->MediaChangeCount);
 
     // If this power down is caused by Zero Power ODD, we should mark the device as in ZPODD mode.
