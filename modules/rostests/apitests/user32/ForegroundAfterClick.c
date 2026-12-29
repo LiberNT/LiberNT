@@ -63,8 +63,8 @@ Click(HWND hWnd)
     return Clicked;
 }
 
-static DWORD WINAPI
-ShowThread(LPVOID Parameter)
+static VOID
+ShowTestWindow(HWND Shell, BOOL TakesForeground)
 {
     HWND hWnd, Foreground;
 
@@ -72,11 +72,27 @@ ShowThread(LPVOID Parameter)
                            GetModuleHandleW(NULL), NULL);
     ok(hWnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
     if (!hWnd)
-        return 0;
+        return;
     ShowWindow(hWnd, SW_SHOW);
     Foreground = GetForegroundWindow();
-    ok(Foreground == hWnd, "The foreground window is %p, expected the shown window %p\n", Foreground, hWnd);
+    if (TakesForeground)
+    {
+        ok(Foreground == hWnd, "The foreground window is %p, expected the shown window %p\n", Foreground, hWnd);
+        ok(SetForegroundWindow(Shell), "SetForegroundWindow failed: %lu\n", GetLastError());
+    }
+    else
+    {
+        ok(Foreground == Shell, "The foreground window is %p, expected the shell window %p\n", Foreground, Shell);
+        ok(GetActiveWindow() == hWnd, "The active window is %p, expected the shown window %p\n", GetActiveWindow(), hWnd);
+    }
     DestroyWindow(hWnd);
+}
+
+static DWORD WINAPI
+ShowThread(LPVOID Parameter)
+{
+    ShowTestWindow(Parameter, TRUE);
+    ShowTestWindow(Parameter, FALSE);
     return 0;
 }
 
@@ -131,13 +147,14 @@ START_TEST(ForegroundAfterClick)
     ok(GetForegroundWindow() == Shell, "The foreground window is %p, expected the shell window %p\n",
        GetForegroundWindow(), Shell);
 
-    Thread = CreateThread(NULL, 0, ShowThread, NULL, 0, NULL);
+    Thread = CreateThread(NULL, 0, ShowThread, Shell, 0, NULL);
     ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
     if (Thread)
     {
         WaitForSingleObject(Thread, INFINITE);
         CloseHandle(Thread);
     }
+    ShowTestWindow(Shell, FALSE);
     SetCursorPos(Cursor.x, Cursor.y);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
