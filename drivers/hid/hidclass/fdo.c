@@ -678,6 +678,13 @@ HidClassFDO_PnP(
         {
              return HidClassFDO_DeviceRelations(DeviceObject, Irp);
         }
+        case IRP_MN_SURPRISE_REMOVAL:
+        {
+            HidClassFDO_StopRead(DeviceObject, FALSE);
+            Irp->IoStatus.Status = STATUS_SUCCESS;
+            IoCopyCurrentIrpStackLocationToNext(Irp);
+            return HidClassFDO_DispatchRequest(DeviceObject, Irp);
+        }
         case IRP_MN_QUERY_REMOVE_DEVICE:
         case IRP_MN_QUERY_STOP_DEVICE:
         case IRP_MN_CANCEL_REMOVE_DEVICE:

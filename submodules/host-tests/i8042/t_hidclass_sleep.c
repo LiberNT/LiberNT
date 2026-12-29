@@ -6,6 +6,9 @@
  */
 
 #include "drivers/hid/hidclass/hidclass.c"
+#define HidClassFDO_DispatchRequest SendToMinidriver
+#include "drivers/hid/hidclass/fdo.c"
+#undef HidClassFDO_DispatchRequest
 #include <hostrt.h>
 
 static HIDCLASS_DRIVER_EXTENSION DriverExtension;
@@ -93,6 +96,24 @@ static VOID SendPower(SYSTEM_POWER_STATE State)
     HOST_CHECK(Power == Irp);
 }
 
+static NTSTATUS NTAPI TakePnp(PDEVICE_OBJECT Device, PIRP Irp)
+{
+    HOST_CHECK(Device == &FdoDevice);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static VOID SurpriseRemove(VOID)
+{
+    PIRP Irp = HostAllocateIrp(3);
+    ULONG Before = HostCompletedIrps;
+
+    IoGetCurrentIrpStackLocation(Irp)->MajorFunction = IRP_MJ_PNP;
+    IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_SURPRISE_REMOVAL;
+    HOST_CHECK(HidClassFDO_PnP(&FdoDevice, Irp) == STATUS_SUCCESS && HostCompletedIrps > Before);
+}
+
 static VOID EndPower(VOID)
 {
     PIRP Irp = Power;
@@ -132,6 +153,7 @@ static VOID Start(BOOLEAN Polled)
     HostIrql = PASSIVE_LEVEL;
     DriverExtension.DevicesArePolled = Polled;
     DriverExtension.MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = TakeRead;
+    DriverExtension.MajorFunction[IRP_MJ_PNP] = TakePnp;
     FdoDevice.DeviceExtension = &Fdo;
     FdoDevice.StackSize = 3;
     PdoDevice.DeviceExtension = &Pdo;
@@ -248,6 +270,39 @@ int main(void)
     SendPower(PowerSystemWorking);
     EndPower();
     HOST_CHECK(!Under && Sent == 1);
+
+    /* Nor is one that is unplugged before, during or after the wake; Round 3 has no sleep */
+    for (Round = 0; Round <= 3; Round++)
+    {
+        Start(FALSE);
+        Read();
+        if (Round < 3)
+        {
+            SendPower(PowerSystemSleeping3);
+            EndPower();
+            EndRead(STATUS_CANCELLED, 0);
+        }
+        if (Round == 0)
+            SurpriseRemove();
+        if (Round < 3)
+            SendPower(PowerSystemWorking);
+        if (Round == 1)
+            SurpriseRemove();
+        if (Round < 3)
+            EndPower();
+        if (Round >= 2)
+        {
+            SurpriseRemove();
+            EndRead(STATUS_CANCELLED, 0);
+        }
+        HOST_CHECK_MSG(!Under && Sent == (Round == 2 ? 2 : 1), "round %d: %d reads for a device that is gone", Round, Sent);
+        HOST_CHECK_MSG(Reader.Status.Status == STATUS_DEVICE_NOT_CONNECTED, "round %d: the read has status %08x", Round,
+                       (unsigned)Reader.Status.Status);
+        if (Under)
+            EndRead(STATUS_DEVICE_NOT_CONNECTED, 0);
+        HidClassFDO_StopRead(&FdoDevice, TRUE);
+        HOST_CHECK(!Fdo.ReadIrp && !Fdo.ReadBuffer);
+    }
 
     /* A polled device is polled again */
     Start(TRUE);
