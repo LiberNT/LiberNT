@@ -146,5 +146,6 @@
 @ stdcall ThemeDwmCaptionButtonGeneration()
 @ stdcall ThemeDwmReloadWidgets()
 @ stdcall ThemeDwmGetFrameOutline(long ptr)
+@ stdcall ThemeDwmGetCaptionLayout(long ptr)
 @ stdcall ThemeDwmFrameChanged(ptr)
 @ stdcall ThemeInitApiHook(long ptr)

@@ -4,7 +4,9 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME exfat.overwrite_size SOURCE t_overwrite_size.c COMPONENT exfat)
+host_c_test(NAME exfat.create_attribs SOURCE t_create_attribs.c COMPONENT exfat)
 host_c_test(NAME exfat.close_lock SOURCE t_close_lock.c COMPONENT exfat)
+host_c_test(NAME exfat.verify_flag SOURCE t_verify_flag.c COMPONENT exfat)
 
 set(EXFAT_FATFS_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/fatfs)
 add_executable(exfat_file_size t_file_size.c ${EXFAT_FATFS_DIR}/ffunicode.c)

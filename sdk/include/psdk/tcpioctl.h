@@ -110,6 +110,8 @@
 #define TCP_SOCKET_KEEPALIVE 2
 #define TCP_SOCKET_KEEPALIVEVALS 3
 #define TCP_SOCKET_KEEPALIVECOUNT 4
+/* Low word: initial RTT in ms. High word: SYN attempts including the first. Zero selects the default for either. */
+#define TCP_SOCKET_INITIAL_RTO 5
 #define AO_OPTION_UDP_SEND_MSG_SIZE 39
 #define AO_OPTION_IP_RECVTTL 40
 #define AO_OPTION_IP_RECVTOS 41

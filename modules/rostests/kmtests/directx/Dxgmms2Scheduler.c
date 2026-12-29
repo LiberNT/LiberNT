@@ -1323,6 +1323,103 @@ TestFixedFencePassesWaitingWork(PDXGMMS2_SCHED_TEST_STATE State)
 }
 
 static VOID
+TestPagingPassesWaitingWork(PDXGMMS2_SCHED_TEST_STATE State)
+{
+    PDXGMMS2_SCHED_PACKET Waiting, Second, First, Next, Own, Last, Failed;
+    PDXGMMS2_SCHED_PACKET Retired[6];
+    DXGMMS2_SCHEDULER_ADMIT_INFO_V1 Info;
+    DXGMMS2_SCHEDULER_CLAIM_V1 Claim;
+    ULONG Assigned = 0;
+    ULONG Count;
+    NTSTATUS Status;
+
+    RtlZeroMemory(State, sizeof(*State));
+    Dxgmms2SchedCoreInitialize(&State->Core);
+    Status = Dxgmms2SchedCoreStart(&State->Core, 1);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Waiting = AdmitReadyTestPacket(State, 10, 1, TRUE);
+    Second = AdmitReadyTestPacket(State, 11, 2, TRUE);
+
+    First = AllocateTestPacket(State);
+    InitAdmitInfo(&Info, 0, (ULONGLONG)(ULONG_PTR)First, 0);
+    Info.Flags = DXGMMS2_SCHEDULER_ADMIT_PREFENCED | DXGMMS2_SCHEDULER_ADMIT_PAGING | DXGMMS2_SCHEDULER_ADMIT_HOLD;
+    Info.SubmissionFenceId = 12;
+    Status = Dxgmms2SchedCoreAdmit(&State->Core, &Info, First, &Assigned);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Assigned, 10UL);
+    ok_eq_ulong(Waiting->SubmissionFenceId, 11UL);
+    ok_eq_ulong(Second->SubmissionFenceId, 12UL);
+
+    /* Paging work keeps the order among itself. */
+    Next = AllocateTestPacket(State);
+    InitAdmitInfo(&Info, 0, (ULONGLONG)(ULONG_PTR)Next, 0);
+    Info.Flags = DXGMMS2_SCHEDULER_ADMIT_PREFENCED | DXGMMS2_SCHEDULER_ADMIT_PAGING | DXGMMS2_SCHEDULER_ADMIT_HOLD;
+    Info.SubmissionFenceId = 13;
+    Status = Dxgmms2SchedCoreAdmit(&State->Core, &Info, Next, &Assigned);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Assigned, 11UL);
+    ok_eq_ulong(First->SubmissionFenceId, 10UL);
+    ok_eq_ulong(Waiting->SubmissionFenceId, 12UL);
+    ok_eq_ulong(Second->SubmissionFenceId, 13UL);
+
+    /* The submitter still writes the commands, and nothing overtakes them. */
+    InitClaim(&Claim);
+    ok_bool_false(Dxgmms2SchedCoreClaim(&State->Core, 0, &Claim), "unfinished paging work was handed out");
+    Status = Dxgmms2SchedCoreMarkReady(&State->Core, 0, (ULONGLONG)(ULONG_PTR)Next);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = Dxgmms2SchedCoreMarkReady(&State->Core, 0, (ULONGLONG)(ULONG_PTR)Waiting);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    InitClaim(&Claim);
+    ok_bool_false(Dxgmms2SchedCoreClaim(&State->Core, 0, &Claim), "work passed unfinished paging work");
+    Status = Dxgmms2SchedCoreMarkReady(&State->Core, 0, (ULONGLONG)(ULONG_PTR)First);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    InitClaim(&Claim);
+    ok_bool_true(Dxgmms2SchedCoreClaim(&State->Core, 0, &Claim), "waiting contexts stop the paging work they wait for");
+    ok_eq_pointer((PVOID)(ULONG_PTR)Claim.PacketCookie, First);
+    ok_eq_ulong(Claim.SubmissionFenceId, 10UL);
+    Status = Dxgmms2SchedCorePublishDispatch(&State->Core, 0, Claim.ClaimToken);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = Dxgmms2SchedCoreCompleteDispatch(&State->Core, 0, Claim.ClaimToken, STATUS_SUCCESS, &Failed);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    InitClaim(&Claim);
+    ok_bool_true(Dxgmms2SchedCoreClaim(&State->Core, 0, &Claim), "the second paging work is not next");
+    ok_eq_pointer((PVOID)(ULONG_PTR)Claim.PacketCookie, Next);
+    ok_eq_ulong(Claim.SubmissionFenceId, 11UL);
+    Status = Dxgmms2SchedCorePublishDispatch(&State->Core, 0, Claim.ClaimToken);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = Dxgmms2SchedCoreCompleteDispatch(&State->Core, 0, Claim.ClaimToken, STATUS_SUCCESS, &Failed);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Count = Dxgmms2SchedCoreNotifyCompletion(&State->Core, 0, 11, Retired, RTL_NUMBER_OF(Retired));
+    ok_eq_ulong(Count, 2UL);
+    ok_eq_pointer(Retired[0], First);
+    ok_eq_pointer(Retired[1], Next);
+
+    /* A fence that has been given out is never passed. */
+    Own = AllocateTestPacket(State);
+    InitAdmitInfo(&Info, 0, (ULONGLONG)(ULONG_PTR)Own, 2);
+    Info.Flags = DXGMMS2_SCHEDULER_ADMIT_PREFENCED | DXGMMS2_SCHEDULER_ADMIT_VIRTUAL;
+    Info.SubmissionFenceId = 14;
+    Status = Dxgmms2SchedCoreAdmit(&State->Core, &Info, Own, &Assigned);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Assigned, 14UL);
+    Last = AllocateTestPacket(State);
+    InitAdmitInfo(&Info, 0, (ULONGLONG)(ULONG_PTR)Last, 0);
+    Info.Flags = DXGMMS2_SCHEDULER_ADMIT_PREFENCED | DXGMMS2_SCHEDULER_ADMIT_PAGING;
+    Info.SubmissionFenceId = 15;
+    Status = Dxgmms2SchedCoreAdmit(&State->Core, &Info, Last, &Assigned);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Assigned, 15UL);
+
+    Count = Dxgmms2SchedCoreAbortAll(&State->Core, TRUE, Retired, RTL_NUMBER_OF(Retired));
+    ok_eq_ulong(Count, 4UL);
+    Status = Dxgmms2SchedCoreMarkReady(&State->Core, 0, (ULONGLONG)(ULONG_PTR)Last);
+    ok_eq_hex(Status, STATUS_NOT_FOUND);
+    Status = Dxgmms2SchedCoreStop(&State->Core);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+}
+
+static VOID
 TestReadyContextFairness(PDXGMMS2_SCHED_TEST_STATE State)
 {
     PDXGMMS2_SCHED_PACKET A, A2, B, Failed, Retired[3];
@@ -1663,6 +1760,7 @@ START_TEST(Dxgmms2Scheduler)
     TestStopAndRestart(State);
     TestReadyContextScheduling(State);
     TestFixedFencePassesWaitingWork(State);
+    TestPagingPassesWaitingWork(State);
     TestReadyContextFairness(State);
     TestDispatchWindow(State);
     TestRejectedVirtualSubmission(State);

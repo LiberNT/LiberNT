@@ -141,7 +141,14 @@ NTAPI
 WfpShimEstablishFlow(
     _In_ const WFP_SHIM_FLOW *Flow);
 
-BOOLEAN
+typedef enum _WFP_SHIM_STREAM_ACTION
+{
+    WfpShimStreamPermit,
+    WfpShimStreamBlock, /* The callout keeps the segment and may inject it later */
+    WfpShimStreamDrop   /* The connection has to be aborted */
+} WFP_SHIM_STREAM_ACTION;
+
+WFP_SHIM_STREAM_ACTION
 NTAPI
 WfpShimClassifyStream(
     _In_ ULONG64 EndpointId,

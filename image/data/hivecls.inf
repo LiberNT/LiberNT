@@ -357,6 +357,13 @@ HKCR,"pngfile\DefaultIcon","",0x00020000,"%SystemRoot%\system32\shell32.dll,-226
 HKCR,"pngfile\shell\open\command","",0x00020000,"%SystemRoot%\system32\mspaint.exe ""%1"""
 HKCR,"pngfile\shell\edit\command","",0x00020000,"%SystemRoot%\system32\mspaint.exe ""%1"""
 
+; Paint Pictures
+HKCR,".lpaint","",0x00000000,"LiberNT.Paint"
+HKCR,".lpaint","PerceivedType",0x00000000,"image"
+HKCR,"LiberNT.Paint","",0x00000000,"Paint Picture"
+HKCR,"LiberNT.Paint\DefaultIcon","",0x00020000,"%SystemRoot%\system32\mspaint.exe,0"
+HKCR,"LiberNT.Paint\shell\open\command","",0x00020000,"%SystemRoot%\system32\mspaint.exe ""%1"""
+
 ; TIF Images
 HKCR,".tif","",0x00000000,"TIFImage.Document"
 HKCR,".tif","Content Type",0x00000000,"image/tiff"
@@ -1318,6 +1325,9 @@ TEST="測試"
 
 ;------------------------------------------------------------------------
 ; LANG_TURKISH SUBLANG_DEFAULT
+MSCFILE = "管理主控台文件"
+WMZFILE = "壓縮的增強型中繼檔"
+WSFFILE = "Windows 指令碼檔案"
 [Strings.041F]
 ;; In shell32.dll
 CPLFILE_OPENWITH="Denetim Masası'yla Aç"
@@ -1462,7 +1472,7 @@ MP4FILE="MP4 视频"
 
 ;; Misc file types without friendly (localized in .dll resources) name
 CSSFILE="层叠样式表文档"
-SCFFILE="LiberNT Explorer Command"
+SCFFILE = "LiberNT 资源管理器命令"
 ;WMZFILE="Compressed Enhanced Metafile"
 
 ;; For .reg files, right-click menu
@@ -1474,3 +1484,6 @@ INSTALL="安装"
 TEST="测试"
 
 ; EOF
+MSCFILE = "管理控制台文档"
+WMZFILE = "压缩的增强型图元文件"
+WSFFILE = "Windows 脚本文件"

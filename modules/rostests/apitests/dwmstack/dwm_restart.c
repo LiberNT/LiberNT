@@ -13,6 +13,7 @@
 #define DWM_RESTART_WAIT_MS 3000
 
 typedef HRESULT (WINAPI *PFN_DWM_IS_COMPOSITION_ENABLED)(BOOL *);
+typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
 
 static BOOL
 IsComposed(_In_ PFN_DWM_IS_COMPOSITION_ENABLED IsCompositionEnabled)
@@ -58,6 +59,7 @@ START_TEST(dwm_restart)
     HANDLE Process;
     HMODULE DwmApi;
     PFN_DWM_IS_COMPOSITION_ENABLED IsCompositionEnabled;
+    PFN_DWM_FLUSH Flush;
     BOOL Composed = FALSE;
 
     ok(ProcessIdToSessionId(GetCurrentProcessId(), &SessionId), "ProcessIdToSessionId failed with %lu\n", GetLastError());
@@ -76,6 +78,8 @@ START_TEST(dwm_restart)
     DwmApi = LoadLibraryW(L"dwmapi.dll");
     IsCompositionEnabled = DwmApi != NULL ? (PFN_DWM_IS_COMPOSITION_ENABLED)GetProcAddress(DwmApi, "DwmIsCompositionEnabled") : NULL;
     ok(IsCompositionEnabled != NULL, "no DwmIsCompositionEnabled\n");
+    Flush = DwmApi != NULL ? (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush") : NULL;
+    ok(Flush != NULL, "no DwmFlush\n");
     if (IsCompositionEnabled != NULL)
         ok(IsComposed(IsCompositionEnabled), "the desktop is not composed before dwm.exe %lu exits\n", Old);
     ok(TerminateProcess(Process, 1), "TerminateProcess failed with %lu\n", GetLastError());
@@ -92,16 +96,21 @@ START_TEST(dwm_restart)
     ok(New != 0, "no dwm.exe in session %lu %lu ms after %lu exited\n", SessionId, GetTickCount() - Start, Old);
     if (New != 0)
         trace("dwm.exe %lu replaced %lu after %lu ms\n", New, Old, GetTickCount() - Start);
-    if (IsCompositionEnabled != NULL)
+    Process = New != 0 ? OpenProcess(SYNCHRONIZE, FALSE, New) : NULL;
+    if (New != 0)
+        ok(Process != NULL, "OpenProcess failed with %lu\n", GetLastError());
+    if (IsCompositionEnabled != NULL && Process != NULL)
     {
+        /* The compositor creates its Direct3D device first, for as long as the adapter needs */
         Composed = IsComposed(IsCompositionEnabled);
-        while (!Composed && GetTickCount() - Start < DWM_RESTART_WAIT_MS)
-        {
-            Sleep(50);
+        while (!Composed && WaitForSingleObject(Process, 50) == WAIT_TIMEOUT)
             Composed = IsComposed(IsCompositionEnabled);
-        }
-        ok(Composed, "the desktop is not composed %lu ms after dwm.exe %lu exited\n", GetTickCount() - Start, Old);
+        ok(Composed, "dwm.exe %lu exited without composing the desktop\n", New);
+        if (Composed && Flush != NULL)
+            ok_hr(Flush(), S_OK);
     }
+    if (Process != NULL)
+        CloseHandle(Process);
     if (DwmApi != NULL)
         FreeLibrary(DwmApi);
 }

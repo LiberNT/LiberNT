@@ -159,7 +159,7 @@ LxOpenDevice(
     SC_HANDLE Manager, Service;
     WCHAR ImagePath[] = L"System32\\drivers\\lxcore.sys";
 
-    Device = CreateFileW(LX_USER_DEVICE_NAME, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    Device = CreateFileW(LX_USER_DEVICE_NAME, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (Device != INVALID_HANDLE_VALUE)
         return Device;
 
@@ -192,7 +192,7 @@ LxOpenDevice(
     }
     CloseServiceHandle(Manager);
 
-    return CreateFileW(LX_USER_DEVICE_NAME, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    return CreateFileW(LX_USER_DEVICE_NAME, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
 }
 
 static
@@ -487,6 +487,7 @@ LxLaunch(
     PLX_CREATE_PROCESS_IN In;
     LX_CREATE_PROCESS_OUT Out;
     LX_TERMINAL Terminal = { NULL, NULL, NULL };
+    LX_BROKER Broker = {0};
     HANDLE Device, ChildStd[3] = { NULL, NULL, NULL }, Pumps[3] = { NULL, NULL, NULL };
     HANDLE TerminalThreads[2] = { NULL, NULL };
     DWORD StdIds[3] = { STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE };
@@ -585,15 +586,22 @@ LxLaunch(
         }
     }
 
+    LxBrokerPrepare(&Broker, Launch, Device, FullRoot, NtRoot.Buffer, NtRoot.Length);
     Size = sizeof(*In) + NtRoot.Length + (ULONG)strlen(Launch->Cwd) + (ULONG)strlen(Launch->FileName) +
            Launch->Args.Length + Launch->Env.Length;
     In = calloc(1, Size);
     if (In == NULL)
+    {
+        LxBrokerClose(&Broker);
         return 1;
+    }
 
     In->Size = Size;
     In->Version = LX_CREATE_PROCESS_VERSION;
     In->Flags = Launch->Flags;
+    In->InteropFlags = Broker.Flags;
+    In->Broker = Broker.Device;
+    In->Ready = Broker.Device ? Broker.Ready : NULL;
     if (Launch->User)
     {
         In->Flags |= LX_CREATE_USER | (Launch->RuntimeDir ? LX_CREATE_RUNTIME_DIR : 0);
@@ -674,6 +682,7 @@ LxLaunch(
             LxChildProcess = NULL;
             SetConsoleOutputCP(OldOutputCp);
             CloseHandle(Device);
+            LxBrokerClose(&Broker);
             free(In);
             return 0;
         }
@@ -712,6 +721,7 @@ LxLaunch(
         SetConsoleMode(Terminal.Output, OldOutputMode);
     SetConsoleOutputCP(OldOutputCp);
     CloseHandle(Device);
+    LxBrokerClose(&Broker);
     free(In);
     return (int)ExitCode;
 }

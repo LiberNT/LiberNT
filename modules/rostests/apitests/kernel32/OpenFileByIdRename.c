@@ -37,6 +37,73 @@ static void CheckOpen(HANDLE Hint, LONGLONG Id, LPCWSTR Suffix, int Line)
     CloseHandle(File);
 }
 
+static void CheckLiveOpens(HANDLE Hint, LPCWSTR OldDir, LPCWSTR NewDir, LPCWSTR Temp)
+{
+    WCHAR Child[MAX_PATH], Path[MAX_PATH], Alias[MAX_PATH], Final[MAX_PATH];
+    FILE_ID_DESCRIPTOR Id = { sizeof(Id), FileIdType };
+    BY_HANDLE_FILE_INFORMATION Info = {0};
+    DWORD Done, Length, Error;
+    static const WCHAR Suffix[] = L"\\byid_new\\child\\data";
+    DWORD Share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE File;
+    BOOL Moved;
+
+    StringCchPrintfW(Child, ARRAYSIZE(Child), L"%s\\child", OldDir);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\data", Child);
+    StringCchPrintfW(Alias, ARRAYSIZE(Alias), L"%sbyid_link_%lu", Temp, GetCurrentProcessId());
+    ok(CreateDirectoryW(Child, NULL), "Creating child failed with %lu\n", GetLastError());
+    File = CreateFileW(Path, GENERIC_READ, Share, NULL, CREATE_NEW, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Creating data failed with %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        RemoveDirectoryW(Child);
+        return;
+    }
+    ok(GetFileInformationByHandle(File, &Info), "File information failed with %lu\n", GetLastError());
+    Id.FileId.HighPart = Info.nFileIndexHigh;
+    Id.FileId.LowPart = Info.nFileIndexLow;
+    if (!CreateHardLinkW(Alias, Path, NULL))
+    {
+        ok(FALSE, "Creating link failed with %lu\n", GetLastError());
+        CloseHandle(File);
+        DeleteFileW(Path);
+        RemoveDirectoryW(Child);
+        return;
+    }
+    Moved = MoveFileW(OldDir, NewDir);
+    Error = GetLastError();
+    ok(!Moved && Error == ERROR_ACCESS_DENIED, "Named descendant move %d, error %lu\n", Moved, Error);
+    CloseHandle(File);
+    if (Moved)
+        MoveFileW(NewDir, OldDir);
+
+    File = CreateFileW(Alias, GENERIC_READ, Share, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Opening outside link failed with %lu\n", GetLastError());
+    Moved = MoveFileW(OldDir, NewDir);
+    ok(Moved, "Outside link blocked move with %lu\n", GetLastError());
+    if (Moved)
+        ok(MoveFileW(NewDir, OldDir), "Moving back failed with %lu\n", GetLastError());
+    CloseHandle(File);
+    ok(DeleteFileW(Alias), "Removing link failed with %lu\n", GetLastError());
+
+    File = OpenFileById(Hint, &Id, GENERIC_WRITE | GENERIC_READ, Share, NULL, 0);
+    ok(File != INVALID_HANDLE_VALUE, "Opening by ID failed with %lu\n", GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
+    {
+        ok(WriteFile(File, "data", 4, &Done, NULL) && Done == 4, "ID write failed with %lu\n", GetLastError());
+        Moved = MoveFileW(OldDir, NewDir);
+        ok(Moved, "ID descendant blocked move with %lu\n", GetLastError());
+        Length = GetFinalPathNameByHandleW(File, Final, ARRAYSIZE(Final), FILE_NAME_NORMALIZED);
+        ok(Length >= wcslen(Suffix) && Length < ARRAYSIZE(Final) && !_wcsicmp(Final + Length - wcslen(Suffix), Suffix),
+           "Live ID path does not end in %S, length %lu\n", Suffix, Length);
+        CloseHandle(File);
+        if (Moved)
+            ok(MoveFileW(NewDir, OldDir), "Move after ID close failed with %lu\n", GetLastError());
+    }
+    ok(DeleteFileW(Path), "Delete after close failed with %lu\n", GetLastError());
+    ok(RemoveDirectoryW(Child), "Removing child failed with %lu\n", GetLastError());
+}
+
 START_TEST(OpenFileByIdRename)
 {
     WCHAR Temp[MAX_PATH], Volume[MAX_PATH], FileSystem[32], OldDir[MAX_PATH], NewDir[MAX_PATH];
@@ -89,6 +156,7 @@ START_TEST(OpenFileByIdRename)
     CloseHandle(File);
     CheckOpen(Hint, Id, L"\\byid_old\\file.txt", __LINE__);
 
+    CheckLiveOpens(Hint, OldDir, NewDir, Temp);
     ok(MoveFileW(OldDir, NewDir), "MoveFileW(%S, %S) failed with %lu\n", OldDir, NewDir, GetLastError());
     CheckOpen(Hint, Id, L"\\byid_new\\file.txt", __LINE__);
 

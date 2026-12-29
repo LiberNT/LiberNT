@@ -28,6 +28,9 @@ typedef unsigned long u_long;
 typedef void *kobj_t;
 typedef int (*kobjop_t)(void);
 
+#undef __unused
+#undef __printflike
+#undef __DECONST
 #define __unused __attribute__((unused))
 #define __inline inline
 /* FreeBSD's printf knows %b, which the host printf checker does not */
@@ -82,6 +85,8 @@ extern int snd_verbose;
 extern int hz;
 #define printf hdafbsd_printf
 #define snprintf hdafbsd_snprintf
+#undef strlcpy
+#undef strlcat
 #define strlcpy hdafbsd_strlcpy
 #define strlcat hdafbsd_strlcat
 #define strsep hdafbsd_strsep
@@ -112,6 +117,7 @@ struct malloc_type { const char *name; };
 void *hdafbsd_malloc(size_t size, struct malloc_type *type, int flags);
 void hdafbsd_free(void *address, struct malloc_type *type);
 void *hdafbsd_realloc(void *address, size_t size, struct malloc_type *type, int flags);
+#undef bzero
 #define bzero(address, length) memset((address), 0, (length))
 
 struct mtx { int unused; };

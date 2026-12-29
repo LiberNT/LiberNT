@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English (United States) resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Select Users"
+    IDS_SELECT_GROUPS "Select Groups"
+    IDS_SELECT_BOTH "Select Users or Groups"
+    IDS_SELECT_USER "Select User"
+    IDS_SELECT_GROUP "Select Group"
+    IDS_SELECT_ONE "Select User or Group"
+    IDS_ADVANCED_TITLE "%1 (Advanced)"
+    IDS_NOT_FOUND_TITLE "Name Not Found"
+    IDS_MULTIPLE_TITLE "Multiple Names Found"
+    IDS_TYPES_TITLE "Object Types"
+    IDS_LOCATIONS_TITLE "Locations"
+    IDS_KINDS + 1 "Users"
+    IDS_KINDS + 2 "Groups"
+    IDS_KINDS + 3 "Users or Groups"
+    IDS_KINDS + 4 "Built-in security principals"
+    IDS_KINDS + 5 "Users or Built-in security principals"
+    IDS_KINDS + 6 "Groups or Built-in security principals"
+    IDS_KINDS + 7 "Users, Groups, or Built-in security principals"
+    IDS_LABEL_TYPES "&Select this object type:"
+    IDS_LABEL_LOCATION "&From this location:"
+    IDS_LABEL_NAMES "&Enter the object names to select:"
+    IDS_LABEL_NAME "&Enter the object name:"
+    IDS_BUTTON_TYPES "&Object Types..."
+    IDS_BUTTON_LOCATIONS "&Locations..."
+    IDS_BUTTON_CHECK "&Check Names"
+    IDS_BUTTON_ADVANCED "&Advanced..."
+    IDS_BUTTON_FIND "Find &Now"
+    IDS_BUTTON_STOP "S&top"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Cancel"
+    IDS_BUTTON_CLOSE "Close"
+    IDS_CORRECT "&Correct this object information and search again"
+    IDS_REMOVE "&Remove ""%1"" from selection"
+    IDS_MATCHES "&Matching names:"
+    IDS_RESULTS "Search res&ults:"
+    IDS_TYPES_TOP "Select the types of objects you want to find."
+    IDS_TYPES_LIST "&Object types:"
+    IDS_LOCATIONS_TOP "Select the location you want to search."
+    IDS_LOCATIONS_LIST "&Location:"
+    IDS_COLUMN_NAME "Name"
+    IDS_COLUMN_FOLDER "In Folder"
+    IDS_NOT_FOUND "An object named ""%1"" cannot be found. Check the selected object types and location for accuracy and ensure that you typed the object name correctly, or remove this object from the selection."
+    IDS_OTHER_PLACE "The following object is not from the selected location, and is therefore not valid:\n%1"
+    IDS_MULTIPLE "More than one object matched the name ""%1"". Select one or more names from this list, or reenter the name."
+    IDS_ONE_NAME "Only one name can be entered, and the name cannot contain a semicolon. Enter a valid name."
+    IDS_CHECKING "Checking names..."
+    IDS_SEARCHING "Searching..."
+    IDS_FOUND "Found: %1!Iu!"
+    IDS_NO_ANSWER "The names could not be checked on %1.\n%2"
+    IDS_CANNOT_LIST "%1 does not show all its users and groups. You can still type a name.\n%2"
+    IDS_NO_MEMORY "There is not enough memory to search."
+END

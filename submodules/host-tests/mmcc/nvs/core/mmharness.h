@@ -102,6 +102,7 @@ void WorldExpectClean(TEST_WORLD *World, ULONG Frames);
 
 void TestVm(void);
 void TestLarge(void);
+void TestLockRun(void);
 void TestAwe(void);
 void TestClone(void);
 void TestSession(void);

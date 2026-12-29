@@ -8,7 +8,7 @@
 
 (function () {
     "use strict";
-    let URL, URLSearchParams;
+    let URL, URLSearchParams, elementMatches;
     const N = globalThis.__lnt;
     const g = globalThis;
     const ieLayoutSource = g.__lntIeLayout || {};
@@ -851,6 +851,29 @@
             Collator: class { compare(a, b) { return a < b ? -1 : a > b ? 1 : 0; } },
             PluralRules: class { select(n) { return n === 1 ? "one" : "other"; } },
         };
+        /* Only English is formatted, so only English is supported */
+        const supportedLocales = locales => {
+            if (locales === undefined)
+                return [];
+            if (locales === null)
+                throw new g.TypeError("Cannot convert undefined or null to object");
+            const found = [];
+            for (const tag of typeof locales === "string" ? [locales] : Array.from(locales)) {
+                if (typeof tag !== "string" && (typeof tag !== "object" || tag === null))
+                    throw new g.TypeError("locale must be a string or an object");
+                const parts = String(tag).split("-");
+                if (!/^([a-z]{2,3}|[a-z]{5,8})$/i.test(parts[0]) || !parts.slice(1).every(part => /^[a-z0-9]{1,8}$/i.test(part)))
+                    throw new g.RangeError("invalid language tag");
+                const name = parts.map((part, i) => !i ? part.toLowerCase() : part.length === 2 && parts[i - 1].length > 1 ? part.toUpperCase()
+                    : part.length === 4 && i === 1 ? part[0].toUpperCase() + part.slice(1).toLowerCase() : part.toLowerCase()).join("-");
+                if (/^en(-|$)/.test(name) && !found.includes(name))
+                    found.push(name);
+            }
+            return found;
+        };
+        for (const name of ["Collator", "DateTimeFormat", "NumberFormat", "PluralRules"])
+            Object.defineProperty(g.Intl[name], "supportedLocalesOf", { configurable: true, enumerable: false, writable: true,
+                value: { supportedLocalesOf(locales) { return supportedLocales(locales); } }.supportedLocalesOf });
     }
     if (!g.TextEncoder) {
         g.TextEncoder = class { encode(s = "") { const u = unescape(encodeURIComponent(s)); return Uint8Array.from(u, c => c.charCodeAt(0)); } };
@@ -1142,6 +1165,8 @@
             URL = g.URL;
             URLSearchParams = g.URLSearchParams;
         }
+        /* MSHTML exposes a URL object to the page and keeps the parser private. */
+        const urlObject = { [Symbol.toStringTag]: "URL" };
         pageUrl = parsePageUrl(url);
         loadInfo = info || {};
         inPlaceActive = !!loadInfo.inPlaceActive;
@@ -1194,13 +1219,12 @@
                 Object.defineProperty(document, "head", { configurable: true,
                     get: () => document.documentElement ? head.get.call(document) : null });
         }
-        const pageBody = () => [...document.documentElement.children].find(e => e.localName === "body" || e.localName === "frameset");
-        /* the reader of the DOM library makes the body that the page does not have */
+        const pageBody = () => document.documentElement &&
+            [...document.documentElement.children].find(e => e.localName === "body" || e.localName === "frameset") || null;
+        /* The DOM library creates a missing body on read. Only do that for the initial parse. */
         if (!noElement && !pageBody())
             document.body;
-        if (noElement || pageBody().localName === "frameset")
-            Object.defineProperty(document, "body", { configurable: true, get: () => document.documentElement &&
-                [...document.documentElement.children].find(e => e.localName === "body" || e.localName === "frameset") || null });
+        Object.defineProperty(document, "body", { configurable: true, get: pageBody });
         if (blankPage && document.body)
             document.body.remove();
 
@@ -1890,6 +1914,8 @@
                     catch (e) { if (globalThis.__lntSelectorError) globalThis.__lntSelectorError(this, e); throw e; }
                 };
             }
+            if (!elementMatches)
+                elementMatches = E.matches;
         }
         for (const name of ["querySelector", "querySelectorAll"]) {
             const original = document[name];
@@ -2017,17 +2043,22 @@
             Object.defineProperty(form, "elements", { configurable: true, get() { return controls(this); } });
 
         const animated = new WeakMap();
-        const cssAnimation = el => {
-            const text = [...document.querySelectorAll("style")].map(n => n.textContent || "").join("\n");
-            if (!/@keyframes/i.test(text)) return null;
+        let matchedText = null, matchedRules = null;
+        const animationMatcher = () => {
+            const text = activeSheets(document).filter(el => !unloadedSheets.has(el)).map(sheetSource).join("\n").replace(/\/\*[^]*?\*\//g, "");
+            if (text !== matchedText) {
+                matchedText = text;
+                matchedRules = parseAnimations(text);
+            }
+            return matchedRules;
+        };
+        const parseAnimations = text => {
+            if (!/@keyframes/i.test(text)) return () => null;
             const frames = new Set();
             let m;
             for (const kf = /@keyframes\s+([\w-]+)\s*\{/gi; (m = kf.exec(text));) frames.add(m[1]);
-            let found = null;
+            const rules = [];
             for (const rule = /([^{}]+)\{([^{}]*)\}/g; (m = rule.exec(text));) {
-                let hit = false;
-                try { hit = el.matches(m[1].trim()); } catch (e) {}
-                if (!hit) continue;
                 const decl = m[2];
                 let name = /animation-name\s*:\s*([\w-]+)/i.exec(decl), time = /animation-duration\s*:\s*([\d.]+)(m?s)/i.exec(decl);
                 const short = /animation\s*:\s*([^;]+)/i.exec(decl);
@@ -2037,9 +2068,19 @@
                     if (!time) { const t = tokens.map(t => /^([\d.]+)(m?s)$/.exec(t)).find(Boolean); if (t) time = t; }
                 }
                 if (name || time)
-                    found = { name: name ? name[1] : (found && found.name), ms: time ? parseFloat(time[1]) * (time[2] === "s" ? 1000 : 1) : (found ? found.ms : 0) };
+                    rules.push({ selector: m[1].trim(), name: name?.[1], ms: time && parseFloat(time[1]) * (time[2] === "s" ? 1000 : 1) });
             }
-            return found && found.name && frames.has(found.name) && found.ms > 0 ? found : null;
+            return el => {
+                let name, ms = 0;
+                for (const rule of rules) {
+                    try {
+                        if (!elementMatches.call(el, rule.selector)) continue;
+                    } catch (e) { continue; }
+                    name = rule.name ?? name;
+                    ms = rule.ms ?? ms;
+                }
+                return name && frames.has(name) && ms > 0 ? { name, ms } : null;
+            };
         };
         const animationEvent = (el, type, name) => {
             const event = new (engineClass("Event"))(type, { bubbles: true, cancelable: false });
@@ -2047,9 +2088,7 @@
             try { Object.defineProperty(event, "srcElement", { configurable: true, enumerable: true, get: () => sources.has(event) ? sources.get(event) : el }); } catch (e) {}
             dispatchIE(el, event);
         };
-        const checkAnimation = el => {
-            if (!el || el.nodeType !== 1 || !el.isConnected) return;
-            const anim = cssAnimation(el);
+        const updateAnimation = (el, anim) => {
             if (!anim) { animated.delete(el); return; }
             if (animated.get(el) === anim.name) return;
             animated.set(el, anim.name);
@@ -2063,6 +2102,12 @@
         if (window.MutationObserver) {
             try {
                 new window.MutationObserver(records => {
+                    let match;
+                    const checkAnimation = el => {
+                        if (!el || el.nodeType !== 1 || !el.isConnected) return;
+                        if (!match) match = animationMatcher();
+                        updateAnimation(el, match(el));
+                    };
                     for (const r of records) {
                         if (r.type === "attributes") { if (r.attributeName === "class" || r.attributeName === "style") checkAnimation(r.target); }
                         else for (const n of r.addedNodes || []) {
@@ -2437,7 +2482,7 @@
         const boundScripts = [];
         const JS_LANGUAGE = /^(javascript|jscript|ecmascript|livescript)[\d.]*$/i;
         let defaultLanguage = null;
-        const runScriptBody = script => {
+        const runScriptBody = (script, afterParse) => {
             ranScripts.add(script);
             if (script.hasAttribute("for") && script.hasAttribute("event")) {
                 boundScripts.push(script);
@@ -2470,24 +2515,34 @@
                 N.report("script not loaded: " + src);
                 return;
             }
+            if (afterParse && src && script.hasAttribute("defer") && !script.hasAttribute("async")) {
+                scriptStates.set(script, "loaded");
+                afterParse.push({ script, code, name });
+                return true;
+            }
             current = script;
             pageScripts++;
             try { N.evalScript(code, name); }
             finally { pageScripts--; }
         };
-        const runScript = script => {
+        const completeScript = (script, later) => {
+            if (!scriptStates.has(script))
+                return;
+            scriptStates.set(script, "complete");
+            if (documentMode(document) < 11) {
+                if (later)
+                    addTimer(() => fire(script, "readystatechange"), 0, [], false);
+                else
+                    fire(script, "readystatechange");
+            }
+        };
+        const runScript = (script, afterParse) => {
             const later = scriptsStarted && !parsing;
-            try { runScriptBody(script); }
+            let queued = false;
+            try { queued = runScriptBody(script, afterParse); }
             finally {
-                if (scriptStates.has(script)) {
-                    scriptStates.set(script, "complete");
-                    if (documentMode(document) < 11) {
-                        if (later)
-                            addTimer(() => fire(script, "readystatechange"), 0, [], false);
-                        else
-                            fire(script, "readystatechange");
-                    }
-                }
+                if (!queued)
+                    completeScript(script, later);
             }
         };
         const bindScripts = () => {
@@ -2689,7 +2744,7 @@
         const WINDOW_INTERFACES = [
             "Attr", "CSSRule", "CSSStyleDeclaration", "CSSStyleRule", "CSSStyleSheet", "CharacterData", "ClientRect", "ClientRectList",
             "Comment", ["Console", 10], "ControlRangeCollection", ["Crypto", 11], "CustomEvent", "DOMException", "DOMImplementation", "DOMParser",
-            ["DOMTokenList", 10], "Document", "DocumentFragment", "DocumentType", "Element", "Event", "HTMLAnchorElement", "HTMLAreaElement",
+            ["DOMTokenList", 10], "Document", "DocumentFragment", "DocumentType", "Element", ["ErrorEvent", 10], "Event", "HTMLAnchorElement", "HTMLAreaElement",
             "HTMLBRElement", "HTMLBaseElement", "HTMLBaseFontElement", "HTMLBlockElement", "HTMLBodyElement", "HTMLButtonElement",
             "HTMLCollection", "HTMLDDElement", "HTMLDListElement", "HTMLDTElement", "HTMLDirectoryElement", "HTMLDivElement",
             ["HTMLDocument", 11], "HTMLElement", "HTMLEmbedElement", "HTMLFieldSetElement", "HTMLFontElement", "HTMLFormElement",
@@ -4117,6 +4172,7 @@
             const mode = documentMode(document);
             N.legacyScript(mode < 9);
             N.jscriptFunctions(true);
+            N.plainProtoLiterals(mode < 11);
             g.__lntDomExceptionMode(mode);
             const hide = names => { for (const name of names) delete g[name]; };
             if (mode < 9 && !hiddenDoctypes.has(document)) {
@@ -4142,6 +4198,8 @@
                 hide(["Intl", "Uint8ClampedArray"]);
             if (mode < 10)
                 hide(["URL"]);
+            else
+                defineProp(g, "URL", { configurable: true, writable: true, enumerable: false, value: urlObject });
             hide(["URLSearchParams"]);
             if (mode < 11) {
                 delete Object.prototype.__proto__;
@@ -4150,7 +4208,7 @@
             }
             if (mode < 9) {
                 shieldModeProps(Array.prototype, { forEach: 9, indexOf: 9, map: 9 });
-                shieldModeProps(Array, { isArray: 9 });
+                shieldModeProps(g.Array, { isArray: 9 });
                 shieldModeProps(String.prototype, { trim: 9 });
                 shieldModeProps(Date.prototype, { toISOString: 9 });
             }
@@ -4160,7 +4218,7 @@
                 const hasInstance = Function.prototype[hasInstanceKey];
                 /* the objects of the page are host objects below document mode 9: not instances of Object */
                 const objectInstance = function (o) { return legacyHostObject(o) ? false : hasInstance.call(this, o); };
-                g.Object = new Proxy(Object, {
+                g.Object = new Proxy(g.Object, {
                     get: (t, k) => hiddenStatics.includes(k) ? undefined : k === hasInstanceKey ? objectInstance : t[k],
                     has: (t, k) => !hiddenStatics.includes(k) && k in t,
                 });
@@ -5026,6 +5084,8 @@
                 if (!g.HTMLDocument && document.constructor)
                     g.HTMLDocument = document.constructor;
             }
+            if (mode >= 10 && !g.ErrorEvent && g.Event)
+                g.ErrorEvent = class extends g.Event {};
             if (mode >= 9)
                 for (const entry of WINDOW_INTERFACES) {
                     const [name, min, max] = typeof entry === "string" ? [entry, 9, 11] : entry;
@@ -5305,7 +5365,7 @@
                 for (const [name, members] of [["StyleSheet", ["disabled", "href", "media", "ownerNode", "parentStyleSheet", "title", "type"]], ["CSSStyleSheet", ["addImport", "addPageRule", "addRule", "cssRules", "cssText", "deleteRule", "href", "id", "imports", "insertRule", "isAlternate", "isPrefAlternate", "ownerRule", "owningElement", "pages", "readOnly", "removeImport", "removeRule", "rules"]], ["CSSStyleRule", ["readOnly", "selectorText", "style"]], ["XMLSerializer", ["serializeToString"]]])
                     ieShadowMembers(name, members);
                 /* linkedom has no sheet for a detached element or a link outside the document: the bridge's sheet stands in */
-                pageSheetOf = el => {
+                rawSheetOf = el => {
                     let raw = null;
                     try {
                         if (el && el.nodeType === 1) {
@@ -5321,8 +5381,14 @@
                                 raw = rawSheetGetters[el.localName].call(el);
                         }
                     } catch (e) {}
-                    if (raw)
+                    return raw;
+                };
+                pageSheetOf = el => {
+                    const raw = rawSheetOf(el);
+                    if (raw) {
                         pageSheetOwners.set(raw, el);
+                        watchSheet(raw);
+                    }
                     return ieWrap(raw || sheetOf(el), "sheet");
                 };
                 /* Members of IE that the sheet of linkedom lacks come from the bridge's sheet of the element */
@@ -5504,7 +5570,7 @@
                 interfaceObjects();
             }
             N.limitScripts();
-            const parserList = [...document.querySelectorAll("script")];
+            const parserList = [...document.querySelectorAll("script")], afterParse = [];
             for (const script of parserList)
                 parserScripts.add(script);
             for (const script of parserList) {
@@ -5519,7 +5585,7 @@
                         node.parentNode.removeChild(next);
                     hidden.push([node.parentNode, rest]);
                 }
-                try { runScript(script); }
+                try { runScript(script, afterParse); }
                 finally {
                     for (const [parent, rest] of hidden)
                         for (const next of rest)
@@ -5534,6 +5600,11 @@
             current = null;
             parsing = false;
             scriptsStarted = true;
+            for (const { script, code, name } of afterParse) {
+                scriptStates.set(script, "interactive");
+                try { executeText(script, code, name); }
+                finally { completeScript(script, false); }
+            }
             bindScripts();
         };
         return true;
@@ -7690,12 +7761,16 @@
             return;
         const href = el.getAttribute("href");
         const url = href ? absoluteUrl(href) : "";
+        unloadedSheets.add(el);
         addTimer(() => {
             if (el.getAttribute("href") !== href)
                 return;
             const ok = resourceLoads(url);
-            if (ok)
+            if (ok) {
                 N.stylesheet(href, "");
+                unloadedSheets.delete(el);
+                linkedTexts.delete(url);
+            }
             const event = ieEvent(ok ? "load" : "error", {});
             if (!el.isConnected)
                 sources.set(event, null);
@@ -9420,14 +9495,10 @@
         "IHTMLDOMImplementation.hasFeature": method(() => false),
         "IHTMLWindow7.styleMedia": value(() => tagged({ type: "screen", matchMedium: () => false }, "IHTMLStyleMedia")),
         "IHTMLEventObj.srcElement": value(function () {
-            if (Object.prototype.hasOwnProperty.call(this, "srcElement"))
-                return this.srcElement;
             const raw = this.__lntTarget || this;
-            const source = sources.get(raw);
-            if (source)
-                return source;
-            const target = this.target || raw.target;
-            return target && target.nodeType ? target : null;
+            const source = Object.prototype.hasOwnProperty.call(this, "srcElement") ? this.srcElement :
+                           sources.get(raw) || this.target || raw.target;
+            return source && source.nodeType === 1 ? source : null;
         }),
         "IHTMLEventObj.returnValue": value(function () { return "__lntReturnValue" in this ? this.__lntReturnValue : this.defaultPrevented ? false : quirks() ? undefined : true; },
                                            function (v) { this.__lntReturnValue = v; if (v === false) this.preventDefault(); }),
@@ -9571,9 +9642,9 @@
             if (parts.length > 1) {
                 const owner = node.nodeType === 9 ? node : node.ownerDocument;
                 const probe = owner && pageFunction(owner.createElement) ? owner.createElement("div") : null;
-                if (probe && pageFunction(probe.matches))
+                if (probe && elementMatches)
                     for (const part of parts)
-                        probe.matches(part);
+                        elementMatches.call(probe, part);
             }
             return;
         }
@@ -10868,7 +10939,7 @@
     const tokenList = el => {
         if (tokenLists.has(el))
             return tokenLists.get(el);
-        const proto = g.DOMTokenList.prototype, index = k => typeof k === "string" && /^(0|-?[1-9]\d*)$/.test(k);
+        const proto = engineClass("DOMTokenList").prototype, index = k => typeof k === "string" && /^(0|-?[1-9]\d*)$/.test(k);
         const list = new Proxy(Object.create(proto), {
             /* the DOM looks elements up by class through has */
             get: (t, k, r) => k === "has" && !("has" in t) ? names => String(names).split(/\s+/).filter(Boolean).every(n => tokensOf(el).includes(n))
@@ -11050,7 +11121,7 @@
                 return d.value.apply(this, args);
             } }[name] }));
         if (mode >= 10 && typeof engineClass("DOMTokenList") === "function") {
-            const proto = g.DOMTokenList.prototype;
+            const proto = engineClass("DOMTokenList").prototype;
             for (const name of Object.keys(TOKEN_MEMBERS))
                 Object.defineProperty(proto, name, { configurable: true, writable: true, enumerable: true, value: TOKEN_MEMBERS[name] });
             Object.defineProperty(proto, "length", Object.assign({ configurable: true, enumerable: true }, accessor("length", list => tokensOf(tokenOwner(list)).length)));
@@ -11311,7 +11382,7 @@
     };
     const ieTag = el => el.nodeType === 8 || el.nodeType === 10 ? "!" : String(el.namespaceURI === "http://www.w3.org/2000/svg" ? el.localName : el.tagName.toUpperCase());
     Object.assign(compat, {
-        "IHTMLElement6.msMatchesSelector": method(function (s) { return selectorCall(this, () => this.matches(String(s)), String(s)); }),
+        "IHTMLElement6.msMatchesSelector": method(function (s) { return selectorCall(this, () => elementMatches.call(this, String(s)), String(s)); }),
         "IElementSelector.querySelector": method(function (s) { return selectorCall(this, () => this.querySelector(String(s)), String(s)); }),
         "IElementSelector.querySelectorAll": method(function (s) { return selectorCall(this, () => this.querySelectorAll(String(s)), String(s)); }),
         "IDocumentSelector.querySelector": method(function (s) { return selectorCall(this, () => this.querySelector(String(s)), String(s)); }),
@@ -12012,8 +12083,47 @@
     };
     const sheetOwners = new WeakMap(), sheetObjects = new WeakMap();
     /* One object for the sheet, the styleSheet and the item of document.styleSheets, as IE has one */
-    let pageSheetOf = null;
+    let pageSheetOf = null, rawSheetOf = null;
     const pageSheetOwners = new WeakMap();
+    const sheetEdits = new WeakMap();
+    /* TODO: a change through the style of a rule is not counted, the view keeps the old declaration */
+    const watchSheet = raw => {
+        if (sheetEdits.has(raw))
+            return;
+        sheetEdits.set(raw, 0);
+        for (const name of ["insertRule", "deleteRule"]) {
+            const method = raw[name];
+            if (typeof method === "function")
+                Object.defineProperty(raw, name, { configurable: true, writable: true, value: function (...args) {
+                    const result = method.apply(this, args);
+                    sheetEdits.set(raw, sheetEdits.get(raw) + 1);
+                    return result;
+                } });
+        }
+    };
+    const sheetEditCount = el => {
+        const raw = rawSheetOf && rawSheetOf(el);
+        return (raw && sheetEdits.get(raw)) || 0;
+    };
+    const styleText = el => sheetEditCount(el) ? Array.from(rawSheetOf(el).cssRules, rule => rule.cssText).join("\n") : el.textContent || "";
+    const linkedTexts = new Map(), unloadedSheets = new WeakSet();
+    const sheetSource = el => {
+        if (el.localName === "style")
+            return styleText(el);
+        const url = resolve(rawAttribute(el, "href") || "");
+        if (!url)
+            return "";
+        if (!linkedTexts.has(url)) {
+            let text = null;
+            try { text = N.fetch(url); } catch (e) {}
+            linkedTexts.set(url, text === null || text === undefined ? "" : String(text));
+        }
+        return linkedTexts.get(url);
+    };
+    const activeSheets = d => [...d.querySelectorAll("style,link")].filter(el => {
+        const media = rawAttribute(el, "media");
+        return (el.localName === "style" || /(^|\s)stylesheet(\s|$)/i.test(rawAttribute(el, "rel") || "")) && el.disabled !== true && (!media || mediaHolds(media));
+    });
     /* [object CSSStyleSheet], measured on Windows 11 on 2026-12-13 */
     const sheetTag = Object.create(Object.prototype);
     Object.defineProperty(sheetTag, Symbol.toStringTag, { configurable: true, value: "CSSStyleSheet" });
@@ -12627,20 +12737,6 @@
         const INHERITED = new Set(`color cursor direction font-family font-size font-style font-variant font-weight letter-spacing line-height
                                    list-style-image list-style-position list-style-type text-align text-indent text-transform visibility
                                    white-space word-break word-spacing word-wrap writing-mode border-collapse`.split(/\s+/));
-        const linkedTexts = new Map();
-        const sheetSource = el => {
-            if (tag(el) === "style")
-                return String(el.textContent || "");
-            const url = resolve(rawAttribute(el, "href") || "");
-            if (!url)
-                return "";
-            if (!linkedTexts.has(url)) {
-                let text = null;
-                try { text = N.fetch(url); } catch (e) {}
-                linkedTexts.set(url, text === null || text === undefined ? "" : String(text));
-            }
-            return linkedTexts.get(url);
-        };
         /* the rules of a sheet in order: the sheets that @import names are not read */
         const parsedSheets = new Map();
         const parseRules = text => {
@@ -12697,10 +12793,7 @@
             const d = el.ownerDocument, found = { plain: "", important: "" }, at = { plain: -1, important: -1 };
             if (!d || !d.querySelectorAll || !el.isConnected)
                 return found;
-            for (const owner of d.querySelectorAll("style,link")) {
-                const media = rawAttribute(owner, "media");
-                if (tag(owner) === "link" && !/(^|\s)stylesheet(\s|$)/i.test(rawAttribute(owner, "rel") || "") || owner.disabled === true || media && !mediaHolds(media))
-                    continue;
+            for (const owner of activeSheets(d)) {
                 const text = sheetSource(owner);
                 if (!parsedSheets.has(text))
                     parsedSheets.set(text, parseRules(text.replace(/\/\*[^]*?\*\/|<!--|-->/g, "")));
@@ -12996,6 +13089,8 @@
         } catch (e) {
             parts.push("?");
         }
+        for (const el of doc.querySelectorAll("style"))
+            parts.push(String(sheetEditCount(el)));
         return parts.join("");
     };
     g.__lntSerialize = () => {
@@ -13040,7 +13135,13 @@
                     stateAttr(el, "value", String(el.value));
             }
         }
-        const html = "<!DOCTYPE html>" + document.documentElement.outerHTML;
+        const html = "<!DOCTYPE html>" + document.documentElement.outerHTML.replace(
+            /<(script|style)\b[^]*?<\/\1>|(<noscript\b[^>]*>)[^]*?(<\/noscript>)/gi, (all, raw, begin, end) => {
+                if (!raw)
+                    return begin + end;
+                const open = /^<style\b[^>]*\bdata-lntid="(\d+)"[^>]*>/i.exec(all), el = open && rendered.get(open[1]);
+                return el && sheetEditCount(el) ? open[0] + styleText(el).replace(/<\/(?=style)/gi, "<\\/") + "</style>" : all;
+            });
         for (const el of elements)
             rawRemove(el, "data-lntid");
         for (const [el, name, old] of restore.reverse()) {

@@ -14,6 +14,7 @@ add_library(ntfslib_host STATIC
     ${NTFSLIB_ROOT}/src/capi/mft.cpp
     ${NTFSLIB_ROOT}/src/capi/volume.cpp
     ${NTFSLIB_ROOT}/src/filerecord/attributes/addattr.cpp
+    ${NTFSLIB_ROOT}/src/filerecord/attributes/attributelist.cpp
     ${NTFSLIB_ROOT}/src/filerecord/attributes/findattr.cpp
     ${NTFSLIB_ROOT}/src/filerecord/read/allocation.cpp
     ${NTFSLIB_ROOT}/src/filerecord/read/compression.cpp
@@ -31,6 +32,7 @@ add_library(ntfslib_host STATIC
     ${NTFSLIB_ROOT}/src/filerecord/write/move.cpp
     ${NTFSLIB_ROOT}/src/filerecord/write/objectid.cpp
     ${NTFSLIB_ROOT}/src/filerecord/write/reparse.cpp
+    ${NTFSLIB_ROOT}/src/filerecord/write/streamdelete.cpp
     ${NTFSLIB_ROOT}/src/filerecord/write/streamrename.cpp
     ${NTFSLIB_ROOT}/src/filerecord/filerecord.cpp
     ${NTFSLIB_ROOT}/src/filerecord/fixup.cpp

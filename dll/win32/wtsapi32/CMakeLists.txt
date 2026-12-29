@@ -3,6 +3,7 @@ add_definitions(-D__WINESRC__)
 spec2def(wtsapi32.dll wtsapi32.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    query.c
     wtsapi32.c
     ${CMAKE_CURRENT_BINARY_DIR}/wtsapi32_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/wtsapi32.def)
