@@ -94,6 +94,10 @@ SdBusInterruptErrorToStatus(
     return STATUS_SD_IO_ERROR;
 }
 
+#define SDBUS_TRANSFER_INTERRUPTS (SDHCI_INT_CMD_COMPLETE | SDHCI_INT_XFER_COMPLETE | SDHCI_INT_DMA | \
+                                   SDHCI_INT_BUFFER_READ_READY | SDHCI_INT_BUFFER_WRITE_READY | \
+                                   SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK)
+
 typedef struct _SDBUS_INTERRUPT_CAPTURE_CONTEXT {
     PFDO_EXTENSION FdoExtension;
     ULONG Mask;
@@ -117,10 +121,12 @@ SdBusCaptureInterruptStatusSynchronized(
                         Capture->Status);
     }
 
+    Capture->Status |= (ULONG)InterlockedAnd(&Capture->FdoExtension->CommandInterruptStatus,
+                                              ~(LONG)Capture->Mask) & Capture->Mask;
     return TRUE;
 }
 
-static ULONG
+ULONG
 SdBusCaptureInterruptStatus(
     _In_ PFDO_EXTENSION FdoExtension,
     _In_ ULONG Mask)
@@ -176,11 +182,14 @@ SdBusWaitForInterrupt(
     _In_ ULONG TimeoutMs,
     _Out_ PULONG ResultBits)
 {
+    ULONGLONG Deadline;
     ULONG RemainingMs;
+    BOOLEAN FinalPoll = FALSE;
     ULONG ErrorMask;
     ULONG MatchMask;
     ULONG Spin;
 
+    Deadline = KeQueryInterruptTime() + TimeoutMs * 10000ULL;
     RemainingMs = TimeoutMs;
     ErrorMask = ErrorBits != 0 ?
         (SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK) : 0;
@@ -228,10 +237,15 @@ SdBusWaitForInterrupt(
             continue;
         }
 
-        if (RemainingMs == 0)
+        if (FinalPoll)
         {
             *ResultBits = 0;
             return STATUS_IO_TIMEOUT;
+        }
+        if (RemainingMs == 0 || KeQueryInterruptTime() >= Deadline)
+        {
+            FinalPoll = TRUE;
+            continue;
         }
 
         {
@@ -1227,7 +1241,7 @@ SdBusSendSdhciCommand(
     /* Step 2: Clear pending command/data interrupt state for this new command.
      * The interrupt routine reports the end of a transfer before it is done with
      * the DMA address: the interrupt lock keeps it off the address set below. */
-    (void)SdBusCaptureInterruptStatus(FdoExtension, SDHCI_INT_ALL_MASK);
+    (void)SdBusCaptureInterruptStatus(FdoExtension, SDBUS_TRANSFER_INTERRUPTS);
     InterlockedExchange(&FdoExtension->CommandInterruptStatus, 0);
     KeClearEvent(&FdoExtension->CommandEvent);
 
