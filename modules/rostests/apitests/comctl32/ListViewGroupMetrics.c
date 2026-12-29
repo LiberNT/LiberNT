@@ -291,6 +291,58 @@ static void TestFontChange(DWORD View, HFONT Font, HFONT NewFont)
     DestroyWindow(hExpected);
 }
 
+static BOOL HasGrid(HWND hWnd)
+{
+    BITMAPINFO Info = {{sizeof(BITMAPINFOHEADER), LIST_WIDTH, -LIST_HEIGHT, 1, 32, BI_RGB}};
+    HDC hDC = CreateCompatibleDC(NULL);
+    DWORD *Pixels = NULL;
+    HBITMAP Bitmap = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (void **)&Pixels, NULL, 0);
+    HGDIOBJ Old = SelectObject(hDC, Bitmap);
+    BOOL Ret = FALSE;
+
+    ok(Bitmap != NULL, "Could not create the bitmap\n");
+    if (Bitmap)
+    {
+        PatBlt(hDC, 0, 0, LIST_WIDTH, LIST_HEIGHT, WHITENESS);
+        SendMessageW(hWnd, WM_PRINTCLIENT, (WPARAM)hDC, PRF_CLIENT | PRF_ERASEBKGND);
+        GdiFlush();
+        /* The line at the right of the only column, at the bottom of the list */
+        Ret = (Pixels[(LIST_HEIGHT - 5) * LIST_WIDTH + 100] & 0xFFFFFF) != 0xFFFFFF ||
+              (Pixels[(LIST_HEIGHT - 5) * LIST_WIDTH + 99] & 0xFFFFFF) != 0xFFFFFF;
+    }
+    SelectObject(hDC, Old);
+    DeleteDC(hDC);
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    return Ret;
+}
+
+static void TestReport(HFONT Font)
+{
+    HWND hWnd = CreateList(LV_VIEW_DETAILS, FALSE, Font);
+    LVCOLUMNW Column = {LVCF_WIDTH};
+    RECT Item, Cell = {LVIR_BOUNDS, 1};
+
+    AddGroup(hWnd, 0, LVGA_HEADER_LEFT, 0, NULL, NULL, 1);
+    AddGroup(hWnd, 1, LVGA_HEADER_LEFT, LVGS_COLLAPSIBLE | LVGS_COLLAPSED, NULL, NULL, 1);
+    AddGroup(hWnd, 2, LVGA_HEADER_LEFT, 0, NULL, NULL, 1);
+    SendMessageW(hWnd, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_GRIDLINES, LVS_EX_GRIDLINES);
+    ok(HasGrid(hWnd), "No grid without the group view\n");
+    SendMessageW(hWnd, LVM_ENABLEGROUPVIEW, TRUE, 0);
+    ok(!HasGrid(hWnd), "Grid in the group view\n");
+
+    Column.cx = 80;
+    SendMessageW(hWnd, LVM_INSERTCOLUMNW, 1, (LPARAM)&Column);
+    Item = ItemRect(hWnd, 2);
+    ok(SendMessageW(hWnd, LVM_GETSUBITEMRECT, 2, (LPARAM)&Cell), "No rectangle for the cell\n");
+    ok(Cell.top == Item.top && Cell.bottom == Item.bottom && Cell.left == 100 && Cell.right == 180,
+       "Cell %ld,%ld-%ld,%ld, item from %ld to %ld\n", Cell.left, Cell.top, Cell.right, Cell.bottom, Item.top, Item.bottom);
+    SetRect(&Cell, LVIR_BOUNDS, 0, 5, 5);
+    ok(!SendMessageW(hWnd, LVM_GETSUBITEMRECT, 1, (LPARAM)&Cell), "Rectangle for a collapsed item\n");
+    ok(IsRectEmpty(&Cell), "Collapsed item at %ld,%ld\n", Cell.left, Cell.top);
+    DestroyWindow(hWnd);
+}
+
 /* Checks where the text of a line is, and its color unless it is CLR_NONE */
 static void CheckText(const DWORD *Pixels, INT Top, INT Height, INT Align, COLORREF Color, PCSTR Name)
 {
@@ -430,6 +482,7 @@ START_TEST(ListViewGroupMetrics)
 
             for (j = 0; j < _countof(Views); j++)
                 TestFontChange(Views[j], Font, NewFont);
+            TestReport(Font);
             DeleteObject(NewFont);
         }
         DeleteObject(Font);

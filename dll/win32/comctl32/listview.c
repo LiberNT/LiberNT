@@ -6483,6 +6483,10 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
 enddraw:
     /* For LVS_EX_GRIDLINES go and draw lines */
     /*  This includes the case where there were *no* items */
+#ifdef __LIBERNT__
+    /* Windows 11 draws no grid in the group view */
+    if (!LISTVIEW_IsGroupLayout(infoPtr))
+#endif
     if ((infoPtr->uView == LV_VIEW_DETAILS) && infoPtr->dwLvExStyle & LVS_EX_GRIDLINES)
         LISTVIEW_RefreshReportGrid(infoPtr, hdc);
 
@@ -8654,6 +8658,14 @@ static BOOL LISTVIEW_GetSubItemRect(const LISTVIEW_INFO *infoPtr, INT item, LPRE
     LISTVIEW_GetOrigin(infoPtr, &origin);
     /* this works for any item index, no matter if it exists or not */
     y = item * infoPtr->nItemHeight + origin.y;
+#ifdef __LIBERNT__
+    if (LISTVIEW_IsGroupLayout(infoPtr))
+    {
+        const POINT *pos = LISTVIEW_GroupItemPos(infoPtr, item);
+
+        if (pos && pos->y != INT_MIN) y = pos->y + origin.y;
+    }
+#endif
 
     if (infoPtr->hwndHeader && SendMessageW(infoPtr->hwndHeader, HDM_GETITEMRECT, lprc->top, (LPARAM)&rect))
     {
@@ -14925,6 +14937,9 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
                                     uMsg == LVM_GETSTRINGWIDTHW);
 
   case LVM_GETSUBITEMRECT:
+#ifdef __LIBERNT__
+    if (lParam && !((LPRECT)lParam)->top && LISTVIEW_IsHiddenGroupItem(infoPtr, (INT)wParam, (LPRECT)lParam)) return FALSE;
+#endif
     return LISTVIEW_GetSubItemRect(infoPtr, (UINT)wParam, (LPRECT)lParam);
 
   case LVM_GETTEXTBKCOLOR:
