@@ -2030,7 +2030,15 @@ MupDereferenceMasterQueryContext(PMUP_MQC MasterQueryContext)
     BOOLEAN KeepExtraRef;
 
     ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
+    ASSERT(MasterQueryContext->NodeReferences > 0);
     --MasterQueryContext->NodeReferences;
+    /* The last reference is the cancel routine's: take it back, or leave the end to the cancel that is running */
+    if (MasterQueryContext->NodeReferences == 1 && MasterQueryContext->CancelReferenced &&
+        IoSetCancelRoutine(MasterQueryContext->Irp, NULL) != NULL)
+    {
+        MasterQueryContext->CancelReferenced = FALSE;
+        --MasterQueryContext->NodeReferences;
+    }
     References = MasterQueryContext->NodeReferences;
     ExReleaseResourceLite(&MupGlobalLock);
 
@@ -2083,7 +2091,7 @@ MupDereferenceMasterQueryContext(PMUP_MQC MasterQueryContext)
     ExReleaseResourceLite(&MupPrefixTableLock);
 
     /* Return the highest failed status we had */
-    Status = MasterQueryContext->LatestStatus;
+    Status = MasterQueryContext->Cancelled ? STATUS_CANCELLED : MasterQueryContext->LatestStatus;
 
 Complete:
     /* In finally, complete the IRP for real! */
@@ -2094,6 +2102,72 @@ Complete:
     MupFreeMasterQueryContext(MasterQueryContext);
 
     return Status;
+}
+
+static
+VOID
+NTAPI
+MupCancelQueries(
+    _In_ PVOID Context)
+{
+    PMUP_MQC MasterQueryContext = Context;
+    PQUERY_PATH_CONTEXT QueryContext;
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    FsRtlEnterFileSystem();
+    ExAcquireResourceExclusiveLite(&MasterQueryContext->QueryPathListLock, TRUE);
+    ASSERT(!MasterQueryContext->Cancelled);
+    MasterQueryContext->Cancelled = TRUE;
+
+    /* A query on the list cannot be freed while the lock is held, except by its own cancel, which ends on this thread */
+    Entry = MasterQueryContext->QueryPathList.Flink;
+    while (Entry != &MasterQueryContext->QueryPathList)
+    {
+        QueryContext = CONTAINING_RECORD(Entry, QUERY_PATH_CONTEXT, QueryPathListEntry);
+        if (QueryContext->Cancelled)
+        {
+            Entry = Entry->Flink;
+            continue;
+        }
+        QueryContext->Cancelled = TRUE;
+        IoCancelIrp(QueryContext->Irp);
+        Entry = MasterQueryContext->QueryPathList.Flink;
+    }
+    ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
+
+    ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
+    ASSERT(MasterQueryContext->CancelReferenced);
+    MasterQueryContext->CancelReferenced = FALSE;
+    ExReleaseResourceLite(&MupGlobalLock);
+    MupDereferenceMasterQueryContext(MasterQueryContext);
+    FsRtlExitFileSystem();
+}
+
+static
+VOID
+NTAPI
+MupCancelCreate(
+    _Inout_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    PMUP_MQC MasterQueryContext = Irp->Tail.Overlay.DriverContext[0];
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    ASSERT(MasterQueryContext->Irp == Irp);
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    if (KeGetCurrentIrql() > APC_LEVEL)
+    {
+        ExInitializeWorkItem(&MasterQueryContext->CancelWork, MupCancelQueries, MasterQueryContext);
+        ExQueueWorkItem(&MasterQueryContext->CancelWork, CriticalWorkQueue);
+        return;
+    }
+
+    MupCancelQueries(MasterQueryContext);
 }
 
 NTSTATUS
@@ -2446,7 +2520,17 @@ CreateRedirectedFile(PIRP Irp,
         ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
         InsertTailList(&MupMasterQueryList, &MasterQueryContext->MQCListEntry);
         InterlockedIncrement(&Prefix->NodeReferences);
+        MasterQueryContext->Cancelled = FALSE;
+        MasterQueryContext->CancelReferenced = TRUE;
+        InterlockedIncrement(&MasterQueryContext->NodeReferences);
         ExReleaseResourceLite(&MupGlobalLock);
+
+        Irp->Tail.Overlay.DriverContext[0] = MasterQueryContext;
+        IoSetCancelRoutine(Irp, MupCancelCreate);
+        if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
+        {
+            MupCancelQueries(MasterQueryContext);
+        }
 
         _SEH2_TRY
         {
@@ -2554,13 +2638,23 @@ CreateRedirectedFile(PIRP Irp,
                     QueryIrp->RequestorMode = KernelMode;
                     QueryContext->UncProvider = UncProvider;
                     QueryContext->Irp = QueryIrp;
+                    QueryContext->Cancelled = FALSE;
+
+                    ExAcquireResourceExclusiveLite(&MasterQueryContext->QueryPathListLock, TRUE);
+                    if (MasterQueryContext->Cancelled)
+                    {
+                        ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
+                        IoFreeIrp(QueryIrp);
+                        ExFreePoolWithTag(QueryContext, TAG_MUP);
+                        ExFreePoolWithTag(QueryPathRequest, TAG_MUP);
+                        _SEH2_LEAVE;
+                    }
 
                     ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
                     InterlockedIncrement(&UncProvider->NodeReferences);
                     InterlockedIncrement(&MasterQueryContext->NodeReferences);
                     ExReleaseResourceLite(&MupGlobalLock);
 
-                    ExAcquireResourceExclusiveLite(&MasterQueryContext->QueryPathListLock, TRUE);
                     InsertTailList(&MasterQueryContext->QueryPathList, &QueryContext->QueryPathListEntry);
                     ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
 
