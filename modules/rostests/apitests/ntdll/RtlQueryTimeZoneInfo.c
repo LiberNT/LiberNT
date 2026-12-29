@@ -201,6 +201,7 @@ START_TEST(RtlCutoverTimeToSystemTime)
         LONGLONG CutoverTicks;
     } Cases[] =
     {
+        {{2023, 1, 1, 0, 0, 0, 0, 0}, 133485408000000000LL, 133170048000000000LL},
         {{2024, 2, 29, 1, 2, 3, 4, 4}, 133485408000000000LL, 133536421230040000LL},
         {{0, 3, 2, 2, 3, 4, 5, 0}, 133485408000000000LL, 133545097840050000LL},
         {{0, 10, 5, 0, 30, 0, 1, 4}, 133801632000000000LL, 134062578000010000LL},
@@ -218,5 +219,21 @@ START_TEST(RtlCutoverTimeToSystemTime)
         ok(Success && Result.QuadPart == Cases[Index].CutoverTicks,
            "Case %u: returned %u and %lld ticks, expected %lld ticks\n",
            Index, (unsigned int)Success, Result.QuadPart, Cases[Index].CutoverTicks);
+    }
+
+    {
+        TIME_FIELDS Fixed = {2023, 1, 1, 0, 0, 0, 0, 0};
+        TIME_FIELDS LastSunday = {0, 3, 5, 1, 0, 0, 0, 0};
+        LARGE_INTEGER Current, Result;
+        BOOLEAN Success;
+
+        Current.QuadPart = 133564896000000000LL; /* 2024-04-02 */
+        Result.QuadPart = -1;
+        Success = RtlCutoverTimeToSystemTime(&Fixed, &Result, &Current, FALSE);
+        ok(!Success && Result.QuadPart == 133170048000000000LL,
+           "Past fixed transition returned %u, %lld ticks\n", (unsigned int)Success, Result.QuadPart);
+        Success = RtlCutoverTimeToSystemTime(&LastSunday, &Result, &Current, FALSE);
+        ok(Success && Result.QuadPart == 133877700000000000LL,
+           "Next last Sunday returned %u, %lld ticks\n", (unsigned int)Success, Result.QuadPart);
     }
 }

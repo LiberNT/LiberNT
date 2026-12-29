@@ -5831,7 +5831,7 @@ ULONG NTAPI ChpeAutoRtlLengthSid(PSID a0)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlLengthSid), __typeof__(&RtlLengthSid)), "RtlLengthSid bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/time.c */
+/* Native definition: sdk/lib/rtl/calendar.c */
 #ifdef RtlLocalTimeToSystemTime
 #undef RtlLocalTimeToSystemTime
 #endif
@@ -6508,7 +6508,7 @@ void NTAPI ChpeAutoRtlSecondsSince1970ToTime(ULONG a0, PLARGE_INTEGER a1)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlSecondsSince1970ToTime), __typeof__(&RtlSecondsSince1970ToTime)), "RtlSecondsSince1970ToTime bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/time.c */
+/* Native definition: sdk/lib/rtl/calendar.c */
 #ifdef RtlSecondsSince1980ToTime
 #undef RtlSecondsSince1980ToTime
 #endif
@@ -6900,7 +6900,7 @@ BOOLEAN NTAPI ChpeAutoRtlTimeFieldsToTime(PTIME_FIELDS a0, PLARGE_INTEGER a1)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlTimeFieldsToTime), __typeof__(&RtlTimeFieldsToTime)), "RtlTimeFieldsToTime bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/time.c */
+/* Native definition: sdk/lib/rtl/calendar.c */
 #ifdef RtlTimeToElapsedTimeFields
 #undef RtlTimeToElapsedTimeFields
 #endif
@@ -6916,7 +6916,7 @@ BOOLEAN NTAPI ChpeAutoRtlTimeToSecondsSince1970(PLARGE_INTEGER a0, PULONG a1)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlTimeToSecondsSince1970), __typeof__(&RtlTimeToSecondsSince1970)), "RtlTimeToSecondsSince1970 bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/time.c */
+/* Native definition: sdk/lib/rtl/calendar.c */
 #ifdef RtlTimeToSecondsSince1980
 #undef RtlTimeToSecondsSince1980
 #endif

@@ -55,6 +55,7 @@ list(APPEND SOURCE
     bitmap.c
     bitmaprun.c
     bootdata.c
+    calendar.c
     cmresource.c
     compress.c
     crc32.c
@@ -111,7 +112,6 @@ list(APPEND SOURCE
     sxsmanifest.c
     sysvol.c
     thread.c
-    time.c
     timezone.c
     trace.c
     unicode.c
