@@ -27,6 +27,7 @@ void DwmDxHoldFrames(const DWM_WIN *Windows, ULONG Count);
 void DwmDxReleaseRetiredFrames(void);
 void DwmDxIdleFrames(const ULONG *ScanoutIds, ULONG Count);
 void DwmDxSetScanoutSurfaces(const ULONG *SurfaceIds, ULONG Count);
+void DwmDxScanoutStopped(void);
 void DwmDxSweepSurfaces(const DWM_WIN *Windows, ULONG Count);
 void DwmDxCleanupSurfaces(void);
 void DwmDxReleaseRedirectionMappings(void);

@@ -16,9 +16,7 @@
 #ifdef LANGUAGE_DE_DE
     #include "lang/de-DE.rc"
 #endif
-#ifdef LANGUAGE_EN_US
-    #include "lang/en-US.rc"
-#endif
+#include "lang/en-US.rc"
 #ifdef LANGUAGE_ES_ES
     #include "lang/es-ES.rc"
 #endif

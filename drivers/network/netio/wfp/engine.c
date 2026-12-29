@@ -3905,6 +3905,14 @@ WfpClassifyInjected(
                                                              ClassifyOut);
         }
 
+        if (LayerId == FWPS_LAYER_STREAM_V4 && WfpStreamDropped(Filter, LayerData))
+        {
+            Action = FWP_ACTION_BLOCK;
+            Rights = 0;
+            ClassifyOut->filterId = Filter->Runtime.filterId;
+            break;
+        }
+
         if (Filter->Runtime.action.type == FWP_ACTION_CALLOUT_INSPECTION)
         {
             continue;

@@ -97,6 +97,7 @@ static NTSTATUS DxgkpDestroyDetachedDevice(_In_ PDXGKRNL_DEVICE Device, _In_ BOO
 NTSTATUS
 DxgkDeviceWorkCreate(
     _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN MemoryWork,
     _Outptr_ PDXGKRNL_DEVICE_WORK *OutWork)
 {
     PDXGKRNL_DEVICE_WORK Work;
@@ -108,7 +109,10 @@ DxgkDeviceWorkCreate(
     if (Work == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(Work, sizeof(*Work));
-    DxgkDeviceWorkCoreInitializeItem(&Work->CoreItem, &Device->WorkLedger);
+    if (MemoryWork)
+        DxgkDeviceWorkCoreInitializeMemoryItem(&Work->CoreItem, &Device->WorkLedger);
+    else
+        DxgkDeviceWorkCoreInitializeItem(&Work->CoreItem, &Device->WorkLedger);
     Work->Device = Device;
     Work->ReferenceCount = 1;
     Work->CompletionStatus = STATUS_PENDING;
@@ -174,6 +178,42 @@ DxgkDeviceWorkWaitUntil(
     return DxgkDeviceWorkCoreWaitForItemUntil(&Work->CoreItem, Deadline);
 }
 
+static VOID
+NTAPI
+DxgkpDeviceFailureWorker(
+    _In_ PVOID Parameter)
+{
+    PDXGKRNL_DEVICE Device = Parameter;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+    ASSERT(InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE);
+    DxgkTdrResetDeviceSynchronizationObjects(Device);
+    DxgkDereferenceDevice(Device);
+}
+
+/* The first error of a device is the one it keeps. Its fences are signalled at PASSIVE_LEVEL; a closing device ends its waits itself. */
+static BOOLEAN
+DxgkpDeviceFail(
+    _In_opt_ PDXGKRNL_DEVICE Device,
+    _In_ D3DKMT_DEVICEEXECUTION_STATE ExecutionState)
+{
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE);
+    if (Device == NULL ||
+        !DxgkDeviceWorkCoreTryTransitionTerminal(&Device->WorkLedger, &Device->ExecutionState, D3DKMT_DEVICEEXECUTION_ACTIVE, ExecutionState))
+    {
+        return FALSE;
+    }
+    DXGKRNL_ERR("device %p handle 0x%X entered error state %u\n", Device, Device->Handle, ExecutionState);
+    if (DxgkReferenceDevice(Device))
+    {
+        ExInitializeWorkItem(&Device->FailureWorkItem, DxgkpDeviceFailureWorker, Device);
+        ExQueueWorkItem(&Device->FailureWorkItem, CriticalWorkQueue);
+    }
+    return TRUE;
+}
+
 VOID
 DxgkDeviceCompletePresent(
     _In_ PDXGKRNL_DEVICE Device,
@@ -221,11 +261,7 @@ DxgkDeviceCompletePresent(
                 ExecutionState = D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT;
                 break;
         }
-        DxgkDeviceWorkCoreTryTransitionTerminal(
-            &Device->WorkLedger,
-            &Device->ExecutionState,
-            D3DKMT_DEVICEEXECUTION_ACTIVE,
-            ExecutionState);
+        (VOID)DxgkpDeviceFail(Device, ExecutionState);
     }
 
     /* This retires only the present whose execution has finished. Other
@@ -478,6 +514,15 @@ DxgkDeviceBeginDestroy(
     DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
 }
 
+BOOLEAN
+DxgkDeviceMemoryAvailable(
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    ASSERT(Device != NULL);
+    /* A device in error keeps its memory and may create fences; only a stopped adapter takes them away */
+    return InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_STOPPED;
+}
+
 VOID
 DxgkDeviceSetExecutionState(
     _In_ PDXGKRNL_DEVICE Device,
@@ -485,6 +530,11 @@ DxgkDeviceSetExecutionState(
 {
     if (Device == NULL)
         return;
+    if (ExecutionState == D3DKMT_DEVICEEXECUTION_ERROR_OUTOFMEMORY)
+    {
+        (VOID)DxgkpDeviceFail(Device, ExecutionState);
+        return;
+    }
     if (ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE &&
         !(ExecutionState == D3DKMT_DEVICEEXECUTION_STOPPED &&
           InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0))
@@ -520,46 +570,18 @@ DxgkDeviceCompleteHungRecovery(
     DxgkTdrResetDeviceSynchronizationObjects(Device);
 }
 
-static BOOLEAN
-DxgkpDeviceSetFaultExecutionState(
-    _In_ PDXGKRNL_DEVICE Device,
-    _In_ D3DKMT_DEVICEEXECUTION_STATE ExecutionState)
-{
-    BOOLEAN Transitioned;
-
-    if (Device == NULL)
-        return FALSE;
-    Transitioned = DxgkDeviceWorkCoreTryTransitionTerminal(
-                       &Device->WorkLedger,
-                       &Device->ExecutionState,
-                       D3DKMT_DEVICEEXECUTION_ACTIVE,
-                       ExecutionState);
-    if (Transitioned)
-    {
-        DXGKRNL_ERR("device %p handle 0x%X entered DMA error state %u\n",
-                    Device, Device->Handle, ExecutionState);
-        DxgkSyncObjectCancelDeviceWaits(
-            Device,
-            STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE,
-            TRUE);
-    }
-    return Transitioned;
-}
-
 BOOLEAN
 DxgkDeviceSetPageFaultExecutionState(
     _In_ PDXGKRNL_DEVICE Device)
 {
-    return DxgkpDeviceSetFaultExecutionState(
-        Device, D3DKMT_DEVICEEXECUTION_ERROR_DMAPAGEFAULT);
+    return DxgkpDeviceFail(Device, D3DKMT_DEVICEEXECUTION_ERROR_DMAPAGEFAULT);
 }
 
 BOOLEAN
 DxgkDeviceSetDmaFaultExecutionState(
     _In_ PDXGKRNL_DEVICE Device)
 {
-    return DxgkpDeviceSetFaultExecutionState(
-        Device, D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT);
+    return DxgkpDeviceFail(Device, D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT);
 }
 
 VOID
@@ -906,13 +928,14 @@ DxgkMarkAdapterProcessTablesLost(
 }
 #endif
 
-VOID
+BOOLEAN
 DxgkRefreshAllocationMappings(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKVMM_ALLOCATION Allocation,
     _In_ BOOLEAN Flush)
 {
     PDXGKRNL_PROCESS Previous = NULL;
+    BOOLEAN Flushed = TRUE;
 
     PAGED_CODE();
     ASSERT(Adapter != NULL);
@@ -953,7 +976,7 @@ DxgkRefreshAllocationMappings(
         ExReleaseFastMutex(&DxgkProcessListLock);
         DxgkDereferenceProcessRecord(Previous);
         if (ProcessRecord == NULL)
-            return;
+            return Flushed;
 
         if (DxgkGpuVaRefreshAllocation(Adapter, ProcessRecord, Allocation) && Flush)
         {
@@ -961,6 +984,7 @@ DxgkRefreshAllocationMappings(
 
             if (!NT_SUCCESS(Status))
             {
+                Flushed = FALSE;
                 DPRINT1("DxgkRefreshAllocationMappings: page tables of process %p not flushed after allocation %p moved 0x%08lx\n",
                         ProcessRecord, Allocation, Status);
             }
@@ -1396,6 +1420,7 @@ DxgkpCreateContextStream(_Inout_ PDXGKRNL_CONTEXT Context)
     Info.Version = DXGMMS2_CONTEXT_STREAM_VERSION_1;
     Info.NodeOrdinal = Context->NodeOrdinal;
     Info.QueueDepth = VIDSCH_CONTEXT_QUEUE_DEPTH;
+    Info.Flags = DXGMMS2_CONTEXT_STREAM_CREATE_GROWABLE;
     Stream = NULL;
     Status = Interface.CreateContextStream(Interface.AdapterHandle, &Info, &Stream);
     if (!NT_SUCCESS(Status))
@@ -1812,6 +1837,7 @@ DxgkCreatePagingSystemContext(
     WorkTerminal.Destroying = &Device->Destroying;
     WorkTerminal.ExecutionState = &Device->ExecutionState;
     WorkTerminal.ActiveExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    WorkTerminal.StoppedExecutionState = D3DKMT_DEVICEEXECUTION_STOPPED;
     WorkTerminal.TerminalStatus = STATUS_DEVICE_REMOVED;
     DxgkDeviceWorkCoreInitializeLedger(&Device->WorkLedger, &WorkTerminal);
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
@@ -2383,6 +2409,7 @@ DxgkpCreateDevice(
     WorkTerminal.Destroying = &Device->Destroying;
     WorkTerminal.ExecutionState = &Device->ExecutionState;
     WorkTerminal.ActiveExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    WorkTerminal.StoppedExecutionState = D3DKMT_DEVICEEXECUTION_STOPPED;
     WorkTerminal.TerminalStatus = STATUS_DEVICE_REMOVED;
     DxgkDeviceWorkCoreInitializeLedger(&Device->WorkLedger, &WorkTerminal);
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
@@ -2636,6 +2663,83 @@ DxgkpDetachOwnedDeviceByHandle(
     return STATUS_SUCCESS;
 }
 
+static VOID
+DxgkpDestroyRenderPartner(
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    D3DKMT_HANDLE Handle = (D3DKMT_HANDLE)InterlockedExchange(&Device->RenderPartner, 0);
+    PDXGKRNL_ADAPTER Render;
+    PDXGKRNL_DEVICE Partner;
+
+    PAGED_CODE();
+    if (Handle == 0)
+        return;
+    DxgkVidMmReleaseKeptMappings(Device->OwnerProcess, Handle);
+    if (!NT_SUCCESS(DxgkpDetachOwnedDeviceByHandle(Handle, Device->OwnerProcess, &Render, &Partner)))
+        return;
+    ASSERT(Partner != Device);
+    ASSERT(Partner->RenderPartner == 0);
+    (VOID)DxgkpDestroyDetachedDevice(Partner, TRUE);
+    DxgkEndDeviceLifecycleOperation(Render);
+}
+
+NTSTATUS
+DxgkReferenceRenderPartner(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN Create,
+    _Out_ PDXGKRNL_DEVICE *Partner)
+{
+    D3DKMT_CREATEDEVICE CreateDevice;
+    D3DKMT_DESTROYDEVICE DestroyDevice;
+    PDXGKRNL_PROCESS ProcessRecord;
+    PDXGKRNL_ADAPTER Adapter;
+    PDXGKRNL_ADAPTER Render;
+    LONG Handle;
+    LONG Installed;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Device->OwnerProcess == PsGetCurrentProcess());
+    *Partner = NULL;
+    Handle = InterlockedCompareExchange(&Device->RenderPartner, 0, 0);
+    Status = STATUS_NOT_FOUND;
+    if (Handle != 0)
+        Status = DxgkReferenceOwnedDeviceByHandle((D3DKMT_HANDLE)Handle, Device->OwnerProcess, &Adapter, Partner);
+    if (NT_SUCCESS(Status) || !Create)
+        return Status;
+
+    Render = DxgkReferenceBasicRender(&Device->Adapter->AdapterLuid);
+    if (Render == NULL)
+        return STATUS_NOT_SUPPORTED;
+    ASSERT(Render != Device->Adapter);
+    Status = DxgkAcquireProcessRecord(Render, Device->OwnerProcess, &ProcessRecord);
+    if (!NT_SUCCESS(Status))
+    {
+        DxgkDereferenceAdapter(Render);
+        return Status;
+    }
+    RtlZeroMemory(&CreateDevice, sizeof(CreateDevice));
+    CreateDevice.pAdapter = Render;
+    Status = DxgkpCreateDevice(&CreateDevice, FALSE);
+    DxgkDereferenceProcessRecord(ProcessRecord);
+    DxgkDereferenceAdapter(Render);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Installed = InterlockedCompareExchange(&Device->RenderPartner, (LONG)CreateDevice.hDevice, Handle);
+    DestroyDevice.hDevice = Installed == Handle ? (D3DKMT_HANDLE)Handle : CreateDevice.hDevice;
+    if (DestroyDevice.hDevice != 0)
+        (VOID)DxgkDestroyDevice(&DestroyDevice);
+    /* Teardown marks the device before it takes the partner, so one of the two always sees the other. */
+    if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0)
+    {
+        DxgkpDestroyRenderPartner(Device);
+        return STATUS_DELETE_PENDING;
+    }
+    return DxgkReferenceOwnedDeviceByHandle(Installed == Handle ? CreateDevice.hDevice : (D3DKMT_HANDLE)Installed,
+                                            Device->OwnerProcess, &Adapter, Partner);
+}
+
 static NTSTATUS
 DxgkpDestroyDetachedDevice(
     _In_ PDXGKRNL_DEVICE Device,
@@ -2646,6 +2750,7 @@ DxgkpDestroyDetachedDevice(
 
     ASSERT(InterlockedCompareExchange(&Device->TeardownClaimed, 1, 1) == 1);
     DxgkDeviceBeginDestroy(Device);
+    DxgkpDestroyRenderPartner(Device);
     DxgkpUnlinkProcessDevice(Device);
     DxgkDeviceSetExecutionState(Device, D3DKMT_DEVICEEXECUTION_STOPPED);
     DxgkPresentNotifyDeviceRemoved(Adapter);
@@ -2854,6 +2959,8 @@ DxgkDestroyDevice(
 
     DxgkVidMmReleaseKeptMappings(PsGetCurrentProcess(), pDestroyDevice->hDevice);
     Status = DxgkpDetachOwnedDeviceByHandle(pDestroyDevice->hDevice, PsGetCurrentProcess(), &Adapter, &Device);
+    if (Status == STATUS_DEVICE_REMOVED)
+        return STATUS_SUCCESS;
     if (!NT_SUCCESS(Status))
     {
         DXGKRNL_ERR("DxgkDestroyDevice: invalid handle 0x%08X\n", pDestroyDevice->hDevice);

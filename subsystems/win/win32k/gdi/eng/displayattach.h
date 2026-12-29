@@ -6,6 +6,8 @@
  */
 #pragma once
 
+struct _GRAPHICS_DEVICE;
+
 static __inline BOOL
 EngpSavedDisplayJoinsDesktop(DWORD dwSavedAttach, BOOL bKnownNoMonitor)
 {
@@ -60,6 +62,18 @@ EngpFirstDisplayJoinsDesktop(BOOL bSaved, DWORD dwSavedAttach, BOOL bKnownNoMoni
 {
     return (!bSaved || dwSavedAttach != 0) && !bKnownNoMonitor;
 }
+
+VOID
+EngpAllowMonitorEvents(
+    _Inout_ struct _GRAPHICS_DEVICE *pGraphicsDevice);
+
+VOID
+EngpEndMonitorEvents(
+    _Inout_ struct _GRAPHICS_DEVICE *pGraphicsDevice);
+
+VOID
+EngpNoteMonitorEvent(
+    _In_ PVOID pvDevice);
 
 VOID
 NTAPI

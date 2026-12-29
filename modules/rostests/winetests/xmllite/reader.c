@@ -2733,6 +2733,150 @@ static void test_large_utf16_stream(void)
     IStream_Release(stream);
 }
 
+static void test_truncated_input(void)
+{
+#define X(xml, hr) { xml, sizeof(xml) - 1, hr }
+    static const struct
+    {
+        const char *xml;
+        unsigned int size;
+        HRESULT hr;
+    }
+    tests[] =
+    {
+        X("<a>", MX_E_INPUTEND),
+        X("<a>\n", MX_E_INPUTEND),
+        X("<a>text", MX_E_INPUTEND),
+        X("<a>text]", MX_E_INPUTEND),
+        X("<a>&amp;", MX_E_INPUTEND),
+        X("<a>&am", WC_E_NAMECHARACTER),
+        X("<a><!-- comment", WC_E_COMMENT),
+        X("<a><!-- comment -", WC_E_COMMENT),
+        X("<a><!-- comment --", WC_E_COMMENT),
+        X("<a><![CDATA[text", WC_E_CDSECT),
+        X("<a><![CDATA[text]]", WC_E_CDSECT),
+        X("<a><?pi", WC_E_PI),
+        X("<a><?pi text", WC_E_PI),
+        X("<a><?pi text?", WC_E_PI),
+        X("<a><b", NC_E_QNAMECHARACTER),
+        X("<a><b c", NC_E_QNAMECHARACTER),
+        X("<a><b c=\"d", MX_E_INPUTEND),
+        X("<a></a", NC_E_QNAMECHARACTER),
+        X("<!-- comment", WC_E_COMMENT),
+        X("<?pi text", WC_E_PI),
+        X("<a/><!-- comment", WC_E_COMMENT),
+        X("<a/><?pi text", WC_E_PI),
+        X("<?xml ", WC_E_XMLDECL),
+        X("<?xml version=\"1.0\"", WC_E_XMLDECL),
+        X("<?xml version=\"1.0\" encoding=\"utf-8\"?", WC_E_XMLDECL),
+        X("<?xml version=\"1.0\"?>", WC_E_ROOTELEMENT),
+        X("<a>te\0xt</a>", WC_E_XMLCHARACTER),
+        X("<a><!-- com\0ment --></a>", WC_E_XMLCHARACTER),
+        X("<a><![CDATA[te\0xt]]></a>", WC_E_XMLCHARACTER),
+        X("<a><?pi te\0xt?></a>", WC_E_XMLCHARACTER),
+        X("<a>&other;</a>", WC_E_UNDECLAREDENTITY),
+        X("<a>&amp</a>", WC_E_SEMICOLON),
+        X("<a>& </a>", WC_E_NAMECHARACTER),
+        X("<a>&#xg;</a>", WC_E_SEMICOLON),
+        X("<a>&#g;</a>", WC_E_SEMICOLON),
+    };
+#undef X
+    unsigned int i, count;
+    IXmlReader *reader;
+    XmlNodeType type;
+    IStream *stream;
+    HRESULT hr;
+
+    hr = CreateXmlReader(&IID_IXmlReader, (void **)&reader, NULL);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        winetest_push_context("Test %u, %s", i, debugstr_an(tests[i].xml, tests[i].size));
+
+        stream = create_stream_on_data(tests[i].xml, tests[i].size);
+        hr = IXmlReader_SetInput(reader, (IUnknown *)stream);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+        /* None of the documents has this many nodes, so a reader that gets there is stuck on one */
+        for (count = 0; count < 10; ++count)
+        {
+            if ((hr = IXmlReader_Read(reader, &type)) != S_OK) break;
+        }
+        ok(count < 10, "The reader does not stop at the end of the input.\n");
+        ok(hr == tests[i].hr, "Unexpected hr %#lx.\n", hr);
+
+        IStream_Release(stream);
+        winetest_pop_context();
+    }
+
+    IXmlReader_Release(reader);
+}
+
+/* What the reader looks for can lie across the end of what it read from the stream, wherever that is */
+static void test_split_reads(void)
+{
+    static const struct
+    {
+        const char *unit;
+        WCHAR ch;
+    }
+    tests[] =
+    {
+        { "\xc3\xa9", 0xe9 },
+        { "\xe2\x82\xac", 0x20ac },
+        { "<!--c-->x", 'x' },
+        { "<![CDATA[x]]>", 'x' },
+        { "<?p?>x", 'x' },
+    };
+    static char xml[70000];
+    unsigned int i, shift, size, count, chars, wrong, j;
+    IXmlReader *reader;
+    const WCHAR *value;
+    XmlNodeType type;
+    IStream *stream;
+    HRESULT hr;
+    UINT len;
+
+    hr = CreateXmlReader(&IID_IXmlReader, (void **)&reader, NULL);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        for (shift = 0; shift < 12; ++shift)
+        {
+            winetest_push_context("Test %u, shift %u", i, shift);
+
+            size = sprintf(xml, "<?xml version=\"1.0\" encoding=\"utf-8\"?><a%*s>", shift, "");
+            for (count = 0; size < sizeof(xml) - 100; ++count)
+                size += sprintf(xml + size, "%s", tests[i].unit);
+            size += sprintf(xml + size, "</a>");
+
+            stream = create_stream_on_data(xml, size);
+            hr = IXmlReader_SetInput(reader, (IUnknown *)stream);
+            ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+            chars = wrong = 0;
+            while ((hr = IXmlReader_Read(reader, &type)) == S_OK)
+            {
+                if (type != XmlNodeType_Text && type != XmlNodeType_CDATA) continue;
+                if (FAILED(IXmlReader_GetValue(reader, &value, &len))) break;
+                for (j = 0; j < len; ++j)
+                    if (value[j] != tests[i].ch) ++wrong;
+                chars += len;
+            }
+            ok(hr == S_FALSE, "Unexpected hr %#lx.\n", hr);
+            ok(chars == count, "Got %u characters, expected %u.\n", chars, count);
+            ok(!wrong, "%u characters are wrong.\n", wrong);
+
+            IStream_Release(stream);
+            winetest_pop_context();
+        }
+    }
+
+    IXmlReader_Release(reader);
+}
+
 START_TEST(reader)
 {
     test_reader_create();
@@ -2762,4 +2906,6 @@ START_TEST(reader)
     test_string_pointers();
     test_attribute_by_name();
     test_large_utf16_stream();
+    test_truncated_input();
+    test_split_reads();
 }

@@ -1,0 +1,8 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     The Vulkan driver of the driver_objects test
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+DRIVER RCDATA "vulkan-1_testdriver.dll"

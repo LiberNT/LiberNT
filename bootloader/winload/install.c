@@ -617,6 +617,26 @@ OslInfToken(
 }
 
 static
+BOOLEAN
+OslHasPreserveMarker(
+    _In_ POSL_INSTALL Install,
+    _In_z_ PCSTR Marker)
+{
+    CHAR Path[OSL_INSTALL_PATH_CHARS];
+    BOOLEAN Directory;
+    PVOID File;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfA(Path, sizeof(Path), "%s%s", Install->SystemRoot, Marker)) ||
+        !NT_SUCCESS(NtfsBlOpenFile(Path, &File, NULL, &Directory)))
+    {
+        return FALSE;
+    }
+
+    NtfsBlCloseFile(File);
+    return !Directory;
+}
+
+static
 VOID
 OslParseSetupLine(
     _Inout_ POSL_INSTALL Install,
@@ -676,7 +696,8 @@ OslParseSetupLine(
     }
     else if (_stricmp(Section, "SystemTrees.Preserve") == 0)
     {
-        OslAddName(&Install->Preserve, Key);
+        if (!Fields[1][0] || OslHasPreserveMarker(Install, Fields[1]))
+            OslAddName(&Install->Preserve, Key);
     }
     else if (_strnicmp(Section, "Computer.", 9) == 0)
     {

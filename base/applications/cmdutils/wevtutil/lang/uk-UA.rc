@@ -1,0 +1,149 @@
+/*
+ * PROJECT:     LiberNT Event Log Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_NO_COMMAND "Команду не вказано.\r\n"
+    IDS_BAD_COMMAND "Команда %1 не підтримується.\r\n"
+    IDS_TOO_MANY "Указано забагато аргументів.\r\n"
+    IDS_TOO_FEW "Не вказано обов’язкові аргументи.\r\n"
+    IDS_OPTION_NAME "Неприпустимий параметр %1. Ім’я параметра не вказано.\r\n"
+    IDS_OPTION_UNKNOWN "Неприпустимий параметр %1. Параметр не підтримується.\r\n"
+    IDS_OPTION_TWICE "Неприпустимий параметр %1. Параметр указано більше одного разу.\r\n"
+    IDS_OPTION_NO_VALUE "Неприпустимий параметр %1. Значення параметра не вказано.\r\n"
+    IDS_OPTION_BAD_VALUE "Неприпустиме значення для параметра %1.\r\n"
+    IDS_OPTION_BOOLEAN "Неприпустимий параметр %1. Параметр не є булевим.\r\n"
+    IDS_OPTION_NEEDS "Параметр %1 недоступний, якщо не вказано параметр %2.\r\n"
+    IDS_OPTION_CONFLICT "Параметри %1 і %2 не можна вказувати одночасно.\r\n"
+    IDS_PROPERTY_VALUE "Неприпустиме значення для властивості %1.\r\n"
+    IDS_ISOLATION_VALUE "Значення ""%1"" неприпустиме для параметра isolation.\r\n"
+    IDS_BAD_LOCALE "LCID %1 не знайдено.\r\n"
+    IDS_READ_CONFIG "Не вдалося прочитати конфігурацію для журналу %1.\r\n"
+    IDS_READ_STATUS "Не вдалося прочитати стан журналу %1.\r\n"
+    IDS_SAVE_CONFIG "Не вдалося зберегти конфігурацію або активувати журнал %1.\r\n"
+    IDS_SET_PROPERTY "Не вдалося встановити властивість %1.\r\n"
+    IDS_CONFIRM_ENABLE "Увімкнення журналу цього типу видалить усі наявні в ньому події.\r\nУвімкнути та очистити його? [y/n]: "
+    IDS_CLEAR_LOG "Не вдалося очистити журнал %1.\r\n"
+    IDS_EXPORT_LOG "Не вдалося експортувати журнал %1.\r\n"
+    IDS_ARCHIVE_LOG "Не вдалося архівувати журнал %1.\r\n"
+    IDS_OPEN_PUBLISHER "Не вдалося відкрити метадані для видавця %1.\r\n"
+    IDS_OPEN_EVENTS "Не вдалося відкрити метадані подій для видавця %1.\r\n"
+    IDS_READ_FILE "Не вдалося прочитати файл %1.\r\n"
+    IDS_WRITE_FILE "Не вдалося записати файл %1.\r\n"
+    IDS_OPEN_QUERY "Не вдалося відкрити запит подій.\r\n"
+    IDS_READ_EVENT "Не вдалося прочитати події.\r\n"
+    IDS_SEEK_BOOKMARK "Не вдалося перейти до події за вказаною закладкою.\r\n"
+    IDS_LOAD_XML "Не вдалося завантажити XML-документ %1.\r\n"
+    IDS_LIST_CHANNELS "Не вдалося отримати список журналів.\r\n"
+    IDS_LIST_PUBLISHERS "Не вдалося отримати список видавців.\r\n"
+    IDS_OPEN_SESSION "Не вдалося підключитися до комп’ютера %1.\r\n"
+    IDS_ASK_PASSWORD "Пароль для %1: "
+    IDS_READ_PUBLISHER "Не вдалося прочитати метадані для видавця %1.\r\n"
+    IDS_NO_GUID "У постачальника відсутній атрибут GUID.\r\n"
+    IDS_NO_NAME "У постачальника %1 у маніфесті відсутній атрибут імені каналу.\r\n"
+    IDS_NO_CHANNEL_NAME "У постачальника %1{%2} відсутній атрибут імені каналу.\r\n"
+    IDS_NO_TYPE "Постачальник %1 у маніфесті містить канал %2 без атрибута типу.\r\n"
+    IDS_BAD_TYPE "Маніфест постачальника %1 оголошує канал %2 із непідтримуваним типом %3\r\n"
+    IDS_BAD_ISOLATION "Маніфест постачальника %1 оголошує канал %2 із непідтримуваною ізоляцією %3\r\n"
+    IDS_BAD_IMPORT "Постачальник %1 імпортував канал %2, який не належить до підтримуваних для імпорту (Application або System).\r\n"
+    IDS_NOT_ASSERTED "Не вдалося застосувати зміни до одного або кількох видавців і каналів (помилка 0x3a9f)\r\n"
+    IDS_NO_RESOURCE_NAME "Не вдалося завантажити ресурс ."
+    IDS_NO_RESOURCE_FILE "**** Попередження: файл ресурсів для видавця %1 не знайдено або не вдалося відкрити.\r\n\r\nresourceFileName: %2\r\n"
+    IDS_NOT_IN_RESOURCE "**** Попередження: видавця %1 не знайдено у файлі ресурсів.\r\n\r\nresourceFileName: %2\r\n"
+    IDS_NOT_ACCESSIBLE "**** Попередження: ресурси видавця %1 не знайдено або вони недоступні\r\nдля облікового запису служби EventLog (NT SERVICE\\EventLog).\r\n"
+    IDS_NO_EVENTS_NODE "Вузол assembly/instrumentation/events:events або\r\nevents:instrumentationManifest/events:instrumentation/events:events\r\nне знайдено у файлі маніфесту %1.\r\nxmlns:events=""http://schemas.microsoft.com/win/2004/08/events""\r\n\r\n"
+    IDS_NOT_ENABLED "Видавців і канали успішно інстальовано, але не вдалося ввімкнути один або кілька з них.\r\n"
+    IDS_INSTALLED "**** Попередження: видавець %1 уже інстальований у\r\nсистемі. Буде додано лише нові значення. Щоб оновити попередні\r\nпараметри, спочатку видаліть маніфест.\r\n"
+    IDS_OTHER_GUID "Постачальник %1 уже інстальований із GUID %2.\r\n"
+    IDS_OTHER_OWNER "Канал %1 оголошено наявним постачальником %2{%3}.\r\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "Відображає та змінює журнали подій цього або іншого комп’ютера.\r\n\r\n\
+wevtutil КОМАНДА [АРГУМЕНТИ] [/ПАРАМЕТР[:ЗНАЧЕННЯ] ...]\r\n\r\n\
+Команди, параметри та значення можна вводити у верхньому або нижньому регістрі.\r\n\r\n\
+  el  | enum-logs            Перераховує журнали.\r\n\
+  gl  | get-log              Відображає параметри журналу.\r\n\
+  sl  | set-log              Змінює параметри журналу.\r\n\
+  ep  | enum-publishers      Перераховує видавців подій.\r\n\
+  gp  | get-publisher        Відображає відомості про видавця.\r\n\
+  qe  | query-events         Відображає події журналу або файлу журналу.\r\n\
+  gli | get-loginfo          Відображає стан журналу або файлу журналу.\r\n\
+  epl | export-log           Копіює події у файл журналу.\r\n\
+  al  | archive-log          Зберігає тексти подій поруч із файлом журналу.\r\n\
+  cl  | clear-log            Видаляє події з журналу.\r\n\
+  im  | install-manifest     Додає видавців і журнали з маніфесту.\r\n\
+  um  | uninstall-manifest   Видаляє видавців і журнали з маніфесту.\r\n\r\n\
+Загальні параметри кожної команди:\r\n\r\n\
+  /r | /remote:КОМП’ЮТЕР     Виконує команду на іншому комп’ютері.\r\n\
+  /u | /username:КОРИСТУВАЧ  Обліковий запис: домен\\користувач або користувач.\r\n\
+  /p | /password:ПАРОЛЬ      Пароль; без нього або з * wevtutil запитає його.\r\n\
+  /a | /authentication:ТИП   Default, Negotiate, Kerberos або NTLM.\r\n\
+  /uni | /unicode[:true|false]  Записує вивід у форматі UTF-16.\r\n\r\n\
+Щоб переглянути параметри команди: wevtutil КОМАНДА /?\r\n"
+    IDS_HELP_EL "Перераховує імена журналів.\r\n\r\nwevtutil { el | enum-logs }\r\n"
+    IDS_HELP_GL "Відображає параметри журналу.\r\n\r\n\
+wevtutil { gl | get-log } ЖУРНАЛ [/{f | format}:{Text | XML}]\r\n\r\n\
+Приклад: wevtutil gl System /f:xml\r\n"
+    IDS_HELP_SL "Змінює параметри журналу.\r\n\r\n\
+wevtutil { sl | set-log } ЖУРНАЛ [ПАРАМЕТРИ]\r\n\
+wevtutil { sl | set-log } /{c | config}:ФАЙЛ [ПАРАМЕТРИ]\r\n\r\n\
+  /e | /enabled:{true | false}     Умикає або вимикає журнал.\r\n\
+  /q | /quiet[:{true | false}]     Не запитує підтвердження перед увімкненням.\r\n\
+  /fm | /filemax:КІЛЬКІСТЬ         Кількість збережених файлів (від 1 до 16).\r\n\
+  /i | /isolation:{system | application | custom}\r\n\
+  /lfn | /logfilename:ШЛЯХ         Шлях до файлу журналу.\r\n\
+  /rt | /retention:{true | false}  Зберігає старі події при заповненні.\r\n\
+  /ab | /autobackup:{true | false} Створює новий файл при заповненні.\r\n\
+  /ms | /maxsize:БАЙТИ             Максимальний розмір журналу.\r\n\
+  /l | /level:РІВЕНЬ               Найвищий рівень реєстрації подій.\r\n\
+  /k | /keywords:МАСКА             Ключові слова для реєстрації.\r\n\
+  /ca | /channelaccess:SDDL        Дозволи доступу до журналу.\r\n\
+  /c | /config:ФАЙЛ                Зчитує параметри з файлу XML у форматі gl /f:xml.\r\n"
+    IDS_HELP_EP "Перераховує видавців подій.\r\n\r\nwevtutil { ep | enum-publishers }\r\n"
+    IDS_HELP_GP "Відображає відомості про видавця.\r\n\r\n\
+wevtutil { gp | get-publisher } ВИДАВЕЦЬ [ПАРАМЕТРИ]\r\n\r\n\
+  /ge | /getevents[:{true | false}]   Включає події.\r\n\
+  /gm | /getmessage[:{true | false}]  Показує тексти замість їхніх номерів.\r\n\
+  /f | /format:{Text | XML}\r\n"
+    IDS_HELP_QE "Відображає події журналу, файлу журналу або структурованого запиту.\r\n\r\n\
+wevtutil { qe | query-events } ШЛЯХ [ПАРАМЕТРИ]\r\n\r\n\
+  /lf | /logfile[:{true | false}]           ШЛЯХ є файлом журналу.\r\n\
+  /sq | /structuredquery[:{true | false}]   ШЛЯХ є файлом із запитом.\r\n\
+  /q | /query:XPATH                         Вибирає події.\r\n\
+  /bm | /bookmark:ФАЙЛ                      Починає після цієї закладки.\r\n\
+  /sbm | /savebookmark:ФАЙЛ                 Зберігає закладку останньої події.\r\n\
+  /rd | /reversedirection[:{true | false}]  Спочатку найновіші події.\r\n\
+  /f | /format:{XML | Text | RenderedXml}\r\n\
+  /l | /locale:ЛОКАЛЬ                       Мова текстів подій.\r\n\
+  /c | /count:КІЛЬКІСТЬ                     Максимальна кількість подій.\r\n\
+  /e | /element:ІМ’Я                        Додає кореневий елемент до XML.\r\n\r\n\
+Приклад: wevtutil qe Application /c:3 /rd /f:text\r\n"
+    IDS_HELP_GLI "Відображає стан журналу або файлу журналу.\r\n\r\n\
+wevtutil { gli | get-loginfo } ЖУРНАЛ [/{lf | logfile}[:{true | false}]]\r\n"
+    IDS_HELP_EPL "Копіює події у файл журналу.\r\n\r\n\
+wevtutil { epl | export-log } ШЛЯХ ФАЙЛ [ПАРАМЕТРИ]\r\n\r\n\
+  /lf | /logfile[:{true | false}]          ШЛЯХ є файлом журналу.\r\n\
+  /sq | /structuredquery[:{true | false}]  ШЛЯХ є файлом із запитом.\r\n\
+  /q | /query:XPATH                        Вибирає події.\r\n\
+  /ow | /overwrite[:{true | false}]        Замінює ФАЙЛ.\r\n"
+    IDS_HELP_AL "Зберігає тексти подій поруч із файлом журналу.\r\n\r\n\
+wevtutil { al | archive-log } ФАЙЛ [/{l | locale}:ЛОКАЛЬ]\r\n"
+    IDS_HELP_CL "Видаляє події з журналу.\r\n\r\n\
+wevtutil { cl | clear-log } ЖУРНАЛ [/{bu | backup}:ФАЙЛ]\r\n\r\n\
+Спочатку події зберігаються у ФАЙЛ.\r\n"
+    IDS_HELP_IM "Додає видавців і журнали, оголошені в маніфесті.\r\n\r\n\
+wevtutil { im | install-manifest } МАНІФЕСТ [ПАРАМЕТРИ]\r\n\r\n\
+  /rf | /resourceFilePath:ШЛЯХ   Замінює resourceFileName маніфесту.\r\n\
+  /mf | /messageFilePath:ШЛЯХ    Замінює messageFileName.\r\n\
+  /pf | /parameterFilePath:ШЛЯХ  Замінює parameterFileName.\r\n"
+    IDS_HELP_UM "Видаляє видавців і журнали, оголошені в маніфесті.\r\n\r\n\
+wevtutil { um | uninstall-manifest } МАНІФЕСТ\r\n"
+END

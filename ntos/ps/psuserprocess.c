@@ -651,6 +651,52 @@ PspSetTokenBnoIsolation(
     return STATUS_SUCCESS;
 }
 
+static
+NTSTATUS
+PspCheckChildProcessPolicy(
+    _In_ const PSP_CREATE_ATTRIBUTES *Attributes,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PEPROCESS Parent;
+    PACCESS_TOKEN Token;
+    NTSTATUS Status;
+    ULONG Flags;
+
+    PAGED_CODE();
+
+    if (Attributes->Token != NULL)
+    {
+        Status = ObReferenceObjectByHandle(Attributes->Token,
+                                           TOKEN_ASSIGN_PRIMARY,
+                                           SeTokenObjectType,
+                                           PreviousMode,
+                                           (PVOID *)&Token,
+                                           NULL);
+        if (!NT_SUCCESS(Status)) return Status;
+
+        Flags = SepQueryTokenFlags(Token);
+        ObDereferenceObject(Token);
+    }
+    else
+    {
+        Status = ObReferenceObjectByHandle(Attributes->ParentProcess != NULL ? Attributes->ParentProcess
+                                                                             : NtCurrentProcess(),
+                                           PROCESS_CREATE_PROCESS,
+                                           PsProcessType,
+                                           PreviousMode,
+                                           (PVOID *)&Parent,
+                                           NULL);
+        if (!NT_SUCCESS(Status)) return Status;
+
+        Token = PsReferencePrimaryToken(Parent);
+        Flags = SepQueryTokenFlags(Token);
+        PsDereferencePrimaryToken(Token);
+        ObDereferenceObject(Parent);
+    }
+
+    return (Flags & TOKEN_NO_CHILD_PROCESS) ? STATUS_CHILD_PROCESS_BLOCKED : STATUS_SUCCESS;
+}
+
 /*
  * Puts the new process under everything the caller asked for before any of
  * its code runs. Order matters: the mitigations and the protection have to
@@ -751,8 +797,7 @@ PspApplyCreateAttributes(
         NOTHING;
     }
 
-    /* TODO: PSP_CHILD_PROCESS_OVERRIDE does not lift a restriction the new process would otherwise get */
-    if (Attributes->ChildProcessPolicy & (PSP_CHILD_PROCESS_RESTRICTED | PSP_CHILD_PROCESS_RESTRICTED_UNLESS_SECURE))
+    if (Attributes->ChildProcessPolicy & PSP_CHILD_PROCESS_RESTRICTED)
     {
         PspLockMitigationPolicy();
         PspStoreMitigationPolicy(Process,
@@ -765,8 +810,9 @@ PspApplyCreateAttributes(
     {
         PACCESS_TOKEN Token = PsReferencePrimaryToken(Process);
 
-        SepMarkLessPrivilegedAppContainer(Token);
+        Status = SepMarkLessPrivilegedAppContainer(Token);
         PsDereferencePrimaryToken(Token);
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
     if (Attributes->DesktopAppPolicy != 0)
@@ -1722,6 +1768,17 @@ NtCreateUserProcess(
         }
     }
 
+    Status = PspCheckChildProcessPolicy(&Attributes, PreviousMode);
+    if (!NT_SUCCESS(Status))
+    {
+        if (CapturedHandleList != NULL)
+            ExFreePoolWithTag(CapturedHandleList, TAG_PS_HANDLE_LIST);
+        PspFreeImageName(NameBuffer);
+        ObDereferenceObject(Section);
+        ZwClose(FileHandle);
+        return Status;
+    }
+
     Status = PspCreateImageProcess(&NewProcess,
                                    ProcessDesiredAccess,
                                    ProcessObjectAttributes,
@@ -1801,7 +1858,7 @@ NtCreateUserProcess(
                      NewProcess,
                      0,
                      (ImageInformation.MaximumStackSize != 0)
-                         ? ImageInformation.MaximumStackSize
+                         ? max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE)
                          : PSP_DEFAULT_STACK_RESERVE,
                      ImageInformation.CommittedStackSize,
                      0,
@@ -1819,7 +1876,7 @@ NtCreateUserProcess(
             Status = PspAllocateUserStack(NewProcess,
                                           MAXLONG,
                                           (ImageInformation.MaximumStackSize != 0)
-                                              ? ImageInformation.MaximumStackSize
+                                              ? max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE)
                                               : PSP_DEFAULT_STACK_RESERVE,
                                           ImageInformation.CommittedStackSize,
                                           0,

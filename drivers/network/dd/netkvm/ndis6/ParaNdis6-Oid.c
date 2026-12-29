@@ -330,6 +330,7 @@ VOID NTAPI ParaNdis6_CancelOidRequest(
 NDIS_STATUS ParaNdis6_SetGeneralAttributes(PARANDIS_ADAPTER *pContext)
 {
     NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES ga;
+    NDIS_PNP_CAPABILITIES caps;
     ULONG options;
 
     options = NDIS_MAC_OPTION_COPY_LOOKAHEAD_DATA |
@@ -365,6 +366,8 @@ NDIS_STATUS ParaNdis6_SetGeneralAttributes(PARANDIS_ADAPTER *pContext)
     }
     ga.LookaheadSize = pContext->MaxPacketSize.nMaxFullSizeOS;
     ga.MacOptions = options;
+    ParaNdis_FillPowerCapabilities(&caps);
+    ga.PowerManagementCapabilities = &caps;
     ga.SupportedPacketFilters = PARANDIS_PACKET_FILTERS;
     ga.MaxMulticastListSize = PARANDIS_MULTICAST_LIST_SIZE;
     ga.MacAddressLength = ETH_LENGTH_OF_ADDRESS;

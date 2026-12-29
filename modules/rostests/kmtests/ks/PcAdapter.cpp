@@ -173,7 +173,6 @@ QueuedDispatch(
 /* The start of a thread of its own goes on once the request has been sent */
 static
 NTSTATUS
-NTAPI
 QueuedStart(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,
@@ -234,14 +233,11 @@ START_TEST(PcStart)
 }
 
 BOOLEAN
-AdapterBegin(
-    _In_ PCT_START *Start,
-    _Out_ PKAV_FILE Filter)
+AdapterRun(
+    _In_ PCT_START *Start)
 {
-    UNICODE_STRING Name;
     NTSTATUS Status;
 
-    RtlZeroMemory(Filter, sizeof(*Filter));
     OnStart = Start;
     KavUseBus = TRUE;
     if (!KavCreateDriver(AdapterEntry))
@@ -249,7 +245,18 @@ AdapterBegin(
     KavExpectNothing();
     Status = KavStartDevice();
     ok_eq_hex(Status, STATUS_SUCCESS);
-    if (skip(NT_SUCCESS(Status), "The device does not start\n"))
+    return !skip(NT_SUCCESS(Status), "The device does not start\n");
+}
+
+BOOLEAN
+AdapterBegin(
+    _In_ PCT_START *Start,
+    _Out_ PKAV_FILE Filter)
+{
+    UNICODE_STRING Name;
+
+    RtlZeroMemory(Filter, sizeof(*Filter));
+    if (!AdapterRun(Start))
         return FALSE;
     RtlInitUnicodeString(&Name, SubdeviceName);
     ok_eq_hex(KavOpenName(&Name, Filter), STATUS_SUCCESS);

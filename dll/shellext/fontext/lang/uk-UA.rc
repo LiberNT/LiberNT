@@ -1,0 +1,40 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDD_INSTALL DIALOG 0, 0, 205, 60
+CAPTION "Інсталяція шрифтів..."
+STYLE DS_CENTER | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Інсталяція шрифтів...", IDC_INSTALL_TEXT, 5, 10, 195, 10
+    CONTROL "", IDC_INSTALL_PROGRESS, "msctls_progress32", 0, 5, 25, 195, 10
+    PUSHBUTTON "Скасувати", IDCANCEL, 65, 40, 70, 15
+END
+
+STRINGTABLE
+BEGIN
+    IDS_REACTOS_FONTS_FOLDER "Папка шрифтів LiberNT"
+    IDS_INSTALL_OK "Шрифти успішно інстальовано."
+    IDS_INSTALL_FAILED "Не вдалося інсталювати шрифти."
+    IDS_CONFIRM_DELETE_FONT "Видалити ці шрифти?"
+    IDS_PROPERTIES "В&ластивості"
+    IDS_CANTDELETEFONT "Не вдалося видалити шрифти."
+END
+
+STRINGTABLE
+BEGIN
+    IDS_COL_NAME "Ім'я"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_COL_FILENAME "Ім'я файлу"
+    IDS_COL_SIZE "Розмір"
+    IDS_COL_MODIFIED "Змінено"
+    IDS_COL_ATTR "Атрибути"
+END
+
+
+STRINGTABLE
+BEGIN
+    IDS_FONT_PREVIEW "Попередній перегляд"
+END

@@ -1097,7 +1097,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CHILD | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "Skriv inn navn eller IP addressen av router til som du vil koble til.", 1535, 10, 8, 289, 18
-    LTEXT "&Host navn eller IP addresse (som reactos.org eller 145.52.0.1):", 1537, 21, 35, 285, 8
+    LTEXT "&Host navn eller IP addresse (som libernt.com eller 145.52.0.1):", 1537, 21, 35, 285, 8
     EDITTEXT 1536, 21, 47, 285, 14, ES_AUTOHSCROLL
 END
 
@@ -1453,7 +1453,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
 CAPTION "Generielt"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "&Host navn eller IP addressen for plasseringen (som reactos.org eller 145.52.0.1):", 1430, 7, 5, 217, 18
+    LTEXT "&Host navn eller IP addressen for plasseringen (som libernt.com eller 145.52.0.1):", 1430, 7, 5, 217, 18
     EDITTEXT 1427, 7, 25, 215, 14, ES_AUTOHSCROLL
     GROUPBOX "Første tilkoblingen", 1431, 9, 48, 213, 78
     LTEXT "LiberNT kan først koble til offentlig nettverk, sånn som internett, før du prøver å opprette denne virtuelle tilkoblingen.", 1432, 17, 63, 199, 24
@@ -1486,7 +1486,7 @@ STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "Skriv inn host navn eller Internett Protokoll (IP) addressen av datamaskinen som du har koblet til.", -1, 10, 6, 275, 16
-    LTEXT "&Host navn eller IP addresse (for eksempel, reactos.org eller 145.52.0.1 ):", -1, 21, 28, 277, 11
+    LTEXT "&Host navn eller IP addresse (for eksempel, libernt.com eller 145.52.0.1 ):", -1, 21, 28, 277, 11
     EDITTEXT 1433, 21, 42, 275, 14, ES_AUTOHSCROLL
 END
 

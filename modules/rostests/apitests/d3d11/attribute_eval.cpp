@@ -251,10 +251,10 @@ static void Check(BOOL PerSample, float Slope, UINT Samples)
     }
 }
 
-/* The information is that of the target, whatever the forced sample count. */
+/* The information is that of the target or, on graphics processors, that of the forced sample count. */
 static void CheckInfo(UINT Samples, UINT Forced)
 {
-    const UINT Count = Samples;
+    const UINT Count = Forced > 1 && Values[0][0][0] == (float)Forced ? Forced : Samples;
     const int (*Pattern)[2] = Positions(Count);
     UINT Wrong = 0;
 

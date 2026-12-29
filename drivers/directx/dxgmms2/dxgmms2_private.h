@@ -17,6 +17,7 @@
 #include "timeline_core.h"
 #include "context_stream_core.h"
 #include "scheduler_core.h"
+#include "preemption_interface.h"
 #include "vidmm_core.h"
 
 #define DXGMMS2_REGISTRATION_TAG 'R2mG'
@@ -75,6 +76,7 @@ typedef struct _DXGMMS2_ADAPTER_CONTEXT
      * which is never held across a dxgkrnl or miniport call. */
     KSPIN_LOCK SchedulerLock;
     DXGMMS2_SCHED_CORE SchedulerCore;
+    DXGMMS2_PREEMPTION_PACKET PreemptionSnapshot[DXGMMS2_SCHED_MAX_PACKETS];
     DXGMMS2_SCHED_PACKET SchedulerPackets[DXGMMS2_SCHED_MAX_PACKETS];
     DXGMMS2_SCHED_RETIREMENT SchedulerRetirements[DXGMMS2_SCHED_MAX_PACKETS];
     LIST_ENTRY SchedulerPacketFreeList;

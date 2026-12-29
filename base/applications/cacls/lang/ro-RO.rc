@@ -11,7 +11,8 @@ LANGUAGE LANG_ROMANIAN, SUBLANG_NEUTRAL
 STRINGTABLE
 BEGIN
     IDS_HELP "Afișează sau modifică lista de control acces (ACL) pentru fișiere\n\n\
-CACLS nume_fișier [/T] [/E] [/C] [/G utilizator:acces [...]]\n\
+CACLS nume_fișier [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+                  [/G utilizator:acces [...]]\n\
                   [/R utilizator [...]] [/P utilizator:acces [...]]\n\
                   [/D utilizator [...]]\n\
    nume_fișier          Afișează ACL.\n\
@@ -19,6 +20,11 @@ CACLS nume_fișier [/T] [/E] [/C] [/G utilizator:acces [...]]\n\
                         directorul curent și toate subdirectoarele sale.\n\
    /E                   Editează ACL curentă evitând astfel înlocuirea ei.\n\
    /C                   Continuă și la erori de acces respins.\n\
+   /M                   Lucrează cu volumele montate în dosare.\n\
+   /L                   Lucrează cu legătura simbolică însăși, nu cu ținta ei.\n\
+   /S                   Afișează listele ACL ca șiruri SDDL.\n\
+   /S:SDDL              Înlocuiește listele ACL cu cea din șirul SDDL\n\
+                        (nu împreună cu /E, /G, /R, /P, /D).\n\
    /G utilizator:acces  Acordă drepturile de acces specificate pentru utilizator.\n\
                         acces poate fi de: R  Citire\n\
                                            W  Scriere\n\
@@ -41,16 +47,18 @@ Abrevieri:\n\
    OI - Moștenire obiecte.\n\
         ACE moștenită de fișiere.\n\
    IO - Moștenire simplă.\n\
-        ACE neaplicată folderelor/fișierelor curente.\n"
+        ACE neaplicată folderelor/fișierelor curente.\n\
+   NP - Fără propagare.\n\
+        Doar descendenții direcți moștenesc ACE.\n\
+   ID - Moștenit.\n\
+        ACE provine din directorul părinte.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(INTERZIS)"
     IDS_SPECIAL_ACCESS "(acces special:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -79,4 +87,12 @@ Abrevieri:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Domeniul contului nu a fost găsit>"
+    IDS_NO_ACL "Nu sunt stabilite permisiuni. Toți utilizatorii au control total."
+    IDS_PROCESSED_FILE "fișier prelucrat: "
+    IDS_PROCESSED_DIR "director prelucrat: "
+    IDS_ARE_YOU_SURE "Sunteți sigur (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Argumente nevalide."
 END
