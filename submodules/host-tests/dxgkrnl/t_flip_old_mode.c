@@ -124,6 +124,14 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE Wai
         ReleaseAtStop = FALSE;
         Release();
     }
+    if (Object == &Adapter.KmdExclusiveMutex)
+    {
+        HOST_CHECK(!OnOther);
+        Header->SignalState--;
+        return STATUS_SUCCESS;
+    }
+    if (Object == &Adapter.PresentQueueCallsDrainedEvent && Header->SignalState <= 0 && OtherRuns && !OnOther)
+        ResumeOther();
     while (Header->SignalState <= 0)
     {
         if (Timeout != NULL && Timeout->QuadPart == 0)
@@ -564,6 +572,13 @@ static VOID ApplicationFlip(VOID)
 {
     FlipStatus = DxgkpExecuteMmioFlip(&Adapter, Queue(Shown), &Entry);
     DxgkpReleasePresentEntry(&Entry);
+}
+
+static VOID WorkerFlip(VOID)
+{
+    HOST_CHECK(DxgkpAcquirePresentQueues(&Adapter));
+    ApplicationFlip();
+    DxgkpReleasePresentQueues(&Adapter);
 }
 
 static BOOLEAN Admit(VOID)
@@ -1263,6 +1278,15 @@ VOID DxgkVidMmQuiesceAdapter(PDXGKRNL_ADAPTER a) { }
 VOID DxgkVidMmResumeAdapter(PDXGKRNL_ADAPTER a) { }
 NTSTATUS VidSchSuspendScheduler(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
 NTSTATUS VidSchResumeScheduler(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
+NTSTATUS DxgkVidMmPrepareForPowerDown(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
+NTSTATUS DxgkVidMmRestoreAfterPowerUp(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
+NTSTATUS DxgkVidMmRestoreHostApertures(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
+NTSTATUS DxgkGpuVaRestorePagingProcess(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
+VOID DxgkMarkAdapterProcessTablesLost(PDXGKRNL_ADAPTER a) { }
+VOID DxgkVidMmSaveBeforeSleep(PDXGKRNL_ADAPTER a, ULONG TimeoutMs) { }
+VOID DxgkKmtHoldRequests(PDXGKRNL_ADAPTER a, BOOLEAN Hold) { }
+BOOLEAN DxgkKmtIoctlsInFlight(VOID) { return FALSE; }
+VOID DxgkRequestCompositionRefresh(VOID) { }
 
 PDEVICE_OBJECT GDxgControlDeviceObject;
 static DRIVER_OBJECT BusDriver;
@@ -1314,10 +1338,13 @@ static VOID ShowDirect(VOID)
     BusStatus = STATUS_SUCCESS;
     Adapter.LowerDeviceObject = &Bus;
     Adapter.DevicePowerState = PowerDeviceD0;
+    Adapter.SystemPowerState = PowerSystemWorking;
     Adapter.MiniportDeviceContext = &Miniport;
     Adapter.SchedulerClassKickQueued = 1;
     KeInitializeMutex(&Adapter.AdapterMutex, 0);
     KeInitializeMutex(&Adapter.Level3TransitionMutex, 0);
+    KeInitializeMutex(&Adapter.MiniportCallbackMutex, 0);
+    KeInitializeMutex(&Adapter.SharedPrimaryMutex, 0);
     KeInitializeMutex(&Adapter.KmdExclusiveMutex, 0);
     KeInitializeEvent(&Adapter.AdapterStopCompletedEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Adapter.SubmitDmaReservationsDrainedEvent, NotificationEvent, TRUE);
@@ -1360,14 +1387,50 @@ static VOID SourceGivenUpWhileAwayTest(VOID)
     GrantAgain();
     Finish(TRUE);
 
-    ShowDirect();
-    SetPower(PowerDeviceD3);
-    SetPower(PowerDeviceD0);
-    HOST_CHECK_MSG(!KeReadStateEvent(&Released) && !Releases[0], "a picture still on the screen came back after a sleep");
-    Release();
-    ReturnedOnce("given up after a sleep");
-    GrantAgain();
-    Finish(TRUE);
+    for (ULONG Round = 0; Round < 4; ++Round)
+    {
+        BOOLEAN System = Round & 1, InFlight = Round & 2;
+        BOOLEAN OnScreen;
+
+        ShowDirect();
+        if (InFlight)
+        {
+            Request.Frame.Slot = 1;
+            QueueApplication();
+            Expected = 0x3000;
+            RunOther(WorkerFlip);
+            HOST_CHECK(OtherRuns && Pins == 2);
+            Expected = NEW_BUFFER;
+        }
+        if (System)
+            Adapter.SystemPowerState = PowerSystemSleeping3;
+        SetPower(PowerDeviceD3);
+        HOST_CHECK(!OtherRuns && Adapter.DevicePowerState == PowerDeviceD3);
+        Adapter.SystemPowerState = PowerSystemWorking;
+        SetPower(PowerDeviceD0);
+        OnScreen = Queue(Shown)->MmioCurrentAllocation != NULL;
+        HOST_CHECK_MSG(Releases[0] == !OnScreen, "round %u: a picture that is %s the screen after a sleep came back %u times",
+                       Round, OnScreen ? "still on" : "off", Releases[0]);
+        HOST_CHECK((Pins != 0) == OnScreen);
+        HOST_CHECK_MSG(!InFlight || Releases[1] == !OnScreen, "round %u: the flip in flight came back %u times", Round, Releases[1]);
+        if (!OnScreen)
+        {
+            HOST_CHECK(KeReadStateEvent(&Wake) && !NT_SUCCESS(Control(RXGK_FLIP_CHECK)));
+            Request.Frame.Slot = 0;
+            FlipIs(TRUE);
+            KeClearEvent(&Wake);
+            ++Request.Revision;
+            HOST_CHECK_MSG(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS, "round %u: no direct display after a sleep", Round);
+            QueueApplication();
+            ExpectApplication(TRUE);
+            HOST_CHECK(Releases[0] == 1 && Pins == 1);
+            Releases[0] = 0;
+        }
+        Release();
+        ReturnedOnce("given up after a sleep");
+        GrantAgain();
+        Finish(TRUE);
+    }
 
     ShowDirect();
     ReleaseAtStop = TRUE;
