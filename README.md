@@ -285,7 +285,7 @@ LiberNT/
 
 ## Contributing
 
-Report bugs and suggest features in [Issues](https://github.com/LiberNT/LiberNT/issues), and find guides and notes in the [Wiki](https://github.com/LiberNT/LiberNT/wiki).
+Report bugs and suggest features in [Issues](https://github.com/LiberNT/LiberNT/issues), and find guides and notes in the [Wiki](https://libernt.com/wiki/).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [PULL_REQUEST_MANAGEMENT.md](PULL_REQUEST_MANAGEMENT.md). If you're planning a larger change, ask in [Issues](https://github.com/LiberNT/LiberNT/issues) or on [Discord](https://discord.gg/ETvp4kxHDZ) first.
 
@@ -331,5 +331,5 @@ LiberNT is built by the **LiberNT contributors**. It was started by [Ahmed Arif]
 - [Visit the LiberNT organization](https://github.com/LiberNT)
 - [Website](https://libernt.com)
 - [Download the latest build](https://github.com/LiberNT/LiberNT/releases)
-- [Wiki](https://github.com/LiberNT/LiberNT/wiki)
+- [Wiki](https://libernt.com/wiki/)
 - Chat on [Discord](https://discord.gg/ETvp4kxHDZ) or [Matrix](https://matrix.to/#/#libernt:matrix.org)

@@ -46,6 +46,7 @@ set(COMPAT_RUNTIME_MODULES
     compstui
     comsvcs
     concrt140
+    coremessaging
     credui
     crypt32
     cryptbase
@@ -81,6 +82,7 @@ set(COMPAT_RUNTIME_MODULES
     d3dx10_43
     d3dx11_42
     d3dx11_43
+    dataclen
     dbgcore
     dbghelp
     d3d10
@@ -149,6 +151,7 @@ set(COMPAT_RUNTIME_MODULES
     fmifs
     fontext
     fontsub
+    frameworkudk_system
     fwpuclnt
     gameinput
     gameux
@@ -425,8 +428,13 @@ set(COMPAT_RUNTIME_MODULES
     winscard
     wintypes
     winusb
+    windows_applicationmodel
     windows_data_pdf
+    windows_globalization
+    windows_graphics
+    windows_security_authentication_onlineid
     windows_storage
+    windows_system_profile_systemid
     windows_ui
     windowscodecs
     winegstreamer
@@ -517,6 +525,8 @@ endif()
 # runtimes cannot see them, as "<loading module>=<loaded module>".
 set(COMPAT_RUNTIME_DYNAMIC_MODULES
     "activeds=adsnt"
+    "combase=windows_globalization"
+    "combase=windows_graphics"
     "uxtheme=lnttheme")
 
 if(MSVC)

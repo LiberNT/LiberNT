@@ -10,7 +10,7 @@
 #include <hostrt.h>
 #include <stdlib.h>
 
-static BOOLEAN Awake, Passed, FailWake, FailIssue;
+static BOOLEAN Awake, Passed, FailWake, FailFirstWake, FailIssue;
 static ULONG Requests, Accesses;
 
 #define CcidPower CcidCardPower
@@ -79,7 +79,7 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, POWER_STATE
 
     Requests++;
     HOST_CHECK(Passed && Minor == IRP_MN_SET_POWER && !Out);
-    if (FailIssue)
+    if (FailIssue || (FailFirstWake && Requests == 1))
         return STATUS_INSUFFICIENT_RESOURCES;
     Irp = Packet(Object, IRP_MJ_POWER);
     Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -109,9 +109,13 @@ static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
     CcidPower(Object, Irp);
     HostIrql = PASSIVE_LEVEL;
     HostRunWorkItems();
-    HOST_CHECK(Passed && Requests == 1);
+    ULONG Expected = State == PowerSystemWorking && (FailFirstWake || FailIssue) ? 2 : 1;
+    HOST_CHECK(Passed && Requests == Expected);
     HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
-    HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
+    if (State == PowerSystemSleeping3 && FailIssue)
+        HOST_CHECK(Awake); /* The bus never received D3. */
+    else
+        HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
     Awake = State == PowerSystemWorking && !FailIssue && !FailWake;
     free(Irp);
 }
@@ -221,6 +225,33 @@ static void Cycle(ULONG Flags)
     SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(Poll && Polls == 3);
     free(Held);
+
+    /* Allocation failure must not leave the poll or a command on a sleeping bus. */
+    FailIssue = TRUE;
+    SystemSet(Object, PowerSystemSleeping3);
+    FailIssue = FALSE;
+    HOST_CHECK(!Poll);
+    First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(CcidDeviceControl(Object, First) == STATUS_PENDING);
+    HOST_CHECK(Accesses == 1 && First->CurrentLocation == 2);
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(Poll && Polls == 4 && Accesses == 2);
+    HOST_CHECK(First->CurrentLocation == 3 && First->IoStatus.Status == STATUS_SUCCESS);
+    free(First);
+
+    SystemSet(Object, PowerSystemSleeping3);
+    First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(CcidDeviceControl(Object, First) == STATUS_PENDING);
+    FailFirstWake = TRUE;
+    SystemSet(Object, PowerSystemWorking);
+    FailFirstWake = FALSE;
+    HOST_CHECK(First->CurrentLocation == 3 && First->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK(Poll && Polls == 5 && Accesses == 3 && !HostQueuedWorkItems());
+    free(First);
+    First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(CcidDeviceControl(Object, First) == STATUS_SUCCESS);
+    HOST_CHECK(First->CurrentLocation == 3 && First->IoStatus.Status == STATUS_SUCCESS && Accesses == 4);
+    free(First);
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
     PIRP Irp = Packet(Object, IRP_MJ_PNP);
     IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;

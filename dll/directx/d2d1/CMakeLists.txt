@@ -6,6 +6,7 @@ list(APPEND SOURCE
     brush.c
     color_context.c
     command_list.c
+    command_list_draw.c
     compositor.c
     coverage.c
     dc_render_target.c

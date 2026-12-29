@@ -103,6 +103,26 @@ UCHAR FillPattern[HEAP_ENTRY_SIZE] =
 };
 
 static
+NTSTATUS
+RtlpAllocateHeapMemory(ULONG HeapFlags, PVOID *BaseAddress, PSIZE_T Size, ULONG AllocationType)
+{
+    if (HeapFlags & HEAP_CREATE_ENABLE_EXECUTE)
+        return RtlpAllocateExecutableMemory(BaseAddress, Size, AllocationType);
+
+    return ZwAllocateVirtualMemory(NtCurrentProcess(), BaseAddress, 0, Size, AllocationType, PAGE_READWRITE);
+}
+
+static
+NTSTATUS
+RtlpFreeHeapMemory(ULONG HeapFlags, PVOID *BaseAddress, PSIZE_T Size, ULONG FreeType)
+{
+    if (HeapFlags & HEAP_CREATE_ENABLE_EXECUTE)
+        return RtlpFreeExecutableMemory(BaseAddress, Size, FreeType);
+
+    return ZwFreeVirtualMemory(NtCurrentProcess(), BaseAddress, Size, FreeType);
+}
+
+static
 BOOLEAN
 RtlpIsLastCommittedEntry(PHEAP_ENTRY Entry)
 {
@@ -730,13 +750,7 @@ RtlpFindAndCommitPages(PHEAP Heap,
             }
             else
             {
-                Status = ZwAllocateVirtualMemory(NtCurrentProcess(),
-                                                 &Address,
-                                                 0,
-                                                 Size,
-                                                 MEM_COMMIT,
-                                                 (Heap->Flags & HEAP_CREATE_ENABLE_EXECUTE) ?
-                                                     PAGE_EXECUTE_READWRITE : PAGE_READWRITE);
+                Status = RtlpAllocateHeapMemory(Heap->Flags, &Address, Size, MEM_COMMIT);
             }
 
             DPRINT("Committed %Iu bytes at base %08Ix, UCR size is %lu\n", *Size, Address, UcrDescriptor->Size);
@@ -897,10 +911,7 @@ RtlpDeCommitFreeBlock(PHEAP Heap,
     }
 
     /* Decommit the memory */
-    Status = ZwFreeVirtualMemory(NtCurrentProcess(),
-                                 (PVOID *)&DecommitBase,
-                                 &DecommitSize,
-                                 MEM_DECOMMIT);
+    Status = RtlpFreeHeapMemory(Heap->Flags, (PVOID *)&DecommitBase, &DecommitSize, MEM_DECOMMIT);
     ASSERT((DecommitBase + DecommitSize) == DecommitEnd);
 
     if (!NT_SUCCESS(Status))
@@ -1069,10 +1080,7 @@ RtlpDestroyHeapSegment(PHEAP_SEGMENT Segment)
     DPRINT("Destroying segment %p, BA %p\n", Segment, BaseAddress);
 
     /* Release virtual memory */
-    Status = ZwFreeVirtualMemory(NtCurrentProcess(),
-                                 &BaseAddress,
-                                 &Size,
-                                 MEM_RELEASE);
+    Status = RtlpFreeHeapMemory(Segment->Heap->Flags, &BaseAddress, &Size, MEM_RELEASE);
 
     if (!NT_SUCCESS(Status))
     {
@@ -1330,13 +1338,7 @@ RtlpExtendHeap(PHEAP Heap,
         else
             ReserveSize = Size + PAGE_SIZE;
 
-        Status = ZwAllocateVirtualMemory(NtCurrentProcess(),
-                                         (PVOID)&Segment,
-                                         0,
-                                         &ReserveSize,
-                                         MEM_RESERVE,
-                                         (Heap->Flags & HEAP_CREATE_ENABLE_EXECUTE) ?
-                                             PAGE_EXECUTE_READWRITE : PAGE_READWRITE);
+        Status = RtlpAllocateHeapMemory(Heap->Flags, (PVOID *)&Segment, &ReserveSize, MEM_RESERVE);
 
         /* If it failed, retry again with a half division algorithm */
         while (!NT_SUCCESS(Status) &&
@@ -1347,13 +1349,7 @@ RtlpExtendHeap(PHEAP Heap,
             if (ReserveSize < (Size + PAGE_SIZE))
                 ReserveSize = Size + PAGE_SIZE;
 
-            Status = ZwAllocateVirtualMemory(NtCurrentProcess(),
-                                             (PVOID)&Segment,
-                                             0,
-                                             &ReserveSize,
-                                             MEM_RESERVE,
-                                             (Heap->Flags & HEAP_CREATE_ENABLE_EXECUTE) ?
-                                                 PAGE_EXECUTE_READWRITE : PAGE_READWRITE);
+            Status = RtlpAllocateHeapMemory(Heap->Flags, (PVOID *)&Segment, &ReserveSize, MEM_RESERVE);
         }
 
         /* Proceed only if it's success */
@@ -1367,13 +1363,7 @@ RtlpExtendHeap(PHEAP Heap,
             else
                 CommitSize = Size + PAGE_SIZE;
 
-            Status = ZwAllocateVirtualMemory(NtCurrentProcess(),
-                                             (PVOID)&Segment,
-                                             0,
-                                             &CommitSize,
-                                             MEM_COMMIT,
-                                             (Heap->Flags & HEAP_CREATE_ENABLE_EXECUTE) ?
-                                                 PAGE_EXECUTE_READWRITE : PAGE_READWRITE);
+            Status = RtlpAllocateHeapMemory(Heap->Flags, (PVOID *)&Segment, &CommitSize, MEM_COMMIT);
 
             DPRINT("Committed %lu bytes at base %p\n", CommitSize, Segment);
 
@@ -1392,10 +1382,7 @@ RtlpExtendHeap(PHEAP Heap,
             DPRINT1("Committing failed with status 0x%08X\n", Status);
 
             /* Nope, we failed. Free memory */
-            ZwFreeVirtualMemory(NtCurrentProcess(),
-                                (PVOID)&Segment,
-                                &ReserveSize,
-                                MEM_RELEASE);
+            RtlpFreeHeapMemory(Heap->Flags, (PVOID *)&Segment, &ReserveSize, MEM_RELEASE);
         }
         else
         {
@@ -1689,13 +1676,7 @@ RtlCreateHeap(ULONG Flags,
         if (Parameters->CommitRoutine) return NULL;
 
         /* Reserve memory */
-        Status = ZwAllocateVirtualMemory(NtCurrentProcess(),
-                                         (PVOID *)&Heap,
-                                         0,
-                                         &TotalSize,
-                                         MEM_RESERVE,
-                                         (Flags & HEAP_CREATE_ENABLE_EXECUTE) ?
-                                             PAGE_EXECUTE_READWRITE : PAGE_READWRITE);
+        Status = RtlpAllocateHeapMemory(Flags, (PVOID *)&Heap, &TotalSize, MEM_RESERVE);
 
         if (!NT_SUCCESS(Status))
         {
@@ -1712,13 +1693,7 @@ RtlCreateHeap(ULONG Flags,
     if (CommittedAddress == UncommittedAddress)
     {
         /* Commit the required size */
-        Status = ZwAllocateVirtualMemory(NtCurrentProcess(),
-                                         &CommittedAddress,
-                                         0,
-                                         &CommitSize,
-                                         MEM_COMMIT,
-                                         (Flags & HEAP_CREATE_ENABLE_EXECUTE) ?
-                                             PAGE_EXECUTE_READWRITE : PAGE_READWRITE);
+        Status = RtlpAllocateHeapMemory(Flags, &CommittedAddress, &CommitSize, MEM_COMMIT);
 
         DPRINT("Committed %Iu bytes at base %p\n", CommitSize, CommittedAddress);
 
@@ -1727,10 +1702,8 @@ RtlCreateHeap(ULONG Flags,
             DPRINT1("Failure, Status 0x%08X\n", Status);
 
             /* Release memory if it was reserved */
-            if (!Addr) ZwFreeVirtualMemory(NtCurrentProcess(),
-                                           (PVOID *)&Heap,
-                                           &TotalSize,
-                                           MEM_RELEASE);
+            if (!Addr)
+                RtlpFreeHeapMemory(Flags, (PVOID *)&Heap, &TotalSize, MEM_RELEASE);
 
             return NULL;
         }
@@ -1815,10 +1788,7 @@ RtlDestroyHeap(HANDLE HeapPtr) /* [in] Handle of heap */
         BaseAddress = (PVOID)VirtualEntry;
         Current = Current->Flink;
         Size = 0;
-        ZwFreeVirtualMemory(NtCurrentProcess(),
-                            &BaseAddress,
-                            &Size,
-                            MEM_RELEASE);
+        RtlpFreeHeapMemory(Heap->Flags, &BaseAddress, &Size, MEM_RELEASE);
     }
 
     /* Delete tags and remove heap from the process heaps list in user mode */
@@ -2274,13 +2244,7 @@ RtlAllocateHeap(IN PVOID HeapPtr,
             AllocationSize = RtlpGetAllocationSize(Heap, Size, TRUE);
         AllocationSize += sizeof(HEAP_VIRTUAL_ALLOC_ENTRY) - sizeof(HEAP_ENTRY);
 
-        Status = ZwAllocateVirtualMemory(NtCurrentProcess(),
-                                         (PVOID *)&VirtualBlock,
-                                         0,
-                                         &AllocationSize,
-                                         MEM_COMMIT,
-                                         (Heap->Flags & HEAP_CREATE_ENABLE_EXECUTE) ?
-                                             PAGE_EXECUTE_READWRITE : PAGE_READWRITE);
+        Status = RtlpAllocateHeapMemory(Heap->Flags, (PVOID *)&VirtualBlock, &AllocationSize, MEM_COMMIT);
 
         if (!NT_SUCCESS(Status))
         {
@@ -2582,10 +2546,7 @@ LOGICAL NTAPI RtlFreeHeap(
         // TODO: Tagging
 
         BlockSize = 0;
-        Status = ZwFreeVirtualMemory(NtCurrentProcess(),
-                                     (PVOID *)&VirtualEntry,
-                                     &BlockSize,
-                                     MEM_RELEASE);
+        Status = RtlpFreeHeapMemory(Heap->Flags, (PVOID *)&VirtualEntry, &BlockSize, MEM_RELEASE);
 
         /* TODO: in user mode, flush the secure memory cache and retry when the block is secured memory */
         if (!NT_SUCCESS(Status))
@@ -3095,10 +3056,7 @@ RtlReAllocateHeap(HANDLE HeapPtr,
                 DecommitSize = (OldIndex << HEAP_ENTRY_SHIFT) - AllocationSize;
 
                 /* Release the memory */
-                Status = ZwFreeVirtualMemory(NtCurrentProcess(),
-                                             (PVOID *)&DecommitBase,
-                                             &DecommitSize,
-                                             MEM_DECOMMIT);
+                Status = RtlpFreeHeapMemory(Heap->Flags, (PVOID *)&DecommitBase, &DecommitSize, MEM_DECOMMIT);
 
                 if (!NT_SUCCESS(Status))
                 {

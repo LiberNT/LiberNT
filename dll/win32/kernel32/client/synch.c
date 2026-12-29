@@ -411,10 +411,14 @@ SetWaitableTimer(IN HANDLE hTimer,
                         (PLARGE_INTEGER)pDueTime,
                         (PTIMER_APC_ROUTINE)pfnCompletionRoutine,
                         lpArgToCompletionRoutine,
-                        (BOOLEAN)fResume,
+                        !!fResume,
                         lPeriod,
                         NULL);
-    if (NT_SUCCESS(Status)) return TRUE;
+    if (NT_SUCCESS(Status))
+    {
+        SetLastError(Status == STATUS_TIMER_RESUME_IGNORED ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS);
+        return TRUE;
+    }
 
     /* If we got here, then we failed */
     BaseSetLastNTError(Status);

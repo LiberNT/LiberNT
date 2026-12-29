@@ -578,6 +578,32 @@ RemoveLooseFolder(
     RemoveDirectoryW(Path);
 }
 
+/* Windows 11 reports a successful removal as registered too */
+static void
+CheckIsRegistered(
+    _In_ IDeploymentResult *Result,
+    _In_ const char *What,
+    _In_ HRESULT Extended)
+{
+    IDeploymentResult2 *Result2 = NULL;
+    IDeploymentResult *Same = NULL;
+    boolean Registered = 0x55;
+    HRESULT hr;
+
+    hr = IDeploymentResult_QueryInterface(Result, &IID_IDeploymentResult2, (void **)&Result2);
+    ok(hr == S_OK && Result2, "%s: IDeploymentResult2 query returned %#lx\n", What, hr);
+    if (FAILED(hr) || !Result2)
+        return;
+    hr = IDeploymentResult2_get_IsRegistered(Result2, &Registered);
+    ok(hr == S_OK, "%s: get_IsRegistered returned %#lx\n", What, hr);
+    ok(Registered == SUCCEEDED(Extended), "%s: IsRegistered %d for %#lx\n", What, Registered, Extended);
+    hr = IDeploymentResult2_QueryInterface(Result2, &IID_IDeploymentResult, (void **)&Same);
+    ok(hr == S_OK && Same == Result, "%s: IDeploymentResult query returned %#lx, %p for %p\n", What, hr, Same, Result);
+    if (Same)
+        IDeploymentResult_Release(Same);
+    IDeploymentResult2_Release(Result2);
+}
+
 static HRESULT
 FinishDeployment(
     _In_ IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress *Operation,
@@ -616,6 +642,7 @@ FinishDeployment(
             trace("%s: %#lx, %#lx %ls\n", What, ErrorCode, Extended, WindowsGetStringRawBuffer(Text, NULL));
         ok(SUCCEEDED(Extended) == (WindowsGetStringLen(Text) == 0), "%s: error text %ls for %#lx\n", What,
            WindowsGetStringRawBuffer(Text, NULL), Extended);
+        CheckIsRegistered(Result, What, Extended);
         WindowsDeleteString(Text);
         IDeploymentResult_Release(Result);
     }

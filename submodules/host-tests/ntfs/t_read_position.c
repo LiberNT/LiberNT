@@ -11,6 +11,7 @@
 static FILE_OBJECT File;
 static DEVICE_OBJECT Device;
 static ULONG Reads;
+static BOOLEAN ChangePosition;
 
 BOOLEAN IoCountOperations;
 POBJECT_TYPE IoFileObjectType;
@@ -40,6 +41,7 @@ static BOOLEAN NTAPI Read(PFILE_OBJECT Object, PLARGE_INTEGER Offset, ULONG Leng
     HOST_CHECK(Object == &File && Target == &Device);
     HOST_CHECK(Object->Busy && Wait);
     Reads++;
+    if (ChangePosition) Object->CurrentByteOffset.QuadPart = 42;
     IoStatus->Status = Length && Offset->QuadPart >= 8 ? STATUS_END_OF_FILE : STATUS_SUCCESS;
     IoStatus->Information = Offset->QuadPart < 8 ? min(Length, 8 - Offset->LowPart) : 0;
     return TRUE;
@@ -63,10 +65,31 @@ static VOID CheckPosition(ULONG Length, ULONG Start, NTSTATUS Expected, ULONG By
     HOST_CHECK(!File.Busy);
 }
 
+static VOID CheckReadAt(ULONG Start, ULONG Position, NTSTATUS Expected, ULONG Bytes)
+{
+    UCHAR Buffer[4];
+    LARGE_INTEGER Offset;
+    IO_STATUS_BLOCK IoStatus = {0};
+    NTSTATUS Status;
+    ULONG Previous = Reads;
+
+    Offset.QuadPart = Start;
+    File.CurrentByteOffset.QuadPart = Position;
+    Status = LntReadFileAt(&File, NULL, &IoStatus, Buffer, sizeof(Buffer), &Offset);
+    HOST_CHECK(Reads == Previous + 1);
+    HOST_CHECK(Status == Expected);
+    HOST_CHECK(IoStatus.Status == Expected && IoStatus.Information == Bytes);
+    HOST_CHECK(File.CurrentByteOffset.QuadPart == Position);
+    HOST_CHECK(!File.Busy);
+}
+
 int main(void)
 {
     static DRIVER_OBJECT Driver;
     static FAST_IO_DISPATCH FastIo;
+    LARGE_INTEGER Negative;
+    IO_STATUS_BLOCK IoStatus;
+    UCHAR Buffer;
 
     Device.DriverObject = &Driver;
     Driver.FastIoDispatch = &FastIo;
@@ -81,5 +104,12 @@ int main(void)
     CheckPosition(4, 1, STATUS_SUCCESS, 4, 5);
     CheckPosition(4, 6, STATUS_SUCCESS, 2, 8);
     CheckPosition(4, 12, STATUS_END_OF_FILE, 0, 3);
+    ChangePosition = TRUE;
+    CheckReadAt(1, 7, STATUS_SUCCESS, 4);
+    CheckReadAt(6, 12345, STATUS_SUCCESS, 2);
+    CheckReadAt(12, 12345, STATUS_END_OF_FILE, 0);
+    Negative.QuadPart = -1;
+    HOST_CHECK(LntReadFileAt(&File, NULL, &IoStatus, &Buffer, 1, &Negative) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(!File.Busy && File.CurrentByteOffset.QuadPart == 12345);
     return HOST_CHECK_DONE();
 }

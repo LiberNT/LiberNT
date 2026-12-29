@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Tests bitmaps shared with a WIC bitmap lock
+ * PURPOSE:     Tests bitmaps shared with a WIC bitmap lock or with another bitmap
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -47,7 +47,7 @@ static ID2D1RenderTarget *CreateTarget(ID2D1Factory *Factory, IWICBitmap *Bitmap
     return Target;
 }
 
-static void CheckPixels(IWICBitmap *Bitmap)
+static void CheckPixels(IWICBitmap *Bitmap, UINT32 Alpha, const char *Name)
 {
     WICRect Rect = { 0, 0, SIDE, SIDE };
     IWICBitmapLock *Lock;
@@ -71,8 +71,8 @@ static void CheckPixels(IWICBitmap *Bitmap)
             {
                 UINT32 Pixel = *(const UINT32 *)(Data + Y * Stride + X * 4);
 
-                ok(Pixel == SourcePixels[Y * SIDE + X], "pixel (%u,%u) is 0x%08x, expected 0x%08x\n", X, Y, Pixel,
-                   SourcePixels[Y * SIDE + X]);
+                ok(Pixel == (SourcePixels[Y * SIDE + X] | Alpha), "%s: pixel (%u,%u) is 0x%08x, expected 0x%08x\n", Name,
+                   X, Y, Pixel, SourcePixels[Y * SIDE + X] | Alpha);
             }
         }
     }
@@ -87,7 +87,7 @@ static void TestShareLock(ID2D1Factory *Factory, IWICImagingFactory *Wic)
     D2D1_COLOR_F Clear = { 0.0f, 0.0f, 0.0f, 0.0f };
     WICRect Rect = { 0, 0, SIDE, SIDE };
     IWICBitmap *Source, *Destination;
-    ID2D1RenderTarget *Target;
+    ID2D1RenderTarget *Target = NULL;
     D2D1_PIXEL_FORMAT Format;
     IWICBitmapLock *Lock;
     ID2D1Bitmap *Bitmap;
@@ -98,15 +98,15 @@ static void TestShareLock(ID2D1Factory *Factory, IWICImagingFactory *Wic)
     Source = CreateWicBitmap(Wic, SourcePixels);
     Destination = CreateWicBitmap(Wic, Black);
     if (!Source || !Destination)
-        return;
+        goto Cleanup;
     Target = CreateTarget(Factory, Destination);
     if (!Target)
-        return;
+        goto Cleanup;
 
     hr = IWICBitmap_Lock(Source, &Rect, WICBitmapLockRead, &Lock);
     ok(hr == S_OK, "Lock returned 0x%08lx\n", hr);
     if (FAILED(hr))
-        return;
+        goto Cleanup;
 
     Bitmap = NULL;
     hr = ID2D1RenderTarget_CreateSharedBitmap(Target, &IID_IWICBitmapLock, Lock, &OtherFormat, &Bitmap);
@@ -146,11 +146,97 @@ static void TestShareLock(ID2D1Factory *Factory, IWICImagingFactory *Wic)
     }
     IWICBitmapLock_Release(Lock);
     if (Drawn)
-        CheckPixels(Destination);
+        CheckPixels(Destination, 0, "lock");
 
+Cleanup:
+    if (Target)
+        ID2D1RenderTarget_Release(Target);
+    if (Destination)
+        IWICBitmap_Release(Destination);
+    if (Source)
+        IWICBitmap_Release(Source);
+}
+
+static void DrawShared(ID2D1RenderTarget *Target, IWICBitmap *Destination, ID2D1Bitmap *Source,
+                       const D2D1_BITMAP_PROPERTIES *Properties, UINT32 Alpha, const char *Name)
+{
+    D2D1_COLOR_F Clear = { 0.0f, 0.0f, 0.0f, 0.0f };
+    D2D1_PIXEL_FORMAT Format;
+    ID2D1Bitmap *Bitmap = NULL;
+    HRESULT hr;
+
+    hr = ID2D1RenderTarget_CreateSharedBitmap(Target, &IID_ID2D1Bitmap, Source, Properties, &Bitmap);
+    ok(hr == S_OK, "%s: CreateSharedBitmap returned 0x%08lx\n", Name, hr);
+    if (!Bitmap)
+        return;
+    Format = ID2D1Bitmap_GetPixelFormat(Bitmap);
+    ok(Format.alphaMode == (Alpha ? D2D1_ALPHA_MODE_IGNORE : D2D1_ALPHA_MODE_PREMULTIPLIED), "%s: alpha mode is %u\n",
+       Name, Format.alphaMode);
+
+    ID2D1RenderTarget_BeginDraw(Target);
+    ID2D1RenderTarget_Clear(Target, &Clear);
+    ID2D1RenderTarget_DrawBitmap(Target, Bitmap, NULL, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, NULL);
+    hr = ID2D1RenderTarget_EndDraw(Target, NULL, NULL);
+    ok(hr == S_OK, "%s: EndDraw returned 0x%08lx\n", Name, hr);
+    ID2D1Bitmap_Release(Bitmap);
+    CheckPixels(Destination, Alpha, Name);
+}
+
+static void TestShareBitmap(ID2D1Factory *Factory, IWICImagingFactory *Wic)
+{
+    static const UINT32 Black[SIDE * SIDE];
+    D2D1_BITMAP_PROPERTIES Same = { { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED }, 96.0f, 96.0f };
+    D2D1_BITMAP_PROPERTIES Opaque = { { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE }, 96.0f, 96.0f };
+    D2D1_SIZE_U Size = { SIDE, SIDE };
+    ID2D1BitmapRenderTarget *Compatible;
+    ID2D1Bitmap *Source = NULL;
+    ID2D1RenderTarget *Target;
+    IWICBitmap *Destination;
+    HRESULT hr;
+
+    Destination = CreateWicBitmap(Wic, Black);
+    if (!Destination)
+        return;
+    Target = CreateTarget(Factory, Destination);
+    if (!Target)
+    {
+        IWICBitmap_Release(Destination);
+        return;
+    }
+
+    hr = ID2D1RenderTarget_CreateBitmap(Target, Size, SourcePixels, SIDE * 4, &Same, &Source);
+    ok(hr == S_OK, "CreateBitmap returned 0x%08lx\n", hr);
+    if (Source)
+    {
+        DrawShared(Target, Destination, Source, NULL, 0, "bitmap, no properties");
+        DrawShared(Target, Destination, Source, &Same, 0, "bitmap, same format");
+        DrawShared(Target, Destination, Source, &Opaque, 0xff000000, "bitmap, ignored alpha");
+    }
+
+    hr = ID2D1RenderTarget_CreateCompatibleRenderTarget(Target, NULL, &Size, NULL,
+                                                        D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE, &Compatible);
+    ok(hr == S_OK, "CreateCompatibleRenderTarget returned 0x%08lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        ID2D1Bitmap *Drawn = NULL;
+
+        hr = ID2D1BitmapRenderTarget_GetBitmap(Compatible, &Drawn);
+        ok(hr == S_OK, "GetBitmap returned 0x%08lx\n", hr);
+        if (Drawn)
+        {
+            hr = ID2D1Bitmap_CopyFromMemory(Drawn, NULL, SourcePixels, SIDE * 4);
+            ok(hr == S_OK, "CopyFromMemory returned 0x%08lx\n", hr);
+            DrawShared(Target, Destination, Drawn, &Opaque, 0xff000000, "render target, ignored alpha");
+        }
+        if (Drawn)
+            ID2D1Bitmap_Release(Drawn);
+        ID2D1BitmapRenderTarget_Release(Compatible);
+    }
+
+    if (Source)
+        ID2D1Bitmap_Release(Source);
     ID2D1RenderTarget_Release(Target);
     IWICBitmap_Release(Destination);
-    IWICBitmap_Release(Source);
 }
 
 START_TEST(SharedBitmap)
@@ -167,7 +253,10 @@ START_TEST(SharedBitmap)
     hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &IID_ID2D1Factory, NULL, (void **)&Factory);
     ok(hr == S_OK, "D2D1CreateFactory returned 0x%08lx\n", hr);
     if (Wic && Factory)
+    {
         TestShareLock(Factory, Wic);
+        TestShareBitmap(Factory, Wic);
+    }
     if (Factory)
         ID2D1Factory_Release(Factory);
     if (Wic)

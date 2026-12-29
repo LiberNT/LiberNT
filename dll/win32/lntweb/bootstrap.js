@@ -851,6 +851,29 @@
             Collator: class { compare(a, b) { return a < b ? -1 : a > b ? 1 : 0; } },
             PluralRules: class { select(n) { return n === 1 ? "one" : "other"; } },
         };
+        /* Only English is formatted, so only English is supported */
+        const supportedLocales = locales => {
+            if (locales === undefined)
+                return [];
+            if (locales === null)
+                throw new g.TypeError("Cannot convert undefined or null to object");
+            const found = [];
+            for (const tag of typeof locales === "string" ? [locales] : Array.from(locales)) {
+                if (typeof tag !== "string" && (typeof tag !== "object" || tag === null))
+                    throw new g.TypeError("locale must be a string or an object");
+                const parts = String(tag).split("-");
+                if (!/^([a-z]{2,3}|[a-z]{5,8})$/i.test(parts[0]) || !parts.slice(1).every(part => /^[a-z0-9]{1,8}$/i.test(part)))
+                    throw new g.RangeError("invalid language tag");
+                const name = parts.map((part, i) => !i ? part.toLowerCase() : part.length === 2 && parts[i - 1].length > 1 ? part.toUpperCase()
+                    : part.length === 4 && i === 1 ? part[0].toUpperCase() + part.slice(1).toLowerCase() : part.toLowerCase()).join("-");
+                if (/^en(-|$)/.test(name) && !found.includes(name))
+                    found.push(name);
+            }
+            return found;
+        };
+        for (const name of ["Collator", "DateTimeFormat", "NumberFormat", "PluralRules"])
+            Object.defineProperty(g.Intl[name], "supportedLocalesOf", { configurable: true, enumerable: false, writable: true,
+                value: { supportedLocalesOf(locales) { return supportedLocales(locales); } }.supportedLocalesOf });
     }
     if (!g.TextEncoder) {
         g.TextEncoder = class { encode(s = "") { const u = unescape(encodeURIComponent(s)); return Uint8Array.from(u, c => c.charCodeAt(0)); } };
@@ -2020,8 +2043,16 @@
             Object.defineProperty(form, "elements", { configurable: true, get() { return controls(this); } });
 
         const animated = new WeakMap();
+        let matchedText = null, matchedRules = null;
         const animationMatcher = () => {
-            const text = [...document.querySelectorAll("style")].map(n => n.textContent || "").join("\n");
+            const text = activeSheets(document).filter(el => !unloadedSheets.has(el)).map(sheetSource).join("\n").replace(/\/\*[^]*?\*\//g, "");
+            if (text !== matchedText) {
+                matchedText = text;
+                matchedRules = parseAnimations(text);
+            }
+            return matchedRules;
+        };
+        const parseAnimations = text => {
             if (!/@keyframes/i.test(text)) return () => null;
             const frames = new Set();
             let m;
@@ -2713,7 +2744,7 @@
         const WINDOW_INTERFACES = [
             "Attr", "CSSRule", "CSSStyleDeclaration", "CSSStyleRule", "CSSStyleSheet", "CharacterData", "ClientRect", "ClientRectList",
             "Comment", ["Console", 10], "ControlRangeCollection", ["Crypto", 11], "CustomEvent", "DOMException", "DOMImplementation", "DOMParser",
-            ["DOMTokenList", 10], "Document", "DocumentFragment", "DocumentType", "Element", "Event", "HTMLAnchorElement", "HTMLAreaElement",
+            ["DOMTokenList", 10], "Document", "DocumentFragment", "DocumentType", "Element", ["ErrorEvent", 10], "Event", "HTMLAnchorElement", "HTMLAreaElement",
             "HTMLBRElement", "HTMLBaseElement", "HTMLBaseFontElement", "HTMLBlockElement", "HTMLBodyElement", "HTMLButtonElement",
             "HTMLCollection", "HTMLDDElement", "HTMLDListElement", "HTMLDTElement", "HTMLDirectoryElement", "HTMLDivElement",
             ["HTMLDocument", 11], "HTMLElement", "HTMLEmbedElement", "HTMLFieldSetElement", "HTMLFontElement", "HTMLFormElement",
@@ -4141,6 +4172,7 @@
             const mode = documentMode(document);
             N.legacyScript(mode < 9);
             N.jscriptFunctions(true);
+            N.plainProtoLiterals(mode < 11);
             g.__lntDomExceptionMode(mode);
             const hide = names => { for (const name of names) delete g[name]; };
             if (mode < 9 && !hiddenDoctypes.has(document)) {
@@ -4176,7 +4208,7 @@
             }
             if (mode < 9) {
                 shieldModeProps(Array.prototype, { forEach: 9, indexOf: 9, map: 9 });
-                shieldModeProps(Array, { isArray: 9 });
+                shieldModeProps(g.Array, { isArray: 9 });
                 shieldModeProps(String.prototype, { trim: 9 });
                 shieldModeProps(Date.prototype, { toISOString: 9 });
             }
@@ -4186,7 +4218,7 @@
                 const hasInstance = Function.prototype[hasInstanceKey];
                 /* the objects of the page are host objects below document mode 9: not instances of Object */
                 const objectInstance = function (o) { return legacyHostObject(o) ? false : hasInstance.call(this, o); };
-                g.Object = new Proxy(Object, {
+                g.Object = new Proxy(g.Object, {
                     get: (t, k) => hiddenStatics.includes(k) ? undefined : k === hasInstanceKey ? objectInstance : t[k],
                     has: (t, k) => !hiddenStatics.includes(k) && k in t,
                 });
@@ -5052,6 +5084,8 @@
                 if (!g.HTMLDocument && document.constructor)
                     g.HTMLDocument = document.constructor;
             }
+            if (mode >= 10 && !g.ErrorEvent && g.Event)
+                g.ErrorEvent = class extends g.Event {};
             if (mode >= 9)
                 for (const entry of WINDOW_INTERFACES) {
                     const [name, min, max] = typeof entry === "string" ? [entry, 9, 11] : entry;
@@ -5331,7 +5365,7 @@
                 for (const [name, members] of [["StyleSheet", ["disabled", "href", "media", "ownerNode", "parentStyleSheet", "title", "type"]], ["CSSStyleSheet", ["addImport", "addPageRule", "addRule", "cssRules", "cssText", "deleteRule", "href", "id", "imports", "insertRule", "isAlternate", "isPrefAlternate", "ownerRule", "owningElement", "pages", "readOnly", "removeImport", "removeRule", "rules"]], ["CSSStyleRule", ["readOnly", "selectorText", "style"]], ["XMLSerializer", ["serializeToString"]]])
                     ieShadowMembers(name, members);
                 /* linkedom has no sheet for a detached element or a link outside the document: the bridge's sheet stands in */
-                pageSheetOf = el => {
+                rawSheetOf = el => {
                     let raw = null;
                     try {
                         if (el && el.nodeType === 1) {
@@ -5347,8 +5381,14 @@
                                 raw = rawSheetGetters[el.localName].call(el);
                         }
                     } catch (e) {}
-                    if (raw)
+                    return raw;
+                };
+                pageSheetOf = el => {
+                    const raw = rawSheetOf(el);
+                    if (raw) {
                         pageSheetOwners.set(raw, el);
+                        watchSheet(raw);
+                    }
                     return ieWrap(raw || sheetOf(el), "sheet");
                 };
                 /* Members of IE that the sheet of linkedom lacks come from the bridge's sheet of the element */
@@ -7721,12 +7761,16 @@
             return;
         const href = el.getAttribute("href");
         const url = href ? absoluteUrl(href) : "";
+        unloadedSheets.add(el);
         addTimer(() => {
             if (el.getAttribute("href") !== href)
                 return;
             const ok = resourceLoads(url);
-            if (ok)
+            if (ok) {
                 N.stylesheet(href, "");
+                unloadedSheets.delete(el);
+                linkedTexts.delete(url);
+            }
             const event = ieEvent(ok ? "load" : "error", {});
             if (!el.isConnected)
                 sources.set(event, null);
@@ -12039,8 +12083,47 @@
     };
     const sheetOwners = new WeakMap(), sheetObjects = new WeakMap();
     /* One object for the sheet, the styleSheet and the item of document.styleSheets, as IE has one */
-    let pageSheetOf = null;
+    let pageSheetOf = null, rawSheetOf = null;
     const pageSheetOwners = new WeakMap();
+    const sheetEdits = new WeakMap();
+    /* TODO: a change through the style of a rule is not counted, the view keeps the old declaration */
+    const watchSheet = raw => {
+        if (sheetEdits.has(raw))
+            return;
+        sheetEdits.set(raw, 0);
+        for (const name of ["insertRule", "deleteRule"]) {
+            const method = raw[name];
+            if (typeof method === "function")
+                Object.defineProperty(raw, name, { configurable: true, writable: true, value: function (...args) {
+                    const result = method.apply(this, args);
+                    sheetEdits.set(raw, sheetEdits.get(raw) + 1);
+                    return result;
+                } });
+        }
+    };
+    const sheetEditCount = el => {
+        const raw = rawSheetOf && rawSheetOf(el);
+        return (raw && sheetEdits.get(raw)) || 0;
+    };
+    const styleText = el => sheetEditCount(el) ? Array.from(rawSheetOf(el).cssRules, rule => rule.cssText).join("\n") : el.textContent || "";
+    const linkedTexts = new Map(), unloadedSheets = new WeakSet();
+    const sheetSource = el => {
+        if (el.localName === "style")
+            return styleText(el);
+        const url = resolve(rawAttribute(el, "href") || "");
+        if (!url)
+            return "";
+        if (!linkedTexts.has(url)) {
+            let text = null;
+            try { text = N.fetch(url); } catch (e) {}
+            linkedTexts.set(url, text === null || text === undefined ? "" : String(text));
+        }
+        return linkedTexts.get(url);
+    };
+    const activeSheets = d => [...d.querySelectorAll("style,link")].filter(el => {
+        const media = rawAttribute(el, "media");
+        return (el.localName === "style" || /(^|\s)stylesheet(\s|$)/i.test(rawAttribute(el, "rel") || "")) && el.disabled !== true && (!media || mediaHolds(media));
+    });
     /* [object CSSStyleSheet], measured on Windows 11 on 2026-12-13 */
     const sheetTag = Object.create(Object.prototype);
     Object.defineProperty(sheetTag, Symbol.toStringTag, { configurable: true, value: "CSSStyleSheet" });
@@ -12654,20 +12737,6 @@
         const INHERITED = new Set(`color cursor direction font-family font-size font-style font-variant font-weight letter-spacing line-height
                                    list-style-image list-style-position list-style-type text-align text-indent text-transform visibility
                                    white-space word-break word-spacing word-wrap writing-mode border-collapse`.split(/\s+/));
-        const linkedTexts = new Map();
-        const sheetSource = el => {
-            if (tag(el) === "style")
-                return String(el.textContent || "");
-            const url = resolve(rawAttribute(el, "href") || "");
-            if (!url)
-                return "";
-            if (!linkedTexts.has(url)) {
-                let text = null;
-                try { text = N.fetch(url); } catch (e) {}
-                linkedTexts.set(url, text === null || text === undefined ? "" : String(text));
-            }
-            return linkedTexts.get(url);
-        };
         /* the rules of a sheet in order: the sheets that @import names are not read */
         const parsedSheets = new Map();
         const parseRules = text => {
@@ -12724,10 +12793,7 @@
             const d = el.ownerDocument, found = { plain: "", important: "" }, at = { plain: -1, important: -1 };
             if (!d || !d.querySelectorAll || !el.isConnected)
                 return found;
-            for (const owner of d.querySelectorAll("style,link")) {
-                const media = rawAttribute(owner, "media");
-                if (tag(owner) === "link" && !/(^|\s)stylesheet(\s|$)/i.test(rawAttribute(owner, "rel") || "") || owner.disabled === true || media && !mediaHolds(media))
-                    continue;
+            for (const owner of activeSheets(d)) {
                 const text = sheetSource(owner);
                 if (!parsedSheets.has(text))
                     parsedSheets.set(text, parseRules(text.replace(/\/\*[^]*?\*\/|<!--|-->/g, "")));
@@ -13023,6 +13089,8 @@
         } catch (e) {
             parts.push("?");
         }
+        for (const el of doc.querySelectorAll("style"))
+            parts.push(String(sheetEditCount(el)));
         return parts.join("");
     };
     g.__lntSerialize = () => {
@@ -13067,7 +13135,13 @@
                     stateAttr(el, "value", String(el.value));
             }
         }
-        const html = "<!DOCTYPE html>" + document.documentElement.outerHTML;
+        const html = "<!DOCTYPE html>" + document.documentElement.outerHTML.replace(
+            /<(script|style)\b[^]*?<\/\1>|(<noscript\b[^>]*>)[^]*?(<\/noscript>)/gi, (all, raw, begin, end) => {
+                if (!raw)
+                    return begin + end;
+                const open = /^<style\b[^>]*\bdata-lntid="(\d+)"[^>]*>/i.exec(all), el = open && rendered.get(open[1]);
+                return el && sheetEditCount(el) ? open[0] + styleText(el).replace(/<\/(?=style)/gi, "<\\/") + "</style>" : all;
+            });
         for (const el of elements)
             rawRemove(el, "data-lntid");
         for (const [el, name, old] of restore.reverse()) {

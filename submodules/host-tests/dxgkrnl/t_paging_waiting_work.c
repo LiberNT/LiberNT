@@ -119,7 +119,7 @@ NTSTATUS DxgkPrepareTrackedDmaBuffer(PDXGKRNL_ADAPTER A, CONST DXGKRNL_TRACK_DMA
 {
     PPAGING_JOB Job = JobOf(Args->DmaBuffer);
 
-    HOST_CHECK(A == &Adapter && Args->MemoryWork);
+    HOST_CHECK(A == &Adapter && Args->MemoryWork == !Miniport.InitData.s.DxgkDdiSubmitCommand);
     *Entry = &Job->Tracker;
     return STATUS_SUCCESS;
 }
@@ -149,7 +149,7 @@ static VOID Clean(PDXGKRNL_DMA_BUFFER Buffer)
 {
     PPAGING_JOB Job = JobOf(Buffer);
 
-    HOST_CHECK(!Job->Ran);
+    HOST_CHECK(Job->Ran + 1 == Job->Patched);
     HOST_CHECK(Job->Patched);
     ++Job->Cleaned;
 }
@@ -177,8 +177,17 @@ static NTSTATUS APIENTRY Patch(HANDLE Handle, const DXGKARG_PATCH *Args)
 
     HOST_CHECK(Handle == &Adapter && AtDdi == 1 && Calls > 0);
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    HOST_CHECK(Args->Flags.Paging);
-    HOST_CHECK(!Job->Ran);
+    if (Args->Flags.Present)
+    {
+        HOST_CHECK(Args->AllocationListSize == 1 && Args->pAllocationList[0].hDeviceSpecificAllocation == &Adapter);
+        HOST_CHECK(Args->PatchLocationListSize == 1 && Args->pPatchLocationList[0].PatchOffset == 12);
+        HOST_CHECK(Args->DmaBufferPrivateDataSize == sizeof(ULONG) && *(PULONG)Args->pDmaBufferPrivateData == 106);
+    }
+    else
+    {
+        HOST_CHECK(Args->Flags.Paging);
+        HOST_CHECK(!Job->Ran);
+    }
     ++Job->Patched;
     Job->PatchFence = Args->SubmissionFenceId;
     Job->Commands[15] = Args->SubmissionFenceId;
@@ -479,6 +488,84 @@ static VOID TestRefusals(VOID)
     CheckIdle();
 }
 
+BOOLEAN FASTCALL KeTestSpinLock(PKSPIN_LOCK Lock) { return !*Lock; }
+
+VOID DxgkpStampTrackedDmaReferencesLocked(PDXGKRNL_ADAPTER A, PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
+{
+    HOST_CHECK(A == &Adapter && A->SubmitDmaLock);
+    DxgkStampTrackedDmaBufferReferences(A, Entry);
+}
+
+static NTSTATUS APIENTRY SubmitPhysical(HANDLE Handle, const DXGKARG_SUBMITCOMMAND *Args)
+{
+    PPAGING_JOB Job = &Jobs[0];
+
+    HOST_CHECK(Handle == &Adapter && AtDdi == 1);
+    HOST_CHECK(Args->Flags.Resubmission == (Job->Ran != 0));
+    HOST_CHECK(Job->Commands[15] == Args->SubmissionFenceId);
+    HOST_CHECK(Job->Patched == Job->Ran + 1 && Job->Cleaned == Job->Patched);
+    Job->RunFence = Args->SubmissionFenceId;
+    ++Job->Ran;
+    Ran(Job->RunFence);
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN NTAPI DxgkFailTrackedDmaBuffer(PDXGKRNL_ADAPTER A, PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
+{
+    PPAGING_JOB Job = JobOf(Entry);
+
+    HOST_CHECK(A == &Adapter && !Job->Cancelled && Job->Committed == 1);
+    HOST_CHECK(Entry->FenceIdentityOwned);
+    HOST_CHECK(Dxgmms2TimelineReleaseFence(&Provider.Timeline, Generation, 0, Entry->SubmissionFenceId));
+    ++Job->Cancelled;
+    return TRUE;
+}
+
+static VOID TestRenderReplay(BOOLEAN Fail)
+{
+    DXGKRNL_TRACK_DMA_ARGS Args = {0};
+    DXGK_ALLOCATIONLIST Allocation = {0};
+    D3DDDI_PATCHLOCATIONLIST Location = {0};
+    ULONG Private = 106;
+    PPAGING_JOB Job = &Jobs[0];
+    PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched = &Adapter.Mms2SchedulerInterface;
+    ULONGLONG Cookie;
+    ULONG Count;
+    KIRQL OldIrql;
+
+    Start();
+    Miniport.InitData.s.DxgkDdiSubmitCommand = SubmitPhysical;
+    Allocation.hDeviceSpecificAllocation = &Adapter;
+    Location.PatchOffset = 12;
+    HOST_CHECK(VidSchSubmitCommandTracked(&Adapter, 0, 0, &Job->Buffer, &Private, sizeof(Private), &Allocation, 1, &Location, 1, NULL, &Adapter, 0, &Args, VIDSCH_SUBMITFLAG_PRESENT, 0, &Job->ReturnedFence) == STATUS_SUCCESS);
+    HOST_CHECK(Job->RunFence == 1 && Job->Committed == 1);
+    Allocation.hDeviceSpecificAllocation = NULL;
+    Location.PatchOffset = Private = 0;
+    KeAcquireSpinLock(&Engine.QueueLock, &OldIrql);
+    HOST_CHECK(VidSchpTryTransitionEngine(&Engine, VidSchEngineRunning, VidSchEngineResetting));
+    HOST_CHECK(Sched->ResetDispatched(&Provider, 0, &Cookie, 1, &Count) == STATUS_SUCCESS && Count == 1);
+    PLIST_ENTRY Active = RemoveHeadList(&Engine.ActivePacketList);
+    InitializeListHead(Active);
+    HOST_CHECK(VidSchpTryTransitionEngine(&Engine, VidSchEngineResetting, VidSchEngineResetComplete));
+    HOST_CHECK(VidSchpTryTransitionEngine(&Engine, VidSchEngineResetComplete, VidSchEngineIdle));
+    KeReleaseSpinLock(&Engine.QueueLock, OldIrql);
+    FlushFails = Fail;
+    HOST_CHECK(VidSchpKickEngine(&Engine, NULL));
+    if (Fail && Job->Ran == 1)
+    {
+        HOST_CHECK(Job->Patched == 2 && Job->Cleaned == 1 && Job->Cancelled == 1);
+        HOST_CHECK(!Adapter.WithdrawnDma.Next);
+        CheckIdle();
+        return;
+    }
+    HOST_CHECK(!Fail);
+    HOST_CHECK(Job->RunFence > Job->ReturnedFence && Job->RunFence == Job->Tracker.SubmissionFenceId);
+    HOST_CHECK(Job->StampFence == Job->RunFence && Job->Committed == 1);
+    HOST_CHECK(Job->Patched == 2 && Job->Cleaned == 2 && Job->Ran == 2);
+    Complete(Job->RunFence);
+    CheckIdle();
+}
+
 int main(void)
 {
     ULONG Waiting, Paging;
@@ -490,5 +577,7 @@ int main(void)
     TestKickWhilePatching();
     TestAbortWhilePatching();
     TestRefusals();
+    TestRenderReplay(FALSE);
+    TestRenderReplay(TRUE);
     return HOST_CHECK_DONE();
 }
