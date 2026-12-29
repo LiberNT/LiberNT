@@ -133,3 +133,9 @@ add_test(NAME rtl_sidhash COMMAND rtl_sidhash)
 set_tests_properties(rtl_sidhash PROPERTIES TIMEOUT 20)
 
 host_c_test(NAME rtl.unicode_string_printfex SOURCE t_unicode_string_printfex.c TIMEOUT 20)
+
+add_executable(rtl_integer t_integer.c)
+target_include_directories(rtl_integer PRIVATE integer include ${REACTOS_HOST_SOURCE_ROOT})
+target_compile_features(rtl_integer PRIVATE c_std_11)
+target_compile_options(rtl_integer PRIVATE -Wall -Wextra -Werror -O2)
+add_test(NAME rtl_integer COMMAND rtl_integer)

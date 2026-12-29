@@ -79,7 +79,7 @@ list(APPEND SOURCE
     image.c
     interlck.c
     istextunicode.c
-    largeint.c
+    integer.c
     locale.c
     luid.c
     memory.c
