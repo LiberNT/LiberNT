@@ -13,6 +13,54 @@
 #define LARGE_FLAGS (MI_MEM_RESERVE | MI_MEM_COMMIT | MI_MEM_LARGE_PAGES)
 
 static void
+LargeSystemLifecycle(void)
+{
+    TEST_WORLD World;
+    PMI_ADDRESS_SPACE Space = &World.System.SystemSpace;
+    ULONG64 Base = 0, Size, Available, First, Physical, Value = 0x6264, Release = 0;
+    ULONG Old;
+    NTSTATUS Status;
+
+    WorldCreate(&World, 4096, 1, 4096);
+    Size = World.System.Arch->LargePageSize;
+    Available = MiPfnAvailablePages(&World.System.Pfn);
+    Status = MiAllocateVirtualMemory(Space,
+                                     &Base,
+                                     &Size,
+                                     LARGE_FLAGS,
+                                     MI_PROT_READWRITE);
+    CHECK(NT_SUCCESS(Status));
+    if (NT_SUCCESS(Status))
+    {
+        CHECK(Base >= Space->LowestVa && Base % Size == 0);
+        CHECK(MiPtTranslate(Space, Base, &First, NULL) && First % Size == 0);
+        CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine,
+                                             0,
+                                             Base + PAGE_SIZE,
+                                             &Value,
+                                             sizeof(Value),
+                                             MachineWrite,
+                                             FALSE)));
+        CHECK(*(ULONG64 *)MachineFrame(&World.Machine, (First >> PAGE_SHIFT) + 1) == 0x6264);
+        CHECK(NT_SUCCESS(MiProtectVirtualMemory(Space, &Base, &Size, MI_PROT_READONLY, &Old)));
+        CHECK(Old == MI_PROT_READWRITE);
+        CHECK(MiPtTranslate(Space, Base, &Physical, NULL) && Physical == First);
+        CHECK(NT_SUCCESS(MiProtectVirtualMemory(Space, &Base, &Size, MI_PROT_NOACCESS, &Old)));
+        CHECK(Old == MI_PROT_READONLY);
+        CHECK(!MiPtTranslate(Space, Base, &Physical, NULL));
+        CHECK(NT_SUCCESS(MiProtectVirtualMemory(Space, &Base, &Size, MI_PROT_READWRITE, &Old)));
+        CHECK(Old == MI_PROT_NOACCESS);
+        CHECK(MiPtTranslate(Space, Base + Size - 1, &Physical, NULL) && Physical == First + Size - 1);
+        CHECK(NT_SUCCESS(MiFreeVirtualMemory(Space, &Base, &Release, MI_MEM_RELEASE)));
+        CHECK(Space->LargePages == 0 && Space->PrivatePages == 0 && Space->CommittedPages == 0);
+        CHECK(!MiPtTranslate(Space, Base, &Physical, NULL));
+        CHECK(MiPfnAvailablePages(&World.System.Pfn) == Available);
+    }
+    WorldExpectClean(&World, 4096);
+    WorldDestroy(&World);
+}
+
+static void
 LargeLifecycle(void)
 {
     TEST_WORLD World;
@@ -471,6 +519,7 @@ TestLarge(void)
         LargeUnsupported();
         return;
     }
+    LargeSystemLifecycle();
     LargeLifecycle();
     LargeFailures();
     LargeSectionLifecycle();

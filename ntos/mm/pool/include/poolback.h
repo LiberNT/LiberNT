@@ -9,6 +9,8 @@
 
 #pragma once
 
+#define MI_BOOT_RESIDENT_POOL_BYTES  (4 * 1024 * 1024)
+
 typedef struct _POOL_KM_LAYOUT
 {
     PVOID NonPagedResidentBase;

@@ -53,31 +53,6 @@ PoolBackDecommit(
     MiSystemDecommitPinned(&MiSystem, (ULONG64)(ULONG_PTR)Base, (ULONG)(Bytes >> PAGE_SHIFT));
 }
 
-static
-NTSTATUS
-PoolBackResidentCommit(
-    _In_opt_ PVOID Context,
-    _In_ PVOID Base,
-    _In_ SIZE_T Bytes)
-{
-    UNREFERENCED_PARAMETER(Context);
-    UNREFERENCED_PARAMETER(Base);
-    UNREFERENCED_PARAMETER(Bytes);
-    return STATUS_SUCCESS;
-}
-
-static
-VOID
-PoolBackResidentDecommit(
-    _In_opt_ PVOID Context,
-    _In_ PVOID Base,
-    _In_ SIZE_T Bytes)
-{
-    UNREFERENCED_PARAMETER(Context);
-    UNREFERENCED_PARAMETER(Base);
-    UNREFERENCED_PARAMETER(Bytes);
-}
-
 VOID
 PoolBackDemandBacking(
     _Out_ PPOOL_BACKING Backing,
@@ -86,15 +61,6 @@ PoolBackDemandBacking(
     Backing->Commit = PoolBackCommit;
     Backing->Decommit = PoolBackDecommit;
     Backing->Context = (PVOID)(ULONG_PTR)(Executable ? MI_PROT_EXECUTE_READWRITE : MI_PROT_READWRITE);
-}
-
-VOID
-PoolBackResidentBacking(
-    _Out_ PPOOL_BACKING Backing)
-{
-    Backing->Commit = PoolBackResidentCommit;
-    Backing->Decommit = PoolBackResidentDecommit;
-    Backing->Context = NULL;
 }
 
 VOID

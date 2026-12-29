@@ -8,6 +8,7 @@
  */
 
 #include <mm/nt/mint.h>
+#include <mm/nt/image.h>
 #include <libernt/cfgscp.h>
 
 #define MI_HEADER_BUFFER_SIZE (64 * 1024)
@@ -496,47 +497,6 @@ Referenced:
 }
 
 static
-ULONG
-MiImageSectionProtection(
-    _In_ ULONG Characteristics)
-{
-    BOOLEAN Execute = (BOOLEAN)((Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0);
-
-    if (Characteristics & IMAGE_SCN_MEM_WRITE)
-        return Execute ? MI_PROT_EXECUTE_READWRITE : MI_PROT_READWRITE;
-
-    if (Characteristics & IMAGE_SCN_MEM_READ)
-        return Execute ? MI_PROT_EXECUTE_READ : MI_PROT_READONLY;
-
-    return Execute ? MI_PROT_EXECUTE : MI_PROT_NOACCESS;
-}
-
-static
-BOOLEAN
-MiIsImageMachine64Bit(
-    _In_ USHORT Machine)
-{
-    return (BOOLEAN)(Machine == IMAGE_FILE_MACHINE_AMD64 ||
-                     Machine == IMAGE_FILE_MACHINE_ARM64 ||
-                     Machine == IMAGE_FILE_MACHINE_ARM64EC ||
-                     Machine == IMAGE_FILE_MACHINE_RISCV64 ||
-                     Machine == IMAGE_FILE_MACHINE_IA64 ||
-                     Machine == IMAGE_FILE_MACHINE_ALPHA64);
-}
-
-static
-BOOLEAN
-MiIsImageMachine32Bit(
-    _In_ USHORT Machine)
-{
-    return (BOOLEAN)(Machine == IMAGE_FILE_MACHINE_I386 ||
-                     Machine == IMAGE_FILE_MACHINE_ARMV7 ||
-                     Machine == IMAGE_FILE_MACHINE_ARM ||
-                     Machine == IMAGE_FILE_MACHINE_THUMB ||
-                     Machine == IMAGE_FILE_MACHINE_POWERPC);
-}
-
-static
 VOID
 MiReadImageClrFlags(
     _In_ PMI_CONTROL_AREA Control,
@@ -640,27 +600,6 @@ C_ASSERT(MI_FIXUP_HIGHLOW == IMAGE_REL_BASED_HIGHLOW);
 C_ASSERT(MI_FIXUP_HIGHADJ == IMAGE_REL_BASED_HIGHADJ);
 C_ASSERT(MI_FIXUP_THUMB_MOV32 == IMAGE_REL_BASED_THUMB_MOV32);
 C_ASSERT(MI_FIXUP_DIR64 == IMAGE_REL_BASED_DIR64);
-
-static
-ULONG
-MiImageFixupTypes(
-    _In_ USHORT Machine)
-{
-    ULONG Types = (1 << MI_FIXUP_ABSOLUTE) | (1 << MI_FIXUP_HIGHLOW) | (1 << MI_FIXUP_DIR64);
-
-    switch (Machine)
-    {
-        case IMAGE_FILE_MACHINE_ARM64:
-        case IMAGE_FILE_MACHINE_AMD64:
-        case IMAGE_FILE_MACHINE_I386:
-        case IMAGE_FILE_MACHINE_ARMNT:
-            return Types | (1 << MI_FIXUP_THUMB_MOV32);
-        case IMAGE_FILE_MACHINE_POWERPC:
-            return Types | (1 << MI_FIXUP_HIGH) | (1 << MI_FIXUP_LOW) | (1 << MI_FIXUP_HIGHADJ);
-        default:
-            return Types;
-    }
-}
 
 static
 NTSTATUS

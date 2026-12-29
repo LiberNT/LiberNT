@@ -107,6 +107,9 @@ function(mm_test_variant NAME ARCH MACHINE)
     endforeach()
 endfunction()
 
+mm_test_variant(mm_loongarch64 loongarch64 MACHINE_LOONGARCH64 MI_ARCH_SOFT_RESERVED_BITS=2)
+target_compile_options(mm_loongarch64 PRIVATE -O2)
+
 mm_test_variant(mm_arm64 arm64 MACHINE_ARM64)
 target_compile_options(mm_arm64 PRIVATE -O2)
 
@@ -122,6 +125,10 @@ target_compile_options(mm_arm PRIVATE -O2)
 
 mm_test_variant(mm_amd64_highmem amd64 MACHINE_AMD64 MACHINE_HIGHMEM)
 target_compile_options(mm_amd64_highmem PRIVATE -O2)
+
+mm_test_variant(mm_loongarch64_asan loongarch64 MACHINE_LOONGARCH64 MI_ARCH_SOFT_RESERVED_BITS=2 TEST_LIGHT)
+target_compile_options(mm_loongarch64_asan PRIVATE -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(mm_loongarch64_asan PRIVATE -fsanitize=address,undefined)
 
 mm_test_variant(mm_arm64_asan arm64 MACHINE_ARM64 TEST_LIGHT)
 target_compile_options(mm_arm64_asan PRIVATE -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)

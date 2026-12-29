@@ -8,47 +8,22 @@
  */
 
 #include <mm/nt/mint.h>
+#include <mm/nt/bootarena.h>
 
 MI_SYSTEM MiSystem;
 MI_PROCESS_MANAGER MiProcessManager;
 ULONG MmProductType;
 
-#define MI_BOOT_ARENA_BYTES (1024 * 1024)
-
 BOOLEAN MiPoolReady;
-
-static DECLSPEC_ALIGN(16) UCHAR MiBootArena[MI_BOOT_ARENA_BYTES];
-static volatile LONG MiBootArenaUsed;
 
 PVOID
 MiKmAllocate(
     _In_ SIZE_T Bytes)
 {
-    LONG Size, Offset;
-
     if (MiPoolReady)
         return ExAllocatePoolWithTag(NonPagedPool, Bytes, MI_CORE_TAG);
 
-    if (!Bytes)
-        Bytes = 1;
-    if (Bytes > MI_BOOT_ARENA_BYTES)
-        return NULL;
-
-    Size = (LONG)ROUND_UP(Bytes, 16);
-    ASSERT(Size > 0);
-    ASSERT(Size <= MI_BOOT_ARENA_BYTES);
-    for (;;)
-    {
-        Offset = InterlockedCompareExchange(&MiBootArenaUsed, 0, 0);
-        ASSERT(Offset >= 0);
-        ASSERT(Offset <= MI_BOOT_ARENA_BYTES);
-        ASSERT((Offset & 15) == 0);
-        if (Offset < 0 || Offset > MI_BOOT_ARENA_BYTES - Size)
-            return NULL;
-
-        if (InterlockedCompareExchange(&MiBootArenaUsed, Offset + Size, Offset) == Offset)
-            return &MiBootArena[Offset];
-    }
+    return MiBootArenaAllocate(Bytes);
 }
 
 PVOID
@@ -64,7 +39,7 @@ VOID
 MiKmFree(
     _In_ PVOID Block)
 {
-    if ((SIZE_T)Block - (SIZE_T)MiBootArena < MI_BOOT_ARENA_BYTES)
+    if (MiBootArenaContains(Block))
         return;
 
     ExFreePoolWithTag(Block, MI_CORE_TAG);

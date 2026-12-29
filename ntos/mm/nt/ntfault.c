@@ -8,6 +8,7 @@
  */
 
 #include <mm/nt/mint.h>
+#include <mm/nt/ntstack.h>
 #include <internal/etw.h>
 #include "../../kdbg/kdbbreak.h"
 
@@ -46,9 +47,8 @@ MiCheckForUserStackOverflow(
 {
     PETHREAD Thread = PsGetCurrentThread();
     PTEB Teb = Thread->Tcb.Teb;
-    ULONG64 StackBase, StackLimit, DeallocationStack, Guaranteed, Page, Next, Size;
+    ULONG64 StackBase, StackLimit, DeallocationStack, Guaranteed, NewLimit;
     ULONG64 GuardSize = MM_USER_STACK_GUARD_PAGES * PAGE_SIZE;
-    ULONG64 OverflowReserve;
     NTSTATUS Status = STATUS_GUARD_PAGE_VIOLATION;
 #ifdef _WIN64
     PTEB32 Wow64Teb = NULL;
@@ -85,74 +85,25 @@ MiCheckForUserStackOverflow(
         }
 #endif
 
-        Page = (ULONG64)(ULONG_PTR)PAGE_ALIGN(Address);
-
-        if ((ULONG64)(ULONG_PTR)Address >= StackBase || (ULONG64)(ULONG_PTR)Address < DeallocationStack)
-            _SEH2_YIELD(return STATUS_GUARD_PAGE_VIOLATION);
-
-        Guaranteed = ROUND_TO_PAGES(Guaranteed);
-        OverflowReserve = max(GuardSize, 2 * PAGE_SIZE);
-        if (Guaranteed != 0 && Guaranteed < StackBase - DeallocationStack)
+        Status = MiGrowUserStack(Space,
+                                 (ULONG64)(ULONG_PTR)Address,
+                                 StackBase,
+                                 StackLimit,
+                                 DeallocationStack,
+                                 ROUND_TO_PAGES(Guaranteed),
+                                 GuardSize,
+                                 &NewLimit);
+        if (NewLimit)
         {
-            GuardSize = max(GuardSize, Guaranteed + PAGE_SIZE);
-            OverflowReserve = GuardSize;
-        }
-        else
-        {
-            Guaranteed = PAGE_SIZE;
-        }
-
-        if (Page - DeallocationStack <= OverflowReserve)
-        {
-            Next = (DeallocationStack & ~((ULONG64)PAGE_SIZE - 1)) + PAGE_SIZE;
-            Size = Guaranteed;
-
-            if (StackLimit > Next && StackLimit <= StackBase && StackLimit - Next > Size)
-                Size = StackLimit - Next;
-
-            if (NT_SUCCESS(MiAllocateVirtualMemory(Space, &Next, &Size, MI_MEM_COMMIT, MI_PROT_READWRITE)))
-            {
-#ifdef _WIN64
-                if (Wow64Teb != NULL)
-                    Wow64Teb->NtTib.StackLimit = (ULONG)Next;
-                else
-#endif
-                    Teb->NtTib.StackLimit = (PVOID)(ULONG_PTR)Next;
-            }
-
-            _SEH2_YIELD(return STATUS_STACK_OVERFLOW);
-        }
-
-        Next = Page - GuardSize;
-        Size = GuardSize;
-        Status = MiAllocateVirtualMemory(Space, &Next, &Size, MI_MEM_COMMIT, MI_PROT_READWRITE | MI_PROT_GUARD);
-
-        if (NT_SUCCESS(Status))
-        {
-            ULONG64 CommitBase = Page + PAGE_SIZE;
-
-            if (GuardSize > PAGE_SIZE && CommitBase < StackLimit)
-            {
-                ULONG64 CommitSize = min(StackLimit - CommitBase, GuardSize - PAGE_SIZE);
-                ULONG Old;
-
-                if (!NT_SUCCESS(MiProtectVirtualMemory(Space, &CommitBase, &CommitSize, MI_PROT_READWRITE, &Old)))
-                    _SEH2_YIELD(return STATUS_STACK_OVERFLOW);
-            }
-
 #ifdef _WIN64
             if (Wow64Teb != NULL)
-                Wow64Teb->NtTib.StackLimit = (ULONG)Page;
+                Wow64Teb->NtTib.StackLimit = (ULONG)NewLimit;
             else
 #endif
-                Teb->NtTib.StackLimit = (PVOID)(ULONG_PTR)Page;
-
+                Teb->NtTib.StackLimit = (PVOID)(ULONG_PTR)NewLimit;
+        }
+        if (NT_SUCCESS(Status))
             Status = STATUS_PAGE_FAULT_GUARD_PAGE;
-        }
-        else
-        {
-            Status = STATUS_STACK_OVERFLOW;
-        }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

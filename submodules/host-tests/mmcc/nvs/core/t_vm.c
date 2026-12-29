@@ -9,6 +9,7 @@
 
 #include "mmharness.h"
 #include "ntprotectshim.h"
+#include <mm/nt/ntstack.h>
 
 _Thread_local SIZE_T MiHostFailAllocationSize;
 _Thread_local SIZE_T MiHostPauseAllocationSize;
@@ -2030,6 +2031,58 @@ FaultGuardAndCounters(void)
         for (Probe = Top - 8; Probe >= Top - 0x20000; Probe -= 0x1000)
             CHECK(UserRead64(&World, 0, Probe, &Status) == Probe);
 
+        CHECK(NT_SUCCESS(Free(&Space, Stack, 0, MI_MEM_RELEASE)));
+    }
+
+    {
+        ULONG64 Stack = 0, Top, Guard, Size, Limit, Next, Probe;
+        MI_MEMORY_INFORMATION Info;
+
+        CHECK(NT_SUCCESS(Alloc(&Space, &Stack, KB64, MI_MEM_RESERVE, MI_PROT_READWRITE)));
+        Top = Stack + KB64;
+        Limit = Top - PAGE_SIZE;
+        Size = PAGE_SIZE;
+        CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Space, &Limit, &Size, MI_MEM_COMMIT, MI_PROT_READWRITE)));
+        Size = 3 * PAGE_SIZE;
+        Guard = Limit - Size;
+        CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Space, &Guard, &Size, MI_MEM_COMMIT,
+                                                 MI_PROT_READWRITE | MI_PROT_GUARD)));
+        Next = Top;
+        CHECK(MiGrowUserStack(&Space, Top, Top, Limit, Stack, 0, Size, &Next) == STATUS_GUARD_PAGE_VIOLATION);
+        CHECK(!Next);
+        CHECK(MiGrowUserStack(&Space, Stack - 1, Top, Limit, Stack, 0, Size, &Next) == STATUS_GUARD_PAGE_VIOLATION);
+        CHECK(!Next);
+        CHECK(MiGrowUserStack(&Space, Stack + 8, Top, Limit, Stack + 8, 0, Size, &Next) == STATUS_GUARD_PAGE_VIOLATION);
+        CHECK(!Next);
+        for (ULONG Skip = 1; Skip <= 3; ++Skip)
+        {
+            Probe = Limit - Skip * PAGE_SIZE + 8;
+            CHECK(UserWrite64(&World, 0, Probe, Probe) == STATUS_GUARD_PAGE_VIOLATION);
+            CHECK(MiGrowUserStack(&Space, Probe, Top, Limit, Stack, 0, Size, &Next) == STATUS_SUCCESS);
+            CHECK(Next == Probe - 8);
+            Limit = Next;
+            CHECK(NT_SUCCESS(UserWrite64(&World, 0, Probe, Probe)));
+            CHECK(UserRead64(&World, 0, Probe, &Status) == Probe && NT_SUCCESS(Status));
+            CHECK(NT_SUCCESS(MiQueryVirtualMemory(&Space, Limit, &Info)));
+            CHECK(Info.State == MI_MEM_COMMIT && Info.Protect == MI_PROT_READWRITE && Info.RegionSize == Top - Limit);
+            CHECK(NT_SUCCESS(MiQueryVirtualMemory(&Space, Limit - Size, &Info)));
+            CHECK(Info.Protect == (MI_PROT_READWRITE | MI_PROT_GUARD) && Info.RegionSize == Size);
+        }
+        Probe = Limit - PAGE_SIZE;
+        CHECK(UserWrite64(&World, 0, Probe, Probe) == STATUS_GUARD_PAGE_VIOLATION);
+        CHECK(MiGrowUserStack(&Space, Probe, Top, Limit, Stack, 4 * PAGE_SIZE, Size, &Next) == STATUS_SUCCESS);
+        CHECK(Next == Probe);
+        Limit = Next;
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&Space, Limit - 5 * PAGE_SIZE, &Info)));
+        CHECK(Info.Protect == (MI_PROT_READWRITE | MI_PROT_GUARD) && Info.RegionSize == 5 * PAGE_SIZE);
+        Probe = Limit - 5 * PAGE_SIZE;
+        CHECK(UserWrite64(&World, 0, Probe, Probe) == STATUS_GUARD_PAGE_VIOLATION);
+        CHECK(MiGrowUserStack(&Space, Probe, Top, Limit, Stack, 4 * PAGE_SIZE, Size, &Next) == STATUS_STACK_OVERFLOW);
+        CHECK(Next == Stack + PAGE_SIZE);
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&Space, Stack, &Info)));
+        CHECK(Info.State == MI_MEM_RESERVE && Info.RegionSize == PAGE_SIZE);
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&Space, Next, &Info)));
+        CHECK(Info.Protect == MI_PROT_READWRITE && Info.RegionSize == Top - Next);
         CHECK(NT_SUCCESS(Free(&Space, Stack, 0, MI_MEM_RELEASE)));
     }
 

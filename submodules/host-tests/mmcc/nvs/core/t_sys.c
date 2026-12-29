@@ -362,6 +362,23 @@ SysReservedMapping(void)
     CHECK(MmAllocateMappingAddress(256 * PAGE_SIZE, Tag) == Address);
     MmFreeMappingAddress(Address, Tag);
 
+    for (i = 0; i < 8; ++i)
+    {
+        Tag = 0x1000 | i;
+        Address = MmAllocateMappingAddress(PAGE_SIZE, Tag);
+        CHECK(Address != NULL);
+        Header = (ULONG64)(ULONG_PTR)Address - 2 * PAGE_SIZE;
+        First = MiPtLookup(&World.System.SystemSpace, Header, NULL);
+        Second = MiPtLookup(&World.System.SystemSpace, Header + PAGE_SIZE, NULL);
+        CHECK(First && Second);
+        CHECK(!MiArchPteIsValid(MiArchPteRead(First)));
+        CHECK(!MiArchPteIsValid(MiArchPteRead(Second)));
+        CHECK(!MiPtTranslate(&World.System.SystemSpace, Header, &Physical, NULL));
+        CHECK(!MiPtTranslate(&World.System.SystemSpace, Header + PAGE_SIZE, &Physical, NULL));
+        MmFreeMappingAddress(Address, Tag);
+        CHECK(!MiArchPteRead(First) && !MiArchPteRead(Second));
+    }
+
     /* An odd page count and a protected tag whose low bits are set must not turn a header entry valid. */
     Tag = 0xC3634142;
     Address = MmAllocateMappingAddress(3 * PAGE_SIZE, Tag);
@@ -716,6 +733,13 @@ SysIoAndContiguous(void)
 
     CHECK(NT_SUCCESS(MiAllocateContiguousMemory(&World.System, 64 * 4096, 0, 0x3FFFFF, 64 * 4096, MiCacheFull,
                                                 MI_PROT_READWRITE, &Big)));
+    {
+        PMI_PTE Header = MiPtLookup(&World.System.SystemSpace, Big - PAGE_SIZE, NULL);
+        ULONG64 Physical;
+        CHECK(Header && !MiArchPteIsValid(MiArchPteRead(Header)));
+        CHECK(MiSoftValue(MiArchPteRead(Header)) == 64);
+        CHECK(!MiPtTranslate(&World.System.SystemSpace, Big - PAGE_SIZE, &Physical, NULL));
+    }
     for (i = 0; i < 64; i++)
     {
         ULONG64 Physical = MiGetPhysicalAddress(&World.System.SystemSpace, Big + i * 4096ULL);

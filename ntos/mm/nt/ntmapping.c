@@ -23,8 +23,8 @@ MiMappingWriteHeader(
     _In_ ULONG PoolTag)
 {
     ASSERT(Pages != 0 && Pages < MI_PAGEFILE_SLOT_LIMIT);
-    MiArchPteWrite(Slot, MiSoftMake(MiSoftNone, 0, Pages) | ((MI_PTE)(PoolTag & 3) << MI_SOFT_FILE_SHIFT));
-    MiArchPteWrite(TagSlot, (MI_PTE)(PoolTag & ~3UL));
+    MiArchPteWrite(Slot, MiSoftMake(MiSoftNone, MI_PROT_NOACCESS, Pages) | ((MI_PTE)(PoolTag & 3) << MI_SOFT_FILE_SHIFT));
+    MiArchPteWrite(TagSlot, ~(MI_PTE)MAXULONG | (PoolTag & ~3UL));
 }
 
 static
@@ -35,7 +35,8 @@ MiMappingPages(
     MI_PTE Header = MiArchPteRead(Slot);
 
     ASSERT(!MiArchPteIsValid(Header));
-    ASSERT(MiSoftKind(Header) == MiSoftNone && MiSoftProtection(Header) == 0);
+    ASSERT(MiSoftKind(Header) == MiSoftNone);
+    ASSERT(MiSoftProtection(Header) == MI_PROT_NOACCESS);
     return (ULONG)MiSoftValue(Header);
 }
 
@@ -48,6 +49,7 @@ MiMappingTag(
     MI_PTE Tag = MiArchPteRead(TagSlot);
 
     ASSERT(!MiArchPteIsValid(Tag));
+    ASSERT((Tag & ~(MI_PTE)MAXULONG) == ~(MI_PTE)MAXULONG);
     ASSERT((Tag & 3) == 0);
     return (ULONG)Tag | MiSoftFile(MiArchPteRead(Slot));
 }

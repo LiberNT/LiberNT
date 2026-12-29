@@ -54,12 +54,12 @@ typedef struct _CC_LEAF
     CC_SLOT Slot[CC_LEAF_SLOTS];
 } CC_LEAF, *PCC_LEAF;
 
-typedef struct _CC_LRU_SHARD
+typedef struct CC_CACHE_ALIGNED _CC_LRU_SHARD
 {
     CC_LOCK Lock;
     LIST_ENTRY List;
     ULONG Count;
-} CC_CACHE_ALIGNED CC_LRU_SHARD, *PCC_LRU_SHARD;
+} CC_LRU_SHARD, *PCC_LRU_SHARD;
 
 typedef struct _CC_CACHE
 {
