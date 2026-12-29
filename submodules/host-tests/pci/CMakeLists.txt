@@ -44,3 +44,26 @@ add_executable(pci_msix_translate_arm64_hal
 target_compile_options(pci_msix_translate_arm64_hal PRIVATE -std=gnu11 -g -fno-strict-aliasing -Wall -Wextra -Werror)
 target_include_directories(pci_msix_translate_arm64_hal PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME pci.msix_translate_arm64_hal COMMAND pci_msix_translate_arm64_hal)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_bus_interface_translate_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/pci/pdo.c
+    FUNCTIONS InterfaceBusTranslateBusAddress)
+add_executable(pci_bus_interface_translate_arm64_hal
+    t_bus_interface_translate_arm64_hal.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_acpi_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_acpip_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_code.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_bus_interface_translate_code.h)
+target_compile_options(pci_bus_interface_translate_arm64_hal PRIVATE -std=gnu11 -g -fno-strict-aliasing -Wall -Wextra -Wno-unused-parameter -Werror)
+target_include_directories(pci_bus_interface_translate_arm64_hal PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME pci.bus_interface_translate_arm64_hal COMMAND pci_bus_interface_translate_arm64_hal)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_io_bar_reachable_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/pci/pdo.c
+    FUNCTIONS PciPdoIoBarReachable)
+add_executable(pci_io_bar_reachable
+    t_io_bar_reachable.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_io_bar_reachable_code.h)
+target_compile_options(pci_io_bar_reachable PRIVATE -std=gnu11 -g -Wall -Wextra -Werror)
+target_include_directories(pci_io_bar_reachable PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME pci.io_bar_reachable COMMAND pci_io_bar_reachable)

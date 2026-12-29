@@ -47,15 +47,20 @@ HalpGetMessageRoutingInfo(
 static
 BOOLEAN
 PciPdoIoBarReachable(
-    _In_ ULONG BusNumber,
+    _In_ const PCI_DEVICE *Device,
     _In_ ULONGLONG Base)
 {
     PHYSICAL_ADDRESS BusAddress;
     PHYSICAL_ADDRESS Translated;
     ULONG AddressSpace = 1;
+    ULONG BusKey;
 
+    if (!Device)
+        return FALSE;
+
+    BusKey = ((ULONG)Device->Segment << 8) | (Device->BusNumber & 0xFF);
     BusAddress.QuadPart = (LONGLONG)Base;
-    return HalTranslateBusAddress(PCIBus, BusNumber, BusAddress, &AddressSpace, &Translated) && AddressSpace == 1;
+    return HalTranslateBusAddress(PCIBus, BusKey, BusAddress, &AddressSpace, &Translated) && AddressSpace == 1;
 }
 
 #if defined(_M_ARM64)
@@ -3378,7 +3383,7 @@ PdoQueryResourceRequirements(
                 continue;
             }
 
-            if ((Flags & PCI_ADDRESS_IO_SPACE) && !PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, Base))
+            if ((Flags & PCI_ADDRESS_IO_SPACE) && !PciPdoIoBarReachable(DeviceExtension->PciDevice, Base))
                 continue;
 
             Descriptor = PciPdoAppendBarRequirements(FdoExtension, Descriptor, BaseDescriptors + RTL_NUMBER_OF(BaseDescriptors), PciPdoPreferredBarBase(FdoExtension, Base, Length, Flags, (Flags & PCI_ADDRESS_IO_SPACE) ? IoDecode : MemDecode), Length, Flags, MaximumAddress);
@@ -3416,7 +3421,7 @@ PdoQueryResourceRequirements(
                 continue;
             }
 
-            if ((Flags & PCI_ADDRESS_IO_SPACE) && !PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, Base))
+            if ((Flags & PCI_ADDRESS_IO_SPACE) && !PciPdoIoBarReachable(DeviceExtension->PciDevice, Base))
                 continue;
 
             Descriptor = PciPdoAppendBarRequirements(FdoExtension, Descriptor, BaseDescriptors + RTL_NUMBER_OF(BaseDescriptors), PciPdoPreferredBarBase(FdoExtension, Base, Length, Flags, (Flags & PCI_ADDRESS_IO_SPACE) ? IoDecode : MemDecode), Length, Flags, MaximumAddress);
@@ -3464,7 +3469,7 @@ PdoQueryResourceRequirements(
             }
             if (IoBaseFull <= IoLimitFull &&
                 (IoDecode || (DeviceExtension->PciDevice->EnumeratedCommand & PCI_ENABLE_IO_SPACE)) &&
-                PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, IoBaseFull))
+                PciPdoIoBarReachable(DeviceExtension->PciDevice, IoBaseFull))
             {
                 ULONG IoLength = IoLimitFull - IoBaseFull + 1;
 
@@ -3805,7 +3810,7 @@ PdoQueryResources(
                 break;
 
             if (Length && Base != 0 &&
-                (!(Flags & PCI_ADDRESS_IO_SPACE) || PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, Base)) &&
+                (!(Flags & PCI_ADDRESS_IO_SPACE) || PciPdoIoBarReachable(DeviceExtension->PciDevice, Base)) &&
                 ((Flags & PCI_ADDRESS_IO_SPACE) ? IoDecode : MemDecode))
                 ResCount += 2;
         }
@@ -3837,7 +3842,7 @@ PdoQueryResources(
                 break;
 
             if (Length != 0 && Base != 0 &&
-                (!(Flags & PCI_ADDRESS_IO_SPACE) || PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, Base)) &&
+                (!(Flags & PCI_ADDRESS_IO_SPACE) || PciPdoIoBarReachable(DeviceExtension->PciDevice, Base)) &&
                 ((Flags & PCI_ADDRESS_IO_SPACE) ? IoDecode : MemDecode))
                 ResCount += 2;
         }
@@ -3858,7 +3863,7 @@ PdoQueryResources(
                 IoBaseFull |= ((ULONG)PciConfig.u.type1.IOBaseUpper16 << 16);
                 IoLimitFull |= ((ULONG)PciConfig.u.type1.IOLimitUpper16 << 16);
             }
-            if (IoBaseFull <= IoLimitFull && IoDecode && PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, IoBaseFull))
+            if (IoBaseFull <= IoLimitFull && IoDecode && PciPdoIoBarReachable(DeviceExtension->PciDevice, IoBaseFull))
                 ResCount++;
         }
         {
@@ -3944,7 +3949,7 @@ PdoQueryResources(
                 continue;
             }
 
-            if ((Flags & PCI_ADDRESS_IO_SPACE) && !PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, Base))
+            if ((Flags & PCI_ADDRESS_IO_SPACE) && !PciPdoIoBarReachable(DeviceExtension->PciDevice, Base))
                 continue;
 
             if (!((Flags & PCI_ADDRESS_IO_SPACE) ? IoDecode : MemDecode))
@@ -4020,7 +4025,7 @@ PdoQueryResources(
                 continue;
             }
 
-            if ((Flags & PCI_ADDRESS_IO_SPACE) && !PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, Base))
+            if ((Flags & PCI_ADDRESS_IO_SPACE) && !PciPdoIoBarReachable(DeviceExtension->PciDevice, Base))
                 continue;
 
             if (!((Flags & PCI_ADDRESS_IO_SPACE) ? IoDecode : MemDecode))
@@ -4087,7 +4092,7 @@ PdoQueryResources(
                 IoBaseFull |= ((ULONG)PciConfig.u.type1.IOBaseUpper16 << 16);
                 IoLimitFull |= ((ULONG)PciConfig.u.type1.IOLimitUpper16 << 16);
             }
-            if (IoBaseFull <= IoLimitFull && IoDecode && PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, IoBaseFull))
+            if (IoBaseFull <= IoLimitFull && IoDecode && PciPdoIoBarReachable(DeviceExtension->PciDevice, IoBaseFull))
             {
                 Descriptor->Type = CmResourceTypePort;
                 Descriptor->ShareDisposition = CmResourceShareDeviceExclusive;
@@ -4193,14 +4198,34 @@ InterfaceBusTranslateBusAddress(
     OUT PPHYSICAL_ADDRESS TranslatedAddress)
 {
     PPDO_DEVICE_EXTENSION DeviceExtension;
+    PPCI_DEVICE Device;
+    ULONG BusKey;
+
+    UNREFERENCED_PARAMETER(Length);
 
     DPRINT("InterfaceBusTranslateBusAddress(%p %p 0x%lx %p %p)\n",
            Context, BusAddress, Length, AddressSpace, TranslatedAddress);
 
+    if (!Context)
+    {
+        if (TranslatedAddress)
+            TranslatedAddress->QuadPart = 0;
+        return FALSE;
+    }
+
     DeviceExtension = (PPDO_DEVICE_EXTENSION)((PDEVICE_OBJECT)Context)->DeviceExtension;
+    if (!DeviceExtension || !DeviceExtension->PciDevice)
+    {
+        if (TranslatedAddress)
+            TranslatedAddress->QuadPart = 0;
+        return FALSE;
+    }
+
+    Device = DeviceExtension->PciDevice;
+    BusKey = ((ULONG)Device->Segment << 8) | (Device->BusNumber & 0xFF);
 
     return HalTranslateBusAddress(PCIBus,
-                                  DeviceExtension->PciDevice->BusNumber,
+                                  BusKey,
                                   BusAddress,
                                   AddressSpace,
                                   TranslatedAddress);
@@ -5517,7 +5542,7 @@ PciPdoProgramType0Bars(
             continue;
 
         IsIo = !!(Flags & PCI_ADDRESS_IO_SPACE);
-        if (IsIo && !PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, Base))
+        if (IsIo && !PciPdoIoBarReachable(DeviceExtension->PciDevice, Base))
             continue;
         for (ResourceIndex = 0; ResourceIndex < AssignedCount; ResourceIndex++)
         {
