@@ -12,7 +12,6 @@ add_test(NAME ke.xstate_layout COMMAND ke_xstate_layout)
 
 host_c_test(NAME io.error_log_wakeup SOURCE t_error_log_wakeup.c COMPONENT ntoskrnl TIMEOUT 30)
 host_c_test(NAME ke.smp_check SOURCE t_smp_check.c COMPONENT ntoskrnl LIBS pthread)
-add_test(NAME ke.smp_check_release_low COMMAND ke_smp_check release-low)
 host_c_test(NAME ke.sleep_tick_count SOURCE t_sleep_tick_count.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.po_sleep_refused SOURCE t_po_sleep_refused.c COMPONENT ntoskrnl)
 host_c_test(NAME wmi.firmware_block SOURCE t_wmi_firmware_block.c COMPONENT ntoskrnl)
@@ -29,6 +28,10 @@ host_c_test(NAME kd.boot_dump_volume_lock SOURCE t_boot_dump_volume_lock.c COMPO
 host_c_test(NAME ke.system_start_devices SOURCE t_system_start_devices.c COMPONENT ntoskrnl LIBS pthread)
 host_c_test(NAME ke.pnp_software_device_database SOURCE t_pnp_software_device_database.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pool_kdbg_region SOURCE t_pool_kdbg_region.c COMPONENT ntoskrnl)
+
+if(TARGET ke_smp_check)
+    add_test(NAME ke.smp_check_release_low COMMAND ke_smp_check release-low)
+endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_ecam_offset.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/armcommon/acpi/halacpi.c
     FUNCTIONS HalpAcpiEcamOffsetInAllocation HalpAcpiFindMcfgAllocation HalpAcpiAccessConfigEcam)
