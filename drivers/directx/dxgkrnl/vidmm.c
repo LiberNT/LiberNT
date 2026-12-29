@@ -17152,11 +17152,15 @@ DxgkpVidMmRestoreOwned(
         if (!NoMemory || *Retries == DXGKP_RESTORE_RETRIES)
             break;
         ++*Retries;
-        Interval.QuadPart = -10000LL * DXGKP_RESTORE_RETRY_MS;
+        Interval.QuadPart = -10000LL * ((LONGLONG)DXGKP_RESTORE_RETRY_MS << min(*Retries - 1, 5));
         KeDelayExecutionThread(KernelMode, FALSE, &Interval);
     }
     if (!NT_SUCCESS(Status))
+    {
         Allocation->ContentLost = TRUE;
+        /* The program has to create its device and its content again */
+        DxgkDeviceSetExecutionState(Allocation->Device, D3DKMT_DEVICEEXECUTION_ERROR_OUTOFMEMORY);
+    }
     Allocation->SavedInPlace = FALSE;
     return Status;
 }
@@ -17257,6 +17261,8 @@ DxgkVidMmPrepareForPowerDown(
         {
             DPRINT1("DxgkVidMmPrepareForPowerDown: allocation %p loses its content 0x%08lX\n", Allocation, Status);
             Status = DxgkpVidMmRecoverAllocationOwned(Allocation);
+            if (Allocation->ContentLost)
+                DxgkDeviceSetExecutionState(Allocation->Device, D3DKMT_DEVICEEXECUTION_ERROR_OUTOFMEMORY);
         }
         DxgkpVidMmEndResidencyTransaction(Allocation, &OwnerToken);
         if (NT_SUCCESS(FirstFailure) && !NT_SUCCESS(Status))

@@ -22,6 +22,16 @@ static ULONG Releases, Copies, NoMemory;
 static BOOLEAN HardwareCopies;
 static NTSTATUS CopyStatus;
 
+static ULONG LostDevices;
+static DXGKRNL_DEVICE Device;
+
+VOID
+DxgkDeviceSetExecutionState(PDXGKRNL_DEVICE Target, D3DKMT_DEVICEEXECUTION_STATE State)
+{
+    HOST_CHECK(Target == NULL || (Target == &Device && State == D3DKMT_DEVICEEXECUTION_ERROR_OUTOFMEMORY));
+    LostDevices += Target != NULL;
+}
+
 /* Nothing reaches the hardware while the adapter is exclusively owned */
 BOOLEAN DxgkRefreshAllocationMappings(PDXGKRNL_ADAPTER Owner, PDXGKVMM_ALLOCATION Allocation, BOOLEAN Flush) { return !Flush || Owner->KmdExclusiveOwnerThread == NULL; }
 BOOLEAN DxgkPagingOperationSupported(PDXGKRNL_ADAPTER Owner, DXGKRNL_PAGING_OP_TYPE Type) { return HardwareCopies && Type == DxgkPagingOpTransfer; }
@@ -299,9 +309,12 @@ int main(void)
     HOST_CHECK(DxgkVidMmPrepareForPowerDown(&Adapter) == STATUS_SUCCESS);
     Adapter.KmdExclusiveOwnerThread = NULL;
     NoMemory = MAXLONG;
+    LostDevices = 0;
+    Allocations[Locked].Device = &Device;
     HOST_CHECK(DxgkVidMmRestoreAfterPowerUp(&Adapter) == STATUS_INSUFFICIENT_RESOURCES);
     for (Index = Locked; Index < Count; ++Index)
         HOST_CHECK(!Allocations[Index].SavedInPlace && Allocations[Index].ContentLost && Allocations[Index].ReferenceCount == 1);
+    HOST_CHECK_MSG(LostDevices == 1, "%u programs were told that their memory is lost", (unsigned)LostDevices);
 
     /* An allocation that waits for its destruction comes back too, as the hardware may still read it */
     Setup();
