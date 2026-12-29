@@ -30,14 +30,17 @@ static const PCWSTR Tables[] =
     L"CREATE TABLE `Component` (`Component` CHAR(72) NOT NULL, `ComponentId` CHAR(38), `Directory_` CHAR(72) NOT NULL, `Attributes` SHORT NOT NULL, `Condition` CHAR(255), `KeyPath` CHAR(72) PRIMARY KEY `Component`)",
     L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('on', '{6B0E93D4-2F7A-4C15-8D3E-A94C71F2B501}', 'APPDIR', 8, '', 'on.txt')",
     L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('off', '{6B0E93D4-2F7A-4C15-8D3E-A94C71F2B502}', 'APPDIR', 8, '0', 'off.txt')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('folder', '{6B0E93D4-2F7A-4C15-8D3E-A94C71F2B503}', 'APPDIR', 8, '', '')",
     L"CREATE TABLE `FeatureComponents` (`Feature_` CHAR(38) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Feature_`, `Component_`)",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'on')",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'off')",
+    L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'folder')",
     L"CREATE TABLE `File` (`File` CHAR(72) NOT NULL, `Component_` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `FileSize` LONG NOT NULL, `Version` CHAR(72), `Language` CHAR(20), `Attributes` SHORT, `Sequence` LONG NOT NULL PRIMARY KEY `File`)",
     L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('on.txt', 'on', 'on.txt', 4, '', '', 8192, 1)",
     L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('off.txt', 'off', 'off.txt', 4, '', '', 8192, 2)",
+    L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('folder.txt', 'folder', 'folder.txt', 4, '', '', 8192, 3)",
     L"CREATE TABLE `Media` (`DiskId` SHORT NOT NULL, `LastSequence` LONG NOT NULL, `DiskPrompt` CHAR(64), `Cabinet` CHAR(255), `VolumeLabel` CHAR(32), `Source` CHAR(72) PRIMARY KEY `DiskId`)",
-    L"INSERT INTO `Media` (`DiskId`, `LastSequence`, `DiskPrompt`, `Cabinet`, `VolumeLabel`, `Source`) VALUES (1, 2, '', '', 'DISK1', '')",
+    L"INSERT INTO `Media` (`DiskId`, `LastSequence`, `DiskPrompt`, `Cabinet`, `VolumeLabel`, `Source`) VALUES (1, 3, '', '', 'DISK1', '')",
     L"CREATE TABLE `InstallExecuteSequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT PRIMARY KEY `Action`)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostInitialize', 100)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('FileCost', 200)",
@@ -154,7 +157,8 @@ START_TEST(shareddll)
     CreateDirectoryW(Root, NULL);
     StringCchCopyW(Package, _countof(Package), InRoot(L"package.msi"));
     ok(CreatePackage(Package), "Cannot create the package\n");
-    ok(CreateSourceFile(L"on.txt") && CreateSourceFile(L"off.txt"), "Cannot create the source files\n");
+    ok(CreateSourceFile(L"on.txt") && CreateSourceFile(L"off.txt") && CreateSourceFile(L"folder.txt"),
+       "Cannot create the source files\n");
     Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
     MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
     Unnamed = GetCount(NULL);
@@ -162,8 +166,11 @@ START_TEST(shareddll)
     ok_int(MsiInstallProductW(Package, L""), ERROR_SUCCESS);
     CheckExists("installed", L"app\\on.txt", TRUE);
     CheckExists("installed", L"app\\off.txt", FALSE);
+    CheckExists("installed", L"app\\folder.txt", TRUE);
     ok_int(GetCount(InRoot(L"app\\on.txt")), 1);
     ok_int(GetCount(InRoot(L"app\\off.txt")), 0);
+    ok_int(GetCount(InRoot(L"app\\folder.txt")), 0);
+    ok_int(GetCount(InRoot(L"app\\")), 0);
     ok_int(GetCount(NULL), Unnamed);
 
     ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
@@ -173,9 +180,11 @@ START_TEST(shareddll)
 
     MsiSetInternalUI(Level, NULL);
     DeleteFileW(InRoot(L"app\\on.txt"));
+    DeleteFileW(InRoot(L"app\\folder.txt"));
     RemoveDirectoryW(InRoot(L"app"));
     DeleteFileW(InRoot(L"on.txt"));
     DeleteFileW(InRoot(L"off.txt"));
+    DeleteFileW(InRoot(L"folder.txt"));
     DeleteFileW(Package);
     RemoveDirectoryW(InRoot(L""));
 }

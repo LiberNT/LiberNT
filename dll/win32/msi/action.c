@@ -3405,7 +3405,8 @@ static void refcount_component( MSIPACKAGE *package, MSICOMPONENT *comp )
 
     /* only refcount DLLs */
 #ifdef __LIBERNT__
-    if (!comp->FullKeypath || comp->assembly || comp->Attributes & msidbComponentAttributesRegistryKeyPath ||
+    if (!comp->KeyPath || !comp->FullKeypath || comp->assembly ||
+        comp->Attributes & msidbComponentAttributesRegistryKeyPath ||
         comp->Attributes & msidbComponentAttributesODBCDataSource)
 #else
     if (!comp->KeyPath || comp->assembly || comp->Attributes & msidbComponentAttributesRegistryKeyPath ||
