@@ -5006,7 +5006,7 @@ DxgkpVidMmFinalizeAllocation(
     ASSERT(!DxgkSubmissionResidencyPinIsHeld(&Allocation->SubmissionResidencyPinCount));
     ASSERT(IsListEmpty(&Allocation->TrackedSubmissions));
     ASSERT(Allocation->TrackedWorkReferences == 0);
-    ASSERT(Allocation->TrackedWorkWaiters == NULL);
+    ASSERT(!Allocation->HeldForTrackedWork);
     ASSERT(InterlockedCompareExchangePointer(
                &Allocation->ResidencyTransactionOwner,
                NULL,
@@ -8400,6 +8400,7 @@ DxgkpVidMmWaitForAllocationReferences(
     _In_ ULONG TimeoutMs,
     _In_opt_ CONST DXGKVMM_RETIRE_SNAPSHOT *Snapshot)
 {
+    PDXGKVMM_ALLOCATION Open = NULL;
     LARGE_INTEGER Interval;
     ULONGLONG StartTime;
     ULONG SubmittedAtDestroy[DXGK_MAX_TRACKED_NODES];
@@ -8410,7 +8411,11 @@ DxgkpVidMmWaitForAllocationReferences(
     if (Adapter == NULL || Allocation == NULL)
         return STATUS_INVALID_PARAMETER;
     if (Allocation->BackingAllocation != NULL)
+    {
+        if (Snapshot != NULL && Allocation->BackingAllocation->Device == NULL)
+            Open = Allocation;
         Allocation = Allocation->BackingAllocation;
+    }
 
     if (Snapshot != NULL)
     {
@@ -8474,9 +8479,9 @@ DxgkpVidMmWaitForAllocationReferences(
                 }
             }
         }
-        if (Allocation->PendingPresentReferences)
+        if (Open != NULL ? ReadNoFence(&Open->TrackedWorkReferences) != 0 : Allocation->PendingPresentReferences != 0)
             Outstanding = TRUE;
-        if (!Outstanding &&
+        if (!Outstanding && Open == NULL &&
             Allocation->LastRefEpoch ==
             InterlockedCompareExchange(&Adapter->SubmittedFenceIdentityEpoch, 0, 0))
         {
@@ -8719,40 +8724,33 @@ DxgkpVidMmQueuedWorkEnded(
 VOID
 DxgkVidMmTrackedWorkEnded(
     _Inout_ PDXGKRNL_ADAPTER Adapter,
-    _In_reads_(Count) PDXGKVMM_ALLOCATION *Allocations,
+    _In_reads_opt_(Count) PDXGKVMM_ALLOCATION *Allocations,
     _In_ UINT Count)
 {
     KIRQL OldIrql;
     UINT Index;
 
+    if (Count == 0)
+        return;
+    ASSERT(Allocations != NULL);
     KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
     for (Index = 0; Index < Count; ++Index)
     {
         PDXGKVMM_ALLOCATION Allocation = Allocations[Index];
-        PDXGKVMM_ALLOCATION Waiter;
         LONG References;
 
         ASSERT(Allocation->Adapter == Adapter);
         References = InterlockedDecrement(&Allocation->TrackedWorkReferences);
         ASSERT(References >= 0);
-        if (References != 0)
+        if (References != 0 || !Allocation->HeldForTrackedWork)
             continue;
-        Waiter = Allocation->TrackedWorkWaiters;
-        Allocation->TrackedWorkWaiters = NULL;
-        while (Waiter != NULL)
-        {
-            PDXGKVMM_ALLOCATION Next = Waiter->NextTrackedWorkWaiter;
-
-            ASSERT(Waiter->DestroyBatch != NULL);
-            Waiter->NextTrackedWorkWaiter = NULL;
-            DxgkpVidMmQueuedWorkEnded(Waiter->DestroyBatch);
-            Waiter = Next;
-        }
+        ASSERT(Allocation->DestroyBatch != NULL);
+        Allocation->HeldForTrackedWork = FALSE;
+        DxgkpVidMmQueuedWorkEnded(Allocation->DestroyBatch);
     }
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
 }
 
-/* A mode set replaces the shared surfaces while jobs that use the old ones may still wait for a fence. */
 static VOID
 DxgkpVidMmHoldForTrackedWork(
     _Inout_ PDXGKVMM_DESTROY_BATCH Batch)
@@ -8769,12 +8767,11 @@ DxgkpVidMmHoldForTrackedWork(
         PDXGKVMM_ALLOCATION Backing = Allocation->BackingAllocation != NULL ? Allocation->BackingAllocation : Allocation;
 
         ASSERT(Allocation->DestroyBatch == Batch);
-        ASSERT(Allocation->NextTrackedWorkWaiter == NULL);
-        if (Backing->Device != NULL || ReadNoFence(&Backing->TrackedWorkReferences) == 0)
+        ASSERT(!Allocation->HeldForTrackedWork);
+        if (Backing->Device != NULL || ReadNoFence(&Allocation->TrackedWorkReferences) == 0)
             continue;
         InterlockedIncrement(&Batch->PendingWorkMarkers);
-        Allocation->NextTrackedWorkWaiter = Backing->TrackedWorkWaiters;
-        Backing->TrackedWorkWaiters = Allocation;
+        Allocation->HeldForTrackedWork = TRUE;
     }
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
 }

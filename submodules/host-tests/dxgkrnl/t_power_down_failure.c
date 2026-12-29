@@ -38,6 +38,7 @@ NTSTATUS DxgkVidMmPrepareForStop(PDXGKRNL_ADAPTER Adapter) { return STATUS_SUCCE
 static UINT EarlyReaps;
 VOID DxgkVidMmReapRetiredBackings(PDXGKRNL_ADAPTER Adapter, BOOLEAN Force) { EarlyReaps += Force && !Adapter->MiniportDeviceStopped; }
 VOID DxgkVidMmTeardownAdapter(PDXGKRNL_ADAPTER Adapter) { }
+VOID DxgkVidMmTrackedWorkEnded(PDXGKRNL_ADAPTER Adapter, PDXGKVMM_ALLOCATION *Allocations, UINT Count) { HOST_CHECK(Count == 0); }
 VOID DxgkVidPnDestroyDisplayModeCache(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkVidPnForgetOffDesktopModes(PDXGKRNL_ADAPTER Adapter, D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId) { }
 VOID DxgkVidPnPublishVsyncTargetMap(PDXGKRNL_ADAPTER Adapter, D3DKMDT_HVIDPN hVidPn) { }

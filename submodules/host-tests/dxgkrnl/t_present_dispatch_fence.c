@@ -72,6 +72,8 @@ static BOOLEAN Dropped, Split, Refuse, CancelOnSubmit, Immediate, HoldMarker, Cl
 static PVIDSCH_DMA_PACKET Marker;
 static BOOLEAN HeldOnCard;
 static ULONG AdapterReferences;
+static PDXGKVMM_ALLOCATION JobOpens[8][2];
+static ULONG Opened[8], Closed[8], LongWaits, WaitingJob, Finished;
 
 static ULONG JobId(PVIDSCH_DMA_PACKET Packet) { return Packet->VirtualAddressing ? (ULONG)Packet->DmaBufferGpuVa : (ULONG)((PDXGKRNL_DEVICE)Packet->Device - Devices); }
 
@@ -440,11 +442,18 @@ static NTSTATUS Drain(ULONG Id, BOOLEAN Flip)
     Entry->PresentLimitReservationOwned = DxgkPresentLimitCoreTryReserve(DxgkDevicePresentLimitForSource(&Devices[Id].PresentLimit, 0));
     HOST_CHECK(Entry->PresentLimitReservationOwned);
     Entry->SourceGpuOnly = TRUE;
-    Surface->ReferenceCount = Surface->LogicalReferenceCount = 1;
+    ++Surface->ReferenceCount;
+    Surface->LogicalReferenceCount = 1;
     if (Flip)
     {
         Entry->SourceAllocation = Entry->SourceOpenBindingReference = Surface;
         Entry->SourceOpenBindingHandle = Surface;
+        if (JobOpens[Id][0])
+        {
+            Surface->LogicalReferenceCount = 0;
+            Entry->SourceOpenBindingReference = JobOpens[Id][0];
+            HOST_CHECK(DxgkVidMmDuplicateLogicalReference(JobOpens[Id][0]));
+        }
         Entry->hSource = Id;
         Entry->UsesSharedSurface = TRUE;
         Entry->SharedSurface.Generation = Adapter.SharedSurfaceGeneration;
@@ -1162,6 +1171,8 @@ static VOID SubmitFixedFence(ULONG Id, PDXGKVMM_ALLOCATION *Memory)
     Args.AllocationReferences = Memory;
     Args.AllocationReferenceCount = 1;
     Args.AllocationCpuDirty = &CpuDirty;
+    Args.OpenBindingReferences = JobOpens[Id];
+    Args.OpenBindingReferenceCount = !!JobOpens[Id][0] + !!JobOpens[Id][1];
     HOST_CHECK(VidSchSubmitCommandTracked(&Adapter, 0, 0, Buffer, NULL, 0, NULL, 0, NULL, 0, &Devices[Id], &Contexts[Id], 0, &Args,
                                           VIDSCH_SUBMITFLAG_PRESENT, 0, &Fence) == STATUS_SUCCESS);
     HOST_CHECK(Fence != 0 && Jobs[Id] && !Submitted[Id]);
@@ -1180,7 +1191,7 @@ static VOID EndQueuedWork(VOID)
     }
 }
 
-typedef enum { OneJob, TwoJobs, CancelledJob, JobOfProgram, PausedAdapter, NoJob, OnlyOpens } RETIREMENT;
+typedef enum { OneJob, TwoJobs, CancelledJob, JobOfProgram, PausedAdapter, NoJob } RETIREMENT;
 
 static VOID CheckRetirement(BOOLEAN Physical, RETIREMENT Kind, const char *Name)
 {
@@ -1215,8 +1226,8 @@ static VOID CheckRetirement(BOOLEAN Physical, RETIREMENT Kind, const char *Name)
         Opens[Index].DestroyBatch = &Batch;
     }
     Batch.Adapter = &Adapter;
-    Batch.Allocations = Kind == OnlyOpens ? &List[1] : List;
-    Batch.AllocationCount = RTL_NUMBER_OF(List) - (Kind == OnlyOpens);
+    Batch.Allocations = List;
+    Batch.AllocationCount = RTL_NUMBER_OF(List);
     Batch.MiniportDeviceHandle = Memory->Device != NULL ? Memory->Device->hMiniportDevice : NULL;
     Batch.Listed = Batch.LifetimeReferenceCount = 1;
     InitializeListHead(&Batch.RetirementEntry);
@@ -1226,6 +1237,11 @@ static VOID CheckRetirement(BOOLEAN Physical, RETIREMENT Kind, const char *Name)
         EndQueuedWork();
         HOST_CHECK_MSG((Batch.RetirementState == DxgkVmmRetirementHeld) == (Kind != JobOfProgram), "%s, %s: job %u of %u waits and the old memory is in state %d",
                        Physical ? "fixed fence" : "late fence", Name, Index + 1, JobCount, Batch.RetirementState);
+        if (Kind == JobOfProgram)
+        {
+            HOST_CHECK(DxgkpVidMmWaitForAllocationReferences(&Adapter, Memory, 0, &Batch.RetirementSnapshot) == STATUS_IO_TIMEOUT);
+            HOST_CHECK(DxgkpVidMmWaitForAllocationReferences(&Adapter, &Opens[0], 0, &Batch.RetirementSnapshot) == STATUS_IO_TIMEOUT);
+        }
         if (Kind == PausedAdapter)
             InterlockedExchange(&Adapter.VidMmDestroyQueuesBlocked, 1);
         if (Kind == CancelledJob)
@@ -1241,15 +1257,6 @@ static VOID CheckRetirement(BOOLEAN Physical, RETIREMENT Kind, const char *Name)
     HOST_CHECK_MSG(Batch.RetirementState == Ended, "%s, %s: the jobs ended and the old memory is in state %d", Physical ? "fixed fence" : "late fence", Name,
                    Batch.RetirementState);
     HOST_CHECK(Batch.PendingWorkMarkers == 0);
-    if (Physical && Kind == OnlyOpens)
-    {
-        /* The surface stays, so another job can use it after the opens are gone */
-        SubmitFixedFence(First + 1, &Memory);
-        Dispatch(First + 1);
-        Interrupt(Last, 0);
-        HOST_CHECK(Batch.PendingWorkMarkers == 0);
-        HOST_CHECK(Batch.RetirementState == Ended);
-    }
     if (Physical && Kind == CancelledJob)
     {
         Other->ReferenceCount = Other->LogicalReferenceCount = 1;
@@ -1274,6 +1281,282 @@ static VOID CheckRetirement(BOOLEAN Physical, RETIREMENT Kind, const char *Name)
         DxgkVidMmDereferenceAllocation(Memory);
         Contexts[First].VirtualAddressing = Contexts[First + 1].VirtualAddressing = TRUE;
     }
+    End();
+}
+
+static NTSTATUS APIENTRY OpenSurface(CONST HANDLE Device, CONST DXGKARG_OPENALLOCATION *Args)
+{
+    HOST_CHECK(Args->NumAllocations == 1);
+    Args->pOpenAllocation->hDeviceSpecificAllocation = Device;
+    ++Opened[(PDXGKRNL_DEVICE)Device - Devices];
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY CloseSurface(CONST HANDLE Device, CONST DXGKARG_CLOSEALLOCATION *Args)
+{
+    HOST_CHECK(Args->NumAllocations == 1 && Args->pOpenHandleList[0] == Device);
+    ++Closed[(PDXGKRNL_DEVICE)Device - Devices];
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN DxgkPagingOperationSupported(PDXGKRNL_ADAPTER A, DXGKRNL_PAGING_OP_TYPE Type) { return FALSE; }
+BOOLEAN DxgkBeginDeviceLifecycleOperation(PDXGKRNL_ADAPTER A) { return TRUE; }
+BOOLEAN DxgkPagingAllocationReadyForSubmission(PDXGKVMM_ALLOCATION A) { return TRUE; }
+BOOLEAN DxgkPagingSyncPlacement(PDXGKVMM_ALLOCATION A) { return FALSE; }
+VOID DxgkQueueDeviceFinisher(PDXGKRNL_DEVICE Device)
+{
+    HOST_CHECK(Device == &Devices[7]);
+    HOST_CHECK(Closed[7] == Opened[7]);
+    ++Finished;
+}
+
+static VOID Retire(VOID)
+{
+    EndQueuedWork();
+    while (!IsListEmpty(&DxgkVidMmRetirementQueue))
+    {
+        PLIST_ENTRY Entry = RemoveHeadList(&DxgkVidMmRetirementQueue);
+
+        InitializeListHead(Entry);
+        DxgkpVidMmRetireBatch(CONTAINING_RECORD(Entry, DXGKVMM_DESTROY_BATCH, RetirementEntry));
+    }
+    HostRunWorkItems();
+}
+
+static VOID EndJob(ULONG Id)
+{
+    Dispatch(Id);
+    Interrupt(Last, 0);
+}
+
+NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    if (Header->SignalState <= 0 && Timeout && Timeout->QuadPart == 0)
+        return STATUS_TIMEOUT;
+    if (Header->SignalState <= 0 && Object == &Devices[7].RetirementEvent)
+    {
+        Retire();
+        if (Header->SignalState <= 0)
+        {
+            ++LongWaits;
+            HOST_CHECK(Jobs[WaitingJob] != NULL);
+            EndJob(WaitingJob);
+            Retire();
+        }
+    }
+    if (Header->SignalState <= 0)
+        HostFail("wait on unsignalled object %p would block", Object);
+    if (Header->Type == SynchronizationEvent || Header->Type == 2 || Header->Type == 5)
+        Header->SignalState--;
+    return STATUS_SUCCESS;
+}
+
+typedef enum { JobOfOther, OwnJob, OwnCancelledJob, StoppedAdapter } CLOSE;
+
+static VOID CheckClose(BOOLEAN Physical, CLOSE Kind, BOOLEAN MayFinishLater, const char *Name)
+{
+    const ULONG First = Physical ? 5 : 2, Owner = Kind == JobOfOther ? First : 7;
+    const char *Fence = Physical ? "fixed fence" : "late fence";
+    PDXGKRNL_DEVICE Device = &Devices[7];
+    PDXGKVMM_ALLOCATION Memory = &Surfaces[First], Open[8] = {0}, Second = NULL;
+    DXGKVMM_RETIRE_SNAPSHOT Snapshot;
+    HANDLE Handle;
+    ULONGLONG Began;
+    BOOLEAN Left = FALSE;
+
+    Start();
+    DxgkpVidMmEnsureGlobalsInitialized();
+    DxgkVidMmRetirementThreadState = 2;
+    RtlZeroMemory(&Snapshot, sizeof(Snapshot));
+    RtlZeroMemory(Opened, sizeof(Opened));
+    RtlZeroMemory(Closed, sizeof(Closed));
+    LongWaits = Finished = 0;
+    WaitingJob = First;
+    Miniport.InitData.s.DxgkDdiOpenAllocation = OpenSurface;
+    Miniport.InitData.s.DxgkDdiCloseAllocation = CloseSurface;
+    KeInitializeMutex(&Adapter.AdapterMutex, 0);
+    KeInitializeMutex(&Adapter.MiniportCallbackMutex, 0);
+    InitializeListHead(&Adapter.DeviceListHead);
+    InitializeListHead(&Device->DeviceListEntry);
+    KeInitializeEvent(&Device->RetirementEvent, NotificationEvent, FALSE);
+    KeInitializeEvent(&Adapter.VidMmDestroyWorkersDrainedEvent, NotificationEvent, TRUE);
+    KeInitializeEvent(&Adapter.DeviceLifecycleOperationsDrainedEvent, NotificationEvent, TRUE);
+    Memory->ReferenceCount = Memory->LogicalReferenceCount = 1;
+    HOST_CHECK(DxgkVidMmCreatePresentBinding(Device, Memory, TRUE, FALSE, &Handle, &Open[7]) == STATUS_SUCCESS);
+    if (Owner != 7)
+        HOST_CHECK(DxgkVidMmCreatePresentBinding(&Devices[Owner], Memory, TRUE, FALSE, &Handle, &Open[Owner]) == STATUS_SUCCESS);
+    JobOpens[First][0] = Open[Owner];
+    if (Physical)
+    {
+        JobOpens[First][1] = Open[Owner];
+        SubmitFixedFence(First, &Memory);
+    }
+    else
+        HOST_CHECK(Drain(First, TRUE) == STATUS_SUCCESS);
+    if (Kind == OwnJob || Kind == StoppedAdapter)
+    {
+        HOST_CHECK(DxgkVidMmCreatePresentBinding(Device, Memory, TRUE, FALSE, &Handle, &Second) == STATUS_SUCCESS);
+        HOST_CHECK(DxgkVidMmDestroyPresentBinding(Device, Second) == STATUS_SUCCESS);
+        Retire();
+        HOST_CHECK_MSG(Closed[7] == 1, "%s, %s: %u unused opens closed", Fence, Name, Closed[7]);
+    }
+    HOST_CHECK(DxgkpVidMmWaitForAllocationReferences(&Adapter, Open[Owner], 0, &Snapshot) == STATUS_IO_TIMEOUT);
+    if (Owner != 7)
+        HOST_CHECK(DxgkpVidMmWaitForAllocationReferences(&Adapter, Open[7], 0, &Snapshot) == STATUS_SUCCESS);
+    if (Kind == OwnCancelledJob)
+    {
+        VidSchCancelContextPackets(&Adapter, &Contexts[First], STATUS_CANCELLED);
+        HostRunWorkItems();
+        HOST_CHECK(Jobs[First] == NULL);
+    }
+    if (Kind == OwnJob || Kind == StoppedAdapter)
+    {
+        HOST_CHECK(DxgkVidMmDestroyPresentBinding(Device, Open[7]) == STATUS_SUCCESS);
+        Retire();
+        HOST_CHECK_MSG(Closed[7] == 1 && Device->RetirementCounts[DxgkVmmRetirementHeld] == 1, "%s, %s: the open that a job uses is closed", Fence, Name);
+    }
+    else
+        DxgkVidMmDereferenceLogicalAllocation(Open[7]);
+    Began = HostGetInterruptTime();
+    if (MayFinishLater)
+        Left = DxgkVidMmLeaveDeviceToBatches(Device);
+    if (!Left)
+        HOST_CHECK(DxgkVidMmCleanupDeviceAllocations(Device) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(LongWaits == 0, "%s, %s: the device waited for the job", Fence, Name);
+    HOST_CHECK_MSG(HostGetInterruptTime() - Began < 10000000, "%s, %s: the device waited %llu ms", Fence, Name, (HostGetInterruptTime() - Began) / 10000);
+    HOST_CHECK_MSG(Left == (Kind == OwnJob || Kind == StoppedAdapter), "%s, %s: device left to its memory %u", Fence, Name, Left);
+    if (Left)
+    {
+        HOST_CHECK(Device->LeftToDestroyBatches && Adapter.DeviceListHead.Flink == &Device->DeviceListEntry);
+        HOST_CHECK(Device->RetirementCounts[DxgkVmmRetirementHeld] == 1);
+        HOST_CHECK(Closed[7] == 1 && Finished == 0);
+    }
+    else
+    {
+        HOST_CHECK_MSG(Closed[7] == Opened[7], "%s, %s: %u of %u opens closed", Fence, Name, Closed[7], Opened[7]);
+        HOST_CHECK(Device->RetirementCounts[DxgkVmmRetirementHeld] == 0 && Device->RetirementCounts[DxgkVmmRetirementCounted] == 0);
+    }
+    if (Kind == JobOfOther)
+    {
+        HOST_CHECK(Closed[Owner] == 0);
+        HOST_CHECK(Jobs[First] != NULL);
+        HOST_CHECK(Memory->TrackedWorkReferences != 0);
+        RtlFillMemory(&Device->RetirementCounts, sizeof(Device->RetirementCounts), 0xCC);
+    }
+    if (Kind == StoppedAdapter && Left)
+    {
+        InterlockedExchange(&Adapter.VidMmDestroyQueuesBlocked, 1);
+        RemoveEntryList(&Device->DeviceListEntry);
+        InitializeListHead(&Device->DeviceListEntry);
+        Device->LeftToDestroyBatches = FALSE;
+        VidSchCancelContextPackets(&Adapter, &Contexts[First], STATUS_CANCELLED);
+        HostRunWorkItems();
+        EndQueuedWork();
+        HOST_CHECK(Device->RetirementCounts[DxgkVmmRetirementHeld] == 0 && Device->RetirementCounts[DxgkVmmRetirementDeferred] == 1);
+        Adapter.MiniportDeviceStopped = Adapter.MiniportRemoveDeviceComplete = TRUE;
+        Adapter.MiniportCallbacksValid = 0;
+        HOST_CHECK(DxgkVidMmCleanupDeviceAllocations(Device) == STATUS_SUCCESS);
+        HOST_CHECK(Device->RetirementCounts[DxgkVmmRetirementDeferred] == 0);
+        HOST_CHECK(Finished == 0);
+    }
+    else if (Jobs[First])
+        EndJob(First);
+    if (Kind == OwnJob)
+    {
+        HOST_CHECK(Closed[7] == 1 && Finished == 0);
+        Retire();
+        HOST_CHECK_MSG(Closed[7] == 2 && Finished == 1, "%s, %s: %u opens closed, device finished %u times", Fence, Name, Closed[7], Finished);
+        HOST_CHECK(IsListEmpty(&Adapter.DeviceListHead) && !Device->LeftToDestroyBatches);
+    }
+    HOST_CHECK(Memory->TrackedWorkReferences == 0);
+    if (Owner != 7)
+    {
+        HOST_CHECK(Open[Owner]->TrackedWorkReferences == 0);
+        HOST_CHECK(DxgkVidMmDestroyPresentBinding(&Devices[Owner], Open[Owner]) == STATUS_SUCCESS);
+        Retire();
+        HOST_CHECK(Closed[Owner] == 1);
+        RtlZeroMemory(&Device->RetirementCounts, sizeof(Device->RetirementCounts));
+    }
+    if (Kind == StoppedAdapter)
+        while (DxgkpVidMmForceQuarantinedDestroyBatches(&Adapter) != 0)
+            HostRunWorkItems();
+    HOST_CHECK(IsListEmpty(&DxgkVidMmDestroyBatchListHead) && IsListEmpty(&DxgkVidMmAllocationListHead));
+    if (!IsListEmpty(&DxgkVidMmDestroyBatchListHead))
+    {
+        Adapter.MiniportDeviceStopped = TRUE;
+        while (DxgkpVidMmForceQuarantinedDestroyBatches(&Adapter) != 0)
+            HostRunWorkItems();
+    }
+    RtlZeroMemory(JobOpens, sizeof(JobOpens));
+    HOST_CHECK(Memory->ReferenceCount == 1 && AdapterReferences == 0);
+    Memory->ReferenceCount = Memory->LogicalReferenceCount = 0;
+    if (Physical)
+        Contexts[First].VirtualAddressing = TRUE;
+    End();
+}
+
+static VOID CheckCounts(BOOLEAN FailPin)
+{
+    PDXGKVMM_ALLOCATION Memory[2] = {&Surfaces[5], &Surfaces[6]};
+    DXGKVMM_ALLOCATION Open[5] = {{0}};
+    PDXGKVMM_ALLOCATION PresentOpens[2] = {&Open[2], &Open[3]}, Opens[2] = {&Open[4], &Open[4]};
+    BOOLEAN CpuDirty[2] = {FALSE, FALSE};
+    PDXGKRNL_SUBMIT_DMA_BUFFER Entry = NULL;
+    PDXGKRNL_DMA_BUFFER Buffer;
+    DXGKRNL_TRACK_DMA_ARGS Args = {0};
+    ULONG Index;
+
+    Start();
+    for (Index = 0; Index < RTL_NUMBER_OF(Open); ++Index)
+    {
+        Open[Index].Adapter = &Adapter;
+        Open[Index].BackingAllocation = Memory[0];
+        Open[Index].ReferenceCount = Open[Index].LogicalReferenceCount = 1;
+    }
+    Memory[0]->ReferenceCount = Memory[1]->ReferenceCount = 1;
+    if (FailPin)
+        Memory[1]->SubmissionResidencyPinCount = 0;
+    HOST_CHECK(DxgkAllocateVirtualDmaBufferWithPrivateData(&Devices[5], sizeof(ULONG), 0, 0, &Buffer) == STATUS_SUCCESS);
+    Buffer->SubmissionEndOffset = sizeof(ULONG);
+    Args.DmaBuffer = Buffer;
+    Args.Device = &Devices[5];
+    Args.Context = &Contexts[5];
+    Args.AllocationReferences = Memory;
+    Args.AllocationReferenceCount = RTL_NUMBER_OF(Memory);
+    Args.AllocationCpuDirty = CpuDirty;
+    Args.SourceOpenBindingReference = &Open[0];
+    Args.DestinationOpenBindingReference = &Open[1];
+    Args.PresentBindingReferences = PresentOpens;
+    Args.PresentBindingReferenceCount = RTL_NUMBER_OF(PresentOpens);
+    Args.OpenBindingReferences = Opens;
+    Args.OpenBindingReferenceCount = RTL_NUMBER_OF(Opens);
+    HOST_CHECK(NT_SUCCESS(DxgkPrepareTrackedDmaBuffer(&Adapter, &Args, &Entry)) == !FailPin);
+    HOST_CHECK((Entry == NULL) == FailPin);
+    if (!FailPin)
+    {
+        HOST_CHECK(Memory[0]->TrackedWorkReferences == 1 && Memory[1]->TrackedWorkReferences == 1);
+        for (Index = 0; Index < RTL_NUMBER_OF(Open); ++Index)
+            HOST_CHECK_MSG(Open[Index].TrackedWorkReferences == (Index == 4 ? 2 : 1), "open %u has %d jobs", Index, Open[Index].TrackedWorkReferences);
+        DxgkCancelTrackedDmaBuffer(Entry);
+    }
+    HostRunWorkItems();
+    for (Index = 0; Index < RTL_NUMBER_OF(Memory); ++Index)
+    {
+        HOST_CHECK_MSG(Memory[Index]->TrackedWorkReferences == 0, "failed pin %u: surface %u still has %d jobs", FailPin, Index, Memory[Index]->TrackedWorkReferences);
+        HOST_CHECK(Memory[Index]->ReferenceCount == 1);
+        HOST_CHECK(Memory[Index]->SubmissionResidencyPinCount == !(FailPin && Index == 1));
+        Memory[Index]->SubmissionResidencyPinCount = 1;
+        Memory[Index]->ReferenceCount = 0;
+    }
+    for (Index = 0; Index < RTL_NUMBER_OF(Open); ++Index)
+    {
+        HOST_CHECK_MSG(Open[Index].TrackedWorkReferences == 0, "failed pin %u: open %u still has %d jobs", FailPin, Index, Open[Index].TrackedWorkReferences);
+        HOST_CHECK(Open[Index].LogicalReferenceCount == 1);
+    }
+    if (!Freed[5])
+        Buffer->VirtualAddress = NULL;
     End();
 }
 
@@ -1325,8 +1608,15 @@ int main(void)
         CheckRetirement(Physical, JobOfProgram, "memory of a program");
         CheckRetirement(Physical, PausedAdapter, "paused adapter");
         CheckRetirement(Physical, NoJob, "no job");
-        CheckRetirement(Physical, OnlyOpens, "opens of a surface that stays");
+        CheckClose(Physical, JobOfOther, TRUE, "closed device, job of another device");
+        CheckClose(Physical, JobOfOther, FALSE, "ended process, job of another device");
+        CheckClose(Physical, OwnJob, TRUE, "closed device, own job");
+        CheckClose(Physical, OwnCancelledJob, TRUE, "closed device, own cancelled job");
+        CheckClose(Physical, OwnCancelledJob, FALSE, "ended process, own cancelled job");
+        CheckClose(Physical, StoppedAdapter, TRUE, "stopped adapter");
     }
     CheckRetirement(TRUE, TwoJobs, "two jobs");
+    CheckCounts(FALSE);
+    CheckCounts(TRUE);
     return HOST_CHECK_DONE();
 }
