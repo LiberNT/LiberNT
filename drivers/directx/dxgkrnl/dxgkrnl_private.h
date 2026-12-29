@@ -1452,6 +1452,7 @@ struct _DXGKRNL_ADAPTER
     /* Evictions whose freed memory is still reachable through old GPU mappings. */
     volatile LONG               StaleMappingRetries;
     volatile LONG               StaleMappingsUntilReset;
+    volatile LONG               HeldPlacements;
     /* The requested reset gives the display back after a debugger stop, so it is no GPU failure */
     volatile LONG               TdrStopScreenReset;
     ULONG                       TdrLastObservedFence;
@@ -5365,6 +5366,10 @@ DxgkPagingWaitForFence(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ ULONG PagingFenceId,
     _In_ ULONG TimeoutMs);
+
+ULONG
+DxgkPagingNewestFinishedFence(
+    _In_ PDXGKRNL_ADAPTER Adapter);
 
 BOOLEAN
 DxgkPagingFenceCompleted(
