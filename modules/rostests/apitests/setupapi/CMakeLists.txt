@@ -46,6 +46,7 @@ list(APPEND SOURCE
     InboxClasses.c
     InboxAudioIncludes.c
     InboxDriverDate.c
+    InboxHdAudioControllers.c
     InboxIdeControllers.c
     InboxNetworkAdapters.c
     InboxNullDrivers.c
