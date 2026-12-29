@@ -27,6 +27,7 @@ list(APPEND SOURCE
     NonClientHitTest.c
     PanningFeedback.c
     PreferredAppMode.c
+    ScrollBarParent.c
     SettingsBorderPaint.c
     SetWindowTheme.c
     StatusBarTheme.c

@@ -40,6 +40,7 @@ extern void func_NonClientContentBackdrop(void);
 extern void func_NonClientHitTest(void);
 extern void func_ContextHelpCaption(void);
 extern void func_PreferredAppMode(void);
+extern void func_ScrollBarParent(void);
 extern void func_SettingsBorderPaint(void);
 extern void func_SettingsFrameSteady(void);
 extern void func_TaskManagerFrameOptIn(void);
@@ -100,6 +101,7 @@ const struct test winetest_testlist[] =
     { "NonClientHitTest", func_NonClientHitTest },
     { "ContextHelpCaption", func_ContextHelpCaption },
     { "PreferredAppMode", func_PreferredAppMode },
+    { "ScrollBarParent", func_ScrollBarParent },
     { "SettingsBorderPaint", func_SettingsBorderPaint },
     { "SettingsFrameSteady", func_SettingsFrameSteady },
     { "TaskManagerFrameOptIn", func_TaskManagerFrameOptIn },
