@@ -3116,6 +3116,7 @@ TestAssociations(
     CheckOpens(L"opening", L"a b.lntloose1", LooseRoot, Quoted);
     CheckOpens(L"opening", L"lnt-loose1:abc?d=%20e&f", NULL, L"/url \"lnt-loose1:abc?d=%20e&f\"");
     CheckOpens(L"opening", L"LNT-Loose1:Abc", NULL, L"/url \"lnt-loose1:Abc\"");
+    CheckOpens(L"opening", L"lnt-loose1:a\" b", NULL, L"/url \"lnt-loose1:a\" b\"");
 
     swprintf(Path, ARRAYSIZE(Path), CLASSES_KEY L"%ls", TypeId);
     RegDeleteTreeW(HKEY_CURRENT_USER, Path);

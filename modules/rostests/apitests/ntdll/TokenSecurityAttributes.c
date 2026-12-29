@@ -390,11 +390,21 @@ TestNoAttributes(
     static const ULONG Operations[3] = { Add };
     ULONG Operation;
     TEST_CHANGE Change = { NULL, &Operation };
+    TEST_ATTRIBUTE Given = B1;
+    TEST_ATTRIBUTES Wrong = { 2, 0, 1, &Given };
     HANDLE Token = CopyToken(Own, TokenPrimary);
 
     ok_ntstatus(ChangeAttributes(Token, 1, Changes, Operations), STATUS_SUCCESS);
     Operation = Add;
-    ok(!NT_SUCCESS(NtSetInformationToken(Token, TokenSecurityAttributes, &Change, sizeof(Change))), "Adding no list succeeded\n");
+    ok_ntstatus(NtSetInformationToken(Token, TokenSecurityAttributes, &Change, sizeof(Change)), STATUS_INVALID_PARAMETER);
+    ok_ntstatus(NtSetInformationToken(Token, TokenSecurityAttributes, &Change, sizeof(Change) - 1), STATUS_INFO_LENGTH_MISMATCH);
+    Change.Attributes = &Wrong;
+    ok_ntstatus(NtSetInformationToken(Token, TokenSecurityAttributes, &Change, sizeof(Change)), STATUS_INVALID_PARAMETER);
+    Wrong.Version = 1;
+    Change.Operations = NULL;
+    ok_ntstatus(NtSetInformationToken(Token, TokenSecurityAttributes, &Change, sizeof(Change)), STATUS_INVALID_PARAMETER);
+    Change.Attributes = NULL;
+    Change.Operations = &Operation;
     CheckAttributes("add no list", Token, L"TSA://ProcUnique T://A/2/0=1,2,", 0);
     Operation = ReplaceAll;
     ok_ntstatus(NtSetInformationToken(Token, TokenSecurityAttributes, &Change, sizeof(Change)), STATUS_SUCCESS);
