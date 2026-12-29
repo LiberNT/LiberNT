@@ -539,6 +539,7 @@ static const LOOSE_MANIFEST LooseManifests[] =
     { L"cut", L"1.0.0.0", L"Cut", .Tail = "" },
     { L"tag", L"1.0.0.0", L"Tag", .Tail = "</Packages>" },
     { L"short", L"3.0", L"Short" },
+    { L"resource", L"1.0.0.0", L"Resource", .Architecture = L"neutral\" ResourceId=\"x" },
     { L"name", L"1.0.0.0", L"Name", .Name = L"Liber_NT" },
     { L"publisher", L"1.0.0.0", L"Publisher", .Publisher = L"" },
     { L"element", L"1.0.0.0", L"Element", .Properties = L"<Unknown/>" },
@@ -1260,6 +1261,8 @@ TestLoosePackages(
     CheckLooseState(Manager, Manager2, LOOSE_V1, 1, L"a", L"First");
     CHECK_DEPLOYMENT(REGISTER(L"a", "again"), S_OK, S_OK);
     CheckLooseState(Manager, Manager2, LOOSE_V1, 1, L"a", L"First");
+    CHECK_DEPLOYMENT(REGISTER(L"resource", "same family, another resource"), WIN32_HR(ERROR_INSTALL_RESOLVE_DEPENDENCY_FAILED),
+                     WIN32_HR(ERROR_INSTALL_RESOLVE_DEPENDENCY_FAILED));
     CHECK_DEPLOYMENT(REGISTER(L"b", "other folder"), S_OK, S_OK);
     CheckLooseState(Manager, Manager2, LOOSE_V1, 1, L"a", L"First");
     MakeLooseFolder(&Changed);
