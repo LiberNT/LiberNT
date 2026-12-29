@@ -220,6 +220,8 @@ For a more personalized build, add `menuconfig`:
 
 It opens a menu, much like the Linux kernel's, where you choose the target, compiler and build type, and switch features on or off: code generation and tuning, graphics driver model and Mesa, WoW64 and FEX, kernel debugging, test runs and more. Press `?` on any option for help, `S` to save and `Q` to quit. Your choices are saved in the output folder and used every time you configure it again.
 
+Editors that read CMake presets, such as Visual Studio Code, can open the same output folders. Run `./configure.sh` first, because it also fetches the sources and builds the C++ runtime, then pick the preset named like the folder: `Clang-amd64-debug` for `output-Clang-amd64-debug`. The presets need CMake 3.20 or newer.
+
 ### 4. Build
 
 Go to the output folder and run Ninja with the target you want:

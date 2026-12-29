@@ -1,0 +1,154 @@
+{
+  "version": 2,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 20,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/output-${presetName}"
+    },
+    {
+      "name": "Clang",
+      "hidden": true,
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": {
+          "type": "FILEPATH",
+          "value": "${sourceDir}/toolchain-clang.cmake"
+        }
+      }
+    },
+    {
+      "name": "GCC",
+      "hidden": true,
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": {
+          "type": "FILEPATH",
+          "value": "${sourceDir}/toolchain-gcc.cmake"
+        }
+      }
+    },
+    {
+      "name": "amd64",
+      "hidden": true,
+      "cacheVariables": {
+        "ARCH": {
+          "type": "STRING",
+          "value": "amd64"
+        }
+      }
+    },
+    {
+      "name": "i386",
+      "hidden": true,
+      "cacheVariables": {
+        "ARCH": {
+          "type": "STRING",
+          "value": "i386"
+        }
+      }
+    },
+    {
+      "name": "arm64",
+      "hidden": true,
+      "cacheVariables": {
+        "ARCH": {
+          "type": "STRING",
+          "value": "arm64"
+        }
+      }
+    },
+    {
+      "name": "riscv64",
+      "hidden": true,
+      "cacheVariables": {
+        "ARCH": {
+          "type": "STRING",
+          "value": "riscv64"
+        }
+      }
+    },
+    {
+      "name": "debug",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": {
+          "type": "STRING",
+          "value": "Debug"
+        }
+      }
+    },
+    {
+      "name": "release",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": {
+          "type": "STRING",
+          "value": "Release"
+        }
+      }
+    },
+    {
+      "name": "Clang-amd64-debug",
+      "inherits": ["Clang", "amd64", "debug"]
+    },
+    {
+      "name": "Clang-amd64-release",
+      "inherits": ["Clang", "amd64", "release"]
+    },
+    {
+      "name": "Clang-i386-debug",
+      "inherits": ["Clang", "i386", "debug"]
+    },
+    {
+      "name": "Clang-i386-release",
+      "inherits": ["Clang", "i386", "release"]
+    },
+    {
+      "name": "Clang-arm64-debug",
+      "inherits": ["Clang", "arm64", "debug"]
+    },
+    {
+      "name": "Clang-arm64-release",
+      "inherits": ["Clang", "arm64", "release"]
+    },
+    {
+      "name": "Clang-riscv64-debug",
+      "inherits": ["Clang", "riscv64", "debug"]
+    },
+    {
+      "name": "Clang-riscv64-release",
+      "inherits": ["Clang", "riscv64", "release"]
+    },
+    {
+      "name": "GCC-amd64-debug",
+      "inherits": ["GCC", "amd64", "debug"]
+    },
+    {
+      "name": "GCC-amd64-release",
+      "inherits": ["GCC", "amd64", "release"]
+    },
+    {
+      "name": "GCC-i386-debug",
+      "inherits": ["GCC", "i386", "debug"]
+    },
+    {
+      "name": "GCC-i386-release",
+      "inherits": ["GCC", "i386", "release"]
+    },
+    {
+      "name": "GCC-arm64-debug",
+      "inherits": ["GCC", "arm64", "debug"]
+    },
+    {
+      "name": "GCC-arm64-release",
+      "inherits": ["GCC", "arm64", "release"]
+    }
+  ]
+}
