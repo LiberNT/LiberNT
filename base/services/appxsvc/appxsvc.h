@@ -25,6 +25,11 @@
 #define APPX_EXECUTABLE_SIZE 257
 #define APPX_ENTRY_POINT_SIZE 257
 #define APPX_MAX_APPLICATIONS 100
+#define APPX_DISPLAY_NAME_SIZE 257
+#define APPX_ASSOCIATION_NAME_SIZE 65
+#define APPX_ASSOCIATION_GROUP_SIZE 101
+#define APPX_PARAMETERS_SIZE 1025
+#define APPX_MAX_ASSOCIATIONS 4096
 #define APPX_FULL_TRUST_ENTRY_POINT L"Windows.FullTrustApplication"
 
 typedef struct _APPX_APPLICATION
@@ -32,7 +37,18 @@ typedef struct _APPX_APPLICATION
     WCHAR Id[APPX_APPLICATION_ID_SIZE];
     WCHAR Executable[APPX_EXECUTABLE_SIZE];
     WCHAR EntryPoint[APPX_ENTRY_POINT_SIZE];
+    WCHAR DisplayName[APPX_DISPLAY_NAME_SIZE];
 } APPX_APPLICATION, *PAPPX_APPLICATION;
+
+typedef struct _APPX_ASSOCIATION
+{
+    struct _APPX_ASSOCIATION *Next;
+    ULONG Application;
+    BOOL IsProtocol;
+    WCHAR Group[APPX_ASSOCIATION_GROUP_SIZE];
+    WCHAR Name[APPX_ASSOCIATION_NAME_SIZE];
+    WCHAR Parameters[APPX_PARAMETERS_SIZE];
+} APPX_ASSOCIATION, *PAPPX_ASSOCIATION;
 
 typedef struct _APPX_MANIFEST
 {
@@ -53,6 +69,8 @@ typedef struct _APPX_MANIFEST
     WCHAR Unsupported[64];
     ULONG ApplicationCount;
     PAPPX_APPLICATION Applications;
+    ULONG AssociationCount;
+    PAPPX_ASSOCIATION Associations;
 } APPX_MANIFEST, *PAPPX_MANIFEST;
 
 typedef struct _APPX_INDEX_ENTRY
@@ -66,6 +84,7 @@ typedef struct _APPX_INDEX_ENTRY
 /* manifest.c */
 HRESULT AppxParseManifest(_In_ IStream *Stream, _Out_ PAPPX_MANIFEST Manifest);
 VOID AppxFreeManifest(_Inout_ PAPPX_MANIFEST Manifest);
+PCWSTR AppxFindReserved(_In_ const APPX_MANIFEST *Manifest);
 BOOL AppxParseVersion(_In_ PCWSTR Text, _Out_ PULONGLONG Version);
 
 /* index.c */
@@ -85,6 +104,10 @@ HRESULT AppxDeployRemove(_In_ HANDLE Token, _In_ PCWSTR FullName, _In_ DWORD Opt
 
 HRESULT LastErrorResult(VOID);
 LONG AppxReadCallerSid(_In_ HANDLE Token, _Out_writes_(APPX_INDEX_NAME_SIZE) PWSTR Sid);
+
+/* extensions.c */
+LONG AppxExtensionsRegister(_In_ HANDLE Token, _In_ PCWSTR FullName, _In_ PCWSTR Folder, _In_ const APPX_MANIFEST *Manifest);
+LONG AppxExtensionsRemove(_In_ HANDLE Token, _In_ PCWSTR FullName);
 
 /* launch.c */
 HRESULT AppxLaunch(_In_ HANDLE CallerToken, _In_ PCWSTR ApplicationUserModelId, _In_opt_ PCWSTR Arguments,

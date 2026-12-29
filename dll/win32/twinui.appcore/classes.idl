@@ -13,3 +13,17 @@
     uuid(45ba127d-10a8-46ea-8ab7-56ea9078943c)
 ]
 coclass ApplicationActivationManager { interface IApplicationActivationManager; }
+
+[
+    helpstring("Package File Verb"),
+    threading(both),
+    uuid(bfec0c93-0b7d-4f2c-b09c-afffc4bdae78)
+]
+coclass PackageFileVerb { interface IExecuteCommand; }
+
+[
+    helpstring("Package Protocol Verb"),
+    threading(both),
+    uuid(a56a841f-e974-45c1-8001-7e3f8a085917)
+]
+coclass PackageProtocolVerb { interface IExecuteCommand; }

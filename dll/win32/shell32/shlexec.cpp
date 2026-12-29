@@ -963,6 +963,12 @@ static UINT SHELL_FindExecutableByVerb(LPCWSTR lpVerb, LPWSTR key, LPWSTR classn
 
         return 33; /* FIXME see SHELL_FindExecutable() */
     }
+    if (key && SHGetValueW(HKEY_CLASSES_ROOT, classname, L"DelegateExecute", NULL, NULL, NULL) == ERROR_SUCCESS)
+    {
+        wcscpy(key, classname);
+        *command = UNICODE_NULL;
+        return 33;
+    }
 
     return SE_ERR_NOASSOC;
 }
@@ -1885,7 +1891,7 @@ static HRESULT SHELL_InvokeDelegateExecute(LPCWSTR pszCommandKey, LPSHELLEXECUTE
     }
 
     CCoInit coInit;
-    if (FAILED_UNEXPECTEDLY(coInit.hr))
+    if (coInit.hr != RPC_E_CHANGED_MODE && FAILED_UNEXPECTEDLY(coInit.hr))
         return coInit.hr;
 
     CComPtr<IExecuteCommand> pEC;
@@ -2297,6 +2303,15 @@ static UINT_PTR SHELL_execute_url(LPCWSTR lpFile, LPCWSTR wcmd, LPSHELLEXECUTEIN
     strcatW(lpstrProtocol, L"\\shell\\");
     strcatW(lpstrProtocol, psei->lpVerb && *psei->lpVerb ? psei->lpVerb : L"open");
     strcatW(lpstrProtocol, L"\\command");
+
+    HRESULT hr = SHELL_InvokeDelegateExecute(lpstrProtocol, psei, NULL, lpFile);
+    if (SUCCEEDED(hr) && hr != S_FALSE)
+        return 42;
+    if (FAILED(hr))
+    {
+        SetLastError(HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : ERROR_ACCESS_DENIED);
+        return SE_ERR_ACCESSDENIED;
+    }
 
     retval = execute_from_key(lpstrProtocol, lpFile, NULL, psei->lpParameters,
                               wcmd, execfunc, psei, psei_out);
@@ -2846,23 +2861,6 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
     CHeapPtr<WCHAR, CLocalAllocator> env;
     wcmd[0] = UNICODE_NULL;
     retval = SHELL_FindExecutable(sei_tmp.lpDirectory, lpFile, sei_tmp.lpVerb, wcmd, wcmdLen, wszKeyname, &env, (LPITEMIDLIST)sei_tmp.lpIDList, sei_tmp.lpParameters);
-    if (retval > 32)
-    {
-        hr = SHELL_InvokeDelegateExecute(wszKeyname, &sei_tmp,
-                                         (sei->fMask & SEE_MASK_IDLIST) ? (LPCITEMIDLIST)sei->lpIDList : NULL,
-                                         wszApplicationName);
-        if (hr != S_FALSE)
-        {
-            if (SUCCEEDED(hr))
-            {
-                sei->hInstApp = (HINSTANCE)42;
-                return TRUE;
-            }
-            UINT err = HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : GetLastError();
-            SetLastError(err ? err : ERROR_ACCESS_DENIED);
-            return ExecuteFailed(retval, *sei, NULL, FALSE) > 32;
-        }
-    }
     if (retval > 32)  /* Found */
     {
         WCHAR wszDocument[MAX_PATH], wszCurDir[MAX_PATH];
@@ -2885,6 +2883,21 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
              PathFindOnPathW(wszDocument, search_paths)))
         {
             pszDocument = wszDocument;
+        }
+
+        hr = SHELL_InvokeDelegateExecute(wszKeyname, &sei_tmp,
+                                         (sei->fMask & SEE_MASK_IDLIST) ? (LPCITEMIDLIST)sei->lpIDList : NULL,
+                                         pszDocument);
+        if (hr != S_FALSE)
+        {
+            if (SUCCEEDED(hr))
+            {
+                sei->hInstApp = (HINSTANCE)42;
+                return TRUE;
+            }
+            UINT err = HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : GetLastError();
+            SetLastError(err ? err : ERROR_ACCESS_DENIED);
+            return ExecuteFailed(SE_ERR_ACCESSDENIED, *sei, NULL, FALSE) > 32;
         }
 
         retval = SHELL_quote_and_execute(wcmd, wszParameters, wszKeyname,
