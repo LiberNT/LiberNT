@@ -2388,6 +2388,7 @@ NtFilterToken(
     PTOKEN_GROUPS Restrict = NULL;
     PTOKEN Token = NULL;
     PTOKEN New = NULL;
+    PTOKEN Primary;
     HANDLE Handle;
     NTSTATUS Status;
 
@@ -2420,6 +2421,16 @@ NtFilterToken(
                                            PreviousMode,
                                            (PVOID *)&Token,
                                            NULL);
+    }
+
+    /* Only a process that runs as the system may lift software restriction, whoever its thread impersonates */
+    if (NT_SUCCESS(Status) && (Flags & SANDBOX_INERT) && PreviousMode != KernelMode)
+    {
+        Primary = PsReferencePrimaryToken(PsGetCurrentProcess());
+        ASSERT(Primary != NULL);
+        ASSERT(Primary->UserAndGroupCount != 0);
+        if (!RtlEqualSid(Primary->UserAndGroups[0].Sid, SeLocalSystemSid)) Flags &= ~SANDBOX_INERT;
+        PsDereferencePrimaryToken(Primary);
     }
 
     if (NT_SUCCESS(Status))
