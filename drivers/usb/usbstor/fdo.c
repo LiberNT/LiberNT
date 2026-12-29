@@ -149,6 +149,8 @@ USBSTOR_FdoHandleRemoveDevice(
         ExFreePoolWithTag(DeviceExtension->InterfaceInformation, USB_STOR_TAG);
     if (DeviceExtension->ResetDeviceWorkItem)
         IoFreeWorkItem(DeviceExtension->ResetDeviceWorkItem);
+    if (DeviceExtension->PowerWorkItem)
+        IoFreeWorkItem(DeviceExtension->PowerWorkItem);
     if (DeviceExtension->SerialNumber)
         ExFreePoolWithTag(DeviceExtension->SerialNumber, USB_STOR_TAG);
     if (DeviceExtension->UsbdHandle)

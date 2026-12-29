@@ -134,6 +134,7 @@ typedef struct
     PDEVICE_OBJECT LowerDeviceObject;                                                    // lower device object
     IO_REMOVE_LOCK PowerLock;
     PIRP DownIrp;
+    PIO_WORKITEM PowerWorkItem;
     BOOLEAN Suspended;
     BOOLEAN PowerFailed;
     BOOLEAN Removing;
