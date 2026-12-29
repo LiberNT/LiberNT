@@ -2194,6 +2194,23 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
         (msg->message == WM_MBUTTONDOWN) ||
         (msg->message == WM_XBUTTONDOWN))
     {
+        PWND pwndActive = MessageQueue->spwndActive;
+
+        if (MessageQueue != gpqForeground && pwndActive && IntGetNonChildAncestor(pwndMsg) == pwndActive)
+        {
+            USER_REFERENCE_ENTRY Ref;
+
+            UserRefObjectCo(pwndActive, &Ref);
+            co_IntMouseActivateWindow(pwndActive);
+            UserDerefObjectCo(pwndActive);
+            pwndMsg = ValidateHwndNoErr(msg->hwnd);
+            if (pti->MessageQueue != MessageQueue || !pwndMsg || pwndMsg->head.pti->MessageQueue != MessageQueue)
+            {
+                *RemoveMessages = TRUE;
+                return FALSE;
+            }
+        }
+
         /* Send the WM_PARENTNOTIFY,
          * note that even for double/nonclient clicks
          * notification message is still WM_L/M/RBUTTONDOWN.

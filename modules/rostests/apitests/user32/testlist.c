@@ -107,6 +107,7 @@ extern void func_EnumDisplaySettings(void);
 extern void func_ForegroundAfterClick(void);
 extern void func_ForegroundLockClick(void);
 extern void func_ForegroundAfterHide(void);
+extern void func_ForegroundClickActive(void);
 extern void func_FindWindowExBadName(void);
 extern void func_FontSmoothingSettings(void);
 extern void func_ForegroundConsoleMessageBox(void);
@@ -420,6 +421,7 @@ const struct test winetest_testlist[] =
     { "ForegroundAfterClick", func_ForegroundAfterClick },
     { "ForegroundLockClick", func_ForegroundLockClick },
     { "ForegroundAfterHide", func_ForegroundAfterHide },
+    { "ForegroundClickActive", func_ForegroundClickActive },
     { "FindWindowExBadName", func_FindWindowExBadName },
     { "FontSmoothingSettings", func_FontSmoothingSettings },
     { "ForegroundConsoleMessageBox", func_ForegroundConsoleMessageBox },
