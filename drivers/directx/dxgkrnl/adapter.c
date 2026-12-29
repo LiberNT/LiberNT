@@ -19336,8 +19336,6 @@ DxgkpMiniportPowerDispatch(
                 DxgkEndKmdExclusive(Adapter, FALSE);
                 goto ResetFailedPowerDown;
             }
-            DxgkBlockInterruptCallbacks(Adapter);
-            InterruptCallbacksBlocked = TRUE;
             if (Adapter->State != DxgkAdapterStateStarted || Adapter->MiniportDeviceStopped || InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0 || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 || InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) != 0 || Adapter->MiniportContext == NULL || Adapter->MiniportDeviceContext == NULL)
             {
                 goto FailPowerDown;
@@ -19348,6 +19346,10 @@ DxgkpMiniportPowerDispatch(
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down DxgkDdiSetPowerState failed 0x%08lX\n", KmdStatus);
                 goto FailPowerDown;
             }
+            /* The driver has quieted its device, so what it queued last can still run */
+            KeFlushQueuedDpcs();
+            DxgkBlockInterruptCallbacks(Adapter);
+            InterruptCallbacksBlocked = TRUE;
 
             LowerPowerIrpStarted = TRUE;
             LowerStatus = DxgkpForwardPowerIrpSynchronously(LowerDeviceObject, Irp);

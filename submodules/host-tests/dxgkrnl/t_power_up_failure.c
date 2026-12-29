@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     An adapter takes interrupts while it powers up; a failed power-up is reported to PnP and keeps it closed
+ * PURPOSE:     An adapter takes interrupts while it changes power; a failed power-up is reported to PnP and keeps it closed
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -9,6 +9,7 @@
 
 static NTSTATUS StartStatus;
 static ULONG Interrupts, InterruptsLost, Dpcs;
+static DEVICE_POWER_STATE InterruptState;
 
 VOID DxgkPnpDisableHotPlugDetection(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkPresentRetireScanout(struct _DXGKRNL_ADAPTER *Adapter) { }
@@ -43,13 +44,13 @@ static VOID APIENTRY DpcRoutine(const PVOID Context)
     Dpcs++;
 }
 
-/* The device signals the end of its own start-up, once: a message nobody dismisses is its last */
+/* The device signals the end of its own power change, once: a message nobody dismisses is its last */
 static NTSTATUS APIENTRY SetPowerStateWithInterrupt(const HANDLE Context, ULONG DeviceUid, DEVICE_POWER_STATE State,
                                                     POWER_ACTION Action)
 {
     KIRQL OldIrql;
 
-    if (State == PowerDeviceD0)
+    if (State == InterruptState)
     {
         if (!DxgkpInvokeMiniportInterrupt(Adapter, 0, "SetPowerState"))
             InterruptsLost++;
@@ -60,8 +61,9 @@ static NTSTATUS APIENTRY SetPowerStateWithInterrupt(const HANDLE Context, ULONG 
     return SetPowerState(Context, DeviceUid, State, Action);
 }
 
-static VOID TakeInterrupts(VOID)
+static VOID TakeInterrupts(DEVICE_POWER_STATE State)
 {
+    InterruptState = State;
     Miniport.InitData.s.DxgkDdiSetPowerState = SetPowerStateWithInterrupt;
     Miniport.InitData.s.DxgkDdiInterruptRoutine = InterruptRoutine;
     Miniport.InitData.s.DxgkDdiDpcRoutine = DpcRoutine;
@@ -151,21 +153,32 @@ int main(void)
     HOST_CHECK(Open() && !PnpFailed() && !Invalidations && KmdCalls == 1 && Adapter->DevicePowerState == PowerDeviceD0);
 
     StartInD3();
-    TakeInterrupts();
+    TakeInterrupts(PowerDeviceD0);
     HOST_CHECK(SetPower(PowerDeviceD0) == STATUS_SUCCESS && Open());
     CheckInterrupts("power-up");
 
     Start();
-    TakeInterrupts();
+    TakeInterrupts(PowerDeviceD0);
     LowerStatus = STATUS_UNSUCCESSFUL;
     HOST_CHECK(SetPower(PowerDeviceD3) == STATUS_UNSUCCESSFUL && Open() && KmdCalls == 2);
     CheckInterrupts("back to D0 after the bus driver refused the power-down");
 
     StartInD3();
-    TakeInterrupts();
+    TakeInterrupts(PowerDeviceD0);
     KmdStatus = STATUS_UNSUCCESSFUL;
     HOST_CHECK(SetPower(PowerDeviceD0) == STATUS_SUCCESS && Closed() && PnpFailed());
     CheckInterrupts("power-up that fails");
+
+    Start();
+    TakeInterrupts(PowerDeviceD3);
+    HOST_CHECK(SetPower(PowerDeviceD3) == STATUS_SUCCESS && Closed() && !PnpFailed());
+    CheckInterrupts("power-down");
+
+    Start();
+    TakeInterrupts(PowerDeviceD3);
+    KmdStatus = STATUS_UNSUCCESSFUL;
+    HOST_CHECK(SetPower(PowerDeviceD3) == STATUS_SUCCESS && Closed() && PnpFailed());
+    CheckInterrupts("power-down that fails");
 
     StartInD3();
     LowerStatus = STATUS_NO_SUCH_DEVICE;
