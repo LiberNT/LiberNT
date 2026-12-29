@@ -92,6 +92,31 @@ SepLimitedTokenPrivileges(BOOLEAN LostGroup)
     return LostGroup ? SepLimitedUserPrivileges : ~SepElevatedPrivileges;
 }
 
+static const ULONG64 SepLowIntegrityPrivileges =
+    SEP_PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_UNDOCK_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_INC_WORKING_SET_PRIVILEGE);
+
+/* What may be on at the token's integrity level; the token still lists the others. The caller holds its lock or owns it */
+ULONG64
+SepPrivilegesAllowedByIntegrity(PTOKEN Token)
+{
+    ULONG Level = SepGetTokenIntegrityRid(Token);
+
+    if (Level < SECURITY_MANDATORY_MEDIUM_RID)
+        return SepLowIntegrityPrivileges;
+    return Level < SECURITY_MANDATORY_HIGH_RID ? ~SepElevatedPrivileges : ~0ULL;
+}
+
+VOID
+SepLimitPrivilegesToIntegrity(PTOKEN Token)
+{
+    ULONG64 Allowed = SepPrivilegesAllowedByIntegrity(Token);
+
+    PAGED_CODE();
+    Token->Privileges.Enabled &= Allowed;
+    Token->Privileges.EnabledByDefault &= Allowed;
+    SepNoteTokenPrivilegeFlags(Token);
+}
+
 BOOLEAN
 SepTokenIsElevated(PTOKEN Token)
 {

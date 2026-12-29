@@ -908,6 +908,14 @@ ULONG64
 SepLimitedTokenPrivileges(
     _In_ BOOLEAN LostGroup);
 
+ULONG64
+SepPrivilegesAllowedByIntegrity(
+    _In_ PTOKEN Token);
+
+VOID
+SepLimitPrivilegesToIntegrity(
+    _Inout_ PTOKEN Token);
+
 BOOLEAN
 SepTokenIsElevated(
     _In_ PTOKEN Token);

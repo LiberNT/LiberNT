@@ -58,6 +58,7 @@ VOID SepReleaseTokenLock(PTOKEN Subject)
 }
 
 VOID SepNoteTokenPrivilegeFlags(PTOKEN Subject) { HOST_CHECK(Locked == 1); }
+ULONG64 SepPrivilegesAllowedByIntegrity(PTOKEN Subject) { HOST_CHECK(Locked == 1); return ~0ULL; }
 VOID NTAPI ExAllocateLocallyUniqueId(PLUID Luid) { Luid->LowPart = ++Identities; }
 
 NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK DesiredAccess, POBJECT_TYPE ObjectType, KPROCESSOR_MODE AccessMode, PVOID *Object, POBJECT_HANDLE_INFORMATION HandleInformation)

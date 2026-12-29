@@ -133,6 +133,7 @@ NtAdjustPrivilegesToken(
     PLUID_AND_ATTRIBUTES Request = NULL;
     PTOKEN_PRIVILEGES OldState = NULL;
     SEP_TOKEN_PRIVILEGES New;
+    ULONG64 Allowed;
     BOOLEAN AllAssigned = TRUE;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG RequestCount = 0;
@@ -207,6 +208,8 @@ NtAdjustPrivilegesToken(
     SepAcquireTokenLockExclusive(Token);
 
     New = Token->Privileges;
+    Allowed = SepPrivilegesAllowedByIntegrity(Token);
+    ASSERT((New.Enabled & ~Allowed) == 0);
 
     if (DisableAllPrivileges)
     {
@@ -235,7 +238,10 @@ NtAdjustPrivilegesToken(
             OldState->Privileges[ChangeCount].Luid = Request[Index].Luid;
             OldState->Privileges[ChangeCount].Attributes = SepPrivilegeAttributes(&New, Bit);
             ChangeCount++;
-            New.Enabled ^= Bit;
+
+            /* One the integrity level forbids is still reported as a change */
+            if (Bit & Allowed) New.Enabled ^= Bit;
+            else AllAssigned = FALSE;
         }
     }
 
