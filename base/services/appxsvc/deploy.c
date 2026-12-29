@@ -125,7 +125,8 @@ NamesRealFolder(
         return hr;
     }
     Count = GetLongPathNameW(Path, LongPath, APPX_PATH_SIZE);
-    RevertToSelf();
+    if (!RevertToSelf())
+        TerminateProcess(GetCurrentProcess(), GetLastError());
     *Same = Count && Count < APPX_PATH_SIZE && CompareStringOrdinal(LongPath, -1, RealFolder, -1, TRUE) == CSTR_EQUAL;
     HeapFree(GetProcessHeap(), 0, LongPath);
     return S_OK;
@@ -155,7 +156,8 @@ ReadManifestFile(
                        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
     if (File == INVALID_HANDLE_VALUE)
         hr = LastErrorResult();
-    RevertToSelf();
+    if (!RevertToSelf())
+        TerminateProcess(GetCurrentProcess(), GetLastError());
     if (FAILED(hr))
         return hr;
 
@@ -480,7 +482,8 @@ ChangeDataFolder(
         if (SUCCEEDED(hr))
             hr = DeleteTree(Path);
     }
-    RevertToSelf();
+    if (!RevertToSelf())
+        TerminateProcess(GetCurrentProcess(), GetLastError());
     AppxIndexFree(Path);
     return hr;
 }
@@ -496,7 +499,8 @@ ReadCallerSid(
     if (!ImpersonateLoggedOnUser(Token))
         return GetLastError();
     Error = AppxIndexCurrentUser(Sid);
-    RevertToSelf();
+    if (!RevertToSelf())
+        TerminateProcess(GetCurrentProcess(), GetLastError());
     return Error;
 }
 

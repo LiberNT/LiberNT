@@ -43,7 +43,9 @@ OpenCallerToken(
         *Token = NULL;
         hr = HRESULT_FROM_WIN32(GetLastError());
     }
-    RpcRevertToSelf();
+    Status = RpcRevertToSelf();
+    if (Status != RPC_S_OK)
+        TerminateProcess(GetCurrentProcess(), Status);
     if (FAILED(hr))
         return hr;
 
