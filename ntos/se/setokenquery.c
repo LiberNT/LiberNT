@@ -829,26 +829,27 @@ SepAnswerAboutToken(
         case TokenBnoIsolation:
         {
             PTOKEN_BNO_ISOLATION_INFORMATION Answer = Buffer;
+            PCUNICODE_STRING Prefix = NULL;
+
+            if (Token->BnoIsolationHandlesEntry != NULL)
+                Prefix = &Token->BnoIsolationHandlesEntry->EntryDescriptor.IsolationPrefix;
 
             Room = (ULONG)sizeof(*Answer);
-            if (Token->BnoIsolationPrefix.Length != 0)
-                Room += Token->BnoIsolationPrefix.Length + (ULONG)sizeof(WCHAR);
+            if (Prefix != NULL) Room += Prefix->Length + (ULONG)sizeof(WCHAR);
             *Needed = Room;
 
             if (Buffer == NULL || Length < Room) return STATUS_BUFFER_TOO_SMALL;
 
             RtlZeroMemory(Buffer, Room);
 
-            if (Token->BnoIsolationPrefix.Length == 0)
+            if (Prefix == NULL)
             {
                 Answer->IsolationEnabled = FALSE;
                 break;
             }
 
             Answer->IsolationEnabled = TRUE;
-            RtlCopyMemory((PUCHAR)Buffer + sizeof(*Answer),
-                          Token->BnoIsolationPrefix.Buffer,
-                          Token->BnoIsolationPrefix.Length);
+            RtlCopyMemory((PUCHAR)Buffer + sizeof(*Answer), Prefix->Buffer, Prefix->Length);
             Answer->IsolationPrefix = SepPlaced(Buffer, Placed, (PUCHAR)Buffer + sizeof(*Answer));
             break;
         }

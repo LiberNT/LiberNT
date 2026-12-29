@@ -135,20 +135,29 @@ PspCaptureBnoIsolation(
                                       &Parameters);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /* TODO: the token does not keep the objects behind the parameters' handles alive */
-    if (Parameters.IsolationEnabled &&
-        (Parameters.IsolationPrefix.Buffer == NULL ||
-         Parameters.IsolationPrefix.Length == 0 ||
-         (Parameters.IsolationPrefix.Length % sizeof(WCHAR)) != 0 ||
-         Parameters.IsolationPrefix.Length > Parameters.IsolationPrefix.MaximumLength ||
-         Parameters.IsolationPrefix.Length >= PSP_BNO_PREFIX_CHARS * sizeof(WCHAR)))
+    if (!Parameters.IsolationEnabled || Parameters.HandleCount == 0 || Parameters.IsolationPrefix.Length == 0)
+        return STATUS_INVALID_PARAMETER_MIX;
+
+    if (Parameters.IsolationPrefix.Buffer == NULL ||
+        (Parameters.IsolationPrefix.Length % sizeof(WCHAR)) != 0 ||
+        Parameters.IsolationPrefix.Length > Parameters.IsolationPrefix.MaximumLength ||
+        Parameters.Handles == NULL ||
+        Parameters.HandleCount > PSP_MAX_BNO_HANDLES)
     {
         return STATUS_INVALID_PARAMETER;
     }
 
+    if (Parameters.IsolationPrefix.Length >= PSP_BNO_PREFIX_CHARS * sizeof(WCHAR)) return STATUS_NAME_TOO_LONG;
+
+    Status = PspCaptureAttributeValue(Parameters.Handles,
+                                      Parameters.HandleCount * sizeof(HANDLE),
+                                      PreviousMode,
+                                      Attributes->BnoHandles);
+    if (!NT_SUCCESS(Status)) return Status;
+
     Attributes->BnoPrefix = Parameters.IsolationPrefix;
+    Attributes->BnoHandleCount = Parameters.HandleCount;
     Attributes->HasBnoIsolation = TRUE;
-    Attributes->BnoIsolationEnabled = Parameters.IsolationEnabled;
     return STATUS_SUCCESS;
 }
 
@@ -598,57 +607,27 @@ PspSetTokenBnoIsolation(
     _In_ PPSP_CREATE_ATTRIBUTES Attributes,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
+    WCHAR Buffer[PSP_BNO_PREFIX_CHARS];
     UNICODE_STRING Prefix;
-    PWCHAR OldBuffer;
     PTOKEN Token;
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status;
 
     PAGED_CODE();
+    ASSERT(Attributes->BnoPrefix.Length < sizeof(Buffer));
 
-    if (!Attributes->BnoIsolationEnabled) return STATUS_SUCCESS;
+    Status = PspCaptureAttributeValue(Attributes->BnoPrefix.Buffer, Attributes->BnoPrefix.Length, PreviousMode, Buffer);
+    if (!NT_SUCCESS(Status)) return Status;
 
+    Prefix.Buffer = Buffer;
     Prefix.Length = Attributes->BnoPrefix.Length;
-    Prefix.MaximumLength = Prefix.Length + sizeof(UNICODE_NULL);
-    Prefix.Buffer = ExAllocatePoolWithTag(PagedPool, Prefix.MaximumLength, TAG_SE_BNO);
-    if (Prefix.Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    _SEH2_TRY
-    {
-        if (PreviousMode != KernelMode)
-            ProbeForRead(Attributes->BnoPrefix.Buffer, Prefix.Length, sizeof(WCHAR));
-        RtlCopyMemory(Prefix.Buffer, Attributes->BnoPrefix.Buffer, Prefix.Length);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Prefix.Buffer, TAG_SE_BNO);
-        return Status;
-    }
-
-    Prefix.Buffer[Prefix.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    Prefix.MaximumLength = sizeof(Buffer);
 
     Token = PsReferencePrimaryToken(Process);
-    if (Token == NULL)
-    {
-        ExFreePoolWithTag(Prefix.Buffer, TAG_SE_BNO);
-        return STATUS_NO_TOKEN;
-    }
+    if (Token == NULL) return STATUS_NO_TOKEN;
 
-    SepAcquireTokenLockExclusive(Token);
-    OldBuffer = Token->BnoIsolationPrefix.Buffer;
-    Token->BnoIsolationPrefix = Prefix;
-    ExAllocateLocallyUniqueId(&Token->ModifiedId);
-    SepReleaseTokenLock(Token);
-
+    Status = SepSetTokenBnoIsolation(Token, &Prefix, Attributes->BnoHandleCount, Attributes->BnoHandles, PreviousMode);
     PsDereferencePrimaryToken(Token);
-
-    if (OldBuffer != NULL) ExFreePoolWithTag(OldBuffer, TAG_SE_BNO);
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 static

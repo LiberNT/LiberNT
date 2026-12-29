@@ -300,7 +300,7 @@ typedef struct _TOKEN
     ULONG CapabilityCount;
     PSEP_LOWBOX_NUMBER_ENTRY LowboxNumberEntry;
     PSEP_CACHED_HANDLES_ENTRY LowboxHandlesEntry;
-    UNICODE_STRING BnoIsolationPrefix;
+    PSEP_CACHED_HANDLES_ENTRY BnoIsolationHandlesEntry;
     ULONG VariablePart;                               /* 0xC0 */
 } TOKEN, *PTOKEN;
 

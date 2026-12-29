@@ -223,6 +223,7 @@ extern void func_NtSetInformationThread(void);
 extern void func_NtSetInformationToken(void);
 extern void func_NtSetInformationTokenTcb(void);
 extern void func_LinkedToken(void);
+extern void func_BnoIsolation(void);
 extern void func_LowBoxHandles(void);
 extern void func_TokenPrivileges(void);
 extern void func_NtSetTimerEx(void);
@@ -621,6 +622,7 @@ const struct test winetest_testlist[] =
     { "NtSetInformationToken",          func_NtSetInformationToken },
     { "NtSetInformationTokenTcb",          func_NtSetInformationTokenTcb },
     { "LinkedToken",                       func_LinkedToken },
+    { "BnoIsolation", func_BnoIsolation },
     { "LowBoxHandles", func_LowBoxHandles },
     { "TokenPrivileges",                   func_TokenPrivileges },
     { "NtSetTimerEx",                   func_NtSetTimerEx },

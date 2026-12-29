@@ -411,10 +411,23 @@ static
 VOID
 SepShareTokenEntries(
     _In_ PTOKEN Source,
-    _Inout_ PTOKEN Copy)
+    _Inout_ PTOKEN Copy,
+    _In_ BOOLEAN SamePackage)
 {
+    ASSERT(ExIsResourceAcquiredSharedLite(Source->TokenLock));
     ASSERT(Copy->LowboxNumberEntry == NULL);
     ASSERT(Copy->LowboxHandlesEntry == NULL);
+    ASSERT(Copy->BnoIsolationHandlesEntry == NULL);
+
+    if (Source->BnoIsolationHandlesEntry != NULL)
+    {
+        ASSERT(Source->LogonSession != NULL);
+        ASSERT(Source->LogonSession == Copy->LogonSession);
+        SepShareCachedHandles(Source->LogonSession, Source->BnoIsolationHandlesEntry);
+        Copy->BnoIsolationHandlesEntry = Source->BnoIsolationHandlesEntry;
+    }
+
+    if (!SamePackage) return;
 
     if (Source->LowboxNumberEntry != NULL)
     {
@@ -531,12 +544,11 @@ SepCloneTokenForPackage(
                               NewToken);
 
     if (NT_SUCCESS(Status) && KeepModifiedId) (*NewToken)->ModifiedId = Token->ModifiedId;
+    if (NT_SUCCESS(Status)) SepShareTokenEntries(Token, *NewToken, Package == NULL);
 
     SepReleaseTokenLock(Token);
 
     ExFreePoolWithTag(Groups, TAG_SE);
-
-    if (NT_SUCCESS(Status) && Package == NULL) SepShareTokenEntries(Token, *NewToken);
 
     return Status;
 }
@@ -560,13 +572,14 @@ SepCloneToken(
 static
 VOID
 SepReleaseTokenHandles(
-    _Inout_ PTOKEN Token)
+    _In_ PTOKEN Token,
+    _Inout_ PSEP_CACHED_HANDLES_ENTRY *Entry)
 {
-    if (Token->LowboxHandlesEntry == NULL) return;
+    if (*Entry == NULL) return;
 
     ASSERT(Token->LogonSession != NULL);
-    SepDereferenceCachedHandles(Token->LogonSession, Token->LowboxHandlesEntry);
-    Token->LowboxHandlesEntry = NULL;
+    SepDereferenceCachedHandles(Token->LogonSession, *Entry);
+    *Entry = NULL;
 }
 
 static
@@ -593,7 +606,8 @@ SepMakeSessionToken(
 
     ObDeleteCapturedInsertInfo(*SessionToken);
     (*SessionToken)->TokenFlags |= TOKEN_SESSION_NOT_REFERENCED;
-    SepReleaseTokenHandles(*SessionToken);
+    SepReleaseTokenHandles(*SessionToken, &(*SessionToken)->LowboxHandlesEntry);
+    SepReleaseTokenHandles(*SessionToken, &(*SessionToken)->BnoIsolationHandlesEntry);
     Status = SepRmRemoveLogonSessionFromToken(*SessionToken);
     ASSERT(NT_SUCCESS(Status));
     return STATUS_SUCCESS;
@@ -638,7 +652,8 @@ SepDeleteToken(
 
     PAGED_CODE();
 
-    SepReleaseTokenHandles(Token);
+    SepReleaseTokenHandles(Token, &Token->LowboxHandlesEntry);
+    SepReleaseTokenHandles(Token, &Token->BnoIsolationHandlesEntry);
 
     if (Token->LogonSession != NULL) SepRmRemoveLogonSessionFromToken(Token);
 
@@ -660,12 +675,6 @@ SepDeleteToken(
     {
         SepFreeSecurityAttributes(Token->pSecurityAttributes);
         Token->pSecurityAttributes = NULL;
-    }
-
-    if (Token->BnoIsolationPrefix.Buffer != NULL)
-    {
-        ExFreePoolWithTag(Token->BnoIsolationPrefix.Buffer, TAG_SE_BNO);
-        RtlInitEmptyUnicodeString(&Token->BnoIsolationPrefix, NULL, 0);
     }
 
     SepBreakTokenLock(Token);
@@ -1119,12 +1128,12 @@ SeFilterToken(
                               0,
                               (PTOKEN *)FilteredToken);
 
+    if (NT_SUCCESS(Status)) SepShareTokenEntries(Token, *FilteredToken, TRUE);
+
     SepReleaseTokenLock(Token);
 
     if (Groups != NULL) ExFreePoolWithTag(Groups, TAG_SE);
     if (Restricted != NULL) ExFreePoolWithTag(Restricted, TAG_SE);
-
-    if (NT_SUCCESS(Status)) SepShareTokenEntries(Token, *FilteredToken);
 
     return Status;
 }
@@ -1307,6 +1316,8 @@ SepCopyPrimaryToken(
 
     ObDeleteCapturedInsertInfo(New);
 
+    SepReleaseTokenHandles(New, &New->BnoIsolationHandlesEntry);
+
     /* Every process is told apart from the one whose token it was given */
     Status = SepInheritSecurityAttributes(New);
     if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
@@ -1357,6 +1368,7 @@ SeSubProcessToken(
 
     New->SessionId = SessionId;
     New->TokenInUse = InUse;
+    SepReleaseTokenHandles(New, &New->BnoIsolationHandlesEntry);
     Status = SepInheritSecurityAttributes(New);
     if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
     if (!NT_SUCCESS(Status))
@@ -2414,7 +2426,7 @@ NtCreateLowBoxToken(
     if (NT_SUCCESS(Status))
     {
         Descriptor.PackageSid = Package;
-        Status = SepReferenceCachedHandles(New->LogonSession, &Descriptor, HandleCount, Kept, PreviousMode, &New->LowboxHandlesEntry);
+        Status = SepReferenceCachedHandles(New->LogonSession, &Descriptor, New->SessionId, HandleCount, Kept, PreviousMode, &New->LowboxHandlesEntry);
     }
 
     if (NT_SUCCESS(Status))

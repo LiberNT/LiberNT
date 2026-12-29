@@ -239,10 +239,78 @@ SepCloseCachedHandles(
     if (Handles != NULL) ExFreePoolWithTag(Handles, TAG_SE);
 }
 
-/* FIXME: Windows 11 takes only the package's own directory in AppContainerNamedObjects, every other object is STATUS_INVALID_PARAMETER */
+static
+BOOLEAN
+SepPathIsBelow(
+    _In_ PCUNICODE_STRING Path,
+    _In_ PCUNICODE_STRING Root)
+{
+    return RtlPrefixUnicodeString(Root, Path, TRUE) &&
+           (Path->Length == Root->Length || Path->Buffer[Root->Length / sizeof(WCHAR)] == OBJ_NAME_PATH_SEPARATOR);
+}
+
+/* The prefix's own directory in the session's BaseNamedObjects, a link in that directory, or a link with the prefix's name */
+static
+NTSTATUS
+SepCheckIsolationObject(
+    _In_ PVOID Object,
+    _In_ PCUNICODE_STRING Prefix,
+    _In_ ULONG SessionId)
+{
+    BOOLEAN IsLink = ObGetObjectType(Object) == ObpSymbolicLinkObjectType;
+    WCHAR RootBuffer[sizeof("\\Sessions\\4294967295\\BaseNamedObjects")];
+    POBJECT_NAME_INFORMATION Information;
+    UNICODE_STRING Root, Path, Last;
+    ULONG Length = 0;
+    ULONG Levels;
+    NTSTATUS Status;
+
+    if (!IsLink && ObGetObjectType(Object) != ObpDirectoryObjectType) return STATUS_INVALID_PARAMETER;
+
+    if (SessionId == 0)
+        RtlStringCbCopyW(RootBuffer, sizeof(RootBuffer), L"\\BaseNamedObjects");
+    else
+        RtlStringCbPrintfW(RootBuffer, sizeof(RootBuffer), L"\\Sessions\\%lu\\BaseNamedObjects", SessionId);
+    RtlInitUnicodeString(&Root, RootBuffer);
+
+    ObQueryNameString(Object, NULL, 0, &Length);
+    if (Length <= sizeof(*Information)) return STATUS_INVALID_PARAMETER;
+
+    Information = ExAllocatePoolWithTag(PagedPool, Length, TAG_SE);
+    if (Information == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = ObQueryNameString(Object, Information, Length, &Length);
+    if (NT_SUCCESS(Status))
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        Path = Information->Name;
+
+        for (Levels = IsLink ? 2 : 1; Levels != 0 && SepPathIsBelow(&Path, &Root); Levels--)
+        {
+            Last = Path;
+            while (Path.Buffer[Path.Length / sizeof(WCHAR) - 1] != OBJ_NAME_PATH_SEPARATOR) Path.Length -= sizeof(WCHAR);
+            Last.Buffer += Path.Length / sizeof(WCHAR);
+            Last.Length -= Path.Length;
+            Path.Length -= sizeof(WCHAR);
+
+            if (RtlEqualUnicodeString(&Last, Prefix, TRUE))
+            {
+                Status = STATUS_SUCCESS;
+                break;
+            }
+        }
+    }
+
+    ExFreePoolWithTag(Information, TAG_SE);
+    return Status;
+}
+
+/* FIXME: Windows 11 takes only the package's own directory for a low box, every other object is STATUS_INVALID_PARAMETER */
 static
 NTSTATUS
 SepOpenCachedHandles(
+    _In_ const SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR *Descriptor,
+    _In_ ULONG SessionId,
     _In_ ULONG HandleCount,
     _In_reads_(HandleCount) const HANDLE *Handles,
     _In_ KPROCESSOR_MODE HandleMode,
@@ -265,7 +333,11 @@ SepOpenCachedHandles(
         Status = ObReferenceObjectByHandle(Handles[i], 0, NULL, HandleMode, &Object, NULL);
         if (!NT_SUCCESS(Status)) break;
 
-        Status = ObOpenObjectByPointer(Object, OBJ_KERNEL_HANDLE, NULL, 0, NULL, KernelMode, &Copies[i]);
+        if (Descriptor->DescriptorType == SepCachedHandlesEntryBnoIsolation)
+            Status = SepCheckIsolationObject(Object, &Descriptor->IsolationPrefix, SessionId);
+
+        if (NT_SUCCESS(Status))
+            Status = ObOpenObjectByPointer(Object, OBJ_KERNEL_HANDLE, NULL, 0, NULL, KernelMode, &Copies[i]);
         ObDereferenceObject(Object);
         if (!NT_SUCCESS(Status)) break;
     }
@@ -285,6 +357,7 @@ NTSTATUS
 SepReferenceCachedHandles(
     _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
     _In_ const SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR *Descriptor,
+    _In_ ULONG SessionId,
     _In_ ULONG HandleCount,
     _In_reads_opt_(HandleCount) const HANDLE *Handles,
     _In_ KPROCESSOR_MODE HandleMode,
@@ -301,7 +374,7 @@ SepReferenceCachedHandles(
 
     *Entry = NULL;
 
-    Status = SepOpenCachedHandles(HandleCount, Handles, HandleMode, &Opened);
+    Status = SepOpenCachedHandles(Descriptor, SessionId, HandleCount, Handles, HandleMode, &Opened);
     if (!NT_SUCCESS(Status)) return Status;
 
     SepLockPush(&Table->Lock);
@@ -374,6 +447,39 @@ SepDereferenceCachedHandles(
 
     SepCloseCachedHandles(Entry->HandleCount, Entry->Handles);
     ExFreePoolWithTag(Entry, TAG_SE);
+}
+
+NTSTATUS
+SepSetTokenBnoIsolation(
+    _Inout_ PTOKEN Token,
+    _In_ PCUNICODE_STRING Prefix,
+    _In_ ULONG HandleCount,
+    _In_reads_(HandleCount) const HANDLE *Handles,
+    _In_ KPROCESSOR_MODE HandleMode)
+{
+    SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR Descriptor = {SepCachedHandlesEntryBnoIsolation};
+    PSEP_CACHED_HANDLES_ENTRY New;
+    PSEP_CACHED_HANDLES_ENTRY Old;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(HandleCount != 0);
+    ASSERT(Prefix->Length != 0);
+    ASSERT(Token->LogonSession != NULL);
+
+    Descriptor.IsolationPrefix = *Prefix;
+    Status = SepReferenceCachedHandles(Token->LogonSession, &Descriptor, Token->SessionId, HandleCount, Handles, HandleMode, &New);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    SepAcquireTokenLockExclusive(Token);
+    Old = Token->BnoIsolationHandlesEntry;
+    Token->BnoIsolationHandlesEntry = New;
+    ExAllocateLocallyUniqueId(&Token->ModifiedId);
+    SepReleaseTokenLock(Token);
+
+    if (Old != NULL) SepDereferenceCachedHandles(Token->LogonSession, Old);
+
+    return STATUS_SUCCESS;
 }
 
 /* Every token of the session is gone, and with them every entry */
