@@ -1805,6 +1805,7 @@ HRESULT Native12SwapChain::ReserveSurface()
 void Native12SwapChain::ReturnReservation()
 {
     assert(!publication.GlobalShare && !record_count);
+    assert(!display || WaitForSingleObject(display_idle, 0) == WAIT_OBJECT_0);
     if (!InterlockedExchange(&surface_reserved, 0)) return;
     DWM_DX_SURFACE_EXCHANGE exchange = {};
     exchange.StructSize = sizeof(exchange);
@@ -2195,7 +2196,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
     if (FAILED(hr))
     {
         AcquireSRWLockShared(&record_lock);
-        bool idle = !record_count;
+        bool idle = !record_count && (!display || WaitForSingleObject(display_idle, 0) == WAIT_OBJECT_0);
         ReleaseSRWLockShared(&record_lock);
         if (idle && !publication.GlobalShare) ReturnReservation();
     }

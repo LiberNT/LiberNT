@@ -23,8 +23,8 @@ static int Checks, Failures;
 static Native12SwapChain *Chain;
 static EVENT Latency, Idle, Wake, Stop, WorkerStop, Release[FRAMES], Scanout[FRAMES], Done[FRAMES];
 static _TP_WAIT Readers[FRAMES][2];
-static UINT Released, Published[FRAMES], PublishedCount, Finishing;
-static bool Displaying;
+static UINT Released, Published[FRAMES], PublishedCount, Finishing, Unregistered;
+static bool Displaying, Refusing;
 
 #define CHECK(Condition) \
     do { ++Checks; if (!(Condition)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Condition); ++Failures; } } while (0)
@@ -54,6 +54,10 @@ static FakeFence Fences[FRAMES];
 
 VOID WINAPI AcquireSRWLockExclusive(PSRWLOCK Lock) { CHECK(!Lock->Ptr); Lock->Ptr = Lock; }
 VOID WINAPI ReleaseSRWLockExclusive(PSRWLOCK Lock) { CHECK(Lock->Ptr != NULL); Lock->Ptr = NULL; }
+VOID WINAPI AcquireSRWLockShared(PSRWLOCK Lock) { AcquireSRWLockExclusive(Lock); }
+VOID WINAPI ReleaseSRWLockShared(PSRWLOCK Lock) { ReleaseSRWLockExclusive(Lock); }
+DWORD WINAPI GetTickCount(void) { return 0; }
+HRESULT Native12Device::RefreshRemovedReason() { return S_OK; }
 BOOL WINAPI SetEvent(HANDLE Event) { static_cast<EVENT *>(Event)->Set = TRUE; return TRUE; }
 BOOL WINAPI ResetEvent(HANDLE Event) { static_cast<EVENT *>(Event)->Set = FALSE; return TRUE; }
 BOOL WINAPI ReleaseSemaphore(HANDLE Semaphore, LONG Count, LPLONG Previous) { CHECK(Semaphore == &Latency); Released += Count; return TRUE; }
@@ -73,11 +77,21 @@ DWORD WINAPI WaitForMultipleObjects(DWORD Count, const HANDLE *Handles, BOOL All
 /* The worker waits until the display thread has shown the waiting frame */
 DWORD WINAPI WaitForSingleObject(HANDLE Object, DWORD Timeout)
 {
-    CHECK(Object == &Idle && !Displaying);
+    CHECK(Object == &Idle);
+    if (!Timeout)
+        return Idle.Set ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+    CHECK(!Displaying);
     if (!Idle.Set)
         Chain->DisplayLoop();
     CHECK(Idle.Set);
     return WAIT_OBJECT_0;
+}
+
+/* Every record is in use, so a frame that may not wait is refused */
+static void
+PresentRefused(void)
+{
+    CHECK(Chain->Present1(0, DXGI_PRESENT_DO_NOT_WAIT, NULL) == DXGI_ERROR_WAS_STILL_DRAWING);
 }
 
 /* The display takes a frame at its next refresh; the frames up to Finishing are complete before that */
@@ -86,12 +100,22 @@ extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Argument, DWORD Routine)
     DWM_PRIMARY_PUBLICATION *Publication = reinterpret_cast<DWM_PRIMARY_PUBLICATION *>(Argument);
     UINT Frame = Publication->Frame.Slot - Chain->desc.BufferCount;
 
+    if (Publication->Exchange.Action == DWM_DX_SURFACE_RESERVE)
+        return 0;
+    if (Publication->Exchange.Action == DWM_DX_SURFACE_UNREGISTER)
+    {
+        CHECK(!Displaying);
+        ++Unregistered;
+        return 0;
+    }
     CHECK(!Displaying);
     CHECK(!Chain->record_lock.Ptr);
     CHECK(Publication->Exchange.Action == DWM_DX_SURFACE_PRIMARY);
     CHECK(!Release[Frame].Set);
     Published[PublishedCount++] = Frame;
     Displaying = true;
+    if (Refusing)
+        PresentRefused();
     for (UINT Next = Frame + 1; Next < Finishing; Next++)
     {
         UINT Before = Released;
@@ -177,12 +201,38 @@ TestSyncAfterNewest(void)
     free(Chain);
 }
 
+static void
+TestRefusedDuringFirst(void)
+{
+    Prepare(1, 0);
+    Chain->device = static_cast<Native12Device *>(calloc(1, sizeof(*Chain->device)));
+    Chain->foreign_known = true;
+    Chain->fullscreen_desc.Windowed = TRUE;
+    Chain->worker = Chain->display = &Stop;
+    Chain->surface_reserved = 1;
+    memset(Chain->record_busy, 1, sizeof(Chain->record_busy));
+    Unregistered = 0;
+    Refusing = true;
+    Chain->CompleteRecord(0);
+    PresentRefused();
+    CHECK(!Unregistered && Chain->surface_reserved);
+    Chain->DisplayLoop();
+    CHECK(PublishedCount == 1 && !Unregistered && Chain->surface_reserved);
+    Chain->publication = {};
+    PresentRefused();
+    CHECK(Unregistered == 1 && !Chain->surface_reserved);
+    Refusing = false;
+    free(Chain->device);
+    free(Chain);
+}
+
 int
 main(void)
 {
     for (UINT Complete = 1; Complete <= FRAMES; Complete++)
         TestDisplayBusy(Complete);
     TestSyncAfterNewest();
+    TestRefusedDuringFirst();
 
     printf("%d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
