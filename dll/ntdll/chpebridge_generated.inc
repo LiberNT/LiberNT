@@ -5713,7 +5713,7 @@ BOOLEAN NTAPI ChpeAutoRtlIsGenericTableEmptyAvl(PRTL_AVL_TABLE a0)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlIsGenericTableEmptyAvl), __typeof__(&RtlIsGenericTableEmptyAvl)), "RtlIsGenericTableEmptyAvl bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/name.c */
+/* Native definition: sdk/lib/rtl/expression.c */
 #ifdef RtlIsNameInExpression
 #undef RtlIsNameInExpression
 #endif

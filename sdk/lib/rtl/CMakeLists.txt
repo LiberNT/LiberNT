@@ -35,7 +35,7 @@ endif()
 list(APPEND SOURCE
     ${RTL_WINE_SOURCE}
     condvar.c
-    name.c
+    expression.c
     product.c
     runonce.c
     srw.c
