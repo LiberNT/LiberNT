@@ -391,6 +391,18 @@ ScpTestTarget(ULONG A, ULONG B, ULONG C, ULONG D, ULONG E)
     return A + 3 * B + 5 * C + 7 * D + 11 * E;
 }
 
+/* The caller of a check function can keep a hidden argument in R10 and the target in RCX. */
+static VOID
+CheckGuardRegisters(PVOID Check, ULONG Policy, PCSTR Page, PCSTR Entry)
+{
+    const ULONG_PTR Expected = 0x1122334455667788ULL;
+    PVOID Rcx = NULL;
+    ULONG_PTR R10 = TestScpCheck(Check, ScpTestTarget, &Rcx);
+
+    ok(R10 == Expected, "Policy %lu, %s page, %s: R10 is %#Ix\n", Policy, Page, Entry, R10);
+    ok(Rcx == (PVOID)ScpTestTarget, "Policy %lu, %s page, %s: RCX is %p\n", Policy, Page, Entry, Rcx);
+}
+
 static VOID
 CheckGuardImage(PSYSTEM_DLL_INIT_BLOCK Block, ULONG Policy, BOOL Instrumented)
 {
@@ -434,8 +446,8 @@ CheckGuardImage(PSYSTEM_DLL_INIT_BLOCK Block, ULONG Policy, BOOL Instrumented)
             Page = Base + RtlImageNtHeader(Base)->OptionalHeader.SizeOfImage;
             ok_int(memcmp(Page, (PUCHAR)(ULONG_PTR)Block->ScpCfgDispatchFunction - 64, PAGE_SIZE) == 0,
                    !Policy || Instrumented);
-            ((SCP_CHECK)(Page + 320))(ScpTestTarget);
-            ((SCP_CHECK)(Page + 448))(ScpTestTarget);
+            CheckGuardRegisters(Page + 320, Policy, Instrumented ? "instrumented" : "uninstrumented", "check");
+            CheckGuardRegisters(Page + 448, Policy, Instrumented ? "instrumented" : "uninstrumented", "check ES");
             ok_hex(TestScpDispatch(1, 2, 3, 4, 5, Page + 64, ScpTestTarget), ScpTestTarget(1, 2, 3, 4, 5));
             ok_hex(TestScpDispatch(1, 2, 3, 4, 5, Page + 192, ScpTestTarget), ScpTestTarget(1, 2, 3, 4, 5));
         }
@@ -511,20 +523,19 @@ CheckProcessGuard(ULONG Expected, BOOL Reject)
         CheckGuardImage(Block, Expected, FALSE);
         CheckGuardImage(Block, Expected, TRUE);
     }
-    if (!Expected || !Block->CfgBitMap || !Block->ScpCfgCheckFunction || !Block->ScpCfgDispatchFunction ||
+    if (!Block->ScpCfgCheckFunction || !Block->ScpCfgDispatchFunction ||
         !Block->ScpCfgCheckESFunction || !Block->ScpCfgDispatchESFunction)
         return;
 
     for (Index = 0; Index < 2; ++Index)
     {
-        SCP_CHECK Check = (SCP_CHECK)(ULONG_PTR)(Index ? Block->ScpCfgCheckESFunction : Block->ScpCfgCheckFunction);
+        PVOID Check = (PVOID)(ULONG_PTR)(Index ? Block->ScpCfgCheckESFunction : Block->ScpCfgCheckFunction);
         PVOID Dispatch = (PVOID)(ULONG_PTR)(Index ? Block->ScpCfgDispatchESFunction : Block->ScpCfgDispatchFunction);
-        PVOID CheckRcx = NULL;
-        ULONG_PTR CheckR10 = TestScpCheck(Check, ScpTestTarget, &CheckRcx);
-        ok_ptr((PVOID)CheckR10, (PVOID)(ULONG_PTR)0x1122334455667788ULL);
-        ok_ptr(CheckRcx, ScpTestTarget);
+        CheckGuardRegisters(Check, Expected, "ntdll", Index ? "check ES" : "check");
         ok_hex(TestScpDispatch(Args[0], Args[1], Args[2], Args[3], Args[4], Dispatch, ScpTestTarget), Result);
     }
+    if (!Expected || !Block->CfgBitMap)
+        return;
     Allocation = VirtualAlloc(NULL, PAGE_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READ | PAGE_TARGETS_INVALID);
     ok(Allocation != NULL, "VirtualAlloc failed with %lu\n", GetLastError());
     if (!Allocation)
