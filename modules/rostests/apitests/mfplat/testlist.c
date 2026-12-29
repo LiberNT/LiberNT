@@ -7,6 +7,7 @@ extern void func_D3D12Surface(void);
 extern void func_DxgiSurfaceLength(void);
 extern void func_EngineEvents(void);
 extern void func_FileByteStream(void);
+extern void func_H264Encoder(void);
 extern void func_MediaBufferWrapper(void);
 extern void func_PluginControl(void);
 extern void func_ResolverFailure(void);
@@ -20,6 +21,7 @@ const struct test winetest_testlist[] =
     { "DxgiSurfaceLength", func_DxgiSurfaceLength },
     { "EngineEvents", func_EngineEvents },
     { "FileByteStream", func_FileByteStream },
+    { "H264Encoder", func_H264Encoder },
     { "MediaBufferWrapper", func_MediaBufferWrapper },
     { "PluginControl", func_PluginControl },
     { "ResolverFailure", func_ResolverFailure },
