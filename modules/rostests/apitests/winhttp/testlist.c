@@ -13,6 +13,7 @@ extern void func_HeaderGrowth(void);
 extern void func_LongHeader(void);
 extern void func_ProxyScriptHost(void);
 extern void func_RawHeaders(void);
+extern void func_RedirectPath(void);
 extern void func_Renegotiation(void);
 extern void func_SecureFailure(void);
 extern void func_TimeFromSystemTime(void);
@@ -31,6 +32,7 @@ const struct test winetest_testlist[] =
     { "LongHeader", func_LongHeader },
     { "ProxyScriptHost", func_ProxyScriptHost },
     { "RawHeaders", func_RawHeaders },
+    { "RedirectPath", func_RedirectPath },
     { "Renegotiation", func_Renegotiation },
     { "SecureFailure", func_SecureFailure },
     { "TimeFromSystemTime", func_TimeFromSystemTime },

@@ -233,6 +233,10 @@ struct request
     enum request_flags flags;
     WCHAR *verb;
     WCHAR *path;
+#ifdef __LIBERNT__
+    WCHAR *fragment;
+    BOOL redirected;
+#endif
     WCHAR *version;
     WCHAR *raw_headers;
     void *optional;
