@@ -384,6 +384,26 @@ DuplicatePrimaryToken(
     return Copy;
 }
 
+/* The privileges of the process depend on who runs the test, so the refusals are checked with none */
+static
+BOOL
+DropPrivileges(
+    _In_ HANDLE Token)
+{
+    HANDLE Caller;
+    BOOL Success;
+
+    Success = DuplicateTokenEx(Token, TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES | TOKEN_IMPERSONATE,
+                               NULL, SecurityImpersonation, TokenImpersonation, &Caller);
+    ok(Success, "DuplicateTokenEx failed with %lu\n", GetLastError());
+    if (!Success) return FALSE;
+
+    Success = AdjustTokenPrivileges(Caller, TRUE, NULL, 0, NULL, NULL) && SetThreadToken(NULL, Caller);
+    ok(Success, "Impersonating without privileges failed with %lu\n", GetLastError());
+    CloseHandle(Caller);
+    return Success;
+}
+
 static
 PVOID
 QueryTokenAlloc(
@@ -555,9 +575,11 @@ SetTokenIntegrityLevelTests(
     ok_ntstatus(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status)) goto Done;
 
+    if (!DropPrivileges(Token)) goto Done;
     *RtlSubAuthoritySid((PSID)LabelSid, 0) = SECURITY_MANDATORY_MEDIUM_RID;
     Status = NtSetInformationToken(Copy, TokenIntegrityLevel, &Label, sizeof(Label));
     ok_ntstatus(Status, STATUS_PRIVILEGE_NOT_HELD);
+    RevertToSelf();
 
     RtlInitializeSid((PSID)OtherSid, &NtAuthority, 1);
     *RtlSubAuthoritySid((PSID)OtherSid, 0) = SECURITY_LOCAL_SYSTEM_RID;
@@ -604,6 +626,12 @@ SetTokenPrivilegedClassTraces(
         trace("TokenMandatoryPolicy returned 0x%lx\n", Status);
     }
 
+    if (!DropPrivileges(Token))
+    {
+        CloseHandle(Copy);
+        return;
+    }
+
     Status = NtQueryInformationToken(Copy, TokenOrigin, &Origin, sizeof(Origin), &Length);
     ok_ntstatus(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
@@ -624,6 +652,7 @@ SetTokenPrivilegedClassTraces(
     Status = NtSetInformationToken(Copy, TokenUIAccess, &Value, sizeof(Value));
     ok_ntstatus(Status, STATUS_PRIVILEGE_NOT_HELD);
 
+    RevertToSelf();
     CloseHandle(Copy);
 }
 
