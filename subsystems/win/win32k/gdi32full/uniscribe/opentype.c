@@ -20,14 +20,23 @@
  */
 #include <stdarg.h>
 #include <stdlib.h>
+#ifdef __REACTOS__
+#include <math.h>
+#endif
 
 #include "windef.h"
 #include "winbase.h"
+#ifdef __REACTOS__
+#include "wine/ntgdi.h"
+#else
 #include "ntgdi.h"
+#endif
 #include "winuser.h"
 #include "winnls.h"
 #include "usp10.h"
+#ifndef __REACTOS__
 #include "winternl.h"
+#endif
 
 #include "usp10_internal.h"
 
@@ -1256,10 +1265,95 @@ static INT GSUB_apply_ChainContextSubst(const OT_LookupList* lookup, const OT_Lo
         ccsf1 = (const GSUB_ChainContextSubstFormat1*)GSUB_get_subtable(look, j);
         if (GET_BE_WORD(ccsf1->SubstFormat) == 1)
         {
+#ifdef __REACTOS__
+            const GSUB_ChainSubClassSet *crs;
+            int index, i;
+            WORD count;
+
+            TRACE("  subtype 1 (Simple Chaining Context Glyph Substitution)\n");
+
+            offset = GET_BE_WORD(ccsf1->Coverage);
+            index = GSUB_is_glyph_covered((const BYTE*)ccsf1+offset, glyphs[glyph_index]);
+            if (index == -1 || index >= GET_BE_WORD(ccsf1->ChainSubRuleSetCount))
+                continue;
+
+            offset = GET_BE_WORD(ccsf1->ChainSubRuleSet[index]);
+            if (offset == 0)
+                continue;
+
+            crs = (const GSUB_ChainSubClassSet*)((const BYTE*)ccsf1+offset);
+            count = GET_BE_WORD(crs->ChainSubClassRuleCnt);
+
+            for (i = 0; i < count; i++)
+            {
+                WORD backtrack_count, input_count, lookahead_count, substitute_count;
+                int k;
+                const GSUB_ChainSubClassRule_1 *backtrack;
+                const GSUB_ChainSubClassRule_2 *input;
+                const GSUB_ChainSubClassRule_3 *lookahead;
+                const GSUB_ChainSubClassRule_4 *substitute;
+                int new_index = GSUB_E_NOGLYPH;
+
+                offset = GET_BE_WORD(crs->ChainSubClassRule[i]);
+                backtrack = (const GSUB_ChainSubClassRule_1 *)((const BYTE *)crs + offset);
+                backtrack_count = GET_BE_WORD(backtrack->BacktrackGlyphCount);
+                k = glyph_index + dirBacktrack * backtrack_count;
+                if (k < 0 || k >= *glyph_count)
+                    continue;
+
+                input = (const GSUB_ChainSubClassRule_2 *)&backtrack->Backtrack[backtrack_count];
+                input_count = GET_BE_WORD(input->InputGlyphCount) - 1;
+                k = glyph_index + write_dir * input_count;
+                if (k < 0 || k >= *glyph_count)
+                    continue;
+
+                lookahead = (const GSUB_ChainSubClassRule_3 *)&input->Input[input_count];
+                lookahead_count = GET_BE_WORD(lookahead->LookaheadGlyphCount);
+                k = glyph_index + dirLookahead * (input_count + lookahead_count);
+                if (k < 0 || k >= *glyph_count)
+                    continue;
+
+                substitute = (const GSUB_ChainSubClassRule_4 *)&lookahead->LookAhead[lookahead_count];
+
+                for (k = 0; k < backtrack_count; ++k)
+                    if (GET_BE_WORD(backtrack->Backtrack[k]) != glyphs[glyph_index + (dirBacktrack * (k+1))])
+                        break;
+                if (k != backtrack_count)
+                    continue;
+
+                for (k = 0; k < input_count; ++k)
+                    if (GET_BE_WORD(input->Input[k]) != glyphs[glyph_index + (write_dir * (k+1))])
+                        break;
+                if (k != input_count)
+                    continue;
+
+                for (k = 0; k < lookahead_count; ++k)
+                    if (GET_BE_WORD(lookahead->LookAhead[k]) != glyphs[glyph_index + (dirLookahead * (input_count + k + 1))])
+                        break;
+                if (k != lookahead_count)
+                    continue;
+
+                substitute_count = GET_BE_WORD(substitute->SubstCount);
+                for (k = 0; k < substitute_count; ++k)
+                {
+                    unsigned int lookup_index = GET_BE_WORD(substitute->SubstLookupRecord[k].LookupListIndex);
+                    unsigned int sequence_index = GET_BE_WORD(substitute->SubstLookupRecord[k].SequenceIndex);
+                    unsigned int g = glyph_index + write_dir * sequence_index;
+
+                    if (g >= *glyph_count)
+                        continue;
+
+                    new_index = GSUB_apply_lookup(lookup, lookup_index, glyphs, g, write_dir, glyph_count);
+                }
+                return new_index;
+            }
+            continue;
+#else
             static int once;
             if (!once++)
                 FIXME("  TODO: subtype 1 (Simple context glyph substitution)\n");
             continue;
+#endif
         }
         else if (GET_BE_WORD(ccsf1->SubstFormat) == 2)
         {
@@ -1544,6 +1638,52 @@ int OpenType_apply_GSUB_lookup(const void *table, unsigned int lookup_index, WOR
 
     return GSUB_apply_lookup(lookup, lookup_index, glyphs, glyph_index, write_dir, glyph_count);
 }
+
+#ifdef __REACTOS__
+void OpenType_GSUB_SubstituteSingleGlyph(const void *table, const LoadedFeature *feature, LONG param, WORD *glyph)
+{
+    const GSUB_Header *header = (const GSUB_Header *)table;
+    const OT_LookupList *lookup = (const OT_LookupList*)((const BYTE*)header + GET_BE_WORD(header->LookupList));
+    int count = 1;
+    int i, j;
+
+    for (i = 0; i < feature->lookup_count; i++)
+    {
+        const OT_LookupTable *look = (const OT_LookupTable*)((const BYTE*)lookup + GET_BE_WORD(lookup->Lookup[feature->lookups[i]]));
+        enum gsub_lookup_type type = GET_BE_WORD(look->LookupType);
+
+        if (type == GSUB_LOOKUP_EXTENSION && GET_BE_WORD(look->SubTableCount))
+        {
+            const GSUB_ExtensionPosFormat1 *ext = (const GSUB_ExtensionPosFormat1 *)((const BYTE *)look + GET_BE_WORD(look->SubTable[0]));
+            if (GET_BE_WORD(ext->SubstFormat) == 1)
+                type = GET_BE_WORD(ext->ExtensionLookupType);
+        }
+
+        if (type == GSUB_LOOKUP_SINGLE)
+        {
+            GSUB_apply_SingleSubst(look, glyph, 0, 1, &count);
+        }
+        else if (type == GSUB_LOOKUP_ALTERNATE)
+        {
+            for (j = 0; j < GET_BE_WORD(look->SubTableCount); j++)
+            {
+                const GSUB_AlternateSubstFormat1 *asf1 = (const GSUB_AlternateSubstFormat1*)GSUB_get_subtable(look, j);
+                const GSUB_AlternateSet *as;
+                int index = GSUB_is_glyph_covered((const BYTE*)asf1 + GET_BE_WORD(asf1->Coverage), *glyph);
+
+                if (index == -1)
+                    continue;
+                if (index >= GET_BE_WORD(asf1->AlternateSetCount))
+                    break;
+                as = (const GSUB_AlternateSet*)((const BYTE*)asf1 + GET_BE_WORD(asf1->AlternateSet[index]));
+                if (param > 0 && param <= GET_BE_WORD(as->GlyphCount))
+                    *glyph = GET_BE_WORD(as->Alternate[param - 1]);
+                break;
+            }
+        }
+    }
+}
+#endif
 
 /**********
  * GPOS
@@ -2602,6 +2742,60 @@ unsigned int OpenType_apply_GPOS_lookup(const ScriptCache *script_cache, const O
             lookup_index, glyphs, glyph_index, glyph_count, goffset);
 }
 
+#ifdef __REACTOS__
+void OpenType_GPOS_PositionSingleGlyph(const ScriptCache *script_cache, const LoadedFeature *feature, WORD glyph,
+        int *advance, GOFFSET *goffset)
+{
+    const GPOS_Header *header = (const GPOS_Header *)script_cache->GPOS_Table;
+    const OT_LookupList *lookup = (const OT_LookupList*)((const BYTE*)header + GET_BE_WORD(header->LookupList));
+    const OUTLINETEXTMETRICW *otm = script_cache->otm;
+    int ppem = otm->otmTextMetrics.tmAscent + otm->otmTextMetrics.tmDescent - otm->otmTextMetrics.tmInternalLeading;
+    int i;
+
+    for (i = 0; i < feature->lookup_count; i++)
+    {
+        const OT_LookupTable *look = (const OT_LookupTable*)((const BYTE*)lookup + GET_BE_WORD(lookup->Lookup[feature->lookups[i]]));
+        enum gpos_lookup_type type = GET_BE_WORD(look->LookupType);
+        POINT adjust = {0,0};
+        POINT adv = {0,0};
+        double devX, devY;
+
+        if (type == GPOS_LOOKUP_POSITION_EXTENSION && GET_BE_WORD(look->SubTableCount))
+        {
+            const GPOS_ExtensionPosFormat1 *ext = (const GPOS_ExtensionPosFormat1 *)((const BYTE *)look + GET_BE_WORD(look->SubTable[0]));
+            if (GET_BE_WORD(ext->PosFormat) == 1)
+                type = GET_BE_WORD(ext->ExtensionLookupType);
+        }
+        if (type != GPOS_LOOKUP_ADJUST_SINGLE)
+            continue;
+
+        GPOS_apply_SingleAdjustment(look, NULL, &glyph, 0, 1, ppem, &adjust, &adv);
+        if (adjust.x || adjust.y)
+        {
+            GPOS_convert_design_units_to_device(otm, &script_cache->lf, adjust.x, adjust.y, &devX, &devY);
+            goffset->du += floor(devX + 0.5);
+            goffset->dv += floor(devY + 0.5);
+        }
+        if (adv.x)
+        {
+            GPOS_convert_design_units_to_device(otm, &script_cache->lf, adv.x, 0, &devX, &devY);
+            *advance += floor(devX + 0.5);
+        }
+    }
+}
+#endif
+
+#ifdef __REACTOS__
+static CRITICAL_SECTION cs_opentype_cache;
+static CRITICAL_SECTION_DEBUG cs_opentype_cache_dbg =
+{
+    0, 0, &cs_opentype_cache,
+    { &cs_opentype_cache_dbg.ProcessLocksList, &cs_opentype_cache_dbg.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": opentype_cache") }
+};
+static CRITICAL_SECTION cs_opentype_cache = { &cs_opentype_cache_dbg, -1, 0, 0, 0, 0 };
+#endif
+
 static LoadedScript *usp10_script_cache_add_script(ScriptCache *script_cache, OPENTYPE_TAG tag)
 {
     LoadedScript *script;
@@ -2667,8 +2861,17 @@ static void _initialize_script_cache(ScriptCache *script_cache)
     const GPOS_Header *gpos_header;
     const GSUB_Header *gsub_header;
 
+#ifdef __REACTOS__
+    EnterCriticalSection(&cs_opentype_cache);
+    if (script_cache->scripts_initialized)
+    {
+        LeaveCriticalSection(&cs_opentype_cache);
+        return;
+    }
+#else
     if (script_cache->scripts_initialized)
         return;
+#endif
 
     if ((gsub_header = script_cache->GSUB_Table))
         usp10_script_cache_add_script_list(script_cache, USP10_SCRIPT_TABLE_GSUB,
@@ -2679,6 +2882,9 @@ static void _initialize_script_cache(ScriptCache *script_cache)
                 (const OT_ScriptList *)((const BYTE *)gpos_header + GET_BE_WORD(gpos_header->ScriptList)));
 
     script_cache->scripts_initialized = TRUE;
+#ifdef __REACTOS__
+    LeaveCriticalSection(&cs_opentype_cache);
+#endif
 }
 
 HRESULT OpenType_GetFontScriptTags(ScriptCache *psc, OPENTYPE_TAG searchingFor, int cMaxTags, OPENTYPE_TAG *pScriptTags, int *pcTags)
@@ -2784,8 +2990,17 @@ static void _initialize_language_cache(LoadedScript *script)
 {
     const OT_Script *list;
 
+#ifdef __REACTOS__
+    EnterCriticalSection(&cs_opentype_cache);
+    if (script->languages_initialized)
+    {
+        LeaveCriticalSection(&cs_opentype_cache);
+        return;
+    }
+#else
     if (script->languages_initialized)
         return;
+#endif
 
     if ((list = script->table[USP10_SCRIPT_TABLE_GSUB]))
         usp10_script_add_language_list(script, USP10_LANGUAGE_TABLE_GSUB, list);
@@ -2793,6 +3008,9 @@ static void _initialize_language_cache(LoadedScript *script)
         usp10_script_add_language_list(script, USP10_LANGUAGE_TABLE_GPOS, list);
 
     script->languages_initialized = TRUE;
+#ifdef __REACTOS__
+    LeaveCriticalSection(&cs_opentype_cache);
+#endif
 }
 
 HRESULT OpenType_GetFontLanguageTags(ScriptCache *psc, OPENTYPE_TAG script_tag, OPENTYPE_TAG searchingFor, int cMaxTags, OPENTYPE_TAG *pLanguageTags, int *pcTags)
@@ -2888,8 +3106,17 @@ static void _initialize_feature_cache(ScriptCache *psc, LoadedLanguage *language
     const OT_FeatureList *feature_list;
     const OT_LangSys *lang;
 
+#ifdef __REACTOS__
+    EnterCriticalSection(&cs_opentype_cache);
+    if (language->features_initialized)
+    {
+        LeaveCriticalSection(&cs_opentype_cache);
+        return;
+    }
+#else
     if (language->features_initialized)
         return;
+#endif
 
     if ((lang = language->table[USP10_LANGUAGE_TABLE_GSUB]))
     {
@@ -2904,6 +3131,9 @@ static void _initialize_feature_cache(ScriptCache *psc, LoadedLanguage *language
     }
 
     language->features_initialized = TRUE;
+#ifdef __REACTOS__
+    LeaveCriticalSection(&cs_opentype_cache);
+#endif
 }
 
 HRESULT OpenType_GetFontFeatureTags(ScriptCache *psc, OPENTYPE_TAG script_tag, OPENTYPE_TAG language_tag, BOOL filtered, OPENTYPE_TAG searchingFor, char tableType, int cMaxTags, OPENTYPE_TAG *pFeatureTags, int *pcTags, LoadedFeature** feature)

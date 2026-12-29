@@ -512,7 +512,7 @@ advapi32 -
 
 gdi32 -
   subsystems/win/win32k/gdi32full                 # Synced to Wine-11.0 (gdi32)
-  subsystems/win/win32k/gdi32full/uniscribe       # Synced to Wine-11.0 (gdi32/uniscribe)
+  subsystems/win/win32k/gdi32full/uniscribe       # Synced to Wine-11.14 (gdi32/uniscribe)
 
 iphlpapi -
   modules/rostests/winetests/concrt140 # Synced to Wine-11.14

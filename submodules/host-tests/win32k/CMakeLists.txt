@@ -84,6 +84,6 @@ set(linebreak_code ${CMAKE_CURRENT_BINARY_DIR}/linebreak_code.h)
 host_extract(${linebreak_code}
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi32full/uniscribe/breaking.c
     BLOCKS "enum breaking_types {" "};" "enum breaking_class {" "};"
-    FUNCTIONS else_break BREAK_line)
+    FROM "static inline void else_break")
 host_c_test(NAME win32k.linebreak_bounds SOURCE t_linebreak_bounds.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${linebreak_code} OPTIONS -fsanitize=address LIBS asan)

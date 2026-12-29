@@ -29,7 +29,9 @@
 #include "wingdi.h"
 #include "winnls.h"
 #include "usp10.h"
+#ifndef __REACTOS__
 #include "winternl.h"
+#endif
 
 #include "wine/debug.h"
 #include "usp10_internal.h"
@@ -73,7 +75,11 @@ static inline void else_break(short* before, short class)
     if (*before == 0)  *before = class;
 }
 
+#ifdef __REACTOS__
+HRESULT BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la)
+#else
 void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la)
+#endif
 {
     int i,j;
     short *break_class;
@@ -83,6 +89,14 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
 
     break_class = malloc(count * sizeof(*break_class));
     break_before = malloc(count * sizeof(*break_before));
+#ifdef __REACTOS__
+    if (!break_class || !break_before)
+    {
+        free(break_class);
+        free(break_before);
+        return E_OUTOFMEMORY;
+    }
+#endif
 
     for (i = 0; i < count; i++)
     {
@@ -224,8 +238,7 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
                     i++;
                 }
 #ifdef __REACTOS__
-                if (i < count-1)
-                    else_break(&break_before[i+1],b_x);
+                if (i < count-1) else_break(&break_before[i+1],b_x);
 #else
                 else_break(&break_before[i+1],b_x);
 #endif
@@ -460,4 +473,7 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
 
     free(break_before);
     free(break_class);
+#ifdef __REACTOS__
+    return S_OK;
+#endif
 }

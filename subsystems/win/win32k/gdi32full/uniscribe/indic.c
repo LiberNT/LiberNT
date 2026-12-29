@@ -29,7 +29,9 @@
 #include "wingdi.h"
 #include "winnls.h"
 #include "usp10.h"
+#ifndef __REACTOS__
 #include "winternl.h"
+#endif
 
 #include "wine/debug.h"
 #include "usp10_internal.h"

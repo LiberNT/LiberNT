@@ -54,8 +54,18 @@ typedef struct tag_SCRIPT_LOGATTR {
 
 static short test_linebreak_class(WCHAR Ch);
 static const unsigned short wine_linebreak_table[1] = {0};
+static BOOL FailMalloc;
 
+static void *test_malloc(size_t Size)
+{
+    if (FailMalloc)
+        return NULL;
+    return malloc(Size);
+}
+
+#define malloc test_malloc
 #include "linebreak_code.h"
+#undef malloc
 
 static short test_linebreak_class(WCHAR Ch)
 {
@@ -85,13 +95,24 @@ static int ExerciseOne(WCHAR Ch)
     return 0;
 }
 
-static int RunChild(WCHAR Ch)
+static int ExerciseAllocationFailure(WCHAR Ch)
+{
+    SCRIPT_LOGATTR Attr;
+    SCRIPT_ANALYSIS Analysis = {0};
+    HRESULT Result;
+
+    FailMalloc = TRUE;
+    Result = BREAK_line(&Ch, 1, &Analysis, &Attr);
+    return Result == E_OUTOFMEMORY ? 0 : 2;
+}
+
+static int RunChild(int (*Func)(WCHAR), WCHAR Ch)
 {
     pid_t Pid = fork();
     int Status;
 
     if (Pid == 0)
-        _exit(ExerciseOne(Ch));
+        _exit(Func(Ch));
     if (Pid < 0 || waitpid(Pid, &Status, 0) != Pid)
         return -1;
     if (WIFEXITED(Status) && WEXITSTATUS(Status) == 0)
@@ -105,10 +126,11 @@ int main(void)
     SCRIPT_ANALYSIS Analysis = {0};
     WCHAR Text[] = {'A', 'B'};
 
-    HOST_CHECK(RunChild(L'(') == 0);
-    HOST_CHECK(RunChild(L'"') == 0);
-    HOST_CHECK(RunChild(0x3005) == 0);
-    HOST_CHECK(RunChild(0x2014) == 0);
+    HOST_CHECK(RunChild(ExerciseOne, L'(') == 0);
+    HOST_CHECK(RunChild(ExerciseOne, L'"') == 0);
+    HOST_CHECK(RunChild(ExerciseOne, 0x3005) == 0);
+    HOST_CHECK(RunChild(ExerciseOne, 0x2014) == 0);
+    HOST_CHECK(RunChild(ExerciseAllocationFailure, L'A') == 0);
 
     memset(Attrs, 0, sizeof(Attrs));
     BREAK_line(Text, 2, &Analysis, Attrs);
