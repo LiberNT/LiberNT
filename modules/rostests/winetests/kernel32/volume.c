@@ -961,6 +961,49 @@ static void test_GetVolumePathNameA(void)
     char sysroot[MAX_PATH];
     char patched[MAX_PATH];
 
+    static const struct
+    {
+        const char *path;
+        DWORD size;
+        const char *expected;
+    } limits[] =
+    {
+        { "C:\\", 0, NULL },
+        { "C:\\", 1, NULL },
+        { "C:\\", 2, NULL },
+        { "C:\\", 3, "C:" },
+        { "C:\\", 4, "C:\\" },
+        { "C:\\", 5, "C:\\" },
+        { "\\\\?\\C:\\", 6, NULL },
+        { "\\\\?\\C:\\", 7, "\\\\?\\C:" },
+        { "\\\\?\\C:\\", 8, "\\\\?\\C:\\" },
+    };
+
+    for (i = 0; i < ARRAY_SIZE(limits); ++i)
+    {
+        DWORD size = limits[i].size;
+
+        memset(volume_path, 0xcc, sizeof(volume_path));
+        SetLastError(0xdeadbeef);
+        ret = GetVolumePathNameA(limits[i].path, volume_path, size);
+        error = GetLastError();
+        if (limits[i].expected)
+        {
+            ok(ret, "Size %lu failed with error %lu.\n", size, error);
+            ok(!memcmp(volume_path, limits[i].expected, strlen(limits[i].expected) + 1),
+               "Size %lu returned %s.\n", size, debugstr_an(volume_path, size));
+        }
+        else
+        {
+            ok(!ret, "Size %lu unexpectedly succeeded.\n", size);
+            ok(error == (size ? ERROR_FILENAME_EXCED_RANGE : ERROR_INVALID_PARAMETER),
+               "Size %lu returned error %lu.\n", size, error);
+            if (size)
+                ok((BYTE)volume_path[0] == 0xcc, "Size %lu changed the output.\n", size);
+        }
+        ok((BYTE)volume_path[size] == 0xcc, "Size %lu wrote past the buffer.\n", size);
+    }
+
     /* Get the real system root and lowercase everything other than "C:\""*/
     GetWindowsDirectoryA(sysroot, sizeof(sysroot));
     for (char *p = sysroot; *p; p++)
