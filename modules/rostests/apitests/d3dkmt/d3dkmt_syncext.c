@@ -1153,6 +1153,232 @@ static void Test_KeyedMutex_V2_KernelPrivateData(void)
     DestroyKeyedMutexHandle(pDestroy, owner.hKeyedMutex);
 }
 
+static void Test_KeyedMutex_V2_PrivateDataSizes(void)
+{
+    static const struct
+    {
+        BOOL Buffer;
+        UINT Size;
+        NTSTATUS Create, OpenEmpty, OpenStored, Transfer;
+    } Cases[] =
+    {
+        { FALSE, 0, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS },
+        { FALSE, 8, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER,
+          STATUS_INVALID_PARAMETER },
+        { FALSE, 16, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER, STATUS_SUCCESS, STATUS_INVALID_PARAMETER },
+        { TRUE, 0, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER,
+          STATUS_INVALID_PARAMETER },
+        { TRUE, 1, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER },
+        { TRUE, 15, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER },
+        { TRUE, 16, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS },
+        { TRUE, 17, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER },
+        { TRUE, 1024, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER },
+        { TRUE, 1025, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER },
+        { TRUE, 4097, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER },
+        { TRUE, 1048576, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_INVALID_PARAMETER, STATUS_INVALID_PARAMETER },
+    };
+    PFND3DKMT_CREATEKEYEDMUTEX2  pCreate;
+    PFND3DKMT_OPENKEYEDMUTEX2    pOpen;
+    PFND3DKMT_DESTROYKEYEDMUTEX  pDestroy;
+    PFND3DKMT_ACQUIREKEYEDMUTEX2 pAcquire;
+    PFND3DKMT_RELEASEKEYEDMUTEX2 pRelease;
+    D3DKMT_CREATEKEYEDMUTEX2  create, empty, stored;
+    D3DKMT_OPENKEYEDMUTEX2    open;
+    D3DKMT_ACQUIREKEYEDMUTEX2 acq;
+    D3DKMT_RELEASEKEYEDMUTEX2 rel;
+    LARGE_INTEGER timeout = {{0}};
+    UCHAR Stored[16], Out[16];
+    PUCHAR Data;
+    NTSTATUS Status;
+    ULONG i;
+
+    pCreate  = (PFND3DKMT_CREATEKEYEDMUTEX2) LoadD3DKMTProc("D3DKMTCreateKeyedMutex2");
+    pOpen    = (PFND3DKMT_OPENKEYEDMUTEX2)   LoadD3DKMTProc("D3DKMTOpenKeyedMutex2");
+    pDestroy = (PFND3DKMT_DESTROYKEYEDMUTEX) LoadD3DKMTProc("D3DKMTDestroyKeyedMutex");
+    pAcquire = (PFND3DKMT_ACQUIREKEYEDMUTEX2)LoadD3DKMTProc("D3DKMTAcquireKeyedMutex2");
+    pRelease = (PFND3DKMT_RELEASEKEYEDMUTEX2)LoadD3DKMTProc("D3DKMTReleaseKeyedMutex2");
+    if (!pCreate || !pOpen || !pDestroy || !pAcquire || !pRelease)
+    {
+        skip("D3DKMT keyed mutex v2 entry points not exported\n");
+        return;
+    }
+    Data = HeapAlloc(GetProcessHeap(), 0, 1048576);
+    ok(Data != NULL, "out of memory\n");
+    if (!Data)
+        return;
+    memset(Data, 0x77, 1048576);
+    memset(Stored, 0x5A, sizeof(Stored));
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        PVOID Buffer = Cases[i].Buffer ? Data : NULL;
+
+        winetest_push_context("%s, size %u", Buffer ? "buffer" : "no buffer", Cases[i].Size);
+        memset(&create, 0, sizeof(create));
+        create.pPrivateRuntimeData = Buffer;
+        create.PrivateRuntimeDataSize = Cases[i].Size;
+        Status = pCreate(&create);
+        ok_ntstatus(Status, Cases[i].Create);
+        if (NT_SUCCESS(Status))
+            DestroyKeyedMutexHandle(pDestroy, create.hKeyedMutex);
+
+        memset(&empty, 0, sizeof(empty));
+        ok_ntstatus(pCreate(&empty), STATUS_SUCCESS);
+        memset(&open, 0, sizeof(open));
+        open.hSharedHandle = empty.hSharedHandle;
+        open.pPrivateRuntimeData = Buffer;
+        open.PrivateRuntimeDataSize = Cases[i].Size;
+        Status = pOpen(&open);
+        ok_ntstatus(Status, Cases[i].OpenEmpty);
+        if (NT_SUCCESS(Status))
+            DestroyKeyedMutexHandle(pDestroy, open.hKeyedMutex);
+        DestroyKeyedMutexHandle(pDestroy, empty.hKeyedMutex);
+
+        memset(&stored, 0, sizeof(stored));
+        stored.pPrivateRuntimeData = Stored;
+        stored.PrivateRuntimeDataSize = sizeof(Stored);
+        ok_ntstatus(pCreate(&stored), STATUS_SUCCESS);
+        memset(&open, 0, sizeof(open));
+        open.hSharedHandle = stored.hSharedHandle;
+        open.pPrivateRuntimeData = Buffer;
+        open.PrivateRuntimeDataSize = Cases[i].Size;
+        Status = pOpen(&open);
+        ok_ntstatus(Status, Cases[i].OpenStored);
+        if (NT_SUCCESS(Status))
+            DestroyKeyedMutexHandle(pDestroy, open.hKeyedMutex);
+
+        memset(&acq, 0, sizeof(acq));
+        acq.hKeyedMutex = stored.hKeyedMutex;
+        acq.pTimeout = &timeout;
+        acq.pPrivateRuntimeData = Buffer;
+        acq.PrivateRuntimeDataSize = Cases[i].Size;
+        Status = pAcquire(&acq);
+        ok_ntstatus(Status, Cases[i].Transfer);
+        ok(Data[0] == (Buffer && Cases[i].Transfer == STATUS_SUCCESS ? 0x5A : 0x77), "first byte 0x%02x\n", Data[0]);
+        memset(Data, 0x77, sizeof(Stored));
+        if (Status != STATUS_SUCCESS)
+        {
+            acq.pPrivateRuntimeData = NULL;
+            acq.PrivateRuntimeDataSize = 0;
+            ok_ntstatus(pAcquire(&acq), STATUS_SUCCESS);
+        }
+
+        memset(&rel, 0, sizeof(rel));
+        rel.hKeyedMutex = stored.hKeyedMutex;
+        rel.pPrivateRuntimeData = Buffer;
+        rel.PrivateRuntimeDataSize = Cases[i].Size;
+        Status = pRelease(&rel);
+        ok_ntstatus(Status, Cases[i].Transfer);
+        if (Status != STATUS_SUCCESS)
+        {
+            rel.pPrivateRuntimeData = NULL;
+            rel.PrivateRuntimeDataSize = 0;
+            ok_ntstatus(pRelease(&rel), STATUS_SUCCESS);
+        }
+
+        memset(Out, 0, sizeof(Out));
+        acq.pPrivateRuntimeData = Out;
+        acq.PrivateRuntimeDataSize = sizeof(Out);
+        ok_ntstatus(pAcquire(&acq), STATUS_SUCCESS);
+        ok(Out[0] == (Buffer && Cases[i].Transfer == STATUS_SUCCESS ? 0x77 : 0x5A), "first byte 0x%02x\n", Out[0]);
+        DestroyKeyedMutexHandle(pDestroy, stored.hKeyedMutex);
+        winetest_pop_context();
+    }
+    HeapFree(GetProcessHeap(), 0, Data);
+}
+
+static void Test_KeyedMutex_V2_UnreadablePrivateData(void)
+{
+    PFND3DKMT_CREATEKEYEDMUTEX2  pCreate;
+    PFND3DKMT_OPENKEYEDMUTEX2    pOpen;
+    PFND3DKMT_DESTROYKEYEDMUTEX  pDestroy;
+    PFND3DKMT_ACQUIREKEYEDMUTEX2 pAcquire;
+    PFND3DKMT_RELEASEKEYEDMUTEX2 pRelease;
+    D3DKMT_CREATEKEYEDMUTEX2  create;
+    D3DKMT_OPENKEYEDMUTEX2    open;
+    D3DKMT_ACQUIREKEYEDMUTEX2 acq;
+    D3DKMT_RELEASEKEYEDMUTEX2 rel;
+    LARGE_INTEGER timeout = {{0}};
+    UCHAR Data[16];
+    PVOID NoAccess;
+    NTSTATUS Status;
+    ULONG i;
+
+    pCreate  = (PFND3DKMT_CREATEKEYEDMUTEX2) LoadD3DKMTProc("D3DKMTCreateKeyedMutex2");
+    pOpen    = (PFND3DKMT_OPENKEYEDMUTEX2)   LoadD3DKMTProc("D3DKMTOpenKeyedMutex2");
+    pDestroy = (PFND3DKMT_DESTROYKEYEDMUTEX) LoadD3DKMTProc("D3DKMTDestroyKeyedMutex");
+    pAcquire = (PFND3DKMT_ACQUIREKEYEDMUTEX2)LoadD3DKMTProc("D3DKMTAcquireKeyedMutex2");
+    pRelease = (PFND3DKMT_RELEASEKEYEDMUTEX2)LoadD3DKMTProc("D3DKMTReleaseKeyedMutex2");
+    if (!pCreate || !pOpen || !pDestroy || !pAcquire || !pRelease)
+    {
+        skip("D3DKMT keyed mutex v2 entry points not exported\n");
+        return;
+    }
+    NoAccess = VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS);
+    ok(NoAccess != NULL, "VirtualAlloc failed with error %lu\n", GetLastError());
+    if (!NoAccess)
+        return;
+
+    memset(&create, 0, sizeof(create));
+    create.pPrivateRuntimeData = NoAccess;
+    create.PrivateRuntimeDataSize = 8;
+    Status = pCreate(&create);
+    ok_ntstatus(Status, STATUS_INVALID_PARAMETER);
+    if (NT_SUCCESS(Status))
+        DestroyKeyedMutexHandle(pDestroy, create.hKeyedMutex);
+
+    memset(&create, 0, sizeof(create));
+    Status = pCreate(&create);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        VirtualFree(NoAccess, 0, MEM_RELEASE);
+        return;
+    }
+    memset(&open, 0, sizeof(open));
+    open.hSharedHandle = create.hSharedHandle;
+    open.pPrivateRuntimeData = NoAccess;
+    open.PrivateRuntimeDataSize = 8;
+    Status = pOpen(&open);
+    ok_ntstatus(Status, STATUS_INVALID_PARAMETER);
+    if (NT_SUCCESS(Status))
+        DestroyKeyedMutexHandle(pDestroy, open.hKeyedMutex);
+
+    memset(&acq, 0, sizeof(acq));
+    memset(Data, 0xCC, sizeof(Data));
+    acq.hKeyedMutex = create.hKeyedMutex;
+    acq.pTimeout = &timeout;
+    acq.pPrivateRuntimeData = Data;
+    acq.PrivateRuntimeDataSize = 16;
+    ok_ntstatus(pAcquire(&acq), STATUS_INVALID_PARAMETER);
+    acq.PrivateRuntimeDataSize = 8;
+    ok_ntstatus(pAcquire(&acq), STATUS_SUCCESS);
+    for (i = 0; i < sizeof(Data); i++)
+        ok(Data[i] == (i < 8 ? 0 : 0xCC), "byte %lu is 0x%02x\n", i, Data[i]);
+
+    memset(&rel, 0, sizeof(rel));
+    rel.hKeyedMutex = create.hKeyedMutex;
+    rel.pPrivateRuntimeData = NoAccess;
+    rel.PrivateRuntimeDataSize = 8;
+    ok_ntstatus(pRelease(&rel), STATUS_INVALID_PARAMETER);
+    rel.pPrivateRuntimeData = NULL;
+    rel.PrivateRuntimeDataSize = 0;
+    ok_ntstatus(pRelease(&rel), STATUS_SUCCESS);
+
+    acq.Key = 9;
+    ok_ntstatus(pAcquire(&acq), STATUS_TIMEOUT);
+    acq.PrivateRuntimeDataSize = 16;
+    ok_ntstatus(pAcquire(&acq), STATUS_INVALID_PARAMETER);
+
+    acq.Key = 0;
+    acq.pPrivateRuntimeData = NoAccess;
+    acq.PrivateRuntimeDataSize = 8;
+    ok_ntstatus(pAcquire(&acq), STATUS_INVALID_PARAMETER);
+    ok_ntstatus(pRelease(&rel), STATUS_SUCCESS);
+    DestroyKeyedMutexHandle(pDestroy, create.hKeyedMutex);
+    VirtualFree(NoAccess, 0, MEM_RELEASE);
+}
+
 START_TEST(keyedmutexlife)
 {
     Test_KeyedMutex_NullContracts();
@@ -1161,4 +1387,6 @@ START_TEST(keyedmutexlife)
     Test_KeyedMutex_V2_Lifecycle();
     Test_KeyedMutex_V2_OpenPrivateData();
     Test_KeyedMutex_V2_KernelPrivateData();
+    Test_KeyedMutex_V2_PrivateDataSizes();
+    Test_KeyedMutex_V2_UnreadablePrivateData();
 }

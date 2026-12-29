@@ -164,20 +164,31 @@ static VOID TestAbandonedByHolder(VOID)
 
 static VOID TestPrivateDataSizeContract(VOID)
 {
-    /* Zero is always fine and needs no buffer. */
-    ok_bool_true(DxgkKeyedMutexCorePrivateDataSizeValid(0, FALSE), "zero size refused");
-    ok_bool_true(DxgkKeyedMutexCorePrivateDataSizeValid(0, TRUE), "zero size refused");
+    ok_bool_true(DxgkKeyedMutexCoreCreateDataValid(0, FALSE), "no data refused");
+    ok_bool_false(DxgkKeyedMutexCoreCreateDataValid(0, TRUE), "a buffer without a size accepted");
+    ok_bool_false(DxgkKeyedMutexCoreCreateDataValid(1, FALSE), "a size without a buffer accepted");
+    ok_bool_true(DxgkKeyedMutexCoreCreateDataValid(1, TRUE), "minimal size refused");
+    ok_bool_true(DxgkKeyedMutexCoreCreateDataValid(4097, TRUE), "more than a page refused");
 
-    /* A nonzero size with no buffer is the shape that would read from NULL. */
-    ok_bool_false(DxgkKeyedMutexCorePrivateDataSizeValid(1, FALSE), "size without a buffer accepted");
+    ok_bool_true(DxgkKeyedMutexCoreOpenDataValid(0, 0, FALSE), "open without data refused");
+    ok_bool_false(DxgkKeyedMutexCoreOpenDataValid(0, 0, TRUE), "open with a buffer without a size accepted");
+    ok_bool_false(DxgkKeyedMutexCoreOpenDataValid(0, 8, FALSE), "open would adopt data without a buffer");
+    ok_bool_true(DxgkKeyedMutexCoreOpenDataValid(0, 8, TRUE), "open with the first data refused");
+    ok_bool_true(DxgkKeyedMutexCoreOpenDataValid(16, 0, FALSE), "open without data refused");
+    ok_bool_false(DxgkKeyedMutexCoreOpenDataValid(16, 0, TRUE), "open with a buffer without a size accepted");
+    ok_bool_true(DxgkKeyedMutexCoreOpenDataValid(16, 16, FALSE), "open with the stored size refused");
+    ok_bool_true(DxgkKeyedMutexCoreOpenDataValid(16, 16, TRUE), "open with the stored size refused");
+    ok_bool_false(DxgkKeyedMutexCoreOpenDataValid(16, 8, TRUE), "open with a smaller size accepted");
+    ok_bool_false(DxgkKeyedMutexCoreOpenDataValid(16, 24, TRUE), "open with a larger size accepted");
 
-    ok_bool_true(DxgkKeyedMutexCorePrivateDataSizeValid(1, TRUE), "minimal size refused");
-    ok_bool_true(DxgkKeyedMutexCorePrivateDataSizeValid(DXGK_KEYED_MUTEX_MAX_PRIVATE_DATA, TRUE),
-                 "maximum size refused");
-    ok_bool_false(DxgkKeyedMutexCorePrivateDataSizeValid(DXGK_KEYED_MUTEX_MAX_PRIVATE_DATA + 1, TRUE),
-                  "oversized private data accepted");
-    ok_bool_false(DxgkKeyedMutexCorePrivateDataSizeValid(MAXULONG, TRUE),
-                  "oversized private data accepted");
+    ok_bool_true(DxgkKeyedMutexCoreTransferDataValid(0, 0, FALSE), "transfer without data refused");
+    ok_bool_false(DxgkKeyedMutexCoreTransferDataValid(0, 16, TRUE), "transfer of missing data accepted");
+    ok_bool_true(DxgkKeyedMutexCoreTransferDataValid(16, 0, FALSE), "transfer without data refused");
+    ok_bool_false(DxgkKeyedMutexCoreTransferDataValid(16, 0, TRUE), "a buffer without a size accepted");
+    ok_bool_false(DxgkKeyedMutexCoreTransferDataValid(16, 16, FALSE), "a size without a buffer accepted");
+    ok_bool_true(DxgkKeyedMutexCoreTransferDataValid(16, 16, TRUE), "transfer with the stored size refused");
+    ok_bool_false(DxgkKeyedMutexCoreTransferDataValid(16, 8, TRUE), "transfer with a smaller size accepted");
+    ok_bool_false(DxgkKeyedMutexCoreTransferDataValid(16, 24, TRUE), "transfer with a larger size accepted");
 }
 
 START_TEST(DxgkKeyedMutex)

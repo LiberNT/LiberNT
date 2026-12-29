@@ -77,15 +77,33 @@ DxgkKeyedMutexCoreRemoveWaiter(
 }
 
 BOOLEAN
-DxgkKeyedMutexCorePrivateDataSizeValid(
+DxgkKeyedMutexCoreCreateDataValid(
+    _In_ ULONG Size,
+    _In_ BOOLEAN HasBuffer)
+{
+    return (Size != 0) == (HasBuffer != FALSE);
+}
+
+BOOLEAN
+DxgkKeyedMutexCoreOpenDataValid(
+    _In_ ULONG StoredSize,
     _In_ ULONG Size,
     _In_ BOOLEAN HasBuffer)
 {
     if (Size == 0)
-        return TRUE;
-    if (!HasBuffer)
-        return FALSE;
-    return (Size <= DXGK_KEYED_MUTEX_MAX_PRIVATE_DATA);
+        return !HasBuffer;
+    return StoredSize != 0 ? Size == StoredSize : HasBuffer;
+}
+
+BOOLEAN
+DxgkKeyedMutexCoreTransferDataValid(
+    _In_ ULONG StoredSize,
+    _In_ ULONG Size,
+    _In_ BOOLEAN HasBuffer)
+{
+    if (Size == 0)
+        return !HasBuffer;
+    return HasBuffer && Size == StoredSize;
 }
 
 /* EOF */
