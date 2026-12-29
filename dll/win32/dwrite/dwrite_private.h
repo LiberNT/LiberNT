@@ -372,8 +372,7 @@ extern IDWriteTextAnalyzer2 *get_text_analyzer(void);
 extern HRESULT create_font_file(IDWriteFontFileLoader *loader, const void *reference_key, UINT32 key_size, IDWriteFontFile **font_file);
 extern void    init_local_fontfile_loader(void);
 extern IDWriteFontFileLoader *get_local_fontfile_loader(void);
-extern HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_list,
-        IDWriteFontFace7 **fontface);
+extern HRESULT create_fontface(const struct fontface_desc *desc, IDWriteFontFace7 **fontface);
 extern HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerator *enumerator,
         IDWriteFontCollection3 **collection);
 extern HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc*,IDWriteGlyphRunAnalysis**);
@@ -396,17 +395,17 @@ extern HRESULT create_fontfacereference(IDWriteFactory7 *factory, IDWriteFontFil
         IDWriteFontFaceReference1 **reference);
 extern HRESULT factory_create_fontface(struct fontface_desc *desc, IDWriteFontFace7 **fontface);
 extern HRESULT fontface_resolve_axes(const struct fontface_desc *desc, DWRITE_FONT_AXIS_VALUE **values, UINT32 *count);
-extern HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct list **cache, REFIID riid, void **obj);
+extern HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, REFIID riid, void **obj);
 extern void factory_detach_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 *collection);
 extern void factory_detach_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 *interop);
-extern struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *factory, struct list *fontfaces,
-        IDWriteFontFace7 *fontface);
+extern void factory_cache_fontface(IDWriteFactory7 *factory, IDWriteFontFile *file, struct dwrite_fontface *fontface);
 extern IDWriteFontFile *get_fontfile_from_font(IDWriteFont *font);
 extern void    get_logfont_from_font(IDWriteFont*,LOGFONTW*);
 extern void    get_logfont_from_fontface(IDWriteFontFace*,LOGFONTW*);
 extern HRESULT get_fontsig_from_font(IDWriteFont*,FONTSIGNATURE*);
 extern HRESULT get_fontsig_from_fontface(IDWriteFontFace*,FONTSIGNATURE*);
 extern HRESULT create_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 **interop);
+extern BOOL gdiinterop_addref_if_alive(IDWriteGdiInterop1 *interop);
 extern void fontface_detach_from_cache(IDWriteFontFace7 *fontface);
 extern void factory_lock(IDWriteFactory7 *factory);
 extern void factory_unlock(IDWriteFactory7 *factory);
