@@ -308,11 +308,18 @@ SepIsLessPrivilegedAppContainer(
 {
     static const UNICODE_STRING Name = RTL_CONSTANT_STRING(L"WIN://NOALLAPPPKG");
     PSEP_LOWBOX_INFO Box = Token->LowBoxInfo;
+    BOOLEAN Found;
 
     PAGED_CODE();
-    ASSERT(ExIsResourceAcquiredSharedLite(Token->TokenLock));
 
-    return Box != NULL && ((Box->Flags & SEP_LOWBOX_LPAC) || SepFindAttribute(Token->pSecurityAttributes, &Name) != NULL);
+    if (Box == NULL) return FALSE;
+    if (Box->Flags & SEP_LOWBOX_LPAC) return TRUE;
+
+    /* An access check does not hold the lock of the token, and the attributes can be replaced meanwhile */
+    SepAcquireTokenLockShared(Token);
+    Found = SepFindAttribute(Token->pSecurityAttributes, &Name) != NULL;
+    SepReleaseTokenLock(Token);
+    return Found;
 }
 
 NTSTATUS
