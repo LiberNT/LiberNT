@@ -2231,6 +2231,36 @@ static void get_legacy_pattern_prop_val(ILegacyIAccessibleProvider *pattern, PRO
         SysFreeString(string);
 }
 
+HRESULT uia_get_value_property(IValueProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    BOOL read_only = FALSE;
+    BSTR value = NULL;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_ValueIsReadOnlyPropertyId:
+        hr = IValueProvider_get_IsReadOnly(provider, &read_only);
+        if (SUCCEEDED(hr))
+            variant_init_bool(out, read_only);
+        return hr;
+
+    case UIA_ValueValuePropertyId:
+        hr = IValueProvider_get_Value(provider, &value);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(out) = VT_BSTR;
+            V_BSTR(out) = value;
+        }
+        else
+            SysFreeString(value);
+        return hr;
+
+    default:
+        return E_INVALIDARG;
+    }
+}
+
 HRESULT uia_get_range_value_property(IRangeValueProvider *provider, PROPERTYID id, VARIANT *out)
 {
     HRESULT (WINAPI *get_value)(IRangeValueProvider *, double *);
@@ -2875,13 +2905,8 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
                 prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
     else if (prop_info->pattern_id == UIA_MultipleViewPatternId)
         hr = uia_get_multiple_view_property((IMultipleViewProvider *)pattern_prov, prop_info->prop_id, ret_val);
-    else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)
-    {
-        BOOL read_only;
-
-        if (SUCCEEDED(IValueProvider_get_IsReadOnly((IValueProvider *)pattern_prov, &read_only)))
-            variant_init_bool(ret_val, read_only);
-    }
+    else if (prop_info->pattern_id == UIA_ValuePatternId)
+        hr = uia_get_value_property((IValueProvider *)pattern_prov, prop_info->prop_id, ret_val);
 
     IUnknown_Release(pattern_prov);
     return uia_is_pattern_property_error(hr) ? hr : S_OK;
@@ -4026,26 +4051,24 @@ static HRESULT create_wine_uia_nested_node_provider(struct uia_node *node, LRESU
         struct uia_node *node_data = unsafe_impl_from_IWineUiaNode(nested_node);
         struct uia_provider *prov_data;
 
-        if (!node_data)
+        if (node_data)
         {
-            ERR("Failed to get uia_node structure from nested node\n");
+            provider_iface = node_data->prov[get_node_provider_type_at_idx(node_data, 0)];
+            git_cookie = 0;
+
+            IWineUiaProvider_AddRef(provider_iface);
+            prov_data = impl_from_IWineUiaProvider(provider_iface);
+            prov_data->refuse_hwnd_node_providers = FALSE;
+            prov_data->return_nested_node = FALSE;
+            prov_data->parent_check_ran = FALSE;
+
+            IWineUiaNode_Release(nested_node);
             uia_stop_client_thread();
-            return E_FAIL;
         }
-
-        provider_iface = node_data->prov[get_node_provider_type_at_idx(node_data, 0)];
-        git_cookie = 0;
-
-        IWineUiaProvider_AddRef(provider_iface);
-        prov_data = impl_from_IWineUiaProvider(provider_iface);
-        prov_data->refuse_hwnd_node_providers = FALSE;
-        prov_data->return_nested_node = FALSE;
-        prov_data->parent_check_ran = FALSE;
-
-        IWineUiaNode_Release(nested_node);
-        uia_stop_client_thread();
+        else
+            unwrap = FALSE;
     }
-    else
+    if (!unwrap)
     {
         prov = calloc(1, sizeof(*prov));
         if (!prov)
@@ -5054,9 +5077,14 @@ BOOL uia_condition_matched(HRESULT hr)
 }
 
 #ifdef __LIBERNT__
+static UINT uia_bstr_c_len(BSTR string)
+{
+    return string ? lstrlenW(string) : 0;
+}
+
 static BOOL uia_string_condition_matches(BSTR text, BSTR value, enum PropertyConditionFlags flags)
 {
-    UINT text_length = SysStringLen(text), value_length = SysStringLen(value);
+    UINT text_length = uia_bstr_c_len(text), value_length = uia_bstr_c_len(value);
     BOOL ignore_case = !!(flags & PropertyConditionFlags_IgnoreCase);
 
     if (!value_length)

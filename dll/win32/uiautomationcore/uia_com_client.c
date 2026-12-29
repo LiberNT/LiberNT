@@ -3033,13 +3033,27 @@ static HRESULT WINAPI uia_toggle_pattern_Toggle(IUIAutomationTogglePattern *ifac
 
 static HRESULT uia_cached_pattern_get_live_provider(IUIAutomationElement9 *iface, PATTERNID id, IUnknown **provider)
 {
+    const struct uia_pattern_info *info = uia_pattern_info_from_id(id);
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
     HUIANODE node = element->node ? element->node : element->cached_pattern_node;
+    IUnknown *unknown = NULL;
+    HRESULT hr;
 
     *provider = NULL;
+    if (!info)
+        return E_INVALIDARG;
     if (!node)
         return E_FAIL;
-    return IWineUiaNode_get_pattern_provider((IWineUiaNode *)node, id, provider);
+
+    hr = IWineUiaNode_get_pattern_provider((IWineUiaNode *)node, id, &unknown);
+    if (FAILED(hr) || !unknown)
+        return hr;
+
+    hr = IUnknown_QueryInterface(unknown, info->pattern_iid, (void **)provider);
+    IUnknown_Release(unknown);
+    if (FAILED(hr))
+        *provider = NULL;
+    return hr;
 }
 
 static HRESULT WINAPI uia_toggle_pattern_get_CurrentToggleState(IUIAutomationTogglePattern *iface,
@@ -3736,6 +3750,187 @@ static HRESULT create_uia_expand_collapse_pattern(IUnknown *provider, IUIAutomat
     }
 
     pattern->IUIAutomationExpandCollapsePattern_iface.lpVtbl = &uia_expand_collapse_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
+struct uia_value_pattern
+{
+    IUIAutomationValuePattern IUIAutomationValuePattern_iface;
+    LONG ref;
+    IValueProvider *provider;
+    IUIAutomationElement9 *element;
+    BOOL cached_provider;
+};
+
+static struct uia_value_pattern *impl_from_IUIAutomationValuePattern(IUIAutomationValuePattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_value_pattern, IUIAutomationValuePattern_iface);
+}
+
+static HRESULT WINAPI uia_value_pattern_QueryInterface(IUIAutomationValuePattern *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationValuePattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationValuePattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_value_pattern_AddRef(IUIAutomationValuePattern *iface)
+{
+    struct uia_value_pattern *pattern = impl_from_IUIAutomationValuePattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_value_pattern_Release(IUIAutomationValuePattern *iface)
+{
+    struct uia_value_pattern *pattern = impl_from_IUIAutomationValuePattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        IValueProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT uia_value_pattern_get_property(IUIAutomationValuePattern *iface, PROPERTYID id,
+        BOOL cached, VARIANT *value)
+{
+    struct uia_value_pattern *pattern = impl_from_IUIAutomationValuePattern(iface);
+    struct uia_element *element = impl_from_IUIAutomationElement9(pattern->element);
+    HUIANODE node = element->node ? element->node : element->cached_pattern_node;
+
+    if (cached)
+        return IUIAutomationElement9_GetCachedPropertyValue(pattern->element, id, value);
+    if (!node)
+        return E_FAIL;
+
+    return UiaGetPropertyValue(node, id, value);
+}
+
+static HRESULT uia_value_pattern_get_bstr_property(IUIAutomationValuePattern *iface, BOOL cached, BSTR *out)
+{
+    BOOL has_bstr;
+    VARIANT value;
+    HRESULT hr;
+
+    VariantInit(&value);
+    if (!out)
+        return E_POINTER;
+
+    *out = NULL;
+    hr = uia_value_pattern_get_property(iface, UIA_ValueValuePropertyId, cached, &value);
+    has_bstr = SUCCEEDED(hr) && V_VT(&value) == VT_BSTR;
+    if (has_bstr)
+    {
+        *out = V_BSTR(&value);
+        V_VT(&value) = VT_EMPTY;
+    }
+    VariantClear(&value);
+    if (SUCCEEDED(hr) && !*out && !has_bstr)
+    {
+        *out = SysAllocString(L"");
+        if (!*out)
+            return E_OUTOFMEMORY;
+    }
+    return hr;
+}
+
+static HRESULT uia_value_pattern_get_read_only(IUIAutomationValuePattern *iface, BOOL cached, BOOL *out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    VariantInit(&value);
+    if (!out)
+        return E_POINTER;
+
+    *out = TRUE;
+    hr = uia_value_pattern_get_property(iface, UIA_ValueIsReadOnlyPropertyId, cached, &value);
+    if (SUCCEEDED(hr) && V_VT(&value) == VT_BOOL)
+        *out = V_BOOL(&value) == VARIANT_TRUE;
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT WINAPI uia_value_pattern_SetValue(IUIAutomationValuePattern *iface, BSTR val)
+{
+    struct uia_value_pattern *pattern = impl_from_IUIAutomationValuePattern(iface);
+    BOOL read_only;
+    HRESULT hr;
+
+    TRACE("%p, %s\n", iface, debugstr_w(val));
+
+    hr = uia_value_pattern_get_read_only(iface, FALSE, &read_only);
+    if (FAILED(hr))
+        return hr;
+    if (read_only)
+        return UIA_E_INVALIDOPERATION;
+
+    hr = IValueProvider_SetValue(pattern->provider, val);
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT WINAPI uia_value_pattern_get_CurrentValue(IUIAutomationValuePattern *iface, BSTR *out)
+{
+    return uia_value_pattern_get_bstr_property(iface, FALSE, out);
+}
+
+static HRESULT WINAPI uia_value_pattern_get_CurrentIsReadOnly(IUIAutomationValuePattern *iface, BOOL *out)
+{
+    return uia_value_pattern_get_read_only(iface, FALSE, out);
+}
+
+static HRESULT WINAPI uia_value_pattern_get_CachedValue(IUIAutomationValuePattern *iface, BSTR *out)
+{
+    return uia_value_pattern_get_bstr_property(iface, TRUE, out);
+}
+
+static HRESULT WINAPI uia_value_pattern_get_CachedIsReadOnly(IUIAutomationValuePattern *iface, BOOL *out)
+{
+    return uia_value_pattern_get_read_only(iface, TRUE, out);
+}
+
+static const IUIAutomationValuePatternVtbl uia_value_pattern_vtbl =
+{
+    uia_value_pattern_QueryInterface,
+    uia_value_pattern_AddRef,
+    uia_value_pattern_Release,
+    uia_value_pattern_SetValue,
+    uia_value_pattern_get_CurrentValue,
+    uia_value_pattern_get_CurrentIsReadOnly,
+    uia_value_pattern_get_CachedValue,
+    uia_value_pattern_get_CachedIsReadOnly,
+};
+
+static HRESULT create_uia_value_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    struct uia_value_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IValueProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationValuePattern_iface.lpVtbl = &uia_value_pattern_vtbl;
     pattern->ref = 1;
     pattern->element = element;
     pattern->cached_provider = cached_provider;
@@ -7576,6 +7771,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_transform_pattern(provider, iface, cached_provider, out);
     case UIA_ExpandCollapsePatternId:
         return create_uia_expand_collapse_pattern(provider, iface, cached_provider, out);
+    case UIA_ValuePatternId:
+        return create_uia_value_pattern(provider, iface, cached_provider, out);
     case UIA_RangeValuePatternId:
         return create_uia_range_value_pattern(provider, iface, cached_provider, out);
     case UIA_GridPatternId:
@@ -7670,6 +7867,7 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
     if (!uia_pattern_info_from_id(pattern_id))
         return E_INVALIDARG;
     if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId &&
+            pattern_id != UIA_ValuePatternId &&
             pattern_id != UIA_TogglePatternId && pattern_id != UIA_ExpandCollapsePatternId &&
             pattern_id != UIA_RangeValuePatternId && pattern_id != UIA_ScrollItemPatternId &&
             pattern_id != UIA_VirtualizedItemPatternId && pattern_id != UIA_GridPatternId &&

@@ -5942,6 +5942,270 @@ static void test_rectangles(IUIAutomation *uia)
     }
 }
 
+static void test_value_pattern(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationValuePattern *pattern = NULL, *cached_pattern = NULL;
+    IUIAutomationCacheRequest *request;
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    IUnknown *object = NULL;
+    BOOL read_only = TRUE;
+    BSTR text = NULL;
+    VARIANT value;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the value element returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+
+    hr = IUIAutomationElement_GetCurrentPattern(element, UIA_ValuePatternId, &object);
+    ok(hr == S_OK && !object, "Getting the absent Value pattern returned %#lx, %p\n", hr, object);
+    if (object)
+        IUnknown_Release(object);
+    object = NULL;
+
+    Root.support_value = TRUE;
+    test_native_value = TRUE;
+    native_value_read_only = FALSE;
+    native_value_status = S_OK;
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_ValuePatternId,
+            &IID_IUIAutomationValuePattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting the Value pattern returned %#lx, %p\n", hr, pattern);
+    if (pattern)
+    {
+        hr = IUIAutomationValuePattern_get_CurrentValue(pattern, &text);
+        ok(hr == S_OK && text && !lstrcmpW(text, L"diagnostic value"),
+                "CurrentValue returned %#lx, %s\n", hr, wine_dbgstr_w(text));
+        SysFreeString(text);
+        text = NULL;
+
+        read_only = TRUE;
+        hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(pattern, &read_only);
+        ok(hr == S_OK && !read_only, "CurrentIsReadOnly returned %#lx, %d\n", hr, read_only);
+
+        native_value_calls = 0;
+        memset(native_value_text, 0, sizeof(native_value_text));
+        hr = IUIAutomationValuePattern_SetValue(pattern, (BSTR)L"pattern value");
+        ok(hr == S_OK && native_value_calls == 1 && !lstrcmpW(native_value_text, L"pattern value"),
+                "SetValue returned %#lx, calls %u, text %s\n", hr, native_value_calls,
+                wine_dbgstr_w(native_value_text));
+
+        hr = IUIAutomationValuePattern_get_CurrentValue(pattern, NULL);
+        ok(hr == E_POINTER, "Null CurrentValue output returned %#lx\n", hr);
+        hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(pattern, NULL);
+        ok(hr == E_POINTER, "Null CurrentIsReadOnly output returned %#lx\n", hr);
+    }
+
+    VariantInit(&value);
+    hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_ValueValuePropertyId, TRUE, &value);
+    ok(hr == S_OK && V_VT(&value) == VT_BSTR && V_BSTR(&value) &&
+            !lstrcmpW(V_BSTR(&value), L"diagnostic value"),
+            "Current Value property returned %#lx, type %u, %s\n", hr, V_VT(&value),
+            V_VT(&value) == VT_BSTR ? wine_dbgstr_w(V_BSTR(&value)) : "(not a string)");
+    VariantClear(&value);
+
+    VariantInit(&value);
+    hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_ValueIsReadOnlyPropertyId, TRUE, &value);
+    ok(hr == S_OK && V_VT(&value) == VT_BOOL && V_BOOL(&value) == VARIANT_FALSE,
+            "Current Value read-only property returned %#lx, type %u, value %d\n", hr, V_VT(&value),
+            V_VT(&value) == VT_BOOL ? V_BOOL(&value) : 0);
+    VariantClear(&value);
+
+    if (pattern)
+    {
+        request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+        ok(request != NULL, "Could not create the value cache request\n");
+        if (request)
+        {
+            hr = IUIAutomationCacheRequest_AddPattern(request, UIA_ValuePatternId);
+            ok(hr == S_OK, "Requesting Value returned %#lx\n", hr);
+            hr = IUIAutomationCacheRequest_AddProperty(request, UIA_ValueValuePropertyId);
+            ok(hr == S_OK, "Requesting Value.Value returned %#lx\n", hr);
+            hr = IUIAutomationCacheRequest_AddProperty(request, UIA_ValueIsReadOnlyPropertyId);
+            ok(hr == S_OK, "Requesting Value.IsReadOnly returned %#lx\n", hr);
+
+            cached = NULL;
+            hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+            IUIAutomationCacheRequest_Release(request);
+            ok(hr == S_OK && cached, "Building the value cache returned %#lx, %p\n", hr, cached);
+        }
+        if (cached)
+        {
+            native_value_read_only = TRUE;
+            hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_ValuePatternId,
+                    &IID_IUIAutomationValuePattern, (void **)&cached_pattern);
+            ok(hr == S_OK && cached_pattern, "Getting the cached Value pattern returned %#lx, %p\n",
+                    hr, cached_pattern);
+            if (cached_pattern)
+            {
+                hr = IUIAutomationValuePattern_get_CachedValue(cached_pattern, &text);
+                ok(hr == S_OK && text && !lstrcmpW(text, L"diagnostic value"),
+                        "CachedValue returned %#lx, %s\n", hr, wine_dbgstr_w(text));
+                SysFreeString(text);
+                text = NULL;
+
+                read_only = TRUE;
+                hr = IUIAutomationValuePattern_get_CachedIsReadOnly(cached_pattern, &read_only);
+                ok(hr == S_OK && !read_only, "CachedIsReadOnly returned %#lx, %d\n", hr, read_only);
+
+                read_only = FALSE;
+                hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(cached_pattern, &read_only);
+                ok(hr == S_OK && read_only, "Live read-only state through the cached pattern returned %#lx, %d\n",
+                        hr, read_only);
+
+                IUIAutomationValuePattern_Release(cached_pattern);
+            }
+            IUIAutomationElement_Release(cached);
+        }
+    }
+
+    if (pattern)
+    {
+        Root.support_value = FALSE;
+        hr = IUIAutomationValuePattern_get_CurrentValue(pattern, &text);
+        ok(hr == S_OK && text && !text[0], "Value after the pattern disappeared returned %#lx, %s\n",
+                hr, wine_dbgstr_w(text));
+        SysFreeString(text);
+        text = NULL;
+
+        read_only = FALSE;
+        hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(pattern, &read_only);
+        ok(hr == S_OK && read_only, "IsReadOnly after the pattern disappeared returned %#lx, %d\n", hr, read_only);
+
+        native_value_calls = 0;
+        hr = IUIAutomationValuePattern_SetValue(pattern, (BSTR)L"ignored value");
+        ok(hr == UIA_E_INVALIDOPERATION && !native_value_calls,
+                "SetValue after the pattern disappeared returned %#lx, calls %u\n", hr, native_value_calls);
+        Root.support_value = TRUE;
+        IUIAutomationValuePattern_Release(pattern);
+    }
+
+    native_value_read_only = FALSE;
+    native_value_status = S_OK;
+    test_native_value = FALSE;
+    Root.support_value = FALSE;
+    IUIAutomationElement_Release(element);
+}
+
+static void test_native_edit_value(IUIAutomation *uia, HWND parent)
+{
+    static const struct
+    {
+        DWORD style;
+        HRESULT get_hr;
+        HRESULT set_hr;
+        BOOL read_only;
+        const WCHAR *value;
+        const WCHAR *text_after_set;
+    } cases[] =
+    {
+        {0, S_OK, S_OK, FALSE, L"Initial", L"changed text"},
+        {ES_MULTILINE, S_OK, S_OK, FALSE, L"Initial", L"changed text"},
+        {ES_READONLY, S_OK, UIA_E_INVALIDOPERATION, TRUE, L"Initial", L"Initial"},
+        {WS_DISABLED, S_OK, UIA_E_ELEMENTNOTENABLED, FALSE, L"Initial", L"Initial"},
+        {ES_PASSWORD, S_OK, S_OK, FALSE, L"", L"changed text"},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        IUIAutomationValuePattern *pattern = NULL;
+        IUIAutomationElement *element = NULL;
+        WCHAR window_text[64];
+        BOOL read_only = FALSE;
+        BSTR text = NULL;
+        VARIANT value;
+        HRESULT hr;
+        HWND edit;
+
+        winetest_push_context("edit value case %u", i);
+        edit = CreateWindowW(L"Edit", L"Initial", WS_CHILD | WS_VISIBLE | cases[i].style, 0, 0, 100, 24,
+                parent, NULL, GetModuleHandleW(NULL), NULL);
+        ok(edit != NULL, "Could not create the edit control\n");
+        if (!edit)
+        {
+            winetest_pop_context();
+            continue;
+        }
+
+        hr = IUIAutomation_ElementFromHandle(uia, edit, &element);
+        ok(hr == S_OK && element, "Getting the edit element returned %#lx, %p\n", hr, element);
+        if (!element)
+            goto next;
+
+        VariantInit(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_IsValuePatternAvailablePropertyId,
+                TRUE, &value);
+        ok(hr == S_OK && V_VT(&value) == VT_BOOL && V_BOOL(&value) == VARIANT_TRUE,
+                "Edit Value availability returned %#lx, type %u, value %d\n", hr, V_VT(&value),
+                V_VT(&value) == VT_BOOL ? V_BOOL(&value) : 0);
+        VariantClear(&value);
+
+        hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_ValuePatternId,
+                &IID_IUIAutomationValuePattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Getting the edit Value pattern returned %#lx, %p\n", hr, pattern);
+        if (!pattern)
+            goto next;
+
+        hr = IUIAutomationValuePattern_get_CurrentValue(pattern, &text);
+        ok(hr == cases[i].get_hr, "Edit CurrentValue returned %#lx, expected %#lx\n", hr, cases[i].get_hr);
+        if (hr == S_OK)
+            ok(text && !lstrcmpW(text, cases[i].value), "Edit CurrentValue returned %s, expected %s\n",
+                    wine_dbgstr_w(text), wine_dbgstr_w(cases[i].value));
+        SysFreeString(text);
+        text = NULL;
+
+        read_only = !cases[i].read_only;
+        hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(pattern, &read_only);
+        ok(hr == S_OK && read_only == cases[i].read_only, "Edit IsReadOnly returned %#lx, %d, expected %d\n",
+                hr, read_only, cases[i].read_only);
+
+        hr = IUIAutomationValuePattern_SetValue(pattern, (BSTR)L"changed text");
+        ok(hr == cases[i].set_hr, "Edit SetValue returned %#lx, expected %#lx\n", hr, cases[i].set_hr);
+        memset(window_text, 0, sizeof(window_text));
+        GetWindowTextW(edit, window_text, ARRAY_SIZE(window_text));
+        ok(!lstrcmpW(window_text, cases[i].text_after_set), "Edit text after SetValue is %s, expected %s\n",
+                wine_dbgstr_w(window_text), wine_dbgstr_w(cases[i].text_after_set));
+
+        DestroyWindow(edit);
+
+        VariantInit(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_IsValuePatternAvailablePropertyId,
+                TRUE, &value);
+        ok(hr == S_OK && V_VT(&value) == VT_BOOL && V_BOOL(&value) == VARIANT_TRUE,
+                "Destroyed edit Value availability returned %#lx, type %u, value %d\n", hr, V_VT(&value),
+                V_VT(&value) == VT_BOOL ? V_BOOL(&value) : 0);
+        VariantClear(&value);
+
+        hr = IUIAutomationValuePattern_get_CurrentValue(pattern, &text);
+        ok(hr == S_OK && !text, "Destroyed edit CurrentValue returned %#lx, %s\n",
+                hr, wine_dbgstr_w(text));
+        SysFreeString(text);
+        text = NULL;
+
+        read_only = TRUE;
+        hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(pattern, &read_only);
+        ok(hr == S_OK && !read_only, "Destroyed edit IsReadOnly returned %#lx, %d\n", hr, read_only);
+
+        hr = IUIAutomationValuePattern_SetValue(pattern, (BSTR)L"ignored text");
+        ok(hr == UIA_E_ELEMENTNOTENABLED, "Destroyed edit SetValue returned %#lx\n", hr);
+
+        IUIAutomationValuePattern_Release(pattern);
+        pattern = NULL;
+        edit = NULL;
+
+next:
+        if (pattern)
+            IUIAutomationValuePattern_Release(pattern);
+        if (element)
+            IUIAutomationElement_Release(element);
+        if (edit)
+            DestroyWindow(edit);
+        winetest_pop_context();
+    }
+}
+
 static void test_provider_invoke(IUIAutomation *uia, HWND hwnd)
 {
     static const HRESULT results[] = { S_OK, S_FALSE, E_NOTIMPL, E_ACCESSDENIED, UIA_E_ELEMENTNOTENABLED };
@@ -11586,6 +11850,183 @@ static void drain_plain_window_messages(void)
         DispatchMessageW(&message);
 }
 
+struct value_edit_thread
+{
+    HANDLE ready, stop;
+    HWND edit;
+};
+
+static DWORD WINAPI value_edit_window_thread(void *arg)
+{
+    struct value_edit_thread *data = arg;
+    MSG message;
+    HRESULT hr;
+    HWND parent;
+
+    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr))
+    {
+        SetEvent(data->ready);
+        return 1;
+    }
+
+    parent = CreateWindowExW(0, L"PlainUiaValueThread", L"parent", WS_OVERLAPPEDWINDOW,
+            100, 100, 240, 140, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    if (parent)
+        data->edit = CreateWindowW(L"Edit", L"remote initial", WS_CHILD | WS_VISIBLE | ES_MULTILINE,
+                4, 4, 180, 80, parent, NULL, GetModuleHandleW(NULL), NULL);
+    SetEvent(data->ready);
+
+    while (MsgWaitForMultipleObjects(1, &data->stop, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+    {
+        while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&message);
+    }
+
+    if (parent)
+        DestroyWindow(parent);
+    CoUninitialize();
+    return 0;
+}
+
+static void test_native_edit_value_other_thread(IUIAutomation *uia)
+{
+    struct value_edit_thread data = {0};
+    IUIAutomationValuePattern *pattern = NULL;
+    IUIAutomationElement *element = NULL;
+    WNDCLASSW klass = {0};
+    WCHAR window_text[64];
+    HANDLE thread = NULL;
+    BOOL read_only;
+    BSTR text = NULL;
+    HRESULT hr;
+    DWORD wait;
+
+    klass.lpfnWndProc = PlainWindowProc;
+    klass.hInstance = GetModuleHandleW(NULL);
+    klass.lpszClassName = L"PlainUiaValueThread";
+    if (!RegisterClassW(&klass))
+    {
+        ok(0, "RegisterClassW failed with %lu.\n", GetLastError());
+        return;
+    }
+
+    data.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    data.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(data.ready && data.stop, "Could not create cross-thread edit events\n");
+    if (!data.ready || !data.stop)
+        goto done;
+
+    thread = CreateThread(NULL, 0, value_edit_window_thread, &data, 0, NULL);
+    ok(thread != NULL, "Could not create the edit provider thread\n");
+    if (!thread)
+        goto done;
+
+    wait = WaitForSingleObject(data.ready, 5000);
+    ok(wait == WAIT_OBJECT_0, "Waiting for the edit provider returned %#lx\n", wait);
+    ok(data.edit != NULL, "The edit provider did not create its control\n");
+    if (!data.edit)
+        goto done;
+
+    hr = IUIAutomation_ElementFromHandle(uia, data.edit, &element);
+    ok(hr == S_OK && element, "Getting the cross-thread edit element returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_ValuePatternId,
+            &IID_IUIAutomationValuePattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting the cross-thread edit Value pattern returned %#lx, %p\n", hr, pattern);
+    if (!pattern)
+        goto done;
+
+    hr = IUIAutomationValuePattern_get_CurrentValue(pattern, &text);
+    ok(hr == S_OK && text && !lstrcmpW(text, L"remote initial"),
+            "Cross-thread edit CurrentValue returned %#lx, %s\n", hr, wine_dbgstr_w(text));
+    SysFreeString(text);
+    text = NULL;
+
+    read_only = TRUE;
+    hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(pattern, &read_only);
+    ok(hr == S_OK && !read_only, "Cross-thread edit IsReadOnly returned %#lx, %d\n", hr, read_only);
+
+    hr = IUIAutomationValuePattern_SetValue(pattern, (BSTR)L"remote changed");
+    ok(hr == S_OK, "Cross-thread edit SetValue returned %#lx\n", hr);
+    memset(window_text, 0, sizeof(window_text));
+    GetWindowTextW(data.edit, window_text, ARRAY_SIZE(window_text));
+    ok(!lstrcmpW(window_text, L"remote changed"), "Cross-thread edit text after SetValue is %s\n",
+            wine_dbgstr_w(window_text));
+
+    hr = IUIAutomationValuePattern_get_CurrentValue(pattern, &text);
+    ok(hr == S_OK && text && !lstrcmpW(text, L"remote changed"),
+            "Updated cross-thread edit CurrentValue returned %#lx, %s\n", hr, wine_dbgstr_w(text));
+    SysFreeString(text);
+    text = NULL;
+
+    {
+        IUIAutomationValuePattern *cached_pattern = NULL;
+        IUIAutomationCacheRequest *request;
+        IUIAutomationElement *cached = NULL;
+
+        request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+        ok(request != NULL, "Could not create the cross-thread value cache request\n");
+        if (request)
+        {
+            hr = IUIAutomationCacheRequest_AddPattern(request, UIA_ValuePatternId);
+            ok(hr == S_OK, "Requesting cross-thread Value returned %#lx\n", hr);
+            hr = IUIAutomationCacheRequest_AddProperty(request, UIA_ValueValuePropertyId);
+            ok(hr == S_OK, "Requesting cross-thread Value.Value returned %#lx\n", hr);
+            hr = IUIAutomationCacheRequest_AddProperty(request, UIA_ValueIsReadOnlyPropertyId);
+            ok(hr == S_OK, "Requesting cross-thread Value.IsReadOnly returned %#lx\n", hr);
+            hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+            IUIAutomationCacheRequest_Release(request);
+            ok(hr == S_OK && cached, "Building the cross-thread edit cache returned %#lx, %p\n", hr, cached);
+        }
+        if (cached)
+        {
+            hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_ValuePatternId,
+                    &IID_IUIAutomationValuePattern, (void **)&cached_pattern);
+            ok(hr == S_OK && cached_pattern, "Getting the cross-thread cached Value pattern returned %#lx, %p\n",
+                    hr, cached_pattern);
+            if (cached_pattern)
+            {
+                hr = IUIAutomationValuePattern_get_CachedValue(cached_pattern, &text);
+                ok(hr == S_OK && text && !lstrcmpW(text, L"remote changed"),
+                        "Cross-thread CachedValue returned %#lx, %s\n", hr, wine_dbgstr_w(text));
+                SysFreeString(text);
+                text = NULL;
+
+                read_only = TRUE;
+                hr = IUIAutomationValuePattern_get_CachedIsReadOnly(cached_pattern, &read_only);
+                ok(hr == S_OK && !read_only, "Cross-thread CachedIsReadOnly returned %#lx, %d\n", hr, read_only);
+
+                read_only = TRUE;
+                hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(cached_pattern, &read_only);
+                ok(hr == S_OK && !read_only, "Cross-thread live IsReadOnly through the cached pattern returned %#lx, %d\n",
+                        hr, read_only);
+                IUIAutomationValuePattern_Release(cached_pattern);
+            }
+            IUIAutomationElement_Release(cached);
+        }
+    }
+
+done:
+    if (pattern)
+        IUIAutomationValuePattern_Release(pattern);
+    if (element)
+        IUIAutomationElement_Release(element);
+    if (thread)
+    {
+        SetEvent(data.stop);
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+    }
+    if (data.stop)
+        CloseHandle(data.stop);
+    if (data.ready)
+        CloseHandle(data.ready);
+    UnregisterClassW(klass.lpszClassName, klass.hInstance);
+}
+
 static void test_hwnd_window_pattern(IUIAutomation *uia, HWND fixture)
 {
     static const struct
@@ -12396,6 +12837,9 @@ START_TEST(CacheRequest)
     test_poll_supported(uia, hwnd);
     test_pattern_availability(uia, hwnd);
     test_rectangles(uia);
+    test_value_pattern(uia, hwnd);
+    test_native_edit_value(uia, hwnd);
+    test_native_edit_value_other_thread(uia);
     test_provider_invoke(uia, hwnd);
     test_native_invoke(uia, hwnd);
     test_native_button_with_raw_provider(uia, hwnd);
