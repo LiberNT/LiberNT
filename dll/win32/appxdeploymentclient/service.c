@@ -134,6 +134,45 @@ HRESULT WINAPI LntActivateApplication( const WCHAR *id, const WCHAR *arguments, 
     return hr;
 }
 
+/* For kernel32.dll: a token to start the program of an application with, for the user the thread acts as */
+/* TODO: a caller of low integrity, which Windows 11 serves too */
+HRESULT WINAPI LntOpenApplicationToken( const WCHAR *family, const WCHAR *id, const WCHAR *program, HANDLE *token )
+{
+    handle_t binding;
+    HRESULT hr = E_FAIL;
+    DWORD error, handle = 0;
+    FILETIME created, exited, kernel, user;
+
+    *token = NULL;
+    if (is_low_integrity()) return E_ACCESSDENIED;
+    /* The service controller holds a lock while it starts a program, and would wait for itself in start_service */
+    if (GetModuleHandleW( L"services.exe" )) return E_ACCESSDENIED;
+    if (!GetProcessTimes( GetCurrentProcess(), &created, &exited, &kernel, &user )) return HRESULT_FROM_WIN32( GetLastError() );
+    AcquireSRWLockExclusive( &call_lock );
+    if (!(error = start_service()) && !(error = bind_service( &binding )))
+    {
+        RpcTryExcept
+        {
+            hr = AppxRpcOpenToken( binding, family, id, program, (hyper)created.dwHighDateTime << 32 | created.dwLowDateTime, &handle );
+        }
+        RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+        {
+            error = RpcExceptionCode();
+        }
+        RpcEndExcept
+        RpcBindingFree( &binding );
+    }
+    ReleaseSRWLockExclusive( &call_lock );
+
+    if (error)
+    {
+        ERR( "The deployment service cannot be reached, error %lu.\n", error );
+        return HRESULT_FROM_WIN32( error );
+    }
+    if (SUCCEEDED(hr)) *token = ULongToHandle( handle );
+    return hr;
+}
+
 HRESULT deployment_service_call( enum deployment_action action, const WCHAR *target, DWORD options,
                                  HRESULT *detail, WCHAR **text )
 {
