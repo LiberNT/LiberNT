@@ -823,6 +823,11 @@ SepSetLinkedToken(
     _In_ HANDLE LinkedToken,
     _In_ KPROCESSOR_MODE PreviousMode);
 
+BOOLEAN
+SepSecurityAttributesMatch(
+    _In_ PTOKEN First,
+    _In_ PTOKEN Second);
+
 NTSTATUS
 SepSetSecurityAttributes(
     _Inout_ PTOKEN Token,

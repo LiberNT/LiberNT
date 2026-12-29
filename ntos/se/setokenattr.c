@@ -654,7 +654,7 @@ SepFreeAttributeChanges(
 static
 NTSTATUS
 SepCaptureAttributeChanges(
-    _In_ const SEP_TOKEN_ATTRIBUTES *Source,
+    _In_opt_ const SEP_TOKEN_ATTRIBUTES *Source,
     _In_opt_ const ULONG *Operations,
     _In_ KPROCESSOR_MODE Mode,
     _Outptr_ PSEP_ATTRIBUTE_CHANGES *NewChanges)
@@ -672,8 +672,13 @@ SepCaptureAttributeChanges(
 
     _SEH2_TRY
     {
-        if (Mode != KernelMode) ProbeForRead(Source, sizeof(*Source), sizeof(ULONG));
-        Given = *Source;
+        RtlZeroMemory(&Given, sizeof(Given));
+        Given.Version = SEP_TOKEN_ATTRIBUTES_VERSION;
+        if (Source != NULL)
+        {
+            if (Mode != KernelMode) ProbeForRead(Source, sizeof(*Source), sizeof(ULONG));
+            Given = *Source;
+        }
 
         if (Given.Version != SEP_TOKEN_ATTRIBUTES_VERSION || Given.Reserved != 0)
         {
@@ -892,6 +897,10 @@ SepApplyAttributeChange(
         Existing = SepFindAttribute(&Information->WorkingSecurityAttributesList, &Attribute->Name);
         if (Existing != NULL && Existing->ValueType != Attribute->ValueType) return STATUS_INVALID_PARAMETER;
         if (Existing != NULL) SepDropWorkingAttribute(Information, Existing);
+
+        /* Even when all goes away, an attribute may not come back as another type */
+        Existing = SepFindAttribute(&Information->SecurityAttributesList, &Attribute->Name);
+        if (Existing != NULL && Existing->ValueType != Attribute->ValueType) return STATUS_INVALID_PARAMETER;
         return SepPutWorkingAttribute(Information, Attribute, FALSE);
     }
 
@@ -1068,6 +1077,42 @@ SepAnswerAttribute(
                 break;
         }
     }
+}
+
+static
+BOOLEAN
+SepAttributesWithin(
+    _In_ PLIST_ENTRY List,
+    _In_ PLIST_ENTRY Other)
+{
+    PSEP_SECURITY_ATTRIBUTE Attribute, Held;
+    PLIST_ENTRY Link, ValueLink;
+    SEP_ATTRIBUTE_VALUE Value;
+
+    for (Link = List->Flink; Link != List; Link = Link->Flink)
+    {
+        Attribute = CONTAINING_RECORD(Link, SEP_SECURITY_ATTRIBUTE, Link);
+        if (Attribute->Flags & SEP_ATTRIBUTE_COMPARE_IGNORE) continue;
+
+        Held = SepFindAttribute(Other, &Attribute->Name);
+        if (Held == NULL ||
+            Held->ValueType != Attribute->ValueType ||
+            Held->Flags != Attribute->Flags ||
+            Held->ValueCount != Attribute->ValueCount)
+        {
+            return FALSE;
+        }
+
+        for (ValueLink = Attribute->Values.Flink; ValueLink != &Attribute->Values; ValueLink = ValueLink->Flink)
+        {
+            SepLoadAttributeValue(Attribute->ValueType,
+                                  CONTAINING_RECORD(ValueLink, SEP_SECURITY_ATTRIBUTE_VALUE, Link),
+                                  &Value);
+            if (SepFindAttributeValue(Held, &Value, &Held->Values) == NULL) return FALSE;
+        }
+    }
+
+    return TRUE;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -1263,6 +1308,21 @@ SepMarkLessPrivilegedAppContainer(
     return Status;
 }
 
+BOOLEAN
+SepSecurityAttributesMatch(
+    _In_ PTOKEN First,
+    _In_ PTOKEN Second)
+{
+    PAGED_CODE();
+    ASSERT(ExIsResourceAcquiredSharedLite(First->TokenLock));
+    ASSERT(ExIsResourceAcquiredSharedLite(Second->TokenLock));
+
+    return SepAttributesWithin(&First->pSecurityAttributes->SecurityAttributesList,
+                               &Second->pSecurityAttributes->SecurityAttributesList) &&
+           SepAttributesWithin(&Second->pSecurityAttributes->SecurityAttributesList,
+                               &First->pSecurityAttributes->SecurityAttributesList);
+}
+
 /* Windows 11 gives the same answer for every SidSet */
 BOOLEAN
 NTAPI
@@ -1334,7 +1394,11 @@ SepAnswerSecurityAttributes(
             }
 
             SepAnswerAttribute(Attribute, Target, Placed, &Offset, Target != NULL ? &Attributes[i] : NULL);
-            if (Offset > MAXULONG) return STATUS_INTEGER_OVERFLOW;
+            if (Offset > MAXULONG)
+            {
+                *Needed = MAXULONG;
+                return STATUS_BUFFER_TOO_SMALL;
+            }
         }
 
         if (Pass != 0) break;
@@ -1393,7 +1457,7 @@ SepSetSecurityAttributes(
 
     PAGED_CODE();
 
-    if (Given->Attributes == NULL || Given->Operations == NULL) return STATUS_INVALID_PARAMETER;
+    if (Given->Operations == NULL) return STATUS_INVALID_PARAMETER;
 
     Status = SepCaptureAttributeChanges(Given->Attributes, Given->Operations, PreviousMode, &Changes);
     if (!NT_SUCCESS(Status)) return Status;

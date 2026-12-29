@@ -221,6 +221,7 @@ list(APPEND SOURCE
     NtQuerySystemMemoryInformation.c
     NtQueryValueKey.c
     NtQueryVolumeInformationFile.c
+    TokenSecurityAttributes.c
     VolumeDeviceOpen.c
     NtRaiseException.c
     NtReadFile.c
