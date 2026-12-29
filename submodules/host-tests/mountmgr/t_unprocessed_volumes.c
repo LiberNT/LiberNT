@@ -12,6 +12,9 @@ static DEVICE_EXTENSION Extension;
 static DEVICE_INFORMATION Offline[2], Retry[2];
 static NTSTATUS Result[2];
 static ULONG Attempts[2], Released;
+static BOOLEAN RemoveSecond, Reenter;
+
+static NTSTATUS CheckVolumes(VOID);
 
 /* A failed query creates a new offline record. Fail only the first attempt
  * so even a rescan that consumes its own retries terminates. */
@@ -30,6 +33,13 @@ MountMgrMountedDeviceArrival(PDEVICE_EXTENSION Device, PUNICODE_STRING Name, BOO
 
     HOST_CHECK(Manual == Offline[Index].ManuallyRegistered);
     ++Attempts[Index];
+    if (Reenter && Index == 0 && Attempts[0] == 1)
+    {
+        NTSTATUS Status = CheckVolumes();
+
+        HOST_CHECK(Status == STATUS_SUCCESS);
+        HOST_CHECK(Attempts[1] == 0);
+    }
     if (Attempts[Index] > 1 || NT_SUCCESS(Result[Index]))
         return STATUS_SUCCESS;
 
@@ -37,6 +47,12 @@ MountMgrMountedDeviceArrival(PDEVICE_EXTENSION Device, PUNICODE_STRING Name, BOO
     Retry[Index].ManuallyRegistered = Manual;
     Retry[Index].DeviceExtension = Device;
     MmpAcquireDeviceLock(Device);
+    if (RemoveSecond && Index == 0)
+    {
+        PLIST_ENTRY Removed = RemoveHeadList(&Device->OfflineDeviceListHead);
+
+        HOST_CHECK(Removed == &Offline[1].DeviceListEntry);
+    }
     InsertTailList(&Device->OfflineDeviceListHead, &Retry[Index].DeviceListEntry);
     MmpReleaseDeviceLock(Device);
     return Result[Index];
@@ -46,7 +62,9 @@ VOID
 MountMgrFreeDeadDeviceInfo(PDEVICE_INFORMATION Device)
 {
     HOST_CHECK(KeReadStateMutex(&Extension.DeviceLock) == 1);
-    if (Released < 2)
+    if (RemoveSecond)
+        HOST_CHECK(Device == (Released ? &Retry[0] : &Offline[0]));
+    else if (Released < 2)
         HOST_CHECK(Device == &Offline[Released]);
     else if (Released == 2 && !NT_SUCCESS(Result[0]))
         HOST_CHECK(Device == &Retry[0]);
@@ -57,21 +75,21 @@ MountMgrFreeDeadDeviceInfo(PDEVICE_INFORMATION Device)
 
 static NTSTATUS CheckVolumes(VOID)
 {
+    IRP Request = {0};
     NTSTATUS Status;
 
     MmpAcquireDeviceLock(&Extension);
-    Status = MountMgrCheckUnprocessedVolumes(&Extension, NULL);
+    Status = MountMgrCheckUnprocessedVolumes(&Extension, &Request);
     HOST_CHECK(KeReadStateMutex(&Extension.DeviceLock) == 1);
     return Status;
 }
 
-static VOID TestArrivals(NTSTATUS First, NTSTATUS Second, NTSTATUS Expected)
+static VOID PrepareArrivals(NTSTATUS First, NTSTATUS Second)
 {
     PLIST_ENTRY Head = &Extension.OfflineDeviceListHead;
-    PLIST_ENTRY Previous = Head;
-    ULONG Pending = 0;
-    NTSTATUS Status;
 
+    RtlZeroMemory(Offline, sizeof(Offline));
+    RtlZeroMemory(Retry, sizeof(Retry));
     Result[0] = First;
     Result[1] = Second;
     Attempts[0] = Attempts[1] = Released = 0;
@@ -84,7 +102,16 @@ static VOID TestArrivals(NTSTATUS First, NTSTATUS Second, NTSTATUS Expected)
         Offline[Index].DeviceExtension = &Extension;
         InsertTailList(Head, &Offline[Index].DeviceListEntry);
     }
+}
 
+static VOID TestArrivals(NTSTATUS First, NTSTATUS Second, NTSTATUS Expected)
+{
+    PLIST_ENTRY Head = &Extension.OfflineDeviceListHead;
+    PLIST_ENTRY Previous = Head;
+    ULONG Pending = 0;
+    NTSTATUS Status;
+
+    PrepareArrivals(First, Second);
     Status = CheckVolumes();
     HOST_CHECK_MSG(Status == Expected, "rescan returned %#x, expected %#x", (unsigned)Status, (unsigned)Expected);
     HOST_CHECK(Attempts[0] == 1 && Attempts[1] == 1);
@@ -114,6 +141,26 @@ static VOID TestArrivals(NTSTATUS First, NTSTATUS Second, NTSTATUS Expected)
     HOST_CHECK(Head->Flink == Head && Head->Blink == Head);
 }
 
+static VOID TestRemovalDuringArrival(VOID)
+{
+    PLIST_ENTRY Head = &Extension.OfflineDeviceListHead;
+    NTSTATUS Status;
+
+    PrepareArrivals(STATUS_DEVICE_NOT_READY, STATUS_SUCCESS);
+    RemoveSecond = TRUE;
+    Status = CheckVolumes();
+    HOST_CHECK(Status == STATUS_DEVICE_NOT_READY);
+    HOST_CHECK(Attempts[0] == 1 && Attempts[1] == 0);
+    HOST_CHECK(Released == 1);
+    HOST_CHECK(Head->Flink == &Retry[0].DeviceListEntry && Head->Blink == Head->Flink);
+    HOST_CHECK(Retry[0].DeviceListEntry.Flink == Head && Retry[0].DeviceListEntry.Blink == Head);
+    Status = CheckVolumes();
+    HOST_CHECK(Status == STATUS_SUCCESS);
+    HOST_CHECK(Attempts[0] == 2 && Attempts[1] == 0);
+    HOST_CHECK(Released == 2);
+    HOST_CHECK(Head->Flink == Head && Head->Blink == Head);
+}
+
 int main(void)
 {
     /* Windows 11 PE ARM64 28000.1 returned the first error from two
@@ -122,5 +169,9 @@ int main(void)
     TestArrivals(STATUS_SUCCESS, STATUS_DEVICE_NOT_READY, STATUS_DEVICE_NOT_READY);
     TestArrivals(STATUS_NO_MEDIA_IN_DEVICE, STATUS_DEVICE_NOT_READY, STATUS_NO_MEDIA_IN_DEVICE);
     TestArrivals(STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS);
+    Reenter = TRUE;
+    TestArrivals(STATUS_DEVICE_NOT_READY, STATUS_SUCCESS, STATUS_DEVICE_NOT_READY);
+    Reenter = FALSE;
+    TestRemovalDuringArrival();
     return HOST_CHECK_DONE();
 }

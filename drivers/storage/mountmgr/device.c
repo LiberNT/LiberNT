@@ -309,24 +309,33 @@ MountMgrCheckUnprocessedVolumes(IN PDEVICE_EXTENSION DeviceExtension,
     PLIST_ENTRY NextEntry;
     PDEVICE_INFORMATION DeviceInformation;
     NTSTATUS ArrivalStatus, Status = STATUS_SUCCESS;
-    ULONG Count = 0;
+    PLIST_ENTRY Head = &DeviceExtension->OfflineDeviceListHead;
 
-    UNREFERENCED_PARAMETER(Irp);
-    ASSERT(KeReadStateMutex(&(DeviceExtension->DeviceLock)) <= 0);
+    ASSERT(Irp != NULL);
+    ASSERT(KeReadStateMutex(&DeviceExtension->DeviceLock) <= 0);
 
-    /* An arrival that fails puts its volume back on the list */
-    for (NextEntry = DeviceExtension->OfflineDeviceListHead.Flink;
-         NextEntry != &(DeviceExtension->OfflineDeviceListHead);
-         NextEntry = NextEntry->Flink)
+    /* A removal during the callout must not give a new arrival a turn in this scan. */
+    for (NextEntry = Head->Flink; NextEntry != Head; NextEntry = NextEntry->Flink)
     {
-        Count++;
+        DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
+        if (!DeviceInformation->OfflineScan)
+            DeviceInformation->OfflineScan = Irp;
     }
 
-    /* Reactivate all the offline volumes */
-    while (Count-- != 0 && !IsListEmpty(&(DeviceExtension->OfflineDeviceListHead)))
+    for (;;)
     {
-        NextEntry = RemoveHeadList(&(DeviceExtension->OfflineDeviceListHead));
-        DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
+        for (NextEntry = Head->Flink; NextEntry != Head; NextEntry = NextEntry->Flink)
+        {
+            DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
+            if (DeviceInformation->OfflineScan == Irp)
+                break;
+        }
+        if (NextEntry == Head)
+            break;
+
+        ASSERT(DeviceInformation->OfflineScan == Irp);
+        DeviceInformation->OfflineScan = NULL;
+        RemoveEntryList(NextEntry);
         MmpReleaseDeviceLock(DeviceExtension);
 
         ArrivalStatus = MountMgrMountedDeviceArrival(DeviceExtension, &DeviceInformation->SymbolicName, DeviceInformation->ManuallyRegistered);
