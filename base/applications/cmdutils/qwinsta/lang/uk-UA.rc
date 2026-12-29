@@ -1,0 +1,26 @@
+/*
+ * PROJECT:     LiberNT qwinsta
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Ukrainian resource file
+ * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "Відображає відомості про сеанси служб віддалених робочих столів.\n\nQUERY SESSION [ім’я_сеансу | ім’я_користувача | ID_сеансу]\n              [/SERVER:ім’я_сервера] [/MODE] [/FLOW] [/CONNECT] [/COUNTER] [/VM]\n\n  ім’я_сеансу         Ім’я сеансу.\n  ім’я_користувача    Ім’я користувача.\n  ID_сеансу           Ідентифікатор сеансу.\n  /SERVER:ім’я_сервера\n                      Сервер для запиту (за замовчуванням — поточний).\n  /MODE               Відображає поточні параметри лінії.\n  /FLOW               Відображає поточні параметри керування потоком.\n  /CONNECT            Відображає поточні параметри підключення.\n  /COUNTER            Відображає лічильники служб віддалених робочих столів.\n  /VM                 Відображає сеанси у віртуальних машинах.\n\n"
+    IDS_INVALID "Неприпустимі параметри\n"
+    IDS_HEADER " СЕСІЯ                     КОРИСТУВАЧ               ID  СТАН    ТИП         ПРИСТРІЙ \n"
+    IDS_NO_SESSION "Немає сеансу для %s\n"
+    IDS_ENUM_ERROR "Помилка %lu під час отримання імен сеансів\n"
+    IDS_ERROR "Помилка [%lu]: "
+    IDS_HEADER_MODE " СЕСІЯ                     СТАН    ПРИСТРІЙ  ТИП              ШВИДК ПАРН  ДАНІ  СТОП\n"
+    IDS_HEADER_FLOW " СЕСІЯ                     СТАН    ПРИСТРІЙ  ТИП            КЕРУВАННЯ ПОТОКОМ\n"
+    IDS_HEADER_CONNECT " СЕСІЯ                     СТАН    ПРИСТРІЙ  ТИП            ПІДКЛЮЧЕННЯ\n"
+    IDS_HEADER_FLOW_CONNECT " СЕСІЯ                     ПРИСТРІЙ  КЕРУВАННЯ ПОТОКОМ          ПІДКЛЮЧЕННЯ\n"
+    IDS_HEADER_VM "   #  СЕСІЯ             КОРИСТУВАЧ       ID СЕСІЇ     СТАН     ІМ’Я ХОСТА \n"
+    IDS_COUNTER_CREATED "Усього створено сеансів: %lu\n"
+    IDS_COUNTER_DISCONNECTED "Усього відключено сеансів: %lu\n"
+    IDS_COUNTER_RECONNECTED "Усього повторно підключено сеансів: %lu\n"
+END

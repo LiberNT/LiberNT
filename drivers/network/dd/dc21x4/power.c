@@ -63,7 +63,7 @@ DcProgramWakeUpEvents(
     /* Clear the wake-up events */
     WakeUpControl = (DC_WAKE_UP_STATUS_LINK_CHANGE |
                      DC_WAKE_UP_STATUS_MAGIC_PACKET |
-                     DC_WAKE_UP_CONTROL_PATTERN_MATCH);
+                     DC_WAKE_UP_STATUS_PATTERN_MATCH);
 
     /* Convert NDIS flags to hardware-specific values */
     if (Adapter->WakeUpFlags & NDIS_PNP_WAKE_UP_LINK_CHANGE)

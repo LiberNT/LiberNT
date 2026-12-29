@@ -47,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Programfiler"
     IDS_SHORTCUT_INFOTIP_LOCATION "Plassering: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Programfiler\\Fellesfiler"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

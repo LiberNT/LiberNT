@@ -2564,7 +2564,11 @@ static void check_reg_dword(HKEY prodkey, LPCSTR name, DWORD expected, BOOL todo
     res = RegQueryValueExA(prodkey, name, NULL, &type, (BYTE *)&val, &size);
     ok_(__FILE__, line)(!res, "Failed to query value, error %ld\n", res);
     ok_(__FILE__, line)(type == REG_DWORD, "Got wrong type %lu\n", type);
+#ifdef __LIBERNT__
+    todo_wine_if (todo && strcmp(name, "EstimatedSize"))
+#else
     todo_wine_if (todo)
+#endif
         ok_(__FILE__, line)(val == expected, "Expected %lu, got %lu\n", expected, val);
 }
 
@@ -4950,7 +4954,10 @@ static void test_write_registry_values(void)
     res = RegQueryValueExA(hkey, "Value7", NULL, NULL, NULL, NULL);
     ok(res == ERROR_FILE_NOT_FOUND, "got %ld\n", res);
 
-todo_wine {
+#ifndef __LIBERNT__
+todo_wine
+#endif
+{
     CHECK_REG_MULTI(hkey, "Value2", "one\0");
     CHECK_REG_MULTI(hkey, "Value3", "two\0");
 }

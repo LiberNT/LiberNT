@@ -161,7 +161,7 @@ MmAllocateContiguousNodeMemory(
                                             (ULONG64)HighestAcceptableAddress.QuadPart,
                                             (ULONG64)BoundaryAddressMultiple.QuadPart, CacheType, Protection, &Va);
     } while ((Status == STATUS_NO_MEMORY && NT_SUCCESS(MiWaitForMemory(Status, &WaitAttempts))) ||
-             (Status == STATUS_INSUFFICIENT_RESOURCES && Attempts++ < 2 &&
+             (Status == STATUS_INSUFFICIENT_RESOURCES && KeGetCurrentIrql() <= APC_LEVEL && Attempts++ < 2 &&
               MiBalanceMemory(&MiSystem, &MiProcessManager) != 0) ||
              (Status == STATUS_INSUFFICIENT_RESOURCES && KeGetCurrentIrql() <= APC_LEVEL &&
               !PsGetCurrentThread()->MemoryMaker &&

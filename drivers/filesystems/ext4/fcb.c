@@ -115,7 +115,7 @@ Ext4LookupName(
 {
     CHAR Utf8[EXT4_NAME_BYTES * 4];
     EXT4_CASE_SEARCH Search;
-    ULONGLONG Offset = 0;
+    uint64_t Offset = 0;
     uint32_t Found = 0;
     uint8_t FoundType = 0;
     NTSTATUS Status;
@@ -232,7 +232,7 @@ Ext4FileAttributes(
         case E4_S_IFCHR: Tag = IO_REPARSE_TAG_LX_CHR; break;
         case E4_S_IFBLK: Tag = IO_REPARSE_TAG_LX_BLK; break;
         case E4_S_IFSOCK: Tag = IO_REPARSE_TAG_AF_UNIX; break;
-        default: Attributes = FILE_ATTRIBUTE_ARCHIVE; break;
+        default: Attributes = Attr->ArchiveCleared ? 0 : FILE_ATTRIBUTE_ARCHIVE; break;
     }
 
     /* The system attribute is how the Linux subsystem tells a special file from a regular one before it asks for the mode */
@@ -240,6 +240,18 @@ Ext4FileAttributes(
     if ((Attr->Mode & E4_S_IFMT) == E4_S_IFREG && (Attr->Mode & 0222) == 0) Attributes |= FILE_ATTRIBUTE_READONLY;
     if (Name != NULL && NameLength > 1 && Name[0] == '.' && !(NameLength == 2 && Name[1] == '.'))
         Attributes |= FILE_ATTRIBUTE_HIDDEN;
+    /* An explicit attribute set is recorded in the trusted.libernt.dosattrib xattr and overrides the derived bits;
+       directories have no other channel for read-only at all: their unix mode cannot express it, because deleting
+       a unix directory tests the parent's write permission, not its own */
+    if (Attr->HasNtAttrs)
+    {
+        ULONG Mask = EXT4_NTFS_ATTRIBUTES;
+
+        /* Writes restore the archive bit through the regular file's archive marker. */
+        if ((Attr->Mode & E4_S_IFMT) == E4_S_IFREG)
+            Mask &= ~FILE_ATTRIBUTE_ARCHIVE;
+        Attributes = (Attributes & ~Mask) | (Attr->NtAttrs & Mask);
+    }
     if (ReparseTag != NULL) *ReparseTag = Tag;
     return Attributes;
 }
@@ -402,6 +414,8 @@ Ext4RefreshFcb(
         Attr.Modify = Fcb->Attr.Modify;
         Attr.Change = Fcb->Attr.Change;
     }
+    if (Fcb->ArchiveDirty)
+        Attr.ArchiveCleared = Fcb->Attr.ArchiveCleared;
     if (Fcb->PendingSymlink)
         Attr.Mode = Fcb->PendingSymlinkMode;
     Ext4ApplyAttr(Fcb, &Attr);
@@ -414,15 +428,19 @@ Ext4WriteTimes(
 {
     PEXT4_VCB Vcb = Fcb->Vcb;
     NTSTATUS Status;
+    ULONG Mask = 0;
 
-    if (!Fcb->TimesDirty || Fcb->Orphaned || !Vcb->Writable) return STATUS_SUCCESS;
+    if (Fcb->TimesDirty) Mask |= E4_SET_MODIFY | E4_SET_CHANGE;
+    if (Fcb->ArchiveDirty) Mask |= E4_SET_ARCHIVE;
+    if (Mask == 0 || Fcb->Orphaned || !Vcb->Writable) return STATUS_SUCCESS;
 
     Ext4LockCore(Vcb);
-    Status = Ext4Status(Vcb, E4SetAttr(&Vcb->Core, Fcb->Inode, E4_SET_MODIFY | E4_SET_CHANGE, &Fcb->Attr));
+    Status = Ext4Status(Vcb, E4SetAttr(&Vcb->Core, Fcb->Inode, Mask, &Fcb->Attr));
     Ext4UnlockCore(Vcb);
     if (NT_SUCCESS(Status))
     {
         Fcb->TimesDirty = FALSE;
+        Fcb->ArchiveDirty = FALSE;
         Ext4MarkCoreDirty(Vcb);
     }
     return Status;

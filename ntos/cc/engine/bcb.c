@@ -36,6 +36,8 @@ CcBcbPinnedHashFind(
     for (Bcb = Map->PinnedBcbHash[CcBcbPinnedHashIndex(FileOffset, Length)]; Bcb != NULL; Bcb = Bcb->PinnedHashNext)
     {
         CC_ASSERT(Bcb->Map == Map && Bcb->Pinned);
+        if (Bcb->View == NULL && Bcb->OwnBase == NULL)
+            continue;
         if (Bcb->FileOffset == FileOffset && Bcb->Length == Length)
             return Bcb;
     }
@@ -102,6 +104,13 @@ CcBcbFindInList(
         CC_ASSERT(Bcb->PinCount <= (ULONG)Bcb->ReferenceCount);
         CC_ASSERT(Bcb->PinCount == 0 || Bcb->Pinned);
         CC_ASSERT(Bcb->Pinned || !Bcb->Dirty);
+        if (Bcb->View == NULL && Bcb->OwnBase == NULL)
+        {
+            CC_ASSERT(Bcb->ReferenceCount == 0);
+            CC_ASSERT(Bcb->PinCount == 0);
+            CC_ASSERT(Bcb->Dirty);
+            continue;
+        }
 
         if (Bcb->Pinned != Pinned)
         {
@@ -179,9 +188,11 @@ CcBcbDestroy(
 {
     PCC_MAP Map = Bcb->Map;
 
-    CC_ASSERT(Bcb->ReferenceCount == 0 && Bcb->PinCount == 0);
+    CC_ASSERT(Bcb->ReferenceCount == 0);
+    CC_ASSERT(Bcb->PinCount == 0);
     CC_ASSERT(!Bcb->Dirty);
-    CC_ASSERT((Bcb->OwnBase != NULL) != (Bcb->View != NULL));
+    CC_ASSERT(Bcb->OwnBase == NULL || Bcb->View == NULL);
+    CC_ASSERT(Bcb->OwnBase != NULL || Bcb->View != NULL || Bcb->BaseAddress == NULL);
 
     if (Bcb->OwnBase != NULL)
         Map->Ops.UnmapView(Map->Context, Bcb->OwnBase);
@@ -577,6 +588,73 @@ CcBcbCompleteFlush(
     }
 
     return StillDirty;
+}
+
+BOOLEAN
+CcBcbTruncateDetach(
+    _Inout_ PCC_MAP Map,
+    _In_ ULONG64 ViewStart,
+    _In_ ULONG64 Boundary)
+{
+    PLIST_ENTRY Entry;
+    BOOLEAN Busy = FALSE;
+    BOOLEAN Detached;
+    KIRQL OldIrql;
+
+    CC_ASSERT(ViewStart <= Boundary);
+    CC_ASSERT((Boundary & (PAGE_SIZE - 1)) == 0);
+    CC_ASSERT((ViewStart & CC_VIEW_MASK) == 0);
+
+    do
+    {
+        PCC_VIEW View = NULL;
+        PVOID OwnBase = NULL;
+
+        Detached = FALSE;
+        CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
+
+        for (Entry = Map->BcbList.Flink; Entry != &Map->BcbList; Entry = Entry->Flink)
+        {
+            PCC_BCB Bcb = CONTAINING_RECORD(Entry, CC_BCB, Link);
+
+            CC_ASSERT(Bcb->Map == Map);
+            CC_ASSERT(Bcb->ReferenceCount >= 0);
+            CC_ASSERT(Bcb->ReferenceCount != 0 || Bcb->Dirty);
+            CC_ASSERT(Bcb->PinCount <= (ULONG)Bcb->ReferenceCount);
+            if (Bcb->BeyondLastByte <= ViewStart)
+                continue;
+
+            if (Bcb->ReferenceCount != 0 || Bcb->PinCount != 0 || Bcb->FileOffset < Boundary)
+            {
+                Busy = TRUE;
+                break;
+            }
+
+            if (Bcb->View == NULL && Bcb->OwnBase == NULL)
+                continue;
+
+            CC_ASSERT(Bcb->ReferenceCount == 0);
+            CC_ASSERT(Bcb->PinCount == 0);
+            CC_ASSERT(Bcb->Dirty);
+            CC_ASSERT((Bcb->View != NULL) != (Bcb->OwnBase != NULL));
+            View = Bcb->View;
+            OwnBase = Bcb->OwnBase;
+            Bcb->View = NULL;
+            Bcb->OwnBase = NULL;
+            Bcb->BaseAddress = NULL;
+            Detached = TRUE;
+            break;
+        }
+
+        CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
+
+        if (View != NULL)
+            CcViewDereference(View);
+        if (OwnBase != NULL)
+            Map->Ops.UnmapView(Map->Context, OwnBase);
+    } while (!Busy && Detached);
+
+    return !Busy;
 }
 
 VOID

@@ -3498,6 +3498,12 @@ static BOOL MENU_InitPopup( PWND pWndOwner, PMENU menu, UINT flags )
 
     if( !pWndCreated ) return FALSE;
 
+    if (pWndCreated->fnid != FNID_MENU)
+    {
+       co_UserDestroyWindow(pWndCreated);
+       return FALSE;
+    }
+
     //
     //  Setup pop up menu structure.
     //
@@ -4275,7 +4281,8 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   /* use default alignment for submenus */
   Flags &= ~(TPM_CENTERALIGN | TPM_RIGHTALIGN | TPM_VCENTERALIGN | TPM_BOTTOMALIGN);
 
-  MENU_InitPopup( WndOwner, Item->spSubMenu, Flags );
+  if (!MENU_InitPopup( WndOwner, Item->spSubMenu, Flags ))
+      return Menu;
   Item->spSubMenu->fFlags = (Item->spSubMenu->fFlags & ~MNF_UNDERLINE) | (Menu->fFlags & MNF_UNDERLINE);
 
   MENU_ShowPopup( WndOwner, Item->spSubMenu, Menu->iItem, Flags,
@@ -5556,15 +5563,22 @@ PopupMenuWndProc(
            *lResult = IntDefWindowProc(Wnd, Message, wParam, lParam, FALSE);
            return TRUE;
         }
-        Wnd->fnid = FNID_MENU;
+        if ((Wnd->state2 & WNDS2_WMCREATEMSGPROCESSED) ||
+            Wnd->cbwndExtra < sizeof(MENUWND) - sizeof(WND))
+        {
+           ERR("Not a new menu window, extra bytes %lu\n", Wnd->cbwndExtra);
+           return TRUE;
+        }
         pPopupMenu = DesktopHeapAlloc( Wnd->head.rpdesk, sizeof(POPUPMENU) );
         if (pPopupMenu == NULL)
         {
             return TRUE;
         }
+        RtlZeroMemory(pPopupMenu, sizeof(*pPopupMenu));
         pPopupMenu->posSelectedItem = NO_SELECTED_ITEM;
         pPopupMenu->spwndPopupMenu = Wnd;
         ((PMENUWND)Wnd)->ppopupmenu = pPopupMenu;
+        Wnd->fnid = FNID_MENU;
         TRACE("Pop Up Menu is Setup! Msg %d\n",Message);
         *lResult = 1;
         return TRUE;
@@ -5577,6 +5591,8 @@ PopupMenuWndProc(
            return TRUE;
         }
         pPopupMenu = ((PMENUWND)Wnd)->ppopupmenu;
+        ASSERT(pPopupMenu != NULL);
+        ASSERT(pPopupMenu->spwndPopupMenu == Wnd);
      }
   }
 
@@ -5606,12 +5622,18 @@ PopupMenuWndProc(
       {
         PAINTSTRUCT ps;
         INT DpiLevel;
+        USER_REFERENCE_ENTRY Ref;
 
+        UserRefObjectCo(Wnd, &Ref);
         IntBeginPaint(Wnd, &ps);
-        DpiLevel = UserDpiBeginPhysicalDrawing(Wnd, ps.hdc);
-        MENU_DrawPopupMenu(Wnd, ps.hdc, pPopupMenu->spmenu);
-        UserDpiEndDrawing(ps.hdc, DpiLevel);
+        if (Wnd->fnid == FNID_MENU)
+        {
+           DpiLevel = UserDpiBeginPhysicalDrawing(Wnd, ps.hdc);
+           MENU_DrawPopupMenu(Wnd, ps.hdc, ((PMENUWND)Wnd)->ppopupmenu->spmenu);
+           UserDpiEndDrawing(ps.hdc, DpiLevel);
+        }
         IntEndPaint(Wnd, &ps);
+        UserDerefObjectCo(Wnd);
         break;
       }
 
@@ -6895,7 +6917,7 @@ NtUserGetMenuBarInfo(
         }
         // Windows does this! Wine checks for Atom and uses GetWindowLongPtrW.
         hMenu = (HMENU)co_IntSendMessage(hwnd, MN_GETHMENU, 0, 0);
-        pPopupMenu = ((PMENUWND)pWnd)->ppopupmenu;
+        pPopupMenu = pWnd->fnid == FNID_MENU ? ((PMENUWND)pWnd)->ppopupmenu : NULL;
         if (pPopupMenu && pPopupMenu->spmenu)
         {
            if (UserHMGetHandle(pPopupMenu->spmenu) != hMenu)
@@ -6903,6 +6925,8 @@ NtUserGetMenuBarInfo(
               ERR("Window Pop Up hMenu %p not the same as Get hMenu %p!\n", UserHMGetHandle(pPopupMenu->spmenu), hMenu);
            }
         }
+        if (!hMenu)
+            EngSetLastError(ERROR_INVALID_MENU_HANDLE);
         break;
     case OBJID_MENU:
         if (pWnd->style & WS_CHILD)

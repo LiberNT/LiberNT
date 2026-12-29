@@ -43,7 +43,7 @@ list(APPEND SOURCE
     XMLHttpRequestSync.c
     testlist.c)
 
-add_executable(mshtml_apitest ${SOURCE})
+add_executable(mshtml_apitest ${SOURCE} PageScript.rc)
 set_module_type(mshtml_apitest win32cui)
 target_link_libraries(mshtml_apitest ${PSEH_LIB} uuid)
 add_importlibs(mshtml_apitest hlink shlwapi urlmon wininet oleaut32 ole32 user32 gdi32 msvcrt kernel32)

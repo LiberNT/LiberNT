@@ -40,6 +40,9 @@ ULONG KiReadyScanLast;
 /* How many processors one scan looks at. */
 #define KI_SCAN_PROCESSORS 4
 
+/* How many threads one scan looks at on each of them. */
+#define KI_SCAN_THREADS 32
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 /*
@@ -81,6 +84,80 @@ KiRelieveStarvedThread(
     KiCheckDeferredReadyList(KeGetCurrentPrcb());
 }
 
+/*
+ * Goes on in one ready list of a processor until it meets a starved thread,
+ * the end of the list or the end of this scan's share. The mark says where.
+ *
+ * Entered and left with the processor's lock held.
+ */
+static
+PKTHREAD
+KiFindStarvedThread(
+    _Inout_ PKPRCB Prcb,
+    _In_ KPRIORITY Priority,
+    _Inout_ PULONG Share)
+{
+    PKI_READY_MARKS Marks = &KiReadyMarks[Prcb->Number];
+    PLIST_ENTRY ListHead = &Prcb->DispatcherReadyListHead[Priority];
+    PLIST_ENTRY Entry, Last, Next;
+    PKTHREAD Thread;
+    ULONG TickNow;
+
+    ASSERT(Prcb->PrcbLock != 0);
+    KiAssertReadyQueue(Prcb, Priority);
+
+    /* Arrivals at either end belong to the next pass. */
+    if (Marks->ScanNext == NULL)
+    {
+        Entry = ListHead->Flink;
+        Last = ListHead->Blink;
+    }
+    else
+    {
+        ASSERT(Marks->ScanPriority == Priority);
+        Entry = Marks->ScanNext;
+        Last = Marks->ScanLast;
+        ASSERT((Entry == ListHead) == (Last == NULL));
+        ASSERT(Entry->Flink->Blink == Entry);
+        ASSERT(Entry->Blink->Flink == Entry);
+    }
+
+    /* Read under the lock, so that no thread in the list became ready after it */
+    TickNow = KeTickCount.LowPart;
+
+    /* A preempted thread goes back to the head with a fresh tick: the ones behind it may have waited longer */
+    for (; (Entry != ListHead) && (*Share != 0); Entry = Next)
+    {
+        Next = Entry == Last ? ListHead : Entry->Flink;
+        (*Share)--;
+        Thread = CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry);
+        ASSERT(Thread->Priority == Priority);
+
+        if ((Thread->State == Ready) &&
+            ((TickNow - Thread->WaitTime) >= KI_STARVATION_TICKS))
+        {
+            Marks->ScanNext = Next;
+            Marks->ScanLast = Next == ListHead ? NULL : Last;
+            Marks->ScanPriority = Priority;
+            return Thread;
+        }
+    }
+
+    if (*Share != 0)
+    {
+        Marks->ScanNext = NULL;
+        Marks->ScanLast = NULL;
+    }
+    else
+    {
+        Marks->ScanNext = Entry;
+        Marks->ScanLast = Entry == ListHead ? NULL : Last;
+        Marks->ScanPriority = Priority;
+    }
+
+    return NULL;
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 /*
@@ -91,23 +168,21 @@ KiRelieveStarvedThread(
  *
  * Only part of the system is looked at each time: the scan runs often, and
  * walking every queue of every processor would cost more than the starvation
- * it is looking for.
+ * it is looking for. The next scan of a processor goes on where this one
+ * stopped.
  */
 VOID
 NTAPI
 KiScanReadyQueues(VOID)
 {
     PKPRCB Prcb;
+    PKI_READY_MARKS Marks;
     PKTHREAD Thread;
-    PLIST_ENTRY Entry, ListHead;
     KIRQL OldIrql;
-    ULONG TickNow;
-    ULONG Processor, Scanned = 0, Step;
+    ULONG Processor, Scanned = 0, Step, Share;
     ULONG Count = KeProcessorCount;
     KPRIORITY Priority;
     ULONG Relieved = 0;
-
-    TickNow = KeTickCount.LowPart;
 
     /* Only processors that exist count towards a scan's share */
     for (Step = 0;
@@ -125,34 +200,29 @@ KiScanReadyQueues(VOID)
 
         Scanned++;
 
+        ASSERT(Prcb->Number < KE_MAXIMUM_PROCESSORS);
+        Marks = &KiReadyMarks[Prcb->Number];
+        Share = KI_SCAN_THREADS;
+
         OldIrql = KeRaiseIrqlToSynchLevel();
 
-        for (Priority = 1; Priority < KI_STARVATION_PRIORITY; Priority++)
+        KiAcquirePrcbLock(Prcb);
+        Priority = (Marks->ScanNext != NULL) ? Marks->ScanPriority : 1;
+        ASSERT((Priority >= 1) && (Priority < KI_STARVATION_PRIORITY));
+
+        while ((Priority < KI_STARVATION_PRIORITY) && (Share != 0))
         {
-            if ((Prcb->ReadySummary & PRIORITY_MASK(Priority)) == 0)
-                continue;
-
-            KiAcquirePrcbLock(Prcb);
-
-            /* The queue may have emptied while the lock was taken */
-            if ((Prcb->ReadySummary & PRIORITY_MASK(Priority)) == 0)
+            if (((Prcb->ReadySummary & PRIORITY_MASK(Priority)) == 0) &&
+                (Marks->ScanNext == NULL))
             {
-                KiReleasePrcbLock(Prcb);
+                Priority++;
                 continue;
             }
 
-            ListHead = &Prcb->DispatcherReadyListHead[Priority];
-            Entry = ListHead->Flink;
-            Thread = CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry);
-
-            /*
-             * The head of the queue is the one that has waited longest, so if
-             * it is not starved nothing behind it is either.
-             */
-            if ((Thread->State != Ready) ||
-                ((TickNow - Thread->WaitTime) < KI_STARVATION_TICKS))
+            Thread = KiFindStarvedThread(Prcb, Priority, &Share);
+            if (Thread == NULL)
             {
-                KiReleasePrcbLock(Prcb);
+                Priority++;
                 continue;
             }
 
@@ -168,8 +238,11 @@ KiScanReadyQueues(VOID)
                 KiReadyScanLast = (Processor + 1) % Count;
                 return;
             }
+
+            KiAcquirePrcbLock(Prcb);
         }
 
+        KiReleasePrcbLock(Prcb);
         KeLowerIrql(OldIrql);
     }
 

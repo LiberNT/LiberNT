@@ -13,7 +13,7 @@ HKCR
         {
             InprocServer32 = s '%MODULE%'
             {
-                val ThreadingModel = s 'Apartment'
+                val ThreadingModel = s 'Both'
             }
         }
         ForceRemove {71F96385-DDD6-48D3-A0C1-AE06E8B055FB} = s 'Explorer Browser'

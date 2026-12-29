@@ -323,6 +323,77 @@ ReadToMemory(HINTERNET Request, WB_RESPONSE *Response, LONG Progress)
 }
 
 static DWORD
+ReadLocalFile(PCWSTR Path, WB_RESPONSE *Response)
+{
+    HANDLE File;
+    LARGE_INTEGER Size;
+    DWORD Error = NO_ERROR, Read = 0;
+
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    if (!GetFileSizeEx(File, &Size))
+        Error = GetLastError();
+    else if (Size.QuadPart > WB_MAX_BODY)
+        Error = ERROR_FILE_TOO_LARGE;
+    else
+    {
+        Response->Body = malloc((SIZE_T)Size.QuadPart + 1);
+        if (!Response->Body)
+            Error = ERROR_NOT_ENOUGH_MEMORY;
+        else if (!ReadFile(File, Response->Body, (DWORD)Size.QuadPart, &Read, NULL))
+            Error = GetLastError();
+    }
+    CloseHandle(File);
+    if (Error != NO_ERROR)
+    {
+        free(Response->Body);
+        Response->Body = NULL;
+        return Error;
+    }
+    Response->Body[Read] = 0;
+    Response->Length = Read;
+    return NO_ERROR;
+}
+
+static DWORD
+FileFetch(PCWSTR Url, PCWSTR Method, LONG Progress, WB_RESPONSE *Response)
+{
+    char *Utf8Url = WideToUtf8(Url), *Path = malloc(WB_URL_LENGTH);
+    PWSTR WidePath = NULL;
+    DWORD Error = ERROR_WINHTTP_INVALID_URL;
+
+    if (_wcsicmp(Method, L"GET") != 0)
+        Error = ERROR_INVALID_PARAMETER;
+    else if (!Utf8Url || !Path)
+        Error = ERROR_NOT_ENOUGH_MEMORY;
+    else if (BrowserFilePath(Utf8Url, Path, WB_URL_LENGTH))
+    {
+        WidePath = Utf8ToWide(Path);
+        Error = WidePath ? ReadLocalFile(WidePath, Response) : ERROR_NOT_ENOUGH_MEMORY;
+    }
+    if (Error == NO_ERROR)
+    {
+        /* TODO: open local files the page view cannot show with their associated program */
+        Response->Status = 200;
+        if (!MultiByteToWideChar(CP_UTF8, 0, BrowserFileType(Path), -1, Response->ContentType,
+                                 ARRAYSIZE(Response->ContentType)))
+        {
+            Response->ContentType[0] = 0;
+        }
+        StringCchCopyW(Response->Url, ARRAYSIZE(Response->Url), Url);
+        if (Progress && Progress == NavigationSequence)
+            InterlockedExchange64(&ProgressTotal, (LONG64)Response->Length);
+        ReportProgress(Progress, Response->Length);
+    }
+    free(WidePath);
+    free(Path);
+    free(Utf8Url);
+    return Error;
+}
+
+static DWORD
 HttpFetch(PCWSTR Url, PCWSTR Method, const char *Body, DWORD BodyLength, PCWSTR Headers, BOOL AllowDownload,
           LONG Progress, WB_RESPONSE *Response)
 {
@@ -333,6 +404,8 @@ HttpFetch(PCWSTR Url, PCWSTR Method, const char *Body, DWORD BodyLength, PCWSTR 
     DWORD Error = NO_ERROR, Size, Option, PathLength;
     PWSTR Hash;
 
+    if (!_wcsnicmp(Url, L"file:", 5))
+        return FileFetch(Url, Method, Progress, Response);
     ZeroMemory(&Parts, sizeof(Parts));
     Parts.dwStructSize = sizeof(Parts);
     Parts.dwHostNameLength = (DWORD)-1;
@@ -1425,14 +1498,12 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nSh
     WCHAR Title[WB_TEXT_LENGTH];
     RECT Work = { 0, 0, 1024, 720 };
     int Width, Height;
-    PWSTR *Arguments, Url = NULL;
-    char *Utf8, Normalized[WB_URL_LENGTH];
-    int Count = 0;
+    PWSTR Url = NULL;
+    char *Tail, Address[WB_URL_LENGTH], Normalized[WB_URL_LENGTH];
     HDC Screen;
     MSG Message;
 
     UNREFERENCED_PARAMETER(hPrevInstance);
-    UNREFERENCED_PARAMETER(lpCmdLine);
 
     Instance = hInstance;
     InitializeCriticalSection(&RequestLock);
@@ -1476,19 +1547,13 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nSh
         return 1;
     }
 
-    Arguments = CommandLineToArgvW(GetCommandLineW(), &Count);
-    for (int Index = 1; Arguments && Index < Count; Index++)
-    {
-        if (Arguments[Index][0] != L'-' && Arguments[Index][0] != L'/')
-        {
-            Url = Arguments[Index];
-            break;
-        }
-    }
-    Utf8 = Url ? WideToUtf8(Url) : NULL;
+    Tail = WideToUtf8(lpCmdLine ? lpCmdLine : L"");
+    if (Tail && BrowserCommandLineAddress(Tail, Address, sizeof(Address)))
+        Url = Utf8ToWide(Address);
+    free(Tail);
     ShowWindow(MainWindow, nShowCmd);
     UpdateWindow(MainWindow);
-    if (Utf8 && BrowserNormalizeUrl(Utf8, Normalized, sizeof(Normalized)))
+    if (Url && BrowserNormalizeUrl(Address, Normalized, sizeof(Normalized)))
     {
         NavigateUtf8(Normalized, TRUE);
     }
@@ -1499,8 +1564,7 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nSh
             ShowMessage(IDS_UNSUPPORTED, Url, L"about:blank");
         SetFocus(AddressBox);
     }
-    free(Utf8);
-    LocalFree(Arguments);
+    free(Url);
 
     while (GetMessageW(&Message, NULL, 0, 0) > 0)
     {

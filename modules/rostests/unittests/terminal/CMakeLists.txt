@@ -6,7 +6,9 @@ include_directories(
 
 list(APPEND SOURCE
     Environment.cpp
+    Profiles.cpp
     VtScreen.cpp
+    Win32Input.cpp
     ${terminal_dir}/vt.cpp
     ${terminal_dir}/json.cpp
     ${terminal_dir}/settings.cpp

@@ -270,6 +270,7 @@ VOID CcBcbEndWrite(_Inout_ PCC_MAP Map);
 typedef VOID (*PCC_DIRTY_BCB_ROUTINE)(_In_opt_ PVOID Context, _In_ ULONG64 FileOffset, _In_ ULONG Length,
                                       _In_ ULONG64 OldestLsn, _In_ ULONG64 NewestLsn);
 ULONG64 CcBcbEnumerateDirty(_Inout_ PCC_MAP Map, _In_ PCC_DIRTY_BCB_ROUTINE Routine, _In_opt_ PVOID Context);
+BOOLEAN CcBcbTruncateDetach(_Inout_ PCC_MAP Map, _In_ ULONG64 ViewStart, _In_ ULONG64 Boundary);
 BOOLEAN CcBcbDirtyLsns(_Inout_ PCC_MAP Map, _Out_ PULONG64 OldestLsn, _Out_ PULONG64 NewestLsn,
                        _Out_ PULONG DirtyBcbs);
 

@@ -98,6 +98,8 @@ struct reactos_audio_session_snapshot
 
 HRESULT reactos_audio_session_register(IMMDevice *device, const GUID *session_guid, UINT32 channels,
                                        struct reactos_audio_session_id *id, struct reactos_audio_session_snapshot *snapshot);
+HRESULT reactos_audio_session_register_flags(IMMDevice *device, const GUID *session_guid, UINT32 channels, DWORD flags,
+                                             struct reactos_audio_session_id *id, struct reactos_audio_session_snapshot *snapshot);
 HRESULT reactos_audio_session_enumerate(IMMDevice *device, struct reactos_audio_session_id **ids, int *count);
 HRESULT reactos_audio_session_read(const struct reactos_audio_session_id *id, LONG known_generation,
                                    struct reactos_audio_session_snapshot *snapshot);

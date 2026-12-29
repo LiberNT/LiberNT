@@ -537,7 +537,7 @@ ObpLookupObjectName(
     _Out_ POBP_LOOKUP_CONTEXT LookupContext,
     _Out_ PVOID *FoundObject)
 {
-    KPROCESSOR_MODE CheckMode = AccessMode;
+    KPROCESSOR_MODE CheckMode;
     UNICODE_STRING Component;
     POBJECT_HEADER Header;
     POBJECT_TYPE FoundType;
@@ -546,6 +546,9 @@ ObpLookupObjectName(
     PVOID Object;
 
     PAGED_CODE();
+
+    CheckMode = (Attributes & OBJ_FORCE_ACCESS_CHECK) ? UserMode : AccessMode;
+    ASSERT(CheckMode == AccessMode || AccessMode == KernelMode);
 
     RtlInitEmptyUnicodeString(&Component, NULL, 0);
     *FoundObject = NULL;
@@ -678,7 +681,7 @@ ObpLookupObjectName(
             }
 
             if (!ObpMayInsertGlobalName(Walk.Directory, InsertObject,
-                                        &Component, Attributes, AccessMode))
+                                        &Component, Attributes, CheckMode))
             {
                 Status = STATUS_ACCESS_DENIED;
                 break;
