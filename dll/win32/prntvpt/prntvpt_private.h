@@ -21,6 +21,9 @@ struct prn_provider
     DWORD owner;
     WCHAR *name;
     HANDLE hprn;
+#ifdef __LIBERNT__
+    BOOL com_initialized;
+#endif
 };
 
 static inline BOOL is_valid_provider(HPTPROVIDER provider)

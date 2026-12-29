@@ -711,6 +711,11 @@ static HRESULT initialize_ticket(struct prn_provider *prov, struct ticket *ticke
     DWORD size;
     HRESULT hr = S_OK;
 
+#ifdef __LIBERNT__
+    memset(ticket, 0, sizeof(*ticket));
+    ticket->page.orientation = DMORIENT_PORTRAIT;
+#endif
+
     GetPrinterW(prov->hprn, 2, NULL, 0, &size);
     if (GetLastError() != ERROR_INSUFFICIENT_BUFFER)
         return HRESULT_FROM_WIN32(GetLastError());
@@ -718,7 +723,11 @@ static HRESULT initialize_ticket(struct prn_provider *prov, struct ticket *ticke
     pi2 = malloc(size);
     if (!pi2) return E_OUTOFMEMORY;
 
+#ifdef __LIBERNT__
+    if (!GetPrinterW(prov->hprn, 2, (LPBYTE)pi2, size, &size))
+#else
     if (!GetPrinterW(prov->hprn, 2, (LPBYTE)pi2, size, NULL))
+#endif
         hr = HRESULT_FROM_WIN32(GetLastError());
     else
         devmode_to_ticket(pi2->pDevMode, ticket);
@@ -738,6 +747,10 @@ HRESULT WINAPI PTConvertPrintTicketToDevMode(HPTPROVIDER provider, IStream *stre
 
     if (!is_valid_provider(provider) || !stream || !size || !dm)
         return E_INVALIDARG;
+
+#ifdef __LIBERNT__
+    if (error) *error = NULL;
+#endif
 
     hr = initialize_ticket(prov, &ticket);
     if (hr != S_OK) return hr;
@@ -1376,6 +1389,10 @@ HRESULT WINAPI PTMergeAndValidatePrintTicket(HPTPROVIDER provider, IStream *base
     if (!is_valid_provider(provider) || !base || !result)
         return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    if (error) *error = NULL;
+#endif
+
     hr = initialize_ticket(prov, &ticket);
     if (hr != S_OK) return hr;
 
@@ -1793,13 +1810,25 @@ HRESULT WINAPI PTGetPrintCapabilities(HPTPROVIDER provider, IStream *stream, ISt
 
     TRACE("%p,%p,%p,%p\n", provider, stream, caps, error);
 
+#ifdef __LIBERNT__
+    if (!is_valid_provider(provider) || !caps)
+#else
     if (!is_valid_provider(provider) || !stream || !caps)
+#endif
         return E_INVALIDARG;
+
+#ifdef __LIBERNT__
+    if (error) *error = NULL;
+#endif
 
     hr = initialize_ticket(prov, &ticket);
     if (hr != S_OK) return hr;
 
+#ifdef __LIBERNT__
+    hr = stream ? parse_ticket(stream, kPTJobScope, &ticket) : S_OK;
+#else
     hr = parse_ticket(stream, kPTJobScope, &ticket);
+#endif
     if (hr != S_OK) return hr;
 
     return write_print_capabilities(prov->name, caps, ticket.page.orientation);

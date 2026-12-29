@@ -56,6 +56,9 @@ HRESULT WINAPI PTCloseProvider(HPTPROVIDER provider)
     prov->owner = 0;
     free(prov->name);
     ClosePrinter(prov->hprn);
+#ifdef __LIBERNT__
+    if (prov->com_initialized) CoUninitialize();
+#endif
     free(prov);
 
     return S_OK;
@@ -75,6 +78,9 @@ HRESULT WINAPI PTOpenProvider(PCWSTR printer, DWORD version, HPTPROVIDER *provid
 HRESULT WINAPI PTOpenProviderEx(const WCHAR *printer, DWORD max_version, DWORD pref_version, HPTPROVIDER *provider, DWORD *used_version)
 {
     struct prn_provider *prov;
+#ifdef __LIBERNT__
+    HRESULT hr;
+#endif
 
     TRACE("%s, %ld, %ld, %p, %p\n", debugstr_w(printer), max_version, pref_version, provider, used_version);
 
@@ -89,6 +95,17 @@ HRESULT WINAPI PTOpenProviderEx(const WCHAR *printer, DWORD max_version, DWORD p
         free(prov);
         return HRESULT_FROM_WIN32(GetLastError());
     }
+
+#ifdef __LIBERNT__
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE)
+    {
+        ClosePrinter(prov->hprn);
+        free(prov);
+        return hr;
+    }
+    prov->com_initialized = SUCCEEDED(hr);
+#endif
 
     prov->name = wcsdup(printer);
     prov->owner = GetCurrentThreadId();

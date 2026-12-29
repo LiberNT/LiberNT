@@ -126,11 +126,265 @@ static void test_PTOpenProviderEx(void)
     }
 }
 
+#ifdef __LIBERNT__
+static IStream *create_stream(void)
+{
+    IStream *stream = NULL;
+    HRESULT hr;
+
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &stream);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    return stream;
+}
+
+static void rewind_stream(IStream *stream)
+{
+    static const LARGE_INTEGER zero;
+    HRESULT hr;
+
+    hr = IStream_Seek(stream, zero, STREAM_SEEK_SET, NULL);
+    ok(hr == S_OK, "got %#lx\n", hr);
+}
+
+static char *stream_text(IStream *stream)
+{
+    STATSTG stat;
+    ULONG read = 0;
+    char *text;
+    HRESULT hr;
+
+    hr = IStream_Stat(stream, &stat, STATFLAG_NONAME);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    text = calloc(1, stat.cbSize.LowPart + 1);
+    rewind_stream(stream);
+    hr = IStream_Read(stream, text, stat.cbSize.LowPart, &read);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    ok(read == stat.cbSize.LowPart, "got %lu of %lu bytes\n", read, stat.cbSize.LowPart);
+    return text;
+}
+
+static char *get_imageable_size(HPTPROVIDER hprov, IStream *ticket)
+{
+    char *text, *start, *end = NULL;
+    BSTR error = (BSTR)0xdeadbeef;
+    IStream *caps;
+    HRESULT hr;
+
+    caps = create_stream();
+    hr = PTGetPrintCapabilities(hprov, ticket, caps, &error);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    ok(!error, "got error %p\n", error);
+    text = stream_text(caps);
+    IStream_Release(caps);
+
+    ok(!!strstr(text, "<psf:PrintCapabilities"), "no PrintCapabilities element\n");
+    start = strstr(text, "psk:PageImageableSize");
+    if (start) end = strstr(start, "psk:ExtentHeight");
+    if (end) end = strstr(end, "</psf:Value>");
+    ok(!!end, "no complete PageImageableSize property\n");
+    if (!end)
+    {
+        free(text);
+        return NULL;
+    }
+    *end = 0;
+    memmove(text, start, end - start + 1);
+    return text;
+}
+
+static DEVMODEW *get_default_devmode(LONG *size)
+{
+    DEVMODEW *dm;
+    HANDLE printer;
+    LONG ret;
+    BOOL opened;
+
+    opened = OpenPrinterW(default_name, &printer, NULL);
+    ok(opened, "OpenPrinterW failed: %lu\n", GetLastError());
+    if (!opened) return NULL;
+
+    *size = DocumentPropertiesW(NULL, printer, default_name, NULL, NULL, 0);
+    ok(*size > 0, "got %ld\n", *size);
+    if (*size <= 0)
+    {
+        ClosePrinter(printer);
+        return NULL;
+    }
+    dm = calloc(1, *size);
+    ret = DocumentPropertiesW(NULL, printer, default_name, dm, NULL, DM_OUT_BUFFER);
+    ok(ret == IDOK, "got %ld\n", ret);
+    ClosePrinter(printer);
+    return dm;
+}
+
+static void test_PTGetPrintCapabilities(void)
+{
+    static const short orientations[] = { DMORIENT_PORTRAIT, DMORIENT_LANDSCAPE };
+    IStream *ticket, *merged;
+    char *text, *default_size, *size_text[ARRAY_SIZE(orientations)] = { NULL };
+    HPTPROVIDER hprov;
+    BSTR error;
+    DEVMODEW *dm, *dm_out;
+    LONG size;
+    ULONG size_out;
+    unsigned int i;
+    short default_orientation;
+    HRESULT hr;
+
+    hr = PTOpenProvider(default_name, 1, &hprov);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    if (hr != S_OK) return;
+
+    hr = PTGetPrintCapabilities(hprov, NULL, NULL, NULL);
+    ok(hr == E_INVALIDARG, "got %#lx\n", hr);
+
+    default_size = get_imageable_size(hprov, NULL);
+
+    dm = get_default_devmode(&size);
+    if (!dm) goto done;
+    default_orientation = (dm->dmFields & DM_ORIENTATION) ? dm->dmOrientation : 0;
+    dm->dmFields |= DM_ORIENTATION;
+
+    for (i = 0; i < ARRAY_SIZE(orientations); i++)
+    {
+        winetest_push_context("orientation %d", orientations[i]);
+
+        dm->dmOrientation = orientations[i];
+        ticket = create_stream();
+        hr = PTConvertDevModeToPrintTicket(hprov, size, dm, kPTJobScope, ticket);
+        ok(hr == S_OK, "got %#lx\n", hr);
+        text = stream_text(ticket);
+        ok(!!strstr(text, "<psf:PrintTicket"), "got %s\n", text);
+        ok(!!strstr(text, orientations[i] == DMORIENT_PORTRAIT ? "psk:Portrait" : "psk:Landscape"),
+           "got %s\n", text);
+        free(text);
+
+        rewind_stream(ticket);
+        size_text[i] = get_imageable_size(hprov, ticket);
+        if (orientations[i] == default_orientation && default_size && size_text[i])
+            ok(!strcmp(size_text[i], default_size), "got %s, expected %s\n", size_text[i], default_size);
+
+        rewind_stream(ticket);
+        dm_out = NULL;
+        size_out = 0;
+        error = (BSTR)0xdeadbeef;
+        hr = PTConvertPrintTicketToDevMode(hprov, ticket, kUserDefaultDevmode, kPTJobScope,
+                                           &size_out, &dm_out, &error);
+        ok(hr == S_OK, "got %#lx\n", hr);
+        ok(!error, "got error %p\n", error);
+        ok(!!dm_out, "no DEVMODE\n");
+        if (dm_out)
+        {
+            ok(dm_out->dmOrientation == orientations[i], "got %d\n", dm_out->dmOrientation);
+            PTReleaseMemory(dm_out);
+        }
+
+        rewind_stream(ticket);
+        merged = create_stream();
+        error = (BSTR)0xdeadbeef;
+        hr = PTMergeAndValidatePrintTicket(hprov, ticket, NULL, kPTJobScope, merged, &error);
+        ok(hr == S_PT_NO_CONFLICT, "got %#lx\n", hr);
+        ok(!error, "got error %p\n", error);
+        text = stream_text(merged);
+        ok(!!strstr(text, orientations[i] == DMORIENT_PORTRAIT ? "psk:Portrait" : "psk:Landscape"),
+           "got %s\n", text);
+        free(text);
+        IStream_Release(merged);
+        IStream_Release(ticket);
+
+        winetest_pop_context();
+    }
+
+    if (size_text[0] && size_text[1])
+        ok(strcmp(size_text[0], size_text[1]), "both orientations got %s\n", size_text[0]);
+
+    for (i = 0; i < ARRAY_SIZE(orientations); i++)
+        free(size_text[i]);
+    free(dm);
+done:
+    free(default_size);
+    hr = PTCloseProvider(hprov);
+    ok(hr == S_OK, "got %#lx\n", hr);
+}
+
+static void test_provider_apartment(void)
+{
+    APTTYPEQUALIFIER qualifier;
+    HPTPROVIDER hprov, hprov2;
+    IStream *caps;
+    APTTYPE type;
+    HRESULT hr;
+
+    hr = CoGetApartmentType(&type, &qualifier);
+    ok(hr == CO_E_NOTINITIALIZED, "got %#lx\n", hr);
+
+    hr = PTOpenProvider(L"no such printer", 1, &hprov);
+    ok(hr == HRESULT_FROM_WIN32(ERROR_INVALID_PRINTER_NAME), "got %#lx\n", hr);
+    hr = CoGetApartmentType(&type, &qualifier);
+    ok(hr == CO_E_NOTINITIALIZED, "got %#lx\n", hr);
+
+    hr = PTOpenProvider(default_name, 1, &hprov);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    if (hr != S_OK) return;
+
+    hr = CoGetApartmentType(&type, &qualifier);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    ok(hr != S_OK || (type == APTTYPE_MTA && qualifier == APTTYPEQUALIFIER_NONE),
+       "got type %d, qualifier %d\n", type, qualifier);
+    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(hr == RPC_E_CHANGED_MODE, "got %#lx\n", hr);
+    if (SUCCEEDED(hr)) CoUninitialize();
+
+    hr = PTOpenProvider(default_name, 1, &hprov2);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    if (hr == S_OK) PTCloseProvider(hprov2);
+    hr = CoGetApartmentType(&type, &qualifier);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    ok(hr != S_OK || (type == APTTYPE_MTA && qualifier == APTTYPEQUALIFIER_NONE),
+       "got type %d, qualifier %d\n", type, qualifier);
+
+    caps = create_stream();
+    hr = PTGetPrintCapabilities(hprov, NULL, caps, NULL);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    IStream_Release(caps);
+
+    hr = PTCloseProvider(hprov);
+    ok(hr == S_OK, "got %#lx\n", hr);
+
+    hr = CoGetApartmentType(&type, &qualifier);
+    ok(hr == CO_E_NOTINITIALIZED || (hr == S_OK && qualifier == APTTYPEQUALIFIER_IMPLICIT_MTA),
+       "got %#lx, type %d, qualifier %d\n", hr, type, qualifier);
+
+    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(hr == S_OK, "got %#lx\n", hr);
+
+    hr = PTOpenProvider(default_name, 1, &hprov);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    if (hr == S_OK)
+    {
+        caps = create_stream();
+        hr = PTGetPrintCapabilities(hprov, NULL, caps, NULL);
+        ok(hr == S_OK, "got %#lx\n", hr);
+        IStream_Release(caps);
+        hr = PTCloseProvider(hprov);
+        ok(hr == S_OK, "got %#lx\n", hr);
+    }
+
+    hr = CoGetApartmentType(&type, &qualifier);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    ok(hr != S_OK || type == APTTYPE_MAINSTA, "got type %d, qualifier %d\n", type, qualifier);
+
+    CoUninitialize();
+}
+#endif
+
 START_TEST(prntvpt)
 {
     DWORD size;
 
+#ifndef __LIBERNT__
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
+#endif
 
     size = ARRAY_SIZE(default_name);
     if (!GetDefaultPrinterW(default_name, &size))
@@ -141,8 +395,16 @@ START_TEST(prntvpt)
 
     trace("default printer: %s\n", wine_dbgstr_w(default_name));
 
+#ifdef __LIBERNT__
+    test_provider_apartment();
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+#endif
+
     test_PTOpenProvider();
     test_PTOpenProviderEx();
+#ifdef __LIBERNT__
+    test_PTGetPrintCapabilities();
+#endif
 
     CoUninitialize();
 }
