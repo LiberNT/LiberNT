@@ -4040,6 +4040,7 @@ FAST486_OPCODE_HANDLER(Fast486OpcodePopFlags)
     State->Flags.Of = NewFlags.Of;
     State->Flags.Nt = NewFlags.Nt;
     State->Flags.Ac = NewFlags.Ac;
+    State->Flags.Id = NewFlags.Id;
 
     if (Cpl == 0) State->Flags.Iopl = NewFlags.Iopl;
     if (Cpl <= State->Flags.Iopl) State->Flags.If = NewFlags.If;
