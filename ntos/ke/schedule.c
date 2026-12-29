@@ -1289,14 +1289,13 @@ KiAdjustQuantumThread(
 
     ASSERT(Thread == Prcb->CurrentThread);
 
-    if (Thread->BasePriority >= LOW_REALTIME_PRIORITY)
+    KiAcquireThreadLock(Thread);
+    if (Thread->BasePriority >= LOW_REALTIME_PRIORITY || Thread->DisableQuantum ||
+        !KiDecrementThreadQuantum(Thread, WAIT_QUANTUM_DECREMENT))
+    {
+        KiReleaseThreadLock(Thread);
         return;
-
-    if (Thread->DisableQuantum)
-        return;
-
-    if (!KiDecrementThreadQuantum(Thread, WAIT_QUANTUM_DECREMENT))
-        return;
+    }
 
     /* The turn is over: hand back the boost and start a new one */
     KiSetThreadQuantum(Thread, Thread->QuantumReset);
@@ -1305,14 +1304,13 @@ KiAdjustQuantumThread(
     if (Priority < Thread->BasePriority)
         Priority = Thread->BasePriority;
 
-    KiAcquireThreadLock(Thread);
     KiSetPriorityThread(Thread, Priority);
     KiReleaseThreadLock(Thread);
 
     KiAcquirePrcbLock(Prcb);
     if ((Prcb->NextThread == NULL) && (Prcb->CurrentThread == Thread))
     {
-        PKTHREAD Next = KiSelectReadyThread(Priority, Prcb);
+        PKTHREAD Next = KiSelectReadyThread(Thread->Priority, Prcb);
 
         if (Next != NULL)
         {
