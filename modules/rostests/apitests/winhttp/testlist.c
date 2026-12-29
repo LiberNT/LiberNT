@@ -10,9 +10,11 @@ extern void func_ConnectionPolicy(void);
 extern void func_FailedResponse(void);
 extern void func_GzipChunkedReuse(void);
 extern void func_HeaderGrowth(void);
+extern void func_Headers(void);
 extern void func_LongHeader(void);
 extern void func_ProxyScriptHost(void);
 extern void func_RawHeaders(void);
+extern void func_ReadData(void);
 extern void func_RedirectPath(void);
 extern void func_Renegotiation(void);
 extern void func_SecureFailure(void);
@@ -29,9 +31,11 @@ const struct test winetest_testlist[] =
     { "FailedResponse", func_FailedResponse },
     { "GzipChunkedReuse", func_GzipChunkedReuse },
     { "HeaderGrowth", func_HeaderGrowth },
+    { "Headers", func_Headers },
     { "LongHeader", func_LongHeader },
     { "ProxyScriptHost", func_ProxyScriptHost },
     { "RawHeaders", func_RawHeaders },
+    { "ReadData", func_ReadData },
     { "RedirectPath", func_RedirectPath },
     { "Renegotiation", func_Renegotiation },
     { "SecureFailure", func_SecureFailure },
