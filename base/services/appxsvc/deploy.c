@@ -15,6 +15,8 @@
 #include <shlobj.h>
 #include <shlwapi.h>
 #define NTOS_MODE_USER
+#include <ndk/mmtypes.h>
+#include <ndk/psfuncs.h>
 #include <ndk/rtlfuncs.h>
 
 HRESULT WINAPI IsDeveloperModeEnabled(_Out_ BOOL *Enabled);
@@ -592,6 +594,33 @@ RunsPackage(
     return Error == ERROR_SUCCESS && !_wcsicmp(Owner, Sid);
 }
 
+/* What Windows 11 gives to a console program, whose window it closes, and to one that it has to terminate, as all of high integrity */
+static
+UINT
+EndCode(
+    _In_ HANDLE Process)
+{
+    union
+    {
+        TOKEN_MANDATORY_LABEL Label;
+        BYTE Buffer[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
+    } Level;
+    SECTION_IMAGE_INFORMATION Image;
+    HANDLE Token;
+    DWORD Size;
+    BOOL Reached;
+
+    if (!NT_SUCCESS(NtQueryInformationProcess(Process, ProcessImageInformation, &Image, sizeof(Image), NULL)) ||
+        Image.SubSystemType != IMAGE_SUBSYSTEM_WINDOWS_CUI || !OpenProcessToken(Process, TOKEN_QUERY, &Token))
+    {
+        return 1;
+    }
+    Reached = GetTokenInformation(Token, TokenIntegrityLevel, &Level, sizeof(Level), &Size) &&
+              *GetSidSubAuthority(Level.Label.Label.Sid, 0) < SECURITY_MANDATORY_HIGH_RID;
+    CloseHandle(Token);
+    return Reached ? STATUS_CONTROL_C_EXIT : 1;
+}
+
 /* FIXME: misses a program whose parent ends in between; Windows 11 has a job for each application */
 static
 LONG
@@ -622,14 +651,15 @@ FindRunning(
 
     for (Index = 0; Index < Used / sizeof(*List); Index++)
     {
-        Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, List[Index]);
+        Process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE,
+                              List[Index]);
         if (!Process)
             continue;
         if (WaitForSingleObject(Process, 0) == WAIT_TIMEOUT && RunsPackage(Process, Sid, FullName))
         {
             /* TODO: Windows 11 asks the windows of the application to close first */
             if (End)
-                TerminateProcess(Process, STATUS_CONTROL_C_EXIT);
+                TerminateProcess(Process, EndCode(Process));
             if (!*Running)
             {
                 *Running = Process;

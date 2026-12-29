@@ -391,7 +391,8 @@ TestAddPackageByUri(
     {
         hr = IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress_put_Completed(Operation, &Handler->IHandler_iface);
         ok(hr == S_OK, "put_Completed returned %#lx\n", hr);
-        ok(WaitForSingleObject(Handler->Event, 30000) == WAIT_OBJECT_0, "the deployment never completed\n");
+        /* Windows 11 waits about 30 seconds before it terminates a program */
+        ok(WaitForSingleObject(Handler->Event, 120000) == WAIT_OBJECT_0, "the deployment never completed\n");
         ok(Handler->Calls == 1, "Completed handler called %ld times\n", Handler->Calls);
         ok(Handler->Status == Error, "Completed handler status %d\n", Handler->Status);
         hr = IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress_put_Completed(Operation, &Handler->IHandler_iface);
@@ -1745,9 +1746,33 @@ LaunchApplication(
     DeleteFileW(LogPath);
 }
 
+/* The field is at the same place in 32-bit and 64-bit programs */
+static void
+MakeWindowsProgram(
+    _In_ const WCHAR *Path)
+{
+    const WORD Subsystem = IMAGE_SUBSYSTEM_WINDOWS_GUI;
+    IMAGE_DOS_HEADER Dos;
+    DWORD Size;
+    HANDLE File;
+    BOOL Ret;
+
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Opening %ls failed, error %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    Ret = ReadFile(File, &Dos, sizeof(Dos), &Size, NULL) && Size == sizeof(Dos) &&
+          SetFilePointer(File, Dos.e_lfanew + FIELD_OFFSET(IMAGE_NT_HEADERS, OptionalHeader.Subsystem), NULL, FILE_BEGIN) !=
+              INVALID_SET_FILE_POINTER &&
+          WriteFile(File, &Subsystem, sizeof(Subsystem), &Size, NULL);
+    ok(Ret, "Changing %ls failed, error %lu\n", Path, GetLastError());
+    CloseHandle(File);
+}
+
 static HANDLE
 StartWaiting(
-    _In_ IApplicationActivationManager *Activation)
+    _In_ IApplicationActivationManager *Activation,
+    _In_ const WCHAR *Aumid)
 {
     WCHAR EventName[64], Arguments[128];
     DWORD ProcessId = 0;
@@ -1757,7 +1782,7 @@ StartWaiting(
     swprintf(EventName, ARRAYSIZE(EventName), L"libernt-waiting-%lu", GetCurrentProcessId());
     Event = CreateEventW(NULL, TRUE, FALSE, EventName);
     swprintf(Arguments, ARRAYSIZE(Arguments), L"PackageManager waiting %ls", EventName);
-    hr = IApplicationActivationManager_ActivateApplication(Activation, LOOSE_FAMILY L"!App", Arguments, AO_NOERRORUI, &ProcessId);
+    hr = IApplicationActivationManager_ActivateApplication(Activation, Aumid, Arguments, AO_NOERRORUI, &ProcessId);
     ok(hr == S_OK, "Activating the program that waits returned %#lx\n", hr);
     Process = SUCCEEDED(hr) ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, ProcessId) : NULL;
     ok(Process != NULL, "OpenProcess failed, error %lu\n", GetLastError());
@@ -1770,6 +1795,7 @@ StartWaiting(
 static void
 CheckEnded(
     _In_opt_ HANDLE Process,
+    _In_ DWORD Expected,
     _In_ const char *What)
 {
     DWORD Code = 0;
@@ -1778,7 +1804,7 @@ CheckEnded(
         return;
     ok(WaitForSingleObject(Process, 0) == WAIT_OBJECT_0, "%s: the program still runs\n", What);
     GetExitCodeProcess(Process, &Code);
-    ok(Code == 0xC000013A, "%s: the program ended with %#lx\n", What, Code);
+    ok(Code == Expected, "%s: the program ended with %#lx, expected %#lx\n", What, Code, Expected);
     CloseHandle(Process);
 }
 
@@ -1787,23 +1813,33 @@ TestRunning(
     _In_ IApplicationActivationManager *Activation,
     _In_ IPackageManager *Manager)
 {
+    /* The console window of an elevated program cannot be closed */
+    const DWORD Closed = IsAdministrator() ? 1 : 0xC000013A;
+    WCHAR Path[MAX_PATH];
     HRESULT hr, Detail;
     HANDLE Process;
 
     CHECK_DEPLOYMENT(REGISTER(L"launch", "package to change while it runs"), S_OK, S_OK);
-    Process = StartWaiting(Activation);
+    Process = StartWaiting(Activation, LOOSE_FAMILY L"!App");
     CHECK_DEPLOYMENT(REGISTER(L"launch", "again while it runs"), WIN32_HR(ERROR_PACKAGES_IN_USE), WIN32_HR(ERROR_PACKAGES_IN_USE));
     CHECK_DEPLOYMENT(REGISTER(L"c", "higher version while it runs"), WIN32_HR(ERROR_PACKAGES_IN_USE), WIN32_HR(ERROR_PACKAGES_IN_USE));
     ok(!Process || WaitForSingleObject(Process, 0) == WAIT_TIMEOUT, "The refused update ended the program\n");
     CHECK_DEPLOYMENT(REMOVE(LOOSE_V1, "remove while it runs"), S_OK, S_OK);
-    CheckEnded(Process, "removal");
+    CheckEnded(Process, Closed, "removal");
 
     CHECK_DEPLOYMENT(REGISTER(L"launch", "package to close"), S_OK, S_OK);
-    Process = StartWaiting(Activation);
+    Process = StartWaiting(Activation, LOOSE_FAMILY L"!App");
     CHECK_DEPLOYMENT(RegisterLoose(Manager, L"c", DeploymentOptions_DevelopmentMode | DeploymentOptions_ForceApplicationShutdown,
                                    "higher version that closes it", &Detail), S_OK, S_OK);
-    CheckEnded(Process, "update");
+    CheckEnded(Process, Closed, "update");
     CHECK_DEPLOYMENT(REMOVE(LOOSE_V2, "remove the higher version"), S_OK, S_OK);
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\launch\\sub\\second.exe", LooseRoot);
+    MakeWindowsProgram(Path);
+    CHECK_DEPLOYMENT(REGISTER(L"launch", "package without a window"), S_OK, S_OK);
+    Process = StartWaiting(Activation, LOOSE_FAMILY L"!Second.App");
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_V1, "remove while a program without a window runs"), S_OK, S_OK);
+    CheckEnded(Process, 1, "removal without a window");
 }
 
 static void
@@ -1819,7 +1855,7 @@ TestLowCaller(VOID)
 
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &Token))
     {
-        /* The token of the child that TestAsStandardUser starts belongs to the administrators */
+        /* The restricted token that TestAsStandardUser makes belongs to the administrators */
         ok(GetLastError() == ERROR_ACCESS_DENIED, "OpenProcessToken failed, error %lu\n", GetLastError());
         skip("The own token cannot be copied\n");
         return;
@@ -2496,6 +2532,8 @@ CheckAliasRuns_(
     PROCESS_INFORMATION Process;
     BYTE List[128];
     SIZE_T ListSize = sizeof(List);
+    /* On Windows 11, a program cannot always join the console of another parent */
+    const DWORD Console = Parent ? CREATE_NO_WINDOW : 0;
     DWORD Code = 0;
     BOOL Ret;
 
@@ -2515,8 +2553,8 @@ CheckAliasRuns_(
     SetLastError(0xdeadbeef);
     Ret = Token ? CreateProcessAsUserW(Token, Application, CommandLine, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL,
                                        LooseRoot, &Startup.StartupInfo, &Process)
-                : CreateProcessW(Application, CommandLine, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL, LooseRoot,
-                                 &Startup.StartupInfo, &Process);
+                : CreateProcessW(Application, CommandLine, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT | Console, NULL,
+                                 LooseRoot, &Startup.StartupInfo, &Process);
     if (Error)
     {
         ok_(__FILE__, Line)(!Ret && GetLastError() == Error, "Starting %ls returned %d, error %lu\n", Start, Ret, GetLastError());
@@ -3026,6 +3064,38 @@ TestTwoAccounts(
     IPackageManager_Release(Manager);
 }
 
+/* With UAC, the desktop runs with the token of the same user as a standard user */
+static HANDLE
+DesktopToken(VOID)
+{
+    TOKEN_ELEVATION_TYPE Type = TokenElevationTypeDefault;
+    HANDLE Own, Process, Token, Copy = NULL;
+    DWORD Size, ProcessId = 0;
+
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Own))
+    {
+        GetTokenInformation(Own, TokenElevationType, &Type, sizeof(Type), &Size);
+        CloseHandle(Own);
+    }
+    if (Type != TokenElevationTypeFull)
+        return NULL;
+    GetWindowThreadProcessId(GetShellWindow(), &ProcessId);
+    Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId);
+    if (!Process)
+    {
+        trace("No desktop to take the token from, error %lu\n", GetLastError());
+        return NULL;
+    }
+    if (OpenProcessToken(Process, TOKEN_DUPLICATE, &Token))
+    {
+        DuplicateTokenEx(Token, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID,
+                         NULL, SecurityImpersonation, TokenPrimary, &Copy);
+        CloseHandle(Token);
+    }
+    CloseHandle(Process);
+    return Copy;
+}
+
 static void
 TestAsStandardUser(VOID)
 {
@@ -3036,6 +3106,20 @@ TestAsStandardUser(VOID)
     PROCESS_INFORMATION Process;
     HANDLE Token, Limited;
     BOOL Ret;
+
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    wsprintfW(CommandLine, L"\"%s\" PackageManager user", Path);
+    Limited = DesktopToken();
+    if (Limited)
+    {
+        Startup.dwFlags = STARTF_USESTDHANDLES;
+        Startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        Startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+        Startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        Ret = CreateProcessWithTokenW(Limited, 0, NULL, CommandLine, 0, NULL, NULL, &Startup, &Process);
+        ok(Ret, "CreateProcessWithTokenW failed, error %lu\n", GetLastError());
+        goto Started;
+    }
 
     Ret = OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &Token);
     ok(Ret, "OpenProcessToken failed, error %lu\n", GetLastError());
@@ -3055,13 +3139,14 @@ TestAsStandardUser(VOID)
         FreeSid(Label.Label.Sid);
     }
 
-    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
-    wsprintfW(CommandLine, L"\"%s\" PackageManager user", Path);
     Ret = CreateProcessAsUserW(Limited, NULL, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process);
     ok(Ret, "CreateProcessAsUserW failed, error %lu\n", GetLastError());
+
+Started:
     CloseHandle(Limited);
     if (!Ret)
         return;
+    ok(WaitForSingleObject(Process.hProcess, 600000) == WAIT_OBJECT_0, "The standard user did not end\n");
     winetest_wait_child_process(Process.hProcess);
     CloseHandle(Process.hThread);
     CloseHandle(Process.hProcess);
@@ -3092,8 +3177,9 @@ START_TEST(PackageManager)
         HANDLE Never = CreateEventW(NULL, TRUE, FALSE, NULL);
 
         SetEvent(OpenEventA(EVENT_MODIFY_STATE, FALSE, Arguments[3]));
-        ok(WaitForSingleObject(Never, 60000) == WAIT_OBJECT_0, "Nobody ended the program\n");
-        return;
+        WaitForSingleObject(Never, 60000);
+        /* Not 1, which is what a terminated program returns */
+        ExitProcess(2);
     }
     if (Count > 3 && !strcmp(Arguments[2], "opened"))
     {
