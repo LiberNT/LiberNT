@@ -265,7 +265,8 @@ Apply these rules equally to new code, features and bug fixes.
   jq -e --arg f "/$F" 'any(.[]; .file | endswith($f))' "$SA/clang/compile_commands.json" > /dev/null \
       || echo "$F is not built in this configuration: the analyzers would check nothing"
   cppcheck --project="$SA/clang/compile_commands.json" --file-filter="*/$F" \
-      -D_WIN32 -D_WIN64 -D_M_AMD64 -D__x86_64__ -D__clang__ -D__GNUC__=4 \
+      --library=sdk/tools/cppcheck/libernt.cfg \
+      -Uerrno_t -D_WIN32 -D_WIN64 -D_M_AMD64 -D__x86_64__ -D__clang__ -D__GNUC__=4 \
       '-D__has_cpp_attribute(x)=0' '-D__has_builtin(x)=0' '-D__has_attribute(x)=0' '-D__has_feature(x)=0' \
       --enable=warning,performance,portability --platform=win64 --inline-suppr --quiet > "$SA/cppcheck.txt" 2>&1 &
   clang-tidy -p "$SA/clang" --quiet --extra-arg=-Wno-everything \
@@ -282,6 +283,21 @@ Apply these rules equally to new code, features and bug fixes.
   fi
   wait
   ls -l "$SA"/*.txt
+  ```
+
+  Use the cppcheck installation documented in `sdk/tools/cppcheck/README.md`, with its matching `cppcheckdata.py`; do not use an arbitrary system cppcheck merely because it is first on `PATH`. When using the LiberNT cppcheck build, select it explicitly before the analyzer runs:
+
+  ```sh
+  export LIBERNT_CPPCHECK_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/libernt-cppcheck"
+  export PATH="$LIBERNT_CPPCHECK_HOME/current:$PATH"
+  export CPPCHECKDATA_DIR="$LIBERNT_CPPCHECK_HOME/current/addons"
+  ```
+
+  The LiberNT scanner can be run as an additional manual review pass; it does not replace the cppcheck, clang-tidy and GCC analyzer runs above and is not a mandatory gate unless the project leads decide otherwise. It uses `libernt.cfg` and `libernt_checks.py`, compares findings against the merge base, and returns exit 2 when coverage is incomplete:
+
+  ```sh
+  PYTHON_JIT=1 sdk/tools/cppcheck/cppcheck-libernt.sh \
+      --base upstream/master --worktree --compdb "$SA/clang/compile_commands.json"
   ```
 
   `ninja build.ninja` only regenerates a stale GCC build directory and compiles nothing; the GCC run writes no object and no dependency file. An empty result counts only when the file was analyzed. Read only the findings in the changed files, and treat each one as a claim to verify in the source. A finding the source confirms is a lead and follows "Fixing bugs", pinning test included; a false positive stays as it is, without a suppression.
