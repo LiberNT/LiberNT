@@ -697,9 +697,17 @@ AtaReqScsiVerify(
 
     Cdb = (PCDB)Srb->Cdb;
 
-    /* Byte-by-byte comparison not supported */
-    if (Cdb->VERIFY16.ByteCheck || Cdb->VERIFY16.BlockVerify)
+    /* Match the no-data VERIFY contract used by StorAHCI and StorNVMe.
+     * Byte comparison and protection fields are unsupported. */
+    if (Srb->CdbLength != (Cdb->AsByte[0] == SCSIOP_VERIFY ? 10 :
+                           (Cdb->AsByte[0] == SCSIOP_VERIFY12 ? 12 : 16)) ||
+        (Cdb->AsByte[1] & ~0x10) != 0 ||
+        Srb->DataTransferLength != 0 || Request->DataTransferLength != 0)
+    {
+        Request->DataTransferLength = 0;
+        Srb->DataTransferLength = 0;
         return AtaReqTerminateInvalidField(Srb);
+    }
 
     /* Prepare a non-data command */
     switch (Cdb->AsByte[0])
@@ -729,6 +737,16 @@ AtaReqScsiVerify(
             ASSERT(FALSE);
             UNREACHABLE;
     }
+
+    /* A zero-block VERIFY completes without an ATA command; an ATA count of zero requests a full transfer */
+    if (VerificationLength == 0)
+    {
+        Request->DataTransferLength = 0;
+        Srb->DataTransferLength = 0;
+        return SRB_STATUS_SUCCESS;
+    }
+    if (VerificationLength > ATA_MAX_SECTORS_PER_IO)
+        return AtaReqTerminateInvalidField(Srb);
 
     if (!AtaReqBuildLbaTaskFile(DevExt, Request, Lba, VerificationLength))
         return AtaReqTerminateInvalidRange(Srb);
