@@ -2011,6 +2011,195 @@ DxgkRepaintLostDisplay(
     DxgkRequestCompositionRefresh();
 }
 
+static BOOLEAN
+DxgkpSetRecoveryTimerLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    LARGE_INTEGER Due;
+
+    Adapter->RecoveryAgain = FALSE;
+    if (Adapter->RecoveryTries >= DXGKP_RECOVERY_TRIES)
+    {
+        DXGKRNL_ERR("DxgkpSetRecoveryTimerLocked: adapter %p stays as it is until the next wake\n", Adapter);
+        return FALSE;
+    }
+    Due.QuadPart = -10000LL * ((LONGLONG)DXGKP_RECOVERY_FIRST_MS << Adapter->RecoveryTries++);
+    InterlockedExchange(&Adapter->RecoveryActive, 1);
+    KeSetTimer(&Adapter->RecoveryTimer, Due, &Adapter->RecoveryDpc);
+    return TRUE;
+}
+
+static VOID
+DxgkpScheduleRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Restart)
+{
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    KeAcquireSpinLock(&Adapter->RecoveryLock, &OldIrql);
+    if (Restart)
+        Adapter->RecoveryTries = 0;
+    if (Adapter->RecoveryStops == 0 && InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) == 0)
+    {
+        if (Adapter->RecoveryActive == 0 || (Restart && KeCancelTimer(&Adapter->RecoveryTimer)))
+            DxgkpSetRecoveryTimerLocked(Adapter);
+        else
+            Adapter->RecoveryAgain = TRUE;
+    }
+    KeReleaseSpinLock(&Adapter->RecoveryLock, OldIrql);
+}
+
+static VOID
+DxgkpStopRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+    ASSERT(Adapter->Level3TransitionOwnerThread != PsGetCurrentThread());
+    KeAcquireSpinLock(&Adapter->RecoveryLock, &OldIrql);
+    Adapter->RecoveryStops++;
+    if (Adapter->RecoveryActive != 0 && KeCancelTimer(&Adapter->RecoveryTimer))
+        InterlockedExchange(&Adapter->RecoveryActive, 0);
+    KeReleaseSpinLock(&Adapter->RecoveryLock, OldIrql);
+    KeFlushQueuedDpcs();
+    DxgkpWaitForFlagClear(&Adapter->RecoveryActive);
+
+    /* The worker clears the flag under the lock and may still be about to release it */
+    KeAcquireSpinLock(&Adapter->RecoveryLock, &OldIrql);
+    ASSERT(Adapter->RecoveryActive == 0);
+    ASSERT(Adapter->RecoveryStops != 0);
+    Adapter->RecoveryStops--;
+    Adapter->RecoveryAgain = FALSE;
+    KeReleaseSpinLock(&Adapter->RecoveryLock, OldIrql);
+}
+
+static VOID
+NTAPI
+DxgkpRecoveryDpcRoutine(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID DeferredContext,
+    _In_opt_ PVOID SystemArgument1,
+    _In_opt_ PVOID SystemArgument2)
+{
+    PDXGKRNL_ADAPTER Adapter = DeferredContext;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(SystemArgument1);
+    UNREFERENCED_PARAMETER(SystemArgument2);
+    ASSERT(Adapter->RecoveryActive != 0);
+    ExQueueWorkItem(&Adapter->RecoveryWorkItem, DelayedWorkQueue);
+}
+
+/* The adapter is meant to be in D0 again after a wake */
+static VOID
+DxgkpCheckAwake(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ NTSTATUS Status,
+    _In_ BOOLEAN Restart)
+{
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
+        return;
+    if (!NT_SUCCESS(Status) || Adapter->DevicePowerState != PowerDeviceD0)
+    {
+        DxgkpScheduleRecovery(Adapter, Restart);
+    }
+    else if (Adapter->SleptInD0)
+    {
+        /* It lost its power unprepared, so whatever it held is gone */
+        Adapter->SleptInD0 = FALSE;
+        DxgkpRequestAdapterTimeoutRecovery(Adapter);
+    }
+}
+
+static VOID
+NTAPI
+DxgkpRecoveryPowerComplete(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ UCHAR MinorFunction,
+    _In_ POWER_STATE PowerState,
+    _In_opt_ PVOID Context,
+    _In_ PIO_STATUS_BLOCK IoStatus)
+{
+    PDXGKRNL_ADAPTER Adapter = Context;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(PowerState.DeviceState == PowerDeviceD0);
+    DxgkpCheckAwake(Adapter, IoStatus->Status, FALSE);
+    ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+}
+
+static NTSTATUS
+DxgkpTryRestoreDisplay(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Commit)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    if (Commit)
+        Status = DxgkDisplayCommitVidPn(Adapter);
+    if (NT_SUCCESS(Status) && Adapter->SharedPrimaryAllocationHandle != NULL)
+        Status = DxgkpEnsureSharedDisplaySurfaces(Adapter, Adapter->SharedPrimaryVidPnSourceId);
+    Adapter->DisplayRestorePending = !NT_SUCCESS(Status);
+    return Status;
+}
+
+static VOID
+NTAPI
+DxgkpRecoveryWorker(
+    _In_opt_ PVOID Context)
+{
+    PDXGKRNL_ADAPTER Adapter = Context;
+    BOOLEAN RequestPower = FALSE;
+    POWER_STATE State;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->RecoveryActive != 0);
+    DxgkAcquireLevel3Transition(Adapter);
+    if (Adapter->State == DxgkAdapterStateStarted && Adapter->SystemPowerState == PowerSystemWorking &&
+        InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) == 0)
+    {
+        if (Adapter->DevicePowerState != PowerDeviceD0 || Adapter->SleptInD0)
+        {
+            RequestPower = TRUE;
+        }
+        else if (Adapter->DisplayRestorePending)
+        {
+            Status = DxgkpTryRestoreDisplay(Adapter, Adapter->DisplayCommitFailed);
+            if (NT_SUCCESS(Status))
+                DxgkRepaintLostDisplay(Adapter);
+            else
+                DxgkpScheduleRecovery(Adapter, FALSE);
+        }
+    }
+    DxgkReleaseLevel3Transition(Adapter);
+
+    if (RequestPower && ExAcquireRundownProtection(&Adapter->RemoveRundownRef))
+    {
+        State.DeviceState = PowerDeviceD0;
+        Status = PoRequestPowerIrp(Adapter->FunctionalDeviceObject, IRP_MN_SET_POWER, State, DxgkpRecoveryPowerComplete, Adapter, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpScheduleRecovery(Adapter, FALSE);
+            ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+        }
+    }
+
+    KeAcquireSpinLock(&Adapter->RecoveryLock, &OldIrql);
+    if (!Adapter->RecoveryAgain || Adapter->RecoveryStops != 0 ||
+        InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 || !DxgkpSetRecoveryTimerLocked(Adapter))
+    {
+        InterlockedExchange(&Adapter->RecoveryActive, 0);
+    }
+    KeReleaseSpinLock(&Adapter->RecoveryLock, OldIrql);
+}
+
 static VOID
 DxgkpRestoreLostDisplay(
     _In_ PDXGKRNL_ADAPTER Adapter)
@@ -2024,17 +2213,16 @@ DxgkpRestoreLostDisplay(
     InterlockedExchange(&Adapter->LinkRetrainAttempts, 0);
     for (Retries = 0;; Retries++)
     {
-        Status = DxgkDisplayCommitVidPn(Adapter);
+        Status = DxgkpTryRestoreDisplay(Adapter, TRUE);
         if ((Status != STATUS_INSUFFICIENT_RESOURCES && Status != STATUS_NO_MEMORY) || Retries == DXGKP_RESTORE_RETRIES)
             break;
         Interval.QuadPart = -10000LL * DXGKP_RESTORE_RETRY_MS;
         KeDelayExecutionThread(KernelMode, FALSE, &Interval);
     }
-    if (NT_SUCCESS(Status) && Adapter->SharedPrimaryAllocationHandle != NULL)
-        Status = DxgkpEnsureSharedDisplaySurfaces(Adapter, Adapter->SharedPrimaryVidPnSourceId);
     if (!NT_SUCCESS(Status))
     {
-        DXGKRNL_ERR("DxgkpRestoreLostDisplay: display restoration failed 0x%08lX\n", Status);
+        DXGKRNL_ERR("DxgkpRestoreLostDisplay: display restoration failed 0x%08lX, trying again later\n", Status);
+        DxgkpScheduleRecovery(Adapter, TRUE);
         return;
     }
     DXGKRNL_WARN("DxgkpRestoreLostDisplay: VidPN and shared surfaces restored\n");
@@ -2774,6 +2962,7 @@ DxgkpStopTdrWatchdog(
     KIRQL OldIrql;
     LONG WasActive;
 
+    DxgkpStopRecovery(Adapter);
     KeAcquireSpinLock(&Adapter->TdrTimerLock, &OldIrql);
     WasActive = InterlockedExchange(&Adapter->TdrTimerActive, 0);
     if (WasActive != 0)
@@ -18924,7 +19113,10 @@ DxgkpSystemPowerDeviceComplete(
         DXGKRNL_WARN("DxgkpSystemPowerDeviceComplete: D%d failed 0x%08lX\n", PowerState.DeviceState - PowerDeviceD0, IoStatus->Status);
 
     if (Adapter->SystemPowerState == PowerSystemWorking)
+    {
         DxgkKmtHoldRequests(Adapter, FALSE);
+        DxgkpCheckAwake(Adapter, IoStatus->Status, TRUE);
+    }
     PoStartNextPowerIrp(SystemIrp);
     ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
     IoCompleteRequest(SystemIrp, IO_NO_INCREMENT);
@@ -18940,20 +19132,24 @@ DxgkpSystemPowerCompletion(
     PDXGKRNL_ADAPTER Adapter = Context;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     POWER_STATE State;
+    SYSTEM_POWER_STATE OldState = Adapter->SystemPowerState;
     NTSTATUS Status = Irp->IoStatus.Status;
 
-    ASSERT(Adapter != NULL);
     ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
 
     if (NT_SUCCESS(Status))
     {
         Adapter->SystemPowerState = Stack->Parameters.Power.State.SystemState;
+        if (Adapter->SystemPowerState == PowerSystemWorking && OldState != PowerSystemWorking)
+            Adapter->SleptInD0 = Adapter->DevicePowerState == PowerDeviceD0;
         State.DeviceState = Adapter->SystemPowerState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
         Status = PoRequestPowerIrp(Adapter->FunctionalDeviceObject, IRP_MN_SET_POWER, State, DxgkpSystemPowerDeviceComplete, Irp, NULL);
         if (NT_SUCCESS(Status))
             return STATUS_MORE_PROCESSING_REQUIRED;
+        /* The system changes its state all the same, so its request keeps the status of the bus driver */
         DXGKRNL_ERR("DxgkpSystemPowerCompletion: no device power request 0x%08lX\n", Status);
-        Irp->IoStatus.Status = Status;
+        if (Adapter->SystemPowerState == PowerSystemWorking)
+            DxgkpCheckAwake(Adapter, Status, TRUE);
     }
 
     if (Stack->Parameters.Power.State.SystemState == PowerSystemWorking)
@@ -19572,6 +19768,10 @@ DxgkpAddDeviceRegistered(
     KeInitializeMutex(&Adapter->OverlayMutex, 0);
     KeInitializeMutex(&Adapter->VsyncControlMutex, 0);
     KeInitializeSpinLock(&Adapter->TdrTimerLock);
+    KeInitializeSpinLock(&Adapter->RecoveryLock);
+    KeInitializeTimer(&Adapter->RecoveryTimer);
+    KeInitializeDpc(&Adapter->RecoveryDpc, DxgkpRecoveryDpcRoutine, Adapter);
+    ExInitializeWorkItem(&Adapter->RecoveryWorkItem, DxgkpRecoveryWorker, Adapter);
     KeInitializeEvent(&Adapter->AdapterStartCompletedEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Adapter->PnpStartIdleEvent, NotificationEvent, TRUE);
     Adapter->PnpStartFailed = 0;

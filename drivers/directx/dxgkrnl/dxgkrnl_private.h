@@ -1239,6 +1239,18 @@ struct _DXGKRNL_ADAPTER
     DEVICE_POWER_STATE          DevicePowerState;
     SYSTEM_POWER_STATE          SystemPowerState;
     BOOLEAN                     KmtRequestsHeld;
+    BOOLEAN                     SleptInD0;
+    BOOLEAN                     DisplayRestorePending;
+
+    /* What a wake could not finish is tried again later, for a limited time. */
+    KSPIN_LOCK                  RecoveryLock;
+    KTIMER                      RecoveryTimer;
+    KDPC                        RecoveryDpc;
+    WORK_QUEUE_ITEM             RecoveryWorkItem;
+    volatile LONG               RecoveryActive;
+    ULONG                       RecoveryStops;
+    ULONG                       RecoveryTries;
+    BOOLEAN                     RecoveryAgain;
 
     /*
      * Child PDO linked list.  One entry per child device returned by
@@ -4665,6 +4677,8 @@ DxgkDisplaySetLinkFailed(
 /* After a wake, how often a step without memory is tried again */
 #define DXGKP_RESTORE_RETRIES 10
 #define DXGKP_RESTORE_RETRY_MS 10
+#define DXGKP_RECOVERY_TRIES 10
+#define DXGKP_RECOVERY_FIRST_MS 100
 
 VOID
 DxgkRepaintLostDisplay(

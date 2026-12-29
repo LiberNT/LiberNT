@@ -8,12 +8,12 @@
 #include "adapter_power.h"
 
 static NTSTATUS RequestStatus;
-static ULONG Requests;
+static ULONG Requests, FailedRequests;
 static DEVICE_POWER_STATE RequestedState;
 static PREQUEST_POWER_COMPLETE RequestDone;
 static PVOID RequestContext;
 static PIRP HeldIrp;
-static BOOLEAN BusHolds;
+static BOOLEAN BusHolds, Accepted;
 
 NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT DeviceObject, UCHAR MinorFunction, POWER_STATE PowerState,
                                  PREQUEST_POWER_COMPLETE CompletionFunction, PVOID Context, PIRP *Irp)
@@ -24,6 +24,12 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT DeviceObject, UCHAR MinorFunctio
     RequestedState = PowerState.DeviceState;
     RequestDone = CompletionFunction;
     RequestContext = Context;
+    Accepted = FailedRequests == 0 && NT_SUCCESS(RequestStatus);
+    if (FailedRequests != 0)
+    {
+        FailedRequests--;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     return RequestStatus;
 }
 
@@ -44,6 +50,8 @@ NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MOD
         Header->SignalState--;
     return STATUS_SUCCESS;
 }
+
+VOID VidSchKickEngines(PDXGKRNL_ADAPTER Target) { }
 
 static NTSTATUS NTAPI HoldingBusDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
@@ -103,6 +111,200 @@ static VOID Restart(VOID)
     BusDriver.MajorFunction[IRP_MJ_POWER] = HoldingBusDispatch;
     RequestStatus = STATUS_PENDING;
     BusHolds = FALSE;
+    FailedRequests = FailedCommits = 0;
+}
+
+/* Runs the later tries, whose pauses double, and answers their requests; returns how many there were */
+static ULONG RunRecovery(const char *Name, NTSTATUS Answer)
+{
+    IO_STATUS_BLOCK IoStatus = {0};
+    POWER_STATE State;
+    ULONG Tries = 0;
+
+    while (HostTimerSet(&Adapter->RecoveryTimer))
+    {
+        HOST_CHECK_MSG(++Tries == Adapter->RecoveryTries && Tries <= 10, "%s: try %u", Name, (unsigned)Tries);
+        if (Tries > 10)
+            break;
+        KeCancelTimer(&Adapter->RecoveryTimer);
+        Requests = 0;
+        LowerCalls = 1;
+        RequestDone = NULL;
+        Adapter->RecoveryDpc.DeferredRoutine(&Adapter->RecoveryDpc, Adapter->RecoveryDpc.DeferredContext, NULL, NULL);
+        HostRunWorkItems();
+        HOST_CHECK(Requests <= 1 && !Adapter->Level3TransitionOwnerThread);
+        if (Requests == 0 || !Accepted)
+            continue;
+        HOST_CHECK(RequestedState == PowerDeviceD0 && RequestDone != NULL && Adapter->RemoveRundownRef.Count != 0);
+        LowerStatus = Answer;
+        IoStatus.Status = SetPower(PowerDeviceD0);
+        LowerStatus = STATUS_SUCCESS;
+        State.DeviceState = PowerDeviceD0;
+        RequestDone(Fdo, IRP_MN_SET_POWER, State, RequestContext, &IoStatus);
+    }
+    HOST_CHECK_MSG(!Adapter->RecoveryActive && Adapter->RemoveRundownRef.Count == 0, "%s: the recovery did not end", Name);
+    return Tries;
+}
+
+static VOID SystemSleep(const char *Name)
+{
+    PIRP Irp = SendSystemPower(PowerSystemSleeping3);
+
+    AnswerRequest(Name, STATUS_SUCCESS);
+    CheckFinished(Name, Irp, STATUS_SUCCESS);
+    HOST_CHECK_MSG(Closed() && Adapter->DevicePowerState == PowerDeviceD3, "%s: the adapter does not sleep", Name);
+}
+
+static VOID SystemWake(const char *Name)
+{
+    PIRP Irp = SendSystemPower(PowerSystemWorking);
+
+    AnswerRequest(Name, STATUS_SUCCESS);
+    CheckFinished(Name, Irp, STATUS_SUCCESS);
+}
+
+static VOID CheckAwake(const char *Name)
+{
+    HOST_CHECK_MSG(Open() && Adapter->DevicePowerState == PowerDeviceD0 && !Adapter->DisplayCommitFailed && !Adapter->DisplayRestorePending &&
+                   !Adapter->KmtRequestsHeld && !HostTimerSet(&Adapter->RecoveryTimer), "%s: the adapter is not back", Name);
+}
+
+/* No memory for the device request of a wake: the system goes on, and the adapter follows later */
+static VOID TestWakeRequest(ULONG Failures, NTSTATUS Answer)
+{
+    const char *Name = Answer == STATUS_SUCCESS ? "no memory for the wake" : "the bus driver cannot wake";
+    ULONG Tries;
+    PIRP Irp;
+
+    Restart();
+    SystemSleep(Name);
+    FailedRequests = Failures;
+    Irp = SendSystemPower(PowerSystemWorking);
+    HOST_CHECK(Requests == 1);
+    if (Failures == 0)
+    {
+        LowerStatus = Answer;
+        AnswerRequest(Name, Answer);
+        LowerStatus = STATUS_SUCCESS;
+    }
+    CheckFinished(Name, Irp, STATUS_SUCCESS);
+    HOST_CHECK_MSG(!Adapter->KmtRequestsHeld, "%s: programs wait for ever", Name);
+    Tries = RunRecovery(Name, Answer);
+    if (Answer == STATUS_SUCCESS && Failures <= 10)
+    {
+        HOST_CHECK_MSG(Tries == Failures, "%s: %u tries for %u failures", Name, (unsigned)Tries, (unsigned)Failures);
+        CheckAwake(Name);
+        return;
+    }
+    HOST_CHECK_MSG(Tries == 10 && Adapter->DevicePowerState == PowerDeviceD3 && Closed() && !PnpFailed(), "%s: ended after %u tries", Name, (unsigned)Tries);
+    FailedRequests = 0;
+    Irp = SendSystemPower(PowerSystemSleeping3);
+    AnswerRequest(Name, STATUS_SUCCESS);
+    CheckFinished(Name, Irp, STATUS_SUCCESS);
+    SystemWake(Name);
+    CheckAwake(Name);
+}
+
+/* The adapter could not be prepared for the sleep and lost its power all the same */
+static VOID TestUnpreparedSleep(SYSTEM_POWER_STATE State, ULONG WakeFailures)
+{
+    static const char Name[] = "no memory for the sleep";
+    PIRP Irp;
+
+    Restart();
+    FailedRequests = 1;
+    Irp = SendSystemPower(State);
+    HOST_CHECK_MSG(Requests == 1, "%s: %u requests", Name, (unsigned)Requests);
+    CheckFinished(Name, Irp, STATUS_SUCCESS);
+    HOST_CHECK(Adapter->SystemPowerState == State && !Adapter->KmtRequestsHeld && !HostTimerSet(&Adapter->RecoveryTimer));
+    HOST_CHECK(!Adapter->TdrResetRequested);
+    /* The reset stays requested instead of running on the miniport of this test */
+    InterlockedExchange(&Adapter->TdrTimerActive, 0);
+    FailedRequests = WakeFailures;
+    Irp = SendSystemPower(PowerSystemWorking);
+    if (WakeFailures == 0)
+        AnswerRequest(Name, STATUS_SUCCESS);
+    CheckFinished(Name, Irp, STATUS_SUCCESS);
+    HOST_CHECK(RunRecovery(Name, STATUS_SUCCESS) == min(WakeFailures, 10));
+    HOST_CHECK_MSG(Adapter->TdrResetRequested == (WakeFailures <= 10), "%s: reset %d after %u failures", Name, (int)Adapter->TdrResetRequested,
+                   (unsigned)WakeFailures);
+    FailedRequests = 0;
+    Adapter->TdrResetRequested = 0;
+
+    /* A wake after a proper sleep needs no reset */
+    SystemSleep(Name);
+    SystemWake(Name);
+    CheckAwake(Name);
+    HOST_CHECK_MSG(!Adapter->TdrResetRequested, "%s: a second reset", Name);
+}
+
+/* The mode still cannot be set after the first tries of the wake */
+static VOID TestDarkDisplay(NTSTATUS Failure, ULONG Failures)
+{
+    static const char Name[] = "a dark display";
+    ULONG First = Failure == STATUS_NO_MEMORY ? 11 : 1, Tries;
+
+    Restart();
+    SystemSleep(Name);
+    CommitStatus = Failure;
+    FailedCommits = Failures;
+    SystemWake(Name);
+    HOST_CHECK(Open() && !Adapter->KmtRequestsHeld);
+    memset(Steps, 0, sizeof(Steps));
+    Tries = RunRecovery(Name, STATUS_SUCCESS);
+    if (Failures < First + 10)
+    {
+        HOST_CHECK_MSG(Tries == (Failures < First ? 0 : Failures - First + 1), "%s: %u tries for %u failures", Name, (unsigned)Tries, (unsigned)Failures);
+        HOST_CHECK_MSG(Tries == 0 || !strcmp(Steps + Tries, "rw"), "%s: %s", Name, Steps);
+        CheckAwake(Name);
+        return;
+    }
+    HOST_CHECK_MSG(Tries == 10 && Adapter->DisplayRestorePending && !strcmp(Steps, "cccccccccc"), "%s: ended after %u tries, %s", Name, (unsigned)Tries, Steps);
+    FailedCommits = 0;
+    SystemSleep(Name);
+    SystemWake(Name);
+    CheckAwake(Name);
+}
+
+/* The next sleep, a stop and another mode end the later tries */
+static VOID TestRecoveryEnds(VOID)
+{
+    Restart();
+    SystemSleep("the next sleep");
+    CommitStatus = STATUS_NO_MEMORY;
+    FailedCommits = ~0u;
+    SystemWake("the next sleep");
+    HOST_CHECK(HostTimerSet(&Adapter->RecoveryTimer));
+    SystemSleep("the next sleep");
+    HOST_CHECK_MSG(!HostTimerSet(&Adapter->RecoveryTimer) && !Adapter->RecoveryActive && !Adapter->RecoveryStops, "the tries go on in the sleep");
+    SystemWake("the next sleep");
+    HOST_CHECK_MSG(HostTimerSet(&Adapter->RecoveryTimer) && Adapter->RecoveryTries == 1, "a new wake does not start over");
+
+    /* The sleep comes while the worker is about to run */
+    KeCancelTimer(&Adapter->RecoveryTimer);
+    Adapter->SystemPowerState = PowerSystemSleeping3;
+    memset(Steps, 0, sizeof(Steps));
+    Adapter->RecoveryDpc.DeferredRoutine(&Adapter->RecoveryDpc, Adapter, NULL, NULL);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(!Steps[0] && !Adapter->RecoveryActive && !HostTimerSet(&Adapter->RecoveryTimer), "a try in the sleep: %s", Steps);
+    Adapter->SystemPowerState = PowerSystemWorking;
+
+    DxgkpScheduleRecovery(Adapter, TRUE);
+    HOST_CHECK(HostTimerSet(&Adapter->RecoveryTimer));
+    InterlockedExchange(&Adapter->RundownStarted, 1);
+    DxgkpStopTdrWatchdog(Adapter);
+    HOST_CHECK(!HostTimerSet(&Adapter->RecoveryTimer) && !Adapter->RecoveryActive);
+    DxgkpScheduleRecovery(Adapter, TRUE);
+    HOST_CHECK_MSG(!HostTimerSet(&Adapter->RecoveryTimer), "a stopped adapter tries again");
+    InterlockedExchange(&Adapter->RundownStarted, 0);
+
+    /* Another mode was set meanwhile, so only the picture is missing */
+    DxgkpScheduleRecovery(Adapter, TRUE);
+    Adapter->DisplayCommitFailed = FALSE;
+    memset(Steps, 0, sizeof(Steps));
+    HOST_CHECK(RunRecovery("another mode", STATUS_SUCCESS) == 1);
+    HOST_CHECK_MSG(!strcmp(Steps, "rw"), "another mode: %s", Steps);
+    FailedCommits = 0;
 }
 
 static VOID TestSleep(const char *Name, SYSTEM_POWER_STATE State, BOOLEAN Late)
@@ -163,6 +365,7 @@ static VOID TestWakeMode(const char *Name, NTSTATUS Failure, ULONG Failures, con
 
 int main(void)
 {
+    ULONG Failures;
     PIRP Irp;
 
     PsInitialSystemProcess = PsGetCurrentProcess();
@@ -200,12 +403,19 @@ int main(void)
     CheckFinished("the bus driver refuses", Irp, STATUS_UNSUCCESSFUL);
     HOST_CHECK(Open());
 
-    Restart();
-    RequestStatus = STATUS_INSUFFICIENT_RESOURCES;
-    Irp = SendSystemPower(PowerSystemSleeping3);
-    HOST_CHECK_MSG(Requests == 1, "no memory: %u requests", (unsigned)Requests);
-    CheckFinished("no memory for the request", Irp, STATUS_INSUFFICIENT_RESOURCES);
-    HOST_CHECK(Open());
+    for (Failures = 0; Failures <= 12; ++Failures)
+    {
+        TestWakeRequest(Failures, STATUS_SUCCESS);
+        TestWakeRequest(Failures, STATUS_UNSUCCESSFUL);
+        TestUnpreparedSleep(PowerSystemSleeping3, Failures);
+        TestUnpreparedSleep(PowerSystemHibernate, Failures);
+    }
+    for (Failures = 0; Failures <= 23; ++Failures)
+    {
+        TestDarkDisplay(STATUS_NO_MEMORY, Failures);
+        TestDarkDisplay(STATUS_UNSUCCESSFUL, Failures);
+    }
+    TestRecoveryEnds();
 
     Restart();
     Adapter->State = DxgkAdapterStateStopped;
@@ -244,6 +454,6 @@ int main(void)
     RequestStatus = STATUS_INSUFFICIENT_RESOURCES;
     Irp = SendSystemPower(PowerSystemWorking);
     HOST_CHECK_MSG(!Adapter->KmtRequestsHeld, "the adapter did not return and programs wait for ever");
-    free(Irp);
+    CheckFinished("a failed wake", Irp, STATUS_SUCCESS);
     return HOST_CHECK_DONE();
 }

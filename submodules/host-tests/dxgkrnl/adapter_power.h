@@ -140,6 +140,7 @@ NTSTATUS DxgkDisplayCommitVidPn(PDXGKRNL_ADAPTER Target)
 {
     HOST_CHECK(!Target->KmdExclusiveOwnerThread && !Target->KmdCallsBlocked);
     Step('c');
+    Target->DisplayCommitFailed = FailedCommits != 0;
     if (FailedCommits == 0)
         return STATUS_SUCCESS;
     FailedCommits--;
