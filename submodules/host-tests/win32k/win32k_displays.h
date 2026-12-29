@@ -472,7 +472,7 @@ PCURICON_OBJECT FASTCALL UserSetCursor(PCURICON_OBJECT New, BOOL ForceChange)
 }
 VOID IntRestorePointerShape(VOID) { }
 VOID IntCompositionOnDisplayChangeBegin(VOID) { }
-VOID IntCompositionOnDisplayChangeEnd(VOID) { }
+VOID IntCompositionOnDisplayChangeEnd(BOOL Changed) { }
 PDESKTOP FASTCALL IntGetActiveDesktop(VOID) { return &InputDesktop; }
 PWND FASTCALL UserGetInputDesktopWindow(VOID) { return NULL; }
 BOOL FASTCALL UserIsEnteredExclusive(VOID) { return TRUE; }
@@ -483,6 +483,7 @@ PMONITOR NTAPI UserMonitorFromPoint(POINTL Point, DWORD Flags) { return (PMONITO
 VOID FASTCALL IntUpdateMaximizedWindows(PWND Window) { }
 VOID UserDpiDisplaysChanged(PWND Window) { }
 VOID FASTCALL UserRedrawDesktop(VOID) { }
+BOOL IntCompositionRedrawLostPictures(VOID) { return FALSE; }
 PMONITOR NTAPI UserGetMonitorFromHDev(HDEV hDev) { return (PMONITOR)&InputDesktop; }
 NTSTATUS NTAPI UserUpdateMonitorSize(HDEV hDev) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI UserAttachMonitor(HDEV hDev) { return STATUS_SUCCESS; }

@@ -29,6 +29,7 @@ add_executable(dxgi_apitest
     swapchain_rules.cpp
     swapchain_size.cpp
     memory_query_cost.cpp
+    mode_change_frame.cpp
     mode_matching.cpp
     d3d11_level9.cpp
     factory_opengl.cpp
