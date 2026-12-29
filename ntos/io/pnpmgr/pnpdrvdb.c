@@ -178,6 +178,7 @@ typedef struct _IOP_DRIVER_DATABASE_CONFIGURATION
 {
     WCHAR Configuration[260];
     WCHAR ConfigurationId[260 + 200 + 260];
+    WCHAR RecordedId[260 + 200 + 260];
     WCHAR Service[260];
     WCHAR Description[512];
     WCHAR Manufacturer[512];
@@ -1103,12 +1104,154 @@ IopRequestSerialInstall(
 }
 
 static
+VOID
+IopDeleteRegistryTree(
+    _In_ HANDLE Key)
+{
+    PKEY_BASIC_INFORMATION Information;
+    UNICODE_STRING Name;
+    HANDLE SubKey;
+    ULONG Index = 0, Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Key != NULL);
+
+    for (;;)
+    {
+        Status = ZwEnumerateKey(Key, Index, KeyBasicInformation, NULL, 0, &Length);
+        if (Status != STATUS_BUFFER_OVERFLOW && Status != STATUS_BUFFER_TOO_SMALL)
+            break;
+        Information = ExAllocatePoolWithTag(PagedPool, Length, TAG_IO);
+        if (!Information)
+            break;
+        Status = ZwEnumerateKey(Key, Index, KeyBasicInformation, Information, Length, &Length);
+        if (NT_SUCCESS(Status))
+        {
+            Name.Buffer = Information->Name;
+            Name.Length = Name.MaximumLength = (USHORT)Information->NameLength;
+            Status = IopOpenRegistryKeyEx(&SubKey, Key, &Name, KEY_ALL_ACCESS);
+            if (NT_SUCCESS(Status))
+            {
+                IopDeleteRegistryTree(SubKey);
+                Status = ZwDeleteKey(SubKey);
+                ZwClose(SubKey);
+            }
+        }
+        if (!NT_SUCCESS(Status))
+            Index++;
+        ExFreePoolWithTag(Information, TAG_IO);
+    }
+}
+
+/* A driver of the same class takes the driver key over, as on Windows 11 */
+static
+VOID
+IopRemoveDeviceConfiguration(
+    _In_ HANDLE InstanceKey,
+    _In_opt_ PCWSTR NewClass)
+{
+    static const PCWSTR Names[] =
+    {
+        L"Service", L"ClassGUID", L"Mfg", L"LowerFilters", L"UpperFilters", L"Driver"
+    };
+    PKEY_VALUE_FULL_INFORMATION ConfigFlags;
+    UNICODE_STRING Name;
+    HANDLE DriverKey;
+    WCHAR OldClass[39];
+    PWSTR Driver;
+    ULONG Index, Flags, NewFlags;
+    BOOLEAN KeepDriverKey;
+
+    PAGED_CODE();
+    ASSERT(InstanceKey != NULL);
+
+    KeepDriverKey = NewClass &&
+                    IopGetDriverDatabaseString(InstanceKey, L"ClassGUID", OldClass, RTL_NUMBER_OF(OldClass)) &&
+                    !_wcsicmp(OldClass, NewClass);
+
+    Driver = ExAllocatePoolWithTag(PagedPool, RTL_FIELD_SIZE(IOP_DRIVER_DATABASE_CONFIGURATION, Token), TAG_IO);
+    if (Driver && !KeepDriverKey &&
+        IopGetDriverDatabaseString(InstanceKey, L"Driver", Driver,
+                                   RTL_FIELD_SIZE(IOP_DRIVER_DATABASE_CONFIGURATION, Token) / sizeof(WCHAR)) &&
+        NT_SUCCESS(IopOpenDriverDatabaseKey(&DriverKey,
+                                            NULL,
+                                            L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Class\\%s",
+                                            Driver,
+                                            KEY_ALL_ACCESS)))
+    {
+        IopDeleteRegistryTree(DriverKey);
+        ZwDeleteKey(DriverKey);
+        ZwClose(DriverKey);
+    }
+    if (Driver)
+        ExFreePoolWithTag(Driver, TAG_IO);
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Names) - (KeepDriverKey ? 1 : 0); Index++)
+    {
+        RtlInitUnicodeString(&Name, Names[Index]);
+        ZwDeleteValueKey(InstanceKey, &Name);
+    }
+
+    PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_DriverRank, DEVPROP_TYPE_EMPTY, 0, NULL);
+    PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_ConfigurationId, DEVPROP_TYPE_EMPTY, 0, NULL);
+
+    if (NT_SUCCESS(IopGetRegistryValue(InstanceKey, L"ConfigFlags", &ConfigFlags)))
+    {
+        if (ConfigFlags->Type == REG_DWORD && ConfigFlags->DataLength == sizeof(Flags))
+        {
+            RtlCopyMemory(&Flags, (PUCHAR)ConfigFlags + ConfigFlags->DataOffset, sizeof(Flags));
+            NewFlags = Flags & ~(CONFIGFLAG_REINSTALL | CONFIGFLAG_FAILEDINSTALL);
+            if (NewFlags != Flags)
+                IopSetDriverDatabaseValue(InstanceKey, L"ConfigFlags", REG_DWORD, &NewFlags, sizeof(NewFlags));
+        }
+        ExFreePool(ConfigFlags);
+    }
+}
+
+/* A recorded configuration reads "INF:matching ID,section"; another ID of the same section is the same driver */
+static
+BOOLEAN
+IopIsConfigurationRecorded(
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
+    _In_ PCWSTR InfName,
+    _Inout_ PIOP_DRIVER_DATABASE_CONFIGURATION Config)
+{
+    PWSTR InfEnd, Section;
+    DEVPROPTYPE Type;
+    ULONG Size;
+
+    PAGED_CODE();
+    ASSERT(PhysicalDeviceObject != NULL);
+    ASSERT(InfName[0] != UNICODE_NULL);
+    ASSERT(Config->Configuration[0] != UNICODE_NULL);
+
+    if (!NT_SUCCESS(IoGetDevicePropertyData(PhysicalDeviceObject, &DEVPKEY_Device_ConfigurationId, 0, 0,
+                                            sizeof(Config->RecordedId), Config->RecordedId, &Size, &Type)) ||
+        Type != DEVPROP_TYPE_STRING || Size < sizeof(WCHAR))
+    {
+        return FALSE;
+    }
+
+    ASSERT(Size <= sizeof(Config->RecordedId));
+    Config->RecordedId[Size / sizeof(WCHAR) - 1] = UNICODE_NULL;
+
+    InfEnd = wcschr(Config->RecordedId, L':');
+    Section = wcsrchr(Config->RecordedId, L',');
+    if (!InfEnd || !Section || Section < InfEnd)
+        return FALSE;
+    *InfEnd = UNICODE_NULL;
+    return !_wcsicmp(Config->RecordedId, InfName) && !_wcsicmp(Section + 1, Config->Configuration);
+}
+
+static
 BOOLEAN
 IopApplyDriverDatabaseMatch(
     _In_ HANDLE Database,
     _In_ HANDLE InstanceKey,
-    _In_ PCUNICODE_STRING InstancePath,
-    _In_ PIOP_DRIVER_DATABASE_MATCH Match)
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ PIOP_DRIVER_DATABASE_MATCH Match,
+    _Inout_ PBOOLEAN Replace)
 {
     UNICODE_STRING DeviceU = RTL_CONSTANT_STRING(L"Device");
     UNICODE_STRING StringsU = RTL_CONSTANT_STRING(L"Strings");
@@ -1128,8 +1271,18 @@ IopApplyDriverDatabaseMatch(
 
     if (!NT_SUCCESS(IopOpenDriverDatabaseKey(&Package, Database, L"DriverPackages\\%s", Match->PackageId, KEY_READ)) ||
         !NT_SUCCESS(IopOpenDriverDatabaseKey(&Descriptor, Package, L"Descriptors\\%s", Match->DeviceId, KEY_READ)) ||
-        !IopGetDriverDatabaseString(Descriptor, L"Configuration", Config->Configuration, RTL_NUMBER_OF(Config->Configuration)) ||
-        !NT_SUCCESS(IopOpenDriverDatabaseKey(&Configuration, Package, L"Configurations\\%s", Config->Configuration, KEY_READ)) ||
+        !IopGetDriverDatabaseString(Descriptor, L"Configuration", Config->Configuration, RTL_NUMBER_OF(Config->Configuration)))
+    {
+        goto Cleanup;
+    }
+
+    if (*Replace && IopIsConfigurationRecorded(DeviceNode->PhysicalDeviceObject, Match->InfName, Config))
+    {
+        *Replace = FALSE;
+        goto Cleanup;
+    }
+
+    if (!NT_SUCCESS(IopOpenDriverDatabaseKey(&Configuration, Package, L"Configurations\\%s", Config->Configuration, KEY_READ)) ||
         !IopGetDriverDatabaseString(Configuration, L"Service", Config->Service, RTL_NUMBER_OF(Config->Service)) ||
         !IopDriverDatabaseServiceInstalled(Config->Service) ||
         !NT_SUCCESS(RtlStringFromGUID(&Match->ClassGuid, &GuidString)))
@@ -1149,6 +1302,12 @@ IopApplyDriverDatabaseMatch(
             goto Cleanup;
         }
         Flags = 0;
+    }
+
+    if (*Replace)
+    {
+        IopRemoveDeviceConfiguration(InstanceKey, GuidString.Buffer);
+        *Replace = FALSE;
     }
 
     for (Index = 0; Index < GuidString.Length / sizeof(WCHAR); Index++)
@@ -1196,7 +1355,7 @@ IopApplyDriverDatabaseMatch(
     IopApplyDriverDatabaseSecurity(InstanceKey, Configuration);
 
     IopApplyDriverDatabaseFilters(InstanceKey, Configuration);
-    IopApplyDriverDatabaseInterfaces(InstancePath, Configuration);
+    IopApplyDriverDatabaseInterfaces(&DeviceNode->InstancePath, Configuration);
     IopApplyDriverDatabaseDriverKey(InstanceKey, Configuration, Match, Config);
     IopApplyDriverDatabaseServices(Configuration, Config);
 
@@ -1230,7 +1389,8 @@ Cleanup:
 BOOLEAN
 NTAPI
 IopConfigureDeviceFromDriverDatabase(
-    _In_ PDEVICE_NODE DeviceNode)
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ BOOLEAN IdsChanged)
 {
     UNICODE_STRING DatabaseU = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\DriverDatabase");
     PKEY_VALUE_FULL_INFORMATION Ids[2] = { NULL, NULL };
@@ -1254,7 +1414,7 @@ IopConfigureDeviceFromDriverDatabase(
     if (!NT_SUCCESS(IopOpenInstanceKeyByPath(&DeviceNode->InstancePath, &InstanceKey)))
         return FALSE;
 
-    if (NT_SUCCESS(IopGetRegistryValue(InstanceKey, L"Service", &Service)))
+    if (!IdsChanged && NT_SUCCESS(IopGetRegistryValue(InstanceKey, L"Service", &Service)))
     {
         if (Service->Type == REG_SZ && Service->DataLength == sizeof(L"serial") &&
             !_wcsnicmp((PWSTR)((PUCHAR)Service + Service->DataOffset), L"serial", RTL_NUMBER_OF(L"serial")))
@@ -1300,7 +1460,9 @@ IopConfigureDeviceFromDriverDatabase(
     }
 
     if (Matches[0].Found)
-        Applied = IopApplyDriverDatabaseMatch(Database, InstanceKey, &DeviceNode->InstancePath, &Matches[0]);
+        Applied = IopApplyDriverDatabaseMatch(Database, InstanceKey, DeviceNode, &Matches[0], &IdsChanged);
+    if (IdsChanged)
+        IopRemoveDeviceConfiguration(InstanceKey, NULL);
 
     for (List = 0; List < RTL_NUMBER_OF(Ids); List++)
     {
