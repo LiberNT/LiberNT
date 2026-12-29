@@ -14,7 +14,7 @@
 
 #define PORTS 4
 
-typedef struct { BOOLEAN Powered, Attached, Enabled, Other; ULONG Resets, Restores, Removes; } PORT;
+typedef struct { BOOLEAN Powered, Attached, Enabled, Other, NoPower, Overcurrent, Broken; ULONG Resets, Restores, Removes, PowerOns, Failures; LONG Fails; } PORT;
 
 static USBHUB_FDO_EXTENSION Hub;
 static USBHUB_PORT_DATA PortData[PORTS];
@@ -26,8 +26,8 @@ static PORT Port[PORTS];
 static int Device[PORTS][2];
 static PREQUEST_POWER_COMPLETE Complete;
 static PVOID CompleteContext;
-static ULONG Passed, Enumerations;
-static BOOLEAN Woken, StatusFails, Deleted, HoldWorker, Removing;
+static ULONG Passed, Enumerations, Transfers;
+static BOOLEAN Woken, StatusFails, Deleted, HoldWorker, Removing, Retrying;
 static LONG FailAfter = -1, NoMemory;
 static const char *Case;
 
@@ -111,7 +111,7 @@ static NTSTATUS PortRequest(struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST *Urb)
     PORT *This = &Port[Urb->Index - 1];
 
     HOST_CHECK(Urb->Index >= 1 && Urb->Index <= PORTS);
-    HOST_CHECK_MSG(!Woken || Removing, "%s: port %u is used after the wake was passed on", Case, Urb->Index);
+    HOST_CHECK_MSG(!Woken || Removing || Retrying, "%s: port %u is used after the wake was passed on", Case, Urb->Index);
     if (StatusFails)
         return STATUS_DEVICE_NOT_CONNECTED;
     if (NoMemory > 0)
@@ -119,8 +119,16 @@ static NTSTATUS PortRequest(struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST *Urb)
         NoMemory--;
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    if (This->Fails > 0)
+    {
+        This->Fails--;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     if (Urb->Request == USB_REQUEST_SET_FEATURE && Urb->Value == USBHUB_FEATURE_PORT_POWER)
-        This->Powered = TRUE;
+    {
+        This->PowerOns++;
+        This->Powered = !This->NoPower;
+    }
     if (Urb->Request == USB_REQUEST_CLEAR_FEATURE && Urb->Value == USBHUB_FEATURE_PORT_ENABLE)
         This->Enabled = FALSE;
     if (Urb->Request == USB_REQUEST_SET_FEATURE && Urb->Value == USBHUB_FEATURE_PORT_RESET)
@@ -132,6 +140,7 @@ static NTSTATUS PortRequest(struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST *Urb)
     {
         Status->AsUlong32 = 0;
         Status->PortStatus.Usb20PortStatus.PortPower = This->Powered;
+        Status->PortStatus.Usb20PortStatus.OverCurrent = This->Overcurrent;
         Status->PortStatus.Usb20PortStatus.CurrentConnectStatus = This->Powered && This->Attached;
         Status->PortStatus.Usb20PortStatus.PortEnabledDisabled = This->Enabled;
     }
@@ -150,6 +159,11 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         HOST_CHECK(DeviceObject == &HubPdo && Stack->Parameters.Power.Type == SystemPowerState);
         Passed++;
         Woken = TRUE;
+        return STATUS_PENDING;
+    }
+    if (Stack->Parameters.Others.Argument1 == &Hub.SCEWorkerUrb)
+    {
+        Transfers++;
         return STATUS_PENDING;
     }
     if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_USB_SUBMIT_URB)
@@ -249,7 +263,7 @@ static VOID Start(const char *Name)
     memset(Child, 0, sizeof(Child));
     memset(Port, 0, sizeof(Port));
     StatusFails = FALSE;
-    Enumerations = 0;
+    Enumerations = Transfers = 0;
     NoMemory = 0;
     HubPdo.StackSize = 1;
     HubPdo.AttachedDevice = NULL;
@@ -269,6 +283,7 @@ static VOID Start(const char *Name)
     KeInitializeSemaphore(&Hub.ResetDeviceSemaphore, 1, 1);
     KeInitializeSemaphore(&Hub.HubPortSemaphore, 1, 1);
     KeInitializeEvent(&Hub.PendingRequestEvent, NotificationEvent, FALSE);
+    KeInitializeEvent(&Hub.StatusChangeEvent, NotificationEvent, FALSE);
     KeInitializeSpinLock(&Hub.RelationsWorkerSpinLock);
     KeInitializeSpinLock(&Hub.WorkItemSpinLock);
     KeInitializeSpinLock(&Hub.CheckIdleSpinLock);
@@ -329,6 +344,330 @@ static VOID CheckAlive(VOID)
                                                     : Enumerations && PortData[Index].ConnectionStatus == DeviceConnected,
                        "%s: the device of port %u stays dead", Case, Index + 1);
     }
+}
+
+/* The enumeration as the hub runs it for the ports it lists as connected without a device */
+static VOID Enumerate(VOID)
+{
+    ULONG Index;
+
+    if (!(Hub.HubFlags & USBHUB_FDO_FLAG_DO_ENUMERATION) || (Hub.HubFlags & USBHUB_FDO_FLAG_DEVICE_FAILED))
+        return;
+    Hub.HubFlags &= ~USBHUB_FDO_FLAG_DO_ENUMERATION;
+    for (Index = 0; Index < PORTS; Index++)
+    {
+        if (PortData[Index].DeviceObject || PortData[Index].ConnectionStatus != DeviceConnected)
+            continue;
+        if (NoMemory > 0 || StatusFails)
+        {
+            PortData[Index].ConnectionStatus = DeviceGeneralFailure;
+            Hub.HubFlags |= USBHUB_FDO_FLAG_DEVICE_FAILED;
+            return;
+        }
+        if (!Port[Index].Powered || !Port[Index].Attached || Port[Index].Broken)
+        {
+            Port[Index].Failures++;
+            PortData[Index].ConnectionStatus = Port[Index].Broken ? DeviceFailedEnumeration : NoDeviceConnected;
+            continue;
+        }
+        Port[Index].Enabled = TRUE;
+        Child[Index].DeviceHandle = (PUSB_DEVICE_HANDLE)&Device[Index][0];
+        PortData[Index].DeviceObject = &ChildPdo[Index];
+        while (!IsListEmpty(&Hub.PdoList))
+            RemoveHeadList(&Hub.PdoList);
+    }
+}
+
+static VOID RetryOnce(VOID)
+{
+    HostExpireTimer(&Hub.RestoreRetryTimer);
+    HostRunDpc(&Hub.RestoreRetryDpc);
+    Retrying = TRUE;
+    HostRunWorkItems();
+    Retrying = FALSE;
+    HOST_CHECK_MSG(KeReadStateSemaphore(&Hub.HubSemaphore) == 1 && KeReadStateSemaphore(&Hub.RestoreSemaphore) == 1 &&
+                   KeReadStateSemaphore(&Hub.ResetDeviceSemaphore) == 1 && Hub.PendingRequestCount == 1,
+                   "%s: the hub is held after a retry", Case);
+}
+
+static ULONG Retry(ULONG Limit)
+{
+    ULONGLONG Total = 0;
+    ULONG Tries = 0;
+
+    while (Tries < Limit && HostTimerSet(&Hub.RestoreRetryTimer))
+    {
+        HOST_CHECK_MSG((LONGLONG)Hub.RestoreRetryTimer.DueTime.QuadPart < 0, "%s: the pause is not relative", Case);
+        Total += (ULONGLONG)-(LONGLONG)Hub.RestoreRetryTimer.DueTime.QuadPart / 10000;
+        Tries++;
+        RetryOnce();
+        Enumerate();
+    }
+    HOST_CHECK_MSG(Tries <= 10 && Total <= 102300, "%s: %u retries over %llu ms", Case, Tries, (unsigned long long)Total);
+    return Tries;
+}
+
+static BOOLEAN IsPending(ULONG Index)
+{
+    return PortData[Index].NeedsRestore;
+}
+
+/* Every device works, as it was or as a new one, and nothing is left to do */
+static VOID CheckRecovered(VOID)
+{
+    ULONG Index;
+
+    HOST_CHECK_MSG(!HostTimerSet(&Hub.RestoreRetryTimer) && !(Hub.HubFlags & USBHUB_FDO_FLAG_DEVICE_FAILED),
+                   "%s: the hub is not done or marked as failed", Case);
+    for (Index = 0; Index < PORTS; Index++)
+    {
+        HOST_CHECK_MSG(Port[Index].Powered && !IsPending(Index), "%s: port %u has no power or is not done", Case, Index + 1);
+        if (Index < PORTS - 1)
+            HOST_CHECK_MSG(PortData[Index].DeviceObject && Child[Index].DeviceHandle && Port[Index].Enabled,
+                           "%s: the device of port %u stays dead", Case, Index + 1);
+    }
+}
+
+static BOOLEAN IsAnyPending(VOID)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < PORTS; Index++)
+        if (IsPending(Index))
+            return TRUE;
+    return FALSE;
+}
+
+/* The retries ended without a result: the port stays marked, and a change on the hub starts them again */
+static VOID CheckGivenUp(ULONG Tries)
+{
+    ULONG Index;
+
+    HOST_CHECK_MSG(Tries == 10 && !HostTimerSet(&Hub.RestoreRetryTimer), "%s: given up after %u retries",
+                   Case, Tries);
+    for (Index = 0; Index < PORTS; Index++)
+        Port[Index].Fails = 0;
+    NoMemory = 0;
+    USBH_ResumePortRestore(&Hub);
+    HOST_CHECK_MSG(HostTimerSet(&Hub.RestoreRetryTimer), "%s: a change on the hub starts nothing", Case);
+    Retry(100);
+    CheckRecovered();
+}
+
+static VOID Sleep(BOOLEAN LosePower)
+{
+    SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+    HOST_CHECK_MSG(!HostTimerSet(&Hub.RestoreRetryTimer), "%s: a retry is due in the sleep", Case);
+    LosePorts(LosePower);
+}
+
+/* A request that finds no memory, for the whole hub or for one port, at and beyond every limit */
+static VOID TestShortages(VOID)
+{
+    static const LONG Counts[] = { 1, 4, 5, 9, 10, 11, 12, 40, 43, 44, 45, 87, 88, 89, 120, 400 };
+    ULONG Lost, Count, Index, Tries;
+
+    for (Lost = 0; Lost < 2; Lost++)
+    {
+        for (Count = 0; Count < RTL_NUMBER_OF(Counts); Count++)
+        {
+            Start("requests of the hub without memory");
+            Sleep(Lost != 0);
+            NoMemory = Counts[Count];
+            SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+            if (Counts[Count] <= 44)
+                CheckAlive();
+            for (Index = 0; Index < PORTS - 1; Index++)
+                HOST_CHECK_MSG(PortData[Index].DeviceObject, "%s: %d failures read as port %u being empty", Case,
+                               Counts[Count], Index + 1);
+            Tries = Retry(100);
+            HOST_CHECK_MSG(Counts[Count] > 80 || !IsAnyPending(), "%s: %d failures end the retries", Case, Counts[Count]);
+            if (!IsAnyPending())
+                CheckRecovered();
+            else
+                CheckGivenUp(Tries);
+        }
+    }
+
+    for (Count = 0; Count <= 60; Count++)
+    {
+        for (Index = 0; Index < PORTS; Index++)
+        {
+            ULONG Other;
+
+            Start("requests of one port without memory");
+            Sleep(TRUE);
+            Port[Index].Fails = (LONG)Count;
+            SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+            for (Other = 0; Other < PORTS - 1; Other++)
+                if (Other != Index)
+                    CheckRestored(Other, 1);
+            HOST_CHECK_MSG(Port[PORTS - 1].Powered || Index == PORTS - 1, "%s: the empty port has no power", Case);
+            Tries = Retry(100);
+            HOST_CHECK_MSG(Count > (11 + 8) * 2 || !IsAnyPending(), "%s: %u failures end the retries", Case, Count);
+            if (!IsAnyPending())
+                CheckRecovered();
+            else
+                CheckGivenUp(Tries);
+            for (Other = 0; Other < PORTS - 1; Other++)
+                if (Other != Index)
+                    CheckRestored(Other, 1);
+        }
+    }
+}
+
+/* Each way in which the retries end */
+static VOID TestEnds(VOID)
+{
+    ULONG Index, Tries;
+
+    Start("no memory at all");
+    Sleep(TRUE);
+    NoMemory = MAXLONG;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    HOST_CHECK_MSG(!Enumerations, "%s: a device is given up although the hub never answered", Case);
+    Tries = Retry(100);
+    HOST_CHECK_MSG(Tries == 10, "%s: %u retries", Case, Tries);
+    for (Index = 0; Index < PORTS; Index++)
+        HOST_CHECK_MSG(IsPending(Index) && (Index == PORTS - 1 || PortData[Index].DeviceObject),
+                       "%s: port %u is forgotten", Case, Index + 1);
+    NoMemory = 0;
+    USBH_ResumePortRestore(&Hub);
+    HOST_CHECK_MSG(HostTimerSet(&Hub.RestoreRetryTimer), "%s: a change on the hub starts nothing", Case);
+    Tries = Retry(100);
+    HOST_CHECK(Tries >= 1);
+    CheckRecovered();
+    USBH_ResumePortRestore(&Hub);
+    HOST_CHECK_MSG(!HostTimerSet(&Hub.RestoreRetryTimer), "%s: a change starts a retry without need", Case);
+
+    Start("the next sleep");
+    Sleep(TRUE);
+    NoMemory = MAXLONG;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    Retry(3);
+    HOST_CHECK(HostTimerSet(&Hub.RestoreRetryTimer));
+    Sleep(TRUE);
+    USBH_ResumePortRestore(&Hub);
+    HOST_CHECK_MSG(!HostTimerSet(&Hub.RestoreRetryTimer), "%s: a change starts a retry in the sleep", Case);
+    NoMemory = 0;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    CheckRecovered();
+    for (Index = 0; Index < PORTS - 1; Index++)
+        CheckRestored(Index, 1);
+
+    Start("a sleep while a retry is queued");
+    Sleep(TRUE);
+    NoMemory = 100;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    HostExpireTimer(&Hub.RestoreRetryTimer);
+    HostRunDpc(&Hub.RestoreRetryDpc);
+    NoMemory = 0;
+    Sleep(TRUE);
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    CheckRecovered();
+
+    Start("the hub stops");
+    Sleep(TRUE);
+    NoMemory = MAXLONG;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    USBH_StopPortRestore(&Hub);
+    HOST_CHECK(!HostTimerSet(&Hub.RestoreRetryTimer) && !Hub.RestoreRetryActive);
+    USBH_ResumePortRestore(&Hub);
+    HOST_CHECK(!HostTimerSet(&Hub.RestoreRetryTimer));
+    USBH_StopPortRestore(&Hub);
+
+    Start("a retry is queued when the hub stops");
+    Sleep(TRUE);
+    NoMemory = 100;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    HostExpireTimer(&Hub.RestoreRetryTimer);
+    HostRunDpc(&Hub.RestoreRetryDpc);
+    USBH_StopPortRestore(&Hub);
+    Index = (ULONG)NoMemory;
+    HostRunWorkItems();
+    HOST_CHECK_MSG((ULONG)NoMemory == Index && !Hub.RestoreRetryActive && !HostTimerSet(&Hub.RestoreRetryTimer),
+                   "%s: the retry still uses the ports", Case);
+
+    Start("the port is empty");
+    Sleep(TRUE);
+    Port[1].Attached = FALSE;
+    NoMemory = 100;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    HOST_CHECK(PortData[1].DeviceObject != NULL);
+    NoMemory = 0;
+    Retry(100);
+    HOST_CHECK_MSG(!PortData[1].DeviceObject && PortData[1].ConnectionStatus == NoDeviceConnected && !IsPending(1) &&
+                   Port[1].Powered && Port[1].Removes == 1 && !HostTimerSet(&Hub.RestoreRetryTimer),
+                   "%s: it is not done", Case);
+    HOST_CHECK(PortData[0].DeviceObject && Port[0].Enabled && PortData[2].DeviceObject && Port[2].Enabled);
+
+    Start("the port never gets power");
+    Sleep(TRUE);
+    Port[1].NoPower = TRUE;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    CheckRestored(0, 1);
+    CheckRestored(2, 1);
+    HOST_CHECK(PortData[1].DeviceObject && IsPending(1));
+    Tries = Retry(100);
+    HOST_CHECK_MSG(Port[1].PowerOns == 5 && Tries < 10 && !PortData[1].DeviceObject && !IsPending(1),
+                   "%s: %u requests for power, %u retries", Case, Port[1].PowerOns, Tries);
+
+    Start("overcurrent");
+    Sleep(TRUE);
+    Port[1].Overcurrent = Port[1].NoPower = TRUE;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    HOST_CHECK_MSG(!Port[1].PowerOns && !IsPending(1) && !HostTimerSet(&Hub.RestoreRetryTimer),
+                   "%s: the port is switched on %u times", Case, Port[1].PowerOns);
+
+    Start("a device that cannot be enumerated");
+    Sleep(TRUE);
+    Port[1].Other = Port[1].Broken = TRUE;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    Enumerate();
+    Tries = Retry(100);
+    HOST_CHECK_MSG(Port[1].Failures <= 5 && Tries < 10 && !IsPending(1), "%s: enumerated %u times, %u retries", Case,
+                   Port[1].Failures, Tries);
+
+    Start("the enumeration finds no memory");
+    Sleep(TRUE);
+    Port[1].Other = TRUE;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    NoMemory = MAXLONG;
+    KeSetEvent(&Hub.StatusChangeEvent, 0, FALSE);
+    Hub.SCEIrp = IoAllocateIrp(1, FALSE);
+    Enumerate();
+    HOST_CHECK(Hub.HubFlags & USBHUB_FDO_FLAG_DEVICE_FAILED);
+    Retry(2);
+    HOST_CHECK(!Transfers);
+    NoMemory = 0;
+    Retry(100);
+    CheckRecovered();
+    HOST_CHECK_MSG(Transfers == 1, "%s: %u requests for the changes of the hub", Case, Transfers);
+    IoFreeIrp(Hub.SCEIrp);
+    Hub.SCEIrp = NULL;
+
+    Start("the system device");
+    IoAcquireRemoveLock(&Hub.RestoreLock, NULL);
+    IoReleaseRemoveLock(&Hub.RestoreLock, NULL);
+    Child[1].SystemPathCount = 1;
+    Sleep(TRUE);
+    NoMemory = 100;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    NoMemory = 0;
+    Retry(100);
+    CheckRestored(1, 1);
+    CheckRecovered();
+    Child[1].SystemPathCount = 0;
+
+    Start("the hub does not answer for a while");
+    Sleep(TRUE);
+    StatusFails = TRUE;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    HOST_CHECK_MSG(!Enumerations && PortData[0].DeviceObject && IsPending(0), "%s: its device is given up", Case);
+    Retry(4);
+    StatusFails = FALSE;
+    Retry(100);
+    CheckRecovered();
 }
 
 int main(void)
@@ -425,12 +764,21 @@ int main(void)
             CheckRestored(Index, 1);
     }
 
-    Start("the bus has no memory");
-    SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
-    LosePorts(FALSE);
-    NoMemory = MAXLONG;
-    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
-    CheckAlive();
+    for (Lost = 10; Lost <= 11; Lost++)
+    {
+        Start(Lost == 10 ? "ten failed requests" : "eleven failed requests");
+        SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+        LosePorts(TRUE);
+        NoMemory = (LONG)Lost;
+        SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        HOST_CHECK(NoMemory == 0);
+        CheckAlive();
+        for (Index = 0; Index < PORTS - 1; Index++)
+            CheckRestored(Index, 1);
+    }
+
+    TestShortages();
+    TestEnds();
 
     Start("many sleeps");
     for (Round = 1; Round <= 20; Round++)
@@ -445,10 +793,11 @@ int main(void)
     }
     HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Memory, "%s: the hub keeps memory", Case);
 
-    /* The hub is removed in its sleep, or while its wake waits for a worker */
-    for (Lost = 0; Lost < 2; Lost++)
+    /* The hub is removed in its sleep, while its wake waits for a worker, or while a retry is due or queued */
+    for (Lost = 0; Lost < 4; Lost++)
     {
-        Start(Lost ? "hub removed while it wakes" : "hub removed in its sleep");
+        Start(Lost == 0 ? "hub removed in its sleep" : Lost == 1 ? "hub removed while it wakes" :
+              Lost == 2 ? "hub removed before a retry" : "hub removed while a retry is queued");
         Hub.PortData = ExAllocatePoolWithTag(NonPagedPool, sizeof(PortData), USB_HUB_TAG);
         memset(Hub.PortData, 0, sizeof(PortData));
         Hub.HubDescriptor = ExAllocatePoolWithTag(NonPagedPool, sizeof(Descriptor), USB_HUB_TAG);
@@ -456,10 +805,19 @@ int main(void)
         Hub.ResetPortIrp = IoAllocateIrp(1, FALSE);
         SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
         LosePorts(TRUE);
-        HoldWorker = Lost != 0;
+        HoldWorker = Lost == 1;
+        if (Lost > 1)
+            NoMemory = MAXLONG;
         if (Lost)
             SystemPower(PowerSystemWorking, STATUS_SUCCESS);
         HoldWorker = FALSE;
+        if (Lost > 1)
+            HOST_CHECK(HostTimerSet(&Hub.RestoreRetryTimer));
+        if (Lost == 3)
+        {
+            HostExpireTimer(&Hub.RestoreRetryTimer);
+            HostRunDpc(&Hub.RestoreRetryDpc);
+        }
         Removing = TRUE;
         RemoveIrp = IoAllocateIrp(2, FALSE);
         IoSetNextIrpStackLocation(RemoveIrp);
@@ -468,13 +826,17 @@ int main(void)
         USBH_FdoRemoveDevice(&Hub, RemoveIrp);
         HOST_CHECK_MSG(Deleted && (!Lost || Passed == 1), "%s: the wake was passed on %u times", Case, Passed);
         HostRunWorkItems();
+        HOST_CHECK_MSG(!HostTimerSet(&Hub.RestoreRetryTimer), "%s: a retry is still due", Case);
         Removing = FALSE;
     }
 
     /* A hub without memory for its wake is not added */
-    HubPdo.AttachedDevice = NULL;
-    HostPoolFailAfter = 0;
-    HOST_CHECK(USBH_AddDevice(&Driver, &HubPdo) == STATUS_INSUFFICIENT_RESOURCES && Deleted && !HubPdo.AttachedDevice);
+    for (Lost = 0; Lost < 2; Lost++)
+    {
+        HubPdo.AttachedDevice = NULL;
+        HostPoolFailAfter = (LONG)Lost;
+        HOST_CHECK(USBH_AddDevice(&Driver, &HubPdo) == STATUS_INSUFFICIENT_RESOURCES && Deleted && !HubPdo.AttachedDevice);
+    }
     HostPoolFailAfter = -1;
     return HOST_CHECK_DONE();
 }

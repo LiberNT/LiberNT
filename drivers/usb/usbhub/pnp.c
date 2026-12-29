@@ -2149,6 +2149,10 @@ USBH_FdoStopDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
 {
     NTSTATUS Status;
 
+    USBH_StopPortRestore(HubExtension);
+    KeWaitForSingleObject(&HubExtension->RestoreSemaphore, Executive, KernelMode, FALSE, NULL);
+    KeReleaseSemaphore(&HubExtension->RestoreSemaphore, LOW_REALTIME_PRIORITY, 1, FALSE);
+
     HubExtension->HubFlags |= USBHUB_FDO_FLAG_DEVICE_STOPPING;
 
     USBH_HubCompletePortWakeIrps(HubExtension, STATUS_CANCELLED);
@@ -2192,9 +2196,12 @@ USBH_FdoRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
     DPRINT("USBH_FdoRemoveDevice: HubExtension - %p\n", HubExtension);
 
     /* A wake under way still uses the hub and its ports */
+    USBH_StopPortRestore(HubExtension);
     Status = IoAcquireRemoveLock(&HubExtension->RestoreLock, Irp);
     ASSERT(NT_SUCCESS(Status));
     IoReleaseRemoveLockAndWait(&HubExtension->RestoreLock, Irp);
+    KeFlushQueuedDpcs();
+    ASSERT(!HubExtension->RestoreRetryActive);
 
     HubDescriptor = HubExtension->HubDescriptor;
 
@@ -2245,6 +2252,7 @@ USBH_FdoRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
 
     IoDetachDevice(HubExtension->LowerDevice);
     IoFreeWorkItem(HubExtension->RestoreWorkItem);
+    IoFreeWorkItem(HubExtension->RestoreRetryWorkItem);
     IoDeleteDevice(HubExtension->Common.SelfDevice);
 
     return Status;
@@ -2263,6 +2271,8 @@ USBH_FdoSurpriseRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
     DPRINT("USBH_FdoSurpriseRemoveDevice: HubExtension - %p, Irp - %p\n",
            HubExtension,
            Irp);
+
+    USBH_StopPortRestore(HubExtension);
 
     if (!HubExtension->PortData ||
         !HubExtension->HubDescriptor)

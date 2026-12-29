@@ -3252,6 +3252,7 @@ Enum:
 
 SubmitTransfer:
     USBH_SubmitStatusChangeTransfer(HubExtension);
+    USBH_ResumePortRestore(HubExtension);
 
 Exit:
 
@@ -7378,14 +7379,21 @@ USBH_AddDevice(IN PDRIVER_OBJECT DriverObject,
 
     IoInitializeRemoveLock(&HubExtension->RestoreLock, USB_HUB_TAG, 0, 0);
     HubExtension->RestoreWorkItem = IoAllocateWorkItem(DeviceObject);
+    HubExtension->RestoreRetryWorkItem = IoAllocateWorkItem(DeviceObject);
 
-    if (!HubExtension->RestoreWorkItem)
+    if (!HubExtension->RestoreWorkItem || !HubExtension->RestoreRetryWorkItem)
     {
+        if (HubExtension->RestoreWorkItem)
+            IoFreeWorkItem(HubExtension->RestoreWorkItem);
+        if (HubExtension->RestoreRetryWorkItem)
+            IoFreeWorkItem(HubExtension->RestoreRetryWorkItem);
         DPRINT1("USBH_AddDevice: IoAllocateWorkItem() fail\n");
         IoDetachDevice(LowerDevice);
         IoDeleteDevice(DeviceObject);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+
+    USBH_InitializePortRestore(HubExtension);
 
     HubExtension->Common.SelfDevice = DeviceObject;
 

@@ -190,7 +190,9 @@ typedef struct _USBHUB_PORT_DATA {
   ULONG PortAttributes;
   ULONG LogFlags;
   BOOLEAN SynthConnectPending;
-  UCHAR Reserved[3];
+  BOOLEAN NeedsRestore; /* A wake has not confirmed the port and its device yet */
+  UCHAR RestoreAttempts;
+  UCHAR Reserved[1];
 } USBHUB_PORT_DATA, *PUSBHUB_PORT_DATA;
 
 typedef struct _USBHUB_FDO_EXTENSION *PUSBHUB_FDO_EXTENSION;
@@ -278,6 +280,14 @@ typedef struct _USBHUB_FDO_EXTENSION {
   ULONG HubNumber;
   IO_REMOVE_LOCK RestoreLock;
   PIO_WORKITEM RestoreWorkItem; /* Reserved with the hub, as waking must not need memory */
+  PIO_WORKITEM RestoreRetryWorkItem;
+  KSEMAPHORE RestoreSemaphore;
+  KSPIN_LOCK RestoreRetryLock;
+  KTIMER RestoreRetryTimer;
+  KDPC RestoreRetryDpc;
+  ULONG RestoreRetries;
+  BOOLEAN RestoreAllowed;
+  BOOLEAN RestoreRetryActive; /* The timer is set, or its worker has not finished */
 } USBHUB_FDO_EXTENSION, *PUSBHUB_FDO_EXTENSION;
 
 typedef struct _USBHUB_PORT_PDO_EXTENSION {
@@ -892,6 +902,19 @@ NTAPI
 DriverEntry(
   IN PDRIVER_OBJECT DriverObject,
   IN PUNICODE_STRING RegistryPath);
+
+/* power.c */
+VOID
+USBH_InitializePortRestore(
+    _Inout_ PUSBHUB_FDO_EXTENSION HubExtension);
+
+VOID
+USBH_StopPortRestore(
+    _Inout_ PUSBHUB_FDO_EXTENSION HubExtension);
+
+VOID
+USBH_ResumePortRestore(
+    _Inout_ PUSBHUB_FDO_EXTENSION HubExtension);
 
 /* reattach.c */
 VOID
