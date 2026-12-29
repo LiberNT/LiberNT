@@ -438,6 +438,8 @@ static VOID TestPower(EXTENSION *Ext)
 
     Disk.DeviceExtension = Ext;
     Ext->Self = &Disk;
+    Ext->WakeWork = IoAllocateWorkItem(&Disk);
+    HOST_CHECK(Ext->WakeWork != NULL);
     Ext->DevicePowerState = PowerDeviceD0;
     Ext->ChannelOwner = &Owner;
     IoInitializeRemoveLock(&Ext->RemoveLock, TAG_SFFDISK, 0, 0);
@@ -457,6 +459,7 @@ static VOID TestPower(EXTENSION *Ext)
     Ext->ChannelOwner = NULL;
     KeLowerIrql(Old);
     TestDrain(Ext);
+    IoFreeWorkItem(Ext->WakeWork);
 }
 #endif
 

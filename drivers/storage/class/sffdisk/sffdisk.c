@@ -1475,11 +1475,23 @@ SffdiskAddDevice(
     InitializeListHead(&DeviceExtension->ChannelAvailable);
     DeviceExtension->BusRequestsBlocked = TRUE;
 
+    /* Reserve the retry before a wake can run short of memory. */
+    DeviceExtension->WakeWork = IoAllocateWorkItem(DeviceObject);
+    if (!DeviceExtension->WakeWork)
+    {
+        ExFreePoolWithTag(DeviceExtension->DeviceName.Buffer, TAG_SFFDISK);
+        IoDeleteDevice(DeviceObject);
+        ZwMakeTemporaryObject(DirHandle);
+        ZwClose(DirHandle);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     /* Attach to the device stack */
     DeviceExtension->LowerDevice = IoAttachDeviceToDeviceStack(DeviceObject,
                                                                PhysicalDeviceObject);
     if (DeviceExtension->LowerDevice == NULL)
     {
+        IoFreeWorkItem(DeviceExtension->WakeWork);
         DPRINT1("SffdiskAddDevice: IoAttachDeviceToDeviceStack failed\n");
         if (DeviceExtension->DeviceName.Buffer)
             ExFreePoolWithTag(DeviceExtension->DeviceName.Buffer, TAG_SFFDISK);
@@ -1533,6 +1545,7 @@ SffdiskAddDevice(
             DPRINT1("SffdiskAddDevice: IoRegisterDeviceInterface(disk) failed 0x%08lx\n",
                     IfStatus);
             IoDetachDevice(DeviceExtension->LowerDevice);
+            IoFreeWorkItem(DeviceExtension->WakeWork);
             ExFreePoolWithTag(DeviceExtension->DeviceName.Buffer, TAG_SFFDISK);
             DeviceExtension->DeviceName.Buffer = NULL;
             IoDeleteDevice(DeviceObject);
@@ -1698,6 +1711,7 @@ SffdiskPnp(
             SffdiskStopDevice(DeviceExtension);
 
             IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);
+            IoFreeWorkItem(DeviceExtension->WakeWork);
             SffdiskCleanupDevice(DeviceExtension);
 
             Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -1820,6 +1834,34 @@ SffdiskRequestedPowerDone(PDEVICE_OBJECT Device, UCHAR Minor, POWER_STATE Target
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
 }
 
+/* The pending system IRP holds the remove lock through the retry. */
+static VOID NTAPI
+SffdiskRetryWake(PDEVICE_OBJECT Device, PVOID Context)
+{
+    PSFFDISK_DEVICE_EXTENSION Extension = Device->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State;
+    BOOLEAN Retry;
+    KIRQL Old;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type == SystemPowerState);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    ASSERT(Irp->Tail.Overlay.DriverContext[0] == &Extension->RemoveLock);
+    KeAcquireSpinLock(&Extension->BusRequestLock, &Old);
+    Retry = !Extension->BusRequestsBlocked && Extension->InterfaceOpen;
+    KeReleaseSpinLock(&Extension->BusRequestLock, Old);
+
+    State.DeviceState = PowerDeviceD0;
+    if (Retry)
+    {
+        if (PoRequestPowerIrp(Device, IRP_MN_SET_POWER, State, SffdiskRequestedPowerDone, Irp, NULL) == STATUS_PENDING)
+            return;
+        SffdiskFailResume(Extension);
+    }
+    SffdiskRequestedPowerDone(Device, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
 static NTSTATUS NTAPI
 SffdiskSystemPowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
 {
@@ -1838,6 +1880,14 @@ SffdiskSystemPowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
         Status = PoRequestPowerIrp(Device, IRP_MN_SET_POWER, Target, SffdiskRequestedPowerDone, Irp, NULL);
         if (Status == STATUS_PENDING)
             return STATUS_MORE_PROCESSING_REQUIRED;
+        if (Status == STATUS_INSUFFICIENT_RESOURCES && Target.DeviceState == PowerDeviceD0)
+        {
+            PSFFDISK_DEVICE_EXTENSION Extension = Device->DeviceExtension;
+
+            ASSERT(Extension->WakeWork != NULL);
+            IoQueueWorkItem(Extension->WakeWork, SffdiskRetryWake, DelayedWorkQueue, Irp);
+            return STATUS_MORE_PROCESSING_REQUIRED;
+        }
         if (Status == STATUS_INSUFFICIENT_RESOURCES && Target.DeviceState == PowerDeviceD3)
         {
             PSFFDISK_DEVICE_EXTENSION Extension = Device->DeviceExtension;
