@@ -1658,7 +1658,7 @@ UserDetachDisplay(
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
     bSuccess = PDEVOBJ_bDetachDisplay(&gpmdev, ppdevDisplay, &ppdevRemaining);
-    IntCompositionOnDisplayChangeEnd();
+    IntCompositionOnDisplayChangeEnd(bSuccess);
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
     IntRestorePointerShape();
@@ -1804,7 +1804,7 @@ UserSwitchMultiDisplayMode(
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
     bSuccess = PDEVOBJ_bSwitchMultiDisplayMode(gpmdev, cDisplays, appdev, apdm);
-    IntCompositionOnDisplayChangeEnd();
+    IntCompositionOnDisplayChangeEnd(bSuccess);
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
     IntRestorePointerShape();
@@ -1829,7 +1829,7 @@ UserAttachDisplay(
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
     bSuccess = PDEVOBJ_bAttachDisplay(&gpmdev, pGraphicsDevice, pdm, &ppdevDisplay);
-    IntCompositionOnDisplayChangeEnd();
+    IntCompositionOnDisplayChangeEnd(bSuccess);
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
     IntRestorePointerShape();
@@ -3697,7 +3697,8 @@ UserNotifyDisplayChange(
 
     //co_IntShowDesktop(pdesk, ppdev->gdiinfo.ulHorzRes, ppdev->gdiinfo.ulVertRes);
 
-    UserRedrawDesktop();
+    if (gpsi->BitCount != OrigBC || !IntCompositionRedrawLostPictures())
+        UserRedrawDesktop();
 }
 
 /* A display whose new size or place would leave a gap or an overlap changes together with the displays around it */
@@ -4054,7 +4055,7 @@ IntChangeDisplaySettings(
         /* Do the mode switch */
         ulResult = PDEVOBJ_bSwitchMode(ppdev, newDevMode);
 
-        IntCompositionOnDisplayChangeEnd();
+        IntCompositionOnDisplayChangeEnd(TRUE);
 
         /* Restore mouse pointer, no hooks called */
         pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
@@ -4191,7 +4192,7 @@ UserSwitchDesktopDisplay(
     {
         bRet = PDEVOBJ_bReturnToDetachedDisplay(ppdev);
     }
-    IntCompositionOnDisplayChangeEnd();
+    IntCompositionOnDisplayChangeEnd(bRet);
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
     IntRestorePointerShape();

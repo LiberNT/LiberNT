@@ -107,7 +107,18 @@ typedef struct _REDIRECT_ENTRY
     ULONG        TransCurve;
     ULONG        AnimCurve;
     BOOL         OpenChecked;
+    BOOL         PictureComplete;
+    BOOL         PictureLost;
+    PSURFACE     PictureSource; /* the picture was copied from here, a draw into it is lost */
+    volatile LONG PictureSourceDrawn;
 } REDIRECT_ENTRY;
+
+typedef enum _COMPOSITION_DISPLAY_CHANGE
+{
+    CompositionDisplayStable,
+    CompositionDisplaySwitching,
+    CompositionDisplayRestoring
+} COMPOSITION_DISPLAY_CHANGE;
 
 #define COMPOSITION_ANIM_SCALE          65536
 #define COMPOSITION_ANIM_MINIMIZE_100NS (200LL * 10000LL)
@@ -115,6 +126,7 @@ typedef struct _REDIRECT_ENTRY
 #define COMPOSITION_ANIM_MOVE_100NS     (175LL * 10000LL)
 
 static REDIRECT_ENTRY  g_Redirects[COMPOSITION_MAX_WINDOWS];
+static volatile LONG   g_DisplayChange = CompositionDisplayStable;
 static ULONG           g_RedirectHighWater = 0;
 static volatile LONG   g_DxFrameSeen = FALSE; /* a frame that GDI may draw over was published */
 /* g_Redirects[i].Wnd, packed so a lookup does not touch every large entry. */
@@ -3907,6 +3919,21 @@ IntCompositionForgetMerge(_Inout_ PWND_REDIRECT Redirect)
 }
 
 static VOID
+IntCompositionForgetMergedFrames(_Inout_ REDIRECT_ENTRY *Top)
+{
+    ULONG Index;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Top->Wnd != NULL);
+    IntCompositionForgetMerge(&Top->Redirect);
+    for (Index = 0; Index < g_RedirectHighWater; ++Index)
+    {
+        if (g_ChildLayerWnds[Index] != NULL && g_Redirects[Index].Redirect.DxTopWnd == Top->Wnd)
+            IntCompositionForgetMerge(&g_Redirects[Index].Redirect);
+    }
+}
+
+static VOID
 IntCompositionKeepOnlyFrame(_Inout_ REDIRECT_ENTRY *Entry)
 {
     PWND Wnd = Entry->Wnd;
@@ -4537,6 +4564,150 @@ IntCompositionEvaluateTransition(_Inout_ REDIRECT_ENTRY *Entry, _In_ PWND Wnd,
                            Scale) / COMPOSITION_ANIM_SCALE));
 }
 
+static VOID
+IntCompositionMoveBack(_Inout_ PWND_REDIRECT From, _Out_ PWND_REDIRECT To)
+{
+    RtlZeroMemory(To, sizeof(*To));
+    To->psurf = From->psurf;
+    To->hbmp = From->hbmp;
+    To->BackSection = From->BackSection;
+    To->BackView = From->BackView;
+    To->BackViewSize = From->BackViewSize;
+    To->cx = From->cx;
+    To->cy = From->cy;
+    From->psurf = NULL;
+    From->hbmp = NULL;
+    From->BackSection = NULL;
+    From->BackView = NULL;
+    From->BackViewSize = 0;
+    From->BackGlobalShare = 0;
+    From->cx = From->cy = 0;
+}
+
+static BOOL
+IntCompositionCopyPicture(_Inout_ PSURFACE psurfTo, _In_ PSURFACE psurfFrom, _In_ LONG cx, _In_ LONG cy)
+{
+    RECTL Bounds = {0, 0, cx, cy};
+    POINTL Origin = {0, 0};
+    PPDEVOBJ ppdev = IntCompositionLockDevice();
+    BOOL Copied;
+
+    Copied = ppdev != NULL &&
+             IntEngBitBlt(&psurfTo->SurfObj, &psurfFrom->SurfObj, NULL, NULL, NULL, &Bounds, &Origin,
+                          NULL, NULL, NULL, ROP4_SRCCOPY);
+    IntCompositionUnlockDevice(ppdev);
+    return Copied;
+}
+
+/* A shown OpenGL frame leaves an older one in the back buffer, only what was drawn since is newer there */
+static BOOL
+IntCompositionRefreshBack(_Inout_ PWND_REDIRECT r)
+{
+    RECTL Bounds = {0, 0, r->cx, r->cy};
+    POINTL Origin = {0, 0};
+    PPDEVOBJ ppdev = IntCompositionLockDevice();
+    BOOL Copied = ppdev != NULL;
+
+    ASSERT(!r->Virtual);
+    ASSERT(r->FrontCx == r->cx && r->FrontCy == r->cy);
+    if (Copied && r->BackDirtyValid)
+    {
+        POINTL Source = {r->BackDirtyRect.left, r->BackDirtyRect.top};
+
+        Copied = IntEngBitBlt(&r->psurfFront->SurfObj, &r->psurf->SurfObj, NULL, NULL, NULL, &r->BackDirtyRect, &Source,
+                              NULL, NULL, NULL, ROP4_SRCCOPY);
+    }
+    Copied = Copied && IntEngBitBlt(&r->psurf->SurfObj, &r->psurfFront->SurfObj, NULL, NULL, NULL, &Bounds, &Origin,
+                                    NULL, NULL, NULL, ROP4_SRCCOPY);
+    IntCompositionUnlockDevice(ppdev);
+    return Copied;
+}
+
+static VOID
+IntCompositionKeepPicture(_Inout_ REDIRECT_ENTRY *Entry, _In_ BOOL Synchronized)
+{
+    PWND_REDIRECT r = &Entry->Redirect;
+    WND_REDIRECT Kept;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(g_DisplayChange == CompositionDisplaySwitching);
+    ASSERT(Entry->PictureSource == NULL);
+    Entry->PictureComplete = r->FrontValid && !r->FrontHeld &&
+                             !IntCompositionPaintOpen(Entry, (LONGLONG)KeQueryInterruptTime());
+    Entry->PictureLost = FALSE;
+    if (r->BackSection != NULL)
+    {
+        if (r->FrontValid && !r->FrontHeld && !r->Virtual && IntCompositionIsGLWindow(Entry->Wnd))
+            Entry->PictureLost = !IntCompositionRefreshBack(r);
+        IntCompositionMoveBack(r, &Kept);
+    }
+    else
+    {
+        RtlZeroMemory(&Kept, sizeof(Kept));
+        if (r->psurf != NULL && Synchronized && (Entry->Wnd->style & WS_VISIBLE))
+        {
+            InterlockedExchangePointer((PVOID *)&Entry->PictureSource, r->psurf);
+            Kept.psurf = IntCompositionCreateSharedBuffer(r->cx, r->cy, FALSE, &Kept.hbmp, &Kept.BackSection,
+                                                          &Kept.BackView, &Kept.BackViewSize, &Kept.BackGlobalShare);
+            ASSERT(Kept.BackGlobalShare == 0);
+        }
+        if (Kept.psurf != NULL)
+        {
+            Kept.cx = r->cx;
+            Kept.cy = r->cy;
+            if (!IntCompositionCopyPicture(Kept.psurf, r->psurf, r->cx, r->cy))
+                IntCompositionFreeSurface(&Kept, TRUE);
+        }
+    }
+    IntCompositionFreeSurface(r, TRUE);
+    if (Kept.psurf == NULL)
+        return;
+    r->psurf = Kept.psurf;
+    r->hbmp = Kept.hbmp;
+    r->BackSection = Kept.BackSection;
+    r->BackView = Kept.BackView;
+    r->BackViewSize = Kept.BackViewSize;
+    r->BackGeneration = ++g_FrontGeneration;
+    r->cx = Kept.cx;
+    r->cy = Kept.cy;
+}
+
+static VOID
+IntCompositionRestorePicture(_Inout_ REDIRECT_ENTRY *Entry)
+{
+    PWND_REDIRECT r = &Entry->Redirect;
+    WND_REDIRECT Kept;
+    LONG cx, cy;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(g_DisplayChange == CompositionDisplayRestoring);
+    ASSERT(r->psurfFront == NULL);
+    ASSERT(!r->FrontValid);
+    InterlockedExchangePointer((PVOID *)&Entry->PictureSource, r->psurf);
+    IntCompositionMoveBack(r, &Kept);
+    IntCompositionEnsureSurface(Entry->Wnd, r);
+    cx = Kept.cx;
+    cy = Kept.cy;
+    if (r->psurf == NULL || Kept.psurf == NULL || r->cx != Kept.cx || r->cy != Kept.cy ||
+        !IntCompositionCopyPicture(r->psurf, Kept.psurf, cx, cy))
+    {
+        Entry->PictureLost = TRUE;
+    }
+    else if (Entry->PictureComplete && !Entry->PictureLost && r->psurfFront != NULL &&
+             IntCompositionCopyPicture(r->psurfFront, Kept.psurf, cx, cy))
+    {
+        r->FrontValid = TRUE;
+        IntCompositionHideMergedFrames(Entry);
+        r->BaseUpdateId = ++g_BaseUpdateSequence;
+        r->BasePublishedFrame = g_DwmFrameIssued + 1;
+        r->BackDirtyValid = FALSE;
+        r->rcFrontClient = r->rcClient;
+        r->FrontClientLogCx = r->ClientLogCx;
+        r->FrontClientLogCy = r->ClientLogCy;
+    }
+    IntCompositionFreeSurface(&Kept, TRUE);
+}
+
 /*
  * A window's position/size/Z-order changed. Resize the backing when needed
  * (DceResetActiveDCEs then re-redirects any live DCs at the new surface —
@@ -4546,45 +4717,113 @@ IntCompositionEvaluateTransition(_Inout_ REDIRECT_ENTRY *Entry, _In_ PWND Wnd,
 VOID
 IntCompositionOnDisplayChangeBegin(VOID)
 {
+    UINT64 Fence;
+    BOOL Synchronized;
+    LONG Change;
     ULONG i;
 
     if (!gbCompositionEnabled)
         return;
 
+    ASSERT(UserIsEnteredExclusive());
+    Change = InterlockedExchange(&g_DisplayChange, CompositionDisplaySwitching);
+    ASSERT(Change == CompositionDisplayStable);
     IntFlipEvent();
     RtlZeroMemory(&g_Flip.Refused, sizeof(g_Flip.Refused));
+    Synchronized = gpmdev != NULL && GreSynchronizeRedirectionBitmaps(gpmdev, &Fence) == 0;
     for (i = 0; i < g_RedirectHighWater; i++)
     {
         REDIRECT_ENTRY *e = &g_Redirects[i];
 
         if (e->Wnd == NULL)
             continue;
-        IntCompositionFreeSurface(&e->Redirect, FALSE);
+        IntCompositionKeepPicture(e, Synchronized);
         InterlockedExchange(&e->BackComplete, FALSE);
         e->Damaged = TRUE;
         DceResetActiveDCEs(e->Wnd);
+        InterlockedExchangePointer((PVOID *)&e->PictureSource, NULL);
     }
     IntCompositionMarkDamage(TRUE);
 }
 
 VOID
-IntCompositionOnDisplayChangeEnd(VOID)
+IntCompositionOnDisplayChangeEnd(_In_ BOOL Changed)
 {
+    LONG Change;
     ULONG i;
 
     if (!gbCompositionEnabled)
         return;
 
+    ASSERT(UserIsEnteredExclusive());
+    Change = InterlockedExchange(&g_DisplayChange, CompositionDisplayRestoring);
+    ASSERT(Change == CompositionDisplaySwitching);
+
     for (i = 0; i < g_RedirectHighWater; i++)
     {
         REDIRECT_ENTRY *e = &g_Redirects[i];
 
-        if (e->Wnd == NULL || !IntCompositionIsCompositable(e->Wnd))
+        if (e->Wnd == NULL || g_ChildLayerWnds[i] != NULL)
             continue;
-        IntCompositionEnsureSurface(e->Wnd, &e->Redirect);
+        if (IntCompositionIsCompositable(e->Wnd))
+        {
+            IntCompositionRestorePicture(e);
+        }
+        else
+        {
+            IntCompositionFreeSurface(&e->Redirect, TRUE);
+            e->PictureLost = TRUE;
+        }
+        /* A DC without a buffer went to the display in Begin, and DceResetActiveDCEs leaves it there */
+        DceRedirectDCs(e->Wnd);
         DceResetActiveDCEs(e->Wnd);
+        InterlockedExchangePointer((PVOID *)&e->PictureSource, NULL);
+        if (InterlockedExchange(&e->PictureSourceDrawn, FALSE))
+            e->PictureLost = TRUE;
+        if (e->PictureLost)
+            IntCompositionForgetMergedFrames(e);
     }
+    Change = InterlockedExchange(&g_DisplayChange, CompositionDisplayStable);
+    ASSERT(Change == CompositionDisplayRestoring);
     IntCompositionMarkDamage(TRUE);
+    if (!Changed)
+        (VOID)IntCompositionRedrawLostPictures();
+}
+
+BOOL
+IntCompositionRedrawLostPictures(VOID)
+{
+    PWND Desktop = UserGetInputDesktopWindow();
+    PWND Wnd;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (!gbCompositionEnabled || !g_DwmAttached || Desktop == NULL)
+        return FALSE;
+
+    for (Wnd = Desktop->spwndChild; Wnd != NULL; Wnd = Wnd->spwndNext)
+    {
+        REDIRECT_ENTRY *e = IntCompositionFind(Wnd);
+        PREGION Rgn;
+
+        if (e != NULL && !e->PictureLost)
+            continue;
+        if (!(Wnd->style & WS_VISIBLE))
+        {
+            if (e != NULL)
+                e->PictureLost = FALSE;
+            continue;
+        }
+        Rgn = IntSysCreateRectpRgnIndirect(&Wnd->rcWindow);
+        if (Rgn == NULL)
+            continue;
+        IntInvalidateWindows(Wnd, Rgn, RDW_FRAME | RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
+        REGION_Delete(Rgn);
+        if (e != NULL)
+            e->PictureLost = FALSE;
+    }
+    UserRedrawDesktopPicture();
+    IntCompositionDamageWindow(NULL);
+    return TRUE;
 }
 
 static VOID
@@ -4846,6 +5085,15 @@ IntCompositionDamageBacking(_In_opt_ PSURFACE psurf,
      * frame; it is not new desktop damage. */
     if (PsGetCurrentProcess() == g_DwmProcess)
         return;
+
+    if (psurf != NULL && g_DisplayChange != CompositionDisplayStable)
+    {
+        for (i = 0; i < g_RedirectHighWater; i++)
+        {
+            if (ReadPointerNoFence((PVOID *)&g_Redirects[i].PictureSource) == psurf)
+                InterlockedExchange(&g_Redirects[i].PictureSourceDrawn, TRUE);
+        }
+    }
 
     if (psurf != NULL)
     {
@@ -7356,7 +7604,7 @@ IntCompositionDwmAttach(_In_ PVOID pUser)
                 IntCompositionOnWindowCreate(g_Redirects[Index].Wnd);
             IntLayeredRestorePictures();
         }
-        DceRedirectAllDCs();
+        DceRedirectDCs(NULL);
         {
             PWND pwndDesktop = UserGetInputDesktopWindow();
             if (pwndDesktop != NULL)
@@ -9131,7 +9379,8 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
         if (ancestor != NULL)
         {
             e = IntCompositionFind(ancestor);
-            if (e == NULL || e->Redirect.psurf == NULL)
+            /* A buffer made now would belong to the display that goes */
+            if ((e == NULL || e->Redirect.psurf == NULL) && g_DisplayChange != CompositionDisplaySwitching)
             {
                 /* The backing may not exist yet — GL apps fetch their DC (and
                  * bind the GL context to it) before the window is shown, so

@@ -207,6 +207,7 @@ extern void func_SnapRestore(void);
 extern void func_SnapZones(void);
 extern void func_PointerRect(void);
 extern void func_MinimizedPosition(void);
+extern void func_ModeChangePicture(void);
 extern void func_ModernUser32(void);
 extern void func_MonitorFromRect(void);
 extern void func_MonitorMany(void);
@@ -533,6 +534,7 @@ const struct test winetest_testlist[] =
     { "SnapZones", func_SnapZones },
     { "PointerRect", func_PointerRect },
     { "MinimizedPosition", func_MinimizedPosition },
+    { "ModeChangePicture", func_ModeChangePicture },
     { "ModernUser32", func_ModernUser32 },
     { "MonitorFromRect", func_MonitorFromRect },
     { "MonitorMany", func_MonitorMany },
