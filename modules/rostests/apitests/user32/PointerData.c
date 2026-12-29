@@ -10,6 +10,7 @@
 static BOOL (WINAPI *pGetPointerDeviceProperties)(HANDLE, UINT32 *, POINTER_DEVICE_PROPERTY *);
 static BOOL (WINAPI *pGetPointerFramePenInfoHistory)(UINT32, UINT32 *, UINT32 *, POINTER_PEN_INFO *);
 static BOOL (WINAPI *pGetPointerFrameTouchInfoHistory)(UINT32, UINT32 *, UINT32 *, POINTER_TOUCH_INFO *);
+static BOOL (WINAPI *pGetPointerFrameTouchInfo)(UINT32, UINT32 *, POINTER_TOUCH_INFO *);
 static BOOL (WINAPI *pGetPointerFrameInfoHistory)(UINT32, UINT32 *, UINT32 *, POINTER_INFO *);
 static BOOL (WINAPI *pGetPointerInputTransform)(UINT32, UINT32, void *);
 static BOOL (WINAPI *pGetRawPointerDeviceData)(UINT32, UINT32, UINT32, POINTER_DEVICE_PROPERTY *, LONG *);
@@ -186,9 +187,102 @@ static void CheckTouchPointer(UINT32 Id, UINT Message, POINT Expected)
 }
 
 static const POINT DownAt = { 200, 220 }, MoveTo = { 250, 260 };
+static const POINT FingerAt[] = { { 180, 200 }, { 330, 290 } };
+static BOOL TwoFingers;
+static UINT Frames;
+
+static void FillFinger(POINTER_TOUCH_INFO *Touch, UINT Finger, POINTER_FLAGS Flags)
+{
+    ZeroMemory(Touch, sizeof(*Touch));
+    Touch->pointerInfo.pointerType = PT_TOUCH;
+    Touch->pointerInfo.pointerId = Finger;
+    Touch->pointerInfo.pointerFlags = Flags;
+    Touch->pointerInfo.ptPixelLocation = FingerAt[Finger];
+    Touch->touchMask = TOUCH_MASK_CONTACTAREA | TOUCH_MASK_ORIENTATION | TOUCH_MASK_PRESSURE;
+    SetRect(&Touch->rcContact, FingerAt[Finger].x - 4, FingerAt[Finger].y - 5, FingerAt[Finger].x + 4, FingerAt[Finger].y + 5);
+    Touch->orientation = 40 + Finger * 50;
+    Touch->pressure = 300 + Finger * 400;
+}
+
+static void CheckFinger(const POINTER_TOUCH_INFO *Touch, HWND Window, UINT32 FrameId)
+{
+    const POINTER_INFO *Information = &Touch->pointerInfo;
+    UINT Finger = Information->ptPixelLocation.x == FingerAt[1].x;
+    POINTER_TOUCH_INFO Expected;
+
+    FillFinger(&Expected, Finger, 0);
+    winetest_push_context("finger %u", Finger);
+    ok_int(Information->pointerType, PT_TOUCH);
+    ok_int(Information->frameId, FrameId);
+    ok(Information->hwndTarget == Window, "the target is %p, not %p\n", Information->hwndTarget, Window);
+    ok(Information->ptPixelLocation.x == FingerAt[Finger].x && Information->ptPixelLocation.y == FingerAt[Finger].y, "at %ld,%ld\n",
+       Information->ptPixelLocation.x, Information->ptPixelLocation.y);
+    ok(Information->pointerFlags & POINTER_FLAG_DOWN, "flags 0x%x\n", Information->pointerFlags);
+    ok_int(Information->historyCount, 1);
+    ok(Information->PerformanceCount != 0, "no performance count\n");
+    ok_int(Information->ButtonChangeType, POINTER_CHANGE_FIRSTBUTTON_DOWN);
+    ok(PtInRect(&Touch->rcContact, FingerAt[Finger]), "contact %s\n", wine_dbgstr_rect(&Touch->rcContact));
+    todo_if(is_reactos())
+    {
+        ok_int(Touch->touchMask, Expected.touchMask);
+        ok(EqualRect(&Touch->rcContact, &Expected.rcContact), "contact %s\n", wine_dbgstr_rect(&Touch->rcContact));
+        ok_int(Touch->orientation, Expected.orientation);
+        ok_int(Touch->pressure, Expected.pressure);
+    }
+    winetest_pop_context();
+}
+
+static void CheckTouchFrame(HWND Window, UINT32 Id)
+{
+    POINTER_TOUCH_INFO Touch[2], History[2];
+    POINTER_INFO Information[2];
+    UINT32 Entries, Pointers = 0, i;
+
+    CHECK_SUCCESS(pGetPointerFrameTouchInfo(Id, &Pointers, NULL));
+    ok_int(Pointers, 2);
+
+    FillMemory(Touch, sizeof(Touch), 0xcc);
+    Pointers = _countof(Touch);
+    CHECK_SUCCESS(pGetPointerFrameTouchInfo(Id, &Pointers, Touch));
+    ok_int(Pointers, 2);
+    if (Pointers != 2)
+        return;
+    ok(Touch[0].pointerInfo.pointerId != Touch[1].pointerInfo.pointerId, "both have the id %u\n", Touch[0].pointerInfo.pointerId);
+    ok(Touch[0].pointerInfo.ptPixelLocation.x != Touch[1].pointerInfo.ptPixelLocation.x, "both are at %ld\n",
+       Touch[0].pointerInfo.ptPixelLocation.x);
+    for (i = 0; i < 2; i++)
+        CheckFinger(&Touch[i], Window, Touch[0].pointerInfo.frameId);
+
+    FillMemory(History, sizeof(History), 0xcc);
+    FillMemory(Information, sizeof(Information), 0xcc);
+    Entries = 1;
+    Pointers = 2;
+    CHECK_SUCCESS(pGetPointerFrameTouchInfoHistory(Id, &Entries, &Pointers, History));
+    ok(Entries == 1 && Pointers == 2, "%u entries of %u pointers\n", Entries, Pointers);
+    Entries = 1;
+    Pointers = 2;
+    CHECK_SUCCESS(pGetPointerFrameInfoHistory(Id, &Entries, &Pointers, Information));
+    ok(Entries == 1 && Pointers == 2, "%u entries of %u pointers\n", Entries, Pointers);
+    for (i = 0; i < 2; i++)
+    {
+        ok(!memcmp(&History[i], &Touch[i], sizeof(Touch[i])), "the history of pointer %u is different\n", i);
+        ok(!memcmp(&Information[i], &Touch[i].pointerInfo, sizeof(Information[i])), "pointer %u is different\n", i);
+    }
+}
 
 static LRESULT CALLBACK WindowProc(HWND Window, UINT Message, WPARAM First, LPARAM Second)
 {
+    if (TwoFingers && Message == WM_POINTERDOWN)
+    {
+        Frames++;
+        CheckTouchFrame(Window, GET_POINTERID_WPARAM(First));
+        return 0;
+    }
+    if (TwoFingers && Message == WM_POINTERUP)
+    {
+        Messages++;
+        return 0;
+    }
     if (Message == WM_POINTERDOWN || Message == WM_POINTERUPDATE || Message == WM_POINTERUP)
     {
         Messages |= 1u << (Message - WM_POINTERUPDATE);
@@ -198,6 +292,15 @@ static LRESULT CALLBACK WindowProc(HWND Window, UINT Message, WPARAM First, LPAR
         return 0;
     }
     return DefWindowProcW(Window, Message, First, Second);
+}
+
+static void InjectTwoFingers(POINTER_FLAGS Flags)
+{
+    POINTER_TOUCH_INFO Touch[2];
+
+    FillFinger(&Touch[0], 0, Flags);
+    FillFinger(&Touch[1], 1, Flags);
+    ok(pInjectTouchInput(2, Touch), "injection of 0x%x failed with %lu\n", Flags, GetLastError());
 }
 
 static void PumpMessages(void)
@@ -236,6 +339,7 @@ START_TEST(PointerData)
     LOAD(GetPointerDeviceProperties)
     LOAD(GetPointerFramePenInfoHistory)
     LOAD(GetPointerFrameTouchInfoHistory)
+    LOAD(GetPointerFrameTouchInfo)
     LOAD(GetPointerFrameInfoHistory)
     LOAD(GetPointerInputTransform)
     LOAD(GetRawPointerDeviceData)
@@ -275,6 +379,14 @@ START_TEST(PointerData)
         while (Messages != 7 && GetMessageW(&Message, NULL, 0, 0) > 0)
             DispatchMessageW(&Message);
         ok(Messages == 7, "messages 0x%x arrived\n", Messages);
+
+        TwoFingers = TRUE;
+        Messages = 0;
+        InjectTwoFingers(POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT);
+        InjectTwoFingers(POINTER_FLAG_UP);
+        while (Messages != 2 && GetMessageW(&Message, NULL, 0, 0) > 0)
+            DispatchMessageW(&Message);
+        ok_int(Frames, 2);
     }
     DestroyWindow(Window);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);

@@ -290,7 +290,7 @@ USBPORT_SetupTransferBounceBuffer(IN PDEVICE_OBJECT FdoDevice,
         RtlZeroMemory((PVOID)CommonBuffer->VirtualAddress, TransferLength);
     }
 
-    Transfer->Flags |= TRANSFER_FLAG_BOUNCE;
+    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_BOUNCE);
 
     USBPORT_BOUNCE_TRACE("USBPORT: using bounce buffer %p PA=0x%08lx len=%lu (transfer=%p)\n",
                          (PVOID)CommonBuffer->VirtualAddress,
@@ -3847,9 +3847,10 @@ USBPORT_ResetTransferForResubmit(IN PUSBPORT_TRANSFER Transfer)
      */
 
     /* Clear completion and submission flags, keep REUSABLE */
-    Transfer->Flags &= ~(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED |
-                         TRANSFER_FLAG_DMA_MAPPED | TRANSFER_FLAG_HIGH_SPEED);
-    Transfer->Flags |= TRANSFER_FLAG_REUSABLE;
+    InterlockedAnd((PLONG)&Transfer->Flags,
+                   ~(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED |
+                     TRANSFER_FLAG_DMA_MAPPED | TRANSFER_FLAG_HIGH_SPEED));
+    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_REUSABLE);
 
     /* Reset status */
     Transfer->USBDStatus = USBD_STATUS_SUCCESS;
@@ -3899,7 +3900,7 @@ USBPORT_ResubmitInterruptTransfer(IN PUSBPORT_TRANSFER Transfer)
         KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
 
         /* Clear reusable flag and mark for normal completion/free */
-        Transfer->Flags &= ~TRANSFER_FLAG_REUSABLE;
+        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_REUSABLE);
         InterlockedExchange(&Endpoint->ReusableTransferInFlight, 0);
         Endpoint->ReusableTransfer = NULL;
 
@@ -4041,7 +4042,7 @@ USBPORT_CleanupTransferOnBadUrb(IN PUSBPORT_TRANSFER Transfer,
         {
             IoFreeMdl(Transfer->TransferBufferMDL);
         }
-        Transfer->Flags &= ~TRANSFER_FLAG_ALLOCATED_MDL;
+        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_ALLOCATED_MDL);
     }
 
     DPRINT1("USBPORT_CleanupTransferOnBadUrb: dropping transfer %p status=%x Urb=%p\n",
@@ -4227,7 +4228,7 @@ SkipDmaCleanup:
         Transfer->BounceOriginalBuffer = NULL;
         Transfer->BounceOriginalVa = NULL;
         Transfer->BounceBufferLength = 0;
-        Transfer->Flags &= ~TRANSFER_FLAG_BOUNCE;
+        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_BOUNCE);
     }
 
     if (Urb->UrbHeader.Function == URB_FUNCTION_CONTROL_TRANSFER)
@@ -4258,7 +4259,7 @@ SkipDmaCleanup:
     {
         IoFreeMdl(Transfer->TransferBufferMDL);
         Urb->UrbHeader.UsbdFlags &= ~USBD_FLAG_ALLOCATED_MDL;
-        Transfer->Flags &= ~TRANSFER_FLAG_ALLOCATED_MDL;
+        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_ALLOCATED_MDL);
     }
 
     Urb->UrbHeader.UsbdFlags &= ~USBD_FLAG_ALLOCATED_TRANSFER;
@@ -4323,8 +4324,8 @@ SkipDmaCleanup:
             InterlockedExchange(&Endpoint->ReusableTransferInFlight, 0);
 
             /* Mark as reusable and cache */
-            Transfer->Flags |= TRANSFER_FLAG_REUSABLE;
-            Transfer->Flags &= ~TRANSFER_FLAG_COMPLETED;
+            InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_REUSABLE);
+            InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_COMPLETED);
 
             /* Clear per-request fields to avoid stale references */
             Transfer->Irp = NULL;
@@ -4859,11 +4860,12 @@ USBPORT_AllocateTransfer(IN PDEVICE_OBJECT FdoDevice,
     if (ReusingTransfer)
     {
         /* Reset the transfer for new use */
-        Transfer->Flags &= ~(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED |
-                             TRANSFER_FLAG_DMA_MAPPED | TRANSFER_FLAG_HIGH_SPEED |
-                             TRANSFER_FLAG_CANCELED | TRANSFER_FLAG_ABORTED |
-                             TRANSFER_FLAG_ALLOCATED_MDL);
-        Transfer->Flags |= TRANSFER_FLAG_REUSABLE;
+        InterlockedAnd((PLONG)&Transfer->Flags,
+                       ~(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED |
+                         TRANSFER_FLAG_DMA_MAPPED | TRANSFER_FLAG_HIGH_SPEED |
+                         TRANSFER_FLAG_CANCELED | TRANSFER_FLAG_ABORTED |
+                         TRANSFER_FLAG_ALLOCATED_MDL));
+        InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_REUSABLE);
         Transfer->USBDStatus = USBD_STATUS_SUCCESS;
         Transfer->CompletedTransferLen = 0;
         Transfer->MapRegisterBase = NULL;
@@ -4898,7 +4900,7 @@ USBPORT_AllocateTransfer(IN PDEVICE_OBJECT FdoDevice,
             Transfer->Direction = USBPORT_DMA_DIRECTION_TO_DEVICE;
 
         if (Urb->UrbHeader.UsbdFlags & USBD_FLAG_ALLOCATED_MDL)
-            Transfer->Flags |= TRANSFER_FLAG_ALLOCATED_MDL;
+            InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_ALLOCATED_MDL);
 
         Urb->UrbControlTransfer.hca.Reserved8[0] = Transfer;
         Urb->UrbHeader.UsbdFlags |= USBD_FLAG_ALLOCATED_TRANSFER;
@@ -5019,7 +5021,7 @@ USBPORT_AllocateTransfer(IN PDEVICE_OBJECT FdoDevice,
     }
 
     if (Urb->UrbHeader.UsbdFlags & USBD_FLAG_ALLOCATED_MDL)
-        Transfer->Flags |= TRANSFER_FLAG_ALLOCATED_MDL;
+        InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_ALLOCATED_MDL);
 
     if (IsoBlockLen)
     {
@@ -5027,7 +5029,7 @@ USBPORT_AllocateTransfer(IN PDEVICE_OBJECT FdoDevice,
                                  PortTransferLength - IsoBlockLen);
 
         Transfer->Period = PipeHandle->Endpoint->EndpointProperties.Period;
-        Transfer->Flags |= TRANSFER_FLAG_ISO;
+        InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_ISO);
     }
 
     USBPORT_InitializeMiniportTransfer(Transfer);

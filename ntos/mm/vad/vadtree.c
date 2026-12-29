@@ -189,6 +189,8 @@ MiVadRootInitialize(
 {
     Tree->Root = NULL;
     Tree->NodeCount = 0;
+    Tree->PageCount = 0;
+    Tree->PeakPageCount = 0;
     Tree->LowestVpn = LowestVpn;
     Tree->HighestVpn = HighestVpn;
 }
@@ -236,6 +238,9 @@ MiVadInsert(
         Parent->Right = Node;
 
     Tree->NodeCount++;
+    Tree->PageCount += Node->EndingVpn - Node->StartingVpn + 1;
+    if (Tree->PageCount > Tree->PeakPageCount)
+        Tree->PeakPageCount = Tree->PageCount;
     MiVadRebalance(Tree, Parent);
     MI_ASSERT(Tree->Root != NULL && Tree->Root->Parent == NULL);
     return TRUE;
@@ -265,6 +270,8 @@ MiVadRemove(
     MI_ASSERT(Node->Parent != NULL ? Node->Parent->Left == Node || Node->Parent->Right == Node : Tree->Root == Node);
     MI_ASSERT(Node->Left == NULL || Node->Left->Parent == Node);
     MI_ASSERT(Node->Right == NULL || Node->Right->Parent == Node);
+    MI_ASSERT(Tree->PageCount >= Node->EndingVpn - Node->StartingVpn + 1);
+    Tree->PageCount -= Node->EndingVpn - Node->StartingVpn + 1;
     if (Node->Left == NULL || Node->Right == NULL)
     {
         Start = Node->Parent;
@@ -322,6 +329,34 @@ MiVadFind(
     }
 
     return NULL;
+}
+
+PMI_VAD_NODE
+MiVadFindAtOrAfter(
+    _In_ PMI_VAD_ROOT Tree,
+    _In_ ULONG64 Vpn)
+{
+    PMI_VAD_NODE Node = Tree->Root;
+    PMI_VAD_NODE Next = NULL;
+
+    while (Node != NULL)
+    {
+        if (Vpn > Node->EndingVpn)
+        {
+            Node = Node->Right;
+        }
+        else
+        {
+            MI_ASSERT(Next == NULL || Node->EndingVpn < Next->StartingVpn);
+            Next = Node;
+            if (Vpn >= Node->StartingVpn)
+                break;
+            Node = Node->Left;
+        }
+    }
+
+    MI_ASSERT(Next == NULL || Next->EndingVpn >= Vpn);
+    return Next;
 }
 
 PMI_VAD_NODE
@@ -497,7 +532,8 @@ MiVadCheckNode(
     _In_ PMI_VAD_NODE Node,
     _In_ PMI_VAD_NODE Parent,
     _Inout_ PULONG Errors,
-    _Inout_ PULONG64 Count)
+    _Inout_ PULONG64 Count,
+    _Inout_ PULONG64 Pages)
 {
     ULONG Left, Right;
     LONG Balance;
@@ -516,8 +552,8 @@ MiVadCheckNode(
                                 Node->Right->SubtreeFirstVpn <= Node->EndingVpn))
         (*Errors)++;
 
-    Left = MiVadCheckNode(Node->Left, Node, Errors, Count);
-    Right = MiVadCheckNode(Node->Right, Node, Errors, Count);
+    Left = MiVadCheckNode(Node->Left, Node, Errors, Count, Pages);
+    Right = MiVadCheckNode(Node->Right, Node, Errors, Count, Pages);
 
     Balance = (LONG)Left - (LONG)Right;
     if (Balance > 1 || Balance < -1)
@@ -538,6 +574,7 @@ MiVadCheckNode(
     }
 
     (*Count)++;
+    *Pages += Node->EndingVpn - Node->StartingVpn + 1;
     return 1 + (Left > Right ? Left : Right);
 }
 
@@ -547,10 +584,13 @@ MiVadCheck(
 {
     ULONG Errors = 0;
     ULONG64 Count = 0;
+    ULONG64 Pages = 0;
 
-    MiVadCheckNode(Tree->Root, NULL, &Errors, &Count);
+    MiVadCheckNode(Tree->Root, NULL, &Errors, &Count, &Pages);
 
     if (Count != Tree->NodeCount)
+        Errors++;
+    if (Pages != Tree->PageCount || Pages > Tree->PeakPageCount)
         Errors++;
 
     return Errors;

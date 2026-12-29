@@ -44,6 +44,7 @@ list(APPEND SOURCE
     InboxClasses.c
     InboxAudioIncludes.c
     InboxDriverDate.c
+    InboxHdAudioControllers.c
     InboxIdeControllers.c
     InboxNetworkAdapters.c
     InboxNullDrivers.c
@@ -62,6 +63,7 @@ list(APPEND SOURCE
     PciDebuggerDevice.c
     PciDeviceIds.c
     ProcessorDeviceIds.c
+    ProfileDisable.c
     SoftwareBusRestart.c
     SetupCommitFileQueue.c
     UsbCyclePort.c

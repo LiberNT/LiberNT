@@ -51,6 +51,7 @@
 #include "vidpn.h"
 #include "vidsch.h"
 #include "present.h"
+#include "present_dispatch.h"
 #include "present_queue_core.h"
 #include "present_list_core.h"
 #include "display_core.h"
@@ -94,7 +95,7 @@ typedef struct _DXGKRNL_VBLANK_WAITER
 
 static VOID NTAPI DxgkpVSyncWorker(_In_ PVOID Context);
 static VOID DxgkpDeliverMpoPostPresent(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PDXGKRNL_PRESENT_QUEUE Queue);
-static NTSTATUS DxgkpExecuteFullPresent(_In_ PDXGKRNL_ADAPTER Adapter, _In_ PDXGKRNL_PRESENT_ENTRY Entry);
+static NTSTATUS DxgkpExecuteFullPresent(_In_ PDXGKRNL_ADAPTER Adapter, _In_ PDXGKRNL_PRESENT_ENTRY Entry, _Inout_opt_ DXGK_PRESENT_DISPATCH *Dispatch);
 static NTSTATUS DxgkpSelectPresentNode(_In_ PDXGKRNL_ADAPTER Adapter, _In_ DXGKRNL_PRESENT_TYPE PresentType, _Out_ PULONG OutNode);
 static NTSTATUS DxgkpSelectCddPresentEngine(_In_ PDXGKRNL_ADAPTER Adapter, _Out_ PULONG OutNode, _Out_ PUINT OutEngineAffinity);
 static NTSTATUS NTAPI DxgkpExecuteOrderedMmioFlip(_Inout_ PVOID CallbackContext);
@@ -586,30 +587,30 @@ DxgkPresentGetFrameCount(
 }
 
 /* Follows a submitted DMA flip until it reaches scanout, unless an earlier one of the same epoch is followed */
-static VOID
+static BOOLEAN
 DxgkpTrackSubmittedFlip(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PRESENT_QUEUE Queue,
     _In_ LONG Epoch,
     _In_ ULONG64 PresentId)
 {
+    BOOLEAN Demand = FALSE;
+    KIRQL OldIrql;
+
     ASSERT(Adapter != NULL);
     ASSERT(Queue != NULL);
     ASSERT(PresentId != 0);
-    if (InterlockedCompareExchange(&Queue->FrameEpoch, 0, 0) == Epoch)
+    KeAcquireSpinLock(&Queue->QueueLock, &OldIrql);
+    if (Queue->VidPnSourceId < RTL_NUMBER_OF(Adapter->VsyncScanoutSequence) &&
+        (!Queue->FlipPresentId || Queue->FlipEpoch != Epoch) &&
+        Epoch == ReadAcquire(&Queue->HiddenEpoch))
     {
-        /* The driver can have refused the call when that frame came in */
-        DxgkPresentSetVisibilityIfDeferred(Adapter, Queue->VidPnSourceId, Epoch);
-        return;
+        Queue->FlipEpoch = Epoch;
+        InterlockedExchange64(&Queue->FlipPresentId, (LONG64)PresentId);
+        Demand = TRUE;
     }
-    if (Queue->VidPnSourceId >= RTL_NUMBER_OF(Adapter->VsyncScanoutSequence) ||
-        (InterlockedCompareExchange64(&Queue->FlipPresentId, 0, 0) != 0 && Queue->FlipEpoch == Epoch))
-    {
-        return;
-    }
-    Queue->FlipEpoch = Epoch;
-    InterlockedExchange64(&Queue->FlipPresentId, (LONG64)PresentId);
-    DxgkVsyncPowerDemand(Adapter);
+    KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+    return Demand;
 }
 
 /* Copies what the latest v-sync reported. FALSE when another v-sync came in meanwhile */
@@ -703,28 +704,30 @@ DxgkpCheckSubmittedFlip(
 {
     ULONG64 PresentId;
     BOOLEAN Scanned;
+    LONG Epoch;
     KIRQL OldIrql;
 
     ASSERT(Adapter != NULL);
     ASSERT(Queue != NULL);
-    PresentId = (ULONG64)InterlockedCompareExchange64(&Queue->FlipPresentId, 0, 0);
-    if (PresentId == 0)
+    if (!InterlockedCompareExchange64(&Queue->FlipPresentId, 0, 0))
         return;
     KeAcquireSpinLock(&Queue->QueueLock, &OldIrql);
+    PresentId = (ULONG64)Queue->FlipPresentId;
+    Epoch = Queue->FlipEpoch;
     DxgkpScanProgrammedFlipLocked(Adapter, Queue);
-    Scanned = Queue->ScannedPresentId >= PresentId;
+    Scanned = PresentId && Queue->ScannedPresentId >= PresentId;
     KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
     if (!Scanned)
         return;
-    DxgkpFrameReachedScanout(Adapter, Queue, Queue->FlipEpoch);
+    DxgkpFrameReachedScanout(Adapter, Queue, Epoch);
     /* A refused call is made again at the next v-sync, unless the source was hidden since then */
-    if (Queue->VidPnSourceId < 32 && Queue->FlipEpoch == InterlockedCompareExchange(&Queue->HiddenEpoch, 0, 0) &&
+    if (Queue->VidPnSourceId < 32 && Epoch == InterlockedCompareExchange(&Queue->HiddenEpoch, 0, 0) &&
         DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL &&
         (InterlockedCompareExchange(&Adapter->DeferredVisibleSourceMask, 0, 0) & (LONG)(1UL << Queue->VidPnSourceId)) != 0)
     {
         return;
     }
-    InterlockedExchange64(&Queue->FlipPresentId, 0);
+    InterlockedCompareExchange64(&Queue->FlipPresentId, 0, (LONG64)PresentId);
 }
 
 /* A source that waits for its first frame stays invisible until a v-sync shows the retired flip */
@@ -1375,6 +1378,76 @@ DxgkpCompleteRedirectedBltPresent(
     Entry->RedirectedBltWork = NULL;
     Entry->RedirectedBltPresentAdmitted = FALSE;
     return ExecutionStatus;
+}
+
+static VOID
+DxgkpAccountPresent(
+    PDXGKRNL_ADAPTER Adapter,
+    PDXGKRNL_PRESENT_QUEUE Queue,
+    PDXGKRNL_PRESENT_ENTRY Entry,
+    LONG Epoch,
+    DXGK_PRESENT_DISPATCH *Dispatch)
+{
+    BOOLEAN Show;
+    BOOLEAN Demand = FALSE;
+    ULONG Source = Queue->VidPnSourceId;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Entry->Device != NULL);
+    ASSERT(!Dispatch || Entry->SubmissionFenceId);
+    if (Entry->Type == DxgkPresentTypeFlip)
+        InterlockedExchange(&Queue->DmaFlipActive, TRUE);
+    else if (Entry->DestinationIsSharedPrimary)
+        InterlockedExchange(&Queue->DmaFlipActive, FALSE);
+    InterlockedIncrement(&Queue->PresentedFrameCount);
+    if (Entry->Type == DxgkPresentTypeFlip && Entry->SubmissionFenceId)
+    {
+        Show = ReadAcquire(&Queue->FrameEpoch) == Epoch;
+        if (!Show)
+            Demand = DxgkpTrackSubmittedFlip(Adapter, Queue, Epoch, Entry->PresentId);
+    }
+    else
+        Show = DxgkpRecordScanoutFrame(Queue, Epoch);
+    if (Dispatch)
+    {
+        Dispatch->Show = Show;
+        Dispatch->Demand = Demand;
+    }
+    else if (Demand)
+        DxgkVsyncPowerDemand(Adapter);
+    else if (Show)
+        DxgkPresentSetVisibilityIfDeferred(Adapter, Source, Epoch);
+    /* FIXME: a flip is counted when it is submitted, not when the flip reaches the screen */
+    if (Source < DXGKP_PRESENT_STATS_SOURCES)
+    {
+        InterlockedExchange64(&Entry->Device->PresentStatsRefresh[Source], InterlockedCompareExchange64(&Queue->VBlankCount, 0, 0));
+        InterlockedExchange64(&Entry->Device->PresentStatsQpc[Source], KeQueryPerformanceCounter(NULL).QuadPart);
+        InterlockedIncrement(&Entry->Device->PresentStatsCount[Source]);
+    }
+}
+
+VOID
+DxgkpPublishPresentDispatch(DXGK_PRESENT_DISPATCH *Dispatch, ULONG Node, ULONG Fence)
+{
+    PDXGKRNL_PRESENT_ENTRY Entry = &Dispatch->Entry;
+    PDXGKRNL_ADAPTER Adapter = Entry->Device->Adapter;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Fence != 0);
+    ASSERT(!Entry->SubmissionFenceId);
+    ASSERT(Node == Entry->Context->NodeOrdinal);
+    Entry->SubmissionNodeOrdinal = Node;
+    Entry->SubmissionFenceId = Fence;
+    Status = DxgkpCompleteRedirectedBltPresent(Entry, STATUS_SUCCESS);
+    ASSERT(NT_SUCCESS(Status));
+    if (NT_SUCCESS(Status) && DxgkpAcquirePresentQueues(Adapter))
+    {
+        PDXGKRNL_PRESENT_QUEUE Queues = Adapter->PresentQueues;
+        if (Queues && Entry->VidPnSourceId < Adapter->PresentQueueCount)
+            DxgkpAccountPresent(Adapter, &Queues[Entry->VidPnSourceId], Entry, Dispatch->Epoch, Dispatch);
+        DxgkpReleasePresentQueues(Adapter);
+    }
 }
 
 NTSTATUS DxgkPresentSetQueuedLimit(_In_ PDXGKRNL_DEVICE Device, _In_ ULONG RequestedLimit)
@@ -2562,7 +2635,7 @@ DxgkpPresentDisplayOnlyToSharedPrimary(
     {
         PresentWork = Entry.DeviceWork;
         DxgkDeviceWorkReference(PresentWork);
-        Status = DxgkpExecuteFullPresent(Adapter, &Entry);
+        Status = DxgkpExecuteFullPresent(Adapter, &Entry, NULL);
         /* A synchronous present retains ownership in Entry. An asynchronous
          * present transfers it to the scheduler and publishes its result
          * after scanout, while this observer keeps the result alive. */
@@ -2683,7 +2756,7 @@ DxgkpCaptureBlit(
     {
         PresentWork = Entry->DeviceWork;
         DxgkDeviceWorkReference(PresentWork);
-        Status = DxgkpExecuteFullPresent(Adapter, Entry);
+        Status = DxgkpExecuteFullPresent(Adapter, Entry, NULL);
         if (Entry->CddPresent)
             DxgkDeviceCompletePresent(Entry->Device, Entry->DeviceWork, Status);
         else
@@ -3026,7 +3099,7 @@ DxgkpCaptureDesktop(
             Status = STATUS_SUCCESS;
         }
     }
-    else if (Queue->DmaFlipActive)
+    else if (ReadAcquire(&Queue->DmaFlipActive))
     {
         Adapter->CddCaptureUnsupported = TRUE;
         Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
@@ -3474,7 +3547,7 @@ DxgkPresentRetireScanout(
         Queues[Index].MmioPendingAllocation = NULL;
         Queues[Index].MmioCurrentHandle = 0;
         Queues[Index].MmioPendingHandle = 0;
-        Queues[Index].DmaFlipActive = FALSE;
+        InterlockedExchange(&Queues[Index].DmaFlipActive, FALSE);
         InterlockedExchange64(&Queues[Index].FlipPresentId, 0);
         DxgkpReleaseScanoutOwner(&Queues[Index].MmioCurrentOwner);
         DxgkpReleaseScanoutOwner(&Queues[Index].MmioPendingOwner);
@@ -4511,7 +4584,8 @@ DxgkpPresentAcquireDmaPass(
 static NTSTATUS
 DxgkpExecuteFullPresentMeasured(
     _In_ PDXGKRNL_ADAPTER        Adapter,
-    _In_ PDXGKRNL_PRESENT_ENTRY  Entry)
+    _In_ PDXGKRNL_PRESENT_ENTRY  Entry,
+    _Inout_opt_ DXGK_PRESENT_DISPATCH *Dispatch)
 {
     DXGKARG_PRESENT PresentArgs;
     PDXGK_ALLOCATIONLIST PresentAllocationList = NULL;
@@ -4527,6 +4601,7 @@ DxgkpExecuteFullPresentMeasured(
     PDXGKVMM_ALLOCATION PresentBindingReferences[2];
     PDXGKVMM_ALLOCATION SubmissionAllocations[2];
     BOOLEAN SubmissionAllocationCpuDirty[2];
+    BOOLEAN SubmissionWrites[2] = {0};
     UINT PresentBindingReferenceCount = 0;
     UINT SubmissionAllocationCount = 0;
     PDXGKRNL_DEVICE Device = NULL;
@@ -4759,6 +4834,7 @@ DxgkpExecuteFullPresentMeasured(
         SubmissionAllocations[SubmissionAllocationCount] =
             Entry->SourceAllocation;
         SubmissionAllocationCpuDirty[SubmissionAllocationCount] = !Entry->SourceGpuOnly;
+        SubmissionWrites[SubmissionAllocationCount] = Entry->hDestination && Entry->DestinationAllocation == Entry->SourceAllocation;
         SubmissionAllocationCount++;
     }
 
@@ -4799,6 +4875,7 @@ DxgkpExecuteFullPresentMeasured(
             SubmissionAllocations[SubmissionAllocationCount] =
                 Entry->DestinationAllocation;
             SubmissionAllocationCpuDirty[SubmissionAllocationCount] = FALSE;
+            SubmissionWrites[SubmissionAllocationCount] = TRUE;
             SubmissionAllocationCount++;
         }
         else
@@ -5017,6 +5094,7 @@ DxgkpExecuteFullPresentMeasured(
             PassTrack.AllocationReferences = SubmissionAllocations;
             PassTrack.AllocationReferenceCount = SubmissionAllocationCount;
             PassTrack.AllocationCpuDirty = SubmissionAllocationCpuDirty;
+            PassTrack.AllocationWriteOperations = VirtualPresent ? SubmissionWrites : NULL;
 RetryPassSubmit:
             Status = VidSchSubmitCommandTracked(Adapter, PresentNode, PresentEngine, DmaBuffer, DmaBufferPrivateData, DmaBufferPrivateDataSize, PresentAllocationList, DXGK_PRESENT_MAX_INDEX + 1, PatchLocationList, PassPatches, Adapter->SchedulingCaps.MultiEngineAware ? NULL : MiniportDeviceHandle, Adapter->SchedulingCaps.MultiEngineAware ? MiniportContextHandle : NULL, PresentPriority, &PassTrack, PassFlags.Value, Entry->VidPnSourceId, &PassFence);
             if (Status == STATUS_RETRY && Context != NULL)
@@ -5235,6 +5313,7 @@ RetryPassSubmit:
         TrackArgs.DeviceWork = Entry->DeviceWork;
         TrackArgs.Context = Context;
         TrackArgs.QueuedPresent = TRUE;
+        TrackArgs.PresentDispatch = Dispatch;
         TrackArgs.SourceAllocation = Entry->SourceAllocation;
         TrackArgs.RefreshAllocation = TrackRefresh ? Entry->DestinationAllocation : NULL;
         TrackArgs.SourceOpenBindingReference = Entry->SourceOpenBindingReference;
@@ -5264,6 +5343,7 @@ RetryPassSubmit:
         TrackArgs.AllocationReferences = SubmissionAllocations;
         TrackArgs.AllocationReferenceCount = SubmissionAllocationCount;
         TrackArgs.AllocationCpuDirty = SubmissionAllocationCpuDirty;
+        TrackArgs.AllocationWriteOperations = VirtualPresent ? SubmissionWrites : NULL;
 
 RetryTrackedSubmit:
         Status = VidSchSubmitCommandTracked(Adapter, PresentNode, PresentEngine, DmaBuffer, DmaBufferPrivateData, DmaBufferPrivateDataSize, PresentAllocationList, DXGK_PRESENT_MAX_INDEX + 1, PatchLocationList, PatchEntries, Adapter->SchedulingCaps.MultiEngineAware ? NULL : MiniportDeviceHandle, Adapter->SchedulingCaps.MultiEngineAware ? MiniportContextHandle : NULL, PresentPriority, &TrackArgs, SubmitFlags.Value, Entry->VidPnSourceId, &VidSchFence);
@@ -5294,6 +5374,11 @@ RetryTrackedSubmit:
         }
         if (NT_SUCCESS(Status))
         {
+            if (Dispatch)
+            {
+                ASSERT(!VidSchFence);
+                Dispatch->Admitted = TRUE;
+            }
             SubmissionFenceId = VidSchFence;
             Entry->DeviceWork = NULL;
             DmaBuffer = NULL;
@@ -5324,7 +5409,7 @@ PresentSubmissionDone:
             Entry->SubmissionFenceId = SubmissionFenceId;
             Entry->SubmissionNodeOrdinal = PresentNode;
         }
-        if (NT_SUCCESS(Status) && RefreshSharedPrimaryOnRetire)
+        if (NT_SUCCESS(Status) && RefreshSharedPrimaryOnRetire && SubmissionFenceId)
         {
             TraceSeq = InterlockedIncrement(&g_SharedPrimaryPresentTraceCount);
             if (DxgkpShouldTraceOrdinal(TraceSeq))
@@ -5424,10 +5509,11 @@ PresentCleanup:
 static NTSTATUS
 DxgkpExecuteFullPresent(
     _In_ PDXGKRNL_ADAPTER        Adapter,
-    _In_ PDXGKRNL_PRESENT_ENTRY  Entry)
+    _In_ PDXGKRNL_PRESENT_ENTRY  Entry,
+    _Inout_opt_ DXGK_PRESENT_DISPATCH *Dispatch)
 {
     DPT_SCOPE Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_PRESENT);
-    NTSTATUS Result = DxgkpExecuteFullPresentMeasured(Adapter, Entry);
+    NTSTATUS Result = DxgkpExecuteFullPresentMeasured(Adapter, Entry, Dispatch);
     DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Result), 0);
     return Result;
 }
@@ -6674,7 +6760,7 @@ DxgkpExecuteMmioFlipOnce(
         RtlZeroMemory(Queue->MmioPendingOverlays, sizeof(Queue->MmioPendingOverlays));
         Queue->MmioCurrentAllocation = Queue->MmioPendingAllocation;
         Queue->MmioCurrentHandle = Queue->MmioPendingHandle;
-        Queue->DmaFlipActive = FALSE;
+        InterlockedExchange(&Queue->DmaFlipActive, FALSE);
         DxgkpReleaseScanoutOwner(&Queue->MmioCurrentOwner);
         Queue->MmioCurrentOwner = Queue->MmioPendingOwner;
         RtlZeroMemory(&Queue->MmioPendingOwner, sizeof(Queue->MmioPendingOwner));
@@ -7543,7 +7629,26 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     }
     else
     {
-        Status = DxgkpExecuteFullPresent(Adapter, &Entry);
+        DXGK_PRESENT_DISPATCH *Dispatch = NULL;
+
+        if (Entry.Context && Entry.Context->VirtualAddressing)
+            Dispatch = DxgkpPreparePresentDispatch(&Entry, Epoch);
+        if (Entry.Context && Entry.Context->VirtualAddressing && !Dispatch)
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+        else
+            Status = DxgkpExecuteFullPresent(Adapter, &Entry, Dispatch);
+        if (Dispatch)
+        {
+            if (Dispatch->Admitted)
+            {
+                ASSERT(NT_SUCCESS(Status));
+                ASSERT(!Entry.DeviceWork);
+                DxgkpReleasePresentDispatch(Dispatch);
+                return Status;
+            }
+            ASSERT(ReadAcquire(&Dispatch->References) == 1);
+            ExFreePoolWithTag(Dispatch, TAG_DXGK_PRESENT);
+        }
 
         /*
          * If the full WDDM present path is not supported (e.g., the
@@ -7562,26 +7667,7 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     DxgkDeviceCompletePresent(Entry.Device, Entry.DeviceWork, Status);
 
     if (NT_SUCCESS(Status))
-    {
-        if (Entry.Type == DxgkPresentTypeFlip)
-            Queue->DmaFlipActive = TRUE;
-        else if (Entry.DestinationIsSharedPrimary)
-            Queue->DmaFlipActive = FALSE;
-        InterlockedIncrement(&Queue->PresentedFrameCount);
-        if (Entry.Type == DxgkPresentTypeFlip && Entry.SubmissionFenceId != 0)
-            DxgkpTrackSubmittedFlip(Adapter, Queue, Epoch, (ULONG64)Entry.PresentId);
-        else
-            DxgkpFrameReachedScanout(Adapter, Queue, Epoch);
-        /* FIXME: a flip is counted when it is submitted, not when the flip reaches the screen */
-        if (Entry.Device != NULL && Queue->VidPnSourceId < DXGKP_PRESENT_STATS_SOURCES)
-        {
-            InterlockedExchange64(&Entry.Device->PresentStatsRefresh[Queue->VidPnSourceId],
-                                  InterlockedCompareExchange64(&Queue->VBlankCount, 0, 0));
-            InterlockedExchange64(&Entry.Device->PresentStatsQpc[Queue->VidPnSourceId],
-                                  KeQueryPerformanceCounter(NULL).QuadPart);
-            InterlockedIncrement(&Entry.Device->PresentStatsCount[Queue->VidPnSourceId]);
-        }
-    }
+        DxgkpAccountPresent(Adapter, Queue, &Entry, Epoch, NULL);
 
     if (!NT_SUCCESS(Status) && Status != STATUS_NOT_SUPPORTED)
     {

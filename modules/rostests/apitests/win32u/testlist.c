@@ -79,6 +79,9 @@ extern void func_NtUserSystemParametersInfo(void);
 extern void func_NtUserToUnicodeEx(void);
 extern void func_NtUserUpdatePerUserSystemParameters(void);
 extern void func_SendMessageCopyDataSize(void);
+#ifdef _M_AMD64
+extern void func_SyscallDirectCall(void);
+#endif
 extern void func_WindowStateCall(void);
 
 const struct test winetest_testlist[] =
@@ -163,6 +166,9 @@ const struct test winetest_testlist[] =
     { "NtUserToUnicodeEx", func_NtUserToUnicodeEx },
     { "NtUserUpdatePerUserSystemParameters", func_NtUserUpdatePerUserSystemParameters },
     { "SendMessageCopyDataSize", func_SendMessageCopyDataSize },
+#ifdef _M_AMD64
+    { "SyscallDirectCall", func_SyscallDirectCall },
+#endif
     { "WindowStateCall", func_WindowStateCall },
 
     { 0, 0 }

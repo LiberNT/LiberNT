@@ -2259,6 +2259,37 @@ static BOOL is_admin_install( MSIPACKAGE *package )
     return ret;
 }
 
+#ifdef __LIBERNT__
+static void load_installed_folders( MSIPACKAGE *package )
+{
+    const WCHAR *sid = package->Context == MSIINSTALLCONTEXT_MACHINE ? L"S-1-5-18" : NULL;
+    WCHAR squashed_pc[SQUASHED_GUID_SIZE], *path, *name;
+    MSICOMPONENT *comp;
+    MSIFOLDER *folder;
+    HKEY hkey;
+
+    if (is_admin_install( package ) || !msi_get_property_int( package->db, L"Installed", 0 ) ||
+        !squash_guid( package->ProductCode, squashed_pc )) return;
+
+    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
+    {
+        if (!comp->ComponentId || comp->assembly) continue;
+        if (comp->KeyPath && !msi_get_loaded_file( package, comp->KeyPath )) continue;
+        if (!(folder = msi_get_loaded_folder( package, comp->Directory )) || folder->InstalledTarget) continue;
+        if (MSIREG_OpenUserDataComponentKey( comp->ComponentId, sid, &hkey, FALSE )) continue;
+
+        path = msi_reg_get_val_str( hkey, squashed_pc );
+        RegCloseKey( hkey );
+        if (path && path[0] && (path[1] == ':' || path[1] == '\\') && (name = wcsrchr( path, '\\' )))
+        {
+            name[1] = 0;
+            folder->InstalledTarget = msi_normalize_path( path );
+        }
+        free( path );
+    }
+}
+#endif
+
 void msi_resolve_target_folder( MSIPACKAGE *package, const WCHAR *name, BOOL load_prop )
 {
     FolderList *fl;
@@ -2269,6 +2300,11 @@ void msi_resolve_target_folder( MSIPACKAGE *package, const WCHAR *name, BOOL loa
 
     if (!(folder = msi_get_loaded_folder( package, name ))) return;
 
+#ifdef __LIBERNT__
+    if (folder->InstalledTarget)
+        path = wcsdup( folder->InstalledTarget );
+    else
+#endif
     if (!wcscmp( folder->Directory, L"TARGETDIR" )) /* special resolving for target root dir */
     {
         if (!(path = get_install_location( package )) &&
@@ -2324,6 +2360,9 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
     UINT rc;
 
     TRACE("Building directory properties\n");
+#ifdef __LIBERNT__
+    load_installed_folders( package );
+#endif
     msi_resolve_target_folder( package, L"TARGETDIR", TRUE );
 
     TRACE("Evaluating component conditions\n");
@@ -3008,6 +3047,63 @@ static void delete_value( const MSICOMPONENT *comp, HKEY root, const WCHAR *path
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL remove_added_strings( MSIPACKAGE *package, const MSICOMPONENT *comp, HKEY root,
+                                  const WCHAR *path, const WCHAR *name, const WCHAR *value )
+{
+    WCHAR *deformated, *added, *strings, *src, *dst;
+    DWORD type, added_len, len, size = 0;
+    const WCHAR *p, *end;
+    BOOL ret = FALSE;
+    HKEY hkey;
+
+    if (!value) return FALSE;
+    package->short_file_names = 1;
+    package->no_component_paths = !package->need_rollback;
+    len = deformat_string( package, value, &deformated );
+    package->short_file_names = package->no_component_paths = 0;
+    if (!deformated) return TRUE;
+    added = (WCHAR *)parse_value( package, deformated, len, &type, &added_len );
+    free( deformated );
+    if (!added) return TRUE;
+    added_len = added_len / sizeof(WCHAR) - 1;
+    end = added + added_len;
+    if (type != REG_MULTI_SZ || !added[0] == !added[added_len - 1] ||
+        !(hkey = open_key( comp, root, path, FALSE, KEY_SET_VALUE | KEY_QUERY_VALUE )))
+    {
+        free( added );
+        return FALSE;
+    }
+    if (!RegQueryValueExW( hkey, name, NULL, &type, NULL, &size ) && type == REG_MULTI_SZ)
+    {
+        ret = TRUE;
+        strings = calloc( 1, size + 3 * sizeof(WCHAR) );
+        if (strings && !RegQueryValueExW( hkey, name, NULL, NULL, (BYTE *)strings, &size ))
+        {
+            for (src = dst = strings; *src; src += len)
+            {
+                len = lstrlenW( src ) + 1;
+                for (p = added + !added[0]; p < end && *p && wcsicmp( p, src ) != 0; p += lstrlenW( p ) + 1) {}
+                if (p >= end || !*p)
+                {
+                    memmove( dst, src, len * sizeof(WCHAR) );
+                    dst += len;
+                }
+            }
+            *dst++ = 0;
+            if (dst - strings > 1)
+                RegSetValueExW( hkey, name, 0, REG_MULTI_SZ, (BYTE *)strings, (dst - strings) * sizeof(WCHAR) );
+            else
+                ret = FALSE;
+        }
+        free( strings );
+    }
+    RegCloseKey( hkey );
+    free( added );
+    return ret;
+}
+#endif
+
 static void delete_tree( const MSICOMPONENT *comp, HKEY root, const WCHAR *path )
 {
     LONG res;
@@ -3078,7 +3174,12 @@ static UINT ITERATE_RemoveRegistryValuesOnUninstall( MSIRECORD *row, LPVOID para
     deformat_string( package, name, &deformated_name );
 
     if (delete_key) delete_tree( comp, hkey_root, deformated_key );
+#ifdef __LIBERNT__
+    else if (!remove_added_strings( package, comp, hkey_root, deformated_key, deformated_name, MSI_RecordGetString( row, 5 ) ))
+        delete_value( comp, hkey_root, deformated_key, deformated_name );
+#else
     else delete_value( comp, hkey_root, deformated_key, deformated_name );
+#endif
     free( deformated_key );
 
     uirow = MSI_CreateRecord( 2 );
@@ -3365,8 +3466,14 @@ static void refcount_component( MSIPACKAGE *package, MSICOMPONENT *comp )
     BOOL write = FALSE;
 
     /* only refcount DLLs */
+#ifdef __LIBERNT__
+    if (!comp->KeyPath || !comp->FullKeypath || comp->assembly ||
+        comp->Attributes & msidbComponentAttributesRegistryKeyPath ||
+        comp->Attributes & msidbComponentAttributesODBCDataSource)
+#else
     if (!comp->KeyPath || comp->assembly || comp->Attributes & msidbComponentAttributesRegistryKeyPath ||
         comp->Attributes & msidbComponentAttributesODBCDataSource)
+#endif
         write = FALSE;
     else
     {
@@ -3472,7 +3579,11 @@ static UINT ACTION_ProcessComponents(MSIPACKAGE *package)
 
         squash_guid( comp->ComponentId, squashed_cc );
         free( comp->FullKeypath );
+#ifdef __LIBERNT__
+        comp->FullKeypath = comp->Enabled ? build_full_keypath( package, comp ) : NULL;
+#else
         comp->FullKeypath = build_full_keypath( package, comp );
+#endif
 
         refcount_component( package, comp );
 
@@ -5050,6 +5161,36 @@ static UINT ACTION_UnpublishFeatures(MSIPACKAGE *package)
     return ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
+/* FIXME: Windows also counts registry values and the ReserveCost table */
+static DWORD get_estimated_size(MSIPACKAGE *package, HKEY hkey)
+{
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    DWORD previous = 0, len = sizeof(previous);
+    ULONGLONG size = 0, added = 0, file_size;
+    MSIFILE *file;
+
+    LIST_FOR_EACH_ENTRY(file, &package->files, MSIFILE, entry)
+    {
+        MSICOMPONENT *comp = file->Component;
+        INSTALLSTATE state = comp->ActionRequest;
+
+        if (state == INSTALLSTATE_UNKNOWN)
+            state = comp->Installed;
+        if (!comp->Enabled || state != INSTALLSTATE_LOCAL)
+            continue;
+        file_size = ((ULONGLONG)(DWORD)file->FileSize + 4095) & ~4095ull;
+        size += file_size;
+        if (comp->ComponentId && comp->Installed != INSTALLSTATE_LOCAL)
+            added += file_size;
+    }
+    RegGetValueW(hkey, NULL, L"EstimatedSize", RRF_RT_REG_DWORD, NULL, &previous, &len);
+    if (!previous && size <= 16384 && GetFileAttributesExW(package->localfile, GetFileExInfoStandard, &data))
+        size += (((ULONGLONG)data.nFileSizeHigh << 32) + data.nFileSizeLow + 4095) & ~4095ull;
+    return max(previous + added / 1024, size / 1024);
+}
+#endif
+
 static UINT publish_install_properties(MSIPACKAGE *package, HKEY hkey)
 {
     static const WCHAR *propval[] =
@@ -5113,8 +5254,12 @@ static UINT publish_install_properties(MSIPACKAGE *package, HKEY hkey)
         free(buffer);
     }
 
+#ifdef __LIBERNT__
+    msi_reg_set_val_dword(hkey, L"EstimatedSize", get_estimated_size(package, hkey));
+#else
     /* FIXME: Write real Estimated Size when we have it */
     msi_reg_set_val_dword(hkey, L"EstimatedSize", 0);
+#endif
 
     GetLocalTime(&systime);
     swprintf(date, ARRAY_SIZE(date), L"%d%02d%02d", systime.wYear, systime.wMonth, systime.wDay);

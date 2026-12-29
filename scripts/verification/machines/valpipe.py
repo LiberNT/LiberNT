@@ -50,6 +50,11 @@ import time
 import warnings
 from pathlib import Path
 
+if __package__:
+    from . import guest
+else:
+    import guest
+
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", UserWarning)
     try:
@@ -69,14 +74,6 @@ DEFAULT_WORKDIR = Path("/home/xor/reactos/work/valpipe-work")
 DEFAULT_LANE_DIR = Path("/home/xor/reactos/work")
 PAYLOAD_MIN_SIZE = 96 * 1024 * 1024
 PAYLOAD_MAX_SIZE = 2 * 1024 * 1024 * 1024
-REQUIRED_RESULT_FILES = (
-    "/RESULTS/DONE.TXT",
-    "/RESULTS/job.exitcode",
-    "/RESULTS/job.stdout.txt",
-    "/RESULTS/job.stderr.txt",
-    "/RESULTS/job.status",
-    "/RESULTS/launcher.log",
-)
 JOB_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.cmd\Z", re.IGNORECASE)
 FAT_FORBIDDEN = set('<>:"\\|?*')
 FAT_RESERVED = {
@@ -236,35 +233,19 @@ class SerialWatch:
 
     def as_dict(self):
         return {
-            "boot_loader_seconds": round_optional(self.boot_loader_seconds),
+            "boot_loader_seconds": guest.round_optional(self.boot_loader_seconds),
             "boot_loader_guest_seconds": self.boot_loader_guest_seconds,
-            "applaunch_begin_seconds": round_optional(self.applaunch_begin_seconds),
+            "applaunch_begin_seconds": guest.round_optional(self.applaunch_begin_seconds),
             "applaunch_begin_guest_seconds": self.applaunch_begin_guest_seconds,
             "applaunch_begin_drive": self.applaunch_begin_drive,
-            "applaunch_exit_seconds": round_optional(self.applaunch_exit_seconds),
+            "applaunch_exit_seconds": guest.round_optional(self.applaunch_exit_seconds),
             "applaunch_exit_code": self.applaunch_exit_code,
-            "applaunch_done_seconds": round_optional(self.applaunch_done_seconds),
-            "applaunch_no_disk_seconds": round_optional(self.applaunch_no_disk_seconds),
+            "applaunch_done_seconds": guest.round_optional(self.applaunch_done_seconds),
+            "applaunch_no_disk_seconds": guest.round_optional(self.applaunch_no_disk_seconds),
             "poweroff_evidence_seen": self.poweroff_seen,
             "fatal_counts": dict(self.fatal_counts),
             "warning_or_error_lines": self.warning_count,
         }
-
-
-def round_optional(value):
-    return None if value is None else round(value, 3)
-
-
-def sha256_file(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for data in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(data)
-    return digest.hexdigest()
-
-
-def sha256_bytes(data):
-    return hashlib.sha256(data).hexdigest()
 
 
 def run_checked(command, what):
@@ -288,47 +269,6 @@ def qemu_img_info(image):
         raise ValpipeError(f"qemu-img info returned non-JSON for {image}") from exc
 
 
-def process_alive(pid):
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_bytes()
-        state = stat.rsplit(b") ", 1)[1][:1]
-        return state != b"Z"
-    except (OSError, IndexError):
-        return True
-
-
-def qemu_processes():
-    try:
-        proc = subprocess.run(
-            ["ps", "-eo", "pid=,comm="], capture_output=True, text=True, check=False
-        )
-    except OSError:
-        return []
-    rows = []
-    for line in proc.stdout.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) == 2 and parts[1].startswith("qemu-system"):
-            try:
-                rows.append((int(parts[0]), parts[1]))
-            except ValueError:
-                pass
-    return rows
-
-
-def memory_available_mb():
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) // 1024
-    except (OSError, ValueError, IndexError):
-        pass
-    return 0
-
-
 def lock_live(lock_path):
     try:
         text = lock_path.read_text(encoding="ascii", errors="replace")
@@ -337,7 +277,7 @@ def lock_live(lock_path):
     match = re.search(r"^pid=([0-9]+)$", text, re.MULTILINE)
     if match:
         pid = int(match.group(1))
-        return process_alive(pid), f"pid={pid}"
+        return guest.process_alive(pid), f"pid={pid}"
     return False, "legacy/no-numeric-pid"
 
 
@@ -401,7 +341,7 @@ def copy_kit_to_stage(job, kit, stage):
     except OSError:
         same = False
     if destination.exists() and not same:
-        if sha256_file(destination) != sha256_file(job):
+        if guest.sha256_file(destination) != guest.sha256_file(job):
             raise ValpipeError(
                 f"kit already contains a different root file named {job.name}"
             )
@@ -429,7 +369,7 @@ def copy_kit_to_stage(job, kit, stage):
                     raise ValpipeError(f"kit file is too large for FAT32: {path}")
                 total += size
                 files += 1
-    if sha256_file(destination) != sha256_file(job):
+    if guest.sha256_file(destination) != guest.sha256_file(job):
         raise ValpipeError("job copy verification failed while staging the payload")
     return total, files
 
@@ -820,12 +760,12 @@ def validate_prerequisites(args):
         raise ValpipeError("--timeout must be at least 10 seconds")
     if "," in str(args.workdir) or "," in str(args.results):
         raise ValpipeError("workdir/results paths containing commas are unsupported by QEMU")
-    available = memory_available_mb()
+    available = guest.memory_available_mb()
     if available < 2400:
         raise ValpipeError(
             f"only {available} MiB memory available; refusing to start a 2048 MiB VM"
         )
-    running = qemu_processes()
+    running = guest.qemu_processes()
     if running:
         detail = ", ".join(f"{pid}:{comm}" for pid, comm in running[:4])
         raise ValpipeError(f"another QEMU VM is running; refusing parallel use ({detail})")
@@ -840,17 +780,6 @@ def validate_prerequisites(args):
                     raise ValpipeError(f"host VM lane lock is live: {path} ({detail})")
                 notes.append(f"{name} present but no live numeric owner ({detail})")
     return lane_dir if lane_dir.is_dir() else None, notes
-
-
-def prepare_results_dir(path):
-    if path.exists() and not path.is_dir():
-        raise ValpipeError(f"results path exists and is not a directory: {path}")
-    path.mkdir(parents=True, exist_ok=True)
-    try:
-        next(path.iterdir())
-    except StopIteration:
-        return
-    raise ValpipeError(f"results directory must be empty or absent: {path}")
 
 
 def firmware_args(workdir, firmware):
@@ -966,23 +895,6 @@ def build_qemu_command(overlay, payload, serial, monitor, pidfile, firmware_extr
     ]
 
 
-def qemu_pid_matches(pid, pidfile):
-    try:
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return False
-    return bool(argv) and b"qemu-system" in argv[0] and str(pidfile).encode() in argv
-
-
-def wait_pid_exit(pid, seconds):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if not process_alive(pid):
-            return True
-        time.sleep(0.2)
-    return not process_alive(pid)
-
-
 def monitor_command(monitor, command):
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -1007,73 +919,37 @@ def monitor_command(monitor, command):
 
 
 def stop_guest(pid, monitor, graceful, pidfile):
-    if not process_alive(pid):
+    if not guest.process_alive(pid):
         return "already-exited"
-    if not qemu_pid_matches(pid, pidfile):
+    if not guest.qemu_pid_matches(pid, pidfile):
         return "owner-mismatch-no-signal"
     actions = []
     if graceful and monitor_command(monitor, "system_powerdown"):
         actions.append("system_powerdown")
-        if wait_pid_exit(pid, 5):
+        if guest.wait_pid_exit(pid, 5, 0.2):
             return "+".join(actions) + ":exited"
     if monitor_command(monitor, "quit"):
         actions.append("monitor_quit")
-        if wait_pid_exit(pid, 3):
+        if guest.wait_pid_exit(pid, 3, 0.2):
             return "+".join(actions) + ":exited"
-    if not qemu_pid_matches(pid, pidfile):
+    if not guest.qemu_pid_matches(pid, pidfile):
         return "+".join(actions) + ":owner-lost-no-signal"
     try:
         os.kill(pid, signal.SIGTERM)
         actions.append("sigterm")
     except OSError:
         pass
-    if wait_pid_exit(pid, 1.5):
+    if guest.wait_pid_exit(pid, 1.5, 0.2):
         return "+".join(actions) + ":exited"
-    if not qemu_pid_matches(pid, pidfile):
+    if not guest.qemu_pid_matches(pid, pidfile):
         return "+".join(actions) + ":owner-lost-no-signal"
     try:
         os.kill(pid, signal.SIGKILL)
         actions.append("sigkill")
     except OSError:
         pass
-    wait_pid_exit(pid, 1.0)
-    return "+".join(actions) + (":exited" if not process_alive(pid) else ":still-running")
-
-
-def start_guest(command, pidfile, launch_log):
-    pidfile.unlink(missing_ok=True)
-    with launch_log.open("wb") as output:
-        try:
-            proc = subprocess.run(
-                command,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                timeout=15,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ValpipeError(f"QEMU did not start: {exc}") from exc
-    if proc.returncode:
-        try:
-            detail = launch_log.read_text(errors="replace").strip()
-        except OSError:
-            detail = ""
-        raise ValpipeError(f"QEMU did not start ({proc.returncode}): {detail}")
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        try:
-            pid = int(pidfile.read_text().strip())
-            if qemu_pid_matches(pid, pidfile):
-                break
-        except (OSError, ValueError):
-            time.sleep(0.1)
-    else:
-        raise ValpipeError("QEMU started but its pidfile/process ownership is missing")
-    try:
-        Path(f"/proc/{pid}/oom_score_adj").write_text("1000\n")
-    except OSError:
-        pass
-    return pid
+    guest.wait_pid_exit(pid, 1.0, 0.2)
+    return "+".join(actions) + (":exited" if not guest.process_alive(pid) else ":still-running")
 
 
 def wait_for_guest(pid, serial, monitor, pidfile, timeout):
@@ -1088,7 +964,7 @@ def wait_for_guest(pid, serial, monitor, pidfile, timeout):
     while True:
         watcher.poll(serial)
         now = time.monotonic()
-        if not process_alive(pid):
+        if not guest.process_alive(pid):
             reason = "exited"
             break
         if watcher.applaunch_no_disk_seconds is not None:
@@ -1112,7 +988,7 @@ def wait_for_guest(pid, serial, monitor, pidfile, timeout):
             break
         time.sleep(0.5)
     watcher.finish(serial)
-    wait_pid_exit(pid, 0.5)
+    guest.wait_pid_exit(pid, 0.5, 0.2)
     return watcher, reason, time.monotonic() - start, stop_action
 
 
@@ -1212,43 +1088,6 @@ def harvest_payload(payload, original_manifest, harvest_dir, manifest_output):
     return document
 
 
-def result_file_state(entries):
-    paths = {entry["path"].lower(): entry for entry in entries}
-    missing = [path for path in REQUIRED_RESULT_FILES if path.lower() not in paths]
-    return paths, missing
-
-
-def parse_job_exit_code(harvest_dir):
-    results = harvest_dir / "RESULTS"
-    if not results.is_dir():
-        return None
-    candidates = [
-        path for path in results.iterdir() if path.is_file() and path.name.lower() == "job.exitcode"
-    ]
-    if not candidates:
-        return None
-    try:
-        return int(candidates[0].read_bytes().replace(b"\x00", b"").strip())
-    except (OSError, ValueError):
-        return None
-
-
-def collect_status_files(harvest_dir):
-    rows = {}
-    if not harvest_dir.is_dir():
-        return rows
-    for path in sorted(harvest_dir.rglob("*")):
-        if not path.is_file() or path.suffix.lower() != ".status":
-            continue
-        try:
-            rows[str(path.relative_to(harvest_dir))] = (
-                path.read_bytes().replace(b"\x00", b"").decode("utf-8", errors="replace").strip()
-            )
-        except OSError:
-            rows[str(path.relative_to(harvest_dir))] = "<unreadable>"
-    return rows
-
-
 def summarize_serial(serial_path):
     empty = {
         "line_count": 0,
@@ -1276,30 +1115,6 @@ def summarize_serial(serial_path):
         "fatal_counts": fatal_counts,
         "warning_or_error_lines": warning_count,
     }
-
-
-def file_sha256_map(results_dir, harvest_dir):
-    mapping = {}
-    for path in sorted(harvest_dir.rglob("*")) if harvest_dir.is_dir() else []:
-        if path.is_file():
-            rel = path.relative_to(results_dir).as_posix()
-            try:
-                mapping[rel] = sha256_file(path)
-            except OSError:
-                mapping[rel] = "<unreadable>"
-    serial = results_dir / "serial.log"
-    if serial.is_file():
-        mapping["serial.log"] = sha256_file(serial)
-    return dict(sorted(mapping.items()))
-
-
-def write_result(results_dir, result):
-    result["schema_version"] = 1
-    result["written_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    temporary = results_dir / ".result.json.tmp"
-    target = results_dir / "result.json"
-    temporary.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
-    os.replace(temporary, target)
 
 
 def parse_args(argv):
@@ -1422,7 +1237,7 @@ def run_job(args, result):
         (args.results / "qemu-command.txt").write_text(
             shlex.join(command) + "\n", encoding="utf-8"
         )
-        pid = start_guest(command, pidfile, launch_log)
+        pid = guest.start_guest(command, pidfile, launch_log, ValpipeError)
         result["qemu_pid"] = pid
         watcher, stop_reason, elapsed, stop_action = wait_for_guest(
             pid, serial, monitor, pidfile, args.timeout
@@ -1431,8 +1246,8 @@ def run_job(args, result):
         result["vm"]["stop_reason"] = stop_reason
         result["vm"]["stop_action"] = stop_action
         result["vm"]["wall_seconds"] = round(elapsed, 3)
-        result["boot_seconds"] = round_optional(watcher.applaunch_begin_seconds)
-        if process_alive(pid):
+        result["boot_seconds"] = guest.round_optional(watcher.applaunch_begin_seconds)
+        if guest.process_alive(pid):
             raise VmUnreachable("QEMU process is still alive after adapter termination")
         pid = None
         try:
@@ -1451,9 +1266,9 @@ def run_job(args, result):
             result["notes"].append(
                 "payload harvest read errors on %d file(s); completion contract is unaffected unless listed missing" % len(read_errors)
             )
-        paths, missing = result_file_state(entries)
-        job_exit_code = parse_job_exit_code(harvest_dir)
-        status_rows = collect_status_files(harvest_dir)
+        paths, missing = guest.result_file_state(entries)
+        job_exit_code = guest.parse_job_exit_code(harvest_dir)
+        status_rows = guest.collect_status_files(harvest_dir)
         completion_problems = []
         if "/results/job.exitcode" in paths and job_exit_code is None:
             completion_problems.append("/RESULTS/job.exitcode unparseable")
@@ -1565,7 +1380,7 @@ def copy_static_evidence(args):
 def main(argv=None):
     args = parse_args(argv)
     try:
-        prepare_results_dir(args.results)
+        guest.prepare_results_dir(args.results, ValpipeError)
     except ValpipeError as exc:
         print(f"valpipe: {exc}", file=sys.stderr)
         return 2
@@ -1604,12 +1419,12 @@ def main(argv=None):
             for key, value in evidence.items()
             if (args.results / value.rstrip("/")).exists() or key == "result_json"
         }
-        result["sha256"] = file_sha256_map(args.results, harvest_dir)
+        result["sha256"] = guest.file_sha256_map(args.results, harvest_dir, ("serial.log",))
         result["serial_tail_summary"] = summarize_serial(args.results / "serial.log")
         result["status"] = status
         result["exit_code"] = exit_code
         try:
-            write_result(args.results, result)
+            guest.write_result(args.results, result)
         except OSError as exc:
             print(f"valpipe: cannot write result.json: {exc}", file=sys.stderr)
     print(f"valpipe: status={status} exit={exit_code} results={args.results}")

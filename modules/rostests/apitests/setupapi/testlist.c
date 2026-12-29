@@ -48,6 +48,7 @@ extern void func_HostBridgeStart(void);
 extern void func_InboxClasses(void);
 extern void func_InboxAudioIncludes(void);
 extern void func_InboxDriverDate(void);
+extern void func_InboxHdAudioControllers(void);
 extern void func_InboxIdeControllers(void);
 extern void func_InboxNetworkAdapters(void);
 extern void func_InboxNullDrivers(void);
@@ -69,6 +70,7 @@ extern void func_PciPortResources(void);
 extern void func_DisableableParents(void);
 extern void func_HalDeviceIds(void);
 extern void func_ProcessorDeviceIds(void);
+extern void func_ProfileDisable(void);
 extern void func_SoftwareBusRestart(void);
 extern void func_SetupInstallServicesFromInfSectionEx(void);
 extern void func_SetupOpenAppendInfFile(void);
@@ -142,6 +144,7 @@ const struct test winetest_testlist[] =
     { "InboxClasses", func_InboxClasses },
     { "InboxAudioIncludes", func_InboxAudioIncludes },
     { "InboxDriverDate", func_InboxDriverDate },
+    { "InboxHdAudioControllers", func_InboxHdAudioControllers },
     { "InboxIdeControllers", func_InboxIdeControllers },
     { "InboxNetworkAdapters", func_InboxNetworkAdapters },
     { "InboxNullDrivers", func_InboxNullDrivers },
@@ -163,6 +166,7 @@ const struct test winetest_testlist[] =
     { "DisableableParents", func_DisableableParents },
     { "HalDeviceIds", func_HalDeviceIds },
     { "ProcessorDeviceIds", func_ProcessorDeviceIds },
+    { "ProfileDisable", func_ProfileDisable },
     { "SoftwareBusRestart", func_SoftwareBusRestart },
     { "SetupInstallServicesFromInfSectionEx", func_SetupInstallServicesFromInfSectionEx},
     { "SetupOpenAppendInfFile", func_SetupOpenAppendInfFile},

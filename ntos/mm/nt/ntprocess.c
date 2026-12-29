@@ -121,12 +121,18 @@ MmGrowKernelStackEx(
     PKTHREAD Thread = KeGetCurrentThread();
     ULONG64 NewLimit = ((ULONG64)(ULONG_PTR)StackPointer - GrowSize) & ~((ULONG64)PAGE_SIZE - 1);
     NTSTATUS Status;
+    ULONG ReservePages;
+
+    ASSERT(Thread->StackBase != NULL);
+    ASSERT((ULONG_PTR)Thread->StackLimit <= (ULONG_PTR)Thread->StackBase);
 
     if (NewLimit >= (ULONG64)Thread->StackLimit)
         return STATUS_SUCCESS;
 
+    ReservePages = (ULONG)(((Thread->LargeStack || Thread->CalloutActive) ?
+                            MmLargeStackSize : KERNEL_STACK_SIZE) >> PAGE_SHIFT);
     Status = MiGrowKernelStack(&MiSystem, (ULONG64)(ULONG_PTR)Thread->StackBase,
-                               (ULONG)(MmLargeStackSize >> PAGE_SHIFT), NewLimit);
+                               ReservePages, NewLimit);
     if (NT_SUCCESS(Status))
         Thread->StackLimit = (ULONG_PTR)NewLimit;
 
@@ -213,7 +219,7 @@ MmCreateProcessAddressSpace(
     Process->Vm.Instance.VmWorkingSetList = (PVOID)Native;
     Process->Vm.Instance.MinimumWorkingSetSize = (ULONG)Native->WorkingSetMinimum;
     Process->Vm.Instance.MaximumWorkingSetSize = (ULONG)Native->WorkingSetMaximum;
-    Process->AddressSpaceInitialized = 1;
+    PspSetProcessFlag(Process, PSF_ADDRESS_SPACE_INITIALIZED_BIT);
     Native->Space.CommitOwner = Process;
 
     DirectoryTableBase[0] = (ULONG_PTR)Native->Space.RootFrame << PAGE_SHIFT;
@@ -221,7 +227,7 @@ MmCreateProcessAddressSpace(
     if (!MiSessionAddProcess(Process))
     {
         Process->Vm.Instance.VmWorkingSetList = NULL;
-        Process->AddressSpaceInitialized = 0;
+        PspClearProcessFlag(Process, PSF_ADDRESS_SPACE_INITIALIZED_BIT);
         MiProcessDelete(&MiProcessManager, Native);
         ExFreePoolWithTag(Native, 'rPmM');
         DirectoryTableBase[0] = 0;
@@ -245,7 +251,7 @@ MmInitializeHandBuiltProcess(
 
     ExInitializePushLock(&Process->AddressCreationLock);
     Process->Vm.Instance.VmWorkingSetList = Current->Vm.Instance.VmWorkingSetList;
-    Process->HasAddressSpace = TRUE;
+    PspSetProcessFlag(Process, PSF_HAS_ADDRESS_SPACE_BIT);
     return STATUS_SUCCESS;
 }
 
@@ -278,7 +284,7 @@ MiSelectBottomUpBase(
     if (!Control->Image || !(DllCharacteristics & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE) ||
         (Control->ImageInformation.ImageCharacteristics & IMAGE_FILE_RELOCS_STRIPPED))
     {
-        Process->MitigationFlagsValues.StackRandomizationDisabled = 1;
+        InterlockedOr((PLONG)&Process->MitigationFlags, PSP_MITIGATION_NO_STACK_RANDOMIZATION_BIT);
         return;
     }
 
@@ -296,7 +302,7 @@ MiSelectBottomUpBase(
 
     if (Floor < Space->LowestVa || Floor + Slots * MI_ALLOCATION_GRANULARITY > Space->HighestVa)
     {
-        Process->MitigationFlagsValues.StackRandomizationDisabled = 1;
+        InterlockedOr((PLONG)&Process->MitigationFlags, PSP_MITIGATION_NO_STACK_RANDOMIZATION_BIT);
         return;
     }
 
@@ -304,7 +310,7 @@ MiSelectBottomUpBase(
     Space->BottomUpVa = Floor + (RtlRandomEx(&Seed) % Slots) * MI_ALLOCATION_GRANULARITY;
     if (HighEntropy)
     {
-        Process->MitigationFlagsValues.HighEntropyASLREnabled = 1;
+        InterlockedOr((PLONG)&Process->MitigationFlags, PSP_MITIGATION_HIGH_ENTROPY_ASLR_BIT);
         Space->StackVa = Space->BottomUpVa;
         Space->BottomUpVa += HighEntropyUnit +
                              (RtlRandomEx(&Seed) % (HighEntropyUnit / MI_ALLOCATION_GRANULARITY)) *
@@ -391,11 +397,6 @@ MmCreateProcessCfgBitmap(
         break;
     }
     MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
-    if (NT_SUCCESS(Status))
-    {
-        Process->VirtualSize += (SIZE_T)Size;
-        Process->PeakVirtualSize = max(Process->PeakVirtualSize, Process->VirtualSize);
-    }
     return Status;
 }
 
@@ -440,7 +441,9 @@ MmInitializeProcessAddressSpace(
     ASSERT(KPROCESS_DTB0(&Process->Pcb) != 0);
     ASSERT(Process->AddressSpaceInitialized <= 1);
 
-    Process->AddressSpaceInitialized = 2;
+    PspClearProcessFlag(Process, PSF_ADDRESS_SPACE_INITIALIZED_BIT);
+    PspSetProcessFlag(Process, PSF_ADDRESS_SPACE_READY_BIT);
+    ASSERT(Process->AddressSpaceInitialized == 2);
     ExInitializePushLock(&Process->AddressCreationLock);
     if (Process->PicoCreated)
         MiSpaceOfProcess(Process)->Granularity = PAGE_SIZE;
@@ -480,17 +483,10 @@ MmInitializeProcessAddressSpace(
         Status = MiCloneAddressSpace(&Source->Space, &Target->Space);
         if (NT_SUCCESS(Status))
         {
-            PMI_VAD_NODE Node;
-
             RtlCopyMemory(Process->ImageFileName, ProcessClone->ImageFileName, sizeof(Process->ImageFileName));
             Process->SectionBaseAddress = ProcessClone->SectionBaseAddress;
             Process->Peb = ProcessClone->Peb;
             Target->Peb = (ULONG64)(ULONG_PTR)Process->Peb;
-            MI_RW_ACQUIRE_SHARED(&Target->Space.Lock);
-            for (Node = MiVadFirst(&Target->Space.VadRoot); Node != NULL; Node = MiVadNext(Node))
-                Process->VirtualSize += (SIZE_T)((Node->EndingVpn - Node->StartingVpn + 1) << PAGE_SHIFT);
-            MI_RW_RELEASE_SHARED(&Target->Space.Lock);
-            Process->PeakVirtualSize = Process->VirtualSize;
             if (Process->Peb != NULL)
             {
                 KeStackAttachProcess(&Process->Pcb, &ApcState);
@@ -586,7 +582,6 @@ MmCleanProcessAddressSpace(
     MiCleanAddressSpace(&Native->Space);
     Process->Vm.Instance.WorkingSetSize = 0;
     Process->Vm.Instance.WorkingSetPrivateSize = 0;
-    Process->VirtualSize = 0;
     Process->CommitCharge = 0;
 }
 
@@ -607,7 +602,7 @@ MmDeleteProcessAddressSpace(
 
     KPROCESS_DTB0(&Process->Pcb) = 0;
     KPROCESS_DTB1(&Process->Pcb) = 0;
-    Process->HasAddressSpace = FALSE;
+    PspClearProcessFlag(Process, PSF_HAS_ADDRESS_SPACE_BIT);
 }
 
 BOOLEAN

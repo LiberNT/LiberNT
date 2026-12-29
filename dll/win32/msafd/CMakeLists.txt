@@ -6,6 +6,7 @@ spec2def(msafd.dll msafd.spec)
 
 list(APPEND SOURCE
     misc/bindcheck.c
+    misc/error.c
     misc/dllmain.c
     misc/event.c
     misc/helpers.c

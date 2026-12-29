@@ -10,8 +10,9 @@ extern void func_DefaultProperties(void);
 extern void func_DriveRemovedNotify(void);
 extern void func_ILLoadFromStreamEx(void);
 extern void func_ItemPropertyStores(void);
+extern void func_KnownFolderThreading(void);
 extern void func_KnownFolderName(void);
-extern void func_LegacyPrograms(void);
+extern void func_KnownFolderX64(void);
 extern void func_LocalizedName(void);
 extern void func_AssocFileMenu(void);
 extern void func_AssocUserChoice(void);
@@ -131,6 +132,7 @@ extern void func_ShellExecuteUrlExe(void);
 extern void func_ShellExecuteW(void);
 extern void func_ShellHook(void);
 extern void func_Shell_NotifyIconGetRect(void);
+extern void func_Shell_NotifyIconGetRectOverflow(void);
 extern void func_ShellState(void);
 extern void func_ShellStateDefaults(void);
 extern void func_SHGetAttributesFromDataObject(void);
@@ -203,8 +205,9 @@ const struct test winetest_testlist[] =
     { "DriveRemovedNotify", func_DriveRemovedNotify },
     { "ILLoadFromStreamEx", func_ILLoadFromStreamEx },
     { "ItemPropertyStores", func_ItemPropertyStores },
+    { "KnownFolderThreading", func_KnownFolderThreading },
     { "KnownFolderName", func_KnownFolderName },
-    { "LegacyPrograms", func_LegacyPrograms },
+    { "KnownFolderX64", func_KnownFolderX64 },
     { "LocalizedName", func_LocalizedName },
     { "AssocFileMenu", func_AssocFileMenu },
     { "AssocUserChoice", func_AssocUserChoice },
@@ -324,6 +327,7 @@ const struct test winetest_testlist[] =
     //{ "ShellExecuteW", func_ShellExecuteW }, Broke on Windows
     { "ShellHook", func_ShellHook },
     { "Shell_NotifyIconGetRect", func_Shell_NotifyIconGetRect },
+    { "Shell_NotifyIconGetRectOverflow", func_Shell_NotifyIconGetRectOverflow },
     { "ShellState", func_ShellState },
     { "ShellStateDefaults", func_ShellStateDefaults },
     { "RunFileDlgHistorySpaces", func_RunFileDlgHistorySpaces },

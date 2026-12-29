@@ -90,10 +90,12 @@ NTSTATUS MiProcessDeleteTeb(_Inout_ PMI_PROCESS Process, _In_ ULONG64 Teb);
 NTSTATUS MiProcessSetWorkingSetLimits(_Inout_ PMI_PROCESS Process, _In_ ULONG64 Minimum, _In_ ULONG64 Maximum,
                                       _In_ BOOLEAN HardMaximum);
 VOID MiProcessQueryCounters(_Inout_ PMI_PROCESS Process, _Out_ PMI_PROCESS_COUNTERS Counters);
+VOID MiProcessQueryVirtualSize(_Inout_ PMI_PROCESS Process, _Out_ PULONG64 Size, _Out_ PULONG64 Peak);
 VOID MiProcessSetForeground(_Inout_ PMI_PROCESS Process, _In_ BOOLEAN Foreground);
 VOID MiProcessSetCritical(_Inout_ PMI_PROCESS Process, _In_ BOOLEAN Critical);
 MI_TRIM_CLASS MiProcessTrimClass(_In_ PMI_PROCESS Process);
 ULONG MiProcessEmptyWorkingSet(_Inout_ PMI_PROCESS Process);
+VOID MiEmptyWorkingSets(_Inout_ PMI_PROCESS_MANAGER Manager);
 
 ULONG MiWriteBackPages(_Inout_ PMI_SYSTEM System, _In_ PMI_PROCESS_MANAGER Manager, _In_ ULONG MaximumPages);
 ULONG MiBalanceMemory(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager);

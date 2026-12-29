@@ -10,6 +10,7 @@
 #include "precomp.h"
 #include "sinksnapshot.h"
 #include <cictf.h>
+#include <imm32_undoc.h>
 
 #include <wine/debug.h>
 WINE_DEFAULT_DEBUG_CHANNEL(msctf);
@@ -311,6 +312,7 @@ protected:
     void NotifyThreadFocus(BOOL fFocus);
 
     HRESULT SetupWindowsHook();
+    BOOL DispatchPreservedKey(WPARAM wParam, BOOL *pfEaten, BOOL test, BOOL keyUp, BOOL hotkey);
     HRESULT DispatchKey(WPARAM wParam, LPARAM lParam, BOOL *pfEaten, BOOL test, BOOL keyUp);
 };
 
@@ -672,6 +674,7 @@ STDMETHODIMP CThreadMgr::Deactivate()
             m_focus = NULL;
         }
         CleanupContextSinks(0);
+        CtfImmSetCiceroStartInThread(FALSE);
     }
 
     deactivate_textservices(this);
@@ -930,7 +933,7 @@ STDMETHODIMP CThreadMgr::GetAssociated(_In_ HWND hwnd, _Out_ ITfDocumentMgr **pp
     return S_FALSE;
 }
 
-/* TODO: SetSysHookSink, RequestPostponedLock, IsKeystrokeFeedEnabled and CallImm32HotkeyHandler of ITfThreadMgr_P */
+/* TODO: SetSysHookSink, RequestPostponedLock and IsKeystrokeFeedEnabled of ITfThreadMgr_P */
 STDMETHODIMP CThreadMgr::SetSysHookSink(_In_ ITfSysHookSink *pSysHookSink)
 {
     return E_NOTIMPL;
@@ -948,7 +951,16 @@ STDMETHODIMP CThreadMgr::IsKeystrokeFeedEnabled(_Out_ int *pfEnabled)
 
 STDMETHODIMP CThreadMgr::CallImm32HotkeyHandler(_In_ UINT vKey, _In_ LPARAM lParam, _Out_ HRESULT *phrResult)
 {
-    return E_NOTIMPL;
+    BOOL eaten = FALSE;
+
+    if (!phrResult)
+        return E_INVALIDARG;
+
+    if (m_focus)
+        DispatchPreservedKey(vKey, &eaten, FALSE, (lParam & ((LPARAM)KF_UP << 16)) != 0, TRUE);
+
+    *phrResult = eaten;
+    return S_OK;
 }
 
 STDMETHODIMP CThreadMgr::IsThreadFocus(_Out_ BOOL *pfThreadFocus)
@@ -1077,6 +1089,7 @@ STDMETHODIMP CThreadMgr::ActivateEx(
     if (!(m_activationFlags & TF_TMF_NOACTIVATETIP))
         activate_default_textservice(LOWORD(HandleToUlong(GetKeyboardLayout(0))));
     activate_textservices(this);
+    CtfImmSetCiceroStartInThread(TRUE);
     *id = g_processId;
     return S_OK;
 }
@@ -1280,21 +1293,16 @@ MatchPreservedKeyModifiers(UINT uModifiers)
     return TRUE;
 }
 
-HRESULT CThreadMgr::DispatchKey(WPARAM wParam, LPARAM lParam, BOOL *pfEaten, BOOL test, BOOL keyUp)
+BOOL CThreadMgr::DispatchPreservedKey(WPARAM wParam, BOOL *pfEaten, BOOL test, BOOL keyUp, BOOL hotkey)
 {
-    if (!pfEaten)
-        return E_INVALIDARG;
-    *pfEaten = FALSE;
-
-    if (!m_focus)
-        return S_OK;
-
     struct list *cursor;
     LIST_FOR_EACH(cursor, &m_CurrentPreservedKeys)
     {
         PreservedKey *key = LIST_ENTRY(cursor, PreservedKey, entry);
         if (key->prekey.uVKey != wParam || !keyUp != !(key->prekey.uModifiers & TF_MOD_ON_KEYUP) ||
             !MatchPreservedKeyModifiers(key->prekey.uModifiers))
+            continue;
+        if (hotkey && (key->prekey.uModifiers & ~TF_MOD_ON_KEYUP) != TF_MOD_IGNORE_ALL_MODIFIER)
             continue;
 
         ITfKeyEventSink *owner = NULL;
@@ -1304,13 +1312,13 @@ HRESULT CThreadMgr::DispatchKey(WPARAM wParam, LPARAM lParam, BOOL *pfEaten, BOO
 
         ITfContext *context = NULL;
         if (FAILED(m_focus->GetTop(&context)) || !context)
-            return S_OK;
+            return TRUE;
 
         if (test)
         {
             context->Release();
             *pfEaten = TRUE;
-            return S_OK;
+            return TRUE;
         }
 
         GUID guid = key->guid;
@@ -1322,8 +1330,22 @@ HRESULT CThreadMgr::DispatchKey(WPARAM wParam, LPARAM lParam, BOOL *pfEaten, BOO
         context->Release();
         owner->Release();
         Release();
-        return S_OK;
+        return TRUE;
     }
+    return FALSE;
+}
+
+HRESULT CThreadMgr::DispatchKey(WPARAM wParam, LPARAM lParam, BOOL *pfEaten, BOOL test, BOOL keyUp)
+{
+    if (!pfEaten)
+        return E_INVALIDARG;
+    *pfEaten = FALSE;
+
+    if (!m_focus)
+        return S_OK;
+
+    if (DispatchPreservedKey(wParam, pfEaten, test, keyUp, FALSE))
+        return S_OK;
 
     if (!m_foregroundKeyEventSink)
         return S_OK;

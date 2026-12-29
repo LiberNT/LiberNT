@@ -887,9 +887,13 @@ PopSleepSystem(
         Call.Status = STATUS_UNSUCCESSFUL;
         InterlockedExchange64(&PopLastSleepTime, (LONG64)KeQueryInterruptTime());
         IopSleepIommu();
+        KdpPortLock();
         KdpDebugLink->Save(TRUE);
+        KdpPortUnlock();
         KeIpiGenericCall(PopSleepIpiWorker, (ULONG_PTR)&Call);
+        KdpPortLock();
         KdpDebugLink->Restore(TRUE);
+        KdpPortUnlock();
         IopWakeIommu();
         Status = Call.Status;
         if (NT_SUCCESS(Status))

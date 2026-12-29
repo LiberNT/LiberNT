@@ -814,6 +814,7 @@ static void request_destroy( struct object_header *hdr )
     free( request->raw_headers );
     free( request->status_text );
 #ifdef __LIBERNT__
+    free( request->fragment );
     free( request->username );
     free( request->password );
 #endif
@@ -919,6 +920,10 @@ static WCHAR *build_url( struct request *request )
 #endif
     uc.lpszUrlPath = request->path;
     uc.dwUrlPathLength = wcslen( uc.lpszUrlPath );
+#ifdef __LIBERNT__
+    uc.lpszExtraInfo = request->fragment;
+    uc.dwExtraInfoLength = request->fragment ? wcslen( request->fragment ) : 0;
+#endif
 
     WinHttpCreateUrl( &uc, 0, NULL, &len );
     if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || !(ret = malloc( len * sizeof(WCHAR) ))) return NULL;
