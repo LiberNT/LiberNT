@@ -1664,6 +1664,28 @@ IntelI2cPnp(
 
 static
 VOID
+IntelI2cBeginPowerDown(
+    _Inout_ PINTELI2C_DEVICE_EXTENSION DeviceExtension,
+    _Inout_ PIRP Irp)
+{
+    KIRQL Irql;
+    BOOLEAN Queue;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    IoAcquireCancelSpinLock(&Irql);
+    ASSERT(!DeviceExtension->DeferredDown);
+    if (!DeviceExtension->Stopping)
+        DeviceExtension->IoStatus = STATUS_PENDING;
+    Queue = DeviceExtension->Active == 0;
+    if (!Queue)
+        DeviceExtension->DeferredDown = Irp;
+    IoReleaseCancelSpinLock(Irql);
+    if (Queue)
+        IntelI2cQueuePower(DeviceExtension, Irp);
+}
+
+static
+VOID
 NTAPI
 IntelI2cSystemDone(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -1701,6 +1723,13 @@ IntelI2cSystemPassed(
     Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, IntelI2cSystemDone, Irp, NULL);
     if (Status != STATUS_PENDING)
     {
+        /* Sleep still costs us the registers. Use the pending system IRP
+         * to drain transfers and suspend locally without another allocation. */
+        if (State.DeviceState == PowerDeviceD3 && Status == STATUS_INSUFFICIENT_RESOURCES)
+        {
+            IntelI2cBeginPowerDown(DeviceObject->DeviceExtension, Irp);
+            return STATUS_MORE_PROCESSING_REQUIRED;
+        }
         if (State.DeviceState == PowerDeviceD0)
             IntelI2cFailHeld(DeviceObject->DeviceExtension, FALSE);
         IntelI2cSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
@@ -1738,11 +1767,15 @@ IntelI2cChangePower(
 {
     PIRP Irp = Context;
     PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
-    POWER_STATE State = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State = Stack->Parameters.Power.State;
     NTSTATUS Status = Irp->IoStatus.Status;
-    BOOLEAN Up = State.DeviceState == PowerDeviceD0;
+    BOOLEAN System = Stack->Parameters.Power.Type == SystemPowerState;
+    BOOLEAN Up = !System && State.DeviceState == PowerDeviceD0;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(!System || State.SystemState != PowerSystemWorking);
     ExAcquireFastMutex(&DeviceExtension->TransferLock);
     if (DeviceExtension->Started && Up && DeviceExtension->Suspended && NT_SUCCESS(Status))
     {
@@ -1768,7 +1801,12 @@ IntelI2cChangePower(
         DeviceExtension->Suspended = TRUE;
     }
     ExReleaseFastMutex(&DeviceExtension->TransferLock);
-    if (!Up)
+    if (System)
+    {
+        /* The lower stack has already completed this system IRP. */
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+    }
+    else if (!Up)
     {
         PoSetPowerState(DeviceExtension->Self, DevicePowerState, State);
         IoCopyCurrentIrpStackLocationToNext(Irp);
@@ -1776,7 +1814,7 @@ IntelI2cChangePower(
         PoCallDriver(DeviceExtension->LowerDevice, Irp);
         return;
     }
-    if (NT_SUCCESS(Status))
+    else if (NT_SUCCESS(Status))
     {
         PoSetPowerState(DeviceExtension->Self, DevicePowerState, State);
         IntelI2cOpenQueue(DeviceExtension, FALSE);
@@ -1807,8 +1845,6 @@ IntelI2cPower(
 {
     PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
-    KIRQL Irql;
-    BOOLEAN Queue;
 
     if (Stack->MinorFunction != IRP_MN_SET_POWER)
     {
@@ -1826,16 +1862,7 @@ IntelI2cPower(
     IoMarkIrpPending(Irp);
     if (Stack->Parameters.Power.Type == DevicePowerState && Stack->Parameters.Power.State.DeviceState != PowerDeviceD0)
     {
-        IoAcquireCancelSpinLock(&Irql);
-        ASSERT(!DeviceExtension->DeferredDown);
-        if (!DeviceExtension->Stopping)
-            DeviceExtension->IoStatus = STATUS_PENDING;
-        Queue = DeviceExtension->Active == 0;
-        if (!Queue)
-            DeviceExtension->DeferredDown = Irp;
-        IoReleaseCancelSpinLock(Irql);
-        if (Queue)
-            IntelI2cQueuePower(DeviceExtension, Irp);
+        IntelI2cBeginPowerDown(DeviceExtension, Irp);
         return STATUS_PENDING;
     }
     IoCopyCurrentIrpStackLocationToNext(Irp);
