@@ -6,4 +6,4 @@
 host_c_test(NAME umpnpmgr.install_without_logon SOURCE t_install_without_logon.c COMPONENT umpnpmgr
     DEFINES _POSIX_C_SOURCE=200809L)
 host_c_test(NAME umpnpmgr.swdevice_close_create SOURCE t_swdevice_close_create.c COMPONENT umpnpmgr
-    DEFINES _POSIX_C_SOURCE=200809L)
+    DEFINES _POSIX_C_SOURCE=200809L swprintf=_snwprintf)
