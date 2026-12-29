@@ -609,6 +609,50 @@ USBH_EnumeratePortAgain(
     return STATUS_DEVICE_NOT_READY;
 }
 
+/* The bus compares only the device descriptors, which two devices of one model share. The PDO is still in D3 and refuses requests */
+static
+BOOLEAN
+USBH_IsSameSerialNumber(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ PUSBHUB_PORT_PDO_EXTENSION PortExtension)
+{
+    struct _URB_CONTROL_DESCRIPTOR_REQUEST Urb;
+    PUSB_STRING_DESCRIPTOR Descriptor;
+    ULONG Length;
+    BOOLEAN IsSame;
+
+    if (!PortExtension->SerialNumber)
+        return TRUE;
+
+    ASSERT(PortExtension->DeviceHandle != NULL);
+    ASSERT(PortExtension->LanguageIdCached);
+    ASSERT(PortExtension->SN_DescriptorLength >= sizeof(UNICODE_NULL));
+    Length = PortExtension->SN_DescriptorLength - sizeof(UNICODE_NULL);
+
+    Descriptor = ExAllocatePoolZero(NonPagedPool, FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString) + Length + 1, USB_HUB_TAG);
+    if (!Descriptor)
+        return FALSE;
+
+    RtlZeroMemory(&Urb, sizeof(Urb));
+    Urb.Hdr.Function = URB_FUNCTION_GET_DESCRIPTOR_FROM_DEVICE;
+    Urb.Hdr.Length = sizeof(Urb);
+    Urb.TransferBuffer = Descriptor;
+    Urb.TransferBufferLength = FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString) + Length;
+    Urb.Index = PortExtension->DeviceDescriptor.iSerialNumber;
+    Urb.DescriptorType = USB_STRING_DESCRIPTOR_TYPE;
+    Urb.LanguageId = PortExtension->SelectedLanguageId;
+
+    /* An odd length ends with half a character, which the stored string left out */
+    IsSame = NT_SUCCESS(USBH_SyncSubmitDeviceUrb(HubExtension->RootHubPdo2, (PURB)&Urb, PortExtension->DeviceHandle)) &&
+             Urb.TransferBufferLength == FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString) + Length &&
+             Descriptor->bDescriptorType == USB_STRING_DESCRIPTOR_TYPE &&
+             (Descriptor->bLength & ~1) == FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString) + Length &&
+             RtlCompareMemory(Descriptor->bString, PortExtension->SerialNumber, Length) == Length;
+
+    ExFreePoolWithTag(Descriptor, USB_HUB_TAG);
+    return IsSame;
+}
+
 /* Success means that the state of the port is known and nothing is left to do for it */
 static
 NTSTATUS
@@ -681,7 +725,7 @@ USBH_RestorePort(
 
     Status = USBH_ResetDevice(HubExtension, Port, TRUE, FALSE);
     DPRINT1("USBH_RestorePort: port %u lost its device state, reset it - %lX\n", Port, Status);
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status) || !USBH_IsSameSerialNumber(HubExtension, PortExtension))
     {
         *IsCycle = TRUE;
         return STATUS_DEVICE_NOT_READY;

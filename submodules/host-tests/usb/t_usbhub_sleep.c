@@ -1315,6 +1315,36 @@ int main(void)
             CheckRestored(Index, 1);
     }
 
+    /* Two devices of one model differ only in the serial number */
+    for (Lost = 0; Lost < 5; Lost++)
+    {
+        PWCHAR Serial = ExAllocatePoolWithTag(PagedPool, 2 * sizeof(WCHAR), USB_HUB_TAG);
+
+        Start(Lost == 0 ? "the same serial number" : Lost == 1 ? "another serial number" :
+              Lost == 2 ? "no serial number any more" : Lost == 4 ? "a longer serial number" : "a serial number that the hub never had");
+        Serial[0] = 'A';
+        Serial[1] = 0;
+        Child[1].DeviceDescriptor.iSerialNumber = 3;
+        Child[1].SN_DescriptorLength = 2 * sizeof(WCHAR);
+        Child[1].SelectedLanguageId = 0x409;
+        Child[1].LanguageIdCached = TRUE;
+        if (Lost != 3)
+            USBH_PublishSerialNumber(&Child[1], Serial);
+        Port[1].Serial = Lost == 0 ? 'A' : Lost == 2 ? 0 : Lost == 4 ? 'L' : 'B';
+        SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+        LosePorts(TRUE);
+        SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        CheckRestored(0, 1);
+        CheckRestored(2, 1);
+        if (Lost == 0 || Lost == 3)
+            CheckRestored(1, 1);
+        else
+            HOST_CHECK_MSG(!PortData[1].DeviceObject && !Child[1].SerialNumber && Port[1].Removes == 1 && Enumerations &&
+                           PortData[1].ConnectionStatus == DeviceConnected, "%s: it is taken for the old device", Case);
+        if (Child[1].SerialNumber)
+            USBH_ReleaseSerialNumber(&Child[1]);
+    }
+
     Start("device unplugged");
     SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
     LosePorts(FALSE);
