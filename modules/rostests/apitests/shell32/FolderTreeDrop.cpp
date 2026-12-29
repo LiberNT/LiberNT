@@ -387,7 +387,11 @@ TestFolder(HWND Host, NSTCSTYLE Style, PCWSTR Dir, PCWSTR Name, PCWSTR Source, U
 
     StringCchPrintfW(Dest, _countof(Dest), L"%s\\Dest%u", Dir, Index);
     StringCchPrintfW(Target, _countof(Target), L"%s\\%s", Dest, Name);
-    ok(CreateDirectoryW(Dest, NULL), "CreateDirectoryW failed: %lu\n", GetLastError());
+    if (!CreateDirectoryW(Dest, NULL))
+    {
+        ok(FALSE, "CreateDirectoryW failed: %lu\n", GetLastError());
+        return;
+    }
     hr = SHCreateItemFromParsingName(Dest, NULL, IID_PPV_ARG(IShellItem, &DestItem));
     ok_hex(hr, S_OK);
     if (DestItem)
@@ -670,11 +674,68 @@ TestItemTargetDrop(HWND Host, IShellItem *Folder, HRESULT OverResult, DWORD Acce
     ok(TreeView_GetDropHilight(Tree) == NULL, "The root item is still highlighted after the drop\n");
 }
 
+static BOOL
+TestDesktopDrop(HWND Host, IShellItem *DesktopItem, PCWSTR Source, PCWSTR Target)
+{
+    if (GetFileAttributesW(Target) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND)
+        return FALSE;
+
+    TestDrop(Host, NSTCS_HASEXPANDOS, DesktopItem, Source, Target);
+    DeleteFileW(Target);
+    return TRUE;
+}
+
+static void
+TestDesktop(HWND Host, PCWSTR Name, PCWSTR Source)
+{
+    static const char Content[] = "FolderTreeDrop";
+    WCHAR Desktop[MAX_PATH], Target[MAX_PATH];
+    CComPtr<IShellItem> DesktopItem;
+    char Buffer[sizeof(Content)] = "";
+    DWORD Size = 0;
+    HANDLE File;
+    HRESULT hr;
+
+    hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, Desktop);
+    ok_hex(hr, S_OK);
+    if (hr != S_OK)
+        return;
+    hr = StringCchPrintfW(Target, _countof(Target), L"%s\\%s", Desktop, Name);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = SHGetKnownFolderItem(FOLDERID_Desktop, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &DesktopItem));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    File = CreateFileW(Target, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        skip("%S cannot be created: %lu\n", Target, GetLastError());
+        return;
+    }
+    ok(WriteFile(File, Content, sizeof(Content), &Size, NULL) && Size == sizeof(Content),
+       "WriteFile failed: %lu\n", GetLastError());
+    CloseHandle(File);
+
+    ok(!TestDesktopDrop(Host, DesktopItem, Source, Target), "The drop ran with a file of that name on the desktop\n");
+    File = CreateFileW(Target, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "The file on the desktop is gone: %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    ok(ReadFile(File, Buffer, sizeof(Buffer), &Size, NULL) && Size == sizeof(Content) &&
+       !memcmp(Buffer, Content, sizeof(Content)), "The file on the desktop has changed\n");
+    CloseHandle(File);
+    ok(DeleteFileW(Target), "DeleteFileW failed: %lu\n", GetLastError());
+
+    ok(TestDesktopDrop(Host, DesktopItem, Source, Target), "%S is not free\n", Target);
+}
+
 START_TEST(FolderTreeDrop)
 {
-    WCHAR Base[MAX_PATH], Dir[MAX_PATH], Desktop[MAX_PATH];
-    WCHAR Name[64], Source[MAX_PATH], DesktopTarget[MAX_PATH];
-    CComPtr<IShellItem> DesktopItem;
+    WCHAR Base[MAX_PATH], Dir[MAX_PATH];
+    WCHAR Name[64], Source[MAX_PATH];
     WNDCLASSW wc = { 0 };
     HANDLE File;
     HWND Host;
@@ -684,14 +745,19 @@ START_TEST(FolderTreeDrop)
     StringCchPrintfW(Name, _countof(Name), L"FolderTreeDrop%lu.txt", GetCurrentProcessId());
     StringCchPrintfW(Dir, _countof(Dir), L"%sFolderTreeDrop%lu", Base, GetCurrentProcessId());
     StringCchPrintfW(Source, _countof(Source), L"%s\\%s", Dir, Name);
-    ok(CreateDirectoryW(Dir, NULL), "CreateDirectoryW failed: %lu\n", GetLastError());
+    if (!CreateDirectoryW(Dir, NULL))
+    {
+        ok(FALSE, "CreateDirectoryW failed: %lu\n", GetLastError());
+        return;
+    }
     File = CreateFileW(Source, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed: %lu\n", GetLastError());
-    if (File != INVALID_HANDLE_VALUE)
-        CloseHandle(File);
-    hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, Desktop);
-    ok_hex(hr, S_OK);
-    StringCchPrintfW(DesktopTarget, _countof(DesktopTarget), L"%s\\%s", Desktop, Name);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        RemoveDirectoryW(Dir);
+        return;
+    }
+    CloseHandle(File);
 
     hr = OleInitialize(NULL);
     ok_hex(hr, S_OK);
@@ -704,7 +770,7 @@ START_TEST(FolderTreeDrop)
     Host = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, L"FolderTreeDrop", WS_POPUP | WS_VISIBLE,
                            100, 100, 300, 200, NULL, NULL, wc.hInstance, NULL);
     ok(Host != NULL, "The host window could not be created: %lu\n", GetLastError());
-    if (SUCCEEDED(hr) && Host && File != INVALID_HANDLE_VALUE)
+    if (SUCCEEDED(hr) && Host)
     {
         SetForegroundWindow(Host);
         UpdateWindow(Host);
@@ -714,21 +780,14 @@ START_TEST(FolderTreeDrop)
         trace("Folder, NSTCS_DISABLEDRAGDROP\n");
         TestFolder(Host, NSTCS_HASEXPANDOS | NSTCS_DISABLEDRAGDROP, Dir, Name, Source, 2);
 
-        hr = SHGetKnownFolderItem(FOLDERID_Desktop, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &DesktopItem));
-        ok_hex(hr, S_OK);
-        if (DesktopItem)
-        {
-            trace("Desktop\n");
-            TestDrop(Host, NSTCS_HASEXPANDOS, DesktopItem, Source, DesktopTarget);
-        }
-        DesktopItem.Release();
+        trace("Desktop\n");
+        TestDesktop(Host, Name, Source);
     }
     if (Host)
         DestroyWindow(Host);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     OleUninitialize();
 
-    DeleteFileW(DesktopTarget);
     DeleteFileW(Source);
     RemoveDirectoryW(Dir);
 }
