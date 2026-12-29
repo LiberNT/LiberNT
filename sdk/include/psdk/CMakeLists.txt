@@ -9,6 +9,7 @@ list(APPEND SOURCE
     activaut.idl
     activdbg.idl
     activscp.idl
+    appxpackaging.idl
     asyncinfo.idl
     asptlb.idl
 #   asynot.idl
