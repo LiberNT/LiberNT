@@ -108,6 +108,9 @@ struct _WINUSB_DEVICE
     PDEVICE_OBJECT Lower;
     PDEVICE_OBJECT Pdo;
     IO_REMOVE_LOCK RemoveLock;
+    PIO_WORKITEM PowerWork;
+    EX_RUNDOWN_REF IoRundown;
+    BOOLEAN Suspended;
     KSPIN_LOCK Lock;
     LONG Opened;
     BOOLEAN Started;
@@ -150,6 +153,10 @@ VOID
 WinUsbLoadPipes(
     _Inout_ PWINUSB_INTERFACE Interface,
     _In_ PUSBD_INTERFACE_INFORMATION Info);
+
+VOID
+WinUsbResumePipes(
+    _Inout_ PWINUSB_DEVICE Device);
 
 VOID
 WinUsbResetPolicies(
