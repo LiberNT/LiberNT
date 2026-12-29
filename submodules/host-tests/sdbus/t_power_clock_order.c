@@ -1,13 +1,15 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The SD bus driver powers the bus before it enables the SD clock, and sets the controller up again after a system sleep before it runs the requests that waited
+ * PURPOSE:     The SD bus driver powers the bus before it enables the SD clock, sets the controller up again after a system sleep before it runs the requests that waited,
+ *              keeps a late interrupt off the next transfer and blames no command for the one before it
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #include <ntifs.h>
 #include <libernt/drivers/sd/sdhci.h>
 #include <setjmp.h>
 #include <string.h>
+#include <ucontext.h>
 #include <hostrt.h>
 
 /* Register model: the controller ignores the SD clock enable while the bus has no power, and forgets everything without power of its own */
@@ -15,6 +17,12 @@ static ULONG RegisterFile[0x80];
 #define Registers ((PUCHAR)RegisterFile)
 static BOOLEAN ControllerPowered, StableNever, ResetSticks;
 static ULONG Events, PowerWrittenAt, ClockWrittenAt, DeadAccesses;
+
+/* Commands and transfers: what the card answers, and an interrupt routine that another processor runs at the same time */
+static BOOLEAN CommandsRun, TransferRuns, InterruptLate, InterruptHolds;
+static ULONG CardAnswer, IssuedAddress[4], IssuedCount;
+static ucontext_t RequestSide, InterruptSide;
+static VOID InterruptGoesOn(VOID);
 
 static ULONG ModelOffset(volatile VOID *Address, ULONG Size)
 {
@@ -35,6 +43,8 @@ static ULONG ModelRead(volatile VOID *Address, ULONG Size)
     if (!ControllerPowered)
         return 0xFFFFFFFF >> (32 - Size * 8);
     RtlCopyMemory(&Value, &Registers[Register], Size);
+    if (CommandsRun && Register == SDHCI_SDMA_ADDRESS && InterruptHolds)
+        swapcontext(&InterruptSide, &RequestSide);
     return Value;
 }
 
@@ -44,6 +54,17 @@ static VOID ModelWrite(volatile VOID *Address, ULONG Value, ULONG Size)
 
     if (!ControllerPowered)
         return;
+    if (CommandsRun && Register == SDHCI_INT_STATUS)
+        Value = RegisterFile[SDHCI_INT_STATUS / 4] & ~Value;
+    if (CommandsRun && Register == SDHCI_TRANSFER_MODE && Size == 4)
+    {
+        InterruptGoesOn();
+        if (IssuedCount < RTL_NUMBER_OF(IssuedAddress))
+            IssuedAddress[IssuedCount++] = RegisterFile[SDHCI_SDMA_ADDRESS / 4];
+        RegisterFile[SDHCI_RESPONSE0 / 4] = CardAnswer;
+        RegisterFile[SDHCI_INT_STATUS / 4] |= SDHCI_INT_CMD_COMPLETE;
+        TransferRuns = TRUE;
+    }
     if (Register == SDHCI_POWER_CONTROL)
         PowerWrittenAt = ++Events;
     if (Register == SDHCI_SOFTWARE_RESET && !ResetSticks)
@@ -85,6 +106,12 @@ static ULONG SignalsNow(VOID) { return *(PULONG)&Registers[SDHCI_INT_SIGNAL_ENAB
 #include <debug.h>
 #include "sdbus_power_clock_code.h"
 #include "sdbus_interrupt_code.h"
+/* Bits 23, 22 and 19 of the card status, as the answer to CMD3 holds them */
+#define SD_R6_COM_CRC_ERROR 0x00008000
+#define SD_R6_ILLEGAL_CMD   0x00004000
+#define SD_R6_ERROR         0x00002000
+#include "sdbus_response_code.h"
+#include "sdbus_sdio_response_code.h"
 #include <sdk/lib/drivers/csq/csq.c>
 #include <drivers/bus/sd/request.c>
 #include <drivers/bus/sd/pdo.c>
@@ -788,6 +815,213 @@ static VOID TestRemoval(VOID)
     TearDown();
 }
 
+/* The data of a transfer has moved: the controller reports the end and the buffer boundary together */
+static UCHAR InterruptStack[256 * 1024];
+
+static VOID InterruptBody(VOID)
+{
+    HOST_CHECK(SdBusInterruptService(NULL, &Fdo));
+    InterruptHolds = FALSE;
+}
+
+static VOID InterruptGoesOn(VOID)
+{
+    if (InterruptHolds)
+        swapcontext(&RequestSide, &InterruptSide);
+    HOST_CHECK(!InterruptHolds);
+}
+
+VOID KeStallExecutionProcessor(ULONG MicroSeconds)
+{
+    HostSetInterruptTime(KeQueryInterruptTime() + (ULONGLONG)MicroSeconds * 10);
+    if (!TransferRuns)
+        return;
+    TransferRuns = FALSE;
+    RegisterFile[SDHCI_SDMA_ADDRESS / 4] += (RegisterFile[SDHCI_BLOCK_SIZE / 4] >> 16) * 512;
+    RegisterFile[SDHCI_INT_STATUS / 4] |= SDHCI_INT_XFER_COMPLETE | SDHCI_INT_DMA;
+    if (InterruptLate)
+    {
+        /* It stops right after it has read the DMA address */
+        InterruptLate = FALSE;
+        InterruptHolds = TRUE;
+        getcontext(&InterruptSide);
+        InterruptSide.uc_stack.ss_sp = InterruptStack;
+        InterruptSide.uc_stack.ss_size = sizeof(InterruptStack);
+        InterruptSide.uc_link = &RequestSide;
+        makecontext(&InterruptSide, InterruptBody, 0);
+        swapcontext(&RequestSide, &InterruptSide);
+        HOST_CHECK(InterruptHolds);
+    }
+}
+
+/* Whoever wants the interrupt lock waits for the interrupt routine */
+BOOLEAN KeSynchronizeExecution(PKINTERRUPT Interrupt, PKSYNCHRONIZE_ROUTINE Routine, PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Interrupt);
+    InterruptGoesOn();
+    return Routine(Context);
+}
+
+static ULONG StatusAsked, Stopped;
+NTSTATUS SdBusSendCommand(PFDO_EXTENSION FdoExtension, UCHAR CommandIndex, ULONG Argument, USHORT CommandFlags, PULONG Response)
+{
+    UNREFERENCED_PARAMETER(FdoExtension);
+    UNREFERENCED_PARAMETER(Argument);
+    UNREFERENCED_PARAMETER(CommandFlags);
+    if (CommandIndex == SDCMD_SEND_STATUS)
+        StatusAsked++;
+    if (CommandIndex == SDCMD_STOP_TRANSMISSION)
+        Stopped++;
+    if (Response)
+        *Response = SD_STATUS_READY_FOR_DATA | (SD_STATE_TRANSFER << SD_STATUS_CURRENT_STATE_SHIFT);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS SdBusResetHost(PFDO_EXTENSION FdoExtension, UCHAR ResetMask) { UNREFERENCED_PARAMETER(FdoExtension); UNREFERENCED_PARAMETER(ResetMask); return STATUS_SUCCESS; }
+static VOID NTAPI CommandDpc(PKDPC Dpc, PVOID Context, PVOID Argument1, PVOID Argument2)
+{
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+}
+
+#define BOUNCE_PHYSICAL 0x00200000
+static UCHAR Bounce[4096], Data[4096];
+
+static NTSTATUS Transfer(SD_TRANSFER_DIRECTION Direction, ULONG Answer)
+{
+    SDBUS_REQUEST_PACKET Packet = { 0 };
+    SDCMD_DESCRIPTOR *Command = &Packet.Parameters.DeviceCommand.CmdDesc;
+    NTSTATUS Status;
+    PMDL Mdl = IoAllocateMdl(Data, sizeof(Data), FALSE, FALSE, NULL);
+
+    MmBuildMdlForNonPagedPool(Mdl);
+    Command->Cmd = Direction == SDTD_READ ? 18 : 25;
+    Command->CmdClass = SDCC_STANDARD;
+    Command->TransferDirection = Direction;
+    Command->TransferType = SDTT_MULTI_BLOCK;
+    Command->ResponseType = SDRT_1;
+    Packet.RequestFunction = SDRF_DEVICE_COMMAND;
+    Packet.Parameters.DeviceCommand.Mdl = Mdl;
+    Packet.Parameters.DeviceCommand.Length = sizeof(Data);
+    CardAnswer = Answer;
+    Status = SdBusHandleDeviceCommand(&Child, &Packet);
+    HOST_CHECK(!NT_SUCCESS(Status) || Packet.Information == sizeof(Data));
+    HOST_CHECK(!NT_SUCCESS(Status) || Packet.ResponseData.AsULONG[0] == Answer);
+    IoFreeMdl(Mdl);
+    return Status;
+}
+
+static VOID StartTransfers(VOID)
+{
+    Start();
+    KeInitializeDpc(&Fdo.CommandDpc, CommandDpc, NULL);
+    RtlZeroMemory(RegisterFile, sizeof(RegisterFile));
+    Child.CardType = SdCardTypeSdhc;
+    Fdo.InterruptObject = (PKINTERRUPT)&WorkerThreadObject;
+    Fdo.UseSdma = TRUE;
+    Fdo.DmaBuffer = Bounce;
+    Fdo.DmaBufferSize = sizeof(Bounce);
+    Fdo.DmaPhysical.LowPart = BOUNCE_PHYSICAL;
+    CommandsRun = TRUE;
+    InterruptLate = InterruptHolds = TransferRuns = FALSE;
+    IssuedCount = StatusAsked = Stopped = 0;
+}
+
+static VOID EndTransfers(VOID)
+{
+    CommandsRun = FALSE;
+    HOST_CHECK(!InterruptHolds && !InterruptLate);
+    Fdo.InterruptObject = NULL;
+    TearDown();
+}
+
+#define CARD_READY (SD_STATUS_READY_FOR_DATA | (SD_STATE_TRANSFER << SD_STATUS_CURRENT_STATE_SHIFT))
+
+static VOID TestLateInterrupt(VOID)
+{
+    ULONG Round;
+
+    /* The interrupt routine has reported the end of a transfer and is not done with it while the next one is set up */
+    for (Round = 0; Round < 4; Round++)
+    {
+        StartTransfers();
+        InterruptLate = TRUE;
+        memset(Data, 0x11, sizeof(Data));
+        memset(Bounce, 0x22, sizeof(Bounce));
+        HOST_CHECK(Transfer(Round & 1 ? SDTD_READ : SDTD_WRITE, CARD_READY) == STATUS_SUCCESS);
+        HOST_CHECK(Data[0] == (Round & 1 ? 0x22 : 0x11) && Bounce[4095] == Data[4095]);
+        HOST_CHECK(Transfer(Round & 2 ? SDTD_READ : SDTD_WRITE, CARD_READY) == STATUS_SUCCESS);
+        HOST_CHECK(IssuedCount == 2);
+        HOST_CHECK(IssuedAddress[0] == BOUNCE_PHYSICAL);
+        HOST_CHECK_MSG(IssuedAddress[1] == BOUNCE_PHYSICAL, "the second transfer went to %#x", IssuedAddress[1]);
+        EndTransfers();
+    }
+
+    /* The end was seen without the interrupt routine: a boundary it still reports belongs to no transfer */
+    StartTransfers();
+    HOST_CHECK(Transfer(SDTD_WRITE, CARD_READY) == STATUS_SUCCESS);
+    HOST_CHECK(Transfer(SDTD_WRITE, CARD_READY) == STATUS_SUCCESS);
+    HOST_CHECK(IssuedCount == 2 && IssuedAddress[1] == BOUNCE_PHYSICAL);
+    EndTransfers();
+}
+
+static VOID TestCardAnswers(VOID)
+{
+    static const struct { ULONG Bit; NTSTATUS Status; } Own[] =
+    {
+        { SD_STATUS_OUT_OF_RANGE, STATUS_INVALID_PARAMETER },
+        { SD_STATUS_ADDRESS_ERROR, STATUS_INVALID_PARAMETER },
+        { SD_STATUS_BLOCK_LEN_ERROR, STATUS_INVALID_PARAMETER },
+        { SD_STATUS_WP_VIOLATION, STATUS_MEDIA_WRITE_PROTECTED },
+        { SD_STATUS_CARD_ECC_FAILED, STATUS_DEVICE_DATA_ERROR },
+        { SD_STATUS_CC_ERROR, STATUS_DEVICE_DATA_ERROR },
+        { SD_STATUS_ERROR, STATUS_DEVICE_DATA_ERROR },
+    };
+    static const ULONG Before[] = { SD_STATUS_ILLEGAL_COMMAND, SD_STATUS_COM_CRC_ERROR, SD_STATUS_ILLEGAL_COMMAND | SD_STATUS_COM_CRC_ERROR };
+    ULONG i, k;
+
+    for (i = 0; i < RTL_NUMBER_OF(Before); i++)
+    {
+        /* The card tells with this answer that it refused the command before this one */
+        StartTransfers();
+        memset(Data, 0x33, sizeof(Data));
+        memset(Bounce, 0x44, sizeof(Bounce));
+        HOST_CHECK(Transfer(SDTD_READ, CARD_READY | Before[i]) == STATUS_SUCCESS);
+        HOST_CHECK(Data[0] == 0x44 && Data[4095] == 0x44);
+        HOST_CHECK(Transfer(SDTD_WRITE, CARD_READY | Before[i]) == STATUS_SUCCESS);
+        HOST_CHECK(IssuedCount == 2 && StatusAsked == 0 && Stopped == 0);
+        EndTransfers();
+
+        HOST_CHECK(SdBusR1Status(CARD_READY | Before[i]) == STATUS_SUCCESS);
+        for (k = 0; k < RTL_NUMBER_OF(Own); k++)
+        {
+            HOST_CHECK(SdBusR1Status(CARD_READY | Own[k].Bit) == Own[k].Status);
+            HOST_CHECK(SdBusR1Status(CARD_READY | Own[k].Bit | Before[i]) == Own[k].Status);
+        }
+    }
+
+    for (k = 0; k < RTL_NUMBER_OF(Own); k++)
+    {
+        StartTransfers();
+        HOST_CHECK(Transfer(SDTD_READ, CARD_READY | Own[k].Bit) == Own[k].Status);
+        HOST_CHECK(StatusAsked != 0);
+        EndTransfers();
+    }
+
+    HOST_CHECK(SdBusSdioR5Status(0x1000) == STATUS_SUCCESS);
+    HOST_CHECK(SdBusSdioR5Status(0x1000 | SDIO_R5_COM_CRC_ERROR) == STATUS_SUCCESS);
+    HOST_CHECK(SdBusSdioR5Status(0x1000 | SDIO_R5_ILLEGAL_COMMAND) == STATUS_SUCCESS);
+    HOST_CHECK(SdBusSdioR5Status(0x1000 | SDIO_R5_OUT_OF_RANGE | SDIO_R5_COM_CRC_ERROR | SDIO_R5_ILLEGAL_COMMAND) == SdBusSdioR5Status(0x1000 | SDIO_R5_OUT_OF_RANGE));
+    HOST_CHECK(!NT_SUCCESS(SdBusSdioR5Status(0x1000 | SDIO_R5_OUT_OF_RANGE)));
+    HOST_CHECK(SdBusR6Status(0x12340500) == STATUS_SUCCESS);
+    HOST_CHECK(SdBusR6Status(0x12340500 | SD_R6_COM_CRC_ERROR) == STATUS_SUCCESS);
+    HOST_CHECK(SdBusR6Status(0x12340500 | SD_R6_ILLEGAL_CMD) == STATUS_SUCCESS);
+    HOST_CHECK(SdBusR6Status(0x12340500 | SD_R6_ERROR) == STATUS_DEVICE_DATA_ERROR);
+    HOST_CHECK(SdBusR6Status(0x12340500 | SD_R6_ERROR | SD_R6_COM_CRC_ERROR | SD_R6_ILLEGAL_CMD) == STATUS_DEVICE_DATA_ERROR);
+}
+
 int main(void)
 {
     TestStartOrder();
@@ -795,5 +1029,7 @@ int main(void)
     TestRunningRequest();
     TestFailures();
     TestRemoval();
+    TestLateInterrupt();
+    TestCardAnswers();
     return HOST_CHECK_DONE();
 }
