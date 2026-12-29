@@ -1,0 +1,22 @@
+/*
+ * PROJECT:     ReactOS msctfime.ime
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Ukrainian (Ukraine) resource file
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_OK               "OK"
+    IDS_CANCEL           "Скасувати"
+    IDS_ABORT            "&Перервати"
+    IDS_RETRY            "&Повторити"
+    IDS_IGNORE           "П&ропустити"
+    IDS_YES              "&Так"
+    IDS_NO               "&Ні"
+
+    IDS_ENTER            "Введення"
+    IDS_FINALIZE_STRING  "Завершити рядок"
+    IDS_CONVERSION       "Перетворення"
+END

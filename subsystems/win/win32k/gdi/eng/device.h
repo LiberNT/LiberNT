@@ -79,6 +79,14 @@ EngpGetDisconnectedGraphicsDevice(VOID);
 
 VOID
 NTAPI
+EngpReleaseDisconnectedGraphicsDevice(VOID);
+
+BOOLEAN
+EngpIsDisconnectedGraphicsDevice(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+VOID
+NTAPI
 EngpReleaseAllGraphicsDevices(VOID);
 
 /* Read configuration of a graphics card from registry:
@@ -108,8 +116,28 @@ EngpDisplayLostMonitor(
     _Out_opt_ PBOOL pbRemoved);
 
 BOOL
+EngpGraphicsDeviceRemoved(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+BOOL
 EngpFirstDisplayJoins(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+/* Whether the settings say if the display is part of the desktop; without that nobody chose its place either */
+BOOL
+EngpHasSavedDisplayAttach(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+FORCEINLINE
+VOID
+EngpRememberStartMode(
+    _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm)
+{
+    pGraphicsDevice->sizlStart.cx = (LONG)pdm->dmPelsWidth;
+    pGraphicsDevice->sizlStart.cy = (LONG)pdm->dmPelsHeight;
+    pGraphicsDevice->ulStartFrequency = pdm->dmDisplayFrequency;
+}
 
 BOOL
 EngpIsSavedOffDesktop(
@@ -117,6 +145,10 @@ EngpIsSavedOffDesktop(
 
 BOOL
 EngpIsKeptOffForSession(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+BOOL
+EngpAnswersMonitorQuery(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);
 
 /* A display with a monitor and no saved arrangement extends the desktop, as Windows does for a new display */

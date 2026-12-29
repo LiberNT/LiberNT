@@ -9,9 +9,11 @@
 
 static REQUEST_POWER_COMPLETE PcpSystemPowerDone;
 static REQUEST_POWER_COMPLETE PcpRequestedPowerDone;
+static IO_COMPLETION_ROUTINE PcpSystemPowerPassed;
 static IO_COMPLETION_ROUTINE PcpPoweredUp;
 static IO_COMPLETION_ROUTINE PcpPowerPassed;
 static WORKER_THREAD_ROUTINE PcpFinishPowerUp;
+static WORKER_THREAD_ROUTINE PcpFinishPowerDown;
 
 PORTCLASSAPI
 NTSTATUS
@@ -264,14 +266,67 @@ PcpSystemPowerDone(
     UNREFERENCED_PARAMETER(DeviceObject);
     UNREFERENCED_PARAMETER(MinorFunction);
     UNREFERENCED_PARAMETER(PowerState);
+    UNREFERENCED_PARAMETER(IoStatus);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type == SystemPowerState);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PcpEndPowerIrp(Device, Irp);
+}
 
-    Irp->IoStatus.Status = IoStatus->Status;
-    if (!NT_SUCCESS(IoStatus->Status))
-    {
-        PcpEndPowerIrp(Device, Irp);
+static IO_WORKITEM_ROUTINE_EX PcpRetryWake;
+
+static
+VOID
+NTAPI
+PcpRetryWake(
+    _In_ PVOID IoObject,
+    _In_opt_ PVOID Context,
+    _In_ PIO_WORKITEM WorkItem)
+{
+    PDEVICE_OBJECT Object = static_cast<PDEVICE_OBJECT>(IoObject);
+    PPCP_DEVICE Device = PcpDevice(Object);
+    PIRP Irp = static_cast<PIRP>(Context);
+    POWER_STATE Power;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Device->WakeWork == WorkItem);
+    ASSERT(Device->SystemState == PowerSystemWorking);
+    UNREFERENCED_PARAMETER(WorkItem);
+    Power.DeviceState = PowerDeviceD0;
+    if (ReadBooleanAcquire(&Device->Started) && PoRequestPowerIrp(Object, IRP_MN_SET_POWER, Power, PcpSystemPowerDone, Irp, NULL) == STATUS_PENDING)
         return;
+
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PcpEndPowerIrp(Device, Irp);
+}
+
+static
+NTSTATUS
+NTAPI
+PcpSystemPowerPassed(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PPCP_DEVICE Device = static_cast<PPCP_DEVICE>(Context);
+    POWER_STATE Power;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Device == PcpDevice(DeviceObject));
+    Device->SystemState = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState;
+    Power.DeviceState = PcpStateForSystem(Device, Device->SystemState);
+    Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, Power, PcpSystemPowerDone, Irp, NULL);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES && Power.DeviceState == PowerDeviceD0)
+    {
+        IoQueueWorkItemEx(Device->WakeWork, PcpRetryWake, DelayedWorkQueue, Irp);
     }
-    PcpPassPowerIrp(Device, Irp);
+    else if (Status != STATUS_PENDING)
+    {
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+        PcpEndPowerIrp(Device, Irp);
+    }
+    return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
 /* The power request of the system is kept until the device has followed it */
@@ -281,18 +336,10 @@ PcpSetSystemPower(
     _In_ PPCP_DEVICE Device,
     _In_ PIRP Irp)
 {
-    POWER_STATE Power;
-    NTSTATUS Status;
-
-    Device->SystemState = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState;
-    Power.DeviceState = PcpStateForSystem(Device, Device->SystemState);
     IoMarkIrpPending(Irp);
-    Status = PoRequestPowerIrp(Device->DeviceObject, IRP_MN_SET_POWER, Power, PcpSystemPowerDone, Irp, NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        Irp->IoStatus.Status = Status;
-        PcpEndPowerIrp(Device, Irp);
-    }
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    IoSetCompletionRoutine(Irp, PcpSystemPowerPassed, Device, TRUE, TRUE, TRUE);
+    PoCallDriver(Device->LowerDevice, Irp);
     return STATUS_PENDING;
 }
 
@@ -322,6 +369,22 @@ PcpQueryPower(
     return Status;
 }
 
+static
+VOID
+NTAPI
+PcpFinishPowerDown(
+    _In_ PVOID Context)
+{
+    PPCP_DEVICE Device = static_cast<PPCP_DEVICE>(Context);
+    PIRP Irp = Device->PowerIrp;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Irp != NULL);
+    Device->PowerIrp = NULL;
+    PcpSetDeviceState(Device, IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.DeviceState);
+    PcpPassPowerIrp(Device, Irp);
+}
+
 NTSTATUS
 PcpDispatchPower(
     _In_ PPCP_DEVICE Device,
@@ -339,6 +402,15 @@ PcpDispatchPower(
     Irp->IoStatus.Status = STATUS_SUCCESS;
     if (IoStack->Parameters.Power.State.DeviceState >= Device->PowerState)
     {
+        if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        {
+            ASSERT(Device->PowerIrp == NULL);
+            IoMarkIrpPending(Irp);
+            Device->PowerIrp = Irp;
+            ExInitializeWorkItem(&Device->PowerItem, PcpFinishPowerDown, Device);
+            ExQueueWorkItem(&Device->PowerItem, CriticalWorkQueue);
+            return STATUS_PENDING;
+        }
         PcpSetDeviceState(Device, IoStack->Parameters.Power.State.DeviceState);
         return PcpPassPowerIrp(Device, Irp);
     }

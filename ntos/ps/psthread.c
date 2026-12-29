@@ -832,7 +832,7 @@ PspCreateWow64ThreadState(
     ObDereferenceObject(Process);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Status = PspAllocateUserStack(ProcessHandle, MAXLONG, Reserve, Commit, 0, Wow64InitialTeb);
+    Status = PspAllocateUserStack(ProcessHandle, MAXLONG, Reserve, Commit, MM_WOW64_STACK_GUARD_PAGES * PAGE_SIZE, Wow64InitialTeb);
     if (!NT_SUCCESS(Status)) return Status;
 
     Status = PspCreateWow64CpuArea(ProcessHandle,

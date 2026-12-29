@@ -499,6 +499,7 @@ typedef struct tagMSIPACKAGE
     unsigned char property_table_held : 1;
     unsigned char install_validated : 1;
     unsigned char short_file_names : 1;
+    unsigned char no_component_paths : 1;
 #endif
 } MSIPACKAGE;
 
@@ -614,6 +615,9 @@ typedef struct tagMSIFOLDER
     LPWSTR SourceShortPath;
     LPWSTR ResolvedTarget;
     LPWSTR ResolvedSource;
+#ifdef __LIBERNT__
+    WCHAR *InstalledTarget;
+#endif
     enum folder_state State;
     BOOL persistent;
 } MSIFOLDER;

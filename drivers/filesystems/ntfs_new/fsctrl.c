@@ -1955,12 +1955,14 @@ NtfsDismountVolume(
         Status = ReadBooleanAcquire(&VolCB->DeviceRemoved)
                      ? STATUS_VOLUME_DISMOUNTED
                      : NtfsDiskFlushVolumeKm(VolCB->StorageDevice);
-        /* Windows 11 dismounts even if this flush fails; staying mounted reports the loss while a retry is possible. */
         if (NT_SUCCESS(Status))
         {
+            ASSERT(VolCB->StorageDevice != NULL);
             Status = ReadBooleanAcquire(&VolCB->DeviceRemoved)
                          ? STATUS_VOLUME_DISMOUNTED
                          : NtfsDiskFlushMediaKm(VolCB->StorageDevice);
+            if (Status == STATUS_INVALID_DEVICE_REQUEST)
+                Status = STATUS_SUCCESS;
         }
         if (!NT_SUCCESS(Status))
             ExReInitializeRundownProtection(&VolCB->PagingWrites);

@@ -73,6 +73,8 @@ struct property
 extern LSTATUS init_property( struct property *prop, const DEVPROPKEY *key, DEVPROPTYPE *type, void *buffer, DWORD *size, BOOL binary );
 
 #ifdef __LIBERNT__
+extern LSTATUS CfgmgrQueryMachineContainer( DEVINST node, struct property *property );
+extern LSTATUS CfgmgrQueryDeviceProperty( DEVINST node, struct property *property );
 extern DEVINST CfgmgrDevInstFromId( const WCHAR *id );
 extern BOOL CfgmgrIdFromDevInst( DEVINST node, WCHAR *id, ULONG len );
 extern BOOL CfgmgrIsKernelDevNodeProperty( ULONG property );

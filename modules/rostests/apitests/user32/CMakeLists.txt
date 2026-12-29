@@ -14,6 +14,7 @@ list(APPEND SOURCE
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
+    AttachedInputLanguage.c
     AttachedQueueMouseMove.c
     BoolReturnValues.c
     ../include/msgtrace.c
@@ -21,6 +22,7 @@ list(APPEND SOURCE
     CharLowerUpper.c
     CallWndProcHookThread.c
     MinimizeSizeMessage.c
+    MaximizedFrameChange.c
     MinimizeZOrder.c
     CallWindowProc.c
     CallbackCallerRegisters.c
@@ -30,6 +32,7 @@ list(APPEND SOURCE
     CharFuncs.c
     ClassicHiDpi.c
     ClipCursor.c
+    ClipCursorForeground.c
     CompositorWindows.c
     CloseWindow.c
     ConsoleControl.c
@@ -41,6 +44,7 @@ list(APPEND SOURCE
     ControlColorOtherThread.c
     CopyImage.c
     CopyImage_Icon.c
+    CopyImage_DataFile.c
     CursorDisplayChange.c
     CursorPresentation.c
     CreateDialog.c
@@ -66,6 +70,7 @@ list(APPEND SOURCE
     CreateWindowEx.c
     CreateWindowThreadExit.c
     CrossThreadChildDestroy.c
+    ChildPosParentMove.c
     CrossThreadWindowPos.c
     DefaultWindowMonitor.c
     DeferWindowPos.c
@@ -78,6 +83,8 @@ list(APPEND SOURCE
     DestroyWindow.c
     DialogAccelerator.c
     DialogDpiChangeBehavior.c
+    DialogShellFont.c
+    DialogOwnerDestroyed.c
     DisplayConfigTarget.c
     DM_REPOSITION.c
     Dpi.c
@@ -96,9 +103,11 @@ list(APPEND SOURCE
     MirroredScrollBar.c
     EnableScrollBar.c
     EnumDisplaySettings.c
+    FocusInputLanguage.c
     ForegroundAfterClick.c
     ForegroundLockClick.c
     ForegroundAfterHide.c
+    ForegroundClickActive.c
     FindWindowExBadName.c
     FontSmoothingSettings.c
     ForegroundConsoleMessageBox.c
@@ -118,6 +127,7 @@ list(APPEND SOURCE
     GetKeyboardLayoutName.c
     GetKeyState.c
     MouseLLNoMotion.c
+    MouseMoveExtraInfo.c
     MouseMoveOnWindowChange.c
     MoveSizeCapture.c
     GuiThreadConversion.c
@@ -134,6 +144,7 @@ list(APPEND SOURCE
     GetWindowPlacement.c
     GhostWindow.c
     GW_ENABLEDPOPUP.c
+    HardErrorTerminate.c
     HiddenChildWindowPos.c
     HiddenTopmostActivation.c
     ImeWindow.c
@@ -147,8 +158,10 @@ list(APPEND SOURCE
     IsThreadDesktopComposited.c
     IsTopLevelWindow.c
     IsServerSideWindow.c
+    JapaneseKeyboard.c
     JobUiWindowAccess.c
     KbdLayout.c
+    KeepLastError.c
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
@@ -156,6 +169,7 @@ list(APPEND SOURCE
     LntMenuMetrics.c
     LntScrollMetrics.c
     LoadImage.c
+    LoadImage_SharedSize.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
     MainDisplaySettings.c
@@ -194,6 +208,7 @@ list(APPEND SOURCE
     NonClientPaint.c
     NonClientUpdate.c
     OccludedPageSwitch.c
+    OwnedWindowAttach.c
     OwnedZOrder.c
     OwnerDestroy.c
     OwnerDrawButtonCues.c
@@ -229,6 +244,7 @@ list(APPEND SOURCE
     ServiceNotification.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
+    SetCursorDestroy.c
     SetCursorNoForeground.c
     SetCursorPos.c
     SetFocus.c
@@ -265,13 +281,16 @@ list(APPEND SOURCE
     TrackMouseEvent.c
     TrackPopupMenuEx.c
     TrackPopupMenuPlacement.c
+    TransformPoint.c
     UiStateDefault.c
     UncoveredWindow.c
     UnpumpedWindow.c
     UpdateRegion.c
+    UserHandleCount.c
     UserHandleGrantAccess.c
     VirtualKey.c
     WaitForInputIdle.c
+    WaitMessage.c
     WaitWinEvent.c
     WindowBand.c
     WindowStationErrors.c
@@ -281,6 +300,9 @@ list(APPEND SOURCE
     WindowPlacementWorkArea.c
     WindowPosInsertAfter.c
     WindowProcCallbackFailure.c
+    WindowProcRegisters.c
+    WindowCreateTerminate.c
+    WindowOrderEvents.c
     WndProc.c
     wsprintf.c)
 
@@ -299,6 +321,7 @@ target_link_libraries(user32_apitest wine win32ksys ${PSEH_LIB})
 set_module_type(user32_apitest win32cui)
 add_importlibs(user32_apitest usp10 advapi32 imm32 gdi32 gdiplus user32 comctl32 setupapi msvcrt kernel32 ntdll)
 add_importlibs(user32_apitest usp10 advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)
+add_delay_importlibs(user32_apitest uxtheme)
 add_pch(user32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET user32_apitest)
 

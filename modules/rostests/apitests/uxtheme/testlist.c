@@ -2,7 +2,11 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_BufferedPaintClip(void);
+extern void func_BufferedPaintFailure(void);
 extern void func_BufferedPaintMirrored(void);
+extern void func_BufferedPaintMono(void);
+extern void func_BufferedPaintParams(void);
 extern void func_BufferedPaintSetAlpha(void);
 extern void func_ButtonTheme(void);
 extern void func_CaptionGlyphs(void);
@@ -15,6 +19,7 @@ extern void func_ThemeChangeOrder(void);
 extern void func_MirroredCaption(void);
 extern void func_CloseThemeData(void);
 extern void func_ColorPreference(void);
+extern void func_CurrentThemeName(void);
 extern void func_DarkModeSubApp(void);
 extern void func_DrawThemeParentBackground(void);
 extern void func_DrawThemeParentBackgroundEx(void);
@@ -54,9 +59,14 @@ extern void func_ThemeShellTransition(void);
 extern void func_ThemeSysSize(void);
 
 extern void func_PanningFeedback(void);
+extern void func_WindowDcPixels(void);
 const struct test winetest_testlist[] =
 {
+    { "BufferedPaintClip", func_BufferedPaintClip },
+    { "BufferedPaintFailure", func_BufferedPaintFailure },
     { "BufferedPaintMirrored", func_BufferedPaintMirrored },
+    { "BufferedPaintMono", func_BufferedPaintMono },
+    { "BufferedPaintParams", func_BufferedPaintParams },
     { "BufferedPaintSetAlpha", func_BufferedPaintSetAlpha },
     { "ButtonTheme", func_ButtonTheme },
     { "CaptionGlyphs", func_CaptionGlyphs },
@@ -69,6 +79,7 @@ const struct test winetest_testlist[] =
     { "MirroredCaption", func_MirroredCaption },
     { "CloseThemeData", func_CloseThemeData },
     { "ColorPreference", func_ColorPreference },
+    { "CurrentThemeName", func_CurrentThemeName },
     { "DarkModeSubApp", func_DarkModeSubApp },
     { "FrameMica", func_FrameMica },
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
@@ -107,5 +118,6 @@ const struct test winetest_testlist[] =
     { "ThemeShellTransition", func_ThemeShellTransition },
     { "ThemeSysSize", func_ThemeSysSize },
     { "PanningFeedback", func_PanningFeedback },
+    { "WindowDcPixels", func_WindowDcPixels },
     { 0, 0 }
 };

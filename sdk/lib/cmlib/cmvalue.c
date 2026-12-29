@@ -28,7 +28,9 @@ CmpMarkValueDataDirty(IN PHHIVE Hive,
         /* If this is a small key, there's no need to have it dirty */
         if (CmpIsKeyValueSmall(&KeySize, Value->DataLength)) return TRUE;
 
-        /* FIXME: The segments of a big value stay as they are */
+        if (CmpIsKeyValueBig(Hive, KeySize))
+            return CmpMarkBigValueDataDirty(Hive, Value->Data);
+
         HvMarkCellDirty(Hive, Value->Data, FALSE);
     }
 
@@ -54,7 +56,12 @@ CmpFreeValueData(IN PHHIVE Hive,
         /* Make sure the data cell is allocated */
         //ASSERT(HvIsCellAllocated(Hive, DataCell));
 
-        /* FIXME: The segments of a big value stay allocated */
+        if (CmpIsKeyValueBig(Hive, KeySize))
+        {
+            CmpFreeBigValueData(Hive, DataCell);
+            return TRUE;
+        }
+
         HvFreeCell(Hive, DataCell);
     }
 
@@ -425,6 +432,45 @@ Cleanup:
     return DestinationCell;
 }
 
+static
+HCELL_INDEX
+CmpCopyBigValueData(
+    _In_ PHHIVE SourceHive,
+    _In_ PCM_KEY_VALUE Value,
+    _In_ ULONG DataSize,
+    _In_ PHHIVE DestinationHive,
+    _In_ HSTORAGE_TYPE StorageType,
+    _In_ HCELL_INDEX NewValueCell)
+{
+    HCELL_INDEX NewDataCell;
+    BOOLEAN Allocated = FALSE;
+    NTSTATUS Status;
+    PVOID Data;
+
+    if (CmpIsKeyValueBig(SourceHive, DataSize))
+    {
+        if (!CmpGetBigValueData(SourceHive, Value, DataSize, &Data, &Allocated))
+            return HCELL_NIL;
+    }
+    else
+    {
+        Data = HvGetCell(SourceHive, Value->Data);
+        ASSERT(Data);
+    }
+
+    if (CmpIsKeyValueBig(DestinationHive, DataSize))
+        Status = CmpSetBigValueData(DestinationHive, StorageType, NewValueCell, Data, DataSize, &NewDataCell);
+    else
+        Status = CmpSetValueDataNew(DestinationHive, Data, DataSize, StorageType, NewValueCell, &NewDataCell);
+
+    if (Allocated)
+        SourceHive->Free(Data, 0);
+    else
+        HvReleaseCell(SourceHive, Value->Data);
+
+    return NT_SUCCESS(Status) ? NewDataCell : HCELL_NIL;
+}
+
 HCELL_INDEX
 NTAPI
 CmpCopyValue(IN PHHIVE SourceHive,
@@ -496,17 +542,23 @@ CmpCopyValue(IN PHHIVE SourceHive,
     }
     else
     {
-        /* Big keys are currently unsupported */
-        ASSERT_VALUE_BIG(SourceHive, DataSize);
-        // Should use CmpGetValueData and CmpSetValueDataNew for big values!
-
-        /* Regular value */
-
-        /* Copy the data cell */
-        NewDataCell = CmpCopyCell(SourceHive,
-                                  Value->Data,
-                                  DestinationHive,
-                                  StorageType);
+        if (CmpIsKeyValueBig(SourceHive, DataSize) || CmpIsKeyValueBig(DestinationHive, DataSize))
+        {
+            NewDataCell = CmpCopyBigValueData(SourceHive,
+                                              Value,
+                                              DataSize,
+                                              DestinationHive,
+                                              StorageType,
+                                              NewValueCell);
+        }
+        else
+        {
+            /* Copy the data cell */
+            NewDataCell = CmpCopyCell(SourceHive,
+                                      Value->Data,
+                                      DestinationHive,
+                                      StorageType);
+        }
         if (NewDataCell == HCELL_NIL)
         {
             /* Not enough storage space */

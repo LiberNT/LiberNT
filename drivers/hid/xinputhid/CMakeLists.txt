@@ -1,0 +1,5 @@
+add_library(xinputhid MODULE xinputhid.c xinputhid.rc)
+set_module_type(xinputhid kernelmodedriver)
+add_importlibs(xinputhid ntoskrnl hal)
+add_cd_file(TARGET xinputhid DESTINATION reactos/system32/drivers FOR all)
+add_driver_inf(xinputhid xinputhid.inf)

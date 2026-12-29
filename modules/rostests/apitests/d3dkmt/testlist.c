@@ -14,8 +14,11 @@ extern void func_gpummu_caps(void);
 extern void func_gpuva(void);
 extern void func_gpuva_parallel(void);
 extern void func_gpuva_reserve_parallel(void);
+extern void func_gpuva_spread(void);
 extern void func_gpuva_fence(void);
+extern void func_gpuva_fence_low(void);
 extern void func_gpuva_fence_place(void);
+extern void func_gpuva_update(void);
 extern void func_basicrender(void);
 extern void func_softgpu_lifetime(void);
 extern void func_softgpu_occlusion(void);
@@ -62,6 +65,7 @@ extern void func_ctxvalidate(void);
 extern void func_gpuvareserve(void);
 extern void func_broadcast_signal(void);
 extern void func_gpusync(void);
+extern void func_heldcontext(void);
 extern void func_syncshare(void);
 extern void func_stubparity(void);
 extern void func_badptr(void);
@@ -123,6 +127,7 @@ const struct test winetest_testlist[] =
     { "D3dkmtAlloc",   func_D3dkmtAlloc },
     { "D3dkmtSync",    func_D3dkmtSync },
     { "D3dkmtDisplay", func_D3dkmtDisplay },
+    { "gpuva_fence_low", func_gpuva_fence_low },
     { "D3dkmtPresent", func_D3dkmtPresent },
     { "pagingqueue",   func_pagingqueue },
     { "residency",     func_residency },
@@ -130,8 +135,10 @@ const struct test winetest_testlist[] =
     { "gpuva",         func_gpuva },
     { "gpuva_parallel", func_gpuva_parallel },
     { "gpuva_reserve_parallel", func_gpuva_reserve_parallel },
+    { "gpuva_spread", func_gpuva_spread },
     { "gpuva_fence", func_gpuva_fence },
     { "gpuva_fence_place", func_gpuva_fence_place },
+    { "gpuva_update", func_gpuva_update },
     { "basicrender", func_basicrender },
     { "softgpu_lifetime", func_softgpu_lifetime },
     { "softgpu_occlusion", func_softgpu_occlusion },
@@ -178,6 +185,7 @@ const struct test winetest_testlist[] =
     { "gpuvareserve",  func_gpuvareserve },
     { "broadcast_signal", func_broadcast_signal },
     { "gpusync",       func_gpusync },
+    { "heldcontext",   func_heldcontext },
     { "syncshare",     func_syncshare },
     { "stubparity",    func_stubparity },
     { "badptr",        func_badptr },

@@ -455,6 +455,7 @@ static HRESULT WINAPI test_transform_SetInputType(IMFTransform *iface, DWORD id,
             return MF_E_INVALIDMEDIATYPE;
     }
 
+    ok(!flags, "Unexpected SetInputType flags %#lx.\n", flags);
     if (flags & MFT_SET_TYPE_TEST_ONLY)
         return S_OK;
 
@@ -479,6 +480,7 @@ static HRESULT WINAPI test_transform_SetInputType(IMFTransform *iface, DWORD id,
 static HRESULT WINAPI test_transform_SetOutputType(IMFTransform *iface, DWORD id, IMFMediaType *type, DWORD flags)
 {
     struct test_transform *transform = test_transform_from_IMFTransform(iface);
+    ok(!flags, "Unexpected SetOutputType flags %#lx.\n", flags);
     if (flags & MFT_SET_TYPE_TEST_ONLY)
         return S_OK;
     if (type && transform->validate_output_type)

@@ -274,6 +274,8 @@ CcNtSetFileSizes(
 
     if (*Purged)
     {
+        if (NewFileSize < NtMap->Map.FileSize)
+            MiSegmentZeroPageTail(NtMap->Control->Segment, NewFileSize);
         NtMap->AllocationSize = FileSizes->AllocationSize;
         CcMapSetSizes(&NtMap->Map, SectionSize, NewFileSize, (ULONG64)FileSizes->ValidDataLength.QuadPart);
     }

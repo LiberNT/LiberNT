@@ -519,11 +519,20 @@ BasicNetSetGeneralAttributes(
     _In_ PBASICNET_ADAPTER Adapter)
 {
     NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES Attributes;
+    NDIS_PM_CAPABILITIES Power;
+
+    RtlZeroMemory(&Power, sizeof(Power));
+    Power.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    Power.Header.Revision = NDIS_PM_CAPABILITIES_REVISION_1;
+    Power.Header.Size = NDIS_SIZEOF_NDIS_PM_CAPABILITIES_REVISION_1;
+    Power.MinMagicPacketWakeUp = NdisDeviceStateUnspecified;
+    Power.MinPatternWakeUp = NdisDeviceStateUnspecified;
+    Power.MinLinkChangeWakeUp = NdisDeviceStateUnspecified;
 
     RtlZeroMemory(&Attributes, sizeof(Attributes));
     Attributes.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES;
-    Attributes.Header.Revision = NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES_REVISION_1;
-    Attributes.Header.Size = NDIS_SIZEOF_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES_REVISION_1;
+    Attributes.Header.Revision = NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES_REVISION_2;
+    Attributes.Header.Size = NDIS_SIZEOF_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES_REVISION_2;
     Attributes.MediaType = NdisMedium802_3;
     Attributes.PhysicalMediumType = NdisPhysicalMedium802_3;
     Attributes.MtuSize = BASICNET_MTU;
@@ -549,6 +558,7 @@ BasicNetSetGeneralAttributes(
     Attributes.SupportedPauseFunctions = NdisPauseFunctionsUnsupported;
     Attributes.SupportedOidList = (PNDIS_OID)BasicNetSupportedOids;
     Attributes.SupportedOidListLength = sizeof(BasicNetSupportedOids);
+    Attributes.PowerManagementCapabilitiesEx = &Power;
     return NdisMSetMiniportAttributes(Adapter->MiniportHandle, (PNDIS_MINIPORT_ADAPTER_ATTRIBUTES)&Attributes);
 }
 

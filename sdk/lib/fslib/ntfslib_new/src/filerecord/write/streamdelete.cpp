@@ -56,14 +56,12 @@ DropSparseRuns(
     }
 }
 
-/* Lists where the attributes of a stream are, with a copy of the list to go back to. */
+/* Lists where the attributes of a stream are. */
 NTSTATUS
 FileRecord::CollectStreamSegments(
     _In_ PWSTR StreamName,
     _Outptr_ NTFS_STREAM_SEGMENT** Segments,
-    _Out_ PULONG SegmentCount,
-    _Outptr_ PUCHAR* OldList,
-    _Out_ PULONG OldListLength)
+    _Out_ PULONG SegmentCount)
 {
     NTFS_STREAM_NAME Stream = {StreamName, 0};
     ULONG Count = 0;
@@ -72,8 +70,6 @@ FileRecord::CollectStreamSegments(
 
     *Segments = NULL;
     *SegmentCount = 0;
-    *OldList = NULL;
-    *OldListLength = 0;
     while (StreamName[Stream.Length])
         Stream.Length++;
 
@@ -102,11 +98,8 @@ FileRecord::CollectStreamSegments(
         return STATUS_FILE_CORRUPT_ERROR;
 
     *Segments = new(PagedPool, TAG_NTFS) NTFS_STREAM_SEGMENT[Count];
-    *OldList = new(PagedPool, TAG_NTFS) UCHAR[AttributeListLength];
-    if (!*Segments || !*OldList)
+    if (!*Segments)
         return STATUS_INSUFFICIENT_RESOURCES;
-    RtlCopyMemory(*OldList, AttributeListData, AttributeListLength);
-    *OldListLength = AttributeListLength;
 
     for (Offset = 0; Offset < AttributeListLength;)
     {
@@ -191,9 +184,7 @@ FileRecord::DeleteNamedDataStream(_In_ PWSTR StreamName)
     PAttribute TargetAttribute;
     PStandardInformationEx Standard;
     PDataRun OldRuns = NULL;
-    PUCHAR OldList = NULL;
     PUCHAR RecordBackup;
-    ULONG OldListLength = 0;
     ULONG SegmentCount = 0;
     BOOLEAN ListChanged = FALSE;
     BOOLEAN Listed;
@@ -240,7 +231,7 @@ FileRecord::DeleteNamedDataStream(_In_ PWSTR StreamName)
 
     if (Listed)
     {
-        Status = CollectStreamSegments(StreamName, &Segments, &SegmentCount, &OldList, &OldListLength);
+        Status = CollectStreamSegments(StreamName, &Segments, &SegmentCount);
         if (NT_SUCCESS(Status))
             Status = RemoveStreamFromBase(StreamName, Segments, SegmentCount);
     }
@@ -280,7 +271,7 @@ FileRecord::DeleteNamedDataStream(_In_ PWSTR StreamName)
         RtlCopyMemory(Data, RecordBackup, RecordBufferSize);
         Header = reinterpret_cast<PFileRecordHeader>(Data);
         ClearDataRunCache();
-        if (ListChanged && NT_SUCCESS(ReplaceAttributeList(OldList, OldListLength)))
+        if (ListChanged)
             (void)DiskVolume->MFT->WriteFileRecordToMFT(this);
     }
     else
@@ -289,7 +280,6 @@ FileRecord::DeleteNamedDataStream(_In_ PWSTR StreamName)
         if (NT_SUCCESS(Status) && OldRuns)
             Status = DiskVolume->ReleaseClusters(OldRuns);
     }
-    delete[] OldList;
     delete[] Segments;
     FreeDataRun(OldRuns);
     delete[] RecordBackup;
