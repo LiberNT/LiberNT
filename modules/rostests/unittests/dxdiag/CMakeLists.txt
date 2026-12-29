@@ -11,6 +11,7 @@ list(APPEND SOURCE
     D3DStats.c
     DriverFiles.c
     DriverModel.c
+    Report.c
     ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dclick.c
     ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/ddlost.c
     ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dhud.c

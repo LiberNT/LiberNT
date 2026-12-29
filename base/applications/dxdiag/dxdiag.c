@@ -309,6 +309,29 @@ DxDiagWndProc(HWND hwndDlg, UINT message, WPARAM wParam, LPARAM lParam)
     return 0;
 }
 
+static BOOL
+CreateReport(const REPORT_OPTIONS *Options)
+{
+    PDXDIAG_CONTEXT pContext;
+    BOOL Result = FALSE;
+    HWND hwndDlg;
+
+    /* The report is in English, also the texts that the pages take from the resources */
+    SetThreadUILanguage(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US));
+    hwndDlg = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_MAIN_DIALOG), NULL, DxDiagWndProc);
+    if (!hwndDlg)
+        return FALSE;
+    pContext = (PDXDIAG_CONTEXT)GetWindowLongPtr(hwndDlg, DWLP_USER);
+    if (pContext)
+    {
+        KillTimer(hwndDlg, IDT_DEFERRED_PAGES);
+        InitializeDeferredPages(pContext);
+        Result = SaveReport(pContext, Options);
+    }
+    DestroyWindow(hwndDlg);
+    return Result;
+}
+
 int APIENTRY wWinMain(HINSTANCE hInstance,
                       HINSTANCE hPrevInstance,
                       LPWSTR     lpCmdLine,
@@ -316,6 +339,7 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
 {
 
     INITCOMMONCONTROLSEX InitControls;
+    REPORT_OPTIONS Options;
 
     UNREFERENCED_PARAMETER(hPrevInstance);
     UNREFERENCED_PARAMETER(nCmdShow);
@@ -337,6 +361,9 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
                            "DXDIAG_D3D78BOOT_PROCESS_FAIL\n");
         return Result ? 0 : 1;
     }
+
+    if (ParseReportCommandLine(lpCmdLine, &Options))
+        return CreateReport(&Options) ? 0 : 1;
 
     DialogBox(hInst, MAKEINTRESOURCE(IDD_MAIN_DIALOG), NULL, DxDiagWndProc);
 

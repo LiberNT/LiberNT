@@ -12,6 +12,7 @@ list(APPEND SOURCE
     input.c
     network.c
     help.c
+    report.c
     dxdiag.c
     ddtest.c
     d3dclick.c
