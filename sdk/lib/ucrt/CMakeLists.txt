@@ -111,7 +111,7 @@ add_library(ucrt OBJECT
     ${UCRT_VCRUNTIME_SOURCES}
 )
 
-if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT MSVC)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT MSVC AND NOT ARCH STREQUAL "loongarch64")
     target_compile_options(ucrt PRIVATE -fno-auto-import)
 endif()
 

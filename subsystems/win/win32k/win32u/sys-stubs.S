@@ -10,7 +10,7 @@
 
 #include <w32ksvc32.h>
 
-#elif SYSCALLS_ARM64_STUBS || defined(_M_RISCV64)
+#elif SYSCALLS_ARM64_STUBS || defined(_M_RISCV64) || defined(_M_LOONGARCH64)
 
     .text
     .set SyscallId, 0x1000

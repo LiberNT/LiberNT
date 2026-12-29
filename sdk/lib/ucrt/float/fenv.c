@@ -239,6 +239,68 @@ static void fenv_hw_reset(void)
     __asm__ __volatile__("fsflags zero");
 }
 
+#elif defined(_M_LOONGARCH64)
+
+#define FENV_UNITS 1
+
+static const struct { unsigned char flag_shift, rc_shift; unsigned short extra; unsigned long cw_mask; }
+fenv_unit[FENV_UNITS] =
+{
+    { 0, 0, 0, _MCW_RC },
+};
+
+#define LA_FCSR_ENABLES_MASK 0x0000001F
+#define LA_FCSR_RM_SHIFT 8
+#define LA_FCSR_RM_MASK 0x00000300
+#define LA_FCSR_FLAGS_SHIFT 16
+#define LA_FCSR_FLAGS_MASK 0x001F0000
+#define LA_FCSR_CAUSE_MASK 0x1F000000
+
+static unsigned int la_round_from_rm(unsigned int rm)
+{
+    switch (rm)
+    {
+        case 1: return FE_TOWARDZERO;
+        case 2: return FE_UPWARD;
+        case 3: return FE_DOWNWARD;
+        default: return FE_TONEAREST;
+    }
+}
+
+static unsigned int la_rm_from_round(unsigned int ctl)
+{
+    switch (ctl & FE_ROUND_MASK)
+    {
+        case FE_TOWARDZERO: return 1;
+        case FE_UPWARD: return 2;
+        case FE_DOWNWARD: return 3;
+        default: return 0;
+    }
+}
+
+static void fenv_hw_get(unsigned int* ctl, unsigned int* stat)
+{
+    unsigned int fcsr = __builtin_loongarch_movfcsr2gr(0);
+
+    ctl[0] = FENV_FLAG_MASK | la_round_from_rm((fcsr & LA_FCSR_RM_MASK) >> LA_FCSR_RM_SHIFT);
+    stat[0] = (fcsr & LA_FCSR_FLAGS_MASK) >> LA_FCSR_FLAGS_SHIFT;
+}
+
+static void fenv_hw_set(const unsigned int* ctl, const unsigned int* stat)
+{
+    unsigned int fcsr = __builtin_loongarch_movfcsr2gr(0);
+
+    fcsr &= ~(LA_FCSR_ENABLES_MASK | LA_FCSR_RM_MASK | LA_FCSR_FLAGS_MASK | LA_FCSR_CAUSE_MASK);
+    fcsr |= la_rm_from_round(ctl[0]) << LA_FCSR_RM_SHIFT;
+    fcsr |= (stat[0] << LA_FCSR_FLAGS_SHIFT) & LA_FCSR_FLAGS_MASK;
+    __builtin_loongarch_movgr2fcsr(0, fcsr);
+}
+
+static void fenv_hw_reset(void)
+{
+    __builtin_loongarch_movgr2fcsr(0, 0);
+}
+
 #elif defined(_M_PPC)
 
 #define FENV_UNITS 1

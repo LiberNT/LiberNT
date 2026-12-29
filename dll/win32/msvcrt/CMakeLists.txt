@@ -109,6 +109,11 @@ elseif(ARCH STREQUAL "ppc")
         except_ppc.c
         fpu_ppc.c
     )
+elseif(ARCH STREQUAL "loongarch64")
+    list(APPEND SHARED_SOURCE
+        except_loongarch64.c
+        fpu_loongarch64.c
+    )
 endif()
 
 # MSVC asm code
@@ -131,6 +136,12 @@ if(MSVC)
             arm64/except_arm64.s
         )
     endif()
+endif()
+
+if(ARCH STREQUAL "loongarch64")
+    list(APPEND SHARED_ASM_SOURCE
+        loongarch64/cpp_vtables.s
+    )
 endif()
 
 add_asm_files(msvcrt_shared_asm ${SHARED_ASM_SOURCE})

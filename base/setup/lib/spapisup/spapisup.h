@@ -28,6 +28,8 @@
 #define INF_ARCH L"ia64"
 #elif defined(_M_PPC)
 #define INF_ARCH L"ppc"
+#elif defined(_M_LOONGARCH64)
+#define INF_ARCH L"loongarch64"
 #endif
 
 /* EOF */

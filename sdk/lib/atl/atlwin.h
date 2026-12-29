@@ -278,6 +278,33 @@ struct thunkCode
 static_assert(sizeof(thunkCode) == 32, "RISC-V ATL thunk layout changed");
 #pragma pack(pop)
 
+#elif defined(_M_LOONGARCH64)
+
+#pragma pack(push,4)
+struct thunkCode
+{
+    DWORD m_pcaddi_t0;
+    DWORD m_ld_a0;
+    DWORD m_ld_t1;
+    DWORD m_jr_t1;
+    ULONG64 m_this;
+    ULONG64 m_proc;
+
+    void
+    Init(WNDPROC proc, void *pThis)
+    {
+        m_pcaddi_t0 = 0x1800000C;
+        m_ld_a0 = 0x28C04184;
+        m_ld_t1 = 0x28C0618D;
+        m_jr_t1 = 0x4C0001A0;
+        m_this = (ULONG64)pThis;
+        m_proc = (ULONG64)proc;
+        FlushInstructionCache(GetCurrentProcess(), this, sizeof(thunkCode));
+    }
+};
+static_assert(sizeof(thunkCode) == 32, "LoongArch64 ATL thunk layout changed");
+#pragma pack(pop)
+
 #elif defined(_M_PPC)
 
 /* A Windows NT PowerPC WNDPROC is a {code, TOC} function descriptor. The

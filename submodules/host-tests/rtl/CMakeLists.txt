@@ -3,6 +3,20 @@
 # PURPOSE:     Kernel RTL host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
+if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MSVC)
+    add_executable(rtl_loongarch64_unwind loongarch64/t_unwind.c)
+    target_include_directories(rtl_loongarch64_unwind PRIVATE loongarch64
+        ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl ${REACTOS_HOST_SOURCE_ROOT}/sdk/include
+        ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/loongarch64/boot
+        ${REACTOS_HOST_SOURCE_ROOT}/bootloader/arch/loongarch64/tests
+        ${REACTOS_HOST_SOURCE_ROOT}/bootloader/include)
+    target_compile_features(rtl_loongarch64_unwind PRIVATE c_std_11)
+    target_compile_options(rtl_loongarch64_unwind PRIVATE -O1 -g -Wall -Wextra -Werror
+        -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    target_link_options(rtl_loongarch64_unwind PRIVATE -fsanitize=address,undefined)
+    add_test(NAME rtl_loongarch64_unwind COMMAND rtl_loongarch64_unwind)
+endif()
+
 function(rtl_rbtree_variant NAME)
     add_executable(${NAME} t_rbtree.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c)
     target_include_directories(${NAME} PRIVATE include)

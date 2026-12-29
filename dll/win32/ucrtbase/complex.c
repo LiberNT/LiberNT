@@ -172,9 +172,9 @@ _Dcomplex __cdecl csqrt(_Dcomplex z)
         return mk(x, y - y + x);
     if (isinf(x))
     {
-        if (signbit(x) && isnan(y))
+        if (_dsign(x) && isnan(y))
             return mk(y, x);
-        if (signbit(x))
+        if (_dsign(x))
             return mk(fabs(y - y), copysign(INFINITY, y));
         return mk(x, copysign(y - y, y));
     }
@@ -312,7 +312,7 @@ _Dcomplex __cdecl cacos(_Dcomplex z)
         return isinf(x) ? mk(y, INFINITY) : x == 0.0 ? mk(PI_2, y) : mk(y, y);
     if (isinf(x))
         return mk(isinf(y) ? (x < 0.0 ? 3.0 * PI_4 : PI_4) : (x < 0.0 ? 2.0 * PI_2 : 0.0),
-                  signbit(y) ? INFINITY : -INFINITY);
+                  _dsign(y) ? INFINITY : -INFINITY);
     if (isinf(y))
         return mk(PI_2, -y);
     if (y == 0.0 && fabs(x) <= 1.0)
@@ -336,7 +336,7 @@ _Dcomplex __cdecl cacosh(_Dcomplex z)
         return mk(INFINITY, copysign(PI_2, y));
     w = cacos(z);
     r = mk(-w._Val[1], w._Val[0]);
-    if (signbit(r._Val[0]) && !isnan(r._Val[0]))
+    if (_dsign(r._Val[0]) && !isnan(r._Val[0]))
         r = mk(w._Val[1], -w._Val[0]);
     return r;
 }

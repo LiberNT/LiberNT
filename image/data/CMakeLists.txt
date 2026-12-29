@@ -50,6 +50,8 @@ elseif(ARCH STREQUAL "riscv64")
     endif()
 elseif(ARCH STREQUAL "ppc")
     add_registry_inf(hivesys_ppc.inf)
+elseif(ARCH STREQUAL "loongarch64")
+    add_registry_inf(hivesys_loongarch64.inf)
 endif()
 
 if(_NT_VALUE GREATER_EQUAL 2560)

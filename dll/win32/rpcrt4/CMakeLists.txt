@@ -48,6 +48,8 @@ list(APPEND SOURCE
 
 if(MSVC)
     add_asm_files(rpcrt4_asm msvc.S thunks-msvc.s)
+elseif(ARCH STREQUAL "loongarch64")
+    add_asm_files(rpcrt4_asm loongarch64.S)
 endif()
 
 list(APPEND PCH_SKIP_SOURCE

@@ -101,7 +101,7 @@ RtlRaiseException(IN PEXCEPTION_RECORD ExceptionRecord)
 
 #if !defined(_M_IX86)
 
-#ifdef _MSC_VER
+#if defined(_MSC_VER) && !defined(__clang__)
 #pragma warning(push)
 #pragma warning(disable:4717) // RtlRaiseStatus is recursive by design
 #elif defined(__clang__)
@@ -176,7 +176,7 @@ RtlRaiseStatus(IN NTSTATUS Status)
     RtlRaiseStatus(Status);
 }
 
-#ifdef _MSC_VER
+#if defined(_MSC_VER) && !defined(__clang__)
 #pragma warning(pop)
 #elif defined(__clang__)
 #pragma clang diagnostic pop

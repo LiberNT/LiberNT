@@ -911,7 +911,7 @@ static unsigned int get_stack_size(ITypeInfo *typeinfo, TYPEDESC *desc, unsigned
     {
 #ifdef __x86_64__
         byval = (size == 1 || size == 2 || size == 4 || size == 8);
-#elif defined __aarch64__ || (defined(__riscv) && (__riscv_xlen == 64))
+#elif defined __aarch64__ || (defined(__riscv) && (__riscv_xlen == 64)) || defined(__loongarch64)
         byval = (size <= 16);
 #endif
     }
@@ -1148,7 +1148,7 @@ static HRESULT write_param_fs(ITypeInfo *typeinfo, unsigned char *type,
     return hr;
 }
 
-#if defined __arm__ || defined __aarch64__ || (defined(__riscv) && (__riscv_xlen == 64))
+#if defined __arm__ || defined __aarch64__ || (defined(__riscv) && (__riscv_xlen == 64)) || defined(__loongarch64)
 
 /* replace consecutive params code by a repeat sequence: 0x9d code<1> repeat_count<2> */
 static unsigned int compress_params_array( unsigned char *params, unsigned int count )
@@ -1195,7 +1195,30 @@ static unsigned int fill_params_array( ITypeInfo *typeinfo, FUNCDESC *desc,
         offset = ROUND_SIZE( offset, align );
         pos = offset / pointer_size;
 
-#if defined(__aarch64__) || (defined(__riscv) && (__riscv_xlen == 64))
+#ifdef __loongarch64
+        switch (basetype)
+        {
+        case FC_FLOAT:
+        case FC_DOUBLE:
+            if (double_count < 8)
+            {
+                params[pos] = 0x88 + double_count++;
+                offset += size;
+                continue;
+            }
+            /* fall through */
+        default:
+            while (size && reg_count < 8)
+            {
+                params[pos++] = 0x80 + reg_count++;
+                offset += pointer_size;
+                size -= pointer_size;
+            }
+            if (!size) continue;
+            break;
+        }
+        (void)float_count;
+#elif defined(__aarch64__) || (defined(__riscv) && (__riscv_xlen == 64))
         switch (basetype)
         {
         case FC_FLOAT:
@@ -1272,7 +1295,7 @@ static unsigned int fill_params_array( ITypeInfo *typeinfo, FUNCDESC *desc,
     return count;
 }
 
-#endif  /* __arm__ || __aarch64__ || __riscv */
+#endif  /* __arm__ || __aarch64__ || __riscv || __loongarch64 */
 
 static void write_proc_func_header(ITypeInfo *typeinfo, FUNCDESC *desc,
         WORD proc_idx, unsigned char *proc, size_t *proclen)

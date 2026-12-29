@@ -33,40 +33,8 @@ add_library(etwtrace
 target_link_libraries(etwtrace ${PSEH_LIB})
 add_dependencies(etwtrace psdk)
 
-list(APPEND SOURCE
-    alpc.c
-    rtl/capability.c
-    dbg/dbgui.c
-    ldr/ldrapi.c
-    ldr/ldrcfg.c
-    ldr/ldremul.c
-    ldr/ldrfind.c
-    ldr/ldrguard.c
-    ldr/ldrimgidx.c
-    ldr/ldrinit.c
-    ldr/ldrnotify.c
-    ldr/ldrmui.c
-    ldr/ldrpath.c
-    ldr/ldrpe.c
-    ldr/ldrddag.c
-    ldr/ldrutils.c
-    ldr/verifier.c
-    rtl/barrier.c
-    rtl/exit.c
-    rtl/mui.c
-    rtl/nls.c
-    rtl/placeholder.c
-    rtl/reflect.c
-    rtl/secmem.c
-    rtl/sku.c
-    rtl/telemetry.c
-    rtl/transaction.c
-    rtl/userpfn.c
-    rtl/wnf.c
-    rtl/time.c
-    rtl/virtual.c
-    rtl/xstate.c
-    rtl/xstate_wow64.c)
+include(sources.cmake)
+list(APPEND SOURCE ${NTDLL_COMMON_SOURCES})
 
 set_source_files_properties(rtl/capability.c PROPERTIES
     COMPILE_DEFINITIONS "__WINE_PE_BUILD;SYMCRYPT_PLATFORM_WINE=1")
@@ -95,6 +63,13 @@ elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE
         dispatch/dispatch.c
         rtl/riscv64/rtlexcpt.c)
+elseif(ARCH STREQUAL "loongarch64")
+    list(APPEND ASM_SOURCE dispatch/loongarch64/dispatch.S)
+    list(APPEND SOURCE
+        dispatch/dispatch.c
+        rtl/loongarch64/rtlexcpt.c)
+    set_source_files_properties(rtl/loongarch64/rtlexcpt.c PROPERTIES
+        INCLUDE_DIRECTORIES ${REACTOS_SOURCE_DIR}/sdk/lib/rtl)
 elseif(ARCH STREQUAL "ppc")
     list(APPEND ASM_SOURCE dispatch/ppc/dispatch.S)
     list(APPEND SOURCE

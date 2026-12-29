@@ -487,7 +487,7 @@ static size_t basetype_arg_size( unsigned char fc )
     }
 }
 
-#if defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
+#if defined(__LIBERNT__) && ((defined(__riscv) && (__riscv_xlen == 64)) || defined(__loongarch64))
 static void riscv64_widen_basetype( unsigned char fc, LONG_PTR *slot )
 {
     switch (fc)
@@ -567,7 +567,7 @@ void client_do_args( PMIDL_STUB_MESSAGE pStubMsg, PFORMAT_STRING pFormat, enum s
             {
                 if (params[i].attr.IsReturn && pRetVal) pArg = pRetVal;
                 call_unmarshaller(pStubMsg, &pArg, &params[i], 0);
-#if defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
+#if defined(__LIBERNT__) && ((defined(__riscv) && (__riscv_xlen == 64)) || defined(__loongarch64))
                 if (params[i].attr.IsReturn && pRetVal && params[i].attr.IsBasetype)
                     riscv64_widen_basetype( params[i].u.type_format_char, (LONG_PTR *)pRetVal );
 #endif
@@ -1128,6 +1128,19 @@ __ASM_GLOBAL_FUNC( NdrClientCall2,
                    __ASM_SEH(".seh_set_cfa x2, 0\n\t")
                    "ret\n\t"
                    __ASM_SEH(".seh_endepilogue") )
+#elif defined(__loongarch64)
+/* LoongArch64 passes variadic arguments, floating-point ones included, in
+ * a2-a7 and then on the stack; va_list addresses that contiguous slot image. */
+CLIENT_CALL_RETURN RPC_VAR_ENTRY NdrClientCall2( PMIDL_STUB_DESC desc, PFORMAT_STRING fmt, ... )
+{
+    CLIENT_CALL_RETURN result;
+    va_list args;
+
+    va_start( args, fmt );
+    result.Simple = NdrpClientCall2( desc, fmt, (void **)args, FALSE );
+    va_end( args );
+    return result;
+}
 #elif defined(__powerpc__) && !defined(__powerpc64__)
 /* NT PowerPC va_list addresses the contiguous parameter-word image. Let the
  * compiler home the registers and handle the hidden aggregate-result pointer
@@ -1144,7 +1157,7 @@ CLIENT_CALL_RETURN RPC_VAR_ENTRY NdrClientCall2( PMIDL_STUB_DESC desc, PFORMAT_S
 }
 #endif
 
-#if defined(__aarch64__) || defined(__arm__)
+#if defined(__aarch64__) || defined(__arm__) || defined(__loongarch64)
 static void **args_regs_to_stack( void **regs, void **fpu_regs, const NDR_PROC_PARTIAL_OIF_HEADER *header )
 {
     static const unsigned int nb_gpregs = sizeof(void *); /* 4 gpregs on arm32, 8 on arm64 */
@@ -1259,7 +1272,7 @@ LONG_PTR WINAPI ndr_stubless_client_call( unsigned int index, void **args, void 
 #ifdef __x86_64__
                 unsigned short fpu_mask = *(unsigned short *)(ext + 1);
                 for (int i = 0; i < 4; i++, fpu_mask >>= 2) if (fpu_mask & 3) args[i] = fpu_regs[i];
-#elif defined(__aarch64__) || defined(__arm__)
+#elif defined(__aarch64__) || defined(__arm__) || defined(__loongarch64)
                 stack_top = args_regs_to_stack( args, fpu_regs, hdr );
 #elif defined(__riscv) && (__riscv_xlen == 64)
                 stack_top = riscv64_args_regs_to_stack(args, hdr);
@@ -1342,7 +1355,7 @@ static LONG_PTR *stub_do_args(MIDL_STUB_MESSAGE *pStubMsg,
 
             if (params[i].attr.IsIn)
                 call_unmarshaller(pStubMsg, &pArg, &params[i], 0);
-#if defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
+#if defined(__LIBERNT__) && ((defined(__riscv) && (__riscv_xlen == 64)) || defined(__loongarch64))
             if (params[i].attr.IsIn && params[i].attr.IsBasetype && !params[i].attr.IsSimpleRef)
                 riscv64_widen_basetype( params[i].u.type_format_char,
                                         (LONG_PTR *)(pStubMsg->StackTop + params[i].stack_offset) );
@@ -2061,6 +2074,17 @@ __ASM_GLOBAL_FUNC( NdrAsyncClientCall,
                    __ASM_CFI(".cfi_def_cfa %esp,4\n\t")
                    __ASM_CFI(".cfi_same_value %ebp\n\t")
                    "ret" )
+#elif defined(__loongarch64)
+CLIENT_CALL_RETURN RPC_VAR_ENTRY NdrAsyncClientCall( PMIDL_STUB_DESC desc, PFORMAT_STRING fmt, ... )
+{
+    CLIENT_CALL_RETURN result;
+    va_list args;
+
+    va_start( args, fmt );
+    result.Simple = ndr_async_client_call( desc, fmt, (void **)args );
+    va_end( args );
+    return result;
+}
 #elif defined(__riscv) && (__riscv_xlen == 64)
 __ASM_GLOBAL_FUNC( NdrAsyncClientCall,
                    "addi sp,sp,-64\n\t"
@@ -2488,6 +2512,17 @@ __ASM_GLOBAL_FUNC( NdrClientCall3,
                    "addq $0x28,%rsp\n\t"
                    __ASM_CFI(".cfi_adjust_cfa_offset -0x28\n\t")
                    "ret" )
+#elif defined(__loongarch64)
+CLIENT_CALL_RETURN RPC_VAR_ENTRY NdrClientCall3( MIDL_STUBLESS_PROXY_INFO *info, ULONG proc, void *retval, ... )
+{
+    CLIENT_CALL_RETURN result;
+    va_list args;
+
+    va_start( args, retval );
+    result.Simple = ndr64_client_call( info, proc, retval, (void **)args );
+    va_end( args );
+    return result;
+}
 #elif defined(__riscv) && (__riscv_xlen == 64)
 __ASM_GLOBAL_FUNC( NdrClientCall3,
                    "addi sp,sp,-64\n\t"
@@ -2581,6 +2616,17 @@ __ASM_GLOBAL_FUNC( Ndr64AsyncClientCall,
                    "addq $0x28,%rsp\n\t"
                    __ASM_CFI(".cfi_adjust_cfa_offset -0x28\n\t")
                    "ret" )
+#elif defined(__loongarch64)
+CLIENT_CALL_RETURN RPC_VAR_ENTRY Ndr64AsyncClientCall( MIDL_STUBLESS_PROXY_INFO *info, ULONG proc, void *retval, ... )
+{
+    CLIENT_CALL_RETURN result;
+    va_list args;
+
+    va_start( args, retval );
+    result.Simple = ndr64_async_client_call( info, proc, retval, (void **)args, NULL );
+    va_end( args );
+    return result;
+}
 #elif defined(__riscv) && (__riscv_xlen == 64)
 __ASM_GLOBAL_FUNC( Ndr64AsyncClientCall,
                    "addi sp,sp,-64\n\t"
