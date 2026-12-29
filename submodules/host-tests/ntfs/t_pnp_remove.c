@@ -91,7 +91,38 @@ static VOID Send(UCHAR Minor, CCHAR Locations, NTSTATUS Initial, NTSTATUS Expect
     IoFreeIrp(Irp);
 }
 
-int main(void)
+static int CheckRemoval(void)
+{
+    FlushStatus = STATUS_DISK_FULL;
+    HOST_CHECK(NtfsLockVolumeForPnp(&Device, &Volume) == STATUS_DISK_FULL);
+    HOST_CHECK(!Volume.VolumeLockOwner && Vpb.Flags == VPB_MOUNTED && !MediaFlushes);
+    FlushStatus = STATUS_SUCCESS;
+    MediaStatus = STATUS_IO_DEVICE_ERROR;
+    HOST_CHECK(NtfsLockVolumeForPnp(&Device, &Volume) == STATUS_IO_DEVICE_ERROR);
+    HOST_CHECK(!Volume.VolumeLockOwner && Vpb.Flags == VPB_MOUNTED && MediaFlushes == 1);
+    NtfsUnlockVolumeForPnp(&Device, &Volume);
+    MediaStatus = STATUS_SUCCESS;
+    HOST_CHECK(NtfsLockVolumeForPnp(&Device, &Volume) == STATUS_SUCCESS);
+    HOST_CHECK(Volume.VolumeLockOwner == &Stream && Vpb.Flags == (VPB_MOUNTED | VPB_LOCKED));
+    HOST_CHECK(Flushes == 3 && MediaFlushes == 2);
+    NtfsUnlockVolumeForPnp(&Device, &Volume);
+    Volume.Dismounted = TRUE;
+    HOST_CHECK(NtfsLockVolumeForPnp(&Device, &Volume) == STATUS_SUCCESS);
+    HOST_CHECK(Flushes == 3 && MediaFlushes == 2 && !Volume.VolumeStateMutex.Owner && !SpinHeld);
+
+    Volume.Dismounted = FALSE;
+    MediaStatus = STATUS_INVALID_DEVICE_REQUEST;
+    HOST_CHECK(NtfsLockVolumeForPnp(&Device, &Volume) == STATUS_SUCCESS);
+    HOST_CHECK(Volume.VolumeLockOwner == &Stream && Vpb.Flags == (VPB_MOUNTED | VPB_LOCKED));
+    NtfsUnlockVolumeForPnp(&Device, &Volume);
+    FlushStatus = STATUS_INVALID_DEVICE_REQUEST;
+    HOST_CHECK(NtfsLockVolumeForPnp(&Device, &Volume) == STATUS_INVALID_DEVICE_REQUEST);
+    HOST_CHECK(!Volume.VolumeLockOwner && Vpb.Flags == VPB_MOUNTED);
+    HOST_CHECK(Flushes == 5 && MediaFlushes == 3 && !Volume.VolumeStateMutex.Owner && !SpinHeld);
+    return HOST_CHECK_DONE();
+}
+
+int main(int argc, char **argv)
 {
     Device.DeviceExtension = &Volume;
     Device.Vpb = &Vpb;
@@ -100,6 +131,9 @@ int main(void)
     Volume.StorageDevice = &Storage;
     ExInitializeFastMutex(&Volume.VolumeStateMutex);
     ExInitializeResourceLite(&Volume.MetadataResource);
+
+    if (argc == 2 && !strcmp(argv[1], "removal"))
+        return CheckRemoval();
 
     FlushStatus = STATUS_IO_DEVICE_ERROR;
     Send(IRP_MN_QUERY_REMOVE_DEVICE, 2, STATUS_SUCCESS, FlushStatus, NULL);
@@ -121,11 +155,18 @@ int main(void)
     HOST_CHECK(Flushes == 5 && MediaFlushes == 4 && Forwards == 5);
     HOST_CHECK(Vpb.Flags == VPB_MOUNTED);
 
+    MediaStatus = STATUS_INVALID_DEVICE_REQUEST;
+    Send(IRP_MN_QUERY_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, &Stream);
+    HOST_CHECK(Flushes == 6 && MediaFlushes == 5 && Forwards == 6);
+    Send(IRP_MN_CANCEL_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, NULL);
+    HOST_CHECK(Vpb.Flags == VPB_MOUNTED);
+    MediaStatus = STATUS_SUCCESS;
+
     Volume.VolumeLockOwner = &Owner;
     Vpb.Flags |= VPB_LOCKED;
     Send(IRP_MN_QUERY_REMOVE_DEVICE, 2, STATUS_SUCCESS, STATUS_ACCESS_DENIED, &Owner);
     Send(IRP_MN_CANCEL_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, &Owner);
-    HOST_CHECK(Flushes == 5 && Forwards == 6);
+    HOST_CHECK(Flushes == 6 && Forwards == 8);
     Volume.VolumeLockOwner = NULL;
     Vpb.Flags &= ~VPB_LOCKED;
     Volume.OpenHandleCount = 1;
@@ -133,6 +174,6 @@ int main(void)
     HOST_CHECK(Volume.Dismounted && !(Vpb.Flags & VPB_MOUNTED));
     Send(IRP_MN_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, NULL);
     HOST_CHECK(Volume.StreamFileObject == &Stream);
-    HOST_CHECK(Dismounts != 0 && Flushes == 5 && MediaFlushes == 4 && Forwards == 8);
+    HOST_CHECK(Dismounts != 0 && Flushes == 6 && MediaFlushes == 5 && Forwards == 10);
     return HOST_CHECK_DONE();
 }

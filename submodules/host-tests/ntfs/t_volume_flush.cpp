@@ -39,16 +39,18 @@ int main(void)
     Disk.WriteStatus = STATUS_SUCCESS;
     Disk.FlushStatus = STATUS_MEDIA_WRITE_PROTECTED;
     Check(STATUS_MEDIA_WRITE_PROTECTED, 2, 1, 3, 2);
+    Disk.FlushStatus = STATUS_INVALID_DEVICE_REQUEST;
+    Check(STATUS_INVALID_DEVICE_REQUEST, 2, 1, 3, 3);
     Disk.FlushStatus = STATUS_SUCCESS;
-    Check(STATUS_SUCCESS, 2, 2, 3, 3);
+    Check(STATUS_SUCCESS, 2, 2, 3, 4);
 
     /* A disk without the request says so, the caller decides what that means */
     Disk.FlushStatus = STATUS_INVALID_DEVICE_REQUEST;
-    HOST_CHECK(NtfsDiskFlushMediaKm(&Disk.Device) == STATUS_INVALID_DEVICE_REQUEST && Disk.Flushes == 4);
+    HOST_CHECK(NtfsDiskFlushMediaKm(&Disk.Device) == STATUS_INVALID_DEVICE_REQUEST && Disk.Flushes == 5);
 
     HOST_CHECK(WriteBlock(&Disk, 3, 4) == STATUS_SUCCESS);
     HOST_CHECK(NtfsDiskFlushVolumeKm(&Disk.Device) == STATUS_SUCCESS);
-    HOST_CHECK(Disk.Volatile[3] == 4 && Disk.Persistent[3] == 2 && Disk.Flushes == 4);
+    HOST_CHECK(Disk.Volatile[3] == 4 && Disk.Persistent[3] == 2 && Disk.Flushes == 5);
     HOST_CHECK(Other.Writes == 0 && Other.Flushes == 0 && ReadBlock(&Other, 3) == 9);
     HOST_CHECK(NtfsDiskFlushKm() == STATUS_SUCCESS && Other.Volatile[3] == 9);
     NtfsDiskReleaseKm(&Disk.Device);
