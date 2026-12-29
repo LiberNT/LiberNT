@@ -331,6 +331,14 @@ PopInitializeSleepSupport(VOID);
 
 VOID
 NTAPI
+PopInitializeWakeAlarm(VOID);
+
+BOOLEAN
+NTAPI
+PopWakeTimerSupported(VOID);
+
+VOID
+NTAPI
 PopLeaveConsoleSession(
     _In_opt_ PVOID Session,
     _In_ PKAPC_STATE ApcState);

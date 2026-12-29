@@ -301,7 +301,8 @@ if(ACPI_IASL)
             "static PFACS HalpSleepFacs;" "static HALP_ACPI_REGISTER HalpSleepStatus;")
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_code.h SOURCE ${HAL_SLEEP}
         FUNCTIONS HalpSleepMapRegister HalpSleepReadRegister HalpSleepWriteRegister HalpSleepMapFacs HalpSleepMapRegisters
-            HalpSleepEnterState HalpAcpiPowerOffHandler HalpRegisterPowerOff HalpInitPowerManagement)
+            HalpRtcWakeSupported HalpSetWakeAlarm HalpRtcEvent HalpSetWakeEnable HalpArmRtc
+            HalpSleepEnterState HalpAcpiPowerOffHandler HalpRegisterPowerOff HalpSleepRegisterState HalpInitPowerManagement)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/sleep_power.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpNextNode LbpInteger LbpRestorePower LbpLittle LbpDescriptor LbpInterrupt LbpLink LbpRoute)
     set(SLEEP_AML ${CMAKE_CURRENT_BINARY_DIR}/sleep)
     add_custom_command(OUTPUT ${SLEEP_AML}.aml

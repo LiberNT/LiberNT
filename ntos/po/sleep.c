@@ -7,14 +7,30 @@
 
 #include <ntoskrnl.h>
 #include <internal/kdlink.h>
+#include <initguid.h>
+#include <libernt/drivers/acpitime.h>
 #define NDEBUG
 #include <debug.h>
+
+typedef struct _POP_ALARM
+{
+    ULONGLONG Deadline;
+    LONG Generation;
+    BOOLEAN Check, Rtc;
+    PDEVICE_OBJECT Device;
+    PFILE_OBJECT File;
+    PIRP Wait;
+    KEVENT Done;
+    ULONG Count, Programmed;
+} POP_ALARM, *PPOP_ALARM;
 
 typedef struct _POP_SLEEP_CALL
 {
     POWER_STATE_HANDLER Handler;
     PENTER_STATE_SYSTEM_HANDLER SystemHandler;
     PVOID SystemContext;
+    POP_ALARM Alarm;
+    volatile LONG Ready;
     LONG NumberProcessors;
     volatile LONG Number;
     NTSTATUS Status;
@@ -57,6 +73,290 @@ static POP_SLEEP_DISABLE PopAoAcDisable;
 volatile LONG64 PopLastSleepTime;
 volatile LONG64 PopLastWakeTime;
 PKWIN32_POWERSTATE_CALLOUT PopStateCallout;
+
+static PVOID PopAlarmNotification;
+
+BOOLEAN
+NTAPI
+PopWakeTimerSupported(VOID)
+{
+    BOOLEAN Supported;
+
+    PAGED_CODE();
+    KeAcquireGuardedMutex(&PopStateHandlerLock);
+    Supported = PopCapabilities.WakeAlarmPresent || PopCapabilities.RtcWake != PowerSystemUnspecified;
+    KeReleaseGuardedMutex(&PopStateHandlerLock);
+    return Supported;
+}
+
+static NTSTATUS
+PopAlarmControl(PPOP_ALARM Alarm, ULONG Code, PVOID Input, ULONG InLength, PVOID Output, ULONG OutLength)
+{
+    KEVENT Done;
+    IO_STATUS_BLOCK Result = {0};
+    PIRP Irp;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Alarm->File != NULL);
+    KeInitializeEvent(&Done, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(Code, Alarm->Device, Input, InLength, Output, OutLength, FALSE, &Done, &Result);
+    if (!Irp)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    IoGetNextIrpStackLocation(Irp)->FileObject = Alarm->File;
+    Status = IoCallDriver(Alarm->Device, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Done, Executive, KernelMode, FALSE, NULL);
+        Status = Result.Status;
+    }
+    if (NT_SUCCESS(Status) && Result.Information < OutLength)
+        return STATUS_DEVICE_PROTOCOL_ERROR;
+    return Status;
+}
+
+static NTSTATUS
+PopOpenAlarm(PPOP_ALARM Alarm, SYSTEM_POWER_STATE State)
+{
+    ACPITIME_DEVICE_INFORMATION Info;
+    UNICODE_STRING Name;
+    PWSTR Links, Link;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Status = IoGetDeviceInterfaces(&GUID_DEVINTERFACE_REACTOS_ACPITIME, NULL, 0, &Links);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = STATUS_NOT_SUPPORTED;
+    for (Link = Links; *Link; Link += Name.Length / sizeof(WCHAR) + 1)
+    {
+        RtlInitUnicodeString(&Name, Link);
+        Status = IoGetDeviceObjectPointer(&Name, FILE_READ_DATA | FILE_WRITE_DATA, &Alarm->File, &Alarm->Device);
+        if (!NT_SUCCESS(Status))
+            continue;
+        Status = PopAlarmControl(Alarm, IOCTL_ACPITIME_QUERY_INFORMATION, NULL, 0, &Info, sizeof(Info));
+        if (NT_SUCCESS(Status))
+        {
+            if (Info.Version == ACPITIME_DRIVER_INTERFACE_VERSION && (Info.Capabilities & ACPITIME_CAP_AC_WAKE) &&
+                (State != PowerSystemHibernate || ((Info.Capabilities & ACPITIME_CAP_S4_AC_WAKE) &&
+                 (!(Info.Capabilities & ACPITIME_CAP_DC_WAKE) || (Info.Capabilities & ACPITIME_CAP_S4_DC_WAKE)))))
+            {
+                Alarm->Count = (Info.Capabilities & ACPITIME_CAP_DC_WAKE) ? 2 : 1;
+                break;
+            }
+            Status = STATUS_NOT_SUPPORTED;
+        }
+        ObDereferenceObject(Alarm->File);
+        Alarm->File = NULL;
+    }
+    ExFreePool(Links);
+    return Status;
+}
+
+static NTSTATUS NTAPI
+PopAlarmChange(PVOID Notification, PVOID Context)
+{
+    POP_ALARM Alarm = {0};
+    BOOLEAN Present;
+
+    PAGED_CODE();
+    Present = NT_SUCCESS(PopOpenAlarm(&Alarm, PowerSystemSleeping3));
+    if (Present)
+        ObDereferenceObject(Alarm.File);
+    KeAcquireGuardedMutex(&PopStateHandlerLock);
+    PopCapabilities.WakeAlarmPresent = Present;
+    KeReleaseGuardedMutex(&PopStateHandlerLock);
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+PopInitializeWakeAlarm(VOID)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    Status = IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange,
+                                            PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES,
+                                            (PVOID)&GUID_DEVINTERFACE_REACTOS_ACPITIME,
+                                            IopRootDriverObject, PopAlarmChange, NULL, &PopAlarmNotification);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("Cannot watch wake alarms: 0x%08lx\n", Status);
+}
+
+static NTSTATUS NTAPI
+PopAlarmComplete(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
+{
+    KeSetEvent(Context, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static NTSTATUS
+PopDisarmAlarm(PPOP_ALARM Alarm)
+{
+    ACPITIME_TIMER_SET Set = {0, ACPITIME_TIMER_DISABLED, ACPITIME_TIMER_DISABLED};
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Alarm->Rtc)
+    {
+        ASSERT(!Alarm->File);
+        HalSetWakeEnable(FALSE);
+        Alarm->Rtc = FALSE;
+    }
+    ASSERT(Alarm->Programmed <= Alarm->Count);
+    if (!Alarm->File)
+        return STATUS_SUCCESS;
+    while (Alarm->Programmed)
+    {
+        Set.Timer = --Alarm->Programmed;
+        if (!NT_SUCCESS(PopAlarmControl(Alarm, IOCTL_ACPITIME_SET_TIMER, &Set, sizeof(Set), NULL, 0)))
+        {
+            DPRINT1("Cannot disable ACPI alarm %lu\n", Set.Timer);
+            Status = STATUS_IO_DEVICE_ERROR;
+        }
+        if (!NT_SUCCESS(PopAlarmControl(Alarm, IOCTL_ACPITIME_CLEAR_STATUS, &Set.Timer, sizeof(Set.Timer), NULL, 0)))
+        {
+            DPRINT1("Cannot clear ACPI alarm %lu\n", Set.Timer);
+            Status = STATUS_IO_DEVICE_ERROR;
+        }
+    }
+    if (Alarm->Wait)
+    {
+        if (!KeReadStateEvent(&Alarm->Done))
+            IoCancelIrp(Alarm->Wait);
+        KeWaitForSingleObject(&Alarm->Done, Executive, KernelMode, FALSE, NULL);
+        IoFreeIrp(Alarm->Wait);
+        Alarm->Wait = NULL;
+    }
+    ObDereferenceObject(Alarm->File);
+    Alarm->File = NULL;
+    return Status;
+}
+
+static NTSTATUS
+PopArmDeviceAlarm(PPOP_ALARM Alarm, SYSTEM_POWER_STATE State)
+{
+    ACPITIME_TIMER_SET Set = {0};
+    ACPITIME_TIMER_INFORMATION Read;
+    PIO_STACK_LOCATION Stack;
+    ULONGLONG Now, Seconds;
+    NTSTATUS Status;
+
+    ASSERT(Alarm->Deadline != 0);
+    ASSERT(!Alarm->Wait);
+    Status = PopOpenAlarm(Alarm, State);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Alarm->Device != NULL);
+    Alarm->Wait = IoAllocateIrp(Alarm->Device->StackSize, FALSE);
+    if (!Alarm->Wait)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    KeInitializeEvent(&Alarm->Done, NotificationEvent, FALSE);
+    Alarm->Wait->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    Stack = IoGetNextIrpStackLocation(Alarm->Wait);
+    Stack->MajorFunction = IRP_MJ_POWER;
+    Stack->MinorFunction = IRP_MN_WAIT_WAKE;
+    Stack->Parameters.WaitWake.PowerState = State;
+    IoSetCompletionRoutine(Alarm->Wait, PopAlarmComplete, &Alarm->Done, TRUE, TRUE, TRUE);
+    Status = PoCallDriver(Alarm->Device, Alarm->Wait);
+    if (Status != STATUS_PENDING)
+        return NT_SUCCESS(Status) ? STATUS_CANCELLED : Status;
+
+    ASSERT(Alarm->Count == 1 || Alarm->Count == 2);
+    for (Set.Timer = 0; Set.Timer < Alarm->Count; ++Set.Timer)
+    {
+        Status = PopAlarmControl(Alarm, IOCTL_ACPITIME_CLEAR_STATUS, &Set.Timer, sizeof(Set.Timer), NULL, 0);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Now = KeQueryInterruptTime();
+        if (Alarm->Deadline <= Now)
+            return STATUS_CANCELLED;
+        Seconds = (Alarm->Deadline - Now - 1) / 10000000 + 1;
+        if (Seconds >= ACPITIME_TIMER_DISABLED)
+            return STATUS_INTEGER_OVERFLOW;
+        Set.Value = (ULONG)Seconds;
+        ++Alarm->Programmed;
+        Status = PopAlarmControl(Alarm, IOCTL_ACPITIME_SET_TIMER, &Set, sizeof(Set), NULL, 0);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Status = PopAlarmControl(Alarm, IOCTL_ACPITIME_GET_TIMER, &Set.Timer, sizeof(Set.Timer), &Read, sizeof(Read));
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (Read.Timer != Set.Timer || !Read.Value || Read.Value > Set.Value || Read.Policy != Set.Policy || (Read.Status & 1))
+            return STATUS_DEVICE_PROTOCOL_ERROR;
+    }
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN
+PopAlarmValid(PPOP_ALARM Alarm)
+{
+    ULONG64 Counter;
+
+    return !Alarm->Check ||
+           (!ExWakeTimersChanged(Alarm->Generation) &&
+            (!Alarm->Deadline || Alarm->Deadline > KeQueryInterruptTimePrecise(&Counter)) &&
+            (!Alarm->Wait || !KeReadStateEvent(&Alarm->Done)));
+}
+
+static BOOLEAN
+PopSnapshotAlarm(PPOP_ALARM Alarm)
+{
+    ULONG Policy;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (PopReadPowerSetting(&GUID_ALLOW_RTC_WAKE, &Policy, sizeof(Policy)) && Policy != 1)
+        return TRUE;
+    Alarm->Check = TRUE;
+    return !ExQueryWakeTimer(&Alarm->Deadline, &Alarm->Generation) || Alarm->Deadline > KeQueryInterruptTime();
+}
+
+static BOOLEAN
+PopCheckAlarm(PPOP_ALARM Alarm)
+{
+    ULONGLONG Deadline;
+    LONG Generation;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Alarm->Check)
+        return TRUE;
+    ExQueryWakeTimer(&Deadline, &Generation);
+    return Deadline == Alarm->Deadline && Generation == Alarm->Generation && PopAlarmValid(Alarm);
+}
+
+static NTSTATUS
+PopArmAlarm(PPOP_ALARM Alarm, SYSTEM_POWER_STATE State, BOOLEAN Rtc)
+{
+    NTSTATUS Status = STATUS_NOT_SUPPORTED;
+    BOOLEAN Present;
+
+    if (!PopCheckAlarm(Alarm))
+        return STATUS_CANCELLED;
+    if (!Alarm->Deadline)
+        return STATUS_SUCCESS;
+    KeAcquireGuardedMutex(&PopStateHandlerLock);
+    Present = PopCapabilities.WakeAlarmPresent;
+    KeReleaseGuardedMutex(&PopStateHandlerLock);
+    if (Present)
+    {
+        Status = PopArmDeviceAlarm(Alarm, State);
+        if (NT_SUCCESS(Status))
+            return STATUS_SUCCESS;
+        DPRINT1("ACPI wake alarm refused S%u: 0x%08lx\n", State - PowerSystemWorking, Status);
+        if (!NT_SUCCESS(PopDisarmAlarm(Alarm)))
+            return STATUS_IO_DEVICE_ERROR;
+        if (!PopAlarmValid(Alarm) || Status == STATUS_CANCELLED)
+            return STATUS_CANCELLED;
+    }
+    if (!Rtc)
+        return Status;
+
+    Alarm->Rtc = TRUE;
+    HalSetWakeAlarm(Alarm->Deadline, Alarm->Deadline);
+    HalSetWakeEnable(TRUE);
+    return STATUS_SUCCESS;
+}
 
 static
 VOID
@@ -347,6 +647,7 @@ PopRegisterPowerStateHandler(
             SystemState = PowerSystemSleeping3;
             break;
         case PowerStateSleeping4:
+            SystemState = PowerSystemHibernate;
             /* TODO: report S4 once hibernate and resume are ready; until then no system offers it */
             break;
         case PowerStateShutdownOff:
@@ -356,11 +657,14 @@ PopRegisterPowerStateHandler(
             break;
     }
 
-    if (PowerStateHandler->RtcWake &&
-        SystemState != PowerSystemUnspecified &&
-        SystemState > PopCapabilities.RtcWake)
+    if (SystemState != PowerSystemUnspecified)
     {
-        PopCapabilities.RtcWake = SystemState;
+        PopCapabilities.RtcWake = PowerSystemUnspecified;
+        for (SystemState = PowerSystemSleeping1; SystemState <= PowerSystemHibernate; ++SystemState)
+        {
+            if (PopStateHandlers[PowerStateSleeping1 + SystemState - PowerSystemSleeping1].RtcWake)
+                PopCapabilities.RtcWake = SystemState;
+        }
     }
 
     PopUpdateSleepCapabilities();
@@ -765,8 +1069,24 @@ PopSleepIpiWorker(
 
     if (KeGetCurrentPrcb()->Number == 0)
     {
+        if (!PopAlarmValid(&Call->Alarm))
+        {
+            Call->Status = STATUS_CANCELLED;
+            WriteRelease(&Call->Ready, -1);
+            return (ULONG_PTR)STATUS_CANCELLED;
+        }
         PopReadRealTimeClock(&SleepStart);
         KiSuspendClockTime();
+        WriteRelease(&Call->Ready, 1);
+    }
+    else
+    {
+        LONG Ready;
+
+        while (!(Ready = ReadAcquire(&Call->Ready)))
+            YieldProcessor();
+        if (Ready < 0)
+            return (ULONG_PTR)STATUS_CANCELLED;
     }
 
     Status = Call->Handler.Handler(Call->Handler.Context,
@@ -846,6 +1166,12 @@ PopSleepSystem(
     if (InterlockedCompareExchange(&PopSleepInProgress, TRUE, FALSE) != FALSE)
         return STATUS_DEVICE_BUSY;
 
+    if (!PopSnapshotAlarm(&Call.Alarm))
+    {
+        InterlockedExchange(&PopSleepInProgress, FALSE);
+        return STATUS_CANCELLED;
+    }
+
     if (SystemState == PowerSystemHibernate)
     {
         Status = PopHiberPrepare(&Call.SystemContext);
@@ -892,7 +1218,11 @@ PopSleepSystem(
     PopAction.Action = SystemAction;
     PopAction.SystemState = SystemState;
     PopAction.IrpMinor = IRP_MN_SET_POWER;
-    Status = PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, SystemState, SystemAction);
+    Status = PopArmAlarm(&Call.Alarm, SystemState, Call.Handler.RtcWake);
+    if (NT_SUCCESS(Status))
+        Status = PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, SystemState, SystemAction);
+    if (NT_SUCCESS(Status) && !PopCheckAlarm(&Call.Alarm))
+        Status = STATUS_CANCELLED;
     if (NT_SUCCESS(Status))
     {
         Call.NumberProcessors = KeProcessorCount;
@@ -920,10 +1250,15 @@ PopSleepSystem(
                     SystemState - PowerSystemWorking, Status);
     }
 
+    if (Call.Alarm.Rtc)
+        PopDisarmAlarm(&Call.Alarm);
     PopAction.IrpMinor = 0;
     PopAction.Action = PowerActionNone;
     PopAction.SystemState = PowerSystemWorking;
     PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, SystemAction);
+
+    if (Call.Alarm.File && !NT_SUCCESS(PopDisarmAlarm(&Call.Alarm)) && NT_SUCCESS(Status))
+        Status = STATUS_IO_DEVICE_ERROR;
 
     if (ExAcquireTimeRefreshLock(TRUE))
     {

@@ -21,6 +21,9 @@ typedef struct _ACPITIME_DEVICE_EXTENSION
     PDEVICE_OBJECT LowerDevice;
     IO_REMOVE_LOCK RemoveLock;
     KMUTEX MethodMutex;
+    PVOID PowerRegistration;
+    BOOLEAN Sleeping;
+    BOOLEAN RefreshPending;
     ACPI_INTERFACE_STANDARD AcpiInterface;
     UNICODE_STRING InterfaceName;
     BOOLEAN InterfaceAcquired;

@@ -91,9 +91,58 @@ static pHalInitPowerManagement HalInitPowerManagement;
 
 BOOLEAN LbpPciRoot(PBUS_DEVICE Device) { return FALSE; }
 
+static UCHAR AlarmCmos[128];
+static USHORT AlarmEnabled;
+static BOOLEAN Locked, RefuseEnable, RtcState[4];
+static PVOID HalpLowStub = &Facs;
+static TIME_FIELDS Today = {2026, 12, 12, 23, 59, 58, 0, 0};
+
+#undef HalSetWakeAlarm
+#undef HalSetWakeEnable
+static pHalSetWakeAlarm HalSetWakeAlarm;
+static pHalSetWakeEnable HalSetWakeEnable;
+
+#define RTC_REGISTER_A 0x0A
+#define RTC_REGISTER_B 0x0B
+#define RTC_REGISTER_C 0x0C
+#define RTC_REG_A_UIP 0x80
+#define INT_BCD(v) ((((v) / 10) << 4) | ((v) % 10))
+
+static BOOLEAN HalpIsCmosRtcPresent(VOID) { return !(HalpFixedAcpiDescTable.boot_arch & CMOS_RTC_NOT_PRESENT); }
+static VOID HalpAcquireCmosSpinLock(VOID) { HOST_CHECK(!Locked); Locked = TRUE; }
+static VOID HalpReleaseCmosSpinLock(VOID) { HOST_CHECK(Locked); Locked = FALSE; }
+static UCHAR HalpReadCmos(UCHAR Reg) { HOST_CHECK(Locked); return AlarmCmos[Reg]; }
+static VOID HalpWriteCmos(UCHAR Reg, UCHAR Value) { HOST_CHECK(Locked); AlarmCmos[Reg] = Value; }
+
+BOOLEAN NTAPI HalQueryRealTimeClock(PTIME_FIELDS Fields)
+{
+    *Fields = Today;
+    return TRUE;
+}
+
+BOOLEAN NTAPI RtlTimeFieldsToTime(PTIME_FIELDS Fields, PLARGE_INTEGER Time)
+{
+    Time->QuadPart = (((Fields->Day * 24LL + Fields->Hour) * 60 + Fields->Minute) * 60 + Fields->Second) * 10000000;
+    return TRUE;
+}
+
+VOID NTAPI RtlTimeToTimeFields(PLARGE_INTEGER Time, PTIME_FIELDS Fields)
+{
+    ULONGLONG Value = Time->QuadPart / 10000000;
+    *Fields = Today;
+    Fields->Second = Value % 60;
+    Fields->Minute = Value / 60 % 60;
+    Fields->Hour = Value / 3600 % 24;
+    Fields->Day = Value / 86400;
+}
+
 static ULONG
 ReadPort(ULONG_PTR Port, ULONG Width)
 {
+    if (Port == STATUS_A + 2)
+        return AlarmEnabled;
+    if (Port == STATUS_A)
+        return 0;
     HOST_CHECK(Width == 2 && (Port == CONTROL_A || Port == CONTROL_B));
     return Control[Port == CONTROL_B];
 }
@@ -104,6 +153,8 @@ WritePort(ULONG_PTR Port, ULONG Width, ULONG Value)
     HOST_CHECK(WriteCount < RTL_NUMBER_OF(Writes));
     if (WriteCount < RTL_NUMBER_OF(Writes))
         Writes[WriteCount++] = (PORT_WRITE){(ULONG)Port, Width, Value};
+    if (Port == STATUS_A + 2)
+        AlarmEnabled = RefuseEnable ? (USHORT)(Value & ~0x400) : (USHORT)Value;
     if (Port == CONTROL_A || Port == CONTROL_B)
         Control[Port == CONTROL_B] = (USHORT)Value;
 }
@@ -131,6 +182,11 @@ MapFacs(ULONGLONG Address, SIZE_T Size)
 static NTSTATUS
 RegisterHandler(PPOWER_STATE_HANDLER New)
 {
+    if (New->Type >= PowerStateSleeping1 && New->Type <= PowerStateSleeping4)
+    {
+        RtcState[New->Type - PowerStateSleeping1] = New->RtcWake;
+        return STATUS_SUCCESS;
+    }
     ++Registered;
     if (New->Type == PowerStateShutdownOff)
         Handler = *New;
@@ -176,23 +232,43 @@ static PM_DISPATCH_TABLE HalpPmDispatchTable = {ACPI_PM_DISPATCH_SIGNATURE, ACPI
 
 #include "hal_sleep_types.h"
 
-static VOID
-HalpSleepRegisterState(PACPI_PM_GET_SLEEP_TYPE GetSleepType, ULONG Index)
+static NTSTATUS NTAPI
+HalpAcpiSleepHandler(PVOID Context, PENTER_STATE_SYSTEM_HANDLER Handler, PVOID System, LONG Count, volatile LONG *Number)
+{
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI
+CheckedSleepType(SYSTEM_POWER_STATE State, PUCHAR A, PUCHAR B)
 {
     static const UCHAR Types[4][2] = {{1, 1}, {0xCC, 0xCC}, {2, 3}, {4, 4}};
-    UCHAR A = 0xCC, B = 0xCC;
+    ULONG Index = State - PowerSystemSleeping1;
+    NTSTATUS Status;
 
+    if (State == PowerSystemShutdown)
+        return LbpQuerySleepType(State, A, B);
     ++StateRegistrations;
-    /* The firmware has no \_S2 */
-    HOST_CHECK(GetSleepType(PowerSystemSleeping1 + Index, &A, &B) == (Index == 1 ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS));
-    HOST_CHECK(A == Types[Index][0] && B == Types[Index][1]);
+    *A = *B = 0xCC;
+    Status = LbpQuerySleepType(State, A, B);
+    HOST_CHECK(Status == (Index == 1 ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS));
+    HOST_CHECK(Index < RTL_NUMBER_OF(Types) && *A == Types[Index][0] && *B == Types[Index][1]);
+    return Status;
 }
 
 #include "hal_sleep_code.h"
 
+static NTSTATUS NTAPI
+CheckedPowerManagement(PPM_DISPATCH_TABLE Table, PPM_DISPATCH_TABLE *Hal)
+{
+    PM_DISPATCH_TABLE Copy = *Table;
+    Copy.Function[AcpiPmGetSleepType] = (PVOID)CheckedSleepType;
+    return HalpInitPowerManagement(&Copy, Hal);
+}
+
 static VOID
 Reset(VOID)
 {
+    RtlZeroMemory(RtcState, sizeof(RtcState));
     WriteCount = Registered = Flushes = StateRegistrations = 0;
     InterruptsOff = FacsMissing = HalpSleepInitialized = FALSE;
     RtlZeroMemory(&Handler, sizeof(Handler));
@@ -204,7 +280,7 @@ Reset(VOID)
     HalpFixedAcpiDescTable.pm1a_evt_blk_io_port = STATUS_A;
     Facs.Signature = FACS_SIGNATURE;
     Control[0] = Control[1] = 0x2003;
-    HalInitPowerManagement = HalpInitPowerManagement;
+    HalInitPowerManagement = CheckedPowerManagement;
 }
 
 static BOOLEAN
@@ -669,6 +745,90 @@ TestPowerResources(VOID)
     A->PowerUsers = B->PowerUsers = 0;
 }
 
+static VOID
+TestRtc(VOID)
+{
+    HALP_SLEEP_STATE State = {.SystemState = PowerSystemSleeping3, .SleepTypeA = 2};
+    ULONG I;
+
+    for (I = 0; I < 4; ++I)
+    {
+        Reset();
+        HalpFixedAcpiDescTable.flags = I == 1 ? 1u << 7 : I == 2 ? 1u << 6 : 0;
+        if (I == 3)
+            HalpFixedAcpiDescTable.boot_arch = CMOS_RTC_NOT_PRESENT;
+        LbpRegisterSleepStates(&Bus);
+        HOST_CHECK(RtcState[0] == (I < 2) && RtcState[2] == (I < 2));
+        HOST_CHECK(RtcState[3] == (I == 1));
+    }
+
+    Reset();
+    LbpRegisterSleepStates(&Bus);
+    HOST_CHECK(HalSetWakeAlarm && HalSetWakeEnable);
+    if (!HalSetWakeAlarm || !HalSetWakeEnable)
+        return;
+
+    HostSetInterruptTime(10000000);
+    AlarmCmos[RTC_REGISTER_B] = 0x52;
+    AlarmEnabled = 0x120;
+    HalSetWakeAlarm(39000000, 39000000);
+    HalSetWakeEnable(TRUE);
+    HalpSleepEnterState(&State);
+    HOST_CHECK(AlarmCmos[1] == 1 && AlarmCmos[3] == 0 && AlarmCmos[5] == 0 && AlarmCmos[RTC_REGISTER_B] == 0x22);
+    HOST_CHECK(AlarmEnabled == 0x520 && (Control[0] & 0x2000));
+    HalSetWakeEnable(FALSE);
+    HOST_CHECK(AlarmEnabled == 0x120 && AlarmCmos[RTC_REGISTER_B] == 0x52 && !Locked);
+
+    WriteCount = Flushes = 0;
+    HalSetWakeAlarm(900000000000ULL, 900000000000ULL);
+    HalSetWakeEnable(TRUE);
+    HalpSleepEnterState(&State);
+    HOST_CHECK(!Flushes && AlarmEnabled == 0x120);
+    HalSetWakeEnable(FALSE);
+
+    HalSetWakeAlarm(39000000, 39000000);
+    HalSetWakeEnable(TRUE);
+    RefuseEnable = TRUE;
+    HalpSleepEnterState(&State);
+    HOST_CHECK(!Flushes && AlarmEnabled == 0x120);
+    HalSetWakeEnable(FALSE);
+    RefuseEnable = FALSE;
+    HOST_CHECK(AlarmCmos[RTC_REGISTER_B] == 0x52 && !Locked);
+
+    WriteCount = 0;
+    HalSetWakeAlarm(39000000, 39000000);
+    HalSetWakeEnable(TRUE);
+    ++Today.Day;
+    HalpSleepEnterState(&State);
+    HOST_CHECK(!WriteCount && !Flushes && AlarmEnabled == 0x120);
+    HalSetWakeEnable(FALSE);
+    --Today.Day;
+
+    HalpFixedAcpiDescTable.day_alarm_index = 0x0D;
+    AlarmCmos[0x0D] = 0xC0;
+    HalSetWakeAlarm(864040000000ULL, 864040000000ULL);
+    HalSetWakeEnable(TRUE);
+    HalpSleepEnterState(&State);
+    HOST_CHECK(Flushes == 1 && AlarmCmos[0x0D] == 0xD4 && AlarmCmos[1] == 1);
+    HalSetWakeEnable(FALSE);
+    HOST_CHECK(AlarmEnabled == 0x120 && AlarmCmos[RTC_REGISTER_B] == 0x52 && AlarmCmos[0x0D] == 0xC0);
+
+    WriteCount = Flushes = 0;
+    HalSetWakeAlarm(29ULL * 864000000000, 29ULL * 864000000000);
+    HalSetWakeEnable(TRUE);
+    HalpSleepEnterState(&State);
+    HOST_CHECK(!Flushes && !WriteCount);
+    HalSetWakeEnable(FALSE);
+
+    HalpFixedAcpiDescTable.month_alarm_index = 0x0E;
+    HalSetWakeAlarm(39000000, 39000000);
+    HalSetWakeEnable(TRUE);
+    HalpSleepEnterState(&State);
+    HOST_CHECK(Flushes == 1 && AlarmCmos[0x0E] == 0x12);
+    HalSetWakeEnable(FALSE);
+    HOST_CHECK(!AlarmCmos[0x0E] && !Locked && AlarmEnabled == 0x120);
+}
+
 int
 main(void)
 {
@@ -687,5 +847,6 @@ main(void)
     TestFixedHardware(FALSE, TRUE);
     TestReducedHardware();
     TestRefused();
+    TestRtc();
     return HOST_CHECK_DONE();
 }
