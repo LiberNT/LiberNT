@@ -899,6 +899,7 @@ windows/system32/stobject.dll
 windows/system32/storprop.dll
 windows/system32/streamci.dll
 windows/system32/subst.exe
+windows/system32/sudoku.exe
 windows/system32/svchost.exe
 windows/system32/sxs.dll
 windows/system32/sysdm.cpl
