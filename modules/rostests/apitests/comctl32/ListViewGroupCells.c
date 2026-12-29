@@ -187,6 +187,13 @@ SetText(HWND hWnd, INT Index, LPCWSTR Text)
     SendMessageW(hWnd, LVM_SETITEMTEXTW, Index, (LPARAM)&Item);
 }
 
+static void
+Paint(HWND hWnd)
+{
+    InvalidateRect(hWnd, NULL, TRUE);
+    UpdateWindow(hWnd);
+}
+
 static RECT
 GetRect(HWND hWnd, INT Index, INT Part)
 {
@@ -365,6 +372,290 @@ TestCellWidth(void)
     DestroyWindow(hWnd);
 }
 
+typedef enum { CELLS_KEPT, CELLS_AT_ONCE, CELLS_AT_PAINT, CELLS_DEFAULT } CELLS;
+
+static INT CALLBACK
+CompareItems(LPARAM First, LPARAM Second, LPARAM Context)
+{
+    return 0;
+}
+
+static INT CALLBACK
+CompareGroups(INT First, INT Second, PVOID Context)
+{
+    return First - Second;
+}
+
+static void
+AddGroup(HWND hWnd, INT Id)
+{
+    LVGROUP Group = {0};
+
+    Group.cbSize = sizeof(Group);
+    Group.mask = LVGF_HEADER | LVGF_GROUPID;
+    Group.pszHeader = (LPWSTR)L"Group";
+    Group.iGroupId = Id;
+    SendMessageW(hWnd, LVM_INSERTGROUP, (WPARAM)-1, (LPARAM)&Group);
+}
+
+static void
+SetGroupState(HWND hWnd, INT Id, UINT Mask, UINT State)
+{
+    LVGROUP Group = {0};
+
+    Group.cbSize = sizeof(Group);
+    Group.mask = LVGF_STATE;
+    Group.stateMask = Mask;
+    Group.state = State;
+    SendMessageW(hWnd, LVM_SETGROUPINFO, Id, (LPARAM)&Group);
+}
+
+static CELLS
+ChangeList(HWND hWnd, INT Change, LPCSTR *Name)
+{
+    LVGROUPMETRICS Metrics = {sizeof(Metrics), LVGMF_BORDERSIZE};
+    HIMAGELIST Images16;
+    HWND Edit;
+    LVITEMW Item = {0};
+    LVGROUP Group = {0};
+
+    switch (Change)
+    {
+        case 0:
+            *Name = "nothing";
+            return CELLS_KEPT;
+        case 1:
+            *Name = "same size";
+            SetWindowPos(hWnd, NULL, 0, 0, 900, 300, SWP_NOMOVE | SWP_NOZORDER);
+            return CELLS_KEPT;
+        case 2:
+            *Name = "group header";
+            Group.cbSize = sizeof(Group);
+            Group.mask = LVGF_HEADER;
+            Group.pszHeader = (LPWSTR)L"Other";
+            SendMessageW(hWnd, LVM_SETGROUPINFO, 1, (LPARAM)&Group);
+            return CELLS_KEPT;
+        case 3:
+            *Name = "selection";
+            Item.state = Item.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+            SendMessageW(hWnd, LVM_SETITEMSTATE, 1, (LPARAM)&Item);
+            return CELLS_KEPT;
+        case 4:
+            *Name = "image list of the same size";
+            Images16 = ImageList_Create(16, 16, ILC_COLOR32, 1, 1);
+            ImageList_SetImageCount(Images16, 1);
+            SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_SMALL, (LPARAM)Images16);
+            SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_SMALL, (LPARAM)SmallImages);
+            ImageList_Destroy(Images16);
+            return CELLS_KEPT;
+        case 5:
+            *Name = "no image list";
+            SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_SMALL, 0);
+            return CELLS_KEPT;
+        case 6:
+            *Name = "width";
+            SetWindowPos(hWnd, NULL, 0, 0, 825, 300, SWP_NOMOVE | SWP_NOZORDER);
+            return CELLS_AT_ONCE;
+        case 7:
+            *Name = "height";
+            SetWindowPos(hWnd, NULL, 0, 0, 900, 280, SWP_NOMOVE | SWP_NOZORDER);
+            return CELLS_AT_ONCE;
+        case 8:
+            *Name = "LVM_ARRANGE";
+            SendMessageW(hWnd, LVM_ARRANGE, LVA_DEFAULT, 0);
+            return CELLS_AT_ONCE;
+        case 9:
+            *Name = "LVM_UPDATE";
+            SendMessageW(hWnd, LVM_UPDATE, 0, 0);
+            return CELLS_AT_ONCE;
+        case 10:
+            *Name = "new item";
+            AddItem(hWnd, L"new");
+            return CELLS_AT_ONCE;
+        case 11:
+            *Name = "deleted item";
+            SendMessageW(hWnd, LVM_DELETEITEM, 2, 0);
+            return CELLS_AT_ONCE;
+        case 12:
+            *Name = "item moved to another group";
+            Item.mask = LVIF_GROUPID;
+            Item.iItem = 2;
+            Item.iGroupId = 2;
+            SendMessageW(hWnd, LVM_SETITEMW, 0, (LPARAM)&Item);
+            return CELLS_AT_ONCE;
+        case 13:
+            *Name = "LVM_SORTITEMS";
+            SendMessageW(hWnd, LVM_SORTITEMS, 0, (LPARAM)CompareItems);
+            return CELLS_AT_ONCE;
+        case 14:
+            *Name = "LVM_SORTGROUPS";
+            SendMessageW(hWnd, LVM_SORTGROUPS, (WPARAM)CompareGroups, 0);
+            return CELLS_AT_ONCE;
+        case 15:
+            *Name = "same font";
+            SendMessageW(hWnd, WM_SETFONT, (WPARAM)Font, TRUE);
+            return CELLS_AT_ONCE;
+        case 16:
+            *Name = "icon spacing";
+            SendMessageW(hWnd, LVM_SETICONSPACING, 0, MAKELPARAM(120, 90));
+            return CELLS_AT_ONCE;
+        case 17:
+            *Name = "state image list";
+            SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_STATE, (LPARAM)SmallImages);
+            return CELLS_AT_ONCE;
+        case 18:
+            *Name = "group view off and on";
+            SendMessageW(hWnd, LVM_ENABLEGROUPVIEW, FALSE, 0);
+            SendMessageW(hWnd, LVM_ENABLEGROUPVIEW, TRUE, 0);
+            return CELLS_AT_ONCE;
+        case 19:
+            *Name = "group metrics";
+            SendMessageW(hWnd, LVM_SETGROUPMETRICS, 0, (LPARAM)&Metrics);
+            return CELLS_AT_ONCE;
+        case 20:
+            *Name = "redraw off and on";
+            SendMessageW(hWnd, WM_SETREDRAW, FALSE, 0);
+            SendMessageW(hWnd, WM_SETREDRAW, TRUE, 0);
+            return CELLS_AT_ONCE;
+        case 21:
+            *Name = "hidden and shown";
+            ShowWindow(hWnd, SW_HIDE);
+            ShowWindow(hWnd, SW_SHOWNA);
+            return CELLS_AT_ONCE;
+        case 22:
+            *Name = "label";
+            SetText(hWnd, 0, L"cba");
+            return CELLS_AT_PAINT;
+        case 23:
+            *Name = "new group";
+            AddGroup(hWnd, 3);
+            return CELLS_AT_PAINT;
+        case 24:
+            *Name = "removed group";
+            SendMessageW(hWnd, LVM_REMOVEGROUP, 2, 0);
+            return CELLS_AT_PAINT;
+        case 25:
+            *Name = "collapsed group";
+            SetGroupState(hWnd, 2, LVGS_COLLAPSIBLE | LVGS_COLLAPSED, LVGS_COLLAPSIBLE | LVGS_COLLAPSED);
+            return CELLS_AT_PAINT;
+        case 26:
+            *Name = "image list of another size";
+            SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_SMALL, (LPARAM)NormalImages);
+            SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_SMALL, (LPARAM)SmallImages);
+            return CELLS_DEFAULT;
+        case 27:
+            *Name = "another view and back";
+            SendMessageW(hWnd, LVM_SETVIEW, LV_VIEW_DETAILS, 0);
+            SendMessageW(hWnd, LVM_SETVIEW, LV_VIEW_SMALLICON, 0);
+            return CELLS_DEFAULT;
+        case 28:
+            *Name = "another font";
+            SendMessageW(hWnd, WM_SETFONT, (WPARAM)GetStockObject(SYSTEM_FONT), TRUE);
+            return CELLS_AT_ONCE;
+        case 29:
+            *Name = "check boxes";
+            SendMessageW(hWnd, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES, LVS_EX_CHECKBOXES);
+            return CELLS_AT_ONCE;
+        case 30:
+            *Name = "image list removed and set again";
+            SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_SMALL, 0);
+            SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_SMALL, (LPARAM)SmallImages);
+            return CELLS_KEPT;
+        case 31:
+            *Name = "cancelled rename";
+            SetFocus(hWnd);
+            Edit = (HWND)SendMessageW(hWnd, LVM_EDITLABELW, 0, 0);
+            ok(Edit != NULL, "no edit box\n");
+            SendMessageW(Edit, WM_KEYDOWN, VK_ESCAPE, 0);
+            ok(!IsWindow(Edit) || !IsWindowVisible(Edit), "the edit box is still open\n");
+            return CELLS_KEPT;
+    }
+    *Name = NULL;
+    return CELLS_KEPT;
+}
+
+/* LVM_SETCOLUMNWIDTH alone does not move the items that are already shown; no width is set when Width is 0 */
+static void
+TestShownItems(INT Width)
+{
+    LPCSTR Name = "";
+    INT Change;
+
+    for (Change = 0; Name; Change++)
+    {
+        HWND hWnd = CreateGroupList(LVS_EDITLABELS, 900, 300, TRUE, FALSE);
+        INT Default = Cell, Expected, Now, Later;
+        CELLS Result;
+
+        if (!hWnd)
+            return;
+        AddGroup(hWnd, 2);
+        AddItem(hWnd, L"abc");
+        AddItem(hWnd, L"xyz");
+        AddItem(hWnd, L"d");
+        UpdateWindow(hWnd);
+        winetest_push_context("width %d, change %d", Width, Change);
+        ok_long(GetPos(hWnd, 1).x, Default);
+        if (Width)
+            SendMessageW(hWnd, LVM_SETCOLUMNWIDTH, 0, Width);
+        Expected = Width ? Width : Default;
+        ok_long(LOWORD(SendMessageW(hWnd, LVM_GETITEMSPACING, TRUE, 0)), Expected);
+        ok_long(GetPos(hWnd, 1).x, Default);
+        Paint(hWnd);
+        ok_long(GetPos(hWnd, 1).x, Default);
+
+        Result = ChangeList(hWnd, Change, &Name);
+        if (Name)
+        {
+            Now = Result == CELLS_AT_ONCE ? Expected : Default;
+            Later = Result == CELLS_AT_ONCE || Result == CELLS_AT_PAINT ? Expected : Default;
+            winetest_push_context("%s", Name);
+            ok_long(LOWORD(SendMessageW(hWnd, LVM_GETITEMSPACING, TRUE, 0)),
+                    Result == CELLS_DEFAULT ? Default : Expected);
+            ok_long(GetPos(hWnd, 1).x, Now);
+            Paint(hWnd);
+            ok_long(GetPos(hWnd, 1).x, Later);
+            winetest_pop_context();
+        }
+        winetest_pop_context();
+        DestroyWindow(hWnd);
+    }
+}
+
+/* the cells of shown items follow a new font only once the list was emptied */
+static void
+TestShownFont(void)
+{
+    HWND hWnd = CreateGroupList(0, 900, 300, TRUE, FALSE);
+    HFONT OldFont = Font;
+    INT Default = Cell;
+
+    if (!hWnd)
+        return;
+    AddItem(hWnd, L"abc");
+    AddItem(hWnd, L"xyz");
+    Font = GetStockObject(SYSTEM_FONT);
+    SendMessageW(hWnd, WM_SETFONT, (WPARAM)Font, TRUE);
+    AddItem(hWnd, L"d");
+    ok_long(GetPos(hWnd, 1).x, Default);
+    ok_long(GetPos(hWnd, 2).x, 2 * Default);
+    SendMessageW(hWnd, LVM_DELETEITEM, 2, 0);
+    SendMessageW(hWnd, LVM_DELETEITEM, 1, 0);
+    SendMessageW(hWnd, LVM_DELETEITEM, 0, 0);
+    AddItem(hWnd, L"abc");
+    AddItem(hWnd, L"xyz");
+    ok_long(GetPos(hWnd, 1).x, Default);
+
+    DestroyWindow(CreateGroupList(0, 900, 300, TRUE, FALSE));
+    ok(Cell != Default, "both fonts give cells of %d\n", Cell);
+    SendMessageW(hWnd, LVM_DELETEALLITEMS, 0, 0);
+    AddItem(hWnd, L"abc");
+    AddItem(hWnd, L"xyz");
+    ok_long(GetPos(hWnd, 1).x, Cell);
+    Font = OldFont;
+    DestroyWindow(hWnd);
+}
+
 static void
 TestColumns(INT View)
 {
@@ -418,13 +709,6 @@ TestHitTest(void)
     ok_long((LONG)SendMessageW(hWnd, LVM_HITTEST, 0, (LPARAM)&Hit), 1);
     ok_long(Hit.flags, LVHT_ONITEMICON);
     DestroyWindow(hWnd);
-}
-
-static void
-Paint(HWND hWnd)
-{
-    InvalidateRect(hWnd, NULL, TRUE);
-    UpdateWindow(hWnd);
 }
 
 static void
@@ -603,6 +887,10 @@ START_TEST(ListViewGroupCells)
     TestCellCount(TRUE, TRUE);
     TestRows();
     TestCellWidth();
+    TestShownItems(200);
+    TestShownItems(66);
+    TestShownItems(0);
+    TestShownFont();
     TestColumns(LV_VIEW_SMALLICON);
     TestColumns(LV_VIEW_ICON);
     TestColumns(LV_VIEW_TILE);
