@@ -394,7 +394,6 @@ GetServiceNameForPort(IN LPWSTR pServiceBuffer,
     return ERROR_SUCCESS;
 }
 
-static
 VOID
 WINAPI
 SortAddrInfoList(IN OUT PADDRINFOW *pptResult)

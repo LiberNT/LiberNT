@@ -16,6 +16,7 @@ list(APPEND SOURCE
     src/addrinfoex.c
     src/async.c
     src/bhook.c
+    src/connectby.c
     src/dcatalog.c
     src/dcatitem.c
     src/dllmain.c

@@ -289,6 +289,10 @@ WSAAPI
 UnicodeDupFromAnsi(IN LPCSTR AnsiString);
 
 VOID
+WINAPI
+SortAddrInfoList(IN OUT PADDRINFOW *pptResult);
+
+VOID
 WSAAPI
 WsRasInitializeAutodial(VOID);
 
