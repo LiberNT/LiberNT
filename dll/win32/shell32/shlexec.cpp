@@ -2662,6 +2662,7 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
     }
 
     if ((sei_tmp.fMask & SEE_MASK_NOCLOSEPROCESS) &&
+        !(sei_tmp.fMask & SEE_MASK_CLASSALL) &&
         (!sei_tmp.lpVerb || !lstrcmpiW(sei_tmp.lpVerb, L"open")) &&
         ShellExecute_ShellLinkWithProcess(&sei_tmp))
     {
