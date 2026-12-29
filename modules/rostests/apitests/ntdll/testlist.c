@@ -361,6 +361,7 @@ extern void func_SystemProcessProtection(void);
 extern void func_ThreadStackRelease(void);
 extern void func_ScanfSecure(void);
 extern void func_StackProbe(void);
+extern void func_UserStackGuard(void);
 extern void func_SystemProcessExtension(void);
 extern void func_SystemProcessNames(void);
 extern void func_SystemTimeAtBoot(void);
@@ -751,6 +752,7 @@ const struct test winetest_testlist[] =
     { "SystemProcessProtection",        func_SystemProcessProtection },
     { "ScanfSecure",                    func_ScanfSecure },
     { "StackProbe",                     func_StackProbe },
+    { "UserStackGuard", func_UserStackGuard },
     { "SystemProcessExtension",         func_SystemProcessExtension },
     { "SystemProcessNames",             func_SystemProcessNames },
     { "SystemTimeAtBoot",               func_SystemTimeAtBoot },

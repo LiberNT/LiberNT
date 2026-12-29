@@ -696,7 +696,7 @@ BaseCreateStack(
     Stack += StackReserve - StackCommit;
 
     /* Reserve the complete guard region below the committed stack. */
-    GuardPageSize = MM_USER_STACK_GUARD_PAGES * PageSize;
+    GuardPageSize = MM_CURRENT_STACK_GUARD_PAGES * PageSize;
     if (StackReserve >= StackCommit + GuardPageSize)
     {
         Stack -= GuardPageSize;

@@ -1822,7 +1822,7 @@ NtCreateUserProcess(
                                               ? ImageInformation.MaximumStackSize
                                               : PSP_DEFAULT_STACK_RESERVE,
                                           ImageInformation.CommittedStackSize,
-                                          0,
+                                          MM_WOW64_STACK_GUARD_PAGES * PAGE_SIZE,
                                           &Wow64InitialTeb);
         }
         if (NT_SUCCESS(Status))
