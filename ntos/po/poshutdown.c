@@ -329,6 +329,7 @@ PopHoldUserThreads(VOID)
 
     PAGED_CODE();
     ASSERT(ReadAcquire(&PopShutdownStarted) != FALSE);
+    ASSERT(CurrentThread->HardErrorsAreDisabled);
 
     for (Process = PsGetNextProcess(NULL); Process != NULL; Process = PsGetNextProcess(Process))
     {
@@ -367,6 +368,8 @@ PopGracefulShutdown(
     DPRINT1("Shutdown: notifying the drivers registered for shutdown\n");
     IoShutdownSystem(0);
     DPRINT1("Shutdown: holding the user-mode threads\n");
+    /* The process that answers hard errors is held too, so no write of this thread may ask for one */
+    IoSetThreadHardErrorMode(FALSE);
     PopHoldUserThreads();
     DPRINT1("Shutdown: flushing the registry\n");
     PopRecordShutdownTime();
