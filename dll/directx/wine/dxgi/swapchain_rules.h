@@ -8,6 +8,7 @@
 #pragma once
 
 #include <assert.h>
+#include <libernt/dwmframe.h>
 
 static inline bool DxgiIsFlipEffect(DXGI_SWAP_EFFECT effect)
 {
@@ -88,12 +89,29 @@ static inline HRESULT DxgiCheckBackgroundColor(const DXGI_RGBA *color)
     return S_OK;
 }
 
-static inline HRESULT DxgiCheckRotation(DXGI_SWAP_EFFECT effect, DXGI_MODE_ROTATION rotation)
+static inline HRESULT DxgiCheckRotation(DXGI_SWAP_EFFECT effect, bool composition, DXGI_MODE_ROTATION rotation)
 {
     if (!DxgiIsFlipEffect(effect) || rotation < DXGI_MODE_ROTATION_IDENTITY || rotation > DXGI_MODE_ROTATION_ROTATE270)
         return DXGI_ERROR_INVALID_CALL;
-    /* TODO: rotated buffers, which the compositor cannot turn; refused as unsupported */
-    return rotation == DXGI_MODE_ROTATION_IDENTITY ? S_OK : DXGI_ERROR_UNSUPPORTED;
+    /* TODO: rotated composition chains; refused as unsupported */
+    return composition && rotation != DXGI_MODE_ROTATION_IDENTITY ? DXGI_ERROR_UNSUPPORTED : S_OK;
+}
+
+static inline HRESULT DxgiGetRotation(DXGI_SWAP_EFFECT effect, DXGI_MODE_ROTATION current, DXGI_MODE_ROTATION *out)
+{
+    if (!out || !DxgiIsFlipEffect(effect)) return DXGI_ERROR_INVALID_CALL;
+    *out = current;
+    return S_OK;
+}
+
+static inline bool DxgiIsColorSpaceSupported(const DXGI_SWAP_CHAIN_DESC1 &desc, bool composition, DXGI_COLOR_SPACE_TYPE color_space)
+{
+    /* TODO: composition chains with another color space than sRGB */
+    if (composition) return color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    if (!DxgiIsFlipEffect(desc.SwapEffect))
+        return color_space == (desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
+                                                                             : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+    return DwmDxColorSpaceSupported(desc.Format, color_space);
 }
 
 /* vblank is the time of any vertical blank of a display that has one every period. */

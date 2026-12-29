@@ -1009,17 +1009,26 @@ NtUserEnableMouseInPointer(
     PPROCESSINFO ppi;
     BOOL Ret = FALSE;
 
+    if (fEnable != FALSE && fEnable != TRUE)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
     UserEnterExclusive();
 
+    ASSERT(UserIsEnteredExclusive());
     ppi = PsGetCurrentProcessWin32Process();
-    if (ppi->MouseInPointerSet && ppi->MouseInPointerEnabled != !!fEnable)
+    ASSERT(ppi != NULL);
+    ASSERT(ppi->MouseInPointerEnabled <= TRUE);
+    if (ppi->MouseInPointerSet && ppi->MouseInPointerEnabled != fEnable)
     {
         /* The choice is process-lifetime one-shot, like on Windows */
         EngSetLastError(ERROR_ACCESS_DENIED);
     }
     else
     {
-        ppi->MouseInPointerEnabled = !!fEnable;
+        ppi->MouseInPointerEnabled = (BOOLEAN)fEnable;
         ppi->MouseInPointerSet = TRUE;
         Ret = TRUE;
     }

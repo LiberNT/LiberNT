@@ -28,6 +28,7 @@
 #undef u_long
 
 #include "dll/win32/msafd/misc/dllmain.c"
+#include "dll/win32/msafd/misc/error.c"
 #include "dll/win32/msafd/misc/sndrcv.c"
 
 #define CHECK(e) do { Checks++; if (!(e)) { Failures++; printf("line %d: check failed: %s\n", __LINE__, #e); } } while (0)

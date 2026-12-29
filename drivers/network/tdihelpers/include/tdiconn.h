@@ -53,6 +53,16 @@ NTSTATUS TdiReceive(
     PIO_COMPLETION_ROUTINE CompletionRoutine,
     PVOID CompletionContext);
 
+NTSTATUS TdiReceiveEx(
+    PIRP *Irp,
+    PFILE_OBJECT ConnectionObject,
+    USHORT Flags,
+    PCHAR Buffer,
+    UINT BufferLength,
+    PIO_COMPLETION_ROUTINE CompletionRoutine,
+    PVOID CompletionContext,
+    BOOLEAN NonPaged);
+
 NTSTATUS TdiSend(
     PIRP * Irp,
     PFILE_OBJECT ConnectionObject,

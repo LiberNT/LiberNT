@@ -518,8 +518,8 @@
 @ stdcall GetPackageFullName(long ptr ptr)
 @ stdcall GetPackageFullNameFromToken(ptr ptr ptr)
 @ stdcall GetPackageId(ptr ptr ptr)
-@ stdcall -thunk -version=0x602+ GetPackagePathByFullName(wstr ptr wstr) kernel32.GetPackagePathByFullName
-@ stdcall -thunk -version=0x602+ GetPackagesByPackageFamily(wstr ptr ptr ptr ptr) kernel32.GetPackagesByPackageFamily
+@ stdcall GetPackagePathByFullName(wstr ptr ptr)
+@ stdcall GetPackagesByPackageFamily(wstr ptr ptr ptr ptr)
 @ stdcall -thunk -version=0x601+ GetPerformanceInfo(ptr long) kernel32.K32GetPerformanceInfo
 @ stdcall -thunk -version=0x600+ GetPhysicallyInstalledSystemMemory(ptr) kernel32.GetPhysicallyInstalledSystemMemory
 @ stdcall -thunk GetPriorityClass(long) kernel32.GetPriorityClass

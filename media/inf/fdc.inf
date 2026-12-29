@@ -77,6 +77,7 @@ FDCClassName = "軟碟控制器"
 
 GenericMfg = "(標準軟碟控制器)"
 *PNP0700.DeviceDesc = "標準軟碟控制器"
+ReactOS = "LiberNT 專案"
 
 [Strings.0405]
 FDCClassName = "Řadiče disketových jednotek"
@@ -165,6 +166,8 @@ GenericMfg = "(Standartiniai diskelių įrenginių valdikliai)"
 [Strings.0804]
 GenericMfg = "(通用软盘控制器)"
 *PNP0700.DeviceDesc = "通用软盘控制器"
+ReactOS = "LiberNT 项目"
+FDCClassName = "软盘控制器"
 
 [Strings.0816]
 FDCClassName = "Unidades de disquete"

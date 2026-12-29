@@ -4068,7 +4068,7 @@ static struct wined3d_adapter *wined3d_adapter_no3d_create(unsigned int ordinal,
     static const struct wined3d_gpu_description gpu_description =
     {
 #ifdef __LIBERNT__
-        HW_VENDOR_SOFTWARE, CARD_WINE, "ReactOS Software Rasterizer", DRIVER_WINE, 128,
+        HW_VENDOR_SOFTWARE, CARD_WINE, "LiberNT Software Rasterizer", DRIVER_WINE, 128,
 #else
         HW_VENDOR_SOFTWARE, CARD_WINE, "WineD3D DirectDraw Emulation", DRIVER_WINE, 128,
 #endif

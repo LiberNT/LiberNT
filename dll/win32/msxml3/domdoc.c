@@ -94,7 +94,9 @@ struct domdoc
     IConnectionPointContainer IConnectionPointContainer_iface;
     LONG refcount;
     VARIANT_BOOL async;
+#ifndef __LIBERNT__
     VARIANT_BOOL resolving;
+#endif
     HRESULT error;
 #ifdef __LIBERNT__
     int error_line;
@@ -105,10 +107,12 @@ struct domdoc
 
     /* IObjectWithSite */
     IUnknown *site;
+#ifndef __LIBERNT__
     IUri *base_uri;
 
     /* IObjectSafety */
     DWORD safeopt;
+#endif
 
     /* connection list */
     ConnectionPoint *cp_list;
@@ -481,8 +485,6 @@ static void domdoc_destroy(domdoc *doc)
 
     if (doc->site)
         IUnknown_Release(doc->site);
-    if (doc->base_uri)
-        IUri_Release(doc->base_uri);
     if (doc->moniker)
         IMoniker_Release(doc->moniker);
     if (doc->stream)
@@ -1419,12 +1421,20 @@ static HRESULT domdoc_onDataAvailable(void *obj, char *ptr, DWORD len)
     return hr;
 }
 
+#ifdef __LIBERNT__
+static HRESULT domdoc_load_moniker(domdoc *This, IMoniker *mon, IUri *origin)
+#else
 static HRESULT domdoc_load_moniker(domdoc *This, IMoniker *mon)
+#endif
 {
     bsc_t *bsc;
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    hr = bind_url_from(mon, origin, domdoc_onDataAvailable, This, &bsc);
+#else
     hr = bind_url(mon, domdoc_onDataAvailable, This, &bsc);
+#endif
     if(FAILED(hr))
         return hr;
 
@@ -1578,6 +1588,9 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
     {
         IUri *uri = NULL;
         IMoniker *mon;
+#ifdef __LIBERNT__
+        IUri *origin = NULL;
+#endif
 
         if (doc->node->properties->uri)
         {
@@ -1585,12 +1598,26 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
             doc->node->properties->uri = NULL;
         }
 
+#ifdef __LIBERNT__
+        hr = create_uri(doc->node->properties->base_uri, filename, &uri);
+        if (SUCCEEDED(hr) && doc->node->properties->safeopt)
+        {
+            origin = doc->node->properties->base_uri;
+            if (FAILED(hr = check_uri_origin(origin, uri)))
+                WARN("Refused to load %s.\n", debugstr_w(filename));
+        }
+#else
         hr = create_uri(doc->base_uri, filename, &uri);
+#endif
         if (SUCCEEDED(hr))
             hr = CreateURLMonikerEx2(NULL, uri, &mon, 0);
         if (SUCCEEDED(hr))
         {
+#ifdef __LIBERNT__
+            hr = domdoc_load_moniker(doc, mon, origin);
+#else
             hr = domdoc_load_moniker(doc, mon);
+#endif
             IMoniker_Release(mon);
         }
 
@@ -1611,6 +1638,9 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
 
     if (!filename || FAILED(hr))
     {
+#ifdef __LIBERNT__
+        bool refused = hr == E_ACCESSDENIED && doc->node->properties->safeopt;
+#endif
         hr = domnode_create(NODE_DOCUMENT, NULL, 0, NULL, 0, NULL, &node);
         if (node)
         {
@@ -1619,6 +1649,10 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
         }
         if (SUCCEEDED(hr))
             hr = S_FALSE;
+#ifdef __LIBERNT__
+        if (refused)
+            doc->error = hr = E_ACCESSDENIED;
+#endif
     }
 
     TRACE("hr %#lx.\n", hr);
@@ -1817,6 +1851,14 @@ static HRESULT WINAPI domdoc_save(IXMLDOMDocument3 *iface, VARIANT dest)
 
             path = V_VT(&dest) & VT_BYREF ? *V_BSTRREF(&dest) : V_BSTR(&dest);
 
+#ifdef __LIBERNT__
+            if (doc->node->properties->safeopt)
+            {
+                WARN("Refused to save to %s.\n", debugstr_w(path));
+                return E_ACCESSDENIED;
+            }
+
+#endif
             hr = SHCreateStreamOnFileEx(path, STGM_CREATE | STGM_WRITE, FILE_ATTRIBUTE_NORMAL, TRUE, NULL, &stream);
             if (FAILED(hr))
             {
@@ -1865,7 +1907,11 @@ static HRESULT WINAPI domdoc_get_resolveExternals(IXMLDOMDocument3 *iface, VARIA
 
     TRACE("%p, %p.\n", iface, v);
 
+#ifdef __LIBERNT__
+    *v = doc->node->properties->resolve_externals ? VARIANT_TRUE : VARIANT_FALSE;
+#else
     *v = doc->resolving;
+#endif
     return S_OK;
 }
 
@@ -1875,7 +1921,11 @@ static HRESULT WINAPI domdoc_put_resolveExternals(IXMLDOMDocument3 *iface, VARIA
 
     TRACE("%p, %d.\n", iface, v);
 
+#ifdef __LIBERNT__
+    doc->node->properties->resolve_externals = !!v;
+#else
     doc->resolving = v;
+#endif
     return S_OK;
 }
 
@@ -2116,11 +2166,31 @@ static HRESULT WINAPI domdoc_setProperty(IXMLDOMDocument3 *iface, BSTR p, VARIAN
             return S_OK;
         }
     }
+#ifdef __LIBERNT__
+    else if (wcsicmp(p, L"ResolveExternals") == 0 ||
+             wcsicmp(p, L"AllowXsltScript") == 0 ||
+             wcsicmp(p, L"AllowDocumentFunction") == 0)
+    {
+        if (FAILED(hr = variant_get_bool_property(&value, &b)))
+            return hr;
+
+        if (wcsicmp(p, L"ResolveExternals") == 0)
+            properties->resolve_externals = !!b;
+        else if (wcsicmp(p, L"AllowXsltScript") == 0)
+            properties->allow_xslt_script = !!b;
+        else
+            properties->allow_document_function = !!b;
+        return S_OK;
+    }
+    else if (wcsicmp(p, L"NewParser") == 0 ||
+             wcsicmp(p, L"UseInlineSchema") == 0)
+#else
     else if (wcsicmp(p, L"NewParser") == 0 ||
              wcsicmp(p, L"ResolveExternals") == 0 ||
              wcsicmp(p, L"AllowXsltScript") == 0 ||
              wcsicmp(p, L"AllowDocumentFunction") == 0 ||
              wcsicmp(p, L"UseInlineSchema") == 0)
+#endif
     {
         /* Ignore */
         FIXME("Ignoring property %s, value %s\n", debugstr_w(p), debugstr_variant(&value));
@@ -2193,6 +2263,28 @@ static HRESULT WINAPI domdoc_getProperty(IXMLDOMDocument3 *iface, BSTR p, VARIAN
             return S_OK;
         }
     }
+
+#ifdef __LIBERNT__
+    if (!wcsicmp(p, L"AllowXsltScript") || !wcsicmp(p, L"AllowDocumentFunction"))
+    {
+        bool allowed = wcsicmp(p, L"AllowXsltScript") ? properties->allow_document_function :
+                properties->allow_xslt_script;
+
+        V_VT(var) = VT_BOOL;
+        V_BOOL(var) = allowed ? VARIANT_TRUE : VARIANT_FALSE;
+        return S_OK;
+    }
+
+    if (!wcsicmp(p, L"ResolveExternals"))
+    {
+        if (properties->version < MSXML6)
+            return E_FAIL;
+
+        V_VT(var) = VT_BOOL;
+        V_BOOL(var) = properties->resolve_externals ? VARIANT_TRUE : VARIANT_FALSE;
+        return S_OK;
+    }
+#endif
 
     if (!wcscmp(p, L"SelectionNamespaces"))
     {
@@ -2943,7 +3035,7 @@ static IUri *domdoc_get_parent_uri(IUnknown *site)
     return uri;
 }
 
-static IUri *domdoc_get_client_site_uri(IUnknown *site)
+IUri *get_client_site_uri(IUnknown *site)
 {
     IOleClientSite *client;
     IMoniker *moniker;
@@ -2978,11 +3070,35 @@ static IUri *domdoc_get_site_uri(IUnknown *site)
     IUri *uri = domdoc_get_parent_uri(site);
 
     if (!uri)
-        uri = domdoc_get_client_site_uri(site);
+        uri = get_client_site_uri(site);
     return uri ? uri : get_base_uri(site);
 }
-#endif
 
+static HRESULT WINAPI domdoc_ObjectWithSite_SetSite(IObjectWithSite *iface, IUnknown *punk)
+{
+    domdoc *doc = impl_from_IObjectWithSite(iface);
+    struct domdoc_properties *properties = doc->node->properties;
+    IUnknown *site = doc->site;
+
+    TRACE("%p, %p.\n", iface, punk);
+
+    if (punk)
+        IUnknown_AddRef(punk);
+    doc->site = punk;
+    if (site)
+        IUnknown_Release(site);
+
+    if (properties->base_uri)
+    {
+        IUri_Release(properties->base_uri);
+        properties->base_uri = NULL;
+    }
+    if (punk)
+        properties->base_uri = domdoc_get_site_uri(punk);
+
+    return S_OK;
+}
+#else
 static HRESULT WINAPI domdoc_ObjectWithSite_SetSite(IObjectWithSite *iface, IUnknown *punk)
 {
     domdoc *doc = impl_from_IObjectWithSite(iface);
@@ -3017,14 +3133,11 @@ static HRESULT WINAPI domdoc_ObjectWithSite_SetSite(IObjectWithSite *iface, IUnk
     }
 
     doc->site = punk;
-#ifdef __LIBERNT__
-    doc->base_uri = domdoc_get_site_uri(doc->site);
-#else
     doc->base_uri = get_base_uri(doc->site);
-#endif
 
     return S_OK;
 }
+#endif
 
 static const IObjectWithSiteVtbl domdocObjectSite =
 {
@@ -3388,7 +3501,7 @@ static HRESULT WINAPI domdoc_PersistMoniker_Load(IPersistMoniker *iface, BOOL fu
         CoTaskMemFree(name);
     }
 
-    if (FAILED(hr = domdoc_load_moniker(doc, moniker)))
+    if (FAILED(hr = domdoc_load_moniker(doc, moniker, NULL)))
     {
         if (uri)
             IUri_Release(uri);
@@ -3526,7 +3639,11 @@ static HRESULT WINAPI domdoc_Safety_GetInterfaceSafetyOptions(IObjectSafety *ifa
         return E_POINTER;
 
     *supported = SAFETY_SUPPORTED_OPTIONS;
+#ifdef __LIBERNT__
+    *enabled = doc->node->properties->safeopt;
+#else
     *enabled = doc->safeopt;
+#endif
 
     return S_OK;
 }
@@ -3535,13 +3652,20 @@ static HRESULT WINAPI domdoc_Safety_SetInterfaceSafetyOptions(IObjectSafety *ifa
         DWORD mask, DWORD enabled)
 {
     domdoc *doc = impl_from_IObjectSafety(iface);
+#ifdef __LIBERNT__
+    struct domdoc_properties *properties = doc->node->properties;
+#endif
 
     TRACE("%p, %s, %lx, %lx.\n", iface, debugstr_guid(riid), mask, enabled);
 
     if ((mask & ~SAFETY_SUPPORTED_OPTIONS) != 0)
         return E_FAIL;
 
+#ifdef __LIBERNT__
+    properties->safeopt = (properties->safeopt & ~mask) | (mask & enabled);
+#else
     doc->safeopt = (doc->safeopt & ~mask) | (mask & enabled);
+#endif
 
     return S_OK;
 }
@@ -3590,6 +3714,18 @@ HRESULT dom_document_create(MSXML_VERSION version, void **obj)
 }
 
 #ifdef __LIBERNT__
+void dom_document_set_safety(IXMLDOMDocument3 *iface, DWORD safeopt, IUri *base_uri)
+{
+    struct domdoc_properties *properties = impl_from_IXMLDOMDocument3(iface)->node->properties;
+
+    if (base_uri)
+        IUri_AddRef(base_uri);
+    if (properties->base_uri)
+        IUri_Release(properties->base_uri);
+    properties->base_uri = base_uri;
+    properties->safeopt = safeopt;
+}
+
 HRESULT dom_freethreaded_document_create(MSXML_VERSION version, void **obj)
 {
     struct domnode *node;

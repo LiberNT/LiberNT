@@ -163,7 +163,6 @@ dll/win32/activeds            # Synced to Wine-11.14
 dll/win32/activeds.tlb        # Synced to Wine-11.14
 dll/win32/actxprxy            # Synced to Wine-11.14
 dll/win32/advpack             # Synced to Wine-11.14
-dll/win32/appxdeploymentclient # Synced to Wine-11.13
 dll/win32/atl                 # Synced to Wine-11.14
 dll/win32/atl80               # Synced to Wine-11.14
 dll/win32/atl100              # Synced to Wine-11.14
@@ -185,6 +184,7 @@ dll/win32/comcat              # Synced to Wine-11.14
 dll/win32/comdlg32            # Synced to Wine-11.14
 dll/win32/coml2               # Synced to Wine-11.14
 dll/win32/compstui            # Synced to Wine-11.14
+dll/win32/comsvcs             # Synced to Wine-11.23
 dll/win32/credui              # Synced to Wine-11.14
 dll/win32/crypt32             # Forked from Wine-11.14
 dll/win32/cryptbase           # Synced to Wine-11.14
@@ -477,7 +477,6 @@ base/applications/cmdutils/reg      # Synced to Wine-11.14
 base/applications/cmdutils/schtasks # Synced to Wine-11.14
 base/applications/cmdutils/start    # Synced to Wine-11.14
 base/applications/cmdutils/taskkill # Synced to Wine-11.14
-base/applications/cmdutils/wmic     # Synced to Wine-11.14
 base/applications/cmdutils/wscript  # Synced to Wine-11.14
 base/applications/cmdutils/xcopy    # Synced to Wine-11.14
 base/applications/extrac32          # Synced to Wine-11.14

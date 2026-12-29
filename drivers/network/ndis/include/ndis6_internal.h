@@ -160,9 +160,16 @@ typedef struct _NDIS6_ADAPTER_EXT
     EX_RUNDOWN_REF                  LifecycleRundown;
 
     /* Legacy requests are synchronous, including pending OID completion.
-     * Drain them before HaltEx invalidates the context and cached attributes. */
+     * Drain them before HaltEx invalidates the context and cached attributes.
+     * So does every request in OidQueue, until OidQueueWorkItem has returned from the miniport. */
     EX_RUNDOWN_REF                  LegacyRequestRundown;
     BOOLEAN                         LegacyRequestsClosed;
+
+    /* Held by every call into the miniport while its adapter context must stay
+     * valid, a pended OID request included. Closed while MiniportHalted. */
+    EX_RUNDOWN_REF                  MiniportRundown;
+    BOOLEAN                         MiniportHalted;
+    BOOLEAN                         StackDetached;
 
     /* The driver block that registered this miniport. */
     PNDIS6_DRIVER_BLOCK             DriverBlock;
@@ -346,6 +353,34 @@ typedef struct _NDIS6_ADAPTER_EXT
     DEVICE_POWER_STATE              PowerTargetState;
     BOOLEAN                         PowerPaused;
 
+    /* What the miniport, the bus and the user allow for the sleep of the
+     * system (60wake.c). WakeLock guards WakeRequest, WakeIrp and WakeWanted.
+     * WakePolicyMutex serializes the switches of the user with start and halt. */
+    KMUTEX                          WakePolicyMutex;
+    ULONG                           AllowedPower;
+    BOOLEAN                         WakeAllowed;
+    BOOLEAN                         WakePossible;
+    BOOLEAN                         WakeOnLinkChange;
+    BOOLEAN                         WakeStarted;
+    volatile LONG                   SwitchesRegistered;
+    NDIS_PNP_CAPABILITIES           PnpCapabilities;
+    BOOLEAN                         PnpCapabilitiesGiven;
+    NDIS_PM_CAPABILITIES            PmCapabilities;
+    DEVICE_POWER_STATE              WakeFromMagicPacket;
+    DEVICE_POWER_STATE              WakeFromPattern;
+    DEVICE_POWER_STATE              WakeFromLinkChange;
+    DEVICE_POWER_STATE              SleepDeviceState[POWER_SYSTEM_MAXIMUM];
+    SYSTEM_POWER_STATE              BusSystemWake;
+    DEVICE_POWER_STATE              BusDeviceWake;
+    BOOLEAN                         WakeEnabled;
+    BOOLEAN                         WakeMagicPacketOnly;
+    BOOLEAN                         WakeWanted;
+    BOOLEAN                         SleepTooDeepToWake;
+    ULONG                           WakeRequest;
+    PIRP                            WakeIrp;
+    KSPIN_LOCK                      WakeLock;
+    KEVENT                          WakeIdleEvent;
+
     /* Phase 3 OID thunk: per-adapter waiter list. When a legacy NDIS 5
      * protocol calls NdisRequest with a set-OID (or an unknown query),
      * Ndis6LegacyDoRequest builds an NDIS_OID_REQUEST, registers a
@@ -373,6 +408,14 @@ typedef struct _NDIS6_ADAPTER_EXT
      * without repurposing that ABI field. */
     LIST_ENTRY                      FilterOidContextList;
     KSPIN_LOCK                      FilterOidContextListLock;
+
+    /* Regular OIDs enter the miniport one at a time. The owner is the request
+     * in the miniport, or the next one while OidQueueWorkItem has yet to send
+     * it. OidQueue is empty when there is no owner. */
+    PVOID                           OidQueueOwner;
+    LIST_ENTRY                      OidQueue;
+    KSPIN_LOCK                      OidQueueLock;
+    WORK_QUEUE_ITEM                 OidQueueWorkItem;
 
     /* Native NDIS 6 protocol bindings open on this adapter, linked via
      * NDIS6_PROTOCOL_BINDING.AdapterLink. The native datapath walks this
@@ -557,7 +600,9 @@ Ndis6FindAdapterByFdo(
 VOID
 Ndis6NotifyMiniportDevicePnPEvent(
     _In_ PNDIS6_ADAPTER_EXT Ext,
-    _In_ NDIS_DEVICE_PNP_EVENT Event);
+    _In_ NDIS_DEVICE_PNP_EVENT Event,
+    _In_reads_bytes_opt_(Length) PVOID Information,
+    _In_ ULONG Length);
 
 NDIS_STATUS
 Ndis6CallMiniportAddDevice(
@@ -567,10 +612,132 @@ VOID
 Ndis6CallMiniportRemoveDevice(
     _In_ PLOGICAL_ADAPTER Adapter);
 
+_Must_inspect_result_
+BOOLEAN
+Ndis6AcquireMiniport(
+    _In_ PNDIS6_ADAPTER_EXT Ext);
+
+VOID
+Ndis6ReleaseMiniport(
+    _In_ PNDIS6_ADAPTER_EXT Ext);
+
+BOOLEAN
+Ndis6StopsForSleep(
+    _In_ PNDIS6_ADAPTER_EXT Ext);
+
+BOOLEAN
+Ndis6HaltMiniportForSleep(
+    _In_ PLOGICAL_ADAPTER Adapter);
+
+NDIS_STATUS
+Ndis6AttachStackAfterSleep(
+    _In_ PLOGICAL_ADAPTER Adapter);
+
+NDIS_STATUS
+Ndis6InitializeMiniportAfterSleep(
+    _In_ PLOGICAL_ADAPTER Adapter);
+
 NDIS_STATUS
 Ndis6SetMiniportDevicePowerState(
     _In_ PNDIS6_ADAPTER_EXT Ext,
     _In_ DEVICE_POWER_STATE DevicePowerState);
+
+NDIS_STATUS
+Ndis6QueryMiniportDevicePowerState(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ DEVICE_POWER_STATE DevicePowerState);
+
+NDIS_STATUS
+Ndis6SetMiniportInformation(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS_OID Oid,
+    _In_reads_bytes_(Length) PVOID Information,
+    _In_ ULONG Length);
+
+BOOLEAN
+Ndis6ReadAdapterKeyword(
+    _In_ HANDLE DriverKey,
+    _In_ PCWSTR Name,
+    _Out_ PULONG Value);
+
+VOID
+Ndis6InitializeWake(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext);
+
+VOID
+Ndis6KeepPowerCapabilities(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext,
+    _Inout_ PNDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES General);
+
+VOID
+Ndis6ReadWakePolicy(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext);
+
+BOOLEAN
+Ndis6ChooseDeviceState(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ SYSTEM_POWER_STATE SystemState,
+    _Out_ PDEVICE_POWER_STATE DeviceState);
+
+typedef enum _NDIS6_POWER_SWITCH
+{
+    Ndis6SwitchTurnOff,
+    Ndis6SwitchWake,
+    Ndis6SwitchMagicPacketOnly,
+    Ndis6SwitchMaximum
+} NDIS6_POWER_SWITCH;
+
+BOOLEAN
+Ndis6HasPowerSwitch(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS6_POWER_SWITCH Switch);
+
+BOOLEAN
+Ndis6QueryPowerSwitch(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS6_POWER_SWITCH Switch);
+
+NTSTATUS
+Ndis6SetPowerSwitch(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS6_POWER_SWITCH Switch,
+    _In_ BOOLEAN Enable);
+
+VOID
+Ndis6RegisterPowerSwitches(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext);
+
+VOID
+Ndis6DeregisterPowerSwitches(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext);
+
+BOOLEAN
+Ndis6DispatchPowerSwitch(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _Out_ PNTSTATUS Status);
+
+NTSTATUS
+Ndis6DispatchWaitWake(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ PIRP Irp);
+
+VOID
+Ndis6StartWake(
+    _In_ PNDIS6_ADAPTER_EXT Ext);
+
+VOID
+Ndis6RequestWake(
+    _In_ PNDIS6_ADAPTER_EXT Ext);
+
+VOID
+Ndis6StopWake(
+    _In_ PNDIS6_ADAPTER_EXT Ext);
+
+VOID
+Ndis6SetWakeParameters(
+    _In_ PNDIS6_ADAPTER_EXT Ext);
 
 NDIS_STATUS
 Ndis6QueueMiniportReset(
@@ -951,6 +1118,11 @@ Ndis6FilterTerminalOidRequest(
     _In_ PLOGICAL_ADAPTER  Adapter,
     _In_ PNDIS_OID_REQUEST OidRequest);
 
+VOID
+NTAPI
+Ndis6FilterOidQueueWorker(
+    _In_ PVOID Parameter);
+
 NDIS_STATUS
 Ndis6FilterTerminalDirectOidRequest(
     _In_ PLOGICAL_ADAPTER  Adapter,
@@ -1168,7 +1340,7 @@ Ndis6DereferenceProtocolBinding(
     ExReleaseRundownProtection(&Binding->RundownRef);
 }
 
-BOOLEAN
+PNET_BUFFER_LIST
 Ndis6RxReturnNativeNetBufferList(
     _In_ PNDIS6_PROTOCOL_BINDING Binding,
     _In_ PNET_BUFFER_LIST NetBufferList,

@@ -382,6 +382,7 @@ typedef struct _DXGKVMM_ALLOCATION
     volatile LONG        LogicalHandleReferenceDropped;
     KEVENT               LogicalReferencesDrainedEvent;
     BOOLEAN              Initializing;
+    BOOLEAN              CddCreatorOpened;
 
     /* Optional parent resource wrapper. */
     PDXGKVMM_RESOURCE   Resource;

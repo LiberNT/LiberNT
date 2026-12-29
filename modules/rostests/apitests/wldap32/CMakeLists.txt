@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     DomainBind.c
+    EscapeFilter.c
     SecurityOptions.c
     testlist.c)
 

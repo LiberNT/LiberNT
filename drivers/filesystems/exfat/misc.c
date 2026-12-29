@@ -1148,6 +1148,25 @@ ExFatUpdateFcbFromInfo(
 {
     Fcb->IsDirectory = !!(Information->fattrib & AM_DIR);
     Fcb->FileAttributes = ExFatFatAttributesToNt(Information->fattrib);
+    /* TEMPORARY never reaches the disk — Windows keeps it in memory only — so
+       the directory index carries it across a close, and a reopen picks it
+       back up. Requires Vcb->Resource, which every caller already holds. */
+    if (Fcb->PathName.Buffer != NULL)
+    {
+        UNICODE_STRING ParentPath;
+        UNICODE_STRING LeafName;
+        PEXFAT_DIR_INDEX DirIndex;
+        PEXFAT_DIR_CHILD Child;
+        ExFatSplitPath(&Fcb->PathName, &ParentPath, &LeafName);
+        DirIndex = LeafName.Length ? ExFatLookupDirIndex(Fcb->Vcb, &ParentPath) : NULL;
+        Child = DirIndex ? ExFatDirIndexLookup(DirIndex, &LeafName) : NULL;
+        if (Child != NULL)
+        {
+            Fcb->FileAttributes |= (Child->FileAttributes & FILE_ATTRIBUTE_TEMPORARY);
+            if ((Fcb->FileAttributes & ~FILE_ATTRIBUTE_NORMAL) != 0)
+                Fcb->FileAttributes &= ~FILE_ATTRIBUTE_NORMAL;
+        }
+    }
     Fcb->Header.FileSize.QuadPart = Fcb->IsDirectory ? 0 : Information->fsize;
     Fcb->Header.ValidDataLength = Fcb->Header.FileSize;
     Fcb->Header.AllocationSize.QuadPart = Fcb->IsDirectory ? 0 :

@@ -1,6 +1,8 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_EditMirroring(void);
+extern void func_AnimateFrameSize(void);
 extern void func_buttonv6(void);
 extern void func_DllGetVersion(void);
 extern void func_DSA_DeleteItem(void);
@@ -22,11 +24,15 @@ extern void func_ListViewArrangeScroll(void);
 extern void func_ListViewFirstPaint(void);
 extern void func_ListViewFocusCues(void);
 extern void func_StatusBarHeight(void);
+extern void func_ListViewGroupCells(void);
 extern void func_ListViewGroups(void);
+extern void func_ListViewGroupOrder(void);
 extern void func_ListViewHeaderSync(void);
 extern void func_ListViewHover(void);
 extern void func_ListViewIconLabel(void);
+extern void func_ListViewTextMetrics(void);
 extern void func_ListViewLabelEdit(void);
+extern void func_ListViewRename(void);
 extern void func_ListViewListMode(void);
 extern void func_ListViewRedrawHeader(void);
 extern void func_ListViewSnapToGrid(void);
@@ -44,6 +50,7 @@ extern void func_PropSheetRecalc(void);
 extern void func_PropSheetTitle(void);
 extern void func_PropSheetWizardInit(void);
 extern void func_RebarColors(void);
+extern void func_RtlReading(void);
 extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
 extern void func_StatusBarResize(void);
@@ -51,7 +58,9 @@ extern void func_SysLinkIdealSize(void);
 extern void func_ButtonIdealFont(void);
 extern void func_DialogButtonHeight(void);
 extern void func_TaskDialogFont(void);
+extern void func_TaskDialogLink(void);
 extern void func_TaskDialogTitle(void);
+extern void func_TrackbarRangeThumb(void);
 extern void func_TreeViewItemOffset(void);
 extern void func_TreeViewItemRect(void);
 extern void func_TreeViewLabelEdit(void);
@@ -66,6 +75,8 @@ extern void func_tooltipv6(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AnimateFrameSize", func_AnimateFrameSize },
+    { "EditMirroring", func_EditMirroring },
     { "buttonv6", func_buttonv6 },
     { "DllGetVersion", func_DllGetVersion },
     { "DSA_DeleteItem", func_DSA_DeleteItem },
@@ -87,11 +98,15 @@ const struct test winetest_testlist[] =
     { "ListViewFirstPaint", func_ListViewFirstPaint },
     { "ListViewFocusCues", func_ListViewFocusCues },
     { "StatusBarHeight", func_StatusBarHeight },
+    { "ListViewGroupCells", func_ListViewGroupCells },
     { "ListViewGroups", func_ListViewGroups },
+    { "ListViewGroupOrder", func_ListViewGroupOrder },
     { "ListViewHeaderSync", func_ListViewHeaderSync },
     { "ListViewHover", func_ListViewHover },
     { "ListViewIconLabel", func_ListViewIconLabel },
+    { "ListViewTextMetrics", func_ListViewTextMetrics },
     { "ListViewLabelEdit", func_ListViewLabelEdit },
+    { "ListViewRename", func_ListViewRename },
     { "ListViewListMode", func_ListViewListMode },
     { "ListViewRedrawHeader", func_ListViewRedrawHeader },
     { "ListViewSnapToGrid", func_ListViewSnapToGrid },
@@ -109,6 +124,7 @@ const struct test winetest_testlist[] =
     { "PropSheetTitle", func_PropSheetTitle },
     { "PropSheetWizardInit", func_PropSheetWizardInit },
     { "RebarColors", func_RebarColors },
+    { "RtlReading", func_RtlReading },
     { "ScrollBarControl", func_ScrollBarControl },
     { "TabControlKeys", func_TabControlKeys },
     { "StatusBarResize", func_StatusBarResize },
@@ -116,7 +132,9 @@ const struct test winetest_testlist[] =
     { "ButtonIdealFont", func_ButtonIdealFont },
     { "DialogButtonHeight", func_DialogButtonHeight },
     { "TaskDialogFont", func_TaskDialogFont },
+    { "TaskDialogLink", func_TaskDialogLink },
     { "TaskDialogTitle", func_TaskDialogTitle },
+    { "TrackbarRangeThumb", func_TrackbarRangeThumb },
     { "TreeViewItemOffset", func_TreeViewItemOffset },
     { "TreeViewItemRect", func_TreeViewItemRect },
     { "TreeViewLabelEdit", func_TreeViewLabelEdit },

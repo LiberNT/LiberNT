@@ -292,8 +292,22 @@ static HRESULT CDECL png_decoder_initialize(struct decoder *iface, IStream *stre
         This->decoder_frame.num_colors = 0;
     }
 
+#ifdef __LIBERNT__
+    {
+        ULONGLONG row_size = ((ULONGLONG)This->decoder_frame.width * This->decoder_frame.bpp + 7) / 8;
+
+        if (!row_size || !This->decoder_frame.height || row_size > UINT_MAX / This->decoder_frame.height)
+        {
+            hr = WINCODEC_ERR_BADIMAGE;
+            goto end;
+        }
+        This->stride = row_size;
+        image_size = This->stride * This->decoder_frame.height;
+    }
+#else
     This->stride = (This->decoder_frame.width * This->decoder_frame.bpp + 7) / 8;
     image_size = This->stride * This->decoder_frame.height;
+#endif
 
     This->image_bits = malloc(image_size);
     if (!This->image_bits)
@@ -310,7 +324,11 @@ static HRESULT CDECL png_decoder_initialize(struct decoder *iface, IStream *stre
     }
 
     for (i=0; i<This->decoder_frame.height; i++)
+#ifdef __LIBERNT__
+        row_pointers[i] = This->image_bits + (SIZE_T)i * This->stride;
+#else
         row_pointers[i] = This->image_bits + i * This->stride;
+#endif
 
     png_read_image(png_ptr, row_pointers);
 
@@ -644,8 +662,17 @@ static HRESULT CDECL png_encoder_create_frame(struct encoder *encoder, const str
     if (encoder_frame->interlace)
     {
         /* libpng requires us to write all data multiple times in this case. */
+#ifdef __LIBERNT__
+        ULONGLONG row_size = ((ULONGLONG)This->format->bpp * encoder_frame->width + 7) / 8;
+
+        if (!encoder_frame->height || row_size > UINT_MAX / encoder_frame->height)
+            return WINCODEC_ERR_VALUEOVERFLOW;
+        This->stride = row_size;
+        This->data = malloc(encoder_frame->height * This->stride);
+#else
         This->stride = (This->format->bpp * encoder_frame->width + 7)/8;
         This->data = malloc(encoder_frame->height * This->stride);
+#endif
         if (!This->data)
             return E_OUTOFMEMORY;
     }
@@ -731,7 +758,11 @@ static HRESULT CDECL png_encoder_write_lines(struct encoder* encoder, BYTE *data
     {
         /* Just store the data so we can write it in multiple passes in Commit. */
         for (i=0; i<line_count; i++)
+#ifdef __LIBERNT__
+            memcpy(This->data + (SIZE_T)This->stride * (This->lines_written + i),
+#else
             memcpy(This->data + This->stride * (This->lines_written + i),
+#endif
                    data + stride * i,
                    This->stride);
 
@@ -783,7 +814,11 @@ static HRESULT CDECL png_encoder_commit_frame(struct encoder *encoder, const str
             return E_OUTOFMEMORY;
 
         for (i=0; i<This->encoder_frame.height; i++)
+#ifdef __LIBERNT__
+            row_pointers[i] = This->data + (SIZE_T)This->stride * i;
+#else
             row_pointers[i] = This->data + This->stride * i;
+#endif
 
         for (i=0; i<This->passes; i++)
             png_write_rows(This->png_ptr, row_pointers, This->encoder_frame.height);

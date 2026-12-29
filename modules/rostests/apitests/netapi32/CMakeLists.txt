@@ -8,6 +8,7 @@ list(APPEND SOURCE
     NetJoinDomain.c
     NetJoinDomainArguments.c
     NetLocalGroupAddMembers.c
+    NetLocalGroupEnum.c
     NetQueryDisplayInformation.c
     NetScheduleJobEnum.c
     NetStatisticsGet.c

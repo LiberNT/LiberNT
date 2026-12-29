@@ -139,6 +139,8 @@ typedef struct _WFP_FLOW
     UCHAR Protocol;
     BOOLEAN Outbound;
     BOOLEAN Loopback;
+    BOOLEAN SendEnded;
+    BOOLEAN ReceiveEnded;
     LIST_ENTRY Contexts;
 } WFP_FLOW, *PWFP_FLOW;
 
@@ -233,7 +235,17 @@ WfpClassifyStreamInjection(
     _In_reads_bytes_opt_(Length) const VOID *Data,
     _In_ ULONG Length,
     _Out_ PULONG64 EndpointId,
-    _Out_ PBOOLEAN Permit);
+    _Out_ WFP_SHIM_STREAM_ACTION *Action);
+
+VOID
+WfpEndStreamDirection(
+    _In_ UINT64 FlowId,
+    _In_ ULONG StreamFlags);
+
+BOOLEAN
+WfpStreamDropped(
+    _In_ const WFP_FILTER *Filter,
+    _Inout_ PVOID LayerData);
 
 PWFP_PACKET
 WfpCreatePacket(
