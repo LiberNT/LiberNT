@@ -1319,6 +1319,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       InheritedDesktopHeight;
     BOOLEAN                     VidPnCommitted;
     BOOLEAN                     HeadlessDesktop;
+    BOOLEAN                     DisplayCommitFailed;
     BOOLEAN                     MonitorEventValid;
     ULONG                       MonitorEventChildUid;
     ULONG64                     MonitorEventConnectSequence;
@@ -4660,6 +4661,14 @@ DxgkDisplaySetLinkFailed(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
     _In_ BOOLEAN Failed);
+
+/* After a wake, how often a step without memory is tried again */
+#define DXGKP_RESTORE_RETRIES 10
+#define DXGKP_RESTORE_RETRY_MS 10
+
+VOID
+DxgkRepaintLostDisplay(
+    _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
 DxgkDisplayMarkLinksLost(

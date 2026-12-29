@@ -25,7 +25,8 @@ static PDEVICE_OBJECT Fdo;
 static PDXGKRNL_ADAPTER Adapter;
 static NTSTATUS LowerStatus, KmdStatus, SuspendStatus, ResumeStatus, PrepareStatus;
 static ULONG LowerCalls, KmdCalls, Invalidations, Completions;
-static ULONG RunningRequests;
+static ULONG RunningRequests, FailedCommits, CommitDelays;
+static NTSTATUS CommitStatus;
 static char Steps[32];
 
 /* 3 and 0 the miniport's DxgkDdiSetPowerState, h hide the sources, e empty video memory, a CPU windows, p paging tables, t process tables,
@@ -139,7 +140,10 @@ NTSTATUS DxgkDisplayCommitVidPn(PDXGKRNL_ADAPTER Target)
 {
     HOST_CHECK(!Target->KmdExclusiveOwnerThread && !Target->KmdCallsBlocked);
     Step('c');
-    return STATUS_SUCCESS;
+    if (FailedCommits == 0)
+        return STATUS_SUCCESS;
+    FailedCommits--;
+    return CommitStatus;
 }
 
 NTSTATUS DxgkDisplayPresentRect(PDXGKRNL_ADAPTER Target, const RECT *Rect) { Step('r'); return STATUS_SUCCESS; }

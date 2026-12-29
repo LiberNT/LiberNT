@@ -27,6 +27,13 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT DeviceObject, UCHAR MinorFunctio
     return RequestStatus;
 }
 
+NTSTATUS NTAPI KeDelayExecutionThread(KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Interval)
+{
+    HOST_CHECK(Interval->QuadPart < 0);
+    CommitDelays++;
+    return STATUS_SUCCESS;
+}
+
 /* One thread runs the test, so it may take a mutex again that it already owns */
 NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
@@ -133,6 +140,27 @@ static VOID TestSleep(const char *Name, SYSTEM_POWER_STATE State, BOOLEAN Late)
     HOST_CHECK_MSG(!strcmp(Steps, "0aptimslmgcrw"), "%s, wake: powered up as %s", Name, Steps);
 }
 
+/* The mode is tried again while there is no memory for it, and the picture is drawn only once it is set */
+static VOID TestWakeMode(const char *Name, NTSTATUS Failure, ULONG Failures, const char *Expected, ULONG Delays)
+{
+    PIRP Irp;
+
+    Restart();
+    Irp = SendSystemPower(PowerSystemSleeping3);
+    AnswerRequest(Name, STATUS_SUCCESS);
+    CheckFinished(Name, Irp, STATUS_SUCCESS);
+    CommitStatus = Failure;
+    FailedCommits = Failures;
+    CommitDelays = 0;
+    Irp = SendSystemPower(PowerSystemWorking);
+    AnswerRequest(Name, STATUS_SUCCESS);
+    CheckFinished(Name, Irp, STATUS_SUCCESS);
+    HOST_CHECK_MSG(!strcmp(Steps, Expected), "%s: powered up as %s", Name, Steps);
+    HOST_CHECK_MSG(CommitDelays == Delays, "%s: waited %u times", Name, (unsigned)CommitDelays);
+    HOST_CHECK(Open() && !Adapter->KmtRequestsHeld);
+    FailedCommits = 0;
+}
+
 int main(void)
 {
     PIRP Irp;
@@ -142,6 +170,11 @@ int main(void)
     TestSleep("S3", PowerSystemSleeping3, FALSE);
     TestSleep("S3, late bus driver", PowerSystemSleeping3, TRUE);
     TestSleep("S4", PowerSystemHibernate, FALSE);
+
+    TestWakeMode("no memory once", STATUS_INSUFFICIENT_RESOURCES, 1, "0aptimslmgccrw", 1);
+    TestWakeMode("the driver has no memory", STATUS_NO_MEMORY, 10, "0aptimslmgcccccccccccrw", 10);
+    TestWakeMode("no memory at all", STATUS_NO_MEMORY, ~0u, "0aptimslmgccccccccccc", 10);
+    TestWakeMode("the driver refuses the mode", STATUS_UNSUCCESSFUL, 1, "0aptimslmgc", 0);
 
     Restart();
     KmdStatus = STATUS_UNSUCCESSFUL;

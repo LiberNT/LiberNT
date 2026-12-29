@@ -1997,16 +1997,39 @@ DxgkpRestoreLostTables(
 
 /* Recommitting the unchanged mode does not recreate allocations. Replace a lost adapter-owned primary explicitly, preserving
  * CDD's mapped system-memory shadow. Present bindings follow the resulting shared-surface generation. */
-static VOID
-DxgkpRestoreLostDisplay(
+VOID
+DxgkRepaintLostDisplay(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     NTSTATUS Status;
 
     PAGED_CODE();
+    Status = DxgkDisplayPresentRect(Adapter, NULL);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_WARN("DxgkRepaintLostDisplay: desktop repaint failed 0x%08lX\n", Status);
+    /* DWM presents only what changed: the rest of the display lost its picture */
+    DxgkRequestCompositionRefresh();
+}
+
+static VOID
+DxgkpRestoreLostDisplay(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    LARGE_INTEGER Interval;
+    ULONG Retries;
+    NTSTATUS Status;
+
+    PAGED_CODE();
     /* Every link went down, so failures from before say nothing about training them now */
     InterlockedExchange(&Adapter->LinkRetrainAttempts, 0);
-    Status = DxgkDisplayCommitVidPn(Adapter);
+    for (Retries = 0;; Retries++)
+    {
+        Status = DxgkDisplayCommitVidPn(Adapter);
+        if ((Status != STATUS_INSUFFICIENT_RESOURCES && Status != STATUS_NO_MEMORY) || Retries == DXGKP_RESTORE_RETRIES)
+            break;
+        Interval.QuadPart = -10000LL * DXGKP_RESTORE_RETRY_MS;
+        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    }
     if (NT_SUCCESS(Status) && Adapter->SharedPrimaryAllocationHandle != NULL)
         Status = DxgkpEnsureSharedDisplaySurfaces(Adapter, Adapter->SharedPrimaryVidPnSourceId);
     if (!NT_SUCCESS(Status))
@@ -2015,11 +2038,7 @@ DxgkpRestoreLostDisplay(
         return;
     }
     DXGKRNL_WARN("DxgkpRestoreLostDisplay: VidPN and shared surfaces restored\n");
-    Status = DxgkDisplayPresentRect(Adapter, NULL);
-    if (!NT_SUCCESS(Status))
-        DXGKRNL_WARN("DxgkpRestoreLostDisplay: desktop repaint failed 0x%08lX\n", Status);
-    /* DWM presents only what changed: the rest of the display lost its picture */
-    DxgkRequestCompositionRefresh();
+    DxgkRepaintLostDisplay(Adapter);
 }
 
 static VOID

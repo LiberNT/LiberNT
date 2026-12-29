@@ -56,7 +56,7 @@ static DRIVER_KIND Kind;
 static RASTERS Rasters;
 static BOOLEAN Portrait, TurnsOver, TurnsSideways, RefusesSmall;
 static SET_FAILURE Failure;
-static ULONG ScanOuts, LivePrimaries;
+static ULONG ScanOuts, LivePrimaries, Repaints;
 static D3DKMDT_2DREGION ScannedOut;
 static D3DDDIFORMAT PrimaryFormat, ScannedOutFormat;
 static struct _PRIMARY { DXGKVMM_ALLOCATION Allocation; DXGKVMM_RESOURCE Resource; D3DDDIFORMAT Format; BOOLEAN Used; } Primary[4];
@@ -115,6 +115,13 @@ VOID ExReleaseRundownProtection(PEX_RUNDOWN_REF Ref) { }
 VOID DxgkpBeginSharedSurfaceMutationLocked(PDXGKRNL_ADAPTER a) { a->SharedSurfaceMutationDepth++; }
 VOID DxgkpEndSharedSurfaceMutationLocked(PDXGKRNL_ADAPTER a) { a->SharedSurfaceMutationDepth--; }
 VOID DxgkBeginAdapterRundown(PDXGKRNL_ADAPTER a) { HOST_CHECK_MSG(FALSE, "the adapter is given up"); }
+
+VOID
+DxgkRepaintLostDisplay(PDXGKRNL_ADAPTER a)
+{
+    HOST_CHECK(a->SharedPrimaryMutex.OwnerThread == NULL && a->SharedSurfaceMutationDepth == 0);
+    Repaints++;
+}
 
 NTSTATUS
 DxgkVidMmCreateAllocation(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE Device, DXGK_ALLOCATIONINFO *Info, CONST VOID *Private, UINT PrivateSize,
@@ -1054,6 +1061,45 @@ TurnOutputs(VOID)
         }
     }
     TurnsOver = TurnsSideways = FALSE;
+}
+
+/* After a wake the driver cannot set the mode; the next request for a mode, the one it had included, sets it */
+static VOID
+RestoreAfterFailure(VOID)
+{
+    const D3DKMDT_2DREGION Medium = { 800, 600 };
+    NTSTATUS Status;
+    ULONG i;
+
+    for (i = 0; i < 4; i++)
+    {
+        StartOutputs(AnySource, 2);
+        HOST_CHECK(SetMode(1, Medium.cx, 24) == STATUS_SUCCESS);
+        DxgkDisplayMarkLinksLost(&Adapter);
+        Failure = DriverFails;
+        HOST_CHECK(!NT_SUCCESS(DxgkDisplayCommitVidPn(&Adapter)));
+        Timed = Repaints = 0;
+        Update[0] = Update[1] = DXGK_PATH_UPDATE_UNMODIFIED;
+        if (i == 3)
+        {
+            Failure = DriverFails;
+            Status = SetMode(0, MonitorSize[1].cx, 60);
+            HOST_CHECK_MSG(!NT_SUCCESS(Status), "the mode fails again and is reported as set, 0x%08X", Status);
+            HOST_CHECK(Repaints == 0);
+            Failure = SetWorks;
+        }
+        Status = i == 0 ? DxgkVidPnSetVideoMode(&Adapter, D3DDDI_ID_ALL, 0) :
+                 i == 2 ? SetMode(1, Medium.cx, 24) : SetMode(0, MonitorSize[1].cx, 60);
+        HOST_CHECK_MSG(Status == STATUS_SUCCESS, "request %u after a failed wake: 0x%08X", i, Status);
+        HOST_CHECK_MSG(Update[0] == DXGK_PATH_UPDATE_ADDED && Update[1] == DXGK_PATH_UPDATE_ADDED,
+                       "request %u after a failed wake: the outputs are sent as %d and %d", i, Update[0], Update[1]);
+        CheckRunning("the mode is set after a failed wake", MonitorSize[1], 60, Medium, 24);
+        HOST_CHECK_MSG(Repaints == 1, "request %u: the desktop is drawn %u times", i, Repaints);
+        Timed = 0;
+        HOST_CHECK(SetMode(0, MonitorSize[1].cx, 60) == STATUS_SUCCESS);
+        HOST_CHECK_MSG(Timed == 0 && Repaints == 1, "request %u: a mode that runs is set again", i);
+        StopOutputs("a failed wake");
+    }
 }
 
 static VOID
@@ -2356,6 +2402,7 @@ main(void)
     ListDisplayModes();
     SetModes();
     TurnOutputs();
+    RestoreAfterFailure();
     SetFormats();
     LostLinks();
     KeepOutputs();

@@ -17128,9 +17128,6 @@ DxgkpVidMmCollectSavedAllocation(
         InsertTailList(Saved, &Allocation->RestoreEntry);
 }
 
-#define DXGKP_RESTORE_RETRIES 10
-#define DXGKP_RESTORE_RETRY_MS 10
-
 static NTSTATUS
 DxgkpVidMmRestoreOwned(
     _In_ PDXGKVMM_ALLOCATION Allocation,
