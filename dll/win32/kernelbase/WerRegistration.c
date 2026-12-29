@@ -233,3 +233,105 @@ WerUnregisterMemoryBlock(
 
     return WerRemoveEntry(FALSE, pvAddress, NULL);
 }
+
+#define WER_METADATA_COUNT 8
+#define WER_METADATA_KEY_LENGTH 64
+#define WER_METADATA_VALUE_LENGTH 128
+
+/* TODO: crash reports do not carry the custom metadata */
+static struct
+{
+    WCHAR Key[WER_METADATA_KEY_LENGTH];
+    WCHAR Value[WER_METADATA_VALUE_LENGTH];
+} WerMetadata[WER_METADATA_COUNT];
+
+static
+BOOL
+WerIsMetadataKey(
+    _In_ PCWSTR Key)
+{
+    SIZE_T i;
+
+    for (i = 0; i < WER_METADATA_KEY_LENGTH && Key[i]; i++)
+    {
+        WCHAR c = Key[i];
+
+        if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || c == L'_')
+            continue;
+        if (!i || !((c >= L'0' && c <= L'9') || c == L'.' || c == L'-'))
+            return FALSE;
+    }
+    return i > 0 && i < WER_METADATA_KEY_LENGTH;
+}
+
+static
+BOOL
+WerIsMetadataValue(
+    _In_ PCWSTR Value)
+{
+    SIZE_T i;
+
+    for (i = 0; i < WER_METADATA_VALUE_LENGTH && Value[i]; i++)
+    {
+        if (Value[i] < L' ' || Value[i] > L'~')
+            return FALSE;
+    }
+    return i < WER_METADATA_VALUE_LENGTH;
+}
+
+HRESULT
+WINAPI
+WerRegisterCustomMetadata(
+    _In_ PCWSTR key,
+    _In_ PCWSTR value)
+{
+    ULONG Index, Free = WER_METADATA_COUNT;
+
+    if (!key || !value || !WerIsMetadataKey(key) || !WerIsMetadataValue(value))
+        return E_INVALIDARG;
+
+    AcquireSRWLockExclusive(&WerRegistrationLock);
+    for (Index = 0; Index < WER_METADATA_COUNT; Index++)
+    {
+        if (!wcscmp(WerMetadata[Index].Key, key))
+            break;
+        if (!WerMetadata[Index].Key[0] && Free == WER_METADATA_COUNT)
+            Free = Index;
+    }
+    if (Index == WER_METADATA_COUNT)
+        Index = Free;
+    if (Index == WER_METADATA_COUNT)
+    {
+        ReleaseSRWLockExclusive(&WerRegistrationLock);
+        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+    }
+    wcscpy(WerMetadata[Index].Key, key);
+    wcscpy(WerMetadata[Index].Value, value);
+    ReleaseSRWLockExclusive(&WerRegistrationLock);
+    return S_OK;
+}
+
+HRESULT
+WINAPI
+WerUnregisterCustomMetadata(
+    _In_ PCWSTR key)
+{
+    HRESULT hr = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    ULONG Index;
+
+    if (!key)
+        return E_INVALIDARG;
+
+    AcquireSRWLockExclusive(&WerRegistrationLock);
+    for (Index = 0; key[0] && Index < WER_METADATA_COUNT; Index++)
+    {
+        if (!wcscmp(WerMetadata[Index].Key, key))
+        {
+            WerMetadata[Index].Key[0] = UNICODE_NULL;
+            hr = S_OK;
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&WerRegistrationLock);
+    return hr;
+}
