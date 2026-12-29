@@ -301,8 +301,27 @@ TestHalProc(VOID)
            "HalIsHyperThreadingEnabled should be FALSE with one active processor\n");
 }
 
+static VOID
+TestExtendedDivide(VOID)
+{
+    LARGE_INTEGER Value, Quotient;
+    ULONG Remainder = 0xaaaaaaaa;
+
+    Value.QuadPart = -1;
+    Quotient = RtlExtendedLargeIntegerDivide(Value, 3, &Remainder);
+    ok_eq_ulong(Quotient.HighPart, 0x55555555);
+    ok_eq_ulong(Quotient.LowPart, 0x55555555);
+    ok_eq_ulong(Remainder, 0);
+    Value.QuadPart = (LONGLONG)0x8000000000000000ULL;
+    Quotient = RtlExtendedLargeIntegerDivide(Value, 3, &Remainder);
+    ok_eq_ulong(Quotient.HighPart, 0x2aaaaaaa);
+    ok_eq_ulong(Quotient.LowPart, 0xaaaaaaaa);
+    ok_eq_ulong(Remainder, 2);
+}
+
 START_TEST(Win11NewKM)
 {
+    TestExtendedDivide();
     TestCompareUnicodeStrings();
     TestNumberOfSetBits();
     TestSuffixUnicodeString();

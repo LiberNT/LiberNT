@@ -312,6 +312,7 @@ extern void func_RtlImageDirectoryEntryToData(void);
 extern void func_RtlImageRvaToVa(void);
 extern void func_RtlGuidStringRoundTrip(void);
 extern void func_RtlIntSafe(void);
+extern void func_RtlIntegerMath(void);
 extern void func_RtlIsNameInExpression(void);
 extern void func_RtlIsNameLegalDOS8Dot3(void);
 extern void func_RtlLocale(void);
@@ -728,6 +729,7 @@ const struct test winetest_testlist[] =
     { "RtlImageRvaToVa",                func_RtlImageRvaToVa },
     { "RtlGuidStringRoundTrip", func_RtlGuidStringRoundTrip },
     { "RtlIntSafe",                     func_RtlIntSafe },
+    { "RtlIntegerMath",                 func_RtlIntegerMath },
     { "RtlIsNameInExpression",          func_RtlIsNameInExpression},
     { "RtlIsNameLegalDOS8Dot3",         func_RtlIsNameLegalDOS8Dot3 },
     { "RtlLocale",                      func_RtlLocale },
