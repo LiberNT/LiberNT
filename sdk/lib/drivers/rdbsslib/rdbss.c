@@ -8534,6 +8534,10 @@ RxPrefixClaim(
     {
         PQUERY_PATH_REQUEST QueryRequest;
 
+        /* MUP's thread waits for the server itself, so that cancelling the query reaches the wait */
+        SetFlag(RxContext->Flags, RX_CONTEXT_FLAG_WAIT);
+        ClearFlag(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION);
+
         /* Get parameters */
         QueryRequest = RxContext->CurrentIrpSp->Parameters.DeviceIoControl.Type3InputBuffer;
 

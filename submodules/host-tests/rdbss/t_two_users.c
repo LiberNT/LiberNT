@@ -117,6 +117,11 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
     return STATUS_SUCCESS;
 }
 
+NTSTATUS NTAPI FsRtlCancellableWaitForSingleObject(PVOID Object, PLARGE_INTEGER Timeout, PIRP Request)
+{
+    return KeWaitForSingleObject(Object, Executive, KernelMode, FALSE, Timeout);
+}
+
 static PV_NET_ROOT Open(ULONG User, PCWSTR Path, NTSTATUS *Status)
 {
     static ACCESS_STATE AccessState;

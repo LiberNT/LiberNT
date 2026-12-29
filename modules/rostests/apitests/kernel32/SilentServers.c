@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A server that does not answer keeps nobody from the other servers
+ * PURPOSE:     A server that does not answer keeps nobody from the other servers, nor from ending the wait
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -16,8 +16,35 @@
 static DWORD WINAPI
 AskServer(PVOID Path)
 {
-    GetFileAttributesW((PCWSTR)Path);
-    return 0;
+    return GetFileAttributesW((PCWSTR)Path) == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+}
+
+/* The client gives up on a server only much later: a thread that ends before that did not wait for it */
+static void
+TestEndedWaits(HELD_SERVER *Server, HANDLE Cancelled, HANDLE Terminated, HANDLE Other)
+{
+    HANDLE Events[2];
+    DWORD Result;
+
+    Events[1] = Server->Left;
+
+    ok(CancelSynchronousIo(Cancelled), "CancelSynchronousIo failed: %lu\n", GetLastError());
+    Events[0] = Cancelled;
+    Result = WaitForMultipleObjects(2, Events, FALSE, WAIT_LIMIT);
+    ok(Result == WAIT_OBJECT_0, "The cancelled thread still waits: %lu\n", Result);
+    if (Result == WAIT_OBJECT_0)
+    {
+        GetExitCodeThread(Cancelled, &Result);
+        ok(Result == ERROR_OPERATION_ABORTED, "The cancelled open ended with %lu\n", Result);
+    }
+
+    ok(TerminateThread(Terminated, 0x1234), "TerminateThread failed: %lu\n", GetLastError());
+    Events[0] = Terminated;
+    Result = WaitForMultipleObjects(2, Events, FALSE, WAIT_LIMIT);
+    ok(Result == WAIT_OBJECT_0, "The terminated thread still waits: %lu\n", Result);
+
+    Result = WaitForSingleObject(Other, 0);
+    ok(Result == WAIT_TIMEOUT, "A thread nobody cancelled ended: %lu\n", Result);
 }
 
 START_TEST(SilentServers)
@@ -62,6 +89,8 @@ START_TEST(SilentServers)
             break;
         }
     }
+    if (Count == SERVERS)
+        TestEndedWaits(&Server, Threads[SERVERS - 1], Threads[SERVERS - 2], Threads[SERVERS - 3]);
     EndHeldServer(&Server);
     for (i = 0; i < Count; i++)
     {

@@ -1247,6 +1247,62 @@ RxConstructNetRoot(
     return Status;
 }
 
+/* Ends with STATUS_CANCELLED once the request is cancelled; Event is not on the stack, which may be paged out */
+static
+NTSTATUS
+RxpWaitUnlessCancelled(
+    _Inout_ PRX_CONTEXT RxContext,
+    _In_ PKEVENT Event)
+{
+    PIRP Irp = RxContext->CurrentIrp;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+
+    Status = FsRtlCancellableWaitForSingleObject(Event, NULL, Irp);
+    if (Status != STATUS_SUCCESS)
+    {
+        ASSERT(Status == STATUS_CANCELLED || Status == STATUS_THREAD_IS_TERMINATING);
+        return STATUS_CANCELLED;
+    }
+
+    /* The wait took the cancel routine of the dispatch away */
+    if (Irp != NULL && Irp->Tail.Overlay.Thread == PsGetCurrentThread())
+    {
+        IoSetCancelRoutine(Irp, RxCancelRoutine);
+        if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
+        {
+            KeAcquireSpinLock(&RxStrucSupSpinLock, &OldIrql);
+            SetFlag(RxContext->Flags, RX_CONTEXT_FLAG_CANCELLED);
+            KeReleaseSpinLock(&RxStrucSupSpinLock, OldIrql);
+        }
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/* The connection goes on for whoever else waits for the server: the last callback finishes the SRV_CALL then */
+static
+BOOLEAN
+RxpAbandonSrvCallConstruction(
+    _Inout_ PMRX_SRVCALLDOWN_STRUCTURE Calldown)
+{
+    BOOLEAN Abandoned;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&RxStrucSupSpinLock, &OldIrql);
+    ASSERT(Calldown->RxContext != NULL);
+    Abandoned = (Calldown->NumberRemaining != 0);
+    if (Abandoned)
+    {
+        Calldown->RxContext = NULL;
+    }
+    KeReleaseSpinLock(&RxStrucSupSpinLock, OldIrql);
+
+    return Abandoned;
+}
+
 /*
  * @implemented
  */
@@ -1334,7 +1390,15 @@ RxConstructSrvCall(
     /* No async, start completion */
     if (!Async)
     {
-        KeWaitForSingleObject(&Calldown->FinishEvent, Executive, KernelMode, FALSE, NULL);
+        if (RxpWaitUnlessCancelled(RxContext, &Calldown->FinishEvent) != STATUS_SUCCESS)
+        {
+            if (RxpAbandonSrvCallConstruction(Calldown))
+            {
+                ASSERT(*LockHoldingState == LHS_LockNotHeld);
+                return STATUS_CANCELLED;
+            }
+            KeWaitForSingleObject(&Calldown->FinishEvent, Executive, KernelMode, FALSE, NULL);
+        }
 
         /* Finish construction - we'll notify mini-rdr it's the winner */
         Status = RxFinishSrvCallConstruction(Calldown);
@@ -1919,7 +1983,9 @@ RxCreateSrvCallCallBack(
         Calldown->BestFinisherOrdinal = Context->CallbackContextOrdinal;
         Calldown->BestFinisher = Context->RxDeviceObject;
     }
+    ASSERT(Calldown->NumberRemaining > 0);
     NumberRemaining = --Calldown->NumberRemaining;
+    RxContext = Calldown->RxContext;
     SrvCall->Status = Context->Status;
     KeReleaseSpinLock(&RxStrucSupSpinLock, OldIrql);
 
@@ -1930,14 +1996,13 @@ RxCreateSrvCallCallBack(
     }
 
     /* If that's not async, signal we're done */
-    RxContext = Calldown->RxContext;
-    if (!BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION))
+    if (RxContext != NULL && !BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION))
     {
         KeSetEvent(&Calldown->FinishEvent, IO_NETWORK_INCREMENT, FALSE);
         return;
     }
     /* If that's a mailslot, finish construction, no more to do */
-    else if (BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_CREATE_MAILSLOT))
+    else if (RxContext != NULL && BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_CREATE_MAILSLOT))
     {
         RxFinishSrvCallConstruction(Calldown);
         return;
@@ -3660,7 +3725,13 @@ RxFindOrConstructVirtualNetRoot(
     /* Otherwise, wait until the VNetRoot is stable */
     ASSERT(NodeType(VNetRoot) == RDBSS_NTC_V_NETROOT);
     DPRINT("Waiting for stable condition for: %p\n", VNetRoot);
-    RxWaitForStableVNetRoot(VNetRoot, RxContext);
+    RxWaitForStableCondition(&VNetRoot->Condition, &VNetRoot->TransitionWaitList, RxContext, &Status);
+    if (Status == STATUS_CANCELLED)
+    {
+        RxDereferenceVNetRoot(VNetRoot, LHS_LockNotHeld);
+        RxContext->Create.pVNetRoot = NULL;
+        return Status;
+    }
     /* It's all good, update the RX_CONTEXT with all our structs */
     if (VNetRoot->Condition == Condition_Good)
     {
@@ -3696,7 +3767,7 @@ RxFindOrCreateConnections(
     _Inout_ PLOCK_HOLDING_STATE LockState,
     _In_ PRX_CONNECTION_ID RxConnectionId)
 {
-    PVOID Container;
+    PVOID Container, Previous;
     PSRV_CALL SrvCall;
     PNET_ROOT NetRoot;
     PV_NET_ROOT VNetRoot;
@@ -3755,21 +3826,26 @@ RxFindOrCreateConnections(
 RetryLookup:
         ASSERT(*LockState != LHS_LockNotHeld);
 
-        /* If previous lookup left something, dereference it */
-        if (Container != NULL)
+        /* Look for our NetRoot in prefix table */
+        Previous = Container;
+        Container = RxPrefixTableLookupName(PrefixTable, FilePathName, &RemainingName, RxConnectionId);
+        DPRINT("Container %p for path %wZ\n", Container, FilePathName);
+
+        /* If previous lookup left something, dereference it, but only now: it may be what was found again */
+        if (Previous != NULL)
         {
-            switch (NodeType(Container))
+            switch (NodeType(Previous))
             {
                 case RDBSS_NTC_SRVCALL:
-                    RxDereferenceSrvCall(Container, *LockState);
+                    RxDereferenceSrvCall(Previous, *LockState);
                     break;
 
                 case RDBSS_NTC_NETROOT:
-                    RxDereferenceNetRoot(Container, *LockState);
+                    RxDereferenceNetRoot(Previous, *LockState);
                     break;
 
                 case RDBSS_NTC_V_NETROOT:
-                    RxDereferenceVNetRoot(Container, *LockState);
+                    RxDereferenceVNetRoot(Previous, *LockState);
                     break;
 
                 default:
@@ -3778,10 +3854,6 @@ RetryLookup:
                     break;
             }
         }
-
-        /* Look for our NetRoot in prefix table */
-        Container = RxPrefixTableLookupName(PrefixTable, FilePathName, &RemainingName, RxConnectionId);
-        DPRINT("Container %p for path %wZ\n", Container, FilePathName);
 
         while (TRUE)
         {
@@ -3812,9 +3884,15 @@ RetryLookup:
                     {
                         RxReleasePrefixTableLock(PrefixTable);
                         DPRINT("Waiting for stable condition for: %p\n", NetRoot);
-                        RxWaitForStableNetRoot(NetRoot, RxContext);
+                        RxWaitForStableCondition(&NetRoot->Condition, &NetRoot->TransitionWaitList, RxContext, &Status);
                         RxAcquirePrefixTableLockExclusive(PrefixTable, TRUE);
                         *LockState = LHS_ExclusiveLockHeld;
+
+                        if (Status == STATUS_CANCELLED)
+                        {
+                            RxDereferenceVNetRoot(VNetRoot, *LockState);
+                            _SEH2_LEAVE;
+                        }
 
                         /* Now that's it's ok, retry lookup to find what we want */
                         if (NetRoot->Condition == Condition_Good)
@@ -3865,9 +3943,15 @@ RetryLookup:
                     {
                         RxReleasePrefixTableLock(PrefixTable);
                         DPRINT("Waiting for stable condition for: %p\n", SrvCall);
-                        RxWaitForStableSrvCall(SrvCall, RxContext);
+                        RxWaitForStableCondition(&SrvCall->Condition, &SrvCall->TransitionWaitList, RxContext, &Status);
                         RxAcquirePrefixTableLockExclusive(PrefixTable, TRUE);
                         *LockState = LHS_ExclusiveLockHeld;
+
+                        if (Status == STATUS_CANCELLED)
+                        {
+                            RxDereferenceSrvCall(SrvCall, *LockState);
+                            _SEH2_LEAVE;
+                        }
 
                         /* It went good, loop again to find what we look for */
                         if (SrvCall->Condition == Condition_Good)
@@ -4139,7 +4223,7 @@ RxFinishSrvCallConstruction(
 
     SrvCall = (PSRV_CALL)Calldown->SrvCall;
     Context = Calldown->RxContext;
-    PrefixTable = Context->RxDeviceObject->pRxNetNameTable;
+    PrefixTable = SrvCall->RxDeviceObject->pRxNetNameTable;
 
     /* We have a winner, notify him */
     if (Calldown->BestFinisher != NULL)
@@ -4171,6 +4255,14 @@ RxFinishSrvCallConstruction(
     RxAcquirePrefixTableLockExclusive(PrefixTable, TRUE);
     RxTransitionSrvCall(SrvCall, Condition);
     RxFreePoolWithTag(Calldown, RX_SRVCALL_POOLTAG);
+
+    /* The caller was cancelled and is gone: if nobody else holds the server, it ends here */
+    if (Context == NULL)
+    {
+        RxDereferenceSrvCall(SrvCall, LHS_ExclusiveLockHeld);
+        RxReleasePrefixTableLock(PrefixTable);
+        return Status;
+    }
 
     /* If async, finish it here, otherwise, caller has already finished the stuff */
     if (BooleanFlagOn(Context->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION))
@@ -9007,7 +9099,33 @@ RxWaitForStableCondition(
         /* We don't post on stable, so, just wait... */
         if (Wait)
         {
-            RxWaitSync(RxContext);
+            if (AsyncStatus == &LocalStatus)
+            {
+                RxWaitSync(RxContext);
+                return;
+            }
+
+            SetFlag(RxContext->Flags, RX_CONTEXT_FLAG_SYNC_EVENT_WAITERS);
+            *AsyncStatus = RxpWaitUnlessCancelled(RxContext, &RxContext->SyncEvent);
+            if (*AsyncStatus != STATUS_SUCCESS)
+            {
+                /* Until the condition is stable the context is on the list; from then on it is being woken */
+                RxAcquireSerializationMutex();
+                Wait = StableCondition(*Condition);
+                if (!Wait)
+                {
+                    RemoveEntryList(&RxContext->RxContextSerializationQLinks);
+                    RxContext->RxContextSerializationQLinks.Flink = NULL;
+                    RxContext->RxContextSerializationQLinks.Blink = NULL;
+                    ClearFlag(RxContext->Flags, RX_CONTEXT_FLAG_IN_SERIALIZATION_QUEUE | RX_CONTEXT_FLAG_SYNC_EVENT_WAITERS);
+                }
+                RxReleaseSerializationMutex();
+
+                if (Wait)
+                {
+                    KeWaitForSingleObject(&RxContext->SyncEvent, Executive, KernelMode, FALSE, NULL);
+                }
+            }
         }
     }
 }
