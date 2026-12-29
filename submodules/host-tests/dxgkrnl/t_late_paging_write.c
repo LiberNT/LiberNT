@@ -566,7 +566,7 @@ OwnerLeavesLater(VOID)
     NewAllocation(&Old, NULL);
     HOST_CHECK(MakeResident(&Old) == STATUS_SUCCESS && Holds(&Old, 0));
     CardRuns = FALSE;
-    HOST_CHECK(DxgkpVidMmZeroFillPlacement(Adapter, &Old) == STATUS_IO_TIMEOUT);
+    HOST_CHECK(DxgkpVidMmZeroFillPlacement(Adapter, &Old, NULL) == STATUS_IO_TIMEOUT);
     DxgkpVidMmReleaseSegmentPlacement(&Old);
     NewAllocation(&New, NewMemory);
     Status = MakeResident(&New);
@@ -958,9 +958,106 @@ ResetDuringCleanup(VOID)
     Finish();
 }
 
+static BOOLEAN
+ReadsZero(PDXGKVMM_ALLOCATION Allocation)
+{
+    PUCHAR Contents = Allocation->Resident ? Video + Allocation->SegmentOffset : Allocation->SystemMemory;
+    ULONG Index;
+
+    for (Index = 0; Index < SIZE; Index++)
+    {
+        if (Contents[Index] != 0)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+typedef struct _NEW_SURFACE
+{
+    PCSTR Name;
+    ULONG Parts, FailPass, FailSubmission;
+    BOOLEAN CardAnswers, Kernel, Hidden, Stopping, Primary, InSystemMemory;
+} NEW_SURFACE;
+
+static VOID
+NewSurface(const NEW_SURFACE *Case)
+{
+    DXGK_CREATEALLOCATIONFLAGS Flags = {0};
+    PDXGKVMM_ALLOCATION Allocation = NULL;
+    DXGK_ALLOCATIONINFO Info;
+    DXGKRNL_DEVICE Device;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    Setup(Case->Parts);
+    CardRuns = Case->CardAnswers;
+    FailingPass = Case->FailPass;
+    FailingSubmission = Case->FailSubmission;
+    Segment.Flags.CpuVisible = !Case->Hidden;
+    Adapter->SubmitDmaStopping = Case->Stopping;
+    Adapter->NumberOfVideoPresentSources = 1;
+    RtlZeroMemory(&Device, sizeof(Device));
+    Device.Adapter = Adapter;
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.Size = SIZE;
+    Info.SupportedWriteSegmentSet = 1;
+    Info.PreferredSegment.SegmentId0 = 1;
+    Status = DxgkpVidMmCreateAllocationTracked(Adapter, Case->Kernel ? NULL : &Device, &Info, NULL, 0, NULL, Flags,
+                                               Case->Primary ? 0 : D3DDDI_ID_UNINITIALIZED, FALSE, &Handle, NULL, &Allocation);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: the surface is not created: 0x%08x", Case->Name, (unsigned)Status);
+    if (NT_SUCCESS(Status))
+    {
+        HOST_CHECK_MSG(Allocation->Resident == !Case->InSystemMemory, "%s: in video memory: %u", Case->Name, Allocation->Resident);
+        if (!Case->Kernel || Case->InSystemMemory)
+            HOST_CHECK_MSG(ReadsZero(Allocation), "%s: the surface shows old contents", Case->Name);
+        FailingPass = FailingSubmission = 0;
+        Adapter->SubmitDmaStopping = 0;
+        if (Case->Hidden)
+            CardRuns = TRUE;
+        if (!Allocation->Resident)
+        {
+            RtlFillMemory(Allocation->SystemMemory, SIZE, NEW_DATA);
+            Status = MakeResident(Allocation);
+            if (Case->Parts == 1 && PacketCount != 0)
+            {
+                HOST_CHECK_MSG(Status == STATUS_NO_MEMORY && !Allocation->Resident, "%s: 0x%08x while the clear is out", Case->Name, (unsigned)Status);
+                RunCard();
+                if (!Allocation->Resident)
+                    Status = MakeResident(Allocation);
+            }
+            HOST_CHECK_MSG(Status == STATUS_SUCCESS && Holds(Allocation, NEW_DATA), "%s: the first use fails: 0x%08x", Case->Name, (unsigned)Status);
+            RunCard();
+            HOST_CHECK_MSG(Holds(Allocation, NEW_DATA), "%s: the late clear changed the surface", Case->Name);
+        }
+        RunCard();
+        RemoveEntryList(&Allocation->GlobalAllocationEntry);
+        DxgkpVidMmReleaseSegmentPlacement(Allocation);
+        Reset();
+        HOST_CHECK(Ledger.VidMmCore.LiveRangeCount == 0 && Ledger.VidMmCore.Segments[0].UsedSize == 0);
+    }
+    Finish();
+}
+
+static const NEW_SURFACE NewSurfaces[] =
+{
+    { "a cleared surface", PARTS, .CardAnswers = TRUE },
+    { "a clear that is not done in time", PARTS, .InSystemMemory = TRUE },
+    { "a clear that is not described to its end", PARTS, .FailPass = 3, .InSystemMemory = TRUE },
+    { "a clear that is not sent", PARTS, .FailSubmission = 1, .InSystemMemory = TRUE },
+    { "a clear that is not done in time, only the old place is free", 1, .InSystemMemory = TRUE },
+    { "a primary of a program", PARTS, .Primary = TRUE, .InSystemMemory = TRUE },
+    { "video memory that only the card can write", PARTS, .Hidden = TRUE, .InSystemMemory = TRUE },
+    { "an adapter that stops", PARTS, .Stopping = TRUE, .InSystemMemory = TRUE },
+    { "a primary of the kernel", PARTS, .Kernel = TRUE, .Primary = TRUE, .InSystemMemory = TRUE },
+    { "a primary of the kernel that only the card can write", PARTS, .Kernel = TRUE, .Primary = TRUE, .Hidden = TRUE },
+    { "a primary of the kernel while the adapter stops", PARTS, .Kernel = TRUE, .Primary = TRUE, .Stopping = TRUE },
+};
+
 int
 main(void)
 {
+    ULONG Index;
+
     LateWrite("fill", FALSE, 0, 0, FALSE);
     LateWrite("upload", TRUE, 0, 0, FALSE);
     LateWrite("fill that is not described to its end", FALSE, 3, 0, FALSE);
@@ -992,5 +1089,8 @@ main(void)
     LockedMemoryOutlivesDriver("locked memory, unlocked before the driver is gone", FALSE);
     LockedMemoryOutlivesDriver("locked memory, unlocked after the driver is gone", TRUE);
     ResetDuringCleanup();
+
+    for (Index = 0; Index < RTL_NUMBER_OF(NewSurfaces); Index++)
+        NewSurface(&NewSurfaces[Index]);
     return HOST_CHECK_DONE();
 }
