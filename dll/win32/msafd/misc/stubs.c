@@ -67,6 +67,7 @@ WSPAcceptEx(
 {
     AFD_SUPER_ACCEPT_INFO AcceptInfo;
     PIO_STATUS_BLOCK IOSB;
+    PSOCKET_INFORMATION AcceptSocket;
     PVOID ApcContext = NULL;
     NTSTATUS Status;
 
@@ -82,7 +83,8 @@ WSPAcceptEx(
         return FALSE;
     }
 
-    if (!GetSocketStructure(sAcceptSocket))
+    AcceptSocket = GetSocketStructure(sAcceptSocket);
+    if (!AcceptSocket)
     {
         SetLastError(WSAENOTSOCK);
         return FALSE;
@@ -93,6 +95,9 @@ WSPAcceptEx(
         SetLastError(WSAEFAULT);
         return FALSE;
     }
+
+    if (AcceptSocket->SharedData->State == SocketOpen)
+        AcceptSocket->SharedData->ContextUpdatePending = TRUE;
 
     AcceptInfo.AcceptHandle = (HANDLE)sAcceptSocket;
     AcceptInfo.ReceiveDataLength = dwReceiveDataLength;

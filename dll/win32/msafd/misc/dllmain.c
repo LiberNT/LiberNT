@@ -2300,6 +2300,7 @@ WSPConnect(SOCKET Handle,
     PAFD_CONNECT_INFO          ConnectInfo = NULL;
     PSOCKET_INFORMATION        Socket;
     NTSTATUS                   Status;
+    BOOLEAN                    UpdatePending;
     INT                        Errno;
     ULONG                      ConnectDataLength;
     ULONG                      InConnectDataLength;
@@ -2472,6 +2473,8 @@ WSPConnect(SOCKET Handle,
     }
 
     Socket->SharedData->NonBlockingConnect = Socket->SharedData->NonBlocking;
+    UpdatePending = Socket->SharedData->ContextUpdatePending;
+    Socket->SharedData->ContextUpdatePending = FALSE;
     IOSB->Status = STATUS_PENDING;
     IOSB->Information = 0;
 
@@ -2486,6 +2489,8 @@ WSPConnect(SOCKET Handle,
                                    connectionInfoSize,
                                    NULL,
                                    0);
+    if (!NT_SUCCESS(Status))
+        Socket->SharedData->ContextUpdatePending = UpdatePending;
     if (Socket->SharedData->NonBlocking)
     {
         if (Status == STATUS_PENDING)
@@ -2621,6 +2626,7 @@ WSPConnectEx(
     PAFD_SUPER_CONNECT_INFO ConnectInfo = NULL;
     PSOCKET_INFORMATION Socket;
     NTSTATUS Status;
+    BOOLEAN UpdatePending;
     int SocketDataLength;
     UCHAR Buffer[128];
 
@@ -2689,6 +2695,8 @@ WSPConnectEx(
 
     /* Send IOCTL */
     Socket->SharedData->NonBlockingConnect = FALSE;
+    UpdatePending = Socket->SharedData->ContextUpdatePending;
+    Socket->SharedData->ContextUpdatePending = TRUE;
     Status = NtDeviceIoControlFile((HANDLE)Handle,
                                    lpOverlapped->hEvent,
                                    NULL,
@@ -2699,6 +2707,8 @@ WSPConnectEx(
                                    FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress.Address[0].Address[SocketDataLength]),
                                    lpSendBuffer,
                                    dwSendDataLength);
+    if (!NT_SUCCESS(Status))
+        Socket->SharedData->ContextUpdatePending = UpdatePending;
 
     SetLastError(TranslateNtStatusError(Status));
 
@@ -2726,6 +2736,12 @@ WSPShutdown(SOCKET Handle,
     {
        if (lpErrno) *lpErrno = WSAENOTSOCK;
        return SOCKET_ERROR;
+    }
+
+    if (Socket->SharedData->State != SocketConnected && Socket->SharedData->ContextUpdatePending)
+    {
+        if (lpErrno) *lpErrno = WSAENOTCONN;
+        return SOCKET_ERROR;
     }
 
     DisconnectInfo.DisconnectType = MsafdDisconnectType(HowTo);
@@ -2945,7 +2961,8 @@ WSPGetPeerName(IN SOCKET s,
     }
 
     /* A nonblocking connect completes in AFD before its completion reaches this thread */
-    if (Socket->SharedData->State != SocketConnected && !MsafdAfdReportsConnected(Socket))
+    if (Socket->SharedData->State != SocketConnected &&
+        (Socket->SharedData->ContextUpdatePending || !MsafdAfdReportsConnected(Socket)))
     {
         if (lpErrno) *lpErrno = WSAENOTCONN;
         return SOCKET_ERROR;
@@ -5148,6 +5165,7 @@ int CreateContext(PSOCKET_INFORMATION Socket)
 
     /* Create Context */
     ContextData.SharedData = *Socket->SharedData;
+    ContextData.SharedData.ContextUpdatePending = FALSE;
     ContextData.SizeOfHelperData = 0;
     RtlCopyMemory (&ContextData.LocalAddress,
                    Socket->LocalAddress,
