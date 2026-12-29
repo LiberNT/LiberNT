@@ -239,6 +239,32 @@ int main(void)
     HOST_CHECK(Scans > 1);
     HOST_CHECK(Lifted(CROWD) == 1 && StillQueued(0) == CROWD - 1);
 
+    /* The entire prefix already visited leaves the queue. New preemptions
+     * fill the head again before the next scan. The tail has never run. */
+    Reset();
+    Starved = Queue(0, 0, 4000, FALSE);
+    for (Index = 1; Index < CROWD; ++Index)
+        Queue(Index, 0, 1, TRUE);
+    KiScanReadyQueues();
+    HOST_CHECK(Starved->Priority == 8);
+    HostIrql = SYNCH_LEVEL;
+    KiAcquirePrcbLock(&Pcr[0].Prcb);
+    for (Index = 1; Index < CROWD; ++Index)
+    {
+        KiReadyQueueRemove(&Pcr[0].Prcb, &Crowd[Index], 8);
+        Crowd[Index].State = Standby;
+    }
+    for (Index = 1; Index < CROWD; ++Index)
+    {
+        Crowd[Index].State = Ready;
+        KiReadyQueueInsert(&Pcr[0].Prcb, &Crowd[Index], 8, TRUE);
+    }
+    KiReleasePrcbLock(&Pcr[0].Prcb);
+    HostIrql = PASSIVE_LEVEL;
+    KiScanReadyQueues();
+    HOST_CHECK(Starved->Priority == 15 && Starved->BasePriority == 8);
+    HOST_CHECK(StillQueued(0) == CROWD - 1 && Lifted(CROWD) == 1);
+
     /* However many threads of lower priority stand below it: the scans get to a starved one */
     for (Preempted = 1; Preempted < CROWD; Preempted++)
     {
