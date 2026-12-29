@@ -298,6 +298,7 @@ MupAllocateMasterQueryContext(VOID)
     InitializeListHead(&MasterQueryContext->QueryPathList);
     InitializeListHead(&MasterQueryContext->MQCListEntry);
     ExInitializeResourceLite(&MasterQueryContext->QueryPathListLock);
+    KeInitializeEvent(&MasterQueryContext->QueryAnswered, SynchronizationEvent, FALSE);
 
     return MasterQueryContext;
 }
@@ -2125,52 +2126,7 @@ QueryPathCompletionRoutine(PDEVICE_OBJECT DeviceObject,
     {
         Prefix = MasterQueryContext->Prefix;
 
-        /* Check if we already found a provider from a previous iteration */
-        if (MasterQueryContext->LatestProvider != NULL)
-        {
-           /* If the current provider has a lower priority (ie, a greater order), then, bailout and keep previous one */
-            if (QueryContext->UncProvider->ProviderOrder >= MasterQueryContext->LatestProvider->ProviderOrder)
-            {
-                MupDereferenceUncProvider(QueryContext->UncProvider);
-                goto Cleanup;
-            }
-
-            /* Otherwise, if the prefix was in the prefix table, just drop it:
-             * we have a provider which supersedes the accepted prefix, so leave
-             * room for the new prefix/provider
-             */
-            ExAcquireResourceExclusiveLite(&MupPrefixTableLock, TRUE);
-            if (Prefix->InTable)
-            {
-                RtlRemoveUnicodePrefix(&MupPrefixTable, &Prefix->PrefixTableEntry);
-                RemoveEntryList(&Prefix->PrefixListEntry);
-                Prefix->InTable = FALSE;
-            }
-            ExReleaseResourceLite(&MupPrefixTableLock);
-
-            Prefix->KeepExtraRef = FALSE;
-
-            /* Release data associated with the current prefix, if any
-             * We'll renew them with the new accepted prefix
-             */
-            if (Prefix->AcceptedPrefix.Length != 0 && Prefix->AcceptedPrefix.Buffer != NULL)
-            {
-                ExFreePoolWithTag(Prefix->AcceptedPrefix.Buffer, TAG_MUP);
-                Prefix->AcceptedPrefix.MaximumLength = 0;
-                Prefix->AcceptedPrefix.Length = 0;
-                Prefix->AcceptedPrefix.Buffer = NULL;
-                Prefix->ExternalAlloc = FALSE;
-            }
-
-            /* If there was also a provider, drop it, the new one
-             * is different
-             */
-            if (Prefix->UncProvider != NULL)
-            {
-                MupDereferenceUncProvider(Prefix->UncProvider);
-                Prefix->UncProvider = NULL;
-            }
-        }
+        ASSERT(MasterQueryContext->LatestProvider == NULL);
 
         /* Now, set our information about the provider that accepted the prefix */
         MasterQueryContext->LatestProvider = QueryContext->UncProvider;
@@ -2273,12 +2229,12 @@ QueryPathCompletionRoutine(PDEVICE_OBJECT DeviceObject,
         }
     }
 
-Cleanup:
     ExFreePoolWithTag(QueryResponse, TAG_MUP);
     ExFreePoolWithTag(QueryContext, TAG_MUP);
     IoFreeIrp(Irp);
 
     ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
+    KeSetEvent(&MasterQueryContext->QueryAnswered, IO_NO_INCREMENT, FALSE);
     MupDereferenceMasterQueryContext(MasterQueryContext);
 
     return STATUS_MORE_PROCESSING_REQUIRED;
@@ -2342,7 +2298,7 @@ CreateRedirectedFile(PIRP Irp,
     PQUERY_PATH_CONTEXT QueryContext;
     PQUERY_PATH_REQUEST QueryPathRequest;
     PUNICODE_PREFIX_TABLE_ENTRY TableEntry;
-    BOOLEAN Locked, Referenced, BreakOnFirst;
+    BOOLEAN Locked, Referenced, Claimed;
 
     /* We cannot open a file without a name */
     if (FileObject->FileName.Length == 0)
@@ -2364,7 +2320,7 @@ CreateRedirectedFile(PIRP Irp,
     DPRINT("Request for opening: %wZ\n", &FileObject->FileName);
 
     Referenced = FALSE;
-    BreakOnFirst = TRUE;
+    Claimed = FALSE;
     Status = STATUS_BAD_NETWORK_PATH;
 
     ExAcquireResourceExclusiveLite(&MupPrefixTableLock, TRUE);
@@ -2498,7 +2454,7 @@ CreateRedirectedFile(PIRP Irp,
             ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
             Locked = TRUE;
 
-            /* Now, we will browse all the providers we know, to ask for their accepted prefix regarding the path */
+            /* Ask the providers for their accepted prefix one after another, in ProviderOrder, until one claims the path */
             for (Entry = MupProviderList.Flink; Entry != &MupProviderList; Entry = Entry->Flink)
             {
                 UncProvider = CONTAINING_RECORD(Entry, MUP_UNC, ProviderListEntry);
@@ -2612,7 +2568,9 @@ CreateRedirectedFile(PIRP Irp,
                     /* Query the provider !*/
                     DPRINT("Requesting UNC provider: %wZ\n", &UncProvider->DeviceName);
                     DPRINT("Calling: %wZ\n", &UncProvider->DeviceObject->DriverObject->DriverName);
-                    Status = IoCallDriver(UncProvider->DeviceObject, QueryIrp);
+                    IoCallDriver(UncProvider->DeviceObject, QueryIrp);
+                    KeWaitForSingleObject(&MasterQueryContext->QueryAnswered, Executive, KernelMode, FALSE, NULL);
+                    Claimed = (MasterQueryContext->LatestProvider != NULL);
                 }
 
                 ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
@@ -2622,13 +2580,10 @@ CreateRedirectedFile(PIRP Irp,
                 MupDereferenceUncProvider(UncProvider);
                 Referenced = FALSE;
 
-                /* If query went fine on the first request, just break and leave */
-                if (BreakOnFirst && Status == STATUS_SUCCESS)
+                if (Claimed)
                 {
                     break;
                 }
-
-                BreakOnFirst = FALSE;
             }
         }
         _SEH2_FINALLY
