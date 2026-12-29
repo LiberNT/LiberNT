@@ -3479,6 +3479,18 @@ _At_(Destination->Buffer, _Out_bytecap_(Destination->MaximumLength))
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlExpandEnvironmentStrings(
+    _In_opt_ PVOID Environment,
+    _In_reads_(SourceLength) PCWSTR Source,
+    _In_ SIZE_T SourceLength,
+    _Out_writes_(DestinationLength) PWSTR Destination,
+    _In_ SIZE_T DestinationLength,
+    _Out_opt_ PSIZE_T ReturnLength
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlExpandEnvironmentStrings_U(
     _In_z_ PWSTR Environment,
     _In_ PUNICODE_STRING Source,
