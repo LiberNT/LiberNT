@@ -673,6 +673,61 @@ DxgkpVidMmOwner(_In_opt_ PDXGKRNL_ADAPTER Adapter)
     return &Adapter->Mms2VidMmInterface;
 }
 
+static VOID
+DxgkpVidMmReleaseHeldPlacements(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGMMS2_VIDMM_INTERFACE_V1 VidMm,
+    _In_ BOOLEAN All)
+{
+    ULONG Released;
+    LONG Remaining;
+
+    if (ReadAcquire(&Adapter->HeldPlacements) == 0)
+        return;
+    Released = VidMm->ReleaseHeldPlacements(VidMm->VidMmHandle, All ? 0 : DxgkPagingNewestFinishedFence(Adapter), All);
+    if (Released == 0)
+        return;
+    Remaining = InterlockedExchangeAdd(&Adapter->HeldPlacements, -(LONG)Released) - (LONG)Released;
+    ASSERT(Remaining >= 0);
+    UNREFERENCED_PARAMETER(Remaining);
+}
+
+static NTSTATUS
+DxgkpVidMmReservePlacement(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGMMS2_VIDMM_INTERFACE_V1 VidMm,
+    _In_ ULONG SegmentIndex,
+    _In_ const DXGMMS2_VIDMM_RESERVE_INFO_V1 *Info,
+    _Out_ PULONGLONG Offset)
+{
+    DxgkpVidMmReleaseHeldPlacements(Adapter, VidMm, FALSE);
+    return VidMm->ReservePlacement(VidMm->VidMmHandle, SegmentIndex, Info, Offset);
+}
+
+/* The GPU may still write a range whose paging work was given up */
+static VOID
+DxgkpVidMmGiveBackPlacement(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ PDXGMMS2_VIDMM_INTERFACE_V1 VidMm,
+    _In_ ULONG SegmentIndex)
+{
+    PDXGKRNL_ADAPTER Adapter = Allocation->Adapter;
+    ULONGLONG OwnerCookie = (ULONGLONG)(ULONG_PTR)Allocation;
+    ULONG FenceId = Allocation->UnfinishedPagingFenceId;
+    NTSTATUS Status;
+
+    if (FenceId == 0 || DxgkPagingFenceCompleted(Adapter, FenceId))
+    {
+        (VOID)VidMm->ReleasePlacement(VidMm->VidMmHandle, SegmentIndex, OwnerCookie);
+        return;
+    }
+    InterlockedIncrement(&Adapter->HeldPlacements);
+    Status = VidMm->HoldPlacement(VidMm->VidMmHandle, SegmentIndex, OwnerCookie, FenceId);
+    ASSERT(NT_SUCCESS(Status));
+    if (!NT_SUCCESS(Status))
+        InterlockedDecrement(&Adapter->HeldPlacements);
+}
+
 FORCEINLINE
 ULONGLONG
 VidMmSegmentPlacementLimit(
@@ -6593,6 +6648,7 @@ DxgkpVidMmRetireOwnerLedger(
 
     if (VidMm == NULL)
         return;
+    DxgkpVidMmReleaseHeldPlacements(Adapter, VidMm, TRUE);
     /* A firmware framebuffer the miniport never released is ours to give
      * back; the ledger reports any survivor as a disagreement. */
     if (Adapter->Segments != NULL)
@@ -11411,7 +11467,7 @@ DxgkVidMmTryPlaceInSegment(
     if (InterlockedCompareExchange(&Allocation->ResidencyReferenceCount, 0, 0) != 0)
         Info.Flags |= DXGMMS2_VIDMM_RANGE_RESIDENCY_REFERENCED;
 
-    Status = VidMm->ReservePlacement(VidMm->VidMmHandle, Segment->SegmentId - 1, &Info, &Offset);
+    Status = DxgkpVidMmReservePlacement(Allocation->Adapter, VidMm, Segment->SegmentId - 1, &Info, &Offset);
     if (!NT_SUCCESS(Status))
         return Status;
     /* An eviction may have given this range back after the first check. */
@@ -11555,7 +11611,8 @@ DxgkpVidMmEndSegmentPlacement(
     /* dxgmms2 reclaims the space; dxgkrnl only reports that it is done. */
     VidMm = DxgkpVidMmOwner(Adapter);
     if (VidMm != NULL)
-        (VOID)VidMm->ReleasePlacement(VidMm->VidMmHandle, SegmentIndex, (ULONGLONG)(ULONG_PTR)Allocation);
+        DxgkpVidMmGiveBackPlacement(Allocation, VidMm, SegmentIndex);
+    Allocation->UnfinishedPagingFenceId = 0;
 
     /* A new page table may only fit into the space that was just given back. */
     if (!Rewritten)
@@ -15844,10 +15901,7 @@ DxgkVidMmReserveApertureRange(
     Info.Size = Size;
     Info.Alignment = Alignment;
     Info.OwnerCookie = OwnerCookie;
-    Status = VidMm->ReservePlacement(VidMm->VidMmHandle,
-                                     SegmentId - 1,
-                                     &Info,
-                                     &Offset);
+    Status = DxgkpVidMmReservePlacement(Adapter, VidMm, SegmentId - 1, &Info, &Offset);
     if (!NT_SUCCESS(Status))
         return Status;
     if ((Offset & (PAGE_SIZE - 1)) != 0 ||
@@ -16038,7 +16092,7 @@ DxgkVidMmPlaceLocalPageTable(
     Info.Size = Size;
     Info.Alignment = Alignment;
     Info.OwnerCookie = OwnerCookie;
-    Status = VidMm->ReservePlacement(VidMm->VidMmHandle, SegmentId - 1, &Info, &Offset);
+    Status = DxgkpVidMmReservePlacement(Adapter, VidMm, SegmentId - 1, &Info, &Offset);
     if (!NT_SUCCESS(Status))
         return Status;
     if ((Offset & (PAGE_SIZE - 1)) != 0 ||
@@ -16139,7 +16193,7 @@ DxgkVidMmReserveSegmentRange(
     Info.Size = Size;
     Info.Alignment = Alignment;
     Info.OwnerCookie = OwnerCookie;
-    Status = VidMm->ReservePlacement(VidMm->VidMmHandle, SegmentId - 1, &Info, &Offset);
+    Status = DxgkpVidMmReservePlacement(Adapter, VidMm, SegmentId - 1, &Info, &Offset);
     if (!NT_SUCCESS(Status))
         return Status;
     if ((Offset & (Alignment - 1)) != 0 ||
@@ -16892,6 +16946,9 @@ DxgkVidMmRecoverFromTimeout(
     }
 
     DxgkpVidMmReleaseAllocationSnapshot(&Snapshot);
+    /* The reset ended the paging work that this memory was held back for. */
+    if (DxgkpVidMmOwner(Adapter) != NULL)
+        DxgkpVidMmReleaseHeldPlacements(Adapter, DxgkpVidMmOwner(Adapter), TRUE);
     /* The reset drops every GPU mapping, so nothing reaches the freed memory any more. */
     InterlockedExchange(&Adapter->StaleMappingsUntilReset, 0);
     return FirstFailure;
