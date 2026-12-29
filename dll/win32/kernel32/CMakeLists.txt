@@ -107,7 +107,7 @@ list(APPEND SOURCE
     client/file/filemap.c
     client/file/filenames.c
     client/file/find.c
-    client/file/hardlink.c
+    client/file/links.c
     client/file/completion.c
     client/file/hfile.c
     client/file/rangelock.c
