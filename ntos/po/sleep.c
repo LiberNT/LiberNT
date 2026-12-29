@@ -42,7 +42,9 @@ typedef struct _POP_SLEEP_TRAVERSE
     POWER_ACTION PowerAction;
     SYSTEM_POWER_STATE_CONTEXT StateContext;
     PDEVICE_OBJECT PowerDevice;
-    PDEVICE_OBJECT PowerOffPdo;
+    PLIST_ENTRY Devices;
+    struct _POP_SLEEP_IRP_CONTEXT *PowerOff;
+    ULONG Skip;
     ULONG Level;
     UCHAR MinorFunction;
     NTSTATUS Status;
@@ -52,7 +54,12 @@ typedef struct _POP_SLEEP_TRAVERSE
 
 typedef struct _POP_SLEEP_IRP_CONTEXT
 {
+    LIST_ENTRY Link;
+    struct _POP_SLEEP_IRP_CONTEXT *Parent;
     PPOP_SLEEP_TRAVERSE Traverse;
+    PIRP Irp;
+    ULONG Level;
+    BOOLEAN Pageable;
     PDEVICE_NODE DeviceNode;
     PDEVICE_OBJECT PhysicalDeviceObject;
     PDEVICE_OBJECT TopDeviceObject;
@@ -762,15 +769,16 @@ PopSleepDeepestLevelTraverse(
 static
 VOID
 PopSleepRecordStatus(
-    _Inout_ PPOP_SLEEP_TRAVERSE Traverse,
-    _In_ PDEVICE_NODE DeviceNode,
+    _Inout_ PPOP_SLEEP_IRP_CONTEXT Request,
     _In_ NTSTATUS Status)
 {
+    PPOP_SLEEP_TRAVERSE Traverse = Request->Traverse;
+
     if (Status == STATUS_NOT_SUPPORTED || NT_SUCCESS(Status))
         return;
 
     DPRINT1("%wZ failed the S%u %s request: 0x%08lx\n",
-            &DeviceNode->InstancePath,
+            &Request->DeviceNode->InstancePath,
             Traverse->SystemState - PowerSystemWorking,
             Traverse->MinorFunction == IRP_MN_QUERY_POWER ? "query" : "set",
             Status);
@@ -789,19 +797,39 @@ PopSleepIrpCompletion(
 {
     PPOP_SLEEP_IRP_CONTEXT IrpContext = Context;
     PPOP_SLEEP_TRAVERSE Traverse = IrpContext->Traverse;
+    LONG Pending;
 
     UNREFERENCED_PARAMETER(DeviceObject);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(IrpContext->Irp == Irp);
+    ASSERT(IrpContext->Level == Traverse->Level);
 
-    PopSleepRecordStatus(Traverse, IrpContext->DeviceNode, Irp->IoStatus.Status);
-    IoFreeIrp(Irp);
-    ObDereferenceObject(IrpContext->PhysicalDeviceObject);
-    ObDereferenceObject(IrpContext->TopDeviceObject);
-    ExFreePoolWithTag(IrpContext, POP_SLEEP_TAG);
-
-    if (InterlockedDecrement(&Traverse->Pending) == 0)
+    PopSleepRecordStatus(IrpContext, Irp->IoStatus.Status);
+    Pending = InterlockedDecrement(&Traverse->Pending);
+    ASSERT(Pending >= 0);
+    if (Pending == 0)
         KeSetEvent(&Traverse->Event, IO_NO_INCREMENT, FALSE);
 
     return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static
+VOID
+PopFreeDevicePowerIrps(
+    _Inout_ PLIST_ENTRY Devices)
+{
+    PPOP_SLEEP_IRP_CONTEXT Request;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    while (!IsListEmpty(Devices))
+    {
+        Request = CONTAINING_RECORD(RemoveTailList(Devices), POP_SLEEP_IRP_CONTEXT, Link);
+        IoFreeIrp(Request->Irp);
+        ObDereferenceObject(Request->PhysicalDeviceObject);
+        if (Request->TopDeviceObject)
+            ObDereferenceObject(Request->TopDeviceObject);
+        ExFreePoolWithTag(Request, POP_SLEEP_TAG);
+    }
 }
 
 static
@@ -810,58 +838,188 @@ PopSleepDeviceTraverse(
     _In_ PDEVICE_NODE DeviceNode,
     _In_ PVOID Context)
 {
-    static const UNICODE_STRING AcpiService = RTL_CONSTANT_STRING(L"acpi");
-    PPOP_SLEEP_TRAVERSE Traverse = Context;
-    PPOP_SLEEP_IRP_CONTEXT IrpContext;
-    PDEVICE_OBJECT TopDeviceObject;
-    PIO_STACK_LOCATION Stack;
+    PLIST_ENTRY Devices = Context;
+    PPOP_SLEEP_IRP_CONTEXT Request, Parent = NULL;
+    PDEVICE_OBJECT Top;
+    PDEVICE_NODE Node;
     PIRP Irp;
 
-    if (DeviceNode->Level != Traverse->Level || !PopSleepIsActiveNode(DeviceNode))
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!PopSleepIsActiveNode(DeviceNode))
         return STATUS_SUCCESS;
+
+    ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+    ASSERT(DeviceNode->Level > 0);
+    Top = IoGetAttachedDeviceReference(DeviceNode->PhysicalDeviceObject);
+    Request = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Request), POP_SLEEP_TAG);
+    Irp = Request ? IoAllocateIrp(Top->StackSize, FALSE) : NULL;
+    if (!Irp)
+    {
+        if (Request)
+            ExFreePoolWithTag(Request, POP_SLEEP_TAG);
+        ObDereferenceObject(Top);
+        DPRINT1("Cannot allocate the power request for %wZ\n", &DeviceNode->InstancePath);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    /* Preorder puts the nearest active ancestor on the previous stack's parent chain. */
+    if (!IsListEmpty(Devices))
+    {
+        Parent = CONTAINING_RECORD(Devices->Blink, POP_SLEEP_IRP_CONTEXT, Link);
+        Node = DeviceNode->Parent;
+        while (Parent && Parent->DeviceNode != Node)
+        {
+            if (Node && Node->Level > Parent->Level)
+                Node = Node->Parent;
+            else
+                Parent = Parent->Parent;
+        }
+    }
+
+    ASSERT(!Parent || Parent->Level < DeviceNode->Level);
+    Request->Parent = Parent;
+    Request->Level = DeviceNode->Level;
+    Request->DeviceNode = DeviceNode;
+    Request->PhysicalDeviceObject = DeviceNode->PhysicalDeviceObject;
+    Request->TopDeviceObject = Top;
+    Request->Irp = Irp;
+    ObReferenceObject(Request->PhysicalDeviceObject);
+    InsertTailList(Devices, &Request->Link);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+PopPrepareDevicePowerIrps(
+    _Out_ PLIST_ENTRY Devices)
+{
+    DEVICETREE_TRAVERSE_CONTEXT Context;
+    NTSTATUS Status;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+    InitializeListHead(Devices);
+    IopInitDeviceTreeTraverseContext(&Context, IopRootDeviceNode, PopSleepDeviceTraverse, Devices);
+    Status = IopTraverseDeviceTree(&Context);
+    if (!NT_SUCCESS(Status))
+        PopFreeDevicePowerIrps(Devices);
+    return Status;
+}
 
-    /* The ACPI bus enters S5 in its set-power dispatch, before the IRP can complete. */
-    if (Traverse->SystemState == PowerSystemShutdown &&
-        Traverse->PowerAction != PowerActionShutdownReset &&
-        Traverse->MinorFunction == IRP_MN_SET_POWER &&
-        Traverse->PowerOffPdo == NULL &&
-        DeviceNode->PhysicalDeviceObject->DeviceType == FILE_DEVICE_BUS_EXTENDER &&
-        RtlEqualUnicodeString(&DeviceNode->ServiceName, &AcpiService, TRUE))
+static
+PDEVICE_OBJECT
+PopSleepRefreshStack(
+    _Inout_ PPOP_SLEEP_IRP_CONTEXT Request,
+    _Inout_opt_ PPOP_SLEEP_IRP_CONTEXT PowerOff)
+{
+    static const UNICODE_STRING AcpiService = RTL_CONSTANT_STRING(L"acpi");
+    PDEVICE_OBJECT Top = NULL;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&IopDeviceTreeResource, TRUE);
+    if (Request->DeviceNode->PhysicalDeviceObject == Request->PhysicalDeviceObject &&
+        (Request->DeviceNode == IopRootDeviceNode || PopSleepIsActiveNode(Request->DeviceNode)))
     {
-        Traverse->PowerOffPdo = DeviceNode->PhysicalDeviceObject;
-        ObReferenceObject(Traverse->PowerOffPdo);
-        return STATUS_SUCCESS;
+        /* The ACPI bus can enter S5 in dispatch. Pin its PDO and refresh the stack again after the root. */
+        if (PowerOff && !PowerOff->PhysicalDeviceObject && Request->Level &&
+            Request->PhysicalDeviceObject->DeviceType == FILE_DEVICE_BUS_EXTENDER &&
+            RtlEqualUnicodeString(&Request->DeviceNode->ServiceName, &AcpiService, TRUE))
+        {
+            ASSERT(PowerOff != Request);
+            PowerOff->Level = Request->Level;
+            PowerOff->DeviceNode = Request->DeviceNode;
+            PowerOff->PhysicalDeviceObject = Request->PhysicalDeviceObject;
+            ObReferenceObject(PowerOff->PhysicalDeviceObject);
+        }
+        else
+        {
+            Top = IoGetAttachedDeviceReference(Request->PhysicalDeviceObject);
+        }
+    }
+    ExReleaseResourceLite(&IopDeviceTreeResource);
+    KeLeaveCriticalRegion();
+
+    if (Request->TopDeviceObject)
+        ObDereferenceObject(Request->TopDeviceObject);
+    Request->TopDeviceObject = Top;
+    return Top;
+}
+
+static
+ULONG
+PopSleepClassifyDevices(
+    _Inout_ PPOP_SLEEP_TRAVERSE Traverse)
+{
+    PPOP_SLEEP_IRP_CONTEXT Request, Parent;
+    PLIST_ENTRY Link;
+    ULONG Deepest = 0;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    for (Link = Traverse->Devices->Flink; Link != Traverse->Devices; Link = Link->Flink)
+    {
+        Request = CONTAINING_RECORD(Link, POP_SLEEP_IRP_CONTEXT, Link);
+        if (Request->Level > Deepest)
+            Deepest = Request->Level;
+        Request->Pageable = Traverse->MinorFunction == IRP_MN_QUERY_POWER ||
+                            !PopSleepRefreshStack(Request, NULL) ||
+                            (ReadULongAcquire(&Request->TopDeviceObject->Flags) & DO_POWER_PAGABLE) != 0;
+        if (!Request->Pageable)
+        {
+            for (Parent = Request->Parent; Parent && Parent->Pageable; Parent = Parent->Parent)
+                Parent->Pageable = FALSE;
+        }
+    }
+    return Deepest;
+}
+
+static
+VOID
+PopSleepWaitLevel(
+    _Inout_ PPOP_SLEEP_TRAVERSE Traverse)
+{
+    LONG Pending;
+
+    Pending = InterlockedDecrement(&Traverse->Pending);
+    ASSERT(Pending >= 0);
+    if (Pending != 0)
+        KeWaitForSingleObject(&Traverse->Event, Executive, KernelMode, FALSE, NULL);
+    ASSERT(ReadAcquire(&Traverse->Pending) == 0);
+}
+
+static
+VOID
+PopSleepDispatch(
+    _Inout_ PPOP_SLEEP_TRAVERSE Traverse,
+    _Inout_ PPOP_SLEEP_IRP_CONTEXT Request)
+{
+    static union { IRP Irp; UCHAR Storage[IoSizeOfIrp(MAXCHAR - 1)]; } Emergency;
+    PDEVICE_OBJECT Top = PopSleepRefreshStack(Request, Traverse->PowerOff);
+    PIRP Original = Request->Irp;
+    PIRP Irp = Original;
+    PIO_STACK_LOCATION Stack;
+    LONG Pending;
+
+    C_ASSERT(sizeof(IRP) + (MAXCHAR - 1) * sizeof(IO_STACK_LOCATION) <= MAXUSHORT);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Traverse->Level == Request->Level);
+    if (!Top || (Request->Level && Top == Traverse->PowerDevice))
+        return;
+    if (Top->StackSize <= 0 || Top->StackSize == MAXCHAR)
+    {
+        DPRINT1("Invalid power stack size %d for %wZ\n", Top->StackSize, &Request->DeviceNode->InstancePath);
+        return;
     }
 
-    TopDeviceObject = IoGetAttachedDeviceReference(DeviceNode->PhysicalDeviceObject);
-    if (TopDeviceObject == Traverse->PowerDevice)
+    /* Only the transition owner uses the reserve, including a filter added mid-level. */
+    if (!Irp || Irp->StackCount < Top->StackSize)
     {
-        ObDereferenceObject(TopDeviceObject);
-        return STATUS_SUCCESS;
+        Irp = &Emergency.Irp;
+        IoInitializeIrp(Irp, sizeof(Emergency.Storage), MAXCHAR - 1);
+        Request->Irp = Irp;
     }
-
-    IrpContext = ExAllocatePoolWithTag(NonPagedPool, sizeof(*IrpContext), POP_SLEEP_TAG);
-    Irp = IrpContext ? IoAllocateIrp(TopDeviceObject->StackSize, FALSE) : NULL;
-    if (Irp == NULL)
-    {
-        if (IrpContext)
-            ExFreePoolWithTag(IrpContext, POP_SLEEP_TAG);
-        ObDereferenceObject(TopDeviceObject);
-        PopSleepRecordStatus(Traverse, DeviceNode, STATUS_INSUFFICIENT_RESOURCES);
-        return STATUS_SUCCESS;
-    }
-
-    IrpContext->Traverse = Traverse;
-    IrpContext->DeviceNode = DeviceNode;
-    IrpContext->PhysicalDeviceObject = DeviceNode->PhysicalDeviceObject;
-    IrpContext->TopDeviceObject = TopDeviceObject;
-    ObReferenceObject(IrpContext->PhysicalDeviceObject);
-
-    Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
-    Irp->IoStatus.Information = 0;
+    ASSERT(Irp->StackCount >= Top->StackSize);
+    Request->Traverse = Traverse;
+    IoReuseIrp(Irp, STATUS_NOT_SUPPORTED);
     Stack = IoGetNextIrpStackLocation(Irp);
     Stack->MajorFunction = IRP_MJ_POWER;
     Stack->MinorFunction = Traverse->MinorFunction;
@@ -869,38 +1027,148 @@ PopSleepDeviceTraverse(
     Stack->Parameters.Power.Type = SystemPowerState;
     Stack->Parameters.Power.State.SystemState = Traverse->SystemState;
     Stack->Parameters.Power.ShutdownType = Traverse->PowerAction;
-    IoSetCompletionRoutine(Irp, PopSleepIrpCompletion, IrpContext, TRUE, TRUE, TRUE);
+    IoSetCompletionRoutine(Irp, PopSleepIrpCompletion, Request, TRUE, TRUE, TRUE);
 
     DPRINT1("Sending the S%u %s request to %wZ\n",
             Traverse->SystemState - PowerSystemWorking,
             Traverse->MinorFunction == IRP_MN_QUERY_POWER ? "query" : "set",
-            &DeviceNode->InstancePath);
+            &Request->DeviceNode->InstancePath);
 
-    InterlockedIncrement(&Traverse->Pending);
-    PoCallDriver(TopDeviceObject, Irp);
-    return STATUS_SUCCESS;
+    Pending = InterlockedIncrement(&Traverse->Pending);
+    ASSERT(Pending > 1);
+    UNREFERENCED_PARAMETER(Pending);
+    PoCallDriver(Top, Irp);
+    if (Irp != Original)
+    {
+        PopSleepWaitLevel(Traverse);
+        IoCleanupIrp(Irp);
+        Request->Irp = Original;
+        Traverse->Pending = 1;
+        KeClearEvent(&Traverse->Event);
+    }
+}
+
+static
+NTSTATUS
+PopFindShutdownStack(
+    _In_ PDEVICE_NODE Node,
+    _In_ PVOID Context)
+{
+    PPOP_SLEEP_IRP_CONTEXT Request = Context;
+
+    if (Node->Level != Request->Level || !Node->PhysicalDeviceObject)
+        return STATUS_SUCCESS;
+    if (Request->Traverse->Skip)
+    {
+        --Request->Traverse->Skip;
+        return STATUS_SUCCESS;
+    }
+    Request->DeviceNode = Node;
+    Request->PhysicalDeviceObject = Node->PhysicalDeviceObject;
+    ObReferenceObject(Request->PhysicalDeviceObject);
+    return STATUS_UNSUCCESSFUL;
+}
+
+static
+VOID
+PopShutdownSerial(
+    _Inout_ PPOP_SLEEP_TRAVERSE Traverse)
+{
+    DEVICETREE_TRAVERSE_CONTEXT Context;
+    PPOP_SLEEP_IRP_CONTEXT PowerOff = Traverse->PowerOff;
+    ULONG Level = 0, Index;
+
+    ASSERT(Traverse->SystemState == PowerSystemShutdown);
+    if (!Traverse->Devices)
+    {
+        IopInitDeviceTreeTraverseContext(&Context, IopRootDeviceNode, PopSleepDeepestLevelTraverse, &Level);
+        IopTraverseDeviceTree(&Context);
+    }
+    Traverse->Pending = 1;
+    KeClearEvent(&Traverse->Event);
+    while (Level || Traverse->PowerDevice)
+    {
+        Traverse->Level = Level;
+        for (Index = 0; ; ++Index)
+        {
+            POP_SLEEP_IRP_CONTEXT Request = {.Traverse = Traverse, .Level = Level};
+
+            Traverse->Skip = Index;
+            IopInitDeviceTreeTraverseContext(&Context, IopRootDeviceNode, PopFindShutdownStack, &Request);
+            IopTraverseDeviceTree(&Context);
+            if (!Request.DeviceNode)
+                break;
+            PopSleepDispatch(Traverse, &Request);
+            if (Request.TopDeviceObject)
+                ObDereferenceObject(Request.TopDeviceObject);
+            ObDereferenceObject(Request.PhysicalDeviceObject);
+        }
+        if (!Level)
+            break;
+        --Level;
+    }
+
+    /* Use the reserved IRP even if preparing the device list failed. Its dispatch waits for completion. */
+    if (PowerOff && PowerOff->PhysicalDeviceObject)
+    {
+        ASSERT(Traverse->PowerAction != PowerActionShutdownReset);
+        ASSERT(Traverse->MinorFunction == IRP_MN_SET_POWER);
+        ASSERT(!ExIsResourceAcquiredSharedLite(&IopDeviceTreeResource));
+        ASSERT(ReadAcquire(&Traverse->Pending) == 1);
+        ASSERT(PowerOff->Irp == NULL);
+        Traverse->PowerOff = NULL;
+        Traverse->Level = PowerOff->Level;
+        PopSleepDispatch(Traverse, PowerOff);
+        if (PowerOff->TopDeviceObject)
+            ObDereferenceObject(PowerOff->TopDeviceObject);
+        ObDereferenceObject(PowerOff->PhysicalDeviceObject);
+    }
+    PopSleepWaitLevel(Traverse);
 }
 
 static
 VOID
 PopSleepSendToLevel(
     _Inout_ PPOP_SLEEP_TRAVERSE Traverse,
-    _In_ ULONG Level)
+    _In_ ULONG Level,
+    _In_ BOOLEAN Pageable)
 {
-    DEVICETREE_TRAVERSE_CONTEXT Context;
+    PLIST_ENTRY Link;
+    PPOP_SLEEP_IRP_CONTEXT Request;
+    PDEVICE_OBJECT Top;
+    PIRP Irp;
 
     Traverse->Level = Level;
     Traverse->Pending = 1;
     KeClearEvent(&Traverse->Event);
-    IopInitDeviceTreeTraverseContext(&Context,
-                                     IopRootDeviceNode,
-                                     PopSleepDeviceTraverse,
-                                     Traverse);
-    IopTraverseDeviceTree(&Context);
+    for (Link = Traverse->Devices->Flink; Link != Traverse->Devices; Link = Link->Flink)
+    {
+        Request = CONTAINING_RECORD(Link, POP_SLEEP_IRP_CONTEXT, Link);
+        if (Request->Level != Level || Request->Pageable != Pageable)
+            continue;
+        Top = PopSleepRefreshStack(Request, NULL);
+        if (Top && Top->StackSize > Request->Irp->StackCount)
+        {
+            Irp = IoAllocateIrp(Top->StackSize, FALSE);
+            if (Irp)
+            {
+                IoFreeIrp(Request->Irp);
+                Request->Irp = Irp;
+            }
+            else
+                DPRINT1("Cannot grow the power request for %wZ, using the emergency IRP\n", &Request->DeviceNode->InstancePath);
+        }
+    }
 
-    if (InterlockedDecrement(&Traverse->Pending) != 0)
-        KeWaitForSingleObject(&Traverse->Event, Executive, KernelMode, FALSE, NULL);
+    for (Link = Traverse->Devices->Flink; Link != Traverse->Devices; Link = Link->Flink)
+    {
+        Request = CONTAINING_RECORD(Link, POP_SLEEP_IRP_CONTEXT, Link);
+        if (Request->Level == Level && Request->Pageable == Pageable)
+            PopSleepDispatch(Traverse, Request);
+    }
+    PopSleepWaitLevel(Traverse);
 }
+
 static
 NTSTATUS
 PopSleepSendToPowerDevice(
@@ -929,15 +1197,16 @@ PopSleepSendToPowerDevice(
 static
 NTSTATUS
 PopSleepSendDevices(
-    _In_ PDEVICE_OBJECT PowerDevice,
+    _Inout_opt_ PLIST_ENTRY Devices,
+    _In_opt_ PDEVICE_OBJECT PowerDevice,
     _In_ UCHAR MinorFunction,
     _In_ SYSTEM_POWER_STATE SystemState,
     _In_ POWER_ACTION PowerAction,
     _In_ SYSTEM_POWER_STATE CurrentState)
 {
     POP_SLEEP_TRAVERSE Traverse;
-    DEVICETREE_TRAVERSE_CONTEXT Context;
-    ULONG DeepestLevel = 0;
+    POP_SLEEP_IRP_CONTEXT PowerOff = {0};
+    ULONG DeepestLevel;
     ULONG Level;
     NTSTATUS Status;
     KIRQL OldIrql;
@@ -948,6 +1217,7 @@ PopSleepSendDevices(
     ASSERT(CurrentState >= PowerSystemWorking && CurrentState <= PowerSystemHibernate);
     ASSERT(CurrentState == PowerSystemWorking || SystemState == PowerSystemWorking);
     ASSERT(PowerAction != PowerActionNone);
+    ASSERT(Devices || SystemState == PowerSystemShutdown);
 
     Traverse.SystemState = SystemState;
     Traverse.PowerAction = PowerAction;
@@ -956,16 +1226,18 @@ PopSleepSendDevices(
     Traverse.StateContext.TargetSystemState = SystemState;
     Traverse.StateContext.EffectiveSystemState = SystemState;
     Traverse.PowerDevice = PowerDevice;
-    Traverse.PowerOffPdo = NULL;
     Traverse.MinorFunction = MinorFunction;
     Traverse.Status = STATUS_SUCCESS;
     KeInitializeEvent(&Traverse.Event, NotificationEvent, FALSE);
 
-    IopInitDeviceTreeTraverseContext(&Context,
-                                     IopRootDeviceNode,
-                                     PopSleepDeepestLevelTraverse,
-                                     &DeepestLevel);
-    IopTraverseDeviceTree(&Context);
+    Traverse.PowerOff = NULL;
+    if (SystemState == PowerSystemShutdown && MinorFunction == IRP_MN_SET_POWER &&
+        PowerAction != PowerActionShutdownReset)
+    {
+        Traverse.PowerOff = &PowerOff;
+    }
+    Traverse.Devices = Devices;
+    DeepestLevel = Devices ? PopSleepClassifyDevices(&Traverse) : 0;
 
     KeAcquireSpinLock(&PopDopeGlobalLock, &OldIrql);
     ASSERT(PopAction.IrpMinor == 0);
@@ -981,31 +1253,25 @@ PopSleepSendDevices(
             Traverse.Status = Status;
 
         for (Level = 1; Level <= DeepestLevel; Level++)
-            PopSleepSendToLevel(&Traverse, Level);
+            PopSleepSendToLevel(&Traverse, Level, FALSE);
+        for (Level = 1; Level <= DeepestLevel; Level++)
+            PopSleepSendToLevel(&Traverse, Level, TRUE);
     }
     else
     {
         for (Level = DeepestLevel; Level > 0; Level--)
-            PopSleepSendToLevel(&Traverse, Level);
-
-        if (NT_SUCCESS(Traverse.Status) ||
-            (SystemState == PowerSystemShutdown && MinorFunction == IRP_MN_SET_POWER))
+            PopSleepSendToLevel(&Traverse, Level, TRUE);
+        if (MinorFunction == IRP_MN_SET_POWER)
         {
-            Status = PopSleepSendToPowerDevice(&Traverse);
-            if (NT_SUCCESS(Traverse.Status))
-                Traverse.Status = Status;
+            for (Level = DeepestLevel; Level > 0; Level--)
+                PopSleepSendToLevel(&Traverse, Level, FALSE);
         }
 
-        if (Traverse.PowerOffPdo)
+        if (SystemState == PowerSystemShutdown)
+            PopShutdownSerial(&Traverse);
+        else if (MinorFunction == IRP_MN_SET_POWER || NT_SUCCESS(Traverse.Status))
         {
-            ASSERT(SystemState == PowerSystemShutdown);
-            ASSERT(MinorFunction == IRP_MN_SET_POWER);
-            ASSERT(Traverse.Pending == 0);
-            ASSERT(!ExIsResourceAcquiredSharedLite(&IopDeviceTreeResource));
-            DPRINT1("Shutdown: sending the S5 set request to the ACPI bus\n");
-            Traverse.PowerDevice = Traverse.PowerOffPdo;
             Status = PopSleepSendToPowerDevice(&Traverse);
-            ObDereferenceObject(Traverse.PowerOffPdo);
             if (NT_SUCCESS(Traverse.Status))
                 Traverse.Status = Status;
         }
@@ -1163,6 +1429,7 @@ NTAPI
 PopShutdownSendDevices(
     _In_ POWER_ACTION SystemAction)
 {
+    LIST_ENTRY Devices;
     PDEVICE_OBJECT PowerPdo;
     PDEVICE_OBJECT PowerDevice = NULL;
     NTSTATUS Status;
@@ -1175,7 +1442,11 @@ PopShutdownSendDevices(
         PowerDevice = IoGetAttachedDeviceReference(PowerPdo);
     }
 
-    Status = PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemShutdown, SystemAction, PowerSystemWorking);
+    Status = PopPrepareDevicePowerIrps(&Devices);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("Shutdown: cannot prepare the power requests (0x%08lx), using the emergency IRP\n", Status);
+    Status = PopSleepSendDevices(NT_SUCCESS(Status) ? &Devices : NULL, PowerDevice, IRP_MN_SET_POWER, PowerSystemShutdown, SystemAction, PowerSystemWorking);
+    PopFreeDevicePowerIrps(&Devices);
 
     if (PowerDevice != NULL)
         ObDereferenceObject(PowerDevice);
@@ -1191,6 +1462,9 @@ PopSleepSystem(
     _In_ ULONG Flags)
 {
     POP_SLEEP_CALL Call;
+    LIST_ENTRY Devices;
+    BOOLEAN Prepared = FALSE;
+    NTSTATUS QueryStatus;
     SYSTEM_POWER_STATE SystemState;
     PDEVICE_OBJECT PowerPdo;
     PDEVICE_OBJECT PowerDevice = NULL;
@@ -1262,17 +1536,26 @@ PopSleepSystem(
     if (SystemState == PowerSystemHibernate)
         MmPrepareHibernation();
 
-    /* Windows 11 asks whatever the flags say, sends every device back to S0 if one refuses, and sleeps all the same */
-    Status = PopSleepSendDevices(PowerDevice, IRP_MN_QUERY_POWER, SystemState, SystemAction, PowerSystemWorking);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("A device refused the sleep: 0x%08lx\n", Status);
-        PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionSleep, PowerSystemWorking);
-    }
-
-    Status = PopArmAlarm(&Call.Alarm, SystemState, Call.Handler.RtcWake);
+    Status = PopPrepareDevicePowerIrps(&Devices);
     if (NT_SUCCESS(Status))
-        Status = PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, SystemState, SystemAction, PowerSystemWorking);
+    {
+        QueryStatus = PopSleepSendDevices(&Devices, PowerDevice, IRP_MN_QUERY_POWER, SystemState, SystemAction, PowerSystemWorking);
+        if (!NT_SUCCESS(QueryStatus))
+            DPRINT1("A device refused the sleep: 0x%08lx\n", QueryStatus);
+        PopFreeDevicePowerIrps(&Devices);
+        Status = PopPrepareDevicePowerIrps(&Devices);
+        Prepared = NT_SUCCESS(Status);
+        if (Prepared)
+        {
+            /* Windows 11 reaffirms S0 after a refusal and sleeps all the same. */
+            if (!NT_SUCCESS(QueryStatus))
+                PopSleepSendDevices(&Devices, PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionSleep, PowerSystemWorking);
+
+            Status = PopArmAlarm(&Call.Alarm, SystemState, Call.Handler.RtcWake);
+            if (NT_SUCCESS(Status))
+                PopSleepSendDevices(&Devices, PowerDevice, IRP_MN_SET_POWER, SystemState, SystemAction, PowerSystemWorking);
+        }
+    }
     if (NT_SUCCESS(Status) && !PopCheckAlarm(&Call.Alarm))
         Status = STATUS_CANCELLED;
     if (NT_SUCCESS(Status))
@@ -1304,7 +1587,9 @@ PopSleepSystem(
 
     if (Call.Alarm.Rtc)
         PopDisarmAlarm(&Call.Alarm);
-    PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionSleep, NT_SUCCESS(Status) ? SystemState : PowerSystemWorking);
+    if (Prepared)
+        PopSleepSendDevices(&Devices, PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionSleep, NT_SUCCESS(Status) ? SystemState : PowerSystemWorking);
+    PopFreeDevicePowerIrps(&Devices);
 
     if (Call.Alarm.File && !NT_SUCCESS(PopDisarmAlarm(&Call.Alarm)) && NT_SUCCESS(Status))
         Status = STATUS_IO_DEVICE_ERROR;

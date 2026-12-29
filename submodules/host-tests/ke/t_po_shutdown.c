@@ -17,7 +17,7 @@ static DEVICE_NODE RootNode, Hal, Peer, Bus, Child;
 static DEVICE_OBJECT RootPdo, HalPdo, PeerPdo, BusPdo, Acpi, Filter, ChildPdo;
 static POWER_ACTION Action;
 static PIRP Pending;
-static BOOLEAN PowerOffBus, AttachFilter;
+static BOOLEAN PowerOffBus, AttachFilter, StopBus;
 static NTSTATUS PeerStatus, BusStatus;
 static ULONG Children, Peers, Buses, Parents, Roots;
 
@@ -56,19 +56,9 @@ static VOID Finish(PDEVICE_OBJECT Device, PIRP Irp, NTSTATUS Status)
     HOST_CHECK(Stack->CompletionRoutine(Device, Irp, Stack->Context) == STATUS_MORE_PROCESSING_REQUIRED);
 }
 
-PIRP NTAPI IoBuildSynchronousFsdRequest(ULONG MajorFunction,
-                                        PDEVICE_OBJECT Device,
-                                        PVOID Buffer,
-                                        ULONG Length,
-                                        PLARGE_INTEGER Offset,
-                                        PKEVENT Event,
-                                        PIO_STATUS_BLOCK Status)
+VOID NTAPI IoCleanupIrp(PIRP Irp)
 {
-    PIRP Irp = IoAllocateIrp(Device->StackSize, FALSE);
-
-    if (Irp)
-        Irp->UserEvent = Event;
-    return Irp;
+    HOST_CHECK(!Pending && !Irp->MdlAddress && !Irp->Tail.Overlay.IrpExtension);
 }
 
 NTSTATUS NTAPI IofCallDriver(PDEVICE_OBJECT Device, PIRP Irp)
@@ -87,10 +77,7 @@ NTSTATUS NTAPI IofCallDriver(PDEVICE_OBJECT Device, PIRP Irp)
         return STATUS_PENDING;
     }
     Status = Notify(Device);
-    if (Irp->UserEvent)
-        IoFreeIrp(Irp);
-    else
-        Finish(Device, Irp, Status);
+    Finish(Device, Irp, Status);
     return Status;
 }
 
@@ -111,6 +98,8 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object,
         Acpi.AttachedDevice = &Filter;
         AttachFilter = FALSE;
     }
+    if (StopBus)
+        Bus.State = DeviceNodeStopped;
     Pending = NULL;
     ++Peers;
     Finish(&PeerPdo, Irp, PeerStatus);
@@ -130,7 +119,7 @@ static VOID Shutdown(POWER_ACTION PowerAction, NTSTATUS PeerResult, NTSTATUS Bus
     Children = Peers = Buses = Parents = Roots = 0;
     Status = PopShutdownSendDevices(Action);
     HOST_CHECK(Status == (NT_SUCCESS(PeerStatus) ? BusStatus : PeerStatus));
-    HOST_CHECK(Children == 1 && Peers == 1 && Buses == 1 && Parents == 1);
+    HOST_CHECK(Children == 1 && Peers == 1 && Buses == (StopBus ? 0u : 1u) && Parents == 1);
     HOST_CHECK(Roots == (Action != PowerActionShutdownReset));
     HOST_CHECK(!Pending && !ExIsResourceAcquiredSharedLite(&IopDeviceTreeResource));
     HOST_CHECK(HostObjectReferences == References);
@@ -171,6 +160,15 @@ int main(void)
     Shutdown(PowerActionShutdown, STATUS_DEVICE_BUSY, STATUS_SUCCESS);
     Shutdown(PowerActionShutdownOff, STATUS_SUCCESS, STATUS_UNSUCCESSFUL);
     Shutdown(PowerActionShutdownOff, STATUS_DEVICE_BUSY, STATUS_UNSUCCESSFUL);
+    StopBus = TRUE;
+    Shutdown(PowerActionShutdownOff, STATUS_SUCCESS, STATUS_SUCCESS);
+    HOST_CHECK(Bus.State == DeviceNodeStopped);
+    Bus.State = DeviceNodeStarted;
+    StopBus = FALSE;
+    HostPoolFailAfter = 0;
+    Shutdown(PowerActionShutdownOff, STATUS_DEVICE_BUSY, STATUS_UNSUCCESSFUL);
+    HOST_CHECK(HostPoolFailAfter == -1);
+    HostPoolFailAfter = -1;
     Shutdown(PowerActionShutdownReset, STATUS_SUCCESS, STATUS_SUCCESS);
     Acpi.DeviceType = FILE_DEVICE_BUS_EXTENDER;
     Shutdown(PowerActionShutdownOff, STATUS_SUCCESS, STATUS_SUCCESS);
