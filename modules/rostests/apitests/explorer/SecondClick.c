@@ -906,6 +906,67 @@ TestPoolFullAndDeadThreads(HWND Window)
         CloseHandle(Release);
 }
 
+static LONG StaleHookCalls;
+static HHOOK StaleHook;
+
+static LRESULT CALLBACK
+StaleCountHook(INT Code, WPARAM Remove, LPARAM Param)
+{
+    InterlockedIncrement(&StaleHookCalls);
+    return CallNextHookEx(StaleHook, Code, Remove, Param);
+}
+
+/* An entry that names this thread but was left by an earlier thread with the same ID is not this thread's. A skip takes it over
+   and must not unhook the hook it holds, because that hook belongs to the earlier thread */
+static VOID
+TestStaleEntryHook(HWND Window)
+{
+    RECT Button;
+    MSG Msg;
+    UINT i, Slot = 0;
+
+    PostThreadMessageW(GetCurrentThreadId(), WM_RBUTTONDOWN, 0, 0);
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        ;
+    ok(!LntSkipPending(), "The main thread starts with a skip pending\n");
+
+    StaleHook = SetWindowsHookExW(WH_GETMESSAGE, StaleCountHook, NULL, GetCurrentThreadId());
+    ok(StaleHook != NULL, "The stale hook was not installed: %lu\n", GetLastError());
+    if (!StaleHook)
+        return;
+    AcquireSRWLockExclusive(&LntSkipLock);
+    for (i = 0; i < LNT_SKIP_ENTRIES; i++)
+    {
+        if (!LntSkipEntries[i].Thread)
+        {
+            Slot = i;
+            break;
+        }
+    }
+    ZeroMemory(&LntSkipEntries[Slot], sizeof(LntSkipEntries[Slot]));
+    LntSkipEntries[Slot].Thread = GetCurrentThreadId();
+    LntSkipEntries[Slot].Hook = StaleHook;
+    ReleaseSRWLockExclusive(&LntSkipLock);
+
+    if (PostMessageW(Window, WM_LBUTTONDOWN, 0, 0) && PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
+    {
+        SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+        LntSkipButtonPress(&Button);
+    }
+    InterlockedExchange(&StaleHookCalls, 0);
+    PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0);
+    PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE);
+    ok(InterlockedCompareExchange(&StaleHookCalls, 0, 0) > 0,
+       "The skip unhooked the hook of an entry that was not its own\n");
+
+    PostThreadMessageW(GetCurrentThreadId(), WM_RBUTTONDOWN, 0, 0);
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        ;
+    ok(!LntSkipPending(), "The skip is still pending after the cancel\n");
+    UnhookWindowsHookEx(StaleHook);
+    StaleHook = NULL;
+}
+
 /* Other windows of the thread, or child windows of the button's own, have releases queued before the button's: only the
    release of the button's own window is the one that belongs to the press, and the others stay in their order */
 START_TEST(SecondClickQueue)
@@ -993,6 +1054,7 @@ START_TEST(SecondClickQueue)
     TestHeldPressKeepsQueue();
     TestModuleCancelUnload(Menu);
     TestPoolFullAndDeadThreads(Menu);
+    TestStaleEntryHook(Menu);
     EmptyQueue();
     if (Menu)
         DestroyWindow(Menu);
