@@ -112,7 +112,7 @@ list(APPEND SOURCE
     client/file/completion.c
     client/file/hfile.c
     client/file/rangelock.c
-    client/file/mailslot.c
+    client/file/messageslot.c
     client/file/move.c
     client/file/moveansi.c
     client/file/mntpoint.c

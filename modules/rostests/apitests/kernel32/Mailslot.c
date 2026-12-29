@@ -7,6 +7,41 @@
 
 #include "precomp.h"
 #include <ndk/obfuncs.h>
+#include <ndk/iofuncs.h>
+
+static VOID
+TestMailslotTimeouts(VOID)
+{
+    static const DWORD Delays[] = {0, 1, 12000, 0x80000000, 0xfffffffe, MAILSLOT_WAIT_FOREVER};
+    CHAR Name[64];
+    DWORD Timeout, Index, MaxSize;
+    HANDLE Slot;
+    IO_STATUS_BLOCK Io;
+    FILE_MODE_INFORMATION Mode;
+    NTSTATUS Status;
+
+    StringCchPrintfA(Name, ARRAYSIZE(Name), "\\\\.\\mailslot\\delay_%lu", GetCurrentProcessId());
+    Slot = CreateMailslotA(Name, 0, MAILSLOT_WAIT_FOREVER, NULL);
+    ok(Slot != INVALID_HANDLE_VALUE, "CreateMailslotA failed, error %lu\n", GetLastError());
+    if (Slot == INVALID_HANDLE_VALUE)
+        return;
+
+    Status = NtQueryInformationFile(Slot, &Io, &Mode, sizeof(Mode), FileModeInformation);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        ok_eq_ulong(Mode.Mode, FILE_WRITE_THROUGH);
+    ok(GetMailslotInfo(Slot, &MaxSize, NULL, NULL, &Timeout), "Initial query failed\n");
+    ok_eq_ulong(MaxSize, 0);
+    ok_eq_ulong(Timeout, MAILSLOT_WAIT_FOREVER);
+    ok(GetMailslotInfo(Slot, NULL, NULL, NULL, NULL), "Empty query failed\n");
+    for (Index = 0; Index < ARRAYSIZE(Delays); ++Index)
+    {
+        ok(SetMailslotInfo(Slot, Delays[Index]), "Set failed at %lu\n", Index);
+        ok(GetMailslotInfo(Slot, NULL, NULL, NULL, &Timeout), "Query failed at %lu\n", Index);
+        ok_eq_ulong(Timeout, Delays[Index]);
+    }
+    CloseHandle(Slot);
+}
 
 START_TEST(Mailslot)
 {
@@ -15,6 +50,7 @@ START_TEST(Mailslot)
     DWORD MaxSize, NextSize, Count, Timeout, Read, Written;
     CHAR Buffer[128], Big[65];
 
+    TestMailslotTimeouts();
     StringCchPrintfW(Name, _countof(Name), L"\\\\.\\mailslot\\lnt_apitest_%lu", GetCurrentProcessId());
 
     Server = CreateMailslotW(Name, 64, 0, NULL);
