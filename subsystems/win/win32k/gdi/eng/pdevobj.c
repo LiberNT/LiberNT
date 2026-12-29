@@ -894,7 +894,13 @@ PDEVOBJ_Create(
     _In_ ULONG dwAccelerationLevel,
     _In_ ULONG ldevtype)
 {
-    return PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, dwAccelerationLevel, ldevtype, TRUE);
+    FLONG StateFlags = pGraphicsDevice != NULL ? pGraphicsDevice->StateFlags : 0;
+    PPDEVOBJ ppdev = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, dwAccelerationLevel, ldevtype, TRUE);
+
+    /* A display that cannot be set up is not on the desktop */
+    if (ppdev == NULL && pGraphicsDevice != NULL)
+        pGraphicsDevice->StateFlags = StateFlags;
+    return ppdev;
 }
 
 FORCEINLINE

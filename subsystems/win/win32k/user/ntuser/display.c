@@ -723,9 +723,9 @@ UserEnumDisplaySettings(
             dmOrientation = ppdev->pdmwDev->dmDisplayOrientation;
         PDEVOBJ_vRelease(ppdev);
     }
-    else if (!EngpBuildDetachedModeList(pGraphicsDevice, FALSE))
+    else if (!EngpBuildDetachedModeList(pGraphicsDevice, iModeNum == 0))
     {
-        /* A display device that is not attached to the desktop still lists the modes of its output */
+        /* A display device that is not attached to the desktop still lists the modes of its output, beside those in use now */
         return STATUS_INVALID_PARAMETER_2;
     }
 
@@ -1995,7 +1995,7 @@ UserChangeDisplayTopology(
     PDEVMODEW newDevMode = NULL;
     UNICODE_STRING ustrPrimary;
     PPDEVOBJ ppdev;
-    BOOL bOnDesktop, bDetach, bCurrent;
+    BOOL bOnDesktop, bDetach, bCurrent, bCaptured = FALSE;
     LONG lResult;
 
     if (gpmdev == NULL)
@@ -2055,7 +2055,10 @@ UserChangeDisplayTopology(
 
     if (!(flags & CDS_TEST))
         pGraphicsDevice->bLeftThisSession = FALSE;
-    if (!bOnDesktop && !(flags & CDS_TEST))
+    /* Settings that are only stored or tested leave the output off when its device lists the mode without it */
+    if (!bOnDesktop && (flags & (CDS_TEST | CDS_NORESET)) && EngpBuildDetachedModeList(pGraphicsDevice, !(flags & CDS_TEST)))
+        bCaptured = UserCaptureDisplayMode(pGraphicsDevice, pdm, UserDuplicatesDesktop(pGraphicsDevice, pdm, NULL), &newDevMode);
+    if (!bOnDesktop && !(flags & CDS_TEST) && !bCaptured)
     {
         if (!UserSetDisplayOnDesktop(pGraphicsDevice, TRUE))
         {
@@ -2066,7 +2069,8 @@ UserChangeDisplayTopology(
         InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
         (VOID)EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
     }
-    if (!UserCaptureDisplayMode(pGraphicsDevice, pdm, UserDuplicatesDesktop(pGraphicsDevice, pdm, NULL), &newDevMode))
+    if (!bCaptured &&
+        !UserCaptureDisplayMode(pGraphicsDevice, pdm, UserDuplicatesDesktop(pGraphicsDevice, pdm, NULL), &newDevMode))
     {
         if (ppdev != NULL)
             PDEVOBJ_vRelease(ppdev);
@@ -2130,8 +2134,8 @@ UserHasNewDetachedDisplay(
     return bNew;
 }
 
-/* A source that was taken off the desktop drives no output, so its device lists no modes for the monitor it has: a display
- * that may join has its source on until the join ends. A trial switches nothing. */
+/* A source that was taken off the desktop drives no output, and its device lists what the driver would allow beside the displays
+ * in use, if it says so: a display that may join has its source on until the join ends. A trial switches nothing. */
 static BOOL
 UserListJoiningModes(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
