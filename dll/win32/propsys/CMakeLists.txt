@@ -6,6 +6,7 @@ generate_idl_iids(propsys_propsys.idl)
 
 list(APPEND SOURCE
     propchange.c
+    propertybag.c
     prophandler.c
     propschema.c
     propstore.c
