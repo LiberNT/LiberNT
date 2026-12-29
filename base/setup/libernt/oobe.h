@@ -19,6 +19,7 @@ typedef struct _OOBE_APP
     WCHAR Extract[64];
     WCHAR Package[64];
     WCHAR WindowsLicense[64];
+    WCHAR Terms[64];
     WCHAR Signer[128];
     WCHAR Sha256[65];
     ULONG SpaceMb;
@@ -26,10 +27,13 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
-    BOOL SoftwareGraphics;
-    DWORD Result;
+    BOOL SelectionChanged;
+    BOOL TermsAccepted;
     ULONG LanguageCount;
     LANGID Languages[8];
+    BOOL SoftwareGraphics;
+    BOOL RestartRequired;
+    DWORD Result;
     ULONG RemoveCount;
     WCHAR Removes[2][39];
     BOOL ProductsRemoved;
@@ -43,6 +47,12 @@ typedef struct _OOBE_PROGRESS
     HWND hwndProgress;
 } OOBE_PROGRESS, *POOBE_PROGRESS;
 
+typedef struct _OOBE_INPUT_PLAN
+{
+    WCHAR PrimaryProfile[96];
+    WCHAR SecondaryProfile[96];
+} OOBE_INPUT_PLAN, *POOBE_INPUT_PLAN;
+
 ULONG
 LoadOobeApps(
     _Out_ POOBE_APP* Apps,
@@ -53,6 +63,24 @@ SelectOobeAppsForLanguage(
     _Inout_updates_(Count) POOBE_APP Apps,
     _In_ ULONG Count,
     _In_ LANGID LangId);
+
+LANGID
+ParseOobeTipLanguage(
+    _In_opt_ PCWSTR ChoiceId);
+
+VOID
+NormalizeOobeLayoutOrTip(
+    _In_ LANGID UiLang,
+    _In_opt_ PCWSTR ChoiceId,
+    _Out_writes_(cchProfile) PWSTR Profile,
+    _In_ SIZE_T cchProfile);
+
+VOID
+BuildOobeInputPlan(
+    _In_ LANGID UiLang,
+    _In_opt_ PCWSTR PrimaryChoice,
+    _In_opt_ PCWSTR SecondaryChoice,
+    _Out_ POOBE_INPUT_PLAN Plan);
 
 BOOL
 IsSoftwareGraphicsCleared(
@@ -78,7 +106,6 @@ FindOobeAppRequirement(
     _In_ ULONG Count,
     _In_ const OOBE_APP* App);
 
-/* Leaves out the components whose requirement the list does not offer, keeping the order of the others. */
 ULONG
 DropOobeAppsWithoutRequirement(
     _Inout_updates_(Count) POOBE_APP Apps,
@@ -89,7 +116,6 @@ SelectOobeAppRequirements(
     _Inout_updates_(Count) POOBE_APP Apps,
     _In_ ULONG Count);
 
-/* Chosen on its own, or as the requirement of a chosen component when it is not installed yet. */
 BOOL
 IsOobeAppChosen(
     _In_reads_(Count) POOBE_APP Apps,
@@ -97,7 +123,6 @@ IsOobeAppChosen(
     _In_ ULONG Index,
     _In_ BOOL UnattendedOnly);
 
-/* Once the requirement of App has gone through the queue. */
 BOOL
 IsOobeAppRequirementMet(
     _In_reads_(Count) POOBE_APP Apps,
@@ -129,6 +154,8 @@ typedef struct _OOBE_LICENSE
     PCWSTR Name;
     PCWSTR Folder;
     PCWSTR File;
+    UINT IntroText;
+    UINT ConfirmText;
     BOOL Accepted;
 } OOBE_LICENSE, *POOBE_LICENSE;
 
@@ -145,6 +172,13 @@ AskLicense(
     _In_ HWND hwndOwner,
     _Inout_ POOBE_LICENSE License);
 
+/* FALSE when the user declined the terms of a chosen component, which is then no longer chosen. */
+BOOL
+AskOobeAppTerms(
+    _In_ HWND hwndOwner,
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count);
+
 /* Downloads the chosen components in list order and installs each one as soon as it is downloaded. */
 DWORD
 InstallOobeApps(
@@ -152,6 +186,11 @@ InstallOobeApps(
     _In_ ULONG Count,
     _In_ BOOL UnattendedOnly,
     _In_opt_ HWND Notify);
+
+DWORD
+OobeNormalizeInstallResult(
+    _Inout_ POOBE_APP App,
+    _In_ DWORD Code);
 
 VOID
 OobeResultText(

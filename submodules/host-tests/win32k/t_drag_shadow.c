@@ -12,8 +12,7 @@
 #define WS_BORDER 4u
 enum { DWM_ANIM_MOVE = 1, DWM_ANIM_MAXIMIZE = 2 };
 #include "shadow_effects.h"
-#define DWM_WINDOW_NC_SHADOW 1u
-#define DWM_WINDOW_REMOTE_DRAG 2u
+#include "drag_flags.h"
 
 static int
 UserHasWindowEdge(unsigned int style, unsigned int exStyle)
@@ -23,13 +22,13 @@ UserHasWindowEdge(unsigned int style, unsigned int exStyle)
 }
 
 static int
-HasShadow(unsigned int style, int dragging, int animation, int pending, unsigned int Effects)
+HasShadow(unsigned int style, int dragging, int animation, int pending, unsigned int Effects, unsigned int lf)
 {
     struct { unsigned int style, ExStyle; } window = { style, 0 }, *w = &window;
     struct { int RemoteDragActive, AnimPending; } entry = { dragging, pending }, *e = &entry;
     struct { int AnimFlags; } g_DwmFrameWindows[] = { { animation } };
     struct { unsigned int LayerFlags; } frame, *Window = &frame;
-    unsigned int count = 0, lf = 0;
+    unsigned int count = 0;
 
 #include "frame_shadow.h"
 
@@ -63,18 +62,23 @@ main(void)
 
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {
-        int actual = HasShadow(cases[i].style, cases[i].dragging, cases[i].animation, cases[i].pending, DWM_EFFECT_ALL);
+        int actual = HasShadow(cases[i].style, cases[i].dragging, cases[i].animation, cases[i].pending, DWM_EFFECT_ALL, 0);
         if (actual != cases[i].expected)
         {
             fprintf(stderr, "%s: expected %d, got %d\n", cases[i].name, cases[i].expected, actual);
             ++failures;
         }
     }
-    if (!HasShadow(WS_BORDER, 1, 0, 0, DWM_EFFECT_DEFAULTS) ||
-        HasShadow(WS_BORDER, 1, 0, 0, DWM_EFFECT_DEFAULTS & ~DWM_EFFECT_SHADOWS) ||
-        HasShadow(WS_BORDER, 0, 0, 0, DWM_EFFECT_ALL & ~DWM_EFFECT_SHADOWS))
+    if (!HasShadow(WS_BORDER, 1, 0, 0, DWM_EFFECT_DEFAULTS, 0) ||
+        HasShadow(WS_BORDER, 1, 0, 0, DWM_EFFECT_DEFAULTS & ~DWM_EFFECT_SHADOWS, 0) ||
+        HasShadow(WS_BORDER, 0, 0, 0, DWM_EFFECT_ALL & ~DWM_EFFECT_SHADOWS, 0))
     {
         fprintf(stderr, "Remote drag preference or global shadow override failed\n");
+        ++failures;
+    }
+    if (!HasShadow(WS_BORDER, 0, 0, 0, DWM_EFFECT_ALL, DWM_WINDOW_LAST_CHILD_LAYER))
+    {
+        fprintf(stderr, "Last child layer mistaken for a remote drag\n");
         ++failures;
     }
     return failures != 0;

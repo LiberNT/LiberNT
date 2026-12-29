@@ -119,7 +119,6 @@ PkgqCreate(
     _In_reads_opt_(Count) const ULONG *Flags,
     _In_ const PKGQ_CALLBACKS *Callbacks);
 
-/* Before PkgqRun; the Install callback of Index decides what the outcome of Required means for it. */
 BOOLEAN
 PkgqRequire(
     _Inout_ PPKGQ_QUEUE Queue,

@@ -644,6 +644,39 @@ PsSetProcessPriorityByClass(
     MmSetProcessForegroundMemory(Process, (BOOLEAN)(Type == PsProcessPriorityForeground));
 }
 
+NTSTATUS
+PspReserveUserStack(
+    _In_ PEPROCESS Process,
+    _In_ HANDLE ProcessHandle,
+    _In_ ULONG_PTR ZeroBits,
+    _Inout_ PVOID *Base,
+    _Inout_ PSIZE_T Size)
+{
+    MEM_ADDRESS_REQUIREMENTS Requirements = { 0 };
+    MEM_EXTENDED_PARAMETER Parameter = { 0 };
+    ULONG64 Lowest, Highest;
+    SIZE_T Reserve = *Size;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(*Base == NULL);
+    ASSERT(Reserve != 0);
+
+    if (ZeroBits == 0 && MmGetUserStackRange(Process, &Lowest, &Highest))
+    {
+        Requirements.LowestStartingAddress = (PVOID)(ULONG_PTR)Lowest;
+        Requirements.HighestEndingAddress = (PVOID)(ULONG_PTR)Highest;
+        Parameter.Type = MemExtendedParameterAddressRequirements;
+        Parameter.Pointer = &Requirements;
+        Status = ZwAllocateVirtualMemoryEx(ProcessHandle, Base, Size, MEM_RESERVE, PAGE_READWRITE, &Parameter, 1);
+        if (NT_SUCCESS(Status)) return Status;
+        *Base = NULL;
+        *Size = Reserve;
+    }
+
+    return ZwAllocateVirtualMemory(ProcessHandle, Base, ZeroBits, Size, MEM_RESERVE, PAGE_READWRITE);
+}
+
 /*
  * Reserves a user stack in another process. The guard page sits inside the
  * reservation, below what is committed, so a stack that still has room grows
@@ -664,6 +697,7 @@ PspAllocateUserStack(
     SIZE_T Reserve;
     SIZE_T Commit;
     SIZE_T Guard;
+    PEPROCESS Process;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -678,12 +712,11 @@ PspAllocateUserStack(
     if (Commit == 0) Commit = PAGE_SIZE;
     if (Commit + Guard > Reserve) Reserve = ROUND_TO_PAGES(Commit + Guard);
 
-    Status = ZwAllocateVirtualMemory(ProcessHandle,
-                                     &Base,
-                                     ZeroBits,
-                                     &Reserve,
-                                     MEM_RESERVE,
-                                     PAGE_READWRITE);
+    Status = ObReferenceObjectByHandle(ProcessHandle, PROCESS_VM_OPERATION, PsProcessType, KernelMode,
+                                       (PVOID *)&Process, NULL);
+    if (!NT_SUCCESS(Status)) return Status;
+    Status = PspReserveUserStack(Process, ProcessHandle, ZeroBits, &Base, &Reserve);
+    ObDereferenceObject(Process);
     if (!NT_SUCCESS(Status)) return Status;
 
     InitialTeb->AllocatedStackBase = Base;

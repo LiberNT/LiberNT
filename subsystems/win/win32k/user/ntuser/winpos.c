@@ -297,7 +297,7 @@ WinPosFitMaximized(PWND Window, PWINDOWPOS WinPos, PRECTL WindowRect, PRECTL Cli
     RECTL Fitted;
     SIZE Borders;
 
-    if ((WinPos->flags & SWP_NOSIZE) || !WinPosIsMaximizedTopLevel(Window) ||
+    if ((WinPos->flags & (SWP_NOSIZE | SWP_FRAMECHANGED)) == SWP_NOSIZE || !WinPosIsMaximizedTopLevel(Window) ||
         !(Window->style & WS_MAXIMIZEBOX) || (Window->style & WS_CAPTION) != WS_CAPTION)
     {
         return;
@@ -309,11 +309,11 @@ WinPosFitMaximized(PWND Window, PWINDOWPOS WinPos, PRECTL WindowRect, PRECTL Cli
         return;
     }
 
-    UserGetWindowBorders(Window, Window->style & ~WS_BORDER, Window->ExStyle, &Borders, TRUE);
+    UserGetWindowBorders(Window, Window->style, Window->ExStyle, &Borders, TRUE);
     Fitted = Monitor->rcWork;
     RECTL_vInflateRect(&Fitted, Borders.cx, Borders.cy);
     RECTL_vOffsetRect(ClientRect, Fitted.left - WindowRect->left, Fitted.top - WindowRect->top);
-    if (Fitted.left != WindowRect->left || Fitted.top != WindowRect->top)
+    if (!(WinPos->flags & SWP_NOSIZE) && (Fitted.left != WindowRect->left || Fitted.top != WindowRect->top))
         WinPos->flags &= ~SWP_NOMOVE;
     *WindowRect = Fitted;
     WinPos->x = Fitted.left;
@@ -341,9 +341,9 @@ WinPosUpdateMonitorRegion(PWND Window, BOOL Maximized, BOOL Resized, BOOL Moved)
     if (Monitor != NULL && (Maximized || Resized) && !WinPosIsAsLargeAs(&Window->rcWindow, &Monitor->rcWork))
         Monitor = NULL;
 
-    /* The state alone is enough while no other monitor shows a part of the window */
-    if (Monitor != NULL && IntGetMonitorsFromRect(&Window->rcWindow, NULL, NULL, 0, MONITOR_DEFAULTTONULL) > 1 &&
-        RECTL_bIntersectRect(&Visible, &Window->rcWindow, &Monitor->rcMonitor))
+    /* The state alone is enough while the whole window is on its monitor */
+    if (Monitor != NULL && RECTL_bIntersectRect(&Visible, &Window->rcWindow, &Monitor->rcMonitor) &&
+        !RtlEqualMemory(&Visible, &Window->rcWindow, sizeof(Visible)))
     {
         RECTL_vOffsetRect(&Visible, -Window->rcWindow.left, -Window->rcWindow.top);
         Region = NtGdiCreateRectRgn(Visible.left, Visible.top, Visible.right, Visible.bottom);
@@ -1148,7 +1148,6 @@ co_WinPosGetMinMaxInfoFrom(PWND Window, BOOL Minimized, POINT* MaxSize, POINT* M
     PMONITOR monitor;
     INT xinc, yinc;
     LONG style = Window->style;
-    LONG adjustedStyle;
     LONG exstyle = Window->ExStyle;
     RECT rc;
     SIZE Borders;
@@ -1161,17 +1160,12 @@ co_WinPosGetMinMaxInfoFrom(PWND Window, BOOL Minimized, POINT* MaxSize, POINT* M
     MinMax.ptReserved.x = rc.left;
     MinMax.ptReserved.y = rc.top;
 
-    if ((style & WS_CAPTION) == WS_CAPTION)
-        adjustedStyle = style & ~WS_BORDER; /* WS_CAPTION = WS_DLGFRAME | WS_BORDER */
-    else
-        adjustedStyle = style;
-
     if (Window->spwndParent && UserIsDesktopWindow(Window->spwndParent) && (monitor = UserGetPrimaryMonitor()))
         rc = monitor->rcMonitor;
     else if (Window->spwndParent)
         IntGetClientRect(Window->spwndParent, &rc);
 
-    UserGetWindowBorders(Window, adjustedStyle & ~WS_MINIMIZE, exstyle, &Borders, TRUE);
+    UserGetWindowBorders(Window, style & ~WS_MINIMIZE, exstyle, &Borders, TRUE);
     RECTL_vInflateRect(&rc, Borders.cx, Borders.cy);
 
     xinc = -rc.left;
@@ -1340,6 +1334,34 @@ get_valid_rects( RECTL *old_client, RECTL *new_client, UINT flags, RECTL *valid 
     }
 }
 
+static POINT FASTCALL
+WinPosGetBase(PWND Window, UINT Flags)
+{
+   POINT Base = { 0, 0 };
+
+   if ((Flags & (SWP_NOMOVE | SWP_NOSIZE)) == (SWP_NOMOVE | SWP_NOSIZE))
+   {
+      Base.x = Window->rcWindow.left;
+      Base.y = Window->rcWindow.top;
+   }
+   else if (Window->spwndParent)
+   {
+      Base.x = Window->spwndParent->rcClient.left;
+      Base.y = Window->spwndParent->rcClient.top;
+   }
+   return Base;
+}
+
+static VOID FASTCALL
+WinPosRebase(PWND Window, UINT Flags, POINT *Base, RECTL *WindowRect, RECTL *ClientRect)
+{
+   POINT NewBase = WinPosGetBase(Window, Flags);
+
+   RECTL_vOffsetRect(WindowRect, NewBase.x - Base->x, NewBase.y - Base->y);
+   RECTL_vOffsetRect(ClientRect, NewBase.x - Base->x, NewBase.y - Base->y);
+   *Base = NewBase;
+}
+
 static
 LONG FASTCALL
 co_WinPosDoNCCALCSize(PWND Window, PWINDOWPOS WinPos, RECTL* WindowRect, RECTL* ClientRect, RECTL* validRects)
@@ -1354,6 +1376,8 @@ co_WinPosDoNCCALCSize(PWND Window, PWINDOWPOS WinPos, RECTL* WindowRect, RECTL* 
    {
       NCCALCSIZE_PARAMS params;
       WINDOWPOS winposCopy;
+      POINT Base = WinPosGetBase(Window, WinPos->flags);
+      POINT ParentOrigin = { 0, 0 };
 
       params.rgrc[0] = *WindowRect;      // new coordinates of a window that has been moved or resized
       params.rgrc[1] = Window->rcWindow; // window before it was moved or resized
@@ -1362,9 +1386,11 @@ co_WinPosDoNCCALCSize(PWND Window, PWINDOWPOS WinPos, RECTL* WindowRect, RECTL* 
       Parent = Window->spwndParent;
       if (0 != (Window->style & WS_CHILD) && Parent)
       {
-         RECTL_vOffsetRect(&(params.rgrc[0]), - Parent->rcClient.left, - Parent->rcClient.top);
-         RECTL_vOffsetRect(&(params.rgrc[1]), - Parent->rcClient.left, - Parent->rcClient.top);
-         RECTL_vOffsetRect(&(params.rgrc[2]), - Parent->rcClient.left, - Parent->rcClient.top);
+         ParentOrigin.x = Parent->rcClient.left;
+         ParentOrigin.y = Parent->rcClient.top;
+         RECTL_vOffsetRect(&(params.rgrc[0]), -ParentOrigin.x, -ParentOrigin.y);
+         RECTL_vOffsetRect(&(params.rgrc[1]), -ParentOrigin.x, -ParentOrigin.y);
+         RECTL_vOffsetRect(&(params.rgrc[2]), -ParentOrigin.x, -ParentOrigin.y);
       }
 
       params.lppos = &winposCopy;
@@ -1372,13 +1398,13 @@ co_WinPosDoNCCALCSize(PWND Window, PWINDOWPOS WinPos, RECTL* WindowRect, RECTL* 
 
       if (WinPos->flags & SWP_NOMOVE)
       {
-         winposCopy.x = params.rgrc[1].left;
-         winposCopy.y = params.rgrc[1].top;
+         winposCopy.x = params.rgrc[0].left;
+         winposCopy.y = params.rgrc[0].top;
       }
       if (WinPos->flags & SWP_NOSIZE)
       {
-         winposCopy.cx = params.rgrc[1].right - params.rgrc[1].left;
-         winposCopy.cy = params.rgrc[1].bottom - params.rgrc[1].top;
+         winposCopy.cx = params.rgrc[0].right - params.rgrc[0].left;
+         winposCopy.cy = params.rgrc[0].bottom - params.rgrc[0].top;
       }
 
       if (Window->pcls->style & CS_VREDRAW)
@@ -1389,10 +1415,10 @@ co_WinPosDoNCCALCSize(PWND Window, PWINDOWPOS WinPos, RECTL* WindowRect, RECTL* 
       wvrFlags |= co_IntSendSystemMessage(UserHMGetHandle(Window), WM_NCCALCSIZE, TRUE, (LPARAM)&params);
 
       *ClientRect = params.rgrc[0]; // First rectangle contains the coordinates of the new client rectangle resulting from the move or resize
-      if ((Window->style & WS_CHILD) && Parent)
-      {
-         RECTL_vOffsetRect(ClientRect, Parent->rcClient.left, Parent->rcClient.top);
-      }
+      if ((Window->style & WS_CHILD) && Parent && (!IntIsWindow(WinPos->hwnd) || !Window->spwndParent))
+         return WVR_REDRAW;
+      RECTL_vOffsetRect(ClientRect, ParentOrigin.x, ParentOrigin.y);
+      WinPosRebase(Window, WinPos->flags, &Base, WindowRect, ClientRect);
 
       if (ClientRect->left != Window->rcClient.left ||
           ClientRect->top != Window->rcClient.top)
@@ -1548,6 +1574,7 @@ typedef struct _WINPOS_ENTRY
    BOOL bCompositedPureMove;
    BOOL bExposedParent;
    BOOL bRefreshFrame;
+   BOOL bReordered;
    UINT Flags;
    HWND hwndBand;
    HWND hwndChainAfter;
@@ -1555,6 +1582,7 @@ typedef struct _WINPOS_ENTRY
    WINDOWPOS WinPos;
    RECTL NewWindowRect;
    RECTL NewClientRect;
+   POINT Base;
    ULONG WvrFlags;
    HRGN hrgnClip;
 } WINPOS_ENTRY, *PWINPOS_ENTRY;
@@ -2032,8 +2060,11 @@ WinPosBatchAddRequest(PWINPOS_BATCH Batch, PWND Window, HWND hwndInsertAfter, IN
 
       for (Last = Window->spwndParent->spwndChild; Last && Last->spwndNext; Last = Last->spwndNext)
          ;
-      while (Last && WinPosBatchHasFrom(Batch, First, Last))
+      while (Last && (WinPosBatchHasFrom(Batch, First, Last) ||
+                      ((Last->state2 & WNDS2_BOTTOMMOST) && !(Window->state2 & WNDS2_BOTTOMMOST))))
+      {
          Last = Last->spwndPrev;
+      }
       if (Last && !(Last->ExStyle & WS_EX_TOPMOST))
          hwndGroupAfter = UserHMGetHandle(Last);
    }
@@ -2095,7 +2126,6 @@ WinPosBatchAddRequest(PWINPOS_BATCH Batch, PWND Window, HWND hwndInsertAfter, IN
  * Update WindowRect and ClientRect of Window and all of its children
  * We keep both WindowRect and ClientRect in screen coordinates internally
  */
-static
 VOID FASTCALL
 WinPosInternalMoveWindow(PWND Window, INT MoveX, INT MoveY)
 {
@@ -2113,6 +2143,10 @@ WinPosInternalMoveWindow(PWND Window, INT MoveX, INT MoveY)
    Window->rcClient.right += MoveX;
    Window->rcClient.top += MoveY;
    Window->rcClient.bottom += MoveY;
+
+   /* The places of top-level windows are in screen coordinates, whatever corner the virtual screen starts at */
+   if (UserIsDesktopWindow(Window))
+      return;
 
    for(Child = Window->spwndChild; Child; Child = Child->spwndNext)
    {
@@ -2496,8 +2530,34 @@ co_WinPosBatchSyncPaint(PWINPOS_ENTRY Entry)
    }
 }
 
+static VOID FASTCALL
+co_WinPosBatchReportOrder(PWINPOS_ENTRY Entries, UINT Count)
+{
+   USER_REFERENCE_ENTRY Ref;
+   PWND Parent;
+   UINT i;
+
+   for (i = 0; i < Count; i++)
+   {
+      if (Entries[i].bReordered && IntIsWindow(Entries[i].WinPos.hwnd) && (Parent = Entries[i].Window->spwndParent))
+      {
+         UserRefObjectCo(Parent, &Ref);
+         IntNotifyWinEvent(EVENT_OBJECT_REORDER, Parent, OBJID_CLIENT, CHILDID_SELF, 0);
+         UserDerefObjectCo(Parent);
+         return;
+      }
+   }
+}
+
+static VOID FASTCALL
+co_WinPosActivateChild(PWINDOWPOS WinPos)
+{
+   if (!(WinPos->flags & (SWP_NOACTIVATE | SWP_HIDEWINDOW)))
+      co_IntSendMessageNoWait(WinPos->hwnd, WM_CHILDACTIVATE, 0, 0);
+}
+
 static BOOL FASTCALL
-co_WinPosBatchApply(PWINPOS_ENTRY Entry)
+co_WinPosBatchApply(PWINPOS_ENTRY Entry, BOOL bAlone)
 {
    PWND Window = Entry->Window;
    UINT flags = Entry->Flags;
@@ -2527,6 +2587,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    UINT ZOrderFlags;
    PWND OldPrev;
    DWORD OldTopmost;
+
+   WinPosRebase(Window, WinPos.flags, &Entry->Base, &NewWindowRect, &NewClientRect);
 
    ZOrderFlags = WinPos.flags & SWP_NOZORDER;
    if (Entry->bChained && !Entry->hwndBand && !ZOrderFlags &&
@@ -2646,10 +2708,10 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
          Window->ExStyle |= WS_EX_TOPMOST;
       else if (Entry->hwndBand == HWND_NOTOPMOST)
          Window->ExStyle &= ~WS_EX_TOPMOST;
-      if ((Window->style & WS_CHILD) && Window->spwndParent)
-         IntNotifyWinEvent(EVENT_OBJECT_REORDER, Window->spwndParent, OBJID_CLIENT,
-                           CHILDID_SELF, WEF_SETBYWNDPTI);
+      Entry->bReordered = Window->spwndPrev != OldPrev || (Window->ExStyle & WS_EX_TOPMOST) != OldTopmost;
    }
+
+   WinPosRebase(Window, WinPos.flags, &Entry->Base, &NewWindowRect, &NewClientRect);
 
    OldWindowRect = Window->rcWindow;
    OldClientRect = Window->rcClient;
@@ -3179,10 +3241,13 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    if (StaleRgn != NULL)
       REGION_Delete(StaleRgn);
 
+   if (bAlone)
+      co_WinPosBatchReportOrder(Entry, 1);
+
    if ((Window->style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
    {
-      if (!(WinPos.flags & (SWP_NOACTIVATE|SWP_HIDEWINDOW)))
-         co_IntSendMessageNoWait(WinPos.hwnd, WM_CHILDACTIVATE, 0, 0);
+      if (bAlone)
+         co_WinPosActivateChild(&WinPos);
    }
    else if (WinPosActivatesWindow(Window, WinPos.flags, Entry->bDeferred) && !Entry->bDeferActivate && !Entry->bNoActivate)
    {
@@ -3449,10 +3514,13 @@ co_WinPosBatchRun(PWINPOS_BATCH Batch)
             Entry->WinPos.flags &= ~SWP_NOCLIENTSIZE;
          }
          Entry->WvrFlags = 0;
+         Entry->Base = WinPosGetBase(Window, Entry->WinPos.flags);
          continue;
       }
 
       Entry->WvrFlags = co_WinPosDoNCCALCSize(Entry->Window, &Entry->WinPos, &Entry->NewWindowRect, &Entry->NewClientRect, ValidRects);
+      if (IntIsWindow(Entry->WinPos.hwnd))
+         Entry->Base = WinPosGetBase(Entry->Window, Entry->WinPos.flags);
    }
 
    for (i = 0; i < Batch->Count; i++)
@@ -3461,9 +3529,11 @@ co_WinPosBatchRun(PWINPOS_BATCH Batch)
       Entry->bDeferActivate = Batch->Count > 1 && !Entry->bNoActivate &&
                               WinPosActivatesWindow(Entry->Window, Entry->WinPos.flags, Entry->bDeferred) &&
                               (Entry->Window->style & (WS_CHILD | WS_POPUP)) != WS_CHILD;
-      if (Entry->bActive && (!IntIsWindow(Entry->WinPos.hwnd) || !co_WinPosBatchApply(Entry)))
+      if (Entry->bActive && (!IntIsWindow(Entry->WinPos.hwnd) || !co_WinPosBatchApply(Entry, Batch->Count == 1)))
          Entry->bActive = FALSE;
    }
+   if (Batch->Count > 1)
+      co_WinPosBatchReportOrder(Batch->Entries, Batch->Count);
 
    for (i = 0; i < Batch->Count; i++)
    {
@@ -3473,6 +3543,11 @@ co_WinPosBatchRun(PWINPOS_BATCH Batch)
          co_WinPosActivateEntry(Entry->Window);
          if (IntIsWindow(Entry->WinPos.hwnd))
             co_WinPosBatchSyncPaint(Entry);
+      }
+      else if (Batch->Count > 1 && Entry->bActive && IntIsWindow(Entry->WinPos.hwnd) &&
+               (Entry->Window->style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
+      {
+         co_WinPosActivateChild(&Entry->WinPos);
       }
    }
 
@@ -4370,7 +4445,7 @@ co_WinPosSearchChildren(
     }
 
     /* not visible */
-    if (!(ScopeWin->style & WS_VISIBLE))
+    if (!(ScopeWin->style & WS_VISIBLE) || IntIsWindowCloaked(ScopeWin))
     {
         return NULL;
     }
@@ -4382,12 +4457,7 @@ co_WinPosSearchChildren(
     }
 
     /* transparent */
-    if ((ScopeWin->ExStyle & (WS_EX_LAYERED|WS_EX_TRANSPARENT)) == (WS_EX_LAYERED|WS_EX_TRANSPARENT))
-    {
-        return NULL;
-    }
-
-    if (IntLayeredIsInputTransparent(ScopeWin))
+    if (IntLayeredIsInputTransparent(ScopeWin, Point->x, Point->y))
     {
         return NULL;
     }

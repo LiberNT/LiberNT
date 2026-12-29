@@ -13,6 +13,7 @@ extern void func_ShellImageEvents(void);
 extern void func_ShellMount(void);
 extern void func_SentProbeChild(void);
 extern void func_ShellVhdMount(void);
+extern void func_StorageDependency(void);
 extern void func_VhdForeign(void);
 extern void func_VhdLog(void);
 extern void func_VhdMount(void);
@@ -38,6 +39,7 @@ const struct test winetest_testlist[] =
     { "ShellMount", func_ShellMount },
     { "SentProbeChild", func_SentProbeChild },
     { "ShellVhdMount", func_ShellVhdMount },
+    { "StorageDependency", func_StorageDependency },
     { "VhdForeign", func_VhdForeign },
     { "VhdLog", func_VhdLog },
     { "VhdMount", func_VhdMount },

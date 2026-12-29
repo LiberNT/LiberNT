@@ -7,3 +7,5 @@
  */
 
 extern HINSTANCE hInstance;
+
+BOOL PortsRestartSerial(HDEVINFO Set, PSP_DEVINFO_DATA Device, PCWSTR PortName);

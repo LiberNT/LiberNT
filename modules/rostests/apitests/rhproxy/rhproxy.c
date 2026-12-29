@@ -247,7 +247,7 @@ TestI2cInterface(
         ZeroMemory(&Settings, sizeof(Settings));
         Status = Ioctl(First, IOCTL_RHPROXY_I2C_GET_CONNECTION_SETTINGS, NULL, 0, &Settings, sizeof(Settings), &Information);
         ok(Status == STATUS_SUCCESS, "GET returned 0x%lx\n", Status);
-        ok(Information == sizeof(Settings), "GET returned %Iu bytes\n", Information);
+        ok(Information == sizeof(Settings), "GET returned %lu bytes\n", (ULONG)Information);
         ok(Settings.SlaveAddress == 0x50, "GET address 0x%x\n", Settings.SlaveAddress);
         ok(Settings.AddressingMode == RHPROXY_I2C_ADDRESSING_MODE_7_BIT, "GET addressing mode %lu\n", Settings.AddressingMode);
         ok(Settings.BusSpeed == RHPROXY_I2C_BUS_SPEED_FAST, "GET bus speed %lu\n", Settings.BusSpeed);
@@ -322,7 +322,7 @@ TestGpioInterface(
     ZeroMemory(&Info, sizeof(Info));
     Status = Ioctl(Root, IOCTL_RHPROXY_GPIO_GET_CONTROLLER_INFO, NULL, 0, &Info, sizeof(Info), &Information);
     ok(Status == STATUS_SUCCESS, "GetControllerInfo returned 0x%lx\n", Status);
-    ok(Information == sizeof(Info), "GetControllerInfo returned %Iu bytes\n", Information);
+    ok(Information == sizeof(Info), "GetControllerInfo returned %lu bytes\n", (ULONG)Information);
     QueryPerformanceFrequency(&Frequency);
     ok(Info.PinCount > 0, "Pin count %u\n", Info.PinCount);
     ok(Info.SupportedDriveModes & RHPROXY_GPIO_DRIVE_MODE_INPUT, "Supported drive modes 0x%lx\n", Info.SupportedDriveModes);
@@ -359,13 +359,13 @@ TestGpioInterface(
     ZeroMemory(&Mode, sizeof(Mode));
     Status = Ioctl(Pin, IOCTL_RHPROXY_GPIO_PIN_GET_DRIVE_MODE, NULL, 0, &Mode, sizeof(Mode), &Information);
     ok(Status == STATUS_SUCCESS, "GetDriveMode returned 0x%lx\n", Status);
-    ok(Information == sizeof(Mode), "GetDriveMode returned %Iu bytes\n", Information);
+    ok(Information == sizeof(Mode), "GetDriveMode returned %lu bytes\n", (ULONG)Information);
     ok(Mode.DriveMode == RHPROXY_GPIO_DRIVE_MODE_INPUT || Mode.DriveMode == RHPROXY_GPIO_DRIVE_MODE_INPUT_PULL_UP ||
        Mode.DriveMode == RHPROXY_GPIO_DRIVE_MODE_INPUT_PULL_DOWN, "Initial drive mode 0x%lx\n", Mode.DriveMode);
     InitialMode = Mode.DriveMode;
     Status = Ioctl(Pin, IOCTL_RHPROXY_GPIO_PIN_READ, NULL, 0, NULL, 0, &Information);
     ok(Status == STATUS_SUCCESS, "Read returned 0x%lx\n", Status);
-    ok(Information <= 1, "Read value %Iu\n", Information);
+    ok(Information <= 1, "Read value %lu\n", (ULONG)Information);
     Status = Ioctl(Pin, IOCTL_RHPROXY_GPIO_PIN_SET_DRIVE_MODE, (PVOID)(ULONG_PTR)InitialMode, 0, NULL, 0, &Information);
     ok(Status == STATUS_ACCESS_DENIED, "SetDriveMode on a read handle returned 0x%lx\n", Status);
     Status = Ioctl(Pin, IOCTL_RHPROXY_GPIO_GET_CONTROLLER_INFO, NULL, 0, &Info, sizeof(Info), &Information);

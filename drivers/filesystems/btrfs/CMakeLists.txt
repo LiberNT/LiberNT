@@ -1,4 +1,5 @@
 list(APPEND SOURCE
+    attributes.c
     blockgrp.c
     checksum.c
     chunk.c

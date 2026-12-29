@@ -17,6 +17,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
 #include <stdarg.h>
 
 #define COBJMACROS
@@ -224,10 +225,11 @@ static void transform_entry_destroy(struct transform_entry *entry)
     free(entry);
 }
 
-static void media_stream_destroy(struct media_stream *stream)
+static void media_stream_clear_transforms(struct media_stream *stream)
 {
     struct transform_entry *entry, *next;
 
+    assert(!stream->transform_service || !list_empty(&stream->transforms));
     LIST_FOR_EACH_ENTRY_SAFE(entry, next, &stream->transforms, struct transform_entry, entry)
     {
         list_remove(&entry->entry);
@@ -235,7 +237,15 @@ static void media_stream_destroy(struct media_stream *stream)
     }
 
     if (stream->transform_service)
+    {
         IMFTransform_Release(stream->transform_service);
+        stream->transform_service = NULL;
+    }
+}
+
+static void media_stream_destroy(struct media_stream *stream)
+{
+    media_stream_clear_transforms(stream);
     if (stream->stream)
         IMFMediaStream_Release(stream->stream);
     if (stream->current)
@@ -693,16 +703,27 @@ static ULONG WINAPI source_reader_stream_events_callback_Release(IMFAsyncCallbac
     return source_reader_release(reader);
 }
 
-static HRESULT source_reader_allocate_stream_sample(MFT_OUTPUT_STREAM_INFO *info, IMFSample **out)
+static HRESULT source_reader_allocate_stream_sample(struct transform_entry *entry, MFT_OUTPUT_STREAM_INFO *info, IMFSample **out)
 {
     IMFMediaBuffer *buffer;
+    IMFMediaType *type;
     IMFSample *sample;
     HRESULT hr;
 
+    assert(!(info->dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)));
     *out = NULL;
     if (FAILED(hr = MFCreateSample(&sample)))
         return hr;
-    if (SUCCEEDED(hr = MFCreateAlignedMemoryBuffer(info->cbSize, info->cbAlignment, &buffer)))
+    if (IsEqualGUID(&entry->category, &MFT_CATEGORY_VIDEO_DECODER)
+            && SUCCEEDED(IMFTransform_GetOutputCurrentType(entry->transform, 0, &type)))
+    {
+        hr = MFCreateMediaBufferFromMediaType(type, 0, info->cbSize, info->cbAlignment, &buffer);
+        IMFMediaType_Release(type);
+    }
+    else
+        hr = MFCreateAlignedMemoryBuffer(info->cbSize, info->cbAlignment, &buffer);
+
+    if (SUCCEEDED(hr))
     {
         if (SUCCEEDED(hr = IMFSample_AddBuffer(sample, buffer)))
         {
@@ -917,7 +938,7 @@ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader
         IMFMediaType *media_type;
 
         if (!(stream_info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES))
-                && FAILED(hr = source_reader_allocate_stream_sample(&stream_info, &out_buffer.pSample)))
+                && FAILED(hr = source_reader_allocate_stream_sample(entry, &stream_info, &out_buffer.pSample)))
             break;
 
         if (upstream_state == MFT_STATE_DRAINED && entry->state == MFT_STATE_READY)
@@ -1989,7 +2010,6 @@ static HRESULT source_reader_get_source_type_handler(struct source_reader *reade
 static HRESULT source_reader_set_compatible_media_type(struct source_reader *reader, DWORD index, IMFMediaType *type)
 {
     struct media_stream *stream = &reader->streams[index];
-    struct transform_entry *entry, *next;
     IMFMediaTypeHandler *type_handler;
     IMFMediaType *native_type;
     BOOL type_set = FALSE;
@@ -2007,17 +2027,6 @@ static HRESULT source_reader_set_compatible_media_type(struct source_reader *rea
     if (flags & MF_MEDIATYPE_EQUAL_FORMAT_DATA)
         return S_OK;
 
-    if (stream->transform_service)
-    {
-        IMFTransform_Release(stream->transform_service);
-        stream->transform_service = NULL;
-    }
-    LIST_FOR_EACH_ENTRY_SAFE(entry, next, &stream->transforms, struct transform_entry, entry)
-    {
-        list_remove(&entry->entry);
-        transform_entry_destroy(entry);
-    }
-
     if (FAILED(hr = source_reader_get_source_type_handler(reader, index, &type_handler)))
         return hr;
 
@@ -2028,7 +2037,10 @@ static HRESULT source_reader_set_compatible_media_type(struct source_reader *rea
         if (SUCCEEDED(IMFMediaType_IsEqual(native_type, type, &flags)) && (flags & compare_flags) == compare_flags)
         {
             if ((type_set = SUCCEEDED(IMFMediaTypeHandler_SetCurrentMediaType(type_handler, native_type))))
+            {
+                media_stream_clear_transforms(stream);
                 IMFMediaType_CopyAllItems(native_type, (IMFAttributes *)stream->current);
+            }
         }
 
         IMFMediaType_Release(native_type);
@@ -2144,25 +2156,41 @@ static void mediatype_get_stride_and_sample_size(IMFMediaType *mediatype, LONG *
         *hr = MFGetPlaneSize(subtype.Data1, frame_size >> 32, frame_size & 0xffffffff, sample_size);
 }
 
-static HRESULT set_default_video_attributes(struct source_reader *reader, IMFMediaType *output_type)
+static HRESULT set_video_sample_layout(IMFMediaType *output_type, BOOL processor)
 {
     DWORD sample_size;
-    BOOL compressed;
     LONG stride;
+    HRESULT hr = S_OK;
+
+    mediatype_get_stride_and_sample_size(output_type, &stride, &sample_size, &hr);
+    if (FAILED(hr))
+        return processor ? hr : S_OK;
+
+    if (processor || FAILED(IMFMediaType_GetItem(output_type, &MF_MT_FIXED_SIZE_SAMPLES, NULL)))
+        mediatype_set_uint32(output_type, &MF_MT_FIXED_SIZE_SAMPLES, TRUE, &hr);
+    if (processor || FAILED(IMFMediaType_GetItem(output_type, &MF_MT_ALL_SAMPLES_INDEPENDENT, NULL)))
+        mediatype_set_uint32(output_type, &MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE, &hr);
+    if (processor || FAILED(IMFMediaType_GetItem(output_type, &MF_MT_DEFAULT_STRIDE, NULL)))
+        mediatype_set_uint32(output_type, &MF_MT_DEFAULT_STRIDE, abs(stride), &hr);
+    if (processor || FAILED(IMFMediaType_GetItem(output_type, &MF_MT_SAMPLE_SIZE, NULL)))
+        mediatype_set_uint32(output_type, &MF_MT_SAMPLE_SIZE, sample_size, &hr);
+    return hr;
+}
+
+static HRESULT set_video_processor_attributes(IMFMediaType *output_type, BOOL advanced)
+{
     HRESULT hr;
 
-    if (FAILED(hr = IMFMediaType_IsCompressedFormat(output_type, &compressed)))
-        return hr;
-
-    if (!compressed)
+    if (advanced)
     {
-        mediatype_get_stride_and_sample_size(output_type, &stride, &sample_size, &hr);
-
-        mediatype_set_uint32(output_type, &MF_MT_COMPRESSED, compressed, &hr);
-        mediatype_set_uint32(output_type, &MF_MT_DEFAULT_STRIDE, abs(stride), &hr);
-        mediatype_set_uint32(output_type, &MF_MT_SAMPLE_SIZE, sample_size, &hr);
+        hr = IMFMediaType_DeleteItem(output_type, &MF_MT_PIXEL_ASPECT_RATIO);
+        mediatype_set_uint32(output_type, &MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE, &hr);
     }
+    else
+        hr = set_video_sample_layout(output_type, TRUE);
 
+    mediatype_set_uint32(output_type, &MF_MT_COMPRESSED, FALSE, &hr);
+    mediatype_set_uint32(output_type, &MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive, &hr);
     return hr;
 }
 
@@ -2194,6 +2222,7 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
         IMFMediaType *input_type, IMFMediaType *output_type, struct transform_entry **out)
 {
     MFT_REGISTER_TYPE_INFO in_type, out_type;
+    const MFT_REGISTER_TYPE_INFO *filter;
     struct transform_entry *entry;
     IMFActivate **activates;
     GUID category;
@@ -2239,9 +2268,9 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
         out_type.guidSubtype = MFVideoFormat_RGB32;
     }
 
-
+    filter = allow_processor || IsEqualGUID(&category, &MFT_CATEGORY_VIDEO_DECODER) ? NULL : &out_type;
     count = 0;
-    if (SUCCEEDED(hr = MFTEnumEx(category, 0, &in_type, allow_processor ? NULL : &out_type, &activates, &count)))
+    if (SUCCEEDED(hr = MFTEnumEx(category, 0, &in_type, filter, &activates, &count)))
     {
         if (!count)
         {
@@ -2274,7 +2303,8 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
                         IMFTransform_ProcessMessage(transform, MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)reader->device_manager);
                 }
 
-                entry->attributes_initialized = !d3d_aware;
+                entry->attributes_initialized = !d3d_aware && !((reader->flags & SOURCE_READER_D3D9_DEVICE_MANAGER)
+                        && IsEqualGUID(&category, &MFT_CATEGORY_VIDEO_PROCESSOR));
                 IMFAttributes_Release(attributes);
             }
 
@@ -2290,9 +2320,15 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
 
                 source_reader_allow_video_processor(reader, &enable_advanced);
 
-                if (SUCCEEDED(hr) && (!enable_advanced || SUCCEEDED(hr = apply_pixel_aspect_ratio(output_type_copy, media_type)))
-                        && (SUCCEEDED(hr = update_media_type(output_type_copy, media_type, enable_advanced)))
-                        && FAILED(hr = IMFTransform_SetOutputType(transform, 0, output_type_copy, 0))
+                if (SUCCEEDED(hr) && enable_advanced)
+                    hr = apply_pixel_aspect_ratio(output_type_copy, media_type);
+                if (SUCCEEDED(hr))
+                    hr = update_media_type(output_type_copy, media_type, enable_advanced);
+                IMFMediaType_Release(media_type);
+                if (SUCCEEDED(hr) && IsEqualGUID(&category, &MFT_CATEGORY_VIDEO_PROCESSOR))
+                    hr = set_video_processor_attributes(output_type_copy, enable_advanced);
+
+                if (SUCCEEDED(hr) && FAILED(hr = IMFTransform_SetOutputType(transform, 0, output_type_copy, 0))
                         && FAILED(hr = set_matching_transform_output_type(transform, output_type_copy)) && allow_processor
                         && SUCCEEDED(hr = IMFTransform_GetOutputAvailableType(transform, 0, 0, &media_type)))
                 {
@@ -2301,7 +2337,6 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
                     if (SUCCEEDED(hr = IMFTransform_SetOutputType(transform, 0, media_type, 0))
                             && (!enable_advanced || SUCCEEDED(hr = apply_pixel_aspect_ratio(output_type_copy, media_type)))
                             && SUCCEEDED(hr = update_media_type(output_type_copy, media_type, enable_advanced))
-                            && (enable_advanced || SUCCEEDED(hr = set_default_video_attributes(reader, output_type_copy)))
                             && SUCCEEDED(hr = source_reader_create_transform(reader, FALSE, FALSE, media_type, output_type_copy, &converter)))
                         list_add_tail(&entry->entry, &converter->entry);
 
@@ -2332,17 +2367,43 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
     return hr;
 }
 
-static HRESULT source_reader_create_decoder_for_stream(struct source_reader *reader, DWORD index, IMFMediaType *output_type)
+static HRESULT source_reader_get_transform_type(struct transform_entry *service, IMFMediaType **current)
+{
+    IMFMediaType *type;
+    HRESULT hr;
+
+    if (FAILED(hr = IMFTransform_GetOutputCurrentType(service->transform, 0, &type)))
+    {
+        WARN("Failed to get decoder output media type, hr %#lx\n", hr);
+        return hr;
+    }
+
+    if (SUCCEEDED(hr = MFCreateMediaType(current)))
+    {
+        hr = IMFMediaType_CopyAllItems(type, (IMFAttributes *)*current);
+        if (SUCCEEDED(hr) && IsEqualGUID(&service->category, &MFT_CATEGORY_VIDEO_DECODER))
+            hr = set_video_sample_layout(*current, FALSE);
+        if (FAILED(hr))
+            IMFMediaType_Release(*current);
+    }
+    IMFMediaType_Release(type);
+    return hr;
+}
+
+static HRESULT source_reader_create_decoder_for_stream(struct source_reader *reader, DWORD index, IMFMediaType *output_type,
+        const GUID *subtype)
 {
     BOOL enable_advanced = FALSE, allow_processor = TRUE;
     struct media_stream *stream = &reader->streams[index];
+    HRESULT result = MF_E_TOPO_CODEC_NOT_FOUND;
     IMFMediaType *input_type;
     unsigned int i = 0;
     GUID major;
     HRESULT hr;
 
     if (SUCCEEDED(IMFMediaType_GetMajorType(output_type, &major)) && IsEqualGUID(&major, &MFMediaType_Video))
-        allow_processor = source_reader_allow_video_processor(reader, &enable_advanced);
+        allow_processor = source_reader_allow_video_processor(reader, &enable_advanced)
+                && (enable_advanced || IsEqualGUID(subtype, &MFVideoFormat_RGB32));
 
     while (SUCCEEDED(hr = source_reader_get_native_media_type(reader, index, i++, &input_type)))
     {
@@ -2355,7 +2416,21 @@ static HRESULT source_reader_create_decoder_for_stream(struct source_reader *rea
             struct list *ptr = list_head(&entry->entry);
             struct transform_entry *service = ptr ? LIST_ENTRY(ptr, struct transform_entry, entry) : entry;
             IMFMediaTypeHandler *type_handler;
+            IMFMediaType *current;
 
+            assert(service == entry || list_next(&entry->entry, ptr) == NULL);
+            if (FAILED(hr = source_reader_get_transform_type(service, &current)))
+            {
+                if (service != entry)
+                    transform_entry_destroy(service);
+                transform_entry_destroy(entry);
+                IMFMediaType_Release(input_type);
+                return hr;
+            }
+
+            media_stream_clear_transforms(stream);
+            IMFMediaType_Release(stream->current);
+            stream->current = current;
             if (enable_advanced)
             {
                 /* when advanced video processing is enabled, converters are exposed as stream transform service */
@@ -2393,28 +2468,23 @@ static HRESULT source_reader_create_decoder_for_stream(struct source_reader *rea
                 IMFMediaTypeHandler_Release(type_handler);
             }
 
-            if (FAILED(hr = IMFTransform_GetOutputCurrentType(service->transform, 0, &output_type)))
-                WARN("Failed to get decoder output media type, hr %#lx\n", hr);
-            else
-            {
-                IMFMediaType_CopyAllItems(output_type, (IMFAttributes *)stream->current);
-                IMFMediaType_Release(output_type);
-            }
-
             IMFMediaType_Release(input_type);
             return S_OK;
         }
 
+        if (!allow_processor && hr == MF_E_NO_MORE_TYPES)
+            result = MF_E_INVALIDMEDIATYPE;
         IMFMediaType_Release(input_type);
     }
 
-    return MF_E_TOPO_CODEC_NOT_FOUND;
+    return result;
 }
 
 static HRESULT WINAPI src_reader_SetCurrentMediaType(IMFSourceReaderEx *iface, DWORD index, DWORD *reserved,
         IMFMediaType *type)
 {
     struct source_reader *reader = impl_from_IMFSourceReaderEx(iface);
+    GUID subtype;
     HRESULT hr;
 
     TRACE("%p, %#lx, %p, %p.\n", iface, index, reserved, type);
@@ -2433,6 +2503,8 @@ static HRESULT WINAPI src_reader_SetCurrentMediaType(IMFSourceReaderEx *iface, D
 
     if (index >= reader->stream_count)
         return MF_E_INVALIDSTREAMNUMBER;
+    if (!type || FAILED(IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &subtype)))
+        return E_INVALIDARG;
 
     /* FIXME: setting the output type while streaming should trigger a flush */
 
@@ -2440,7 +2512,7 @@ static HRESULT WINAPI src_reader_SetCurrentMediaType(IMFSourceReaderEx *iface, D
 
     hr = source_reader_set_compatible_media_type(reader, index, type);
     if (hr == S_FALSE)
-        hr = source_reader_create_decoder_for_stream(reader, index, type);
+        hr = source_reader_create_decoder_for_stream(reader, index, type, &subtype);
     if (SUCCEEDED(hr))
         hr = source_reader_setup_sample_allocator(reader, index);
 

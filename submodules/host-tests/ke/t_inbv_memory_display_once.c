@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Only one memory display is ever started, and never next to a boot video driver
+ * PURPOSE:     Only one memory display is ever started
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -12,15 +12,18 @@ static ULONG VideoStarts;
 static BOOLEAN StartAgainInside;
 static NTSTATUS InsideStatus;
 
-BOOLEAN NTAPI VidInitializeMemory(ULONG Width, ULONG Height)
+static UCHAR Buffer[VID_MEMORY_DISPLAY_SIZE];
+static INBV_VIRTUAL_FRAME_BUFFER Surface = { Buffer, sizeof(Buffer) };
+
+NTSTATUS NTAPI VidSetVirtualFrameBuffer(PVOID VirtualFrameBuffer)
 {
     VideoStarts++;
     if (StartAgainInside)
     {
         StartAgainInside = FALSE;
-        InsideStatus = InbvStartMemoryDisplay(Width, Height);
+        InsideStatus = InbvSetVirtualFrameBuffer(&Surface);
     }
-    return TRUE;
+    return STATUS_SUCCESS;
 }
 
 BOOLEAN NTAPI VidQueryFrameBufferInfo(PLOADER_PARAMETER_FRAMEBUFFER FrameBuffer)
@@ -37,17 +40,8 @@ int main(void)
 {
     NTSTATUS Status;
 
-    InbvBootDriverInstalled = TRUE;
-    Status = InbvStartMemoryDisplay(1024, 768);
-    HOST_CHECK_MSG(Status == STATUS_ALREADY_INITIALIZED && VideoStarts == 0,
-                   "a memory display was started over a boot video driver: 0x%08x, %u starts", Status, VideoStarts);
-    InbvBootDriverInstalled = FALSE;
-
-    Status = InbvStartMemoryDisplay(1024, 0);
-    HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER && VideoStarts == 0, "a memory display without rows was started: 0x%08x", Status);
-
     StartAgainInside = TRUE;
-    Status = InbvStartMemoryDisplay(1024, 768);
+    Status = InbvSetVirtualFrameBuffer(&Surface);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the first memory display failed: 0x%08x", Status);
     HOST_CHECK_MSG(InsideStatus == STATUS_ALREADY_INITIALIZED,
                    "a memory display started while the first was starting returned 0x%08x", InsideStatus);

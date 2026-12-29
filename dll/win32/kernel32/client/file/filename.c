@@ -98,6 +98,9 @@ GetTempFileNameW(IN LPCWSTR lpPathName,
     UNICODE_STRING PathNameString, PrefixString;
     static const WCHAR Ext[] = { L'.', 't', 'm', 'p', UNICODE_NULL };
 
+    if (!lpPathName)
+        lpPathName = L"";
+
     RtlInitUnicodeString(&PathNameString, lpPathName);
     if (PathNameString.Length == 0 || PathNameString.Buffer[(PathNameString.Length / sizeof(WCHAR)) - 1] != L'\\')
     {
@@ -153,6 +156,9 @@ GetTempFileNameW(IN LPCWSTR lpPathName,
     memmove(TempFileName, PrefixString.Buffer, PrefixString.Length);
     TempFileName += PrefixString.Length / sizeof(WCHAR);
     IDStart = TempFileName;
+
+    /* A zero low word requests a generated name even when the high word is set. */
+    uUnique &= 0xffffu;
 
     /* Then, generate filename */
     do

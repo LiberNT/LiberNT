@@ -1,7 +1,12 @@
+# PROJECT:     LiberNT
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Build the Windows PowerShell launcher
+# COPYRIGHT:   Copyright 2026 LiberNT
 
 list(APPEND SOURCE
     powershell.c
-    pscmdline.c)
+    pscmdline.c
+    pssettings.c)
 
 add_executable(powershell ${SOURCE} powershell.rc)
 set_module_type(powershell win32cui UNICODE)

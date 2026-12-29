@@ -26,6 +26,7 @@
 
 #ifdef __LIBERNT__
 #include <winioctl.h>
+#include <winreg.h>
 #include <drivers/condrv/condrvhost.h>
 #else
 #include "wine/server.h"
@@ -731,7 +732,7 @@ static BOOL grow_request_buffer( char **buf, size_t *size, size_t len )
 static NTSTATUS get_next_request( struct console *console, int signal, int read, NTSTATUS status,
                                   const void *data1, size_t size1, const void *data2, size_t size2,
                                   void *reply_buf, size_t reply_size, unsigned int *code,
-                                  int *output, size_t *out_size, size_t *in_size )
+                                  int *output, unsigned int *input, size_t *out_size, size_t *in_size )
 {
     CONDRV_NEXT_REQUEST_PARAMS *params;
     CONDRV_NEXT_REQUEST_REPLY *reply;
@@ -766,7 +767,7 @@ static NTSTATUS get_next_request( struct console *console, int signal, int read,
     params->Signal = signal;
     params->Read = read;
     params->Status = status;
-    params->Reserved = 0;
+    params->Reserved = CONDRV_NEXT_REQUEST_INPUT_ID;
     if (size1) memcpy( in + sizeof(*params), data1, size1 );
     if (size2) memcpy( in + sizeof(*params) + size1, data2, size2 );
 
@@ -778,6 +779,21 @@ static NTSTATUS get_next_request( struct console *console, int signal, int read,
         status = reply->Status;
         if (code) *code = reply->Code;
         if (output) *output = reply->Output;
+        if (input)
+        {
+            *input = 0;
+            switch (reply->Code)
+            {
+            case IOCTL_CONDRV_READ_INPUT:
+            case IOCTL_CONDRV_READ_CONSOLE:
+            case IOCTL_CONDRV_READ_CONSOLE_CONTROL:
+            case IOCTL_CONDRV_READ_FILE:
+            case IOCTL_CONDRV_CLOSE_INPUT:
+                *input = reply->Output;
+                if (output) *output = 0;
+                break;
+            }
+        }
         if (out_size) *out_size = reply->OutSize;
         if (in_size) *in_size = 0;
         if (!status && io.Information > sizeof(*reply))
@@ -804,10 +820,10 @@ static NTSTATUS read_complete( struct console *console, NTSTATUS status, const v
 #ifdef __LIBERNT__
     if (console->read_ioctl == IOCTL_CONDRV_READ_CONSOLE_CONTROL)
         status = get_next_request( console, signal, 1, status, &console->key_state, sizeof(console->key_state),
-                                   buf, size, NULL, 0, NULL, NULL, NULL, NULL );
+                                   buf, size, NULL, 0, NULL, NULL, NULL, NULL, NULL );
     else
         status = get_next_request( console, signal, 1, status, buf, size, NULL, 0, NULL, 0,
-                                   NULL, NULL, NULL, NULL );
+                                   NULL, NULL, NULL, NULL, NULL );
 #else
     SERVER_START_REQ( get_next_console_request )
     {
@@ -890,6 +906,63 @@ static void read_from_buffer( struct console *console, size_t out_size )
 }
 
 #ifdef __LIBERNT__
+static BOOL select_read_remainder( struct console *console, unsigned int input )
+{
+    struct read_remainder **link, *remainder;
+
+    if (input == console->read_owner) return TRUE;
+    if (console->read_buffer_count)
+    {
+        if (console->read_owner)
+        {
+            if (!(remainder = malloc( sizeof(*remainder) ))) return FALSE;
+            remainder->input = console->read_owner;
+            remainder->buffer = console->read_buffer;
+            remainder->count = console->read_buffer_count;
+            remainder->size = console->read_buffer_size;
+            remainder->next = console->read_remainders;
+            console->read_remainders = remainder;
+        }
+        else free( console->read_buffer );
+        console->read_buffer = NULL;
+        console->read_buffer_count = 0;
+    }
+    console->read_owner = input;
+    for (link = &console->read_remainders; (remainder = *link); link = &remainder->next)
+    {
+        if (remainder->input != input) continue;
+        console->read_buffer = remainder->buffer;
+        console->read_buffer_count = remainder->count;
+        console->read_buffer_size = remainder->size;
+        *link = remainder->next;
+        free( remainder );
+        break;
+    }
+    return TRUE;
+}
+
+static void drop_read_remainder( struct console *console, unsigned int input )
+{
+    struct read_remainder **link, *remainder;
+
+    if (input == console->read_owner)
+    {
+        if (console->read_buffer_count) free( console->read_buffer );
+        console->read_buffer = NULL;
+        console->read_buffer_count = 0;
+        console->read_owner = 0;
+        return;
+    }
+    for (link = &console->read_remainders; (remainder = *link); link = &remainder->next)
+    {
+        if (remainder->input != input) continue;
+        *link = remainder->next;
+        free( remainder->buffer );
+        free( remainder );
+        return;
+    }
+}
+
 static BOOL is_history_line( const struct history_line *line, const WCHAR *str, size_t len )
 {
     return line->len == len && !memcmp( line->text, str, len );
@@ -2147,6 +2220,13 @@ static NTSTATUS read_console( struct console *console, unsigned int ioctl, size_
         read_complete( console, STATUS_NO_MEMORY, NULL, 0, console->record_count );
         return STATUS_NO_MEMORY;
     }
+#ifdef __LIBERNT__
+    if (!select_read_remainder( console, console->request_input ))
+    {
+        read_complete( console, STATUS_NO_MEMORY, NULL, 0, console->record_count );
+        return STATUS_NO_MEMORY;
+    }
+#endif
 
     console->read_ioctl = ioctl;
     console->key_state = 0;
@@ -3899,6 +3979,26 @@ static NTSTATUS set_console_title( struct console *console, const WCHAR *in_titl
 }
 
 #ifdef __LIBERNT__
+static NTSTATUS init_console_title( struct console *console, const WCHAR *in_title, size_t size )
+{
+    WCHAR *title, *title_orig;
+
+    assert( !console->title_orig );
+    if (!(title = set_title( in_title, size ))) return STATUS_NO_MEMORY;
+    if (!(title_orig = set_title( in_title, size )))
+    {
+        free( title );
+        return STATUS_NO_MEMORY;
+    }
+    free( console->title );
+    console->title = title;
+    console->title_orig = title_orig;
+    if (console->win) update_window_title( console );
+    return STATUS_SUCCESS;
+}
+#endif
+
+#ifdef __LIBERNT__
 static BOOL tty_prepare_vt_control( struct screen_buffer *screen_buffer, RECT *rect )
 {
     struct console *console = screen_buffer->console;
@@ -4395,6 +4495,13 @@ static NTSTATUS console_input_ioctl( struct console *console, unsigned int code,
     case IOCTL_CONDRV_IS_UNIX:
         return console->is_unix ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
 
+#ifdef __LIBERNT__
+    case IOCTL_CONDRV_CLOSE_INPUT:
+        if (in_size || *out_size) return STATUS_INVALID_PARAMETER;
+        drop_read_remainder( console, console->request_input );
+        return STATUS_SUCCESS;
+#endif
+
     case IOCTL_CONDRV_READ_CONSOLE:
         if (in_size || *out_size % sizeof(WCHAR)) return STATUS_INVALID_PARAMETER;
         ensure_tty_input_thread( console );
@@ -4618,7 +4725,8 @@ static NTSTATUS process_console_ioctls( struct console *console )
         console->signaled = console->record_count != 0;
 #ifdef __LIBERNT__
         status = get_next_request( console, console->signaled, 0, status, ioctl_buffer, out_size, NULL, 0,
-                                   ioctl_buffer, ioctl_buffer_size, &code, &output, &out_size, &in_size );
+                                   ioctl_buffer, ioctl_buffer_size, &code, &output, &console->request_input,
+                                   &out_size, &in_size );
 #else
         SERVER_START_REQ( get_next_console_request )
         {
@@ -4661,6 +4769,12 @@ static NTSTATUS process_console_ioctls( struct console *console )
             else
                 create_screen_buffer( console, output, 80, 150 );
         }
+#ifdef __LIBERNT__
+        else if (code == IOCTL_CONDRV_INIT_TITLE)
+        {
+            if (!console->title_orig) status = init_console_title( console, ioctl_buffer, in_size );
+        }
+#endif
         else if (!output)
         {
             status = console_input_ioctl( console, code, ioctl_buffer, in_size, &out_size );
@@ -4761,6 +4875,82 @@ static void drain_console_requests( struct console *console )
 }
 #endif
 
+#ifdef __LIBERNT__
+#define MAX_CONSOLE_PROCESSES 0x4000
+
+static DWORD close_timeout(void)
+{
+    WCHAR value[16], *end;
+    DWORD size = sizeof(value), timeout;
+
+    if (RegGetValueW( HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"HungAppTimeout", RRF_RT_REG_SZ, NULL, value, &size ))
+        return 5000;
+    timeout = wcstoul( value, &end, 10 );
+    return end == value || *end || timeout == INFINITE ? 5000 : timeout;
+}
+
+static DWORD next_process( struct console *console, DWORD *pids, const DWORD *told, DWORD told_count )
+{
+    IO_STATUS_BLOCK io;
+    DWORD i, j;
+
+    if (NtDeviceIoControlFile( console->server, NULL, NULL, NULL, &io, IOCTL_CONDRV_GET_PROCESS_LIST,
+                               NULL, 0, pids, MAX_CONSOLE_PROCESSES * sizeof(*pids) ))
+        return 0;
+    for (i = 0; i < io.Information / sizeof(*pids); i++)
+    {
+        for (j = 0; j < told_count; j++) if (told[j] == pids[i]) break;
+        if (j == told_count) return pids[i];
+    }
+    return 0;
+}
+
+static void end_process( struct console *console, DWORD pid, DWORD timeout )
+{
+    CONDRV_END_TASK task = { pid, CTRL_CLOSE_EVENT };
+    HANDLE process = OpenProcess( SYNCHRONIZE | PROCESS_TERMINATE, FALSE, pid );
+    IO_STATUS_BLOCK io;
+    NTSTATUS status;
+
+    status = NtDeviceIoControlFile( console->server, NULL, NULL, NULL, &io, IOCTL_CONDRV_END_TASK,
+                                    &task, sizeof(task), NULL, 0 );
+    if (!process) return;
+    if (!status && WaitForSingleObject( process, timeout ) == WAIT_TIMEOUT)
+        TerminateProcess( process, STATUS_CONTROL_C_EXIT );
+    CloseHandle( process );
+}
+
+static DWORD WINAPI close_thread( void *arg )
+{
+    struct console *console = arg;
+    DWORD *pids, *told, count = 0, timeout = close_timeout();
+
+    if ((pids = malloc( 2 * MAX_CONSOLE_PROCESSES * sizeof(*pids) )))
+    {
+        told = pids + MAX_CONSOLE_PROCESSES;
+        while (count < MAX_CONSOLE_PROCESSES && (told[count] = next_process( console, pids, told, count )))
+            end_process( console, told[count++], timeout );
+        free( pids );
+    }
+    SetEvent( console->close_event );
+    return 0;
+}
+
+/* The console keeps serving requests while its processes handle the close event */
+BOOL close_console( struct console *console )
+{
+    HANDLE thread;
+
+    if (console->close_event) return TRUE;
+    if (!(console->close_event = CreateEventW( NULL, TRUE, FALSE, NULL ))) return FALSE;
+    if ((thread = CreateThread( NULL, 0, close_thread, console, 0, NULL )))
+        CloseHandle( thread );
+    else
+        SetEvent( console->close_event );
+    return TRUE;
+}
+#endif
+
 static int main_loop( struct console *console, HANDLE signal )
 {
     HANDLE signal_event = NULL;
@@ -4785,9 +4975,22 @@ static int main_loop( struct console *console, HANDLE signal )
     {
         wait_cnt = 0;
         wait_handles[wait_cnt++] = console->server;
+#ifdef __LIBERNT__
+        if (console->close_event)
+        {
+            signal = NULL;
+            wait_handles[wait_cnt++] = console->close_event;
+        }
         if (signal) wait_handles[wait_cnt++] = signal_event;
+#else
+        if (signal) wait_handles[wait_cnt++] = signal_event;
+#endif
         EnterCriticalSection( &console_section );
+#ifdef __LIBERNT__
+        if (console->input_thread && !console->close_event) wait_handles[wait_cnt++] = console->input_thread;
+#else
         if (console->input_thread) wait_handles[wait_cnt++] = console->input_thread;
+#endif
         LeaveCriticalSection( &console_section );
 
         if (console->win)
@@ -4819,8 +5022,8 @@ static int main_loop( struct console *console, HANDLE signal )
             if (signal && !WaitForSingleObject( signal_event, 0 ))
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
-                if (!ret) drain_console_requests( console );
-                if (ret <= 0) return ret < 0;
+                if (ret < 0) return 1;
+                if (!ret && !close_console( console )) return 0;
             }
 #endif
             EnterCriticalSection( &console_section );
@@ -4830,6 +5033,13 @@ static int main_loop( struct console *console, HANDLE signal )
             break;
 
         case WAIT_OBJECT_0 + 1:
+#ifdef __LIBERNT__
+            if (console->close_event)
+            {
+                drain_console_requests( console );
+                return 0;
+            }
+#endif
             if (!signal)
             {
                 TRACE( "input closed, quit\n" );
@@ -4838,8 +5048,8 @@ static int main_loop( struct console *console, HANDLE signal )
 #ifdef __LIBERNT__
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
-                if (!ret) drain_console_requests( console );
-                if (ret <= 0) return ret < 0;
+                if (ret < 0) return 1;
+                if (!ret && !close_console( console )) return 0;
             }
 #else
             if (signal_io.Status || signal_io.Information != sizeof(signal_id))
@@ -4853,6 +5063,13 @@ static int main_loop( struct console *console, HANDLE signal )
             if (status && status != STATUS_PENDING) return 1;
 #endif
             break;
+
+#ifdef __LIBERNT__
+        case WAIT_OBJECT_0 + 2:
+            TRACE( "input closed, quit\n" );
+            if (!close_console( console )) return 0;
+            break;
+#endif
 
         default:
             TRACE( "wait failed, quit\n");
@@ -4874,7 +5091,11 @@ static void teardown( struct console *console )
 #endif
         tty_flush( console );
     }
+#ifdef __LIBERNT__
+    if (console->win && !console->close_event)
+#else
     if (console->win)
+#endif
         teardown_window( console );
 }
 
@@ -5087,6 +5308,9 @@ int __cdecl wmain(int argc, WCHAR *argv[])
     }
 
     ret = main_loop( &console, signal );
+#ifdef __LIBERNT__
+    console.stopped = TRUE;
+#endif
     teardown( &console );
 
     return ret;

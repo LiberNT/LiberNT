@@ -37,6 +37,8 @@ static const struct
     { L"az-Arab-x-AZE-derbend", 1 },
     { L"x-whatever", 1 },
     { L"x-a", 1 },
+    { L"x-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-i", 1 },
+    { L"x-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-ij", 0 },
     { L"x", 0 },
     { L"x-", 0 },
     { L"qaa-Qaaa-QM-x-southern", 1 },

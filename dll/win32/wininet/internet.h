@@ -79,6 +79,9 @@ typedef struct
     CtxtHandle ssl_ctx;
     SecPkgContext_StreamSizes ssl_sizes;
     server_t *server;
+#ifdef __LIBERNT__
+    server_t *proxy;
+#endif
     char *ssl_buf;
     char *extra_buf;
     size_t extra_len;

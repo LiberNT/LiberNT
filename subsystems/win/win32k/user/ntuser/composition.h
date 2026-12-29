@@ -85,6 +85,7 @@ typedef struct _WND_REDIRECT
     LUID      DxAdapterLuid;
     ULONGLONG DxWindow;      /* HWND whose client owns the shared allocation */
     PEPROCESS DxProcess;     /* process that presented it; compared only */
+    PWND      DxTopWnd;      /* top-level window of a child frame; compared only */
     LONG      DxClientX;     /* source client origin in top-level backing    */
     LONG      DxClientY;
     ULONG     DxDrawWidth;
@@ -93,6 +94,8 @@ typedef struct _WND_REDIRECT
     ULONG     DxSourceY;
     ULONG     DxSourceWidth;
     ULONG     DxSourceHeight;
+    ULONG     DxRotation;
+    ULONG     DxColorSpace;
     LONG      DxLayerX;
     LONG      DxLayerY;
     RECTL     DxLayerClip;
@@ -101,11 +104,21 @@ typedef struct _WND_REDIRECT
     LONG      DxFrameClientX;
     LONG      DxFrameClientY;
     RECTL     DxRestoreClient;
+    ULONGLONG DxShownStamp;      /* visible part the last frame reported, 0 for all of it */
     ULONG     DxPublication;     /* 1 + g_DxPublications slot of the current
                                   * publication, or 0                      */
     ULONGLONG DxIssuedUpdateId;
     ULONGLONG DxPublishedUpdateId;
     ULONGLONG DxConsumedUpdateId;
+    ULONGLONG DxMergedUpdateId;  /* frame copied into psurf, below newer GDI drawing */
+    ULONGLONG DxHiddenUpdateId;  /* merged frame that psurfFront holds as well */
+    volatile LONG DxDirectPresents; /* presents left that go into psurf, until GDI draws again */
+    LONG      DxDirectLinger;    /* what a drawing over the frame sets DxDirectPresents to */
+    PETHREAD  DxDirectWriter;    /* thread whose next drawing is such a present */
+    ULONGLONG DxDirtyBaseId;     /* DxDirty holds what changed after this publication; 0 if unknown */
+    ULONGLONG DxFrameUpdateId;   /* publication the last frame reported; 0 if DxFrameDirty is unknown */
+    DWM_DX_DIRTY DxDirty;
+    DWM_DX_DIRTY DxFrameDirty;   /* what changed after DxFrameUpdateId */
     ULONGLONG GdiIssuedUpdateId;
     ULONGLONG GdiAdmittedUpdateId;
     ULONGLONG GdiPublishedUpdateId;
@@ -134,7 +147,22 @@ VOID IntCompositionUnload(VOID);
 NTSTATUS IntCompositionDwmGetFrame(_In_ PVOID pUser);
 NTSTATUS IntCompositionDwmFlush(VOID);
 NTSTATUS IntCompositionDwmChrome(_In_ PVOID Buffer);
-PSURFACE IntCompositionReadChrome(_In_ HDC Source, _Out_ PSURFACE *Backing);
+VOID IntCompositionDropChrome(_In_ PWND Wnd);
+typedef struct _DWM_SHOWN_FRAMES
+{
+    ULONGLONG UpdateId;    /* frame of the window itself, 0 when the picture does not show it */
+    ULONGLONG ChildStamp;  /* frames of its child windows, 0 when the picture shows none */
+} DWM_SHOWN_FRAMES, *PDWM_SHOWN_FRAMES;
+
+PSURFACE IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_ const RECTL *Area,
+                                  _In_ BOOL FullContent, _Out_ PSURFACE *Backing,
+                                  _Out_opt_ PDWM_SHOWN_FRAMES Frames);
+BOOL IntCompositionHasNoRedirectionBitmap(_In_ PWND TopWnd);
+VOID IntCompositionMergeFrameEx(_In_ HDC Dest, _In_opt_ const RECTL *Bounds, _In_ BOOLEAN NewClip);
+VOID IntCompositionMergeFrame(_In_ HDC Dest);
+VOID IntCompositionMergeRect(_In_ HDC Dest, _In_ LONG x, _In_ LONG y, _In_ LONG cx, _In_ LONG cy);
+VOID IntCompositionMergeWindowFrame(_In_ HWND hWnd);
+VOID IntGdiCompositeChrome(_Inout_ PSURFACE Chrome, _In_ PSURFACE Backing, _In_ const POINTL *Origin);
 NTSTATUS IntCompositionDwmPresented(_In_ DWORD_PTR Param);
 
 /* Open a window FRONT section into dwm's process (ONEPARAM_ROUTINE_
@@ -150,6 +178,7 @@ NTSTATUS IntCompositionDwmSetGpuOutput(_In_ PVOID pUser);
 BOOL FASTCALL IntCompositionGetLayered(PWND pWnd, BYTE *pAlpha, COLORREF *pKey, DWORD *pFlags);
 BOOL IntCompositionCanHoldSize(_In_ LONG cx, _In_ LONG cy);
 BOOL IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *Dest, _In_ LONG SrcX, _In_ LONG SrcY);
+BOOL IntCompositionCopySurface(_In_ PSURFACE psurfDst, _In_ PSURFACE psurfSrc, _In_ const RECTL *Rect);
 BOOL FASTCALL IntIsUpdateLayeredWindow(_In_ PWND pWnd);
 extern PWND g_UpdateLayeredDrawWnd;
 
@@ -189,6 +218,7 @@ BOOL IntCompositionIsGLWindow(_In_opt_ PWND Wnd);
  * co_WinPosSetWindowPos). */
 VOID IntCompositionOnWindowCreate(_In_ PWND Wnd);
 VOID IntCompositionOnWindowDestroy(_In_ PWND Wnd);
+VOID IntCompositionOnParentChange(_In_ PWND Wnd);
 VOID IntCompositionOnWindowHide(_In_ PWND Wnd);
 VOID IntCompositionOnWindowResize(_In_ PWND Wnd);
 

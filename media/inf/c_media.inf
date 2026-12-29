@@ -74,3 +74,15 @@ VideoCaptureDesc = "Cámara web"
 [Strings.040c]
 ClassDesc = "Contrôleurs audio, vidéo et jeu"
 VideoCaptureDesc = "Webcam"
+
+[Strings.0804]
+LiberNT = "LiberNT 项目"
+ClassDesc = "声音、视频和游戏控制器"
+AudioCaptureDesc = "麦克风"
+VideoCaptureDesc = "网络摄像头"
+
+[Strings.0404]
+LiberNT = "LiberNT 專案"
+ClassDesc = "音效、視訊及遊戲控制器"
+AudioCaptureDesc = "麥克風"
+VideoCaptureDesc = "網路攝影機"

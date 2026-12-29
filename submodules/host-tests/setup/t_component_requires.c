@@ -159,7 +159,6 @@ BOOLEAN PkgqRequire(PPKGQ_QUEUE Package, ULONG Index, ULONG Required)
     Requires[Index] = Required;
     return TRUE;
 }
-/* Downloads every item, then installs the items no other one requires last, as the scheduler orders them */
 DWORD PkgqRun(PPKGQ_QUEUE Package)
 {
     ULONG Index, Pass;

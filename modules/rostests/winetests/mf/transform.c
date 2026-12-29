@@ -29,6 +29,7 @@
 #include "dmo.h"
 #include "mferror.h"
 #include "mfidl.h"
+#include "mfreadwrite.h"
 #include "mftransform.h"
 #include "propvarutil.h"
 #include "uuids.h"
@@ -11844,6 +11845,280 @@ failed:
     CoUninitialize();
 }
 
+static void test_aac_sbr_types(IMFTransform *transform)
+{
+    static const struct
+    {
+        BYTE config[4];
+        UINT32 size;
+        UINT32 rate;
+        HRESULT hr;
+    }
+    tests[] =
+    {
+        {{0x13, 0x08}, 2, 48000, S_OK},
+        {{0x2b, 0x09, 0x88, 0x00}, 4, 48000, S_OK},
+        {{0xeb, 0x09, 0x88, 0x00}, 4, 48000, S_OK},
+        {{0x2b, 0x09, 0x88, 0x00}, 4, 24000, S_OK},
+        {{0xeb, 0x09, 0x88, 0x00}, 4, 24000, S_OK},
+        {{0x11, 0x88}, 2, 44100, MF_E_INVALIDMEDIATYPE},
+    };
+    static const GUID *const subtypes[] = {&MFAudioFormat_AAC, &MFAudioFormat_RAW_AAC1};
+    BYTE data[sizeof(HEAACWAVEINFO) - sizeof(WAVEFORMATEX) + sizeof(tests[0].config)] = {0};
+    unsigned int i, j, offset;
+
+    for (i = 0; i < ARRAY_SIZE(subtypes); ++i)
+    {
+        offset = i ? 0 : sizeof(HEAACWAVEINFO) - sizeof(WAVEFORMATEX);
+        for (j = 0; j < ARRAY_SIZE(tests); ++j)
+        {
+            const struct attribute_desc desc[] =
+            {
+                ATTR_GUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio),
+                ATTR_GUID(MF_MT_SUBTYPE, *subtypes[i]),
+                ATTR_UINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, tests[j].rate),
+                ATTR_UINT32(MF_MT_AUDIO_NUM_CHANNELS, 1),
+                ATTR_UINT32(MF_MT_AAC_PAYLOAD_TYPE, 0),
+                ATTR_BLOB(MF_MT_USER_DATA, data, offset + tests[j].size),
+                {0},
+            };
+            winetest_push_context("%s object %u rate %u", i ? "RAW_AAC1" : "HEAAC", tests[j].config[0] >> 3, tests[j].rate);
+            memcpy(data + offset, tests[j].config, tests[j].size);
+            check_mft_set_input_type(transform, desc, tests[j].hr);
+            if (tests[j].rate == 24000)
+            {
+                const struct attribute_desc output[] =
+                {
+                    ATTR_UINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000),
+                    ATTR_UINT32(MF_MT_AUDIO_NUM_CHANNELS, (tests[j].config[0] >> 3) == 29 ? 2 : 1),
+                    {0},
+                };
+                IMFMediaType *type = transform_find_available_output_type(transform, &MFAudioFormat_PCM);
+
+                if (type)
+                {
+                    check_media_type(type, output, -1);
+                    IMFMediaType_Release(type);
+                }
+            }
+            winetest_pop_context();
+        }
+    }
+}
+
+static void check_aac_sbr_samples(IMFSourceReader *reader, BOOL have_decoder)
+{
+    static const struct attribute_desc native[] =
+    {
+        ATTR_GUID(MF_MT_SUBTYPE, MFAudioFormat_AAC),
+        ATTR_UINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 24000),
+        ATTR_UINT32(MF_MT_AUDIO_NUM_CHANNELS, 1),
+        {0},
+    };
+    static const struct attribute_desc pcm[] =
+    {
+        ATTR_GUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio),
+        ATTR_GUID(MF_MT_SUBTYPE, MFAudioFormat_PCM),
+        {0},
+    };
+    static const struct attribute_desc output[] =
+    {
+        ATTR_UINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000),
+        ATTR_UINT32(MF_MT_AUDIO_NUM_CHANNELS, 2),
+        ATTR_UINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4),
+        ATTR_UINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 192000),
+        {0},
+    };
+    const DWORD stream = MF_SOURCE_READER_FIRST_AUDIO_STREAM;
+    DWORD i, flags, length;
+    LONGLONG time, duration;
+    IMFMediaType *type;
+    IMFSample *sample;
+    HRESULT hr;
+
+    hr = IMFSourceReader_GetNativeMediaType(reader, stream, 0, &type);
+    ok(hr == S_OK, "GetNativeMediaType returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    check_media_type(type, native, -1);
+    IMFMediaType_Release(type);
+    if (!have_decoder) return;
+
+    hr = MFCreateMediaType(&type);
+    ok(hr == S_OK, "MFCreateMediaType returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    init_media_type(type, pcm, -1);
+    hr = IMFSourceReader_SetCurrentMediaType(reader, stream, NULL, type);
+    ok(hr == S_OK, "SetCurrentMediaType returned %#lx.\n", hr);
+    IMFMediaType_Release(type);
+    if (FAILED(hr)) return;
+    hr = IMFSourceReader_GetCurrentMediaType(reader, stream, &type);
+    ok(hr == S_OK, "GetCurrentMediaType returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    check_media_type(type, output, -1);
+    IMFMediaType_Release(type);
+
+    for (i = 0; i <= 5; ++i)
+    {
+        sample = NULL;
+        time = duration = -1;
+        length = flags = 0;
+        hr = IMFSourceReader_ReadSample(reader, stream, 0, NULL, &flags, &time, &sample);
+        ok(hr == S_OK, "ReadSample %lu returned %#lx.\n", i, hr);
+        if (FAILED(hr)) return;
+        ok(!!(flags & MF_SOURCE_READERF_ENDOFSTREAM) == (i == 5), "Frame %lu flags %#lx.\n", i, flags);
+        ok(!!sample == (i < 5), "Frame %lu sample %p.\n", i, sample);
+        if (!sample) return;
+        hr = IMFSample_GetTotalLength(sample, &length);
+        ok(hr == S_OK && length == 2048 * 4, "Frame %lu length %lu, hr %#lx.\n", i, length, hr);
+        ok(llabs(time - i * 2048LL * 10000000 / 48000) <= 1, "Frame %lu time %I64d.\n", i, time);
+        hr = IMFSample_GetSampleDuration(sample, &duration);
+        ok(hr == S_OK && llabs(duration - 2048 * 10000000LL / 48000) <= 1,
+                "Frame %lu duration %I64d, hr %#lx.\n", i, duration, hr);
+        IMFSample_Release(sample);
+    }
+}
+
+static void test_aac_sbr_reader(BOOL have_decoder)
+{
+    IMFByteStream *bytestream;
+    IMFSourceReader *reader;
+    IStream *stream;
+    const BYTE *data;
+    DWORD size, written;
+    HRESULT hr;
+
+    load_resource(L"heaac.mp4", &data, &size);
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &stream);
+    ok(hr == S_OK, "CreateStreamOnHGlobal returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IStream_Write(stream, data, size, &written);
+    ok(hr == S_OK && written == size, "Write returned %#lx.\n", hr);
+    hr = MFCreateMFByteStreamOnStream(stream, &bytestream);
+    ok(hr == S_OK, "MFCreateMFByteStreamOnStream returned %#lx.\n", hr);
+    IStream_Release(stream);
+    if (FAILED(hr)) return;
+    hr = MFCreateSourceReaderFromByteStream(bytestream, NULL, &reader);
+    ok(hr == S_OK, "MFCreateSourceReaderFromByteStream returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        check_aac_sbr_samples(reader, have_decoder);
+        IMFSourceReader_Release(reader);
+    }
+    IMFByteStream_Release(bytestream);
+}
+
+static void test_aac_decoder_streaming(void)
+{
+    static const struct attribute_desc input_desc[] =
+    {
+        ATTR_GUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio),
+        ATTR_GUID(MF_MT_SUBTYPE, MFAudioFormat_AAC),
+        ATTR_UINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 44100),
+        ATTR_UINT32(MF_MT_AUDIO_NUM_CHANNELS, 1),
+        ATTR_BLOB(MF_MT_USER_DATA, test_aac_codec_data, sizeof(test_aac_codec_data)),
+        {0},
+    };
+    IMFTransform *transform;
+    IMFSample *input, *output;
+    IMFMediaType *type;
+    const BYTE *data;
+    LONGLONG time, duration, next = 1000000;
+    DWORD status, length = 0;
+    UINT32 value = 0;
+    ULONG size, i;
+    HRESULT hr, startup_hr;
+
+    hr = CoInitialize(NULL);
+    ok(hr == S_OK, "CoInitialize returned %#lx.\n", hr);
+    hr = CoCreateInstance(&CLSID_MSAACDecMFT, NULL, CLSCTX_INPROC_SERVER, &IID_IMFTransform, (void **)&transform);
+    startup_hr = MFStartup(MF_VERSION, MFSTARTUP_FULL);
+    ok(startup_hr == S_OK, "MFStartup returned %#lx.\n", startup_hr);
+    if (SUCCEEDED(startup_hr))
+    {
+        test_aac_sbr_reader(SUCCEEDED(hr));
+        MFShutdown();
+    }
+    if (FAILED(hr))
+    {
+        win_skip("AAC decoder unavailable, hr %#lx.\n", hr);
+        CoUninitialize();
+        return;
+    }
+
+    test_aac_sbr_types(transform);
+    check_mft_set_input_type(transform, input_desc, S_OK);
+    type = transform_find_available_output_type(transform, &MFAudioFormat_PCM);
+    ok(!!type, "No PCM output type.\n");
+    if (!type)
+    {
+        IMFTransform_Release(transform);
+        CoUninitialize();
+        return;
+    }
+    hr = IMFTransform_SetOutputType(transform, 0, type, 0);
+    ok(hr == S_OK, "SetOutputType returned %#lx.\n", hr);
+    IMFMediaType_Release(type);
+
+    load_resource(L"aacencdata.bin", &data, &size);
+    memcpy(&length, data, sizeof(length));
+    input = create_sample(data + sizeof(length), length);
+    hr = IMFTransform_ProcessInput(transform, 0, input, 0);
+    ok(hr == S_OK, "ProcessInput returned %#lx.\n", hr);
+    hr = IMFTransform_ProcessMessage(transform, MFT_MESSAGE_COMMAND_DRAIN, 0);
+    ok(hr == S_OK, "Drain returned %#lx.\n", hr);
+    hr = IMFTransform_ProcessMessage(transform, MFT_MESSAGE_COMMAND_FLUSH, 0);
+    ok(hr == S_OK, "Flush returned %#lx.\n", hr);
+    output = create_sample(NULL, 0xc000);
+    hr = check_mft_process_output(transform, output, &status);
+    ok(hr == MF_E_TRANSFORM_NEED_MORE_INPUT, "Output after flush returned %#lx.\n", hr);
+    hr = IMFSample_GetTotalLength(output, &length);
+    ok(hr == S_OK && !length, "After flush got hr %#lx, length %lu.\n", hr, length);
+    IMFSample_Release(output);
+
+    hr = IMFSample_SetSampleTime(input, next);
+    ok(hr == S_OK, "SetSampleTime returned %#lx.\n", hr);
+    hr = IMFSample_SetUINT32(input, &MFSampleExtension_Discontinuity, TRUE);
+    ok(hr == S_OK, "SetUINT32 returned %#lx.\n", hr);
+    for (i = 0; i < 2; ++i)
+    {
+        hr = IMFTransform_ProcessInput(transform, 0, input, 0);
+        ok(hr == S_OK, "ProcessInput returned %#lx.\n", hr);
+        IMFSample_Release(input);
+        if (i)
+        {
+            hr = IMFTransform_ProcessMessage(transform, MFT_MESSAGE_COMMAND_DRAIN, 0);
+            ok(hr == S_OK, "Drain returned %#lx.\n", hr);
+        }
+        output = create_sample(NULL, 0xc000);
+        hr = check_mft_process_output(transform, output, &status);
+        ok(hr == S_OK, "ProcessOutput returned %#lx.\n", hr);
+        time = duration = -1;
+        hr = IMFSample_GetSampleTime(output, &time);
+        ok(hr == S_OK && time == next, "Got hr %#lx, time %I64d, expected %I64d.\n", hr, time, next);
+        hr = IMFSample_GetSampleDuration(output, &duration);
+        ok(hr == S_OK && llabs(duration - 232200) <= 1, "Got hr %#lx, duration %I64d.\n", hr, duration);
+        next += duration;
+        hr = IMFSample_GetUINT32(output, &MFSampleExtension_CleanPoint, &value);
+        ok(hr == S_OK && value, "Got clean point hr %#lx, value %u.\n", hr, value);
+        IMFSample_Release(output);
+        if (!i)
+        {
+            memcpy(&length, data, sizeof(length));
+            data += sizeof(length) + length;
+            memcpy(&length, data, sizeof(length));
+            input = create_sample(data + sizeof(length), length);
+        }
+    }
+    output = create_sample(NULL, 0xc000);
+    hr = check_mft_process_output(transform, output, &status);
+    ok(hr == MF_E_TRANSFORM_NEED_MORE_INPUT, "Output after drain returned %#lx.\n", hr);
+    IMFSample_Release(output);
+    hr = IMFTransform_GetInputStatus(transform, 0, &status);
+    ok(hr == S_OK && status == MFT_INPUT_STATUS_ACCEPT_DATA, "Got hr %#lx, status %#lx.\n", hr, status);
+    IMFTransform_Release(transform);
+    CoUninitialize();
+}
+
 START_TEST(transform)
 {
     winetest_mute_threshold = 1;
@@ -11856,6 +12131,7 @@ START_TEST(transform)
     test_aac_encoder();
     test_aac_decoder();
     test_aac_decoder_user_data();
+    test_aac_decoder_streaming();
     test_wma_encoder();
     test_wma_decoder();
     test_wma_decoder_dmo_input_type();

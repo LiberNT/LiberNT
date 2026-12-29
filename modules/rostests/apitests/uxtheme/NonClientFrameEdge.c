@@ -72,6 +72,7 @@ TestFrameEdge(BOOL Extended)
     POINT Origin = { 0, 0 };
     DWORD *Pixels;
     int Width, Height, Left, Right, Top, Bottom, d, x, y, CaptionRow;
+    int Backdrop = DWMSBT_NONE;
 
     Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE, L"NonClientFrameEdge", L"",
                              WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
@@ -85,6 +86,7 @@ TestFrameEdge(BOOL Extended)
 
         ok_hr(DwmExtendFrameIntoClientArea(Window, &Margins), S_OK);
     }
+    ok_hr(DwmSetWindowAttribute(Window, DWMWA_SYSTEMBACKDROP_TYPE, &Backdrop, sizeof(Backdrop)), S_OK);
     ShowWindow(Window, SW_SHOWNOACTIVATE);
     RedrawWindow(Window, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
 

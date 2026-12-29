@@ -35,6 +35,43 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.bios_disk_chs COMMAND bootloader_bios_disk_chs)
     set_tests_properties(bootloader.bios_disk_chs PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
+    add_executable(bootloader_disk_short_size t_disk_short_size.c)
+    target_compile_features(bootloader_disk_short_size PRIVATE c_std_11)
+    target_compile_options(bootloader_disk_short_size PRIVATE
+        -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_disk_short_size PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_disk_short_size PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/diskenv)
+    add_test(NAME bootloader.disk_short_size COMMAND bootloader_disk_short_size)
+    set_tests_properties(bootloader.disk_short_size PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
+    foreach(writer bootloader_serial_writer bootloader_serial_writer_mirror)
+        add_executable(${writer}
+            t_serial_writer.c
+            ${BOOTLOADER_TEST_ROOT}/bootloader/uefi/serial.c
+            ${BOOTLOADER_TEST_ROOT}/bootloader/arch/x86/comport.c)
+        target_compile_definitions(${writer} PRIVATE UEFI_DIRECT_COM1)
+        target_compile_features(${writer} PRIVATE c_std_11)
+        target_compile_options(${writer} PRIVATE
+            -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(${writer} PRIVATE -fsanitize=address,undefined)
+        target_include_directories(${writer} PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/serialenv
+            ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/edk2)
+    endforeach()
+    target_compile_definitions(bootloader_serial_writer_mirror PRIVATE UEFI_MIRROR_FIRMWARE_SERIAL)
+    add_test(NAME bootloader.serial_writer_mirror COMMAND bootloader_serial_writer_mirror mirror)
+    add_test(NAME bootloader.serial_writer_direct COMMAND bootloader_serial_writer direct)
+    add_test(NAME bootloader.serial_writer_firmware COMMAND bootloader_serial_writer_mirror firmware)
+    add_test(NAME bootloader.serial_writer_mixed COMMAND bootloader_serial_writer mixed)
+    add_test(NAME bootloader.serial_writer_dual_firmware COMMAND bootloader_serial_writer_mirror dual-firmware)
+    add_test(NAME bootloader.serial_writer_silent COMMAND bootloader_serial_writer silent)
+    add_test(NAME bootloader.serial_writer_dual_silent COMMAND bootloader_serial_writer dual-silent)
+    set_tests_properties(bootloader.serial_writer_silent bootloader.serial_writer_dual_silent
+        bootloader.serial_writer_direct bootloader.serial_writer_firmware
+        bootloader.serial_writer_mixed bootloader.serial_writer_dual_firmware
+        bootloader.serial_writer_mirror PROPERTIES
+        TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
     add_executable(bootloader_tegrafb t_tegrafb.c ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra/tegrafbcore.c)
     target_compile_features(bootloader_tegrafb PRIVATE c_std_11)
     target_compile_options(bootloader_tegrafb PRIVATE -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
@@ -97,6 +134,7 @@ if(NOT CMAKE_HOST_WIN32)
 
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_library(bootloader_test_cmlib STATIC
+        ${BOOTLOADER_CMLIB}/cmbigvalue.c
         ${BOOTLOADER_CMLIB}/cmcheck.c
         ${BOOTLOADER_CMLIB}/cminit.c
         ${BOOTLOADER_CMLIB}/cmheal.c
@@ -115,7 +153,7 @@ if(NOT CMAKE_HOST_WIN32)
     target_compile_definitions(bootloader_test_cmlib PUBLIC
         CMLIB_HOST MKHIVE_HOST NASSERT _NTSYSTEM_ _BLDR_ __NO_CTYPE_INLINES __LIBERNT__ NTDDI_VERSION=0x0A000010)
     target_compile_options(bootloader_test_cmlib PUBLIC
-        -g -O1 -std=gnu99 -fshort-wchar -Wno-multichar -Wno-implicit-function-declaration -fsanitize=address,undefined -fno-omit-frame-pointer)
+        -g -O1 -std=gnu99 -fshort-wchar -fno-builtin-wcslen -Wno-multichar -Wno-implicit-function-declaration -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(bootloader_test_cmlib PUBLIC -fsanitize=address,undefined)
     target_include_directories(bootloader_test_cmlib PUBLIC
         ${BOOTLOADER_CMLIB}
@@ -152,6 +190,8 @@ foreach(Case arm64-ON amd64-ON i386-ON arm64-OFF amd64-OFF)
 endforeach()
 host_c_test(NAME bootloader.network_update_no_safe_mode SOURCE t_network_update_no_safe_mode.c COMPONENT bootmgfw)
 host_c_test(NAME bootloader.station_address SOURCE t_station_address.c COMPONENT bootmgfw)
+host_c_test(NAME bootloader.startup_options SOURCE t_startup_options.c COMPONENT winload)
+host_c_test(NAME bootloader.entry_options SOURCE t_entry_options.c COMPONENT winload)
 host_c_test(NAME bootloader.start_programs_nic SOURCE t_start_programs_nic.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)
 host_c_test(NAME bootloader.boot_video_uefi SOURCE t_boot_video_uefi.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)
 
@@ -170,3 +210,16 @@ if(BOOTLOADER_ARM_CLANG AND BOOTLOADER_OBJDUMP)
     target_include_directories(bootloader_arm_par_access PRIVATE ${HOSTWDK_DIR}/include)
     add_test(NAME bootloader.arm_par_access COMMAND bootloader_arm_par_access ${BOOTLOADER_OBJDUMP} ${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.o)
 endif()
+
+set(RAMDISK_MEDIUM_TEST ${CMAKE_CURRENT_BINARY_DIR}/ramdisk-medium.c)
+set(RAMDISK_MEDIUM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/winload/ramdisk.c)
+set(RAMDISK_MEDIUM_FIXTURE ${CMAKE_CURRENT_SOURCE_DIR}/ramdisk-medium.c.in)
+set(RAMDISK_MEDIUM_GENERATOR ${CMAKE_CURRENT_SOURCE_DIR}/make-ramdisk-medium.cmake)
+add_custom_command(OUTPUT ${RAMDISK_MEDIUM_TEST}
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${RAMDISK_MEDIUM_SOURCE} -DFIXTURE=${RAMDISK_MEDIUM_FIXTURE}
+            -DOUTPUT=${RAMDISK_MEDIUM_TEST} -P ${RAMDISK_MEDIUM_GENERATOR}
+    DEPENDS ${RAMDISK_MEDIUM_SOURCE} ${RAMDISK_MEDIUM_FIXTURE} ${RAMDISK_MEDIUM_GENERATOR}
+    VERBATIM)
+add_executable(bootloader_ramdisk_medium ${RAMDISK_MEDIUM_TEST})
+target_compile_features(bootloader_ramdisk_medium PRIVATE c_std_11)
+add_test(NAME bootloader.ramdisk_medium COMMAND bootloader_ramdisk_medium)

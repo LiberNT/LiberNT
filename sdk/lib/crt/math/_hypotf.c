@@ -15,7 +15,5 @@ _hypotf(
 {
     float result = (float)_hypot((double)x, (double)y);
 
-    if (isinf(result) && !isinf(x) && !isinf(y))
-        errno = ERANGE;
     return result;
 }

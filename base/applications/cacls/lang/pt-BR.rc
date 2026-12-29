@@ -3,13 +3,19 @@ LANGUAGE LANG_PORTUGUESE, SUBLANG_PORTUGUESE_BRAZILIAN
 STRINGTABLE
 BEGIN
     IDS_HELP "Exibe ou modifica as listas de controle de acesso (ACLs) de arquivos\n\n\
-CACLS nome-arquivo [/T] [/E] [/C] [/G usuário:perm] [/R usuário [...]]\n\
+CACLS nome-arquivo [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+                   [/G usuário:perm] [/R usuário [...]]\n\
                    [/P usuário:perm [...]] [/D usuário [...]]\n\
    nome-arquivo     Exibe ACLs.\n\
    /T               Altera ACLs de arquivos especificados\n\
                     na pasta atual e em todas as subpastas.\n\
    /E               Edita ACL em vez de substituí-la.\n\
    /C               Continua ao encontrar erros de acesso negado.\n\
+   /M               Trabalha com os volumes montados em pastas.\n\
+   /L               Trabalha com o próprio link simbólico, não com o destino.\n\
+   /S               Mostra as ACLs como cadeias SDDL.\n\
+   /S:SDDL          Substitui as ACLs pela da cadeia SDDL\n\
+                    (não junto com /E, /G, /R, /P, /D).\n\
    /G usuário:perm  Concede os direitos de acesso ao usuário especificado.\n\
                     Perm pode ser: R  Ler\n\
                               W  Gravar\n\
@@ -33,16 +39,18 @@ Abreviaçäes:\n\
    OI - Herança de objeto.\n\
         O ACE será herdado pelos arquivos.\n\
    IO - Somente herança.\n\
-        O ACE não se aplica ao arquivo/pasta atual.\n"
+        O ACE não se aplica ao arquivo/pasta atual.\n\
+   NP - Não propagar.\n\
+        Somente os filhos diretos herdam a ACE.\n\
+   ID - Herdada.\n\
+        A ACE vem do diretório pai.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(special access:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -71,4 +79,12 @@ Abreviaçäes:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Domínio da conta não encontrado>"
+    IDS_NO_ACL "Nenhuma permissão está definida. Todos os usuários têm controle total."
+    IDS_PROCESSED_FILE "arquivo processado: "
+    IDS_PROCESSED_DIR "diretório processado: "
+    IDS_ARE_YOU_SURE "Tem certeza (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Argumentos inválidos."
 END
