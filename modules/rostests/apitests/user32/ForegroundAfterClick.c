@@ -296,7 +296,7 @@ TestLauncher(VOID)
             Click(Launcher);
             ok(GetForegroundWindow() == Launcher, "The clicked window is not the foreground window\n");
             if (Cases[i].LastClick == InputOther)
-                SendTestInput(InputOther, Launcher, &Context.Foreground);
+                ok(SendTestInput(InputOther, Launcher, &Context.Foreground), "Case %u: the other window was not clicked\n", 20 + i);
             if (Cases[i].State == LauncherHidden)
                 ShowWindow(Launcher, SW_HIDE);
             else if (Cases[i].State == LauncherDestroyed)
@@ -324,6 +324,52 @@ TestLauncher(VOID)
         CloseHandle(Context.Reached);
     if (Context.Continue)
         CloseHandle(Context.Continue);
+}
+
+static DWORD WINAPI
+ShowOnceThread(LPVOID Parameter)
+{
+    ORDER_CONTEXT *Context = Parameter;
+
+    ShowTestWindow(Context->Foreground, Context->TakesForeground, Context->Case);
+    return 0;
+}
+
+static VOID
+TestNewThread(BOOL TakesForeground, UINT Case)
+{
+    ORDER_CONTEXT Context = { NULL, NULL, Neutral, TakesForeground, Case };
+    HANDLE Thread = CreateThread(NULL, 0, ShowOnceThread, &Context, 0, NULL);
+
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (!Thread)
+        return;
+    WaitAndDispatch(Thread);
+    CloseHandle(Thread);
+}
+
+static VOID
+TestAllowSetForeground(HWND Own)
+{
+    DWORD Targets[] = { GetCurrentProcessId(), ASFW_ANY, 0 };
+    BOOL Ret;
+    UINT i;
+
+    GetWindowThreadProcessId(Neutral, &Targets[2]);
+    for (i = 0; i < ARRAYSIZE(Targets); i++)
+    {
+        winetest_push_context("Allow %u", i);
+        if (Click(Own))
+        {
+            Ret = AllowSetForegroundWindow(Targets[i]);
+            ok(Ret, "AllowSetForegroundWindow failed: %lu\n", GetLastError());
+            if (GiveForegroundAway())
+                TestNewThread(i == 0, 40 + 2 * i);
+            if (Click(Own) && GiveForegroundAway())
+                TestNewThread(TRUE, 41 + 2 * i);
+        }
+        winetest_pop_context();
+    }
 }
 
 static VOID
@@ -365,6 +411,7 @@ TestClick(VOID)
     {
         ShowWindow(hWnd, SW_SHOWNOACTIVATE);
         TestInputOrder(hWnd);
+        TestAllowSetForeground(hWnd);
         DestroyWindow(hWnd);
     }
 }
