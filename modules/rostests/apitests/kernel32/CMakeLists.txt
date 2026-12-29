@@ -144,6 +144,7 @@ list(APPEND SOURCE
     FindActCtxSectionStringW.c
     FileStorageInfo.c
     FileIoOverlappedRange.c
+    FileNames.c
     FileTransfer.c
     FindFileNames.c
     FileInfoByHandleEx.c
