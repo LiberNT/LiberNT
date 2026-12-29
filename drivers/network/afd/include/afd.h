@@ -180,6 +180,19 @@ typedef struct _AFD_TDI_HANDLE_DATA32 {
     ULONG TdiConnectionHandle;
 } AFD_TDI_HANDLE_DATA32, *PAFD_TDI_HANDLE_DATA32;
 
+typedef struct _SOCK_SHARED_INFO32 {
+    UCHAR Common[RTL_SIZEOF_THROUGH_FIELD(SOCK_SHARED_INFO, SocketLastError)];
+    ULONG hWnd;
+    LONG Unknown;
+    DWORD SequenceNumber;
+    UINT wMsg;
+    LONG AsyncEvents;
+    LONG AsyncDisabledEvents;
+    DWORD CatalogEntryId;
+    SOCKADDR_STORAGE WSLocalAddress;
+    SOCKADDR_STORAGE WSRemoteAddress;
+} SOCK_SHARED_INFO32, *PSOCK_SHARED_INFO32;
+
 C_ASSERT(FIELD_OFFSET(AFD_POLL_INFO, Handles) == 16);
 C_ASSERT(FIELD_OFFSET(AFD_POLL_INFO32, Handles) == 16);
 C_ASSERT(sizeof(AFD_HANDLE32) == 12);
@@ -188,6 +201,11 @@ C_ASSERT(sizeof(AFD_SUPER_ACCEPT_INFO32) == 16);
 C_ASSERT(sizeof(AFD_EVENT_SELECT_INFO32) == 8);
 C_ASSERT(FIELD_OFFSET(AFD_ENUM_NETWORK_EVENTS_INFO32, EventStatus) == 8);
 C_ASSERT(sizeof(AFD_TDI_HANDLE_DATA32) == 8);
+C_ASSERT(FIELD_OFFSET(SOCK_SHARED_INFO32, hWnd) == 84);
+C_ASSERT(sizeof(SOCK_SHARED_INFO32) == 368);
+#ifndef _WIN64
+C_ASSERT(sizeof(SOCK_SHARED_INFO32) == sizeof(SOCK_SHARED_INFO));
+#endif
 
 typedef struct _AFD_MAPBUF {
     PVOID BufferAddress;

@@ -22,7 +22,14 @@ AfdGetContext( PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
 
-    if (ContextSize == sizeof(FCB->SharedData))
+    if (AfdIs32bitIoctl(Irp) && ContextSize == sizeof(SOCK_SHARED_INFO32))
+    {
+        SOCK_SHARED_INFO32 SharedData = {{0}};
+
+        RtlCopyMemory(SharedData.Common, &FCB->SharedData, sizeof(SharedData.Common));
+        Status = AfdCopyToUserBuffer(Irp, &SharedData, ContextSize);
+    }
+    else if (ContextSize == sizeof(FCB->SharedData))
     {
         Status = AfdCopyToUserBuffer(Irp, &FCB->SharedData, ContextSize);
     }
