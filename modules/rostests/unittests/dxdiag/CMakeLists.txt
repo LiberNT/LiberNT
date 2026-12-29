@@ -23,5 +23,5 @@ list(APPEND SOURCE
 add_executable(dxdiag_unittest ${SOURCE})
 target_link_libraries(dxdiag_unittest dxguid)
 set_module_type(dxdiag_unittest win32cui)
-add_importlibs(dxdiag_unittest d3d11 dxgi gdi32 user32 setupapi msvcrt kernel32 ntdll)
+add_importlibs(dxdiag_unittest d3d11 dxgi gdi32 user32 setupapi version msvcrt kernel32 ntdll)
 add_rostests_file(TARGET dxdiag_unittest)
