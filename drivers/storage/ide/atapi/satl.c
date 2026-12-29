@@ -649,6 +649,8 @@ AtaReqScsiReadWrite(
             return AtaReqTerminateInvalidRange(Srb);
 
         if (!(DevExt->Device.DeviceFlags & DEVICE_PIO_ONLY) &&
+            !((Request->Flags & REQUEST_FLAG_LBA48) &&
+              (DevExt->Device.DeviceFlags & DEVICE_PIO_FOR_LBA48_XFER)) &&
             !(SRB_GET_FLAGS(Srb) & SRB_FLAG_PIO_RETRY))
         {
             Request->Flags |= REQUEST_DMA_FLAGS;

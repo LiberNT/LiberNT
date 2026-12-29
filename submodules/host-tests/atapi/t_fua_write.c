@@ -100,14 +100,51 @@ int main(void)
     HOST_CHECK(!(Request.Flags & REQUEST_FLAG_FUA));
     HOST_CHECK(Request.TaskFile.Command == IDE_COMMAND_READ_DMA);
 
-    /* PIO multiple FUA write: WRITE MULTIPLE FUA EXT */
+    /* PIO multiple FUA write: WRITE MULTIPLE FUA EXT at 15, 16 and 17 blocks */
     SetDevice(DEVICE_LBA_MODE | DEVICE_LBA48 | DEVICE_HAS_FUA | DEVICE_PIO_ONLY, 16);
+    Status = Translate(TRUE, 0x08, 15, &Request, &Srb);
+    HOST_CHECK(Status == SRB_STATUS_PENDING);
+    HOST_CHECK(Request.Flags & REQUEST_FLAG_FUA);
+    HOST_CHECK(Request.Flags & REQUEST_FLAG_READ_WRITE_MULTIPLE);
+    HOST_CHECK_MSG(Request.TaskFile.Command == IDE_COMMAND_WRITE_MULTIPLE_FUA_EXT,
+                   "a PIO multiple FUA write selects command 0x%02x at 15 blocks",
+                   (unsigned)Request.TaskFile.Command);
+
+    Status = Translate(TRUE, 0x08, 16, &Request, &Srb);
+    HOST_CHECK(Status == SRB_STATUS_PENDING);
+    HOST_CHECK(Request.TaskFile.Command == IDE_COMMAND_WRITE_MULTIPLE_FUA_EXT);
+
     Status = Translate(TRUE, 0x08, 17, &Request, &Srb);
     HOST_CHECK(Status == SRB_STATUS_PENDING);
     HOST_CHECK(Request.Flags & REQUEST_FLAG_FUA);
     HOST_CHECK(Request.Flags & REQUEST_FLAG_READ_WRITE_MULTIPLE);
     HOST_CHECK_MSG(Request.TaskFile.Command == IDE_COMMAND_WRITE_MULTIPLE_FUA_EXT,
                    "a PIO multiple FUA write selects command 0x%02x", (unsigned)Request.TaskFile.Command);
+
+    /* PIO for LBA48 transfers: the FUA write picks PIO multiple before the opcode is chosen */
+    SetDevice(DEVICE_LBA_MODE | DEVICE_LBA48 | DEVICE_HAS_FUA | DEVICE_PIO_FOR_LBA48_XFER, 16);
+    Status = Translate(TRUE, 0x08, 15, &Request, &Srb);
+    HOST_CHECK_MSG(Status == SRB_STATUS_PENDING,
+                   "a FUA write with PIO for LBA48 returns status %#x", (unsigned)Status);
+    HOST_CHECK(Request.Flags & REQUEST_FLAG_FUA);
+    HOST_CHECK(Request.Flags & REQUEST_FLAG_LBA48);
+    HOST_CHECK(Request.Flags & REQUEST_FLAG_READ_WRITE_MULTIPLE);
+    HOST_CHECK(!(Request.Flags & REQUEST_FLAG_DMA));
+    HOST_CHECK_MSG(Request.TaskFile.Command == IDE_COMMAND_WRITE_MULTIPLE_FUA_EXT,
+                   "a FUA write with PIO for LBA48 selects command 0x%02x at 15 blocks",
+                   (unsigned)Request.TaskFile.Command);
+
+    Status = Translate(TRUE, 0x08, 16, &Request, &Srb);
+    HOST_CHECK(Status == SRB_STATUS_PENDING);
+    HOST_CHECK_MSG(Request.TaskFile.Command == IDE_COMMAND_WRITE_MULTIPLE_FUA_EXT,
+                   "a FUA write with PIO for LBA48 selects command 0x%02x at 16 blocks",
+                   (unsigned)Request.TaskFile.Command);
+
+    Status = Translate(TRUE, 0x08, 17, &Request, &Srb);
+    HOST_CHECK(Status == SRB_STATUS_PENDING);
+    HOST_CHECK_MSG(Request.TaskFile.Command == IDE_COMMAND_WRITE_MULTIPLE_FUA_EXT,
+                   "a FUA write with PIO for LBA48 selects command 0x%02x at 17 blocks",
+                   (unsigned)Request.TaskFile.Command);
 
     /* PIO single FUA write has no command: invalid field and no bytes reported */
     SetDevice(DEVICE_LBA_MODE | DEVICE_LBA48 | DEVICE_HAS_FUA | DEVICE_PIO_ONLY, 0);
