@@ -303,8 +303,17 @@ DecodeInput(_In_reads_bytes_(Size) const BYTE *Data, _In_ SIZE_T Size, _Out_ PSI
     SIZE_T Characters;
     PWSTR Text;
     SIZE_T Index;
+    BOOL Unicode;
 
-    if (Size >= sizeof(WCHAR) && IsTextUnicode(Data, (int)Size, NULL))
+    Unicode = Size >= sizeof(WCHAR) && IsTextUnicode(Data, (int)Size, NULL);
+    if (Unicode && Source[0] != SORT_BYTE_ORDER_MARK)
+    {
+        for (Index = 0; Index < Size && !Data[Index]; ++Index);
+        if (Index == Size)
+            Unicode = FALSE;
+    }
+
+    if (Unicode)
     {
         Characters = Size / sizeof(WCHAR);
         if (Source[0] == SORT_BYTE_ORDER_MARK)
