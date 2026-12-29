@@ -604,15 +604,146 @@ START_TEST(movevolume)
     CleanupDirs();
 }
 
+static BOOL
+ReadConsoleColors(WORD *Colors)
+{
+    CONSOLE_SCREEN_BUFFER_INFO Info;
+    HANDLE Console;
+    BOOL Result;
+
+    Console = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                          NULL, OPEN_EXISTING, 0, NULL);
+    if (Console == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Result = GetConsoleScreenBufferInfo(Console, &Info);
+    CloseHandle(Console);
+    if (Result)
+        *Colors = Info.wAttributes;
+    return Result;
+}
+
 static VOID
-CheckColorHelp(PCSTR Command, DWORD Exit)
+WriteConsoleEnter(HANDLE ConsoleInput)
+{
+    INPUT_RECORD Records[2];
+    DWORD Written = 0;
+
+    memset(Records, 0, sizeof(Records));
+    Records[0].EventType = KEY_EVENT;
+    Records[0].Event.KeyEvent.bKeyDown = TRUE;
+    Records[0].Event.KeyEvent.wRepeatCount = 1;
+    Records[0].Event.KeyEvent.wVirtualKeyCode = VK_RETURN;
+    Records[0].Event.KeyEvent.wVirtualScanCode = 0x1c;
+    Records[0].Event.KeyEvent.uChar.UnicodeChar = L'\r';
+    Records[1] = Records[0];
+    Records[1].Event.KeyEvent.bKeyDown = FALSE;
+    WriteConsoleInputW(ConsoleInput, Records, ARRAYSIZE(Records), &Written);
+}
+
+static BOOL
+RunCmdConsoleOut(PCSTR Command, PDWORD Exit)
+{
+    SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
+    STARTUPINFOA Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    CHAR System[MAX_PATH], CommandLine[MAX_PATH * 4], InPath[MAX_PATH], Keys[256];
+    HANDLE Input, Console, ConsoleInput;
+    DWORD Wait, Written = 0, Elapsed;
+    BOOL Created;
+
+    *Exit = 0xdeadbeef;
+    StringCbPrintfA(InPath, sizeof(InPath), "%s\\in-console.txt", LogDir);
+    Input = CreateFileA(InPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, &Inherit, CREATE_ALWAYS, 0, NULL);
+    if (Input != INVALID_HANDLE_VALUE)
+    {
+        memset(Keys, '\r', sizeof(Keys));
+        WriteFile(Input, Keys, sizeof(Keys), &Written, NULL);
+        SetFilePointer(Input, 0, NULL, FILE_BEGIN);
+    }
+    Console = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                          &Inherit, OPEN_EXISTING, 0, NULL);
+    ConsoleInput = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               NULL, OPEN_EXISTING, 0, NULL);
+    ok(Input != INVALID_HANDLE_VALUE && Console != INVALID_HANDLE_VALUE && ConsoleInput != INVALID_HANDLE_VALUE,
+       "Cannot create console attribute handles: %lu\n", GetLastError());
+    if (Input == INVALID_HANDLE_VALUE || Console == INVALID_HANDLE_VALUE || ConsoleInput == INVALID_HANDLE_VALUE)
+    {
+        if (Input != INVALID_HANDLE_VALUE)
+            CloseHandle(Input);
+        if (Console != INVALID_HANDLE_VALUE)
+            CloseHandle(Console);
+        if (ConsoleInput != INVALID_HANDLE_VALUE)
+            CloseHandle(ConsoleInput);
+        return FALSE;
+    }
+
+    GetSystemDirectoryA(System, sizeof(System));
+    StringCbPrintfA(CommandLine, sizeof(CommandLine), "\"%s\\cmd.exe\" /d /c %s", System, Command);
+    Startup.dwFlags = STARTF_USESTDHANDLES;
+    Startup.hStdInput = Input;
+    Startup.hStdOutput = Console;
+    Startup.hStdError = Console;
+    Created = CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, 0, NULL, WorkDir, &Startup, &Process);
+    ok(Created, "CreateProcessA(%s) failed with %lu\n", CommandLine, GetLastError());
+    CloseHandle(Input);
+    CloseHandle(Console);
+    if (!Created)
+    {
+        CloseHandle(ConsoleInput);
+        return FALSE;
+    }
+
+    Wait = WAIT_TIMEOUT;
+    for (Elapsed = 0; Wait == WAIT_TIMEOUT && Elapsed < 4000; Elapsed += 100)
+    {
+        WriteConsoleEnter(ConsoleInput);
+        Wait = WaitForSingleObject(Process.hProcess, 100);
+    }
+    ok(Wait == WAIT_OBJECT_0, "%s console wait returned %lu\n", Command, Wait);
+    if (Wait != WAIT_OBJECT_0)
+    {
+        TerminateProcess(Process.hProcess, MAXDWORD);
+        WaitForSingleObject(Process.hProcess, 4000);
+    }
+    else
+    {
+        GetExitCodeProcess(Process.hProcess, Exit);
+    }
+    FlushConsoleInputBuffer(ConsoleInput);
+    CloseHandle(ConsoleInput);
+    CloseHandle(Process.hProcess);
+    CloseHandle(Process.hThread);
+    return Wait == WAIT_OBJECT_0;
+}
+
+static VOID
+CheckColorConsoleAttributes(PCSTR Command, DWORD ExpectedExit)
+{
+    WORD Before = 0, After = 0;
+    DWORD Exit = 0xdeadbeef;
+    BOOL HaveBefore, HaveAfter;
+
+    HaveBefore = ReadConsoleColors(&Before);
+    ok(HaveBefore, "Cannot read console attributes before %s: %lu\n", Command, GetLastError());
+    if (!HaveBefore)
+        return;
+    if (RunCmdConsoleOut(Command, &Exit))
+        ok(Exit == ExpectedExit, "%s returned %lu, expected %lu\n", Command, Exit, ExpectedExit);
+    HaveAfter = ReadConsoleColors(&After);
+    ok(HaveAfter, "Cannot read console attributes after %s: %lu\n", Command, GetLastError());
+    if (HaveAfter)
+        ok(After == Before, "%s changed console attributes from %x to %x\n", Command, Before, After);
+}
+
+static VOID
+CheckColorUsage(PCSTR Command, DWORD Exit, PCSTR Usage)
 {
     CMD_RESULT Result;
     CHAR Batch[256];
 
     if (RunCmd(Command, NULL, &Result))
     {
-        ok(strstr(Result.Out, "COLOR [attr]") != NULL, "%s printed %s\n", Command, Result.Out);
+        ok(strstr(Result.Out, Usage) != NULL, "%s printed %s\n", Command, Result.Out);
         ok(!*Result.Err, "%s wrote %s to stderr\n", Command, Result.Err);
         ok(Result.Exit == Exit, "%s returned %lu\n", Command, Result.Exit);
     }
@@ -621,7 +752,7 @@ CheckColorHelp(PCSTR Command, DWORD Exit)
     WriteText("color.cmd", Batch);
     if (RunCmd("color.cmd", NULL, &Result))
     {
-        ok(strstr(Result.Out, "COLOR [attr]") != NULL, "%s in batch printed %s\n", Command, Result.Out);
+        ok(strstr(Result.Out, Usage) != NULL, "%s in batch printed %s\n", Command, Result.Out);
         ok(Result.Exit == 7, "%s changed the previous status: %lu\n", Command, Result.Exit);
         ok(!*Result.Err, "%s in batch wrote %s to stderr\n", Command, Result.Err);
     }
@@ -629,8 +760,47 @@ CheckColorHelp(PCSTR Command, DWORD Exit)
 
 START_TEST(colorcmd)
 {
+    CMD_RESULT Result, UsageControl;
+    CHAR ColorCommand[16];
+    WORD OriginalColors = 0, ChangedColors = 0, RestoredColors = 0, WantedColors;
+    BOOL HaveOriginal;
+
     if (!SetupDirs("c"))
         return;
+
+    if (!RunCmd("color /?", NULL, &UsageControl))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(*UsageControl.Out, "color /? printed no usage\n");
+    ok(!*UsageControl.Err, "color /? wrote %s to stderr\n", UsageControl.Err);
+    ok(UsageControl.Exit == 1, "color /? returned %lu\n", UsageControl.Exit);
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+        ok(strstr(UsageControl.Out, "COLOR [attr]") != NULL, "color /? printed %s\n", UsageControl.Out);
+
+    HaveOriginal = ReadConsoleColors(&OriginalColors);
+    ok(HaveOriginal, "Cannot read console attributes: %lu\n", GetLastError());
+    if (HaveOriginal)
+    {
+        WantedColors = (OriginalColors & 0xff) == 0x1e ? 0x07 : 0x1e;
+        StringCbPrintfA(ColorCommand, sizeof(ColorCommand), "color %02X", WantedColors);
+        if (RunCmdConsoleOut(ColorCommand, &Result.Exit))
+        {
+            ok(Result.Exit == 0, "%s returned %lu\n", ColorCommand, Result.Exit);
+            ok(ReadConsoleColors(&ChangedColors), "Cannot read the COLOR control result: %lu\n", GetLastError());
+            ok((ChangedColors & 0xff) == WantedColors, "%s left attributes %x, expected %x\n",
+               ColorCommand, ChangedColors, WantedColors);
+        }
+        StringCbPrintfA(ColorCommand, sizeof(ColorCommand), "color %02X", OriginalColors & 0xff);
+        if (RunCmdConsoleOut(ColorCommand, &Result.Exit))
+        {
+            ok(Result.Exit == 0, "%s returned %lu\n", ColorCommand, Result.Exit);
+            ok(ReadConsoleColors(&RestoredColors), "Cannot read the restored console attributes: %lu\n", GetLastError());
+            ok((RestoredColors & 0xff) == (OriginalColors & 0xff), "%s left attributes %x, expected %x\n",
+               ColorCommand, RestoredColors, OriginalColors);
+        }
+    }
 
     CheckCmd("color", NULL, "", "", 1);
     CheckCmd("color 0", NULL, "", "", 1);
@@ -641,35 +811,39 @@ START_TEST(colorcmd)
     CheckCmd("color ff", NULL, "", "", 1);
     CheckCmd("color 0f  ", NULL, "", "", 1);
 
-    CheckColorHelp("color /?", 1);
-    CheckColorHelp("color/?", 1);
-    CheckColorHelp("color /?x", 1);
-    CheckColorHelp("color / ?", 1);
-    CheckColorHelp("color 0F /?", 1);
-    CheckColorHelp("color /q /?", 1);
-    CheckColorHelp("color / /?", 0);
-    CheckColorHelp("color //?", 0);
-    CheckColorHelp("color 1/?", 1);
-    CheckColorHelp("color /,?", 1);
-    CheckColorHelp("color /;?", 1);
-    CheckColorHelp("color /=?", 1);
-    CheckColorHelp("color /x", 0);
-    CheckColorHelp("color G", 0);
-    CheckColorHelp("color 1g", 0);
-    CheckColorHelp("color 0x", 0);
-    CheckColorHelp("color 0x1", 0);
-    CheckColorHelp("color 123", 0);
-    CheckColorHelp("color -1", 0);
-    CheckColorHelp("color +1", 0);
-    CheckColorHelp("color 1 2", 0);
-    CheckColorHelp("color 1,2", 0);
-    CheckColorHelp("color 1;2", 0);
-    CheckColorHelp("color 0F extra", 0);
-    CheckColorHelp("color \"07\"", 0);
-    CheckColorHelp("color \"\"", 0);
-    CheckColorHelp("color \"/?\"", 0);
-    CheckColorHelp("color ;", 0);
-    CheckColorHelp("color ,", 0);
-    CheckColorHelp("color =", 0);
+    CheckColorUsage("color /?", 1, UsageControl.Out);
+    CheckColorUsage("color/?", 1, UsageControl.Out);
+    CheckColorUsage("color /?x", 1, UsageControl.Out);
+    CheckColorUsage("color / ?", 1, UsageControl.Out);
+    CheckColorUsage("color 0F /?", 1, UsageControl.Out);
+    CheckColorUsage("color /q /?", 1, UsageControl.Out);
+    CheckColorUsage("color / /?", 0, UsageControl.Out);
+    CheckColorUsage("color //?", 0, UsageControl.Out);
+    CheckColorUsage("color 1/?", 1, UsageControl.Out);
+    CheckColorUsage("color /,?", 1, UsageControl.Out);
+    CheckColorUsage("color /;?", 1, UsageControl.Out);
+    CheckColorUsage("color /=?", 1, UsageControl.Out);
+    CheckColorUsage("color /x", 0, UsageControl.Out);
+    CheckColorUsage("color /\"x/?\"", 0, UsageControl.Out);
+    CheckColorConsoleAttributes("color /\"x/?\"", 0);
+    CheckColorUsage("color /\"x\" /?", 1, UsageControl.Out);
+    CheckColorConsoleAttributes("color /\"x\" /?", 1);
+    CheckColorUsage("color G", 0, UsageControl.Out);
+    CheckColorUsage("color 1g", 0, UsageControl.Out);
+    CheckColorUsage("color 0x", 0, UsageControl.Out);
+    CheckColorUsage("color 0x1", 0, UsageControl.Out);
+    CheckColorUsage("color 123", 0, UsageControl.Out);
+    CheckColorUsage("color -1", 0, UsageControl.Out);
+    CheckColorUsage("color +1", 0, UsageControl.Out);
+    CheckColorUsage("color 1 2", 0, UsageControl.Out);
+    CheckColorUsage("color 1,2", 0, UsageControl.Out);
+    CheckColorUsage("color 1;2", 0, UsageControl.Out);
+    CheckColorUsage("color 0F extra", 0, UsageControl.Out);
+    CheckColorUsage("color \"07\"", 0, UsageControl.Out);
+    CheckColorUsage("color \"\"", 0, UsageControl.Out);
+    CheckColorUsage("color \"/?\"", 0, UsageControl.Out);
+    CheckColorUsage("color ;", 0, UsageControl.Out);
+    CheckColorUsage("color ,", 0, UsageControl.Out);
+    CheckColorUsage("color =", 0, UsageControl.Out);
     CleanupDirs();
 }
