@@ -139,7 +139,9 @@ IntelWdtConfigure(
     if (DeviceExtension->HardwareRunning)
     {
         IntelWdtPing(DeviceExtension);
-        Period = max(1000L, (LONG)DeviceExtension->TimeoutSeconds * 500L);
+        /* TOV is zero-based. Even the one-second timeout needs a half-period margin. */
+        Period = (LONG)DeviceExtension->TimeoutSeconds * 500L;
+        ASSERT(Period > 0 && (ULONG)Period < DeviceExtension->TimeoutSeconds * 1000UL);
         DueTime.QuadPart = -(LONGLONG)Period * 10000;
         InterlockedExchange(&DeviceExtension->TimerArmed, 1);
         KeSetTimerEx(&DeviceExtension->KeepaliveTimer, DueTime, Period, &DeviceExtension->KeepaliveDpc);

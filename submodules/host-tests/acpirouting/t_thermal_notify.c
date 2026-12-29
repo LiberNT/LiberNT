@@ -123,6 +123,7 @@ static void WritePort(ULONG Value)
 
 static void Cycle(ULONG Flags)
 {
+    static const ULONG Timeouts[] = {0, 1, 2, 1022, 1023};
     DRIVER_OBJECT Driver = {0}, Bus = {0};
     DEVICE_OBJECT Lower = {0};
     PDEVICE_OBJECT Object;
@@ -162,6 +163,28 @@ static void Cycle(ULONG Flags)
     SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(Device->TimerArmed && Device->KeepaliveTimer.Header.Inserted);
     HOST_CHECK(Device->TimeoutSeconds == 8 && Device->KeepaliveTimer.Period == 4000 && Reloads == 3);
+
+    for (ULONG Index = 0; Index < RTL_NUMBER_OF(Timeouts); ++Index)
+    {
+        ULONG Seconds = Timeouts[Index] + 1;
+
+        SystemSet(Object, PowerSystemSleeping3);
+        HOST_CHECK(!Device->TimerArmed && !Device->KeepaliveTimer.Header.Inserted);
+        PortControl = INTELWDT_EN | INTELWDT_CTL_LCK | Timeouts[Index];
+        Reloads = 0;
+        SystemSet(Object, PowerSystemWorking);
+        HOST_CHECK(Device->Locked && Device->HardwareRunning && Device->TimeoutSeconds == Seconds);
+        HOST_CHECK(Device->TimerArmed && Device->KeepaliveTimer.Header.Inserted && Reloads == 1);
+        HOST_CHECK(Device->KeepaliveTimer.Period == (LONG)Seconds * 500);
+        HOST_CHECK((LONGLONG)Device->KeepaliveTimer.DueTime.QuadPart == -(LONGLONG)Seconds * 5000000);
+        if (Device->KeepaliveTimer.Header.Inserted)
+        {
+            HostExpireTimer(&Device->KeepaliveTimer);
+            HostRunDpc(&Device->KeepaliveDpc);
+            HOST_CHECK(Reloads == 2 && Device->KeepaliveTimer.Header.Inserted);
+        }
+    }
+
     PortControl = INTELWDT_EN | 7;
     SystemSet(Object, PowerSystemSleeping3);
     FailIssue = TRUE;
