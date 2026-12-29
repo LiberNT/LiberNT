@@ -41,6 +41,17 @@ target_compile_definitions(tcpip_join_wire PRIVATE LWIP_HOOK_FILENAME="wire-hook
 target_compile_features(tcpip_join_wire PRIVATE c_std_11)
 add_test(NAME tcpip.join_wire COMMAND tcpip_join_wire)
 
+add_executable(tcpip_connect_refused connect-refused.c "${tcpip}/ip/stream/initial-rto.c"
+    "${core}/tcp.c" "${core}/tcp_out.c" "${core}/tcp_in.c"
+    "${core}/pbuf.c" "${core}/mem.c" "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
+target_include_directories(tcpip_connect_refused PRIVATE stream
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+target_compile_definitions(tcpip_connect_refused PRIVATE __LIBERNT__ LWIP_HOOK_FILENAME="test-hooks.h"
+    NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0
+    MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
+target_compile_features(tcpip_connect_refused PRIVATE c_std_11)
+add_test(NAME tcpip.connect_refused COMMAND tcpip_connect_refused)
+
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/nldef.h" CONTENT "")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/tcpip_undoc.h" CONTENT "")
 add_library(tcpip_route_common OBJECT ipv4/route-fixture.c "${tcpip}/ip/ipv4/route.c" "${tcpip}/ip/ipv4/source.c")
