@@ -1,3 +1,8 @@
+# PROJECT:     LiberNT verification kit
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Download and build verification tool binaries from official sources
+# COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+
 """Download and build verification tool binaries from official sources.
 
 Every artifact is pinned by SHA-256 and recorded in a manifest. Nothing is
@@ -1042,16 +1047,19 @@ def provision_canaries(kit, work, cache):
     """Cross-build the lane canaries from the in-tree C sources.
 
     avcanary.exe is the application-verifier positive control (proves the
-    verifier chain loaded in-process); leakcanary.exe is the umdh positive
-    control (leaks a recognizable allocation stream on a timer); fsvol.exe
-    labels every mounted volume with its API-reported filesystem type for the
-    per-filesystem fs lane. All are kit-owned sources, so the build is a plain
-    zig cc invocation with no patching or shims.
+    verifier chain loaded in-process); lockscanary.exe is the Locks-layer
+    positive control (a wine-style statically initialized critical section
+    must stop the Locks layer on any NT10 verifier, so a clean exit under a
+    Locks-armed arming proves the layer is not enforcing); leakcanary.exe is
+    the umdh positive control (leaks a recognizable allocation stream on a
+    timer); fsvol.exe labels every mounted volume with its API-reported
+    filesystem type for the per-filesystem fs lane. All are kit-owned sources,
+    so the build is a plain zig cc invocation with no patching or shims.
     """
     zig = zig_compiler(cache)
     here = Path(__file__).resolve().parent
     built = {}
-    for name in ("avcanary", "leakcanary", "fsvol"):
+    for name in ("avcanary", "leakcanary", "lockscanary", "fsvol"):
         src_file = here / (name + ".c")
         if not src_file.is_file():
             raise ValueError(f"canary source missing: {src_file}")
