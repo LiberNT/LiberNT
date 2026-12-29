@@ -187,6 +187,43 @@ static void TestVoice()
     ok(VoiceAt(edit, 2.5) == 0, "The voice of a closed gap can be heard\n");
 }
 
+static void TestFreeze()
+{
+    static const int want[] = { 0, 90, 90, 91, 90, 300 };
+    Edit edit;
+    int wrong = 0;
+
+    edit.Open(300, 30);
+    ok(edit.Freeze(90, 2) == 1, "The still part is not 1\n");
+    CheckClips(edit, want, 3, "Frozen");
+    ok(edit.Now.Clips[1].Still() && !edit.Now.Clips[0].Still() && edit.Now.Clips[1].Muted, "The wrong part is still\n");
+    ok(edit.Now.Clips[1].Length() == 60 && edit.Length() == 360, "It lasts %d of %d\n", edit.Now.Clips[1].Length(), edit.Length());
+    for (int frame = 90; frame < 150; frame++)
+        wrong += edit.At(frame).Source != 90 || edit.At(frame).Clip != 1;
+    ok(!wrong && edit.At(150).Source == 90 && edit.At(151).Source == 91, "%d frames of it move\n", wrong);
+    ok(edit.Split(120) == 1 && edit.Now.Clips.size() == 3, "The still part was split\n");
+    edit.Remove(0);
+    ok(edit.Freeze(10, 2) == -1, "A gap was frozen\n");
+}
+
+static void TestFade()
+{
+    Edit edit;
+
+    edit.Open(300, 30);
+    ok(edit.FadeAt(0) == 1 && edit.FadeAt(299) == 1, "The film fades without being asked\n");
+    edit.Now.Fade[0] = true;
+    ok(edit.FadeAt(0) == 0 && edit.FadeAt(15) == 0.5f && edit.FadeAt(30) == 1 && edit.FadeAt(299) == 1, "The start fades wrong\n");
+    edit.Now.Fade[1] = true;
+    ok(edit.FadeAt(150) == 1 && edit.FadeAt(284) == 0.5f && edit.FadeAt(299) == 0, "The end fades wrong, %f\n", edit.FadeAt(284));
+    edit.Now.Items.push_back(MakeItem(Kind::Voice, 0, 300));
+    edit.Now.Items[0].Sound = 0;
+    ok(VoiceAt(edit, 0.5) == 25, "The sound is %d in the middle of the fade\n", VoiceAt(edit, 0.5));
+    edit.Open(20, 30);
+    edit.Now.Fade[0] = edit.Now.Fade[1] = true;
+    ok(edit.FadeAt(0) == 0 && edit.FadeAt(10) > 0.8f && edit.FadeAt(19) == 0, "A short film reaches %f\n", edit.FadeAt(10));
+}
+
 START_TEST(Editing)
 {
     TestSplit();
@@ -194,4 +231,6 @@ START_TEST(Editing)
     TestQuiet();
     TestZoom();
     TestVoice();
+    TestFreeze();
+    TestFade();
 }

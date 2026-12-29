@@ -98,6 +98,14 @@ void MixSound(const Film &film, const Edit &edit, const VoiceList &voices, LONGL
             }
         }
     }
+    if (!edit.Now.Fade[0] && !edit.Now.Fade[1])
+        return;
+    for (int i = 0; i < count; i++)
+    {
+        float part = edit.FadeAt((at + i) / perFrame);
+        out[2 * i] = (short)(out[2 * i] * part);
+        out[2 * i + 1] = (short)(out[2 * i + 1] * part);
+    }
 }
 
 Renderer::Renderer() : m_Film(NULL), m_SourceFrame(-1), m_BeforeFrame(-1), m_BeforeVersion(-1)
@@ -226,7 +234,16 @@ bool Renderer::DrawPlain(const Edit &edit, int frame, Bitmap &out)
             else if (item.What == Kind::Arrow)
             {
                 m_Canvas.Begin(m_Work);
-                m_Canvas.Arrow(x0, y0, x1, y1, Max(2.0f, item.Amount * m_Work.Height), item.Color);
+                float wide = Max(2.0f, item.Amount * m_Work.Height);
+                Box area = { (int)Min(x0, x1), (int)Min(y0, y1), (int)Max(x0, x1), (int)Max(y0, y1) };
+                if (item.Form == Figure::Arrow)
+                    m_Canvas.Arrow(x0, y0, x1, y1, wide, item.Color);
+                else if (item.Form == Figure::Line)
+                    m_Canvas.Line(x0, y0, x1, y1, wide, item.Color);
+                else if (item.Form == Figure::Box)
+                    m_Canvas.Frame(area, wide, wide, item.Color);
+                else
+                    m_Canvas.Fill(area, item.Color, 0.35f);
                 m_Canvas.End();
             }
         }
@@ -265,6 +282,20 @@ bool Renderer::DrawPlain(const Edit &edit, int frame, Bitmap &out)
 }
 
 bool Renderer::Draw(const Edit &edit, int frame, Bitmap &out)
+{
+    float part = edit.FadeAt(frame);
+    bool good = DrawJoined(edit, frame, out);
+
+    if (good && part < 1)
+    {
+        m_Canvas.Begin(out);
+        m_Canvas.Fill(out.Bounds(), Rgb(0, 0, 0), 1 - part);
+        m_Canvas.End();
+    }
+    return good;
+}
+
+bool Renderer::DrawJoined(const Edit &edit, int frame, Bitmap &out)
 {
     Place place = edit.At(frame);
     const std::vector<Clip> &clips = edit.Now.Clips;
@@ -710,7 +741,7 @@ void Exporter::Wait()
 }
 
 bool Exporter::Start(const wchar_t *film, const Edit &edit, const VoiceList &voices, const wchar_t *path, UINT32 bitRate,
-                     HWND notify, UINT message)
+                     HWND notify, UINT message, int still)
 {
     if (m_Running)
         return false;
@@ -720,6 +751,7 @@ bool Exporter::Start(const wchar_t *film, const Edit &edit, const VoiceList &voi
     m_Edit = edit;
     m_Voices = voices;
     m_BitRate = bitRate;
+    m_Still = still;
     m_Notify = notify;
     m_Message = message;
     m_Cancel = m_Done = m_Total = 0;
@@ -763,10 +795,10 @@ HRESULT Exporter::Run()
     InterlockedExchange(&m_Total, length);
     if (!picture.Resize(width, height))
         return E_OUTOFMEMORY;
-    if (film.Picture)
+    if (film.Picture || m_Still >= 0)
     {
         InterlockedExchange(&m_Done, 1);
-        return renderer.Draw(m_Edit, 0, picture) && SavePicture(m_Path, picture) ? S_OK : E_FAIL;
+        return renderer.Draw(m_Edit, Max(0, m_Still), picture) && SavePicture(m_Path, picture) ? S_OK : E_FAIL;
     }
     while (!film.SoundDone && !m_Cancel)
         Sleep(10);

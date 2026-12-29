@@ -51,7 +51,7 @@ public:
     void SetSpeed(float speed);
     void Play();
     void Played();
-    bool Export(const wchar_t *path);
+    bool Export(const wchar_t *path, bool still = false);
     bool SaveBeside();
     void CopyFrame();
     void Copy();
@@ -94,6 +94,7 @@ public:
     bool Typing(const Document &document) const;
 
     Capture::Tool Tool;
+    Figure Form;
     int Selected;
 
 private:

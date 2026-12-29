@@ -29,6 +29,7 @@ public:
     bool Draw(const Edit &edit, int frame, Bitmap &out);
 
 private:
+    bool DrawJoined(const Edit &edit, int frame, Bitmap &out);
     bool DrawPlain(const Edit &edit, int frame, Bitmap &out);
     void Restore(int layer, int source);
     void RedrawPointer(const Clip &clip, int source);
@@ -124,7 +125,7 @@ public:
     ~Exporter();
 
     bool Start(const wchar_t *film, const Edit &edit, const VoiceList &voices, const wchar_t *path, UINT32 bitRate,
-               HWND notify, UINT message);
+               HWND notify, UINT message, int still = -1);
     void Cancel() { InterlockedExchange(&m_Cancel, 1); }
     void Wait();
     bool Running() const { return m_Running != 0; }
@@ -140,6 +141,7 @@ private:
     Edit m_Edit;
     VoiceList m_Voices;
     UINT32 m_BitRate;
+    int m_Still;
     HWND m_Notify;
     UINT m_Message;
     HANDLE m_Thread;

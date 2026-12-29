@@ -129,4 +129,12 @@
 #define IDS_FRAMES             214
 #define IDS_HELP               215
 #define IDS_DUPLICATE          216
-#define STR_LAST  217
+#define IDS_FREEZE             217
+#define IDS_LENGTH             218
+#define IDS_SHAPE              219
+#define IDS_LINE               220
+#define IDS_BOX                221
+#define IDS_MARKER             222
+#define IDS_FADE_IN            223
+#define IDS_FADE_OUT           224
+#define STR_LAST  225

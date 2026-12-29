@@ -156,6 +156,33 @@ static void TestDuplicate(Desk &desk)
     ok(edit.Undo() && edit.Undo() && (int)edit.Now.Clips.size() == clips && edit.Now.Items.size() == 1, "The copies stay\n");
 }
 
+static void TestKeys(Desk &desk)
+{
+    Edit &edit = desk.m_Document.Edit;
+    int clips = (int)edit.Now.Clips.size();
+
+    desk.m_Stage.Selected = -1;
+    desk.m_Document.Go(5);
+    SendMessageW(desk.Handle(), WM_KEYDOWN, VK_DOWN, 0);
+    ok(desk.m_Document.Position == 20, "Down goes to %d\n", desk.m_Document.Position);
+    SendMessageW(desk.Handle(), WM_KEYDOWN, VK_RIGHT, 0);
+    SendMessageW(desk.Handle(), WM_KEYDOWN, VK_UP, 0);
+    ok(desk.m_Document.Position == 20, "Up goes to %d\n", desk.m_Document.Position);
+    SendMessageW(desk.Handle(), WM_KEYDOWN, VK_UP, 0);
+    ok(desk.m_Document.Position == 0, "The second up goes to %d\n", desk.m_Document.Position);
+    SendMessageW(desk.Handle(), WM_KEYDOWN, 'M', 0);
+    ok(edit.Now.Clips[0].Muted, "M does not mute\n");
+    SendMessageW(desk.Handle(), WM_KEYDOWN, 'M', 0);
+    ok(!edit.Now.Clips[0].Muted, "The second M does not bring the sound back\n");
+    desk.m_Document.Go(10);
+    SendMessageW(desk.Handle(), WM_KEYDOWN, 'F', 0);
+    ok((int)edit.Now.Clips.size() == clips + 2 && desk.m_Document.CurrentClip() == 1 && edit.Now.Clips[1].Still(),
+       "%d clips after the freeze, %d is selected\n", (int)edit.Now.Clips.size(), desk.m_Document.CurrentClip());
+    SendMessageW(desk.Handle(), WM_KEYDOWN, 'M', 0);
+    ok(edit.Now.Clips[1].Muted, "The still part has sound\n");
+    ok(edit.Undo() && (int)edit.Now.Clips.size() == clips, "The still part stays\n");
+}
+
 START_TEST(Studio)
 {
     wchar_t path[MAX_PATH];
@@ -179,6 +206,7 @@ START_TEST(Studio)
         TestCrop(desk);
         TestVoiceBlock(desk);
         TestDuplicate(desk);
+        TestKeys(desk);
         desk.m_Document.Edit.Forget();
         desk.m_Document.Close();
         DestroyWindow(desk.Handle());

@@ -10,6 +10,7 @@
 #include <commdlg.h>
 #include <math.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <strsafe.h>
 #include <windowsx.h>
 
@@ -266,7 +267,7 @@ bool Studio::OpenFile(const wchar_t *path)
 }
 
 enum { DoFolder = 1, DoRegion, DoBegin, DoChoose, DoExport, DoSpeed, DoVoice, DoSilence, DoSettings, DoPick };
-enum { PickJoin, PickSize, PickRate };
+enum { PickJoin, PickSize, PickRate, PickShape };
 
 void Studio::Act(int action, int index)
 {
@@ -611,6 +612,26 @@ void Studio::Duplicate()
     edit.Changed();
 }
 
+void Studio::Freeze()
+{
+    int at;
+
+    m_Document.Edit.Mark();
+    at = m_Document.Edit.Freeze(m_Document.Position, 2);
+    if (at >= 0)
+        m_Document.Go(m_Document.Edit.StartOf(at));
+}
+
+void Studio::Jump(int by)
+{
+    int clip = m_Document.CurrentClip(), start = m_Document.Edit.StartOf(clip);
+
+    if (by > 0)
+        m_Document.Go(m_Document.Edit.StartOf(clip + 1));
+    else
+        m_Document.Go(m_Document.Position > start ? start : m_Document.Edit.StartOf(Max(0, clip - 1)));
+}
+
 void Studio::RemoveSilence()
 {
     std::vector<uint8_t> peaks = m_Document.Film.Tracks[0].Peaks;
@@ -638,9 +659,12 @@ void Studio::SpeedMenu()
     static const wchar_t names[][32] = { L"0.25x", L"0.5x", L"1x", L"1.5x", L"2x", L"4x", L"8x" };
     static const float speeds[] = { 0.25f, 0.5f, 1, 1.5f, 2, 4, 8 };
     Edit &edit = m_Document.Edit;
-    float speed = edit.Now.Clips[(size_t)m_Document.CurrentClip()].Speed;
+    const Clip &clip = edit.Now.Clips[(size_t)m_Document.CurrentClip()];
+    float speed = clip.Speed;
     int now = 0;
 
+    if (clip.Still())
+        return;
     while (now < (int)ARRAYSIZE(speeds) && speeds[now] != speed)
         now++;
     now = Choose(names, ARRAYSIZE(speeds), now);
@@ -650,6 +674,7 @@ void Studio::SpeedMenu()
     m_Document.SetSpeed(speeds[now]);
 }
 
+static const int Shapes[] = { IDS_ARROW, IDS_LINE, IDS_BOX, IDS_MARKER };
 static const int Sizes[] = { 100, 75, 50, 25 }, Rates[] = { 0, 30, 15, 10, 5 };
 
 void Studio::Pick(int what)
@@ -665,6 +690,14 @@ void Studio::Pick(int what)
         for (; count < 3; count++)
             StringCchCopyW(names[count], ARRAYSIZE(names[count]), Str(IDS_JOIN_CUT + count));
         now = (int)cut.Clips[clip].Next;
+    }
+    else if (what == PickShape)
+    {
+        if (m_Stage.Selected < 0 || m_Stage.Selected >= (int)cut.Items.size())
+            return;
+        for (; count < 4; count++)
+            StringCchCopyW(names[count], ARRAYSIZE(names[count]), Str(Shapes[count]));
+        now = (int)cut.Items[(size_t)m_Stage.Selected].Form;
     }
     else if (what == PickSize)
     {
@@ -693,6 +726,8 @@ void Studio::Pick(int what)
     edit.Mark();
     if (what == PickJoin)
         edit.Now.Clips[clip].Next = (Join)chosen;
+    else if (what == PickShape)
+        edit.Now.Items[(size_t)m_Stage.Selected].Form = m_Stage.Form = (Figure)chosen;
     else
         (what == PickSize ? edit.Now.Saved.Size : edit.Now.Saved.Rate) = values[chosen];
     edit.Changed();
@@ -769,7 +804,7 @@ void Studio::ExportAs()
     ZeroMemory(&info, sizeof(info));
     info.lStructSize = sizeof(info);
     info.hwndOwner = m_Window;
-    info.lpstrFilter = picture ? L"PNG\0*.png\0" : L"MP4\0*.mp4\0";
+    info.lpstrFilter = picture ? L"PNG\0*.png\0" : L"MP4\0*.mp4\0PNG\0*.png\0";
     info.lpstrDefExt = picture ? L"png" : L"mp4";
     info.lpstrFile = path;
     info.nMaxFile = ARRAYSIZE(path);
@@ -782,7 +817,9 @@ void Studio::ExportAs()
         MessageBoxW(m_Window, Str(IDS_SAME_FILE), Str(IDS_APP), MB_ICONERROR);
         return;
     }
-    m_Document.Export(path);
+    if (info.nFilterIndex == 2 && !PathRenameExtensionW(path, L".png"))
+        return;
+    m_Document.Export(path, info.nFilterIndex == 2);
 }
 
 void Studio::Keys(UI &ui)
@@ -823,8 +860,20 @@ void Studio::Keys(UI &ui)
         m_Document.Go(0);
     else if (key == VK_END)
         m_Document.Go(m_Document.LengthFrames() - 1);
+    else if (m_Document.Film.Picture)
+        return;
+    else if (key == VK_UP || key == VK_DOWN)
+        Jump(key == VK_UP ? -1 : 1);
     else if (key == 'S')
         SplitHere();
+    else if (key == 'F')
+        Freeze();
+    else if (key == 'M' && !edit.Now.Clips[(size_t)m_Document.CurrentClip()].Still())
+    {
+        edit.Mark();
+        edit.Now.Clips[(size_t)m_Document.CurrentClip()].Muted ^= true;
+        edit.Changed();
+    }
 }
 
 void Studio::DrawTop(UI &ui, const Box &box)
@@ -944,18 +993,19 @@ void Studio::DrawTransport(UI &ui, const Box &box)
 
 void Studio::DrawActions(UI &ui, const Box &box)
 {
-    static const Icon icons[4] = { Icon::Split, Icon::Copy, Icon::Delete, Icon::Mute };
-    static const int names[4] = { IDS_SPLIT, IDS_DUPLICATE, IDS_DELETE, IDS_NO_SILENCE_ACTION };
+    static const Icon icons[5] = { Icon::Split, Icon::Copy, Icon::Pause, Icon::Delete, Icon::Mute };
+    static const int names[5] = { IDS_SPLIT, IDS_DUPLICATE, IDS_FREEZE, IDS_DELETE, IDS_NO_SILENCE_ACTION };
     int row = ui.S(28), y = box.Top + (box.Height() - row) / 2, x = box.Left + ui.S(4);
     const Capture::Film &film = m_Document.Film;
 
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 5; i++)
     {
         int width = ui.ButtonWidth(icons[i], Str(names[i]));
-        bool enabled = i < 2 || (i == 2 && (m_Stage.Selected >= 0 || m_Document.Edit.Now.Clips.size() > 1)) ||
-                       (i == 3 && film.SoundDone && (film.Tracks[0].Count() || film.Tracks[1].Count()));
-        if (ui.Button(40 + i, MakeBox(x, y, width, row), icons[i], Str(names[i]), Look::Plain, enabled))
-            i == 0 ? SplitHere() : i == 1 ? Duplicate() : i == 2 ? DeleteSelected() : Later(DoSilence);
+        bool enabled = i < 2 || (i == 2 && !m_Document.Edit.Now.Clips[(size_t)m_Document.CurrentClip()].Gap) ||
+                       (i == 3 && (m_Stage.Selected >= 0 || m_Document.Edit.Now.Clips.size() > 1)) ||
+                       (i == 4 && film.SoundDone && (film.Tracks[0].Count() || film.Tracks[1].Count()));
+        if (ui.Button(100 + i, MakeBox(x, y, width, row), icons[i], Str(names[i]), Look::Plain, enabled))
+            i == 0 ? SplitHere() : i == 1 ? Duplicate() : i == 2 ? Freeze() : i == 3 ? DeleteSelected() : Later(DoSilence);
         x += width + ui.S(4);
     }
     x = box.Right - ui.S(8) - row;
@@ -1022,7 +1072,7 @@ void Studio::DrawClips(UI &ui, const Box &row, int kind)
             ui.Again = true;
             return;
         }
-        if (box.Width() > 4 * edge && m_DragPart)
+        if (box.Width() > 4 * edge && m_DragPart && !clip.Still())
             edit.Mark();
         else
             m_DragPart = 0;
@@ -1126,7 +1176,8 @@ void Studio::DrawBlocks(UI &ui, const Box &row, int kind)
         if (item.What == Kind::Zoom)
             StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(item.Amount * 100 + 0.5f));
         else
-            StringCchCopyW(text, ARRAYSIZE(text), item.What == Kind::Text ? item.Text : Str(names[(int)item.What]));
+            StringCchCopyW(text, ARRAYSIZE(text), item.What == Kind::Text ? item.Text :
+                                                        Str(item.What == Kind::Arrow ? Shapes[(int)item.Form] : names[(int)item.What]));
         auto block = [&](double from, double to)
         {
             Box box = { XOf(from), row.Top + row.Height() * lanes[(size_t)i] / count + ui.S(1),
@@ -1367,7 +1418,7 @@ bool Studio::Check(UI &ui, int id, Box *row, int name, bool *value)
 
 void Studio::PickRow(UI &ui, Box *row, int name, const wchar_t *shown, int what)
 {
-    if (ui.Pick(78 + what, MakeBox(row->Left, row->Top, row->Width(), ui.S(24)), Str(name), shown))
+    if (ui.Pick(64 + what, MakeBox(row->Left, row->Top, row->Width(), ui.S(24)), Str(name), shown))
         Later(DoPick, what);
     row->Top += ui.S(24);
 }
@@ -1418,7 +1469,7 @@ void Studio::DrawItemPanel(UI &ui, Box row, Item &item)
     float value;
 
     FormatTime(text, ARRAYSIZE(text), (item.End - item.Start) / (double)edit.Rate(), true);
-    Head(ui, &row, Str(titles[(int)item.What]), m_Document.Film.Picture ? NULL : text);
+    Head(ui, &row, Str(item.What == Kind::Arrow ? Shapes[(int)item.Form] : titles[(int)item.What]), m_Document.Film.Picture ? NULL : text);
     if (item.What == Kind::Zoom)
     {
         StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(item.Amount * 100 + 0.5f));
@@ -1438,6 +1489,8 @@ void Studio::DrawItemPanel(UI &ui, Box row, Item &item)
     }
     else if (item.What == Kind::Text || item.What == Kind::Arrow)
     {
+        if (item.What == Kind::Arrow)
+            PickRow(ui, &row, IDS_SHAPE, Str(Shapes[(int)item.Form]), PickShape);
         float most = item.What == Kind::Text ? 0.25f : 0.05f, least = item.What == Kind::Text ? 0.02f : 0.003f;
         StringCchPrintfW(text, ARRAYSIZE(text), L"%d", (int)(item.Amount * m_Document.Film.Height + 0.5f));
         if (Slide(ui, 81, &row, IDS_SIZE, text, (item.Amount - least) / (most - least), &value))
@@ -1537,6 +1590,16 @@ void Studio::DrawPanel(UI &ui, const Box &box)
                 DeleteSelected();
             return;
         }
+        if (clip.Still())
+        {
+            float seconds = 1 / (clip.Speed * edit.Rate());
+            StringCchPrintfW(text, ARRAYSIZE(text), L"%.1f s", seconds);
+            if (Slide(ui, 72, &row, IDS_LENGTH, text, (seconds - 0.5f) / 9.5f, &value))
+                m_Document.SetSpeed(1 / (floorf((0.5f + value * 9.5f) * 10 + 0.5f) / 10 * edit.Rate()));
+            if (index + 1 < (int)edit.Now.Clips.size())
+                PickRow(ui, &row, IDS_JOIN, Str(IDS_JOIN_CUT + (int)clip.Next), PickJoin);
+            return;
+        }
         StringCchPrintfW(text, ARRAYSIZE(text), L"%.3gx", clip.Speed);
         if (Slide(ui, 72, &row, IDS_SPEED, text, log2f(clip.Speed / 0.25f) / 5, &value))
         {
@@ -1578,6 +1641,8 @@ void Studio::DrawPanel(UI &ui, const Box &box)
         return;
     StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_PER_SECOND), (int)(OutputRate(m_Document.Film, edit.Now) + 0.5f));
     PickRow(ui, &row, IDS_FRAMES, text, PickRate);
+    Check(ui, 105, &row, IDS_FADE_IN, &edit.Now.Fade[0]);
+    Check(ui, 106, &row, IDS_FADE_OUT, &edit.Now.Fade[1]);
 }
 
 void Studio::DrawEditor(UI &ui)

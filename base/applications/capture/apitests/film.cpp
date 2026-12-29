@@ -246,6 +246,48 @@ static void TestMarks(const wchar_t *path, const wchar_t *out)
     }
 }
 
+static void TestShapes(const wchar_t *path)
+{
+    static const struct { Figure Form; bool Middle, Edge; } shapes[] =
+    {
+        { Figure::Line, true, false }, { Figure::Box, false, true }, { Figure::Marker, true, true }
+    };
+    wchar_t out[MAX_PATH];
+    Exporter exporter;
+    VoiceList voices;
+    Bitmap picture;
+    Film film;
+
+    GetTempPathW(MAX_PATH, out);
+    wcscat(out, L"capture_shape.png");
+    for (size_t i = 0; i < ARRAYSIZE(shapes); i++)
+    {
+        Edit edit;
+        Pixel middle, edge;
+
+        edit.Open(Frames, Rate);
+        edit.Now.Items.push_back(MakeItem(Kind::Arrow, 50, 60));
+        edit.Now.Items[0].Form = shapes[i].Form;
+        edit.Now.Items[0].X0 = 0.25f;
+        edit.Now.Items[0].X1 = 0.75f;
+        edit.Now.Items[0].Y0 = 0.02f;
+        edit.Now.Items[0].Y1 = 0.18f;
+        ok(exporter.Start(path, edit, voices, out, 0, NULL, 0, 55), "The export did not start\n");
+        exporter.Wait();
+        ok(exporter.Result() == S_OK && film.Open(out, false) && film.Picture, "Shape %d was not saved, 0x%08lx\n", (int)i,
+           exporter.Result());
+        ok(LoadPicture(out, picture) && ReadMark(picture) == 55, "Shape %d shows frame %d\n", (int)i, ReadMark(picture));
+        if (picture.Height != Height)
+            continue;
+        middle = picture.Row(18)[Width / 2];
+        edge = picture.Row(4)[Width / 2];
+        ok((RedOf(middle) > GreenOf(middle) + 20) == shapes[i].Middle, "Shape %d has %08lx in the middle\n", (int)i, (ULONG)middle);
+        ok((RedOf(edge) > GreenOf(edge) + 20) == shapes[i].Edge, "Shape %d has %08lx at the edge\n", (int)i, (ULONG)edge);
+        film.Close();
+    }
+    ok(DeleteFileW(out), "The picture is still open\n");
+}
+
 static void TestCancel(const wchar_t *path, const wchar_t *out)
 {
     Exporter exporter;
@@ -283,6 +325,7 @@ START_TEST(Film)
         TestExport(path, out);
         TestSmaller(path, out);
         TestMarks(path, out);
+        TestShapes(path);
     }
     ok(DeleteFileW(path) && DeleteFileW(out), "A film is still open, error %lu\n", GetLastError());
     MFShutdown();
