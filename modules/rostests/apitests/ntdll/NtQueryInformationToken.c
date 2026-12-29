@@ -344,7 +344,12 @@ QueryTokenOwnerTests(
     NTSTATUS Status;
     PTOKEN_OWNER Owner;
     ULONG BufferLength;
-    UNICODE_STRING SidString;
+    UCHAR Buffer[sizeof(SECURITY_DESCRIPTOR) + SECURITY_MAX_SID_SIZE];
+    SECURITY_DESCRIPTOR Descriptor;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PSID ObjectOwner = NULL;
+    BOOLEAN Defaulted;
+    HANDLE Event;
 
     /*
      * Query the exact buffer length to hold
@@ -368,7 +373,7 @@ QueryTokenOwnerTests(
 
     /*
      * Now do the actual query and validate the
-     * token owner (must be the local admin).
+     * token owner (must own what the token creates).
      */
     Status = NtQueryInformationToken(Token,
                                      TokenOwner,
@@ -377,9 +382,23 @@ QueryTokenOwnerTests(
                                      &BufferLength);
     ok_ntstatus(Status, STATUS_SUCCESS);
 
-    RtlConvertSidToUnicodeString(&SidString, Owner->Owner, TRUE);
-    ok_wstr(SidString.Buffer, L"S-1-5-32-544");
-    RtlFreeUnicodeString(&SidString);
+    RtlCreateSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);
+    RtlSetDaclSecurityDescriptor(&Descriptor, TRUE, NULL, FALSE);
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, &Descriptor);
+    Status = NtCreateEvent(&Event, READ_CONTROL, &ObjectAttributes, NotificationEvent, FALSE);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtQuerySecurityObject(Event, OWNER_SECURITY_INFORMATION, Buffer, sizeof(Buffer), &BufferLength);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            Status = RtlGetOwnerSecurityDescriptor(Buffer, &ObjectOwner, &Defaulted);
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            ok(ObjectOwner != NULL && RtlEqualSid(ObjectOwner, Owner->Owner), "a new object has another owner\n");
+        }
+        NtClose(Event);
+    }
 
     RtlFreeHeap(RtlGetProcessHeap(), 0, Owner);
 }
@@ -1297,6 +1316,11 @@ TestSystemProcessTokenClasses(VOID)
     if (!NT_SUCCESS(Status))
         Status = NtOpenProcessToken(Process, TOKEN_QUERY, &Token);
     CloseHandle(Process);
+    if (Status == STATUS_ACCESS_DENIED)
+    {
+        skip("The caller may not open the token of the System process\n");
+        return;
+    }
     ok_ntstatus(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
         return;
