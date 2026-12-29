@@ -42,6 +42,7 @@ list(APPEND SOURCE
     TraceCallback.c
     EventLogDefaults.c
     EventSource.c
+    FailureActionsQuery.c
     eventlog.c
     Hash.c
     HKEY_CLASSES_ROOT.c

@@ -57,6 +57,7 @@ extern void func_OpenTrace(void);
 extern void func_KernelLogger(void);
 extern void func_PrivilegeNames(void);
 extern void func_QueryServiceConfig(void);
+extern void func_FailureActionsQuery(void);
 extern void func_QueryServiceConfig2(void);
 extern void func_QueryServiceSidType(void);
 extern void func_RegCreateKeyBackupRestore(void);
@@ -198,6 +199,7 @@ const struct test winetest_testlist[] =
     { "KernelLogger", func_KernelLogger },
     { "PrivilegeNames", func_PrivilegeNames },
     { "QueryServiceConfig", func_QueryServiceConfig },
+    { "FailureActionsQuery", func_FailureActionsQuery },
     { "QueryServiceConfig2", func_QueryServiceConfig2 },
     { "QueryServiceSidType", func_QueryServiceSidType },
     { "RegCreateKeyBackupRestore", func_RegCreateKeyBackupRestore },
