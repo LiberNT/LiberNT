@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Which errors of _scalb and _scalbf reach the handler of __setusermatherr
+ * PURPOSE:     Which errors of pow, _scalb and _scalbf reach the handler of __setusermatherr
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -13,6 +13,7 @@
 #include <string.h>
 
 #define HANDLED_RESULT 42.0
+#define DENORMAL_MIN 4.9406564584124654e-324
 
 typedef struct _MATH_CASE
 {
@@ -20,8 +21,43 @@ typedef struct _MATH_CASE
     double Y;
     uint64_t Result;
     int Type;
-    int Error;
+    int Error64;
 } MATH_CASE;
+
+/* Type is what 32-bit Windows 11 reports; 64-bit pow reports nothing */
+static const MATH_CASE PowCases[] =
+{
+    { -1.0, 1.5, 0xfff8000000000000ULL, _DOMAIN, EDOM },
+    { -2.0, 0.5, 0xfff8000000000000ULL, _DOMAIN, EDOM },
+    { 0.0, -1.0, 0x7ff0000000000000ULL, _SING, ERANGE },
+    { 0.0, -2.0, 0x7ff0000000000000ULL, _SING, ERANGE },
+    { -0.0, -1.0, 0xfff0000000000000ULL, _SING, ERANGE },
+    { 0.0, -1.5, 0x7ff0000000000000ULL, _SING, ERANGE },
+    { 1e100, 10.0, 0x7ff0000000000000ULL, _OVERFLOW, ERANGE },
+    { -1e100, 10.0, 0x7ff0000000000000ULL, _OVERFLOW, ERANGE },
+    { -1e100, 11.0, 0xfff0000000000000ULL, _OVERFLOW, ERANGE },
+    { 2.0, 1024.0, 0x7ff0000000000000ULL, _OVERFLOW, ERANGE },
+    { 2.0, 1e100, 0x7ff0000000000000ULL, _OVERFLOW, ERANGE },
+    { 0.5, -1e100, 0x7ff0000000000000ULL, _OVERFLOW, ERANGE },
+    { 2.0, -1e100, 0x0000000000000000ULL, _UNDERFLOW, -1 },
+    { 0.5, 1e100, 0x0000000000000000ULL, _UNDERFLOW, -1 },
+    { -1e100, -10.0, 0x0000000000000000ULL, _UNDERFLOW, -1 },
+    { 1e100, -10.0, 0x0000000000000000ULL, _UNDERFLOW, -1 },
+    { -1e100, -11.0, 0x8000000000000000ULL, _UNDERFLOW, -1 },
+    { 0.5, 1076.0, 0x0000000000000000ULL, _UNDERFLOW, ERANGE },
+    { 0.5, 1477.0, 0x0000000000000000ULL, _UNDERFLOW, ERANGE },
+    { 0.5, 1478.0, 0x0000000000000000ULL, _UNDERFLOW, -1 },
+    { 0.1, 324.0, 0x0000000000000000ULL, _UNDERFLOW, ERANGE },
+    { 0.75, 4200.0, 0x0000000000000000ULL, _UNDERFLOW, -1 },
+    { 0.5, 1074.0, 0x0000000000000001ULL, _UNDERFLOW, -1 },
+    { 0.5, 1070.0, 0x0000000000000010ULL, _UNDERFLOW, -1 },
+    { 0.1, 310.0, 0x000012688b70e62bULL, _UNDERFLOW, -1 },
+    { DENORMAL_MIN, 1.01, 0x0000000000000000ULL, _UNDERFLOW, ERANGE },
+    { 1.0, 1e300, 0x3ff0000000000000ULL, 0, -1 },
+    { INFINITY, 2.0, 0x7ff0000000000000ULL, 0, -1 },
+    { 2.0, -INFINITY, 0x0000000000000000ULL, 0, -1 },
+    { 2.0, 10.0, 0x4090000000000000ULL, 0, -1 },
+};
 
 /* 64-bit Windows 11 reports the overflows only, and under another name */
 static const MATH_CASE ScalbCases[] =
@@ -52,11 +88,12 @@ static const MATH_CASE ScalbfCases[] =
 
 typedef enum _FUNCTION
 {
+    Pow,
     Scalb,
     Scalbf,
 } FUNCTION;
 
-static const char *const Names[] = { "_scalb", "_scalbf" };
+static const char *const Names[] = { "pow", "_scalb", "_scalbf" };
 
 static int HandlerReturn;
 static unsigned int HandlerCalls;
@@ -84,7 +121,8 @@ static uint64_t Bits(double Value)
 static void CheckCase(FUNCTION Function, PVOID Routine, const MATH_CASE *Case)
 {
     BOOL Is64Bit = sizeof(PVOID) == 8;
-    int Type = Is64Bit && Case->Type == _UNDERFLOW ? 0 : Case->Type;
+    int Type = Is64Bit && (Function == Pow || Case->Type == _UNDERFLOW) ? 0 : Case->Type;
+    int Expected = Is64Bit ? Case->Error64 : Type == _DOMAIN ? EDOM : Type == _SING || Type == _OVERFLOW ? ERANGE : -1;
     const char *Name = Function == Scalb && !Is64Bit ? "ldexp" : Names[Function];
     double Result;
     int Error;
@@ -96,14 +134,16 @@ static void CheckCase(FUNCTION Function, PVOID Routine, const MATH_CASE *Case)
         winetest_push_context("%s(%.17g, %.17g), handler returns %d", Names[Function], Case->X, Case->Y, HandlerReturn);
         HandlerCalls = 0;
         errno = -1;
-        if (Function == Scalb)
+        if (Function == Pow)
+            Result = ((double (__cdecl *)(double, double))Routine)(Case->X, Case->Y);
+        else if (Function == Scalb)
             Result = ((double (__cdecl *)(double, long))Routine)(Case->X, (long)Case->Y);
         else
             Result = ((float (__cdecl *)(float, long))Routine)((float)Case->X, (long)Case->Y);
         Error = errno;
 
         ok(Bits(Result) == (Handled ? Bits(HANDLED_RESULT) : Case->Result), "result %016I64x\n", Bits(Result));
-        ok(Error == (Handled ? -1 : Case->Error), "errno %d\n", Error);
+        ok(Error == (Handled ? -1 : Expected), "errno %d\n", Error);
         ok(HandlerCalls == (Type ? 1 : 0), "%u calls\n", HandlerCalls);
         if (Type && HandlerCalls)
         {
@@ -148,6 +188,7 @@ START_TEST(matherr_calls)
         return;
 
     SetHandler(HandleMathError);
+    CheckFunction(Ucrt, Pow, PowCases, ARRAYSIZE(PowCases));
     CheckFunction(Ucrt, Scalb, ScalbCases, ARRAYSIZE(ScalbCases));
     CheckFunction(Ucrt, Scalbf, ScalbfCases, ARRAYSIZE(ScalbfCases));
     SetHandler(NULL);
