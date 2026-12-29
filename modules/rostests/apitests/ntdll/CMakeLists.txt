@@ -235,6 +235,7 @@ list(APPEND SOURCE
     NtSetInformationToken.c
     NtSetInformationTokenTcb.c
     LinkedToken.c
+    BnoIsolation.c
     LowBoxHandles.c
     TokenPrivileges.c
     NtSetValueKey.c

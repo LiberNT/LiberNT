@@ -78,6 +78,53 @@ NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK Access, POBJ
     return Handle == (HANDLE)0xBAD ? STATUS_INVALID_HANDLE : STATUS_SUCCESS;
 }
 
+POBJECT_TYPE ObpDirectoryObjectType = (POBJECT_TYPE)1, ObpSymbolicLinkObjectType = (POBJECT_TYPE)2;
+
+static const struct { POBJECT_TYPE Type; PCWSTR Name; } Named[] =
+{
+    {(POBJECT_TYPE)1, L"\\BaseNamedObjects\\pfxA"},
+    {(POBJECT_TYPE)1, L"\\BaseNamedObjects\\out\\pfxA"},
+    {(POBJECT_TYPE)2, L"\\BaseNamedObjects\\pfxA\\Global"},
+    {(POBJECT_TYPE)2, L"\\BaseNamedObjects\\pfxA"},
+    {(POBJECT_TYPE)1, L"\\Sessions\\3\\BaseNamedObjects\\pfxA"},
+    {(POBJECT_TYPE)3, L"\\BaseNamedObjects\\pfxA"},
+    {(POBJECT_TYPE)1, L"\\BaseNamedObjects\\pfxA\\sub"},
+    {(POBJECT_TYPE)2, L"\\BaseNamedObjects\\pfxA\\sub\\Global"},
+    {(POBJECT_TYPE)1, L"\\BaseNamedObjects\\pfxAx"},
+    {(POBJECT_TYPE)1, L"\\BaseNamedObjects\\xpfxA"},
+    {(POBJECT_TYPE)1, L"\\pfxA"},
+    {(POBJECT_TYPE)1, L"\\BaseNamedObjectsX\\pfxA"},
+    {(POBJECT_TYPE)2, L"\\BaseNamedObjects"},
+    {(POBJECT_TYPE)1, L""},
+};
+
+#define NAMED(Index) ((HANDLE)(ULONG_PTR)(0x1000 + (Index)))
+
+POBJECT_TYPE NTAPI ObGetObjectType(PVOID Object) { return Named[(ULONG_PTR)Object - 0x1000].Type; }
+
+NTSTATUS NTAPI ObQueryNameString(PVOID Object, POBJECT_NAME_INFORMATION Info, ULONG Length, PULONG ReturnLength)
+{
+    UNICODE_STRING Name;
+
+    RtlInitUnicodeString(&Name, Named[(ULONG_PTR)Object - 0x1000].Name);
+    *ReturnLength = sizeof(*Info) + (Name.Length ? Name.MaximumLength : 0);
+    if (Length < *ReturnLength) return STATUS_INFO_LENGTH_MISMATCH;
+    Info->Name.Buffer = (PWSTR)(Info + 1);
+    Info->Name.Length = Name.Length;
+    Info->Name.MaximumLength = Name.MaximumLength;
+    memcpy(Info + 1, Name.Buffer, Name.MaximumLength);
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN NTAPI RtlPrefixUnicodeString(PCUNICODE_STRING Prefix, PCUNICODE_STRING String, BOOLEAN IgnoreCase)
+{
+    UNICODE_STRING Start = *String;
+
+    if (Prefix->Length > String->Length) return FALSE;
+    Start.Length = Prefix->Length;
+    return RtlEqualUnicodeString(Prefix, &Start, IgnoreCase);
+}
+
 LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object) { return 1; }
 
 NTSTATUS NTAPI ObOpenObjectByPointer(PVOID Object, ULONG Attributes, PACCESS_STATE State, ACCESS_MASK Access, POBJECT_TYPE Type, KPROCESSOR_MODE Mode, PHANDLE Handle)
@@ -106,7 +153,7 @@ static NTSTATUS Get(PSEP_LOGON_SESSION_REFERENCES Session, PSID Sid, ULONG Count
     SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR Descriptor = {SepCachedHandlesEntryLowbox};
 
     Descriptor.PackageSid = Sid;
-    return SepReferenceCachedHandles(Session, &Descriptor, Count, Handles, UserMode, Entry);
+    return SepReferenceCachedHandles(Session, &Descriptor, 0, Count, Handles, UserMode, Entry);
 }
 
 static NTSTATUS GetPrefix(PWSTR Prefix, PSEP_CACHED_HANDLES_ENTRY *Entry)
@@ -114,7 +161,7 @@ static NTSTATUS GetPrefix(PWSTR Prefix, PSEP_CACHED_HANDLES_ENTRY *Entry)
     SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR Descriptor = {SepCachedHandlesEntryBnoIsolation};
 
     RtlInitUnicodeString(&Descriptor.IsolationPrefix, Prefix);
-    return SepReferenceCachedHandles(&Logon, &Descriptor, 0, NULL, KernelMode, Entry);
+    return SepReferenceCachedHandles(&Logon, &Descriptor, 0, 0, NULL, KernelMode, Entry);
 }
 
 static VOID TestNumbers(VOID)
@@ -173,7 +220,7 @@ static VOID TestHandles(VOID)
     HOST_CHECK(OpenHandles == 4);
 
     Descriptor.PackageSid = &First;
-    HOST_CHECK(SepReferenceCachedHandles(&Logon, &Descriptor, 2, Bad, UserMode, &(PSEP_CACHED_HANDLES_ENTRY){NULL}) == STATUS_INVALID_HANDLE);
+    HOST_CHECK(SepReferenceCachedHandles(&Logon, &Descriptor, 0, 2, Bad, UserMode, &(PSEP_CACHED_HANDLES_ENTRY){NULL}) == STATUS_INVALID_HANDLE);
     HOST_CHECK(OpenHandles == 4);
     HOST_CHECK(A->ReferenceCount == 3);
 
@@ -231,11 +278,52 @@ static VOID TestPrefixes(VOID)
     HOST_CHECK(Blocks == 0);
 }
 
+static NTSTATUS Check(ULONG Index, PWSTR Prefix, ULONG SessionId)
+{
+    UNICODE_STRING String;
+
+    RtlInitUnicodeString(&String, Prefix);
+    return SepCheckIsolationObject(NAMED(Index), &String, SessionId);
+}
+
+static VOID TestIsolationObjects(VOID)
+{
+    SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR Descriptor = {SepCachedHandlesEntryBnoIsolation};
+    HANDLE Handles[2] = {NAMED(0), NAMED(1)};
+    PSEP_CACHED_HANDLES_ENTRY A;
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Named); i++)
+        HOST_CHECK(Check(i, L"PFXa", 0) == (i < 4 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER));
+    for (i = 0; i < RTL_NUMBER_OF(Named); i++)
+        HOST_CHECK(Check(i, L"pfxA", 3) == (i == 4 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER));
+    HOST_CHECK(Check(4, L"pfxA", 33) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(Check(1, L"out\\pfxA", 0) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(Check(12, L"BaseNamedObjects", 0) == STATUS_SUCCESS);
+    FailAt = 0;
+    HOST_CHECK(Check(0, L"pfxA", 0) == STATUS_INSUFFICIENT_RESOURCES);
+    FailAt = -1;
+    HOST_CHECK(Blocks == 0);
+
+    RtlInitUnicodeString(&Descriptor.IsolationPrefix, L"pfxA");
+    HOST_CHECK(SepReferenceCachedHandles(&Logon, &Descriptor, 0, 2, Handles, UserMode, &A) == STATUS_SUCCESS);
+    HOST_CHECK(OpenHandles == 2);
+    SepDereferenceCachedHandles(&Logon, A);
+    HOST_CHECK(OpenHandles == 0);
+    Handles[1] = NAMED(8);
+    HOST_CHECK(SepReferenceCachedHandles(&Logon, &Descriptor, 0, 2, Handles, UserMode, &A) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(A == NULL);
+    HOST_CHECK(OpenHandles == 0);
+    SepDeleteCachedHandlesTable(&Logon.CachedHandlesTable);
+    HOST_CHECK(Blocks == 0);
+}
+
 int main(void)
 {
     TestNumbers();
     TestHandles();
     TestPrefixes();
+    TestIsolationObjects();
     HOST_CHECK(Held == 0);
     HOST_CHECK(Regions == 0);
     return HOST_CHECK_DONE();

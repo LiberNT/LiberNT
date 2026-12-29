@@ -283,6 +283,7 @@ NTSTATUS
 SepReferenceCachedHandles(
     _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
     _In_ const SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR *Descriptor,
+    _In_ ULONG SessionId,
     _In_ ULONG HandleCount,
     _In_reads_opt_(HandleCount) const HANDLE *Handles,
     _In_ KPROCESSOR_MODE HandleMode,
@@ -297,6 +298,14 @@ VOID
 SepDereferenceCachedHandles(
     _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
     _Inout_ PSEP_CACHED_HANDLES_ENTRY Entry);
+
+NTSTATUS
+SepSetTokenBnoIsolation(
+    _Inout_ PTOKEN Token,
+    _In_ PCUNICODE_STRING Prefix,
+    _In_ ULONG HandleCount,
+    _In_reads_(HandleCount) const HANDLE *Handles,
+    _In_ KPROCESSOR_MODE HandleMode);
 
 VOID
 SepDeleteCachedHandlesTable(
