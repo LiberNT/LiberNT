@@ -1526,6 +1526,7 @@ NtSetInformationToken(
     PACL CapturedAcl = NULL;
     BOOLEAN WrongLength;
     BOOLEAN Changed = TRUE;
+    BOOLEAN Allowed = TRUE;
     NTSTATUS Status;
     ULONG i;
 
@@ -1659,6 +1660,30 @@ NtSetInformationToken(
         return Status;
     }
 
+    /* A privilege check locks the caller's token, so it may not run while another token is locked */
+    switch (TokenInformationClass)
+    {
+        case TokenSessionId:
+        case TokenSessionReference:
+        case TokenOrigin:
+        case TokenUIAccess:
+        case TokenPrivateNameSpace:
+        case TokenChildProcessFlags:
+            Allowed = SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode);
+            break;
+
+        case TokenMandatoryPolicy:
+            Allowed = SeSinglePrivilegeCheck(SeRelabelPrivilege, PreviousMode);
+            break;
+
+        case TokenVirtualizationAllowed:
+            Allowed = SeSinglePrivilegeCheck(SeCreateTokenPrivilege, PreviousMode);
+            break;
+
+        default:
+            break;
+    }
+
     SepAcquireTokenLockExclusive(Token);
     ASSERT(ExIsResourceAcquiredExclusiveLite(Token->TokenLock));
     ASSERT(Token->UserAndGroupCount != 0);
@@ -1764,7 +1789,7 @@ NtSetInformationToken(
         }
 
         case TokenSessionId:
-            if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+            if (!Allowed)
             {
                 Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
@@ -1780,7 +1805,7 @@ NtSetInformationToken(
             break;
 
         case TokenSessionReference:
-            if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+            if (!Allowed)
             {
                 Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
@@ -1790,7 +1815,7 @@ NtSetInformationToken(
             break;
 
         case TokenOrigin:
-            if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+            if (!Allowed)
             {
                 Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
@@ -1801,7 +1826,7 @@ NtSetInformationToken(
             break;
 
         case TokenMandatoryPolicy:
-            if (!SeSinglePrivilegeCheck(SeRelabelPrivilege, PreviousMode))
+            if (!Allowed)
             {
                 Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
@@ -1812,7 +1837,7 @@ NtSetInformationToken(
             break;
 
         case TokenVirtualizationAllowed:
-            if (!SeSinglePrivilegeCheck(SeCreateTokenPrivilege, PreviousMode))
+            if (!Allowed)
             {
                 Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
@@ -1828,7 +1853,7 @@ NtSetInformationToken(
             break;
 
         case TokenUIAccess:
-            if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+            if (!Allowed)
             {
                 Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
@@ -1897,7 +1922,7 @@ NtSetInformationToken(
         }
 
         case TokenPrivateNameSpace:
-            if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+            if (!Allowed)
             {
                 Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
@@ -1908,7 +1933,7 @@ NtSetInformationToken(
             break;
 
         case TokenChildProcessFlags:
-            if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+            if (!Allowed)
             {
                 Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
