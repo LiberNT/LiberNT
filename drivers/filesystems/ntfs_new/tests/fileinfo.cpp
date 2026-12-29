@@ -160,7 +160,7 @@
 #define _SEH2_END }
 #define NOTHING
 #define KernelMode 0
-#define MmFlushForDelete 0
+enum MMFLUSH_TYPE { MmFlushForDelete, MmFlushForWrite };
 
 using VOID = void;
 using PBOOLEAN = BOOLEAN*;
@@ -437,6 +437,7 @@ using PFILE_VALID_DATA_LENGTH_INFORMATION = FILE_VALID_DATA_LENGTH_INFORMATION*;
 static inline WCHAR RtlUpcaseUnicodeChar(WCHAR C) { return C; }
 static inline void *KeGetCurrentThread() { return nullptr; }
 static inline BOOLEAN ReadBooleanAcquire(BOOLEAN volatile *Value) { return *Value; }
+static inline void WriteBooleanRelease(BOOLEAN volatile *Target, BOOLEAN Value) { *Target = Value; }
 static inline void *ReadPointerAcquire(void *volatile *Value) { return (void*)*Value; }
 static inline LONG ReadAcquire(LONG volatile *Value) { return *Value; }
 static inline LONG InterlockedCompareExchange(LONG volatile *Target, LONG Exchange, LONG Comparand) { LONG Old=*Target; if(Old==Comparand)*Target=Exchange; return Old; }
