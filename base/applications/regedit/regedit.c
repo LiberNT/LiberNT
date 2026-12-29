@@ -223,6 +223,9 @@ BOOL ProcessCmdLine(WCHAR *cmdline)
     WCHAR **argv;
     int argc, i;
     REGEDIT_ACTION action = ACTION_ADD;
+#ifdef __LIBERNT__
+    BOOL OnlyNewWindow = TRUE;
+#endif
 
     argv = CommandLineToArgvW(cmdline, &argc);
 
@@ -245,6 +248,11 @@ BOOL ProcessCmdLine(WCHAR *cmdline)
 
         if (argv[i][1] && argv[i][2] && argv[i][2] != ':')
             break; /* This is a file path beginning with '/'. */
+
+#ifdef __LIBERNT__
+        if (towupper(argv[i][1]) != 'M')
+            OnlyNewWindow = FALSE;
+#endif
 
         switch (towupper(argv[i][1]))
         {
@@ -276,6 +284,14 @@ BOOL ProcessCmdLine(WCHAR *cmdline)
             error_exit(STRING_HELP);
         }
     }
+
+#ifdef __LIBERNT__
+    if (i == argc && OnlyNewWindow)
+    {
+        LocalFree(argv);
+        return FALSE;
+    }
+#endif
 
     if (i == argc)
     {
