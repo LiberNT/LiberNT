@@ -6,6 +6,7 @@ spec2def(appxsvc.dll appxsvc.spec)
 add_library(appxsvc MODULE
     appxsvc.c
     deploy.c
+    extensions.c
     index.c
     launch.c
     manifest.c

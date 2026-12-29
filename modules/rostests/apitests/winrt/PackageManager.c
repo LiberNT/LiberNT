@@ -517,6 +517,20 @@ typedef struct _LOOSE_MANIFEST
     L" BackgroundColor=\"transparent\" Square150x150Logo=\"logo.png\" Square44x44Logo=\"logo.png\"/></Application>"
 #define FULL_TRUST L"EntryPoint=\"Windows.FullTrustApplication\""
 
+#define UAP3 L"xmlns:uap3=\"http://schemas.microsoft.com/appx/manifest/uap/windows10/3\""
+#define OPENING(Extensions) \
+    L"<Application Id=\"Opening\" Executable=\"opening.exe\" " FULL_TRUST L"><uap:VisualElements DisplayName=\"Opening\"" \
+    L" Description=\"Loose\" BackgroundColor=\"transparent\" Square150x150Logo=\"logo.png\" Square44x44Logo=\"logo.png\"/>" \
+    L"<Extensions>" Extensions L"</Extensions></Application>"
+#define FILE_TYPES(Name, Types) \
+    L"<uap3:Extension " UAP3 L" Category=\"windows.fileTypeAssociation\"><uap3:FileTypeAssociation Name=\"" Name L"\"" \
+    L" Parameters=\"PackageManager opened &quot;%1&quot;\"><uap:SupportedFileTypes>" Types \
+    L"</uap:SupportedFileTypes></uap3:FileTypeAssociation></uap3:Extension>"
+#define FILE_TYPE(Type) L"<uap:FileType>" Type L"</uap:FileType>"
+#define PROTOCOL(Name) \
+    L"<uap3:Extension " UAP3 L" Category=\"windows.protocol\"><uap3:Protocol Name=\"" Name L"\"" \
+    L" Parameters=\"PackageManager opened /url &quot;%1&quot;\"/></uap3:Extension>"
+
 static const LOOSE_MANIFEST LooseManifests[] =
 {
     { L"a", L"1.0.0.0", L"First" },
@@ -541,6 +555,18 @@ static const LOOSE_MANIFEST LooseManifests[] =
     { L"launch", L"1.0.0.0", L"Launch",
       .Applications = APPLICATION(L"Second.App", L"Executable=\"sub\\second.exe\" " FULL_TRUST)
                       APPLICATION(L"Gone", L"Executable=\"gone.exe\" " FULL_TRUST) },
+    { L"opening", L"1.0.0.0", L"Opening",
+      .Applications = OPENING(FILE_TYPES(L"loose", FILE_TYPE(L".lntloose1") FILE_TYPE(L".lntloose2"))
+                              PROTOCOL(L"lnt-loose1") PROTOCOL(L"lnt-loose2")) },
+    { L"opening2", L"2.0.0.0", L"Opening again",
+      .Applications = OPENING(FILE_TYPES(L"loose", FILE_TYPE(L".lntloose1")) PROTOCOL(L"lnt-loose1")) },
+    { L"systemtype", L"1.0.0.0", L"Reserved type", .Applications = OPENING(FILE_TYPES(L"loose", FILE_TYPE(L".exe"))) },
+    { L"systemscheme", L"1.0.0.0", L"Reserved protocol", .Applications = OPENING(PROTOCOL(L"file")) },
+    { L"badtype", L"1.0.0.0", L"Bad type", .Applications = OPENING(FILE_TYPES(L"loose", FILE_TYPE(L"lntloose1"))) },
+    { L"notype", L"1.0.0.0", L"No type", .Applications = OPENING(FILE_TYPES(L"loose", L"")) },
+    { L"sametype", L"1.0.0.0", L"Same type",
+      .Applications = OPENING(FILE_TYPES(L"loose", FILE_TYPE(L".lntloose1")) FILE_TYPES(L"other", FILE_TYPE(L".lntloose1"))) },
+    { L"badscheme", L"1.0.0.0", L"Bad protocol", .Applications = OPENING(PROTOCOL(L"Lnt")) },
     { L"linked", L"1.0.0.0", L"Linked", .Applications = APPLICATION(L"Linked", L"Executable=\"link\\outside.exe\" " FULL_TRUST) },
     { L"distrust", L"1.0.0.0", L"Distrust", .Capability = L"<Capability Name=\"internetClient\"/>" },
     { L"outside", L"1.0.0.0", L"Outside", .Applications = APPLICATION(L"B", L"Executable=\"..\\b.exe\" " FULL_TRUST) },
@@ -558,7 +584,7 @@ MakeLooseFolder(
 {
     static const BYTE Logo[] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
     WCHAR Path[MAX_PATH];
-    char Manifest[4096];
+    char Manifest[8192];
     int Length;
 
     swprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", LooseRoot, Loose->Folder);
@@ -1142,6 +1168,7 @@ SetDeveloperMode(
 #define XML_END_TAG ((HRESULT)0xC00CEE3B)
 #define XML_PATTERN ((HRESULT)0xC00CE169)
 #define XML_MISSING_ATTRIBUTE ((HRESULT)0xC00CE020)
+#define XML_INCOMPLETE ((HRESULT)0xC00CE011)
 #define XML_UNEXPECTED_ELEMENT ((HRESULT)0xC00CE014)
 #define XML_DUPLICATE ((HRESULT)0xC00CE1A1)
 
@@ -1993,6 +2020,352 @@ Done:
         IApplicationActivationManager_Release(Activation);
 }
 
+#define CLASSES_KEY L"Software\\Classes\\"
+#define OPENED_EVENT L"libernt-opened"
+#define OPENED_END_EVENT L"libernt-opened-end"
+
+static void
+ReadUserText(
+    _In_ const WCHAR *Key,
+    _In_ const WCHAR *Value,
+    _Out_writes_(MAX_PATH) WCHAR *Text)
+{
+    DWORD Size = MAX_PATH * sizeof(WCHAR);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, Key, Value, RRF_RT_REG_SZ, NULL, Text, &Size))
+        *Text = UNICODE_NULL;
+}
+
+static UINT
+FindTypeProgId(
+    _In_ const WCHAR *Type,
+    _Out_writes_(MAX_PATH) WCHAR *ProgId)
+{
+    WCHAR Path[MAX_PATH], Name[MAX_PATH];
+    UINT Count = 0;
+    DWORD Index, Size;
+    HKEY Key;
+
+    *ProgId = UNICODE_NULL;
+    swprintf(Path, ARRAYSIZE(Path), CLASSES_KEY L"%ls\\OpenWithProgids", Type);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, Path, 0, KEY_READ, &Key))
+        return 0;
+    for (Index = 0; Size = ARRAYSIZE(Name), !RegEnumValueW(Key, Index, Name, &Size, NULL, NULL, NULL, NULL); Index++)
+    {
+        if (!wcsncmp(Name, L"AppX", 4))
+        {
+            wcscpy(ProgId, Name);
+            Count++;
+        }
+    }
+    RegCloseKey(Key);
+    return Count;
+}
+
+static UINT
+FindProtocolProgId(
+    _In_ const WCHAR *Protocol,
+    _Out_writes_(MAX_PATH) WCHAR *ProgId)
+{
+    WCHAR Name[MAX_PATH], Path[MAX_PATH], Text[MAX_PATH];
+    UINT Count = 0;
+    DWORD Index, Size;
+    HKEY Key;
+
+    *ProgId = UNICODE_NULL;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", 0, KEY_READ, &Key))
+        return 0;
+    for (Index = 0; Size = ARRAYSIZE(Name), !RegEnumValueW(Key, Index, Name, &Size, NULL, NULL, NULL, NULL); Index++)
+    {
+        ReadUserText(L"Software\\RegisteredApplications", Name, Path);
+        if (!wcsstr(Path, L"\\" LOOSE_NAME L"_") || wcslen(Path) + 20 > ARRAYSIZE(Path))
+            continue;
+        wcscat(Path, L"\\URLAssociations");
+        ReadUserText(Path, Protocol, Text);
+        if (*Text)
+        {
+            wcscpy(ProgId, Text);
+            Count++;
+        }
+    }
+    RegCloseKey(Key);
+    return Count;
+}
+
+static void
+CheckProgId(
+    _In_ const WCHAR *ProgId,
+    _In_ const WCHAR *FullName,
+    _In_ BOOL IsProtocol)
+{
+    WCHAR Path[MAX_PATH], Text[MAX_PATH];
+
+    ok(wcslen(ProgId) == 36, "The ProgID is \"%ls\"\n", ProgId);
+    swprintf(Path, ARRAYSIZE(Path), CLASSES_KEY L"%ls\\Shell\\open", ProgId);
+    ReadUserText(Path, L"PackageId", Text);
+    ok(!wcscmp(Text, FullName), "PackageId is \"%ls\", expected %ls\n", Text, FullName);
+    ReadUserText(Path, L"AppUserModelID", Text);
+    ok(!wcscmp(Text, LOOSE_FAMILY L"!Opening"), "AppUserModelID is \"%ls\"\n", Text);
+    ReadUserText(Path, L"ContractId", Text);
+    ok(!wcscmp(Text, IsProtocol ? L"Windows.Protocol" : L"Windows.File"), "ContractId is \"%ls\"\n", Text);
+    ReadUserText(Path, L"Parameters", Text);
+    ok(!wcscmp(Text, IsProtocol ? L"PackageManager opened /url \"%1\"" : L"PackageManager opened \"%1\""),
+       "Parameters is \"%ls\"\n", Text);
+    wcscat(Path, L"\\command");
+    ReadUserText(Path, L"DelegateExecute", Text);
+    ok(!_wcsicmp(Text, IsProtocol ? L"{A56A841F-E974-45C1-8001-7E3F8A085917}" : L"{BFEC0C93-0B7D-4F2C-B09C-AFFFC4BDAE78}"),
+       "DelegateExecute is \"%ls\"\n", Text);
+    swprintf(Path, ARRAYSIZE(Path), CLASSES_KEY L"%ls\\Application", ProgId);
+    ReadUserText(Path, L"ApplicationName", Text);
+    ok(!wcscmp(Text, L"Opening"), "ApplicationName is \"%ls\"\n", Text);
+}
+
+static BOOL
+ClassExists(
+    _In_ const WCHAR *Name)
+{
+    WCHAR Path[MAX_PATH];
+    HKEY Key;
+
+    swprintf(Path, ARRAYSIZE(Path), CLASSES_KEY L"%ls", Name);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, Path, 0, KEY_READ, &Key))
+        return FALSE;
+    RegCloseKey(Key);
+    return TRUE;
+}
+
+static void
+ReportOpened(VOID)
+{
+    WCHAR Path[MAX_PATH], Text[2 * MAX_PATH + 16];
+    HANDLE Event, End;
+    UINT Index;
+
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    for (Index = 0; Index < 2; Index++)
+        *wcsrchr(Path, L'\\') = UNICODE_NULL;
+    wcscat(Path, L"\\opened.txt");
+    swprintf(Text, ARRAYSIZE(Text), L"%lu %ls", GetCurrentProcessId(), GetCommandLineW());
+    WriteBytes(Path, Text, (wcslen(Text) + 1) * sizeof(WCHAR));
+    Event = OpenEventW(EVENT_MODIFY_STATE, FALSE, OPENED_EVENT);
+    End = OpenEventW(SYNCHRONIZE, FALSE, OPENED_END_EVENT);
+    SetEvent(Event);
+    WaitForSingleObject(End, 60000);
+}
+
+static void
+CheckOpens(
+    _In_ const WCHAR *Folder,
+    _In_ const WCHAR *Target,
+    _In_ const WCHAR *Directory,
+    _In_ const WCHAR *Arguments)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info) };
+    WCHAR Path[MAX_PATH], Expected[2 * MAX_PATH], Text[2 * MAX_PATH] = L"";
+    HANDLE Event = CreateEventW(NULL, TRUE, FALSE, OPENED_EVENT);
+    HANDLE End = CreateEventW(NULL, TRUE, FALSE, OPENED_END_EVENT);
+    HANDLE File, Process;
+    WCHAR *CommandLine;
+    DWORD Size;
+    BOOL Ret;
+
+    Info.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+    Info.lpFile = Target;
+    Info.lpDirectory = Directory;
+    Info.nShow = SW_SHOWNORMAL;
+    Ret = ShellExecuteExW(&Info);
+    ok(Ret, "Opening %ls failed, error %lu\n", Target, GetLastError());
+    if (Ret)
+        ok(WaitForSingleObject(Event, 60000) == WAIT_OBJECT_0, "%ls did not start the program\n", Target);
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\opened.txt", LooseRoot);
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (File != INVALID_HANDLE_VALUE)
+    {
+        ReadFile(File, Text, sizeof(Text) - sizeof(WCHAR), &Size, NULL);
+        CloseHandle(File);
+    }
+    DeleteFileW(Path);
+    swprintf(Expected, ARRAYSIZE(Expected), L"\"%ls\\%ls\\opening.exe\" PackageManager opened %ls", LooseRoot, Folder, Arguments);
+    Process = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(Text, &CommandLine, 10));
+    CommandLine += *CommandLine == L' ';
+    ok(!_wcsicmp(CommandLine, Expected), "%ls ran %ls, expected %ls\n", Target, CommandLine, Expected);
+    SetEvent(End);
+    if (*Text)
+    {
+        ok(Process != NULL && WaitForSingleObject(Process, 60000) == WAIT_OBJECT_0, "The program did not end\n");
+        CloseHandle(Process);
+    }
+    CloseHandle(Event);
+    CloseHandle(End);
+}
+
+#define PACKAGES_KEY CLASSES_KEY L"Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages"
+#define LINKED_VERSION LOOSE_NAME L"_0.9.0.0_neutral__3m4fkjhr2ab88"
+
+static BOOL
+MakeKeyLoop(
+    _In_ const WCHAR *Parent,
+    _In_ const WCHAR *Name)
+{
+    LONG (WINAPI *QueryKey)(HANDLE, int, void *, ULONG, ULONG *) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryKey");
+    struct { ULONG Length; WCHAR Name[512]; } Target;
+    HKEY Key, Link;
+    ULONG Size;
+    LONG Error;
+
+    Error = RegOpenKeyExW(HKEY_CURRENT_USER, Parent, 0, KEY_ALL_ACCESS, &Key);
+    ok(Error == ERROR_SUCCESS, "Opening %ls failed, error %ld\n", Parent, Error);
+    if (Error)
+        return FALSE;
+    Error = QueryKey(Key, 3, &Target, sizeof(Target), &Size);
+    if (!Error)
+    {
+        Error = RegCreateKeyExW(Key, Name, 0, NULL, REG_OPTION_CREATE_LINK | REG_OPTION_VOLATILE, KEY_ALL_ACCESS | KEY_CREATE_LINK, NULL,
+                                &Link, NULL);
+    }
+    RegCloseKey(Key);
+    if (!Error)
+    {
+        Error = RegSetValueExW(Link, L"SymbolicLinkValue", 0, REG_LINK, (const BYTE *)Target.Name, Target.Length);
+        RegCloseKey(Link);
+    }
+    ok(!Error, "Linking %ls\\%ls failed, error %#lx\n", Parent, Name, Error);
+    return !Error;
+}
+
+static BOOL
+DeleteLink(
+    _In_ const WCHAR *Parent,
+    _In_ const WCHAR *Name)
+{
+    LONG (WINAPI *DeleteKey)(HANDLE) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtDeleteKey");
+    WCHAR Path[2 * MAX_PATH];
+    LONG Error;
+    HKEY Key;
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", Parent, Name);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, Path, REG_OPTION_OPEN_LINK, DELETE, &Key))
+        return FALSE;
+    Error = DeleteKey(Key);
+    RegCloseKey(Key);
+    return !Error;
+}
+
+static void
+RemoveTestClasses(VOID)
+{
+    static const WCHAR *const Names[] = { L".lntloose1", L".lntloose2", L"lnt-loose1", L"lnt-loose2" };
+    WCHAR Path[MAX_PATH];
+    UINT Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+    {
+        swprintf(Path, ARRAYSIZE(Path), CLASSES_KEY L"%ls", Names[Index]);
+        RegDeleteTreeW(HKEY_CURRENT_USER, Path);
+    }
+}
+
+static void
+TestAssociations(
+    _In_ IInspectable *Instance)
+{
+    static const WCHAR *const Copies[] = { L"opening\\opening.exe", L"opening2\\opening.exe" };
+    WCHAR Test[MAX_PATH], Path[MAX_PATH], Document[MAX_PATH], Quoted[MAX_PATH + 2];
+    WCHAR TypeId[MAX_PATH], ProtocolId[MAX_PATH], DroppedId[MAX_PATH], Text[MAX_PATH];
+    IPackageManager *Manager = NULL;
+    HRESULT hr, Detail;
+    UINT Index, Count;
+
+    IInspectable_QueryInterface(Instance, &IID_IPackageManager, (void **)&Manager);
+    if (!Manager || !MakeLooseRoot())
+        goto Done;
+    RemoveTestClasses();
+    GetModuleFileNameW(NULL, Test, ARRAYSIZE(Test));
+    for (Index = 0; Index < ARRAYSIZE(Copies); Index++)
+    {
+        swprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", LooseRoot, Copies[Index]);
+        ok(CopyFileW(Test, Path, FALSE), "Copying to %ls failed, error %lu\n", Path, GetLastError());
+    }
+
+    CHECK_DEPLOYMENT(REGISTER(L"systemtype", "reserved file type"), WIN32_HR(ERROR_INSTALL_REGISTRATION_FAILURE), APPX_E_INVALID_MANIFEST);
+    CHECK_DEPLOYMENT(REGISTER(L"systemscheme", "reserved protocol"), WIN32_HR(ERROR_INSTALL_REGISTRATION_FAILURE), APPX_E_INVALID_MANIFEST);
+    CHECK_DEPLOYMENT(REGISTER(L"badtype", "file type without a dot"), APPX_E_INVALID_MANIFEST, XML_PATTERN);
+    CHECK_DEPLOYMENT(REGISTER(L"notype", "no file type"), APPX_E_INVALID_MANIFEST, XML_INCOMPLETE);
+    CHECK_DEPLOYMENT(REGISTER(L"sametype", "file type used twice"), APPX_E_INVALID_MANIFEST, APPX_E_INVALID_MANIFEST);
+    CHECK_DEPLOYMENT(REGISTER(L"badscheme", "protocol in upper case"), APPX_E_INVALID_MANIFEST, XML_PATTERN);
+    ok(!FindTypeProgId(L".lntloose1", TypeId), "A refused package left %ls\n", TypeId);
+
+    CHECK_DEPLOYMENT(REGISTER(L"opening", "package with associations"), S_OK, S_OK);
+    Count = FindTypeProgId(L".lntloose1", TypeId);
+    ok(Count == 1, "%u ProgIDs for the file type\n", Count);
+    CheckProgId(TypeId, LOOSE_V1, FALSE);
+    Count = FindTypeProgId(L".lntloose2", Text);
+    ok(Count == 1 && !wcscmp(Text, TypeId), "%u ProgIDs for the other file type, %ls and %ls\n", Count, Text, TypeId);
+    Count = FindProtocolProgId(L"lnt-loose1", ProtocolId);
+    ok(Count == 1, "%u ProgIDs for the protocol\n", Count);
+    CheckProgId(ProtocolId, LOOSE_V1, TRUE);
+    Count = FindProtocolProgId(L"lnt-loose2", DroppedId);
+    ok(Count == 1 && wcscmp(DroppedId, ProtocolId), "%u ProgIDs for the other protocol, %ls and %ls\n", Count, DroppedId, ProtocolId);
+    ReadUserText(CLASSES_KEY L"lnt-loose1", NULL, Text);
+    ok(!wcscmp(Text, L"URL:lnt-loose1"), "The protocol is named \"%ls\"\n", Text);
+
+    swprintf(Document, ARRAYSIZE(Document), L"%ls\\a b.lntloose1", LooseRoot);
+    WriteBytes(Document, "x", 1);
+    swprintf(Quoted, ARRAYSIZE(Quoted), L"\"%ls\"", Document);
+    CheckOpens(L"opening", Document, NULL, Quoted);
+    CheckOpens(L"opening", L"a b.lntloose1", LooseRoot, Quoted);
+    CheckOpens(L"opening", L"lnt-loose1:abc?d=%20e&f", NULL, L"/url \"lnt-loose1:abc?d=%20e&f\"");
+    CheckOpens(L"opening", L"LNT-Loose1:Abc", NULL, L"/url \"lnt-loose1:Abc\"");
+    CheckOpens(L"opening", L"lnt-loose1:a\" b", NULL, L"/url \"lnt-loose1:a\" b\"");
+
+    swprintf(Path, ARRAYSIZE(Path), CLASSES_KEY L"%ls", TypeId);
+    RegDeleteTreeW(HKEY_CURRENT_USER, Path);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, CLASSES_KEY L".lntloose1\\OpenWithProgids", TypeId);
+    ok(!ClassExists(TypeId) && !FindTypeProgId(L".lntloose1", Text), "The class %ls could not be damaged\n", TypeId);
+    swprintf(Path, ARRAYSIZE(Path), CLASSES_KEY L"%ls", ProtocolId);
+    MakeKeyLoop(Path, L"Loop");
+    MakeKeyLoop(PACKAGES_KEY, LINKED_VERSION);
+    CHECK_DEPLOYMENT(REGISTER(L"opening", "associations again"), S_OK, S_OK);
+    trace("Links left: %d in the class, %d among the packages\n", DeleteLink(Path, L"Loop"), DeleteLink(PACKAGES_KEY, LINKED_VERSION));
+    Count = FindTypeProgId(L".lntloose1", Text);
+    ok(Count == 1 && !wcscmp(Text, TypeId), "%u ProgIDs after registering again, %ls and %ls\n", Count, Text, TypeId);
+    CheckProgId(TypeId, LOOSE_V1, FALSE);
+
+    CHECK_DEPLOYMENT(REGISTER(L"opening2", "fewer associations"), S_OK, S_OK);
+    Count = FindTypeProgId(L".lntloose1", Text);
+    ok(Count == 1 && !wcscmp(Text, TypeId), "%u ProgIDs after the update, %ls and %ls\n", Count, Text, TypeId);
+    CheckProgId(TypeId, LOOSE_V2, FALSE);
+    Count = FindProtocolProgId(L"lnt-loose1", Text);
+    ok(Count == 1 && !wcscmp(Text, ProtocolId), "%u ProgIDs after the update, %ls and %ls\n", Count, Text, ProtocolId);
+    CheckProgId(ProtocolId, LOOSE_V2, TRUE);
+    ok(!FindTypeProgId(L".lntloose2", Text), "The update kept %ls for the dropped file type\n", Text);
+    ok(!FindProtocolProgId(L"lnt-loose2", Text), "The update kept %ls for the dropped protocol\n", Text);
+    ok(!ClassExists(DroppedId), "The update kept the class %ls\n", DroppedId);
+    CheckOpens(L"opening2", Document, NULL, Quoted);
+
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_V2, "remove the associations"), S_OK, S_OK);
+    ok(!FindTypeProgId(L".lntloose1", Text), "The removal kept %ls for the file type\n", Text);
+    ok(!FindProtocolProgId(L"lnt-loose1", Text), "The removal kept %ls for the protocol\n", Text);
+    ok(!ClassExists(TypeId), "The removal kept the class %ls\n", TypeId);
+    ok(!ClassExists(ProtocolId), "The removal kept the class %ls\n", ProtocolId);
+    ok(ClassExists(L".lntloose1"), "The removal took the file type\n");
+    ok(ClassExists(L"lnt-loose1"), "The removal took the protocol\n");
+
+    DeleteFileW(Document);
+    for (Index = 0; Index < ARRAYSIZE(Copies); Index++)
+    {
+        swprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", LooseRoot, Copies[Index]);
+        ok(DeleteFileW(Path), "Deleting %ls failed, error %lu\n", Path, GetLastError());
+    }
+    RemoveTestClasses();
+    RemoveLooseRoot();
+
+Done:
+    if (Manager)
+        IPackageManager_Release(Manager);
+}
+
 #define OTHER_ACCOUNT L"LntLooseTest"
 #define OTHER_PASSWORD L"Loose-Pack4ge!"
 
@@ -2219,6 +2592,11 @@ START_TEST(PackageManager)
         /* Not 1, which is what a terminated program returns */
         ExitProcess(2);
     }
+    if (Count > 3 && !strcmp(Arguments[2], "opened"))
+    {
+        ReportOpened();
+        return;
+    }
     if (Count > 6 && !strcmp(Arguments[2], "launched"))
     {
         TestLaunched(Arguments);
@@ -2279,6 +2657,7 @@ START_TEST(PackageManager)
             TestAddPackageByUri(Instance);
         TestLoosePackages(Instance, StandardUser);
         TestLaunch(Instance);
+        TestAssociations(Instance);
         if (!StandardUser && IsAdministrator())
             TestTwoAccounts(Instance);
 

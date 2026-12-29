@@ -10,8 +10,10 @@
 #include <winbase.h>
 #include <objbase.h>
 #include <shobjidl.h>
+#include "activation.h"
 
-HRESULT WINAPI LntActivateApplication(_In_ PCWSTR ApplicationUserModelId, _In_opt_ PCWSTR Arguments, _Out_ DWORD *ProcessId);
+static const CLSID CLSID_PackageFileVerb = { 0xBFEC0C93, 0x0B7D, 0x4F2C, { 0xB0, 0x9C, 0xAF, 0xFF, 0xC4, 0xBD, 0xAE, 0x78 } };
+static const CLSID CLSID_PackageProtocolVerb = { 0xA56A841F, 0xE974, 0x45C1, { 0x80, 0x01, 0x7E, 0x3F, 0x8A, 0x08, 0x59, 0x17 } };
 
 typedef struct _ACTIVATION_MANAGER
 {
@@ -19,7 +21,7 @@ typedef struct _ACTIVATION_MANAGER
     LONG References;
 } ACTIVATION_MANAGER, *PACTIVATION_MANAGER;
 
-static LONG Uses;
+LONG ModuleUses;
 
 static
 PACTIVATION_MANAGER
@@ -70,7 +72,7 @@ ManagerRelease(
     if (!References)
     {
         HeapFree(GetProcessHeap(), 0, Manager);
-        InterlockedDecrement(&Uses);
+        InterlockedDecrement(&ModuleUses);
     }
     return References;
 }
@@ -94,7 +96,7 @@ ManagerActivateApplication(
     return LntActivateApplication(ApplicationUserModelId, Arguments, ProcessId);
 }
 
-/* TODO: activation for files and protocols, once packages can register them */
+/* TODO: activation for files and protocols */
 static
 HRESULT
 STDMETHODCALLTYPE
@@ -139,6 +141,8 @@ static IApplicationActivationManagerVtbl ManagerVtbl =
     ManagerActivateForProtocol
 };
 
+static IClassFactory Factory, FileVerbFactory, ProtocolVerbFactory;
+
 static
 HRESULT
 STDMETHODCALLTYPE
@@ -166,7 +170,7 @@ FactoryAddRef(
     IClassFactory *This)
 {
     UNREFERENCED_PARAMETER(This);
-    InterlockedIncrement(&Uses);
+    InterlockedIncrement(&ModuleUses);
     return 2;
 }
 
@@ -177,7 +181,7 @@ FactoryRelease(
     IClassFactory *This)
 {
     UNREFERENCED_PARAMETER(This);
-    InterlockedDecrement(&Uses);
+    InterlockedDecrement(&ModuleUses);
     return 1;
 }
 
@@ -193,18 +197,19 @@ FactoryCreateInstance(
     PACTIVATION_MANAGER Manager;
     HRESULT hr;
 
-    UNREFERENCED_PARAMETER(This);
     if (!Object)
         return E_POINTER;
     *Object = NULL;
     if (Outer)
         return CLASS_E_NOAGGREGATION;
+    if (This != &Factory)
+        return CreatePackageVerb(This == &ProtocolVerbFactory, Iid, Object);
     Manager = HeapAlloc(GetProcessHeap(), 0, sizeof(*Manager));
     if (!Manager)
         return E_OUTOFMEMORY;
     Manager->IApplicationActivationManager_iface.lpVtbl = &ManagerVtbl;
     Manager->References = 1;
-    InterlockedIncrement(&Uses);
+    InterlockedIncrement(&ModuleUses);
     hr = IApplicationActivationManager_QueryInterface(&Manager->IApplicationActivationManager_iface, Iid, Object);
     IApplicationActivationManager_Release(&Manager->IApplicationActivationManager_iface);
     return hr;
@@ -219,9 +224,9 @@ FactoryLockServer(
 {
     UNREFERENCED_PARAMETER(This);
     if (Lock)
-        InterlockedIncrement(&Uses);
+        InterlockedIncrement(&ModuleUses);
     else
-        InterlockedDecrement(&Uses);
+        InterlockedDecrement(&ModuleUses);
     return S_OK;
 }
 
@@ -235,6 +240,8 @@ static IClassFactoryVtbl FactoryVtbl =
 };
 
 static IClassFactory Factory = { &FactoryVtbl };
+static IClassFactory FileVerbFactory = { &FactoryVtbl };
+static IClassFactory ProtocolVerbFactory = { &FactoryVtbl };
 
 HRESULT
 WINAPI
@@ -246,14 +253,18 @@ DllGetClassObject(
     if (!Object)
         return E_POINTER;
     *Object = NULL;
-    if (!IsEqualGUID(Class, &CLSID_ApplicationActivationManager))
-        return CLASS_E_CLASSNOTAVAILABLE;
-    return IClassFactory_QueryInterface(&Factory, Iid, Object);
+    if (IsEqualGUID(Class, &CLSID_ApplicationActivationManager))
+        return IClassFactory_QueryInterface(&Factory, Iid, Object);
+    if (IsEqualGUID(Class, &CLSID_PackageFileVerb))
+        return IClassFactory_QueryInterface(&FileVerbFactory, Iid, Object);
+    if (IsEqualGUID(Class, &CLSID_PackageProtocolVerb))
+        return IClassFactory_QueryInterface(&ProtocolVerbFactory, Iid, Object);
+    return CLASS_E_CLASSNOTAVAILABLE;
 }
 
 HRESULT
 WINAPI
 DllCanUnloadNow(VOID)
 {
-    return Uses ? S_FALSE : S_OK;
+    return ModuleUses ? S_FALSE : S_OK;
 }

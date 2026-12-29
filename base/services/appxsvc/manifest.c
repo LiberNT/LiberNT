@@ -9,6 +9,8 @@
 #include <xmllite.h>
 
 /* The codes Windows 11 gives for a manifest that does not match its schema */
+#define SCHEMA_E_INCOMPLETE ((HRESULT)0xC00CE011)
+#define SCHEMA_E_MISSING_ELEMENT ((HRESULT)0xC00CE012)
 #define SCHEMA_E_UNEXPECTED_ELEMENT ((HRESULT)0xC00CE014)
 #define SCHEMA_E_MISSING_ATTRIBUTE ((HRESULT)0xC00CE020)
 #define SCHEMA_E_VALUE ((HRESULT)0xC00CE169)
@@ -18,6 +20,17 @@
 #define UAP10_NAMESPACE L"http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
 #define RESTRICTED_NAMESPACE L"http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
 #define MAX_DEPTH 16
+
+/* Package\Applications\Application\Extensions\Extension */
+#define EXTENSION_DEPTH 4
+
+typedef enum _EXTENSION_KIND
+{
+    ExtensionOther,
+    ExtensionFileType,
+    ExtensionProtocol,
+    ExtensionStartupTask
+} EXTENSION_KIND;
 
 enum
 {
@@ -40,8 +53,13 @@ typedef struct _MANIFEST_READER
     PAPPX_MANIFEST Manifest;
     ULONG Found;
     ULONG Depth;
-    /* The element open at each depth, empty when it is not from the foundation namespace */
+    /* The element open at each depth, empty when it is not from the foundation namespace nor inside an extension */
     WCHAR Path[MAX_DEPTH][32];
+    EXTENSION_KIND Extension;
+    APPX_ASSOCIATION Association;
+    BOOL NeedsElement;
+    BOOL NeedsFileTypes;
+    BOOL NeedsFileType;
 } MANIFEST_READER, *PMANIFEST_READER;
 
 BOOL
@@ -327,6 +345,239 @@ ReadApplication(
 
 static
 BOOL
+IsMadeOf(
+    _In_ PCWSTR Text,
+    _In_ PCWSTR Others)
+{
+    for (; *Text; Text++)
+    {
+        if (!(*Text >= L'a' && *Text <= L'z') && !(*Text >= L'0' && *Text <= L'9') && !wcschr(Others, *Text))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static
+HRESULT
+AddAssociation(
+    _Inout_ PMANIFEST_READER Reader)
+{
+    PAPPX_MANIFEST Manifest = Reader->Manifest;
+    PAPPX_ASSOCIATION New = &Reader->Association, *Link;
+
+    for (Link = &Manifest->Associations; *Link; Link = &(*Link)->Next)
+    {
+        /* The same protocol can come twice, and the last one counts */
+        if (!New->IsProtocol && !(*Link)->IsProtocol && !_wcsicmp((*Link)->Name, New->Name))
+            return APPX_E_INVALID_MANIFEST;
+    }
+    if (Manifest->AssociationCount == APPX_MAX_ASSOCIATIONS)
+        return SCHEMA_E_UNEXPECTED_ELEMENT;
+    *Link = HeapAlloc(GetProcessHeap(), 0, sizeof(**Link));
+    if (!*Link)
+        return E_OUTOFMEMORY;
+    **Link = *New;
+    (*Link)->Next = NULL;
+    Manifest->AssociationCount++;
+    return S_OK;
+}
+
+static
+HRESULT
+ReadParameters(
+    _Inout_ PMANIFEST_READER Reader)
+{
+    HRESULT hr = GetAttribute(Reader->Xml, L"Parameters", FALSE, Reader->Association.Parameters, APPX_PARAMETERS_SIZE);
+
+    return hr == S_OK && !Reader->Association.Parameters[0] ? SCHEMA_E_VALUE : hr;
+}
+
+static
+BOOL
+IsInApplication(
+    _In_ const MANIFEST_READER *Reader)
+{
+    return Reader->Depth > 2 && !wcscmp(Reader->Path[1], L"Applications") && !wcscmp(Reader->Path[2], L"Application");
+}
+
+static
+HRESULT
+ReadExtension(
+    _Inout_ PMANIFEST_READER Reader)
+{
+    /* TODO: links to web sites open in the browser, Simple MAPI does not reach the package, old shortcuts stay */
+    static const PCWSTR Ignored[] = { L"windows.appUriHandler", L"windows.mailProvider", L"windows.desktopAppMigration" };
+    PAPPX_MANIFEST Manifest = Reader->Manifest;
+    const APPX_APPLICATION *Application;
+    WCHAR Category[64], Executable[APPX_EXECUTABLE_SIZE];
+    ULONG Index;
+    HRESULT hr;
+
+    Reader->Extension = ExtensionOther;
+    ZeroMemory(&Reader->Association, sizeof(Reader->Association));
+    hr = GetAttribute(Reader->Xml, L"Category", TRUE, Category, ARRAYSIZE(Category));
+    if (FAILED(hr))
+        return hr;
+    /* A class of the package's own needs nothing outside the package */
+    if (!wcsncmp(Category, L"windows.activatableClass.", 25))
+        return S_OK;
+    if (Reader->Depth != EXTENSION_DEPTH || !IsInApplication(Reader) || wcscmp(Reader->Path[3], L"Extensions"))
+    {
+        SetUnsupported(Manifest, Category);
+        return S_OK;
+    }
+    assert(Manifest->ApplicationCount);
+
+    for (Index = 0; Index < ARRAYSIZE(Ignored); Index++)
+    {
+        if (!wcscmp(Category, Ignored[Index]))
+            return S_OK;
+    }
+    if (!wcscmp(Category, L"windows.startupTask"))
+        Reader->Extension = ExtensionStartupTask;
+    else if (!wcscmp(Category, L"windows.fileTypeAssociation"))
+        Reader->Extension = ExtensionFileType;
+    else if (!wcscmp(Category, L"windows.protocol"))
+        Reader->Extension = ExtensionProtocol;
+    else
+    {
+        SetUnsupported(Manifest, Category);
+        return S_OK;
+    }
+    Reader->NeedsElement = TRUE;
+    Application = &Manifest->Applications[Manifest->ApplicationCount - 1];
+    /* TODO: applications of the UWP model, which cannot be started yet */
+    if (Reader->Extension != ExtensionStartupTask &&
+        (_wcsicmp(Application->EntryPoint, APPX_FULL_TRUST_ENTRY_POINT) || !Application->Executable[0]))
+    {
+        SetUnsupported(Manifest, Category);
+    }
+
+    hr = GetAttribute(Reader->Xml, L"Executable", FALSE, Executable, ARRAYSIZE(Executable));
+    if (hr != S_OK)
+        return hr;
+    if (!IsProgramPath(Executable))
+        return SCHEMA_E_VALUE;
+    /* TODO: an extension that starts another program than its application */
+    if (Reader->Extension != ExtensionStartupTask &&
+        _wcsicmp(Executable, Application->Executable))
+        SetUnsupported(Manifest, Category);
+    return S_OK;
+}
+
+static
+HRESULT
+ReadInsideExtension(
+    _Inout_ PMANIFEST_READER Reader,
+    _In_ PCWSTR Name)
+{
+    PAPPX_ASSOCIATION Association = &Reader->Association;
+    WCHAR Text[256];
+    HRESULT hr;
+
+    if (Reader->Extension == ExtensionStartupTask && Reader->Depth == EXTENSION_DEPTH + 1 && !wcscmp(Name, L"StartupTask"))
+    {
+        Reader->NeedsElement = FALSE;
+        hr = GetAttribute(Reader->Xml, L"TaskId", TRUE, Text, ARRAYSIZE(Text));
+        if (SUCCEEDED(hr))
+            hr = GetAttribute(Reader->Xml, L"Enabled", FALSE, Text, ARRAYSIZE(Text));
+        /* TODO: start the task at logon; one that is off waits for the user or the program to turn it on */
+        if (hr == S_FALSE || (hr == S_OK && wcscmp(Text, L"false") && wcscmp(Text, L"0")))
+            SetUnsupported(Reader->Manifest, L"windows.startupTask");
+        return hr;
+    }
+    if (Reader->Extension == ExtensionProtocol && Reader->Depth == EXTENSION_DEPTH + 1 && !wcscmp(Name, L"Protocol"))
+    {
+        ZeroMemory(Association, sizeof(*Association));
+        Association->Application = Reader->Manifest->ApplicationCount - 1;
+        Association->IsProtocol = TRUE;
+        Reader->NeedsElement = FALSE;
+        hr = GetAttribute(Reader->Xml, L"Name", TRUE, Association->Name, 40);
+        if (SUCCEEDED(hr))
+            hr = ReadParameters(Reader);
+        if (FAILED(hr))
+            return hr;
+        if (!Association->Name[0] || !Association->Name[1] || Association->Name[0] < L'a' || Association->Name[0] > L'z' ||
+            !IsMadeOf(Association->Name, L"-.+"))
+        {
+            return SCHEMA_E_VALUE;
+        }
+        return AddAssociation(Reader);
+    }
+    if (Reader->Extension != ExtensionFileType)
+        return S_OK;
+
+    if (Reader->Depth == EXTENSION_DEPTH + 1 && !wcscmp(Name, L"FileTypeAssociation"))
+    {
+        ZeroMemory(Association, sizeof(*Association));
+        Association->Application = Reader->Manifest->ApplicationCount - 1;
+        Reader->NeedsElement = FALSE;
+        Reader->NeedsFileTypes = TRUE;
+        hr = GetAttribute(Reader->Xml, L"Name", TRUE, Association->Group, ARRAYSIZE(Association->Group));
+        if (SUCCEEDED(hr))
+            hr = ReadParameters(Reader);
+        if (FAILED(hr))
+            return hr;
+        return Association->Group[0] && IsMadeOf(Association->Group, L"-_.") ? S_OK : SCHEMA_E_VALUE;
+    }
+    if (wcscmp(Reader->Path[EXTENSION_DEPTH + 1], L"FileTypeAssociation"))
+        return S_OK;
+    if (Reader->Depth == EXTENSION_DEPTH + 2 && !wcscmp(Name, L"SupportedFileTypes"))
+    {
+        Reader->NeedsFileTypes = FALSE;
+        Reader->NeedsFileType = TRUE;
+    }
+    /* TODO: SupportsAnyFileType and SupportedVerbs */
+    if (Reader->Depth == EXTENSION_DEPTH + 3 && !wcscmp(Reader->Path[EXTENSION_DEPTH + 2], L"SupportedFileTypes"))
+    {
+        Reader->NeedsFileType = FALSE;
+        Association->Name[0] = UNICODE_NULL;
+    }
+    return S_OK;
+}
+
+static
+BOOL
+IsInFileType(
+    _In_ const MANIFEST_READER *Reader)
+{
+    return Reader->Extension == ExtensionFileType && Reader->Depth == EXTENSION_DEPTH + 4 &&
+           !wcscmp(Reader->Path[EXTENSION_DEPTH + 1], L"FileTypeAssociation") &&
+           !wcscmp(Reader->Path[EXTENSION_DEPTH + 2], L"SupportedFileTypes") &&
+           !wcscmp(Reader->Path[EXTENSION_DEPTH + 3], L"FileType");
+}
+
+static
+HRESULT
+EndElement(
+    _Inout_ PMANIFEST_READER Reader)
+{
+    PCWSTR Type = Reader->Association.Name;
+    HRESULT hr = S_OK;
+
+    assert(Reader->Depth > 0);
+    if (IsInFileType(Reader))
+    {
+        if (Type[0] != L'.' || !Type[1] || Type[1 + wcscspn(Type + 1, L".\\")])
+            return SCHEMA_E_VALUE;
+        hr = AddAssociation(Reader);
+    }
+    else if (Reader->Extension == ExtensionFileType && Reader->Depth == EXTENSION_DEPTH + 3 && Reader->NeedsFileType)
+        return SCHEMA_E_INCOMPLETE;
+    else if (Reader->Extension == ExtensionFileType && Reader->Depth == EXTENSION_DEPTH + 2 && Reader->NeedsFileTypes)
+        return SCHEMA_E_MISSING_ELEMENT;
+    else if (Reader->Depth == EXTENSION_DEPTH + 1)
+    {
+        if (Reader->Extension != ExtensionOther && Reader->NeedsElement)
+            return APPX_E_INVALID_MANIFEST;
+        Reader->Extension = ExtensionOther;
+    }
+    Reader->Depth--;
+    return hr;
+}
+
+static
+BOOL
 IsAt(
     _In_ const MANIFEST_READER *Reader,
     _In_ ULONG Depth,
@@ -348,7 +599,6 @@ ReadElement(
     static const PCWSTR PropertiesChildren[] =
         { L"Framework", L"ResourcePackage", L"DisplayName", L"PublisherDisplayName", L"Description", L"Logo" };
     PAPPX_MANIFEST Manifest = Reader->Manifest;
-    WCHAR Category[64];
     ULONG Index;
     HRESULT hr;
 
@@ -356,12 +606,16 @@ ReadElement(
         return Foundation && !wcscmp(Name, L"Package") ? S_OK : SCHEMA_E_UNEXPECTED_ELEMENT;
 
     if (!wcscmp(Name, L"Extension"))
+        return ReadExtension(Reader);
+    if (Reader->Depth > EXTENSION_DEPTH)
+        return ReadInsideExtension(Reader, Name);
+    if (Reader->Depth == 3 && IsInApplication(Reader) && !wcscmp(Name, L"VisualElements"))
     {
-        hr = GetAttribute(Reader->Xml, L"Category", TRUE, Category, ARRAYSIZE(Category));
-        /* A class of the package's own needs nothing outside the package */
-        if (SUCCEEDED(hr) && wcsncmp(Category, L"windows.activatableClass.", 25))
-            SetUnsupported(Manifest, Category);
-        return hr;
+        PAPPX_APPLICATION Application;
+
+        assert(Manifest->ApplicationCount);
+        Application = &Manifest->Applications[Manifest->ApplicationCount - 1];
+        return GetAttribute(Reader->Xml, L"DisplayName", TRUE, Application->DisplayName, ARRAYSIZE(Application->DisplayName));
     }
     if (Foundation && IsAt(Reader, 2, L"Dependencies") && !wcscmp(Name, L"PackageDependency"))
     {
@@ -447,6 +701,8 @@ ReadText(
     PAPPX_MANIFEST Manifest = Reader->Manifest;
     PCWSTR Name;
 
+    if (IsInFileType(Reader))
+        return AppendText(Reader->Association.Name, ARRAYSIZE(Reader->Association.Name), Text);
     if (Reader->Depth != 3 || wcscmp(Reader->Path[1], L"Properties"))
         return S_OK;
     Name = Reader->Path[2];
@@ -507,27 +763,26 @@ ReadNodes(
                 return APPX_E_INVALID_MANIFEST;
             Foundation = !wcscmp(Namespace, FOUNDATION_NAMESPACE);
             /* A name longer than the buffer is none the parser knows, and stays different once cut */
-            StringCchCopyW(Reader->Path[Reader->Depth], ARRAYSIZE(Reader->Path[0]), Foundation ? Name : L"");
+            StringCchCopyW(Reader->Path[Reader->Depth], ARRAYSIZE(Reader->Path[0]),
+                           Foundation || Reader->Depth > EXTENSION_DEPTH ? Name : L"");
             Empty = IXmlReader_IsEmptyElement(Reader->Xml);
             hr = ReadElement(Reader, Name, Foundation, !wcscmp(Namespace, RESTRICTED_NAMESPACE));
             if (FAILED(hr))
                 return hr;
-            if (!Empty)
-                Reader->Depth++;
+            Reader->Depth++;
+            if (Empty)
+                hr = EndElement(Reader);
         }
         else if (Type == XmlNodeType_EndElement)
-        {
-            assert(Reader->Depth > 0);
-            Reader->Depth--;
-        }
+            hr = EndElement(Reader);
         else if (Type == XmlNodeType_Text || Type == XmlNodeType_CDATA)
         {
             hr = IXmlReader_GetValue(Reader->Xml, &Text, NULL);
             if (SUCCEEDED(hr))
                 hr = ReadText(Reader, Text);
-            if (FAILED(hr))
-                return hr;
         }
+        if (FAILED(hr))
+            return hr;
     }
     if (FAILED(hr))
         return hr;
@@ -543,6 +798,39 @@ ReadNodes(
     return (Reader->Found & HAS_ALL) == HAS_ALL ? S_OK : APPX_E_INVALID_MANIFEST;
 }
 
+/* The names Windows 11 keeps for itself, of those that were tried on it */
+PCWSTR
+AppxFindReserved(
+    _In_ const APPX_MANIFEST *Manifest)
+{
+    static const PCWSTR Types[] =
+    {
+        L".accountpicture-ms", L".application", L".appref-ms", L".bat", L".cer", L".chm", L".cmd", L".com", L".cpl", L".crt",
+        L".dll", L".drv", L".exe", L".gadget", L".hlp", L".hta", L".lnk", L".ocx", L".pif", L".reg", L".scr", L".shb", L".sys",
+        L".ttf", L".url", L".ws", L".wsf", L".wsh"
+    };
+    static const PCWSTR Protocols[] =
+    {
+        L"application.manifest", L"blob", L"file", L"ms-accountpictureprovider", L"ms-appdata", L"ms-appx", L"ms-appx-web",
+        L"ms-autoplay", L"windows.tile.immersive"
+    };
+    const APPX_ASSOCIATION *Association;
+    ULONG Index;
+
+    for (Association = Manifest->Associations; Association; Association = Association->Next)
+    {
+        const PCWSTR *Names = Association->IsProtocol ? Protocols : Types;
+        const ULONG Count = Association->IsProtocol ? ARRAYSIZE(Protocols) : ARRAYSIZE(Types);
+
+        for (Index = 0; Index < Count; Index++)
+        {
+            if (!_wcsicmp(Association->Name, Names[Index]))
+                return Association->Name;
+        }
+    }
+    return NULL;
+}
+
 VOID
 AppxFreeManifest(
     _Inout_ PAPPX_MANIFEST Manifest)
@@ -550,6 +838,14 @@ AppxFreeManifest(
     AppxIndexFree(Manifest->Applications);
     Manifest->Applications = NULL;
     Manifest->ApplicationCount = 0;
+    while (Manifest->Associations)
+    {
+        PAPPX_ASSOCIATION Next = Manifest->Associations->Next;
+
+        AppxIndexFree(Manifest->Associations);
+        Manifest->Associations = Next;
+    }
+    Manifest->AssociationCount = 0;
 }
 
 HRESULT

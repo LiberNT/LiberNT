@@ -309,6 +309,133 @@ static void TestApplications(void)
     CHECK(Result == SCHEMA_E_UNEXPECTED_ELEMENT && !Manifest.Applications);
 }
 
+#define EXTENSIONS(Text) APPLICATIONS("<Application Id=\"App\" Executable=\"b\\a.exe\" " FULL_TRUST "><uap:VisualElements DisplayName=\"Shown\"/>" \
+                                      "<Extensions>" Text "</Extensions></Application>")
+#define TYPES(Attributes, Types) "<uap:Extension Category=\"windows.fileTypeAssociation\"><uap:FileTypeAssociation " Attributes ">" \
+    "<uap:DisplayName>Not a type</uap:DisplayName><uap:SupportedFileTypes>" Types "</uap:SupportedFileTypes></uap:FileTypeAssociation></uap:Extension>"
+#define TYPE(Type) "<uap:FileType ContentType=\"a/b\">" Type "</uap:FileType>"
+#define PROTOCOL(Attributes) "<uap:Extension Category=\"windows.protocol\"><uap:Protocol " Attributes "><uap:Logo>a.png</uap:Logo></uap:Protocol></uap:Extension>"
+#define STARTUP(Attributes) "<Extension Category=\"windows.startupTask\"><StartupTask " Attributes "/></Extension>"
+
+static void TestAssociation(const APPX_ASSOCIATION *Association, BOOL IsProtocol, PCWSTR Group, PCWSTR Name, PCWSTR Parameters)
+{
+    CHECK(Association != NULL);
+    if (!Association)
+        return;
+    CHECK(Association->Application == 0 && Association->IsProtocol == IsProtocol);
+    CHECK(!wcscmp(Association->Group, Group) && !wcscmp(Association->Name, Name));
+    CHECK(!wcscmp(Association->Parameters, Parameters));
+}
+
+static void TestReserved(const char *Name, const char *Text, PCWSTR Expected)
+{
+    PCWSTR Reserved;
+
+    Parse(Name, Text);
+    CHECK(Result == S_OK);
+    Reserved = Result == S_OK ? AppxFindReserved(&Manifest) : NULL;
+    CHECK(Expected ? Reserved && !wcscmp(Reserved, Expected) : !Reserved);
+}
+
+static void TestNames(const char *Format, const char *const *Names, unsigned Count, HRESULT Expected)
+{
+    static char Text[4096];
+    unsigned Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        snprintf(Text, sizeof(Text), Format, Names[Index]);
+        Refused(Names[Index], Text, Expected);
+    }
+}
+
+static void TestExtensions(void)
+{
+    static const char *const Types[] = { ".a", ".A-b_c", ".7z", ".\xC3\xA9", ".a23456789012345678901234567890123456789012345678901234567890123" };
+    static const char *const NoTypes[] = { "", ".", "a", "a.b", ".a.b", ".a\\b", "*",
+                                           ".a234567890123456789012345678901234567890123456789012345678901234" };
+    static const char *const Protocols[] = { "ab", "a-b.c+d", "a1", "a23456789012345678901234567890123456789" };
+    static const char *const NoProtocols[] = { "", "a", "Ab", "1a", "a_b", "a b", "a\\b", "a:", "a234567890123456789012345678901234567890" };
+    static const char *const Groups[] = { "a", "a-b_c.1", "1" };
+    static const char *const NoGroups[] = { "", "A", "a b", "a\\b" };
+    static char Text[1u << 20];
+    const APPX_ASSOCIATION *Association;
+    unsigned Index, Length;
+
+    Parse("associations", EXTENSIONS(TYPES("Name=\"mail\" Parameters=\"/open &quot;%1&quot;\"", TYPE(".eml") "<!-- x -->" TYPE(".m<![CDATA[s]]>g"))
+                                     PROTOCOL("Name=\"mailto\" Parameters=\"/url &quot;%1&quot;\"") PROTOCOL("Name=\"webcal\"")));
+    CHECK(Result == S_OK && !Manifest.Unsupported[0] && Manifest.AssociationCount == 4);
+    if (Result == S_OK && Manifest.AssociationCount == 4)
+    {
+        CHECK(!wcscmp(Manifest.Applications[0].DisplayName, L"Shown"));
+        Association = Manifest.Associations;
+        TestAssociation(Association, FALSE, L"mail", L".eml", L"/open \"%1\"");
+        TestAssociation(Association = Association->Next, FALSE, L"mail", L".msg", L"/open \"%1\"");
+        TestAssociation(Association = Association->Next, TRUE, L"", L"mailto", L"/url \"%1\"");
+        TestAssociation(Association = Association->Next, TRUE, L"", L"webcal", L"");
+        CHECK(!Association->Next);
+    }
+    TestNames(EXTENSIONS(TYPES("Name=\"a\"", TYPE("%s"))), Types, ARRAYSIZE(Types), S_OK);
+    TestNames(EXTENSIONS(TYPES("Name=\"a\"", TYPE("%s"))), NoTypes, ARRAYSIZE(NoTypes), SCHEMA_E_VALUE);
+    TestNames(EXTENSIONS(PROTOCOL("Name=\"%s\"")), Protocols, ARRAYSIZE(Protocols), S_OK);
+    TestNames(EXTENSIONS(PROTOCOL("Name=\"%s\"")), NoProtocols, ARRAYSIZE(NoProtocols), SCHEMA_E_VALUE);
+    TestNames(EXTENSIONS(TYPES("Name=\"%s\"", TYPE(".a"))), Groups, ARRAYSIZE(Groups), S_OK);
+    TestNames(EXTENSIONS(TYPES("Name=\"%s\"", TYPE(".a"))), NoGroups, ARRAYSIZE(NoGroups), SCHEMA_E_VALUE);
+    Refused("empty type", EXTENSIONS(TYPES("Name=\"a\"", "<uap:FileType/>")), SCHEMA_E_VALUE);
+    Refused("no types", EXTENSIONS(TYPES("Name=\"a\"", "")), SCHEMA_E_INCOMPLETE);
+    Refused("no group name", EXTENSIONS(TYPES("", TYPE(".a"))), SCHEMA_E_MISSING_ATTRIBUTE);
+    Refused("no protocol name", EXTENSIONS(PROTOCOL("")), SCHEMA_E_MISSING_ATTRIBUTE);
+    Refused("empty parameters", EXTENSIONS(PROTOCOL("Name=\"ab\" Parameters=\"\"")), SCHEMA_E_VALUE);
+    Refused("same type", EXTENSIONS(TYPES("Name=\"a\"", TYPE(".a")) TYPES("Name=\"b\"", TYPE(".A"))), APPX_E_INVALID_MANIFEST);
+    Refused("same type in another application", APPLICATIONS(
+            "<Application Id=\"A\" Executable=\"a.exe\" " FULL_TRUST "><Extensions>" TYPES("Name=\"a\"", TYPE(".a")) "</Extensions></Application>"
+            "<Application Id=\"B\" Executable=\"b.exe\" " FULL_TRUST "><Extensions>" TYPES("Name=\"a\"", TYPE(".a")) "</Extensions></Application>"),
+            APPX_E_INVALID_MANIFEST);
+    Refused("same protocol", EXTENSIONS(PROTOCOL("Name=\"ab\"") PROTOCOL("Name=\"ab\"")), S_OK);
+
+    TestReserved("open names", EXTENSIONS(TYPES("Name=\"a\"", TYPE(".txt") TYPE(".msi")) PROTOCOL("Name=\"http\"")), NULL);
+    TestReserved("reserved type", EXTENSIONS(TYPES("Name=\"a\"", TYPE(".txt") TYPE(".EXE"))), L".EXE");
+    Refused("type in an unknown element", EXTENSIONS(PROTOCOL("Name=\"ab\"") "<Extension Category=\"windows.fileTypeAssociation\">"
+          "<Other><SupportedFileTypes><FileType>.exe</FileType></SupportedFileTypes></Other></Extension>"), APPX_E_INVALID_MANIFEST);
+    Parse("type in a second element", EXTENSIONS(PROTOCOL("Name=\"ab\"") "<Extension Category=\"windows.fileTypeAssociation\">"
+          "<FileTypeAssociation Name=\"a\"><SupportedFileTypes>" TYPE(".a") "</SupportedFileTypes></FileTypeAssociation>"
+          "<Other><SupportedFileTypes><FileType>.exe</FileType></SupportedFileTypes></Other></Extension>"));
+    CHECK(Result == S_OK && Manifest.AssociationCount == 2);
+    Unsupported("protocol of another model", APPLICATIONS("<Application Id=\"App\" Executable=\"b.exe\" EntryPoint=\"Other.App\">"
+                "<Extensions>" PROTOCOL("Name=\"ab\"") "</Extensions></Application>"), L"windows.protocol");
+    Unsupported("protocol of a page", APPLICATIONS("<Application Id=\"App\" StartPage=\"a.html\">"
+                "<Extensions>" PROTOCOL("Name=\"ab\"") "</Extensions></Application>"), L"windows.protocol");
+    TestReserved("reserved protocol", EXTENSIONS(PROTOCOL("Name=\"file\"")), L"file");
+
+    Unsupported("ignored", EXTENSIONS("<Extension Category=\"windows.appUriHandler\"><AppUriHandler><Host Name=\"a.example\"/></AppUriHandler></Extension>"
+                                      "<Extension Category=\"windows.mailProvider\"/><Extension Category=\"windows.desktopAppMigration\"/>"), L"");
+    Unsupported("ignored outside an application", PACKAGE IDENTITY PROPERTIES DEPENDENCIES
+                "<Extensions><Extension Category=\"windows.mailProvider\"/></Extensions>" END, L"windows.mailProvider");
+    Unsupported("alias", EXTENSIONS("<Extension Category=\"windows.appExecutionAlias\"/>"), L"windows.appExecutionAlias");
+    Unsupported("startup off", EXTENSIONS(STARTUP("TaskId=\"T\" Enabled=\"false\"")), L"");
+    Unsupported("startup on", EXTENSIONS(STARTUP("TaskId=\"T\" Enabled=\"true\"")), L"windows.startupTask");
+    Unsupported("startup by default", EXTENSIONS(STARTUP("TaskId=\"T\"")), L"windows.startupTask");
+    Unsupported("startup of another program", EXTENSIONS("<Extension Category=\"windows.startupTask\" Executable=\"c.exe\">"
+                "<StartupTask TaskId=\"T\" Enabled=\"false\"/></Extension>"), L"");
+    Refused("empty startup", EXTENSIONS("<Extension Category=\"windows.startupTask\"/>"), APPX_E_INVALID_MANIFEST);
+    Refused("empty protocol", EXTENSIONS("<Extension Category=\"windows.protocol\"/>"), APPX_E_INVALID_MANIFEST);
+    Refused("empty file type", EXTENSIONS("<Extension Category=\"windows.fileTypeAssociation\"></Extension>"), APPX_E_INVALID_MANIFEST);
+    Refused("no list of types", EXTENSIONS("<Extension Category=\"windows.fileTypeAssociation\"><FileTypeAssociation Name=\"a\"/></Extension>"),
+            SCHEMA_E_MISSING_ELEMENT);
+    Refused("startup without id", EXTENSIONS(STARTUP("Enabled=\"false\"")), SCHEMA_E_MISSING_ATTRIBUTE);
+    Unsupported("same program", EXTENSIONS("<Extension Category=\"windows.protocol\" Executable=\"B\\A.exe\"><Protocol Name=\"ab\"/></Extension>"), L"");
+    Unsupported("other program", EXTENSIONS("<Extension Category=\"windows.protocol\" Executable=\"c.exe\"><Protocol Name=\"ab\"/></Extension>"), L"windows.protocol");
+    Refused("outside program", EXTENSIONS("<Extension Category=\"windows.protocol\" Executable=\"..\\c.exe\"/>"), SCHEMA_E_VALUE);
+
+    Case = "many associations";
+    Length = sprintf(Text, "%s", PACKAGE IDENTITY PROPERTIES DEPENDENCIES "<Applications><Application Id=\"App\" Executable=\"a.exe\" " FULL_TRUST "><Extensions>");
+    for (Index = 0; Index <= APPX_MAX_ASSOCIATIONS; Index++)
+        Length += sprintf(Text + Length, "<Extension Category=\"windows.protocol\"><Protocol Name=\"a%u\"/></Extension>", Index);
+    sprintf(Text + Length, "</Extensions></Application></Applications>" CAPABILITY(RESTRICTED, "runFullTrust") END);
+    CHECK(ParseBytes(Text, strlen(Text)));
+    CHECK(Result == SCHEMA_E_UNEXPECTED_ELEMENT && !Manifest.Associations);
+}
+
 int main(void)
 {
     static const char Full[] = PACKAGE
@@ -401,6 +528,7 @@ int main(void)
     TestLargeManifest("large, instructions", "<?p?>x", 'x');
     TestVersions();
     TestApplications();
+    TestExtensions();
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
 }

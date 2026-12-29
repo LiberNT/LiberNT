@@ -287,6 +287,7 @@ LoadPackage(
     DWORD Size;
     HRESULT hr;
     BOOL Enabled = FALSE;
+    PCWSTR Reserved;
 
     hr = ReadManifestFile(Deployment->Token, ManifestPath, Deployment->Folder, Deployment->RealFolder, &Data, &Size);
     if (FAILED(hr))
@@ -335,6 +336,12 @@ LoadPackage(
     {
         return FAIL_SAME(ERROR_INSTALL_POLICY_FAILURE, L"The package %s is not signed and developer mode is off.",
                          Deployment->FullName);
+    }
+    Reserved = AppxFindReserved(Manifest);
+    if (Reserved)
+    {
+        return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, APPX_E_INVALID_MANIFEST,
+                    L"The package %s cannot open %s, which is reserved for the system.", Deployment->FullName, Reserved);
     }
     return S_OK;
 }
@@ -728,6 +735,21 @@ ReleasePackage(
 
 static
 HRESULT
+RegisterExtensions(
+    _In_ const DEPLOYMENT *Deployment,
+    _Out_ HRESULT *Detail,
+    _Inout_ PWSTR *Text)
+{
+    LONG Error = AppxExtensionsRegister(Deployment->Token, Deployment->FullName, Deployment->Folder, &Deployment->Manifest);
+
+    if (Error == ERROR_SUCCESS)
+        return S_OK;
+    return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
+                L"The file types and protocols of the package %s could not be registered (error %ld).", Deployment->FullName, Error);
+}
+
+static
+HRESULT
 RegisterLocked(
     _In_ const DEPLOYMENT *Deployment,
     _In_ DWORD Options,
@@ -785,7 +807,9 @@ RegisterLocked(
                              L"The package %s is already registered with other contents. Raise its version or remove it first.",
                              Installed);
         }
-        return ReleasePackage(Deployment, Installed, Options, Detail, Text);
+        hr = ReleasePackage(Deployment, Installed, Options, Detail, Text);
+        /* Repeating the registration repairs one that was interrupted */
+        return SUCCEEDED(hr) && Found ? RegisterExtensions(Deployment, Detail, Text) : hr;
     }
 
     if (Installed[0])
@@ -814,7 +838,17 @@ RegisterLocked(
                     Deployment->FullName, hr);
     }
     assert(AppxIndexHasUser(Deployment->Sid, Deployment->FullName));
-    return S_OK;
+
+    hr = RegisterExtensions(Deployment, Detail, Text);
+    /* An update stays, since the older version is gone by now */
+    if (FAILED(hr) && !Installed[0])
+    {
+        AppxExtensionsRemove(Deployment->Token, Deployment->FullName);
+        AppxIndexUnregister(Deployment->Sid, Deployment->FullName);
+        if (Created)
+            ChangeDataFolder(Deployment->Token, Deployment->Family, FALSE, NULL);
+    }
+    return hr;
 }
 
 HRESULT
@@ -883,6 +917,9 @@ RemoveLocked(
         return FAIL(ERROR_INSTALL_DEREGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
                     L"The applications of the package %s could not be closed (error %ld).", FullName, Error);
     }
+    Error = AppxExtensionsRemove(Token, FullName);
+    if (Error != ERROR_SUCCESS)
+        DbgPrint("AppXSvc: the file types and protocols of %S were not removed completely (error %ld)\n", FullName, Error);
     Error = AppxIndexUnregister(Sid, FullName);
     if (Error != ERROR_SUCCESS && AppxIndexHasUser(Sid, FullName))
     {
