@@ -275,6 +275,9 @@ static void put_ps_create_info( PS_CREATE_INFO32 *info32, const PS_CREATE_INFO *
 }
 
 
+/* the kernel refuses more */
+#define MAX_BNO_HANDLES 10
+
 static PS_ATTRIBUTE_LIST *ps_attributes_32to64( PS_ATTRIBUTE_LIST **attr, const PS_ATTRIBUTE_LIST32 *attr32 )
 {
     PS_ATTRIBUTE_LIST *ret;
@@ -336,6 +339,29 @@ static PS_ATTRIBUTE_LIST *ps_attributes_32to64( PS_ATTRIBUTE_LIST **attr, const 
         case PS_ATTRIBUTE_TEB_ADDRESS:
             ret->Attributes[i].Size     = sizeof(TEB *);
             ret->Attributes[i].ValuePtr = Wow64AllocateTemp( ret->Attributes[i].Size );
+            break;
+        case PS_ATTRIBUTE_BNO_ISOLATION:
+            if (attr32->Attributes[i].Size == sizeof(PS_BNO_ISOLATION_PARAMETERS32))
+            {
+                PS_BNO_ISOLATION_PARAMETERS32 *bno32 = ret->Attributes[i].ValuePtr;
+                PS_BNO_ISOLATION_PARAMETERS *bno;
+                ULONG j;
+
+                ret->Attributes[i].Size     = sizeof(*bno);
+                ret->Attributes[i].ValuePtr = bno = Wow64AllocateTemp( sizeof(*bno) );
+                memset( bno, 0, sizeof(*bno) );
+                unicode_str_32to64( &bno->IsolationPrefix, &bno32->IsolationPrefix );
+                bno->HandleCount      = bno32->HandleCount;
+                bno->IsolationEnabled = bno32->IsolationEnabled;
+                bno->Handles          = ULongToPtr( bno32->Handles );
+                if (bno32->HandleCount && bno32->HandleCount <= MAX_BNO_HANDLES)
+                {
+                    bno->Handles = Wow64AllocateTemp( bno32->HandleCount * sizeof(HANDLE) );
+                    for (j = 0; j < bno32->HandleCount; j++)
+                        bno->Handles[j] = LongToHandle( ((LONG *)ULongToPtr( bno32->Handles ))[j] );
+                }
+            }
+            else ret->Attributes[i].Size = 0;
             break;
         case PS_ATTRIBUTE_GROUP_AFFINITY:
             {
