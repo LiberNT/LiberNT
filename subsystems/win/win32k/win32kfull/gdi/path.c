@@ -1582,7 +1582,7 @@ W32kDashFigure(
         const POINT *B = &Flat->Points[Start + Index + 1 < End ? Start + Index + 1 : Start];
         double Dx = (double)B->x - A->x;
         double Dy = (double)B->y - A->y;
-        double Length = Wide ? _hypot(Dx, Dy) : max(fabs(Dx), fabs(Dy));
+        double Length = Wide ? W32kSegmentLength(Dx, Dy) : max(fabs(Dx), fabs(Dy));
         double Done = 0;
         POINT Point;
 

@@ -764,7 +764,7 @@ WddmBridgeQueryDisplaySource(
     ULONG_PTR Information = 0;
     NTSTATUS Status;
     NTSTATUS CloseStatus;
-    SIZE_T Length;
+    size_t Length;
 
     if (DeviceName == NULL || AdapterLuid == NULL || VidPnSourceId == NULL)
         return STATUS_INVALID_PARAMETER;

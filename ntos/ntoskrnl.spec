@@ -1091,7 +1091,7 @@
 @ stdcall PsGetCurrentProcessId()
 @ stdcall PsGetCurrentProcessSessionId()
 @ stdcall PsGetCurrentProcessWin32Process()
-@ stdcall -arch=win64 PsGetCurrentProcessWow64Process()
+@ stdcall PsGetCurrentProcessWow64Process()
 @ stdcall PsGetCurrentThread() KeGetCurrentThread
 @ stdcall PsGetCurrentThreadId()
 @ stdcall PsGetCurrentThreadPreviousMode()
@@ -1124,7 +1124,7 @@
 @ stdcall PsGetProcessWin32Process(ptr)
 @ stdcall PsGetProcessMitigationPolicyFlags(ptr long)
 @ stdcall PsGetProcessWin32WindowStation(ptr)
-@ stdcall -arch=win64 PsGetProcessWow64Process(ptr)
+@ stdcall PsGetProcessWow64Process(ptr)
 @ stdcall PsGetThreadFreezeCount(ptr)
 @ stdcall PsGetThreadHardErrorsAreDisabled(ptr)
 @ stdcall PsGetThreadId(ptr)
@@ -1884,7 +1884,7 @@
 @ stdcall -arch=win64 RtlFormatMessage()
 @ stdcall -arch=win64 RtlGetControlSecurityDescriptor()
 @ stdcall -arch=win64 RtlGetNtProductType()
-@ stdcall -arch=win64 RtlImageNtHeaderEx()
+@ stdcall RtlImageNtHeaderEx(long ptr int64 ptr)
 @ stdcall -arch=win64 RtlLCIDToCultureName()
 @ stdcall -arch=win64 RtlLargeIntegerToChar()
 @ stdcall -arch=win64 RtlLocalTimeToSystemTime()
@@ -1974,7 +1974,7 @@
 @ extern -arch=win64 SeSystemDefaultSd
 # --- Data exports (ARM64 parity stubs and forwarded variables) ---
 @ extern CmKeyObjectType
-@ extern -arch=win64 ExActivationObjectType
+@ extern ExActivationObjectType
 @ extern ExCompositionObjectType
 @ extern -arch=win64 ExCoreMessagingObjectType
 @ extern -arch=win64 ExRawInputManagerObjectType

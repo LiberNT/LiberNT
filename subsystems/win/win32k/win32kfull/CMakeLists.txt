@@ -125,6 +125,6 @@ add_library(win32kfull MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/win32kfull.def)
 
 set_module_type(win32kfull kernelmodedriver)
-target_link_libraries(win32kfull libcntpr)
+target_link_libraries(win32kfull ${PSEH_LIB} libcntpr)
 add_importlibs(win32kfull win32kbase win32k hidparse ntoskrnl hal)
 add_cd_file(TARGET win32kfull DESTINATION reactos/system32 FOR all)

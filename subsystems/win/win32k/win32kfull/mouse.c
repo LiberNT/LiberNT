@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include <stdlib.h>
 
 #define W32K_NC_MESSAGE_DELTA (WM_LBUTTONDOWN - WM_NCLBUTTONDOWN)
 
