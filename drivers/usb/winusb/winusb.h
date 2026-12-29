@@ -111,6 +111,7 @@ struct _WINUSB_DEVICE
     PIO_WORKITEM PowerWork;
     EX_RUNDOWN_REF IoRundown;
     BOOLEAN Suspended;
+    BOOLEAN WakeFailed;
     KSPIN_LOCK Lock;
     LONG Opened;
     BOOLEAN Started;
@@ -153,6 +154,10 @@ VOID
 WinUsbLoadPipes(
     _Inout_ PWINUSB_INTERFACE Interface,
     _In_ PUSBD_INTERFACE_INFORMATION Info);
+
+VOID
+WinUsbFailWake(
+    _Inout_ PWINUSB_DEVICE Device);
 
 VOID
 WinUsbResumePipes(

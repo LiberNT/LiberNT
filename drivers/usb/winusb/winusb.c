@@ -112,6 +112,28 @@ WinUsbSystemDone(
     IoReleaseRemoveLock(&Device->RemoveLock, Irp);
 }
 
+static
+VOID
+NTAPI
+WinUsbRetryWake(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    State.DeviceState = PowerDeviceD0;
+    if (Device->Started && !Device->Gone &&
+        PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, WinUsbSystemDone, Irp, NULL) == STATUS_PENDING)
+        return;
+
+    WinUsbFailWake(Device);
+    WinUsbSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
 static IO_WORKITEM_ROUTINE WinUsbChangePower;
 
 static
@@ -130,10 +152,13 @@ WinUsbSystemPassed(
     ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
     State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
     Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, WinUsbSystemDone, Irp, NULL);
-    if (Status == STATUS_INSUFFICIENT_RESOURCES && State.DeviceState == PowerDeviceD3)
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
     {
         PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
-        IoQueueWorkItem(Device->PowerWork, WinUsbChangePower, CriticalWorkQueue, Irp);
+        if (State.DeviceState == PowerDeviceD0)
+            IoQueueWorkItem(Device->PowerWork, WinUsbRetryWake, DelayedWorkQueue, Irp);
+        else
+            IoQueueWorkItem(Device->PowerWork, WinUsbChangePower, CriticalWorkQueue, Irp);
     }
     else if (Status != STATUS_PENDING)
         WinUsbSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
@@ -204,6 +229,10 @@ WinUsbChangePower(
         if (Device->Suspended)
             WinUsbResumePipes(Device);
         PoSetPowerState(DeviceObject, DevicePowerState, State);
+    }
+    else
+    {
+        WinUsbFailWake(Device);
     }
     PoStartNextPowerIrp(Irp);
     IoCompleteRequest(Irp, IO_NO_INCREMENT);

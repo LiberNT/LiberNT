@@ -748,12 +748,13 @@ WinUsbQueueTransfer(
 
     IoMarkIrpPending(Irp);
     KeAcquireSpinLock(&Device->Lock, &OldIrql);
-    if (Interface->Selecting || Device->Gone)
+    if (Interface->Selecting || Device->Gone || Device->WakeFailed)
     {
+        NTSTATUS Status = Device->WakeFailed ? STATUS_DEVICE_NOT_READY : STATUS_DEVICE_BUSY;
         KeReleaseSpinLock(&Device->Lock, OldIrql);
         Irp->Tail.Overlay.DriverContext[0] = NULL;
         WinUsbFreeRequest(Request);
-        WinUsbFailTransfer(Device, Irp, STATUS_DEVICE_BUSY, 0);
+        WinUsbFailTransfer(Device, Irp, Status, 0);
         return STATUS_PENDING;
     }
     Queue = Device->Suspended || !RawIo || Pipe->Halted || !IsListEmpty(&Pipe->Queue);
@@ -862,6 +863,31 @@ WinUsbCompleteTaken(
         InitializeListHead(&Request->Link);
         WinUsbFinishRequest(Request, Status);
     }
+}
+
+VOID
+WinUsbFailWake(
+    _Inout_ PWINUSB_DEVICE Device)
+{
+    LIST_ENTRY Taken;
+    ULONG Interface, Pipe;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    InitializeListHead(&Taken);
+    KeAcquireSpinLock(&Device->Lock, &OldIrql);
+    if (Device->Suspended)
+    {
+        /* Close admission before taking requests away from their cancel routines. */
+        Device->WakeFailed = TRUE;
+        for (Interface = 0; Interface < Device->InterfaceCount; Interface++)
+        {
+            for (Pipe = 0; Pipe < Device->Interfaces[Interface].PipeCount; Pipe++)
+                WinUsbTakeQueued(Device, &Device->Interfaces[Interface].Pipes[Pipe], NULL, &Taken);
+        }
+    }
+    KeReleaseSpinLock(&Device->Lock, OldIrql);
+    WinUsbCompleteTaken(&Taken, STATUS_DEVICE_NOT_READY);
 }
 
 VOID
@@ -984,6 +1010,7 @@ WinUsbResumePipes(
     }
     ExReInitializeRundownProtection(&Device->IoRundown);
     KeAcquireSpinLock(&Device->Lock, &Irql);
+    Device->WakeFailed = FALSE;
     Device->Suspended = FALSE;
     KeReleaseSpinLock(&Device->Lock, Irql);
     if (Device->Started && !Device->Gone)
