@@ -250,7 +250,7 @@ VOID
 TestLimit(
     _In_ HANDLE Section)
 {
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limit = { { { 0 } } };
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limit = { 0 };
     HANDLE Job = CreateJobObjectW(NULL, NULL);
     NTSTATUS Status;
     LONG Pages;
