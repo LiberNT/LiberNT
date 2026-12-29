@@ -1168,7 +1168,10 @@ static void I2cSystem(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
     CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS, "system SET failed or lost");
     if (State == PowerSystemSleeping3)
     {
-        CHECK(!Powered, "controller left on");
+        if (FailIssue)
+            CHECK(Powered, "bus received an unallocated D3 request");
+        else
+            CHECK(!Powered, "controller left on");
         Powered = FALSE;
         RtlZeroMemory(Registers, sizeof(Registers));
         REG32(DW_IC_COMP_TYPE) = DW_IC_COMP_TYPE_VALUE;
@@ -1268,6 +1271,18 @@ static void TestControllerPower(void)
     CHECK(REG32(LPSS_PRIV_REMAP_ADDR_LOW) == 0x24000000 && REG32(LPSS_PRIV_REMAP_ADDR_HIGH) == 1, "BAR lost");
     CHECK(REG32(DW_IC_SAR) == 0x234 && (REG32(DW_IC_CON) & DW_IC_CON_10BITADDR_SLAVE), "target address lost");
     CHECK(REG32(DW_IC_ENABLE) && Extension->TargetStatus.ReceivedTotal == 17, "target state lost");
+    /* S3 still loses the registers when there was no device power IRP. */
+    FailIssue = TRUE;
+    I2cSystem(Object, PowerSystemSleeping3);
+    FailIssue = FALSE;
+    ExAcquireFastMutex(&Extension->TransferLock);
+    IntelI2cServiceTarget(Extension);
+    ExReleaseFastMutex(&Extension->TransferLock);
+    CHECK(!Accesses, "target accessed the controller after D3 allocation failed");
+    I2cSystem(Object, PowerSystemWorking);
+    CHECK(REG32(LPSS_PRIV_RESETS) == (LPSS_PRIV_RESETS_FUNC | LPSS_PRIV_RESETS_IDMA), "missed D3 left LPSS in reset");
+    CHECK(REG32(DW_IC_SAR) == 0x234 && (REG32(DW_IC_CON) & DW_IC_CON_10BITADDR_SLAVE), "missed D3 lost the target");
+    CHECK(REG32(DW_IC_ENABLE) && Extension->TargetStatus.ReceivedTotal == 17, "missed D3 lost target state");
     IntelI2cTargetStop(Extension, NULL, NULL);
     I2cSystem(Object, PowerSystemSleeping3);
     First = QueueWrite(Object, 1);
@@ -1283,11 +1298,33 @@ static void TestControllerPower(void)
           Commands[1] == (DW_IC_DATA_CMD_STOP | 3), "wrong writes");
     Lower.Flags |= DO_POWER_PAGABLE;
     Object->Flags |= DO_POWER_PAGABLE;
+    /* The failed request must still wait for the transfer that is on the bus. */
+    DownInWrite = I2cIrp(Object, IRP_MJ_POWER, IRP_MN_SET_POWER);
+    IoGetCurrentIrpStackLocation(DownInWrite)->Parameters.Power.Type = SystemPowerState;
+    IoGetCurrentIrpStackLocation(DownInWrite)->Parameters.Power.State.SystemState = PowerSystemSleeping3;
+    SystemPassed = FALSE;
+    PowerRequests = 0;
+    FailIssue = TRUE;
+    FinishWrite(QueueWrite(Object, 9), STATUS_SUCCESS);
+    FailIssue = FALSE;
+    CHECK(Powered && CommandCount == 3 && SystemPassed && PowerRequests == 1, "wrong sleep sequence");
+    HostRunWorkItems();
+    CHECK(DownInWrite->CurrentLocation == 3 && DownInWrite->IoStatus.Status == STATUS_SUCCESS, "sleep lost");
+    free(DownInWrite);
+    DownInWrite = NULL;
+    Powered = FALSE;
+    RtlZeroMemory(Registers, sizeof(Registers));
+    REG32(DW_IC_COMP_TYPE) = DW_IC_COMP_TYPE_VALUE;
+    First = QueueWrite(Object, 10);
+    CHECK(!Accesses && CommandCount == 3, "write ran before wake");
+    I2cSystem(Object, PowerSystemWorking);
+    FinishWrite(First, STATUS_SUCCESS);
+    CHECK(CommandCount == 4 && Commands[3] == (DW_IC_DATA_CMD_STOP | 10), "held write lost");
     DownInWrite = I2cIrp(Object, IRP_MJ_POWER, IRP_MN_SET_POWER);
     IoGetCurrentIrpStackLocation(DownInWrite)->Parameters.Power.Type = DevicePowerState;
     IoGetCurrentIrpStackLocation(DownInWrite)->Parameters.Power.State.DeviceState = PowerDeviceD3;
     FinishWrite(QueueWrite(Object, 8), STATUS_SUCCESS);
-    CHECK(Powered && CommandCount == 3, "power lost during transfer");
+    CHECK(Powered && CommandCount == 5, "power lost during transfer");
     HostRunWorkItems();
     CHECK(!Powered && DownInWrite->CurrentLocation == 3, "D3 not sent after write");
     free(DownInWrite);
@@ -1322,7 +1359,7 @@ static void TestControllerPower(void)
     Remove = I2cIrp(Object, IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE);
     IntelI2cPnp(Object, Remove);
     FinishWrite(Last, STATUS_DEVICE_REMOVED);
-    CHECK(!Accesses && CommandCount == 3 && !Driver.DeviceObject, "off-state access or device leak");
+    CHECK(!Accesses && CommandCount == 5 && !Driver.DeviceObject, "off-state access or device leak");
     free(Remove);
     CHECK(HostPoolAllocations - HostPoolFrees == Live, "controller leak");
 }
