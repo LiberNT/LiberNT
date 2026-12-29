@@ -292,6 +292,7 @@ SepAnswerAccessInformation(
     PSEP_ACCESS_ATTRIBUTES Attributes;
     PTOKEN_PRIVILEGES Privileges;
     ULONG PrivilegesLength;
+    ULONG PrivilegeCount;
     ULONG AttributesLength;
     ULONG AttributesOffset;
     PUCHAR Bodies;
@@ -303,8 +304,8 @@ SepAnswerAccessInformation(
     Status = SepAnswerSecurityAttributes(Token->pSecurityAttributes, NULL, 0, NULL, 0, 0, &AttributesLength);
     if (Status != STATUS_BUFFER_TOO_SMALL) return Status;
 
-    PrivilegesLength = FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges) +
-                       Token->PrivilegeCount * (ULONG)sizeof(LUID_AND_ATTRIBUTES);
+    PrivilegeCount = SepCountPrivileges(Token->Privileges.Present);
+    PrivilegesLength = FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges) + PrivilegeCount * (ULONG)sizeof(LUID_AND_ATTRIBUTES);
 
     Room = ALIGN_UP_BY((ULONG)sizeof(*Answer), sizeof(PVOID)) + 3 * (ULONG)sizeof(SID_AND_ATTRIBUTES_HASH);
     Room += PrivilegesLength;
@@ -367,8 +368,8 @@ SepAnswerAccessInformation(
         if (CapabilitiesHash->SidAttr != NULL) CapabilitiesHash->SidAttr = SepPlaced(Buffer, Placed, CapabilitiesHash->SidAttr);
     }
 
-    Privileges->PrivilegeCount = Token->PrivilegeCount;
-    RtlCopyMemory(Privileges->Privileges, Token->Privileges, Token->PrivilegeCount * sizeof(LUID_AND_ATTRIBUTES));
+    Privileges->PrivilegeCount = PrivilegeCount;
+    SepListPrivileges(&Token->Privileges, Token->Privileges.Present, Privileges->Privileges);
 
     Attributes->Signature = SEP_ACCESS_ATTRIBUTES_SIGNATURE;
     Status = SepAnswerSecurityAttributes(Token->pSecurityAttributes,
@@ -520,17 +521,15 @@ SepAnswerAboutToken(
         case TokenPrivileges:
         {
             PTOKEN_PRIVILEGES Answer = Buffer;
+            ULONG Count = SepCountPrivileges(Token->Privileges.Present);
 
-            Room = FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges) +
-                   Token->PrivilegeCount * (ULONG)sizeof(LUID_AND_ATTRIBUTES);
+            Room = FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges) + max(Count, 1) * (ULONG)sizeof(LUID_AND_ATTRIBUTES);
             *Needed = Room;
 
             if (Buffer == NULL || Length < Room) return STATUS_BUFFER_TOO_SMALL;
 
-            Answer->PrivilegeCount = Token->PrivilegeCount;
-            RtlCopyMemory(Answer->Privileges,
-                          Token->Privileges,
-                          Token->PrivilegeCount * sizeof(LUID_AND_ATTRIBUTES));
+            Answer->PrivilegeCount = Count;
+            SepListPrivileges(&Token->Privileges, Token->Privileges.Present, Answer->Privileges);
             break;
         }
 
@@ -654,6 +653,7 @@ SepAnswerAboutToken(
         {
             PTOKEN_GROUPS_AND_PRIVILEGES Answer = Buffer;
             ULONG Holders = Token->UserAndGroupCount;
+            ULONG Privileges = SepCountPrivileges(Token->Privileges.Present);
             PSID_AND_ATTRIBUTES Headers;
             PUCHAR Bodies;
 
@@ -662,7 +662,7 @@ SepAnswerAboutToken(
             Room += SepRoomForHolders(0,
                                       Token->RestrictedSidCount,
                                       Token->RestrictedSids);
-            Room += Token->PrivilegeCount * (ULONG)sizeof(LUID_AND_ATTRIBUTES);
+            Room += Privileges * (ULONG)sizeof(LUID_AND_ATTRIBUTES);
             *Needed = Room;
 
             if (Buffer == NULL || Length < Room) return STATUS_BUFFER_TOO_SMALL;
@@ -694,15 +694,12 @@ SepAnswerAboutToken(
                     (ULONG)(Bodies - (PUCHAR)Headers);
             }
 
-            Answer->PrivilegeCount = Token->PrivilegeCount;
-            if (Token->PrivilegeCount != 0)
+            Answer->PrivilegeCount = Privileges;
+            if (Privileges != 0)
             {
-                RtlCopyMemory(Bodies,
-                              Token->Privileges,
-                              Token->PrivilegeCount * sizeof(LUID_AND_ATTRIBUTES));
+                SepListPrivileges(&Token->Privileges, Token->Privileges.Present, (PLUID_AND_ATTRIBUTES)Bodies);
                 Answer->Privileges = SepPlaced(Buffer, Placed, Bodies);
-                Answer->PrivilegeLength =
-                    Token->PrivilegeCount * (ULONG)sizeof(LUID_AND_ATTRIBUTES);
+                Answer->PrivilegeLength = Privileges * (ULONG)sizeof(LUID_AND_ATTRIBUTES);
             }
 
             Answer->AuthenticationId = Token->AuthenticationId;
@@ -721,7 +718,7 @@ SepAnswerAboutToken(
             Answer->DynamicCharged = Token->DynamicCharged;
             Answer->DynamicAvailable = Token->DynamicAvailable;
             Answer->GroupCount = Token->UserAndGroupCount - 1;
-            Answer->PrivilegeCount = Token->PrivilegeCount;
+            Answer->PrivilegeCount = SepCountPrivileges(Token->Privileges.Present);
             Answer->ModifiedId = Token->ModifiedId;
             break;
         }

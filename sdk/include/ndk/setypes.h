@@ -132,6 +132,15 @@ typedef struct _SEP_AUDIT_POLICY
 C_ASSERT(FIELD_OFFSET(SEP_AUDIT_POLICY, PolicySetStatus) == 0x1E);
 C_ASSERT(sizeof(SEP_AUDIT_POLICY) == 31);
 
+typedef struct _SEP_TOKEN_PRIVILEGES
+{
+    ULONG64 Present;
+    ULONG64 Enabled;
+    ULONG64 EnabledByDefault;
+} SEP_TOKEN_PRIVILEGES, *PSEP_TOKEN_PRIVILEGES;
+
+C_ASSERT(sizeof(SEP_TOKEN_PRIVILEGES) == 0x18);
+
 //
 // Security Logon Session References
 //
@@ -208,7 +217,6 @@ typedef struct _TOKEN
     ULONG SessionId;                                  /* 0x48 */
     ULONG UserAndGroupCount;                          /* 0x4C */
     ULONG RestrictedSidCount;                         /* 0x50 */
-    ULONG PrivilegeCount;                             /* 0x54 */
     ULONG VariableLength;                             /* 0x58 */
     ULONG DynamicCharged;                             /* 0x5C */
     ULONG DynamicAvailable;                           /* 0x60 */
@@ -216,7 +224,7 @@ typedef struct _TOKEN
     PSID_AND_ATTRIBUTES UserAndGroups;                /* 0x68 */
     PSID_AND_ATTRIBUTES RestrictedSids;               /* 0x6C */
     PSID PrimaryGroup;                                /* 0x70 */
-    PLUID_AND_ATTRIBUTES Privileges;                  /* 0x74 */
+    SEP_TOKEN_PRIVILEGES Privileges;
     PULONG DynamicPart;                               /* 0x78 */
     PACL DefaultDacl;                                 /* 0x7C */
     TOKEN_TYPE TokenType;                             /* 0x80 */

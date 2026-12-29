@@ -30,8 +30,7 @@ typedef struct _SEP_TOKEN_CONTENTS
     ULONG UserAndGroupCount;
     PSID_AND_ATTRIBUTES RestrictedSids;
     ULONG RestrictedSidCount;
-    PLUID_AND_ATTRIBUTES Privileges;
-    ULONG PrivilegeCount;
+    SEP_TOKEN_PRIVILEGES Privileges;
     PSID PrimaryGroup;
     PACL DefaultDacl;
     PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION SecurityAttributes;
@@ -195,50 +194,25 @@ SepWriteChangeablePart(
     return STATUS_SUCCESS;
 }
 
-/*
- * Reads the privileges a token holds and remembers the few the rest of the
- * system asks about often enough that walking the array each time would show.
- */
 VOID
 SepNoteTokenPrivilegeFlags(
     _Inout_ PTOKEN Token)
 {
+    ULONG64 Enabled = Token->Privileges.Enabled;
     ULONG Flags = 0;
-    ULONG i;
 
-    for (i = 0; i < Token->PrivilegeCount; i++)
-    {
-        if (!(Token->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED)) continue;
+    ASSERT((Enabled & ~Token->Privileges.Present) == 0);
 
-        if (RtlEqualLuid(&Token->Privileges[i].Luid, &SeChangeNotifyPrivilege))
-            Flags |= TOKEN_HAS_TRAVERSE_PRIVILEGE;
-        else if (RtlEqualLuid(&Token->Privileges[i].Luid, &SeBackupPrivilege))
-            Flags |= TOKEN_HAS_BACKUP_PRIVILEGE;
-        else if (RtlEqualLuid(&Token->Privileges[i].Luid, &SeRestorePrivilege))
-            Flags |= TOKEN_HAS_RESTORE_PRIVILEGE;
-        else if (RtlEqualLuid(&Token->Privileges[i].Luid, &SeImpersonatePrivilege))
-            Flags |= TOKEN_HAS_IMPERSONATE_PRIVILEGE;
-    }
+    if (Enabled & SEP_PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE)) Flags |= TOKEN_HAS_TRAVERSE_PRIVILEGE;
+    if (Enabled & SEP_PRIVILEGE_BIT(SE_BACKUP_PRIVILEGE)) Flags |= TOKEN_HAS_BACKUP_PRIVILEGE;
+    if (Enabled & SEP_PRIVILEGE_BIT(SE_RESTORE_PRIVILEGE)) Flags |= TOKEN_HAS_RESTORE_PRIVILEGE;
+    if (Enabled & SEP_PRIVILEGE_BIT(SE_IMPERSONATE_PRIVILEGE)) Flags |= TOKEN_HAS_IMPERSONATE_PRIVILEGE;
 
     Token->TokenFlags &= ~(TOKEN_HAS_TRAVERSE_PRIVILEGE |
                            TOKEN_HAS_BACKUP_PRIVILEGE |
                            TOKEN_HAS_RESTORE_PRIVILEGE |
                            TOKEN_HAS_IMPERSONATE_PRIVILEGE);
     Token->TokenFlags |= Flags;
-}
-
-/* Takes one privilege away, the array staying whole by moving the last up */
-VOID
-SepDropTokenPrivilege(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Index)
-{
-    if (Index >= Token->PrivilegeCount) return;
-
-    Token->Privileges[Index] = Token->Privileges[Token->PrivilegeCount - 1];
-    Token->PrivilegeCount--;
-
-    SepNoteTokenPrivilegeFlags(Token);
 }
 
 /* Takes one group away the same way, the user at the front never moving */
@@ -586,8 +560,7 @@ SepAssembleToken(
     if (Contents->UserAndGroupCount == 0) return STATUS_INVALID_PARAMETER;
 
     Fixed = SepRoomForSids(Contents->UserAndGroupCount, Contents->UserAndGroups) +
-            SepRoomForSids(Contents->RestrictedSidCount, Contents->RestrictedSids) +
-            Contents->PrivilegeCount * (ULONG)sizeof(LUID_AND_ATTRIBUTES);
+            SepRoomForSids(Contents->RestrictedSidCount, Contents->RestrictedSids);
 
     Status = ObCreateObject(AccessMode,
                             SeTokenObjectType,
@@ -633,14 +606,9 @@ SepAssembleToken(
                         Contents->RestrictedSids,
                         Room);
 
-    Token->PrivilegeCount = Contents->PrivilegeCount;
-    if (Contents->PrivilegeCount != 0)
-    {
-        Token->Privileges = (PLUID_AND_ATTRIBUTES)Room;
-        RtlCopyMemory(Token->Privileges,
-                      Contents->Privileges,
-                      Contents->PrivilegeCount * sizeof(LUID_AND_ATTRIBUTES));
-    }
+    ASSERT(Room == (PUCHAR)&Token->VariablePart + Fixed);
+
+    Token->Privileges = Contents->Privileges;
 
     Status = SepWriteChangeablePart(Token,
                                     Contents->PrimaryGroup,
@@ -704,9 +672,7 @@ SepCloneToken(
 {
     SEP_TOKEN_CONTENTS Contents;
     PSID_AND_ATTRIBUTES Groups = NULL;
-    PLUID_AND_ATTRIBUTES Privileges = NULL;
     ULONG GroupCount = 0;
-    ULONG PrivilegeCount = 0;
     NTSTATUS Status;
     ULONG i;
 
@@ -722,19 +688,9 @@ SepCloneToken(
                                    Token->UserAndGroupCount *
                                        sizeof(SID_AND_ATTRIBUTES),
                                    TAG_SE);
-    if (Token->PrivilegeCount != 0)
-    {
-        Privileges = ExAllocatePoolWithTag(PagedPool,
-                                           Token->PrivilegeCount *
-                                               sizeof(LUID_AND_ATTRIBUTES),
-                                           TAG_SE);
-    }
-
-    if (Groups == NULL || (Token->PrivilegeCount != 0 && Privileges == NULL))
+    if (Groups == NULL)
     {
         SepReleaseTokenLock(Token);
-        if (Groups != NULL) ExFreePoolWithTag(Groups, TAG_SE);
-        if (Privileges != NULL) ExFreePoolWithTag(Privileges, TAG_SE);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -757,23 +713,17 @@ SepCloneToken(
         GroupCount++;
     }
 
-    for (i = 0; i < Token->PrivilegeCount; i++)
+    Contents.Privileges = Token->Privileges;
+    if (EffectiveOnly)
     {
-        if (EffectiveOnly &&
-            !(Token->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED))
-        {
-            continue;
-        }
-
-        Privileges[PrivilegeCount++] = Token->Privileges[i];
+        Contents.Privileges.Present &= Token->Privileges.Enabled;
+        Contents.Privileges.EnabledByDefault &= Token->Privileges.Enabled;
     }
 
     Contents.UserAndGroups = Groups;
     Contents.UserAndGroupCount = GroupCount;
     Contents.RestrictedSids = Token->RestrictedSids;
     Contents.RestrictedSidCount = Token->RestrictedSidCount;
-    Contents.Privileges = Privileges;
-    Contents.PrivilegeCount = PrivilegeCount;
     Contents.PrimaryGroup = Token->PrimaryGroup;
     Contents.DefaultDacl = Token->DefaultDacl;
     Contents.AuthenticationId = Token->AuthenticationId;
@@ -801,7 +751,6 @@ SepCloneToken(
     SepReleaseTokenLock(Token);
 
     ExFreePoolWithTag(Groups, TAG_SE);
-    if (Privileges != NULL) ExFreePoolWithTag(Privileges, TAG_SE);
 
     if (NT_SUCCESS(Status))
     {
@@ -1046,7 +995,6 @@ SepCreateSystemProcessToken(VOID)
         {&SeDelegateSessionUserImpersonatePrivilege, SEP_PRIVILEGE_ON},
     };
     SID_AND_ATTRIBUTES Groups[5];
-    LUID_AND_ATTRIBUTES Privileges[RTL_NUMBER_OF(Held)];
     SEP_TOKEN_CONTENTS Contents;
     PTOKEN Token = NULL;
     ULONG i;
@@ -1064,17 +1012,20 @@ SepCreateSystemProcessToken(VOID)
     Groups[4].Sid = SeSystemMandatorySid;
     Groups[4].Attributes = SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED;
 
+    RtlZeroMemory(&Contents, sizeof(Contents));
+
     for (i = 0; i < RTL_NUMBER_OF(Held); i++)
     {
-        Privileges[i].Luid = *Held[i].Privilege;
-        Privileges[i].Attributes = Held[i].Attributes;
+        ULONG64 Bit = SepPrivilegeBit(Held[i].Privilege);
+
+        ASSERT(!(Contents.Privileges.Present & Bit));
+        Contents.Privileges.Present |= Bit;
+        if (Held[i].Attributes & SE_PRIVILEGE_ENABLED) Contents.Privileges.Enabled |= Bit;
+        if (Held[i].Attributes & SE_PRIVILEGE_ENABLED_BY_DEFAULT) Contents.Privileges.EnabledByDefault |= Bit;
     }
 
-    RtlZeroMemory(&Contents, sizeof(Contents));
     Contents.UserAndGroups = Groups;
     Contents.UserAndGroupCount = RTL_NUMBER_OF(Groups);
-    Contents.Privileges = Privileges;
-    Contents.PrivilegeCount = RTL_NUMBER_OF(Privileges);
     Contents.PrimaryGroup = SeLocalSystemSid;
     Contents.DefaultDacl = SeSystemDefaultDacl;
     Contents.DefaultOwnerIndex = 1;
@@ -1182,24 +1133,6 @@ SepNamedInGroups(
     return FALSE;
 }
 
-static
-BOOLEAN
-SepNamedInPrivileges(
-    _In_opt_ PTOKEN_PRIVILEGES Named,
-    _In_ PLUID Privilege)
-{
-    ULONG i;
-
-    if (Named == NULL) return FALSE;
-
-    for (i = 0; i < Named->PrivilegeCount; i++)
-    {
-        if (RtlEqualLuid(&Named->Privileges[i].Luid, Privilege)) return TRUE;
-    }
-
-    return FALSE;
-}
-
 /*
  * Cuts a token down. What is named is turned into a holder that can only
  * count against its holder, what is named among the privileges is dropped,
@@ -1218,11 +1151,10 @@ SeFilterToken(
     PTOKEN Token = ExistingToken;
     PSID_AND_ATTRIBUTES Groups = NULL;
     PSID_AND_ATTRIBUTES Restricted = NULL;
-    PLUID_AND_ATTRIBUTES Privileges = NULL;
     SEP_TOKEN_CONTENTS Contents;
     ULONG GroupCount = 0;
     ULONG RestrictedCount = 0;
-    ULONG PrivilegeCount = 0;
+    ULONG64 Kept;
     ULONG Added;
     BOOLEAN LostGroup = FALSE;
     NTSTATUS Status;
@@ -1253,14 +1185,6 @@ SeFilterToken(
                                        sizeof(SID_AND_ATTRIBUTES),
                                    TAG_SE);
 
-    if (Token->PrivilegeCount != 0)
-    {
-        Privileges = ExAllocatePoolWithTag(PagedPool,
-                                           Token->PrivilegeCount *
-                                               sizeof(LUID_AND_ATTRIBUTES),
-                                           TAG_SE);
-    }
-
     if (Token->RestrictedSidCount + Added != 0)
     {
         Restricted = ExAllocatePoolWithTag(PagedPool,
@@ -1270,13 +1194,11 @@ SeFilterToken(
     }
 
     if (Groups == NULL ||
-        (Token->PrivilegeCount != 0 && Privileges == NULL) ||
         (Token->RestrictedSidCount + Added != 0 && Restricted == NULL))
     {
         SepReleaseTokenLock(Token);
 
         if (Groups != NULL) ExFreePoolWithTag(Groups, TAG_SE);
-        if (Privileges != NULL) ExFreePoolWithTag(Privileges, TAG_SE);
         if (Restricted != NULL) ExFreePoolWithTag(Restricted, TAG_SE);
 
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -1309,25 +1231,18 @@ SeFilterToken(
         Contents.DefaultOwnerIndex = 0;
     }
 
-    for (i = 0; i < Token->PrivilegeCount; i++)
+    Kept = Token->Privileges.Present;
+    if (PrivilegesToDelete != NULL)
     {
-        if (SepNamedInPrivileges(PrivilegesToDelete, &Token->Privileges[i].Luid))
-            continue;
-
-        /* Keeping the most a caller may do means keeping only what nobody
-         * has to be trusted for */
-        if ((Flags & DISABLE_MAX_PRIVILEGE) &&
-            !RtlEqualLuid(&Token->Privileges[i].Luid, &SeChangeNotifyPrivilege))
+        for (i = 0; i < PrivilegesToDelete->PrivilegeCount; i++)
         {
-            continue;
+            /* Unlike an adjustment, a filter does not take 72 for 8 */
+            if (PrivilegesToDelete->Privileges[i].Luid.LowPart < 64)
+                Kept &= ~SepPrivilegeBit(&PrivilegesToDelete->Privileges[i].Luid);
         }
-
-        if ((Flags & LUA_TOKEN) && !SepLimitedTokenKeeps(&Token->Privileges[i].Luid, LostGroup))
-            continue;
-
-        Privileges[PrivilegeCount++] = Token->Privileges[i];
     }
-    ASSERT(PrivilegeCount <= Token->PrivilegeCount);
+    if (Flags & DISABLE_MAX_PRIVILEGE) Kept &= SEP_PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE);
+    if (Flags & LUA_TOKEN) Kept &= SepLimitedTokenPrivileges(LostGroup);
 
     if (Token->RestrictedSidCount != 0)
     {
@@ -1343,7 +1258,6 @@ SeFilterToken(
         {
             SepReleaseTokenLock(Token);
             ExFreePoolWithTag(Groups, TAG_SE);
-            if (Privileges != NULL) ExFreePoolWithTag(Privileges, TAG_SE);
             if (Restricted != NULL) ExFreePoolWithTag(Restricted, TAG_SE);
             return STATUS_INVALID_PARAMETER;
         }
@@ -1366,8 +1280,9 @@ SeFilterToken(
     Contents.UserAndGroupCount = GroupCount;
     Contents.RestrictedSids = Restricted;
     Contents.RestrictedSidCount = RestrictedCount;
-    Contents.Privileges = Privileges;
-    Contents.PrivilegeCount = PrivilegeCount;
+    Contents.Privileges.Present = Kept;
+    Contents.Privileges.Enabled = Token->Privileges.Enabled & Kept;
+    Contents.Privileges.EnabledByDefault = Token->Privileges.EnabledByDefault & Kept;
     Contents.PrimaryGroup = Token->PrimaryGroup;
     Contents.DefaultDacl = Token->DefaultDacl;
     Contents.AuthenticationId = Token->AuthenticationId;
@@ -1382,7 +1297,7 @@ SeFilterToken(
     Contents.Flags = Token->TokenFlags;
     Contents.AuditPolicy = Token->AuditPolicy;
     Contents.SecurityAttributes = Token->pSecurityAttributes;
-    if (PrivilegeCount != Token->PrivilegeCount || RestrictedCount != Token->RestrictedSidCount)
+    if (Kept != Token->Privileges.Present || RestrictedCount != Token->RestrictedSidCount)
         Contents.Flags |= TOKEN_IS_FILTERED;
 
     if (Flags & SANDBOX_INERT) Contents.Flags |= TOKEN_SANDBOX_INERT;
@@ -1397,7 +1312,6 @@ SeFilterToken(
     SepReleaseTokenLock(Token);
 
     if (Groups != NULL) ExFreePoolWithTag(Groups, TAG_SE);
-    if (Privileges != NULL) ExFreePoolWithTag(Privileges, TAG_SE);
     if (Restricted != NULL) ExFreePoolWithTag(Restricted, TAG_SE);
 
     if (NT_SUCCESS(Status))
@@ -1615,7 +1529,6 @@ SeSubProcessToken(
 {
     PTOKEN New = NULL;
     NTSTATUS Status;
-    ULONG Index;
 
     PAGED_CODE();
 
@@ -1636,13 +1549,7 @@ SeSubProcessToken(
      * not with whatever its parent had switched on for itself at the moment
      * it created the process.
      */
-    for (Index = 0; Index < New->PrivilegeCount; Index++)
-    {
-        if (New->Privileges[Index].Attributes & SE_PRIVILEGE_ENABLED_BY_DEFAULT)
-            New->Privileges[Index].Attributes |= SE_PRIVILEGE_ENABLED;
-        else
-            New->Privileges[Index].Attributes &= ~SE_PRIVILEGE_ENABLED;
-    }
+    New->Privileges.Enabled = New->Privileges.EnabledByDefault;
 
     SepNoteTokenPrivilegeFlags(New);
 
@@ -1794,6 +1701,8 @@ NtCreateToken(
                                                 &Length);
     }
 
+    if (NT_SUCCESS(Status) && PrivilegeCount > SEP_MAX_PRIVILEGE_ENTRIES) Status = STATUS_INVALID_PARAMETER;
+
     if (NT_SUCCESS(Status) && PrivilegeCount != 0)
     {
         Length = 0;
@@ -1806,6 +1715,7 @@ NtCreateToken(
                                                  TRUE,
                                                  &Privileges,
                                                  &Length);
+        if (NT_SUCCESS(Status)) Status = SepPackPrivileges(Privileges, PrivilegeCount, &Contents.Privileges);
     }
 
     if (NT_SUCCESS(Status) && TokenOwner != NULL)
@@ -1857,8 +1767,6 @@ NtCreateToken(
 
             Contents.UserAndGroups = All;
             Contents.UserAndGroupCount = GroupCount + 1;
-            Contents.Privileges = Privileges;
-            Contents.PrivilegeCount = PrivilegeCount;
             Contents.PrimaryGroup = PrimaryGroup;
             Contents.DefaultDacl = DefaultDacl;
             Contents.Type = TokenType;
@@ -2328,8 +2236,7 @@ SepCaptureTokenPrivileges(
                      sizeof(ULONG));
         Count = Privileges->PrivilegeCount;
 
-        if (Count <= (MAXULONG - FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges)) /
-                     sizeof(LUID_AND_ATTRIBUTES))
+        if (Count <= SEP_MAX_PRIVILEGE_ENTRIES)
         {
             Size = FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges) +
                    (SIZE_T)Count * sizeof(LUID_AND_ATTRIBUTES);

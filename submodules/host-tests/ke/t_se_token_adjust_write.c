@@ -6,15 +6,18 @@
  */
 
 #include "ntos/se/setokenadj.c"
+#include "ntos/se/seprivilege.c"
 #include <hostrt.h>
 #include <sys/mman.h>
 #include <unistd.h>
+
+#define NOTIFY   SEP_PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE)
+#define SHUTDOWN SEP_PRIVILEGE_BIT(SE_SHUTDOWN_PRIVILEGE)
 
 POBJECT_TYPE SeTokenObjectType;
 static SID User = {SID_REVISION, 1, {SECURITY_NT_AUTHORITY}, {SECURITY_LOCAL_SYSTEM_RID}};
 static SID Group = {SID_REVISION, 1, {SECURITY_WORLD_SID_AUTHORITY}, {SECURITY_WORLD_RID}};
 static SID_AND_ATTRIBUTES Holders[2];
-static LUID_AND_ATTRIBUTES Privileges[2];
 static TOKEN Token;
 static PUCHAR Caller;
 static SIZE_T PageSize;
@@ -55,7 +58,6 @@ VOID SepReleaseTokenLock(PTOKEN Subject)
 }
 
 VOID SepNoteTokenPrivilegeFlags(PTOKEN Subject) { HOST_CHECK(Locked == 1); }
-VOID SepDropTokenPrivilege(PTOKEN Subject, ULONG Index) { HOST_CHECK_MSG(FALSE, "nothing is removed here"); }
 VOID NTAPI ExAllocateLocallyUniqueId(PLUID Luid) { Luid->LowPart = ++Identities; }
 
 NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK DesiredAccess, POBJECT_TYPE ObjectType, KPROCESSOR_MODE AccessMode, PVOID *Object, POBJECT_HANDLE_INFORMATION HandleInformation)
@@ -83,12 +85,11 @@ static VOID Reset(BOOLEAN Lost)
     AnswerLost = Lost;
     Protect(0, PROT_READ | PROT_WRITE);
     memset(Caller, 0xcc, 2 * PageSize);
-    Privileges[0] = (LUID_AND_ATTRIBUTES){{SE_CHANGE_NOTIFY_PRIVILEGE, 0}, SE_PRIVILEGE_ENABLED_BY_DEFAULT | SE_PRIVILEGE_ENABLED};
-    Privileges[1] = (LUID_AND_ATTRIBUTES){{SE_SHUTDOWN_PRIVILEGE, 0}, 0};
     Holders[0] = (SID_AND_ATTRIBUTES){&User, 0};
     Holders[1] = (SID_AND_ATTRIBUTES){&Group, SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_ENABLED};
-    Token.Privileges = Privileges;
-    Token.PrivilegeCount = RTL_NUMBER_OF(Privileges);
+    Token.Privileges.Present = NOTIFY | SHUTDOWN;
+    Token.Privileges.Enabled = NOTIFY;
+    Token.Privileges.EnabledByDefault = NOTIFY;
     Token.UserAndGroups = Holders;
     Token.UserAndGroupCount = RTL_NUMBER_OF(Holders);
     Token.ModifiedId.LowPart = 0;
@@ -107,8 +108,9 @@ static VOID CheckPrivileges(BOOLEAN DisableAll, BOOLEAN Lost)
     Status = NtAdjustPrivilegesToken(NULL, DisableAll, DisableAll ? NULL : &Wanted, (ULONG)PageSize, Previous, Length);
     HOST_CHECK_MSG(Status == (Lost ? STATUS_ACCESS_VIOLATION : STATUS_SUCCESS), "privileges, disable all %u, answer lost %u: status 0x%x", DisableAll, Lost, Status);
     HOST_CHECK(*Length == FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges) + sizeof(LUID_AND_ATTRIBUTES));
-    HOST_CHECK(Privileges[0].Attributes == SE_PRIVILEGE_ENABLED_BY_DEFAULT);
-    HOST_CHECK(Privileges[1].Attributes == 0);
+    HOST_CHECK(Token.Privileges.Present == (NOTIFY | SHUTDOWN));
+    HOST_CHECK(Token.Privileges.Enabled == 0);
+    HOST_CHECK(Token.Privileges.EnabledByDefault == NOTIFY);
     HOST_CHECK(Token.ModifiedId.LowPart == Identities && Identities != 0);
     HOST_CHECK(Locked == 0);
     HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
@@ -157,7 +159,7 @@ static VOID CheckTooSmall(VOID)
     Status = NtAdjustGroupsToken(NULL, FALSE, &Wanted, sizeof(TOKEN_GROUPS), (PTOKEN_GROUPS)Caller, Length);
     HOST_CHECK(Status == STATUS_BUFFER_TOO_SMALL);
     HOST_CHECK(*Length == sizeof(TOKEN_GROUPS) + RtlLengthSid(&Group));
-    HOST_CHECK(Privileges[0].Attributes == (SE_PRIVILEGE_ENABLED_BY_DEFAULT | SE_PRIVILEGE_ENABLED));
+    HOST_CHECK(Token.Privileges.Enabled == NOTIFY);
     HOST_CHECK(Holders[1].Attributes == (SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_ENABLED));
     HOST_CHECK(Token.ModifiedId.LowPart == 0);
     HOST_CHECK(Caller[0] == 0xcc);
