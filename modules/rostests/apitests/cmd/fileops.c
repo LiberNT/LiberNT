@@ -604,50 +604,114 @@ START_TEST(movevolume)
     CleanupDirs();
 }
 
+#define MISSING_HELP_TOPIC "zzNoSuchCmd123"
+
 static VOID
-CheckHelpTopic(PCSTR Command, PCSTR Windows, PCSTR LiberNT, DWORD Exit)
+CheckHelpTopic(PCSTR Command, PCSTR Expected, DWORD Exit)
 {
     CMD_RESULT Result;
 
     if (!RunCmd(Command, NULL, &Result))
         return;
-    ok(strstr(Result.Out, Windows) || strstr(Result.Out, LiberNT), "%s printed %s\n", Command, Result.Out);
+    ok(!strcmp(Result.Out, Expected), "%s printed %s\n", Command, Result.Out);
     ok(!*Result.Err, "%s wrote %s to stderr\n", Command, Result.Err);
     ok(Result.Exit == Exit, "%s returned %lu\n", Command, Result.Exit);
 }
 
+static VOID
+CheckMissingHelpTopic(PCSTR Command, PCSTR Control, PCSTR Topic)
+{
+    CHAR Expected[FILEOPS_OUTPUT_SIZE];
+    PCSTR Marker;
+    SIZE_T Prefix, TopicLength, TailLength;
+
+    Marker = strstr(Control, MISSING_HELP_TOPIC);
+    if (Marker)
+    {
+        Prefix = Marker - Control;
+        TopicLength = strlen(Topic);
+        TailLength = strlen(Marker + strlen(MISSING_HELP_TOPIC));
+        if (Prefix + TopicLength + TailLength + 1 <= sizeof(Expected))
+        {
+            memcpy(Expected, Control, Prefix);
+            memcpy(Expected + Prefix, Topic, TopicLength);
+            memcpy(Expected + Prefix + TopicLength, Marker + strlen(MISSING_HELP_TOPIC), TailLength + 1);
+        }
+        else
+        {
+            Expected[0] = ANSI_NULL;
+        }
+    }
+    else
+    {
+        StringCbCopyA(Expected, sizeof(Expected), Control);
+    }
+    CheckHelpTopic(Command, Expected, 0);
+}
+
 START_TEST(helpcmd)
 {
-    static const CHAR Usage[] = "HELP [command]";
-    static const CHAR Topic[] = "HELP <command> shows brief help";
-    static const CHAR Unsupported[] = "not supported by the help utility";
-    static const CHAR Missing[] = "No help available for";
+    CMD_RESULT AllHelp, UsageHelp, EchoHelp, MissingHelp;
+    CHAR Command[MAX_PATH];
 
     if (!SetupDirs("h"))
         return;
 
-    CheckHelpTopic("help", "For more information on a specific command", "CMD built-in commands are", 1);
-    CheckHelpTopic("help /?", Usage, Topic, 1);
-    CheckHelpTopic("help help", Usage, Topic, 1);
-    CheckHelpTopic("help echo", "ECHO [ON | OFF]", "ECHO <string> displays", 1);
-    CheckHelpTopic("help \"echo\"", "ECHO [ON | OFF]", "ECHO <string> displays", 1);
-    CheckHelpTopic("help nope", Unsupported, Missing, 0);
-    CheckHelpTopic("help /?x", Unsupported, Missing, 0);
-    CheckHelpTopic("help /?foo", Unsupported, Missing, 0);
+    StringCbPrintfA(Command, sizeof(Command), "help %s", MISSING_HELP_TOPIC);
+    if (!RunCmd("help", NULL, &AllHelp) ||
+        !RunCmd("help /?", NULL, &UsageHelp) ||
+        !RunCmd("help echo", NULL, &EchoHelp) ||
+        !RunCmd(Command, NULL, &MissingHelp))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(*AllHelp.Out, "help printed no output\n");
+    ok(*UsageHelp.Out, "help /? printed no output\n");
+    ok(*EchoHelp.Out, "help echo printed no output\n");
+    ok(*MissingHelp.Out, "help %s printed no output\n", MISSING_HELP_TOPIC);
+    ok(!*AllHelp.Err, "help wrote %s to stderr\n", AllHelp.Err);
+    ok(!*UsageHelp.Err, "help /? wrote %s to stderr\n", UsageHelp.Err);
+    ok(!*EchoHelp.Err, "help echo wrote %s to stderr\n", EchoHelp.Err);
+    ok(!*MissingHelp.Err, "help %s wrote %s to stderr\n", MISSING_HELP_TOPIC, MissingHelp.Err);
+    ok(AllHelp.Exit == 1, "help returned %lu\n", AllHelp.Exit);
+    ok(UsageHelp.Exit == 1, "help /? returned %lu\n", UsageHelp.Exit);
+    ok(EchoHelp.Exit == 1, "help echo returned %lu\n", EchoHelp.Exit);
+    ok(MissingHelp.Exit == 0, "help %s returned %lu\n", MISSING_HELP_TOPIC, MissingHelp.Exit);
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        ok(strstr(AllHelp.Out, "For more information on a specific command") || strstr(AllHelp.Out, "CMD built-in commands are"),
+           "help printed %s\n", AllHelp.Out);
+        ok(strstr(UsageHelp.Out, "HELP [command]") || strstr(UsageHelp.Out, "HELP <command> shows brief help"),
+           "help /? printed %s\n", UsageHelp.Out);
+        ok(strstr(EchoHelp.Out, "ECHO [ON | OFF]") || strstr(EchoHelp.Out, "ECHO <string> displays"),
+           "help echo printed %s\n", EchoHelp.Out);
+        ok(strstr(MissingHelp.Out, "not supported by the help utility") || strstr(MissingHelp.Out, "No help available for"),
+           "help %s printed %s\n", MISSING_HELP_TOPIC, MissingHelp.Out);
+    }
 
-    CheckHelpTopic("help echo extra", Usage, Topic, 1);
-    CheckHelpTopic("help echo /?", Usage, Topic, 1);
-    CheckHelpTopic("help \"echo\" extra", Usage, Topic, 1);
-    CheckHelpTopic("help nope extra", Usage, Topic, 1);
-    CheckHelpTopic("help / ?", Usage, Topic, 1);
-    CheckHelpTopic("help /? /?", Usage, Topic, 1);
+    CheckHelpTopic("help", AllHelp.Out, 1);
+    CheckHelpTopic("help /?", UsageHelp.Out, 1);
+    CheckHelpTopic("help help", UsageHelp.Out, 1);
+    CheckHelpTopic("help echo", EchoHelp.Out, 1);
+    CheckHelpTopic("help \"echo\"", EchoHelp.Out, 1);
+    CheckMissingHelpTopic("help nope", MissingHelp.Out, "nope");
+    CheckMissingHelpTopic("help /?x", MissingHelp.Out, "/?x");
+    CheckMissingHelpTopic("help /?foo", MissingHelp.Out, "/?foo");
 
-    CheckHelpTopic("help echo,extra", Unsupported, Missing, 0);
-    CheckHelpTopic("help echo=extra", Unsupported, Missing, 0);
-    CheckHelpTopic("help ;echo", Unsupported, Missing, 0);
-    CheckHelpTopic("help ,echo", Unsupported, Missing, 0);
-    CheckHelpTopic("help =echo", Unsupported, Missing, 0);
-    CheckHelpTopic("help \"\"", Unsupported, Missing, 0);
-    CheckHelpTopic("help \"echo extra\"", Unsupported, Missing, 0);
+    CheckHelpTopic("help echo extra", UsageHelp.Out, 1);
+    CheckHelpTopic("help echo /?", UsageHelp.Out, 1);
+    CheckHelpTopic("help \"echo\" extra", UsageHelp.Out, 1);
+    CheckHelpTopic("help nope extra", UsageHelp.Out, 1);
+    CheckHelpTopic("help / ?", UsageHelp.Out, 1);
+    CheckHelpTopic("help /? /?", UsageHelp.Out, 1);
+
+    CheckMissingHelpTopic("help echo,extra", MissingHelp.Out, "echo,extra");
+    CheckMissingHelpTopic("help echo=extra", MissingHelp.Out, "echo=extra");
+    CheckMissingHelpTopic("help ;echo", MissingHelp.Out, ";echo");
+    CheckMissingHelpTopic("help ,echo", MissingHelp.Out, ",echo");
+    CheckMissingHelpTopic("help =echo", MissingHelp.Out, "=echo");
+    CheckMissingHelpTopic("help \"\"", MissingHelp.Out, "");
+    CheckMissingHelpTopic("help \"echo extra\"", MissingHelp.Out, "echo extra");
     CleanupDirs();
 }
