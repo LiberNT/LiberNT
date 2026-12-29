@@ -60,3 +60,7 @@ extern HRESULT xpath_parse_selection_namespaces(const WCHAR *value, struct domdo
 extern struct xpath_object * xpath_eval(const WCHAR *str, struct xpath_context *ctx);
 extern void xpath_free_object(struct xpath_object *obj);
 extern WCHAR *xpath_translate_function(const WCHAR *to, const WCHAR *from, const WCHAR *str);
+#ifdef __LIBERNT__
+extern bool msxsl_string_compare(const WCHAR *left, const WCHAR *right, const WCHAR *language,
+        const WCHAR *options, double *result);
+#endif
