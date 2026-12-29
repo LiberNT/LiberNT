@@ -27,6 +27,7 @@ HRESULT WINAPI IsDeveloperModeEnabled(_Out_ BOOL *Enabled);
 #define OPTION_PRESERVE_DATA 0x1000
 #define REGISTER_OPTIONS \
     (OPTION_FORCE_SHUTDOWN | OPTION_DEVELOPMENT_MODE | OPTION_ALL_RESOURCES | OPTION_FORCE_TARGET_SHUTDOWN)
+#define ADD_OPTIONS (OPTION_FORCE_SHUTDOWN | OPTION_ALL_RESOURCES | OPTION_FORCE_TARGET_SHUTDOWN)
 
 /* The publisher attribute that marks an unsigned package, from "Create an unsigned MSIX package" on Microsoft Learn */
 #define UNSIGNED_PUBLISHER L"OID.2.25.311729368913984317654407730594956997722=1"
@@ -41,6 +42,10 @@ typedef struct _DEPLOYMENT
     BYTE Hash[APPX_HASH_SIZE];
     WCHAR Folder[APPX_PATH_SIZE];
     WCHAR RealFolder[APPX_PATH_SIZE];
+    /* NULL for an unpacked package */
+    PAPPX_SOURCE Source;
+    APPX_SOURCE_INFO Info;
+    PWSTR StagedFolder;
 } DEPLOYMENT, *PDEPLOYMENT;
 
 SRWLOCK AppxDeploymentLock = SRWLOCK_INIT;
@@ -197,9 +202,8 @@ ReadManifestFile(
     return hr;
 }
 
-static
 BOOL
-IsArchitectureSupported(
+AppxIsArchitectureSupported(
     _In_ PCWSTR Architecture)
 {
     static const struct
@@ -271,28 +275,24 @@ BuildNames(
 
 static
 HRESULT
-LoadPackage(
+CheckPackage(
     _Inout_ PDEPLOYMENT Deployment,
-    _In_ PCWSTR ManifestPath,
+    _In_reads_bytes_(Size) const BYTE *Data,
+    _In_ DWORD Size,
     _Out_ HRESULT *Detail,
     _Inout_ PWSTR *Text)
 {
     PAPPX_MANIFEST Manifest = &Deployment->Manifest;
     IStream *Stream;
-    PBYTE Data;
-    DWORD Size;
     HRESULT hr;
     BOOL Enabled = FALSE;
     PCWSTR Reserved;
 
-    hr = ReadManifestFile(Deployment->Token, ManifestPath, Deployment->Folder, Deployment->RealFolder, &Data, &Size);
-    if (FAILED(hr))
-        return FAIL(ERROR_INSTALL_OPEN_PACKAGE_FAILED, hr, L"The package manifest %s could not be opened (0x%08lX).", ManifestPath, hr);
-
-    if (!NT_SUCCESS(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, Data, Size, Deployment->Hash, sizeof(Deployment->Hash))))
+    if (!NT_SUCCESS(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, (PBYTE)Data, Size, Deployment->Hash, sizeof(Deployment->Hash))))
         hr = E_FAIL;
+    else
+        hr = S_OK;
     Stream = SUCCEEDED(hr) ? SHCreateMemStream(Data, Size) : NULL;
-    AppxIndexFree(Data);
     if (!Stream)
         return FAIL(ERROR_INSTALL_FAILED, E_OUTOFMEMORY, L"There is not enough memory to read the package manifest.");
     hr = AppxParseManifest(Stream, Manifest);
@@ -302,6 +302,12 @@ LoadPackage(
     if (FAILED(hr))
         return Fail(APPX_E_INVALID_MANIFEST, hr, Detail, Text, L"The package manifest is not valid (0x%08lX).", hr);
 
+    if (Deployment->Source && wcscmp(Manifest->Publisher, Deployment->Info.Signer))
+    {
+        return FAIL(ERROR_INSTALL_OPEN_PACKAGE_FAILED, HRESULT_FROM_WIN32(ERROR_BAD_FORMAT),
+                    L"The publisher %.400s of the package is not the subject %.400s of the certificate that signed it.",
+                    Manifest->Publisher, Deployment->Info.Signer);
+    }
     if (wcsstr(Manifest->Publisher, UNSIGNED_PUBLISHER))
     {
         return FAIL_SAME(ERROR_SIGNED_PACKAGE_INVALID_PUBLISHER_NAMESPACE,
@@ -317,7 +323,7 @@ LoadPackage(
         return FAIL_SAME(ERROR_INSTALL_PREREQUISITE_FAILED, L"The package %s needs another device family or a newer system.",
                          Deployment->FullName);
     }
-    if (!IsArchitectureSupported(Manifest->Architecture))
+    if (!AppxIsArchitectureSupported(Manifest->Architecture))
     {
         return FAIL_SAME(ERROR_INSTALL_WRONG_PROCESSOR_ARCHITECTURE, L"The package %s is for the %s architecture.",
                          Deployment->FullName, Manifest->Architecture);
@@ -328,7 +334,7 @@ LoadPackage(
         return FAIL_SAME(ERROR_INSTALL_RESOLVE_DEPENDENCY_FAILED, L"The package %s depends on %s, which is not installed.",
                          Deployment->FullName, Manifest->Dependency);
     }
-    if (FAILED(IsDeveloperModeEnabled(&Enabled)) || !Enabled)
+    if (!Deployment->Source && (FAILED(IsDeveloperModeEnabled(&Enabled)) || !Enabled))
     {
         return FAIL_SAME(ERROR_INSTALL_POLICY_FAILURE, L"The package %s is not signed and developer mode is off.",
                          Deployment->FullName);
@@ -339,6 +345,51 @@ LoadPackage(
         return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, APPX_E_INVALID_MANIFEST,
                     L"The package %s cannot open %s, which is reserved for the system.", Deployment->FullName, Reserved);
     }
+    return S_OK;
+}
+
+static
+HRESULT
+LoadUnpacked(
+    _Inout_ PDEPLOYMENT Deployment,
+    _In_ PCWSTR ManifestPath,
+    _Out_ HRESULT *Detail,
+    _Inout_ PWSTR *Text)
+{
+    PBYTE Data;
+    DWORD Size;
+    HRESULT hr;
+
+    hr = ReadManifestFile(Deployment->Token, ManifestPath, Deployment->Folder, Deployment->RealFolder, &Data, &Size);
+    if (FAILED(hr))
+        return FAIL(ERROR_INSTALL_OPEN_PACKAGE_FAILED, hr, L"The package manifest %s could not be opened (0x%08lX).", ManifestPath, hr);
+    hr = CheckPackage(Deployment, Data, Size, Detail, Text);
+    AppxIndexFree(Data);
+    return hr;
+}
+
+static
+HRESULT
+LoadSigned(
+    _Inout_ PDEPLOYMENT Deployment,
+    _In_ PCWSTR PackagePath,
+    _Out_ HRESULT *Detail,
+    _Inout_ PWSTR *Text)
+{
+    HRESULT hr, Reason;
+
+    hr = AppxSourceOpen(Deployment->Token, PackagePath, &Deployment->Source, &Reason);
+    if (FAILED(hr))
+        return Fail(hr, Reason, Detail, Text, L"The package %s could not be opened or its signature is not valid (0x%08lX).", PackagePath, Reason);
+    AppxSourceGetInfo(Deployment->Source, &Deployment->Info);
+    hr = CheckPackage(Deployment, Deployment->Info.Manifest, Deployment->Info.ManifestSize, Detail, Text);
+    if (FAILED(hr))
+        return hr;
+    hr = AppxStageGetPath(Deployment->FullName, Deployment->Folder, ARRAYSIZE(Deployment->Folder));
+    if (FAILED(hr))
+        return FAIL(ERROR_INSTALL_FAILED, hr, L"The folder for packages could not be found (0x%08lX).", hr);
+    /* Programs get this path, and many do not expect the prefix */
+    MoveMemory(Deployment->Folder, Deployment->Folder + 4, (wcslen(Deployment->Folder + 4) + 1) * sizeof(WCHAR));
     return S_OK;
 }
 
@@ -373,70 +424,6 @@ MakeFolder(
     if (Created)
         *Created = Made;
     return Made || GetLastError() == ERROR_ALREADY_EXISTS ? S_OK : LastErrorResult();
-}
-
-/* Empties the tree without recursion, which its depth could exhaust, and removes a link instead of following it */
-static
-HRESULT
-DeleteTree(
-    _Inout_updates_(APPX_PATH_SIZE) PWSTR Path)
-{
-    const SIZE_T Root = wcslen(Path);
-    WIN32_FIND_DATAW Data;
-    HRESULT hr = S_OK;
-    SIZE_T Length;
-    BOOL Entered;
-    HANDLE Find;
-
-    Data.dwFileAttributes = GetFileAttributesW(Path);
-    if (Data.dwFileAttributes == INVALID_FILE_ATTRIBUTES)
-        return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND ? S_OK : LastErrorResult();
-    if (Data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
-        return RemoveDirectoryW(Path) ? S_OK : LastErrorResult();
-
-    for (;;)
-    {
-        Length = wcslen(Path);
-        assert(Length >= Root);
-        hr = StringCchCatW(Path, APPX_PATH_SIZE, L"\\*");
-        if (FAILED(hr))
-            return hr;
-        Find = FindFirstFileW(Path, &Data);
-        Path[Length] = UNICODE_NULL;
-        if (Find == INVALID_HANDLE_VALUE)
-            return LastErrorResult();
-        Entered = FALSE;
-        do
-        {
-            if (!wcscmp(Data.cFileName, L".") || !wcscmp(Data.cFileName, L".."))
-                continue;
-            hr = StringCchCatW(Path, APPX_PATH_SIZE, L"\\");
-            if (SUCCEEDED(hr))
-                hr = StringCchCatW(Path, APPX_PATH_SIZE, Data.cFileName);
-            if (FAILED(hr))
-                break;
-            if (Data.dwFileAttributes & FILE_ATTRIBUTE_READONLY)
-                SetFileAttributesW(Path, Data.dwFileAttributes & ~FILE_ATTRIBUTE_READONLY);
-            if ((Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(Data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-            {
-                Entered = TRUE;
-                break;
-            }
-            if (!((Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? RemoveDirectoryW(Path) : DeleteFileW(Path)))
-                hr = LastErrorResult();
-            Path[Length] = UNICODE_NULL;
-        } while (SUCCEEDED(hr) && FindNextFileW(Find, &Data));
-        FindClose(Find);
-        if (FAILED(hr))
-            return hr;
-        if (Entered)
-            continue;
-        if (!RemoveDirectoryW(Path))
-            return LastErrorResult();
-        if (Length == Root)
-            return S_OK;
-        *wcsrchr(Path, L'\\') = UNICODE_NULL;
-    }
 }
 
 /* The folder belongs to the user and lies where the user can put links, so only the user's own rights are used on it */
@@ -487,7 +474,7 @@ ChangeDataFolder(
     {
         hr = GetDataFolder(Token, Family, Path);
         if (SUCCEEDED(hr))
-            hr = DeleteTree(Path);
+            hr = AppxDeleteTree(Path);
     }
     RevertToSelf();
     AppxIndexFree(Path);
@@ -690,6 +677,32 @@ FindFamily(
     return ERROR_SUCCESS;
 }
 
+/* Whether the files of a signed package are there. The same version with other contents is another package. */
+static
+HRESULT
+FindFiles(
+    _In_ const DEPLOYMENT *Deployment,
+    _Out_ PBOOL Found,
+    _Out_ HRESULT *Detail,
+    _Inout_ PWSTR *Text)
+{
+    BYTE Hash[APPX_BLOCK_MAP_HASH_SIZE];
+    LONG Error;
+
+    *Found = AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, Deployment->FullName) == APPX_STATE_READY;
+    if (!*Found)
+        return S_OK;
+    Error = AppxIndexReadBlockMapHash(Deployment->FullName, Hash);
+    if (Error == ERROR_SUCCESS && !memcmp(Hash, Deployment->Info.BlockMapHash, sizeof(Hash)))
+        return S_OK;
+    if (Error != ERROR_SUCCESS && Error != ERROR_FILE_NOT_FOUND)
+    {
+        return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
+                    L"The package index could not be read (error %ld).", Error);
+    }
+    return FAIL_SAME(ERROR_PACKAGE_ALREADY_EXISTS, L"The package %s is already installed with other contents.", Deployment->FullName);
+}
+
 /* An installed package can be registered over once none of its applications runs */
 static
 HRESULT
@@ -746,6 +759,7 @@ RegisterExtensions(
                 L"The file types and protocols of the package %s could not be registered (error %ld).", Deployment->FullName, Error);
 }
 
+/* Returns S_FALSE, having changed nothing, when the files of a signed package have to be extracted first */
 static
 HRESULT
 RegisterLocked(
@@ -759,12 +773,12 @@ RegisterLocked(
     ULARGE_INTEGER Time;
     FILETIME Now;
     PWSTR Path;
-    BOOL Found, Created;
+    BOOL Found = FALSE, Created;
     HRESULT hr;
     LONG Error;
 
     Error = AppxIndexRecover();
-    if (Error == ERROR_SUCCESS)
+    if (Error == ERROR_SUCCESS && !Deployment->Source)
         Error = FindOtherOwner(Deployment, &Found);
     if (Error == ERROR_SUCCESS && Found)
     {
@@ -791,7 +805,19 @@ RegisterLocked(
         return FAIL_SAME(ERROR_INSTALL_PACKAGE_DOWNGRADE, L"The package %s cannot replace the newer %s.",
                          Deployment->FullName, Installed);
     }
-    if (CompareStringOrdinal(Installed, -1, Deployment->FullName, -1, TRUE) == CSTR_EQUAL)
+    if (Deployment->Source)
+    {
+        hr = FindFiles(Deployment, &Found, Detail, Text);
+        if (FAILED(hr))
+            return hr;
+        if (!Found && !Deployment->StagedFolder)
+            return S_FALSE;
+        if (CompareStringOrdinal(Installed, -1, Deployment->FullName, -1, TRUE) == CSTR_EQUAL)
+            return RegisterExtensions(Deployment, Detail, Text);
+        Entry.BlockMapHash = Deployment->Info.BlockMapHash;
+        Entry.StagedFolder = Deployment->StagedFolder;
+    }
+    else if (CompareStringOrdinal(Installed, -1, Deployment->FullName, -1, TRUE) == CSTR_EQUAL)
     {
         Error = AppxIndexReadString(Installed, APPX_VALUE_PATH, &Path);
         if (Error != ERROR_SUCCESS)
@@ -857,27 +883,38 @@ RegisterLocked(
     return hr;
 }
 
+static
 HRESULT
-AppxDeployRegister(
+ExtractPackage(
+    _Inout_ PDEPLOYMENT Deployment,
+    _Out_ HRESULT *Detail,
+    _Inout_ PWSTR *Text)
+{
+    HRESULT hr;
+
+    hr = AppxStageExtract(Deployment->Source, Deployment->FullName, &Deployment->StagedFolder);
+    if (hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL))
+        return FAIL(ERROR_INSTALL_OUT_OF_DISK_SPACE, hr, L"There is not enough space on the disk for the package %s.", Deployment->FullName);
+    if (hr == APPX_E_BLOCK_HASH_INVALID || hr == APPX_E_CORRUPT_CONTENT)
+        return Fail(hr, hr, Detail, Text, L"The contents of the package %s are damaged (0x%08lX).", Deployment->FullName, hr);
+    if (FAILED(hr))
+        return FAIL(ERROR_INSTALL_FAILED, hr, L"The files of the package %s could not be written (0x%08lX).", Deployment->FullName, hr);
+    return S_OK;
+}
+
+static
+HRESULT
+Deploy(
     _In_ HANDLE Token,
-    _In_ PCWSTR ManifestPath,
+    _In_ PCWSTR Path,
+    _In_ BOOL Signed,
     _In_ DWORD Options,
     _Out_ HRESULT *Detail,
-    _Outptr_result_maybenull_ PWSTR *Text)
+    _Inout_ PWSTR *Text)
 {
     PDEPLOYMENT Deployment;
     HRESULT hr;
     LONG Error;
-
-    *Detail = S_OK;
-    *Text = NULL;
-    if (!(Options & OPTION_DEVELOPMENT_MODE))
-        return FAIL(ERROR_INSTALL_FAILED, E_INVALIDARG, L"An unpacked package is registered in development mode only.");
-    if (Options & ~REGISTER_OPTIONS)
-    {
-        return FAIL(ERROR_INSTALL_FAILED, HRESULT_FROM_WIN32(ERROR_DEPLOYMENT_OPTION_NOT_SUPPORTED),
-                    L"The deployment options 0x%lX are not supported.", Options & ~REGISTER_OPTIONS);
-    }
 
     Deployment = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Deployment));
     if (!Deployment)
@@ -887,16 +924,62 @@ AppxDeployRegister(
     if (Error != ERROR_SUCCESS)
         hr = FAIL(ERROR_INSTALL_FAILED, HRESULT_FROM_WIN32(Error), L"The calling user could not be read (error %ld).", Error);
     else
-        hr = LoadPackage(Deployment, ManifestPath, Detail, Text);
-    if (SUCCEEDED(hr))
+        hr = Signed ? LoadSigned(Deployment, Path, Detail, Text) : LoadUnpacked(Deployment, Path, Detail, Text);
+    while (SUCCEEDED(hr))
     {
         AcquireSRWLockExclusive(&AppxDeploymentLock);
         hr = RegisterLocked(Deployment, Options, Detail, Text);
         ReleaseSRWLockExclusive(&AppxDeploymentLock);
+        if (hr != S_FALSE)
+            break;
+        /* Applications can start while the files are written */
+        assert(Signed && !Deployment->StagedFolder);
+        hr = ExtractPackage(Deployment, Detail, Text);
     }
+    /* Nothing is left there once the package is installed */
+    AppxStageDiscard(Deployment->StagedFolder);
+    AppxSourceClose(Deployment->Source);
     AppxFreeManifest(&Deployment->Manifest);
     HeapFree(GetProcessHeap(), 0, Deployment);
     return hr;
+}
+
+HRESULT
+AppxDeployRegister(
+    _In_ HANDLE Token,
+    _In_ PCWSTR ManifestPath,
+    _In_ DWORD Options,
+    _Out_ HRESULT *Detail,
+    _Outptr_result_maybenull_ PWSTR *Text)
+{
+    *Detail = S_OK;
+    *Text = NULL;
+    if (!(Options & OPTION_DEVELOPMENT_MODE))
+        return FAIL(ERROR_INSTALL_FAILED, E_INVALIDARG, L"An unpacked package is registered in development mode only.");
+    if (Options & ~REGISTER_OPTIONS)
+    {
+        return FAIL(ERROR_INSTALL_FAILED, HRESULT_FROM_WIN32(ERROR_DEPLOYMENT_OPTION_NOT_SUPPORTED),
+                    L"The deployment options 0x%lX are not supported.", Options & ~REGISTER_OPTIONS);
+    }
+    return Deploy(Token, ManifestPath, FALSE, Options, Detail, Text);
+}
+
+HRESULT
+AppxDeployAdd(
+    _In_ HANDLE Token,
+    _In_ PCWSTR PackagePath,
+    _In_ DWORD Options,
+    _Out_ HRESULT *Detail,
+    _Outptr_result_maybenull_ PWSTR *Text)
+{
+    *Detail = S_OK;
+    *Text = NULL;
+    if (Options & ~ADD_OPTIONS)
+    {
+        return FAIL(ERROR_INSTALL_FAILED, HRESULT_FROM_WIN32(ERROR_DEPLOYMENT_OPTION_NOT_SUPPORTED),
+                    L"The deployment options 0x%lX are not supported.", Options & ~ADD_OPTIONS);
+    }
+    return Deploy(Token, PackagePath, TRUE, Options, Detail, Text);
 }
 
 static

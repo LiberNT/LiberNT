@@ -143,7 +143,7 @@ DeleteKeys(
     }
 }
 
-/* The entry stops being ready before its values go away */
+/* The entry stops being ready before its files and its values go away */
 static
 LONG
 DeleteEntry(
@@ -152,6 +152,7 @@ DeleteEntry(
     _In_ PCWSTR FullName)
 {
     WCHAR Parent[ARRAYSIZE(APPX_INDEX_PACKAGES) + APPX_INDEX_NAME_SIZE];
+    BYTE Hash[APPX_BLOCK_MAP_HASH_SIZE];
     LONG Error;
     HKEY Key;
 
@@ -164,6 +165,14 @@ DeleteEntry(
     RegCloseKey(Key);
     if (Error != ERROR_SUCCESS)
         return Error;
+
+    /* The entry stays while its folder does, so that recovery tries again */
+    if (!Sid && AppxIndexReadBlockMapHash(FullName, Hash) != ERROR_FILE_NOT_FOUND)
+    {
+        Error = AppxStageRemove(FullName);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+    }
 
     if (FAILED(StringCchPrintfW(Parent, ARRAYSIZE(Parent), L"%s%s%s", Root, Sid ? L"\\" : L"", Sid ? Sid : L"")))
         return ERROR_INVALID_PARAMETER;
@@ -236,6 +245,15 @@ AppxIndexStage(
         Error = RegSetValueExW(Key, APPX_VALUE_MANIFEST_HASH, 0, REG_BINARY, Entry->ManifestHash, sizeof(Entry->ManifestHash));
     if (Error == ERROR_SUCCESS)
         Error = WriteApplications(Key, Manifest);
+    if (Error == ERROR_SUCCESS && Entry->BlockMapHash)
+    {
+        /* The entry has to be on the disk before the folder, for recovery to know that the folder is to be deleted */
+        Error = RegSetValueExW(Key, APPX_VALUE_BLOCK_MAP_HASH, 0, REG_BINARY, Entry->BlockMapHash, APPX_BLOCK_MAP_HASH_SIZE);
+        if (Error == ERROR_SUCCESS)
+            Error = RegFlushKey(Key);
+        if (Error == ERROR_SUCCESS)
+            Error = AppxStageCommit(Entry->StagedFolder, Entry->FullName);
+    }
     if (Error == ERROR_SUCCESS)
         Error = SetState(Key, APPX_STATE_READY);
     RegCloseKey(Key);
@@ -329,17 +347,20 @@ AppxIndexUpdate(
     _In_opt_ PCWSTR OldFullName,
     _In_ ULONGLONG InstallTime)
 {
+    /* Another user can have the same package already */
+    const BOOL Shared = Entry->BlockMapHash && AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, Entry->FullName) == APPX_STATE_READY;
     LONG Error;
 
     assert(!OldFullName || (AppxNameSameSlot(OldFullName, Entry->FullName) &&
                             AppxNameVersion(OldFullName) <= AppxNameVersion(Entry->FullName)));
-    Error = AppxIndexStage(Entry);
+    Error = Shared ? ERROR_SUCCESS : AppxIndexStage(Entry);
     if (Error != ERROR_SUCCESS)
         return Error;
     Error = AppxIndexRegister(Sid, Entry->FullName, InstallTime);
     if (Error != ERROR_SUCCESS)
     {
-        DeleteEntry(APPX_INDEX_PACKAGES, NULL, Entry->FullName);
+        if (!Shared)
+            DeleteEntry(APPX_INDEX_PACKAGES, NULL, Entry->FullName);
         return Error;
     }
     /* The update is committed here: readers prefer the new version and recovery removes an old one that stays */

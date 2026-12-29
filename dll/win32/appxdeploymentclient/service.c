@@ -187,7 +187,9 @@ HRESULT deployment_service_call( enum deployment_action action, const WCHAR *tar
     {
         RpcTryExcept
         {
-            if (action == DEPLOYMENT_REGISTER)
+            if (action == DEPLOYMENT_ADD)
+                code = AppxRpcAdd( binding, target, options, &extended, &message );
+            else if (action == DEPLOYMENT_REGISTER)
                 code = AppxRpcRegister( binding, target, options, &extended, &message );
             else
                 code = AppxRpcRemove( binding, target, options, &extended, &message );

@@ -26,6 +26,15 @@ interface IAppxDeployment
 
     LONG
     __stdcall
+    AppxRpcAdd(
+        [in] handle_t Binding,
+        [in, ref, string] const WCHAR *PackagePath,
+        [in] DWORD Options,
+        [out, ref] LONG *Detail,
+        [out, ref, string] WCHAR **Text);
+
+    LONG
+    __stdcall
     AppxRpcRemove(
         [in] handle_t Binding,
         [in, ref, string] const WCHAR *FullName,
