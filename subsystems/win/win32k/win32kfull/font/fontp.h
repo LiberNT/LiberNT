@@ -227,13 +227,6 @@ WCHAR *W32kFontWcsdup(const WCHAR *String);
 const char *W32kFontDebugW(const WCHAR *String, int Length);
 const char *W32kFontDebugA(const char *String, int Length);
 
-#define malloc(s) W32kFontAlloc((s), FALSE)
-#define calloc(n, s) W32kFontAlloc((SIZE_T)(n) * (SIZE_T)(s), TRUE)
-#define realloc(p, s) W32kFontRealloc((p), (s))
-#define free(p) W32kFontFree(p)
-#define wcsdup(s) W32kFontWcsdup(s)
-#define strdupW(s) W32kFontWcsdup(s)
-
 #define lstrlenW(s) ((INT)wcslen(s))
 #define lstrcpyW(d, s) wcscpy((d), (s))
 #define lstrcatW(d, s) wcscat((d), (s))

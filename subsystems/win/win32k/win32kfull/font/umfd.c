@@ -384,7 +384,7 @@ W32kUmfdApplyName(
     W32kUmfdCopyName(Current, *Slot);
     if (wcscmp(Current, Value) == 0)
         return;
-    free(*Slot);
+    W32kFontFree(*Slot);
     *Slot = Value[0] != 0 ? (char *)W32kFontWcsdup(Value) : NULL;
 }
 
@@ -977,7 +977,7 @@ static UINT umfd_get_kerning_pairs(struct gdi_font *font, KERNINGPAIR **pairs)
         Room = Count * sizeof(KERNINGPAIR);
         Request->Arg[0] = Count;
         Reply = Room <= W32K_UMFD_MAX_DATA ? W32kUmfdFontCall(Request, font, Room, FALSE) : NULL;
-        if (Reply != NULL && Reply->Result == Count && Reply->DataSize == Room && (*pairs = malloc(Room)) != NULL)
+        if (Reply != NULL && Reply->Result == Count && Reply->DataSize == Room && (*pairs = W32kFontAlloc(Room, FALSE)) != NULL)
             RtlCopyMemory(*pairs, W32K_UMFD_REPLY_DATA(Reply), Room);
         else
             Count = 0;
