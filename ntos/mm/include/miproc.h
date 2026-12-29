@@ -95,6 +95,7 @@ VOID MiProcessSetForeground(_Inout_ PMI_PROCESS Process, _In_ BOOLEAN Foreground
 VOID MiProcessSetCritical(_Inout_ PMI_PROCESS Process, _In_ BOOLEAN Critical);
 MI_TRIM_CLASS MiProcessTrimClass(_In_ PMI_PROCESS Process);
 ULONG MiProcessEmptyWorkingSet(_Inout_ PMI_PROCESS Process);
+VOID MiEmptyWorkingSets(_Inout_ PMI_PROCESS_MANAGER Manager);
 
 ULONG MiWriteBackPages(_Inout_ PMI_SYSTEM System, _In_ PMI_PROCESS_MANAGER Manager, _In_ ULONG MaximumPages);
 ULONG MiBalanceMemory(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager);
