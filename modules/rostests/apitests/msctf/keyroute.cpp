@@ -13,7 +13,8 @@ static LONG s_cWndKeyDown, s_cWndChar, s_cWndSysKeyDown, s_cWndSysChar;
 class CRealKeySink : public ITfKeyEventSink
 {
 public:
-    CRealKeySink() : m_vkEat(0) { Reset(); }
+    CRealKeySink() : m_vkEat(0), m_vkBarrier(0), m_hBarrier(CreateEventW(NULL, TRUE, FALSE, NULL)) { Reset(); }
+    ~CRealKeySink() { CloseHandle(m_hBarrier); }
     STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
     {
         if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfKeyEventSink))
@@ -43,6 +44,8 @@ public:
     STDMETHODIMP OnKeyUp(ITfContext *pic, WPARAM wParam, LPARAM lParam, BOOL *pfEaten) override
     {
         m_vkLastUp = wParam;
+        if (wParam == m_vkBarrier)
+            SetEvent(m_hBarrier);
         return Count(&m_cKeyUp, pic, wParam, pfEaten);
     }
     STDMETHODIMP OnPreservedKey(ITfContext *pic, REFGUID rguid, BOOL *pfEaten) override
@@ -58,7 +61,8 @@ public:
         s_cWndKeyDown = s_cWndChar = s_cWndSysKeyDown = s_cWndSysChar = 0;
     }
 
-    WPARAM m_vkEat, m_vkLastDown, m_vkLastUp;
+    WPARAM m_vkEat, m_vkBarrier, m_vkLastDown, m_vkLastUp;
+    HANDLE m_hBarrier;
     BOOL m_fEatPreserved = TRUE;
     LONG m_cTestKeyDown, m_cTestKeyUp, m_cKeyDown, m_cKeyUp, m_cNoContext, m_cPreserved;
 
@@ -71,6 +75,37 @@ private:
         *pfEaten = (wParam == m_vkEat);
         return S_OK;
     }
+};
+
+class CFocusSink : public ITfThreadFocusSink
+{
+public:
+    CFocusSink() : m_hFocus(CreateEventW(NULL, TRUE, FALSE, NULL)) { }
+    ~CFocusSink() { CloseHandle(m_hFocus); }
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfThreadFocusSink))
+        {
+            *ppv = static_cast<ITfThreadFocusSink *>(this);
+            return S_OK;
+        }
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP OnSetThreadFocus() override
+    {
+        SetEvent(m_hFocus);
+        return S_OK;
+    }
+    STDMETHODIMP OnKillThreadFocus() override
+    {
+        ResetEvent(m_hFocus);
+        return S_OK;
+    }
+
+    HANDLE m_hFocus;
 };
 
 static LRESULT CALLBACK RealKeyWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -101,27 +136,21 @@ static void PumpFor(DWORD dwMs)
     }
 }
 
-static BOOL PumpUntil(BOOL (*pfnDone)(HWND), HWND hwnd)
+static BOOL PumpUntilSignaled(HANDLE hEvent)
 {
-    DWORD dwEnd = GetTickCount() + 10000;
+    DWORD dwStart = GetTickCount(), dwElapsed;
     MSG msg;
-    for (;;)
+    while ((dwElapsed = GetTickCount() - dwStart) < 10000)
     {
+        if (MsgWaitForMultipleObjects(1, &hEvent, FALSE, 10000 - dwElapsed, QS_ALLINPUT) != WAIT_OBJECT_0 + 1)
+            break;
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
         {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        LONG cLeft = (LONG)(dwEnd - GetTickCount());
-        if (pfnDone(hwnd) || cLeft <= 0)
-            return pfnDone(hwnd);
-        MsgWaitForMultipleObjects(0, NULL, FALSE, min(cLeft, 50), QS_ALLINPUT);
     }
-}
-
-static BOOL IsServiceActive(HWND hwnd)
-{
-    return g_pTip->tid != 0;
+    return WaitForSingleObject(hEvent, 0) == WAIT_OBJECT_0;
 }
 
 static BOOL HasInput(HWND hwnd)
@@ -129,34 +158,53 @@ static BOOL HasInput(HWND hwnd)
     return GetForegroundWindow() == hwnd && GetFocus() == hwnd;
 }
 
-static ITfKeystrokeMgr *s_pKeyMgr;
-static CRealKeySink *s_pSink;
-
-static BOOL GetsKeys(HWND hwnd)
-{
-    BOOL fEaten;
-    s_pSink->Reset();
-    s_pKeyMgr->TestKeyDown('Z', 1 | (MapVirtualKeyW('Z', MAPVK_VK_TO_VSC) << 16), &fEaten);
-    return s_pSink->m_cTestKeyDown != 0;
-}
-
-static BOOL ClickToFront(HWND hwnd)
+static BOOL ClickWindow(HWND hwnd)
 {
     RECT rc;
-    POINT ptOld;
+    POINT ptOld, ptCenter, ptNow;
     INPUT input[2];
-    GetCursorPos(&ptOld);
-    GetClientRect(hwnd, &rc);
-    MapWindowPoints(hwnd, NULL, (POINT *)&rc, 2);
-    SetCursorPos((rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2);
-    ZeroMemory(input, sizeof(input));
-    input[0].type = input[1].type = INPUT_MOUSE;
-    input[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-    input[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    SendInput(2, input, sizeof(INPUT));
-    BOOL fFront = PumpUntil(HasInput, hwnd);
+    if (!GetCursorPos(&ptOld) || !GetWindowRect(hwnd, &rc))
+        return FALSE;
+    ptCenter.x = (rc.left + rc.right) / 2;
+    ptCenter.y = (rc.top + rc.bottom) / 2;
+    if (!SetCursorPos(ptCenter.x, ptCenter.y))
+        return FALSE;
+    UINT cSent = 0;
+    if (GetCursorPos(&ptNow) && ptNow.x == ptCenter.x && ptNow.y == ptCenter.y && WindowFromPoint(ptCenter) == hwnd)
+    {
+        ZeroMemory(input, sizeof(input));
+        input[0].type = input[1].type = INPUT_MOUSE;
+        input[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        input[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        cSent = SendInput(2, input, sizeof(INPUT));
+        if (cSent == 1)
+            SendInput(1, &input[1], sizeof(INPUT));
+    }
     SetCursorPos(ptOld.x, ptOld.y);
-    return fFront;
+    return cSent == 2;
+}
+
+static BOOL BringToFront(ITfThreadMgr *pThreadMgr, HWND hwnd)
+{
+    CFocusSink focus;
+    ITfSource *pSource = NULL;
+    DWORD dwCookie = TF_INVALID_COOKIE;
+    BOOL fFocus = FALSE;
+    HRESULT hr = pThreadMgr->QueryInterface(IID_ITfSource, (void **)&pSource);
+    if (SUCCEEDED(hr))
+        hr = pSource->AdviseSink(IID_ITfThreadFocusSink, static_cast<ITfThreadFocusSink *>(&focus), &dwCookie);
+    ok_hr(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        if (!HasInput(hwnd))
+            fFocus = ClickWindow(hwnd) && PumpUntilSignaled(focus.m_hFocus);
+        else
+            pThreadMgr->IsThreadFocus(&fFocus);
+        pSource->UnadviseSink(dwCookie);
+    }
+    if (pSource)
+        pSource->Release();
+    return fFocus && HasInput(hwnd);
 }
 
 static void SendRealKey(WORD vk)
@@ -169,13 +217,22 @@ static void SendRealKey(WORD vk)
     input[1] = input[0];
     input[1].ki.dwFlags = KEYEVENTF_KEYUP;
     SendInput(2, input, sizeof(INPUT));
-    PumpFor(300);
+}
+
+static BOOL PassBarrierKey(CRealKeySink *pSink)
+{
+    pSink->m_vkBarrier = 'Z';
+    SendRealKey('Z');
+    BOOL fPassed = PumpUntilSignaled(pSink->m_hBarrier);
+    pSink->m_vkBarrier = 0;
+    return fPassed;
 }
 
 static void CheckRealKey(CRealKeySink *pSink, WORD vk, BOOL fEaten)
 {
     pSink->Reset();
     SendRealKey(vk);
+    PumpFor(300);
     winetest_push_context("key %c", vk);
     ok_long(pSink->m_cTestKeyDown, 0);
     ok_long(pSink->m_cKeyDown, 1);
@@ -308,6 +365,7 @@ START_TEST(keyroute)
         CoUninitialize();
         return;
     }
+    HANDLE hActivated = g_pTip->hActivated = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (Fixture_Init(&fixture, L"abc"))
     {
         fixture.pThreadMgr->AssociateFocus(hwnd, fixture.pDocMgr, &pPrev);
@@ -315,18 +373,16 @@ START_TEST(keyroute)
             pPrev->Release();
         fixture.pThreadMgr->SetFocus(fixture.pDocMgr);
         TestTip_Activate();
-        BOOL fActive = PumpUntil(IsServiceActive, hwnd);
+        BOOL fActive = PumpUntilSignaled(hActivated);
         ok(fActive, "the test text service is not active\n");
         ok_hr(fixture.pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void **)&pKeyMgr), S_OK);
         if (pKeyMgr && fActive)
         {
             ok_hr(pKeyMgr->AdviseKeyEventSink(g_pTip->tid, &sink, TRUE), S_OK);
             sink.m_vkEat = 'Q';
-            BOOL fFront = ClickToFront(hwnd);
+            BOOL fFront = BringToFront(fixture.pThreadMgr, hwnd);
             ok(fFront, "the test window %p did not get the keyboard, %p is in front\n", hwnd, GetForegroundWindow());
-            s_pKeyMgr = pKeyMgr;
-            s_pSink = &sink;
-            ok(PumpUntil(GetsKeys, hwnd), "the test text service gets no keys\n");
+            ok(fFront && PassBarrierKey(&sink), "the test text service gets no keys\n");
             CheckDirectKey(pKeyMgr, &sink, 'J', FALSE, FALSE);
             CheckDirectKey(pKeyMgr, &sink, 'J', TRUE, FALSE);
             CheckDirectKey(pKeyMgr, &sink, 'Q', TRUE, TRUE);
@@ -350,6 +406,8 @@ START_TEST(keyroute)
         TestTip_Deactivate();
     }
     Fixture_Done(&fixture);
+    g_pTip->hActivated = NULL;
+    CloseHandle(hActivated);
     TestTip_Unregister();
     RestoreLayout(hklEnglish, hklOld, ahkl, cLayouts);
     DestroyWindow(hwnd);
