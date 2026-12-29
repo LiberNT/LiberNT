@@ -17186,6 +17186,8 @@ DxgkReleaseLevel3Transition(
     ASSERT(Depth >= 0);
     if (Depth != 0)
         return;
+    /* A transition may have opened submissions again, and a present that met them closed waits for nothing else */
+    DxgkPresentSubmissionsOpened(Adapter);
     Adapter->Level3TransitionOwnerThread = NULL;
     KeMemoryBarrier();
     KeReleaseMutex(&Adapter->Level3TransitionMutex, FALSE);
