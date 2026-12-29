@@ -77,6 +77,15 @@ target_compile_definitions(tcpip_connect_timeout PRIVATE NO_SYS=1 LWIP_TIMERS=0 
 target_compile_features(tcpip_connect_timeout PRIVATE c_std_11)
 add_test(NAME tcpip.connect_timeout COMMAND tcpip_connect_timeout)
 
+set(connect_source "${CMAKE_CURRENT_BINARY_DIR}/connect-source.h")
+host_extract("${connect_source}" SOURCE "${tcpip}/ip/stream/handshake.c" FUNCTIONS BindEndpoint StartConnect StreamConnected)
+add_executable(tcpip_connect_source connect-source.c "${connect_source}")
+target_include_directories(tcpip_connect_source PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+target_compile_definitions(tcpip_connect_source PRIVATE LWIP_IPV6=1 NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0
+    LWIP_SOCKET=0 LWIP_NETCONN=0 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
+target_compile_features(tcpip_connect_source PRIVATE c_std_11)
+add_test(NAME tcpip.connect_source COMMAND tcpip_connect_source)
+
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/icmp.h" CONTENT "")
 add_executable(tcpip_packet ipv4/packet.c "${tcpip}/ip/ipv4/fragment.c"
     "${tcpip}/ip/ipv4/input.c" "${tcpip}/ip/ipv4/output.c" "${tcpip}/ip/ipv4/checksum.c"

@@ -170,8 +170,6 @@ StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, P
     Policy = File->MptcpPolicy;
     Userspace = File->MptcpUserspace;
     Status = BindEndpoint(Connection, &Local, FALSE);
-    if (NT_SUCCESS(Status) && !File->DualStack)
-        File->Address = Local;
     UnlockObject(File);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -236,7 +234,16 @@ StreamConnected(PVOID Context, PTCP_PCB Pcb, err_t Error)
     LockObject(Connection);
     ASSERT(Connection->SocketContext == Pcb);
     if (Error == ERR_OK)
+    {
+        PADDRESS_FILE File = Connection->AddressFile;
+
+        ASSERT(File);
         LibTCPWfpEstablish(Connection, Pcb, TRUE);
+        LockObject(File);
+        if (File->Address.Type == IP_ADDRESS_V4)
+            LibIPAddressFromLwip(MpTcpAddress(Pcb, FALSE), &File->Address);
+        UnlockObject(File);
+    }
     StreamFlush(&Connection->ConnectRequest, TCPTranslateError(Error));
     UnlockObject(Connection);
     return ERR_OK;

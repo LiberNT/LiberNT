@@ -8,6 +8,7 @@ list(APPEND SOURCE
     RefusedConnectClose.c
     RefusedConnectPoll.c
     ConnectPeerName.c
+    ConnectLocalAddress.c
     ConnectionErrors.c
     BusyLoopback.c
     CloseCompletion.c
