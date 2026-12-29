@@ -426,7 +426,8 @@ AtaReqSetFixedSenseData(
 
     // TODO: D_SENSE (fixed or descriptor format) is not supported yet
     RtlZeroMemory(&SenseData, sizeof(SenseData));
-    SenseData.Valid = 1;
+    /* The Information field is only valid once AtaReqSetLbaInformation() stores an address that fits */
+    SenseData.Valid = 0;
     SenseData.ErrorCode = SCSI_SENSE_ERRORCODE_FIXED_CURRENT;
     SenseData.SenseKey = SenseCode.SenseKey;
     SenseData.AdditionalSenseCode = SenseCode.AdditionalSenseCode;
@@ -453,9 +454,12 @@ AtaReqSetLbaInformation(
 
     SenseData = Srb->SenseInfoBuffer;
 
-    if (RTL_CONTAINS_FIELD(SenseData, Srb->SenseInfoBufferLength, Information))
+    /* Fixed sense cannot represent an LBA above 32 bits */
+    SenseData->Valid = 0;
+    if (Lba <= MAXULONG &&
+        RTL_CONTAINS_FIELD(SenseData, Srb->SenseInfoBufferLength, Information))
     {
-        ASSERT(SenseData->Valid);
+        SenseData->Valid = 1;
 
         SenseData->Information[0] = (UCHAR)(Lba >> 24);
         SenseData->Information[1] = (UCHAR)(Lba >> 16);
