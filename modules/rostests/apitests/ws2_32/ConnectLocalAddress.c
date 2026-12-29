@@ -74,11 +74,14 @@ TestLocalAddress(const SOCKADDR_IN *Open, const SOCKADDR_IN *Closed, SOCKET List
         CheckLocal(Socket, Bound ? Bound : INADDR_LOOPBACK, Local.sin_port, "connected");
         Peer = accept(Listener, NULL, NULL);
         ok(Peer != INVALID_SOCKET, "accept failed with %d\n", WSAGetLastError());
-        ok(!setsockopt(Peer, SOL_SOCKET, SO_LINGER, (char *)&Linger, sizeof(Linger)), "SO_LINGER failed with %d\n", WSAGetLastError());
-        closesocket(Peer);
-        Error = recv(Socket, &Byte, 1, 0) == SOCKET_ERROR ? WSAGetLastError() : NO_ERROR;
-        ok(Error == WSAECONNRESET, "recv: error %d\n", Error);
-        CheckLocal(Socket, Bound ? Bound : INADDR_LOOPBACK, Local.sin_port, "reset");
+        if (Peer != INVALID_SOCKET)
+        {
+            ok(!setsockopt(Peer, SOL_SOCKET, SO_LINGER, (char *)&Linger, sizeof(Linger)), "SO_LINGER failed with %d\n", WSAGetLastError());
+            closesocket(Peer);
+            Error = recv(Socket, &Byte, 1, 0) == SOCKET_ERROR ? WSAGetLastError() : NO_ERROR;
+            ok(Error == WSAECONNRESET, "recv: error %d\n", Error);
+            CheckLocal(Socket, Bound ? Bound : INADDR_LOOPBACK, Local.sin_port, "reset");
+        }
     }
     closesocket(Socket);
     winetest_pop_context();
@@ -129,10 +132,13 @@ TestMappedWildcard(const SOCKADDR_IN *Open, const SOCKADDR_IN *Closed, SOCKET Li
     CheckMappedLocal(Socket, htonl(INADDR_LOOPBACK), "connected");
     Peer = accept(Listener, NULL, NULL);
     ok(Peer != INVALID_SOCKET, "accept failed with %d\n", WSAGetLastError());
-    ok(!setsockopt(Peer, SOL_SOCKET, SO_LINGER, (char *)&Linger, sizeof(Linger)), "SO_LINGER failed with %d\n", WSAGetLastError());
-    closesocket(Peer);
-    ok(recv(Socket, &Byte, 1, 0) == SOCKET_ERROR && WSAGetLastError() == WSAECONNRESET, "recv error %d\n", WSAGetLastError());
-    CheckMappedLocal(Socket, htonl(INADDR_LOOPBACK), "reset");
+    if (Peer != INVALID_SOCKET)
+    {
+        ok(!setsockopt(Peer, SOL_SOCKET, SO_LINGER, (char *)&Linger, sizeof(Linger)), "SO_LINGER failed with %d\n", WSAGetLastError());
+        closesocket(Peer);
+        ok(recv(Socket, &Byte, 1, 0) == SOCKET_ERROR && WSAGetLastError() == WSAECONNRESET, "recv error %d\n", WSAGetLastError());
+        CheckMappedLocal(Socket, htonl(INADDR_LOOPBACK), "reset");
+    }
     closesocket(Socket);
     winetest_pop_context();
 }
