@@ -82,6 +82,7 @@ set(COMPAT_RUNTIME_MODULES
     d3dx10_43
     d3dx11_42
     d3dx11_43
+    dataclen
     dbgcore
     dbghelp
     d3d10

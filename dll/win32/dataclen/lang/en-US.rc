@@ -1,0 +1,17 @@
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_TEMPORARY       "Temporary files"
+    IDS_TEMPORARY_TEXT  "Programs keep files in the temporary folders while they work and sometimes leave them behind. Files that nothing has used for a week can be deleted."
+    IDS_SETUP_LOGS      "Setup log files"
+    IDS_SETUP_LOGS_TEXT "Logs that Setup wrote while it installed the system."
+    IDS_CHKDSK          "Old Chkdsk files"
+    IDS_CHKDSK_TEXT     "Pieces of lost files that Chkdsk saved when it repaired the disk. You can delete them unless you still want to recover data from them."
+    IDS_DUMPS           "System error memory dump files"
+    IDS_DUMPS_TEXT      "Copies of the memory that were saved when the system stopped on an error."
+    IDS_MINIDUMPS       "System error minidump files"
+    IDS_MINIDUMPS_TEXT  "Small dumps that were saved when the system stopped on an error."
+    IDS_REPORTS         "Error reports"
+    IDS_REPORTS_TEXT    "Reports about programs that stopped working."
+END

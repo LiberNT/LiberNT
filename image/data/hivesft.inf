@@ -377,6 +377,49 @@ HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions\{A0C
 HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions\{0DDD015D-B06C-45D5-8C4C-F59713854639}\PropertyBag","ThisPCPolicy",0x00000000,"Hide"
 HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions\{35286A68-3C57-41A1-BBB1-0EAE73D76C95}\PropertyBag","ThisPCPolicy",0x00000000,"Hide"
 
+; Disk Cleanup
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Old ChkDsk Files","",0x00000000,"{C0E13E61-0CC6-11D1-BBB6-0060978B2AE6}"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Old ChkDsk Files","PropertyBag",0x00000000,"{60F6E464-4DEF-11D2-B2D9-00C04F8EEC8C}"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Old ChkDsk Files","Folder",0x00020000,"?:\FOUND.000|?:\FOUND.001|?:\FOUND.002|?:\FOUND.003|?:\FOUND.004|?:\FOUND.005|?:\FOUND.006|?:\FOUND.007|?:\FOUND.008|?:\FOUND.009"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Old ChkDsk Files","FileList",0x00000000,"*.CHK"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Old ChkDsk Files","Flags",0x00010001,0x00000120
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Old ChkDsk Files","Priority",0x00010001,0x00000032
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Setup Log Files","",0x00000000,"{C0E13E61-0CC6-11D1-BBB6-0060978B2AE6}"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Setup Log Files","Display",0x00020000,"@%SystemRoot%\System32\dataclen.dll,-1010"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Setup Log Files","Description",0x00020000,"@%SystemRoot%\System32\dataclen.dll,-1011"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Setup Log Files","Folder",0x00020000,"%WINDIR%"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Setup Log Files","FileList",0x00000000,"setup*.log|setup*.old|setuplog.txt|winnt32.log"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Setup Log Files","Flags",0x00010001,0x00000020
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Setup Log Files","LastAccess",0x00010001,0x0000001E
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Setup Log Files","Priority",0x00010001,0x00000032
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error memory dump files","",0x00000000,"{C0E13E61-0CC6-11D1-BBB6-0060978B2AE6}"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error memory dump files","Display",0x00020000,"@%SystemRoot%\System32\dataclen.dll,-1043"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error memory dump files","Description",0x00020000,"@%SystemRoot%\System32\dataclen.dll,-1044"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error memory dump files","Folder",0x00020000,"%WINDIR%"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error memory dump files","FileList",0x00000000,"*.dmp"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error memory dump files","Flags",0x00010001,0x0000023C
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error memory dump files","Priority",0x00010001,0x00000064
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error minidump files","",0x00000000,"{C0E13E61-0CC6-11D1-BBB6-0060978B2AE6}"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error minidump files","Display",0x00020000,"@%SystemRoot%\System32\dataclen.dll,-1100"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error minidump files","Description",0x00020000,"@%SystemRoot%\System32\dataclen.dll,-1101"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error minidump files","Folder",0x00020000,"%WINDIR%\Minidump"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error minidump files","FileList",0x00000000,"*.dmp"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error minidump files","Flags",0x00010001,0x0000027D
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\System error minidump files","Priority",0x00010001,0x00000064
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Temporary Files","",0x00000000,"{0B2C35D2-C8BC-4470-BFC0-D6BB1235E5CE}"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Temporary Files","PropertyBag",0x00000000,"{60F6E465-4DEF-11D2-B2D9-00C04F8EEC8C}"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Temporary Files","Folder",0x00020000,"%TEMP%|%WINDIR%\Temp|%WINDIR%\Logs|%WINDIR%\System32\LogFiles|%WINDIR%\SystemTemp"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Temporary Files","FileList",0x00000000,"*.*"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Temporary Files","Flags",0x00010001,0x00000041
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Temporary Files","LastAccess",0x00010001,0x00000007
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Windows Error Reporting Files","",0x00000000,"{C0E13E61-0CC6-11D1-BBB6-0060978B2AE6}"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Windows Error Reporting Files","Display",0x00020000,"@%SystemRoot%\System32\dataclen.dll,-1102"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Windows Error Reporting Files","Description",0x00020000,"@%SystemRoot%\System32\dataclen.dll,-1103"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Windows Error Reporting Files","Folder",0x00020000,"%ALLUSERSPROFILE%\Microsoft\Windows\WER"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Windows Error Reporting Files","FileList",0x00000000,"*.*"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Windows Error Reporting Files","Flags",0x00010001,0x0000007D
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Windows Error Reporting Files","Priority",0x00010001,0x00000064
+
 ; Advanced
 HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\KindMap",".3ds",0x00000000,"picture"
 HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\KindMap",".3g2",0x00000000,"video"
