@@ -31,7 +31,7 @@ KiCompleteSignalling(
     }
 
     Thread = KeGetCurrentThread();
-    Thread->WaitNext = TRUE;
+    KiSetThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
     Thread->WaitIrql = OldIrql;
 }
 
@@ -661,7 +661,7 @@ KeWaitForGate(
         WaitBlock->WaitListEntry.Blink = NULL;
         KxChainSingleOnly();
 
-        Thread->Alertable = FALSE;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_ALERTABLE_BIT, FALSE);
         Thread->WaitMode = WaitMode;
         Thread->WaitReason = (UCHAR)WaitReason;
         Thread->WaitListEntry.Flink = NULL;

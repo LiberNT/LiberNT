@@ -149,7 +149,7 @@ KiEndThreadWait(
      * question: a delay wait puts the timer block in the array itself and
      * leaves TimerActive clear, yet its timer is in the table all the same.
      */
-    Thread->TimerActive = FALSE;
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
     KiAcquireDispatcherObject(&Timer->Header);
     if (Timer->Header.Inserted)
         KxRemoveTreeTimer(Timer);

@@ -504,6 +504,29 @@ typedef struct DECLSPEC_CACHEALIGN _KI_READY_MARKS
 
 extern KI_READY_MARKS KiReadyMarks[KE_MAXIMUM_PROCESSORS];
 
+#define KTHREAD_READY_TRANSITION_BIT 1
+#define KTHREAD_WAIT_NEXT_BIT 2
+#define KTHREAD_SYSTEM_AFFINITY_ACTIVE_BIT 3
+#define KTHREAD_ALERTABLE_BIT 4
+#define KTHREAD_TIMER_ACTIVE_BIT 9
+#define KTHREAD_APC_QUEUEABLE_BIT 14
+
+#define KiSetThreadMiscFlag(Thread, Bit) InterlockedBitTestAndSet((PLONG)&(Thread)->MiscFlags, (Bit))
+#define KiClearThreadMiscFlag(Thread, Bit) InterlockedBitTestAndReset((PLONG)&(Thread)->MiscFlags, (Bit))
+
+/* Only for a bit that the thread alone writes: it is compared first, so a wait that keeps it costs no interlocked operation */
+#define KiAssignThreadMiscFlag(Thread, Bit, Value)                          \
+    do                                                                      \
+    {                                                                       \
+        if (!(Value) != !((Thread)->MiscFlags & (1L << (Bit))))             \
+        {                                                                   \
+            if (Value)                                                      \
+                KiSetThreadMiscFlag(Thread, Bit);                           \
+            else                                                            \
+                KiClearThreadMiscFlag(Thread, Bit);                         \
+        }                                                                   \
+    } while (0)
+
 typedef enum _KI_BALANCE_REASON
 {
     KiBalanceWakePlacement = 1,
