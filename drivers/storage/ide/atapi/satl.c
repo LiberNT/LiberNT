@@ -625,9 +625,15 @@ AtaReqScsiReadWrite(
     else
         Request->Flags |= REQUEST_FLAG_DATA_IN;
 
-    // FIXME: HACK Workaround for disk.sys which incorrectly enables FUA support
-    if (!(DevExt->Device.DeviceFlags & DEVICE_NCQ))
+    /* The existing command table contains WRITE DMA FUA EXT and
+     * WRITE MULTIPLE FUA EXT. Keep the compatibility behavior for reads
+     * and devices which did not advertise FUA. Leave NCQ untouched. */
+    if (!(DevExt->Device.DeviceFlags & DEVICE_NCQ) &&
+        (!(Request->Flags & REQUEST_FLAG_DATA_OUT) ||
+         !(DevExt->Device.DeviceFlags & DEVICE_HAS_FUA)))
+    {
         Request->Flags &= ~REQUEST_FLAG_FUA;
+    }
 
     SectorCount = Request->DataTransferLength + (DevExt->Device.SectorSize - 1);
     SectorCount /= DevExt->Device.SectorSize;
@@ -655,7 +661,11 @@ AtaReqScsiReadWrite(
         /* Choose the command opcode */
         Request->TaskFile.Command = AtaReadWriteCommand(Request, &DevExt->Device);
         if (Request->TaskFile.Command == 0)
+        {
+            Request->DataTransferLength = 0;
+            Srb->DataTransferLength = 0;
             return AtaReqTerminateInvalidField(Srb);
+        }
     }
 
     return SRB_STATUS_PENDING;
