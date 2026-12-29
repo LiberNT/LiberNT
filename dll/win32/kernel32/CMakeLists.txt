@@ -110,7 +110,7 @@ list(APPEND SOURCE
     client/file/hardlink.c
     client/file/iocompl.c
     client/file/hfile.c
-    client/file/lock.c
+    client/file/rangelock.c
     client/file/mailslot.c
     client/file/move.c
     client/file/moveansi.c
