@@ -112,9 +112,16 @@ static VOID TestObjectOrder(ULONG Reported)
 }
 
 /* Several objects are held together in address order, whatever order they are released in; one that is only tried cannot deadlock */
-static VOID TestObjectAddressOrder(ULONG Reported)
+static VOID TestObjectAddressOrder(ULONG Reported, ULONG Released)
 {
-    static KEVENT Event[3];
+    static KEVENT Event[MAXIMUM_WAIT_OBJECTS];
+
+    UseCpu(3);
+    for (ULONG Index = 0; Index < RTL_NUMBER_OF(Event); ++Index)
+        KiAcquireDispatcherObject(&Event[Index].Header);
+    for (ULONG Index = RTL_NUMBER_OF(Event); Index != 0; --Index)
+        KiReleaseDispatcherObject(&Event[Index - 1].Header);
+    Report(Reported);
 
     UseCpu(3);
     KiAcquireDispatcherObject(&Event[0].Header);
@@ -133,9 +140,11 @@ static VOID TestObjectAddressOrder(ULONG Reported)
 
     HostIrql = SYNCH_LEVEL;
     KiAcquireDispatcherObject(&Event[1].Header);
+    KiAcquireDispatcherObject(&Event[2].Header);
+    KiReleaseDispatcherObject(&Event[Released].Header);
     KiAcquireDispatcherObject(&Event[0].Header);
     KiReleaseDispatcherObject(&Event[0].Header);
-    KiReleaseDispatcherObject(&Event[1].Header);
+    KiReleaseDispatcherObject(&Event[3 - Released].Header);
     Report(Reported + 1);
 }
 
@@ -224,7 +233,7 @@ static VOID TestJitter(VOID)
     HOST_CHECK(JitterLogs == 2);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     KDPC_DATA Queue = {0};
     SINGLE_LIST_ENTRY First = {0}, Last = {0};
@@ -298,7 +307,7 @@ int main(void)
     HOST_CHECK(Reports == 3);
     Report(7);
     TestObjectOrder(7);
-    TestObjectAddressOrder(9);
+    TestObjectAddressOrder(9, argc > 1 && !strcmp(argv[1], "release-low") ? 1 : 2);
     HOST_CHECK(Reports == RTL_NUMBER_OF(Expected));
     TestConcurrentPublication();
     TestJitter();
