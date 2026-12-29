@@ -23,6 +23,8 @@ BOOL NTAPI LDEVOBJ_bCaptureScaledMode(PGRAPHICS_DEVICE pGraphicsDevice, const DE
 PPDEVOBJ gppdevDetached;
 BOOLEAN gbConsoleSession = TRUE;
 ULONG gulRemoteSessionId = MAXULONG;
+BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }
+VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID) { }
 ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return 1; }
 
 static BOOL MainSaved;
@@ -550,6 +552,30 @@ static VOID TestTopology(VOID)
     StartOnly(2, 0);
     HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_EXTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
     CheckOnly("to the second display", 1);
+
+    /* A topology that is already set switches no output, which a monitor would show as a flicker */
+    for (i = 0; i < 4; i++)
+    {
+        StartOnly(2 + i / 2, i % 2);
+        Changes = SourceSwitches[1 - i % 2];
+        HOST_CHECK(UserSetDisplayTopology(i % 2 == 0 ? SDC_TOPOLOGY_INTERNAL : SDC_TOPOLOGY_EXTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+        CheckOnly("the topology that is set already", i % 2);
+        HOST_CHECK_MSG(SourceSwitches[1 - i % 2] == Changes, "display %u of %u stays alone: the other source was switched %u times",
+                       i % 2, 2 + i / 2, SourceSwitches[1 - i % 2] - Changes);
+        HOST_CHECK(UserSetDisplayTopology(i % 2 == 0 ? SDC_TOPOLOGY_INTERNAL : SDC_TOPOLOGY_EXTERNAL, FALSE, FALSE) == ERROR_SUCCESS);
+        CheckOnly("a trial of the topology that is set already", i % 2);
+    }
+
+    /* The second connected display is the external one, also when the first two are both off */
+    StartOnly(3, 1);
+    Lost[0] = TRUE;
+    HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_EXTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+    CheckOnly("the third is the external one", 2);
+    Lost[0] = FALSE;
+    Changes = SourceSwitches[0];
+    HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_EXTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+    CheckOnly("the second is the external one again", 1);
+    HOST_CHECK(SourceSwitches[0] == Changes);
 
     for (i = 0; i < 2; i++)
     {

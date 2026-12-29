@@ -79,6 +79,14 @@ EngpGetDisconnectedGraphicsDevice(VOID);
 
 VOID
 NTAPI
+EngpReleaseDisconnectedGraphicsDevice(VOID);
+
+BOOLEAN
+EngpIsDisconnectedGraphicsDevice(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+VOID
+NTAPI
 EngpReleaseAllGraphicsDevices(VOID);
 
 /* Read configuration of a graphics card from registry:
@@ -106,6 +114,10 @@ BOOL
 EngpDisplayLostMonitor(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
     _Out_opt_ PBOOL pbRemoved);
+
+BOOL
+EngpGraphicsDeviceRemoved(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
 
 BOOL
 EngpFirstDisplayJoins(

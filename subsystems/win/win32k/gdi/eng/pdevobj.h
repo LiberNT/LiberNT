@@ -78,6 +78,7 @@ typedef struct _GRAPHICS_DEVICE
     DWORD            ProtocolType;
     volatile LONG    lMonitorEvent;
     BOOLEAN          bLeftThisSession;
+    BOOLEAN          bRemoved;                       /* Plug and Play removed it; it is freed once nothing uses it */
     BOOLEAN          bSourceOff;                     /* This session switched its source off */
     BOOLEAN          bSourceOnToJoin;                /* Its source went on for a join that is still running */
     BOOLEAN          bSourceLeftOn;                  /* Its driver failed to switch the source off, which the next join tries again */

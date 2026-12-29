@@ -16,7 +16,7 @@ static DEVMODEW Modes[DISPLAY_COUNT][DISPLAY_MODES];
 static DEVMODEENTRY Entries[DISPLAY_COUNT][DISPLAY_MODES];
 static ULONG ModeCounts[DISPLAY_COUNT];
 static VIDEO_MODE_INFORMATION DriverModes[DISPLAY_COUNT];
-static BOOL Lost[DISPLAY_COUNT], Removed[DISPLAY_COUNT], SourceOn[DISPLAY_COUNT], FailSwitch, FailAttach;
+static BOOL Lost[DISPLAY_COUNT], Removed[DISPLAY_COUNT], SourceOn[DISPLAY_COUNT], FailSwitch, FailAttach, FailDetach;
 /* Displays without saved settings, which join the desktop when they have a monitor */
 static BOOL Unarranged[DISPLAY_COUNT];
 static ULONG SourceChanges[DISPLAY_COUNT], SourceSwitches[DISPLAY_COUNT];
@@ -30,7 +30,7 @@ static SERVERINFO ServerInfo;
 static DESKTOP InputDesktop;
 static USER_SESSION DisplaySession;
 static PVOID Cursor = &Cursor;
-static ULONG ModeSets, FailedModeSets, Broadcasts;
+static ULONG ModeSets, FailedModeSets, Broadcasts, RemovedReleases;
 static VOID (*Unlocked)(VOID);
 
 PMDEVOBJ gpmdev;
@@ -98,8 +98,8 @@ static VOID StartDesktop(ULONG Displays)
     ServerInfo.BitCount = 32;
     gpmdev->ppdevGlobal = &GlobalPdev;
     gpmdev->cDev = Displays;
-    ModeSets = FailedModeSets = Broadcasts = 0;
-    FailSwitch = FailAttach = AnnounceSwitches = FALSE;
+    ModeSets = FailedModeSets = Broadcasts = RemovedReleases = 0;
+    FailSwitch = FailAttach = FailDetach = AnnounceSwitches = FALSE;
     for (i = 0; i < DISPLAY_COUNT; i++)
     {
         _swprintf(Devices[i].szWinDeviceName, L"\\\\.\\DISPLAY%u", i + 1);
@@ -160,7 +160,7 @@ PGRAPHICS_DEVICE NTAPI EngpFindGraphicsDevice(PUNICODE_STRING Name, ULONG Index)
 
 PPDEVOBJ NTAPI EngpGetPDEV(PUNICODE_STRING Name)
 {
-    PPDEVOBJ ppdev = Name == NULL ? gpmdev->ppdevGlobal : DesktopDisplay(IndexOfDevice(EngpFindGraphicsDevice(Name, 0)));
+    PPDEVOBJ ppdev = gpmdev == NULL ? NULL : Name == NULL ? gpmdev->ppdevGlobal : DesktopDisplay(IndexOfDevice(EngpFindGraphicsDevice(Name, 0)));
 
     if (ppdev != NULL)
         ppdev->cPdevRefs++;
@@ -216,6 +216,7 @@ DWORD APIENTRY EngDeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD In
     return ERROR_SUCCESS;
 }
 
+BOOL EngpGraphicsDeviceRemoved(PGRAPHICS_DEVICE pGraphicsDevice) { return Removed[IndexOfDevice(pGraphicsDevice)]; }
 BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE pGraphicsDevice, PBOOL WasRemoved)
 {
     ULONG Index = IndexOfDevice(pGraphicsDevice);
@@ -247,7 +248,7 @@ VOID EngpSetPrimaryGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice)
 }
 NTSTATUS EngpUpdateGraphicsDeviceList(VOID) { return STATUS_SUCCESS; }
 VOID FASTCALL UserWakeDesktopThread(PUSER_SESSION Session) { }
-VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { }
+VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { RemovedReleases++; }
 VOID NTAPI EngpAnswerRemovalQueries(VOID) { }
 VOID NTAPI PDEVOBJ_vRefreshModeList(PPDEVOBJ ppdev) { }
 
@@ -351,6 +352,8 @@ BOOL NTAPI PDEVOBJ_bDetachDisplay(PMDEVOBJ *ppmdev, PPDEVOBJ ppdevDisplay, PPDEV
     PMDEVOBJ pmdev = *ppmdev;
     ULONG i;
 
+    if (FailDetach)
+        return FALSE;
     for (i = 0; pmdev->dev[i].ppdev != ppdevDisplay; i++);
     for (pmdev->cDev--; i < pmdev->cDev; i++)
         pmdev->dev[i] = pmdev->dev[i + 1];
