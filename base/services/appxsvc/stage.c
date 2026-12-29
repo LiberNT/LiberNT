@@ -691,7 +691,7 @@ OpenInner(
     {
         File = ChoosePackage(Source->Outer.Package);
         if (!File || !File->Bundled)
-            return *Detail = HRESULT_FROM_WIN32(ERROR_INSTALL_WRONG_PROCESSOR_ARCHITECTURE);
+            return *Detail = HRESULT_FROM_WIN32(ERROR_INSTALL_PACKAGE_NOT_FOUND);
         Size.QuadPart = File->Size;
     }
     else if (!GetFileSizeEx(Source->Outer.File, &Size))
@@ -732,7 +732,7 @@ OpenInner(
     if (wcscmp(Source->Inner.Signer, Source->Outer.Signer))
     {
         *Detail = HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
-        return HRESULT_FROM_WIN32(ERROR_INSTALL_OPEN_PACKAGE_FAILED);
+        return HRESULT_FROM_WIN32(ERROR_INSTALL_FAILED);
     }
     return S_OK;
 }

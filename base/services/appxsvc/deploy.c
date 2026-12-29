@@ -392,6 +392,8 @@ LoadSigned(
     hr = AppxSourceOpen(Deployment->Token, PackagePath, &Deployment->Source, &Reason);
     if (Reason == HRESULT_FROM_WIN32(ERROR_DISK_FULL))
         return Fail(hr, Reason, Detail, Text, L"There is not enough space on the disk for the package %s.", PackagePath);
+    if (Reason == HRESULT_FROM_WIN32(ERROR_INSTALL_PACKAGE_NOT_FOUND))
+        return Fail(hr, Reason, Detail, Text, L"The bundle %s has no package for this computer.", PackagePath);
     if (FAILED(hr))
         return Fail(hr, Reason, Detail, Text, L"The package %s could not be opened or its signature is not valid (0x%08lX).", PackagePath, Reason);
     AppxSourceGetInfo(Deployment->Source, &Deployment->Info);

@@ -645,11 +645,12 @@ TestBundles(_In_ IPackageManager *Manager)
     {
         { "bundle", { V1, PUBLISHER } },
         { "bundle, package not signed", { V1, PUBLISHER, .Change = CHANGE_NOT_SIGNED }, 0, CHANGE_NONE, TRUST_E_NOSIGNATURE, TRUST_E_NOSIGNATURE },
-        { "bundle, package signed by another", { V1, PUBLISHER, .Signer = 1 }, 0, CHANGE_NONE, OPEN_FAILED, WIN32_HR(ERROR_BAD_FORMAT) },
+        { "bundle, package signed by another", { V1, PUBLISHER, .Signer = 1 }, 0, CHANGE_NONE,
+          WIN32_HR(ERROR_INSTALL_FAILED), WIN32_HR(ERROR_BAD_FORMAT) },
         { "bundle, package changed", { V1, PUBLISHER, .Change = CHANGE_CONTENTS }, 0, CHANGE_NONE, APPX_E_BLOCK_HASH_INVALID, APPX_E_BLOCK_HASH_INVALID },
         { "bundle not signed", { V1, PUBLISHER }, 0, CHANGE_NOT_SIGNED, TRUST_E_NOSIGNATURE, TRUST_E_NOSIGNATURE },
         { "bundle, other architecture", { L"1.0.0.0", L"arm", PUBLISHER }, 0, CHANGE_NONE,
-          WIN32_HR(ERROR_INSTALL_WRONG_PROCESSOR_ARCHITECTURE), WIN32_HR(ERROR_INSTALL_WRONG_PROCESSOR_ARCHITECTURE) },
+          WIN32_HR(ERROR_INSTALL_PACKAGE_NOT_FOUND), WIN32_HR(ERROR_INSTALL_PACKAGE_NOT_FOUND) },
     };
     WCHAR Path[MAX_PATH], Versions[256], FullName[256];
     PACKAGE Inner, Bundle;
