@@ -140,6 +140,7 @@ list(APPEND SOURCE
     EnumDateTimeFormats.c
     EnumSystemCodePages.c
     EventLogMessages.c
+    EnvironmentBlock.c
     ExpandEnvironmentStrings.c
     FindActCtxSectionStringW.c
     FileStorageInfo.c

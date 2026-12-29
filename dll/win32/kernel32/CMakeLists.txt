@@ -60,7 +60,7 @@ list(APPEND SOURCE
     client/debugger.c
     client/dosdev.c
     client/dllmain.c
-    client/environ.c
+    client/variables.c
     client/except.c
     client/faultlog.c
     client/fiber.c

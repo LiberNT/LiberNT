@@ -130,6 +130,7 @@ extern void func_DateTimeFormatFlags(void);
 extern void func_EnumDateTimeFormats(void);
 extern void func_EnumSystemCodePages(void);
 extern void func_EventLogMessages(void);
+extern void func_EnvironmentBlock(void);
 extern void func_ExpandEnvironmentStrings(void);
 extern void func_FindActCtxSectionStringW(void);
 extern void func_FileStorageInfo(void);
@@ -509,6 +510,7 @@ const struct test winetest_testlist[] =
     { "EnumDateTimeFormats",         func_EnumDateTimeFormats },
     { "EnumSystemCodePages",         func_EnumSystemCodePages },
     { "EventLogMessages",            func_EventLogMessages },
+    { "EnvironmentBlock",            func_EnvironmentBlock },
     { "ExpandEnvironmentStrings",    func_ExpandEnvironmentStrings },
     { "FindActCtxSectionStringW",    func_FindActCtxSectionStringW },
     { "FileStorageInfo",             func_FileStorageInfo },
