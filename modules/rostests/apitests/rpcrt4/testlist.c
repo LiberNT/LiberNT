@@ -20,6 +20,7 @@ extern void func_ErrorRecords(void);
 extern void func_HttpChallenge(void);
 extern void func_InterfaceGroup(void);
 extern void func_InterfaceIid(void);
+extern void func_Linger(void);
 extern void func_Ndr64Exports(void);
 extern void func_ProxyFactory(void);
 extern void func_RpcMisc(void);
@@ -41,6 +42,7 @@ const struct test winetest_testlist[] =
     { "HttpChallenge", func_HttpChallenge },
     { "InterfaceGroup", func_InterfaceGroup },
     { "InterfaceIid", func_InterfaceIid },
+    { "Linger", func_Linger },
     { "Ndr64Exports", func_Ndr64Exports },
     { "ProxyFactory", func_ProxyFactory },
     { "RpcMisc", func_RpcMisc },

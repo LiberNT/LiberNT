@@ -46,6 +46,11 @@ typedef struct _RpcAssoc
     /* connections whose cancelled call is not answered yet (protected by async_cs) */
     struct list cancelled_connections;
     LONG connection_cnt;
+#ifdef __LIBERNT__
+    BOOL dont_linger;
+    /* when to destroy an association without references (protected by the list lock) */
+    ULONGLONG linger_end;
+#endif
 
     /* server-only */
     struct list context_handle_list; /* protected by cs */
@@ -58,6 +63,7 @@ RPC_STATUS RpcAssoc_GetClientConnection(RpcAssoc *assoc, const RPC_SYNTAX_IDENTI
 void RpcAssoc_ReleaseIdleConnection(RpcAssoc *assoc, RpcConnection *Connection);
 #ifdef __LIBERNT__
 void RpcAssoc_AddRef(RpcAssoc *assoc);
+void RpcAssoc_ProcessDetach(void);
 #endif
 ULONG RpcAssoc_Release(RpcAssoc *assoc);
 RPC_STATUS RpcServerAssoc_GetAssociation(LPCSTR Protseq, LPCSTR NetworkAddr, LPCSTR Endpoint, LPCWSTR NetworkOptions, ULONG assoc_gid, RpcAssoc **assoc_out);

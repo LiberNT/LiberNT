@@ -212,6 +212,10 @@ RPC_STATUS RPCRT4_ResolveBinding(RpcBinding* Binding, LPCSTR Endpoint)
   if (status != RPC_S_OK)
       return status;
 
+#ifdef __LIBERNT__
+  if (Binding->Options[RPC_C_OPT_DONT_LINGER])
+      Binding->Assoc->dont_linger = TRUE;
+#endif
   return RPC_S_OK;
 }
 
@@ -270,8 +274,15 @@ RPC_STATUS RPCRT4_OpenBinding(RpcBinding* Binding, RpcConnection** Connection,
   TRACE("(Binding == ^%p)\n", Binding);
 
   if (!Binding->server) {
+#ifdef __LIBERNT__
+     RPC_STATUS status = RpcAssoc_GetClientConnection(Binding->Assoc, InterfaceId,
+         TransferSyntax, Binding->AuthInfo, Binding->QOS, Binding->CookieAuth, Connection, from_cache);
+     if (status == RPC_S_OK) Binding->Called = TRUE;
+     return status;
+#else
      return RpcAssoc_GetClientConnection(Binding->Assoc, InterfaceId,
          TransferSyntax, Binding->AuthInfo, Binding->QOS, Binding->CookieAuth, Connection, from_cache);
+#endif
   } else {
     /* we already have a connection with acceptable binding, so use it */
     if (Binding->FromConn) {
@@ -1025,6 +1036,7 @@ RPC_STATUS RPC_ENTRY RpcBindingCopy(
   DestBinding->CookieAuth = wcsdup(SrcBinding->CookieAuth);
 #ifdef __LIBERNT__
   if (SrcBinding->Assoc) RpcAssoc_AddRef(SrcBinding->Assoc);
+  DestBinding->Called = SrcBinding->Called;
 #else
   if (SrcBinding->Assoc) SrcBinding->Assoc->refs++;
 #endif
@@ -2088,6 +2100,20 @@ RPC_STATUS WINAPI RpcBindingSetOption(RPC_BINDING_HANDLE BindingHandle, ULONG Op
         binding->CookieAuth = str;
         break;
     }
+#ifdef __LIBERNT__
+    case RPC_C_OPT_DONT_LINGER:
+    {
+        RpcBinding *binding = BindingHandle;
+
+        if (!binding) return RPC_S_INVALID_BINDING;
+        if (strcmp(binding->Protseq, "ncalrpc") && !binding->Called)
+            return RPC_S_WRONG_KIND_OF_BINDING;
+        if (!OptionValue) return RPC_S_INVALID_ARG;
+        binding->Options[Option] = OptionValue;
+        if (binding->Assoc) binding->Assoc->dont_linger = TRUE;
+        break;
+    }
+#endif
     default:
 #ifdef __LIBERNT__
         if (!BindingHandle) return RPC_S_INVALID_BINDING;
