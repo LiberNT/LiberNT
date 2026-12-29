@@ -193,19 +193,18 @@ ReadBytes(PCWSTR Name, PCHAR Buffer, DWORD Size)
 }
 
 static BOOL
+EnterFolderQuiet(PCWSTR Folder, PWSTR Previous, DWORD Count)
+{
+    return GetCurrentDirectoryW(Count, Previous) && SetCurrentDirectoryW(Folder);
+}
+
+static BOOL
 EnterFolder(PCWSTR Folder, PWSTR Previous, DWORD Count)
 {
-    if (!GetCurrentDirectoryW(Count, Previous))
-    {
-        ok(FALSE, "cannot record the caller folder: %lu\n", GetLastError());
-        return FALSE;
-    }
-    if (!SetCurrentDirectoryW(Folder))
-    {
-        ok(FALSE, "cannot enter '%ls': %lu\n", Folder, GetLastError());
-        return FALSE;
-    }
-    return TRUE;
+    if (EnterFolderQuiet(Folder, Previous, Count))
+        return TRUE;
+    ok(FALSE, "cannot enter '%ls': %lu\n", Folder, GetLastError());
+    return FALSE;
 }
 
 static VOID
@@ -233,7 +232,7 @@ CheckFailedFolderEntry(PCWSTR Folder, PCWSTR Original)
 
     _snwprintf(Missing, ARRAYSIZE(Missing), L"%ls\\missing", Folder);
     Missing[ARRAYSIZE(Missing) - 1] = UNICODE_NULL;
-    Entered = EnterFolder(Missing, Previous, ARRAYSIZE(Previous));
+    Entered = EnterFolderQuiet(Missing, Previous, ARRAYSIZE(Previous));
     ok(!Entered, "entered nonexistent '%ls'\n", Missing);
     if (Entered)
         LeaveFolder(Previous);
