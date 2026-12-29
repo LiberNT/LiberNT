@@ -1065,6 +1065,9 @@ VOID SmbcLogonLend(PCWSTR Server, const LUID *LogonId, const SMBC_CRED_RECORD *A
     snprintf(Lent + Used, sizeof(Lent) - Used, "%c%u:%s ", (char)Server[0], (unsigned)wcslen(Server), Account->User);
 }
 
+static ULONG Arrived;
+VOID SmbcLogonArrived(PSMBC_SESSION Session) { HOST_CHECK(LocksHeld == 1); Arrived++; }
+
 BOOL SmbcLogonExpire(PSMBC_SESSION Session)
 {
     HOST_CHECK(LocksHeld == 1);
@@ -1094,7 +1097,7 @@ static NTSTATUS Open(const char *Name, const char *Share, const char *Path, ULON
     SMB2_CREATE_PARAMS Params = { FILE_READ_DATA };
     SMB2_CREATE_RESULT Result;
     NTSTATUS Status;
-    ULONG Used = 0, Length;
+    ULONG Used = 0, Length, Before = Arrived;
 
     Params.Drive = Drive;
     RtlZeroMemory(&Record, sizeof(Record));
@@ -1103,6 +1106,7 @@ static NTSTATUS Open(const char *Name, const char *Share, const char *Path, ULON
     Region(&Record.Header.Share, &Used, Share);
     Region(&Record.Header.Path, &Used, Path);
     Status = SmbcEngineCreate(Upcall, &Params, (PUCHAR)&Result, sizeof(Result), &Length);
+    HOST_CHECK(Arrived > Before);
     HOST_CHECK((Status == SMBC_STATUS_SUCCESS) == (Result.Handle != 0) && Length == (Status == SMBC_STATUS_SUCCESS ? sizeof(Result) : 0));
     *Handle = Result.Handle;
     return Status;
@@ -2480,11 +2484,19 @@ static void TestManyFilesCount(void)
 /* a server that nobody uses is not remembered, and one that somebody else looks at is */
 static void TestUnlist(void)
 {
-    LUID Another = { 77, 0 };
+    LUID Another = { 77, 0 }, Third = { 78, 0 };
     PSMBC_SESSION Session, Same, *All;
 
     Start();
     Session = SmbcSessionAcquire(L"nowhere", &Another);
+    Same = SmbcSessionAcquire(L"NOWHERE", &Another);
+    HOST_CHECK(Session == Same);
+    SmbcSessionRelease(Same);
+    /* the account of one user is none for another */
+    Same = SmbcSessionAcquire(L"nowhere", &Third);
+    HOST_CHECK(Session != Same && !Same->HaveCred && Same->LogonId.LowPart == Third.LowPart);
+    SmbcSessionUnlist(Same);
+    SmbcSessionRelease(Same);
     Same = SmbcSessionAcquire(L"NOWHERE", &Another);
     HOST_CHECK(Session == Same);
     SmbcSessionUnlist(Session);

@@ -56,6 +56,7 @@ VOID SmbcConnectionPeer(PSMBC_SESSION Of, PWSTR Address, ULONG Chars) { Address[
 VOID SmbcPolicyLoad(PCWSTR Server, PSMBC_POLICY Out) { *Out = Policy; }
 BOOL SmbcMappingsUseServer(PCWSTR Server, const LUID *LogonId) { return Mapped; }
 static BOOL SignedOut, Unlisted;
+BOOL SmbcStoreLogonEnded(const LUID *LogonId) { HOST_CHECK(LogonId == &Session.LogonId); return SignedOut; }
 VOID SmbcMappingsTend(VOID) { if (SignedOut) Mapped = FALSE; }
 VOID SmbcSessionUnlist(PSMBC_SESSION Of) { HOST_CHECK(Of == &Session && Of->Lock.RecursionCount == 0); Unlisted = TRUE; }
 PSMBC_SESSION SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId) { return &Session; }
@@ -418,6 +419,7 @@ int main(void)
     EXPECT(LogOn(L"other", NULL), WRONG, 2, "nas:right");
     HOST_CHECK(Session.Connected && Drops == 0);
     Mapped = FALSE;
+    SmbcLogonArrived(&Session);
     Clock += IDLE_MS;
     EXPECT(LogOn(L"nas", NULL), WRONG, 2, "nas:right");
     HOST_CHECK(!Session.Connected && !Session.HaveCred);
@@ -454,6 +456,7 @@ int main(void)
     EXPECT(LogOn(L"nas", L"wrong"), REFUSED, 7, "nas:wrong");
     EXPECT(LogOn(L"nas", NULL), REFUSED, 7, "nas:wrong");
     EXPECT(LogOn(L"nas", L"right"), OK, 8, "nas:right");
+    SmbcLogonArrived(&Session);
     Clock += 10 * IDLE_MS;
     HOST_CHECK(SmbcLogonExpire(&Session));
     EXPECT(LogOn(L"nas", L"wrong"), REFUSED, 9, "nas:wrong");
@@ -481,6 +484,7 @@ int main(void)
     Clock += IDLE_MS - 1;
     HOST_CHECK(!SmbcLogonExpire(&Session) && Session.Connected);
     EXPECT(LogOn(L"nas", L"right"), OK, 1, "nas:right");
+    SmbcLogonArrived(&Session);
     Clock++;
     HOST_CHECK(!SmbcLogonExpire(&Session) && Session.Connected);
     Clock += IDLE_MS;
@@ -513,6 +517,7 @@ int main(void)
     /* the same when the server closed the connection before that */
     Reset();
     EXPECT(LogOn(L"nas", L"right"), OK, 1, "nas:right");
+    SmbcLogonArrived(&Session);
     Session.Connected = FALSE;
     Clock += IDLE_MS - 1;
     EXPECT(Open(), OK, 2, "nas:right");
@@ -524,6 +529,58 @@ int main(void)
     Clock += IDLE_MS;
     Mapped = FALSE;
     EXPECT(Open(), REFUSED, 4, "me:");
+
+    /* the open that a logon was made for may wait for the server longer than ten seconds: it finds the account */
+    Reset();
+    EXPECT(LogOn(L"nas", L"right"), OK, 1, "nas:right");
+    Clock += SMB2_RDR_BUDGET_MS;
+    SmbcLogonTend();
+    HOST_CHECK(!SmbcLogonExpire(&Session) && Session.HaveCred);
+    Session.Connected = FALSE;
+    EXPECT(Open(), OK, 2, "nas:right");
+    SmbcLogonArrived(&Session);
+    Clock += IDLE_MS - 1;
+    HOST_CHECK(!SmbcLogonExpire(&Session));
+    Clock++;
+    HOST_CHECK(SmbcLogonExpire(&Session) && !Session.HaveCred);
+
+    /* no open follows a logon for the server or its IPC$, and one that never comes is not awaited forever */
+    EXPECT(LogOnTo(L"NAS", L"nas", L"right"), OK, 3, "nas:right");
+    Clock += IDLE_MS;
+    HOST_CHECK(SmbcLogonExpire(&Session));
+    EXPECT(LogOnTo(L"NAS\\ipc$", L"nas", L"right"), OK, 4, "nas:right");
+    Clock += IDLE_MS;
+    HOST_CHECK(SmbcLogonExpire(&Session));
+    EXPECT(LogOn(L"nas", L"right"), OK, 5, "nas:right");
+    Clock += SMBC_AWAITED_MS - 1;
+    SmbcLogonTend();
+    HOST_CHECK(Session.Connected && Session.HaveCred);
+    Clock++;
+    Unlisted = FALSE;
+    SmbcLogonTend();
+    HOST_CHECK(!Session.Connected && !Session.HaveCred && Unlisted);
+    HOST_CHECK(Session.Cred.User[0] == 0 && Session.Cred.Password[0] == 0 && Session.AwaitedUntil == 0);
+
+    /* nor any longer than usual once its user has signed out */
+    Reset();
+    EXPECT(LogOn(L"nas", L"right"), OK, 1, "nas:right");
+    Clock += IDLE_MS;
+    SmbcLogonTend();
+    HOST_CHECK(Session.Connected && Session.HaveCred);
+    SignedOut = TRUE;
+    Unlisted = FALSE;
+    SmbcLogonTend();
+    HOST_CHECK(!Session.Connected && !Session.HaveCred && Unlisted);
+    HOST_CHECK(Session.Cred.User[0] == 0 && Session.Cred.Password[0] == 0 && Session.AwaitedUntil == 0);
+    SignedOut = FALSE;
+    Attempts = 5;
+
+    /* another account takes the place of one whose open has not come */
+    EXPECT(LogOn(L"nas", L"right"), OK, 6, "nas:right");
+    EXPECT(LogOn(L"other", L"right"), OK, 7, "other:right");
+    SmbcLogonArrived(&Session);
+    Clock += IDLE_MS;
+    HOST_CHECK(SmbcLogonExpire(&Session));
 
     /* a server that takes everybody as its guest */
     Reset();

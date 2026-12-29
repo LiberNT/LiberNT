@@ -22,6 +22,8 @@
 
 #define SMBC_REFUSED_MS 30000
 #define SMBC_IDLE_MS    10000
+/* RDBSS lets an open wait while other users connect to the same server, one after the other */
+#define SMBC_AWAITED_MS (3 * SMB2_RDR_BUDGET_MS)
 #define SMBC_AWAKE_MS   30000
 
 BOOL
@@ -110,6 +112,7 @@ SmbcLogonForget(PSMBC_SESSION Session)
 {
     SecureZeroMemory(&Session->Cred, sizeof(Session->Cred));
     Session->HaveCred = FALSE;
+    Session->AwaitedUntil = 0;
 }
 
 /* The caller holds Session->Lock. A logon lasts as long as a mapped share or an open file uses it, and a little
@@ -119,7 +122,7 @@ BOOL
 SmbcLogonExpire(PSMBC_SESSION Session)
 {
     if (Session->OpenCount != 0 || Session->Commands != 0 || Session->Held != NULL || Session->Restorer ||
-        GetTickCount64() - Session->UsedAt < SMBC_IDLE_MS ||
+        GetTickCount64() - Session->UsedAt < SMBC_IDLE_MS || GetTickCount64() < Session->AwaitedUntil ||
         SmbcMappingsUseServer(Session->Server, &Session->LogonId))
     {
         return FALSE;
@@ -127,6 +130,16 @@ SmbcLogonExpire(PSMBC_SESSION Session)
     SmbcConnectionDrop(Session, "nobody uses it");
     SmbcLogonForget(Session);
     return TRUE;
+}
+
+/* An open has reached the server. The caller holds Session->Lock. */
+VOID
+SmbcLogonArrived(PSMBC_SESSION Session)
+{
+    if (Session->AwaitedUntil == 0)
+        return;
+    Session->AwaitedUntil = 0;
+    Session->UsedAt = GetTickCount64();
 }
 
 /* The mapped shares of a logon that has ended go away, and with them what is known of its accounts. A server that nobody
@@ -149,6 +162,8 @@ SmbcLogonTend(VOID)
         if (TryEnterCriticalSection(&Session->Lock))
         {
             Now = GetTickCount64();
+            if (Session->AwaitedUntil != 0 && SmbcStoreLogonEnded(&Session->LogonId))
+                Session->AwaitedUntil = 0;
             if (Session->HaveCred)
                 SmbcLogonExpire(Session);
             if (Now >= Session->LentUntil)
@@ -327,7 +342,11 @@ SmbcLogonCommand(const LUID *LogonId, PCWSTR Command)
     }
     Status = SmbcLinkConnect(Session, Offered ? &Account : NULL, SMBC_LOGON_TIMEOUT_MS / 2);
     if (Status == SMBC_STATUS_SUCCESS)
+    {
         Session->UsedAt = GetTickCount64();
+        if (Session->HaveCred && Logon.Share[0] != 0 && _wcsicmp(Logon.Share, L"IPC$") != 0)
+            Session->AwaitedUntil = Session->UsedAt + SMBC_AWAITED_MS;
+    }
 leave:
     if (Status == SMBC_STATUS_LOGON_FAILURE && !Logon.Check && Logon.Share[0] != 0 &&
         _wcsicmp(Logon.Share, L"IPC$") != 0 && !SmbcShareWasUsed(Session, Logon.Share))

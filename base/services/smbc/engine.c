@@ -961,6 +961,7 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, P
                           Upcall->Path.Length / sizeof(WCHAR));
     EnterCriticalSection(&Session->Lock);
     Status = SmbcLinkConnect(Session, NULL, SmbcCommandBudget(Upcall));
+    SmbcLogonArrived(Session);
     if (Status == SMBC_STATUS_SUCCESS && DfsPath != NULL && SmbcReferralFind(Session, DfsPath, &Referral, &ReferralLength))
         Status = SMBC_STATUS_PATH_NOT_COVERED;
     if (Status == SMBC_STATUS_SUCCESS)

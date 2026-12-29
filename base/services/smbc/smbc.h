@@ -120,6 +120,7 @@ NTSTATUS SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered
 NTSTATUS SmbcLogonCommand(const LUID *LogonId, PCWSTR Command);
 BOOL SmbcLogonRefused(NTSTATUS Status);
 BOOL SmbcLogonExpire(PSMBC_SESSION Session);
+VOID SmbcLogonArrived(PSMBC_SESSION Session);
 VOID SmbcLogonTend(VOID);
 VOID SmbcLogonLend(PCWSTR Server, const LUID *LogonId, const SMBC_CRED_RECORD *Account);
 

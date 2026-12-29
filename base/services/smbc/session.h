@@ -121,6 +121,7 @@ typedef struct _SMBC_SESSION {
     ULONGLONG RefusedUntil;
     SMBC_CRED_RECORD Lent;          /* of the server whose link leads here, until LentUntil */
     ULONGLONG LentUntil;
+    ULONGLONG AwaitedUntil;         /* the open that the logon was made for has not come yet */
     ULONG MaxReadSize;
     ULONG TreeCount;
     ULONG TreeCapacity;
