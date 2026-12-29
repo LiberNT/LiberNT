@@ -200,6 +200,7 @@ list(APPEND SOURCE
     OpenFileModes.c
     LoaderLock.c
     PagingFileOpen.c
+    ChildProcessPolicy.c
     ProcessMitigationPolicy.c
     PriorityBoost.c
     QuantumRoundRobin.c
