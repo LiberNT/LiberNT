@@ -383,6 +383,28 @@ static void test_digit_redirections(void)
     delete_file("digitredir.cmd");
 }
 
+static void test_numeric_for_modifiers(void)
+{
+    write_file("numeric.cmd",
+        "@echo off\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n"
+        "shift /1\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n");
+    check_cmd(__LINE__, "cmd /d /a /e:on /c numeric.cmd one.txt two.txt 3 4 5 6 7 8 nine.txt ten.txt",
+              NULL, 0,
+              "[numeric.cmd][item.txt]\r\n"
+              "[one.txt][item.txt]\r\n"
+              "[nine.txt][item.txt]\r\n"
+              "[numeric.cmd][item.txt]\r\n"
+              "[two.txt][item.txt]\r\n"
+              "[ten.txt][item.txt]\r\n", TRUE);
+    delete_file("numeric.cmd");
+}
+
 static void test_all_arguments(void)
 {
     write_file("bar.bat", "@echo [%*]\r\n");
@@ -759,6 +781,7 @@ START_TEST(script)
     test_set_filter_redirections();
     test_echo_on_noecho_chains();
     test_digit_redirections();
+    test_numeric_for_modifiers();
     test_all_arguments();
     test_syntax_errors();
     test_exit_codes();
