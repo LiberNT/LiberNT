@@ -98,7 +98,7 @@ list(APPEND BOOTLIB_COMMON_SOURCE
     lib/fs.c
     lib/gpt.c
     lib/libsupp.c
-    lib/ntfs.c
+    lib/ntfsread.c
     lib/sha256.c
     winload/options.c)
 list(APPEND BOOTLIB_SOURCE ${BOOTLIB_COMMON_SOURCE})
