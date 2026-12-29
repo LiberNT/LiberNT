@@ -27,6 +27,7 @@ extern void func_PdfRenderer(void);
 extern void func_PenDevice(void);
 extern void func_PowerManager(void);
 extern void func_RoRegistration(void);
+extern void func_SignedPackage(void);
 extern void func_ToastCallback(void);
 extern void func_ToastHistory(void);
 extern void func_ToastHistoryChild(void);
@@ -66,6 +67,7 @@ const struct test winetest_testlist[] =
     { "PenDevice", func_PenDevice },
     { "PowerManager", func_PowerManager },
     { "RoRegistration", func_RoRegistration },
+    { "SignedPackage", func_SignedPackage },
     { "ToastCallback", func_ToastCallback },
     { "ToastHistory", func_ToastHistory },
     { "ToastHistoryChild", func_ToastHistoryChild },
