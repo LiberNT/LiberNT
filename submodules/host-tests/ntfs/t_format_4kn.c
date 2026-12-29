@@ -233,5 +233,13 @@ int main(void)
     HOST_CHECK(FormatComputeLayout(&Ctx) == STATUS_SUCCESS);
     HOST_CHECK(Ctx.MftRecordSize == 1024 && Ctx.IndexRecordSize == 4096);
 
+    memset(&Params, 0, sizeof(Params));
+    memset(&Ctx, 0, sizeof(Ctx));
+    Params.BytesPerSector = 2048;
+    Params.SectorsPerCluster = 2;
+    Params.TotalSectors = (128ULL * 1024 * 1024) / 2048;
+    Ctx.Params = &Params;
+    HOST_CHECK(FormatComputeLayout(&Ctx) == STATUS_INVALID_PARAMETER);
+
     return HOST_CHECK_DONE();
 }
