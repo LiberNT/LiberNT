@@ -132,6 +132,7 @@ typedef struct _WSK_SOCKET_INTERNAL
 
     /* Completes with the last reference of a closed datagram socket, after every packet of it */
     PIRP CloseIrp;
+    WORK_QUEUE_ITEM CloseWorkItem;
 } WSK_SOCKET_INTERNAL, *PWSK_SOCKET_INTERNAL;
 
 typedef struct _NETIO_CONTEXT
@@ -141,6 +142,14 @@ typedef struct _NETIO_CONTEXT
     PTDI_CONNECTION_INFORMATION TargetConnectionInfo;
     PTDI_CONNECTION_INFORMATION PeerAddrRet;
 } NETIO_CONTEXT, *PNETIO_CONTEXT;
+
+typedef struct _DEFERRED_REQUEST
+{
+    WORK_QUEUE_ITEM WorkItem;
+    PWSK_SOCKET_INTERNAL Socket;
+    PIRP UserIrp;
+    SOCKADDR Address;
+} DEFERRED_REQUEST, *PDEFERRED_REQUEST;
 
 typedef struct _NETIO_RECEIVE
 {
@@ -402,6 +411,20 @@ WskSocket(
     _In_opt_ PETHREAD OwningThread,
     _In_opt_ PSECURITY_DESCRIPTOR SecurityDescriptor,
     _Inout_ PIRP Irp);
+
+static PDEFERRED_REQUEST
+AllocateDeferredRequest(_In_ PWSK_SOCKET_INTERNAL Socket, _In_ PIRP UserIrp, _In_ PWORKER_THREAD_ROUTINE Routine)
+{
+    PDEFERRED_REQUEST Request = ExAllocatePoolZero(NonPagedPool, sizeof(*Request), TAG_NETIO);
+
+    if (Request != NULL)
+    {
+        ExInitializeWorkItem(&Request->WorkItem, Routine, Request);
+        Request->Socket = Socket;
+        Request->UserIrp = UserIrp;
+    }
+    return Request;
+}
 
 static NTSTATUS NTAPI
 NetioComplete(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In_ PVOID ContextParam)
@@ -962,10 +985,33 @@ CancelReceives(
     KeReleaseSpinLock(&Socket->ReceivesLock, OldIrql);
 }
 
+static VOID
+CloseStream(_In_ PWSK_SOCKET_INTERNAL Socket, _Inout_ PIRP Irp)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    SocketShutdown(Socket);
+
+    /* FIXME: the socket of a connection closes while its last completion routines may still run */
+    DereferenceSocket(Socket);
+
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+}
+
+static VOID NTAPI
+CloseStreamWorker(_In_ PVOID Context)
+{
+    PWSK_SOCKET_INTERNAL Socket = Context;
+    PIRP Irp = Socket->CloseIrp;
+
+    Socket->CloseIrp = NULL;
+    CloseStream(Socket, Irp);
+}
+
 static NTSTATUS WSKAPI
 WskCloseSocket(_In_ PWSK_SOCKET SocketParam, _Inout_ PIRP Irp)
 {
-    NTSTATUS status = STATUS_SUCCESS;
     PWSK_SOCKET_INTERNAL Socket = CONTAINING_RECORD(SocketParam, WSK_SOCKET_INTERNAL, Socket);
 
     IoSetNextIrpStackLocation(Irp);
@@ -976,21 +1022,25 @@ WskCloseSocket(_In_ PWSK_SOCKET SocketParam, _Inout_ PIRP Irp)
      */
 
     CancelReceives(Socket);
-    SocketShutdown(Socket);
+    ASSERT(Socket->CloseIrp == NULL);
     if (Socket->type == SOCK_DGRAM)
     {
-        ASSERT(Socket->CloseIrp == NULL);
+        ASSERT(Socket->ConnectionFile == NULL && Socket->ListenThreadHandle == NULL);
         IoMarkIrpPending(Irp);
         Socket->CloseIrp = Irp;
         DereferenceSocket(Socket);
-        return STATUS_PENDING;
     }
-
-    /* FIXME: the socket of a connection closes while its last completion routines may still run */
-    DereferenceSocket(Socket);
-
-    Irp->IoStatus.Status = status;
-    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    else if (KeGetCurrentIrql() > PASSIVE_LEVEL)
+    {
+        IoMarkIrpPending(Irp);
+        Socket->CloseIrp = Irp;
+        ExInitializeWorkItem(&Socket->CloseWorkItem, CloseStreamWorker, Socket);
+        ExQueueWorkItem(&Socket->CloseWorkItem, DelayedWorkQueue);
+    }
+    else
+    {
+        CloseStream(Socket, Irp);
+    }
 
     return STATUS_PENDING;
 }
@@ -1046,28 +1096,20 @@ TdiConnectionInfoFromSocketAddress(_In_ PSOCKADDR SocketAddress)
     return ConnectionInformation;
 }
 
-static NTSTATUS WSKAPI
-WskBind(_In_ PWSK_SOCKET SocketParam, _In_ PSOCKADDR LocalAddress, _Reserved_ ULONG Flags, _Inout_ PIRP Irp)
+static NTSTATUS
+BindSocket(_In_ PWSK_SOCKET_INTERNAL Socket, _In_ PSOCKADDR LocalAddress)
 {
+    PTRANSPORT_ADDRESS ta;
     NTSTATUS status;
-    PWSK_SOCKET_INTERNAL Socket = CONTAINING_RECORD(SocketParam, WSK_SOCKET_INTERNAL, Socket);
 
-    PTRANSPORT_ADDRESS ta = TdiTransportAddressFromSocketAddress(LocalAddress);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
-    FUNCTION_TRACE;
-    IoSetNextIrpStackLocation(Irp);
-
-    if (ta == NULL)
-    {
-        status = STATUS_INSUFFICIENT_RESOURCES;
-        goto err_out;
-    }
     if (Socket->LocalAddressHandle != NULL)
-    {
-        ExFreePoolWithTag(ta, TAG_NETIO);
-        status = STATUS_INVALID_PARAMETER;
-        goto err_out;
-    }
+        return STATUS_INVALID_PARAMETER;
+
+    ta = TdiTransportAddressFromSocketAddress(LocalAddress);
+    if (ta == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
 
     status = TdiOpenAddressFile(&Socket->TdiName,
                                 ta, AFD_SHARE_REUSE, &Socket->LocalAddressHandle, &Socket->LocalAddressFile);
@@ -1076,7 +1118,50 @@ WskBind(_In_ PWSK_SOCKET SocketParam, _In_ PSOCKADDR LocalAddress, _Reserved_ UL
     if (NT_SUCCESS(status))
         memcpy(&Socket->LocalAddress, LocalAddress, sizeof(Socket->LocalAddress));
 
-err_out:
+    return status;
+}
+
+static VOID NTAPI
+BindWorker(_In_ PVOID Context)
+{
+    PDEFERRED_REQUEST Request = Context;
+    PWSK_SOCKET_INTERNAL Socket = Request->Socket;
+    PIRP Irp = Request->UserIrp;
+
+    Irp->IoStatus.Status = BindSocket(Socket, &Request->Address);
+    ExFreePoolWithTag(Request, TAG_NETIO);
+    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    DereferenceSocket(Socket);
+}
+
+static NTSTATUS WSKAPI
+WskBind(_In_ PWSK_SOCKET SocketParam, _In_ PSOCKADDR LocalAddress, _Reserved_ ULONG Flags, _Inout_ PIRP Irp)
+{
+    NTSTATUS status;
+    PWSK_SOCKET_INTERNAL Socket = CONTAINING_RECORD(SocketParam, WSK_SOCKET_INTERNAL, Socket);
+
+    FUNCTION_TRACE;
+    IoSetNextIrpStackLocation(Irp);
+
+    if (KeGetCurrentIrql() > PASSIVE_LEVEL)
+    {
+        PDEFERRED_REQUEST Request = AllocateDeferredRequest(Socket, Irp, BindWorker);
+
+        if (Request != NULL)
+        {
+            Request->Address = *LocalAddress;
+            ReferenceSocket(Socket);
+            IoMarkIrpPending(Irp);
+            ExQueueWorkItem(&Request->WorkItem, DelayedWorkQueue);
+            return STATUS_PENDING;
+        }
+        status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+    else
+    {
+        status = BindSocket(Socket, LocalAddress);
+    }
+
     Irp->IoStatus.Status = status;
     IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
 
@@ -1417,18 +1502,15 @@ static WSK_PROVIDER_DATAGRAM_DISPATCH UdpDispatch = {
 
 /* Connection oriented routines (TCP/IP) */
 
-static NTSTATUS WSKAPI
-WskConnect(_In_ PWSK_SOCKET SocketParam, _In_ PSOCKADDR RemoteAddress, _Reserved_ ULONG Flags, _Inout_ PIRP Irp)
+static NTSTATUS
+ConnectSocket(_In_ PWSK_SOCKET_INTERNAL Socket, _In_ PSOCKADDR RemoteAddress, _Inout_ PIRP Irp)
 {
     PTDI_CONNECTION_INFORMATION TargetConnectionInfo, PeerAddrRet;
     PIRP tdiIrp;
-    PWSK_SOCKET_INTERNAL Socket = CONTAINING_RECORD(SocketParam, WSK_SOCKET_INTERNAL, Socket);
     NTSTATUS status, status2;
     PNETIO_CONTEXT NetioContext;
 
-    FUNCTION_TRACE;
-
-    IoSetNextIrpStackLocation(Irp);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
     status = STATUS_INVALID_PARAMETER;
     if (Socket->LocalAddressHandle == NULL)
@@ -1507,6 +1589,45 @@ err_out:
     IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
 
     return status;
+}
+
+static VOID NTAPI
+ConnectWorker(_In_ PVOID Context)
+{
+    PDEFERRED_REQUEST Request = Context;
+    PWSK_SOCKET_INTERNAL Socket = Request->Socket;
+
+    ConnectSocket(Socket, &Request->Address, Request->UserIrp);
+    ExFreePoolWithTag(Request, TAG_NETIO);
+    DereferenceSocket(Socket);
+}
+
+static NTSTATUS WSKAPI
+WskConnect(_In_ PWSK_SOCKET SocketParam, _In_ PSOCKADDR RemoteAddress, _Reserved_ ULONG Flags, _Inout_ PIRP Irp)
+{
+    PWSK_SOCKET_INTERNAL Socket = CONTAINING_RECORD(SocketParam, WSK_SOCKET_INTERNAL, Socket);
+    PDEFERRED_REQUEST Request;
+
+    FUNCTION_TRACE;
+
+    IoSetNextIrpStackLocation(Irp);
+
+    if (KeGetCurrentIrql() == PASSIVE_LEVEL)
+        return ConnectSocket(Socket, RemoteAddress, Irp);
+
+    Request = AllocateDeferredRequest(Socket, Irp, ConnectWorker);
+    if (Request == NULL)
+    {
+        Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+        IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Request->Address = *RemoteAddress;
+    ReferenceSocket(Socket);
+    IoMarkIrpPending(Irp);
+    ExQueueWorkItem(&Request->WorkItem, DelayedWorkQueue);
+    return STATUS_PENDING;
 }
 
 static NTSTATUS WSKAPI
@@ -1663,6 +1784,59 @@ static WSK_PROVIDER_CONNECTION_DISPATCH TcpDispatch = {
     /* TODO: WskConnectEx, WskSendEx and WskReceiveEx are not implemented; the entries stay NULL */
 };
 
+static NTSTATUS
+OpenStream(_In_ PWSK_SOCKET_INTERNAL Socket)
+{
+    NTSTATUS status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (Socket->WskFlags != WSK_FLAG_LISTEN_SOCKET)
+    {
+        status = TdiOpenConnectionEndpointFile(&Socket->TdiName, &Socket->ConnectionHandle, &Socket->ConnectionFile);
+        if (!NT_SUCCESS(status))
+            DPRINT1("Could not open TDI handle, status is %x\n", status);
+        return status;
+    }
+
+    KeInitializeEvent(&Socket->StartListenEvent, SynchronizationEvent, FALSE);
+    Socket->ListenThreadShouldRun = TRUE;
+
+    status = PsCreateSystemThread(&Socket->ListenThreadHandle, THREAD_ALL_ACCESS, NULL, NULL, NULL, RequeueListenThread, Socket);
+    if (!NT_SUCCESS(status))
+    {
+        DPRINT1("Could not start listen thread, status is %x\n", status);
+        return status;
+    }
+    status = ObReferenceObjectByHandle(Socket->ListenThreadHandle, THREAD_ALL_ACCESS, NULL, KernelMode, (void **)&Socket->ListenThread, NULL);
+    if (!NT_SUCCESS(status))
+    {
+        DPRINT1("Could not get a PKTHREAD object, status is %x\n", status);
+        return status;
+    }
+    ZwClose(Socket->ListenThreadHandle);
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI
+OpenStreamWorker(_In_ PVOID Context)
+{
+    PDEFERRED_REQUEST Request = Context;
+    PWSK_SOCKET_INTERNAL Socket = Request->Socket;
+    PIRP Irp = Request->UserIrp;
+    NTSTATUS status;
+
+    ExFreePoolWithTag(Request, TAG_NETIO);
+    status = OpenStream(Socket);
+    if (NT_SUCCESS(status))
+        Irp->IoStatus.Information = (ULONG_PTR)Socket;
+    else
+        ExFreePoolWithTag(Socket, TAG_NETIO);
+
+    Irp->IoStatus.Status = status;
+    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+}
+
 static NTSTATUS WSKAPI
 WskSocket(
     _In_ PWSK_CLIENT Client,
@@ -1759,38 +1933,6 @@ WskSocket(
             Socket->Socket.Dispatch = &TcpDispatch;
             RtlInitUnicodeString(&Socket->TdiName, L"\\Device\\Tcp");
 
-            if (Flags != WSK_FLAG_LISTEN_SOCKET)
-            {
-                status = TdiOpenConnectionEndpointFile(&Socket->TdiName, &Socket->ConnectionHandle, &Socket->ConnectionFile);
-                if (!NT_SUCCESS(status))
-                {
-                    DPRINT1("Could not open TDI handle, status is %x\n", status);
-                    ExFreePoolWithTag(Socket, TAG_NETIO);
-                    goto err_out;
-                }
-            }
-            else
-            {
-                KeInitializeEvent(&Socket->StartListenEvent, SynchronizationEvent, FALSE);
-                Socket->ListenThreadShouldRun = TRUE;
-
-                status = PsCreateSystemThread(&Socket->ListenThreadHandle, THREAD_ALL_ACCESS, NULL, NULL, NULL, RequeueListenThread, Socket);
-                if (!NT_SUCCESS(status))
-                {
-                    DPRINT1("Could not start listen thread, status is %x\n", status);
-                    ExFreePoolWithTag(Socket, TAG_NETIO);
-                    goto err_out;
-                }
-                status = ObReferenceObjectByHandle(Socket->ListenThreadHandle, THREAD_ALL_ACCESS, NULL, KernelMode, (void **)&Socket->ListenThread, NULL);
-                if (!NT_SUCCESS(status))
-                {
-                    DPRINT1("Could not get a PKTHREAD object, status is %x\n", status);
-                    ExFreePoolWithTag(Socket, TAG_NETIO);
-                    goto err_out;
-                }
-                ZwClose(Socket->ListenThreadHandle);
-            }
-
             if (Flags == WSK_FLAG_LISTEN_SOCKET && Socket->ListenDispatch == NULL)
             {
                 DPRINT1("Warning: no callbacks given for listen socket\n");
@@ -1803,8 +1945,34 @@ WskSocket(
             goto err_out;
     }
 
-    Irp->IoStatus.Information = (ULONG_PTR)Socket;
-    status = STATUS_SUCCESS;
+    if (SocketType == SOCK_STREAM)
+    {
+        status = STATUS_INSUFFICIENT_RESOURCES;
+        if (KeGetCurrentIrql() > PASSIVE_LEVEL)
+        {
+            PDEFERRED_REQUEST Request = AllocateDeferredRequest(Socket, Irp, OpenStreamWorker);
+
+            if (Request != NULL)
+            {
+                IoMarkIrpPending(Irp);
+                ExQueueWorkItem(&Request->WorkItem, DelayedWorkQueue);
+                return STATUS_PENDING;
+            }
+        }
+        else
+        {
+            status = OpenStream(Socket);
+        }
+    }
+    else
+    {
+        status = STATUS_SUCCESS;
+    }
+
+    if (NT_SUCCESS(status))
+        Irp->IoStatus.Information = (ULONG_PTR)Socket;
+    else
+        ExFreePoolWithTag(Socket, TAG_NETIO);
 
 err_out:
     Irp->IoStatus.Status = status;
