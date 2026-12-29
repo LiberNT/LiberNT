@@ -242,6 +242,7 @@ static void
 Test_EnableMouseInPointer(void)
 {
     BOOL enabled, ret;
+    DWORD error;
 
     if (!pIsMouseInPointerEnabled)
     {
@@ -253,20 +254,30 @@ Test_EnableMouseInPointer(void)
     trace("IsMouseInPointerEnabled = %d\n", enabled);
 
     SetLastError(0xdeadbeef);
+    ret = pEnableMouseInPointer(2);
+    error = GetLastError();
+    ok(!ret, "an invalid BOOL must fail before the first choice\n");
+    ok(error == ERROR_INVALID_PARAMETER, "expected ERROR_INVALID_PARAMETER, got %lu\n", error);
+    ok(pIsMouseInPointerEnabled() == enabled, "an invalid choice must not change the setting\n");
+
+    SetLastError(0xdeadbeef);
     ret = pEnableMouseInPointer(enabled);
-    ok(ret, "re-applying the current setting must succeed, error %lu\n", GetLastError());
+    error = GetLastError();
+    ok(ret, "re-applying the current setting must succeed, error %lu\n", error);
     ok(pIsMouseInPointerEnabled() == enabled, "the setting must not change\n");
 
     SetLastError(0xdeadbeef);
     ret = pEnableMouseInPointer(!enabled);
+    error = GetLastError();
     ok(!ret, "flipping a process-lifetime setting must fail\n");
-    ok(GetLastError() == ERROR_ACCESS_DENIED,
-       "expected ERROR_ACCESS_DENIED, got %lu\n", GetLastError());
+    ok(error == ERROR_ACCESS_DENIED, "expected ERROR_ACCESS_DENIED, got %lu\n", error);
     ok(pIsMouseInPointerEnabled() == enabled, "a failed flip must not change the setting\n");
 
     SetLastError(0xdeadbeef);
-    ok(pEnableMouseInPointer(enabled ? 0x1234 : 0),
-       "any non-zero value must be treated as TRUE\n");
+    ret = pEnableMouseInPointer(0x1234);
+    error = GetLastError();
+    ok(!ret, "an invalid BOOL must fail after the first choice\n");
+    ok(error == ERROR_INVALID_PARAMETER, "expected ERROR_INVALID_PARAMETER, got %lu\n", error);
     ok(pIsMouseInPointerEnabled() == enabled, "the setting must still be unchanged\n");
 }
 

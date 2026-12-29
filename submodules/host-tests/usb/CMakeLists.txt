@@ -22,6 +22,8 @@ host_c_test(NAME usb.usbohci_split_halt SOURCE t_usbohci_split_halt.c COMPONENT 
 host_c_test(NAME usb.usbuhci_resume SOURCE t_usbuhci_resume.c COMPONENT usbuhci)
 host_c_test(NAME usb.usbport_flags SOURCE t_usbport_flags.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_endpoint_flags SOURCE t_usbport_endpoint_flags.c COMPONENT usbport)
+host_c_test(NAME usb.usbport_transfer_flags SOURCE t_usbport_transfer_flags.c COMPONENT usbport)
+host_c_test(NAME usb.xhci_transfer_flags SOURCE t_xhci_transfer_flags.c COMPONENT usbxhci)
 host_c_test(NAME usb.usbport_async_callback SOURCE t_usbport_async_callback.c COMPONENT usbport)
 host_c_test(NAME usb.ufx_notification SOURCE t_ufx_notification.c COMPONENT ufx01000)
 host_c_test(NAME usb.usbhub_pdo_list SOURCE t_usbhub_pdo_list.c COMPONENT usbhub)
@@ -36,6 +38,7 @@ host_c_test(NAME usb.usbaudio_descriptors SOURCE t_usbaudio_descriptors.c COMPON
     INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/kmtests/include)
 host_c_test(NAME usb.usbport_closed_endpoint SOURCE t_usbport_closed_endpoint.c COMPONENT usbport)
 host_c_test(NAME usb.usbaudio_volume SOURCE t_usbaudio_volume.c COMPONENT usbaudio)
+host_c_test(NAME usb.usbstor_csw_residue SOURCE t_usbstor_csw_residue.c COMPONENT usbstor)
 
 # xHCI miniport start/stop unwind host regression test: compiles the real
 # miniport translation unit against a kernel shim and drives StartController

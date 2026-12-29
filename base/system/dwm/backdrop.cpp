@@ -7,6 +7,7 @@
 
 #include <windows.h>
 #include <d3d11.h>
+#include <assert.h>
 #include <math.h>
 #include <string.h>
 
@@ -325,7 +326,7 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
 
     DWM_BACKDROP_PLAN Plan;
     DwmBackdropEvaluatePlan(Window, ExplicitBlurRadius, &Plan);
-    if (Plan.Policy == DwmBackdropPolicyDisabled)
+    if (Plan.Policy == DwmBackdropPolicyDisabled || DwmBackdropIsKeyMaterial(Window))
         return TRUE;
 
     DWM_GPU_WINDOW_GEOMETRY Geometry;
@@ -504,6 +505,36 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
     return DwmBackdropRenderSolidBands(*Canvas, Geometry.Left, Geometry.Top, Geometry.Width, Geometry.Height,
                                        Bands, BorderCount, ResolveSolidFallbackColor(Window), WinAlpha,
                                        CornerRadius);
+}
+
+BOOL
+DwmBackdropKeyMaterial(const DWM_WIN *Window, LONG OriginX, LONG OriginY, DwmGpuConstants &Data,
+                       DwmGpuBlurResult *Blur)
+{
+    DWM_BACKDROP_PLAN Plan;
+
+    assert(DwmBackdropIsKeyMaterial(Window));
+    assert(!DwmGpuInternalCapturingSnapshot());
+    DwmBackdropEvaluatePlan(Window, 0, &Plan);
+    Blur->Texture = NULL;
+    if (Plan.Effect != DwmBackdropEffectGaussianAcrylic)
+        return TRUE;
+    if (!MaterialCapture(Window, &Plan, NULL, OriginX, OriginY, Blur))
+        return FALSE;
+    if (Blur->Texture == NULL)
+        return TRUE;
+    Data.CaptureRect[0] = (FLOAT)Blur->Bounds.left;
+    Data.CaptureRect[1] = (FLOAT)Blur->Bounds.top;
+    Data.CaptureRect[2] = (FLOAT)(Blur->Bounds.right - Blur->Bounds.left);
+    Data.CaptureRect[3] = (FLOAT)(Blur->Bounds.bottom - Blur->Bounds.top);
+    SetBrushColor(Data.Brush, (COLORREF)Window->BackdropColor, min(Window->BackdropOpacity, 255u) / 255.0f);
+    SetBrushColor(Data.Colorization, (COLORREF)Window->BackdropColorization, 1.0f);
+    Data.Flags[0] = 2.0f;
+    Data.Flags[1] = 1.0f;
+    Data.Extra[0] = 0.0f;
+    Data.Extra[1] = (100.0f + DWM_MATERIAL_SATURATION) / 100.0f;
+    DwmGpuInternalSetSampleExtent(Data, *Blur->Texture, Blur->Width, Blur->Height);
+    return TRUE;
 }
 
 BOOL

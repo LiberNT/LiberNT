@@ -1497,7 +1497,7 @@ NtSetInformationFile(
 
         Extension = FileObject->FileObjectExtension;
         Extension->PriorityHint = Hint->PriorityHint;
-        Extension->FoExtFlags |= IOP_FILE_OBJECT_EXT_PRIORITY_HINT;
+        InterlockedOr((PLONG)&Extension->FoExtFlags, IOP_FILE_OBJECT_EXT_PRIORITY_HINT);
 
         ExFreePoolWithTag(Buffer, TAG_IOBUF);
 

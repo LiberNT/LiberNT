@@ -165,7 +165,17 @@ SffdiskTransferWindow(
 
     if (WindowOffset != 0 || WindowLength != MasterLength)
     {
-        PartialMdl = IoAllocateMdl((PUCHAR)MasterVa + WindowOffset,
+        /*
+         * An MDL can carry a null virtual address when the upper driver built
+         * it over locked pages rather than a user or system buffer. The offset
+         * arithmetic is still required to land inside the original VA range
+         * for IoBuildPartialMdl, so perform it on the address value itself:
+         * pointer arithmetic on a null base is undefined behavior and the
+         * kernel UBSan instrumentation reports it.
+         */
+        PVOID WindowVa = (PVOID)((ULONG_PTR)MasterVa + WindowOffset);
+
+        PartialMdl = IoAllocateMdl(WindowVa,
                                    WindowLength,
                                    FALSE,
                                    FALSE,
@@ -177,7 +187,7 @@ SffdiskTransferWindow(
 
         IoBuildPartialMdl(MasterMdl,
                           PartialMdl,
-                          (PUCHAR)MasterVa + WindowOffset,
+                          WindowVa,
                           WindowLength);
         TransferMdl = PartialMdl;
     }
@@ -270,7 +280,7 @@ SffdiskReadWrite(
 
     if (!DeviceExtension->MediaPresent)
     {
-        DeviceObject->Flags |= DO_VERIFY_VOLUME;
+        InterlockedOr((PLONG)&DeviceObject->Flags, DO_VERIFY_VOLUME);
         Status = STATUS_NO_MEDIA_IN_DEVICE;
         goto Complete;
     }

@@ -6,6 +6,7 @@ list(APPEND SOURCE
     DefaultFileChoice.cpp
     BackgroundGallery.c
     BootloaderPage.c
+    ChoiceWheel.c
     ContentScrollBar.c
     InputPrompt.c
     InstalledApps.c

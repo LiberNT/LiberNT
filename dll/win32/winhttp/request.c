@@ -2491,6 +2491,10 @@ static char *build_wire_path( struct request *request, DWORD *ret_len )
 
     if (request->hdr.flags & WINHTTP_FLAG_ESCAPE_DISABLE_QUERY) query_flags = ESCAPE_MASK_DISABLE;
     else query_flags = path_flags;
+#ifdef __LIBERNT__
+    /* A location is sent as the server wrote it */
+    if (request->redirected) path_flags = query_flags = ESCAPE_MASK_DISABLE;
+#endif
 
     *ret_len = str_to_wire( full_path, len - len_path - len_query, NULL, 0 );
     if (path) *ret_len += str_to_wire( path, len_path, NULL, path_flags );
@@ -3239,6 +3243,22 @@ static DWORD get_redirect_url( struct request *request, WCHAR **ret_url, DWORD *
     return ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
+/* The fragment stays in the URL of the request, but it is not sent; after a query it is part of what is sent */
+static DWORD split_fragment( struct request *request )
+{
+    WCHAR *hash = request->path ? wcspbrk( request->path, L"?#" ) : NULL;
+
+    free( request->fragment );
+    request->fragment = NULL;
+    request->redirected = TRUE;
+    if (!hash || *hash != '#') return ERROR_SUCCESS;
+    if (!(request->fragment = wcsdup( hash ))) return ERROR_OUTOFMEMORY;
+    *hash = 0;
+    return ERROR_SUCCESS;
+}
+#endif
+
 static DWORD handle_redirect( struct request *request, DWORD status )
 {
     DWORD ret, len, len_loc = 0;
@@ -3266,16 +3286,26 @@ static DWORD handle_redirect( struct request *request, DWORD status )
         }
         else
         {
+#ifdef __LIBERNT__
+            if ((p = wcschr( request->path, '?' ))) *p = 0;
+#endif
             if ((p = wcsrchr( request->path, '/' ))) *p = 0;
             len = lstrlenW( request->path ) + 1 + len_loc;
             if (!(path = malloc( (len + 1) * sizeof(WCHAR) ))) goto end;
             lstrcpyW( path, request->path );
             lstrcatW( path, L"/" );
             memcpy( path + lstrlenW(path), location, len_loc * sizeof(WCHAR) );
+#ifdef __LIBERNT__
+            path[len] = 0;
+#else
             path[len_loc] = 0;
+#endif
         }
         free( request->path );
         request->path = path;
+#ifdef __LIBERNT__
+        if ((ret = split_fragment( request ))) goto end;
+#endif
         ret = ERROR_SUCCESS;
 
         send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_REDIRECT, location, len_loc + 1 );
@@ -3340,6 +3370,9 @@ static DWORD handle_redirect( struct request *request, DWORD status )
             request->path[len] = 0;
         }
         else request->path = wcsdup( L"/" );
+#ifdef __LIBERNT__
+        if ((ret = split_fragment( request ))) goto end;
+#endif
     }
 
     if (status != HTTP_STATUS_REDIRECT_KEEP_VERB && status != HTTP_STATUS_PERMANENT_REDIRECT &&

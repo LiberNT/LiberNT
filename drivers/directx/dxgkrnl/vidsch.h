@@ -94,6 +94,8 @@ typedef enum _VIDSCH_SCHEDULER_STATE
  * the compositor, which cannot safely overtake those patched fences. */
 #define VIDSCH_CONTEXT_QUEUE_DEPTH     32
 
+#define VIDSCH_PREEMPTION_EXPIRED 4
+
 /* VIDSCH_DMA_PACKET.SubmitFlags uses the DXGK_SUBMITCOMMANDFLAGS layout. */
 #define VIDSCH_SUBMITFLAG_PAGING        0x00000001u
 #define VIDSCH_SUBMITFLAG_PRESENT       0x00000002u
@@ -214,6 +216,7 @@ typedef struct _VIDSCH_DMA_PACKET
     /* Borrowed after first kick so preemption can resubmit the same DMA. */
     PDXGKRNL_SUBMIT_DMA_BUFFER  TrackerReservation;
     BOOLEAN                     TrackerOwnsDmaBuffer;
+    struct _DXGK_PRESENT_DISPATCH *PresentDispatch;
     PDXGKRNL_DEVICE_WORK        DeviceWork;
     D3DKMT_HANDLE               SignalSyncObject;   /* fired at retire */
     ULONG64                     SignalFenceValue;
@@ -324,6 +327,7 @@ typedef struct _VIDSCH_ENGINE
     ULONG                       CompletedPreemptionEngineOrdinal;
     KEVENT                      PreemptionCompletedEvent;
     volatile LONG               RetryAfterCompletion;
+    BOOLEAN                     PreserveFences;
     ULONG                       PriorityRequest;
     ULONGLONG                   PriorityStart;
 
@@ -697,7 +701,11 @@ VidSchFlipPresent(
  * Scheduler lifecycle and recovery interfaces
  * ====================================================================== */
 
+ULONG VidSchTimeoutHead(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONG Fence);
+BOOLEAN VidSchExpirePreemption(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONG Request, _In_ ULONG Fence);
 NTSTATUS VidSchQueryPriorityRequest(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONGLONG Now, _Out_ PULONG Request, _Out_ PULONG Fence);
+
+NTSTATUS VidSchPreemptTimedOutEngine(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG NodeOrdinal, _In_ ULONG EngineOrdinal, _In_ ULONG WorkFence, _Out_ PULONG PreemptionFenceId);
 
 NTSTATUS
 VidSchPreemptEngine(

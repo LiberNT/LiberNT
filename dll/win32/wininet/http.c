@@ -4894,6 +4894,16 @@ static DWORD HTTP_HandleRedirect(http_request_t *request, WCHAR *url)
     INTERNET_SendCallback(&request->hdr, request->hdr.dwContext, INTERNET_STATUS_REDIRECT,
                           url, (url_len + 1) * sizeof(WCHAR));
 
+#ifdef __LIBERNT__
+    if(urlComponents.dwUrlPathLength)
+    {
+        const WCHAR *fragment = wcschr(urlComponents.lpszUrlPath, '#');
+
+        if(fragment)
+            urlComponents.dwUrlPathLength = fragment - urlComponents.lpszUrlPath;
+    }
+#endif
+
     if(urlComponents.dwHostNameLength) {
         BOOL custom_port = FALSE;
         substr_t host;

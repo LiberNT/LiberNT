@@ -384,6 +384,7 @@ static const TEST_ENTRY Tests[] =
     { "vad", TestVad, 0 },
     { "vm", TestVm, 0 },
     { "large", TestLarge, 0 },
+    { "lockrun", TestLockRun, 0 },
     { "awe", TestAwe, 0 },
     { "clone", TestClone, 0 },
     { "session", TestSession, 0 },

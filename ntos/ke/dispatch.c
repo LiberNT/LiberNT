@@ -6,6 +6,8 @@
  */
 
 #include <ntoskrnl.h>
+#include "keprivate.h"
+#include "../alpc/handoff.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -149,7 +151,7 @@ KiEndThreadWait(
      * question: a delay wait puts the timer block in the array itself and
      * leaves TimerActive clear, yet its timer is in the table all the same.
      */
-    Thread->TimerActive = FALSE;
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
     KiAcquireDispatcherObject(&Timer->Header);
     if (Timer->Header.Inserted)
         KxRemoveTreeTimer(Timer);
@@ -168,10 +170,11 @@ KiEndThreadWait(
  */
 VOID
 FASTCALL
-KiUnwaitThread(
+KiUnwaitThreadWithAdjustment(
     _Inout_ PKTHREAD Thread,
     _In_ LONG_PTR WaitStatus,
-    _In_ KPRIORITY Increment)
+    _In_ KPRIORITY Increment,
+    _In_ ADJUST_REASON Reason)
 {
     PKPRCB WaitPrcb;
     PKQUEUE Queue;
@@ -208,9 +211,20 @@ KiUnwaitThread(
         KiIncrementQueueCurrentCount(Queue);
 
     Thread->AdjustIncrement = (CHAR)Increment;
-    Thread->AdjustReason = AdjustUnwait;
+    ASSERT(Reason == AdjustUnwait || Reason == AdjustBoost);
+    Thread->AdjustReason = (UCHAR)Reason;
 
     KiReadyThread(Thread);
+}
+
+VOID
+FASTCALL
+KiUnwaitThread(
+    _Inout_ PKTHREAD Thread,
+    _In_ LONG_PTR WaitStatus,
+    _In_ KPRIORITY Increment)
+{
+    KiUnwaitThreadWithAdjustment(Thread, WaitStatus, Increment, AdjustUnwait);
 }
 
 /* Answers a committed waiter with its lock held; a thread still setting its wait up is made to look again, and a block left by a finished wait just comes off */
@@ -277,6 +291,50 @@ KiUnlinkWaitBlock(
     ASSERT(KiWaitBlockObject(WaitBlock)->Lock & KOBJECT_LOCK_BIT);
 
     KiUnlinkOneWaitBlock(WaitBlock);
+}
+
+VOID
+FASTCALL
+KiSignalAlpcMessage(
+    _Inout_ PETHREAD Receiver)
+{
+    PDISPATCHER_HEADER Object = &Receiver->AlpcWaitSemaphore.Header;
+    PKWAIT_BLOCK Block;
+    PKTHREAD Thread;
+    KPRIORITY Sender, Priority;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Receiver->AlpcWaitSemaphore.Limit == 1);
+    OldIrql = KiEnterDispatcher();
+    KiAcquireDispatcherObject(Object);
+    ASSERT(Object->SignalState == 0);
+    Object->SignalState = 1;
+    while (!IsListEmpty(&Object->WaitListHead))
+    {
+        Block = CONTAINING_RECORD(Object->WaitListHead.Flink, KWAIT_BLOCK, WaitListEntry);
+        ASSERT(Block->Thread == &Receiver->Tcb);
+        ASSERT(Block->WaitType == WaitAny);
+        ASSERT(Block->WaitKey == STATUS_SUCCESS);
+        Thread = KiLockCommittedWaiter(Block);
+        if (!Thread)
+            continue;
+
+        ASSERT(Thread->WaitReason == WrLpcReceive || Thread->WaitReason == WrLpcReply);
+        Sender = (UCHAR)ReadNoFence8((volatile CHAR *)&KeGetCurrentThread()->Priority);
+        ASSERT(Sender <= HIGH_PRIORITY);
+        Priority = (UCHAR)Thread->BasePriority;
+        ASSERT(Priority <= HIGH_PRIORITY);
+        if (!Thread->DisableBoost)
+            Priority += SEMAPHORE_INCREMENT;
+        KiSatisfyObjectWait((PKMUTANT)Object, Thread);
+        KiUnwaitThreadWithAdjustment(Thread, STATUS_SUCCESS, max(Priority, Sender), AdjustBoost);
+        KiReleaseThreadLock(Thread);
+        KiUnlinkOneWaitBlock(Block);
+        break;
+    }
+    KiReleaseDispatcherObject(Object);
+    KiExitDispatcher(OldIrql);
 }
 
 /*

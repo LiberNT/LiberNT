@@ -34,6 +34,11 @@ target_compile_definitions(windows_storage_association_progid PRIVATE __LIBERNT_
 target_include_directories(windows_storage_association_progid PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME windows_storage.association_progid COMMAND windows_storage_association_progid)
 
+host_c_test(NAME explorer.display_work_area SOURCE t_display_work_area.cpp COMPONENT explorer
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+            DEFINES _ATL_NO_EXCEPTIONS
+            OPTIONS -fno-access-control)
+
 host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown.cpp COMPONENT explorer
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
@@ -129,3 +134,13 @@ host_extract("${refresh}" SOURCE "${shell_dir}/plasmaclock.cpp" FUNCTIONS Plasma
 add_executable(explorer_plasma_date t_plasma_date.cpp "${clock}" "${calendar}" "${refresh}")
 target_include_directories(explorer_plasma_date PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME explorer.plasma_date COMMAND explorer_plasma_date)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/desktop_create.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/shelldesktop/CDesktopBrowser.cpp
+             BLOCKS "    Create(NULL, NULL, szProgmanWindowName" "    ChangeWindowMessageFilterEx")
+host_c_test(NAME explorer.full_screen_taskbars SOURCE t_full_screen_taskbars.cpp COMPONENT explorer
+            SOURCES ${CMAKE_CURRENT_BINARY_DIR}/desktop_create.inc
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+                     ${CMAKE_CURRENT_BINARY_DIR}
+            DEFINES _ATL_NO_EXCEPTIONS
+            OPTIONS -fno-access-control)

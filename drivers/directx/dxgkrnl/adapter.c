@@ -56,6 +56,7 @@
 #include "gpuva_core.h"
 #include "vidsch.h"
 #include "present.h"
+#include "present_dispatch.h"
 #include "pnp.h"
 #include "context.h"
 #include "dxgmms2_client.h"
@@ -833,14 +834,27 @@ DxgkNotifyDesktopDisplaysAdded(VOID)
 {
     PDEVICE_OBJECT OwnerDeviceObject;
     PDXGKRNL_ADAPTER Owner;
+    BOOLEAN Delivered = FALSE;
 
     PAGED_CODE();
 
     Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
-    if (Owner == NULL)
-        return;
-    DxgkDisplayNotifyDisplaysAdded(Owner);
-    ObDereferenceObject(OwnerDeviceObject);
+    if (Owner != NULL)
+    {
+        Delivered = DxgkDisplayNotifyDisplaysAdded(Owner);
+        ObDereferenceObject(OwnerDeviceObject);
+    }
+    if (!Delivered)
+        DxgkDisplayNotifyWin32kSessions();
+}
+
+static VOID
+DxgkpAnnounceAddedDisplays(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PAGED_CODE();
+    if (InterlockedExchange(&Adapter->DisplaysAddedPending, 0) != 0)
+        DxgkNotifyDesktopDisplaysAdded();
 }
 
 BOOLEAN
@@ -1158,6 +1172,10 @@ DxgkpAcquirePostDisplayOwnership(
     _Out_opt_ PDXGK_DISPLAY_OWNERSHIP_FLAGS Flags);
 
 static BOOLEAN
+DxgkpIsPostDisplayDevice(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+static BOOLEAN
 DxgkpShouldRegisterDisplayBridge(
     _In_ PDXGKRNL_ADAPTER Claimant)
 {
@@ -1165,6 +1183,7 @@ DxgkpShouldRegisterDisplayBridge(
     PDXGKRNL_ADAPTER Owner;
     BOOLEAN RegisterDisplayBridge;
     BOOLEAN TakeOverFromFallback;
+    BOOLEAN ClaimantOwnsFramebuffer;
 
     PAGED_CODE();
 
@@ -1174,6 +1193,8 @@ DxgkpShouldRegisterDisplayBridge(
         return TRUE;
     }
 
+    ClaimantOwnsFramebuffer = DxgkpIsPostDisplayDevice(Claimant);
+
     (VOID)KeWaitForSingleObject(&g_PostDisplayOwnershipMutex,
                                 Executive,
                                 KernelMode,
@@ -1182,6 +1203,12 @@ DxgkpShouldRegisterDisplayBridge(
 
     Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
     RegisterDisplayBridge = (Owner == NULL || Owner == Claimant);
+    if (Owner == NULL && ClaimantOwnsFramebuffer)
+    {
+        /* A miniport need not announce itself: a fallback that starts later has to find the owner */
+        DxgkpSetPostDisplayOwner(Claimant);
+        ASSERT(DxgkpIsPostDisplayOwner(Claimant));
+    }
     /*
      * The basic-display fallback is root-enumerated and starts before any PCI
      * display adapter, so it claims the POST framebuffer first every time.  It
@@ -1292,6 +1319,7 @@ DxgkpCompleteDeferredTakeOver(
                  Adapter,
                  Status);
     DxgkpCompletePostDisplayHandoff(Adapter, Status, TRUE);
+    DxgkpAnnounceAddedDisplays(Adapter);
     if (NT_SUCCESS(Status))
         (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
 }
@@ -1311,20 +1339,36 @@ DxgkpFallbackYieldsDisplay(
     if (Adapter->MiniportContext == NULL || !Adapter->IsBasicDisplayFallback)
         return FALSE;
 
-    (VOID)KeWaitForSingleObject(&g_PostDisplayOwnershipMutex,
-                                Executive,
-                                KernelMode,
-                                FALSE,
-                                NULL);
-    Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
-    Yields = Owner != NULL &&
-             Owner != Adapter &&
-             Owner->MiniportContext != NULL &&
-             !Owner->IsBasicDisplayFallback;
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    for (;;)
+    {
+        (VOID)KeWaitForSingleObject(&g_PostDisplayOwnershipMutex, Executive, KernelMode, FALSE, NULL);
+        Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
+        Yields = Owner != NULL &&
+                 Owner != Adapter &&
+                 Owner->MiniportContext != NULL &&
+                 !Owner->IsBasicDisplayFallback;
+        if (!Yields)
+            break;
+
+        /* A restartable failure clears the owner before signalling start
+         * completion. Check ownership again even if completion raced us. */
+        ASSERT(OwnerDeviceObject != NULL);
+        if (KeReadStateEvent(&Owner->AdapterStartCompletedEvent))
+        {
+            Yields = DxgkpIsPostDisplayOwner(Owner);
+            break;
+        }
+
+        /* Pin the event with the FDO reference. The starting miniport can
+         * need the ownership mutex before it can finish or roll back. */
+        KeReleaseMutex(&g_PostDisplayOwnershipMutex, FALSE);
+        KeWaitForSingleObject(&Owner->AdapterStartCompletedEvent, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(OwnerDeviceObject);
+    }
+    KeReleaseMutex(&g_PostDisplayOwnershipMutex, FALSE);
     if (OwnerDeviceObject != NULL)
         ObDereferenceObject(OwnerDeviceObject);
-    KeReleaseMutex(&g_PostDisplayOwnershipMutex, FALSE);
-
     return Yields;
 }
 
@@ -1792,6 +1836,7 @@ DxgkpRegisterBugCheckCallback(VOID)
 
 #define DXGKP_TDR_TICK_MS 100
 #define DXGKP_TDR_IDLE_TICKS 10
+#include "reset_watch.h"
 
 static DECLSPEC_NORETURN VOID
 DxgkpBugCheckTdrFailure(
@@ -1929,6 +1974,19 @@ DxgkpReferenceTimedOutDevice(
 }
 
 static VOID
+DxgkpCheckTdrPolicy(_In_ PDXGKRNL_ADAPTER Adapter)
+{
+    if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_BUGCHECK)
+        DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
+    if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_RECOVER_VGA)
+        DxgkpBugCheckTdrFailure(Adapter, STATUS_NOT_SUPPORTED);
+    if (DxgkpTdrRecoveryLimitExhausted(Adapter, KeQueryInterruptTime()))
+        DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
+    if (Adapter->TdrConfig.TdrDebugMode == DXGKP_TDR_DEBUG_BREAK && !KD_DEBUGGER_NOT_PRESENT)
+        DbgBreakPoint();
+}
+
+static VOID
 NTAPI
 DxgkpTdrWorker(
     _In_ PVOID Context)
@@ -1942,6 +2000,8 @@ DxgkpTdrWorker(
     ULONG CurrentFence;
     ULONG NotifyType;
     ULONG PreemptionFenceId = 0;
+    BOOLEAN Recovered = FALSE;
+    NTSTATUS PreemptStatus;
     ULONG CompletedBeforePreempt;
     ULONG CompletedAfterPreempt;
     BOOLEAN AdapterStartedAfterReset;
@@ -1982,17 +2042,8 @@ DxgkpTdrWorker(
     if (PriorityRequest)
         WorkFence = CurrentFence;
     /* The timeout policy is about a GPU that hung, not about one the debugger borrowed the display of */
-    if (!StopScreenReset)
-    {
-        if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_BUGCHECK)
-            DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
-        if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_RECOVER_VGA)
-            DxgkpBugCheckTdrFailure(Adapter, STATUS_NOT_SUPPORTED);
-        if (DxgkpTdrRecoveryLimitExhausted(Adapter, KeQueryInterruptTime()))
-            DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
-        if (Adapter->TdrConfig.TdrDebugMode == DXGKP_TDR_DEBUG_BREAK && !KD_DEBUGGER_NOT_PRESENT)
-            DbgBreakPoint();
-    }
+    if (ForcedReset && !StopScreenReset)
+        DxgkpCheckTdrPolicy(Adapter);
 
     if (ForcedReset)
     {
@@ -2066,10 +2117,14 @@ DxgkpTdrWorker(
     {
         if (WorkNode >= Adapter->NodeCount || WorkNode >= DXGK_MAX_TRACKED_NODES)
             DxgkpBugCheckTdrFailure(Adapter, STATUS_INVALID_PARAMETER);
-        if (!PriorityRequest && !DxgkIsSubmittedFenceIdentity(Adapter, WorkNode, WorkFence))
+        if (!PriorityRequest && Adapter->VidSchContext)
+            WorkFence = VidSchTimeoutHead(Adapter, WorkNode, WorkFence);
+        if (!PriorityRequest && (!WorkFence || !DxgkIsSubmittedFenceIdentity(Adapter, WorkNode, WorkFence)))
             goto Exit;
-        CompletedBeforePreempt = Adapter->NodeLastCompletedFenceId[WorkNode];
-        if (!PriorityRequest && (LONG)(CompletedBeforePreempt - WorkFence) >= 0)
+        CompletedBeforePreempt = ReadULongAcquire(&Adapter->NodeLastCompletedFenceId[WorkNode]);
+        if (!PriorityRequest && ((LONG)(CompletedBeforePreempt - WorkFence) >= 0 ||
+            CompletedBeforePreempt != Adapter->TdrWorkCompletedFence ||
+            ReadAcquire64(&Adapter->NodeStatistics[WorkNode].PreemptionsCompleted) != Adapter->TdrWorkCompletedPreemptions))
         {
             Adapter->TdrStuckTicks = 0;
             goto Exit;
@@ -2077,17 +2132,19 @@ DxgkpTdrWorker(
         /* A completed preemption takes the packet off the active list, and its device with it. */
         if (WorkFence)
             TimedOutDevice = DxgkpReferenceTimedOutDevice(Adapter, WorkNode, WorkFence);
-        Status = PriorityRequest ? STATUS_IO_TIMEOUT : VidSchPreemptEngine(Adapter, WorkNode, WorkEngine, &PreemptionFenceId);
-        if (NT_SUCCESS(Status) && PreemptionFenceId)
+        PreemptStatus = PriorityRequest ? STATUS_IO_TIMEOUT : VidSchPreemptTimedOutEngine(Adapter, WorkNode, WorkEngine, WorkFence, &PreemptionFenceId);
+        if (PreemptStatus == STATUS_SUCCESS && PreemptionFenceId)
         {
             ULONG DelayMs = (ULONG)min((ULONGLONG)Adapter->TdrConfig.TdrDelay * 1000, MAXULONG);
 
             DxgkpDisarmTdrDdiDeadline(Adapter);
-            (VOID)VidSchWaitForPreemption(Adapter, WorkNode, WorkEngine, PreemptionFenceId, DelayMs);
+            Recovered = VidSchWaitForPreemption(Adapter, WorkNode, WorkEngine, PreemptionFenceId, DelayMs) == STATUS_SUCCESS;
             DxgkpArmTdrDdiDeadline(Adapter);
         }
-        CompletedAfterPreempt = Adapter->NodeLastCompletedFenceId[WorkNode];
-        if (NT_SUCCESS(Status) && (LONG)(CompletedAfterPreempt - WorkFence) >= 0)
+        CompletedAfterPreempt = ReadULongAcquire(&Adapter->NodeLastCompletedFenceId[WorkNode]);
+        if (!PriorityRequest && (LONG)(CompletedAfterPreempt - WorkFence) >= 0)
+            Recovered = TRUE;
+        if (Recovered)
         {
             DXGKRNL_ERR("DxgkpTdrWorker: preemption recovered adapter %p (fence %lu -> %lu), skipping reset\n", Adapter, CompletedBeforePreempt, CompletedAfterPreempt);
             Adapter->TdrStuckTicks = 0;
@@ -2096,10 +2153,15 @@ DxgkpTdrWorker(
         CurrentRequest = 0;
         if (Adapter->VidSchContext)
             Status = VidSchQueryPriorityRequest(Adapter, WorkNode, KeQueryInterruptTime(), &CurrentRequest, &CurrentFence);
-        if (CurrentRequest != PriorityRequest ||
-            (PriorityRequest ? (Status != STATUS_IO_TIMEOUT || CurrentFence != WorkFence)
-                             : (LONG)(CompletedAfterPreempt - WorkFence) >= 0))
+        if (PreemptionFenceId)
+            PriorityRequest = PreemptionFenceId;
+        if (Recovered || PreemptStatus == STATUS_PENDING || ReadAcquire(&Adapter->VidSchStopping) ||
+            CurrentRequest != PriorityRequest ||
+            (PriorityRequest ? (Status != STATUS_IO_TIMEOUT || CurrentFence != WorkFence ||
+                                !VidSchExpirePreemption(Adapter, WorkNode, PriorityRequest, WorkFence))
+                             : !DxgkIsSubmittedFenceIdentity(Adapter, WorkNode, WorkFence)))
             goto Exit;
+        DxgkpCheckTdrPolicy(Adapter);
         if (Adapter->SupportPerEngineTdr)
         {
             BOOLEAN PagingAborted = FALSE;
@@ -2412,8 +2474,11 @@ DxgkpTdrWorkOutstanding(
         return TRUE;
     for (Node = 0; Node < Adapter->NodeCount && Node < DXGK_MAX_TRACKED_NODES; ++Node)
     {
+        DXGMMS2_SCHED_WATCH Watch;
         ULONG Request;
 
+        if (VidSchpReadWatch(Adapter, Node, &Watch) && Watch.Status.OldestKickedFenceId)
+            return TRUE;
         if (VidSchQueryPriorityRequest(Adapter, Node, KeQueryInterruptTime(), &Request, &Fence) != STATUS_NOT_FOUND)
             return TRUE;
     }
@@ -2474,13 +2539,15 @@ DxgkpTdrDpcRoutine(
     ULONG HeadNode = 0;
     ULONG HeadEngine = 0;
     ULONG CompletedFence = 0;
+    LONG64 CompletedPreemptions = 0;
     ULONG SchedulerFence = 0;
     ULONG SchedulerNode = 0;
     ULONG SchedulerEngine = 0;
+    ULONGLONG WatchStart = 0;
     ULONGLONG Delay100ns;
     ULONGLONG Now100ns;
     BOOLEAN Outstanding = FALSE;
-    BOOLEAN SchedulerOutstanding;
+    BOOLEAN EngineWatches;
     ULONG PriorityRequest = 0;
     ULONG Node;
     BOOLEAN Waiting = FALSE;
@@ -2507,8 +2574,16 @@ DxgkpTdrDpcRoutine(
     }
     KeReleaseSpinLockFromDpcLevel(&Adapter->SubmitDmaLock);
 
-    SchedulerOutstanding = VidSchGetOldestKickedPacket(Adapter, &SchedulerFence, &SchedulerNode, &SchedulerEngine);
-    if (SchedulerOutstanding && (!Outstanding || (LONG)(SchedulerFence - HeadFence) < 0))
+    EngineWatches = VidSchpReadEngineWatches(Adapter, &SchedulerFence, &SchedulerNode, &WatchStart, &Waiting);
+    if (EngineWatches)
+    {
+        HeadFence = SchedulerFence;
+        HeadNode = SchedulerNode;
+        HeadEngine = 0;
+        Outstanding = HeadFence != 0;
+    }
+    else if (VidSchGetOldestKickedPacket(Adapter, &SchedulerFence, &SchedulerNode, &SchedulerEngine) &&
+             (!Outstanding || (LONG)(SchedulerFence - HeadFence) < 0))
     {
         HeadFence = SchedulerFence;
         HeadNode = SchedulerNode;
@@ -2520,7 +2595,8 @@ DxgkpTdrDpcRoutine(
     {
         if (HeadNode >= Adapter->NodeCount || HeadNode >= DXGK_MAX_TRACKED_NODES)
             return;
-        CompletedFence = Adapter->NodeLastCompletedFenceId[HeadNode];
+        CompletedFence = ReadULongAcquire(&Adapter->NodeLastCompletedFenceId[HeadNode]);
+        CompletedPreemptions = ReadAcquire64(&Adapter->NodeStatistics[HeadNode].PreemptionsCompleted);
     }
     for (Node = 0; Node < Adapter->NodeCount && Node < DXGK_MAX_TRACKED_NODES; ++Node)
     {
@@ -2552,6 +2628,7 @@ DxgkpTdrDpcRoutine(
             Adapter->TdrLastObservedNode = HeadNode;
             Adapter->TdrLastObservedEngine = HeadEngine;
             Adapter->TdrLastObservedCompletedFence = CompletedFence;
+            Adapter->TdrLastObservedPreemptions = CompletedPreemptions;
             Adapter->TdrLastProgressTime100ns = Now100ns;
             if (Outstanding || Waiting || DxgkKmtIoctlsInFlight())
                 Adapter->TdrIdleTicks = 0;
@@ -2561,12 +2638,17 @@ DxgkpTdrDpcRoutine(
         }
         Adapter->TdrIdleTicks = 0;
 
-        if (HeadFence != Adapter->TdrLastObservedFence || HeadNode != Adapter->TdrLastObservedNode || HeadEngine != Adapter->TdrLastObservedEngine || CompletedFence != Adapter->TdrLastObservedCompletedFence)
+        if (EngineWatches)
+            Adapter->TdrLastProgressTime100ns = WatchStart;
+        else if (HeadFence != Adapter->TdrLastObservedFence || HeadNode != Adapter->TdrLastObservedNode ||
+            HeadEngine != Adapter->TdrLastObservedEngine || CompletedFence != Adapter->TdrLastObservedCompletedFence ||
+            CompletedPreemptions != Adapter->TdrLastObservedPreemptions)
         {
             Adapter->TdrLastObservedFence = HeadFence;
             Adapter->TdrLastObservedNode = HeadNode;
             Adapter->TdrLastObservedEngine = HeadEngine;
             Adapter->TdrLastObservedCompletedFence = CompletedFence;
+            Adapter->TdrLastObservedPreemptions = CompletedPreemptions;
             Adapter->TdrStuckTicks = 0;
             Adapter->TdrLastProgressTime100ns = Now100ns;
             return;
@@ -2576,7 +2658,6 @@ DxgkpTdrDpcRoutine(
         if (Now100ns < Adapter->TdrLastProgressTime100ns || Now100ns - Adapter->TdrLastProgressTime100ns < Delay100ns)
             return;
     }
-    Adapter->TdrLastProgressTime100ns = Now100ns;
     if (Adapter->TdrConfig.TdrDebugMode == DXGKP_TDR_DEBUG_IGNORE_TIMEOUT)
         return;
 
@@ -2599,6 +2680,8 @@ DxgkpTdrDpcRoutine(
             }
             Adapter->TdrWorkPreemption = PriorityRequest;
             Adapter->TdrWorkFence = HeadFence;
+            Adapter->TdrWorkCompletedFence = CompletedFence;
+            Adapter->TdrWorkCompletedPreemptions = CompletedPreemptions;
             Adapter->TdrWorkNode = HeadNode;
             Adapter->TdrWorkEngine = HeadEngine;
             KeMemoryBarrier();
@@ -2632,6 +2715,7 @@ DxgkpStartTdrWatchdog(
     Adapter->TdrLastObservedNode = 0;
     Adapter->TdrLastObservedEngine = 0;
     Adapter->TdrLastObservedCompletedFence = 0;
+    Adapter->TdrLastObservedPreemptions = 0;
     Adapter->TdrStuckTicks = 0;
     Adapter->TdrIdleTicks = 0;
     Adapter->TdrLastProgressTime100ns = KeQueryInterruptTime();
@@ -4633,7 +4717,7 @@ DxgkPrepareTrackedDmaBuffer(
     return STATUS_SUCCESS;
 }
 
-static VOID
+VOID
 DxgkpStampTrackedDmaReferencesLocked(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
@@ -4686,6 +4770,22 @@ DxgkpStampTrackedDmaReferencesLocked(
 }
 
 VOID
+DxgkQueueTrackedPresent(PDXGKRNL_SUBMIT_DMA_BUFFER Tracker)
+{
+    PDXGKRNL_ADAPTER Adapter = Tracker->Adapter;
+    KIRQL OldIrql;
+    LONG Active;
+
+    KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
+    DxgkpSetPresentPendingLocked(Tracker, TRUE);
+    Active = InterlockedExchange(&Tracker->ReservationActive, 0);
+    ASSERT(Active == 1);
+    if (Active)
+        DxgkpReleaseSubmitDmaReservationLocked(Adapter);
+    KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+}
+
+VOID
 DxgkStampTrackedDmaBufferReferences(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
@@ -4695,6 +4795,7 @@ DxgkStampTrackedDmaBufferReferences(
     if (Adapter == NULL || Entry == NULL || Entry->Adapter != Adapter)
         return;
     KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
+    ASSERT(Entry->SubmissionFenceId != 0);
     DxgkpStampTrackedDmaReferencesLocked(Adapter, Entry);
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
 }
@@ -4804,6 +4905,8 @@ DxgkCancelTrackedDmaBuffer(
         KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
         PreviousState = DxgkTrackedWorkCoreGetState(&Entry->TrackedWork);
         Cancelled = DxgkTrackedWorkCoreCancel(&Entry->TrackedWork);
+        if (Cancelled && Entry->PresentPending)
+            DxgkpSetPresentPendingLocked(Entry, FALSE);
         if (Cancelled && PreviousState == DxgkTrackedWorkCommitted)
         {
             RemoveEntryList(&Entry->ListEntry);
@@ -14904,6 +15007,7 @@ DxgkpCompleteAdapterStart(
             (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
         else
             DxgkpSharedPowerEnableInterface(Adapter);
+        DxgkpAnnounceAddedDisplays(Adapter);
     }
 }
 
@@ -18024,7 +18128,7 @@ DxgkpMiniportPnpDispatch(
 
         case IRP_MN_QUERY_REMOVE_DEVICE:
         {
-            if (DxgkIsDisplayAdapter(Adapter) && !DxgkDisplayBeginRemove(Adapter))
+            if (!DxgkDisplayBeginRemove(Adapter))
             {
                 Irp->IoStatus.Status = STATUS_DEVICE_BUSY;
                 IoCompleteRequest(Irp, IO_NO_INCREMENT);

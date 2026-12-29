@@ -805,6 +805,9 @@ static void xpath_push_unary_step(struct xpath_parser_context *ctxt, enum xpath_
 
     step->op = op;
     step->ch1 = ch;
+#ifdef __LIBERNT__
+    step->ch2 = -1;
+#endif
     step->value = value;
     step->value2 = value2;
 }
@@ -1771,6 +1774,15 @@ static WCHAR * xpath_scan_name(struct xpath_parser_context *ctxt)
    }
    while (xml_is_ncnamechar(ctxt->cur[len]));
 
+#ifdef __LIBERNT__
+   if (ctxt->cur[len] == ':' && xml_is_ncname_startchar(ctxt->cur[len + 1]))
+   {
+       ++len;
+       while (xml_is_ncnamechar(ctxt->cur[len]))
+           ++len;
+   }
+#endif
+
    return xpath_strndup(ctxt, start, len);
 }
 
@@ -1919,6 +1931,10 @@ static void xpath_compile_unary_expr(struct xpath_parser_context *ctxt)
     xpath_parse_skipspaces(ctxt);
     while (xpath_parse_cmp(ctxt, L"-"))
     {
+#ifdef __LIBERNT__
+        if (found && ctxt->context->properties->version <= MSXML3)
+            return xpath_parser_context_set_error(ctxt, XPATH_EXPR_ERROR);
+#endif
         minus = 1 - minus;
         found = true;
         xpath_parse_skipspaces(ctxt);
@@ -5052,6 +5068,9 @@ static xpath_function_ptr xpath_lookup_function(struct xpath_context *ctxt, cons
     for (size_t i = 0; i < ctxt->functions.count; ++i)
     {
         if (wcscmp(ctxt->functions.entries[i].name, name)) continue;
+#ifdef __LIBERNT__
+        if (!uri != !ctxt->functions.entries[i].uri) continue;
+#endif
         if (uri && wcscmp(ctxt->functions.entries[i].uri, uri)) continue;
         return ctxt->functions.entries[i].func;
     }
@@ -6753,9 +6772,15 @@ static void xpath_builtin_string_length(struct xpath_parser_context *ctxt, int n
 
         return;
     }
+#ifdef __LIBERNT__
+    if (!xpath_builtin_check_stack(ctxt, nargs, 1))
+        return;
+    xpath_arg_cast_to_string(ctxt);
+#else
     if (!xpath_builtin_check_stack(ctxt, nargs, 0))
         return;
     xpath_arg_cast_to_number(ctxt);
+#endif
     if (!xpath_check_type(ctxt, _XPATH_STRING))
         return;
     cur = xpath_pop_value(ctxt);
@@ -8011,6 +8036,73 @@ static void xslpattern_builtin_value(struct xpath_parser_context *ctxt, int narg
 }
 #endif
 
+#ifdef __LIBERNT__
+bool msxsl_string_compare(const WCHAR *left, const WCHAR *right, const WCHAR *language,
+        const WCHAR *options, double *result)
+{
+    bool ignore_case = false, upper_first = false;
+    LCID lcid;
+    int ret;
+
+    if (options && *options)
+    {
+        ignore_case = !options[wcsspn(options, L"i")];
+        upper_first = !options[wcsspn(options, L"u")];
+        if (!ignore_case && !upper_first)
+            return false;
+    }
+
+    if (language && *language)
+    {
+        lcid = LocaleNameToLCID(language, 0);
+        if (!lcid || lcid == LOCALE_CUSTOM_UNSPECIFIED || wcschr(language, '_'))
+            return false;
+    }
+    else
+    {
+        language = LOCALE_NAME_USER_DEFAULT;
+    }
+
+    ret = CompareStringEx(language, ignore_case || upper_first ? NORM_IGNORECASE : 0, left, -1, right, -1,
+            NULL, NULL, 0);
+    if (ret == CSTR_EQUAL && upper_first)
+        ret = CompareStringEx(language, 0, right, -1, left, -1, NULL, NULL, 0);
+    if (!ret)
+        return false;
+
+    *result = ret - CSTR_EQUAL;
+    return true;
+}
+
+static void xpath_msxsl_string_compare(struct xpath_parser_context *ctxt, int nargs)
+{
+    struct xpath_object *args[4] = { 0 };
+    bool valid = true;
+    double result;
+
+    if (nargs < 2 || nargs > ARRAY_SIZE(args))
+        return xpath_parser_context_set_error(ctxt, XPATH_INVALID_ARITY);
+    if (!xpath_builtin_check_stack(ctxt, nargs, nargs))
+        return;
+
+    for (int i = nargs - 1; i >= 0; --i)
+    {
+        xpath_arg_cast_to_string(ctxt);
+        args[i] = xpath_pop_value(ctxt);
+        valid = valid && args[i] && args[i]->type == _XPATH_STRING;
+    }
+
+    if (valid && msxsl_string_compare(args[0]->stringval, args[1]->stringval, args[2] ? args[2]->stringval : NULL,
+            args[3] ? args[3]->stringval : NULL, &result))
+        xpath_push_value(ctxt, xpath_new_number(ctxt, result));
+    else
+        xpath_parser_context_set_error(ctxt, XPATH_INVALID_OPERAND);
+
+    for (int i = 0; i < nargs; ++i)
+        xpath_object_release(ctxt->context, args[i]);
+}
+#endif
+
 static void xpath_register_xpath_functions(struct xpath_context *ctxt)
 {
     xpath_register_func(ctxt, L"boolean", xpath_builtin_boolean);
@@ -8040,6 +8132,11 @@ static void xpath_register_xpath_functions(struct xpath_context *ctxt)
     xpath_register_func(ctxt, L"sum", xpath_builtin_sum);
     xpath_register_func(ctxt, L"true", xpath_builtin_true);
     xpath_register_func(ctxt, L"translate", xpath_builtin_translate);
+#ifdef __LIBERNT__
+    /* TODO: format-date, format-time, local-name, namespace-uri, number, utc and the schema functions of this namespace */
+    if (ctxt->properties->version == MSXML6)
+        xpath_register_func_uri(ctxt, L"string-compare", L"urn:schemas-microsoft-com:xslt", xpath_msxsl_string_compare);
+#endif
 }
 
 static void xpath_register_xslpattern_functions(struct xpath_context *ctxt)

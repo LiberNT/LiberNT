@@ -467,16 +467,19 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
     ASSERT(Wnd != NULL);
     ASSERT(Window != NULL);
 
-    /* Classic mode: never enable Modern frame-alpha/extended margins, but
-     * publish exact Classic caption button rects for the unified DWM GPU frame. */
     if (!gspv.bThemeActive)
     {
-        if ((Window->ChromeFlags & (DWM_CHROME_CLASSIC | DWM_CHROME_HAS_CAPTION)) ==
-            (DWM_CHROME_CLASSIC | DWM_CHROME_HAS_CAPTION))
+        if (!(Window->ChromeFlags & DWM_CHROME_CLASSIC))
+            return;
+        if ((Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) ||
+            Window->ClientY > Window->FrameBorderY ||
+            IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtend) == 0 ||
+            !IntCompositionFrameProperty(Wnd, AtomDwmFrameAlpha))
         {
-            IntCompositionClassicCaptionButtons(Wnd, Window);
+            if (Window->ChromeFlags & DWM_CHROME_HAS_CAPTION)
+                IntCompositionClassicCaptionButtons(Wnd, Window);
+            return;
         }
-        return;
     }
 
     if (IntCompositionFrameProperty(Wnd, AtomDwmFrameAlpha) != 0 &&
@@ -497,7 +500,6 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
     if ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) ||
         (Window->ChromeFlags & (DWM_CHROME_NO_REDIRECTION | DWM_CHROME_DWM_CAPTION)))
     {
-        /* Single source of truth: Modern caption button rects come solely from uxtheme. */
         IntCompositionReadCaptionButtons(Wnd, Window);
     }
 }
@@ -583,6 +585,12 @@ IntCompositionPublishShape(_In_ PWND Wnd, _Inout_ PDWM_WIN Window, _Inout_ PULON
     Window->ShapeRectCount = 0;
     if (Wnd->hrgnClip == NULL || (Wnd->style & WS_MINIMIZE))
         return;
+    /* No other monitor shows the part that the monitor region cuts off */
+    if ((Wnd->state2 & WNDS2_MAXIMIZEDMONITORREGION) &&
+        IntGetMonitorsFromRect(&Wnd->rcWindow, NULL, NULL, 0, MONITOR_DEFAULTTONULL) <= 1)
+    {
+        return;
+    }
     Region = REGION_LockRgn(Wnd->hrgnClip);
     if (Region == NULL)
         return;
@@ -8698,6 +8706,39 @@ IntCompositionFrameIsOverlapped(_In_ PWND TopWnd, _In_ PWND SourceWnd)
     return FALSE;
 }
 
+/* Returns the part of the composition targets of a window that the windows above them leave visible, NULL for all of it. */
+static PREGION
+IntCompositionTargetVisRgn(_In_ PWND TopWnd)
+{
+    PREGION Region = NULL, Part;
+    BOOLEAN Overlapped = FALSE;
+    UINT BindingId = 0;
+    PWND Wnd;
+
+    ASSERT(UserIsEnteredExclusive());
+    /* FIXME: with several targets, a parent target also shows through the transparent parts of a child target */
+    while ((Wnd = IntDCompositionNextTargetWindow(TopWnd, &BindingId)) != NULL)
+    {
+        Part = IntCompositionVisRgnBounded(Wnd, TopWnd, TRUE, (Wnd->style & WS_CLIPCHILDREN) != 0, FALSE);
+        if (Part == NULL)
+            continue;
+        Overlapped |= IntCompositionFrameIsOverlapped(TopWnd, Wnd);
+        if (Region == NULL)
+        {
+            Region = Part;
+            continue;
+        }
+        IntGdiCombineRgn(Region, Region, Part, RGN_OR);
+        REGION_Delete(Part);
+    }
+    if (Region != NULL && !Overlapped)
+    {
+        REGION_Delete(Region);
+        Region = NULL;
+    }
+    return Region;
+}
+
 /* Reports the part of a frame that the windows above it leave visible. Returns whether it changed. */
 static BOOLEAN
 IntCompositionPublishShown(
@@ -8721,8 +8762,8 @@ IntCompositionPublishShown(
     Window->DxShownCount = 0;
     if (Window->DxGlobalShare != 0 && !(Redirect->DxFlags & DWM_DX_PUBLISH_LAYER))
         SourceWnd = ValidateHwndNoErr((HWND)(ULONG_PTR)Redirect->DxWindow);
-    else if (DCompFlags != 0)
-        SourceWnd = TopWnd;
+    else if (DCompFlags != 0 && !(TopWnd->style & WS_MINIMIZE) && !Redirect->FrontHeld)
+        Region = IntCompositionTargetVisRgn(TopWnd);
     if (SourceWnd != NULL && !(TopWnd->style & WS_MINIMIZE) && !Redirect->FrontHeld &&
         IntCompositionTopLevel(SourceWnd) == TopWnd && IntCompositionFrameIsOverlapped(TopWnd, SourceWnd))
     {
@@ -8732,7 +8773,7 @@ IntCompositionPublishShown(
     {
         REGION_bOffsetRgn(Region, -TopWnd->rcWindow.left, -TopWnd->rcWindow.top);
         Count = Region->rdh.nCount;
-        Client = *(PRECTL)&SourceWnd->rcClient;
+        Client = *(PRECTL)&(SourceWnd != NULL ? SourceWnd : TopWnd)->rcClient;
         RECTL_vOffsetRect(&Client, -TopWnd->rcWindow.left, -TopWnd->rcWindow.top);
         if (Count == 1 && RtlEqualMemory(Region->Buffer, &Client, sizeof(Client)))
         {

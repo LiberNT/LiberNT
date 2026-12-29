@@ -380,114 +380,48 @@ ExpandEnvironmentStringsA(IN LPCSTR lpSrc,
                           IN LPSTR lpDst,
                           IN DWORD nSize)
 {
-    ANSI_STRING Source, Dest;
+    ANSI_STRING Source;
     UNICODE_STRING SourceU, DestU;
-    PWSTR Buffer;
-    ULONG Result = 0, Length;
-    USHORT UniSize;
+    ULONG Length = 0;
+    DWORD Result = 0;
     NTSTATUS Status;
 
-    /* Check if the size is too big to fit */
-    UniSize = UNICODE_STRING_MAX_CHARS - 2;
-    if (nSize <= UniSize) UniSize = (USHORT)nSize;
-
-    /* Clear the input buffer */
     if (lpDst) *lpDst = ANSI_NULL;
+    nSize = min(nSize, UNICODE_STRING_MAX_CHARS - 2);
 
-    /* Initialize all the strings */
-    RtlInitAnsiString(&Source, lpSrc);
-    RtlInitUnicodeString(&SourceU, NULL);
-    RtlInitUnicodeString(&DestU, NULL);
-    Status = RtlAnsiStringToUnicodeString(&SourceU, &Source, TRUE);
-    if (!NT_SUCCESS(Status)) goto Quickie;
+    RtlInitEmptyUnicodeString(&SourceU, NULL, 0);
+    RtlInitEmptyUnicodeString(&DestU, NULL, 0);
 
-    /* If the string fit in, make space for a NULL char */
-    if (UniSize)
+    Status = RtlInitAnsiStringEx(&Source, lpSrc);
+    if (NT_SUCCESS(Status))
+        Status = RtlAnsiStringToUnicodeString(&SourceU, &Source, TRUE);
+    if (NT_SUCCESS(Status))
+        Status = RtlExpandEnvironmentStrings_U(NULL, &SourceU, &DestU, &Length);
+
+    if (Status == STATUS_BUFFER_TOO_SMALL)
     {
-        UniSize--;
+        RtlInitEmptyUnicodeString(&DestU, RtlAllocateHeap(RtlGetProcessHeap(), 0, Length), (USHORT)Length);
+        if (DestU.Buffer)
+            Status = RtlExpandEnvironmentStrings_U(NULL, &SourceU, &DestU, &Length);
+        else
+            Status = STATUS_NO_MEMORY;
+    }
+
+    if (NT_SUCCESS(Status))
+    {
+        Result = WideCharToMultiByte(CP_ACP, 0, DestU.Buffer, Length / sizeof(WCHAR), NULL, 0, NULL, NULL);
+        if (nSize > Result)
+            Result = WideCharToMultiByte(CP_ACP, 0, DestU.Buffer, Length / sizeof(WCHAR), lpDst, nSize, NULL, NULL);
+        else
+            Result++; /* Windows reports one byte more when the text does not fit */
     }
     else
     {
-        /* No input size, so no string size */
-        UniSize = 0;
+        BaseSetLastNTError(Status);
     }
 
-    /* Allocate the value string buffer */
-    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, UniSize * sizeof(WCHAR));
-    if (!Buffer)
-    {
-        Status = STATUS_NO_MEMORY;
-        goto Quickie;
-    }
-
-    /* And initialize its string */
-    RtlInitEmptyUnicodeString(&DestU, Buffer, UniSize * sizeof(WCHAR));
-
-    /* Query the variable */
-    Length = 0;
-    Status = RtlExpandEnvironmentStrings_U(NULL, &SourceU, &DestU, &Length);
-
-    /* Check if we didn't have enough space */
-    if (Status == STATUS_BUFFER_TOO_SMALL)
-    {
-        /* Fixup the length that the API returned */
-        DestU.MaximumLength = (SHORT)Length;
-
-        /* Free old Unicode buffer */
-        RtlFreeHeap(RtlGetProcessHeap(), 0, DestU.Buffer);
-
-        /* Allocate new one */
-        Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
-        if (Buffer)
-        {
-            /* Query the variable so we can know its size */
-            DestU.Buffer = Buffer;
-            Status = RtlExpandEnvironmentStrings_U(NULL, &SourceU, &DestU, &Length);
-            if (NT_SUCCESS(Status))
-            {
-                /* Get the ASCII length of the variable, add a byte for NULL */
-                Result = RtlUnicodeStringToAnsiSize(&DestU) + sizeof(ANSI_NULL);
-            }
-        }
-        else
-        {
-            /* Set failure status */
-            Status = STATUS_NO_MEMORY;
-            DestU.Buffer = NULL;
-        }
-    }
-    else if (NT_SUCCESS(Status))
-    {
-        /* Check if the size is too big to fit */
-        UniSize = UNICODE_STRING_MAX_BYTES - 1;
-        if (nSize <= UniSize) UniSize = (USHORT)nSize;
-
-        /* Check the size */
-        Result = RtlUnicodeStringToAnsiSize(&DestU);
-        if (Result <= UniSize)
-        {
-            /* Convert the string */
-            RtlInitEmptyAnsiString(&Dest, lpDst, UniSize);
-            Status = RtlUnicodeStringToAnsiString(&Dest, &DestU, FALSE);
-
-            /* Write a NULL-char in case of failure only */
-            if (!NT_SUCCESS(Status)) *lpDst = ANSI_NULL;
-        }
-    }
-Quickie:
-    /* Free the strings */
     RtlFreeUnicodeString(&SourceU);
     if (DestU.Buffer) RtlFreeHeap(RtlGetProcessHeap(), 0, DestU.Buffer);
-
-    /* Check if we succeeded */
-    if (!NT_SUCCESS(Status))
-    {
-        /* We did not, clear the result and set the error code */
-        BaseSetLastNTError(Status);
-        Result = 0;
-    }
-
-    /* Return the result */
     return Result;
 }
 
@@ -500,22 +434,18 @@ ExpandEnvironmentStringsW(IN LPCWSTR lpSrc,
                           IN LPWSTR lpDst,
                           IN DWORD nSize)
 {
-    UNICODE_STRING Source, Destination;
+    SIZE_T Length = 0;
     NTSTATUS Status;
-    USHORT UniSize;
 
-    UniSize = min(nSize, UNICODE_STRING_MAX_CHARS - 2);
-
-    RtlInitUnicodeString(&Source, (LPWSTR)lpSrc);
-    RtlInitEmptyUnicodeString(&Destination, lpDst, UniSize * sizeof(WCHAR));
-
-    Status = RtlExpandEnvironmentStrings_U(NULL,
-                                           &Source,
-                                           &Destination,
-                                           &nSize);
+    Status = RtlExpandEnvironmentStrings(NULL,
+                                         lpSrc,
+                                         lpSrc ? wcslen(lpSrc) : 0,
+                                         lpDst,
+                                         nSize,
+                                         &Length);
     if ((NT_SUCCESS(Status)) || (Status == STATUS_BUFFER_TOO_SMALL))
     {
-        return nSize / sizeof(WCHAR);
+        return (DWORD)Length;
     }
 
     BaseSetLastNTError(Status);

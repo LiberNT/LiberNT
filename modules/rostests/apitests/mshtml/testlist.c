@@ -40,6 +40,10 @@ extern void func_DocumentOleObject(void);
 extern void func_DocumentRefresh(void);
 extern void func_DocumentSave(void);
 extern void func_DocumentView(void);
+extern void func_DocumentModeLiteral(void);
+extern void func_DocumentPartialLoad(void);
+extern void func_FieldCover(void);
+extern void func_HostCallDownload(void);
 extern void func_DocumentPersistMoniker(void);
 extern void func_DocumentScriptState(void);
 extern void func_DocumentInitNewEvents(void);
@@ -134,6 +138,10 @@ const struct test winetest_testlist[] =
     { "DocumentRefresh", func_DocumentRefresh },
     { "DocumentSave", func_DocumentSave },
     { "DocumentView", func_DocumentView },
+    { "DocumentModeLiteral", func_DocumentModeLiteral },
+    { "DocumentPartialLoad", func_DocumentPartialLoad },
+    { "FieldCover", func_FieldCover },
+    { "HostCallDownload", func_HostCallDownload },
     { "DocumentPersistMoniker", func_DocumentPersistMoniker },
     { "DocumentScriptState", func_DocumentScriptState },
     { "DocumentInitNewEvents", func_DocumentInitNewEvents },

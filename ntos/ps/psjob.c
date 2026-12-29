@@ -412,7 +412,7 @@ PspCloseJob(
         return;
     }
 
-    Job->CloseDone = TRUE;
+    PspSetJobFlag(Job, PSP_JOB_CLOSE_DONE_BIT);
 
     ExReleaseResourceLite(&Job->JobLock);
     KeLeaveCriticalRegion();
@@ -494,7 +494,7 @@ PspTerminateJobObject(
     /* FIXME: Terminating is written here and cleared below but never read, so concurrent NtTerminateJobObject calls are not serialised by it */
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
-    Job->Terminating = TRUE;
+    PspSetJobFlag(Job, PSP_JOB_TERMINATING_BIT);
     ExReleaseResourceLite(&Job->JobLock);
     KeLeaveCriticalRegion();
 
@@ -506,7 +506,7 @@ PspTerminateJobObject(
 
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
-    Job->Terminating = FALSE;
+    PspClearJobFlag(Job, PSP_JOB_TERMINATING_BIT);
     ExReleaseResourceLite(&Job->JobLock);
     KeLeaveCriticalRegion();
 

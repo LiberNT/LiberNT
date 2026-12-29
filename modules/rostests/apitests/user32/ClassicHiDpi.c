@@ -40,6 +40,40 @@ PixelsAllInSet(const DWORD *Pixels, INT Width, INT Height, const COLORREF *Allow
 }
 
 static void
+TestDiagonalInsets(HDC MemDc, LONG Inset)
+{
+    const struct
+    {
+        UINT Edge, Flags;
+        RECT Input, Expected;
+        BOOL Success;
+    } Cases[] =
+    {
+        { EDGE_RAISED, BF_DIAGONAL_ENDTOPLEFT,     {2, 2, 20, 20}, {2 + Inset, 2, 20, 20 - Inset}, TRUE },
+        { EDGE_SUNKEN, BF_DIAGONAL_ENDTOPRIGHT,    {2, 2, 20, 20}, {2 + Inset, 2 + Inset, 20, 20}, TRUE },
+        { EDGE_RAISED, BF_DIAGONAL_ENDBOTTOMLEFT,  {2, 2, 20, 20}, {2, 2, 20 - Inset, 20 - Inset}, TRUE },
+        { EDGE_SUNKEN, BF_DIAGONAL_ENDBOTTOMRIGHT, {2, 2, 20, 20}, {2, 2 + Inset, 20 - Inset, 20}, TRUE },
+        { EDGE_RAISED, BF_DIAGONAL_ENDTOPRIGHT,    {0, 0, 16, 31}, {Inset, 2 * Inset - 1, 16, 31}, TRUE },
+        { EDGE_RAISED, BF_DIAGONAL_ENDTOPRIGHT,    {0, 0, 31, 16}, {2 * Inset - 1, Inset, 31, 16}, TRUE },
+        { EDGE_SUNKEN, BF_DIAGONAL_ENDBOTTOMLEFT,  {2, 2, 3, 20},  {2, 2, 2, 2}, TRUE },
+        { EDGE_RAISED, BF_DIAGONAL_ENDTOPLEFT,     {2, 2, 2, 20},  {2, 2, 2, 20}, TRUE },
+        { BDR_OUTER,   BF_DIAGONAL_ENDTOPLEFT,     {2, 2, 20, 20}, {2, 2, 20, 20}, FALSE },
+        { BDR_OUTER,   BF_DIAGONAL_ENDTOPLEFT | BF_FLAT,
+                                                   {2, 2, 20, 20}, {2 + Inset / 2, 2, 20, 20 - Inset / 2}, TRUE }
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        RECT Rc = Cases[i].Input;
+        BOOL Result = DrawEdge(MemDc, &Rc, Cases[i].Edge, Cases[i].Flags | BF_ADJUST);
+        ok(Result == Cases[i].Success, "DrawEdge case %u returned %d\n", i, Result);
+        ok(EqualRect(&Rc, &Cases[i].Expected), "DrawEdge case %u got (%ld,%ld,%ld,%ld)\n",
+           i, Rc.left, Rc.top, Rc.right, Rc.bottom);
+    }
+}
+
+static void
 TestClassicVectorControls(BOOL Classic)
 {
     static const UINT CaptionKinds[] =
@@ -151,6 +185,7 @@ TestClassicVectorControls(BOOL Classic)
     ok(Rc.left > 4 && Rc.right < 60 && (Rc.left - 4) == (60 - Rc.right),
        "DrawEdge BF_ADJUST asymmetric: (%ld,%ld,%ld,%ld)\n", Rc.left, Rc.top, Rc.right, Rc.bottom);
 
+    TestDiagonalInsets(MemDc, Rc.left - 4);
     SelectObject(MemDc, OldBmp);
     DeleteObject(Dib);
     DeleteDC(MemDc);

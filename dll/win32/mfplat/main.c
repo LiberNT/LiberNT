@@ -6696,7 +6696,12 @@ static HRESULT resolver_end_create_object(struct source_resolver *resolver, enum
     if (queued_result)
     {
         *out = queued_result->object;
+#ifdef __LIBERNT__
+        if (SUCCEEDED(queued_result->hr))
+            *obj_type = queued_result->obj_type;
+#else
         *obj_type = queued_result->obj_type;
+#endif
         hr = queued_result->hr;
         if (queued_result->inner_result)
             IRtwqAsyncResult_Release(queued_result->inner_result);
@@ -6954,6 +6959,47 @@ static HRESULT WINAPI source_resolver_EndCreateObjectFromURL(IMFSourceResolver *
     return resolver_end_create_object(resolver, OBJECT_FROM_URL, (IRtwqAsyncResult *)result, obj_type, object);
 }
 
+#ifdef __LIBERNT__
+static HRESULT resolver_queue_failure(struct source_resolver *resolver, HRESULT error, IRtwqAsyncCallback *callback,
+        IUnknown *state)
+{
+    struct resolver_queued_result *queued_result;
+    IRtwqAsyncResult *result;
+    HRESULT hr;
+
+    if (!(queued_result = calloc(1, sizeof(*queued_result))))
+        return E_OUTOFMEMORY;
+
+    if (FAILED(hr = RtwqCreateAsyncResult(NULL, callback, state, &result)))
+    {
+        free(queued_result);
+        return hr;
+    }
+
+    IRtwqAsyncResult_SetStatus(result, error);
+    queued_result->origin = OBJECT_FROM_BYTESTREAM;
+    queued_result->hr = error;
+    queued_result->inner_result = result;
+    IRtwqAsyncResult_AddRef(queued_result->inner_result);
+
+    EnterCriticalSection(&resolver->cs);
+    list_add_tail(&resolver->pending, &queued_result->entry);
+    LeaveCriticalSection(&resolver->cs);
+
+    if (FAILED(hr = RtwqInvokeCallback(result)))
+    {
+        EnterCriticalSection(&resolver->cs);
+        list_remove(&queued_result->entry);
+        LeaveCriticalSection(&resolver->cs);
+        IRtwqAsyncResult_Release(queued_result->inner_result);
+        free(queued_result);
+    }
+    IRtwqAsyncResult_Release(result);
+
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI source_resolver_BeginCreateObjectFromByteStream(IMFSourceResolver *iface, IMFByteStream *stream,
         const WCHAR *url, DWORD flags, IPropertyStore *props, IUnknown **cancel_cookie, IMFAsyncCallback *callback,
         IUnknown *state)
@@ -6967,11 +7013,27 @@ static HRESULT WINAPI source_resolver_BeginCreateObjectFromByteStream(IMFSourceR
     TRACE("%p, %p, %s, %#lx, %p, %p, %p, %p.\n", iface, stream, debugstr_w(url), flags, props, cancel_cookie,
             callback, state);
 
+#ifdef __LIBERNT__
+    if (!stream || !callback)
+        return E_POINTER;
+
+    if ((flags & MF_RESOLUTION_KEEP_BYTE_STREAM_ALIVE_ON_FAIL)
+            && (flags & MF_RESOLUTION_CONTENT_DOES_NOT_HAVE_TO_MATCH_EXTENSION_OR_MIME_TYPE))
+        return MF_E_SOURCERESOLVER_MUTUALLY_EXCLUSIVE_FLAGS;
+
+    if (cancel_cookie)
+        *cancel_cookie = NULL;
+
+    if (FAILED(hr = resolver_get_bytestream_handler(stream, url, flags, &handler)))
+        return resolver_queue_failure(resolver, hr == MF_E_INVALIDREQUEST ? hr : MF_E_UNSUPPORTED_BYTESTREAM_TYPE,
+                (IRtwqAsyncCallback *)callback, state);
+#else
     if (FAILED(hr = resolver_get_bytestream_handler(stream, url, flags, &handler)))
         return hr;
 
     if (cancel_cookie)
         *cancel_cookie = NULL;
+#endif
 
     hr = RtwqCreateAsyncResult((IUnknown *)handler, (IRtwqAsyncCallback *)callback, state, &result);
     IMFByteStreamHandler_Release(handler);
