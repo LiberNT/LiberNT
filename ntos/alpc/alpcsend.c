@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include "handoff.h"
 
 typedef struct _ALPC_CONTEXT_ATTR32
 {
@@ -124,6 +125,7 @@ AlpcpReplyToMessage(
     _In_ PVOID Data,
     _In_opt_ PALPC_MESSAGE_ATTRIBUTES SendAttributes,
     _In_ KPROCESSOR_MODE PreviousMode,
+    _In_ BOOLEAN Handoff,
     _Out_opt_ PKALPC_MESSAGE *ContinueMessage)
 {
     NTSTATUS Status;
@@ -253,7 +255,7 @@ AlpcpReplyToMessage(
     }
     else
     {
-        AlpcpCompleteReply(Message);
+        AlpcpCompleteReplyEx(Message, Handoff);
         AlpcpReleasePortLock(Port);
     }
     return STATUS_SUCCESS;
@@ -727,7 +729,7 @@ AlpcpSendWaitReceivePort(
 
         if ((Flags & ALPC_MSGFLG_REPLY_MESSAGE) && Header.MessageId)
         {
-            Status = AlpcpReplyToMessage(Port, &Header, SendMessage + 1, SendAttributes, PreviousMode, &ContinueMessage);
+            Status = AlpcpReplyToMessage(Port, &Header, SendMessage + 1, SendAttributes, PreviousMode, ReceiveMessage == NULL, &ContinueMessage);
             if (!NT_SUCCESS(Status)) goto Exit;
 
             if (ContinueMessage)

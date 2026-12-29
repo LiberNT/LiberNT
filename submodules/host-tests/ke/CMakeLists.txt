@@ -105,12 +105,28 @@ host_c_test(NAME io.boot_driver_up_only SOURCE t_io_boot_driver_up.c COMPONENT n
 host_c_test(NAME io.boot_device_usage SOURCE t_io_boot_device_usage.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.system_image_keeps_section SOURCE t_mm_system_image_section.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_targets SOURCE t_amd64_freeze_targets.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.amd64_freeze_switch SOURCE t_amd64_freeze_switch.c COMPONENT ntoskrnl)
+host_c_test(NAME kd.switch_processor SOURCE t_kd_switch_processor.c COMPONENT ntoskrnl)
+
+function(kd_switch_unavailable_test arch source)
+    set(out ${CMAKE_CURRENT_BINARY_DIR}/kd_switch_${arch})
+    file(MAKE_DIRECTORY ${out})
+    host_extract(${out}/kd_switch_unavailable.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/${source}
+        FUNCTIONS KxSwitchKdProcessor)
+    host_c_test(NAME kd.switch_unavailable_${arch} SOURCE t_kd_switch_unavailable.c COMPONENT ntoskrnl
+        INCLUDES ${out} SOURCES ${out}/kd_switch_unavailable.h)
+endfunction()
+kd_switch_unavailable_test(arm arm/mproc.c)
+kd_switch_unavailable_test(i386 i386/freeze.c)
+kd_switch_unavailable_test(ppc ppc/mp.c)
+
 host_c_test(NAME ke.amd64_freeze_timeout SOURCE t_amd64_freeze_timeout.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_held_waiter SOURCE t_amd64_freeze_held_waiter.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_publication SOURCE t_amd64_freeze_publication.c COMPONENT ntoskrnl LIBS pthread TIMEOUT 30)
 host_c_test(NAME ke.amd64_freeze_debug_registers SOURCE t_amd64_freeze_debug_registers.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.freeze_owner SOURCE t_freeze_owner.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.ready_queue_balance SOURCE t_ready_queue_balance.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.ready_queue_starvation SOURCE t_ready_queue_starvation.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.bugcheck_freeze_failure SOURCE t_bugcheck_freeze_failure.c COMPONENT ntoskrnl)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/apc_delivery_order_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/apcobj.c
@@ -136,6 +152,12 @@ host_c_test(NAME io.interface_name SOURCE t_io_interface_name.c COMPONENT ntoskr
 host_c_test(NAME ob.rollback_handle_count SOURCE t_ob_rollback_handle_count.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.shared_flag_words SOURCE t_shared_flag_words.c COMPONENT ntoskrnl)
 host_c_test(NAME dbgk.queue_message SOURCE t_dbgk_queue_message.c COMPONENT ntoskrnl)
+host_c_test(NAME se.token_attributes SOURCE t_se_token_attributes.c COMPONENT ntoskrnl)
+host_c_test(NAME se.linked_sessions SOURCE t_se_linked_sessions.c COMPONENT ntoskrnl)
+host_c_test(NAME se.token_lock_order SOURCE t_se_token_lock_order.c COMPONENT ntoskrnl)
+host_c_test(NAME se.access_filter_lock SOURCE t_se_access_filter_lock.c COMPONENT ntoskrnl)
+host_c_test(NAME se.token_adjust_write SOURCE t_se_token_adjust_write.c COMPONENT ntoskrnl)
+host_c_test(NAME se.token_set_lock SOURCE t_se_token_set_lock.c COMPONENT ntoskrnl)
 host_c_test(NAME fsrtl.notify_name SOURCE t_fsrtl_notify_name.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.display_release SOURCE t_inbv_display_release.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.stop_screen SOURCE t_kd_stop_screen.c COMPONENT ntoskrnl)

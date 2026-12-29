@@ -34,6 +34,8 @@ typedef struct _SEP_TOKEN_CONTENTS
     ULONG PrivilegeCount;
     PSID PrimaryGroup;
     PACL DefaultDacl;
+    PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION SecurityAttributes;
+    SEP_AUDIT_POLICY AuditPolicy;
     ULONG DefaultOwnerIndex;
     LUID AuthenticationId;
     LUID OriginatingLogonSession;
@@ -395,7 +397,6 @@ SepMakeLowBoxInfo(
     _In_ ULONG HandleCount,
     _In_reads_opt_(HandleCount) PHANDLE Handles,
     _In_ KPROCESSOR_MODE HandleMode,
-    _In_ ULONG Flags,
     _In_ ULONG SessionId,
     _Out_ PSEP_LOWBOX_INFO *NewBox)
 {
@@ -423,7 +424,6 @@ SepMakeLowBoxInfo(
     if (Box == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
     RtlZeroMemory(Box, Size);
-    Box->Flags = Flags;
     Box->SessionId = SessionId;
 
     Status = SepReferenceLowBoxNumber(SessionId, Package, &Box->LowBoxNumber);
@@ -532,7 +532,6 @@ SepCopyLowBoxInfo(
                              Box->HandleCount,
                              (PHANDLE)Box->Handles,
                              KernelMode,
-                             Box->Flags,
                              Box->SessionId,
                              (PSEP_LOWBOX_INFO *)&Copy->LowBoxInfo);
 }
@@ -614,12 +613,12 @@ SepAssembleToken(
     Token->SessionId = Contents->SessionId;
     Token->MandatoryPolicy = Contents->MandatoryPolicy;
     Token->TokenFlags = Contents->Flags;
+    Token->AuditPolicy = Contents->AuditPolicy;
     Token->DefaultOwnerIndex = Contents->DefaultOwnerIndex;
     Token->VariableLength = Fixed;
 
     ExAllocateLocallyUniqueId(&Token->TokenId);
     ExAllocateLocallyUniqueId(&Token->ModifiedId);
-    ExAllocateLocallyUniqueId(&Token->ProcUnique);
 
     Room = (PUCHAR)&Token->VariablePart;
 
@@ -649,6 +648,7 @@ SepAssembleToken(
                                     Contents->DefaultDacl,
                                     ChangeableSpare);
     if (NT_SUCCESS(Status)) Status = SepMakeTokenLock(Token);
+    if (NT_SUCCESS(Status)) Status = SepMakeSecurityAttributes(Contents->SecurityAttributes, &Token->pSecurityAttributes);
 
     if (NT_SUCCESS(Status))
     {
@@ -787,16 +787,15 @@ SepCloneToken(
     Contents.Level = Level;
     Contents.SessionId = Token->SessionId;
     Contents.MandatoryPolicy = Token->MandatoryPolicy;
-    Contents.Flags = Token->TokenFlags;
+    Contents.Flags = Token->TokenFlags & ~TOKEN_SESSION_NOT_REFERENCED;
+    Contents.AuditPolicy = Token->AuditPolicy;
+    Contents.SecurityAttributes = Token->pSecurityAttributes;
 
     Status = SepAssembleToken(&Contents,
                               ObjectAttributes,
                               AccessMode,
                               0,
                               NewToken);
-
-    /* A copy stands for the same process as the token it was made from */
-    if (NT_SUCCESS(Status)) (*NewToken)->ProcUnique = Token->ProcUnique;
 
     if (NT_SUCCESS(Status) && KeepModifiedId) (*NewToken)->ModifiedId = Token->ModifiedId;
 
@@ -816,6 +815,35 @@ SepCloneToken(
     }
 
     return Status;
+}
+
+static
+NTSTATUS
+SepMakeSessionToken(
+    _In_ PTOKEN Token,
+    _Out_ PTOKEN *SessionToken)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+    Status = SepCloneToken(Token,
+                           FALSE,
+                           TokenPrimary,
+                           SecurityAnonymous,
+                           &ObjectAttributes,
+                           KernelMode,
+                           TRUE,
+                           SessionToken);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    ObDeleteCapturedInsertInfo(*SessionToken);
+    (*SessionToken)->TokenFlags |= TOKEN_SESSION_NOT_REFERENCED;
+    Status = SepRmRemoveLogonSessionFromToken(*SessionToken);
+    ASSERT(NT_SUCCESS(Status));
+    return STATUS_SUCCESS;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -871,6 +899,12 @@ SepDeleteToken(
     {
         SepFreeLowBoxInfo(Token->LowBoxInfo);
         Token->LowBoxInfo = NULL;
+    }
+
+    if (Token->pSecurityAttributes != NULL)
+    {
+        SepFreeSecurityAttributes(Token->pSecurityAttributes);
+        Token->pSecurityAttributes = NULL;
     }
 
     if (Token->BnoIsolationPrefix.Buffer != NULL)
@@ -1347,6 +1381,8 @@ SeFilterToken(
     Contents.SessionId = Token->SessionId;
     Contents.MandatoryPolicy = Token->MandatoryPolicy;
     Contents.Flags = Token->TokenFlags;
+    Contents.AuditPolicy = Token->AuditPolicy;
+    Contents.SecurityAttributes = Token->pSecurityAttributes;
     if (PrivilegeCount != Token->PrivilegeCount || RestrictedCount != Token->RestrictedSidCount)
         Contents.Flags |= TOKEN_IS_FILTERED;
 
@@ -1358,8 +1394,6 @@ SeFilterToken(
                               KernelMode,
                               0,
                               (PTOKEN *)FilteredToken);
-
-    if (NT_SUCCESS(Status)) ((PTOKEN)*FilteredToken)->ProcUnique = Token->ProcUnique;
 
     SepReleaseTokenLock(Token);
 
@@ -1532,22 +1566,6 @@ SepSetTokenFlags(
     SepReleaseTokenLock((PTOKEN)Token);
 }
 
-/* A package that opted out of every-package entries answers only to its own name, its capabilities and every restricted package */
-VOID
-NTAPI
-SepMarkLessPrivilegedAppContainer(
-    _In_ PACCESS_TOKEN Token)
-{
-    PSEP_LOWBOX_INFO Box;
-
-    PAGED_CODE();
-
-    SepAcquireTokenLockExclusive((PTOKEN)Token);
-    Box = ((PTOKEN)Token)->LowBoxInfo;
-    if (Box != NULL) InterlockedOr((PLONG)&Box->Flags, SEP_LOWBOX_LPAC);
-    SepReleaseTokenLock((PTOKEN)Token);
-}
-
 /* The copy of a token a new process is started with when it is given one */
 NTSTATUS
 NTAPI
@@ -1575,9 +1593,8 @@ SepCopyPrimaryToken(
     ObDeleteCapturedInsertInfo(New);
 
     /* Every process is told apart from the one whose token it was given */
-    ExAllocateLocallyUniqueId(&New->ProcUnique);
-
-    Status = SepSecureTokenWithItself(New);
+    Status = SepInheritSecurityAttributes(New);
+    if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(New);
@@ -1632,9 +1649,8 @@ SeSubProcessToken(
 
     New->SessionId = SessionId;
     New->TokenInUse = InUse;
-    ExAllocateLocallyUniqueId(&New->ProcUnique);
-
-    Status = SepSecureTokenWithItself(New);
+    Status = SepInheritSecurityAttributes(New);
+    if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(New);
@@ -2044,8 +2060,10 @@ SeGetLinkedToken(
     _Outptr_ PACCESS_TOKEN *NewToken)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
+    PTOKEN Own, Partner;
+    PTOKEN Source = Token;
     PTOKEN New = NULL;
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_NO_SUCH_LOGON_SESSION;
 
     PAGED_CODE();
 
@@ -2054,22 +2072,127 @@ SeGetLinkedToken(
     if (Type != TokenElevationTypeFull && Type != TokenElevationTypeLimited)
         return STATUS_INVALID_PARAMETER;
 
-    /* TODO: tokens are not made in pairs, so the token asked about answers for its partner */
-    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
-    Status = SepCloneToken(Token,
-                           FALSE,
-                           TokenPrimary,
-                           SecurityAnonymous,
-                           &ObjectAttributes,
-                           KernelMode,
-                           SepCopyKeepsModifiedId(Token, FALSE, TokenPrimary, SecurityAnonymous),
-                           &New);
-    if (NT_SUCCESS(Status))
-        *NewToken = New;
+    SepRmReferenceLinkedTokens(Token, &Own, &Partner);
+    if (Own != NULL && SepRmTokenElevationType(Token) != Type) Source = Partner;
+
+    if (Source != NULL)
+    {
+        InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+        Status = SepCloneToken(Source,
+                               FALSE,
+                               TokenPrimary,
+                               SecurityAnonymous,
+                               &ObjectAttributes,
+                               KernelMode,
+                               TRUE,
+                               &New);
+        if (NT_SUCCESS(Status)) *NewToken = New;
+    }
+
+    if (Own != NULL) ObDereferenceObject(Own);
+    if (Partner != NULL) ObDereferenceObject(Partner);
 
     return Status;
 }
 
+NTSTATUS
+SepQueryLinkedToken(
+    _In_ PTOKEN Token,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PHANDLE LinkedToken)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PTOKEN Own, Partner;
+    PTOKEN New = NULL;
+    BOOLEAN Trusted;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *LinkedToken = NULL;
+
+    SepRmReferenceLinkedTokens(Token, &Own, &Partner);
+    if (Own != NULL) ObDereferenceObject(Own);
+    if (Partner == NULL) return STATUS_NO_SUCH_LOGON_SESSION;
+
+    Trusted = SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode);
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+    Status = SepCloneToken(Partner,
+                           FALSE,
+                           Trusted ? TokenPrimary : TokenImpersonation,
+                           Trusted ? SecurityAnonymous : SecurityIdentification,
+                           &ObjectAttributes,
+                           KernelMode,
+                           TRUE,
+                           &New);
+    ObDereferenceObject(Partner);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    return ObInsertObject(New, NULL, TOKEN_ALL_ACCESS, 0, NULL, LinkedToken);
+}
+
+NTSTATUS
+SepSetLinkedToken(
+    _In_ PTOKEN Token,
+    _In_ HANDLE LinkedToken,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PTOKEN Partner;
+    PTOKEN TokenCopy = NULL;
+    PTOKEN PartnerCopy = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!SeSinglePrivilegeCheck(SeCreateTokenPrivilege, PreviousMode)) return STATUS_PRIVILEGE_NOT_HELD;
+    if (!SepRmTokenTakesPartner(Token)) return STATUS_INVALID_PARAMETER;
+
+    Status = ObReferenceObjectByHandle(LinkedToken,
+                                       TOKEN_QUERY | TOKEN_ADJUST_DEFAULT,
+                                       SeTokenObjectType,
+                                       PreviousMode,
+                                       (PVOID *)&Partner,
+                                       NULL);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    /* Windows 11 accepts two tokens of one session, and loses count of that session's references */
+    if (Token->TokenType != TokenPrimary ||
+        Partner->TokenType != TokenPrimary ||
+        RtlEqualLuid(&Token->AuthenticationId, &Partner->AuthenticationId))
+    {
+        Status = STATUS_INVALID_PARAMETER;
+    }
+
+    if (NT_SUCCESS(Status)) Status = SepMakeSessionToken(Token, &TokenCopy);
+    if (NT_SUCCESS(Status)) Status = SepMakeSessionToken(Partner, &PartnerCopy);
+    if (NT_SUCCESS(Status)) Status = SepRmLinkLogonSessions(Token, TokenCopy, Partner, PartnerCopy);
+
+    if (!NT_SUCCESS(Status))
+    {
+        if (TokenCopy != NULL) ObDereferenceObject(TokenCopy);
+        if (PartnerCopy != NULL) ObDereferenceObject(PartnerCopy);
+    }
+
+    ObDereferenceObject(Partner);
+    return Status;
+}
+
+static
+VOID
+SepMoveSessionToken(
+    _In_opt_ PTOKEN Token,
+    _In_ ULONG SessionId)
+{
+    if (Token == NULL) return;
+
+    ASSERT(Token->TokenFlags & TOKEN_SESSION_NOT_REFERENCED);
+    SepAcquireTokenLockExclusive(Token);
+    Token->SessionId = SessionId;
+    SepReleaseTokenLock(Token);
+    ObDereferenceObject(Token);
+}
+
+/* Windows 11 moves only the copies the two logon sessions keep, and leaves the token itself where it is */
 NTSTATUS
 NTAPI
 SeSetSessionIdTokenWithLinked(
@@ -2077,6 +2200,7 @@ SeSetSessionIdTokenWithLinked(
     _In_ ULONG SessionId)
 {
     PTOKEN Token;
+    PTOKEN Own, Partner;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -2090,15 +2214,18 @@ SeSetSessionIdTokenWithLinked(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    SepAcquireTokenLockExclusive(Token);
-
-    /* TODO: tokens are not made in pairs, so there is no partner to move along */
-    if (Token->TokenInUse)
-        Status = STATUS_TOKEN_ALREADY_IN_USE;
-    else
-        Token->SessionId = SessionId;
-
+    SepAcquireTokenLockShared(Token);
+    if (Token->TokenInUse) Status = STATUS_TOKEN_ALREADY_IN_USE;
     SepReleaseTokenLock(Token);
+
+    if (NT_SUCCESS(Status))
+    {
+        SepRmReferenceLinkedTokens(Token, &Own, &Partner);
+        if (Own != NULL && Partner == NULL) Status = STATUS_NO_SUCH_LOGON_SESSION;
+        SepMoveSessionToken(Own, SessionId);
+        SepMoveSessionToken(Partner, SessionId);
+    }
+
     ObDereferenceObject(Token);
     return Status;
 }
@@ -2262,6 +2389,7 @@ NtFilterToken(
     PTOKEN_GROUPS Restrict = NULL;
     PTOKEN Token = NULL;
     PTOKEN New = NULL;
+    PTOKEN Primary;
     HANDLE Handle;
     NTSTATUS Status;
 
@@ -2294,6 +2422,16 @@ NtFilterToken(
                                            PreviousMode,
                                            (PVOID *)&Token,
                                            NULL);
+    }
+
+    /* Only a process that runs as the system may lift software restriction, whoever its thread impersonates */
+    if (NT_SUCCESS(Status) && (Flags & SANDBOX_INERT) && PreviousMode != KernelMode)
+    {
+        Primary = PsReferencePrimaryToken(PsGetCurrentProcess());
+        ASSERT(Primary != NULL);
+        ASSERT(Primary->UserAndGroupCount != 0);
+        if (!RtlEqualSid(Primary->UserAndGroups[0].Sid, SeLocalSystemSid)) Flags &= ~SANDBOX_INERT;
+        PsDereferencePrimaryToken(Primary);
     }
 
     if (NT_SUCCESS(Status))
@@ -2558,7 +2696,6 @@ NtCreateLowBoxToken(
                                    HandleCount,
                                    Kept,
                                    PreviousMode,
-                                   0,
                                    New->SessionId,
                                    &Box);
     }

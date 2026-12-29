@@ -1068,9 +1068,12 @@ PspQueryOtherMitigationFlags(
             Token = PsReferencePrimaryToken(Process);
             TokenFlags = SepQueryTokenFlags(Token);
             PsDereferencePrimaryToken(Token);
-            if (TokenFlags & (TOKEN_NO_CHILD_PROCESS | TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE)) Flags |= 0x1;
             if (TokenFlags & TOKEN_AUDIT_NO_CHILD_PROCESS) Flags |= 0x2;
-            if (TokenFlags & TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE) Flags |= 0x4;
+            if (TokenFlags & TOKEN_NO_CHILD_PROCESS)
+            {
+                Flags |= 0x1;
+                if (TokenFlags & TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE) Flags |= 0x4;
+            }
             break;
 
         case PSP_REDIRECTION_TRUST_POLICY:
@@ -1114,7 +1117,10 @@ PspStoreOtherMitigationFlags(
 
         case PSP_CHILD_PROCESS_POLICY:
             if (Flags & 0x1)
-                TokenFlags |= (Flags & 0x4) ? TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE : TOKEN_NO_CHILD_PROCESS;
+            {
+                TokenFlags |= TOKEN_NO_CHILD_PROCESS;
+                if (Flags & 0x4) TokenFlags |= TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE;
+            }
             if (Flags & 0x2) TokenFlags |= TOKEN_AUDIT_NO_CHILD_PROCESS;
             if (TokenFlags == 0) break;
 
