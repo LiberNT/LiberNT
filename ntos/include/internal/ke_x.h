@@ -613,6 +613,7 @@ KiAcquireDispatcherObject(IN DISPATCHER_HEADER* Object)
             YieldProcessor();
         } while (Object->Lock & KOBJECT_LOCK_BIT);
     }
+    KI_SMP_CHECK(KiTrackAcquireObject(Object, FALSE));
 }
 
 FORCEINLINE
@@ -622,6 +623,7 @@ KiReleaseDispatcherObject(IN DISPATCHER_HEADER* Object)
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
 
+    KI_SMP_CHECK(KiTrackReleaseObject(Object));
     InterlockedAnd(&Object->Lock, ~KOBJECT_LOCK_BIT);
 }
 
@@ -663,7 +665,11 @@ KiTryAcquireDispatcherObject(IN DISPATCHER_HEADER* Object)
 {
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
 
-    return (BOOLEAN)((InterlockedOr(&Object->Lock, KOBJECT_LOCK_BIT) & KOBJECT_LOCK_BIT) == 0);
+    if (InterlockedOr(&Object->Lock, KOBJECT_LOCK_BIT) & KOBJECT_LOCK_BIT)
+        return FALSE;
+
+    KI_SMP_CHECK(KiTrackAcquireObject(Object, TRUE));
+    return TRUE;
 }
 
 FORCEINLINE
@@ -678,6 +684,7 @@ FORCEINLINE
 KIRQL
 KiEnterDispatcher(VOID)
 {
+    KI_SMP_CHECK(KiSmpJitter(KiJitterEnterDispatcher));
     return KeRaiseIrqlToSynchLevel();
 }
 
@@ -1380,6 +1387,7 @@ FORCEINLINE
 BOOLEAN
 KxTryBeginThreadWait(IN PKTHREAD Thread)
 {
+    KI_SMP_CHECK(KiSmpJitter(KiJitterWaitCommit));
     KiAcquireThreadLock(Thread);
     if ((Thread->WaitRegister.State != KI_WAIT_IN_PROGRESS) ||
         KiIsKernelApcDeliverable(Thread, Thread->WaitIrql) ||

@@ -21,7 +21,10 @@ static PCSTR Expected[] =
     "DpcDepth - -",
     "DpcTail - -",
     "DpcSingleton - -",
-    "UntrackedRelease Timer -"
+    "UntrackedRelease Timer -",
+    "LockOrderCycle Thread Object",
+    "LockOrderCycle Object Thread",
+    "ObjectAddressOrder Object Object"
 };
 
 ULONG DbgPrintEx(ULONG Component, ULONG Level, PCSTR Format, ...)
@@ -79,6 +82,61 @@ static VOID Report(ULONG Count)
     KiReportSmpChecks();
     KiReportSmpChecks();
     HOST_CHECK(Reports == Count);
+}
+
+/* One processor locks an object before a thread, another the thread before the object */
+static VOID TestObjectOrder(ULONG Reported)
+{
+    static KEVENT Event[3];
+
+    UseCpu(0);
+    KiAcquireDispatcherObject(&Event[0].Header);
+    KiAcquireThreadLock(&Thread);
+    KiReleaseThreadLock(&Thread);
+    KiReleaseDispatcherObject(&Event[0].Header);
+
+    UseCpu(1);
+    KiAcquireThreadLock(&Thread);
+    HOST_CHECK(KiTryAcquireDispatcherObject(&Event[0].Header));
+    HOST_CHECK(!KiTryAcquireDispatcherObject(&Event[0].Header));
+    KiReleaseThreadLock(&Thread);
+    KiReleaseDispatcherObject(&Event[0].Header);
+    Report(Reported);
+
+    UseCpu(2);
+    KiAcquireThreadLock(&Thread);
+    KiAcquireDispatcherObject(&Event[0].Header);
+    KiReleaseDispatcherObject(&Event[0].Header);
+    KiReleaseThreadLock(&Thread);
+    Report(Reported + 2);
+}
+
+/* Several objects are held together in address order, whatever order they are released in; one that is only tried cannot deadlock */
+static VOID TestObjectAddressOrder(ULONG Reported)
+{
+    static KEVENT Event[3];
+
+    UseCpu(3);
+    KiAcquireDispatcherObject(&Event[0].Header);
+    KiAcquireDispatcherObject(&Event[1].Header);
+    KiAcquireDispatcherObject(&Event[2].Header);
+    KiReleaseDispatcherObject(&Event[1].Header);
+    KiReleaseDispatcherObject(&Event[2].Header);
+    KiReleaseDispatcherObject(&Event[0].Header);
+    KiAcquireDispatcherObject(&Event[2].Header);
+    KiReleaseDispatcherObject(&Event[2].Header);
+    KiAcquireDispatcherObject(&Event[1].Header);
+    HOST_CHECK(KiTryAcquireDispatcherObject(&Event[0].Header));
+    KiReleaseDispatcherObject(&Event[0].Header);
+    KiReleaseDispatcherObject(&Event[1].Header);
+    Report(Reported);
+
+    HostIrql = SYNCH_LEVEL;
+    KiAcquireDispatcherObject(&Event[1].Header);
+    KiAcquireDispatcherObject(&Event[0].Header);
+    KiReleaseDispatcherObject(&Event[0].Header);
+    KiReleaseDispatcherObject(&Event[1].Header);
+    Report(Reported + 1);
 }
 
 static pthread_barrier_t Start;
@@ -238,7 +296,10 @@ int main(void)
     HOST_CHECK(KiDpcDepth.Value == 2 && KiDpcDepth.Irql == HIGH_LEVEL);
     HOST_CHECK(KiDpcTail.Object == &Queue);
     HOST_CHECK(Reports == 3);
-    Report(RTL_NUMBER_OF(Expected));
+    Report(7);
+    TestObjectOrder(7);
+    TestObjectAddressOrder(9);
+    HOST_CHECK(Reports == RTL_NUMBER_OF(Expected));
     TestConcurrentPublication();
     TestJitter();
     return HOST_CHECK_DONE();

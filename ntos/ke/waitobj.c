@@ -130,6 +130,7 @@ KiArmThreadWaitTimer(
     PKWAIT_BLOCK TimerBlock = &Thread->WaitBlock[TIMER_WAIT_BLOCK];
     ULONG Hand;
 
+    KI_SMP_CHECK(KiSmpJitter(KiJitterWaitTimer));
     KiAcquireDispatcherObject(&Timer->Header);
     ASSERT(!Timer->Header.Inserted);
 
