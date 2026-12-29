@@ -57,7 +57,7 @@ RtlIsNameInExpression(
      * at one boundary in the name. A position can occur at most once. */
     if (Length >= ARRAYSIZE(Local[0]))
     {
-        Storage = RtlpAllocateMemory(2 * (Length + 1) * sizeof(USHORT), TAG_USTR);
+        Storage = RtlpAllocateMemory(2 * sizeof(USHORT) * (Length + 1), TAG_USTR);
         if (!Storage)
             return FALSE;
         Current = Storage;
