@@ -27,6 +27,7 @@ static int Device[PORTS][2];
 static PREQUEST_POWER_COMPLETE Complete;
 static PVOID CompleteContext;
 static ULONG Passed, Enumerations, Transfers;
+static LONG RequestFails;
 static BOOLEAN Woken, StatusFails, Deleted, HoldWorker, Removing, Retrying;
 static LONG FailAfter = -1, NoMemory;
 static const char *Case;
@@ -100,6 +101,19 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT DeviceObject, UCHAR MinorFunctio
                                  PREQUEST_POWER_COMPLETE CompletionFunction, PVOID Context, PIRP *Irp)
 {
     HOST_CHECK(DeviceObject == &HubPdo && MinorFunction == IRP_MN_SET_POWER);
+    if (RequestFails > 0)
+    {
+        RequestFails--;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (Retrying)
+    {
+        IO_STATUS_BLOCK IoStatus = { .Status = STATUS_SUCCESS };
+
+        Hub.CurrentPowerState = PowerState;
+        CompletionFunction(DeviceObject, MinorFunction, PowerState, Context, &IoStatus);
+        return STATUS_PENDING;
+    }
     Complete = CompletionFunction;
     CompleteContext = Context;
     return STATUS_PENDING;
@@ -237,6 +251,12 @@ static VOID SystemPower(SYSTEM_POWER_STATE State, NTSTATUS DeviceStatus)
     Woken = FALSE;
     Complete = NULL;
     HOST_CHECK(USBH_FdoPower(&Hub, Irp, IRP_MN_SET_POWER) == STATUS_PENDING && Complete && !Passed);
+    if (!Complete)
+    {
+        HostRunWorkItems();
+        IoFreeIrp(Irp);
+        return;
+    }
 
     Hub.CurrentPowerState = Power;
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
@@ -254,6 +274,29 @@ static VOID SystemPower(SYSTEM_POWER_STATE State, NTSTATUS DeviceStatus)
     IoFreeIrp(Irp);
 }
 
+/* A system request that the hub answers without a request of its own */
+static VOID SendSystemPower(SYSTEM_POWER_STATE State)
+{
+    PIRP Irp = IoAllocateIrp(2, FALSE);
+    PIO_STACK_LOCATION Stack;
+
+    IoSetNextIrpStackLocation(Irp);
+    Stack = IoGetCurrentIrpStackLocation(Irp);
+    Stack->MajorFunction = IRP_MJ_POWER;
+    Stack->MinorFunction = IRP_MN_SET_POWER;
+    Stack->Parameters.Power.Type = SystemPowerState;
+    Stack->Parameters.Power.State.SystemState = State;
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Passed = 0;
+    Woken = FALSE;
+    Complete = NULL;
+    HOST_CHECK_MSG(USBH_FdoPower(&Hub, Irp, IRP_MN_SET_POWER) == STATUS_PENDING && !Complete, "%s: not pending", Case);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(Passed == 1 && Irp->IoStatus.Status == STATUS_SUCCESS, "%s: passed on %u times with status %x", Case, Passed,
+                   (ULONG)Irp->IoStatus.Status);
+    IoFreeIrp(Irp);
+}
+
 static VOID Start(const char *Name)
 {
     ULONG Index;
@@ -264,7 +307,7 @@ static VOID Start(const char *Name)
     memset(Port, 0, sizeof(Port));
     StatusFails = FALSE;
     Enumerations = Transfers = 0;
-    NoMemory = 0;
+    NoMemory = RequestFails = 0;
     HubPdo.StackSize = 1;
     HubPdo.AttachedDevice = NULL;
     HOST_CHECK(USBH_AddDevice(&Driver, &HubPdo) == STATUS_SUCCESS);
@@ -432,6 +475,8 @@ static BOOLEAN IsAnyPending(VOID)
 {
     ULONG Index;
 
+    if (Hub.RestoreAll)
+        return TRUE;
     for (Index = 0; Index < PORTS; Index++)
         if (IsPending(Index))
             return TRUE;
@@ -447,7 +492,7 @@ static VOID CheckGivenUp(ULONG Tries)
                    Case, Tries);
     for (Index = 0; Index < PORTS; Index++)
         Port[Index].Fails = 0;
-    NoMemory = 0;
+    NoMemory = RequestFails = 0;
     USBH_ResumePortRestore(&Hub);
     HOST_CHECK_MSG(HostTimerSet(&Hub.RestoreRetryTimer), "%s: a change on the hub starts nothing", Case);
     Retry(100);
@@ -520,6 +565,54 @@ static VOID TestShortages(VOID)
 static VOID TestEnds(VOID)
 {
     ULONG Index, Tries;
+    LONG Fails;
+
+    /* No memory for the hub's own power request on the way to sleep, or on the way back once or more often */
+    for (Fails = 0; Fails <= 13; Fails++)
+    {
+        Start("the hub cannot follow into the sleep and back");
+        if (!Fails)
+        {
+            RequestFails = 1;
+            SendSystemPower(PowerSystemSleeping3);
+            HOST_CHECK_MSG(Hub.CurrentPowerState.DeviceState == PowerDeviceD0, "%s: the hub sleeps", Case);
+        }
+        else
+            SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+        LosePorts(TRUE);
+        RequestFails = Fails;
+        SendSystemPower(PowerSystemWorking);
+        HOST_CHECK_MSG(Hub.SystemPowerState.SystemState == PowerSystemWorking, "%s: the hub still sleeps", Case);
+        Tries = Retry(100);
+        HOST_CHECK_MSG(Fails > 9 || !IsAnyPending(), "%s: %d failures end the retries", Case, Fails);
+        if (IsAnyPending())
+            CheckGivenUp(Tries);
+        CheckRecovered();
+        HOST_CHECK_MSG(Hub.CurrentPowerState.DeviceState == PowerDeviceD0, "%s: the hub has no power", Case);
+        if (!Fails)
+        {
+            HOST_CHECK(!Tries);
+            CheckRestored(0, 1);
+        }
+        Sleep(TRUE);
+        SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        CheckRecovered();
+    }
+
+    /* The change request failed too often while the controller was off */
+    Start("the hub was given up in the sleep");
+    RequestFails = 1;
+    SendSystemPower(PowerSystemSleeping3);
+    LosePorts(TRUE);
+    Hub.HubFlags |= USBHUB_FDO_FLAG_DEVICE_FAILED;
+    Hub.RequestErrors = 100;
+    KeSetEvent(&Hub.StatusChangeEvent, 0, FALSE);
+    Hub.SCEIrp = IoAllocateIrp(1, FALSE);
+    SendSystemPower(PowerSystemWorking);
+    CheckRecovered();
+    HOST_CHECK_MSG(Transfers == 1 && !Hub.RequestErrors, "%s: %u requests for the changes of the hub", Case, Transfers);
+    IoFreeIrp(Hub.SCEIrp);
+    Hub.SCEIrp = NULL;
 
     Start("no memory at all");
     Sleep(TRUE);

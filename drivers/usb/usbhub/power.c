@@ -549,6 +549,21 @@ USBH_PowerOnPorts(
     return Failure;
 }
 
+/* The hub has just answered; requests that failed around the sleep made the driver give it up */
+static
+VOID
+USBH_ResumeFailedHub(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension)
+{
+    if (!(HubExtension->HubFlags & USBHUB_FDO_FLAG_DEVICE_FAILED))
+        return;
+
+    HubExtension->HubFlags &= ~USBHUB_FDO_FLAG_DEVICE_FAILED;
+    HubExtension->RequestErrors = 0;
+    if (KeReadStateEvent(&HubExtension->StatusChangeEvent) && !HubExtension->ResetRequestCount)
+        USBH_SubmitStatusChangeTransfer(HubExtension);
+}
+
 /* The device was given up, so it has to be created again; the enumeration does not tell when it fails */
 static
 NTSTATUS
@@ -567,14 +582,7 @@ USBH_EnumeratePortAgain(
         PortData->ConnectionStatus = DeviceConnected;
     }
 
-    /* The hub has just answered; a request without memory made the enumeration give it up */
-    if (HubExtension->HubFlags & USBHUB_FDO_FLAG_DEVICE_FAILED)
-    {
-        HubExtension->HubFlags &= ~USBHUB_FDO_FLAG_DEVICE_FAILED;
-        if (KeReadStateEvent(&HubExtension->StatusChangeEvent) && !HubExtension->ResetRequestCount)
-            USBH_SubmitStatusChangeTransfer(HubExtension);
-    }
-
+    USBH_ResumeFailedHub(HubExtension);
     HubExtension->HubFlags |= USBHUB_FDO_FLAG_DO_ENUMERATION;
     IoInvalidateDeviceRelations(HubExtension->LowerPDO, BusRelations);
     return STATUS_DEVICE_NOT_READY;
@@ -658,10 +666,21 @@ USBH_RestorePorts(
     _In_ BOOLEAN IsRetry)
 {
     NTSTATUS Status, Failure;
-    BOOLEAN IsCycle;
+    BOOLEAN IsCycle, IsAll;
     USHORT Port;
+    KIRQL Irql;
+
+    KeAcquireSpinLock(&HubExtension->RestoreRetryLock, &Irql);
+    IsAll = HubExtension->RestoreAll;
+    HubExtension->RestoreAll = FALSE;
+    KeReleaseSpinLock(&HubExtension->RestoreRetryLock, Irql);
 
     KeWaitForSingleObject(&HubExtension->HubSemaphore, Executive, KernelMode, FALSE, NULL);
+    for (Port = 0; IsAll && Port < HubExtension->HubDescriptor->bNumberOfPorts; Port++)
+    {
+        HubExtension->PortData[Port].NeedsRestore = TRUE;
+        HubExtension->PortData[Port].RestoreAttempts = 0;
+    }
     Failure = USBH_PowerOnPorts(HubExtension);
     KeReleaseSemaphore(&HubExtension->HubSemaphore, LOW_REALTIME_PRIORITY, 1, FALSE);
 
@@ -684,6 +703,8 @@ USBH_RestorePorts(
         if (Status == STATUS_INSUFFICIENT_RESOURCES || NT_SUCCESS(Failure))
             Failure = Status;
     }
+    if (NT_SUCCESS(Failure))
+        USBH_ResumeFailedHub(HubExtension);
     return Failure;
 }
 
@@ -694,6 +715,8 @@ USBH_NeedsPortRestore(
 {
     USHORT Port;
 
+    if (HubExtension->RestoreAll)
+        return TRUE;
     for (Port = 0; Port < HubExtension->HubDescriptor->bNumberOfPorts; Port++)
     {
         if (HubExtension->PortData[Port].NeedsRestore)
@@ -737,8 +760,13 @@ USBH_RetryRestoreWorker(
     ASSERT(HubExtension->RestoreRetryActive);
 
     KeWaitForSingleObject(&HubExtension->RestoreSemaphore, Executive, KernelMode, FALSE, NULL);
-    if (HubExtension->RestoreAllowed && HubExtension->CurrentPowerState.DeviceState == PowerDeviceD0)
-        USBH_RestorePorts(HubExtension, TRUE);
+    if (HubExtension->RestoreAllowed)
+    {
+        if (HubExtension->CurrentPowerState.DeviceState != PowerDeviceD0)
+            USBH_HubSetD0(HubExtension);
+        if (HubExtension->CurrentPowerState.DeviceState == PowerDeviceD0)
+            USBH_RestorePorts(HubExtension, TRUE);
+    }
 
     KeAcquireSpinLock(&HubExtension->RestoreRetryLock, &Irql);
     HubExtension->RestoreRetryActive = FALSE;
@@ -780,6 +808,26 @@ USBH_InitializePortRestore(
     KeInitializeSpinLock(&HubExtension->RestoreRetryLock);
     KeInitializeTimer(&HubExtension->RestoreRetryTimer);
     KeInitializeDpc(&HubExtension->RestoreRetryDpc, USBH_RestoreRetryDpcRoutine, HubExtension);
+}
+
+/* The hub itself did not get its power back, which comes before its ports */
+static
+VOID
+USBH_RestoreHubLater(
+    _Inout_ PUSBHUB_FDO_EXTENSION HubExtension)
+{
+    KIRQL Irql;
+
+    if (!HubExtension->PortData || !HubExtension->HubDescriptor)
+        return;
+
+    KeAcquireSpinLock(&HubExtension->RestoreRetryLock, &Irql);
+    HubExtension->RestoreAll = TRUE;
+    HubExtension->RestoreAllowed = TRUE;
+    HubExtension->RestoreRetries = 0;
+    if (!HubExtension->RestoreRetryActive)
+        USBH_SetRestoreTimer(HubExtension);
+    KeReleaseSpinLock(&HubExtension->RestoreRetryLock, Irql);
 }
 
 /* A worker under way finishes, but nothing starts another one before the next wake */
@@ -845,7 +893,6 @@ USBH_RestorePortsWorker(
 {
     PUSBHUB_FDO_EXTENSION HubExtension = DeviceObject->DeviceExtension;
     ULONG Round = 0;
-    USHORT Port;
     KIRQL Irql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -853,14 +900,6 @@ USBH_RestorePortsWorker(
     ASSERT(HubExtension->PortData != NULL);
 
     KeWaitForSingleObject(&HubExtension->RestoreSemaphore, Executive, KernelMode, FALSE, NULL);
-    KeWaitForSingleObject(&HubExtension->HubSemaphore, Executive, KernelMode, FALSE, NULL);
-    for (Port = 0; Port < HubExtension->HubDescriptor->bNumberOfPorts; Port++)
-    {
-        HubExtension->PortData[Port].NeedsRestore = TRUE;
-        HubExtension->PortData[Port].RestoreAttempts = 0;
-    }
-    KeReleaseSemaphore(&HubExtension->HubSemaphore, LOW_REALTIME_PRIORITY, 1, FALSE);
-
     while (USBH_RestorePorts(HubExtension, FALSE) == STATUS_INSUFFICIENT_RESOURCES && ++Round <= USBH_RESTORE_ROUNDS)
         USBH_Wait(USBH_RESTORE_ROUND_MS);
 
@@ -875,6 +914,28 @@ USBH_RestorePortsWorker(
     /* The next wake may use the work item again as soon as the request is passed on */
     USBH_PassSystemPower(HubExtension, Context);
     IoReleaseRemoveLock(&HubExtension->RestoreLock, Context);
+}
+
+/* Returns FALSE when the hub has no ports to restore first */
+static
+BOOLEAN
+USBH_DeferSystemWake(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ PIRP Irp)
+{
+    KIRQL Irql;
+
+    if (!HubExtension->PortData || !HubExtension->HubDescriptor ||
+        !NT_SUCCESS(IoAcquireRemoveLock(&HubExtension->RestoreLock, Irp)))
+    {
+        return FALSE;
+    }
+
+    KeAcquireSpinLock(&HubExtension->RestoreRetryLock, &Irql);
+    HubExtension->RestoreAll = TRUE;
+    KeReleaseSpinLock(&HubExtension->RestoreRetryLock, Irql);
+    IoQueueWorkItem(HubExtension->RestoreWorkItem, USBH_RestorePortsWorker, DelayedWorkQueue, Irp);
+    return TRUE;
 }
 
 VOID
@@ -897,12 +958,10 @@ USBH_FdoDeferPoRequestCompletion(IN PDEVICE_OBJECT DeviceObject,
         if (HubExtension->LowerPDO == HubExtension->RootHubPdo)
             HubExtension->SystemPowerState.SystemState = PowerSystemWorking;
 
-        if (NT_SUCCESS(IoStatus->Status) && HubExtension->PortData && HubExtension->HubDescriptor &&
-            NT_SUCCESS(IoAcquireRemoveLock(&HubExtension->RestoreLock, PowerIrp)))
-        {
-            IoQueueWorkItem(HubExtension->RestoreWorkItem, USBH_RestorePortsWorker, DelayedWorkQueue, PowerIrp);
+        if (!NT_SUCCESS(IoStatus->Status))
+            USBH_RestoreHubLater(HubExtension);
+        else if (USBH_DeferSystemWake(HubExtension, PowerIrp))
             return;
-        }
     }
 
     USBH_PassSystemPower(HubExtension, PowerIrp);
@@ -1178,9 +1237,14 @@ USBH_FdoPower(IN PUSBHUB_FDO_EXTENSION HubExtension,
                         return STATUS_PENDING;
                     }
 
-                    IoCopyCurrentIrpStackLocationToNext(Irp);
-                    PoStartNextPowerIrp(Irp);
-                    PoCallDriver(HubExtension->LowerDevice, Irp);
+                    /* The system changes its state whether or not the hub can follow */
+                    if (PowerState.SystemState == PowerSystemWorking)
+                    {
+                        if (HubExtension->LowerPDO == HubExtension->RootHubPdo)
+                            HubExtension->SystemPowerState.SystemState = PowerSystemWorking;
+                        USBH_RestoreHubLater(HubExtension);
+                    }
+                    USBH_PassSystemPower(HubExtension, Irp);
 
                     return STATUS_PENDING;
                 }
@@ -1188,6 +1252,16 @@ USBH_FdoPower(IN PUSBHUB_FDO_EXTENSION HubExtension,
             Exit:
 
                 HubExtension->SystemPowerState.SystemState = PowerState.SystemState;
+
+                /* A hub that could not follow into the sleep lost its ports all the same */
+                if (PowerState.SystemState == PowerSystemWorking &&
+                    HubExtension->HubFlags & USBHUB_FDO_FLAG_DEVICE_STARTED)
+                {
+                    IoMarkIrpPending(Irp);
+                    if (!USBH_DeferSystemWake(HubExtension, Irp))
+                        USBH_PassSystemPower(HubExtension, Irp);
+                    return STATUS_PENDING;
+                }
 
                 if (PowerState.SystemState == PowerSystemWorking)
                 {

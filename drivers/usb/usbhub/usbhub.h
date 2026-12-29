@@ -287,6 +287,7 @@ typedef struct _USBHUB_FDO_EXTENSION {
   KDPC RestoreRetryDpc;
   ULONG RestoreRetries;
   BOOLEAN RestoreAllowed;
+  BOOLEAN RestoreAll; /* A wake lost every port, and no worker has looked at them yet */
   BOOLEAN RestoreRetryActive; /* The timer is set, or its worker has not finished */
 } USBHUB_FDO_EXTENSION, *PUSBHUB_FDO_EXTENSION;
 
