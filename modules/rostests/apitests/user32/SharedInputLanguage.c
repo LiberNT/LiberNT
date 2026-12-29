@@ -12,6 +12,7 @@ static const WCHAR s_szClass[] = L"SharedInputLanguageTest";
 static const WCHAR s_szCount[] = L"SharedInputLanguageChanges";
 static const WCHAR s_szLast[] = L"SharedInputLanguageLast";
 static const WCHAR s_szRequests[] = L"SharedInputLanguageRequests";
+static const WCHAR s_szReady[] = L"SharedInputLanguageReady";
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -32,8 +33,8 @@ static HWND CreateTestWindow(LPCWSTR pszTitle, int x)
     wc.lpfnWndProc = WndProc;
     wc.lpszClassName = s_szClass;
     RegisterClassW(&wc);
-    return CreateWindowExW(0, s_szClass, pszTitle, WS_OVERLAPPEDWINDOW | WS_VISIBLE, x, 100, 200, 150, NULL, NULL,
-                           NULL, NULL);
+    return CreateWindowExW(WS_EX_TOPMOST, s_szClass, pszTitle, WS_OVERLAPPEDWINDOW | WS_VISIBLE, x, 100, 200, 150, NULL,
+                           NULL, NULL, NULL);
 }
 
 static void PumpFor(DWORD dwMilliseconds)
@@ -54,11 +55,12 @@ static void PumpFor(DWORD dwMilliseconds)
 
 static void Child(BOOL bLate)
 {
+    HWND hwnd = CreateTestWindow(bLate ? L"C" : L"B", 400);
     MSG msg;
 
-    AllowSetForegroundWindow(ASFW_ANY);
-    if (!CreateTestWindow(bLate ? L"C" : L"B", 400))
+    if (!hwnd)
         ExitProcess(1);
+    SetPropW(hwnd, s_szReady, (HANDLE)1);
     if (bLate)
         Sleep(1500);
     while (GetMessageW(&msg, NULL, 0, 0) > 0)
@@ -71,12 +73,23 @@ static void Child(BOOL bLate)
 
 static BOOL MakeForeground(HWND hwnd)
 {
+    INPUT input[2] = { 0 };
+    POINT ptOld;
+    RECT rc;
     UINT i;
 
-    for (i = 0; i < 20 && GetForegroundWindow() != hwnd; i++)
+    if (GetForegroundWindow() != hwnd)
     {
-        SetForegroundWindow(hwnd);
-        PumpFor(100);
+        GetCursorPos(&ptOld);
+        GetWindowRect(hwnd, &rc);
+        SetCursorPos((rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2);
+        input[0].type = input[1].type = INPUT_MOUSE;
+        input[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        input[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        SendInput(_countof(input), input, sizeof(input[0]));
+        for (i = 0; i < 100 && GetForegroundWindow() != hwnd; i++)
+            PumpFor(100);
+        SetCursorPos(ptOld.x, ptOld.y);
     }
     PumpFor(300);
     return GetForegroundWindow() == hwnd;
@@ -308,8 +321,11 @@ START_TEST(SharedInputLanguage)
             hwndB = FindWindowW(s_szClass, L"B");
         }
         ok(hwndB != NULL, "the child window did not appear\n");
-        if (hwndB && MakeForeground(hwndA))
+        if (hwndB)
         {
+            for (i = 0; i < 100 && !GetPropW(hwndB, s_szReady); i++)
+                PumpFor(100);
+            ok(i < 100, "the child window is not ready\n");
             HKL hklFirst = GetKeyboardLayout(GetWindowThreadProcessId(hwndB, NULL)) == hklJa ? hklUs : hklJa;
 
             HWND hwndTracker = NULL;
@@ -341,10 +357,6 @@ START_TEST(SharedInputLanguage)
                 WaitForSingleObject(hTracker, 5000);
                 CloseHandle(hTracker);
             }
-        }
-        else if (hwndB)
-        {
-            skip("The test window could not be brought to the foreground\n");
         }
         TerminateProcess(pi.hProcess, 0);
         WaitForSingleObject(pi.hProcess, 5000);
