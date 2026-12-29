@@ -157,6 +157,7 @@ LbpWakeSystem(PBUS_DEVICE Bus)
     AML_CONTEXT Context;
     AML_NODE *Root;
 
+    ASSERT(LbpSleepState > PowerSystemWorking && LbpSleepState < PowerSystemShutdown);
     LbpSleepState = PowerSystemWorking;
     LbpRestoreAcpiMode();
     LbpAcquireAml();
@@ -187,7 +188,6 @@ LbpSetSystemState(PBUS_DEVICE Bus, SYSTEM_POWER_STATE State)
 {
     AML_VALUE Input = {.Kind = AmlInteger, .Number = State - PowerSystemWorking};
     AML_NODE *Root;
-    BOOLEAN Ready;
 
     PAGED_CODE();
     ASSERT(Bus->Fdo && !Bus->Pci);
@@ -205,16 +205,12 @@ LbpSetSystemState(PBUS_DEVICE Bus, SYSTEM_POWER_STATE State)
     LbpArmSleep(State);
     LbpAcquireAml();
     Root = LbpFirmwareRoot();
-    Ready = !Root || LbpTellFirmware(Bus, AmlChild(Root, "_PTS"), &Input);
-    if (Ready || State == PowerSystemShutdown)
-        LbpIndicate(Bus, State == PowerSystemShutdown ? BusIndicatorOff :
-                         State == PowerSystemHibernate ? BusIndicatorHibernating : BusIndicatorSleeping);
+    if (Root)
+        (void)LbpTellFirmware(Bus, AmlChild(Root, "_PTS"), &Input);
+    LbpIndicate(Bus, State == PowerSystemShutdown ? BusIndicatorOff :
+                     State == PowerSystemHibernate ? BusIndicatorHibernating : BusIndicatorSleeping);
     LbpReleaseAml();
-    if (!Ready && State != PowerSystemShutdown)
-    {
-        LbpDisarmSleep();
-        return STATUS_ACPI_INVALID_DATA;
-    }
+    ASSERT(!LbpAmlOwned());
     if (State != PowerSystemShutdown)
         LbpSleepState = State;
     LbpPowerEvents(State);

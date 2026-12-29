@@ -60,6 +60,7 @@ VOID
 LbpWakeThermal(PBUS_DEVICE Device)
 {
     HOST_CHECK(Device == &Bus && EventState == PowerSystemWorking);
+    HOST_CHECK((Firmware("\\ORD")->Value.Number & 0xFF) == WAKE_OFF);
     ++ThermalWoken;
 }
 
@@ -447,12 +448,6 @@ TestSleepAndWake(VOID)
         HOST_CHECK(!Order() && ThermalWoken == I + 1 && !LbpAmlOwned());
     }
 
-    /* The system stays awake with its events on when the firmware is not ready */
-    Firmware("\\FAIL")->Value.Number = 1;
-    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemSleeping3) == STATUS_ACPI_INVALID_DATA);
-    HOST_CHECK(Order() == 0xE353E4 && EventState == PowerSystemWorking);
-    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemWorking) == STATUS_SUCCESS && !Order());
-    Firmware("\\FAIL")->Value.Number = 0;
     ThermalWoken = ModeRestored = 0;
 }
 
@@ -688,6 +683,43 @@ TestUnrepresentable(VOID)
     Node->Binding = NULL;
 }
 
+static VOID
+TestFailedPts(AML_NODE *Now, const UCHAR *Changed, const UCHAR *Before, ULONG Size)
+{
+    static const struct { SYSTEM_POWER_STATE State; ULONGLONG Down, Up; } Cases[] =
+    {
+        {PowerSystemSleeping1, 0xE35163E0, 0xE262E171D1A161E4},
+        {PowerSystemSleeping3, 0xE35363E0, 0xE262E173D1A161E4},
+        {PowerSystemHibernate, 0xE35464E0, 0xE262E174D1A161E4},
+    };
+    AML_NODE *Power = Firmware("\\_SB.PWRA");
+    ULONG I;
+
+    Firmware("\\FAIL")->Value.Number = 1;
+    Power->PowerUsers = 1;
+    for (I = 0; I < RTL_NUMBER_OF(Cases); ++I)
+    {
+        ULONG Wakes = ThermalWoken, Restores = ModeRestored;
+
+        HOST_CHECK(LbpSetSystemState(&Bus, Cases[I].State) == STATUS_SUCCESS);
+        HOST_CHECK(Order() == Cases[I].Down && EventState == Cases[I].State);
+        HOST_CHECK(LbpSleepState == Cases[I].State && !LbpAmlOwned());
+        memcpy(Now->Value.Bytes, Changed, Size);
+        Firmware("\\STAA")->Value.Number = 0;
+        HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemWorking) == STATUS_SUCCESS);
+        HOST_CHECK(Order() == Cases[I].Up && EventState == PowerSystemWorking);
+        HOST_CHECK(LbpSleepState == PowerSystemWorking && !LbpAmlOwned());
+        HOST_CHECK(Now->Value.Size == Size && !memcmp(Now->Value.Bytes, Before, Size));
+        HOST_CHECK(Read("\\STAA") == 1 && Power->PowerUsers == 1 && !Power->PowerTransition);
+        HOST_CHECK(ThermalWoken == Wakes + 1 && ModeRestored == Restores + 1);
+        HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemWorking) == STATUS_SUCCESS);
+        HOST_CHECK(!Order() && ThermalWoken == Wakes + 1 && ModeRestored == Restores + 1);
+    }
+    Power->PowerUsers = 0;
+    Firmware("\\STAA")->Value.Number = 1;
+    Firmware("\\FAIL")->Value.Number = 0;
+}
+
 /* A link gets back what its routes were read from, once, after \_WAK */
 static VOID
 TestLinks(VOID)
@@ -718,6 +750,7 @@ TestLinks(VOID)
     memcpy(Now->Value.Bytes, Changed, sizeof(Changed));
     HOST_CHECK(Wake() == 0xE262E173D161E4);
     HOST_CHECK(Now->Value.Size == sizeof(Changed) && !memcmp(Now->Value.Bytes, Before, sizeof(Changed)));
+    TestFailedPts(Now, Changed, Before, sizeof(Changed));
     LbpAcquireAml();
     LbpDiscardLinks();
     LbpReleaseAml();

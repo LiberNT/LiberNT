@@ -12,7 +12,7 @@
 #include "aml.h"
 
 typedef void VOID, *PVOID;
-typedef int DEVICE_POWER_STATE;
+typedef int DEVICE_POWER_STATE, SYSTEM_POWER_STATE;
 typedef int NTSTATUS, BOOLEAN;
 typedef unsigned ULONG;
 #include <psdk/ntstatus.h>
@@ -20,7 +20,7 @@ typedef unsigned ULONG;
 enum { FALSE, TRUE };
 enum { BusRelations };
 enum { SystemPowerState, DevicePowerState };
-enum { PowerSystemWorking = 1, PowerSystemSleeping3 = 4, PowerSystemShutdown = 6 };
+enum { PowerSystemWorking = 1, PowerSystemSleeping1, PowerSystemSleeping3 = 4, PowerSystemHibernate, PowerSystemShutdown };
 enum { PowerDeviceUnspecified, PowerDeviceD0, PowerDeviceD1, PowerDeviceD2, PowerDeviceD3 };
 typedef union { int SystemState, DeviceState; } POWER_STATE;
 typedef struct
@@ -109,7 +109,6 @@ typedef INTERFACE *PUNICODE_STRING;
 #define LbpAcpiControl(...) STATUS_NOT_SUPPORTED
 #define LbpStopEvents(device) HOST_CHECK(0)
 #define LbpListBus(device,listed) HOST_CHECK((device)->Fdo && (device)->Pci && !(listed) && !(device)->Lock.OwnerThread)
-#define LbpSetSystemState(device,state) SetSystemState(device, state)
 #define LbpSetFunctionSystem(device,state) SetFunctionSystem(device, state)
 #define PoCallDriver(lower,irp) CallLowerPower(lower, irp)
 #define LbpFreeConnections(device) ((void)0)
@@ -130,14 +129,41 @@ typedef INTERFACE *PUNICODE_STRING;
 #define LbpStopThermal(device,removed) HOST_CHECK(0)
 #define LbpThermalControl(device,irp) STATUS_NOT_SUPPORTED
 
-static NTSTATUS
-SetSystemState(PBUS_DEVICE Device, int State)
+static SYSTEM_POWER_STATE LbpSleepState = PowerSystemWorking;
+
+static AML_NODE *
+LbpFirmwareRoot(void)
+{
+    HOST_CHECK(AmlHeld);
+    return &Bus.Firmware;
+}
+
+static void
+LbpWakeSystem(PBUS_DEVICE Device)
 {
     HOST_CHECK(Device == &Bus && Device->RemoveLock == 1 && !AmlHeld);
-    if (FirmwareStatus == STATUS_SUCCESS)
-        SystemState = State;
-    return FirmwareStatus;
+    SystemState = LbpSleepState = PowerSystemWorking;
 }
+
+static BOOLEAN
+PrepareSleep(PBUS_DEVICE Device, AML_VALUE *Input)
+{
+    HOST_CHECK(Device == &Bus && Device->RemoveLock == 1 && AmlHeld);
+    HOST_CHECK(Input->Kind == AmlInteger && Input->Number > 0 && Input->Number <= 5);
+    return FirmwareStatus == STATUS_SUCCESS;
+}
+
+#define LbpAmlOwned() AmlHeld
+#define LbpAcquireAml() do { HOST_CHECK(!AmlHeld); AmlHeld = 1; } while (0)
+#define LbpReleaseAml() do { HOST_CHECK(AmlHeld); AmlHeld = 0; } while (0)
+#define LbpTellFirmware(bus,method,input) PrepareSleep(bus, input)
+#define LbpIndicate(bus,indicator) HOST_CHECK(AmlHeld)
+#define LbpArmSleep(state) HOST_CHECK(!AmlHeld)
+#define LbpDisarmSleep() HOST_CHECK(0)
+#define LbpPowerEvents(state) do { HOST_CHECK(!AmlHeld); SystemState = (state); } while (0)
+#include "sleep_dispatch.h"
+#undef LbpAcquireAml
+#undef LbpReleaseAml
 
 static NTSTATUS
 SetFunctionSystem(PBUS_DEVICE Device, int State)
@@ -497,25 +523,41 @@ TestDispatchLevel(void)
 static void
 TestSystemState(void)
 {
-    IRP Set = {.Child = &Bus, .Stack = {.MajorFunction = IRP_MJ_POWER, .MinorFunction = IRP_MN_SET_POWER}};
-    IRP Query;
+    static const int States[] = {PowerSystemSleeping1, PowerSystemSleeping3, PowerSystemHibernate};
+    IRP Request = {.Child = &Bus, .Stack = {.MajorFunction = IRP_MJ_POWER, .MinorFunction = IRP_MN_SET_POWER}};
+    IRP Query, Set;
 
-    Set.Stack.Parameters.Power.Type = SystemPowerState;
-    Set.Stack.Parameters.Power.State.SystemState = PowerSystemShutdown;
-    Query = Set;
+    Request.Stack.Parameters.Power.Type = SystemPowerState;
+    Query = Request;
     Query.Stack.MinorFunction = IRP_MN_QUERY_POWER;
+    Query.Stack.Parameters.Power.State.SystemState = PowerSystemShutdown;
     HOST_CHECK(LbpDispatch(&Bus, &Query) == STATUS_PENDING && !SystemState && Query.Skipped == 1);
+
+    SystemState = PowerSystemWorking;
+    FirmwareStatus = STATUS_ACPI_INVALID_DATA;
+    for (unsigned I = 0; I < sizeof(States) / sizeof(States[0]); ++I)
+    {
+        Set = Request;
+        Set.Stack.Parameters.Power.State.SystemState = States[I];
+        HOST_CHECK(LbpDispatch(&Bus, &Set) == STATUS_PENDING);
+        HOST_CHECK(!Set.Completed && Set.Skipped == 1 && !Bus.RemoveLock);
+        HOST_CHECK(SystemState == States[I] && ForwardedState == States[I]);
+        Set = Request;
+        Set.Stack.Parameters.Power.State.SystemState = PowerSystemWorking;
+        HOST_CHECK(LbpDispatch(&Bus, &Set) == STATUS_PENDING);
+        HOST_CHECK(!Set.Completed && Set.Skipped == 1 && !Bus.RemoveLock);
+        HOST_CHECK(SystemState == PowerSystemWorking && ForwardedState == PowerSystemWorking);
+    }
+    FirmwareStatus = STATUS_SUCCESS;
+    Set = Request;
+    HOST_CHECK(LbpDispatch(&Bus, &Set) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(Set.Completed && Set.IoStatus.Status == STATUS_INVALID_PARAMETER && !Set.Skipped && !Bus.RemoveLock);
+    HOST_CHECK(SystemState == PowerSystemWorking && ForwardedState == PowerSystemWorking);
+
+    Set = Request;
+    Set.Stack.Parameters.Power.State.SystemState = PowerSystemShutdown;
     HOST_CHECK(LbpDispatch(&Bus, &Set) == STATUS_PENDING && !Set.Completed && !Bus.RemoveLock);
     HOST_CHECK(SystemState == PowerSystemShutdown && ForwardedState == PowerSystemShutdown);
-
-    /* A system whose firmware is not ready stays awake */
-    Set.Skipped = Set.PowerStarted = 0;
-    Set.Stack.Parameters.Power.State.SystemState = PowerSystemSleeping3;
-    FirmwareStatus = STATUS_ACPI_INVALID_DATA;
-    HOST_CHECK(LbpDispatch(&Bus, &Set) == STATUS_ACPI_INVALID_DATA);
-    HOST_CHECK(Set.Completed && Set.IoStatus.Status == STATUS_ACPI_INVALID_DATA && !Set.Skipped && !Bus.RemoveLock);
-    HOST_CHECK(SystemState == PowerSystemShutdown);
-    FirmwareStatus = STATUS_SUCCESS;
 }
 
 /* A request for the system and one for the device may wait side by side; a second one of a kind may not */
