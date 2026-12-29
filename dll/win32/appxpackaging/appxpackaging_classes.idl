@@ -1,0 +1,22 @@
+/*
+ * PROJECT:     LiberNT Package API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Registration of the classes
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma makedep register
+
+[
+    helpstring("Appx Package API Factory Object"),
+    threading(both),
+    uuid(5842a140-ff9f-4166-8f5c-62f5b7b0c781)
+]
+coclass AppxFactory {}
+
+[
+    helpstring("Bundle Package API Factory Object"),
+    threading(both),
+    uuid(378e0446-5384-43b7-8877-e7dbdd883446)
+]
+coclass AppxBundleFactory {}
