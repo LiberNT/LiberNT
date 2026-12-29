@@ -67,3 +67,36 @@ add_executable(pci_io_bar_reachable
 target_compile_options(pci_io_bar_reachable PRIVATE -std=gnu11 -g -Wall -Wextra -Werror)
 target_include_directories(pci_io_bar_reachable PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME pci.io_bar_reachable COMMAND pci_io_bar_reachable)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_pnp_resource_pdo_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/pci/pdo.c
+    FUNCTIONS PciPdoIoBarReachable PciPdoGetSegment PciPdoShouldExposeInterruptResources
+              PciPdoSetMemoryRequirement PciPdoInitializeBarRequirement
+              PciPdoPreferredBarBase PciPdoAppendBarRequirements
+              PdoQueryBusInformation PdoQueryResourceRequirements PdoQueryResources
+              InterfaceBusTranslateBusAddress)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_pnp_resource_fdo_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/pci/fdo.c
+    FUNCTIONS FdoStartDevice)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_pnp_resource_pci_inline.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/pci/pci.h
+    FUNCTIONS PciIsBusInRange)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_pnp_resource_hookhal_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/pci/hookhal.c
+    FUNCTIONS PciFindFdoByBusNumber)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_pnp_resource_pnp_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpresource.c
+    FUNCTIONS IopSelectAlternativeList IopFixupResourceListWithRequirements IopTranslateResourceList)
+add_executable(pci_pnp_resource_translate_arm64_hal
+    t_pnp_resource_translate_arm64_hal.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_acpi_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_acpip_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_code.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_pnp_resource_pdo_code.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_pnp_resource_fdo_code.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_pnp_resource_pci_inline.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_pnp_resource_hookhal_code.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_pnp_resource_pnp_code.h)
+target_compile_options(pci_pnp_resource_translate_arm64_hal PRIVATE -std=gnu11 -g -fno-strict-aliasing -Wall -Wextra -Wno-unused-parameter -Werror)
+target_include_directories(pci_pnp_resource_translate_arm64_hal PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME pci.pnp_resource_translate_arm64_hal COMMAND pci_pnp_resource_translate_arm64_hal)

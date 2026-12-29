@@ -604,9 +604,22 @@ FdoStartDevice(
         AllocatedResources->List[0].PartialResourceList.Revision != 1)
         return STATUS_REVISION_MISMATCH;
 
-    /* By default, use the bus number in the resource list header */
-    DeviceExtension->BusNumber = AllocatedResources->List[0].BusNumber;
-    DeviceExtension->BusSegment = 0;
+    /* By default, use the bus number (and PCI segment key, if encoded) in the resource list header */
+    if (AllocatedResources->List[0].InterfaceType == PCIBus)
+    {
+        ULONG BusSegment = AllocatedResources->List[0].BusNumber >> 8;
+
+        if (BusSegment > MAXUSHORT)
+            return STATUS_INVALID_PARAMETER;
+
+        DeviceExtension->BusNumber = AllocatedResources->List[0].BusNumber & 0xFF;
+        DeviceExtension->BusSegment = (USHORT)BusSegment;
+    }
+    else
+    {
+        DeviceExtension->BusNumber = AllocatedResources->List[0].BusNumber;
+        DeviceExtension->BusSegment = 0;
+    }
     DeviceExtension->BusRangeStart = DeviceExtension->BusNumber;
     DeviceExtension->BusRangeEnd = DeviceExtension->BusNumber;
     DeviceExtension->IoWindowCount = 0;
@@ -644,7 +657,10 @@ FdoStartDevice(
                     return STATUS_INVALID_PARAMETER;
 
                 /* Use this one instead */
-                ASSERT(AllocatedResources->List[0].BusNumber == ResourceDescriptor->u.BusNumber.Start);
+                ASSERT((AllocatedResources->List[0].InterfaceType == PCIBus ?
+                        (AllocatedResources->List[0].BusNumber & 0xFF) :
+                        AllocatedResources->List[0].BusNumber) ==
+                       ResourceDescriptor->u.BusNumber.Start);
                 DeviceExtension->BusNumber = ResourceDescriptor->u.BusNumber.Start;
                 DeviceExtension->BusRangeStart = ResourceDescriptor->u.BusNumber.Start;
                 {

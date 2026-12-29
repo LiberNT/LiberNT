@@ -3357,7 +3357,7 @@ PdoQueryResourceRequirements(
         }
     }
 
-    RequirementsBusNumber = DeviceExtension->PciDevice->BusNumber;
+    RequirementsBusNumber = ((ULONG)DeviceExtension->PciDevice->Segment << 8) | (DeviceExtension->PciDevice->BusNumber & 0xFF);
     BaseDescriptorCount = 0;
     RtlZeroMemory(BaseDescriptors, sizeof(BaseDescriptors));
     Descriptor = BaseDescriptors;
@@ -3439,13 +3439,15 @@ PdoQueryResourceRequirements(
 
         if (DeviceExtension->PciDevice->PciConfig.BaseClass == PCI_CLASS_BRIDGE_DEV)
         {
+            UCHAR SecondaryBus = DeviceExtension->PciDevice->PciConfig.u.type1.SecondaryBus;
+
             Descriptor->Option = 0;
             Descriptor->Type = CmResourceTypeBusNumber;
             Descriptor->ShareDisposition = CmResourceShareDeviceExclusive;
 
-            RequirementsBusNumber =
+            RequirementsBusNumber = ((ULONG)DeviceExtension->PciDevice->Segment << 8) | SecondaryBus;
             Descriptor->u.BusNumber.MinBusNumber =
-            Descriptor->u.BusNumber.MaxBusNumber = DeviceExtension->PciDevice->PciConfig.u.type1.SecondaryBus;
+            Descriptor->u.BusNumber.MaxBusNumber = SecondaryBus;
             Descriptor->u.BusNumber.Length = 1;
             Descriptor->u.BusNumber.Reserved = 0;
             Descriptor++;
@@ -3921,7 +3923,7 @@ PdoQueryResources(
     RtlZeroMemory(ResourceList, ListSize);
     ResourceList->Count = 1;
     ResourceList->List[0].InterfaceType = PCIBus;
-    ResourceList->List[0].BusNumber = DeviceExtension->PciDevice->BusNumber;
+    ResourceList->List[0].BusNumber = ((ULONG)DeviceExtension->PciDevice->Segment << 8) | (DeviceExtension->PciDevice->BusNumber & 0xFF);
 
     PartialList = &ResourceList->List[0].PartialResourceList;
     PartialList->Version = 1;
@@ -4069,11 +4071,13 @@ PdoQueryResources(
 
         if (DeviceExtension->PciDevice->PciConfig.BaseClass == PCI_CLASS_BRIDGE_DEV)
         {
+            UCHAR SecondaryBus = DeviceExtension->PciDevice->PciConfig.u.type1.SecondaryBus;
+
             Descriptor->Type = CmResourceTypeBusNumber;
             Descriptor->ShareDisposition = CmResourceShareDeviceExclusive;
 
-            ResourceList->List[0].BusNumber =
-            Descriptor->u.BusNumber.Start = DeviceExtension->PciDevice->PciConfig.u.type1.SecondaryBus;
+            ResourceList->List[0].BusNumber = ((ULONG)DeviceExtension->PciDevice->Segment << 8) | SecondaryBus;
+            Descriptor->u.BusNumber.Start = SecondaryBus;
             Descriptor->u.BusNumber.Length = 1;
             Descriptor->u.BusNumber.Reserved = 0;
             Descriptor++;

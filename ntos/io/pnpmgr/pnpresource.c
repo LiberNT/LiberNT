@@ -1420,7 +1420,7 @@ IopTranslateResourceList(
                     }
 
                     Vector = HalGetInterruptVector(Full->InterfaceType,
-                                                   Full->BusNumber,
+                                                   Full->InterfaceType == PCIBus ? (Full->BusNumber & 0xFF) : Full->BusNumber,
                                                    Descriptor->u.Interrupt.Level,
                                                    Descriptor->u.Interrupt.Vector,
                                                    &Irql,

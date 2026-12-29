@@ -41,7 +41,8 @@ PciFindFdoByBusNumber(
     {
         FdoExtension = CONTAINING_RECORD(Entry, FDO_DEVICE_EXTENSION, ListEntry);
 
-        if (PciIsBusInRange(FdoExtension, BusNumber))
+        if ((BusNumber >> 8) == FdoExtension->BusSegment &&
+            PciIsBusInRange(FdoExtension, BusNumber & 0xFF))
             return FdoExtension;
     }
 
