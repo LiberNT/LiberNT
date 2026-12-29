@@ -226,7 +226,7 @@ extern "C" NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, 
     return STATUS_PENDING;
 }
 
-static void SetSystem(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
+static void SetSystem(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State, BOOLEAN Recover = FALSE)
 {
     PIRP Irp = HostAllocateIrp(2);
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -245,8 +245,21 @@ static void SetSystem(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
         IoCompleteRequest(DelayedIrp, IO_NO_INCREMENT);
         DelayedIrp = NULL;
     }
+    BOOLEAN Retry = FailIssue && State == PowerSystemWorking;
+    if (Retry)
+    {
+        HOST_CHECK(Work.Queued && Locks == 1 && !HostCompletedIrps);
+        HOST_CHECK(PcpDevice(Object)->PowerState == PowerDeviceD3 && Reported == PowerDeviceD3);
+        if (Recover)
+            FailIssue = FALSE;
+        if (Work.Queued)
+        {
+            Work.Queued = FALSE;
+            Work.Routine(Work.Object, Work.Context, reinterpret_cast<PIO_WORKITEM>(&Work));
+        }
+    }
     HOST_CHECK(BusState == State && Irp->IoStatus.Status == STATUS_SUCCESS);
-    HOST_CHECK(Requests == 1 && Locks == 0);
+    HOST_CHECK(Requests == (Retry && PcpDevice(Object)->Started ? 2u : 1u) && Locks == 0 && !Work.Queued);
     HOST_CHECK(HostCompletedIrps == (FailIssue ? 1u : 2u));
     SystemIrp = NULL;
     free(Irp);
@@ -274,6 +287,7 @@ static ULONG CheckFlags(ULONG Flags)
         return 0;
     HOST_CHECK((Object->Flags & DO_POWER_PAGABLE) == Flags);
     ULONG Actual = Object->Flags & DO_POWER_PAGABLE;
+    IoFreeWorkItem(PcpDevice(Object)->WakeWork);
     ExFreePoolWithTag(PcpDevice(Object), PCP_TAG);
     IoDetachDevice(&Lower);
     IoDeleteDevice(Object);
@@ -289,6 +303,8 @@ static void PowerCycle()
     PCP_SUBDEVICE Subdevice = {};
     TestPort Port;
 
+    WithoutMemory = FALSE;
+    ULONG NonPageableFlags = CheckFlags(0);
     Driver.MajorFunction[IRP_MJ_POWER] = LowerPower;
     Lower.DriverObject = &Driver;
     Object.DeviceExtension = &Extension;
@@ -297,6 +313,8 @@ static void PowerCycle()
     Extension.Device = &Device;
     Device.DeviceObject = &Object;
     Device.LowerDevice = &Lower;
+    Device.WakeWork = IoAllocateWorkItem(&Object);
+    Device.Started = TRUE;
     Device.SystemState = BusState = PowerSystemWorking;
     Device.PowerState = Reported = PowerDeviceD0;
     ExInitializeFastMutex(&Device.Mutex);
@@ -319,14 +337,30 @@ static void PowerCycle()
     SetSystem(&Object, PowerSystemWorking);
     HOST_CHECK(Port.State == PowerDeviceD0);
     Lower.Flags = 0;
-    Object.Flags = CheckFlags(Lower.Flags);
+    Object.Flags = NonPageableFlags;
     SetSystem(&Object, PowerSystemSleeping3);
     HOST_CHECK(Port.State == PowerDeviceD3);
     SetSystem(&Object, PowerSystemWorking);
     HOST_CHECK(Port.State == PowerDeviceD0);
+    SetSystem(&Object, PowerSystemSleeping3);
+    FailIssue = TRUE;
+    ULONG Before = Notifications;
+    SetSystem(&Object, PowerSystemWorking, TRUE);
+    HOST_CHECK(Port.State == PowerDeviceD0 && Device.PowerState == PowerDeviceD0 && Reported == PowerDeviceD0);
+    HOST_CHECK(Notifications == Before + 1);
+    if (Device.PowerState == PowerDeviceD0)
+        HOST_CHECK(PcRequestNewPowerState(&Object, PowerDeviceD0) == STATUS_SUCCESS && Requests == 2);
     FailIssue = TRUE;
     SetSystem(&Object, PowerSystemSleeping3);
     HOST_CHECK(Port.State == PowerDeviceD0);
+    FailIssue = FALSE;
+    SetSystem(&Object, PowerSystemSleeping3);
+    FailIssue = TRUE;
+    SetSystem(&Object, PowerSystemWorking);
+    HOST_CHECK(Port.State == PowerDeviceD3 && Device.PowerState == PowerDeviceD3 && Reported == PowerDeviceD3);
+    Device.Started = FALSE;
+    SetSystem(&Object, PowerSystemWorking);
+    HOST_CHECK(Port.State == PowerDeviceD3 && !Work.Queued && Locks == 0);
     Removing = TRUE;
     PIRP Irp = HostAllocateIrp(2);
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -336,6 +370,7 @@ static void PowerCycle()
     Stack->Parameters.Power.State.SystemState = PowerSystemWorking;
     HOST_CHECK(PcpDispatchPowerIrp(&Object, Irp) == STATUS_SUCCESS);
     HOST_CHECK(Irp->IoStatus.Status == STATUS_SUCCESS && Irp->CurrentLocation == 3 && !Locks);
+    IoFreeWorkItem(Device.WakeWork);
     free(Irp);
 }
 
