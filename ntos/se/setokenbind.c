@@ -99,9 +99,12 @@ SeTokenCanImpersonate(
             Allowed = FALSE;
     }
 
-    /* A thread may not act as a token trusted more than its own process */
-    if (SepGetTokenIntegrityRid(TokenToImpersonate) > SepGetTokenIntegrityRid(ProcessToken))
+    /* A thread may not act as a token trusted more than its own process, unless that process holds the privilege */
+    if (!(ProcessToken->TokenFlags & TOKEN_HAS_IMPERSONATE_PRIVILEGE) &&
+        SepGetTokenIntegrityRid(TokenToImpersonate) > SepGetTokenIntegrityRid(ProcessToken))
+    {
         Allowed = FALSE;
+    }
 
     /* A restricted process may only act as a token that is restricted too */
     if ((ProcessToken->TokenFlags & TOKEN_IS_RESTRICTED) &&
