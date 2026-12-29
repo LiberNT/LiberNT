@@ -968,6 +968,19 @@ done:
 }
 
 
+static
+BOOL
+IsServiceSid(
+    _In_ PSID pSid)
+{
+    static const SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
+
+    return *GetSidSubAuthorityCount(pSid) == SECURITY_SERVICE_ID_RID_COUNT &&
+           *GetSidSubAuthority(pSid, 0) == SECURITY_SERVICE_ID_BASE_RID &&
+           RtlEqualMemory(GetSidIdentifierAuthority(pSid), &NtAuthority, sizeof(NtAuthority));
+}
+
+
 BOOL
 WINAPI
 CreateUserProfileExW(
@@ -1035,6 +1048,9 @@ CreateUserProfileExW(
         SetLastError((DWORD)Error);
         return FALSE;
     }
+
+    if (IsServiceSid(pSid))
+        StringCbCopyW(szRawProfilesPath, sizeof(szRawProfilesPath), L"%SystemRoot%\\ServiceProfiles");
 
     /* Expand it */
     if (!ExpandEnvironmentStringsW(szRawProfilesPath,

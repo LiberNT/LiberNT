@@ -123,6 +123,7 @@ list(APPEND SOURCE
     ServiceObjectSecurity.c
     ServicePowerSetting.c
     ServiceStartTogether.c
+    ServiceVirtualAccount.c
     SetSecurityInfoKey.c
     StartServiceCtrlDispatcher.c
     TimeZoneEffectiveYears.c

@@ -567,6 +567,46 @@ GetNtAuthorityDomainSid(
 }
 
 
+static
+NTSTATUS
+GetServiceAccount(
+    _In_ PUNICODE_STRING ServiceName,
+    _Out_ PRPC_SID* DomainSidPtr,
+    _Out_ PSAMPR_USER_INFO_BUFFER* UserInfoPtr)
+{
+    PSAMPR_USER_INFO_BUFFER UserInfo;
+    ULONG Length = RtlLengthRequiredSid(SECURITY_SERVICE_ID_RID_COUNT);
+    NTSTATUS Status;
+    PSID Sid;
+
+    Sid = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    if (Sid == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = RtlCreateServiceSid(ServiceName, Sid, &Length);
+    if (!NT_SUCCESS(Status))
+    {
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Sid);
+        return Status;
+    }
+
+    UserInfo = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(SAMPR_USER_ALL_INFORMATION));
+    if (UserInfo == NULL)
+    {
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Sid);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    UserInfo->All.UserId = *RtlSubAuthoritySid(Sid, SECURITY_SERVICE_ID_RID_COUNT - 1);
+    UserInfo->All.PrimaryGroupId = UserInfo->All.UserId;
+    *RtlSubAuthorityCountSid(Sid) = SECURITY_SERVICE_ID_RID_COUNT - 1;
+
+    *DomainSidPtr = Sid;
+    *UserInfoPtr = UserInfo;
+    return STATUS_SUCCESS;
+}
+
+
 NTSTATUS
 SamValidateUser(
     _In_ SECURITY_LOGON_TYPE LogonType,
@@ -584,6 +624,7 @@ SamValidateUser(
     static const UNICODE_STRING NtAuthorityU = RTL_CONSTANT_STRING(L"NT AUTHORITY");
     static const UNICODE_STRING LocalServiceU = RTL_CONSTANT_STRING(L"LocalService");
     static const UNICODE_STRING NetworkServiceU = RTL_CONSTANT_STRING(L"NetworkService");
+    static const UNICODE_STRING NtServiceU = RTL_CONSTANT_STRING(L"NT SERVICE");
 
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -645,6 +686,13 @@ SamValidateUser(
         {
             return STATUS_NO_SUCH_USER;
         }
+    }
+    else if (LogonType == Service &&
+             LogonPwdData->ServiceManager &&
+             RtlEqualUnicodeString(LogonDomain, &NtServiceU, TRUE))
+    {
+        TRACE("ServiceAccount: %wZ\n", LogonUserName);
+        return GetServiceAccount(LogonUserName, AccountDomainSidPtr, UserInfoPtr);
     }
     else
     {

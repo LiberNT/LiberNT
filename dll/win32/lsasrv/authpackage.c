@@ -1338,6 +1338,13 @@ LsapAddIntegrityGroup(
             Rid = SECURITY_MANDATORY_SYSTEM_RID;
         }
     }
+    else if (User != NULL &&
+             *RtlSubAuthorityCountSid(User) == SECURITY_SERVICE_ID_RID_COUNT &&
+             *RtlSubAuthoritySid(User, 0) == SECURITY_SERVICE_ID_BASE_RID &&
+             RtlEqualMemory(RtlIdentifierAuthoritySid(User), &NtAuthority, sizeof(NtAuthority)))
+    {
+        Rid = SECURITY_MANDATORY_HIGH_RID;
+    }
 
     Groups = RtlAllocateHeap(RtlGetProcessHeap(),
                              HEAP_ZERO_MEMORY,
