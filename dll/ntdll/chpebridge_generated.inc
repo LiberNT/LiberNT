@@ -6599,7 +6599,7 @@ ULONG_PTR NTAPI ChpeStubRtlSetDynamicTimeZoneInformation(ULONG a0)
     return 0;
 }
 
-/* Native definition: sdk/lib/rtl/env.c */
+/* Native definition: sdk/lib/rtl/processenv.c */
 #ifdef RtlSetEnvironmentStrings
 #undef RtlSetEnvironmentStrings
 #endif

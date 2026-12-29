@@ -348,6 +348,7 @@ list(APPEND SOURCE
     RtlPortableOperatingSystem.c
     RtlpApplyLengthFunction.c
     RtlpEnsureBufferSize.c
+    RtlEnvironmentBlock.c
     RtlQueryEnvironmentVariable.c
     RtlQueryRegistryValues.c
     RtlQueryEnvironmentVariable_U.c

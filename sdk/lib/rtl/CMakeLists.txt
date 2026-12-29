@@ -64,7 +64,7 @@ list(APPEND SOURCE
     debug.c
     dos8dot3.c
     encode.c
-    env.c
+    processenv.c
     error.c
     exception.c
     fls.c

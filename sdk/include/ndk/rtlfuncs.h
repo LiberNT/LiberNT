@@ -3624,6 +3624,18 @@ RtlIsNameLegalDOS8Dot3(
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlQueryEnvironmentVariable(
+    _In_opt_ PWSTR Environment,
+    _In_reads_(NameLength) PCWSTR Name,
+    _In_ SIZE_T NameLength,
+    _Out_writes_opt_(Capacity) PWSTR Value,
+    _In_ SIZE_T Capacity,
+    _Out_opt_ PSIZE_T ReturnLength
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlQueryEnvironmentVariable_U(
     _In_opt_ PWSTR Environment,
     _In_ PCUNICODE_STRING Name,
@@ -3641,6 +3653,14 @@ NTSTATUS
 NTAPI
 RtlSetCurrentDirectory_U(
     _In_ PUNICODE_STRING name
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlSetEnvironmentStrings(
+    _In_reads_bytes_(Bytes) PCWSTR Block,
+    _In_ ULONG Bytes
 );
 
 NTSYSAPI
