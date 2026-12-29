@@ -4385,7 +4385,7 @@ static int WCMD_type_slash_scan(const WCHAR *args)
                 result |= 1;
             else
                 result |= 2;
-            if (*option)
+            if (*option && *option != L'"')
                 p = option;
         }
     }

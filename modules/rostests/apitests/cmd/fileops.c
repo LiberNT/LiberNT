@@ -610,9 +610,9 @@ START_TEST(typecmd)
     {
         "type /?", "type/?", "type /?x", "type / ?", "type x /?", "type a/?"
     };
-    static const CHAR TypeHelp[] =
+    static const CHAR EnglishTypeHelp[] =
         "Displays the contents of a text file or files.\r\n\r\nTYPE [drive:][path]filename\r\n";
-    static const CHAR SyntaxError[] = "The syntax of the command is incorrect.\r\n";
+    static const CHAR EnglishSyntax[] = "The syntax of the command is incorrect.\r\n";
     static const CHAR NotFound[] = "The system cannot find the file specified.\r\n";
     static const struct
     {
@@ -622,17 +622,21 @@ START_TEST(typecmd)
         DWORD Exit;
     } BatchCases[] =
     {
-        { "type /?", TypeHelp, "", 7 },
-        { "type x /?", TypeHelp, "", 7 },
-        { "type /x", "", SyntaxError, 0 },
-        { "type \"/?\"", "", SyntaxError, 0 },
-        { "type", "", SyntaxError, 0 },
+        { "type /?", EnglishTypeHelp, "", 7 },
+        { "type x /?", EnglishTypeHelp, "", 7 },
+        { "type /x", "", EnglishSyntax, 0 },
+        { "type /\"x/?\"", "", EnglishSyntax, 0 },
+        { "type /\"x\" /?", EnglishTypeHelp, "", 7 },
+        { "type \"/?\"", "", EnglishSyntax, 0 },
+        { "type", "", EnglishSyntax, 0 },
         { "type missing.txt", "", NotFound, 0 },
         { "type a.txt", "alpha\r\n", "", 0 },
         { "type z*.txt", "", NotFound, 0 }
     };
     CHAR Batch[512];
     SIZE_T Index;
+    CMD_RESULT TypeHelpControl, SyntaxControl;
+    PCSTR ExpectedOut, ExpectedErr;
 
     if (!SetupDirs("ty"))
         return;
@@ -645,7 +649,25 @@ START_TEST(typecmd)
     WriteText("sub\\c.txt", "gamma\r\n");
     WriteText("sub\\d.dat", "delta\r\n");
 
-    CheckCmd("type", NULL, "", SyntaxError, 1);
+    if (!RunCmd("type /?", NULL, &TypeHelpControl) ||
+        !RunCmd("type /x", NULL, &SyntaxControl))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(*TypeHelpControl.Out, "type /? printed no help\n");
+    ok(!*TypeHelpControl.Err, "type /? wrote %s to stderr\n", TypeHelpControl.Err);
+    ok(TypeHelpControl.Exit == 1, "type /? returned %lu\n", TypeHelpControl.Exit);
+    ok(!*SyntaxControl.Out, "type /x printed %s\n", SyntaxControl.Out);
+    ok(*SyntaxControl.Err, "type /x wrote no error\n");
+    ok(SyntaxControl.Exit == 1, "type /x returned %lu\n", SyntaxControl.Exit);
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        ok(!strcmp(TypeHelpControl.Out, EnglishTypeHelp), "type /? printed %s\n", TypeHelpControl.Out);
+        ok(!strcmp(SyntaxControl.Err, EnglishSyntax), "type /x printed %s\n", SyntaxControl.Err);
+    }
+
+    CheckCmd("type", NULL, "", SyntaxControl.Err, 1);
     CheckCmd("type missing.txt", NULL, "", NotFound, 1);
     CheckCmd("type .", NULL, "", "Access is denied.\r\n", 1);
     CheckCmd("type sub", NULL, "", "Access is denied.\r\n", 1);
@@ -662,38 +684,40 @@ START_TEST(typecmd)
              "\r\na b.txt\r\n\r\n\r\n\r\na.txt\r\n\r\n\r\n", 0);
     CheckCmd("type missing.txt a.txt", NULL, "alpha\r\n", "The system cannot find the file specified.\r\nError occurred while processing: missing.txt.\r\n\r\na.txt\r\n\r\n\r\n", 1);
     CheckCmd("type a.txt missing.txt", NULL, "alpha\r\n", "\r\na.txt\r\n\r\n\r\nThe system cannot find the file specified.\r\nError occurred while processing: missing.txt.\r\n", 1);
-    CheckCmd("type /x a.txt", NULL, "", SyntaxError, 1);
-    CheckCmd("type a.txt /x", NULL, "", SyntaxError, 1);
-    CheckCmd("type /? a.txt", NULL, TypeHelp, "", 1);
-    CheckCmd("type a.txt /?", NULL, TypeHelp, "", 1);
-    CheckCmd("type / /?", NULL, "", SyntaxError, 1);
-    CheckCmd("type ,/?", NULL, TypeHelp, "", 1);
-    CheckCmd("type ;/?", NULL, TypeHelp, "", 1);
-    CheckCmd("type =/?", NULL, TypeHelp, "", 1);
-    CheckCmd("type \"x\" /?", NULL, TypeHelp, "", 1);
-    CheckCmd("type a/??", NULL, TypeHelp, "", 1);
-    CheckCmd("type /q?", NULL, "", SyntaxError, 1);
-    CheckCmd("type /??", NULL, TypeHelp, "", 1);
-    CheckCmd("type //??", NULL, "", SyntaxError, 1);
+    CheckCmd("type /x a.txt", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("type a.txt /x", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("type /? a.txt", NULL, TypeHelpControl.Out, "", 1);
+    CheckCmd("type a.txt /?", NULL, TypeHelpControl.Out, "", 1);
+    CheckCmd("type / /?", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("type ,/?", NULL, TypeHelpControl.Out, "", 1);
+    CheckCmd("type ;/?", NULL, TypeHelpControl.Out, "", 1);
+    CheckCmd("type =/?", NULL, TypeHelpControl.Out, "", 1);
+    CheckCmd("type \"x\" /?", NULL, TypeHelpControl.Out, "", 1);
+    CheckCmd("type /\"x/?\"", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("type /\"x\" /?", NULL, TypeHelpControl.Out, "", 1);
+    CheckCmd("type a/??", NULL, TypeHelpControl.Out, "", 1);
+    CheckCmd("type /q?", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("type /??", NULL, TypeHelpControl.Out, "", 1);
+    CheckCmd("type //??", NULL, "", SyntaxControl.Err, 1);
     CheckCmd("type \"a/?\"", NULL, "", "The system cannot find the path specified.\r\n", 1);
     CheckCmd("type \"x/?\"", NULL, "", "The system cannot find the path specified.\r\n", 1);
     CheckCmd("type \"\"", NULL, "", "The system cannot find the path specified.\r\n", 1);
-    CheckCmd("type a.txt / ?", NULL, TypeHelp, "", 1);
-    CheckCmd("type a.txt//?", NULL, "", SyntaxError, 1);
-    CheckCmd("type a.txt/?x", NULL, TypeHelp, "", 1);
-    CheckCmd("type sub\\c.txt/?", NULL, TypeHelp, "", 1);
+    CheckCmd("type a.txt / ?", NULL, TypeHelpControl.Out, "", 1);
+    CheckCmd("type a.txt//?", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("type a.txt/?x", NULL, TypeHelpControl.Out, "", 1);
+    CheckCmd("type sub\\c.txt/?", NULL, TypeHelpControl.Out, "", 1);
     CheckCmd("type z*.txt", NULL, "", NotFound, 1);
     CheckCmd("type sub\\*.txt", NULL, "gamma\r\n", "\r\nsub\\c.txt\r\n\r\n\r\n", 0);
     CheckCmd("type sub\\*.dat", NULL, "delta\r\n", "\r\nsub\\d.dat\r\n\r\n\r\n", 0);
     CheckCmd("type sub\\z*.txt", NULL, "", NotFound, 1);
 
-    CheckCmd("type /x", NULL, "", SyntaxError, 1);
-    CheckCmd("type /", NULL, "", SyntaxError, 1);
-    CheckCmd("type //?", NULL, "", SyntaxError, 1);
-    CheckCmd("type \"/?\"", NULL, "", SyntaxError, 1);
+    CheckCmd("type /x", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("type /", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("type //?", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("type \"/?\"", NULL, "", SyntaxControl.Err, 1);
 
     for (Index = 0; Index < ARRAYSIZE(HelpRequests); ++Index)
-        CheckCmd(HelpRequests[Index], NULL, TypeHelp, "", 1);
+        CheckCmd(HelpRequests[Index], NULL, TypeHelpControl.Out, "", 1);
 
     for (Index = 0; Index < ARRAYSIZE(BatchCases); ++Index)
     {
@@ -701,7 +725,9 @@ START_TEST(typecmd)
                         "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n",
                         BatchCases[Index].Command);
         WriteText("typestat.cmd", Batch);
-        CheckCmd("typestat.cmd", NULL, BatchCases[Index].Out, BatchCases[Index].Err, BatchCases[Index].Exit);
+        ExpectedOut = BatchCases[Index].Out == EnglishTypeHelp ? TypeHelpControl.Out : BatchCases[Index].Out;
+        ExpectedErr = BatchCases[Index].Err == EnglishSyntax ? SyntaxControl.Err : BatchCases[Index].Err;
+        CheckCmd("typestat.cmd", NULL, ExpectedOut, ExpectedErr, BatchCases[Index].Exit);
     }
     CleanupDirs();
 }
