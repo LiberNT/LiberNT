@@ -15,6 +15,7 @@ static ULONG Refreshes, Updates, Repaints;
 
 VOID UserRefreshDisplay(PPDEVOBJ ppdev) { HOST_CHECK(ppdev == &Primary); Refreshes++; }
 VOID UserQueueDisplayConfigurationUpdate(VOID) { Updates++; }
+VOID EngpNoteMonitorEvent(PVOID pvDevice) { ((PGRAPHICS_DEVICE)pvDevice)->lMonitorEvent = 1; }
 VOID IntCompositionDamageFromGdi(VOID) { Repaints++; }
 
 static LONG Call(VIDEO_WIN32K_CALLBACKS_PARAMS_TYPE Type, PVOID PhysDisp, ULONG_PTR Param)

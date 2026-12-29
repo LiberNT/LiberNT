@@ -14,6 +14,7 @@ extern void func_LayeredNoAttributes(void);
 extern void func_LayeredWindowAlpha(void);
 extern void func_CallWndProcHookThread(void);
 extern void func_MinimizeSizeMessage(void);
+extern void func_MaximizedFrameChange(void);
 extern void func_MinimizeZOrder(void);
 extern void func_PointerData(void);
 extern void func_ThreadCompletions(void);
@@ -127,6 +128,7 @@ extern void func_GetIconInfo(void);
 extern void func_GetKeyboardLayoutName(void);
 extern void func_GetKeyState(void);
 extern void func_MouseLLNoMotion(void);
+extern void func_MouseMoveExtraInfo(void);
 extern void func_MouseMoveOnWindowChange(void);
 extern void func_MoveSizeCapture(void);
 extern void func_KeyboardTypeAhead(void);
@@ -157,8 +159,10 @@ extern void func_InvalidHandles(void);
 extern void func_IsThreadDesktopComposited(void);
 extern void func_IsTopLevelWindow(void);
 extern void func_IsServerSideWindow(void);
+extern void func_JapaneseKeyboard(void);
 extern void func_JobUiWindowAccess(void);
 extern void func_KbdLayout(void);
+extern void func_KeepLastError(void);
 extern void func_LargeMessageBuffers(void);
 extern void func_keybd_event(void);
 extern void func_ListBoxSort(void);
@@ -307,6 +311,7 @@ extern void func_WindowProcCallbackFailure(void);
 extern void func_WindowProcRegisters(void);
 extern void func_WindowCreateTerminate(void);
 extern void func_CallWindowProc(void);
+extern void func_WindowOrderEvents(void);
 extern void func_WndProc(void);
 extern void func_wsprintfApi(void);
 
@@ -325,6 +330,7 @@ const struct test winetest_testlist[] =
     { "LayeredWindowAlpha", func_LayeredWindowAlpha },
     { "CallWndProcHookThread", func_CallWndProcHookThread },
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
+    { "MaximizedFrameChange", func_MaximizedFrameChange },
     { "MinimizeZOrder", func_MinimizeZOrder },
     { "PointerData", func_PointerData },
     { "ThreadCompletions", func_ThreadCompletions },
@@ -436,6 +442,7 @@ const struct test winetest_testlist[] =
     { "GetKeyboardLayoutName", func_GetKeyboardLayoutName },
     { "GetKeyState", func_GetKeyState },
     { "MouseLLNoMotion", func_MouseLLNoMotion },
+    { "MouseMoveExtraInfo", func_MouseMoveExtraInfo },
     { "MouseMoveOnWindowChange", func_MouseMoveOnWindowChange },
     { "MoveSizeCapture", func_MoveSizeCapture },
     { "KeyboardTypeAhead", func_KeyboardTypeAhead },
@@ -466,8 +473,10 @@ const struct test winetest_testlist[] =
     { "IsThreadDesktopComposited", func_IsThreadDesktopComposited },
     { "IsTopLevelWindow", func_IsTopLevelWindow },
     { "IsServerSideWindow", func_IsServerSideWindow },
+    { "JapaneseKeyboard", func_JapaneseKeyboard },
     { "JobUiWindowAccess", func_JobUiWindowAccess },
     { "KbdLayout", func_KbdLayout },
+    { "KeepLastError", func_KeepLastError },
     { "LargeMessageBuffers", func_LargeMessageBuffers },
     { "keybd_event", func_keybd_event },
     { "ListBoxSort", func_ListBoxSort },
@@ -617,6 +626,7 @@ const struct test winetest_testlist[] =
     { "WindowCreateTerminate", func_WindowCreateTerminate },
     { "CallWindowProc", func_CallWindowProc },
     { "ClassicHiDpi", func_ClassicHiDpi },
+    { "WindowOrderEvents", func_WindowOrderEvents },
     { "WndProc", func_WndProc },
     { "wsprintfApi", func_wsprintfApi },
     { 0, 0 }

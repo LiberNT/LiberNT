@@ -181,6 +181,7 @@ typedef struct _FDO_EXTENSION {
     volatile LONG WorkerShutdown;
     volatile LONG RequestsBlocked;
     volatile LONG PowerGate;                    /* SDBUS_POWER_GATE */
+    PIRP SystemPowerIrp;                        /* Under RequestQueueLock: missed transition awaiting the worker */
     PIRP DevicePowerIrp;                        /* Under RequestQueueLock: the worker carries it out between two requests */
     BOOLEAN WorkerStarted;
     BOOLEAN CsqInitialized;
@@ -374,6 +375,10 @@ SdBusHasActiveDeviceUsage(
 
 VOID
 SdBusReIdentifyChildren(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+VOID
+SdBusProcessMissedPower(
     _In_ PFDO_EXTENSION FdoExtension);
 
 PIRP

@@ -846,7 +846,8 @@ Ndis6InitializeLogicalAdapter(
             return NDIS_STATUS_RESOURCES;
         }
 
-        Fdo->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
+        Fdo->Flags &= ~DO_POWER_PAGABLE;
+        Fdo->Flags |= DO_DIRECT_IO | (Adapter->NdisMiniportBlock.NextDeviceObject->Flags & DO_POWER_PAGABLE);
         Fdo->Flags &= ~DO_DEVICE_INITIALIZING;
     }
 
