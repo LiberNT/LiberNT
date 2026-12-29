@@ -2236,6 +2236,30 @@ HRESULT hid_joystick_refresh_devices(void)
     return hr;
 }
 
+#ifdef __LIBERNT__
+HRESULT hid_joystick_find_device( const GUID *guid, const WCHAR *name, GUID *instance_guid )
+{
+    struct cache_entry *entry;
+    HRESULT hr;
+
+    if (!IsEqualGUID( guid, &GUID_DEVCLASS_HIDCLASS ) || !*name) return DIERR_DEVICENOTREG;
+    hr = hid_joystick_refresh_devices();
+    if (FAILED(hr)) return hr;
+
+    hr = DIERR_DEVICENOTREG;
+    EnterCriticalSection( &joystick_cache_cs );
+    LIST_FOR_EACH_ENTRY( entry, &joystick_cache, struct cache_entry, entry )
+    {
+        if (wcsicmp( entry->path, name ) != 0) continue;
+        *instance_guid = entry->instance.guidInstance;
+        hr = DI_OK;
+        break;
+    }
+    LeaveCriticalSection( &joystick_cache_cs );
+    return hr;
+}
+
+#endif
 HRESULT hid_joystick_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *instance, DWORD version, int index )
 {
     struct cache_entry *entry;
