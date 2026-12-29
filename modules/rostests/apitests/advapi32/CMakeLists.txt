@@ -61,6 +61,7 @@ list(APPEND SOURCE
     LookupAccountSid.c
     TokenLogonSid.c
     MachineGuid.c
+    MsdtcKey.c
     MaximumAllowedServiceAccess.c
     NotifyBootConfigStatus.c
     WindowsVersionValues.c
