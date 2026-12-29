@@ -717,7 +717,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
     case TokenUser:  /* TOKEN_USER + SID */
     case TokenIntegrityLevel:  /* TOKEN_MANDATORY_LABEL + SID */
     {
-        ULONG_PTR buffer[(sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE) / sizeof(ULONG_PTR)];
+        ULONG_PTR buffer[(sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE + sizeof(ULONG_PTR) - 1) / sizeof(ULONG_PTR)];
         TOKEN_USER *user = (TOKEN_USER *)buffer;
         TOKEN_USER32 *user32 = info;
         SID *sid;
@@ -744,7 +744,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
     case TokenProcessTrustLevel:  /* PSID + SID */
 #endif
     {
-        ULONG_PTR buffer[(sizeof(TOKEN_OWNER) + SECURITY_MAX_SID_SIZE) / sizeof(ULONG_PTR)];
+        ULONG_PTR buffer[(sizeof(TOKEN_OWNER) + SECURITY_MAX_SID_SIZE + sizeof(ULONG_PTR) - 1) / sizeof(ULONG_PTR)];
         TOKEN_OWNER *owner = (TOKEN_OWNER *)buffer;
         TOKEN_OWNER32 *owner32 = info;
         SID *sid;
