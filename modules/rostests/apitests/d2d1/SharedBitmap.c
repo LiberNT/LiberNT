@@ -87,7 +87,7 @@ static void TestShareLock(ID2D1Factory *Factory, IWICImagingFactory *Wic)
     D2D1_COLOR_F Clear = { 0.0f, 0.0f, 0.0f, 0.0f };
     WICRect Rect = { 0, 0, SIDE, SIDE };
     IWICBitmap *Source, *Destination;
-    ID2D1RenderTarget *Target;
+    ID2D1RenderTarget *Target = NULL;
     D2D1_PIXEL_FORMAT Format;
     IWICBitmapLock *Lock;
     ID2D1Bitmap *Bitmap;
@@ -98,15 +98,15 @@ static void TestShareLock(ID2D1Factory *Factory, IWICImagingFactory *Wic)
     Source = CreateWicBitmap(Wic, SourcePixels);
     Destination = CreateWicBitmap(Wic, Black);
     if (!Source || !Destination)
-        return;
+        goto Cleanup;
     Target = CreateTarget(Factory, Destination);
     if (!Target)
-        return;
+        goto Cleanup;
 
     hr = IWICBitmap_Lock(Source, &Rect, WICBitmapLockRead, &Lock);
     ok(hr == S_OK, "Lock returned 0x%08lx\n", hr);
     if (FAILED(hr))
-        return;
+        goto Cleanup;
 
     Bitmap = NULL;
     hr = ID2D1RenderTarget_CreateSharedBitmap(Target, &IID_IWICBitmapLock, Lock, &OtherFormat, &Bitmap);
@@ -148,9 +148,13 @@ static void TestShareLock(ID2D1Factory *Factory, IWICImagingFactory *Wic)
     if (Drawn)
         CheckPixels(Destination, 0, "lock");
 
-    ID2D1RenderTarget_Release(Target);
-    IWICBitmap_Release(Destination);
-    IWICBitmap_Release(Source);
+Cleanup:
+    if (Target)
+        ID2D1RenderTarget_Release(Target);
+    if (Destination)
+        IWICBitmap_Release(Destination);
+    if (Source)
+        IWICBitmap_Release(Source);
 }
 
 static void DrawShared(ID2D1RenderTarget *Target, IWICBitmap *Destination, ID2D1Bitmap *Source,
@@ -195,7 +199,10 @@ static void TestShareBitmap(ID2D1Factory *Factory, IWICImagingFactory *Wic)
         return;
     Target = CreateTarget(Factory, Destination);
     if (!Target)
+    {
+        IWICBitmap_Release(Destination);
         return;
+    }
 
     hr = ID2D1RenderTarget_CreateBitmap(Target, Size, SourcePixels, SIDE * 4, &Same, &Source);
     ok(hr == S_OK, "CreateBitmap returned 0x%08lx\n", hr);
