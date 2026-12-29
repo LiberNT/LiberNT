@@ -422,7 +422,12 @@ PspCreateThread(
      * it never executes an instruction the caller did not allow.
      */
     if ((CreateFlags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED) != 0)
+    {
         KeSuspendThread(&Thread->Tcb);
+
+        /* The process may have been ended since the thread went on its list, and that end released the thread only once */
+        if (Thread->Terminated) KeForceResumeThread(&Thread->Tcb);
+    }
 
     /*
      * This reference is what keeps the thread object alive while the thread

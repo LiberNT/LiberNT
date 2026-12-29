@@ -89,6 +89,13 @@ PsSuspendThread(
     }
     _SEH2_END;
 
+    /* Told to end since the check above: that end released the thread only once */
+    if (Thread->Terminated)
+    {
+        KeForceResumeThread(&Thread->Tcb);
+        Status = STATUS_THREAD_IS_TERMINATING;
+    }
+
     if (!Self) ExReleaseRundownProtection(&Thread->RundownProtect);
 
     if (NT_SUCCESS(Status) && PreviousCount != NULL) *PreviousCount = Count;
