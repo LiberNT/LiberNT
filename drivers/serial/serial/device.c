@@ -301,6 +301,7 @@ SerialPnp(PDEVICE_OBJECT Device, PIRP Irp)
             IoDetachDevice(Port->Lower);
             RtlFreeUnicodeString(&Port->Interface);
             ExFreePoolWithTag(Port->Engine.Rx.Data, PORT_TAG);
+            IoFreeWorkItem(Port->WakeWork);
             Count = InterlockedDecrement((PLONG)&IoGetConfigurationInformation()->SerialCount);
             ASSERT(Count >= 0);
             UNREFERENCED_PARAMETER(Count);
@@ -375,6 +376,29 @@ SerialDevicePowerDone(PDEVICE_OBJECT Device, UCHAR Minor, POWER_STATE State, PVO
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
 }
 
+static IO_WORKITEM_ROUTINE SerialRetryWake;
+
+static VOID NTAPI
+SerialRetryWake(PDEVICE_OBJECT Device, PVOID Context)
+{
+    PSERIAL_PORT Port = Device->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE Target;
+    KIRQL Old;
+    BOOLEAN Retry;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    KeAcquireSpinLock(&Port->Lock, &Old);
+    Retry = Port->Started && Port->StoppedPower && !Port->PendingStop;
+    KeReleaseSpinLock(&Port->Lock, Old);
+    Target.DeviceState = PowerDeviceD0;
+    if (Retry && PoRequestPowerIrp(Device, IRP_MN_SET_POWER, Target, SerialDevicePowerDone, Irp, NULL) == STATUS_PENDING)
+        return;
+
+    SerialDevicePowerDone(Device, IRP_MN_SET_POWER, Target, Irp, &Irp->IoStatus);
+}
+
 static NTSTATUS NTAPI
 SerialSystemPowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
 {
@@ -396,6 +420,11 @@ SerialSystemPowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
         Status = PoRequestPowerIrp(Device, IRP_MN_SET_POWER, Target, SerialDevicePowerDone, Irp, NULL);
         if (Status == STATUS_PENDING)
             return STATUS_MORE_PROCESSING_REQUIRED;
+        if (Status == STATUS_INSUFFICIENT_RESOURCES && Target.DeviceState == PowerDeviceD0)
+        {
+            IoQueueWorkItem(Port->WakeWork, SerialRetryWake, DelayedWorkQueue, Irp);
+            return STATUS_MORE_PROCESSING_REQUIRED;
+        }
     }
     Irp->IoStatus.Status = STATUS_SUCCESS;
     PoStartNextPowerIrp(Irp);
@@ -605,13 +634,17 @@ SerialAdd(PDRIVER_OBJECT Driver, PDEVICE_OBJECT Pdo)
     Port->Engine.Chars.XoffChar = 19;
     Port->Engine.Rx.Size = PORT_BUFFER_SIZE;
     Port->Engine.Rx.Data = ExAllocatePoolWithTag(NonPagedPoolNx, PORT_BUFFER_SIZE, PORT_TAG);
-    Status = Port->Engine.Rx.Data ? IoRegisterDeviceInterface(Pdo, &GUID_DEVINTERFACE_COMPORT, NULL, &Port->Interface)
-                                  : STATUS_INSUFFICIENT_RESOURCES;
+    Port->WakeWork = IoAllocateWorkItem(Device);
+    Status = STATUS_INSUFFICIENT_RESOURCES;
+    if (Port->Engine.Rx.Data && Port->WakeWork)
+        Status = IoRegisterDeviceInterface(Pdo, &GUID_DEVINTERFACE_COMPORT, NULL, &Port->Interface);
     if (NT_SUCCESS(Status))
         Status = IoAttachDeviceToDeviceStackSafe(Device, Pdo, &Port->Lower);
     if (!NT_SUCCESS(Status))
     {
         WARN_(SERIAL, "Adding %wZ returned %lx\n", &Name, Status);
+        if (Port->WakeWork)
+            IoFreeWorkItem(Port->WakeWork);
         if (Port->Engine.Rx.Data)
             ExFreePoolWithTag(Port->Engine.Rx.Data, PORT_TAG);
         RtlFreeUnicodeString(&Port->Interface);
