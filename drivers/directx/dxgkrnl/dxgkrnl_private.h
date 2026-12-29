@@ -491,6 +491,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
 #endif
     PDXGKRNL_DEVICE_WORK        DeviceWork;
     BOOLEAN                     DeviceWorkSupplied;
+    BOOLEAN                     PresentPending;
     DXGK_SUBMISSION_ACCOUNTING  SubmissionAccounting;
 
     /* Optional monitored-fence signal fired when this submission's
@@ -1439,6 +1440,8 @@ struct _DXGKRNL_ADAPTER
     WORK_QUEUE_ITEM             TdrWorkItem;
     volatile LONG               TdrWorkQueued;
     ULONG                       TdrWorkFence;
+    ULONG                       TdrWorkCompletedFence;
+    LONG64                      TdrWorkCompletedPreemptions;
     ULONG                       TdrWorkPreemption;
     ULONG                       TdrWorkNode;
     ULONG                       TdrWorkEngine;
@@ -1454,6 +1457,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       TdrLastObservedNode;
     ULONG                       TdrLastObservedEngine;
     ULONG                       TdrLastObservedCompletedFence;
+    LONG64                      TdrLastObservedPreemptions;
     ULONG                       TdrStuckTicks;
     ULONGLONG                   TdrLastProgressTime100ns;
     volatile LONG               TdrTimerActive;
@@ -5041,6 +5045,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     BOOLEAN                         MemoryWork;
     BOOLEAN                         EnforceSubmissionQuota;
     BOOLEAN                         QueuedPresent;
+    struct _DXGK_PRESENT_DISPATCH   *PresentDispatch;
     PDXGKRNL_DEVICE_WORK            DeviceWork;
     PDXGKRNL_CONTEXT                Context;
     PDXGKVMM_ALLOCATION             SourceAllocation;

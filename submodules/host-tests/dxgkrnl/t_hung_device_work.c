@@ -8,6 +8,7 @@
 #include "drivers/directx/dxgkrnl/adapter.c"
 #include "drivers/directx/dxgkrnl/device_work_core.c"
 #include <hostrt.h>
+#include <setjmp.h>
 
 #define HUNG_NODE 9
 #define HUNG_FENCE 86443
@@ -30,6 +31,13 @@ static BOOLEAN CompleteWhilePreempting;
 static ULONG EngineResets;
 static ULONG PreemptCalls, ActiveRequest, ActiveFence;
 static BOOLEAN RequestExpired;
+static sigjmp_buf UnexpectedStop;
+
+VOID NTAPI KeBugCheckEx(ULONG Code, ULONG_PTR P1, ULONG_PTR P2, ULONG_PTR P3, ULONG_PTR P4)
+{
+    HOST_CHECK_MSG(FALSE, "unexpected stop %#x during %s", Code, Case);
+    siglongjmp(UnexpectedStop, 1);
+}
 
 VOID DxgkKmtReportStuckIoctls(ULONGLONG Now) { (void)Now; }
 BOOLEAN DxgkKmtIoctlsInFlight(VOID) { return FALSE; }
@@ -48,6 +56,18 @@ VidSchQueryPriorityRequest(PDXGKRNL_ADAPTER CallAdapter, ULONG Node, ULONGLONG N
     if (!*Request)
         return STATUS_NOT_FOUND;
     return RequestExpired ? STATUS_IO_TIMEOUT : STATUS_PENDING;
+}
+
+ULONG
+VidSchTimeoutHead(PDXGKRNL_ADAPTER CallAdapter, ULONG Node, ULONG Fence)
+{
+    return Fence;
+}
+
+BOOLEAN
+VidSchExpirePreemption(PDXGKRNL_ADAPTER CallAdapter, ULONG Node, ULONG Request, ULONG Fence)
+{
+    return RequestExpired && Request == ActiveRequest && Fence == ActiveFence;
 }
 
 PDXGKRNL_DEVICE
@@ -80,6 +100,13 @@ VidSchPreemptEngine(PDXGKRNL_ADAPTER CallAdapter, ULONG NodeOrdinal, ULONG Engin
     ++PreemptCalls;
     *PreemptionFenceId = AnswerPreemption ? PREEMPTION_FENCE : 0;
     return AnswerPreemption ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}
+
+NTSTATUS
+VidSchPreemptTimedOutEngine(PDXGKRNL_ADAPTER CallAdapter, ULONG NodeOrdinal, ULONG EngineOrdinal, ULONG WorkFence, PULONG PreemptionFenceId)
+{
+    HOST_CHECK(WorkFence == HUNG_FENCE);
+    return VidSchPreemptEngine(CallAdapter, NodeOrdinal, EngineOrdinal, PreemptionFenceId);
 }
 
 NTSTATUS
@@ -182,6 +209,8 @@ Start(PCSTR Name, NTSTATUS Reset, LONG InitialState, LONG Expected)
 int
 main(void)
 {
+    if (sigsetjmp(UnexpectedStop, 0))
+        return HOST_CHECK_DONE();
     Start("an engine reset that recovers the GPU", STATUS_SUCCESS, D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_HUNG);
     DxgkpTdrWorker(&Adapter);
     HOST_CHECK_MSG(HungDevice.ExecutionState == D3DKMT_DEVICEEXECUTION_HUNG, "%s: the device is not marked hung", Case);
@@ -196,15 +225,15 @@ main(void)
     HOST_CHECK_MSG(Cancels == 0, "%s: the work of a device its owner is destroying is cancelled as hung", Case);
     HOST_CHECK_MSG(DeviceReferences == 0, "%s: %ld device references left", Case, DeviceReferences);
 
-    Start("a GPU that answers the preemption but does not finish the work", STATUS_SUCCESS, D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_HUNG);
+    Start("a GPU that answers the preemption but does not finish the work", STATUS_SUCCESS, D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_ACTIVE);
     RemoveEntryList(&HungSubmission.ListEntry);
     AnswerPreemption = TRUE;
     PacketActive = TRUE;
     DxgkpTdrWorker(&Adapter);
     HOST_CHECK_MSG(!PacketActive, "%s: the engine was not preempted", Case);
-    HOST_CHECK_MSG(EngineResets == 1, "%s: %lu engine resets", Case, EngineResets);
-    HOST_CHECK_MSG(HungDevice.ExecutionState == D3DKMT_DEVICEEXECUTION_HUNG, "%s: the device is left in state %ld", Case, HungDevice.ExecutionState);
-    HOST_CHECK_MSG(Cancels == 1, "%s: the hung device's queued work is cancelled %lu times", Case, Cancels);
+    HOST_CHECK_MSG(EngineResets == 0, "%s: %lu engine resets", Case, EngineResets);
+    HOST_CHECK_MSG(HungDevice.ExecutionState == D3DKMT_DEVICEEXECUTION_ACTIVE, "%s: the device is left in state %ld", Case, HungDevice.ExecutionState);
+    HOST_CHECK_MSG(Cancels == 0, "%s: the active device's queued work is cancelled %lu times", Case, Cancels);
     HOST_CHECK_MSG(DeviceReferences == 0, "%s: %ld device references left", Case, DeviceReferences);
 
     Start("work that completes while its engine is preempted", STATUS_SUCCESS, D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_ACTIVE);
@@ -260,5 +289,12 @@ main(void)
     HOST_CHECK(!Adapter.TdrWorkFence && Adapter.TdrWorkNode == HUNG_NODE);
     HOST_CHECK(HostRunWorkItems() == 1);
     HOST_CHECK(EngineResets == 1 && !Cancels && !PreemptCalls && !DeviceReferences);
+    Start("answered preemption at the recovery limit", STATUS_SUCCESS, D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_ACTIVE);
+    RemoveEntryList(&HungSubmission.ListEntry);
+    Adapter.TdrConfig.TdrLimitCount = 0;
+    AnswerPreemption = PacketActive = TRUE;
+    DxgkpTdrWorker(&Adapter);
+    HOST_CHECK(PreemptCalls == 1 && !EngineResets && !Cancels && !DeviceReferences);
+    HOST_CHECK(HungDevice.ExecutionState == D3DKMT_DEVICEEXECUTION_ACTIVE);
     return HOST_CHECK_DONE();
 }
