@@ -170,3 +170,198 @@ START_TEST(ServiceAccountName)
         LocalFree(Sid);
     }
 }
+
+static void
+TestService(PCWSTR ServiceName, PCWSTR KeyName, SID_NAME_USE ExpectedUse)
+{
+    BYTE SidBuffer[SECURITY_MAX_SID_SIZE];
+    WCHAR Qualified[128], Name[64], Domain[64];
+    DWORD cbSid = sizeof(SidBuffer), cchName = ARRAYSIZE(Name), cchDomain = ARRAYSIZE(Domain);
+    UNICODE_STRING ServiceNameU;
+    SID_NAME_USE Use;
+    PWSTR SidString;
+    NTSTATUS Status;
+    BOOL Ret;
+
+    RtlInitUnicodeString(&ServiceNameU, ServiceName);
+    Status = RtlCreateServiceSid(&ServiceNameU, SidBuffer, &cbSid);
+    ok(Status == STATUS_SUCCESS, "%s: RtlCreateServiceSid returned %#lx\n", wine_dbgstr_w(ServiceName), Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    Ret = ConvertSidToStringSidW(SidBuffer, &SidString);
+    ok(Ret, "ConvertSidToStringSidW failed: %lu\n", GetLastError());
+    if (!Ret)
+        return;
+
+    StringCchPrintfW(Qualified, ARRAYSIZE(Qualified), L"NT SERVICE\\%s", ServiceName);
+    if (ExpectedUse == SidTypeUnknown)
+    {
+        TestUnmappedName(Qualified);
+    }
+    else
+    {
+        ACCOUNT_TEST Test = {Qualified, SidString, L"NT SERVICE", ExpectedUse};
+
+        TestAccount(&Test);
+        TestServiceTranslation(Qualified, SidTypeUnknown);
+    }
+
+    SetLastError(0xdeadbeef);
+    Ret = LookupAccountSidW(NULL, SidBuffer, Name, &cchName, Domain, &cchDomain, &Use);
+    if (ExpectedUse == SidTypeUnknown)
+    {
+        ok(!Ret, "%s: SID lookup succeeded\n", wine_dbgstr_w(ServiceName));
+        ok(GetLastError() == ERROR_NONE_MAPPED, "%s: SID lookup error %lu\n", wine_dbgstr_w(ServiceName), GetLastError());
+    }
+    else
+    {
+        ok(Ret, "%s: SID lookup failed with error %lu\n", wine_dbgstr_w(ServiceName), GetLastError());
+        if (Ret)
+        {
+            ok(!wcscmp(Name, KeyName), "%s: name %s\n", wine_dbgstr_w(ServiceName), wine_dbgstr_w(Name));
+            ok(!wcscmp(Domain, L"NT SERVICE"), "%s: domain %s\n", wine_dbgstr_w(ServiceName), wine_dbgstr_w(Domain));
+            ok(Use == ExpectedUse, "%s: use %d\n", wine_dbgstr_w(ServiceName), Use);
+        }
+    }
+    LocalFree(SidString);
+}
+
+static void
+TestSeveralServices(void)
+{
+    static const PCWSTR Names[] =
+        {L"NT SERVICE\\EventLog", L"NT SERVICE\\LntNoSuchService", L"SYSTEM", L"NT SERVICE\\RpcSs"};
+    LSA_OBJECT_ATTRIBUTES Attributes = {0};
+    LSA_UNICODE_STRING NamesU[ARRAYSIZE(Names)];
+    PLSA_REFERENCED_DOMAIN_LIST Domains = NULL;
+    PLSA_TRANSLATED_SID2 Sids = NULL;
+    LSA_HANDLE Policy;
+    NTSTATUS Status;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Names); i++)
+        RtlInitUnicodeString(&NamesU[i], Names[i]);
+    Status = LsaOpenPolicy(NULL, &Attributes, POLICY_LOOKUP_NAMES, &Policy);
+    ok(Status == STATUS_SUCCESS, "LsaOpenPolicy returned %#lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = LsaLookupNames2(Policy, 0, ARRAYSIZE(Names), NamesU, &Domains, &Sids);
+    ok(Status == STATUS_SOME_NOT_MAPPED, "LsaLookupNames2 returned %#lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        ok(Sids[0].Use == SidTypeWellKnownGroup, "EventLog use %d\n", Sids[0].Use);
+        ok(Sids[1].Use == SidTypeUnknown, "missing service use %d\n", Sids[1].Use);
+        ok(Sids[1].Sid == NULL, "missing service has a SID\n");
+        ok(Sids[2].Use == SidTypeWellKnownGroup, "SYSTEM use %d\n", Sids[2].Use);
+        ok(Sids[3].Use == SidTypeWellKnownGroup, "RpcSs use %d\n", Sids[3].Use);
+        ok(Sids[0].DomainIndex == Sids[3].DomainIndex, "domains %ld and %ld\n", Sids[0].DomainIndex, Sids[3].DomainIndex);
+        ok(Domains->Entries == 2, "%lu domains\n", Domains->Entries);
+    }
+    if (Sids)
+        LsaFreeMemory(Sids);
+    if (Domains)
+        LsaFreeMemory(Domains);
+    LsaClose(Policy);
+}
+
+static void
+TestSeveralServiceSids(void)
+{
+    static const PCWSTR Services[] = {L"EventLog", L"LntNoSuchService", L"RpcSs", L"EventLog"};
+    ULONG SidBuffers[ARRAYSIZE(Services)][SECURITY_MAX_SID_SIZE / sizeof(ULONG)];
+    PSID Sids[ARRAYSIZE(Services)];
+    LSA_OBJECT_ATTRIBUTES Attributes = {0};
+    PLSA_REFERENCED_DOMAIN_LIST Domains = NULL;
+    PLSA_TRANSLATED_NAME Names = NULL;
+    UNICODE_STRING Service;
+    LSA_HANDLE Policy;
+    NTSTATUS Status;
+    ULONG i, Length;
+
+    for (i = 0; i < ARRAYSIZE(Services); i++)
+    {
+        RtlInitUnicodeString(&Service, Services[i]);
+        Length = sizeof(SidBuffers[i]);
+        Sids[i] = SidBuffers[i];
+        Status = RtlCreateServiceSid(&Service, Sids[i], &Length);
+        ok(Status == STATUS_SUCCESS, "RtlCreateServiceSid returned %#lx\n", Status);
+        if (!NT_SUCCESS(Status))
+            return;
+    }
+    Status = LsaOpenPolicy(NULL, &Attributes, POLICY_LOOKUP_NAMES, &Policy);
+    ok(Status == STATUS_SUCCESS, "LsaOpenPolicy returned %#lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = LsaLookupSids(Policy, ARRAYSIZE(Sids), Sids, &Domains, &Names);
+    ok(NT_SUCCESS(Status), "LsaLookupSids returned %#lx\n", Status);
+    for (i = 0; NT_SUCCESS(Status) && i < ARRAYSIZE(Services); i++)
+    {
+        SID_NAME_USE Use = i == 1 ? SidTypeUnknown : SidTypeWellKnownGroup;
+
+        ok(Names[i].Use == Use, "%lu: use %d\n", i, Names[i].Use);
+        if (Use == SidTypeUnknown)
+            continue;
+        RtlInitUnicodeString(&Service, Services[i]);
+        ok(RtlEqualUnicodeString(&Service, (PUNICODE_STRING)&Names[i].Name, TRUE), "%lu: wrong name\n", i);
+        ok(Names[i].DomainIndex == Names[0].DomainIndex, "%lu: domain %ld\n", i, Names[i].DomainIndex);
+    }
+    if (Names)
+        LsaFreeMemory(Names);
+    if (Domains)
+        LsaFreeMemory(Domains);
+    LsaClose(Policy);
+}
+
+START_TEST(ServiceAccountLookup)
+{
+    static const struct
+    {
+        PCWSTR Name;
+        PCWSTR UpperName;
+        DWORD Type;
+        SID_NAME_USE Use;
+    } Created[] =
+    {
+        {L"LntLookupOwn", L"LNTLOOKUPOWN", SERVICE_WIN32_OWN_PROCESS, SidTypeWellKnownGroup},
+        {L"LntLookupShare", L"LNTLOOKUPSHARE", SERVICE_WIN32_SHARE_PROCESS, SidTypeWellKnownGroup},
+        {L"LntLookupDriver", L"LNTLOOKUPDRIVER", SERVICE_KERNEL_DRIVER, SidTypeUnknown},
+    };
+    SC_HANDLE Manager, Service;
+    ULONG i;
+
+    TestService(L"EventLog", L"EventLog", SidTypeWellKnownGroup);
+    TestService(L"eventlog", L"EventLog", SidTypeWellKnownGroup);
+    TestService(L"Tcpip", NULL, SidTypeUnknown);
+    TestService(L"LntNoSuchService", NULL, SidTypeUnknown);
+    TestUnmappedName(L"EventLog");
+    TestUnmappedName(L"NT AUTHORITY\\EventLog");
+    TestUnmappedName(L"NT SERVICE\\EventLog ");
+    TestUnmappedName(L"NT SERVICE\\EventLog\\Application");
+    TestSeveralServices();
+    TestSeveralServiceSids();
+
+    Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CREATE_SERVICE);
+    if (!Manager)
+    {
+        skip("The service manager refused access: %lu\n", GetLastError());
+        return;
+    }
+
+    for (i = 0; i < ARRAYSIZE(Created); i++)
+    {
+        TestService(Created[i].Name, NULL, SidTypeUnknown);
+        Service = CreateServiceW(Manager, Created[i].Name, NULL, DELETE, Created[i].Type, SERVICE_DEMAND_START,
+                                 SERVICE_ERROR_IGNORE, L"C:\\LntNoSuchFile.exe", NULL, NULL, NULL, NULL, NULL);
+        ok(Service != NULL, "CreateServiceW(%s) failed: %lu\n", wine_dbgstr_w(Created[i].Name), GetLastError());
+        if (!Service)
+            continue;
+        TestService(Created[i].Name, Created[i].Name, Created[i].Use);
+        TestService(Created[i].UpperName, Created[i].Name, Created[i].Use);
+
+        ok(DeleteService(Service), "DeleteService failed: %lu\n", GetLastError());
+        TestService(Created[i].Name, NULL, SidTypeUnknown);
+        CloseServiceHandle(Service);
+        TestService(Created[i].Name, NULL, SidTypeUnknown);
+    }
+    CloseServiceHandle(Manager);
+}
