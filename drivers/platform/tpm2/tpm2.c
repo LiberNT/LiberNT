@@ -90,6 +90,7 @@ typedef struct _TPM2_DEVICE_EXTENSION
     PDEVICE_OBJECT LowerDevice;
     IO_REMOVE_LOCK RemoveLock;
     PIO_WORKITEM PowerWork;
+    PIO_WORKITEM RetryWork;
     EX_RUNDOWN_REF IoRundown;
     BOOLEAN Suspended;
     SYSTEM_POWER_STATE SystemState;
@@ -255,7 +256,7 @@ Tpm2UnmapHardware(
     DeviceExtension->LocalityArea = NULL;
     DeviceExtension->ControlArea = NULL;
     DeviceExtension->SharedCommandResponseBuffer = FALSE;
-    DeviceExtension->Started = FALSE;
+    WriteBooleanRelease(&DeviceExtension->Started, FALSE);
 }
 
 static
@@ -1195,7 +1196,7 @@ Tpm2StartHardware(
     if (NT_SUCCESS(Status))
         Status = Tpm2InitializeChip(DeviceExtension);
     if (NT_SUCCESS(Status))
-        DeviceExtension->Started = TRUE;
+        WriteBooleanRelease(&DeviceExtension->Started, TRUE);
     else
         Tpm2UnmapHardware(DeviceExtension);
 
@@ -1223,7 +1224,7 @@ VOID
 Tpm2StopHardware(
     _Inout_ PTPM2_DEVICE_EXTENSION DeviceExtension)
 {
-    DeviceExtension->Started = FALSE;
+    WriteBooleanRelease(&DeviceExtension->Started, FALSE);
     Tpm2CancelHardware(DeviceExtension);
     KeWaitForSingleObject(&DeviceExtension->CommandMutex, Executive, KernelMode, FALSE, NULL);
     Tpm2UnmapHardware(DeviceExtension);
@@ -1250,7 +1251,7 @@ Tpm2DeviceControl(
     Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
     if (!NT_SUCCESS(Status))
         goto Complete;
-    if (!DeviceExtension->Started || !ExAcquireRundownProtection(&DeviceExtension->IoRundown))
+    if (!ReadBooleanAcquire(&DeviceExtension->Started) || !ExAcquireRundownProtection(&DeviceExtension->IoRundown))
     {
         Status = STATUS_DEVICE_NOT_READY;
         goto Release;
@@ -1349,7 +1350,7 @@ Tpm2Pnp(
         case IRP_MN_REMOVE_DEVICE:
             if (!NT_SUCCESS(IoSetDeviceInterfaceState(&DeviceExtension->InterfaceName, FALSE)))
                 DPRINT1("IoSetDeviceInterfaceState(%wZ) failed\n", &DeviceExtension->InterfaceName);
-            DeviceExtension->Started = FALSE;
+            WriteBooleanRelease(&DeviceExtension->Started, FALSE);
             Tpm2CancelHardware(DeviceExtension);
             Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
             if (NT_SUCCESS(Status))
@@ -1359,6 +1360,7 @@ Tpm2Pnp(
             Status = IoCallDriver(DeviceExtension->LowerDevice, Irp);
             IoDetachDevice(DeviceExtension->LowerDevice);
             RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
+            IoFreeWorkItem(DeviceExtension->RetryWork);
             IoFreeWorkItem(DeviceExtension->PowerWork);
             IoDeleteDevice(DeviceObject);
             return Status;
@@ -1388,6 +1390,34 @@ Tpm2SystemDone(
     IoReleaseRemoveLock(&Device->RemoveLock, Irp);
 }
 
+/* The system IRP still owns the remove lock. A retry can itself start
+ * a device IRP that needs PowerWork before PoRequestPowerIrp returns. */
+static
+VOID
+NTAPI
+Tpm2RetryPower(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PTPM2_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
+    State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+    if (ReadBooleanAcquire(&Device->Started))
+    {
+        Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, Tpm2SystemDone, Irp, NULL);
+        if (Status == STATUS_PENDING)
+            return;
+    }
+    Tpm2SystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
 static
 NTSTATUS
 NTAPI
@@ -1406,7 +1436,9 @@ Tpm2SystemPassed(
     Device->SystemState = Stack->Parameters.Power.State.SystemState;
     State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
     Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, Tpm2SystemDone, Irp, NULL);
-    if (Status != STATUS_PENDING)
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+        IoQueueWorkItem(Device->RetryWork, Tpm2RetryPower, DelayedWorkQueue, Irp);
+    else if (Status != STATUS_PENDING)
         Tpm2SystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
@@ -1427,7 +1459,7 @@ Tpm2Shutdown(
     if (Device->SystemState == PowerSystemShutdown)
         Command[11] = TPM2_SU_CLEAR;
     KeWaitForSingleObject(&Device->CommandMutex, Executive, KernelMode, FALSE, NULL);
-    if (Device->Started)
+    if (ReadBooleanAcquire(&Device->Started))
     {
         Status = Tpm2SubmitHardware(Device, Command, sizeof(Command), Response, sizeof(Response), &ResponseLength);
         if (!NT_SUCCESS(Status) || ResponseLength < TPM2_HEADER_SIZE)
@@ -1575,8 +1607,12 @@ Tpm2AddDevice(
         return Status;
     }
     DeviceExtension->PowerWork = IoAllocateWorkItem(DeviceObject);
-    if (!DeviceExtension->PowerWork)
+    if (DeviceExtension->PowerWork)
+        DeviceExtension->RetryWork = IoAllocateWorkItem(DeviceObject);
+    if (!DeviceExtension->RetryWork)
     {
+        if (DeviceExtension->PowerWork)
+            IoFreeWorkItem(DeviceExtension->PowerWork);
         IoDetachDevice(DeviceExtension->LowerDevice);
         RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
         IoDeleteDevice(DeviceObject);
