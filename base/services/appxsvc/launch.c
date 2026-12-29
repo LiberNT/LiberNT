@@ -444,6 +444,7 @@ AppxLaunch(
 }
 
 /* The token is a copy of the one of the caller, with its restrictions, so the caller gains no rights by this */
+/* FIXME: the package can be updated or removed before the caller has started the program */
 /* TODO: Windows 11 takes the program of any application of the package, not only of the one that is named */
 HRESULT
 AppxOpenApplicationToken(

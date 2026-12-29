@@ -7,8 +7,23 @@
 
 #include "appxsvc.h"
 #include <appxsvc_s.h>
+#define NTOS_MODE_USER
+#include <ndk/rtlfuncs.h>
 
 #define APPX_PATH_LIMIT 32767
+/* RPC has 500 threads for the calls of all users, and a call can wait here for a file for as long as its user wants */
+/* FIXME: only calls that this service still works on count, not the time they spend in RPC */
+#define APPX_USER_CALL_LIMIT 100
+
+typedef struct _CALL
+{
+    LIST_ENTRY Entry;
+    HANDLE Token;
+    WCHAR Sid[APPX_INDEX_NAME_SIZE];
+} CALL, *PCALL;
+
+static LIST_ENTRY Calls = { &Calls, &Calls };
+static SRWLOCK CallsLock = SRWLOCK_INIT;
 
 void __RPC_FAR * __RPC_USER
 midl_user_allocate(SIZE_T Length)
@@ -60,6 +75,47 @@ OpenCallerToken(
     return S_OK;
 }
 
+static
+HRESULT
+EnterCall(
+    _In_ handle_t Binding,
+    _Out_ PCALL Call)
+{
+    PLIST_ENTRY Entry;
+    ULONG Count = 0;
+    HRESULT hr;
+
+    hr = OpenCallerToken(Binding, &Call->Token);
+    if (FAILED(hr))
+        return hr;
+    hr = HRESULT_FROM_WIN32(AppxReadCallerSid(Call->Token, Call->Sid));
+    if (SUCCEEDED(hr))
+    {
+        AcquireSRWLockExclusive(&CallsLock);
+        for (Entry = Calls.Flink; Entry != &Calls; Entry = Entry->Flink)
+            Count += !wcscmp(CONTAINING_RECORD(Entry, CALL, Entry)->Sid, Call->Sid);
+        if (Count < APPX_USER_CALL_LIMIT)
+            InsertTailList(&Calls, &Call->Entry);
+        else
+            hr = HRESULT_FROM_WIN32(RPC_S_SERVER_TOO_BUSY);
+        ReleaseSRWLockExclusive(&CallsLock);
+    }
+    if (FAILED(hr))
+        CloseHandle(Call->Token);
+    return hr;
+}
+
+static
+VOID
+LeaveCall(
+    _In_ PCALL Call)
+{
+    AcquireSRWLockExclusive(&CallsLock);
+    RemoveEntryList(&Call->Entry);
+    ReleaseSRWLockExclusive(&CallsLock);
+    CloseHandle(Call->Token);
+}
+
 HRESULT
 __stdcall
 AppxRpcRegister(
@@ -69,16 +125,16 @@ AppxRpcRegister(
     HRESULT *Detail,
     WCHAR **Text)
 {
-    HANDLE Token;
     HRESULT hr;
+    CALL Call;
 
     *Text = NULL;
-    hr = wcslen(ManifestPath) > APPX_PATH_LIMIT ? E_INVALIDARG : OpenCallerToken(Binding, &Token);
+    hr = wcslen(ManifestPath) > APPX_PATH_LIMIT ? E_INVALIDARG : EnterCall(Binding, &Call);
     *Detail = hr;
     if (FAILED(hr))
         return hr;
-    hr = AppxDeployRegister(Token, ManifestPath, Options, Detail, Text);
-    CloseHandle(Token);
+    hr = AppxDeployRegister(Call.Token, ManifestPath, Options, Detail, Text);
+    LeaveCall(&Call);
     return hr;
 }
 
@@ -91,16 +147,16 @@ AppxRpcAdd(
     HRESULT *Detail,
     WCHAR **Text)
 {
-    HANDLE Token;
     HRESULT hr;
+    CALL Call;
 
     *Text = NULL;
-    hr = wcslen(PackagePath) > APPX_PATH_LIMIT ? E_INVALIDARG : OpenCallerToken(Binding, &Token);
+    hr = wcslen(PackagePath) > APPX_PATH_LIMIT ? E_INVALIDARG : EnterCall(Binding, &Call);
     *Detail = hr;
     if (FAILED(hr))
         return hr;
-    hr = AppxDeployAdd(Token, PackagePath, Options, Detail, Text);
-    CloseHandle(Token);
+    hr = AppxDeployAdd(Call.Token, PackagePath, Options, Detail, Text);
+    LeaveCall(&Call);
     return hr;
 }
 
@@ -113,16 +169,16 @@ AppxRpcRemove(
     HRESULT *Detail,
     WCHAR **Text)
 {
-    HANDLE Token;
     HRESULT hr;
+    CALL Call;
 
     *Text = NULL;
-    hr = OpenCallerToken(Binding, &Token);
+    hr = EnterCall(Binding, &Call);
     *Detail = hr;
     if (FAILED(hr))
         return hr;
-    hr = AppxDeployRemove(Token, FullName, Options, Detail, Text);
-    CloseHandle(Token);
+    hr = AppxDeployRemove(Call.Token, FullName, Options, Detail, Text);
+    LeaveCall(&Call);
     return hr;
 }
 
@@ -135,15 +191,15 @@ AppxRpcLaunch(
     const WCHAR *Directory,
     DWORD *ProcessId)
 {
-    HANDLE Token;
     HRESULT hr;
+    CALL Call;
 
     *ProcessId = 0;
-    hr = OpenCallerToken(Binding, &Token);
+    hr = EnterCall(Binding, &Call);
     if (FAILED(hr))
         return hr;
-    hr = AppxLaunch(Token, ApplicationUserModelId, Arguments, Directory, ProcessId);
-    CloseHandle(Token);
+    hr = AppxLaunch(Call.Token, ApplicationUserModelId, Arguments, Directory, ProcessId);
+    LeaveCall(&Call);
     return hr;
 }
 
@@ -180,15 +236,16 @@ AppxRpcOpenToken(
     hyper ProcessCreated,
     DWORD *Token)
 {
-    HANDLE CallerToken, NewToken, Process, Remote;
+    HANDLE NewToken, Process, Remote;
     HRESULT hr;
+    CALL Call;
 
     *Token = 0;
-    hr = OpenCallerToken(Binding, &CallerToken);
+    hr = EnterCall(Binding, &Call);
     if (FAILED(hr))
         return hr;
-    hr = AppxOpenApplicationToken(CallerToken, Family, ApplicationUserModelId, Program, &NewToken);
-    CloseHandle(CallerToken);
+    hr = AppxOpenApplicationToken(Call.Token, Family, ApplicationUserModelId, Program, &NewToken);
+    LeaveCall(&Call);
     if (FAILED(hr))
         return hr;
 

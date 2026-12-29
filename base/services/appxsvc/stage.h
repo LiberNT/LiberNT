@@ -33,11 +33,15 @@ HRESULT AppxStageExtract(_In_ PAPPX_SOURCE Source, _In_ PCWSTR FullName, _Outptr
 VOID AppxStageDiscard(_In_opt_ PWSTR Folder);
 /* Gives the folder its final name */
 LONG AppxStageCommit(_In_ PCWSTR Folder, _In_ PCWSTR FullName);
+/* Takes the folder away at once and deletes its files later, since there can be many */
 LONG AppxStageRemove(_In_ PCWSTR FullName);
-/* Nothing below the folder for deleted packages is in use when no extraction runs */
+BOOL AppxStageExists(_In_ PCWSTR FullName);
+/* Deletes later all that is below the folder for deleted packages, so no extraction may run yet */
 VOID AppxStageSweep(VOID);
 HRESULT AppxStageGetPath(_In_opt_ PCWSTR FullName, _Out_writes_(Size) PWSTR Path, _In_ SIZE_T Size);
+/* Waits for a file whose user leaves the break of an oplock unanswered */
 HRESULT AppxDeleteTree(_In_ PCWSTR Path);
+LONG AppxDeleteOpenFile(_In_ HANDLE File);
 
 /* deploy.c */
 BOOL AppxIsArchitectureSupported(_In_ PCWSTR Architecture);

@@ -152,6 +152,7 @@ DeleteEntry(
     _In_ PCWSTR FullName)
 {
     WCHAR Parent[ARRAYSIZE(APPX_INDEX_PACKAGES) + APPX_INDEX_NAME_SIZE];
+    const DWORD State = AppxIndexReadState(Root, Sid, FullName);
     BYTE Hash[APPX_BLOCK_MAP_HASH_SIZE];
     LONG Error;
     HKEY Key;
@@ -161,7 +162,7 @@ DeleteEntry(
         return ERROR_SUCCESS;
     if (Error != ERROR_SUCCESS)
         return Error;
-    Error = SetState(Key, APPX_STATE_PENDING);
+    Error = SetState(Key, State == APPX_STATE_READY || State == APPX_STATE_REMOVING ? APPX_STATE_REMOVING : APPX_STATE_PENDING);
     RegCloseKey(Key);
     if (Error != ERROR_SUCCESS)
         return Error;
@@ -216,6 +217,27 @@ WriteApplications(
     return Error;
 }
 
+/* A file that is open keeps the folder of a removed package in its place. The same package can use it again. */
+static
+BOOL
+RestoreEntry(
+    _In_ const APPX_INDEX_ENTRY *Entry)
+{
+    BYTE Hash[APPX_BLOCK_MAP_HASH_SIZE];
+    LONG Error;
+    HKEY Key;
+
+    if (!Entry->BlockMapHash || AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, Entry->FullName) != APPX_STATE_REMOVING ||
+        AppxIndexReadBlockMapHash(Entry->FullName, Hash) != ERROR_SUCCESS || memcmp(Hash, Entry->BlockMapHash, sizeof(Hash)) ||
+        !AppxStageExists(Entry->FullName) || OpenEntry(APPX_INDEX_PACKAGES, NULL, Entry->FullName, FALSE, &Key) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    Error = SetState(Key, APPX_STATE_READY);
+    RegCloseKey(Key);
+    return Error == ERROR_SUCCESS;
+}
+
 LONG
 AppxIndexStage(
     _In_ const APPX_INDEX_ENTRY *Entry)
@@ -229,7 +251,7 @@ AppxIndexStage(
        folder of an unpacked package. */
     Error = DeleteEntry(APPX_INDEX_PACKAGES, NULL, Entry->FullName);
     if (Error != ERROR_SUCCESS)
-        return Error;
+        return RestoreEntry(Entry) ? ERROR_SUCCESS : Error;
     Error = OpenEntry(APPX_INDEX_PACKAGES, NULL, Entry->FullName, TRUE, &Key);
     if (Error != ERROR_SUCCESS)
         return Error;

@@ -10,6 +10,7 @@
 #define WIDL_using_Windows_ApplicationModel
 #define WIDL_using_Windows_Management_Deployment
 #include <windows.management.deployment.h>
+#include <lm.h>
 #include <appmodel.h>
 #include <wincrypt.h>
 #include <wintrust.h>
@@ -27,6 +28,33 @@
 #define PUBLISHER L"CN=LiberNT SignedPackage"
 #define OTHER_PUBLISHER L"CN=LiberNT SignedPackage 2"
 #define PACKAGE_NAME L"LiberNT.SignedPackage"
+
+#ifndef FSCTL_REQUEST_OPLOCK
+#define FSCTL_REQUEST_OPLOCK CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 144, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define OPLOCK_LEVEL_CACHE_READ 1
+#define OPLOCK_LEVEL_CACHE_HANDLE 2
+#define REQUEST_OPLOCK_INPUT_FLAG_REQUEST 1
+#define REQUEST_OPLOCK_CURRENT_VERSION 1
+
+typedef struct _REQUEST_OPLOCK_INPUT_BUFFER
+{
+    WORD StructureVersion;
+    WORD StructureLength;
+    DWORD RequestedOplockLevel;
+    DWORD Flags;
+} REQUEST_OPLOCK_INPUT_BUFFER;
+
+typedef struct _REQUEST_OPLOCK_OUTPUT_BUFFER
+{
+    WORD StructureVersion;
+    WORD StructureLength;
+    DWORD OriginalOplockLevel;
+    DWORD NewOplockLevel;
+    DWORD Flags;
+    ACCESS_MASK AccessMode;
+    WORD ShareMode;
+} REQUEST_OPLOCK_OUTPUT_BUFFER;
+#endif
 
 typedef enum _CHANGE
 {
@@ -575,6 +603,186 @@ TestVersions(_In_ IPackageManager *Manager)
     ok(hr == HRESULT_FROM_WIN32(ERROR_INSTALL_PACKAGE_NOT_FOUND) && Detail == hr, "The second removal returned %#lx, %#lx\n", hr, Detail);
 }
 
+/* Opens a file of a package again by its number, so that its folder can still be renamed */
+static HANDLE
+OpenByNumber(_In_ PCWSTR Folder, _In_ PCWSTR Name)
+{
+    FILE_ID_DESCRIPTOR Number = { sizeof(Number), FileIdType };
+    BY_HANDLE_FILE_INFORMATION Information;
+    HANDLE File, Again = INVALID_HANDLE_VALUE;
+    WCHAR Path[MAX_PATH];
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s", Folder, Name);
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (File != INVALID_HANDLE_VALUE && GetFileInformationByHandle(File, &Information))
+    {
+        Number.FileId.LowPart = Information.nFileIndexLow;
+        Number.FileId.HighPart = Information.nFileIndexHigh;
+        Again = OpenFileById(File, &Number, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, FILE_FLAG_OVERLAPPED);
+    }
+    ok(Again != INVALID_HANDLE_VALUE, "Opening %ls by its number failed, error %lu\n", Path, GetLastError());
+    CloseHandle(File);
+    return Again;
+}
+
+static VOID
+InstallAndFind(_In_ IPackageManager *Manager, _In_ PCWSTR Path, _Out_writes_(256) PWSTR FullName, _Out_writes_(MAX_PATH) PWSTR Folder)
+{
+    UINT32 Length = MAX_PATH;
+    WCHAR Versions[256];
+    HRESULT hr, Detail;
+
+    hr = AddPackage(Manager, Path, &Detail);
+    ok(hr == S_OK && Detail == S_OK, "The installation returned %#lx, %#lx\n", hr, Detail);
+    ListVersions(Manager, FALSE, Versions, FullName);
+    Folder[0] = UNICODE_NULL;
+    GetPackagePathByFullName(FullName, &Length, Folder);
+}
+
+static VOID
+RemoveNamed(_In_ IPackageManager *Manager, _In_ PCWSTR FullName)
+{
+    HRESULT hr, Detail;
+
+    hr = RemovePackage(Manager, FullName, &Detail);
+    ok(hr == S_OK && Detail == S_OK, "The removal returned %#lx, %#lx\n", hr, Detail);
+}
+
+#define OTHER_ACCOUNT L"LntSignedTest"
+#define OTHER_PASSWORD L"Signed-Pack4ge!"
+
+/* Runs as another account, with the package and the output in the folder */
+static VOID
+InstallAsOther(_In_ IPackageManager *Manager, _In_ PCSTR Shared)
+{
+    WCHAR Path[MAX_PATH], FullName[256], Folder[MAX_PATH];
+    CHAR Output[MAX_PATH];
+
+    StringCchPrintfA(Output, ARRAYSIZE(Output), "%s\\other.txt", Shared);
+    ok(freopen(Output, "w", stdout) != NULL, "Redirecting the output to %s failed\n", Output);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%S\\a.msix", Shared);
+    CheckVersions(Manager, L"");
+    InstallAndFind(Manager, Path, FullName, Folder);
+    CheckVersions(Manager, L"1");
+    ok(FileSize(Folder, L"data\\two words.txt") == 4, "The package of the other account lacks a file\n");
+    RemoveNamed(Manager, FullName);
+    CheckVersions(Manager, L"");
+    fflush(stdout);
+}
+
+static VOID
+TestOtherAccount(_In_ PCWSTR Package)
+{
+    static const PCWSTR Files[] = { L"a.msix", L"test.exe", L"other.txt" };
+    USER_INFO_1 User = { OTHER_ACCOUNT, OTHER_PASSWORD, 0, USER_PRIV_USER, NULL, NULL, UF_SCRIPT, NULL };
+    WCHAR Shared[MAX_PATH], Path[MAX_PATH], Test[MAX_PATH], CommandLine[2 * MAX_PATH];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    NET_API_STATUS Status;
+    CHAR Line[1024];
+    ULONG Index;
+    FILE *Output;
+    BOOL Ret;
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%%ProgramData%%\\libernt-signed-%lu", GetCurrentProcessId());
+    ExpandEnvironmentStringsW(Path, Shared, ARRAYSIZE(Shared));
+    ok(CreateDirectoryW(Shared, NULL), "Creating %ls failed, error %lu\n", Shared, GetLastError());
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\a.msix", Shared);
+    ok(CopyFileW(Package, Path, TRUE), "Copying the package failed, error %lu\n", GetLastError());
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    StringCchPrintfW(Test, ARRAYSIZE(Test), L"%s\\test.exe", Shared);
+    ok(CopyFileW(Path, Test, TRUE), "Copying the test failed, error %lu\n", GetLastError());
+
+    Status = NetUserAdd(NULL, 1, (BYTE *)&User, NULL);
+    ok(Status == NERR_Success, "NetUserAdd returned %lu\n", Status);
+    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" SignedPackage other \"%s\"", Test, Shared);
+    Ret = CreateProcessWithLogonW(OTHER_ACCOUNT, L".", OTHER_PASSWORD, LOGON_WITH_PROFILE, NULL, CommandLine, 0, NULL, Shared,
+                                  &Startup, &Process);
+    ok(Ret, "CreateProcessWithLogonW failed, error %lu\n", GetLastError());
+    if (Ret)
+    {
+        winetest_wait_child_process(Process.hProcess);
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
+    }
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\other.txt", Shared);
+    Output = _wfopen(Path, L"r");
+    ok(Output != NULL, "The other account left no output\n");
+    if (Output)
+    {
+        while (fgets(Line, sizeof(Line), Output))
+            printf("other account: %s", Line);
+        fclose(Output);
+    }
+    NetUserDel(NULL, OTHER_ACCOUNT);
+    for (Index = 0; Index < ARRAYSIZE(Files); Index++)
+    {
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s", Shared, Files[Index]);
+        DeleteFileW(Path);
+    }
+    ok(RemoveDirectoryW(Shared), "Removing %ls failed, error %lu\n", Shared, GetLastError());
+}
+
+/* A user who keeps a file of a package open must not hold up its installation or the deletion of other packages */
+static VOID
+TestOpenFiles(_In_ IPackageManager *Manager)
+{
+    static const RECIPE First = { L"1.0.0.0", L"neutral", PUBLISHER };
+    static const RECIPE Second = { L"2.0.0.0", L"neutral", PUBLISHER };
+    REQUEST_OPLOCK_INPUT_BUFFER Input = { REQUEST_OPLOCK_CURRENT_VERSION, sizeof(Input),
+                                          OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_HANDLE, REQUEST_OPLOCK_INPUT_FLAG_REQUEST };
+    WCHAR Paths[2][MAX_PATH], FullName[256], Folder[MAX_PATH], Path[MAX_PATH];
+    REQUEST_OPLOCK_OUTPUT_BUFFER Output;
+    OVERLAPPED Broken[2] = { { 0 } };
+    HANDLE Files[2];
+    PACKAGE Package;
+    DWORD Size;
+    UINT Index;
+    BOOL Ret;
+
+    BuildPackage(&Package, &First);
+    Ret = WritePackage(L"a.msix", &Package, Paths[0]);
+    BuildPackage(&Package, &Second);
+    if (!WritePackage(L"b.msix", &Package, Paths[1]) || !Ret)
+        return;
+
+    InstallAndFind(Manager, Paths[0], FullName, Folder);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\logo.png", Folder);
+    Files[0] = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok(Files[0] != INVALID_HANDLE_VALUE, "Opening %ls failed, error %lu\n", Path, GetLastError());
+    RemoveNamed(Manager, FullName);
+    CheckVersions(Manager, L"");
+    /* Windows 11 can move the folder away nevertheless */
+    ok(!is_reactos() || FileSize(Folder, L"logo.png") != INVALID_FILE_SIZE, "The open file did not keep the folder\n");
+    TestOtherAccount(Paths[0]);
+    InstallAndFind(Manager, Paths[0], FullName, Folder);
+    CheckVersions(Manager, L"1");
+    ok(FileSize(Folder, L"data\\two words.txt") == 4, "The package that was installed again lacks a file\n");
+    CloseHandle(Files[0]);
+    RemoveNamed(Manager, FullName);
+    ok(FileSize(Folder, L"logo.png") == INVALID_FILE_SIZE, "The files are still there\n");
+
+    /* The oplock of the first package is never answered, the one of the second tells that its deletion came.
+       Windows 11 deletes the files at a time of its own. */
+    for (Index = 0; Index < ARRAYSIZE(Files); Index++)
+    {
+        InstallAndFind(Manager, Paths[Index], FullName, Folder);
+        Files[Index] = OpenByNumber(Folder, L"logo.png");
+        Broken[Index].hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+        Ret = DeviceIoControl(Files[Index], FSCTL_REQUEST_OPLOCK, &Input, sizeof(Input), &Output, sizeof(Output), &Size, &Broken[Index]);
+        ok(!Ret && GetLastError() == ERROR_IO_PENDING, "The oplock returned %d, error %lu\n", Ret, GetLastError());
+        RemoveNamed(Manager, FullName);
+        ok(!is_reactos() || WaitForSingleObject(Broken[Index].hEvent, 10000) == WAIT_OBJECT_0,
+           "The deletion did not come to package %u\n", Index + 1);
+    }
+    for (Index = 0; Index < ARRAYSIZE(Files); Index++)
+    {
+        CloseHandle(Files[Index]);
+        ok(WaitForSingleObject(Broken[Index].hEvent, 10000) == WAIT_OBJECT_0, "Oplock %u did not end\n", Index + 1);
+        CloseHandle(Broken[Index].hEvent);
+    }
+}
+
 #define WIN32_HR(Error) ((HRESULT)(0x80070000 | (Error)))
 #define OPEN_FAILED WIN32_HR(ERROR_INSTALL_OPEN_PACKAGE_FAILED)
 #define V1 L"1.0.0.0", L"neutral"
@@ -747,6 +955,7 @@ START_TEST(SignedPackage)
     IPackageManager *Manager = NULL;
     HRESULT hr, Detail;
     PACKAGE Package;
+    char **Arguments;
     HSTRING Class;
     DWORD Length;
     ULONG Index;
@@ -765,6 +974,13 @@ START_TEST(SignedPackage)
     if (FAILED(hr))
         goto Done;
 
+    if (winetest_get_mainargs(&Arguments) > 3 && !strcmp(Arguments[2], "other"))
+    {
+        InstallAsOther(Manager, Arguments[3]);
+        IPackageManager_Release(Manager);
+        goto Done;
+    }
+
     Length = GetTempPathW(ARRAYSIZE(TempDir), TempDir);
     StringCchPrintfW(TempDir + Length, ARRAYSIZE(TempDir) - Length, L"SignedPackage_%lu", GetCurrentProcessId());
     ok(CreateDirectoryW(TempDir, NULL), "CreateDirectoryW(%ls) failed with %lu\n", TempDir, GetLastError());
@@ -781,6 +997,7 @@ START_TEST(SignedPackage)
         if (TrustSigners(TRUE))
         {
             TestVersions(Manager);
+            TestOpenFiles(Manager);
             TestRefusals(Manager);
             TestBundles(Manager);
             ok(TrustSigners(FALSE), "The test certificates are still trusted, error %#lx\n", GetLastError());

@@ -49,7 +49,8 @@ static ULONGLONG Clock;
 static STOP_KIND StopKind;
 static unsigned Checks, Failures, Writes, StopWrite, RecoveryWrite, OpenKeys;
 static const char *Case = "";
-static BOOL Signed;
+static BOOL Signed, Held;
+static BYTE BlockMapHash[APPX_BLOCK_MAP_HASH_SIZE] = { 1, 2, 3 };
 static jmp_buf Stopped;
 
 HANDLE WINAPI GetProcessHeap(VOID) { return (HANDLE)1; }
@@ -298,13 +299,15 @@ LONG AppxStageRemove(PCWSTR FullName)
 {
     KEY *Files = FindFiles(FullName);
 
-    CHECK(AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, FullName) == APPX_STATE_PENDING);
-    if (Files && !BeforeWrite())
+    CHECK(AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, FullName) != APPX_STATE_READY);
+    if (Files && (Held || !BeforeWrite()))
         return ERROR_SHARING_VIOLATION;
     if (Files)
         Files->Used = FALSE;
     return ERROR_SUCCESS;
 }
+
+BOOL AppxStageExists(PCWSTR FullName) { return FindFiles(FullName) != NULL; }
 
 LONG AppxStageCommit(PCWSTR Folder, PCWSTR FullName)
 {
@@ -321,7 +324,6 @@ LONG AppxStageCommit(PCWSTR Folder, PCWSTR FullName)
 
 static LONG Deploy(PCWSTR Sid, PCWSTR FullName, PCWSTR OldFullName)
 {
-    static const BYTE BlockMapHash[APPX_BLOCK_MAP_HASH_SIZE] = { 1, 2, 3 };
     static APPX_APPLICATION Applications[] = { { L"App", L"a.exe", L"First" }, { L"Second.App", L"b\\b.exe", L"Second" } };
     static APPX_MANIFEST Manifest;
     APPX_INDEX_ENTRY Entry = { FullName, FullName, &Manifest };
@@ -541,6 +543,53 @@ static void TestOperation(const char *Name, OPERATION *Operation, int Before, in
     StopWrite = 0;
 }
 
+/* A folder that cannot be removed serves the same package again, but only when its installation had ended */
+static void TestHeldFolder(void)
+{
+    static unsigned Write;
+    static BOOL Finished;
+    static unsigned Partial;
+    BOOL Left;
+
+    Case = "folder held open";
+    Reset(TRUE, FALSE);
+    Held = TRUE;
+    CHECK(Remove() == ERROR_SHARING_VIOLATION && Visible(USER_A) == 0);
+    CHECK(AppxIndexRecover() == ERROR_SUCCESS && Visible(USER_A) == 0 && FindFiles(OLD));
+    CHECK(Deploy(USER_B, OLD, NULL) == ERROR_SUCCESS && Visible(USER_B) == 1);
+    CheckReady(OLD);
+    CHECK(AppxIndexUnregister(USER_B, OLD) == ERROR_SHARING_VIOLATION);
+    BlockMapHash[0] ^= 1;
+    CHECK(Deploy(USER_A, OLD, NULL) == ERROR_SHARING_VIOLATION && Visible(USER_A) == 0);
+    Held = FALSE;
+    CHECK(Deploy(USER_A, OLD, NULL) == ERROR_SUCCESS && Visible(USER_A) == 1);
+    BlockMapHash[0] ^= 1;
+
+    for (Write = 1, Finished = FALSE; !Finished; Write++)
+    {
+        Reset(FALSE, FALSE);
+        Writes = 0;
+        StopWrite = Write;
+        StopKind = StopProcess;
+        if (!setjmp(Stopped))
+        {
+            InstallOld();
+            Finished = Writes < Write;
+        }
+        StopKind = StopNever;
+        Left = AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, OLD) == APPX_STATE_PENDING && FindFiles(OLD);
+        Held = TRUE;
+        if (Left)
+        {
+            Partial++;
+            CHECK(InstallOld() == ERROR_SHARING_VIOLATION && Visible(USER_A) == 0);
+        }
+        Held = FALSE;
+    }
+    CHECK(Partial);
+    StopWrite = 0;
+}
+
 int main(void)
 {
     CHECK(AppxNameVersion(OLD) == 0x0001000000000000ULL && AppxNameVersion(NEW) == 0x0001000A00000000ULL);
@@ -556,6 +605,7 @@ int main(void)
     /* Only the files of a signed package are shared by users */
     Signed = TRUE;
     TestOperation("install what the second user has", InstallOld, 0, 1, TRUE);
+    TestHeldFolder();
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
 }

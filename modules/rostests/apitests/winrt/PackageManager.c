@@ -18,6 +18,7 @@
 #include <lm.h>
 #include <sddl.h>
 #include <shlobj.h>
+#include <appxsvc_c.h>
 
 static const WCHAR ListClass[] = L"Windows.Foundation.Collections.IVector`1<Windows.ApplicationModel.Package>";
 static const WCHAR IteratorClass[] = L"Windows.Foundation.Collections.IIterator`1<Windows.ApplicationModel.Package>";
@@ -2857,6 +2858,216 @@ Done:
         IPackageManager_Release(Manager);
 }
 
+#ifndef FSCTL_REQUEST_OPLOCK
+#define FSCTL_REQUEST_OPLOCK CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 144, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define OPLOCK_LEVEL_CACHE_READ 1
+#define OPLOCK_LEVEL_CACHE_HANDLE 2
+#define REQUEST_OPLOCK_INPUT_FLAG_REQUEST 1
+#define REQUEST_OPLOCK_CURRENT_VERSION 1
+
+typedef struct _REQUEST_OPLOCK_INPUT_BUFFER
+{
+    WORD StructureVersion;
+    WORD StructureLength;
+    DWORD RequestedOplockLevel;
+    DWORD Flags;
+} REQUEST_OPLOCK_INPUT_BUFFER;
+
+typedef struct _REQUEST_OPLOCK_OUTPUT_BUFFER
+{
+    WORD StructureVersion;
+    WORD StructureLength;
+    DWORD OriginalOplockLevel;
+    DWORD NewOplockLevel;
+    DWORD Flags;
+    ACCESS_MASK AccessMode;
+    WORD ShareMode;
+} REQUEST_OPLOCK_OUTPUT_BUFFER;
+#endif
+
+static DWORD WINAPI
+RemoveInThread(
+    _In_ void *Context)
+{
+    IPackageManager *Manager = Context;
+    HRESULT hr, Detail;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_V1, "remove a package with a held file"), S_OK, S_OK);
+    CoUninitialize();
+    return 0;
+}
+
+static void
+DeleteFolder(
+    _In_ const WCHAR *Folder)
+{
+    WIN32_FIND_DATAW Data;
+    WCHAR Path[MAX_PATH];
+    HANDLE Find;
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\*", Folder);
+    Find = FindFirstFileW(Path, &Data);
+    if (Find != INVALID_HANDLE_VALUE)
+    {
+        do
+        {
+            swprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", Folder, Data.cFileName);
+            if (!wcscmp(Data.cFileName, L".") || !wcscmp(Data.cFileName, L".."))
+                continue;
+            if (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                DeleteFolder(Path);
+            else
+                DeleteFileW(Path);
+        } while (FindNextFileW(Find, &Data));
+        FindClose(Find);
+    }
+    RemoveDirectoryW(Folder);
+}
+
+/* An update that cannot write a command name must not cost the user the data folder */
+static void
+TestLostData(
+    _In_ IInspectable *Instance)
+{
+    WCHAR Common[MAX_PATH], Alias[MAX_PATH], Path[MAX_PATH];
+    IPackageManager *Manager = NULL;
+    HRESULT hr, Detail;
+
+    IInspectable_QueryInterface(Instance, &IID_IPackageManager, (void **)&Manager);
+    if (!Manager || !MakeLooseRoot())
+        goto Done;
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%", Common, ARRAYSIZE(Common));
+    CHECK_DEPLOYMENT(REGISTER(L"alias", "package that loses its data folder"), S_OK, S_OK);
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\Packages\\" LOOSE_FAMILY, Common);
+    DeleteFolder(Path);
+    ok(!DataFolderExists(), "The data folder is still there\n");
+
+    swprintf(Alias, ARRAYSIZE(Alias), L"%ls\\Microsoft\\WindowsApps\\" LOOSE_FAMILY L"\\lntalias1.exe", Common);
+    ok(DeleteFileW(Alias), "Deleting %ls failed, error %lu\n", Alias, GetLastError());
+    ok(CreateDirectoryW(Alias, NULL), "Creating the folder %ls failed, error %lu\n", Alias, GetLastError());
+    hr = REGISTER(L"alias2", "update without its command name");
+    if (!is_reactos())
+        skip("Windows 11 replaces the folder\n");
+    else
+        ok(FAILED(hr), "The update returned %#lx\n", hr);
+    ok(DataFolderExists(), "The update left no data folder\n");
+    RemoveDirectoryW(Alias);
+
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_V2, "remove the update"), S_OK, S_OK);
+    ok(!DataFolderExists(), "The data folder stayed\n");
+    /* The removal finds the command names through the folder of the package, where this one was missing */
+    swprintf(Alias, ARRAYSIZE(Alias), L"%ls\\Microsoft\\WindowsApps\\lntalias1.exe", Common);
+    ok(DeleteFileW(Alias) || GetLastError() == ERROR_FILE_NOT_FOUND, "Deleting %ls failed, error %lu\n", Alias, GetLastError());
+    RemoveLooseRoot();
+
+Done:
+    if (Manager)
+        IPackageManager_Release(Manager);
+}
+
+/* Another process, since calls to the service from one process can take turns */
+static HANDLE
+StartMeanwhile(VOID)
+{
+    WCHAR Path[MAX_PATH], CommandLine[3 * MAX_PATH];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    BOOL Ret;
+
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    swprintf(CommandLine, ARRAYSIZE(CommandLine), L"\"%ls\" PackageManager meanwhile \"%ls\"", Path, LooseRoot);
+    Ret = CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process);
+    ok(Ret, "Starting the child failed, error %lu\n", GetLastError());
+    if (!Ret)
+        return NULL;
+    CloseHandle(Process.hThread);
+    return Process.hProcess;
+}
+
+static void
+RunMeanwhile(
+    _In_ const char *Root)
+{
+    WCHAR Alias[MAX_PATH];
+
+    MultiByteToWideChar(CP_ACP, 0, Root, -1, LooseRoot, ARRAYSIZE(LooseRoot));
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Microsoft\\WindowsApps\\" ALIAS_OTHER_FAMILY L"\\lntalias1.exe", Alias, ARRAYSIZE(Alias));
+    CheckAliasRuns_(__LINE__, NULL, NULL, CountPrivileges(NULL), Alias, L"meanwhile", L"",
+                    ALIAS_OTHER L"_1.0.0.0_neutral__3m4fkjhr2ab88", L"aliasother", ALIAS_OTHER_FAMILY, 0);
+}
+
+/* The removal waits for a file while its user does not answer the break of an oplock. Other packages still start. */
+static void
+TestHeldFile(
+    _In_ IInspectable *Instance)
+{
+    static const WCHAR *const Copies[] = { L"alias\\opening.exe", L"aliasother\\opening.exe" };
+    REQUEST_OPLOCK_INPUT_BUFFER Input = { REQUEST_OPLOCK_CURRENT_VERSION, sizeof(Input),
+                                          OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_HANDLE, REQUEST_OPLOCK_INPUT_FLAG_REQUEST };
+    WCHAR Common[MAX_PATH], Data[MAX_PATH], Text[MAX_PATH], Program[MAX_PATH];
+    REQUEST_OPLOCK_OUTPUT_BUFFER Output;
+    IPackageManager *Manager = NULL;
+    OVERLAPPED Broken = { 0 };
+    HRESULT hr, Detail;
+    HANDLE File, Thread, Child;
+    DWORD Size;
+    UINT Index;
+    BOOL Ret;
+
+    IInspectable_QueryInterface(Instance, &IID_IPackageManager, (void **)&Manager);
+    if (!Manager || !MakeLooseRoot())
+        goto Done;
+    GetModuleFileNameW(NULL, Text, ARRAYSIZE(Text));
+    for (Index = 0; Index < ARRAYSIZE(Copies); Index++)
+    {
+        swprintf(Program, ARRAYSIZE(Program), L"%ls\\%ls", LooseRoot, Copies[Index]);
+        ok(CopyFileW(Text, Program, TRUE), "Copying %ls failed, error %lu\n", Program, GetLastError());
+    }
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%", Common, ARRAYSIZE(Common));
+    swprintf(Data, ARRAYSIZE(Data), L"%ls\\Packages\\" LOOSE_FAMILY L"\\LocalState\\held.txt", Common);
+    CHECK_DEPLOYMENT(REGISTER(L"alias", "package with a file to hold"), S_OK, S_OK);
+    CHECK_DEPLOYMENT(REGISTER(L"aliasother", "package to start meanwhile"), S_OK, S_OK);
+
+    Broken.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    File = CreateFileW(Data, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, CREATE_NEW,
+                       FILE_FLAG_OVERLAPPED, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Creating %ls failed, error %lu\n", Data, GetLastError());
+    Ret = DeviceIoControl(File, FSCTL_REQUEST_OPLOCK, &Input, sizeof(Input), &Output, sizeof(Output), &Size, &Broken);
+    ok(!Ret && GetLastError() == ERROR_IO_PENDING, "The oplock returned %d, error %lu\n", Ret, GetLastError());
+
+    Thread = CreateThread(NULL, 0, RemoveInThread, Manager, 0, NULL);
+    ok(WaitForSingleObject(Broken.hEvent, 60000) == WAIT_OBJECT_0, "The removal did not reach the file\n");
+    Child = StartMeanwhile();
+    ok(WaitForSingleObject(Child, 90000) == WAIT_OBJECT_0, "Another package did not start during the removal\n");
+    ok(WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT, "The removal did not wait for the file\n");
+    CloseHandle(File);
+    Size = WaitForSingleObject(Thread, 60000);
+    ok(Size == WAIT_OBJECT_0, "The removal did not end\n");
+    /* The thread still uses the manager */
+    if (Size != WAIT_OBJECT_0)
+        return;
+    winetest_wait_child_process(Child);
+    CloseHandle(Child);
+    CloseHandle(Thread);
+    CloseHandle(Broken.hEvent);
+
+    ok(!DataFolderExists(), "The data folder stayed\n");
+    CHECK_DEPLOYMENT(REMOVE(ALIAS_OTHER L"_1.0.0.0_neutral__3m4fkjhr2ab88", "remove the package started meanwhile"), S_OK, S_OK);
+    for (Index = 0; Index < ARRAYSIZE(Copies); Index++)
+    {
+        swprintf(Program, ARRAYSIZE(Program), L"%ls\\%ls", LooseRoot, Copies[Index]);
+        DeleteFileW(Program);
+    }
+    swprintf(Text, ARRAYSIZE(Text), L"%ls\\aliased.txt", LooseRoot);
+    DeleteFileW(Text);
+    RemoveLooseRoot();
+
+Done:
+    if (Manager)
+        IPackageManager_Release(Manager);
+}
+
 static void
 TestAssociations(
     _In_ IInspectable *Instance)
@@ -3065,6 +3276,272 @@ TestTwoAccounts(
     IPackageManager_Release(Manager);
 }
 
+#define CROWD_SIZE 600
+#ifndef FSCTL_REQUEST_BATCH_OPLOCK
+#define FSCTL_REQUEST_BATCH_OPLOCK CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 2, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#endif
+
+typedef struct _CROWD
+{
+    const WCHAR *File;
+    BOOL Launch;
+    LONG Ended;
+    LONG Refused;
+    LONG Succeeded;
+} CROWD;
+
+void __RPC_FAR * __RPC_USER
+midl_user_allocate(SIZE_T Length)
+{
+    return HeapAlloc(GetProcessHeap(), 0, Length);
+}
+
+void __RPC_USER
+midl_user_free(void __RPC_FAR *Pointer)
+{
+    HeapFree(GetProcessHeap(), 0, Pointer);
+}
+
+/* Without the library of the system, whose calls take turns */
+static DWORD WINAPI
+CallInCrowd(
+    _In_ PVOID Parameter)
+{
+    RPC_SECURITY_QOS Quality = { RPC_C_SECURITY_QOS_VERSION, RPC_C_QOS_CAPABILITIES_DEFAULT, RPC_C_QOS_IDENTITY_STATIC,
+                                 RPC_C_IMP_LEVEL_IMPERSONATE };
+    CROWD *Crowd = Parameter;
+    handle_t Binding = NULL;
+    volatile BOOL Answered = FALSE;
+    WCHAR *Text = NULL;
+    RPC_WSTR String;
+    RPC_STATUS Status;
+    LONG Detail;
+    DWORD ProcessId;
+    HRESULT hr;
+
+    Status = RpcStringBindingComposeW(NULL, (RPC_WSTR)L"ncalrpc", NULL, (RPC_WSTR)L"AppXSvc", NULL, &String);
+    if (Status == RPC_S_OK)
+    {
+        Status = RpcBindingFromStringBindingW(String, &Binding);
+        RpcStringFreeW(&String);
+    }
+    if (Status == RPC_S_OK)
+        Status = RpcBindingSetAuthInfoExW(Binding, NULL, RPC_C_AUTHN_LEVEL_NONE, RPC_C_AUTHN_NONE, NULL, RPC_C_AUTHZ_NONE, &Quality);
+    hr = HRESULT_FROM_WIN32(Status);
+    if (Status == RPC_S_OK)
+    {
+        RpcTryExcept
+        {
+            if (Crowd->Launch)
+                hr = AppxRpcLaunch(Binding, LOOSE_FAMILY L"!App", NULL, L"", &ProcessId);
+            else
+                hr = AppxRpcAdd(Binding, Crowd->File, 0, &Detail, &Text);
+            Answered = TRUE;
+        }
+        RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+        {
+            hr = HRESULT_FROM_WIN32(RpcExceptionCode());
+        }
+        RpcEndExcept
+    }
+    if (Text)
+        midl_user_free(Text);
+    if (Binding)
+        RpcBindingFree(&Binding);
+    /* RPC can give the same error without having reached the service, but as an exception */
+    if (hr == WIN32_HR(RPC_S_SERVER_TOO_BUSY) && Answered)
+        InterlockedIncrement(&Crowd->Refused);
+    if (SUCCEEDED(hr))
+        InterlockedIncrement(&Crowd->Succeeded);
+    InterlockedIncrement(&Crowd->Ended);
+    return 0;
+}
+
+static BOOL
+WaitForFile(
+    _In_ const WCHAR *Name,
+    _In_ UINT Seconds)
+{
+    WCHAR Path[MAX_PATH];
+    UINT Index;
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", LooseRoot, Name);
+    for (Index = 0; Index < Seconds * 10; Index++)
+    {
+        if (GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES)
+            return TRUE;
+        Sleep(100);
+    }
+    return FALSE;
+}
+
+static void
+MakeSignalFile(
+    _In_ const WCHAR *Name)
+{
+    WCHAR Path[MAX_PATH];
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", LooseRoot, Name);
+    WriteBytes(Path, "", 0);
+}
+
+/* Runs as another account: holds the file that all its calls need until the first account is done */
+static void
+MakeCrowd(
+    _In_ IInspectable *Instance,
+    _In_ const char *Root,
+    _In_ BOOL Launch)
+{
+    static HANDLE Threads[CROWD_SIZE];
+    OVERLAPPED Broken = { 0 };
+    CROWD Crowd = { NULL };
+    HANDLE File;
+    char LogPath[MAX_PATH];
+    WCHAR Path[MAX_PATH];
+    HRESULT hr, Detail;
+    IPackageManager *Manager;
+    DWORD Size;
+    UINT Index;
+    BOOL Ret;
+
+    snprintf(LogPath, sizeof(LogPath), "%s\\other.txt", Root);
+    ok(freopen(LogPath, "w", stdout) != NULL, "Redirecting the output to %s failed\n", LogPath);
+    MultiByteToWideChar(CP_ACP, 0, Root, -1, LooseRoot, ARRAYSIZE(LooseRoot));
+    IInspectable_QueryInterface(Instance, &IID_IPackageManager, (void **)&Manager);
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\launch\\app.exe", LooseRoot);
+    Crowd.File = Path;
+    Crowd.Launch = Launch;
+    if (Launch)
+        CHECK_DEPLOYMENT(REGISTER(L"launch", "package to start many times"), S_OK, S_OK);
+    else /* Starts the service */
+        ok(FAILED(REMOVE(LOOSE_V1, "remove a package that is not there")), "The removal succeeded\n");
+
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                       FILE_FLAG_OVERLAPPED, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Opening %ls failed, error %lu\n", Path, GetLastError());
+    Broken.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Ret = DeviceIoControl(File, FSCTL_REQUEST_BATCH_OPLOCK, NULL, 0, NULL, 0, &Size, &Broken);
+    ok(!Ret && GetLastError() == ERROR_IO_PENDING, "The oplock returned %d, error %lu\n", Ret, GetLastError());
+
+    for (Index = 0; Index < CROWD_SIZE; Index++)
+    {
+        Threads[Index] = CreateThread(NULL, 0, CallInCrowd, &Crowd, 0, NULL);
+        ok(Threads[Index] != NULL, "Thread %u did not start, error %lu\n", Index, GetLastError());
+    }
+    ok(WaitForSingleObject(Broken.hEvent, 60000) == WAIT_OBJECT_0, "No call reached the file\n");
+    /* Without a limit no call ends */
+    for (Index = 0; Index < 900 && !InterlockedCompareExchange(&Crowd.Refused, 0, 0); Index++)
+        Sleep(100);
+    trace("%ld of %d calls ended before the file was released, %ld refused\n", Crowd.Ended, CROWD_SIZE, Crowd.Refused);
+    MakeSignalFile(L"ready.txt");
+    ok(WaitForFile(L"release.txt", 180), "The first account did not end\n");
+    CloseHandle(File);
+
+    for (Index = 0; Index < CROWD_SIZE; Index++)
+    {
+        ok(WaitForSingleObject(Threads[Index], 120000) == WAIT_OBJECT_0, "Call %u did not end\n", Index);
+        CloseHandle(Threads[Index]);
+    }
+    ok(!Crowd.Succeeded, "%ld calls succeeded\n", Crowd.Succeeded);
+    ok(Crowd.Refused > 0 && Crowd.Refused < CROWD_SIZE, "%ld calls were refused\n", Crowd.Refused);
+    if (Launch)
+        CHECK_DEPLOYMENT(REMOVE(LOOSE_V1, "remove the package started many times"), S_OK, S_OK);
+    fflush(stdout);
+}
+
+static void
+RunNeighbour(
+    _In_ IInspectable *Instance,
+    _In_ const char *Root)
+{
+    IPackageManager *Manager;
+    HRESULT hr, Detail;
+
+    MultiByteToWideChar(CP_ACP, 0, Root, -1, LooseRoot, ARRAYSIZE(LooseRoot));
+    IInspectable_QueryInterface(Instance, &IID_IPackageManager, (void **)&Manager);
+    CHECK_DEPLOYMENT(REGISTER(L"aliasother", "package beside many calls"), S_OK, S_OK);
+    RunMeanwhile(Root);
+    CHECK_DEPLOYMENT(REMOVE(ALIAS_OTHER L"_1.0.0.0_neutral__3m4fkjhr2ab88", "remove the package beside many calls"), S_OK, S_OK);
+    IPackageManager_Release(Manager);
+}
+
+/* A user with many calls that wait must not keep other users from installing, starting and removing */
+static void
+TestCrowd(
+    _In_ BOOL Launch)
+{
+    USER_INFO_1 User = { (WCHAR *)OTHER_ACCOUNT, (WCHAR *)OTHER_PASSWORD, 0, USER_PRIV_USER, NULL, NULL, UF_SCRIPT, NULL };
+    static const WCHAR *const Files[] = { L"test.exe", L"launch\\app.exe", L"aliasother\\opening.exe", L"aliased.txt", L"ready.txt",
+                                          L"release.txt", L"other.txt" };
+    WCHAR Path[MAX_PATH], Copy[MAX_PATH], CommandLine[3 * MAX_PATH];
+    PROCESS_INFORMATION Process, Neighbour;
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    char Line[1024];
+    DWORD Error, Start;
+    UINT Index;
+    FILE *Log;
+    BOOL Ret;
+
+    if (!MakeLooseRoot())
+        return;
+    Error = NetUserAdd(NULL, 1, (BYTE *)&User, NULL);
+    ok(Error == NERR_Success, "NetUserAdd returned %lu\n", Error);
+
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    swprintf(Copy, ARRAYSIZE(Copy), L"%ls\\aliasother\\opening.exe", LooseRoot);
+    ok(CopyFileW(Path, Copy, TRUE), "Copying %ls failed, error %lu\n", Copy, GetLastError());
+    /* No program, so that no call succeeds in the end */
+    swprintf(Copy, ARRAYSIZE(Copy), L"%ls\\launch\\app.exe", LooseRoot);
+    WriteBytes(Copy, "nothing", 7);
+    swprintf(Copy, ARRAYSIZE(Copy), L"%ls\\test.exe", LooseRoot);
+    ok(CopyFileW(Path, Copy, FALSE), "Copying the test failed, error %lu\n", GetLastError());
+
+    swprintf(CommandLine, ARRAYSIZE(CommandLine), L"\"%ls\" PackageManager crowd \"%ls\" %d", Copy, LooseRoot, Launch);
+    Ret = CreateProcessWithLogonW(OTHER_ACCOUNT, L".", OTHER_PASSWORD, LOGON_WITH_PROFILE, NULL, CommandLine, 0, NULL,
+                                  LooseRoot, &Startup, &Process);
+    ok(Ret, "CreateProcessWithLogonW failed, error %lu\n", GetLastError());
+    if (Ret)
+    {
+        ok(WaitForFile(L"ready.txt", 180), "The other account is not ready\n");
+        swprintf(CommandLine, ARRAYSIZE(CommandLine), L"\"%ls\" PackageManager neighbour \"%ls\"", Path, LooseRoot);
+        Start = GetTickCount();
+        Ret = CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Neighbour);
+        ok(Ret, "Starting the child failed, error %lu\n", GetLastError());
+        if (Ret)
+        {
+            ok(WaitForSingleObject(Neighbour.hProcess, 60000) == WAIT_OBJECT_0, "The calls of another user keep this one waiting\n");
+            trace("%s: this account waited %lu ms\n", Launch ? "launch" : "add", GetTickCount() - Start);
+        }
+        MakeSignalFile(L"release.txt");
+        if (Ret)
+        {
+            winetest_wait_child_process(Neighbour.hProcess);
+            CloseHandle(Neighbour.hThread);
+            CloseHandle(Neighbour.hProcess);
+        }
+        winetest_wait_child_process(Process.hProcess);
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
+    }
+
+    swprintf(Copy, ARRAYSIZE(Copy), L"%ls\\other.txt", LooseRoot);
+    Log = _wfopen(Copy, L"r");
+    ok(Log != NULL, "The other account left no output\n");
+    if (Log)
+    {
+        while (fgets(Line, sizeof(Line), Log))
+            printf("other account: %s", Line);
+        fclose(Log);
+    }
+    for (Index = 0; Index < ARRAYSIZE(Files); Index++)
+    {
+        swprintf(Copy, ARRAYSIZE(Copy), L"%ls\\%ls", LooseRoot, Files[Index]);
+        DeleteFileW(Copy);
+    }
+    NetUserDel(NULL, OTHER_ACCOUNT);
+    RemoveLooseRoot();
+}
+
 /* With UAC, the desktop runs with the token of the same user as a standard user */
 static HANDLE
 DesktopToken(VOID)
@@ -3171,6 +3648,11 @@ START_TEST(PackageManager)
         ReportChild(Arguments[3], Count > 4 ? atoi(Arguments[4]) : 0);
     if (Count > 3 && !strcmp(Arguments[2], "aliased"))
         ReportAliased(Arguments[3], Count > 4 ? Arguments[4] : NULL);
+    if (Count > 3 && !strcmp(Arguments[2], "meanwhile"))
+    {
+        RunMeanwhile(Arguments[3]);
+        return;
+    }
     if (Count > 2 && !strcmp(Arguments[2], "activate"))
         ActivateOnly();
     if (Count > 3 && !strcmp(Arguments[2], "waiting"))
@@ -3192,7 +3674,7 @@ START_TEST(PackageManager)
         TestLaunched(Arguments);
         return;
     }
-    OtherAccount = Count > 4 && !strcmp(Arguments[2], "other");
+    OtherAccount = Count > 4 && (!strcmp(Arguments[2], "other") || !strcmp(Arguments[2], "crowd"));
     StandardUser = OtherAccount || (Count > 2 && !strcmp(Arguments[2], "user"));
     if (StandardUser)
         ok(!IsAdministrator(), "The child is still an administrator\n");
@@ -3218,8 +3700,19 @@ START_TEST(PackageManager)
     ok(Instance != NULL, "ActivateInstance returned no instance\n");
     if (SUCCEEDED(hr) && Instance && OtherAccount)
     {
-        TestOtherAccount(Instance, Arguments[3], Arguments[4]);
+        if (!strcmp(Arguments[2], "crowd"))
+            MakeCrowd(Instance, Arguments[3], atoi(Arguments[4]));
+        else
+            TestOtherAccount(Instance, Arguments[3], Arguments[4]);
         IInspectable_Release(Instance);
+    }
+    else if (SUCCEEDED(hr) && Instance && Count > 3 && !strcmp(Arguments[2], "neighbour"))
+    {
+        RunNeighbour(Instance, Arguments[3]);
+        IInspectable_Release(Instance);
+        IActivationFactory_Release(Factory);
+        RoUninitialize();
+        return;
     }
     else if (SUCCEEDED(hr) && Instance)
     {
@@ -3250,8 +3743,18 @@ START_TEST(PackageManager)
         TestAssociations(Instance);
         TestAliases(Instance);
         TestAliasLaunch(Instance);
+        TestHeldFile(Instance);
+        TestLostData(Instance);
         if (!StandardUser && IsAdministrator())
+        {
             TestTwoAccounts(Instance);
+            /* Other systems do not have the interface of this service */
+            if (is_reactos())
+            {
+                TestCrowd(FALSE);
+                TestCrowd(TRUE);
+            }
+        }
 
         hr = IInspectable_QueryInterface(Instance, &IID_IAgileObject, (void **)&Agile);
         ok(hr == S_OK, "IAgileObject query failed, hr %#lx\n", hr);

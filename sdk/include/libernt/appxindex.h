@@ -33,6 +33,8 @@ extern "C" {
 
 #define APPX_STATE_PENDING 1
 #define APPX_STATE_READY 2
+/* Was ready, and its files are complete for as long as its folder keeps its name */
+#define APPX_STATE_REMOVING 3
 
 #define APPX_FULL_NAME_SIZE 128
 #define APPX_FAMILY_NAME_SIZE 65

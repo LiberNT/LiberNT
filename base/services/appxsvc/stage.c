@@ -25,6 +25,8 @@
 #include <appxpackage.h>
 #include "stage.h"
 #define NTOS_MODE_USER
+#include <ndk/iofuncs.h>
+#include <ndk/obfuncs.h>
 #include <ndk/rtlfuncs.h>
 
 /* Only the system writes. Users read and start what is in a package, but do not list the packages. */
@@ -58,6 +60,16 @@
 
 static const GUID PackageSubject = { 0x0AC5DF4B, 0xCE07, 0x4DE2, { 0xB7, 0x6E, 0x23, 0xC8, 0x39, 0xA0, 0x9F, 0xD1 } };
 static const GUID BundleSubject = { 0x0F5F58B3, 0xAADE, 0x4B9A, { 0xA4, 0x34, 0x95, 0x74, 0x2D, 0x92, 0xEC, 0xEB } };
+
+typedef struct _DELETED_ITEM
+{
+    LIST_ENTRY Entry;
+    WCHAR Path[ANYSIZE_ARRAY];
+} DELETED_ITEM, *PDELETED_ITEM;
+
+static SRWLOCK DeletedLock = SRWLOCK_INIT;
+static LIST_ENTRY DeletedItems = { &DeletedItems, &DeletedItems };
+static BOOL Deleting;
 
 typedef struct _APPX_SIGNED_FILE
 {
@@ -110,11 +122,58 @@ PlainPath(
     return !wcsncmp(Path, L"\\\\?\\", 4) ? Path + 4 : Path;
 }
 
+LONG
+AppxDeleteOpenFile(
+    _In_ HANDLE File)
+{
+    FILE_DISPOSITION_INFO_EX Now = { FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS };
+    FILE_DISPOSITION_INFO Disposition = { TRUE };
+
+    if (SetFileInformationByHandle(File, FileDispositionInfoEx, &Now, sizeof(Now)))
+        return ERROR_SUCCESS;
+    /* Only NTFS frees the name while others have the file open */
+    return SetFileInformationByHandle(File, FileDispositionInfo, &Disposition, sizeof(Disposition)) ? ERROR_SUCCESS : GetLastError();
+}
+
+/* On NTFS, does not wait for a user who holds an oplock on the file */
+static
+BOOL
+DeleteWithoutWaiting(
+    _In_ PCWSTR Path)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Block;
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+    HANDLE File;
+    LONG Error;
+
+    if (!RtlDosPathNameToNtPathName_U(Path, &Name, NULL, NULL))
+    {
+        SetLastError(ERROR_INVALID_NAME);
+        return FALSE;
+    }
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenFile(&File, DELETE | SYNCHRONIZE, &Attributes, &Block, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        FILE_OPEN_REPARSE_POINT | FILE_COMPLETE_IF_OPLOCKED | FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    RtlFreeUnicodeString(&Name);
+    if (!NT_SUCCESS(Status))
+    {
+        SetLastError(RtlNtStatusToDosError(Status));
+        return FALSE;
+    }
+    Error = AppxDeleteOpenFile(File);
+    NtClose(File);
+    SetLastError(Error);
+    return Error == ERROR_SUCCESS;
+}
+
 /* Empties the tree without recursion, which its depth could exhaust, and removes a link instead of following it */
 static
 HRESULT
 DeleteTreeAt(
-    _Inout_updates_(APPX_PATH_SIZE) PWSTR Path)
+    _Inout_updates_(APPX_PATH_SIZE) PWSTR Path,
+    _In_ BOOL Wait)
 {
     const SIZE_T Root = wcslen(Path);
     WIN32_FIND_DATAW Data;
@@ -157,7 +216,8 @@ DeleteTreeAt(
                 Entered = TRUE;
                 break;
             }
-            if (!((Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? RemoveDirectoryW(Path) : DeleteFileW(Path)))
+            if (!((Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? RemoveDirectoryW(Path) :
+                  Wait ? DeleteFileW(Path) : DeleteWithoutWaiting(Path)))
                 hr = ErrorResult();
             Path[Length] = UNICODE_NULL;
         } while (SUCCEEDED(hr) && FindNextFileW(Find, &Data));
@@ -174,9 +234,11 @@ DeleteTreeAt(
     }
 }
 
+static
 HRESULT
-AppxDeleteTree(
-    _In_ PCWSTR Path)
+DeleteTree(
+    _In_ PCWSTR Path,
+    _In_ BOOL Wait)
 {
     HRESULT hr;
     PWSTR Copy;
@@ -186,9 +248,68 @@ AppxDeleteTree(
         return E_OUTOFMEMORY;
     hr = StringCchCopyW(Copy, APPX_PATH_SIZE, Path);
     if (SUCCEEDED(hr))
-        hr = DeleteTreeAt(Copy);
+        hr = DeleteTreeAt(Copy, Wait);
     Free(Copy);
     return hr;
+}
+
+HRESULT
+AppxDeleteTree(
+    _In_ PCWSTR Path)
+{
+    return DeleteTree(Path, TRUE);
+}
+
+static
+DWORD
+WINAPI
+DeleteFolders(
+    _In_ PVOID Context)
+{
+    PDELETED_ITEM Item;
+    DWORD Attributes;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    AcquireSRWLockExclusive(&DeletedLock);
+    while (!IsListEmpty(&DeletedItems))
+    {
+        Item = CONTAINING_RECORD(RemoveHeadList(&DeletedItems), DELETED_ITEM, Entry);
+        ReleaseSRWLockExclusive(&DeletedLock);
+        Attributes = GetFileAttributesW(Item->Path);
+        if (Attributes != INVALID_FILE_ATTRIBUTES &&
+            !((Attributes & FILE_ATTRIBUTE_DIRECTORY) ? SUCCEEDED(DeleteTree(Item->Path, FALSE)) : DeleteFileW(Item->Path)))
+        {
+            DbgPrint("AppXSvc: %S was not deleted completely\n", Item->Path);
+        }
+        Free(Item);
+        AcquireSRWLockExclusive(&DeletedLock);
+    }
+    Deleting = FALSE;
+    ReleaseSRWLockExclusive(&DeletedLock);
+    return 0;
+}
+
+/*
+ * One thread deletes all. On NTFS it does not wait for users who have files open. At the first file that cannot be deleted, for
+ * example a running program, it leaves the rest of the package until the next start of the service.
+ */
+static
+VOID
+DeleteLater(
+    _In_ PCWSTR Path)
+{
+    const SIZE_T Size = (wcslen(Path) + 1) * sizeof(WCHAR);
+    PDELETED_ITEM Item = Allocate(FIELD_OFFSET(DELETED_ITEM, Path) + Size);
+
+    if (!Item)
+        return;
+    CopyMemory(Item->Path, Path, Size);
+    AcquireSRWLockExclusive(&DeletedLock);
+    InsertTailList(&DeletedItems, &Item->Entry);
+    if (!Deleting)
+        Deleting = QueueUserWorkItem(DeleteFolders, NULL, WT_EXECUTELONGFUNCTION);
+    ReleaseSRWLockExclusive(&DeletedLock);
 }
 
 HRESULT
@@ -910,7 +1031,7 @@ AppxStageExtract(
             hr = ExtractFile(Package, File, Path, Root, Buffer);
     }
     if (FAILED(hr))
-        AppxDeleteTree(*Folder);
+        DeleteTree(*Folder, FALSE);
 
 Failed:
     Free(Path);
@@ -929,7 +1050,7 @@ AppxStageDiscard(
 {
     if (!Folder)
         return;
-    if (FAILED(AppxDeleteTree(Folder)))
+    if (FAILED(DeleteTree(Folder, FALSE)))
         DbgPrint("AppXSvc: %S was not deleted completely\n", Folder);
     Free(Folder);
 }
@@ -1003,11 +1124,20 @@ AppxStageRemove(
         return Error;
     }
     Error = FlushVolume(Path);
-    AppxStageDiscard(Deleted);
+    DeleteLater(Deleted);
+    Free(Deleted);
     return Error;
 }
 
-/* A folder that cannot be deleted does not keep the others */
+BOOL
+AppxStageExists(
+    _In_ PCWSTR FullName)
+{
+    WCHAR Path[MAX_PATH + APPX_BLOCK_MAP_HASH_SIZE];
+
+    return SUCCEEDED(AppxStageGetPath(FullName, Path, ARRAYSIZE(Path))) && GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+}
+
 VOID
 AppxStageSweep(VOID)
 {
@@ -1030,8 +1160,7 @@ AppxStageSweep(VOID)
         Path[Root + 1] = UNICODE_NULL;
         if (FAILED(StringCchCatW(Path, ARRAYSIZE(Path), Data.cFileName)))
             continue;
-        if (!((Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? SUCCEEDED(AppxDeleteTree(Path)) : DeleteFileW(Path)))
-            DbgPrint("AppXSvc: %S was not deleted completely\n", Path);
+        DeleteLater(Path);
     } while (FindNextFileW(Find, &Data));
     FindClose(Find);
 }

@@ -16,7 +16,7 @@
 /* The layout was read from the files that build 26100 creates */
 #define ALIAS_REPARSE_TAG 0x8000001B
 #define ALIAS_VERSION 3
-/* Far more than a package needs; the service holds its lock while it walks what the user can add to */
+/* Far more than a package needs; the user can add to what the service walks */
 #define MAX_ENTRIES 4096
 
 typedef struct _ALIAS_DATA
@@ -42,7 +42,7 @@ typedef struct _ALIAS_WORK
     ALIAS_DATA New;
 } ALIAS_WORK, *PALIAS_WORK;
 
-/* A file that the user holds an oplock on is given up, so that nobody can keep the service waiting */
+/* A file that the user holds an oplock on is given up instead of waiting for it. The folders above it can still be slow. */
 static
 LONG
 OpenItem(
@@ -73,20 +73,6 @@ OpenItem(
     if (!NT_SUCCESS(Status))
         *Item = NULL;
     return NT_SUCCESS(Status) ? ERROR_SUCCESS : RtlNtStatusToDosError(Status);
-}
-
-static
-LONG
-DeleteItem(
-    _In_ HANDLE Item)
-{
-    FILE_DISPOSITION_INFO_EX Now = { FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS };
-    FILE_DISPOSITION_INFO Disposition = { TRUE };
-
-    if (SetFileInformationByHandle(Item, FileDispositionInfoEx, &Now, sizeof(Now)))
-        return ERROR_SUCCESS;
-    /* Only NTFS frees the name while others have the file open */
-    return SetFileInformationByHandle(Item, FileDispositionInfo, &Disposition, sizeof(Disposition)) ? ERROR_SUCCESS : GetLastError();
 }
 
 static
@@ -203,7 +189,7 @@ WriteAlias(
         Error = OpenItem(Work->Path, DELETE, FILE_OPEN, &Item);
         if (Error == ERROR_SUCCESS)
         {
-            Error = DeleteItem(Item);
+            Error = AppxDeleteOpenFile(Item);
             CloseHandle(Item);
         }
     }
@@ -215,7 +201,7 @@ WriteAlias(
         return Error;
     Error = SetAlias(Item, &Work->New);
     if (Error != ERROR_SUCCESS)
-        DeleteItem(Item);
+        AppxDeleteOpenFile(Item);
     CloseHandle(Item);
     return Error;
 }
@@ -238,7 +224,7 @@ DeleteAlias(
         return Error == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : Error;
     Owner = ReadFamily(Item, &Work->Found);
     if (Owner && !_wcsicmp(Owner, Work->Family))
-        Error = DeleteItem(Item);
+        Error = AppxDeleteOpenFile(Item);
     CloseHandle(Item);
     return Error;
 }
