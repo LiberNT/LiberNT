@@ -629,3 +629,62 @@ START_TEST(CShellLinkExecuteProcessHandle)
 
     CoUninitialize();
 }
+
+static void CheckLinkExecution(PCWSTR LinkFile, PCSTR Name, ULONG Mask, PCWSTR ClassName, HKEY ClassKey, DWORD Expected)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info) };
+    DWORD ExitCode = 0;
+
+    Info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | Mask;
+    Info.lpFile = LinkFile;
+    Info.lpClass = ClassName;
+    Info.hkeyClass = ClassKey;
+    Info.nShow = SW_HIDE;
+    ok(ShellExecuteExW(&Info), "%s: ShellExecuteExW failed: %lu\n", Name, GetLastError());
+    ok(Info.hProcess != NULL, "%s: no process handle\n", Name);
+    if (!Info.hProcess)
+        return;
+    ok_long(WaitForSingleObject(Info.hProcess, INFINITE), WAIT_OBJECT_0);
+    ok(GetExitCodeProcess(Info.hProcess, &ExitCode), "%s: GetExitCodeProcess failed: %lu\n", Name, GetLastError());
+    ok(ExitCode == Expected, "%s: exit code %lu, expected %lu\n", Name, ExitCode, Expected);
+    CloseHandle(Info.hProcess);
+}
+
+START_TEST(CShellLinkExecuteClass)
+{
+    static const WCHAR ClassName[] = L"CShellLinkExecuteClass";
+    static const WCHAR ClassPath[] = L"Software\\Classes\\CShellLinkExecuteClass";
+    WCHAR Directory[MAX_PATH], LongDirectory[MAX_PATH], LinkFile[MAX_PATH], ComSpec[MAX_PATH], Command[MAX_PATH * 3];
+    CComPtr<IShellLinkW> Link;
+    CComPtr<IPersistFile> File;
+    HKEY Key = NULL;
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    GetEnvironmentVariableW(L"ComSpec", ComSpec, _countof(ComSpec));
+    GetTempPathW(_countof(Directory), Directory);
+    GetLongPathNameW(Directory, LongDirectory, _countof(LongDirectory));
+    wsprintfW(LinkFile, L"%sCShellLinkExecuteClass.lnk", LongDirectory);
+    wsprintfW(Command, L"\"%s\" /c if /i \"%%1\"==\"%s\" (exit 22) else (exit 33)", ComSpec, LinkFile);
+
+    ok_hex(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &Link)), S_OK);
+    ok_hex(Link ? Link->QueryInterface(IID_PPV_ARG(IPersistFile, &File)) : E_FAIL, S_OK);
+    ok_long(RegCreateKeyExW(HKEY_CURRENT_USER, ClassPath, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL), ERROR_SUCCESS);
+    if (File && Key)
+    {
+        ok_hex(Link->SetPath(ComSpec), S_OK);
+        ok_hex(Link->SetArguments(L"/c exit 11"), S_OK);
+        ok_hex(File->Save(LinkFile, TRUE), S_OK);
+        ok_long(RegSetValueW(Key, L"shell\\open\\command", REG_SZ, Command, 0), ERROR_SUCCESS);
+
+        CheckLinkExecution(LinkFile, "no class", 0, NULL, NULL, 11);
+        CheckLinkExecution(LinkFile, "class name", SEE_MASK_CLASSNAME, ClassName, NULL, 22);
+        CheckLinkExecution(LinkFile, "class key", SEE_MASK_CLASSKEY, NULL, Key, 22);
+        ok(DeleteFileW(LinkFile), "DeleteFileW failed: %lu\n", GetLastError());
+    }
+    if (Key)
+        RegCloseKey(Key);
+    SHDeleteKeyW(HKEY_CURRENT_USER, ClassPath);
+    File.Release();
+    Link.Release();
+    CoUninitialize();
+}

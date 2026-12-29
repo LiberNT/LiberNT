@@ -52,6 +52,7 @@ extern void func_DesktopFolderNotifications(void);
 extern void func_CShellDispatch(void);
 extern void func_DesktopLink(void);
 extern void func_CShellLink(void);
+extern void func_CShellLinkExecuteClass(void);
 extern void func_CShellLinkExecuteProcessHandle(void);
 extern void func_CUserNotification(void);
 extern void func_DragDrop(void);
@@ -249,6 +250,7 @@ const struct test winetest_testlist[] =
     { "CShellDispatch", func_CShellDispatch },
     { "DesktopLink", func_DesktopLink },
     { "CShellLink", func_CShellLink },
+    { "CShellLinkExecuteClass", func_CShellLinkExecuteClass },
     { "CShellLinkExecuteProcessHandle", func_CShellLinkExecuteProcessHandle },
     //{ "CUserNotification", func_CUserNotification }, // Test is broken on Win 2003
     { "DragDrop", func_DragDrop },
