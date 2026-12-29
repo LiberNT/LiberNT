@@ -65,7 +65,7 @@ Asked DrawRecorder(UI &ui, Box *row, const Meters &meters, bool enabled)
     Asked asked = Asked::Nothing;
     wchar_t text[64];
 
-    for (int i = Options.Video ? 0 : 2; i < 3; i++, row->Top += height)
+    for (int i = 0; Options.Video && i < 3; i++, row->Top += height)
     {
         static const int names[3] = { IDS_SYSTEM, IDS_MICROPHONE, IDS_POINTER_AND_CLICKS };
         DWORD *options[3] = { &Options.System, &Options.Microphone, &Options.Pointer };
@@ -115,7 +115,7 @@ RECT Flyout::Place(float scale) const
     place.right = work.right - gap;
     place.bottom = work.bottom - gap;
     place.left = place.right - (int)(300 * scale);
-    place.top = Max(work.top, place.bottom - (int)((Options.Video ? 358 : 286) * scale));
+    place.top = Max(work.top, place.bottom - (int)((Options.Video ? 358 : 262) * scale));
     return place;
 }
 
