@@ -891,6 +891,31 @@ Fail:
 }
 
 VOID
+CcidPauseReader(
+    _Inout_ PREADER_EXTENSION Reader)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Reader->InterruptIrp && !InterlockedExchange(&Reader->InterruptStopping, 1))
+    {
+        IoCancelIrp(Reader->InterruptIrp);
+        KeWaitForSingleObject(&Reader->InterruptStopped, Executive, KernelMode, FALSE, NULL);
+    }
+}
+
+VOID
+CcidResumeReader(
+    _Inout_ PREADER_EXTENSION Reader)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Reader->InterruptIrp && InterlockedExchange(&Reader->InterruptStopping, 0))
+    {
+        ASSERT(KeReadStateEvent(&Reader->InterruptStopped) != 0);
+        KeClearEvent(&Reader->InterruptStopped);
+        CcidSubmitInterrupt(Reader);
+    }
+}
+
+VOID
 CcidStopReader(
     _In_ PCCID_DEVICE Device)
 {
@@ -899,9 +924,7 @@ CcidStopReader(
     PAGED_CODE();
     if (Reader->InterruptIrp)
     {
-        InterlockedExchange(&Reader->InterruptStopping, 1);
-        IoCancelIrp(Reader->InterruptIrp);
-        KeWaitForSingleObject(&Reader->InterruptStopped, Executive, KernelMode, FALSE, NULL);
+        CcidPauseReader(Reader);
         IoFreeIrp(Reader->InterruptIrp);
         Reader->InterruptIrp = NULL;
     }
