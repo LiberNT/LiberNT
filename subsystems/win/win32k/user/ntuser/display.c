@@ -1022,7 +1022,7 @@ UserStoreAwayDisplaysApart(
             }
             RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
             if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || !EngpDisplayLostMonitor(pGraphicsDevice, NULL) ||
-                !MultiLayoutIntersect(&rclOther, &rclNew) ||
+                rclOther.left != rclNew.left || rclOther.top != rclNew.top ||
                 (pdmOld != NULL && pdmOld->dmPosition.x == dm.dmPosition.x && pdmOld->dmPosition.y == dm.dmPosition.y) ||
                 !NT_SUCCESS(UserOpenDisplaySettingsKey(&hkey, &ustrName, 0)))
             {
@@ -1031,7 +1031,6 @@ UserStoreAwayDisplaysApart(
             RegWriteDWORD(hkey, L"Attach.RelativeX", (DWORD)lRight);
             RegWriteDWORD(hkey, L"Attach.RelativeY", 0);
             ZwClose(hkey);
-            lRight += (LONG)dm.dmPelsWidth;
         }
     }
 }

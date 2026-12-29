@@ -1255,6 +1255,66 @@ static VOID TestPlacesNotTaken(VOID)
     RtlCopyMemory(Devices[1].szNtDeviceName, Name, sizeof(Name));
 }
 
+static LONG ChangePlace(ULONG Index, LONG x, LONG y)
+{
+    UNICODE_STRING Name;
+    DEVMODEW Mode;
+    LONG Result;
+
+    RtlZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_POSITION;
+    Mode.dmPosition.x = x;
+    Mode.dmPosition.y = y;
+    RtlInitUnicodeString(&Name, Devices[Index].szWinDeviceName);
+    Result = NtUserChangeDisplaySettings(&Name, &Mode, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+    HOST_CHECK(RunPasses() <= 6);
+    return Result;
+}
+
+/* A larger size covers a part of the place of a display that is away */
+static VOID TestLargerBesideAway(VOID)
+{
+    static const LONG Row[] = { 0, 1024, 2384 }, Duplicates[] = { 0, 1024, 1024 };
+    static const ULONG Width[] = { 1024, 1360, 1360 };
+
+    StartOn(3, 7, TRUE);
+    HOST_CHECK(ChoosePlaces(3, Row, Width) == ERROR_SUCCESS);
+    Plug(1);
+    SavedTop[1] = 100;
+    HOST_CHECK(Change(0, 1360, 0, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK_MSG(SavedLeft[1] == 1024 && SavedTop[1] == 100 && SavedLeft[2] == 2384, "saved at %d,%d and %d", SavedLeft[1], SavedTop[1], SavedLeft[2]);
+    Restart(7);
+    HOST_CHECK_MSG(LeftOf(1) == 1360 && LeftOf(2) == 2720, "after a restart at %d and %d", LeftOf(1), LeftOf(2));
+
+    StartOn(3, 7, TRUE);
+    HOST_CHECK(ChoosePlaces(3, Duplicates, Width) == ERROR_SUCCESS);
+    Plug(1);
+    HOST_CHECK(Change(0, 1360, 0, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+    Restart(7);
+    HOST_CHECK_MSG(LeftOf(1) == 1360 && LeftOf(2) == 1360, "duplicates after a restart at %d and %d", LeftOf(1), LeftOf(2));
+}
+
+/* Two duplicates are away when another display is saved at their place, below the main one */
+static VOID TestDuplicatesMoveTogether(VOID)
+{
+    StartOn(4, 15, TRUE);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    Plug(9);
+    SavedLeft[1] = SavedLeft[2] = 0;
+    SavedTop[1] = SavedTop[2] = 765;
+    HOST_CHECK(ChangePlace(3, 0, 765) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK_MSG(SavedLeft[3] == 0 && SavedTop[3] == 765, "saved at %d,%d", SavedLeft[3], SavedTop[3]);
+    HOST_CHECK_MSG(SavedLeft[1] >= 1360 && SavedLeft[1] == SavedLeft[2] && SavedTop[1] == 0 && SavedTop[2] == 0, "duplicates saved at %d,%d and %d,%d",
+                   SavedLeft[1], SavedTop[1], SavedLeft[2], SavedTop[2]);
+
+    /* The same column is not the same place */
+    SavedLeft[1] = 0;
+    SavedTop[1] = 1530;
+    HOST_CHECK(ChangePlace(3, 0, 765) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK_MSG(SavedLeft[1] == 0 && SavedTop[1] == 1530, "the display below moved to %d,%d", SavedLeft[1], SavedTop[1]);
+}
+
 /* The displays end where they were asked to when others leave one after the other */
 static VOID TestPlacesAfterLeaving(VOID)
 {
@@ -1294,12 +1354,18 @@ static VOID TestNotSaved(VOID)
     HOST_CHECK(RunPasses() <= 6);
 }
 
-static VOID SetPlace(ULONG Index, LONG x)
+static VOID SetTop(ULONG Index, LONG x, LONG y)
 {
     DEVMODEW Mode = *DesktopDisplay(Index)->pdmwDev;
 
     Mode.dmPosition.x = x;
+    Mode.dmPosition.y = y;
     SetMode(DesktopDisplay(Index), &Mode);
+}
+
+static VOID SetPlace(ULONG Index, LONG x)
+{
+    SetTop(Index, x, DesktopDisplay(Index)->pdmwDev->dmPosition.y);
 }
 
 /* What a change that stopped halfway can leave behind */
@@ -1308,7 +1374,7 @@ static VOID TestSeparate(VOID)
     STORED_DISPLAY Stored[3];
     ULONG Case, i;
 
-    for (Case = 0; Case < 5; Case++)
+    for (Case = 0; Case < 7; Case++)
     {
         StartOn(3, 7, TRUE);
         Choose(SDC_TOPOLOGY_EXTEND);
@@ -1339,6 +1405,10 @@ static VOID TestSeparate(VOID)
                 Stored[1].ptWas.x = 0;
             else if (Case == 3)
                 Stored[1].dm.dmPosition.x = 0;
+            else if (Case == 5)
+                Stored[1].ptWas.x = 0, Stored[1].ptWas.y = 765;
+            else if (Case == 6)
+                SetTop(1, 1360, 100), SetTop(2, 1360, 100);
         }
         gDisplayBatch = DisplayBatchOpen;
         HOST_CHECK(UserSeparateDesktopDisplays(Stored, 3));
@@ -1348,6 +1418,9 @@ static VOID TestSeparate(VOID)
             HOST_CHECK_MSG(LeftOf(1) == 0 && LeftOf(2) == 1360, "case %u: duplicates at %d, the other at %d", Case, LeftOf(1), LeftOf(2));
         else
             CheckApart("separated", 7, Case);
+        if (Case == 6)
+            HOST_CHECK_MSG(DesktopDisplay(1)->pdmwDev->dmPosition.y == 100 && DesktopDisplay(2)->pdmwDev->dmPosition.y == 100, "separated at the heights %d and %d",
+                           DesktopDisplay(1)->pdmwDev->dmPosition.y, DesktopDisplay(2)->pdmwDev->dmPosition.y);
     }
 
     /* The device of a display that was to be on is gone */
@@ -2388,6 +2461,8 @@ int main(void)
     TestSavedPlaces();
     TestSavedOneByOne();
     TestPlacesNotTaken();
+    TestLargerBesideAway();
+    TestDuplicatesMoveTogether();
     TestPlacesAfterLeaving();
     TestNotSaved();
     TestSeparate();
