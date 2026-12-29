@@ -141,6 +141,7 @@ host_c_test(NAME se.linked_sessions SOURCE t_se_linked_sessions.c COMPONENT ntos
 host_c_test(NAME se.token_lock_order SOURCE t_se_token_lock_order.c COMPONENT ntoskrnl)
 host_c_test(NAME se.access_filter_lock SOURCE t_se_access_filter_lock.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_adjust_write SOURCE t_se_token_adjust_write.c COMPONENT ntoskrnl)
+host_c_test(NAME se.token_set_lock SOURCE t_se_token_set_lock.c COMPONENT ntoskrnl)
 host_c_test(NAME fsrtl.notify_name SOURCE t_fsrtl_notify_name.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.display_release SOURCE t_inbv_display_release.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.stop_screen SOURCE t_kd_stop_screen.c COMPONENT ntoskrnl)
