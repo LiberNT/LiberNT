@@ -162,6 +162,10 @@ typedef struct _CDD_PRESENT_SOURCE
 /* Kernel-only: a ULONG, zero when the source left the desktop and its outputs turn off, nonzero when it rejoins */
 #define IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP \
     CTL_CODE(FILE_DEVICE_VIDEO, 0x92d, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* Kernel-only: a ULONG, zero when the source was taken off the desktop, by whichever session. A request to switch a source on
+ * holds even when it fails, so whoever gives the source up asks here first and switches it off again */
+#define IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP \
+    CTL_CODE(FILE_DEVICE_VIDEO, 0x92e, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #pragma pack(push, 4)
 
 /* Kernel-only CDD readback. Destination is a caller-owned kernel bitmap,

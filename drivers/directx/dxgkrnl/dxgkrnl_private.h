@@ -862,6 +862,7 @@ struct _DXGKRNL_ADAPTER
     PDEVICE_OBJECT             PostDisplayFallbackDeviceObject;
     BOOLEAN                    PostDisplayFallbackRemoveRundownHeld;
     volatile LONG              PostDisplayTakeOverDeferred;
+    volatile LONG              DisplaysAddedPending;
 
     /*
      * Native dxgkrnl disables its Basic Display fallback while a real
@@ -4636,9 +4637,12 @@ VOID
 DxgkDisplayNotifyMonitorEvent(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
-VOID
+BOOLEAN
 DxgkDisplayNotifyDisplaysAdded(
     _In_ PDXGKRNL_ADAPTER DesktopAdapter);
+
+VOID
+DxgkDisplayNotifyWin32kSessions(VOID);
 
 VOID
 DxgkDisplayRepaintDesktop(

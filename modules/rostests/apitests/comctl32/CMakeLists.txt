@@ -49,7 +49,9 @@ list(APPEND SOURCE
     StatusBarResize.c
     SysLinkIdealSize.c
     TaskDialogFont.c
+    TaskDialogLink.c
     TaskDialogTitle.c
+    TrackbarRangeThumb.c
     TreeViewItemOffset.c
     TreeViewItemRect.c
     TreeViewLabelEdit.c

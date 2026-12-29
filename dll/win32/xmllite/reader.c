@@ -928,6 +928,16 @@ static int readerinput_get_utf8_convlen(xmlreaderinput *readerinput)
 {
     encoded_buffer *buffer = &readerinput->buffer->encoded;
     int len = buffer->written;
+#ifdef __LIBERNT__
+    const unsigned char *data = (const unsigned char *)buffer->data;
+    int start = len, trail;
+
+    /* the last char is left for the next read when some of its bytes are missing */
+    while (start && len - start < 3 && (data[start - 1] & 0xc0) == 0x80) start--;
+    if (!start || data[start - 1] < 0xc0) return len;
+    trail = data[start - 1] >= 0xf0 ? 3 : data[start - 1] >= 0xe0 ? 2 : 1;
+    return len - start < trail ? start - 1 : len;
+#else
 
     assert(len);
 
@@ -939,6 +949,7 @@ static int readerinput_get_utf8_convlen(xmlreaderinput *readerinput)
         ;
 
     return len;
+#endif
 }
 
 /* Returns byte length of complete char sequence for buffer code page,
@@ -969,7 +980,12 @@ static void readerinput_shrinkraw(xmlreaderinput *readerinput, int len)
         len = readerinput_get_convlen(readerinput);
 
     assert(len >= 0);
+#ifdef __LIBERNT__
+    assert(buffer->cur + len <= buffer->written);
+    memmove(buffer->data, buffer->data + buffer->cur + len, buffer->written - buffer->cur - len);
+#else
     memmove(buffer->data, buffer->data + buffer->cur + (buffer->written - len), len);
+#endif
     /* everything below cur is lost too */
     buffer->written -= len + buffer->cur;
     /* after this point we don't need cur offset really,
@@ -1039,6 +1055,10 @@ static void readerinput_switchencoding(xmlreaderinput *readerinput, xml_encoding
         ptr[dest_len] = 0;
         dest->written += dest_len*sizeof(WCHAR);
     }
+#ifdef __LIBERNT__
+    /* the declaration can need another read, which must not convert the same data again */
+    readerinput_shrinkraw(readerinput, len);
+#endif
 
     fixup_buffer_cr(dest, 0);
 }
@@ -1176,6 +1196,13 @@ static BOOL reader_at_nul(xmlreader *reader, BOOL input_end)
     if (*reader_get_ptr(reader) || is_reader_pending(reader))
         return FALSE;
     return (buffer->cur >= buffer->written / sizeof(WCHAR)) == input_end;
+}
+
+/* a node stays unfinished only while the stream has more data to come */
+static HRESULT reader_unfinished_node(xmlreader *reader, HRESULT input_end)
+{
+    if (is_reader_pending(reader)) return S_OK;
+    return reader_at_nul(reader, TRUE) ? input_end : WC_E_XMLCHARACTER;
 }
 #endif
 
@@ -1456,10 +1483,17 @@ static HRESULT reader_parse_comment(xmlreader *reader)
     {
         if (ptr[0] == '-')
         {
+#ifdef __LIBERNT__
+            if (!reader_cmp(reader, L"--"))
+            {
+                if (!reader_cmp(reader, L"-->"))
+                {
+#else
             if (ptr[1] == '-')
             {
                 if (ptr[2] == '>')
                 {
+#endif
                     strval value;
 
                     reader_init_strvalue(start, reader_get_cur(reader)-start, &value);
@@ -1479,10 +1513,18 @@ static HRESULT reader_parse_comment(xmlreader *reader)
         }
 
         reader_skipn(reader, 1);
+#ifdef __LIBERNT__
+        ptr = reader_get_ptr(reader);
+#else
         ptr++;
+#endif
     }
 
+#ifdef __LIBERNT__
+    return reader_unfinished_node(reader, WC_E_COMMENT);
+#else
     return S_OK;
+#endif
 }
 
 /* [13] PubidChar ::= #x20 | #xD | #xA | [a-zA-Z0-9] | [-'()+,./:=?;!*#@$_%] */
@@ -1663,7 +1705,11 @@ static HRESULT reader_parse_pi(xmlreader *reader)
     {
         if (ptr[0] == '?')
         {
+#ifdef __LIBERNT__
+            if (!reader_cmp(reader, L"?>"))
+#else
             if (ptr[1] == '>')
+#endif
             {
                 UINT cur = reader_get_cur(reader);
                 strval value;
@@ -1693,7 +1739,11 @@ static HRESULT reader_parse_pi(xmlreader *reader)
         ptr = reader_get_ptr(reader);
     }
 
+#ifdef __LIBERNT__
+    return reader_unfinished_node(reader, WC_E_PI);
+#else
     return S_OK;
+#endif
 }
 
 /* This one is used to parse significant whitespace nodes, like in Misc production */
@@ -2026,6 +2076,10 @@ static HRESULT reader_parse_qname(xmlreader *reader, strval *prefix, strval *loc
         }
     }
 
+#ifdef __LIBERNT__
+    if (reader_at_nul(reader, TRUE)) return NC_E_QNAMECHARACTER;
+
+#endif
     if (prefix->len)
         TRACE("qname %s:%s\n", debug_strval(reader, prefix), debug_strval(reader, local));
     else
@@ -2110,7 +2164,11 @@ static HRESULT reader_parse_reference(xmlreader *reader)
                 else if ((*ptr >= 'A' && *ptr <= 'F'))
                     ch = ch*16 + *ptr - 'A' + 10;
                 else
+#ifdef __LIBERNT__
+                    return WC_E_SEMICOLON;
+#else
                     return ch ? WC_E_SEMICOLON : WC_E_HEXDIGIT;
+#endif
                 reader_skipn(reader, 1);
                 ptr = reader_get_ptr(reader);
             }
@@ -2126,7 +2184,11 @@ static HRESULT reader_parse_reference(xmlreader *reader)
                     ptr = reader_get_ptr(reader);
                 }
                 else
+#ifdef __LIBERNT__
+                    return WC_E_SEMICOLON;
+#else
                     return ch ? WC_E_SEMICOLON : WC_E_DIGIT;
+#endif
             }
         }
 
@@ -2155,6 +2217,9 @@ static HRESULT reader_parse_reference(xmlreader *reader)
         if (FAILED(hr)) return hr;
 
         ptr = reader_get_ptr(reader);
+#ifdef __LIBERNT__
+        if (reader_at_nul(reader, TRUE)) return WC_E_NAMECHARACTER;
+#endif
         if (*ptr != ';') return WC_E_SEMICOLON;
 
         /* predefined entities resolve to a single character */
@@ -2221,6 +2286,9 @@ static HRESULT reader_parse_attvalue(xmlreader *reader, strval *value)
         ptr = reader_get_ptr(reader);
     }
 
+#ifdef __LIBERNT__
+    if (reader_at_nul(reader, TRUE)) return MX_E_INPUTEND;
+#endif
     return WC_E_QUOTE;
 }
 
@@ -2447,7 +2515,11 @@ static HRESULT reader_parse_cdata(xmlreader *reader)
 
     while (*ptr)
     {
+#ifdef __LIBERNT__
+        if (*ptr == ']' && !reader_cmp(reader, L"]]>"))
+#else
         if (*ptr == ']' && *(ptr+1) == ']' && *(ptr+2) == '>')
+#endif
         {
             strval value;
 
@@ -2469,7 +2541,11 @@ static HRESULT reader_parse_cdata(xmlreader *reader)
         }
     }
 
+#ifdef __LIBERNT__
+    return reader_unfinished_node(reader, WC_E_CDSECT);
+#else
     return S_OK;
+#endif
 }
 
 /* [14] CharData ::= [^<&]* - ([^<&]* ']]>' [^<&]*) */
@@ -2501,8 +2577,15 @@ static HRESULT reader_parse_chardata(xmlreader *reader)
     while (*ptr)
     {
         /* CDATA closing sequence ']]>' is not allowed */
+#ifdef __LIBERNT__
+        if (ptr[0] == ']' && !reader_cmp(reader, L"]]>"))
+#else
         if (ptr[0] == ']' && ptr[1] == ']' && ptr[2] == '>')
+#endif
             return WC_E_CDSECTEND;
+#ifdef __LIBERNT__
+        ptr = reader_get_ptr(reader);
+#endif
 
         /* Found next markup part */
         if (ptr[0] == '<')
@@ -2521,14 +2604,25 @@ static HRESULT reader_parse_chardata(xmlreader *reader)
         if (!is_wchar_space(*ptr)) reader->nodetype = XmlNodeType_Text;
 
         if (!reader_cmp(reader, L"&"))
+#ifdef __LIBERNT__
+        {
+            HRESULT hr = reader_parse_reference(reader);
+            if (FAILED(hr) && !is_reader_pending(reader)) return hr;
+        }
+#else
             reader_parse_reference(reader);
+#endif
         else
             reader_skipn(reader, 1);
 
         ptr = reader_get_ptr(reader);
     }
 
+#ifdef __LIBERNT__
+    return reader_unfinished_node(reader, MX_E_INPUTEND);
+#else
     return S_OK;
+#endif
 }
 
 /* [43] content ::= CharData? ((element | Reference | CDSect | PI | Comment) CharData?)* */
@@ -2640,7 +2734,9 @@ static HRESULT reader_parse_nextnode(xmlreader *reader)
                 hr = reader_parse_xmldecl(reader);
                 if (FAILED(hr)) return hr;
 
+#ifndef __LIBERNT__
                 readerinput_shrinkraw(reader->input, -1);
+#endif
                 reader->instate = XmlReadInState_Misc_DTD;
                 if (hr == S_OK) return hr;
             }

@@ -110,6 +110,7 @@ list(APPEND SOURCE
     ProcessIdToSessionId.c
     ProcessImageRename.c
     PipeRelisten.c
+    PipeTransactMoreData.c
     PipeZeroLengthRead.c
     WaitNamedPipeName.c
     DefaultActCtx.c
@@ -356,6 +357,7 @@ list(APPEND PCH_SKIP_SOURCE
     ../advapi32/svchlp.c
     FileSecurityCache.c
     MapViewOfFile3.c
+    SmartIoctl.c
     TokenExports.c
     testlist.c)
 

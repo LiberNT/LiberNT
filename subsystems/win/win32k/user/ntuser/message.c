@@ -1629,6 +1629,7 @@ co_IntPeekMessage( PMSG Msg,
     BOOL RunEvents;
     PUSER_MESSAGE Delegated;
     BOOLEAN Passed;
+    const INPUT_MESSAGE_SOURCE NoSource = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
 
     pti = PsGetCurrentThreadWin32Thread();
 
@@ -1810,11 +1811,7 @@ co_IntPeekMessage( PMSG Msg,
     while (TRUE);
 
 GotMessage:
-    if (pti->pClientInfo)
-    {
-        pti->pClientInfo->MsgSource.deviceType = IMDT_UNAVAILABLE;
-        pti->pClientInfo->MsgSource.originId = IMO_UNAVAILABLE;
-    }
+    UserSetMessageSource(pti, NoSource);
 GotHardwareMessage:
     /* Update the last message-queue access time */
     pti->pcti->timeLastRead = EngGetTickCount32();
@@ -1835,6 +1832,10 @@ co_IntWaitMessage( PWND Window,
 
     do
     {
+        /* New input ends the wait and stays for the caller, sent messages included */
+        if (pti->pcti->fsChangeBits & GetWakeMask(MsgFilterMin, MsgFilterMax))
+            return TRUE;
+
         if ( co_IntPeekMessage( &Msg,       // Dont reenter!
                                  Window,
                                  MsgFilterMin,

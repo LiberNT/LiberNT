@@ -614,6 +614,9 @@ typedef struct tagMSIFOLDER
     LPWSTR SourceShortPath;
     LPWSTR ResolvedTarget;
     LPWSTR ResolvedSource;
+#ifdef __LIBERNT__
+    WCHAR *InstalledTarget;
+#endif
     enum folder_state State;
     BOOL persistent;
 } MSIFOLDER;

@@ -201,6 +201,8 @@ NTAPI
 PDEVOBJ_vRelease(
     _Inout_ PPDEVOBJ ppdev)
 {
+    BOOL bUpdate = FALSE;
+
     /* Lock loader */
     EngAcquireSemaphore(ghsemPDEV);
 
@@ -248,6 +250,9 @@ PDEVOBJ_vRelease(
             return;
         }
 
+        /* Nothing else would free a removed device that was still in use at its removal */
+        bUpdate = ppdev->pGraphicsDevice != NULL && ppdev->pGraphicsDevice->bRemoved;
+
         SURFACE_vMoveRedirection(ppdev, NULL);
 
         /* Unload display driver */
@@ -259,6 +264,9 @@ PDEVOBJ_vRelease(
 
     /* Unlock loader */
     EngReleaseSemaphore(ghsemPDEV);
+
+    if (bUpdate)
+        UserQueueDisplayConfigurationUpdate();
 }
 
 BOOL
@@ -775,6 +783,7 @@ PDEVOBJ_CreateOrReuse(
     if (!ppdev)
     {
         ERR("failed to allocate a PDEV\n");
+        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -838,7 +847,6 @@ PDEVOBJ_CreateOrReuse(
     {
         ERR("Failed to enable PDEV!\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -851,7 +859,6 @@ PDEVOBJ_CreateOrReuse(
     {
         ERR("Failed to create surface\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
     SURFACE_ShareUnlockSurface(pSurface);
@@ -861,7 +868,6 @@ PDEVOBJ_CreateOrReuse(
     {
         ERR("Failed to enable DirectDraw\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -1083,6 +1089,7 @@ PDEVOBJ_bAttachDisplay(
     PPDEVOBJ ppdevDisplay, ppdevMeta;
     BOOL bSingle = pmdevOld->cDev == 1;
     BOOL bSuccess = FALSE;
+    DWORD StateFlags;
     ULONG i;
 
     ASSERT(pmdevOld->cDev != 0);
@@ -1096,6 +1103,7 @@ PDEVOBJ_bAttachDisplay(
 
     EngAcquireSemaphore(ppdevGlobal->hsemDevLock);
     EngAcquireSemaphore(ghsemPDEV);
+    StateFlags = pGraphicsDevice->StateFlags;
     /* A PDEV still open from before the display left was not disabled, and its mode is no longer set on the device */
     ppdevDisplay = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice),
                                          LDEV_DEVICE_DISPLAY, FALSE);
@@ -1153,6 +1161,8 @@ PDEVOBJ_bAttachDisplay(
     {
         PDEVOBJ_vRelease(ppdevDisplay);
     }
+    if (!bSuccess)
+        pGraphicsDevice->StateFlags = StateFlags;
     EngReleaseSemaphore(ghsemPDEV);
     EngReleaseSemaphore(ppdevGlobal->hsemDevLock);
 
@@ -1434,7 +1444,8 @@ PDEVOBJ_bMoveToDisplay(
     if (!gppdevDetached)
     {
         StateFlags = pGraphicsDevice->StateFlags;
-        ppdevNew = PDEVOBJ_Create(pGraphicsDevice, pdm, 0, LDEV_DEVICE_DISPLAY);
+        /* As for a display that joins, the mode of a PDEV still open is no longer set on the device */
+        ppdevNew = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, 0, LDEV_DEVICE_DISPLAY, FALSE);
         pGraphicsDevice->StateFlags = StateFlags;
         if (ppdevNew && PDEVOBJ_bExchangeDisplay(ppdev, ppdevNew))
         {
