@@ -125,6 +125,7 @@ typedef struct _MUP_MQC
     PFILE_OBJECT FileObject;
     PMUP_UNC LatestProvider;
     ERESOURCE QueryPathListLock;
+    KEVENT QueryAnswered;
     PMUP_PFX Prefix;
     NTSTATUS LatestStatus;
     LIST_ENTRY QueryPathList;
