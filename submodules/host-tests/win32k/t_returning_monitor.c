@@ -905,10 +905,10 @@ static VOID TestKeptOff(VOID)
     ULONG Changes;
 
     Start(2);
-    SetLost(2);
+    SetLost(6);
     Devices[1].bLeftThisSession = TRUE;
     Changes = SourceChanges[1];
-    SetLost(0);
+    SetLost(4);
     CheckDesktop("taken off for the session", 1);
     HOST_CHECK_MSG(SourceChanges[1] == Changes && !SourceOn[1], "a display taken off for the session stays off");
 }

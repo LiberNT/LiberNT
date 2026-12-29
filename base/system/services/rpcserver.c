@@ -18,6 +18,7 @@
 #include <pseh/pseh2.h>
 
 #include "handles.h"
+#include "startrules.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -1995,15 +1996,6 @@ RChangeServiceConfigW(
         return ERROR_INVALID_PARAMETER;
     }
 
-    /* Only drivers can be boot start or system start services */
-    if ((dwStartType == SERVICE_BOOT_START) ||
-        (dwStartType == SERVICE_SYSTEM_START))
-    {
-        if ((dwServiceType != SERVICE_KERNEL_DRIVER) &&
-            (dwServiceType != SERVICE_FILE_SYSTEM_DRIVER))
-            return ERROR_INVALID_PARAMETER;
-    }
-
     /* Check for invalid error control value */
     if ((dwErrorControl != SERVICE_NO_CHANGE) &&
         (dwErrorControl != SERVICE_ERROR_IGNORE) &&
@@ -2028,6 +2020,12 @@ RChangeServiceConfigW(
 
     /* Lock the service database exclusively */
     ScmLockDatabaseExclusive();
+
+    if (!ScmIsValidStartChange(lpService, dwServiceType, dwStartType))
+    {
+        ScmUnlockDatabase();
+        return ERROR_INVALID_PARAMETER;
+    }
 
     if (lpService->bDeleted)
     {

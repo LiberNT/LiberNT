@@ -8,6 +8,7 @@ extern void func_DocumentOrigin(void);
 extern void func_DocumentSafety(void);
 extern void func_ReferenceWhitespace(void);
 extern void func_SchemaCategoryRanges(void);
+extern void func_SchemaEncoding(void);
 extern void func_SchemaHexEscape(void);
 extern void func_SchemaLookahead(void);
 extern void func_SchemaQName(void);
@@ -28,6 +29,7 @@ const struct test winetest_testlist[] =
     { "DocumentSafety", func_DocumentSafety },
     { "ReferenceWhitespace", func_ReferenceWhitespace },
     { "SchemaCategoryRanges", func_SchemaCategoryRanges },
+    { "SchemaEncoding", func_SchemaEncoding },
     { "SchemaHexEscape", func_SchemaHexEscape },
     { "SchemaLookahead", func_SchemaLookahead },
     { "SchemaQName", func_SchemaQName },
