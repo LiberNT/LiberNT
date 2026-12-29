@@ -1019,25 +1019,23 @@ LdrpInitializePendingImport(
     return LdrpInitializeEntry(Import, Import->ProcessStaticImport ? LdrpProcessInitContext : NULL);
 }
 
-/* An outer load scheduled these imports; Windows runs their process attach before the importer's. */
 static
 NTSTATUS
-LdrpInitializePendingImports(
-    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry,
-    _In_reads_(Count) PLDR_DATA_TABLE_ENTRY *Scheduled,
-    _In_ ULONG Count)
+LdrpCollectImports(
+    _In_ PLDR_DDAG_NODE Owner,
+    _Outptr_result_buffer_maybenull_(*ImportCount) PLDR_DATA_TABLE_ENTRY **Imports,
+    _Out_ PULONG ImportCount)
 {
-    PLDR_DATA_TABLE_ENTRY *Imports = NULL;
     PSINGLE_LIST_ENTRY Tail, Link;
-    PLDRP_PENDING_IMPORT Pending;
     PLDR_DDAG_NODE Node;
     PLIST_ENTRY Module;
-    ULONG ImportCount = 0, Total = 0, i;
-    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Total = 0;
 
     ASSERT(LdrpInLdrInit || LdrpOwnsLoaderLock());
+    *Imports = NULL;
+    *ImportCount = 0;
     RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
-    Tail = LdrEntry->DdagNode->Dependencies.Tail;
+    Tail = Owner->Dependencies.Tail;
     if (Tail)
     {
         Link = Tail;
@@ -1051,8 +1049,8 @@ LdrpInitializePendingImports(
     }
     if (Total)
     {
-        Imports = RtlAllocateHeap(LdrpHeap, 0, Total * sizeof(*Imports));
-        if (!Imports)
+        *Imports = RtlAllocateHeap(LdrpHeap, 0, Total * sizeof(**Imports));
+        if (!*Imports)
         {
             RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
             return STATUS_NO_MEMORY;
@@ -1064,14 +1062,30 @@ LdrpInitializePendingImports(
             Node = CONTAINING_RECORD(Link, LDR_DEPENDENCY_RECORD, DependencyLink)->DependencyNode;
             for (Module = Node->Modules.Flink; Module != &Node->Modules; Module = Module->Flink)
             {
-                ASSERT(ImportCount < Total);
-                Imports[ImportCount++] = CONTAINING_RECORD(Module, LDR_DATA_TABLE_ENTRY, NodeModuleLink);
+                ASSERT(*ImportCount < Total);
+                (*Imports)[(*ImportCount)++] = CONTAINING_RECORD(Module, LDR_DATA_TABLE_ENTRY, NodeModuleLink);
             }
         } while (Link != Tail);
     }
     RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
-    ASSERT(ImportCount == Total);
+    ASSERT(*ImportCount == Total);
+    return STATUS_SUCCESS;
+}
 
+/* An outer load scheduled these imports; Windows runs their process attach before the importer's. */
+static
+NTSTATUS
+LdrpInitializePendingImports(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry,
+    _In_reads_(Count) PLDR_DATA_TABLE_ENTRY *Scheduled,
+    _In_ ULONG Count)
+{
+    PLDR_DATA_TABLE_ENTRY *Imports;
+    PLDRP_PENDING_IMPORT Pending;
+    ULONG ImportCount, i;
+    NTSTATUS Status;
+
+    Status = LdrpCollectImports(LdrEntry->DdagNode, &Imports, &ImportCount);
     for (i = 0; i < ImportCount && NT_SUCCESS(Status); i++)
         Status = LdrpInitializePendingImport(Imports[i], Scheduled, Count);
     for (Pending = *LdrpPendingImports(LdrEntry); Pending && NT_SUCCESS(Status); Pending = Pending->Next)
@@ -1079,6 +1093,75 @@ LdrpInitializePendingImports(
     if (Imports)
         RtlFreeHeap(LdrpHeap, 0, Imports);
     return Status;
+}
+
+/* A module that depends on one whose process attach is running stays pending, as on Windows. */
+static
+NTSTATUS
+LdrpInitializePendingNode(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry,
+    _Inout_ PBOOLEAN Blocked)
+{
+    PLDR_DDAG_NODE Node = LdrEntry->DdagNode;
+    PLIST_ENTRY ListHead = &NtCurrentPeb()->Ldr->InInitializationOrderModuleList, NextEntry;
+    PLDR_DATA_TABLE_ENTRY *Imports, Module;
+    PLDRP_PENDING_IMPORT Pending;
+    BOOLEAN NodeBlocked = FALSE;
+    ULONG ImportCount, i;
+    LDR_DDAG_STATE State;
+    NTSTATUS Status;
+
+    if (LdrEntry->Flags & LDRP_PROCESS_ATTACH_FAILED)
+        return STATUS_DLL_INIT_FAILED;
+    if (!LdrpIsInitializationPending(LdrEntry))
+    {
+        if (Node->State == LdrModulesInitializing)
+            *Blocked = TRUE;
+        return STATUS_SUCCESS;
+    }
+
+    State = Node->State;
+    WriteRelease((volatile LONG *)&Node->State, LdrModulesInitializing);
+    Status = LdrpCollectImports(Node, &Imports, &ImportCount);
+    for (i = 0; i < ImportCount && NT_SUCCESS(Status); i++)
+        Status = LdrpInitializePendingNode(Imports[i], &NodeBlocked);
+    if (Imports)
+        RtlFreeHeap(LdrpHeap, 0, Imports);
+    for (NextEntry = Node->Modules.Flink; NextEntry != &Node->Modules && NT_SUCCESS(Status); NextEntry = NextEntry->Flink)
+    {
+        Module = CONTAINING_RECORD(NextEntry, LDR_DATA_TABLE_ENTRY, NodeModuleLink);
+        for (Pending = *LdrpPendingImports(Module); Pending && NT_SUCCESS(Status); Pending = Pending->Next)
+            Status = LdrpInitializePendingNode(Pending->Target, &NodeBlocked);
+    }
+    ASSERT(Node->State == LdrModulesInitializing);
+    if (!NT_SUCCESS(Status) || NodeBlocked)
+    {
+        WriteRelease((volatile LONG *)&Node->State, State);
+        if (NodeBlocked)
+            *Blocked = TRUE;
+        return Status;
+    }
+
+    for (NextEntry = ListHead->Flink; NextEntry != ListHead && NT_SUCCESS(Status); NextEntry = NextEntry->Flink)
+    {
+        Module = CONTAINING_RECORD(NextEntry, LDR_DATA_TABLE_ENTRY, InInitializationOrderLinks);
+        if (Module->DdagNode == Node && (Module->Flags & LDRP_IMAGE_DLL) &&
+            !(Module->Flags & (LDRP_PROCESS_ATTACH_CALLED | LDRP_PROCESS_ATTACH_FAILED)))
+        {
+            Status = LdrpInitializeEntry(Module, Module->ProcessStaticImport ? LdrpProcessInitContext : NULL);
+        }
+    }
+    return Status;
+}
+
+NTSTATUS
+LdrpInitializePendingModule(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry)
+{
+    BOOLEAN Blocked = FALSE;
+
+    ASSERT(LdrpInLdrInit || LdrpOwnsLoaderLock());
+    return LdrpIsInitializationPending(LdrEntry) ? LdrpInitializePendingNode(LdrEntry, &Blocked) : STATUS_SUCCESS;
 }
 
 NTSTATUS

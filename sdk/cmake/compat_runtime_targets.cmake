@@ -429,6 +429,8 @@ set(COMPAT_RUNTIME_MODULES
     winusb
     windows_applicationmodel
     windows_data_pdf
+    windows_globalization
+    windows_graphics
     windows_security_authentication_onlineid
     windows_storage
     windows_system_profile_systemid
@@ -522,6 +524,8 @@ endif()
 # runtimes cannot see them, as "<loading module>=<loaded module>".
 set(COMPAT_RUNTIME_DYNAMIC_MODULES
     "activeds=adsnt"
+    "combase=windows_globalization"
+    "combase=windows_graphics"
     "uxtheme=lnttheme")
 
 if(MSVC)

@@ -11,6 +11,7 @@
 #define _VCRT_X86_INTRINSICS 1
 #define _VCRT_AMD64_INTRINSICS 1
 #define _INTRIN_H_
+#include <immintrin.h>
 
 /* winnt.h includes this file before it defines the base types the declarations below use */
 typedef char CHAR;

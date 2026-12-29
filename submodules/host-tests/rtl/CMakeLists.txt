@@ -92,11 +92,44 @@ rtl_fls_variant(rtl_fls_tsan)
 target_compile_options(rtl_fls_tsan PRIVATE -O1 -fsanitize=thread -fno-omit-frame-pointer)
 target_link_options(rtl_fls_tsan PRIVATE -fsanitize=thread)
 
+set(nt ${REACTOS_HOST_SOURCE_ROOT}/ntos)
+set(out ${CMAKE_CURRENT_BINARY_DIR})
+host_extract(${out}/floors.h SOURCE ${nt}/include/internal/ke_x.h
+    BLOCKS "#define KI_UNUSUAL_BOOST_SHIFT" "C_ASSERT(LOW_REALTIME_PRIORITY"
+    FUNCTIONS KiResourceBoost KiPriorityDecrement KiSetResourceBoost
+              KiGetUnflooredPriority KiUpdatePriorityFloor KiApplyPriorityFloor KiComputeNewPriority)
+host_extract(${out}/quantum.h SOURCE ${nt}/ke/schedule.c FUNCTIONS KiAdjustQuantumThread)
+host_extract(${out}/guarded.h SOURCE ${nt}/include/internal/ke_x.h
+    FUNCTIONS KiPublishMutexOwner KiGuardedMutexUnsafeContext KiGuardedMutexOwner KiTakeGuardedMutex KiGiveGuardedMutex
+              _KeAcquireGuardedMutexUnsafe _KeReleaseGuardedMutexUnsafe _KeAcquireGuardedMutex
+              _KeReleaseGuardedMutex _KeTryToAcquireGuardedMutex)
+host_extract(${out}/fast.h SOURCE ${nt}/ke/lockprim.c FROM "#define KI_FAST_MUTEX_SPIN_COUNT")
+host_extract(${out}/inline.h SOURCE ${nt}/include/internal/ex.h
+    FUNCTIONS ExpTakeFastMutex ExpReleaseFastMutexState _ExAcquireFastMutexUnsafe _ExReleaseFastMutexUnsafe
+              _ExAcquireFastMutex _ExReleaseFastMutex _ExTryToAcquireFastMutex)
+host_extract(${out}/resources.h SOURCE ${nt}/ex/exresource.c
+    BLOCKS "#define EXP_RESOURCE_TAG" "/* PUBLIC FUNCTIONS"
+    FUNCTIONS ExAcquireResourceExclusiveLite ExReleaseResourceForThreadLite ExConvertExclusiveToSharedLite
+              ExSetResourceOwnerPointerEx ExDisableResourceBoostLite)
+add_executable(lock_owner t_pushlock.c ${out}/guarded.h ${out}/quantum.h ${out}/floors.h ${out}/fast.h ${out}/inline.h ${out}/resources.h)
+target_compile_definitions(lock_owner PRIVATE LOCK_OWNER_TEST)
+target_include_directories(lock_owner PRIVATE ${out} ${HOSTWDK_DIR}/include)
+target_compile_features(lock_owner PRIVATE c_std_11)
+add_test(NAME ke.lock_owner COMMAND lock_owner)
+
 add_executable(rtl_assert t_assert.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/assert.c)
 target_include_directories(rtl_assert PRIVATE assert)
 target_compile_features(rtl_assert PRIVATE c_std_11)
 target_compile_options(rtl_assert PRIVATE -Wall -Wextra -Werror -g -O2)
 add_test(NAME rtl_assert COMMAND rtl_assert)
 set_tests_properties(rtl_assert PROPERTIES TIMEOUT 20)
+
+add_executable(rtl_sidhash t_sidhash.c)
+target_include_directories(rtl_sidhash PRIVATE sidhash ${REACTOS_HOST_SOURCE_ROOT})
+target_compile_features(rtl_sidhash PRIVATE c_std_11)
+target_compile_options(rtl_sidhash PRIVATE -Wall -Wextra -Werror -g -O1 -fno-builtin -fsanitize=address -fno-omit-frame-pointer)
+target_link_options(rtl_sidhash PRIVATE -fsanitize=address)
+add_test(NAME rtl_sidhash COMMAND rtl_sidhash)
+set_tests_properties(rtl_sidhash PROPERTIES TIMEOUT 20)
 
 host_c_test(NAME rtl.unicode_string_printfex SOURCE t_unicode_string_printfex.c TIMEOUT 20)

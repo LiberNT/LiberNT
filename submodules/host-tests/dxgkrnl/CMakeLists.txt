@@ -163,3 +163,4 @@ host_c_test(NAME dxgkrnl.resident_placement SOURCE t_resident_placement.c COMPON
                     ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/submit_reservation_core.c)
 host_c_test(NAME dxgkrnl.primary_reuse SOURCE t_primary_reuse.c COMPONENT dxgkrnl
             SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/present_queue_core.c)
+host_c_test(NAME dxgkrnl.hdgfx_flip SOURCE t_hdgfx_flip.c COMPONENT hdgfx)

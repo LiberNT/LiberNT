@@ -464,12 +464,10 @@ USBSTOR_HandleInternalDeviceControl(
         case SRB_FUNCTION_FLUSH:
         case SRB_FUNCTION_FLUSH_QUEUE:
         {
-            // wait for pending requests to finish
-            USBSTOR_QueueWaitForPendingRequests(PDODeviceExtension->LowerDeviceObject);
-
-            Request->SrbStatus = SRB_STATUS_SUCCESS;
-            Status = STATUS_SUCCESS;
-            break;
+            Request->SrbStatus = SRB_STATUS_PENDING;
+            USBSTOR_QueueAddIrp(PDODeviceExtension->LowerDeviceObject, Irp);
+            IoReleaseRemoveLock(&PDODeviceExtension->RemoveLock, Irp);
+            return STATUS_PENDING;
         }
         default:
         {

@@ -9,3 +9,4 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/vhdmp_flush_code.h
 host_c_test(NAME vhdmp.flush_ordering SOURCE t_flush_ordering.c COMPONENT vhdmp
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/vhdmp_flush_code.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+host_c_test(NAME vhdmp.port_count SOURCE t_port_count.c COMPONENT vhdmp)

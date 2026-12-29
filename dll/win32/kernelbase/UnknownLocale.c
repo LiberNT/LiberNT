@@ -159,7 +159,7 @@ ParseUnknownLocaleName(
 
     ASSERT(Locale->Name[Total] == UNICODE_NULL);
     ASSERT(Locale->Language[0] != UNICODE_NULL);
-    return TRUE;
+    return _wcsicmp(Locale->Name, L"x-none") != 0;
 }
 
 BOOL

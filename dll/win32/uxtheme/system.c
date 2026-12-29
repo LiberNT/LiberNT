@@ -204,6 +204,10 @@ static void UXTHEME_LoadTheme(void)
                                     szCurrentColor[0]?szCurrentColor:NULL,
                                     szCurrentSize[0]?szCurrentSize:NULL,
                                     &pt);
+#ifdef __LIBERNT__
+        if (hr == E_PROP_ID_UNSUPPORTED)
+            hr = MSSTYLES_OpenThemeFile(szCurrentTheme, NULL, NULL, &pt);
+#endif
         if(FAILED(hr)) {
             bThemeActive = FALSE;
             szCurrentTheme[0] = '\0';

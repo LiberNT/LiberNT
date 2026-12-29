@@ -427,10 +427,14 @@ TCPDisconnect(PCONNECTION_ENDPOINT Connection, UINT Flags, PLARGE_INTEGER Timeou
     UNREFERENCED_PARAMETER(ReturnInfo);
     LOCK_TCPIP_CORE();
     LockObject(Connection);
+    ASSERT(LibTCPCoreHeld());
+    ASSERT_TCPIP_OBJECT_LOCKED(Connection);
     if (Context && ((PIRP)Context)->Cancel)
         Status = STATUS_CANCELLED;
-    else if (!Connection->SocketContext || Connection->Closing)
+    else if (Connection->Closing)
         Status = STATUS_INVALID_CONNECTION;
+    else if (!Connection->SocketContext)
+        Status = Flags == TDI_DISCONNECT_RELEASE && Connection->SendShutdown ? STATUS_SUCCESS : STATUS_INVALID_CONNECTION;
     else if (Flags & TDI_DISCONNECT_ABORT)
     {
         StreamAbort(Connection, Connection->SocketContext, STATUS_CONNECTION_RESET);

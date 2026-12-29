@@ -9,6 +9,7 @@ LiberNT is a free NT operating system. It is a fork of ReactOS with extensive ch
 - Target architectures: amd64, i386 and arm64, with RISC-V64/PPC in progress.
 - Windows 11 is the compatibility reference.
 - A subdirectory can have its own `AGENTS.md`; its rules add to these for that subtree. The kernel has one for the memory manager.
+- `docs/README.md` lists the pages that explain how the parts work together. Read the page of the area you change.
 
 ### How LiberNT differs from ReactOS
 
@@ -301,6 +302,12 @@ Apply these rules equally to new code, features and bug fixes.
  * COPYRIGHT:   Copyright <year> LiberNT
  */
 ```
+
+## Documentation
+
+- `docs/` holds the general logic: the rules that several files share, such as a lock order, a state machine or a start order. A comment in the code explains only the line or function it stands at. `docs/README.md` says how to write a page.
+- A change that alters a rule described in `docs/` updates that page in the same commit. A new rule that several files have to follow gets a page.
+- Check every statement against the source before you write it, and mark a known gap as a gap.
 
 ## Changes and commits
 

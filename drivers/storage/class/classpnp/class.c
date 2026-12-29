@@ -1466,7 +1466,7 @@ ClassDispatchPnp(
                                             "paging file removed, "
                                             "setting DO_POWER_PAGABLE\n",
                                             DeviceObject, Irp));
-                                SET_FLAG(DeviceObject->Flags, DO_POWER_PAGABLE);
+                                InterlockedOr((PLONG)&DeviceObject->Flags, DO_POWER_PAGABLE);
                                 setPagable = TRUE;
                             }
 
@@ -1496,7 +1496,7 @@ ClassDispatchPnp(
                                     TracePrint((TRACE_LEVEL_INFORMATION, TRACE_FLAG_PNP,  "ClassDispatchPnp (%p,%p): "
                                                 "Clearing PAGABLE bit\n",
                                                 DeviceObject, Irp));
-                                    CLEAR_FLAG(DeviceObject->Flags, DO_POWER_PAGABLE);
+                                    InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_POWER_PAGABLE);
 
 
                                 }
@@ -1513,7 +1513,7 @@ ClassDispatchPnp(
                                 TracePrint((TRACE_LEVEL_INFORMATION, TRACE_FLAG_PNP,  "ClassDispatchPnp (%p,%p): Unsetting "
                                             "PAGABLE bit due to irp failure\n",
                                             DeviceObject, Irp));
-                                CLEAR_FLAG(DeviceObject->Flags, DO_POWER_PAGABLE);
+                                InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_POWER_PAGABLE);
                                 setPagable = FALSE;
                             }
 
@@ -1571,7 +1571,7 @@ ClassDispatchPnp(
                                             "hiber file removed, "
                                             "setting DO_POWER_PAGABLE\n",
                                             DeviceObject, Irp));
-                                SET_FLAG(DeviceObject->Flags, DO_POWER_PAGABLE);
+                                InterlockedOr((PLONG)&DeviceObject->Flags, DO_POWER_PAGABLE);
                                 setPagable = TRUE;
                             }
 
@@ -1584,7 +1584,7 @@ ClassDispatchPnp(
                                 TracePrint((TRACE_LEVEL_INFORMATION, TRACE_FLAG_PNP,  "ClassDispatchPnp (%p,%p): Unsetting "
                                             "PAGABLE bit due to irp failure\n",
                                             DeviceObject, Irp));
-                                CLEAR_FLAG(DeviceObject->Flags, DO_POWER_PAGABLE);
+                                InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_POWER_PAGABLE);
                                 setPagable = FALSE;
                             }
 
@@ -1600,7 +1600,7 @@ ClassDispatchPnp(
                                 TracePrint((TRACE_LEVEL_INFORMATION, TRACE_FLAG_PNP,  "ClassDispatchPnp (%p,%p): "
                                             "Clearing PAGABLE bit\n",
                                             DeviceObject, Irp));
-                                CLEAR_FLAG(DeviceObject->Flags, DO_POWER_PAGABLE);
+                                InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_POWER_PAGABLE);
                             }
                         }
 
@@ -1637,7 +1637,7 @@ ClassDispatchPnp(
                                             "dump file removed, "
                                             "setting DO_POWER_PAGABLE\n",
                                             DeviceObject, Irp));
-                                SET_FLAG(DeviceObject->Flags, DO_POWER_PAGABLE);
+                                InterlockedOr((PLONG)&DeviceObject->Flags, DO_POWER_PAGABLE);
                                 setPagable = TRUE;
                             }
 
@@ -1650,7 +1650,7 @@ ClassDispatchPnp(
                                 TracePrint((TRACE_LEVEL_INFORMATION, TRACE_FLAG_PNP,  "ClassDispatchPnp (%p,%p): Unsetting "
                                             "PAGABLE bit due to irp failure\n",
                                             DeviceObject, Irp));
-                                CLEAR_FLAG(DeviceObject->Flags, DO_POWER_PAGABLE);
+                                InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_POWER_PAGABLE);
                                 setPagable = FALSE;
                             }
 
@@ -1666,7 +1666,7 @@ ClassDispatchPnp(
                                 TracePrint((TRACE_LEVEL_INFORMATION, TRACE_FLAG_PNP,  "ClassDispatchPnp (%p,%p): "
                                             "Clearing PAGABLE bit\n",
                                             DeviceObject, Irp));
-                                CLEAR_FLAG(DeviceObject->Flags, DO_POWER_PAGABLE);
+                                InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_POWER_PAGABLE);
                             }
                         }
 
@@ -5808,7 +5808,7 @@ ClassInterpretSenseInfo(
                             // and volume needs verification.
                             //
 
-                            SET_FLAG(Fdo->Flags, DO_VERIFY_VOLUME);
+                            InterlockedOr((PLONG)&Fdo->Flags, DO_VERIFY_VOLUME);
 
                             *Status = STATUS_VERIFY_REQUIRED;
                             retry = FALSE;

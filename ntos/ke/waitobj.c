@@ -139,7 +139,7 @@ KiArmThreadWaitTimer(
     if (Timer->DueTime.QuadPart == 0)
     {
         KiReleaseDispatcherObject(&Timer->Header);
-        Thread->TimerActive = FALSE;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
         return FALSE;
     }
 
@@ -161,7 +161,7 @@ KiArmThreadWaitTimer(
         ASSERT(TimerBlock->WaitListEntry.Flink != NULL);
         KiUnlinkWaitBlock(TimerBlock);
         KiReleaseDispatcherObject(&Timer->Header);
-        Thread->TimerActive = FALSE;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
         return FALSE;
     }
 
@@ -209,7 +209,7 @@ KeWaitForSingleObject(
     PKWAIT_BLOCK TimerBlock = &Thread->WaitBlock[TIMER_WAIT_BLOCK];
     PLARGE_INTEGER OriginalDueTime = Timeout;
     LARGE_INTEGER DueTime, NewDueTime;
-    BOOLEAN Swappable;
+    BOOLEAN Satisfied, Swappable;
     NTSTATUS Status;
     LONG_PTR WaitStatus;
 
@@ -225,7 +225,7 @@ KeWaitForSingleObject(
          */
         if (Thread->WaitNext)
         {
-            Thread->WaitNext = FALSE;
+            KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
         }
         else
         {
@@ -306,7 +306,7 @@ KeWaitForSingleObject(
             }
         }
 
-        Thread->Alertable = Alertable;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_ALERTABLE_BIT, Alertable);
         Thread->WaitMode = WaitMode;
         Thread->WaitReason = (UCHAR)WaitReason;
         Thread->WaitListEntry.Flink = NULL;
@@ -318,9 +318,12 @@ KeWaitForSingleObject(
         {
             KiEndThreadWait(Thread);
             Thread->WaitBlockList = NULL;
+            Satisfied = (BOOLEAN)(Thread->WaitRegister.State == KI_WAIT_SATISFIED);
+            WaitStatus = Thread->WaitStatus;
+            /* A kernel APC that runs here may wait itself, and that wait uses the same fields of the thread */
             KxExitDispatcherForRetry(Thread);
-            if (Thread->WaitRegister.State == KI_WAIT_SATISFIED)
-                return Thread->WaitStatus;
+            if (Satisfied)
+                return (NTSTATUS)WaitStatus;
             if ((Timeout != NULL) && (DueTime.QuadPart != 0))
             {
                 Timeout = KiRecalculateDueTime(OriginalDueTime,
@@ -375,7 +378,7 @@ KeWaitForMultipleObjects(
     PKWAIT_BLOCK TimerBlock = &Thread->WaitBlock[TIMER_WAIT_BLOCK];
     PLARGE_INTEGER OriginalDueTime = Timeout;
     LARGE_INTEGER DueTime, NewDueTime;
-    BOOLEAN Swappable, AllSignalled, Poll;
+    BOOLEAN Satisfied, Swappable, AllSignalled, Poll;
     NTSTATUS Status;
     LONG_PTR WaitStatus;
     ULONG Index;
@@ -409,7 +412,7 @@ KeWaitForMultipleObjects(
     {
         if (Thread->WaitNext)
         {
-            Thread->WaitNext = FALSE;
+            KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
         }
         else
         {
@@ -430,7 +433,7 @@ KeWaitForMultipleObjects(
         Thread->WaitBlockList = WaitBlockArray;
         Thread->WaitStatus = STATUS_WAIT_0;
         Thread->WaitBlockCount = 0;
-        Thread->TimerActive = FALSE;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
         TimerBlock->WaitListEntry.Flink = NULL;
         TimerBlock->WaitListEntry.Blink = NULL;
 
@@ -550,7 +553,7 @@ KeWaitForMultipleObjects(
             }
         }
 
-        Thread->Alertable = Alertable;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_ALERTABLE_BIT, Alertable);
         Thread->WaitMode = WaitMode;
         Thread->WaitReason = (UCHAR)WaitReason;
         Thread->WaitListEntry.Flink = NULL;
@@ -561,9 +564,12 @@ KeWaitForMultipleObjects(
         {
             KiEndThreadWait(Thread);
             Thread->WaitBlockList = NULL;
+            Satisfied = (BOOLEAN)(Thread->WaitRegister.State == KI_WAIT_SATISFIED);
+            WaitStatus = Thread->WaitStatus;
+            /* A kernel APC that runs here may wait itself, and that wait uses the same fields of the thread */
             KxExitDispatcherForRetry(Thread);
-            if (Thread->WaitRegister.State == KI_WAIT_SATISFIED)
-                return Thread->WaitStatus;
+            if (Satisfied)
+                return (NTSTATUS)WaitStatus;
             if ((Timeout != NULL) && (DueTime.QuadPart != 0))
             {
                 Timeout = KiRecalculateDueTime(OriginalDueTime,
@@ -617,7 +623,7 @@ KeDelayExecutionThread(
     {
         if (Thread->WaitNext)
         {
-            Thread->WaitNext = FALSE;
+            KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
         }
         else
         {
@@ -649,14 +655,14 @@ KeDelayExecutionThread(
         if (!KiArmThreadWaitTimer(Thread, Interval, WaitMode, &DueTime))
         {
             /* Nothing left to wait for; give the processor up and come back */
-            Thread->TimerActive = FALSE;
+            KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
             Thread->WaitBlockList = NULL;
             KiExitDispatcher(Thread->WaitIrql);
             KiYieldDelayExecution();
             return STATUS_SUCCESS;
         }
 
-        Thread->Alertable = Alertable;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_ALERTABLE_BIT, Alertable);
         Thread->WaitMode = WaitMode;
         Thread->WaitReason = DelayExecution;
         Thread->WaitListEntry.Flink = NULL;
@@ -760,14 +766,14 @@ KeWaitForAlertByThreadId(
         {
             if (!KiArmThreadWaitTimer(Thread, Timeout, WaitMode, &DueTime))
             {
-                Thread->TimerActive = FALSE;
+                KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
                 Thread->WaitBlockList = NULL;
                 KiExitDispatcher(Thread->WaitIrql);
                 return STATUS_TIMEOUT;
             }
         }
 
-        Thread->Alertable = FALSE;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_ALERTABLE_BIT, FALSE);
         Thread->WaitMode = WaitMode;
         Thread->WaitReason = WrAlertByThreadId;
         Thread->WaitListEntry.Flink = NULL;
