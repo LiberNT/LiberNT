@@ -38,7 +38,8 @@ LntButtonAt(POINT Point, RECT *Button)
 /* The release that LntSkipButtonPress leaves in the queue for a hook to take out as it is read. Each thread, and each
    source file that includes this, has its own: a second skip on the same thread replaces one that is still waiting. */
 /* FIXME: a module that unloads with a hook still installed leaves the hook pointing into unloaded code; nothing pins the module */
-/* FIXME: an entry of a thread that exits with its hook installed stays in use until that thread ID skips again */
+/* FIXME: a hook that an exited thread left installed is not unhooked when its entry is reclaimed, because Windows' handling of it at thread exit is not verified */
+/* FIXME: a thread that takes the ID of an exited thread still listed here unhooks that thread's stale hook on its first skip */
 /* FIXME: when every entry is in use, LntSkipButtonPress returns without taking the press out of the queue */
 #define LNT_SKIP_ENTRIES 16
 
@@ -54,7 +55,31 @@ typedef struct LNT_SKIP_ENTRY
 static SRWLOCK LntSkipLock = SRWLOCK_INIT;
 static LNT_SKIP_ENTRY LntSkipEntries[LNT_SKIP_ENTRIES];
 
-/* Caller holds LntSkipLock. Finds the entry of the calling thread, or takes a free one for it when Claim is set. */
+/* Caller holds LntSkipLock */
+static inline VOID
+LntSkipRelease(LNT_SKIP_ENTRY *Entry)
+{
+    Entry->Thread = 0;
+    Entry->Busy = FALSE;
+    Entry->Hook = NULL;
+    Entry->Target = NULL;
+    Entry->Release = 0;
+}
+
+static inline BOOL
+LntSkipAlive(DWORD Thread)
+{
+    HANDLE Handle = OpenThread(SYNCHRONIZE, FALSE, Thread);
+    BOOL Alive;
+
+    if (!Handle)
+        return GetLastError() != ERROR_INVALID_PARAMETER;
+    Alive = WaitForSingleObject(Handle, 0) != WAIT_OBJECT_0;
+    CloseHandle(Handle);
+    return Alive;
+}
+
+/* Caller holds LntSkipLock. Finds the entry of the calling thread, or with Claim takes a free or exited thread's entry. */
 static inline LNT_SKIP_ENTRY *
 LntSkipFind(BOOL Claim)
 {
@@ -66,24 +91,19 @@ LntSkipFind(BOOL Claim)
     {
         if (LntSkipEntries[i].Thread == Thread)
             return &LntSkipEntries[i];
-        if (!Free && !LntSkipEntries[i].Thread)
+    }
+    if (!Claim)
+        return NULL;
+    for (i = 0; i < LNT_SKIP_ENTRIES && !Free; i++)
+    {
+        if (!LntSkipEntries[i].Thread || !LntSkipAlive(LntSkipEntries[i].Thread))
             Free = &LntSkipEntries[i];
     }
-    if (!Claim || !Free)
+    if (!Free)
         return NULL;
+    LntSkipRelease(Free);
     Free->Thread = Thread;
     return Free;
-}
-
-/* Caller holds LntSkipLock */
-static inline VOID
-LntSkipRelease(LNT_SKIP_ENTRY *Entry)
-{
-    Entry->Thread = 0;
-    Entry->Busy = FALSE;
-    Entry->Hook = NULL;
-    Entry->Target = NULL;
-    Entry->Release = 0;
 }
 
 static inline BOOL
