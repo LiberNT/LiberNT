@@ -7,7 +7,9 @@
 
 #include <atlbase.h>
 #include <atlcom.h>
+#include <atlsimpcoll.h>
 #include "cabinet.h"
+#include "cabinet_res.h"
 #include <shldisp.h>
 #include <shlguid.h>
 #include <propvarutil.h>
@@ -20,9 +22,71 @@ class CCabinetAutomation :
 public:
     CCabinetWindow *m_Window;
     IExplorerBrowser *m_Browser;
+    CComBSTR m_StatusText;
+    CSimpleMap<CComBSTR, CComVariant> m_Properties;
+    int m_ToolBar;
+    VARIANT_BOOL m_MenuBar, m_AddressBar, m_Resizable, m_Offline, m_Silent;
+    VARIANT_BOOL m_RegisterAsBrowser, m_RegisterAsDropTarget, m_TheaterMode, m_FullScreen;
 
-    CCabinetAutomation() : m_Window(NULL), m_Browser(NULL)
+    CCabinetAutomation() :
+        m_Window(NULL), m_Browser(NULL), m_ToolBar(0), m_MenuBar(VARIANT_TRUE), m_AddressBar(VARIANT_TRUE),
+        m_Resizable(VARIANT_TRUE), m_Offline(VARIANT_FALSE), m_Silent(VARIANT_FALSE),
+        m_RegisterAsBrowser(VARIANT_FALSE), m_RegisterAsDropTarget(VARIANT_TRUE), m_TheaterMode(VARIANT_FALSE),
+        m_FullScreen(VARIANT_FALSE)
     {
+    }
+
+    HRESULT GetSwitch(VARIANT_BOOL current, VARIANT_BOOL *value)
+    {
+        if (!value)
+            return E_POINTER;
+        *value = current;
+        return S_OK;
+    }
+
+    HRESULT PutSwitch(VARIANT_BOOL *current, VARIANT_BOOL value)
+    {
+        *current = value ? VARIANT_TRUE : VARIANT_FALSE;
+        return S_OK;
+    }
+
+    HRESULT HideBar(VARIANT_BOOL *current, VARIANT_BOOL value)
+    {
+        if (!value)
+            *current = VARIANT_FALSE;
+        return S_OK;
+    }
+
+    HRESULT UpdateFullScreen()
+    {
+        if (!m_Window)
+            return E_FAIL;
+        m_Window->SetFullScreen(m_TheaterMode || m_FullScreen);
+        return S_OK;
+    }
+
+    HRESULT GetSelf(IDispatch **object)
+    {
+        if (!object)
+            return E_POINTER;
+        *object = static_cast<IWebBrowser2 *>(this);
+        AddRef();
+        return S_OK;
+    }
+
+    int FindProperty(PCWSTR name)
+    {
+        for (int i = 0; i < m_Properties.GetSize(); i++)
+        {
+            if (!wcscmp(m_Properties.GetKeyAt(i), name))
+                return i;
+        }
+        return -1;
+    }
+
+    HRESULT Travel(int delta)
+    {
+        return m_Window ? m_Window->NavigateHistory(m_Browser, delta) : E_FAIL;
     }
 
     HWND Window()
@@ -98,10 +162,10 @@ public:
         return E_NOINTERFACE;
     }
 
-    STDMETHOD(GoBack)() override { return E_NOTIMPL; }
-    STDMETHOD(GoForward)() override { return E_NOTIMPL; }
-    STDMETHOD(GoHome)() override { return E_NOTIMPL; }
-    STDMETHOD(GoSearch)() override { return E_NOTIMPL; }
+    STDMETHOD(GoBack)() override { return Travel(-1); }
+    STDMETHOD(GoForward)() override { return Travel(1); }
+    STDMETHOD(GoHome)() override { return S_FALSE; }
+    STDMETHOD(GoSearch)() override { return S_FALSE; }
 
     STDMETHOD(Navigate)(BSTR URL, VARIANT *Flags, VARIANT *TargetFrameName, VARIANT *PostData, VARIANT *Headers) override
     {
@@ -129,9 +193,16 @@ public:
 
     STDMETHOD(Refresh2)(VARIANT *Level) override { return Refresh(); }
     STDMETHOD(Stop)() override { return S_OK; }
-    STDMETHOD(get_Application)(IDispatch **ppDisp) override { return E_NOTIMPL; }
-    STDMETHOD(get_Parent)(IDispatch **ppDisp) override { return E_NOTIMPL; }
-    STDMETHOD(get_Container)(IDispatch **ppDisp) override { return E_NOTIMPL; }
+    STDMETHOD(get_Application)(IDispatch **ppDisp) override { return GetSelf(ppDisp); }
+    STDMETHOD(get_Parent)(IDispatch **ppDisp) override { return GetSelf(ppDisp); }
+
+    STDMETHOD(get_Container)(IDispatch **ppDisp) override
+    {
+        if (!ppDisp)
+            return E_POINTER;
+        *ppDisp = NULL;
+        return S_OK;
+    }
 
     STDMETHOD(get_Document)(IDispatch **ppDisp) override
     {
@@ -155,7 +226,13 @@ public:
         return S_OK;
     }
 
-    STDMETHOD(get_Type)(BSTR *Type) override { return E_NOTIMPL; }
+    STDMETHOD(get_Type)(BSTR *Type) override
+    {
+        if (!Type)
+            return E_POINTER;
+        *Type = NULL;
+        return E_NOINTERFACE;
+    }
 
     STDMETHOD(get_Left)(LONG *pl) override
     {
@@ -242,10 +319,58 @@ public:
         return hwnd && PostMessageW(hwnd, WM_CLOSE, 0, 0) ? S_OK : E_FAIL;
     }
 
-    STDMETHOD(ClientToWindow)(int *pcx, int *pcy) override { return E_NOTIMPL; }
-    STDMETHOD(PutProperty)(BSTR Property, VARIANT vtValue) override { return E_NOTIMPL; }
-    STDMETHOD(GetProperty)(BSTR Property, VARIANT *pvtValue) override { return E_NOTIMPL; }
-    STDMETHOD(get_Name)(BSTR *Name) override { return E_NOTIMPL; }
+    STDMETHOD(ClientToWindow)(int *pcx, int *pcy) override
+    {
+        if (!pcx || !pcy)
+            return E_POINTER;
+        if (!m_Window)
+            return E_FAIL;
+        *pcy += m_Window->BrowseAreaTop();
+        return S_OK;
+    }
+
+    STDMETHOD(PutProperty)(BSTR Property, VARIANT vtValue) override
+    {
+        CComVariant value;
+        HRESULT hr;
+        int index;
+
+        if (!Property)
+            return E_INVALIDARG;
+        hr = value.Copy(&vtValue);
+        if (FAILED(hr))
+            return hr;
+        index = FindProperty(Property);
+        if (index >= 0)
+            return m_Properties.GetValueAt(index).Copy(&value);
+        return m_Properties.Add(CComBSTR(Property), value) ? S_OK : E_OUTOFMEMORY;
+    }
+
+    STDMETHOD(GetProperty)(BSTR Property, VARIANT *pvtValue) override
+    {
+        int index;
+
+        if (!pvtValue)
+            return E_POINTER;
+        VariantInit(pvtValue);
+        if (!Property)
+            return E_INVALIDARG;
+        index = FindProperty(Property);
+        return index < 0 ? S_OK : VariantCopy(pvtValue, &m_Properties.GetValueAt(index));
+    }
+
+    STDMETHOD(get_Name)(BSTR *Name) override
+    {
+        WCHAR text[64];
+
+        if (!Name)
+            return E_POINTER;
+        *Name = NULL;
+        if (!LoadStringW(CabinetModule(), IDS_CAB_TITLE, text, _countof(text)))
+            return E_FAIL;
+        *Name = SysAllocString(text);
+        return *Name ? S_OK : E_OUTOFMEMORY;
+    }
 
     STDMETHOD(get_HWND)(SHANDLE_PTR *pHWND) override
     {
@@ -277,16 +402,46 @@ public:
         return S_OK;
     }
 
-    STDMETHOD(get_StatusBar)(VARIANT_BOOL *pBool) override { return E_NOTIMPL; }
-    STDMETHOD(put_StatusBar)(VARIANT_BOOL Value) override { return E_NOTIMPL; }
-    STDMETHOD(get_StatusText)(BSTR *StatusText) override { return E_NOTIMPL; }
-    STDMETHOD(put_StatusText)(BSTR StatusText) override { return E_NOTIMPL; }
-    STDMETHOD(get_ToolBar)(int *Value) override { return E_NOTIMPL; }
-    STDMETHOD(put_ToolBar)(int Value) override { return E_NOTIMPL; }
-    STDMETHOD(get_MenuBar)(VARIANT_BOOL *Value) override { return E_NOTIMPL; }
-    STDMETHOD(put_MenuBar)(VARIANT_BOOL Value) override { return E_NOTIMPL; }
-    STDMETHOD(get_FullScreen)(VARIANT_BOOL *pbFullScreen) override { return E_NOTIMPL; }
-    STDMETHOD(put_FullScreen)(VARIANT_BOOL bFullScreen) override { return E_NOTIMPL; }
+    STDMETHOD(get_StatusBar)(VARIANT_BOOL *pBool) override { return GetSwitch(VARIANT_FALSE, pBool); }
+    STDMETHOD(put_StatusBar)(VARIANT_BOOL Value) override { return S_OK; }
+
+    STDMETHOD(get_StatusText)(BSTR *StatusText) override
+    {
+        if (!StatusText)
+            return E_POINTER;
+        *StatusText = SysAllocStringLen(m_StatusText, m_StatusText.Length());
+        return *StatusText ? S_OK : E_OUTOFMEMORY;
+    }
+
+    STDMETHOD(put_StatusText)(BSTR StatusText) override
+    {
+        m_StatusText = StatusText;
+        return StatusText && !m_StatusText ? E_OUTOFMEMORY : S_OK;
+    }
+
+    STDMETHOD(get_ToolBar)(int *Value) override
+    {
+        if (!Value)
+            return E_POINTER;
+        *Value = m_ToolBar;
+        return S_OK;
+    }
+
+    STDMETHOD(put_ToolBar)(int Value) override
+    {
+        m_ToolBar = Value;
+        return S_OK;
+    }
+
+    STDMETHOD(get_MenuBar)(VARIANT_BOOL *Value) override { return GetSwitch(m_MenuBar, Value); }
+    STDMETHOD(put_MenuBar)(VARIANT_BOOL Value) override { return HideBar(&m_MenuBar, Value); }
+    STDMETHOD(get_FullScreen)(VARIANT_BOOL *pbFullScreen) override { return GetSwitch(m_FullScreen, pbFullScreen); }
+
+    STDMETHOD(put_FullScreen)(VARIANT_BOOL bFullScreen) override
+    {
+        PutSwitch(&m_FullScreen, bFullScreen);
+        return UpdateFullScreen();
+    }
 
     STDMETHOD(Navigate2)(VARIANT *URL, VARIANT *Flags, VARIANT *TargetFrameName, VARIANT *PostData, VARIANT *Headers) override
     {
@@ -295,9 +450,25 @@ public:
         return Navigate(V_BSTR(URL), Flags, TargetFrameName, PostData, Headers);
     }
 
-    STDMETHOD(QueryStatusWB)(OLECMDID cmdID, OLECMDF *pcmdf) override { return E_NOTIMPL; }
-    STDMETHOD(ExecWB)(OLECMDID cmdID, OLECMDEXECOPT cmdexecopt, VARIANT *pvaIn, VARIANT *pvaOut) override { return E_NOTIMPL; }
-    STDMETHOD(ShowBrowserBar)(VARIANT *pvaClsid, VARIANT *pvarShow, VARIANT *pvarSize) override { return E_NOTIMPL; }
+    STDMETHOD(QueryStatusWB)(OLECMDID cmdID, OLECMDF *pcmdf) override
+    {
+        if (!pcmdf)
+            return E_POINTER;
+        *pcmdf = cmdID == OLECMDID_REFRESH ? OLECMDF_ENABLED : (OLECMDF)0;
+        return OLECMDERR_E_NOTSUPPORTED;
+    }
+
+    STDMETHOD(ExecWB)(OLECMDID cmdID, OLECMDEXECOPT cmdexecopt, VARIANT *pvaIn, VARIANT *pvaOut) override
+    {
+        switch (cmdID)
+        {
+            case OLECMDID_REFRESH: return Refresh();
+            case OLECMDID_STOP: return Stop();
+            default: return OLECMDERR_E_UNKNOWNGROUP;
+        }
+    }
+
+    STDMETHOD(ShowBrowserBar)(VARIANT *pvaClsid, VARIANT *pvarShow, VARIANT *pvarSize) override { return S_OK; }
 
     STDMETHOD(get_ReadyState)(READYSTATE *plReadyState) override
     {
@@ -307,20 +478,49 @@ public:
         return S_OK;
     }
 
-    STDMETHOD(get_Offline)(VARIANT_BOOL *pbOffline) override { return E_NOTIMPL; }
-    STDMETHOD(put_Offline)(VARIANT_BOOL bOffline) override { return E_NOTIMPL; }
-    STDMETHOD(get_Silent)(VARIANT_BOOL *pbSilent) override { return E_NOTIMPL; }
-    STDMETHOD(put_Silent)(VARIANT_BOOL bSilent) override { return E_NOTIMPL; }
-    STDMETHOD(get_RegisterAsBrowser)(VARIANT_BOOL *pbRegister) override { return E_NOTIMPL; }
-    STDMETHOD(put_RegisterAsBrowser)(VARIANT_BOOL bRegister) override { return E_NOTIMPL; }
-    STDMETHOD(get_RegisterAsDropTarget)(VARIANT_BOOL *pbRegister) override { return E_NOTIMPL; }
-    STDMETHOD(put_RegisterAsDropTarget)(VARIANT_BOOL bRegister) override { return E_NOTIMPL; }
-    STDMETHOD(get_TheaterMode)(VARIANT_BOOL *pbRegister) override { return E_NOTIMPL; }
-    STDMETHOD(put_TheaterMode)(VARIANT_BOOL bRegister) override { return E_NOTIMPL; }
-    STDMETHOD(get_AddressBar)(VARIANT_BOOL *Value) override { return E_NOTIMPL; }
-    STDMETHOD(put_AddressBar)(VARIANT_BOOL Value) override { return E_NOTIMPL; }
-    STDMETHOD(get_Resizable)(VARIANT_BOOL *Value) override { return E_NOTIMPL; }
-    STDMETHOD(put_Resizable)(VARIANT_BOOL Value) override { return E_NOTIMPL; }
+    STDMETHOD(get_Offline)(VARIANT_BOOL *pbOffline) override { return GetSwitch(m_Offline, pbOffline); }
+    STDMETHOD(put_Offline)(VARIANT_BOOL bOffline) override { return PutSwitch(&m_Offline, bOffline); }
+    STDMETHOD(get_Silent)(VARIANT_BOOL *pbSilent) override { return GetSwitch(m_Silent, pbSilent); }
+    STDMETHOD(put_Silent)(VARIANT_BOOL bSilent) override { return PutSwitch(&m_Silent, bSilent); }
+    STDMETHOD(get_RegisterAsBrowser)(VARIANT_BOOL *pbRegister) override
+    {
+        return GetSwitch(m_RegisterAsBrowser, pbRegister);
+    }
+
+    STDMETHOD(put_RegisterAsBrowser)(VARIANT_BOOL bRegister) override
+    {
+        return bRegister ? PutSwitch(&m_RegisterAsBrowser, bRegister) : E_FAIL;
+    }
+
+    STDMETHOD(get_RegisterAsDropTarget)(VARIANT_BOOL *pbRegister) override
+    {
+        return GetSwitch(m_RegisterAsDropTarget, pbRegister);
+    }
+
+    STDMETHOD(put_RegisterAsDropTarget)(VARIANT_BOOL bRegister) override
+    {
+        return PutSwitch(&m_RegisterAsDropTarget, bRegister);
+    }
+
+    STDMETHOD(get_TheaterMode)(VARIANT_BOOL *pbRegister) override { return GetSwitch(m_TheaterMode, pbRegister); }
+
+    STDMETHOD(put_TheaterMode)(VARIANT_BOOL bRegister) override
+    {
+        PutSwitch(&m_TheaterMode, bRegister);
+        return UpdateFullScreen();
+    }
+
+    STDMETHOD(get_AddressBar)(VARIANT_BOOL *Value) override { return GetSwitch(m_AddressBar, Value); }
+    STDMETHOD(put_AddressBar)(VARIANT_BOOL Value) override { return HideBar(&m_AddressBar, Value); }
+    STDMETHOD(get_Resizable)(VARIANT_BOOL *Value) override { return GetSwitch(m_Resizable, Value); }
+
+    STDMETHOD(put_Resizable)(VARIANT_BOOL Value) override
+    {
+        if (!m_Window)
+            return E_FAIL;
+        m_Window->SetResizable(Value != VARIANT_FALSE);
+        return PutSwitch(&m_Resizable, Value);
+    }
 
 BEGIN_COM_MAP(CCabinetAutomation)
     COM_INTERFACE_ENTRY_IID(IID_IDispatch, IDispatch)

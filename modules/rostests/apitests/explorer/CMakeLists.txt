@@ -11,6 +11,7 @@ list(APPEND SOURCE
     FilesNavLane.c
     FilesQuickAccess.c
     FilesRows.c
+    FolderAutomation.c
     FolderNavigation.c
     LaunchMonitor.c
     LiveTheme.c

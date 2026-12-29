@@ -104,6 +104,10 @@ public:
     HWND Hwnd() const { return m_hwnd; }
     PCIDLIST_ABSOLUTE TabLocation(IExplorerBrowser *browser);
     HRESULT NavigateBrowser(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
+    HRESULT NavigateHistory(IExplorerBrowser *browser, int delta);
+    LONG BrowseAreaTop() const { return m_ViewRect.top; }
+    void SetFullScreen(BOOL fullScreen);
+    void SetResizable(BOOL resizable);
 
     BOOL IsReuseState(PCIDLIST_ABSOLUTE pidl);
     BOOL IsReuseTarget(PCIDLIST_ABSOLUTE pidl);
@@ -340,6 +344,9 @@ private:
     HICON m_WindowIcons[2];
     HICON m_DetailsIconHandle;
     HBITMAP m_DetailsBitmap;
+    BOOL m_FullScreen;
+    LONG m_RestoreStyle;
+    WINDOWPLACEMENT m_RestorePlacement;
     BOOL m_InHistoryNavigation;
     BOOL m_FocusViewOnNavigate;
     ULONG m_NavigationDepth;
