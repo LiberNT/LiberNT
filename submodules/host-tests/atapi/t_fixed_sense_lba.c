@@ -10,6 +10,45 @@
 #include "scsi_sense.h"
 
 static UCHAR SenseBuffer[32];
+static ATAPORT_DEVICE_EXTENSION Extension;
+
+static VOID
+SetDevice(_In_ ULONG DeviceFlags)
+{
+    RtlZeroMemory(&Extension, sizeof(Extension));
+    Extension.Device.DeviceFlags = DeviceFlags;
+    Extension.Device.DeviceSelect = IDE_DRIVE_SELECT;
+    Extension.Device.SectorSize = 512;
+}
+
+static UCHAR
+SetAtaSense(
+    _In_ ULONG64 Lba,
+    _In_ BOOLEAN Lba48,
+    _In_ ULONG SenseLength,
+    _Out_ PSCSI_REQUEST_BLOCK Srb)
+{
+    ATA_DEVICE_REQUEST Request;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    RtlZeroMemory(Srb, sizeof(*Srb));
+    RtlZeroMemory(SenseBuffer, sizeof(SenseBuffer));
+    Srb->SenseInfoBuffer = SenseBuffer;
+    Srb->SenseInfoBufferLength = SenseLength;
+    Request.Srb = Srb;
+    Request.Device = (PATA_IO_CONTEXT_COMMON)&Extension.Device;
+    Request.SrbStatus = SRB_STATUS_ERROR;
+    Request.Flags = Lba48 ? REQUEST_FLAG_LBA48 : 0;
+    Request.TaskFile.LowLba = (UCHAR)Lba;
+    Request.TaskFile.MidLba = (UCHAR)(Lba >> 8);
+    Request.TaskFile.HighLba = (UCHAR)(Lba >> 16);
+    Request.TaskFile.LowLbaEx = (UCHAR)(Lba >> 24);
+    Request.TaskFile.MidLbaEx = (UCHAR)(Lba >> 32);
+    Request.TaskFile.HighLbaEx = (UCHAR)(Lba >> 40);
+    Request.TaskFile.DriveSelect = IDE_LBA_MODE | (UCHAR)((Lba >> 24) & 0x0F);
+    Request.Output.Error = IDE_ERROR_DATA_ERROR;
+    return AtaReqSetFixedAtaSenseData(&Request);
+}
 
 static VOID
 InitFixedSense(_In_ PSCSI_REQUEST_BLOCK Srb, _In_ ULONG Length)
@@ -49,6 +88,7 @@ int main(void)
     SCSI_REQUEST_BLOCK Srb;
     ULONG64 Lba;
     ULONG Index;
+    UCHAR Status;
 
     /* An initializer without an address leaves the Information field invalid */
     InitFixedSense(&Srb, sizeof(SenseBuffer));
@@ -103,6 +143,59 @@ int main(void)
     /* No sense buffer: both calls return without touching anything */
     RtlZeroMemory(&Srb, sizeof(Srb));
     AtaReqSetLbaInformation(&Srb, 0x100000005ULL);
+
+    /* Sense buffers that end inside, exactly at and after the Information field */
+    InitFixedSense(&Srb, 6);
+    AtaReqSetLbaInformation(&Srb, 5);
+    HOST_CHECK_MSG(!SenseValid() && SenseInformation() == 0, "a 6-byte sense buffer is marked valid");
+
+    InitFixedSense(&Srb, 7);
+    AtaReqSetLbaInformation(&Srb, 5);
+    HOST_CHECK_MSG(SenseValid() && SenseInformation() == 5, "a 7-byte sense buffer does not hold LBA 5");
+
+    InitFixedSense(&Srb, 8);
+    AtaReqSetLbaInformation(&Srb, 5);
+    HOST_CHECK_MSG(SenseValid() && SenseInformation() == 5, "an 8-byte sense buffer does not hold LBA 5");
+
+    /* A 48-bit task file above the 32-bit limit keeps the medium-error sense key and clears Valid */
+    SetDevice(DEVICE_LBA_MODE | DEVICE_LBA48);
+    Status = SetAtaSense(0x100000005ULL, TRUE, sizeof(SenseBuffer), &Srb);
+    HOST_CHECK_MSG(Status == (SRB_STATUS_ERROR | SRB_STATUS_AUTOSENSE_VALID),
+                   "an ATA error returns status %#x", (unsigned)Status);
+    HOST_CHECK_MSG(((PSENSE_DATA)SenseBuffer)->SenseKey == SCSI_SENSE_MEDIUM_ERROR,
+                   "the ATA error sense key is %#x", (unsigned)((PSENSE_DATA)SenseBuffer)->SenseKey);
+    HOST_CHECK_MSG(!SenseValid(), "LBA 0x100000005 from the task file is marked valid");
+    HOST_CHECK_MSG(SenseInformation() == 0, "the Information bytes of LBA 0x100000005 are %#lx",
+                   (unsigned long)SenseInformation());
+
+    /* The last 32-bit LBA from a 48-bit task file is valid */
+    Status = SetAtaSense(0xFFFFFFFFULL, TRUE, sizeof(SenseBuffer), &Srb);
+    HOST_CHECK(Status == (SRB_STATUS_ERROR | SRB_STATUS_AUTOSENSE_VALID));
+    HOST_CHECK_MSG(SenseValid(), "LBA 0xFFFFFFFF from the task file is not marked valid");
+    HOST_CHECK_MSG(SenseInformation() == 0xFFFFFFFFUL, "the Information bytes of LBA 0xFFFFFFFF are %#lx",
+                   (unsigned long)SenseInformation());
+
+    /* Exactly 2^32 is above the 32-bit limit */
+    Status = SetAtaSense(0x100000000ULL, TRUE, sizeof(SenseBuffer), &Srb);
+    HOST_CHECK(Status == (SRB_STATUS_ERROR | SRB_STATUS_AUTOSENSE_VALID));
+    HOST_CHECK_MSG(!SenseValid(), "LBA 0x100000000 from the task file is marked valid");
+    HOST_CHECK(SenseInformation() == 0);
+
+    /* A 28-bit task file uses the top LBA nibble from the device register */
+    Status = SetAtaSense(0x0FFFFFFEULL, FALSE, sizeof(SenseBuffer), &Srb);
+    HOST_CHECK(Status == (SRB_STATUS_ERROR | SRB_STATUS_AUTOSENSE_VALID));
+    HOST_CHECK_MSG(SenseValid(), "LBA 0x0FFFFFFE from a 28-bit task file is not marked valid");
+    HOST_CHECK_MSG(SenseInformation() == 0x0FFFFFFEUL, "the Information bytes of LBA 0x0FFFFFFE are %#lx",
+                   (unsigned long)SenseInformation());
+
+    /* Sense lengths 6, 7 and 8 through the ATA error caller */
+    Status = SetAtaSense(5, TRUE, 6, &Srb);
+    HOST_CHECK(Status == (SRB_STATUS_ERROR | SRB_STATUS_AUTOSENSE_VALID));
+    HOST_CHECK_MSG(!SenseValid(), "a 6-byte sense buffer from the ATA error caller is marked valid");
+    Status = SetAtaSense(5, TRUE, 7, &Srb);
+    HOST_CHECK(SenseValid() && SenseInformation() == 5);
+    Status = SetAtaSense(5, TRUE, 8, &Srb);
+    HOST_CHECK(SenseValid() && SenseInformation() == 5);
 
     /* Every 32-bit LBA around the boundary */
     for (Index = 0; Index < 8; Index++)
