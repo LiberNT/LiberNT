@@ -339,7 +339,7 @@ static VOID TestSleep(const char *Name, SYSTEM_POWER_STATE State, BOOLEAN Late)
                    Adapter->DevicePowerState - PowerDeviceD0, (unsigned)KmdCalls);
     HOST_CHECK(Adapter->SystemPowerState == PowerSystemWorking && !PnpFailed());
     HOST_CHECK_MSG(!Adapter->KmtRequestsHeld, "%s, wake: programs still wait", Name);
-    HOST_CHECK_MSG(!strcmp(Steps, "0aptimslmgcrw"), "%s, wake: powered up as %s", Name, Steps);
+    HOST_CHECK_MSG(!strcmp(Steps, "i0aptmslmgcrw"), "%s, wake: powered up as %s", Name, Steps);
 }
 
 /* The mode is tried again while there is no memory for it, and the picture is drawn only once it is set */
@@ -374,10 +374,10 @@ int main(void)
     TestSleep("S3, late bus driver", PowerSystemSleeping3, TRUE);
     TestSleep("S4", PowerSystemHibernate, FALSE);
 
-    TestWakeMode("no memory once", STATUS_INSUFFICIENT_RESOURCES, 1, "0aptimslmgccrw", 1);
-    TestWakeMode("the driver has no memory", STATUS_NO_MEMORY, 10, "0aptimslmgcccccccccccrw", 10);
-    TestWakeMode("no memory at all", STATUS_NO_MEMORY, ~0u, "0aptimslmgccccccccccc", 10);
-    TestWakeMode("the driver refuses the mode", STATUS_UNSUCCESSFUL, 1, "0aptimslmgc", 0);
+    TestWakeMode("no memory once", STATUS_INSUFFICIENT_RESOURCES, 1, "i0aptmslmgccrw", 1);
+    TestWakeMode("the driver has no memory", STATUS_NO_MEMORY, 10, "i0aptmslmgcccccccccccrw", 10);
+    TestWakeMode("no memory at all", STATUS_NO_MEMORY, ~0u, "i0aptmslmgccccccccccc", 10);
+    TestWakeMode("the driver refuses the mode", STATUS_UNSUCCESSFUL, 1, "i0aptmslmgc", 0);
 
     Restart();
     KmdStatus = STATUS_UNSUCCESSFUL;
@@ -389,12 +389,12 @@ int main(void)
     Restart();
     Adapter->NumberOfVideoPresentSources = 0;
     HOST_CHECK(NT_SUCCESS(SetPower(PowerDeviceD3)) && NT_SUCCESS(SetPower(PowerDeviceD0)) && Open());
-    HOST_CHECK_MSG(!strcmp(Steps, "0aptimslm"), "a render-only adapter has no mode to set: %s", Steps);
+    HOST_CHECK_MSG(!strcmp(Steps, "i0aptmslm"), "a render-only adapter has no mode to set: %s", Steps);
 
     Restart();
     LowerStatus = STATUS_UNSUCCESSFUL;
     HOST_CHECK(SetPower(PowerDeviceD3) == STATUS_UNSUCCESSFUL && Open());
-    HOST_CHECK_MSG(!strcmp(Steps, "he30aptimlmcrw"), "the bus driver keeps D0: %s", Steps);
+    HOST_CHECK_MSG(!strcmp(Steps, "he3i0aptmlmcrw"), "the bus driver keeps D0: %s", Steps);
 
     Restart();
     LowerStatus = STATUS_UNSUCCESSFUL;
@@ -444,7 +444,7 @@ int main(void)
     LowerStatus = STATUS_UNSUCCESSFUL;
     AnswerRequest("the bus driver keeps D0", STATUS_UNSUCCESSFUL);
     CheckFinished("the bus driver keeps D0", Irp, Irp->IoStatus.Status);
-    HOST_CHECK_MSG(Open() && !Adapter->KmtRequestsHeld && !strcmp(Steps, "qhbhe30aptimlmgcrw"), "a refused sleep: %s", Steps);
+    HOST_CHECK_MSG(Open() && !Adapter->KmtRequestsHeld && !strcmp(Steps, "qhbhe3i0aptmlmgcrw"), "a refused sleep: %s", Steps);
 
     Restart();
     Irp = SendSystemPower(PowerSystemSleeping3);

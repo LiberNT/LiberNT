@@ -19353,6 +19353,11 @@ DxgkpMiniportPowerDispatch(
             LowerStatus = DxgkpForwardPowerIrpSynchronously(LowerDeviceObject, Irp);
             if (!NT_SUCCESS(LowerStatus))
             {
+                if (CurrentState == PowerDeviceD0)
+                {
+                    DxgkUnblockInterruptCallbacks(Adapter);
+                    InterruptCallbacksBlocked = FALSE;
+                }
                 KmdStatus = DxgkpCallMiniportSetPowerState(Adapter, DISPLAY_ADAPTER_HW_ID, CurrentState, PowerActionNone);
                 if (!NT_SUCCESS(KmdStatus))
                 {
@@ -19459,9 +19464,13 @@ FailPowerDown:
                 goto CompletePowerIrp;
 
             DxgkBeginKmdExclusive(Adapter);
+            /* The device interrupts while it starts up, and raises no more messages after one that nobody dismissed */
+            if (NewState == PowerDeviceD0)
+                DxgkUnblockInterruptCallbacks(Adapter);
             KmdStatus = DxgkpCallMiniportSetPowerState(Adapter, DISPLAY_ADAPTER_HW_ID, NewState, ShutdownType);
             if (!NT_SUCCESS(KmdStatus))
             {
+                DxgkBlockInterruptCallbacks(Adapter);
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-up DxgkDdiSetPowerState failed 0x%08lX; completing the lower power IRP and retaining blocked admission\n", KmdStatus);
                 InterlockedExchange(&Adapter->DeviceFailed, 1);
                 DxgkEndKmdExclusive(Adapter, FALSE);
@@ -19473,7 +19482,7 @@ FailPowerDown:
             if (NewState == PowerDeviceD0)
             {
                 DxgkpRestoreLostTables(Adapter);
-                DxgkUnblockInterruptCallbacks(Adapter);
+                ASSERT(InterlockedCompareExchange(&Adapter->InterruptCallbacksBlocked, 0, 0) == 0);
                 Status = DxgkVidMmRestoreAfterPowerUp(Adapter);
                 if (!NT_SUCCESS(Status))
                     DXGKRNL_ERR("DxgkpMiniportPowerDispatch: D0 lost video memory 0x%08lX\n", Status);
