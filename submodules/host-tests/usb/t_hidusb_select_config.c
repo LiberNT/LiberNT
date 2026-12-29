@@ -10,7 +10,7 @@
 #include <hostrt.h>
 #include <stdlib.h>
 
-static BOOLEAN Awake, Passed, FailWake, FailIssue;
+static BOOLEAN Awake, Passed, FailWake, FailFirstWake, FailIssue;
 static ULONG Requests, Accesses;
 
 #include "drivers/usb/winusb/pipe.c"
@@ -75,7 +75,7 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, POWER_STATE
 
     Requests++;
     HOST_CHECK(Passed && Minor == IRP_MN_SET_POWER && !Out);
-    if (FailIssue)
+    if (FailIssue || (FailFirstWake && Requests == 1))
         return STATUS_INSUFFICIENT_RESOURCES;
     Irp = Packet(Object, IRP_MJ_POWER);
     Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -105,7 +105,8 @@ static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
     WinUsbDispatchPower(Object, Irp);
     HostIrql = PASSIVE_LEVEL;
     HostRunWorkItems();
-    HOST_CHECK(Passed && Requests == 1);
+    ULONG Expected = State == PowerSystemWorking && (FailFirstWake || FailIssue) ? 2 : 1;
+    HOST_CHECK(Passed && Requests == Expected);
     HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
     if (State == PowerSystemSleeping3 && FailIssue)
         HOST_CHECK(Awake); /* The bus never received D3. */
@@ -195,9 +196,20 @@ static void SuspendedTransfers(PDEVICE_OBJECT Object, PWINUSB_PIPE Pipe)
         else if (!i)
         {
             SystemSet(Object, PowerSystemWorking);
-            HOST_CHECK(Transfers == 1 && Byte == 0x5a);
-            HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
-            HOST_CHECK(Irp->IoStatus.Information == 1);
+            if (FailIssue || FailWake)
+            {
+                HOST_CHECK(!Transfers && !Byte);
+                HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_DEVICE_NOT_READY);
+                HOST_CHECK(!Irp->IoStatus.Information);
+            }
+            else
+            {
+                HOST_CHECK(Transfers == 1 && Byte == 0x5a);
+                HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
+                HOST_CHECK(Irp->IoStatus.Information == 1);
+            }
+            if (Irp->CurrentLocation == 2)
+                IoCancelIrp(Irp);
         }
         HOST_CHECK(IsListEmpty(&Pipe[i].Queue) && !Pipe[i].Active && !Irp->CancelRoutine);
         IoFreeMdl(Irp->MdlAddress);
@@ -268,6 +280,27 @@ static void Cycle(ULONG Flags)
     HOST_CHECK(ResetRequest(Object) == STATUS_DEVICE_NOT_READY && Accesses == 3);
     SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(Accesses == 4 && Reset == Pipe[0].Handle);
+    for (ULONG Attempt = 0; Attempt < 3; Attempt++)
+    {
+        SystemSet(Object, PowerSystemSleeping3);
+        Accesses = 0;
+        NTSTATUS Probe = ResetRequest(Object);
+        HOST_CHECK(Probe == STATUS_DEVICE_NOT_READY && !Accesses);
+        if (Probe != STATUS_DEVICE_NOT_READY || Accesses)
+        {
+            SystemSet(Object, PowerSystemWorking);
+            continue;
+        }
+        FailFirstWake = Attempt == 0;
+        FailIssue = Attempt == 1;
+        FailWake = Attempt == 2;
+        SuspendedTransfers(Object, Pipe);
+        HOST_CHECK(!HostQueuedWorkItems() && Accesses == (Attempt == 0));
+        FailFirstWake = FailIssue = FailWake = FALSE;
+        if (Attempt)
+            SystemSet(Object, PowerSystemWorking);
+        HOST_CHECK(Accesses == 1 && Reset == Pipe[0].Handle);
+    }
     SystemSet(Object, PowerSystemSleeping3);
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
     PIRP Irp = Packet(Object, IRP_MJ_PNP);
