@@ -22,15 +22,37 @@
 
 import "inspectable.idl";
 
+#ifdef __WIDL_WINMD__
+import "windowscontracts.idl";
+namespace Windows.Foundation {
+[contract(Windows.Foundation.FoundationContract, 1.0)]
+struct HResult
+{
+    INT32 Value;
+};
+typedef struct HResult HResult;
+
+[contract(Windows.Foundation.FoundationContract, 1.0)]
+enum AsyncStatus
+#else
 typedef [v1_enum] enum AsyncStatus
+#endif
 {
     Started = 0,
     Completed,
     Canceled,
     Error,
+#ifdef __WIDL_WINMD__
+};
+typedef enum AsyncStatus AsyncStatus;
+#else
 } AsyncStatus;
+#endif
 
 [
+#ifdef __WIDL_WINMD__
+    contract(Windows.Foundation.FoundationContract, 1.0),
+#endif
     object,
     uuid(00000036-0000-0000-c000-000000000046),
     pointer_default(unique)
@@ -39,7 +61,16 @@ interface IAsyncInfo : IInspectable
 {
     [propget] HRESULT Id([out, retval] unsigned __int32 *id);
     [propget] HRESULT Status([out, retval] AsyncStatus *status);
+#ifdef __WIDL_WINMD__
+    [propget] HRESULT ErrorCode([out, retval] HResult *error_code);
+#else
     [propget] HRESULT ErrorCode([out, retval] HRESULT *error_code);
+#endif
     HRESULT Cancel();
     HRESULT Close();
 }
+#ifdef __WIDL_WINMD__
+}
+typedef Windows.Foundation.AsyncStatus AsyncStatus;
+typedef Windows.Foundation.IAsyncInfo IAsyncInfo;
+#endif

@@ -169,6 +169,9 @@ static inline HRESULT return_bstrn(const WCHAR *value, int len, BSTR *p)
 
 extern HRESULT dom_document_create(MSXML_VERSION class_version, void **document);
 #ifdef __LIBERNT__
+extern void dom_document_set_safety(IXMLDOMDocument3 *iface, DWORD safeopt, IUri *base_uri);
+#endif
+#ifdef __LIBERNT__
 extern HRESULT dom_freethreaded_document_create(MSXML_VERSION class_version, void **document);
 
 struct dom_builder;
@@ -185,6 +188,11 @@ typedef struct bsc_t bsc_t;
 HRESULT create_moniker_from_url(LPCWSTR, IMoniker**);
 HRESULT create_uri(IUri *base, const WCHAR *, IUri **);
 HRESULT bind_url(IMoniker*, HRESULT (*onDataAvailable)(void*,char*,DWORD), void*, bsc_t**);
+#ifdef __LIBERNT__
+HRESULT bind_url_from(IMoniker*, IUri *origin, HRESULT (*onDataAvailable)(void*,char*,DWORD), void*, bsc_t**);
+HRESULT check_uri_origin(IUri *origin, IUri *uri);
+IUri *get_client_site_uri(IUnknown *site);
+#endif
 HRESULT detach_bsc(bsc_t*);
 IUri *get_base_uri(IUnknown *site);
 

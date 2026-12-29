@@ -17,7 +17,10 @@
  *
  */
 
+#define WIN32_NO_STATUS
 #include "dxgi_private.h"
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
 
 #define VKD3D_NO_VULKAN_H
 #define VKD3D_NO_WIN32_TYPES
@@ -612,7 +615,7 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
 
         wined3d_mutex_lock();
         wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &wined3d_desc);
-        /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+        /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
         if (swapchain->source_width && swapchain->source_height &&
                 (swapchain->source_width < wined3d_desc.backbuffer_width ||
                  swapchain->source_height < wined3d_desc.backbuffer_height))
@@ -3444,6 +3447,8 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
                 status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&exchange, DWM_ROUTINE_DXSURFACE);
                 if (status < 0)
                     SetEvent(swapchain->kmt_buffers[idx].release_event);
+                if (status == STATUS_INSUFFICIENT_RESOURCES)
+                    return E_OUTOFMEMORY;
             }
 
             next_idx = (idx + 1) % swapchain->desc.BufferCount;

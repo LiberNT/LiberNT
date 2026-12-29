@@ -37,8 +37,10 @@ LCID glcidSystem = 0;
 
 static inline PIMEUI FASTCALL IntGetImeUIFromWnd(_In_ PWND pWnd)
 {
-    ASSERT(pWnd->cbwndExtra >= sizeof(PIMEUI));
     PIMEWND pImeWnd = (PIMEWND)pWnd;
+
+    if (pWnd->cbwndExtra < sizeof(PIMEUI))
+        return NULL;
     return pImeWnd->pimeui;
 }
 
@@ -702,6 +704,13 @@ IntImmProcessKey(
 
             default:
             {
+                if (LOWORD(pKL->hkl) == LANGID_JAPANESE &&
+                    (uVirtualKey == VK_KANJI || uVirtualKey == VK_CONVERT ||
+                     (uVirtualKey >= VK_DBE_ALPHANUMERIC && uVirtualKey <= VK_DBE_DBCSCHAR)))
+                {
+                    break;
+                }
+
                 if (uMsg == WM_SYSKEYDOWN || uMsg == WM_SYSKEYUP)
                 {
                     if (uVirtualKey != VK_MENU && uVirtualKey != VK_F10)
@@ -2124,7 +2133,6 @@ co_IntCreateDefaultImeWindow(
     if (pImeWnd)
     {
         pimeui = IntGetImeUIFromWnd(pImeWnd);
-        ASSERT(pimeui);
         _SEH2_TRY
         {
             ProbeForWrite(pimeui, sizeof(*pimeui), 1);

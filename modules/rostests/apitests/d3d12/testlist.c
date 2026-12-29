@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_alias_barrier(void);
 extern void func_allocator(void);
 extern void func_barrier(void);
 extern void func_blend_rules(void);
@@ -26,7 +27,9 @@ extern void func_ddibuild(void);
 extern void func_descheap(void);
 extern void func_device(void);
 extern void func_devlevel(void);
+extern void func_driver_parts(void);
 extern void func_evict_queued(void);
+extern void func_held_queue(void);
 extern void func_dred(void);
 extern void func_emptyclient(void);
 extern void func_factory(void);
@@ -47,6 +50,7 @@ extern void func_heapdesc(void);
 extern void func_heaps(void);
 extern void func_heaps_parallel(void);
 extern void func_interfaces(void);
+extern void func_legacy_barriers(void);
 extern void func_nulloutput(void);
 extern void func_packedyuv(void);
 extern void func_pipeline(void);
@@ -54,6 +58,7 @@ extern void func_pipelib(void);
 extern void func_placedres(void);
 extern void func_planar(void);
 extern void func_predication(void);
+extern void func_present_data(void);
 extern void func_presentwait(void);
 extern void func_psodesc(void);
 extern void func_queryheap(void);
@@ -110,6 +115,7 @@ extern void func_vkinstance_failed(void);
 extern void func_clear_state(void);
 extern void func_raytracing(void);
 extern void func_removedfence(void);
+extern void func_shader_root_signature(void);
 extern void func_state_objects(void);
 extern void func_shading_rates(void);
 extern void func_vkswapchain(void);
@@ -119,6 +125,7 @@ extern void func_warp(void);
 
 const struct test winetest_testlist[] =
 {
+    { "alias_barrier", func_alias_barrier },
     { "allocator", func_allocator },
     { "barrier", func_barrier },
     { "blend_rules", func_blend_rules },
@@ -137,7 +144,9 @@ const struct test winetest_testlist[] =
     { "descheap", func_descheap },
     { "device", func_device },
     { "devlevel", func_devlevel },
+    { "driver_parts", func_driver_parts },
     { "evict_queued", func_evict_queued },
+    { "held_queue", func_held_queue },
     { "dred", func_dred },
     { "emptyclient", func_emptyclient },
     { "factory", func_factory },
@@ -158,6 +167,7 @@ const struct test winetest_testlist[] =
     { "heaps", func_heaps },
     { "heaps_parallel", func_heaps_parallel },
     { "interfaces", func_interfaces },
+    { "legacy_barriers", func_legacy_barriers },
     { "nulloutput", func_nulloutput },
     { "packedyuv", func_packedyuv },
     { "pipeline", func_pipeline },
@@ -165,6 +175,7 @@ const struct test winetest_testlist[] =
     { "placedres", func_placedres },
     { "planar", func_planar },
     { "predication", func_predication },
+    { "present_data", func_present_data },
     { "presentwait", func_presentwait },
     { "psodesc", func_psodesc },
     { "queryheap", func_queryheap },
@@ -221,6 +232,7 @@ const struct test winetest_testlist[] =
     { "clear_state", func_clear_state },
     { "raytracing", func_raytracing },
     { "removedfence", func_removedfence },
+    { "shader_root_signature", func_shader_root_signature },
     { "state_objects", func_state_objects },
     { "shading_rates", func_shading_rates },
     { "vkswapchain", func_vkswapchain },

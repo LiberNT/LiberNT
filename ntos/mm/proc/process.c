@@ -351,6 +351,18 @@ MiProcessQueryCounters(
     Counters->PageTablePages = (ULONG64)MI_ATOMIC_READ64(&Process->Space.PageTablePages);
 }
 
+VOID
+MiProcessQueryVirtualSize(
+    _Inout_ PMI_PROCESS Process,
+    _Out_ PULONG64 Size,
+    _Out_ PULONG64 Peak)
+{
+    MI_RW_ACQUIRE_SHARED(&Process->Space.Lock);
+    *Size = Process->Space.VadRoot.PageCount << PAGE_SHIFT;
+    *Peak = Process->Space.VadRoot.PeakPageCount << PAGE_SHIFT;
+    MI_RW_RELEASE_SHARED(&Process->Space.Lock);
+}
+
 ULONG
 MiProcessEmptyWorkingSet(
     _Inout_ PMI_PROCESS Process)
@@ -426,7 +438,7 @@ MiVisitSegment(
     LONG Changes = MI_ATOMIC_READ32(&Segment->TruncationViewChanges);
     LONG Views = 0;
 
-    if (MI_ATOMIC_READ32(&Segment->TruncationViews) == 0)
+    if (MI_ATOMIC_READ32(Release ? &Segment->TruncationViews : &Segment->WritableViews) == 0)
         return;
 
     if (Manager != NULL)

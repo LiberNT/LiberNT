@@ -1752,7 +1752,6 @@ static HRESULT WINAPI media_sink_Shutdown(IMFFinalizableMediaSink *iface)
         stream_sink_remove(stream_sink);
 
     IMFMediaEventQueue_Shutdown(media_sink->event_queue);
-    IMFByteStream_Close(media_sink->bytestream);
 
     media_sink->state = STATE_SHUTDOWN;
 
@@ -1781,6 +1780,7 @@ static HRESULT WINAPI media_sink_BeginFinalize(IMFFinalizableMediaSink *iface, I
     {
         if (FAILED(status = media_sink_finalize(media_sink)))
             WARN("Failed to finalize, hr %#lx.\n", status);
+        IMFByteStream_Close(media_sink->bytestream);
         media_sink->state = STATE_FINALIZED;
     }
 

@@ -532,6 +532,7 @@ void SlDeleteShader(struct bwriter_shader *shader);
 #define TAG_SDBG MAKE_TAG('S', 'D', 'B', 'G')
 #define TAG_SHDR MAKE_TAG('S', 'H', 'D', 'R')
 #define TAG_SHEX MAKE_TAG('S', 'H', 'E', 'X')
+#define TAG_RTS0 MAKE_TAG('R', 'T', 'S', '0')
 #define TAG_STAT MAKE_TAG('S', 'T', 'A', 'T')
 #define TAG_XNAP MAKE_TAG('X', 'N', 'A', 'P')
 #define TAG_XNAS MAKE_TAG('X', 'N', 'A', 'S')

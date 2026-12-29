@@ -28,6 +28,27 @@ static BOOLEAN AnswerPreemption;
 static BOOLEAN PacketActive;
 static BOOLEAN CompleteWhilePreempting;
 static ULONG EngineResets;
+static ULONG PreemptCalls, ActiveRequest, ActiveFence;
+static BOOLEAN RequestExpired;
+
+VOID DxgkKmtReportStuckIoctls(ULONGLONG Now) { (void)Now; }
+BOOLEAN DxgkKmtIoctlsInFlight(VOID) { return FALSE; }
+BOOLEAN VidSchGetOldestKickedPacket(PDXGKRNL_ADAPTER CallAdapter, PULONG Fence, PULONG Node, PULONG Engine)
+{
+    HOST_CHECK(CallAdapter == &Adapter);
+    return FALSE;
+}
+
+NTSTATUS
+VidSchQueryPriorityRequest(PDXGKRNL_ADAPTER CallAdapter, ULONG Node, ULONGLONG Now, PULONG Request, PULONG Fence)
+{
+    HOST_CHECK(CallAdapter == &Adapter && Node < Adapter.NodeCount);
+    *Request = Node == HUNG_NODE ? ActiveRequest : 0;
+    *Fence = *Request ? ActiveFence : 0;
+    if (!*Request)
+        return STATUS_NOT_FOUND;
+    return RequestExpired ? STATUS_IO_TIMEOUT : STATUS_PENDING;
+}
 
 PDXGKRNL_DEVICE
 VidSchReferenceDeviceOfFence(PDXGKRNL_ADAPTER CallAdapter, ULONG NodeOrdinal, ULONG FenceId)
@@ -42,6 +63,7 @@ NTSTATUS
 VidSchWaitForPreemption(PDXGKRNL_ADAPTER CallAdapter, ULONG NodeOrdinal, ULONG EngineOrdinal, ULONG PreemptionFenceId, ULONG TimeoutMs)
 {
     HOST_CHECK(CallAdapter == &Adapter && NodeOrdinal == HUNG_NODE);
+    HOST_CHECK(TimeoutMs == 3000);
     HOST_CHECK_MSG(AnswerPreemption && PreemptionFenceId == PREEMPTION_FENCE, "%s: waits for preemption %lu", Case, PreemptionFenceId);
     /* A completed preemption takes the packets off the engine's active list until they are submitted again. */
     PacketActive = FALSE;
@@ -55,6 +77,7 @@ NTSTATUS
 VidSchPreemptEngine(PDXGKRNL_ADAPTER CallAdapter, ULONG NodeOrdinal, ULONG EngineOrdinal, PULONG PreemptionFenceId)
 {
     HOST_CHECK(CallAdapter == &Adapter);
+    ++PreemptCalls;
     *PreemptionFenceId = AnswerPreemption ? PREEMPTION_FENCE : 0;
     return AnswerPreemption ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
@@ -66,7 +89,7 @@ VidSchResetEngine(PDXGKRNL_ADAPTER CallAdapter, ULONG NodeOrdinal, BOOLEAN EndTd
     HOST_CHECK_MSG(NodeOrdinal == HUNG_NODE, "%s: another engine is reset", Case);
     HOST_CHECK_MSG(Cancels == 0, "%s: the hung device's work is taken off before the engine reset", Case);
     HOST_CHECK_MSG(HungDevice.ExecutionState == ExpectedState, "%s: the device enters the reset in state %ld", Case, HungDevice.ExecutionState);
-    HOST_CHECK_MSG(DeviceReferences > 0, "%s: the hung device is not held across the reset", Case);
+    HOST_CHECK_MSG(ActiveFence ? DeviceReferences > 0 : DeviceReferences == 0, "%s: incorrect device reference across reset", Case);
     *PagingAborted = FALSE;
     EngineResets++;
     return ResetStatus;
@@ -117,6 +140,7 @@ Start(PCSTR Name, NTSTATUS Reset, LONG InitialState, LONG Expected)
     RtlZeroMemory(&HungSubmission, sizeof(HungSubmission));
     Adapter.State = DxgkAdapterStateStarted;
     Adapter.TdrTimerActive = 1;
+    Adapter.TdrConfig.TdrDelay = 3;
     Adapter.SupportPerEngineTdr = TRUE;
     Adapter.NodeCount = HUNG_NODE + 1;
     Adapter.TdrWorkNode = HUNG_NODE;
@@ -150,7 +174,9 @@ Start(PCSTR Name, NTSTATUS Reset, LONG InitialState, LONG Expected)
     AnswerPreemption = FALSE;
     PacketActive = FALSE;
     CompleteWhilePreempting = FALSE;
-    EngineResets = 0;
+    EngineResets = PreemptCalls = ActiveRequest = 0;
+    RequestExpired = TRUE;
+    ActiveFence = HUNG_FENCE;
 }
 
 int
@@ -197,5 +223,42 @@ main(void)
     DxgkpTdrWorker(&Adapter);
     HOST_CHECK_MSG(HungDevice.ExecutionState == D3DKMT_DEVICEEXECUTION_ACTIVE, "%s: the device is lost", Case);
     HOST_CHECK_MSG(Cancels == 0 && DeviceReferences == 0, "%s: %lu cancels, %ld references", Case, Cancels, DeviceReferences);
+    Start("an unanswered priority request", STATUS_SUCCESS, D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_HUNG);
+    Adapter.VidSchContext = &Adapter;
+    Adapter.TdrWorkPreemption = ActiveRequest = PREEMPTION_FENCE;
+    DxgkpTdrWorker(&Adapter);
+    HOST_CHECK(EngineResets == 1 && Cancels == 1 && !PreemptCalls && !DeviceReferences);
+
+    Start("the request completed before recovery", STATUS_SUCCESS, D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_ACTIVE);
+    Adapter.VidSchContext = &Adapter;
+    Adapter.TdrWorkPreemption = PREEMPTION_FENCE;
+    DxgkpTdrWorker(&Adapter);
+    HOST_CHECK(!EngineResets && !Cancels && !PreemptCalls && !DeviceReferences);
+    Start("all DMA completed but the preemption has no answer", STATUS_SUCCESS, D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_ACTIVE);
+    RemoveEntryList(&HungSubmission.ListEntry);
+    ExReleaseRundownProtection(&Adapter.RundownRef);
+    ExInitializeWorkItem(&Adapter.TdrWorkItem, DxgkpTdrWorker, &Adapter);
+    Adapter.VidSchContext = &Adapter;
+    ActiveRequest = PREEMPTION_FENCE;
+    ActiveFence = 0;
+    RequestExpired = FALSE;
+    Adapter.TdrIdleTicks = DXGKP_TDR_IDLE_TICKS - 1;
+    {
+        KIRQL OldIrql;
+
+        KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+        DxgkpParkTdrTimer(&Adapter);
+        HOST_CHECK(!Adapter.TdrTimerParked);
+        DxgkpTdrDpcRoutine(NULL, &Adapter, NULL, NULL);
+        HOST_CHECK(!Adapter.TdrIdleTicks && !HostQueuedWorkItems());
+        RequestExpired = TRUE;
+        DxgkpTdrDpcRoutine(NULL, &Adapter, NULL, NULL);
+        DxgkpTdrDpcRoutine(NULL, &Adapter, NULL, NULL);
+        KeLowerIrql(OldIrql);
+    }
+    HOST_CHECK(HostQueuedWorkItems() == 1 && Adapter.TdrWorkPreemption == PREEMPTION_FENCE);
+    HOST_CHECK(!Adapter.TdrWorkFence && Adapter.TdrWorkNode == HUNG_NODE);
+    HOST_CHECK(HostRunWorkItems() == 1);
+    HOST_CHECK(EngineResets == 1 && !Cancels && !PreemptCalls && !DeviceReferences);
     return HOST_CHECK_DONE();
 }

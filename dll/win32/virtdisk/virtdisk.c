@@ -1219,28 +1219,46 @@ GetStorageDependencyInformation(
     WCHAR Device[32];
     PCWSTR Host, Relative;
     ULONG HostLength, RelativeLength, Index, Needed, TypeFlags;
-    DWORD Returned;
+    STORAGE_DEPENDENCY_INFO_VERSION Version;
+    DWORD Returned, Error;
     PWSTR Next;
 
-    if (!ObjectHandle || ObjectHandle == INVALID_HANDLE_VALUE || !StorageDependencyInfo)
-        return ERROR_INVALID_PARAMETER;
-    if (StorageDependencyInfoSize < sizeof(STORAGE_DEPENDENCY_INFO))
+    if (!StorageDependencyInfo || StorageDependencyInfoSize < sizeof(STORAGE_DEPENDENCY_INFO))
         return ERROR_INVALID_PARAMETER;
     if (StorageDependencyInfo->Version != STORAGE_DEPENDENCY_INFO_VERSION_1 &&
         StorageDependencyInfo->Version != STORAGE_DEPENDENCY_INFO_VERSION_2)
     {
-        return ERROR_INVALID_PARAMETER;
+        return ERROR_INVALID_LEVEL;
     }
     if (Flags & ~(GET_STORAGE_DEPENDENCY_FLAG_HOST_VOLUMES | GET_STORAGE_DEPENDENCY_FLAG_DISK_HANDLE))
         return ERROR_INVALID_PARAMETER;
     if ((Flags & (GET_STORAGE_DEPENDENCY_FLAG_HOST_VOLUMES | GET_STORAGE_DEPENDENCY_FLAG_DISK_HANDLE)) == GET_STORAGE_DEPENDENCY_FLAG_DISK_HANDLE)
         return ERROR_INVALID_PARAMETER;
 
-    if (!DeviceIoControl(ObjectHandle, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &Number, sizeof(Number), &Returned, NULL))
-        return GetLastError();
+    if (Flags == GET_STORAGE_DEPENDENCY_FLAG_NONE)
+    {
+        if (!ObjectHandle || ObjectHandle == INVALID_HANDLE_VALUE)
+            return ERROR_INVALID_HANDLE;
+        Version = StorageDependencyInfo->Version;
+        RtlZeroMemory(StorageDependencyInfo, StorageDependencyInfoSize);
+        StorageDependencyInfo->Version = Version;
+        if (SizeUsed)
+            *SizeUsed = sizeof(STORAGE_DEPENDENCY_INFO);
+        return ERROR_SUCCESS;
+    }
 
-    if ((Flags & GET_STORAGE_DEPENDENCY_FLAG_HOST_VOLUMES) &&
-        (Number.DeviceType == FILE_DEVICE_CD_ROM || Number.DeviceType == FILE_DEVICE_DISK))
+    if (!DeviceIoControl(ObjectHandle, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &Number, sizeof(Number), &Returned, NULL))
+    {
+        Error = GetLastError();
+        if (Error == ERROR_INVALID_PARAMETER && !(Flags & GET_STORAGE_DEPENDENCY_FLAG_DISK_HANDLE))
+            return ERROR_VIRTDISK_NOT_VIRTUAL_DISK;
+        if (Error != ERROR_INVALID_HANDLE && StorageDependencyInfo->Version == STORAGE_DEPENDENCY_INFO_VERSION_1)
+            Error = ERROR_VIRTDISK_NOT_VIRTUAL_DISK;
+        RtlZeroMemory(StorageDependencyInfo, StorageDependencyInfoSize);
+        return Error;
+    }
+
+    if (Number.DeviceType == FILE_DEVICE_CD_ROM || Number.DeviceType == FILE_DEVICE_DISK)
     {
         Output = EnumerateImages();
         for (Index = 0; Output && Index < Output->Count; Index++)
@@ -1256,11 +1274,9 @@ GetStorageDependencyInformation(
 
     if (!Found)
     {
-        StorageDependencyInfo->NumberEntries = 0;
-        if (SizeUsed)
-            *SizeUsed = sizeof(STORAGE_DEPENDENCY_INFO);
+        RtlZeroMemory(StorageDependencyInfo, StorageDependencyInfoSize);
         HeapFree(GetProcessHeap(), 0, Output);
-        return ERROR_SUCCESS;
+        return ERROR_VIRTDISK_NOT_VIRTUAL_DISK;
     }
 
     if (Found->DeviceId == VIRTUAL_STORAGE_TYPE_DEVICE_ISO)

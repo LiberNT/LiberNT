@@ -64,7 +64,6 @@ Ndis6ReadInterfaceType(
     return (NET_IFTYPE)Value;
 }
 
-static
 BOOLEAN
 Ndis6ReadAdapterKeyword(
     _In_ HANDLE DriverKey,
@@ -533,7 +532,7 @@ Ndis6ImSeedTcpipRegistry(_In_ PCUNICODE_STRING DeviceName)
     Key = Ndis6ImOpenKey(Path);
     if (Key != NULL)
     {
-        Ndis6ImSetSz(Key, L"DriverDesc", REG_SZ, L"ReactOS NDIS Virtual Miniport");
+        Ndis6ImSetSz(Key, L"DriverDesc", REG_SZ, L"LiberNT NDIS Virtual Miniport");
         Ndis6ImSetSz(Key, L"NetCfgInstanceId", REG_SZ, Guid);
         ZwClose(Key);
     }
@@ -675,6 +674,7 @@ Ndis6InitializeLogicalAdapter(
     Ndis6AllocateInterfaceIdentity(Pdo, Ext);
     ExInitializeRundownProtection(&Ext->LifecycleRundown);
     ExInitializeRundownProtection(&Ext->LegacyRequestRundown);
+    ExInitializeRundownProtection(&Ext->MiniportRundown);
     Ext->DriverBlock            = DriverBlock;
     Ext->IsWdfManaged           = IsWdfManaged;
     Ext->PhysicalDeviceObject   = Pdo;
@@ -722,6 +722,7 @@ Ndis6InitializeLogicalAdapter(
     KeInitializeEvent(&Ext->PauseEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Ext->RestartEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Ext->PowerWorkIdleEvent, NotificationEvent, TRUE);
+    Ndis6InitializeWake(Ext);
     Ext->DevicePowerState = PowerDeviceD0;
     Ext->PowerTargetState = PowerDeviceD0;
 
@@ -734,6 +735,9 @@ Ndis6InitializeLogicalAdapter(
     InitializeListHead(&Ext->FilterModuleList);
     KeInitializeSpinLock(&Ext->FilterOidContextListLock);
     InitializeListHead(&Ext->FilterOidContextList);
+    KeInitializeSpinLock(&Ext->OidQueueLock);
+    InitializeListHead(&Ext->OidQueue);
+    ExInitializeWorkItem(&Ext->OidQueueWorkItem, Ndis6FilterOidQueueWorker, Adapter);
 
     /* Per-adapter native NDIS 6 protocol binding list. Populated by
      * NdisOpenAdapterEx, walked by the native send/receive datapath. */
@@ -842,7 +846,8 @@ Ndis6InitializeLogicalAdapter(
             return NDIS_STATUS_RESOURCES;
         }
 
-        Fdo->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
+        Fdo->Flags &= ~DO_POWER_PAGABLE;
+        Fdo->Flags |= DO_DIRECT_IO | (Adapter->NdisMiniportBlock.NextDeviceObject->Flags & DO_POWER_PAGABLE);
         Fdo->Flags &= ~DO_DEVICE_INITIALIZING;
     }
 
@@ -1111,13 +1116,6 @@ Ndis6CallMiniportInitializeEx(
     if (Ext->DriverBlock->Characteristics.InitializeHandlerEx == NULL)
         return NDIS_STATUS_BAD_CHARACTERISTICS;
 
-    /* STOP/START reuses the extension after the preceding halt drained it. */
-    if (Ext->LegacyRequestsClosed)
-    {
-        ExReInitializeRundownProtection(&Ext->LegacyRequestRundown);
-        Ext->LegacyRequestsClosed = FALSE;
-    }
-
     RtlZeroMemory(&Params, sizeof(Params));
     Params.Header.Type     = NDIS_OBJECT_TYPE_MINIPORT_INIT_PARAMETERS;
     Params.Header.Revision = NDIS_MINIPORT_INIT_PARAMETERS_REVISION_1;
@@ -1182,7 +1180,21 @@ Ndis6CallMiniportInitializeEx(
     }
 
     if (Status == NDIS_STATUS_SUCCESS)
+    {
         Ndis6ArmMiniportShutdown(Adapter);
+
+        /* STOP/START and sleep reuse the extension after the preceding halt drained it. */
+        if (Ext->LegacyRequestsClosed)
+        {
+            ExReInitializeRundownProtection(&Ext->LegacyRequestRundown);
+            Ext->LegacyRequestsClosed = FALSE;
+        }
+        if (Ext->MiniportHalted)
+        {
+            Ext->MiniportHalted = FALSE;
+            ExReInitializeRundownProtection(&Ext->MiniportRundown);
+        }
+    }
 
     return Status;
 }
@@ -1209,6 +1221,8 @@ Ndis6CallMiniportHaltEx(
     if (Ext == NULL || Ext->DriverBlock == NULL)
         return;
 
+    Ndis6DeregisterPowerSwitches(Ext);
+    Ndis6StopWake(Ext);
     Ndis6SetNetInterfaceState(Adapter, FALSE);
     MiniStopHangTimer(Adapter);
 
@@ -1301,6 +1315,121 @@ Ndis6CallMiniportHaltEx(
     Ndis6FreePorts(Ext);
 }
 
+_Must_inspect_result_
+BOOLEAN
+Ndis6AcquireMiniport(
+    _In_ PNDIS6_ADAPTER_EXT Ext)
+{
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    if (!ExAcquireRundownProtection(&Ext->MiniportRundown))
+        return FALSE;
+    if (Ext->MiniportAdapterContext != NULL)
+        return TRUE;
+
+    ExReleaseRundownProtection(&Ext->MiniportRundown);
+    return FALSE;
+}
+
+VOID
+Ndis6ReleaseMiniport(
+    _In_ PNDIS6_ADAPTER_EXT Ext)
+{
+    ExReleaseRundownProtection(&Ext->MiniportRundown);
+}
+
+/* Halts the miniport of a paused adapter after its protocols and filters are gone, as Windows 11 does. FALSE when it still runs. */
+BOOLEAN
+Ndis6HaltMiniportForSleep(
+    _In_ PLOGICAL_ADAPTER Adapter)
+{
+    PNDIS6_ADAPTER_EXT Ext = NDIS6_EXT(Adapter);
+    BOOLEAN Halted = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Ext->DriverBlock->Characteristics.HaltHandlerEx != NULL);
+
+    ASSERT(Ext->PauseState == NDIS6_PAUSE_STATE_PAUSED);
+
+    if (!Ext->MiniportHalted)
+    {
+        InterlockedExchange(&Ext->ProtocolBindingsClosing, 1);
+        Ndis6UnbindAllProtocolsFromAdapter(Adapter);
+        ndisUnbindProtocolsFromAdapter(Adapter);
+        Ndis6DetachFiltersFromAdapter(Adapter);
+        Ext->StackDetached = TRUE;
+    }
+
+    (VOID)KeWaitForSingleObject(&Ext->StackTransitionMutex, Executive, KernelMode, FALSE, NULL);
+
+    if (Ext->MiniportHalted)
+    {
+        Halted = TRUE;
+    }
+    else if (Ndis6PauseDriverStackLocked(Adapter) == NDIS_STATUS_SUCCESS &&
+             InterlockedCompareExchange(&Ext->ShutdownState, NDIS6_SHUTDOWN_NONE, NDIS6_SHUTDOWN_ARMED) == NDIS6_SHUTDOWN_ARMED)
+    {
+        ASSERT(Ext->PauseState == NDIS6_PAUSE_STATE_PAUSED);
+        ASSERT(!Ext->TxAccepting);
+        ASSERT(Ext->MiniportAdapterContext != NULL);
+
+        MiniStopHangTimer(Adapter);
+        ExWaitForRundownProtectionRelease(&Ext->LegacyRequestRundown);
+        Ext->LegacyRequestsClosed = TRUE;
+        ExWaitForRundownProtectionRelease(&Ext->MiniportRundown);
+        Ext->MiniportHalted = TRUE;
+        Ndis6DisarmMiniportShutdown(Ext);
+
+        Ext->DriverBlock->Characteristics.HaltHandlerEx(Ext->MiniportAdapterContext, NdisHaltDevicePoweredDown);
+        Ext->MiniportAdapterContext = NULL;
+        Ndis6FreePorts(Ext);
+        Halted = TRUE;
+    }
+
+    KeReleaseMutex(&Ext->StackTransitionMutex, FALSE);
+    return Halted;
+}
+
+NDIS_STATUS
+Ndis6InitializeMiniportAfterSleep(
+    _In_ PLOGICAL_ADAPTER Adapter)
+{
+    PNDIS6_ADAPTER_EXT Ext = NDIS6_EXT(Adapter);
+    NDIS_STATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    (VOID)KeWaitForSingleObject(&Ext->StackTransitionMutex, Executive, KernelMode, FALSE, NULL);
+    ASSERT(Ext->MiniportHalted);
+    ASSERT(Ext->PauseState == NDIS6_PAUSE_STATE_PAUSED);
+    Ndis6ResetMiniportAttributes(Adapter);
+    Status = Ndis6CallMiniportInitializeEx(Adapter);
+    ASSERT(Ext->MiniportHalted == (Status != NDIS_STATUS_SUCCESS));
+    KeReleaseMutex(&Ext->StackTransitionMutex, FALSE);
+    return Status;
+}
+
+/* Brings back what Ndis6HaltMiniportForSleep took away, below a miniport that is paused */
+NDIS_STATUS
+Ndis6AttachStackAfterSleep(
+    _In_ PLOGICAL_ADAPTER Adapter)
+{
+    PNDIS6_ADAPTER_EXT Ext = NDIS6_EXT(Adapter);
+    NDIS_STATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Ext->StackDetached && !Ext->MiniportHalted);
+    ASSERT(Ext->PauseState == NDIS6_PAUSE_STATE_PAUSED);
+
+    InterlockedExchange(&Ext->ProtocolBindingsClosing, 0);
+    Status = Ndis6AttachFiltersToAdapter(Adapter);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+    Ndis6BindAllProtocolsToAdapter(Adapter);
+    Ext->StackDetached = FALSE;
+    return NDIS_STATUS_SUCCESS;
+}
+
 /* ============================================================================
  *  A4: Pause/Restart state machine
  *
@@ -1377,7 +1506,7 @@ Ndis6CallMiniportPauseEx(
     PauseParams.Header.Revision = NDIS_MINIPORT_PAUSE_PARAMETERS_REVISION_1;
     PauseParams.Header.Size     = sizeof(PauseParams);
     PauseParams.Flags           = 0;
-    PauseParams.PauseReason     = 0;
+    PauseParams.PauseReason     = NDIS_PAUSE_NDIS_INTERNAL;
 
     Ndis6SetTransmitAccepting(Ext, FALSE);
     Ext->PauseState  = NDIS6_PAUSE_STATE_PAUSING;
@@ -1432,6 +1561,12 @@ Ndis6CallMiniportRestartEx(
     WaitStatus = KeWaitForSingleObject(&Ext->PauseRestartMutex, Executive, KernelMode, FALSE, NULL);
     if (!NT_SUCCESS(WaitStatus))
         return (NDIS_STATUS)WaitStatus;
+
+    if (Ext->MiniportHalted)
+    {
+        Status = NDIS_STATUS_ADAPTER_NOT_READY;
+        goto Exit;
+    }
 
     if (Ext->DriverBlock == NULL ||
         Ext->DriverBlock->Characteristics.RestartHandler == NULL ||
@@ -1859,6 +1994,7 @@ Ndis6CreateImInstance(
     Ndis6AllocateInterfaceIdentity(Fdo, Ext);
     ExInitializeRundownProtection(&Ext->LifecycleRundown);
     ExInitializeRundownProtection(&Ext->LegacyRequestRundown);
+    ExInitializeRundownProtection(&Ext->MiniportRundown);
     Ext->DriverBlock            = DriverBlock;
     Ext->PhysicalDeviceObject   = Fdo;   /* self-PDO: no bus underneath */
     Ext->FunctionalDeviceObject = Fdo;
@@ -1894,6 +2030,7 @@ Ndis6CreateImInstance(
     KeInitializeEvent(&Ext->PauseEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Ext->RestartEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Ext->PowerWorkIdleEvent, NotificationEvent, TRUE);
+    Ndis6InitializeWake(Ext);
     Ext->DevicePowerState = PowerDeviceD0;
     Ext->PowerTargetState = PowerDeviceD0;
     KeInitializeSpinLock(&Ext->OidWaiterLock);
@@ -1902,6 +2039,9 @@ Ndis6CreateImInstance(
     InitializeListHead(&Ext->FilterModuleList);
     KeInitializeSpinLock(&Ext->FilterOidContextListLock);
     InitializeListHead(&Ext->FilterOidContextList);
+    KeInitializeSpinLock(&Ext->OidQueueLock);
+    InitializeListHead(&Ext->OidQueue);
+    ExInitializeWorkItem(&Ext->OidQueueWorkItem, Ndis6FilterOidQueueWorker, Adapter);
     KeInitializeSpinLock(&Ext->ProtocolBindingListLock);
     InitializeListHead(&Ext->ProtocolBindingList);
 

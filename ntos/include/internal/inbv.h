@@ -92,6 +92,14 @@ NTAPI
 InbvGetResourceAddress(
     _In_ ULONG ResourceNumber);
 
+extern PCALLBACK_OBJECT BootScreenGivenUpCallback;
+
+NTSTATUS
+NTAPI
+InbvGiveUpScreenMemory(
+    _In_ ULONG64 Address,
+    _In_ ULONG64 Length);
+
 BOOLEAN
 NTAPI
 InbvHasValidGopFrameBuffer(VOID);

@@ -1,0 +1,55 @@
+/*
+ * PROJECT:     LiberNT System Information
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Ukrainian resource file
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDM_MAIN MENU
+BEGIN
+    POPUP "&Файл"
+    BEGIN
+        MENUITEM "В&ихід", IDM_EXIT
+    END
+    POPUP "&Вигляд"
+    BEGIN
+        MENUITEM "&Оновити\tF5", IDM_REFRESH
+    END
+    POPUP "&Довідка"
+    BEGIN
+        MENUITEM "&Про відомості про систему", IDM_ABOUT
+    END
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "Відомості про систему"
+    IDS_COLUMN_ITEM "Елемент"
+    IDS_COLUMN_VALUE "Значення"
+    IDS_OS_NAME "Ім’я ОС"
+    IDS_VERSION "Версія"
+    IDS_VERSION_FORMAT "%lu.%lu.%lu збірка %lu"
+    IDS_SYSTEM_NAME "Ім’я системи"
+    IDS_MANUFACTURER "Виробник системи"
+    IDS_MODEL "Модель системи"
+    IDS_SYSTEM_TYPE "Тип системи"
+    IDS_TYPE_X86 "ПК на базі x86"
+    IDS_TYPE_X64 "ПК на базі x64"
+    IDS_TYPE_ARM64 "ПК на базі ARM64"
+    IDS_TYPE_RISCV64 "ПК на базі RISC-V64"
+    IDS_PROCESSOR "Процесор"
+    IDS_PROCESSOR_FORMAT "%s, логічних процесорів: %lu"
+    IDS_BIOS "Версія та дата BIOS"
+    IDS_WINDOWS_DIRECTORY "Каталог Windows"
+    IDS_SYSTEM_DIRECTORY "Системний каталог"
+    IDS_LOCALE "Мовний стандарт"
+    IDS_USER_NAME "Ім’я користувача"
+    IDS_TIME_ZONE "Часовий пояс"
+    IDS_TOTAL_PHYSICAL "Усього фізичної пам’яті"
+    IDS_AVAILABLE_PHYSICAL "Доступна фізична пам’ять"
+    IDS_TOTAL_VIRTUAL "Усього віртуальної пам’яті"
+    IDS_AVAILABLE_VIRTUAL "Доступна віртуальна пам’ять"
+    IDS_PAGE_FILE "Обсяг файлу підкачки"
+END

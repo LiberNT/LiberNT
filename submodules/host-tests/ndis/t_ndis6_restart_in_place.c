@@ -7,6 +7,7 @@
 
 #include "drivers/network/ndis/ndis/60driver.c"
 #include "drivers/network/ndis/ndis/60adapter.c"
+#include "drivers/network/ndis/ndis/60wake.c"
 #include <hostrt.h>
 
 #define MINIPORT_CONTEXT ((NDIS_HANDLE)(ULONG_PTR)0x5A5A0000)
@@ -29,6 +30,8 @@ static PKBUGCHECK_CALLBACK_ROUTINE BugCheckRoutine;
 static PVOID BugCheckBuffer;
 static ULONG BugCheckLength;
 static ULONG BugCheckRegistrations, BugCheckDeregistrations;
+
+VOID Ndis6DeregisterPowerSwitches(PNDIS6_ADAPTER_EXT AdapterExt) { (void)AdapterExt; HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL); }
 
 /* The miniport publishes its context and its general attributes from InitializeEx */
 static NDIS_STATUS NTAPI FakeInitializeEx(NDIS_HANDLE MiniportAdapterHandle, NDIS_HANDLE MiniportDriverContext,
@@ -135,6 +138,7 @@ static VOID Reset(VOID)
     Ext.DriverBlock = &Block;
     Ext.FunctionalDeviceObject = &Fdo;
     KeInitializeEvent(&Ext.TxDrainEvent, NotificationEvent, FALSE);
+    Ndis6InitializeWake(&Ext);
     KeInitializeMutex(&Ext.PauseRestartMutex, 0);
     KeInitializeMutex(&Ext.StackTransitionMutex, 0);
     Adapter.IsNdis6 = TRUE;

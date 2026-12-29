@@ -114,6 +114,7 @@ static BOOL IsLayoutLoaded(HKL hkl)
 
 static void TestLanguageList(ITfInputProcessorProfiles *pProfiles)
 {
+    HKL hklOrig = GetKeyboardLayout(0);
     HKL hklGerman = (HKL)(ULONG_PTR)0x04070407, hklUs = (HKL)(ULONG_PTR)0x04090409;
     BOOL fGerman = IsLayoutLoaded(hklGerman), fUs = IsLayoutLoaded(hklUs);
     HKL hklIntl, ahkl[64];
@@ -138,13 +139,31 @@ static void TestLanguageList(ITfInputProcessorProfiles *pProfiles)
     hr = pProfiles->GetLanguageList(&langids, &count);
     ok_hr(hr, S_OK);
     ok(count == cExpected, "GetLanguageList returned %lu languages, expected %lu\n", count, cExpected);
-    for (i = 0; i < count && i < cExpected; i++)
-        ok(langids[i] == expected[i], "language %lu is %04x, expected %04x\n", i, langids[i], expected[i]);
+    /* Windows 11 does not guarantee GetLanguageList matches GetKeyboardLayoutList order. */
+    for (i = 0; i < count; i++)
+    {
+        ULONG k;
+        for (k = 0; k < i && langids[k] != langids[i]; k++)
+            ;
+        ok(k == i, "duplicate language %04x in GetLanguageList\n", langids[i]);
+        for (k = 0; k < cExpected && expected[k] != langids[i]; k++)
+            ;
+        ok(k < cExpected, "unexpected language %04x in GetLanguageList\n", langids[i]);
+    }
+    for (i = 0; i < cExpected; i++)
+    {
+        ULONG k;
+        for (k = 0; k < count && langids[k] != expected[i]; k++)
+            ;
+        ok(k < count, "missing language %04x from GetLanguageList\n", expected[i]);
+    }
     for (i = 0; i < count && langids[i] != 0x0407; i++)
         ;
     ok(i < count, "0407 is missing\n");
     CoTaskMemFree(langids);
 
+    if (hklOrig)
+        ActivateKeyboardLayout(hklOrig, 0);
     if (hklIntl)
         UnloadKeyboardLayout(hklIntl);
     if (!fGerman)
@@ -320,6 +339,50 @@ START_TEST(profiles)
     check_enabled(pProfiles, TRUE, ENABLE_ABSENT, 1);
     SetEnable(HKEY_CURRENT_USER, 0);
     check_enabled(pProfiles, FALSE, ENABLE_ABSENT, 0);
+
+    {
+        WCHAR szSubst[32] = { 0 };
+        DWORD cbSubst = sizeof(szSubst), dwType = 0;
+        BOOL fStillEnabled = FALSE;
+        LSTATUS error;
+
+        hr = pProfiles->SubstituteKeyboardLayout(CLSID_TestTip, 0x0411, GUID_TestProfile,
+                                                 (HKL)(ULONG_PTR)0x04090411);
+        ok_hr(hr, S_OK);
+        error = RegGetValueW(HKEY_LOCAL_MACHINE, s_szProfileKey, L"SubstituteLayout",
+                             RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, &dwType, szSubst, &cbSubst);
+        ok_long(error, ERROR_SUCCESS);
+        ok_wstr(szSubst, L"0x04090411");
+
+        hr = pProfiles->SubstituteKeyboardLayout(CLSID_TestTip, 0x0411, GUID_TestProfile, NULL);
+        ok_hr(hr, S_OK);
+        cbSubst = sizeof(szSubst);
+        ZeroMemory(szSubst, sizeof(szSubst));
+        error = RegGetValueW(HKEY_LOCAL_MACHINE, s_szProfileKey, L"SubstituteLayout",
+                             RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, &dwType, szSubst, &cbSubst);
+        ok_long(error, ERROR_SUCCESS);
+        ok_wstr(szSubst, L"0x00000000");
+
+        hr = pProfiles->SubstituteKeyboardLayout(CLSID_TestTip, 0x0409, GUID_TestProfile,
+                                                 (HKL)(ULONG_PTR)0x04090409);
+        ok_hr(hr, S_OK);
+
+        hr = pProfiles->RemoveLanguageProfile(CLSID_TestTip, 0x0411, GUID_TestProfile2);
+        ok_hr(hr, S_OK);
+        {
+            HKEY hGone = NULL;
+            error = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                                  L"SOFTWARE\\Microsoft\\CTF\\TIP\\{6B3A3F10-51D2-4C1E-9A37-1F528C0E4D71}\\LanguageProfile\\0x00000411\\{6B3A3F12-51D2-4C1E-9A37-1F528C0E4D71}",
+                                  0, KEY_READ | KEY_WOW64_64KEY, &hGone);
+            if (error == ERROR_SUCCESS)
+                RegCloseKey(hGone);
+            ok_long(error, ERROR_FILE_NOT_FOUND);
+        }
+        fStillEnabled = FALSE;
+        hr = pProfiles->IsEnabledLanguageProfile(CLSID_TestTip, 0x0411, GUID_TestProfile2, &fStillEnabled);
+        ok_hr(hr, S_OK);
+        ok_int(fStillEnabled, TRUE);
+    }
 
     Cleanup(pProfiles);
     TestLanguageList(pProfiles);
