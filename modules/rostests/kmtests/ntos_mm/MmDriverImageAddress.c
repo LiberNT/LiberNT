@@ -34,8 +34,8 @@ START_TEST(MmDriverImageAddress)
     for (Link = Head->Flink; Link != Head; Link = Link->Flink)
     {
         Module = CONTAINING_RECORD(Link, KLDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
-        if (RtlEqualUnicodeString(&Win32k, &Module->BaseDllName, TRUE) &&
-            TOP_LEVEL_BLOCK(Module->DllBase) != TOP_LEVEL_BLOCK(Kernel))
+        if (TOP_LEVEL_BLOCK(Module->DllBase) != TOP_LEVEL_BLOCK(Kernel) &&
+            RtlEqualUnicodeString(&Win32k, &Module->BaseDllName, TRUE))
         {
             Session = TOP_LEVEL_BLOCK(Module->DllBase);
         }
