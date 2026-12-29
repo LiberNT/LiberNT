@@ -268,7 +268,7 @@ LONG_PTR ObfReferenceObject(PVOID Object) { UNREFERENCED_PARAMETER(Object); retu
 
 /* The power manager: it answers a request for device power later, and a driver of the paging path at DISPATCH_LEVEL */
 static struct { BOOLEAN Used; DEVICE_POWER_STATE State; PREQUEST_POWER_COMPLETE Done; PVOID Context; } Asked;
-static ULONG AskedD0, AskedD3;
+static ULONG AskedD0, AskedD3, Attempts;
 static NTSTATUS AskStatus, LowerSystemStatus, LowerDeviceStatus;
 static BOOLEAN LowerPends;
 
@@ -278,6 +278,7 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT DeviceObject, UCHAR MinorFunctio
     UNREFERENCED_PARAMETER(Irp);
     HOST_CHECK(MinorFunction == IRP_MN_SET_POWER);
     HOST_CHECK(!Asked.Used);
+    Attempts++;
     if (!NT_SUCCESS(AskStatus))
         return AskStatus;
     if (PowerState.DeviceState == PowerDeviceD0)
@@ -372,6 +373,7 @@ static VOID SendSystem(SYSTEM_POWER_STATE System)
 {
     POWER_STATE State = { .SystemState = System };
 
+    Attempts = 0;
     SystemDone = FALSE;
     SystemStatus = STATUS_PENDING;
     SendPower(SystemPowerState, State, SystemIrpDone);
@@ -690,7 +692,7 @@ static VOID TestFailures(VOID)
     ResetSticks = TRUE;
     SendSystem(PowerSystemWorking);
     Settle();
-    HOST_CHECK(SystemDone && !NT_SUCCESS(SystemStatus));
+    HOST_CHECK(SystemDone && SystemStatus == STATUS_SUCCESS);
     HOST_CHECK(Held.Done && !NT_SUCCESS(Held.Status));
     Submit(&Later);
     Settle();
@@ -717,27 +719,87 @@ static VOID TestFailures(VOID)
     HOST_CHECK(!Child.Present && Executed == 0);
     TearDown();
 
-    /* The lower driver refuses the system request, or the device request cannot be made or is refused */
+    /* A failed request below us cannot veto a system set-power IRP. */
+    for (ULONG Failure = 0; Failure < 3; ++Failure)
+    {
+        Start();
+        if (Failure == 0)
+            LowerSystemStatus = STATUS_UNSUCCESSFUL;
+        else if (Failure == 1)
+            AskStatus = STATUS_INSUFFICIENT_RESOURCES;
+        else
+            LowerDeviceStatus = STATUS_DEVICE_BUSY;
+        SendSystem(PowerSystemSleeping3);
+        Settle();
+        HOST_CHECK(SystemDone && SystemStatus == STATUS_SUCCESS);
+        HOST_CHECK(AskedD3 == (Failure == 2 ? 1 : 0));
+        HOST_CHECK(SignalsNow() == 0);
+        HardwareSleeps();
+        LowerSystemStatus = AskStatus = LowerDeviceStatus = STATUS_SUCCESS;
+        Submit(&Held);
+        Settle();
+        HOST_CHECK(!Held.Done && !DeadAccesses && !Executed);
+        SendSystem(PowerSystemWorking);
+        Settle();
+        HOST_CHECK(SystemDone && SystemStatus == STATUS_SUCCESS);
+        HOST_CHECK(AskedD0 == 1 && Held.Done && Held.Status == STATUS_SUCCESS && Executed == 1);
+        HOST_CHECK((SignalsNow() & SDHCI_INT_CMD_COMPLETE) != 0 && !DeadAccesses);
+        Submit(&Later);
+        Settle();
+        HOST_CHECK(Later.Done && Later.Status == STATUS_SUCCESS);
+        TearDown();
+    }
+}
+
+static VOID TestMissedPower(VOID)
+{
+    REQUEST Held, Fresh;
+    NTSTATUS Status;
+
+    /* Sleep cannot finish until even a direct controller user has left. */
     Start();
-    LowerSystemStatus = STATUS_UNSUCCESSFUL;
-    SendSystem(PowerSystemSleeping3);
-    Settle();
-    HOST_CHECK(SystemDone && SystemStatus == STATUS_UNSUCCESSFUL && AskedD3 == 0);
-    LowerSystemStatus = STATUS_SUCCESS;
+    Status = SdBusAcquireRequestAdmission(&Fdo);
+    HOST_CHECK(Status == STATUS_SUCCESS);
     AskStatus = STATUS_INSUFFICIENT_RESOURCES;
     SendSystem(PowerSystemSleeping3);
     Settle();
-    HOST_CHECK(SystemDone && SystemStatus == STATUS_INSUFFICIENT_RESOURCES);
-    AskStatus = STATUS_SUCCESS;
-    LowerDeviceStatus = STATUS_DEVICE_BUSY;
-    SendSystem(PowerSystemSleeping3);
+    HOST_CHECK(!SystemDone && Attempts == 1);
+    if (NT_SUCCESS(Status))
+        SdBusReleaseRequestAdmission(&Fdo);
     Settle();
-    HOST_CHECK(SystemDone && SystemStatus == STATUS_DEVICE_BUSY);
-    Submit(&Later);
-    Settle();
-    HOST_CHECK(Later.Done && Later.Status == STATUS_SUCCESS);
-    HOST_CHECK((SignalsNow() & SDHCI_INT_CMD_COMPLETE) != 0);
+    HOST_CHECK(SystemDone && SystemStatus == STATUS_SUCCESS && !SignalsNow());
     TearDown();
+
+    for (ULONG Failure = 0; Failure < 3; ++Failure)
+    {
+        Start();
+        SendSystem(PowerSystemSleeping3);
+        Settle();
+        Submit(&Held);
+        AskStatus = STATUS_INSUFFICIENT_RESOURCES;
+        SendSystem(PowerSystemWorking);
+        HOST_CHECK(!SystemDone && Attempts == 1);
+        if (Failure == 2)
+        {
+            TearDown();
+            HOST_CHECK(SystemDone && SystemStatus == STATUS_SUCCESS && Attempts == 1);
+            HOST_CHECK(Held.Done && !NT_SUCCESS(Held.Status) && !Executed);
+        }
+        else
+        {
+            if (!Failure)
+                AskStatus = STATUS_SUCCESS;
+            Settle();
+            HOST_CHECK(SystemDone && SystemStatus == STATUS_SUCCESS && Attempts == 2);
+            Submit(&Fresh);
+            Settle();
+            HOST_CHECK(Held.Done && NT_SUCCESS(Held.Status) == !Failure);
+            HOST_CHECK(Fresh.Done && NT_SUCCESS(Fresh.Status) == !Failure);
+            HOST_CHECK(Executed == (Failure ? 0 : 2) && !DeadAccesses);
+            TearDown();
+        }
+        HOST_CHECK(Fdo.RemoveLock.Common.IoCount == 1 && !Asked.Used);
+    }
 }
 
 static VOID TestRemoval(VOID)
@@ -794,6 +856,7 @@ int main(void)
     TestSleep();
     TestRunningRequest();
     TestFailures();
+    TestMissedPower();
     TestRemoval();
     return HOST_CHECK_DONE();
 }
