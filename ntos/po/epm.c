@@ -87,7 +87,7 @@ PO_EFFECTIVE_POWER_MODE
 PopEpmCurrentMode(VOID)
 {
     GUID Personality;
-    ULONG Source = PoAc, Saver = ENERGY_SAVER_OFF;
+    ULONG Saver = ENERGY_SAVER_OFF;
 
     PAGED_CODE();
 
@@ -104,8 +104,7 @@ PopEpmCurrentMode(VOID)
     if (!IsEqualGUID(&Personality, &GUID_TYPICAL_POWER_SAVINGS))
         return PoEffectivePowerModeBalanced;
 
-    (VOID)PopReadPowerSetting(&GUID_ACDC_POWER_SOURCE, &Source, sizeof(Source));
-    return PopEpmOverlayMode(Source == PoAc);
+    return PopEpmOverlayMode(PopQueryPowerSource() == PoAc);
 }
 
 static

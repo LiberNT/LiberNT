@@ -43,12 +43,21 @@ typedef struct _POP_SETTING_WAITER
     KEVENT CallEnded;
 } POP_SETTING_WAITER, *PPOP_SETTING_WAITER;
 
+#define POP_MAX_PROGRAM_SETTING_LENGTH 1024
+
+/* A stored value never changes. A newer one takes its place, and the last user frees it. Behind the data is room for the copy that callbacks get */
+typedef struct _POP_SETTING_VALUE
+{
+    LONG References;
+    ULONG Length;
+    DECLSPEC_ALIGN(8) UCHAR Data[ANYSIZE_ARRAY];
+} POP_SETTING_VALUE, *PPOP_SETTING_VALUE;
+
 /* What one setting is worth on each power source */
 typedef struct _POP_CACHED_SETTING
 {
     GUID Setting;
-    ULONG Length[PoConditionMaximum];
-    PVOID Value[PoConditionMaximum];
+    PPOP_SETTING_VALUE Value[PoConditionMaximum];
 } POP_CACHED_SETTING, *PPOP_CACHED_SETTING;
 
 static LIST_ENTRY PopSettingWatchers;
@@ -56,6 +65,7 @@ static KGUARDED_MUTEX PopSettingLock;
 static POP_CACHED_SETTING PopCachedSettings[POP_MAX_CACHED_POWER_SETTINGS];
 static ULONG PopCachedSettingCount;
 static SYSTEM_POWER_CONDITION PopPowerSource = PoAc;
+static PPOP_SETTING_VALUE PopSourceValues[PoDc + 1];
 static LIST_ENTRY PopPendingWatchers;
 static WORK_QUEUE_ITEM PopSettingWork;
 static BOOLEAN PopSettingWorkQueued;
@@ -64,7 +74,6 @@ static PKTHREAD PopSettingCaller;
 static ULONG64 PopSettingTurn;
 static ULONG64 PopCalledTurn;
 static LIST_ENTRY PopSettingWaiters;
-static DECLSPEC_ALIGN(8) UCHAR PopCalledValue[POP_MAX_POWER_SETTING_VALUE_LENGTH];
 static EX_PUSH_LOCK PopIdlenessLock;
 static ULONG64 PopIdlenessTime;
 static ULONG64 PopIdlenessIdleTicks;
@@ -295,6 +304,38 @@ PopFindCachedSetting(
 
 static
 VOID
+PopReleaseSettingValue(
+    _In_ PPOP_SETTING_VALUE Value)
+{
+    LONG References = InterlockedDecrement(&Value->References);
+
+    ASSERT(References >= 0);
+    if (References == 0) ExFreePoolWithTag(Value, 'vPoP');
+}
+
+/* What a setting is worth on the power source in use, with a reference for the caller */
+static
+PPOP_SETTING_VALUE
+PopReferenceCurrentValue(
+    _In_ LPCGUID Setting)
+{
+    PPOP_CACHED_SETTING Cached;
+    PPOP_SETTING_VALUE Value;
+    LONG References;
+
+    ASSERT(PopSettingLock.Owner == KeGetCurrentThread());
+
+    Cached = PopFindCachedSetting(Setting);
+    if (Cached == NULL || Cached->Value[PopPowerSource] == NULL) return NULL;
+
+    Value = Cached->Value[PopPowerSource];
+    References = InterlockedIncrement(&Value->References);
+    ASSERT(References > 1);
+    return Value;
+}
+
+static
+VOID
 PopFreeSettingWatcher(
     _In_ PPOP_SETTING_WATCHER Watcher)
 {
@@ -397,8 +438,8 @@ PopSettingWorker(
     _In_ PVOID Context)
 {
     PPOP_SETTING_WATCHER Watcher;
-    PPOP_CACHED_SETTING Cached;
-    ULONG Length;
+    PPOP_SETTING_VALUE Value;
+    PUCHAR Copy;
 
     UNREFERENCED_PARAMETER(Context);
     PAGED_CODE();
@@ -413,12 +454,8 @@ PopSettingWorker(
         ASSERT(Watcher->Pending);
         Watcher->Pending = FALSE;
 
-        Cached = PopFindCachedSetting(&Watcher->Setting);
-        if (Cached == NULL || Cached->Value[PopPowerSource] == NULL) continue;
-
-        Length = Cached->Length[PopPowerSource];
-        ASSERT(Length <= sizeof(PopCalledValue));
-        RtlCopyMemory(PopCalledValue, Cached->Value[PopPowerSource], Length);
+        Value = PopReferenceCurrentValue(&Watcher->Setting);
+        if (Value == NULL) continue;
 
         PopCalledWatcher = Watcher;
         PopCalledTurn = Watcher->Turn;
@@ -426,7 +463,11 @@ PopSettingWorker(
         PopWakeSettingWaiters();
         KeReleaseGuardedMutex(&PopSettingLock);
 
-        PopCallSettingWatcher(Watcher, &Watcher->Setting, PopCalledValue, Length);
+        /* A driver may write to what it gets. Only this worker uses the copy */
+        Copy = Value->Data + ALIGN_UP_BY(Value->Length, 8);
+        RtlCopyMemory(Copy, Value->Data, Value->Length);
+        PopCallSettingWatcher(Watcher, &Watcher->Setting, Copy, Value->Length);
+        PopReleaseSettingValue(Value);
 
         KeAcquireGuardedMutex(&PopSettingLock);
         ASSERT(PopCalledWatcher == Watcher);
@@ -487,43 +528,70 @@ PopWaitForSettingCalls(VOID)
 }
 
 static
+PPOP_SETTING_VALUE
+PopCreateSettingValue(
+    _In_reads_bytes_(Length) PVOID Data,
+    _In_ ULONG Length)
+{
+    PPOP_SETTING_VALUE Value;
+
+    PAGED_CODE();
+
+    if (Length > (MAXLONG - sizeof(POP_SETTING_VALUE)) / 2) return NULL;
+
+    /* Values are read on the way back from sleep, before the paging disk */
+    Value = ExAllocatePoolWithTag(NonPagedPool,
+                                  FIELD_OFFSET(POP_SETTING_VALUE, Data) + ALIGN_UP_BY(Length, 8) + (SIZE_T)Length,
+                                  'vPoP');
+    if (Value == NULL) return NULL;
+
+    Value->References = 1;
+    Value->Length = Length;
+    RtlCopyMemory(Value->Data, Data, Length);
+    return Value;
+}
+
+/* Files a value with a reference of its own, unless the same one is there already */
+static
 NTSTATUS
 PopStoreSettingValue(
     _In_ LPCGUID Setting,
     _In_ SYSTEM_POWER_CONDITION PowerCondition,
-    _In_reads_bytes_(Length) PVOID Value,
-    _In_ ULONG Length)
+    _Inout_ PPOP_SETTING_VALUE New,
+    _Out_ PBOOLEAN Changed)
 {
     PPOP_CACHED_SETTING Cached;
-    PVOID Copy;
+    PPOP_SETTING_VALUE Old = NULL;
+    LONG References;
 
-    Copy = ExAllocatePoolWithTag(NonPagedPool, Length, 'vPoP');
-    if (Copy == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    ASSERT(PopSettingLock.Owner == KeGetCurrentThread());
 
-    RtlCopyMemory(Copy, Value, Length);
+    *Changed = FALSE;
 
     Cached = PopFindCachedSetting(Setting);
+    if (Cached != NULL) Old = Cached->Value[PowerCondition];
+    if (Old != NULL && Old->Length == New->Length &&
+        RtlCompareMemory(Old->Data, New->Data, New->Length) == New->Length)
+    {
+        return STATUS_SUCCESS;
+    }
+
     if (Cached == NULL)
     {
         if (PopCachedSettingCount == POP_MAX_CACHED_POWER_SETTINGS)
-        {
-            ExFreePoolWithTag(Copy, 'vPoP');
             return STATUS_INSUFFICIENT_RESOURCES;
-        }
 
         Cached = &PopCachedSettings[PopCachedSettingCount++];
         RtlZeroMemory(Cached, sizeof(*Cached));
         Cached->Setting = *Setting;
     }
 
-    if (Cached->Value[PowerCondition] != NULL)
-    {
-        ExFreePoolWithTag(Cached->Value[PowerCondition], 'vPoP');
-    }
+    References = InterlockedIncrement(&New->References);
+    ASSERT(References > 1);
+    Cached->Value[PowerCondition] = New;
+    if (Old != NULL) PopReleaseSettingValue(Old);
 
-    Cached->Value[PowerCondition] = Copy;
-    Cached->Length[PowerCondition] = Length;
-
+    *Changed = TRUE;
     return STATUS_SUCCESS;
 }
 
@@ -532,21 +600,54 @@ PopStoreSettingValue(
  * setting that has a value for the new source is told about again, whether or
  * not the two values differ.
  */
-static
 VOID
-PopSwitchPowerSource(
-    _In_ SYSTEM_POWER_CONDITION PowerCondition)
+NTAPI
+PopSetPowerSource(
+    _In_ SYSTEM_POWER_CONDITION PowerSource)
 {
-    ULONG Index;
+    ULONG Condition, Index;
+    BOOLEAN Changed, Tell = FALSE;
+    NTSTATUS Status;
 
-    ASSERT(PopSettingLock.Owner == KeGetCurrentThread());
+    PAGED_CODE();
 
-    if (PopPowerSource == PowerCondition) return;
+    ASSERT(PowerSource == PoAc || PowerSource == PoDc);
 
-    PopPowerSource = PowerCondition;
+    KeAcquireGuardedMutex(&PopSettingLock);
 
-    for (Index = 0; Index < PopCachedSettingCount; Index++)
-        PopNotifySettingWatchers(&PopCachedSettings[Index].Setting);
+    /* The source in use is one value, whichever source it is filed under */
+    for (Condition = PoAc; Condition <= PoDc; Condition++)
+    {
+        Status = PopStoreSettingValue(&GUID_ACDC_POWER_SOURCE,
+                                      (SYSTEM_POWER_CONDITION)Condition,
+                                      PopSourceValues[PowerSource],
+                                      &Changed);
+        ASSERT(NT_SUCCESS(Status));
+        UNREFERENCED_PARAMETER(Status);
+        if (Changed && Condition == (ULONG)PopPowerSource) Tell = TRUE;
+    }
+
+    if (PopPowerSource != PowerSource)
+    {
+        PopPowerSource = PowerSource;
+
+        for (Index = 0; Index < PopCachedSettingCount; Index++)
+            PopNotifySettingWatchers(&PopCachedSettings[Index].Setting);
+    }
+    else if (Tell)
+    {
+        /* A caller had stored another value */
+        PopNotifySettingWatchers(&GUID_ACDC_POWER_SOURCE);
+    }
+
+    KeReleaseGuardedMutex(&PopSettingLock);
+}
+
+SYSTEM_POWER_CONDITION
+NTAPI
+PopQueryPowerSource(VOID)
+{
+    return ReadAcquire((volatile LONG *)&PopPowerSource);
 }
 
 NTSTATUS
@@ -557,62 +658,27 @@ PopSetPowerSettingValue(
     _In_reads_bytes_(ValueLength) PVOID Value,
     _In_ ULONG ValueLength)
 {
+    PPOP_SETTING_VALUE New;
+    BOOLEAN Changed;
     NTSTATUS Status;
-    ULONG Source;
 
     PAGED_CODE();
 
     if (PowerCondition >= PoConditionMaximum) return STATUS_INVALID_PARAMETER;
     if (ValueLength == 0) return STATUS_INVALID_PARAMETER;
-    if (ValueLength > POP_MAX_POWER_SETTING_VALUE_LENGTH)
-    {
-        return STATUS_INVALID_BUFFER_SIZE;
-    }
 
-    if (IsEqualGUIDAligned(SettingGuid,
-                           &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE))
-    {
-        if (ValueLength != sizeof(ULONG) || *(PULONG)Value > 100)
-        {
-            return STATUS_INVALID_PARAMETER;
-        }
-    }
-
-    if (IsEqualGUIDAligned(SettingGuid, &GUID_ACDC_POWER_SOURCE))
-    {
-        if (ValueLength != sizeof(ULONG)) return STATUS_INVALID_PARAMETER;
-
-        Source = *(PULONG)Value;
-        if (Source != PoAc && Source != PoDc) return STATUS_INVALID_PARAMETER;
-
-        /* The source in use is one value, whichever source it is filed under */
-        KeAcquireGuardedMutex(&PopSettingLock);
-        Status = PopStoreSettingValue(SettingGuid, PoAc, Value, ValueLength);
-        if (NT_SUCCESS(Status))
-        {
-            Status = PopStoreSettingValue(SettingGuid,
-                                          PoDc,
-                                          Value,
-                                          ValueLength);
-        }
-        if (NT_SUCCESS(Status))
-            PopSwitchPowerSource((SYSTEM_POWER_CONDITION)Source);
-        KeReleaseGuardedMutex(&PopSettingLock);
-
-        return Status;
-    }
+    New = PopCreateSettingValue(Value, ValueLength);
+    if (New == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
     KeAcquireGuardedMutex(&PopSettingLock);
-    Status = PopStoreSettingValue(SettingGuid,
-                                  PowerCondition,
-                                  Value,
-                                  ValueLength);
+    Status = PopStoreSettingValue(SettingGuid, PowerCondition, New, &Changed);
 
     /* A value filed for the source not in use changes nothing anyone sees yet */
-    if (NT_SUCCESS(Status) && PowerCondition == PopPowerSource)
+    if (NT_SUCCESS(Status) && Changed && PowerCondition == PopPowerSource)
         PopNotifySettingWatchers(SettingGuid);
 
     KeReleaseGuardedMutex(&PopSettingLock);
+    PopReleaseSettingValue(New);
     return Status;
 }
 
@@ -736,6 +802,7 @@ PopReadPowerSetting(
     _In_ ULONG Length)
 {
     PPOP_CACHED_SETTING Cached;
+    PPOP_SETTING_VALUE Current;
     BOOLEAN Found = FALSE;
 
     PAGED_CODE();
@@ -743,9 +810,10 @@ PopReadPowerSetting(
     KeAcquireGuardedMutex(&PopSettingLock);
 
     Cached = PopFindCachedSetting(Setting);
-    if (Cached != NULL && Cached->Value[PopPowerSource] != NULL && Cached->Length[PopPowerSource] == Length)
+    Current = (Cached != NULL) ? Cached->Value[PopPowerSource] : NULL;
+    if (Current != NULL && Current->Length == Length)
     {
-        RtlCopyMemory(Value, Cached->Value[PopPowerSource], Length);
+        RtlCopyMemory(Value, Current->Data, Length);
         Found = TRUE;
     }
 
@@ -757,18 +825,12 @@ ULONG
 NTAPI
 PopGetVideoTimeout(VOID)
 {
-    PPOP_CACHED_SETTING Cached;
-    ULONG Timeout = 0;
+    ULONG Timeout;
 
     PAGED_CODE();
 
-    KeAcquireGuardedMutex(&PopSettingLock);
+    if (!PopReadPowerSetting(&GUID_VIDEO_POWERDOWN_TIMEOUT, &Timeout, sizeof(Timeout))) Timeout = 0;
 
-    Cached = PopFindCachedSetting(&GUID_VIDEO_POWERDOWN_TIMEOUT);
-    if (Cached != NULL && Cached->Length[PopPowerSource] == sizeof(ULONG))
-        Timeout = *(PULONG)Cached->Value[PopPowerSource];
-
-    KeReleaseGuardedMutex(&PopSettingLock);
     return Timeout;
 }
 
@@ -776,27 +838,20 @@ BOOLEAN
 NTAPI
 PopLockConsoleOnWake(VOID)
 {
-    PPOP_CACHED_SETTING Cached;
-    BOOLEAN Lock = TRUE;
+    ULONG Lock;
 
     PAGED_CODE();
 
-    KeAcquireGuardedMutex(&PopSettingLock);
+    if (!PopReadPowerSetting(&GUID_LOCK_CONSOLE_ON_WAKE, &Lock, sizeof(Lock))) Lock = TRUE;
 
-    Cached = PopFindCachedSetting(&GUID_LOCK_CONSOLE_ON_WAKE);
-    if (Cached != NULL && Cached->Length[PopPowerSource] == sizeof(ULONG))
-        Lock = (*(PULONG)Cached->Value[PopPowerSource] != 0);
-
-    KeReleaseGuardedMutex(&PopSettingLock);
-    return Lock;
+    return Lock != 0;
 }
 
-VOID
+BOOLEAN
 NTAPI
 PopInitializeEventSupport(VOID)
 {
     ULONG Preference = 50;
-    ULONG Source = PoAc;
     ULONG LockConsole = 1;
     ULONG Condition;
 
@@ -804,26 +859,32 @@ PopInitializeEventSupport(VOID)
 
     InitializeListHead(&PopSettingWatchers);
     InitializeListHead(&PopPendingWatchers);
-    ExInitializeWorkItem(&PopSettingWork, PopSettingWorker, NULL);
     InitializeListHead(&PopSettingWaiters);
     KeInitializeGuardedMutex(&PopSettingLock);
+    ExInitializeWorkItem(&PopSettingWork, PopSettingWorker, NULL);
+
+    /* Made once, so a change of the power source never fails for want of memory */
+    for (Condition = PoAc; Condition <= PoDc; Condition++)
+    {
+        PopSourceValues[Condition] = PopCreateSettingValue(&Condition, sizeof(Condition));
+        if (PopSourceValues[Condition] == NULL) return FALSE;
+    }
+    PopSetPowerSource(PopPowerSource);
 
     /* FIXME: the energy preference of the power plan in use is not sourced from Windows 11; the middle of the range stands in */
     for (Condition = PoAc; Condition <= PoDc; Condition++)
     {
-        PopStoreSettingValue(&GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE,
-                             (SYSTEM_POWER_CONDITION)Condition,
-                             &Preference,
-                             sizeof(Preference));
-        PopStoreSettingValue(&GUID_ACDC_POWER_SOURCE,
-                             (SYSTEM_POWER_CONDITION)Condition,
-                             &Source,
-                             sizeof(Source));
-        PopStoreSettingValue(&GUID_LOCK_CONSOLE_ON_WAKE,
-                             (SYSTEM_POWER_CONDITION)Condition,
-                             &LockConsole,
-                             sizeof(LockConsole));
+        PopSetPowerSettingValue(&GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE,
+                                (SYSTEM_POWER_CONDITION)Condition,
+                                &Preference,
+                                sizeof(Preference));
+        PopSetPowerSettingValue(&GUID_LOCK_CONSOLE_ON_WAKE,
+                                (SYSTEM_POWER_CONDITION)Condition,
+                                &LockConsole,
+                                sizeof(LockConsole));
     }
+
+    return TRUE;
 }
 
 /* What a processor does when it has nothing to do */
@@ -869,7 +930,7 @@ PoInitSystem(
 
         PopInitializeDevicePower();
         PopInitializeVolumes();
-        PopInitializeEventSupport();
+        if (!PopInitializeEventSupport()) return FALSE;
         PopInitializeThermalRequests();
         PopInitializeEffectivePowerMode();
         if (!PopInitializePowerRequests()) return FALSE;
@@ -999,9 +1060,8 @@ PopQueryPowerSettingValue(
     _Out_writes_bytes_opt_(OutputLength) PVOID Output,
     _In_ ULONG OutputLength)
 {
-    UCHAR Value[POP_MAX_POWER_SETTING_VALUE_LENGTH];
-    PPOP_CACHED_SETTING Cached;
-    ULONG Length = 0, Needed;
+    PPOP_SETTING_VALUE Value;
+    NTSTATUS Status = STATUS_BUFFER_TOO_SMALL;
     GUID Setting;
 
     PAGED_CODE();
@@ -1013,24 +1073,30 @@ PopQueryPowerSettingValue(
     RtlCopyMemory(&Setting, Input, sizeof(Setting));
 
     KeAcquireGuardedMutex(&PopSettingLock);
-    Cached = PopFindCachedSetting(&Setting);
-    if (Cached != NULL && Cached->Value[PopPowerSource] != NULL && Cached->Length[PopPowerSource] <= sizeof(Value))
-    {
-        Length = Cached->Length[PopPowerSource];
-        RtlCopyMemory(Value, Cached->Value[PopPowerSource], Length);
-    }
+    Value = PopReferenceCurrentValue(&Setting);
     KeReleaseGuardedMutex(&PopSettingLock);
-
-    if (Length == 0)
+    if (Value == NULL)
         return STATUS_INVALID_PARAMETER;
-    Needed = 3 * sizeof(ULONG) + Length;
-    if (OutputLength < Needed)
-        return STATUS_BUFFER_TOO_SMALL;
-    ((PULONG)Output)[0] = Needed;
-    ((PULONG)Output)[1] = 0;
-    ((PULONG)Output)[2] = Length;
-    RtlCopyMemory((PUCHAR)Output + 3 * sizeof(ULONG), Value, Length);
-    return STATUS_SUCCESS;
+
+    /* The output buffer is the caller's and may fault */
+    _SEH2_TRY
+    {
+        if (OutputLength >= 3 * sizeof(ULONG) && OutputLength - 3 * sizeof(ULONG) >= Value->Length)
+        {
+            ((PULONG)Output)[0] = 3 * sizeof(ULONG) + Value->Length;
+            ((PULONG)Output)[1] = 0;
+            ((PULONG)Output)[2] = Value->Length;
+            RtlCopyMemory((PUCHAR)Output + 3 * sizeof(ULONG), Value->Data, Value->Length);
+            Status = STATUS_SUCCESS;
+        }
+    }
+    _SEH2_FINALLY
+    {
+        PopReleaseSettingValue(Value);
+    }
+    _SEH2_END;
+
+    return Status;
 }
 
 /* SYSTEM CALLS ***************************************************************/
@@ -1249,13 +1315,14 @@ NtSetThreadExecutionState(
  */
 /*
  * Takes a setting a caller hands in. The value is copied out of the caller's
- * buffer before it is looked at, and the copy is what is kept.
+ * buffer before it is looked at.
  */
 static
 NTSTATUS
 PopSetPowerSettingValueFromCaller(
     _In_reads_bytes_(InputBufferLength) PVOID InputBuffer,
-    _In_ ULONG InputBufferLength)
+    _In_ ULONG InputBufferLength,
+    _In_ KPROCESSOR_MODE PreviousMode)
 {
     PSET_POWER_SETTING_VALUE Setting = InputBuffer;
     SET_POWER_SETTING_VALUE Header;
@@ -1265,7 +1332,7 @@ PopSetPowerSettingValueFromCaller(
     if (InputBuffer == NULL ||
         InputBufferLength < FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data))
     {
-        return STATUS_INFO_LENGTH_MISMATCH;
+        return STATUS_INVALID_PARAMETER;
     }
 
     RtlCopyMemory(&Header,
@@ -1273,6 +1340,18 @@ PopSetPowerSettingValueFromCaller(
                   FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data));
 
     if (Header.Version != POWER_SETTING_VALUE_VERSION)
+    {
+        return STATUS_UNKNOWN_REVISION;
+    }
+
+    if (Header.DataLength > MAXULONG - FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data))
+    {
+        return STATUS_INTEGER_OVERFLOW;
+    }
+
+    if (Header.DataLength == 0 ||
+        Header.DataLength >
+        InputBufferLength - FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data))
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -1282,30 +1361,30 @@ PopSetPowerSettingValueFromCaller(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (Header.DataLength == 0) return STATUS_INVALID_PARAMETER;
-
-    if (Header.DataLength > POP_MAX_POWER_SETTING_VALUE_LENGTH)
+    /* FIXME: Windows 11 refuses every value of a program, an administrator's too; powrprof still applies the plans in the calling program, so only large values and the power source are refused */
+    if (PreviousMode != KernelMode &&
+        (Header.DataLength > POP_MAX_PROGRAM_SETTING_LENGTH || IsEqualGUID(&Header.Guid, &GUID_ACDC_POWER_SOURCE)))
     {
-        return STATUS_INVALID_BUFFER_SIZE;
-    }
-
-    if (Header.DataLength >
-        InputBufferLength - FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data))
-    {
-        return STATUS_INFO_LENGTH_MISMATCH;
+        return STATUS_ACCESS_DENIED;
     }
 
     Value = ExAllocatePoolWithTag(PagedPool, Header.DataLength, 'vPoP');
     if (Value == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
-    RtlCopyMemory(Value, Setting->Data, Header.DataLength);
+    _SEH2_TRY
+    {
+        RtlCopyMemory(Value, Setting->Data, Header.DataLength);
 
-    Status = PopSetPowerSettingValue(&Header.Guid,
-                                     Header.PowerCondition,
-                                     Value,
-                                     Header.DataLength);
-
-    ExFreePoolWithTag(Value, 'vPoP');
+        Status = PopSetPowerSettingValue(&Header.Guid,
+                                         Header.PowerCondition,
+                                         Value,
+                                         Header.DataLength);
+    }
+    _SEH2_FINALLY
+    {
+        ExFreePoolWithTag(Value, 'vPoP');
+    }
+    _SEH2_END;
 
     return Status;
 }
@@ -1616,7 +1695,8 @@ NtPowerInformation(
 
             case SetPowerSettingValue:
                 Status = PopSetPowerSettingValueFromCaller(InputBuffer,
-                                                          InputBufferLength);
+                                                          InputBufferLength,
+                                                          PreviousMode);
                 break;
 
             case SystemPowerInformation:

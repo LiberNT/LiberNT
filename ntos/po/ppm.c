@@ -1087,14 +1087,11 @@ PopPpmReadSettings(
     _Out_writes_(POP_PPM_CLASSES) PPOP_PPM_SETTINGS Settings)
 {
     const POP_PPM_SETTING *Entry;
-    ULONG Source = PoAc;
+    SYSTEM_POWER_CONDITION Source = PopQueryPowerSource();
     ULONG Value;
     ULONG Index, Class;
 
     PAGED_CODE();
-
-    if (!PopReadPowerSetting(&GUID_ACDC_POWER_SOURCE, &Source, sizeof(Source)))
-        Source = PoAc;
 
     for (Class = 0; Class < POP_PPM_CLASSES; Class++)
     {

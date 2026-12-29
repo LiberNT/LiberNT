@@ -113,7 +113,7 @@ PopSourceDecide(VOID)
     PLIST_ENTRY Entry;
     BOOLEAN AnyBattery = FALSE;
     BOOLEAN AcOnLine = FALSE;
-    ULONG Source;
+    ULONG Source, Told;
 
     PAGED_CODE();
 
@@ -138,8 +138,17 @@ PopSourceDecide(VOID)
     PopSourceCurrent = Source;
     KeReleaseGuardedMutex(&PopSourceLock);
 
-    DPRINT1("The machine now runs on %s power\n", (Source == PoAc) ? "AC" : "battery");
-    PopSetPowerSettingValue(&GUID_ACDC_POWER_SOURCE, PoAc, &Source, sizeof(Source));
+    /* Another thread can decide again before this one has told its own decision, so the last one tells what holds */
+    do
+    {
+        Told = Source;
+        DPRINT1("The machine now runs on %s power\n", (Told == PoAc) ? "AC" : "battery");
+        PopSetPowerSource((SYSTEM_POWER_CONDITION)Told);
+
+        KeAcquireGuardedMutex(&PopSourceLock);
+        Source = PopSourceCurrent;
+        KeReleaseGuardedMutex(&PopSourceLock);
+    } while (Source != Told);
 }
 
 /* Energy saver is on while the machine runs on battery power and the charge is at or below the threshold; 0 never engages it */
