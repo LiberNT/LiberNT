@@ -238,8 +238,13 @@ static void Cycle(ULONG Flags)
     }
     Pipe[0].ResetPipeOnResume = TRUE;
     SystemSet(Object, PowerSystemSleeping3);
-    HOST_CHECK(ResetRequest(Object) == STATUS_DEVICE_NOT_READY && !Accesses);
-    SuspendedTransfers(Object, Pipe);
+    NTSTATUS Status = ResetRequest(Object);
+    HOST_CHECK(Status == STATUS_DEVICE_NOT_READY && !Accesses);
+    /* Only a suspended device can keep the test transfers pending. */
+    if (Status == STATUS_DEVICE_NOT_READY && !Accesses)
+        SuspendedTransfers(Object, Pipe);
+    else
+        SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(Accesses == 1 && Reset == Pipe[0].Handle);
     HOST_CHECK(!Pipe[0].Halted && Pipe[1].Halted);
     HOST_CHECK(ResetRequest(Object) == STATUS_SUCCESS && Reset == Pipe[1].Handle);
