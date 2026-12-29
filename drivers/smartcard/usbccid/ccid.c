@@ -770,7 +770,12 @@ CcidRestartInterrupt(
     if (Reader->InterruptFailures > CCID_INTERRUPT_RETRIES)
         Status = STATUS_IO_DEVICE_ERROR;
     else if (!InterlockedCompareExchange(&Reader->InterruptStopping, 1, 1))
+    {
         Status = CcidResetPipe(Reader, Reader->Interrupt);
+        /* A stop can arrive while the synchronous reset is in progress. */
+        if (NT_SUCCESS(Status) && InterlockedCompareExchange(&Reader->InterruptStopping, 1, 1))
+            Status = STATUS_CANCELLED;
+    }
     if (NT_SUCCESS(Status))
     {
         /* TODO: a card change lost with the failed transfer is only seen with the next one. */
