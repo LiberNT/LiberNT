@@ -673,6 +673,17 @@ VOID
 NTAPI
 ExTimerRundown(VOID);
 
+BOOLEAN
+NTAPI
+ExQueryWakeTimer(
+    _Out_ PULONGLONG Deadline,
+    _Out_ PLONG Generation);
+
+BOOLEAN
+NTAPI
+ExWakeTimersChanged(
+    _In_ LONG Generation);
+
 CODE_SEG("INIT")
 BOOLEAN
 NTAPI
