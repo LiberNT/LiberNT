@@ -336,6 +336,7 @@ list(APPEND SOURCE
     RtlAddMandatoryAce.c
     RtlAtomNames.c
     RtlCompareAltitudes.c
+    RtlCountedText.c
     RtlCopyMemoryNonTemporal.c
     RtlMemoryOperations.c
     RtlEnumerateGenericTableLikeADirectory.c

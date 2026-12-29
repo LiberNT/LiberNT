@@ -116,7 +116,13 @@ list(APPEND SOURCE
     thread.c
     timezone.c
     trace.c
-    unicode.c
+    codepages.c
+    computername.c
+    counted.c
+    guidtext.c
+    numbertext.c
+    stringbuffer.c
+    textcompare.c
     unicodeprefix.c
     vectoreh.c
     versioncheck.c

@@ -168,6 +168,16 @@ TestStringFromGUIDEx(VOID)
     RtlInitUnicodeString(&expected, L"{12345678-9abc-def0-1234-56789abcdef0}");
     ok(RtlEqualUnicodeString(&us, &expected, FALSE), "GUIDEx(no-alloc) = %wZ\n", &us);
 
+    us.Length = 0;
+    us.MaximumLength = expected.Length;
+    buf[38] = 0x5555;
+    status = RtlStringFromGUIDEx(&g, &us, FALSE);
+    ok_eq_hex(status, STATUS_SUCCESS);
+    ok_eq_ulong(us.Length, expected.Length);
+    ok_eq_ulong(us.MaximumLength, expected.Length);
+    ok(RtlEqualUnicodeString(&us, &expected, FALSE), "GUIDEx(exact) = %wZ\n", &us);
+    ok_eq_ulong(buf[38], 0x5555);
+
     /* Allocate=FALSE with too-small buffer -> STATUS_BUFFER_TOO_SMALL */
     us.Buffer = buf;
     us.Length = 0;

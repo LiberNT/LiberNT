@@ -27,7 +27,13 @@ list(APPEND SOURCE
     nlsboot.c
     ${NTOS_RTL_SOURCE_DIR}/random.c
     ## res.c    ## Optional? Needs SEH
-    ${NTOS_RTL_SOURCE_DIR}/unicode.c
+    ${NTOS_RTL_SOURCE_DIR}/codepages.c
+    ${NTOS_RTL_SOURCE_DIR}/computername.c
+    ${NTOS_RTL_SOURCE_DIR}/counted.c
+    ${NTOS_RTL_SOURCE_DIR}/guidtext.c
+    ${NTOS_RTL_SOURCE_DIR}/numbertext.c
+    ${NTOS_RTL_SOURCE_DIR}/stringbuffer.c
+    ${NTOS_RTL_SOURCE_DIR}/textcompare.c
     ${NTOS_RTL_SOURCE_DIR}/rtl.h)
 
 list(APPEND SOURCE

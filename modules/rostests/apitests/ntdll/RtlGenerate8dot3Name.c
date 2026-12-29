@@ -97,14 +97,24 @@ static ULONG ActiveOemFixture(ULONG Requested)
 {
     static const UCHAR Currency[] = {207, 15, 159, 63, 164, 63};
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\u00A4");
-    CHAR Buffer[2];
-    OEM_STRING Oem = {0, sizeof(Buffer), Buffer};
-    NTSTATUS Status;
-    ULONG i;
+    CHAR Buffer[2] = {0};
+    CHAR Counted[2] = {0};
+    OEM_STRING Oem = {0, sizeof(Counted), Counted};
+    NTSTATUS Status, Expected;
+    ULONG Length = 0, i;
 
+    Status = RtlUpcaseUnicodeToOemN(Buffer, sizeof(Buffer), &Length, Name.Buffer, Name.Length);
+    ok(Status == STATUS_SUCCESS && Length == 1, "OEM probe %08lx, %lu\n", Status, Length);
+    if (!NT_SUCCESS(Status) || Length != 1)
+        return Requested;
+
+    Expected = Buffer[0] == '?' ? STATUS_UNMAPPABLE_CHARACTER : STATUS_SUCCESS;
     Status = RtlUpcaseUnicodeStringToCountedOemString(&Oem, &Name, FALSE);
-    ok(Status == STATUS_SUCCESS && Oem.Length == 1, "OEM probe %08lx, %u\n", Status, Oem.Length);
-    if (!NT_SUCCESS(Status) || Oem.Length != 1 || (UCHAR)Buffer[0] == Currency[Requested])
+    ok_ntstatus(Status, Expected);
+    ok_int(Oem.Length, 1);
+    ok_int(Counted[0], Buffer[0]);
+    ok_int(Counted[1], 0);
+    if ((UCHAR)Buffer[0] == Currency[Requested])
         return Requested;
     for (i = 0; i < ARRAYSIZE(Currency); ++i)
     {

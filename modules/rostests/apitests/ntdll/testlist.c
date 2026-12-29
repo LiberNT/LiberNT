@@ -322,6 +322,7 @@ extern void func_RtlAddressInSectionTable(void);
 extern void func_RtlAddMandatoryAce(void);
 extern void func_RtlAtomNames(void);
 extern void func_RtlCompareAltitudes(void);
+extern void func_RtlCountedText(void);
 extern void func_CountedUnicodeCompare(void);
 extern void func_RtlHashUnicodeString(void);
 extern void func_RtlCopyMemoryNonTemporal(void);
@@ -737,6 +738,7 @@ const struct test winetest_testlist[] =
     { "RtlAddMandatoryAce", func_RtlAddMandatoryAce },
     { "RtlAtomNames",                 func_RtlAtomNames },
     { "RtlCompareAltitudes", func_RtlCompareAltitudes },
+    { "RtlCountedText", func_RtlCountedText },
     { "CountedUnicodeCompare", func_CountedUnicodeCompare },
     { "RtlHashUnicodeString", func_RtlHashUnicodeString },
     { "RtlCopyMemoryNonTemporal", func_RtlCopyMemoryNonTemporal },
