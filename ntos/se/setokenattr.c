@@ -18,16 +18,70 @@ typedef struct _SEP_ATTRIBUTE_VALUE
     ULONG Length;
 } SEP_ATTRIBUTE_VALUE, *PSEP_ATTRIBUTE_VALUE;
 
+/* The layout Windows 11 26100 x64 was seen to use, in dumps taken by a test driver; the names are LiberNT's own */
 typedef struct _SEP_SECURITY_ATTRIBUTE
 {
     LIST_ENTRY Link;
+    LIST_ENTRY WorkingLink;
     UNICODE_STRING Name;
     USHORT ValueType;
     USHORT Reserved;
     ULONG Flags;
+    ULONG State;
     ULONG ValueCount;
-    PSEP_ATTRIBUTE_VALUE Values;
+    ULONG RemovedValueCount;
+    LIST_ENTRY Values;
+    ULONG WorkingValueCount;
+    LIST_ENTRY WorkingValues;
 } SEP_SECURITY_ATTRIBUTE, *PSEP_SECURITY_ATTRIBUTE;
+
+typedef struct _SEP_SECURITY_ATTRIBUTE_VALUE
+{
+    LIST_ENTRY Link;
+    LIST_ENTRY WorkingLink;
+    ULONG State;
+    union
+    {
+        ULONG64 Number;
+        UNICODE_STRING Text;
+        struct
+        {
+            ULONG64 Version;
+            UNICODE_STRING Name;
+        } Fqbn;
+        CLAIM_SECURITY_ATTRIBUTE_OCTET_STRING_VALUE Octets;
+    };
+} SEP_SECURITY_ATTRIBUTE_VALUE, *PSEP_SECURITY_ATTRIBUTE_VALUE;
+
+#define SEP_ATTRIBUTE_LAYOUT(Type, Field, Offset) \
+    C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || FIELD_OFFSET(Type, Field) == (Offset))
+
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, Link, 0x00);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, WorkingLink, 0x10);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, Name, 0x20);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, ValueType, 0x30);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, Reserved, 0x32);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, Flags, 0x34);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, State, 0x38);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, ValueCount, 0x3C);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, RemovedValueCount, 0x40);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, Values, 0x48);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, WorkingValueCount, 0x58);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE, WorkingValues, 0x60);
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || sizeof(SEP_SECURITY_ATTRIBUTE) == 0x70);
+
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE_VALUE, Link, 0x00);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE_VALUE, WorkingLink, 0x10);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE_VALUE, State, 0x20);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE_VALUE, Number, 0x28);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE_VALUE, Text, 0x28);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE_VALUE, Fqbn.Version, 0x28);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE_VALUE, Fqbn.Name, 0x30);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE_VALUE, Octets.pValue, 0x28);
+SEP_ATTRIBUTE_LAYOUT(SEP_SECURITY_ATTRIBUTE_VALUE, Octets.ValueLength, 0x30);
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || sizeof(SEP_SECURITY_ATTRIBUTE_VALUE) == 0x40);
+
+#define SEP_ATTRIBUTE_IN_TOKEN 0x1
 
 typedef struct _SEP_ATTRIBUTE_CHANGE
 {
@@ -156,19 +210,98 @@ SepEqualAttributeValues(
 }
 
 static
-ULONG
-SepFindAttributeValue(
+VOID
+SepLoadAttributeValue(
     _In_ USHORT ValueType,
-    _In_ ULONG Count,
-    _In_reads_(Count) const SEP_ATTRIBUTE_VALUE *Values,
-    _In_ const SEP_ATTRIBUTE_VALUE *Wanted)
+    _In_ const SEP_SECURITY_ATTRIBUTE_VALUE *Entry,
+    _Out_ PSEP_ATTRIBUTE_VALUE Value)
 {
-    ULONG i;
+    RtlZeroMemory(Value, sizeof(*Value));
 
-    for (i = 0; i < Count; i++)
-        if (SepEqualAttributeValues(ValueType, &Values[i], Wanted)) break;
+    switch (ValueType)
+    {
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_STRING:
+            Value->Data = Entry->Text.Buffer;
+            Value->Length = Entry->Text.Length;
+            break;
 
-    return i;
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_FQBN:
+            Value->Number = Entry->Fqbn.Version;
+            Value->Data = Entry->Fqbn.Name.Buffer;
+            Value->Length = Entry->Fqbn.Name.Length;
+            break;
+
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_SID:
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_OCTET_STRING:
+            Value->Data = Entry->Octets.pValue;
+            Value->Length = Entry->Octets.ValueLength;
+            break;
+
+        default:
+            Value->Number = Entry->Number;
+            break;
+    }
+}
+
+static
+VOID
+SepStoreAttributeValue(
+    _In_ USHORT ValueType,
+    _In_ const SEP_ATTRIBUTE_VALUE *Value,
+    _In_opt_ PVOID Data,
+    _Out_ PSEP_SECURITY_ATTRIBUTE_VALUE Entry)
+{
+    ASSERT(!SepAttributeHoldsText(ValueType) || Value->Length <= MAXUSHORT);
+
+    RtlZeroMemory(Entry, sizeof(*Entry));
+    InitializeListHead(&Entry->WorkingLink);
+    Entry->State = SEP_ATTRIBUTE_IN_TOKEN;
+
+    switch (ValueType)
+    {
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_STRING:
+            Entry->Text.Buffer = Data;
+            Entry->Text.Length = Entry->Text.MaximumLength = (USHORT)Value->Length;
+            break;
+
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_FQBN:
+            Entry->Fqbn.Version = Value->Number;
+            Entry->Fqbn.Name.Buffer = Data;
+            Entry->Fqbn.Name.Length = Entry->Fqbn.Name.MaximumLength = (USHORT)Value->Length;
+            break;
+
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_SID:
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_OCTET_STRING:
+            Entry->Octets.pValue = Data;
+            Entry->Octets.ValueLength = Value->Length;
+            break;
+
+        default:
+            Entry->Number = Value->Number;
+            break;
+    }
+}
+
+static
+PSEP_SECURITY_ATTRIBUTE_VALUE
+SepFindAttributeValue(
+    _In_ PSEP_SECURITY_ATTRIBUTE Attribute,
+    _In_ const SEP_ATTRIBUTE_VALUE *Wanted,
+    _In_ const LIST_ENTRY *End)
+{
+    PSEP_SECURITY_ATTRIBUTE_VALUE Entry;
+    SEP_ATTRIBUTE_VALUE Value;
+    PLIST_ENTRY Link;
+
+    for (Link = Attribute->Values.Flink; Link != End; Link = Link->Flink)
+    {
+        ASSERT(Link != &Attribute->Values);
+        Entry = CONTAINING_RECORD(Link, SEP_SECURITY_ATTRIBUTE_VALUE, Link);
+        SepLoadAttributeValue(Attribute->ValueType, Entry, &Value);
+        if (SepEqualAttributeValues(Attribute->ValueType, &Value, Wanted)) return Entry;
+    }
+
+    return NULL;
 }
 
 static
@@ -220,71 +353,105 @@ SepMakeAttribute(
     _In_ PCUNICODE_STRING Name,
     _In_ USHORT ValueType,
     _In_ ULONG Flags,
-    _In_ ULONG FirstCount,
-    _In_reads_opt_(FirstCount) const SEP_ATTRIBUTE_VALUE *First,
-    _In_ ULONG SecondCount,
-    _In_reads_opt_(SecondCount) const SEP_ATTRIBUTE_VALUE *Second,
+    _In_opt_ PSEP_SECURITY_ATTRIBUTE First,
+    _In_ ULONG Count,
+    _In_reads_opt_(Count) const SEP_ATTRIBUTE_VALUE *Values,
     _Outptr_ PSEP_SECURITY_ATTRIBUTE *NewAttribute)
 {
+    PSEP_SECURITY_ATTRIBUTE_VALUE Entries;
     PSEP_SECURITY_ATTRIBUTE Attribute;
-    const SEP_ATTRIBUTE_VALUE *Value;
+    PLIST_ENTRY Link = NULL;
+    SEP_ATTRIBUTE_VALUE Value;
+    SIZE_T NameSize = ALIGN_UP_BY((SIZE_T)Name->Length, sizeof(ULONG64));
     SIZE_T Size, Added;
+    ULONG FirstCount = First != NULL ? First->ValueCount : 0;
+    ULONG Total;
     PUCHAR Cursor;
-    ULONG Count;
+    PVOID Data;
     ULONG i;
 
     PAGED_CODE();
     ASSERT(Name->Length != 0);
+    ASSERT(First == NULL || First->ValueType == ValueType);
 
     *NewAttribute = NULL;
 
-    if (!NT_SUCCESS(RtlULongAdd(FirstCount, SecondCount, &Count)) ||
-        !NT_SUCCESS(RtlSIZETMult(Count, sizeof(*Value), &Size)) ||
-        !NT_SUCCESS(RtlSIZETAdd(Size, sizeof(*Attribute) + ALIGN_UP_BY((SIZE_T)Name->Length, sizeof(WCHAR)), &Size)))
+    if (!NT_SUCCESS(RtlULongAdd(FirstCount, Count, &Total)) ||
+        !NT_SUCCESS(RtlSIZETMult(Total, sizeof(*Entries), &Size)) ||
+        !NT_SUCCESS(RtlSIZETAdd(Size, sizeof(*Attribute) + NameSize, &Size)))
     {
         return STATUS_NO_MEMORY;
     }
 
-    for (i = 0; i < Count; i++)
+    if (First != NULL) Link = First->Values.Flink;
+    for (i = 0; i < Total; i++)
     {
-        Value = i < FirstCount ? &First[i] : &Second[i - FirstCount];
-        if (!NT_SUCCESS(RtlSIZETAdd(Value->Length, sizeof(WCHAR) - 1, &Added)) ||
+        if (i < FirstCount)
+        {
+            SepLoadAttributeValue(ValueType, CONTAINING_RECORD(Link, SEP_SECURITY_ATTRIBUTE_VALUE, Link), &Value);
+            Link = Link->Flink;
+        }
+        else
+        {
+            Value = Values[i - FirstCount];
+        }
+
+        if (!NT_SUCCESS(RtlSIZETAdd(Value.Length, sizeof(WCHAR) - 1, &Added)) ||
             !NT_SUCCESS(RtlSIZETAdd(Size, Added & ~(sizeof(WCHAR) - 1), &Size)))
         {
             return STATUS_NO_MEMORY;
         }
     }
+    ASSERT(First == NULL || Link == &First->Values);
 
     Attribute = ExAllocatePoolWithTag(PagedPool, Size, TAG_SE_ATTRIBUTE);
     if (Attribute == NULL) return STATUS_NO_MEMORY;
     *NewAttribute = Attribute;
 
+    RtlZeroMemory(Attribute, sizeof(*Attribute) + NameSize);
     Attribute->ValueType = ValueType;
-    Attribute->Reserved = 0;
     Attribute->Flags = Flags;
-    Attribute->ValueCount = Count;
-    Attribute->Values = (PSEP_ATTRIBUTE_VALUE)(Attribute + 1);
+    Attribute->State = SEP_ATTRIBUTE_IN_TOKEN;
     InitializeListHead(&Attribute->Link);
+    InitializeListHead(&Attribute->WorkingLink);
+    InitializeListHead(&Attribute->Values);
+    InitializeListHead(&Attribute->WorkingValues);
 
-    Cursor = (PUCHAR)(Attribute->Values + Count);
-    Attribute->Name.Buffer = (PWCH)Cursor;
+    Attribute->Name.Buffer = (PWCH)(Attribute + 1);
     Attribute->Name.Length = Name->Length;
     Attribute->Name.MaximumLength = Name->Length;
-    RtlCopyMemory(Cursor, Name->Buffer, Name->Length);
-    Cursor += ALIGN_UP_BY((SIZE_T)Name->Length, sizeof(WCHAR));
+    RtlCopyMemory(Attribute->Name.Buffer, Name->Buffer, Name->Length);
 
-    for (i = 0; i < Count; i++)
+    Entries = (PSEP_SECURITY_ATTRIBUTE_VALUE)((PUCHAR)(Attribute + 1) + NameSize);
+    Cursor = (PUCHAR)(Entries + Total);
+
+    if (First != NULL) Link = First->Values.Flink;
+    for (i = 0; i < Total; i++)
     {
-        Value = i < FirstCount ? &First[i] : &Second[i - FirstCount];
-        Attribute->Values[i] = *Value;
-        Attribute->Values[i].Data = NULL;
-        if (Value->Length == 0) continue;
+        if (i < FirstCount)
+        {
+            SepLoadAttributeValue(ValueType, CONTAINING_RECORD(Link, SEP_SECURITY_ATTRIBUTE_VALUE, Link), &Value);
+            Link = Link->Flink;
+        }
+        else
+        {
+            Value = Values[i - FirstCount];
+        }
 
-        Attribute->Values[i].Data = Cursor;
-        RtlCopyMemory(Cursor, Value->Data, Value->Length);
-        Cursor += ALIGN_UP_BY((SIZE_T)Value->Length, sizeof(WCHAR));
+        Data = NULL;
+        if (Value.Length != 0)
+        {
+            Data = Cursor;
+            RtlCopyMemory(Data, Value.Data, Value.Length);
+            Cursor += ALIGN_UP_BY((SIZE_T)Value.Length, sizeof(WCHAR));
+        }
+
+        SepStoreAttributeValue(ValueType, &Value, Data, &Entries[i]);
+        InsertTailList(&Attribute->Values, &Entries[i].Link);
+        Attribute->ValueCount++;
     }
 
+    ASSERT(Attribute->ValueCount == Total);
     ASSERT(Cursor == (PUCHAR)Attribute + Size);
     return STATUS_SUCCESS;
 }
@@ -310,8 +477,7 @@ SepCopyAttributeList(
         Status = SepMakeAttribute(&Attribute->Name,
                                   Attribute->ValueType,
                                   Attribute->Flags,
-                                  Attribute->ValueCount,
-                                  Attribute->Values,
+                                  Attribute,
                                   0,
                                   NULL,
                                   &Copy);
@@ -361,10 +527,9 @@ SepMakeProcUnique(
     return SepMakeAttribute(&SepProcUniqueName,
                             CLAIM_SECURITY_ATTRIBUTE_TYPE_UINT64,
                             Flags,
+                            NULL,
                             RTL_NUMBER_OF(Values),
                             Values,
-                            0,
-                            NULL,
                             Attribute);
 }
 
@@ -468,7 +633,7 @@ SepCaptureAttribute(
         }
     }
 
-    Status = SepMakeAttribute(&Name, Given.ValueType, Given.Flags, Given.ValueCount, *Values, 0, NULL, NewAttribute);
+    Status = SepMakeAttribute(&Name, Given.ValueType, Given.Flags, NULL, Given.ValueCount, *Values, NewAttribute);
     if (NT_SUCCESS(Status)) (*NewAttribute)->Reserved = Given.Reserved;
     return Status;
 }
@@ -576,14 +741,19 @@ NTSTATUS
 SepCheckAttributeValues(
     _In_ PSEP_SECURITY_ATTRIBUTE Attribute)
 {
-    ULONG i;
+    PSEP_SECURITY_ATTRIBUTE_VALUE Entry;
+    SEP_ATTRIBUTE_VALUE Value;
+    PLIST_ENTRY Link;
 
-    for (i = 0; i < Attribute->ValueCount; i++)
+    for (Link = Attribute->Values.Flink; Link != &Attribute->Values; Link = Link->Flink)
     {
-        if (Attribute->ValueType == CLAIM_SECURITY_ATTRIBUTE_TYPE_BOOLEAN && Attribute->Values[i].Number > 1)
+        Entry = CONTAINING_RECORD(Link, SEP_SECURITY_ATTRIBUTE_VALUE, Link);
+        SepLoadAttributeValue(Attribute->ValueType, Entry, &Value);
+
+        if (Attribute->ValueType == CLAIM_SECURITY_ATTRIBUTE_TYPE_BOOLEAN && Value.Number > 1)
             return STATUS_INVALID_PARAMETER;
 
-        if (SepFindAttributeValue(Attribute->ValueType, i, Attribute->Values, &Attribute->Values[i]) != i)
+        if (SepFindAttributeValue(Attribute, &Value, Link) != NULL)
             return STATUS_OBJECT_NAME_COLLISION;
     }
 
@@ -630,8 +800,11 @@ SepPutWorkingAttribute(
     _In_ BOOLEAN KeepValues)
 {
     PSEP_SECURITY_ATTRIBUTE Existing, Attribute;
+    PSEP_ATTRIBUTE_VALUE Values = NULL;
+    PLIST_ENTRY Link;
     NTSTATUS Status;
-    ULONG i;
+    SIZE_T Size;
+    ULONG i = 0;
 
     Existing = SepFindAttribute(&Information->WorkingSecurityAttributesList, &Change->Name);
     if (Existing != NULL && Existing->ValueType != Change->ValueType) return STATUS_INVALID_PARAMETER;
@@ -639,28 +812,33 @@ SepPutWorkingAttribute(
     Status = SepCheckAttributeValues(Change);
     if (!NT_SUCCESS(Status)) return Status;
 
-    if (Existing != NULL && KeepValues)
+    ASSERT(Change->ValueCount != 0);
+    if (!NT_SUCCESS(RtlSIZETMult(Change->ValueCount, sizeof(*Values), &Size))) return STATUS_NO_MEMORY;
+    Values = ExAllocatePoolWithTag(PagedPool, Size, TAG_SE_ATTRIBUTE);
+    if (Values == NULL) return STATUS_NO_MEMORY;
+
+    for (Link = Change->Values.Flink; Link != &Change->Values; Link = Link->Flink, i++)
     {
-        for (i = 0; i < Change->ValueCount; i++)
+        ASSERT(i < Change->ValueCount);
+        SepLoadAttributeValue(Change->ValueType, CONTAINING_RECORD(Link, SEP_SECURITY_ATTRIBUTE_VALUE, Link), &Values[i]);
+
+        if (Existing != NULL && KeepValues &&
+            SepFindAttributeValue(Existing, &Values[i], &Existing->Values) != NULL)
         {
-            if (SepFindAttributeValue(Existing->ValueType,
-                                      Existing->ValueCount,
-                                      Existing->Values,
-                                      &Change->Values[i]) != Existing->ValueCount)
-            {
-                return STATUS_OBJECT_NAME_COLLISION;
-            }
+            ExFreePoolWithTag(Values, TAG_SE_ATTRIBUTE);
+            return STATUS_OBJECT_NAME_COLLISION;
         }
     }
+    ASSERT(i == Change->ValueCount);
 
     Status = SepMakeAttribute(Existing != NULL ? &Existing->Name : &Change->Name,
                               Change->ValueType,
                               Existing != NULL ? Existing->Flags : Change->Flags,
-                              Existing != NULL && KeepValues ? Existing->ValueCount : 0,
-                              Existing != NULL ? Existing->Values : NULL,
+                              KeepValues ? Existing : NULL,
                               Change->ValueCount,
-                              Change->Values,
+                              Values,
                               &Attribute);
+    ExFreePoolWithTag(Values, TAG_SE_ATTRIBUTE);
     if (NT_SUCCESS(Status)) SepPlaceAttribute(Information, Existing, Attribute);
     return Status;
 }
@@ -671,25 +849,23 @@ SepDeleteWorkingValues(
     _Inout_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information,
     _In_ PSEP_SECURITY_ATTRIBUTE Change)
 {
+    PSEP_SECURITY_ATTRIBUTE_VALUE Found;
     PSEP_SECURITY_ATTRIBUTE Existing;
-    ULONG Found;
-    ULONG i;
+    SEP_ATTRIBUTE_VALUE Value;
+    PLIST_ENTRY Link;
 
     Existing = SepFindAttribute(&Information->WorkingSecurityAttributesList, &Change->Name);
     if (Existing == NULL) return STATUS_NOT_FOUND;
     if (Existing->ValueType != Change->ValueType) return STATUS_INVALID_PARAMETER;
 
-    for (i = 0; i < Change->ValueCount; i++)
+    for (Link = Change->Values.Flink; Link != &Change->Values; Link = Link->Flink)
     {
-        Found = SepFindAttributeValue(Existing->ValueType,
-                                      Existing->ValueCount,
-                                      Existing->Values,
-                                      &Change->Values[i]);
-        if (Found == Existing->ValueCount) return STATUS_NOT_FOUND;
+        SepLoadAttributeValue(Change->ValueType, CONTAINING_RECORD(Link, SEP_SECURITY_ATTRIBUTE_VALUE, Link), &Value);
+        Found = SepFindAttributeValue(Existing, &Value, &Existing->Values);
+        if (Found == NULL) return STATUS_NOT_FOUND;
 
-        RtlMoveMemory(&Existing->Values[Found],
-                      &Existing->Values[Found + 1],
-                      (Existing->ValueCount - Found - 1) * sizeof(Existing->Values[0]));
+        ASSERT(Existing->ValueCount != 0);
+        RemoveEntryList(&Found->Link);
         Existing->ValueCount--;
     }
 
@@ -819,7 +995,8 @@ SepAnswerAttribute(
     _Out_opt_ PSEP_TOKEN_ATTRIBUTE Answer)
 {
     PCLAIM_SECURITY_ATTRIBUTE_OCTET_STRING_VALUE Octets;
-    PSEP_ATTRIBUTE_VALUE Value;
+    SEP_ATTRIBUTE_VALUE Value;
+    PLIST_ENTRY Link = Attribute->Values.Flink;
     ULONG ValueSize = SepAttributeValueSize(Attribute->ValueType);
     BOOLEAN Text = SepAttributeHoldsText(Attribute->ValueType);
     PUNICODE_STRING String;
@@ -850,15 +1027,17 @@ SepAnswerAttribute(
 
     for (i = 0; i < Attribute->ValueCount; i++)
     {
-        Value = &Attribute->Values[i];
+        ASSERT(Link != &Attribute->Values);
+        SepLoadAttributeValue(Attribute->ValueType, CONTAINING_RECORD(Link, SEP_SECURITY_ATTRIBUTE_VALUE, Link), &Value);
+        Link = Link->Flink;
         Data = NULL;
-        if (Value->Length != 0)
-            Data = SepReserveAnswer(Buffer, Offset, Value->Length, Text ? sizeof(WCHAR) : sizeof(UCHAR));
+        if (Value.Length != 0)
+            Data = SepReserveAnswer(Buffer, Offset, Value.Length, Text ? sizeof(WCHAR) : sizeof(UCHAR));
         if (Buffer == NULL) continue;
 
         if (Data != NULL)
         {
-            RtlCopyMemory(Data, Value->Data, Value->Length);
+            RtlCopyMemory(Data, Value.Data, Value.Length);
             Data = SepAnswerAddress(Buffer, Placed, Data);
         }
 
@@ -869,11 +1048,11 @@ SepAnswerAttribute(
                 String = (PUNICODE_STRING)(Values + (SIZE_T)i * ValueSize);
                 if (Attribute->ValueType == CLAIM_SECURITY_ATTRIBUTE_TYPE_FQBN)
                 {
-                    ((PSEP_TOKEN_ATTRIBUTE_FQBN)Values)[i].Version = Value->Number;
+                    ((PSEP_TOKEN_ATTRIBUTE_FQBN)Values)[i].Version = Value.Number;
                     String = &((PSEP_TOKEN_ATTRIBUTE_FQBN)Values)[i].Name;
                 }
-                String->Length = (USHORT)Value->Length;
-                String->MaximumLength = (USHORT)Value->Length;
+                String->Length = (USHORT)Value.Length;
+                String->MaximumLength = (USHORT)Value.Length;
                 String->Buffer = Data;
                 break;
 
@@ -881,11 +1060,11 @@ SepAnswerAttribute(
             case CLAIM_SECURITY_ATTRIBUTE_TYPE_OCTET_STRING:
                 Octets = (PCLAIM_SECURITY_ATTRIBUTE_OCTET_STRING_VALUE)Values + i;
                 Octets->pValue = Data;
-                Octets->ValueLength = Value->Length;
+                Octets->ValueLength = Value.Length;
                 break;
 
             default:
-                ((PULONG64)Values)[i] = Value->Number;
+                ((PULONG64)Values)[i] = Value.Number;
                 break;
         }
     }
@@ -1000,6 +1179,7 @@ SepQueryProcUnique(
     _Out_writes_(2) PULONG64 Numbers)
 {
     PSEP_SECURITY_ATTRIBUTE Attribute;
+    PLIST_ENTRY Link;
     BOOLEAN Found;
 
     PAGED_CODE();
@@ -1016,8 +1196,9 @@ SepQueryProcUnique(
             Attribute->ValueCount == 2;
     if (Found)
     {
-        Numbers[0] = Attribute->Values[0].Number;
-        Numbers[1] = Attribute->Values[1].Number;
+        Link = Attribute->Values.Flink;
+        Numbers[0] = CONTAINING_RECORD(Link, SEP_SECURITY_ATTRIBUTE_VALUE, Link)->Number;
+        Numbers[1] = CONTAINING_RECORD(Link->Flink, SEP_SECURITY_ATTRIBUTE_VALUE, Link)->Number;
     }
     SepReleaseTokenLock(Token);
 
@@ -1030,6 +1211,7 @@ SepAnswersToAllPackages(
     _In_ PTOKEN Token)
 {
     PSEP_SECURITY_ATTRIBUTE Attribute;
+    SEP_ATTRIBUTE_VALUE Value;
 
     PAGED_CODE();
     ASSERT(ExIsResourceAcquiredSharedLite(Token->TokenLock));
@@ -1040,8 +1222,11 @@ SepAnswersToAllPackages(
     if (Attribute == NULL) return TRUE;
 
     ASSERT(Attribute->ValueCount != 0);
-    return Attribute->Values[0].Number == 0 &&
-           (Attribute->Values[0].Length == 0 || Attribute->ValueType == CLAIM_SECURITY_ATTRIBUTE_TYPE_FQBN);
+    SepLoadAttributeValue(Attribute->ValueType,
+                          CONTAINING_RECORD(Attribute->Values.Flink, SEP_SECURITY_ATTRIBUTE_VALUE, Link),
+                          &Value);
+    return Value.Number == 0 &&
+           (Value.Length == 0 || Attribute->ValueType == CLAIM_SECURITY_ATTRIBUTE_TYPE_FQBN);
 }
 
 /* A package that opted out of every-package entries answers only to its own name, its capabilities and every restricted package */
@@ -1060,10 +1245,9 @@ SepMarkLessPrivilegedAppContainer(
     Status = SepMakeAttribute(&SepNoAllPackagesName,
                               CLAIM_SECURITY_ATTRIBUTE_TYPE_UINT64,
                               0,
+                              NULL,
                               1,
                               &Value,
-                              0,
-                              NULL,
                               &Changes.Changes[0].Attribute);
     if (!NT_SUCCESS(Status)) return Status;
 
