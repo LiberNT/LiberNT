@@ -181,6 +181,7 @@ BuildPackageInfo(
     const PACKAGE_ID *Named = (const PACKAGE_ID *)Parts;
     UINT32 Header = IdOnly ? sizeof(PACKAGE_ID) : sizeof(PACKAGE_INFO), Given = *Length, Size = sizeof(Parts);
     PWSTR Publisher = NULL, Path = NULL, Place;
+    BYTE Hash[APPX_BLOCK_MAP_HASH_SIZE];
     PACKAGE_INFO *Info = (PACKAGE_INFO *)Buffer;
     PACKAGE_ID *Id;
     LONG Error;
@@ -210,8 +211,9 @@ BuildPackageInfo(
     Id = IdOnly ? (PACKAGE_ID *)Buffer : &Info->packageId;
     if (!IdOnly)
     {
-        /* TODO: only packages registered from a folder in developer mode exist so far */
-        Info->flags = PACKAGE_FILTER_HEAD | PACKAGE_PROPERTY_DEVELOPMENT_MODE;
+        Info->flags = PACKAGE_FILTER_HEAD;
+        if (AppxIndexReadBlockMapHash(Identity->FullName, Hash) == ERROR_FILE_NOT_FOUND)
+            Info->flags |= PACKAGE_PROPERTY_DEVELOPMENT_MODE;
         PlaceText(Path, &Place, &Info->path);
         PlaceText(Identity->FullName, &Place, &Info->packageFullName);
         PlaceText(Identity->Family, &Place, &Info->packageFamilyName);
