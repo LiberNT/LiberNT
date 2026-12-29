@@ -79,6 +79,8 @@ VOID NTAPI EngReleaseSemaphore(HSEMAPHORE Semaphore)
 static DEVICE_OBJECT NewDeviceObject;
 static FILE_OBJECT NewFile;
 static BOOL Registering;
+static ULONG FileReferences;
+static BOOL InUse;
 
 VOID NTAPI RtlAssert(PVOID Assertion, PVOID FileName, ULONG Line, PCHAR Message)
 {
@@ -88,10 +90,19 @@ VOID NTAPI RtlAssert(PVOID Assertion, PVOID FileName, ULONG Line, PCHAR Message)
 NTSTATUS NTAPI IoGetDeviceObjectPointer(PUNICODE_STRING Name, ACCESS_MASK Access, PFILE_OBJECT *File, PDEVICE_OBJECT *Device)
 {
     *File = &NewFile;
+    FileReferences++;
     *Device = &NewDeviceObject;
     return STATUS_SUCCESS;
 }
 
+LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object)
+{
+    if (Object == &NewFile)
+        FileReferences--;
+    return 1;
+}
+
+PUSER_SESSION FASTCALL UserGetCurrentSession(VOID) { return NULL; }
 BOOLEAN WddmHandOverIsActive(VOID) { return FALSE; }
 
 static NTSTATUS QueryStatus;
@@ -112,7 +123,11 @@ PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOI
         return &Irp;
     }
     if (Code == IOCTL_VIDEO_USE_DEVICE_IN_SESSION)
+    {
+        HOST_CHECK(FileReferences == 1);
+        InUse = ((PVIDEO_DEVICE_SESSION_STATUS)In)->bEnable != 0;
         ((PVIDEO_DEVICE_SESSION_STATUS)Out)->bSuccess = TRUE;
+    }
     else
         Named = ((PVIDEO_WIN32K_CALLBACKS)In)->PhysDisp;
     Iosb->Information = OutSize;
@@ -230,10 +245,13 @@ int main(void)
     EngpFreeGraphicsDevice(Last);
     HOST_CHECK(gpMonitorEventDevices == NULL);
 
+    gpDisplaySession = (PUSER_SESSION)&Desktop;
     Registering = TRUE;
     HOST_CHECK(EngpRegisterGraphicsDevice(&Name, &Drivers, &Name) == NULL);
     Registering = FALSE;
     HOST_CHECK_MSG(Named != NULL && gpMonitorEventDevices == NULL, "a device that was not registered can still be named");
+    HOST_CHECK_MSG(!InUse, "a device that was not registered stays with the session");
+    HOST_CHECK_MSG(FileReferences == 0, "%u references to the file of a device that was not registered", FileReferences);
     TestMonitorQuery();
     return HOST_CHECK_DONE();
 }

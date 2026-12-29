@@ -60,6 +60,7 @@ extern void func_tcp_keepalive(void);
 extern void func_tcp_nodelay(void);
 extern void func_RioQuery(void);
 extern void func_TransmitFile(void);
+extern void func_TransmitPackets(void);
 extern void func_udp_connreset(void);
 extern void func_udp_firstsend(void);
 extern void func_udp_queue(void);
@@ -143,6 +144,7 @@ const struct test winetest_testlist[] =
     { "WSARecv", func_WSARecv },
     { "RioQuery", func_RioQuery },
     { "TransmitFile", func_TransmitFile },
+    { "TransmitPackets", func_TransmitPackets },
     { "WSASendMsg", func_WSASendMsg },
     { "WSASendMsgAutoBind", func_WSASendMsgAutoBind },
     { "WSABufferArray", func_WSABufferArray },
