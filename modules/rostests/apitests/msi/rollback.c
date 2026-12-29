@@ -166,19 +166,23 @@ CheckText(PCSTR Step, PCWSTR Name, PCSTR Expected)
 }
 
 static BOOL
-SetOldFile(PCSTR Text, const FILETIME *Time)
+SetTime(PCWSTR Name, const FILETIME *Time)
 {
-    HANDLE File;
+    HANDLE File = CreateFileW(InRoot(Name), FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL);
     BOOL Result;
 
-    if (!WriteText(L"target\\old.txt", Text))
-        return FALSE;
-    File = CreateFileW(InRoot(L"target\\old.txt"), FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (File == INVALID_HANDLE_VALUE)
         return FALSE;
     Result = SetFileTime(File, Time, Time, Time);
     CloseHandle(File);
-    return Result && SetFileAttributesW(InRoot(L"target\\old.txt"), FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN);
+    return Result;
+}
+
+static BOOL
+SetOldFile(PCSTR Text, const FILETIME *Time)
+{
+    return WriteText(L"target\\old.txt", Text) && SetTime(L"target\\old.txt", Time) &&
+           SetFileAttributesW(InRoot(L"target\\old.txt"), FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN);
 }
 
 static void
@@ -237,6 +241,123 @@ CheckBackups(void)
         FindClose(Find);
     }
     ok(!Left[0], "%ls was left behind\n", Left);
+}
+
+/* Opens a file for reading and lets nobody write to it. */
+static HANDLE
+Lock(PCWSTR Name)
+{
+    return CreateFileW(InRoot(Name), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+}
+
+static HANDLE LockedOld = INVALID_HANDLE_VALUE, LockedSame = INVALID_HANDLE_VALUE;
+
+/* The Fail action comes after InstallFiles, so the files are locked when the rollback starts. */
+static INT CALLBACK
+LockFiles(LPVOID Context, UINT Type, LPCWSTR Message)
+{
+    if ((Type & 0xFF000000) == INSTALLMESSAGE_ACTIONSTART && Message && wcsstr(Message, L" Fail.") &&
+        LockedOld == INVALID_HANDLE_VALUE)
+    {
+        LockedOld = Lock(L"target\\old.txt");
+        LockedSame = Lock(L"target\\same.txt");
+    }
+    return 0;
+}
+
+/* Counts the files with this text in the backup folders, and deletes them. */
+static UINT
+TakeBackups(PCSTR Expected)
+{
+    WCHAR Volume[MAX_PATH], Folder[MAX_PATH], Path[MAX_PATH];
+    WIN32_FIND_DATAW FolderData, Data;
+    HANDLE FindFolder, Find, File;
+    UINT Count = 0;
+    CHAR Text[50];
+    DWORD Size;
+
+    GetVolumePathNameW(Root, Volume, _countof(Volume));
+    StringCchPrintfW(Path, _countof(Path), L"%lsConfig.Msi.*", Volume);
+    FindFolder = FindFirstFileW(Path, &FolderData);
+    if (FindFolder == INVALID_HANDLE_VALUE)
+        return 0;
+    do
+    {
+        if (!lstrcmpiW(FolderData.cFileName, L"Config.Msi"))
+            continue;
+        StringCchPrintfW(Folder, _countof(Folder), L"%ls%ls", Volume, FolderData.cFileName);
+        StringCchPrintfW(Path, _countof(Path), L"%ls\\*.rbf", Folder);
+        Find = FindFirstFileW(Path, &Data);
+        if (Find == INVALID_HANDLE_VALUE)
+            continue;
+        do
+        {
+            StringCchPrintfW(Path, _countof(Path), L"%ls\\%ls", Folder, Data.cFileName);
+            File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+            if (File == INVALID_HANDLE_VALUE)
+                continue;
+            if (!ReadFile(File, Text, sizeof(Text) - 1, &Size, NULL))
+                Size = 0;
+            CloseHandle(File);
+            Text[Size] = ANSI_NULL;
+            if (lstrcmpA(Text, Expected))
+                continue;
+            Count++;
+            SetFileAttributesW(Path, FILE_ATTRIBUTE_NORMAL);
+            DeleteFileW(Path);
+        } while (FindNextFileW(Find, &Data));
+        FindClose(Find);
+        RemoveDirectoryW(Folder);
+    } while (FindNextFileW(FindFolder, &FolderData));
+    FindClose(FindFolder);
+    return Count;
+}
+
+/* The rollback cannot write to old.txt and same.txt. The package has another old.txt with the same size and time. */
+static void
+TestLockedFiles(PCWSTR Package, const FILETIME *Time)
+{
+    static const PCWSTR Names[] = { L"target\\old.txt", L"target\\same.txt", L"source\\old.txt", L"source\\same.txt" };
+    static const PCSTR Texts[] = { "my file", "same", "package", "same" };
+    WIN32_FILE_ATTRIBUTE_DATA Data;
+    WCHAR Folder[MAX_PATH];
+    INSTALLUI_HANDLERW Handler;
+    UINT i;
+
+    CreateDirectoryW(InRoot(L"target"), NULL);
+    for (i = 0; i < _countof(Names); i++)
+    {
+        SetFileAttributesW(InRoot(Names[i]), FILE_ATTRIBUTE_NORMAL);
+        ok(WriteText(Names[i], Texts[i]) && SetTime(Names[i], Time), "Cannot create %ls\n", Names[i]);
+    }
+    ok(WriteText(L"source\\sub\\new.txt", "package"), "Cannot create the source\n");
+
+    Handler = MsiSetExternalUIW(LockFiles, INSTALLLOGMODE_ACTIONSTART, NULL);
+    ok_int(MsiInstallProductW(Package, L"REINSTALLMODE=amus FAIL=1"), ERROR_INSTALL_FAILURE);
+    MsiSetExternalUIW(Handler, 0, NULL);
+    ok(LockedOld != INVALID_HANDLE_VALUE && LockedSame != INVALID_HANDLE_VALUE, "The files were not locked\n");
+
+    CheckText("locked", L"target\\old.txt", "package");
+    CheckText("locked", L"target\\same.txt", "same");
+    ZeroMemory(&Data, sizeof(Data));
+    ok(GetFileAttributesExW(InRoot(L"target\\old.txt"), GetFileExInfoStandard, &Data) && Data.nFileSizeLow == 7 &&
+       !CompareFileTime(&Data.ftLastWriteTime, Time), "old.txt has another size or time\n");
+    if (LockedOld != INVALID_HANDLE_VALUE)
+        CloseHandle(LockedOld);
+    if (LockedSame != INVALID_HANDLE_VALUE)
+        CloseHandle(LockedSame);
+    GetVolumePathNameW(Root, Folder, _countof(Folder));
+    StringCchCatW(Folder, _countof(Folder), L"Config.Msi");
+    if (GetFileAttributesW(Folder) != INVALID_FILE_ATTRIBUTES)
+    {
+        skip("Windows has its own backup folder, which users cannot open\n");
+    }
+    else
+    {
+        ok_int(TakeBackups("my file"), 1);
+        ok_int(TakeBackups("same"), 0);
+    }
+    CheckBackups();
 }
 
 START_TEST(rollback)
@@ -326,6 +447,9 @@ START_TEST(rollback)
     CheckText("uninstall failed", L"target\\later.txt", "mine");
     CheckText("uninstall failed", L"target\\sub\\new.txt", "package");
     CheckBackups();
+
+    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+    TestLockedFiles(Package, &Time);
 
     MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
     MsiSetInternalUI(Level, NULL);

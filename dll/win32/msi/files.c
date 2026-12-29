@@ -347,16 +347,44 @@ static BOOL remove_file( MSIPACKAGE *package, const WCHAR *path, BOOL force )
     return ret;
 }
 
-static BOOL is_unchanged( MSIPACKAGE *package, const MSIBACKUP *backup )
+static BOOL has_same_data( HANDLE file1, HANDLE file2 )
 {
-    WIN32_FILE_ATTRIBUTE_DATA data;
+    const DWORD size = 65536;
+    BYTE *buffer = malloc( 2 * size );
+    DWORD read1, read2;
     BOOL ret;
 
-    msi_disable_fs_redirection( package );
-    ret = GetFileAttributesExW( backup->path, GetFileExInfoStandard, &data );
-    msi_revert_fs_redirection( package );
-    return ret && data.nFileSizeLow == backup->data.nFileSizeLow && data.nFileSizeHigh == backup->data.nFileSizeHigh &&
-           !CompareFileTime( &data.ftLastWriteTime, &backup->data.ftLastWriteTime );
+    if (!buffer) return FALSE;
+    do
+    {
+        ret = ReadFile( file1, buffer, size, &read1, NULL ) && ReadFile( file2, buffer + size, size, &read2, NULL ) &&
+              read1 == read2 && !memcmp( buffer, buffer + size, read1 );
+    } while (ret && read1);
+    free( buffer );
+    return ret;
+}
+
+/* Returns TRUE only if the file has the same data and write time as the backup. */
+static BOOL is_unchanged( MSIPACKAGE *package, const MSIBACKUP *backup )
+{
+    const DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE file, saved;
+    FILETIME time;
+    BOOL ret;
+
+    file = msi_create_file( package, backup->path, GENERIC_READ, sharing, OPEN_EXISTING, 0 );
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    saved = CreateFileW( backup->saved, GENERIC_READ, sharing, NULL, OPEN_EXISTING, 0, NULL );
+    if (saved == INVALID_HANDLE_VALUE)
+    {
+        CloseHandle( file );
+        return FALSE;
+    }
+    ret = GetFileTime( file, NULL, NULL, &time ) && !CompareFileTime( &time, &backup->data.ftLastWriteTime ) &&
+          has_same_data( file, saved );
+    CloseHandle( saved );
+    CloseHandle( file );
+    return ret;
 }
 
 static BOOL restore_file( MSIPACKAGE *package, MSIBACKUP *backup )
