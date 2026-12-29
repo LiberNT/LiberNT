@@ -1185,6 +1185,7 @@ static void add_gdi_font_link_entry( struct gdi_font_link *link, const WCHAR *fa
     struct gdi_font_link_entry *entry;
 
     entry = W32kFontAlloc(sizeof(*entry), FALSE);
+    if (!entry) return;
     lstrcpynW( entry->family_name, family_name, LF_FACESIZE );
     entry->fs = fs;
     link->fs.fsCsb[0] |= fs.fsCsb[0];
@@ -1683,6 +1684,7 @@ static struct gdi_font *alloc_gdi_font( const WCHAR *file, void *data_ptr, SIZE_
     UINT len = file ? lstrlenW(file) : 0;
     struct gdi_font *font = W32kFontAlloc(offsetof(struct gdi_font, file[len + 1]), TRUE);
 
+    if (!font) return NULL;
     font->refcount = 1;
     font->matrix.eM11 = font->matrix.eM22 = 1.0;
     font->scale_y = 1;
@@ -1720,6 +1722,11 @@ static struct gdi_font *alloc_gdi_font( const WCHAR *file, void *data_ptr, SIZE_
     }
 
     font->handle = alloc_font_handle( font );
+    if (!font->handle)
+    {
+        W32kFontFree(font);
+        return NULL;
+    }
     return font;
 }
 
@@ -1769,6 +1776,11 @@ static struct gdi_font *create_gdi_font( const struct gdi_font_face *face, const
     font->otm.otmpFamilyName = (char *)W32kFontWcsdup(family_name);
     font->otm.otmpStyleName = (char *)W32kFontWcsdup(face->style_name);
     font->otm.otmpFaceName = (char *)W32kFontWcsdup(face->full_name);
+    if (!font->otm.otmpFamilyName || !font->otm.otmpStyleName || !font->otm.otmpFaceName)
+    {
+        free_gdi_font(font);
+        return NULL;
+    }
     return font;
 }
 
@@ -1917,7 +1929,12 @@ static void *get_GSUB_vert_feature( struct gdi_font *font )
     if (length == GDI_ERROR) return NULL;
 
     header = W32kFontAlloc(length, FALSE);
-    font_funcs->get_font_data( font, MS_GSUB_TAG, 0, header, length );
+    if (!header) return NULL;
+    if (font_funcs->get_font_data( font, MS_GSUB_TAG, 0, header, length ) != length)
+    {
+        W32kFontFree(header);
+        return NULL;
+    }
     TRACE( "Loaded GSUB table of %i bytes\n", length );
 
     /* gdi doesn't use ScriptList and LangSys for vertical writing feature */
@@ -3371,6 +3388,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
     height = lf->lfHeight;
 
     font = create_gdi_font( face, orig_name, lf );
+    if (!font) return NULL;
     font->use_logfont_name = substituted;
     font->matrix = dcmat;
     font->can_use_bitmap = can_use_bitmap;
@@ -4090,7 +4108,14 @@ UINT GreGetOutlineTextMetricsInternalW( HDC hdc, UINT cbData,
     if (lpOTM && ret > cbData)
     {
         output = W32kFontAlloc(ret, FALSE);
-        ret = dev->funcs->pGetOutlineTextMetrics( dev, ret, output );
+        if (!output)
+            ret = 0;
+        else
+        {
+            ret = dev->funcs->pGetOutlineTextMetrics( dev, ret, output );
+            if (!ret)
+                W32kFontFree(output);
+        }
     }
 
     if (lpOTM && ret)

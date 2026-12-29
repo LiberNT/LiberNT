@@ -7,6 +7,7 @@
 
 #include "subsystems/win/win32k/win32kfull/gdi/dc.c"
 #include "subsystems/win/win32k/win32kfull/font/fontp.h"
+#include "subsystems/win/win32k/win32kfull/font/font.c"
 #include <hostrt.h>
 #include <stdlib.h>
 #include <string.h>
@@ -146,6 +147,15 @@ PW32K_GDI_FONT W32kReferenceFont(HFONT Handle)
 }
 
 KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return KernelMode; }
+
+NTSTATUS NTAPI ZwQueryFullAttributesFile(POBJECT_ATTRIBUTES Attributes,
+                                         FILE_NETWORK_OPEN_INFORMATION *Information)
+{
+    (VOID)Attributes;
+    memset(Information, 0, sizeof(*Information));
+    Information->EndOfFile.QuadPart = 1;
+    return STATUS_SUCCESS;
+}
 VOID NTAPI W32kSetLastError(ULONG Error) { (VOID)Error; }
 VOID W32kCompositionSurfaceDrawn(SURFOBJ *Surface, const RECTL *Drawn) { (VOID)Surface; (VOID)Drawn; }
 VOID W32kResetDcBounds(PRECT Bounds) { RtlZeroMemory(Bounds, sizeof(*Bounds)); }
@@ -261,6 +271,228 @@ static int RunFontChild(int (*Func)(void))
     return 1;
 }
 
+static char FontDataByte;
+static LONG FontAllocFailure;
+static LONG CreateFontFailure;
+static LONG SelectFontFailure;
+
+static int ExerciseAllocGdiFontFailure(void)
+{
+    HostPoolFailAfter = FontAllocFailure;
+    return alloc_gdi_font(NULL, &FontDataByte, 1) == NULL ? 0 : 2;
+}
+
+static int ExerciseAllocGdiFontSuccess(void)
+{
+    struct gdi_font *font;
+
+    HostPoolFailAfter = -1;
+    font = alloc_gdi_font(NULL, &FontDataByte, 1);
+    if (font == NULL)
+        return 2;
+    free_gdi_font(font);
+    return 0;
+}
+
+static VOID InitFontFaceForCreate(struct gdi_font_family *Family, struct gdi_font_face *Face,
+                                  WCHAR *FamilyName, WCHAR *StyleName, WCHAR *FullName, LOGFONTW *Lf)
+{
+    static const WCHAR FamilyText[] = {'O','o','m','T','e','s','t',0};
+    static const WCHAR StyleText[] = {'R','e','g','u','l','a','r',0};
+    static const WCHAR FullText[] = {'O','o','m','T','e','s','t',' ','R','e','g','u','l','a','r',0};
+
+    memcpy(FamilyName, FamilyText, sizeof(FamilyText));
+    memcpy(StyleName, StyleText, sizeof(StyleText));
+    memcpy(FullName, FullText, sizeof(FullText));
+    memset(Family, 0, sizeof(*Family));
+    memset(Face, 0, sizeof(*Face));
+    memset(Lf, 0, sizeof(*Lf));
+    memcpy(Family->family_name, FamilyText, sizeof(FamilyText));
+    Face->family = Family;
+    Face->style_name = StyleName;
+    Face->full_name = FullName;
+    Face->data_ptr = &FontDataByte;
+    Face->data_size = 1;
+    memcpy(Lf->lfFaceName, FamilyText, sizeof(FamilyText));
+    Lf->lfHeight = 12;
+    Lf->lfCharSet = DEFAULT_CHARSET;
+}
+
+static int ExerciseCreateGdiFontFailure(void)
+{
+    struct gdi_font_family family;
+    struct gdi_font_face face;
+    WCHAR family_name[LF_FACESIZE], style_name[LF_FACESIZE], full_name[LF_FACESIZE];
+    LOGFONTW lf;
+    struct gdi_font *font;
+
+    InitFontFaceForCreate(&family, &face, family_name, style_name, full_name, &lf);
+    HostPoolFailAfter = CreateFontFailure;
+    font = create_gdi_font(&face, NULL, &lf);
+    return font == NULL ? 0 : 2;
+}
+
+static int ExerciseCreateGdiFontSuccess(void)
+{
+    struct gdi_font_family family;
+    struct gdi_font_face face;
+    WCHAR family_name[LF_FACESIZE], style_name[LF_FACESIZE], full_name[LF_FACESIZE];
+    LOGFONTW lf;
+    struct gdi_font *font;
+
+    InitFontFaceForCreate(&family, &face, family_name, style_name, full_name, &lf);
+    HostPoolFailAfter = -1;
+    font = create_gdi_font(&face, NULL, &lf);
+    if (font == NULL)
+        return 2;
+    if (font->otm.otmpFamilyName == NULL || font->otm.otmpStyleName == NULL || font->otm.otmpFaceName == NULL)
+        return 3;
+    free_gdi_font(font);
+    return 0;
+}
+
+static int ExerciseSelectFontFailure(void)
+{
+    static const WCHAR FamilyText[] = {'O','o','m','T','e','s','t',0};
+    LOGFONTW lf;
+    FMAT2 matrix;
+    struct gdi_font *font;
+
+    if (AddFaceForTest() != 1)
+        return 3;
+    memset(&lf, 0, sizeof(lf));
+    memset(&matrix, 0, sizeof(matrix));
+    memcpy(lf.lfFaceName, FamilyText, sizeof(FamilyText));
+    lf.lfHeight = 12;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    matrix.eM11 = matrix.eM22 = 1.0f;
+    HostPoolFailAfter = SelectFontFailure;
+    W32kFontLock(&font_lock);
+    font = select_font(&lf, matrix, FALSE);
+    W32kFontUnlock(&font_lock);
+    return font == NULL ? 0 : 2;
+}
+
+static int ExerciseFontHandleExhaustion(void)
+{
+    struct gdi_font *font;
+
+    next_free = NULL;
+    next_unused = font_handles + MAX_FONT_HANDLES;
+    HostPoolFailAfter = -1;
+    font = alloc_gdi_font(NULL, &FontDataByte, 1);
+    return font == NULL ? 0 : 2;
+}
+
+static int ExerciseFontLinkEntryFailure(void)
+{
+    static const WCHAR FamilyText[] = {'O','o','m','T','e','s','t',0};
+    struct gdi_font_link link;
+    FONTSIGNATURE fs;
+
+    memset(&link, 0, sizeof(link));
+    memset(&fs, 0, sizeof(fs));
+    list_init(&link.links);
+    HostPoolFailAfter = 0;
+    add_gdi_font_link_entry(&link, FamilyText, fs);
+    return list_empty(&link.links) ? 0 : 2;
+}
+
+static UINT OutlineTestCalls;
+
+static UINT TestGetOutlineTextMetrics(PHYSDEV dev, UINT size, OUTLINETEXTMETRICW *output)
+{
+    (void)dev;
+    OutlineTestCalls++;
+    if (output != NULL && size >= sizeof(*output))
+        memset(output, 0, sizeof(*output));
+    return sizeof(*output) + 1;
+}
+
+static int ExerciseOutlineMetricsAllocationFailure(void)
+{
+    static struct gdi_dc_funcs funcs;
+    PW32K_DC object;
+    HDC handle;
+    DC *dc;
+    OUTLINETEXTMETRICW otm;
+    UINT result;
+
+    object = CreateDisplayDc(&handle);
+    if (object == NULL)
+        return 3;
+    dc = get_dc_ptr(handle);
+    if (dc == NULL)
+        return 4;
+    funcs = font_driver;
+    funcs.pGetOutlineTextMetrics = TestGetOutlineTextMetrics;
+    dc->font_dev.dev.funcs = &funcs;
+    OutlineTestCalls = 0;
+    HostPoolFailAfter = 0;
+    result = GreGetOutlineTextMetricsInternalW(handle, sizeof(otm), &otm, 0);
+    release_dc_ptr(dc);
+    return result == 0 && OutlineTestCalls == 1 ? 0 : 2;
+}
+
+static int ExerciseOutlineMetricsSuccess(void)
+{
+    static struct gdi_dc_funcs funcs;
+    PW32K_DC object;
+    HDC handle;
+    DC *dc;
+    OUTLINETEXTMETRICW otm;
+    UINT result;
+
+    object = CreateDisplayDc(&handle);
+    if (object == NULL)
+        return 3;
+    dc = get_dc_ptr(handle);
+    if (dc == NULL)
+        return 4;
+    funcs = font_driver;
+    funcs.pGetOutlineTextMetrics = TestGetOutlineTextMetrics;
+    dc->font_dev.dev.funcs = &funcs;
+    OutlineTestCalls = 0;
+    HostPoolFailAfter = -1;
+    memset(&otm, 0x5a, sizeof(otm));
+    result = GreGetOutlineTextMetricsInternalW(handle, sizeof(otm), &otm, 0);
+    release_dc_ptr(dc);
+    return result == sizeof(otm) && OutlineTestCalls == 2 ? 0 : 2;
+}
+
+static VOID TestRealizedFontAllocationFailures(VOID)
+{
+    LONG failure;
+
+    for (failure = 0; failure <= 0; failure++)
+    {
+        FontAllocFailure = failure;
+        HOST_CHECK_MSG(RunFontChild(ExerciseAllocGdiFontFailure) == 0,
+                       "realized font allocation failure %ld was not handled", (long)failure);
+    }
+    HOST_CHECK(RunFontChild(ExerciseAllocGdiFontSuccess) == 0);
+
+    for (failure = 0; failure <= 3; failure++)
+    {
+        CreateFontFailure = failure;
+        HOST_CHECK_MSG(RunFontChild(ExerciseCreateGdiFontFailure) == 0,
+                       "realized font creation failure %ld was not handled", (long)failure);
+    }
+    HOST_CHECK(RunFontChild(ExerciseCreateGdiFontSuccess) == 0);
+
+    for (failure = 0; failure <= 3; failure++)
+    {
+        SelectFontFailure = failure;
+        HOST_CHECK_MSG(RunFontChild(ExerciseSelectFontFailure) == 0,
+                       "font selection allocation failure %ld was not handled", (long)failure);
+    }
+
+    HOST_CHECK(RunFontChild(ExerciseFontHandleExhaustion) == 0);
+    HOST_CHECK(RunFontChild(ExerciseFontLinkEntryFailure) == 0);
+    HOST_CHECK(RunFontChild(ExerciseOutlineMetricsAllocationFailure) == 0);
+    HOST_CHECK(RunFontChild(ExerciseOutlineMetricsSuccess) == 0);
+}
+
 static VOID TestAddFaceAllocationFailure(VOID)
 {
     LONG Failure;
@@ -286,5 +518,6 @@ int main(void)
     TestRealizeHoldsOneLock();
     TestNestedEntryReusesDc();
     TestAddFaceAllocationFailure();
+    TestRealizedFontAllocationFailures();
     return HOST_CHECK_DONE();
 }
