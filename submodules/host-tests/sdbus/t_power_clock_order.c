@@ -770,6 +770,19 @@ static VOID TestMissedPower(VOID)
     HOST_CHECK(SystemDone && SystemStatus == STATUS_SUCCESS && !SignalsNow());
     TearDown();
 
+    /* The lower stack rejected the system wake. No device request was made to retry. */
+    Start();
+    SendSystem(PowerSystemSleeping3);
+    Settle();
+    Submit(&Held);
+    LowerSystemStatus = STATUS_INSUFFICIENT_RESOURCES;
+    SendSystem(PowerSystemWorking);
+    Settle();
+    HOST_CHECK(SystemDone && SystemStatus == STATUS_SUCCESS && Attempts == 0);
+    HOST_CHECK(Held.Done && !NT_SUCCESS(Held.Status) && !Executed);
+    HOST_CHECK(Fdo.RemoveLock.Common.IoCount == 1 && !Asked.Used);
+    TearDown();
+
     for (ULONG Failure = 0; Failure < 3; ++Failure)
     {
         Start();
