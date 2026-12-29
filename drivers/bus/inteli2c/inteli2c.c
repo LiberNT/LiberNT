@@ -1707,6 +1707,42 @@ IntelI2cSystemDone(
 }
 
 static
+VOID
+NTAPI
+IntelI2cRetryWake(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State;
+    KIRQL Irql;
+    BOOLEAN Retry;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    IoAcquireCancelSpinLock(&Irql);
+    Retry = !DeviceExtension->Stopping;
+    IoReleaseCancelSpinLock(Irql);
+    State.DeviceState = PowerDeviceD0;
+    if (Retry)
+    {
+        if (PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, IntelI2cSystemDone, Irp, NULL) == STATUS_PENDING)
+            return;
+
+        IntelI2cFailHeld(DeviceExtension, FALSE);
+        IoAcquireCancelSpinLock(&Irql);
+        Retry = !DeviceExtension->Stopping;
+        if (Retry)
+            DeviceExtension->RestartFailed = TRUE;
+        IoReleaseCancelSpinLock(Irql);
+        if (Retry)
+            IoInvalidateDeviceState(DeviceExtension->PhysicalDevice);
+    }
+    IntelI2cSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
+static
 NTSTATUS
 NTAPI
 IntelI2cSystemPassed(
@@ -1728,6 +1764,12 @@ IntelI2cSystemPassed(
         if (State.DeviceState == PowerDeviceD3 && Status == STATUS_INSUFFICIENT_RESOURCES)
         {
             IntelI2cBeginPowerDown(DeviceObject->DeviceExtension, Irp);
+            return STATUS_MORE_PROCESSING_REQUIRED;
+        }
+        if (State.DeviceState == PowerDeviceD0 && Status == STATUS_INSUFFICIENT_RESOURCES)
+        {
+            PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+            IoQueueWorkItem(DeviceExtension->PowerWork, IntelI2cRetryWake, DelayedWorkQueue, Irp);
             return STATUS_MORE_PROCESSING_REQUIRED;
         }
         if (State.DeviceState == PowerDeviceD0)
