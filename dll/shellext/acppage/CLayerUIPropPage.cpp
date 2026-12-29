@@ -128,6 +128,16 @@ CLayerUIPropPage::~CLayerUIPropPage()
     title.Attach((BSTR)m_psp.pszTitle);
 }
 
+static BOOL IsAllowedExtension(PCWSTR Extension)
+{
+    for (size_t n = 0; g_AllowedExtensions[n]; ++n)
+    {
+        if (!_wcsicmp(g_AllowedExtensions[n], Extension))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 HRESULT CLayerUIPropPage::InitFile(PCWSTR Filename)
 {
     CString ExpandedFilename;
@@ -161,7 +171,16 @@ HRESULT CLayerUIPropPage::InitFile(PCWSTR Filename)
     }
     if (!_wcsicmp(pwszExt, L".lnk"))
     {
-        WCHAR Buffer[MAX_PATH];
+        WCHAR Buffer[MAX_PATH] = L"";
+        if (GetStoredLinkTarget(ExpandedFilename, Buffer, _countof(Buffer)) && Buffer[0])
+        {
+            PCWSTR Extension = PathFindExtensionW(Buffer);
+            if (_wcsicmp(Extension, L".lnk") && !IsAllowedExtension(Extension))
+            {
+                ACDBG(L"Extension of the link target not included: '%s'\r\n", Buffer);
+                return E_FAIL;
+            }
+        }
         if (!GetExeFromLnk(ExpandedFilename, Buffer, _countof(Buffer)))
         {
             ACDBG(L"Failed to read link target from: '%s'\r\n", (PCWSTR)ExpandedFilename);
@@ -195,16 +214,13 @@ HRESULT CLayerUIPropPage::InitFile(PCWSTR Filename)
         }
     }
 
-    for (size_t n = 0; g_AllowedExtensions[n]; ++n)
+    if (IsAllowedExtension(pwszExt))
     {
-        if (!_wcsicmp(g_AllowedExtensions[n], pwszExt))
-        {
-            m_Filename = ExpandedFilename;
-            ACDBG(L"Got: %s\r\n", (PCWSTR)ExpandedFilename);
-            m_IsSfcProtected = SfcIsFileProtected(NULL, m_Filename);
-            m_AllowPermLayer = AllowPermLayer(ExpandedFilename);
-            return S_OK;
-        }
+        m_Filename = ExpandedFilename;
+        ACDBG(L"Got: %s\r\n", (PCWSTR)ExpandedFilename);
+        m_IsSfcProtected = SfcIsFileProtected(NULL, m_Filename);
+        m_AllowPermLayer = AllowPermLayer(ExpandedFilename);
+        return S_OK;
     }
     ACDBG(L"Extension not included: '%s'\r\n", pwszExt);
     return E_FAIL;

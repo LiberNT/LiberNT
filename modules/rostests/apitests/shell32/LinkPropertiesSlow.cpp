@@ -153,6 +153,57 @@ TestOwnLimit(UCHAR Number)
     DeleteFileW(Path);
 }
 
+static HRESULT
+OpenTab(PCWSTR Path)
+{
+    static const CLSID CLSID_Tab = { 0x513D916F, 0x2A8E, 0x4F51, { 0xAE, 0xAB, 0x0C, 0xBC, 0x76, 0xFB, 0x1A, 0xF8 } };
+    CComHeapPtr<ITEMIDLIST> Item;
+    CComPtr<IShellFolder> Folder;
+    CComPtr<IDataObject> Data;
+    CComPtr<IShellExtInit> Tab;
+    PCUITEMID_CHILD Child;
+    HRESULT hr;
+
+    hr = SHParseDisplayName(Path, NULL, &Item, 0, NULL);
+    if (SUCCEEDED(hr))
+        hr = SHBindToParent(Item, IID_PPV_ARG(IShellFolder, &Folder), &Child);
+    if (SUCCEEDED(hr))
+        hr = Folder->GetUIObjectOf(NULL, 1, &Child, IID_IDataObject, NULL, (PVOID *)&Data);
+    ok(hr == S_OK, "%S has no data object: 0x%lx\n", Path, hr);
+    if (hr == S_OK)
+    {
+        hr = CoCreateInstance(CLSID_Tab, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellExtInit, &Tab));
+        ok(hr == S_OK, "There is no Compatibility tab: 0x%lx\n", hr);
+    }
+    return hr == S_OK ? Tab->Initialize(NULL, Data, NULL) : hr;
+}
+
+/* Only programs have a Compatibility tab, so a server is not asked for that of a shortcut to another file */
+static void
+TestTab(UCHAR Number)
+{
+    WCHAR Path[MAX_PATH], Target[MAX_PATH];
+    HELD_SERVER Server;
+    HRESULT hr;
+
+    LinkPath(Path, L"lntslowtab.lnk");
+    GetModuleFileNameW(NULL, Target, _countof(Target));
+    ok(CreateUnaskedLink(Path, Target), "The shortcut could not be created, error %lu\n", GetLastError());
+    hr = OpenTab(Path);
+    ok(hr == S_OK, "A shortcut to a program has no Compatibility tab: 0x%lx\n", hr);
+
+    if (StartSilent(&Server, Number, Target))
+    {
+        ok(CreateUnaskedLink(Path, Target), "The shortcut could not be created, error %lu\n", GetLastError());
+        hr = OpenTab(Path);
+        ok(FAILED(hr), "A shortcut to a text file has a Compatibility tab: 0x%lx\n", hr);
+        if (!s_Elsewhere[0])
+            ok(WaitForSingleObject(Server.Asked, 0) == WAIT_TIMEOUT, "The server was asked for the Compatibility tab\n");
+        EndSilent(&Server);
+    }
+    DeleteFileW(Path);
+}
+
 static void CALLBACK
 OnShow(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
 {
@@ -228,5 +279,6 @@ START_TEST(LinkPropertiesSlow)
     TestLimit("With messages", 214, Flags | SLR_NO_UI_WITH_MSG_PUMP);
     TestOwnLimit(215);
     TestProperties(216);
+    TestTab(217);
     WSACleanup();
 }

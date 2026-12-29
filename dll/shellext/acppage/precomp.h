@@ -27,6 +27,7 @@ extern HMODULE g_hModule;
 extern LONG g_ModuleRefCnt;
 
 EXTERN_C BOOL WINAPI GetExeFromLnk(PCWSTR pszLnk, PWSTR pszExe, size_t cchSize);
+BOOL GetStoredLinkTarget(PCWSTR pszLnk, PWSTR pszTarget, size_t cchSize);
 
 BOOL IsBuiltinLayer(PCWSTR Name);
 
