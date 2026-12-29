@@ -73,6 +73,19 @@ KiProcessorFreezeHandler(
     return TRUE;
 }
 
+/* The debugger lets the machine go through its owner. After a switch this word is no longer ours: the debugger may be back already */
+static VOID
+KiEndKdProcessorTurn(
+    _In_ PKPRCB CurrentPrcb,
+    _In_ KCONTINUE_STATUS ContinueStatus)
+{
+    if (ContinueStatus != ContinueSuccess && ContinueStatus != ContinueError)
+        return;
+
+    InterlockedExchange((PLONG)&CurrentPrcb->IpiFrozen, IPI_FROZEN_STATE_FROZEN);
+    InterlockedExchange((PLONG)&KiFreezeOwner->IpiFrozen, IPI_FROZEN_STATE_THAW);
+}
+
 /* Frozen wait shared by the IPI path and the deferred path: spin until the
  * owner thaws us, servicing a Kd processor switch while frozen. */
 static VOID
@@ -88,12 +101,7 @@ KiFreezeWaitForThaw(
             /* Enter the debugger */
             ContinueStatus = KdReportProcessorChange();
 
-            CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_FROZEN;
-
-            if (ContinueStatus == ContinueSuccess)
-            {
-                KiFreezeOwner->IpiFrozen = IPI_FROZEN_STATE_THAW;
-            }
+            KiEndKdProcessorTurn(CurrentPrcb, ContinueStatus);
         }
 
         YieldProcessor();
@@ -262,13 +270,18 @@ KxSwitchKdProcessor(
     PKPRCB CurrentPrcb = KeGetCurrentPrcb();
     PKPRCB TargetPrcb;
 
-    ASSERT(ProcessorIndex < KeNumberProcessors);
+    TargetPrcb = (ProcessorIndex < KeNumberProcessors) ? KiProcessorBlock[ProcessorIndex] : NULL;
+
+    /* Only a processor that the freeze holds can take over */
+    if (TargetPrcb == NULL || TargetPrcb == CurrentPrcb ||
+        (TargetPrcb->IpiFrozen != IPI_FROZEN_STATE_FROZEN && TargetPrcb->IpiFrozen != IPI_FROZEN_STATE_OWNER))
+    {
+        return ContinueProcessorReselected;
+    }
 
     ASSERT(CurrentPrcb->IpiFrozen & IPI_FROZEN_FLAG_ACTIVE);
-    CurrentPrcb->IpiFrozen &= ~IPI_FROZEN_FLAG_ACTIVE;
-
-    TargetPrcb = KiProcessorBlock[ProcessorIndex];
-    TargetPrcb->IpiFrozen |= IPI_FROZEN_FLAG_ACTIVE;
+    InterlockedAnd((PLONG)&CurrentPrcb->IpiFrozen, ~IPI_FROZEN_FLAG_ACTIVE);
+    InterlockedOr((PLONG)&TargetPrcb->IpiFrozen, IPI_FROZEN_FLAG_ACTIVE);
 
     if (KiFreezeOwner != CurrentPrcb)
     {

@@ -120,34 +120,17 @@ typedef enum _PROXY_CLASS
 //
 // Audit and Policy Structures
 //
-typedef struct _SEP_AUDIT_POLICY_CATEGORIES
-{
-    UCHAR System:4;
-    UCHAR Logon:4;
-    UCHAR ObjectAccess:4;
-    UCHAR PrivilegeUse:4;
-    UCHAR DetailedTracking:4;
-    UCHAR PolicyChange:4;
-    UCHAR AccountManagement:4;
-    UCHAR DirectoryServiceAccess:4;
-    UCHAR AccountLogon:4;
-} SEP_AUDIT_POLICY_CATEGORIES, *PSEP_AUDIT_POLICY_CATEGORIES;
-
-typedef struct _SEP_AUDIT_POLICY_OVERLAY
-{
-    ULONGLONG PolicyBits:36;
-    ULONGLONG SetBit:1;
-} SEP_AUDIT_POLICY_OVERLAY, *PSEP_AUDIT_POLICY_OVERLAY;
-
 typedef struct _SEP_AUDIT_POLICY
 {
-    union
+    struct
     {
-        SEP_AUDIT_POLICY_CATEGORIES PolicyElements;
-        SEP_AUDIT_POLICY_OVERLAY PolicyOverlay;
-        ULONGLONG Overlay;
-    };
+        UCHAR PerUserPolicy[30];
+    } AdtTokenPolicy;
+    UCHAR PolicySetStatus;
 } SEP_AUDIT_POLICY, *PSEP_AUDIT_POLICY;
+
+C_ASSERT(FIELD_OFFSET(SEP_AUDIT_POLICY, PolicySetStatus) == 0x1E);
+C_ASSERT(sizeof(SEP_AUDIT_POLICY) == 31);
 
 //
 // Security Logon Session References
@@ -156,9 +139,11 @@ typedef struct _SEP_LOGON_SESSION_REFERENCES
 {
     struct _SEP_LOGON_SESSION_REFERENCES *Next;
     LUID LogonId;
-    ULONG ReferenceCount;
+    LUID BuddyLogonId;
+    LONG64 ReferenceCount;
     ULONG Flags;
     PDEVICE_MAP pDeviceMap;
+    PVOID Token;
     LIST_ENTRY TokenList;
 } SEP_LOGON_SESSION_REFERENCES, *PSEP_LOGON_SESSION_REFERENCES;
 
@@ -188,6 +173,24 @@ typedef struct _SECURITY_TOKEN_PROXY_DATA
     ULONG ContainerMask;
     ULONG ObjectMask;
 } SECURITY_TOKEN_PROXY_DATA, *PSECURITY_TOKEN_PROXY_DATA;
+
+//
+// Token Security Attributes
+//
+typedef struct _AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION
+{
+    ULONG SecurityAttributeCount;
+    LIST_ENTRY SecurityAttributesList;
+    ULONG WorkingSecurityAttributeCount;
+    LIST_ENTRY WorkingSecurityAttributesList;
+} AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION, *PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION;
+#ifdef _WIN64
+C_ASSERT(FIELD_OFFSET(AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION, SecurityAttributeCount) == 0x00);
+C_ASSERT(FIELD_OFFSET(AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION, SecurityAttributesList) == 0x08);
+C_ASSERT(FIELD_OFFSET(AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION, WorkingSecurityAttributeCount) == 0x18);
+C_ASSERT(FIELD_OFFSET(AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION, WorkingSecurityAttributesList) == 0x20);
+C_ASSERT(sizeof(AUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION) == 0x30);
+#endif
 
 //
 // Token and auxiliary data
@@ -234,7 +237,7 @@ typedef struct _TOKEN
     LUID OriginatingLogonSession;                     /* 0x9C */
     ULONG IntegrityLevelIndex;
     ULONG MandatoryPolicy;
-    LUID ProcUnique;
+    PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION pSecurityAttributes;
     PVOID LowBoxInfo;
     UNICODE_STRING BnoIsolationPrefix;
 #if DBG

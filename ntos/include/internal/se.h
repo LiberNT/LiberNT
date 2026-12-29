@@ -265,11 +265,8 @@ SepDumpAccessAndStatusList(
 
 #define SEP_SID_SET_CAPABILITIES 2
 
-#define SEP_LOWBOX_LPAC 0x1
-
 typedef struct _SEP_LOWBOX_INFO
 {
-    ULONG Flags;
     ULONG LowBoxNumber;
     ULONG SessionId;
     PSID PackageSid;
@@ -278,6 +275,12 @@ typedef struct _SEP_LOWBOX_INFO
     ULONG HandleCount;
     PVOID *Handles;
 } SEP_LOWBOX_INFO, *PSEP_LOWBOX_INFO;
+
+typedef struct _SEP_TOKEN_ATTRIBUTES_CHANGE
+{
+    PVOID Attributes;
+    PULONG Operations;
+} SEP_TOKEN_ATTRIBUTES_CHANGE, *PSEP_TOKEN_ATTRIBUTES_CHANGE;
 
 extern ERESOURCE SepSubjectContextLock;
 
@@ -676,8 +679,29 @@ SepRmInsertLogonSessionIntoToken(
     _Inout_ PTOKEN Token);
 
 NTSTATUS
+SepRmLinkLogonSessions(
+    _In_ PTOKEN Full,
+    _In_ PTOKEN FullCopy,
+    _In_ PTOKEN Limited,
+    _In_ PTOKEN LimitedCopy);
+
+VOID
+SepRmReferenceLinkedTokens(
+    _In_ PTOKEN Token,
+    _Outptr_result_maybenull_ PTOKEN *Own,
+    _Outptr_result_maybenull_ PTOKEN *Partner);
+
+NTSTATUS
 SepRmReferenceLogonSession(
     _Inout_ PLUID LogonLuid);
+
+TOKEN_ELEVATION_TYPE
+SepRmTokenElevationType(
+    _In_ PTOKEN Token);
+
+BOOLEAN
+SepRmTokenTakesPartner(
+    _In_ PTOKEN Token);
 
 NTSTATUS
 NTAPI
@@ -714,6 +738,61 @@ SepAcquireTokenLockExclusive(
 VOID
 SepAcquireTokenLockShared(
     _Inout_ PTOKEN Token);
+
+NTSTATUS
+SepAnswerSecurityAttributes(
+    _In_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information,
+    _In_reads_opt_(NameCount) PCUNICODE_STRING Names,
+    _In_ ULONG NameCount,
+    _Out_writes_bytes_opt_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG_PTR Placed,
+    _Out_ PULONG Needed);
+
+VOID
+SepFreeSecurityAttributes(
+    _In_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information);
+
+BOOLEAN
+SepAnswersToAllPackages(
+    _In_ PTOKEN Token);
+
+NTSTATUS
+SepInheritSecurityAttributes(
+    _Inout_ PTOKEN Token);
+
+NTSTATUS
+SepMakeSecurityAttributes(
+    _In_opt_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Source,
+    _Outptr_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION *NewInformation);
+
+BOOLEAN
+SepQueryProcUnique(
+    _In_ PTOKEN Token,
+    _Out_writes_(2) PULONG64 Numbers);
+
+NTSTATUS
+SepQueryLinkedToken(
+    _In_ PTOKEN Token,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PHANDLE LinkedToken);
+
+NTSTATUS
+SepReadSecurityAttributesAnswer(
+    _In_ PVOID Answer,
+    _Outptr_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION *NewInformation);
+
+NTSTATUS
+SepSetLinkedToken(
+    _In_ PTOKEN Token,
+    _In_ HANDLE LinkedToken,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+SepSetSecurityAttributes(
+    _Inout_ PTOKEN Token,
+    _In_ const SEP_TOKEN_ATTRIBUTES_CHANGE *Given,
+    _In_ KPROCESSOR_MODE PreviousMode);
 
 NTSTATUS
 NTAPI
@@ -775,10 +854,9 @@ BOOLEAN
 NTAPI
 SepInitializeTokenImplementation(VOID);
 
-VOID
-NTAPI
+NTSTATUS
 SepMarkLessPrivilegedAppContainer(
-    _In_ PACCESS_TOKEN Token);
+    _Inout_ PTOKEN Token);
 
 VOID
 SepNoteTokenPrivilegeFlags(

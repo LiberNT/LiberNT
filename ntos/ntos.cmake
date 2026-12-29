@@ -415,6 +415,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/se/seelevate.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setoken.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenadj.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/setokenattr.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenquery.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenbind.c
     ${REACTOS_SOURCE_DIR}/ntos/tm/enlist.c
