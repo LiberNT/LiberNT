@@ -11,15 +11,15 @@
 #include "drivers/usb/usbhub/reattach.c"
 #include "drivers/usb/usbhub/power.c"
 #include <hostrt.h>
+#include <ucontext.h>
 
 #define PORTS 4
 
-typedef struct { BOOLEAN Powered, Attached, Enabled, Other, NoPower, Overcurrent, Broken; ULONG Resets, Restores, Removes, PowerOns, Failures; LONG Fails; } PORT;
+typedef struct { BOOLEAN Powered, Attached, Enabled, Other, NoPower, Overcurrent, Broken, Reconnected, IsLate; WCHAR Serial; ULONG Resets, Restores, Removes, PowerOns, Failures; LONG Fails; } PORT;
 
 static USBHUB_FDO_EXTENSION Hub;
-static USBHUB_PORT_DATA PortData[PORTS];
+static PUSBHUB_PORT_DATA PortData;
 static USBHUB_PORT_PDO_EXTENSION Child[PORTS];
-static USB_HUB_DESCRIPTOR Descriptor = { .bNumberOfPorts = PORTS, .bDescriptorType = USB_20_HUB_DESCRIPTOR_TYPE };
 static DRIVER_OBJECT Driver;
 static DEVICE_OBJECT HubFdo, HubPdo, ChildPdo[PORTS];
 static PORT Port[PORTS];
@@ -28,9 +28,82 @@ static PREQUEST_POWER_COMPLETE Complete;
 static PVOID CompleteContext;
 static ULONG Passed, Enumerations, Transfers;
 static LONG RequestFails;
-static BOOLEAN Woken, StatusFails, Deleted, HoldWorker, Removing, Retrying;
+static BOOLEAN Woken, StatusFails, Deleted, HoldWorker, Removing, Retrying, Starting, StartFails;
 static LONG FailAfter = -1, NoMemory;
 static const char *Case;
+
+/* The event runs as a second thread that takes turns with the worker at a port request and at each wait */
+static ucontext_t Turn[2];
+static char EventStack[256 * 1024];
+static ULONG Self, Blocked, Requests, SwitchAt, EventAt, Closed, Late;
+static BOOLEAN InTurns, EventDone, HoldRequest;
+static VOID (*Event)(VOID);
+static PIRP Held;
+
+static ULONG DevicesBefore, LateDrops;
+
+/* How many devices fewer than before */
+static ULONG CountDevices(ULONG Before)
+{
+    ULONG Index, Count = 0;
+
+    for (Index = 0; Index < PORTS; Index++)
+        Count += PortData[Index].DeviceObject != NULL;
+    return Before ? Before - Count : Count;
+}
+
+static VOID SwitchTurn(VOID)
+{
+    ULONG Old = Self;
+
+    Self = !Old;
+    swapcontext(&Turn[Old], &Turn[Self]);
+}
+
+static VOID EventThread(VOID)
+{
+    Event();
+    EventDone = TRUE;
+    Blocked = 0;
+    Self = 0;
+    setcontext(&Turn[0]);
+}
+
+static VOID StartEvent(VOID)
+{
+    EventAt = Requests;
+    DevicesBefore = CountDevices(0);
+    SwitchAt = 0;
+    EventDone = FALSE;
+    InTurns = TRUE;
+    getcontext(&Turn[1]);
+    Turn[1].uc_stack.ss_sp = EventStack;
+    Turn[1].uc_stack.ss_size = sizeof(EventStack);
+    Turn[1].uc_link = NULL;
+    makecontext(&Turn[1], EventThread, 0);
+    SwitchTurn();
+}
+
+/* The time limit of the request at the controller runs out when both threads wait */
+static BOOLEAN ExpireRequest(VOID)
+{
+    PUSBHUB_URB_TIMEOUT_CONTEXT Limit;
+
+    if (!Held || !IoGetCurrentIrpStackLocation(Held)->CompletionRoutine)
+        return FALSE;
+    Limit = IoGetCurrentIrpStackLocation(Held)->Context;
+    HostExpireTimer(&Limit->UrbTimeoutTimer);
+    HostRunDpc(&Limit->UrbTimeoutDPC);
+    return !Held;
+}
+
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag)
+{
+    if (HostPoolFailAfter >= 0 && HostPoolFailAfter-- == 0)
+        return NULL;
+    HostPoolAllocations++;
+    return memset(malloc(Size), 0xA5, Size);
+}
 
 PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG IoControlCode, PDEVICE_OBJECT DeviceObject, PVOID InputBuffer,
                                          ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength,
@@ -82,10 +155,19 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
 {
     PDISPATCHER_HEADER Header = Object;
 
-    if (Header->SignalState <= 0 && !Timeout)
+    while (Header->SignalState <= 0 && !Timeout && InTurns && !EventDone)
+    {
+        if (++Blocked > 2 && !ExpireRequest())
+            HostFail("%s: the worker and the event wait for each other", Case);
+        SwitchTurn();
+    }
+    if (Header->SignalState <= 0 && !Timeout && Held)
+        ExpireRequest();
+    if (Header->SignalState <= 0 && !Timeout && !(InTurns && !Self))
         HostRunWorkItems();
     if (Header->SignalState > 0)
     {
+        Blocked = 0;
         if (Header->Type != NotificationEvent)
             Header->SignalState--;
         return STATUS_SUCCESS;
@@ -125,8 +207,14 @@ static NTSTATUS PortRequest(struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST *Urb)
     PORT *This = &Port[Urb->Index - 1];
 
     HOST_CHECK(Urb->Index >= 1 && Urb->Index <= PORTS);
-    HOST_CHECK_MSG(!Woken || Removing || Retrying, "%s: port %u is used after the wake was passed on", Case, Urb->Index);
-    if (StatusFails)
+    Requests++;
+    Blocked = 0;
+    if (InTurns && !Self && Requests == SwitchAt && !HoldRequest)
+        StartEvent();
+    if (!Starting && Closed)
+        Late++;
+    HOST_CHECK_MSG(!Woken || Removing || Retrying || InTurns || Starting, "%s: port %u is used after the wake was passed on", Case, Urb->Index);
+    if (StatusFails || Closed > 1)
         return STATUS_DEVICE_NOT_CONNECTED;
     if (NoMemory > 0)
     {
@@ -148,8 +236,11 @@ static NTSTATUS PortRequest(struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST *Urb)
     if (Urb->Request == USB_REQUEST_SET_FEATURE && Urb->Value == USBHUB_FEATURE_PORT_RESET)
     {
         This->Resets++;
+        This->Reconnected = FALSE;
         This->Enabled = This->Powered && This->Attached;
     }
+    if (Urb->Request == USB_REQUEST_CLEAR_FEATURE && Urb->Value == USBHUB_FEATURE_C_PORT_CONNECTION)
+        This->Reconnected = FALSE;
     if (Urb->Request == USB_REQUEST_GET_STATUS)
     {
         Status->AsUlong32 = 0;
@@ -157,14 +248,158 @@ static NTSTATUS PortRequest(struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST *Urb)
         Status->PortStatus.Usb20PortStatus.OverCurrent = This->Overcurrent;
         Status->PortStatus.Usb20PortStatus.CurrentConnectStatus = This->Powered && This->Attached;
         Status->PortStatus.Usb20PortStatus.PortEnabledDisabled = This->Enabled;
+        Status->PortChange.Usb20PortChange.ConnectStatusChange = This->Reconnected;
+        This->Reconnected |= This->IsLate;
+        This->IsLate = FALSE;
     }
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI CreateDevice(PVOID Context, PUSB_DEVICE_HANDLE *Handle, PUSB_DEVICE_HANDLE HubHandle,
+                                   USHORT Status, USHORT PortNumber);
+static NTSTATUS NTAPI InitializeDevice(PVOID Context, PUSB_DEVICE_HANDLE Handle);
+static NTSTATUS NTAPI GetDescriptors(PVOID Context, PUSB_DEVICE_HANDLE Handle, PUCHAR DeviceDescriptor,
+                                     PULONG DeviceLength, PUCHAR ConfigDescriptor, PULONG ConfigLength);
+static NTSTATUS NTAPI RemoveDevice(PVOID Context, PUSB_DEVICE_HANDLE Handle, ULONG Flags);
+static NTSTATUS NTAPI RestoreDevice(PVOID Context, PUSB_DEVICE_HANDLE Old, PUSB_DEVICE_HANDLE New);
+
+static NTSTATUS NTAPI RootHubNotification(PVOID Context, PVOID CallbackContext, PRH_INIT_CALLBACK Callback)
+{
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI IoOpenDeviceRegistryKey(PDEVICE_OBJECT DeviceObject, ULONG KeyType, ACCESS_MASK Access, PHANDLE Key)
+{
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+NTSTATUS NTAPI USBD_GetPdoRegistryParameter(PDEVICE_OBJECT Pdo, PVOID Parameter, ULONG ParameterLength, PWCHAR KeyName,
+                                            ULONG KeyNameLength)
+{
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+static USB_INTERFACE_DESCRIPTOR HubInterface = { .bInterfaceClass = USB_DEVICE_CLASS_HUB, .bNumEndpoints = 1 };
+static USBD_INTERFACE_INFORMATION HubPipes = { .NumberOfPipes = 1 };
+
+static NTSTATUS NTAPI ExtendedHubInformation(PVOID Context, PDEVICE_OBJECT Pdo, PVOID Buffer, ULONG Length, PULONG Returned)
+{
+    return STATUS_NOT_SUPPORTED;
+}
+
+PUSB_INTERFACE_DESCRIPTOR NTAPI USBD_ParseConfigurationDescriptorEx(PUSB_CONFIGURATION_DESCRIPTOR Configuration, PVOID Start,
+                                                                   LONG Number, LONG Alternate, LONG Class, LONG SubClass,
+                                                                   LONG Protocol)
+{
+    return &HubInterface;
+}
+
+PURB NTAPI USBD_CreateConfigurationRequestEx(PUSB_CONFIGURATION_DESCRIPTOR Configuration, PUSBD_INTERFACE_LIST_ENTRY List)
+{
+    PURB Urb = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Urb), USB_HUB_TAG);
+
+    memset(Urb, 0, sizeof(*Urb));
+    Urb->UrbHeader.Function = URB_FUNCTION_SELECT_CONFIGURATION;
+    List[0].Interface = &HubPipes;
+    return Urb;
+}
+
+/* The serial number of a device behind the hub, one character long. Its PDO is in D3, so only the handle reaches it */
+static NTSTATUS SerialNumberRequest(struct _URB_CONTROL_DESCRIPTOR_REQUEST *Get)
+{
+    ULONG Index = (ULONG)(((PUCHAR)Get->Hdr.UsbdDeviceHandle - (PUCHAR)Device) / sizeof(Device[0]));
+    PUSHORT String = Get->TransferBuffer;
+
+    HOST_CHECK(Index < PORTS && Get->Index == 3 && Get->LanguageId == 0x409);
+    if (!Port[Index].Serial)
+        return STATUS_DEVICE_DATA_ERROR;
+    if (Get->TransferBufferLength > 4)
+        Get->TransferBufferLength = 4;
+    String[0] = (USB_STRING_DESCRIPTOR_TYPE << 8) | (Port[Index].Serial == 'L' ? 6 : 4);
+    if (Get->TransferBufferLength > 2)
+        String[1] = Port[Index].Serial == 'L' ? 'A' : Port[Index].Serial;
+    return STATUS_SUCCESS;
+}
+
+/* What a hub answers when it is started */
+static NTSTATUS HubRequest(PURB Urb)
+{
+    struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST *Class = (PVOID)Urb;
+    struct _URB_CONTROL_DESCRIPTOR_REQUEST *Get = (PVOID)Urb;
+
+    switch (Urb->UrbHeader.Function)
+    {
+        case URB_FUNCTION_CLASS_OTHER:
+            return PortRequest(Class);
+
+        case URB_FUNCTION_CLASS_DEVICE:
+            if (Class->Request == USB_REQUEST_GET_DESCRIPTOR)
+            {
+                PUSB_HUB_DESCRIPTOR Hub = Class->TransferBuffer;
+
+                Hub->bDescriptorLength = 9;
+                Hub->bDescriptorType = USB_20_HUB_DESCRIPTOR_TYPE;
+                Hub->bNumberOfPorts = PORTS;
+            }
+            return StartFails ? STATUS_DEVICE_DATA_ERROR : STATUS_SUCCESS;
+
+        case URB_FUNCTION_GET_DESCRIPTOR_FROM_DEVICE:
+            if (Get->DescriptorType == USB_STRING_DESCRIPTOR_TYPE)
+                return SerialNumberRequest(Get);
+            if (Get->DescriptorType == USB_DEVICE_DESCRIPTOR_TYPE)
+            {
+                ((PUSB_DEVICE_DESCRIPTOR)Get->TransferBuffer)->bcdUSB = 0x200;
+            }
+            else
+            {
+                PUSB_CONFIGURATION_DESCRIPTOR Configuration = Get->TransferBuffer;
+
+                Configuration->bLength = Configuration->wTotalLength = Get->TransferBufferLength = 9;
+                Configuration->bDescriptorType = USB_CONFIGURATION_DESCRIPTOR_TYPE;
+            }
+            return STATUS_SUCCESS;
+
+        case URB_FUNCTION_GET_STATUS_FROM_DEVICE:
+            *(PUSHORT)Urb->UrbControlGetStatusRequest.TransferBuffer = USB_GETSTATUS_SELF_POWERED;
+            return STATUS_SUCCESS;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS PnpRequest(PIO_STACK_LOCATION Stack)
+{
+    if (Stack->MinorFunction == IRP_MN_QUERY_INTERFACE &&
+        Stack->Parameters.QueryInterface.Size == sizeof(USB_BUS_INTERFACE_HUB_V5))
+    {
+        PUSB_BUS_INTERFACE_HUB_V5 Bus = (PVOID)Stack->Parameters.QueryInterface.Interface;
+
+        memset(Bus, 0, sizeof(*Bus));
+        Bus->CreateUsbDevice = CreateDevice;
+        Bus->InitializeUsbDevice = InitializeDevice;
+        Bus->GetUsbDescriptors = GetDescriptors;
+        Bus->RemoveUsbDevice = RemoveDevice;
+        Bus->RestoreUsbDevice = RestoreDevice;
+        Bus->RootHubInitNotification = RootHubNotification;
+        Bus->GetExtendedHubInformation = ExtendedHubInformation;
+    }
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI CancelHeld(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    HOST_CHECK(Irp == Held);
+    Held = NULL;
+    Irp->IoStatus.Status = STATUS_CANCELLED;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    IoFreeIrp(Irp);
 }
 
 NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack;
     NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Code;
 
     IoSetNextIrpStackLocation(Irp);
     Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -180,8 +415,29 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         Transfers++;
         return STATUS_PENDING;
     }
-    if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_USB_SUBMIT_URB)
-        Status = PortRequest(Stack->Parameters.Others.Argument1);
+    if (Stack->MajorFunction == IRP_MJ_PNP)
+    {
+        Irp->IoStatus.Status = Status = PnpRequest(Stack);
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
+    Code = Stack->Parameters.DeviceIoControl.IoControlCode;
+    if (Code == IOCTL_INTERNAL_USB_GET_ROOTHUB_PDO)
+        *(PDEVICE_OBJECT *)Stack->Parameters.Others.Argument1 = *(PDEVICE_OBJECT *)Stack->Parameters.Others.Argument2 = &HubPdo;
+    if (Code == IOCTL_INTERNAL_USB_SUBMIT_URB && DeviceObject != &HubPdo && DeviceObject != &HubFdo)
+        Status = STATUS_DEVICE_POWERED_OFF;
+    else if (Code == IOCTL_INTERNAL_USB_SUBMIT_URB)
+    {
+        Status = HubRequest(Stack->Parameters.Others.Argument1);
+        if (InTurns && !Self && HoldRequest && Requests == SwitchAt)
+        {
+            Held = Irp;
+            IoMarkIrpPending(Irp);
+            IoSetCancelRoutine(Irp, CancelHeld);
+            StartEvent();
+            return STATUS_PENDING;
+        }
+    }
     Irp->IoStatus.Status = Status;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     if (Stack->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL)
@@ -297,57 +553,84 @@ static VOID SendSystemPower(SYSTEM_POWER_STATE State)
     IoFreeIrp(Irp);
 }
 
+static NTSTATUS Pnp(UCHAR Minor)
+{
+    PIRP Irp = IoAllocateIrp(2, FALSE);
+    PIO_STACK_LOCATION Stack;
+    NTSTATUS Status;
+
+    IoSetNextIrpStackLocation(Irp);
+    Stack = IoGetCurrentIrpStackLocation(Irp);
+    Stack->MajorFunction = IRP_MJ_PNP;
+    Stack->MinorFunction = Minor;
+    Status = USBH_FdoPnP(&Hub, Irp, Minor);
+    IoFreeIrp(Irp);
+    return Status;
+}
+
+static NTSTATUS StartHub(VOID)
+{
+    NTSTATUS Status;
+
+    Starting = TRUE;
+    Status = Pnp(IRP_MN_START_DEVICE);
+    Starting = FALSE;
+    Closed = 0;
+    if (!NT_SUCCESS(Status))
+        return Status;
+    IoFreeIrp(Hub.SCEIrp);
+    IoFreeIrp(Hub.ResetPortIrp);
+    Hub.SCEIrp = Hub.ResetPortIrp = NULL;
+    Hub.HubFlags = USBHUB_FDO_FLAG_DEVICE_STARTED | USBHUB_FDO_FLAG_WITEM_INIT | USBHUB_FDO_FLAG_DEVICE_STOPPING;
+    return Status;
+}
+
+static VOID NewChild(ULONG Index)
+{
+    memset(&Child[Index], 0, sizeof(Child[Index]));
+    ChildPdo[Index].DeviceExtension = &Child[Index];
+    ChildPdo[Index].StackSize = 1;
+    Child[Index].Common.SelfDevice = &ChildPdo[Index];
+    Child[Index].HubExtension = &Hub;
+    Child[Index].PortNumber = (USHORT)(Index + 1);
+    Child[Index].CurrentPowerState.DeviceState = PowerDeviceD3;
+    InitializeListHead(&Child[Index].PortPowerList);
+    KeInitializeSpinLock(&Child[Index].PortPowerListSpinLock);
+}
+
 static VOID Start(const char *Name)
 {
+    PUSBHUB_PORT_DATA Data;
     ULONG Index;
 
     Case = Name;
-    memset(PortData, 0, sizeof(PortData));
-    memset(Child, 0, sizeof(Child));
     memset(Port, 0, sizeof(Port));
-    StatusFails = FALSE;
-    Enumerations = Transfers = 0;
+    StatusFails = InTurns = FALSE;
+    Closed = Late = Requests = SwitchAt = Blocked = 0;
     NoMemory = RequestFails = 0;
     HubPdo.StackSize = 1;
     HubPdo.AttachedDevice = NULL;
     HOST_CHECK(USBH_AddDevice(&Driver, &HubPdo) == STATUS_SUCCESS);
-    Hub.RootHubPdo = &HubPdo;
-    Hub.PendingRequestCount = 1;
-    Hub.HubFlags = USBHUB_FDO_FLAG_DEVICE_STARTED | USBHUB_FDO_FLAG_WITEM_INIT | USBHUB_FDO_FLAG_DEVICE_STOPPING;
-    Hub.CurrentPowerState.DeviceState = PowerDeviceD0;
-    Hub.PortData = PortData;
-    Hub.HubDescriptor = &Descriptor;
-    Hub.BusInterface.CreateUsbDevice = CreateDevice;
-    Hub.BusInterface.InitializeUsbDevice = InitializeDevice;
-    Hub.BusInterface.GetUsbDescriptors = GetDescriptors;
-    Hub.BusInterface.RemoveUsbDevice = RemoveDevice;
-    Hub.BusInterface.RestoreUsbDevice = RestoreDevice;
-    KeInitializeSemaphore(&Hub.HubSemaphore, 1, 1);
-    KeInitializeSemaphore(&Hub.ResetDeviceSemaphore, 1, 1);
-    KeInitializeSemaphore(&Hub.HubPortSemaphore, 1, 1);
-    KeInitializeEvent(&Hub.PendingRequestEvent, NotificationEvent, FALSE);
-    KeInitializeEvent(&Hub.StatusChangeEvent, NotificationEvent, FALSE);
-    KeInitializeSpinLock(&Hub.RelationsWorkerSpinLock);
-    KeInitializeSpinLock(&Hub.WorkItemSpinLock);
     KeInitializeSpinLock(&Hub.CheckIdleSpinLock);
-    InitializeListHead(&Hub.WorkItemList);
-    InitializeListHead(&Hub.PdoList);
+    for (Index = 0; Index < PORTS; Index++)
+        Port[Index].Powered = TRUE;
+    HOST_CHECK_MSG(StartHub() == STATUS_SUCCESS, "%s: the hub does not start", Case);
+    Data = PortData = Hub.PortData;
+    HOST_CHECK(Data != NULL && Hub.HubDescriptor->bNumberOfPorts == PORTS);
     for (Index = 0; Index < PORTS; Index++)
     {
-        ChildPdo[Index].DeviceExtension = &Child[Index];
-        Child[Index].Common.SelfDevice = &ChildPdo[Index];
-        Child[Index].HubExtension = &Hub;
-        Child[Index].PortNumber = (USHORT)(Index + 1);
-        Child[Index].CurrentPowerState.DeviceState = PowerDeviceD3;
+        NewChild(Index);
+        memset(&Port[Index], 0, sizeof(Port[Index]));
         Port[Index].Powered = TRUE;
         if (Index == PORTS - 1)
             continue;
         Child[Index].DeviceHandle = (PUSB_DEVICE_HANDLE)&Device[Index][0];
-        PortData[Index].DeviceObject = &ChildPdo[Index];
-        PortData[Index].ConnectionStatus = DeviceConnected;
-        PortData[Index].PortStatus.PortStatus.Usb20PortStatus.CurrentConnectStatus = 1;
+        Data[Index].DeviceObject = &ChildPdo[Index];
+        Data[Index].ConnectionStatus = DeviceConnected;
+        Data[Index].PortStatus.PortStatus.Usb20PortStatus.CurrentConnectStatus = 1;
         Port[Index].Attached = Port[Index].Enabled = TRUE;
     }
+    Enumerations = Transfers = 0;
 }
 
 static VOID LosePorts(BOOLEAN Power)
@@ -413,11 +696,12 @@ static VOID Enumerate(VOID)
             PortData[Index].ConnectionStatus = Port[Index].Broken ? DeviceFailedEnumeration : NoDeviceConnected;
             continue;
         }
+        while (!IsListEmpty(&Hub.PdoList))
+            RemoveHeadList(&Hub.PdoList);
+        NewChild(Index);
         Port[Index].Enabled = TRUE;
         Child[Index].DeviceHandle = (PUSB_DEVICE_HANDLE)&Device[Index][0];
         PortData[Index].DeviceObject = &ChildPdo[Index];
-        while (!IsListEmpty(&Hub.PdoList))
-            RemoveHeadList(&Hub.PdoList);
     }
 }
 
@@ -659,28 +943,6 @@ static VOID TestEnds(VOID)
     SystemPower(PowerSystemWorking, STATUS_SUCCESS);
     CheckRecovered();
 
-    Start("the hub stops");
-    Sleep(TRUE);
-    NoMemory = MAXLONG;
-    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
-    USBH_StopPortRestore(&Hub);
-    HOST_CHECK(!HostTimerSet(&Hub.RestoreRetryTimer) && !Hub.RestoreRetryActive);
-    USBH_ResumePortRestore(&Hub);
-    HOST_CHECK(!HostTimerSet(&Hub.RestoreRetryTimer));
-    USBH_StopPortRestore(&Hub);
-
-    Start("a retry is queued when the hub stops");
-    Sleep(TRUE);
-    NoMemory = 100;
-    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
-    HostExpireTimer(&Hub.RestoreRetryTimer);
-    HostRunDpc(&Hub.RestoreRetryDpc);
-    USBH_StopPortRestore(&Hub);
-    Index = (ULONG)NoMemory;
-    HostRunWorkItems();
-    HOST_CHECK_MSG((ULONG)NoMemory == Index && !Hub.RestoreRetryActive && !HostTimerSet(&Hub.RestoreRetryTimer),
-                   "%s: the retry still uses the ports", Case);
-
     Start("the port is empty");
     Sleep(TRUE);
     Port[1].Attached = FALSE;
@@ -763,10 +1025,220 @@ static VOID TestEnds(VOID)
     CheckRecovered();
 }
 
+typedef enum { EventStop, EventStopStart, EventStopFailedStart, EventStopSleepStart, EventCancelStop, EventSurprise,
+               EventRemove, EventSurpriseRemove, EventSleep, EventSleepNoPower, EventCount } EVENT_KIND;
+typedef enum { MomentQueued, MomentRunning, MomentHeld, MomentDone } MOMENT;
+
+static const char *const EventNames[] = { "stop", "stop and start", "stop and failed start", "stop, sleep and start", "query and cancel stop",
+                                          "surprise removal", "removal", "surprise removal and removal", "sleep and wake",
+                                          "sleep and wake without power" };
+static EVENT_KIND EventKind;
+
+/* From here on nobody may use the ports; a hub that is gone answers nothing any more */
+static VOID Close(ULONG State)
+{
+    Closed = State;
+    Late = 0;
+}
+
+static VOID RunEvent(VOID)
+{
+    BOOLEAN IsGone = EventKind == EventSurprise || EventKind == EventSurpriseRemove;
+
+    if (IsGone)
+    {
+        StatusFails = TRUE;
+        Pnp(IRP_MN_SURPRISE_REMOVAL);
+        Close(2);
+    }
+    if (EventKind == EventRemove || EventKind == EventSurpriseRemove)
+    {
+        Pnp(IRP_MN_REMOVE_DEVICE);
+        HOST_CHECK_MSG(Deleted, "%s: the hub is not deleted", Case);
+        Close(2);
+    }
+    if (EventKind >= EventStop && EventKind <= EventStopSleepStart)
+    {
+        Pnp(IRP_MN_QUERY_STOP_DEVICE);
+        Pnp(IRP_MN_STOP_DEVICE);
+        Close(1);
+        HOST_CHECK_MSG(!HostTimerSet(&Hub.RestoreRetryTimer), "%s: a retry is due after the stop", Case);
+        USBH_ResumePortRestore(&Hub);
+        HOST_CHECK_MSG(!HostTimerSet(&Hub.RestoreRetryTimer), "%s: a change starts a retry after the stop", Case);
+    }
+    if (EventKind == EventStopFailedStart)
+    {
+        StartFails = TRUE;
+        HOST_CHECK(!NT_SUCCESS(StartHub()));
+        StartFails = FALSE;
+        Close(1);
+    }
+    if (EventKind == EventStopStart)
+        StartHub();
+    if (EventKind == EventCancelStop)
+    {
+        Pnp(IRP_MN_QUERY_STOP_DEVICE);
+        Pnp(IRP_MN_CANCEL_STOP_DEVICE);
+    }
+}
+
+static BOOLEAN RunCase(BOOLEAN IsAttached, BOOLEAN IsRetry, MOMENT Moment, EVENT_KIND Kind, ULONG At)
+{
+    BOOLEAN IsSleep = Kind == EventSleep || Kind == EventSleepNoPower, IsRemoved = Kind >= EventRemove && Kind <= EventSurpriseRemove;
+    BOOLEAN IsClosed = Kind == EventStop || Kind == EventStopFailedStart || Kind == EventStopSleepStart || Kind == EventSurprise || IsRemoved;
+    static char Name[200];
+    ULONG Index;
+
+    snprintf(Name, sizeof(Name), "%s worker %s at %u, %s", IsRetry ? "retry" : "first",
+             Moment == MomentQueued ? "queued" : Moment == MomentRunning ? "running" : Moment == MomentHeld ? "held" : "done", At, EventNames[Kind]);
+    Start(Name);
+    Event = RunEvent;
+    EventKind = Kind;
+    EventDone = FALSE;
+    Hub.ResetPortIrp = IoAllocateIrp(1, FALSE);
+    SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+    LosePorts(TRUE);
+    for (Index = 0; Index < PORTS; Index++)
+        Port[Index].Attached &= IsAttached;
+    if (IsRetry)
+    {
+        NoMemory = 100;
+        SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        NoMemory = 0;
+        HOST_CHECK(HostTimerSet(&Hub.RestoreRetryTimer));
+        HostExpireTimer(&Hub.RestoreRetryTimer);
+        HostRunDpc(&Hub.RestoreRetryDpc);
+        Passed = 0;
+    }
+    else
+    {
+        HoldWorker = TRUE;
+        SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        HoldWorker = FALSE;
+    }
+    HOST_CHECK(HostQueuedWorkItems() == 1);
+    Removing = TRUE;
+    Requests = EventAt = DevicesBefore = 0;
+    if (Moment == MomentQueued)
+    {
+        RunEvent();
+        HostRunWorkItems();
+    }
+    else
+    {
+        SwitchAt = Moment == MomentDone ? 0 : At;
+        HoldRequest = Moment == MomentHeld;
+        InTurns = Moment != MomentDone;
+        Retrying = IsRetry;
+        HostRunWorkItems();
+        while (InTurns && !SwitchAt && !EventDone)
+        {
+            if (++Blocked > 2 && !ExpireRequest())
+                HostFail("%s: the event never ends", Case);
+            SwitchTurn();
+            HostRunWorkItems();
+        }
+        Retrying = InTurns = HoldRequest = FALSE;
+        if (Moment == MomentDone)
+            RunEvent();
+        else if (!EventDone)
+        {
+            HOST_CHECK_MSG(At > Requests, "%s: the event did not run", Case);
+            Removing = FALSE;
+            return FALSE;
+        }
+        HostRunWorkItems();
+    }
+    if (EventAt && Kind == EventStop)
+        HOST_CHECK_MSG(Requests - EventAt <= (At <= PORTS ? 1 : 6), "%s: the stop waited for %u more requests", Case, Requests - EventAt);
+    if (!IsAttached)
+        LateDrops += CountDevices(DevicesBefore);
+    if (!IsAttached)
+    {
+        Removing = FALSE;
+        return TRUE;
+    }
+    if (IsClosed)
+        HOST_CHECK_MSG(!Late, "%s: %u port requests after it returned", Case, Late);
+    if (!IsRetry)
+        HOST_CHECK_MSG(Passed == 1, "%s: the wake was passed on %u times", Case, Passed);
+    HOST_CHECK_MSG(!HostQueuedWorkItems() && Hub.RestoreLock.Common.IoCount == !IsRemoved + HostTimerSet(&Hub.RestoreRetryTimer),
+                   "%s: %u work items and %d references are left", Case, HostQueuedWorkItems(), (int)Hub.RestoreLock.Common.IoCount);
+    HOST_CHECK_MSG(!IsClosed || !HostTimerSet(&Hub.RestoreRetryTimer), "%s: a retry is due", Case);
+    if (IsRemoved || Kind == EventSurprise)
+    {
+        Removing = FALSE;
+        return TRUE;
+    }
+    HOST_CHECK_MSG(KeReadStateSemaphore(&Hub.HubSemaphore) == 1 && KeReadStateSemaphore(&Hub.RestoreSemaphore) == 1 &&
+                   KeReadStateSemaphore(&Hub.ResetDeviceSemaphore) == 1, "%s: the hub is held", Case);
+    if (!IsClosed)
+        Enumerate();
+    if (Kind == EventStopSleepStart || IsSleep)
+    {
+        BOOLEAN IsStopped = Kind == EventStopSleepStart;
+
+        Removing = FALSE;
+        for (Index = 0; Index < PORTS; Index++)
+            Port[Index].Removes = 0;
+        if (IsStopped)
+            SendSystemPower(PowerSystemSleeping3);
+        else
+            SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+        LosePorts(TRUE);
+        if (IsStopped)
+            SendSystemPower(PowerSystemWorking);
+        else
+            SystemPower(PowerSystemWorking, Kind == EventSleepNoPower ? STATUS_DEVICE_NOT_CONNECTED : STATUS_SUCCESS);
+        Removing = TRUE;
+        HOST_CHECK_MSG(!Late && !(IsStopped && HostTimerSet(&Hub.RestoreRetryTimer)), "%s: a stopped hub is used", Case);
+    }
+    if (IsClosed)
+        HOST_CHECK(NT_SUCCESS(StartHub()));
+    Retry(100);
+    CheckRecovered();
+    for (Index = 0; Index < PORTS; Index++)
+        HOST_CHECK_MSG(Port[Index].Removes <= 1, "%s: port %u lost its device %u times", Case, Index + 1, Port[Index].Removes);
+    Removing = FALSE;
+    return TRUE;
+}
+
+/* Every way to end the use of the hub, at every moment of both workers */
+static VOID TestTable(VOID)
+{
+    ULONG IsRetry, Moment, Kind, At, Cases = 0;
+
+    for (IsRetry = 0; IsRetry < 2; IsRetry++)
+    {
+        for (Kind = 0; Kind < EventCount; Kind++)
+        {
+            for (Moment = MomentQueued; Moment <= MomentDone; Moment++)
+            {
+                if (Moment != MomentDone && Kind >= EventSleep)
+                    continue;
+                if (Moment == MomentQueued || Moment == MomentDone)
+                {
+                    RunCase(TRUE, IsRetry != 0, Moment, Kind, 0);
+                    Cases++;
+                    continue;
+                }
+                for (At = 1; RunCase(TRUE, IsRetry != 0, Moment, Kind, At); At++)
+                    Cases++;
+                HOST_CHECK_MSG(At > PORTS, "%s: only %u requests", Case, At - 1);
+            }
+        }
+    }
+    /* The first worker waits for each device that is unplugged; a stop ends the wait without a word on the device */
+    LateDrops = 0;
+    for (At = 1; RunCase(FALSE, FALSE, MomentRunning, EventStop, At); At++)
+        Cases++;
+    HOST_CHECK_MSG(At > 60 && LateDrops <= 2 * (PORTS - 1), "%u of %u stops lost a device that was waited for", LateDrops, At - 1);
+    printf("usbhub_sleep: %u cases of an event during a restore\n", Cases);
+}
+
 int main(void)
 {
     ULONG Index, Round, Lost, Memory = 0;
-    PIRP RemoveIrp;
 
     ExInitializeFastMutex(&USBH_SerialNumberMutex);
     InitializeListHead(&USBH_SerialNumberList);
@@ -870,6 +1342,7 @@ int main(void)
             CheckRestored(Index, 1);
     }
 
+    TestTable();
     TestShortages();
     TestEnds();
 
@@ -891,10 +1364,8 @@ int main(void)
     {
         Start(Lost == 0 ? "hub removed in its sleep" : Lost == 1 ? "hub removed while it wakes" :
               Lost == 2 ? "hub removed before a retry" : "hub removed while a retry is queued");
-        Hub.PortData = ExAllocatePoolWithTag(NonPagedPool, sizeof(PortData), USB_HUB_TAG);
-        memset(Hub.PortData, 0, sizeof(PortData));
-        Hub.HubDescriptor = ExAllocatePoolWithTag(NonPagedPool, sizeof(Descriptor), USB_HUB_TAG);
-        *Hub.HubDescriptor = Descriptor;
+        for (Index = 0; Index < PORTS; Index++)
+            PortData[Index].DeviceObject = NULL;
         Hub.ResetPortIrp = IoAllocateIrp(1, FALSE);
         SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
         LosePorts(TRUE);
@@ -912,11 +1383,7 @@ int main(void)
             HostRunDpc(&Hub.RestoreRetryDpc);
         }
         Removing = TRUE;
-        RemoveIrp = IoAllocateIrp(2, FALSE);
-        IoSetNextIrpStackLocation(RemoveIrp);
-        IoGetCurrentIrpStackLocation(RemoveIrp)->MajorFunction = IRP_MJ_PNP;
-        IoGetCurrentIrpStackLocation(RemoveIrp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
-        USBH_FdoRemoveDevice(&Hub, RemoveIrp);
+        Pnp(IRP_MN_REMOVE_DEVICE);
         HOST_CHECK_MSG(Deleted && (!Lost || Passed == 1), "%s: the wake was passed on %u times", Case, Passed);
         HostRunWorkItems();
         HOST_CHECK_MSG(!HostTimerSet(&Hub.RestoreRetryTimer), "%s: a retry is still due", Case);

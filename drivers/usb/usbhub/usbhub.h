@@ -286,7 +286,8 @@ typedef struct _USBHUB_FDO_EXTENSION {
   KTIMER RestoreRetryTimer;
   KDPC RestoreRetryDpc;
   ULONG RestoreRetries;
-  BOOLEAN RestoreAllowed;
+  ULONG RestoreBlocks; /* USBH_RESTORE_*, written with RestoreRetryLock held; the ports are restored only at zero */
+  BOOLEAN RestoreWaking; /* The worker of a wake is queued or has not finished */
   BOOLEAN RestoreAll; /* A wake lost every port, and no worker has looked at them yet */
   BOOLEAN RestoreRetryActive; /* The timer is set, or its worker has not finished */
 } USBHUB_FDO_EXTENSION, *PUSBHUB_FDO_EXTENSION;
@@ -909,9 +910,26 @@ VOID
 USBH_InitializePortRestore(
     _Inout_ PUSBHUB_FDO_EXTENSION HubExtension);
 
+#define USBH_RESTORE_SLEEPING 0x1
+#define USBH_RESTORE_STOPPED  0x2
+#define USBH_RESTORE_REMOVED  0x4
+
 VOID
-USBH_StopPortRestore(
+USBH_BlockPortRestore(
+    _Inout_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ ULONG Reason);
+
+VOID
+USBH_AllowPortRestore(
     _Inout_ PUSBHUB_FDO_EXTENSION HubExtension);
+
+FORCEINLINE
+BOOLEAN
+USBH_IsHubLeaving(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension)
+{
+    return (ReadULongAcquire(&HubExtension->RestoreBlocks) & (USBH_RESTORE_STOPPED | USBH_RESTORE_REMOVED)) != 0;
+}
 
 VOID
 USBH_ResumePortRestore(

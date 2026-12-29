@@ -116,6 +116,7 @@ static VOID Remove(const char *Name, UCHAR Changes, NTSTATUS Answer, ULONG Queue
     Hub.Common.SelfDevice = &HubFdo;
     Hub.LowerDevice = Hub.LowerPDO = Hub.RootHubPdo = &HubPdo;
     Hub.HubFlags = USBHUB_FDO_FLAG_WITEM_INIT | USBHUB_FDO_FLAG_DEVICE_STARTED;
+    Hub.CurrentPowerState.DeviceState = PowerDeviceD0;
     Hub.PendingRequestCount = 1;
     Hub.SCEBitmapLength = 1;
     Hub.SCEBitmap = ExAllocatePoolWithTag(NonPagedPool, 1, USB_HUB_TAG);
@@ -131,6 +132,7 @@ static VOID Remove(const char *Name, UCHAR Changes, NTSTATUS Answer, ULONG Queue
     KeInitializeEvent(&Hub.StatusChangeEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Hub.PendingRequestEvent, NotificationEvent, FALSE);
     KeInitializeSemaphore(&Hub.HubSemaphore, 1, 1);
+    KeInitializeSemaphore(&Hub.IdleSemaphore, 1, 1);
     KeInitializeSemaphore(&Hub.HubPortSemaphore, 1, 1);
     KeInitializeSpinLock(&Hub.WorkItemSpinLock);
     InitializeListHead(&Hub.WorkItemList);
@@ -153,7 +155,7 @@ static VOID Remove(const char *Name, UCHAR Changes, NTSTATUS Answer, ULONG Queue
     Stack = IoGetCurrentIrpStackLocation(Irp);
     Stack->MajorFunction = IRP_MJ_PNP;
     Stack->MinorFunction = IRP_MN_REMOVE_DEVICE;
-    HOST_CHECK(USBH_FdoRemoveDevice(&Hub, Irp) == STATUS_SUCCESS);
+    HOST_CHECK(USBH_FdoPnP(&Hub, Irp, IRP_MN_REMOVE_DEVICE) == STATUS_SUCCESS);
     IoFreeIrp(Irp);
 
     HOST_CHECK_MSG(Waits == 1, "%s: the removal waited %u times", Name, Waits);
