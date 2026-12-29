@@ -824,9 +824,18 @@ static void test_echo_after_initial_script(void)
     check_prompt_after(__LINE__, "cmd /d /k outer.cmd", TRUE);
     check_prompt_after(__LINE__, "cmd /d /k \"prompt [P]& echo off\"", FALSE);
     check_prompt_after(__LINE__, "cmd /d /k \"echo off & echoon.cmd\"", FALSE);
+    /* /q hides the commands as they run, but it is not ECHO OFF: the prompt stays */
+    check_prompt_after(__LINE__, "cmd /d /q /k echoon.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k call echoon.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k outer.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k \"prompt [P]& echo off\"", FALSE);
+    check_prompt_after(__LINE__, "cmd /d /q /k \"echo off & echoon.cmd\"", FALSE);
     check_cmd(__LINE__, "cmd /d /c outer.cmd", NULL, 0, "hidden\r\n", TRUE);
     write_file("shown.cmd", "rem shown\r\n");
     check_cmd(__LINE__, "cmd /d /c \"echooff.cmd & shown.cmd\"", NULL, 0, "rem shown", FALSE);
+    check_cmd(__LINE__, "cmd /d /q /c \"echo on & shown.cmd\"", NULL, 0, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /q /c \"for %a in (1) do rem %a\"", NULL, 0, "", TRUE);
     delete_file("shown.cmd");
     delete_file("outer.cmd");
     delete_file("echoon.cmd");
