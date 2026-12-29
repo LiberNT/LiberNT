@@ -22,9 +22,33 @@ if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64") AND CMAKE_C_COMPILER_ID STRE
     set_property(SOURCE ${REACTOS_SOURCE_DIR}/ntos/ke/crash.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
 endif()
 
-if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
+if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64" OR ARCH STREQUAL "loongarch64")
     # The HAL is part of the kernel.
     add_definitions(-D_NTHALDLL_)
+endif()
+
+if(ARCH STREQUAL "loongarch64")
+    set(_la_hal_dir ${REACTOS_SOURCE_DIR}/ntos/hal/loongarch64)
+    set(_la_hal_sources
+        ${REACTOS_SOURCE_DIR}/hal/arch/common/acpi/acpifault.c
+        ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/dma_coherent.c
+        ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/efi.c
+        ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/inttarget.c
+        ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/sysinfo_stubs.c
+        ${_la_hal_dir}/acpi.c
+        ${_la_hal_dir}/bus.c
+        ${_la_hal_dir}/clock.c
+        ${_la_hal_dir}/dma.c
+        ${_la_hal_dir}/halinit.c
+        ${_la_hal_dir}/halpnpdd.c
+        ${_la_hal_dir}/interrupt.c
+        ${_la_hal_dir}/misc.c
+        ${_la_hal_dir}/mp.c)
+    set_property(SOURCE ${_la_hal_sources} PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+    set_property(SOURCE ${_la_hal_sources} APPEND PROPERTY COMPILE_DEFINITIONS _NTHAL_)
+    set_property(SOURCE ${_la_hal_sources} APPEND PROPERTY INCLUDE_DIRECTORIES
+        ${_la_hal_dir}
+        ${REACTOS_SOURCE_DIR}/hal/arch/common/include)
 endif()
 
 if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
@@ -619,6 +643,35 @@ elseif(ARCH STREQUAL "riscv64")
         ${REACTOS_SOURCE_DIR}/ntos/ps/riscv64/psctx.c
         ${REACTOS_SOURCE_DIR}/ntos/rtl/riscv64/rtlexcpt.c
         ${REACTOS_SOURCE_DIR}/ntos/rtl/riscv64/slist.c)
+elseif(ARCH STREQUAL "loongarch64")
+    list(APPEND ASM_SOURCE
+        ${REACTOS_SOURCE_DIR}/ntos/hal/loongarch64/apstart.S
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/ctxswitch.S
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/trap.S)
+    list(APPEND SOURCE
+        ${REACTOS_SOURCE_DIR}/ntos/config/loongarch64/cmhardwr.c
+        ${REACTOS_SOURCE_DIR}/ntos/kd/loongarch64/kdserial.c
+        ${REACTOS_SOURCE_DIR}/ntos/kd64/loongarch64/kdsup.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/callout.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/idleloop.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/context.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/cpu.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/intdisp.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/irql.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/spinlock.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/startup.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/syscall.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/thrdini.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/trap.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/usercall.c
+        ${REACTOS_SOURCE_DIR}/ntos/ps/loongarch64/psctx.c
+        ${REACTOS_SOURCE_DIR}/ntos/rtl/loongarch64/rtlexcpt.c
+        ${REACTOS_SOURCE_DIR}/ntos/rtl/loongarch64/slist.c)
+    set_source_files_properties(${REACTOS_SOURCE_DIR}/ntos/rtl/loongarch64/rtlexcpt.c
+        PROPERTIES INCLUDE_DIRECTORIES ${REACTOS_SOURCE_DIR}/sdk/lib/rtl)
+    set_source_files_properties(${REACTOS_SOURCE_DIR}/ntos/ke/loongarch64/trap.S
+        PROPERTIES INCLUDE_DIRECTORIES ${REACTOS_SOURCE_DIR}/sdk/lib/rtl/loongarch64)
+    list(APPEND SOURCE ${_la_hal_sources})
 elseif(ARCH STREQUAL "arm")
     list(APPEND ASM_SOURCE
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/trap.S)

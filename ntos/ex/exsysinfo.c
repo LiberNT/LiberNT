@@ -9,6 +9,7 @@
 #define NDEBUG
 #include <debug.h>
 #include <aux_klib.h>
+#include "exbasic.h"
 
 /* GLOBALS ********************************************************************/
 
@@ -189,21 +190,10 @@ NTSTATUS
 ExpQueryBasicInformation(
     _Out_ PSYSTEM_BASIC_INFORMATION Basic)
 {
-    RtlZeroMemory(Basic, sizeof(*Basic));
+    USHORT Group = KeQueryPrimaryGroupThread(KeGetCurrentThread());
 
-    Basic->Reserved = 0;
-    Basic->TimerResolution = KeMaximumIncrement;
-    Basic->PageSize = PAGE_SIZE;
-    Basic->NumberOfPhysicalPages = MmNumberOfPhysicalPages;
-    Basic->LowestPhysicalPageNumber = (ULONG)MmLowestPhysicalPage;
-    Basic->HighestPhysicalPageNumber = (ULONG)MmHighestPhysicalPage;
-    Basic->AllocationGranularity = MM_ALLOCATION_GRANULARITY;
-    Basic->MinimumUserModeAddress = (ULONG_PTR)MM_LOWEST_USER_ADDRESS;
-    Basic->MaximumUserModeAddress = (ULONG_PTR)MM_HIGHEST_USER_ADDRESS;
     /* Windows documents both as describing the caller's group */
-    Basic->ActiveProcessorsAffinityMask = KeQueryGroupAffinity(KeQueryPrimaryGroupThread(KeGetCurrentThread()));
-    Basic->NumberOfProcessors = (CCHAR)KeQueryActiveProcessorCountEx(KeQueryPrimaryGroupThread(KeGetCurrentThread()));
-
+    ExpFillBasicInformation(Basic, KeQueryGroupAffinity(Group), (CCHAR)KeQueryActiveProcessorCountEx(Group));
     return STATUS_SUCCESS;
 }
 

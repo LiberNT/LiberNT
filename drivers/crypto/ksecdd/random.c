@@ -268,6 +268,13 @@ KsecReadMachineSpecificCounters(
         __asm__ volatile("mftb %0" : "=r"(TimeBase));
         *MachineSpecificCounters = TimeBase;
     }
+#elif defined(_M_LOONGARCH64)
+    {
+        ULONG64 Time;
+
+        __asm__ volatile("rdtime.d %0, $zero" : "=r"(Time));
+        *MachineSpecificCounters = (ULONG)Time;
+    }
 #else
     #error Implement me!
 #endif
