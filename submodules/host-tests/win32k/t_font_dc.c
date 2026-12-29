@@ -6,9 +6,13 @@
  */
 
 #include "subsystems/win/win32k/win32kfull/gdi/dc.c"
+#include "subsystems/win/win32k/win32kfull/font/fontp.h"
 #include <hostrt.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include "session.h"
 
 W32K_DECLARE_SESSION_PART(W32kFontKeySession);
@@ -42,8 +46,11 @@ static const PCW32K_SESSION_PART HostFullParts[] =
 #define FAKE_FONT_HANDLE ((HANDLE)(ULONG_PTR)0x000A0050)
 
 NTSTATUS W32kFontInitialize(VOID);
-PVOID get_dc_ptr(HDC hdc);
-void release_dc_ptr(PVOID dc);
+int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
+                  const WCHAR *style, const WCHAR *fullname, const WCHAR *file,
+                  void *data_ptr, SIZE_T data_size, UINT index, FONTSIGNATURE fs,
+                  DWORD ntmflags, DWORD weight, DWORD version, DWORD flags,
+                  const struct bitmap_font_size *size );
 
 static PW32K_GDI_OBJECT FakeObject;
 static W32K_GDI_OBJECT StockObjects[STOCK_LAST + 2];
@@ -205,11 +212,79 @@ static VOID TestNestedEntryReusesDc(VOID)
     HOST_CHECK(FakeObject->References == 1);
 }
 
+
+static LONG AddFaceFailAfter;
+static BOOL AddFaceUseUncPath;
+
+static int AddFaceForTest(void)
+{
+    static const WCHAR Family[] = {'O','o','m','T','e','s','t',0};
+    static const WCHAR Style[] = {'R','e','g','u','l','a','r',0};
+    static const WCHAR FullName[] = {'O','o','m','T','e','s','t',' ','R','e','g','u','l','a','r',0};
+    static const WCHAR DriveFile[] = {'C',':','\\','o','o','m','.','t','t','f',0};
+    static const WCHAR UncFile[] = {'\\','o','o','m','.','t','t','f',0};
+    const WCHAR *File = AddFaceUseUncPath ? UncFile : DriveFile;
+    FONTSIGNATURE fs;
+    int Result;
+
+    memset(&fs, 0, sizeof(fs));
+    W32kFontLock(&font_lock);
+    Result = add_gdi_face(Family, NULL, Style, FullName, File, NULL, 0, 0, fs,
+                          0, FW_REGULAR, 0, ADDFONT_ADD_RESOURCE, NULL);
+    W32kFontUnlock(&font_lock);
+    return Result;
+}
+
+static int ExerciseAddFaceFailure(void)
+{
+    HostPoolFailAfter = AddFaceFailAfter;
+    return AddFaceForTest() == 0 ? 0 : 2;
+}
+
+static int ExerciseAddFaceSuccess(void)
+{
+    HostPoolFailAfter = -1;
+    return AddFaceForTest() == 1 ? 0 : 2;
+}
+
+static int RunFontChild(int (*Func)(void))
+{
+    pid_t Pid = fork();
+    int Status;
+
+    if (Pid == 0)
+        _exit(Func());
+    if (Pid < 0 || waitpid(Pid, &Status, 0) != Pid)
+        return -1;
+    if (WIFEXITED(Status) && WEXITSTATUS(Status) == 0)
+        return 0;
+    return 1;
+}
+
+static VOID TestAddFaceAllocationFailure(VOID)
+{
+    LONG Failure;
+    int PathKind;
+
+    for (PathKind = 0; PathKind < 2; PathKind++)
+    {
+        AddFaceUseUncPath = PathKind != 0;
+        for (Failure = 0; Failure <= 4; Failure++)
+        {
+            AddFaceFailAfter = Failure;
+            HOST_CHECK_MSG(RunFontChild(ExerciseAddFaceFailure) == 0,
+                           "font face allocation failure %ld was not handled", (long)Failure);
+        }
+        HOST_CHECK(RunFontChild(ExerciseAddFaceSuccess) == 0);
+    }
+}
+
 int main(void)
 {
     HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);
     HOST_CHECK(NT_SUCCESS(W32kFontInitialize()));
     TestRealizeHoldsOneLock();
     TestNestedEntryReusesDc();
+    TestAddFaceAllocationFailure();
     return HOST_CHECK_DONE();
 }

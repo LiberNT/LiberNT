@@ -336,12 +336,14 @@ static WCHAR *get_nt_path( const WCHAR *path )
     if (path[0] && path[1] == ':')
     {
         ret = W32kFontAlloc((wcslen(path) + 1 + ARRAY_SIZE(nt_prefixW)) * sizeof(WCHAR), FALSE);
+        if (!ret) return NULL;
         memcpy( ret, nt_prefixW, sizeof(nt_prefixW) );
         wcscpy( ret + ARRAY_SIZE(nt_prefixW), path );
     }
     else
     {
         ret = W32kFontWcsdup(path);
+        if (!ret) return NULL;
         if (ret[0] == '\\') ret[1] = '?';
     }
     return ret;
@@ -704,6 +706,7 @@ static struct gdi_font_family *create_family( const WCHAR *name, const WCHAR *se
 {
     struct gdi_font_family *family = W32kFontAlloc(sizeof(*family), FALSE);
 
+    if (!family) return NULL;
     family->refcount = 1;
     lstrcpynW( family->family_name, name, LF_FACESIZE );
     if (second_name && second_name[0] && wcsicmp( name, second_name ))
@@ -980,10 +983,16 @@ static struct gdi_font_face *create_face( struct gdi_font_family *family, const 
                                           const WCHAR *fullname, const WCHAR *file,
                                           void *data_ptr, SIZE_T data_size, UINT index, FONTSIGNATURE fs,
                                           DWORD ntmflags, DWORD weight, DWORD version, DWORD flags,
-                                          const struct bitmap_font_size *size )
+                                          const struct bitmap_font_size *size, BOOLEAN *failed )
 {
     struct gdi_font_face *face = W32kFontAlloc(sizeof(*face), TRUE);
 
+    *failed = FALSE;
+    if (!face)
+    {
+        *failed = TRUE;
+        return NULL;
+    }
     face->refcount   = 1;
     face->style_name = W32kFontWcsdup(style);
     face->full_name  = W32kFontWcsdup(fullname);
@@ -996,6 +1005,12 @@ static struct gdi_font_face *create_face( struct gdi_font_family *family, const 
     face->data_ptr   = data_ptr;
     face->data_size  = data_size;
     if (file) face->file = get_nt_path( file );
+    if (!face->style_name || !face->full_name || (file && !face->file))
+    {
+        *failed = TRUE;
+        release_face( face );
+        return NULL;
+    }
     if (size) face->size = *size;
     else face->scalable = TRUE;
     if (insert_face_in_family_list( face, family )) return face;
@@ -1011,18 +1026,19 @@ int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
 {
     struct gdi_font_face *face;
     struct gdi_font_family *family;
+    BOOLEAN failed;
     int ret = 0;
 
     if ((family = find_family_from_name( family_name ))) family->refcount++;
     else if (!(family = create_family( family_name, second_name ))) return ret;
 
     if ((face = create_face( family, style, fullname, file, data_ptr, data_size,
-                             index, fs, ntmflags, weight, version, flags, size )))
+                             index, fs, ntmflags, weight, version, flags, size, &failed )))
     {
         release_face( face );
     }
     release_family( family );
-    ret++;
+    if (!failed) ret++;
 
     if (fs.fsCsb[0] & FS_DBCS_MASK)
     {
@@ -1049,12 +1065,12 @@ int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
         else if (!(family = create_family( vert_family, vert_second ))) return ret;
 
         if ((face = create_face( family, style, fullname, file, data_ptr, data_size,
-                                 index, fs, ntmflags, weight, version, flags | ADDFONT_VERTICAL_FONT, size )))
+                                 index, fs, ntmflags, weight, version, flags | ADDFONT_VERTICAL_FONT, size, &failed )))
         {
             release_face( face );
         }
         release_family( family );
-        ret++;
+        if (!failed) ret++;
     }
     return ret;
 }
