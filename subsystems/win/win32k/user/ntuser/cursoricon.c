@@ -189,8 +189,6 @@ IntSetCurrentCursorObject(
     PSYSTEM_CURSORINFO CurInfo = IntGetSysCursorInfo();
     PCURICON_OBJECT pcurOld = CurInfo->CurrentCursorObject;
 
-    ASSERT(UserIsEnteredExclusive());
-
     if (pcurOld == pcur)
         return;
 

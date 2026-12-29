@@ -293,14 +293,6 @@ NtUserCallOneParam(
         case ONEPARAM_ROUTINE_GETQUEUESTATUS:
             UserEnterShared();
             break;
-        case ONEPARAM_ROUTINE_GETINPUTEVENT:
-            UserEnterShared();
-            if (IdlePingEndsStartPointer())
-            {
-                UserLeave();
-                UserEnterExclusive();
-            }
-            break;
         default:
             UserEnterExclusive();
             break;

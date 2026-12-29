@@ -45,16 +45,6 @@ host_c_test(NAME win32k.removed_only_display SOURCE t_removed_only_display.c COM
 host_c_test(NAME win32k.removed_device_wait SOURCE t_removed_device_wait.c COMPONENT win32k)
 host_c_test(NAME win32k.display_sequences SOURCE t_display_sequences.c COMPONENT win32k)
 
-set(NtUser ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/start_pointer_queue.h SOURCE ${NtUser}/msgqueue.c FUNCTIONS IntMsqSetWakeMask)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/start_pointer_message.h SOURCE ${NtUser}/message.c
-    FUNCTIONS IdlePingEndsStartPointer? IdlePing)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/start_pointer_cursor.h SOURCE ${NtUser}/cursoricon.c FUNCTIONS IntCalcStartCursorHide)
-host_c_test(NAME win32k.start_pointer_lock SOURCE t_start_pointer_lock.c COMPONENT win32k
-    INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/start_pointer_queue.h ${CMAKE_CURRENT_BINARY_DIR}/start_pointer_message.h
-            ${CMAKE_CURRENT_BINARY_DIR}/start_pointer_cursor.h)
-
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mouse_accel_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/mouse.c
     BLOCKS "#define MOUSE_CURVE_POINTS" "static LONGLONG gMouseAccelRemainder"
     FUNCTIONS IntMouseAccelApplyGain IntApplyMouseAcceleration)

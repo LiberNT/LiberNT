@@ -287,7 +287,6 @@ HANDLE FASTCALL IntMsqSetWakeMask(DWORD WakeMask);
 BOOL FASTCALL IntMsqClearWakeMask(VOID);
 UINT FASTCALL GetWakeMask(UINT first, UINT last);
 
-BOOL FASTCALL IdlePingEndsStartPointer(VOID);
 VOID FASTCALL IdlePing(VOID);
 VOID FASTCALL IdlePong(VOID);
 BOOL FASTCALL co_MsqReplyMessage(LRESULT);
