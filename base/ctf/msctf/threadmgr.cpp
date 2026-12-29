@@ -89,6 +89,12 @@ public:
     STDMETHODIMP CallImm32HotkeyHandler(UINT vKey, LPARAM lParam, HRESULT *phrResult) override;
     void CleanupContextSinks(TfClientId tid);
     void NotifyProfileActivation(const TF_LANGUAGEPROFILE *profile, DWORD flags);
+    TfClientId SetTransition(TfClientId tid)
+    {
+        TfClientId previous = m_transitionTid;
+        m_transitionTid = tid;
+        return previous;
+    }
     struct list *TextServices(UINT **ppActivated)
     {
         if (ppActivated)
@@ -295,6 +301,12 @@ protected:
     };
     FunctionProviderEntry *m_funcProviders;
     ULONG m_cFuncProviders;
+    TfClientId m_transitionTid;
+
+    BOOL IsInTransition(TfClientId tid) const
+    {
+        return tid && m_transitionTid == tid && TlsGetValue(g_dwTLSIndex) == this;
+    }
 
     struct UIElementEntry
     {
@@ -420,6 +432,7 @@ CThreadMgr::CThreadMgr()
     , m_foregroundKeyEventSink(NULL)
     , m_funcProviders(NULL)
     , m_cFuncProviders(0)
+    , m_transitionTid(0)
     , m_uiElements(NULL)
     , m_cUIElements(0)
     , m_nextUIElementId(0)
@@ -1883,7 +1896,7 @@ STDMETHODIMP CThreadMgr::AdviseSingleSink(
             return CONNECT_E_ADVISELIMIT;
     }
 
-    if (get_textservice_clsid(tid) != GUID_NULL && !is_textservice_in_transition(tid))
+    if (get_textservice_clsid(tid) != GUID_NULL && !IsInTransition(tid))
         return E_INVALIDARG;
 
     ITfFunctionProvider *provider = NULL;
@@ -1921,7 +1934,7 @@ STDMETHODIMP CThreadMgr::UnadviseSingleSink(
     TRACE("(%p) %i %s\n", this, tid, debugstr_guid(&riid));
 
     if (riid != IID_ITfFunctionProvider ||
-        (get_textservice_clsid(tid) != GUID_NULL && !is_textservice_in_transition(tid)))
+        (get_textservice_clsid(tid) != GUID_NULL && !IsInTransition(tid)))
         return E_INVALIDARG;
 
     for (ULONG i = 0; i < m_cFuncProviders; ++i)
@@ -2205,6 +2218,11 @@ void ThreadMgr_NotifyProfileActivation(ITfThreadMgrEx *iface, const TF_LANGUAGEP
 {
     CThreadMgr *This = static_cast<CThreadMgr *>(iface);
     This->NotifyProfileActivation(profile, flags);
+}
+
+TfClientId ThreadMgr_SetTransition(ITfThreadMgrEx *iface, TfClientId tid)
+{
+    return static_cast<CThreadMgr *>(iface)->SetTransition(tid);
 }
 
 struct list *ThreadMgr_GetTextServices(ITfThreadMgrEx *iface, UINT **ppActivated)

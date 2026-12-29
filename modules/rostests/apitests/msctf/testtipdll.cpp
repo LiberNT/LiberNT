@@ -440,6 +440,11 @@ public:
     STDMETHODIMP Activate(ITfThreadMgr *ptim, TfClientId tid) override
     {
         ++g_tip.cActivate;
+        if (g_tip.dwPauseThreadId == GetCurrentThreadId())
+        {
+            SetEvent(g_tip.hPaused);
+            WaitForSingleObject(g_tip.hContinue, INFINITE);
+        }
         g_tip.dwActivateThreadId = GetCurrentThreadId();
         g_tip.pTip = static_cast<ITfTextInputProcessor *>(this);
         g_tip.pThreadMgr = ptim;

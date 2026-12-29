@@ -122,6 +122,72 @@ static void TestSecondThread(DWORD dwCoInit)
     winetest_pop_context();
 }
 
+static BOOL PumpWhileWaiting(HANDLE hObject, DWORD dwTimeout)
+{
+    DWORD dwStart = GetTickCount(), dwElapsed;
+    MSG msg;
+
+    while ((dwElapsed = GetTickCount() - dwStart) < dwTimeout)
+    {
+        if (MsgWaitForMultipleObjects(1, &hObject, FALSE, dwTimeout - dwElapsed, QS_ALLINPUT) == WAIT_OBJECT_0)
+            return TRUE;
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&msg);
+    }
+    return FALSE;
+}
+
+static DWORD WINAPI PausedThread(LPVOID pv)
+{
+    HRESULT *phrAdvise = (HRESULT *)pv;
+    TSF_FIXTURE fixture;
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    g_pTip->dwPauseThreadId = GetCurrentThreadId();
+    if (Fixture_Init(&fixture, L"abc"))
+    {
+        fixture.pThreadMgr->SetFocus(fixture.pDocMgr);
+        if (WaitForSingleObject(g_pTip->hPaused, 0) != WAIT_OBJECT_0)
+            TestTip_Activate();
+        *phrAdvise = g_pTip->hrAdviseProvider;
+    }
+    g_pTip->dwPauseThreadId = 0;
+    Fixture_Done(&fixture);
+    CoUninitialize();
+    return 0;
+}
+
+static void TestActivationDuringActivation(void)
+{
+    THREAD_RESULT result = { COINIT_APARTMENTTHREADED };
+    HRESULT hrAdvise = E_PENDING;
+    HANDLE hPaused, hOther;
+    BOOL fPaused;
+
+    g_pTip->hPaused = CreateEventW(NULL, TRUE, FALSE, NULL);
+    g_pTip->hContinue = CreateEventW(NULL, TRUE, FALSE, NULL);
+    hPaused = CreateThread(NULL, 0, PausedThread, &hrAdvise, 0, NULL);
+    fPaused = PumpWhileWaiting(g_pTip->hPaused, 10000);
+    ok(fPaused, "the text service was not activated on the first thread\n");
+    if (fPaused)
+    {
+        g_cExpectedActivations = g_pTip->cActivate + 1;
+        hOther = CreateThread(NULL, 0, SecondThread, &result, 0, NULL);
+        ok(PumpWhileWaiting(hOther, 20000), "the second thread waits for the first one\n");
+        ok(result.fOnThisThread, "the text service was not activated on the second thread\n");
+        g_pTip->hrAdviseProvider = E_PENDING;
+        SetEvent(g_pTip->hContinue);
+        PumpWhileWaiting(hOther, INFINITE);
+        CloseHandle(hOther);
+    }
+    SetEvent(g_pTip->hContinue);
+    PumpWhileWaiting(hPaused, INFINITE);
+    CloseHandle(hPaused);
+    ok_hr(hrAdvise, S_OK);
+    CloseHandle(g_pTip->hPaused);
+    CloseHandle(g_pTip->hContinue);
+}
+
 START_TEST(tipthread)
 {
     TSF_FIXTURE fixture;
@@ -175,6 +241,7 @@ START_TEST(tipthread)
         CloseHandle(hReady);
         CloseHandle(g_hMtaStop);
     }
+    TestActivationDuringActivation();
 
     TestTip_Deactivate();
     Fixture_Done(&fixture);
