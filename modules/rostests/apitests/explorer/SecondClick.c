@@ -799,6 +799,113 @@ TestModuleCancelUnload(HWND Window)
     }
 }
 
+typedef struct POOL_HELPER
+{
+    HANDLE Thread;
+    HANDLE Ready;
+    HANDLE Release;
+    BOOL Skipped;
+} POOL_HELPER;
+
+static DWORD WINAPI
+PoolHelperThread(PVOID Param)
+{
+    POOL_HELPER *Helper = (POOL_HELPER *)Param;
+    HWND Window;
+    RECT Button;
+    MSG Msg;
+
+    Window = CreateWindowExW(0, L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, GetModuleHandleW(NULL), NULL);
+    if (Window && PostMessageW(Window, WM_LBUTTONDOWN, 0, 0) &&
+        PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
+    {
+        SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+        LntSkipButtonPress(&Button);
+        Helper->Skipped = !PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE);
+    }
+    SetEvent(Helper->Ready);
+    if (Helper->Skipped)
+        WaitForSingleObject(Helper->Release, INFINITE);
+    if (Window)
+        DestroyWindow(Window);
+    return 0;
+}
+
+/* Threads that skip and then exit without pumping their queue fill the pool. The pool refuses a skip when it is full, and
+   the press stays in the queue. Once those threads have exited, their entries must be taken again by the next skip */
+static VOID
+TestPoolFullAndDeadThreads(HWND Window)
+{
+    POOL_HELPER Helpers[LNT_SKIP_ENTRIES + 1];
+    HANDLE Threads[LNT_SKIP_ENTRIES + 1];
+    HANDLE Release;
+    UINT Count = 0, Skipped = 0, i;
+    BOOL Refused = FALSE;
+    RECT Button;
+    MSG Msg;
+
+    PostThreadMessageW(GetCurrentThreadId(), WM_RBUTTONDOWN, 0, 0);
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        ;
+    ok(!LntSkipPending(), "The main thread starts with a skip pending\n");
+
+    Release = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Release != NULL, "The release event was not created: %lu\n", GetLastError());
+    for (i = 0; Release && i < ARRAYSIZE(Helpers) && !Refused; i++)
+    {
+        Helpers[i].Skipped = FALSE;
+        Helpers[i].Release = Release;
+        Helpers[i].Ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+        Helpers[i].Thread = Helpers[i].Ready ? CreateThread(NULL, 0, PoolHelperThread, &Helpers[i], 0, NULL) : NULL;
+        Threads[i] = Helpers[i].Thread;
+        Count = i + 1;
+        if (!Helpers[i].Thread)
+        {
+            ok(FALSE, "Helper %u was not started: %lu\n", i, GetLastError());
+            break;
+        }
+        WaitForSingleObject(Helpers[i].Ready, INFINITE);
+        if (Helpers[i].Skipped)
+            Skipped++;
+        else
+            Refused = TRUE;
+    }
+    ok(Skipped > 0, "No helper skip was taken\n");
+    ok(Refused, "The pool never refused a skip in %u helpers\n", Count);
+
+    if (PostMessageW(Window, WM_LBUTTONDOWN, 0, 0) && PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
+    {
+        SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+        LntSkipButtonPress(&Button);
+    }
+    ok(PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_REMOVE), "A full pool took the press out of the queue\n");
+    ok(!LntSkipPending(), "A full pool left a skip pending on the main thread\n");
+
+    SetEvent(Release);
+    if (Count)
+        WaitForMultipleObjects(Count, Threads, TRUE, INFINITE);
+
+    if (PostMessageW(Window, WM_LBUTTONDOWN, 0, 0) && PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
+    {
+        SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+        LntSkipButtonPress(&Button);
+    }
+    ok(!PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE),
+       "The entries of exited threads were not taken again: the press was not taken out\n");
+    PostThreadMessageW(GetCurrentThreadId(), WM_RBUTTONDOWN, 0, 0);
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        ;
+    ok(!LntSkipPending(), "The skip of the main thread is still pending after the cancel\n");
+
+    for (i = 0; i < Count; i++)
+    {
+        CloseHandle(Helpers[i].Thread);
+        CloseHandle(Helpers[i].Ready);
+    }
+    if (Release)
+        CloseHandle(Release);
+}
+
 /* Other windows of the thread, or child windows of the button's own, have releases queued before the button's: only the
    release of the button's own window is the one that belongs to the press, and the others stay in their order */
 START_TEST(SecondClickQueue)
@@ -885,6 +992,7 @@ START_TEST(SecondClickQueue)
     TestQuitNotSkipped();
     TestHeldPressKeepsQueue();
     TestModuleCancelUnload(Menu);
+    TestPoolFullAndDeadThreads(Menu);
     EmptyQueue();
     if (Menu)
         DestroyWindow(Menu);
