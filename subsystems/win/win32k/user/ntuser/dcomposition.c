@@ -2599,6 +2599,40 @@ IntDCompositionQueryWindowTargets(_In_ PWND Wnd)
     return Flags;
 }
 
+/* Returns the window of the first target below the content of a top-level window or its descendants after BindingId. */
+PWND
+IntDCompositionNextTargetWindow(_In_ PWND TopWnd, _Inout_ PUINT BindingId)
+{
+    ULONGLONG TopHandle = (ULONGLONG)(ULONG_PTR)UserHMGetHandle(TopWnd);
+    PWND DesktopWnd = UserGetDesktopWindow();
+    DCOMP_TARGET_BINDING *Next = NULL;
+    PLIST_ENTRY Entry;
+    PWND Wnd = NULL;
+
+    ASSERT(UserIsEnteredExclusive());
+    DCompLock();
+    for (Entry = g_DCompTargets.Flink; Entry != &g_DCompTargets; Entry = Entry->Flink)
+    {
+        DCOMP_TARGET_BINDING *Binding = CONTAINING_RECORD(Entry, DCOMP_TARGET_BINDING, GlobalEntry);
+        if (Binding->Detached || Binding->Topmost || Binding->BindingId <= *BindingId ||
+            (Next != NULL && Binding->BindingId >= Next->BindingId))
+        {
+            continue;
+        }
+        if (DCompWindowMatchesTarget(TopWnd, DesktopWnd, TopHandle, Binding->Window))
+            Next = Binding;
+    }
+    if (Next != NULL)
+    {
+        ASSERT(Next->BindingId > *BindingId);
+        *BindingId = Next->BindingId;
+        Wnd = (PWND)UserGetObjectNoErr(gHandleTable, (HANDLE)(ULONG_PTR)Next->Window, TYPE_WINDOW);
+        ASSERT(Wnd != NULL);
+    }
+    DCompUnlock();
+    return Wnd;
+}
+
 BOOLEAN
 IntDCompositionHasPending(VOID)
 {
