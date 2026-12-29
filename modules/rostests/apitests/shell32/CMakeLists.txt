@@ -10,6 +10,7 @@ list(APPEND SOURCE
     ILLoadFromStreamEx.cpp
     ItemPropertyStores.cpp
     KnownFolderName.cpp
+    KnownFolderX64.cpp
     LocalizedName.cpp
     AssocUserChoice.cpp
     SHAssocEnumHandlers.cpp

@@ -22,6 +22,7 @@ list(APPEND SOURCE
     CharLowerUpper.c
     CallWndProcHookThread.c
     MinimizeSizeMessage.c
+    MaximizedFrameChange.c
     MinimizeZOrder.c
     CallWindowProc.c
     CallbackCallerRegisters.c

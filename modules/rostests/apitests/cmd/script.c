@@ -798,6 +798,50 @@ static void test_set_p_prompt(void)
     delete_file("sp.txt");
 }
 
+static void check_prompt_after(int line, const char *cmdline, BOOL expected)
+{
+    static char output[4096];
+    DWORD exit_code;
+
+    if (!run_cmd(cmdline, "set /a 6*7\r\nexit\r\n", &exit_code, output, sizeof(output)))
+    {
+        ok_(__FILE__, line)(FALSE, "Running %s failed with %lu\n", cmdline, GetLastError());
+        return;
+    }
+    ok_(__FILE__, line)(strstr(output, "42") != NULL, "%s: output '%s' lacks '42'\n", cmdline, output);
+    ok_(__FILE__, line)((strstr(output, "[P]") != NULL) == expected, "%s: output '%s', expected %s prompt\n",
+                        cmdline, output, expected ? "a" : "no");
+}
+
+static void test_echo_after_initial_script(void)
+{
+    write_file("echooff.cmd", "@echo off\r\nprompt [P]\r\n");
+    write_file("echoon.cmd", "@prompt [P]\r\n@echo on\r\n");
+    write_file("outer.cmd", "@echo off\r\ncall echooff.cmd\r\necho hidden\r\n");
+    check_prompt_after(__LINE__, "cmd /d /k echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k call echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k \"echooff.cmd & echo next\"", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k outer.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k \"prompt [P]& echo off\"", FALSE);
+    check_prompt_after(__LINE__, "cmd /d /k \"echo off & echoon.cmd\"", FALSE);
+    /* /q hides the commands as they run, but it is not ECHO OFF: the prompt stays */
+    check_prompt_after(__LINE__, "cmd /d /q /k echoon.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k call echoon.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k outer.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k \"prompt [P]& echo off\"", FALSE);
+    check_prompt_after(__LINE__, "cmd /d /q /k \"echo off & echoon.cmd\"", FALSE);
+    check_cmd(__LINE__, "cmd /d /c outer.cmd", NULL, 0, "hidden\r\n", TRUE);
+    write_file("shown.cmd", "rem shown\r\n");
+    check_cmd(__LINE__, "cmd /d /c \"echooff.cmd & shown.cmd\"", NULL, 0, "rem shown", FALSE);
+    check_cmd(__LINE__, "cmd /d /q /c \"echo on & shown.cmd\"", NULL, 0, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /q /c \"for %a in (1) do rem %a\"", NULL, 0, "", TRUE);
+    delete_file("shown.cmd");
+    delete_file("outer.cmd");
+    delete_file("echoon.cmd");
+    delete_file("echooff.cmd");
+}
+
 START_TEST(chcp)
 {
     static const struct
@@ -932,6 +976,7 @@ START_TEST(script)
     test_nul_bytes();
     test_choice_prompt();
     test_set_p_prompt();
+    test_echo_after_initial_script();
 
     RemoveDirectoryA(s_dir);
 }
