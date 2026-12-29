@@ -48,6 +48,9 @@ typedef struct
     INT       Step;         /* Step to use on PMB_STEPIT */
     INT       MarqueePos;   /* Marquee animation position */
     BOOL      Marquee;      /* Whether the marquee animation is enabled */
+#ifdef __LIBERNT__
+    UINT      MarqueePeriod;
+#endif
     COLORREF  ColorBar;     /* Bar color */
     COLORREF  ColorBk;      /* Background color */
     HFONT     Font;         /* Handle to font (not unused) */
@@ -60,6 +63,25 @@ typedef struct
 #define MARQUEE_LEDS      5
 #define ID_MARQUEE_TIMER  1
 #define DEFAULT_MARQUEE_PERIOD 30
+
+#ifdef __LIBERNT__
+static BOOL PROGRESS_HasMarqueeStyle(HWND hwnd)
+{
+    return __WINE_COMCTL32_VERSION == 6 && ((DWORD)GetWindowLongW(hwnd, GWL_STYLE) & (DWORD)PBS_MARQUEE);
+}
+
+static void PROGRESS_SetMarqueeTimer(PROGRESS_INFO *infoPtr)
+{
+    if (infoPtr->MarqueePeriod && PROGRESS_HasMarqueeStyle(infoPtr->Self))
+        infoPtr->Marquee = SetTimer(infoPtr->Self, ID_MARQUEE_TIMER, infoPtr->MarqueePeriod, NULL) != 0;
+    else if (infoPtr->Marquee)
+    {
+        KillTimer(infoPtr->Self, ID_MARQUEE_TIMER);
+        infoPtr->Marquee = FALSE;
+    }
+    infoPtr->MarqueePos = 0;
+}
+#endif
 
 /* Helper to obtain size of a progress bar chunk ("led"). */
 static inline int get_led_size ( const PROGRESS_INFO *infoPtr, LONG style,
@@ -466,12 +488,17 @@ static LRESULT PROGRESS_Draw (PROGRESS_INFO *infoPtr, HDC hdc)
     pdi.ledGap = get_led_gap( infoPtr );
 
 #ifdef __LIBERNT__
-    if (dwStyle & PBS_MARQUEE)
+    if (__WINE_COMCTL32_VERSION == 6 && (dwStyle & (DWORD)PBS_MARQUEE))
     {
-        PROGRESS_DrawStripes( &pdi, PROGRESS_GetDrawProcs( infoPtr->Self, TRUE, dwStyle ), dwStyle, barSize );
+        if (infoPtr->Marquee)
+        {
+            PROGRESS_DrawStripes( &pdi, PROGRESS_GetDrawProcs( infoPtr->Self, TRUE, dwStyle ), dwStyle, barSize );
+            infoPtr->MarqueePos = (infoPtr->MarqueePos + 1) % PROGRESS_StripePeriod( dwStyle, &pdi.rect );
+        }
+        else
+            drawProcs[1]( &pdi, 0, barSize );
     }
-    else
-#endif
+#else
     if (dwStyle & PBS_MARQUEE)
     {
         const int ledW = !barSmooth ? (pdi.ledW + pdi.ledGap) : 1;
@@ -500,6 +527,7 @@ static LRESULT PROGRESS_Draw (PROGRESS_INFO *infoPtr, HDC hdc)
             drawProcs[1]( &pdi, barEnd, barSize);
         }
     }
+#endif
     else
     {
         int barEnd = get_bar_position( infoPtr, dwStyle, &pdi.rect,
@@ -541,18 +569,20 @@ static LRESULT PROGRESS_Paint (PROGRESS_INFO *infoPtr, HDC hdc)
  */
 static void PROGRESS_UpdateMarquee (PROGRESS_INFO *infoPtr)
 {
+#ifdef __LIBERNT__
+    RECT rect;
+
+    if (__WINE_COMCTL32_VERSION != 6) return;
+    get_client_rect(infoPtr->Self, &rect);
+    InvalidateRect(infoPtr->Self, &rect, TRUE);
+#else
     LONG style = GetWindowLongW (infoPtr->Self, GWL_STYLE);
     RECT rect;
-#ifndef __LIBERNT__
     int ledWidth, leds;
     BOOL smooth = PROGRESS_IsSmooth (infoPtr->Self);
-#endif
 
     get_client_rect (infoPtr->Self, &rect);
 
-#ifdef __LIBERNT__
-    infoPtr->MarqueePos = (infoPtr->MarqueePos + 1) % PROGRESS_StripePeriod( style, &rect );
-#else
     if (smooth)
         ledWidth = 1;
     else
@@ -564,10 +594,10 @@ static void PROGRESS_UpdateMarquee (PROGRESS_INFO *infoPtr)
     /* increment the marquee progress */
     if (++infoPtr->MarqueePos >= leds)
         infoPtr->MarqueePos = 0;
-#endif
 
     InvalidateRect(infoPtr->Self, &rect, TRUE);
     UpdateWindow(infoPtr->Self);
+#endif
 }
 
 
@@ -605,13 +635,19 @@ static DWORD PROGRESS_SetRange (PROGRESS_INFO *infoPtr, int low, int high)
 
     infoPtr->MinVal = low;
     infoPtr->MaxVal = high;
+#ifdef __LIBERNT__
+    if (!PROGRESS_HasMarqueeStyle(infoPtr->Self))
+        PROGRESS_CoercePos(infoPtr);
+#else
     PROGRESS_CoercePos(infoPtr);
+#endif
     InvalidateRect(infoPtr->Self, NULL, TRUE);
     return res;
 }
 
 static UINT PROGRESS_SetPos (PROGRESS_INFO *infoPtr, INT pos)
 {
+#ifndef __LIBERNT__
     DWORD style = GetWindowLongW(infoPtr->Self, GWL_STYLE);
 
     if (style & PBS_MARQUEE)
@@ -620,6 +656,7 @@ static UINT PROGRESS_SetPos (PROGRESS_INFO *infoPtr, INT pos)
         return 1;
     }
     else
+#endif
     {
         UINT oldVal;
         oldVal = infoPtr->CurVal;
@@ -690,6 +727,21 @@ static LRESULT WINAPI ProgressWindowProc(HWND hwnd, UINT message,
     if (!infoPtr && message != WM_CREATE)
         return DefWindowProcW( hwnd, message, wParam, lParam );
 
+#ifdef __LIBERNT__
+    /* Keep a pending marquee request across removal and restoration of the style. */
+    if (message == WM_STYLECHANGED && wParam == (WPARAM)GWL_STYLE && infoPtr->MarqueePeriod)
+        PROGRESS_SetMarqueeTimer(infoPtr);
+
+    if ((message == PBM_SETPOS || message == PBM_DELTAPOS || message == PBM_STEPIT) &&
+        PROGRESS_HasMarqueeStyle(hwnd))
+    {
+        INT previous = infoPtr->CurVal;
+        InvalidateRect(hwnd, NULL, TRUE);
+        UpdateWindow(hwnd);
+        return previous;
+    }
+#endif
+
     switch(message) {
     case WM_CREATE:
     {
@@ -717,6 +769,9 @@ static LRESULT WINAPI ProgressWindowProc(HWND hwnd, UINT message,
         infoPtr->Step = 10;
         infoPtr->MarqueePos = 0;
         infoPtr->Marquee = FALSE;
+#ifdef __LIBERNT__
+        infoPtr->MarqueePeriod = 0;
+#endif
         infoPtr->ColorBar = CLR_DEFAULT;
         infoPtr->ColorBk = CLR_DEFAULT;
         infoPtr->Font = 0;
@@ -857,6 +912,14 @@ static LRESULT WINAPI ProgressWindowProc(HWND hwnd, UINT message,
         return infoPtr->State;
 
     case PBM_SETMARQUEE:
+#ifdef __LIBERNT__
+        if (__WINE_COMCTL32_VERSION != 6) return FALSE;
+        infoPtr->MarqueePeriod = wParam ? (UINT)lParam : 0;
+        if (wParam && !infoPtr->MarqueePeriod)
+            infoPtr->MarqueePeriod = DEFAULT_MARQUEE_PERIOD;
+        PROGRESS_SetMarqueeTimer(infoPtr);
+        return TRUE;
+#else
 	if(wParam != 0)
         {
             UINT period = lParam ? (UINT)lParam : DEFAULT_MARQUEE_PERIOD;
@@ -869,6 +932,7 @@ static LRESULT WINAPI ProgressWindowProc(HWND hwnd, UINT message,
             KillTimer(infoPtr->Self, ID_MARQUEE_TIMER);
         }
 	return infoPtr->Marquee;
+#endif
 
     default:
         if ((message >= WM_USER) && (message < WM_APP) && !COMCTL32_IsReflectedMessage(message))
