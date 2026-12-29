@@ -1071,7 +1071,34 @@ static void test_GetVolumePathNameW(void)
 {
     WCHAR volume_path[MAX_PATH];
     BOOL ret;
+#ifdef __LIBERNT__
+    DWORD length, error;
 
+    for (length = 0; length <= 5; ++length)
+    {
+        memset(volume_path, 0xcc, sizeof(volume_path));
+        SetLastError(0xdeadbeef);
+        ret = GetVolumePathNameW(L"C:\\", volume_path, length);
+        error = GetLastError();
+        if (length < 3)
+        {
+            ok(!ret, "Length %lu unexpectedly succeeded.\n", length);
+            ok(error == (length ? ERROR_FILENAME_EXCED_RANGE : ERROR_INVALID_PARAMETER),
+               "Length %lu returned error %lu.\n", length, error);
+            if (length)
+                ok(!volume_path[0], "Length %lu did not clear the output.\n", length);
+        }
+        else
+        {
+            const WCHAR *expected = length == 3 ? L"C:" : L"C:\\";
+
+            ok(ret, "Length %lu failed with error %lu.\n", length, error);
+            ok(!memcmp(volume_path, expected, (lstrlenW(expected) + 1) * sizeof(WCHAR)),
+               "Length %lu returned %s.\n", length, debugstr_wn(volume_path, length));
+        }
+        ok(volume_path[length] == 0xcccc, "Length %lu wrote past the buffer.\n", length);
+    }
+#else
     volume_path[0] = 0;
     volume_path[1] = 0x11;
     ret = GetVolumePathNameW( L"C:\\", volume_path, 1 );
@@ -1102,6 +1129,7 @@ static void test_GetVolumePathNameW(void)
     ok(ret, "GetVolumePathNameW test failed unexpectedly.\n");
     ok(!wcscmp(volume_path, L"C:\\"), "Got wrong path %s.\n", debugstr_w(volume_path));
     ok(volume_path[4] == 0x11, "GetVolumePathW corrupted byte after end of buffer.\n");
+#endif
 }
 
 static void test_GetVolumePathNamesForVolumeNameA(void)
