@@ -197,10 +197,16 @@ static void TestMarks(const wchar_t *path, const wchar_t *out)
            (int)i, film.Width, film.Height, film.Frames);
         if (i)
             continue;
-        ok(decoder.Get(0, picture), "There is no first frame\n");
+        bool got = decoder.Get(0, picture) && picture.Width == Width && picture.Height == Height;
+        ok(got, "There is no full-size first frame\n");
+        if (!got)
+            continue;
         seen = picture.Row(Height / 10)[Width / 2];
         ok(RedOf(seen) > GreenOf(seen) + 50, "The arrow has the color %08lx\n", (ULONG)seen);
-        ok(decoder.Get(17, picture), "There is no frame 17\n");
+        got = decoder.Get(17, picture) && picture.Width == Width && picture.Height == Height;
+        ok(got, "There is no full-size frame 17\n");
+        if (!got)
+            continue;
         seen = picture.Row(Height / 10)[Width / 2];
         ok(RedOf(seen) < 80 && ReadMark(picture) == 17, "The marks stay, color %08lx\n", (ULONG)seen);
     }
