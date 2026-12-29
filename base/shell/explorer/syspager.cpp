@@ -1211,7 +1211,13 @@ HRESULT CNotifyToolbar::GetIconRect(IN CONST NOTIFYICONIDENTIFIER *Identifier, O
         if (!Matches)
             continue;
 
-        if ((Data->dwState & NIS_HIDDEN) || !GetItemRect(Index, IconRect))
+        if (Data->dwState & NIS_HIDDEN)
+            return E_FAIL;
+
+        if (!IsItemVisible(Data))
+            return TrayOverflow_GetIconRect(Data->hWnd, Data->uID, IconRect) ? S_OK : E_FAIL;
+
+        if (!GetItemRect(Index, IconRect))
             return E_FAIL;
 
         ClientToScreen(IconRect);

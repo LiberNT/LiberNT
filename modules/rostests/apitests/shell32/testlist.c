@@ -130,6 +130,7 @@ extern void func_ShellExecuteUrlExe(void);
 extern void func_ShellExecuteW(void);
 extern void func_ShellHook(void);
 extern void func_Shell_NotifyIconGetRect(void);
+extern void func_Shell_NotifyIconGetRectOverflow(void);
 extern void func_ShellState(void);
 extern void func_ShellStateDefaults(void);
 extern void func_SHGetAttributesFromDataObject(void);
@@ -322,6 +323,7 @@ const struct test winetest_testlist[] =
     //{ "ShellExecuteW", func_ShellExecuteW }, Broke on Windows
     { "ShellHook", func_ShellHook },
     { "Shell_NotifyIconGetRect", func_Shell_NotifyIconGetRect },
+    { "Shell_NotifyIconGetRectOverflow", func_Shell_NotifyIconGetRectOverflow },
     { "ShellState", func_ShellState },
     { "ShellStateDefaults", func_ShellStateDefaults },
     { "RunFileDlgHistorySpaces", func_RunFileDlgHistorySpaces },

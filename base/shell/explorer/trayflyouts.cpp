@@ -11189,6 +11189,25 @@ BOOL TrayOverflow_IsOpen(VOID)
            g_pTrayOverflow->IsWindowVisible() && g_pTrayOverflow->m_AnimPhase != TFY_CLOSE;
 }
 
+BOOL TrayOverflow_GetIconRect(IN HWND hWnd, IN UINT uID, OUT RECT *prcIcon)
+{
+    if (!g_pTrayOverflow || !g_pTrayOverflow->IsWindowVisible())
+        return FALSE;
+
+    for (UINT i = 0; i < g_pTrayOverflow->m_List.cItems; i++)
+    {
+        const TRAYICONITEM &Item = g_pTrayOverflow->m_List.Items[i];
+
+        if (Item.hWnd == hWnd && Item.uID == uID)
+        {
+            *prcIcon = g_pTrayOverflow->CellRect(i);
+            g_pTrayOverflow->MapWindowPoints(NULL, prcIcon);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 VOID TrayOverflow_Refresh(VOID)
 {
     if (TrayOverflow_IsOpen())
