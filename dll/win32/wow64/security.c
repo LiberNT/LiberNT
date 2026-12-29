@@ -242,6 +242,8 @@ NTSTATUS WINAPI wow64_NtCreateLowBoxToken( UINT *args )
         {
             capabilities[i].Sid = ULongToPtr( capabilities32[i].Sid );
             capabilities[i].Attributes = capabilities32[i].Attributes;
+            /* Windows 11 reads the SIDs here, so one that cannot be read fails before the token is looked at */
+            RtlLengthSid( capabilities[i].Sid );
         }
     }
     if (handle_count && handles32)
