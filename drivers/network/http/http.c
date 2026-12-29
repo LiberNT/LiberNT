@@ -15,6 +15,7 @@ static HANDLE g_HttpDirectoryHandle;
 static PDEVICE_OBJECT g_ReqQueueDeviceObject;
 
 static FAST_MUTEX g_HttpGlobalLock;
+static FAST_MUTEX g_ListenerCreateLock;
 static LIST_ENTRY g_RequestQueuesList;
 static LIST_ENTRY g_ConnectionsList;
 static LIST_ENTRY g_ListenersList;
@@ -430,6 +431,8 @@ static NTSTATUS HttpCreateListener(USHORT Port, PHTTP_LISTENER *Listener)
     PHTTP_LISTENER NewListener;
     SOCKADDR_IN Address;
     NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
     NewListener = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*NewListener), TAG_HTTP);
     if (!NewListener)
@@ -2045,7 +2048,7 @@ static NTSTATUS HttpIoctlAddUrl(PHTTP_REQUEST_QUEUE Queue, PIRP Irp)
     SIZE_T AllocationSize;
     PLIST_ENTRY QueueEntry, UrlEntry;
     PHTTP_URL_ENTRY NewEntry;
-    PHTTP_LISTENER Listener;
+    PHTTP_LISTENER Listener, NewListener = NULL;
     NTSTATUS Status;
 
     if (InputLen < FIELD_OFFSET(struct http_add_url_params, url) + 1)
@@ -2092,6 +2095,10 @@ static NTSTATUS HttpIoctlAddUrl(PHTTP_REQUEST_QUEUE Queue, PIRP Irp)
     NewEntry->Category = Category;
     NewEntry->Port = Port;
 
+    KeEnterCriticalRegion();
+    ExAcquireFastMutexUnsafe(&g_ListenerCreateLock);
+
+retry:
     ExAcquireFastMutex(&g_HttpGlobalLock);
 
     ExAcquireFastMutex(&Queue->Mutex);
@@ -2099,8 +2106,8 @@ static NTSTATUS HttpIoctlAddUrl(PHTTP_REQUEST_QUEUE Queue, PIRP Irp)
     {
         ExReleaseFastMutex(&Queue->Mutex);
         ExReleaseFastMutex(&g_HttpGlobalLock);
-        ExFreePoolWithTag(NewEntry, TAG_HTTP);
-        return STATUS_FILE_CLOSED;
+        Status = STATUS_FILE_CLOSED;
+        goto failed;
     }
     ExReleaseFastMutex(&Queue->Mutex);
 
@@ -2117,8 +2124,8 @@ static NTSTATUS HttpIoctlAddUrl(PHTTP_REQUEST_QUEUE Queue, PIRP Irp)
                 !_strnicmp(Existing->Path, Path, PathLen))
             {
                 ExReleaseFastMutex(&g_HttpGlobalLock);
-                ExFreePoolWithTag(NewEntry, TAG_HTTP);
-                return STATUS_OBJECT_NAME_COLLISION;
+                Status = STATUS_OBJECT_NAME_COLLISION;
+                goto failed;
             }
         }
     }
@@ -2126,15 +2133,19 @@ static NTSTATUS HttpIoctlAddUrl(PHTTP_REQUEST_QUEUE Queue, PIRP Irp)
     Listener = HttpFindListener(Port);
     if (!Listener)
     {
-        Status = HttpCreateListener(Port, &Listener);
-        if (!NT_SUCCESS(Status))
+        if (!NewListener)
         {
             ExReleaseFastMutex(&g_HttpGlobalLock);
-            ExFreePoolWithTag(NewEntry, TAG_HTTP);
-            return Status;
+            Status = HttpCreateListener(Port, &NewListener);
+            if (!NT_SUCCESS(Status))
+                goto failed;
+            goto retry;
         }
+        Listener = NewListener;
+        NewListener = NULL;
         InsertTailList(&g_ListenersList, &Listener->Entry);
     }
+    ASSERT(!NewListener);
 
     NewEntry->Listener = Listener;
     NewEntry->BoundAddress = BoundAddress;
@@ -2142,7 +2153,17 @@ static NTSTATUS HttpIoctlAddUrl(PHTTP_REQUEST_QUEUE Queue, PIRP Irp)
     InsertTailList(&Queue->UrlList, &NewEntry->Entry);
 
     ExReleaseFastMutex(&g_HttpGlobalLock);
+    ExReleaseFastMutexUnsafe(&g_ListenerCreateLock);
+    KeLeaveCriticalRegion();
     return STATUS_SUCCESS;
+
+failed:
+    if (NewListener)
+        HttpCloseListener(NewListener);
+    ExReleaseFastMutexUnsafe(&g_ListenerCreateLock);
+    KeLeaveCriticalRegion();
+    ExFreePoolWithTag(NewEntry, TAG_HTTP);
+    return Status;
 }
 
 static NTSTATUS HttpIoctlRemoveUrl(PHTTP_REQUEST_QUEUE Queue, PIRP Irp)
@@ -3215,6 +3236,7 @@ NTSTATUS NTAPI DriverEntry(
 
 
     ExInitializeFastMutex(&g_HttpGlobalLock);
+    ExInitializeFastMutex(&g_ListenerCreateLock);
     InitializeListHead(&g_RequestQueuesList);
     InitializeListHead(&g_ConnectionsList);
     InitializeListHead(&g_ListenersList);
