@@ -1072,6 +1072,7 @@ static void test_GetVolumePathNameW(void)
     WCHAR volume_path[MAX_PATH];
     BOOL ret;
 #ifdef __LIBERNT__
+    WCHAR root[] = L"Z:\\";
     DWORD length, error;
 
     for (length = 0; length <= 5; ++length)
@@ -1096,6 +1097,28 @@ static void test_GetVolumePathNameW(void)
             ok(!memcmp(volume_path, expected, (lstrlenW(expected) + 1) * sizeof(WCHAR)),
                "Length %lu returned %s.\n", length, debugstr_wn(volume_path, length));
         }
+        ok(volume_path[length] == 0xcccc, "Length %lu wrote past the buffer.\n", length);
+    }
+
+    while (root[0] >= 'A' && GetDriveTypeW(root) != DRIVE_NO_ROOT_DIR)
+        --root[0];
+    if (root[0] < 'A')
+    {
+        skip("No unused drive letter.\n");
+        return;
+    }
+
+    for (length = 0; length <= 4; ++length)
+    {
+        memset(volume_path, 0xcc, sizeof(volume_path));
+        SetLastError(0xdeadbeef);
+        ret = GetVolumePathNameW(root, volume_path, length);
+        error = GetLastError();
+        ok(!ret, "Missing drive %s succeeded at length %lu.\n", debugstr_w(root), length);
+        ok(error == (length ? ERROR_FILE_NOT_FOUND : ERROR_INVALID_PARAMETER),
+           "Missing drive %s returned error %lu at length %lu.\n", debugstr_w(root), error, length);
+        if (length)
+            ok(!volume_path[0], "Length %lu did not clear the output.\n", length);
         ok(volume_path[length] == 0xcccc, "Length %lu wrote past the buffer.\n", length);
     }
 #else
