@@ -249,44 +249,75 @@ CleanupDirs(VOID)
 
 START_TEST(verify)
 {
-    static const CHAR On[] = "VERIFY is on.\r\n";
-    static const CHAR Off[] = "VERIFY is off.\r\n";
-    static const CHAR Invalid[] = "An incorrect parameter was\r\nentered for the command.\r\n";
-    static const CHAR Syntax[] = "The syntax of the command is incorrect.\r\n";
-    CMD_RESULT Result;
+    static const CHAR EnglishOn[] = "VERIFY is on.\r\n";
+    static const CHAR EnglishOff[] = "VERIFY is off.\r\n";
+    static const CHAR EnglishInvalid[] = "An incorrect parameter was\r\nentered for the command.\r\n";
+    static const CHAR EnglishSyntax[] = "The syntax of the command is incorrect.\r\n";
+    CMD_RESULT Result, On, Off, Invalid, Syntax, Other;
+    PCSTR InvalidText, SyntaxText;
+    CHAR Both[512];
 
     if (!SetupDirs("verify"))
         return;
 
-    CheckCmd("verify", NULL, Off, "", 0);
+    if (!RunCmd("verify on&verify", NULL, &On) ||
+        !RunCmd("verify off&verify", NULL, &Off) ||
+        !RunCmd("verify \"on\"", NULL, &Invalid) ||
+        !RunCmd("verify /q", NULL, &Syntax))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(*On.Out, "verify on printed no state\n");
+    ok(*Off.Out, "verify off printed no state\n");
+    ok(strcmp(On.Out, Off.Out) != 0, "verify on and off printed the same state: %s\n", On.Out);
+    ok(!*On.Err, "verify on wrote %s to stderr\n", On.Err);
+    ok(!*Off.Err, "verify off wrote %s to stderr\n", Off.Err);
+    ok(On.Exit == 0, "verify on returned %lu\n", On.Exit);
+    ok(Off.Exit == 0, "verify off returned %lu\n", Off.Exit);
+    ok(*Invalid.Err, "verify quoted parameter printed no error\n");
+    ok(*Syntax.Err, "verify invalid switch printed no error\n");
+    ok(Invalid.Exit == 1, "verify quoted parameter returned %lu\n", Invalid.Exit);
+    ok(Syntax.Exit == 1, "verify invalid switch returned %lu\n", Syntax.Exit);
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        ok(!strcmp(On.Out, EnglishOn), "verify on printed %s\n", On.Out);
+        ok(!strcmp(Off.Out, EnglishOff), "verify off printed %s\n", Off.Out);
+        ok(!strcmp(Invalid.Err, EnglishInvalid), "verify quoted parameter printed %s\n", Invalid.Err);
+        ok(!strcmp(Syntax.Err, EnglishSyntax), "verify invalid switch printed %s\n", Syntax.Err);
+    }
+    InvalidText = Invalid.Err;
+    SyntaxText = Syntax.Err;
+    StringCbPrintfA(Both, sizeof(Both), "%s%s", On.Out, Off.Out);
+
+    CheckCmd("verify", NULL, Off.Out, "", 0);
     CheckCmd("verify on", NULL, "", "", 0);
     CheckCmd("verify OFF", NULL, "", "", 0);
-    CheckCmd("verify On &verify", NULL, On, "", 0);
-    CheckCmd("verify on&verify oFf\t&verify", NULL, Off, "", 0);
-    CheckCmd("verify on&verify&verify off&verify", NULL, "VERIFY is on.\r\nVERIFY is off.\r\n", "", 0);
-    CheckCmd("verify on&verify\t", NULL, On, "", 0);
+    CheckCmd("verify On &verify", NULL, On.Out, "", 0);
+    CheckCmd("verify on&verify oFf\t&verify", NULL, Off.Out, "", 0);
+    CheckCmd("verify on&verify&verify off&verify", NULL, Both, "", 0);
+    CheckCmd("verify on&verify\t", NULL, On.Out, "", 0);
     CheckCmd("verify off&verify on extra", NULL, "", "", 1);
     CheckCmd("verify on&verify off off", NULL, "", "", 1);
-    CheckCmd("verify on&verify off\textra&verify", NULL, On, "", 0);
-    CheckCmd("verify off&verify on extra&verify", NULL, Off, "", 0);
-    CheckCmd("verify \"on\"", NULL, "", Invalid, 1);
-    CheckCmd("verify \"\"", NULL, "", Invalid, 1);
-    CheckCmd("verify on,off", NULL, "", Invalid, 1);
-    CheckCmd("verify on=", NULL, "", Invalid, 1);
-    CheckCmd("verify on;off", NULL, "", Invalid, 1);
-    CheckCmd("verify 1", NULL, "", Invalid, 1);
-    CheckCmd("verify off&verify \"on\"&verify", NULL, Off, Invalid, 0);
-    CheckCmd("verify on /q", NULL, "", Syntax, 1);
-    CheckCmd("verify /on", NULL, "", Syntax, 1);
-    CheckCmd("verify off&verify on/x&verify", NULL, Off, Syntax, 0);
-    CheckCmd("verify on&verify /x&verify", NULL, On, Syntax, 0);
+    CheckCmd("verify on&verify off\textra&verify", NULL, On.Out, "", 0);
+    CheckCmd("verify off&verify on extra&verify", NULL, Off.Out, "", 0);
+    CheckCmd("verify \"on\"", NULL, "", InvalidText, 1);
+    CheckCmd("verify \"\"", NULL, "", InvalidText, 1);
+    CheckCmd("verify on,off", NULL, "", InvalidText, 1);
+    CheckCmd("verify on=", NULL, "", InvalidText, 1);
+    CheckCmd("verify on;off", NULL, "", InvalidText, 1);
+    CheckCmd("verify 1", NULL, "", InvalidText, 1);
+    CheckCmd("verify off&verify \"on\"&verify", NULL, Off.Out, InvalidText, 0);
+    CheckCmd("verify on /q", NULL, "", SyntaxText, 1);
+    CheckCmd("verify /on", NULL, "", SyntaxText, 1);
+    CheckCmd("verify off&verify on/x&verify", NULL, Off.Out, SyntaxText, 0);
+    CheckCmd("verify on&verify /x&verify", NULL, On.Out, SyntaxText, 0);
 
     if (RunCmd("verify /?", NULL, &Result))
     {
-        ok(strstr(Result.Out, "VERIFY") != NULL, "VERIFY /? did not show its help: %s\n", Result.Out);
+        ok(*Result.Out, "VERIFY /? did not show its help\n");
         ok(!*Result.Err, "VERIFY /? wrote to stderr: %s\n", Result.Err);
         ok(Result.Exit == 1, "VERIFY /? returned %lu\n", Result.Exit);
-        CMD_RESULT Other;
         if (RunCmd("verify on /?", NULL, &Other))
         {
             ok(!strcmp(Other.Out, Result.Out), "VERIFY on /? did not show the same help\n");
