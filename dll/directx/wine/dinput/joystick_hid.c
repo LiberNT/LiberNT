@@ -2236,6 +2236,7 @@ HRESULT hid_joystick_refresh_devices(void)
     return hr;
 }
 
+#ifdef __LIBERNT__
 HRESULT hid_joystick_find_device( const GUID *guid, const WCHAR *name, GUID *instance_guid )
 {
     struct cache_entry *entry;
@@ -2258,6 +2259,7 @@ HRESULT hid_joystick_find_device( const GUID *guid, const WCHAR *name, GUID *ins
     return hr;
 }
 
+#endif
 HRESULT hid_joystick_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *instance, DWORD version, int index )
 {
     struct cache_entry *entry;
