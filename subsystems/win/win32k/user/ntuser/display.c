@@ -36,11 +36,23 @@ RegWriteDisplaySettings(HKEY hkey, PDEVMODEW pdm)
     BOOL Present[ARRAYSIZE(Names)];
     UNICODE_STRING ustrValue;
     NTSTATUS Status = STATUS_SUCCESS;
+    ULONG cbValue;
     ULONG i;
 
     C_ASSERT(ARRAYSIZE(Data) == ARRAYSIZE(Names));
     for (i = 0; i < ARRAYSIZE(Names); i++)
-        Present[i] = RegReadDWORD(hkey, Names[i], &Previous[i]);
+    {
+        cbValue = sizeof(Previous[i]);
+        Status = RegQueryValue(hkey, Names[i], REG_DWORD, &Previous[i], &cbValue);
+        if (NT_SUCCESS(Status) && cbValue != sizeof(Previous[i]))
+            Status = STATUS_OBJECT_TYPE_MISMATCH;
+        if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
+        {
+            ERR("Could not save %S: 0x%lx\n", Names[i], Status);
+            return Status;
+        }
+        Present[i] = NT_SUCCESS(Status);
+    }
     for (i = 0; i < ARRAYSIZE(Names); i++)
     {
         Status = RegWriteDWORD(hkey, Names[i], Data[i]);

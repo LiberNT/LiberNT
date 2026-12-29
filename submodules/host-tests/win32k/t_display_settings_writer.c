@@ -11,7 +11,8 @@
 typedef int LONG, BOOL, NTSTATUS;
 typedef unsigned int ULONG, DWORD;
 typedef unsigned short WORD;
-typedef void *HKEY;
+typedef void *HKEY, *PVOID;
+typedef unsigned int *PULONG;
 typedef const wchar_t *PCWSTR;
 typedef struct { const wchar_t *Buffer; } UNICODE_STRING, *PUNICODE_STRING;
 typedef struct { LONG x, y; } POINTL;
@@ -23,6 +24,10 @@ typedef struct _DEVMODEW
 } DEVMODEW, *PDEVMODEW;
 #define NTAPI
 #define STATUS_SUCCESS 0
+#define STATUS_OBJECT_TYPE_MISMATCH ((NTSTATUS)0xC0000024)
+#define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xC0000034)
+#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
+#define REG_DWORD 4
 #define NT_SUCCESS(s) ((s) >= 0)
 #define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define C_ASSERT(e) typedef char CAssert[(e) ? 1 : -1]
@@ -35,6 +40,9 @@ static const wchar_t *Name[VALUES];
 static DWORD Value[VALUES];
 static BOOL Present[VALUES];
 static int Writes, FailAt;
+static int BadRead;
+static NTSTATUS BadStatus;
+static ULONG BadSize;
 static int Slot(PCWSTR Wanted)
 {
     int i;
@@ -49,12 +57,28 @@ static int Slot(PCWSTR Wanted)
     Name[i] = Wanted;
     return i;
 }
-static BOOL RegReadDWORD(HKEY Key, PCWSTR Wanted, DWORD *Data)
+static NTSTATUS RegQueryValue(HKEY Key, PCWSTR Wanted, ULONG Type, PVOID Data, PULONG Size)
 {
     int i = Slot(Wanted);
-    if (Present[i])
-        *Data = Value[i];
-    return Present[i];
+    CHECK(Type == REG_DWORD && *Size == sizeof(DWORD));
+    if (i == BadRead && BadStatus)
+    {
+        *Size = 0;
+        return BadStatus;
+    }
+    if (!Present[i])
+    {
+        *Size = 0;
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    *Size = i == BadRead ? BadSize : sizeof(DWORD);
+    memcpy(Data, &Value[i], *Size);
+    return STATUS_SUCCESS;
+}
+static BOOL RegReadDWORD(HKEY Key, PCWSTR Wanted, DWORD *Data)
+{
+    ULONG Size = sizeof(DWORD);
+    return NT_SUCCESS(RegQueryValue(Key, Wanted, REG_DWORD, Data, &Size));
 }
 static NTSTATUS RegWriteDWORD(HKEY Key, PCWSTR Wanted, DWORD Data)
 {
@@ -84,6 +108,28 @@ static void Reset(BOOL Stored, int Fail)
     }
     Writes = 0;
     FailAt = Fail;
+    BadRead = -1;
+    BadStatus = STATUS_SUCCESS;
+    BadSize = sizeof(DWORD);
+}
+
+static void TestUnreadableValue(PDEVMODEW Mode, NTSTATUS Query, ULONG Size, NTSTATUS Expected)
+{
+    NTSTATUS Status;
+    int Bad, i;
+
+    for (Bad = 0; Bad < VALUES; Bad++)
+    {
+        Reset(1, 6);
+        BadRead = Bad;
+        BadStatus = Query;
+        BadSize = Size;
+        Status = RegWriteDisplaySettings(NULL, Mode);
+        CHECK(Status == Expected);
+        CHECK(Writes == 0);
+        for (i = 0; i < VALUES; i++)
+            CHECK(Present[i] && Value[i] == (DWORD)(100 + i));
+    }
 }
 
 int main(void)
@@ -117,6 +163,10 @@ int main(void)
     CHECK(Writes == 1);
     for (i = 0; i < VALUES; i++)
         CHECK(Present[i] && Value[i] == (DWORD)(100 + i));
+
+    TestUnreadableValue(&Mode, STATUS_INSUFFICIENT_RESOURCES, 0, STATUS_INSUFFICIENT_RESOURCES);
+    TestUnreadableValue(&Mode, STATUS_OBJECT_TYPE_MISMATCH, 0, STATUS_OBJECT_TYPE_MISMATCH);
+    TestUnreadableValue(&Mode, STATUS_SUCCESS, 1, STATUS_OBJECT_TYPE_MISMATCH);
 
     printf("display settings writer: %d checks, %d failed\n", Checks, Failures);
     return Failures != 0;
