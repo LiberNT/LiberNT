@@ -102,6 +102,47 @@ OpenEntry(
     return RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY, Key);
 }
 
+static
+LONG
+DeleteKeys(
+    _In_ HKEY Parent,
+    _In_ PCWSTR Name)
+{
+    WCHAR Path[4 * APPX_INDEX_NAME_SIZE], Child[APPX_INDEX_NAME_SIZE];
+    SIZE_T Root = wcslen(Name), Length;
+    DWORD Size;
+    LONG Error;
+    HKEY Key;
+
+    if (FAILED(StringCchCopyW(Path, ARRAYSIZE(Path), Name)))
+        return ERROR_INVALID_PARAMETER;
+    for (;;)
+    {
+        Error = RegOpenKeyExW(Parent, Path, 0, KEY_READ | KEY_WOW64_64KEY, &Key);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+        Size = ARRAYSIZE(Child);
+        Error = RegEnumKeyExW(Key, 0, Child, &Size, NULL, NULL, NULL, NULL);
+        RegCloseKey(Key);
+        if (Error == ERROR_SUCCESS)
+        {
+            if (FAILED(StringCchCatW(Path, ARRAYSIZE(Path), L"\\")) || FAILED(StringCchCatW(Path, ARRAYSIZE(Path), Child)))
+                return ERROR_FILENAME_EXCED_RANGE;
+            continue;
+        }
+        if (Error != ERROR_NO_MORE_ITEMS)
+            return Error;
+        Error = RegDeleteKeyExW(Parent, Path, KEY_WOW64_64KEY, 0);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+        Length = wcslen(Path);
+        assert(Length >= Root);
+        if (Length == Root)
+            return ERROR_SUCCESS;
+        *wcsrchr(Path, L'\\') = UNICODE_NULL;
+    }
+}
+
 /* The entry stops being ready before its values go away */
 static
 LONG
@@ -129,10 +170,40 @@ DeleteEntry(
     Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, Parent, 0, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY, &Key);
     if (Error != ERROR_SUCCESS)
         return Error;
-    Error = RegDeleteKeyExW(Key, FullName, KEY_WOW64_64KEY, 0);
+    Error = DeleteKeys(Key, FullName);
     if (Error == ERROR_SUCCESS)
         Error = RegFlushKey(Key);
     RegCloseKey(Key);
+    return Error;
+}
+
+static
+LONG
+WriteApplications(
+    _In_ HKEY Package,
+    _In_ const APPX_MANIFEST *Manifest)
+{
+    WCHAR Path[ARRAYSIZE(APPX_KEY_APPLICATIONS) + APPX_APPLICATION_ID_SIZE];
+    LONG Error = ERROR_SUCCESS;
+    ULONG Index;
+    HKEY Key;
+
+    for (Index = 0; Index < Manifest->ApplicationCount && Error == ERROR_SUCCESS; Index++)
+    {
+        const APPX_APPLICATION *Application = &Manifest->Applications[Index];
+
+        assert(*Application->Id && !wcschr(Application->Id, L'\\'));
+        if (FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), APPX_KEY_APPLICATIONS L"\\%s", Application->Id)))
+            return ERROR_INVALID_PARAMETER;
+        Error = RegCreateKeyExW(Package, Path, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY,
+                                NULL, &Key, NULL);
+        if (Error != ERROR_SUCCESS)
+            break;
+        Error = SetString(Key, APPX_VALUE_EXECUTABLE, Application->Executable);
+        if (Error == ERROR_SUCCESS)
+            Error = SetString(Key, APPX_VALUE_ENTRY_POINT, Application->EntryPoint);
+        RegCloseKey(Key);
+    }
     return Error;
 }
 
@@ -163,6 +234,8 @@ AppxIndexStage(
         Error = SetString(Key, APPX_VALUE_LOGO, Manifest->Logo);
     if (Error == ERROR_SUCCESS)
         Error = RegSetValueExW(Key, APPX_VALUE_MANIFEST_HASH, 0, REG_BINARY, Entry->ManifestHash, sizeof(Entry->ManifestHash));
+    if (Error == ERROR_SUCCESS)
+        Error = WriteApplications(Key, Manifest);
     if (Error == ERROR_SUCCESS)
         Error = SetState(Key, APPX_STATE_READY);
     RegCloseKey(Key);

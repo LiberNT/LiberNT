@@ -32,10 +32,12 @@ typedef struct _TEXT_STREAM
 
 static const char *Case = "";
 static unsigned Checks, Failures;
-static HRESULT Result;
+static HRESULT Result = E_PENDING;
 static unsigned ReadsAtEnd;
 static jmp_buf Endless;
 static APPX_MANIFEST Manifest;
+static BOOL RefuseMemory;
+static unsigned Allocations;
 
 int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File, const char *Function, const int Line, const char *Format, ...) { return 0; }
 const char *wine_dbg_sprintf(const char *Format, ...) { return ""; }
@@ -69,6 +71,26 @@ static HRESULT WINAPI Stream_Read(IStream *iface, void *Buffer, ULONG Size, ULON
 
 static IStreamVtbl StreamVtbl = { Stream_QueryInterface, Stream_AddRef, Stream_Release, Stream_Read };
 
+HANDLE WINAPI GetProcessHeap(VOID) { return (HANDLE)1; }
+
+LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Size)
+{
+    Allocations++;
+    return RefuseMemory ? NULL : calloc(1, Size);
+}
+
+VOID AppxIndexFree(PVOID Memory) { free(Memory); }
+
+/* The one of the host has characters of 32 bits */
+size_t wcscspn(const WCHAR *Text, const WCHAR *Set)
+{
+    size_t Length;
+
+    for (Length = 0; Text[Length] && !wcschr(Set, Text[Length]); Length++)
+        ;
+    return Length;
+}
+
 int WINAPI lstrlenW(LPCWSTR Text) { return Text ? wcslen(Text) : 0; }
 
 int WINAPI MultiByteToWideChar(UINT CodePage, DWORD Flags, LPCCH Source, int Length, LPWSTR Buffer, int Size)
@@ -97,6 +119,9 @@ static BOOL ParseBytes(const char *Text, size_t Length)
     TEXT_STREAM Stream = { { &StreamVtbl }, Text, Length, 0 };
 
     ReadsAtEnd = 0;
+    if (SUCCEEDED(Result))
+        AppxFreeManifest(&Manifest);
+    Result = E_PENDING;
     memset(&Manifest, 0xCC, sizeof(Manifest));
     if (setjmp(Endless))
         return FALSE;
@@ -178,6 +203,112 @@ static void TestVersions(void)
     }
 }
 
+#define CAPABILITY(space, name) "<Capabilities><r:Capability xmlns:r=\"" space "\" Name=\"" name "\"/></Capabilities>"
+#define RESTRICTED "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+#define CAPABLE(list, capabilities) \
+    PACKAGE IDENTITY PROPERTIES DEPENDENCIES "<Applications>" list "</Applications>" capabilities END
+#define APPLICATIONS(list) CAPABLE(list, CAPABILITY(RESTRICTED, "runFullTrust"))
+#define FULL_TRUST "EntryPoint=\"Windows.FullTrustApplication\""
+
+static void TestProgram(const char *Path, HRESULT Expected)
+{
+    static char Text[2048];
+    unsigned Index;
+
+    sprintf(Text, APPLICATIONS("<Application Id=\"App\" Executable=\"%s\" " FULL_TRUST "/>"), Path);
+    Parse(Path, Text);
+    CHECK(Result == Expected);
+    if (FAILED(Result))
+    {
+        CHECK(!Manifest.ApplicationCount && !Manifest.Applications);
+        return;
+    }
+    CHECK(Manifest.ApplicationCount == 1 && wcslen(Manifest.Applications[0].Executable) == strlen(Path));
+    for (Index = 0; Index < strlen(Path) && Manifest.Applications[0].Executable[Index] == Path[Index]; Index++)
+        ;
+    CHECK(!Path[Index]);
+}
+
+static void TestApplicationId(const char *Id, HRESULT Expected)
+{
+    static char Text[2048];
+
+    sprintf(Text, APPLICATIONS("<Application Id=\"%s\" Executable=\"a.exe\" " FULL_TRUST "/>"), Id);
+    Refused(Id, Text, Expected);
+}
+
+static void TestApplications(void)
+{
+    static const char *const Programs[] = { "a.exe", "A.EXE", "b\\a.exe", "b/c/a.exe", "a b.exe", "..a.exe", "b.c\\a.exe" };
+    static const char *const NoPrograms[] =
+    {
+        "", ".exe", "a.dll", "a", "a.exe ", "..\\a.exe", "../a.exe", "b\\..\\a.exe", "b\\.. \\a.exe", ".\\a.exe", "\\a.exe",
+        "/a.exe", "\\\\server\\share\\a.exe", "C:\\a.exe", "C:a.exe", "b\\\\a.exe", "b\\c/a.exe", "b.\\a.exe", "%TEMP%\\a.exe",
+        "a.exe:b.exe", "a?.exe", "*.exe", "a|.exe", "a&lt;.exe", "a&quot;.exe",
+    };
+    static const char *const Ids[] = { "A", "App", "App1", "First.App2", "Com0", "Com10", "Lpt0", "Conin", "Config.A", "a234567890123456789012345678901234567890123456789012345678901234" };
+    static const char *const NoIds[] =
+    {
+        "", "1App", "App-1", "App_1", "App.", ".App", "App..B", "App.1", "A\\B", "A!B", "A b",
+        "a2345678901234567890123456789012345678901234567890123456789012345",
+    };
+    static const char *const ReservedIds[] =
+    {
+        "Con", "con", "CON", "Prn", "Aux", "Nul", "Com1", "Com9", "Lpt1", "Lpt9", "a.con", "con.a", "a.Con.b", "a.b.nul", "com1.a", "a.com1",
+    };
+    static char Text[16384];
+    unsigned i, Length;
+
+    for (i = 0; i < ARRAYSIZE(Programs); i++)
+        TestProgram(Programs[i], S_OK);
+    for (i = 0; i < ARRAYSIZE(NoPrograms); i++)
+        TestProgram(NoPrograms[i], SCHEMA_E_VALUE);
+    for (i = 0; i < ARRAYSIZE(Ids); i++)
+        TestApplicationId(Ids[i], S_OK);
+    for (i = 0; i < ARRAYSIZE(ReservedIds); i++)
+        TestApplicationId(ReservedIds[i], APPX_E_INVALID_MANIFEST);
+    for (i = 0; i < ARRAYSIZE(NoIds); i++)
+        TestApplicationId(NoIds[i], SCHEMA_E_VALUE);
+
+    Parse("two applications", APPLICATIONS("<Application Id=\"App\" Executable=\"a.exe\" " FULL_TRUST "/>"
+                                           "<Application Id=\"Other\" Executable=\"b.exe\" EntryPoint=\"Other.App\"/>"));
+    CHECK(Result == S_OK && Manifest.ApplicationCount == 2);
+    if (Result == S_OK && Manifest.ApplicationCount == 2)
+    {
+        CHECK(!wcscmp(Manifest.Applications[0].Id, L"App") && !wcscmp(Manifest.Applications[1].Id, L"Other"));
+        CHECK(!wcscmp(Manifest.Applications[0].EntryPoint, L"Windows.FullTrustApplication"));
+        CHECK(!wcscmp(Manifest.Applications[1].EntryPoint, L"Other.App"));
+        CHECK(!wcscmp(Manifest.Applications[1].Executable, L"b.exe"));
+    }
+    Refused("same id", APPLICATIONS("<Application Id=\"App\" Executable=\"a.exe\" " FULL_TRUST "/>"
+                                    "<Application Id=\"App\" Executable=\"b.exe\" " FULL_TRUST "/>"), SCHEMA_E_DUPLICATE);
+    Refused("no id", APPLICATIONS("<Application Executable=\"a.exe\" " FULL_TRUST "/>"), SCHEMA_E_MISSING_ATTRIBUTE);
+    Refused("no program", APPLICATIONS("<Application Id=\"App\" " FULL_TRUST "/>"), APPX_E_INVALID_MANIFEST);
+    Refused("no entry point", APPLICATIONS("<Application Id=\"App\" Executable=\"a.exe\"/>"), APPX_E_INVALID_MANIFEST);
+    Refused("not an application", APPLICATIONS("<Program Id=\"App\"/>"), SCHEMA_E_UNEXPECTED_ELEMENT);
+    Refused("no capability", CAPABLE("<Application Id=\"App\" Executable=\"a.exe\" " FULL_TRUST "/>", ""), APPX_E_INVALID_MANIFEST);
+    Refused("another capability", CAPABLE("<Application Id=\"App\" Executable=\"a.exe\" " FULL_TRUST "/>",
+                                          CAPABILITY(RESTRICTED, "allowElevation")), APPX_E_INVALID_MANIFEST);
+    Refused("unnamed capability", CAPABLE("<Application Id=\"App\" Executable=\"a.exe\" " FULL_TRUST "/>",
+                                          "<Capabilities><Capability xmlns=\"" RESTRICTED "\"/></Capabilities>"), SCHEMA_E_MISSING_ATTRIBUTE);
+    Refused("no capability needed", CAPABLE("<Application Id=\"App\" Executable=\"a.exe\" EntryPoint=\"Other.App\"/>", ""), S_OK);
+    Refused("start page", APPLICATIONS("<Application Id=\"App\" StartPage=\"a.html\"/>"), S_OK);
+
+    RefuseMemory = TRUE;
+    Allocations = 0;
+    Refused("no memory", APPLICATIONS("<Application Id=\"App\" Executable=\"a.exe\" " FULL_TRUST "/>"), E_OUTOFMEMORY);
+    CHECK(Allocations == 1 && !Manifest.ApplicationCount);
+    RefuseMemory = FALSE;
+
+    Case = "many applications";
+    Length = sprintf(Text, "%s", PACKAGE IDENTITY PROPERTIES DEPENDENCIES "<Applications>");
+    for (i = 0; i <= APPX_MAX_APPLICATIONS; i++)
+        Length += sprintf(Text + Length, "<Application Id=\"A%u\" Executable=\"a.exe\" " FULL_TRUST "/>", i);
+    sprintf(Text + Length, "</Applications>" CAPABILITY(RESTRICTED, "runFullTrust") END);
+    CHECK(ParseBytes(Text, strlen(Text)));
+    CHECK(Result == SCHEMA_E_UNEXPECTED_ELEMENT && !Manifest.Applications);
+}
+
 int main(void)
 {
     static const char Full[] = PACKAGE
@@ -186,8 +317,8 @@ int main(void)
         "<Description>Text</Description><Logo>Assets\\logo.png</Logo><Framework>false</Framework></Properties>"
         "<Dependencies>" FAMILY("Windows.Xbox", "10.0.1.0", "10.0.2.0") DESKTOP FAMILY("Windows.Universal", "10.0.10240.0", "10.0.26100.0")
         "<PackageDependency Name=\"First.Framework\" MinVersion=\"1.0.0.0\"/><PackageDependency Name=\"Second.Framework\" MinVersion=\"1.0.0.0\"/>"
-        "</Dependencies><Applications><Application Id=\"App\" Executable=\"a.exe\"><uap:VisualElements DisplayName=\"x\"/></Application></Applications>"
-        "<Capabilities/>" END;
+        "</Dependencies><Applications><Application Id=\"App\" Executable=\"a.exe\" EntryPoint=\"Windows.FullTrustApplication\"><uap:VisualElements DisplayName=\"x\"/></Application></Applications>"
+        CAPABILITY(RESTRICTED, "runFullTrust") END;
     size_t Cut;
 
     Parse("full", Full);
@@ -204,6 +335,7 @@ int main(void)
     CHECK(Manifest.HasDesktopFamily && Manifest.MinVersion == 0x000A000028000000ULL);
     CHECK(!wcscmp(Manifest.Dependency, L"First.Framework"));
     CHECK(!Manifest.Unsupported[0]);
+    CHECK(Manifest.ApplicationCount == 1);
 
     Case = "cut";
     for (Cut = 0; Cut < sizeof(Full) - 1; Cut++)
@@ -268,6 +400,7 @@ int main(void)
     TestLargeManifest("large, sections", "<![CDATA[x]]>", 'x');
     TestLargeManifest("large, instructions", "<?p?>x", 'x');
     TestVersions();
+    TestApplications();
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
 }
