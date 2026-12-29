@@ -89,6 +89,11 @@ typedef struct _CCID_DEVICE
     PDEVICE_OBJECT LowerDevice;
     PDEVICE_OBJECT Pdo;
     IO_REMOVE_LOCK RemoveLock;
+    PIO_WORKITEM PowerWork;
+    KMUTEX ReaderLock;
+    LIST_ENTRY Held;
+    BOOLEAN Suspended;
+    BOOLEAN WakeFailed;
     UNICODE_STRING InterfaceName;
     volatile LONG OpenCount;
     BOOLEAN Started;
@@ -104,6 +109,14 @@ CcidStartReader(
     _In_ PCCID_DEVICE Device,
     _In_ PUSB_DEVICE_DESCRIPTOR DeviceDescriptor,
     _In_ PUCHAR ClassDescriptor);
+
+VOID
+CcidPauseReader(
+    _Inout_ PREADER_EXTENSION Reader);
+
+VOID
+CcidResumeReader(
+    _Inout_ PREADER_EXTENSION Reader);
 
 VOID
 CcidStopReader(
