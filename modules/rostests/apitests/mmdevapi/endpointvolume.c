@@ -90,7 +90,7 @@ static void find_nodes(void)
     detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)buffer;
     for (i = 0; node_count < ARRAY_SIZE(nodes); i++)
     {
-        KSPROPERTY prop = { { 0 } };
+        KSPROPERTY prop = { 0 };
         const WCHAR *tail;
         HANDLE filter;
         ULONG returned, count, j;
@@ -416,7 +416,7 @@ static void test_analog_topology(HANDLE filter, const WCHAR *name)
     KSMULTIPLE_ITEM *node_item = (KSMULTIPLE_ITEM *)nodes_buffer, *link_item = (KSMULTIPLE_ITEM *)links_buffer;
     const GUID *types = (const GUID *)(node_item + 1);
     const KSTOPOLOGY_CONNECTION *links = (const KSTOPOLOGY_CONNECTION *)(link_item + 1);
-    KSPROPERTY prop = { { 0 } };
+    KSPROPERTY prop = { 0 };
     ULONG i, j, from, to, entries = 0, exits = 0, mutes = 0, node_bytes, link_bytes;
     BOOL saved, mute, ret;
     LONG level;
@@ -564,7 +564,7 @@ static HANDLE open_filter_node(const WCHAR *path, const GUID *type, ULONG *node)
     BYTE buffer[1024];
     KSMULTIPLE_ITEM *item = (KSMULTIPLE_ITEM *)buffer;
     const GUID *types = (const GUID *)(item + 1);
-    KSPROPERTY prop = { { 0 } };
+    KSPROPERTY prop = { 0 };
     ULONG returned;
     HANDLE filter;
     BOOL ret;

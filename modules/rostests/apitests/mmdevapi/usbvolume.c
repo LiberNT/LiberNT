@@ -59,7 +59,7 @@ NodeProperty(ULONG Node, ULONG Id, ULONG Flags, LONG Channel, PVOID Data, ULONG 
 static BOOL
 FindNodes(VOID)
 {
-    KSPROPERTY Request = { { 0 } };
+    KSPROPERTY Request = { 0 };
     BYTE Items[1024];
     const GUID *Types = (const GUID *)((KSMULTIPLE_ITEM *)Items + 1);
     ULONG Returned, Index;
