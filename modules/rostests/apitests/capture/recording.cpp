@@ -17,8 +17,7 @@ START_TEST(Recording)
     wchar_t paths[3][MAX_PATH];
     Recorder recorder;
     HWND window;
-    HDC dc;
-    RECT all;
+    WNDCLASSW cls = {};
     Pixel seen;
 
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -28,26 +27,33 @@ START_TEST(Recording)
     settings.Rate = 30;
     settings.Quality = 66;
     GetTempPathW(ARRAYSIZE(settings.Folder), settings.Folder);
-    window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"Static", L"Recorded window", WS_POPUP | WS_VISIBLE, 40, 40, 400,
-                             300, NULL, NULL, NULL, NULL);
+    cls.lpfnWndProc = DefWindowProcW;
+    cls.hInstance = GetModuleHandleW(NULL);
+    cls.lpszClassName = L"CaptureRecordingTarget";
+    cls.hbrBackground = CreateSolidBrush(RGB(200, 60, 30));
+    if (!cls.hbrBackground || !RegisterClassW(&cls))
+    {
+        ok(false, "Cannot register recording target, error %lu\n", GetLastError());
+        if (cls.hbrBackground)
+            DeleteObject(cls.hbrBackground);
+        goto done;
+    }
+    window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, cls.lpszClassName, L"Recorded window",
+                             WS_POPUP | WS_VISIBLE, 40, 40, 400, 300, NULL, NULL, cls.hInstance, NULL);
     ok(window != NULL, "No window\n");
-    UpdateWindow(window);
-    dc = GetDC(window);
-    GetClientRect(window, &all);
-    SetDCBrushColor(dc, RGB(200, 60, 30));
-    FillRect(dc, &all, (HBRUSH)GetStockObject(DC_BRUSH));
-    ReleaseDC(window, dc);
-    GdiFlush();
-
-    /* The recorder samples the desktop, which may still show the previous frame. */
-    HRESULT hr = DwmFlush();
-    ok(SUCCEEDED(hr) || hr == DWM_E_COMPOSITIONDISABLED, "DwmFlush returned 0x%08lx\n", hr);
+    if (!window)
+        goto unregister;
 
     for (int i = 0; i < 3; i++)
     {
         Film film;
         Decoder decoder;
         Bitmap picture;
+
+        /* Repaint between cases so each recording starts with a fresh target. */
+        ok(RedrawWindow(window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW), "Repaint %d failed\n", i);
+        HRESULT hr = DwmFlush();
+        ok(SUCCEEDED(hr) || hr == DWM_E_COMPOSITIONDISABLED, "DwmFlush returned 0x%08lx\n", hr);
 
         target.From = i == 1 ? Source::Window : Source::Region;
         target.Window = i == 1 ? window : NULL;
@@ -72,6 +78,9 @@ START_TEST(Recording)
     }
     DestroyWindow(window);
     ok(DeleteFileW(paths[0]) && DeleteFileW(paths[1]) && DeleteFileW(paths[2]), "A recording is still open, error %lu\n", GetLastError());
+unregister:
+    UnregisterClassW(cls.lpszClassName, cls.hInstance);
+done:
     MFShutdown();
     CoUninitialize();
 }
