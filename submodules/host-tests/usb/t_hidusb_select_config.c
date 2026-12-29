@@ -107,7 +107,10 @@ static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
     HostRunWorkItems();
     HOST_CHECK(Passed && Requests == 1);
     HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
-    HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
+    if (State == PowerSystemSleeping3 && FailIssue)
+        HOST_CHECK(Awake); /* The bus never received D3. */
+    else
+        HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
     Awake = State == PowerSystemWorking && !FailIssue && !FailWake;
     free(Irp);
 }
@@ -257,6 +260,14 @@ static void Cycle(ULONG Flags)
     FailWake = FALSE;
     SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(Accesses == 3 && Reset == Pipe[0].Handle);
+
+    /* The device still sleeps even when no D3 IRP reaches the bus. */
+    FailIssue = TRUE;
+    SystemSet(Object, PowerSystemSleeping3);
+    FailIssue = FALSE;
+    HOST_CHECK(ResetRequest(Object) == STATUS_DEVICE_NOT_READY && Accesses == 3);
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(Accesses == 4 && Reset == Pipe[0].Handle);
     SystemSet(Object, PowerSystemSleeping3);
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
     PIRP Irp = Packet(Object, IRP_MJ_PNP);
