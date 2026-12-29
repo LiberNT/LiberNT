@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <sddl.h>
 #include <tlhelp32.h>
 
 /* TOKEN_SECURITY_ATTRIBUTES_AND_OPERATION_INFORMATION and what it points at, from phnt ntseapi.h (System Informer) */
@@ -470,6 +471,71 @@ TestInheritance(
     CloseHandle(Process.hProcess);
 }
 
+static
+VOID
+TestAppContainer(
+    _In_ HANDLE Own)
+{
+    static ULONG64 One[] = { 1 };
+    static TEST_ATTRIBUTE NoAllPackages = ATTRIBUTE("WIN://NOALLAPPPKG", NUMBERS, 0, 1, One);
+    static TEST_ATTRIBUTE *const Change[] = { &NoAllPackages };
+    static const ULONG Operation[3] = { Add };
+    static const struct { PCWSTR Descriptor; BOOL Before; BOOL After; } Objects[] =
+    {
+        { L"O:SYG:SYD:(A;;0x1;;;WD)(A;;0x1;;;S-1-15-2-1)", TRUE, FALSE },
+        { L"O:SYG:SYD:(A;;0x1;;;WD)(A;;0x1;;;S-1-15-2-2)", TRUE, TRUE },
+        { L"O:SYG:SYD:(A;;0x1;;;WD)", FALSE, FALSE },
+    };
+    NTSTATUS (NTAPI *CreateLowBoxToken)(PHANDLE, HANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PSID, ULONG, PSID_AND_ATTRIBUTES, ULONG, HANDLE *);
+    GENERIC_MAPPING Mapping = { 1, 1, 1, 1 };
+    HANDLE Container = NULL, Token;
+    PSECURITY_DESCRIPTOR Descriptor;
+    PSID Package = NULL;
+    PRIVILEGE_SET Privileges;
+    DWORD Length, Granted;
+    BOOL Allowed, Expected;
+    ULONG Index, Pass;
+
+    CreateLowBoxToken = (PVOID)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtCreateLowBoxToken");
+    if (!CreateLowBoxToken)
+    {
+        skip("NtCreateLowBoxToken is not exported\n");
+        return;
+    }
+    ok(ConvertStringSidToSidW(L"S-1-15-2-1-2-3-4-5-6-7", &Package), "The package identifier failed, error %lu\n", GetLastError());
+    ok_ntstatus(CreateLowBoxToken(&Container, Own, TOKEN_ALL_ACCESS, NULL, Package, 0, NULL, 0, NULL), STATUS_SUCCESS);
+    LocalFree(Package);
+    if (!Container)
+    {
+        skip("NtCreateLowBoxToken gave no token\n");
+        return;
+    }
+    Token = CopyToken(Container, TokenImpersonation);
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        if (Pass)
+            ok_ntstatus(ChangeAttributes(Token, 1, Change, Operation), STATUS_SUCCESS);
+        for (Index = 0; Index < ARRAYSIZE(Objects); Index++)
+        {
+            Expected = Pass ? Objects[Index].After : Objects[Index].Before;
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(Objects[Index].Descriptor, SDDL_REVISION_1, &Descriptor, NULL))
+            {
+                ok(FALSE, "%ls failed, error %lu\n", Objects[Index].Descriptor, GetLastError());
+                continue;
+            }
+            Length = sizeof(Privileges);
+            Allowed = !Expected;
+            ok(AccessCheck(Descriptor, Token, 1, &Mapping, &Privileges, &Length, &Granted, &Allowed),
+               "AccessCheck failed, error %lu\n", GetLastError());
+            ok(Allowed == Expected, "%ls, %s the attribute: allowed %d, expected %d\n", Objects[Index].Descriptor,
+               Pass ? "with" : "without", Allowed, Expected);
+            LocalFree(Descriptor);
+        }
+    }
+    CloseHandle(Token);
+    CloseHandle(Container);
+}
+
 START_TEST(TokenSecurityAttributes)
 {
     static TEST_ATTRIBUTE *const Change[] = { &A12 };
@@ -516,6 +582,7 @@ START_TEST(TokenSecurityAttributes)
     }
     TestNoAttributes(Own);
     TestCompare(Own);
+    TestAppContainer(Own);
     TestMany(Own);
     TestCopies(Own);
     TestInheritance(Own);
