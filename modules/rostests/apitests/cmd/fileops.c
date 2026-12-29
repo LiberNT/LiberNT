@@ -607,17 +607,49 @@ START_TEST(movevolume)
 START_TEST(echocmd)
 {
     static const PCSTR Requests[] = { "echo /?", "echo/?", "echo /?x", "echo / ?" };
-    CMD_RESULT Result;
+    CMD_RESULT EchoOn, EchoOff, HelpControl, OtherHelp, Result;
     CHAR Batch[256];
-    SIZE_T Index;
+    PCSTR Scan;
+    SIZE_T Index, HelpLines = 0;
+    BOOL English;
 
     if (!SetupDirs("e"))
         return;
 
-    CheckCmd("echo", NULL, "ECHO is on.\r\n", "", 0);
-    CheckCmd("echo  ", NULL, "ECHO is on.\r\n", "", 0);
-    CheckCmd("echo off&echo", NULL, "ECHO is off.\r\n", "", 0);
-    CheckCmd("echo off&echo on&echo", NULL, "ECHO is on.\r\n", "", 0);
+    if (!RunCmd("echo", NULL, &EchoOn) || !RunCmd("echo off&echo", NULL, &EchoOff) ||
+        !RunCmd("echo /?", NULL, &HelpControl) || !RunCmd("ver /?", NULL, &OtherHelp))
+    {
+        CleanupDirs();
+        return;
+    }
+
+    ok(!*EchoOn.Err && EchoOn.Exit == 0, "echo control returned %lu, stderr %s\n", EchoOn.Exit, EchoOn.Err);
+    ok(!*EchoOff.Err && EchoOff.Exit == 0, "echo off control returned %lu, stderr %s\n", EchoOff.Exit, EchoOff.Err);
+    ok(*EchoOn.Out != ANSI_NULL && *EchoOff.Out != ANSI_NULL, "echo state controls are empty\n");
+    ok(strcmp(EchoOn.Out, EchoOff.Out) != 0, "echo on and off state controls are identical: %s\n", EchoOn.Out);
+    ok(!*HelpControl.Err && HelpControl.Exit == 1, "echo /? control returned %lu, stderr %s\n",
+       HelpControl.Exit, HelpControl.Err);
+    for (Scan = HelpControl.Out; *Scan; ++Scan)
+    {
+        if (*Scan == '\n')
+            ++HelpLines;
+    }
+    ok(HelpLines >= 2, "echo /? control is not command help: %s\n", HelpControl.Out);
+    ok(strcmp(HelpControl.Out, OtherHelp.Out) != 0, "echo and ver printed the same help: %s\n", HelpControl.Out);
+
+    English = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH;
+    if (English)
+    {
+        ok(!strcmp(EchoOn.Out, "ECHO is on.\r\n"), "echo control printed %s\n", EchoOn.Out);
+        ok(!strcmp(EchoOff.Out, "ECHO is off.\r\n"), "echo off control printed %s\n", EchoOff.Out);
+        ok(strstr(HelpControl.Out, "ECHO [ON | OFF]") || strstr(HelpControl.Out, "ECHO <string> displays"),
+           "echo /? control printed %s\n", HelpControl.Out);
+    }
+
+    CheckCmd("echo", NULL, EchoOn.Out, "", 0);
+    CheckCmd("echo  ", NULL, EchoOn.Out, "", 0);
+    CheckCmd("echo off&echo", NULL, EchoOff.Out, "", 0);
+    CheckCmd("echo off&echo on&echo", NULL, EchoOn.Out, "", 0);
     CheckCmd("echo  text  ", NULL, " text  \r\n", "", 0);
     CheckCmd("echo \"off\"", NULL, "\"off\"\r\n", "", 0);
     CheckCmd("echo abc /?", NULL, "abc /?\r\n", "", 0);
@@ -631,8 +663,8 @@ START_TEST(echocmd)
     {
         if (RunCmd(Requests[Index], NULL, &Result))
         {
-            ok(strstr(Result.Out, "ECHO [ON | OFF]") || strstr(Result.Out, "ECHO <string> displays"),
-               "%s printed %s\n", Requests[Index], Result.Out);
+            ok(!strcmp(Result.Out, HelpControl.Out), "%s printed %s, expected %s\n", Requests[Index],
+               wine_dbgstr_a(Result.Out), wine_dbgstr_a(HelpControl.Out));
             ok(!*Result.Err, "%s wrote %s to stderr\n", Requests[Index], Result.Err);
             ok(Result.Exit == 1, "%s returned %lu\n", Requests[Index], Result.Exit);
         }
@@ -641,8 +673,8 @@ START_TEST(echocmd)
         WriteText("echo.cmd", Batch);
         if (RunCmd("echo.cmd", NULL, &Result))
         {
-            ok(strstr(Result.Out, "ECHO [ON | OFF]") || strstr(Result.Out, "ECHO <string> displays"),
-               "%s in batch printed %s\n", Requests[Index], Result.Out);
+            ok(!strcmp(Result.Out, HelpControl.Out), "%s in batch printed %s, expected %s\n", Requests[Index],
+               wine_dbgstr_a(Result.Out), wine_dbgstr_a(HelpControl.Out));
             ok(!*Result.Err, "%s in batch wrote %s to stderr\n", Requests[Index], Result.Err);
             ok(Result.Exit == 7, "%s changed the previous status: %lu\n", Requests[Index], Result.Exit);
         }
