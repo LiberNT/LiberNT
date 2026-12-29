@@ -113,7 +113,7 @@ typedef struct _KI_SMP_SAMPLE
 typedef struct DECLSPEC_CACHEALIGN _KI_LOCK_STATE
 {
     volatile LONG Depth[KiLockCount];
-    PVOID HighestObject;
+    PVOID volatile Objects[MAXIMUM_WAIT_OBJECTS];
 } KI_LOCK_STATE;
 
 static KI_LOCK_STATE KiHeldLocks[KE_MAXIMUM_PROCESSORS];
@@ -169,12 +169,30 @@ KiRecordAcquire(KI_LOCK_CLASS Class, PVOID Object, BOOLEAN TryOnly, PVOID Caller
     }
     if (Object)
     {
-        if (ReadNoFence(&Held->Depth[Class]) == 0)
-            Held->HighestObject = Object;
-        else if (Held->HighestObject && (ULONG_PTR)Object > (ULONG_PTR)Held->HighestObject)
-            Held->HighestObject = Object;
-        else if (Held->HighestObject && !TryOnly)
-            KiRecordSample(&KiObjectOrder, Caller, Object, ReadNoFence(&Held->Depth[Class]));
+        ULONG Free = RTL_NUMBER_OF(Held->Objects);
+        PVOID Previous;
+
+        ASSERT(Class == KiLockObject);
+        for (Index = 0; Index < RTL_NUMBER_OF(Held->Objects); ++Index)
+        {
+            PVOID Locked = ReadPointerAcquire(&Held->Objects[Index]);
+
+            if (!Locked)
+            {
+                if (Free == RTL_NUMBER_OF(Held->Objects))
+                    Free = Index;
+            }
+            else if (!TryOnly && (ULONG_PTR)Object < (ULONG_PTR)Locked)
+            {
+                KiRecordSample(&KiObjectOrder, Caller, Object, ReadNoFence(&Held->Depth[Class]));
+            }
+        }
+        ASSERT(Free < RTL_NUMBER_OF(Held->Objects));
+        if (Free == RTL_NUMBER_OF(Held->Objects))
+            return;
+        Previous = InterlockedExchangePointer(&Held->Objects[Free], Object);
+        ASSERT(Previous == NULL);
+        UNREFERENCED_PARAMETER(Previous);
     }
     InterlockedIncrement(&Held->Depth[Class]);
 }
@@ -187,7 +205,7 @@ KiTrackAcquire(KI_LOCK_CLASS Class, BOOLEAN TryOnly)
     KiRecordAcquire(Class, NULL, TryOnly, _ReturnAddress());
 }
 
-/* Object locks are held together only in rising address order, so the highest one held is all a new one is compared with */
+/* KiLockWaitObjects takes up to MAXIMUM_WAIT_OBJECTS in address order. KiUnlockWaitObjects releases in caller order. */
 DECLSPEC_NOINLINE
 VOID
 KiTrackAcquireObject(PVOID Object, BOOLEAN TryOnly)
@@ -209,12 +227,33 @@ KiRecordRelease(KI_LOCK_CLASS Class, PVOID Object, PVOID Caller)
         return;
 
     Depth = &KiHeldLocks[Cpu].Depth[Class];
+    if (Object)
+    {
+        KI_LOCK_STATE *Held = &KiHeldLocks[Cpu];
+        ULONG Index;
+
+        ASSERT(Class == KiLockObject);
+        for (Index = 0; Index < RTL_NUMBER_OF(Held->Objects); ++Index)
+        {
+            if (ReadPointerAcquire(&Held->Objects[Index]) == Object)
+            {
+                PVOID Previous = InterlockedExchangePointer(&Held->Objects[Index], NULL);
+
+                ASSERT(Previous == Object);
+                UNREFERENCED_PARAMETER(Previous);
+                break;
+            }
+        }
+        if (Index == RTL_NUMBER_OF(Held->Objects))
+        {
+            KiRecordSample(&KiUnbalanced[Class], Caller, Object, 0);
+            return;
+        }
+    }
     if (ReadNoFence(Depth) == 0)
         KiRecordSample(&KiUnbalanced[Class], Caller, Object, 0);
     else
         InterlockedDecrement(Depth);
-    if (Object && KiHeldLocks[Cpu].HighestObject == Object)
-        KiHeldLocks[Cpu].HighestObject = NULL;
 }
 
 DECLSPEC_NOINLINE
