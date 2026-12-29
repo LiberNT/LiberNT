@@ -2779,6 +2779,8 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
                                    NULL,
                                    NULL );
    UserEnterCo();
+   /* FIXME: on Windows 11 the process stays idle when a timer ends GetMessage */
+   IdlePong();
    if (pti->pcti)
       pti->pcti->fsWakeMask = 0;
    if ( ret == STATUS_USER_APC )
