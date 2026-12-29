@@ -1658,6 +1658,11 @@ private:
                           _In_ ULONG Length,
                           _In_ ULONGLONG Offset);
 
+    BOOLEAN
+    IsSparseFile();
+
+    BOOLEAN
+    WriteLeavesSparseGap(_In_ PAttribute TargetAttribute, _In_ ULONGLONG Offset);
 
     NTSTATUS
     ResizeSparseData(_In_ PAttribute TargetAttribute,

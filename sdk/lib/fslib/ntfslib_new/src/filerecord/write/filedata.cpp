@@ -2638,6 +2638,25 @@ FileRecord::ReleaseBaseRecordSpace(
     return STATUS_SUCCESS;
 }
 
+BOOLEAN
+FileRecord::IsSparseFile()
+{
+    PAttribute StandardAttribute;
+    PStandardInformationEx Standard;
+
+    return NT_SUCCESS(GetStandardInformationForUpdate(&StandardAttribute, &Standard)) &&
+           (Standard->FilePermissions & FILE_PERM_SPARSE);
+}
+
+BOOLEAN
+FileRecord::WriteLeavesSparseGap(_In_ PAttribute TargetAttribute, _In_ ULONGLONG Offset)
+{
+    ASSERT(!TargetAttribute->IsNonResident);
+    return TargetAttribute->AttributeType == TypeData && TargetAttribute->Flags == 0 &&
+           Offset > TargetAttribute->Resident.DataLength && Offset > RecordBufferSize &&
+           Offset >= BytesPerCluster(DiskVolume) && IsSparseFile();
+}
+
 NTSTATUS
 FileRecord::WriteFileData(_In_     AttributeType AttrType,
                           _In_opt_ PWSTR StreamName,
@@ -2658,6 +2677,7 @@ FileRecord::WriteFileData(_In_     AttributeType AttrType,
     ULONG OldResidentDataLength;
     ULONG RequestedLength;
     BOOLEAN SpaceReleased = FALSE;
+    BOOLEAN GapMade = FALSE;
     BOOLEAN Unnamed;
 
     if (!Length || !Offset ||
@@ -2746,7 +2766,7 @@ Retry:
             Length,
             Offset->QuadPart);
 
-        if (Status == STATUS_BUFFER_TOO_SMALL)
+        if (Status == STATUS_BUFFER_TOO_SMALL || Status == STATUS_FILE_TOO_LARGE)
         {
             RtlCopyMemory(AttributeOwner->Data,
                           RecordBackup,
@@ -2768,17 +2788,31 @@ Retry:
             }
             Unnamed = TargetAttribute->NameLength == 0;
 
-            Status = AttributeOwner->PromoteResidentData(
-                TargetAttribute,
-                Buffer,
-                RequestedLength,
-                (ULONGLONG)Offset->QuadPart,
-                EndOffset > OldResidentDataLength
-                    ? EndOffset
-                    : OldResidentDataLength,
-                EndOffset > OldResidentDataLength
-                    ? EndOffset
-                    : OldResidentDataLength);
+            if (WriteLeavesSparseGap(TargetAttribute, (ULONGLONG)Offset->QuadPart))
+            {
+                ASSERT(!GapMade);
+                Status = SetFileDataSize(AttrType, StreamName, (ULONGLONG)Offset->QuadPart);
+                if (NT_SUCCESS(Status))
+                {
+                    GapMade = TRUE;
+                    *Length = RequestedLength;
+                    goto Retry;
+                }
+            }
+            else
+            {
+                Status = AttributeOwner->PromoteResidentData(
+                    TargetAttribute,
+                    Buffer,
+                    RequestedLength,
+                    (ULONGLONG)Offset->QuadPart,
+                    EndOffset > OldResidentDataLength
+                        ? EndOffset
+                        : OldResidentDataLength,
+                    EndOffset > OldResidentDataLength
+                        ? EndOffset
+                        : OldResidentDataLength);
+            }
             if (Status == STATUS_BUFFER_TOO_SMALL &&
                 AttributeOwner == this &&
                 !SpaceReleased &&
@@ -2970,6 +3004,8 @@ RestoreResident:
             }
             if (NT_SUCCESS(Status))
                 *Length = RequestedLength;
+            else if (GapMade)
+                SetFileDataSize(AttrType, StreamName, OldResidentDataLength);
             return Status;
         }
 
@@ -3646,7 +3682,7 @@ FileRecord::SetFileAllocationSize(
                                StreamName,
                                NewAllocationSize);
     }
-    if (NewAllocationSize == 0)
+    if (NewAllocationSize == 0 || IsSparseFile())
         return STATUS_SUCCESS;
 
     Status = AttributeOwner->PromoteResidentData(
@@ -4796,7 +4832,8 @@ FileRecord::WriteResident(_In_ PUCHAR Buffer, _In_ ULONG Length, _In_ ULONGLONG 
         (Header->Flags & FR_IS_DIRECTORY) || Header->BaseFileRecord != 0)
         return STATUS_SUCCESS;
     PAttribute Attribute = FindAttributeInRecord(TypeData, NULL, NULL);
-    if (!Attribute || Attribute->Flags || Attribute->IsNonResident || GetAttribute(TypeReparsePoint, NULL))
+    if (!Attribute || Attribute->Flags || Attribute->IsNonResident || GetAttribute(TypeReparsePoint, NULL) ||
+        WriteLeavesSparseGap(Attribute, Offset))
         return STATUS_SUCCESS;
     *Handled = TRUE;
     NTSTATUS Status = PromoteResidentData(Attribute, Buffer, Length, Offset, Offset + Length, Offset + Length, Transfer, Context);

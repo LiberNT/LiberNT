@@ -60,6 +60,7 @@ extern void func_UsnJournalMetadata(void);
 extern void func_StreamAfterChange(void);
 extern void func_StreamGrowth(void);
 extern void func_FarOffset(void);
+extern void func_SparseFarWrite(void);
 
 const struct test winetest_testlist[] =
 {
@@ -115,5 +116,6 @@ const struct test winetest_testlist[] =
     { "StreamAfterChange", func_StreamAfterChange },
     { "StreamGrowth", func_StreamGrowth },
     { "FarOffset", func_FarOffset },
+    { "SparseFarWrite", func_SparseFarWrite },
     { 0, 0 }
 };
