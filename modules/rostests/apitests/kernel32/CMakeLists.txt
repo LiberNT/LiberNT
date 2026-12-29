@@ -344,6 +344,7 @@ list(APPEND SOURCE
     SetThreadIdealProcessor.c
     SetThreadStackGuarantee.c
     SetUnhandledExceptionFilter.c
+    SilentServers.c
     StackProbeExports.c
     SetWaitableTimerEx.c
     WaitableTimerHighResolution.c

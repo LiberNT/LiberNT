@@ -332,6 +332,7 @@ extern void func_SecureMemoryCache(void);
 extern void func_SetThreadIdealProcessor(void);
 extern void func_SetThreadStackGuarantee(void);
 extern void func_SetUnhandledExceptionFilter(void);
+extern void func_SilentServers(void);
 extern void func_StackProbeExports(void);
 extern void func_SetWaitableTimerEx(void);
 extern void func_WaitableTimerHighResolution(void);
@@ -776,6 +777,7 @@ const struct test winetest_testlist[] =
     { "SetThreadIdealProcessor",     func_SetThreadIdealProcessor },
     { "SetThreadStackGuarantee",     func_SetThreadStackGuarantee },
     { "SetUnhandledExceptionFilter", func_SetUnhandledExceptionFilter },
+    { "SilentServers",               func_SilentServers },
     { "StackProbeExports",           func_StackProbeExports },
     { "SetWaitableTimerEx",          func_SetWaitableTimerEx },
     { "WaitableTimerHighResolution", func_WaitableTimerHighResolution },

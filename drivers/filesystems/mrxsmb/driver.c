@@ -111,6 +111,26 @@ MrxsmbConnectWorker(PVOID Context)
     RxFreePool(Work);
 }
 
+/* A silent server keeps its thread until the client gives up, and RDBSS has only a few threads for all servers */
+static NTSTATUS
+MrxsmbStartConnect(PMRXSMB_CONNECT_WORK Work)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Thread;
+    NTSTATUS status;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(MrxsmbDevice != NULL);
+
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    status = IoCreateSystemThread(((PDEVICE_OBJECT)MrxsmbDevice)->DriverObject, &Thread, SYNCHRONIZE, &Attributes,
+                                  NULL, NULL, MrxsmbConnectWorker, Work);
+    if (NT_SUCCESS(status))
+        ZwClose(Thread);
+    return status;
+}
+
 /* the create's logon LUID, as RDBSS derives it for the V_NET_ROOT (rxce.c:5001-5009) */
 static NTSTATUS
 MrxsmbGetCreateLogonId(PRX_CONTEXT RxContext, PLUID LogonId)
@@ -180,9 +200,8 @@ MrxsmbCreateSrvCall(PMRX_SRV_CALL SrvCall, PMRX_SRVCALL_CALLBACK_CONTEXT Callbac
     }
     else
     {
-        /* RDBSS wants the callback from one of its own threads (nfs41_driver.c:2667-2689) */
-        status = RxDispatchToWorkerThread(MrxsmbDevice, DelayedWorkQueue, MrxsmbConnectWorker, Work);
-        if (status != STATUS_SUCCESS)
+        status = MrxsmbStartConnect(Work);
+        if (!NT_SUCCESS(status))
         {
             RxFreePool(SrvCtx);
             RxFreePool(Work);
