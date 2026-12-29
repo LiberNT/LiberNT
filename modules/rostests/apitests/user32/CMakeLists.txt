@@ -159,6 +159,7 @@ list(APPEND SOURCE
     JapaneseKeyboard.c
     JobUiWindowAccess.c
     KbdLayout.c
+    KeepLastError.c
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
@@ -299,6 +300,7 @@ list(APPEND SOURCE
     WindowProcCallbackFailure.c
     WindowProcRegisters.c
     WindowCreateTerminate.c
+    WindowOrderEvents.c
     WndProc.c
     wsprintf.c)
 

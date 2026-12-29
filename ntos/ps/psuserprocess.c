@@ -1801,7 +1801,7 @@ NtCreateUserProcess(
                      NewProcess,
                      0,
                      (ImageInformation.MaximumStackSize != 0)
-                         ? ImageInformation.MaximumStackSize
+                         ? max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE)
                          : PSP_DEFAULT_STACK_RESERVE,
                      ImageInformation.CommittedStackSize,
                      0,
@@ -1819,7 +1819,7 @@ NtCreateUserProcess(
             Status = PspAllocateUserStack(NewProcess,
                                           MAXLONG,
                                           (ImageInformation.MaximumStackSize != 0)
-                                              ? ImageInformation.MaximumStackSize
+                                              ? max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE)
                                               : PSP_DEFAULT_STACK_RESERVE,
                                           ImageInformation.CommittedStackSize,
                                           0,

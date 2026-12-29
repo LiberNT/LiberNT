@@ -30,7 +30,10 @@ VOID FASTCALL UserEnterExclusive(VOID) { HOST_CHECK(!UserHeld && !ListHeld); pth
 VOID FASTCALL UserLeave(VOID) { HOST_CHECK(UserHeld && !ListHeld); UserHeld = FALSE; pthread_mutex_unlock(&UserLock); }
 BOOL FASTCALL UserIsEntered(VOID) { return UserHeld; }
 BOOL FASTCALL UserIsEnteredExclusive(VOID) { return UserHeld; }
-VOID APIENTRY EngAcquireSemaphore(HSEMAPHORE Semaphore) { HOST_CHECK(!ListHeld); pthread_mutex_lock(&ListLock); ListHeld = TRUE; }
+static ULONG Semaphores, FailSemaphore;
+HSEMAPHORE APIENTRY EngCreateSemaphore(VOID) { return --FailSemaphore == 0 ? NULL : (HSEMAPHORE)(ULONG_PTR)++Semaphores; }
+VOID APIENTRY EngDeleteSemaphore(HSEMAPHORE Semaphore) { HOST_CHECK(Semaphore != NULL && !ListHeld); Semaphores--; }
+VOID APIENTRY EngAcquireSemaphore(HSEMAPHORE Semaphore) { HOST_CHECK(Semaphore != NULL && !ListHeld); pthread_mutex_lock(&ListLock); ListHeld = TRUE; }
 VOID NTAPI EngAcquireSemaphoreShared(HSEMAPHORE Semaphore) { EngAcquireSemaphore(Semaphore); }
 VOID APIENTRY EngReleaseSemaphore(HSEMAPHORE Semaphore) { HOST_CHECK(ListHeld); ListHeld = FALSE; pthread_mutex_unlock(&ListLock); }
 VOID NTAPI UserQueueDisplayDetach(VOID) { DetachQueued = TRUE; }
@@ -108,6 +111,10 @@ static VOID Start(ULONG Displays, BOOL Parked)
     static DEVICE_OBJECT Device;
     static FILE_OBJECT File;
 
+    static DRIVER_OBJECT Driver;
+
+    if (ghsemMonitorEvents == NULL)
+        HOST_CHECK(InitDeviceImpl(&Driver) == STATUS_SUCCESS && Semaphores == 2);
     InitializeListHead(&gGraphicsDeviceNotifyList);
     InitializeListHead(&gGraphicsDeviceNotifyRetired);
     Leaving = ExAllocatePoolZero(PagedPool, sizeof(*Leaving), GDITAG_GDEVICE);
@@ -294,7 +301,7 @@ static VOID TestAsked(VOID)
     Start(2, FALSE);
     HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_SUCCESS);
     HOST_CHECK_MSG(!OnDesktop && Waits == 1 && TimedOut == 0, "one of two displays does not leave when asked");
-    HOST_CHECK(gpGraphicsDeviceFirst == NULL && Unregistered == 1);
+    HOST_CHECK(gpGraphicsDeviceFirst == NULL && Unregistered == 0);
 
     Start(1, TRUE);
     HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_UNSUCCESSFUL);
@@ -377,12 +384,122 @@ static VOID TestRemovedState(VOID)
     }
 }
 
+static VOID Release(VOID)
+{
+    IsDesktopThread = FALSE;
+    UserEnterExclusive();
+    EngpReleaseRemovedGraphicsDevices();
+    UserLeave();
+}
+
+/* A display that let its device go for a removal hears how the removal ended, and does not open the device before that:
+ * Plug and Play refuses a removal while the device is open */
+static VOID TestOutcome(BOOL Cancelled, BOOL ReleaseBefore)
+{
+    static const WCHAR Name[] = L"\\Device\\Video7";
+
+    Start(2, FALSE);
+    RtlCopyMemory(Leaving->szNtDeviceName, Name, sizeof(Name));
+    HOST_CHECK(EngpIsGraphicsDeviceRegistered(Name));
+    HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_SUCCESS);
+    HOST_CHECK(!OnDesktop && Waits == 1 && TimedOut == 0 && gpGraphicsDeviceFirst == NULL);
+    if (ReleaseBefore)
+        Release();
+    HOST_CHECK_MSG(Unregistered == 0, "the end of the removal, cancelled %u, is not heard", Cancelled);
+    HOST_CHECK_MSG(EngpIsGraphicsDeviceRegistered(Name), "an update would open the device before the removal, cancelled %u", Cancelled);
+    HOST_CHECK(!EngpIsGraphicsDeviceRegistered(L"\\Device\\Video8"));
+    if (Unregistered != 0)
+        return;
+
+    /* The same question again changes nothing */
+    UpdateQueued = FALSE;
+    Waits = 0;
+    HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_SUCCESS && Waits == 0 && !UpdateQueued);
+    HOST_CHECK(EngpIsGraphicsDeviceRegistered(Name));
+
+    HOST_CHECK(Tell(Cancelled ? &GraphicsDeviceRemoveCancelled : &GraphicsDeviceRemoveComplete) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(UpdateQueued, "nothing looks for the display after the removal, cancelled %u", Cancelled);
+    HOST_CHECK_MSG(!EngpIsGraphicsDeviceRegistered(Name), "the device cannot come back after the removal, cancelled %u", Cancelled);
+    HOST_CHECK(Unregistered == 0 && Waits == 0);
+    Release();
+    HOST_CHECK(Unregistered == 1 && IsListEmpty(&gGraphicsDeviceNotifyRetired) && IsListEmpty(&gGraphicsDeviceNotifyList));
+}
+
+/* The session ends between the question and the removal */
+static VOID TestSessionEnds(VOID)
+{
+    Start(2, FALSE);
+    HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_SUCCESS);
+    EngpReleaseAllGraphicsDevices();
+    HOST_CHECK_MSG(Unregistered == 1, "%u registrations ended with the session", Unregistered);
+}
+
+/* A device that comes back under its name is skipped while the removed one is listed, so another update has to look for it */
+static VOID TestReturnsBeforeRelease(BOOL InUse)
+{
+    Start(2, FALSE);
+    OnDesktop = InUse;
+    Leaving->StateFlags = 0;
+    Leaving->bRemoved = TRUE;
+    Release();
+    HOST_CHECK((gpGraphicsDeviceFirst == NULL) == !InUse);
+    HOST_CHECK_MSG(UpdateQueued == !InUse, "in use %u: an update was asked for: %u", InUse, UpdateQueued);
+    UpdateQueued = FALSE;
+    OnDesktop = FALSE;
+    Release();
+    HOST_CHECK(gpGraphicsDeviceFirst == NULL && UpdateQueued == InUse);
+    UpdateQueued = FALSE;
+    Release();
+    HOST_CHECK(!UpdateQueued);
+}
+
+/* win32k starts without one of its semaphores, or with both, and leaves none behind */
+static VOID TestLoad(VOID)
+{
+    static DRIVER_OBJECT Driver;
+    ULONG Fail;
+
+    for (Fail = 1; Fail <= 3; Fail++)
+    {
+        FailSemaphore = Fail;
+        HOST_CHECK_MSG(InitDeviceImpl(&Driver) == (Fail == 3 ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES), "semaphore %u failed", Fail);
+        FailSemaphore = 0;
+        InitializeListHead(&gGraphicsDeviceNotifyList);
+        FreeDeviceImpl();
+        HOST_CHECK_MSG(Semaphores == 0 && ghsemMonitorEvents == NULL && ghsemGraphicsDeviceList == NULL, "%u semaphores are left", Semaphores);
+    }
+}
+
+/* Only a device that win32k still knows gets an event, and a notification without a device does nothing */
+static VOID TestEvents(VOID)
+{
+    TARGET_DEVICE_REMOVAL_NOTIFICATION Notification = { 1, sizeof(Notification), GraphicsDeviceRemoveComplete };
+
+    Start(2, FALSE);
+    HOST_CHECK(EngpGraphicsDeviceNotification(&Notification, NULL) == STATUS_SUCCESS && !UpdateQueued);
+    EngpNoteMonitorEvent(Leaving);
+    HOST_CHECK(Leaving->lMonitorEvent == 0);
+    EngpAllowMonitorEvents(Leaving);
+    HOST_CHECK(!ListHeld);
+    EngpNoteMonitorEvent(Leaving);
+    HOST_CHECK(Leaving->lMonitorEvent == 1);
+    EngpReleaseAllGraphicsDevices();
+    HOST_CHECK(gpMonitorEventDevices == NULL);
+}
+
 int main(void)
 {
     ULONG Case;
 
+    TestLoad();
+    TestEvents();
     for (Case = 0; Case < 4; Case++)
         TestReturnsWhileInUse(Case & 1, (Case & 2) != 0);
+    for (Case = 0; Case < 4; Case++)
+        TestOutcome(Case & 1, (Case & 2) != 0);
+    TestSessionEnds();
+    TestReturnsBeforeRelease(FALSE);
+    TestReturnsBeforeRelease(TRUE);
 
     for (Case = 0; Case < 8; Case++)
         TestReleasedPrimary(Case & 1, (Case & 2) != 0, (Case & 4) != 0);
@@ -398,6 +515,12 @@ int main(void)
     Start(1, FALSE);
     HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_UNSUCCESSFUL);
     HOST_CHECK(OnDesktop && Waits == 0 && !DetachQueued && !UpdateQueued && !Leaving->bRemoved);
+
+    /* Another driver, or another output of the same adapter, refused: a display that left for the removal can come back */
+    Start(2, FALSE);
+    HOST_CHECK(Tell(&GraphicsDeviceRemoveCancelled) == STATUS_SUCCESS);
+    HOST_CHECK(OnDesktop && Waits == 0 && !DetachQueued && !Leaving->bRemoved && gpGraphicsDeviceFirst == Leaving);
+    HOST_CHECK_MSG(UpdateQueued, "nothing looks for the displays that left for the cancelled removal");
 
     /* Nowhere to go: the device stays listed and the removal goes on */
     Start(1, FALSE);

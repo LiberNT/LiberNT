@@ -7,6 +7,7 @@ list(APPEND SOURCE
     DocumentSafety.c
     ReferenceWhitespace.c
     SchemaCategoryRanges.c
+    SchemaEncoding.c
     SchemaHexEscape.c
     SchemaLookahead.c
     SchemaQName.c

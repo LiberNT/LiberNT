@@ -361,14 +361,133 @@ TestResizedMonitor(PCWSTR DeviceName, HWND Wnd, const DEVMODEW *Mode, UINT Width
     ok(MultiLayoutValid(Displays, Count), "%ux%u: the displays overlap or leave a gap\n", Width, Height);
 }
 
+static UINT32
+ActivePaths(DISPLAYCONFIG_PATH_INFO *Paths, UINT32 PathCount, DISPLAYCONFIG_MODE_INFO *Modes, UINT32 *ModeCount)
+{
+    LONG Result = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &PathCount, Paths, ModeCount, Modes, NULL);
+
+    ok(Result == ERROR_SUCCESS, "QueryDisplayConfig returned %ld\n", Result);
+    return Result == ERROR_SUCCESS ? PathCount : 0;
+}
+
+/* The desktop is on this display alone; it leaves with the monitor and is back on it alone with the monitor */
+static void
+TestOnlyDisplay(PCWSTR DeviceName, const DEVMODEW *Mode)
+{
+    DISPLAYCONFIG_PATH_INFO Paths[16];
+    DISPLAYCONFIG_MODE_INFO Modes[32];
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME Source;
+    UINT32 PathCount, ModeCount = ARRAYSIZE(Modes), i, Only = MAXUINT32;
+    DISPLAY_DEVICEW Device;
+    DEVMODEW Current;
+    POINTL *Position, Before;
+    LONG Result;
+
+    PathCount = ActivePaths(Paths, ARRAYSIZE(Paths), Modes, &ModeCount);
+    for (i = 0; i < PathCount; i++)
+    {
+        ZeroMemory(&Source, sizeof(Source));
+        Source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        Source.header.size = sizeof(Source);
+        Source.header.adapterId = Paths[i].sourceInfo.adapterId;
+        Source.header.id = Paths[i].sourceInfo.id;
+        Result = DisplayConfigGetDeviceInfo(&Source.header);
+        ok(Result == ERROR_SUCCESS, "path %u has no source name: %ld\n", i, Result);
+        if (!lstrcmpiW(Source.viewGdiDeviceName, DeviceName))
+            Only = i;
+    }
+    ok(PathCount > 1 && Only != MAXUINT32, "%ls is not one of %u active paths\n", DeviceName, PathCount);
+    if (PathCount < 2 || Only == MAXUINT32)
+        return;
+    Position = &Modes[Paths[Only].sourceInfo.modeInfoIdx].sourceMode.position;
+    Before = *Position;
+    Position->x = Position->y = 0;
+    Result = SetDisplayConfig(1, &Paths[Only], ModeCount, Modes,
+                              SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE);
+    ok(Result == ERROR_SUCCESS, "the desktop does not go to %ls alone: %ld\n", DeviceName, Result);
+    if (Result != ERROR_SUCCESS)
+        return;
+    ok(RemoteDisplayOnDesktop(&Device) && GetSystemMetrics(SM_CMONITORS) == 1, "%d monitors\n", GetSystemMetrics(SM_CMONITORS));
+
+    for (i = 0; i < 3; i++)
+    {
+        if (!PlugRemoteMonitor(0, 0))
+            break;
+        WaitForRemoteDisplay(FALSE, &Device);
+        ok(GetSystemMetrics(SM_CMONITORS) == 1, "round %u: %d monitors without the one in use\n", i, GetSystemMetrics(SM_CMONITORS));
+        if (i == 2)
+        {
+            /* A change made now belongs to the monitors that are there now */
+            ZeroMemory(&Current, sizeof(Current));
+            Current.dmSize = sizeof(Current);
+            EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current);
+            Result = ChangeDisplaySettingsExW(NULL, &Current, NULL, CDS_UPDATEREGISTRY, NULL);
+            ok(Result == DISP_CHANGE_SUCCESSFUL, "a change without the monitor returned %ld\n", Result);
+        }
+        if (!PlugRemoteMonitor(Mode->dmPelsWidth, Mode->dmPelsHeight))
+            break;
+        WaitForRemoteDisplay(TRUE, &Device);
+        ok(!lstrcmpiW(Device.DeviceName, DeviceName) && (Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE),
+           "round %u: %ls came back with flags 0x%lx\n", i, Device.DeviceName, Device.StateFlags);
+        ok(GetSystemMetrics(SM_CMONITORS) == 1, "round %u: %d monitors after the return\n", i, GetSystemMetrics(SM_CMONITORS));
+        ok(GetSystemMetrics(SM_CXSCREEN) == (INT)Mode->dmPelsWidth && GetSystemMetrics(SM_CYSCREEN) == (INT)Mode->dmPelsHeight,
+           "round %u: the screen is %dx%d\n", i, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    }
+    /* The main display is the main one again, or the taskbar would move after the test */
+    *Position = Before;
+    Result = SetDisplayConfig(PathCount, Paths, ModeCount, Modes,
+                              SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE);
+    ok(Result == ERROR_SUCCESS, "extending the desktop returned %ld\n", Result);
+    ok(GetSystemMetrics(SM_CMONITORS) == (INT)PathCount, "%d monitors on the extended desktop\n", GetSystemMetrics(SM_CMONITORS));
+    ok(RemoteDisplayOnDesktop(&Device) && !(Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE),
+       "%ls has flags 0x%lx on the extended desktop\n", Device.DeviceName, Device.StateFlags);
+}
+
+/* Returns whether something, such as the taskbar, has its place beside the work area */
+static BOOL
+GetMainWorkArea(RECT *Work)
+{
+    MONITORINFO Info = { sizeof(Info) };
+    const POINT Origin = { 0, 0 };
+
+    ok(GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), &Info), "GetMonitorInfoW failed\n");
+    *Work = Info.rcWork;
+    return !EqualRect(&Info.rcWork, &Info.rcMonitor);
+}
+
+static LRESULT CALLBACK
+SettingChangeProc(HWND Wnd, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    /* GetMessage does not return for a sent message */
+    if (Message == WM_SETTINGCHANGE)
+        PostMessageW(Wnd, WM_NULL, 0, 0);
+    return DefWindowProcW(Wnd, Message, wParam, lParam);
+}
+
+/* The taskbar takes its place on the main display again on its own time; the tests after this one need the work area.
+ * It can still have been on its way when this test started, so the work area from before need not return */
+static void
+WaitForWorkArea(HWND Wnd, const RECT *Before)
+{
+    RECT Work;
+    MSG Msg;
+
+    SetWindowLongPtrW(Wnd, GWLP_WNDPROC, (LONG_PTR)SettingChangeProc);
+    while (!GetMainWorkArea(&Work) && !EqualRect(&Work, Before) && GetMessageW(&Msg, NULL, 0, 0) > 0)
+        DispatchMessageW(&Msg);
+    ok(GetMainWorkArea(&Work) || EqualRect(&Work, Before), "the work area is %s, it was %s\n", wine_dbgstr_rect(&Work), wine_dbgstr_rect(Before));
+}
+
 START_TEST(DisplayReturn)
 {
+    RECT Work;
     DISPLAY_DEVICEW Device;
     DEVMODEW Mode;
     HSWDEVICE Remote;
     HWND Wnd;
     LONG Result = DISP_CHANGE_FAILED;
 
+    GetMainWorkArea(&Work);
     Wnd = CreateWindowExW(0, L"STATIC", L"DisplayReturn", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200, NULL, NULL,
                           GetModuleHandleW(NULL), NULL);
     ok(Wnd != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
@@ -404,6 +523,7 @@ START_TEST(DisplayReturn)
         CheckMode(Device.DeviceName, &Mode, "before");
         TestReturn(Device.DeviceName, Wnd, &Mode);
         TestReturnOwnWindows(Device.DeviceName, &Mode);
+        TestOnlyDisplay(Device.DeviceName, &Mode);
         TestResizedMonitor(Device.DeviceName, Wnd, &Mode, 1280, 1024);
         TestResizedMonitor(Device.DeviceName, Wnd, &Mode, 800, 600);
     }
@@ -414,5 +534,6 @@ START_TEST(DisplayReturn)
         ChangeDisplaySettingsExW(Device.DeviceName, &Mode, NULL, CDS_UPDATEREGISTRY, NULL);
     }
     SwDeviceClose(Remote);
+    WaitForWorkArea(Wnd, &Work);
     DestroyWindow(Wnd);
 }

@@ -159,6 +159,8 @@ DxgkDisplayBeginRemove(
     }
     if (Removable)
         (VOID)DxgkpSourceDisplaysSetRemovePending(Adapter, TRUE);
+    else
+        DxgkNotifyDesktopDisplaysAdded(); /* win32k can have let go of other outputs, which stay */
     return Removable;
 }
 
@@ -210,6 +212,7 @@ typedef struct _DXGKP_WIN32K_SESSION
     ULONG SessionId;
     ULONG64 Generation;
     PEPROCESS Process;
+    PVIDEO_WIN32K_CALLOUT Callout;
     EX_RUNDOWN_REF Rundown;
 } DXGKP_WIN32K_SESSION, *PDXGKP_WIN32K_SESSION;
 
@@ -587,6 +590,7 @@ DxgkpBindWin32kSession(
             Session = NewSession;
             NewSession = NULL;
         }
+        Session->Callout = Callbacks->Callout;
         Bridge->Win32kPhysDisp = Callbacks->PhysDisp;
         Bridge->Win32kSessionId = SessionId;
         Bridge->Win32kGeneration = Session->Generation;
@@ -906,6 +910,49 @@ DxgkpDisplayRefreshWin32k(
     return DxgkpDisplayCallWin32k(Bridge, VideoDxgkMonitorEventCallout, DesktopMonitorEvent);
 }
 
+/* Each registered session looks for displays, for a display that no session has open yet */
+VOID
+DxgkDisplayNotifyWin32kSessions(VOID)
+{
+    VIDEO_WIN32K_CALLBACKS_PARAMS Params;
+    DXGK_WIN32K_ATTACHMENT Attachment;
+    PDXGKP_WIN32K_SESSION Session;
+    PVIDEO_WIN32K_CALLOUT Callout;
+    ULONG64 Generation = 0;
+    PLIST_ENTRY Entry;
+    BOOLEAN Found;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+
+    do
+    {
+        RtlZeroMemory(&Attachment, sizeof(Attachment));
+        Callout = NULL;
+        Found = FALSE;
+        KeAcquireSpinLock(&g_DisplayWin32kProcessLock, &OldIrql);
+        for (Entry = g_DisplayWin32kSessions.Flink; !Found && Entry != &g_DisplayWin32kSessions; Entry = Entry->Flink)
+        {
+            Session = CONTAINING_RECORD(Entry, DXGKP_WIN32K_SESSION, Entry);
+            if (Session->Generation <= Generation)
+                continue;
+            Generation = Session->Generation;
+            Callout = Session->Callout;
+            Found = DxgkpAttachWin32kSessionLocked(Session, &Attachment);
+        }
+        KeReleaseSpinLock(&g_DisplayWin32kProcessLock, OldIrql);
+        if (Found)
+        {
+            ASSERT(Callout != NULL);
+            RtlZeroMemory(&Params, sizeof(Params));
+            Params.CalloutType = VideoDxgkMonitorEventCallout;
+            DxgkpEnterWin32kSession(&Attachment);
+            Callout(&Params);
+            DxgkDisplayDetachWin32kSession(&Attachment);
+        }
+    } while (Found);
+}
+
 /* Something else drew over the picture on the screen, so all of it has to be drawn again */
 VOID
 DxgkDisplayRepaintDesktop(
@@ -950,20 +997,22 @@ DxgkDisplayNotifyMonitorEvent(
         DxgkNotifyDesktopDisplaysAdded();
 }
 
-VOID
+BOOLEAN
 DxgkDisplayNotifyDisplaysAdded(
     _In_ PDXGKRNL_ADAPTER DesktopAdapter)
 {
     PDXGKP_DISPLAY_BRIDGE Bridge;
+    BOOLEAN Delivered;
 
     PAGED_CODE();
     ASSERT(DesktopAdapter != NULL);
 
     Bridge = DxgkpAcquireDisplayBridge(DesktopAdapter);
     if (Bridge == NULL)
-        return;
-    DxgkpDisplayRefreshWin32k(Bridge, FALSE);
+        return FALSE;
+    Delivered = DxgkpDisplayRefreshWin32k(Bridge, FALSE);
     ExReleaseRundownProtection(&Bridge->Rundown);
+    return Delivered;
 }
 
 BOOLEAN
@@ -5912,6 +5961,9 @@ DxgkpSetSourceOnDesktop(
     }
     if (!OnDesktop)
         InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~(LONG)(1UL << VidPnSourceId));
+    /* It becomes visible with its first picture */
+    else if (InterlockedCompareExchange(&Adapter->DeferredVisibleSourceMask, 0, 0) & (LONG)(1UL << VidPnSourceId))
+        return STATUS_SUCCESS;
     if (!DxgkBeginKmdTransaction(Adapter))
         return STATUS_DELETE_PENDING;
     if (DxgkAcquireKmdCall(Adapter))
@@ -8121,6 +8173,14 @@ DxgkpSourceDisplayClaim(
     return STATUS_SUCCESS;
 }
 
+/* win32k is told once the adapter has started */
+static VOID
+DxgkpDisplaysAdded(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    InterlockedExchange(&Adapter->DisplaysAddedPending, 1);
+}
+
 static VOID
 DxgkpSourceDisplayRegisterAll(
     _In_ PDXGKRNL_ADAPTER Adapter)
@@ -8168,7 +8228,7 @@ DxgkpSourceDisplayRegisterAll(
     }
     KeReleaseMutex(&g_SourceDisplayTableMutex, FALSE);
     if (Added)
-        DxgkNotifyDesktopDisplaysAdded();
+        DxgkpDisplaysAdded(Adapter);
 }
 
 static VOID
@@ -8180,6 +8240,7 @@ DxgkpSourceDisplayUnregisterAll(
     ULONG Index;
 
     PAGED_CODE();
+    InterlockedExchange(&Adapter->DisplaysAddedPending, 0);
     (VOID)KeWaitForSingleObject(&g_SourceDisplayTableMutex, Executive, KernelMode, FALSE, NULL);
     for (Index = 0; Index < RTL_NUMBER_OF(g_SourceDisplayDevices); Index++)
     {
@@ -8714,6 +8775,8 @@ DxgkDisplayRegister(
                  Adapter, Adapter->CommittedWidth, Adapter->CommittedHeight,
                  Adapter->HeadlessDesktop ? "detached" : "scanout");
     DxgkpSourceDisplayRegisterAll(Adapter);
+    if (!Adopted)
+        DxgkpDisplaysAdded(Adapter);
     Status = STATUS_SUCCESS;
 
 Cleanup:
@@ -8724,12 +8787,16 @@ Cleanup:
 
     if (NT_SUCCESS(Status) && Adopted)
     {
+        BOOLEAN Delivered = FALSE;
+
         DxgkpDisplayEndDetach(Bridge);
         if (ExAcquireRundownProtection(&Bridge->Rundown))
         {
-            DxgkpDisplayRefreshWin32k(Bridge, TRUE);
+            Delivered = DxgkpDisplayRefreshWin32k(Bridge, TRUE);
             ExReleaseRundownProtection(&Bridge->Rundown);
         }
+        if (!Delivered)
+            DxgkpDisplaysAdded(Adapter);
     }
     else if (!NT_SUCCESS(Status) && Adopted)
     {

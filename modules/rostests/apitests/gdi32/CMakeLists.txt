@@ -98,6 +98,7 @@ list(APPEND SOURCE
     SetPixel.c
     SetSysColors.c
     SetWindowExtEx.c
+    SoftHyphen.c
     SetWorldTransform.c
     TextReadingOrder.c
     LayoutTextAlign.c
