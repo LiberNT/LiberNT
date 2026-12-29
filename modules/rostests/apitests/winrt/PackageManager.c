@@ -449,6 +449,8 @@ TestAddPackageByUri(
 #define LOOSE_FAMILY LOOSE_NAME L"_3m4fkjhr2ab88"
 #define LOOSE_V1 LOOSE_NAME L"_1.0.0.0_neutral__3m4fkjhr2ab88"
 #define LOOSE_V2 LOOSE_NAME L"_2.0.0.0_neutral__3m4fkjhr2ab88"
+#define ALIAS_OTHER L"LiberNT.LooseAliasTest"
+#define ALIAS_OTHER_FAMILY ALIAS_OTHER L"_3m4fkjhr2ab88"
 #define UNLOCK_KEY L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock"
 #define UNLOCK_VALUE L"AllowDevelopmentWithoutDevLicense"
 
@@ -527,6 +529,11 @@ typedef struct _LOOSE_MANIFEST
     L" Parameters=\"PackageManager opened &quot;%1&quot;\"><uap:SupportedFileTypes>" Types \
     L"</uap:SupportedFileTypes></uap3:FileTypeAssociation></uap3:Extension>"
 #define FILE_TYPE(Type) L"<uap:FileType>" Type L"</uap:FileType>"
+#define UAP5 L"xmlns:uap5=\"http://schemas.microsoft.com/appx/manifest/uap/windows10/5\""
+#define ALIASES(Names) \
+    L"<uap5:Extension " UAP5 L" Category=\"windows.appExecutionAlias\"><uap5:AppExecutionAlias>" Names \
+    L"</uap5:AppExecutionAlias></uap5:Extension>"
+#define ALIAS(Name) L"<uap5:ExecutionAlias Alias=\"" Name L"\"/>"
 #define PROTOCOL(Name) \
     L"<uap3:Extension " UAP3 L" Category=\"windows.protocol\"><uap3:Protocol Name=\"" Name L"\"" \
     L" Parameters=\"PackageManager opened /url &quot;%1&quot;\"/></uap3:Extension>"
@@ -561,6 +568,14 @@ static const LOOSE_MANIFEST LooseManifests[] =
                               PROTOCOL(L"lnt-loose1") PROTOCOL(L"lnt-loose2")) },
     { L"opening2", L"2.0.0.0", L"Opening again",
       .Applications = OPENING(FILE_TYPES(L"loose", FILE_TYPE(L".lntloose1")) PROTOCOL(L"lnt-loose1")) },
+    { L"alias", L"1.0.0.0", L"Aliases", .Applications = OPENING(ALIASES(ALIAS(L"lntalias1.exe") ALIAS(L"LntAlias 2.EXE"))) },
+    { L"alias2", L"2.0.0.0", L"Fewer aliases", .Applications = OPENING(ALIASES(ALIAS(L"lntalias1.exe"))) },
+    { L"aliasother", L"1.0.0.0", L"Other aliases", .Name = ALIAS_OTHER, .Applications = OPENING(ALIASES(ALIAS(L"lntalias1.exe"))) },
+    { L"aliasupper", L"1.0.0.0", L"Upper case", .Applications = OPENING(ALIASES(ALIAS(L"lntalias&#xC9;.exe"))) },
+    { L"aliaslower", L"2.0.0.0", L"Lower case", .Applications = OPENING(ALIASES(ALIAS(L"lntalias&#xE9;.exe"))) },
+    { L"noalias", L"3.0.0.0", L"No alias" },
+    { L"badalias", L"1.0.0.0", L"Bad alias", .Applications = OPENING(ALIASES(ALIAS(L"..\\lntalias1.exe"))) },
+    { L"samealias", L"1.0.0.0", L"Same alias", .Applications = OPENING(ALIASES(ALIAS(L"lntalias1.exe") ALIAS(L"lntalias1.exe"))) },
     { L"systemtype", L"1.0.0.0", L"Reserved type", .Applications = OPENING(FILE_TYPES(L"loose", FILE_TYPE(L".exe"))) },
     { L"systemscheme", L"1.0.0.0", L"Reserved protocol", .Applications = OPENING(PROTOCOL(L"file")) },
     { L"badtype", L"1.0.0.0", L"Bad type", .Applications = OPENING(FILE_TYPES(L"loose", FILE_TYPE(L"lntloose1"))) },
@@ -2270,6 +2285,171 @@ RemoveTestClasses(VOID)
 }
 
 static void
+CheckAlias(
+    _In_ const WCHAR *Folder,
+    _In_ const WCHAR *Name,
+    _In_opt_ const WCHAR *Family,
+    _In_opt_ const WCHAR *Package,
+    _In_ int Line)
+{
+    static struct { ULONG Tag; USHORT Length; USHORT Reserved; ULONG Version; WCHAR Text[4096]; } Data;
+    WCHAR Path[MAX_PATH], Expected[3 * MAX_PATH];
+    const WCHAR *Text = Data.Text;
+    HANDLE File;
+    DWORD Size;
+    UINT Index;
+    BOOL Ret;
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", Folder, Name);
+    File = CreateFileW(Path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                       FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (!Family)
+    {
+        ok_(__FILE__, Line)(File == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND, "%ls exists, error %lu\n",
+                            Path, GetLastError());
+        if (File != INVALID_HANDLE_VALUE)
+            CloseHandle(File);
+        return;
+    }
+    ok_(__FILE__, Line)(File != INVALID_HANDLE_VALUE, "Opening %ls failed, error %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    ok_(__FILE__, Line)(!GetFileSize(File, NULL), "%ls has %lu bytes\n", Path, GetFileSize(File, NULL));
+    ZeroMemory(&Data, sizeof(Data));
+    Ret = DeviceIoControl(File, FSCTL_GET_REPARSE_POINT, NULL, 0, &Data, sizeof(Data) - sizeof(WCHAR), &Size, NULL);
+    ok_(__FILE__, Line)(Ret, "%ls has no reparse point, error %lu\n", Path, GetLastError());
+    CloseHandle(File);
+    ok_(__FILE__, Line)(Data.Tag == 0x8000001B && Data.Version == 3 && Data.Length == Size - 8, "%ls has the tag %#lx, version %lu, %u bytes\n",
+                        Path, Data.Tag, Data.Version, Data.Length);
+    swprintf(Expected, ARRAYSIZE(Expected), L"%ls|%ls!Opening|%ls\\%ls\\opening.exe|0|", Family, Family, LooseRoot, Package);
+    for (Index = 0; Index < (Data.Length - sizeof(Data.Version)) / sizeof(WCHAR) && Index < ARRAYSIZE(Data.Text) - 1; Index++)
+    {
+        if (!Data.Text[Index])
+            Data.Text[Index] = L'|';
+    }
+    ok_(__FILE__, Line)(!_wcsicmp(Text, Expected), "%ls holds %ls, expected %ls\n", Path, Text, Expected);
+}
+
+static HANDLE
+OpenAlias(
+    _In_ const WCHAR *Path,
+    _In_ DWORD Share)
+{
+    HANDLE File = CreateFileW(Path, GENERIC_READ, Share, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+
+    ok(File != INVALID_HANDLE_VALUE, "Opening %ls failed, error %lu\n", Path, GetLastError());
+    return File;
+}
+
+static void
+TestAliases(
+    _In_ IInspectable *Instance)
+{
+    WCHAR Common[MAX_PATH], Own[MAX_PATH], Other[MAX_PATH], Path[MAX_PATH];
+    HANDLE File, Dropped;
+    IPackageManager *Manager = NULL;
+    HRESULT hr, Detail;
+
+    IInspectable_QueryInterface(Instance, &IID_IPackageManager, (void **)&Manager);
+    if (!Manager || !MakeLooseRoot())
+        goto Done;
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Microsoft\\WindowsApps", Common, ARRAYSIZE(Common));
+    swprintf(Own, ARRAYSIZE(Own), L"%ls\\%ls", Common, LOOSE_FAMILY);
+    swprintf(Other, ARRAYSIZE(Other), L"%ls\\%ls", Common, ALIAS_OTHER_FAMILY);
+
+    CHECK_DEPLOYMENT(REGISTER(L"badalias", "alias with a path"), APPX_E_INVALID_MANIFEST, XML_PATTERN);
+    CHECK_DEPLOYMENT(REGISTER(L"samealias", "alias used twice"), APPX_E_INVALID_MANIFEST, XML_DUPLICATE);
+
+    CreateDirectoryW(Common, NULL);
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\lntalias 2.exe", Common);
+    WriteBytes(Path, "file", 4);
+    CHECK_DEPLOYMENT(REGISTER(L"alias", "package with aliases"), S_OK, S_OK);
+    CheckAlias(Common, L"lntalias1.exe", LOOSE_FAMILY, L"alias", __LINE__);
+    CheckAlias(Common, L"lntalias 2.exe", LOOSE_FAMILY, L"alias", __LINE__);
+    CheckAlias(Own, L"lntalias1.exe", LOOSE_FAMILY, L"alias", __LINE__);
+    CheckAlias(Own, L"lntalias 2.exe", LOOSE_FAMILY, L"alias", __LINE__);
+
+    CHECK_DEPLOYMENT(REGISTER(L"aliasother", "alias of another package"), S_OK, S_OK);
+    CheckAlias(Common, L"lntalias1.exe", LOOSE_FAMILY, L"alias", __LINE__);
+    CheckAlias(Other, L"lntalias1.exe", ALIAS_OTHER_FAMILY, L"aliasother", __LINE__);
+    CHECK_DEPLOYMENT(REMOVE(ALIAS_OTHER L"_1.0.0.0_neutral__3m4fkjhr2ab88", "remove the other package"), S_OK, S_OK);
+    CheckAlias(Common, L"lntalias1.exe", LOOSE_FAMILY, L"alias", __LINE__);
+    ok(GetFileAttributesW(Other) == INVALID_FILE_ATTRIBUTES, "%ls was kept\n", Other);
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\lntalias1.exe", Common);
+    ok(DeleteFileW(Path), "Deleting %ls failed, error %lu\n", Path, GetLastError());
+    CHECK_DEPLOYMENT(REGISTER(L"alias", "aliases again"), S_OK, S_OK);
+    CheckAlias(Common, L"lntalias1.exe", LOOSE_FAMILY, L"alias", __LINE__);
+
+    File = OpenAlias(Path, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    CHECK_DEPLOYMENT(REGISTER(L"alias2", "fewer aliases while one is open"), S_OK, S_OK);
+    CloseHandle(File);
+    CheckAlias(Common, L"lntalias1.exe", LOOSE_FAMILY, L"alias2", __LINE__);
+    CheckAlias(Own, L"lntalias1.exe", LOOSE_FAMILY, L"alias2", __LINE__);
+    CheckAlias(Common, L"lntalias 2.exe", NULL, NULL, __LINE__);
+    CheckAlias(Own, L"lntalias 2.exe", NULL, NULL, __LINE__);
+
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_V2, "remove the aliases"), S_OK, S_OK);
+    CheckAlias(Common, L"lntalias1.exe", NULL, NULL, __LINE__);
+    ok(GetFileAttributesW(Own) == INVALID_FILE_ATTRIBUTES, "%ls was kept\n", Own);
+
+    CHECK_DEPLOYMENT(REGISTER(L"aliasupper", "alias in upper case"), S_OK, S_OK);
+    CHECK_DEPLOYMENT(REGISTER(L"aliaslower", "alias in lower case"), S_OK, S_OK);
+    CheckAlias(Common, L"lntalias\x00E9.exe", LOOSE_FAMILY, L"aliaslower", __LINE__);
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_V2, "remove the alias in lower case"), S_OK, S_OK);
+    CheckAlias(Common, L"lntalias\x00E9.exe", NULL, NULL, __LINE__);
+
+    CHECK_DEPLOYMENT(REGISTER(L"alias", "aliases to keep open"), S_OK, S_OK);
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\lntalias1.exe", Common);
+    File = OpenAlias(Path, FILE_SHARE_READ);
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\lntalias 2.exe", Common);
+    Dropped = OpenAlias(Path, FILE_SHARE_READ);
+    CHECK_DEPLOYMENT(REGISTER(L"alias2", "update while the aliases are open"), S_OK, S_OK);
+    CloseHandle(Dropped);
+    CloseHandle(File);
+    CheckAlias(Common, L"lntalias 2.exe", LOOSE_FAMILY, L"alias", __LINE__);
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_V2, "remove after the update"), S_OK, S_OK);
+    ok(DeleteFileW(Path) || GetLastError() == ERROR_FILE_NOT_FOUND, "Deleting %ls failed, error %lu\n", Path, GetLastError());
+
+    CHECK_DEPLOYMENT(REGISTER(L"alias2", "alias before none"), S_OK, S_OK);
+    CHECK_DEPLOYMENT(REGISTER(L"noalias", "no alias left"), S_OK, S_OK);
+    CheckAlias(Common, L"lntalias1.exe", NULL, NULL, __LINE__);
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_NAME L"_3.0.0.0_neutral__3m4fkjhr2ab88", "remove the package without aliases"), S_OK, S_OK);
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\lntalias 2.exe", Common);
+    WriteBytes(Path, "file", 4);
+    ok(SetFileAttributesW(Path, FILE_ATTRIBUTE_READONLY), "SetFileAttributesW failed, error %lu\n", GetLastError());
+    CHECK_DEPLOYMENT(REGISTER(L"alias", "read-only file in the way"), WIN32_HR(ERROR_INSTALL_REGISTRATION_FAILURE), E_ACCESSDENIED);
+    CheckAlias(Common, L"lntalias1.exe", NULL, NULL, __LINE__);
+    ok(GetFileAttributesW(Path) == FILE_ATTRIBUTE_READONLY, "%ls has the attributes %#lx\n", Path, GetFileAttributesW(Path));
+    SetFileAttributesW(Path, FILE_ATTRIBUTE_NORMAL);
+    ok(DeleteFileW(Path), "Deleting %ls failed, error %lu\n", Path, GetLastError());
+
+    CHECK_DEPLOYMENT(REGISTER(L"alias2", "alias that is kept open"), S_OK, S_OK);
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\lntalias1.exe", Common);
+    File = OpenAlias(Path, FILE_SHARE_READ | FILE_SHARE_WRITE);
+    CHECK_DEPLOYMENT(REMOVE(LOOSE_V2, "remove while the alias is open"), S_OK, S_OK);
+    CloseHandle(File);
+    CheckAlias(Common, L"lntalias1.exe", LOOSE_FAMILY, L"alias2", __LINE__);
+    CHECK_DEPLOYMENT(REGISTER(L"aliasother", "alias of a package that is gone"), S_OK, S_OK);
+    CheckAlias(Common, L"lntalias1.exe", ALIAS_OTHER_FAMILY, L"aliasother", __LINE__);
+    CHECK_DEPLOYMENT(REMOVE(ALIAS_OTHER L"_1.0.0.0_neutral__3m4fkjhr2ab88", "remove the other package again"), S_OK, S_OK);
+    CheckAlias(Common, L"lntalias1.exe", NULL, NULL, __LINE__);
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\lntalias1.exe", Own);
+    DeleteFileW(Path);
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\lntalias 2.exe", Own);
+    DeleteFileW(Path);
+    RemoveDirectoryW(Own);
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\lntalias 2.exe", Common);
+    DeleteFileW(Path);
+    RemoveLooseRoot();
+
+Done:
+    if (Manager)
+        IPackageManager_Release(Manager);
+}
+
+static void
 TestAssociations(
     _In_ IInspectable *Instance)
 {
@@ -2661,6 +2841,7 @@ START_TEST(PackageManager)
         TestLoosePackages(Instance, StandardUser);
         TestLaunch(Instance);
         TestAssociations(Instance);
+        TestAliases(Instance);
         if (!StandardUser && IsAdministrator())
             TestTwoAccounts(Instance);
 

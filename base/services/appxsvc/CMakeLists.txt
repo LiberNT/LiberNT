@@ -4,6 +4,7 @@ add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/appxsvc.idl)
 spec2def(appxsvc.dll appxsvc.spec)
 
 add_library(appxsvc MODULE
+    aliases.c
     appxsvc.c
     deploy.c
     extensions.c
