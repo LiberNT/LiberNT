@@ -20,9 +20,12 @@ static BOOL RunDxDiag(PCWSTR Arguments, PCWSTR Directory, PCWSTR File)
     HANDLE hFile;
     BOOL Exited;
 
-    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s%s", Directory, File);
-    DeleteFileW(Path);
-    StringCchPrintfW(Command, ARRAYSIZE(Command), L"dxdiag.exe %s", Arguments);
+    if (FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s", Directory, File)) ||
+        FAILED(StringCchPrintfW(Command, ARRAYSIZE(Command), L"dxdiag.exe %s", Arguments)))
+    {
+        ok(FALSE, "%S: the path is too long\n", Arguments);
+        return FALSE;
+    }
     if (!CreateProcessW(NULL, Command, NULL, NULL, FALSE, 0, NULL, Directory, &StartupInfo, &Process))
     {
         ok(FALSE, "%S: CreateProcessW failed with error %lu\n", Arguments, GetLastError());
@@ -47,7 +50,7 @@ static BOOL RunDxDiag(PCWSTR Arguments, PCWSTR Directory, PCWSTR File)
     ok(ReadFile(hFile, Data, sizeof(Data) - 1, &Length, NULL), "%S: ReadFile failed\n", Arguments);
     Data[Length] = 0;
     CloseHandle(hFile);
-    DeleteFileW(Path);
+    ok(DeleteFileW(Path), "%S: DeleteFileW failed with error %lu\n", Arguments, GetLastError());
     return TRUE;
 }
 
@@ -115,20 +118,43 @@ static void CheckXml(PCSTR Computer)
     ok(strstr(Data, "</DxDiag>") != NULL, "the XML does not end\n");
 }
 
+static BOOL CreateTestDirectory(PWSTR Directory, UINT Size)
+{
+    WCHAR Temp[MAX_PATH];
+    DWORD Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+
+    if (!Length || Length >= ARRAYSIZE(Temp) ||
+        FAILED(StringCchPrintfW(Directory, Size, L"%slnt dxdiag %lx %lx", Temp, GetCurrentProcessId(),
+                                GetTickCount())))
+    {
+        ok(FALSE, "no path for the test directory\n");
+        return FALSE;
+    }
+    if (!CreateDirectoryW(Directory, NULL))
+    {
+        ok(FALSE, "CreateDirectoryW failed with error %lu\n", GetLastError());
+        return FALSE;
+    }
+    return TRUE;
+}
+
 START_TEST(Report)
 {
-    WCHAR Directory[MAX_PATH], Arguments[MAX_PATH + 16];
+    WCHAR Directory[MAX_PATH], Arguments[MAX_PATH + 32];
     CHAR Computer[MAX_COMPUTERNAME_LENGTH + 1];
     DWORD Size = ARRAYSIZE(Computer);
 
     GetComputerNameA(Computer, &Size);
-    GetTempPathW(ARRAYSIZE(Directory), Directory);
-    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"/t %slntdxdiag.txt", Directory);
-    if (!RunDxDiag(Arguments, Directory, L"lntdxdiag.txt"))
+    if (!CreateTestDirectory(Directory, ARRAYSIZE(Directory)))
         return;
-    CheckText(Computer);
-    if (RunDxDiag(L"/whql:off /t lntdxdiag", Directory, L"lntdxdiag.txt"))
+    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"/t \"%s\\report.txt\"", Directory);
+    if (RunDxDiag(Arguments, Directory, L"report.txt"))
+    {
         CheckText(Computer);
-    if (RunDxDiag(L"/x lntdxdiag.xml", Directory, L"lntdxdiag.xml"))
-        CheckXml(Computer);
+        if (RunDxDiag(L"/whql:off /t report", Directory, L"report.txt"))
+            CheckText(Computer);
+        if (RunDxDiag(L"/x report.xml", Directory, L"report.xml"))
+            CheckXml(Computer);
+    }
+    ok(RemoveDirectoryW(Directory), "RemoveDirectoryW failed with error %lu\n", GetLastError());
 }
