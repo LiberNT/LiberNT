@@ -478,6 +478,46 @@ WaitForWorkArea(HWND Wnd, const RECT *Before)
     ok(GetMainWorkArea(&Work) || EqualRect(&Work, Before), "the work area is %s, it was %s\n", wine_dbgstr_rect(&Work), wine_dbgstr_rect(Before));
 }
 
+/* A display that is off lists the modes of the monitor that is connected to it now, and stays off */
+static void
+TestModesWhileOff(PCSTR When, UINT Width, UINT Height)
+{
+    DEV_BROADCAST_DEVICEINTERFACE_W Filter = { sizeof(Filter), DBT_DEVTYP_DEVICEINTERFACE };
+    DISPLAY_DEVICEW Device;
+    HDEVNOTIFY Notify;
+    DEVMODEW Mode;
+    ULONG Count, Sized = 0;
+    HWND Wnd;
+    MSG Msg;
+
+    Wnd = CreateWindowExW(0, L"STATIC", L"DisplayReturn", WS_POPUP, 0, 0, 10, 10, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    SetWindowLongPtrW(Wnd, GWLP_WNDPROC, (LONG_PTR)ArrivalProc);
+    Filter.dbcc_classguid = GUID_DEVINTERFACE_MONITOR;
+    Notify = RegisterDeviceNotificationW(Wnd, &Filter, DEVICE_NOTIFY_WINDOW_HANDLE);
+    ok(Notify != NULL, "%s: RegisterDeviceNotificationW failed with %lu\n", When, GetLastError());
+    g_MonitorArrived = FALSE;
+    if (Notify && PlugRemoteMonitor(Width, Height))
+    {
+        while (!g_MonitorArrived && GetMessageW(&Msg, NULL, 0, 0) > 0)
+            DispatchMessageW(&Msg);
+        ok(FindRemoteDisplay(&Device), "%s: the display is not listed\n", When);
+        ok(!(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP), "%s: %ls came on by itself\n", When, Device.DeviceName);
+        for (Count = 0;; Count++)
+        {
+            ZeroMemory(&Mode, sizeof(Mode));
+            Mode.dmSize = sizeof(Mode);
+            if (!EnumDisplaySettingsW(Device.DeviceName, Count, &Mode))
+                break;
+            Sized += Mode.dmPelsWidth == Width && Mode.dmPelsHeight == Height;
+        }
+        ok(Sized != 0, "%s: %ls lists %lu modes, none is %ux%u\n", When, Device.DeviceName, Count, Width, Height);
+        ok(!RemoteDisplayOnDesktop(&Device), "%s: %ls is on after its modes were listed\n", When, Device.DeviceName);
+    }
+    if (Notify)
+        UnregisterDeviceNotification(Notify);
+    DestroyWindow(Wnd);
+}
+
 START_TEST(DisplayReturn)
 {
     RECT Work;
@@ -533,7 +573,19 @@ START_TEST(DisplayReturn)
         Mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
         ChangeDisplaySettingsExW(Device.DeviceName, &Mode, NULL, CDS_UPDATEREGISTRY, NULL);
     }
-    SwDeviceClose(Remote);
+    if (Result == DISP_CHANGE_SUCCESSFUL)
+    {
+        ok(!RemoteDisplayOnDesktop(&Device), "%ls stays on the desktop\n", Device.DeviceName);
+        if (PlugRemoteMonitor(0, 0))
+            TestModesWhileOff("another monitor", 1440, 912);
+        SwDeviceClose(Remote);
+        Remote = CreateRemoteDisplay();
+        ok(Remote != NULL, "the adapter did not start again\n");
+        if (Remote)
+            TestModesWhileOff("the adapter started again", REMOTE_WIDTH, REMOTE_HEIGHT);
+    }
+    if (Remote)
+        SwDeviceClose(Remote);
     WaitForWorkArea(Wnd, &Work);
     DestroyWindow(Wnd);
 }

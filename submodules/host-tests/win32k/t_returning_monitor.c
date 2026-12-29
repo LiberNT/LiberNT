@@ -1313,6 +1313,68 @@ static VOID TestStoredPlaces(VOID)
     CheckNothingHeld();
 }
 
+/* Settings that are only stored need the output of the display just when its device lists nothing without it */
+static VOID TestStoreOnly(VOID)
+{
+    ULONG Changes, Lists;
+    LONG Held;
+
+    for (Lists = 0; Lists < 2; Lists++)
+    {
+        ListsWhileOff = Lists != 0;
+        Start(2);
+        SetLost(2);
+        Lost[1] = FALSE;
+        Changes = ListRefreshes[1];
+        HOST_CHECK(ChangeSecond(CDS_NORESET | CDS_TEST, 1360) == (Lists ? DISP_CHANGE_SUCCESSFUL : DISP_CHANGE_BADMODE));
+        HOST_CHECK_MSG(ListRefreshes[1] == Changes, "a test of the settings reads the modes again");
+        Changes = SourceChanges[1];
+        Held = HostPoolAllocations - HostPoolFrees;
+        HOST_CHECK(ChangeSecond(CDS_NORESET, 1360) == DISP_CHANGE_SUCCESSFUL);
+        HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Held, "store only, lists while off %u: a mode is not freed", Lists);
+        CheckDesktop("settings that are only stored", 1);
+        HOST_CHECK_MSG(SourceChanges[1] - Changes == (Lists ? 0 : 2) && !SourceOn[1], "store only, lists while off %u: the source was set %u times",
+                       Lists, SourceChanges[1] - Changes);
+        HOST_CHECK(ChangeSecond(CDS_NORESET, 1111) == DISP_CHANGE_BADMODE);
+        Changes = SourceChanges[1];
+        HOST_CHECK(ChangeSecond(0, 1360) == DISP_CHANGE_SUCCESSFUL);
+        CheckDesktop("after the settings were stored", 3);
+        HOST_CHECK_MSG(SourceOn[1] && SourceChanges[1] != Changes, "a change that applies leaves the source off");
+        Changes = ListRefreshes[1];
+        HOST_CHECK(ChangeSecond(CDS_NORESET, 1360) == DISP_CHANGE_SUCCESSFUL);
+        HOST_CHECK_MSG(ListRefreshes[1] == Changes, "the modes of a display that is on are read again");
+    }
+    ListsWhileOff = FALSE;
+}
+
+NTSTATUS NTAPI EngpCaptureListedMode(PGRAPHICS_DEVICE pGraphicsDevice, ULONG iModeNum, BOOL bAllOrientations, DWORD dmOrientation, PDEVMODEW *ppdm)
+{
+    return iModeNum < pGraphicsDevice->cDevModes ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER_2;
+}
+
+/* A program that lists the modes of a display that is off gets the ones it has now, and one list from its start to its end */
+static VOID TestListModes(VOID)
+{
+    const ULONG Count = ModeCounts[1];
+    UNICODE_STRING Name;
+    PDEVMODEW Mode;
+
+    ListsWhileOff = TRUE;
+    Start(2);
+    SetLost(2);
+    Lost[1] = FALSE;
+    RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    ModeCounts[1] = 1;
+    HOST_CHECK(UserEnumDisplaySettings(&Name, 0, &Mode, 0) == STATUS_SUCCESS);
+    HOST_CHECK(UserEnumDisplaySettings(&Name, 1, &Mode, 0) == STATUS_INVALID_PARAMETER_2);
+    ModeCounts[1] = 2;
+    HOST_CHECK(UserEnumDisplaySettings(&Name, 1, &Mode, 0) == STATUS_INVALID_PARAMETER_2);
+    HOST_CHECK(UserEnumDisplaySettings(&Name, 0, &Mode, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(UserEnumDisplaySettings(&Name, 1, &Mode, 0) == STATUS_SUCCESS, "the list from before is still used");
+    ModeCounts[1] = Count;
+    ListsWhileOff = FALSE;
+}
+
 int main(void)
 {
     ULONG i, Change, First;
@@ -1365,6 +1427,8 @@ int main(void)
     TestDuplicateFreed();
     TestKeptOff();
     TestTrial();
+    TestStoreOnly();
+    TestListModes();
     ForgetLayouts();
     TestSharedPlace();
     TestSharedMainPlace(FALSE);
