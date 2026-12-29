@@ -105,6 +105,7 @@ list(APPEND SOURCE
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
+    TextAdvance.c
     TextOutRows.c
     SymbolFont.c
     TextTransform.c

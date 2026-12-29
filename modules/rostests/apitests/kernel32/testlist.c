@@ -127,6 +127,7 @@ extern void func_DateTimeFormatFlags(void);
 extern void func_EnumDateTimeFormats(void);
 extern void func_EnumSystemCodePages(void);
 extern void func_EventLogMessages(void);
+extern void func_ExpandEnvironmentStrings(void);
 extern void func_FindActCtxSectionStringW(void);
 extern void func_FileStorageInfo(void);
 extern void func_FileIoOverlappedRange(void);
@@ -335,6 +336,7 @@ extern void func_WaitFileHandle(void);
 extern void func_WaitForMultipleObjects(void);
 extern void func_WakeIdleProcessor(void);
 extern void func_WorkItemException(void);
+extern void func_WorkItemLoaderLock(void);
 extern void func_WerRegisterFile(void);
 extern void func_WerRegistration(void);
 extern void func_WerCrashPrompt(void);
@@ -495,6 +497,7 @@ const struct test winetest_testlist[] =
     { "EnumDateTimeFormats",         func_EnumDateTimeFormats },
     { "EnumSystemCodePages",         func_EnumSystemCodePages },
     { "EventLogMessages",            func_EventLogMessages },
+    { "ExpandEnvironmentStrings",    func_ExpandEnvironmentStrings },
     { "FindActCtxSectionStringW",    func_FindActCtxSectionStringW },
     { "FileStorageInfo",             func_FileStorageInfo },
     { "FileIoOverlappedRange",       func_FileIoOverlappedRange },
@@ -701,6 +704,7 @@ const struct test winetest_testlist[] =
     { "WaitForMultipleObjects",      func_WaitForMultipleObjects },
     { "WakeIdleProcessor",           func_WakeIdleProcessor },
     { "WorkItemException",           func_WorkItemException },
+    { "WorkItemLoaderLock",          func_WorkItemLoaderLock },
     { "WerRegisterFile",             func_WerRegisterFile },
     { "WerRegistration",             func_WerRegistration },
     { "WerCrashPrompt",              func_WerCrashPrompt },
