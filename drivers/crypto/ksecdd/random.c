@@ -268,6 +268,13 @@ KsecReadMachineSpecificCounters(
         __asm__ volatile("mftb %0" : "=r"(TimeBase));
         *MachineSpecificCounters = TimeBase;
     }
+#elif defined(_M_ALPHA)
+    {
+        ULONG64 CycleCounter;
+
+        __asm__ volatile("rpcc %0" : "=r"(CycleCounter));
+        *MachineSpecificCounters = (ULONG)CycleCounter;
+    }
 #else
     #error Implement me!
 #endif

@@ -23,7 +23,7 @@ KdpSendFileIo(
     DBGKD_FILE_IO Request = *FileIo;
     ULONG Length;
     KDSTATUS Status;
-    BOOLEAN Enable;
+    KI_INTERRUPT_STATE Enable;
 
     Enable = KdEnterDebugger(NULL, NULL);
     if (KiHasFreezeFailure())
