@@ -1159,6 +1159,10 @@ DxgkpAcquirePostDisplayOwnership(
     _Out_opt_ PDXGK_DISPLAY_OWNERSHIP_FLAGS Flags);
 
 static BOOLEAN
+DxgkpIsPostDisplayDevice(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+static BOOLEAN
 DxgkpShouldRegisterDisplayBridge(
     _In_ PDXGKRNL_ADAPTER Claimant)
 {
@@ -1166,6 +1170,7 @@ DxgkpShouldRegisterDisplayBridge(
     PDXGKRNL_ADAPTER Owner;
     BOOLEAN RegisterDisplayBridge;
     BOOLEAN TakeOverFromFallback;
+    BOOLEAN ClaimantOwnsFramebuffer;
 
     PAGED_CODE();
 
@@ -1175,6 +1180,8 @@ DxgkpShouldRegisterDisplayBridge(
         return TRUE;
     }
 
+    ClaimantOwnsFramebuffer = DxgkpIsPostDisplayDevice(Claimant);
+
     (VOID)KeWaitForSingleObject(&g_PostDisplayOwnershipMutex,
                                 Executive,
                                 KernelMode,
@@ -1183,6 +1190,12 @@ DxgkpShouldRegisterDisplayBridge(
 
     Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
     RegisterDisplayBridge = (Owner == NULL || Owner == Claimant);
+    if (Owner == NULL && ClaimantOwnsFramebuffer)
+    {
+        /* A miniport need not announce itself: a fallback that starts later has to find the owner */
+        DxgkpSetPostDisplayOwner(Claimant);
+        ASSERT(DxgkpIsPostDisplayOwner(Claimant));
+    }
     /*
      * The basic-display fallback is root-enumerated and starts before any PCI
      * display adapter, so it claims the POST framebuffer first every time.  It
