@@ -589,14 +589,24 @@ void Stage::DrawCrop(UI &ui, Document &document)
             m_FromX = x;
             m_FromY = y;
             CopyMemory(m_Start, crop, sizeof(m_Start));
-            if (m_Grip >= 0)
-                document.Edit.Mark();
+            if (m_Grip < 0 || (m_Grip == 4 && crop[2] - crop[0] == 1 && crop[3] - crop[1] == 1))
+            {
+                m_Start[0] = m_Start[2] = Clamp(x, 0.0f, 1.0f);
+                m_Start[1] = m_Start[3] = Clamp(y, 0.0f, 1.0f);
+                m_Grip = 3;
+            }
+            document.Edit.Mark();
         }
-        else if (m_Grip >= 0 && (x != m_FromX || y != m_FromY))
+        else if (x != m_FromX || y != m_FromY)
         {
             float next[4];
             CopyMemory(next, m_Start, sizeof(next));
             MoveCorners(next, m_Start, m_Grip, x - m_FromX, y - m_FromY);
+            for (int i = 0; i < 2; i++)
+            {
+                if (next[i] > next[i + 2])
+                    std::swap(next[i], next[i + 2]);
+            }
             if (next[2] - next[0] >= 0.05f && next[3] - next[1] >= 0.05f && memcmp(next, crop, sizeof(next)))
             {
                 CopyMemory(crop, next, sizeof(next));

@@ -62,6 +62,26 @@ static void TestSpeedSlider(Desk &desk)
     ok(desk.m_Document.Edit.Undo() && clips[0].Speed == 1, "One undo leaves the speed %f\n", clips[0].Speed);
 }
 
+static void TestCrop(Desk &desk)
+{
+    const float *crop = desk.m_Document.Edit.Now.Crop;
+    RECT client;
+    int middle;
+
+    desk.m_Stage.Tool = Tool::Crop;
+    UpdateWindow(desk.Handle());
+    GetClientRect(desk.Handle(), &client);
+    middle = (client.right - 224 + 36) / 2;
+    desk.Drag(middle - 50, 150, middle + 50, 220);
+    ok(crop[0] > 0.2f && crop[2] < 0.8f && crop[0] < crop[2], "The crop goes from %f to %f across\n", crop[0], crop[2]);
+    ok(crop[1] > 0 && crop[3] < 1 && crop[1] < crop[3], "The crop goes from %f to %f down\n", crop[1], crop[3]);
+    ok(desk.m_Document.Edit.Undo() && crop[0] == 0 && crop[2] == 1, "The undo leaves %f to %f\n", crop[0], crop[2]);
+    desk.Drag(middle + 50, 220, middle - 50, 150);
+    ok(crop[0] > 0.2f && crop[2] < 0.8f && crop[0] < crop[2], "Backwards it goes from %f to %f across\n", crop[0], crop[2]);
+    ok(desk.m_Document.Edit.Undo(), "Nothing to undo\n");
+    desk.m_Stage.Tool = Tool::Select;
+}
+
 static void TestVoiceBlock(Desk &desk)
 {
     Edit &edit = desk.m_Document.Edit;
@@ -115,6 +135,7 @@ START_TEST(Studio)
         desk.m_Document.Edit.Split(20);
         desk.m_Document.Edit.Split(40);
         TestSpeedSlider(desk);
+        TestCrop(desk);
         TestVoiceBlock(desk);
         desk.m_Document.Edit.Forget();
         desk.m_Document.Close();
