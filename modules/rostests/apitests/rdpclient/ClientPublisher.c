@@ -49,6 +49,7 @@ typedef struct SEEN
     LRESULT FirstDefault;
     POINT Center;
     POINT AreaCenter;
+    int AreaHeight;
     int ExpandedFocus;
     BOOL DetailsVisible;
     WCHAR DetailsClass[32];
@@ -175,6 +176,7 @@ static void RecordPlacement(HWND window)
     Seen.Center.y = (rect.top + rect.bottom) / 2;
     Seen.AreaCenter.x = (area.left + area.right) / 2;
     Seen.AreaCenter.y = (area.top + area.bottom) / 2;
+    Seen.AreaHeight = area.bottom - area.top;
     Seen.FirstFocus = GetDlgCtrlID(GetFocus());
     Seen.FirstDefault = SendMessageW(window, DM_GETDEFID, 0, 0);
     Seen.DetailsVisible = Visible(window, IDC_PUB_DETAILS);
@@ -407,12 +409,15 @@ static void TestPrompt(void)
     ok(LOWORD(all.FirstDefault) == IDOK, "The default button is %u\n", LOWORD(all.FirstDefault));
     ok(all.FirstFocus == IDCANCEL, "The focus starts on %d\n", all.FirstFocus);
     ok(all.ExpandedFocus == IDC_PUB_DETAILS, "The details leave the focus on %d\n", all.ExpandedFocus);
-    ok(abs(all.Center.x - all.AreaCenter.x) <= 1 && abs(all.Center.y - all.AreaCenter.y) <= 1,
+    if (all.ExpandedHeight > all.AreaHeight)
+        skip("The whole dialog is %d high, the screen has only %d\n", all.ExpandedHeight, all.AreaHeight);
+    ok(abs(all.Center.x - all.AreaCenter.x) <= 1 &&
+       (all.ExpandedHeight > all.AreaHeight || abs(all.Center.y - all.AreaCenter.y) <= 1),
        "The dialog is centred on %ld,%ld, not %ld,%ld\n", all.Center.x, all.Center.y, all.AreaCenter.x,
        all.AreaCenter.y);
     ExpectBanner(all.IconCorner, all.BesideIcon);
     ok(!wcscmp(all.DetailsClass, TOOLBARCLASSNAMEW), "The details control is a %ls\n", all.DetailsClass);
-    ok(all.DetailsButtons == 1, "The details toolbar has %Id buttons\n", all.DetailsButtons);
+    ok(all.DetailsButtons == 1, "The details toolbar has %ld buttons\n", (long)all.DetailsButtons);
     ok(all.Fonts > 0, "No control has a font\n");
     ok(all.OtherFonts == 0, "%d of %d controls use %ls %ld, not the message font\n", all.OtherFonts, all.Fonts,
        all.OtherFace, all.OtherHeight);
