@@ -380,7 +380,7 @@ float SoundInput::Level()
 }
 
 Recorder::Recorder() : m_Notify(NULL), m_Message(0), m_Thread(NULL), m_State((LONG)State::Idle), m_Elapsed(0),
-    m_Result(S_OK), m_Frame(-1), m_Written(0), m_ClickEnd(0), m_ClickButtons(0), m_KeyWindow(NULL)
+    m_Result(S_OK), m_Frame(-1), m_Written(0), m_ClickEnd(0), m_ClickButtons(0), m_InputWindow(NULL), m_Held(0), m_Clicked(0)
 {
     ULONG size = 0, fragment = 0;
 
@@ -579,7 +579,6 @@ void Recorder::DrawPointer(int frame)
 {
     CURSORINFO info = { sizeof(info) };
     PointerState state = { frame, 0, 0, -1, 0 };
-    int down = 0;
     Box area;
 
     if (GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING) && info.hCursor)
@@ -590,16 +589,10 @@ void Recorder::DrawPointer(int frame)
         if (state.X > -64 && state.Y > -64 && state.X < m_Picture.Width + 64 && state.Y < m_Picture.Height + 64)
             state.Shape = ShapeFor(info.hCursor);
     }
-    for (int i = 0; i < 3; i++)
-    {
-        SHORT key = GetAsyncKeyState(i ? i == 1 ? VK_RBUTTON : VK_MBUTTON : VK_LBUTTON);
-        if (key < 0 || (key & 1))
-            down |= 1 << i;
-    }
-    if (down)
+    if (m_Clicked)
     {
         m_ClickEnd = frame + (int)m_Settings.Rate / 4;
-        m_ClickButtons = down;
+        m_ClickButtons = m_Clicked;
     }
     if (state.Shape >= 0 && frame <= m_ClickEnd)
         state.Buttons = m_ClickButtons;
@@ -630,26 +623,31 @@ void Recorder::DrawPointer(int frame)
     DrawShape(m_Picture, m_Shapes[(size_t)state.Shape], state.X, state.Y, 1);
 }
 
-void Recorder::WatchKeys(bool watch)
+void Recorder::Watch(bool watch)
 {
-    RAWINPUTDEVICE device = { HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_KEYBOARD, watch ? RIDEV_INPUTSINK : RIDEV_REMOVE, NULL };
+    RAWINPUTDEVICE devices[] =
+    {
+        { HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_MOUSE, watch ? RIDEV_INPUTSINK : RIDEV_REMOVE, NULL },
+        { HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_KEYBOARD, watch ? RIDEV_INPUTSINK : RIDEV_REMOVE, NULL }
+    };
 
     if (watch)
     {
         ZeroMemory(m_KeyDown, sizeof(m_KeyDown));
-        m_KeyWindow = CreateWindowExW(0, L"Static", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
-        device.hwndTarget = m_KeyWindow;
+        m_Held = m_Clicked = 0;
+        m_InputWindow = CreateWindowExW(0, L"Static", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+        devices[0].hwndTarget = devices[1].hwndTarget = m_InputWindow;
     }
-    if (m_KeyWindow)
-        RegisterRawInputDevices(&device, 1, sizeof(device));
-    if (!watch && m_KeyWindow)
+    if (m_InputWindow)
+        RegisterRawInputDevices(devices, m_Settings.Keys ? 2 : 1, sizeof(devices[0]));
+    if (!watch && m_InputWindow)
     {
-        DestroyWindow(m_KeyWindow);
-        m_KeyWindow = NULL;
+        DestroyWindow(m_InputWindow);
+        m_InputWindow = NULL;
     }
 }
 
-bool Recorder::ReadKeys(wchar_t *text, size_t length)
+bool Recorder::ReadInput(wchar_t *text, size_t length)
 {
     static const struct { int Key; const wchar_t *Name; } Modifiers[] =
     {
@@ -658,7 +656,8 @@ bool Recorder::ReadKeys(wchar_t *text, size_t length)
     bool pressed = false;
     MSG message;
 
-    while (m_KeyWindow && PeekMessageW(&message, m_KeyWindow, WM_INPUT, WM_INPUT, PM_REMOVE))
+    m_Clicked = m_Held;
+    while (m_InputWindow && PeekMessageW(&message, m_InputWindow, WM_INPUT, WM_INPUT, PM_REMOVE))
     {
         RAWINPUT raw = { { 0 } };
         UINT size = sizeof(raw);
@@ -667,6 +666,19 @@ bool Recorder::ReadKeys(wchar_t *text, size_t length)
         bool plain = (key >= '0' && key <= 'Z') || (key >= VK_NUMPAD0 && key <= VK_DIVIDE) || key == VK_SPACE;
         wchar_t name[32] = { (wchar_t)key };
         DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
+        if (good && raw.header.dwType == RIM_TYPEMOUSE)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                if (raw.data.mouse.usButtonFlags & (RI_MOUSE_LEFT_BUTTON_DOWN << 2 * i))
+                {
+                    m_Held |= 1 << i;
+                    m_Clicked |= 1 << i;
+                }
+                if (raw.data.mouse.usButtonFlags & (RI_MOUSE_LEFT_BUTTON_UP << 2 * i))
+                    m_Held &= ~(1 << i);
+            }
+        }
         if (!good || raw.header.dwType != RIM_TYPEKEYBOARD || key >= (int)ARRAYSIZE(m_KeyDown))
             continue;
         bool down = !(raw.data.keyboard.Flags & RI_KEY_BREAK), fresh = down && !m_KeyDown[key];
@@ -692,15 +704,6 @@ bool Recorder::ReadKeys(wchar_t *text, size_t length)
 
 void Recorder::DrawKeys(int frame)
 {
-    TitleMark mark;
-
-    ZeroMemory(&mark, sizeof(mark));
-    mark.Frame = frame;
-    if (ReadKeys(mark.Text, ARRAYSIZE(mark.Text)))
-    {
-        m_Keys = mark;
-        m_Side.Add(ChunkType::Keys, &mark, sizeof(mark), NULL, 0);
-    }
     if (!m_Keys.Text[0] || frame > m_Keys.Frame + KeyFrames((int)m_Settings.Rate))
         return;
     KeepUnder(1, frame, Intersect(KeyBox(m_Canvas, m_Picture.Width, m_Picture.Height, m_Keys.Text), m_Picture.Bounds()));
@@ -723,7 +726,8 @@ void Recorder::NoteTitle(int frame)
 void Recorder::Run()
 {
     LONGLONG origin, now, pausedAt = 0;
-    wchar_t side[MAX_PATH], ignored[64];
+    wchar_t side[MAX_PATH];
+    TitleMark keys;
     HRESULT hr;
 
     ZeroMemory(m_Adpcm, sizeof(m_Adpcm));
@@ -741,8 +745,7 @@ void Recorder::Run()
         m_Sound[1].Open(false);
     hr = m_Writer.Open(m_Path, m_Picture.Width, m_Picture.Height, m_Settings.Rate,
                        m_Settings.BitRate(m_Picture.Width, m_Picture.Height), m_Sound[0].IsOpen() || m_Sound[1].IsOpen());
-    if (m_Settings.Keys)
-        WatchKeys(true);
+    Watch(true);
     origin = Clock();
     m_Sound[0].Restart();
     m_Sound[1].Restart();
@@ -759,7 +762,7 @@ void Recorder::Run()
                 pausedAt = now;
             m_Sound[0].Pump(origin, false);
             m_Sound[1].Pump(origin, false);
-            ReadKeys(ignored, ARRAYSIZE(ignored));
+            ReadInput(keys.Text, ARRAYSIZE(keys.Text));
             Sleep(10);
             continue;
         }
@@ -783,9 +786,15 @@ void Recorder::Run()
             break;
         }
         NoteTitle(frame);
+        ZeroMemory(&keys, sizeof(keys));
+        keys.Frame = frame;
+        if (ReadInput(keys.Text, ARRAYSIZE(keys.Text)))
+        {
+            m_Keys = keys;
+            m_Side.Add(ChunkType::Keys, &keys, sizeof(keys), NULL, 0);
+        }
         DrawPointer(frame);
-        if (m_Settings.Keys)
-            DrawKeys(frame);
+        DrawKeys(frame);
         hr = m_Writer.Picture(m_Picture, frame);
         m_Frame = frame;
         m_Sound[0].Pump(origin, true);
@@ -806,7 +815,7 @@ void Recorder::Run()
                        (m_Settings.Pointer && m_Settings.Clicks ? 8 : 0);
         m_Side.Add(ChunkType::Head, &head, sizeof(head), NULL, 0);
     }
-    WatchKeys(false);
+    Watch(false);
     hr = m_Writer.Close(hr, m_Frame + 1);
     m_Sound[0].Close();
     m_Sound[1].Close();

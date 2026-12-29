@@ -115,6 +115,39 @@ static void TestShortPress(const Settings &options, WORD key, WORD scan, const w
     ok(DeleteFileW(recorder.Path()), "The recording is still open, error %lu\n", GetLastError());
 }
 
+static void TestShortClick(const Settings &options)
+{
+    Target target = { Source::Region, { 60, 60, 380, 240 }, NULL };
+    INPUT click[2];
+    Recorder recorder;
+    LONGLONG pressed;
+    int seen = 0;
+    POINT old;
+    Film film;
+
+    ZeroMemory(click, sizeof(click));
+    click[0].type = click[1].type = INPUT_MOUSE;
+    click[0].mi.dwFlags = MOUSEEVENTF_MIDDLEDOWN;
+    click[1].mi.dwFlags = MOUSEEVENTF_MIDDLEUP;
+    GetCursorPos(&old);
+    SetCursorPos(60 + 160, 60 + 90);
+    ok(recorder.Start(target, options, NULL, 0), "The recording did not start\n");
+    WaitForFrames(recorder, 0);
+    pressed = recorder.Elapsed();
+    ok(SendInput(2, click, sizeof(click[0])) == 2, "SendInput failed, error %lu\n", GetLastError());
+    GetAsyncKeyState(VK_MBUTTON);
+    WaitForFrames(recorder, pressed + 3 * Second / options.Rate);
+    recorder.Stop();
+    recorder.Wait();
+    SetCursorPos(old.x, old.y);
+    ok(film.Open(recorder.Path()), "It does not open\n");
+    for (size_t i = 0; i < film.Pointers.size(); i++)
+        seen |= film.Pointers[i].Buttons;
+    ok(seen == 4, "The click shows as %d\n", seen);
+    film.Close();
+    ok(DeleteFileW(recorder.Path()), "The recording is still open, error %lu\n", GetLastError());
+}
+
 START_TEST(Recording)
 {
     static const int sizes[][2] = { { 320, 180 }, { 400, 300 }, { 64, 64 } };
@@ -184,6 +217,7 @@ START_TEST(Recording)
         }
     }
     TestKeys(settings, color);
+    TestShortClick(settings);
     TestShortPress(settings, VK_F9, 0x43, L"Ctrl + F9");
     TestShortPress(settings, 'Z', 0x2C, L"Ctrl + Z");
     DestroyWindow(window);

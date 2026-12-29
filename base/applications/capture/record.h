@@ -119,8 +119,8 @@ private:
     HRESULT WriteSound(LONGLONG until);
     void KeepUnder(int layer, int frame, const Box &under);
     void DrawPointer(int frame);
-    void WatchKeys(bool watch);
-    bool ReadKeys(wchar_t *text, size_t length);
+    void Watch(bool watch);
+    bool ReadInput(wchar_t *text, size_t length);
     void DrawKeys(int frame);
     void NoteTitle(int frame);
     int ShapeFor(HCURSOR cursor);
@@ -151,7 +151,8 @@ private:
     TitleMark m_Title, m_Keys;
     ULONGLONG m_PatchHash[2];
     int m_ClickEnd, m_ClickButtons;
-    HWND m_KeyWindow;
+    HWND m_InputWindow;
+    int m_Held, m_Clicked;
     bool m_KeyDown[256];
     std::vector<Pixel> m_Clean;
     std::vector<BYTE> m_Packed, m_Workspace;
