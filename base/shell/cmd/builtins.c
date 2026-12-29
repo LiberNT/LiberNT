@@ -342,7 +342,8 @@ static BOOL WCMD_cls_help_request(const WCHAR *args)
                 return TRUE;
             if (!*option)
                 break;
-            p = option;
+            if (*option != L'"')
+                p = option;
         }
     }
     return FALSE;
