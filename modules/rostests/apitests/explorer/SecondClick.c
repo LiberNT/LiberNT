@@ -521,7 +521,7 @@ SkipOnThread(PVOID Param)
             if (Msg.hwnd == Queue->Window && Queue->Count < ARRAYSIZE(Queue->Messages))
                 Queue->Messages[Queue->Count++] = Msg.message;
         }
-        Queue->Pending = LntSkipGet(LNT_SKIP_HOOK) != NULL;
+        Queue->Pending = LntSkipPending();
     }
     SetEvent(Queue->Done);
     DestroyWindow(Queue->Window);
@@ -714,7 +714,7 @@ TestHeldPressKeepsQueue(VOID)
             ok(Threads == 1, "The thread message is seen %u times instead of 1\n", Threads);
             ok(Keys == 1, "The key is seen %u times instead of 1\n", Keys);
             ok(Released, "The release is not taken out of the queue\n");
-            ok(LntSkipGet(LNT_SKIP_HOOK) == NULL, "The hook is still waiting for the release\n");
+            ok(!LntSkipPending(), "The hook is still waiting for the release\n");
         }
     }
     if (Sent && !HeldUp)
@@ -877,7 +877,7 @@ START_TEST(SecondClickQueue)
             for (k = 0; k < Orders[j].Count && k < Count; k++)
                 ok(Left[k] == Orders[j].Unrelated[k], "%s, %s: release %u is for %p instead of %p\n", Cases[i].Name,
                    Orders[j].Kind, k + 1, Left[k], Orders[j].Unrelated[k]);
-            ok(LntSkipGet(LNT_SKIP_HOOK) == NULL, "%s, %s: the hook is still waiting for the release\n",
+            ok(!LntSkipPending(), "%s, %s: the hook is still waiting for the release\n",
                Cases[i].Name, Orders[j].Kind);
         }
     }

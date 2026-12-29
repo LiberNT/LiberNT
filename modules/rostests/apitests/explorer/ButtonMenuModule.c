@@ -19,5 +19,5 @@ __declspec(dllexport)
 BOOL WINAPI
 LntSkipPendingFromModule(VOID)
 {
-    return LntSkipGet(LNT_SKIP_HOOK) != NULL;
+    return LntSkipPending();
 }

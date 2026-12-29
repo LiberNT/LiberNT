@@ -37,62 +37,66 @@ LntButtonAt(POINT Point, RECT *Button)
 
 /* The release that LntSkipButtonPress leaves in the queue for a hook to take out as it is read. Each thread, and each
    source file that includes this, has its own: a second skip on the same thread replaces one that is still waiting. */
-enum
-{
-    LNT_SKIP_HOOK,
-    LNT_SKIP_TARGET,
-    LNT_SKIP_RELEASE,
-    LNT_SKIP_FIELDS
-};
+/* FIXME: a module that unloads with a hook still installed leaves the hook pointing into unloaded code; nothing pins the module */
+/* FIXME: an entry of a thread that exits with its hook installed stays in use until that thread ID skips again */
+/* FIXME: when every entry is in use, LntSkipButtonPress returns without taking the press out of the queue */
+#define LNT_SKIP_ENTRIES 16
 
-static inline DWORD
-LntSkipSlot(UINT Field)
+typedef struct LNT_SKIP_ENTRY
 {
-    static DWORD volatile Slots[LNT_SKIP_FIELDS] = { TLS_OUT_OF_INDEXES, TLS_OUT_OF_INDEXES, TLS_OUT_OF_INDEXES };
-    DWORD Slot = Slots[Field], Allocated;
+    DWORD Thread;
+    BOOL Busy;
+    HHOOK Hook;
+    HWND Target;
+    UINT Release;
+} LNT_SKIP_ENTRY;
 
-    if (Slot == TLS_OUT_OF_INDEXES)
+static SRWLOCK LntSkipLock = SRWLOCK_INIT;
+static LNT_SKIP_ENTRY LntSkipEntries[LNT_SKIP_ENTRIES];
+
+/* Caller holds LntSkipLock. Finds the entry of the calling thread, or takes a free one for it when Claim is set. */
+static inline LNT_SKIP_ENTRY *
+LntSkipFind(BOOL Claim)
+{
+    DWORD Thread = GetCurrentThreadId();
+    LNT_SKIP_ENTRY *Free = NULL;
+    UINT i;
+
+    for (i = 0; i < LNT_SKIP_ENTRIES; i++)
     {
-        Allocated = TlsAlloc();
-        if (Allocated == TLS_OUT_OF_INDEXES)
-            return TLS_OUT_OF_INDEXES;
-        Slot = (DWORD)InterlockedCompareExchange((LONG volatile *)&Slots[Field], (LONG)Allocated,
-                                                 (LONG)TLS_OUT_OF_INDEXES);
-        if (Slot == TLS_OUT_OF_INDEXES)
-            return Allocated;
-        TlsFree(Allocated);
+        if (LntSkipEntries[i].Thread == Thread)
+            return &LntSkipEntries[i];
+        if (!Free && !LntSkipEntries[i].Thread)
+            Free = &LntSkipEntries[i];
     }
-    return Slot;
+    if (!Claim || !Free)
+        return NULL;
+    Free->Thread = Thread;
+    return Free;
+}
+
+/* Caller holds LntSkipLock */
+static inline VOID
+LntSkipRelease(LNT_SKIP_ENTRY *Entry)
+{
+    Entry->Thread = 0;
+    Entry->Busy = FALSE;
+    Entry->Hook = NULL;
+    Entry->Target = NULL;
+    Entry->Release = 0;
 }
 
 static inline BOOL
-LntSkipReady(VOID)
+LntSkipPending(VOID)
 {
-    UINT Field;
+    LNT_SKIP_ENTRY *Entry;
+    BOOL Pending;
 
-    for (Field = 0; Field < LNT_SKIP_FIELDS; Field++)
-    {
-        if (LntSkipSlot(Field) == TLS_OUT_OF_INDEXES)
-            return FALSE;
-    }
-    return TRUE;
-}
-
-static inline PVOID
-LntSkipGet(UINT Field)
-{
-    DWORD Slot = LntSkipSlot(Field);
-
-    return Slot == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(Slot);
-}
-
-static inline VOID
-LntSkipSet(UINT Field, PVOID Value)
-{
-    DWORD Slot = LntSkipSlot(Field);
-
-    if (Slot != TLS_OUT_OF_INDEXES)
-        TlsSetValue(Slot, Value);
+    AcquireSRWLockExclusive(&LntSkipLock);
+    Entry = LntSkipFind(FALSE);
+    Pending = Entry && Entry->Hook;
+    ReleaseSRWLockExclusive(&LntSkipLock);
+    return Pending;
 }
 
 static inline BOOL
@@ -108,12 +112,23 @@ LntIsButtonPress(UINT Message)
 static inline LRESULT CALLBACK
 LntSkipReleaseHook(INT Code, WPARAM Remove, LPARAM Param)
 {
-    HHOOK Hook = (HHOOK)LntSkipGet(LNT_SKIP_HOOK);
-    HWND Target = (HWND)LntSkipGet(LNT_SKIP_TARGET);
-    UINT Release = (UINT)(UINT_PTR)LntSkipGet(LNT_SKIP_RELEASE);
+    LNT_SKIP_ENTRY *Entry;
+    HHOOK Hook = NULL;
+    HWND Target = NULL;
+    UINT Release = 0;
     MSG *Msg = (MSG *)Param;
     BOOL Done = FALSE;
     LRESULT Result;
+
+    AcquireSRWLockExclusive(&LntSkipLock);
+    Entry = LntSkipFind(FALSE);
+    if (Entry)
+    {
+        Hook = Entry->Hook;
+        Target = Entry->Target;
+        Release = Entry->Release;
+    }
+    ReleaseSRWLockExclusive(&LntSkipLock);
 
     if (Code == HC_ACTION && (Remove & PM_REMOVE) && Msg)
     {
@@ -128,10 +143,22 @@ LntSkipReleaseHook(INT Code, WPARAM Remove, LPARAM Param)
         }
     }
     Result = CallNextHookEx(Hook, Code, Remove, Param);
-    if (Done && Hook && (HHOOK)LntSkipGet(LNT_SKIP_HOOK) == Hook)
+    if (Done && Hook)
     {
-        LntSkipSet(LNT_SKIP_HOOK, NULL);
-        UnhookWindowsHookEx(Hook);
+        BOOL Removed = FALSE;
+
+        AcquireSRWLockExclusive(&LntSkipLock);
+        Entry = LntSkipFind(FALSE);
+        if (Entry && Entry->Hook == Hook)
+        {
+            Entry->Hook = NULL;
+            Removed = TRUE;
+            if (!Entry->Busy)
+                LntSkipRelease(Entry);
+        }
+        ReleaseSRWLockExclusive(&LntSkipLock);
+        if (Removed)
+            UnhookWindowsHookEx(Hook);
     }
     return Result;
 }
@@ -147,16 +174,22 @@ LntSkipButtonPress(const RECT *Button)
         { WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP },
         { WM_RBUTTONDOWN, WM_RBUTTONUP, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP },
     };
+    LNT_SKIP_ENTRY *Entry;
     UINT i, j;
     MSG Msg;
 
-    if (!LntSkipReady())
+    AcquireSRWLockExclusive(&LntSkipLock);
+    Entry = LntSkipFind(TRUE);
+    if (Entry)
+        Entry->Busy = TRUE;
+    ReleaseSRWLockExclusive(&LntSkipLock);
+    if (!Entry)
         return;
     for (i = 0; i < ARRAYSIZE(Presses); i++)
     {
         UINT Release = 0;
         HWND Target = NULL;
-        HHOOK Old;
+        HHOOK Old, Hook;
 
         for (j = 0; j < 4 && !Target; j += 2)
         {
@@ -176,15 +209,25 @@ LntSkipButtonPress(const RECT *Button)
         }
         if (!Target)
             continue;
-        Old = (HHOOK)LntSkipGet(LNT_SKIP_HOOK);
-        LntSkipSet(LNT_SKIP_HOOK, NULL);
+        AcquireSRWLockExclusive(&LntSkipLock);
+        Old = Entry->Hook;
+        Entry->Hook = NULL;
+        ReleaseSRWLockExclusive(&LntSkipLock);
         if (Old)
             UnhookWindowsHookEx(Old);
-        LntSkipSet(LNT_SKIP_TARGET, Target);
-        LntSkipSet(LNT_SKIP_RELEASE, (PVOID)(UINT_PTR)Release);
-        LntSkipSet(LNT_SKIP_HOOK, SetWindowsHookExW(WH_GETMESSAGE, LntSkipReleaseHook, NULL, GetCurrentThreadId()));
-        return;
+        Hook = SetWindowsHookExW(WH_GETMESSAGE, LntSkipReleaseHook, NULL, GetCurrentThreadId());
+        AcquireSRWLockExclusive(&LntSkipLock);
+        Entry->Target = Target;
+        Entry->Release = Release;
+        Entry->Hook = Hook;
+        ReleaseSRWLockExclusive(&LntSkipLock);
+        break;
     }
+    AcquireSRWLockExclusive(&LntSkipLock);
+    Entry->Busy = FALSE;
+    if (!Entry->Hook)
+        LntSkipRelease(Entry);
+    ReleaseSRWLockExclusive(&LntSkipLock);
 }
 
 /* TrackPopupMenuEx for the menu of a button. Button: its place on the screen, or NULL for the button under the mouse. */
