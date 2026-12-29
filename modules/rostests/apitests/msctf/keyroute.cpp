@@ -101,6 +101,64 @@ static void PumpFor(DWORD dwMs)
     }
 }
 
+static BOOL PumpUntil(BOOL (*pfnDone)(HWND), HWND hwnd)
+{
+    DWORD dwEnd = GetTickCount() + 10000;
+    MSG msg;
+    for (;;)
+    {
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        LONG cLeft = (LONG)(dwEnd - GetTickCount());
+        if (pfnDone(hwnd) || cLeft <= 0)
+            return pfnDone(hwnd);
+        MsgWaitForMultipleObjects(0, NULL, FALSE, min(cLeft, 50), QS_ALLINPUT);
+    }
+}
+
+static BOOL IsServiceActive(HWND hwnd)
+{
+    return g_pTip->tid != 0;
+}
+
+static BOOL HasInput(HWND hwnd)
+{
+    return GetForegroundWindow() == hwnd && GetFocus() == hwnd;
+}
+
+static ITfKeystrokeMgr *s_pKeyMgr;
+static CRealKeySink *s_pSink;
+
+static BOOL GetsKeys(HWND hwnd)
+{
+    BOOL fEaten;
+    s_pSink->Reset();
+    s_pKeyMgr->TestKeyDown('Z', 1 | (MapVirtualKeyW('Z', MAPVK_VK_TO_VSC) << 16), &fEaten);
+    return s_pSink->m_cTestKeyDown != 0;
+}
+
+static BOOL ClickToFront(HWND hwnd)
+{
+    RECT rc;
+    POINT ptOld;
+    INPUT input[2];
+    GetCursorPos(&ptOld);
+    GetClientRect(hwnd, &rc);
+    MapWindowPoints(hwnd, NULL, (POINT *)&rc, 2);
+    SetCursorPos((rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2);
+    ZeroMemory(input, sizeof(input));
+    input[0].type = input[1].type = INPUT_MOUSE;
+    input[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    input[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    SendInput(2, input, sizeof(INPUT));
+    BOOL fFront = PumpUntil(HasInput, hwnd);
+    SetCursorPos(ptOld.x, ptOld.y);
+    return fFront;
+}
+
 static void SendRealKey(WORD vk)
 {
     INPUT input[2];
@@ -236,10 +294,9 @@ START_TEST(keyroute)
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = L"MsctfKeyRouteTest";
     RegisterClassW(&wc);
-    hwnd = CreateWindowW(wc.lpszClassName, L"key route", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 100, NULL, NULL,
-                         wc.hInstance, NULL);
-    SetForegroundWindow(hwnd);
-    SetFocus(hwnd);
+    hwnd = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, L"key route", WS_OVERLAPPEDWINDOW, 0, 0, 300, 100, NULL,
+                           NULL, wc.hInstance, NULL);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     HKL hklEnglish = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE);
     ok(hklEnglish != NULL, "no English keyboard layout, error %lu\n", GetLastError());
     PumpFor(300);
@@ -258,34 +315,31 @@ START_TEST(keyroute)
             pPrev->Release();
         fixture.pThreadMgr->SetFocus(fixture.pDocMgr);
         TestTip_Activate();
-        for (int i = 0; i < 50 && !g_pTip->tid; i++)
-            PumpFor(100);
-        PumpFor(300);
-        for (int i = 0; i < 50 && GetForegroundWindow() != hwnd; i++)
-        {
-            SetForegroundWindow(hwnd);
-            PumpFor(100);
-        }
-        if (GetForegroundWindow() != hwnd)
-            skip("Another program keeps the test window in the background\n");
-        else
-            ok(GetFocus() == hwnd, "the test window has no focus\n");
-        ok(g_pTip->tid != 0, "the test text service is not active\n");
+        BOOL fActive = PumpUntil(IsServiceActive, hwnd);
+        ok(fActive, "the test text service is not active\n");
         ok_hr(fixture.pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void **)&pKeyMgr), S_OK);
-        if (pKeyMgr && g_pTip->tid && GetForegroundWindow() == hwnd)
+        if (pKeyMgr && fActive)
         {
             ok_hr(pKeyMgr->AdviseKeyEventSink(g_pTip->tid, &sink, TRUE), S_OK);
             sink.m_vkEat = 'Q';
+            BOOL fFront = ClickToFront(hwnd);
+            ok(fFront, "the test window %p did not get the keyboard, %p is in front\n", hwnd, GetForegroundWindow());
+            s_pKeyMgr = pKeyMgr;
+            s_pSink = &sink;
+            ok(PumpUntil(GetsKeys, hwnd), "the test text service gets no keys\n");
             CheckDirectKey(pKeyMgr, &sink, 'J', FALSE, FALSE);
             CheckDirectKey(pKeyMgr, &sink, 'J', TRUE, FALSE);
             CheckDirectKey(pKeyMgr, &sink, 'Q', TRUE, TRUE);
-            CheckRealKey(&sink, 'A', FALSE);
-            CheckRealKey(&sink, 'Q', TRUE);
-            CheckPreservedKey(pKeyMgr, &sink, VK_MENU, TF_MOD_ALT, TRUE);
-            CheckPreservedKey(pKeyMgr, &sink, VK_MENU, TF_MOD_ALT, FALSE);
-            CheckPreservedKey(pKeyMgr, &sink, VK_CONTROL, TF_MOD_CONTROL, TRUE);
-            CheckPreservedKey(pKeyMgr, &sink, VK_CONTROL, TF_MOD_CONTROL, FALSE);
-            CheckAltKey(&sink);
+            if (fFront)
+            {
+                CheckRealKey(&sink, 'A', FALSE);
+                CheckRealKey(&sink, 'Q', TRUE);
+                CheckPreservedKey(pKeyMgr, &sink, VK_MENU, TF_MOD_ALT, TRUE);
+                CheckPreservedKey(pKeyMgr, &sink, VK_MENU, TF_MOD_ALT, FALSE);
+                CheckPreservedKey(pKeyMgr, &sink, VK_CONTROL, TF_MOD_CONTROL, TRUE);
+                CheckPreservedKey(pKeyMgr, &sink, VK_CONTROL, TF_MOD_CONTROL, FALSE);
+                CheckAltKey(&sink);
+            }
             ok_hr(pKeyMgr->UnadviseKeyEventSink(g_pTip->tid), S_OK);
         }
         if (pKeyMgr)
