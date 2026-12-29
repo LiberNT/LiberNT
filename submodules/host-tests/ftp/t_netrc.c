@@ -16,6 +16,7 @@
 
 #define register
 #define MAXPATHLEN 255
+#define LINELENGTH 2000
 
 struct macel { char mac_name[9]; char *mac_start; char *mac_end; };
 struct cmd { const char *c_name; const char *c_help; char c_bell, c_conn, c_proxy; void (*c_handler)(int, const char **); };
@@ -25,13 +26,13 @@ struct cmd { const char *c_name; const char *c_help; char c_bell, c_conn, c_prox
 
 static int failures;
 int code, verbose, bell, connected = 1, proxy, macnum, slrflag, margc;
-char line[200], argbuf[200], macbuf[4096];
+char line[LINELENGTH + 2], argbuf[LINELENGTH + 2], macbuf[4096];
 char *stringbase, *argbase, *altarg, *hostname = "server.test";
-const char *margv[20];
+const char *margv[LINELENGTH / 2 + 3];
 struct macel macros[16];
 
 static int handled, handled_arguments;
-static char handled_line[400];
+static char handled_line[LINELENGTH + 2];
 static void handler(int argc, const char **argv)
 {
     (void)argv;
@@ -73,13 +74,13 @@ static void test_macros(void)
     body[2999] = 0;
     run_macro(body);
     CHECK(!handled);
-    body[197] = 0;
+    body[1997] = 0;
     run_macro(body);
-    CHECK(handled == 1 && strlen(handled_line) == 197);
-    for (i = 0; i < 95; i++)
+    CHECK(handled == 1 && strlen(handled_line) == 1997);
+    for (i = 0; i < 900; i++)
         strcpy(body + 2 * i, "a ");
     run_macro(body);
-    CHECK(handled == 1 && handled_arguments == 19 && !margv[19]);
+    CHECK(handled == 1 && handled_arguments == 900 && !margv[900]);
 }
 
 static char *user, *password, *account;

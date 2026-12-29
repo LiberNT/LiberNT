@@ -34,3 +34,8 @@ host_extract("${CMAKE_CURRENT_BINARY_DIR}/macros.h" SOURCE ${FTP_SOURCE_DIR}/dom
 host_extract("${CMAKE_CURRENT_BINARY_DIR}/netrc.h" SOURCE ${FTP_SOURCE_DIR}/ruserpass.c FROM "static\tFILE")
 ftp_test(netrc "${CMAKE_CURRENT_BINARY_DIR}/arguments.h" "${CMAKE_CURRENT_BINARY_DIR}/macros.h"
          "${CMAKE_CURRENT_BINARY_DIR}/netrc.h")
+
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/readline.h" SOURCE ${FTP_SOURCE_DIR}/main.c FUNCTIONS readline ftp_gets)
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/copies.h" SOURCE ${FTP_SOURCE_DIR}/cmds.c FUNCTIONS dotrans getit quote site)
+ftp_test(lines "${CMAKE_CURRENT_BINARY_DIR}/arguments.h" "${CMAKE_CURRENT_BINARY_DIR}/readline.h"
+         "${CMAKE_CURRENT_BINARY_DIR}/copies.h")

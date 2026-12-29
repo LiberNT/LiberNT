@@ -61,7 +61,7 @@ void setpeer(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(to) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -291,7 +291,7 @@ void put(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(local-file) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -307,7 +307,7 @@ usage:
 		(void) strcat(line, " ");
 		printf("(remote-file) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -352,7 +352,7 @@ void mput(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(local-files) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -369,7 +369,7 @@ void mput(int argc, const char *argv[])
 	(void) setjmp(jabort);
 	if (proxy) {
 		const char *cp;
-		char *tp2, tmpbuf[MAXPATHLEN];
+		char *tp2, tmpbuf[sizeof(line)];
 
 		while ((cp = remglob(argv,0)) != NULL) {
 			if (*cp == 0) {
@@ -489,7 +489,7 @@ int getit(int argc, const char *argv[], int restartit, const char *mode)
 {
 	int loc = 0;
 	const char *oldargv1, *oldargv2, *locfile;
-	char tmpbuf[MAXPATHLEN];
+	char tmpbuf[sizeof(line)];
 
 	if (argc == 2) {
 		argc++;
@@ -500,7 +500,7 @@ int getit(int argc, const char *argv[], int restartit, const char *mode)
 		(void) strcat(line, " ");
 		printf("(remote-file) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -516,7 +516,7 @@ usage:
 		(void) strcat(line, " ");
 		printf("(local-file) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -676,7 +676,7 @@ localname(const char *name)
 void mget(int argc, const char *argv[])
 {
 	const char *cp, *tp, *first;
-    char *tp2, tmpbuf[MAXPATHLEN];
+    char *tp2, tmpbuf[sizeof(line)];
 	int ointer;
 	extern jmp_buf jabort;
 
@@ -684,7 +684,7 @@ void mget(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(remote-files) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1014,7 +1014,7 @@ void cd(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(remote-directory) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1074,7 +1074,7 @@ void delete(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(remote-file) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1101,7 +1101,7 @@ void mdelete(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(remote-files) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1147,7 +1147,7 @@ void renamefile(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(from-name) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1163,7 +1163,7 @@ usage:
 		(void) strcat(line, " ");
 		printf("(to-name) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1221,7 +1221,7 @@ void mls(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(remote-files) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1230,7 +1230,7 @@ void mls(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(local-file) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1402,7 +1402,7 @@ void user(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(username) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1472,7 +1472,7 @@ void makedir(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(directory-name) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1502,7 +1502,7 @@ void removedir(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(directory-name) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1528,13 +1528,13 @@ void removedir(int argc, const char *argv[])
 void quote(int argc, const char *argv[])
 {
 	int i;
-	char buf[BUFSIZ];
+	char buf[sizeof(line) + sizeof("SITE ")];
 
 	if (argc < 2) {
 		(void) strcat(line, " ");
 		printf("(command line to send) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1563,13 +1563,13 @@ void quote(int argc, const char *argv[])
 void site(int argc, const char *argv[])
 {
 	int i;
-	char buf[BUFSIZ];
+	char buf[sizeof(line) + sizeof("SITE ")];
 
 	if (argc < 2) {
 		(void) strcat(line, " ");
 		printf("(arguments to SITE command) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1603,7 +1603,7 @@ void do_chmod(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(mode and file-name) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1792,7 +1792,7 @@ void doproxy(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(command) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1887,7 +1887,7 @@ void setntrans(int argc, const char *argv[])
 const char *
 dotrans(const char *name)
 {
-	static char new[MAXPATHLEN];
+	static char new[sizeof(line)];
 	const char *cp1;
     char *cp2 = new;
 	register int i, ostop, found;
@@ -1935,7 +1935,7 @@ void setnmap(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(mapout) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -2207,7 +2207,7 @@ void macdef(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(macro name) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -2274,7 +2274,7 @@ void sizecmd(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(filename) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -2299,7 +2299,7 @@ void modtime(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(filename) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
