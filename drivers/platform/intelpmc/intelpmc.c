@@ -409,19 +409,18 @@ IntelPmcRestoreSleep(
     ULONG Residency;
     KIRQL OldIrql;
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (InterlockedCompareExchange(&DeviceExtension->SleepPrepared, 0, 1) != 1)
         return;
-    if (DeviceExtension->RegisterBase)
+
+    KeAcquireSpinLock(&DeviceExtension->RegisterLock, &OldIrql);
+    Residency = DeviceExtension->SleepResidency;
+    if (DeviceExtension->Started && DeviceExtension->RegisterBase)
     {
-        KeAcquireSpinLock(&DeviceExtension->RegisterLock, &OldIrql);
         IntelPmcWriteUlong(DeviceExtension, INTELPMC_LTR_IGNORE_OFFSET, DeviceExtension->SavedLtrIgnore);
         Residency = IntelPmcReadUlong(DeviceExtension, INTELPMC_SLP_S0_OFFSET);
-        KeReleaseSpinLock(&DeviceExtension->RegisterLock, OldIrql);
     }
-    else
-    {
-        Residency = DeviceExtension->SleepResidency;
-    }
+    KeReleaseSpinLock(&DeviceExtension->RegisterLock, OldIrql);
     KeIpiGenericCall(IntelPmcRestoreC1AutoDemote, (ULONG_PTR)DeviceExtension);
     DPRINT1("INTELPMC: resumed SMP policy, SLP_S0 delta=%lu ticks\n", Residency - DeviceExtension->SleepResidency);
 }
@@ -446,7 +445,7 @@ IntelPmcQueryInformation(
     if (InterlockedCompareExchange(&DeviceExtension->SleepPrepared, 0, 0))
         Information->Flags |= INTELPMC_FLAG_SLEEP_PREPARED;
     KeAcquireSpinLock(&DeviceExtension->RegisterLock, &OldIrql);
-    if (DeviceExtension->Suspended)
+    if (!DeviceExtension->Started || DeviceExtension->Suspended)
     {
         KeReleaseSpinLock(&DeviceExtension->RegisterLock, OldIrql);
         return STATUS_DEVICE_NOT_READY;
@@ -511,16 +510,28 @@ IntelPmcStartHardware(
 
 static
 VOID
-IntelPmcStopHardware(
+IntelPmcDisableInterface(
     _Inout_ PINTELPMC_DEVICE_EXTENSION DeviceExtension)
 {
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&DeviceExtension->RegisterLock, &OldIrql);
     DeviceExtension->Started = FALSE;
+    KeReleaseSpinLock(&DeviceExtension->RegisterLock, OldIrql);
     if (DeviceExtension->RegisterBase &&
         !NT_SUCCESS(IoSetDeviceInterfaceState(&DeviceExtension->InterfaceName, FALSE)))
     {
         DPRINT1("IoSetDeviceInterfaceState(%wZ) failed\n", &DeviceExtension->InterfaceName);
     }
     IntelPmcRestoreSleep(DeviceExtension);
+}
+
+static
+VOID
+IntelPmcStopHardware(
+    _Inout_ PINTELPMC_DEVICE_EXTENSION DeviceExtension)
+{
+    IntelPmcDisableInterface(DeviceExtension);
     if (DeviceExtension->RegisterBase)
     {
         MmUnmapIoSpace(DeviceExtension->RegisterBase, INTELPMC_LENGTH);
@@ -607,10 +618,7 @@ IntelPmcPnp(
             break;
 
         case IRP_MN_SURPRISE_REMOVAL:
-            DeviceExtension->Started = FALSE;
-            if (!NT_SUCCESS(IoSetDeviceInterfaceState(&DeviceExtension->InterfaceName, FALSE)))
-                DPRINT1("IoSetDeviceInterfaceState(%wZ) failed\n", &DeviceExtension->InterfaceName);
-            IntelPmcRestoreSleep(DeviceExtension);
+            IntelPmcDisableInterface(DeviceExtension);
             break;
 
         case IRP_MN_REMOVE_DEVICE:

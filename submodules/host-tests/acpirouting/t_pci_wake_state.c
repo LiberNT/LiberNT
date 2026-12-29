@@ -33,7 +33,9 @@ NTSTATUS NTAPI IoRegisterDeviceInterface(PDEVICE_OBJECT Object, const GUID *Guid
 
 static NTSTATUS NTAPI Remove(PDEVICE_OBJECT Object, PIRP Irp)
 {
-    HOST_CHECK(IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_REMOVE_DEVICE);
+    UCHAR Minor = IoGetCurrentIrpStackLocation(Irp)->MinorFunction;
+
+    HOST_CHECK(Minor == IRP_MN_REMOVE_DEVICE || Minor == IRP_MN_SURPRISE_REMOVAL);
     Irp->IoStatus.Status = STATUS_SUCCESS;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return STATUS_SUCCESS;
@@ -164,7 +166,7 @@ VOID NTAPI MmUnmapIoSpace(PVOID Address, SIZE_T Length)
     HOST_CHECK(Address != NULL && Length != 0);
 }
 
-static void Cycle(ULONG Flags)
+static void Cycle(ULONG Flags, BOOLEAN Surprise, NTSTATUS WakeStatus)
 {
     DRIVER_OBJECT Driver = {0}, Bus = {0};
     DEVICE_OBJECT Lower = {0};
@@ -206,11 +208,32 @@ static void Cycle(ULONG Flags)
     FailWake = FALSE;
     SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(!Device->SleepPrepared && *Ignore == 0x10 && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
+    if (!NT_SUCCESS(WakeStatus))
+    {
+        SystemSet(Object, PowerSystemSleeping3);
+        FailIssue = WakeStatus == STATUS_INSUFFICIENT_RESOURCES;
+        FailWake = WakeStatus == STATUS_DEVICE_REMOVED;
+        SystemSet(Object, PowerSystemWorking);
+        FailIssue = FailWake = FALSE;
+        HOST_CHECK(!Awake && Device->SleepPrepared && Msr == 1);
+    }
+    Accesses = 0;
+    if (!Awake)
+        HOST_CHECK(Query(Object, &Info) == STATUS_DEVICE_NOT_READY && !Accesses);
+    Bus.MajorFunction[IRP_MJ_PNP] = Remove;
+    if (Surprise)
+    {
+        PIRP SurpriseIrp = Packet(Object, IRP_MJ_PNP);
+        IoGetCurrentIrpStackLocation(SurpriseIrp)->MinorFunction = IRP_MN_SURPRISE_REMOVAL;
+        HOST_CHECK(IntelPmcPnp(Object, SurpriseIrp) == STATUS_SUCCESS);
+        HOST_CHECK(!Accesses && !Device->SleepPrepared && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
+        free(SurpriseIrp);
+    }
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
     PIRP Irp = Packet(Object, IRP_MJ_PNP);
     IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
-    Bus.MajorFunction[IRP_MJ_PNP] = Remove;
     HOST_CHECK(IntelPmcPnp(Object, Irp) == STATUS_SUCCESS);
+    HOST_CHECK(!Accesses && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
     HOST_CHECK(!Lower.AttachedDevice && !Driver.DeviceObject && Irp->CurrentLocation == 3);
     free(Irp);
     HOST_CHECK(!HostQueuedWorkItems() && HostPoolAllocations == HostPoolFrees);
@@ -218,8 +241,14 @@ static void Cycle(ULONG Flags)
 
 int main(void)
 {
-    Cycle(0);
-    Cycle(DO_POWER_PAGABLE);
+    for (ULONG Flags = 0; Flags <= DO_POWER_PAGABLE; Flags += DO_POWER_PAGABLE)
+    {
+        Cycle(Flags, FALSE, STATUS_SUCCESS);
+        Cycle(Flags, FALSE, STATUS_DEVICE_REMOVED);
+        Cycle(Flags, TRUE, STATUS_DEVICE_REMOVED);
+        Cycle(Flags, FALSE, STATUS_INSUFFICIENT_RESOURCES);
+        Cycle(Flags, TRUE, STATUS_INSUFFICIENT_RESOURCES);
+    }
     return HOST_CHECK_DONE();
 }
 
