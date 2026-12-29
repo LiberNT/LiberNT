@@ -70,3 +70,10 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h SOURCE ${REAC
     FUNCTIONS get_pointer_info_sizes put_pointer_info wow64_NtUserGetPointerInfoList)
 host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT user32
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/raw_input_shutdown.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/input.c
+    FUNCTIONS RawInputThreadTimers RawInputThreadMain)
+add_executable(win32k_raw_input_shutdown t_raw_input_shutdown.c ${CMAKE_CURRENT_BINARY_DIR}/raw_input_shutdown.h)
+target_include_directories(win32k_raw_input_shutdown PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+add_test(NAME win32k.raw_input_shutdown COMMAND win32k_raw_input_shutdown)

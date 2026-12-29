@@ -1038,7 +1038,13 @@ RawInputThreadTimers(VOID)
     StartTheTimers();
     UserLeave();
 
-    PoRequestShutdownEvent(&ShutdownEvent);
+    Status = PoRequestShutdownEvent(&ShutdownEvent);
+    if (!NT_SUCCESS(Status))
+    {
+        ERR("Raw input shutdown registration failed: 0x%08lx\n", Status);
+        return;
+    }
+    ASSERT(ShutdownEvent != NULL);
     WaitObjects[0] = ShutdownEvent;
     WaitObjects[1] = MasterTimer;
     for (;;)
@@ -1135,8 +1141,14 @@ RawInputThreadMain(VOID)
     ASSERT(ReadPointerAcquire((PVOID volatile *)&gpDisplaySession) != NULL);
     ConsoleInputApply();
 
+    Status = PoRequestShutdownEvent(&ShutdownEvent);
+    if (!NT_SUCCESS(Status))
+    {
+        ERR("Raw input shutdown registration failed: 0x%08lx\n", Status);
+        goto Cleanup;
+    }
+    ASSERT(ShutdownEvent != NULL);
     AssistKey = AssistKeyOpen();
-    PoRequestShutdownEvent(&ShutdownEvent);
     for (;;)
     {
         SyncDisplay = FALSE;
@@ -1226,6 +1238,7 @@ RawInputThreadMain(VOID)
             SynchronizeDriver(GCAPS2_SYNCTIMER);
     }
 
+Cleanup:
     InputDevicesStop();
     HidInputStop();
     TouchInputStop();
