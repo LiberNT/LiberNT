@@ -19,7 +19,7 @@ typedef struct _APPX_SOURCE_INFO
     /* The manifest of the package to install; for a bundle, of the one that suits this system */
     const BYTE *Manifest;
     DWORD ManifestSize;
-    /* Names every file of the package and the hash of its contents, so it stands for the whole package */
+    /* Names the files of the package and the hash of their contents, but not the signature and the code integrity catalog */
     BYTE BlockMapHash[APPX_BLOCK_MAP_HASH_SIZE];
 } APPX_SOURCE_INFO, *PAPPX_SOURCE_INFO;
 

@@ -50,6 +50,17 @@ typedef struct _DEPLOYMENT
 
 SRWLOCK AppxDeploymentLock = SRWLOCK_INIT;
 
+/* The users for whom a package file is being read, one file for each */
+typedef struct _READER
+{
+    LIST_ENTRY Entry;
+    PCWSTR Sid;
+} READER, *PREADER;
+
+static SRWLOCK ReadersLock = SRWLOCK_INIT;
+static CONDITION_VARIABLE ReadersChanged = CONDITION_VARIABLE_INIT;
+static LIST_ENTRY Readers = { &Readers, &Readers };
+
 #define END_TIMEOUT 5000
 
 static
@@ -379,6 +390,8 @@ LoadSigned(
     HRESULT hr, Reason;
 
     hr = AppxSourceOpen(Deployment->Token, PackagePath, &Deployment->Source, &Reason);
+    if (Reason == HRESULT_FROM_WIN32(ERROR_DISK_FULL))
+        return Fail(hr, Reason, Detail, Text, L"There is not enough space on the disk for the package %s.", PackagePath);
     if (FAILED(hr))
         return Fail(hr, Reason, Detail, Text, L"The package %s could not be opened or its signature is not valid (0x%08lX).", PackagePath, Reason);
     AppxSourceGetInfo(Deployment->Source, &Deployment->Info);
@@ -902,6 +915,40 @@ ExtractPackage(
     return S_OK;
 }
 
+/* A user waits for the end of their other installation, so nobody can fill the disk with many copies at once */
+static
+VOID
+EnterReader(
+    _Out_ PREADER Reader,
+    _In_ PCWSTR Sid)
+{
+    PLIST_ENTRY Entry;
+
+    Reader->Sid = Sid;
+    AcquireSRWLockExclusive(&ReadersLock);
+    for (Entry = Readers.Flink; Entry != &Readers; Entry = Entry->Flink)
+    {
+        if (!wcscmp(CONTAINING_RECORD(Entry, READER, Entry)->Sid, Sid))
+        {
+            SleepConditionVariableSRW(&ReadersChanged, &ReadersLock, INFINITE, 0);
+            Entry = &Readers;
+        }
+    }
+    InsertTailList(&Readers, &Reader->Entry);
+    ReleaseSRWLockExclusive(&ReadersLock);
+}
+
+static
+VOID
+LeaveReader(
+    _In_ PREADER Reader)
+{
+    AcquireSRWLockExclusive(&ReadersLock);
+    RemoveEntryList(&Reader->Entry);
+    ReleaseSRWLockExclusive(&ReadersLock);
+    WakeAllConditionVariable(&ReadersChanged);
+}
+
 static
 HRESULT
 Deploy(
@@ -913,6 +960,7 @@ Deploy(
     _Inout_ PWSTR *Text)
 {
     PDEPLOYMENT Deployment;
+    READER Reader = { { NULL } };
     HRESULT hr;
     LONG Error;
 
@@ -923,8 +971,13 @@ Deploy(
     Error = AppxReadCallerSid(Token, Deployment->Sid);
     if (Error != ERROR_SUCCESS)
         hr = FAIL(ERROR_INSTALL_FAILED, HRESULT_FROM_WIN32(Error), L"The calling user could not be read (error %ld).", Error);
+    else if (Signed)
+    {
+        EnterReader(&Reader, Deployment->Sid);
+        hr = LoadSigned(Deployment, Path, Detail, Text);
+    }
     else
-        hr = Signed ? LoadSigned(Deployment, Path, Detail, Text) : LoadUnpacked(Deployment, Path, Detail, Text);
+        hr = LoadUnpacked(Deployment, Path, Detail, Text);
     while (SUCCEEDED(hr))
     {
         AcquireSRWLockExclusive(&AppxDeploymentLock);
@@ -939,6 +992,8 @@ Deploy(
     /* Nothing is left there once the package is installed */
     AppxStageDiscard(Deployment->StagedFolder);
     AppxSourceClose(Deployment->Source);
+    if (Reader.Sid)
+        LeaveReader(&Reader);
     AppxFreeManifest(&Deployment->Manifest);
     HeapFree(GetProcessHeap(), 0, Deployment);
     return hr;

@@ -225,6 +225,11 @@ AppxIndexStage(
     HKEY Key;
 
     assert(AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, Entry->FullName) != APPX_STATE_READY);
+    /* Nothing is inherited from an entry that recovery could not remove. Its hash would say that the service owns the
+       folder of an unpacked package. */
+    Error = DeleteEntry(APPX_INDEX_PACKAGES, NULL, Entry->FullName);
+    if (Error != ERROR_SUCCESS)
+        return Error;
     Error = OpenEntry(APPX_INDEX_PACKAGES, NULL, Entry->FullName, TRUE, &Key);
     if (Error != ERROR_SUCCESS)
         return Error;
@@ -302,24 +307,38 @@ AppxIndexRegister(
     return Error;
 }
 
+/* Files are deleted when no user is found, so an entry that cannot be read is an error */
 static
 LONG
 HasAnyUser(
     _In_ PCWSTR FullName,
     _Out_ PBOOL Found)
 {
+    DWORD State, Type, Size;
     PAPPX_NAME_LIST Users;
     ULONG Index;
     LONG Error;
+    HKEY Key;
 
     *Found = FALSE;
     Error = AppxIndexListKeys(APPX_INDEX_USERS, &Users);
     if (Error != ERROR_SUCCESS)
         return Error;
-    for (Index = 0; Index < Users->Count && !*Found; Index++)
-        *Found = AppxIndexReadState(APPX_INDEX_USERS, Users->Names[Index], FullName) == APPX_STATE_READY;
+    for (Index = 0; Index < Users->Count && !*Found && Error == ERROR_SUCCESS; Index++)
+    {
+        Error = OpenEntry(APPX_INDEX_USERS, Users->Names[Index], FullName, FALSE, &Key);
+        if (Error == ERROR_SUCCESS)
+        {
+            Size = sizeof(State);
+            Error = RegQueryValueExW(Key, APPX_VALUE_STATE, NULL, &Type, (PBYTE)&State, &Size);
+            RegCloseKey(Key);
+            *Found = Error == ERROR_SUCCESS && Type == REG_DWORD && State == APPX_STATE_READY;
+        }
+        if (Error == ERROR_FILE_NOT_FOUND)
+            Error = ERROR_SUCCESS;
+    }
     AppxIndexFree(Users);
-    return ERROR_SUCCESS;
+    return Error;
 }
 
 /* The user loses the package first; the package itself goes with its last user */
@@ -405,7 +424,8 @@ RecoverUser(
     return Result;
 }
 
-/* Removes what an interrupted deployment left; an entry that cannot be removed stays invisible to readers */
+/* Removes what an interrupted deployment left. An entry that cannot be removed stays invisible to readers, and one
+   file that a user keeps open must not stop the deployments of other packages. */
 LONG
 AppxIndexRecover(VOID)
 {
@@ -431,10 +451,13 @@ AppxIndexRecover(VOID)
     for (Index = 0; Index < List->Count; Index++)
     {
         Error = HasAnyUser(List->Names[Index], &Found);
-        if (Error == ERROR_SUCCESS && !Found)
-            Error = DeleteEntry(APPX_INDEX_PACKAGES, NULL, List->Names[Index]);
         if (Error != ERROR_SUCCESS)
+        {
             Result = Error;
+            continue;
+        }
+        if (!Found)
+            DeleteEntry(APPX_INDEX_PACKAGES, NULL, List->Names[Index]);
     }
     AppxIndexFree(List);
     return Result;

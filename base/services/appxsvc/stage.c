@@ -69,9 +69,9 @@ typedef struct _APPX_SIGNED_FILE
 
 typedef struct _APPX_SOURCE
 {
-    /* The file of the caller */
+    /* The file of the caller, who can still change it after it was verified */
     APPX_SIGNED_FILE Outer;
-    /* For a bundle, a copy of the package to install, that only the system can write */
+    /* A copy of the package to install, that only the system can write. All that is installed comes from it. */
     APPX_SIGNED_FILE Inner;
     PBYTE Manifest;
     DWORD ManifestSize;
@@ -344,11 +344,24 @@ CopySigner(
     if (!*Signer)
         return E_OUTOFMEMORY;
     CertNameToStrW(X509_ASN_ENCODING, Name, Format, *Signer, Length);
-    return **Signer ? S_OK : TRUST_E_NO_SIGNER_CERT;
+    /* A name that holds a null character would pass for its beginning */
+    return **Signer && wcslen(*Signer) + 1 == Length ? S_OK : TRUST_E_NO_SIGNER_CERT;
 }
 
-/* The caller may still change the file. Every byte used after this is checked against the block map in memory, so
-   comparing that block map to the signed digest is what ties the installed files to the signature. */
+/* Windows 11 reports a package that cannot be read as invalid data */
+static
+HRESULT
+OpenPackage(
+    _In_ HANDLE File,
+    _In_ BOOL Bundle,
+    _Outptr_ PAPPX_PACKAGE *Package)
+{
+    HRESULT hr = AppxPackageOpenHandle(File, Bundle, Package);
+
+    return hr == APPX_E_CORRUPT_CONTENT ? HRESULT_FROM_WIN32(ERROR_INVALID_DATA) : hr;
+}
+
+/* The provider of the signature leaves the digest of the block map unchecked */
 static
 HRESULT
 CheckBlockMap(
@@ -420,7 +433,7 @@ CheckSignature(
         if (!Certificate || !State->pPDSip || !State->pPDSip->psIndirectData)
             hr = TRUST_E_FAIL;
         if (SUCCEEDED(hr))
-            hr = AppxPackageOpenHandle(Signed->File, Bundle, &Signed->Package);
+            hr = OpenPackage(Signed->File, Bundle, &Signed->Package);
         if (SUCCEEDED(hr))
             hr = CheckBlockMap(Signed, State->pPDSip->psIndirectData);
         if (SUCCEEDED(hr))
@@ -466,6 +479,8 @@ ReaderError(
     *Detail = Error;
     if (Error == E_OUTOFMEMORY)
         return HRESULT_FROM_WIN32(ERROR_INSTALL_FAILED);
+    if (Error == HRESULT_FROM_WIN32(ERROR_DISK_FULL))
+        return HRESULT_FROM_WIN32(ERROR_INSTALL_OUT_OF_DISK_SPACE);
     return HRESULT_FACILITY(Error) == HRESULT_FACILITY(APPX_E_CORRUPT_CONTENT) ? Error : HRESULT_FROM_WIN32(ERROR_INSTALL_OPEN_PACKAGE_FAILED);
 }
 
@@ -484,9 +499,7 @@ ExplainRefusal(
     *Detail = Error;
     if (Error != TRUST_E_BAD_DIGEST && Error != TRUST_E_SUBJECT_FORM_UNKNOWN)
         return HRESULT_FACILITY(Error) == FACILITY_CERT ? Error : ReaderError(Error, Detail);
-    hr = AppxPackageOpenHandle(File, Bundle, &Package);
-    if (hr == APPX_E_CORRUPT_CONTENT)
-        hr = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    hr = OpenPackage(File, Bundle, &Package);
     if (FAILED(hr))
         return ReaderError(hr, Detail);
     if (Error == TRUST_E_BAD_DIGEST)
@@ -528,7 +541,8 @@ OpenAsCaller(
         hr = ErrorResult();
         *File = NULL;
     }
-    RevertToSelf();
+    if (!RevertToSelf())
+        TerminateProcess(GetCurrentProcess(), GetLastError());
     if (SUCCEEDED(hr) && GetFileType(*File) != FILE_TYPE_DISK)
     {
         CloseHandle(*File);
@@ -631,26 +645,65 @@ IsAnnouncedPackage(
            !_wcsicmp(Package->ResourceId ? Package->ResourceId : L"", Announced->ResourceId ? Announced->ResourceId : L"");
 }
 
-/* The block map of a bundle leaves its packages out. Each has its own signature, which is checked on a copy. */
+static
+HRESULT
+CopyFileContents(
+    _In_ HANDLE File,
+    _In_ ULONGLONG Size,
+    _In_ HANDLE Target,
+    _Out_writes_bytes_(COPY_SIZE) PBYTE Buffer)
+{
+    OVERLAPPED Position = { 0 };
+    DWORD Read, Written;
+    ULONGLONG Offset;
+
+    for (Offset = 0; Offset < Size; Offset += Read)
+    {
+        Position.Offset = (DWORD)Offset;
+        Position.OffsetHigh = (DWORD)(Offset >> 32);
+        if (!ReadFile(File, Buffer, (DWORD)min(COPY_SIZE, Size - Offset), &Read, &Position))
+            return ErrorResult();
+        if (!Read)
+            return APPX_E_CORRUPT_CONTENT;
+        if (!WriteFile(Target, Buffer, Read, &Written, NULL))
+            return ErrorResult();
+        if (Written != Read)
+            return HRESULT_FROM_WIN32(ERROR_DISK_FULL);
+    }
+    return S_OK;
+}
+
+/* Verifies a copy of the package. The block map of a bundle leaves its packages out, but each has its own signature. */
 static
 HRESULT
 OpenInner(
     _Inout_ PAPPX_SOURCE Source,
+    _In_ BOOL Bundle,
     _Out_ HRESULT *Detail)
 {
-    const APPX_PACKAGE_FILE *File = ChoosePackage(Source->Outer.Package);
+    const APPX_PACKAGE_FILE *File = NULL;
+    LARGE_INTEGER Size;
     PBYTE Buffer;
     PWSTR Path;
     HRESULT hr;
 
-    if (!File || !File->Bundled)
-        return *Detail = HRESULT_FROM_WIN32(ERROR_INSTALL_WRONG_PROCESSOR_ARCHITECTURE);
+    if (Bundle)
+    {
+        File = ChoosePackage(Source->Outer.Package);
+        if (!File || !File->Bundled)
+            return *Detail = HRESULT_FROM_WIN32(ERROR_INSTALL_WRONG_PROCESSOR_ARCHITECTURE);
+        Size.QuadPart = File->Size;
+    }
+    else if (!GetFileSizeEx(Source->Outer.File, &Size))
+    {
+        return ReaderError(ErrorResult(), Detail);
+    }
     Buffer = Allocate(COPY_SIZE);
     if (!Buffer)
         return ReaderError(E_OUTOFMEMORY, Detail);
     hr = NewDeletedName(L"", &Path);
     if (SUCCEEDED(hr))
-        hr = CheckSpace(File->Size);
+        hr = CheckSpace(Size.QuadPart);
     if (SUCCEEDED(hr))
     {
         Source->Inner.File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW,
@@ -662,7 +715,10 @@ OpenInner(
         }
     }
     if (SUCCEEDED(hr))
-        hr = CopyContents(Source->Outer.Package, File, Source->Inner.File, Buffer);
+    {
+        hr = File ? CopyContents(Source->Outer.Package, File, Source->Inner.File, Buffer) :
+                    CopyFileContents(Source->Outer.File, Size.QuadPart, Source->Inner.File, Buffer);
+    }
     Free(Path);
     Free(Buffer);
     if (FAILED(hr))
@@ -671,7 +727,7 @@ OpenInner(
     hr = CheckSignature(&Source->Inner, FALSE);
     if (FAILED(hr))
         return ExplainRefusal(Source->Inner.File, FALSE, hr, Detail);
-    if (!IsAnnouncedPackage(&AppxPackageGetManifest(Source->Inner.Package)->Identity, &File->Bundled->Identity))
+    if (File && !IsAnnouncedPackage(&AppxPackageGetManifest(Source->Inner.Package)->Identity, &File->Bundled->Identity))
         return *Detail = APPX_E_INVALID_MANIFEST;
     if (wcscmp(Source->Inner.Signer, Source->Outer.Signer))
     {
@@ -719,14 +775,10 @@ AppxSourceOpen(
         hr = ExplainRefusal(New->Outer.File, Bundle, hr, Detail);
         goto Done;
     }
-    if (Bundle)
-    {
-        hr = OpenInner(New, Detail);
-        if (FAILED(hr))
-            goto Done;
-    }
-    hr = ReadWholeFile(Bundle ? New->Inner.Package : New->Outer.Package, APPX_FILE_MANIFEST, MANIFEST_MAX_SIZE,
-                       &New->Manifest, &New->ManifestSize);
+    hr = OpenInner(New, Bundle, Detail);
+    if (FAILED(hr))
+        goto Done;
+    hr = ReadWholeFile(New->Inner.Package, APPX_FILE_MANIFEST, MANIFEST_MAX_SIZE, &New->Manifest, &New->ManifestSize);
     if (FAILED(hr))
         hr = ReaderError(hr, Detail);
 
@@ -738,25 +790,15 @@ Done:
     return hr;
 }
 
-static
-const APPX_SIGNED_FILE *
-InstalledFile(
-    _In_ PAPPX_SOURCE Source)
-{
-    return Source->Inner.File ? &Source->Inner : &Source->Outer;
-}
-
 VOID
 AppxSourceGetInfo(
     _In_ PAPPX_SOURCE Source,
     _Out_ PAPPX_SOURCE_INFO Info)
 {
-    const APPX_SIGNED_FILE *Installed = InstalledFile(Source);
-
-    Info->Signer = Installed->Signer;
+    Info->Signer = Source->Inner.Signer;
     Info->Manifest = Source->Manifest;
     Info->ManifestSize = Source->ManifestSize;
-    CopyMemory(Info->BlockMapHash, Installed->BlockMapHash, sizeof(Info->BlockMapHash));
+    CopyMemory(Info->BlockMapHash, Source->Inner.BlockMapHash, sizeof(Info->BlockMapHash));
 }
 
 VOID
@@ -834,7 +876,7 @@ AppxStageExtract(
     _In_ PCWSTR FullName,
     _Outptr_ PWSTR *Folder)
 {
-    PAPPX_PACKAGE Package = InstalledFile(Source)->Package;
+    PAPPX_PACKAGE Package = Source->Inner.Package;
     const ULONG Count = AppxPackageCountFiles(Package);
     const APPX_PACKAGE_FILE *File;
     ULONGLONG Needed = 0;
@@ -847,7 +889,7 @@ AppxStageExtract(
     hr = NewDeletedName(FullName, Folder);
     if (FAILED(hr))
         goto Failed;
-    /* The block map counts at most 64 KB for each hash it holds, so this sum cannot overflow */
+    /* An estimate only: writing the files finds out as well that the disk is full */
     for (Index = 0; Index < Count; Index++)
         Needed += AppxPackageGetFile(Package, Index)->Size + CLUSTER_ESTIMATE;
     hr = CheckSpace(Needed);
@@ -892,21 +934,24 @@ AppxStageDiscard(
     Free(Folder);
 }
 
-/* The index is written right after this, and must not reach the disk before the files */
+/* The index is written right after this, and must not reach the disk before the files or their new place */
 static
-VOID
+LONG
 FlushVolume(
     _In_ PCWSTR Path)
 {
-    WCHAR Volume[] = L"\\\\.\\?:";
+    WCHAR Volume[] = L"\\\\.\\C:";
+    LONG Error = ERROR_SUCCESS;
     HANDLE File;
 
     Volume[4] = *PlainPath(Path);
     File = CreateFileW(Volume, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    if (File == INVALID_HANDLE_VALUE || !FlushFileBuffers(File))
-        DbgPrint("AppXSvc: the files of a package were not flushed (error %lu)\n", GetLastError());
-    if (File != INVALID_HANDLE_VALUE)
-        CloseHandle(File);
+    if (File == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    if (!FlushFileBuffers(File))
+        Error = GetLastError();
+    CloseHandle(File);
+    return Error;
 }
 
 LONG
@@ -925,8 +970,7 @@ AppxStageCommit(
         return Error;
     if (!MoveFileExW(Folder, Path, 0))
         return GetLastError();
-    FlushVolume(Path);
-    return ERROR_SUCCESS;
+    return FlushVolume(Path);
 }
 
 LONG
@@ -954,11 +998,13 @@ AppxStageRemove(
     if (!MoveFileExW(Path, Deleted, 0))
     {
         Error = GetLastError();
+        DbgPrint("AppXSvc: the folder of %S was not removed (error %ld)\n", FullName, Error);
         Free(Deleted);
         return Error;
     }
+    Error = FlushVolume(Path);
     AppxStageDiscard(Deleted);
-    return ERROR_SUCCESS;
+    return Error;
 }
 
 /* A folder that cannot be deleted does not keep the others */
