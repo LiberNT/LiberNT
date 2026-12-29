@@ -176,9 +176,8 @@ format_main(
     DPRINT("Quick: %d\n", bQuickFormat);
     DPRINT("ClusterSize: %lu\n", ulClusterSize);
 
-    /* Use the FAT filesystem as default */
     if (pszFileSystem == NULL)
-        pszFileSystem = L"FAT";
+        pszFileSystem = GetDefaultFileSystem(CurrentVolume);
 
     if (pszLabel == NULL)
         pszLabel = L"";

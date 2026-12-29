@@ -70,7 +70,7 @@ BOOL    ForceDismount = FALSE;
 BOOL    NoPrompt = FALSE;
 PWCHAR  Label = L"";
 PWCHAR  Drive = NULL;
-PWCHAR  FileSystem = L"FAT";
+PWCHAR  FileSystem = NULL;
 
 WCHAR   RootDirectory[MAX_PATH];
 WCHAR   LabelString[12];
@@ -551,6 +551,18 @@ int wmain(int argc, WCHAR *argv[])
         dwError = GetLastError();
         PrintWin32Error(STRING_NO_VOLUME_SIZE, dwError);
         return -1;
+    }
+
+    if (FileSystem == NULL)
+    {
+        if (wcscmp(fileSystem, L"RAW") != 0)
+            FileSystem = fileSystem;
+        else if (driveType == DRIVE_FIXED)
+            FileSystem = L"NTFS";
+        else if (totalNumberOfBytes.QuadPart >= 512 * 1024 * 1024)
+            FileSystem = L"FAT32";
+        else
+            FileSystem = L"FAT";
     }
 
     //

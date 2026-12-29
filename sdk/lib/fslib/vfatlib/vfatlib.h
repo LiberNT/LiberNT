@@ -100,6 +100,8 @@ typedef struct _FAT32_FSINFO
 #define FSINFO_SECTOR_END_SIGNATURE     0xAA550000
 #define FSINFO_SIGNATURE                0x61417272  // 'rrAa'
 
+#define FAT16_MAX_CLUSTERS              65524
+
 typedef struct _FORMAT_CONTEXT
 {
     PFMIFSCALLBACK Callback;
@@ -111,7 +113,6 @@ typedef struct _FORMAT_CONTEXT
 
 typedef enum
 {
-    FAT_UNKNOWN,
     FAT_12,
     FAT_16,
     FAT_32
