@@ -882,6 +882,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_DXGKRNL_GET_LEGACY_FULL_INIT_ENTRY:
         case IOCTL_DXGKRNL_GET_FULL_INIT_ENTRY:
         case IOCTL_RXGK_VALIDATESHAREDRESOURCEOWNER:
+        case IOCTL_RXGK_FLIPGRANT:
         case IOCTL_RXGK_SETCOMPOSITORSOURCEOWNER:
         case IOCTL_RXGK_REGISTERDWMPROCESS:
             return DXGK_CAPS_CORE_LEVEL_WDDM_1_0;
@@ -15083,6 +15084,20 @@ DxgkpDispatchBufferedIoctlWorker(
                 return STATUS_INFO_LENGTH_MISMATCH;
             return DxgkRegisterDwmProcess();
 
+        case IOCTL_RXGK_FLIPGRANT:
+        {
+            const RXGK_FLIP_REQUEST *Request = SystemBuffer;
+            if (!KmtRequest->Internal || KmtRequest->RequestorMode != KernelMode)
+                return STATUS_ACCESS_DENIED;
+            if (InputLength != sizeof(*Request) || !Request || OutputLength)
+                return STATUS_INFO_LENGTH_MISMATCH;
+            if (DxgkDisableIndependentFlip || !Request->Generation || !Request->Revision)
+                return STATUS_NOT_SUPPORTED;
+            if (Request->Action == RXGK_FLIP_SUBMIT)
+                return DxgkpFlipSubmit(Request);
+            return DxgkpFlipControl(Request);
+        }
+
         case IOCTL_RXGK_SETCOMPOSITORSOURCEOWNER:
         {
             const RXGK_SETCOMPOSITORSOURCEOWNER_PACKET *Packet;
@@ -16420,6 +16435,7 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE:
         case IOCTL_RXGK_OPENSHAREDBUNDLE:
         case IOCTL_RXGK_VALIDATESHAREDRESOURCEOWNER:
+        case IOCTL_RXGK_FLIPGRANT:
         case IOCTL_RXGK_SETCOMPOSITORSOURCEOWNER:
         case IOCTL_RXGK_REGISTERDWMPROCESS:
         case IOCTL_D3DKMT_SETVIDPNSOURCEOWNER:

@@ -10109,6 +10109,8 @@ DxgkpCreateAllocationCaptured(
     _In_ DXGKP_ALLOCATION_INFO_VERSION InfoVersion,
     _In_ KPROCESSOR_MODE SystemMemoryMode)
 {
+    BOOLEAN DisplayBuffer = FALSE;
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID DisplaySource = D3DDDI_ID_UNINITIALIZED;
     PDXGKRNL_ADAPTER Adapter;
     PDXGKRNL_DEVICE Device;
     PDXGKVMM_RESOURCE Resource = NULL;
@@ -10228,6 +10230,11 @@ DxgkpCreateAllocationCaptured(
         if (!NT_SUCCESS(Status))
             goto Cleanup;
         DxgkpReadAllocationInfo(pCreateAllocation, InfoVersion, i, &AllocationInfo);
+        if (AllocationInfo.Flags & 0x1U)
+        {
+            DisplayBuffer = TRUE;
+            DisplaySource = AllocationInfo.VidPnSourceId;
+        }
         if ((AllocationInfo.Flags & 0x1U) != 0 &&
             (AllocationInfo.VidPnSourceId >= Adapter->NumberOfVideoPresentSources ||
              AllocationInfo.pSystemMem != NULL ||
@@ -10690,6 +10697,11 @@ DxgkpCreateAllocationCaptured(
     }
 
 Cleanup:
+    if (!NT_SUCCESS(Status) && DisplayBuffer)
+    {
+        DXGKRNL_ERR("Direct display: a display buffer for source %lu of %lu was refused, system memory %u (status 0x%08lX)\n",
+                    DisplaySource, Adapter->NumberOfVideoPresentSources, pCreateAllocation->Flags.ExistingSysMem, Status);
+    }
     if (ResourceLockHeld)
         KeReleaseMutex(&Resource->ResourceOperationLock, FALSE);
     if (ResourceReferenced)
