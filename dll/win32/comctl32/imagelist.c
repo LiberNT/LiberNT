@@ -1359,6 +1359,32 @@ done:
     return ret;
 }
 
+/* draw the overlay image, if any, over the image that was just drawn; blending,
+ * effects and the background only apply to that image */
+static void draw_overlay( const IMAGELISTDRAWPARAMS *params )
+{
+    IMAGELISTDRAWPARAMS overlay = { sizeof(overlay) };
+    HIMAGELIST himl = params->himl;
+    INT index = (params->fStyle & ILD_OVERLAYMASK) >> 8;
+
+    /* a list without a mask has no overlay images */
+    if (index < 1 || index > MAX_OVERLAYIMAGE || !himl->hbmMask) return;
+
+    overlay.himl = himl;
+    overlay.i = himl->nOvlIdx[index - 1];
+    overlay.hdcDst = params->hdcDst;
+    overlay.x = params->x;
+    overlay.y = params->y;
+    overlay.cx = params->cx;
+    overlay.cy = params->cy;
+    overlay.xBitmap = params->xBitmap;
+    overlay.yBitmap = params->yBitmap;
+    overlay.rgbBk = CLR_NONE;
+    overlay.rgbFg = CLR_DEFAULT;
+    overlay.fStyle = ILD_TRANSPARENT | (params->fStyle & ILD_MASK);
+    ImageList_DrawIndirect( &overlay );
+}
+
 /*************************************************************************
  * ImageList_DrawIndirect [COMCTL32.@]
  *
@@ -1375,7 +1401,7 @@ done:
 BOOL WINAPI
 ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
 {
-    INT cx, cy, nOvlIdx;
+    INT cx, cy;
     DWORD fState, dwRop;
     UINT fStyle;
     COLORREF oldImageBk, oldImageFg;
@@ -1541,21 +1567,6 @@ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
 	SelectObject(hBlendMaskDC, hOldBitmap);
     }
 
-    /* Now do the overlay image, if any */
-    nOvlIdx = (pimldp->fStyle & ILD_OVERLAYMASK) >> 8;
-    if ( (nOvlIdx >= 1) && (nOvlIdx <= MAX_OVERLAYIMAGE)) {
-	nOvlIdx = himl->nOvlIdx[nOvlIdx - 1];
-        if (nOvlIdx >= 0 && nOvlIdx < himl->cCurImage &&
-            !(himl->item_flags[nOvlIdx] & ILIF_UNLOADED)) {
-            POINT ptOvl;
-            imagelist_point_from_index( himl, nOvlIdx, &ptOvl );
-            ptOvl.x += pimldp->xBitmap;
-	    if (himl->hbmMask && !(fStyle & ILD_IMAGE))
-		BitBlt (hImageDC, 0, 0, cx, cy, hMaskListDC, ptOvl.x, ptOvl.y, SRCAND);
-	    BitBlt (hImageDC, 0, 0, cx, cy, hImageListDC, ptOvl.x, ptOvl.y, SRCPAINT);
-	}
-    }
-
     if (fState & ILS_GLOW) FIXME("ILS_GLOW: unimplemented!\n");
     if (fState & ILS_SHADOW) FIXME("ILS_SHADOW: unimplemented!\n");
 
@@ -1586,6 +1597,7 @@ cleanup:
     DeleteObject(hImageBmp);
     DeleteDC(hImageDC);
 
+    if (bResult) draw_overlay( pimldp );
     return bResult;
 }
 
