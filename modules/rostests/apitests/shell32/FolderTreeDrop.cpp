@@ -768,6 +768,64 @@ TestItemTargetDrop(HWND Host, IShellItem *Folder, HRESULT OverResult, DWORD Acce
     ok(TreeView_GetDropHilight(Tree) == NULL, "The root item is still highlighted after the drop\n");
 }
 
+static BOOL
+TestDesktopDrop(HWND Host, IShellItem *DesktopItem, PCWSTR Source, PCWSTR Target)
+{
+    if (GetFileAttributesW(Target) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND)
+        return FALSE;
+
+    TestDrop(Host, NSTCS_HASEXPANDOS, DesktopItem, Source, Target);
+    DeleteFileW(Target);
+    return TRUE;
+}
+
+static void
+TestDesktop(HWND Host, PCWSTR Name, PCWSTR Source)
+{
+    static const char Content[] = "FolderTreeDrop";
+    WCHAR Desktop[MAX_PATH], Target[MAX_PATH];
+    CComPtr<IShellItem> DesktopItem;
+    char Buffer[sizeof(Content)] = "";
+    DWORD Size = 0;
+    HANDLE File;
+    HRESULT hr;
+
+    hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, Desktop);
+    ok_hex(hr, S_OK);
+    if (hr != S_OK)
+        return;
+    hr = StringCchPrintfW(Target, _countof(Target), L"%s\\%s", Desktop, Name);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = SHGetKnownFolderItem(FOLDERID_Desktop, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &DesktopItem));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    File = CreateFileW(Target, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        skip("%S cannot be created: %lu\n", Target, GetLastError());
+        return;
+    }
+    ok(WriteFile(File, Content, sizeof(Content), &Size, NULL) && Size == sizeof(Content),
+       "WriteFile failed: %lu\n", GetLastError());
+    CloseHandle(File);
+
+    ok(!TestDesktopDrop(Host, DesktopItem, Source, Target), "The drop ran with a file of that name on the desktop\n");
+    File = CreateFileW(Target, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "The file on the desktop is gone: %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    ok(ReadFile(File, Buffer, sizeof(Buffer), &Size, NULL) && Size == sizeof(Content) &&
+       !memcmp(Buffer, Content, sizeof(Content)), "The file on the desktop has changed\n");
+    CloseHandle(File);
+    ok(DeleteFileW(Target), "DeleteFileW failed: %lu\n", GetLastError());
+
+    ok(TestDesktopDrop(Host, DesktopItem, Source, Target), "%S is not free\n", Target);
+}
+
 static void
 TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
 {
@@ -900,13 +958,11 @@ TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
 
 START_TEST(FolderTreeDrop)
 {
-    WCHAR Base[MAX_PATH], Dir[MAX_PATH], Desktop[MAX_PATH];
-    WCHAR Name[64], Source[MAX_PATH], DesktopTarget[MAX_PATH];
-    CComPtr<IShellItem> DesktopItem;
+    WCHAR Base[MAX_PATH], Dir[MAX_PATH];
+    WCHAR Name[64], Source[MAX_PATH];
     WNDCLASSW wc = { 0 }, DragWc;
     HANDLE File;
     HWND Host, DragTarget;
-    BOOL DesktopFree;
     HRESULT hr;
 
     GetTempPathW(_countof(Base), Base);
@@ -926,10 +982,6 @@ START_TEST(FolderTreeDrop)
         return;
     }
     CloseHandle(File);
-    hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, Desktop);
-    ok_hex(hr, S_OK);
-    StringCchPrintfW(DesktopTarget, _countof(DesktopTarget), L"%s\\%s", Desktop, Name);
-    DesktopFree = SUCCEEDED(hr) && GetFileAttributesW(DesktopTarget) == INVALID_FILE_ATTRIBUTES;
 
     hr = OleInitialize(NULL);
     ok_hex(hr, S_OK);
@@ -959,16 +1011,8 @@ START_TEST(FolderTreeDrop)
         trace("Folder, NSTCS_DISABLEDRAGDROP\n");
         TestFolder(Host, NSTCS_HASEXPANDOS | NSTCS_DISABLEDRAGDROP, Dir, Name, Source, 2);
 
-        hr = SHGetKnownFolderItem(FOLDERID_Desktop, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &DesktopItem));
-        ok_hex(hr, S_OK);
-        if (DesktopItem && !DesktopFree)
-            skip("%S already exists\n", DesktopTarget);
-        else if (DesktopItem)
-        {
-            trace("Desktop\n");
-            TestDrop(Host, NSTCS_HASEXPANDOS, DesktopItem, Source, DesktopTarget);
-        }
-        DesktopItem.Release();
+        trace("Desktop\n");
+        TestDesktop(Host, Name, Source);
 
         if (DragTarget)
         {
@@ -988,8 +1032,6 @@ START_TEST(FolderTreeDrop)
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     OleUninitialize();
 
-    if (DesktopFree)
-        DeleteFileW(DesktopTarget);
     DeleteFileW(Source);
     RemoveDirectoryW(Dir);
 }
