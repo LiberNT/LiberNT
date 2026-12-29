@@ -30,7 +30,7 @@ static VOID WritePort(PUCHAR Port, UCHAR Value);
 ULONG i8042HwFlags;
 
 /* The controller and the two devices behind it */
-static struct { UCHAR Mode, Command; struct { UCHAR Value; BOOLEAN Mouse; } Out[64]; int Count; } Chip;
+static struct { UCHAR Mode, Command; BOOLEAN Busy, Endless; struct { UCHAR Value; BOOLEAN Mouse; } Out[64]; int Count; } Chip;
 static struct { UCHAR Lights, Repeat, Command; } Keys;
 static struct { UCHAR Id, Command, Rates[3]; BOOLEAN Streaming; int Resets; } Mice;
 
@@ -43,6 +43,7 @@ static DRIVER_OBJECT Driver, LowerDriver;
 static KEYBOARD_INPUT_DATA KeyBuffer[8], LastKey;
 static MOUSE_INPUT_DATA MouseBuffer[8], LastMove;
 static int KeyCount, MoveCount, Locked, Deleted;
+static ULONG StatusReads;
 static BOOLEAN LateKey;
 
 static VOID Answer(UCHAR Value, BOOLEAN Mouse);
@@ -69,7 +70,10 @@ static UCHAR ReadPort(PUCHAR Address)
     int Index = Next();
     UCHAR Value;
     if (Address == CONTROL)
-        return Index < 0 ? 0 : KBD_OBF | (Chip.Out[Index].Mouse == 1 ? MOU_OBF : 0);
+    {
+        HOST_CHECK_MSG(++StatusReads < 1000000, "the status is read without end");
+        return Chip.Endless ? KBD_OBF : Chip.Busy ? KBD_IBF : Index < 0 ? 0 : KBD_OBF | (Chip.Out[Index].Mouse == 1 ? MOU_OBF : 0);
+    }
     HOST_CHECK(Address == DATA);
     if (Index < 0)
         return 0;
@@ -582,6 +586,17 @@ int main(void)
     SetSystemPower(&KeyboardDevice, PowerSystemWorking);
     HOST_CHECK_MSG(!LateKey && KeyCount == 0, "%d wrong keys just before the setup", KeyCount);
     PressEnter("after a key just before the setup");
+
+    /* A controller that stays busy, or never runs out of bytes, does not stop the machine */
+    for (i = 0; i < 2; i++)
+    {
+        Start(FALSE);
+        Chip.Busy = i == 0;
+        Chip.Endless = i == 1;
+        StatusReads = 0;
+        i8042Flush(&Port);
+        HOST_CHECK_MSG(StatusReads <= Port.Settings.PollingIterations + 1, "%u reads of the status", StatusReads);
+    }
 
     /* Many sleeps use the same memory */
     Start(TRUE);
