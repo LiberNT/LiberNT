@@ -24,6 +24,7 @@ list(APPEND SOURCE
     ListViewFocusCues.c
     StatusBarHeight.c
     ListViewGroupCells.c
+    ListViewGroupMetrics.c
     ListViewGroups.c
     ListViewHeaderSync.c
     ListViewHover.c
