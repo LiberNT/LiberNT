@@ -873,10 +873,18 @@ NTAPI
 SepGetTokenIntegrityRid(
     _In_ PACCESS_TOKEN Token);
 
+#define SEP_DYNAMIC_CHARGE 4096
+
+ULONG
+SepChangeableLength(
+    _In_opt_ PSID PrimaryGroup,
+    _In_opt_ PACL DefaultDacl);
+
 NTSTATUS
-SepGrowChangeablePart(
+SepWriteChangeablePart(
     _Inout_ PTOKEN Token,
-    _In_ ULONG Needed);
+    _In_opt_ PSID PrimaryGroup,
+    _In_opt_ PACL DefaultDacl);
 
 CODE_SEG("INIT")
 BOOLEAN
