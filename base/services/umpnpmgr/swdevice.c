@@ -130,6 +130,50 @@ SetDeviceReported(
 }
 
 static
+BOOL
+AreIdsChanged(
+    _In_ HKEY hInstance,
+    _In_ PCWSTR ValueName,
+    _In_reads_opt_(Length) PCWSTR Ids,
+    _In_ DWORD Length)
+{
+    DWORD Size = 0, Type;
+    PBYTE Stored;
+    LONG Error;
+    BOOL Changed;
+
+    Error = RegQueryValueExW(hInstance, ValueName, NULL, &Type, NULL, &Size);
+    if (Error != ERROR_SUCCESS)
+        return FALSE;
+    if (Type != REG_MULTI_SZ || Size != Length * sizeof(WCHAR))
+        return TRUE;
+
+    Stored = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (!Stored)
+        return TRUE;
+    Error = RegQueryValueExW(hInstance, ValueName, NULL, &Type, Stored, &Size);
+    Changed = Error != ERROR_SUCCESS || Size != Length * sizeof(WCHAR) || memcmp(Stored, Ids, Size) != 0;
+    HeapFree(GetProcessHeap(), 0, Stored);
+    return Changed;
+}
+
+/* The PnP manager selects the driver of the device again */
+static
+LONG
+RequestReinstall(
+    _In_ HKEY hInstance)
+{
+    DWORD Flags = 0, Size = sizeof(Flags);
+    LONG Error;
+
+    Error = RegQueryValueExW(hInstance, L"ConfigFlags", NULL, NULL, (PBYTE)&Flags, &Size);
+    if (Error != ERROR_SUCCESS && Error != ERROR_FILE_NOT_FOUND)
+        return Error;
+    Flags |= CONFIGFLAG_REINSTALL;
+    return RegSetValueExW(hInstance, L"ConfigFlags", 0, REG_DWORD, (PBYTE)&Flags, sizeof(Flags));
+}
+
+static
 LONG
 WriteDeviceInstance(
     _In_ PCWSTR DeviceId,
@@ -148,6 +192,7 @@ WriteDeviceInstance(
     DWORD Capabilities = CM_DEVCAP_UNIQUEID | CM_DEVCAP_SURPRISEREMOVALOK;
     PWSTR Compatible;
     HKEY hInstance;
+    BOOL Changed;
     LONG Error;
 
     Error = RegCreateKeyExW(hEnumKey, DeviceId, 0, NULL, REG_OPTION_NON_VOLATILE,
@@ -155,6 +200,7 @@ WriteDeviceInstance(
     if (Error != ERROR_SUCCESS)
         return Error;
 
+    Changed = AreIdsChanged(hInstance, L"HardwareID", HardwareIds, HardwareIdsLength > 1 ? HardwareIdsLength : 0);
     if (HardwareIdsLength > 1)
         Error = RegSetValueExW(hInstance, L"HardwareID", 0, REG_MULTI_SZ,
                                (PBYTE)HardwareIds, HardwareIdsLength * sizeof(WCHAR));
@@ -175,11 +221,15 @@ WriteDeviceInstance(
             if (Own)
                 CopyMemory(Compatible, CompatibleIds, Own * sizeof(WCHAR));
             CopyMemory(Compatible + Own, GenericIds, GenericLength * sizeof(WCHAR));
+            Changed |= AreIdsChanged(hInstance, L"CompatibleIDs", Compatible, Own + GenericLength);
             Error = RegSetValueExW(hInstance, L"CompatibleIDs", 0, REG_MULTI_SZ,
                                    (PBYTE)Compatible, (Own + GenericLength) * sizeof(WCHAR));
             HeapFree(GetProcessHeap(), 0, Compatible);
         }
     }
+
+    if (Error == ERROR_SUCCESS && Changed)
+        Error = RequestReinstall(hInstance);
 
     if (Error == ERROR_SUCCESS)
     {

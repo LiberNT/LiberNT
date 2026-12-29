@@ -121,6 +121,66 @@ PiSetMultiSzValue(
     return ZwSetValueKey(Key, &Name, 0, REG_MULTI_SZ, MultiSz, Length);
 }
 
+/* TRUE when the device was known under other IDs */
+static
+BOOLEAN
+PiUpdateIds(
+    _In_ HANDLE InstanceKey,
+    _In_ PWSTR ValueName,
+    _In_ PWSTR Ids)
+{
+    PKEY_VALUE_FULL_INFORMATION Stored;
+    BOOLEAN Changed = FALSE;
+    PCWSTR Id = Ids;
+    SIZE_T Length;
+
+    PAGED_CODE();
+    ASSERT(InstanceKey != NULL);
+    ASSERT(Ids != NULL);
+
+    while (*Id != UNICODE_NULL) Id += wcslen(Id) + 1;
+    Length = (Id - Ids + 1) * sizeof(WCHAR);
+
+    if (NT_SUCCESS(IopGetRegistryValue(InstanceKey, ValueName, &Stored)))
+    {
+        Changed = Stored->Type != REG_MULTI_SZ || Stored->DataLength != Length ||
+                  RtlCompareMemory((PUCHAR)Stored + Stored->DataOffset, Ids, Length) != Length;
+        ExFreePool(Stored);
+        if (!Changed) return FALSE;
+    }
+
+    PiSetMultiSzValue(InstanceKey, ValueName, Ids);
+    return Changed;
+}
+
+static
+ULONG
+PiGetDwordValue(
+    _In_ HANDLE Key,
+    _In_ PCWSTR ValueName,
+    _In_ ULONG Default);
+
+/* The IDs of a device user mode created are in the registry already: its creator asks for the installation */
+static
+BOOLEAN
+PiTakeSoftwareDeviceReinstall(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ HANDLE InstanceKey)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"ConfigFlags");
+    ULONG Flags;
+
+    PAGED_CODE();
+
+    if (DeviceNode->Parent != IopRootDeviceNode || !PnpSwIsDevice(DeviceNode->PhysicalDeviceObject)) return FALSE;
+
+    Flags = PiGetDwordValue(InstanceKey, L"ConfigFlags", 0);
+    if (!(Flags & CONFIGFLAG_REINSTALL)) return FALSE;
+
+    Flags &= ~CONFIGFLAG_REINSTALL;
+    return NT_SUCCESS(ZwSetValueKey(InstanceKey, &Name, 0, REG_DWORD, &Flags, sizeof(Flags)));
+}
+
 static
 NTSTATUS
 PiBuildInstancePath(
@@ -421,6 +481,7 @@ PiQueryAndSaveIds(
     BOOLEAN HaveCapabilities;
     BOOLEAN UniqueId;
     BOOLEAN Arriving;
+    BOOLEAN IdsChanged = FALSE;
     UNICODE_STRING KeyPath;
     NTSTATUS Status;
     HANDLE EnumKey;
@@ -493,24 +554,26 @@ PiQueryAndSaveIds(
     Status = PiIrpQueryId(DeviceNode, BusQueryHardwareIDs, &HardwareIds);
     if (NT_SUCCESS(Status) && HardwareIds != NULL)
     {
-        PiSetMultiSzValue(EnumKey, L"HardwareID", HardwareIds);
+        IdsChanged |= PiUpdateIds(EnumKey, L"HardwareID", HardwareIds);
         ExFreePool(HardwareIds);
     }
 
     Status = PiIrpQueryId(DeviceNode, BusQueryCompatibleIDs, &CompatibleIds);
     if (NT_SUCCESS(Status) && CompatibleIds != NULL)
     {
-        PiSetMultiSzValue(EnumKey, L"CompatibleIDs", CompatibleIds);
+        IdsChanged |= PiUpdateIds(EnumKey, L"CompatibleIDs", CompatibleIds);
         ExFreePool(CompatibleIds);
     }
+
+    IdsChanged |= PiTakeSoftwareDeviceReinstall(DeviceNode, EnumKey);
 
     PiSaveContainerId(DeviceNode, EnumKey);
 
     ASSERT(DeviceNode->InstancePath.Length != 0);
     ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
     ASSERT(DeviceNode->Parent != NULL);
-    /* A device the registry knows no driver for is configured from the driver database */
-    if (IopConfigureDeviceFromDriverDatabase(DeviceNode))
+    /* A device the registry knows no driver for, or that returned as another one, is configured from the driver database */
+    if (IopConfigureDeviceFromDriverDatabase(DeviceNode, IdsChanged))
     {
         LARGE_INTEGER Now, First;
         ULONG Size;
