@@ -284,6 +284,8 @@ SepAssembleToken(
     Token->DefaultOwnerIndex = Contents->DefaultOwnerIndex;
     Token->VariableLength = Fixed;
 
+    /* TODO: claims, trust levels, the shared SID values, IndexEntry, DiagnosticInfo and SessionObject are not filled */
+
     ExAllocateLocallyUniqueId(&Token->TokenId);
     ExAllocateLocallyUniqueId(&Token->ModifiedId);
 

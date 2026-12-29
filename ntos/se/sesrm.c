@@ -98,6 +98,7 @@ SepCreateLogonSession(
 
     /* TODO: the tokens of a session are not threaded onto this list, because
      * the published token has nowhere to hold a link */
+    /* TODO: AccountName, AuthorityName, the shared claims and SID values, RevocationBlock, ServerSilo and SiblingAuthId are not filled */
     InitializeListHead(&Session->TokenList);
 
     KeAcquireGuardedMutex(&SepLogonSessionLock);
