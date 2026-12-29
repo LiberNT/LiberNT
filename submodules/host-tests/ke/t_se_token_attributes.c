@@ -127,6 +127,88 @@ static BOOLEAN AllPackages(PTOKEN Token)
     return Answers;
 }
 
+static PSEP_SECURITY_ATTRIBUTE_VALUE FirstValue(PSEP_SECURITY_ATTRIBUTE Attribute)
+{
+    HOST_CHECK(!IsListEmpty(&Attribute->Values));
+    return CONTAINING_RECORD(Attribute->Values.Flink, SEP_SECURITY_ATTRIBUTE_VALUE, Link);
+}
+
+/* What a dump of a Windows 11 token shows between two changes */
+static VOID CheckAtRest(PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information)
+{
+    PSEP_SECURITY_ATTRIBUTE_VALUE Value;
+    PSEP_SECURITY_ATTRIBUTE Attribute;
+    PLIST_ENTRY Link, Inner;
+    ULONG Attributes = 0, Values;
+
+    HOST_CHECK(Information->WorkingSecurityAttributeCount == 0);
+    HOST_CHECK(IsListEmpty(&Information->WorkingSecurityAttributesList));
+    for (Link = Information->SecurityAttributesList.Flink; Link != &Information->SecurityAttributesList; Link = Link->Flink)
+    {
+        Attribute = CONTAINING_RECORD(Link, SEP_SECURITY_ATTRIBUTE, Link);
+        HOST_CHECK(Link->Flink->Blink == Link);
+        HOST_CHECK(Attribute->State == SEP_ATTRIBUTE_IN_TOKEN);
+        HOST_CHECK(Attribute->Name.Buffer == (PWCH)(Attribute + 1));
+        HOST_CHECK(Attribute->Name.MaximumLength == Attribute->Name.Length);
+        HOST_CHECK(Attribute->RemovedValueCount == 0);
+        HOST_CHECK(Attribute->WorkingValueCount == 0);
+        HOST_CHECK(IsListEmpty(&Attribute->WorkingValues));
+        for (Inner = Attribute->Values.Flink, Values = 0; Inner != &Attribute->Values; Inner = Inner->Flink, Values++)
+        {
+            Value = CONTAINING_RECORD(Inner, SEP_SECURITY_ATTRIBUTE_VALUE, Link);
+            HOST_CHECK(Inner->Flink->Blink == Inner);
+            HOST_CHECK(Value->State == SEP_ATTRIBUTE_IN_TOKEN);
+        }
+        HOST_CHECK(Values == Attribute->ValueCount);
+        Attributes++;
+    }
+    HOST_CHECK(Attributes == Information->SecurityAttributeCount);
+}
+
+static ULONG64 ValueSum(PTOKEN Token, PCUNICODE_STRING Name)
+{
+    PSEP_SECURITY_ATTRIBUTE Attribute = SepFindAttribute(&Token->pSecurityAttributes->SecurityAttributesList, Name);
+    PLIST_ENTRY Link;
+    ULONG64 Sum = 0;
+
+    if (Attribute == NULL) return 0;
+    for (Link = Attribute->Values.Flink; Link != &Attribute->Values; Link = Link->Flink)
+        Sum = Sum * 16 + CONTAINING_RECORD(Link, SEP_SECURITY_ATTRIBUTE_VALUE, Link)->Number;
+    return Sum;
+}
+
+/* Taking values from the front, the middle and the end leaves the others in order */
+static VOID TestValueList(VOID)
+{
+    static ULONG64 All[] = {1, 2, 3, 4, 5}, Middle[] = {3}, Ends[] = {5, 1}, More[] = {6, 7}, Missing[] = {2, 9}, Rest[] = {4, 2, 7, 6};
+    static UNICODE_STRING Name = RTL_CONSTANT_STRING(L"T://FIRST");
+    TOKEN Token = {0};
+
+    HOST_CHECK(SepMakeSecurityAttributes(NULL, &Token.pSecurityAttributes) == STATUS_SUCCESS);
+    CheckAtRest(Token.pSecurityAttributes);
+    HOST_CHECK(Set(&Token, L"T://FIRST", SEP_ATTRIBUTES_ADD, All, 5) == STATUS_SUCCESS);
+    CheckAtRest(Token.pSecurityAttributes);
+    HOST_CHECK(ValueSum(&Token, &Name) == 0x12345);
+    HOST_CHECK(Set(&Token, L"T://FIRST", SEP_ATTRIBUTES_DELETE, Middle, 1) == STATUS_SUCCESS);
+    CheckAtRest(Token.pSecurityAttributes);
+    HOST_CHECK(ValueSum(&Token, &Name) == 0x1245);
+    HOST_CHECK(Set(&Token, L"T://FIRST", SEP_ATTRIBUTES_DELETE, Missing, 2) == STATUS_NOT_FOUND);
+    CheckAtRest(Token.pSecurityAttributes);
+    HOST_CHECK(ValueSum(&Token, &Name) == 0x1245);
+    HOST_CHECK(Set(&Token, L"T://FIRST", SEP_ATTRIBUTES_DELETE, Ends, 2) == STATUS_SUCCESS);
+    CheckAtRest(Token.pSecurityAttributes);
+    HOST_CHECK(ValueSum(&Token, &Name) == 0x24);
+    HOST_CHECK(Set(&Token, L"T://FIRST", SEP_ATTRIBUTES_ADD, More, 2) == STATUS_SUCCESS);
+    CheckAtRest(Token.pSecurityAttributes);
+    HOST_CHECK(ValueSum(&Token, &Name) == 0x2467);
+    HOST_CHECK(Set(&Token, L"T://FIRST", SEP_ATTRIBUTES_DELETE, Rest, 4) == STATUS_SUCCESS);
+    CheckAtRest(Token.pSecurityAttributes);
+    HOST_CHECK(ValueSum(&Token, &Name) == 0);
+
+    SepFreeSecurityAttributes(Token.pSecurityAttributes);
+    HOST_CHECK(Blocks == 0);
+}
+
 static VOID TestSetFailures(VOID)
 {
     static ULONG64 First[] = {1, 2}, Second[] = {3, 4};
@@ -285,14 +367,14 @@ static VOID TestMarkLowBox(VOID)
         HOST_CHECK(Attribute != NULL && Attribute->ValueCount == 1);
         if (NT_SUCCESS(Status)) break;
         HOST_CHECK(Status == STATUS_NO_MEMORY);
-        HOST_CHECK(Attribute->Values[0].Number == 2);
+        HOST_CHECK(FirstValue(Attribute)->Number == 2);
     }
     HOST_CHECK(Allowed > 2);
-    HOST_CHECK(Attribute->Values[0].Number == 1);
+    HOST_CHECK(FirstValue(Attribute)->Number == 1);
     HOST_CHECK(!AllPackages(&Token));
 
     Attribute->ValueType = CLAIM_SECURITY_ATTRIBUTE_TYPE_INT64;
-    Attribute->Values[0].Number = 0;
+    FirstValue(Attribute)->Number = 0;
     HOST_CHECK(SepMarkLessPrivilegedAppContainer(&Token) == STATUS_INVALID_PARAMETER);
     HOST_CHECK(AllPackages(&Token));
     HOST_CHECK(Blocks == Held);
@@ -303,6 +385,7 @@ static VOID TestMarkLowBox(VOID)
 
 int main(void)
 {
+    TestValueList();
     TestSetFailures();
     TestCopyFailures();
     TestInheritFailure();
