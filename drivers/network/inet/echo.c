@@ -10,6 +10,7 @@
 #include <checksum.h>
 #include <icmp.h>
 #include <psdk/ipexport.h>
+#include <icmp_undoc.h>
 #include "../tcpip/tcpip/echoreply.h"
 
 typedef struct _INET_ECHO
@@ -207,7 +208,7 @@ DispEchoRequest(PDEVICE_OBJECT Device, PIRP Irp, PIO_STACK_LOCATION Stack)
     TDI_CONNECTION_INFORMATION Info = {0};
     PINET_ECHO Echo;
     PADDRESS_FILE File;
-    ULONG Sequence, Size, Sent = 0;
+    ULONG Sequence, Size, Source = 0, Sent = 0;
     PICMP_HEADER Message;
     NTSTATUS Status;
     LARGE_INTEGER Due;
@@ -220,6 +221,12 @@ DispEchoRequest(PDEVICE_OBJECT Device, PIRP Irp, PIO_STACK_LOCATION Stack)
         Input->OptionsOffset < sizeof(*Input) || Input->OptionsOffset > Length ||
         Input->OptionsSize > Length - Input->OptionsOffset)))
         return STATUS_INVALID_PARAMETER;
+    if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_ICMP_ECHO_REQUEST_FROM)
+    {
+        if (Length < sizeof(ICMP_ECHO_REQUEST_FROM))
+            return STATUS_INVALID_PARAMETER;
+        Source = ((PICMP_ECHO_REQUEST_FROM)Input)->SourceAddress;
+    }
     if (!Input->Address)
         return STATUS_INVALID_ADDRESS_WILDCARD;
     if (!Irp->UserBuffer || Capacity < EchoReplyHeaderSize(Narrow) + Input->DataSize)
@@ -239,11 +246,15 @@ DispEchoRequest(PDEVICE_OBJECT Device, PIRP Irp, PIO_STACK_LOCATION Stack)
     Address.TAAddressCount = 1;
     Address.Address[0].AddressType = TDI_ADDRESS_TYPE_IP;
     Address.Address[0].AddressLength = TDI_ADDRESS_LENGTH_IP;
+    Address.Address[0].Address[0].in_addr = Source;
     Status = FileOpenAddress(&Echo->Binding, &Address, IPPROTO_ICMP, TRUE, TRUE, FALSE, NULL);
     if (!NT_SUCCESS(Status))
     {
         IoFreeWorkItem(Echo->Work);
         ExFreePoolWithTag(Echo, QUERY_CONTEXT_TAG);
+        /* The source is not an address of this computer: callers expect ERROR_INVALID_NETNAME. */
+        if (Source && Status == STATUS_INVALID_ADDRESS)
+            return STATUS_INVALID_ADDRESS_COMPONENT;
         return Status;
     }
     File = Echo->Binding.Handle.AddressHandle;
