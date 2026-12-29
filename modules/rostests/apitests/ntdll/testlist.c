@@ -270,6 +270,7 @@ extern void func_RtlDosPathNameToNtPathName_U_PebLock(void);
 extern void func_RtlTimeToSecondsSince1970(void);
 extern void func_RtlDosSearchPath_U(void);
 extern void func_RtlDosSearchPath_Ustr(void);
+extern void func_RtlExecutableHeap(void);
 extern void func_RtlExitUserProcess(void);
 extern void func_RtlFirstFreeAce(void);
 extern void func_RtlGenerate8dot3Name(void);
@@ -676,6 +677,7 @@ const struct test winetest_testlist[] =
     { "RtlTimeToSecondsSince1970", func_RtlTimeToSecondsSince1970 },
     { "RtlDosSearchPath_U",             func_RtlDosSearchPath_U },
     { "RtlDosSearchPath_Ustr",          func_RtlDosSearchPath_Ustr },
+    { "RtlExecutableHeap",              func_RtlExecutableHeap },
     { "RtlExitUserProcess",             func_RtlExitUserProcess },
     { "RtlFirstFreeAce",                func_RtlFirstFreeAce },
     { "RtlGenerate8dot3Name",           func_RtlGenerate8dot3Name },
