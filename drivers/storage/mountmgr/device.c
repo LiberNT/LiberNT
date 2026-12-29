@@ -309,36 +309,37 @@ MountMgrCheckUnprocessedVolumes(IN PDEVICE_EXTENSION DeviceExtension,
     PLIST_ENTRY NextEntry;
     PDEVICE_INFORMATION DeviceInformation;
     NTSTATUS ArrivalStatus, Status = STATUS_SUCCESS;
+    ULONG Count = 0;
 
     UNREFERENCED_PARAMETER(Irp);
+    ASSERT(KeReadStateMutex(&(DeviceExtension->DeviceLock)) <= 0);
 
-    /* No offline volumes, nothing more to do */
-    if (IsListEmpty(&(DeviceExtension->OfflineDeviceListHead)))
+    /* An arrival that fails puts its volume back on the list */
+    for (NextEntry = DeviceExtension->OfflineDeviceListHead.Flink;
+         NextEntry != &(DeviceExtension->OfflineDeviceListHead);
+         NextEntry = NextEntry->Flink)
     {
-        MmpReleaseDeviceLock(DeviceExtension);
-        return STATUS_SUCCESS;
+        Count++;
     }
 
-    MmpReleaseDeviceLock(DeviceExtension);
-
     /* Reactivate all the offline volumes */
-    while (!IsListEmpty(&(DeviceExtension->OfflineDeviceListHead)))
+    while (Count-- != 0 && !IsListEmpty(&(DeviceExtension->OfflineDeviceListHead)))
     {
         NextEntry = RemoveHeadList(&(DeviceExtension->OfflineDeviceListHead));
         DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
+        MmpReleaseDeviceLock(DeviceExtension);
 
-        ArrivalStatus = MountMgrMountedDeviceArrival(DeviceExtension,
-                                                     &(DeviceInformation->SymbolicName),
-                                                     DeviceInformation->ManuallyRegistered);
+        ArrivalStatus = MountMgrMountedDeviceArrival(DeviceExtension, &DeviceInformation->SymbolicName, DeviceInformation->ManuallyRegistered);
+        if (NT_SUCCESS(Status) && !NT_SUCCESS(ArrivalStatus))
+            Status = ArrivalStatus;
+
         /* Then, remove them dead information */
         MountMgrFreeDeadDeviceInfo(DeviceInformation);
 
-        if (NT_SUCCESS(Status))
-        {
-            Status = ArrivalStatus;
-        }
+        MmpAcquireDeviceLock(DeviceExtension);
     }
 
+    MmpReleaseDeviceLock(DeviceExtension);
     return Status;
 }
 
