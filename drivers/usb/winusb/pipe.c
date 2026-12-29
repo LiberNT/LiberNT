@@ -396,15 +396,22 @@ WinUsbSubmitChunk(
     PIO_STACK_LOCATION IoStack;
     PIRP Irp = Request->Irp;
 
-    ASSERT(Request->Stage == WinUsbStageActive);
+    PWINUSB_DEVICE Device = Request->Device;
 
+    ASSERT(Request->Stage == WinUsbStageActive);
+    if (!ExAcquireRundownProtection(&Device->IoRundown))
+    {
+        WinUsbFinishRequest(Request, STATUS_DEVICE_NOT_READY);
+        return;
+    }
     IoStack = IoGetNextIrpStackLocation(Irp);
     IoStack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
     IoStack->MinorFunction = 0;
     IoStack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_USB_SUBMIT_URB;
     IoStack->Parameters.Others.Argument1 = &Request->Urb;
     IoSetCompletionRoutine(Irp, WinUsbTransferComplete, Request, TRUE, TRUE, TRUE);
-    IoCallDriver(Request->Device->Lower, Irp);
+    IoCallDriver(Device->Lower, Irp);
+    ExReleaseRundownProtection(&Device->IoRundown);
 }
 
 static
@@ -476,7 +483,13 @@ WinUsbAutoClearWorker(
     Urb.Hdr.Length = sizeof(Urb);
     Urb.Hdr.Function = URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL;
     Urb.PipeHandle = Request->Pipe->Handle;
+    if (!ExAcquireRundownProtection(&Device->IoRundown))
+    {
+        WinUsbFinishRequest(Request, Request->Status);
+        return;
+    }
     Status = WinUsbSubmitUrbSync(Device, (PURB)&Urb);
+    ExReleaseRundownProtection(&Device->IoRundown);
     if (!NT_SUCCESS(Status))
         DPRINT1("WinUSB: automatic reset of pipe %02x failed: %lx\n", Request->Pipe->EndpointAddress, Status);
 
@@ -616,7 +629,7 @@ WinUsbStartPipe(
     {
         Request = NULL;
         KeAcquireSpinLock(&Device->Lock, &OldIrql);
-        while (!IsListEmpty(&Pipe->Queue) && !Pipe->Halted && !Device->Gone)
+        while (!IsListEmpty(&Pipe->Queue) && !Pipe->Halted && !Device->Gone && !Device->Suspended)
         {
             Request = CONTAINING_RECORD(Pipe->Queue.Flink, WINUSB_REQUEST, Link);
             if (!Request->RawIo && Pipe->Active)
@@ -743,7 +756,7 @@ WinUsbQueueTransfer(
         WinUsbFailTransfer(Device, Irp, STATUS_DEVICE_BUSY, 0);
         return STATUS_PENDING;
     }
-    Queue = !RawIo || Pipe->Halted || !IsListEmpty(&Pipe->Queue);
+    Queue = Device->Suspended || !RawIo || Pipe->Halted || !IsListEmpty(&Pipe->Queue);
     if (Queue)
     {
         Request->Stage = WinUsbStageQueued;
@@ -897,11 +910,17 @@ WinUsbAbortPipe(
     KeReleaseSpinLock(&Device->Lock, OldIrql);
     WinUsbCompleteTaken(&Taken, STATUS_CANCELLED);
 
+    if (!ExAcquireRundownProtection(&Device->IoRundown))
+    {
+        WinUsbCancelActive(Device, Pipe, NULL);
+        return STATUS_SUCCESS;
+    }
     RtlZeroMemory(&Urb, sizeof(Urb));
     Urb.Hdr.Length = sizeof(Urb);
     Urb.Hdr.Function = URB_FUNCTION_ABORT_PIPE;
     Urb.PipeHandle = Pipe->Handle;
     Status = WinUsbSubmitUrbSync(Device, (PURB)&Urb);
+    ExReleaseRundownProtection(&Device->IoRundown);
     if (!NT_SUCCESS(Status))
         DPRINT1("WinUSB: abort of pipe %02x failed: %lx\n", Pipe->EndpointAddress, Status);
     WinUsbCancelActive(Device, Pipe, NULL);
@@ -935,6 +954,45 @@ WinUsbResetPipe(
     KeReleaseSpinLock(&Device->Lock, OldIrql);
     WinUsbStartPipe(Device, Pipe);
     return STATUS_SUCCESS;
+}
+
+VOID
+WinUsbResumePipes(
+    _Inout_ PWINUSB_DEVICE Device)
+{
+    ULONG Index, Number;
+    KIRQL Irql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeWaitForSingleObject(&Device->ConfigurationMutex, Executive, KernelMode, FALSE, NULL);
+    if (Device->Started && !Device->Gone)
+    {
+        for (Index = 0; Index < Device->InterfaceCount; Index++)
+        {
+            PWINUSB_INTERFACE Interface = &Device->Interfaces[Index];
+            for (Number = 0; Number < Interface->PipeCount; Number++)
+            {
+                PWINUSB_PIPE Pipe = &Interface->Pipes[Number];
+                if (Pipe->ResetPipeOnResume && !NT_SUCCESS(WinUsbResetPipe(Device, Pipe)))
+                {
+                    KeAcquireSpinLock(&Device->Lock, &Irql);
+                    Pipe->Halted = TRUE;
+                    KeReleaseSpinLock(&Device->Lock, Irql);
+                }
+            }
+        }
+    }
+    ExReInitializeRundownProtection(&Device->IoRundown);
+    KeAcquireSpinLock(&Device->Lock, &Irql);
+    Device->Suspended = FALSE;
+    KeReleaseSpinLock(&Device->Lock, Irql);
+    if (Device->Started && !Device->Gone)
+    {
+        for (Index = 0; Index < Device->InterfaceCount; Index++)
+            for (Number = 0; Number < Device->Interfaces[Index].PipeCount; Number++)
+                WinUsbStartPipe(Device, &Device->Interfaces[Index].Pipes[Number]);
+    }
+    KeReleaseMutex(&Device->ConfigurationMutex, FALSE);
 }
 
 VOID
