@@ -69,7 +69,7 @@ list(APPEND SOURCE
     fls.c
     generictable.c
     hashtable.c
-    handle.c
+    handles.c
     heap.c
     heapdbg.c
     heaplfh.c
