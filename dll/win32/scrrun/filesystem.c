@@ -1392,7 +1392,8 @@ static HRESULT create_textstream(const WCHAR *filename, DWORD disposition, IOMod
     stream->ref = 1;
     stream->mode = mode;
 
-    stream->file = CreateFileW(filename, access, 0, NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
+    stream->file = CreateFileW(filename, access, mode == ForReading ? FILE_SHARE_READ | FILE_SHARE_WRITE : FILE_SHARE_READ,
+            NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
     if (stream->file == INVALID_HANDLE_VALUE)
     {
         HRESULT hr = create_error(GetLastError());
