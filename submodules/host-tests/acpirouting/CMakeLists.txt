@@ -279,6 +279,7 @@ host_c_test(NAME acpi.pci_rescan SOURCE t_pci_rescan.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/empty_slot.h ${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h
         ${CMAKE_CURRENT_BINARY_DIR}/pci_payload.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpStart)
+host_c_test(NAME acpi.intelocwdt_power SOURCE t_power_wait.c DEFINES TEST_INTELOCWDT_POWER)
 host_c_test(NAME acpi.device_start SOURCE t_acpi_start.c COMPONENT ntoskrnl SOURCES ${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 
