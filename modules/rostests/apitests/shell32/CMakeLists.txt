@@ -9,7 +9,9 @@ list(APPEND SOURCE
     DefaultProperties.cpp
     ILLoadFromStreamEx.cpp
     ItemPropertyStores.cpp
+    KnownFolderThreading.cpp
     KnownFolderName.cpp
+    KnownFolderX64.cpp
     LocalizedName.cpp
     AssocUserChoice.cpp
     SHAssocEnumHandlers.cpp

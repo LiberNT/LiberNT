@@ -297,7 +297,7 @@ WinPosFitMaximized(PWND Window, PWINDOWPOS WinPos, PRECTL WindowRect, PRECTL Cli
     RECTL Fitted;
     SIZE Borders;
 
-    if ((WinPos->flags & SWP_NOSIZE) || !WinPosIsMaximizedTopLevel(Window) ||
+    if ((WinPos->flags & (SWP_NOSIZE | SWP_FRAMECHANGED)) == SWP_NOSIZE || !WinPosIsMaximizedTopLevel(Window) ||
         !(Window->style & WS_MAXIMIZEBOX) || (Window->style & WS_CAPTION) != WS_CAPTION)
     {
         return;
@@ -309,11 +309,11 @@ WinPosFitMaximized(PWND Window, PWINDOWPOS WinPos, PRECTL WindowRect, PRECTL Cli
         return;
     }
 
-    UserGetWindowBorders(Window, Window->style & ~WS_BORDER, Window->ExStyle, &Borders, TRUE);
+    UserGetWindowBorders(Window, Window->style, Window->ExStyle, &Borders, TRUE);
     Fitted = Monitor->rcWork;
     RECTL_vInflateRect(&Fitted, Borders.cx, Borders.cy);
     RECTL_vOffsetRect(ClientRect, Fitted.left - WindowRect->left, Fitted.top - WindowRect->top);
-    if (Fitted.left != WindowRect->left || Fitted.top != WindowRect->top)
+    if (!(WinPos->flags & SWP_NOSIZE) && (Fitted.left != WindowRect->left || Fitted.top != WindowRect->top))
         WinPos->flags &= ~SWP_NOMOVE;
     *WindowRect = Fitted;
     WinPos->x = Fitted.left;
@@ -1148,7 +1148,6 @@ co_WinPosGetMinMaxInfoFrom(PWND Window, BOOL Minimized, POINT* MaxSize, POINT* M
     PMONITOR monitor;
     INT xinc, yinc;
     LONG style = Window->style;
-    LONG adjustedStyle;
     LONG exstyle = Window->ExStyle;
     RECT rc;
     SIZE Borders;
@@ -1161,17 +1160,12 @@ co_WinPosGetMinMaxInfoFrom(PWND Window, BOOL Minimized, POINT* MaxSize, POINT* M
     MinMax.ptReserved.x = rc.left;
     MinMax.ptReserved.y = rc.top;
 
-    if ((style & WS_CAPTION) == WS_CAPTION)
-        adjustedStyle = style & ~WS_BORDER; /* WS_CAPTION = WS_DLGFRAME | WS_BORDER */
-    else
-        adjustedStyle = style;
-
     if (Window->spwndParent && UserIsDesktopWindow(Window->spwndParent) && (monitor = UserGetPrimaryMonitor()))
         rc = monitor->rcMonitor;
     else if (Window->spwndParent)
         IntGetClientRect(Window->spwndParent, &rc);
 
-    UserGetWindowBorders(Window, adjustedStyle & ~WS_MINIMIZE, exstyle, &Borders, TRUE);
+    UserGetWindowBorders(Window, style & ~WS_MINIMIZE, exstyle, &Borders, TRUE);
     RECTL_vInflateRect(&rc, Borders.cx, Borders.cy);
 
     xinc = -rc.left;
@@ -1409,8 +1403,8 @@ co_WinPosDoNCCALCSize(PWND Window, PWINDOWPOS WinPos, RECTL* WindowRect, RECTL* 
       }
       if (WinPos->flags & SWP_NOSIZE)
       {
-         winposCopy.cx = params.rgrc[1].right - params.rgrc[1].left;
-         winposCopy.cy = params.rgrc[1].bottom - params.rgrc[1].top;
+         winposCopy.cx = params.rgrc[0].right - params.rgrc[0].left;
+         winposCopy.cy = params.rgrc[0].bottom - params.rgrc[0].top;
       }
 
       if (Window->pcls->style & CS_VREDRAW)

@@ -137,6 +137,7 @@ list(APPEND SOURCE
     EnumDateTimeFormats.c
     EnumSystemCodePages.c
     EventLogMessages.c
+    ExpandEnvironmentStrings.c
     FindActCtxSectionStringW.c
     FileStorageInfo.c
     FileIoOverlappedRange.c
@@ -340,6 +341,7 @@ list(APPEND SOURCE
     WaitForMultipleObjects.c
     WakeIdleProcessor.c
     WorkItemException.c
+    WorkItemLoaderLock.c
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c
