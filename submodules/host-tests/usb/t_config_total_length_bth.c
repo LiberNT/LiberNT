@@ -320,12 +320,19 @@ static void FailedPoll(void)
 
     if (Poll)
     {
+        ULONG BeforeStop = Polls;
+        ULONG BeforeResume;
+
         StopInReset = TRUE;
         FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
         StopInReset = FALSE;
         HOST_CHECK(Resets == 2 && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
+        HOST_CHECK_MSG(Polls == BeforeStop, "stop during reset submitted another poll (%lu to %lu)", (unsigned long)BeforeStop, (unsigned long)Polls);
+        BeforeResume = Polls;
         CcidResumeReader(Reader);
         HOST_CHECK(Poll != NULL);
+        HOST_CHECK(Polls == BeforeResume + 1);
+        HOST_CHECK(!KeReadStateEvent(&Reader->InterruptStopped));
         Polls = 0;
         FinishPoll(Reader, STATUS_DEVICE_NOT_CONNECTED, 0);
         HOST_CHECK_MSG(Resets == 2, "a reader that is gone gets a request to reset its pipe");
@@ -342,7 +349,7 @@ static void FailedPoll(void)
         Resets = 0;
         for (Polls = 0; Poll && Polls < 20;)
             FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
-        HOST_CHECK_MSG(Resets == 3 && !Poll, "a pipe that fails every time is reset %lu times", Resets);
+        HOST_CHECK_MSG(Resets == 3 && !Poll, "a pipe that fails every time is reset %lu times", (unsigned long)Resets);
         HOST_CHECK(KeReadStateEvent(&Reader->InterruptStopped));
     }
     CcidPauseReader(Reader);
