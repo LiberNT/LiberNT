@@ -93,6 +93,7 @@ HKLM,"SOFTWARE\Classes\Applications\mspaint.exe\SupportedTypes",".wmf",0x0000000
 HKLM,"SOFTWARE\Classes\Applications\mspaint.exe\SupportedTypes",".tif",0x00000000,""
 HKLM,"SOFTWARE\Classes\Applications\mspaint.exe\SupportedTypes",".tiff",0x00000000,""
 HKLM,"SOFTWARE\Classes\Applications\mspaint.exe\SupportedTypes",".png",0x00000000,""
+HKLM,"SOFTWARE\Classes\Applications\mspaint.exe\SupportedTypes",".lpaint",0x00000000,""
 
 
 HKLM,"SOFTWARE\Classes\ftp","",0x00000000,"URL:File Transfer Protocol"
@@ -6385,6 +6386,7 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost","NetworkService",0x0
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost","netprofm",0x00010000,"netprofm"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost\netprofm","AuthenticationCapabilities",0x00010001,0x00002000
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost\netprofm","CoInitializeSecurityParam",0x00010001,0x00000001
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost","wsappx",0x00010000,"AppXSvc"
 
 ; Win32 config
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows",,0x00000012

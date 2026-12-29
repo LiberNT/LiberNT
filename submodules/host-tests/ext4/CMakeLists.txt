@@ -41,3 +41,10 @@ target_compile_definitions(ext4_dosattrib PRIVATE
 target_compile_options(ext4_dosattrib PRIVATE -w)
 add_test(NAME ext4.dosattrib COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/dosattrib.sh $<TARGET_FILE:ext4_dosattrib>)
 set_tests_properties(ext4.dosattrib PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ext4_verify_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ext4/volume.c
+    FUNCTIONS Ext4VerifyVolume)
+host_c_test(NAME ext4.verify_flag SOURCE t_verify_flag.c COMPONENT ext4
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/ext4_verify_code.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})

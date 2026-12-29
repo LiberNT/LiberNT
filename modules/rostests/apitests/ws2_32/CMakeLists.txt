@@ -8,6 +8,7 @@ list(APPEND SOURCE
     RefusedConnectClose.c
     RefusedConnectPoll.c
     ConnectPeerName.c
+    ConnectionErrors.c
     BusyLoopback.c
     CloseCompletion.c
     UdpDisconnect.c
@@ -50,6 +51,7 @@ list(APPEND SOURCE
     open_osfhandle.c
     pollable_event.c
     recv.c
+    SendAfterReset.c
     send.c
     sendto_neighbor.c
     mptcp.c
@@ -59,6 +61,7 @@ list(APPEND SOURCE
     tcp_nodelay.c
     RioQuery.c
     TransmitFile.c
+    TransmitPackets.c
     udp_connreset.c
     udp_firstsend.c
     udp_queue.c

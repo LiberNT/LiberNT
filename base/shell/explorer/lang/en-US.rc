@@ -111,6 +111,7 @@ BEGIN
     IDS_SM2_UNPIN "Unpin from Start"
     IDS_SM2_MOVELEFT "Move left"
     IDS_SM2_MOVERIGHT "Move right"
+    IDS_SM2_UNINSTALL "Uninstall"
     IDS_SM2_SEARCH "Search programs and files"
     IDS_SM2_APPS "Apps"
     IDS_SM2_RECENTFILES "Recent files"

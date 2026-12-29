@@ -8735,7 +8735,7 @@ XHCI_HandleTransferEvent(
              * Status Stage event. Set flag so the handler knows not to
              * recalculate. */
             Transfer->BytesTransferred = BytesTransferred;
-            Transfer->Flags |= XHCI_TRANSFER_FLAG_DATA_STAGE_DONE;
+            InterlockedOr((volatile LONG *)&Transfer->Flags, XHCI_TRANSFER_FLAG_DATA_STAGE_DONE);
             KeReleaseSpinLock(&Endpoint->Lock, OldIrql);
             return;
         }
@@ -12734,7 +12734,6 @@ XHCI_SubmitControlTransfer(
     Transfer->CompletionTrbPointer = 0;
     HasDataStage = (TransferParameters->TransferBufferLength != 0);
     DataIn = (TransferParameters->TransferFlags & USBD_TRANSFER_DIRECTION_IN) ? TRUE : FALSE;
-    Transfer->Flags = 0;
     Transfer->NewAddress = 0;
     Transfer->IsControl = TRUE;
     Transfer->TdFirstTrbPointer = 0;
@@ -12751,7 +12750,7 @@ XHCI_SubmitControlTransfer(
     if (TransferParameters->SetupPacket.bmRequestType.B == 0 &&
         TransferParameters->SetupPacket.bRequest == USB_REQUEST_SET_ADDRESS)
     {
-        Transfer->Flags |= XHCI_TRANSFER_FLAG_SET_ADDRESS;
+        InterlockedOr((volatile LONG *)&Transfer->Flags, XHCI_TRANSFER_FLAG_SET_ADDRESS);
         Transfer->NewAddress = (UCHAR)(TransferParameters->SetupPacket.wValue.W);
         XHCI_DBG(XHCI_TRACE_TRANSFERS,
                  "usbxhci: SUBMIT SET_ADDRESS addr=%u port=%u hub=%u speed=%u len=%lu Slot=%p\n",
@@ -12862,7 +12861,7 @@ XHCI_SubmitControlTransfer(
 
     if (TransferParameters->SetupPacket.bRequest == USB_REQUEST_GET_DESCRIPTOR)
     {
-        Transfer->Flags |= XHCI_TRANSFER_FLAG_GET_DESCRIPTOR;
+        InterlockedOr((volatile LONG *)&Transfer->Flags, XHCI_TRANSFER_FLAG_GET_DESCRIPTOR);
     }
 
     if (TransferParameters &&

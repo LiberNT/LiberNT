@@ -247,6 +247,30 @@ TestPendingModule(JSContext *Context)
 }
 
 static void
+TestProtoLiteral(JSContext *Context)
+{
+    static const char Plain[] = "(() => { const o = {__proto__: [], '__proto__': 1}; return o.__proto__ === 1 &&"
+                                " Object.getPrototypeOf(o) === Object.prototype && Object.keys(o).length === 1; })()";
+    static const char Setter[] = "(() => { const o = {__proto__: []}; return o instanceof Array && !Object.keys(o).length; })()";
+    JSValue Value;
+
+    Value = Evaluate(Context, Setter, JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_ToBool(Context, Value) == 1);
+    JS_FreeValue(Context, Value);
+    Value = Evaluate(Context, Plain, JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_IsException(Value));
+    JS_FreeValue(Context, JS_GetException(Context));
+    JS_SetPlainProtoLiterals(Context, true);
+    Value = Evaluate(Context, Plain, JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_ToBool(Context, Value) == 1);
+    JS_FreeValue(Context, Value);
+    JS_SetPlainProtoLiterals(Context, false);
+    Value = Evaluate(Context, Setter, JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_ToBool(Context, Value) == 1);
+    JS_FreeValue(Context, Value);
+}
+
+static void
 TestApi(const char *Name)
 {
     static const struct
@@ -258,6 +282,7 @@ TestApi(const char *Name)
         {"TestInterruptedFind", TestInterruptedFind},
         {"TestTypedArrayLength", TestTypedArrayLength},
         {"TestPendingModule", TestPendingModule},
+        {"TestProtoLiteral", TestProtoLiteral},
     };
     size_t i;
 

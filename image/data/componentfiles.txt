@@ -126,6 +126,7 @@ windows/system32/apphelp.dll
 windows/system32/appwiz.cpl
 windows/system32/appxalluserstore.dll
 windows/system32/appxdeploymentclient.dll
+windows/system32/appxsvc.dll
 windows/system32/arp.exe
 windows/system32/at.exe
 windows/system32/atl.dll
@@ -898,6 +899,7 @@ windows/system32/stobject.dll
 windows/system32/storprop.dll
 windows/system32/streamci.dll
 windows/system32/subst.exe
+windows/system32/sudoku.exe
 windows/system32/svchost.exe
 windows/system32/sxs.dll
 windows/system32/sysdm.cpl
@@ -1080,6 +1082,7 @@ windows/syswow64/advpack.dll
 windows/syswow64/amstream.dll
 windows/syswow64/apphelp.dll
 windows/syswow64/appxalluserstore.dll
+windows/syswow64/appxdeploymentclient.dll
 windows/syswow64/arp.exe
 windows/syswow64/at.exe
 windows/syswow64/atl.dll

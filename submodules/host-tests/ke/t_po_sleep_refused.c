@@ -20,7 +20,18 @@ SYSTEM_POWER_CAPABILITIES PopCapabilities;
 BOOLEAN PopAoAc;
 PCALLBACK_OBJECT PowerStateCallback;
 ULONG KeProcessorCount = 1;
-static NTSTATUS Transfer(BOOLEAN Sleeping) { (void)Sleeping; return STATUS_SUCCESS; }
+static LONG PortHeld;
+
+VOID NTAPI KdpPortLock(VOID) { PortHeld++; }
+VOID NTAPI KdpPortUnlock(VOID) { PortHeld--; }
+
+/* The clock may poll the debugger's adapter at any time, so its state changes only with the port held */
+static NTSTATUS Transfer(BOOLEAN Sleeping)
+{
+    HOST_CHECK(Sleeping && PortHeld == 1);
+    return STATUS_SUCCESS;
+}
+
 static const KD_LINK Link = { .Save = Transfer, .Restore = Transfer };
 const KD_LINK *KdpDebugLink = &Link;
 

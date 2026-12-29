@@ -2576,7 +2576,15 @@ LdrpLoadDll(IN BOOLEAN Redirected,
 #endif
 
             if (!LdrpReferenceModule(LdrEntry, FALSE))
+            {
                 Status = STATUS_DLL_NOT_FOUND;
+            }
+            else if (CallInit && LdrpLdrDatabaseIsSetup)
+            {
+                Status = LdrpInitializePendingModule(LdrEntry);
+                if (!NT_SUCCESS(Status))
+                    LdrUnloadDll(LdrEntry->DllBase);
+            }
         }
 
     }

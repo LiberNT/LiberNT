@@ -240,6 +240,7 @@ struct ExtraOutput
     Texture Part, Scaled;
     WCHAR DisplayName[CCHDEVICENAME];
     ULONG PresentedBuffers;
+    DWM_OUTPUT_HISTORY History;
     BOOL Registered;
 };
 
@@ -2682,8 +2683,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     }
     BOOL Frame = !Client && (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0;
     BOOL ShellGlass = !Client && DwmBackdropIsShellWindowGlass(Window);
-    BOOL Glass = ShellGlass;
-    BOOL Material = FALSE;
+    BOOL Material = !Client && !State.CapturingSnapshot && DwmBackdropIsKeyMaterial(Window);
+    DwmGpuBlurResult Blur = {};
+    assert(!Material || (!ShellGlass && !Frame));
     if (Frame)
     {
         RECTL Interior;
@@ -2708,7 +2710,18 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
                                Window->BackdropType <= DWM_BACKDROP_TABBED &&
                                Window->BackdropRegion != 0;
     COLORREF FrameFill;
-    if (Frame && !HasLayer1NcBackdrop && DwmFrameFillColor(Window, &FrameFill))
+    if (Frame && (Window->ChromeFlags & DWM_CHROME_CLASSIC))
+    {
+        BOOL Gradient = FALSE;
+        BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
+
+        SystemParametersInfoW(SPI_GETGRADIENTCAPTIONS, 0, &Gradient, 0);
+        SetColor(Data.Brush, GetSysColor(Active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION));
+        if (Gradient)
+            SetColor(Data.Colorization, GetSysColor(Active ? COLOR_GRADIENTACTIVECAPTION : COLOR_GRADIENTINACTIVECAPTION));
+        Data.Extra[2] = 2.0f;
+    }
+    else if (Frame && !HasLayer1NcBackdrop && DwmFrameFillColor(Window, &FrameFill))
     {
         SetColor(Data.Brush, FrameFill);
         Data.Brush[3] = 1.0f;
@@ -2721,7 +2734,14 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         Data.Flags[1] = 1.0f;
         Data.Extra[0] = min(Window->BackdropOpacity, 255u) / 255.0f;
     }
-    BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Premultiplied || ShellGlass;
+    if (Material)
+    {
+        if (!DwmBackdropKeyMaterial(Window, OriginX, OriginY, Data, &Blur))
+            return FALSE;
+        Material = Blur.Texture != NULL;
+    }
+    BOOL Glass = ShellGlass || Material;
+    BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Premultiplied || Glass;
     BOOL HasSourceCrop = !Client && (Window->SourceX != 0 || Window->SourceY != 0 ||
                                      (Window->BaseWidth != 0 && (LONG)Window->BaseWidth != Window->cx) ||
                                      (Window->BaseHeight != 0 && (LONG)Window->BaseHeight != Window->cy));
@@ -2741,9 +2761,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         TexelsX = Window->DxDrawWidth;
         TexelsY = Window->DxDrawHeight;
     }
-    BOOL Exact = Data.Flags[2] == 0 && Width > 0 && Height > 0 &&
+    BOOL Exact = Data.Flags[2] == 0 && Width > 0 && Height > 0 && !Material &&
                  TexelsX == (ULONGLONG)Width && TexelsY == (ULONGLONG)Height;
-    ID3D11ShaderResourceView *Backdrop = NULL;
+    ID3D11ShaderResourceView *Backdrop = Material ? Blur.Texture->View : NULL;
     BOOL Opaque = Alpha == 1.0f && Window->AnimFlags == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 && !Frame &&
                   !Premultiplied && !Glass && PlainVariant(DwmShaderWindow, Data) == DwmShaderWindowPlain;
     /* The content of a frame window is opaque: only its frame blends. */
@@ -2854,7 +2874,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     if (!Client && Window->BaseClientWidth > 0 && Window->BaseClientHeight > 0 &&
         Window->ClientWidth > 0 && Window->ClientHeight > 0 &&
         Window->BaseWidth > 0 && Window->BaseHeight > 0 &&
-        Window->cx > 0 && Window->cy > 0)
+        Window->cx > 0 && Window->cy > 0 &&
+        !(Material && (LONG)Window->BaseClientWidth == Window->ClientWidth &&
+          (LONG)Window->BaseClientHeight == Window->ClientHeight))
     {
         auto ClientEdge = [](LONGLONG Origin, LONG Edge, LONG Size, LONG ScaledSize) -> LONG
         {
@@ -3628,7 +3650,7 @@ DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
     for (ULONG Index = 0; Index < ARRAYSIZE(State.Surfaces); ++Index)
     {
         Surface *Slot = &State.Surfaces[Index];
-        if (Slot->Image.Resource != NULL &&
+        if ((Slot->Image.Resource != NULL || Slot->SharedSource != NULL) &&
             !DwmGpuSceneHasSurface(Windows, Count, Slot->SurfaceId, Slot->Client))
         {
             Slot->Reset();
@@ -3788,7 +3810,7 @@ OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
         (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_SHAPED)) ||
         (Window->BlurFlags & DWM_BLUR_ENABLE) ||
         ((Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) != 0) ||
-        DwmBackdropIsShellWindowGlass(Window) ||
+        DwmBackdropIsShellWindowGlass(Window) || DwmBackdropIsKeyMaterial(Window) ||
         !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Owner) ||
         !DwmGpuDamageBounds(Rect, State.Width, State.Height, Owner.Left, Owner.Top,
                             Owner.Left + Owner.Width, Owner.Top + Owner.Height))
@@ -4275,7 +4297,8 @@ DrawExistingWindowLayers(const DWM_WIN *Window, LONG OriginX, LONG OriginY,
 static BOOL
 FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
                        Texture &Out, BOOL UseExistingSurfacesOnly, BOOL ChromeOnly = FALSE,
-                       Texture *ReadClient = NULL, LONG SceneX = 0, LONG SceneY = 0, BOOL ReadVisuals = FALSE)
+                       Texture *ReadClient = NULL, LONG SceneX = 0, LONG SceneY = 0, BOOL ReadVisuals = FALSE,
+                       ULONG Children = 0)
 {
     if (!State.Active || Window == NULL || Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
@@ -4330,7 +4353,9 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     Flat.LayerFlags &= ~DWM_LWA_ALPHA;
     LONG OrgX = Flat.x;
     LONG OrgY = Flat.y;
-    const DWM_WIN Whole = Flat;
+    DWM_WIN Whole = Flat;
+    if (ReadVisuals)
+        Whole.LayerFlags &= ~DWM_WINDOW_HAS_CHILD_LAYERS;
 
     if (ChromeOnly)
     {
@@ -4387,7 +4412,20 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     if (Ok)
         Ok = DwmChromeRenderExtendedButtons(&Flat, OrgX, OrgY);
     if (Ok && (!ChromeOnly || ReadVisuals))
-        Ok = DwmD3dVisualTree(&Whole, FALSE, OrgX, OrgY) && DwmD3dVisualTree(&Whole, TRUE, OrgX, OrgY);
+        Ok = DwmD3dVisualTree(&Whole, FALSE, OrgX, OrgY);
+    for (ULONG Index = 1; Ok && Index <= Children; ++Index)
+    {
+        DWM_WIN Child = Window[Index];
+
+        /* The backing already holds a frame without an update */
+        if (Child.DxUpdateId == 0 || (!ReadVisuals && (Child.LayerFlags & DWM_WINDOW_DX_FLIP)))
+            continue;
+        Child.AnimFlags = 0;
+        Child.LayerFlags &= ~DWM_LWA_ALPHA;
+        Ok = DrawClientLayer(&Child, OrgX, OrgY, NULL);
+    }
+    if (Ok && (!ChromeOnly || ReadVisuals))
+        Ok = DwmD3dVisualTree(&Whole, TRUE, OrgX, OrgY);
     if (Ok)
         Ok = DwmChromeRenderWindow(&Flat, OrgX, OrgY);
 
@@ -4404,6 +4442,22 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     return Ok;
 }
 
+/* FALSE when the frame is not ready yet; a frame that cannot be imported is NULL */
+static BOOL
+ImportForRead(const DWM_WIN *Window, Texture **Client)
+{
+    MissedPublication *Missed = &State.Missed[Window->SurfaceId % DWM_MAX_SURFACES][TRUE], KeptMissed = *Missed;
+    BOOL KeptPending = State.PixelsPending, Late;
+
+    State.PixelsPending = FALSE;
+    *Client = Import(Window, TRUE);
+    Late = State.PixelsPending;
+    State.PixelsPending = KeptPending;
+    if (*Client == NULL)
+        *Missed = KeptMissed;
+    return !Late;
+}
+
 BOOL
 DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content, LONG OriginX, LONG OriginY)
 {
@@ -4417,20 +4471,27 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content,
     Copy.Request = Request;
     if (Window && (Content != 0 || (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION)) && State.Active && FinishGpuReads())
     {
-        MissedPublication *Missed = &State.Missed[Window->SurfaceId % DWM_MAX_SURFACES][TRUE], KeptMissed = *Missed;
-        BOOL KeptPending = State.PixelsPending;
+        Texture *Client = NULL, *Child;
+        ULONG Children = 0;
 
-        State.PixelsPending = FALSE;
-        Texture *Client = ReadClient ? Import(Window, TRUE) : NULL;
-        BOOL Late = State.PixelsPending;
-        State.PixelsPending = KeptPending;
-        if (ReadClient && Client == NULL)
-            *Missed = KeptMissed;
-        if (Late)
+        if (ReadClient && !ImportForRead(Window, &Client))
             return FALSE;
+        if ((ReadVisuals || (Content & DWM_READ_CHILDREN)) && (Window->LayerFlags & DWM_WINDOW_HAS_CHILD_LAYERS))
+        {
+            do
+            {
+                ++Children;
+                if ((ReadVisuals || !(Window[Children].LayerFlags & DWM_WINDOW_DX_FLIP)) &&
+                    !ImportForRead(&Window[Children], &Child))
+                {
+                    return FALSE;
+                }
+            } while (!(Window[Children].LayerFlags & DWM_WINDOW_LAST_CHILD_LAYER));
+        }
         State.NextConstants = State.ConstantsHead;
         if ((!ReadClient || Client != NULL) &&
-            FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY, ReadVisuals))
+            FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY, ReadVisuals,
+                                   Children))
         {
             Image.Resource->GetDesc(&Desc);
             Desc.Usage = D3D11_USAGE_STAGING;
@@ -5188,6 +5249,8 @@ DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY
 {
     if (!State.Active || Window == NULL || Window->WindowHandle == 0)
         return TRUE;
+    if (Window->LayerFlags & (Topmost ? DWM_WINDOW_HAS_CHILD_LAYERS : DWM_WINDOW_LAST_CHILD_LAYER))
+        return TRUE;
     if (!DwmVisualTreeHasTarget(Window->WindowHandle, Topmost))
         return TRUE;
 
@@ -5709,7 +5772,8 @@ static void CopyBlock(ID3D11Texture2D *Target, const RECT &Output, const RECT &B
  * The canvas holds the complete frame, so copying whole 64-pixel blocks is
  * exact and lets tiled GPUs store whole tiles without shading or loading the
  * destination. */
-static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, DWM_REPAIR_SET &Copy)
+static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, DWM_REPAIR_SET &Copy,
+                         const DWM_OUTPUT_HISTORY &History)
 {
     RECT Block;
     Copy.Count = 0;
@@ -5720,7 +5784,7 @@ static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, DWM_REPAIR_
     }
     for (ULONG Frame = 0; Frame < DWM_OUTPUT_BUFFERS; ++Frame)
     {
-        const DWM_REPAIR_SET &Repair = Frame == 0 ? State.Repair : State.History.Repairs[Frame - 1];
+        const DWM_REPAIR_SET &Repair = Frame == 0 ? State.Repair : History.Repairs[Frame - 1];
         for (ULONG Index = 0; Index < Repair.Count; ++Index)
         {
             if (OutputBlock(Output, Repair.Parts[Index], &Block))
@@ -5729,10 +5793,11 @@ static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, DWM_REPAIR_
     }
 }
 
-static void CopyOutput(ID3D11Texture2D *Target, const RECT &Output, ULONG PresentedBuffers)
+static void CopyOutput(ID3D11Texture2D *Target, const RECT &Output, ULONG PresentedBuffers,
+                       const DWM_OUTPUT_HISTORY &History = State.History)
 {
     DWM_REPAIR_SET Copy;
-    OutputBlocks(Output, PresentedBuffers, Copy);
+    OutputBlocks(Output, PresentedBuffers, Copy, History);
     for (ULONG Index = 0; Index < Copy.Count; ++Index)
         CopyBlock(Target, Output, Copy.Parts[Index]);
 }
@@ -5760,10 +5825,11 @@ static BOOL CopyBlocksThroughStaging(ID3D11Texture2D *Staging, ID3D11DeviceConte
 }
 
 static BOOL CopyThroughStaging(ID3D11Texture2D *Staging, ID3D11DeviceContext *Context, ID3D11Texture2D *Target,
-                               const RECT &Output, ULONG PresentedBuffers)
+                               const RECT &Output, ULONG PresentedBuffers,
+                               const DWM_OUTPUT_HISTORY &History = State.History)
 {
     DWM_REPAIR_SET Copy;
-    OutputBlocks(Output, PresentedBuffers, Copy);
+    OutputBlocks(Output, PresentedBuffers, Copy, History);
     return CopyBlocksThroughStaging(Staging, Context, Target, Output, Copy, State.Canvas.Resource);
 }
 
@@ -5784,7 +5850,7 @@ static BOOL CopyScaledOutput(ExtraOutput &Output)
     DWM_REPAIR_SET Changed, Copy;
     RECT Whole;
     SetRect(&Whole, 0, 0, Output.Width, Output.Height);
-    OutputBlocks(Output.Rect, Output.PresentedBuffers, Changed);
+    OutputBlocks(Output.Rect, Output.PresentedBuffers, Changed, Output.History);
     Copy.Count = 0;
     if (Output.PresentedBuffers < DWM_OUTPUT_BUFFERS)
         DwmRepairAdd(&Copy, Whole);
@@ -5814,8 +5880,9 @@ static BOOL CopyExtraOutput(ExtraOutput &Output)
     if (IsScaled(Output))
         return CopyScaledOutput(Output);
     if (Output.Device != NULL)
-        return CopyThroughStaging(Output.Staging, Output.Context, Output.BackBuffer, Output.Rect, Output.PresentedBuffers);
-    CopyOutput(Output.BackBuffer, Output.Rect, Output.PresentedBuffers);
+        return CopyThroughStaging(Output.Staging, Output.Context, Output.BackBuffer, Output.Rect, Output.PresentedBuffers,
+                                  Output.History);
+    CopyOutput(Output.BackBuffer, Output.Rect, Output.PresentedBuffers, Output.History);
     return TRUE;
 }
 
@@ -5833,6 +5900,13 @@ static void OutputDamage(const RECT &Output, DWM_REPAIR_SET &Damage)
     }
 }
 
+/* The monitor shows the canvas already and accepted what it shows. */
+static BOOL OutputUnchanged(const ExtraOutput &Output, DWM_REPAIR_SET &Damage)
+{
+    OutputDamage(Output.Rect, Damage);
+    return Output.PresentedBuffers != 0 && Damage.Count == 0;
+}
+
 /* Further monitors show the same frame; one that refused it is repainted whole when it next accepts one. */
 static BOOL PresentExtraOutputs()
 {
@@ -5840,7 +5914,8 @@ static BOOL PresentExtraOutputs()
     {
         ExtraOutput &Output = State.Extras[Index];
         DWM_REPAIR_SET Damage;
-        OutputDamage(Output.Rect, Damage);
+        if (OutputUnchanged(Output, Damage))
+            continue;
         /* Nothing of the output is on the monitor yet, and no damage stands for all of it */
         if (Output.PresentedBuffers == 0)
             Damage.Count = 0;
@@ -5853,6 +5928,7 @@ static BOOL PresentExtraOutputs()
         if (Status == DXGI_ERROR_DEVICE_REMOVED || Status == DXGI_ERROR_DEVICE_RESET)
             return Result(Status, "Present1(output)");
         Output.PresentedBuffers = Status == S_OK ? DwmOutputCount(Output.PresentedBuffers) : 0;
+        DwmOutputPresented(&Output.History, &State.Repair);
     }
     return TRUE;
 }
@@ -5871,7 +5947,8 @@ DwmD3dEnd(void)
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
     {
         ExtraOutput &Output = State.Extras[Index];
-        if (!CopyExtraOutput(Output))
+        DWM_REPAIR_SET Damage;
+        if (!OutputUnchanged(Output, Damage) && !CopyExtraOutput(Output))
             return DWM_GPU_FAILED;
     }
     State.WorkPending = TRUE;

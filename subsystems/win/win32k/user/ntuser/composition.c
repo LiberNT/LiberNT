@@ -31,6 +31,8 @@ BOOL gbCompositionEnabled = FALSE;
  * beyond the cap simply stay on the direct path.
  */
 #define COMPOSITION_MAX_WINDOWS DWM_MAX_SURFACES
+#define COMPOSITION_MAX_CHILD_LAYERS (DWM_MAX_WINDOWS - DWM_MAX_TOP_LEVEL_WINDOWS)
+C_ASSERT(COMPOSITION_MAX_CHILD_LAYERS + 2 * DWM_MAX_TOP_LEVEL_WINDOWS <= COMPOSITION_MAX_WINDOWS);
 #define COMPOSITION_COMPOSE_MAX COMPOSITION_MAX_WINDOWS
 #define COMPOSITION_CLOAKED_OFFSET (-0x10000)
 /* A cache DC has no defined end: an application may hold one and draw
@@ -115,6 +117,8 @@ static ULONG           g_RedirectHighWater = 0;
 static volatile LONG   g_DxFrameSeen = FALSE; /* a frame that GDI may draw over was published */
 /* g_Redirects[i].Wnd, packed so a lookup does not touch every large entry. */
 static PWND            g_RedirectWnds[COMPOSITION_MAX_WINDOWS];
+/* The child window whose DX surface g_Redirects[i] holds; its top-level window has another entry. */
+static PWND            g_ChildLayerWnds[COMPOSITION_MAX_WINDOWS];
 static volatile LONG   g_CompositionDamaged = FALSE;
 static volatile LONG   g_CompositionFullDamage = FALSE;
 /* Position changes run under the exclusive USER lock, as does GETFRAME.
@@ -463,16 +467,19 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
     ASSERT(Wnd != NULL);
     ASSERT(Window != NULL);
 
-    /* Classic mode: never enable Modern frame-alpha/extended margins, but
-     * publish exact Classic caption button rects for the unified DWM GPU frame. */
     if (!gspv.bThemeActive)
     {
-        if ((Window->ChromeFlags & (DWM_CHROME_CLASSIC | DWM_CHROME_HAS_CAPTION)) ==
-            (DWM_CHROME_CLASSIC | DWM_CHROME_HAS_CAPTION))
+        if (!(Window->ChromeFlags & DWM_CHROME_CLASSIC))
+            return;
+        if ((Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) ||
+            Window->ClientY > Window->FrameBorderY ||
+            IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtend) == 0 ||
+            !IntCompositionFrameProperty(Wnd, AtomDwmFrameAlpha))
         {
-            IntCompositionClassicCaptionButtons(Wnd, Window);
+            if (Window->ChromeFlags & DWM_CHROME_HAS_CAPTION)
+                IntCompositionClassicCaptionButtons(Wnd, Window);
+            return;
         }
-        return;
     }
 
     if (IntCompositionFrameProperty(Wnd, AtomDwmFrameAlpha) != 0 &&
@@ -493,7 +500,6 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
     if ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) ||
         (Window->ChromeFlags & (DWM_CHROME_NO_REDIRECTION | DWM_CHROME_DWM_CAPTION)))
     {
-        /* Single source of truth: Modern caption button rects come solely from uxtheme. */
         IntCompositionReadCaptionButtons(Wnd, Window);
     }
 }
@@ -579,6 +585,12 @@ IntCompositionPublishShape(_In_ PWND Wnd, _Inout_ PDWM_WIN Window, _Inout_ PULON
     Window->ShapeRectCount = 0;
     if (Wnd->hrgnClip == NULL || (Wnd->style & WS_MINIMIZE))
         return;
+    /* No other monitor shows the part that the monitor region cuts off */
+    if ((Wnd->state2 & WNDS2_MAXIMIZEDMONITORREGION) &&
+        IntGetMonitorsFromRect(&Wnd->rcWindow, NULL, NULL, 0, MONITOR_DEFAULTTONULL) <= 1)
+    {
+        return;
+    }
     Region = REGION_LockRgn(Wnd->hrgnClip);
     if (Region == NULL)
         return;
@@ -866,7 +878,7 @@ typedef struct _DWM_DX_PUBLICATION
     BOOL Idle;      /* not read since: released as soon as it is superseded */
 } DWM_DX_PUBLICATION;
 
-static DWM_DX_PUBLICATION g_DxPublications[COMPOSITION_MAX_WINDOWS];
+static DWM_DX_PUBLICATION g_DxPublications[2 * COMPOSITION_MAX_WINDOWS];
 /* Scanout pacing event (referenced; also registered with the display path,
  * whose present timer signals it every period). */
 
@@ -1896,6 +1908,91 @@ IntCompositionAlloc(_In_ PWND Wnd)
     return NULL;
 }
 
+static REDIRECT_ENTRY *
+IntCompositionFindChildLayer(_In_ PWND Wnd)
+{
+    ULONG i;
+
+    ASSERT(Wnd != NULL);
+    for (i = 0; i < g_RedirectHighWater; i++)
+    {
+        if (g_ChildLayerWnds[i] == Wnd)
+            return &g_Redirects[i];
+    }
+    return NULL;
+}
+
+/* A top-level window never takes the last free surfaces, so the children of another one still get theirs */
+static BOOL
+IntCompositionMayAddChildLayer(_In_ PWND Wnd)
+{
+    PWND TopWnd = IntCompositionTopLevel(Wnd);
+    ULONG i, Count = 0, Own = 0;
+
+    if (TopWnd == NULL)
+        return FALSE;
+    for (i = 0; i < g_RedirectHighWater; i++)
+    {
+        if (g_ChildLayerWnds[i] == NULL)
+            continue;
+        Count++;
+        if (IntCompositionTopLevel(g_ChildLayerWnds[i]) == TopWnd)
+            Own++;
+    }
+    ASSERT(Own <= Count);
+    ASSERT(Count <= COMPOSITION_MAX_CHILD_LAYERS);
+    return Own < COMPOSITION_MAX_CHILD_LAYERS - Count;
+}
+
+static REDIRECT_ENTRY *
+IntCompositionAllocChildLayer(_In_ PWND Wnd)
+{
+    REDIRECT_ENTRY *Layer;
+
+    if (!IntCompositionMayAddChildLayer(Wnd))
+        return NULL;
+    Layer = IntCompositionAlloc(Wnd);
+    if (Layer != NULL)
+    {
+        g_RedirectWnds[Layer - g_Redirects] = NULL;
+        g_ChildLayerWnds[Layer - g_Redirects] = Wnd;
+    }
+    return Layer;
+}
+
+static BOOL
+IntCompositionHasPublishedChildLayer(_In_ PWND TopWnd)
+{
+    ULONG i;
+
+    for (i = 0; i < g_RedirectHighWater; i++)
+    {
+        if (g_ChildLayerWnds[i] != NULL && g_Redirects[i].Redirect.DxGlobalShare != 0 &&
+            g_Redirects[i].Redirect.DxPublishedUpdateId != 0 &&
+            IntCompositionTopLevel(g_ChildLayerWnds[i]) == TopWnd)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* The published front holds everything that was merged into the backing */
+static VOID
+IntCompositionHideMergedFrames(_Inout_ REDIRECT_ENTRY *Top)
+{
+    ULONG Index;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Top->Wnd != NULL);
+    Top->Redirect.DxHiddenUpdateId = Top->Redirect.DxMergedUpdateId;
+    for (Index = 0; Index < g_RedirectHighWater; ++Index)
+    {
+        if (g_ChildLayerWnds[Index] != NULL && g_Redirects[Index].Redirect.DxTopWnd == Top->Wnd)
+            g_Redirects[Index].Redirect.DxHiddenUpdateId = g_Redirects[Index].Redirect.DxMergedUpdateId;
+    }
+}
+
 static VOID
 IntCompositionFreeBlur(_Inout_ REDIRECT_ENTRY *Entry)
 {
@@ -2726,6 +2823,7 @@ typedef struct _DWM_CHROME_PICTURE
     ULONG DxDrawWidth, DxDrawHeight;
     ULONGLONG LastRead;
     ULONG Content;
+    ULONGLONG ChildStamp; /* the child frames that Content holds and what is visible of them */
     ULONG Pixels[ANYSIZE_ARRAY];
 } DWM_CHROME_PICTURE;
 
@@ -2780,6 +2878,64 @@ IntCompositionChromeHasFrame(_In_ const WND_REDIRECT *Redirect, _In_ const DWM_C
            Redirect->DxDrawWidth == Picture->DxDrawWidth && Redirect->DxDrawHeight == Picture->DxDrawHeight;
 }
 
+static BOOLEAN
+IntCompositionInReadableClient(_In_ const WND_REDIRECT *Redirect, _In_opt_ const POINTL *Point);
+
+static BOOLEAN
+IntCompositionInsideFrame(_In_ const WND_REDIRECT *Redirect, _In_ const RECTL *Area);
+
+static PREGION
+IntCompositionVisRgnBounded(_In_ PWND Wnd, _In_ PWND Ancestor, _In_ BOOL ClientArea, _In_ BOOL ClipChildren,
+                            _In_ BOOL ClipSiblings);
+
+/* Not 0 when child windows show frames that GDI reads, and another value when one of them shows something else. Hit is
+ * set when one of them covers Pixel, Inside when an opaque one covers all of Area. */
+static ULONGLONG
+IntCompositionStampChildren(_In_ PWND TopWnd, _In_opt_ const POINTL *Pixel, _In_opt_ const RECTL *Area,
+                            _Out_opt_ PBOOLEAN Hit, _Out_opt_ PBOOLEAN Inside)
+{
+    const WND_REDIRECT *Redirect;
+    ULONGLONG Stamp = 14695981039346656037ULL;
+    BOOLEAN Found = FALSE;
+    PREGION Region;
+    ULONG Index, Word;
+    PWND Wnd;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (Hit)
+        *Hit = FALSE;
+    if (Inside)
+        *Inside = FALSE;
+    for (Index = 0; Index < g_RedirectHighWater; ++Index)
+    {
+        Redirect = &g_Redirects[Index].Redirect;
+        Wnd = g_ChildLayerWnds[Index];
+        if (Wnd == NULL || Redirect->DxGlobalShare == 0 || IntCompositionTopLevel(Wnd) != TopWnd ||
+            !IntCompositionInReadableClient(Redirect, NULL))
+            continue;
+        Region = IntCompositionVisRgnBounded(Wnd, TopWnd, TRUE, (Wnd->style & WS_CLIPCHILDREN) != 0, FALSE);
+        if (Region == NULL)
+            continue;
+        Found = TRUE;
+        Stamp = (Stamp ^ Redirect->DxPublishedUpdateId) * 1099511628211ULL;
+        Stamp = (Stamp ^ Redirect->DxIssuedUpdateId) * 1099511628211ULL;
+        Stamp = (Stamp ^ Redirect->DxGeneration) * 1099511628211ULL;
+        for (Word = 0; Word < Region->rdh.nCount * sizeof(RECTL) / sizeof(ULONG); ++Word)
+            Stamp = (Stamp ^ ((const ULONG *)Region->Buffer)[Word]) * 1099511628211ULL;
+        Stamp = (Stamp ^ (ULONG)TopWnd->rcWindow.left) * 1099511628211ULL;
+        Stamp = (Stamp ^ (ULONG)TopWnd->rcWindow.top) * 1099511628211ULL;
+        REGION_Delete(Region);
+        if (Hit && (!Pixel || IntCompositionInReadableClient(Redirect, Pixel)))
+            *Hit = TRUE;
+        if (Inside && !(Redirect->DxFlags & DWM_DX_PUBLISH_PREMULTIPLIED) &&
+            (Pixel ? IntCompositionInReadableClient(Redirect, Pixel) : Area && IntCompositionInsideFrame(Redirect, Area)))
+            *Inside = TRUE;
+    }
+    if (!Found)
+        return 0;
+    return Stamp != 0 ? Stamp : 1;
+}
+
 /* An opaque frame stays readable while other things change, but only for a program that goes on reading it */
 static VOID
 IntCompositionDropOldChrome(VOID)
@@ -2793,7 +2949,8 @@ IntCompositionDropOldChrome(VOID)
         return;
     Wnd = ValidateHwndNoErr(Picture->Window);
     Entry = Wnd ? IntCompositionFind(Wnd) : NULL;
-    if (!Entry || !(Picture->Content & DWM_READ_CLIENT) || !IntCompositionChromeHasFrame(&Entry->Redirect, Picture) ||
+    if (!Entry || !(Picture->Content & (DWM_READ_CLIENT | DWM_READ_CHILDREN)) ||
+        !IntCompositionChromeHasFrame(&Entry->Redirect, Picture) ||
         !IntIsWindowVisible(Wnd) || (Wnd->style & WS_MINIMIZE) ||
         KeQueryInterruptTime() - Picture->LastRead > DWM_CHROME_KEEP_TIME)
     {
@@ -2812,18 +2969,20 @@ IntCompositionDropChrome(_In_ PWND Wnd)
 /* The kept picture still shows the window as long as dwm drew no newer frame and no change waits for one. The
  * inside of an opaque frame does not depend on that. */
 static BOOLEAN
-IntCompositionChromeIsCurrent(_In_ const WND_REDIRECT *Redirect, _In_ HWND Window, _In_ BOOLEAN Client,
-                              _In_ BOOLEAN InsideFrame)
+IntCompositionChromeIsCurrent(_In_ const WND_REDIRECT *Redirect, _In_ HWND Window, _In_ ULONG Content,
+                              _In_ ULONGLONG ChildStamp, _In_ BOOLEAN InsideFrame, _In_ BOOLEAN InsideChild)
 {
     const DWM_CHROME_PICTURE *Picture = g_ChromeKept;
 
     ASSERT(UserIsEnteredExclusive());
-    ASSERT(Client || !InsideFrame);
+    ASSERT((Content & DWM_READ_CLIENT) || !InsideFrame);
+    ASSERT((Content & DWM_READ_CHILDREN) || !InsideChild);
     ASSERT(!Picture || !(Picture->Content & DWM_READ_VISUALS));
-    if (!Picture || Picture->Window != Window || (Client && !(Picture->Content & DWM_READ_CLIENT)) ||
-        !IntCompositionChromeHasFrame(Redirect, Picture))
+    if (!Picture || Picture->Window != Window || (Content & ~Picture->Content) != 0 ||
+        !IntCompositionChromeHasFrame(Redirect, Picture) ||
+        ((Content & DWM_READ_CHILDREN) && Picture->ChildStamp != ChildStamp))
         return FALSE;
-    return (InsideFrame && !(Redirect->DxFlags & DWM_DX_PUBLISH_PREMULTIPLIED)) ||
+    return InsideChild || (InsideFrame && !(Redirect->DxFlags & DWM_DX_PUBLISH_PREMULTIPLIED)) ||
            (DwmScreenCopyIsCurrent(&g_ChromeCopy) &&
             InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) == FALSE);
 }
@@ -3044,7 +3203,7 @@ IntCompositionCopyChrome(_In_ const DWM_CHROME_PICTURE *Picture, _In_ const POIN
 PSURFACE
 IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_ const RECTL *Area,
                          _In_ BOOL FullContent, _Out_ PSURFACE *Backing,
-                         _Out_opt_ PULONGLONG FrameUpdateId)
+                         _Out_opt_ PDWM_SHOWN_FRAMES Frames)
 {
     DWM_CHROME_READ Read = {0};
     DWM_FLUSH_CLOCK Clock;
@@ -3058,14 +3217,15 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_
     ULONG Stride, Bytes;
     HWND Owner;
     POINTL Point = {0};
-    BOOLEAN Frame, Client, InsideFrame;
+    BOOLEAN Frame, Client, InsideFrame, InsideChild = FALSE, InChild = FALSE;
+    ULONGLONG ChildStamp = 0;
     ULONG Content = 0;
     ULONGLONG ShownUpdateId;
 
     ASSERT(!FullContent || !Pixel);
     *Backing = NULL;
-    if (FrameUpdateId)
-        *FrameUpdateId = 0;
+    if (Frames)
+        RtlZeroMemory(Frames, sizeof(*Frames));
     if (!g_DwmAttached || IntCompositionIsAttachedProcess() || UserIsEnteredShared() ||
         ExGetPreviousMode() != UserMode || KeGetCurrentIrql() != PASSIVE_LEVEL)
         return NULL;
@@ -3103,8 +3263,19 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_
         if (Entry->Redirect.DxPublishedUpdateId != Entry->Redirect.DxMergedUpdateId)
             Content |= DWM_READ_CLIENT;
     }
-    else if (IntCompositionInReadableClient(&Entry->Redirect, Pixel ? &Point : NULL))
-        Content = DWM_READ_CLIENT;
+    else
+    {
+        ChildStamp = IntCompositionStampChildren(Wnd, Pixel ? &Point : NULL, Area, &InChild, &InsideChild);
+        if (InChild || IntCompositionInReadableClient(&Entry->Redirect, Pixel ? &Point : NULL))
+        {
+            Content = (IntCompositionInReadableClient(&Entry->Redirect, NULL) ? DWM_READ_CLIENT : 0) |
+                      (ChildStamp != 0 ? DWM_READ_CHILDREN : 0);
+        }
+        else
+        {
+            ChildStamp = 0;
+        }
+    }
     Client = (Content & DWM_READ_CLIENT) != 0;
     Frame = IntWindowFromDCEx(Source, DCX_WINDOW) == Window && (Wnd->style & WS_CAPTION) == WS_CAPTION &&
             !IntCompositionWindowNcDisabled(Wnd) && (!Pixel || IntCompositionInFrame(Wnd, &Point));
@@ -3114,7 +3285,8 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_
         goto Exit;
     ASSERT(Stride == (ULONG)Entry->Redirect.cx * sizeof(ULONG));
     InsideFrame = Client && (Pixel ? !Frame : Area && IntCompositionInsideFrame(&Entry->Redirect, Area));
-    if (!FullContent && IntCompositionChromeIsCurrent(&Entry->Redirect, Window, Client, InsideFrame))
+    if (!FullContent &&
+        IntCompositionChromeIsCurrent(&Entry->Redirect, Window, Content, ChildStamp, InsideFrame && !InChild, InsideChild))
     {
         Read.Picture = g_ChromeKept;
         ++Read.Picture->References;
@@ -3139,6 +3311,7 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_
     Read.Picture->DxDrawWidth = Entry->Redirect.DxDrawWidth;
     Read.Picture->DxDrawHeight = Entry->Redirect.DxDrawHeight;
     Read.Picture->Content = Content;
+    Read.Picture->ChildStamp = ChildStamp;
     *Backing = Entry->Redirect.psurf;
     GDIOBJ_vReferenceObjectByPointer(&(*Backing)->BaseObject);
     Read.Request = ++g_ChromeSequence;
@@ -3179,15 +3352,18 @@ Copy:
         GDIOBJ_vDereferenceObject(&(*Backing)->BaseObject);
         *Backing = NULL;
     }
-    else if (Client)
+    else if (Client && !(Content & (DWM_READ_VISUALS | DWM_READ_CHILDREN)))
     {
         Entry = IntCompositionFind(Wnd);
         FrameWnd = Entry && Entry->Redirect.DxWindow && !(Entry->Redirect.DxFlags & DWM_DX_PUBLISH_FLIP) ?
             ValidateHwndNoErr((HWND)(ULONG_PTR)Entry->Redirect.DxWindow) : NULL;
         if (FrameWnd && IntCompositionTopLevel(FrameWnd) == Wnd)
             IntCompositionClearCovered(Wnd, FrameWnd, &Point, Image);
-        if (FrameUpdateId)
-            *FrameUpdateId = ShownUpdateId;
+    }
+    if (Frames && Image)
+    {
+        Frames->UpdateId = Client ? ShownUpdateId : 0;
+        Frames->ChildStamp = ChildStamp;
     }
 Exit:
     if (Enter)
@@ -3232,34 +3408,64 @@ IntCompositionBeginDirect(_Inout_ PWND_REDIRECT Redirect, _In_ PWND SourceWnd)
     return TRUE;
 }
 
-static REDIRECT_ENTRY *
-IntCompositionFindReadableFrame(_In_ PSURFACE Backing, _Out_ PRECTL Frame)
+static const REDIRECT_ENTRY *
+IntCompositionFindBacking(_In_ PSURFACE Backing)
 {
-    const WND_REDIRECT *Redirect;
     ULONG Index;
 
+    ASSERT(Backing != NULL);
     for (Index = 0; Index < g_RedirectHighWater; ++Index)
     {
-        Redirect = &g_Redirects[Index].Redirect;
-        if (Redirect->psurf != Backing)
-            continue;
-        Frame->left = Redirect->DxClientX;
-        Frame->top = Redirect->DxClientY;
-        Frame->right = Frame->left + (LONG)Redirect->DxDrawWidth;
-        Frame->bottom = Frame->top + (LONG)Redirect->DxDrawHeight;
-        return IntCompositionInReadableClient(Redirect, NULL) || Redirect->DxDirectPresents != 0 ?
-            &g_Redirects[Index] : NULL;
+        if (g_Redirects[Index].Redirect.psurf == Backing)
+            return &g_Redirects[Index];
     }
     return NULL;
 }
 
-/* A hint without the user lock; the read of the window checks again. Bounds is what the drawing can cover at most, in
- * logical coordinates. With NewClip the clip region can still grow before the drawing. */
+/* The frame of a child window lies over the backing of its top-level window */
+static BOOLEAN
+IntCompositionGetFrameOnBacking(_In_ const REDIRECT_ENTRY *Top, _In_ const REDIRECT_ENTRY *Entry, _Out_ PRECTL Frame)
+{
+    const WND_REDIRECT *Redirect = &Entry->Redirect;
+
+    if (Entry != Top && (g_ChildLayerWnds[Entry - g_Redirects] == NULL || Redirect->DxTopWnd != Top->Wnd))
+        return FALSE;
+    Frame->left = Redirect->DxClientX;
+    Frame->top = Redirect->DxClientY;
+    Frame->right = Frame->left + (LONG)Redirect->DxDrawWidth;
+    Frame->bottom = Frame->top + (LONG)Redirect->DxDrawHeight;
+    return IntCompositionInReadableClient(Redirect, NULL) || Redirect->DxDirectPresents != 0;
+}
+
+static VOID
+IntCompositionClipChildLayer(_In_ PWND TopWnd, _In_ const REDIRECT_ENTRY *TopEntry, _In_ const REDIRECT_ENTRY *Layer,
+                             _Inout_ PRECTL Clip);
+
+/* A frame that was presented before the window became smaller reaches past the client area */
+static BOOLEAN
+IntCompositionClipFrame(_In_ const REDIRECT_ENTRY *Top, _In_ const REDIRECT_ENTRY *Entry, _Inout_ PRECTL Frame)
+{
+    PWND Wnd = Entry->Redirect.DxWindow ? ValidateHwndNoErr((HWND)(ULONG_PTR)Entry->Redirect.DxWindow) : NULL;
+    RECTL Client;
+
+    ASSERT(UserIsEntered());
+    if (!Wnd || IntCompositionTopLevel(Wnd) != Top->Wnd)
+        return FALSE;
+    Client = *(PRECTL)&Wnd->rcClient;
+    RECTL_vOffsetRect(&Client, -Top->Wnd->rcWindow.left, -Top->Wnd->rcWindow.top);
+    if (Entry != Top)
+        IntCompositionClipChildLayer(Top->Wnd, Top, Entry, &Client);
+    return RECTL_bIntersectRect(Frame, Frame, &Client);
+}
+
+/* Finds the next frame from Index on. A hint without the user lock; the read of the window checks again. Bounds is what
+ * the drawing can cover at most, in logical coordinates. With NewClip the clip region can still grow before the drawing. */
 static BOOLEAN
 IntCompositionDrawsOverFrame(_In_ HDC Dest, _In_opt_ const RECTL *Bounds, _In_ BOOLEAN NewClip,
-                             _In_opt_ const RECTL *Client, _Out_ PBOOLEAN Covers)
+                             _In_ BOOLEAN Clip, _Inout_ PULONG Index, _Out_ PBOOLEAN Covers)
 {
     PDC Dc = DC_LockDc(Dest);
+    const REDIRECT_ENTRY *Top;
     REDIRECT_ENTRY *Entry;
     BOOLEAN Over = FALSE;
     PREGION Region;
@@ -3268,12 +3474,13 @@ IntCompositionDrawsOverFrame(_In_ HDC Dest, _In_opt_ const RECTL *Bounds, _In_ B
     *Covers = FALSE;
     if (!Dc)
         return FALSE;
-    Entry = (Dc->fs & DC_REDIRECTION) && Dc->dclevel.pSurface ?
-        IntCompositionFindReadableFrame(Dc->dclevel.pSurface, &Frame) : NULL;
-    if (Entry)
+    Top = (Dc->fs & DC_REDIRECTION) && Dc->dclevel.pSurface ? IntCompositionFindBacking(Dc->dclevel.pSurface) : NULL;
+    for (; Top && *Index < g_RedirectHighWater; ++*Index)
     {
-        if (Client)
-            RECTL_bIntersectRect(&Frame, &Frame, Client);
+        Entry = &g_Redirects[*Index];
+        if (!IntCompositionGetFrameOnBacking(Top, Entry, &Frame) || (Clip && !IntCompositionClipFrame(Top, Entry, &Frame)))
+            continue;
+        *Covers = FALSE;
         Region = Dc->prgnRao && !NewClip && !(Dc->fs & DC_DIRTY_RAO) ? Dc->prgnRao : Dc->prgnVis;
         RECTL_vOffsetRect(&Frame, -Dc->ptlDCOrig.x, -Dc->ptlDCOrig.y);
         if (Bounds)
@@ -3281,16 +3488,16 @@ IntCompositionDrawsOverFrame(_In_ HDC Dest, _In_opt_ const RECTL *Bounds, _In_ B
             POINTL Corners[4] = {{Bounds->left, Bounds->top}, {Bounds->right, Bounds->top},
                                  {Bounds->right, Bounds->bottom}, {Bounds->left, Bounds->bottom}};
             RECTL Drawn;
-            ULONG Index;
+            ULONG Corner;
 
             IntLPtoDP(Dc, Corners, ARRAYSIZE(Corners));
             RECTL_vSetRect(&Drawn, Corners[0].x, Corners[0].y, Corners[0].x, Corners[0].y);
-            for (Index = 1; Index < ARRAYSIZE(Corners); ++Index)
+            for (Corner = 1; Corner < ARRAYSIZE(Corners); ++Corner)
             {
-                Drawn.left = min(Drawn.left, Corners[Index].x);
-                Drawn.top = min(Drawn.top, Corners[Index].y);
-                Drawn.right = max(Drawn.right, Corners[Index].x);
-                Drawn.bottom = max(Drawn.bottom, Corners[Index].y);
+                Drawn.left = min(Drawn.left, Corners[Corner].x);
+                Drawn.top = min(Drawn.top, Corners[Corner].y);
+                Drawn.right = max(Drawn.right, Corners[Corner].x);
+                Drawn.bottom = max(Drawn.bottom, Corners[Corner].y);
             }
             *Covers = Drawn.left <= Frame.left && Drawn.top <= Frame.top &&
                 Drawn.right >= Frame.right && Drawn.bottom >= Frame.bottom;
@@ -3313,68 +3520,56 @@ IntCompositionDrawsOverFrame(_In_ HDC Dest, _In_opt_ const RECTL *Bounds, _In_ B
             }
         }
         Over = Over && IntCompositionInReadableClient(&Entry->Redirect, NULL);
+        if (Over)
+            break;
     }
     DC_UnlockDc(Dc);
     return Over;
 }
 
-/* A frame that was presented before the window became smaller reaches past the client area */
-static BOOLEAN
-IntCompositionGetFrameClient(_In_ HDC Dest, _Out_ PRECTL Client)
+static VOID
+IntCompositionMergeFrameAt(_In_ HDC Dest, _In_opt_ const RECTL *Bounds, _In_ BOOLEAN NewClip, _In_ ULONG Index)
 {
-    REDIRECT_ENTRY *Entry;
-    PWND TopWnd, Wnd;
-    HWND Owner;
-
-    ASSERT(UserIsEntered());
-    Owner = IntWindowFromDCEx(Dest, 0);
-    TopWnd = Owner ? IntCompositionTopLevel(UserGetWindowObject(Owner)) : NULL;
-    Entry = TopWnd ? IntCompositionFind(TopWnd) : NULL;
-    Wnd = Entry && Entry->Redirect.DxWindow ? ValidateHwndNoErr((HWND)(ULONG_PTR)Entry->Redirect.DxWindow) : NULL;
-    if (!Wnd)
-        return FALSE;
-    *Client = Wnd->rcClient;
-    RECTL_vOffsetRect(Client, -TopWnd->rcWindow.left, -TopWnd->rcWindow.top);
-    return TRUE;
-}
-
-/* GDI is about to draw over a presented frame: the frame becomes part of the GDI picture until the next present */
-VOID
-IntCompositionMergeFrameEx(_In_ HDC Dest, _In_opt_ const RECTL *Bounds, _In_ BOOLEAN NewClip)
-{
+    REDIRECT_ENTRY *Entry = &g_Redirects[Index];
+    const REDIRECT_ENTRY *Top;
     PSURFACE Image, Backing;
-    REDIRECT_ENTRY *Entry;
+    DWM_SHOWN_FRAMES Shown;
     ULONGLONG UpdateId;
     PPDEVOBJ ppdev;
     BOOLEAN Merged, Covers;
     const POINTL Origin = {0, 0};
-    RECTL Frame, Client;
-    ULONG Try;
+    RECTL Frame;
+    ULONG Try, Found;
     LONG y;
 
-    if (!g_DwmAttached || !g_DxFrameSeen || UserIsEntered())
-        return;
-    if (!IntCompositionDrawsOverFrame(Dest, Bounds, NewClip, NULL, &Covers))
-        return;
+    ASSERT(Index < COMPOSITION_MAX_WINDOWS);
     for (Try = 0; Try < 2; ++Try)
     {
+        Found = Index;
         UserEnterShared();
-        Merged = IntCompositionGetFrameClient(Dest, &Client) &&
-            IntCompositionDrawsOverFrame(Dest, Bounds, NewClip, &Client, &Covers);
+        Merged = IntCompositionDrawsOverFrame(Dest, Bounds, NewClip, TRUE, &Found, &Covers) && Found == Index;
         UserLeave();
         if (!Merged)
             return;
-        Image = IntCompositionReadChrome(Dest, NULL, NULL, FALSE, &Backing, &UpdateId);
+        Image = IntCompositionReadChrome(Dest, NULL, NULL, FALSE, &Backing, &Shown);
         if (!Image)
             return;
         ASSERT(Backing != NULL);
         Merged = FALSE;
         UserEnterExclusive();
-        Entry = UpdateId ? IntCompositionFindReadableFrame(Backing, &Frame) : NULL;
-        if (Entry && Entry->Redirect.DxPublishedUpdateId == UpdateId &&
-            IntCompositionInReadableClient(&Entry->Redirect, NULL))
+        Top = IntCompositionFindBacking(Backing);
+        UpdateId = Shown.UpdateId;
+        if (Top && Entry != Top)
         {
-            const RECTL Whole = {0, 0, Entry->Redirect.cx, Entry->Redirect.cy};
+            UpdateId = Shown.ChildStamp != 0 &&
+                Shown.ChildStamp == IntCompositionStampChildren(Top->Wnd, NULL, NULL, NULL, NULL) ?
+                Entry->Redirect.DxPublishedUpdateId : 0;
+        }
+        if (Top && UpdateId != 0 && IntCompositionGetFrameOnBacking(Top, Entry, &Frame) &&
+            (Entry == Top || IntCompositionClipFrame(Top, Entry, &Frame)) &&
+            Entry->Redirect.DxPublishedUpdateId == UpdateId && IntCompositionInReadableClient(&Entry->Redirect, NULL))
+        {
+            const RECTL Whole = {0, 0, Top->Redirect.cx, Top->Redirect.cy};
 
             ppdev = IntCompositionLockDevice();
             if (ppdev && RECTL_bIntersectRect(&Frame, &Frame, &Whole))
@@ -3403,6 +3598,19 @@ IntCompositionMergeFrameEx(_In_ HDC Dest, _In_opt_ const RECTL *Bounds, _In_ BOO
         if (Merged)
             return;
     }
+}
+
+/* GDI is about to draw over a presented frame: the frame becomes part of the GDI picture until the next present */
+VOID
+IntCompositionMergeFrameEx(_In_ HDC Dest, _In_opt_ const RECTL *Bounds, _In_ BOOLEAN NewClip)
+{
+    BOOLEAN Covers;
+    ULONG Index;
+
+    if (!g_DwmAttached || !g_DxFrameSeen || UserIsEntered())
+        return;
+    for (Index = 0; IntCompositionDrawsOverFrame(Dest, Bounds, NewClip, FALSE, &Index, &Covers); ++Index)
+        IntCompositionMergeFrameAt(Dest, Bounds, NewClip, Index);
 }
 
 VOID
@@ -3610,6 +3818,142 @@ IntCompositionOnWindowHide(_In_ PWND Wnd)
     IntCompositionMarkDamage(FALSE);
 }
 
+static VOID
+IntCompositionFreeEntry(_Inout_ REDIRECT_ENTRY *e)
+{
+    ASSERT(g_RedirectWnds[e - g_Redirects] == e->Wnd);
+    IntCompositionCancelAnimation(e);
+    if (e->WindowRectValid && IntCompositionDamageHeld(&e->Redirect, &e->WindowRect))
+        IntCompositionMarkDamage(FALSE);
+    if (e->WindowRectValid &&
+        IntCompositionAccumulatePositionDamage(&e->WindowRect))
+    {
+        IntCompositionMarkDamage(FALSE);
+    }
+    IntCompositionFreeSurface(&e->Redirect, FALSE);
+    IntCompositionFreeBlur(e);
+    IntCompositionRetirePulledFront(e);
+    e->Wnd = NULL;
+    g_RedirectWnds[e - g_Redirects] = NULL;
+    e->WindowRectValid = FALSE;
+}
+
+static VOID
+IntCompositionFreeChildLayer(_Inout_ REDIRECT_ENTRY *Layer)
+{
+    ASSERT(g_ChildLayerWnds[Layer - g_Redirects] == Layer->Wnd);
+    if (Layer->WindowRectValid && IntCompositionAccumulatePositionDamage(&Layer->WindowRect))
+        IntCompositionMarkDamage(FALSE);
+    IntCompositionFreeSurface(&Layer->Redirect, FALSE);
+    IntCompositionFreeBlur(Layer);
+    Layer->Wnd = NULL;
+    Layer->WindowRectValid = FALSE;
+    g_ChildLayerWnds[Layer - g_Redirects] = NULL;
+}
+
+/* The frame is a layer of its own again, because the backing that it was merged into is not below it any more */
+static VOID
+IntCompositionForgetMerge(_Inout_ PWND_REDIRECT Redirect)
+{
+    IntCompositionSetDirect(Redirect, 0);
+    IntCompositionForgetDxDirty(Redirect);
+    Redirect->DxDirectLinger = 0;
+    Redirect->DxMergedUpdateId = 0;
+    Redirect->DxHiddenUpdateId = 0;
+}
+
+static VOID
+IntCompositionKeepOnlyFrame(_Inout_ REDIRECT_ENTRY *Entry)
+{
+    PWND Wnd = Entry->Wnd;
+    WND_REDIRECT Redirect;
+    PRECTL BlurRects = Entry->BlurRects;
+    ULONG BlurRectCount = Entry->BlurRectCount;
+    ULONG BlurFlags = Entry->BlurFlags;
+
+    IntCompositionCancelAnimation(Entry);
+    if (Entry->WindowRectValid && IntCompositionDamageHeld(&Entry->Redirect, &Entry->WindowRect))
+        IntCompositionMarkDamage(FALSE);
+    if (Entry->WindowRectValid && IntCompositionAccumulatePositionDamage(&Entry->WindowRect))
+        IntCompositionMarkDamage(FALSE);
+    IntCompositionRetirePulledFront(Entry);
+    IntCompositionFreeSurface(&Entry->Redirect, TRUE);
+    IntCompositionForgetMerge(&Entry->Redirect);
+    Redirect = Entry->Redirect;
+    RtlZeroMemory(Entry, sizeof(*Entry));
+    Entry->Wnd = Wnd;
+    Entry->Redirect = Redirect;
+    Entry->BlurRects = BlurRects;
+    Entry->BlurRectCount = BlurRectCount;
+    Entry->BlurFlags = BlurFlags;
+    Entry->Damaged = TRUE;
+}
+
+/* The entry changes its kind in place, because the compositor knows the frames it holds by the entry */
+VOID
+IntCompositionOnParentChange(_In_ PWND Wnd)
+{
+    REDIRECT_ENTRY *Entry, *Layer;
+    ULONG i;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Wnd != NULL);
+    if (!gbCompositionEnabled)
+        return;
+
+    for (i = 0; i < g_RedirectHighWater; i++)
+    {
+        if (g_ChildLayerWnds[i] == NULL ||
+            (g_ChildLayerWnds[i] != Wnd && !IntIsChildWindow(Wnd, g_ChildLayerWnds[i])))
+            continue;
+        if (g_Redirects[i].WindowRectValid && IntCompositionAccumulatePositionDamage(&g_Redirects[i].WindowRect))
+            IntCompositionMarkDamage(FALSE);
+        g_Redirects[i].WindowRectValid = FALSE;
+        g_Redirects[i].Damaged = TRUE;
+        IntCompositionForgetMerge(&g_Redirects[i].Redirect);
+        g_Redirects[i].Redirect.DxTopWnd = IntCompositionTopLevel(g_ChildLayerWnds[i]);
+    }
+
+    Entry = IntCompositionFind(Wnd);
+    Layer = IntCompositionFindChildLayer(Wnd);
+    ASSERT(Entry == NULL || Layer == NULL || Entry->Redirect.DxGlobalShare == 0);
+    if (IntCompositionIsTopLevel(Wnd))
+    {
+        if (Layer == NULL)
+            return;
+        if (Entry != NULL)
+        {
+            ASSERT(Layer->BlurRects == NULL);
+            Layer->BlurRects = Entry->BlurRects;
+            Layer->BlurRectCount = Entry->BlurRectCount;
+            Layer->BlurFlags = Entry->BlurFlags;
+            Entry->BlurRects = NULL;
+            IntCompositionFreeEntry(Entry);
+        }
+        g_ChildLayerWnds[Layer - g_Redirects] = NULL;
+        g_RedirectWnds[Layer - g_Redirects] = Wnd;
+        Layer->Minimized = (Wnd->style & WS_MINIMIZE) != 0;
+        Layer->Maximized = (Wnd->style & WS_MAXIMIZE) != 0;
+        ASSERT(IntCompositionFind(Wnd) == Layer);
+        ASSERT(IntCompositionFindChildLayer(Wnd) == NULL);
+    }
+    else if (Entry != NULL && Entry->Redirect.DxGlobalShare != 0)
+    {
+        if (!IntCompositionMayAddChildLayer(Wnd))
+        {
+            IntCompositionFreeDxSurface(&Entry->Redirect);
+            return;
+        }
+        IntCompositionKeepOnlyFrame(Entry);
+        g_RedirectWnds[Entry - g_Redirects] = NULL;
+        g_ChildLayerWnds[Entry - g_Redirects] = Wnd;
+        Entry->Redirect.DxTopWnd = IntCompositionTopLevel(Wnd);
+        DceResetActiveDCEs(Wnd);
+        ASSERT(IntCompositionFind(Wnd) == NULL);
+        ASSERT(IntCompositionFindChildLayer(Wnd) == Entry);
+    }
+}
+
 VOID
 IntCompositionOnWindowDestroy(_In_ PWND Wnd)
 {
@@ -3633,24 +3977,12 @@ IntCompositionOnWindowDestroy(_In_ PWND Wnd)
         if (g_GlWindows[i] == Wnd)
             g_GlWindows[i] = NULL;
 
-    e = IntCompositionFind(Wnd);
-    if (e == NULL)
-        return;
+    if (Wnd != NULL && (e = IntCompositionFindChildLayer(Wnd)) != NULL)
+        IntCompositionFreeChildLayer(e);
 
-    IntCompositionCancelAnimation(e);
-    if (e->WindowRectValid && IntCompositionDamageHeld(&e->Redirect, &e->WindowRect))
-        IntCompositionMarkDamage(FALSE);
-    if (e->WindowRectValid &&
-        IntCompositionAccumulatePositionDamage(&e->WindowRect))
-    {
-        IntCompositionMarkDamage(FALSE);
-    }
-    IntCompositionFreeSurface(&e->Redirect, FALSE);
-    IntCompositionFreeBlur(e);
-    IntCompositionRetirePulledFront(e);
-    e->Wnd = NULL;
-    g_RedirectWnds[e - g_Redirects] = NULL;
-    e->WindowRectValid = FALSE;
+    e = IntCompositionFind(Wnd);
+    if (e != NULL)
+        IntCompositionFreeEntry(e);
 }
 
 static VOID
@@ -4208,6 +4540,25 @@ IntCompositionOnDisplayChangeEnd(VOID)
     IntCompositionMarkDamage(TRUE);
 }
 
+static VOID
+IntCompositionDamageChildLayers(_In_ PWND Wnd)
+{
+    BOOL Damaged = FALSE;
+    ULONG i;
+
+    for (i = 0; i < g_RedirectHighWater; i++)
+    {
+        if (g_ChildLayerWnds[i] != NULL &&
+            (g_ChildLayerWnds[i] == Wnd || IntIsChildWindow(Wnd, g_ChildLayerWnds[i])))
+        {
+            g_Redirects[i].Damaged = TRUE;
+            Damaged = TRUE;
+        }
+    }
+    if (Damaged)
+        IntCompositionMarkDamage(FALSE);
+}
+
 VOID
 IntCompositionOnWindowResize(_In_ PWND Wnd)
 {
@@ -4226,6 +4577,7 @@ IntCompositionOnWindowResize(_In_ PWND Wnd)
     e = IntCompositionFind(Wnd);
     if (e == NULL)
     {
+        IntCompositionDamageChildLayers(Wnd);
         IntCompositionOnWindowCreate(Wnd);
         return;
     }
@@ -5192,7 +5544,7 @@ IntCompositionDcRelease(_In_opt_ PWND Wnd, _In_ UCHAR State)
 static BOOL
 IntCompositionTreeHasPendingPaint(_In_ PWND Root)
 {
-    PWND Stack[DWM_MAX_WINDOWS];
+    PWND Stack[DWM_MAX_TOP_LEVEL_WINDOWS];
     ULONG Count = 0;
 
     Stack[Count++] = Root;
@@ -5305,6 +5657,170 @@ IntCompositionExportDxLayer(
     _In_ LONG FrozenCy,
     _Out_ PRECTL Visible);
 
+static ULONG
+IntCompositionListChildLayers(
+    _In_ PWND TopWnd,
+    _Out_writes_(Limit) REDIRECT_ENTRY **Layers,
+    _In_ ULONG Limit)
+{
+    PWND Wnd = TopWnd;
+    ULONG Count = 0;
+
+    for (;;)
+    {
+        REDIRECT_ENTRY *Layer;
+
+        while (Wnd->spwndChild != NULL)
+            Wnd = Wnd->spwndChild;
+        for (;;)
+        {
+            if (Wnd == TopWnd)
+                return Count;
+            Layer = IntCompositionFindChildLayer(Wnd);
+            if (Layer != NULL && Layer->Redirect.DxGlobalShare != 0 && Layer->Redirect.DxPublishedUpdateId != 0)
+            {
+                if (Count == Limit)
+                    return Count;
+                Layers[Count++] = Layer;
+            }
+            if (Wnd->spwndNext != NULL)
+                break;
+            Wnd = Wnd->spwndParent;
+        }
+        Wnd = Wnd->spwndNext;
+    }
+}
+
+static VOID
+IntCompositionClipChildLayer(
+    _In_ PWND TopWnd,
+    _In_ const REDIRECT_ENTRY *TopEntry,
+    _In_ const REDIRECT_ENTRY *Layer,
+    _Inout_ PRECTL Clip)
+{
+    PWND Wnd;
+
+    for (Wnd = Layer->Wnd; Wnd != TopWnd; Wnd = Wnd->spwndParent)
+    {
+        RECTL Parent = *(PRECTL)&Wnd->spwndParent->rcClient;
+
+        RECTL_vOffsetRect(&Parent, -TopWnd->rcWindow.left, -TopWnd->rcWindow.top);
+        if (TopEntry->Redirect.FrontHeld && Wnd->spwndParent == TopWnd)
+            Parent = TopEntry->Redirect.rcFrontClient;
+        if (!(Wnd->style & WS_VISIBLE) || !RECTL_bIntersectRect(Clip, Clip, &Parent))
+        {
+            RECTL_vSetEmptyRect(Clip);
+            return;
+        }
+    }
+}
+
+static VOID
+IntCompositionExportChildLayer(
+    _In_ PWND TopWnd,
+    _In_ const REDIRECT_ENTRY *TopEntry,
+    _In_ const DWM_WIN *Top,
+    _In_ BOOLEAN Frozen,
+    _Inout_ REDIRECT_ENTRY *Layer,
+    _Out_ PDWM_WIN Window)
+{
+    PWND_REDIRECT Redirect = &Layer->Redirect;
+    DWM_DX_PUBLICATION *Publication = IntCompositionShownDxPublication(Layer);
+
+    if (Publication != NULL)
+    {
+        Publication->Delivered = TRUE;
+        Publication->Idle = FALSE;
+    }
+    Redirect->Virtual = TopEntry->Redirect.Virtual;
+
+    RtlZeroMemory(Window, sizeof(*Window));
+    Window->x = Top->x;
+    Window->y = Top->y;
+    Window->cx = Top->cx;
+    Window->cy = Top->cy;
+    Window->SurfaceId = (ULONG)(Layer - g_Redirects);
+    Window->Alpha = Top->Alpha;
+    Window->ColorKey = Top->ColorKey;
+    Window->LayerFlags = Top->LayerFlags & (DWM_LWA_COLORKEY | DWM_LWA_ALPHA | DWM_WINDOW_SHAPED |
+                                            DWM_WINDOW_PREMULTIPLIED_ALPHA);
+    if (Redirect->DxFlags & DWM_DX_PUBLISH_PREMULTIPLIED)
+        Window->LayerFlags |= DWM_WINDOW_DX_PREMULTIPLIED_ALPHA;
+    if (Redirect->DxFlags & DWM_DX_PUBLISH_RETAINED)
+        Window->LayerFlags |= DWM_WINDOW_DX_RETAINED;
+    if (Redirect->DxFlags & DWM_DX_PUBLISH_SCANOUT)
+        Window->LayerFlags |= DWM_WINDOW_DX_SCANOUT;
+    if (Redirect->DxFlags & DWM_DX_PUBLISH_FLIP)
+        Window->LayerFlags |= DWM_WINDOW_DX_FLIP;
+    Window->DxGlobalShare = Redirect->DxGlobalShare;
+    Window->DxGeneration = Redirect->DxGeneration;
+    Window->DxAdapterLuid = Redirect->DxAdapterLuid;
+    Window->DxUpdateId = IntCompositionFrameHidden(Redirect) ? 0 : Redirect->DxPublishedUpdateId;
+    IntCompositionExportDxLayer(TopWnd, Redirect, Frozen, Top->cx, Top->cy, &Window->DxClip);
+    if (!Frozen)
+        IntCompositionClipChildLayer(TopWnd, TopEntry, Layer, &Window->DxClip);
+    Window->DxClientX = Redirect->DxClientX;
+    Window->DxClientY = Redirect->DxClientY;
+    Window->DxWidth = Redirect->DxInfo.Width;
+    Window->DxHeight = Redirect->DxInfo.Height;
+    Window->DxPitch = Redirect->DxInfo.Pitch;
+    Window->DxFormat = Redirect->DxInfo.Format;
+    Window->DxDrawWidth = Redirect->DxDrawWidth ? Redirect->DxDrawWidth : Redirect->DxInfo.Width;
+    Window->DxDrawHeight = Redirect->DxDrawHeight ? Redirect->DxDrawHeight : Redirect->DxInfo.Height;
+    Window->DxSourceX = Redirect->DxSourceX;
+    Window->DxSourceY = Redirect->DxSourceY;
+    Window->DxSourceWidth = Redirect->DxSourceWidth ? Redirect->DxSourceWidth : Redirect->DxInfo.Width;
+    Window->DxSourceHeight = Redirect->DxSourceHeight ? Redirect->DxSourceHeight : Redirect->DxInfo.Height;
+    Window->ClientX = Top->ClientX;
+    Window->ClientY = Top->ClientY;
+    Window->ClientWidth = Top->ClientWidth;
+    Window->ClientHeight = Top->ClientHeight;
+    Window->AnimFlags = Top->AnimFlags;
+    Window->AnimX = Top->AnimX;
+    Window->AnimY = Top->AnimY;
+    Window->AnimCx = Top->AnimCx;
+    Window->AnimCy = Top->AnimCy;
+    Window->CornerRadius = Top->CornerRadius;
+    Window->ResizeBorderLeft = Top->ResizeBorderLeft;
+    Window->ResizeBorderRight = Top->ResizeBorderRight;
+    Window->ResizeBorderBottom = Top->ResizeBorderBottom;
+    Window->ResizeBorderTop = Top->ResizeBorderTop;
+    Window->ShapeRectBase = Top->ShapeRectBase;
+    Window->ShapeRectCount = Top->ShapeRectCount;
+    Window->CaptionColor = Window->BorderColor = Window->TextColor = DWM_COLOR_NONE;
+    Window->ChromeFlags = DWM_CHROME_NO_REDIRECTION | (Top->ChromeFlags & DWM_CHROME_KEEP_RESIZE_BORDERS);
+}
+
+static BOOL
+IntCompositionDamageChildLayer(
+    _Inout_ REDIRECT_ENTRY *Layer,
+    _Inout_ PDWM_WIN Window,
+    _Inout_ PRECTL Damage,
+    _Inout_ PRECTL Content)
+{
+    RECTL Shown = Window->DxClip;
+    BOOL Moved, Pending;
+
+    RECTL_vOffsetRect(&Shown, Window->x, Window->y);
+    Moved = InterlockedExchange((volatile LONG *)&Layer->Damaged, FALSE) != FALSE || !Layer->WindowRectValid ||
+            !RtlEqualMemory(&Shown, &Layer->WindowRect, sizeof(Shown));
+    Pending = Layer->Redirect.DxPublishedUpdateId > Layer->Redirect.DxConsumedUpdateId;
+    if (Moved)
+    {
+        if (Layer->WindowRectValid)
+            RECTL_bUnionRect(Damage, Damage, &Layer->WindowRect);
+        RECTL_bUnionRect(Damage, Damage, &Shown);
+    }
+    else if (Pending)
+    {
+        RECTL_bUnionRect(Content, Content, &Shown);
+    }
+    Layer->WindowRect = Shown;
+    Layer->WindowRectValid = TRUE;
+    Window->Damaged = Moved || Pending;
+    return Moved || Pending;
+}
+
 /*
  * NtUserDwmGetFrame (ONEPARAM_ROUTINE_DWMGETFRAME): hand the user-mode dwm.exe
  * one frame. Fills the dwm-provided buffer with [header][DWM_WIN...][pixels]:
@@ -5318,7 +5834,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
 {
     DWM_FRAME_HEADER Frame;
     DWM_FRAME_HEADER Input = {0};
-    static PWND s_stack[DWM_MAX_WINDOWS];
+    static PWND s_stack[DWM_MAX_TOP_LEVEL_WINDOWS];
+    static REDIRECT_ENTRY *s_layers[COMPOSITION_MAX_CHILD_LAYERS];
     PWND pwndDesktop, pwndChild;
     PPDEVOBJ ppdev;
     SIZEL sizl = {0, 0};
@@ -5452,7 +5969,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
 
     /* Top-first walk; emit bottom-first so dwm blits back-to-front. */
     for (pwndChild = pwndDesktop->spwndChild;
-         pwndChild != NULL && n < DWM_MAX_WINDOWS;
+         pwndChild != NULL && n < DWM_MAX_TOP_LEVEL_WINDOWS;
          pwndChild = pwndChild->spwndNext)
     {
         if (IntCompositionIsCompositable(pwndChild))
@@ -5506,6 +6023,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         BOOL BackingDeferred = FALSE;
         BOOL PaintDeferred = FALSE;
         BOOL DxPublished;
+        BOOL ChildPublished;
         BOOL DxPending;
         BOOL EntryDamaged;
         BOOL Held;
@@ -5525,6 +6043,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             continue;
         if (IntCompositionLayeredWithoutPicture(e, w))
             continue;
+        ChildPublished = IntCompositionHasPublishedChildLayer(w);
         NoRedirection = IntCompositionHasNoRedirectionBitmap(w);
         ASSERT(!NoRedirection || IntCompositionFrontStateAbsent(&e->Redirect));
         if (NoRedirection)
@@ -5535,7 +6054,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
 
             if (w->rcWindow.right <= w->rcWindow.left ||
                 w->rcWindow.bottom <= w->rcWindow.top ||
-                (DCompFlags == 0 && !HasFrame && !HasBackdrop &&
+                (DCompFlags == 0 && !HasFrame && !HasBackdrop && !ChildPublished &&
                  (e->Redirect.DxGlobalShare == 0 ||
                   e->Redirect.DxPublishedUpdateId == 0)))
             {
@@ -5583,8 +6102,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
              * cannot acknowledge it and every later swap remains busy.
              * Pending GDI/non-client paints still defer publication below.
              */
-            BOOL bDxPublished = e->Redirect.DxGlobalShare != 0 &&
-                                e->Redirect.DxPublishedUpdateId != 0;
+            BOOL bDxPublished = DxPublished || ChildPublished;
             BOOL bPaintPending = !e->Redirect.FrontValid && ((!bBackingDrawn && !bDxPublished) || bTreePending);
 
             if ((!e->Redirect.FrontValid || bBackingDirty) &&
@@ -5631,7 +6149,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 if (BackingPublished)
                 {
                     e->Redirect.FrontValid = TRUE;
-                    e->Redirect.DxHiddenUpdateId = e->Redirect.DxMergedUpdateId;
+                    IntCompositionHideMergedFrames(e);
                     e->Redirect.BasePreviousUpdateId = e->Redirect.BaseUpdateId;
                     e->Redirect.BaseUpdateId = ++g_BaseUpdateSequence;
                     e->Redirect.BasePublishedFrame = g_DwmFrameIssued + 1;
@@ -5672,12 +6190,13 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
          * opaque native textures. Never copy an unfinished GDI BACK here. */
         if (NoRedirection)
         {
-            ASSERT(DxPublished || DCompFlags != 0 ||
+            ASSERT(DxPublished || ChildPublished || DCompFlags != 0 ||
                    IntCompositionWindowHasFrame(w) ||
                    (e->BlurFlags & DWM_BLUR_ENABLE) != 0 ||
                    IntCompositionEffectiveBackdropType(w) != 0);
         }
-        else if ((!e->Redirect.FrontValid && !DxPublished && DCompFlags == 0) || e->Redirect.psurfFront == NULL ||
+        else if ((!e->Redirect.FrontValid && !DxPublished && !ChildPublished && DCompFlags == 0) ||
+                 e->Redirect.psurfFront == NULL ||
                  (e->Redirect.FrontSection == NULL &&
                   e->Redirect.FrontGlobalShare == 0))
         {
@@ -6333,6 +6852,31 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 e->Redirect.DxFrameClientY = e->Redirect.DxClientY;
             }
         }
+
+        if (ChildPublished)
+        {
+            DWM_WIN *Top = &g_DwmFrameWindows[count - 1];
+            ULONG LayerCount = IntCompositionListChildLayers(w, s_layers, ARRAYSIZE(s_layers));
+
+            ASSERT(count + LayerCount + (n - 1 - i) <= DWM_MAX_WINDOWS);
+            while (LayerCount-- > 0)
+            {
+                IntCompositionExportChildLayer(w, e, Top, Frozen, s_layers[LayerCount], &g_DwmFrameWindows[count]);
+                if (!Frozen && IntCompositionPublishShown(w, &s_layers[LayerCount]->Redirect, 0, &g_DwmFrameWindows[count],
+                                                          &shapeRectCount))
+                    InterlockedExchange((volatile LONG *)&s_layers[LayerCount]->Damaged, TRUE);
+                if (IntCompositionDamageChildLayer(s_layers[LayerCount], &g_DwmFrameWindows[count], &rcDmg, &rcContent))
+                    ReadyDamage = TRUE;
+                if (LayerCount == 0)
+                {
+                    Top->LayerFlags |= DWM_WINDOW_HAS_CHILD_LAYERS;
+                    g_DwmFrameWindows[count].LayerFlags |= DWM_WINDOW_LAST_CHILD_LAYER;
+                    g_DwmFrameWindows[count].WindowHandle = Top->WindowHandle;
+                    g_DwmFrameWindows[count].DCompTargetFlags = Top->DCompTargetFlags & DWM_DCOMP_TARGET_TOPMOST;
+                }
+                ++count;
+            }
+        }
     }
 
     IntCompositionUnlockDevice(ppdev);
@@ -6607,6 +7151,11 @@ IntCompositionCleanupProcess(_In_ PEPROCESS Process)
 
         if (Entry->Wnd == NULL || Entry->Redirect.DxProcess != Process || Entry->Wnd->head.pti->ppi->peProcess == Process)
             continue;
+        if (g_ChildLayerWnds[i] != NULL)
+        {
+            IntCompositionFreeChildLayer(Entry);
+            continue;
+        }
         IntCompositionFreeDxSurface(&Entry->Redirect);
         IntCompositionDamageWindow(Entry->Wnd);
     }
@@ -7178,8 +7727,8 @@ IntCompositionWriteDxExchange(_Out_ PDWM_DX_SURFACE_EXCHANGE User,
     *User = Output;
 }
 
-NTSTATUS
-IntCompositionDwmDxSurface(_In_ PVOID pUser)
+static NTSTATUS
+IntCompositionExchangeDxSurface(_In_ PVOID pUser, _Inout_ REDIRECT_ENTRY **ChildLayer)
 {
     DWM_DX_SURFACE_EXCHANGE Request;
     REDIRECT_ENTRY *Entry = NULL;
@@ -7290,7 +7839,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
         return STATUS_NOT_FOUND;
     if (SourceWnd == NULL || TopWnd == NULL || SourceWnd->head.pti == NULL || ProcessInfo == NULL)
         return STATUS_ACCESS_DENIED;
-    if (Request.Action == DWM_DX_SURFACE_PUBLISH)
+    if (Request.Action == DWM_DX_SURFACE_PUBLISH || Request.Action == DWM_DX_SURFACE_RESERVE)
     {
         if (!IntCompositionMayPresent(SourceWnd, ProcessInfo, Request.Flags))
             return STATUS_ACCESS_DENIED;
@@ -7303,7 +7852,8 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
     Entry = IntCompositionFind(TopWnd);
     if (Entry == NULL &&
         (Request.Action == DWM_DX_SURFACE_REGISTER ||
-         Request.Action == DWM_DX_SURFACE_PUBLISH) &&
+         Request.Action == DWM_DX_SURFACE_PUBLISH ||
+         Request.Action == DWM_DX_SURFACE_RESERVE) &&
         IntCompositionIsCompositable(TopWnd))
     {
         IntCompositionOnWindowCreate(TopWnd);
@@ -7322,6 +7872,37 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
     }
     if (Entry == NULL)
         return STATUS_NOT_FOUND;
+    if (Request.Action != DWM_DX_SURFACE_ISSUE_GDI && Request.Action != DWM_DX_SURFACE_CANCEL_GDI &&
+        Request.Action != DWM_DX_SURFACE_UPDATE_GDI)
+    {
+        REDIRECT_ENTRY *Layer = IntCompositionFindChildLayer(SourceWnd);
+
+        if (SourceWnd != TopWnd)
+        {
+            BOOL Virtual = Entry->Redirect.Virtual;
+
+            if (Layer == NULL &&
+                (Request.Action == DWM_DX_SURFACE_REGISTER || Request.Action == DWM_DX_SURFACE_PUBLISH ||
+                 Request.Action == DWM_DX_SURFACE_RESERVE))
+            {
+                Layer = IntCompositionAllocChildLayer(SourceWnd);
+                if (Layer == NULL)
+                    return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            if (Layer == NULL)
+                return STATUS_NOT_FOUND;
+            *ChildLayer = Layer;
+            Entry = Layer;
+            Entry->Redirect.Virtual = Virtual;
+            Entry->Redirect.DxTopWnd = TopWnd;
+        }
+        else
+        {
+            ASSERT(Layer == NULL);
+        }
+    }
+    if (Request.Action == DWM_DX_SURFACE_RESERVE)
+        return STATUS_SUCCESS;
     if (Request.Action == DWM_DX_SURFACE_UNREGISTER && SourceWnd->head.pti->ppi != ProcessInfo &&
         Entry->Redirect.DxProcess != ProcessInfo->peProcess)
     {
@@ -7627,6 +8208,11 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             {
                 return STATUS_DEVICE_BUSY;
             }
+            if (SourceWnd != TopWnd)
+            {
+                IntCompositionFreeChildLayer(Entry);
+                break;
+            }
             IntCompositionFreeDxSurface(&Entry->Redirect);
             IntCompositionDamageDxPublication(Entry, TopWnd);
             break;
@@ -7846,6 +8432,20 @@ CopyOutput:
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
+    return Status;
+}
+
+NTSTATUS
+IntCompositionDwmDxSurface(_In_ PVOID pUser)
+{
+    REDIRECT_ENTRY *ChildLayer = NULL;
+    NTSTATUS Status;
+
+    ASSERT(UserIsEnteredExclusive());
+    Status = IntCompositionExchangeDxSurface(pUser, &ChildLayer);
+    /* A refused publication gives back the surface it was going to use */
+    if (!NT_SUCCESS(Status) && ChildLayer != NULL && ChildLayer->Redirect.DxGlobalShare == 0)
+        IntCompositionFreeChildLayer(ChildLayer);
     return Status;
 }
 
@@ -8786,6 +9386,7 @@ IntCompositionSetEnabled(_In_ BOOL bEnable)
                 IntCompositionReleasePulledFront(&g_Redirects[i]);
                 g_Redirects[i].Wnd = NULL;
                 g_RedirectWnds[i] = NULL;
+                g_ChildLayerWnds[i] = NULL;
             }
         }
         for (i = 0; i < COMPOSITION_MAX_GL; i++)

@@ -7,12 +7,14 @@ list(APPEND SOURCE
     DocumentSafety.c
     ReferenceWhitespace.c
     SchemaCategoryRanges.c
+    SchemaEncoding.c
     SchemaHexEscape.c
     SchemaLookahead.c
     SchemaQName.c
     SchemaUtf16Patterns.c
     SchemaWordBoundary.c
     SelectionRemoveAll.c
+    StringCompare.c
     StylesheetProperties.c
     StylesheetScript.c
     TextNodeValue.c

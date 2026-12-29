@@ -77,8 +77,17 @@ typedef struct _GRAPHICS_DEVICE
     PFILE_OBJECT     FileObject;
     DWORD            ProtocolType;
     volatile LONG    lMonitorEvent;
+    struct _GRAPHICS_DEVICE * pNextEventDevice;     /* Protected by the lock of the monitor events */
     BOOLEAN          bLeftThisSession;
+    BOOLEAN          bRemoved;                       /* Plug and Play removed it; it is freed once nothing uses it */
+    BOOLEAN          bSourceOff;                     /* This session switched its source off */
+    BOOLEAN          bSourceOnToJoin;                /* Its source went on for a join that is still running */
+    BOOLEAN          bSourceLeftOn;                  /* Its driver failed to switch the source off, which the next join tries again */
+    BOOLEAN          bEventTried;                    /* Its monitor event was tried before the join that is running */
+    BOOLEAN          bMonitorSeen;                   /* It had a monitor when the session last looked for displays that join */
     SIZEL            sizlOwn;                        /* The size it showed before it was duplicated */
+    SIZEL            sizlStart;                      /* The mode it first joined the desktop in, or joined in as a new display */
+    ULONG            ulStartFrequency;
 } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
 
 typedef struct _PDEVOBJ

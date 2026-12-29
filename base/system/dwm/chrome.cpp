@@ -744,7 +744,7 @@ DwmChromeRenderExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY
     if (!DwmGpuInternalIsActive() || Window == NULL)
         return FALSE;
 
-    if (Window->ChromeFlags & DWM_CHROME_CLASSIC)
+    if ((Window->ChromeFlags & DWM_CHROME_CLASSIC) && !(Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA))
         return TRUE;
 
     BOOL NoRedirection = (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) != 0;

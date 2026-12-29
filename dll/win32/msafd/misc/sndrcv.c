@@ -11,6 +11,7 @@
  */
 
 #include <msafd.h>
+#include "error.h"
 
 static BOOLEAN
 IsMsgWaitAllUnsupported(IN PSOCKET_INFORMATION Socket,
@@ -219,7 +220,7 @@ WSPGetOverlappedResult(
         default:
             *lpdwFlags = 0;
             if (lpErrno)
-                *lpErrno = TranslateNtStatusError(IoStatusBlock->Status);
+                *lpErrno = MsafdCompletionError(IoStatusBlock->Status);
             break;
     }
 

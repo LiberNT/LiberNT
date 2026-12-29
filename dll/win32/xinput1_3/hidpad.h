@@ -46,6 +46,12 @@ typedef struct _HIDPAD_BUTTON
     UCHAR ReportId;
 } HIDPAD_BUTTON;
 
+typedef struct _HIDPAD_TRIGGERS
+{
+    WORD Left;
+    WORD Right;
+} HIDPAD_TRIGGERS;
+
 typedef struct _HIDPAD
 {
     BOOL Active;
@@ -60,4 +66,4 @@ typedef struct _HIDPAD
 BOOL HidPadIsCandidate(_In_ PCWSTR DevicePath);
 BOOL HidPadInitialize(_Out_ PHIDPAD Pad, _In_ PHIDP_PREPARSED_DATA Preparsed, _In_ const HIDP_CAPS *Caps, _Out_ XINPUT_CAPABILITIES *Capabilities);
 BOOL HidPadTranslate(_Inout_ PHIDPAD Pad, _In_ PHIDP_PREPARSED_DATA Preparsed, _In_reads_bytes_(Length) PCHAR Report, _In_ ULONG Length, _Inout_ XINPUT_GAMEPAD *Gamepad);
-BOOL HidPadBuildRumble(_In_ const HIDPAD *Pad, _In_ PHIDP_PREPARSED_DATA Preparsed, _In_ const XINPUT_VIBRATION *Vibration, _Out_writes_bytes_(Length) PCHAR Report, _In_ ULONG Length);
+BOOL HidPadBuildRumble(_In_ const HIDPAD *Pad, _In_ PHIDP_PREPARSED_DATA Preparsed, _In_ const XINPUT_VIBRATION *Vibration, _In_opt_ const HIDPAD_TRIGGERS *Triggers, _Out_writes_bytes_(Length) PCHAR Report, _In_ ULONG Length);

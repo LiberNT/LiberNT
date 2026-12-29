@@ -13,6 +13,7 @@
 
 #include <msafd.h>
 #include "bindcheck.h"
+#include "error.h"
 #include <mstcpip.h>
 #include <ntsecapi.h>
 
@@ -615,104 +616,6 @@ WSPDuplicateSocket(
         *lpErrno = NO_ERROR;
 
     return NO_ERROR;
-}
-
-INT
-TranslateNtStatusError(NTSTATUS Status)
-{
-    switch (Status)
-    {
-       case STATUS_CANT_WAIT:
-          return WSAEWOULDBLOCK;
-
-       case STATUS_TIMEOUT:
-       case STATUS_IO_TIMEOUT:
-          return WSAETIMEDOUT;
-
-       case STATUS_HOST_DOWN:
-          return WSAEHOSTDOWN;
-
-       case STATUS_GRACEFUL_DISCONNECT:
-          return WSAEDISCON;
-
-       case STATUS_SUCCESS:
-          return NO_ERROR;
-
-       case STATUS_FILE_CLOSED:
-         return WSAECONNRESET;
-
-       case STATUS_END_OF_FILE:
-          return WSAESHUTDOWN;
-
-       case STATUS_PENDING:
-          return WSA_IO_PENDING;
-
-       case STATUS_BUFFER_TOO_SMALL:
-       case STATUS_BUFFER_OVERFLOW:
-          return WSAEMSGSIZE;
-
-       case STATUS_NO_MEMORY:
-       case STATUS_INSUFFICIENT_RESOURCES:
-          return WSAENOBUFS;
-
-       case STATUS_INVALID_CONNECTION:
-          return WSAENOTCONN;
-
-       case STATUS_PROTOCOL_NOT_SUPPORTED:
-          return WSAEAFNOSUPPORT;
-
-       case STATUS_INVALID_ADDRESS:
-          return WSAEADDRNOTAVAIL;
-
-       case STATUS_REMOTE_NOT_LISTENING:
-       case STATUS_REMOTE_DISCONNECT:
-       case STATUS_CONNECTION_REFUSED:
-          return WSAECONNREFUSED;
-
-       case STATUS_CONNECTION_RESET:
-       case STATUS_PORT_UNREACHABLE:
-          return WSAECONNRESET;
-
-       case STATUS_CONNECTION_ABORTED:
-          return WSAECONNABORTED;
-
-       case STATUS_CONNECTION_ACTIVE:
-          return WSAEISCONN;
-
-       case STATUS_NETWORK_UNREACHABLE:
-          return WSAENETUNREACH;
-
-       case STATUS_HOST_UNREACHABLE:
-          return WSAEHOSTUNREACH;
-
-       case STATUS_INVALID_PARAMETER:
-          return WSAEINVAL;
-
-       case STATUS_CANCELLED:
-          return WSA_OPERATION_ABORTED;
-
-       case STATUS_ADDRESS_ALREADY_EXISTS:
-          return WSAEADDRINUSE;
-
-       case STATUS_LOCAL_DISCONNECT:
-          return WSAECONNABORTED;
-
-       case STATUS_ACCESS_VIOLATION:
-          return WSAEFAULT;
-
-       case STATUS_ACCESS_DENIED:
-          return WSAEACCES;
-
-       case STATUS_RECEIVE_EXPEDITED:
-          return NO_ERROR;
-
-       case STATUS_NOT_IMPLEMENTED:
-          return WSAEOPNOTSUPP;
-
-       default:
-          ERR("MSAFD: Unhandled NTSTATUS value: 0x%x\n", Status);
-          return WSAENETDOWN;
-    }
 }
 
 typedef struct _MSAFD_THREAD_EVENT
@@ -2803,6 +2706,10 @@ WSPShutdown(SOCKET Handle,
        return SOCKET_ERROR;
     }
 
+    DisconnectInfo.DisconnectType = MsafdDisconnectType(HowTo);
+    if (!DisconnectInfo.DisconnectType)
+        return MsafdReturnWithErrno(STATUS_INVALID_PARAMETER, lpErrno, 0, NULL);
+
     Status = NtCreateEvent(&SockEvent,
                            EVENT_ALL_ACCESS,
                            NULL,
@@ -2811,24 +2718,6 @@ WSPShutdown(SOCKET Handle,
 
     if( !NT_SUCCESS(Status) )
         return SOCKET_ERROR;
-
-    /* Set AFD Disconnect Type */
-    switch (HowTo)
-    {
-        case SD_RECEIVE:
-            DisconnectInfo.DisconnectType = AFD_DISCONNECT_RECV;
-            Socket->SharedData->ReceiveShutdown = TRUE;
-            break;
-        case SD_SEND:
-            DisconnectInfo.DisconnectType= AFD_DISCONNECT_SEND;
-            Socket->SharedData->SendShutdown = TRUE;
-            break;
-        case SD_BOTH:
-            DisconnectInfo.DisconnectType = AFD_DISCONNECT_RECV | AFD_DISCONNECT_SEND;
-            Socket->SharedData->ReceiveShutdown = TRUE;
-            Socket->SharedData->SendShutdown = TRUE;
-            break;
-    }
 
     /* A stream half-close starts the FIN after accepted data has drained. */
     DisconnectInfo.Timeout.QuadPart = HowTo == SD_SEND && Socket->SharedData->SocketType == SOCK_STREAM
@@ -2857,7 +2746,7 @@ WSPShutdown(SOCKET Handle,
 
     NtClose( SockEvent );
 
-    Socket->SharedData->SocketLastError = TranslateNtStatusError(Status);
+    MsafdRecordShutdown(Socket, DisconnectInfo.DisconnectType, Status);
     return MsafdReturnWithErrno( Status, lpErrno, 0, NULL );
 }
 
@@ -3314,6 +3203,7 @@ WSPIoctl(IN  SOCKET Handle,
                 GUID RecvMsgGUID = WSAID_WSARECVMSG;
                 GUID SendMsgGUID = WSAID_WSASENDMSG;
                 GUID TransmitFileGUID = WSAID_TRANSMITFILE;
+                GUID TransmitPacketsGUID = WSAID_TRANSMITPACKETS;
 
                 if (IsEqualGUID(&AcceptExGUID, lpvInBuffer))
                 {
@@ -3364,9 +3254,15 @@ WSPIoctl(IN  SOCKET Handle,
                     Errno = NO_ERROR;
                     Ret = NO_ERROR;
                 }
+                else if (IsEqualGUID(&TransmitPacketsGUID, lpvInBuffer))
+                {
+                    *((PVOID *)lpvOutBuffer) = WSPTransmitPackets;
+                    cbRet = sizeof(PVOID);
+                    Errno = NO_ERROR;
+                    Ret = NO_ERROR;
+                }
                 else
                 {
-                    /* TODO: WSAID_TRANSMITPACKETS needs an AFD transmit request for packet arrays; it fails with WSAEOPNOTSUPP. */
                     ERR("Querying unknown extension function: %x\n", ((GUID*)lpvInBuffer)->Data1);
                     Errno = WSAEOPNOTSUPP;
                 }
@@ -4197,7 +4093,7 @@ SendToHelper:
     return (Errno == NO_ERROR) ? NO_ERROR : SOCKET_ERROR;
 }
 
-static PSOCKET_INFORMATION
+PSOCKET_INFORMATION
 SockFindAndReferenceSocket(SOCKET Handle)
 {
     PSOCKET_INFORMATION Socket;

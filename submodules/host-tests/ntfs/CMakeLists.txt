@@ -14,6 +14,17 @@ target_compile_features(ntfs_volume_flush PRIVATE cxx_std_11)
 target_compile_options(ntfs_volume_flush PRIVATE -fshort-wchar)
 add_test(NAME ntfs.volume_flush COMMAND ntfs_volume_flush)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/lazy_flush.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/env/km/km.cpp
+    BLOCKS "#define NTFS_CACHE_BLOCK_SHIFT" "static ULONG NtfsCacheDirtyCount"
+           "#define NTFS_CACHE_DIRTY_SLICE" "#define NTFS_CACHE_DIRTY_SLICE"
+           "#define NTFS_CACHE_LAZY_DIVISOR" "#define NTFS_CACHE_LAZY_DIVISOR"
+           "#define NTFS_CACHE_WRITEBACK_RUN" "#define NTFS_CACHE_WRITEBACK_RUN"
+    FUNCTIONS NtfsCacheProbe NtfsCacheWriteBackRun NtfsCacheFlushSome NtfsCacheLazyWorker)
+add_executable(ntfs_lazy_flush t_lazy_flush.c ${CMAKE_CURRENT_BINARY_DIR}/lazy_flush.h)
+target_include_directories(ntfs_lazy_flush PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ntfs.lazy_flush COMMAND ntfs_lazy_flush)
+
 set(journal "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/usn.c")
 host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.transfer SOURCE t_transfer.c COMPONENT ntfs SOURCES "${journal}")
@@ -42,6 +53,7 @@ host_c_test(NAME ntfs.dismount_vpb SOURCE t_dismount_vpb.c COMPONENT ntfs SOURCE
 host_c_test(NAME ntfs.volume_information SOURCE t_volume_information.c COMPONENT ntfs)
 host_c_test(NAME ntfs.dismount_information SOURCE t_dismount_information.c COMPONENT ntfs)
 host_c_test(NAME ntfs.write_flush SOURCE t_write_flush.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.write_pieces SOURCE t_write_pieces.c COMPONENT ntfs)
 host_c_test(NAME ntfs.write_through SOURCE t_write_through.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.pending_size SOURCE t_pending_size.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.system_volume_lock SOURCE t_system_volume_lock.c COMPONENT ntfs)
@@ -51,6 +63,12 @@ host_c_test(NAME ntfs.device_control SOURCE t_device_control.c COMPONENT ntfs)
 host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.replace_target SOURCE t_replace_target.c COMPONENT ntfs)
 host_c_test(NAME ntfs.pending_size_transitions SOURCE t_pending_size_transitions.c COMPONENT ntfs)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/snapshot.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/ntfsinit.c FUNCTIONS NtfsFsdDeviceControl)
+add_executable(ntfs_snapshot t_snapshot.c ${CMAKE_CURRENT_BINARY_DIR}/snapshot.h)
+target_include_directories(ntfs_snapshot PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ntfs.snapshot COMMAND ntfs_snapshot)
 
 set(fixture "${CMAKE_CURRENT_BINARY_DIR}/settable.h")
 host_extract("${fixture}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/SettableAttributes.c"
@@ -106,6 +124,14 @@ host_extract("${overwrite}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesyst
            "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
 host_c_test(NAME ntfs.overwrite_attributes SOURCE t_overwrite_attributes.c COMPONENT ntfs
     SOURCES "${backing}" "${overwrite}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/shutdown.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/ntfsinit.c FUNCTIONS NtfsShutdownVolume? NtfsShutdownVolumes? NtfsFsdShutdown)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/shutdown_pnp.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c FUNCTIONS NtfsMarkVolumeRemoved)
+add_executable(ntfs_shutdown t_shutdown.c ${CMAKE_CURRENT_BINARY_DIR}/shutdown.h ${CMAKE_CURRENT_BINARY_DIR}/shutdown_pnp.h)
+target_include_directories(ntfs_shutdown PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ntfs.shutdown COMMAND ntfs_shutdown)
 
 set(overwrite_streams "${CMAKE_CURRENT_BINARY_DIR}/overwrite_streams.h")
 host_extract("${overwrite_streams}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"

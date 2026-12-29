@@ -96,7 +96,7 @@ ParseV4Address(IN PCWSTR AddressString,
 
     if (!AddressString)
         return FALSE;
-    if (!NT_SUCCESS(RtlIpv4StringToAddressW(AddressString, TRUE, &Terminator, &Address)) ||
+    if (!NT_SUCCESS(RtlIpv4StringToAddressW(AddressString, FALSE, &Terminator, &Address)) ||
         *Terminator != UNICODE_NULL)
     {
         return FALSE;
@@ -115,22 +115,10 @@ ParseV6Address(IN PCWSTR AddressString,
                OUT PIN6_ADDR pAddress,
                OUT PULONG pScopeId)
 {
-    WCHAR Buffer[INET6_ADDRSTRLEN];
-    PCWSTR End;
     USHORT Port;
 
     if (!AddressString)
         return FALSE;
-    if (AddressString[0] == L'[')
-    {
-        End = wcschr(AddressString + 1, L']');
-        if (!End || (SIZE_T)(End - AddressString - 1) >= ARRAYSIZE(Buffer))
-            return FALSE;
-        RtlCopyMemory(Buffer, AddressString + 1, (End - AddressString - 1) * sizeof(WCHAR));
-        Buffer[End - AddressString - 1] = UNICODE_NULL;
-        AddressString = Buffer;
-    }
-
     return NT_SUCCESS(RtlIpv6StringToAddressExW(AddressString, pAddress, pScopeId, &Port));
 }
 
