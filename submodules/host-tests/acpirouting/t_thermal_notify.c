@@ -22,7 +22,9 @@ static void WritePort(ULONG Value);
 
 static NTSTATUS NTAPI Remove(PDEVICE_OBJECT Object, PIRP Irp)
 {
-    HOST_CHECK(IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_REMOVE_DEVICE);
+    UCHAR Minor = IoGetCurrentIrpStackLocation(Irp)->MinorFunction;
+
+    HOST_CHECK(Minor == IRP_MN_REMOVE_DEVICE || Minor == IRP_MN_STOP_DEVICE);
     Irp->IoStatus.Status = STATUS_SUCCESS;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return STATUS_SUCCESS;
@@ -74,6 +76,8 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, POWER_STATE
     PIO_STACK_LOCATION Stack;
     KIRQL Old = HostIrql;
 
+    if (Requests)
+        HOST_CHECK(State.DeviceState == PowerDeviceD0 && Old == PASSIVE_LEVEL);
     Requests++;
     HOST_CHECK(Passed && Minor == IRP_MN_SET_POWER && !Out);
     if (FailIssue)
@@ -93,11 +97,10 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, POWER_STATE
     return STATUS_PENDING;
 }
 
-static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
+static PIRP BeginSystem(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
 {
     PIRP Irp = Packet(Object, IRP_MJ_POWER);
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
-    BOOLEAN WasAwake = Awake;
 
     Requests = 0;
     Passed = FALSE;
@@ -106,8 +109,16 @@ static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
     HostIrql = (Object->Flags & DO_POWER_PAGABLE) ? PASSIVE_LEVEL : DISPATCH_LEVEL;
     IntelWdtPower(Object, Irp);
     HostIrql = PASSIVE_LEVEL;
+    return Irp;
+}
+
+static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
+{
+    BOOLEAN WasAwake = Awake;
+    PIRP Irp = BeginSystem(Object, State);
+
     HostRunWorkItems();
-    HOST_CHECK(Passed && Requests == 1);
+    HOST_CHECK(Passed && Requests == (FailIssue && State == PowerSystemWorking ? 2 : 1));
     HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
     HOST_CHECK(Awake == (FailIssue || FailWake ? WasAwake : State == PowerSystemWorking));
     free(Irp);
@@ -121,7 +132,33 @@ static void WritePort(ULONG Value)
     PortControl = Value & ~INTELWDT_RLD;
 }
 
-static void Cycle(ULONG Flags)
+static void MissWake(PDEVICE_OBJECT Object, BOOLEAN Stop)
+{
+    PINTELWDT_DEVICE_EXTENSION Device = Object->DeviceExtension;
+    PIRP Irp;
+
+    FailIssue = TRUE;
+    Irp = BeginSystem(Object, PowerSystemWorking);
+    FailIssue = FALSE;
+    HOST_CHECK(Passed && Requests == 1 && !Awake);
+    HOST_CHECK(HostQueuedWorkItems() == 1 && Irp->CurrentLocation == 2);
+    HOST_CHECK(Device->RemoveLock.Common.IoCount == 2);
+    if (Stop)
+    {
+        PIRP StopIrp = Packet(Object, IRP_MJ_PNP);
+
+        IoGetCurrentIrpStackLocation(StopIrp)->MinorFunction = IRP_MN_STOP_DEVICE;
+        HOST_CHECK(IntelWdtPnp(Object, StopIrp) == STATUS_SUCCESS && !Device->Started);
+        free(StopIrp);
+    }
+    HOST_CHECK(HostRunWorkItems() == 1 && !HostQueuedWorkItems());
+    HOST_CHECK(Requests == (Stop ? 1 : 2) && Awake == !Stop);
+    HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
+    free(Irp);
+}
+
+static void Cycle(ULONG Flags, BOOLEAN Stop)
 {
     static const ULONG Timeouts[] = {0, 1, 2, 1022, 1023};
     DRIVER_OBJECT Driver = {0}, Bus = {0};
@@ -164,6 +201,12 @@ static void Cycle(ULONG Flags)
     HOST_CHECK(Device->TimerArmed && Device->KeepaliveTimer.Header.Inserted);
     HOST_CHECK(Device->TimeoutSeconds == 8 && Device->KeepaliveTimer.Period == 4000 && Reloads == 3);
 
+    SystemSet(Object, PowerSystemSleeping3);
+    Accesses = Reloads = 0;
+    MissWake(Object, FALSE);
+    HOST_CHECK(Accesses == 2 && Reloads == 1 && Device->TimerArmed);
+    HOST_CHECK(Device->KeepaliveTimer.Header.Inserted && Device->KeepaliveTimer.Period == 4000);
+
     for (ULONG Index = 0; Index < RTL_NUMBER_OF(Timeouts); ++Index)
     {
         ULONG Seconds = Timeouts[Index] + 1;
@@ -190,6 +233,7 @@ static void Cycle(ULONG Flags)
     FailIssue = TRUE;
     SystemSet(Object, PowerSystemWorking);
     FailIssue = FALSE;
+    HOST_CHECK(!Device->TimerArmed && !Device->KeepaliveTimer.Header.Inserted);
     FailWake = TRUE;
     SystemSet(Object, PowerSystemWorking);
     FailWake = FALSE;
@@ -220,10 +264,18 @@ static void Cycle(ULONG Flags)
     SystemSet(Object, PowerSystemSleeping3);
     FailIssue = FALSE;
     Accesses = 0;
+    Bus.MajorFunction[IRP_MJ_PNP] = Remove;
+    if (Stop)
+    {
+        SystemSet(Object, PowerSystemSleeping3);
+        PortControl = INTELWDT_EN | INTELWDT_CTL_LCK | 7;
+        Accesses = Reloads = 0;
+        MissWake(Object, TRUE);
+        HOST_CHECK(!Accesses && !Reloads && !Device->TimerArmed && !Device->KeepaliveTimer.Header.Inserted);
+    }
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
     PIRP Irp = Packet(Object, IRP_MJ_PNP);
     IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
-    Bus.MajorFunction[IRP_MJ_PNP] = Remove;
     HOST_CHECK(IntelWdtPnp(Object, Irp) == STATUS_SUCCESS);
     HOST_CHECK(!Accesses);
     HOST_CHECK(!Lower.AttachedDevice && !Driver.DeviceObject && Irp->CurrentLocation == 3);
@@ -233,8 +285,10 @@ static void Cycle(ULONG Flags)
 
 int main(void)
 {
-    Cycle(0);
-    Cycle(DO_POWER_PAGABLE);
+    Cycle(0, FALSE);
+    Cycle(DO_POWER_PAGABLE, FALSE);
+    Cycle(0, TRUE);
+    Cycle(DO_POWER_PAGABLE, TRUE);
     return HOST_CHECK_DONE();
 }
 
