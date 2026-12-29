@@ -26,6 +26,9 @@ typedef struct _SEP_TOKEN_QUESTION
 
 #define SEP_VARIES 0
 
+/* Windows 11 26100 has 59 audit subcategories, one less than the headers of the next release */
+#define SEP_AUDIT_POLICY_LENGTH ((59 >> 1) + 1)
+
 /* What TOKEN_ACCESS_INFORMATION.SecurityAttributes points at; the header keeps it opaque */
 typedef struct _SEP_ACCESS_ATTRIBUTES
 {
@@ -62,7 +65,7 @@ static const SEP_TOKEN_QUESTION SepTokenQuestions[] =
     {TokenElevationType, sizeof(ULONG), TOKEN_QUERY, 0},
     {TokenLinkedToken, sizeof(TOKEN_LINKED_TOKEN), TOKEN_QUERY, TOKEN_ADJUST_DEFAULT},
     {TokenElevation, sizeof(TOKEN_ELEVATION), TOKEN_QUERY, 0},
-    {TokenHasRestrictions, sizeof(ULONG), TOKEN_QUERY, 0},
+    {TokenHasRestrictions, sizeof(BOOLEAN), TOKEN_QUERY, 0},
     {TokenAccessInformation, SEP_VARIES, TOKEN_QUERY, 0},
     {TokenVirtualizationAllowed, sizeof(ULONG), TOKEN_QUERY, TOKEN_ADJUST_DEFAULT},
     {TokenVirtualizationEnabled, sizeof(ULONG), TOKEN_QUERY, TOKEN_ADJUST_DEFAULT},
@@ -276,7 +279,10 @@ SepAnswerAccessInformation(
 {
     PTOKEN_ACCESS_INFORMATION Answer = Buffer;
     PSID_AND_ATTRIBUTES_HASH SidHash, RestrictedHash, CapabilitiesHash;
-    PSID_AND_ATTRIBUTES Holders, Restricted;
+    PSID_AND_ATTRIBUTES Holders, Restricted, Capabilities;
+    PSEP_LOWBOX_INFO Box = Token->LowBoxInfo;
+    ULONG CapabilityCount = (Box != NULL) ? Box->CapabilityCount : 0;
+    ULONG PackageSidLength = (Box != NULL) ? RtlLengthSid(Box->PackageSid) : 0;
     PSEP_ACCESS_ATTRIBUTES Attributes;
     PTOKEN_PRIVILEGES Privileges;
     ULONG PrivilegesLength;
@@ -303,6 +309,8 @@ SepAnswerAccessInformation(
     Room &= ~((ULONG)sizeof(ULONG64) - 1);
     Room = SepRoomForHolders(Room, Token->UserAndGroupCount, Token->UserAndGroups);
     Room = SepRoomForHolders(Room, Token->RestrictedSidCount, Token->RestrictedSids);
+    Room = SepRoomForHolders(Room, CapabilityCount, (Box != NULL) ? Box->Capabilities : NULL);
+    Room += PackageSidLength;
     *Needed = Room;
 
     if (Buffer == NULL || Length < Room) return STATUS_BUFFER_TOO_SMALL;
@@ -317,15 +325,23 @@ SepAnswerAccessInformation(
     Attributes = (PSEP_ACCESS_ATTRIBUTES)((PUCHAR)Buffer + AttributesOffset);
     Holders = (PSID_AND_ATTRIBUTES)((PUCHAR)Attributes->Answer + ALIGN_UP_BY(AttributesLength, sizeof(ULONG64)));
     Restricted = Holders + Token->UserAndGroupCount;
-    Bodies = (PUCHAR)(Restricted + Token->RestrictedSidCount);
+    Capabilities = Restricted + Token->RestrictedSidCount;
+    Bodies = (PUCHAR)(Capabilities + CapabilityCount);
 
     Bodies = SepAnswerWithHolders(Holders, Token->UserAndGroupCount, Token->UserAndGroups, Bodies, Buffer, (ULONG_PTR)Buffer);
     Bodies = SepAnswerWithHolders(Restricted, Token->RestrictedSidCount, Token->RestrictedSids, Bodies, Buffer, (ULONG_PTR)Buffer);
+    if (Box != NULL)
+    {
+        Bodies = SepAnswerWithHolders(Capabilities, CapabilityCount, Box->Capabilities, Bodies, Buffer, (ULONG_PTR)Buffer);
+        RtlCopyMemory(Bodies, Box->PackageSid, PackageSidLength);
+        Answer->PackageSid = SepPlaced(Buffer, Placed, Bodies);
+        Bodies += PackageSidLength;
+    }
     ASSERT(Bodies == (PUCHAR)Buffer + Room);
 
     RtlSidHashInitialize(Holders, Token->UserAndGroupCount, SidHash);
     RtlSidHashInitialize(Restricted, Token->RestrictedSidCount, RestrictedHash);
-    RtlSidHashInitialize(NULL, 0, CapabilitiesHash);
+    RtlSidHashInitialize(Capabilities, CapabilityCount, CapabilitiesHash);
 
     if ((ULONG_PTR)Buffer != Placed)
     {
@@ -337,8 +353,12 @@ SepAnswerAccessInformation(
         for (i = 0; i < Token->RestrictedSidCount; i++)
             if (Restricted[i].Sid != NULL) Restricted[i].Sid = SepPlaced(Buffer, Placed, Restricted[i].Sid);
 
+        for (i = 0; i < CapabilityCount; i++)
+            if (Capabilities[i].Sid != NULL) Capabilities[i].Sid = SepPlaced(Buffer, Placed, Capabilities[i].Sid);
+
         if (SidHash->SidAttr != NULL) SidHash->SidAttr = SepPlaced(Buffer, Placed, SidHash->SidAttr);
         if (RestrictedHash->SidAttr != NULL) RestrictedHash->SidAttr = SepPlaced(Buffer, Placed, RestrictedHash->SidAttr);
+        if (CapabilitiesHash->SidAttr != NULL) CapabilitiesHash->SidAttr = SepPlaced(Buffer, Placed, CapabilitiesHash->SidAttr);
     }
 
     Privileges->PrivilegeCount = Token->PrivilegeCount;
@@ -363,10 +383,9 @@ SepAnswerAccessInformation(
     Answer->ImpersonationLevel = Token->ImpersonationLevel;
     Answer->MandatoryPolicy.Policy = Token->MandatoryPolicy;
     Answer->Flags = Token->TokenFlags;
-    /* TODO: tokens carry no app container, capabilities or trust level */
-    Answer->AppContainerNumber = 0;
-    Answer->PackageSid = NULL;
+    Answer->AppContainerNumber = (Box != NULL) ? Box->LowBoxNumber : 0;
     Answer->CapabilitiesHash = SepPlaced(Buffer, Placed, CapabilitiesHash);
+    /* TODO: tokens carry no trust level */
     Answer->TrustLevelSid = NULL;
     Answer->SecurityAttributes = SepPlaced(Buffer, Placed, Attributes);
 
@@ -397,9 +416,14 @@ SepAnswerAboutToken(
     if (Question == NULL || Question->ToAsk == 0)
         return STATUS_INVALID_INFO_CLASS;
 
+    if (Class == TokenImpersonationLevel && Token->TokenType != TokenImpersonation)
+        return STATUS_INVALID_INFO_CLASS;
+
     if (Question->Fixed != SEP_VARIES)
     {
         *Needed = Question->Fixed;
+        if ((Class == TokenLinkedToken || Class == TokenElevation) && Length != Question->Fixed)
+            return STATUS_INFO_LENGTH_MISMATCH;
         if (Buffer == NULL || Length < Question->Fixed)
             return STATUS_BUFFER_TOO_SMALL;
     }
@@ -623,14 +647,12 @@ SepAnswerAboutToken(
         case TokenGroupsAndPrivileges:
         {
             PTOKEN_GROUPS_AND_PRIVILEGES Answer = Buffer;
-            ULONG Groups = Token->UserAndGroupCount - 1;
+            ULONG Holders = Token->UserAndGroupCount;
             PSID_AND_ATTRIBUTES Headers;
             PUCHAR Bodies;
 
             Room = (ULONG)sizeof(TOKEN_GROUPS_AND_PRIVILEGES);
-            Room += RtlLengthSid(Token->UserAndGroups[0].Sid);
-            Room += Groups * (ULONG)sizeof(SID_AND_ATTRIBUTES);
-            Room += SepRoomForHolders(0, Groups, &Token->UserAndGroups[1]);
+            Room += SepRoomForHolders(0, Holders, Token->UserAndGroups);
             Room += SepRoomForHolders(0,
                                       Token->RestrictedSidCount,
                                       Token->RestrictedSids);
@@ -642,13 +664,13 @@ SepAnswerAboutToken(
             RtlZeroMemory(Answer, sizeof(*Answer));
             Bodies = (PUCHAR)Buffer + sizeof(TOKEN_GROUPS_AND_PRIVILEGES);
 
-            Answer->SidCount = Groups;
+            Answer->SidCount = Holders;
             Headers = (PSID_AND_ATTRIBUTES)Bodies;
             Answer->Sids = SepPlaced(Buffer, Placed, Headers);
-            Bodies += Groups * sizeof(SID_AND_ATTRIBUTES);
+            Bodies += Holders * sizeof(SID_AND_ATTRIBUTES);
             Bodies = SepAnswerWithHolders(Headers,
-                                          Groups,
-                                          &Token->UserAndGroups[1],
+                                          Holders,
+                                          Token->UserAndGroups,
                                           Bodies, Buffer, Placed);
             Answer->SidLength = (ULONG)(Bodies - (PUCHAR)Headers);
 
@@ -707,9 +729,6 @@ SepAnswerAboutToken(
             break;
 
         case TokenImpersonationLevel:
-            if (Token->TokenType != TokenImpersonation)
-                return STATUS_INVALID_INFO_CLASS;
-
             *(PSECURITY_IMPERSONATION_LEVEL)Buffer = Token->ImpersonationLevel;
             break;
 
@@ -722,7 +741,7 @@ SepAnswerAboutToken(
             break;
 
         case TokenHasRestrictions:
-            *(PULONG)Buffer = (Token->TokenFlags & TOKEN_IS_FILTERED) ? 1 : 0;
+            *(PBOOLEAN)Buffer = (Token->TokenFlags & TOKEN_IS_FILTERED) != 0;
             break;
 
         case TokenIsRestricted:
@@ -811,9 +830,12 @@ SepAnswerAboutToken(
             return STATUS_NO_SUCH_LOGON_SESSION;
 
         case TokenAuditPolicy:
-            /* TODO: what a token has audited is not kept */
-            *Needed = 0;
-            return STATUS_NOT_IMPLEMENTED;
+            /* TODO: what a token has audited is not kept, so every token answers with no policy */
+            *Needed = SEP_AUDIT_POLICY_LENGTH;
+            if (Buffer == NULL || Length < SEP_AUDIT_POLICY_LENGTH) return STATUS_BUFFER_TOO_SMALL;
+
+            RtlZeroMemory(Buffer, SEP_AUDIT_POLICY_LENGTH);
+            break;
 
         case TokenBnoIsolation:
         {
@@ -1177,6 +1199,12 @@ NtQueryInformationToken(
         _SEH2_END;
     }
 
+    if (TokenInformationClass == TokenAuditPolicy &&
+        !SeSinglePrivilegeCheck(SeSecurityPrivilege, PreviousMode))
+    {
+        return STATUS_PRIVILEGE_NOT_HELD;
+    }
+
     Status = SepReferenceTokenToQuery(TokenHandle,
                                       Question->ToAsk,
                                       PreviousMode,
@@ -1211,7 +1239,7 @@ NtQueryInformationToken(
 
     _SEH2_TRY
     {
-        if (Status != STATUS_NOT_FOUND)
+        if (Status != STATUS_NOT_FOUND && Status != STATUS_INVALID_INFO_CLASS)
             *ReturnLength = Needed;
 
         if (NT_SUCCESS(Status) && Room != NULL)
@@ -1421,6 +1449,7 @@ NtSetInformationToken(
     PACL Dacl = NULL;
     PSID CapturedSid = NULL;
     PACL CapturedAcl = NULL;
+    BOOLEAN WrongLength;
     NTSTATUS Status;
     ULONG i;
 
@@ -1430,8 +1459,8 @@ NtSetInformationToken(
     if (Question == NULL || Question->ToChange == 0)
         return STATUS_INVALID_INFO_CLASS;
 
-    if (Question->Fixed != SEP_VARIES && TokenInformationLength < Question->Fixed)
-        return STATUS_INFO_LENGTH_MISMATCH;
+    WrongLength = (Question->Fixed != SEP_VARIES && TokenInformationLength != Question->Fixed) ||
+                  (TokenInformationClass == TokenSessionReference && TokenInformationLength != sizeof(ULONG));
 
     if (TokenInformationClass == TokenSecurityAttributes &&
         (TokenInformation == NULL || TokenInformationLength < sizeof(SEP_TOKEN_ATTRIBUTES_CHANGE)))
@@ -1442,8 +1471,11 @@ NtSetInformationToken(
     /* What the caller says is copied before the token is held */
     if (TokenInformationLength != 0)
     {
-        Given = ExAllocatePoolWithTag(PagedPool, TokenInformationLength, TAG_SE);
-        if (Given == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+        if (!WrongLength)
+        {
+            Given = ExAllocatePoolWithTag(PagedPool, TokenInformationLength, TAG_SE);
+            if (Given == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+        }
 
         _SEH2_TRY
         {
@@ -1454,7 +1486,7 @@ NtSetInformationToken(
                              sizeof(ULONG));
             }
 
-            RtlCopyMemory(Given, TokenInformation, TokenInformationLength);
+            if (Given != NULL) RtlCopyMemory(Given, TokenInformation, TokenInformationLength);
             Status = STATUS_SUCCESS;
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -1465,7 +1497,7 @@ NtSetInformationToken(
 
         if (!NT_SUCCESS(Status))
         {
-            ExFreePoolWithTag(Given, TAG_SE);
+            if (Given != NULL) ExFreePoolWithTag(Given, TAG_SE);
             return Status;
         }
     }
@@ -1481,6 +1513,15 @@ NtSetInformationToken(
         if (Given != NULL) ExFreePoolWithTag(Given, TAG_SE);
         return Status;
     }
+
+    if (WrongLength)
+    {
+        ASSERT(Given == NULL);
+        ObDereferenceObject(Token);
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+
+    ASSERT(Given != NULL || Question->Fixed == SEP_VARIES);
 
     if (TokenInformationClass == TokenSecurityAttributes)
     {
@@ -1658,7 +1699,7 @@ NtSetInformationToken(
             break;
 
         case TokenVirtualizationAllowed:
-            if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+            if (!SeSinglePrivilegeCheck(SeCreateTokenPrivilege, PreviousMode))
             {
                 Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
@@ -1743,6 +1784,12 @@ NtSetInformationToken(
         }
 
         case TokenLinkedToken:
+            if (!SeSinglePrivilegeCheck(SeCreateTokenPrivilege, PreviousMode))
+            {
+                Status = STATUS_PRIVILEGE_NOT_HELD;
+                break;
+            }
+
             /* TODO: tokens are not made in pairs, so none can be linked */
             Status = STATUS_NOT_IMPLEMENTED;
             break;
