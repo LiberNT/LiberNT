@@ -1544,6 +1544,7 @@ static BOOL MF_Play_MetaExtTextOut(HDC hdc, METARECORD *mr)
     DWORD len;
     WORD s1;
     RECT rect;
+    RECT *rect_ptr = NULL;
     BOOL isrect = mr->rdParm[3] & (ETO_OPAQUE | ETO_CLIPPED);
 
     s1 = mr->rdParm[2];                              /* String length */
@@ -1558,6 +1559,7 @@ static BOOL MF_Play_MetaExtTextOut(HDC hdc, METARECORD *mr)
         rect.top    = (SHORT)mr->rdParm[5];
         rect.right  = (SHORT)mr->rdParm[6];
         rect.bottom = (SHORT)mr->rdParm[7];
+        rect_ptr = &rect;
         sot += 4 * sizeof(SHORT);  /* there is a rectangle, so add offset */
     }
 
@@ -1580,7 +1582,7 @@ static BOOL MF_Play_MetaExtTextOut(HDC hdc, METARECORD *mr)
                  (SHORT)mr->rdParm[1],       /* X position */
                  (SHORT)mr->rdParm[0],       /* Y position */
                  mr->rdParm[3],              /* options */
-                 &rect,                      /* rectangle */
+                 rect_ptr,                   /* rectangle */
                  sot,                        /* string */
                  s1, dx);                    /* length, dx array */
     if (dx)

@@ -80,6 +80,13 @@ host_extract(${freetype_copy_name}
 host_c_test(NAME win32k.freetype_oom SOURCE t_freetype_oom.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${freetype_copy_name})
 
+set(metafile_exttextout ${CMAKE_CURRENT_BINARY_DIR}/metafile_exttextout.h)
+host_extract(${metafile_exttextout}
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi32full/metafile.c
+    FUNCTIONS MF_Play_MetaExtTextOut)
+host_c_test(NAME win32k.metafile_exttextout SOURCE t_metafile_exttextout.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${metafile_exttextout})
+
 set(linebreak_code ${CMAKE_CURRENT_BINARY_DIR}/linebreak_code.h)
 host_extract(${linebreak_code}
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi32full/uniscribe/breaking.c
