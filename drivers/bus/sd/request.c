@@ -1224,10 +1224,12 @@ SdBusSendSdhciCommand(
         }
     }
 
-    /* Step 2: Clear pending command/data interrupt state for this new command */
+    /* Step 2: Clear pending command/data interrupt state for this new command.
+     * The interrupt routine reports the end of a transfer before it is done with
+     * the DMA address: the interrupt lock keeps it off the address set below. */
+    (void)SdBusCaptureInterruptStatus(FdoExtension, SDHCI_INT_ALL_MASK);
     InterlockedExchange(&FdoExtension->CommandInterruptStatus, 0);
     KeClearEvent(&FdoExtension->CommandEvent);
-    SdBusWriteReg32(FdoExtension, SDHCI_INT_STATUS, SDHCI_INT_ALL_MASK);
 
     /* Build ADMA2 descriptor table for this transfer */
     if (TransferPath == SdTransferPathAdma2)
@@ -2287,14 +2289,6 @@ SdBusR1Status(
                   SD_STATUS_ERASE_PARAM))
     {
         return STATUS_INVALID_PARAMETER;
-    }
-    if (Errors & SD_STATUS_COM_CRC_ERROR)
-    {
-        return STATUS_SD_CMD_CRC_ERROR;
-    }
-    if (Errors & SD_STATUS_ILLEGAL_COMMAND)
-    {
-        return STATUS_INVALID_DEVICE_REQUEST;
     }
 
     return STATUS_DEVICE_DATA_ERROR;
