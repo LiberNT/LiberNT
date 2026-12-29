@@ -1685,7 +1685,6 @@ RtlpSafeCopyMemory(
     return STATUS_SUCCESS;
 }
 
-/* FIXME: code duplication with kernel32/client/time.c */
 ULONG
 NTAPI
 RtlGetTickCount(VOID)
