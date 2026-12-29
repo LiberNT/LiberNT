@@ -97,6 +97,7 @@ static void test_relative_image(PCWSTR TmpDirW)
 {
     WCHAR OldDir[MAX_PATH], SymbolW[MAX_PATH], DebugW[MAX_PATH] = L"debug";
     CHAR SymbolA[MAX_PATH] = "symbol", DebugA[MAX_PATH] = "debug";
+    CHAR SearchPath[MAX_PATH + 4];
     DWORD Length, Exception, Error;
     BOOL Ret;
 
@@ -133,6 +134,16 @@ static void test_relative_image(PCWSTR TmpDirW)
                         ok(!memcmp(SymbolA, "rel\\fixture.dll", sizeof("rel\\fixture.dll")), "Unexpected ANSI path\n");
                         ok(DebugA[0] == 0, "ANSI debug output was not cleared\n");
                     }
+
+                    for (Length = 0; Length < MAX_PATH; Length += 2)
+                        memcpy(SearchPath + Length, ".;", 2);
+                    strcpy(SearchPath + MAX_PATH, "rel");
+                    SymbolA[0] = 0;
+                    Ret = pSymGetSymbolFile(GetCurrentProcess(), SearchPath, "fixture.dll", sfImage,
+                                            SymbolA, sizeof(SymbolA), DebugA, sizeof(DebugA));
+                    ok(Ret, "Long ANSI search path failed, error %lu\n", GetLastError());
+                    if (Ret)
+                        ok(!memcmp(SymbolA, "rel\\fixture.dll", sizeof("rel\\fixture.dll")), "Unexpected long search result\n");
 
                     memset(SymbolA, 'x', sizeof(SymbolA));
                     Ret = pSymGetSymbolFile(GetCurrentProcess(), "rel", "fixture.dll", sfImage,

@@ -292,24 +292,36 @@ BOOL WINAPI SymGetSymbolFileW(HANDLE hProcess, PCWSTR SymPath, PCWSTR ImageFile,
 BOOL WINAPI SymGetSymbolFile(HANDLE hProcess, PCSTR SymPath, PCSTR ImageFile, DWORD Type,
                              PSTR SymbolFile, size_t cSymbolFile, PSTR DbgFile, size_t cDbgFile)
 {
-    WCHAR symPathW[MAX_PATH], imageFileW[MAX_PATH], symbolFileW[MAX_PATH], dbgFileW[MAX_PATH];
-    PCWSTR symPathPtr = NULL;
+    WCHAR imageFileW[MAX_PATH], symbolFileW[MAX_PATH], dbgFileW[MAX_PATH];
+    WCHAR *symPathW = NULL;
     BOOL ret;
 
-    if (SymPath)
-    {
-        if (!MultiByteToWideChar(CP_ACP, 0, SymPath, -1, symPathW, ARRAY_SIZE(symPathW)))
-            return FALSE;
-        symPathPtr = symPathW;
-    }
     if (!ImageFile || !MultiByteToWideChar(CP_ACP, 0, ImageFile, -1, imageFileW, ARRAY_SIZE(imageFileW)))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    if (SymPath)
+    {
+        int len = MultiByteToWideChar(CP_ACP, 0, SymPath, -1, NULL, 0);
+
+        if (!len) return FALSE;
+        symPathW = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
+        if (!symPathW)
+        {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
+        if (!MultiByteToWideChar(CP_ACP, 0, SymPath, -1, symPathW, len))
+        {
+            HeapFree(GetProcessHeap(), 0, symPathW);
+            return FALSE;
+        }
+    }
     symbolFileW[0] = dbgFileW[0] = L'\0';
-    ret = SymGetSymbolFileW(hProcess, symPathPtr, imageFileW, Type,
+    ret = SymGetSymbolFileW(hProcess, symPathW, imageFileW, Type,
                             symbolFileW, ARRAY_SIZE(symbolFileW), dbgFileW, ARRAY_SIZE(dbgFileW));
+    if (symPathW) HeapFree(GetProcessHeap(), 0, symPathW);
     if (ret)
     {
         if (SymbolFile && cSymbolFile)
