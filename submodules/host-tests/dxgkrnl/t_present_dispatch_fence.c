@@ -64,10 +64,14 @@ static DXGKVMM_ALLOCATION Surfaces[8], Sources[8];
 static VIDSCH_DMA_PACKET Clients[8];
 static PVIDSCH_DMA_PACKET Jobs[8];
 static DXGKRNL_DMA_BUFFER Buffers[8];
-static ULONG Data[8], Submitted[8], Published[8], Damage[8], Cancelled[8], Completed[8], Freed[8];
+static ULONG Data[8], Submitted[8], Published[8], Damage[8], Cancelled[8], Completed[8], Freed[8], Frames;
+static NTSTATUS Retired[8];
 static ULONG Request, Last, Calls, Retry, Yields, Baseline;
-static BOOLEAN Split, Refuse, CancelOnSubmit, Immediate, HoldMarker, CloseAdmission;
+static BOOLEAN Dropped, Split, Refuse, CancelOnSubmit, Immediate, HoldMarker, CloseAdmission;
 static PVIDSCH_DMA_PACKET Marker;
+static BOOLEAN HeldOnCard;
+
+static ULONG JobId(PVIDSCH_DMA_PACKET Packet) { return Packet->VirtualAddressing ? (ULONG)Packet->DmaBufferGpuVa : (ULONG)((PDXGKRNL_DEVICE)Packet->Device - Devices); }
 
 PDXGMMS2_ADAPTER_CONTEXT Dxgmms2ReferenceAdapterContext(DXGMMS2_ADAPTER_HANDLE Handle) { return (PDXGMMS2_ADAPTER_CONTEXT)Handle; }
 VOID Dxgmms2DereferenceAdapterContext(PDXGMMS2_ADAPTER_CONTEXT Object) { (void)Object; }
@@ -86,7 +90,7 @@ NTSTATUS DxgkGpuVaSetRootPageTable(PDXGKRNL_ADAPTER A, PDXGKRNL_PROCESS P, PDXGK
 LONG DxgkContextSchedulingPriority(PDXGKRNL_CONTEXT C)
 {
     PVIDSCH_DMA_PACKET Packet = Jobs[C - Contexts];
-    if (Packet && Packet->Tracked)
+    if (Packet && Packet->Tracked && Packet->VirtualAddressing)
     {
         HOST_CHECK(!Packet->SubmissionFenceId);
         HOST_CHECK(!Packet->TrackerReservation->SubmissionFenceId);
@@ -116,7 +120,8 @@ NTSTATUS DxgkDeviceWorkCreate(PDXGKRNL_DEVICE D, BOOLEAN Memory, PDXGKRNL_DEVICE
 NTSTATUS DxgkDeviceWorkActivate(PDXGKRNL_DEVICE_WORK Work) { return DxgkDeviceWorkCoreActivate(&Work->CoreItem); }
 VOID DxgkDeviceWorkComplete(PDXGKRNL_DEVICE_WORK Work) { if (Work) DxgkDeviceWorkCoreComplete(&Work->CoreItem); }
 VOID DxgkDeviceWorkCompleteWithStatus(PDXGKRNL_DEVICE_WORK Work, NTSTATUS Status) { DxgkDeviceWorkComplete(Work); }
-VOID DxgkDeviceCompletePresent(PDXGKRNL_DEVICE D, PDXGKRNL_DEVICE_WORK Work, NTSTATUS Status) { DxgkDeviceWorkComplete(Work); }
+VOID DxgkDeviceCompletePresent(PDXGKRNL_DEVICE D, PDXGKRNL_DEVICE_WORK Work, NTSTATUS Status) { Retired[D - Devices] = Status; DxgkDeviceWorkComplete(Work); }
+VOID DxgkDisplayRequestDesktopFrame(PDXGKRNL_ADAPTER A) { HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL); ++Frames; }
 VOID DxgkDeviceWorkDestroy(PDXGKRNL_DEVICE_WORK Work)
 {
     if (Work)
@@ -134,9 +139,9 @@ NTSTATUS DxgkYieldKmdTransactionForContextRoom(PDXGKRNL_ADAPTER A, PDXGKRNL_CONT
 }
 NTSTATUS DxgkContextOrderAdmitPacket(PDXGKRNL_CONTEXT C, PVIDSCH_DMA_PACKET Packet, DXGK_CONTEXT_ORDER_ROOM Room)
 {
-    ULONG Id = Packet->DmaBufferGpuVa;
+    ULONG Id = JobId(Packet);
 
-    HOST_CHECK(Room == DxgkContextOrderRoomPresent);
+    HOST_CHECK(Room == DxgkContextOrderRoomPresent || !Packet->VirtualAddressing);
     if (Retry)
     {
         --Retry;
@@ -169,7 +174,7 @@ VOID DxgkContextOrderCommitPacket(PVIDSCH_DMA_PACKET Packet, NTSTATUS Status)
 }
 VOID DxgkContextOrderCompletePacket(PVIDSCH_DMA_PACKET Packet, NTSTATUS Status)
 {
-    ULONG Id = Packet->DmaBufferGpuVa;
+    ULONG Id = JobId(Packet);
     HOST_CHECK(!Completed[Id] && Jobs[Id] == Packet);
     ++Completed[Id];
     Jobs[Id] = NULL;
@@ -261,7 +266,9 @@ static NTSTATUS APIENTRY Submit(HANDLE Handle, const DXGKARG_SUBMITCOMMANDVIRTUA
         }
         else
             HOST_CHECK(!Surfaces[Owner].LastWriteFenceId[0]);
-        if (Tracker->RefreshPresentId)
+        if (Dropped)
+            HOST_CHECK(!Queue.DmaFlipActive && !Devices[Owner].PresentStatsCount[0]);
+        else if (Tracker->RefreshPresentId)
         {
             HOST_CHECK(Devices[Owner].PresentStatsCount[0] == 1);
             if (Args->Flags.Flip)
@@ -277,6 +284,14 @@ static NTSTATUS APIENTRY Submit(HANDLE Handle, const DXGKARG_SUBMITCOMMANDVIRTUA
         if (CancelOnSubmit)
             VidSchCancelContextPackets(&Adapter, Packet->Context, STATUS_CANCELLED);
     }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY SubmitPhysical(HANDLE Handle, const DXGKARG_SUBMITCOMMAND *Args)
+{
+    HOST_CHECK(Calls && Args->SubmissionFenceId > Last);
+    Last = Submitted[5] = Args->SubmissionFenceId;
+    HeldOnCard = Adapter.SharedSurfaceRundown.Count != 0;
     return STATUS_SUCCESS;
 }
 
@@ -304,6 +319,10 @@ static VOID Start(VOID)
     RtlZeroMemory(Cancelled, sizeof(Cancelled));
     RtlZeroMemory(Completed, sizeof(Completed));
     RtlZeroMemory(Freed, sizeof(Freed));
+    RtlZeroMemory(Retired, sizeof(Retired));
+    RtlZeroMemory(Adapter.SourceScanStates, sizeof(Adapter.SourceScanStates));
+    Adapter.SharedSurfaceGeneration = 5;
+    Frames = 0;
     Request = Last = Calls = Retry = Yields = 0;
     Split = Refuse = CancelOnSubmit = Immediate = FALSE;
     HostSetInterruptTime(100);
@@ -335,6 +354,7 @@ static VOID Start(VOID)
     Adapter.DriverCaps.Caps.PreemptionCaps.GraphicsPreemptionGranularity = D3DKMDT_GRAPHICS_PREEMPTION_PRIMITIVE_BOUNDARY;
     Adapter.DriverCaps.Caps.PreemptionCaps.ComputePreemptionGranularity = D3DKMDT_COMPUTE_PREEMPTION_DMA_BUFFER_BOUNDARY;
     Miniport.InitData.s.DxgkDdiSubmitCommandVirtual = Submit;
+    Miniport.InitData.s.DxgkDdiSubmitCommand = SubmitPhysical;
     Miniport.InitData.s.DxgkDdiPresent = Present;
     Miniport.InitData.s.DxgkDdiPreemptCommand = Preempt;
     KeInitializeMutex(&Adapter.SubmissionOrderMutex, 0);
@@ -422,6 +442,8 @@ static NTSTATUS Drain(ULONG Id, BOOLEAN Flip)
         Entry->SourceAllocation = Entry->SourceOpenBindingReference = Surface;
         Entry->SourceOpenBindingHandle = Surface;
         Entry->hSource = Id;
+        Entry->UsesSharedSurface = TRUE;
+        Entry->SharedSurface.Generation = Adapter.SharedSurfaceGeneration;
     }
     else
     {
@@ -952,6 +974,172 @@ static VOID CheckBoundReplay(BOOLEAN Cancel)
     End();
 }
 
+static VOID ChangeScreens(BOOLEAN Altered, BOOLEAN PathLost)
+{
+    ExWaitForRundownProtectionRelease(&Adapter.SharedSurfaceRundown);
+    ++Adapter.SharedSurfaceGeneration;
+    if (Altered)
+        Adapter.SourceScanStates[0].Generation = Adapter.SharedSurfaceGeneration;
+    Adapter.SourceScanStates[0].PathLost = PathLost;
+    ExReInitializeRundownProtection(&Adapter.SharedSurfaceRundown);
+}
+
+typedef enum { NoChange, ChangeOfNothing, AlteredSource, LostPath, RunningChange, DestroyedSurface,
+               WithoutPath, FromPrimary, FromShadow, KeptPrimary, ReplacedPrimary, MovedPrimary, DestroyedPrimary } SURFACE_CHANGE;
+
+static VOID CheckSurface(SURFACE_CHANGE Kind, const char *Name)
+{
+    const BOOLEAN Refused = Kind == AlteredSource || Kind == LostPath || Kind == RunningChange;
+    BOOLEAN Running = FALSE;
+
+    Start();
+    HOST_CHECK(Drain(2, TRUE) == STATUS_SUCCESS);
+    CheckWaiting(2);
+    HOST_CHECK_MSG(Adapter.SharedSurfaceRundown.Count == 0, "%s: a flip that waits for its turn holds the shared surface", Name);
+    if (Adapter.SharedSurfaceRundown.Count == 0)
+    {
+        if (Kind == ChangeOfNothing || Kind == AlteredSource || Kind == LostPath)
+            ChangeScreens(Kind != ChangeOfNothing, Kind == LostPath);
+        else if (Kind == RunningChange)
+        {
+            Running = TRUE;
+            ExWaitForRundownProtectionRelease(&Adapter.SharedSurfaceRundown);
+        }
+    }
+    if (Kind == DestroyedSurface)
+    {
+        ++Surfaces[2].ReferenceCount;
+        InterlockedExchange(&Surfaces[2].Destroying, 1);
+    }
+    CheckWaiting(2);
+    Dropped = Refused;
+    Dispatch(2);
+    Dropped = FALSE;
+    HOST_CHECK_MSG(Submitted[2] == 1, "%s: the job does not go to the card", Name);
+    if (Running)
+        ExReInitializeRundownProtection(&Adapter.SharedSurfaceRundown);
+    HOST_CHECK_MSG((Adapter.SharedSurfaceRundown.Count != 0) == !Refused, "%s: the job on the card holds the shared surface: %u", Name,
+                   Adapter.SharedSurfaceRundown.Count != 0);
+    HOST_CHECK_MSG(Queue.PresentedFrameCount == !Refused && !!Queue.DmaFlipActive == !Refused, "%s: %u flips count as shown", Name,
+                   (ULONG)Queue.PresentedFrameCount);
+    HOST_CHECK(DxgkVidMmWaitForTrackedSubmissions(&Surfaces[2], TRUE) == STATUS_GRAPHICS_ALLOCATION_BUSY);
+    HOST_CHECK(DxgkpVidMmWaitForAllocationReferences(&Adapter, &Surfaces[2], 0, NULL) == STATUS_IO_TIMEOUT);
+    Interrupt(Last, 0);
+    HOST_CHECK_MSG(Retired[2] == (Refused ? STATUS_GRAPHICS_PRESENT_OCCLUDED : STATUS_NOT_SUPPORTED), "%s: the flip ends with 0x%08X", Name, Retired[2]);
+    HOST_CHECK_MSG(Frames == Refused, "%s: the desktop is asked for %u new frames", Name, Frames);
+    HOST_CHECK_MSG(Adapter.SharedSurfaceRundown.Count == 0, "%s: a finished flip still holds the shared surface", Name);
+    HOST_CHECK(DxgkVidMmWaitForTrackedSubmissions(&Surfaces[2], TRUE) == STATUS_SUCCESS);
+    if (Kind == DestroyedSurface)
+    {
+        HOST_CHECK(DxgkpVidMmWaitForAllocationReferences(&Adapter, &Surfaces[2], 0, NULL) == STATUS_SUCCESS);
+        HOST_CHECK(Surfaces[2].ReferenceCount == 1 && Surfaces[2].LogicalReferenceCount == 0);
+        --Surfaces[2].ReferenceCount;
+        Surfaces[2].Destroying = 0;
+    }
+    End();
+}
+
+static VOID CheckPhysicalSurface(BOOLEAN Direct, SURFACE_CHANGE Kind, const char *Name)
+{
+    const BOOLEAN Refused = Kind == AlteredSource || Kind == LostPath || Kind == RunningChange || (Kind >= WithoutPath && Kind != KeptPrimary);
+    const BOOLEAN Copy = Kind >= KeptPrimary;
+    DXGKRNL_TRACK_DMA_ARGS Args;
+    DXGK_SUBMITCOMMANDFLAGS Flags;
+    PDXGKRNL_DMA_BUFFER Buffer;
+    BOOLEAN Running = FALSE;
+    ULONG Fence;
+    NTSTATUS Status;
+
+    Start();
+    Contexts[5].VirtualAddressing = FALSE;
+    HOST_CHECK(DxgkAllocateVirtualDmaBufferWithPrivateData(&Devices[5], sizeof(ULONG), 0, 0, &Buffer) == STATUS_SUCCESS);
+    Buffer->VirtualBacking = NULL;
+    Buffer->SubmissionEndOffset = sizeof(ULONG);
+    Surfaces[5].ReferenceCount = Surfaces[5].LogicalReferenceCount = 1;
+    RtlZeroMemory(&Args, sizeof(Args));
+    Args.PresentId = 5;
+    Args.DmaBuffer = Buffer;
+    Args.Device = &Devices[5];
+    Args.Context = &Contexts[5];
+    if (Copy)
+    {
+        Args.RefreshAllocation = &Surfaces[5];
+        Args.RefreshAllocationHandle = &Surfaces[5];
+        Args.RefreshIsSharedPrimary = TRUE;
+        Adapter.SharedPrimaryAllocationHandle = &Surfaces[5];
+        Adapter.SharedPrimaryVidPnSourceId = 0;
+    }
+    else
+    {
+        Args.SourceAllocation = &Surfaces[5];
+        Args.SourceAllocationHandle = &Surfaces[5];
+    }
+    Args.SharedSurfaceGeneration = Adapter.SharedSurfaceGeneration;
+    Args.ProgramSourceScanoutOnRetire = !Copy;
+    Args.SourceIsSharedPrimary = Kind == FromPrimary;
+    Args.SourceIsSharedShadow = Kind == FromShadow;
+    Args.HoldSharedSurfaceRundown = TRUE;
+    if (!Direct)
+    {
+        Status = VidSchSubmitCommandTracked(&Adapter, 0, 0, Buffer, NULL, 0, NULL, 0, NULL, 0, &Devices[5], &Contexts[5], 0, &Args,
+                                            VIDSCH_SUBMITFLAG_PRESENT, 0, &Fence);
+        HOST_CHECK(Status == STATUS_SUCCESS && Fence != 0 && Jobs[5] && !Submitted[5]);
+        HOST_CHECK_MSG(Adapter.SharedSurfaceRundown.Count == 0, "%s: a physical job that waits holds the shared surface", Name);
+    }
+    if (Adapter.SharedSurfaceRundown.Count == 0)
+    {
+        if (Kind == ChangeOfNothing || Kind == AlteredSource || Kind == LostPath || Kind >= WithoutPath)
+            ChangeScreens(Kind == AlteredSource || Kind == LostPath, Kind == LostPath || Kind == WithoutPath);
+        else if (Kind == RunningChange)
+        {
+            Running = TRUE;
+            ExWaitForRundownProtectionRelease(&Adapter.SharedSurfaceRundown);
+        }
+    }
+    if (Kind == ReplacedPrimary)
+        Adapter.SharedPrimaryAllocationHandle = &Surfaces[6];
+    else if (Kind == MovedPrimary)
+        Adapter.SharedPrimaryVidPnSourceId = 1;
+    else if (Kind == DestroyedPrimary)
+        Surfaces[5].Destroying = 1;
+    if (Direct)
+    {
+        Flags.Value = VIDSCH_SUBMITFLAG_PRESENT;
+        Status = DxgkpPresentSubmitDirect(&Adapter, Buffer, NULL, 0, NULL, NULL, 0, &Devices[5], &Contexts[5], 0, 0, Flags, 0,
+                                          D3DDDI_FLIPINTERVAL_ONE, &Args, &Fence);
+        HOST_CHECK(Status == STATUS_SUCCESS && Fence != 0);
+    }
+    else if (Jobs[5])
+        Dispatch(5);
+    HOST_CHECK_MSG(Submitted[5] != 0 && Submitted[5] == Fence, "%s: the physical job does not go to the card", Name);
+    HOST_CHECK_MSG(HeldOnCard == !Refused || Running, "%s: the physical job goes to the card with the shared surface: %u", Name, HeldOnCard);
+    if (Running)
+        ExReInitializeRundownProtection(&Adapter.SharedSurfaceRundown);
+    HOST_CHECK_MSG((Adapter.SharedSurfaceRundown.Count != 0) == !Refused, "%s: the physical job holds the shared surface: %u", Name,
+                   Adapter.SharedSurfaceRundown.Count != 0);
+    if (Last != 0)
+        Interrupt(Last, 0);
+    HOST_CHECK_MSG(Retired[5] == (Refused ? STATUS_GRAPHICS_PRESENT_OCCLUDED : STATUS_NOT_SUPPORTED), "%s: the physical flip ends with 0x%08X", Name, Retired[5]);
+    HOST_CHECK_MSG(Frames == Refused, "%s: the desktop is asked for %u new frames", Name, Frames);
+    HOST_CHECK_MSG(Adapter.SharedSurfaceRundown.Count == 0, "%s: a finished physical flip still holds the shared surface", Name);
+    Surfaces[5].Destroying = 0;
+    Adapter.SharedPrimaryAllocationHandle = NULL;
+    Adapter.SharedPrimaryVidPnSourceId = 0;
+    DxgkVidMmDereferenceLogicalAllocation(&Surfaces[5]);
+    DxgkVidMmDereferenceAllocation(&Surfaces[5]);
+    Contexts[5].VirtualAddressing = TRUE;
+    End();
+}
+
+static VOID CheckSurfaceOnCancel(VOID)
+{
+    Start();
+    HOST_CHECK(Drain(2, TRUE) == STATUS_SUCCESS);
+    VidSchCancelContextPackets(&Adapter, &Contexts[2], STATUS_CANCELLED);
+    HOST_CHECK(Adapter.SharedSurfaceRundown.Count == 0 && Frames == 0 && !Submitted[2]);
+    End();
+}
+
 int main(void)
 {
     CheckFlipRotation();
@@ -972,5 +1160,26 @@ int main(void)
     CheckBoundReplay(FALSE);
     CheckBoundReplay(TRUE);
     CheckWaitingReplay();
+    CheckSurface(NoChange, "no change");
+    CheckSurface(ChangeOfNothing, "change of nothing");
+    CheckSurface(AlteredSource, "altered source");
+    CheckSurface(LostPath, "lost path");
+    CheckSurface(RunningChange, "running change");
+    CheckSurface(DestroyedSurface, "destroyed surface");
+    CheckSurfaceOnCancel();
+    CheckPhysicalSurface(FALSE, NoChange, "no change");
+    CheckPhysicalSurface(FALSE, ChangeOfNothing, "change of nothing");
+    CheckPhysicalSurface(FALSE, AlteredSource, "altered source");
+    CheckPhysicalSurface(FALSE, LostPath, "lost path");
+    CheckPhysicalSurface(FALSE, RunningChange, "running change");
+    CheckPhysicalSurface(FALSE, WithoutPath, "source without a path");
+    CheckPhysicalSurface(FALSE, FromPrimary, "flip of the shared primary");
+    CheckPhysicalSurface(FALSE, FromShadow, "flip of the shadow surface");
+    CheckPhysicalSurface(FALSE, KeptPrimary, "copy into the same primary");
+    CheckPhysicalSurface(FALSE, ReplacedPrimary, "copy into a replaced primary");
+    CheckPhysicalSurface(FALSE, MovedPrimary, "copy into the primary of another source");
+    CheckPhysicalSurface(FALSE, DestroyedPrimary, "copy into a destroyed primary");
+    CheckPhysicalSurface(TRUE, NoChange, "direct, no change");
+    CheckPhysicalSurface(TRUE, RunningChange, "direct, running change");
     return HOST_CHECK_DONE();
 }

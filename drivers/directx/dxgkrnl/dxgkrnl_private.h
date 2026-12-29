@@ -457,6 +457,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     RECT                        RefreshDstRect;
     BOOLEAN                     RefreshSharedPrimaryOnRetire;
     BOOLEAN                     ProgramSourceScanoutOnRetire;
+    BOOLEAN                     UsesSharedSurface;
     BOOLEAN                     SharedSurfaceRundownHeld;
     ULONG64                     SharedSurfaceGeneration;
     BOOLEAN                     SourceIsSharedPrimary;
@@ -4926,6 +4927,11 @@ DxgkPresentBeginStop(
 VOID
 DxgkPresentResume(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkTakeTrackedSurface(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry);
 
 VOID
 DxgkPresentSubmissionsOpened(
