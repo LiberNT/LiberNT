@@ -17,6 +17,20 @@ target_compile_definitions(iocreatefile_drv PRIVATE KMT_STANDALONE_DRIVER)
 add_rostests_file(TARGET iocreatefile_drv)
 
 #
+# IoCancelOpen
+#
+list(APPEND IOCANCELOPEN_DRV_SOURCE
+    ../kmtest_drv/kmtest_standalone.c
+    IoCancelOpen_drv.c)
+
+add_library(iocancelopen_drv MODULE ${IOCANCELOPEN_DRV_SOURCE})
+set_module_type(iocancelopen_drv kernelmodedriver)
+target_link_libraries(iocancelopen_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(iocancelopen_drv ntoskrnl hal)
+target_compile_definitions(iocancelopen_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET iocancelopen_drv)
+
+#
 # IoSecureOpen
 #
 list(APPEND IOSECUREOPEN_DRV_SOURCE

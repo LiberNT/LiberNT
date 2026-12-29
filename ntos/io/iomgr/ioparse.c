@@ -713,6 +713,40 @@ IopQueryOpenFast(
     return TRUE;
 }
 
+/* What a thread opens on its way out runs to its end; before that, a thread already told to end does not wait */
+static
+VOID
+IopQueueOpenIrp(
+    _In_ PIRP Irp)
+{
+    PETHREAD Thread = PsGetCurrentThread();
+
+    ASSERT(Irp->Tail.Overlay.Thread == Thread);
+    ASSERT(IopIsOpenIrp(Irp));
+    ASSERT(IsListEmpty(&Irp->ThreadListEntry));
+
+    if (Thread->ExitStatus != STATUS_PENDING) return;
+
+    IopQueueIrpToThread(Irp);
+    if (PsIsThreadTerminating(Thread)) IoCancelIrp(Irp);
+}
+
+static
+VOID
+IopUnQueueOpenIrp(
+    _In_ PIRP Irp)
+{
+    KIRQL OldIrql;
+
+    ASSERT(Irp->Tail.Overlay.Thread == PsGetCurrentThread());
+
+    KeRaiseIrql(APC_LEVEL, &OldIrql);
+    IopUnQueueIrpFromThread(Irp);
+    KeLowerIrql(OldIrql);
+
+    ASSERT(IsListEmpty(&Irp->ThreadListEntry));
+}
+
 static
 NTSTATUS
 IopSendCreateIrp(
@@ -851,12 +885,16 @@ IopSendCreateIrp(
             OpenPacket->DriverCreateContext.ExtraCreateParameter);
     }
 
+    IopQueueOpenIrp(Irp);
+
     Status = IoCallDriver(DeviceObject, Irp);
     if (Status == STATUS_PENDING)
     {
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
         Status = Irp->IoStatus.Status;
     }
+
+    IopUnQueueOpenIrp(Irp);
 
     if (OpenPacket->DriverCreateContext.ExtraCreateParameter != NULL)
     {
@@ -892,7 +930,6 @@ IopQueryOpenedFile(
     _In_ POPEN_PACKET OpenPacket)
 {
     PIO_STACK_LOCATION StackPtr;
-    IO_STATUS_BLOCK IoStatusBlock;
     PDEVICE_OBJECT DeviceObject;
     KEVENT Event;
     NTSTATUS Status;
@@ -913,7 +950,7 @@ IopQueryOpenedFile(
     if (Irp == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
     Irp->AssociatedIrp.SystemBuffer = OpenPacket->FileInformation;
-    Irp->UserIosb = &IoStatusBlock;
+    Irp->UserIosb = &Irp->IoStatus;
     Irp->RequestorMode = KernelMode;
     Irp->Flags = IRP_SYNCHRONOUS_API | IRP_BUFFERED_IO;
     Irp->Tail.Overlay.Thread = PsGetCurrentThread();
@@ -929,11 +966,15 @@ IopQueryOpenedFile(
 
     IoSetCompletionRoutine(Irp, IopQueryOnlyComplete, &Event, TRUE, TRUE, TRUE);
 
+    IopQueueOpenIrp(Irp);
+
     Status = IoCallDriver(DeviceObject, Irp);
     if (Status == STATUS_PENDING)
     {
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
     }
+
+    IopUnQueueOpenIrp(Irp);
 
     Status = Irp->IoStatus.Status;
     IoFreeIrp(Irp);
@@ -960,6 +1001,7 @@ IopCompleteCreate(
     if (Status == STATUS_REPARSE)
     {
         Status = IopResolveReparse(Irp, FileObject, OpenPacket, CompleteName);
+        if (Status == STATUS_REPARSE && Irp->Cancel) Status = STATUS_CANCELLED;
 
         /* The lookup starts over from the top, so nothing it opens next is relative to a file */
         OpenPacket->RelatedFileObject = NULL;

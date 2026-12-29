@@ -130,6 +130,9 @@ typedef struct _MUP_MQC
     NTSTATUS LatestStatus;
     LIST_ENTRY QueryPathList;
     LIST_ENTRY MQCListEntry;
+    WORK_QUEUE_ITEM CancelWork;
+    BOOLEAN CancelReferenced;   /* MupGlobalLock */
+    BOOLEAN Cancelled;          /* QueryPathListLock */
 } MUP_MQC, *PMUP_MQC;
 
 typedef struct _FORWARDED_IO_CONTEXT
@@ -148,6 +151,7 @@ typedef struct _QUERY_PATH_CONTEXT
     PQUERY_PATH_REQUEST QueryPathRequest;
     LIST_ENTRY QueryPathListEntry;
     PIRP Irp;
+    BOOLEAN Cancelled;
 } QUERY_PATH_CONTEXT, *PQUERY_PATH_CONTEXT;
 
 #include "dfs.h"
