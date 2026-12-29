@@ -488,6 +488,137 @@ TestUiRestrictionChain(void)
     if (Outer) CloseHandle(Outer);
 }
 
+typedef struct _CONCURRENT_TERMINATE_ARGS
+{
+    HANDLE StartEvent;
+    HANDLE Job;
+    BOOL Result;
+} CONCURRENT_TERMINATE_ARGS;
+
+static DWORD WINAPI
+ConcurrentTerminateWorker(PVOID Context)
+{
+    CONCURRENT_TERMINATE_ARGS *Args = (CONCURRENT_TERMINATE_ARGS *)Context;
+
+    WaitForSingleObject(Args->StartEvent, 5000);
+    Args->Result = TerminateJobObject(Args->Job, JOB_TERMINATE_STATUS);
+    return 0;
+}
+
+static void
+TestConcurrentTerminateJob(void)
+{
+    HANDLE Parent = NULL, Child = NULL, StartEvent = NULL;
+    HANDLE Workers[2] = { NULL, NULL };
+    CONCURRENT_TERMINATE_ARGS Args[2];
+    PROCESS_INFORMATION First, Second;
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting;
+    DWORD ExitCode = 0, Length = 0;
+
+    ZeroMemory(&First, sizeof(First));
+    ZeroMemory(&Second, sizeof(Second));
+
+    Parent = CreateJobObjectW(NULL, NULL);
+    Child = CreateJobObjectW(NULL, NULL);
+    StartEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Parent && Child && StartEvent, "setup failed %lu\n", GetLastError());
+    if (!Parent || !Child || !StartEvent) goto Cleanup;
+
+    ok(SpawnInJob(Parent, "wait", 0, &First), "first spawn failed %lu\n", GetLastError());
+    ok(SpawnInJob(Parent, "wait", CREATE_SUSPENDED, &Second), "second spawn failed %lu\n", GetLastError());
+    if (!First.hProcess || !Second.hProcess) goto Cleanup;
+    ok(AssignProcessToJobObject(Child, Second.hProcess), "nested assign failed %lu\n", GetLastError());
+    ResumeThread(Second.hThread);
+
+    Args[0].StartEvent = StartEvent;
+    Args[0].Job = Parent;
+    Args[0].Result = FALSE;
+    Args[1].StartEvent = StartEvent;
+    Args[1].Job = Parent;
+    Args[1].Result = FALSE;
+
+    Workers[0] = CreateThread(NULL, 0, ConcurrentTerminateWorker, &Args[0], 0, NULL);
+    Workers[1] = CreateThread(NULL, 0, ConcurrentTerminateWorker, &Args[1], 0, NULL);
+    ok(Workers[0] && Workers[1], "CreateThread failed %lu\n", GetLastError());
+    if (!Workers[0] || !Workers[1]) goto Cleanup;
+
+    SetEvent(StartEvent);
+    ok_long(WaitForMultipleObjects(2, Workers, TRUE, 5000), WAIT_OBJECT_0);
+    ok(Args[0].Result && Args[1].Result, "concurrent TerminateJobObject failed (%d, %d)\n",
+       Args[0].Result, Args[1].Result);
+
+    ok_long(WaitForSingleObject(First.hProcess, 5000), WAIT_OBJECT_0);
+    ok_long(WaitForSingleObject(Second.hProcess, 5000), WAIT_OBJECT_0);
+    ok(GetExitCodeProcess(First.hProcess, &ExitCode) && ExitCode == JOB_TERMINATE_STATUS,
+       "first exit code 0x%lx\n", ExitCode);
+    ok(GetExitCodeProcess(Second.hProcess, &ExitCode) && ExitCode == JOB_TERMINATE_STATUS,
+       "second exit code 0x%lx\n", ExitCode);
+
+    ZeroMemory(&Accounting, sizeof(Accounting));
+    ok(QueryInformationJobObject(Parent, JobObjectBasicAccountingInformation,
+                                 &Accounting, sizeof(Accounting), &Length),
+       "accounting query failed %lu\n", GetLastError());
+    ok_long(Accounting.ActiveProcesses, 0);
+
+Cleanup:
+    if (Workers[0]) CloseHandle(Workers[0]);
+    if (Workers[1]) CloseHandle(Workers[1]);
+    if (First.hProcess) TerminateProcess(First.hProcess, 0);
+    if (Second.hProcess) TerminateProcess(Second.hProcess, 0);
+    CloseProcessInformation(&First);
+    CloseProcessInformation(&Second);
+    if (StartEvent) CloseHandle(StartEvent);
+    if (Child) CloseHandle(Child);
+    if (Parent) CloseHandle(Parent);
+}
+
+static void
+TestNestedJobAccountingMonotonic(void)
+{
+    HANDLE Outer = NULL, Inner = NULL;
+    PROCESS_INFORMATION Child;
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Before, After;
+    DWORD Length = 0;
+
+    ZeroMemory(&Child, sizeof(Child));
+    Outer = CreateJobObjectW(NULL, NULL);
+    Inner = CreateJobObjectW(NULL, NULL);
+    ok(Outer && Inner, "CreateJobObject failed %lu\n", GetLastError());
+    if (!Outer || !Inner) goto Cleanup;
+
+    ok(SpawnInJob(Outer, "spin", CREATE_SUSPENDED, &Child), "spawn failed %lu\n", GetLastError());
+    if (!Child.hProcess) goto Cleanup;
+    ok(AssignProcessToJobObject(Inner, Child.hProcess), "nested assign failed %lu\n", GetLastError());
+    ResumeThread(Child.hThread);
+
+    Sleep(150);
+    ZeroMemory(&Before, sizeof(Before));
+    ok(QueryInformationJobObject(Outer, JobObjectBasicAccountingInformation,
+                                 &Before, sizeof(Before), &Length),
+       "query before exit failed %lu\n", GetLastError());
+
+    ok(TerminateProcess(Child.hProcess, 0), "TerminateProcess failed %lu\n", GetLastError());
+    ok_long(WaitForSingleObject(Child.hProcess, 5000), WAIT_OBJECT_0);
+
+    ZeroMemory(&After, sizeof(After));
+    ok(QueryInformationJobObject(Outer, JobObjectBasicAccountingInformation,
+                                 &After, sizeof(After), &Length),
+       "query after exit failed %lu\n", GetLastError());
+    ok(After.TotalUserTime.QuadPart >= Before.TotalUserTime.QuadPart,
+       "outer TotalUserTime dropped: %I64d -> %I64d\n",
+       Before.TotalUserTime.QuadPart, After.TotalUserTime.QuadPart);
+    ok(After.TotalKernelTime.QuadPart >= Before.TotalKernelTime.QuadPart,
+       "outer TotalKernelTime dropped: %I64d -> %I64d\n",
+       Before.TotalKernelTime.QuadPart, After.TotalKernelTime.QuadPart);
+    ok_long(After.ActiveProcesses, 0);
+
+Cleanup:
+    if (Child.hProcess) TerminateProcess(Child.hProcess, 0);
+    CloseProcessInformation(&Child);
+    if (Inner) CloseHandle(Inner);
+    if (Outer) CloseHandle(Outer);
+}
+
 START_TEST(JobLifecycle)
 {
     char **Arguments;
@@ -508,10 +639,12 @@ START_TEST(JobLifecycle)
 
     TestActiveProcessLimit();
     TestTerminateJob();
+    TestConcurrentTerminateJob();
     TestKillOnJobClose();
     TestCompletionPortLifecycle();
     TestEndOfJobTime();
     TestUiRestrictionChain();
     TestJobTimes();
+    TestNestedJobAccountingMonotonic();
     TestSchedulingClassPrivilege();
 }
