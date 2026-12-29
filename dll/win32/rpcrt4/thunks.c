@@ -441,7 +441,7 @@ const struct delegating_vtbl delegating_vtbl =
 };
 
 
-#if defined(__aarch64__) || defined(__arm__)
+#if defined(__aarch64__) || defined(__arm__) || defined(__loongarch64)
 #ifdef _MSC_VER
 void args_stack_to_regs( void **args, void **regs, void **stack,
                          const NDR_PROC_PARTIAL_OIF_HEADER *header )
@@ -501,6 +501,27 @@ static void __attribute__((used)) args_stack_to_regs( void **args, void **regs, 
         }
         else if (data[i] < 0xa0) continue;
         else stack[pos + (signed char)data[i]] = args[pos];
+    }
+}
+#endif
+
+#ifdef __loongarch64
+void la64_args_stack_to_regs( void **args, void **regs, void **stack,
+                              const NDR_PROC_PARTIAL_OIF_HEADER *header, unsigned int stack_size )
+{
+    unsigned int i;
+
+    memset( regs, 0, 16 * sizeof(*regs) );
+    if (header && header->Oi2Flags.HasExtensions &&
+        ((const NDR_PROC_HEADER_EXTS *)(header + 1))->Size >= sizeof(NDR_PROC_HEADER_EXTS) + 3)
+    {
+        args_stack_to_regs( args, regs, stack, header );
+        return;
+    }
+    for (i = 0; i < stack_size / sizeof(*args); i++)
+    {
+        if (i < 8) regs[i] = args[i];
+        else stack[i - 8] = args[i];
     }
 }
 #endif

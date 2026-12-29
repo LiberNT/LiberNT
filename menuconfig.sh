@@ -87,7 +87,7 @@ infer_build_identity() {
 			;;
 	esac
 	case "$INFERRED_ARCH" in
-		amd64|i386|arm64|arm|riscv64|ppc) ;;
+		amd64|i386|arm64|arm|riscv64|loongarch64|ppc) ;;
 		*)
 			INFERRED_ARCH=
 			INFERRED_BUILD_TYPE=
@@ -136,7 +136,7 @@ ARCH=$(cmake_cache_get "$CMAKE_CACHE" ARCH)
 [ -n "$ARCH" ] || ARCH=$(lntconfig_file_get "$LNTCONFIG_CACHE" ARCH)
 [ -n "$ARCH" ] || ARCH=$INFERRED_ARCH
 case "$ARCH" in
-	amd64|i386|arm64|arm|riscv64|ppc) ;;
+	amd64|i386|arm64|arm|riscv64|loongarch64|ppc) ;;
 	*) fail "cannot determine a valid target architecture for $BUILD_DIR" ;;
 esac
 
@@ -191,7 +191,7 @@ MENU_TOOLCHAIN=$(lntconfig_file_get "$MENU_CACHE" TOOLCHAIN)
 MENU_BUILD_TYPE=$(lntconfig_file_get "$MENU_CACHE" BUILD_TYPE)
 if [ "$MENU_ARCH" != "$ARCH" ] || [ "$MENU_TOOLCHAIN" != "$TOOLCHAIN" ] || [ "$MENU_BUILD_TYPE" != "$BUILD_TYPE" ]; then
 	case "$MENU_ARCH" in
-		amd64|i386|arm64|arm|riscv64|ppc) ;;
+		amd64|i386|arm64|arm|riscv64|loongarch64|ppc) ;;
 		*) fail "menuconfig selected an unsupported architecture: $MENU_ARCH" ;;
 	esac
 	case "$MENU_TOOLCHAIN" in

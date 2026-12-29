@@ -762,9 +762,11 @@ TestPageTable(void)
             MiArchTlbInvalidate(Va, 1, TRUE);
             CHECK(MiPtTranslate(&Space, Va, &Physical, NULL) == LeafValid);
             CHECK(Physical == (LeafValid ? ((ULONG64)Frame << PAGE_SHIFT) : 0));
+            if (Block)
+                MiPtWrite(&Space, Va, Slot, TableFrame, 0);
+            Slot = MiPtLookup(&Space, Va, NULL);
+            CHECK(!Slot || !MiArchPteRead(Slot));
         }
-
-        MiPtWrite(&Space, Va, Slot, TableFrame, 0);
         MiArchTlbInvalidate(Va, 1, TRUE);
         MiPfnShareDecrement(&System->Pfn, Frame, TRUE);
         CHECK(MachineTouch(&World.Machine, 0, Va, MachineRead, FALSE) == STATUS_ACCESS_VIOLATION);

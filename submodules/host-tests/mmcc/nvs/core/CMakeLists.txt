@@ -79,6 +79,15 @@ set(MM_AREAS pfn pagetable vad vm large lockrun awe clone session fault fault_sm
 include(${NVS_ROOT}/check-standalone.cmake)
 nvs_assert_standalone(${MM_CORE} ${CC_ENGINE})
 
+# Apple ld has no --wrap. Give the VAD definitions their real names and
+# expose the same test wrappers under the names used by the callers.
+if(APPLE)
+    set_property(SOURCE ${NVS_ROOT}/vad/vadtree.c APPEND PROPERTY COMPILE_DEFINITIONS
+        MiVadInsert=__real_MiVadInsert MiVadNext=__real_MiVadNext)
+    set_property(SOURCE t_proc.c APPEND PROPERTY COMPILE_DEFINITIONS __wrap_MiVadInsert=MiVadInsert)
+    set_property(SOURCE t_vm.c APPEND PROPERTY COMPILE_DEFINITIONS __wrap_MiVadNext=MiVadNext)
+endif()
+
 function(mm_test_variant NAME ARCH MACHINE)
     add_executable(${NAME} ${MM_TESTS} ${MM_CORE}
         ${NVS_ROOT}/arch/${ARCH}/pte.c ${NVS_ROOT}/arch/${ARCH}/descriptor.c)
@@ -89,11 +98,17 @@ function(mm_test_variant NAME ARCH MACHINE)
     target_include_directories(${NAME} PRIVATE ${NVS_ROOT}/.. ${NVS_ROOT}/arch/${ARCH})
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar -g)
     find_package(Threads REQUIRED)
-    target_link_libraries(${NAME} PRIVATE Threads::Threads -Wl,--wrap=MiVadInsert -Wl,--wrap=MiVadNext)
+    target_link_libraries(${NAME} PRIVATE Threads::Threads)
+    if(NOT APPLE)
+        target_link_options(${NAME} PRIVATE -Wl,--wrap=MiVadInsert -Wl,--wrap=MiVadNext)
+    endif()
     foreach(AREA ${MM_AREAS})
         add_test(NAME ${NAME}.${AREA} COMMAND ${NAME} ${AREA})
     endforeach()
 endfunction()
+
+mm_test_variant(mm_loongarch64 loongarch64 MACHINE_LOONGARCH64 MI_ARCH_SOFT_RESERVED_BITS=2)
+target_compile_options(mm_loongarch64 PRIVATE -O2)
 
 mm_test_variant(mm_arm64 arm64 MACHINE_ARM64)
 target_compile_options(mm_arm64 PRIVATE -O2)
@@ -110,6 +125,10 @@ target_compile_options(mm_arm PRIVATE -O2)
 
 mm_test_variant(mm_amd64_highmem amd64 MACHINE_AMD64 MACHINE_HIGHMEM)
 target_compile_options(mm_amd64_highmem PRIVATE -O2)
+
+mm_test_variant(mm_loongarch64_asan loongarch64 MACHINE_LOONGARCH64 MI_ARCH_SOFT_RESERVED_BITS=2 TEST_LIGHT)
+target_compile_options(mm_loongarch64_asan PRIVATE -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(mm_loongarch64_asan PRIVATE -fsanitize=address,undefined)
 
 mm_test_variant(mm_arm64_asan arm64 MACHINE_ARM64 TEST_LIGHT)
 target_compile_options(mm_arm64_asan PRIVATE -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)

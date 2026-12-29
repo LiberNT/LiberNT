@@ -10,7 +10,8 @@
 #ifdef MM_HOST_TEST
 #include <mmcc/nvs/core/ntprotectshim.h>
 #else
-#include <mm/nt/mint.h>
+#include <mm/include/mm.h>
+#include <mm/nt/ntprotect.h>
 #endif
 
 BOOLEAN

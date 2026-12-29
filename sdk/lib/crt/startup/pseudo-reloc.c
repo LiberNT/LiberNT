@@ -48,6 +48,10 @@
 extern char __RUNTIME_PSEUDO_RELOC_LIST__[];
 extern char __RUNTIME_PSEUDO_RELOC_LIST_END__[];
 extern char __MINGW_LSYMBOL(_image_base__);
+#ifndef __GNUC__
+extern char __ImageBase;
+static char *volatile pseudo_reloc_bounds[2] = { __RUNTIME_PSEUDO_RELOC_LIST__, __RUNTIME_PSEUDO_RELOC_LIST_END__ };
+#endif
 
 void _pei386_runtime_relocator (void);
 
@@ -468,14 +472,14 @@ _pei386_runtime_relocator (void)
   maxSections = 0;
 #endif /* __MINGW64_VERSION_MAJOR */
 
+#ifdef __GNUC__
   do_pseudo_reloc (&__RUNTIME_PSEUDO_RELOC_LIST__,
 		   &__RUNTIME_PSEUDO_RELOC_LIST_END__,
-#ifdef __GNUC__
 		   &__MINGW_LSYMBOL(_image_base__)
-#else
-		   &__ImageBase
-#endif
 		   );
+#else
+  do_pseudo_reloc (pseudo_reloc_bounds[0], pseudo_reloc_bounds[1], &__ImageBase);
+#endif
 #ifdef __MINGW64_VERSION_MAJOR
   restore_modified_sections ();
 #endif /* __MINGW64_VERSION_MAJOR */

@@ -18,7 +18,11 @@ WITHOUT WARRANTIES OR REPRESENTATIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED.
 ///
 /// Define the processor type so other code can make processor based choices.
 ///
+#if defined(_M_LOONGARCH64)
+#define MDE_CPU_LOONGARCH64
+#else
 #define MDE_CPU_IA32
+#endif
 
 //
 // Make sure we are using the correct packing rules per EFI specification
@@ -241,7 +245,11 @@ typedef INT64   INTN;
 ///
 /// The stack alignment required for IA-32.
 ///
+#if defined(MDE_CPU_LOONGARCH64)
+#define CPU_STACK_ALIGNMENT   16
+#else
 #define CPU_STACK_ALIGNMENT   sizeof(UINTN)
+#endif
 
 //
 // Modifier to ensure that all protocol member functions and EFI intrinsics

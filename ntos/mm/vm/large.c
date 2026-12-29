@@ -27,9 +27,15 @@ MiAssertLargeVad(PMI_ADDRESS_SPACE Space, PMI_VAD Vad)
 }
 
 static ULONG
-MiLargeFrame(MI_PTE Pte)
+MiLargeFrame(MI_PTE Pte, ULONG Pages)
 {
-    return (ULONG)(MiArchPteIsValid(Pte) ? MiArchPteFrame(Pte) : MiSoftValue(Pte));
+    MI_ASSERT(Pages != 0);
+    MI_ASSERT((Pages & (Pages - 1)) == 0);
+    if (MiArchPteIsValid(Pte))
+        return (ULONG)MiArchPteFrame(Pte) & ~(Pages - 1);
+    MI_ASSERT(MiSoftKind(Pte) == MiSoftResident);
+    MI_ASSERT(!(MiSoftValue(Pte) & (Pages - 1)));
+    return (ULONG)MiSoftValue(Pte);
 }
 
 PMI_SEGMENT
@@ -53,7 +59,7 @@ MiReleaseLargePagesLocked(PMI_ADDRESS_SPACE Space, PMI_VAD Vad)
         {
             MI_ASSERT(MiArchPteIsValid(Pte) ? MiArchPteIsBlock(Pte, Arch->LargePageLevel)
                       : MiSoftKind(Pte) == MiSoftResident);
-            Frame = MiLargeFrame(Pte);
+            Frame = MiLargeFrame(Pte, Pages);
             MI_ASSERT(MiPfnTracked(Db, Frame) && Pages <= Db->FrameCount - Frame);
             MI_ASSERT(Frame % Pages == 0);
             MI_ASSERT(MI_ATOMIC_READ64(&Space->LargePages) >= Pages);
@@ -294,6 +300,7 @@ MiProtectLargePagesLocked(PMI_ADDRESS_SPACE Space, ULONG64 Start, ULONG64 End,
 {
     const MI_ARCH_DESCRIPTOR *Arch = Space->System->Arch;
     ULONG64 Large = Arch->LargePageSize, Va;
+    ULONG Pages = (ULONG)(Large >> PAGE_SHIFT);
     PMI_VAD Vad = MiVadLocate(Space, Start);
     BOOLEAN Publish = (BOOLEAN)(!(Protection & MI_PROT_CFG_NO_UPDATE) && MI_PROT_IS_EXECUTE(Protection));
 
@@ -338,9 +345,9 @@ MiProtectLargePagesLocked(PMI_ADDRESS_SPACE Space, ULONG64 Start, ULONG64 End,
             *OldProtection = MiArchPteIsValid(Pte) ? MiViewPageProtection(Space, NULL, Va, Pte)
                                                   : MiSoftProtection(Pte);
         Value = MI_PROT_IS_ACCESSIBLE(Protection)
-            ? MiArchPteMakeBlock(MiLargeFrame(Pte), Protection,
+            ? MiArchPteMakeBlock(MiLargeFrame(Pte, Pages), Protection,
                 MI_SPACE_LEAF_OWNER(Space) | MI_LEAF_DIRTY)
-            : MiSoftMake(MiSoftResident, Protection, MiLargeFrame(Pte));
+            : MiSoftMake(MiSoftResident, Protection, MiLargeFrame(Pte, Pages));
         MiArchPteWrite(Slot, Value);
         MiArchTlbInvalidate(Va, Large >> PAGE_SHIFT, TRUE);
     }

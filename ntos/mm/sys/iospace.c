@@ -95,7 +95,8 @@ MiIoSetAllocationHeader(
     MI_ASSERT(Header != NULL);
     MI_ASSERT(MiArchPteRead(Header) == 0);
     MI_ASSERT(Pages != 0 && Pages < MI_PAGEFILE_SLOT_LIMIT);
-    MiArchPteWrite(Header, MiSoftMake(MiSoftNone, 0, Pages));
+    MiArchPteWrite(Header, MiSoftMake(MiSoftNone, MI_PROT_NOACCESS, Pages));
+    MI_ASSERT(!MiArchPteIsValid(MiArchPteRead(Header)));
 }
 
 NTSTATUS
@@ -244,7 +245,8 @@ MiFreeContiguousMemory(
     MI_ASSERT(Header != NULL);
     HeaderValue = MiArchPteRead(Header);
     MI_ASSERT(!MiArchPteIsValid(HeaderValue));
-    MI_ASSERT(MiSoftKind(HeaderValue) == MiSoftNone && MiSoftProtection(HeaderValue) == 0);
+    MI_ASSERT(MiSoftKind(HeaderValue) == MiSoftNone);
+    MI_ASSERT(MiSoftProtection(HeaderValue) == MI_PROT_NOACCESS);
     Pages = MiSoftValue(HeaderValue);
     MI_ASSERT(Pages != 0 && Pages < MI_PAGEFILE_SLOT_LIMIT);
 

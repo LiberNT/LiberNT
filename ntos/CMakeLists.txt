@@ -50,6 +50,7 @@ if(NVS)
         ${REACTOS_SOURCE_DIR}/ntos/mm/proc/*.c
         ${REACTOS_SOURCE_DIR}/ntos/mm/nt/*.c
         ${REACTOS_SOURCE_DIR}/ntos/mm/pool/backing/mmbacking.c
+        ${REACTOS_SOURCE_DIR}/ntos/mm/pool/backing/resident.c
         ${REACTOS_SOURCE_DIR}/ntos/mm/arch/${ARCH}/*.c
         ${REACTOS_SOURCE_DIR}/ntos/cc/engine/*.c
         ${REACTOS_SOURCE_DIR}/ntos/cc/api/*.c
@@ -86,7 +87,7 @@ endif()
 
 add_asm_files(ntoskrnl_asm ${NTOSKRNL_ASM_SOURCE})
 
-if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "riscv64")
+if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "riscv64" OR ARCH STREQUAL "loongarch64")
     list(APPEND NTOSKRNL_SOURCE ${REACTOS_SOURCE_DIR}/ntos/ke/${ARCH}/mproc.c)
 endif()
 
@@ -159,8 +160,8 @@ if(STACK_PROTECTOR)
     target_link_libraries(ntoskrnl gcc_ssp_nt)
 endif()
 
-if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
-    # The ARM HALs are part of the kernel; hal.dll forwards to them.
+if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64" OR ARCH STREQUAL "loongarch64")
+    # The ARM and LoongArch64 HALs are part of the kernel; hal.dll forwards to them.
     add_importlibs(ntoskrnl kdcom bootvid)
 else()
     add_importlibs(ntoskrnl hal kdcom bootvid)

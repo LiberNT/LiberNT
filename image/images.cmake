@@ -42,6 +42,8 @@ elseif(ARCH STREQUAL "arm64")
     set(EFI_PLATFORM_ID "aa64")
 elseif(ARCH STREQUAL "riscv64")
     set(EFI_PLATFORM_ID "riscv64")
+elseif(ARCH STREQUAL "loongarch64")
+    # TODO: build the LoongArch64 UEFI media here instead of in bootloader/arch/loongarch64
 elseif(ARCH STREQUAL "ppc")
     # Windows NT PowerPC machines boot through ARC firmware; there is no UEFI
     # boot image for this architecture.

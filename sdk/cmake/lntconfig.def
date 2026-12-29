@@ -34,6 +34,7 @@ config ARCH
     value arm   "ARMv7 (32-bit)"
     value arm64 "AArch64"
     value riscv64 "RISC-V 64"
+    value loongarch64 "LoongArch64 (Clang, kernel bring-up)"
     value ppc   "PowerPC (little-endian NT)"
     default amd64
     meta

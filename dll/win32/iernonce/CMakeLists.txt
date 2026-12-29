@@ -17,7 +17,10 @@ add_library(iernonce MODULE
 
 set_module_type(iernonce win32dll UNICODE)
 target_link_libraries(iernonce cppstl atl_classes)
-set_target_cpp_properties(iernonce WITH_EXCEPTIONS)
+# TODO: drop the condition once the LoongArch64 toolchain has C++ exception handling
+if(NOT ARCH STREQUAL "loongarch64")
+    set_target_cpp_properties(iernonce WITH_EXCEPTIONS)
+endif()
 add_importlibs(iernonce advapi32 msvcrt gdi32 ole32 shell32 shlwapi kernel32 user32 ntdll)
 add_pch(iernonce iernonce.h SOURCE)
 add_cd_file(TARGET iernonce DESTINATION reactos/system32 FOR all)

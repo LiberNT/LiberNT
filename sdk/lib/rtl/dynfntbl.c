@@ -61,26 +61,10 @@ typedef struct _DYNAMIC_FUNCTION_TABLE
 #endif
 } DYNAMIC_FUNCTION_TABLE, *PDYNAMIC_FUNCTION_TABLE;
 
-#ifdef _M_ARM64
-ULONG
-RtlpArm64FunctionLength(
-    _In_ ULONG_PTR ImageBase,
-    _In_ PRUNTIME_FUNCTION FunctionEntry);
-#endif
-
-static
 ULONG64
 RtlpGetFunctionEndAddress(
     _In_ ULONG64 BaseAddress,
-    _In_ PRUNTIME_FUNCTION FunctionEntry)
-{
-#ifdef _M_ARM64
-    return FunctionEntry->BeginAddress + RtlpArm64FunctionLength(BaseAddress, FunctionEntry);
-#else
-    UNREFERENCED_PARAMETER(BaseAddress);
-    return FunctionEntry->EndAddress;
-#endif
-}
+    _In_ PRUNTIME_FUNCTION FunctionEntry);
 
 RTL_SRWLOCK RtlpDynamicFunctionTableLock = { 0 };
 LIST_ENTRY RtlpDynamicFunctionTableList = { &RtlpDynamicFunctionTableList, &RtlpDynamicFunctionTableList };

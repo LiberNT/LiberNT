@@ -1,17 +1,8 @@
 
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
 
-list(APPEND SOURCE
-    crashdmp.c
-    pagefile.c
-    sminit.c
-    smloop.c
-    smsbapi.c
-    smsessn.c
-    smsubsys.c
-    smutil.c
-    smss.c
-    smss.h)
+include(sources.cmake)
+list(APPEND SOURCE ${SMSS_SOURCES})
 
 add_executable(smss WIN32 ${SOURCE} smss.rc)
 target_link_libraries(smss nt ${PSEH_LIB} smlib)

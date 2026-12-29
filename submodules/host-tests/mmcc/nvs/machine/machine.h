@@ -30,6 +30,7 @@ typedef NTSTATUS (*MACHINE_FAULT_ROUTINE)(_In_opt_ PVOID Context, _In_ ULONG Cpu
 typedef struct _MACHINE_TLB_ENTRY
 {
     BOOLEAN Valid;
+    BOOLEAN Readable;
     BOOLEAN Writable;
     BOOLEAN User;
     BOOLEAN Executable;

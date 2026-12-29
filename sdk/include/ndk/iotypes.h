@@ -73,6 +73,8 @@ extern POBJECT_TYPE NTSYSAPI IoDriverObjectType;
 #define FILE_EXISTS                             0x00000004
 #define FILE_DOES_NOT_EXIST                     0x00000005
 
+#define FILE_USE_FILE_POINTER_POSITION          0xfffffffe
+
 //
 // Pipe Flags
 //

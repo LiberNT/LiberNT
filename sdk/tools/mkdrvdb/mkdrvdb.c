@@ -1462,6 +1462,8 @@ ArchitectureNumber(const char *Name)
         return 12;
     if (Equal(Name, "riscv64"))
         return 15;
+    if (Equal(Name, "loongarch64"))
+        return 0xFFFF;
     fprintf(stderr, "mkdrvdb: unknown architecture %s\n", Name);
     exit(1);
 }

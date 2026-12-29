@@ -123,7 +123,7 @@
 #define __MINGW_ATTRIB_NONNULL(arg)
 #endif /* GNUC >= 3.3 */
 
-#ifdef __GNUC__
+#if defined(__GNUC__) || defined(__clang__)
 #define __MINGW_ATTRIB_UNUSED __attribute__ ((__unused__))
 #else
 #define __MINGW_ATTRIB_UNUSED

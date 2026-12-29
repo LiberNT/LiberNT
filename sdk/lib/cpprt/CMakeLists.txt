@@ -18,6 +18,9 @@ if(MSVC)
     elseif(ARCH STREQUAL "arm64")
         add_asm_files(cpprt_asm arm64/cpprt.s)
     endif()
+elseif(ARCH STREQUAL "loongarch64")
+    list(APPEND SOURCE
+        loongarch64/nothrow.cpp)
 else()
     list(APPEND SOURCE
         __cxa_pure_virtual.cpp)
@@ -28,6 +31,6 @@ set_target_cpp_properties(cpprt WITH_EXCEPTIONS)
 add_dependencies(cpprt xdk)
 
 # On GCC builds, we need to link against libsupc++
-if(NOT MSVC)
+if(NOT MSVC AND NOT ARCH STREQUAL "loongarch64")
     target_link_libraries(cpprt libsupc++)
 endif()

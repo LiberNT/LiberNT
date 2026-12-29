@@ -443,7 +443,7 @@ static const struct
 
 static PCWSTR const SxmArchitectures[] =
 {
-    L"x86", L"amd64", L"arm", L"arm64", L"ia64", L"msil", L"wow64", L"data", L"shx", L"riscv64", L"*", NULL
+    L"x86", L"amd64", L"arm", L"arm64", L"ia64", L"msil", L"wow64", L"data", L"shx", L"riscv64", L"loongarch64", L"*", NULL
 };
 
 static PCWSTR const SxmHashAlgorithms[] =

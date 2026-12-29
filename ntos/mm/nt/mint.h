@@ -11,6 +11,7 @@
 
 #include <ntoskrnl.h>
 #include <mm/include/miproc.h>
+#include <mm/nt/ntprotect.h>
 
 #ifndef _1KB
 #define _1KB ((SIZE_T)1024u)
@@ -19,14 +20,6 @@
 #endif
 
 #include <mm/nt/mmkernel.h>
-
-#define MI_PAGE_GRAPHICS_MASK \
-    (PAGE_GRAPHICS_NOACCESS | PAGE_GRAPHICS_READONLY | PAGE_GRAPHICS_READWRITE | PAGE_GRAPHICS_EXECUTE | \
-     PAGE_GRAPHICS_EXECUTE_READ | PAGE_GRAPHICS_EXECUTE_READWRITE | PAGE_GRAPHICS_COHERENT | PAGE_GRAPHICS_NOCACHE)
-
-#ifndef PAGE_ENCLAVE_UNVALIDATED
-#define PAGE_ENCLAVE_UNVALIDATED 0x20000000
-#endif
 
 #define MI_NT_UNUSED_SEGMENT_LIMIT 1024
 #define MI_NT_BOTTOM_UP_SLOTS 256
@@ -175,10 +168,6 @@ MiCacheTypeFromNt(
     return MiCacheNone;
 }
 
-BOOLEAN MiProtectionFromWin32(_In_ ULONG Win32Protect, _Out_ PULONG Protection);
-BOOLEAN MiAllocationProtectionFromWin32(_In_ ULONG Win32Protect, _Out_ PULONG Protection);
-NTSTATUS MiProtectChangeFromWin32(_In_ ULONG Win32Protect, _Out_ PULONG Protection);
-ULONG MiProtectionToWin32(_In_ ULONG Protection);
 VOID MiShrinkUserStackToGuard(_In_ PEPROCESS Process, _In_ ULONG64 Base, _In_ ULONG64 Size);
 NTSTATUS MiWaitForMemory(_In_ NTSTATUS Status, _Inout_ PULONG Attempts);
 NTSTATUS MiControlRead(_In_opt_ PVOID Context, _In_ ULONG64 Offset, _In_ ULONG Length, _Out_ PVOID Buffer);

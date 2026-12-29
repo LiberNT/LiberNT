@@ -18,9 +18,11 @@ const WCHAR wszCurrentEnvironment[] =
 #elif defined(_M_ARM64) || defined(__aarch64__)
     L"Windows ARM64";
 #elif defined(_M_RISCV64) || (defined(__riscv) && (__riscv_xlen == 64))
-    L"ReactOS RISC-V64";
+    L"LiberNT RISC-V64";
 #elif defined(_M_PPC)
     L"Windows NT PowerPC";
+#elif defined(_M_LOONGARCH64) || defined(__loongarch64)
+    L"LiberNT LoongArch64";
 #else
     #error Unsupported architecture
 #endif

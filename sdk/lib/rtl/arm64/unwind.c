@@ -199,6 +199,12 @@ RtlpArm64FunctionLength(
     return (Xdata[0] & ARM64_XDATA_FUNCTION_LENGTH_MASK) * sizeof(ULONG);
 }
 
+ULONG64
+RtlpGetFunctionEndAddress(ULONG64 ImageBase, PRUNTIME_FUNCTION FunctionEntry)
+{
+    return FunctionEntry->BeginAddress + RtlpArm64FunctionLength(ImageBase, FunctionEntry);
+}
+
 PRUNTIME_FUNCTION
 NTAPI
 RtlLookupFunctionEntry(

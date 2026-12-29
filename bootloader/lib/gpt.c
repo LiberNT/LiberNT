@@ -18,6 +18,7 @@
 #define GPT_HEADER_ENTRY_CRC_OFFSET 88
 
 #define GPT_ENTRY_MIN_SIZE          128
+#define GPT_ENTRY_TYPE_OFFSET       0
 #define GPT_ENTRY_ID_OFFSET         16
 #define GPT_ENTRY_FIRST_LBA_OFFSET  32
 #define GPT_ENTRY_LAST_LBA_OFFSET   40
@@ -63,11 +64,13 @@ GptReadHeader(
     return NULL;
 }
 
+static
 BOOLEAN
-GptFindPartition(
+GptFindEntry(
     _In_ PDK_DEVICE Disk,
     _In_reads_bytes_opt_(16) const UCHAR* DiskId,
-    _In_reads_bytes_(16) const UCHAR* PartitionId,
+    _In_ ULONG Field,
+    _In_reads_bytes_(16) const UCHAR* Guid,
     _Out_ PDK_DEVICE Partition)
 {
     PUCHAR Header, Entries, Entry;
@@ -108,7 +111,7 @@ GptFindPartition(
                 continue;
 
             Number++;
-            if (!RtlEqualMemory(Entry + GPT_ENTRY_ID_OFFSET, PartitionId, 16))
+            if (!RtlEqualMemory(Entry + Field, Guid, 16))
                 continue;
 
             First = LeUlonglong(Entry + GPT_ENTRY_FIRST_LBA_OFFSET);
@@ -129,6 +132,25 @@ GptFindPartition(
         FwFree(Entries);
     FwFree(Header);
     return Found;
+}
+
+BOOLEAN
+GptFindPartition(
+    _In_ PDK_DEVICE Disk,
+    _In_reads_bytes_opt_(16) const UCHAR* DiskId,
+    _In_reads_bytes_(16) const UCHAR* PartitionId,
+    _Out_ PDK_DEVICE Partition)
+{
+    return GptFindEntry(Disk, DiskId, GPT_ENTRY_ID_OFFSET, PartitionId, Partition);
+}
+
+BOOLEAN
+GptFindPartitionByType(
+    _In_ PDK_DEVICE Disk,
+    _In_reads_bytes_(16) const UCHAR* PartitionType,
+    _Out_ PDK_DEVICE Partition)
+{
+    return GptFindEntry(Disk, NULL, GPT_ENTRY_TYPE_OFFSET, PartitionType, Partition);
 }
 
 BOOLEAN

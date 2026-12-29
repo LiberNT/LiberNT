@@ -157,6 +157,23 @@ def test_constant_import(cmd):
             if len(matches) != 1 or not matches[0].endswith(expected_kind):
                 print('Expected ConstantImportExport', expected_kind, 'for', args, 'got:', matches)
 
+def test_loongarch64_imports(cmd):
+    with tempfile.TemporaryDirectory() as tmpdirname:
+        spec = os.path.join(tmpdirname, 'machine.spec')
+        deffile = os.path.join(tmpdirname, 'machine.def')
+        with open(spec, 'w') as content:
+            content.write('@ stdcall -arch=win32 Only32(ptr)\n'
+                          '@ stdcall -arch=win64 Only64(ptr)\n'
+                          '@ stdcall -arch=loongarch64 Native(ptr)\n'
+                          '@ stdcall -arch=!loongarch64 Foreign(ptr)\n')
+        subprocess.run([cmd, '-n=testdll.dll', '-a=loongarch64', '--implib',
+                        '-d=' + deffile, spec], check=True)
+        with open(deffile, 'r') as content:
+            exports = content.read().split('EXPORTS', 1)[1]
+        names = [line.split()[0] for line in exports.splitlines() if line.strip()]
+        if names != ['Only64', 'Native']:
+            raise SystemExit('Incorrect LoongArch64 import selection ' + repr(names))
+
 def main(args):
     cmd = args[0] if args else 'spec2def'
     all_files = os.listdir(DATA_DIR)
@@ -164,6 +181,7 @@ def main(args):
         run_test(testcase, cmd, all_files)
     test_duplicate_stubs(cmd)
     test_constant_import(cmd)
+    test_loongarch64_imports(cmd)
 
 if __name__ == '__main__':
     main(sys.argv[1:])

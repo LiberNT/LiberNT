@@ -8,6 +8,7 @@
  */
 
 #include <mm/nt/mint.h>
+#include <mm/nt/ntphys.h>
 #include <mm/pool/include/poolenv.h>
 #include <mm/pool/include/poolva.h>
 #include <mm/pool/include/poolback.h>
@@ -15,7 +16,6 @@
 #include <ksan/ksanmm.h>
 #endif
 
-#define MI_BOOT_RESIDENT_POOL_BYTES  (4 * _1MB)
 #define MI_MINIMUM_PHYSICAL_PAGES    ((24 * _1MB) >> PAGE_SHIFT)
 
 extern POOL_KM_LAYOUT MiPoolLayout;
@@ -37,16 +37,6 @@ MiMemoryTypeIsFree(
 {
     return (BOOLEAN)(MemoryType == LoaderFree || MemoryType == LoaderLoadedProgram ||
                      MemoryType == LoaderFirmwareTemporary || MemoryType == LoaderOsloaderStack);
-}
-
-static
-BOOLEAN
-MiMemoryTypeIsInvisible(
-    _In_ TYPE_OF_MEMORY MemoryType)
-{
-    return (BOOLEAN)(MemoryType == LoaderFirmwarePermanent || MemoryType == LoaderSpecialMemory ||
-                     MemoryType == LoaderHALCachedMemory || MemoryType == LoaderBBTMemory ||
-                     MemoryType == LoaderBad);
 }
 
 static
@@ -85,13 +75,7 @@ MiScanMemoryDescriptors(
         if (Descriptor->PageCount == 0 || MiMemoryTypeIsInvisible(Descriptor->MemoryType))
             continue;
 
-        MmNumberOfPhysicalPages += (PFN_COUNT)Descriptor->PageCount;
-
-        if (Descriptor->BasePage < MmLowestPhysicalPage)
-            MmLowestPhysicalPage = Descriptor->BasePage;
-
-        if (Descriptor->BasePage + Descriptor->PageCount - 1 > MmHighestPhysicalPage)
-            MmHighestPhysicalPage = Descriptor->BasePage + Descriptor->PageCount - 1;
+        MiCountPhysicalRun(Descriptor);
 
         if (Descriptor->MemoryType == LoaderFree && (Direct == 0 || Descriptor->BasePage < Direct))
         {

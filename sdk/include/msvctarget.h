@@ -56,6 +56,10 @@
  #ifndef _M_RISCV64
   #define _M_RISCV64 1
  #endif
+#elif defined(__loongarch64)
+ #ifndef _M_LOONGARCH64
+  #define _M_LOONGARCH64 1
+ #endif
 #elif defined(__ia64__)
  #if !defined(_IA64_)
   #define _IA64_ 1

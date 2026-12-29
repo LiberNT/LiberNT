@@ -432,6 +432,33 @@ static int get_padding(const var_list_t *fields)
     return ROUNDING(offset, salign);
 }
 
+static int type_has_fp_member( const type_t *type )
+{
+    const var_t *field;
+    var_list_t *fields;
+
+    switch (type_get_type( type ))
+    {
+    case TYPE_BASIC:
+        return type_basic_get_type( type ) == TYPE_BASIC_FLOAT ||
+               type_basic_get_type( type ) == TYPE_BASIC_DOUBLE;
+    case TYPE_ARRAY:
+        return !type_array_is_decl_as_ptr( type ) && type_has_fp_member( type_array_get_element_type( type ) );
+    case TYPE_STRUCT:
+        fields = type_struct_get_fields( type );
+        break;
+    case TYPE_UNION:
+    case TYPE_ENCAPSULATED_UNION:
+        fields = type_union_get_cases( type );
+        break;
+    default:
+        return 0;
+    }
+    if (fields) LIST_FOR_EACH_ENTRY( field, fields, const var_t, entry )
+        if (field->declspec.type && type_has_fp_member( field->declspec.type )) return 1;
+    return 0;
+}
+
 static unsigned int get_stack_size( const var_t *var, unsigned int *stack_align, int *by_value )
 {
     unsigned int stack_size, align = 0;
@@ -476,6 +503,12 @@ static unsigned int get_stack_size( const var_t *var, unsigned int *stack_align,
             break;
         case CPU_ARM:
             by_val = 1;
+            break;
+        case CPU_LOONGARCH64:
+            by_val = (stack_size <= 2 * pointer_size);
+            if (by_val && type_get_type( var->declspec.type ) != TYPE_BASIC &&
+                type_get_type( var->declspec.type ) != TYPE_ENUM && type_has_fp_member( var->declspec.type ))
+                error( "LoongArch64 RPC cannot pass aggregate %s with floating-point members by value\n", var->name );
             break;
         case CPU_i386:
         case CPU_POWERPC:
@@ -1510,7 +1543,31 @@ static unsigned int fill_params_array( const type_t *iface, const var_t *func,
         offset = ROUND_SIZE( offset, align );
         pos = offset / pointer_size;
 
-        if (target.cpu == CPU_ARM64 || target.cpu == CPU_RISCV64)
+        if (target.cpu == CPU_LOONGARCH64)
+        {
+            switch (type)
+            {
+            case TYPE_BASIC_FLOAT:
+            case TYPE_BASIC_DOUBLE:
+                if (double_count < 8)
+                {
+                    params[pos] = 0x88 + double_count++;
+                    offset += size;
+                    continue;
+                }
+                /* fall through */
+            default:
+                while (size && reg_count < 8)
+                {
+                    params[pos++] = 0x80 + reg_count++;
+                    offset += pointer_size;
+                    size -= pointer_size;
+                }
+                if (!size) continue;
+                break;
+            }
+        }
+        else if (target.cpu == CPU_ARM64 || target.cpu == CPU_RISCV64)
         {
             switch (type)
             {
@@ -1735,6 +1792,7 @@ static void write_proc_func_interp( FILE *file, int indent, const type_t *iface,
     case CPU_ARM:
     case CPU_ARM64:
     case CPU_RISCV64:
+    case CPU_LOONGARCH64:
     {
         unsigned int i, len, count = stack_size / pointer_size;
         unsigned char *params = xmalloc( count );

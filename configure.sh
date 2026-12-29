@@ -86,7 +86,7 @@ usage() {
 	echo "Usage: configure.sh [options]"
 	echo "  --clang              Use RosBE Clang/LLVM from ~/.local/opt/rosbe/llvm"
 	echo "  --gcc                Use GCC from ~/.local/opt/rosbe/mingw-gcc"
-	echo "  -a, --arch <arch>    Target architecture: amd64, i386, arm64, riscv64, ppc (default: amd64)"
+	echo "  -a, --arch <arch>    Target architecture: amd64, i386, arm64, riscv64, loongarch64 (kernel bring-up), ppc (default: amd64)"
 	echo "  -r, --release        Configure a Release build (default: Debug)"
 	echo "  makefiles            Use Unix Makefiles generator (default: Ninja)"
 	echo "  menuconfig           Open the interactive configuration UI first;"
@@ -431,6 +431,9 @@ normalize_arch() {
 		riscv64|rv64)
 			echo riscv64
 			;;
+		loongarch64|la64)
+			echo loongarch64
+			;;
 		ppc|powerpc|powerpcle)
 			echo ppc
 			;;
@@ -546,7 +549,7 @@ if [ "$REACTOS_START_DIR" != "$REACTOS_SOURCE_DIR" ]; then
 		CACHED_ARCH=$(cmake_cache_get "$CURRENT_CMAKE_CACHE" ARCH)
 		[ -n "$CACHED_ARCH" ] || CACHED_ARCH=$(lntconfig_file_get "$CURRENT_LNTCONFIG_CACHE" ARCH)
 		case "$CACHED_ARCH" in
-			amd64|i386|arm64|arm|riscv64|ppc) ARCH=$CACHED_ARCH ;;
+			amd64|i386|arm64|arm|riscv64|loongarch64|ppc) ARCH=$CACHED_ARCH ;;
 		esac
 	fi
 	if [ "$USER_TOOLCHAIN" = "0" ]; then
@@ -645,7 +648,7 @@ if [ "$RUN_MENUCONFIG" = "1" ]; then
 		ARCH=$(lntconfig_file_get "$LNTCONFIG_MENU_CACHE" ARCH)
 	fi
 	case "$ARCH" in
-		amd64|i386|arm64|arm|riscv64|ppc) ;;
+		amd64|i386|arm64|arm|riscv64|loongarch64|ppc) ;;
 		*) fail "menuconfig selected an unsupported architecture: $ARCH" ;;
 	esac
 
@@ -713,7 +716,9 @@ if [ "$USE_CLANG" -eq 1 ]; then
 	done
 	if [ -z "$LLVM_ROOT_OVERRIDE" ]; then
 		LLVM_ROOT_OVERRIDE=$(cmake_cache_get "$BUILD_DIR/CMakeCache.txt" REACTOS_CLANG_LLVM_MINGW_ROOT)
-		[ -f "$LLVM_ROOT_OVERRIDE/src/llvm-project/runtimes/CMakeLists.txt" ] || LLVM_ROOT_OVERRIDE=
+		if [ "$ARCH" != "loongarch64" ]; then
+			[ -f "$LLVM_ROOT_OVERRIDE/src/llvm-project/runtimes/CMakeLists.txt" ] || LLVM_ROOT_OVERRIDE=
+		fi
 	fi
 	if [ -n "$LLVM_ROOT_OVERRIDE" ]; then
 		ROSBE_LLVM_ROOT=$LLVM_ROOT_OVERRIDE
@@ -726,10 +731,17 @@ if [ "$USE_CLANG" -eq 1 ]; then
 
 	export REACTOS_CLANG_LLVM_MINGW_ROOT="$ROSBE_LLVM_ROOT"
 	export LLVM_MINGW_ROOT="$ROSBE_LLVM_ROOT"
-	export PATH="$ROSBE_LLVM_ROOT/bin:$PATH"
+	if [ "$ARCH" = "loongarch64" ]; then
+		printf '%s\n' '#if !defined(_M_LOONGARCH64) || !defined(_WIN64)' '#error Missing LoongArch64 COFF support' '#endif' |
+			"$ROSBE_LLVM_ROOT/bin/clang" --target=loongarch64-pc-windows-msvc -x c -c -o /dev/null - ||
+			fail "set -DREACTOS_CLANG_LLVM_MINGW_ROOT to a LiberNT LLVM build with LoongArch64 COFF support"
+	else
+		export PATH="$ROSBE_LLVM_ROOT/bin:$PATH"
+	fi
 
 	ROS_CMAKEOPTS=$ROS_CMAKEOPTS" -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=$ROSBE_LLVM_ROOT"
 else
+	[ "$ARCH" != "loongarch64" ] || fail "LoongArch64 UEFI requires LiberNT Clang"
 	TOOLCHAIN_FILE=toolchain-gcc.cmake
 	ROSBE_GCC_ROOT="$ROSBE_ROOT/mingw-gcc"
 	GCC_TRIPLET=$(gcc_triplet_for_arch "$ARCH")
@@ -773,16 +785,20 @@ if [ "$LNTCONFIG_OK" = "1" ]; then
 fi
 echo
 
-install_host_packages
-sync_glmark2_submodule
-sync_feeds
-verify_kdb_sources
-verify_arm64_sources
+if [ "$ARCH" != "loongarch64" ]; then
+	install_host_packages
+	sync_glmark2_submodule
+	sync_feeds
+	verify_kdb_sources
+	verify_arm64_sources
+fi
 
 cd "$BUILD_DIR" || exit 1
 
-rm -rf CMakeFiles host-tools/CMakeFiles
-rm -f CMakeCache.txt host-tools/CMakeCache.txt
+if [ "$ARCH" != "loongarch64" ]; then
+	rm -rf CMakeFiles host-tools/CMakeFiles
+	rm -f CMakeCache.txt host-tools/CMakeCache.txt
+fi
 
 # Do not let host package-manager flags leak into target compiler/linker search
 # paths. Target-specific options should be passed through CMake arguments.
@@ -800,7 +816,7 @@ if [ $? -ne 0 ]; then
 	exit 1
 fi
 
-if [ "$USE_CLANG" -eq 1 ]; then
+if [ "$USE_CLANG" -eq 1 ] && [ "$ARCH" != "loongarch64" ]; then
 	"$REACTOS_SOURCE_DIR/sdk/tools/cxx-runtime/build-cxx-runtime.py" --reactos-build "$BUILD_DIR"
 	if [ $? -ne 0 ]; then
 		echo "An error occurred while building the LLVM runtimes"
@@ -816,6 +832,11 @@ fi
 
 echo "========================================"
 echo "Configure script complete."
-echo "Build the boot CD with:"
-printf '  cd %s && %s bootcd\n' "$BUILD_HINT_PATH" "$BUILD_TOOL"
+if [ "$ARCH" = "loongarch64" ]; then
+	echo "Build the LoongArch64 kernel test disk"
+	printf '  cd %s && CCACHE_DISABLE=1 %s liberntimg\n' "$BUILD_HINT_PATH" "$BUILD_TOOL"
+else
+	echo "Build the boot CD with:"
+	printf '  cd %s && %s bootcd\n' "$BUILD_HINT_PATH" "$BUILD_TOOL"
+fi
 echo "========================================"

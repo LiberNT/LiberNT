@@ -29,6 +29,8 @@ static const ULONG BaseArray[] = {0, 0x09000000};
 #elif defined(_M_RISCV64)
 /* RISC-V platforms do not have an architecture-defined legacy COM address. */
 static const ULONG BaseArray[] = {0};
+#elif defined(_M_LOONGARCH64)
+static const ULONG BaseArray[] = {0};
 #else
 #error Unknown architecture
 #endif

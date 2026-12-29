@@ -986,6 +986,28 @@ BaseInitializeContext(IN PCONTEXT Context,
     }
 
     Context->ContextFlags = CONTEXT_FULL;
+#elif defined(_M_LOONGARCH64)
+    DPRINT("BaseInitializeContext: %p\n", Context);
+    ASSERT(((ULONG_PTR)StackAddress & 15) == 0);
+
+    RtlZeroMemory(Context, sizeof(*Context));
+
+    Context->A0 = (ULONG_PTR)StartAddress;
+    Context->A1 = (ULONG_PTR)Parameter;
+    Context->Sp = (ULONG_PTR)StackAddress;
+    Context->Ra = (ULONG_PTR)ExitThread;
+
+    if (ContextType == 2)
+    {
+        Context->Pc = (ULONG_PTR)BaseFiberStartup;
+    }
+    else
+    {
+        Context->Pc = (ULONG_PTR)RtlUserThreadStart;
+        Context->Ra = 0;
+    }
+
+    Context->ContextFlags = CONTEXT_FULL;
 #elif defined(_M_PPC)
     {
         /* Windows NT PowerPC function pointers address {code, TOC}

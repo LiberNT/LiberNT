@@ -30,6 +30,34 @@ _Thread_local ULONG MachineCpu;
 #define HW_TABLE_WRITE_OK(p) 1
 #define HW_SPLIT_ROOTS     1
 #define HW_BREAK_SENSITIVE (0x0000FFFFFFFFF000ULL | (7ULL << 2) | (3ULL << 8) | (1ULL << 11) | 2ULL)
+#elif defined(MACHINE_LOONGARCH64)
+#define HW_VALID(p)        (((p) & 1) != 0)
+#define HW_IS_TABLE(p, l)  ((l) != 0 && (p) && !((p) & ~0x0000FFFFFFFFF000ULL))
+#define HW_PATH_VALID(p,l) (HW_VALID(p) || HW_IS_TABLE(p, l))
+#define HW_IS_LEAF(p, l)   ((l) == 0 || ((p) & (1ULL << 6)) != 0)
+#define HW_FRAME(p)        (((p) & 0x0000FFFFFFFFF000ULL) >> 12)
+#define HW_LEAF_FRAME(p,l) (HW_FRAME(p) & ~((ULONG64)((l) != 0)))
+#define HW_USER(p)         (((p) & 12) == 12)
+#define HW_READ_OK(p)      (((p) & (1ULL << 61)) == 0)
+#define HW_WRITE_OK(p)     (((p) & 2) != 0)
+#define HW_EXEC_OK(p, u)   (((p) & (1ULL << 62)) == 0)
+#define HW_ACCESSED(p)     HW_VALID(p)
+#define HW_SET_ACCESSED(p) (p)
+#define HW_CAN_AUTO_DIRTY(p) 0
+#define HW_SET_DIRTY(p)    (p)
+#define HW_TABLE_USER_OK(p) 1
+#define HW_TABLE_WRITE_OK(p) 1
+#define HW_SPLIT_ROOTS     1
+#define HW_BREAK_SENSITIVE 0ULL
+
+BOOLEAN
+MiArchTranslateWindow(ULONG64 Address, PULONG64 Physical, PMI_PTE Leaf)
+{
+    UNREFERENCED_PARAMETER(Address);
+    UNREFERENCED_PARAMETER(Physical);
+    UNREFERENCED_PARAMETER(Leaf);
+    return FALSE;
+}
 #elif defined(MACHINE_AMD64)
 #define HW_VALID(p)        (((p) & 1) != 0)
 #define HW_IS_TABLE(p, l)  ((l) != 0 && ((p) & (1ULL << 7)) == 0)
@@ -81,6 +109,16 @@ _Thread_local ULONG MachineCpu;
 #define HW_L2_TABLE_BYTES  0x400u
 #else
 #error "select a machine personality"
+#endif
+
+#ifndef HW_PATH_VALID
+#define HW_PATH_VALID(p,l) HW_VALID(p)
+#endif
+#ifndef HW_LEAF_FRAME
+#define HW_LEAF_FRAME(p,l) HW_FRAME(p)
+#endif
+#ifndef HW_READ_OK
+#define HW_READ_OK(p) 1
 #endif
 
 void
@@ -538,7 +576,7 @@ MachineWalk(PMACHINE Machine, ULONG64 Root, ULONG64 VirtualAddress, PBOOLEAN Tab
         PMI_PTE Slot = (PMI_PTE)MachineFrame(Machine, Frame) + Index;
         MI_PTE Entry = __atomic_load_n(Slot, __ATOMIC_SEQ_CST);
 
-        if (!HW_VALID(Entry))
+        if (!HW_PATH_VALID(Entry, Level))
             return (Level == 0) ? Slot : NULL;
 
         if (HW_IS_LEAF(Entry, Level))
@@ -571,7 +609,7 @@ MachineProbe(PMACHINE Machine, ULONG Cpu, ULONG64 VirtualAddress, PULONG64 Frame
     if (LeafPte != NULL)
         *LeafPte = Entry;
     if (Frame != NULL)
-        *Frame = HW_VALID(Entry) ? HW_FRAME(Entry) + (LeafLevel ? ((VirtualAddress >> PAGE_SHIFT) &
+        *Frame = HW_VALID(Entry) ? HW_LEAF_FRAME(Entry, LeafLevel) + (LeafLevel ? ((VirtualAddress >> PAGE_SHIFT) &
             ((1ULL << (MiArchDescribe()->Level[LeafLevel].Shift - PAGE_SHIFT)) - 1)) : 0) : 0;
 
     return Slot != NULL && HW_VALID(Entry);
@@ -592,7 +630,8 @@ MachineTranslate(PMACHINE Machine, ULONG Cpu, ULONG64 VirtualAddress, MACHINE_AC
     MI_PTE Entry;
 
     if (!Machine->TlbDisabled && Tlb->Valid && Tlb->Vpn == Vpn && Tlb->Root == Root &&
-        (!UserMode || Tlb->User) && (Access != MachineWrite || Tlb->Writable) &&
+        (!UserMode || Tlb->User) && (Access != MachineRead || Tlb->Readable) &&
+        (Access != MachineWrite || Tlb->Writable) &&
         (Access != MachineExecute || Tlb->Executable))
     {
         __sync_fetch_and_add(&Machine->TlbHits, 1);
@@ -602,11 +641,11 @@ MachineTranslate(PMACHINE Machine, ULONG Cpu, ULONG64 VirtualAddress, MACHINE_AC
             Slot = MachineWalk(Machine, Root, VirtualAddress, &TableUser, &TableWrite, &LeafLevel);
             Entry = Slot ? __atomic_load_n(Slot, __ATOMIC_SEQ_CST) : 0;
 
-            ULONG64 CurrentFrame = HW_FRAME(Entry) + (LeafLevel ? (Vpn &
+            ULONG64 CurrentFrame = HW_LEAF_FRAME(Entry, LeafLevel) + (LeafLevel ? (Vpn &
                 ((1ULL << (Arch->Level[LeafLevel].Shift - PAGE_SHIFT)) - 1)) : 0);
 
             if (!HW_VALID(Entry) || CurrentFrame != Tlb->Frame ||
-                (Access == MachineWrite && !HW_WRITE_OK(Entry)))
+                (Access == MachineRead && !HW_READ_OK(Entry)) || (Access == MachineWrite && !HW_WRITE_OK(Entry)))
             {
                 __sync_fetch_and_add(&Machine->StaleTlbUses, 1);
             }
@@ -631,6 +670,8 @@ MachineTranslate(PMACHINE Machine, ULONG Cpu, ULONG64 VirtualAddress, MACHINE_AC
             return FALSE;
 
         if (UserMode && (!HW_USER(Entry) || !TableUser))
+            return FALSE;
+        if (Access == MachineRead && !HW_READ_OK(Entry))
             return FALSE;
         if (Access == MachineExecute && !HW_EXEC_OK(Entry, UserMode))
             return FALSE;
@@ -672,7 +713,7 @@ MachineTranslate(PMACHINE Machine, ULONG Cpu, ULONG64 VirtualAddress, MACHINE_AC
         }
     }
 
-    *Frame = HW_FRAME(Entry) + (LeafLevel ? ((VirtualAddress >> PAGE_SHIFT) &
+    *Frame = HW_LEAF_FRAME(Entry, LeafLevel) + (LeafLevel ? ((VirtualAddress >> PAGE_SHIFT) &
                                              ((1ULL << (Arch->Level[LeafLevel].Shift - PAGE_SHIFT)) - 1)) : 0);
 
     Tlb->Valid = FALSE;
@@ -680,6 +721,7 @@ MachineTranslate(PMACHINE Machine, ULONG Cpu, ULONG64 VirtualAddress, MACHINE_AC
     Tlb->Vpn = Vpn;
     Tlb->Frame = *Frame;
     Tlb->User = HW_USER(Entry) && TableUser;
+    Tlb->Readable = HW_READ_OK(Entry);
     Tlb->Writable = HW_WRITE_OK(Entry) && TableWrite;
     Tlb->Executable = HW_EXEC_OK(Entry, UserMode);
     Tlb->Valid = TRUE;

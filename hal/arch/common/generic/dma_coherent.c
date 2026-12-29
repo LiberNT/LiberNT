@@ -23,7 +23,7 @@ HalpCoherentGetScatterGatherList(PDMA_ADAPTER DmaAdapter, PDEVICE_OBJECT DeviceO
     PSCATTER_GATHER_LIST List;
     ULONG Pages, Remaining, Mapped, Count = 0;
     ULONG_PTR Offset;
-    PUCHAR Va = CurrentVa;
+    ULONG_PTR Va = (ULONG_PTR)CurrentVa;
     PHYSICAL_ADDRESS Address;
 
     if (!DmaAdapter || !DeviceObject || !Mdl || !Length || !ExecutionRoutine ||
@@ -47,7 +47,7 @@ HalpCoherentGetScatterGatherList(PDMA_ADAPTER DmaAdapter, PDEVICE_OBJECT DeviceO
     {
         Mapped = Remaining;
         Address = DmaAdapter->DmaOperations->MapTransfer(
-            DmaAdapter, Mdl, NULL, Va, &Mapped, WriteToDevice);
+            DmaAdapter, Mdl, NULL, (PVOID)Va, &Mapped, WriteToDevice);
         if (!Mapped)
         {
             ExFreePoolWithTag(List, HAL_DMA_SG_TAG);

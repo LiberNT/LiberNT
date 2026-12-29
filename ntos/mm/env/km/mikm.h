@@ -22,6 +22,47 @@ PVOID MiKmAllocatePaged(_In_ SIZE_T Bytes);
 VOID MiKmFree(_In_ PVOID Block);
 
 typedef KSPIN_LOCK MI_SPINLOCK, *PMI_SPINLOCK;
+#define MI_RAISE_TO_DISPATCH(i)         KeRaiseIrql(DISPATCH_LEVEL, (i))
+#define MI_RESTORE_IRQL(i)              KeLowerIrql(i)
+#define MI_SPIN_INIT(l)                 KeInitializeSpinLock(l)
+#define MI_SPIN_ACQUIRE(l, i)           KeAcquireSpinLock((l), (i))
+#define MI_SPIN_RELEASE(l, i)           KeReleaseSpinLock((l), (i))
+
+#define MI_CURRENT_CPU()                KeGetCurrentProcessorNumber()
+#define MI_ATOMIC_CAS32(v, n, o)        InterlockedCompareExchange((v), (n), (o))
+
+#ifdef MM_EARLY_BOOT
+#include <mm/env/km/bootlock.h>
+
+typedef struct _MI_BOOT_COUNTERS
+{
+    volatile LONG MmDemandZeroCount;
+    volatile LONG MmTransitionCount;
+    volatile LONG MmPageReadCount;
+    volatile LONG MmPageReadIoCount;
+    volatile LONG MmCopyOnWriteCount;
+    volatile LONG MmDirtyPagesWriteCount;
+    volatile LONG MmDirtyWriteIoCount;
+    volatile LONG MmMappedPagesWriteCount;
+    volatile LONG MmMappedWriteIoCount;
+} MI_BOOT_COUNTERS;
+extern MI_BOOT_COUNTERS MiBootCounters;
+
+typedef MI_BOOT_LOCK MI_MUTEX, *PMI_MUTEX;
+typedef MI_BOOT_LOCK MI_RWLOCK, *PMI_RWLOCK;
+#define MI_COUNT_EVENT(f, n)            ((VOID)InterlockedExchangeAdd(&MiBootCounters.f, (LONG)(n)))
+#define MI_FAULT_READ_AHEAD()           (MI_MAX_FILE_IO_PAGES - 1)
+#define MI_CAN_WAIT()                   FALSE
+#define MI_MUTEX_INIT(m)                MiBootLockInitialize(m)
+#define MI_MUTEX_ACQUIRE(m)             MiBootLockAcquire(m)
+#define MI_MUTEX_TRY_ACQUIRE(m)         MiBootLockTryAcquire(m)
+#define MI_MUTEX_RELEASE(m)             MiBootLockRelease(m)
+#define MI_RW_INIT(l)                   MiBootLockInitialize(l)
+#define MI_RW_ACQUIRE_SHARED(l)         MiBootLockAcquire(l)
+#define MI_RW_RELEASE_SHARED(l)         MiBootLockRelease(l)
+#define MI_RW_ACQUIRE_EXCLUSIVE(l)      MiBootLockAcquire(l)
+#define MI_RW_RELEASE_EXCLUSIVE(l)      MiBootLockRelease(l)
+#else
 typedef KGUARDED_MUTEX MI_MUTEX, *PMI_MUTEX;
 typedef struct _MI_RWLOCK
 {
@@ -63,15 +104,9 @@ MiKmAcquireExclusive(PMI_RWLOCK Lock)
     KeReleaseGuardedMutex(&Lock->Writers);
 }
 
-#define MI_CACHE_ALIGNED                DECLSPEC_CACHEALIGN
-#define MI_CURRENT_CPU()                KeGetCurrentProcessorNumber()
+#define MI_FAULT_READ_AHEAD()           (PsGetCurrentThread()->ReadClusterSize)
+#define MI_COUNT_EVENT(f, n)            ((VOID)InterlockedExchangeAdd(&KeGetCurrentPrcb()->f, (LONG)(n)))
 #define MI_CAN_WAIT()                   (KeGetCurrentIrql() <= APC_LEVEL)
-#define MI_ZERO_PAGE(p)                 KeZeroPages((p), PAGE_SIZE)
-#define MI_RAISE_TO_DISPATCH(i)         KeRaiseIrql(DISPATCH_LEVEL, (i))
-#define MI_RESTORE_IRQL(i)              KeLowerIrql(i)
-#define MI_SPIN_INIT(l)                 KeInitializeSpinLock(l)
-#define MI_SPIN_ACQUIRE(l, i)           KeAcquireSpinLock((l), (i))
-#define MI_SPIN_RELEASE(l, i)           KeReleaseSpinLock((l), (i))
 #define MI_MUTEX_INIT(m)                KeInitializeGuardedMutex(m)
 #define MI_MUTEX_ACQUIRE(m)             KeAcquireGuardedMutex(m)
 #define MI_MUTEX_TRY_ACQUIRE(m)         KeTryToAcquireGuardedMutex(m)
@@ -81,6 +116,10 @@ MiKmAcquireExclusive(PMI_RWLOCK Lock)
 #define MI_RW_RELEASE_SHARED(l)         do { ExReleasePushLockShared(&(l)->Readers); KeLeaveCriticalRegion(); } while (0)
 #define MI_RW_ACQUIRE_EXCLUSIVE(l)      MiKmAcquireExclusive(l)
 #define MI_RW_RELEASE_EXCLUSIVE(l)      do { ExReleasePushLockExclusive(&(l)->Readers); KeLeaveCriticalRegion(); } while (0)
+#endif
+
+#define MI_CACHE_ALIGNED                DECLSPEC_CACHEALIGN
+#define MI_ZERO_PAGE(p)                 KeZeroPages((p), PAGE_SIZE)
 #define MI_ALLOCATE(b)                  MiKmAllocate(b)
 #define MI_ALLOCATE_PAGED(b)            MiKmAllocatePaged(b)
 #define MI_FREE(p)                      MiKmFree(p)
@@ -93,7 +132,6 @@ MiKmAcquireExclusive(PMI_RWLOCK Lock)
                                          ReadAcquire64((const volatile LONG64 *)(v)) : \
                                          InterlockedCompareExchange64((volatile LONG64 *)(v), 0, 0))
 #define MI_ATOMIC_WRITE64(v, n)          ((VOID)InterlockedExchange64((v), (n)))
-#define MI_ATOMIC_CAS32(v, n, o)        InterlockedCompareExchange((v), (n), (o))
 #define MI_ATOMIC_OR8(v, m)             InterlockedOr8((volatile CHAR *)(v), (CHAR)(m))
 #define MI_ATOMIC_AND8(v, m)            InterlockedAnd8((volatile CHAR *)(v), (CHAR)(m))
 #define MI_ATOMIC_OR32(v, m)            InterlockedOr((volatile LONG *)(v), (LONG)(m))
@@ -106,5 +144,3 @@ MiKmAcquireExclusive(PMI_RWLOCK Lock)
 #define MI_WINDOW_SLOT(w, p)            (((ULONG64)(ULONG_PTR)(p) - (w)->Base) >> PAGE_SHIFT)
 #define MI_WINDOW_RELEASE(w, s)         ((VOID)0)
 #define MI_ASSERT(e)                    ASSERT(e)
-#define MI_FAULT_READ_AHEAD()           (PsGetCurrentThread()->ReadClusterSize)
-#define MI_COUNT_EVENT(f, n)            ((VOID)InterlockedExchangeAdd(&KeGetCurrentPrcb()->f, (LONG)(n)))

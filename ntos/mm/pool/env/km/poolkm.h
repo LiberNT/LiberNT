@@ -11,6 +11,21 @@
 
 #include <ntoskrnl.h>
 
+#ifdef MM_EARLY_BOOT
+typedef KSPIN_LOCK POOL_LOCK, *PPOOL_LOCK;
+
+FORCEINLINE
+VOID
+PoolLockInitialize(PPOOL_LOCK Lock, BOOLEAN Paged)
+{
+    ASSERT(!Paged);
+    UNREFERENCED_PARAMETER(Paged);
+    KeInitializeSpinLock(Lock);
+}
+
+#define PoolLockAcquire(Lock, OldIrql) KeAcquireSpinLock((Lock), (OldIrql))
+#define PoolLockRelease(Lock, OldIrql) KeReleaseSpinLock((Lock), (OldIrql))
+#else
 typedef struct _POOL_LOCK
 {
     KSPIN_LOCK Spin;
@@ -51,6 +66,8 @@ PoolLockRelease(PPOOL_LOCK Lock, KIRQL OldIrql)
     else
         KeReleaseSpinLock(&Lock->Spin, OldIrql);
 }
+
+#endif
 
 FORCEINLINE
 ULONG

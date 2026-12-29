@@ -142,6 +142,7 @@ elseif(ARCH STREQUAL "amd64")
         bitmap64.c
         byteswap.c
         dynfntbl.c
+        functionend.c
         amd64/except.c
         amd64/unwind.c
         amd64/stubs.c
@@ -182,6 +183,20 @@ elseif(ARCH STREQUAL "arm64")
         dynfntbl.c
         mem.c
         unwind2.c)
+elseif(ARCH STREQUAL "loongarch64")
+    list(REMOVE_ITEM SOURCE slist.c)
+    list(APPEND ASM_SOURCE
+        loongarch64/context.S
+        loongarch64/debug.S)
+    list(APPEND SOURCE
+        bitmap64.c
+        byteswap.c
+        dynfntbl.c
+        loongarch64/except.c
+        loongarch64/lookup.c
+        loongarch64/slist.c
+        loongarch64/unwind.c
+        mem.c)
 elseif(ARCH STREQUAL "riscv64")
     list(REMOVE_ITEM SOURCE slist.c)
     list(APPEND ASM_SOURCE
@@ -192,6 +207,7 @@ elseif(ARCH STREQUAL "riscv64")
         bitmap64.c
         byteswap.c
         dynfntbl.c
+        functionend.c
         mem.c
         riscv64/except.c
         riscv64/context.c

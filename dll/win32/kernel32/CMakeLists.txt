@@ -204,6 +204,11 @@ elseif(ARCH STREQUAL "ppc")
         client/ppc/emuwork.c
         client/ppc/fiber.c
         client/nounwind.c)
+elseif(ARCH STREQUAL "loongarch64")
+    list(APPEND SOURCE
+        client/ppc/emuwork.c
+        client/loongarch64/fiber.c
+        client/nounwind.c)
 endif()
 
 add_asm_files(kernel32_asm ${ASM_SOURCE})
