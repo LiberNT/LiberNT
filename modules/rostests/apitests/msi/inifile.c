@@ -12,6 +12,9 @@
 #include <msiquery.h>
 #include <strsafe.h>
 
+NTSYSAPI PVOID NTAPI RtlImageDirectoryEntryToData(PVOID, BOOLEAN, USHORT, PULONG);
+#include <apitest_iathook.h>
+
 #define LONG_VALUE "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
 #define PRODUCT_CODE L"{D82F6A41-3C95-4B7E-91D0-5EA8C7F31624}"
 
@@ -31,15 +34,22 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `Feature` (`Feature`, `Feature_Parent`, `Title`, `Description`, `Display`, `Level`, `Directory_`, `Attributes`) VALUES ('main', '', '', '', 0, 1, '', 0)",
     L"CREATE TABLE `Component` (`Component` CHAR(72) NOT NULL, `ComponentId` CHAR(38), `Directory_` CHAR(72) NOT NULL, `Attributes` SHORT NOT NULL, `Condition` CHAR(255), `KeyPath` CHAR(72) PRIMARY KEY `Component`)",
     L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('ini', '{93C1E5B8-6F04-4D7A-8E29-B1D5A0F76C01}', 'TARGETDIR', 0, '', '')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('nokey', '{93C1E5B8-6F04-4D7A-8E29-B1D5A0F76C02}', 'TARGETDIR', 0, 'NOKEY', '')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('skipped', '{93C1E5B8-6F04-4D7A-8E29-B1D5A0F76C03}', 'TARGETDIR', 0, 'SKIPPED', '')",
     L"CREATE TABLE `FeatureComponents` (`Feature_` CHAR(38) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Feature_`, `Component_`)",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'ini')",
-    L"CREATE TABLE `IniFile` (`IniFile` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `DirProperty` CHAR(72), `Section` CHAR(96) NOT NULL LOCALIZABLE, `Key` CHAR(128) NOT NULL LOCALIZABLE, `Value` CHAR(255) NOT NULL LOCALIZABLE, `Action` SHORT NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `IniFile`)",
+    L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'nokey')",
+    L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'skipped')",
+    L"CREATE TABLE `IniFile` (`IniFile` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `DirProperty` CHAR(72), `Section` CHAR(96) NOT NULL LOCALIZABLE, `Key` CHAR(128) LOCALIZABLE, `Value` CHAR(255) NOT NULL LOCALIZABLE, `Action` SHORT NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `IniFile`)",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('new1', 'new.ini', 'NEWDIR', 'first', 'one', 'value', 0, 'ini')",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('new2', 'new.ini', 'NEWDIR', 'first', 'two', 'value', 0, 'ini')",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('new3', 'new.ini', 'NEWDIR', 'second', 'one', 'value', 1, 'ini')",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('note', 'note.ini', 'TARGETDIR', 'first', 'one', 'value', 0, 'ini')",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('key', 'key.ini', 'TARGETDIR', 'first', 'one', 'value', 0, 'ini')",
+    L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('nokey', 'key.ini', 'TARGETDIR', 'first', '', 'value', 0, 'nokey')",
+    L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('skipped', 'key.ini', 'TARGETDIR', 'first', '', 'value', 1, 'skipped')",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('empty', 'empty.ini', 'TARGETDIR', 'first', 'one', 'value', 0, 'ini')",
+    L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('plain', 'plain.ini', 'TARGETDIR', 'first', 'one', 'value', 0, 'ini')",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('section', 'section.ini', 'TARGETDIR', 'first', 'one', 'value', 0, 'ini')",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('old', 'old.ini', 'TARGETDIR', 'first', 'one', 'value', 0, 'ini')",
     L"CREATE TABLE `RemoveIniFile` (`RemoveIniFile` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `DirProperty` CHAR(72), `Section` CHAR(96) NOT NULL LOCALIZABLE, `Key` CHAR(128) NOT NULL LOCALIZABLE, `Value` CHAR(255) LOCALIZABLE, `Action` SHORT NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `RemoveIniFile`)",
@@ -70,6 +80,22 @@ static const PCWSTR Tables[] =
 };
 
 static WCHAR Root[MAX_PATH];
+
+/* Allocation that fails in msi.dll, counted from the read of the old value of a file to its change */
+static struct
+{
+    PCWSTR Name;
+    UINT FailAt;
+    UINT Count;
+    BOOL Active;
+    BOOL Failed;
+} Memory;
+
+static DWORD (WINAPI *RealGetString)(PCWSTR, PCWSTR, PCWSTR, PWSTR, DWORD, PCWSTR);
+static BOOL (WINAPI *RealWriteString)(PCWSTR, PCWSTR, PCWSTR, PCWSTR);
+static void *(__cdecl *RealCalloc)(size_t, size_t);
+static void *(__cdecl *RealRealloc)(void *, size_t);
+static wchar_t *(__cdecl *RealDuplicate)(const wchar_t *);
 
 static BOOL
 Query(MSIHANDLE Database, PCWSTR Text)
@@ -139,6 +165,62 @@ WriteText(PCWSTR Name, PCSTR Text)
     return Result;
 }
 
+static BOOL
+FailNow(void)
+{
+    if (!Memory.Active || ++Memory.Count != Memory.FailAt)
+        return FALSE;
+    Memory.Active = FALSE;
+    Memory.Failed = TRUE;
+    return TRUE;
+}
+
+static void *__cdecl
+HookCalloc(size_t Count, size_t Size)
+{
+    return FailNow() ? NULL : RealCalloc(Count, Size);
+}
+
+static void *__cdecl
+HookRealloc(void *Block, size_t Size)
+{
+    return FailNow() ? NULL : RealRealloc(Block, Size);
+}
+
+static wchar_t *__cdecl
+HookDuplicate(const wchar_t *Text)
+{
+    return FailNow() ? NULL : RealDuplicate(Text);
+}
+
+static BOOL
+IsMemoryFile(PCWSTR Path)
+{
+    return Memory.Name && Path && lstrlenW(Path) > lstrlenW(Memory.Name) &&
+           !lstrcmpiW(Path + lstrlenW(Path) - lstrlenW(Memory.Name), Memory.Name);
+}
+
+static DWORD WINAPI
+HookGetString(PCWSTR Section, PCWSTR Key, PCWSTR Default, PWSTR Text, DWORD Size, PCWSTR Path)
+{
+    DWORD Result = RealGetString(Section, Key, Default, Text, Size, Path);
+
+    if (!Memory.Failed && IsMemoryFile(Path))
+        Memory.Active = TRUE;
+    return Result;
+}
+
+static BOOL WINAPI
+HookWriteString(PCWSTR Section, PCWSTR Key, PCWSTR Text, PCWSTR Path)
+{
+    if (IsMemoryFile(Path))
+    {
+        Memory.Active = FALSE;
+        Memory.Name = NULL;
+    }
+    return RealWriteString(Section, Key, Text, Path);
+}
+
 static void
 CheckText(PCSTR Step, PCWSTR Name, PCSTR Expected)
 {
@@ -158,11 +240,123 @@ CheckText(PCSTR Step, PCWSTR Name, PCSTR Expected)
     ok(Expected && !lstrcmpA(Text, Expected), "%s: %ls contains '%s'\n", Step, Name, Text);
 }
 
+static BOOL
+WriteFiles(void)
+{
+    DeleteFileW(InRoot(L"parent\\new\\new.ini"));
+    DeleteFileW(InRoot(L"note.ini"));
+    return WriteText(L"key.ini", "[first]\r\nkept=1\r\n") && WriteText(L"empty.ini", "[first]\r\nkept=1\r\none=\r\n") &&
+           WriteText(L"plain.ini", "[first]\r\none=plain\r\n") && WriteText(L"section.ini", "[empty]\r\n") &&
+           WriteText(L"old.ini", "[first]\r\none=1\r\n") &&
+           WriteText(L"last.ini", "[first]\r\none=" LONG_VALUE LONG_VALUE LONG_VALUE "\r\n") &&
+           WriteText(L"other.ini", "[first]\r\none=1\r\n[last]\r\nkept=1\r\n");
+}
+
+static void
+CheckFailedInstall(PCSTR Step)
+{
+    CheckText(Step, L"parent\\new\\new.ini", NULL);
+    CheckText(Step, L"note.ini", NULL);
+    CheckText(Step, L"key.ini", "[first]\r\nkept=1\r\n");
+    CheckText(Step, L"plain.ini", "[first]\r\none=plain\r\n");
+    CheckText(Step, L"section.ini", "[empty]\r\n");
+    CheckText(Step, L"old.ini", "[first]\r\none=1\r\n");
+    CheckText(Step, L"last.ini", "[first]\r\none=" LONG_VALUE LONG_VALUE LONG_VALUE "\r\n");
+}
+
+/* Fail each allocation that saves the old value of a file, one after the other */
+static void
+CheckMemory(PCWSTR Package, PCWSTR Name, BOOL Uninstall)
+{
+    CHAR Step[100];
+    UINT Error, FailAt;
+
+    for (FailAt = 1; FailAt < 20; FailAt++)
+    {
+        StringCchPrintfA(Step, _countof(Step), "%ls, %s, allocation %u", Name, Uninstall ? "uninstall" : "install", FailAt);
+        MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+        ok(WriteFiles(), "%s: cannot create the files\n", Step);
+        if (Uninstall)
+            ok_int(MsiInstallProductW(Package, NULL), ERROR_SUCCESS);
+
+        ZeroMemory(&Memory, sizeof(Memory));
+        Memory.FailAt = FailAt;
+        Memory.Name = Name;
+        if (Uninstall)
+            Error = MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+        else
+            Error = MsiInstallProductW(Package, NULL);
+        Memory.Name = NULL;
+        Memory.Active = FALSE;
+        if (!Memory.Failed)
+        {
+            ok(Error == ERROR_SUCCESS, "%s: error %u\n", Step, Error);
+            break;
+        }
+
+        ok(Error != ERROR_SUCCESS, "%s: no error\n", Step);
+        if (Uninstall)
+        {
+            CheckText(Step, L"parent\\new\\new.ini", "[second]\r\none=value\r\n[first]\r\ntwo=value\r\none=value\r\n");
+            CheckText(Step, L"note.ini", "[first]\r\none=value\r\n");
+            CheckText(Step, L"key.ini", "[first]\r\nkept=1\r\none=value\r\n");
+            CheckText(Step, L"plain.ini", "[first]\r\none=value\r\n");
+        }
+        else
+        {
+            CheckFailedInstall(Step);
+        }
+    }
+    ok(FailAt > 1 && FailAt < 20, "%ls: stopped at allocation %u\n", Name, FailAt);
+}
+
+static void
+TestMemory(PCWSTR Package)
+{
+    HMODULE Msi = GetModuleHandleW(L"msi.dll");
+
+    if (!is_reactos())
+    {
+        skip("Windows changes the files in another process\n");
+        return;
+    }
+    ok(RedirectIat(Msi, "kernel32.dll", "GetPrivateProfileStringW", (ULONG_PTR)HookGetString, (ULONG_PTR *)&RealGetString) &&
+       RedirectIat(Msi, "kernel32.dll", "WritePrivateProfileStringW", (ULONG_PTR)HookWriteString, (ULONG_PTR *)&RealWriteString) &&
+       RedirectIat(Msi, "msvcrt.dll", "calloc", (ULONG_PTR)HookCalloc, (ULONG_PTR *)&RealCalloc) &&
+       RedirectIat(Msi, "msvcrt.dll", "realloc", (ULONG_PTR)HookRealloc, (ULONG_PTR *)&RealRealloc) &&
+       RedirectIat(Msi, "msvcrt.dll", "_wcsdup", (ULONG_PTR)HookDuplicate, (ULONG_PTR *)&RealDuplicate),
+       "Cannot watch msi.dll\n");
+
+    /* LiberNT installs this row without a key and must be able to uninstall it, Windows does not install it */
+    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+    ok(WriteFiles(), "Cannot create the files\n");
+    ok_int(MsiInstallProductW(Package, L"SKIPPED=1"), ERROR_SUCCESS);
+    ok_int(MsiConfigureProductExW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT, L"SKIPPED=1"), ERROR_SUCCESS);
+    CheckText("skipped", L"key.ini", "[first]\r\nkept=1\r\n");
+
+    CheckMemory(Package, L"key.ini", FALSE);
+    CheckMemory(Package, L"plain.ini", FALSE);
+    CheckMemory(Package, L"last.ini", FALSE);
+    CheckMemory(Package, L"note.ini", TRUE);
+
+    if (RealGetString)
+        RestoreIat(Msi, "kernel32.dll", "GetPrivateProfileStringW", (ULONG_PTR)RealGetString);
+    if (RealWriteString)
+        RestoreIat(Msi, "kernel32.dll", "WritePrivateProfileStringW", (ULONG_PTR)RealWriteString);
+    if (RealCalloc)
+        RestoreIat(Msi, "msvcrt.dll", "calloc", (ULONG_PTR)RealCalloc);
+    if (RealRealloc)
+        RestoreIat(Msi, "msvcrt.dll", "realloc", (ULONG_PTR)RealRealloc);
+    if (RealDuplicate)
+        RestoreIat(Msi, "msvcrt.dll", "_wcsdup", (ULONG_PTR)RealDuplicate);
+}
+
 START_TEST(inifile)
 {
     static const PCWSTR Files[] =
     {
-        L"parent\\new\\new.ini", L"note.ini", L"key.ini", L"empty.ini", L"section.ini", L"old.ini", L"last.ini", L"other.ini", L"package.msi"
+        L"parent\\new\\new.ini", L"note.ini", L"key.ini", L"empty.ini", L"plain.ini", L"section.ini", L"old.ini", L"last.ini",
+        L"other.ini", L"package.msi"
     };
     static const PCWSTR Folders[] = { L"parent\\new", L"parent", L"" };
     WCHAR Package[MAX_PATH];
@@ -176,23 +370,20 @@ START_TEST(inifile)
     ok(CreatePackage(Package), "Cannot create the package\n");
     Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
     MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
-    ok(WriteText(L"key.ini", "[first]\r\nkept=1\r\n") && WriteText(L"empty.ini", "[first]\r\nkept=1\r\none=\r\n") &&
-       WriteText(L"section.ini", "[empty]\r\n") &&
-       WriteText(L"old.ini", "[first]\r\none=1\r\n") && WriteText(L"last.ini", "[first]\r\none=" LONG_VALUE LONG_VALUE LONG_VALUE "\r\n") &&
-       WriteText(L"other.ini", "[first]\r\none=1\r\n[last]\r\nkept=1\r\n"),
-       "Cannot create the files\n");
+    ok(WriteFiles(), "Cannot create the files\n");
 
     ok_int(MsiInstallProductW(Package, L"FAIL=1"), ERROR_INSTALL_FAILURE);
-    CheckText("failed", L"parent\\new\\new.ini", NULL);
-    CheckText("failed", L"note.ini", NULL);
-    CheckText("failed", L"key.ini", "[first]\r\nkept=1\r\n");
+    CheckFailedInstall("failed");
     /* Windows Installer does not put an empty value back */
     CheckText("failed", L"empty.ini", "[first]\r\nkept=1\r\n");
-    CheckText("failed", L"section.ini", "[empty]\r\n");
-    CheckText("failed", L"old.ini", "[first]\r\none=1\r\n");
-    CheckText("failed", L"last.ini", "[first]\r\none=" LONG_VALUE LONG_VALUE LONG_VALUE "\r\n");
     CheckText("failed", L"other.ini", "[last]\r\nkept=1\r\n[first]\r\none=1\r\n");
     MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+
+    /* A row without a key does not remove the whole section */
+    ok_int(MsiInstallProductW(Package, L"NOKEY=1"), ERROR_INSTALL_FAILURE);
+    CheckText("no key", L"key.ini", "[first]\r\nkept=1\r\n");
+    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+    ok(WriteFiles(), "Cannot create the files\n");
 
     ok_int(MsiInstallProductW(Package, NULL), ERROR_SUCCESS);
     CheckText("installed", L"parent\\new\\new.ini", "[first]\r\none=value\r\ntwo=value\r\n[second]\r\none=value\r\n");
@@ -217,6 +408,8 @@ START_TEST(inifile)
     CheckText("uninstall failed", L"parent\\new\\new.ini", "[second]\r\none=value\r\n[first]\r\ntwo=value\r\none=value\r\n");
     CheckText("uninstall failed", L"note.ini", "[first]\r\none=value\r\n");
     CheckText("uninstall failed", L"key.ini", "[first]\r\nkept=1\r\none=value\r\n");
+
+    TestMemory(Package);
 
     MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
     MsiSetInternalUI(Level, NULL);
