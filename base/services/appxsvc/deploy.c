@@ -699,6 +699,31 @@ EndRunning(
     }
 }
 
+static
+LONG
+FindFamily(
+    _In_ PCWSTR Sid,
+    _In_ PCWSTR Family,
+    _Out_ PBOOL Found)
+{
+    WCHAR Other[APPX_FAMILY_NAME_SIZE];
+    PAPPX_NAME_LIST Names;
+    ULONG Index;
+    LONG Error;
+
+    *Found = FALSE;
+    Error = AppxIndexListUser(Sid, &Names);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    for (Index = 0; Index < Names->Count && !*Found; Index++)
+    {
+        *Found = AppxNameFamily(Names->Names[Index], Other) &&
+                 CompareStringOrdinal(Family, -1, Other, -1, TRUE) == CSTR_EQUAL;
+    }
+    AppxIndexFree(Names);
+    return ERROR_SUCCESS;
+}
+
 /* An installed package can be registered over once none of its applications runs */
 static
 HRESULT
@@ -775,6 +800,13 @@ RegisterLocked(
     }
     if (Error == ERROR_SUCCESS)
         Error = FindInstalled(Deployment, Installed);
+    if (Error == ERROR_SUCCESS && !Installed[0])
+        Error = FindFamily(Deployment->Sid, Deployment->Family, &Found);
+    if (Error == ERROR_SUCCESS && !Installed[0] && Found)
+    {
+        return FAIL_SAME(ERROR_INSTALL_RESOLVE_DEPENDENCY_FAILED,
+                         L"The package %s cannot be registered next to another package of the same name.", Deployment->FullName);
+    }
     if (Error != ERROR_SUCCESS)
     {
         return FAIL(ERROR_INSTALL_REGISTRATION_FAILURE, HRESULT_FROM_WIN32(Error),
@@ -903,10 +935,8 @@ RemoveLocked(
     _Out_ HRESULT *Detail,
     _Inout_ PWSTR *Text)
 {
-    WCHAR Family[APPX_FAMILY_NAME_SIZE], Other[APPX_FAMILY_NAME_SIZE];
-    BOOL InUse = FALSE;
-    PAPPX_NAME_LIST Names;
-    ULONG Index;
+    WCHAR Family[APPX_FAMILY_NAME_SIZE];
+    BOOL InUse;
     LONG Error;
 
     if (!AppxIndexHasUser(Sid, FullName))
@@ -928,14 +958,8 @@ RemoveLocked(
     }
 
     if (!(Options & OPTION_PRESERVE_DATA) && AppxNameFamily(FullName, Family) &&
-        AppxIndexListUser(Sid, &Names) == ERROR_SUCCESS)
+        FindFamily(Sid, Family, &InUse) == ERROR_SUCCESS)
     {
-        for (Index = 0; Index < Names->Count && !InUse; Index++)
-        {
-            InUse = AppxNameFamily(Names->Names[Index], Other) &&
-                    CompareStringOrdinal(Family, -1, Other, -1, TRUE) == CSTR_EQUAL;
-        }
-        AppxIndexFree(Names);
         /* The package is gone by now, so a file that cannot be deleted stays behind and does not fail the removal */
         if (!InUse && FAILED(ChangeDataFolder(Token, Family, FALSE, NULL)))
             DbgPrint("AppXSvc: the data folder of %S was not deleted completely\n", Family);
