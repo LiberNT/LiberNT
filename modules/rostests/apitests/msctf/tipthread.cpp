@@ -20,7 +20,6 @@ struct THREAD_RESULT
     ULONG cActivateAfterFocus;
     ULONG cActivateAfterProfile;
     BOOL fOnThisManager;
-    ULONG cDeactivateAfterDone;
 };
 
 #define NO_COINIT 0xffffffff
@@ -82,7 +81,6 @@ static DWORD WINAPI SecondThread(LPVOID pv)
     Fixture_Done(&fixture);
     if (hwnd)
         DestroyWindow(hwnd);
-    pResult->cDeactivateAfterDone = g_pTip->cDeactivate;
     if (pResult->dwCoInit != NO_COINIT)
         CoUninitialize();
     return 0;
@@ -111,12 +109,12 @@ static void TestSecondThread(DWORD dwCoInit)
     trace("activations %lu after the window, %lu after the focus, %lu after the profile, deactivations %lu, "
           "apartment 0x%lx %d %d\n",
           result.cActivateAfterWindow, result.cActivateAfterFocus, result.cActivateAfterProfile,
-          result.cDeactivateAfterDone, result.hrApartment, result.AptType, result.AptQualifier);
+          g_pTip->cDeactivate, result.hrApartment, result.AptType, result.AptQualifier);
     ok(result.fFixture, "the thread has no thread manager\n");
     ok_long(result.cActivateAfterProfile, cActivate + 1);
     ok(result.fOnThisManager, "the text service was not activated on the thread's manager\n");
     ok(result.fOnThisThread, "the text service was not activated on the thread\n");
-    ok_long(result.cDeactivateAfterDone, cDeactivate + 1);
+    ok_long(g_pTip->cDeactivate, cDeactivate + 1);
     ok_hr(result.hrApartment, S_OK);
     ok_int(result.AptType, APTTYPE_STA);
     winetest_pop_context();
