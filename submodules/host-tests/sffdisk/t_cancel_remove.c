@@ -273,6 +273,40 @@ static VOID WaitRead(ULONG Index, NTSTATUS Expected)
     free(Read[Index]);
 }
 
+static VOID TestMissedDown(EXTENSION *Ext)
+{
+    PIRP System = HostAllocateIrp(2);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(System);
+
+    StartRead(1);
+    Requests = Completions = 0;
+    RequestStatus = STATUS_INSUFFICIENT_RESOURCES;
+    Stack->DeviceObject = &Disk;
+    Stack->MajorFunction = IRP_MJ_POWER;
+    Stack->MinorFunction = IRP_MN_SET_POWER;
+    Stack->Parameters.Power.Type = SystemPowerState;
+    Stack->Parameters.Power.State.SystemState = PowerSystemSleeping3;
+    HOST_CHECK(SffdiskPower(&Disk, System) == STATUS_PENDING);
+    Answer(STATUS_SUCCESS);
+    HOST_CHECK(Requests == 1 && !Completions && !LowerPower);
+    HOST_CHECK(Ext->OutstandingBusRequests == 1 && Ext->RemoveLock.Common.IoCount == 3);
+    ReleaseFirst = TRUE;
+    WaitRead(1, STATUS_SUCCESS);
+    HOST_CHECK(Completions == 2 && !LowerPower && System->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK(Ext->RemoveLock.Common.IoCount == 1);
+    free(System);
+
+    StartRead(2);
+    HOST_CHECK(Transfers == 1 && !Ext->OutstandingBusRequests);
+    DeviceSet(PowerDeviceD0);
+    Answer(STATUS_SUCCESS);
+    WaitRead(2, STATUS_SUCCESS);
+    HOST_CHECK(Transfers == 2 && Order[0] == 1 && Order[1] == 2);
+    HOST_CHECK(Ext->RemoveLock.Common.IoCount == 1);
+    Returned = Transfers = 0;
+    ReleaseFirst = FALSE;
+}
+
 static VOID TestDrain(EXTENSION *Ext)
 {
     Ext->Present = Ext->MediaPresent = TRUE;
@@ -280,6 +314,7 @@ static VOID TestDrain(EXTENSION *Ext)
     Ext->BytesPerSector = 512;
     Ext->RemoveLock.Common.Removed = FALSE;
     pthread_mutex_lock(&Gate);
+    TestMissedDown(Ext);
     StartRead(1);
     DeviceSet(PowerDeviceD3);
     HOST_CHECK(!LowerPower && Ext->OutstandingBusRequests == 1);
