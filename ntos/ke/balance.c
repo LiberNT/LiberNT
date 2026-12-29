@@ -99,18 +99,25 @@ KiFindStarvedThread(
 {
     PKI_READY_MARKS Marks = &KiReadyMarks[Prcb->Number];
     PLIST_ENTRY ListHead = &Prcb->DispatcherReadyListHead[Priority];
-    PLIST_ENTRY Entry;
+    PLIST_ENTRY Entry, Last, Next;
     PKTHREAD Thread;
     ULONG TickNow;
 
     ASSERT(Prcb->PrcbLock != 0);
     KiAssertReadyQueue(Prcb, Priority);
 
-    Entry = ListHead->Flink;
-    if (Marks->ScanNext != NULL)
+    /* Arrivals at either end belong to the next pass. */
+    if (Marks->ScanNext == NULL)
+    {
+        Entry = ListHead->Flink;
+        Last = ListHead->Blink;
+    }
+    else
     {
         ASSERT(Marks->ScanPriority == Priority);
         Entry = Marks->ScanNext;
+        Last = Marks->ScanLast;
+        ASSERT((Entry == ListHead) == (Last == NULL));
         ASSERT(Entry->Flink->Blink == Entry);
         ASSERT(Entry->Blink->Flink == Entry);
     }
@@ -119,8 +126,9 @@ KiFindStarvedThread(
     TickNow = KeTickCount.LowPart;
 
     /* A preempted thread goes back to the head with a fresh tick: the ones behind it may have waited longer */
-    for (; (Entry != ListHead) && (*Share != 0); Entry = Entry->Flink)
+    for (; (Entry != ListHead) && (*Share != 0); Entry = Next)
     {
+        Next = Entry == Last ? ListHead : Entry->Flink;
         (*Share)--;
         Thread = CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry);
         ASSERT(Thread->Priority == Priority);
@@ -128,7 +136,8 @@ KiFindStarvedThread(
         if ((Thread->State == Ready) &&
             ((TickNow - Thread->WaitTime) >= KI_STARVATION_TICKS))
         {
-            Marks->ScanNext = Entry->Flink;
+            Marks->ScanNext = Next;
+            Marks->ScanLast = Next == ListHead ? NULL : Last;
             Marks->ScanPriority = Priority;
             return Thread;
         }
@@ -137,10 +146,12 @@ KiFindStarvedThread(
     if (*Share != 0)
     {
         Marks->ScanNext = NULL;
+        Marks->ScanLast = NULL;
     }
     else
     {
         Marks->ScanNext = Entry;
+        Marks->ScanLast = Entry == ListHead ? NULL : Last;
         Marks->ScanPriority = Priority;
     }
 

@@ -502,6 +502,7 @@ typedef struct DECLSPEC_CACHEALIGN _KI_READY_MARKS
 
     /* First unexamined entry, or the list head at the end of a pass. Protected by the PRCB lock. */
     PLIST_ENTRY ScanNext;
+    PLIST_ENTRY ScanLast;
     KPRIORITY ScanPriority;
 
     KI_READY_PLACE Place;

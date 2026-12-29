@@ -1657,7 +1657,21 @@ KiReadyQueueRemove(
     if (Marks->ScanNext == &Thread->WaitListEntry)
     {
         ASSERT(Marks->ScanPriority == Priority);
-        Marks->ScanNext = Thread->WaitListEntry.Flink;
+        if (Marks->ScanLast == Marks->ScanNext)
+        {
+            Marks->ScanNext = &Prcb->DispatcherReadyListHead[Priority];
+            Marks->ScanLast = NULL;
+        }
+        else
+        {
+            Marks->ScanNext = Thread->WaitListEntry.Flink;
+        }
+    }
+    else if (Marks->ScanLast == &Thread->WaitListEntry)
+    {
+        ASSERT(Marks->ScanPriority == Priority);
+        ASSERT(Marks->ScanNext != NULL);
+        Marks->ScanLast = Thread->WaitListEntry.Blink;
     }
 
     if (RemoveEntryList(&Thread->WaitListEntry))
