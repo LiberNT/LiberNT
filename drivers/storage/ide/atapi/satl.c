@@ -361,11 +361,8 @@ AtaReqTerminateInvalidRange(
 {
     SCSI_SENSE_CODE SenseCode;
 
-    /*
-     * This normally should not happen and only used
-     * to aid in detecting bugs in the class drivers or software.
-     */
-    ASSERT(FALSE);
+    /* A range error is a normal device response, including in checked builds. */
+    Srb->DataTransferLength = 0;
 
     SenseCode.SrbStatus = SRB_STATUS_INVALID_REQUEST;
     SenseCode.SenseKey = SCSI_SENSE_ILLEGAL_REQUEST;
@@ -635,12 +632,18 @@ AtaReqScsiReadWrite(
     if (DevExt->Device.DeviceFlags & DEVICE_NCQ)
     {
         if (!AtaReqBuildNcqReadWriteTaskFile(DevExt, Request, Lba, SectorCount))
+        {
+            Request->DataTransferLength = 0;
             return AtaReqTerminateInvalidRange(Srb);
+        }
     }
     else
     {
         if (!AtaReqBuildLbaTaskFile(DevExt, Request, Lba, SectorCount))
+        {
+            Request->DataTransferLength = 0;
             return AtaReqTerminateInvalidRange(Srb);
+        }
 
         if (!(DevExt->Device.DeviceFlags & DEVICE_PIO_ONLY) &&
             !(SRB_GET_FLAGS(Srb) & SRB_FLAG_PIO_RETRY))
