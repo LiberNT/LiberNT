@@ -397,7 +397,11 @@ struct read_data
     struct task_header task_hdr;
     void *buffer;
     DWORD to_read;
+#ifdef __LIBERNT__
+    BOOL fill;
+#else
     DWORD *read;
+#endif
 };
 
 struct write_data
