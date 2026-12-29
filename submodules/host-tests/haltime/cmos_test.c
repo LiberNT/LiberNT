@@ -25,7 +25,7 @@
 #define INT_BCD(v) ((((v) / 10) << 4) | ((v) % 10))
 
 static UCHAR AlarmCmos[128];
-static USHORT Enabled, Control;
+static USHORT AlarmEnable, Control;
 static ULONG Writes, Flushes;
 static BOOLEAN Locked, RefuseEnable;
 static TIME_FIELDS Today = { 2026, 12, 12, 23, 59, 58, 0, 0 };
@@ -64,7 +64,7 @@ static ULONG
 ReadPort(ULONG_PTR Port)
 {
     if (Port == EVENT_ENABLE)
-        return Enabled;
+        return AlarmEnable;
     if (Port == EVENT_STATUS)
         return 0;
     HOST_CHECK(Port == EVENT_CONTROL);
@@ -76,7 +76,7 @@ WritePort(ULONG_PTR Port, ULONG Value)
 {
     ++Writes;
     if (Port == EVENT_ENABLE)
-        Enabled = (USHORT)(RefuseEnable ? Value & ~0x400 : Value);
+        AlarmEnable = (USHORT)(RefuseEnable ? Value & ~0x400 : Value);
     else if (Port == EVENT_CONTROL)
         Control = (USHORT)Value;
     else
@@ -105,7 +105,7 @@ static VOID
 End(VOID)
 {
     HalpSetWakeEnable(FALSE);
-    HOST_CHECK(Enabled == 0x120);
+    HOST_CHECK(AlarmEnable == 0x120);
     HOST_CHECK(AlarmCmos[RTC_REGISTER_B] == 0x52);
     HOST_CHECK(!Locked);
 }
@@ -128,7 +128,7 @@ main(void)
     HalpPm1aControl.Address = EVENT_CONTROL;
     Fadt->pm1_evt_len = 4;
     AlarmCmos[RTC_REGISTER_B] = 0x52;
-    Enabled = 0x120;
+    AlarmEnable = 0x120;
     HostSetInterruptTime(10000000);
 
     /* What the firmware says the clock can wake */
@@ -150,7 +150,7 @@ main(void)
     HOST_CHECK(Entered());
     HOST_CHECK(AlarmCmos[1] == 1 && AlarmCmos[3] == 0 && AlarmCmos[5] == 0);
     HOST_CHECK(AlarmCmos[RTC_REGISTER_B] == 0x22);
-    HOST_CHECK(Enabled == 0x520);
+    HOST_CHECK(AlarmEnable == 0x520);
     End();
 
     /* Without a wake timer the alarm stays as it was */
@@ -158,7 +158,7 @@ main(void)
     Control = 3;
     HOST_CHECK(HalpSleepEnterState(&State) == STATUS_SUCCESS);
     HOST_CHECK(Entered());
-    HOST_CHECK(Enabled == 0x120 && AlarmCmos[RTC_REGISTER_B] == 0x52);
+    HOST_CHECK(AlarmEnable == 0x120 && AlarmCmos[RTC_REGISTER_B] == 0x52);
 
     /* A day and more needs a day register */
     Begin(900000000000ULL);

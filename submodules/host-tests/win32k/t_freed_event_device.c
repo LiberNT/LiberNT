@@ -79,6 +79,8 @@ VOID NTAPI EngReleaseSemaphore(HSEMAPHORE Semaphore)
 static DEVICE_OBJECT NewDeviceObject;
 static FILE_OBJECT NewFile;
 static BOOL Registering;
+static ULONG FileReferences;
+static BOOL InUse;
 
 VOID NTAPI RtlAssert(PVOID Assertion, PVOID FileName, ULONG Line, PCHAR Message)
 {
@@ -88,11 +90,23 @@ VOID NTAPI RtlAssert(PVOID Assertion, PVOID FileName, ULONG Line, PCHAR Message)
 NTSTATUS NTAPI IoGetDeviceObjectPointer(PUNICODE_STRING Name, ACCESS_MASK Access, PFILE_OBJECT *File, PDEVICE_OBJECT *Device)
 {
     *File = &NewFile;
+    FileReferences++;
     *Device = &NewDeviceObject;
     return STATUS_SUCCESS;
 }
 
+LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object)
+{
+    if (Object == &NewFile)
+        FileReferences--;
+    return 1;
+}
+
+PUSER_SESSION FASTCALL UserGetCurrentSession(VOID) { return NULL; }
 BOOLEAN WddmHandOverIsActive(VOID) { return FALSE; }
+
+static NTSTATUS QueryStatus;
+static ULONG QueryMonitor, QuerySize;
 
 /* The request and its buffer stand for the driver that answers it */
 PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOID In, ULONG InSize, PVOID Out, ULONG OutSize,
@@ -101,15 +115,26 @@ PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOI
     static IRP Irp;
 
     HOST_CHECK(Device == &NewDeviceObject);
+    if (Code == IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR)
+    {
+        HOST_CHECK(OutSize == sizeof(ULONG));
+        *(PULONG)Out = QueryMonitor;
+        Iosb->Information = QuerySize;
+        return &Irp;
+    }
     if (Code == IOCTL_VIDEO_USE_DEVICE_IN_SESSION)
+    {
+        HOST_CHECK(FileReferences == 1);
+        InUse = ((PVIDEO_DEVICE_SESSION_STATUS)In)->bEnable != 0;
         ((PVIDEO_DEVICE_SESSION_STATUS)Out)->bSuccess = TRUE;
+    }
     else
         Named = ((PVIDEO_WIN32K_CALLBACKS)In)->PhysDisp;
     Iosb->Information = OutSize;
     return &Irp;
 }
 
-NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT Device, PIRP Irp) { return STATUS_SUCCESS; }
+NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT Device, PIRP Irp) { return QueryStatus; }
 
 PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag)
 {
@@ -147,6 +172,29 @@ static VOID CheckFreed(const char *Case)
         Changed += ((PUCHAR)Freed)[i] != FREED;
     HOST_CHECK_MSG(Changed == 0, "%s: %u bytes of the freed device changed", Case, Changed);
     Frees = 0;
+}
+
+/* A driver that does not know the query, or answers it with less, says nothing about the monitor */
+static VOID TestMonitorQuery(VOID)
+{
+    static const struct { NTSTATUS Status; ULONG Monitor, Size; BOOL Answers; } Cases[] =
+    {
+        { STATUS_SUCCESS, 1, sizeof(ULONG), TRUE },
+        { STATUS_SUCCESS, 0, sizeof(ULONG), TRUE },
+        { STATUS_SUCCESS, 0, 0, FALSE },
+        { STATUS_NOT_IMPLEMENTED, 0, sizeof(ULONG), FALSE },
+    };
+    static GRAPHICS_DEVICE Device;
+    ULONG i;
+
+    Device.DeviceObject = &NewDeviceObject;
+    for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
+    {
+        QueryStatus = Cases[i].Status;
+        QueryMonitor = Cases[i].Monitor;
+        QuerySize = Cases[i].Size;
+        HOST_CHECK_MSG(EngpAnswersMonitorQuery(&Device) == Cases[i].Answers, "monitor query %u: answered", i);
+    }
 }
 
 int main(void)
@@ -197,9 +245,13 @@ int main(void)
     EngpFreeGraphicsDevice(Last);
     HOST_CHECK(gpMonitorEventDevices == NULL);
 
+    gpDisplaySession = (PUSER_SESSION)&Desktop;
     Registering = TRUE;
     HOST_CHECK(EngpRegisterGraphicsDevice(&Name, &Drivers, &Name) == NULL);
     Registering = FALSE;
     HOST_CHECK_MSG(Named != NULL && gpMonitorEventDevices == NULL, "a device that was not registered can still be named");
+    HOST_CHECK_MSG(!InUse, "a device that was not registered stays with the session");
+    HOST_CHECK_MSG(FileReferences == 0, "%u references to the file of a device that was not registered", FileReferences);
+    TestMonitorQuery();
     return HOST_CHECK_DONE();
 }

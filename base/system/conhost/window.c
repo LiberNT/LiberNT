@@ -1746,7 +1746,17 @@ static void record_key_input( struct console *console, BOOL down, WPARAM wparam,
     if (wparam == VK_PACKET)
     {
         ir.Event.KeyEvent.wVirtualScanCode  = 0;
+#ifdef __LIBERNT__
+        {
+            MSG msg = { console->win, WM_KEYDOWN, wparam, lparam };
+
+            TranslateMessage( &msg );
+            if (PeekMessageW( &msg, console->win, WM_CHAR, WM_CHAR, PM_REMOVE ))
+                ir.Event.KeyEvent.uChar.UnicodeChar = msg.wParam;
+        }
+#else
         ir.Event.KeyEvent.uChar.UnicodeChar = HIWORD(lparam);
+#endif
         write_console_input( console, &ir, 1, TRUE );
         return;
     }
@@ -3404,7 +3414,11 @@ BOOL init_window( struct console *console )
     wndclass.hCursor       = LoadCursorW( 0, (const WCHAR *)IDC_ARROW );
     wndclass.hbrBackground = GetStockObject( BLACK_BRUSH );
     wndclass.lpszMenuName  = NULL;
+#ifdef __LIBERNT__
+    wndclass.lpszClassName = L"ConsoleWindowClass";
+#else
     wndclass.lpszClassName = L"WineConsoleClass";
+#endif
     RegisterClassW(&wndclass);
 
     if (!CreateWindowW( wndclass.lpszClassName, NULL,
@@ -3441,7 +3455,11 @@ void init_message_window( struct console *console )
     wndclass.hCursor       = 0;
     wndclass.hbrBackground = GetStockObject( BLACK_BRUSH );
     wndclass.lpszMenuName  = NULL;
+#ifdef __LIBERNT__
+    wndclass.lpszClassName = L"PseudoConsoleWindow";
+#else
     wndclass.lpszClassName = L"WineConsoleClass";
+#endif
     RegisterClassW(&wndclass);
 
     CreateWindowW( wndclass.lpszClassName, NULL,

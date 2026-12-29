@@ -465,6 +465,7 @@ LoadCallback::Release()
 STDMETHODIMP
 LoadCallback::OnStartBinding(DWORD Reserved, IBinding *Binding)
 {
+    m_Started = true;
     if (Binding)
         Binding->AddRef();
     if (m_Binding)

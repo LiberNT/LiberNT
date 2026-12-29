@@ -14,6 +14,7 @@
 /* INCLUDES */
 
 #include "afd.h"
+#include "connection.h"
 #include <mstcpip.h>
 
 #if DBG
@@ -1058,6 +1059,9 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY,
                                        Irp, 0 );
 
+    if (AfdCompleteDisconnectLocally(FCB, DisReq, IrpSp->Parameters.DeviceIoControl.InputBufferLength, &Status))
+        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+
     /* Send direction only */
     if ((DisReq->DisconnectType & AFD_DISCONNECT_SEND) &&
         !(DisReq->DisconnectType & AFD_DISCONNECT_RECV))
@@ -1474,6 +1478,9 @@ AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
         case IOCTL_AFD_TRANSMIT_FILE:
             return AfdTransmitFile(DeviceObject, Irp, IrpSp);
+
+        case IOCTL_AFD_TRANSMIT_PACKETS:
+            return AfdTransmitPackets(DeviceObject, Irp, IrpSp);
 
         case IOCTL_AFD_SEND_DATAGRAM:
             return AfdPacketSocketWriteData( DeviceObject, Irp, IrpSp );

@@ -298,6 +298,109 @@ DxgkpDisplayFormatSettingsPath(
 }
 
 static const WCHAR DxgkpDesktopSettingsName[] = L"Desktop";
+static const WCHAR DxgkpOutputOrdersValueName[] = L"OutputOrders";
+
+/* The key above the settings of the adapter's displays, which persists */
+static NTSTATUS
+DxgkpDisplayOpenAdapterSettings(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ACCESS_MASK Access,
+    _Out_ PHANDLE Key)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING KeyName;
+    WCHAR Path[256];
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    *Key = NULL;
+    if (Adapter->DeviceRegistryPath.Buffer == NULL)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    Status = RtlStringCchPrintfW(Path, RTL_NUMBER_OF(Path), L"%wZ\\Display", &Adapter->DeviceRegistryPath);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlInitUnicodeString(&KeyName, Path);
+    InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    return ZwCreateKey(Key, Access, &Attributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+}
+
+/* The first rebuild after the start gives each source the output it had, so that the settings of a display stay with its monitor */
+VOID
+DxgkDisplayLoadOutputOrders(
+    _Inout_ PDXGKRNL_ADAPTER Adapter)
+{
+    const ULONG Size = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(DXGK_HOTPLUG_SAVED_ORDERS);
+    PKEY_VALUE_PARTIAL_INFORMATION Info;
+    PDXGK_HOTPLUG_SAVED_ORDERS Saved;
+    UNICODE_STRING Name;
+    ULONG Length, Slot;
+    HANDLE Key;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter->SharedPrimaryMutex.OwnerThread == KeGetCurrentThread());
+    if (Adapter->OutputOrdersLoaded)
+        return;
+    Info = ExAllocatePoolWithTag(PagedPool, Size, TAG_DXGK_REGISTRY);
+    if (Info == NULL)
+        return;
+    Status = DxgkpDisplayOpenAdapterSettings(Adapter, KEY_QUERY_VALUE, &Key);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&Name, DxgkpOutputOrdersValueName);
+        Status = ZwQueryValueKey(Key, &Name, KeyValuePartialInformation, Info, Size, &Length);
+        ZwClose(Key);
+        /* After another failure the value may still be good, so it is read again with the next rebuild */
+        Adapter->OutputOrdersLoaded = NT_SUCCESS(Status) || Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_BUFFER_OVERFLOW;
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Saved = (PDXGK_HOTPLUG_SAVED_ORDERS)Info->Data;
+        if (Info->Type == REG_BINARY && DxgkHotPlugWorkCoreSavedOrdersValid(Saved, Info->DataLength))
+        {
+            for (Slot = RTL_NUMBER_OF(Adapter->OutputOrders); Slot-- != 0;)
+                DxgkHotPlugWorkCoreRememberOutputOrder(Saved->Orders, &Adapter->OutputOrders[Slot]);
+            RtlCopyMemory(Adapter->OutputOrders, Saved->Orders, sizeof(Adapter->OutputOrders));
+        }
+        else
+            DXGKRNL_WARN("DxgkDisplayLoadOutputOrders: adapter %p ignores its saved output orders\n", Adapter);
+    }
+    ExFreePoolWithTag(Info, TAG_DXGK_REGISTRY);
+}
+
+VOID
+DxgkDisplaySaveOutputOrders(
+    _Inout_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGK_HOTPLUG_SAVED_ORDERS Saved;
+    UNICODE_STRING Name;
+    HANDLE Key;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter->SharedPrimaryMutex.OwnerThread == KeGetCurrentThread());
+    if (!Adapter->OutputOrdersLoaded || !Adapter->OutputOrdersChanged)
+        return;
+    Saved = ExAllocatePoolWithTag(PagedPool, sizeof(*Saved), TAG_DXGK_REGISTRY);
+    if (Saved == NULL)
+        return;
+    Saved->Version = DXGK_HOTPLUG_SAVED_ORDERS_VERSION;
+    RtlCopyMemory(Saved->Orders, Adapter->OutputOrders, sizeof(Saved->Orders));
+    ASSERT(DxgkHotPlugWorkCoreSavedOrdersValid(Saved, sizeof(*Saved)));
+    Status = DxgkpDisplayOpenAdapterSettings(Adapter, KEY_SET_VALUE, &Key);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&Name, DxgkpOutputOrdersValueName);
+        Status = ZwSetValueKey(Key, &Name, 0, REG_BINARY, Saved, sizeof(*Saved));
+        ZwClose(Key);
+    }
+    /* A failed write is tried again with the next rebuild */
+    if (NT_SUCCESS(Status))
+        Adapter->OutputOrdersChanged = FALSE;
+    else
+        DXGKRNL_WARN("DxgkDisplaySaveOutputOrders: adapter %p, 0x%08lX\n", Adapter, Status);
+    ExFreePoolWithTag(Saved, TAG_DXGK_REGISTRY);
+}
 
 static NTSTATUS
 DxgkpDisplaySeedDesktopSettings(

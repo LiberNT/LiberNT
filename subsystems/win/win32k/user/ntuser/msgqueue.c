@@ -1319,7 +1319,7 @@ co_MsqDispatchOneSentMessage(
    /* Notify the sender. */
    if (Message->pkCompletionEvent != NULL)
    {
-      KeSetEvent(Message->pkCompletionEvent, EVENT_INCREMENT, FALSE);
+      KeSetEvent(Message->pkCompletionEvent, MESSAGE_QUEUE_INCREMENT, FALSE);
    }
 
    /* free the message */
@@ -2194,6 +2194,23 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
         (msg->message == WM_MBUTTONDOWN) ||
         (msg->message == WM_XBUTTONDOWN))
     {
+        PWND pwndActive = MessageQueue->spwndActive;
+
+        if (MessageQueue != gpqForeground && pwndActive && IntGetNonChildAncestor(pwndMsg) == pwndActive)
+        {
+            USER_REFERENCE_ENTRY Ref;
+
+            UserRefObjectCo(pwndActive, &Ref);
+            co_IntMouseActivateWindow(pwndActive);
+            UserDerefObjectCo(pwndActive);
+            pwndMsg = ValidateHwndNoErr(msg->hwnd);
+            if (pti->MessageQueue != MessageQueue || !pwndMsg || pwndMsg->head.pti->MessageQueue != MessageQueue)
+            {
+                *RemoveMessages = TRUE;
+                return FALSE;
+            }
+        }
+
         /* Send the WM_PARENTNOTIFY,
          * note that even for double/nonclient clicks
          * notification message is still WM_L/M/RBUTTONDOWN.
@@ -3216,7 +3233,7 @@ co_MsqReplyMessage( LRESULT lResult )
          UserDomainUnlockExclusive(DLT_QUEUE, bDom14);
       }
       if (Message->pkCompletionEvent != NULL)
-         KeSetEvent(Message->pkCompletionEvent, EVENT_INCREMENT, FALSE);
+         KeSetEvent(Message->pkCompletionEvent, MESSAGE_QUEUE_INCREMENT, FALSE);
    // See co_MsqDispatchOneSentMessage, change bits already accounted for and cleared and this msg is going away..
    }
    return TRUE;

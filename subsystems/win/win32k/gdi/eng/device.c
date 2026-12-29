@@ -1299,6 +1299,15 @@ EngpIsNewDisplay(
     return ulMonitor != 0;
 }
 
+BOOL
+EngpAnswersMonitorQuery(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG ulMonitor;
+
+    return EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor);
+}
+
 static
 BOOL
 EngpHasNoMonitor(
@@ -1858,6 +1867,8 @@ EngpRegisterGraphicsDevice(
         if (pGraphicsDevice->PhysDeviceHandle)
             ObDereferenceObject(pGraphicsDevice->PhysDeviceHandle);
         EngpEndMonitorEvents(pGraphicsDevice);
+        (VOID)EngpUseGraphicsDeviceInSession(pDeviceObject, FALSE);
+        ObDereferenceObject(pFileObject);
         ExFreePoolWithTag(pGraphicsDevice, GDITAG_GDEVICE);
         return NULL;
     }

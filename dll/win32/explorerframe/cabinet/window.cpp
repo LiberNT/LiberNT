@@ -735,6 +735,8 @@ void
 CCabinetWindow::ExtendFrame()
 {
     MARGINS margins = { 0, 0, ClientCaption() ? TabStripHeight() : 0, 0 };
+    CabinetPalette palette;
+    BOOL dark;
 
     if (m_Spec && ClientCaption())
     {
@@ -744,6 +746,9 @@ CCabinetWindow::ExtendFrame()
 
     SetPropW(m_hwnd, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1);
     DwmExtendFrameIntoClientArea(m_hwnd, &margins);
+    CabinetGetPalette(&palette);
+    dark = GetRValue(palette.Body) * 299 + GetGValue(palette.Body) * 587 + GetBValue(palette.Body) * 114 < 128000;
+    DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 }
 
 BOOL

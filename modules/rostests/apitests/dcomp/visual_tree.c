@@ -142,6 +142,17 @@ PumpPastAnimationEnd(
     }
 }
 
+static void
+ComposeFrame(void)
+{
+    HRESULT (WINAPI *Flush)(void) = (HRESULT (WINAPI *)(void))GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
+    HRESULT hr = E_NOTIMPL;
+
+    if (Flush && SUCCEEDED(hr = Flush()))
+        hr = Flush();
+    ok(hr == S_OK, "DwmFlush failed, hr %#lx\n", hr);
+}
+
 /* An animation's end state, waited for with a hang guard only. */
 static COLORREF
 WaitScreenColor(
@@ -598,6 +609,59 @@ START_TEST(visual_tree_transforms_clip_anim)
         ok(ColorNear(AnimStartPx, 0, 0, 240, 32), "Animated visual start pos should now be Blue, got %#lx\n", AnimStartPx);
         ok(ColorNear(JumpEndPx, 0, 255, 0, 32), "Animation end value should be shown, got %#lx\n", JumpEndPx);
         ok(ColorNear(JumpStartPx, 0, 0, 240, 32), "Animation held value should be gone, got %#lx\n", JumpStartPx);
+    }
+
+    /* 6. An offset leaves the animation of the other axis alone, running or ended, and a repeated animation ends on its end value */
+    {
+        IDCompositionAnimation *HoldAnim = NULL, *RepeatAnim = NULL;
+        COLORREF Pixel;
+
+        hr = IDCompositionDevice_CreateAnimation(Comp, &HoldAnim);
+        ok(hr == S_OK, "CreateAnimation failed, hr %#lx\n", hr);
+        hr = IDCompositionDevice_CreateAnimation(Comp, &RepeatAnim);
+        ok(hr == S_OK, "CreateAnimation failed, hr %#lx\n", hr);
+        if (HoldAnim && RepeatAnim)
+        {
+            IDCompositionVisual_SetOffsetY(VJump, 186.0f);
+            IDCompositionAnimation_AddCubic(HoldAnim, 0.0, 60.0f, 0.0f, 0.0f, 0.0f);
+            IDCompositionVisual_SetOffsetXAnimation(VAnim, HoldAnim);
+            hr = IDCompositionDevice_Commit(Comp);
+            ok(hr == S_OK, "Commit failed, hr %#lx\n", hr);
+            IDCompositionDevice_WaitForCommitCompletion(Comp);
+            ComposeFrame();
+            Pixel = ScreenPixel(Host, 160, 205);
+            ok(ColorNear(Pixel, 0, 255, 0, 32), "the ended animation lost its end value, got %#lx\n", Pixel);
+            Pixel = ScreenPixel(Host, 80, 150);
+            ok(ColorNear(Pixel, 0, 255, 0, 32), "the held value should be shown, got %#lx\n", Pixel);
+
+            IDCompositionVisual_SetOffsetY(VAnim, 131.0f);
+            IDCompositionAnimation_AddCubic(RepeatAnim, 0.0, 10.0f, 0.0f, 0.0f, 0.0f);
+            IDCompositionAnimation_AddRepeat(RepeatAnim, 0.05, 0.05);
+            IDCompositionAnimation_End(RepeatAnim, 0.10, 240.0f);
+            IDCompositionVisual_SetOffsetXAnimation(VJump, RepeatAnim);
+            hr = IDCompositionDevice_Commit(Comp);
+            ok(hr == S_OK, "Commit failed, hr %#lx\n", hr);
+            IDCompositionDevice_WaitForCommitCompletion(Comp);
+            QueryPerformanceCounter(&Consumed);
+            PumpPastAnimationEnd(&Consumed, 0.10);
+            ComposeFrame();
+            Pixel = ScreenPixel(Host, 80, 150);
+            ok(ColorNear(Pixel, 0, 255, 0, 32), "the running animation lost its value, got %#lx\n", Pixel);
+            Pixel = ScreenPixel(Host, 260, 205);
+            ok(ColorNear(Pixel, 0, 255, 0, 32), "the repeated animation misses its end value, got %#lx\n", Pixel);
+
+            IDCompositionVisual_SetOffsetX(VAnim, 100.0f);
+            hr = IDCompositionDevice_Commit(Comp);
+            ok(hr == S_OK, "Commit failed, hr %#lx\n", hr);
+            IDCompositionDevice_WaitForCommitCompletion(Comp);
+            ComposeFrame();
+            Pixel = ScreenPixel(Host, 130, 150);
+            ok(ColorNear(Pixel, 0, 255, 0, 32), "the static offset should replace the animation, got %#lx\n", Pixel);
+            Pixel = ScreenPixel(Host, 80, 150);
+            ok(ColorNear(Pixel, 0, 0, 240, 32), "the animation still runs, got %#lx\n", Pixel);
+        }
+        if (HoldAnim) IDCompositionAnimation_Release(HoldAnim);
+        if (RepeatAnim) IDCompositionAnimation_Release(RepeatAnim);
     }
 
     {

@@ -12,6 +12,7 @@ extern void func_FilesClassicChrome(void);
 extern void func_FilesDefaultChrome(void);
 extern void func_FilesCommands(void);
 extern void func_FilesComputer(void);
+extern void func_FilesDarkFrame(void);
 extern void func_FilesRows(void);
 extern void func_FilesFirstOpen(void);
 extern void func_FilesNavigationScroll(void);
@@ -60,6 +61,7 @@ extern void func_StartSearchPrefix(void);
 extern void func_StartUninstall(void);
 extern void func_DockRunningDots(void);
 extern void func_TaskPreview(void);
+extern void func_TaskbarAddTab(void);
 extern void func_TaskIconScale(void);
 extern void func_TaskIconWait(void);
 extern void func_TaskbarAutoHide(void);
@@ -87,6 +89,7 @@ const struct test winetest_testlist[] =
     { "FilesDefaultChrome", func_FilesDefaultChrome },
     { "FilesCommands", func_FilesCommands },
     { "FilesComputer", func_FilesComputer },
+    { "FilesDarkFrame", func_FilesDarkFrame },
     { "FilesRows", func_FilesRows },
     { "FilesFirstOpen", func_FilesFirstOpen },
     { "FilesNavigationScroll", func_FilesNavigationScroll },
@@ -135,6 +138,7 @@ const struct test winetest_testlist[] =
     { "StartUninstall", func_StartUninstall },
     { "DockRunningDots", func_DockRunningDots },
     { "TaskPreview", func_TaskPreview },
+    { "TaskbarAddTab", func_TaskbarAddTab },
     { "TaskIconScale", func_TaskIconScale },
     { "TaskIconWait", func_TaskIconWait },
     { "TaskbarAutoHide", func_TaskbarAutoHide },

@@ -24,6 +24,7 @@ extern void func_ListViewArrangeScroll(void);
 extern void func_ListViewFirstPaint(void);
 extern void func_ListViewFocusCues(void);
 extern void func_StatusBarHeight(void);
+extern void func_ListViewGroupCells(void);
 extern void func_ListViewGroups(void);
 extern void func_ListViewGroupOrder(void);
 extern void func_ListViewHeaderSync(void);
@@ -97,6 +98,7 @@ const struct test winetest_testlist[] =
     { "ListViewFirstPaint", func_ListViewFirstPaint },
     { "ListViewFocusCues", func_ListViewFocusCues },
     { "StatusBarHeight", func_StatusBarHeight },
+    { "ListViewGroupCells", func_ListViewGroupCells },
     { "ListViewGroups", func_ListViewGroups },
     { "ListViewGroupOrder", func_ListViewGroupOrder },
     { "ListViewHeaderSync", func_ListViewHeaderSync },

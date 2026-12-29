@@ -149,3 +149,5 @@ host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c DEFINES
     SOURCES "${oplock}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
 
 host_c_test(NAME ntfs.read_position SOURCE t_read_position.c COMPONENT ntoskrnl)
+
+host_c_test(NAME ntfs.rename_opens SOURCE t_rename_opens.c COMPONENT ntfs LIBS pthread)
