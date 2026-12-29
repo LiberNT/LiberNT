@@ -175,15 +175,15 @@ VOID NTAPI MmUnmapIoSpace(PVOID Address, SIZE_T Length)
     HOST_CHECK(Address != NULL && Length != 0);
 }
 
-static void MissWake(PDEVICE_OBJECT Object, BOOLEAN Stop)
+static void MissPower(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State, BOOLEAN Stop)
 {
     PINTELPMC_DEVICE_EXTENSION Device = Object->DeviceExtension;
     PIRP Irp;
 
     FailIssue = TRUE;
-    Irp = BeginSystem(Object, PowerSystemWorking);
+    Irp = BeginSystem(Object, State);
     FailIssue = FALSE;
-    HOST_CHECK(Passed && Requests == 1 && !Awake);
+    HOST_CHECK(Passed && Requests == 1 && Awake == (State != PowerSystemWorking));
     HOST_CHECK(HostQueuedWorkItems() == 1 && Irp->CurrentLocation == 2);
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 2);
     if (Stop)
@@ -195,13 +195,18 @@ static void MissWake(PDEVICE_OBJECT Object, BOOLEAN Stop)
         free(StopIrp);
     }
     HOST_CHECK(HostRunWorkItems() == 1 && !HostQueuedWorkItems());
-    HOST_CHECK(Requests == (Stop ? 1 : 2) && Awake == !Stop);
+    if (State == PowerSystemWorking)
+        HOST_CHECK(Requests == (Stop ? 1 : 2) && Awake == !Stop);
+    else
+        HOST_CHECK(Requests == 1);
     HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
     free(Irp);
 }
 
-static void Cycle(ULONG Flags, BOOLEAN Surprise, NTSTATUS WakeStatus, BOOLEAN Stop)
+typedef enum { NoStop, StopAtWake, StopAtSleep } STOP_POINT;
+
+static void Cycle(ULONG Flags, BOOLEAN Surprise, NTSTATUS WakeStatus, STOP_POINT Stop)
 {
     DRIVER_OBJECT Driver = {0}, Bus = {0};
     DEVICE_OBJECT Lower = {0};
@@ -234,9 +239,19 @@ static void Cycle(ULONG Flags, BOOLEAN Surprise, NTSTATUS WakeStatus, BOOLEAN St
     SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(!Device->SleepPrepared && *Ignore == 0x10 && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
     HOST_CHECK(Query(Object, &Info) == STATUS_SUCCESS && Info.LtrIgnore == 0x10);
+    MissPower(Object, PowerSystemSleeping3, FALSE);
+    HOST_CHECK(Device->SleepPrepared && Msr == 1);
+    Awake = FALSE;
+    *Ignore = 0;
+    Accesses = 0;
+    HOST_CHECK(Query(Object, &Info) == STATUS_DEVICE_NOT_READY && !Accesses);
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(Query(Object, &Info) == STATUS_SUCCESS && Info.LtrIgnore == 0x10);
+    HOST_CHECK(!Device->SleepPrepared && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
+    *Ignore = 0x10;
     SystemSet(Object, PowerSystemSleeping3);
     *Ignore = 0;
-    MissWake(Object, FALSE);
+    MissPower(Object, PowerSystemWorking, FALSE);
     HOST_CHECK(Query(Object, &Info) == STATUS_SUCCESS && Info.LtrIgnore == 0x10);
     HOST_CHECK(!Device->SleepPrepared && *Ignore == 0x10 && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
     SystemSet(Object, PowerSystemSleeping3);
@@ -261,11 +276,16 @@ static void Cycle(ULONG Flags, BOOLEAN Surprise, NTSTATUS WakeStatus, BOOLEAN St
     if (!Awake)
         HOST_CHECK(Query(Object, &Info) == STATUS_DEVICE_NOT_READY && !Accesses);
     Bus.MajorFunction[IRP_MJ_PNP] = Remove;
-    if (Stop)
+    if (Stop == StopAtSleep)
+    {
+        MissPower(Object, PowerSystemSleeping3, TRUE);
+        HOST_CHECK(!Accesses && !Device->SleepPrepared && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
+    }
+    if (Stop == StopAtWake)
     {
         SystemSet(Object, PowerSystemSleeping3);
         Accesses = 0;
-        MissWake(Object, TRUE);
+        MissPower(Object, PowerSystemWorking, TRUE);
         HOST_CHECK(!Accesses && !Device->SleepPrepared && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
     }
     if (Surprise)
@@ -290,12 +310,13 @@ int main(void)
 {
     for (ULONG Flags = 0; Flags <= DO_POWER_PAGABLE; Flags += DO_POWER_PAGABLE)
     {
-        Cycle(Flags, FALSE, STATUS_SUCCESS, FALSE);
-        Cycle(Flags, FALSE, STATUS_SUCCESS, TRUE);
-        Cycle(Flags, FALSE, STATUS_DEVICE_REMOVED, FALSE);
-        Cycle(Flags, TRUE, STATUS_DEVICE_REMOVED, FALSE);
-        Cycle(Flags, FALSE, STATUS_INSUFFICIENT_RESOURCES, FALSE);
-        Cycle(Flags, TRUE, STATUS_INSUFFICIENT_RESOURCES, FALSE);
+        Cycle(Flags, FALSE, STATUS_SUCCESS, NoStop);
+        Cycle(Flags, FALSE, STATUS_SUCCESS, StopAtWake);
+        Cycle(Flags, FALSE, STATUS_SUCCESS, StopAtSleep);
+        Cycle(Flags, FALSE, STATUS_DEVICE_REMOVED, NoStop);
+        Cycle(Flags, TRUE, STATUS_DEVICE_REMOVED, NoStop);
+        Cycle(Flags, FALSE, STATUS_INSUFFICIENT_RESOURCES, NoStop);
+        Cycle(Flags, TRUE, STATUS_INSUFFICIENT_RESOURCES, NoStop);
     }
     return HOST_CHECK_DONE();
 }
