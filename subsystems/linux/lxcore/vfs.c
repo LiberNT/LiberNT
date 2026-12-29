@@ -598,13 +598,6 @@ LxNtCreateNode(
 }
 
 static
-PLX_MOUNT
-LxMountFindLocked(
-    _In_ PLX_NS Ns,
-    _In_ PCSTR Path,
-    _Out_opt_ PCSTR *Relative);
-
-static
 BOOLEAN
 LxMountIsBelow(
     _In_ PLX_MOUNT Mount,
@@ -1437,7 +1430,6 @@ LxMountCoveredAmong(
     return FALSE;
 }
 
-static
 PLX_MOUNT
 LxMountFindLocked(
     _In_ PLX_NS Ns,
@@ -1452,6 +1444,7 @@ LxMountFindLocked(
     PLX_MOUNT Best = NULL;
     SIZE_T BestLength = 0;
 
+    ASSERT(Ns->Instance->Lock.Owner == KeGetCurrentThread());
     /* One pass picks out the few mounts the path can belong to; most differ from it within two characters */
     for (Entry = Ns->Mnt.Mounts.Flink; Complete && (Entry != &Ns->Mnt.Mounts); Entry = Entry->Flink)
     {
@@ -1555,6 +1548,10 @@ LxMountFindLocked(
         while (*Rest == '/')
             Rest++;
         *Relative = Rest;
+    }
+    else if (Relative != NULL)
+    {
+        *Relative = NULL;
     }
     return Best;
 }
@@ -1694,6 +1691,8 @@ LxMountAdd(
     PLX_MOUNT Existing, Mount = NULL;
     LONG Error;
 
+    if (!strcmp(FsType, "binfmt_misc") && !strcmp(Target, "/proc/sys/fs/binfmt_misc"))
+        return 0;
     Existing = LxMountFind(Ns, Target, &Relative);
     if ((Existing != NULL) && (Relative[0] == '\0') && (strcmp(Existing->FsType, FsType) == 0) &&
         (Existing->Kind != LxFsProc) && (Existing->Kind != LxFsCgroup) && (Existing->Magic != LX_MAGIC_SQUASHFS) &&

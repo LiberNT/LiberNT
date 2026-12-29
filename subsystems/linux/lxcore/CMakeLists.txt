@@ -18,6 +18,8 @@ list(APPEND SOURCE
     drm.c
     loop.c
     inet.c
+    interop.c
+    binfmt.c
     klog.c
     netlink.c
     mm.c
