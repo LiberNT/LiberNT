@@ -34,6 +34,20 @@ SetIdentify(_In_ USHORT Alignment)
     Extension.IdentifyDeviceData.BlockAlignment.AlignmentOfLogicalWithinPhysical = Alignment;
 }
 
+static ULONG
+AlignedBlock(_In_ PREAD_CAPACITY16_DATA Capacity)
+{
+    return ((ULONG)Capacity->LowestAlignedBlock_MSB << 8) | Capacity->LowestAlignedBlock_LSB;
+}
+
+static ULONG
+LowestAligned(_In_ ULONG Exponent, _In_ ULONG Alignment)
+{
+    ULONG Sectors = 1UL << Exponent;
+
+    return (Sectors - (Alignment % Sectors)) % Sectors;
+}
+
 static ATA_COMPLETION_ACTION
 CompleteReadCapacity16(_In_ UCHAR AllocationLength, _Out_ PATA_DEVICE_REQUEST Request, _Out_ PSCSI_REQUEST_BLOCK Srb, _Out_ PIRP Irp, _Out_ PMDL Mdl)
 {
@@ -79,6 +93,7 @@ int main(void)
     PREAD_CAPACITY16_DATA Capacity;
     PREAD_CAPACITY_DATA Capacity10;
     ATA_COMPLETION_ACTION Action;
+    ULONG Exponent, Index;
 
     /* Word 209 = 0x4000: a perfectly aligned 512e disk still reports the ratio */
     SetIdentify(0x4000);
@@ -122,6 +137,78 @@ int main(void)
     HOST_CHECK(Action == COMPLETE_IRP);
     HOST_CHECK(Capacity->LogicalPerPhysicalExponent == 0);
     HOST_CHECK(Capacity->LowestAlignedBlock_MSB == 0 && Capacity->LowestAlignedBlock_LSB == 0);
+
+    /* Word 106 ratio with word 209 unsupported: exponent from word 106, no alignment */
+    SetIdentify(0x4007);
+    Extension.IdentifyDeviceData.BlockAlignment.Word209Supported = 0;
+    Action = CompleteReadCapacity16(32, &Request, &Srb, &Irp, &Mdl);
+    Capacity = (PREAD_CAPACITY16_DATA)Data;
+    HOST_CHECK(Action == COMPLETE_IRP);
+    HOST_CHECK_MSG(Capacity->LogicalPerPhysicalExponent == 3,
+                   "a disk without word 209 reports exponent %u, not 3", (unsigned)Capacity->LogicalPerPhysicalExponent);
+    HOST_CHECK_MSG(AlignedBlock(Capacity) == 0,
+                   "a disk without word 209 reports lowest aligned block %lu, not 0", (unsigned long)AlignedBlock(Capacity));
+
+    /* Exponents 0 to 14 with alignments 0, 7, 8 and 9: the lowest aligned block fits the 14-bit field */
+    for (Exponent = 0; Exponent <= 14; Exponent++)
+    {
+        static const USHORT Alignments[] = { 0, 7, 8, 9 };
+
+        for (Index = 0; Index < 4; Index++)
+        {
+            ULONG Alignment = Alignments[Index];
+
+            SetIdentify(0x4000 | Alignments[Index]);
+            Extension.IdentifyDeviceData.PhysicalLogicalSectorSize.LogicalSectorsPerPhysicalSector = (UCHAR)Exponent;
+            Action = CompleteReadCapacity16(32, &Request, &Srb, &Irp, &Mdl);
+            Capacity = (PREAD_CAPACITY16_DATA)Data;
+            HOST_CHECK(Action == COMPLETE_IRP);
+            HOST_CHECK_MSG(Capacity->LogicalPerPhysicalExponent == Exponent,
+                           "exponent %lu alignment %lu reports exponent %u", (unsigned long)Exponent,
+                           (unsigned long)Alignment, (unsigned)Capacity->LogicalPerPhysicalExponent);
+            HOST_CHECK_MSG(AlignedBlock(Capacity) == LowestAligned(Exponent, Alignment),
+                           "exponent %lu alignment %lu reports lowest aligned block %lu, not %lu",
+                           (unsigned long)Exponent, (unsigned long)Alignment, (unsigned long)AlignedBlock(Capacity),
+                           (unsigned long)LowestAligned(Exponent, Alignment));
+        }
+    }
+
+    /* Exponent 15 with no alignment: the ratio is reported and the aligned block is 0 */
+    SetIdentify(0x4000);
+    Extension.IdentifyDeviceData.PhysicalLogicalSectorSize.LogicalSectorsPerPhysicalSector = 15;
+    Action = CompleteReadCapacity16(32, &Request, &Srb, &Irp, &Mdl);
+    Capacity = (PREAD_CAPACITY16_DATA)Data;
+    HOST_CHECK(Action == COMPLETE_IRP);
+    HOST_CHECK_MSG(Capacity->LogicalPerPhysicalExponent == 15,
+                   "exponent 15 reports exponent %u", (unsigned)Capacity->LogicalPerPhysicalExponent);
+    HOST_CHECK(AlignedBlock(Capacity) == 0);
+
+    /* Exponent 15 with alignment 7: the ratio is reported; the lowest aligned block does not fit the 14-bit field */
+    SetIdentify(0x4007);
+    Extension.IdentifyDeviceData.PhysicalLogicalSectorSize.LogicalSectorsPerPhysicalSector = 15;
+    Action = CompleteReadCapacity16(32, &Request, &Srb, &Irp, &Mdl);
+    Capacity = (PREAD_CAPACITY16_DATA)Data;
+    HOST_CHECK(Action == COMPLETE_IRP);
+    HOST_CHECK_MSG(Capacity->LogicalPerPhysicalExponent == 15,
+                   "exponent 15 with alignment reports exponent %u", (unsigned)Capacity->LogicalPerPhysicalExponent);
+
+    /* Invalid word 106 controls: no ratio, aligned block 0 */
+    SetIdentify(0x4007);
+    Extension.IdentifyDeviceData.PhysicalLogicalSectorSize.Reserved1 = 0;
+    Action = CompleteReadCapacity16(32, &Request, &Srb, &Irp, &Mdl);
+    Capacity = (PREAD_CAPACITY16_DATA)Data;
+    HOST_CHECK(Action == COMPLETE_IRP);
+    HOST_CHECK_MSG(Capacity->LogicalPerPhysicalExponent == 0,
+                   "an invalid word 106 reports exponent %u, not 0", (unsigned)Capacity->LogicalPerPhysicalExponent);
+    HOST_CHECK(AlignedBlock(Capacity) == 0);
+
+    SetIdentify(0x4007);
+    Extension.IdentifyDeviceData.PhysicalLogicalSectorSize.MultipleLogicalSectorsPerPhysicalSector = 0;
+    Action = CompleteReadCapacity16(32, &Request, &Srb, &Irp, &Mdl);
+    Capacity = (PREAD_CAPACITY16_DATA)Data;
+    HOST_CHECK(Action == COMPLETE_IRP);
+    HOST_CHECK(Capacity->LogicalPerPhysicalExponent == 0);
+    HOST_CHECK(AlignedBlock(Capacity) == 0);
 
     /* READ CAPACITY(10) is unchanged */
     SetIdentify(0x4000);
