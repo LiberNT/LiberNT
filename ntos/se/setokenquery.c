@@ -167,6 +167,66 @@ SepFindTokenQuestion(
     return NULL;
 }
 
+ULONG
+SepChangeableLength(
+    _In_opt_ PSID PrimaryGroup,
+    _In_opt_ PACL DefaultDacl)
+{
+    ULONG Length = 0;
+
+    if (PrimaryGroup != NULL) Length += RtlLengthSid(PrimaryGroup);
+    if (DefaultDacl != NULL) Length += DefaultDacl->AclSize;
+
+    return ALIGN_UP(Length, ULONG);
+}
+
+/* The two things a token keeps apart from the rest, because they can change */
+NTSTATUS
+SepWriteChangeablePart(
+    _Inout_ PTOKEN Token,
+    _In_opt_ PSID PrimaryGroup,
+    _In_opt_ PACL DefaultDacl)
+{
+    ULONG GroupLength = (PrimaryGroup != NULL) ? RtlLengthSid(PrimaryGroup) : 0;
+    ULONG Room = max(SepChangeableLength(PrimaryGroup, DefaultDacl), sizeof(ULONG));
+    PULONG Old = Token->DynamicPart;
+    PUCHAR New;
+
+    PAGED_CODE();
+
+    ASSERT(Token->DynamicAvailable == 0);
+    ASSERT((GroupLength % sizeof(ULONG)) == 0);
+
+    New = ExAllocatePoolWithTag(PagedPool, Room, TAG_SE);
+    if (New == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    RtlZeroMemory(New, Room);
+    if (PrimaryGroup != NULL) RtlCopyMemory(New, PrimaryGroup, GroupLength);
+    if (DefaultDacl != NULL) RtlCopyMemory(New + GroupLength, DefaultDacl, DefaultDacl->AclSize);
+
+    Token->DynamicPart = (PULONG)New;
+    Token->PrimaryGroup = (PrimaryGroup != NULL) ? (PSID)New : NULL;
+    Token->DefaultDacl = (DefaultDacl != NULL) ? (PACL)(New + GroupLength) : NULL;
+
+    if (Old != NULL) ExFreePoolWithTag(Old, TAG_SE);
+
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+SepReplaceChangeablePart(
+    _Inout_ PTOKEN Token,
+    _In_opt_ PSID PrimaryGroup,
+    _In_opt_ PACL DefaultDacl)
+{
+    ASSERT(ExIsResourceAcquiredExclusiveLite(Token->TokenLock));
+
+    if (SepChangeableLength(PrimaryGroup, DefaultDacl) > Token->DynamicCharged) return STATUS_ALLOTTED_SPACE_EXCEEDED;
+
+    return SepWriteChangeablePart(Token, PrimaryGroup, DefaultDacl);
+}
+
 /* The room an answer made of holders takes, headers and holders together */
 static
 ULONG
@@ -720,7 +780,7 @@ SepAnswerAboutToken(
             Answer->TokenType = Token->TokenType;
             Answer->ImpersonationLevel = Token->ImpersonationLevel;
             Answer->DynamicCharged = Token->DynamicCharged;
-            Answer->DynamicAvailable = Token->DynamicAvailable;
+            Answer->DynamicAvailable = Token->DynamicCharged - SepChangeableLength(Token->PrimaryGroup, Token->DefaultDacl);
             Answer->GroupCount = Token->UserAndGroupCount - 1;
             Answer->PrivilegeCount = SepCountPrivileges(Token->Privileges.Present);
             Answer->ModifiedId = Token->ModifiedId;
@@ -1716,8 +1776,6 @@ NtSetInformationToken(
 
         case TokenPrimaryGroup:
         {
-            ULONG Room;
-
             Named = ((PTOKEN_PRIMARY_GROUP)Given)->PrimaryGroup;
             if (Named == NULL || !RtlValidSid(Named))
             {
@@ -1740,19 +1798,7 @@ NtSetInformationToken(
                 break;
             }
 
-            Room = RtlLengthSid(Named);
-
-            Status = SepGrowChangeablePart(Token, Room);
-            if (!NT_SUCCESS(Status)) break;
-
-            RtlCopyMemory((PUCHAR)Token->DynamicPart + Token->DynamicCharged -
-                              Token->DynamicAvailable,
-                          Named,
-                          Room);
-            Token->PrimaryGroup = (PSID)((PUCHAR)Token->DynamicPart +
-                                         Token->DynamicCharged -
-                                         Token->DynamicAvailable);
-            Token->DynamicAvailable -= Room;
+            Status = SepReplaceChangeablePart(Token, Named, Token->DefaultDacl);
             break;
         }
 
@@ -1766,24 +1812,7 @@ NtSetInformationToken(
                 break;
             }
 
-            Status = SepGrowChangeablePart(Token,
-                                           (Dacl != NULL) ? Dacl->AclSize : 0);
-            if (!NT_SUCCESS(Status)) break;
-
-            if (Dacl == NULL)
-            {
-                Token->DefaultDacl = NULL;
-                break;
-            }
-
-            RtlCopyMemory((PUCHAR)Token->DynamicPart + Token->DynamicCharged -
-                              Token->DynamicAvailable,
-                          Dacl,
-                          Dacl->AclSize);
-            Token->DefaultDacl = (PACL)((PUCHAR)Token->DynamicPart +
-                                        Token->DynamicCharged -
-                                        Token->DynamicAvailable);
-            Token->DynamicAvailable -= Dacl->AclSize;
+            Status = SepReplaceChangeablePart(Token, Token->PrimaryGroup, Dacl);
             break;
         }
 

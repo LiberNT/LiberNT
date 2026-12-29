@@ -140,56 +140,6 @@ SepWriteSids(
     return Bodies;
 }
 
-/* The two things a token keeps apart from the rest, because they can change */
-static
-NTSTATUS
-SepWriteChangeablePart(
-    _Inout_ PTOKEN Token,
-    _In_opt_ PSID PrimaryGroup,
-    _In_opt_ PACL DefaultDacl,
-    _In_ ULONG Spare)
-{
-    ULONG GroupLength = (PrimaryGroup != NULL) ? RtlLengthSid(PrimaryGroup) : 0;
-    ULONG DaclLength = (DefaultDacl != NULL) ? DefaultDacl->AclSize : 0;
-    ULONG Room = ALIGN_UP(GroupLength + DaclLength + Spare, ULONG);
-    PUCHAR Where;
-
-    if (Room == 0) Room = sizeof(ULONG);
-
-    Token->DynamicPart = ExAllocatePoolWithTag(PagedPool, Room, TAG_SE);
-    if (Token->DynamicPart == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    RtlZeroMemory(Token->DynamicPart, Room);
-
-    Token->DynamicCharged = Room;
-    Token->DynamicAvailable = Room - GroupLength - DaclLength;
-
-    Where = (PUCHAR)Token->DynamicPart;
-
-    if (GroupLength != 0)
-    {
-        RtlCopyMemory(Where, PrimaryGroup, GroupLength);
-        Token->PrimaryGroup = (PSID)Where;
-        Where += GroupLength;
-    }
-    else
-    {
-        Token->PrimaryGroup = NULL;
-    }
-
-    if (DaclLength != 0)
-    {
-        RtlCopyMemory(Where, DefaultDacl, DaclLength);
-        Token->DefaultDacl = (PACL)Where;
-    }
-    else
-    {
-        Token->DefaultDacl = NULL;
-    }
-
-    return STATUS_SUCCESS;
-}
-
 VOID
 SepNoteTokenPrivilegeFlags(
     _Inout_ PTOKEN Token)
@@ -288,7 +238,7 @@ SepAssembleToken(
     _In_ const SEP_TOKEN_CONTENTS *Contents,
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ KPROCESSOR_MODE AccessMode,
-    _In_ ULONG ChangeableSpare,
+    _In_ ULONG DynamicCharged,
     _Out_ PTOKEN *NewToken)
 {
     ULONG Fixed;
@@ -369,10 +319,10 @@ SepAssembleToken(
 
     Token->Privileges = Contents->Privileges;
 
-    Status = SepWriteChangeablePart(Token,
-                                    Contents->PrimaryGroup,
-                                    Contents->DefaultDacl,
-                                    ChangeableSpare);
+    Token->DynamicCharged = DynamicCharged;
+    if (DynamicCharged == 0)
+        Token->DynamicCharged = max(SEP_DYNAMIC_CHARGE, SepChangeableLength(Contents->PrimaryGroup, Contents->DefaultDacl));
+    Status = SepWriteChangeablePart(Token, Contents->PrimaryGroup, Contents->DefaultDacl);
     if (NT_SUCCESS(Status)) Status = SepMakeTokenLock(Token);
     if (NT_SUCCESS(Status)) Status = SepMakeSecurityAttributes(Contents->SecurityAttributes, &Token->pSecurityAttributes);
 
@@ -545,7 +495,7 @@ SepCloneTokenForPackage(
     Status = SepAssembleToken(&Contents,
                               ObjectAttributes,
                               AccessMode,
-                              0,
+                              Token->DynamicCharged,
                               NewToken);
 
     if (NT_SUCCESS(Status) && KeepModifiedId) (*NewToken)->ModifiedId = Token->ModifiedId;
@@ -744,30 +694,6 @@ SepGetTokenIntegrityRid(
         return SECURITY_MANDATORY_MEDIUM_RID;
 
     return Label->SubAuthority[Label->SubAuthorityCount - 1];
-}
-
-/*
- * Makes more room for the two things a token may be told to change, keeping
- * what it already says in the new room.
- */
-NTSTATUS
-SepGrowChangeablePart(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Needed)
-{
-    PULONG Old = Token->DynamicPart;
-    PSID Group = Token->PrimaryGroup;
-    PACL Dacl = Token->DefaultDacl;
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    Status = SepWriteChangeablePart(Token, Group, Dacl, Needed);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    if (Old != NULL) ExFreePoolWithTag(Old, TAG_SE);
-
-    return STATUS_SUCCESS;
 }
 
 /*
@@ -1130,7 +1056,7 @@ SeFilterToken(
     Status = SepAssembleToken(&Contents,
                               NULL,
                               KernelMode,
-                              0,
+                              Token->DynamicCharged,
                               (PTOKEN *)FilteredToken);
 
     if (NT_SUCCESS(Status)) SepShareTokenEntries(Token, *FilteredToken, TRUE);
@@ -2228,36 +2154,20 @@ SepLowerToPackage(
         }
     }
 
-    Size = ((Old != NULL) ? Old->AclSize : sizeof(ACL)) +
-           FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) + RtlLengthSid(Package);
+    if (Old == NULL) return STATUS_SUCCESS;
+    if (Old->AceCount == 0) return STATUS_INVALID_PARAMETER;
+
+    Size = Old->AclSize + FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) + RtlLengthSid(Package);
     if (Size > MAXUSHORT) return STATUS_INVALID_ACL;
 
     Dacl = ExAllocatePoolWithTag(PagedPool, Size, TAG_SE);
     if (Dacl == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
-    if (Old != NULL)
-    {
-        RtlCopyMemory(Dacl, Old, Old->AclSize);
-        Dacl->AclSize = (USHORT)Size;
-        Status = STATUS_SUCCESS;
-    }
-    else
-    {
-        Status = RtlCreateAcl(Dacl, Size, ACL_REVISION);
-    }
+    RtlCopyMemory(Dacl, Old, Old->AclSize);
+    Dacl->AclSize = (USHORT)Size;
 
-    if (NT_SUCCESS(Status)) Status = RtlAddAccessAllowedAce(Dacl, ACL_REVISION, GENERIC_ALL, Package);
-    if (NT_SUCCESS(Status)) Status = SepGrowChangeablePart(Token, Size);
-
-    if (NT_SUCCESS(Status))
-    {
-        RtlCopyMemory((PUCHAR)Token->DynamicPart + Token->DynamicCharged - Token->DynamicAvailable,
-                      Dacl,
-                      Size);
-        Token->DefaultDacl = (PACL)((PUCHAR)Token->DynamicPart + Token->DynamicCharged -
-                                    Token->DynamicAvailable);
-        Token->DynamicAvailable -= Size;
-    }
+    Status = RtlAddAccessAllowedAce(Dacl, ACL_REVISION, GENERIC_ALL, Package);
+    if (NT_SUCCESS(Status)) Status = SepWriteChangeablePart(Token, Token->PrimaryGroup, Dacl);
 
     ExFreePoolWithTag(Dacl, TAG_SE);
     return Status;
