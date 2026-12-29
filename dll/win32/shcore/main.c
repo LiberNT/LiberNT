@@ -3128,6 +3128,28 @@ LSTATUS WINAPI SHRegGetValueFromHKCUHKLM(PCWSTR path, PCWSTR value, SRRF flags,
     return RegGetValueW(HKEY_LOCAL_MACHINE, path, value, flags, type, data, size);
 }
 
+#ifdef __LIBERNT__
+BOOL WINAPI SHRegGetBoolValueFromHKCUHKLM(PCWSTR path, PCWSTR value, BOOL default_value)
+{
+    const SRRF flags = SRRF_RT_REG_SZ | SRRF_RT_REG_DWORD | SRRF_RT_REG_BINARY | SRRF_RT_REG_QWORD;
+    union { ULONGLONG qw; WCHAR str[16]; } data = { 0 };
+    DWORD type, size = sizeof(data);
+
+    TRACE("%s %s %d\n", debugstr_w(path), debugstr_w(value), default_value);
+
+    if (SHRegGetValueFromHKCUHKLM(path, value, flags, &type, &data, &size) != ERROR_SUCCESS)
+        return default_value;
+
+    if (type != REG_SZ)
+        return data.qw != 0;
+
+    if (!lstrcmpiW(data.str, L"YES") || !lstrcmpiW(data.str, L"TRUE") || !lstrcmpW(data.str, L"1"))
+        return TRUE;
+    if (!lstrcmpiW(data.str, L"NO") || !lstrcmpiW(data.str, L"FALSE") || !lstrcmpW(data.str, L"0"))
+        return FALSE;
+    return default_value;
+}
+#else
 BOOL WINAPI SHRegGetBoolValueFromHKCUHKLM(PCWSTR path, PCWSTR value, BOOL default_value)
 {
     DWORD type, data, size = sizeof(data);
@@ -3142,6 +3164,7 @@ BOOL WINAPI SHRegGetBoolValueFromHKCUHKLM(PCWSTR path, PCWSTR value, BOOL defaul
 
     return data != 0;
 }
+#endif
 
 HRESULT WINAPI SHRegGetCLSIDKey(REFGUID guid, const WCHAR *subkey, BOOL user, BOOL create, HKEY *retkey)
 {
