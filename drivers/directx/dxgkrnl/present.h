@@ -216,6 +216,8 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
     BOOLEAN                         SourceIsSharedShadow;
     BOOLEAN                         DestinationIsSharedPrimary;
     BOOLEAN                         DestinationIsSharedShadow;
+    /* The caller held SharedSurfaceRundown for it. It gives it back while it waits. */
+    BOOLEAN                         UsesSharedSurface;
     /* A completed GPU producer has no CPU writes to clean on its source. */
     BOOLEAN                         SourceGpuOnly;
 
@@ -416,6 +418,11 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
      * queued worker owns one PresentQueueActiveCalls reference until exit. */
     volatile LONG                  VSyncWorkQueued;
     volatile LONG                  PendingVBlanks;
+    /* Asks the worker to go over the queue without a pulse. */
+    volatile LONG                  RunRequested;
+    /* A present of another program was dropped after it was accepted; the worker asks for a new frame. */
+    volatile LONG                  FrameWanted;
+    WORK_QUEUE_ITEM                VSyncWorkItem;
 
     /* Held by a cross-adapter compositor frame from admission until its copy is done. */
     DXGK_PRESENT_LIMIT_CORE        CrossAdapterLimit;
@@ -611,7 +618,8 @@ DxgkpEndSharedSurfaceMutationLocked(
 NTSTATUS
 DxgkpProcessPresentQueue(
     _In_ struct _DXGKRNL_ADAPTER          *Adapter,
-    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId);
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId,
+    _In_ ULONG64                           OwnPresentId);
 
 /* Multi-plane overlay support: see present.c. */
 BOOLEAN
