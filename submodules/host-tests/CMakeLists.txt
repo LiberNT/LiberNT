@@ -81,6 +81,7 @@ option(HOST_TEST_SFFDISK "Build native SD storage driver tests" ON)
 option(HOST_TEST_SDPORT "Build the SD port driver host tests" ON)
 option(HOST_TEST_NFS "Build native NFS redirector tests" ON)
 option(HOST_TEST_WIN32K "Build native win32k tests" ON)
+option(HOST_TEST_OPENGL32 "Build native OpenGL tests" ON)
 option(HOST_TEST_CLASSPNP "Build native storage class driver library tests" ON)
 option(HOST_TEST_PCIIDEX "Build native IDE controller driver tests" ON)
 option(HOST_TEST_SCSIPORT "Build native SCSI port driver tests" ON)
@@ -266,6 +267,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WIN32K)
     add_subdirectory(win32k)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_OPENGL32)
+    add_subdirectory(opengl32)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CLASSPNP)

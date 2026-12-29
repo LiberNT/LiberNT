@@ -1288,7 +1288,11 @@ static void make_context_current( TEB *teb, const struct opengl_funcs *funcs, HD
     else
     {
         const char *str = (const char *)funcs->p_glGetString( GL_EXTENSIONS );
+#ifdef __REACTOS__
+        size_t len;
+#else
         size_t len = strlen( str );
+#endif
         const char *p;
         char *ext;
         if (!str) str = "";
