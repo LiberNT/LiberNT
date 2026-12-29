@@ -309,6 +309,11 @@ static VOID Transition(PSERIAL_PORT Port, SYSTEM_POWER_STATE S, NTSTATUS Ask, NT
             HOST_CHECK(!Port->Engine.Enabled && Port->StoppedPower);
             HOST_CHECK(!SerialService(&Port->Engine));
             HOST_CHECK(!Port->Engine.Registers.Base[1] && !Port->Engine.Registers.Base[4]);
+            if (Wake)
+            {
+                Port->Engine.Registers.Base[1] = 0;
+                Port->Engine.Registers.Base[4] = 0;
+            }
             ResumePower(Result);
         }
         HOST_CHECK(HostCompletedIrps == Count + 1 && Device->IoStatus.Status == Result);
@@ -353,6 +358,19 @@ static VOID TestPower(PSERIAL_PORT Port)
     CHECK(Port->WakeWork != NULL);
     CheckBaud(Port);
     KeRaiseIrql(DISPATCH_LEVEL, &Old);
+    /* The UART can lose its register contents in S3 even without a D3 IRP. */
+    for (ULONG Miss = 0; Miss < 2; ++Miss)
+    {
+        Transition(Port, PowerSystemSleeping3, Miss ? STATUS_INSUFFICIENT_RESOURCES : STATUS_PENDING, STATUS_SUCCESS);
+        HOST_CHECK(!Port->Engine.Enabled && Port->StoppedPower && !HostQueuedWorkItems());
+        Transition(Port, PowerSystemWorking, STATUS_PENDING, STATUS_SUCCESS);
+        HOST_CHECK(Port->Engine.Enabled && !Port->StoppedPower && Reported == PowerDeviceD0);
+        HOST_CHECK(Port->Engine.Registers.Base[1] == 13);
+        HOST_CHECK(Port->Engine.Registers.Base[4] == 8);
+        KeLowerIrql(Old);
+        CheckBaud(Port);
+        KeRaiseIrql(DISPATCH_LEVEL, &Old);
+    }
     Transition(Port, PowerSystemSleeping3, STATUS_PENDING, STATUS_UNSUCCESSFUL);
     HOST_CHECK(Port->Engine.Enabled && !Port->StoppedPower);
     Transition(Port, PowerSystemSleeping3, STATUS_PENDING, STATUS_SUCCESS);
