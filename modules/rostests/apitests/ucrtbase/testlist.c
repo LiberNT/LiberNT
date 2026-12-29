@@ -103,6 +103,7 @@ extern void func_fenv_rounding(void);
 extern void func_math_edge(void);
 extern void func_math_edge2(void);
 extern void func_math_edge3(void);
+extern void func_matherr_calls(void);
 extern void func_startup_command_line(void);
 extern void func_runtime_app_type(void);
 extern void func_runtime_fmode(void);
@@ -596,6 +597,7 @@ const struct test winetest_testlist[] =
     { "math_edge", func_math_edge },
     { "math_edge2", func_math_edge2 },
     { "math_edge3", func_math_edge3 },
+    { "matherr_calls", func_matherr_calls },
     { "startup_command_line", func_startup_command_line },
     { "runtime_app_type", func_runtime_app_type },
     { "runtime_fmode", func_runtime_fmode },
