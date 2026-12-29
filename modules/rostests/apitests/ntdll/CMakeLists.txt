@@ -235,6 +235,7 @@ list(APPEND SOURCE
     NtSetInformationToken.c
     NtSetInformationTokenTcb.c
     LinkedToken.c
+    TokenPrivileges.c
     NtSetValueKey.c
     NtSetTimerEx.c
     NtSetVolumeInformationFile.c

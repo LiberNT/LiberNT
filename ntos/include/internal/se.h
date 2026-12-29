@@ -834,11 +834,6 @@ SepDropTokenGroup(
     _Inout_ PTOKEN Token,
     _In_ ULONG Index);
 
-VOID
-SepDropTokenPrivilege(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Index);
-
 ULONG
 NTAPI
 SepGetTokenIntegrityRid(
@@ -862,6 +857,39 @@ VOID
 SepNoteTokenPrivilegeFlags(
     _Inout_ PTOKEN Token);
 
+#define SEP_MAX_PRIVILEGE_ENTRIES 66
+#define SEP_PRIVILEGE_BIT(Privilege) (1ULL << (Privilege))
+
+/* Windows 11 looks at the low six bits alone when a privilege is adjusted or checked */
+FORCEINLINE
+ULONG64
+SepPrivilegeBit(
+    _In_ const LUID *Privilege)
+{
+    return SEP_PRIVILEGE_BIT(Privilege->LowPart & 63);
+}
+
+NTSTATUS
+SepPackPrivileges(
+    _In_reads_(Count) const LUID_AND_ATTRIBUTES *Privileges,
+    _In_ ULONG Count,
+    _Out_ PSEP_TOKEN_PRIVILEGES Packed);
+
+ULONG
+SepCountPrivileges(
+    _In_ ULONG64 Privileges);
+
+ULONG
+SepPrivilegeAttributes(
+    _In_ const SEP_TOKEN_PRIVILEGES *Privileges,
+    _In_ ULONG64 Bit);
+
+VOID
+SepListPrivileges(
+    _In_ const SEP_TOKEN_PRIVILEGES *Privileges,
+    _In_ ULONG64 Listed,
+    _Out_ PLUID_AND_ATTRIBUTES List);
+
 ULONG
 NTAPI
 SepQueryTokenFlags(
@@ -876,9 +904,8 @@ SepLimitGroups(
     _Inout_updates_(Count) PSID_AND_ATTRIBUTES Groups,
     _In_ ULONG Count);
 
-BOOLEAN
-SepLimitedTokenKeeps(
-    _In_ const LUID *Privilege,
+ULONG64
+SepLimitedTokenPrivileges(
     _In_ BOOLEAN LostGroup);
 
 BOOLEAN
