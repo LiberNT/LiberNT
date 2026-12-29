@@ -308,6 +308,7 @@ MountMgrCheckUnprocessedVolumes(IN PDEVICE_EXTENSION DeviceExtension,
 {
     PLIST_ENTRY NextEntry;
     PDEVICE_INFORMATION DeviceInformation;
+    NTSTATUS ArrivalStatus, Status = STATUS_SUCCESS;
     ULONG Count = 0;
 
     UNREFERENCED_PARAMETER(Irp);
@@ -328,9 +329,10 @@ MountMgrCheckUnprocessedVolumes(IN PDEVICE_EXTENSION DeviceExtension,
         DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
         MmpReleaseDeviceLock(DeviceExtension);
 
-        MountMgrMountedDeviceArrival(DeviceExtension,
-                                     &(DeviceInformation->SymbolicName),
-                                     DeviceInformation->ManuallyRegistered);
+        ArrivalStatus = MountMgrMountedDeviceArrival(DeviceExtension, &DeviceInformation->SymbolicName, DeviceInformation->ManuallyRegistered);
+        if (NT_SUCCESS(Status) && !NT_SUCCESS(ArrivalStatus))
+            Status = ArrivalStatus;
+
         /* Then, remove them dead information */
         MountMgrFreeDeadDeviceInfo(DeviceInformation);
 
@@ -338,7 +340,7 @@ MountMgrCheckUnprocessedVolumes(IN PDEVICE_EXTENSION DeviceExtension,
     }
 
     MmpReleaseDeviceLock(DeviceExtension);
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 /*
