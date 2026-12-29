@@ -327,6 +327,7 @@ extern void func_RtlCopyMemoryNonTemporal(void);
 extern void func_RtlEnumerateGenericTableLikeADirectory(void);
 extern void func_RtlSplayLinks(void);
 extern void func_RtlOrderedTable(void);
+extern void func_RtlUtfConversion(void);
 extern void func_RtlMemIoResource(void);
 extern void func_RtlMultipleAllocateHeap(void);
 extern void func_RtlNtPathNameToDosPathName(void);
@@ -738,6 +739,7 @@ const struct test winetest_testlist[] =
     { "RtlEnumerateGenericTableLikeADirectory", func_RtlEnumerateGenericTableLikeADirectory },
     { "RtlSplayLinks", func_RtlSplayLinks },
     { "RtlOrderedTable", func_RtlOrderedTable },
+    { "RtlUtfConversion", func_RtlUtfConversion },
     { "RtlMemIoResource", func_RtlMemIoResource },
     { "RtlMultipleAllocateHeap",        func_RtlMultipleAllocateHeap },
     { "RtlNtPathNameToDosPathName",     func_RtlNtPathNameToDosPathName },

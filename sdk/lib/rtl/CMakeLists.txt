@@ -39,7 +39,7 @@ list(APPEND SOURCE
     product.c
     runonce.c
     srw.c
-    utf8.c
+    utfconvert.c
     utf8string.c
     rtlextras.c
     waitaddr.c

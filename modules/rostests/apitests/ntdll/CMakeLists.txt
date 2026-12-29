@@ -339,6 +339,7 @@ list(APPEND SOURCE
     RtlEnumerateGenericTableLikeADirectory.c
     RtlSplayLinks.c
     RtlOrderedTable.c
+    RtlUtfConversion.c
     RtlIpv6StringToAddressEx.c
     RtlMemIoResource.c
     RtlMultipleAllocateHeap.c
