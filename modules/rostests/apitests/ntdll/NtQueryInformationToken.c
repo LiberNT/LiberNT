@@ -949,6 +949,9 @@ QueryTokenIsSandboxInert(
     ULONG IsTokenInert;
     ULONG BufferLength;
     HANDLE FilteredToken;
+    static SID SystemSid = {SID_REVISION, 1, {SECURITY_NT_AUTHORITY}, {SECURITY_LOCAL_SYSTEM_RID}};
+    UCHAR User[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    BOOLEAN System;
 
     /*
      * Query the sandbox inert token information,
@@ -980,15 +983,19 @@ QueryTokenIsSandboxInert(
 
     /*
      * Now do a query again, this time
-     * the token should be inert.
+     * the token should be inert, if this
+     * process runs as the system.
      */
+    Status = NtQueryInformationToken(Token, TokenUser, User, sizeof(User), &BufferLength);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    System = NT_SUCCESS(Status) && RtlEqualSid(((PTOKEN_USER)User)->User.Sid, &SystemSid);
     Status = NtQueryInformationToken(FilteredToken,
                                      TokenSandBoxInert,
                                      &IsTokenInert,
                                      sizeof(ULONG),
                                      &BufferLength);
     ok_ntstatus(Status, STATUS_SUCCESS);
-    ok(IsTokenInert == TRUE, "The token must be a sandbox inert one after filtering!\n");
+    ok(IsTokenInert == System, "Sandbox inert is %lu after filtering, system is %u\n", IsTokenInert, System);
 
     NtClose(FilteredToken);
 }
