@@ -131,7 +131,7 @@ namespace std {
 #      undef WCHAR_MAX
 #      define WCHAR_MAX 0xffff
 #    endif
-#    if defined (__GNUC__) && defined (__alpha__)
+#    if defined (__GNUC__) && defined (__alpha__) && !defined(_WIN32)
 /* Definition of WCHAR_MIN and MAX are wrong for alpha platform
  * as gcc consider wchar_t as an unsigned type but WCHAR_MIN is defined as
  * a negative value. Static assertion is here to check that a future alpha

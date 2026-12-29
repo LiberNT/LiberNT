@@ -811,7 +811,7 @@ typedef struct _KUSER_SHARED_DATA
 //
 // Win10 19H1+ writable alias of KUSER_SHARED_DATA; the canonical kernel VA is mapped read-only
 //
-extern NTSYSAPI struct _KUSER_SHARED_DATA *MmWriteableSharedUserData;
+EXTERN_C NTSYSAPI struct _KUSER_SHARED_DATA *MmWriteableSharedUserData;
 
 #ifdef NTOS_MODE_USER
 

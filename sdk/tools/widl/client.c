@@ -73,6 +73,11 @@ static void write_function_stub( const type_t *iface, const var_t *func,
     const var_t *handle_var = get_func_handle_var( iface, func, &explicit_fc, &implicit_fc );
     int has_ret = !is_void(retval->declspec.type);
 
+    if (target.cpu == CPU_ALPHA64 && !is_interpreted_func( iface, func ))
+        error( "Alpha64 RPC client function %s requires an unqualified non-interpreted stub\n", func->name );
+    if (target.cpu == CPU_ALPHA64 && has_ret && decl_indirect( retval->declspec.type ))
+        error( "Alpha64 RPC client function %s requires an unqualified aggregate return\n", func->name );
+
     if (is_interpreted_func( iface, func ))
     {
         write_client_func_decl( iface, func );

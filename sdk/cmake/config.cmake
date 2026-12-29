@@ -17,6 +17,8 @@ elseif(ARCH STREQUAL "arm64")
     set(OARCH "armv8-a" CACHE STRING
     "Generate instructions for this CPU type. Specify one of:
      armv8-a armv8.1-a armv8.2-a armv8.3-a armv8.4-a armv8.5-a armv8.6-a")
+elseif(ARCH STREQUAL "alpha")
+    set(OARCH "ev67" CACHE STRING "Minimum Alpha processor generation")
 elseif(ARCH STREQUAL "ppc")
     set(OARCH "604" CACHE STRING
     "Generate instructions for this CPU type. Specify one of:
@@ -33,6 +35,8 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
 elseif(ARCH STREQUAL "arm")
     set(TUNE "generic-armv7-a" CACHE STRING
     "Which CPU LiberNT should be optimized for.")
+elseif(ARCH STREQUAL "alpha")
+    set(TUNE "ev67" CACHE STRING "Alpha processor tuning")
 elseif(ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64")
     set(TUNE "generic" CACHE STRING
     "Which CPU LiberNT should be optimized for.")

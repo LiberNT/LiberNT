@@ -16,6 +16,13 @@ if(ARCH STREQUAL "arm64")
     # contain i386 assembly. Keep ARM64 on the dummy implementation.
     set(USE_PSEH3 0)
     set(USE_DUMMY_PSEH 1)
+elseif(ARCH STREQUAL "alpha")
+    set(USE_PSEH3 0)
+    set(USE_DUMMY_PSEH 0)
+    add_compile_options(-fno-trampolines -fno-omit-frame-pointer
+        -fno-shrink-wrap -fno-shrink-wrap-separate -fno-optimize-sibling-calls
+        -fno-reorder-blocks -fno-reorder-blocks-and-partition
+        -fno-crossjumping -fno-tree-tail-merge)
 elseif(NOT DEFINED USE_PSEH3)
     set(USE_PSEH3 1)
 endif()
@@ -181,7 +188,11 @@ if(WITH_DEBUG_SYMBOLS)
 endif()
 
 # Tuning
-add_compile_options(-march=${OARCH} -mtune=${TUNE})
+if(ARCH STREQUAL "alpha")
+    add_compile_options(-mcpu=${OARCH} -mtune=${TUNE})
+else()
+    add_compile_options(-march=${OARCH} -mtune=${TUNE})
+endif()
 
 # Warnings, errors
 if(DBG AND (NOT CMAKE_C_COMPILER_ID STREQUAL Clang))
@@ -287,6 +298,15 @@ elseif(ARCH STREQUAL "amd64")
     add_compile_options(-Wno-error)
 elseif(ARCH STREQUAL "arm64")
     add_compile_options(-fno-optimize-sibling-calls -fno-omit-frame-pointer -mstrict-align -mno-outline-atomics -flax-vector-conversions -Wno-error)
+elseif(ARCH STREQUAL "alpha")
+    add_compile_options(
+        -Wno-attributes
+        -Wno-error=unused-but-set-variable
+        -Wno-error=maybe-uninitialized
+        -Wno-error=constant-logical-operand
+        -Wno-error=tautological-compare
+        -Wno-error=unused-variable
+        -Wno-error=old-style-declaration)
 endif()
 
 # Other
@@ -383,7 +403,15 @@ endif()
 set(CMAKE_ASM_COMPILE_OBJECT "<CMAKE_ASM_COMPILER> ${_compress_debug_sections_flag} -x assembler-with-cpp -o <OBJECT> -I${LIBERNT_SOURCE_DIR}/sdk/include/asm -I${LIBERNT_BINARY_DIR}/sdk/include/asm ${_arm64_asm_compat_include} <INCLUDES> <FLAGS> <DEFINES> -D__ASM__ -c <SOURCE>")
 
 find_program(RCDEPS_PYTHON_EXECUTABLE NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-set(CMAKE_RC_COMPILE_OBJECT "<CMAKE_RC_COMPILER> -O coff <INCLUDES> <DEFINES> -DRC_INVOKED -D__WIN32__=1 -D__FLAT__=1 ${I18N_DEFS} <FLAGS> <SOURCE> <OBJECT>"
+if(ARCH STREQUAL "alpha")
+    set(_rc_target_flag "-F pe-alpha64-little")
+    if(ALPHA_KERNEL_NATIVE_PSEH)
+        add_compile_options($<$<COMPILE_LANGUAGE:C>:-DALPHA_NATIVE_PSEH_EXPERIMENT=1>)
+    endif()
+else()
+    set(_rc_target_flag "")
+endif()
+set(CMAKE_RC_COMPILE_OBJECT "<CMAKE_RC_COMPILER> ${_rc_target_flag} -O coff <INCLUDES> <DEFINES> -DRC_INVOKED -D__WIN32__=1 -D__FLAT__=1 ${I18N_DEFS} <FLAGS> <SOURCE> <OBJECT>"
     "\"${RCDEPS_PYTHON_EXECUTABLE}\" \"${LIBERNT_SOURCE_DIR}/sdk/tools/rcdeps.py\" <OBJECT> <SOURCE> <INCLUDES>")
 
 if (CMAKE_C_COMPILER_ID STREQUAL "Clang")
@@ -445,7 +473,11 @@ function(set_module_type_toolchain MODULE TYPE)
             set(TYPE "wdmdriver")
         endif()
 
-        target_link_options(${MODULE} PRIVATE -Wl,--exclude-all-symbols,-file-alignment=0x1000,-section-alignment=0x1000)
+        set(_kernel_section_alignment 0x1000)
+        if(ARCH STREQUAL "alpha")
+            set(_kernel_section_alignment 0x2000)
+        endif()
+        target_link_options(${MODULE} PRIVATE -Wl,--exclude-all-symbols,-file-alignment=0x1000,-section-alignment=${_kernel_section_alignment})
 
         if(${TYPE} STREQUAL "wdmdriver")
             target_link_options(${MODULE} PRIVATE "-Wl,--wdmdriver")
@@ -740,25 +772,46 @@ if(EXISTS "${_LIBGCC_EH_PATH}")
     target_link_libraries(libgcc_eh INTERFACE "${_LIBGCC_EH_PATH}")
 endif()
 
-add_library(libsupc++ STATIC IMPORTED GLOBAL)
 execute_process(COMMAND ${GXX_EXECUTABLE} -print-file-name=libsupc++.a OUTPUT_VARIABLE LIBSUPCXX_LOCATION)
 string(STRIP ${LIBSUPCXX_LOCATION} LIBSUPCXX_LOCATION)
-set_target_properties(libsupc++ PROPERTIES IMPORTED_LOCATION ${LIBSUPCXX_LOCATION})
+if(EXISTS "${LIBSUPCXX_LOCATION}")
+    add_library(libsupc++ STATIC IMPORTED GLOBAL)
+    set_target_properties(libsupc++ PROPERTIES IMPORTED_LOCATION ${LIBSUPCXX_LOCATION})
+else()
+    add_library(libsupc++ INTERFACE)
+    target_include_directories(libsupc++ INTERFACE ${REACTOS_SOURCE_DIR}/sdk/include/c++/stlport)
+    if(ARCH STREQUAL "alpha")
+        target_link_libraries(libsupc++ INTERFACE alpha_supcxx)
+    endif()
+endif()
 target_link_libraries(libsupc++ INTERFACE libgcc_eh libgcc stdc++compat)
 
-add_library(libmingwex STATIC IMPORTED)
 execute_process(COMMAND ${GXX_EXECUTABLE} -print-file-name=libmingwex.a OUTPUT_VARIABLE LIBMINGWEX_LOCATION)
 string(STRIP ${LIBMINGWEX_LOCATION} LIBMINGWEX_LOCATION)
-set_target_properties(libmingwex PROPERTIES IMPORTED_LOCATION ${LIBMINGWEX_LOCATION})
+if(EXISTS "${LIBMINGWEX_LOCATION}")
+    add_library(libmingwex STATIC IMPORTED)
+    set_target_properties(libmingwex PROPERTIES IMPORTED_LOCATION ${LIBMINGWEX_LOCATION})
+else()
+    add_library(libmingwex INTERFACE)
+endif()
 # libmingwex requires a CRT and imports from kernel32
 target_link_libraries(libmingwex INTERFACE libmsvcrt libkernel32)
 
-add_library(libstdc++ STATIC IMPORTED GLOBAL)
 execute_process(COMMAND ${GXX_EXECUTABLE} -print-file-name=libstdc++.a OUTPUT_VARIABLE LIBSTDCCXX_LOCATION)
 string(STRIP ${LIBSTDCCXX_LOCATION} LIBSTDCCXX_LOCATION)
-set_target_properties(libstdc++ PROPERTIES IMPORTED_LOCATION ${LIBSTDCCXX_LOCATION})
-# libstdc++ requires libsupc++ and mingwex provided by GCC
-target_link_libraries(libstdc++ INTERFACE libsupc++ libmingwex oldnames)
+if(EXISTS "${LIBSTDCCXX_LOCATION}")
+    add_library(libstdc++ STATIC IMPORTED GLOBAL)
+    set_target_properties(libstdc++ PROPERTIES IMPORTED_LOCATION ${LIBSTDCCXX_LOCATION})
+    # libstdc++ requires libsupc++ and mingwex provided by GCC
+    target_link_libraries(libstdc++ INTERFACE libsupc++ libmingwex oldnames)
+else()
+    add_library(libstdc++ INTERFACE)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-isystem${REACTOS_SOURCE_DIR}/sdk/include/c++/stlport>")
+    add_compile_definitions(
+        "$<$<COMPILE_LANGUAGE:CXX>:NATIVE_CPP_INCLUDE=${REACTOS_SOURCE_DIR}/sdk/include/c++>")
+    target_include_directories(libstdc++ INTERFACE ${REACTOS_SOURCE_DIR}/sdk/include/c++/stlport)
+    target_link_libraries(libstdc++ INTERFACE libsupc++ libmingwex oldnames)
+endif()
 # These match the CRT types used to build libstdc++ and enable our SAL annotations.
 target_compile_definitions(libstdc++ INTERFACE
     "$<$<COMPILE_LANGUAGE:CXX>:__LARGE_MBSTATE_T>"

@@ -297,7 +297,11 @@ C_ASSERT( (SYMCRYPT_ALIGN_VALUE & (SYMCRYPT_ALIGN_VALUE - 1 )) == 0 );
     #define SYMCRYPT_WEAK_SYMBOL
 #elif SYMCRYPT_GNUC
     #define SYMCRYPT_ALIGN_AT(alignment)                 __attribute__((aligned(alignment)))
-    #define SYMCRYPT_WEAK_SYMBOL                         __attribute__((weak))
+    #if defined(__alpha__) || defined(_M_ALPHA64)
+        #define SYMCRYPT_WEAK_SYMBOL
+    #else
+        #define SYMCRYPT_WEAK_SYMBOL                     __attribute__((weak))
+    #endif
 #else
     #define SYMCRYPT_ALIGN_AT(alignment)
     #define SYMCRYPT_WEAK_SYMBOL

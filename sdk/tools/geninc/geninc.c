@@ -13,6 +13,7 @@
 #define IMAGE_FILE_MACHINE_ARM64 0xaa64
 #define IMAGE_FILE_MACHINE_RISCV64 0x5064
 #define IMAGE_FILE_MACHINE_POWERPC 0x01f0
+#define IMAGE_FILE_MACHINE_ALPHA64 0x0284
 
 #ifdef _MSC_VER
 #define PRIx64 "I64x"
@@ -123,7 +124,8 @@ int main(int argc, char* argv[])
         (Machine != IMAGE_FILE_MACHINE_ARMNT) &&
         (Machine != IMAGE_FILE_MACHINE_ARM64) &&
         (Machine != IMAGE_FILE_MACHINE_RISCV64) &&
-        (Machine != IMAGE_FILE_MACHINE_POWERPC))
+        (Machine != IMAGE_FILE_MACHINE_POWERPC) &&
+        (Machine != IMAGE_FILE_MACHINE_ALPHA64))
     {
         fprintf(stderr, "Invalid Machine: 0x%x.\n", Machine);
         goto quit;

@@ -24,6 +24,9 @@ Author:
 //
 #if defined(_M_IX86)
 #include <i386/mmtypes.h>
+#elif defined(_M_ALPHA64)
+#include <alpha/mmtypes.h>
+#define NDK_MM_LAYOUT_HEADER <alpha/mmlayouts.h>
 #elif defined(_M_PPC)
 #include <ppc/mmtypes.h>
 #elif defined(_M_ARM)
@@ -36,6 +39,10 @@ Author:
 #include <riscv64/mmtypes.h>
 #else
 #error "Unknown processor"
+#endif
+
+#ifndef NDK_MM_LAYOUT_HEADER
+#define NDK_MM_LAYOUT_HEADER <ndk/mmlayouts.h>
 #endif
 
 #endif

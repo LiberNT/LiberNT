@@ -1,6 +1,6 @@
-;
-; iologmsg.mc MESSAGE resources for iologmsg.dll
-;
+;//
+;// iologmsg.mc MESSAGE resources for iologmsg.dll
+;//
 
 MessageIdTypedef=NTSTATUS
 
@@ -19,13 +19,13 @@ FacilityNames=(RpcRuntime=0x2:FACILITY_RPC_RUNTIME
 LanguageNames=(English=0x409:MSG00409 Chinese=0x804:MSG00804 Taiwanese=0x404:MSG00404)
 
 
-;
-; message definitions
-;
+;//
+;// message definitions
+;//
 
-; Facility=IO
+;// Facility=IO
 
-; IO Error messages
+;// IO Error messages
 
 MessageId=1
 Severity=Success

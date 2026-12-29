@@ -75,6 +75,12 @@ MemoryBarrier (
 # define _ReleaseBarrier()                    __asm__ __volatile__("lwsync" ::: "memory")
 # define _DataSynchronizationBarrier()        MemoryBarrier()
 # define _InstructionSynchronizationBarrier() __asm__ __volatile__("isync" ::: "memory")
+#elif defined(_M_ALPHA64)
+# define MemoryBarrier() __asm__ __volatile__("mb" ::: "memory")
+# define _AcquireBarrier() MemoryBarrier()
+# define _ReleaseBarrier() MemoryBarrier()
+# define _DataSynchronizationBarrier() MemoryBarrier()
+# define _InstructionSynchronizationBarrier() __asm__ __volatile__("call_pal 0x86" ::: "memory")
 #else
 #error Unsupported architecture
 #endif /* _M_ARM */

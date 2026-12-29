@@ -13,7 +13,7 @@
 #define _REACTOS_WOW64_SHARED_H_
 
 /* 64-bit architectures that execute 32-bit x86 code host WoW64 processes. */
-#ifdef _WIN64
+#if defined(_WIN64) && !defined(_M_ALPHA64)
 #define WOW64_SUPPORTED
 #endif
 
