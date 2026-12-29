@@ -20,6 +20,7 @@ list(APPEND SOURCE
     IStreamPidl.cpp
     StrCmpICW.c
     MapWin32ErrorToSTG.c
+    NamedExports.cpp
     StrCSpnA.c
     NextPath.c
     StrCmpNCW.c

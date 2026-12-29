@@ -17,6 +17,7 @@ extern void func_IStreamPidl(void);
 extern void func_StrCmpICW(void);
 extern void func_MapWin32ErrorToSTG(void);
 extern void func_StrCSpnA(void);
+extern void func_NamedExports(void);
 extern void func_NextPath(void);
 extern void func_StrCmpNCW(void);
 extern void func_PathFileExistsDefExtAndAttributesW(void);
@@ -89,6 +90,7 @@ const struct test winetest_testlist[] =
     { "StrCmpICW", func_StrCmpICW },
     { "MapWin32ErrorToSTG", func_MapWin32ErrorToSTG },
     { "StrCSpnA", func_StrCSpnA },
+    { "NamedExports", func_NamedExports },
     { "NextPath", func_NextPath },
     { "StrCmpNCW", func_StrCmpNCW },
     { "PathFileExistsDefExtAndAttributesW", func_PathFileExistsDefExtAndAttributesW },
