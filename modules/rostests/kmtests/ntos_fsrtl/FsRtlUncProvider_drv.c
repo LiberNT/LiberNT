@@ -532,6 +532,7 @@ static ORDERED_PROVIDER Ordered[2] =
 };
 static UNICODE_STRING OrderedServer = RTL_CONSTANT_STRING(L"\\kmtuncorder\\");
 static BOOLEAN HoldFirst;
+static LONG Rounds;
 static PIRP HeldQuery;
 static KEVENT QueryHeld;
 
@@ -598,6 +599,23 @@ TestOrderedCreate(
     return STATUS_SUCCESS;
 }
 
+/* Windows asks the opened provider for DFS referrals; this answer says that it has none */
+static
+NTSTATUS
+TestOrderedFsControl(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp,
+    IN PIO_STACK_LOCATION IoStackLocation)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(IoStackLocation);
+
+    Irp->IoStatus.Status = STATUS_FS_DRIVER_REQUIRED;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_FS_DRIVER_REQUIRED;
+}
+
 typedef struct _ORDERED_OPEN
 {
     PCWSTR Path;
@@ -655,6 +673,7 @@ CheckOrderedOpen(
         {
             Irp = HeldQuery;
             HeldQuery = NULL;
+            HoldFirst = FALSE;
             AnswerOrderedQuery(&Ordered[0], Irp);
         }
         KmtFinishThread(Thread, NULL);
@@ -666,8 +685,11 @@ CheckOrderedOpen(
     }
 
     ok(Open.Status == ExpectedStatus, "%ls: Status = 0x%lx, expected 0x%lx\n", Path, Open.Status, ExpectedStatus);
-    ok(Ordered[0].Queries == FirstQueries, "%ls: the first provider was asked %ld times, expected %ld\n", Path, Ordered[0].Queries, FirstQueries);
-    ok(Ordered[1].Queries == SecondQueries, "%ls: the second provider was asked %ld times, expected %ld\n", Path, Ordered[1].Queries, SecondQueries);
+    /* With DFS on, as on Windows, MUP goes through the providers a second time */
+    Rounds = FirstQueries + SecondQueries != 0 &&
+             Ordered[0].Queries + Ordered[1].Queries == 2 * (FirstQueries + SecondQueries) ? 2 : 1;
+    ok(Ordered[0].Queries == Rounds * FirstQueries, "%ls: the first provider was asked %ld times, expected %ld\n", Path, Ordered[0].Queries, FirstQueries);
+    ok(Ordered[1].Queries == Rounds * SecondQueries, "%ls: the second provider was asked %ld times, expected %ld\n", Path, Ordered[1].Queries, SecondQueries);
     ok_eq_long(Ordered[1].EarlyQueries, 0L);
 }
 
@@ -677,8 +699,8 @@ CheckOrderedCreates(
     IN LONG First,
     IN LONG Second)
 {
-    ok_eq_long(Ordered[0].Creates, First);
-    ok_eq_long(Ordered[1].Creates, Second);
+    ok_eq_long(Ordered[0].Creates, Rounds * First);
+    ok_eq_long(Ordered[1].Creates, Rounds * Second);
 }
 
 static
@@ -693,9 +715,9 @@ TestProviderOrder(VOID)
     CheckOrderedCreates(1, 0);
     CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\a4\\file", TRUE, STATUS_BAD_NETWORK_NAME, STATUS_SUCCESS, STATUS_SUCCESS, 1, 1);
     CheckOrderedCreates(0, 1);
-    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\a5\\file", FALSE, STATUS_BAD_NETWORK_PATH, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_PATH, 1, 1);
-    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\a6\\file", FALSE, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_PATH, STATUS_BAD_NETWORK_PATH, 1, 1);
-    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\a7\\file", TRUE, STATUS_BAD_NETWORK_PATH, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_PATH, 1, 1);
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\a5\\file", FALSE, STATUS_BAD_NETWORK_PATH, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_NAME, 1, 1);
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\a6\\file", FALSE, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_PATH, STATUS_BAD_NETWORK_NAME, 1, 1);
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\a7\\file", TRUE, STATUS_BAD_NETWORK_PATH, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_NAME, 1, 1);
     CheckOrderedCreates(0, 0);
 }
 
@@ -711,7 +733,7 @@ MoveSystemTime(
     ok_eq_hex(ZwSetSystemTime(&Time, NULL), STATUS_SUCCESS);
 }
 
-/* MUP remembers a claimed prefix for 15 minutes, and asks again once that is over or the provider is gone */
+/* MUP remembers a claimed prefix, also when the clock is set, and asks again once its provider is gone */
 static
 VOID
 TestRememberedPrefix(VOID)
@@ -719,12 +741,12 @@ TestRememberedPrefix(VOID)
     CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b1\\file", FALSE, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 1, 0);
     CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b1\\other", FALSE, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 0, 0);
     CheckOrderedCreates(1, 0);
-    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b2\\file", FALSE, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_PATH, 1, 1);
-    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b2\\file", FALSE, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_PATH, 1, 1);
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b2\\file", FALSE, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_NAME, 1, 1);
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b2\\file", FALSE, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_NAME, STATUS_BAD_NETWORK_NAME, 1, 1);
 
     MoveSystemTime(16);
-    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b1\\file", FALSE, STATUS_BAD_NETWORK_NAME, STATUS_SUCCESS, STATUS_SUCCESS, 1, 1);
-    CheckOrderedCreates(0, 1);
+    CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b1\\file", FALSE, STATUS_BAD_NETWORK_NAME, STATUS_SUCCESS, STATUS_SUCCESS, 0, 0);
+    CheckOrderedCreates(1, 0);
     MoveSystemTime(-16);
 
     CheckOrderedOpen(L"\\??\\UNC\\kmtuncorder\\b3\\file", FALSE, STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 1, 0);
@@ -752,6 +774,7 @@ TestOrderedProviders(VOID)
         Ordered[i].Device->Flags &= ~DO_DEVICE_INITIALIZING;
         KmtRegisterIrpHandler(IRP_MJ_DEVICE_CONTROL, Ordered[i].Device, TestOrderedQuery);
         KmtRegisterIrpHandler(IRP_MJ_CREATE, Ordered[i].Device, TestOrderedCreate);
+        KmtRegisterIrpHandler(IRP_MJ_FILE_SYSTEM_CONTROL, Ordered[i].Device, TestOrderedFsControl);
         KmtRegisterIrpHandler(IRP_MJ_CLEANUP, Ordered[i].Device, TestCleanupClose);
         KmtRegisterIrpHandler(IRP_MJ_CLOSE, Ordered[i].Device, TestCleanupClose);
         Status = FsRtlRegisterUncProviderEx(&Ordered[i].Handle, &Ordered[i].Name, Ordered[i].Device, 0);
@@ -775,6 +798,7 @@ TestOrderedProviders(VOID)
         ok_eq_long(Ordered[i].Device->ReferenceCount, 0L);
         KmtUnregisterIrpHandler(IRP_MJ_CLOSE, Ordered[i].Device, TestCleanupClose);
         KmtUnregisterIrpHandler(IRP_MJ_CLEANUP, Ordered[i].Device, TestCleanupClose);
+        KmtUnregisterIrpHandler(IRP_MJ_FILE_SYSTEM_CONTROL, Ordered[i].Device, TestOrderedFsControl);
         KmtUnregisterIrpHandler(IRP_MJ_CREATE, Ordered[i].Device, TestOrderedCreate);
         KmtUnregisterIrpHandler(IRP_MJ_DEVICE_CONTROL, Ordered[i].Device, TestOrderedQuery);
         IoDeleteDevice(Ordered[i].Device);

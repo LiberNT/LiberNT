@@ -51,8 +51,8 @@ PDRIVER_DISPATCH MupDispatchTable[IRP_MJ_MAXIMUM_FUNCTION + 1];
 NTSTATUS MupOrderedErrorList[] = { STATUS_UNSUCCESSFUL,
                                    STATUS_INVALID_PARAMETER,
                                    STATUS_REDIRECTOR_NOT_STARTED,
-                                   STATUS_BAD_NETWORK_NAME,
-                                   STATUS_BAD_NETWORK_PATH, 0 };
+                                   STATUS_BAD_NETWORK_PATH,
+                                   STATUS_BAD_NETWORK_NAME, 0 };
 
 /* FUNCTIONS ****************************************************************/
 
@@ -149,11 +149,8 @@ MuppIsDfsEnabled(VOID)
 VOID
 MupCalculateTimeout(PLARGE_INTEGER EntryTime)
 {
-    LARGE_INTEGER CurrentTime;
-
     /* Just get now + our allowed timeout */
-    KeQuerySystemTime(&CurrentTime);
-    EntryTime->QuadPart = CurrentTime.QuadPart + MupKnownPrefixTimeout.QuadPart;
+    EntryTime->QuadPart = KeQueryInterruptTime() + MupKnownPrefixTimeout.QuadPart;
 }
 
 PMUP_CCB
@@ -2367,7 +2364,6 @@ CreateRedirectedFile(PIRP Irp,
     PLIST_ENTRY Entry;
     PMUP_UNC UncProvider;
     PIO_STACK_LOCATION Stack;
-    LARGE_INTEGER CurrentTime;
     PMUP_MQC MasterQueryContext;
     PQUERY_PATH_CONTEXT QueryContext;
     PQUERY_PATH_REQUEST QueryPathRequest;
@@ -2407,8 +2403,7 @@ CreateRedirectedFile(PIRP Irp,
         DPRINT("Matching prefix found: %wZ\n", &Prefix->AcceptedPrefix);
 
         /* If so, check whether the prefix is still valid */
-        KeQuerySystemTime(&CurrentTime);
-        if (Prefix->ValidityTimeout.QuadPart > CurrentTime.QuadPart && Prefix->UncProvider->Registered)
+        if (Prefix->ValidityTimeout.QuadPart > (LONGLONG)KeQueryInterruptTime() && Prefix->UncProvider->Registered)
         {
             /* It is: so, reroute file opening */
             Status = MupRerouteOpen(FileObject, Prefix->UncProvider);
