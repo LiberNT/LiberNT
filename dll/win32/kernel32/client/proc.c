@@ -2708,6 +2708,13 @@ CreateAppContainerToken(
     _In_ PSECURITY_CAPABILITIES SecurityCapabilities,
     _Out_ PHANDLE OutToken);
 
+ULONG
+BasepGetDesktopAppPolicy(
+    _In_opt_ HANDLE Token,
+    _In_ HANDLE ParentProcess,
+    _In_ PCWSTR ImagePath,
+    _In_ ULONG Policy);
+
 typedef struct _BASE_CREATE_EXTENDED_ATTRIBUTES
 {
     ULONGLONG MitigationOptions[3];
@@ -2716,6 +2723,7 @@ typedef struct _BASE_CREATE_EXTENDED_ATTRIBUTES
     BOOL ChildPolicyPresent;
     ULONG AllAppPackagesPolicy;
     BOOL AllAppPackagesPresent;
+    ULONG DesktopAppPolicy;
     PSECURITY_CAPABILITIES SecurityCapabilities;
     PPROC_THREAD_BNOISOLATION_ATTRIBUTE BnoIsolation;
     PHANDLE JobList;
@@ -2921,6 +2929,15 @@ BasepCaptureExtendedAttributes(
             Extended->AllAppPackagesPolicy = *(PDWORD)Attribute->Value;
             Extended->AllAppPackagesPresent = TRUE;
         }
+        else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY)
+        {
+            if (Attribute->Size != sizeof(DWORD))
+            {
+                SetLastError(ERROR_INVALID_PARAMETER);
+                return FALSE;
+            }
+            Extended->DesktopAppPolicy = *(PDWORD)Attribute->Value;
+        }
         else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES)
         {
             if (Attribute->Size != sizeof(SECURITY_CAPABILITIES))
@@ -3080,7 +3097,7 @@ BasepCreateUserProcess(IN HANDLE UserToken,
     struct
     {
         SIZE_T TotalLength;
-        PS_ATTRIBUTE Attributes[13];
+        PS_ATTRIBUTE Attributes[14];
     } AttributeBuffer;
     HANDLE LowBoxToken = NULL;
     ULONG JobIndex;
@@ -3113,6 +3130,7 @@ BasepCreateUserProcess(IN HANDLE UserToken,
     HANDLE IsolationObjects[BASEP_ISOLATION_OBJECTS];
     ULONG IsolationObjectCount = 0;
     ULONG BnoPrefixLength;
+    ULONG DesktopAppPolicy;
     ULONG LargePagePrivilege = SE_LOCK_MEMORY_PRIVILEGE;
     PVOID PrivilegeState = NULL;
 
@@ -3286,6 +3304,14 @@ BasepCreateUserProcess(IN HANDLE UserToken,
         AttributeList->Attributes[AttributeCount].Attribute = PS_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY;
         AttributeList->Attributes[AttributeCount].Size = sizeof(ULONG);
         AttributeList->Attributes[AttributeCount].ValuePtr = &Extended->AllAppPackagesPolicy;
+        AttributeCount++;
+    }
+    DesktopAppPolicy = BasepGetDesktopAppPolicy(EffectiveToken, ParentProcess, ImagePathName, Extended->DesktopAppPolicy);
+    if (DesktopAppPolicy)
+    {
+        AttributeList->Attributes[AttributeCount].Attribute = PS_ATTRIBUTE_DESKTOP_APP_POLICY;
+        AttributeList->Attributes[AttributeCount].Size = sizeof(DesktopAppPolicy);
+        AttributeList->Attributes[AttributeCount].ValuePtr = &DesktopAppPolicy;
         AttributeCount++;
     }
     if (EffectiveToken)

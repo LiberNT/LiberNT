@@ -132,6 +132,15 @@ typedef struct _SEP_TOKEN_ATTRIBUTE_FQBN
 
 static const UNICODE_STRING SepProcUniqueName = RTL_CONSTANT_STRING(L"TSA://ProcUnique");
 static const UNICODE_STRING SepNoAllPackagesName = RTL_CONSTANT_STRING(L"WIN://NOALLAPPPKG");
+static const UNICODE_STRING SepSysAppIdName = RTL_CONSTANT_STRING(L"WIN://SYSAPPID");
+static const UNICODE_STRING SepPackageName = RTL_CONSTANT_STRING(L"WIN://PKG");
+static const UNICODE_STRING SepPackageHostIdName = RTL_CONSTANT_STRING(L"WIN://PKGHOSTID");
+
+#define SEP_DESKTOP_APP_LEAVE_TREE 0x1
+#define SEP_DESKTOP_APP_KEEP_TREE  0x2
+#define SEP_DESKTOP_APP_OVERRIDE   0x4
+
+#define SEP_PACKAGE_KEEP_TREE      0x20ULL
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -1321,6 +1330,59 @@ SepSecurityAttributesMatch(
                                &Second->pSecurityAttributes->SecurityAttributesList) &&
            SepAttributesWithin(&Second->pSecurityAttributes->SecurityAttributesList,
                                &First->pSecurityAttributes->SecurityAttributesList);
+}
+
+/* A process of NtCreateUserProcess leaves the package of its parent unless the policy says otherwise */
+VOID
+SepApplyDesktopAppPolicy(
+    _Inout_ PTOKEN Token,
+    _In_ ULONG Policy)
+{
+    static const UNICODE_STRING *const Names[] = {&SepSysAppIdName, &SepPackageName, &SepPackageHostIdName};
+    const BOOLEAN Keep = (Policy & (SEP_DESKTOP_APP_KEEP_TREE | SEP_DESKTOP_APP_OVERRIDE)) != 0;
+    PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information;
+    PSEP_SECURITY_ATTRIBUTE_VALUE Claim;
+    PSEP_SECURITY_ATTRIBUTE Attribute;
+    BOOLEAN Changed = FALSE;
+    ULONG i;
+
+    PAGED_CODE();
+
+    SepAcquireTokenLockExclusive(Token);
+    Information = Token->pSecurityAttributes;
+    ASSERT(Information != NULL);
+
+    for (i = 0; i < RTL_NUMBER_OF(Names); i++)
+    {
+        Attribute = SepFindAttribute(&Information->SecurityAttributesList, Names[i]);
+        if (Attribute == NULL) continue;
+
+        if (!Keep)
+        {
+            ASSERT(Information->SecurityAttributeCount != 0);
+            RemoveEntryList(&Attribute->Link);
+            Information->SecurityAttributeCount--;
+            SepFreeAttribute(Attribute);
+            Changed = TRUE;
+            continue;
+        }
+
+        if (Names[i] != &SepPackageName ||
+            !(Policy & (SEP_DESKTOP_APP_LEAVE_TREE | SEP_DESKTOP_APP_KEEP_TREE)) ||
+            Attribute->ValueType != CLAIM_SECURITY_ATTRIBUTE_TYPE_UINT64 ||
+            Attribute->ValueCount != 1)
+        {
+            continue;
+        }
+
+        Claim = CONTAINING_RECORD(Attribute->Values.Flink, SEP_SECURITY_ATTRIBUTE_VALUE, Link);
+        Claim->Number &= ~SEP_PACKAGE_KEEP_TREE;
+        if (Policy & SEP_DESKTOP_APP_KEEP_TREE) Claim->Number |= SEP_PACKAGE_KEEP_TREE;
+        Changed = TRUE;
+    }
+
+    if (Changed) ExAllocateLocallyUniqueId(&Token->ModifiedId);
+    SepReleaseTokenLock(Token);
 }
 
 /* Windows 11 gives the same answer for every SidSet */
