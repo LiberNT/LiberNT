@@ -136,7 +136,7 @@ START_TEST(ChoiceWheel)
         After = Ask(CB_GETCURSEL, 0);
         /* Settings builds the page and its list again when the choice changes */
         Kept = After == Before && IsWindow(Choice);
-        ok(Kept, "The wheel changed the choice: %Id was %Id, the list is %s\n", After, Before, IsWindow(Choice) ? "kept" : "new");
+        ok(Kept, "The wheel changed the choice: %I64d was %I64d, the list is %s\n", (LONGLONG)After, (LONGLONG)Before, IsWindow(Choice) ? "kept" : "new");
         if (Hook && Kept)
         {
             ok(WaitUntilLeft(Info.hProcess), "The wheel over the list did not scroll the page\n");
