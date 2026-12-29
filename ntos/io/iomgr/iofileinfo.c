@@ -71,7 +71,7 @@ UCHAR IopSetOperationLength[FileMaximumInformation] =
     [FileTrackingInformation] = sizeof(FILE_TRACKING_INFORMATION),
     [FileValidDataLengthInformation] =
         sizeof(FILE_VALID_DATA_LENGTH_INFORMATION),
-    [FileShortNameInformation] = sizeof(UNICODE_STRING),
+    [FileShortNameInformation] = sizeof(FILE_NAME_INFORMATION),
     [FileIoCompletionNotificationInformation] =
         sizeof(FILE_IO_COMPLETION_NOTIFICATION_INFORMATION),
     [FileIoStatusBlockRangeInformation] =
