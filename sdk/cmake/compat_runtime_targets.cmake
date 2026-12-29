@@ -244,6 +244,7 @@ set(COMPAT_RUNTIME_MODULES
     mscoree
     msctf
     msctfime
+    msctfp
     msdmo
     msftedit
     msg711.acm
