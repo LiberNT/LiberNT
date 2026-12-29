@@ -16,4 +16,13 @@
 #include <libernt/manifest_exe.rc>
 
 #pragma code_page(65001)
-#include "lang/en-US.rc"
+
+#ifdef LANGUAGE_EN_US
+    #include "lang/en-US.rc"
+#endif
+#ifdef LANGUAGE_RU_RU
+    #include "lang/ru-RU.rc"
+#endif
+#ifdef LANGUAGE_UK_UA
+    #include "lang/uk-UA.rc"
+#endif

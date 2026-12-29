@@ -18,6 +18,7 @@
 
 #define COBJMACROS
 
+#include <assert.h>
 #include <malloc.h>
 
 #include "mfplat_private.h"
@@ -34,6 +35,12 @@ WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 #define ALIGN_SIZE(size, alignment) (((size) + (alignment)) & ~((alignment)))
 
 typedef void (*p_copy_image_func)(BYTE *dest, LONG dest_stride, const BYTE *src, LONG src_stride, DWORD width, DWORD lines);
+
+struct d3d12_plane
+{
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout;
+    UINT index, rows, bytes;
+};
 
 struct buffer
 {
@@ -79,7 +86,7 @@ struct buffer
         ID3D12Resource *resource;
         IMFD3D12SynchronizationObject *sync_obj;
         IMFD3D12SynchronizationObjectCommands *sync_cmd;
-        D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout;
+        UINT plane_count, transfer_size;
         void *data;
         BOOL keep_transfer;
         ID3D12Resource *upload, *readback, *transfer;
@@ -96,6 +103,7 @@ struct buffer
     } d3d12_surface;
 
     CRITICAL_SECTION cs;
+    struct d3d12_plane planes[];
 };
 
 static void copy_image(const struct buffer *buffer, BYTE *dest, LONG dest_stride, const BYTE *src,
@@ -1172,6 +1180,14 @@ static HRESULT WINAPI dxgi_surface_buffer_SetCurrentLength(IMFMediaBuffer *iface
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+/* Drivers may leave the chroma plane out of the depth pitch. */
+static DWORD dxgi_surface_buffer_get_mapped_length(const struct buffer *buffer)
+{
+    return (ULONGLONG)buffer->dxgi_surface.map_desc.RowPitch * buffer->_2d.plane_size / buffer->_2d.width;
+}
+#endif
+
 static HRESULT dxgi_surface_buffer_lock(struct buffer *buffer, MF2DBuffer_LockFlags flags,
         BYTE **scanline0, LONG *pitch, BYTE **buffer_start, DWORD *buffer_length)
 {
@@ -1196,7 +1212,11 @@ static HRESULT dxgi_surface_buffer_lock(struct buffer *buffer, MF2DBuffer_LockFl
         if (buffer_start)
             *buffer_start = *scanline0;
         if (buffer_length)
+#ifdef __LIBERNT__
+            *buffer_length = dxgi_surface_buffer_get_mapped_length(buffer);
+#else
             *buffer_length = buffer->dxgi_surface.map_desc.DepthPitch;
+#endif
     }
 
     return hr;
@@ -1416,6 +1436,7 @@ static HRESULT d3d12_surface_buffer_copy_transfer_resource(struct buffer *buffer
     struct d3d12_list_allocator *current_alloc = &buffer->d3d12_surface.alloc[buffer->d3d12_surface.alloc_index];
     D3D12_RESOURCE_BARRIER pre_barrier, post_barrier;
     D3D12_TEXTURE_COPY_LOCATION res_loc, tx_loc;
+    unsigned int i;
     HRESULT hr;
 
     if (!buffer->d3d12_surface.queue)
@@ -1472,24 +1493,26 @@ static HRESULT d3d12_surface_buffer_copy_transfer_resource(struct buffer *buffer
 
     res_loc.pResource = buffer->d3d12_surface.resource;
     res_loc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    res_loc.SubresourceIndex = buffer->dxgi_surface.sub_resource_idx;
     tx_loc.pResource = buffer->d3d12_surface.transfer;
     tx_loc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    tx_loc.PlacedFootprint = buffer->d3d12_surface.layout;
 
     pre_barrier.Type = post_barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     pre_barrier.Flags = post_barrier.Flags = 0;
     pre_barrier.Transition.pResource = post_barrier.Transition.pResource = buffer->d3d12_surface.resource;
-    pre_barrier.Transition.Subresource = post_barrier.Transition.Subresource = buffer->dxgi_surface.sub_resource_idx;
     pre_barrier.Transition.StateBefore = post_barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
     pre_barrier.Transition.StateAfter = post_barrier.Transition.StateBefore =
         flags == MF2DBuffer_LockFlags_Write ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COPY_SOURCE;
 
-    ID3D12GraphicsCommandList_ResourceBarrier(buffer->d3d12_surface.list, 1, &pre_barrier);
-    ID3D12GraphicsCommandList_CopyTextureRegion(buffer->d3d12_surface.list,
-        flags == MF2DBuffer_LockFlags_Write ? &res_loc : &tx_loc, 0, 0, 0,
-        flags == MF2DBuffer_LockFlags_Write ? &tx_loc : &res_loc, NULL);
-    ID3D12GraphicsCommandList_ResourceBarrier(buffer->d3d12_surface.list, 1, &post_barrier);
+    assert(buffer->d3d12_surface.plane_count);
+    for (i = 0; i < buffer->d3d12_surface.plane_count; ++i)
+    {
+        res_loc.SubresourceIndex = buffer->planes[i].index;
+        tx_loc.PlacedFootprint = buffer->planes[i].layout;
+        pre_barrier.Transition.Subresource = post_barrier.Transition.Subresource = res_loc.SubresourceIndex;
+        ID3D12GraphicsCommandList_ResourceBarrier(buffer->d3d12_surface.list, 1, &pre_barrier);
+        ID3D12GraphicsCommandList_CopyTextureRegion(buffer->d3d12_surface.list, flags == MF2DBuffer_LockFlags_Write ? &res_loc : &tx_loc, 0, 0, 0, flags == MF2DBuffer_LockFlags_Write ? &tx_loc : &res_loc, NULL);
+        ID3D12GraphicsCommandList_ResourceBarrier(buffer->d3d12_surface.list, 1, &post_barrier);
+    }
     hr = ID3D12GraphicsCommandList_Close(buffer->d3d12_surface.list);
     if (FAILED(hr))
         return hr;
@@ -1520,12 +1543,11 @@ static HRESULT d3d12_surface_buffer_create_transfer_resource(struct buffer *buff
 {
     D3D12_HEAP_PROPERTIES heap_prop = { .Type = flags == MF2DBuffer_LockFlags_Write ? D3D12_HEAP_TYPE_UPLOAD : D3D12_HEAP_TYPE_READBACK };
     D3D12_RESOURCE_DESC desc;
-    D3D12_SUBRESOURCE_FOOTPRINT footprint = buffer->d3d12_surface.layout.Footprint;
 
     memset(&desc, 0, sizeof(desc));
     desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
     desc.Alignment = 0;
-    desc.Width = footprint.RowPitch * footprint.Height;
+    desc.Width = buffer->d3d12_surface.transfer_size;
     desc.Height = 1;
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
@@ -1592,6 +1614,32 @@ static HRESULT d3d12_surface_buffer_unmap(struct buffer *buffer, MF2DBuffer_Lock
     return hr;
 }
 
+static void d3d12_copy_planes(const struct buffer *buffer, BYTE *dest, const BYTE *src, BOOL upload)
+{
+    unsigned int i;
+
+    assert(buffer->d3d12_surface.plane_count);
+    assert(buffer->d3d12_surface.data == (upload ? dest : src));
+    for (i = 0; i < buffer->d3d12_surface.plane_count; ++i)
+    {
+        const struct d3d12_plane *plane = &buffer->planes[i];
+        UINT pitch = plane->layout.Footprint.RowPitch;
+
+        assert(plane->bytes <= pitch);
+        assert(plane->layout.Offset + (UINT64)pitch * plane->rows <= buffer->d3d12_surface.transfer_size);
+        if (upload)
+        {
+            MFCopyImage(dest + plane->layout.Offset, pitch, src, plane->bytes, plane->bytes, plane->rows);
+            src += (SIZE_T)plane->bytes * plane->rows;
+        }
+        else
+        {
+            MFCopyImage(dest, plane->bytes, src + plane->layout.Offset, pitch, plane->bytes, plane->rows);
+            dest += (SIZE_T)plane->bytes * plane->rows;
+        }
+    }
+}
+
 static HRESULT WINAPI d3d12_surface_buffer_Lock(IMFMediaBuffer *iface, BYTE **data, DWORD *max_length,
         DWORD *current_length)
 {
@@ -1617,8 +1665,7 @@ static HRESULT WINAPI d3d12_surface_buffer_Lock(IMFMediaBuffer *iface, BYTE **da
             hr = d3d12_surface_buffer_map(buffer, MF2DBuffer_LockFlags_Read);
             if (SUCCEEDED(hr))
             {
-                copy_image(buffer, buffer->_2d.linear_buffer, buffer->_2d.width, buffer->d3d12_surface.data,
-                    buffer->d3d12_surface.layout.Footprint.RowPitch, buffer->_2d.width, buffer->_2d.height);
+                d3d12_copy_planes(buffer, buffer->_2d.linear_buffer, buffer->d3d12_surface.data, FALSE);
                 d3d12_surface_buffer_unmap(buffer, MF2DBuffer_LockFlags_Read);
             }
         }
@@ -1663,12 +1710,16 @@ static HRESULT WINAPI d3d12_surface_buffer_Unlock(IMFMediaBuffer *iface)
 
 static HRESULT WINAPI d3d12_surface_buffer_GetCurrentLength(IMFMediaBuffer *iface, DWORD *current_length)
 {
+    struct buffer *buffer = impl_from_IMFMediaBuffer(iface);
+
     TRACE("%p.\n", iface);
 
     if (!current_length)
         return E_INVALIDARG;
 
-    *current_length = 0;
+    EnterCriticalSection(&buffer->cs);
+    *current_length = buffer->current_length;
+    LeaveCriticalSection(&buffer->cs);
     return S_OK;
 }
 
@@ -1696,11 +1747,11 @@ static HRESULT d3d12_surface_buffer_lock(struct buffer *buffer, MF2DBuffer_LockF
             buffer->_2d.lock_flags = flags;
         buffer->_2d.locks++;
         *scanline0 = buffer->d3d12_surface.data;
-        *pitch = buffer->d3d12_surface.layout.Footprint.RowPitch;
+        *pitch = buffer->planes[0].layout.Footprint.RowPitch;
         if (buffer_start)
             *buffer_start = *scanline0;
         if (buffer_length)
-            *buffer_length = *pitch * buffer->_2d.height;
+            *buffer_length = buffer->d3d12_surface.transfer_size;
     }
 
     return hr;
@@ -1725,26 +1776,30 @@ static HRESULT WINAPI d3d12_surface_buffer_Lock2D(IMF2DBuffer2 *iface, BYTE **sc
     return hr;
 }
 
+static HRESULT d3d12_surface_buffer_unlock(struct buffer *buffer)
+{
+    HRESULT hr = S_OK;
+
+    if (!buffer->_2d.locks)
+        return HRESULT_FROM_WIN32(ERROR_WAS_UNLOCKED);
+    if (!--buffer->_2d.locks)
+    {
+        hr = d3d12_surface_buffer_unmap(buffer, buffer->_2d.lock_flags);
+        buffer->_2d.lock_flags = 0;
+    }
+    return hr;
+}
+
 static HRESULT WINAPI d3d12_surface_buffer_Unlock2D(IMF2DBuffer2 *iface)
 {
     struct buffer *buffer = impl_from_IMF2DBuffer2(iface);
-    HRESULT hr = S_OK;
+    HRESULT hr;
 
     TRACE("%p.\n", iface);
 
     EnterCriticalSection(&buffer->cs);
 
-    if (buffer->_2d.locks)
-    {
-        if (!--buffer->_2d.locks)
-        {
-            hr = d3d12_surface_buffer_unmap(buffer, buffer->_2d.lock_flags);
-            buffer->_2d.lock_flags = 0;
-        }
-    }
-    else
-        hr = HRESULT_FROM_WIN32(ERROR_WAS_UNLOCKED);
-
+    hr = d3d12_surface_buffer_unlock(buffer);
     LeaveCriticalSection(&buffer->cs);
 
     return hr;
@@ -1771,7 +1826,7 @@ static HRESULT WINAPI d3d12_surface_buffer_GetScanline0AndPitch(IMF2DBuffer2 *if
     else
     {
         *scanline0 = buffer->d3d12_surface.data;
-        *pitch = buffer->d3d12_surface.layout.Footprint.RowPitch;
+        *pitch = buffer->planes[0].layout.Footprint.RowPitch;
     }
 
     LeaveCriticalSection(&buffer->cs);
@@ -1797,6 +1852,43 @@ static HRESULT WINAPI d3d12_surface_buffer_Lock2DSize(IMF2DBuffer2 *iface, MF2DB
     LeaveCriticalSection(&buffer->cs);
 
     return hr;
+}
+
+static HRESULT d3d12_surface_buffer_copy(struct buffer *buffer, BYTE *dest, const BYTE *src, DWORD length)
+{
+    MF2DBuffer_LockFlags flags = src ? MF2DBuffer_LockFlags_Write : MF2DBuffer_LockFlags_Read;
+    BYTE *data;
+    LONG pitch;
+    HRESULT hr;
+
+    TRACE("%p, %p, %p, %lu.\n", buffer, dest, src, length);
+
+    if (length < buffer->_2d.plane_size) return E_INVALIDARG;
+    if (!dest && !src) return E_POINTER;
+    EnterCriticalSection(&buffer->cs);
+    hr = d3d12_surface_buffer_lock(buffer, flags, &data, &pitch, NULL, NULL);
+    if (SUCCEEDED(hr))
+    {
+        if (src)
+            d3d12_copy_planes(buffer, data, src, TRUE);
+        else
+            d3d12_copy_planes(buffer, dest, data, FALSE);
+        hr = d3d12_surface_buffer_unlock(buffer);
+        if (SUCCEEDED(hr) && src)
+            buffer->current_length = buffer->_2d.plane_size;
+    }
+    LeaveCriticalSection(&buffer->cs);
+    return hr;
+}
+
+static HRESULT WINAPI d3d12_surface_buffer_ContiguousCopyTo(IMF2DBuffer2 *iface, BYTE *dest, DWORD length)
+{
+    return d3d12_surface_buffer_copy(impl_from_IMF2DBuffer2(iface), dest, NULL, length);
+}
+
+static HRESULT WINAPI d3d12_surface_buffer_ContiguousCopyFrom(IMF2DBuffer2 *iface, const BYTE *src, DWORD length)
+{
+    return d3d12_surface_buffer_copy(impl_from_IMF2DBuffer2(iface), NULL, src, length);
 }
 
 static HRESULT WINAPI d3d12_surface_buffer_GetResource(IMFDXGIBuffer *iface, REFIID riid, void **obj)
@@ -1830,8 +1922,8 @@ static const IMF2DBuffer2Vtbl d3d12_surface_buffer_vtbl =
     d3d12_surface_buffer_GetScanline0AndPitch,
     memory_2d_buffer_IsContiguousFormat,
     memory_2d_buffer_GetContiguousLength,
-    memory_2d_buffer_ContiguousCopyTo,
-    memory_2d_buffer_ContiguousCopyFrom,
+    d3d12_surface_buffer_ContiguousCopyTo,
+    d3d12_surface_buffer_ContiguousCopyFrom,
     d3d12_surface_buffer_Lock2DSize,
     memory_2d_buffer_Copy2DTo,
 };
@@ -2149,6 +2241,71 @@ static HRESULT create_dxgi_surface_buffer(IUnknown *surface, unsigned int sub_re
     return S_OK;
 }
 
+static HRESULT d3d12_surface_buffer_layout(ID3D12Device *device, const D3D12_RESOURCE_DESC *desc,
+        UINT index, struct buffer **result)
+{
+    D3D12_FEATURE_DATA_FORMAT_INFO info = {desc->Format};
+    UINT step = (UINT)desc->MipLevels * desc->DepthOrArraySize;
+    UINT64 offset = 0, packed = 0, size, bytes;
+    struct buffer *buffer;
+    GUID subtype = MFVideoFormat_Base;
+    BOOL is_yuv;
+    unsigned int i;
+    HRESULT hr;
+
+    if (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || index >= step)
+        return MF_E_INVALIDMEDIATYPE;
+    hr = ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_FORMAT_INFO, &info, sizeof(info));
+    if (FAILED(hr)) return hr;
+    if (!info.PlaneCount || step > UINT_MAX / info.PlaneCount)
+        return MF_E_INVALIDMEDIATYPE;
+    if (!(buffer = calloc(1, sizeof(*buffer) + info.PlaneCount * sizeof(*buffer->planes))))
+        return E_OUTOFMEMORY;
+
+    buffer->d3d12_surface.plane_count = info.PlaneCount;
+    for (i = 0; i < info.PlaneCount; ++i)
+    {
+        struct d3d12_plane *plane = &buffer->planes[i];
+        D3D12_SUBRESOURCE_FOOTPRINT *footprint = &plane->layout.Footprint;
+
+        plane->index = index + i * step;
+        offset = ALIGN_SIZE(offset, (UINT64)D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1);
+        ID3D12Device_GetCopyableFootprints(device, desc, plane->index, 1, offset, &plane->layout, &plane->rows, &bytes, &size);
+        if (!size || size > MAXDWORD || !plane->rows || !bytes || bytes > footprint->RowPitch ||
+                footprint->RowPitch > INT_MAX || plane->layout.Offset != offset || footprint->Depth != 1)
+        {
+            free(buffer);
+            return MF_E_INVALIDMEDIATYPE;
+        }
+        if (!i)
+        {
+            TRACE("format %#x, %u x %u, %u planes.\n", desc->Format, footprint->Width, footprint->Height, info.PlaneCount);
+            subtype.Data1 = MFMapDXGIFormatToDX9Format(info.PlaneCount > 1 ? desc->Format : footprint->Format);
+            buffer->_2d.width = mf_format_get_stride(&subtype, footprint->Width, &is_yuv);
+            if (!buffer->_2d.width || buffer->_2d.width > footprint->RowPitch)
+            {
+                free(buffer);
+                return MF_E_INVALIDMEDIATYPE;
+            }
+            buffer->_2d.height = footprint->Height;
+            buffer->max_length = size;
+        }
+        plane->bytes = info.PlaneCount == 1 ? buffer->_2d.width : bytes;
+        packed += (UINT64)plane->bytes * plane->rows;
+        offset += (UINT64)footprint->RowPitch * plane->rows;
+        if (offset > MAXDWORD)
+        {
+            free(buffer);
+            return MF_E_INVALIDMEDIATYPE;
+        }
+    }
+    assert(packed <= offset);
+    buffer->_2d.plane_size = packed;
+    buffer->d3d12_surface.transfer_size = offset;
+    *result = buffer;
+    return S_OK;
+}
+
 static HRESULT create_d3d12_surface_buffer(IUnknown *surface, unsigned int sub_resource_idx,
         BOOL bottom_up, IMFMediaBuffer **buffer)
 {
@@ -2156,12 +2313,6 @@ static HRESULT create_d3d12_surface_buffer(IUnknown *surface, unsigned int sub_r
     ID3D12Device *device = NULL;
     ID3D12Resource *resource = NULL;
     D3D12_RESOURCE_DESC desc;
-    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout;
-    UINT64 total_bytes;
-    unsigned int stride;
-    D3DFORMAT format;
-    GUID subtype;
-    BOOL is_yuv;
     HRESULT hr;
 
     if (FAILED(hr = IUnknown_QueryInterface(surface, &IID_ID3D12Resource, (void **)&resource)))
@@ -2174,50 +2325,21 @@ static HRESULT create_d3d12_surface_buffer(IUnknown *surface, unsigned int sub_r
         goto end;
 
     desc = ID3D12Resource_GetDesc(resource);
-    ID3D12Device_GetCopyableFootprints(device, &desc, sub_resource_idx, 1, 0, &layout, NULL, NULL, &total_bytes);
-    TRACE("format %#x, %u x %u.\n", layout.Footprint.Format, layout.Footprint.Width, layout.Footprint.Height);
-
-    if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D)
-    {
-        hr = MF_E_INVALIDMEDIATYPE;
+    hr = d3d12_surface_buffer_layout(device, &desc, sub_resource_idx, &object);
+    if (FAILED(hr))
         goto end;
-    }
-
-    memcpy(&subtype, &MFVideoFormat_Base, sizeof(subtype));
-    subtype.Data1 = format = MFMapDXGIFormatToDX9Format(layout.Footprint.Format);
-
-    if (!(stride = mf_format_get_stride(&subtype, layout.Footprint.Width, &is_yuv)))
-    {
-        hr = MF_E_INVALIDMEDIATYPE;
-        goto end;
-    }
-
-    if (!(object = calloc(1, sizeof(*object))))
-    {
-        hr = E_OUTOFMEMORY;
-        goto end;
-    }
 
     object->IMFMediaBuffer_iface.lpVtbl = &d3d12_surface_1d_buffer_vtbl;
     object->IMF2DBuffer2_iface.lpVtbl = &d3d12_surface_buffer_vtbl;
     object->IMFDXGIBuffer_iface.lpVtbl = &d3d12_surface_dxgi_buffer_vtbl;
     object->refcount = 1;
     InitializeCriticalSection(&object->cs);
-    object->d3d12_surface.layout = layout;
     object->d3d12_surface.device = device;
     object->d3d12_surface.resource = resource;
     object->dxgi_surface.sub_resource_idx = sub_resource_idx;
 
     device = NULL;
     resource = NULL;
-
-    MFGetPlaneSize(format,
-        layout.Footprint.Width, layout.Footprint.Height, &object->_2d.plane_size);
-    object->_2d.width = stride;
-    object->_2d.height = layout.Footprint.Height;
-    object->_2d.copy_image = get_2d_buffer_copy_func(format);
-
-    object->max_length = total_bytes;
 
     if (FAILED(hr = init_attributes_object(&object->dxgi_surface.attributes, 0)))
         goto end;

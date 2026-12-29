@@ -10,6 +10,12 @@
 #include <ntddk.h>
 #include <ndis.h>
 #include "NdisSgDma.h"
+#include "NdisIfStatistics.h"
+
+NDIS_STATUS IfStatsStart(NDIS_HANDLE Driver, NDIS_HANDLE Adapter, PNDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES General);
+VOID IfStatsStop(VOID);
+NDIS_STATUS IfStatsRequest(PNDIS_OID_REQUEST Request);
+static ULONG StatsContext;
 
 static NDIS_HANDLE NdisSgDriverHandle;
 static NDIS_HANDLE NdisSgAdapterHandle;
@@ -104,9 +110,10 @@ NdisSgCheckForHang(
 static
 NDIS_STATUS
 NdisSgSetGeneralAttributes(
-    _In_ NDIS_HANDLE MiniportAdapterHandle)
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ BOOLEAN Statistics)
 {
-    static const UCHAR Address[6] = { 0x02, 0x00, 0x4E, 0x44, 0x49, 0x53 };
+    static const UCHAR Address[6] = IF_STATS_MAC;
     NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES General;
 
     RtlZeroMemory(&General, sizeof(General));
@@ -131,6 +138,8 @@ NdisSgSetGeneralAttributes(
     General.ConnectionType = NET_IF_CONNECTION_DEDICATED;
     General.IfType = IF_TYPE_ETHERNET_CSMACD;
     General.IfConnectorPresent = TRUE;
+    if (Statistics)
+        return IfStatsStart(NdisSgDriverHandle, MiniportAdapterHandle, &General);
     return NdisMSetMiniportAttributes(MiniportAdapterHandle, (PNDIS_MINIPORT_ADAPTER_ATTRIBUTES)&General);
 }
 
@@ -144,7 +153,7 @@ NdisSgStartForHangCheck(
     NdisSgHangWorkItem = NdisAllocateIoWorkItem(MiniportAdapterHandle);
     if (!NdisSgHangWorkItem)
         return NDIS_STATUS_RESOURCES;
-    return NdisSgSetGeneralAttributes(MiniportAdapterHandle);
+    return NdisSgSetGeneralAttributes(MiniportAdapterHandle, FALSE);
 }
 
 static
@@ -526,7 +535,7 @@ NdisSgHoldMessages(
         }
     }
     NdisMDeregisterInterruptEx(InterruptHandle);
-    return NdisSgSetGeneralAttributes(MiniportAdapterHandle);
+    return NdisSgSetGeneralAttributes(MiniportAdapterHandle, FALSE);
 }
 
 static
@@ -791,7 +800,7 @@ NdisSgInitialize(
     Registration.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_ADAPTER_REGISTRATION_ATTRIBUTES;
     Registration.Header.Revision = NDIS_MINIPORT_ADAPTER_REGISTRATION_ATTRIBUTES_REVISION_1;
     Registration.Header.Size = NDIS_SIZEOF_MINIPORT_ADAPTER_REGISTRATION_ATTRIBUTES_REVISION_1;
-    Registration.MiniportAdapterContext = &NdisSgAdapterContext;
+    Registration.MiniportAdapterContext = NdisSgRead(IF_STATS_MODE) ? &StatsContext : &NdisSgAdapterContext;
     Registration.AttributeFlags = NDIS_MINIPORT_ATTRIBUTES_HARDWARE_DEVICE | NDIS_MINIPORT_ATTRIBUTES_BUS_MASTER;
     Registration.InterfaceType = NdisInterfacePci;
     Registration.CheckForHangTimeInSeconds = HangCheck ? 1 : 0;
@@ -799,6 +808,8 @@ NdisSgInitialize(
     NdisSgWrite(L"Registration", Status);
     if (Status != NDIS_STATUS_SUCCESS)
         return Status;
+    if (Registration.MiniportAdapterContext == &StatsContext)
+        return NdisSgSetGeneralAttributes(MiniportAdapterHandle, TRUE);
     if (HangCheck)
         return NdisSgStartForHangCheck(MiniportAdapterHandle);
     if (NdisSgRead(L"MessageHold"))
@@ -842,8 +853,9 @@ NdisSgHalt(
     _In_ NDIS_HANDLE MiniportAdapterContext,
     _In_ NDIS_HALT_ACTION HaltAction)
 {
-    UNREFERENCED_PARAMETER(MiniportAdapterContext);
     UNREFERENCED_PARAMETER(HaltAction);
+    if (MiniportAdapterContext == &StatsContext)
+        IfStatsStop();
     if (NdisSgHangWorkItem && (!NdisSgHangRecorded || NdisSgHangWritten))
     {
         NdisFreeIoWorkItem(NdisSgHangWorkItem);
@@ -893,8 +905,8 @@ NdisSgOidRequest(
     _In_ NDIS_HANDLE MiniportAdapterContext,
     _In_ PNDIS_OID_REQUEST OidRequest)
 {
-    UNREFERENCED_PARAMETER(MiniportAdapterContext);
-    UNREFERENCED_PARAMETER(OidRequest);
+    if (MiniportAdapterContext == &StatsContext)
+        return IfStatsRequest(OidRequest);
     return NDIS_STATUS_NOT_SUPPORTED;
 }
 

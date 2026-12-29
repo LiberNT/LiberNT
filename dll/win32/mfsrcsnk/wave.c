@@ -322,6 +322,7 @@ static HRESULT WINAPI wave_sink_Shutdown(IMFFinalizableMediaSink *iface)
         IMFMediaEventQueue_Shutdown(sink->event_queue);
         IMFMediaEventQueue_Shutdown(sink->stream_event_queue);
         wave_sink_set_presentation_clock(sink, NULL);
+        IMFByteStream_Close(sink->bytestream);
     }
 
     LeaveCriticalSection(&sink->cs);

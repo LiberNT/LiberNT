@@ -9,6 +9,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include "../d3d12/index_fetch.h"
+#include "software_adapter.h"
 
 struct INDEX_TEST
 {
@@ -81,6 +82,7 @@ static BOOL Init(INDEX_TEST *Test)
         skip("no Direct3D 11 device, %#lx\n", hr);
         return FALSE;
     }
+    IndexHardware = !IsSoftwareDevice(Test->Device);
     hr = D3DCompile(IndexShader, sizeof(IndexShader) - 1, NULL, NULL, NULL, "main", "vs_4_0", 0, 0, &Code, NULL);
     ok(hr == S_OK, "shader: %#lx\n", hr);
     if (FAILED(hr))

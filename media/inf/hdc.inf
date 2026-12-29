@@ -1011,6 +1011,11 @@ UniATA_Name="標準 ATA 驅動程式"
 PCI\CC_0101.DeviceDesc="雙通道 PCI BusMaster IDE 控制器"
 PCI\CC_0105.DeviceDesc="標準 ATA 控制器"
 PCI\CC_0106.DeviceDesc="標準序列 ATA 控制器"
+ReactOS = "LiberNT 專案"
+HDCClassName = "IDE ATA/ATAPI 控制器"
+ataChan.DeviceDesc = "ATA 通道"
+*PNP0600.DeviceDesc = "IDE/ESDI 硬碟控制器"
+PCI\CC_010601.DeviceDesc = "標準 SATA AHCI 控制器"
 
 [Strings.0405]
 HDCClassName="IDE řadiče ATA/ATAPI"
@@ -3457,6 +3462,10 @@ UniATA_Name="通用 ATA 驱动"
 PCI\CC_0101.DeviceDesc="双通道 PCI BusMaster IDE 控制器"
 PCI\CC_0105.DeviceDesc="通用 ATA 控制器"
 PCI\CC_0106.DeviceDesc="通用串口 ATA 控制器"
+ReactOS = "LiberNT 项目"
+ataChan.DeviceDesc = "ATA 通道"
+*PNP0600.DeviceDesc = "IDE/ESDI 硬盘控制器"
+PCI\CC_010601.DeviceDesc = "标准 SATA AHCI 控制器"
 
 [Strings.0C04]
 GenericMfg="(標準硬碟控制器)"

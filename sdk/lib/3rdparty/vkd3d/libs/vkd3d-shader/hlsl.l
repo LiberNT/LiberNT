@@ -254,17 +254,17 @@ while                   {return KW_WHILE;               }
 
 [0-9]*\.[0-9]+([eE][+-]?[0-9]+)?[h|H|f|F]? {
                             struct hlsl_ctx *ctx = yyget_extra(yyscanner);
-                            yylval->floatval = vkd3d_parse_float(yytext, ctx->c_locale);
+                            yylval->floatval = vkd3d_parse_float(yytext, NULL, ctx->c_locale);
                             return C_FLOAT;
                         }
 [0-9]+\.([eE][+-]?[0-9]+)?[h|H|f|F]? {
                             struct hlsl_ctx *ctx = yyget_extra(yyscanner);
-                            yylval->floatval = vkd3d_parse_float(yytext, ctx->c_locale);
+                            yylval->floatval = vkd3d_parse_float(yytext, NULL, ctx->c_locale);
                             return C_FLOAT;
                         }
 [0-9]+[eE][+-]?[0-9]+[h|H|f|F]? {
                             struct hlsl_ctx *ctx = yyget_extra(yyscanner);
-                            yylval->floatval = vkd3d_parse_float(yytext, ctx->c_locale);
+                            yylval->floatval = vkd3d_parse_float(yytext, NULL, ctx->c_locale);
                             return C_FLOAT;
                         }
 0x[0-9a-fA-F]+[lL]?     {

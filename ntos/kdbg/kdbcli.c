@@ -652,6 +652,7 @@ KdbpCmdBreakPointList(
         PEPROCESS Process = NULL;
         PCHAR Condition = NULL;
         PCSTR Commands = NULL;
+        PCSTR Pending;
         ULONG Hits = 0;
         ULONG Ignore = 0;
 
@@ -690,6 +691,9 @@ KdbpCmdBreakPointList(
             if (!Global)
                 KdbpPrint(" in process %p", Process);
 
+            Pending = KdbpPendingBreakPointAction(Index);
+            if (Pending)
+                KdbpPrint(" %s", Pending);
             KdbpPrint(" hits %lu", Hits);
 
             if (Ignore != 0)
@@ -904,7 +908,10 @@ KdbpCmdBreakPointMemory(
     else if (_stricmp(Argv[1], "rw") == 0)
         AccessType = KdbAccessReadWrite;
     else if (_stricmp(Argv[1], "x") == 0)
+    {
         AccessType = KdbAccessExec;
+        Size = 1;
+    }
     else
     {
         KdbPuts("The access type is one of r, w, rw or x\n");
@@ -931,7 +938,13 @@ KdbpCmdBreakPointMemory(
         return TRUE;
     }
 
-    if ((AccessType != KdbAccessExec) && ((Address & (Size - 1)) != 0))
+    if (AccessType == KdbAccessExec && Size != 1)
+    {
+        KdbPuts("An execute breakpoint watches one byte\n");
+        return TRUE;
+    }
+
+    if ((Address & (Size - 1)) != 0)
     {
         KdbpPrint("%p is not aligned to the %Iu bytes watched\n", (PVOID)Address, Size);
         return TRUE;
@@ -942,7 +955,7 @@ KdbpCmdBreakPointMemory(
                                   (UCHAR)Size,
                                   AccessType,
                                   (Condition[0] != ANSI_NULL) ? Condition : NULL,
-                                  TRUE,
+                                  KdbpIsSystemAddress(Address) && !MmIsSessionAddress((PVOID)Address),
                                   &Number);
     if (!NT_SUCCESS(Status))
     {
@@ -968,6 +981,7 @@ KdbpBreakPointAction(
 {
     ULONG_PTR Number;
     LONG Index;
+    BOOLEAN All;
 
     if (Argc < 2)
     {
@@ -975,50 +989,33 @@ KdbpBreakPointAction(
         return TRUE;
     }
 
-    if (strcmp(Argv[1], "*") == 0)
-    {
-        for (Index = KdbpGetNextBreakPointNr(0);
-             Index >= 0;
-             Index = KdbpGetNextBreakPointNr((ULONG)Index + 1))
-        {
-            if (Action == 0)
-            {
-                KdbpDeleteBreakPoint(Index, NULL);
-
-                /* The numbers shift as they go, so start over */
-                Index = -1;
-                continue;
-            }
-
-            if (Action == 1)
-                KdbpDisableBreakPoint(Index, NULL);
-            else
-                KdbpEnableBreakPoint(Index, NULL);
-        }
-
-        return TRUE;
-    }
-
-    if (!KdbpGetHexNumber(Argv[1], &Number))
-    {
-        KdbpPrint("%s is not a breakpoint number\n", Argv[1]);
-        return TRUE;
-    }
-
-    if (Action == 0)
-    {
-        if (!KdbpDeleteBreakPoint((LONG)Number, NULL))
-            KdbpPrint("There is no breakpoint %s\n", Argv[1]);
-    }
-    else if (Action == 1)
-    {
-        if (!KdbpDisableBreakPoint((LONG)Number, NULL))
-            KdbpPrint("There is no breakpoint %s\n", Argv[1]);
-    }
+    All = strcmp(Argv[1], "*") == 0;
+    if (All)
+        Index = KdbpGetNextBreakPointNr(0);
     else
     {
-        if (!KdbpEnableBreakPoint((LONG)Number, NULL))
+        if (!KdbpGetHexNumber(Argv[1], &Number))
+        {
+            KdbpPrint("%s is not a breakpoint number\n", Argv[1]);
+            return TRUE;
+        }
+
+        if (Number > MAXLONG || KdbpGetNextBreakPointNr((ULONG)Number) != (LONG)Number)
+        {
             KdbpPrint("There is no breakpoint %s\n", Argv[1]);
+            return TRUE;
+        }
+        Index = (LONG)Number;
+    }
+
+    for (; Index >= 0; Index = All ? KdbpGetNextBreakPointNr((ULONG)Index + 1) : -1)
+    {
+        if (Action == 0)
+            KdbpDeleteBreakPoint(Index, NULL);
+        else if (Action == 1)
+            KdbpDisableBreakPoint(Index, NULL);
+        else if (!KdbpEnableBreakPoint(Index, NULL))
+            KdbpPrint("Cannot enable breakpoint %ld\n", Index);
     }
 
     return TRUE;

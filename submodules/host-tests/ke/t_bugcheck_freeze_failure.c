@@ -30,7 +30,7 @@ HAL_PRIVATE_DISPATCH HalPrivateDispatchTable = { .HalHaltSystem = Halt };
 
 static KIPCR Pcr[2];
 static KTHREAD Threads[2];
-static ULONG Halts, Freezes, Thaws, PortLocks, PortUnlocks, Reports, TimeSlips;
+static ULONG Halts, Freezes, Thaws, PortLocks, PortUnlocks, Reports, TimeSlips, DisplayRestores;
 static BOOLEAN SimulateFailure, FailWhileReporting, ReportHandled;
 static sigjmp_buf Halted;
 
@@ -59,6 +59,17 @@ VOID NTAPI KxFreezeExecution(VOID)
 
 VOID NTAPI KxThawExecution(VOID) { Thaws++; }
 BOOLEAN NTAPI KxIsFreezeOwner(PKPRCB Prcb) { (void)Prcb; return FALSE; }
+/* The display goes back only with every processor running and the port let go */
+VOID NTAPI InbvRestoreDriverDisplay(VOID)
+{
+    HOST_CHECK(Thaws == 1 && PortUnlocks == 1 && !KdEnteredDebugger);
+    DisplayRestores++;
+}
+
+/* A page a breakpoint kept is given back only once the locks of the frozen processors can move again */
+VOID KdbReleaseBreakPointPages(VOID) { HOST_CHECK(Thaws == 1 && PortUnlocks == 1); }
+BOOLEAN KdbIsUserBreakPointTrap(NTSTATUS Code) { (void)Code; return FALSE; }
+
 VOID KiFreezeInterruptTime(VOID) { }
 VOID KiThawInterruptTime(VOID) { }
 VOID NTAPI KdpPortLock(VOID) { PortLocks++; }
@@ -93,7 +104,7 @@ static VOID Reset(ULONG Cpu, BOOLEAN Failed)
     KiFreezeHolder = NULL;
     KdEnteredDebugger = FALSE;
     KdDebuggerEnabled = TRUE;
-    Halts = Freezes = Thaws = PortLocks = PortUnlocks = Reports = TimeSlips = 0;
+    Halts = Freezes = Thaws = PortLocks = PortUnlocks = Reports = TimeSlips = DisplayRestores = 0;
     SimulateFailure = FailWhileReporting = ReportHandled = FALSE;
 }
 
@@ -145,7 +156,7 @@ int main(void)
     HOST_CHECK(KdEnterDebugger(NULL, NULL) == FALSE);
     HOST_CHECK(Halts == 0 && Freezes == 0 && PortLocks == 0 && !KdEnteredDebugger);
     KdExitDebugger(FALSE);
-    HOST_CHECK(Thaws == 0 && PortUnlocks == 0);
+    HOST_CHECK(Thaws == 0 && PortUnlocks == 0 && DisplayRestores == 0);
     Reset(0, TRUE);
     KeThawExecution(TRUE);
     HOST_CHECK(Halts == 0 && Thaws == 0);
@@ -180,6 +191,7 @@ int main(void)
     HOST_CHECK(KdpReport(NULL, NULL, NULL, NULL, KernelMode, FALSE) == FALSE);
     HOST_CHECK_MSG(Freezes == 1 && Reports == 1 && PortLocks == 1 && PortUnlocks == 1 && Thaws == 1 && TimeSlips == 1,
                    "%u freezes, %u reports, %u/%u port, %u thaws, %u time slips", Freezes, Reports, PortLocks, PortUnlocks, Thaws, TimeSlips);
+    HOST_CHECK_MSG(DisplayRestores == 1, "going on gave the display back %u times", DisplayRestores);
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
     return HOST_CHECK_DONE();
 }

@@ -18,3 +18,6 @@ IDI_SOUND ICON "res/sound.ico"
 #pragma code_page(65001)
 
 #include "lang/en-US.rc"
+#ifdef LANGUAGE_UK_UA
+    #include "lang/uk-UA.rc"
+#endif

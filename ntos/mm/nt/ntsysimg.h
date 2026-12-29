@@ -36,6 +36,10 @@ VOID
 MiWithdrawSystemImage(
     _In_ PKLDR_DATA_TABLE_ENTRY Entry);
 
+VOID
+MiRememberUnloadedDriver(
+    _In_ PKLDR_DATA_TABLE_ENTRY Entry);
+
 PKLDR_DATA_TABLE_ENTRY
 NTAPI
 MiLookupDataTableEntry(

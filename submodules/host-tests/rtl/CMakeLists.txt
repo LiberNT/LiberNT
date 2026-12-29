@@ -70,6 +70,28 @@ rtl_pushlock_variant(rtl_pushlock_tsan)
 target_compile_options(rtl_pushlock_tsan PRIVATE -O1 -fno-inline -fsanitize=thread -fno-omit-frame-pointer)
 target_link_options(rtl_pushlock_tsan PRIVATE -fsanitize=thread)
 
+function(rtl_fls_variant NAME)
+    add_executable(${NAME} t_fls.c)
+    target_include_directories(${NAME} PRIVATE fls)
+    target_compile_features(${NAME} PRIVATE c_std_11)
+    target_compile_options(${NAME} PRIVATE -Wall -Wextra -Werror -Wno-missing-field-initializers
+                           $<$<C_COMPILER_ID:GNU>:-Wno-clobbered> -g)
+    target_link_libraries(${NAME} PRIVATE pthread)
+    add_test(NAME ${NAME} COMMAND ${NAME})
+    set_tests_properties(${NAME} PROPERTIES TIMEOUT 60)
+endfunction()
+
+rtl_fls_variant(rtl_fls)
+target_compile_options(rtl_fls PRIVATE -O2)
+
+rtl_fls_variant(rtl_fls_asan)
+target_compile_options(rtl_fls_asan PRIVATE -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(rtl_fls_asan PRIVATE -fsanitize=address,undefined)
+
+rtl_fls_variant(rtl_fls_tsan)
+target_compile_options(rtl_fls_tsan PRIVATE -O1 -fsanitize=thread -fno-omit-frame-pointer)
+target_link_options(rtl_fls_tsan PRIVATE -fsanitize=thread)
+
 add_executable(rtl_assert t_assert.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/assert.c)
 target_include_directories(rtl_assert PRIVATE assert)
 target_compile_features(rtl_assert PRIVATE c_std_11)

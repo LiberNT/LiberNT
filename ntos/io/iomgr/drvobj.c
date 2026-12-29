@@ -839,7 +839,8 @@ NTSTATUS
 IopLoadDriverForDevice(
     _In_ HANDLE ServiceHandle,
     _In_ BOOLEAN SafeBootClassAllowed,
-    _Out_ PDRIVER_OBJECT *DriverObject)
+    _Out_ PDRIVER_OBJECT *DriverObject,
+    _Out_ PBOOLEAN EntryFailed)
 {
     UNICODE_STRING DriverName;
     UNICODE_STRING ServiceName;
@@ -848,6 +849,7 @@ IopLoadDriverForDevice(
     PAGED_CODE();
 
     *DriverObject = NULL;
+    *EntryFailed = FALSE;
 
     RtlInitEmptyUnicodeString(&DriverName, NULL, 0);
     RtlInitEmptyUnicodeString(&ServiceName, NULL, 0);
@@ -873,7 +875,7 @@ IopLoadDriverForDevice(
         }
         else
         {
-            Status = IopLoadServiceModule(ServiceHandle, DriverObject);
+            Status = IopLoadServiceModule(ServiceHandle, DriverObject, EntryFailed);
         }
     }
 
@@ -881,6 +883,7 @@ IopLoadDriverForDevice(
     KeLeaveCriticalRegion();
 
     ASSERT(NT_SUCCESS(Status) || *DriverObject == NULL);
+    ASSERT(!*EntryFailed || !NT_SUCCESS(Status));
 
     ExFreePoolWithTag(DriverName.Buffer, TAG_IO_DRIVER_NAME);
     if (ServiceName.Buffer != NULL)
@@ -896,9 +899,11 @@ IopLoadDriverForPnp(
     _In_ HANDLE ServiceHandle,
     _Out_ PDRIVER_OBJECT *DriverObject)
 {
+    BOOLEAN EntryFailed;
+
     PAGED_CODE();
 
-    return IopLoadDriverForDevice(ServiceHandle, FALSE, DriverObject);
+    return IopLoadDriverForDevice(ServiceHandle, FALSE, DriverObject, &EntryFailed);
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/

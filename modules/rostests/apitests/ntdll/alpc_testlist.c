@@ -10,6 +10,7 @@
 
 extern void func_AlpcCompletionList(void);
 extern void func_AlpcMessageAttribute(void);
+extern void func_NtAlpcCallback(void);
 extern void func_NtAlpcConnectMatrix(void);
 extern void func_NtAlpcImpersonateConnection(void);
 extern void func_NtAlpcInformation(void);
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
 {
     { "AlpcCompletionList",       func_AlpcCompletionList },
     { "AlpcMessageAttribute",     func_AlpcMessageAttribute },
+    { "NtAlpcCallback",           func_NtAlpcCallback },
     { "NtAlpcConnectMatrix",      func_NtAlpcConnectMatrix },
     { "NtAlpcImpersonateConnection", func_NtAlpcImpersonateConnection },
     { "NtAlpcInformation",        func_NtAlpcInformation },

@@ -32,6 +32,7 @@ set(MM_CORE
     ${NVS_ROOT}/section/fixup.c
     ${NVS_ROOT}/sys/sysregion.c
     ${NVS_ROOT}/sys/syspte.c
+    ${NVS_ROOT}/sys/sysimage.c
     ${NVS_ROOT}/sys/kstack.c
     ${NVS_ROOT}/sys/iospace.c
     ${NVS_ROOT}/sys/mdl.c
@@ -52,6 +53,10 @@ set(MM_TESTS mmharness.c t_core.c t_vm.c t_fault_smp.c t_section.c t_noexec.c t_
 list(APPEND MM_TESTS t_async.c t_large.c t_awe.c t_clone.c t_session.c ${NVS_ROOT}/nt/ntsession.c ${CC_ROOT}/api/ccflush.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntprotect.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntmapping.c ${NVS_ROOT}/nt/nttruncate.c)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/protectmdl.inc SOURCE ${NVS_ROOT}/nt/ntmdl.c
+    FUNCTIONS MiMdlPages MmProtectMdlSystemAddress)
+set_source_files_properties(t_protectmdl.c PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")
+list(APPEND MM_TESTS t_protectmdl.c ${CMAKE_CURRENT_BINARY_DIR}/protectmdl.inc)
 list(APPEND MM_TESTS t_highmem.c t_fixup.c t_viewcharge.c t_imagecache.c)
 
 set(LXCORE_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/linux/lxcore)
@@ -84,7 +89,7 @@ function(mm_test_variant NAME ARCH MACHINE)
     target_include_directories(${NAME} PRIVATE ${NVS_ROOT}/.. ${NVS_ROOT}/arch/${ARCH})
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar -g)
     find_package(Threads REQUIRED)
-    target_link_libraries(${NAME} PRIVATE Threads::Threads)
+    target_link_libraries(${NAME} PRIVATE Threads::Threads -Wl,--wrap=MiVadInsert -Wl,--wrap=MiVadNext)
     foreach(AREA ${MM_AREAS})
         add_test(NAME ${NAME}.${AREA} COMMAND ${NAME} ${AREA})
     endforeach()

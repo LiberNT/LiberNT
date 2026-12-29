@@ -296,6 +296,14 @@ NtfsFsdDeviceControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
     DeviceExt = (PVolumeContextBlock)(VolumeDeviceObject->DeviceExtension);
 
+    if (ReadBooleanAcquire(&DeviceExt->DeviceRemoved))
+    {
+        Irp->IoStatus.Status = STATUS_VOLUME_DISMOUNTED;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_VOLUME_DISMOUNTED;
+    }
+
     if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject &&
         IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode ==
             IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES)
@@ -304,8 +312,10 @@ NtfsFsdDeviceControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
         KeEnterCriticalRegion();
         NtfsAcquireMetadata(DeviceExt);
-        NtfsDiskFlushVolumeKm(DeviceExt->StorageDevice);
-        if (IoForwardIrpSynchronously(DeviceExt->StorageDevice, Irp))
+        Status = NtfsDiskFlushVolumeKm(DeviceExt->StorageDevice);
+        if (!NT_SUCCESS(Status))
+            Irp->IoStatus.Information = 0;
+        else if (IoForwardIrpSynchronously(DeviceExt->StorageDevice, Irp))
             Status = Irp->IoStatus.Status;
         else
             Status = STATUS_UNSUCCESSFUL;
@@ -325,6 +335,119 @@ NtfsFsdDeviceControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     return IoCallDriver(DeviceExt->StorageDevice, Irp);
 }
 
+static
+NTSTATUS
+NtfsShutdownVolume(_In_ PDEVICE_OBJECT Device)
+{
+    PVolumeContextBlock VolCB;
+    NTSTATUS Status, MediaStatus;
+
+    ASSERT(Device != NtfsDiskFileSystemDeviceObject);
+    if (FlagOn(ReadULongAcquire(&Device->Flags), DO_DEVICE_INITIALIZING))
+        return STATUS_SUCCESS;
+
+    VolCB = Device->DeviceExtension;
+    ASSERT(VolCB != NULL);
+    KeEnterCriticalRegion();
+    if (ReadBooleanAcquire(&VolCB->Dismounted) ||
+        !ExAcquireRundownProtection(&VolCB->ShutdownFlushes))
+    {
+        KeLeaveCriticalRegion();
+        return STATUS_SUCCESS;
+    }
+    if (!ExAcquireRundownProtection(&VolCB->FileWrites))
+    {
+        Status = STATUS_DEVICE_BUSY;
+        goto ReleaseShutdown;
+    }
+
+    ASSERT(VolCB->StorageDevice != NULL);
+    Status = NtfsFlushVolume(VolCB, FALSE);
+    if (Status != STATUS_VOLUME_DISMOUNTED && !ReadBooleanAcquire(&VolCB->DeviceRemoved))
+    {
+        if (!NT_SUCCESS(Status))
+            NtfsDiskFlushVolumeKm(VolCB->StorageDevice);
+        if (!ReadBooleanAcquire(&VolCB->DeviceRemoved))
+        {
+            MediaStatus = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
+            if (NT_SUCCESS(Status))
+                Status = MediaStatus;
+        }
+    }
+    if (NT_SUCCESS(Status) && ReadBooleanAcquire(&VolCB->DeviceRemoved))
+        Status = STATUS_VOLUME_DISMOUNTED;
+    ExReleaseRundownProtection(&VolCB->FileWrites);
+
+ReleaseShutdown:
+    ExReleaseRundownProtection(&VolCB->ShutdownFlushes);
+    KeLeaveCriticalRegion();
+    return Status;
+}
+
+static
+NTSTATUS
+NtfsShutdownVolumes(VOID)
+{
+    PDEVICE_OBJECT *Devices = NULL;
+    ULONG Count, Index, Bytes = 0;
+    enum { MaxEnumerationRetries = 6 };
+    ULONG Retries = 0;
+    NTSTATUS Status;
+
+    for (;;)
+    {
+        Status = IoEnumerateDeviceObjectList(NtfsDriverObject, Devices, Bytes, &Count);
+        if (NT_SUCCESS(Status))
+            break;
+        if (Devices)
+        {
+            if (Status == STATUS_BUFFER_TOO_SMALL)
+            {
+                ASSERT(Count > Bytes / sizeof(*Devices));
+                for (Index = 0; Index < Bytes / sizeof(*Devices); Index++)
+                    ObDereferenceObject(Devices[Index]);
+            }
+            ExFreePoolWithTag((PVOID)Devices, TAG_NTFS);
+            if (Retries == MaxEnumerationRetries)
+                goto Failed;
+            Retries++;
+        }
+        if (Status != STATUS_BUFFER_TOO_SMALL || Count > MAXULONG / sizeof(*Devices))
+            goto Failed;
+        Bytes = Count * sizeof(*Devices);
+        Devices = (PDEVICE_OBJECT *)ExAllocatePoolWithTag(NonPagedPoolNx, Bytes, TAG_NTFS);
+        if (!Devices)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto Failed;
+        }
+    }
+
+    if (!Devices)
+    {
+        ASSERT(Count == 0);
+        return STATUS_SUCCESS;
+    }
+    ASSERT(Count <= Bytes / sizeof(*Devices));
+    for (Index = 0; Index < Count; Index++)
+    {
+        PDEVICE_OBJECT Device = Devices[Index];
+        if (Device != NtfsDiskFileSystemDeviceObject)
+        {
+            NTSTATUS One = NtfsShutdownVolume(Device);
+            if (!NT_SUCCESS(One) && NT_SUCCESS(Status))
+                Status = One;
+        }
+        ObDereferenceObject(Device);
+    }
+    ExFreePoolWithTag((PVOID)Devices, TAG_NTFS);
+    return Status;
+
+Failed:
+    NtfsDiskFlushKm();
+    return Status;
+}
+
 _Function_class_(IRP_MJ_SHUTDOWN)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS
@@ -334,8 +457,8 @@ NtfsFsdShutdown (_In_ PDEVICE_OBJECT VolumeDeviceObject,
 {
     /* Files still open keep their size in memory until cleanup; shutdown is the last chance to record it */
     NTSTATUS Status = (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        ? NtfsFlushVolume((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension, FALSE)
-        : NtfsDiskFlushKm();
+        ? NtfsShutdownVolume(VolumeDeviceObject)
+        : NtfsShutdownVolumes();
 
     /* Overview:
      * Occurs when the system is being shutdown.
@@ -424,6 +547,7 @@ NtfsPrepareFileDeletion(_In_ PVolumeContextBlock VolCB,
         }
     }
     NtfsUnlockStreamBucket(VolCB, FileStream->FileReference);
+    ASSERT(Index == Count);
     *DeleteStreams = Streams;
     *DeleteStreamCount = Count;
     return STATUS_SUCCESS;
@@ -488,7 +612,7 @@ NtfsUnlinkOpenFile(_In_ PVolumeContextBlock VolCB,
         PStreamContextBlock Stream = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
 
         if (Stream->FileReference == BaseStream->FileReference)
-            Stream->Unlinked = TRUE;
+            WriteBooleanRelease(&Stream->Unlinked, TRUE);
     }
     NtfsUnlockStreamBucket(VolCB, BaseStream->FileReference);
 
@@ -496,7 +620,6 @@ NtfsUnlinkOpenFile(_In_ PVolumeContextBlock VolCB,
         NtfsDetachDeletedLink(Lcb);
 }
 
-static
 VOID
 NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
                           _In_ PFileContextBlock FileCB,
@@ -521,14 +644,17 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
     BOOLEAN FileDeletion;
     BOOLEAN StreamOnly;
     BOOLEAN Unlinked;
+    BOOLEAN PosixSemantics;
     BOOLEAN PathVerified = FALSE;
     LONG VerifiedGeneration = 0;
 
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
-    BaseStream = NtfsReferenceStreamContext(VolCB, FileCB->FileRec,
-                                             IsDirectory ? TypeIndexAllocation : TypeData,
-                                             IsDirectory ? L"$I30" : NULL);
+    BaseStream = ReadBooleanAcquire(&VolCB->Dismounted)
+                     ? NULL
+                     : NtfsReferenceStreamContext(VolCB, FileCB->FileRec,
+                                                  IsDirectory ? TypeIndexAllocation : TypeData,
+                                                  IsDirectory ? L"$I30" : NULL);
     NtfsReleaseMetadata(VolCB);
     if (!BaseStream)
     {
@@ -536,6 +662,7 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
         return;
     }
     ExAcquireResourceExclusiveLite(&BaseStream->MainResource, TRUE);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&BaseStream->MainResource));
     if (BaseStream->Deleted || (FileCB->StreamCB && FileCB->StreamCB->Deleted))
     {
         ExReleaseResourceLite(&BaseStream->MainResource);
@@ -543,7 +670,19 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
         KeLeaveCriticalRegion();
         return;
     }
-    Unlinked = BaseStream->Unlinked || (FileCB->StreamCB && FileCB->StreamCB->Unlinked);
+    if (BaseStream->FinalizingDelete)
+    {
+        ExReleaseResourceLite(&BaseStream->MainResource);
+        NtfsDereferenceStreamContext(VolCB, BaseStream);
+        KeLeaveCriticalRegion();
+        return;
+    }
+    BaseStream->FinalizingDelete = TRUE;
+    NtfsLockStreamBucket(VolCB, BaseStream->FileReference);
+    Unlinked = ReadBooleanAcquire(&BaseStream->Unlinked) ||
+               (FileCB->StreamCB && ReadBooleanAcquire(&FileCB->StreamCB->Unlinked));
+    NtfsUnlockStreamBucket(VolCB, BaseStream->FileReference);
+    PosixSemantics = Unlinked || (DeleteLink && FileCB->PosixDelete);
     if (Unlinked)
         DeleteLink = FALSE;
     FileDeletion = BaseStream->DeletePending || Unlinked;
@@ -558,6 +697,11 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
         goto DeleteDone;
     NtfsAcquireMetadata(VolCB);
     MetadataAcquired = TRUE;
+    if (ReadBooleanAcquire(&VolCB->Dismounted))
+    {
+        DeleteStatus = STATUS_VOLUME_DISMOUNTED;
+        goto DeleteDone;
+    }
     DeletePath = FileCB->FileName.Buffer;
     DeletePathLength = FileCB->FileName.Length / sizeof(WCHAR);
     if (DeleteLink)
@@ -621,6 +765,17 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
                                                    StreamOnly ? FileCB->StreamCB : BaseStream,
                                                    !StreamOnly,
                                                    &DeleteStreams, &DeleteStreamCount);
+            if (NT_SUCCESS(DeleteStatus) && PosixSemantics)
+            {
+                for (StreamIndex = 0; StreamIndex < DeleteStreamCount; StreamIndex++)
+                {
+                    if (!MmCanFileBeTruncated(&DeleteStreams[StreamIndex]->SectionObjectPointers, NULL))
+                    {
+                        DeleteStatus = STATUS_PENDING;
+                        break;
+                    }
+                }
+            }
             if (DeleteStatus == STATUS_PENDING)
             {
                 if (DeleteLink && FileCB->PosixDelete)
@@ -629,6 +784,12 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
                                        DeletePath, DeletePathLength, IsDirectory);
                 }
                 NtfsReleaseMetadata(VolCB);
+                for (StreamIndex = 0; StreamIndex < DeleteStreamCount; StreamIndex++)
+                    NtfsDereferenceStreamContext(VolCB, DeleteStreams[StreamIndex]);
+                if (DeleteStreams)
+                    ExFreePoolWithTag(DeleteStreams, TAG_NTFS);
+                ASSERT(BaseStream->FinalizingDelete);
+                BaseStream->FinalizingDelete = FALSE;
                 ExReleaseResourceLite(&BaseStream->MainResource);
                 NtfsDereferenceStreamContext(VolCB, BaseStream);
                 KeLeaveCriticalRegion();
@@ -668,6 +829,11 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
 
         NtfsAcquireMetadata(VolCB);
         MetadataAcquired = TRUE;
+        if (ReadBooleanAcquire(&VolCB->Dismounted))
+        {
+            DeleteStatus = STATUS_VOLUME_DISMOUNTED;
+            goto DeleteDone;
+        }
     }
     DeleteStatus = STATUS_SUCCESS;
     ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
@@ -787,7 +953,8 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
                               DeletePath,
                               (USHORT)DeletePathLength,
                               RecordDeleted);
-        NtfsEvictCachedRecordsOfFile(VolCB, FileCB->StreamCB->FileReference);
+        if (!Deleted || LastLink || RecordDeleted)
+            NtfsEvictCachedRecordsOfFile(VolCB, FileCB->StreamCB->FileReference);
     }
     if (Deleted && !Unlinked)
         NtfsRecordNameMissing(VolCB, DeletePath, (USHORT)DeletePathLength);
@@ -861,6 +1028,8 @@ DeleteDone:
     }
     if (DeleteStreams)
         ExFreePoolWithTag(DeleteStreams, TAG_NTFS);
+    ASSERT(BaseStream->FinalizingDelete);
+    BaseStream->FinalizingDelete = FALSE;
     ExReleaseResourceLite(&BaseStream->MainResource);
     NtfsDereferenceStreamContext(VolCB, BaseStream);
     KeLeaveCriticalRegion();
@@ -986,7 +1155,8 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     if (VolumeDeviceObject == NtfsDiskFileSystemDeviceObject)
     {
         // DeviceObject represents FileSystem
-        Irp->IoStatus.Information = STATUS_SUCCESS;
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+        Irp->IoStatus.Information = 0;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return STATUS_SUCCESS;
     }
@@ -999,12 +1169,18 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         PVolumeContextBlock VolCB =
             (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
         BOOLEAN NotifyUnlock = FALSE;
+        PVPB NewVpb = NULL;
 
         if (FileCB->IsVolumeOpen)
         {
             KIRQL OldIrql;
 
             ExAcquireFastMutex(&VolCB->VolumeStateMutex);
+            if (FileCB->VolumeUnlocked)
+            {
+                ASSERT(VolCB->UnlockedVolumeHandleCount > 0);
+                VolCB->UnlockedVolumeHandleCount--;
+            }
             if (VolCB->VolumeHandleCount > 0)
             {
                 IoRemoveShareAccess(IrpSp->FileObject,
@@ -1014,6 +1190,7 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
             if (VolCB->VolumeLockOwner == IrpSp->FileObject)
             {
+                NotifyUnlock = !VolCB->VolumeLockPending;
                 NtfsDropVolumeLock(VolCB);
                 IoAcquireVpbSpinLock(&OldIrql);
                 VolumeDeviceObject->Vpb->Flags &= ~VPB_LOCKED;
@@ -1023,24 +1200,25 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                         ~VPB_DIRECT_WRITES_ALLOWED;
                 }
                 IoReleaseVpbSpinLock(OldIrql);
-                NotifyUnlock = TRUE;
             }
             NtfsRemoveOpenHandle(VolCB);
+            WriteBooleanRelease(&FileCB->CleanupComplete, TRUE);
+            NewVpb = NtfsTakeDismountVpb(VolCB, FileCB);
             ExReleaseFastMutex(&VolCB->VolumeStateMutex);
         }
         else
         {
             NtfsRemoveOpenHandle(VolCB);
+            FileCB->CleanupComplete = TRUE;
         }
-        FileCB->CleanupComplete = TRUE;
         FirstCleanup = TRUE;
 
         if (FileCB->IsVolumeOpen)
         {
             NtfsCancelShrink(VolCB, IrpSp->FileObject);
             NtfsUsnCleanupVolumeOpen(VolCB, IrpSp->FileObject);
-            if (FileCB->DismountedVolume)
-                NtfsCompleteDismount(VolumeDeviceObject);
+            if (NewVpb)
+                NtfsCompleteDismount(VolumeDeviceObject, NewVpb);
         }
 
         if (NotifyUnlock)
@@ -1158,7 +1336,8 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             KeLeaveCriticalRegion();
         }
 
-        if (FileCB->StreamCB && (FileCB->StreamCB->SizePending || (LastHandle && ReadAcquire(&FileCB->StreamCB->TrimOnClose))) &&
+        if (FileCB->StreamCB &&
+            (ReadBooleanAcquire(&FileCB->StreamCB->SizePending) || (LastHandle && ReadAcquire(&FileCB->StreamCB->TrimOnClose))) &&
             !FileCB->DeletePending && !(FileCB->CreateOptions & FILE_DELETE_ON_CLOSE))
         {
             KeEnterCriticalRegion();
@@ -1222,7 +1401,8 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             CcUninitializeCacheMap(IrpSp->FileObject, NULL, NULL);
     }
 
-    Irp->IoStatus.Information = STATUS_SUCCESS;
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     NtfsReleaseDismountedVolume(VolumeDeviceObject);
     return STATUS_SUCCESS;

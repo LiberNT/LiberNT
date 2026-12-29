@@ -375,6 +375,8 @@ TestSpinLock(
     KmtSetIrql(CheckData->OriginalIrql);
 }
 
+VOID KmtCheckNumberedLocks(VOID);
+
 START_TEST(KeSpinLock)
 {
     KSPIN_LOCK SpinLock = (KSPIN_LOCK)0x5555555555555555LL;
@@ -415,6 +417,8 @@ START_TEST(KeSpinLock)
     ULONG TestElements;
     int i, iIrql;
     PKPRCB Prcb;
+
+    KmtCheckNumberedLocks();
 
     pKeTryToAcquireSpinLockAtDpcLevel = KmtGetSystemRoutineAddress(L"KeTryToAcquireSpinLockAtDpcLevel");
     pKeAcquireInStackQueuedSpinLockForDpc = KmtGetSystemRoutineAddress(L"KeAcquireInStackQueuedSpinLockForDpc");
