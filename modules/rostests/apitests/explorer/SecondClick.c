@@ -724,6 +724,81 @@ TestHeldPressKeepsQueue(VOID)
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
 
+#define MODULE_ROUNDS 3
+
+typedef VOID (WINAPI *SKIP_FROM_MODULE)(const RECT *);
+typedef BOOL (WINAPI *PENDING_FROM_MODULE)(VOID);
+
+static const WCHAR ModuleName[] = L"buttonmenu_module.dll";
+
+static BOOL
+ModulePath(PWSTR Path, DWORD Length)
+{
+    DWORD Size = GetModuleFileNameW(NULL, Path, Length);
+    PWSTR Name;
+
+    if (!Size || Size + ARRAYSIZE(ModuleName) > Length)
+        return FALSE;
+    Name = Path + Size;
+    while (Name > Path && Name[-1] != L'\\')
+        Name--;
+    lstrcpyW(Name, ModuleName);
+    return TRUE;
+}
+
+/* A module that uses the helper loads, skips a press, has the skip cancelled by a second press, and unloads. Each round must
+   leave the next free TLS index where the round before left it, and no hook pending */
+static VOID
+TestModuleCancelUnload(HWND Window)
+{
+    WCHAR Path[MAX_PATH];
+    DWORD Probe[MODULE_ROUNDS] = { 0 };
+    BOOL Have;
+    UINT Round;
+
+    Have = ModulePath(Path, ARRAYSIZE(Path));
+    ok(Have, "No path for the module\n");
+    for (Round = 0; Round < MODULE_ROUNDS && Have; Round++)
+    {
+        SKIP_FROM_MODULE Skip = NULL;
+        PENDING_FROM_MODULE Pending = NULL;
+        HMODULE Module;
+        RECT Button;
+        MSG Msg;
+
+        Module = LoadLibraryW(Path);
+        ok(Module != NULL, "Round %u: the module was not loaded: %lu\n", Round, GetLastError());
+        if (Module)
+        {
+            Skip = (SKIP_FROM_MODULE)GetProcAddress(Module, "LntSkipFromModule");
+            Pending = (PENDING_FROM_MODULE)GetProcAddress(Module, "LntSkipPendingFromModule");
+            ok(Skip != NULL && Pending != NULL, "Round %u: the exports are missing\n", Round);
+            if (Skip && Pending && PostMessageW(Window, WM_LBUTTONDOWN, 0, 0) &&
+                PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
+            {
+                SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+                Skip(&Button);
+                ok(Pending(), "Round %u: the skip is not pending\n", Round);
+                ok(PostThreadMessageW(GetCurrentThreadId(), WM_RBUTTONDOWN, 0, 0), "Round %u: the cancel was not posted: %lu\n",
+                   Round, GetLastError());
+                while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+                    ;
+                ok(Pending() == FALSE, "Round %u: the skip is still pending after the cancel\n", Round);
+            }
+            ok(FreeLibrary(Module), "Round %u: FreeLibrary failed: %lu\n", Round, GetLastError());
+            ok(GetModuleHandleW(ModuleName) == NULL, "Round %u: the module is still loaded\n", Round);
+        }
+        Probe[Round] = TlsAlloc();
+        if (Probe[Round] != TLS_OUT_OF_INDEXES)
+            TlsFree(Probe[Round]);
+    }
+    for (Round = 1; Round < MODULE_ROUNDS && Have; Round++)
+    {
+        ok(Probe[Round] == Probe[Round - 1], "Round %u: the next TLS index moved from %lu to %lu\n", Round, Probe[Round - 1],
+           Probe[Round]);
+    }
+}
+
 /* Other windows of the thread, or child windows of the button's own, have releases queued before the button's: only the
    release of the button's own window is the one that belongs to the press, and the others stay in their order */
 START_TEST(SecondClickQueue)
@@ -809,6 +884,7 @@ START_TEST(SecondClickQueue)
     TwoThreadSkips();
     TestQuitNotSkipped();
     TestHeldPressKeepsQueue();
+    TestModuleCancelUnload(Menu);
     EmptyQueue();
     if (Menu)
         DestroyWindow(Menu);
