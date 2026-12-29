@@ -11,6 +11,7 @@ host_c_test(NAME win32k.input_wait_lock SOURCE t_input_wait_lock.c COMPONENT win
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/msgqueue.c
                     ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/message.c
                     ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/cursoricon.c)
+host_c_test(NAME win32k.input_wakes_display SOURCE t_input_wakes_display.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_open_trace SOURCE t_desktop_open_trace.c COMPONENT win32k)
 host_c_test(NAME win32k.display_settings_type SOURCE t_display_settings_type.c COMPONENT win32k)
 host_c_test(NAME win32k.change_display_settings_partial SOURCE t_change_display_settings_partial.c COMPONENT win32k)
