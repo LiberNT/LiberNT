@@ -12,6 +12,7 @@ static const int Frames = 60, Rate = 30;
 
 struct Desk : public Studio
 {
+    using Studio::m_Back;
     using Studio::m_Document;
     using Studio::m_Lane;
     using Studio::m_Stage;
@@ -82,6 +83,15 @@ static void TestCrop(Desk &desk)
     desk.m_Stage.Tool = Tool::Select;
 }
 
+static int Waves(Desk &desk, int from, int to, int row)
+{
+    int found = 0;
+
+    for (int x = desk.XOf(from) + 60; x < desk.XOf(to) - 4; x++)
+        found += desk.m_Back.Row(row - 6)[x] == Green;
+    return found;
+}
+
 static void TestVoiceBlock(Desk &desk)
 {
     Edit &edit = desk.m_Document.Edit;
@@ -110,9 +120,40 @@ static void TestVoiceBlock(Desk &desk)
        "Its start came back to %d, %d at %f\n", from, to, items[0].X0);
     desk.Drag(desk.XOf(50) - 2, row, client.right - 10, row);
     ok(edit.VoiceAt(items[0], &from, &to, &skipped) && from == 40 && to == 55, "Its end was moved to %d, %d\n", from, to);
+    ok(Waves(desk, from, to, row) == 0, "A quiet voice has a tall wave\n");
+    desk.m_Document.Voices[0].assign(SoundRate, 20000);
+    desk.m_Document.Go(0);
+    InvalidateRect(desk.Handle(), NULL, FALSE);
+    UpdateWindow(desk.Handle());
+    ok(Waves(desk, from, to, row) > 10, "A loud voice has no wave\n");
     desk.m_Document.Voices[0].resize(SoundRate * 4);
     desk.Drag(desk.XOf(55) - 2, row, client.right - 10, row);
     ok(edit.VoiceAt(items[0], &from, &to, &skipped) && from == 40 && to == 60, "It goes past the film, %d, %d\n", from, to);
+}
+
+static void TestDuplicate(Desk &desk)
+{
+    Edit &edit = desk.m_Document.Edit;
+    int clips = (int)edit.Now.Clips.size(), length = edit.Length();
+    BYTE before[256], keys[256];
+
+    GetKeyboardState(before);
+    CopyMemory(keys, before, sizeof(keys));
+    keys[VK_CONTROL] = 0x80;
+    SetKeyboardState(keys);
+    desk.m_Stage.Selected = 0;
+    SendMessageW(desk.Handle(), WM_KEYDOWN, 'D', 0);
+    ok(edit.Now.Items.size() == 2 && desk.m_Stage.Selected == 1, "%d items after the copy, %d is selected\n",
+       (int)edit.Now.Items.size(), desk.m_Stage.Selected);
+    desk.m_Stage.Selected = -1;
+    desk.m_Document.Go(0);
+    SendMessageW(desk.Handle(), WM_KEYDOWN, 'D', 0);
+    ok((int)edit.Now.Clips.size() == clips + 1 && desk.m_Document.CurrentClip() == 1, "%d clips after the copy, %d is selected\n",
+       (int)edit.Now.Clips.size(), desk.m_Document.CurrentClip());
+    ok(edit.Now.Clips[1].Start == edit.Now.Clips[0].Start && edit.Length() == length + edit.Now.Clips[0].Length(),
+       "The film is %d long\n", edit.Length());
+    SetKeyboardState(before);
+    ok(edit.Undo() && edit.Undo() && (int)edit.Now.Clips.size() == clips && edit.Now.Items.size() == 1, "The copies stay\n");
 }
 
 START_TEST(Studio)
@@ -137,6 +178,7 @@ START_TEST(Studio)
         TestSpeedSlider(desk);
         TestCrop(desk);
         TestVoiceBlock(desk);
+        TestDuplicate(desk);
         desk.m_Document.Edit.Forget();
         desk.m_Document.Close();
         DestroyWindow(desk.Handle());

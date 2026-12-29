@@ -480,10 +480,23 @@ void DrawStrip(UI &ui, const Box &box, Document &document, int from, int to, int
     ui.Limit(old);
 }
 
-void DrawWave(UI &ui, const Box &box, const Film &film, int track, double from, double to, Pixel color)
+std::vector<uint8_t> WaveOf(const std::vector<short> &voice)
 {
-    const std::vector<uint8_t> &peaks = film.Tracks[track].Peaks;
-    int count = (int)Min<LONGLONG>(film.Tracks[track].Count() * PeakRate / SoundRate, (LONGLONG)peaks.size());
+    const size_t part = 2 * SoundRate / PeakRate;
+    std::vector<uint8_t> peaks(voice.size() / part);
+
+    for (size_t i = 0; i < peaks.size(); i++)
+    {
+        int peak = 0;
+        for (size_t j = 0; j < part; j += 16)
+            peak = Max(peak, abs(voice[i * part + j]));
+        peaks[i] = (uint8_t)Min(255, peak >> 7);
+    }
+    return peaks;
+}
+
+void DrawWave(UI &ui, const Box &box, const std::vector<uint8_t> &peaks, int count, double from, double to, Pixel color)
+{
     int step = Max(3, ui.S(4)), thick = Max(1, ui.S(2)), middle = (box.Top + box.Bottom) / 2, half = box.Height() / 2 - 1;
     double per = (to - from) * PeakRate / Max(1, box.Width());
 
@@ -830,7 +843,7 @@ void Stage::Draw(UI &ui, const Box &box, Document &document)
         return;
     if (!whole)
         OutputSize(document.Film, cut, &width, &height);
-    m_Place = Fit(Tool == Tool::Crop ? Inset(box, ui.S(10)) : box, width, height);
+    m_Place = Fit(Inset(box, ui.S(10)), width, height);
     if (document.Film.Picture && m_Place.Width() > width)
         m_Place = MakeBox((box.Left + box.Right - width) / 2, (box.Top + box.Bottom - height) / 2, width, height);
     if (m_Place.Empty())

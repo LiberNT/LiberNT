@@ -86,6 +86,7 @@ protected:
 
     void SplitHere();
     void DeleteSelected();
+    void Duplicate();
     void RemoveSilence();
     void SpeedMenu();
     void Pick(int what);

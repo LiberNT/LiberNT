@@ -124,5 +124,6 @@ BEGIN
     IDS_COPY_FRAME "Copy frame"
     IDS_SAVED_PICTURE "Saved picture"
     IDS_FRAMES "Frames"
+    IDS_DUPLICATE "Duplicate"
     IDS_HELP "capture /photo [what] [options]\n    Save a picture and print its path.\ncapture /record [what] [options]\n    Record until the time is over or until capture /stop, and print the path.\n\nWhat: /screen  /region:x,y,width,height  /window  /window:title\nOptions: /out:file  /delay:seconds  /time:seconds  /rate:5-60  /quality:0-100\n         /sound:on|off  /mic:on|off  /pointer:on|off  /clicks:on|off  /keys:on|off\n\nWithout any option, /photo and /record open the window to choose.\nExit code: 0 done, 1 failed, 2 wrong command."
 END

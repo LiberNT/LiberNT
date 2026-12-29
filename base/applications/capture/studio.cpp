@@ -576,6 +576,41 @@ void Studio::DeleteSelected()
         edit.Remove(clip);
 }
 
+void Studio::Duplicate()
+{
+    Edit &edit = m_Document.Edit;
+    std::vector<Item> &items = edit.Now.Items;
+    std::vector<Clip> &clips = edit.Now.Clips;
+    int clip = m_Document.CurrentClip();
+
+    if (m_Stage.Selected >= 0 && m_Stage.Selected < (int)items.size())
+    {
+        Item item = items[(size_t)m_Stage.Selected];
+        if (item.What != Kind::Voice)
+        {
+            float x = Min(0.03f, 1 - Max(item.X0, item.X1)), y = Min(0.03f, 1 - Max(item.Y0, item.Y1));
+            item.X0 += x;
+            item.X1 += x;
+            item.Y0 += y;
+            item.Y1 += y;
+        }
+        edit.Mark();
+        items.push_back(item);
+        m_Stage.Selected = (int)items.size() - 1;
+    }
+    else if (!m_Document.Film.Picture)
+    {
+        Clip copy = clips[(size_t)clip];
+        edit.Mark();
+        clips[(size_t)clip].Next = Join::Cut;
+        clips.insert(clips.begin() + clip + 1, copy);
+        m_Document.Go(edit.StartOf(clip + 1));
+    }
+    else
+        return;
+    edit.Changed();
+}
+
 void Studio::RemoveSilence()
 {
     std::vector<uint8_t> peaks = m_Document.Film.Tracks[0].Peaks;
@@ -766,6 +801,8 @@ void Studio::Keys(UI &ui)
             edit.Redo();
         else if (key == 'C')
             m_Document.Copy();
+        else if (key == 'D')
+            Duplicate();
         else if (key == 'O')
             Later(DoChoose);
         else if (key == 'S')
@@ -792,9 +829,9 @@ void Studio::Keys(UI &ui)
 
 void Studio::DrawTop(UI &ui, const Box &box)
 {
-    static const struct { Icon Picture; int Name; } more[] =
+    const struct { Icon Picture; int Name; } more[] =
     {
-        { Icon::Open, IDS_OPEN }, { Icon::Copy, IDS_COPY_FRAME }, { Icon::Video, IDS_NEW_RECORDING }
+        { Icon::Open, IDS_OPEN }, { Icon::Copy, m_Document.Film.Picture ? IDS_COPY : IDS_COPY_FRAME }, { Icon::Video, IDS_NEW_RECORDING }
     };
     Edit &edit = m_Document.Edit;
     int size = ui.S(28), y = box.Top + ui.S(3), width = ui.S(150), right = box.Right - ui.S(6);
@@ -907,18 +944,18 @@ void Studio::DrawTransport(UI &ui, const Box &box)
 
 void Studio::DrawActions(UI &ui, const Box &box)
 {
-    static const Icon icons[3] = { Icon::Split, Icon::Delete, Icon::Mute };
-    static const int names[3] = { IDS_SPLIT, IDS_DELETE, IDS_NO_SILENCE_ACTION };
+    static const Icon icons[4] = { Icon::Split, Icon::Copy, Icon::Delete, Icon::Mute };
+    static const int names[4] = { IDS_SPLIT, IDS_DUPLICATE, IDS_DELETE, IDS_NO_SILENCE_ACTION };
     int row = ui.S(28), y = box.Top + (box.Height() - row) / 2, x = box.Left + ui.S(4);
     const Capture::Film &film = m_Document.Film;
 
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++)
     {
         int width = ui.ButtonWidth(icons[i], Str(names[i]));
-        bool enabled = i == 0 || (i == 1 && (m_Stage.Selected >= 0 || m_Document.Edit.Now.Clips.size() > 1)) ||
-                       (i == 2 && film.SoundDone && (film.Tracks[0].Count() || film.Tracks[1].Count()));
+        bool enabled = i < 2 || (i == 2 && (m_Stage.Selected >= 0 || m_Document.Edit.Now.Clips.size() > 1)) ||
+                       (i == 3 && film.SoundDone && (film.Tracks[0].Count() || film.Tracks[1].Count()));
         if (ui.Button(40 + i, MakeBox(x, y, width, row), icons[i], Str(names[i]), Look::Plain, enabled))
-            i == 0 ? SplitHere() : i == 1 ? DeleteSelected() : Later(DoSilence);
+            i == 0 ? SplitHere() : i == 1 ? Duplicate() : i == 2 ? DeleteSelected() : Later(DoSilence);
         x += width + ui.S(4);
     }
     x = box.Right - ui.S(8) - row;
@@ -959,7 +996,8 @@ void Studio::DrawClips(UI &ui, const Box &row, int kind)
         if (kind)
         {
             ui.Round(box, ui.S(3) * 1.0f, Mix(Colors.Base, color, quiet || clip.Muted ? 0.06f : 0.18f));
-            DrawWave(ui, Inset(box, 1), m_Document.Film, kind - 1, from, to, quiet || clip.Muted ? Colors.Faint : color);
+            const Sound &track = m_Document.Film.Tracks[kind - 1];
+            DrawWave(ui, Inset(box, 1), track.Peaks, track.PeakCount(), from, to, quiet || clip.Muted ? Colors.Faint : color);
             ui.Frame(box, ui.S(3) * 1.0f, 1, Mix(Colors.Base, color, quiet || clip.Muted ? 0.2f : 0.5f));
             continue;
         }
@@ -1097,6 +1135,12 @@ void Studio::DrawBlocks(UI &ui, const Box &row, int kind)
             ui.Round(box, ui.S(3) * 1.0f, color, kind == 2 ? 0.85f : 1);
             if (i == m_Stage.Selected)
                 ui.Frame(box, ui.S(3) * 1.0f, 1, Rgb(255, 255, 255));
+            if (kind == 2)
+            {
+                std::vector<uint8_t> wave = WaveOf(m_Document.Voices[(size_t)item.Sound]);
+                double start = item.X0 + skipped / edit.Rate();
+                DrawWave(ui, Inset(box, 1), wave, (int)wave.size(), start, start + (to - from) / edit.Rate(), Green);
+            }
             Box label = { Max(box.Left, row.Left) + ui.S(6), box.Top, box.Right - ui.S(2), box.Bottom };
             if (label.Width() > ui.S(12))
                 ui.Label(label, text);
@@ -1405,6 +1449,15 @@ void Studio::DrawItemPanel(UI &ui, Box row, Item &item)
             edit.Changed();
         if (item.What == Kind::Text)
             ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(24)), Str(IDS_TYPE_HINT), Align::Left, true);
+    }
+    else if (item.What == Kind::Voice)
+    {
+        StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(item.Amount * 100 + 0.5f));
+        if (Slide(ui, 83, &row, IDS_SOUND, text, item.Amount / 2, &value))
+        {
+            item.Amount = Max(0.01f, value * 2);
+            edit.Changed();
+        }
     }
     else if (item.What == Kind::Blur)
     {

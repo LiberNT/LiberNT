@@ -128,4 +128,5 @@
 #define IDS_SAVED_PICTURE      213
 #define IDS_FRAMES             214
 #define IDS_HELP               215
-#define STR_LAST  216
+#define IDS_DUPLICATE          216
+#define STR_LAST  217

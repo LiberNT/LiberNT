@@ -261,7 +261,7 @@ void Viewer::DrawFilm(UI &ui, const Box &all)
         for (int t = 0; t < 2; t++)
         {
             if (m_Document.Film.Tracks[t].Count())
-                DrawWave(ui, wavePart, m_Document.Film, t, one.Start / (double)edit.Rate(), one.End / (double)edit.Rate(),
+                DrawWave(ui, wavePart, m_Document.Film.Tracks[t].Peaks, m_Document.Film.Tracks[t].PeakCount(), one.Start / (double)edit.Rate(), one.End / (double)edit.Rate(),
                          one.Gap || one.Muted ? Colors.Faint : t ? Green : Colors.Accent);
         }
         if (one.Gap)

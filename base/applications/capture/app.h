@@ -163,7 +163,8 @@ bool DrawMode(UI &ui, const Box &row);
 bool DrawSource(UI &ui, int id, const Box &box, Source &from);
 Asked DrawRecorder(UI &ui, Box *row, const Meters &meters, bool enabled);
 void DrawStrip(UI &ui, const Box &box, Document &document, int from, int to, int tile);
-void DrawWave(UI &ui, const Box &box, const Film &film, int track, double from, double to, Pixel color);
+std::vector<uint8_t> WaveOf(const std::vector<short> &voice);
+void DrawWave(UI &ui, const Box &box, const std::vector<uint8_t> &peaks, int count, double from, double to, Pixel color);
 void CopyPicture(HWND window, const Bitmap &picture);
 void CopyFileName(HWND window, const wchar_t *path);
 

@@ -151,6 +151,7 @@ public:
     void Close();
     bool Add(const short *samples, int count);
     LONGLONG Count() const { return m_Count; }
+    int PeakCount() const { return (int)(Count() * PeakRate / SoundRate); }
     const short *Data() const { return m_Data; }
 
     std::vector<uint8_t> Peaks;
