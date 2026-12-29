@@ -27,6 +27,8 @@ struct volume_node
     HANDLE filter;
     ULONG node;
     WCHAR name[32];
+    ULONG channels;
+    LONG minimum, maximum, step;
 };
 
 static struct volume_node nodes[8];
@@ -138,8 +140,8 @@ static void test_ks_volume_nodes(void)
     }
     for (i = 0; i < node_count; i++)
     {
-        const struct volume_node *n = &nodes[i];
-        BYTE buffer[256];
+        struct volume_node *n = &nodes[i];
+        BYTE buffer[1024];
         KSPROPERTY_DESCRIPTION *desc = (KSPROPERTY_DESCRIPTION *)buffer;
         KSPROPERTY_MEMBERSHEADER *members = (KSPROPERTY_MEMBERSHEADER *)(desc + 1);
         KSPROPERTY_STEPPING_LONG *range = (KSPROPERTY_STEPPING_LONG *)(members + 1);
@@ -155,16 +157,23 @@ static void test_ks_volume_nodes(void)
         ret = ks_property(n->filter, &prop, sizeof(prop), buffer, sizeof(buffer), &returned);
         ok(ret, "%ls: basic support %lu\n", n->name, GetLastError());
         if (!ret) continue;
-        ok(returned == sizeof(*desc) + sizeof(*members) + 2 * sizeof(*range), "%ls: returned %lu\n", n->name, returned);
+        ok(returned >= sizeof(*desc) + sizeof(*members) + 2 * sizeof(*range), "%ls: returned %lu\n", n->name, returned);
+        if (returned < sizeof(*desc) + sizeof(*members) + 2 * sizeof(*range)) continue;
+        n->channels = members->MembersCount;
+        n->minimum = range[0].Bounds.SignedMinimum;
+        n->maximum = range[0].Bounds.SignedMaximum;
+        n->step = range[0].SteppingDelta;
+        ok(returned == sizeof(*desc) + sizeof(*members) + n->channels * sizeof(*range),
+           "%ls: returned %lu for %lu channels\n", n->name, returned, n->channels);
         ok(desc->AccessFlags == (KSPROPERTY_TYPE_BASICSUPPORT | KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET),
            "%ls: access %#lx\n", n->name, desc->AccessFlags);
         ok(desc->DescriptionSize == returned, "%ls: description size %lu\n", n->name, desc->DescriptionSize);
         ok(desc->MembersListCount == 1, "%ls: members lists %lu\n", n->name, desc->MembersListCount);
         ok(members->MembersFlags == KSPROPERTY_MEMBER_STEPPEDRANGES && members->MembersSize == sizeof(*range) &&
-           members->MembersCount == 2 && members->Flags == KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL,
+           members->Flags == KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL,
            "%ls: members flags %#lx size %lu count %lu flags %#lx\n", n->name, members->MembersFlags,
            members->MembersSize, members->MembersCount, members->Flags);
-        for (j = 0; j < 2 && returned >= sizeof(*desc) + sizeof(*members) + (j + 1) * sizeof(*range); j++)
+        for (j = 0; j < n->channels && returned >= sizeof(*desc) + sizeof(*members) + (j + 1) * sizeof(*range); j++)
         {
             trace("%ls channel %lu: step %#lx range %#lx..%#lx\n", n->name, j, range[j].SteppingDelta,
                   range[j].Bounds.SignedMinimum, range[j].Bounds.SignedMaximum);
@@ -179,7 +188,10 @@ static void test_ks_volume_nodes(void)
         saved[i][1] = get_level(n, 1);
         ok(saved[i][0] == DB(-6) && saved[i][1] == DB(-6), "%ls: default levels %#lx %#lx\n", n->name, saved[i][0], saved[i][1]);
         level = 0;
-        ok(!node_level(n, KSPROPERTY_TYPE_GET, 2, &level), "%ls: channel 2 readable\n", n->name);
+        for (j = 2; j < n->channels; j++)
+            get_level(n, j);
+        ok(!node_level(n, KSPROPERTY_TYPE_GET, n->channels, &level), "%ls: channel %lu readable\n", n->name,
+           n->channels);
     }
 
     set_level(&nodes[0], 1, DB(-20));
@@ -282,6 +294,19 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
     {
         skip("flow %u: the levels of this device are not known\n", flow);
         goto done;
+    }
+    if (node)
+    {
+        ok(channels == node->channels, "flow %u: %u channels, the device has %lu\n", flow, channels, node->channels);
+        if (node->minimum != DB(-74) || node->maximum != 0 || node->step != DB(1) || channels != 2)
+        {
+            hr = IAudioEndpointVolume_GetVolumeRange(volume, &mindb, &maxdb, &inc);
+            ok(hr == S_OK && mindb == node->minimum / 65536.0f && maxdb == node->maximum / 65536.0f &&
+               inc == node->step / 65536.0f, "flow %u: range %#lx %f..%f %f, the device has %#lx..%#lx %#lx\n",
+               flow, hr, mindb, maxdb, inc, node->minimum, node->maximum, node->step);
+            skip("flow %u: this is not the codec of QEMU\n", flow);
+            goto done;
+        }
     }
     ok(channels == 2, "flow %u: %u channels\n", flow, channels);
     expected = node ? &hardware_volume : &software_volume;
