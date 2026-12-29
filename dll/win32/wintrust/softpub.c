@@ -1193,6 +1193,19 @@ static DWORD WINTRUST_VerifySigner(CRYPT_PROVIDER_DATA *data, DWORD signerIdx)
     return err;
 }
 
+#ifdef __LIBERNT__
+static BOOL SOFTPUB_SameContentType(HCRYPTMSG first, HCRYPTMSG second)
+{
+    char types[2][64];
+    DWORD size = sizeof(types[0]);
+
+    if (!CryptMsgGetParam(first, CMSG_INNER_CONTENT_TYPE_PARAM, 0, types[0], &size))
+        return FALSE;
+    size = sizeof(types[1]);
+    return CryptMsgGetParam(second, CMSG_INNER_CONTENT_TYPE_PARAM, 0, types[1], &size) && !strcmp(types[0], types[1]);
+}
+#endif
+
 static void load_secondary_signatures(CRYPT_PROVIDER_DATA *data, HCRYPTMSG msg)
 {
     CRYPT_PROVIDER_SIGSTATE *s = data->pSigState;
@@ -1235,8 +1248,18 @@ static void load_secondary_signatures(CRYPT_PROVIDER_DATA *data, HCRYPTMSG msg)
                 CryptMsgClose(msg);
                 goto done;
             }
+#ifdef __LIBERNT__
+            /* Windows ignores a message with other contents, which would be taken for those of the first signature */
+            if (!SOFTPUB_SameContentType(s->hPrimarySig, msg))
+            {
+                CryptMsgClose(msg);
+                continue;
+            }
+            s->rhSecondarySigs[s->cSecondarySigs++] = msg;
+#else
             s->rhSecondarySigs[j] = msg;
             ++s->cSecondarySigs;
+#endif
         }
         break;
     }

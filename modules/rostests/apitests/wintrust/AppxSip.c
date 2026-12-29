@@ -419,13 +419,15 @@ VerifyTrust(PCWSTR Path, GUID *Type, HANDLE Handle)
 }
 
 static BOOL
-SignData(HCRYPTPROV KeyProvider, PCCERT_CONTEXT Cert, const SIP_INDIRECT_DATA *Data, BYTE *Message, DWORD *Size)
+SignData(HCRYPTPROV KeyProvider, PCCERT_CONTEXT Cert, const SIP_INDIRECT_DATA *Data, CRYPT_ATTR_BLOB *Nested, BYTE *Message,
+         DWORD *Size)
 {
     static const BYTE OpusInfo[] = { 0x30, 0x00 };
     CMSG_SIGNER_ENCODE_INFO Signer = { sizeof(Signer) };
     CMSG_SIGNED_ENCODE_INFO SignedInfo = { sizeof(SignedInfo) };
     CRYPT_ATTR_BLOB OpusBlob = { sizeof(OpusInfo), (BYTE *)OpusInfo };
     CRYPT_ATTRIBUTE Attribute = { (PSTR)SPC_SP_OPUS_INFO_OBJID, 1, &OpusBlob };
+    CRYPT_ATTRIBUTE NestedAttribute = { (PSTR)szOID_NESTED_SIGNATURE, 1, Nested };
     CERT_BLOB CertBlob = { Cert->cbCertEncoded, Cert->pbCertEncoded };
     BYTE Content[1024];
     DWORD ContentSize = sizeof(Content);
@@ -440,6 +442,8 @@ SignData(HCRYPTPROV KeyProvider, PCCERT_CONTEXT Cert, const SIP_INDIRECT_DATA *D
     Signer.HashAlgorithm.pszObjId = (PSTR)szOID_NIST_sha256;
     Signer.cAuthAttr = 1;
     Signer.rgAuthAttr = &Attribute;
+    Signer.cUnauthAttr = Nested ? 1 : 0;
+    Signer.rgUnauthAttr = &NestedAttribute;
     SignedInfo.cSigners = 1;
     SignedInfo.rgSigners = &Signer;
     SignedInfo.cCertEncoded = 1;
@@ -453,13 +457,59 @@ SignData(HCRYPTPROV KeyProvider, PCCERT_CONTEXT Cert, const SIP_INDIRECT_DATA *D
     return Success;
 }
 
+/* A signed message that holds a list of certificates. Its fields are not those of a digest. */
+static BOOL
+SignList(HCRYPTPROV KeyProvider, PCCERT_CONTEXT Cert, BYTE *Message, DWORD *Size)
+{
+    static BYTE Identifier[300];
+    CMSG_SIGNER_ENCODE_INFO Signer = { sizeof(Signer) };
+    CMSG_SIGNED_ENCODE_INFO SignedInfo = { sizeof(SignedInfo) };
+    CTL_INFO List = { CTL_V1 };
+    BYTE Content[1024];
+    DWORD ContentSize = sizeof(Content);
+    HCRYPTMSG Msg;
+    BOOL Success;
+
+    memset(Identifier, 1, sizeof(Identifier));
+    List.ListIdentifier.cbData = sizeof(Identifier);
+    List.ListIdentifier.pbData = Identifier;
+    List.SubjectAlgorithm.pszObjId = (PSTR)szOID_NIST_sha256;
+    if (!CryptEncodeObject(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, PKCS_CTL, &List, Content, &ContentSize))
+        return FALSE;
+    Signer.pCertInfo = Cert->pCertInfo;
+    Signer.hCryptProv = KeyProvider;
+    Signer.dwKeySpec = AT_SIGNATURE;
+    Signer.HashAlgorithm.pszObjId = (PSTR)szOID_NIST_sha256;
+    SignedInfo.cSigners = 1;
+    SignedInfo.rgSigners = &Signer;
+    Msg = CryptMsgOpenToEncode(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CMSG_SIGNED, &SignedInfo, (PSTR)szOID_CTL, NULL);
+    if (!Msg)
+        return FALSE;
+    Success = CryptMsgUpdate(Msg, Content, ContentSize, TRUE) && CryptMsgGetParam(Msg, CMSG_CONTENT_PARAM, 0, Message, Size);
+    CryptMsgClose(Msg);
+    return Success;
+}
+
+static BOOL
+HasNestedMessage(const BYTE *Message, DWORD MessageSize)
+{
+    HCRYPTMSG Msg = CryptMsgOpenToDecode(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, 0, 0, NULL, NULL);
+    DWORD Size = 0;
+    BOOL Success;
+
+    Success = CryptMsgUpdate(Msg, Message, MessageSize, TRUE) &&
+              CryptMsgGetParam(Msg, CMSG_SIGNER_UNAUTH_ATTR_PARAM, 0, NULL, &Size) && Size;
+    CryptMsgClose(Msg);
+    return Success;
+}
+
 typedef enum _CHANGE
 {
     ChangeNothing, ChangeContents, ChangeDirectory, ChangeMadeBy, ChangeMagic, ChangeTrailing, ChangeComment, ChangeGap,
     ChangeCut, ChangePrefix, ChangeNoSignature, ChangeShortSignature, ChangeNoZip64, ChangeDeflated, ChangeLocalName, ChangeTwice,
     ChangeStart, ChangeImageData, ChangeLocalExtra, ChangeRecordExtra, ChangeRecordComment, ChangeAlgorithm,
     ChangeLargeOffset, ChangeLargeAll, ChangeTime, ChangeLocalTime, ChangeVersion, ChangeAttributes, ChangeFlags, ChangeCrc,
-    ChangeMasked, ChangeRecordFirst
+    ChangeMasked, ChangeRecordFirst, ChangeNestedList
 } CHANGE;
 
 /* The digest is written as the tags that it has to hold: P, D, T, B and C, in lower case with a wrong value */
@@ -531,6 +581,7 @@ static const struct
     { "wrong CRC", L"a.msix", "PDTB", FALSE, ChangeCrc, TRUST_E_SUBJECT_FORM_UNKNOWN },
     { "masked headers", L"a.msix", "PDTB", FALSE, ChangeMasked, TRUST_E_SUBJECT_FORM_UNKNOWN },
     { "record of the signature first", L"a.msix", "PDTB", FALSE, ChangeRecordFirst, TRUST_E_BAD_DIGEST },
+    { "nested list", L"a.msix", "PDTB", FALSE, ChangeNestedList, CERT_E_UNTRUSTEDROOT },
     { "SHA-1", L"a.msix", "PDTB", FALSE, ChangeNothing, TRUST_E_BAD_DIGEST, FALSE, &Sha1 },
     { "SHA-384", L"a.msix", "PDTB", FALSE, ChangeNothing, CERT_E_UNTRUSTEDROOT, FALSE, &Sha384 },
     { "SHA-384, wrong contents digest", L"a.msix", "pDTB", FALSE, ChangeNothing, TRUST_E_BAD_DIGEST, FALSE, &Sha384 },
@@ -619,6 +670,8 @@ TestCase(DWORD Case, const SIP_DISPATCH_INFO *Sip, HCRYPTPROV KeyProvider, PCCER
     BYTE Signature[4096], Digest[TAG_SIZE + 5 * DIGEST_MAXIMUM_SIZE], Record[128];
     DWORD SignatureSize = sizeof(Signature) - TAG_SIZE, DigestSize, Size, Encoding, SignatureOffset, SignatureEnd, Extra;
     SIP_SUBJECTINFO Subject;
+    BYTE List[2048];
+    CRYPT_ATTR_BLOB Nested = { sizeof(List), List };
     WCHAR Path[MAX_PATH];
     HANDLE File;
     SIP_INDIRECT_DATA Data;
@@ -643,10 +696,19 @@ TestCase(DWORD Case, const SIP_DISPATCH_INFO *Sip, HCRYPTPROV KeyProvider, PCCER
     Data.DigestAlgorithm.pszObjId = (PSTR)(Change == ChangeAlgorithm ? &Sha384 : Package.Algorithm)->Oid;
     if (Change == ChangeImageData)
         SetImageData(&Data);
-    Success = SignData(KeyProvider, Cert, &Data, Signature + TAG_SIZE, &SignatureSize);
+    if (Change == ChangeNestedList)
+    {
+        Success = SignList(KeyProvider, Cert, List, &Nested.cbData);
+        ok(Success, "Signing the list failed with %lx\n", GetLastError());
+        if (!Success)
+            return;
+    }
+    Success = SignData(KeyProvider, Cert, &Data, Change == ChangeNestedList ? &Nested : NULL, Signature + TAG_SIZE, &SignatureSize);
     ok(Success, "Signing failed with %lx\n", GetLastError());
     if (!Success)
         return;
+    if (Change == ChangeNestedList)
+        ok(HasNestedMessage(Signature + TAG_SIZE, SignatureSize), "The signature has no nested message\n");
     memcpy(Signature, Change == ChangeMagic ? "PKCY" : "PKCX", TAG_SIZE);
     Size = Change == ChangeShortSignature ? 200 : TAG_SIZE + SignatureSize;
     SignatureOffset = Package.Size;
@@ -789,7 +851,7 @@ TestProgram(HCRYPTPROV KeyProvider, PCCERT_CONTEXT Cert)
 
     InitDigest(&Data, &ImageSubject, Digest, sizeof(Digest));
     SetImageData(&Data);
-    Success = SignData(KeyProvider, Cert, &Data, Signature + TAG_SIZE, &SignatureSize);
+    Success = SignData(KeyProvider, Cert, &Data, NULL, Signature + TAG_SIZE, &SignatureSize);
     ok(Success, "Signing failed with %lx\n", GetLastError());
     if (!Success)
         return;
