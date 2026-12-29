@@ -299,6 +299,7 @@ list(APPEND SOURCE
     WindowProcCallbackFailure.c
     WindowProcRegisters.c
     WindowCreateTerminate.c
+    WindowOrderEvents.c
     WndProc.c
     wsprintf.c)
 

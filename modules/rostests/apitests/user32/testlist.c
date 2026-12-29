@@ -309,6 +309,7 @@ extern void func_WindowProcCallbackFailure(void);
 extern void func_WindowProcRegisters(void);
 extern void func_WindowCreateTerminate(void);
 extern void func_CallWindowProc(void);
+extern void func_WindowOrderEvents(void);
 extern void func_WndProc(void);
 extern void func_wsprintfApi(void);
 
@@ -621,6 +622,7 @@ const struct test winetest_testlist[] =
     { "WindowCreateTerminate", func_WindowCreateTerminate },
     { "CallWindowProc", func_CallWindowProc },
     { "ClassicHiDpi", func_ClassicHiDpi },
+    { "WindowOrderEvents", func_WindowOrderEvents },
     { "WndProc", func_WndProc },
     { "wsprintfApi", func_wsprintfApi },
     { 0, 0 }
