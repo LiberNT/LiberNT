@@ -44,6 +44,7 @@ typedef struct _HALP_ARM64_PCI_WINDOW
     ULONG64 BusBase;
     ULONG64 CpuBase;
     ULONG64 Size;
+    USHORT Segment;
     BOOLEAN Io;
 } HALP_ARM64_PCI_WINDOW, *PHALP_ARM64_PCI_WINDOW;
 

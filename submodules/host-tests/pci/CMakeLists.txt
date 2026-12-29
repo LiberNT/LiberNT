@@ -19,3 +19,28 @@ add_executable(pci_msix_translate t_msix_translate.c ${CMAKE_CURRENT_BINARY_DIR}
 target_compile_options(pci_msix_translate PRIVATE -std=gnu11 -g -Wall -Wextra -Werror)
 target_include_directories(pci_msix_translate PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME pci.msix_translate COMMAND pci_msix_translate)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_acpi_types.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/acpi_pci.h
+    BLOCKS "typedef struct _HAL_ACPI_PCI_WINDOW" "} HAL_ACPI_PCI_ROOT_INFO,")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_acpip_types.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/armcommon/include/halacpip.h
+    BLOCKS "typedef struct _HALP_ACPI_MCFG_ALLOCATION" "} HALP_ACPI_MCFG_ALLOCATION,"
+           "#define HALP_ARM64_MAX_PCI_WINDOWS 8" "} HALP_ARM64_PCI_WINDOW,")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/armcommon/halarm64.c
+    BLOCKS "#define HAL_ARM64_MAX_PCI_ROOT_BRIDGES 16" "static ULONG HalpArm64PciRootBridgeCount"
+    FUNCTIONS HalpArm64AddPciWindow HalpConfigurePciRootBridge HalpTranslateBusAddress HalTranslateBusAddress)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_dt_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/armcommon/acpi/halacpi.c
+    FUNCTIONS HalpAcpiMcfgFromDeviceTree)
+add_executable(pci_msix_translate_arm64_hal
+    t_msix_translate_arm64_hal.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_acpi_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_acpip_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_code.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_arm64_hal_dt_code.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_msix_translate_code.h)
+target_compile_options(pci_msix_translate_arm64_hal PRIVATE -std=gnu11 -g -fno-strict-aliasing -Wall -Wextra -Werror)
+target_include_directories(pci_msix_translate_arm64_hal PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME pci.msix_translate_arm64_hal COMMAND pci_msix_translate_arm64_hal)

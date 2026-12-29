@@ -1470,6 +1470,7 @@ HalpSetAcpiInterruptShape(
 static
 VOID
 HalpArm64AddPciWindow(
+    _In_ USHORT Segment,
     _In_ ULONG FirstBus,
     _In_ ULONG LastBus,
     _In_ ULONG64 BusBase,
@@ -1477,7 +1478,7 @@ HalpArm64AddPciWindow(
     _In_ ULONG64 Size,
     _In_ BOOLEAN Io)
 {
-    ULONG Count = HalpArm64PciWindowCount;
+    ULONG Count = (ULONG)ReadAcquire((volatile LONG *)&HalpArm64PciWindowCount);
     ULONG Index;
     PHALP_ARM64_PCI_WINDOW Window;
 
@@ -1488,23 +1489,32 @@ HalpArm64AddPciWindow(
     ASSERT(Size - 1 <= (ULONG64)-1 - BusBase);
     ASSERT(Size - 1 <= (ULONG64)-1 - CpuBase);
 
+    if (Count > HALP_ARM64_MAX_PCI_WINDOWS)
+    {
+        Count = HALP_ARM64_MAX_PCI_WINDOWS;
+    }
+
     for (Index = 0; Index < Count; ++Index)
     {
         Window = &HalpArm64PciWindows[Index];
-        if (Window->Io == Io && Window->FirstBus == FirstBus && Window->LastBus == LastBus && Window->BusBase == BusBase)
+        if (Window->Io == Io &&
+            Window->Segment == Segment &&
+            Window->FirstBus == FirstBus &&
+            Window->LastBus == LastBus &&
+            Window->BusBase == BusBase)
         {
             if (Window->CpuBase != CpuBase || Window->Size != Size)
             {
-                DPRINT1("[arm64][PCI] Conflicting %s window at 0x%I64x for buses %lu-%lu\n",
-                        Io ? "I/O" : "memory", BusBase, FirstBus, LastBus);
+                DPRINT1("[arm64][PCI] Conflicting %s window at 0x%I64x for seg %u buses %lu-%lu\n",
+                        Io ? "I/O" : "memory", BusBase, Segment, FirstBus, LastBus);
             }
             return;
         }
     }
     if (Count >= HALP_ARM64_MAX_PCI_WINDOWS)
     {
-        DPRINT1("[arm64][PCI] No room for the %s window of buses %lu-%lu\n",
-                Io ? "I/O" : "memory", FirstBus, LastBus);
+        DPRINT1("[arm64][PCI] No room for the %s window of seg %u buses %lu-%lu\n",
+                Io ? "I/O" : "memory", Segment, FirstBus, LastBus);
         return;
     }
 
@@ -1514,10 +1524,11 @@ HalpArm64AddPciWindow(
     Window->BusBase = BusBase;
     Window->CpuBase = CpuBase;
     Window->Size = Size;
+    Window->Segment = Segment;
     Window->Io = Io;
     WriteRelease((volatile LONG *)&HalpArm64PciWindowCount, (LONG)(Count + 1));
-    DPRINT1("[arm64][PCI]   %s 0x%I64x+0x%I64x decode at CPU 0x%I64x\n",
-            Io ? "I/O ports" : "Memory", BusBase, Size, CpuBase);
+    DPRINT1("[arm64][PCI]   seg %u %s 0x%I64x+0x%I64x decode at CPU 0x%I64x\n",
+            Segment, Io ? "I/O ports" : "Memory", BusBase, Size, CpuBase);
 }
 
 VOID
@@ -1532,6 +1543,12 @@ HalpConfigurePciRootBridge(
 
     if (!Info)
         return;
+
+    if (Info->Segment > MAXUSHORT)
+    {
+        DPRINT1("[arm64][PCI] Invalid root bridge segment %lu\n", Info->Segment);
+        return;
+    }
 
     if (Info->BusStart > Info->BusEnd || Info->BusEnd > 255)
     {
@@ -1617,12 +1634,13 @@ HalpConfigurePciRootBridge(
             continue;
         }
 
-        HalpArm64AddPciWindow(Info->BusStart,
-                             Info->BusEnd,
-                             Window->Base,
-                             CpuBase,
-                             Size,
-                             Index == 0);
+        HalpArm64AddPciWindow((USHORT)Info->Segment,
+                              Info->BusStart,
+                              Info->BusEnd,
+                              Window->Base,
+                              CpuBase,
+                              Size,
+                              Index == 0);
     }
 
     /*
@@ -6953,6 +6971,8 @@ HalpTranslateBusAddress(
 {
     ULONG Index;
     ULONG WindowCount;
+    ULONG Segment;
+    ULONG Bus;
     BOOLEAN Io;
 
     if (TranslatedAddress)
@@ -6965,13 +6985,23 @@ HalpTranslateBusAddress(
     if (AddressSpace && *AddressSpace != 0 && !Io)
         return TRUE;
 
-    WindowCount = ReadAcquire((volatile LONG *)&HalpArm64PciWindowCount);
+    Segment = BusNumber >> 8;
+    Bus = BusNumber & 0xFF;
+
+    WindowCount = (ULONG)ReadAcquire((volatile LONG *)&HalpArm64PciWindowCount);
+    ASSERT(WindowCount <= HALP_ARM64_MAX_PCI_WINDOWS);
+    if (WindowCount > HALP_ARM64_MAX_PCI_WINDOWS)
+    {
+        WindowCount = HALP_ARM64_MAX_PCI_WINDOWS;
+    }
+
     for (Index = 0; Index < WindowCount; ++Index)
     {
         PHALP_ARM64_PCI_WINDOW Window = &HalpArm64PciWindows[Index];
 
         if (Window->Io == Io &&
-            BusNumber >= Window->FirstBus && BusNumber <= Window->LastBus &&
+            Window->Segment == Segment &&
+            Bus >= Window->FirstBus && Bus <= Window->LastBus &&
             (ULONG64)BusAddress.QuadPart >= Window->BusBase &&
             (ULONG64)BusAddress.QuadPart - Window->BusBase < Window->Size)
         {
