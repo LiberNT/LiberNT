@@ -93,6 +93,20 @@ static VOID UserKeepCurrentMode(PUNICODE_STRING Device, DEVMODEW *Mode) { }
 static BOOL UserChangeDisplayRearranged(PUNICODE_STRING Device, const DEVMODEW *Mode, DWORD Flags, LONG *Result) { return FALSE; }
 static BOOL UserChangeDisplayTopology(PUNICODE_STRING Device, DEVMODEW *Mode, DWORD Flags, LONG *Result) { return FALSE; }
 static BOOL UserDisplayTopologyChanged(VOID) { return FALSE; }
+static BOOL UserCompletePartialDisplayMode(PUNICODE_STRING Device, DEVMODEW *Mode) { return TRUE; }
+static int Joining;
+static VOID UserBeginDisplayJoin(DWORD Flags) { CHECK(Joining == 0); Joining++; }
+static VOID UserEndDisplayJoin(VOID) { CHECK(Joining == 1); Joining--; }
+static PGRAPHICS_DEVICE EngpFindGraphicsDevice(PUNICODE_STRING Device, ULONG Index)
+{
+    CHECK(!"display looked up without a desktop of several displays");
+    return NULL;
+}
+static NTSTATUS UserEnumArrangedDisplaySettings(PGRAPHICS_DEVICE Device, PPDEVOBJ ppdev, BOOL Stored, DEVMODEW *Mode)
+{
+    CHECK(!"arranged settings read");
+    return 1;
+}
 static PPDEVOBJ EngpGetPDEV(PUNICODE_STRING Device) { return &Pdev; }
 static VOID PDEVOBJ_vRelease(PPDEVOBJ ppdev) { CHECK(ppdev == &Pdev); }
 static VOID PDEVOBJ_vRefreshModeList(PPDEVOBJ ppdev) { }

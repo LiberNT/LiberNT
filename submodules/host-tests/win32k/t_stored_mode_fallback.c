@@ -10,7 +10,7 @@
 #include <wchar.h>
 typedef void VOID, *PVOID;
 typedef int BOOL;
-typedef unsigned int ULONG, DWORD;
+typedef unsigned int ULONG, DWORD, FLONG;
 typedef unsigned short USHORT;
 typedef wchar_t WCHAR;
 typedef struct { USHORT Length, MaximumLength; WCHAR *Buffer; } UNICODE_STRING, *PUNICODE_STRING;
@@ -25,8 +25,8 @@ typedef struct _DEVMODEW
     USHORT dmDriverExtra;
 } DEVMODEW, *PDEVMODEW;
 typedef struct { DWORD dwFlags; PDEVMODEW pdm; } DEVMODEENTRY, *PDEVMODEENTRY;
-typedef struct { WCHAR szWinDeviceName[16]; ULONG cDevModes; PDEVMODEENTRY pDevModeList; DWORD StateFlags; } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
-typedef struct { DWORD Width; } PDEVOBJ, *PPDEVOBJ;
+typedef struct { WCHAR szWinDeviceName[16]; ULONG cDevModes; PDEVMODEENTRY pDevModeList; DWORD StateFlags; BOOL bSourceOnToJoin, bSourceLeftOn; } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
+typedef struct { DWORD Width; PDEVMODEW pdmwDev; } PDEVOBJ, *PPDEVOBJ;
 typedef struct { PPDEVOBJ ppdev; } MDEVDISPLAY;
 typedef struct { ULONG cDev; PPDEVOBJ ppdevGlobal; MDEVDISPLAY dev[]; } MDEVOBJ, *PMDEVOBJ;
 #define TRUE 1
@@ -58,12 +58,16 @@ static DEVMODEENTRY Entries[3];
 static DEVMODEW Stored;
 static DWORD Refused[3];
 static int Allocations, Creates, Pdevs;
+static DWORD StartWidth;
+static PMDEVOBJ gpmdev;
 
 static PVOID ExAllocatePoolZero(int Pool, size_t Size, int Tag) { Allocations++; return calloc(1, Size); }
 static VOID ExFreePoolWithTag(PVOID Pointer, int Tag) { if (Pointer) Allocations--; free(Pointer); }
 static PGRAPHICS_DEVICE EngpFindGraphicsDevice(PUNICODE_STRING Name, ULONG Index) { return Index == 0 ? &Device : NULL; }
 static BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE GraphicsDevice) { return TRUE; }
 static DWORD EngpGetDisplayDriverAccelerationLevel(PGRAPHICS_DEVICE GraphicsDevice) { return 0; }
+static BOOL UserSetDisplayOnDesktop(PGRAPHICS_DEVICE GraphicsDevice, BOOL On) { return TRUE; }
+static VOID EngpRememberStartMode(PGRAPHICS_DEVICE GraphicsDevice, PDEVMODEW Mode) { StartWidth = Mode->dmPelsWidth; }
 static BOOL EngpIsNewDisplay(PGRAPHICS_DEVICE GraphicsDevice) { return FALSE; }
 static BOOL MDEVOBJ_bDisplayJoins(PGRAPHICS_DEVICE GraphicsDevice) { return EngpIsDisplayAttached(GraphicsDevice); }
 static BOOL MDEVOBJ_bStoredDuplicateMode(PGRAPHICS_DEVICE GraphicsDevice, PDEVMODEW *Mode) { return FALSE; }
@@ -106,6 +110,12 @@ static PPDEVOBJ PDEVOBJ_Create(PGRAPHICS_DEVICE GraphicsDevice, PDEVMODEW Mode, 
     if (!ppdev)
         abort();
     ppdev->Width = Mode->dmPelsWidth;
+    ppdev->pdmwDev = NULL;
+    for (i = 0; i < 3; i++)
+    {
+        if (Modes[i].dmPelsWidth == Mode->dmPelsWidth)
+            ppdev->pdmwDev = &Modes[i];
+    }
     Pdevs++;
     return ppdev;
 }
@@ -131,6 +141,7 @@ static VOID Reset(DWORD First, DWORD Second, DWORD Third)
     Refused[1] = Second;
     Refused[2] = Third;
     Creates = 0;
+    StartWidth = 0;
 }
 
 static VOID Destroy(PMDEVOBJ pmdev)
@@ -162,6 +173,7 @@ int main(void)
     {
         CHECK(pmdev->cDev == 1 && pmdev->dev[0].ppdev->Width == 1600);
         CHECK(Creates == 1);
+        CHECK(StartWidth == 1600);
         Destroy(pmdev);
     }
 
@@ -183,6 +195,7 @@ int main(void)
     if (pmdev)
     {
         CHECK(pmdev->cDev == 1 && pmdev->dev[0].ppdev->Width == 800);
+        CHECK(StartWidth == 800);
         Destroy(pmdev);
     }
 
@@ -191,6 +204,7 @@ int main(void)
     pmdev = MDEVOBJ_Create(NULL, NULL);
     CHECK(pmdev == NULL);
     CHECK(Creates == 3);
+    CHECK(StartWidth == 0);
 
     /* A mode the caller asked for is not replaced by another one. */
     Reset(1600, 0, 0);
