@@ -265,16 +265,42 @@ SepDumpAccessAndStatusList(
 
 #define SEP_SID_SET_CAPABILITIES 2
 
-typedef struct _SEP_LOWBOX_INFO
-{
-    ULONG LowBoxNumber;
-    ULONG SessionId;
-    PSID PackageSid;
-    ULONG CapabilityCount;
-    PSID_AND_ATTRIBUTES Capabilities;
-    ULONG HandleCount;
-    PVOID *Handles;
-} SEP_LOWBOX_INFO, *PSEP_LOWBOX_INFO;
+NTSTATUS
+SepReferenceLowboxNumber(
+    _In_ ULONG SessionId,
+    _In_ PSID Package,
+    _Out_ PSEP_LOWBOX_NUMBER_ENTRY *Entry);
+
+VOID
+SepShareLowboxNumber(
+    _Inout_ PSEP_LOWBOX_NUMBER_ENTRY Entry);
+
+VOID
+SepDereferenceLowboxNumber(
+    _Inout_ PSEP_LOWBOX_NUMBER_ENTRY Entry);
+
+NTSTATUS
+SepReferenceCachedHandles(
+    _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
+    _In_ const SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR *Descriptor,
+    _In_ ULONG HandleCount,
+    _In_reads_opt_(HandleCount) const HANDLE *Handles,
+    _In_ KPROCESSOR_MODE HandleMode,
+    _Out_ PSEP_CACHED_HANDLES_ENTRY *Entry);
+
+VOID
+SepShareCachedHandles(
+    _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
+    _Inout_ PSEP_CACHED_HANDLES_ENTRY Entry);
+
+VOID
+SepDereferenceCachedHandles(
+    _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
+    _Inout_ PSEP_CACHED_HANDLES_ENTRY Entry);
+
+VOID
+SepDeleteCachedHandlesTable(
+    _Inout_ PSEP_CACHED_HANDLES_TABLE Table);
 
 typedef struct _SEP_TOKEN_ATTRIBUTES_CHANGE
 {

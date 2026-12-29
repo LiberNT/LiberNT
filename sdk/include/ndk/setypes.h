@@ -142,6 +142,64 @@ typedef struct _SEP_TOKEN_PRIVILEGES
 C_ASSERT(sizeof(SEP_TOKEN_PRIVILEGES) == 0x18);
 
 //
+// Low Box Numbers and Handles Shared by the Tokens of a Logon Session
+//
+typedef struct _SEP_LOWBOX_NUMBER_ENTRY
+{
+    RTL_DYNAMIC_HASH_TABLE_ENTRY HashEntry;
+    LONG64 ReferenceCount;
+    PVOID PackageSid;
+    ULONG LowboxNumber;
+    PVOID AtomTable;
+} SEP_LOWBOX_NUMBER_ENTRY, *PSEP_LOWBOX_NUMBER_ENTRY;
+
+typedef enum _SEP_CACHED_HANDLES_ENTRY_TYPE
+{
+    SepCachedHandlesEntryLowbox = 0,
+    SepCachedHandlesEntryBnoIsolation = 1
+} SEP_CACHED_HANDLES_ENTRY_TYPE;
+
+typedef struct _SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR
+{
+    SEP_CACHED_HANDLES_ENTRY_TYPE DescriptorType;
+    union
+    {
+        PVOID PackageSid;
+        UNICODE_STRING IsolationPrefix;
+    };
+} SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR, *PSEP_CACHED_HANDLES_ENTRY_DESCRIPTOR;
+
+typedef struct _SEP_CACHED_HANDLES_ENTRY
+{
+    RTL_DYNAMIC_HASH_TABLE_ENTRY HashEntry;
+    LONG64 ReferenceCount;
+    SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR EntryDescriptor;
+    ULONG HandleCount;
+    PVOID *Handles;
+} SEP_CACHED_HANDLES_ENTRY, *PSEP_CACHED_HANDLES_ENTRY;
+
+typedef struct _SEP_CACHED_HANDLES_TABLE
+{
+    EX_PUSH_LOCK Lock;
+    PRTL_DYNAMIC_HASH_TABLE HashTable;
+} SEP_CACHED_HANDLES_TABLE, *PSEP_CACHED_HANDLES_TABLE;
+
+#ifdef _WIN64
+C_ASSERT(FIELD_OFFSET(SEP_LOWBOX_NUMBER_ENTRY, ReferenceCount) == 0x18);
+C_ASSERT(FIELD_OFFSET(SEP_LOWBOX_NUMBER_ENTRY, PackageSid) == 0x20);
+C_ASSERT(FIELD_OFFSET(SEP_LOWBOX_NUMBER_ENTRY, LowboxNumber) == 0x28);
+C_ASSERT(FIELD_OFFSET(SEP_LOWBOX_NUMBER_ENTRY, AtomTable) == 0x30);
+C_ASSERT(sizeof(SEP_LOWBOX_NUMBER_ENTRY) == 0x38);
+C_ASSERT(FIELD_OFFSET(SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR, IsolationPrefix) == 0x08);
+C_ASSERT(FIELD_OFFSET(SEP_CACHED_HANDLES_ENTRY, ReferenceCount) == 0x18);
+C_ASSERT(FIELD_OFFSET(SEP_CACHED_HANDLES_ENTRY, EntryDescriptor) == 0x20);
+C_ASSERT(FIELD_OFFSET(SEP_CACHED_HANDLES_ENTRY, HandleCount) == 0x38);
+C_ASSERT(FIELD_OFFSET(SEP_CACHED_HANDLES_ENTRY, Handles) == 0x40);
+C_ASSERT(sizeof(SEP_CACHED_HANDLES_ENTRY) == 0x48);
+C_ASSERT(sizeof(SEP_CACHED_HANDLES_TABLE) == 0x10);
+#endif
+
+//
 // Security Logon Session References
 //
 typedef struct _SEP_LOGON_SESSION_REFERENCES
@@ -153,6 +211,7 @@ typedef struct _SEP_LOGON_SESSION_REFERENCES
     ULONG Flags;
     PDEVICE_MAP pDeviceMap;
     PVOID Token;
+    SEP_CACHED_HANDLES_TABLE CachedHandlesTable;
     LIST_ENTRY TokenList;
 } SEP_LOGON_SESSION_REFERENCES, *PSEP_LOGON_SESSION_REFERENCES;
 
@@ -236,7 +295,11 @@ typedef struct _TOKEN
     ULONG IntegrityLevelIndex;
     ULONG MandatoryPolicy;
     PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION pSecurityAttributes;
-    PVOID LowBoxInfo;
+    PSID Package;
+    PSID_AND_ATTRIBUTES Capabilities;
+    ULONG CapabilityCount;
+    PSEP_LOWBOX_NUMBER_ENTRY LowboxNumberEntry;
+    PSEP_CACHED_HANDLES_ENTRY LowboxHandlesEntry;
     UNICODE_STRING BnoIsolationPrefix;
     ULONG VariablePart;                               /* 0xC0 */
 } TOKEN, *PTOKEN;

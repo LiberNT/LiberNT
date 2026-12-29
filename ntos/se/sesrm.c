@@ -183,6 +183,7 @@ SepFreeLogonSession(
     if (Session->Flags & SEP_LOGON_SESSION_LIMITED)
         SepRmDereferenceLogonSession(&Session->BuddyLogonId);
 
+    SepDeleteCachedHandlesTable(&Session->CachedHandlesTable);
     ExFreePoolWithTag(Session, TAG_SE);
 }
 

@@ -275,7 +275,6 @@ SepSidInTokenEx(
 {
     PSID_AND_ATTRIBUTES Entries;
     PTOKEN Token = (PTOKEN)_Token;
-    PSEP_LOWBOX_INFO LowBox;
     BOOLEAN AllPackages;
     PSID Wanted = _Sid;
     ULONG Count;
@@ -299,11 +298,10 @@ SepSidInTokenEx(
             break;
 
         case SEP_SID_SET_CAPABILITIES:
-            LowBox = Token->LowBoxInfo;
-            if (LowBox == NULL) return FALSE;
+            if (Token->Package == NULL) return FALSE;
 
             /* A package also answers to its own name and to every package, or only every restricted one */
-            if (RtlEqualSid(Wanted, LowBox->PackageSid) ||
+            if (RtlEqualSid(Wanted, Token->Package) ||
                 RtlEqualSid(Wanted, SeAllRestrictedAppPackagesSid))
             {
                 return TRUE;
@@ -318,8 +316,8 @@ SepSidInTokenEx(
                 if (AllPackages) return TRUE;
             }
 
-            Entries = LowBox->Capabilities;
-            Count = LowBox->CapabilityCount;
+            Entries = Token->Capabilities;
+            Count = Token->CapabilityCount;
             break;
 
         default:

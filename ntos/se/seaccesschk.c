@@ -473,7 +473,7 @@ SepMandatoryDeniedRights(
     if (Token == NULL) return 0;
 
     /* A package's token worn by a thread is held to the integrity of the process wearing it */
-    if (Token->TokenType == TokenImpersonation && Token->LowBoxInfo != NULL &&
+    if (Token->TokenType == TokenImpersonation && Token->Package != NULL &&
         Context->PrimaryToken != NULL)
     {
         Token = Context->PrimaryToken;
@@ -528,7 +528,7 @@ SepCheckList(
 {
     BOOLEAN Restricted = (Context->Token != NULL &&
                           Context->Token->RestrictedSidCount != 0);
-    BOOLEAN LowBox = (Context->Token != NULL && Context->Token->LowBoxInfo != NULL);
+    BOOLEAN LowBox = (Context->Token != NULL && Context->Token->Package != NULL);
     ACCESS_MASK MandatoryDenied = SepMandatoryDeniedRights(Context);
     ACCESS_MASK RestrictedMask = MAXULONG;
     ULONG Entry;

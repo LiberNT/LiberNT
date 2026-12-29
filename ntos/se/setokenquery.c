@@ -286,9 +286,8 @@ SepAnswerAccessInformation(
     PTOKEN_ACCESS_INFORMATION Answer = Buffer;
     PSID_AND_ATTRIBUTES_HASH SidHash, RestrictedHash, CapabilitiesHash;
     PSID_AND_ATTRIBUTES Holders, Restricted, Capabilities;
-    PSEP_LOWBOX_INFO Box = Token->LowBoxInfo;
-    ULONG CapabilityCount = (Box != NULL) ? Box->CapabilityCount : 0;
-    ULONG PackageSidLength = (Box != NULL) ? RtlLengthSid(Box->PackageSid) : 0;
+    ULONG CapabilityCount = Token->CapabilityCount;
+    ULONG PackageSidLength = (Token->Package != NULL) ? RtlLengthSid(Token->Package) : 0;
     PSEP_ACCESS_ATTRIBUTES Attributes;
     PTOKEN_PRIVILEGES Privileges;
     ULONG PrivilegesLength;
@@ -316,7 +315,7 @@ SepAnswerAccessInformation(
     Room &= ~((ULONG)sizeof(ULONG64) - 1);
     Room = SepRoomForHolders(Room, Token->UserAndGroupCount, Token->UserAndGroups);
     Room = SepRoomForHolders(Room, Token->RestrictedSidCount, Token->RestrictedSids);
-    Room = SepRoomForHolders(Room, CapabilityCount, (Box != NULL) ? Box->Capabilities : NULL);
+    Room = SepRoomForHolders(Room, CapabilityCount, Token->Capabilities);
     Room += PackageSidLength;
     *Needed = Room;
 
@@ -337,10 +336,10 @@ SepAnswerAccessInformation(
 
     Bodies = SepAnswerWithHolders(Holders, Token->UserAndGroupCount, Token->UserAndGroups, Bodies, Buffer, (ULONG_PTR)Buffer);
     Bodies = SepAnswerWithHolders(Restricted, Token->RestrictedSidCount, Token->RestrictedSids, Bodies, Buffer, (ULONG_PTR)Buffer);
-    if (Box != NULL)
+    if (Token->Package != NULL)
     {
-        Bodies = SepAnswerWithHolders(Capabilities, CapabilityCount, Box->Capabilities, Bodies, Buffer, (ULONG_PTR)Buffer);
-        RtlCopyMemory(Bodies, Box->PackageSid, PackageSidLength);
+        Bodies = SepAnswerWithHolders(Capabilities, CapabilityCount, Token->Capabilities, Bodies, Buffer, (ULONG_PTR)Buffer);
+        RtlCopyMemory(Bodies, Token->Package, PackageSidLength);
         Answer->PackageSid = SepPlaced(Buffer, Placed, Bodies);
         Bodies += PackageSidLength;
     }
@@ -390,7 +389,7 @@ SepAnswerAccessInformation(
     Answer->ImpersonationLevel = Token->ImpersonationLevel;
     Answer->MandatoryPolicy.Policy = Token->MandatoryPolicy;
     Answer->Flags = Token->TokenFlags;
-    Answer->AppContainerNumber = (Box != NULL) ? Box->LowBoxNumber : 0;
+    Answer->AppContainerNumber = (Token->LowboxNumberEntry != NULL) ? Token->LowboxNumberEntry->LowboxNumber : 0;
     Answer->CapabilitiesHash = SepPlaced(Buffer, Placed, CapabilitiesHash);
     /* TODO: tokens carry no trust level */
     Answer->TrustLevelSid = NULL;
@@ -498,9 +497,8 @@ SepAnswerAboutToken(
         case TokenCapabilities:
         {
             PTOKEN_GROUPS Answer = Buffer;
-            PSEP_LOWBOX_INFO Box = Token->LowBoxInfo;
-            ULONG Count = (Box != NULL) ? Box->CapabilityCount : 0;
-            PSID_AND_ATTRIBUTES Capabilities = (Box != NULL) ? Box->Capabilities : NULL;
+            ULONG Count = Token->CapabilityCount;
+            PSID_AND_ATTRIBUTES Capabilities = Token->Capabilities;
 
             Room = SepRoomForHolders(FIELD_OFFSET(TOKEN_GROUPS, Groups),
                                      Count,
@@ -551,16 +549,8 @@ SepAnswerAboutToken(
             break;
 
         case TokenAppContainerSid:
-        {
-            PSEP_LOWBOX_INFO Box = Token->LowBoxInfo;
-
-            *Needed = SepAnswerWithOneHolder(Buffer,
-                                             Length,
-                                             Placed,
-                                             (Box != NULL) ? Box->PackageSid : NULL,
-                                             &Status);
+            *Needed = SepAnswerWithOneHolder(Buffer, Length, Placed, Token->Package, &Status);
             break;
-        }
 
         case TokenLogonSid:
         {
@@ -770,12 +760,8 @@ SepAnswerAboutToken(
             break;
 
         case TokenAppContainerNumber:
-        {
-            PSEP_LOWBOX_INFO Box = Token->LowBoxInfo;
-
-            *(PULONG)Buffer = (Box != NULL) ? Box->LowBoxNumber : 0;
+            *(PULONG)Buffer = (Token->LowboxNumberEntry != NULL) ? Token->LowboxNumberEntry->LowboxNumber : 0;
             break;
-        }
 
         case TokenIsSandboxed:
             /* TODO: what else makes Windows 11 call a token sandboxed is not known; an inert one answers yes */
