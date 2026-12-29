@@ -404,6 +404,7 @@ extern void func_RtlCheckPortableOperatingSystem(void);
 
 extern void func_RtlEncodableLength(void);
 extern void func_RtlIpv6StringToAddressEx(void);
+extern void func_RtlSecurityObjectControl(void);
 extern void func_RtlUserHeapBoundary(void);
 const struct test winetest_testlist[] =
 {
@@ -812,6 +813,7 @@ const struct test winetest_testlist[] =
     { "RtlCheckPortableOperatingSystem", func_RtlCheckPortableOperatingSystem },
     { "RtlEncodableLength", func_RtlEncodableLength },
     { "RtlIpv6StringToAddressEx",       func_RtlIpv6StringToAddressEx },
+    { "RtlSecurityObjectControl", func_RtlSecurityObjectControl },
     { "RtlUserHeapBoundary",            func_RtlUserHeapBoundary },
     { 0, 0 }
 };

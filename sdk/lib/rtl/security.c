@@ -379,7 +379,8 @@ RtlpSetSecurityObject(IN PVOID Object OPTIONAL,
         Descriptor.Control = (Descriptor.Control & ~Bits) | SE_DACL_PRESENT |
                              (Modification.Control & SE_DACL_PROTECTED);
         if (AutoInheritFlags & SEF_DACL_AUTO_INHERIT) Descriptor.Control |= SE_DACL_AUTO_INHERITED;
-        else Descriptor.Control |= Modification.Control & SE_DACL_AUTO_INHERITED;
+        else if (Modification.Control & SE_DACL_AUTO_INHERIT_REQ)
+            Descriptor.Control |= Modification.Control & SE_DACL_AUTO_INHERITED;
     }
     if (SetSacl)
     {
@@ -394,7 +395,8 @@ RtlpSetSecurityObject(IN PVOID Object OPTIONAL,
         Descriptor.Control = (Descriptor.Control & ~Bits) | SE_SACL_PRESENT |
                              (Modification.Control & SE_SACL_PROTECTED);
         if (AutoInheritFlags & SEF_SACL_AUTO_INHERIT) Descriptor.Control |= SE_SACL_AUTO_INHERITED;
-        else Descriptor.Control |= Modification.Control & SE_SACL_AUTO_INHERITED;
+        else if (Modification.Control & SE_SACL_AUTO_INHERIT_REQ)
+            Descriptor.Control |= Modification.Control & SE_SACL_AUTO_INHERITED;
     }
     Status = RtlpSecurityPublishDescriptor(&Descriptor, &Result);
     if (NT_SUCCESS(Status))
@@ -1395,10 +1397,14 @@ RtlQuerySecurityObject(IN PSECURITY_DESCRIPTOR ObjectDescriptor,
     NTSTATUS Status;
     SECURITY_DESCRIPTOR desc;
     BOOLEAN defaulted, present;
+    SECURITY_DESCRIPTOR_CONTROL control;
+    ULONG revision;
     PACL pacl;
     PSID psid;
 
     Status = RtlCreateSecurityDescriptor(&desc, SECURITY_DESCRIPTOR_REVISION);
+    if (!NT_SUCCESS(Status)) return Status;
+    Status = RtlGetControlSecurityDescriptor(ObjectDescriptor, &control, &revision);
     if (!NT_SUCCESS(Status)) return Status;
 
     if (SecurityInformation & OWNER_SECURITY_INFORMATION)
@@ -1423,6 +1429,7 @@ RtlQuerySecurityObject(IN PSECURITY_DESCRIPTOR ObjectDescriptor,
         if (!NT_SUCCESS(Status)) return Status;
         Status = RtlSetDaclSecurityDescriptor(&desc, present, pacl, defaulted);
         if (!NT_SUCCESS(Status)) return Status;
+        desc.Control |= control & (SE_DACL_AUTO_INHERITED | SE_DACL_PROTECTED);
     }
 
     if (SecurityInformation & SACL_SECURITY_INFORMATION)
@@ -1431,6 +1438,7 @@ RtlQuerySecurityObject(IN PSECURITY_DESCRIPTOR ObjectDescriptor,
         if (!NT_SUCCESS(Status)) return Status;
         Status = RtlSetSaclSecurityDescriptor(&desc, present, pacl, defaulted);
         if (!NT_SUCCESS(Status)) return Status;
+        desc.Control |= control & (SE_SACL_AUTO_INHERITED | SE_SACL_PROTECTED);
     }
 
     *ReturnLength = DescriptorLength;
