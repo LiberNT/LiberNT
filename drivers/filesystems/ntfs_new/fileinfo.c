@@ -3842,6 +3842,12 @@ Complete:
         NtfsPagingFileRefresh(VolCB, FileCB);
     if (NT_SUCCESS(Status) && UsnReason)
         NtfsUsnPostChange(VolCB, FileCB, UsnReason, NULL);
+    if (NT_SUCCESS(Status) && BooleanFlagOn(FileObject->Flags, FO_WRITE_THROUGH) &&
+        (IrpSp->Parameters.SetFile.FileInformationClass == FileRenameInformation ||
+         IrpSp->Parameters.SetFile.FileInformationClass == FileRenameInformationEx))
+    {
+        Status = NtfsFlushRename(VolCB);
+    }
     Irp->IoStatus.Status = Status;
     Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_DISK_INCREMENT);

@@ -62,6 +62,7 @@ host_c_test(NAME ntfs.system_volume_check SOURCE t_system_volume_check.c COMPONE
 host_c_test(NAME ntfs.device_control SOURCE t_device_control.c COMPONENT ntfs)
 host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.replace_target SOURCE t_replace_target.c COMPONENT ntfs)
+host_c_test(NAME ntfs.rename_through SOURCE t_rename_through.c COMPONENT ntfs)
 host_c_test(NAME ntfs.pending_size_transitions SOURCE t_pending_size_transitions.c COMPONENT ntfs)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/snapshot.h

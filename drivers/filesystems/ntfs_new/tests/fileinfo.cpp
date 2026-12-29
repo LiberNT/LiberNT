@@ -42,6 +42,7 @@
 #define FO_FILE_SIZE_CHANGED 0x4u
 #define FO_NO_INTERMEDIATE_BUFFERING 0x8u
 #define FO_OPENED_CASE_SENSITIVE 0x10u
+#define FO_WRITE_THROUGH 0x20u
 #define IRP_MJ_QUERY_INFORMATION 5
 #define IRP_MJ_SET_INFORMATION 6
 #define IRP_MJ_DIRECTORY_CONTROL 12
@@ -588,6 +589,7 @@ static BOOLEAN MmCanFileBeTruncated(SECTION_OBJECT_POINTERS*, PLARGE_INTEGER) { 
 static void CcFlushCache(SECTION_OBJECT_POINTERS*, PLARGE_INTEGER, ULONG, PIO_STATUS_BLOCK IoStatus) { IoStatus->Status = STATUS_SUCCESS; IoStatus->Information = 0; }
 static NTSTATUS NtfsPersistPendingSize(PVolumeContextBlock, PFileContextBlock, BOOLEAN) { return STATUS_SUCCESS; }
 static NTSTATUS NtfsApplyPendingArchive(PVolumeContextBlock, PFileContextBlock) { return STATUS_SUCCESS; }
+static NTSTATUS NtfsFlushRename(PVolumeContextBlock) { return STATUS_SUCCESS; }
 static LONG InterlockedExchange(volatile LONG *Target, LONG Value) { LONG Old = *Target; *Target = Value; return Old; }
 static int _wcsicmp(PCWSTR A, PCWSTR B)
 {
