@@ -46,6 +46,7 @@ set(COMPAT_RUNTIME_MODULES
     compstui
     comsvcs
     concrt140
+    coremessaging
     credui
     crypt32
     cryptbase
@@ -149,6 +150,7 @@ set(COMPAT_RUNTIME_MODULES
     fmifs
     fontext
     fontsub
+    frameworkudk_system
     fwpuclnt
     gameinput
     gameux
@@ -425,8 +427,11 @@ set(COMPAT_RUNTIME_MODULES
     winscard
     wintypes
     winusb
+    windows_applicationmodel
     windows_data_pdf
+    windows_security_authentication_onlineid
     windows_storage
+    windows_system_profile_systemid
     windows_ui
     windowscodecs
     winegstreamer
