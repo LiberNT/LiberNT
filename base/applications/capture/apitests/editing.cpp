@@ -108,6 +108,9 @@ static void TestQuiet()
     ok(edit.Length() > 200 && edit.Length() < 230, "%d frames are left\n", edit.Length());
     ok(edit.FrameOf(150) == -1 && edit.FrameOf(80) == 80 && edit.FrameOf(212) != -1, "The wrong part was removed\n");
     ok(!edit.Quiet(peaks, 100, 4, 1), "The quiet part was found twice\n");
+    edit.Open(300, 30);
+    peaks.assign(1000, 0);
+    ok(!edit.Quiet(peaks, 100, 4, 1) && edit.Length() == 300, "Only %d frames of a silent film are left\n", edit.Length());
 }
 
 static void TestZoom()

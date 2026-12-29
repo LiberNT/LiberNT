@@ -283,11 +283,13 @@ int Edit::Quiet(const std::vector<uint8_t> &peaks, int perSecond, int threshold,
 {
     std::vector<int> runs;
     int need = (int)(least * perSecond), keep = perSecond / 5, found = 0;
+    bool heard = false;
 
     for (int i = 0, from = 0; i <= (int)peaks.size(); i++)
     {
         if (i < (int)peaks.size() && peaks[i] < threshold)
             continue;
+        heard = heard || i < (int)peaks.size();
         if (i - from >= need)
         {
             runs.push_back((int)((from + keep) * m_Rate / perSecond));
@@ -295,6 +297,8 @@ int Edit::Quiet(const std::vector<uint8_t> &peaks, int perSecond, int threshold,
         }
         from = i + 1;
     }
+    if (!heard)
+        return 0;
     for (size_t i = 0; i + 1 < runs.size(); i += 2)
     {
         for (int c = 0; c < (int)Now.Clips.size(); c++)

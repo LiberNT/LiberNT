@@ -104,7 +104,7 @@ BEGIN
     IDS_DELETE "Delete"
     IDS_CLOSE_GAP "Close the gap"
     IDS_NO_SILENCE_ACTION "Remove silence"
-    IDS_NO_SILENCE "No silence longer than 0.8 seconds was found."
+    IDS_NO_SILENCE "No silence longer than 0.8 seconds between sounds was found."
     IDS_CLOSER "Closer"
     IDS_FARTHER "Farther"
     IDS_TRACK_ON "Turn this sound on"
