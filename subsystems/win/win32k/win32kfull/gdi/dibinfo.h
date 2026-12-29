@@ -37,7 +37,7 @@ W32kDibRows(
 typedef union _W32K_DIB_INFO
 {
     BITMAPINFO Info;
-    UCHAR Buffer[FIELD_OFFSET(BITMAPINFO, bmiColors[256])];
+    UCHAR Buffer[offsetof(BITMAPINFO, bmiColors) + 256 * sizeof(RGBQUAD)];
 } W32K_DIB_INFO, *PW32K_DIB_INFO;
 
 UINT W32kDibStride(_In_ LONG Width, _In_ UINT BitCount);

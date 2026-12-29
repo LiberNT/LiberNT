@@ -3539,7 +3539,7 @@ const struct gdi_dc_funcs font_driver =
 
 static BOOL get_key_value( HKEY key, const char *name, DWORD *value )
 {
-    char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[12 * sizeof(WCHAR)])];
+    char value_buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + 12 * sizeof(WCHAR)];
     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
     DWORD count;
 
@@ -3572,7 +3572,7 @@ VOID NTAPI W32kFontSmoothingChanged( ULONG smoothing, ULONG type, ULONG orientat
 
 static UINT init_font_options(void)
 {
-    char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[20 * sizeof(WCHAR)])];
+    char value_buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + 20 * sizeof(WCHAR)];
     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
     HKEY key;
     DWORD i, val, gamma = 1400;
@@ -3735,7 +3735,7 @@ static DWORD get_associated_charset_info(void)
 
     if (associated_charset == -1)
     {
-        char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[32 * sizeof(WCHAR)])];
+        char value_buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + 32 * sizeof(WCHAR)];
         KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
         HKEY hkey;
 
@@ -4832,7 +4832,7 @@ static void load_system_bitmap_fonts(void)
     static const WCHAR * const default_fonts[] = { L"vgasys.fon", L"vgaoem.fon", L"vgafix.fon" };
     static const WCHAR gre_initialize_keyW[] =
         L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\GRE_Initialize";
-    char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[MAX_PATH * sizeof(WCHAR)])];
+    char value_buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + MAX_PATH * sizeof(WCHAR)];
     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
     HKEY hkey;
     DWORD i;
@@ -4901,7 +4901,7 @@ static void load_directory_fonts( WCHAR *path, UINT flags )
 
 static void load_file_system_fonts(void)
 {
-    char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[1024 * sizeof(WCHAR)])];
+    char value_buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + 1024 * sizeof(WCHAR)];
     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
     WCHAR *ptr, *next, *dir, path[MAX_PATH];
 
@@ -4937,7 +4937,7 @@ struct external_key
 
 static void load_registry_fonts(void)
 {
-    char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[MAX_PATH * sizeof(WCHAR)])];
+    char value_buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + MAX_PATH * sizeof(WCHAR)];
     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
     KEY_VALUE_FULL_INFORMATION *enum_info = (KEY_VALUE_FULL_INFORMATION *)value_buffer;
     WCHAR value[LF_FULLFACESIZE + 12], *tmp, *path;
