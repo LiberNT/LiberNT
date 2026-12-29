@@ -245,6 +245,7 @@ list(APPEND SOURCE
     LocaleNameToLCID.c
     lstrcpynW.c
     lstrlen.c
+    StringApi.c
     MaximumProcessorCount.c
     MulDiv.c
     MuiResources.c

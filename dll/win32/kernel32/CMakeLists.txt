@@ -139,7 +139,7 @@ list(APPEND SOURCE
     winnls/string/localeansi.c
     winnls/string/lcformat.c
     winnls/string/lcformatansi.c
-    winnls/string/lstring.c
+    winnls/string/text.c
     winnls/string/nls.c
     winnls/string/sortkey.c
     k32.h)

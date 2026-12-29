@@ -228,6 +228,7 @@ extern void func_PosixRename(void);
 extern void func_LocaleNameToLCID(void);
 extern void func_lstrcpynW(void);
 extern void func_lstrlen(void);
+extern void func_StringApi(void);
 extern void func_MaximumProcessorCount(void);
 extern void func_MulDiv(void);
 extern void func_MuiResources(void);
@@ -606,6 +607,7 @@ const struct test winetest_testlist[] =
     { "LocaleNameToLCID",            func_LocaleNameToLCID },
     { "lstrcpynW",                   func_lstrcpynW },
     { "lstrlen",                     func_lstrlen },
+    { "StringApi",                   func_StringApi },
     { "MaximumProcessorCount",       func_MaximumProcessorCount },
     { "MulDiv",                      func_MulDiv },
     { "MuiResources",                func_MuiResources },
