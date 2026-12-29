@@ -332,6 +332,10 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateSharedBitmap(ID2D1Devi
         if (IsEqualIID(iid, &IID_IDXGISurface) || IsEqualIID(iid, &IID_IDXGISurface1)
                 || IsEqualIID(iid, &IID_IDXGISurface2))
             bitmap_desc.bitmapOptions = d2d_get_bitmap_options_for_surface(data);
+#ifdef __LIBERNT__
+        else if (IsEqualIID(iid, &IID_ID2D1Bitmap))
+            bitmap_desc.bitmapOptions = unsafe_impl_from_ID2D1Bitmap(data)->options;
+#endif
         else
             bitmap_desc.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
         bitmap_desc.colorContext = NULL;
