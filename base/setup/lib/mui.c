@@ -383,6 +383,44 @@ AddKeyboardLayouts(
     return FALSE;
 }
 
+/*
+ * CP_ACP, CP_OEMCP and CP_MACCP mean that the language has no such code page:
+ * no file is named after them, so the installed value stays.
+ */
+static
+NTSTATUS
+SetCodePageValue(
+    _In_ HANDLE KeyHandle,
+    _In_ PCWSTR ValueName,
+    _In_ UINT CodePage)
+{
+    NTSTATUS Status;
+    UNICODE_STRING Name;
+    /*
+     * Buffer big enough to hold the NULL-terminated string L"4294967295",
+     * corresponding to the literal 0xFFFFFFFF (MAXULONG) in decimal.
+     */
+    WCHAR Value[sizeof("4294967295")];
+
+    if (CodePage <= 2 /* CP_MACCP */)
+        return STATUS_SUCCESS;
+
+    Status = RtlStringCchPrintfW(Value, _countof(Value), L"%lu", CodePage);
+    ASSERT(NT_SUCCESS(Status));
+
+    RtlInitUnicodeString(&Name, ValueName);
+    Status = NtSetValueKey(KeyHandle,
+                           &Name,
+                           0,
+                           REG_SZ,
+                           (PVOID)Value,
+                           (wcslen(Value)+1) * sizeof(WCHAR));
+    if (!NT_SUCCESS(Status))
+        DPRINT1("NtSetValueKey() failed (Status %lx)\n", Status);
+
+    return Status;
+}
+
 static
 BOOLEAN
 AddCodepageToRegistry(
@@ -394,11 +432,6 @@ AddCodepageToRegistry(
     OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING Name;
     HANDLE KeyHandle;
-    /*
-     * Buffer big enough to hold the NULL-terminated string L"4294967295",
-     * corresponding to the literal 0xFFFFFFFF (MAXULONG) in decimal.
-     */
-    WCHAR Value[sizeof("4294967295")];
 
     /* Open the NLS CodePage key */
     RtlInitUnicodeString(&Name,
@@ -417,58 +450,12 @@ AddCodepageToRegistry(
         return FALSE;
     }
 
-    /* Set ANSI codepage */
-    Status = RtlStringCchPrintfW(Value, _countof(Value), L"%lu", ACPage);
-    ASSERT(NT_SUCCESS(Status));
+    Status = SetCodePageValue(KeyHandle, L"ACP", ACPage);
+    if (NT_SUCCESS(Status))
+        Status = SetCodePageValue(KeyHandle, L"OEMCP", OEMCPage);
+    if (NT_SUCCESS(Status))
+        Status = SetCodePageValue(KeyHandle, L"MACCP", MACCPage);
 
-    RtlInitUnicodeString(&Name, L"ACP");
-    Status = NtSetValueKey(KeyHandle,
-                           &Name,
-                           0,
-                           REG_SZ,
-                           (PVOID)Value,
-                           (wcslen(Value)+1) * sizeof(WCHAR));
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("NtSetValueKey() failed (Status %lx)\n", Status);
-        goto Quit;
-    }
-
-    /* Set OEM codepage */
-    Status = RtlStringCchPrintfW(Value, _countof(Value), L"%lu", OEMCPage);
-    ASSERT(NT_SUCCESS(Status));
-
-    RtlInitUnicodeString(&Name, L"OEMCP");
-    Status = NtSetValueKey(KeyHandle,
-                           &Name,
-                           0,
-                           REG_SZ,
-                           (PVOID)Value,
-                           (wcslen(Value)+1) * sizeof(WCHAR));
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("NtSetValueKey() failed (Status %lx)\n", Status);
-        goto Quit;
-    }
-
-    /* Set MAC codepage */
-    Status = RtlStringCchPrintfW(Value, _countof(Value), L"%lu", MACCPage);
-    ASSERT(NT_SUCCESS(Status));
-
-    RtlInitUnicodeString(&Name, L"MACCP");
-    Status = NtSetValueKey(KeyHandle,
-                           &Name,
-                           0,
-                           REG_SZ,
-                           (PVOID)Value,
-                           (wcslen(Value)+1) * sizeof(WCHAR));
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("NtSetValueKey() failed (Status %lx)\n", Status);
-        goto Quit;
-    }
-
-Quit:
     NtClose(KeyHandle);
     return NT_SUCCESS(Status);
 }
@@ -485,14 +472,6 @@ AddCodePage(
     {
         if (_wcsicmp(MUILanguageList[lngIndex].LanguageID, LanguageId) == 0)
         {
-            /* A Unicode-only language has no system code page: keep the installed ones */
-            if (MUILanguageList[lngIndex].ACPage == 0)
-            {
-                ASSERT(MUILanguageList[lngIndex].OEMCPage == 1);
-                ASSERT(MUILanguageList[lngIndex].MACCPage == 2);
-                return TRUE;
-            }
-
             return AddCodepageToRegistry(MUILanguageList[lngIndex].ACPage,
                                          MUILanguageList[lngIndex].OEMCPage,
                                          MUILanguageList[lngIndex].MACCPage);

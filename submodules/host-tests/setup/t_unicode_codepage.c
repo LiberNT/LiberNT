@@ -209,8 +209,16 @@ int main(void)
 
     CheckLanguage(L"0000042B", L"1252", L"437", L"10000");
     CheckLanguage(L"00000437", L"1252", L"437", L"10000");
+    CheckLanguage(L"00000457", L"1252", L"437", L"10000");
     CheckLanguage(L"00000419", L"1251", L"866", L"10007");
     CheckLanguage(L"00000409", L"1252", L"437", L"10000");
+
+    /* Konkani has no ANSI code page but a real OEM one: it replaces another installed OEM code page */
+    ResetHive();
+    Store(L"OEMCP", L"866");
+    CHECK(AddCodePage(L"00000457"), "Konkani: AddCodePage failed");
+    CHECK(Same(Lookup(L"ACP"), L"1252"), "Konkani: ACP is %s, expected 1252", Narrow(Lookup(L"ACP")));
+    CHECK(Same(Lookup(L"OEMCP"), L"437"), "Konkani: OEMCP is %s, expected 437", Narrow(Lookup(L"OEMCP")));
 
     for (i = 0; MUILanguageList[i].LanguageID; i++)
     {
