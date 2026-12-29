@@ -366,7 +366,7 @@ CopyBetween(ULONG Minors)
         Allocations = 0;
         FailAt = Failing;
         Status = CmpCopyKeyValueList(&Source.Hive, RootValues(&Source.Hive), &Target.Hive, List, Stable);
-        Reached = Failing != 0 && Allocations >= Failing;
+        Reached = Failing == 0 || Allocations >= Failing;
         FailAt = 0;
         List = RootValues(&Target.Hive);
         HvFree(&Source.Hive);
