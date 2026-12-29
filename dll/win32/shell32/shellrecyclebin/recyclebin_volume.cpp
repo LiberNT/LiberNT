@@ -627,6 +627,7 @@ public:
     virtual ~RecycleBinVolume() {}
 
     HRESULT Init(_In_ LPCWSTR VolumePath);
+    BOOL RemoveInfo(_In_ const RECYCLEBINFILEIDENTITY *pFI);
 
     STDMETHODIMP QueryInterface(REFIID riid, void **ppvObject) override;
     STDMETHODIMP_(ULONG) AddRef() override;
@@ -662,6 +663,34 @@ HRESULT RecycleBinVolume::Init(_In_ LPCWSTR VolumePath)
     m_Root = m_Volume + RECYCLE_BIN_DIRECTORY;
     m_Folder = m_Root + L"\\" + m_Sid;
     return S_OK;
+}
+
+BOOL RecycleBinVolume::RemoveInfo(_In_ const RECYCLEBINFILEIDENTITY *pFI)
+{
+    /* After a move or deletion the $R item is gone, so normal enumeration skips this pair. */
+    LPCWSTR Path = pFI->RecycledFullPath;
+    int Length = m_Folder.GetLength();
+    if (_wcsnicmp(Path, m_Folder, Length) != 0 || Path[Length] != L'\\')
+        return FALSE;
+
+    LPCWSTR Name = Path + Length + 1;
+    if (_wcsnicmp(Name, L"$R", 2) != 0 || !Name[2] || wcspbrk(Name, L"\\/:"))
+        return FALSE;
+
+    CStringW InfoName = L"$I";
+    InfoName += Name + 2;
+    RecycleBinVolumeFile File;
+    if (FAILED(File.Init(m_Volume, m_Folder, InfoName)) || File.IsEqualIdentity(pFI) != S_OK)
+        return FALSE;
+
+    return SUCCEEDED(File.RemoveFromDatabase());
+}
+
+EXTERN_C
+BOOL RecycleBinVolume_RemoveInfo(_In_ LPCWSTR VolumePath, _In_ const RECYCLEBINFILEIDENTITY *pFI)
+{
+    RecycleBinVolume Bin;
+    return SUCCEEDED(Bin.Init(VolumePath)) && Bin.RemoveInfo(pFI);
 }
 
 HRESULT RecycleBinVolume::EnsureFolder()

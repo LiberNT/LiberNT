@@ -311,60 +311,13 @@ EnumerateRecycleBinA(
 }
 
 EXTERN_C
-HDELFILE
-GetRecycleBinFileHandle(
-    IN LPCWSTR pszRoot OPTIONAL,
-    IN const RECYCLEBINFILEIDENTITY *pFI)
-{
-    IRecycleBin *RecycleBin;
-    IRecycleBinEnumList *List;
-    IRecycleBinFile *File;
-    HRESULT hr;
-
-    if (FAILED(GetDefaultRecycleBin(pszRoot, &RecycleBin)))
-        return NULL;
-
-    hr = IRecycleBin_EnumObjects(RecycleBin, &List);
-    IRecycleBin_Release(RecycleBin);
-    if (FAILED(hr))
-        return NULL;
-
-    for (;;)
-    {
-        File = NULL;
-        if (IRecycleBinEnumList_Next(List, 1, &File, NULL) != S_OK)
-        {
-            File = NULL;
-            break;
-        }
-
-        if (IRecycleBinFile_IsEqualIdentity(File, pFI) == S_OK)
-            break;
-
-        IRecycleBinFile_Release(File);
-    }
-
-    IRecycleBinEnumList_Release(List);
-    return (HDELFILE)File;
-}
-
-EXTERN_C
 BOOL
 RemoveFromRecycleBinDatabase(
     IN const RECYCLEBINFILEIDENTITY *pFI)
 {
     WCHAR Root[MAX_PATH];
-    HDELFILE DeletedFile;
-    HRESULT hr;
-
     if (pFI == NULL || pFI->RecycledFullPath == NULL || !RecycleBinVolumeRoot(pFI->RecycledFullPath, Root))
         return FALSE;
 
-    DeletedFile = GetRecycleBinFileHandle(Root, pFI);
-    if (DeletedFile == NULL)
-        return FALSE;
-
-    hr = IRecycleBinFile_RemoveFromDatabase(IRecycleBinFileFromHDELFILE(DeletedFile));
-    CloseRecycleBinHandle(DeletedFile);
-    return SUCCEEDED(hr);
+    return RecycleBinVolume_RemoveInfo(Root, pFI);
 }
