@@ -713,7 +713,6 @@ IopQueryOpenFast(
     return TRUE;
 }
 
-/* What a thread opens on its way out runs to its end; before that, a thread already told to end does not wait */
 static
 VOID
 IopQueueOpenIrp(
@@ -725,10 +724,28 @@ IopQueueOpenIrp(
     ASSERT(IopIsOpenIrp(Irp));
     ASSERT(IsListEmpty(&Irp->ThreadListEntry));
 
-    if (Thread->ExitStatus != STATUS_PENDING) return;
-
     IopQueueIrpToThread(Irp);
-    if (PsIsThreadTerminating(Thread)) IoCancelIrp(Irp);
+
+    /* What a thread opens on its way out may still wait, see IopWaitForOpenIrp */
+    if (PsIsThreadTerminating(Thread) && Thread->ExitStatus == STATUS_PENDING) IoCancelIrp(Irp);
+}
+
+static
+VOID
+IopWaitForOpenIrp(
+    _In_ PIRP Irp,
+    _In_ PKEVENT Event)
+{
+    ASSERT(Irp->Tail.Overlay.Thread == PsGetCurrentThread());
+    ASSERT(!IsListEmpty(&Irp->ThreadListEntry));
+
+    /* A thread that another one told to end was alerted for it, one that ends itself was not and waits */
+    if (PsIsThreadTerminating(PsGetCurrentThread()))
+    {
+        if (KeWaitForSingleObject(Event, Executive, KernelMode, TRUE, NULL) != STATUS_ALERTED) return;
+        IoCancelIrp(Irp);
+    }
+    KeWaitForSingleObject(Event, Executive, KernelMode, FALSE, NULL);
 }
 
 static
@@ -890,7 +907,7 @@ IopSendCreateIrp(
     Status = IoCallDriver(DeviceObject, Irp);
     if (Status == STATUS_PENDING)
     {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        IopWaitForOpenIrp(Irp, &Event);
         Status = Irp->IoStatus.Status;
     }
 
@@ -971,7 +988,7 @@ IopQueryOpenedFile(
     Status = IoCallDriver(DeviceObject, Irp);
     if (Status == STATUS_PENDING)
     {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        IopWaitForOpenIrp(Irp, &Event);
     }
 
     IopUnQueueOpenIrp(Irp);
@@ -1001,7 +1018,6 @@ IopCompleteCreate(
     if (Status == STATUS_REPARSE)
     {
         Status = IopResolveReparse(Irp, FileObject, OpenPacket, CompleteName);
-        if (Status == STATUS_REPARSE && Irp->Cancel) Status = STATUS_CANCELLED;
 
         /* The lookup starts over from the top, so nothing it opens next is relative to a file */
         OpenPacket->RelatedFileObject = NULL;

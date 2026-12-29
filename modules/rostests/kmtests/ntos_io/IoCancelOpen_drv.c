@@ -23,11 +23,11 @@ static LIST_ENTRY HeldList;
 static KSEMAPHORE HeldSemaphore;
 static CANCEL_OPEN_STATE State;
 static HANDLE ExitThreadId;
+static BOOLEAN AlertOnExit;
 static PDEVICE_OBJECT ProviderDevice;
 static HANDLE ProviderHandle;
 static PDEVICE_OBJECT LaterDevice;
 static HANDLE LaterHandle;
-static KEVENT ProviderRelease;
 static BOOLEAN NotifyRegistered;
 
 static
@@ -159,7 +159,6 @@ Release(
         Count++;
     }
     KeReleaseSpinLock(&HeldLock, OldIrql);
-    KeSetEvent(&ProviderRelease, IO_NO_INCREMENT, FALSE);
 
     while (!IsListEmpty(&Released))
     {
@@ -227,8 +226,7 @@ TestCleanupClose(
     return STATUS_SUCCESS;
 }
 
-/* \\kmtcancelopen\pend leaves the query pending, \\kmtcancelopen\block waits in the caller's thread,
- * \\kmtcancelopen\later leaves only the query of the provider that is asked last pending */
+/* \\kmtcancelopen\pend leaves the first provider's query pending, \\kmtcancelopen\later the second's */
 static
 NTSTATUS
 TestQueryPath(
@@ -237,12 +235,9 @@ TestQueryPath(
     IN PIO_STACK_LOCATION IoStackLocation)
 {
     UNICODE_STRING Pend = RTL_CONSTANT_STRING(L"\\kmtcancelopen\\pend\\");
-    UNICODE_STRING Block = RTL_CONSTANT_STRING(L"\\kmtcancelopen\\block\\");
     UNICODE_STRING Later = RTL_CONSTANT_STRING(L"\\kmtcancelopen\\later\\");
-    UNICODE_STRING Server = RTL_CONSTANT_STRING(L"\\kmtcancelopen\\");
     PQUERY_PATH_REQUEST_EX Request = IoStackLocation->Parameters.DeviceIoControl.Type3InputBuffer;
     NTSTATUS Status = STATUS_BAD_NETWORK_PATH;
-    KIRQL OldIrql;
 
     if (IoStackLocation->Parameters.DeviceIoControl.IoControlCode != IOCTL_REDIR_QUERY_PATH_EX)
     {
@@ -250,31 +245,12 @@ TestQueryPath(
     }
     else if (DeviceObject == LaterDevice)
     {
-        if (RtlPrefixUnicodeString(&Server, &Request->PathName, TRUE))
-            InterlockedIncrement((PLONG)&State.LaterQueries);
         if (RtlPrefixUnicodeString(&Later, &Request->PathName, TRUE))
             return Hold(Irp, TRUE);
     }
     else if (RtlPrefixUnicodeString(&Pend, &Request->PathName, TRUE))
     {
         return Hold(Irp, TRUE);
-    }
-    else if (RtlPrefixUnicodeString(&Block, &Request->PathName, TRUE))
-    {
-        KeAcquireSpinLock(&HeldLock, &OldIrql);
-        State.Held++;
-        KeReleaseSpinLock(&HeldLock, OldIrql);
-        KeReleaseSemaphore(&HeldSemaphore, IO_NO_INCREMENT, 1, FALSE);
-
-        Status = FsRtlCancellableWaitForSingleObject(&ProviderRelease, NULL, Irp);
-
-        KeAcquireSpinLock(&HeldLock, &OldIrql);
-        State.Held--;
-        if (Status != STATUS_SUCCESS)
-            State.CancelCalls++;
-        KeReleaseSpinLock(&HeldLock, OldIrql);
-        if (Status == STATUS_SUCCESS)
-            Status = STATUS_BAD_NETWORK_PATH;
     }
 
     Irp->IoStatus.Status = Status;
@@ -303,13 +279,40 @@ OpenOnExit(
         return;
     ExitThreadId = NULL;
 
-    ZwAlertThread(ZwCurrentThread());
+    if (AlertOnExit)
+        ZwAlertThread(ZwCurrentThread());
     InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     Status = ZwOpenFile(&Handle, FILE_READ_DATA | SYNCHRONIZE, &Attributes, &IoStatus,
                         FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT);
     if (NT_SUCCESS(Status))
         ZwClose(Handle);
     State.ExitOpenStatus = Status;
+}
+
+/* A driver has no dispatch routines while it loads, and Windows asks the provider's device when it registers */
+static
+NTSTATUS
+RegisterProviders(VOID)
+{
+    UNICODE_STRING ProviderName = RTL_CONSTANT_STRING(L"\\Device\\KmtCancelOpenProvider");
+    UNICODE_STRING LaterName = RTL_CONSTANT_STRING(L"\\Device\\KmtCancelOpenLater");
+    NTSTATUS Status;
+
+    ok(ProviderHandle == NULL && LaterHandle == NULL, "The providers are registered already\n");
+
+    Status = FsRtlRegisterUncProviderEx(&ProviderHandle, &ProviderName, ProviderDevice, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        ProviderHandle = NULL;
+        return Status;
+    }
+
+    Status = FsRtlRegisterUncProviderEx(&LaterHandle, &LaterName, LaterDevice, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        LaterHandle = NULL;
+    return Status;
 }
 
 static
@@ -333,7 +336,6 @@ TestMessageHandler(
             ok_eq_ulong(State.Held, 0UL);
             RtlZeroMemory(&State, sizeof(State));
             KeInitializeSemaphore(&HeldSemaphore, 0, MAXLONG);
-            KeClearEvent(&ProviderRelease);
             return STATUS_SUCCESS;
 
         case IOCTL_CANCEL_OPEN_WAIT_HELD:
@@ -368,10 +370,14 @@ TestMessageHandler(
             return ZwAlertThread(ULongToHandle(*(PULONG)Buffer));
 
         case IOCTL_CANCEL_OPEN_ON_EXIT:
-            if (Buffer == NULL || InLength < sizeof(ULONG))
+            if (Buffer == NULL || InLength < sizeof(CANCEL_OPEN_EXIT))
                 return STATUS_BUFFER_TOO_SMALL;
-            ExitThreadId = ULongToHandle(*(PULONG)Buffer);
+            AlertOnExit = ((PCANCEL_OPEN_EXIT)Buffer)->Alert != 0;
+            ExitThreadId = ULongToHandle(((PCANCEL_OPEN_EXIT)Buffer)->ThreadId);
             return STATUS_SUCCESS;
+
+        case IOCTL_CANCEL_OPEN_REGISTER:
+            return RegisterProviders();
 
         case IOCTL_CANCEL_OPEN_TEAR_DOWN:
             ok_eq_ulong(State.Held, 0UL);
@@ -379,11 +385,15 @@ TestMessageHandler(
             if (NotifyRegistered)
                 PsRemoveCreateThreadNotifyRoutine(OpenOnExit);
             NotifyRegistered = FALSE;
-            FsRtlDeregisterUncProvider(LaterHandle);
+            if (LaterHandle != NULL)
+                FsRtlDeregisterUncProvider(LaterHandle);
+            LaterHandle = NULL;
             ok_eq_long(LaterDevice->ReferenceCount, 0L);
             IoDeleteDevice(LaterDevice);
             LaterDevice = NULL;
-            FsRtlDeregisterUncProvider(ProviderHandle);
+            if (ProviderHandle != NULL)
+                FsRtlDeregisterUncProvider(ProviderHandle);
+            ProviderHandle = NULL;
             ok_eq_long(ProviderDevice->ReferenceCount, 0L);
             IoDeleteDevice(ProviderDevice);
             ProviderDevice = NULL;
@@ -404,8 +414,6 @@ TestEntry(
     IN OUT INT *Flags)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(CANCEL_OPEN_DEVICE);
-    UNICODE_STRING ProviderName = RTL_CONSTANT_STRING(L"\\Device\\KmtCancelOpenProvider");
-    UNICODE_STRING LaterName = RTL_CONSTANT_STRING(L"\\Device\\KmtCancelOpenLater");
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -418,7 +426,6 @@ TestEntry(
     KeInitializeSpinLock(&HeldLock);
     InitializeListHead(&HeldList);
     KeInitializeSemaphore(&HeldSemaphore, 0, MAXLONG);
-    KeInitializeEvent(&ProviderRelease, NotificationEvent, FALSE);
 
     Status = PsSetCreateThreadNotifyRoutine(OpenOnExit);
     if (!NT_SUCCESS(Status))
@@ -456,22 +463,7 @@ TestEntry(
     HolderDevice->Flags &= ~DO_DEVICE_INITIALIZING;
     ProviderDevice->Flags &= ~DO_DEVICE_INITIALIZING;
     LaterDevice->Flags &= ~DO_DEVICE_INITIALIZING;
-
-    Status = FsRtlRegisterUncProviderEx(&ProviderHandle, &ProviderName, ProviderDevice, 0);
-    if (NT_SUCCESS(Status))
-    {
-        Status = FsRtlRegisterUncProviderEx(&LaterHandle, &LaterName, LaterDevice, 0);
-        if (!NT_SUCCESS(Status))
-            FsRtlDeregisterUncProvider(ProviderHandle);
-    }
-    if (!NT_SUCCESS(Status))
-    {
-        PsRemoveCreateThreadNotifyRoutine(OpenOnExit);
-        IoDeleteDevice(LaterDevice);
-        IoDeleteDevice(ProviderDevice);
-        IoDeleteDevice(HolderDevice);
-    }
-    return Status;
+    return STATUS_SUCCESS;
 }
 
 VOID
