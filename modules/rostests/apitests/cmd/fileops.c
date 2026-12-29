@@ -249,7 +249,7 @@ CleanupDirs(VOID)
 
 START_TEST(exitcode)
 {
-    CMD_RESULT Result;
+    CMD_RESULT Result, Help;
     static const PCSTR Requests[] = { " /?", " /b /?", " /b 1 /?", " /?x" };
     CHAR Text[512];
     SIZE_T Index;
@@ -286,6 +286,18 @@ START_TEST(exitcode)
     if (!SetupDirs("e"))
         return;
 
+    if (!RunCmd("exit /?", NULL, &Help))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(*Help.Out, "exit /? printed no help\n");
+    ok(!*Help.Err, "exit /? wrote %s to stderr\n", Help.Err);
+    ok(Help.Exit == 1, "exit /? returned %lu\n", Help.Exit);
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+        ok(strstr(Help.Out, "EXIT [/B] [exitCode]") || strstr(Help.Out, "EXIT terminates the current command session"),
+           "exit /? printed %s\n", Help.Out);
+
     for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
     {
         StringCbPrintfA(Text, sizeof(Text), "@echo off\r\ncmd /d /c exit 7\r\nexit%s\r\necho continued\r\n",
@@ -307,18 +319,12 @@ START_TEST(exitcode)
         WriteText("quit.cmd", Text);
         if (RunCmd("quit.cmd", NULL, &Result))
         {
-            ok(strstr(Result.Out, "EXIT [/B] [exitCode]") || strstr(Result.Out, "EXIT terminates the current command session"), "exit%s printed %s\n", Requests[Index], Result.Out);
+            ok(strstr(Result.Out, Help.Out) != NULL, "exit%s printed %s\n", Requests[Index], Result.Out);
             ok(strstr(Result.Out, "after=7\r\n") != NULL, "exit%s changed the status: %s\n",
                Requests[Index], Result.Out);
             ok(!*Result.Err, "exit%s wrote %s to stderr\n", Requests[Index], Result.Err);
             ok(Result.Exit == 0, "exit%s returned %lu\n", Requests[Index], Result.Exit);
         }
-    }
-    if (RunCmd("exit /?", NULL, &Result))
-    {
-        ok(strstr(Result.Out, "EXIT [/B] [exitCode]") || strstr(Result.Out, "EXIT terminates the current command session"), "exit /? printed %s\n", Result.Out);
-        ok(!*Result.Err, "exit /? wrote %s to stderr\n", Result.Err);
-        ok(Result.Exit == 1, "exit /? returned %lu\n", Result.Exit);
     }
     CleanupDirs();
 }
