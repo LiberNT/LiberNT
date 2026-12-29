@@ -484,6 +484,99 @@ GetAddrInfoExW(IN PCWSTR pName,
     return ErrorCode;
 }
 
+static
+INT
+ConvertAddrInfoExToAnsi(IN OUT PADDRINFOEXW AddrInfo)
+{
+    LPSTR AnsiName;
+
+    for (; AddrInfo; AddrInfo = AddrInfo->ai_next)
+    {
+        if (!AddrInfo->ai_canonname) continue;
+
+        AnsiName = AnsiDupFromUnicode(AddrInfo->ai_canonname);
+        if (!AnsiName) return WSA_NOT_ENOUGH_MEMORY;
+
+        HeapFree(WsSockHeap, 0, AddrInfo->ai_canonname);
+        AddrInfo->ai_canonname = (PWSTR)AnsiName;
+    }
+
+    return ERROR_SUCCESS;
+}
+
+INT
+WSAAPI
+GetAddrInfoExA(IN PCSTR pName,
+               IN PCSTR pServiceName,
+               IN DWORD dwNameSpace,
+               IN LPGUID lpNspId,
+               IN const ADDRINFOEXA *hints,
+               OUT PADDRINFOEXA *ppResult,
+               IN struct timeval *timeout,
+               IN LPOVERLAPPED lpOverlapped,
+               IN LPLOOKUPSERVICE_COMPLETION_ROUTINE lpCompletionRoutine,
+               OUT LPHANDLE lpNameHandle)
+{
+    INT ErrorCode;
+    PWSTR Name = NULL, ServiceName = NULL;
+    PADDRINFOEXW Result = NULL;
+
+    DPRINT("GetAddrInfoExA: %s, %s, %lu, %p\n", pName, pServiceName, dwNameSpace, ppResult);
+
+    if ((ErrorCode = WsQuickProlog()) != ERROR_SUCCESS)
+    {
+        SetLastError(ErrorCode);
+        return ErrorCode;
+    }
+
+    if (!ppResult)
+    {
+        SetLastError(WSAEFAULT);
+        return WSAEFAULT;
+    }
+
+    *ppResult = NULL;
+
+    if ((timeout) || (lpOverlapped) || (lpCompletionRoutine) || (lpNameHandle))
+    {
+        SetLastError(WSAEINVAL);
+        return WSAEINVAL;
+    }
+
+    if (pName) Name = UnicodeDupFromAnsi(pName);
+    if (pServiceName) ServiceName = UnicodeDupFromAnsi(pServiceName);
+
+    if (((pName) && !(Name)) || ((pServiceName) && !(ServiceName)))
+    {
+        ErrorCode = WSA_NOT_ENOUGH_MEMORY;
+    }
+    else
+    {
+        ErrorCode = GetAddrInfoExW(Name,
+                                   ServiceName,
+                                   dwNameSpace,
+                                   lpNspId,
+                                   (const ADDRINFOEXW *)hints,
+                                   &Result,
+                                   NULL,
+                                   NULL,
+                                   NULL,
+                                   NULL);
+        if (ErrorCode == ERROR_SUCCESS) ErrorCode = ConvertAddrInfoExToAnsi(Result);
+    }
+
+    if (Name) HeapFree(WsSockHeap, 0, Name);
+    if (ServiceName) HeapFree(WsSockHeap, 0, ServiceName);
+
+    if (ErrorCode == ERROR_SUCCESS)
+        *ppResult = (PADDRINFOEXA)Result;
+    else
+        FreeAddrInfoExW(Result);
+
+    SetLastError(ErrorCode);
+    return ErrorCode;
+}
+
 VOID
 WSAAPI
 FreeAddrInfoExW(IN PADDRINFOEXW pAddrInfoEx)

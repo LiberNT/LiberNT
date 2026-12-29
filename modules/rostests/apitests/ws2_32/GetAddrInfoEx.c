@@ -1,21 +1,27 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Tests synchronous and asynchronous GetAddrInfoExW, GetAddrInfoExCancel and GetAddrInfoExOverlappedResult
+ * PURPOSE:     Tests GetAddrInfoExA, synchronous and asynchronous GetAddrInfoExW, GetAddrInfoExCancel and GetAddrInfoExOverlappedResult
  * COPYRIGHT:   Copyright 2026 Ostap Brehin <osbre@protonmail.com>
  */
 
 #include "ws2_32.h"
+#include <winnls.h>
 
 #define WAIT_MS 5000
 
 typedef INT (WSAAPI *PGETADDRINFOEXW)(PCWSTR, PCWSTR, DWORD, LPGUID, const ADDRINFOEXW *, PADDRINFOEXW *,
                                       struct timeval *, LPOVERLAPPED, LPLOOKUPSERVICE_COMPLETION_ROUTINE, LPHANDLE);
+typedef INT (WSAAPI *PGETADDRINFOEXA)(PCSTR, PCSTR, DWORD, LPGUID, const ADDRINFOEXA *, PADDRINFOEXA *,
+                                      struct timeval *, LPOVERLAPPED, LPLOOKUPSERVICE_COMPLETION_ROUTINE, LPHANDLE);
+typedef VOID (WSAAPI *PFREEADDRINFOEX)(PADDRINFOEXA);
 typedef VOID (WSAAPI *PFREEADDRINFOEXW)(PADDRINFOEXW);
 typedef INT (WSAAPI *PGETADDRINFOEXCANCEL)(LPHANDLE);
 typedef INT (WSAAPI *PGETADDRINFOEXOVERLAPPEDRESULT)(LPOVERLAPPED);
 
 static PGETADDRINFOEXW pGetAddrInfoExW;
+static PGETADDRINFOEXA pGetAddrInfoExA;
+static PFREEADDRINFOEX pFreeAddrInfoEx;
 static PFREEADDRINFOEXW pFreeAddrInfoExW;
 static PGETADDRINFOEXCANCEL pGetAddrInfoExCancel;
 static PGETADDRINFOEXOVERLAPPEDRESULT pGetAddrInfoExOverlappedResult;
@@ -371,6 +377,111 @@ TestInvalid(VOID)
     if (Error == 0 && Result && Result != InvalidPointer) pFreeAddrInfoExW(Result);
 }
 
+static
+VOID
+CompareAnsiWithWide(PCSTR Name, PCWSTR NameW, PCSTR Service, PCWSTR ServiceW, INT Flags, INT ExpectedError)
+{
+    ADDRINFOEXW Hints;
+    PADDRINFOEXA Result = InvalidPointer, Entry;
+    PADDRINFOEXW ResultW = InvalidPointer, EntryW;
+    CHAR CanonicalName[256];
+    INT Error;
+
+    InitHints(&Hints, Flags);
+    Error = pGetAddrInfoExW(NameW, ServiceW, NS_ALL, NULL, &Hints, &ResultW, NULL, NULL, NULL, NULL);
+    ok_dec(Error, ExpectedError);
+    WSASetLastError(0xdeadbeef);
+    Error = pGetAddrInfoExA(Name, Service, NS_ALL, NULL, (ADDRINFOEXA *)&Hints, &Result, NULL, NULL, NULL, NULL);
+    ok_dec(Error, ExpectedError);
+    ok_dec(WSAGetLastError(), ExpectedError);
+    if (Error || ExpectedError)
+    {
+        if (Error)
+            ok_ptr(Result, NULL);
+        else
+            pFreeAddrInfoEx(Result);
+        if (ResultW != InvalidPointer)
+            pFreeAddrInfoExW(ResultW);
+        return;
+    }
+
+    for (Entry = Result, EntryW = ResultW; Entry && EntryW; Entry = Entry->ai_next, EntryW = EntryW->ai_next)
+    {
+        ok_dec(Entry->ai_family, EntryW->ai_family);
+        ok_dec(Entry->ai_socktype, EntryW->ai_socktype);
+        ok_dec(Entry->ai_protocol, EntryW->ai_protocol);
+        ok_dec((INT)Entry->ai_addrlen, (INT)EntryW->ai_addrlen);
+        ok(!memcmp(Entry->ai_addr, EntryW->ai_addr, EntryW->ai_addrlen), "Different addresses\n");
+        ok((Entry->ai_canonname != NULL) == (EntryW->ai_canonname != NULL), "Canonical names %p and %p\n",
+           Entry->ai_canonname, EntryW->ai_canonname);
+        if (Entry->ai_canonname && EntryW->ai_canonname)
+        {
+            WideCharToMultiByte(CP_ACP, 0, EntryW->ai_canonname, -1, CanonicalName, sizeof(CanonicalName), NULL, NULL);
+            ok_str(Entry->ai_canonname, CanonicalName);
+        }
+    }
+    ok(!Entry && !EntryW, "Different result counts\n");
+    pFreeAddrInfoEx(Result);
+    pFreeAddrInfoExW(ResultW);
+}
+
+static
+VOID
+TestAnsi(VOID)
+{
+    ADDRINFOEXA Hints;
+    PADDRINFOEXA Result;
+    OVERLAPPED Overlapped;
+    struct timeval Timeout = { 5, 0 };
+    HANDLE Handle;
+    INT Error, i;
+
+    Result = InvalidPointer;
+    Error = pGetAddrInfoExA(NULL, NULL, NS_ALL, NULL, NULL, &Result, NULL, NULL, NULL, NULL);
+    ok_dec(Error, WSAHOST_NOT_FOUND);
+    ok_ptr(Result, NULL);
+    if (Error != WSAHOST_NOT_FOUND)
+    {
+        skip("GetAddrInfoExA is a stub\n");
+        return;
+    }
+    pFreeAddrInfoEx(NULL);
+
+    CompareAnsiWithWide("192.0.2.1", L"192.0.2.1", "80", L"80", AI_NUMERICHOST, 0);
+    CompareAnsiWithWide("192.0.2.1", L"192.0.2.1", NULL, NULL, 0, 0);
+    CompareAnsiWithWide(NULL, NULL, "80", L"80", 0, 0);
+    CompareAnsiWithWide("localhost", L"localhost", "443", L"443", 0, 0);
+    CompareAnsiWithWide("localhost", L"localhost", "443", L"443", AI_CANONNAME, 0);
+    CompareAnsiWithWide("localhost", L"localhost", "80", L"80", AI_NUMERICHOST, WSAHOST_NOT_FOUND);
+
+    ZeroMemory(&Hints, sizeof(Hints));
+    Hints.ai_family = AF_INET;
+    Hints.ai_canonname = "x";
+    Result = InvalidPointer;
+    Error = pGetAddrInfoExA("192.0.2.1", "80", NS_ALL, NULL, &Hints, &Result, NULL, NULL, NULL, NULL);
+    ok_dec(Error, WSANO_RECOVERY);
+    ok_ptr(Result, NULL);
+    Hints.ai_canonname = NULL;
+
+    ResetCompletion();
+    for (i = 0; i < 4; i++)
+    {
+        ZeroMemory(&Overlapped, sizeof(Overlapped));
+        Result = InvalidPointer;
+        Handle = InvalidPointer;
+        WSASetLastError(0xdeadbeef);
+        Error = pGetAddrInfoExA("192.0.2.1", "80", NS_ALL, NULL, &Hints, &Result, i == 0 ? &Timeout : NULL,
+                                i == 1 ? &Overlapped : NULL, i == 2 ? CompletionRoutine : NULL,
+                                i == 3 ? &Handle : NULL);
+        ok(Error == WSAEINVAL, "%d: got %d\n", i, Error);
+        ok(WSAGetLastError() == WSAEINVAL, "%d: last error %d\n", i, WSAGetLastError());
+        ok(Result == NULL, "%d: result %p\n", i, Result);
+        ok(Handle == InvalidPointer, "%d: handle %p\n", i, Handle);
+        ok(Overlapped.Internal == 0 && Overlapped.Pointer == NULL, "%d: the overlapped structure changed\n", i);
+    }
+    ok_dec(CompletionCount, 0);
+}
+
 START_TEST(GetAddrInfoEx)
 {
     WSADATA WsaData;
@@ -380,14 +491,18 @@ START_TEST(GetAddrInfoEx)
 
     Ws2_32 = GetModuleHandleW(L"ws2_32.dll");
     pGetAddrInfoExW = (PGETADDRINFOEXW)GetProcAddress(Ws2_32, "GetAddrInfoExW");
+    pGetAddrInfoExA = (PGETADDRINFOEXA)GetProcAddress(Ws2_32, "GetAddrInfoExA");
+    pFreeAddrInfoEx = (PFREEADDRINFOEX)GetProcAddress(Ws2_32, "FreeAddrInfoEx");
     pFreeAddrInfoExW = (PFREEADDRINFOEXW)GetProcAddress(Ws2_32, "FreeAddrInfoExW");
     pGetAddrInfoExCancel = (PGETADDRINFOEXCANCEL)GetProcAddress(Ws2_32, "GetAddrInfoExCancel");
     pGetAddrInfoExOverlappedResult = (PGETADDRINFOEXOVERLAPPEDRESULT)GetProcAddress(Ws2_32, "GetAddrInfoExOverlappedResult");
     ok(pGetAddrInfoExW != NULL, "GetAddrInfoExW missing\n");
+    ok(pGetAddrInfoExA != NULL, "GetAddrInfoExA missing\n");
+    ok(pFreeAddrInfoEx != NULL, "FreeAddrInfoEx missing\n");
     ok(pFreeAddrInfoExW != NULL, "FreeAddrInfoExW missing\n");
     ok(pGetAddrInfoExCancel != NULL, "GetAddrInfoExCancel missing\n");
     ok(pGetAddrInfoExOverlappedResult != NULL, "GetAddrInfoExOverlappedResult missing\n");
-    if (!pGetAddrInfoExW || !pFreeAddrInfoExW || !pGetAddrInfoExCancel || !pGetAddrInfoExOverlappedResult)
+    if (!pGetAddrInfoExA || !pFreeAddrInfoEx || !pGetAddrInfoExW || !pFreeAddrInfoExW || !pGetAddrInfoExCancel || !pGetAddrInfoExOverlappedResult)
     {
         skip("GetAddrInfoEx functions missing\n");
         WSACleanup();
@@ -411,6 +526,7 @@ START_TEST(GetAddrInfoEx)
     TestCancel();
     TestTimeout();
     TestInvalid();
+    TestAnsi();
 
     CloseHandle(CompletionEvent);
     ok_dec(WSACleanup(), 0);
