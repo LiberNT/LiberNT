@@ -2556,9 +2556,11 @@ static HRESULT WINAPI src_reader_SetCurrentPosition(IMFSourceReaderEx *iface, RE
     {
         reader->flags |= SOURCE_READER_SEEKING;
 
+        source_reader_flush(reader, MF_SOURCE_READER_ALL_STREAMS);
         for (i = 0; i < reader->stream_count; ++i)
         {
             reader->streams[i].last_sample_ts = 0;
+            reader->streams[i].state = STREAM_STATE_READY;
         }
 
         if (reader->async_callback)
@@ -2574,12 +2576,16 @@ static HRESULT WINAPI src_reader_SetCurrentPosition(IMFSourceReaderEx *iface, RE
         }
         else
         {
-            if (SUCCEEDED(IMFMediaSource_Start(reader->source, reader->descriptor, format, position)))
+            if (SUCCEEDED(hr = IMFMediaSource_Start(reader->source, reader->descriptor, format, position)))
             {
                 while (reader->flags & SOURCE_READER_SEEKING)
                 {
                     SleepConditionVariableCS(&reader->state_event, &reader->cs, INFINITE);
                 }
+            }
+            else
+            {
+                reader->flags &= ~SOURCE_READER_SEEKING;
             }
         }
     }

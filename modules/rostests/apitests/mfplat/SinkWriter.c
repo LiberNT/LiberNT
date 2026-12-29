@@ -311,6 +311,79 @@ ReadBack(const WCHAR *Path, BOOL Rgb)
     IMFSourceReader_Release(Reader);
 }
 
+static HRESULT
+ReadPicture(IMFSourceReader *Reader, DWORD *Flags, LONGLONG *Time, IMFSample **Sample)
+{
+    HRESULT hr;
+    UINT Tries;
+
+    for (Tries = 0; Tries < 100; Tries++)
+    {
+        *Sample = NULL;
+        *Flags = 0;
+        hr = IMFSourceReader_ReadSample(Reader, MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, NULL, Flags, Time, Sample);
+        if (hr != S_OK || *Sample || *Flags & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR))
+            break;
+    }
+    return hr;
+}
+
+static void
+SeekBack(const WCHAR *Path)
+{
+    static const UINT Before[] = {1, 7, 20};
+    UINT Case, Index, Wrong;
+    IMFSourceReader *Reader;
+    IMFMediaType *Type;
+    IMFSample *Sample;
+    PROPVARIANT Seek;
+    LONGLONG Time;
+    DWORD Flags;
+    HRESULT hr;
+
+    hr = MFCreateSourceReaderFromURL(Path, NULL, &Reader);
+    ok(hr == S_OK, "MFCreateSourceReaderFromURL returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    IMFSourceReader_SetStreamSelection(Reader, MF_SOURCE_READER_ALL_STREAMS, FALSE);
+    IMFSourceReader_SetStreamSelection(Reader, MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
+    MFCreateMediaType(&Type);
+    IMFMediaType_SetGUID(Type, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
+    IMFMediaType_SetGUID(Type, &MF_MT_SUBTYPE, &MFVideoFormat_NV12);
+    hr = IMFSourceReader_SetCurrentMediaType(Reader, MF_SOURCE_READER_FIRST_VIDEO_STREAM, NULL, Type);
+    ok(hr == S_OK, "The NV12 output returned %#lx\n", hr);
+    IMFMediaType_Release(Type);
+    PropVariantInit(&Seek);
+    Seek.vt = VT_I8;
+    for (Case = 0; Case < ARRAYSIZE(Before); Case++)
+    {
+        Wrong = 0;
+        for (Index = 0; Index < Before[Case] + 5; Index++)
+        {
+            UINT Want = Index < Before[Case] ? Index : Index - Before[Case];
+            if (Index == Before[Case])
+            {
+                hr = IMFSourceReader_SetCurrentPosition(Reader, &GUID_NULL, &Seek);
+                ok(hr == S_OK, "Seeking after %u pictures returned %#lx\n", Index, hr);
+            }
+            hr = ReadPicture(Reader, &Flags, &Time, &Sample);
+            ok(hr == S_OK && Sample, "Picture %u returned %#lx, flags %#lx\n", Want, hr, Flags);
+            if (!Sample)
+                break;
+            ok(Time >= Want * SECOND / TEST_RATE - 20000 && Time <= Want * SECOND / TEST_RATE + 20000,
+               "Picture %u, %u after the start, is at %lu ms\n", Want, Index, (ULONG)(Time / 10000));
+            CheckPicture(Sample, Want, FALSE, &Wrong);
+            IMFSample_Release(Sample);
+        }
+        ok(!Wrong, "%u pictures are wrong around a seek after %u\n", Wrong, Before[Case]);
+        hr = IMFSourceReader_SetCurrentPosition(Reader, &GUID_NULL, &Seek);
+        ok(hr == S_OK, "Seeking back returned %#lx\n", hr);
+    }
+    hr = IMFSourceReader_SetCurrentPosition(Reader, &MFVideoFormat_NV12, &Seek);
+    ok(hr == MF_E_UNSUPPORTED_TIME_FORMAT, "Seeking in an unknown time format returned %#lx\n", hr);
+    IMFSourceReader_Release(Reader);
+}
+
 START_TEST(SinkWriter)
 {
     static const GUID *const Formats[] = {&MFVideoFormat_NV12, &MFVideoFormat_RGB32};
@@ -326,7 +399,11 @@ START_TEST(SinkWriter)
     {
         _snwprintf(Path, ARRAYSIZE(Path), L"%lssink%lu_%u.mp4", Folder, GetCurrentProcessId(), i);
         if (Record(Path, Formats[i], FALSE))
+        {
             ReadBack(Path, i == 1);
+            if (i == 0)
+                SeekBack(Path);
+        }
         else
             ok(FALSE, "Film %u was not recorded\n", i);
         DeleteFileW(Path);
