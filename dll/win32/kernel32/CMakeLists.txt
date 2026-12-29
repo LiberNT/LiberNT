@@ -102,7 +102,7 @@ list(APPEND SOURCE
     client/file/deviceio.c
     client/file/dir.c
     client/file/diransi.c
-    client/file/disk.c
+    client/file/drives.c
     client/file/metadata.c
     client/file/filemap.c
     client/file/filenames.c
