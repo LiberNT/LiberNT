@@ -259,7 +259,12 @@ NtfsFormat(
 
     /* ClusterSize arrives in bytes; 0 lets the formatter choose. */
     if (ClusterSize != 0)
-        Parameters.SectorsPerCluster = ClusterSize / DiskGeometry.BytesPerSector;
+    {
+        ULONG EffectiveClusterSize = ClusterSize < DiskGeometry.BytesPerSector
+                                         ? DiskGeometry.BytesPerSector
+                                         : ClusterSize;
+        Parameters.SectorsPerCluster = EffectiveClusterSize / DiskGeometry.BytesPerSector;
+    }
 
     Parameters.SectorsPerTrack = (USHORT)DiskGeometry.SectorsPerTrack;
     Parameters.NumberOfHeads = (USHORT)DiskGeometry.TracksPerCylinder;

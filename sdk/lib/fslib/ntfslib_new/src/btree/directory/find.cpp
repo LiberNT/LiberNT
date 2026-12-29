@@ -136,7 +136,7 @@ Directory::FindNextFile(_In_  PFileRecord File,
         return Status;
 
     AllocationUnit = IndexRecordSize < BytesPerCluster(DiskVolume)
-        ? DiskVolume->BytesPerSector
+        ? 512
         : BytesPerCluster(DiskVolume);
     if (AllocationUnit == 0)
         return STATUS_FILE_CORRUPT_ERROR;

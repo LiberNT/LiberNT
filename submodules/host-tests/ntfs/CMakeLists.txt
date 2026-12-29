@@ -149,3 +149,29 @@ host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c DEFINES
     SOURCES "${oplock}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
 
 host_c_test(NAME ntfs.read_position SOURCE t_read_position.c COMPONENT ntoskrnl)
+
+set(format_layout "${CMAKE_CURRENT_BINARY_DIR}/format_compute_layout_extracted.inc")
+host_extract("${format_layout}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/src/format/format.cpp"
+    FUNCTIONS FormatComputeLayout)
+host_c_test(NAME ntfs.format_4kn SOURCE t_format_4kn.c COMPONENT ntfslib
+    SOURCES "${format_layout}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+if(NTFS_TEST_CXX)
+    enable_language(CXX)
+    set(ntfs_fmt_dir "${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/src/format")
+    add_executable(ntfs_format_4kn_artifact
+        t_format_4kn_artifact.cpp
+        "${ntfs_fmt_dir}/bootsect.cpp"
+        "${ntfs_fmt_dir}/format.cpp"
+        "${ntfs_fmt_dir}/record.cpp"
+        "${ntfs_fmt_dir}/sysfiles.cpp"
+        "${ntfs_fmt_dir}/tables.cpp")
+    target_compile_definitions(ntfs_format_4kn_artifact PRIVATE NTFSLIB_PORTABLE)
+    target_include_directories(ntfs_format_4kn_artifact PRIVATE
+        "${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/include/public"
+        "${ntfs_fmt_dir}")
+    target_compile_features(ntfs_format_4kn_artifact PRIVATE cxx_std_17)
+    target_compile_options(ntfs_format_4kn_artifact PRIVATE -fshort-wchar -g -O1)
+    add_test(NAME ntfs.format_4kn_artifact COMMAND ntfs_format_4kn_artifact)
+    set_tests_properties(ntfs.format_4kn_artifact PROPERTIES TIMEOUT 20)
+endif()

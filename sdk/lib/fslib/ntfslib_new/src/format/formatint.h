@@ -66,6 +66,9 @@
 /* $Boot always describes the first 8 KB of the volume. */
 #define NTFS_BOOT_AREA_SIZE 8192
 
+/* NTFS multi-sector fixup arrays and small-index VCN units always use 512-byte strides. */
+#define NTFS_FORMAT_FIXUP_STRIDE 512
+
 /* $LogFile is written in 4 KB pages regardless of the cluster size. */
 #define NTFS_LOG_PAGE_SIZE 4096
 

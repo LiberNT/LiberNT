@@ -2344,7 +2344,7 @@ Directory::PushDownResidentRoot(
     AllocationUnit =
         IndexRecordSize <
             BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
     if (AllocationUnit == 0 ||
         IndexRecordSize % AllocationUnit != 0 ||
@@ -2481,7 +2481,7 @@ Directory::AddIndexEntry(
     AllocationUnit =
         IndexRecordSize <
             BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
     if (AllocationUnit == 0 ||
         IndexRecordSize % AllocationUnit != 0)
@@ -3735,7 +3735,7 @@ Directory::MoveIndexSeparatorDown(
 {
     const ULONG RecordSize = BytesPerIndexRecord(DiskVolume);
     const ULONG ClusterSize = BytesPerCluster(DiskVolume);
-    const ULONGLONG AllocationUnit = RecordSize < ClusterSize ? DiskVolume->BytesPerSector : ClusterSize;
+    const ULONGLONG AllocationUnit = RecordSize < ClusterSize ? 512 : ClusterSize;
     const BOOLEAN ViewIndex = SearchKey->CollationRule != ATTRDEF_COLLATION_FILENAME;
     PAttribute RootAttribute = DirectoryFile->GetAttribute(TypeIndexRoot, const_cast<PWSTR>(IndexName));
     PIndexNodeHeader Header;
@@ -3955,7 +3955,7 @@ Directory::RemoveIndexEntryOnce(
     AllocationUnit =
         IndexRecordSize <
             BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
     if (AllocationUnit == 0 ||
         IndexRecordSize % AllocationUnit != 0)
