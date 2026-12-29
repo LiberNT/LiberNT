@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <dwmapi.h>
 
 START_TEST(Recording)
 {
@@ -30,12 +31,17 @@ START_TEST(Recording)
     window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"Static", L"Recorded window", WS_POPUP | WS_VISIBLE, 40, 40, 400,
                              300, NULL, NULL, NULL, NULL);
     ok(window != NULL, "No window\n");
+    UpdateWindow(window);
     dc = GetDC(window);
     GetClientRect(window, &all);
     SetDCBrushColor(dc, RGB(200, 60, 30));
     FillRect(dc, &all, (HBRUSH)GetStockObject(DC_BRUSH));
     ReleaseDC(window, dc);
     GdiFlush();
+
+    /* The recorder samples the desktop, which may still show the previous frame. */
+    HRESULT hr = DwmFlush();
+    ok(SUCCEEDED(hr) || hr == DWM_E_COMPOSITIONDISABLED, "DwmFlush returned 0x%08lx\n", hr);
 
     for (int i = 0; i < 3; i++)
     {
