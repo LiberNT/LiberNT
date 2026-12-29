@@ -319,6 +319,10 @@ START_TEST(ForegroundAfterClick)
     if (!HelperFocus || !HelperClick || !GetCursorPos(&Cursor) || !StartHelper(&Helper))
     {
         ok(FALSE, "The helper process was not started: %lu\n", GetLastError());
+        if (HelperFocus)
+            CloseHandle(HelperFocus);
+        if (HelperClick)
+            CloseHandle(HelperClick);
         UnregisterClassW(Class.lpszClassName, Class.hInstance);
         return;
     }
