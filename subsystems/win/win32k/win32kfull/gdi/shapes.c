@@ -94,7 +94,7 @@ W32kPenInfo(
         Points[0].x = Points[0].y = Points[1].y = 0;
         Points[1].x = (LONG)min(Pen->Width, (ULONG)MAXLONG);
         W32kPathLogicalToDevice(Context, Points, 2);
-        Width = _hypot((double)Points[1].x - Points[0].x, (double)Points[1].y - Points[0].y);
+        Width = W32kSegmentLength((double)Points[1].x - Points[0].x, (double)Points[1].y - Points[0].y);
         Info->Width = Width >= 1.0 && Width < (double)MAXLONG ? (ULONG)Width : 1;
     }
     Info->Wide = !Info->Null && Info->Width > 1;
@@ -281,7 +281,7 @@ W32kGeometricDashes(
                 Points[0].x = Points[0].y = Points[1].y = 0;
                 Points[1].x = (LONG)min(Pen->StyleEntries[Index], (ULONG)MAXLONG);
                 W32kPathLogicalToDevice(Context, Points, 2);
-                Dashes[Index] = _hypot((double)Points[1].x - Points[0].x, (double)Points[1].y - Points[0].y);
+                Dashes[Index] = W32kSegmentLength((double)Points[1].x - Points[0].x, (double)Points[1].y - Points[0].y);
                 Total += Dashes[Index];
             }
             Count = Pen->StyleCount;

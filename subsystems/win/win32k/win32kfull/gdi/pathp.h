@@ -10,6 +10,11 @@
 #include "draw.h"
 #include <math.h>
 
+static inline double W32kSegmentLength(double Dx, double Dy)
+{
+    return sqrt(Dx * Dx + Dy * Dy);
+}
+
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
