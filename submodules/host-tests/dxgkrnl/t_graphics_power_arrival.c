@@ -38,6 +38,8 @@ static LONG Transactions;
 
 BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER Adapter) { Transactions++; return TRUE; }
 VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER Adapter) { Transactions--; }
+VOID DxgkDisplayLoadOutputOrders(PDXGKRNL_ADAPTER Adapter) { }
+VOID DxgkDisplaySaveOutputOrders(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkpBeginSharedSurfaceMutationLocked(PDXGKRNL_ADAPTER Adapter) { Adapter->SharedSurfaceMutationDepth++; }
 VOID DxgkpEndSharedSurfaceMutationLocked(PDXGKRNL_ADAPTER Adapter) { Adapter->SharedSurfaceMutationDepth--; }
 

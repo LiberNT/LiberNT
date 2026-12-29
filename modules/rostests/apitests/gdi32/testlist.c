@@ -108,6 +108,7 @@ extern void func_SetPixel(void);
 extern void func_SetSysColors(void);
 extern void func_SetWindowExtEx(void);
 extern void func_SetWorldTransform(void);
+extern void func_TextAdvance(void);
 extern void func_TextReadingOrder(void);
 extern void func_StretchBlt(void);
 extern void func_StretchDIBitsLimits(void);
@@ -226,6 +227,7 @@ const struct test winetest_testlist[] =
     { "SetSysColors", func_SetSysColors },
     { "SetWindowExtEx", func_SetWindowExtEx },
     { "SetWorldTransform", func_SetWorldTransform },
+    { "TextAdvance", func_TextAdvance },
     { "TextReadingOrder", func_TextReadingOrder },
     { "StretchBlt", func_StretchBlt },
     { "StretchDIBitsLimits", func_StretchDIBitsLimits },
