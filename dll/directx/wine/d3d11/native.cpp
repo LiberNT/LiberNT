@@ -8714,7 +8714,8 @@ public:
     HRESULT CheckRequest(UINT, UINT, const DXGI_PRESENT_PARAMETERS *);
     HRESULT PresentMeasured(UINT, UINT, const DXGI_PRESENT_PARAMETERS *);
     HRESULT PaceWindow(UINT interval, UINT flags);
-    bool BuffersBusy();
+    bool TakesAnyBuffer(UINT interval);
+    bool BuffersBusy(UINT interval);
     bool foreign = false, foreign_known = false;
     D3DKMT_HANDLE foreign_share = 0;
     NativeTexture2D *foreign_target = NULL;
@@ -11375,9 +11376,20 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::ResizeBuffers(UINT count, UINT width,
     return hr;
 }
 
-bool NativeSwapChain::BuffersBusy()
+bool NativeSwapChain::TakesAnyBuffer(UINT interval)
 {
-    if (!transports[0]) return desc.BufferCount > 2 && !Released(buffers[1]) && !(spare && Released(buffers[desc.BufferCount]));
+    return !interval && desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD && window && !transports[0] && !exclusive;
+}
+
+bool NativeSwapChain::BuffersBusy(UINT interval)
+{
+    if (!transports[0])
+    {
+        if (desc.BufferCount <= 2) return false;
+        const UINT usable = TakesAnyBuffer(interval) ? desc.BufferCount + spare : 2;
+        for (UINT i = 1; i < usable; ++i) if (Released(buffers[i])) return false;
+        return true;
+    }
     for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i)
         if (transports[i] != transport && Released(transports[i])) return false;
     return true;
@@ -11399,7 +11411,7 @@ HRESULT NativeSwapChain::PaceWindow(UINT interval, UINT flags)
             LeaveCriticalSection(&publish_lock);
             if (flags & DXGI_PRESENT_DO_NOT_WAIT)
             {
-                if (full || BuffersBusy() ||
+                if (full || BuffersBusy(interval) ||
                     (buffers[0]->pending_release && WaitForSingleObject(buffers[0]->pending_release, 0) != WAIT_OBJECT_0) ||
                     (buffers[0]->pending_scanout && WaitForSingleObject(buffers[0]->pending_scanout, 0) != WAIT_OBJECT_0))
                     return DXGI_ERROR_WAS_STILL_DRAWING;
@@ -11412,7 +11424,7 @@ HRESULT NativeSwapChain::PaceWindow(UINT interval, UINT flags)
         if (flags & DXGI_PRESENT_DO_NOT_WAIT)
         {
             UINT limit = max(device->maximum_frame_latency ? device->maximum_frame_latency : 3, latency_semaphore ? max_latency : 1);
-            if (BuffersBusy() || (flip && statistics.QueueFull(window, interval, limit))) return DXGI_ERROR_WAS_STILL_DRAWING;
+            if (BuffersBusy(interval) || (flip && statistics.QueueFull(window, interval, limit))) return DXGI_ERROR_WAS_STILL_DRAWING;
             /* On Windows 11 a chain that copies its frames waits for the display despite the flag. */
             if (flip) return S_OK;
         }
@@ -11678,8 +11690,8 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
             hr = FillTransport(flags, parameters);
         /* The next buffer becomes the back buffer. With three or more, DWM
          * frees it without this present, so a caller that may not block is
-         * refused until it has. A two-buffer chain frees it by presenting. */
-        else if ((flags & DXGI_PRESENT_DO_NOT_WAIT) && desc.BufferCount > 2 && !Released(buffers[1]))
+         * refused until one it can use is free. A two-buffer chain frees it by presenting. */
+        else if ((flags & DXGI_PRESENT_DO_NOT_WAIT) && BuffersBusy(interval))
             hr = DXGI_ERROR_WAS_STILL_DRAWING;
         if (FAILED(hr)) return hr;
     }
@@ -11800,8 +11812,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
                 primary_in_flight[primary_slot] = false;
             }
         }
-        if (!interval && desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD &&
-            window && !transports[0] && !exclusive && desc.BufferCount + spare > 2 && !Released(buffers[0]))
+        if (TakesAnyBuffer(interval) && desc.BufferCount + spare > 2 && !Released(buffers[0]))
         {
             for (UINT k = 1; k < desc.BufferCount + spare; ++k)
             {
