@@ -9,7 +9,14 @@
 #include "drivers/directx/dxgkrnl/dxgkrnl_private.h"
 #include <hostrt.h>
 #include "drivers/directx/dxgkrnl/fliprequest.h"
+#include "drivers/directx/dxgkrnl/vidpn.h"
+__typeof__(DxgkVidPnAcquireScanoutLease) RealAcquireLease;
+__typeof__(DxgkVidPnReleaseScanoutLease) RealReleaseLease;
+#define DxgkVidPnAcquireScanoutLease RealAcquireLease
+#define DxgkVidPnReleaseScanoutLease RealReleaseLease
 #include "drivers/directx/dxgkrnl/vidpn.c"
+#undef DxgkVidPnAcquireScanoutLease
+#undef DxgkVidPnReleaseScanoutLease
 #include "drivers/directx/dxgkrnl/display.c"
 #include "drivers/directx/dxgkrnl/display_core.c"
 #include "drivers/directx/dxgkrnl/adapter.c"
@@ -43,7 +50,7 @@ static const char *Case = "start";
 static ucontext_t MainThread, ChangeThread;
 static UCHAR ChangeStack[1 << 20];
 static BOOLEAN OnChange, ChangeRuns, StopInside, ReferenceFails, Unheld, RunIsOccluded;
-static VOID (*WhileWaiting)(VOID), (*WhileRepainting)(VOID), (*WhileBlocked)(VOID), (*OnceQueued)(VOID), (*AfterDrop)(VOID);
+static VOID (*WhileWaiting)(VOID), (*WhileRepainting)(VOID), (*WhileBlocked)(VOID), (*OnceQueued)(VOID), (*AfterDrop)(VOID), (*WhileOrdered)(VOID);
 static ULONG Waits, NoRoom;
 static PDXGKP_VIDPN NextVidPn, OldVidPn;
 static BOOLEAN NextCommitted, NextHeadless;
@@ -144,6 +151,9 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
     {
         if (Timeout != NULL && Timeout->QuadPart == 0)
             return STATUS_TIMEOUT;
+        Once(&WhileOrdered);
+        if (Header->SignalState > 0)
+            return STATUS_SUCCESS;
         if (Object != &Adapter.SharedPrimaryMutex || OnChange || !ChangeRuns)
             HostFail("%s: the wait for %p would block", Case, Object);
         Once(&WhileBlocked);
@@ -282,6 +292,8 @@ VOID DxgkDeviceWorkDestroy(PDXGKRNL_DEVICE_WORK Item)
     if (Item == (PDXGKRNL_DEVICE_WORK)&OtherWork)
         ++OtherReleased;
 }
+
+VOID DxgkDeviceWorkCompleteWithStatus(PDXGKRNL_DEVICE_WORK Item, NTSTATUS Status) { HOST_CHECK_MSG(FALSE, "%s: the present fails before it is queued, 0x%08X", Case, Status); }
 
 VOID DxgkDeviceCompletePresent(PDXGKRNL_DEVICE d, PDXGKRNL_DEVICE_WORK Item, NTSTATUS Status)
 {
@@ -1249,6 +1261,105 @@ static VOID CheckSubmittedFlips(VOID)
     }
 }
 
+NTSTATUS DxgkVidPnAcquireScanoutLease(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE d, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, ULONG_PTR Window,
+                                      ULONG64 Generation, const DXGKRNL_PRESENT_ENTRY *Frame, PBOOLEAN Program)
+{
+    *Program = TRUE;
+    return STATUS_SUCCESS;
+}
+VOID DxgkVidPnReleaseScanoutLease(VOID) { }
+
+NTSTATUS DxgkVidMmEnsureAllocationApertureMapped(PDXGKVMM_ALLOCATION Allocation) { return STATUS_SUCCESS; }
+NTSTATUS DxgkVidMmAcquireSubmissionResidencyPinEx(PDXGKVMM_ALLOCATION Allocation, PDXGKRNL_ADAPTER a, DXGK_ALLOCATIONLIST *Entry, BOOLEAN Reader) { return STATUS_SUCCESS; }
+VOID DxgkVidMmReleaseSubmissionResidencyPin(PDXGKVMM_ALLOCATION Allocation) { }
+
+static PVOID OrderedFlip;
+static PDXGK_CONTEXT_ORDER_COMPLETION_ROUTINE RunOrdered;
+static PDXGK_CONTEXT_ORDER_COMPLETION_RELEASE_ROUTINE ReleaseOrdered;
+
+NTSTATUS DxgkContextOrderAdmitCompletion(PDXGKRNL_CONTEXT Context, PVOID CallbackContext, PDXGK_CONTEXT_ORDER_COMPLETION_ROUTINE Run,
+                                         PDXGK_CONTEXT_ORDER_COMPLETION_RELEASE_ROUTINE Release)
+{
+    HOST_CHECK(OrderedFlip == NULL);
+    OrderedFlip = CallbackContext;
+    RunOrdered = Run;
+    ReleaseOrdered = Release;
+    return STATUS_SUCCESS;
+}
+
+static VOID EndOrderedWork(VOID)
+{
+    NTSTATUS Status;
+
+    HOST_CHECK(OrderedFlip != NULL);
+    if (OrderedFlip == NULL)
+        return;
+    Status = RunOrdered(OrderedFlip);
+    HOST_CHECK(Status == STATUS_SUCCESS);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(Adapter.SharedSurfaceRundown.Count == 0, "%s: a finished flip holds the shared surface", Case);
+    ReleaseOrdered(OrderedFlip, Status);
+    OrderedFlip = NULL;
+}
+static VOID LoseThePathAndEndOrderedWork(VOID)
+{
+    HOST_CHECK_MSG(Adapter.SharedSurfaceRundown.Count == 0, "%s: it holds the shared surface while it waits", Case);
+    if (Adapter.SharedSurfaceRundown.Count == 0)
+        Change(NewVidPn(1));
+    EndOrderedWork();
+}
+
+static VOID CheckOrderedFlip(VOID)
+{
+    static DXGKRNL_CONTEXT Context;
+    DXGKRNL_PRESENT_ENTRY Entry;
+    ULONG Kind;
+
+    Context.Device = &Device;
+    Context.hMiniportContext = &Context;
+    Context.Mms2ContextStream = (PVOID)&Work;
+    Buffer.MiniportHandle = &Buffer;
+    Buffer.PrimaryVidPnSourceId = 1;
+    Adapter.FlipCaps.FlipOnVSyncMmIo = 1;
+    for (Kind = 0; Kind < 4; ++Kind)
+    {
+        static const char *const Names[] = { "ordered flip", "ordered flip, change of nothing", "ordered flip, path lost", "ordered flip that a program waits for, path lost" };
+        const BOOLEAN Refused = Kind >= 2;
+        NTSTATUS Status;
+
+        Begin(Names[Kind]);
+        Entry = NewEntry(1);
+        Entry.Context = &Context;
+        Entry.SourceOpenBindingReference = &Buffer;
+        Entry.SourceOpenBindingHandle = &Buffer;
+        Entry.FlipRevision = Kind == 3;
+        if (Kind == 3)
+            WhileOrdered = LoseThePathAndEndOrderedWork;
+        Status = Send(Entry);
+        HOST_CHECK_MSG(Status == (Kind == 3 ? STATUS_GRAPHICS_PRESENT_OCCLUDED : STATUS_SUCCESS), "%s: ends with 0x%08X", Case, Status);
+        HOST_CHECK(WhileOrdered == NULL);
+        if (Kind < 3)
+        {
+            HOST_CHECK_MSG(Adapter.SharedSurfaceRundown.Count == 0, "%s: it holds the shared surface while it waits", Case);
+            HOST_CHECK(OrderedFlip != NULL && Ended == 0 && Buffer.ReferenceCount != 0);
+            if (Kind == 2)
+                LoseThePathAndEndOrderedWork();
+            else
+            {
+                if (Kind == 1 && Adapter.SharedSurfaceRundown.Count == 0)
+                    Change(NULL);
+                EndOrderedWork();
+            }
+        }
+        HOST_CHECK_MSG(Ended == 1 && EndStatus == (Refused ? STATUS_GRAPHICS_PRESENT_OCCLUDED : STATUS_NOT_SUPPORTED), "%s: ended %u times, 0x%08X", Case,
+                       Ended, EndStatus);
+        HOST_CHECK_MSG(Repaints == (Kind == 2), "%s: the desktop is asked for %u new frames", Case, Repaints);
+        HostRunWorkItems();
+        CheckIdle();
+    }
+    Adapter.FlipCaps.FlipOnVSyncMmIo = 0;
+}
+
 static VOID CheckDisplayOnly(VOID)
 {
     Begin("display-only adapter");
@@ -1304,6 +1415,7 @@ int main(void)
     CheckAcceptedEnds();
     CheckTeardown();
     CheckSubmittedFlips();
+    CheckOrderedFlip();
     CheckDisplayOnly();
 
     DxgkVidPnDestroy((D3DKMDT_HVIDPN)Adapter.VidPn);

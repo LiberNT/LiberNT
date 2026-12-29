@@ -104,6 +104,8 @@ static NTSTATUS DxgkpSelectPresentNode(_In_ PDXGKRNL_ADAPTER Adapter, _In_ DXGKR
 static NTSTATUS DxgkpSelectCddPresentEngine(_In_ PDXGKRNL_ADAPTER Adapter, _Out_ PULONG OutNode, _Out_ PUINT OutEngineAffinity);
 static VOID DxgkpRunPresentQueues(_In_ PDXGKRNL_ADAPTER Adapter);
 static VOID DxgkpStartVSyncWorker(_In_ PDXGKRNL_PRESENT_QUEUE Queue);
+static NTSTATUS DxgkpRetakeSharedSurface(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PDXGKRNL_PRESENT_ENTRY Entry);
+static VOID DxgkpLetGoOfSharedSurface(_Inout_ PDXGKRNL_PRESENT_ENTRY Entry);
 static NTSTATUS NTAPI DxgkpExecuteOrderedMmioFlip(_Inout_ PVOID CallbackContext);
 static VOID NTAPI DxgkpReleaseOrderedMmioFlip(_Inout_ PVOID CallbackContext, _In_ NTSTATUS CompletionStatus);
 
@@ -1505,7 +1507,7 @@ DxgkpAccountPresent(
 }
 
 VOID
-DxgkpPublishPresentDispatch(DXGK_PRESENT_DISPATCH *Dispatch, ULONG Node, ULONG Fence)
+DxgkpPublishPresentDispatch(DXGK_PRESENT_DISPATCH *Dispatch, ULONG Node, ULONG Fence, BOOLEAN Shown)
 {
     PDXGKRNL_PRESENT_ENTRY Entry = &Dispatch->Entry;
     PDXGKRNL_ADAPTER Adapter = Entry->Device->Adapter;
@@ -1522,7 +1524,7 @@ DxgkpPublishPresentDispatch(DXGK_PRESENT_DISPATCH *Dispatch, ULONG Node, ULONG F
     if (NT_SUCCESS(Status) && DxgkpAcquirePresentQueues(Adapter))
     {
         PDXGKRNL_PRESENT_QUEUE Queues = Adapter->PresentQueues;
-        if (Queues && Entry->VidPnSourceId < Adapter->PresentQueueCount)
+        if (Shown && Queues && Entry->VidPnSourceId < Adapter->PresentQueueCount)
             DxgkpAccountPresent(Adapter, &Queues[Entry->VidPnSourceId], Entry, Dispatch->Epoch, Dispatch);
         DxgkpReleasePresentQueues(Adapter);
     }
@@ -4396,6 +4398,8 @@ DxgkpPresentSubmitDirect(
     Status = DxgkPrepareTrackedDmaBuffer(Adapter, TrackArgs, &Reservation);
     if (!NT_SUCCESS(Status))
         return Status;
+    if (Reservation->UsesSharedSurface)
+        DxgkTakeTrackedSurface(Adapter, Reservation);
 
     if (DXGK_CB_FULL(Adapter, DxgkDdiPatch) != NULL)
     {
@@ -7220,7 +7224,12 @@ DxgkpMmioFlipWorker(
             return;
         QueuesHeld = TRUE;
 
-        Status = DxgkpExecuteMmioFlip(Adapter, Queue, Entry);
+        Status = DxgkpRetakeSharedSurface(Adapter, Entry);
+        if (NT_SUCCESS(Status))
+            Status = DxgkpExecuteMmioFlip(Adapter, Queue, Entry);
+        else if (Status == STATUS_GRAPHICS_PRESENT_OCCLUDED && Entry->FlipCompletion == NULL)
+            DxgkDisplayRequestDesktopFrame(Adapter);
+        DxgkpLetGoOfSharedSurface(Entry);
         DxgkDeviceCompletePresent(Entry->Device, Entry->DeviceWork, Status);
         if (Entry->FlipCompletion)
             Entry->FlipCompletion->Status = Status;
@@ -7350,7 +7359,7 @@ DxgkpCheckPresentAdmission(
     return STATUS_SUCCESS;
 }
 
-static VOID
+VOID
 DxgkpForgetSharedSurface(
     _Inout_ PDXGKRNL_SHARED_SURFACE_SNAPSHOT Snapshot)
 {
@@ -7666,6 +7675,7 @@ DxgkpQueuePresent(
                 else
                 {
                     *OrderedEntry = *Entry;
+                    DxgkpForgetSharedSurface(&OrderedEntry->SharedSurface);
                     OrderedEntry->DeviceWork = DeviceWork;
                     OrderedEntry->MmioFlipReferences = 0;
                     BOOLEAN Wait = Entry->FlipRevision ||
@@ -7683,8 +7693,11 @@ DxgkpQueuePresent(
                                  DxgkpReleaseOrderedMmioFlip);
                     if (NT_SUCCESS(Status))
                     {
+                        DXGKRNL_SHARED_SURFACE_SNAPSHOT Held = Entry->SharedSurface;
+
                         DeviceWork = NULL;
                         RtlZeroMemory(Entry, sizeof(*Entry));
+                        DxgkpReleaseSharedSurfaceSnapshot(&Held);
                         if (Wait)
                         {
                             KeWaitForSingleObject(&Completion.Done, Executive, KernelMode, FALSE, NULL);
@@ -8129,6 +8142,7 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
             {
                 ASSERT(NT_SUCCESS(Status));
                 ASSERT(!Entry.DeviceWork);
+                DxgkpReleaseSharedSurfaceSnapshot(&Entry.SharedSurface);
                 DxgkpReleasePresentDispatch(Dispatch);
                 return Status;
             }
