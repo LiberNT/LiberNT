@@ -79,6 +79,7 @@ extern void func_ImageAssociations(void);
 extern void func_ILCreateFromPath(void);
 extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
+extern void func_ItemIDListLongName(void);
 extern void func_FolderViewClosing(void);
 extern void func_FolderViewDriveNotifications(void);
 extern void func_FolderViewDuplicateItems(void);
@@ -274,6 +275,7 @@ const struct test winetest_testlist[] =
     { "ILCreateFromPath", func_ILCreateFromPath },
     { "ILIsEqual", func_ILIsEqual },
     { "Int64ToString", func_Int64ToString },
+    { "ItemIDListLongName", func_ItemIDListLongName },
     { "FolderViewClosing", func_FolderViewClosing },
     { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
     { "FolderViewDuplicateItems", func_FolderViewDuplicateItems },

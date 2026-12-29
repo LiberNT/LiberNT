@@ -57,6 +57,7 @@ list(APPEND SOURCE
     NamespaceTreeNotify.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
+    ItemIDListLongName.cpp
     #OpenAs_RunDLL.cpp # Test hangs on Win 2003
     PathIsEqualOrSubFolder.cpp
     PathIsSlow.cpp
