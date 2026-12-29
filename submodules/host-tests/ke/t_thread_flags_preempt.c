@@ -7,6 +7,7 @@
 
 #include "ntos/ke/schedule.c"
 #include <hostrt.h>
+#include <signal.h>
 #include <sys/mman.h>
 
 #define PAGE 0x4000
@@ -33,7 +34,8 @@ static KIPCR Pcr;
 static KTHREAD Idle, Waker;
 static PUCHAR Pages;
 static PKTHREAD Thread;
-static ULONG Alerts;
+static volatile sig_atomic_t Alerts;
+static volatile sig_atomic_t StoreByte;
 
 static VOID AllowHere(PKTHREAD Target)
 {
@@ -48,10 +50,13 @@ static VOID AllowHere(PKTHREAD Target)
    with the same operation as KeAlertThreadByThreadId */
 static BOOLEAN AlertBeforeStore(PVOID Address)
 {
-    if (Address != (PVOID)&Thread->ThreadFlags || Alerts != 0)
+    ULONG_PTR Offset = (ULONG_PTR)Address - (ULONG_PTR)&Thread->ThreadFlags;
+
+    if (Offset >= sizeof(Thread->ThreadFlags) || Alerts != 0)
         return FALSE;
     if (mprotect(Pages, PAGE, PROT_READ | PROT_WRITE) != 0)
         return FALSE;
+    StoreByte = (sig_atomic_t)Offset;
     Alerts++;
     InterlockedBitTestAndSet((PLONG)&Thread->ThreadFlags, KTHREAD_ALERTED_BY_THREAD_ID_BIT);
     return TRUE;
@@ -59,9 +64,26 @@ static BOOLEAN AlertBeforeStore(PVOID Address)
 
 static VOID CheckAlertKept(const char *What)
 {
-    HOST_CHECK_MSG(Alerts == 1, "%s: %u alerts sent", What, Alerts);
+    HOST_CHECK_MSG(Alerts == 1, "%s: %d alerts sent", What, (int)Alerts);
+    if (Alerts == 1)
+        printf("%s: store to ThreadFlags byte %d\n", What, (int)StoreByte);
     HOST_CHECK_MSG(Thread->AlertedByThreadId == 1, "%s: the alert was lost, flags %#x", What, Thread->ThreadFlags);
     HOST_CHECK_MSG(Thread->EnableStackSwap == 1, "%s: flags %#x", What, Thread->ThreadFlags);
+}
+
+/* A byte store to the preemption flags must trigger the same hook even on
+   hosts where the scheduler uses a wider read-modify-write. */
+static VOID CheckByteStore(void)
+{
+    volatile UCHAR *Byte = (volatile UCHAR *)&Thread->ThreadFlags + 1;
+    UCHAR Saved = *Byte;
+
+    HOST_CHECK(mprotect(Pages, PAGE, PROT_READ) == 0);
+    *Byte = Saved;
+    CheckAlertKept("byte store");
+    HOST_CHECK(StoreByte == 1 && *Byte == Saved);
+    Thread->AlertedByThreadId = 0;
+    Alerts = 0;
 }
 
 int main(void)
@@ -98,6 +120,7 @@ int main(void)
     AllowHere(&Waker);
 
     HostFaultHook = AlertBeforeStore;
+    CheckByteStore();
     HOST_CHECK(mprotect(Pages, PAGE, PROT_READ) == 0);
     KiPlaceReadyThread(&Waker, 0);
     CheckAlertKept("preemption deferred");
