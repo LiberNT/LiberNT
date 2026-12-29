@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Interface called through a user-defined binding handle
+ * COPYRIGHT:   Copyright 2026 Piery Garot <piery@garot.net>
+ */
+
+[
+    uuid(0e1c1b52-7f0a-4c39-9d5e-52b7c6a4e913),
+    version(1.0)
+]
+interface GenericHandle
+{
+    typedef [handle] long TEST_HANDLE;
+
+    long Increment([in] TEST_HANDLE Handle, [in] long Value);
+}

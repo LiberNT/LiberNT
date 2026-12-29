@@ -2,8 +2,8 @@
 include_directories(${CMAKE_CURRENT_BINARY_DIR})
 set(OLD_IDL_FLAGS ${IDL_FLAGS})
 set(IDL_FLAGS ${IDL_FLAGS} --prefix-server=s_ -Oicf)
-add_rpc_files(client embedded.idl clientlocal.idl linger.idl)
-add_rpc_files(server embedded.idl clientlocal.idl linger.idl)
+add_rpc_files(client embedded.idl clientlocal.idl generichandle.idl linger.idl)
+add_rpc_files(server embedded.idl clientlocal.idl generichandle.idl linger.idl)
 add_rpc_files(client pickle.idl)
 set(IDL_FLAGS ${OLD_IDL_FLAGS})
 
@@ -17,6 +17,7 @@ list(APPEND SOURCE
     EndpointSecurity.c
     EmbeddedPointers.c
     ErrorRecords.c
+    GenericHandle.c
     HttpChallenge.c
     InterfaceGroup.c
     InterfaceIid.c
@@ -32,6 +33,8 @@ list(APPEND SOURCE
     ${CMAKE_CURRENT_BINARY_DIR}/embedded_s.c
     ${CMAKE_CURRENT_BINARY_DIR}/clientlocal_c.c
     ${CMAKE_CURRENT_BINARY_DIR}/clientlocal_s.c
+    ${CMAKE_CURRENT_BINARY_DIR}/generichandle_c.c
+    ${CMAKE_CURRENT_BINARY_DIR}/generichandle_s.c
     ${CMAKE_CURRENT_BINARY_DIR}/linger_c.c
     ${CMAKE_CURRENT_BINARY_DIR}/linger_s.c
     ${CMAKE_CURRENT_BINARY_DIR}/pickle_c.c)

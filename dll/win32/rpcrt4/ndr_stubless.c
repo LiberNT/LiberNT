@@ -787,7 +787,11 @@ static LONG_PTR ndr_client_call( const MIDL_STUB_DESC *stub_desc, const PFORMAT_
 
         /* we only need a handle if this isn't an object method */
         if (!(proc_header->Oi_flags & Oi_OBJECT_PROC))
+#ifdef __LIBERNT__
+            finally_ctx.hbinding = hbinding = client_get_handle(stub_msg, proc_header, handle_format);
+#else
             hbinding = client_get_handle(stub_msg, proc_header, handle_format);
+#endif
 
         stub_msg->BufferLength = 0;
 
