@@ -262,6 +262,7 @@ list(APPEND SOURCE
     RtlAceHelpers.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
+    RtlAvlTable.c
     RtlBitmap.c
     RtlBarrier.c
     RtlSList.c

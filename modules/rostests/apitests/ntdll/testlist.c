@@ -247,6 +247,7 @@ extern void func_NtWriteVirtualMemory(void);
 extern void func_NtdllDefWindowProc(void);
 extern void func_RtlAllocateHeap(void);
 extern void func_RtlCreateTagHeap(void);
+extern void func_RtlAvlTable(void);
 extern void func_RtlBitmapApi(void);
 extern void func_RtlBarrier(void);
 extern void func_RtlSList(void);
@@ -658,6 +659,7 @@ const struct test winetest_testlist[] =
     { "NtdllDefWindowProc",             func_NtdllDefWindowProc },
     { "RtlAllocateHeap",                func_RtlAllocateHeap },
     { "RtlCreateTagHeap", func_RtlCreateTagHeap },
+    { "RtlAvlTable",                    func_RtlAvlTable },
     { "RtlBitmapApi",                   func_RtlBitmapApi },
     { "RtlBarrier",                     func_RtlBarrier },
     { "RtlSList",                       func_RtlSList },

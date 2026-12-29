@@ -51,7 +51,7 @@ list(APPEND SOURCE
     appverifier.c
     assert.c
     atomtable.c
-    avltable.c
+    balancedtable.c
     bitset.c
     bitmaprun.c
     bootdata.c
