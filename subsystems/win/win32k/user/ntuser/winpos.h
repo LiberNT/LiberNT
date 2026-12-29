@@ -27,6 +27,8 @@ typedef struct _SMWP
   PCVR acvr;
 } SMWP, *PSMWP;
 
+BOOLEAN UserDestroySetWindowPos(PVOID Object);
+
 FORCEINLINE BOOL IntPtInWindow(PWND pwnd, INT x, INT y)
 {
     if(!RECTL_bPointInRect(&pwnd->rcWindow, x, y))
