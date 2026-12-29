@@ -94,6 +94,9 @@ static struct
     DWORD start;
     BOOL submitted;
     BOOL timedOut;
+    BOOL cancel;
+    BOOL inspectHistory;
+    BOOL historyVisible;
 } historySubmission;
 
 static void CALLBACK HistoryCommandTimer(HWND, UINT, UINT_PTR timer, DWORD)
@@ -116,12 +119,23 @@ static void CALLBACK HistoryCommandTimer(HWND, UINT, UINT_PTR timer, DWORD)
     HWND combo = dialog ? FindWindowExW(dialog, NULL, WC_COMBOBOXW, NULL) : NULL;
     if (combo)
     {
+        if (historySubmission.inspectHistory)
+        {
+            WCHAR text[64] = { 0 };
+            LRESULT count = SendMessageW(combo, CB_GETCOUNT, 0, 0);
+            ok(count == historySubmission.historyVisible, "The Run history has %lld items, tracking enabled %d\n",
+               (long long)count, historySubmission.historyVisible);
+            GetWindowTextW(combo, text, ARRAYSIZE(text));
+            ok(!wcscmp(text, historySubmission.historyVisible ? L"Existing command" : L""),
+               "The initial edit is %s, tracking enabled %d\n", wine_dbgstr_w(text), historySubmission.historyVisible);
+        }
         historySubmission.submitted = SetWindowTextW(combo, historySubmission.command);
-        PostMessageW(dialog, WM_COMMAND, historySubmission.submitted ? IDOK : IDCANCEL, 0);
+        PostMessageW(dialog, WM_COMMAND,
+                     historySubmission.submitted && !historySubmission.cancel ? IDOK : IDCANCEL, 0);
     }
 }
 
-static BOOL SubmitHistoryCommand(PCWSTR command)
+static BOOL RunHistoryDialogCommand(PCWSTR command, BOOL cancel, BOOL inspectHistory, BOOL historyVisible)
 {
     HWND owner = CreateWindowExW(0, WC_STATICW, NULL, WS_OVERLAPPED | WS_DISABLED | WS_BORDER,
                                  0, 0, 40, 40, NULL, NULL, NULL, NULL);
@@ -129,7 +143,7 @@ static BOOL SubmitHistoryCommand(PCWSTR command)
     if (!owner)
         return FALSE;
 
-    historySubmission = { command, 0, GetTickCount(), FALSE, FALSE };
+    historySubmission = { command, 0, GetTickCount(), FALSE, FALSE, cancel, inspectHistory, historyVisible };
     historySubmission.timer = SetTimer(NULL, 0, 50, HistoryCommandTimer);
     ok(historySubmission.timer != 0, "Could not create the Run dialog timer with error %lu\n", GetLastError());
     if (historySubmission.timer)
@@ -148,6 +162,11 @@ static BOOL SubmitHistoryCommand(PCWSTR command)
     ok(completed, "Run command did not complete, submitted %d, timed out %d\n",
        historySubmission.submitted, historySubmission.timedOut);
     return completed;
+}
+
+static BOOL SubmitHistoryCommand(PCWSTR command)
+{
+    return RunHistoryDialogCommand(command, FALSE, FALSE, FALSE);
 }
 
 static const WCHAR HistoryKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU";
@@ -298,173 +317,257 @@ START_TEST(RunFileDlg)
 static const WCHAR RunMruKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU";
 static const WCHAR ExplorerAdvancedKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
 
-static DWORD WINAPI RunHistoryDialogThread(LPVOID Data)
+static void HashRunMruBytes(UINT64 *hash, const void *data, SIZE_T size)
 {
-    g_pRunFileDlg((HWND)Data, NULL, NULL, NULL, NULL, 0);
-    return 0;
+    const BYTE *bytes = (const BYTE *)data;
+    SIZE_T i;
+
+    for (i = 0; i < size; ++i)
+    {
+        *hash ^= bytes[i];
+        *hash *= 1099511628211ULL;
+    }
 }
 
-static BOOL RunHistoryCommand(PCWSTR Command, BOOL HistoryVisible)
+static void HashRunMruUInt(UINT64 *hash, UINT64 value)
 {
-    DWORD ThreadId;
-    HWND Dialog = NULL;
-    HWND Owner = CreateWindowExW(0, WC_STATICW, NULL, WS_OVERLAPPED | WS_DISABLED | WS_BORDER,
-                                  0, 0, 40, 40, NULL, NULL, NULL, NULL);
-    ok(Owner != NULL, "Creating the Run dialog owner failed with %lu\n", GetLastError());
-    if (!Owner)
-        return FALSE;
+    HashRunMruBytes(hash, &value, sizeof(value));
+}
 
-    HANDLE Thread = CreateThread(NULL, 0, RunHistoryDialogThread, Owner, 0, &ThreadId);
-    ok(Thread != NULL, "Creating the Run dialog thread failed with %lu\n", GetLastError());
-    if (!Thread)
-    {
-        DestroyWindow(Owner);
-        return FALSE;
-    }
+static UINT64 RealRunMruFingerprint(BOOL *present)
+{
+    UINT64 hash = 14695981039346656037ULL;
+    HKEY key;
+    LONG error;
+    DWORD index = 0;
 
-    for (ULONG Attempt = 0; Attempt < 250 && !Dialog; Attempt++)
-    {
-        PumpMessages(20);
-        EnumThreadWindows(ThreadId, FindDialogProc, (LPARAM)&Dialog);
-    }
+    *present = FALSE;
+    error = RegOpenKeyExW(HKEY_CURRENT_USER, RunMruKey, 0, KEY_READ, &key);
+    if (error != ERROR_SUCCESS)
+        return hash;
+    *present = TRUE;
 
-    BOOL Submitted = FALSE;
-    ok(Dialog != NULL, "The Run dialog did not appear\n");
-    if (Dialog)
+    for (;;)
     {
-        HWND Combo = FindWindowExW(Dialog, NULL, L"ComboBox", NULL);
-        ok(Combo != NULL, "The Run dialog has no command box\n");
-        if (Combo)
+        WCHAR name[256];
+        DWORD nameChars = ARRAYSIZE(name), type = 0, dataSize = 0, readSize, readType;
+        BYTE *data;
+
+        error = RegEnumValueW(key, index, name, &nameChars, NULL, &type, NULL, &dataSize);
+        if (error == ERROR_NO_MORE_ITEMS)
+            break;
+        HashRunMruUInt(&hash, error);
+        if (error != ERROR_SUCCESS)
         {
-            WCHAR Text[64] = { 0 };
-            LRESULT Count = SendMessageW(Combo, CB_GETCOUNT, 0, 0);
-            ok(Count == HistoryVisible, "The Run history has %lld items, tracking enabled %d\n",
-               (long long)Count, HistoryVisible);
-            GetWindowTextW(Combo, Text, ARRAYSIZE(Text));
-            ok(!wcscmp(Text, HistoryVisible ? L"Existing command" : L""),
-               "The initial edit is %s, tracking enabled %d\n", wine_dbgstr_w(Text), HistoryVisible);
-            Submitted = SetWindowTextW(Combo, Command);
-            ok(Submitted, "Setting the Run command failed with %lu\n", GetLastError());
+            ++index;
+            continue;
         }
-        PostMessageW(Dialog, WM_COMMAND, Submitted ? IDOK : IDCANCEL, 0);
+        data = (BYTE *)HeapAlloc(GetProcessHeap(), 0, dataSize ? dataSize : 1);
+        if (!data)
+        {
+            HashRunMruUInt(&hash, ERROR_OUTOFMEMORY);
+            break;
+        }
+        readSize = dataSize;
+        readType = type;
+        error = RegQueryValueExW(key, name, NULL, &readType, dataSize ? data : NULL, &readSize);
+        HashRunMruUInt(&hash, error);
+        if (error == ERROR_SUCCESS)
+        {
+            HashRunMruBytes(&hash, name, (nameChars + 1) * sizeof(WCHAR));
+            HashRunMruUInt(&hash, readType);
+            HashRunMruUInt(&hash, readSize);
+            HashRunMruBytes(&hash, data, readSize);
+        }
+        HeapFree(GetProcessHeap(), 0, data);
+        ++index;
     }
-
-    DWORD Wait;
-    DWORD Start = GetTickCount();
-    do
-    {
-        Wait = MsgWaitForMultipleObjects(1, &Thread, FALSE, 100, QS_ALLINPUT);
-        if (Wait == WAIT_OBJECT_0 + 1)
-            PumpMessages(20);
-    } while (Wait != WAIT_OBJECT_0 && GetTickCount() - Start < 5000);
-    ok(Wait == WAIT_OBJECT_0, "The Run dialog thread did not close, wait %#lx\n", Wait);
-    if (Wait != WAIT_OBJECT_0 && Dialog)
-        PostMessageW(Dialog, WM_COMMAND, IDCANCEL, 0);
-    CloseHandle(Thread);
-    DestroyWindow(Owner);
-    return Submitted && Wait == WAIT_OBJECT_0;
+    RegCloseKey(key);
+    return hash;
 }
 
-static void CheckRunHistory(HKEY Profile, DWORD Setting, BOOL SetPreference)
+static BOOL PrepareRunHistoryCommand(PWSTR command, SIZE_T commandCount,
+                                     PWSTR marker, SIZE_T markerCount, HANDLE *done)
 {
-    static const WCHAR Previous[] = L"Existing command\\1";
-    static const WCHAR PreviousOrder[] = L"a";
-    WCHAR Order[32] = { 0 };
-    WCHAR Directory[MAX_PATH], Marker[MAX_PATH], Command[2 * MAX_PATH];
-    DWORD Size = sizeof(Order);
-    LONG Error;
-    BOOL Launched = FALSE;
+    static LONG fixtureIndex;
+    WCHAR module[MAX_PATH], helper[MAX_PATH], directory[MAX_PATH], eventName[96];
+    DWORD length;
 
-    RegDeleteTreeW(Profile, RunMruKey);
-    Error = RegSetKeyValueW(Profile, RunMruKey, L"MRUList", REG_SZ, PreviousOrder, sizeof(PreviousOrder));
-    ok_long(Error, ERROR_SUCCESS);
-    Error = RegSetKeyValueW(Profile, RunMruKey, L"a", REG_SZ, Previous, sizeof(Previous));
-    ok_long(Error, ERROR_SUCCESS);
-    if (SetPreference)
+    *done = NULL;
+    if (!GetModuleFileNameW(NULL, module, ARRAYSIZE(module)) ||
+        FAILED(StringCchCopyW(helper, ARRAYSIZE(helper), module)) ||
+        !PathRemoveFileSpecW(helper) ||
+        !PathAppendW(helper, L"testdata\\run_history_helper.exe"))
     {
-        Error = RegSetKeyValueW(Profile, ExplorerAdvancedKey, L"Start_TrackProgs", REG_DWORD, &Setting, sizeof(Setting));
-        ok_long(Error, ERROR_SUCCESS);
+        ok(FALSE, "Cannot locate the Run history helper, error %lu\n", GetLastError());
+        return FALSE;
+    }
+    ok(PathFileExistsW(helper), "The Run history helper is missing: %s\n", wine_dbgstr_w(helper));
+    if (!PathFileExistsW(helper))
+        return FALSE;
+
+    length = GetTempPathW(ARRAYSIZE(directory), directory);
+    if (!length || length >= ARRAYSIZE(directory) ||
+        !GetTempFileNameW(directory, L"rhd", 0, marker) || !DeleteFileW(marker))
+    {
+        ok(FALSE, "Cannot create the Run history marker path, error %lu\n", GetLastError());
+        return FALSE;
+    }
+
+    StringCchPrintfW(eventName, ARRAYSIZE(eventName), L"RunHistoryHelperDone-%lu-%lu-%lu",
+                     GetCurrentProcessId(), GetTickCount(), InterlockedIncrement(&fixtureIndex));
+    *done = CreateEventW(NULL, TRUE, FALSE, eventName);
+    ok(*done != NULL, "Cannot create the Run history completion event, error %lu\n", GetLastError());
+    if (!*done)
+        return FALSE;
+    return SUCCEEDED(StringCchPrintfW(command, commandCount, L"\"%s\" \"%s\" \"%s\"",
+                                      helper, marker, eventName));
+}
+
+static void CleanupRunHistoryFixture(PCWSTR marker, HANDLE done)
+{
+    if (done)
+        CloseHandle(done);
+    if (marker[0] && PathFileExistsW(marker))
+        ok(DeleteFileW(marker), "Deleting the Run history marker failed with %lu\n", GetLastError());
+}
+
+static void ResetRunHistory(HKEY profile)
+{
+    static const WCHAR previous[] = L"Existing command\\1";
+    static const WCHAR previousOrder[] = L"a";
+    LONG error;
+
+    RegDeleteTreeW(profile, RunMruKey);
+    error = RegSetKeyValueW(profile, RunMruKey, L"MRUList", REG_SZ, previousOrder, sizeof(previousOrder));
+    ok_long(error, ERROR_SUCCESS);
+    error = RegSetKeyValueW(profile, RunMruKey, L"a", REG_SZ, previous, sizeof(previous));
+    ok_long(error, ERROR_SUCCESS);
+}
+
+static void CheckRunMruOrder(HKEY profile)
+{
+    static const WCHAR previousOrder[] = L"a";
+    WCHAR order[32] = { 0 };
+    DWORD size = sizeof(order);
+    LONG error = RegGetValueW(profile, RunMruKey, L"MRUList", RRF_RT_REG_SZ, NULL, order, &size);
+
+    ok_long(error, ERROR_SUCCESS);
+    if (error == ERROR_SUCCESS)
+        ok(!wcscmp(order, previousOrder), "Cancellation changed MRU order to %s\n", wine_dbgstr_w(order));
+}
+
+static void CheckRunHistory(HKEY profile, DWORD setting, BOOL setPreference)
+{
+    WCHAR order[32] = { 0 };
+    WCHAR marker[MAX_PATH] = L"", command[4 * MAX_PATH];
+    HANDLE done = NULL;
+    DWORD size = sizeof(order), wait;
+    LONG error;
+    BOOL completed;
+
+    ResetRunHistory(profile);
+    if (setPreference)
+    {
+        error = RegSetKeyValueW(profile, ExplorerAdvancedKey, L"Start_TrackProgs", REG_DWORD, &setting, sizeof(setting));
+        ok_long(error, ERROR_SUCCESS);
     }
     else
     {
-        RegDeleteTreeW(Profile, ExplorerAdvancedKey);
+        RegDeleteTreeW(profile, ExplorerAdvancedKey);
     }
 
-    DWORD Length = GetTempPathW(ARRAYSIZE(Directory), Directory);
-    if (!Length || Length >= ARRAYSIZE(Directory) || !GetTempFileNameW(Directory, L"rhd", 0, Marker))
-    {
-        skip("Cannot create the Run history marker path, error %lu\n", GetLastError());
+    if (!PrepareRunHistoryCommand(command, ARRAYSIZE(command), marker, ARRAYSIZE(marker), &done))
         return;
+    completed = RunHistoryDialogCommand(command, FALSE, TRUE, setting != 0);
+    wait = WAIT_TIMEOUT;
+    if (completed)
+        wait = WaitForSingleObject(done, 10000);
+    ok(wait == WAIT_OBJECT_0, "The Run history helper did not signal completion with app tracking %lu, wait %#lx\n",
+       setting, wait);
+    if (wait == WAIT_OBJECT_0)
+    {
+        WIN32_FILE_ATTRIBUTE_DATA attributes;
+        ok(GetFileAttributesExW(marker, GetFileExInfoStandard, &attributes) && attributes.nFileSizeLow != 0,
+           "The Run history helper did not write its marker with app tracking %lu\n", setting);
     }
-    if (!DeleteFileW(Marker))
-    {
-        ok(FALSE, "Cannot remove the empty Run history marker, error %lu\n", GetLastError());
+    CleanupRunHistoryFixture(marker, done);
+
+    error = RegGetValueW(profile, RunMruKey, L"MRUList", RRF_RT_REG_SZ, NULL, order, &size);
+    ok_long(error, ERROR_SUCCESS);
+    if (error != ERROR_SUCCESS)
         return;
-    }
-    StringCchPrintfW(Command, ARRAYSIZE(Command), L"cmd.exe /d /c echo ready>\"%s\"", Marker);
-    if (!RunHistoryCommand(Command, Setting != 0))
-        return;
-    for (ULONG Attempt = 0; Attempt < 250; Attempt++)
+    if (setting == 0)
     {
-        WIN32_FILE_ATTRIBUTE_DATA Attributes;
-        if (GetFileAttributesExW(Marker, GetFileExInfoStandard, &Attributes) && Attributes.nFileSizeLow != 0)
-        {
-            Launched = TRUE;
-            break;
-        }
-        Sleep(20);
-    }
-    ok(Launched, "The command did not create its marker with app tracking %lu\n", Setting);
-    if (Launched)
-        ok(DeleteFileW(Marker), "Deleting the Run history marker failed with %lu\n", GetLastError());
-    Error = RegGetValueW(Profile, RunMruKey, L"MRUList", RRF_RT_REG_SZ, NULL, Order, &Size);
-    ok_long(Error, ERROR_SUCCESS);
-    if (Error != ERROR_SUCCESS)
-        return;
-    if (Setting == 0)
-    {
-        ok(!wcscmp(Order, PreviousOrder), "Disabling app tracking changed MRU order to %s\n", wine_dbgstr_w(Order));
+        ok(!wcscmp(order, L"a"), "Disabling app tracking changed MRU order to %s\n", wine_dbgstr_w(order));
         return;
     }
 
-    ok(wcslen(Order) == 2 && Order[0] != L'a' && Order[1] == L'a',
-       "Appending the launched command produced MRU order %s\n", wine_dbgstr_w(Order));
-    WCHAR Value[2] = { Order[0], 0 };
-    WCHAR Recorded[2 * MAX_PATH] = { 0 };
-    WCHAR Expected[2 * MAX_PATH];
-    StringCchPrintfW(Expected, ARRAYSIZE(Expected), L"%s\\1", Command);
-    Size = sizeof(Recorded);
-    Error = RegGetValueW(Profile, RunMruKey, Value, RRF_RT_REG_SZ, NULL, Recorded, &Size);
-    ok_long(Error, ERROR_SUCCESS);
-    ok(!wcscmp(Recorded, Expected), "Recorded %s, expected %s\n",
-       wine_dbgstr_w(Recorded), wine_dbgstr_w(Expected));
+    ok(wcslen(order) == 2 && order[0] != L'a' && order[1] == L'a',
+       "Appending the launched command produced MRU order %s\n", wine_dbgstr_w(order));
+    WCHAR value[2] = { order[0], 0 };
+    WCHAR recorded[4 * MAX_PATH] = { 0 };
+    WCHAR expected[4 * MAX_PATH];
+    StringCchPrintfW(expected, ARRAYSIZE(expected), L"%s\\1", command);
+    size = sizeof(recorded);
+    error = RegGetValueW(profile, RunMruKey, value, RRF_RT_REG_SZ, NULL, recorded, &size);
+    ok_long(error, ERROR_SUCCESS);
+    ok(!wcscmp(recorded, expected), "Recorded %s, expected %s\n",
+       wine_dbgstr_w(recorded), wine_dbgstr_w(expected));
+}
+
+static void CheckRunHistoryCancellation(HKEY profile)
+{
+    static const DWORD enabled = 1;
+    WCHAR marker[MAX_PATH] = L"", command[4 * MAX_PATH];
+    HANDLE done = NULL;
+    DWORD wait;
+    LONG error;
+
+    ResetRunHistory(profile);
+    error = RegSetKeyValueW(profile, ExplorerAdvancedKey, L"Start_TrackProgs", REG_DWORD, &enabled, sizeof(enabled));
+    ok_long(error, ERROR_SUCCESS);
+    if (!PrepareRunHistoryCommand(command, ARRAYSIZE(command), marker, ARRAYSIZE(marker), &done))
+        return;
+    RunHistoryDialogCommand(command, TRUE, TRUE, TRUE);
+    wait = WaitForSingleObject(done, 250);
+    ok(wait == WAIT_TIMEOUT, "Cancelling the Run dialog launched its command, wait %#lx\n", wait);
+    CleanupRunHistoryFixture(marker, done);
+    CheckRunMruOrder(profile);
 }
 
 START_TEST(RunFileDlgHistory)
 {
-    WCHAR ProfileName[128];
-    HKEY Profile;
-    LONG Error;
+    WCHAR profileName[128];
+    HKEY profile;
+    LONG error;
+    BOOL realPresentBefore, realPresentAfter;
+    UINT64 realBefore, realAfter;
 
     if (!ResolveRunFileDlg())
         return;
 
-    StringCchPrintfW(ProfileName, ARRAYSIZE(ProfileName), L"Software\\LiberNT Run history %lu %lu",
+    realBefore = RealRunMruFingerprint(&realPresentBefore);
+    StringCchPrintfW(profileName, ARRAYSIZE(profileName), L"Software\\LiberNT Run history %lu %lu",
                      GetCurrentProcessId(), GetTickCount());
-    Error = RegCreateKeyExW(HKEY_CURRENT_USER, ProfileName, 0, NULL, REG_OPTION_NON_VOLATILE,
-                            KEY_ALL_ACCESS, NULL, &Profile, NULL);
-    ok_long(Error, ERROR_SUCCESS);
-    if (Error != ERROR_SUCCESS)
+    error = RegCreateKeyExW(HKEY_CURRENT_USER, profileName, 0, NULL, REG_OPTION_NON_VOLATILE,
+                            KEY_ALL_ACCESS, NULL, &profile, NULL);
+    ok_long(error, ERROR_SUCCESS);
+    if (error != ERROR_SUCCESS)
         return;
-    Error = RegOverridePredefKey(HKEY_CURRENT_USER, Profile);
-    ok_long(Error, ERROR_SUCCESS);
-    if (Error == ERROR_SUCCESS)
+    error = RegOverridePredefKey(HKEY_CURRENT_USER, profile);
+    ok_long(error, ERROR_SUCCESS);
+    if (error == ERROR_SUCCESS)
     {
-        CheckRunHistory(Profile, 0, TRUE);
-        CheckRunHistory(Profile, 1, TRUE);
-        CheckRunHistory(Profile, 1, FALSE);
+        CheckRunHistory(profile, 0, TRUE);
+        CheckRunHistory(profile, 1, TRUE);
+        CheckRunHistory(profile, 1, FALSE);
+        CheckRunHistoryCancellation(profile);
         ok_long(RegOverridePredefKey(HKEY_CURRENT_USER, NULL), ERROR_SUCCESS);
     }
-    RegCloseKey(Profile);
-    ok_long(RegDeleteTreeW(HKEY_CURRENT_USER, ProfileName), ERROR_SUCCESS);
+    RegCloseKey(profile);
+    ok_long(RegDeleteTreeW(HKEY_CURRENT_USER, profileName), ERROR_SUCCESS);
+    realAfter = RealRunMruFingerprint(&realPresentAfter);
+    ok(realPresentBefore == realPresentAfter && realBefore == realAfter,
+       "The isolated Run history test changed the real RunMRU key\n");
 }
