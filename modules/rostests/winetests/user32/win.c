@@ -14644,6 +14644,11 @@ static void test_tile_windows(void)
     ok(!ret, "got %d\n", ret);
     ok(GetLastError() == 0xdeadbeef, "got error %lu\n", GetLastError());
 
+    SetLastError(0xdeadbeef);
+    ret = TileWindows(parent, 0, NULL, 0, hwnds);
+    ok(!ret, "got %d\n", ret);
+    ok(GetLastError() == 0xdeadbeef, "got error %lu\n", GetLastError());
+
     for (unsigned int i = 0; i < ARRAY_SIZE(hwnds); ++i)
     {
         DWORD style = WS_CHILD | WS_CAPTION | WS_THICKFRAME | WS_VISIBLE;
@@ -14666,6 +14671,15 @@ static void test_tile_windows(void)
                 orig.left, orig.top, orig.right - orig.left, orig.bottom - orig.top, parent, 0, 0, NULL);
         ok(!!hwnds[index], "failed to create window %u, error %lu\n", index, GetLastError());
         SetWindowPos(hwnds[index], HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    }
+
+    {
+        HWND untileable = hwnds[3];
+
+        SetLastError(0xdeadbeef);
+        ret = TileWindows(parent, 0, NULL, 1, &untileable);
+        ok(!ret, "got %d\n", ret);
+        ok(GetLastError() == 0xdeadbeef, "got error %lu\n", GetLastError());
     }
 
     ret = TileWindows(parent, MDITILE_SKIPDISABLED | MDITILE_HORIZONTAL, NULL, 0, NULL);

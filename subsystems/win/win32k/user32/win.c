@@ -1719,6 +1719,14 @@ WORD WINAPI TileWindows( HWND parent, UINT flags, const RECT *rect, UINT count, 
             ++tile_count;
     }
 
+#ifdef __REACTOS__
+    if (!tile_count)
+    {
+        HeapFree( GetProcessHeap(), 0, children );
+        return 0;
+    }
+#endif
+
     /* Determine root = ⌊√tile_count⌋. This is how many columns (if horizontal)
      * or rows (if vertical) we have. */
     for (root = 0; root * root <= tile_count; ++root)

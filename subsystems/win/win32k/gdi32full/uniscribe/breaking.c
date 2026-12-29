@@ -223,14 +223,23 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
                     else_break(&break_before[i+1],b_x);
                     i++;
                 }
+#ifdef __REACTOS__
+                if (i < count-1)
+                    else_break(&break_before[i+1],b_x);
+#else
                 else_break(&break_before[i+1],b_x);
+#endif
                 break;
             /* LB15 */
             case b_QU:
                 j = i+1;
                 while (j < count-1 && break_class[j] == b_SP)
                     j++;
+#ifdef __REACTOS__
+                if (j < count && break_class[j] == b_OP)
+#else
                 if (break_class[j] == b_OP)
+#endif
                 {
                     for (; j > i; j--)
                         else_break(&break_before[j],b_x);
@@ -241,7 +250,11 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
                 j = i-1;
                 while(j > 0 && break_class[j] == b_SP)
                     j--;
+#ifdef __REACTOS__
+                if (j >= 0 && (break_class[j] == b_CL || break_class[j] == b_CP))
+#else
                 if (break_class[j] == b_CL || break_class[j] == b_CP)
+#endif
                 {
                     for (j++; j <= i; j++)
                         else_break(&break_before[j],b_x);
@@ -252,7 +265,11 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
                 j = i+1;
                 while (j < count && break_class[j] == b_SP)
                     j++;
+#ifdef __REACTOS__
+                if (j < count && break_class[j] == b_B2)
+#else
                 if (break_class[j] == b_B2)
+#endif
                 {
                     for (; j > i; j--)
                         else_break(&break_before[j],b_x);

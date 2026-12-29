@@ -492,6 +492,9 @@ static WCHAR *copy_name_table_string( const FT_SfntName *name )
     case TT_PLATFORM_APPLE_UNICODE:
     case TT_PLATFORM_MICROSOFT:
         ret = malloc( name->string_len + sizeof(WCHAR) );
+#ifdef __REACTOS__
+        if (!ret) return NULL;
+#endif
         for (i = 0; i < name->string_len / 2; i++)
             ret[i] = (name->string[i * 2] << 8) | name->string[i * 2 + 1];
         ret[i] = 0;
@@ -499,6 +502,9 @@ static WCHAR *copy_name_table_string( const FT_SfntName *name )
     case TT_PLATFORM_MACINTOSH:
         if (!(cp = get_mac_code_page( name ))) return NULL;
         ret = malloc( (name->string_len + 1) * sizeof(WCHAR) );
+#ifdef __REACTOS__
+        if (!ret) return NULL;
+#endif
         i = win32u_mbtowc( cp, ret, name->string_len, (char *)name->string, name->string_len );
         ret[i] = 0;
         return ret;

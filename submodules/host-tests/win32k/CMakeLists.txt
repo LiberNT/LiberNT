@@ -43,3 +43,47 @@ host_c_test(NAME win32k.lntspi SOURCE t_lntspi.c COMPONENT win32kfull)
 host_c_test(NAME win32k.scroll_metrics SOURCE t_scroll_metrics.c COMPONENT win32kfull)
 host_c_test(NAME win32k.screen_pointer SOURCE t_screen_pointer.c COMPONENT win32kfull)
 host_c_test(NAME win32k.api_hook SOURCE t_api_hook.c COMPONENT win32kfull)
+
+set(tile_windows_code ${CMAKE_CURRENT_BINARY_DIR}/tile_windows_code.h)
+host_extract(${tile_windows_code}
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user32/win.c
+    FUNCTIONS should_move_window TileWindows)
+host_c_test(NAME win32k.tile_windows SOURCE t_tile_windows.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${tile_windows_code})
+
+set(msgbox_types ${CMAKE_CURRENT_BINARY_DIR}/msgbox_types.h)
+host_extract(${msgbox_types}
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user32/msgbox.c
+    BLOCKS "struct ThreadWindows" "};")
+set(msgbox_enumproc ${CMAKE_CURRENT_BINARY_DIR}/msgbox_enumproc.h)
+host_extract(${msgbox_enumproc}
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user32/msgbox.c
+    FUNCTIONS MSGBOX_EnumProc)
+set(msgbox_taskmodal_block ${CMAKE_CURRENT_BINARY_DIR}/msgbox_taskmodal_block.h)
+host_extract(${msgbox_taskmodal_block}
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user32/msgbox.c
+    BLOCKS "    if ((msgbox->dwStyle & MB_TASKMODAL) && (msgbox->hwndOwner==NULL))" "    }")
+host_c_test(NAME win32k.msgbox_oom SOURCE t_msgbox_oom.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${msgbox_types} ${msgbox_enumproc} ${msgbox_taskmodal_block})
+
+set(winstation_enum_names ${CMAKE_CURRENT_BINARY_DIR}/winstation_enum_names.h)
+host_extract(${winstation_enum_names}
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user32/winstation.c
+    FUNCTIONS enum_names)
+host_c_test(NAME win32k.winstation_oom SOURCE t_winstation_oom.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${winstation_enum_names} OPTIONS -ftrivial-auto-var-init=pattern)
+
+set(freetype_copy_name ${CMAKE_CURRENT_BINARY_DIR}/freetype_copy_name.h)
+host_extract(${freetype_copy_name}
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/fontdrvhost/freetype.c
+    FUNCTIONS copy_name_table_string)
+host_c_test(NAME win32k.freetype_oom SOURCE t_freetype_oom.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${freetype_copy_name})
+
+set(linebreak_code ${CMAKE_CURRENT_BINARY_DIR}/linebreak_code.h)
+host_extract(${linebreak_code}
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi32full/uniscribe/breaking.c
+    BLOCKS "enum breaking_types {" "};" "enum breaking_class {" "};"
+    FUNCTIONS else_break BREAK_line)
+host_c_test(NAME win32k.linebreak_bounds SOURCE t_linebreak_bounds.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${linebreak_code} OPTIONS -fsanitize=address LIBS asan)

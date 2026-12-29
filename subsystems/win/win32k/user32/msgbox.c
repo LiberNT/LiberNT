@@ -45,14 +45,28 @@ static BOOL CALLBACK MSGBOX_EnumProc(HWND hwnd, LPARAM lParam)
 {
     struct ThreadWindows *threadWindows = (struct ThreadWindows *)lParam;
 
+#ifdef __REACTOS__
+    if (threadWindows->numHandles >= threadWindows->numAllocs)
+    {
+        HWND *newHandles = HeapReAlloc(GetProcessHeap(), 0, threadWindows->handles,
+                                       (threadWindows->numAllocs*2)*sizeof(HWND));
+        if (!newHandles)
+            return FALSE;
+        threadWindows->handles = newHandles;
+        threadWindows->numAllocs *= 2;
+    }
+#endif
+
     if (!NtUserEnableWindow(hwnd, FALSE))
     {
+#ifndef __REACTOS__
         if(threadWindows->numHandles >= threadWindows->numAllocs)
         {
             threadWindows->handles = HeapReAlloc(GetProcessHeap(), 0, threadWindows->handles,
                                                  (threadWindows->numAllocs*2)*sizeof(HWND));
             threadWindows->numAllocs *= 2;
         }
+#endif
         threadWindows->handles[threadWindows->numHandles++]=hwnd;
     }
    return TRUE;
@@ -537,7 +551,12 @@ INT WINAPI MessageBoxIndirectW( const MSGBOXPARAMSW *msgbox )
         threadWindows.numHandles = 0;
         threadWindows.numAllocs = 10;
         threadWindows.handles = HeapAlloc(GetProcessHeap(), 0, 10*sizeof(HWND));
+#ifdef __REACTOS__
+        if (threadWindows.handles != NULL)
+            EnumThreadWindows(GetCurrentThreadId(), MSGBOX_EnumProc, (LPARAM)&threadWindows);
+#else
         EnumThreadWindows(GetCurrentThreadId(), MSGBOX_EnumProc, (LPARAM)&threadWindows);
+#endif
     }
 
     NtUserModifyUserStartupInfoFlags( STARTF_USESHOWWINDOW, 0 );

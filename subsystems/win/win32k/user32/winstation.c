@@ -65,7 +65,13 @@ static BOOL enum_names( HWINSTA handle, NAMEENUMPROCW func, LPARAM lparam )
 
     while (size)
     {
-        if (!(list = HeapAlloc( GetProcessHeap(), 0, size ))) break;
+        if (!(list = HeapAlloc( GetProcessHeap(), 0, size )))
+        {
+#ifdef __REACTOS__
+            status = STATUS_NO_MEMORY;
+#endif
+            break;
+        }
         if (!(status = NtUserBuildNameList( handle, size, list, &size )))
         {
             for (i = 0, name = list->strings; ret && i < list->count; i++, name += wcslen( name ) + 1)
