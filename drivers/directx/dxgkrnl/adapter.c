@@ -16966,8 +16966,11 @@ DxgkAcquirePagingDmaBuffer(
         {
             PLIST_ENTRY Link = RemoveHeadList(&Adapter->PagingBufferPoolList);
             PDXGKRNL_DMA_BUFFER DmaBuffer = CONTAINING_RECORD(Link, DXGKRNL_DMA_BUFFER, CacheListEntry);
+            BOOLEAN MoreBuffers = !IsListEmpty(&Adapter->PagingBufferPoolList);
 
             KeReleaseSpinLock(&Adapter->PagingBufferPoolLock, OldIrql);
+            if (MoreBuffers)
+                KeSetEvent(&Adapter->PagingBufferPoolEvent, IO_NO_INCREMENT, FALSE);
             InitializeListHead(&DmaBuffer->CacheListEntry);
             DmaBuffer->SubmissionStartOffset = 0;
             DmaBuffer->SubmissionEndOffset = 0;

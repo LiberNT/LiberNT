@@ -42,6 +42,9 @@ static DEVICE_OBJECT ChildPdo;
 static DXGK_CHILD_PDO_EXTENSION Child;
 static ULONG Delays;
 static ULONG MonitorCalls;
+static BOOLEAN OtherWaiter;
+static BOOLEAN FinishInWait;
+static PDXGKRNL_DMA_BUFFER OtherBuffer;
 
 DPT_BANK g_DxgPresentTrace;
 
@@ -80,6 +83,18 @@ KeWaitForSingleObject(
         return STATUS_SUCCESS;
     }
     HOST_CHECK(Object == &Adapter.PagingBufferPoolEvent && Timeout != NULL);
+    if (OtherWaiter)
+    {
+        OtherWaiter = FALSE;
+        FinishInWait = TRUE;
+        HOST_CHECK(DxgkAcquirePagingDmaBuffer(&Adapter, &OtherBuffer) == STATUS_SUCCESS);
+    }
+    else if (FinishInWait)
+    {
+        FinishInWait = FALSE;
+        FinishPaging();
+        HostRunWorkItems();
+    }
     if (Header->SignalState == 0)
         return STATUS_TIMEOUT;
     Header->SignalState = 0;
@@ -370,6 +385,22 @@ CheckUpdateBehindPictures(FINISH How)
     HOST_CHECK(Adapter.SubmitDmaRetireActiveWorkers == 0);
 }
 
+static VOID
+CheckTwoWaiters(VOID)
+{
+    PDXGKRNL_DMA_BUFFER Buffer = NULL;
+    NTSTATUS Status;
+
+    Reset();
+    SubmitPaging();
+    OtherBuffer = NULL;
+    OtherWaiter = TRUE;
+    Status = DxgkAcquirePagingDmaBuffer(&Adapter, &Buffer);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "second waiter 0x%08x with %u free buffers", (unsigned)Status,
+                   (unsigned)PoolCount());
+    HOST_CHECK(OtherBuffer != NULL && OtherBuffer != Buffer);
+}
+
 int main(void)
 {
     CheckUpdateBehindPictures(FinishBeforeWorker);
@@ -377,5 +408,6 @@ int main(void)
     CheckUpdateBehindPictures(FinishBeforeCommit);
     CheckUpdateBehindPictures(FailWhileWorkerWaits);
     CheckUpdateBehindPictures(FinishDuringMonitorPower);
+    CheckTwoWaiters();
     return HOST_CHECK_DONE();
 }
