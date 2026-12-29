@@ -127,6 +127,7 @@ extern void func_GetIconInfo(void);
 extern void func_GetKeyboardLayoutName(void);
 extern void func_GetKeyState(void);
 extern void func_MouseLLNoMotion(void);
+extern void func_MouseMoveExtraInfo(void);
 extern void func_MouseMoveOnWindowChange(void);
 extern void func_MoveSizeCapture(void);
 extern void func_KeyboardTypeAhead(void);
@@ -157,6 +158,7 @@ extern void func_InvalidHandles(void);
 extern void func_IsThreadDesktopComposited(void);
 extern void func_IsTopLevelWindow(void);
 extern void func_IsServerSideWindow(void);
+extern void func_JapaneseKeyboard(void);
 extern void func_JobUiWindowAccess(void);
 extern void func_KbdLayout(void);
 extern void func_LargeMessageBuffers(void);
@@ -436,6 +438,7 @@ const struct test winetest_testlist[] =
     { "GetKeyboardLayoutName", func_GetKeyboardLayoutName },
     { "GetKeyState", func_GetKeyState },
     { "MouseLLNoMotion", func_MouseLLNoMotion },
+    { "MouseMoveExtraInfo", func_MouseMoveExtraInfo },
     { "MouseMoveOnWindowChange", func_MouseMoveOnWindowChange },
     { "MoveSizeCapture", func_MoveSizeCapture },
     { "KeyboardTypeAhead", func_KeyboardTypeAhead },
@@ -466,6 +469,7 @@ const struct test winetest_testlist[] =
     { "IsThreadDesktopComposited", func_IsThreadDesktopComposited },
     { "IsTopLevelWindow", func_IsTopLevelWindow },
     { "IsServerSideWindow", func_IsServerSideWindow },
+    { "JapaneseKeyboard", func_JapaneseKeyboard },
     { "JobUiWindowAccess", func_JobUiWindowAccess },
     { "KbdLayout", func_KbdLayout },
     { "LargeMessageBuffers", func_LargeMessageBuffers },

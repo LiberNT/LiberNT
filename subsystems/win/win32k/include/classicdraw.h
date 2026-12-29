@@ -309,12 +309,24 @@ CD_DrawDiagEdge(HDC hdc, LPRECT rc, UINT uType, UINT uFlags, UINT width)
         }
     }
 
-    if (uFlags & BF_ADJUST)
+    if (retval && (uFlags & BF_ADJUST))
     {
-        if (uFlags & BF_LEFT)   rc->left += add;
-        if (uFlags & BF_RIGHT)  rc->right -= add;
-        if (uFlags & BF_TOP)    rc->top += add;
-        if (uFlags & BF_BOTTOM) rc->bottom -= add;
+        for (i = 0; i < add && Width > 0 && Height > 0; ++i)
+        {
+            INT dx = CD_MAX(1, Width / Height);
+            INT dy = CD_MAX(1, Height / Width);
+
+            if (uFlags & BF_TOP)
+                rc->left += dx;
+            else
+                rc->right -= dx;
+            if (uFlags & BF_RIGHT)
+                rc->top += dy;
+            else
+                rc->bottom -= dy;
+            Width -= dx;
+            Height -= dy;
+        }
     }
 
     return retval;

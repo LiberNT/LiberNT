@@ -125,6 +125,7 @@ list(APPEND SOURCE
     GetKeyboardLayoutName.c
     GetKeyState.c
     MouseLLNoMotion.c
+    MouseMoveExtraInfo.c
     MouseMoveOnWindowChange.c
     MoveSizeCapture.c
     GuiThreadConversion.c
@@ -155,6 +156,7 @@ list(APPEND SOURCE
     IsThreadDesktopComposited.c
     IsTopLevelWindow.c
     IsServerSideWindow.c
+    JapaneseKeyboard.c
     JobUiWindowAccess.c
     KbdLayout.c
     LargeMessageBuffers.c

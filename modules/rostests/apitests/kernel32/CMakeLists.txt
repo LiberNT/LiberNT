@@ -110,6 +110,7 @@ list(APPEND SOURCE
     ProcessIdToSessionId.c
     ProcessImageRename.c
     PipeRelisten.c
+    PipeTransactMoreData.c
     PipeZeroLengthRead.c
     WaitNamedPipeName.c
     DefaultActCtx.c
