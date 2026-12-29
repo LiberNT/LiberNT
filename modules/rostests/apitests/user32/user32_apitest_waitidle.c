@@ -18,30 +18,33 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nSh
     Step = OpenEventW(SYNCHRONIZE, FALSE, WAITIDLE_STEP_EVENT);
     Done = OpenEventW(EVENT_MODIFY_STATE, FALSE, WAITIDLE_DONE_EVENT);
     if (!Step || !Done)
-        return 1;
+        return WAITIDLE_NO_EVENT;
 
     for (Next = WAITIDLE_STEPS; *Next; Next++)
     {
-        WaitForSingleObject(Step, INFINITE);
+        if (WaitForSingleObject(Step, INFINITE) != WAIT_OBJECT_0)
+            return WAITIDLE_WAIT_FAILED;
         switch (*Next)
         {
             case WAITIDLE_PEEK:
-                PostThreadMessageW(GetCurrentThreadId(), WM_USER, 0, 0);
+                if (!PostThreadMessageW(GetCurrentThreadId(), WM_USER, 0, 0))
+                    return WAITIDLE_POST_FAILED;
                 while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
                     DispatchMessageW(&Message);
                 break;
 
             case WAITIDLE_GET_POSTED:
-                PostThreadMessageW(GetCurrentThreadId(), WM_USER, 0, 0);
+                if (!PostThreadMessageW(GetCurrentThreadId(), WM_USER, 0, 0))
+                    return WAITIDLE_POST_FAILED;
                 if (GetMessageW(&Message, NULL, 0, 0) == -1)
-                    return 2;
+                    return WAITIDLE_WAIT_FAILED;
                 break;
 
             case WAITIDLE_GET:
                 do
                 {
                     if (GetMessageW(&Message, NULL, 0, 0) == -1)
-                        return 2;
+                        return WAITIDLE_WAIT_FAILED;
                 } while (Message.message != WAITIDLE_RELEASE);
                 break;
 
@@ -49,7 +52,7 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nSh
                 do
                 {
                     if (!WaitMessage())
-                        return 2;
+                        return WAITIDLE_WAIT_FAILED;
                 } while (!PeekMessageW(&Message, NULL, WAITIDLE_RELEASE, WAITIDLE_RELEASE, PM_REMOVE | PM_NOYIELD));
                 break;
 
@@ -57,12 +60,12 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nSh
                 do
                 {
                     if (MsgWaitForMultipleObjects(0, NULL, FALSE, INFINITE, QS_ALLINPUT) == WAIT_FAILED)
-                        return 2;
+                        return WAITIDLE_WAIT_FAILED;
                 } while (!PeekMessageW(&Message, NULL, WAITIDLE_RELEASE, WAITIDLE_RELEASE, PM_REMOVE | PM_NOYIELD));
                 break;
         }
-        SetEvent(Done);
+        if (!SetEvent(Done))
+            return WAITIDLE_SIGNAL_FAILED;
     }
-    WaitForSingleObject(Step, INFINITE);
-    return 0;
+    return WaitForSingleObject(Step, INFINITE) == WAIT_OBJECT_0 ? 0 : WAITIDLE_WAIT_FAILED;
 }
