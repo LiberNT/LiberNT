@@ -329,7 +329,7 @@ enum { OBJ_CASE_INSENSITIVE = 1, OBJ_KERNEL_HANDLE = 2, SYNCHRONIZE = 4,
 #define ZwDeviceIoControlFile(f,e,a,c,i,k,d,n,o,m) Submit(f,i,k,d,n,o,m)
 #define KeAreAllApcsDisabled() FALSE
 
-static enum { Succeed, FailHubOpen, FailRegister, ShortRegister, InvalidId, FailTargetOpen,
+static enum { Succeed, FailHubOpen, FailRegister, ShortRegister, InvalidVersion, InvalidId, FailTargetOpen,
               FailSequence, ShortSequence } Stage;
 static LARGE_INTEGER Connection;
 static unsigned ExpectedOut, ExpectedIn, Sequences;
@@ -386,6 +386,8 @@ Submit(HANDLE Handle, IO_STATUS_BLOCK *Io, ULONG Code, PVOID Input, ULONG In, PV
 
         HOST_CHECK(Code == IOCTL_RH_REGISTER_CONNECTION && Out == sizeof(*Result));
         HOST_CHECK(In == FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties) + sizeof(I2c));
+        HOST_CHECK(Request->Version == RH_REGISTER_CONNECTION_VERSION && !Request->Reserved);
+        HOST_CHECK(Request->Class == CM_RESOURCE_CONNECTION_CLASS_SERIAL && Request->Type == CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C);
         HOST_CHECK(!Request->ConnectionId.QuadPart && Request->ControllerDevice == &Pdo);
         HOST_CHECK(Request->PropertiesLength == sizeof(I2c) && !memcmp(Request->Properties, I2c, sizeof(I2c)));
         if (Stage == FailRegister)
@@ -400,6 +402,8 @@ Submit(HANDLE Handle, IO_STATUS_BLOCK *Io, ULONG Code, PVOID Input, ULONG In, PV
             return Status;
         memcpy(Output, Input, Out);
         Connection = Result->ConnectionId;
+        if (Stage == InvalidVersion)
+            ++Result->Version;
         if (Stage == InvalidId)
             Result->ConnectionId.QuadPart = 0;
         Io->Information = Stage == ShortRegister ? 1 : Irp.IoStatus.Information;
@@ -442,12 +446,13 @@ TestTransport(void)
 {
     static const NTSTATUS Expected[] = {
         STATUS_SUCCESS, STATUS_NO_SUCH_DEVICE, STATUS_INSUFFICIENT_RESOURCES,
-        STATUS_DEVICE_PROTOCOL_ERROR, STATUS_DEVICE_PROTOCOL_ERROR, STATUS_DEVICE_BUSY,
+        STATUS_DEVICE_PROTOCOL_ERROR, STATUS_DEVICE_PROTOCOL_ERROR, STATUS_DEVICE_PROTOCOL_ERROR, STATUS_DEVICE_BUSY,
         STATUS_IO_TIMEOUT, STATUS_DEVICE_PROTOCOL_ERROR
     };
     uint8_t Read[4];
     NTSTATUS Status;
     unsigned Direction;
+    unsigned TooLarge = MAXULONG - FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties) + 1;
 
     for (Direction = 1; Direction <= 3; ++Direction)
     {
@@ -469,6 +474,7 @@ TestTransport(void)
     }
     Stage = Succeed;
     FailAllocation = 1;
+    HOST_CHECK(LbpTransferSerial(&Pdo, I2c, TooLarge, NULL, 0, Read, 1) == STATUS_INVALID_DEVICE_STATE);
     HOST_CHECK(LbpTransferSerial(&Pdo, I2c, sizeof(I2c), NULL, 0, Read, 1) == STATUS_INSUFFICIENT_RESOURCES);
     FailAllocation = 0;
     HOST_CHECK(!Blocks && !Pdo.References && !RhConnectionLock);

@@ -38,6 +38,16 @@ target_compile_options(i2chid_connection_id PRIVATE -std=gnu11 -g -Wall -Wno-unu
 target_include_directories(i2chid_connection_id PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME i2chid.connection_id COMMAND i2chid_connection_id)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i2chid_template.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/acpi.c
+    FUNCTIONS LbpLittle LbpDescriptor)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i2chid_resources.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/bus.c
+    FUNCTIONS LbpResources)
+host_c_test(NAME i2chid.register_connection SOURCE t_register_connection.c COMPONENT ntoskrnl
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/i2chid_template.h ${CMAKE_CURRENT_BINARY_DIR}/i2chid_resources.h
+    OPTIONS -fsanitize=address,undefined -fno-sanitize-recover=all
+    LIBS -fsanitize=address,undefined)
+
 # t_spb_bridge: the connection properties the hub holds turned into an inteli2c transfer request.
 # reshub.c is compiled whole; the controller end is a device that records the IOCTL_INTELI2C_* requests, because the
 # two modules meet only at those ioctls in inteli2c.h, and what inteli2c does with them is not pinned by any test.
