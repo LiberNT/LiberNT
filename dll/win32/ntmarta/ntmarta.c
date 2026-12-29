@@ -1585,6 +1585,13 @@ AccpOpenRegistryEnumeration(HKEY Key,
                          READ_CONTROL | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, Enumeration);
 }
 
+/* The 009 and CurrentLanguage subkeys of Perflib open as predefined handles, which have no security to set */
+static BOOLEAN
+AccpIsPerformanceTextKey(HKEY Key)
+{
+    return Key == HKEY_PERFORMANCE_TEXT || Key == HKEY_PERFORMANCE_NLSTEXT;
+}
+
 typedef struct _ACCP_SECURITY_KEY
 {
     struct _ACCP_SECURITY_KEY *Previous;
@@ -1666,6 +1673,11 @@ AccpPropagateRegistrySecurity(HKEY KeyHandle,
                             &ChildHandle);
         if (Ret == ERROR_ACCESS_DENIED) continue;
         if (Ret != ERROR_SUCCESS) break;
+        if (AccpIsPerformanceTextKey(ChildHandle))
+        {
+            ChildHandle = NULL;
+            continue;
+        }
         Ret = AccpQueryRegistrySecurity(ChildHandle, Key->Information, &OldChild);
         if (Ret != ERROR_SUCCESS) break;
         Status = RtlGetControlSecurityDescriptor(OldChild, &Control, &Revision);
@@ -3788,7 +3800,8 @@ AccpTreeWalk(ACCP_TREE_CONTEXT *Context, PACCP_TREE_FRAME Root)
         if (Ret != ERROR_SUCCESS)
         {
             AccpTreeNotify(Context, Child->Name, Ret, Child->Descriptor != NULL);
-            if (Ret != ERROR_ACCESS_DENIED && Ret != ERROR_SHARING_VIOLATION) break;
+            if (Ret != ERROR_ACCESS_DENIED && Ret != ERROR_SHARING_VIOLATION &&
+                !(Context->Type == SE_REGISTRY_KEY && AccpIsPerformanceTextKey(Child->Handle))) break;
             AccpTreeFreeFrame(Context, Child);
             Child = NULL;
             continue;
