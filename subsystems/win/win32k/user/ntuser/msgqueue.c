@@ -3088,6 +3088,10 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
    {
       IntSetFocusMessageQueue(NULL);
    }
+   if (gpqForegroundLast == MessageQueue)
+   {
+      gpqForegroundLast = NULL;
+   }
    if (gpqForegroundPrev == MessageQueue)
    {
       gpqForegroundPrev = NULL;
