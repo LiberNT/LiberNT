@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    AsyncQuery.c
     ClassDefinition.c
     ClassEnum.c
     BaseClass.c

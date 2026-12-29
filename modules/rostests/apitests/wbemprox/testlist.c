@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AsyncQuery(void);
 extern void func_ClassDefinition(void);
 extern void func_ClassEnum(void);
 extern void func_BaseClass(void);
@@ -41,6 +42,7 @@ extern void func_USBHub(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AsyncQuery", func_AsyncQuery },
     { "ClassDefinition", func_ClassDefinition },
     { "ClassEnum", func_ClassEnum },
     { "BaseClass", func_BaseClass },

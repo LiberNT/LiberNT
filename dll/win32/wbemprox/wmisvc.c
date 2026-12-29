@@ -831,8 +831,11 @@ WmiServices_ExecQueryAsync(IWbemServices *Iface, const BSTR Language, const BSTR
 {
     IWbemClassObject **Results = NULL;
     ULONG Count = 0;
-    HRESULT hr = WmiQuery(WmiServicesFromIface(Iface), Language, Query, &Count, &Results);
+    HRESULT hr;
 
+    if (!Sink || !Language || !Query || !*Query)
+        return WBEM_E_INVALID_PARAMETER;
+    hr = WmiQuery(WmiServicesFromIface(Iface), Language, Query, &Count, &Results);
     hr = WmiDeliver(Sink, hr, Count, Results);
     WmiFreeObjects(Count, Results);
     return hr;
@@ -935,6 +938,8 @@ WmiRepoOwnsClass(const WCHAR *Namespace, const WCHAR *Class)
     IWbemClassObject *Object;
 
     if (!Class)
+        return FALSE;
+    if (!_wcsicmp(Class, L"__SystemSecurity"))
         return FALSE;
     if (Class[0] == L'_' && Class[1] == L'_')
         return TRUE;

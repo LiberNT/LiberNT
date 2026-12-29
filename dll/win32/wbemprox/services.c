@@ -171,6 +171,9 @@ struct async_query
     struct async_header hdr;
     enum wbm_namespace ns;
     WCHAR *str;
+#ifdef __LIBERNT__
+    BOOL is_wql;
+#endif
 };
 
 static void free_async( struct async_header *async )
@@ -1087,6 +1090,17 @@ static HRESULT WINAPI wbem_services_ExecQuery(
 #endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT exec_namespace_query( enum wbm_namespace ns, const WCHAR *query, IEnumWbemClassObject **result )
+{
+    BOOL handled;
+    HRESULT hr;
+
+    hr = WmiBuiltinNamespaceEnum( wbemprox_namespace_name( ns ), L"ExecQuery", query, 0, result, &handled );
+    return handled ? hr : exec_query( ns, query, result );
+}
+#endif
+
 static void async_exec_query( struct async_header *hdr )
 {
     struct async_query *query = (struct async_query *)hdr;
@@ -1095,17 +1109,29 @@ static void async_exec_query( struct async_header *hdr )
     ULONG count;
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    hr = query->is_wql ? exec_namespace_query( query->ns, query->str, &result ) : WBEM_E_INVALID_QUERY_TYPE;
+#else
     hr = exec_query( query->ns, query->str, &result );
+#endif
     if (hr == S_OK)
     {
         for (;;)
         {
+#ifdef __LIBERNT__
+            hr = IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
+            if (hr != S_OK) break;
+#else
             IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
             if (!count) break;
+#endif
             IWbemObjectSink_Indicate( query->hdr.sink, 1, &obj );
             IWbemClassObject_Release( obj );
         }
         IEnumWbemClassObject_Release( result );
+#ifdef __LIBERNT__
+        if (hr == WBEM_S_FALSE) hr = S_OK;
+#endif
     }
     IWbemObjectSink_SetStatus( query->hdr.sink, WBEM_STATUS_COMPLETE, hr, NULL, NULL );
     free( query->str );
@@ -1129,6 +1155,9 @@ static HRESULT WINAPI wbem_services_ExecQueryAsync(
            lFlags, pCtx, pResponseHandler );
 
     if (!pResponseHandler) return WBEM_E_INVALID_PARAMETER;
+#ifdef __LIBERNT__
+    if (!strQueryLanguage || !strQuery || !strQuery[0]) return WBEM_E_INVALID_PARAMETER;
+#endif
 
     hr = IWbemObjectSink_QueryInterface( pResponseHandler, &IID_IWbemObjectSink, (void **)&sink );
     if (FAILED(hr)) return hr;
@@ -1143,6 +1172,9 @@ static HRESULT WINAPI wbem_services_ExecQueryAsync(
     }
     if (!(query = calloc( 1, sizeof(*query) ))) goto done;
     query->ns = services->ns;
+#ifdef __LIBERNT__
+    query->is_wql = !wcsicmp( strQueryLanguage, L"WQL" );
+#endif
     async = (struct async_header *)query;
 
     if (!(init_async( async, sink, async_exec_query )))
@@ -1175,13 +1207,11 @@ static HRESULT watch_enumerate( ULONG_PTR context, const WCHAR *class, IEnumWbem
     enum wbm_namespace ns = (enum wbm_namespace)context;
     UINT len = wcslen( class ) + ARRAY_SIZE(L"SELECT * FROM ");
     WCHAR *query;
-    BOOL handled;
     HRESULT hr;
 
     if (!(query = malloc( len * sizeof(WCHAR) ))) return E_OUTOFMEMORY;
     swprintf( query, len, L"SELECT * FROM %s", class );
-    hr = WmiBuiltinNamespaceEnum( wbemprox_namespace_name( ns ), L"ExecQuery", query, 0, result, &handled );
-    if (!handled) hr = exec_query( ns, query, result );
+    hr = exec_namespace_query( ns, query, result );
     free( query );
     return hr;
 }
