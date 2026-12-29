@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT host-native tests
- * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Exercise GenericSerialBus I2C fields through AML Store and AccessAs
  * COPYRIGHT:   Copyright 2026 LiberNT
  */

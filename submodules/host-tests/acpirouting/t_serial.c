@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT host-native tests
- * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Drive NTOS GenericSerialBus accesses with a recording I2C controller
  * COPYRIGHT:   Copyright 2026 LiberNT
  */

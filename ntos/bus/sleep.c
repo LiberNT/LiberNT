@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT Kernel
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     What the firmware is told and asked when the system changes its power state
  * COPYRIGHT:   Copyright 2026 LiberNT
  */

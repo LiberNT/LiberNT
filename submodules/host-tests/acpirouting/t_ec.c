@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT host tests
- * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Embedded controller protocol against a simulated ACPI 6.6 chapter 12 controller
  * COPYRIGHT:   Copyright 2026 LiberNT
  */

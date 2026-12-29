@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT host-native tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     PCI Firmware Specification 3.2 section 4.1.2, ECAM address and transfer boundaries
  * COPYRIGHT:   Copyright 2026 LiberNT
  */

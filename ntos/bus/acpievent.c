@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT Kernel
- * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     System control interrupt, notifications, embedded controllers and buttons
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
