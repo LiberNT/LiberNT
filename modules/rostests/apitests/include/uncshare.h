@@ -10,6 +10,7 @@
 
 #include <strsafe.h>
 #include <winreg.h>
+#include <winnetwk.h>
 
 /*
  * The test share is selected with the APITEST_UNC_SHARE environment variable:
@@ -29,6 +30,8 @@
  * remove them again; they skip when the share is read-only.
  * APITEST_UNC_USER names an account whose password the test does not know; it
  * is used for the logon failure path only.
+ * LNT_SMB_USER and LNT_SMB_PASSWORD name the test account. Without them the
+ * tests use whatever the system signs in with.
  */
 
 #define UNC_SHARE_ENV          L"APITEST_UNC_SHARE"
@@ -158,6 +161,38 @@ UncHaveShare(
         return FALSE;
     }
     return TRUE;
+}
+
+/* Signs in and holds it until UncSignOut: a client drops a sign-in that nothing uses */
+static inline
+BOOL
+UncSignIn(
+    _In_z_ LPCWSTR Root)
+{
+    WCHAR User[128], Password[128];
+    NETRESOURCEW Resource = { 0 };
+    DWORD Error;
+
+    if (!GetEnvironmentVariableW(L"LNT_SMB_USER", User, _countof(User)) ||
+        !GetEnvironmentVariableW(L"LNT_SMB_PASSWORD", Password, _countof(Password)))
+    {
+        return FALSE;
+    }
+    Resource.dwType = RESOURCETYPE_DISK;
+    Resource.lpRemoteName = (LPWSTR)Root;
+    Error = WNetAddConnection2W(&Resource, Password, User, CONNECT_TEMPORARY);
+    ok(Error == NO_ERROR, "The sign-in to %ls failed: %lu\n", Root, Error);
+    return Error == NO_ERROR;
+}
+
+static inline
+VOID
+UncSignOut(
+    _In_z_ LPCWSTR Root)
+{
+    DWORD Error = WNetCancelConnection2W(Root, 0, FALSE);
+
+    ok(Error == NO_ERROR, "The sign-out from %ls failed: %lu\n", Root, Error);
 }
 
 /* A letter that no drive has and that no drive is remembered with, or 0 */

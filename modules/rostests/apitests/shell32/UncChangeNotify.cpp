@@ -158,7 +158,8 @@ START_TEST(UncChangeNotify)
 {
     SHChangeNotifyEntry Entry = { NULL, FALSE }, Desktop = { NULL, FALSE };
     ULONG FolderId, DesktopId;
-    WCHAR Root[MAX_PATH], Path[MAX_PATH];
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Other[MAX_PATH] = L"";
+    BOOL SignedIn, OtherSignedIn = FALSE;
     WNDCLASSW Class = { 0 };
     PIDLIST_ABSOLUTE Pidl, DesktopPidl = NULL;
     HWND Window;
@@ -166,15 +167,18 @@ START_TEST(UncChangeNotify)
 
     if (!UncHaveShare(Root, _countof(Root)))
         return;
-    if (!UncShareIsWritable(Root))
-    {
-        skip("The share is read-only for this account\n");
-        return;
-    }
     if (!GetShellWindow())
     {
         skip("No shell window\n");
         return;
+    }
+    SignedIn = UncSignIn(Root);
+    if (GetEnvironmentVariableW(UNC_OTHER_ENV, Other, _countof(Other)) && _wcsicmp(Other, Root) != 0)
+        OtherSignedIn = UncSignIn(Other);
+    if (!UncShareIsWritable(Root))
+    {
+        skip("The share is read-only for this account\n");
+        goto SignOut;
     }
 
     StringCchPrintfW(Watched, _countof(Watched), L"%s\\%snotify", Root, UNC_SCRATCH_PREFIX);
@@ -214,9 +218,9 @@ START_TEST(UncChangeNotify)
         /* Windows 11 announces a folder both ways */
         Rename(L"old folder", L"new folder", MARKERS + 1, L"rename folder old folder > new folder;",
                L"rename folder old folder > new folder;rename old folder > new folder;");
-        if (GetEnvironmentVariableW(UNC_OTHER_ENV, Path, _countof(Path)))
+        if (Other[0])
         {
-            StringCchPrintfW(Changed, _countof(Changed), L"%s\\%snotify", Path, UNC_SCRATCH_PREFIX);
+            StringCchPrintfW(Changed, _countof(Changed), L"%s\\%snotify", Other, UNC_SCRATCH_PREFIX);
             Rename(L"new.txt", L"old.txt", MARKERS + 2, L"rename new.txt > old.txt;", L"");
             Rename(L"new folder", L"old folder", MARKERS + 3, L"rename folder new folder > old folder;",
                    L"rename folder new folder > old folder;rename new folder > old folder;");
@@ -235,4 +239,10 @@ START_TEST(UncChangeNotify)
     ILFree(Pidl);
     ILFree(DesktopPidl);
     Clean();
+
+SignOut:
+    if (OtherSignedIn)
+        UncSignOut(Other);
+    if (SignedIn)
+        UncSignOut(Root);
 }

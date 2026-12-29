@@ -367,7 +367,7 @@ static void TestCall(PCSTR What, UCHAR Number, BOOL Drive, void (*Ask)(IShellFol
 static void TestDesktopIni(void)
 {
     static const WCHAR Entry[] = L"@%SystemRoot%\\system32\\shell32.dll,-9216";
-    WCHAR Root[MAX_PATH], Path[MAX_PATH], IniFile[MAX_PATH], Name[MAX_PATH] = L"", Expected[MAX_PATH] = L"";
+    WCHAR Share[MAX_PATH], Root[MAX_PATH], Path[MAX_PATH], IniFile[MAX_PATH], Name[MAX_PATH] = L"", Expected[MAX_PATH] = L"";
     CComPtr<IShellFolder> Parent;
     CComPtr<IEnumIDList> Items;
     CComHeapPtr<ITEMIDLIST_ABSOLUTE> Item;
@@ -375,12 +375,14 @@ static void TestDesktopIni(void)
     PITEMID_CHILD Child = NULL;
     CCoInit Init;
     STRRET String;
+    BOOL SignedIn;
     UINT Flags;
     int Index;
 
-    if (!UncHaveShare(Root, _countof(Root)))
+    if (!UncHaveShare(Share, _countof(Share)))
         return;
-    StringCchCatW(Root, _countof(Root), L"\\" UNC_SCRATCH_PREFIX L"ini");
+    SignedIn = UncSignIn(Share);
+    StringCchPrintfW(Root, _countof(Root), L"%s\\" UNC_SCRATCH_PREFIX L"ini", Share);
     PathCombineW(Path, Root, L"named");
     PathCombineW(IniFile, Path, L"desktop.ini");
     ok(CreateDirectoryW(Root, NULL) && CreateDirectoryW(Path, NULL), "error %lu\n", GetLastError());
@@ -423,6 +425,8 @@ Cleanup:
     SetFileAttributesW(Path, FILE_ATTRIBUTE_NORMAL);
     ok(DeleteFileW(IniFile), "error %lu\n", GetLastError());
     ok(RemoveDirectoryW(Path) && RemoveDirectoryW(Root), "error %lu\n", GetLastError());
+    if (SignedIn)
+        UncSignOut(Share);
 }
 
 START_TEST(FolderCallsSlow)
