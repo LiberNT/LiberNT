@@ -1,0 +1,29 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Time zone resource language fallback fixture
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <windef.h>
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+{
+    101 "RES-MATCH-STD"
+    102 "RES-MATCH-DLT"
+    103 "RES-MATCH-DISPLAY"
+}
+
+LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    101 "JPN-MATCH-STD"
+    102 "JPN-MATCH-DLT"
+    103 "JPN-MATCH-DISPLAY"
+    201 "JPN-ONLY-STD"
+    202 "JPN-ONLY-DLT"
+    203 "JPN-ONLY-DISPLAY"
+}

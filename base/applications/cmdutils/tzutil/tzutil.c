@@ -11,6 +11,8 @@
 
 #include <libernt/lntcmd.h>
 #include <winreg.h>
+#include <winuser.h>
+#include <winnls.h>
 
 #include "resource.h"
 
@@ -37,6 +39,84 @@ typedef struct _ZONE
     LONG Bias;
 } ZONE, *PZONE;
 
+
+typedef struct _ZONE_LANGUAGE_SEARCH
+{
+    LANGID Language;
+    BOOL Found;
+} ZONE_LANGUAGE_SEARCH, *PZONE_LANGUAGE_SEARCH;
+
+static BOOL CALLBACK
+ZoneStringLanguageProc(_In_ HMODULE Module, _In_ LPCWSTR Type, _In_ LPCWSTR Name, _In_ WORD Language,
+                       _In_ LONG_PTR Param)
+{
+    PZONE_LANGUAGE_SEARCH Search = (PZONE_LANGUAGE_SEARCH)Param;
+
+    if (PRIMARYLANGID(Language) == PRIMARYLANGID(Search->Language) || PRIMARYLANGID(Language) == LANG_NEUTRAL)
+    {
+        Search->Found = TRUE;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL
+MuiResourceMatchesLanguage(_In_ HKEY Key, _In_ PCWSTR MuiValue, _In_ PCWSTR SystemDirectory)
+{
+    WCHAR Value[512] = { 0 }, Expanded[512], ModulePath[1024];
+    ZONE_LANGUAGE_SEARCH Search;
+    DWORD Size = sizeof(Value) - sizeof(WCHAR), Type, Required;
+    LONG Status, ResourceId;
+    PCWSTR ModulePart;
+    PWSTR Comma, End;
+    HMODULE Module;
+    BOOL Absolute;
+
+    Status = RegQueryValueExW(Key, MuiValue, NULL, &Type, (PBYTE)Value, &Size);
+    if (Status != ERROR_SUCCESS || (Type != REG_SZ && Type != REG_EXPAND_SZ) ||
+        Size < 2 * sizeof(WCHAR) || Size % sizeof(WCHAR) || Value[0] != L'@')
+        return TRUE;
+
+    Required = ExpandEnvironmentStringsW(Value, Expanded, ARRAYSIZE(Expanded));
+    if (!Required || Required > ARRAYSIZE(Expanded))
+        return TRUE;
+
+    Comma = wcsrchr(Expanded, L',');
+    if (!Comma || Comma[1] != L'-')
+        return TRUE;
+    ResourceId = wcstol(Comma + 2, &End, 10);
+    if (End == Comma + 2 || *End != UNICODE_NULL || ResourceId <= 0 || ResourceId > 0xffff)
+        return TRUE;
+    *Comma = UNICODE_NULL;
+    ModulePart = Expanded + 1;
+    if (!*ModulePart)
+        return TRUE;
+
+    Absolute = ModulePart[0] == L'\\' || ModulePart[0] == L'/' ||
+               (((ModulePart[0] >= L'a' && ModulePart[0] <= L'z') ||
+                 (ModulePart[0] >= L'A' && ModulePart[0] <= L'Z')) && ModulePart[1] == L':');
+    if (Absolute || !SystemDirectory || !*SystemDirectory)
+        _snwprintf(ModulePath, ARRAYSIZE(ModulePath), L"%ls", ModulePart);
+    else if (SystemDirectory[wcslen(SystemDirectory) - 1] == L'\\')
+        _snwprintf(ModulePath, ARRAYSIZE(ModulePath), L"%ls%ls", SystemDirectory, ModulePart);
+    else
+        _snwprintf(ModulePath, ARRAYSIZE(ModulePath), L"%ls\\%ls", SystemDirectory, ModulePart);
+    ModulePath[ARRAYSIZE(ModulePath) - 1] = UNICODE_NULL;
+
+    Module = LoadLibraryExW(ModulePath, NULL, LOAD_LIBRARY_AS_DATAFILE);
+    if (!Module)
+        return TRUE;
+
+    Search.Language = GetThreadUILanguage();
+    if (!Search.Language || PRIMARYLANGID(Search.Language) == LANG_NEUTRAL)
+        Search.Language = GetUserDefaultUILanguage();
+    Search.Found = FALSE;
+    EnumResourceLanguagesExW(Module, RT_STRING, MAKEINTRESOURCEW((UINT)ResourceId / 16 + 1),
+                             ZoneStringLanguageProc, (LONG_PTR)&Search, RESOURCE_ENUM_LN | RESOURCE_ENUM_MUI, 0);
+    FreeLibrary(Module);
+    return Search.Found;
+}
+
 static VOID
 ReadZoneString(_In_ HKEY Key, _In_ PCWSTR MuiValue, _In_ PCWSTR Value, _Out_writes_(Chars) PWSTR Buffer,
                _In_ DWORD Chars)
@@ -46,6 +126,7 @@ ReadZoneString(_In_ HKEY Key, _In_ PCWSTR MuiValue, _In_ PCWSTR Value, _Out_writ
     UINT Length = GetSystemDirectoryW(SystemDirectory, ARRAYSIZE(SystemDirectory));
 
     if (Length && Length < ARRAYSIZE(SystemDirectory) &&
+        MuiResourceMatchesLanguage(Key, MuiValue, SystemDirectory) &&
         RegLoadMUIStringW(Key, MuiValue, Buffer, Chars * sizeof(WCHAR), &Required, 0, SystemDirectory) == ERROR_SUCCESS)
         return;
     if (RegQueryValueExW(Key, Value, NULL, &Type, (PBYTE)Buffer, &Size) != ERROR_SUCCESS || Type != REG_SZ)
