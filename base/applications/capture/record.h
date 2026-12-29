@@ -56,6 +56,7 @@ RECT ScreenArea();
 RECT FrameOf(HWND window);
 std::vector<TopWindow> ListWindows();
 bool Grab(const Target &target, Bitmap &out);
+bool Shoot(const Target &target, Bitmap &out);
 
 class SoundInput
 {
@@ -99,10 +100,11 @@ public:
     Recorder();
     ~Recorder();
 
-    bool Start(const Target &target, const Settings &settings, HWND notify, UINT message);
+    bool Start(const Target &target, const Settings &settings, HWND notify, UINT message, const wchar_t *path = NULL);
     void Pause(bool pause);
     void Stop();
     void Wait();
+    void WaitFor(HANDLE stop, DWORD milliseconds);
     State Now() const { return (State)m_State; }
     int Seconds() const { return (int)(m_Elapsed / Second); }
     float Level(int source) { return m_Sound[source].Level(); }

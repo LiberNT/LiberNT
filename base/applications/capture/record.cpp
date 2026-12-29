@@ -226,6 +226,13 @@ bool Grab(const Target &target, Bitmap &out)
     return good;
 }
 
+bool Shoot(const Target &target, Bitmap &out)
+{
+    RECT area = target.From == Source::Window ? FrameOf(target.Window) : target.Area;
+
+    return out.Resize(area.right - area.left, area.bottom - area.top) && out.Data && Grab(target, out);
+}
+
 SoundInput::SoundInput() : m_Channels(0), m_Bytes(0), m_Float(false), m_Rate(0), m_Phase(0), m_At(0), m_Peak(0)
 {
     m_Last[0] = m_Last[1] = 0;
@@ -399,7 +406,7 @@ void Recorder::Wait()
     }
 }
 
-bool Recorder::Start(const Target &target, const Settings &settings, HWND notify, UINT message)
+bool Recorder::Start(const Target &target, const Settings &settings, HWND notify, UINT message, const wchar_t *path)
 {
     if (Now() != State::Idle)
         return false;
@@ -413,8 +420,10 @@ bool Recorder::Start(const Target &target, const Settings &settings, HWND notify
     m_Frame = -1;
     if (m_Target.From == Source::Window)
         m_Target.Area = FrameOf(m_Target.Window);
-    if (!m_Settings.NewPath(Str(IDS_RECORDING), L"mp4", m_Path) ||
-        !m_Picture.Resize(Clamp((int)(m_Target.Area.right - m_Target.Area.left), SmallestFilm, LargestFilm) & ~1,
+    if (path && path[0] ? FAILED(StringCchCopyW(m_Path, ARRAYSIZE(m_Path), path)) :
+                          !m_Settings.NewPath(Str(IDS_RECORDING), L"mp4", m_Path))
+        return false;
+    if (!m_Picture.Resize(Clamp((int)(m_Target.Area.right - m_Target.Area.left), SmallestFilm, LargestFilm) & ~1,
                           Clamp((int)(m_Target.Area.bottom - m_Target.Area.top), SmallestFilm, LargestFilm) & ~1))
         return false;
     m_Picture.Clear(Rgb(0, 0, 0));
@@ -435,6 +444,13 @@ void Recorder::Stop()
 {
     if (InterlockedCompareExchange(&m_State, (LONG)State::Closing, (LONG)State::Running) != (LONG)State::Running)
         InterlockedCompareExchange(&m_State, (LONG)State::Closing, (LONG)State::Paused);
+}
+
+void Recorder::WaitFor(HANDLE stop, DWORD milliseconds)
+{
+    HANDLE either[2] = { m_Thread, stop };
+
+    WaitForMultipleObjects(2, either, FALSE, milliseconds);
 }
 
 DWORD WINAPI Recorder::Thread(void *context)

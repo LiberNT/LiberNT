@@ -2,6 +2,7 @@
 project(capture)
 
 list(APPEND SOURCE
+    command.cpp
     document.cpp
     edit.cpp
     film.cpp
@@ -15,6 +16,7 @@ list(APPEND SOURCE
     viewer.cpp)
 
 add_self_test(SOURCE
+    apitests/command.cpp
     apitests/drawing.cpp
     apitests/editing.cpp
     apitests/film.cpp

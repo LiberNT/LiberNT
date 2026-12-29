@@ -6,6 +6,7 @@
  */
 
 #include "app.h"
+#include "command.h"
 #include "studio.h"
 
 #include <commctrl.h>
@@ -165,17 +166,14 @@ void App::Shoot(const Bitmap *frozen)
     RECT screen = ScreenArea(), area = m_Target.Area;
     bool good;
 
-    if (m_Target.From == Source::Window)
-        area = FrameOf(m_Target.Window);
-    good = picture.Resize(area.right - area.left, area.bottom - area.top) && picture.Data != NULL;
-    if (good && frozen)
+    if (!frozen)
+        good = Capture::Shoot(m_Target, picture);
+    else if ((good = picture.Resize(area.right - area.left, area.bottom - area.top) && picture.Data))
     {
         for (int y = 0; y < picture.Height; y++)
             CopyMemory(picture.Row(y), frozen->Row(y + area.top - screen.top) + area.left - screen.left,
                        (size_t)picture.Width * sizeof(Pixel));
     }
-    else if (good)
-        good = Grab(m_Target, picture);
     if (good)
     {
         for (size_t i = 0; i < (size_t)picture.Width * (size_t)picture.Height; i++)
@@ -289,6 +287,8 @@ void App::Command(const wchar_t *command)
         else
             Begin(true, NULL, false);
     }
+    else if (!lstrcmpiW(command, L"/stop"))
+        StopRecording();
     else if (!lstrcmpiW(command, L"/region"))
     {
         Source from = Options.From;
@@ -445,6 +445,8 @@ int App::Run(const wchar_t *command)
         SendMessageW(other, WM_COPYDATA, 0, (LPARAM)&data);
         return 0;
     }
+    if (!lstrcmpiW(command, L"/stop"))
+        return 1;
     ZeroMemory(&info, sizeof(info));
     info.lpfnWndProc = Proc;
     info.hInstance = GetModuleHandleW(NULL);
@@ -491,6 +493,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     MFStartup(MF_VERSION, MFSTARTUP_FULL);
     Capture::LoadTheme();
     Capture::Options.Load();
+    result = Capture::CarryOut(count, words);
+    if (result < 0)
     {
         Capture::App app;
         Capture::Program = &app;
