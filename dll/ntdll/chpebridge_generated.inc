@@ -2212,12 +2212,6 @@ NTSTATUS NTAPI ChpeAutoNtPulseEvent(HANDLE a0, PLONG a1)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoNtPulseEvent), __typeof__(&NtPulseEvent)), "NtPulseEvent bridge signature mismatch");
 
-NTSTATUS NTAPI ChpeAutoNtQueryAttributesFile(POBJECT_ATTRIBUTES a0, PFILE_BASIC_INFORMATION a1)
-{
-    return NtQueryAttributesFile(a0, a1);
-}
-_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoNtQueryAttributesFile), __typeof__(&NtQueryAttributesFile)), "NtQueryAttributesFile bridge signature mismatch");
-
 NTSTATUS NTAPI ChpeAutoNtQueryBootEntryOrder(PULONG a0, PULONG a1)
 {
     return NtQueryBootEntryOrder(a0, a1);
