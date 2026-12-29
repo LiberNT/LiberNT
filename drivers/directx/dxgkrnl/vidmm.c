@@ -2057,6 +2057,25 @@ DxgkpVidMmTrackContextAllocation(
                  Allocation->SegmentId, (ULONGLONG)Allocation->SegmentOffset, (ULONGLONG)Allocation->Size);
 }
 
+#if DBG
+static BOOLEAN
+DxgkpVidMmIsContextAllocationTracked(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    BOOLEAN Tracked = FALSE;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    if (InterlockedCompareExchange(&DxgkpContextAllocationRangeLockInitialized, 0, 0) == 0)
+        return FALSE;
+    KeAcquireSpinLock(&DxgkpContextAllocationRangeLock, &OldIrql);
+    for (Index = 0; Index < DXGKP_CONTEXT_ALLOCATION_SLOTS && !Tracked; Index++)
+        Tracked = DxgkpContextAllocationRanges[Index].Allocation == Allocation;
+    KeReleaseSpinLock(&DxgkpContextAllocationRangeLock, OldIrql);
+    return Tracked;
+}
+#endif
+
 /* Called by DxgkCbCreateContextAllocation once the miniport's context handle
  * is known (the create path in this file only sees the allocation). */
 VOID
@@ -2427,6 +2446,7 @@ DxgkVidMmCreateContextAllocation(
     }
 
 Failure:
+    DxgkpVidMmTrackContextAllocation(Allocation, FALSE);
     /* Make the unpublished object destroyable; its driver handle was never
      * created by DxgkDdiCreateAllocation and must not enter that DDI. */
     ExAcquireFastMutex(&DxgkVidMmAllocationListLock);
@@ -4967,6 +4987,7 @@ DxgkpVidMmFinalizeAllocation(
         DxgkVidMmDereferenceResource(Resource);
     }
 
+    ASSERT(!DxgkpVidMmIsContextAllocationTracked(Allocation));
     Allocation->Magic = 0;
     DxgkpVidMmReleaseBacking(Adapter);
     ExFreePoolWithTag(Allocation, TAG_VIDMM_ALLOC);
