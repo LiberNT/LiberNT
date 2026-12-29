@@ -104,7 +104,17 @@ USBSTOR_AddDevice(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    DeviceObject->Flags |= DO_BUFFERED_IO;
+    DeviceExtension->PowerWorkItem = IoAllocateWorkItem(DeviceObject);
+    if (!DeviceExtension->PowerWorkItem)
+    {
+        ExFreePoolWithTag(DeviceExtension->CurrentIrpContext.CswAllocation, USB_STOR_TAG);
+        ExFreePoolWithTag(DeviceExtension->CurrentIrpContext.CbwAllocation, USB_STOR_TAG);
+        IoDetachDevice(DeviceExtension->LowerDeviceObject);
+        IoDeleteDevice(DeviceObject);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    DeviceObject->Flags |= DO_BUFFERED_IO | (DeviceExtension->LowerDeviceObject->Flags & DO_POWER_PAGABLE);
 
     // device is initialized
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
@@ -312,10 +322,27 @@ USBSTOR_PowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
     return STATUS_CONTINUE_COMPLETION;
 }
 
+static VOID NTAPI
+USBSTOR_ForwardPowerWorker(PDEVICE_OBJECT Device, PVOID Context)
+{
+    PIRP Irp = Context;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    USBSTOR_ForwardDevicePower(Device->DeviceExtension, Irp, Irp->Tail.Overlay.DriverContext[0] != NULL);
+}
+
 VOID
 USBSTOR_ForwardDevicePower(PFDO_DEVICE_EXTENSION Fdo, PIRP Irp, BOOLEAN Stopped)
 {
     POWER_STATE State = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State;
+
+    /* The last transfer ends in a DPC, and a pageable bus driver may wait */
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL && (Fdo->LowerDeviceObject->Flags & DO_POWER_PAGABLE))
+    {
+        Irp->Tail.Overlay.DriverContext[0] = Stopped ? Fdo : NULL;
+        IoQueueWorkItem(Fdo->PowerWorkItem, USBSTOR_ForwardPowerWorker, CriticalWorkQueue, Irp);
+        return;
+    }
 
     if (State.DeviceState != PowerDeviceD0)
         PoSetPowerState(Fdo->FunctionalDeviceObject, DevicePowerState, State);

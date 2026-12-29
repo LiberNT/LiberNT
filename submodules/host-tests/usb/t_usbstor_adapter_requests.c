@@ -9,6 +9,7 @@
 #include "drivers/usb/usbstor/usbstor.c"
 #include "drivers/usb/usbstor/queue.c"
 #include "drivers/usb/usbstor/fdo.c"
+#include "drivers/usb/usbstor/error.c"
 #include <hostrt.h>
 #include <string.h>
 
@@ -47,16 +48,20 @@ VOID NTAPI IoStartNextPacket(PDEVICE_OBJECT Device, BOOLEAN Cancel)
     Current = NULL;
 }
 
+/* A transfer ends in the DPC of the host controller */
 static VOID FinishPacket(VOID)
 {
     PIRP Irp = Current;
+    KIRQL Old;
 
     if (!Irp)
         return;
+    KeRaiseIrql(DISPATCH_LEVEL, &Old);
     USBSTOR_QueueTerminateRequest(&FdoObject, Irp, FALSE);
     Irp->IoStatus.Status = STATUS_SUCCESS;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     USBSTOR_QueueNextRequest(&FdoObject);
+    KeLowerIrql(Old);
 }
 
 static NTSTATUS Send(PDEVICE_OBJECT Device, UCHAR Major, ULONG Code, PVOID Buffer, ULONG Length)
@@ -102,7 +107,7 @@ POWER_STATE NTAPI PoSetPowerState(PDEVICE_OBJECT Device, POWER_STATE_TYPE Type, 
 
 static PIRP Submit(UCHAR Operation)
 {
-    static SCSI_REQUEST_BLOCK Requests[32];
+    static SCSI_REQUEST_BLOCK Requests[64];
     static ULONG Used;
     PSCSI_REQUEST_BLOCK Srb = &Requests[Used++];
     PIRP Irp = HostAllocateIrp(2);
@@ -179,6 +184,8 @@ static VOID TestQueue(VOID)
     FinishPacket();
     HOST_CHECK(Current == Power && !InFlightPower);
     FinishPacket();
+    HOST_CHECK(!Current);
+    HostRunWorkItems();
     HOST_CHECK(InFlightPower == Down && !Current);
     Second = Submit(0);
     AnswerPower(STATUS_SUCCESS);
@@ -227,6 +234,9 @@ static NTSTATUS NTAPI BusPower(PDEVICE_OBJECT Device, PIRP Irp)
     if (Stack->MajorFunction == IRP_MJ_POWER && Stack->Parameters.Power.Type == DevicePowerState)
     {
         DeviceCalls++;
+        HOST_CHECK_MSG(!(Device->Flags & DO_POWER_PAGABLE) || KeGetCurrentIrql() == PASSIVE_LEVEL,
+                       "a pageable driver got device state D%u at IRQL %u",
+                       Stack->Parameters.Power.State.DeviceState - PowerDeviceD0, KeGetCurrentIrql());
         HOST_CHECK(Stack->Parameters.Power.State.DeviceState == ExpectedPower.DeviceState);
         if (DelayPower)
         {
@@ -317,6 +327,53 @@ static VOID TestAdapterPower(VOID)
     KeLowerIrql(Old);
     Fdo.Flags = 0;
     TestQueue();
+    HOST_CHECK(!HostRunWorkItems());
+    Fdo.Removing = Fdo.Suspended = Fdo.PowerFailed = FALSE;
+    USBSTOR_QueueInitialize(&Fdo);
+    Current = InFlightPower = NULL;
+    Lower.Flags = DO_POWER_PAGABLE;
+    Fdo.PowerWorkItem = IoAllocateWorkItem(&FdoObject);
+    TestQueue();
+    HOST_CHECK(!HostRunWorkItems());
+    IoFreeWorkItem(Fdo.PowerWorkItem);
+}
+
+static VOID TestAddAndRemove(ULONG Pageable)
+{
+    static DRIVER_OBJECT Driver, Bus;
+    static DEVICE_OBJECT Parent;
+    PDEVICE_OBJECT Device;
+    PIRP Irp;
+    NTSTATUS Status;
+    ULONG Live = HostPoolAllocations - HostPoolFrees;
+    LONG Fail;
+
+    Bus.MajorFunction[IRP_MJ_PNP] = BusPower;
+    Parent.DriverObject = &Bus;
+    Parent.StackSize = 1;
+    Parent.Flags = Pageable;
+    for (Fail = 0; ; Fail++)
+    {
+        HOST_CHECK(Fail < 16);
+        HostPoolFailAfter = Fail;
+        Status = USBSTOR_AddDevice(&Driver, &Parent);
+        if (NT_SUCCESS(Status))
+            break;
+        HOST_CHECK_MSG(Status == STATUS_INSUFFICIENT_RESOURCES && !Parent.AttachedDevice, "allocation %d: status %#x", (int)Fail, (unsigned)Status);
+        HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Live, "allocation %d leaks", (int)Fail);
+    }
+    HostPoolFailAfter = -1;
+    Device = Parent.AttachedDevice;
+    HOST_CHECK_MSG((Device->Flags & DO_POWER_PAGABLE) == Pageable, "flags %#x above a bus device with %#x", (unsigned)Device->Flags, (unsigned)Pageable);
+    HOST_CHECK(Device->Flags & DO_BUFFERED_IO);
+
+    Irp = HostAllocateIrp(2);
+    IoGetCurrentIrpStackLocation(Irp)->MajorFunction = IRP_MJ_PNP;
+    IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
+    IoGetCurrentIrpStackLocation(Irp)->DeviceObject = Device;
+    HOST_CHECK(USBSTOR_FdoHandlePnp(Device, Irp) == STATUS_SUCCESS && !Parent.AttachedDevice);
+    free(Irp);
+    HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Live, "%u allocations left after the removal", (unsigned)(HostPoolAllocations - HostPoolFrees - Live));
 }
 
 int main(void)
@@ -379,5 +436,8 @@ int main(void)
     FinishPacket();
     HOST_CHECK_MSG(Assertions == 0, "%u assertions failed", (unsigned)Assertions);
     TestAdapterPower();
+    TestAddAndRemove(0);
+    TestAddAndRemove(DO_POWER_PAGABLE);
+    HOST_CHECK(!Assertions);
     return HOST_CHECK_DONE();
 }
