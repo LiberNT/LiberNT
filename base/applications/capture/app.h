@@ -48,6 +48,7 @@ public:
     void Show(int width, int height, bool whole);
     void Go(int frame);
     void Step(int by);
+    void SetSpeed(float speed);
     void Play();
     void Played();
     bool Export(const wchar_t *path);

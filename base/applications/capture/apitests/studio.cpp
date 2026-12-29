@@ -46,6 +46,22 @@ static bool MakeFilm(const wchar_t *path)
     return SUCCEEDED(hr);
 }
 
+static void TestSpeedSlider(Desk &desk)
+{
+    std::vector<Clip> &clips = desk.m_Document.Edit.Now.Clips;
+    RECT client;
+    int row = 76;
+
+    desk.m_Document.Go(19);
+    UpdateWindow(desk.Handle());
+    GetClientRect(desk.Handle(), &client);
+    desk.Drag(client.right - 105, row, client.right - 70, row);
+    ok(clips.size() == 3 && clips[0].Speed > 2, "The first clip has the speed %f\n", clips[0].Speed);
+    ok(clips[1].Speed == 1 && clips[2].Speed == 1, "The other clips have the speeds %f and %f\n", clips[1].Speed, clips[2].Speed);
+    ok(desk.m_Document.CurrentClip() == 0, "Clip %d is selected\n", desk.m_Document.CurrentClip());
+    ok(desk.m_Document.Edit.Undo() && clips[0].Speed == 1, "One undo leaves the speed %f\n", clips[0].Speed);
+}
+
 static void TestVoiceBlock(Desk &desk)
 {
     Edit &edit = desk.m_Document.Edit;
@@ -98,6 +114,7 @@ START_TEST(Studio)
         ok(desk.m_Document.Film.Frames == Frames, "The film has %d frames\n", desk.m_Document.Film.Frames);
         desk.m_Document.Edit.Split(20);
         desk.m_Document.Edit.Split(40);
+        TestSpeedSlider(desk);
         TestVoiceBlock(desk);
         desk.m_Document.Edit.Forget();
         desk.m_Document.Close();

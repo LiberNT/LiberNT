@@ -266,6 +266,15 @@ void Document::Step(int by)
     Go(Position + by);
 }
 
+void Document::SetSpeed(float speed)
+{
+    Place place = Edit.At(Position);
+
+    Edit.Now.Clips[(size_t)place.Clip].Speed = speed;
+    Edit.Changed();
+    Go(Edit.FrameIn(place.Clip, place.Source));
+}
+
 void Document::Play()
 {
     if (Film.Picture)

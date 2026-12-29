@@ -603,17 +603,16 @@ void Studio::SpeedMenu()
     static const wchar_t names[][32] = { L"0.25x", L"0.5x", L"1x", L"1.5x", L"2x", L"4x", L"8x" };
     static const float speeds[] = { 0.25f, 0.5f, 1, 1.5f, 2, 4, 8 };
     Edit &edit = m_Document.Edit;
-    Clip &clip = edit.Now.Clips[(size_t)m_Document.CurrentClip()];
+    float speed = edit.Now.Clips[(size_t)m_Document.CurrentClip()].Speed;
     int now = 0;
 
-    while (now < (int)ARRAYSIZE(speeds) && speeds[now] != clip.Speed)
+    while (now < (int)ARRAYSIZE(speeds) && speeds[now] != speed)
         now++;
     now = Choose(names, ARRAYSIZE(speeds), now);
     if (now < 0)
         return;
     edit.Mark();
-    clip.Speed = speeds[now];
-    edit.Changed();
+    m_Document.SetSpeed(speeds[now]);
 }
 
 static const int Sizes[] = { 100, 75, 50, 25 }, Rates[] = { 0, 30, 15, 10, 5 };
@@ -1490,8 +1489,7 @@ void Studio::DrawPanel(UI &ui, const Box &box)
         {
             float speed = 0.25f * powf(2, value * 5);
             speed = speed > 0.93f && speed < 1.07f ? 1 : floorf(speed * 20 + 0.5f) / 20;
-            clip.Speed = Clamp(speed, 0.25f, 8.0f);
-            edit.Changed();
+            m_Document.SetSpeed(Clamp(speed, 0.25f, 8.0f));
         }
         StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(clip.Volume * 100 + 0.5f));
         if (Slide(ui, 73, &row, IDS_SOUND, text, clip.Volume, &value))
