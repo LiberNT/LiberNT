@@ -420,7 +420,7 @@ static BOOL PrepareRunHistoryCommand(PWSTR command, SIZE_T commandCount,
     ok(*done != NULL, "Cannot create the Run history completion event, error %lu\n", GetLastError());
     if (!*done)
         return FALSE;
-    return SUCCEEDED(StringCchPrintfW(command, commandCount, L"\"%s\" \"%s\" \"%s\"",
+    return SUCCEEDED(StringCchPrintfW(command, commandCount, L"cmd.exe /d /c \"\"%s\" \"%s\" \"%s\"\"",
                                       helper, marker, eventName));
 }
 
