@@ -8687,6 +8687,13 @@ public:
     void DumpTrace();
     bool primary = false;
     bool cross_adapter_primary = false;
+    void FindPrimaryOutput()
+    {
+        assert(primary);
+        if (!DwmGpuOutputDisplay(window, &primary_adapter_luid, &primary_source)) return;
+        cross_adapter_primary = primary_adapter_luid.LowPart != device->adapter_luid.LowPart
+                || primary_adapter_luid.HighPart != device->adapter_luid.HighPart;
+    }
     LUID primary_adapter_luid = {};
     D3DDDI_VIDEO_PRESENT_SOURCE_ID primary_source = 0;
     ID3D11Query *primary_render_query = NULL;
@@ -11092,12 +11099,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::create_swapchain(IDXGIFactory *factory, 
         if (window) GetWindowRect(window, &swapchain->windowed_rect);
         swapchain->composition = !window;
         swapchain->primary = window && GetPropW(window, DWM_PROP_GPU_OUTPUT) != NULL;
-        if (swapchain->primary && DwmGpuOutputDisplay(window, &swapchain->primary_adapter_luid, &swapchain->primary_source))
-        {
-            swapchain->cross_adapter_primary =
-                    swapchain->primary_adapter_luid.LowPart != adapter_luid.LowPart
-                    || swapchain->primary_adapter_luid.HighPart != adapter_luid.HighPart;
-        }
+        if (swapchain->primary) swapchain->FindPrimaryOutput();
         DXGI_SWAP_CHAIN_DESC1 desc = *requested;
         RECT client = {};
         hr = !window || GetClientRect(window, &client) ? S_OK : DXGI_ERROR_INVALID_CALL;
@@ -11140,6 +11142,10 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::ResizeBuffers(UINT count, UINT width,
         width = client.right > client.left ? client.right - client.left : 8;
         height = client.bottom > client.top ? client.bottom - client.top : 8;
     }
+    const LUID previous_luid = primary_adapter_luid;
+    const D3DDDI_VIDEO_PRESENT_SOURCE_ID previous_source = primary_source;
+    const bool previous_cross_adapter = cross_adapter_primary;
+    if (primary) FindPrimaryOutput();
     requested.Width = width;
     requested.Height = height;
     if (format != DXGI_FORMAT_UNKNOWN) requested.Format = format;
@@ -11150,6 +11156,12 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::ResizeBuffers(UINT count, UINT width,
         first_frame = true;
         primary_slot = 0;
         ZeroMemory(primary_in_flight, sizeof(primary_in_flight));
+    }
+    else
+    {
+        primary_adapter_luid = previous_luid;
+        primary_source = previous_source;
+        cross_adapter_primary = previous_cross_adapter;
     }
     return hr;
 }
