@@ -373,6 +373,68 @@ TestAuditPolicy(VOID)
     CloseHandle(Token);
 }
 
+static NTSTATUS
+SetLevel(HANDLE Token, ULONG Level)
+{
+    static SID_IDENTIFIER_AUTHORITY Authority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
+    ULONG Sid[SECURITY_MAX_SID_SIZE / sizeof(ULONG)];
+    TOKEN_MANDATORY_LABEL Label = {{Sid, SE_GROUP_INTEGRITY}};
+
+    RtlInitializeSid(Sid, &Authority, 1);
+    *RtlSubAuthoritySid(Sid, 0) = Level;
+    return NtSetInformationToken(Token, TokenIntegrityLevel, &Label, sizeof(Label));
+}
+
+static ULONG
+Level(HANDLE Token)
+{
+    ULONG64 Buffer[(sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE) / sizeof(ULONG64) + 1];
+    ULONG Size;
+    NTSTATUS Status = NtQueryInformationToken(Token, TokenIntegrityLevel, Buffer, sizeof(Buffer), &Size);
+
+    ok(Status == STATUS_SUCCESS, "TokenIntegrityLevel returned 0x%lx\n", Status);
+    return NT_SUCCESS(Status) ? *RtlSubAuthoritySid(((PTOKEN_MANDATORY_LABEL)Buffer)->Label.Sid, 0) : MAXULONG;
+}
+
+static VOID
+TestIntegrityLevel(VOID)
+{
+    static const ULONG Levels[] =
+    {
+        SECURITY_MANDATORY_UNTRUSTED_RID, SECURITY_MANDATORY_LOW_RID, SECURITY_MANDATORY_LOW_RID + 1,
+        SECURITY_MANDATORY_MEDIUM_RID, SECURITY_MANDATORY_HIGH_RID, SECURITY_MANDATORY_SYSTEM_RID,
+        SECURITY_MANDATORY_SYSTEM_RID + 1, SECURITY_MANDATORY_PROTECTED_PROCESS_RID
+    };
+    ULONG Index, Trusted, Id;
+    NTSTATUS Status, Expected;
+    HANDLE Token;
+
+    for (Trusted = 0; Trusted <= 1; Trusted++)
+    {
+        for (Index = 0; Index < RTL_NUMBER_OF(Levels); Index++)
+        {
+            Token = CopyOwn();
+            Status = SetLevel(Token, SECURITY_MANDATORY_LOW_RID);
+            ok(Status == STATUS_SUCCESS, "lowering returned 0x%lx\n", Status);
+            Id = ModifiedId(Token);
+
+            if (Levels[Index] > SECURITY_MANDATORY_SYSTEM_RID) Expected = STATUS_INVALID_LABEL;
+            else if (Levels[Index] > SECURITY_MANDATORY_LOW_RID && !Trusted) Expected = STATUS_PRIVILEGE_NOT_HELD;
+            else Expected = STATUS_SUCCESS;
+
+            if (!Trusted) SetPrivilege(SE_TCB_PRIVILEGE, FALSE);
+            Status = SetLevel(Token, Levels[Index]);
+            if (!Trusted) SetPrivilege(SE_TCB_PRIVILEGE, TRUE);
+
+            ok(Status == Expected, "level 0x%lx, privilege %lu: 0x%lx, expected 0x%lx\n", Levels[Index], Trusted, Status, Expected);
+            ok(Level(Token) == (NT_SUCCESS(Expected) ? Levels[Index] : SECURITY_MANDATORY_LOW_RID),
+               "level 0x%lx, privilege %lu: the token is at 0x%lx\n", Levels[Index], Trusted, Level(Token));
+            ok((ModifiedId(Token) != Id) == NT_SUCCESS(Expected), "level 0x%lx, privilege %lu: wrong modified id\n", Levels[Index], Trusted);
+            CloseHandle(Token);
+        }
+    }
+}
+
 START_TEST(NtSetInformationTokenTcb)
 {
     if (!BorrowSystemToken())
@@ -384,5 +446,6 @@ START_TEST(NtSetInformationTokenTcb)
     TestPrivateNameSpace();
     TestChildProcessFlags();
     TestAuditPolicy();
+    TestIntegrityLevel();
     SetThreadToken(NULL, NULL);
 }

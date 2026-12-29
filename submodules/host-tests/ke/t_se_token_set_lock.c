@@ -100,6 +100,7 @@ int main(void)
         {TokenChildProcessFlags, SE_TCB_PRIVILEGE},
     };
     struct { SID Sid; } Medium = {{SID_REVISION, 1, {SECURITY_MANDATORY_LABEL_AUTHORITY}, {SECURITY_MANDATORY_MEDIUM_RID}}};
+    TOKEN_MANDATORY_LABEL Label = {{&Medium, SE_GROUP_INTEGRITY}};
     TOKEN_ORIGIN Origin = {{1, 0}};
     ULONG Value = 1, i;
 
@@ -114,5 +115,6 @@ int main(void)
     for (i = 0; i < RTL_NUMBER_OF(Values); i++)
         Check(Values[i].Class, &Value, sizeof(Value), Values[i].Privilege);
     Check(TokenOrigin, &Origin, sizeof(Origin), SE_TCB_PRIVILEGE);
+    Check(TokenIntegrityLevel, &Label, sizeof(Label), SE_TCB_PRIVILEGE);
     return HOST_CHECK_DONE();
 }
