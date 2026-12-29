@@ -2643,8 +2643,9 @@ RCreateServiceW(
     if (dwError != ERROR_SUCCESS)
         goto done;
 
-    dwError = ScmCheckAccess(hServiceHandle,
-                             dwDesiredAccess);
+    ASSERT(((PSERVICE_HANDLE)hServiceHandle)->Handle.DesiredAccess == 0);
+    if (dwDesiredAccess != 0)
+        dwError = ScmCheckAccess(hServiceHandle, dwDesiredAccess);
     if (dwError != ERROR_SUCCESS)
         goto done;
 
