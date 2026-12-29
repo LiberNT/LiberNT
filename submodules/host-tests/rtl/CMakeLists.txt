@@ -99,4 +99,12 @@ target_compile_options(rtl_assert PRIVATE -Wall -Wextra -Werror -g -O2)
 add_test(NAME rtl_assert COMMAND rtl_assert)
 set_tests_properties(rtl_assert PROPERTIES TIMEOUT 20)
 
+add_executable(rtl_sidhash t_sidhash.c)
+target_include_directories(rtl_sidhash PRIVATE sidhash ${REACTOS_HOST_SOURCE_ROOT})
+target_compile_features(rtl_sidhash PRIVATE c_std_11)
+target_compile_options(rtl_sidhash PRIVATE -Wall -Wextra -Werror -g -O1 -fno-builtin -fsanitize=address -fno-omit-frame-pointer)
+target_link_options(rtl_sidhash PRIVATE -fsanitize=address)
+add_test(NAME rtl_sidhash COMMAND rtl_sidhash)
+set_tests_properties(rtl_sidhash PROPERTIES TIMEOUT 20)
+
 host_c_test(NAME rtl.unicode_string_printfex SOURCE t_unicode_string_printfex.c TIMEOUT 20)
