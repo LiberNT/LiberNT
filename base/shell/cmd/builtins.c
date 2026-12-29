@@ -4685,7 +4685,8 @@ RETURN_CODE WCMD_version(const WCHAR *args)
             }
             if (!*option)
                 break;
-            p = option;
+            if (*option != L'"')
+                p = option;
         }
     }
     if (*args == L'"' ? args[1] == L'/' : wcschr(args, L'/') != NULL)
