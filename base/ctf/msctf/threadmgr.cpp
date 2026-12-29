@@ -65,6 +65,7 @@ class CThreadMgr
     , public ITfThreadMgr_P
     , public ITfSource
     , public ITfKeystrokeMgr
+    , public ITfMessageKeyRoute
     , public ITfMessagePump
     , public ITfClientId
     // , public ITfConfigureSystemKeystrokeFeed
@@ -188,6 +189,9 @@ public:
         _In_ ITfContext *pic,
         _In_ REFGUID rguid,
         _Out_ BOOL *pfEaten) override;
+
+    // ** ITfMessageKeyRoute methods **
+    STDMETHODIMP RouteKey(_In_ WPARAM wParam, _In_ LPARAM lParam, _In_ BOOL fTest, _Out_ BOOL *pfEaten) override;
 
     // ** ITfMessagePump methods **
     STDMETHODIMP PeekMessageA(
@@ -313,7 +317,7 @@ protected:
 
     HRESULT SetupWindowsHook();
     BOOL DispatchPreservedKey(WPARAM wParam, BOOL *pfEaten, BOOL test, BOOL keyUp, BOOL hotkey);
-    HRESULT DispatchKey(WPARAM wParam, LPARAM lParam, BOOL *pfEaten, BOOL test, BOOL keyUp);
+    HRESULT DispatchKey(WPARAM wParam, LPARAM lParam, BOOL *pfEaten, BOOL test, BOOL keyUp, BOOL sinkKey);
 };
 
 ////////////////////////////////////////////////////////////////////////////
@@ -609,6 +613,8 @@ STDMETHODIMP CThreadMgr::QueryInterface(REFIID iid, LPVOID *ppvObject)
         pUnk = static_cast<ITfSource *>(this);
     else if (iid == IID_ITfKeystrokeMgr)
         pUnk = static_cast<ITfKeystrokeMgr *>(this);
+    else if (iid == IID_ITfMessageKeyRoute)
+        pUnk = static_cast<ITfMessageKeyRoute *>(this);
     else if (iid == IID_ITfMessagePump)
         pUnk = static_cast<ITfMessagePump *>(this);
     else if (iid == IID_ITfClientId)
@@ -1335,7 +1341,7 @@ BOOL CThreadMgr::DispatchPreservedKey(WPARAM wParam, BOOL *pfEaten, BOOL test, B
     return FALSE;
 }
 
-HRESULT CThreadMgr::DispatchKey(WPARAM wParam, LPARAM lParam, BOOL *pfEaten, BOOL test, BOOL keyUp)
+HRESULT CThreadMgr::DispatchKey(WPARAM wParam, LPARAM lParam, BOOL *pfEaten, BOOL test, BOOL keyUp, BOOL sinkKey)
 {
     if (!pfEaten)
         return E_INVALIDARG;
@@ -1359,7 +1365,7 @@ HRESULT CThreadMgr::DispatchKey(WPARAM wParam, LPARAM lParam, BOOL *pfEaten, BOO
     ITfContext *context = NULL;
     HRESULT hr = document->GetTop(&context);
     document->Release();
-    if (SUCCEEDED(hr) && context && (lParam & (KF_ALTDOWN << 16)))
+    if (SUCCEEDED(hr) && context && !sinkKey)
     {
         context->Release();
     }
@@ -1394,7 +1400,7 @@ STDMETHODIMP CThreadMgr::TestKeyDown(
     _In_ LPARAM lParam,
     _Out_ BOOL *pfEaten)
 {
-    return DispatchKey(wParam, lParam, pfEaten, TRUE, FALSE);
+    return DispatchKey(wParam, lParam, pfEaten, TRUE, FALSE, TRUE);
 }
 
 STDMETHODIMP CThreadMgr::TestKeyUp(
@@ -1402,7 +1408,7 @@ STDMETHODIMP CThreadMgr::TestKeyUp(
     _In_ LPARAM lParam,
     _Out_ BOOL *pfEaten)
 {
-    return DispatchKey(wParam, lParam, pfEaten, TRUE, TRUE);
+    return DispatchKey(wParam, lParam, pfEaten, TRUE, TRUE, TRUE);
 }
 
 STDMETHODIMP CThreadMgr::KeyDown(
@@ -1410,7 +1416,7 @@ STDMETHODIMP CThreadMgr::KeyDown(
     _In_ LPARAM lParam,
     _Out_ BOOL *pfEaten)
 {
-    return DispatchKey(wParam, lParam, pfEaten, FALSE, FALSE);
+    return DispatchKey(wParam, lParam, pfEaten, FALSE, FALSE, TRUE);
 }
 
 STDMETHODIMP CThreadMgr::KeyUp(
@@ -1418,7 +1424,13 @@ STDMETHODIMP CThreadMgr::KeyUp(
     _In_ LPARAM lParam,
     _Out_ BOOL *pfEaten)
 {
-    return DispatchKey(wParam, lParam, pfEaten, FALSE, TRUE);
+    return DispatchKey(wParam, lParam, pfEaten, FALSE, TRUE, TRUE);
+}
+
+STDMETHODIMP CThreadMgr::RouteKey(_In_ WPARAM wParam, _In_ LPARAM lParam, _In_ BOOL fTest, _Out_ BOOL *pfEaten)
+{
+    return DispatchKey(wParam, lParam, pfEaten, fTest, (lParam & ((LPARAM)KF_UP << 16)) != 0,
+                       !(lParam & (KF_ALTDOWN << 16)));
 }
 
 STDMETHODIMP CThreadMgr::GetPreservedKey(

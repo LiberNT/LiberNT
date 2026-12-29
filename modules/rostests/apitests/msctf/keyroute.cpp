@@ -172,20 +172,34 @@ static void CheckPreservedKey(ITfKeystrokeMgr *pKeyMgr, CRealKeySink *pSink, WOR
     winetest_pop_context();
 }
 
-static void CheckAltKey(ITfKeystrokeMgr *pKeyMgr, CRealKeySink *pSink)
+static void CheckDirectKey(ITfKeystrokeMgr *pKeyMgr, CRealKeySink *pSink, WORD vk, BOOL fAlt, BOOL fEat)
 {
+    LPARAM lParam = 1 | (MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) << 16) | (fAlt ? KF_ALTDOWN << 16 : 0);
     BOOL fEaten;
 
+    winetest_push_context("direct key %c, Alt %d", vk, fAlt);
     pSink->Reset();
-    fEaten = TRUE;
-    ok_hr(pKeyMgr->KeyDown('J', 0x20240001, &fEaten), S_OK);
-    ok(!fEaten, "KeyDown with Alt down eaten\n");
-    fEaten = TRUE;
-    ok_hr(pKeyMgr->KeyUp('J', 0xE0240001, &fEaten), S_OK);
-    ok(!fEaten, "KeyUp with Alt down eaten\n");
-    ok_long(pSink->m_cKeyDown, 0);
-    ok_long(pSink->m_cKeyUp, 0);
+    fEaten = !fEat;
+    ok_hr(pKeyMgr->TestKeyDown(vk, lParam, &fEaten), S_OK);
+    ok_long(fEaten, fEat);
+    fEaten = !fEat;
+    ok_hr(pKeyMgr->KeyDown(vk, lParam, &fEaten), S_OK);
+    ok_long(fEaten, fEat);
+    fEaten = !fEat;
+    ok_hr(pKeyMgr->TestKeyUp(vk, lParam | 0xC0000000, &fEaten), S_OK);
+    ok_long(fEaten, fEat);
+    fEaten = !fEat;
+    ok_hr(pKeyMgr->KeyUp(vk, lParam | 0xC0000000, &fEaten), S_OK);
+    ok_long(fEaten, fEat);
+    ok_long(pSink->m_cTestKeyDown, 1);
+    ok_long(pSink->m_cKeyDown, 1);
+    ok_long(pSink->m_cTestKeyUp, 1);
+    ok_long(pSink->m_cKeyUp, 1);
+    winetest_pop_context();
+}
 
+static void CheckAltKey(CRealKeySink *pSink)
+{
     pSink->Reset();
     SendRealChord(VK_MENU, 'J');
     ok_long(pSink->m_cKeyDown, 0);
@@ -193,6 +207,17 @@ static void CheckAltKey(ITfKeystrokeMgr *pKeyMgr, CRealKeySink *pSink)
     ok_long((LONG)pSink->m_vkLastUp, VK_MENU);
     ok_long(s_cWndSysKeyDown, 2);
     ok_long(s_cWndSysChar, 1);
+}
+
+static void RestoreLayout(HKL hklTest, HKL hklOld, const HKL *phkl, int cLayouts)
+{
+    ActivateKeyboardLayout(hklOld, 0);
+    for (int i = 0; i < cLayouts; i++)
+    {
+        if (phkl[i] == hklTest)
+            return;
+    }
+    UnloadKeyboardLayout(hklTest);
 }
 
 START_TEST(keyroute)
@@ -203,6 +228,8 @@ START_TEST(keyroute)
     CRealKeySink sink;
     TSF_FIXTURE fixture;
     HWND hwnd;
+    HKL hklOld = GetKeyboardLayout(0), ahkl[64];
+    int cLayouts = GetKeyboardLayoutList(_countof(ahkl), ahkl);
 
     CoInitialize(NULL);
     wc.lpfnWndProc = RealKeyWndProc;
@@ -213,10 +240,13 @@ START_TEST(keyroute)
                          wc.hInstance, NULL);
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
+    HKL hklEnglish = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE);
+    ok(hklEnglish != NULL, "no English keyboard layout, error %lu\n", GetLastError());
     PumpFor(300);
     if (!TestTip_Register())
     {
         skip("Cannot register the test text service; run as administrator\n");
+        RestoreLayout(hklEnglish, hklOld, ahkl, cLayouts);
         DestroyWindow(hwnd);
         CoUninitialize();
         return;
@@ -231,20 +261,31 @@ START_TEST(keyroute)
         for (int i = 0; i < 50 && !g_pTip->tid; i++)
             PumpFor(100);
         PumpFor(300);
-        ok(GetFocus() == hwnd, "the test window has no focus\n");
+        for (int i = 0; i < 50 && GetForegroundWindow() != hwnd; i++)
+        {
+            SetForegroundWindow(hwnd);
+            PumpFor(100);
+        }
+        if (GetForegroundWindow() != hwnd)
+            skip("Another program keeps the test window in the background\n");
+        else
+            ok(GetFocus() == hwnd, "the test window has no focus\n");
         ok(g_pTip->tid != 0, "the test text service is not active\n");
         ok_hr(fixture.pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void **)&pKeyMgr), S_OK);
-        if (pKeyMgr && g_pTip->tid)
+        if (pKeyMgr && g_pTip->tid && GetForegroundWindow() == hwnd)
         {
             ok_hr(pKeyMgr->AdviseKeyEventSink(g_pTip->tid, &sink, TRUE), S_OK);
             sink.m_vkEat = 'Q';
+            CheckDirectKey(pKeyMgr, &sink, 'J', FALSE, FALSE);
+            CheckDirectKey(pKeyMgr, &sink, 'J', TRUE, FALSE);
+            CheckDirectKey(pKeyMgr, &sink, 'Q', TRUE, TRUE);
             CheckRealKey(&sink, 'A', FALSE);
             CheckRealKey(&sink, 'Q', TRUE);
             CheckPreservedKey(pKeyMgr, &sink, VK_MENU, TF_MOD_ALT, TRUE);
             CheckPreservedKey(pKeyMgr, &sink, VK_MENU, TF_MOD_ALT, FALSE);
             CheckPreservedKey(pKeyMgr, &sink, VK_CONTROL, TF_MOD_CONTROL, TRUE);
             CheckPreservedKey(pKeyMgr, &sink, VK_CONTROL, TF_MOD_CONTROL, FALSE);
-            CheckAltKey(pKeyMgr, &sink);
+            CheckAltKey(&sink);
             ok_hr(pKeyMgr->UnadviseKeyEventSink(g_pTip->tid), S_OK);
         }
         if (pKeyMgr)
@@ -256,6 +297,7 @@ START_TEST(keyroute)
     }
     Fixture_Done(&fixture);
     TestTip_Unregister();
+    RestoreLayout(hklEnglish, hklOld, ahkl, cLayouts);
     DestroyWindow(hwnd);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     CoUninitialize();

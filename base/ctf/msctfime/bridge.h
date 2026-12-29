@@ -18,7 +18,7 @@ protected:
     BOOL m_bUnknown1;
     BOOL m_bDeactivating;
     DWORD m_cActivateLocks;
-    ITfKeystrokeMgr *m_pKeystrokeMgr;
+    ITfMessageKeyRoute *m_pKeyRoute;
     ITfDocumentMgr *m_pDocMgr;
     CThreadMgrEventSink *m_pThreadMgrEventSink;
     TfClientId m_cliendId;

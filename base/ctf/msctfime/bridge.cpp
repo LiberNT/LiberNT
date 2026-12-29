@@ -14,7 +14,7 @@ CicBridge::CicBridge()
     , m_bUnknown1(FALSE)
     , m_bDeactivating(FALSE)
     , m_cActivateLocks(0)
-    , m_pKeystrokeMgr(NULL)
+    , m_pKeyRoute(NULL)
     , m_pDocMgr(NULL)
     , m_pThreadMgrEventSink(NULL)
     , m_cliendId(0)
@@ -438,7 +438,7 @@ CicBridge::InitIMMX(_Inout_ TLS *pTLS)
         }
     }
 
-    hr = pTLS->m_pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void **)&m_pKeystrokeMgr);
+    hr = pTLS->m_pThreadMgr->QueryInterface(IID_ITfMessageKeyRoute, (void **)&m_pKeyRoute);
     if (FAILED(hr))
     {
         UnInitIMMX(pTLS);
@@ -462,10 +462,10 @@ BOOL CicBridge::UnInitIMMX(_Inout_ TLS *pTLS)
     UninitDisplayAttrbuteLib(&m_LibThread);
     TFUninitLib_Thread(&m_LibThread);
 
-    if (m_pKeystrokeMgr)
+    if (m_pKeyRoute)
     {
-        m_pKeystrokeMgr->Release();
-        m_pKeystrokeMgr = NULL;
+        m_pKeyRoute->Release();
+        m_pKeyRoute = NULL;
     }
 
     if (pTLS->m_pProfile)
@@ -822,16 +822,11 @@ BOOL CicBridge::ProcessKey(
     CONST LPBYTE lpbKeyState,
     INT *pnUnknown60)
 {
-    if (!m_pKeystrokeMgr)
+    if (!m_pKeyRoute)
         return FALSE;
 
     BOOL fEaten = FALSE;
-    HRESULT hr;
-    if (lParam & 0x80000000)
-        hr = m_pKeystrokeMgr->TestKeyUp(wParam, lParam, &fEaten);
-    else
-        hr = m_pKeystrokeMgr->TestKeyDown(wParam, lParam, &fEaten);
-    return SUCCEEDED(hr) && fEaten;
+    return SUCCEEDED(m_pKeyRoute->RouteKey(wParam, lParam, TRUE, &fEaten)) && fEaten;
 }
 
 HRESULT
@@ -847,15 +842,15 @@ CicBridge::ToAsciiEx(
     UINT *pResult)
 {
     *pResult = 0;
-    if (!m_pKeystrokeMgr)
+    if (!m_pKeyRoute)
         return E_FAIL;
 
     WPARAM wParam = LOWORD(uVirtKey) & 0xFF;
     LPARAM lParam = ((LPARAM)(uScanCode & 0xFFFF) << 16) | 1;
     BOOL fEaten = FALSE;
     if (uScanCode & KF_UP)
-        return m_pKeystrokeMgr->KeyUp(wParam, lParam | 0xC0000000, &fEaten);
-    return m_pKeystrokeMgr->KeyDown(wParam, lParam, &fEaten);
+        lParam |= 0xC0000000;
+    return m_pKeyRoute->RouteKey(wParam, lParam, FALSE, &fEaten);
 }
 
 /// @implemented
