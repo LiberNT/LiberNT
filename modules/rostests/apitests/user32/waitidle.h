@@ -11,6 +11,13 @@
 #define WAITIDLE_DONE_EVENT L"WaitForInputIdleDone"
 #define WAITIDLE_RELEASE    WM_APP
 
+/* Exit codes of the helper process */
+#define WAITIDLE_NO_EVENT      1
+#define WAITIDLE_WAIT_FAILED   2
+#define WAITIDLE_POST_FAILED   3
+#define WAITIDLE_SIGNAL_FAILED 4
+#define WAITIDLE_STOPPED       5
+
 #define WAITIDLE_PEEK         L'p'
 #define WAITIDLE_GET_POSTED   L'q'
 #define WAITIDLE_GET          L'g'
