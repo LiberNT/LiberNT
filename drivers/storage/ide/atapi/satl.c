@@ -675,7 +675,7 @@ AtaReqScsiSynchronizeCache(
 
     Command = AtaDeviceGetFlushCacheCommand(DevExt);
     if (Command == 0)
-        return SRB_STATUS_SUCCESS;
+        return AtaReqTerminateInvalidOpCode(Srb);
 
     /* Prepare a non-data command */
     Request->TaskFile.Command = Command;
