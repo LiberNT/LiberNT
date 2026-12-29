@@ -612,7 +612,7 @@ KiPlaceReadyThread(
         Current->DeferPreemption &&
         (Priority > (KPRIORITY)Current->Priority))
     {
-        Current->QueueDeferPreemption = TRUE;
+        InterlockedBitTestAndSet((PLONG)&Current->ThreadFlags, KTHREAD_QUEUE_DEFER_PREEMPTION_BIT);
     }
 
     KiQueueReadyThread(Thread, Prcb);
@@ -1410,8 +1410,8 @@ KiQuantumEnd(VOID)
      */
     if (Thread->QueueDeferPreemption)
     {
-        Thread->QueueDeferPreemption = FALSE;
-        Thread->DeferPreemption = FALSE;
+        InterlockedAnd((PLONG)&Thread->ThreadFlags,
+                       ~((1L << KTHREAD_QUEUE_DEFER_PREEMPTION_BIT) | (1L << KTHREAD_DEFER_PREEMPTION_BIT)));
         Thread->WaitReason = WrDeferredPreempt;
 
         KiAcquirePrcbLock(Prcb);
