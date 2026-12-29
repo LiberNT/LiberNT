@@ -2293,21 +2293,12 @@ NtSetSystemInformation(
 
             case SystemMemoryListInformation:
             {
-                if (Length != sizeof(ULONG))
-                {
+                if (Length < sizeof(ULONG))
                     Status = STATUS_INFO_LENGTH_MISMATCH;
-                    break;
-                }
-
-                if (!SeSinglePrivilegeCheck(SeProfileSingleProcessPrivilege,
-                                            PreviousMode))
-                {
-                    Status = STATUS_ACCESS_DENIED;
-                    break;
-                }
-
-                /* TODO: the page lists cannot be emptied on request. */
-                Status = STATUS_NOT_IMPLEMENTED;
+                else if (SystemInformation == NULL)
+                    Status = STATUS_ACCESS_VIOLATION;
+                else
+                    Status = MmSetMemoryListInformation(*(PULONG)SystemInformation, PreviousMode);
                 break;
             }
 

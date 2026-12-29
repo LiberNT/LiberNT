@@ -123,6 +123,38 @@ RtlpGetMode(VOID)
    return UserMode;
 }
 
+/* The Nt entries report the range to the emulator of an x64 process; the Zw entries bypass it */
+NTSTATUS
+NTAPI
+RtlpAllocateExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG AllocationType)
+{
+    return NtAllocateVirtualMemory(NtCurrentProcess(), BaseAddress, 0, Size, AllocationType, PAGE_EXECUTE_READWRITE);
+}
+
+NTSTATUS
+NTAPI
+RtlpFreeExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG FreeType)
+{
+    return NtFreeVirtualMemory(NtCurrentProcess(), BaseAddress, Size, FreeType);
+}
+
+NTSTATUS
+NTAPI
+RtlpProtectExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG NewProtection,
+    _Out_ PULONG OldProtection)
+{
+    return NtProtectVirtualMemory(NtCurrentProcess(), BaseAddress, Size, NewProtection, OldProtection);
+}
+
 /*
  * @implemented
  */

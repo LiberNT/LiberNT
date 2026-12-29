@@ -98,12 +98,14 @@ list(APPEND SOURCE
     SetPixel.c
     SetSysColors.c
     SetWindowExtEx.c
+    SoftHyphen.c
     SetWorldTransform.c
     TextReadingOrder.c
     LayoutTextAlign.c
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
+    TextAdvance.c
     TextOutRows.c
     SymbolFont.c
     TextTransform.c

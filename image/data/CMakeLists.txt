@@ -220,8 +220,16 @@ add_livecd_shortcut("Calculator"
     "shell:system\\calc.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
+add_livecd_shortcut("Capture"
+    "shell:system\\capture.exe" ICON_INDEX 0
+    WORKDIR "${envvar_homedrive}${envvar_homepath}"
+    DESTINATION "${dir_startmenu_accessories}")
 add_livecd_shortcut("Paint"
     "shell:system\\mspaint.exe" ICON_INDEX 0
+    WORKDIR "${envvar_homedrive}${envvar_homepath}"
+    DESTINATION "${dir_startmenu_accessories}")
+add_livecd_shortcut("Sudoku"
+    "shell:system\\sudoku.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
 add_livecd_shortcut("Notepad"

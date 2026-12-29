@@ -168,7 +168,7 @@ ObpChargeQuotaForObject(
     if (ObjectHeader->Flags & OB_FLAG_CREATE_INFO)
     {
         ObjectCreateInfo = ObjectHeader->ObjectCreateInfo;
-        ObjectHeader->Flags &= ~OB_FLAG_CREATE_INFO;
+        InterlockedAnd8((PCHAR)&ObjectHeader->Flags, (CHAR)~OB_FLAG_CREATE_INFO);
         ObjectHeader->QuotaBlockCharged = NULL;
         *NewObject = TRUE;
 
@@ -242,7 +242,7 @@ ObpIncrementHandleDataBase(
         Database->HandleCountEntries[1].HandleCount = 1;
 
         HandleInfo->HandleCountDatabase = Database;
-        ObjectHeader->Flags &= ~OB_FLAG_SINGLE_PROCESS;
+        InterlockedAnd8((PCHAR)&ObjectHeader->Flags, (CHAR)~OB_FLAG_SINGLE_PROCESS);
 
         *NewCount = 1;
         return STATUS_SUCCESS;
@@ -355,7 +355,7 @@ ObpFreeHandleDataBase(
 
     /* A handle made later from a reference starts again from the inline entry */
     RtlZeroMemory(&HandleInfo->SingleEntry, sizeof(HandleInfo->SingleEntry));
-    ObjectHeader->Flags |= OB_FLAG_SINGLE_PROCESS;
+    InterlockedOr8((PCHAR)&ObjectHeader->Flags, OB_FLAG_SINGLE_PROCESS);
 }
 
 /* CARRIED-OVER NT10 HELPERS **************************************************/

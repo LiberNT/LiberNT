@@ -366,6 +366,7 @@ struct _LX_MOUNT
     PLX_DEVPTS Devpts;
     PSTR Root;
     PSTR Alias;
+    BOOLEAN Drive;
     BOOLEAN Detached;
     BOOLEAN Unbindable;
     ULONG PeerGroup;
@@ -476,6 +477,12 @@ typedef struct _LX_FS_STATE
     PSTR Root;
 } LX_FS_STATE, *PLX_FS_STATE;
 
+typedef struct _LX_CLIENT
+{
+    volatile LONG References;
+    SECURITY_CLIENT_CONTEXT Security;
+} LX_CLIENT, *PLX_CLIENT;
+
 typedef struct _LX_OWNER
 {
     ULONG Sid[(SECURITY_MAX_SID_SIZE + 3) / 4];
@@ -492,6 +499,7 @@ typedef struct _LX_BROKER_SESSION
 
 struct _LX_INSTANCE
 {
+    PLX_CLIENT Client;
     LX_OWNER Owner;
     LX_FORMAT Format;
     ULONG InteropFlags;
@@ -648,6 +656,7 @@ struct _LX_PROCESS
 {
     volatile LONG RefCount;
     struct _LX_PROCESS *Mm;
+    PLX_CLIENT Client;
     LIST_ENTRY GlobalLink;
     PLX_INSTANCE Instance;
     ULONG Pid;
@@ -1236,7 +1245,7 @@ VOID LxUnicodeDecodeLinuxName(_Inout_updates_(Count) PWCHAR Name, _In_ ULONG Cou
 extern const LX_FILE_OPS LxNtFileOps;
 extern const LX_FILE_OPS LxTtyFileOps;
 
-PLX_INSTANCE LxInstanceCreate(_In_ PCUNICODE_STRING RootNt, _In_ BOOLEAN Boot);
+PLX_INSTANCE LxInstanceCreate(_In_ PCUNICODE_STRING RootNt, _In_ BOOLEAN Boot, _In_ PLX_CLIENT Client);
 PLX_INSTANCE LxInstanceFind(_In_ PCUNICODE_STRING RootNt);
 VOID LxInstanceReference(_In_ PLX_INSTANCE Instance);
 VOID LxInstanceDereference(_In_ PLX_INSTANCE Instance);
@@ -1307,6 +1316,18 @@ LONG LxLookup(_In_ PLX_PROCESS Process, _In_ LONG DirFd, _In_ PCSTR Path, _In_ U
 VOID LxNodeFree(_Inout_ PLX_NODE Node);
 LONG LxPathNormalize(_In_ PCSTR Input, _Out_writes_(LX_PATH_MAX) PSTR Output);
 LONG LxNtPath(_In_ PLX_MOUNT Mount, _In_ PCSTR Relative, _Out_ PUNICODE_STRING NtPath);
+#define LX_NT_SHARE (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+NTSTATUS LxClientCapture(_Out_ PLX_CLIENT *Result);
+VOID LxClientReference(_Inout_ PLX_CLIENT Client);
+VOID LxClientRelease(_Inout_ PLX_CLIENT Client);
+PLX_CLIENT LxCurrentClient(VOID);
+NTSTATUS LxNtCreate(_In_opt_ PLX_CLIENT Client, _In_opt_ HANDLE Root, _In_ PCUNICODE_STRING Name, _In_ ACCESS_MASK Access,
+                    _In_ ULONG Disposition, _In_ ULONG Options, _In_ ULONG Attributes, _In_ ULONG Share, _Out_ PHANDLE Handle);
+NTSTATUS LxNtQueryAttributes(_In_ PUNICODE_STRING Path, _Out_ PFILE_NETWORK_OPEN_INFORMATION Information);
+LONG LxNtReopenFile(_In_ HANDLE Source, _In_ ACCESS_MASK Access, _In_ ULONG Share, _Out_ PHANDLE Handle);
+LONG LxNtCheckExecute(_In_ PLX_FILE File);
+LONG LxNtSetName(_In_ PLX_PROCESS Process, _In_ HANDLE Source, _In_ PLX_NODE To, _In_ BOOLEAN Directory,
+                 _In_ FILE_INFORMATION_CLASS Class);
 LONG LxNtOpenHandle(_In_ PCUNICODE_STRING NtPath, _In_ ACCESS_MASK Access, _In_ ULONG Disposition, _In_ ULONG Options,
                     _In_ ULONG Attributes, _Out_ PHANDLE Handle);
 LONG LxVfsOpen(_In_ PLX_PROCESS Process, _In_ LONG DirFd, _In_ PCSTR Path, _In_ ULONG Flags, _In_ ULONG Mode, _Out_ PLX_FILE *File);
@@ -1354,8 +1375,6 @@ VOID LxVcacheInvalidate(VOID);
 VOID LxVcacheInvalidatePath(_In_opt_ PLX_NS Owner, _In_ PCSTR Path);
 VOID LxVcachePurgeInstance(_In_ PLX_INSTANCE Instance);
 VOID LxVcachePurgeOwner(_In_ PLX_NS Owner);
-LONG LxNtCreateDirectory(_In_ PCUNICODE_STRING NtPath, _In_ ULONG Mode);
-LONG LxNtDeleteTree(_In_ PCUNICODE_STRING NtPath);
 LONG LxNtWriteLxAttributes(_In_ HANDLE Handle, _In_ ULONG Mode, _In_ ULONG Uid, _In_ ULONG Gid, _In_ ULONG64 Device, _In_ BOOLEAN WriteDevice);
 LONG LxNtReadLxAttributes(_In_ HANDLE Handle, _Out_ PULONG Mode, _Out_ PULONG Uid, _Out_ PULONG Gid, _Out_ PULONG64 Device);
 LONG LxXattrOpenNode(_In_ PLX_NODE Node, _In_ BOOLEAN Write, _Out_ PHANDLE Handle);
@@ -1599,7 +1618,7 @@ LONG LxCredSetCapabilities(_Inout_ PLX_PROCESS Process, _In_ ULONG64 Effective, 
 LONG LxCredSetSecureBits(_Inout_ PLX_PROCESS Process, _In_ ULONG64 Bits);
 BOOLEAN LxPtraceMayRead(_In_ PLX_PROCESS Caller, _In_ PLX_PROCESS Target);
 
-PLX_PROCESS LxProcessCreate(_In_ PLX_INSTANCE Instance);
+PLX_PROCESS LxProcessCreate(_In_ PLX_INSTANCE Instance, _In_opt_ PLX_CLIENT Client);
 PLX_PROCESS LxProcessFork(_In_ PLX_PROCESS Parent);
 VOID LxProcessReference(_In_ PLX_PROCESS Process);
 VOID LxProcessDereference(_In_ PLX_PROCESS Process);

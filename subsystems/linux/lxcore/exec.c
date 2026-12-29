@@ -64,7 +64,9 @@ LxElfOpen(
     {
         LX_STAT Stat;
 
-        Error = LxFileStat(Image->File, &Stat);
+        Error = LxNtCheckExecute(Image->File);
+        if (Error == 0)
+            Error = LxFileStat(Image->File, &Stat);
         if ((Error == 0) && (((Stat.Mode & LX_S_IFMT) != LX_S_IFREG) ||
                              ((Image->File->Mount != NULL) && (Image->File->Mount->Flags & LX_MS_NOEXEC))))
         {
@@ -735,8 +737,6 @@ LxExecDenyWrite(
 {
     ULONG Size = sizeof(OBJECT_NAME_INFORMATION) + LX_PATH_MAX * sizeof(WCHAR), Returned = 0;
     POBJECT_NAME_INFORMATION Name;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    IO_STATUS_BLOCK Iosb;
     HANDLE Handle;
     NTSTATUS Status;
 
@@ -749,10 +749,9 @@ LxExecDenyWrite(
     Status = ZwQueryObject(File->Handle, ObjectNameInformation, Name, Size, &Returned);
     if (NT_SUCCESS(Status) && (Name->Name.Length != 0))
     {
-        InitializeObjectAttributes(&ObjectAttributes, &Name->Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-        Status = ZwCreateFile(&Handle, FILE_EXECUTE | SYNCHRONIZE, &ObjectAttributes, &Iosb, NULL, 0,
-                              FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_OPEN,
-                              FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT, NULL, 0);
+        Status = LxNtCreate(LxCurrentClient(), NULL, &Name->Name, FILE_EXECUTE, FILE_OPEN,
+                            FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, 0,
+                            FILE_SHARE_READ | FILE_SHARE_DELETE, &Handle);
         if (NT_SUCCESS(Status))
         {
             if (!NT_SUCCESS(ObReferenceObjectByHandle(Handle, 0, *IoFileObjectType, KernelMode, Object, NULL)))
@@ -761,7 +760,9 @@ LxExecDenyWrite(
         }
     }
     LxFreePaged(Name);
-    return (Status == STATUS_SHARING_VIOLATION) ? -LX_ETXTBSY : 0;
+    if (Status == STATUS_SHARING_VIOLATION)
+        return -LX_ETXTBSY;
+    return File->Mount->Drive ? -LxStatusToErrno(Status) : 0;
 }
 
 static

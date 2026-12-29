@@ -165,7 +165,6 @@ RtlCheckTokenMembershipEx(
     _Out_ PBOOLEAN IsMember)
 {
     SECURITY_SUBJECT_CONTEXT SubjectContext;
-    PSEP_LOWBOX_INFO Box;
     PTOKEN Token;
     ULONG Asked;
     BOOLEAN Member;
@@ -200,10 +199,9 @@ RtlCheckTokenMembershipEx(
     else
     {
         SepAcquireTokenLockShared(Token);
-        Box = Token->LowBoxInfo;
         Asked = CTMF_VALID_FLAGS;
-        if (Box != NULL)
-            Asked = Flags & ((Box->Flags & SEP_LOWBOX_LPAC) ? CTMF_INCLUDE_LPAC : CTMF_VALID_FLAGS);
+        if (Token->Package != NULL)
+            Asked = Flags & (SepAnswersToAllPackages(Token) ? CTMF_VALID_FLAGS : CTMF_INCLUDE_LPAC);
         Member = Asked != 0 &&
                  SepSidInToken(Token, SidToCheck) &&
                  (Token->RestrictedSidCount == 0 ||

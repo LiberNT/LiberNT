@@ -25,6 +25,13 @@ static int LxHostFileTypeTag;
 static struct _OBJECT_TYPE_HOST *LxHostFileType = (struct _OBJECT_TYPE_HOST *)&LxHostFileTypeTag;
 POBJECT_TYPE *IoFileObjectType = &LxHostFileType;
 
+LONG
+LxNtCheckExecute(PLX_FILE File)
+{
+    ASSERT(File != NULL);
+    return 0;
+}
+
 static
 void
 LxHostObjectInit(PLX_HOST_OBJECT Object, ULONG Kind)

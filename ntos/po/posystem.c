@@ -839,6 +839,7 @@ PoInitSystem(
 
         PopInitializeButtons();
         PopInitializePowerSource();
+        PopInitializeWakeAlarm();
         PopInitializeThermalZones();
         return TRUE;
     }

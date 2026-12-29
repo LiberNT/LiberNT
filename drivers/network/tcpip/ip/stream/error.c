@@ -43,6 +43,14 @@ TCPFinEventHandler(PVOID Context, err_t Error)
         return;
     LockObject(Connection);
     Status = TCPTranslateError(Error);
+    if (Error == ERR_RST)
+    {
+        /* After its orderly close the peer has nothing left to reset: it refuses what this side still sent */
+        if (Connection->ReceiveShutdown && Connection->ReceiveShutdownStatus == STATUS_SUCCESS)
+            Status = Connection->ReceiveShutdownStatus = STATUS_CONNECTION_ABORTED;
+        ASSERT(Connection->ResetStatus == STATUS_SUCCESS);
+        Connection->ResetStatus = Status;
+    }
     ConnectStatus = Status;
     if (Error == ERR_RST)
         ConnectStatus = STATUS_CONNECTION_REFUSED;

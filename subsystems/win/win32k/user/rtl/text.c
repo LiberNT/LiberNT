@@ -881,6 +881,59 @@ static const WCHAR *TEXT_NextLineW( HDC hdc, const WCHAR *str, int *count,
 }
 
 
+/*********************************************************************
+ *                      TEXT_LengthDrawn (static)
+ *
+ *  Return the number of characters that a line adds to uiLengthDrawn
+ *
+ * A line counts the characters taken from the text.  If an ellipsis shortens
+ * it, only the characters that are kept and the ellipsis count.  Without
+ * DT_SINGLELINE this applies only to the last line that fits in the rectangle.
+ *
+ * Parameters
+ *   str        [in] The start of the line in the original text
+ *   used       [in] The number of characters taken from the original text
+ *   line       [in] The resulting line
+ *   len        [in] The number of characters in the resulting line
+ *   format     [in] The format flags in effect
+ *   last_line  [in] TRUE if this is the last line that fits
+ *   pellip     [in] The ellipsification results
+ */
+static int TEXT_LengthDrawn (const WCHAR *str, int used, const WCHAR *line,
+                             int len, DWORD format, int last_line,
+                             const ellipsis_data *pellip)
+{
+    DWORD end_ellipsis = DT_END_ELLIPSIS;
+    int left;
+    const WCHAR *end;
+
+    if (format & DT_SINGLELINE)
+        end_ellipsis |= DT_WORD_ELLIPSIS;
+    else if (!last_line)
+        return used;
+
+    if (!pellip->len)
+        return used;
+
+    /* DT_PATH_ELLIPSIS alone changes the count only at a backslash */
+    if (!(format & end_ellipsis) &&
+        (!pellip->after || line[len - pellip->after] != BACK_SLASH))
+        return used;
+
+    if (!pellip->after)
+    {
+        /* The prefixes of the kept characters count too */
+        TEXT_SkipChars (&left, &end, used, str, used, min(len - pellip->len, used),
+                        !(format & DT_NOPREFIX));
+
+        /* An ellipsis in front of a tab does not shorten the text before it */
+        if (left > 0 && *end == TAB && (format & DT_EXPANDTABS))
+            return used;
+        len = used - left + pellip->len;
+    }
+    return min(len, used);
+}
+
 /***********************************************************************
  *                      TEXT_DrawUnderscore
  *
@@ -1118,7 +1171,9 @@ INT WINAPI DrawTextExWorker( HDC hdc,
     int last_line;
     int tabwidth /* to keep gcc happy */ = 0;
     int prefix_offset;
-    ellipsis_data ellip;
+    ellipsis_data ellip = {0};
+    const WCHAR *line_start;
+    int line_count, drawn = 0;
     BOOL invert_y=FALSE;
 
 #ifdef _WIN32K_
@@ -1190,6 +1245,8 @@ INT WINAPI DrawTextExWorker( HDC hdc,
 #endif
         if (count == 0)
         {
+            if (dtp)
+                dtp->uiLengthDrawn = 0;
             if( flags & DT_CALCRECT)
             {
                 rect->right = rect->left;
@@ -1243,7 +1300,11 @@ INT WINAPI DrawTextExWorker( HDC hdc,
             last_line = !(flags & DT_NOCLIP) && y - ((flags & DT_EDITCONTROL) ? 2*lh : lh) < rect->bottom;
 	else
             last_line = !(flags & DT_NOCLIP) && y + ((flags & DT_EDITCONTROL) ? 2*lh : lh) > rect->bottom;
+	line_start = strPtr;
+	line_count = count;
 	strPtr = TEXT_NextLineW(hdc, strPtr, &count, line, &len, width, flags, &size, last_line, &p_retstr, tabwidth, &prefix_offset, &ellip);
+	if (dtp)
+	    drawn = TEXT_LengthDrawn(line_start, line_count - count, line, len, flags, last_line, &ellip);
 
 #ifdef __LIBERNT__
     if (flags & DT_CENTER)
@@ -1361,7 +1422,7 @@ INT WINAPI DrawTextExWorker( HDC hdc,
 
         y += invert_y ? -lh : lh;
         if (dtp)
-            dtp->uiLengthDrawn += len;
+            dtp->uiLengthDrawn += drawn;
     }
     while (strPtr && !last_line);
 

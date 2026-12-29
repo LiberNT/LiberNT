@@ -1632,7 +1632,7 @@ ClasspPowerHandler(
                             *  Set the media dirty bit, since the media may change while
                             *  we are suspended.
                             */
-                        SET_FLAG(DeviceObject->Flags, DO_VERIFY_VOLUME);
+                        InterlockedOr((PLONG)&DeviceObject->Flags, DO_VERIFY_VOLUME);
 
                         //
                         // Bumping the media  change count  will force the
@@ -1923,7 +1923,7 @@ ClassMinimalPowerHandler(
                             // This flag will cause the filesystem to verify the
                             // volume when coming out of hibernation or standby or runtime power
                             //
-                            SET_FLAG(DeviceObject->Flags, DO_VERIFY_VOLUME);
+                            InterlockedOr((PLONG)&DeviceObject->Flags, DO_VERIFY_VOLUME);
                         }
                     }
                 }

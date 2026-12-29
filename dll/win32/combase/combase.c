@@ -2043,9 +2043,50 @@ HRESULT WINAPI CoCreateInstanceFromApp(REFCLSID rclsid, IUnknown *outer, DWORD c
             count, results);
 }
 
+#ifdef __LIBERNT__
+static IActivationFilter *activation_filter;
+
+static HRESULT com_filter_class(DWORD clscontext, CLSID *clsid)
+{
+    IActivationFilter *filter = ReadPointerAcquire((void *const volatile *)&activation_filter);
+    struct tlsdata *tlsdata;
+    CLSID replacement;
+    HRESULT hr;
+
+    if (FAILED(hr = com_get_tlsdata(&tlsdata)))
+        return hr;
+    if (tlsdata->in_activation_filter)
+        return CO_E_NOT_SUPPORTED;
+
+    for (;;)
+    {
+        replacement = *clsid;
+        if (!(clscontext & CLSCTX_APPCONTAINER))
+            CoGetTreatAsClass(&replacement, clsid);
+        if (!filter)
+            return S_OK;
+
+        memset(&replacement, 0, sizeof(replacement));
+        tlsdata->in_activation_filter = TRUE;
+        hr = IActivationFilter_HandleActivation(filter, ACTIVATIONTYPE_UNCATEGORIZED, clsid, &replacement);
+        tlsdata->in_activation_filter = FALSE;
+        if (FAILED(hr))
+            return E_ACCESSDENIED;
+        if (IsEqualCLSID(&replacement, &CLSID_NULL) || IsEqualCLSID(&replacement, clsid))
+            return S_OK;
+        *clsid = replacement;
+    }
+}
+
+static HRESULT com_get_class_object(const CLSID *rclsid, DWORD clscontext,
+#else
 static HRESULT com_get_class_object(REFCLSID rclsid, DWORD clscontext,
+#endif
         COSERVERINFO *server_info, REFIID riid, void **obj)
 {
+#ifdef __LIBERNT__
+    CLSID clsid;
+#endif
     struct class_reg_data clsreg = { 0 };
     HRESULT hr = E_UNEXPECTED;
     IUnknown *registered_obj;
@@ -2061,6 +2102,17 @@ static HRESULT com_get_class_object(REFCLSID rclsid, DWORD clscontext,
         ERR("apartment not initialised\n");
         return CO_E_NOTINITIALIZED;
     }
+
+#ifdef __LIBERNT__
+    clsid = *rclsid;
+    if (FAILED(hr = com_filter_class(clscontext, &clsid)))
+    {
+        apartment_release(apt);
+        return hr;
+    }
+    rclsid = &clsid;
+    hr = E_UNEXPECTED;
+#endif
 
     if (server_info)
         FIXME("server_info name %s, authinfo %p\n", debugstr_w(server_info->pwszName), server_info->pAuthInfo);
@@ -2230,8 +2282,10 @@ HRESULT WINAPI DECLSPEC_HOTPATCH CoCreateInstanceEx(REFCLSID rclsid, IUnknown *o
     init_multi_qi(count, results, E_NOINTERFACE);
 
     clsid = *rclsid;
+#ifndef __LIBERNT__
     if (!(cls_context & CLSCTX_APPCONTAINER))
         CoGetTreatAsClass(rclsid, &clsid);
+#endif
 
     if (FAILED(hr = com_get_class_object(&clsid, cls_context, NULL, &IID_IClassFactory, (void **)&factory)))
         return hr;
@@ -4024,9 +4078,21 @@ BOOL WINAPI CoIsOle1Class(REFCLSID clsid)
  */
 HRESULT WINAPI CoRegisterActivationFilter(IActivationFilter *filter)
 {
+#ifdef __LIBERNT__
+    IActivationFilter *previous;
+
+    TRACE("%p.\n", filter);
+
+    if (!filter)
+        return E_INVALIDARG;
+
+    previous = InterlockedCompareExchangePointer((void **)&activation_filter, filter, NULL);
+    return !previous || previous == filter ? S_OK : CO_E_NOT_SUPPORTED;
+#else
     FIXME("%p stub\n", filter);
 
     return E_NOTIMPL;
+#endif
 }
 
 static void com_cleanup_tlsdata(void)

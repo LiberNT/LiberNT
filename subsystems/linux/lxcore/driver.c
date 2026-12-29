@@ -643,6 +643,7 @@ LxIoctlCreateProcess(
     PLX_PROCESS Process = NULL;
     PLX_THREAD Thread = NULL;
     PLX_INSTANCE Instance = NULL;
+    PLX_CLIENT Client;
     UNICODE_STRING RootNt;
     HANDLE ProcessHandle = NULL, ThreadHandle = NULL, UserHandle = NULL;
     PEPROCESS EProcess = NULL;
@@ -725,14 +726,23 @@ LxIoctlCreateProcess(
         KeSetEvent(&LxInstanceCreateLock, IO_NO_INCREMENT, FALSE);
         return STATUS_NOT_FOUND;
     }
+    Status = LxClientCapture(&Client);
+    if (!NT_SUCCESS(Status))
+    {
+        KeSetEvent(&LxInstanceCreateLock, IO_NO_INCREMENT, FALSE);
+        if (Instance != NULL)
+            LxInstanceDereference(Instance);
+        return Status;
+    }
     New = (Instance == NULL);
     if (New)
-        Instance = LxInstanceCreate(&RootNt, (In->Flags & LX_CREATE_BOOT) != 0);
+        Instance = LxInstanceCreate(&RootNt, (In->Flags & LX_CREATE_BOOT) != 0, Client);
     if (Instance != NULL)
     {
         Status = LxInteropBind(Instance, In, New, &Session);
         if (!NT_SUCCESS(Status))
         {
+            LxClientRelease(Client);
             LxInstanceDereference(Instance);
             KeSetEvent(&LxInstanceCreateLock, IO_NO_INCREMENT, FALSE);
             return Status;
@@ -740,10 +750,14 @@ LxIoctlCreateProcess(
     }
     KeSetEvent(&LxInstanceCreateLock, IO_NO_INCREMENT, FALSE);
     if (Instance == NULL)
+    {
+        LxClientRelease(Client);
         return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     Request = LxAlloc(sizeof(*Request));
-    Process = LxProcessCreate(Instance);
+    Process = LxProcessCreate(Instance, Client);
+    LxClientRelease(Client);
     LxInstanceDereference(Instance);
     if (Process != NULL)
         Process->Trace = (In->Flags & LX_CREATE_TRACE_ALL) ? 2 : ((In->Flags & LX_CREATE_TRACE) ? 1 : 0);
@@ -972,7 +986,7 @@ LxUserModeHelper(
     Request->ArgCount = ArgCount;
     Request->Env = LxPackStrings(Envp, EnvCount, &Request->EnvLength);
     Request->EnvCount = EnvCount;
-    Process = LxProcessCreate(Instance);
+    Process = LxProcessCreate(Instance, LxCurrentClient());
     if (Process != NULL)
         Process->Cwd = LxStrDup("/");
     if ((Request->FileName == NULL) || (Request->Args == NULL) || (Request->Env == NULL) || (Process == NULL) ||

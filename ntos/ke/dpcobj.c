@@ -673,14 +673,15 @@ KeIsExecutingDpc(VOID)
 
 /*
  * Says whether this processor has something better to do than carry on with
- * the current routine: a DPC waiting, or a thread of higher priority ready.
+ * the current routine: a DPC waiting, a thread chosen to run next, or the end
+ * of the current thread's turn. A ready thread that has not been chosen gets
+ * nothing from a yield, so it does not count.
  */
 LOGICAL
 NTAPI
 KeShouldYieldProcessor(VOID)
 {
     PKPRCB Prcb = KeGetCurrentPrcb();
-    PKTHREAD Thread;
 
     if (Prcb->DpcData[DPC_NORMAL].DpcQueueDepth != 0)
         return TRUE;
@@ -688,14 +689,7 @@ KeShouldYieldProcessor(VOID)
     if (Prcb->NextThread != NULL)
         return TRUE;
 
-    if (Prcb->QuantumEnd)
-        return TRUE;
-
-    Thread = Prcb->CurrentThread;
-    if (Thread == NULL)
-        return FALSE;
-
-    return (Prcb->ReadySummary >> Thread->Priority) != 0;
+    return Prcb->QuantumEnd != 0;
 }
 
 /*
