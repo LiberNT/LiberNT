@@ -23,6 +23,8 @@ extern "C" {
 #define APPX_VALUE_DESCRIPTION L"Description"
 #define APPX_VALUE_LOGO L"Logo"
 #define APPX_VALUE_MANIFEST_HASH L"ManifestHash"
+/* Only the packages whose files the service extracted, and deletes with their last user, have this value */
+#define APPX_VALUE_BLOCK_MAP_HASH L"BlockMapHash"
 #define APPX_VALUE_INSTALL_TIME L"InstallTime"
 
 #define APPX_KEY_APPLICATIONS L"Applications"
@@ -37,6 +39,7 @@ extern "C" {
 /* Long enough for a full name and for the text of any SID */
 #define APPX_INDEX_NAME_SIZE 192
 #define APPX_PATH_SIZE 32768
+#define APPX_BLOCK_MAP_HASH_SIZE 32
 
 typedef struct _APPX_NAME_LIST
 {
@@ -53,6 +56,7 @@ LONG AppxIndexCurrentUser(_Out_writes_(APPX_INDEX_NAME_SIZE) PWSTR Sid);
 BOOL AppxIndexHasUser(_In_ PCWSTR Sid, _In_ PCWSTR FullName);
 LONG AppxIndexReadString(_In_ PCWSTR FullName, _In_ PCWSTR Value, _Outptr_ PWSTR *Data);
 LONG AppxIndexReadApplication(_In_ PCWSTR FullName, _In_ PCWSTR Id, _In_ PCWSTR Value, _Outptr_ PWSTR *Data);
+LONG AppxIndexReadBlockMapHash(_In_ PCWSTR FullName, _Out_writes_(APPX_BLOCK_MAP_HASH_SIZE) PBYTE Hash);
 LONG AppxIndexReadInstallTime(_In_ PCWSTR Sid, _In_ PCWSTR FullName, _Out_ PULONGLONG Time);
 DWORD AppxIndexReadState(_In_ PCWSTR Root, _In_opt_ PCWSTR Sid, _In_ PCWSTR FullName);
 

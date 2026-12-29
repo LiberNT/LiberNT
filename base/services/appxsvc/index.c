@@ -143,7 +143,7 @@ DeleteKeys(
     }
 }
 
-/* The entry stops being ready before its values go away */
+/* The entry stops being ready before its files and its values go away */
 static
 LONG
 DeleteEntry(
@@ -152,6 +152,7 @@ DeleteEntry(
     _In_ PCWSTR FullName)
 {
     WCHAR Parent[ARRAYSIZE(APPX_INDEX_PACKAGES) + APPX_INDEX_NAME_SIZE];
+    BYTE Hash[APPX_BLOCK_MAP_HASH_SIZE];
     LONG Error;
     HKEY Key;
 
@@ -164,6 +165,14 @@ DeleteEntry(
     RegCloseKey(Key);
     if (Error != ERROR_SUCCESS)
         return Error;
+
+    /* The entry stays while its folder does, so that recovery tries again */
+    if (!Sid && AppxIndexReadBlockMapHash(FullName, Hash) != ERROR_FILE_NOT_FOUND)
+    {
+        Error = AppxStageRemove(FullName);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+    }
 
     if (FAILED(StringCchPrintfW(Parent, ARRAYSIZE(Parent), L"%s%s%s", Root, Sid ? L"\\" : L"", Sid ? Sid : L"")))
         return ERROR_INVALID_PARAMETER;
@@ -216,6 +225,11 @@ AppxIndexStage(
     HKEY Key;
 
     assert(AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, Entry->FullName) != APPX_STATE_READY);
+    /* Nothing is inherited from an entry that recovery could not remove. Its hash would say that the service owns the
+       folder of an unpacked package. */
+    Error = DeleteEntry(APPX_INDEX_PACKAGES, NULL, Entry->FullName);
+    if (Error != ERROR_SUCCESS)
+        return Error;
     Error = OpenEntry(APPX_INDEX_PACKAGES, NULL, Entry->FullName, TRUE, &Key);
     if (Error != ERROR_SUCCESS)
         return Error;
@@ -236,6 +250,15 @@ AppxIndexStage(
         Error = RegSetValueExW(Key, APPX_VALUE_MANIFEST_HASH, 0, REG_BINARY, Entry->ManifestHash, sizeof(Entry->ManifestHash));
     if (Error == ERROR_SUCCESS)
         Error = WriteApplications(Key, Manifest);
+    if (Error == ERROR_SUCCESS && Entry->BlockMapHash)
+    {
+        /* The entry has to be on the disk before the folder, for recovery to know that the folder is to be deleted */
+        Error = RegSetValueExW(Key, APPX_VALUE_BLOCK_MAP_HASH, 0, REG_BINARY, Entry->BlockMapHash, APPX_BLOCK_MAP_HASH_SIZE);
+        if (Error == ERROR_SUCCESS)
+            Error = RegFlushKey(Key);
+        if (Error == ERROR_SUCCESS)
+            Error = AppxStageCommit(Entry->StagedFolder, Entry->FullName);
+    }
     if (Error == ERROR_SUCCESS)
         Error = SetState(Key, APPX_STATE_READY);
     RegCloseKey(Key);
@@ -284,24 +307,38 @@ AppxIndexRegister(
     return Error;
 }
 
+/* Files are deleted when no user is found, so an entry that cannot be read is an error */
 static
 LONG
 HasAnyUser(
     _In_ PCWSTR FullName,
     _Out_ PBOOL Found)
 {
+    DWORD State, Type, Size;
     PAPPX_NAME_LIST Users;
     ULONG Index;
     LONG Error;
+    HKEY Key;
 
     *Found = FALSE;
     Error = AppxIndexListKeys(APPX_INDEX_USERS, &Users);
     if (Error != ERROR_SUCCESS)
         return Error;
-    for (Index = 0; Index < Users->Count && !*Found; Index++)
-        *Found = AppxIndexReadState(APPX_INDEX_USERS, Users->Names[Index], FullName) == APPX_STATE_READY;
+    for (Index = 0; Index < Users->Count && !*Found && Error == ERROR_SUCCESS; Index++)
+    {
+        Error = OpenEntry(APPX_INDEX_USERS, Users->Names[Index], FullName, FALSE, &Key);
+        if (Error == ERROR_SUCCESS)
+        {
+            Size = sizeof(State);
+            Error = RegQueryValueExW(Key, APPX_VALUE_STATE, NULL, &Type, (PBYTE)&State, &Size);
+            RegCloseKey(Key);
+            *Found = Error == ERROR_SUCCESS && Type == REG_DWORD && State == APPX_STATE_READY;
+        }
+        if (Error == ERROR_FILE_NOT_FOUND)
+            Error = ERROR_SUCCESS;
+    }
     AppxIndexFree(Users);
-    return ERROR_SUCCESS;
+    return Error;
 }
 
 /* The user loses the package first; the package itself goes with its last user */
@@ -329,17 +366,20 @@ AppxIndexUpdate(
     _In_opt_ PCWSTR OldFullName,
     _In_ ULONGLONG InstallTime)
 {
+    /* Another user can have the same package already */
+    const BOOL Shared = Entry->BlockMapHash && AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, Entry->FullName) == APPX_STATE_READY;
     LONG Error;
 
     assert(!OldFullName || (AppxNameSameSlot(OldFullName, Entry->FullName) &&
                             AppxNameVersion(OldFullName) <= AppxNameVersion(Entry->FullName)));
-    Error = AppxIndexStage(Entry);
+    Error = Shared ? ERROR_SUCCESS : AppxIndexStage(Entry);
     if (Error != ERROR_SUCCESS)
         return Error;
     Error = AppxIndexRegister(Sid, Entry->FullName, InstallTime);
     if (Error != ERROR_SUCCESS)
     {
-        DeleteEntry(APPX_INDEX_PACKAGES, NULL, Entry->FullName);
+        if (!Shared)
+            DeleteEntry(APPX_INDEX_PACKAGES, NULL, Entry->FullName);
         return Error;
     }
     /* The update is committed here: readers prefer the new version and recovery removes an old one that stays */
@@ -384,7 +424,8 @@ RecoverUser(
     return Result;
 }
 
-/* Removes what an interrupted deployment left; an entry that cannot be removed stays invisible to readers */
+/* Removes what an interrupted deployment left. An entry that cannot be removed stays invisible to readers, and one
+   file that a user keeps open must not stop the deployments of other packages. */
 LONG
 AppxIndexRecover(VOID)
 {
@@ -410,10 +451,13 @@ AppxIndexRecover(VOID)
     for (Index = 0; Index < List->Count; Index++)
     {
         Error = HasAnyUser(List->Names[Index], &Found);
-        if (Error == ERROR_SUCCESS && !Found)
-            Error = DeleteEntry(APPX_INDEX_PACKAGES, NULL, List->Names[Index]);
         if (Error != ERROR_SUCCESS)
+        {
             Result = Error;
+            continue;
+        }
+        if (!Found)
+            DeleteEntry(APPX_INDEX_PACKAGES, NULL, List->Names[Index]);
     }
     AppxIndexFree(List);
     return Result;

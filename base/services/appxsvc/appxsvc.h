@@ -17,6 +17,7 @@
 #include <objbase.h>
 #include <strsafe.h>
 #include <appxindex.h>
+#include "stage.h"
 
 #define APPX_MANIFEST_MAX_SIZE (16 * 1024 * 1024)
 #define APPX_HASH_SIZE 32
@@ -90,6 +91,9 @@ typedef struct _APPX_INDEX_ENTRY
     PCWSTR Path;
     const APPX_MANIFEST *Manifest;
     BYTE ManifestHash[APPX_HASH_SIZE];
+    /* Both NULL for a package that is registered from the folder of a developer */
+    const BYTE *BlockMapHash;
+    PCWSTR StagedFolder;
 } APPX_INDEX_ENTRY, *PAPPX_INDEX_ENTRY;
 
 /* manifest.c */
@@ -111,6 +115,7 @@ BOOL AppxIndexSameManifest(_In_ PCWSTR FullName, _In_reads_(APPX_HASH_SIZE) cons
 /* Held shared by a launch, so that the package cannot change before its process exists */
 extern SRWLOCK AppxDeploymentLock;
 HRESULT AppxDeployRegister(_In_ HANDLE Token, _In_ PCWSTR ManifestPath, _In_ DWORD Options, _Out_ HRESULT *Detail, _Outptr_result_maybenull_ PWSTR *Text);
+HRESULT AppxDeployAdd(_In_ HANDLE Token, _In_ PCWSTR PackagePath, _In_ DWORD Options, _Out_ HRESULT *Detail, _Outptr_result_maybenull_ PWSTR *Text);
 HRESULT AppxDeployRemove(_In_ HANDLE Token, _In_ PCWSTR FullName, _In_ DWORD Options, _Out_ HRESULT *Detail, _Outptr_result_maybenull_ PWSTR *Text);
 
 HRESULT LastErrorResult(VOID);

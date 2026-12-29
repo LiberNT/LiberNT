@@ -84,6 +84,28 @@ AppxRpcRegister(
 
 HRESULT
 __stdcall
+AppxRpcAdd(
+    handle_t Binding,
+    const WCHAR *PackagePath,
+    DWORD Options,
+    HRESULT *Detail,
+    WCHAR **Text)
+{
+    HANDLE Token;
+    HRESULT hr;
+
+    *Text = NULL;
+    hr = wcslen(PackagePath) > APPX_PATH_LIMIT ? E_INVALIDARG : OpenCallerToken(Binding, &Token);
+    *Detail = hr;
+    if (FAILED(hr))
+        return hr;
+    hr = AppxDeployAdd(Token, PackagePath, Options, Detail, Text);
+    CloseHandle(Token);
+    return hr;
+}
+
+HRESULT
+__stdcall
 AppxRpcRemove(
     handle_t Binding,
     const WCHAR *FullName,

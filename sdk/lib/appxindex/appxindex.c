@@ -375,6 +375,26 @@ AppxIndexReadString(
     return Error;
 }
 
+/* ERROR_FILE_NOT_FOUND for a package that is registered from the folder of a developer */
+LONG
+AppxIndexReadBlockMapHash(
+    _In_ PCWSTR FullName,
+    _Out_writes_(APPX_BLOCK_MAP_HASH_SIZE) PBYTE Hash)
+{
+    DWORD Type = REG_NONE, Size = APPX_BLOCK_MAP_HASH_SIZE;
+    LONG Error;
+    HKEY Key;
+
+    Error = OpenIndexKey(APPX_INDEX_PACKAGES, NULL, FullName, &Key);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    Error = RegQueryValueExW(Key, APPX_VALUE_BLOCK_MAP_HASH, NULL, &Type, Hash, &Size);
+    RegCloseKey(Key);
+    if (Error == ERROR_SUCCESS && (Type != REG_BINARY || Size != APPX_BLOCK_MAP_HASH_SIZE))
+        Error = ERROR_INVALID_DATA;
+    return Error;
+}
+
 LONG
 AppxIndexReadApplication(
     _In_ PCWSTR FullName,
