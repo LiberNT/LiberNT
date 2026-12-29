@@ -45,6 +45,7 @@ extern void func_CreateSymbolicLinkDevMode(void);
 extern void func_VerifyPackageNames(void);
 extern void func_VirtualUnlock(void);
 extern void func_SataDiskAddress(void);
+extern void func_SmartIoctl(void);
 extern void func_ExportStubs(void);
 extern void func_DirectoryEntryUpdates(void);
 extern void func_Mailslot(void);
@@ -104,6 +105,7 @@ extern void func_JobCloseAssign(void);
 extern void func_ProcessIdToSessionId(void);
 extern void func_ProcessImageRename(void);
 extern void func_PipeRelisten(void);
+extern void func_PipeTransactMoreData(void);
 extern void func_PipeZeroLengthRead(void);
 extern void func_WaitNamedPipeName(void);
 extern void func_DefaultActCtx(void);
@@ -408,6 +410,7 @@ const struct test winetest_testlist[] =
     { "VerifyPackageNames", func_VerifyPackageNames },
     { "VirtualUnlock", func_VirtualUnlock },
     { "SataDiskAddress", func_SataDiskAddress },
+    { "SmartIoctl", func_SmartIoctl },
     { "Mailslot", func_Mailslot },
     { "DirectoryEntryUpdates", func_DirectoryEntryUpdates },
     { "Arm64ThreadContext",          func_Arm64ThreadContext },
@@ -467,6 +470,7 @@ const struct test winetest_testlist[] =
     { "ProcessIdToSessionId",        func_ProcessIdToSessionId },
     { "ProcessImageRename",          func_ProcessImageRename },
     { "PipeRelisten",                func_PipeRelisten },
+    { "PipeTransactMoreData",        func_PipeTransactMoreData },
     { "PipeZeroLengthRead",          func_PipeZeroLengthRead },
     { "WaitNamedPipeName",           func_WaitNamedPipeName },
     { "DefaultActCtx",               func_DefaultActCtx },

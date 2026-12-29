@@ -2682,8 +2682,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     }
     BOOL Frame = !Client && (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0;
     BOOL ShellGlass = !Client && DwmBackdropIsShellWindowGlass(Window);
-    BOOL Glass = ShellGlass;
-    BOOL Material = FALSE;
+    BOOL Material = !Client && !State.CapturingSnapshot && DwmBackdropIsKeyMaterial(Window);
+    DwmGpuBlurResult Blur = {};
+    assert(!Material || (!ShellGlass && !Frame));
     if (Frame)
     {
         RECTL Interior;
@@ -2721,7 +2722,14 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         Data.Flags[1] = 1.0f;
         Data.Extra[0] = min(Window->BackdropOpacity, 255u) / 255.0f;
     }
-    BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Premultiplied || ShellGlass;
+    if (Material)
+    {
+        if (!DwmBackdropKeyMaterial(Window, OriginX, OriginY, Data, &Blur))
+            return FALSE;
+        Material = Blur.Texture != NULL;
+    }
+    BOOL Glass = ShellGlass || Material;
+    BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Premultiplied || Glass;
     BOOL HasSourceCrop = !Client && (Window->SourceX != 0 || Window->SourceY != 0 ||
                                      (Window->BaseWidth != 0 && (LONG)Window->BaseWidth != Window->cx) ||
                                      (Window->BaseHeight != 0 && (LONG)Window->BaseHeight != Window->cy));
@@ -2741,9 +2749,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         TexelsX = Window->DxDrawWidth;
         TexelsY = Window->DxDrawHeight;
     }
-    BOOL Exact = Data.Flags[2] == 0 && Width > 0 && Height > 0 &&
+    BOOL Exact = Data.Flags[2] == 0 && Width > 0 && Height > 0 && !Material &&
                  TexelsX == (ULONGLONG)Width && TexelsY == (ULONGLONG)Height;
-    ID3D11ShaderResourceView *Backdrop = NULL;
+    ID3D11ShaderResourceView *Backdrop = Material ? Blur.Texture->View : NULL;
     BOOL Opaque = Alpha == 1.0f && Window->AnimFlags == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 && !Frame &&
                   !Premultiplied && !Glass && PlainVariant(DwmShaderWindow, Data) == DwmShaderWindowPlain;
     /* The content of a frame window is opaque: only its frame blends. */
@@ -2854,7 +2862,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     if (!Client && Window->BaseClientWidth > 0 && Window->BaseClientHeight > 0 &&
         Window->ClientWidth > 0 && Window->ClientHeight > 0 &&
         Window->BaseWidth > 0 && Window->BaseHeight > 0 &&
-        Window->cx > 0 && Window->cy > 0)
+        Window->cx > 0 && Window->cy > 0 &&
+        !(Material && (LONG)Window->BaseClientWidth == Window->ClientWidth &&
+          (LONG)Window->BaseClientHeight == Window->ClientHeight))
     {
         auto ClientEdge = [](LONGLONG Origin, LONG Edge, LONG Size, LONG ScaledSize) -> LONG
         {
@@ -3628,7 +3638,7 @@ DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
     for (ULONG Index = 0; Index < ARRAYSIZE(State.Surfaces); ++Index)
     {
         Surface *Slot = &State.Surfaces[Index];
-        if (Slot->Image.Resource != NULL &&
+        if ((Slot->Image.Resource != NULL || Slot->SharedSource != NULL) &&
             !DwmGpuSceneHasSurface(Windows, Count, Slot->SurfaceId, Slot->Client))
         {
             Slot->Reset();
@@ -3788,7 +3798,7 @@ OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
         (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_SHAPED)) ||
         (Window->BlurFlags & DWM_BLUR_ENABLE) ||
         ((Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) != 0) ||
-        DwmBackdropIsShellWindowGlass(Window) ||
+        DwmBackdropIsShellWindowGlass(Window) || DwmBackdropIsKeyMaterial(Window) ||
         !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Owner) ||
         !DwmGpuDamageBounds(Rect, State.Width, State.Height, Owner.Left, Owner.Top,
                             Owner.Left + Owner.Width, Owner.Top + Owner.Height))
@@ -4275,7 +4285,8 @@ DrawExistingWindowLayers(const DWM_WIN *Window, LONG OriginX, LONG OriginY,
 static BOOL
 FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
                        Texture &Out, BOOL UseExistingSurfacesOnly, BOOL ChromeOnly = FALSE,
-                       Texture *ReadClient = NULL, LONG SceneX = 0, LONG SceneY = 0, BOOL ReadVisuals = FALSE)
+                       Texture *ReadClient = NULL, LONG SceneX = 0, LONG SceneY = 0, BOOL ReadVisuals = FALSE,
+                       ULONG Children = 0)
 {
     if (!State.Active || Window == NULL || Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
@@ -4330,7 +4341,9 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     Flat.LayerFlags &= ~DWM_LWA_ALPHA;
     LONG OrgX = Flat.x;
     LONG OrgY = Flat.y;
-    const DWM_WIN Whole = Flat;
+    DWM_WIN Whole = Flat;
+    if (ReadVisuals)
+        Whole.LayerFlags &= ~DWM_WINDOW_HAS_CHILD_LAYERS;
 
     if (ChromeOnly)
     {
@@ -4387,7 +4400,20 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     if (Ok)
         Ok = DwmChromeRenderExtendedButtons(&Flat, OrgX, OrgY);
     if (Ok && (!ChromeOnly || ReadVisuals))
-        Ok = DwmD3dVisualTree(&Whole, FALSE, OrgX, OrgY) && DwmD3dVisualTree(&Whole, TRUE, OrgX, OrgY);
+        Ok = DwmD3dVisualTree(&Whole, FALSE, OrgX, OrgY);
+    for (ULONG Index = 1; Ok && Index <= Children; ++Index)
+    {
+        DWM_WIN Child = Window[Index];
+
+        /* The backing already holds a frame without an update */
+        if (Child.DxUpdateId == 0 || (!ReadVisuals && (Child.LayerFlags & DWM_WINDOW_DX_FLIP)))
+            continue;
+        Child.AnimFlags = 0;
+        Child.LayerFlags &= ~DWM_LWA_ALPHA;
+        Ok = DrawClientLayer(&Child, OrgX, OrgY, NULL);
+    }
+    if (Ok && (!ChromeOnly || ReadVisuals))
+        Ok = DwmD3dVisualTree(&Whole, TRUE, OrgX, OrgY);
     if (Ok)
         Ok = DwmChromeRenderWindow(&Flat, OrgX, OrgY);
 
@@ -4404,6 +4430,22 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     return Ok;
 }
 
+/* FALSE when the frame is not ready yet; a frame that cannot be imported is NULL */
+static BOOL
+ImportForRead(const DWM_WIN *Window, Texture **Client)
+{
+    MissedPublication *Missed = &State.Missed[Window->SurfaceId % DWM_MAX_SURFACES][TRUE], KeptMissed = *Missed;
+    BOOL KeptPending = State.PixelsPending, Late;
+
+    State.PixelsPending = FALSE;
+    *Client = Import(Window, TRUE);
+    Late = State.PixelsPending;
+    State.PixelsPending = KeptPending;
+    if (*Client == NULL)
+        *Missed = KeptMissed;
+    return !Late;
+}
+
 BOOL
 DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content, LONG OriginX, LONG OriginY)
 {
@@ -4417,20 +4459,27 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content,
     Copy.Request = Request;
     if (Window && (Content != 0 || (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION)) && State.Active && FinishGpuReads())
     {
-        MissedPublication *Missed = &State.Missed[Window->SurfaceId % DWM_MAX_SURFACES][TRUE], KeptMissed = *Missed;
-        BOOL KeptPending = State.PixelsPending;
+        Texture *Client = NULL, *Child;
+        ULONG Children = 0;
 
-        State.PixelsPending = FALSE;
-        Texture *Client = ReadClient ? Import(Window, TRUE) : NULL;
-        BOOL Late = State.PixelsPending;
-        State.PixelsPending = KeptPending;
-        if (ReadClient && Client == NULL)
-            *Missed = KeptMissed;
-        if (Late)
+        if (ReadClient && !ImportForRead(Window, &Client))
             return FALSE;
+        if ((ReadVisuals || (Content & DWM_READ_CHILDREN)) && (Window->LayerFlags & DWM_WINDOW_HAS_CHILD_LAYERS))
+        {
+            do
+            {
+                ++Children;
+                if ((ReadVisuals || !(Window[Children].LayerFlags & DWM_WINDOW_DX_FLIP)) &&
+                    !ImportForRead(&Window[Children], &Child))
+                {
+                    return FALSE;
+                }
+            } while (!(Window[Children].LayerFlags & DWM_WINDOW_LAST_CHILD_LAYER));
+        }
         State.NextConstants = State.ConstantsHead;
         if ((!ReadClient || Client != NULL) &&
-            FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY, ReadVisuals))
+            FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY, ReadVisuals,
+                                   Children))
         {
             Image.Resource->GetDesc(&Desc);
             Desc.Usage = D3D11_USAGE_STAGING;
@@ -5187,6 +5236,8 @@ BOOL
 DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY)
 {
     if (!State.Active || Window == NULL || Window->WindowHandle == 0)
+        return TRUE;
+    if (Window->LayerFlags & (Topmost ? DWM_WINDOW_HAS_CHILD_LAYERS : DWM_WINDOW_LAST_CHILD_LAYER))
         return TRUE;
     if (!DwmVisualTreeHasTarget(Window->WindowHandle, Topmost))
         return TRUE;

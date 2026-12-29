@@ -113,6 +113,7 @@ BEGIN
     IDS_SM2_UNPIN "スタートからピン留めを外す"
     IDS_SM2_MOVELEFT "左へ移動"
     IDS_SM2_MOVERIGHT "右へ移動"
+    IDS_SM2_UNINSTALL "アンインストール"
     IDS_SM2_SEARCH "プログラムとファイルの検索"
     IDS_SM2_APPS "アプリ"
     IDS_SM2_RECENTFILES "最近使ったファイル"

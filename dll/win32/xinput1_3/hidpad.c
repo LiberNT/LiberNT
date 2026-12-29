@@ -24,6 +24,7 @@
 #define HIDPAD_PID_START_DELAY 0xA7
 #define HIDPAD_ACTUATORS 4
 #define HIDPAD_BOTH_MOTORS 3
+#define HIDPAD_ALL_MOTORS 15
 
 #define HIDPAD_REQUIRED_BUTTONS \
     (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_X | XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_LEFT_SHOULDER | \
@@ -215,6 +216,7 @@ HidPadFindRumble(
     free(Values);
 }
 
+/* Fails with ERROR_NOT_SUPPORTED when the layout is unknown, with another error when it may succeed later */
 BOOL
 HidPadInitialize(
     _Out_ PHIDPAD Pad,
@@ -235,6 +237,13 @@ HidPadInitialize(
     {
         Values = calloc(ValueCount, sizeof(*Values));
         Buttons = calloc(ButtonCount, sizeof(*Buttons));
+        if (!Values || !Buttons)
+        {
+            free(Values);
+            free(Buttons);
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
     }
     if (Values && Buttons && HidP_GetValueCaps(HidP_Input, Values, &ValueCount, Preparsed) == HIDP_STATUS_SUCCESS &&
         HidP_GetButtonCaps(HidP_Input, Buttons, &ButtonCount, Preparsed) == HIDP_STATUS_SUCCESS)
@@ -258,7 +267,10 @@ HidPadInitialize(
     free(Values);
     free(Buttons);
     if (!Pad->Active)
+    {
+        SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
+    }
 
     HidPadFindRumble(Pad, Preparsed, Caps);
     Capabilities->Type = XINPUT_DEVTYPE_GAMEPAD;
@@ -406,6 +418,7 @@ HidPadBuildRumble(
     _In_ const HIDPAD *Pad,
     _In_ PHIDP_PREPARSED_DATA Preparsed,
     _In_ const XINPUT_VIBRATION *Vibration,
+    _In_opt_ const HIDPAD_TRIGGERS *Triggers,
     _Out_writes_bytes_(Length) PCHAR Report,
     _In_ ULONG Length)
 {
@@ -417,10 +430,16 @@ HidPadBuildRumble(
     if (!Pad->Active || !Pad->Rumble)
         return FALSE;
     /* The first two actuators sit in the triggers, which XInput cannot address */
+    if (Triggers)
+    {
+        Levels[0] = (CHAR)(Pad->Magnitude.Minimum + HidPadScale(&Motor, Triggers->Left, Range));
+        Levels[1] = (CHAR)(Pad->Magnitude.Minimum + HidPadScale(&Motor, Triggers->Right, Range));
+    }
     Levels[2] = (CHAR)(Pad->Magnitude.Minimum + HidPadScale(&Motor, Vibration->wLeftMotorSpeed, Range));
     Levels[3] = (CHAR)(Pad->Magnitude.Minimum + HidPadScale(&Motor, Vibration->wRightMotorSpeed, Range));
     if (HidP_InitializeReportForID(HidP_Output, Pad->Magnitude.ReportId, Preparsed, Report, Length) != HIDP_STATUS_SUCCESS ||
-        HidP_SetUsageValue(HidP_Output, HID_USAGE_PAGE_PID, 0, HIDPAD_PID_ENABLE_ACTUATORS, HIDPAD_BOTH_MOTORS, Preparsed, Report, Length) != HIDP_STATUS_SUCCESS ||
+        HidP_SetUsageValue(HidP_Output, HID_USAGE_PAGE_PID, 0, HIDPAD_PID_ENABLE_ACTUATORS,
+                           Triggers ? HIDPAD_ALL_MOTORS : HIDPAD_BOTH_MOTORS, Preparsed, Report, Length) != HIDP_STATUS_SUCCESS ||
         HidP_SetUsageValueArray(HidP_Output, HID_USAGE_PAGE_PID, 0, HIDPAD_PID_MAGNITUDE, Levels, sizeof(Levels), Preparsed, Report, Length) != HIDP_STATUS_SUCCESS)
     {
         return FALSE;

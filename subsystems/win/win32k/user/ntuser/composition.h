@@ -85,6 +85,7 @@ typedef struct _WND_REDIRECT
     LUID      DxAdapterLuid;
     ULONGLONG DxWindow;      /* HWND whose client owns the shared allocation */
     PEPROCESS DxProcess;     /* process that presented it; compared only */
+    PWND      DxTopWnd;      /* top-level window of a child frame; compared only */
     LONG      DxClientX;     /* source client origin in top-level backing    */
     LONG      DxClientY;
     ULONG     DxDrawWidth;
@@ -147,9 +148,15 @@ NTSTATUS IntCompositionDwmGetFrame(_In_ PVOID pUser);
 NTSTATUS IntCompositionDwmFlush(VOID);
 NTSTATUS IntCompositionDwmChrome(_In_ PVOID Buffer);
 VOID IntCompositionDropChrome(_In_ PWND Wnd);
+typedef struct _DWM_SHOWN_FRAMES
+{
+    ULONGLONG UpdateId;    /* frame of the window itself, 0 when the picture does not show it */
+    ULONGLONG ChildStamp;  /* frames of its child windows, 0 when the picture shows none */
+} DWM_SHOWN_FRAMES, *PDWM_SHOWN_FRAMES;
+
 PSURFACE IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_ const RECTL *Area,
                                   _In_ BOOL FullContent, _Out_ PSURFACE *Backing,
-                                  _Out_opt_ PULONGLONG FrameUpdateId);
+                                  _Out_opt_ PDWM_SHOWN_FRAMES Frames);
 BOOL IntCompositionHasNoRedirectionBitmap(_In_ PWND TopWnd);
 VOID IntCompositionMergeFrameEx(_In_ HDC Dest, _In_opt_ const RECTL *Bounds, _In_ BOOLEAN NewClip);
 VOID IntCompositionMergeFrame(_In_ HDC Dest);
@@ -211,6 +218,7 @@ BOOL IntCompositionIsGLWindow(_In_opt_ PWND Wnd);
  * co_WinPosSetWindowPos). */
 VOID IntCompositionOnWindowCreate(_In_ PWND Wnd);
 VOID IntCompositionOnWindowDestroy(_In_ PWND Wnd);
+VOID IntCompositionOnParentChange(_In_ PWND Wnd);
 VOID IntCompositionOnWindowHide(_In_ PWND Wnd);
 VOID IntCompositionOnWindowResize(_In_ PWND Wnd);
 

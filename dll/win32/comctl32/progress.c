@@ -756,6 +756,15 @@ static LRESULT WINAPI ProgressWindowProc(HWND hwnd, UINT message,
             PROGRESS_UpdateMarquee (infoPtr);
         return 0;
 
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
+    case WM_STYLECHANGED:
+        if (wParam != (WPARAM)GWL_STYLE)
+            return DefWindowProcW(hwnd, message, wParam, lParam);
+        infoPtr->CurVal = infoPtr->MinVal;
+        InvalidateRect(hwnd, NULL, TRUE);
+        return 0;
+#endif
+
     case WM_THEMECHANGED:
         return PROGRESS_ThemeChanged (hwnd);
 

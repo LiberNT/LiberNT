@@ -12,6 +12,7 @@ list(APPEND SOURCE
     spapisup/infsupp.c
     account.c
     alongside.c
+    bootstorage.c
     diskinfo.c
     diskpage.c
     filesec.c
@@ -40,7 +41,7 @@ set_module_type(libernt win32gui UNICODE ANYHOST)
 target_sources(libernt PRIVATE $<TARGET_OBJECTS:loadconfig_system32>)
 target_link_libraries(libernt uuid tzlib volresize libwimcore)
 add_delay_importlibs(libernt setuplib shell32 uxtheme)
-add_importlibs(libernt advapi32 gdi32 user32 comctl32 dwmapi shlwapi setupapi ole32 oleaut32 version bcrypt msvcrt kernel32 ntdll)
+add_importlibs(libernt advapi32 cfgmgr32 gdi32 user32 comctl32 dwmapi shlwapi setupapi ole32 oleaut32 version bcrypt msvcrt kernel32 ntdll)
 add_cd_file(TARGET libernt DESTINATION reactos NO_CAB FOR bootcd livecd)
 add_cd_file(TARGET libernt DESTINATION ${ARCH} FOR preinstall)
 add_cd_file(TARGET libernt DESTINATION root NO_CAB NAME_ON_CD setup.exe FOR bootcd)

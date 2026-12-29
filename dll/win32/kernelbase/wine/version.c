@@ -1759,6 +1759,7 @@ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetPackageFamilyName( HANDLE process, UINT32
 #endif
 }
 
+#ifndef __LIBERNT__
 /***********************************************************************
  *         GetPackagesByPackageFamily   (kernelbase.@)
  */
@@ -1787,6 +1788,7 @@ LONG WINAPI GetPackagePathByFullName(const WCHAR *name, UINT32 *len, WCHAR *path
 
     return APPMODEL_ERROR_NO_PACKAGE;
 }
+#endif
 
 static const struct
 {

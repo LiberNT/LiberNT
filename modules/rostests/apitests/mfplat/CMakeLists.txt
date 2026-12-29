@@ -1,6 +1,6 @@
 
-add_executable(mfplat_apitest AacEncoder.c ByteStreamClose.c D3D12Surface.c DxgiSurfaceLength.c EngineEvents.c MediaBufferWrapper.c PluginControl.c StreamOwnership.c testlist.c)
+add_executable(mfplat_apitest AacEncoder.c ByteStreamClose.c D3D12Surface.c DxgiSurfaceLength.c EngineEvents.c MediaBufferWrapper.c PluginControl.c ResolverFailure.c StreamOwnership.c testlist.c)
 set_module_type(mfplat_apitest win32cui)
-target_link_libraries(mfplat_apitest uuid mfuuid wmcodecdspuuid)
+target_link_libraries(mfplat_apitest uuid mfuuid wmcodecdspuuid ${PSEH_LIB})
 add_importlibs(mfplat_apitest mfplat d3d11 dxgi rtworkq ole32 oleaut32 advapi32 msvcrt kernel32)
 add_rostests_file(TARGET mfplat_apitest)

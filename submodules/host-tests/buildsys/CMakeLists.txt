@@ -95,3 +95,11 @@ if(GIT_FOUND)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/version_from_tag.cmake
         WORKING_DIRECTORY ${REACTOS_HOST_SOURCE_ROOT})
 endif()
+
+add_test(NAME buildsys.utf8_manifest_read
+    COMMAND ${CMAKE_COMMAND}
+            -DPACK_SCRIPT=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/pack_rosprofiler_symbols.cmake
+            -DFORMAT_SCRIPT=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/format_ram_partition.cmake
+            -DCC=${CMAKE_C_COMPILER}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/utf8-manifest-read
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/utf8_manifest_read.cmake)

@@ -23,8 +23,9 @@
 #pragma once
 
 #define DWM_FRAME_MAGIC   0x384d5744u
-#define DWM_MAX_WINDOWS    256
-#define DWM_MAX_SURFACES   512          /* every DWM_WIN SurfaceId is below */
+#define DWM_MAX_TOP_LEVEL_WINDOWS 256
+#define DWM_MAX_WINDOWS    2048
+#define DWM_MAX_SURFACES   2304         /* every DWM_WIN SurfaceId is below */
 
 /* NtUserCallOneParam routine numbers of the DWM entry points (must match
  * win32ss/include/ntuser.h, which owns the routine numbering). */
@@ -52,6 +53,7 @@ typedef struct _DWM_CHROME_COPY
 
 #define DWM_READ_CLIENT  0x00000001u /* the client's DirectX or OpenGL frame */
 #define DWM_READ_VISUALS 0x00000002u /* the DirectComposition visuals */
+#define DWM_READ_CHILDREN 0x00000004u /* the frames of child windows that are not from a flip chain */
 
 #define DWM_DCOMP_TARGET_NORMAL  0x00000001u
 #define DWM_DCOMP_TARGET_TOPMOST 0x00000002u
@@ -160,6 +162,10 @@ typedef struct _CDD_PRESENT_SOURCE
 /* Kernel-only: a ULONG, zero when the source left the desktop and its outputs turn off, nonzero when it rejoins */
 #define IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP \
     CTL_CODE(FILE_DEVICE_VIDEO, 0x92d, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* Kernel-only: a ULONG, zero when the source was taken off the desktop, by whichever session. A request to switch a source on
+ * holds even when it fails, so whoever gives the source up asks here first and switches it off again */
+#define IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP \
+    CTL_CODE(FILE_DEVICE_VIDEO, 0x92e, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #pragma pack(push, 4)
 
 /* Kernel-only CDD readback. Destination is a caller-owned kernel bitmap,
@@ -294,6 +300,9 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_LWA_ALPHA    0x00000002u
 
 /* Compositor-owned attributes carried in the unused high LayerFlags bits. */
+#define DWM_WINDOW_HAS_CHILD_LAYERS 0x00200000u /* its topmost composition target is drawn with the last child */
+#define DWM_WINDOW_LAST_CHILD_LAYER 0x00400000u
+#define DWM_WINDOW_DX_FLIP     0x00040000u /* the frame is not part of the window for GDI */
 #define DWM_WINDOW_SHAPED      0x00800000u /* shown only inside ShapeRectCount rectangles */
 #define DWM_WINDOW_FRAME_ALPHA 0x01000000u
 #define DWM_WINDOW_DX_SCANOUT  0x02000000u /* see DWM_DX_PUBLISH_SCANOUT */
@@ -795,6 +804,7 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_SURFACE_PLACE      10u
 #define DWM_DX_SURFACE_UPDATE_GDI 11u
 #define DWM_DX_SURFACE_IDLE       12u
+#define DWM_DX_SURFACE_RESERVE    13u /* fails when a child window can get no surface */
 
 #define DWM_DX_REDIRECTION_GDI_SURFACE 0x00000010u
 #define DWM_DX_ISSUE_GDI_SYSTEM_MEMORY 0x00000020u

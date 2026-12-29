@@ -17,6 +17,7 @@ set(COMPAT_RUNTIME_MODULES
     amstream
     apphelp
     appxalluserstore
+    appxdeploymentclient
     atl
     atlthunk
     audioses

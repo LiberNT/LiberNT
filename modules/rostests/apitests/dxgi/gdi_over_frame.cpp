@@ -583,6 +583,167 @@ static void TestKind(const char *Name, DWORD ExStyle, DWORD Style, BOOL IsChild,
     Settle();
 }
 
+/* A window whose drawing covered its frame gets a parent, and shows its next frame there */
+static void TestParentAfterDrawing(void)
+{
+    const BOOL NoTransition = TRUE;
+    DXGI_SWAP_CHAIN_DESC1 Desc = {};
+    HWND Parent;
+    HRESULT Hr;
+    HDC Dc;
+
+    trace("window that gets a parent after GDI drawing\n");
+    Flip = FALSE;
+    KeepBackground = TRUE;
+    Parent = CreateWindowExW(WS_EX_TOPMOST, L"GdiOverFrame", L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                             100, 100, 300, 300, NULL, NULL, NULL, NULL);
+    Top = Window = CreateWindowExW(WS_EX_TOPMOST, L"GdiOverFrame", L"", WS_POPUP, 420, 100, 200, 200, NULL, NULL, NULL, NULL);
+    SetAttribute(Parent, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
+    SetAttribute(Window, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
+    ShowWindow(Parent, SW_SHOWNA);
+    ShowWindow(Window, SW_SHOWNA);
+    UpdateWindow(Parent);
+    UpdateWindow(Window);
+    Settle();
+    Desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    Desc.BufferCount = 1;
+    Desc.SampleDesc.Count = 1;
+    Desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    Hr = Factory->CreateSwapChainForHwnd(Device, Window, &Desc, NULL, NULL, &Chain);
+    ok(Hr == S_OK, "CreateSwapChainForHwnd returned %#lx\n", Hr);
+    if (Chain)
+    {
+        Restore();
+        Check("before the parent", "GGGGGGGG");
+        Dc = GetDC(Window);
+        FillRed(Dc, 0, 0, 200, 200);
+        ReleaseDC(Window, Dc);
+        Check("FillRect before the parent", "RRRRRRRR");
+        SetWindowLongW(Window, GWL_STYLE, WS_CHILD | WS_VISIBLE);
+        ok(SetParent(Window, Parent) != NULL, "SetParent failed, error %lu\n", GetLastError());
+        SetWindowPos(Window, NULL, 20, 20, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        CheckMark("with a parent", FALSE);
+        Present(Blue);
+        Check("present with a parent", "BBBBBBBB");
+        Present(Green);
+        Check("second present with a parent", "GGGGGGGG");
+        Chain->Release();
+        Chain = NULL;
+    }
+    Context->ClearState();
+    Context->Flush();
+    DestroyWindow(Window);
+    DestroyWindow(Parent);
+    Settle();
+}
+
+static void CheckChildFrame(const char *Name, COLORREF Expected)
+{
+    POINT Point = {115, 25};
+    HDC Screen = GetDC(NULL);
+    COLORREF Color;
+
+    Settle();
+    ClientToScreen(Window, &Point);
+    Color = GetPixel(Screen, Point.x, Point.y);
+    ok(Color == Expected, "%s: the screen shows %06lx for the child, expected %06lx\n", Name, Color, Expected);
+    ReleaseDC(NULL, Screen);
+}
+
+/* The window and its child both have a frame, and GDI draws over one of them */
+static void TestBesideChildFrame(void)
+{
+    const BOOL NoTransition = TRUE;
+    DXGI_SWAP_CHAIN_DESC1 Desc = {};
+    IDXGISwapChain1 *Chains[2] = {};
+    HWND Child, Other = NULL;
+    HRESULT Hr;
+    HDC Dc;
+
+    trace("window with a child frame\n");
+    Flip = FALSE;
+    KeepBackground = TRUE;
+    Top = Window = CreateWindowExW(WS_EX_TOPMOST, L"GdiOverFrame", L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                                   100, 100, 300, 300, NULL, NULL, NULL, NULL);
+    SetAttribute(Top, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
+    Child = CreateWindowExW(0, L"GdiOverFrame", L"", WS_CHILD | WS_VISIBLE, 100, 10, 30, 30, Top, NULL, NULL, NULL);
+    ShowWindow(Top, SW_SHOW);
+    UpdateWindow(Top);
+    Settle();
+    Desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    Desc.BufferCount = 1;
+    Desc.SampleDesc.Count = 1;
+    Desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    Hr = Factory->CreateSwapChainForHwnd(Device, Top, &Desc, NULL, NULL, &Chains[0]);
+    ok(Hr == S_OK, "CreateSwapChainForHwnd returned %#lx for the window\n", Hr);
+    Hr = Factory->CreateSwapChainForHwnd(Device, Child, &Desc, NULL, NULL, &Chains[1]);
+    ok(Hr == S_OK, "CreateSwapChainForHwnd returned %#lx for the child\n", Hr);
+    if (Chains[0] && Chains[1])
+    {
+        Dc = GetDC(Top);
+        Chain = Chains[1];
+        Present(Blue);
+        Chain = Chains[0];
+        Restore();
+        Check("two frames", "GGGGGGGG");
+        CheckChildFrame("two frames", Blue);
+        FillRed(Dc, 50, 50, 100, 100);
+        Check("FillRect beside a child frame", "GRRRRGGG");
+        CheckChildFrame("FillRect beside a child frame", Blue);
+        Chain = Chains[1];
+        Present(White);
+        Chain = Chains[0];
+        Check("present of the child after FillRect", "GRRRRGGG");
+        CheckChildFrame("present of the child after FillRect", White);
+        Restore();
+        Check("present after FillRect beside a child frame", "GGGGGGGG");
+        CheckChildFrame("present after FillRect beside a child frame", White);
+        FillRed(Dc, 0, 0, 200, 200);
+        Check("FillRect around a child frame", "RRRRRRRR");
+        CheckChildFrame("FillRect around a child frame", White);
+        ReleaseDC(Top, Dc);
+        Restore();
+        Dc = GetDC(Child);
+        FillRed(Dc, 0, 0, 30, 30);
+        Check("FillRect over the child frame", "GGGGGGGG");
+        CheckChildFrame("FillRect over the child frame", Red);
+        Restore();
+        Check("present of the window after FillRect over the child", "GGGGGGGG");
+        CheckChildFrame("present of the window after FillRect over the child", Red);
+        Chain = Chains[1];
+        Present(Blue);
+        Chain = Chains[0];
+        Check("present of the child after FillRect over it", "GGGGGGGG");
+        CheckChildFrame("present of the child after FillRect over it", Blue);
+        FillRed(Dc, 0, 0, 30, 30);
+        ReleaseDC(Child, Dc);
+        CheckChildFrame("second FillRect over the child frame", Red);
+        Other = CreateWindowExW(WS_EX_TOPMOST, L"GdiOverFrame", L"", WS_POPUP | WS_CLIPCHILDREN,
+                                420, 100, 200, 200, NULL, NULL, NULL, NULL);
+        SetAttribute(Other, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
+        ShowWindow(Other, SW_SHOWNA);
+        ok(SetParent(Child, Other) == Top, "SetParent returned another window, error %lu\n", GetLastError());
+        Chain = Chains[1];
+        Present(White);
+        Chain = Chains[0];
+        Window = Other;
+        CheckChildFrame("present of the child in another window", White);
+        Window = Top;
+    }
+    for (UINT Index = 0; Index < ARRAYSIZE(Chains); ++Index)
+    {
+        if (Chains[Index])
+            Chains[Index]->Release();
+    }
+    Chain = NULL;
+    Context->ClearState();
+    Context->Flush();
+    if (Other)
+        DestroyWindow(Other);
+    DestroyWindow(Top);
+    Settle();
+}
+
 START_TEST(gdi_over_frame)
 {
     HMODULE Dwm = LoadLibraryW(L"dwmapi.dll"), Runtime = LoadLibraryW(L"d3d11.dll"), Image = LoadLibraryW(L"msimg32.dll");
@@ -614,6 +775,8 @@ START_TEST(gdi_over_frame)
         TestKind("child window", 0, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, TRUE, DXGI_SWAP_EFFECT_DISCARD);
         TestKind("layered window", WS_EX_LAYERED, WS_POPUP, FALSE, DXGI_SWAP_EFFECT_DISCARD);
         TestKind("flip window", 0, WS_OVERLAPPEDWINDOW, FALSE, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL);
+        TestParentAfterDrawing();
+        TestBesideChildFrame();
         UnregisterClassW(L"GdiOverFrame", NULL);
     }
     if (Adapter)

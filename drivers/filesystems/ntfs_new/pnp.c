@@ -83,6 +83,7 @@ NtfsMarkVolumeRemoved(
     IoReleaseVpbSpinLock(OldIrql);
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
+    ExWaitForRundownProtectionRelease(&VolCB->ShutdownFlushes);
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
     NtfsReleaseMetadata(VolCB);

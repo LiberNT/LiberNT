@@ -42,6 +42,28 @@ class PackRosprofilerSymbolsTests(unittest.TestCase):
             self.assertEqual(manifest.read_text(), expected)
             self.assertFalse((output_dir / 'stale.pdb').exists())
 
+    def test_utf8_and_semicolon_preinstall_paths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            utf8_dir = Path(temp) / '文档' / '测试'
+            utf8_dir.mkdir(parents=True)
+            payload_a = utf8_dir / 'payload.bin'
+            payload_b = utf8_dir / 'part;one.bin'
+            payload_a.write_bytes(b'A' * 8192)
+            payload_b.write_bytes(b'B' * 4096)
+
+            output_dir = Path(temp) / 'symbols'
+            preinstall_list = Path(temp) / 'preinstall.txt'
+            preinstall_list.write_text(
+                f'reactos/system32/a.bin={payload_a}\r\n'
+                f'\r\n'
+                f'reactos/system32/b;1.bin={payload_b}\n',
+                encoding='utf-8',
+            )
+            result = self.run_script(output_dir, preinstall_list)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest_text = (output_dir / 'rosprofiler-symbols.txt').read_text(encoding='utf-8')
+            self.assertIn('estimated_base_payload_bytes=12288\n', manifest_text)
+
 
 if __name__ == '__main__':
     unittest.main()
