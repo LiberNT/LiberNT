@@ -834,7 +834,7 @@ TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
     CComPtr<IShellItem> RootItem;
     CRecordingDropTarget Target;
     NMTREEVIEWW Notify = {};
-    INPUT Press = {}, Move = {};
+    INPUT Press = {};
     MSG Msg;
     WCHAR LongDir[MAX_PATH];
     RECT rc = { 0, 0, 300, 200 };
@@ -931,12 +931,8 @@ TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
     }
     if (Ready)
     {
-        Move.type = INPUT_MOUSE;
-        Move.mi.dx = 1;
-        Move.mi.dy = 1;
-        Move.mi.dwFlags = MOUSEEVENTF_MOVE;
-        Ready = SendInput(1, &Move, sizeof(Move)) == 1;
-        ok(Ready, "SendInput failed: %lu\n", GetLastError());
+        Ready = SetCursorPos(Point.x + 10, Point.y + 10);
+        ok(Ready, "SetCursorPos failed: %lu\n", GetLastError());
     }
     if (!Ready)
     {

@@ -137,13 +137,11 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 }
 
 static BOOL
-SendMouse(DWORD Flags, LONG dx, LONG dy)
+SendMouse(DWORD Flags)
 {
     INPUT Input = {};
 
     Input.type = INPUT_MOUSE;
-    Input.mi.dx = dx;
-    Input.mi.dy = dy;
     Input.mi.dwFlags = Flags;
     return SendInput(1, &Input, sizeof(Input)) == 1;
 }
@@ -176,7 +174,7 @@ TestDrag(HWND Window, IDataObject *DataObject, IDropSource *DropSource)
     if (Ready)
     {
         s_ButtonDownSeen = FALSE;
-        Ready = SendMouse(MOUSEEVENTF_LEFTDOWN, 0, 0);
+        Ready = SendMouse(MOUSEEVENTF_LEFTDOWN);
         ok(Ready, "SendInput failed: %lu\n", GetLastError());
         Target.m_ButtonDown = Ready;
     }
@@ -192,8 +190,8 @@ TestDrag(HWND Window, IDataObject *DataObject, IDropSource *DropSource)
     }
     if (Ready)
     {
-        Ready = SendMouse(MOUSEEVENTF_MOVE, 1, 1);
-        ok(Ready, "SendInput failed: %lu\n", GetLastError());
+        Ready = SetCursorPos(Point.x + 10, Point.y + 10);
+        ok(Ready, "SetCursorPos failed: %lu\n", GetLastError());
     }
     if (!Ready)
     {
