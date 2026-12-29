@@ -1417,7 +1417,7 @@ IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue)
     }
     Old = (PUSER_MESSAGE_QUEUE)InterlockedExchangePointer((PVOID*)&pdo->ActiveMessageQueue, NewQueue);
     gpqForegroundPrev = Old;
-    if (Old != NewQueue)
+    if (NewQueue && Old != NewQueue)
         IntGetSysCursorInfo()->bClipped = FALSE;
     OldActive = Old ? Old->spwndActive : NULL;
     NewActive = NewQueue ? NewQueue->spwndActive : NULL;
