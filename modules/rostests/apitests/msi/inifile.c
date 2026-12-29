@@ -39,6 +39,7 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('new3', 'new.ini', 'NEWDIR', 'second', 'one', 'value', 1, 'ini')",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('note', 'note.ini', 'TARGETDIR', 'first', 'one', 'value', 0, 'ini')",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('key', 'key.ini', 'TARGETDIR', 'first', 'one', 'value', 0, 'ini')",
+    L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('empty', 'empty.ini', 'TARGETDIR', 'first', 'one', 'value', 0, 'ini')",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('section', 'section.ini', 'TARGETDIR', 'first', 'one', 'value', 0, 'ini')",
     L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('old', 'old.ini', 'TARGETDIR', 'first', 'one', 'value', 0, 'ini')",
     L"CREATE TABLE `RemoveIniFile` (`RemoveIniFile` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `DirProperty` CHAR(72), `Section` CHAR(96) NOT NULL LOCALIZABLE, `Key` CHAR(128) NOT NULL LOCALIZABLE, `Value` CHAR(255) LOCALIZABLE, `Action` SHORT NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `RemoveIniFile`)",
@@ -161,7 +162,7 @@ START_TEST(inifile)
 {
     static const PCWSTR Files[] =
     {
-        L"parent\\new\\new.ini", L"note.ini", L"key.ini", L"section.ini", L"old.ini", L"last.ini", L"other.ini", L"package.msi"
+        L"parent\\new\\new.ini", L"note.ini", L"key.ini", L"empty.ini", L"section.ini", L"old.ini", L"last.ini", L"other.ini", L"package.msi"
     };
     static const PCWSTR Folders[] = { L"parent\\new", L"parent", L"" };
     WCHAR Package[MAX_PATH];
@@ -175,7 +176,8 @@ START_TEST(inifile)
     ok(CreatePackage(Package), "Cannot create the package\n");
     Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
     MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
-    ok(WriteText(L"key.ini", "[first]\r\nkept=1\r\n") && WriteText(L"section.ini", "[empty]\r\n") &&
+    ok(WriteText(L"key.ini", "[first]\r\nkept=1\r\n") && WriteText(L"empty.ini", "[first]\r\nkept=1\r\none=\r\n") &&
+       WriteText(L"section.ini", "[empty]\r\n") &&
        WriteText(L"old.ini", "[first]\r\none=1\r\n") && WriteText(L"last.ini", "[first]\r\none=" LONG_VALUE LONG_VALUE LONG_VALUE "\r\n") &&
        WriteText(L"other.ini", "[first]\r\none=1\r\n[last]\r\nkept=1\r\n"),
        "Cannot create the files\n");
@@ -184,6 +186,8 @@ START_TEST(inifile)
     CheckText("failed", L"parent\\new\\new.ini", NULL);
     CheckText("failed", L"note.ini", NULL);
     CheckText("failed", L"key.ini", "[first]\r\nkept=1\r\n");
+    /* Windows Installer does not put an empty value back */
+    CheckText("failed", L"empty.ini", "[first]\r\nkept=1\r\n");
     CheckText("failed", L"section.ini", "[empty]\r\n");
     CheckText("failed", L"old.ini", "[first]\r\none=1\r\n");
     CheckText("failed", L"last.ini", "[first]\r\none=" LONG_VALUE LONG_VALUE LONG_VALUE "\r\n");
