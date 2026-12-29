@@ -5099,7 +5099,7 @@ static DWORD get_estimated_size(MSIPACKAGE *package, HKEY hkey)
 {
     WIN32_FILE_ATTRIBUTE_DATA data;
     DWORD previous = 0, len = sizeof(previous);
-    ULONGLONG size = 0;
+    ULONGLONG size = 0, added = 0, file_size;
     MSIFILE *file;
 
     LIST_FOR_EACH_ENTRY(file, &package->files, MSIFILE, entry)
@@ -5109,13 +5109,17 @@ static DWORD get_estimated_size(MSIPACKAGE *package, HKEY hkey)
 
         if (state == INSTALLSTATE_UNKNOWN)
             state = comp->Installed;
-        if (comp->Enabled && state == INSTALLSTATE_LOCAL)
-            size += ((ULONGLONG)(DWORD)file->FileSize + 4095) & ~4095ull;
+        if (!comp->Enabled || state != INSTALLSTATE_LOCAL)
+            continue;
+        file_size = ((ULONGLONG)(DWORD)file->FileSize + 4095) & ~4095ull;
+        size += file_size;
+        if (comp->ComponentId && comp->Installed != INSTALLSTATE_LOCAL)
+            added += file_size;
     }
-    if (size <= 16384 && GetFileAttributesExW(package->localfile, GetFileExInfoStandard, &data))
-        size += (((ULONGLONG)data.nFileSizeHigh << 32) + data.nFileSizeLow + 4095) & ~4095ull;
     RegGetValueW(hkey, NULL, L"EstimatedSize", RRF_RT_REG_DWORD, NULL, &previous, &len);
-    return max(previous, size / 1024);
+    if (!previous && size <= 16384 && GetFileAttributesExW(package->localfile, GetFileExInfoStandard, &data))
+        size += (((ULONGLONG)data.nFileSizeHigh << 32) + data.nFileSizeLow + 4095) & ~4095ull;
+    return max(previous + added / 1024, size / 1024);
 }
 #endif
 

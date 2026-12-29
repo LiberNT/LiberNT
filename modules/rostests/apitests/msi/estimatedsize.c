@@ -34,15 +34,18 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('main', '{1D7B3E58-94C2-4A6F-8E05-B2F6C1A7D901}', 'INSTALLDIR', 0, '', 'main')",
     L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('extra', '{1D7B3E58-94C2-4A6F-8E05-B2F6C1A7D902}', 'INSTALLDIR', 0, '', 'extra')",
     L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('never', '{1D7B3E58-94C2-4A6F-8E05-B2F6C1A7D903}', 'INSTALLDIR', 0, '0', 'never')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('noid', '', 'INSTALLDIR', 0, '', 'noid')",
     L"CREATE TABLE `FeatureComponents` (`Feature_` CHAR(38) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Feature_`, `Component_`)",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'main')",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'never')",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('extra', 'extra')",
+    L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'noid')",
     L"CREATE TABLE `File` (`File` CHAR(72) NOT NULL, `Component_` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `FileSize` LONG NOT NULL, `Version` CHAR(72), `Language` CHAR(20), `Attributes` SHORT, `Sequence` LONG NOT NULL PRIMARY KEY `File`)",
     L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('extra', 'extra', 'extra.txt', 512000, '', '', 8192, 2)",
-    L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('never', 'never', 'never.txt', 2048000, '', '', 8192, 3)",
+    L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('noid', 'noid', 'noid.txt', 4096, '', '', 8192, 3)",
+    L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('never', 'never', 'never.txt', 2048000, '', '', 8192, 4)",
     L"CREATE TABLE `Media` (`DiskId` SHORT NOT NULL, `LastSequence` LONG NOT NULL, `DiskPrompt` CHAR(64), `Cabinet` CHAR(255), `VolumeLabel` CHAR(32), `Source` CHAR(72) PRIMARY KEY `DiskId`)",
-    L"INSERT INTO `Media` (`DiskId`, `LastSequence`, `DiskPrompt`, `Cabinet`, `VolumeLabel`, `Source`) VALUES (1, 3, '', '', 'DISK1', '')",
+    L"INSERT INTO `Media` (`DiskId`, `LastSequence`, `DiskPrompt`, `Cabinet`, `VolumeLabel`, `Source`) VALUES (1, 4, '', '', 'DISK1', '')",
     L"CREATE TABLE `Binary` (`Name` CHAR(72) NOT NULL, `Data` OBJECT NOT NULL PRIMARY KEY `Name`)",
     L"CREATE TABLE `InstallExecuteSequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT PRIMARY KEY `Action`)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostInitialize', 100)",
@@ -134,7 +137,7 @@ CreatePackage(DWORD FileSize, DWORD StreamSize)
     return Result;
 }
 
-static void
+static DWORD
 CheckSize(PCSTR Step, DWORD Minimum, DWORD Maximum)
 {
     DWORD Value = 0, Size = sizeof(Value);
@@ -144,11 +147,12 @@ CheckSize(PCSTR Step, DWORD Minimum, DWORD Maximum)
                          L"EstimatedSize", RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6432KEY, NULL, &Value, &Size);
     ok(Error == ERROR_SUCCESS, "%s: no size, error %ld\n", Step, Error);
     ok(Value >= Minimum && Value <= Maximum, "%s: %lu KB, expected %lu to %lu\n", Step, Value, Minimum, Maximum);
+    return Value;
 }
 
 START_TEST(estimatedsize)
 {
-    static const PCWSTR Names[] = { L"main.txt", L"extra.txt", L"stream.bin" };
+    static const PCWSTR Names[] = { L"main.txt", L"extra.txt", L"noid.txt", L"stream.bin" };
     WIN32_FILE_ATTRIBUTE_DATA Data;
     WCHAR Path[MAX_PATH];
     INSTALLUILEVEL Level;
@@ -159,27 +163,40 @@ START_TEST(estimatedsize)
     StringCchPrintfW(SourceDir, _countof(SourceDir), L"%lsmsi_estimatedsize", Path);
     StringCchPrintfW(Package, _countof(Package), L"%ls\\estimatedsize.msi", SourceDir);
     CreateDirectoryW(SourceDir, NULL);
-    ok(PutSource(L"main.txt", 100, Path) && PutSource(L"extra.txt", 512000, Path), "Cannot create %ls\n", Path);
+    ok(PutSource(L"main.txt", 4097, Path) && PutSource(L"extra.txt", 512000, Path) &&
+       PutSource(L"noid.txt", 4096, Path), "Cannot create %ls\n", Path);
     Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
 
     MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
 
-    ok(CreatePackage(4097, 100000), "Cannot create the package\n");
+    ok(CreatePackage(4097, 1024000), "Cannot create the package\n");
     ok(GetFileAttributesExW(Package, GetFileExInfoStandard, &Data), "No package\n");
     Size = (Data.nFileSizeLow + 4095) / 4096 * 4;
     ok_int(MsiInstallProductW(Package, L""), ERROR_SUCCESS);
-    CheckSize("small file", Size + 8, Size + 8);
+    CheckSize("small file", Size + 12, Size + 12);
+    ok_int(MsiConfigureFeatureW(PRODUCT_CODE, L"extra", INSTALLSTATE_LOCAL), ERROR_SUCCESS);
+    Size = CheckSize("small file, feature added", Size + 450, Size + 550);
+    ok_int(MsiReinstallProductW(PRODUCT_CODE, REINSTALLMODE_FILEREPLACE | REINSTALLMODE_MACHINEDATA | REINSTALLMODE_USERDATA), ERROR_SUCCESS);
+    CheckSize("small file, repaired", Size, Size);
+    ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
+
+    ok_int(MsiInstallProductW(Package, L"ADDLOCAL=ALL"), ERROR_SUCCESS);
+    Size = CheckSize("all features", 450, 550);
+    ok_int(MsiConfigureFeatureW(PRODUCT_CODE, L"extra", INSTALLSTATE_ABSENT), ERROR_SUCCESS);
+    CheckSize("all features, feature removed", Size, Size);
     ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
 
     ok(CreatePackage(1024000, 1024000) && PutSource(L"main.txt", 1024000, Path), "Cannot create the package\n");
     ok_int(MsiInstallProductW(Package, L""), ERROR_SUCCESS);
-    CheckSize("large file", 900, 1000);
+    CheckSize("large file", 900, 1010);
     ok_int(MsiConfigureFeatureW(PRODUCT_CODE, L"extra", INSTALLSTATE_LOCAL), ERROR_SUCCESS);
-    CheckSize("feature added", 1400, 1500);
+    Size = CheckSize("feature added", 1400, 1510);
     ok_int(MsiReinstallProductW(PRODUCT_CODE, REINSTALLMODE_FILEREPLACE | REINSTALLMODE_MACHINEDATA | REINSTALLMODE_USERDATA), ERROR_SUCCESS);
-    CheckSize("repaired", 1400, 1500);
+    CheckSize("repaired", Size, Size);
     ok_int(MsiConfigureFeatureW(PRODUCT_CODE, L"extra", INSTALLSTATE_ABSENT), ERROR_SUCCESS);
-    CheckSize("feature removed", 1400, 1500);
+    CheckSize("feature removed", Size, Size);
+    ok_int(MsiConfigureFeatureW(PRODUCT_CODE, L"extra", INSTALLSTATE_LOCAL), ERROR_SUCCESS);
+    CheckSize("feature added again", 1850, 2010);
     ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
 
     MsiSetInternalUI(Level, NULL);
