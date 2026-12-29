@@ -15,8 +15,20 @@
 #include <libernt/drivers/acpitime.h>
 #include "drivers/acpi/acpitime/acpitime.c"
 
-static DEVICE_NODE RootNode, Nodes[3];
-static DEVICE_OBJECT Devices[3];
+static DEVICE_NODE RootNode, Nodes[7];
+static DEVICE_OBJECT Devices[7], PowerRoot;
+static ULONG NodeCount = 3;
+static ULONG HeldIndex;
+static BOOLEAN ChangePath;
+static enum { NoStackChange, StartAtQuery, StartAtWake, RemoveAtSet, RemoveAtWake, AttachAtQuery, AttachAtSet,
+              ReplaceAtSet, AttachAtWake, AttachAtPeer, FailGrowth } Change;
+static DEVICE_OBJECT Filter;
+static PDEVICE_OBJECT Filtered;
+static ULONG FilterCalls, Resized;
+static ULONG ErrorIndex, ErrorHits;
+static NTSTATUS DriverError;
+static BOOLEAN FailRoot, StopAfterRequest;
+ERESOURCE IopDeviceTreeResource;
 static ULONG Refusing;
 static POWER_ACTION Expected;
 static BOOLEAN CheckReasons;
@@ -107,7 +119,7 @@ static VOID StartShutdown(VOID)
         HOST_CHECK(PopShutdownSystem(PowerActionShutdownReset) == STATUS_SUCCESS);
 }
 
-static CHAR Steps[96];
+static CHAR Steps[160];
 
 static VOID Step(CHAR Device, CHAR What, ULONG State)
 {
@@ -124,13 +136,43 @@ NTSTATUS IopTraverseDeviceTree(PDEVICETREE_TRAVERSE_CONTEXT Context)
 {
     ULONG i;
 
-    for (i = 0; i < RTL_NUMBER_OF(Nodes); i++)
-        HOST_CHECK(Context->Action(&Nodes[i], Context->Context) == STATUS_SUCCESS);
+    if (Context->Action(&RootNode, Context->Context) == STATUS_UNSUCCESSFUL)
+        return STATUS_SUCCESS;
+    for (i = 0; i < NodeCount; i++)
+    {
+        NTSTATUS Status = Context->Action(&Nodes[i], Context->Context);
+        if (Status == STATUS_UNSUCCESSFUL)
+            break;
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
     return STATUS_SUCCESS;
 }
 
-PDEVICE_OBJECT NTAPI IoGetAttachedDeviceReference(PDEVICE_OBJECT DeviceObject) { ObReferenceObject(DeviceObject); return DeviceObject; }
-NTSTATUS NTAPI IopGetSystemPowerDeviceObject(PDEVICE_OBJECT *DeviceObject) { *DeviceObject = NULL; return STATUS_NO_SUCH_DEVICE; }
+PDEVICE_OBJECT NTAPI IoGetAttachedDeviceReference(PDEVICE_OBJECT DeviceObject)
+{
+    if (Filtered && Filtered == DeviceObject)
+        DeviceObject = &Filter;
+    ObReferenceObject(DeviceObject);
+    return DeviceObject;
+}
+
+NTSTATUS NTAPI IopGetSystemPowerDeviceObject(PDEVICE_OBJECT *DeviceObject)
+{
+    *DeviceObject = RootNode.PhysicalDeviceObject;
+    return *DeviceObject ? STATUS_SUCCESS : STATUS_NO_SUCH_DEVICE;
+}
+
+NTSTATUS PopSendSetSystemPowerState(PDEVICE_OBJECT Device, SYSTEM_POWER_STATE State, POWER_ACTION Action, ULONG Context)
+{
+    HOST_CHECK(Device == &PowerRoot);
+    return STATUS_INSUFFICIENT_RESOURCES;
+}
+
+VOID NTAPI IoCleanupIrp(PIRP Irp)
+{
+    HOST_CHECK(!Held && !Irp->MdlAddress && !Irp->Tail.Overlay.IrpExtension);
+}
 
 static ULONG Policy = 1, Seconds[2], Clears, Sets, Disables, RefuseTimer;
 static BOOLEAN CancelDuringSleep, PassDeadline, AlarmOn, WaitPending, RefuseWait;
@@ -533,6 +575,8 @@ PIRP NTAPI IoAllocateIrp(CCHAR StackSize, BOOLEAN ChargeQuota)
         return WakeRequest;
     }
     HOST_CHECK(StackSize == 1 || StackSize == 3);
+    if (Filtered && StackSize == 3)
+        ++Resized;
     Irp = ExAllocatePoolWithTag(NonPagedPool, IoSizeOfIrp(StackSize), 'tseT');
     if (Irp)
         IoInitializeIrp(Irp, IoSizeOfIrp(StackSize), StackSize);
@@ -553,6 +597,16 @@ VOID NTAPI IoFreeIrp(PIRP Irp)
     }
 }
 
+static NTSTATUS DriverStatus(ULONG Index, BOOLEAN Query)
+{
+    if (DriverError && Index == ErrorIndex)
+    {
+        ++ErrorHits;
+        return DriverError;
+    }
+    return Query && (Refusing & (1u << Index)) ? STATUS_POWER_STATE_INVALID : STATUS_SUCCESS;
+}
+
 NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
     if (ShuttingDown && Phase != NoRace && !Waited)
@@ -569,9 +623,10 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
 
         HOST_CHECK(Object == &Context->Traverse->Event);
         HOST_CHECK(!KeReadStateEvent(Object));
-        CheckPower(Stack);
-        Held->IoStatus.Status = STATUS_SUCCESS;
-        HOST_CHECK(Stack->CompletionRoutine(&Devices[0], Held, Context) == STATUS_MORE_PROCESSING_REQUIRED);
+        if (CheckReasons)
+            CheckPower(Stack);
+        Held->IoStatus.Status = DriverStatus(HeldIndex, FALSE);
+        HOST_CHECK(Stack->CompletionRoutine(&Devices[HeldIndex], Held, Context) == STATUS_MORE_PROCESSING_REQUIRED);
         Held = NULL;
     }
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && !Timeout && !Alertable);
@@ -594,7 +649,51 @@ static NTSTATUS SystemRequest(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         CompleteWait(STATUS_INVALID_DEVICE_STATE);
         return STATUS_INVALID_DEVICE_STATE;
     }
-    Index = (ULONG)(DeviceObject - Devices);
+    HOST_CHECK(!IopDeviceTreeResource.ActiveCount);
+    if (DeviceObject == &PowerRoot)
+    {
+        HOST_CHECK(!Held && !Query && Stack->MinorFunction == IRP_MN_SET_POWER);
+        HOST_CHECK(Stack->Parameters.Power.ShutdownType == PowerActionShutdownOff);
+        HOST_CHECK(Stack->Parameters.Power.State.SystemState == PowerSystemShutdown);
+        HOST_CHECK(Stack->Parameters.Power.SystemPowerStateContext.CurrentSystemState == PowerSystemWorking);
+        Step('R', 's', 5);
+        Irp->IoStatus.Status = FailRoot ? STATUS_DEVICE_BUSY : DriverStatus(NodeCount, FALSE);
+        HOST_CHECK(Stack->CompletionRoutine(DeviceObject, Irp, Stack->Context) == STATUS_MORE_PROCESSING_REQUIRED);
+        return STATUS_SUCCESS;
+    }
+    if (DeviceObject == &Filter)
+    {
+        HOST_CHECK(Filtered && Irp->StackCount >= Filter.StackSize);
+        ++FilterCalls;
+        Index = (ULONG)(Filtered - Devices);
+    }
+    else
+    {
+        Index = (ULONG)(DeviceObject - Devices);
+        HOST_CHECK(DeviceObject != Filtered);
+    }
+    if (Change != NoStackChange)
+    {
+        if (Query && Index == 5 && Change == StartAtQuery)
+            Nodes[6].State = DeviceNodeStarted;
+        if (Query && Index == 5 && Change == AttachAtQuery)
+            Filtered = &Devices[1];
+        if (Query && Index == 0 && Change == AttachAtQuery)
+            HOST_CHECK(Resized == 1);
+        if (Query && Index == 0 && Change == AttachAtPeer)
+            Filtered = &Devices[1];
+        if (!Query && Index == 5 && Stack->Parameters.Power.State.SystemState == PowerSystemSleeping3)
+        {
+            if (Change == RemoveAtSet)
+                Nodes[6].State = DeviceNodeStopped;
+            if (Change == AttachAtSet || Change == ReplaceAtSet || Change == FailGrowth)
+            {
+                Filtered = &Devices[6];
+                if (Change == FailGrowth)
+                    HostPoolFailAfter = 0;
+            }
+        }
+    }
     if (Query && Index == 2 && ExpireAtQuery)
     {
         HostSetInterruptTime(30000001);
@@ -622,17 +721,35 @@ static NTSTATUS SystemRequest(PDEVICE_OBJECT DeviceObject, PIRP Irp)
                       (!Query && Phase == InWake && Stack->Parameters.Power.State.SystemState == PowerSystemWorking)))
         StartShutdown();
     Step((CHAR)('A' + Index), Query ? 'q' : 's', Stack->Parameters.Power.State.SystemState - PowerSystemWorking);
+    if (StopAfterRequest && Index == 3)
+        Nodes[Index].State = DeviceNodeStopped;
+    if (NodeCount == 7 && !Query)
+    {
+        BOOLEAN Up = Stack->Parameters.Power.State.SystemState == PowerSystemWorking;
+
+        if (Change == AttachAtWake && Up && Index == 6)
+            HOST_CHECK(Held && HeldIndex == 2);
+        else
+            HOST_CHECK(!Held);
+        if ((!Up && Index == 0) || (!ChangePath && (Index == 2 || Index == 3)))
+        {
+            Held = Irp;
+            HeldIndex = Index;
+            return STATUS_PENDING;
+        }
+    }
     if (CheckReasons && Index == 0)
     {
         if (Expected == PowerActionShutdown)
         {
             HOST_CHECK(!Held);
             Held = Irp;
+            HeldIndex = Index;
             return STATUS_PENDING;
         }
         CheckPower(Stack);
     }
-    Irp->IoStatus.Status = (Query && (Refusing & (1u << Index))) ? STATUS_POWER_STATE_INVALID : STATUS_SUCCESS;
+    Irp->IoStatus.Status = DriverStatus(Index, Query);
     HOST_CHECK(Stack->CompletionRoutine(DeviceObject, Irp, Stack->Context) == STATUS_MORE_PROCESSING_REQUIRED);
     if (CheckReasons && Index == 1 && Expected == PowerActionShutdownReset)
     {
@@ -650,6 +767,17 @@ static NTSTATUS NTAPI
 EnterSleep(PVOID Context, PENTER_STATE_SYSTEM_HANDLER Handler, PVOID System, LONG Count, volatile LONG *Number)
 {
     Previous = Expected == PowerActionHibernate ? PowerSystemHibernate : PowerSystemSleeping3;
+    if (Change == StartAtWake)
+        Nodes[6].State = DeviceNodeStarted;
+    if (Change == RemoveAtWake)
+        Nodes[6].State = DeviceNodeStopped;
+    if (Change == AttachAtWake)
+        Filtered = &Devices[6];
+    if (ChangePath)
+    {
+        Devices[3].Flags |= DO_POWER_PAGABLE;
+        Devices[6].Flags &= ~DO_POWER_PAGABLE;
+    }
     if (Phase == Asleep || Phase == Cancelled || Phase == EntryFailed)
         StartShutdown();
     if (Phase == Cancelled || Phase == EntryFailed)
@@ -722,6 +850,183 @@ static VOID TestReason(POWER_ACTION Action)
     CheckReasons = FALSE;
 }
 
+#define ASK_TREE "Fq3 Dq3 Eq3 Cq3 Gq3 Aq3 Bq3 "
+#define DOWN_TREE "Fs3 Es3 Gs3 As3 Ds3 Cs3 Bs3 Is3 Zz3 Is0 "
+#define UP_TREE "Bs0 Cs0 Ds0 As0 Gs0 Es0 Fs0"
+#define OFF_TREE "Fs5 Es5 Gs5 As5 Ds5 Cs5 Bs5 Rs5"
+#define OFF_SERIAL "Fs5 Ds5 Es5 Cs5 Gs5 As5 Bs5 Rs5"
+
+static VOID TestDriverErrors(VOID)
+{
+    static const NTSTATUS Errors[] = {STATUS_NOT_IMPLEMENTED, STATUS_INVALID_DEVICE_REQUEST, STATUS_UNSUCCESSFUL, STATUS_DEVICE_BUSY};
+    ULONG i, Pass;
+
+    for (i = 0; i < RTL_NUMBER_OF(Errors); ++i)
+    {
+        DriverError = Errors[i];
+        for (ErrorIndex = 0; ErrorIndex <= NodeCount; ++ErrorIndex)
+        {
+            if (ErrorIndex < NodeCount)
+            {
+                ErrorHits = 0;
+                Sleep3(0, 0, ASK_TREE UP_TREE " " DOWN_TREE UP_TREE);
+                HOST_CHECK(ErrorHits == 4);
+            }
+            RootNode.PhysicalDeviceObject = &PowerRoot;
+            Expected = PowerActionShutdownOff;
+            for (Pass = 0; Pass < 2; ++Pass)
+            {
+                ErrorHits = 0;
+                Steps[0] = 0;
+                HostPoolFailAfter = Pass ? 0 : -1;
+                HOST_CHECK(PopShutdownSendDevices(Expected) == DriverError);
+                HOST_CHECK_MSG(!strcmp(Steps, Pass ? OFF_SERIAL : OFF_TREE), "driver %u: %s", (unsigned)ErrorIndex, Steps);
+                HOST_CHECK(ErrorHits == 1 && !Held && HostPoolFailAfter == -1);
+            }
+            if (ErrorIndex == 5)
+            {
+                FailRoot = TRUE;
+                Steps[0] = 0;
+                HOST_CHECK(PopShutdownSendDevices(Expected) == DriverError);
+                HOST_CHECK(!strcmp(Steps, OFF_TREE));
+                FailRoot = FALSE;
+            }
+            RootNode.PhysicalDeviceObject = NULL;
+        }
+    }
+    DriverError = STATUS_SUCCESS;
+}
+
+static VOID TestStackChanges(VOID)
+{
+    for (Change = StartAtQuery; Change <= FailGrowth; ++Change)
+    {
+        Filter.StackSize = Change == ReplaceAtSet ? 1 : 3;
+        Filter.Flags = Change == AttachAtWake ? 0 : DO_POWER_PAGABLE;
+        FilterCalls = Resized = 0;
+        if (Change == StartAtQuery || Change == StartAtWake)
+            Nodes[6].State = DeviceNodeStopped;
+        if (Change == StartAtQuery)
+            Sleep3(0, 0, "Fq3 Dq3 Eq3 Cq3 Aq3 Bq3 " DOWN_TREE UP_TREE);
+        else if (Change == StartAtWake)
+            Sleep3(0, 0, "Fq3 Dq3 Eq3 Cq3 Aq3 Bq3 Fs3 Es3 As3 Ds3 Cs3 Bs3 Is3 Zz3 Is0 Bs0 Cs0 Ds0 As0 Es0 Fs0");
+        else if (Change == RemoveAtSet)
+            Sleep3(0, 0, ASK_TREE "Fs3 Es3 As3 Ds3 Cs3 Bs3 Is3 Zz3 Is0 Bs0 Cs0 Ds0 As0 Es0 Fs0");
+        else if (Change == RemoveAtWake)
+            Sleep3(0, 0, ASK_TREE DOWN_TREE "Bs0 Cs0 Ds0 As0 Es0 Fs0");
+        else if (Change == AttachAtWake)
+            Sleep3(0, 0, ASK_TREE DOWN_TREE "Bs0 Cs0 Gs0 Ds0 As0 Es0 Fs0");
+        else
+            Sleep3(0, 0, ASK_TREE DOWN_TREE UP_TREE);
+        if (Change >= AttachAtQuery)
+        {
+            HOST_CHECK(Filtered != NULL);
+            if (Change == AttachAtQuery || Change == AttachAtPeer)
+                HOST_CHECK(FilterCalls == 3);
+            else
+                HOST_CHECK(FilterCalls == (Change == AttachAtWake ? 1 : 2));
+            HOST_CHECK(Resized == (Change == ReplaceAtSet ? 0 : Change == AttachAtQuery || Change == FailGrowth ? 2 : 1));
+        }
+        HOST_CHECK(HostPoolFailAfter == -1);
+        HostPoolFailAfter = -1;
+        Filtered = NULL;
+        Nodes[6].State = DeviceNodeStarted;
+    }
+    Change = NoStackChange;
+}
+
+static VOID TestPagingOrder(VOID)
+{
+    static const ULONG Parents[] = {0, 0, 2, 3, 3, 5, 2};
+    LONG References = HostObjectReferences;
+    ULONG Outstanding = HostPoolAllocations - HostPoolFrees;
+    ULONG Allocations;
+    ULONG i;
+
+    NodeCount = RTL_NUMBER_OF(Nodes);
+    for (i = 0; i < NodeCount; ++i)
+    {
+        PDEVICE_NODE Parent = Parents[i] ? &Nodes[Parents[i] - 1] : &RootNode;
+
+        Nodes[i].Parent = Parent;
+        Nodes[i].Level = Parent->Level + 1;
+        Nodes[i].PhysicalDeviceObject = &Devices[i];
+        Nodes[i].State = DeviceNodeStarted;
+        Devices[i].StackSize = 1;
+        Devices[i].Flags = i == 3 ? 0 : DO_POWER_PAGABLE;
+    }
+
+    Sleep3(0, 0, ASK_TREE DOWN_TREE UP_TREE);
+    Sleep3(0, 1u << 3, ASK_TREE UP_TREE " " DOWN_TREE UP_TREE);
+    PowerRoot.StackSize = 1;
+    TestDriverErrors();
+    Expected = PowerActionShutdownOff;
+    StopAfterRequest = TRUE;
+    HostPoolFailAfter = 0;
+    RootNode.PhysicalDeviceObject = &PowerRoot;
+    Steps[0] = 0;
+    HOST_CHECK(PopShutdownSendDevices(Expected) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(!strcmp(Steps, OFF_SERIAL), "%s", Steps);
+    RootNode.PhysicalDeviceObject = NULL;
+    Nodes[3].State = DeviceNodeStarted;
+    StopAfterRequest = FALSE;
+    TestStackChanges();
+    ChangePath = TRUE;
+    Sleep3(0, 0, ASK_TREE DOWN_TREE "Bs0 Gs0 As0 Cs0 Ds0 Es0 Fs0");
+    ChangePath = FALSE;
+
+    Devices[3].Flags = 0;
+    Devices[6].Flags = DO_POWER_PAGABLE;
+    for (i = 0; i < 4 * NodeCount; ++i)
+    {
+        Steps[0] = 0;
+        HostPoolFailAfter = i;
+        HOST_CHECK(PopSleepSystem(PowerActionSleep, PowerSystemSleeping3, 0) == STATUS_INSUFFICIENT_RESOURCES);
+        HOST_CHECK(!strcmp(Steps, i < 2 * NodeCount ? "" : "Fq3 Dq3 Eq3 Cq3 Gq3 Aq3 Bq3"));
+        HOST_CHECK(HostPoolFailAfter == -1 && KeReadStateEvent(&PopSleepFinished) && !PopAction.IrpMinor);
+        HostPoolFailAfter = -1;
+        HOST_CHECK(HostObjectReferences == References);
+        HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+    }
+    Expected = PowerActionShutdownOff;
+    RootNode.PhysicalDeviceObject = &PowerRoot;
+    for (i = 0; i <= 2 * NodeCount; ++i)
+    {
+        Steps[0] = 0;
+        PopInitShutdownList();
+        PowerDowns = 0;
+        Allocations = HostPoolAllocations;
+        HostPoolFailAfter = i;
+        RunShutdown(NULL);
+        HOST_CHECK(PowerDowns == 1 && !PopShutdownListAvailable);
+        PopShutdownStarted = FALSE;
+        HOST_CHECK(HostPoolFailAfter == (i == 2 * NodeCount ? 0 : -1));
+        HostPoolFailAfter = -1;
+        HOST_CHECK(HostPoolAllocations - Allocations == i);
+        HOST_CHECK_MSG(!strcmp(Steps, i == 2 * NodeCount ? OFF_TREE : OFF_SERIAL), "allocation %u: %s", (unsigned)i, Steps);
+        HOST_CHECK(!Held && !PopAction.IrpMinor && PopAction.Action == PowerActionNone);
+        HOST_CHECK(HostObjectReferences == References);
+        HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+    }
+    Steps[0] = 0;
+    RootNode.PhysicalDeviceObject = NULL;
+    Expected = PowerActionShutdownReset;
+    HOST_CHECK(PopShutdownSendDevices(Expected) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(!strcmp(Steps, "Fs5 Es5 Gs5 As5 Ds5 Cs5 Bs5"), "%s", Steps);
+    HOST_CHECK(!Held);
+    Nodes[2].State = DeviceNodeStopped;
+    Steps[0] = 0;
+    HOST_CHECK(PopShutdownSendDevices(Expected) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(!strcmp(Steps, "Fs5 Es5 Gs5 As5 Ds5 Bs5"), "%s", Steps);
+    Nodes[2].State = DeviceNodeStarted;
+    HOST_CHECK(!IopDeviceTreeResource.ActiveCount);
+    HOST_CHECK(HostObjectReferences == References);
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+    NodeCount = 3;
+    for (i = 0; i < NodeCount; ++i)
+        Devices[i].Flags = 0;
+}
+
 static VOID TestOverlap(VOID)
 {
     NTSTATUS Status;
@@ -777,8 +1082,9 @@ int main(void)
     PopStateHandlers[PowerStateSleeping3].Handler = EnterSleep;
     PopCapabilities.SystemS3 = TRUE;
     IopRootDeviceNode = &RootNode;
-    for (i = 0; i < RTL_NUMBER_OF(Nodes); i++)
+    for (i = 0; i < NodeCount; i++)
     {
+        Nodes[i].Parent = i == 2 ? &Nodes[1] : &RootNode;
         Nodes[i].Level = i == 2 ? 2 : 1;
         Nodes[i].State = DeviceNodeStarted;
         Nodes[i].PhysicalDeviceObject = &Devices[i];
@@ -786,7 +1092,7 @@ int main(void)
     }
 
     /* Bit 0 is A, bit 1 is B on the same level, bit 2 is C below a bridge; the order was measured on Windows 11 */
-    for (i = 0; i < 1u << RTL_NUMBER_OF(Nodes); i++)
+    for (i = 0; i < 1u << NodeCount; i++)
     {
         PCSTR Order = i ? QUERY STAY SLEEP : QUERY SLEEP;
 
@@ -805,6 +1111,7 @@ int main(void)
     TestReason(PowerActionShutdownOff);
     TestNotification();
     TestAlarms();
+    TestPagingOrder();
     TestOverlap();
     return HOST_CHECK_DONE();
 }
