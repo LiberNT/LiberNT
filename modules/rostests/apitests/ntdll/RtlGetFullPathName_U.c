@@ -100,6 +100,12 @@ RunTestCases(VOID)
         { __LINE__, L"C:\\test",           PrefixNone, L"C:\\test", PrefixCurrentDrive },
         { __LINE__, L"C:\\test\\",         PrefixNone, L"C:\\test\\" },
         { __LINE__, L"C:/test/",           PrefixNone, L"C:\\test\\" },
+        { __LINE__, L"C:\\subdir.\\file", PrefixNone, L"C:\\subdir\\file", PrefixNone, sizeof(L"C:\\subdir\\") },
+        { __LINE__, L"C:\\subdir..\\file", PrefixNone, L"C:\\subdir..\\file", PrefixNone, sizeof(L"C:\\subdir..\\") },
+        { __LINE__, L"C:\\subdir...\\file", PrefixNone, L"C:\\subdir...\\file", PrefixNone, sizeof(L"C:\\subdir...\\") },
+        { __LINE__, L"C:\\...\\file", PrefixNone, L"C:\\...\\file", PrefixNone, sizeof(L"C:\\...\\") },
+        { __LINE__, L"C:\\....\\file", PrefixNone, L"C:\\....\\file", PrefixNone, sizeof(L"C:\\....\\") },
+        { __LINE__, L"C:\\subdir .\\file", PrefixNone, L"C:\\subdir \\file", PrefixNone, sizeof(L"C:\\subdir \\") },
 
         { __LINE__, L"C:\\\\test",         PrefixNone, L"C:\\test", PrefixCurrentDrive },
         { __LINE__, L"test",               PrefixCurrentPath, L"\\test", PrefixCurrentPath, sizeof(WCHAR) },

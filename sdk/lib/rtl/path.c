@@ -396,8 +396,9 @@ RtlpCollapsePath(PWSTR Path, /* ULONG PathBufferSize, ULONG PathLength, */ ULONG
         while (*p && *p != L'\\') p++;
         if (*p == L'\\')
         {
+            ASSERT(p < EndPath);
             /* Remove last dot in previous dir name */
-            if (p > Path + mark && p[-1] == L'.')
+            if (p > Path + mark + 1 && p[-1] == L'.' && p[-2] != L'.')
             {
                 // ASSERT(EndPath - p == wcslen(p));
                 RtlMoveMemory(p - 1, p, (EndPath - p + 1) * sizeof(WCHAR));
