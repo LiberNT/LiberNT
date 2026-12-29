@@ -1673,7 +1673,7 @@ SffdiskPnp(
             DeviceExtension->Present = FALSE;
             DeviceExtension->MediaPresent = FALSE;
             DeviceExtension->SurpriseRemoved = TRUE;
-            DeviceObject->Flags |= DO_VERIFY_VOLUME;
+            InterlockedOr((PLONG)&DeviceObject->Flags, DO_VERIFY_VOLUME);
             SffdiskStopDevice(DeviceExtension);
 
             Irp->IoStatus.Status = STATUS_SUCCESS;

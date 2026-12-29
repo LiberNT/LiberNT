@@ -149,6 +149,10 @@ option(HOST_TEST_WIN32K "Build native win32k tests" ON)
 option(HOST_TEST_CLASSPNP "Build native storage class driver library tests" ON)
 option(HOST_TEST_PCIIDEX "Build native IDE controller driver tests" ON)
 option(HOST_TEST_SCSIPORT "Build native SCSI port driver tests" ON)
+option(HOST_TEST_CDROM "Build native CD-ROM class driver tests" ON)
+option(HOST_TEST_PARPORT "Build native parallel port driver tests" ON)
+option(HOST_TEST_CDFS "Build native CD-ROM file system tests" ON)
+option(HOST_TEST_UDFS "Build native UDF file system tests" ON)
 option(HOST_TEST_STORPORT "Build native storage port driver tests" ON)
 option(HOST_TEST_SERIAL "Build native serial enumerator driver tests" ON)
 option(HOST_TEST_BLUETOOTH "Build native Bluetooth driver tests" ON)
@@ -463,6 +467,22 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SCSIPORT)
     add_subdirectory(scsiport)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_CDROM)
+    add_subdirectory(cdrom)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_PARPORT)
+    add_subdirectory(parport)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_CDFS)
+    add_subdirectory(cdfs)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_UDFS)
+    add_subdirectory(udfs)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_STORPORT)
