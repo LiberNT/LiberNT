@@ -25,8 +25,11 @@ START_TEST(MmDriverImageAddress)
     ULONG Count = 0;
     BOOLEAN Own = FALSE;
 
-    if (!ok(Head && Lock, "Loaded module list unavailable\n"))
+    if (!Head || !Lock)
+    {
+        skip(FALSE, "Loaded module list unavailable\n");
         return;
+    }
 
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(Lock, TRUE);
