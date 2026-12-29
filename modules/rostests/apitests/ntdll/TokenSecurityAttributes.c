@@ -592,7 +592,10 @@ TestAppContainer(
     ok_ntstatus(CreateLowBoxToken(&Container, Own, TOKEN_ALL_ACCESS, NULL, Package, 0, NULL, 0, NULL), STATUS_SUCCESS);
     LocalFree(Package);
     if (!Container)
+    {
+        skip("NtCreateLowBoxToken gave no token\n");
         return;
+    }
     Token = CopyToken(Container, TokenImpersonation);
     for (Pass = 0; Pass < 2; Pass++)
     {
