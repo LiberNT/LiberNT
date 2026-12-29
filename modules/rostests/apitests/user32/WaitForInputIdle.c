@@ -6,6 +6,59 @@
  */
 
 #include "precomp.h"
+#include <strsafe.h>
+#include "waitidle.h"
+
+static VOID
+TestIdleStays(PCWSTR Mode)
+{
+    static const DWORD Expected[] = { WAIT_TIMEOUT, 0, 0 };
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInfo;
+    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 16], *Slash;
+    HANDLE Step, Wait[2];
+    DWORD Result;
+    UINT i;
+
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    Slash = wcsrchr(Path, L'\\');
+    if (!Slash || FAILED(StringCchCopyW(Slash + 1, ARRAYSIZE(Path) - (Slash + 1 - Path), L"user32_apitest_waitidle.exe")))
+    {
+        ok(FALSE, "No path for the helper process\n");
+        return;
+    }
+    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" %s", Path, Mode);
+
+    Step = CreateEventW(NULL, FALSE, FALSE, WAITIDLE_STEP_EVENT);
+    Wait[0] = CreateEventW(NULL, FALSE, FALSE, WAITIDLE_DONE_EVENT);
+    ok(Step && Wait[0], "CreateEventW failed: %lu\n", GetLastError());
+    if (!CreateProcessW(Path, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInfo))
+    {
+        ok(FALSE, "CreateProcessW(%ls) failed: %lu\n", Path, GetLastError());
+        CloseHandle(Wait[0]);
+        CloseHandle(Step);
+        return;
+    }
+    Wait[1] = ProcessInfo.hProcess;
+
+    for (i = 0; i < ARRAYSIZE(Expected); i++)
+    {
+        Result = WaitForMultipleObjects(ARRAYSIZE(Wait), Wait, FALSE, INFINITE);
+        ok(Result == WAIT_OBJECT_0, "%ls, step %u: the helper process ended early\n", Mode, i);
+        if (Result != WAIT_OBJECT_0)
+            break;
+        Result = WaitForInputIdle(ProcessInfo.hProcess, 0);
+        ok(Result == Expected[i], "%ls, step %u: WaitForInputIdle returned 0x%lx, expected 0x%lx\n", Mode, i, Result,
+           Expected[i]);
+        SetEvent(Step);
+    }
+
+    WaitForSingleObject(ProcessInfo.hProcess, INFINITE);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+    CloseHandle(Wait[0]);
+    CloseHandle(Step);
+}
 
 START_TEST(WaitForInputIdle)
 {
@@ -35,4 +88,7 @@ START_TEST(WaitForInputIdle)
     WaitForSingleObject(ProcessInfo.hProcess, 5000);
     CloseHandle(ProcessInfo.hThread);
     CloseHandle(ProcessInfo.hProcess);
+
+    TestIdleStays(L"wait");
+    TestIdleStays(L"get");
 }
