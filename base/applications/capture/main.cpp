@@ -467,6 +467,10 @@ int App::Run(const wchar_t *command)
 
 typedef int (WINAPI *PreferredMode)(int);
 
+#if DBG
+extern "C" int SelfTest();
+#endif
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 {
     INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_STANDARD_CLASSES };
@@ -475,6 +479,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     int count, result;
     wchar_t **words = CommandLineToArgvW(GetCommandLineW(), &count);
 
+#if DBG
+    int failed = SelfTest();
+    if (failed >= 0)
+        return failed;
+#endif
     if (prefer)
         prefer(2);
     InitCommonControlsEx(&controls);
