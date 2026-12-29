@@ -22,6 +22,7 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductVersion', '1.0.0')",
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductLanguage', '1033')",
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('Manufacturer', 'LiberNT')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('TARGETDIR', 'C:\\msi_multisz')",
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '{5A0D3C7E-91F4-4B62-8E1D-27C6B9F0A483}')",
     L"CREATE TABLE `Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Directory`)",
     L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('TARGETDIR', '', 'SourceDir')",
@@ -42,6 +43,9 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('extra', 1, 'Software\\msi_apitest_multisz\\extra', 'extra', '1', 'extra')",
     L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('shared1', 1, 'Software\\msi_apitest_multisz', 'shared', '[~]b', 'main')",
     L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('shared2', 1, 'Software\\msi_apitest_multisz', 'shared', '[~]c', 'extra')",
+    L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('folder', 1, 'Software\\msi_apitest_multisz', 'folder', '[~][$main]', 'extra')",
+    L"CREATE TABLE `CustomAction` (`Action` CHAR(72) NOT NULL, `Type` SHORT NOT NULL, `Source` CHAR(72), `Target` CHAR(255) PRIMARY KEY `Action`)",
+    L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('Fail', 19, '', 'expected failure')",
     L"CREATE TABLE `InstallExecuteSequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT PRIMARY KEY `Action`)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostInitialize', 100)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('FileCost', 200)",
@@ -56,6 +60,8 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('RegisterProduct', 620)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('PublishFeatures', 630)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('PublishProduct', 640)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('InstallExecute', 'FAIL', 650)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('Fail', 'FAIL', 660)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallFinalize', 700)",
 };
 
@@ -82,6 +88,11 @@ static const struct
     { L"[~]b[~]", L"b\0", REG_MULTI_SZ, L"b\0d\0", NULL },
     { L"[~][GONE]", L"a\0gone\0", REG_MULTI_SZ, L"a\0gone\0", NULL },
     { L"[~]", L"", REG_MULTI_SZ, L"d\0", NULL },
+    { L"[~][$main]", L"a\0C:\\msi_multisz\\\0", REG_NONE, NULL, NULL },
+    { L"[$main][~]", L"C:\\msi_multisz\\\0a\0", REG_NONE, NULL, NULL },
+    { L"[~][$extra]", L"a\0C:\\msi_multisz\\\0", REG_NONE, NULL, NULL },
+    { L"[~][$main]x", L"a\0C:\\msi_multisz\\x\0", REG_NONE, NULL, L"a\0C:\\msi_multisz\\x\0" },
+    { L"[~][$main][~]b", L"a\0C:\\msi_multisz\\\0b\0", REG_NONE, NULL, L"a\0C:\\msi_multisz\\\0b\0" },
 };
 
 static BOOL
@@ -180,14 +191,20 @@ START_TEST(multisz)
     ok_int(RegCreateKeyExW(HKEY_CURRENT_USER, KEY_NAME, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL), ERROR_SUCCESS);
     ok_int(RegSetValueExW(Key, L"other", 0, REG_MULTI_SZ, (const BYTE *)L"a\0", ListSize(L"a\0")), ERROR_SUCCESS);
     ok_int(RegSetValueExW(Key, L"shared", 0, REG_MULTI_SZ, (const BYTE *)L"a\0", ListSize(L"a\0")), ERROR_SUCCESS);
+    ok_int(RegSetValueExW(Key, L"folder", 0, REG_MULTI_SZ, (const BYTE *)L"a\0", ListSize(L"a\0")), ERROR_SUCCESS);
     for (i = 0; i < _countof(Cases); i++)
     {
         StringCchPrintfW(Name, _countof(Name), L"case%u", i);
         ok_int(RegSetValueExW(Key, Name, 0, REG_MULTI_SZ, (const BYTE *)L"a\0", ListSize(L"a\0")), ERROR_SUCCESS);
     }
 
+    ok_int(MsiInstallProductW(Package, L"GONE=gone FAIL=1"), ERROR_INSTALL_FAILURE);
+    CheckValue(Key, "failed", L"other", L"a\0");
+    CheckValue(Key, "failed", L"shared", L"a\0");
+    CheckValue(Key, "failed", L"folder", L"a\0");
     ok_int(MsiInstallProductW(Package, L"GONE=gone"), ERROR_SUCCESS);
     CheckValue(Key, "installed", L"shared", L"a\0b\0c\0");
+    CheckValue(Key, "installed", L"folder", L"a\0C:\\msi_multisz\\\0");
     for (i = 0; i < _countof(Cases); i++)
     {
         StringCchPrintfW(Name, _countof(Name), L"case%u", i);
@@ -196,6 +213,7 @@ START_TEST(multisz)
 
     ok_int(MsiConfigureFeatureW(PRODUCT_CODE, L"extra", INSTALLSTATE_ABSENT), ERROR_SUCCESS);
     CheckValue(Key, "feature removed", L"shared", L"a\0b\0");
+    CheckValue(Key, "feature removed", L"folder", NULL);
 
     for (i = 0; i < _countof(Cases); i++)
     {

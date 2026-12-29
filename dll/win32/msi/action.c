@@ -3053,19 +3053,21 @@ static BOOL remove_added_strings( MSIPACKAGE *package, const MSICOMPONENT *comp,
 {
     WCHAR *deformated, *added, *strings, *src, *dst;
     DWORD type, added_len, len, size = 0;
-    const WCHAR *p;
+    const WCHAR *p, *end;
     BOOL ret = FALSE;
     HKEY hkey;
 
     if (!value) return FALSE;
     package->short_file_names = 1;
+    package->no_component_paths = !package->need_rollback;
     len = deformat_string( package, value, &deformated );
-    package->short_file_names = 0;
+    package->short_file_names = package->no_component_paths = 0;
     if (!deformated) return TRUE;
     added = (WCHAR *)parse_value( package, deformated, len, &type, &added_len );
     free( deformated );
     if (!added) return TRUE;
     added_len = added_len / sizeof(WCHAR) - 1;
+    end = added + added_len;
     if (type != REG_MULTI_SZ || !added[0] == !added[added_len - 1] ||
         !(hkey = open_key( comp, root, path, FALSE, KEY_SET_VALUE | KEY_QUERY_VALUE )))
     {
@@ -3081,8 +3083,8 @@ static BOOL remove_added_strings( MSIPACKAGE *package, const MSICOMPONENT *comp,
             for (src = dst = strings; *src; src += len)
             {
                 len = lstrlenW( src ) + 1;
-                for (p = added; p < added + added_len && wcsicmp( p, src ) != 0; p += lstrlenW( p ) + 1) {}
-                if (p >= added + added_len)
+                for (p = added + !added[0]; p < end && *p && wcsicmp( p, src ) != 0; p += lstrlenW( p ) + 1) {}
+                if (p >= end || !*p)
                 {
                     memmove( dst, src, len * sizeof(WCHAR) );
                     dst += len;
