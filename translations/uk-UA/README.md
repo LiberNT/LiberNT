@@ -5,7 +5,7 @@
 </p>
 
 > [!IMPORTANT]
-> LiberNT активно розробляється. Збірки на сторінці [Releases](https://github.com/LiberNT/LiberNT/releases) є попередніми Debug-версіями для тестування: запускайте їх у віртуальній машині або на запасному обладнанні, а не на робочому комп'ютері.
+> LiberNT активно розробляється. Збірки на сторінках [Завантаження LiberNT](https://libernt.com/download) і [Releases](https://github.com/LiberNT/LiberNT/releases) є попередніми версіями для тестування: запускайте їх у віртуальній машині або на запасному обладнанні, а не на робочому комп'ютері.
 
 <div align="center">
 
@@ -27,7 +27,7 @@
 
 <br>
 
-[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logo=github&logoColor=white)](https://github.com/LiberNT/LiberNT/releases)
+[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logoColor=white)](https://libernt.com/download)
 
 </div>
 
@@ -105,7 +105,7 @@ LiberNT привносить підтримку сучасного обладн�
 | **amd64** | ✓ | ✓ | Clang (за замовчуванням) або GCC |
 | **arm64** | ✓ | ✓ | Включає підтримку Raspberry Pi |
 | **riscv64** | ✓ | ✓ | Окремий образ збирається для плат JH7110 |
-| **i386** | | ✓ | 32-бітна x86 |
+| **i386** | ✓ | ✓ | 32-бітна x86 |
 
 Релізні збірки також включають образи для PowerPC.
 
@@ -115,21 +115,23 @@ LiberNT привносить підтримку сучасного обладн�
 
 ### Крок 1: Завантажте збірку
 
-Кожна збірка на сторінці [Releases](https://github.com/LiberNT/LiberNT/releases) постачається як один ZIP-файл для кожного образу та архітектури:
+Виберіть інсталяційний CD або образ попередньо встановленого диска для своєї архітектури на сторінці [Завантаження LiberNT](https://libernt.com/download) або [Releases](https://github.com/LiberNT/LiberNT/releases).
 
 | Файл | Що це таке |
 | --- | --- |
-| `LiberNT-…-<arch>-….iso` | `LiberNT.iso`, образ CD, що запускає LiberNT або інсталятор LiberNT Setup |
-| `LiberNT-img-…-<arch>-…zip` | `LiberNT.img`, диск із уже встановленою LiberNT |
+| `.iso` (іноді всередині завантаження `bootcd-iso-….zip`) | Образ CD, що запускає LiberNT або інсталятор LiberNT Setup |
+| `LiberNT-img-….zip` | ZIP-файл, що містить `LiberNT.img`, диск із уже встановленою LiberNT |
 
 > [!NOTE]
 > Це Debug-збірки, скомпільовані Clang автоматично через GitHub Actions із гілки `master`.
+
+Якщо назва завантаженого файлу закінчується на `.zip`, розпакуйте його один раз. У Windows клацніть ZIP правою кнопкою миші та виберіть **Видобути все**. У Linux зі встановленим `unzip` виконайте `unzip "name-of-your-download.zip"`, підставивши справжню назву файлу. Використовуйте отриманий файл образу в наступних кроках.
 
 ### Крок 2: Завантажте систему
 
 Найшвидший спосіб спробувати LiberNT — скористатися попередньо встановленим диском:
 
-1. Розархівуйте `LiberNT.img` (або `LiberNT.vhd`)
+1. Знайдіть образ попередньо встановленого диска (`LiberNT.img`, `LiberNT.vhd` або `LiberNT.vhdx`).
 2. Запустіть його у віртуальній машині, як-от **QEMU**, або використовуйте VHD у **VirtualBox** чи у віртуальній машині **Hyper-V** Generation 1. Для Hyper-V Generation 2 використовуйте `LiberNT.vhdx` із вимкненим Secure Boot
 3. Або запишіть `LiberNT.img` на USB-накопичувач чи карту SD і завантажте з нього комп'ютер. Він завантажується через UEFI або BIOS
 
@@ -138,7 +140,7 @@ LiberNT привносить підтримку сучасного обладн�
 
 ### Крок 3: Встановіть LiberNT
 
-Завантажте `LiberNT.iso` у віртуальній машині або на комп'ютері та дотримуйтесь інструкцій **LiberNT Setup**.
+У віртуальній машині під'єднайте неушкоджений файл `.iso` до віртуального CD/DVD-приводу та завантажтеся з нього. На комп'ютері завантажтеся з носія, створеного з ISO. Дотримуйтесь інструкцій **LiberNT Setup**.
 
 Попередньо встановлений диск також містить інсталятор LiberNT Setup. Запустіть `C:\<architecture>\libernt.exe`, наприклад `C:\arm64\libernt.exe`, щоб встановити LiberNT на інший диск із запущеної системи.
 
@@ -146,6 +148,10 @@ LiberNT привносить підтримку сучасного обладн�
 > Програма встановлення може видаляти та форматувати розділи. Створіть резервну копію всіх важливих даних на цільовому диску перед початком встановлення.
 
 Повний посібник зі встановлення наведено в [INSTALL.md](INSTALL.md).
+
+Якщо інсталятор додаткового компонента (Optional Components) завершується з помилкою, його перевірене завантаження зберігається в `%TEMP%\LiberNT Components` для діагностики. Завантажений пакет видаляється після успішного встановлення або невдалої перевірки.
+
+Optional Components розпізнає встановлені середовища виконання Visual C++ за прапорцем реєстру `Installed` для кожної архітектури в будь-якому з двох представлень реєстру. Записи каталогу використовують `DetectVCRuntime = arm64`, `x64` або `x86`; інші компоненти зберігають перевірки `Detect` на основі файлів.
 
 ---
 
@@ -217,6 +223,10 @@ cd LiberNT
 cd output-Clang-amd64-debug
 ninja liberntimg
 ```
+
+Якщо FEX увімкнено на ARM64, цілі образів збирають і включають DLL емуляторів x86 та x64; вони є обов'язковою частиною цієї конфігурації.
+
+Бекенд ARM64EC зберігає нативні імпорти NTDLL для завантажувача та контексту. Його нативна бібліотека імпорту виключає `DbgPrint` і `sprintf`, які прив'язуються до `ntdll_chpe.dll` разом із `__chkstk_arm64ec`. Розміщуйте нативну бібліотеку імпорту перед мостом: перенаправлення пошуку завантажувача бекенда через міст порушує ініціалізацію. Такий поділ відповідає окремому [ABI ARM64EC](https://learn.microsoft.com/en-us/cpp/build/arm64ec-windows-abi-conventions).
 
 | Команда | Створює | Призначення |
 | --- | --- | --- |
@@ -298,16 +308,18 @@ LiberNT поширюється за ліцензією [GNU GPL 3.0](../../COPYI
 
 Зміни, внесені до LiberNT, захищені авторським правом © 2026 Автори LiberNT. Успадкований і сторонній код зберігає повідомлення про авторські права його авторів. Див. [CREDITS.md](../../CREDITS.md).
 
+GPL поширюється на код, а не на бренд. LiberNT™ і логотип LiberNT є знаками проєкту, а авторські права на графіку в `media/graphics/branding` належать її автору, усі права захищено. У [TRADEMARK.md](../../TRADEMARK.md) пояснено, що можна робити з ними без дозволу: згадувати проєкт, поширювати офіційну збірку без змін, посилатися на нас. Змінена збірка повинна мати власну назву.
+
 LiberNT — це незалежний проєкт. Він не пов'язаний із корпорацією Microsoft, не схвалений і не фінансується нею. Windows® є зареєстрованою торговою маркою корпорації Microsoft.
 
 ---
 
 ## Про проєкт
 
-LiberNT створюється **авторами LiberNT**. Проєкт започаткував [Ahmed Arif](https://github.com/ahmedarif193), а підтримують його [Ahmed Arif](https://github.com/ahmedarif193), [Ostap Brehin](https://github.com/osbre) та [Vivyy](https://github.com/enginelesscc).
+LiberNT створюється **авторами LiberNT**. Проєкт започаткував [Ahmed Arif](https://github.com/ahmedarif193), а підтримують його [Ahmed Arif](https://github.com/ahmedarif193), [Ostap Brehin](https://github.com/osbre), [Vivyy](https://github.com/enginelesscc) та [mikuta0407](https://github.com/mikuta0407).
 
 - [Організація LiberNT на GitHub](https://github.com/LiberNT)
 - [Вебсайт](https://libernt.com)
-- [Завантажити останню збірку](https://github.com/LiberNT/LiberNT/releases)
+- [Завантажити останню збірку](https://libernt.com/download)
 - [Wiki](https://github.com/LiberNT/LiberNT/wiki)
 - Спілкування в [Discord](https://discord.gg/ETvp4kxHDZ) або [Matrix](https://matrix.to/#/#libernt:matrix.org)
