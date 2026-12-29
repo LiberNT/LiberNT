@@ -14,6 +14,7 @@ struct THREAD_RESULT
     BOOL fFixture;
     BOOL fOnThisThread;
     HRESULT hrApartment;
+    HRESULT hrAdvise;
     APTTYPE AptType;
     APTTYPEQUALIFIER AptQualifier;
     ULONG cActivateAfterWindow;
@@ -27,12 +28,63 @@ struct THREAD_RESULT
 static ULONG g_cExpectedActivations;
 static HANDLE g_hMtaStop;
 
+static DWORD PumpWhileWaiting(HANDLE hObject, DWORD dwTimeout)
+{
+    DWORD dwStart = GetTickCount(), dwElapsed, dwWait;
+    MSG msg;
+
+    while ((dwElapsed = GetTickCount() - dwStart) < dwTimeout)
+    {
+        dwWait = MsgWaitForMultipleObjects(1, &hObject, FALSE, dwTimeout - dwElapsed, QS_ALLINPUT);
+        if (dwWait != WAIT_OBJECT_0 + 1)
+            return dwWait;
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&msg);
+    }
+    return WAIT_TIMEOUT;
+}
+
+static BOOL WaitOk(HANDLE hObject, DWORD dwTimeout, LPCSTR pszWhat)
+{
+    DWORD dwWait = PumpWhileWaiting(hObject, dwTimeout);
+
+    ok(dwWait == WAIT_OBJECT_0, "%s: the wait returned 0x%lx, error %lu\n", pszWhat, dwWait, GetLastError());
+    return dwWait == WAIT_OBJECT_0;
+}
+
+static HANDLE StartThread(LPTHREAD_START_ROUTINE pfn, LPVOID pv)
+{
+    HANDLE hThread = CreateThread(NULL, 0, pfn, pv, 0, NULL);
+
+    ok(hThread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    return hThread;
+}
+
+static HANDLE CreateTestEvent(void)
+{
+    HANDLE hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+
+    ok(hEvent != NULL, "CreateEventW failed with %lu\n", GetLastError());
+    return hEvent;
+}
+
+static BOOL JoinThread(HANDLE hThread)
+{
+    BOOL fEnded = WaitOk(hThread, INFINITE, "the end of a thread");
+
+    CloseHandle(hThread);
+    return fEnded;
+}
+
 static DWORD WINAPI MtaThread(LPVOID pv)
 {
-    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+
+    ok_hr(hr, S_OK);
     SetEvent((HANDLE)pv);
     WaitForSingleObject(g_hMtaStop, INFINITE);
-    CoUninitialize();
+    if (SUCCEEDED(hr))
+        CoUninitialize();
     return 0;
 }
 
@@ -51,10 +103,16 @@ static DWORD WINAPI SecondThread(LPVOID pv)
 {
     THREAD_RESULT *pResult = (THREAD_RESULT *)pv;
     TSF_FIXTURE fixture;
+    HRESULT hrCoInit = S_FALSE;
     HWND hwnd;
 
     if (pResult->dwCoInit != NO_COINIT)
-        CoInitializeEx(NULL, pResult->dwCoInit);
+    {
+        hrCoInit = CoInitializeEx(NULL, pResult->dwCoInit);
+        ok_hr(hrCoInit, S_OK);
+        if (FAILED(hrCoInit))
+            return 0;
+    }
     hwnd = CreateWindowExW(0, L"EDIT", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 100, NULL, NULL,
                            GetModuleHandleW(NULL), NULL);
     if (hwnd)
@@ -76,71 +134,57 @@ static DWORD WINAPI SecondThread(LPVOID pv)
         pResult->cActivateAfterProfile = g_pTip->cActivate;
         pResult->fOnThisManager = (g_pTip->pThreadMgr == fixture.pThreadMgr);
         pResult->fOnThisThread = (g_pTip->dwActivateThreadId == GetCurrentThreadId());
+        pResult->hrAdvise = g_pTip->hrAdviseProvider;
         pResult->hrApartment = CoGetApartmentType(&pResult->AptType, &pResult->AptQualifier);
     }
     Fixture_Done(&fixture);
     if (hwnd)
         DestroyWindow(hwnd);
-    if (pResult->dwCoInit != NO_COINIT)
+    if (hrCoInit == S_OK)
         CoUninitialize();
     return 0;
 }
 
 static void TestSecondThread(DWORD dwCoInit)
 {
-    THREAD_RESULT result = { dwCoInit };
+    static THREAD_RESULT result;
     ULONG cActivate = g_pTip->cActivate, cDeactivate = g_pTip->cDeactivate;
     HANDLE hThread;
 
     winetest_push_context("%s", dwCoInit == NO_COINIT ? "no COM" : "STA");
     g_cExpectedActivations = cActivate + 1;
-    hThread = CreateThread(NULL, 0, SecondThread, &result, 0, NULL);
-    ok(hThread != NULL, "CreateThread failed with %lu\n", GetLastError());
-    if (hThread)
+    ZeroMemory(&result, sizeof(result));
+    result.dwCoInit = dwCoInit;
+    hThread = StartThread(SecondThread, &result);
+    if (!hThread || !JoinThread(hThread))
     {
-        while (MsgWaitForMultipleObjects(1, &hThread, FALSE, 10000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
-        {
-            MSG msg;
-            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
-                DispatchMessageW(&msg);
-        }
-        CloseHandle(hThread);
+        winetest_pop_context();
+        return;
     }
     trace("activations %lu after the window, %lu after the focus, %lu after the profile, deactivations %lu, "
-          "apartment 0x%lx %d %d\n",
+          "apartment 0x%lx %d %d, AdviseSingleSink 0x%lx\n",
           result.cActivateAfterWindow, result.cActivateAfterFocus, result.cActivateAfterProfile,
-          g_pTip->cDeactivate, result.hrApartment, result.AptType, result.AptQualifier);
+          g_pTip->cDeactivate, result.hrApartment, result.AptType, result.AptQualifier, result.hrAdvise);
     ok(result.fFixture, "the thread has no thread manager\n");
     ok_long(result.cActivateAfterProfile, cActivate + 1);
     ok(result.fOnThisManager, "the text service was not activated on the thread's manager\n");
     ok(result.fOnThisThread, "the text service was not activated on the thread\n");
     ok_long(g_pTip->cDeactivate, cDeactivate + 1);
+    ok_hr(result.hrAdvise, S_OK);
     ok_hr(result.hrApartment, S_OK);
     ok_int(result.AptType, APTTYPE_STA);
     winetest_pop_context();
-}
-
-static BOOL PumpWhileWaiting(HANDLE hObject, DWORD dwTimeout)
-{
-    DWORD dwStart = GetTickCount(), dwElapsed;
-    MSG msg;
-
-    while ((dwElapsed = GetTickCount() - dwStart) < dwTimeout)
-    {
-        if (MsgWaitForMultipleObjects(1, &hObject, FALSE, dwTimeout - dwElapsed, QS_ALLINPUT) == WAIT_OBJECT_0)
-            return TRUE;
-        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&msg);
-    }
-    return FALSE;
 }
 
 static DWORD WINAPI PausedThread(LPVOID pv)
 {
     HRESULT *phrAdvise = (HRESULT *)pv;
     TSF_FIXTURE fixture;
+    HRESULT hrCoInit = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 
-    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok_hr(hrCoInit, S_OK);
+    if (FAILED(hrCoInit))
+        return 0;
     g_pTip->dwPauseThreadId = GetCurrentThreadId();
     if (Fixture_Init(&fixture, L"abc"))
     {
@@ -155,35 +199,73 @@ static DWORD WINAPI PausedThread(LPVOID pv)
     return 0;
 }
 
-static void TestActivationDuringActivation(void)
+static void PauseFirstActivation(void)
 {
-    THREAD_RESULT result = { COINIT_APARTMENTTHREADED };
-    HRESULT hrAdvise = E_PENDING;
-    HANDLE hPaused, hOther;
-    BOOL fPaused;
+    static THREAD_RESULT result;
+    static HRESULT hrAdvise;
+    HANDLE hPaused, hOther = NULL;
 
-    g_pTip->hPaused = CreateEventW(NULL, TRUE, FALSE, NULL);
-    g_pTip->hContinue = CreateEventW(NULL, TRUE, FALSE, NULL);
-    hPaused = CreateThread(NULL, 0, PausedThread, &hrAdvise, 0, NULL);
-    fPaused = PumpWhileWaiting(g_pTip->hPaused, 10000);
-    ok(fPaused, "the text service was not activated on the first thread\n");
-    if (fPaused)
+    hrAdvise = E_PENDING;
+    ZeroMemory(&result, sizeof(result));
+    result.dwCoInit = COINIT_APARTMENTTHREADED;
+    result.hrAdvise = E_PENDING;
+    hPaused = StartThread(PausedThread, &hrAdvise);
+    if (!hPaused)
+        return;
+    if (WaitOk(g_pTip->hPaused, 10000, "the activation on the first thread"))
     {
         g_cExpectedActivations = g_pTip->cActivate + 1;
-        hOther = CreateThread(NULL, 0, SecondThread, &result, 0, NULL);
-        ok(PumpWhileWaiting(hOther, 20000), "the second thread waits for the first one\n");
-        ok(result.fOnThisThread, "the text service was not activated on the second thread\n");
-        g_pTip->hrAdviseProvider = E_PENDING;
-        SetEvent(g_pTip->hContinue);
-        PumpWhileWaiting(hOther, INFINITE);
-        CloseHandle(hOther);
+        hOther = StartThread(SecondThread, &result);
+        if (hOther && WaitOk(hOther, 20000, "the second thread while the first one is held"))
+        {
+            CloseHandle(hOther);
+            hOther = NULL;
+            ok(result.fOnThisThread, "the text service was not activated on the second thread\n");
+            ok_hr(result.hrAdvise, S_OK);
+            g_pTip->hrAdviseProvider = E_PENDING;
+        }
     }
     SetEvent(g_pTip->hContinue);
-    PumpWhileWaiting(hPaused, INFINITE);
-    CloseHandle(hPaused);
-    ok_hr(hrAdvise, S_OK);
-    CloseHandle(g_pTip->hPaused);
-    CloseHandle(g_pTip->hContinue);
+    if (hOther)
+        JoinThread(hOther);
+    if (JoinThread(hPaused))
+    {
+        trace("AdviseSingleSink on the first thread 0x%lx, on the second 0x%lx\n", hrAdvise, result.hrAdvise);
+        ok_hr(hrAdvise, S_OK);
+    }
+}
+
+static void TestActivationDuringActivation(void)
+{
+    g_pTip->hPaused = CreateTestEvent();
+    g_pTip->hContinue = CreateTestEvent();
+    if (g_pTip->hPaused && g_pTip->hContinue)
+        PauseFirstActivation();
+    if (g_pTip->hPaused)
+        CloseHandle(g_pTip->hPaused);
+    if (g_pTip->hContinue)
+        CloseHandle(g_pTip->hContinue);
+    g_pTip->hPaused = g_pTip->hContinue = NULL;
+}
+
+static void TestThreadWithoutCom(void)
+{
+    HANDLE hReady = CreateTestEvent(), hMta = NULL;
+
+    g_hMtaStop = CreateTestEvent();
+    if (hReady && g_hMtaStop)
+        hMta = StartThread(MtaThread, hReady);
+    if (hMta)
+    {
+        if (WaitOk(hReady, 5000, "the multithreaded apartment"))
+            TestSecondThread(NO_COINIT);
+        SetEvent(g_hMtaStop);
+        JoinThread(hMta);
+    }
+    if (hReady)
+        CloseHandle(hReady);
+    if (g_hMtaStop)
+        CloseHandle(g_hMtaStop);
 }
 
 START_TEST(tipthread)
@@ -222,23 +304,7 @@ START_TEST(tipthread)
     ok(g_pTip->pThreadMgr == fixture.pThreadMgr, "the text service is not on the first thread's manager\n");
 
     TestSecondThread(COINIT_APARTMENTTHREADED);
-    {
-        HANDLE hReady = CreateEventW(NULL, TRUE, FALSE, NULL);
-        HANDLE hMta;
-
-        g_hMtaStop = CreateEventW(NULL, TRUE, FALSE, NULL);
-        hMta = CreateThread(NULL, 0, MtaThread, hReady, 0, NULL);
-        WaitForSingleObject(hReady, 5000);
-        TestSecondThread(NO_COINIT);
-        SetEvent(g_hMtaStop);
-        if (hMta)
-        {
-            WaitForSingleObject(hMta, 5000);
-            CloseHandle(hMta);
-        }
-        CloseHandle(hReady);
-        CloseHandle(g_hMtaStop);
-    }
+    TestThreadWithoutCom();
     TestActivationDuringActivation();
 
     TestTip_Deactivate();
