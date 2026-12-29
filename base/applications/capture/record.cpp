@@ -625,10 +625,11 @@ void Recorder::DrawPointer(int frame)
 
 void Recorder::Watch(bool watch)
 {
+    DWORD flags = watch ? RIDEV_INPUTSINK : RIDEV_REMOVE;
     RAWINPUTDEVICE devices[] =
     {
-        { HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_MOUSE, watch ? RIDEV_INPUTSINK : RIDEV_REMOVE, NULL },
-        { HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_KEYBOARD, watch ? RIDEV_INPUTSINK : RIDEV_REMOVE, NULL }
+        { HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_MOUSE, flags, NULL },
+        { HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_KEYBOARD, flags, NULL }
     };
 
     if (watch)
