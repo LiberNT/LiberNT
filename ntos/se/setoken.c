@@ -67,6 +67,8 @@ typedef struct _SEP_SYSTEM_PRIVILEGE
 #define SEP_LOWBOX_PRIVILEGES                                                 \
     (SEP_PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_INC_WORKING_SET_PRIVILEGE))
 
+#define SEP_MAX_CAPABILITIES 4096
+
 #define SEP_GROUP_ON                                                          \
     (SE_GROUP_ENABLED | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_MANDATORY)
 
@@ -2280,6 +2282,39 @@ SepCheckPackageSid(
     return STATUS_SUCCESS;
 }
 
+static
+NTSTATUS
+SepCheckCapabilities(
+    _In_ ULONG Count,
+    _In_reads_opt_(Count) PSID_AND_ATTRIBUTES Capabilities)
+{
+    static const SID_IDENTIFIER_AUTHORITY PackageAuthority = {SECURITY_APP_PACKAGE_AUTHORITY};
+    ULONG i, j;
+
+    ASSERT(Count <= SEP_MAX_CAPABILITIES);
+    ASSERT(Count == 0 || Capabilities != NULL);
+
+    for (i = 0; i < Count; i++)
+    {
+        PISID Sid = Capabilities[i].Sid;
+
+        ASSERT(RtlValidSid(Sid));
+        if (!RtlEqualMemory(&Sid->IdentifierAuthority, &PackageAuthority, sizeof(PackageAuthority)) ||
+            Sid->SubAuthorityCount < 2 ||
+            Sid->SubAuthority[0] != SECURITY_CAPABILITY_BASE_RID ||
+            (Capabilities[i].Attributes & ~SE_GROUP_VALID_ATTRIBUTES))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+
+        for (j = 0; j < i; j++)
+        {
+            if (RtlEqualSid(Capabilities[j].Sid, Sid)) return STATUS_INVALID_PARAMETER;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
 /* A token that stands for one package and nothing else */
 __kernel_entry
 NTSTATUS
@@ -2309,6 +2344,7 @@ NtCreateLowBoxToken(
     PAGED_CODE();
 
     if (PackageSid == NULL) return STATUS_INVALID_PARAMETER;
+    if (HandleCount != 0 && Handles == NULL) return STATUS_INVALID_PARAMETER_MIX;
 
     if (PreviousMode != KernelMode)
     {
@@ -2323,9 +2359,19 @@ NtCreateLowBoxToken(
         _SEH2_END;
     }
 
-    Status = SepCaptureSid(PackageSid, PreviousMode, PagedPool, TRUE, &Package);
+    Status = ObReferenceObjectByHandle(ExistingTokenHandle,
+                                       TOKEN_DUPLICATE,
+                                       SeTokenObjectType,
+                                       PreviousMode,
+                                       (PVOID *)&Token,
+                                       NULL);
     if (!NT_SUCCESS(Status)) return Status;
-    Status = SepCheckPackageSid(Package);
+
+    if (Token->TokenType == TokenImpersonation && Token->ImpersonationLevel < SecurityImpersonation)
+        Status = STATUS_BAD_IMPERSONATION_LEVEL;
+    else if (CapabilityCount > SEP_MAX_CAPABILITIES)
+        Status = STATUS_INVALID_PARAMETER;
+    if (NT_SUCCESS(Status)) Status = SepCaptureSid(PackageSid, PreviousMode, PagedPool, TRUE, &Package);
 
     if (NT_SUCCESS(Status) && CapabilityCount != 0)
     {
@@ -2339,6 +2385,9 @@ NtCreateLowBoxToken(
                                                 &Caps,
                                                 &Length);
     }
+
+    if (NT_SUCCESS(Status)) Status = SepCheckPackageSid(Package);
+    if (NT_SUCCESS(Status)) Status = SepCheckCapabilities(CapabilityCount, Caps);
 
     if (NT_SUCCESS(Status) && HandleCount != 0)
     {
@@ -2388,16 +2437,6 @@ NtCreateLowBoxToken(
 
     if (NT_SUCCESS(Status))
     {
-        Status = ObReferenceObjectByHandle(ExistingTokenHandle,
-                                           TOKEN_DUPLICATE,
-                                           SeTokenObjectType,
-                                           PreviousMode,
-                                           (PVOID *)&Token,
-                                           NULL);
-    }
-
-    if (NT_SUCCESS(Status))
-    {
         /* A package cannot make a token for another one, nor again for itself */
         if (Token->Package != NULL)
         {
@@ -2407,8 +2446,8 @@ NtCreateLowBoxToken(
         {
             Status = SepCloneTokenForPackage(Token,
                                              FALSE,
-                                             Token->TokenType,
-                                             Token->ImpersonationLevel,
+                                             TokenPrimary,
+                                             SecurityAnonymous,
                                              ObjectAttributes,
                                              PreviousMode,
                                              FALSE,
@@ -2417,9 +2456,9 @@ NtCreateLowBoxToken(
                                              Caps,
                                              &New);
         }
-
-        ObDereferenceObject(Token);
     }
+
+    ObDereferenceObject(Token);
 
     if (NT_SUCCESS(Status)) Status = SepReferenceLowboxNumber(New->SessionId, Package, &New->LowboxNumberEntry);
 
