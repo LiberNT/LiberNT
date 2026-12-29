@@ -24,6 +24,7 @@ host_c_test(NAME ke.dpc_retire_window SOURCE t_dpc_retire_window.c COMPONENT nto
 host_c_test(NAME ke.nx_policy SOURCE t_nx_policy.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.po_shutdown SOURCE t_po_shutdown.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.group_affinity_index SOURCE t_group_affinity_index.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.po_setting_callbacks SOURCE t_po_setting_callbacks.c COMPONENT ntoskrnl LIBS pthread TIMEOUT 30)
 host_c_test(NAME ke.fault_report SOURCE t_fault_report.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.process_flags SOURCE t_process_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.thread_flags_alert SOURCE t_thread_flags_alert.c COMPONENT ntoskrnl)
