@@ -44,6 +44,7 @@ extern void func_CdfsVolume(void);
 extern void func_CreateSymbolicLink(void);
 extern void func_CreateSymbolicLinkDevMode(void);
 extern void func_VerifyPackageNames(void);
+extern void func_VerifyVersion(void);
 extern void func_VirtualUnlock(void);
 extern void func_SataDiskAddress(void);
 extern void func_SmartIoctl(void);
@@ -416,6 +417,7 @@ const struct test winetest_testlist[] =
     { "CreateSymbolicLink", func_CreateSymbolicLink },
     { "CreateSymbolicLinkDevMode", func_CreateSymbolicLinkDevMode },
     { "VerifyPackageNames", func_VerifyPackageNames },
+    { "VerifyVersion", func_VerifyVersion },
     { "VirtualUnlock", func_VirtualUnlock },
     { "SataDiskAddress", func_SataDiskAddress },
     { "SmartIoctl", func_SmartIoctl },

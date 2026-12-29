@@ -90,8 +90,7 @@ list(APPEND SOURCE
     client/thread.c
     client/ums.c
     client/vdm.c
-    client/version.c
-    client/versionansi.c
+    client/verifyversion.c
     client/virtmem.c
     client/file/backup.c
     client/file/cnotify.c

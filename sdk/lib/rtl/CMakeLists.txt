@@ -117,7 +117,7 @@ list(APPEND SOURCE
     unicode.c
     unicodeprefix.c
     vectoreh.c
-    version.c
+    versioncheck.c
     workitem.c
     rtl.h)
 
