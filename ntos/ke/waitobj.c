@@ -320,7 +320,7 @@ KeWaitForSingleObject(
             Thread->WaitBlockList = NULL;
             KxExitDispatcherForRetry(Thread);
             if (Thread->WaitRegister.State == KI_WAIT_SATISFIED)
-                return Thread->WaitStatus;
+                return (NTSTATUS)Thread->WaitStatus;
             if ((Timeout != NULL) && (DueTime.QuadPart != 0))
             {
                 Timeout = KiRecalculateDueTime(OriginalDueTime,
@@ -563,7 +563,7 @@ KeWaitForMultipleObjects(
             Thread->WaitBlockList = NULL;
             KxExitDispatcherForRetry(Thread);
             if (Thread->WaitRegister.State == KI_WAIT_SATISFIED)
-                return Thread->WaitStatus;
+                return (NTSTATUS)Thread->WaitStatus;
             if ((Timeout != NULL) && (DueTime.QuadPart != 0))
             {
                 Timeout = KiRecalculateDueTime(OriginalDueTime,
