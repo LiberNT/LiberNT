@@ -208,6 +208,7 @@ int main(void)
     /* Attempts measured on Windows 11 with SIO_TCP_INITIAL_RTO */
     CheckRefused(0, 0, 5, 0);
     CheckRefused(300, 0, 5, 0);
+    CheckRefused(0, 1, 1, 0);
     CheckRefused(300, 3, 3, 0);
     CheckRefused(0, 2, 2, 0);
     CheckRefused(1000, 4, 4, 0);
