@@ -421,7 +421,8 @@ DxgkpVidMmTransferAllocationContent(
 static NTSTATUS
 DxgkpVidMmZeroFillPlacement(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ PDXGKVMM_ALLOCATION Allocation);
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _Out_opt_ PBOOLEAN Skipped);
 
 /*
  * VidMmSegmentIsAperture
@@ -7282,6 +7283,24 @@ DxgkpVidMmCreateAllocationTracked(
         }
     }
 
+    /* A fresh memory-segment placement is cleared before anyone sees it;
+     * the allocation is not published yet, so no GPU work can use it. */
+    if (Placed)
+    {
+        BOOLEAN Skipped;
+
+        Status = DxgkpVidMmZeroFillPlacement(Adapter, Alloc, &Skipped);
+        if (!NT_SUCCESS(Status) || Skipped)
+        {
+            /* The kernel moves its own surfaces to the card at once, which fails like the clear if only the card can write there. */
+            Placed = Device == NULL && (Skipped || !VidMmSegmentIsCpuVisible(&ADAPTER_SEGMENTS(Adapter)[Alloc->SegmentId - 1]));
+            DXGKRNL_WARN("New allocation %p of %Iu bytes is not cleared (0x%08lx), it %s\n", Alloc, Alloc->Size, Status,
+                         Placed ? "keeps its video memory" : "starts in system memory");
+            if (!Placed)
+                DxgkpVidMmReleaseSegmentPlacement(Alloc);
+        }
+    }
+
     /* -----------------------------------------------------------------------
      * Step 4: Allocate system backing if segment placement was impossible,
      * or if the resident segment is an aperture that needs RAM pages to
@@ -7333,11 +7352,6 @@ DxgkpVidMmCreateAllocationTracked(
         if (Alloc->CpuVisible)
             Alloc->CpuAddress = Alloc->SystemMemory;
     }
-
-    /* A fresh memory-segment placement is cleared before anyone sees it;
-     * the allocation is not published yet, so no GPU work can use it. */
-    if (Placed && Alloc->SystemMemory == NULL)
-        (VOID)DxgkpVidMmZeroFillPlacement(Adapter, Alloc);
 
 #if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (Placed && Device != NULL && Device->OwnerProcess != NULL)
@@ -13840,7 +13854,7 @@ DxgkpVidMmCompleteResidencyOwned(
     else if (Allocation->SystemMemory != NULL)
         Status = DxgkpVidMmTransferAllocationContent(Adapter, Allocation, TRUE);
     else
-        Status = DxgkpVidMmZeroFillPlacement(Adapter, Allocation);
+        Status = DxgkpVidMmZeroFillPlacement(Adapter, Allocation, NULL);
     if (NT_SUCCESS(Status) && !VidMmSegmentIsAperture(Segment) && Allocation->CpuAddress == Allocation->SystemMemory)
         Allocation->CpuAddress = NULL;
     if (!NT_SUCCESS(Status))
@@ -16592,7 +16606,8 @@ DxgkpVidMmSubmitTransferPagingPacket(
 static NTSTATUS
 DxgkpVidMmZeroFillPlacement(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ PDXGKVMM_ALLOCATION Allocation)
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _Out_opt_ PBOOLEAN Skipped)
 {
     D3DGPU_VIRTUAL_ADDRESS Va = 0, Table = 0;
     BOOLEAN Pages64K = FALSE;
@@ -16600,6 +16615,8 @@ DxgkpVidMmZeroFillPlacement(
     PDXGKRNL_SEGMENT Segment;
     NTSTATUS Status;
 
+    if (Skipped != NULL)
+        *Skipped = FALSE;
     if (!Allocation->Resident || Adapter->Segments == NULL ||
         Allocation->SegmentId < 1 || Allocation->SegmentId > Adapter->SegmentCount)
     {
@@ -16612,6 +16629,8 @@ DxgkpVidMmZeroFillPlacement(
         InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0)
     {
         DPRINT1("DxgkpVidMmZeroFillPlacement: alloc %p left uncleared (no paging now)\n", Allocation);
+        if (Skipped != NULL)
+            *Skipped = TRUE;
         return STATUS_SUCCESS;
     }
 
