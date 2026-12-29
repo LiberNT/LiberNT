@@ -182,6 +182,12 @@ DxgkVidMmReapRetiredBackings(PDXGKRNL_ADAPTER ReapAdapter, BOOLEAN Force)
 }
 
 VOID
+DxgkVidMmTrackedWorkEnded(PDXGKRNL_ADAPTER WorkAdapter, PDXGKVMM_ALLOCATION *Allocations, UINT Count)
+{
+    HOST_CHECK(Count == 0);
+}
+
+VOID
 DxgkSyncObjectReleaseTrackedSignal(PVOID SyncObject, BOOLEAN Cancelled, ULONG64 Value)
 {
 }
