@@ -29,6 +29,11 @@ typedef struct _SEP_TOKEN_QUESTION
 /* Windows 11 26100 has 59 audit subcategories, one less than the headers of the next release */
 #define SEP_AUDIT_POLICY_LENGTH ((59 >> 1) + 1)
 
+#define SEP_AUDIT_POLICY_SET_EMPTY 1
+#define SEP_AUDIT_POLICY_SET       2
+
+C_ASSERT(RTL_FIELD_SIZE(SEP_AUDIT_POLICY, AdtTokenPolicy) == SEP_AUDIT_POLICY_LENGTH);
+
 /* What TOKEN_ACCESS_INFORMATION.SecurityAttributes points at; the header keeps it opaque */
 typedef struct _SEP_ACCESS_ATTRIBUTES
 {
@@ -63,7 +68,7 @@ static const SEP_TOKEN_QUESTION SepTokenQuestions[] =
     {TokenAuditPolicy, SEP_VARIES, TOKEN_QUERY, TOKEN_ADJUST_DEFAULT},
     {TokenOrigin, sizeof(TOKEN_ORIGIN), TOKEN_QUERY, TOKEN_ADJUST_DEFAULT},
     {TokenElevationType, sizeof(ULONG), TOKEN_QUERY, 0},
-    {TokenLinkedToken, sizeof(TOKEN_LINKED_TOKEN), TOKEN_QUERY, TOKEN_ADJUST_DEFAULT},
+    {TokenLinkedToken, sizeof(TOKEN_LINKED_TOKEN), TOKEN_QUERY, TOKEN_QUERY | TOKEN_ADJUST_DEFAULT},
     {TokenElevation, sizeof(TOKEN_ELEVATION), TOKEN_QUERY, 0},
     {TokenHasRestrictions, sizeof(BOOLEAN), TOKEN_QUERY, 0},
     {TokenAccessInformation, SEP_VARIES, TOKEN_QUERY, 0},
@@ -85,7 +90,8 @@ static const SEP_TOKEN_QUESTION SepTokenQuestions[] =
     {TokenDeviceClaimAttributes, sizeof(CLAIM_SECURITY_ATTRIBUTES_INFORMATION), TOKEN_QUERY, 0},
     {TokenDeviceGroups, sizeof(TOKEN_GROUPS), TOKEN_QUERY, 0},
     {TokenProcessTrustLevel, sizeof(PSID), TOKEN_QUERY, 0},
-    {TokenPrivateNameSpace, sizeof(ULONG), TOKEN_QUERY, 0},
+    {TokenPrivateNameSpace, sizeof(ULONG), TOKEN_QUERY, TOKEN_ADJUST_DEFAULT},
+    {TokenChildProcessFlags, sizeof(ULONG), 0, TOKEN_ADJUST_DEFAULT},
     {TokenSingletonAttributes, sizeof(CLAIM_SECURITY_ATTRIBUTES_INFORMATION), TOKEN_QUERY, 0},
     {TokenIsAppSilo, sizeof(ULONG), TOKEN_QUERY, 0},
 };
@@ -798,6 +804,9 @@ SepAnswerAboutToken(
             break;
 
         case TokenPrivateNameSpace:
+            *(PULONG)Buffer = (Token->TokenFlags & TOKEN_PRIVATE_NAMESPACE) ? 1 : 0;
+            break;
+
         case TokenIsAppSilo:
             *(PULONG)Buffer = 0;
             break;
@@ -815,8 +824,7 @@ SepAnswerAboutToken(
             break;
 
         case TokenElevationType:
-            /* TODO: a token is never one of a pair, so it stands on its own */
-            *(PULONG)Buffer = 1;
+            *(PULONG)Buffer = SepRmTokenElevationType(Token);
             break;
 
         case TokenElevation:
@@ -825,16 +833,14 @@ SepAnswerAboutToken(
             break;
 
         case TokenLinkedToken:
-            /* TODO: no token is linked to another, none being made in pairs; an unlinked token's logon session has no buddy */
-            ((PTOKEN_LINKED_TOKEN)Buffer)->LinkedToken = NULL;
-            return STATUS_NO_SUCH_LOGON_SESSION;
+            ASSERT(FALSE);
+            return STATUS_INVALID_INFO_CLASS;
 
         case TokenAuditPolicy:
-            /* TODO: what a token has audited is not kept, so every token answers with no policy */
             *Needed = SEP_AUDIT_POLICY_LENGTH;
             if (Buffer == NULL || Length < SEP_AUDIT_POLICY_LENGTH) return STATUS_BUFFER_TOO_SMALL;
 
-            RtlZeroMemory(Buffer, SEP_AUDIT_POLICY_LENGTH);
+            RtlCopyMemory(Buffer, Token->AuditPolicy.AdtTokenPolicy.PerUserPolicy, SEP_AUDIT_POLICY_LENGTH);
             break;
 
         case TokenBnoIsolation:
@@ -1170,6 +1176,7 @@ NtQueryInformationToken(
     const SEP_TOKEN_QUESTION *Question;
     PTOKEN Token;
     PVOID Room = NULL;
+    HANDLE Linked = NULL;
     ULONG Needed = 0;
     NTSTATUS Status;
 
@@ -1225,16 +1232,27 @@ NtQueryInformationToken(
         }
     }
 
-    SepAcquireTokenLockShared(Token);
+    if (TokenInformationClass == TokenLinkedToken && TokenInformationLength == Question->Fixed)
+    {
+        ASSERT(Room != NULL);
+        Needed = Question->Fixed;
+        Status = SepQueryLinkedToken(Token, PreviousMode, &Linked);
+        ((PTOKEN_LINKED_TOKEN)Room)->LinkedToken = Linked;
+    }
+    else
+    {
+        SepAcquireTokenLockShared(Token);
 
-    Status = SepAnswerAboutToken(Token,
-                                 TokenInformationClass,
-                                 Room,
-                                 TokenInformationLength,
-                                 (ULONG_PTR)TokenInformation,
-                                 &Needed);
+        Status = SepAnswerAboutToken(Token,
+                                     TokenInformationClass,
+                                     Room,
+                                     TokenInformationLength,
+                                     (ULONG_PTR)TokenInformation,
+                                     &Needed);
 
-    SepReleaseTokenLock(Token);
+        SepReleaseTokenLock(Token);
+    }
+
     ObDereferenceObject(Token);
 
     _SEH2_TRY
@@ -1251,6 +1269,7 @@ NtQueryInformationToken(
     }
     _SEH2_END;
 
+    if (!NT_SUCCESS(Status) && Linked != NULL) ObCloseHandle(Linked, PreviousMode);
     if (Room != NULL) ExFreePoolWithTag(Room, TAG_SE);
 
     return Status;
@@ -1432,6 +1451,62 @@ SepReleaseTokenInformationPointers(
     if (CapturedAcl != NULL) SepReleaseAcl(CapturedAcl, PreviousMode, FALSE);
 }
 
+/* Windows 11 reads a whole policy whatever length it is given, and takes a NULL one as empty */
+static
+NTSTATUS
+SepSetTokenAuditPolicy(
+    _Inout_ PTOKEN Token,
+    _In_opt_ PVOID TokenInformation,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    SEP_AUDIT_POLICY Policy;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode)) return STATUS_PRIVILEGE_NOT_HELD;
+
+    SepAcquireTokenLockShared(Token);
+    if (Token->AuditPolicy.PolicySetStatus != 0) Status = STATUS_INVALID_PARAMETER;
+    SepReleaseTokenLock(Token);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    RtlZeroMemory(&Policy, sizeof(Policy));
+    Policy.PolicySetStatus = SEP_AUDIT_POLICY_SET_EMPTY;
+
+    if (TokenInformation != NULL)
+    {
+        Policy.PolicySetStatus = SEP_AUDIT_POLICY_SET;
+
+        _SEH2_TRY
+        {
+            if (PreviousMode != KernelMode) ProbeForRead(TokenInformation, SEP_AUDIT_POLICY_LENGTH, sizeof(ULONG));
+            RtlCopyMemory(Policy.AdtTokenPolicy.PerUserPolicy, TokenInformation, SEP_AUDIT_POLICY_LENGTH);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (!NT_SUCCESS(Status)) return Status;
+    }
+
+    SepAcquireTokenLockExclusive(Token);
+
+    if (Token->AuditPolicy.PolicySetStatus != 0)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+    }
+    else
+    {
+        Token->AuditPolicy = Policy;
+        ExAllocateLocallyUniqueId(&Token->ModifiedId);
+    }
+
+    SepReleaseTokenLock(Token);
+    return Status;
+}
+
 __kernel_entry
 NTSTATUS
 NTAPI
@@ -1450,6 +1525,7 @@ NtSetInformationToken(
     PSID CapturedSid = NULL;
     PACL CapturedAcl = NULL;
     BOOLEAN WrongLength;
+    BOOLEAN Changed = TRUE;
     NTSTATUS Status;
     ULONG i;
 
@@ -1466,6 +1542,34 @@ NtSetInformationToken(
         (TokenInformation == NULL || TokenInformationLength < sizeof(SEP_TOKEN_ATTRIBUTES_CHANGE)))
     {
         return STATUS_INFO_LENGTH_MISMATCH;
+    }
+
+    if (TokenInformationClass == TokenAuditPolicy)
+    {
+        if (PreviousMode != KernelMode)
+        {
+            _SEH2_TRY
+            {
+                ProbeForRead(TokenInformation, TokenInformationLength, sizeof(ULONG));
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                _SEH2_YIELD(return _SEH2_GetExceptionCode());
+            }
+            _SEH2_END;
+        }
+
+        Status = ObReferenceObjectByHandle(TokenHandle,
+                                           Question->ToChange,
+                                           SeTokenObjectType,
+                                           PreviousMode,
+                                           (PVOID *)&Token,
+                                           NULL);
+        if (!NT_SUCCESS(Status)) return Status;
+
+        Status = SepSetTokenAuditPolicy(Token, TokenInformation, PreviousMode);
+        ObDereferenceObject(Token);
+        return Status;
     }
 
     /* What the caller says is copied before the token is held */
@@ -1526,6 +1630,15 @@ NtSetInformationToken(
     if (TokenInformationClass == TokenSecurityAttributes)
     {
         Status = SepSetSecurityAttributes(Token, Given, PreviousMode);
+        ObDereferenceObject(Token);
+        ExFreePoolWithTag(Given, TAG_SE);
+        return Status;
+    }
+
+    if (TokenInformationClass == TokenLinkedToken)
+    {
+        ASSERT(Given != NULL);
+        Status = SepSetLinkedToken(Token, ((PTOKEN_LINKED_TOKEN)Given)->LinkedToken, PreviousMode);
         ObDereferenceObject(Token);
         ExFreePoolWithTag(Given, TAG_SE);
         return Status;
@@ -1783,20 +1896,29 @@ NtSetInformationToken(
             break;
         }
 
-        case TokenLinkedToken:
-            if (!SeSinglePrivilegeCheck(SeCreateTokenPrivilege, PreviousMode))
+        case TokenPrivateNameSpace:
+            if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
             {
                 Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
             }
 
-            /* TODO: tokens are not made in pairs, so none can be linked */
-            Status = STATUS_NOT_IMPLEMENTED;
+            if (*(PULONG)Given != 0) Token->TokenFlags |= TOKEN_PRIVATE_NAMESPACE;
+            else Token->TokenFlags &= ~TOKEN_PRIVATE_NAMESPACE;
             break;
 
-        case TokenAuditPolicy:
-            /* TODO: what a token is to have audited is not kept */
-            Status = STATUS_NOT_IMPLEMENTED;
+        case TokenChildProcessFlags:
+            if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+            {
+                Status = STATUS_PRIVILEGE_NOT_HELD;
+                break;
+            }
+
+            /* Windows 11 accepts any other value and does nothing with it */
+            if (*(PULONG)Given == 0 && (Token->TokenFlags & TOKEN_NO_CHILD_PROCESS))
+                Token->TokenFlags &= ~TOKEN_NO_CHILD_PROCESS;
+            else
+                Changed = FALSE;
             break;
 
         default:
@@ -1804,7 +1926,7 @@ NtSetInformationToken(
             break;
     }
 
-    if (NT_SUCCESS(Status)) ExAllocateLocallyUniqueId(&Token->ModifiedId);
+    if (NT_SUCCESS(Status) && Changed) ExAllocateLocallyUniqueId(&Token->ModifiedId);
 
     SepReleaseTokenLock(Token);
     ObDereferenceObject(Token);

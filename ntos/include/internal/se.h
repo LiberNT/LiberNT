@@ -679,8 +679,29 @@ SepRmInsertLogonSessionIntoToken(
     _Inout_ PTOKEN Token);
 
 NTSTATUS
+SepRmLinkLogonSessions(
+    _In_ PTOKEN Full,
+    _In_ PTOKEN FullCopy,
+    _In_ PTOKEN Limited,
+    _In_ PTOKEN LimitedCopy);
+
+VOID
+SepRmReferenceLinkedTokens(
+    _In_ PTOKEN Token,
+    _Outptr_result_maybenull_ PTOKEN *Own,
+    _Outptr_result_maybenull_ PTOKEN *Partner);
+
+NTSTATUS
 SepRmReferenceLogonSession(
     _Inout_ PLUID LogonLuid);
+
+TOKEN_ELEVATION_TYPE
+SepRmTokenElevationType(
+    _In_ PTOKEN Token);
+
+BOOLEAN
+SepRmTokenTakesPartner(
+    _In_ PTOKEN Token);
 
 NTSTATUS
 NTAPI
@@ -751,9 +772,21 @@ SepQueryProcUnique(
     _Out_writes_(2) PULONG64 Numbers);
 
 NTSTATUS
+SepQueryLinkedToken(
+    _In_ PTOKEN Token,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PHANDLE LinkedToken);
+
+NTSTATUS
 SepReadSecurityAttributesAnswer(
     _In_ PVOID Answer,
     _Outptr_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION *NewInformation);
+
+NTSTATUS
+SepSetLinkedToken(
+    _In_ PTOKEN Token,
+    _In_ HANDLE LinkedToken,
+    _In_ KPROCESSOR_MODE PreviousMode);
 
 NTSTATUS
 SepSetSecurityAttributes(

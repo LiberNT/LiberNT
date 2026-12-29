@@ -137,6 +137,7 @@ host_c_test(NAME io.interface_name SOURCE t_io_interface_name.c COMPONENT ntoskr
 host_c_test(NAME ob.rollback_handle_count SOURCE t_ob_rollback_handle_count.c COMPONENT ntoskrnl)
 host_c_test(NAME dbgk.queue_message SOURCE t_dbgk_queue_message.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_attributes SOURCE t_se_token_attributes.c COMPONENT ntoskrnl)
+host_c_test(NAME se.linked_sessions SOURCE t_se_linked_sessions.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_lock_order SOURCE t_se_token_lock_order.c COMPONENT ntoskrnl)
 host_c_test(NAME se.access_filter_lock SOURCE t_se_access_filter_lock.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_adjust_write SOURCE t_se_token_adjust_write.c COMPONENT ntoskrnl)

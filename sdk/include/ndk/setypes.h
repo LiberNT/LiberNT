@@ -120,34 +120,17 @@ typedef enum _PROXY_CLASS
 //
 // Audit and Policy Structures
 //
-typedef struct _SEP_AUDIT_POLICY_CATEGORIES
-{
-    UCHAR System:4;
-    UCHAR Logon:4;
-    UCHAR ObjectAccess:4;
-    UCHAR PrivilegeUse:4;
-    UCHAR DetailedTracking:4;
-    UCHAR PolicyChange:4;
-    UCHAR AccountManagement:4;
-    UCHAR DirectoryServiceAccess:4;
-    UCHAR AccountLogon:4;
-} SEP_AUDIT_POLICY_CATEGORIES, *PSEP_AUDIT_POLICY_CATEGORIES;
-
-typedef struct _SEP_AUDIT_POLICY_OVERLAY
-{
-    ULONGLONG PolicyBits:36;
-    ULONGLONG SetBit:1;
-} SEP_AUDIT_POLICY_OVERLAY, *PSEP_AUDIT_POLICY_OVERLAY;
-
 typedef struct _SEP_AUDIT_POLICY
 {
-    union
+    struct
     {
-        SEP_AUDIT_POLICY_CATEGORIES PolicyElements;
-        SEP_AUDIT_POLICY_OVERLAY PolicyOverlay;
-        ULONGLONG Overlay;
-    };
+        UCHAR PerUserPolicy[30];
+    } AdtTokenPolicy;
+    UCHAR PolicySetStatus;
 } SEP_AUDIT_POLICY, *PSEP_AUDIT_POLICY;
+
+C_ASSERT(FIELD_OFFSET(SEP_AUDIT_POLICY, PolicySetStatus) == 0x1E);
+C_ASSERT(sizeof(SEP_AUDIT_POLICY) == 31);
 
 //
 // Security Logon Session References
@@ -156,9 +139,11 @@ typedef struct _SEP_LOGON_SESSION_REFERENCES
 {
     struct _SEP_LOGON_SESSION_REFERENCES *Next;
     LUID LogonId;
-    ULONG ReferenceCount;
+    LUID BuddyLogonId;
+    LONG64 ReferenceCount;
     ULONG Flags;
     PDEVICE_MAP pDeviceMap;
+    PVOID Token;
     LIST_ENTRY TokenList;
 } SEP_LOGON_SESSION_REFERENCES, *PSEP_LOGON_SESSION_REFERENCES;
 
