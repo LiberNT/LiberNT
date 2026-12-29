@@ -3,6 +3,7 @@
 
 extern void func_basicui(void);
 extern void func_database(void);
+extern void func_estimatedsize(void);
 extern void func_exeaction(void);
 extern void func_filesource(void);
 extern void func_installend(void);
@@ -22,6 +23,7 @@ const struct test winetest_testlist[] =
 {
     { "basicui", func_basicui },
     { "database", func_database },
+    { "estimatedsize", func_estimatedsize },
     { "exeaction", func_exeaction },
     { "filesource", func_filesource },
     { "installend", func_installend },

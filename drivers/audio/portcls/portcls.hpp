@@ -271,6 +271,7 @@ struct _PCP_DEVICE
     DEVICE_POWER_STATE PowerMap[PowerSystemMaximum];
     WORK_QUEUE_ITEM PowerItem;
     PIRP PowerIrp;
+    PIO_WORKITEM WakeWork;
 };
 
 /* ks.sys owns the first pointer; adapter drivers read the third and the fourth, and own the fifth to the eighth */

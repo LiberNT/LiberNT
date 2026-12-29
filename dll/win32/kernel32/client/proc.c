@@ -2662,25 +2662,6 @@ BasepApplyThreadAttributeList(
 }
 
 static
-BOOLEAN
-BasepIsChildProcessBlocked(VOID)
-{
-    struct
-    {
-        ULONG Policy;
-        ULONG Flags;
-    } Information = {13, 0};
-    NTSTATUS Status;
-
-    Status = NtQueryInformationProcess(NtCurrentProcess(),
-                                       ProcessMitigationPolicy,
-                                       &Information,
-                                       sizeof(Information),
-                                       NULL);
-    return NT_SUCCESS(Status) && (Information.Flags & PROCESS_CREATION_CHILD_PROCESS_RESTRICTED);
-}
-
-static
 NTSTATUS
 BasepAssignJobListFromAttributes(
     _In_ LPSTARTUPINFOW StartupInfo,
@@ -3673,12 +3654,6 @@ CreateProcessInternalW(IN HANDLE hUserToken,
 #endif
 
     DPRINT("CreateProcessInternalW: '%S' '%S' %lx\n", lpApplicationName, lpCommandLine, dwCreationFlags);
-
-    if (BasepIsChildProcessBlocked())
-    {
-        BaseSetLastNTError(STATUS_CHILD_PROCESS_BLOCKED);
-        return FALSE;
-    }
 
     /* Finally, set our TEB and PEB */
     Teb = NtCurrentTeb();

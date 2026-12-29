@@ -133,6 +133,7 @@ NtAdjustPrivilegesToken(
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     ACCESS_MASK Required = TOKEN_ADJUST_PRIVILEGES;
     PLUID_AND_ATTRIBUTES Request = NULL;
+    PTOKEN_PRIVILEGES OldState = NULL;
     PSEP_TOKEN_CHANGE Changes = NULL;
     BOOLEAN AllAssigned = TRUE;
     NTSTATUS Status = STATUS_SUCCESS;
@@ -300,29 +301,22 @@ NtAdjustPrivilegesToken(
 
     if (PreviousState != NULL)
     {
-        _SEH2_TRY
-        {
-            PreviousState->PrivilegeCount = ChangeCount;
-
-            for (Index = 0; Index < ChangeCount; Index++)
-            {
-                PreviousState->Privileges[Index] =
-                    Token->Privileges[Changes[Index].Index];
-            }
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
-
-        if (!NT_SUCCESS(Status))
+        OldState = ExAllocatePoolWithTag(PagedPool, Needed, TAG_SE);
+        if (OldState == NULL)
         {
             SepReleaseTokenLock(Token);
             if (Changes != NULL) ExFreePoolWithTag(Changes, TAG_SE);
             if (Request != NULL) ExFreePoolWithTag(Request, TAG_SE);
             ObDereferenceObject(Token);
-            return Status;
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+
+        OldState->PrivilegeCount = ChangeCount;
+
+        for (Index = 0; Index < ChangeCount; Index++)
+        {
+            ASSERT(Changes[Index].Index < Token->PrivilegeCount);
+            OldState->Privileges[Index] = Token->Privileges[Changes[Index].Index];
         }
     }
 
@@ -377,6 +371,24 @@ NtAdjustPrivilegesToken(
         _SEH2_END;
     }
 
+    /* A fault here can wait for a file system that is itself waiting for the token lock */
+    if (OldState != NULL)
+    {
+        _SEH2_TRY
+        {
+            RtlCopyMemory(PreviousState, OldState, Needed);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+
+        ExFreePoolWithTag(OldState, TAG_SE);
+
+        if (!NT_SUCCESS(Status)) return Status;
+    }
+
     return AllAssigned ? STATUS_SUCCESS : STATUS_NOT_ALL_ASSIGNED;
 }
 
@@ -398,6 +410,7 @@ NtAdjustGroupsToken(
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     ACCESS_MASK Required = TOKEN_ADJUST_GROUPS;
     PSID_AND_ATTRIBUTES Request = NULL;
+    PTOKEN_GROUPS OldState = NULL;
     PSEP_TOKEN_CHANGE Changes = NULL;
     BOOLEAN AllAssigned = TRUE;
     NTSTATUS Status = STATUS_SUCCESS;
@@ -615,43 +628,38 @@ NtAdjustGroupsToken(
 
     if (PreviousState != NULL)
     {
-        _SEH2_TRY
-        {
-            PreviousState->GroupCount = ChangeCount;
-
-            Cursor = (PUCHAR)PreviousState +
-                     FIELD_OFFSET(TOKEN_GROUPS, Groups) +
-                     (SIZE_T)ChangeCount * sizeof(SID_AND_ATTRIBUTES);
-
-            for (Index = 0; Index < ChangeCount; Index++)
-            {
-                PSID_AND_ATTRIBUTES Group =
-                    &Token->UserAndGroups[Changes[Index].Index];
-                ULONG Length = (ULONG)RtlLengthSid(Group->Sid);
-
-                RtlCopyMemory(Cursor, Group->Sid, Length);
-
-                PreviousState->Groups[Index].Sid = (PSID)Cursor;
-                PreviousState->Groups[Index].Attributes = Group->Attributes;
-
-                Cursor += Length;
-            }
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
-
-        if (!NT_SUCCESS(Status))
+        OldState = ExAllocatePoolWithTag(PagedPool, Needed, TAG_SE);
+        if (OldState == NULL)
         {
             SepReleaseTokenLock(Token);
             if (Changes != NULL) ExFreePoolWithTag(Changes, TAG_SE);
             if (Request != NULL)
                 SeReleaseSidAndAttributesArray(Request, PreviousMode, TRUE);
             ObDereferenceObject(Token);
-            return Status;
+            return STATUS_INSUFFICIENT_RESOURCES;
         }
+
+        RtlZeroMemory(OldState, Needed);
+        OldState->GroupCount = ChangeCount;
+
+        Cursor = (PUCHAR)&OldState->Groups[ChangeCount];
+
+        for (Index = 0; Index < ChangeCount; Index++)
+        {
+            PSID_AND_ATTRIBUTES Group =
+                &Token->UserAndGroups[Changes[Index].Index];
+            ULONG Length = (ULONG)RtlLengthSid(Group->Sid);
+
+            RtlCopyMemory(Cursor, Group->Sid, Length);
+
+            OldState->Groups[Index].Sid =
+                (PUCHAR)PreviousState + (Cursor - (PUCHAR)OldState);
+            OldState->Groups[Index].Attributes = Group->Attributes;
+
+            Cursor += Length;
+        }
+
+        ASSERT(Cursor == (PUCHAR)OldState + Needed);
     }
 
     for (Index = 0; Index < ChangeCount; Index++)
@@ -684,6 +692,24 @@ NtAdjustGroupsToken(
         {
         }
         _SEH2_END;
+    }
+
+    /* A fault here can wait for a file system that is itself waiting for the token lock */
+    if (OldState != NULL)
+    {
+        _SEH2_TRY
+        {
+            RtlCopyMemory(PreviousState, OldState, Needed);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+
+        ExFreePoolWithTag(OldState, TAG_SE);
+
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
     return AllAssigned ? STATUS_SUCCESS : STATUS_NOT_ALL_ASSIGNED;
