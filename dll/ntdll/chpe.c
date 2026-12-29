@@ -2427,8 +2427,9 @@ ChpePatchArm64EcAuxiliaryIat(PVOID ImportBase,
         return FALSE;
 
     ThunkRva = (ULONG_PTR)Thunk - (ULONG_PTR)ImportBase;
+    /* Imports added after linking have slots outside the IAT, which the auxiliary IAT does not mirror. */
     if (ThunkRva < IatRva || ThunkRva > IatRva + IatSize - sizeof(PVOID))
-        return FALSE;
+        return TRUE;
 
     ThunkOffset = ThunkRva - IatRva;
     AuxiliaryIatRva = ImportMetadata->AuxiliaryIat + ThunkOffset;
