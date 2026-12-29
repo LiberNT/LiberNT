@@ -252,7 +252,7 @@ PnpDevApiDriverInit(
                                   &DeviceObject);
     if (!NT_SUCCESS(Status)) return Status;
 
-    DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
     return STATUS_SUCCESS;
 }
 

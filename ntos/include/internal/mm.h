@@ -795,6 +795,12 @@ MmCopyVirtualMemory(
     _In_ KPROCESSOR_MODE PreviousMode,
     _Out_ PSIZE_T ReturnSize);
 
+NTSTATUS
+NTAPI
+MmSetMemoryListInformation(
+    _In_ ULONG Command,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
 VOID
 NTAPI
 MmQueryPageListCounts(

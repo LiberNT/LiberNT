@@ -13,6 +13,8 @@ BOOL WINAPI DllMain(HINSTANCE Instance, DWORD Reason, LPVOID Reserved)
 {
     WCHAR Path[MAX_PATH];
     DWORD Length, Slash, i;
+    WCHAR Name[ARRAYSIZE(L"ldrinit_b.dll")];
+    HMODULE Pending;
 
     if (Reason != DLL_PROCESS_ATTACH)
         return TRUE;
@@ -26,6 +28,16 @@ BOOL WINAPI DllMain(HINSTANCE Instance, DWORD Reason, LPVOID Reserved)
     }
     if (Slash == 0 || Slash + ARRAYSIZE(L"ldrinit_b.dll") > ARRAYSIZE(Path))
         return TRUE;
+    Length = GetEnvironmentVariableW(L"LDRINIT_LOAD", Name, ARRAYSIZE(Name));
+    if (Length != 0 && Length < ARRAYSIZE(Name))
+    {
+        lstrcpyW(Path + Slash, Name);
+        Pending = LoadLibraryW(Path);
+        LdrInitRecord(Pending ? L'x' : L'n');
+        if (Pending)
+            FreeLibrary(Pending);
+        return TRUE;
+    }
     lstrcpyW(Path + Slash, L"ldrinit_b.dll");
     s_B = LoadLibraryW(Path);
     return TRUE;

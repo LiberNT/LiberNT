@@ -42,6 +42,7 @@ host_c_test(NAME win32k.first_desktop SOURCE t_first_desktop.c COMPONENT win32k)
 host_c_test(NAME win32k.freed_event_device SOURCE t_freed_event_device.c COMPONENT win32k)
 host_c_test(NAME win32k.user_handle_table SOURCE t_user_handle_table.c COMPONENT win32k)
 host_c_test(NAME win32k.removed_only_display SOURCE t_removed_only_display.c COMPONENT win32k)
+host_c_test(NAME win32k.unplugged_only_display SOURCE t_unplugged_only_display.c COMPONENT win32k)
 host_c_test(NAME win32k.removed_device_wait SOURCE t_removed_device_wait.c COMPONENT win32k)
 host_c_test(NAME win32k.display_sequences SOURCE t_display_sequences.c COMPONENT win32k)
 

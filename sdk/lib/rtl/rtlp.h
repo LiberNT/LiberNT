@@ -180,6 +180,28 @@ KPROCESSOR_MODE
 NTAPI
 RtlpGetMode(VOID);
 
+NTSTATUS
+NTAPI
+RtlpAllocateExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG AllocationType);
+
+NTSTATUS
+NTAPI
+RtlpFreeExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG FreeType);
+
+NTSTATUS
+NTAPI
+RtlpProtectExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG NewProtection,
+    _Out_ PULONG OldProtection);
+
 BOOLEAN
 NTAPI
 RtlpCaptureStackLimits(

@@ -4571,6 +4571,16 @@ LxLookup(
 }
 
 static
+ULONG
+LxOpenFileFlags(
+    _In_ ULONG Flags)
+{
+    if (Flags & LX_O_PATH)
+        return LX_O_PATH;
+    return Flags & (LX_O_ACCMODE | LX_O_APPEND | LX_O_NONBLOCK | LX_O_SYNC);
+}
+
+static
 LONG
 LxVfsOpenTmpfs(
     _In_ PLX_PROCESS Process,
@@ -4680,7 +4690,7 @@ LxVfsOpenTmpfs(
         Error = -LX_ENOTDIR;
     }
     if (Error == 0)
-        Error = LxTmpfsOpenFile(Inode, Flags & (LX_O_ACCMODE | LX_O_APPEND | LX_O_NONBLOCK | LX_O_PATH), &File);
+        Error = LxTmpfsOpenFile(Inode, LxOpenFileFlags(Flags), &File);
     LxTmpfsInodeDereference(Inode);
     if (Error != 0)
         return Error;
@@ -4858,6 +4868,9 @@ LxVfsOpenNode(
     if (Flags & LX_O_DIRECTORY)
         Options |= FILE_DIRECTORY_FILE;
 
+    if ((Flags & LX_O_SYNC) && !(Flags & LX_O_PATH) && (!Node->Exists || Node->Type == LX_S_IFREG))
+        Options |= FILE_WRITE_THROUGH;
+
     FileId = (Disposition == FILE_OPEN) ? LxVcacheGetFileId(Process, Node->Path) : 0;
     Root = (FileId != 0) ? LxMountNtRootHandle(Node->Mount) : NULL;
     Status = STATUS_UNSUCCESSFUL;
@@ -4870,7 +4883,7 @@ LxVfsOpenNode(
 
     if (NT_SUCCESS(Status))
     {
-        File = LxFileFromNtHandleOfType(Handle, Flags & (LX_O_ACCMODE | LX_O_APPEND | LX_O_NONBLOCK | LX_O_PATH),
+        File = LxFileFromNtHandleOfType(Handle, LxOpenFileFlags(Flags),
                                         Node->Type == LX_S_IFDIR);
     }
     else
@@ -4897,7 +4910,7 @@ LxVfsOpenNode(
         if ((FileId != 0) && Node->Exists)
             LxVcachePutFileId(Process, Node->Path, CacheGeneration, FileId);
 
-        File = LxFileFromNtHandle(Handle, Flags & (LX_O_ACCMODE | LX_O_APPEND | LX_O_NONBLOCK | LX_O_PATH));
+        File = LxFileFromNtHandle(Handle, LxOpenFileFlags(Flags));
     }
     if (File == NULL)
     {
@@ -5085,7 +5098,7 @@ LxVfsReopen(
             if (Error != 0)
                 return Error;
         }
-        Error = LxTmpfsOpenFile(Inode, Flags & (LX_O_ACCMODE | LX_O_APPEND | LX_O_NONBLOCK | LX_O_PATH), File);
+        Error = LxTmpfsOpenFile(Inode, LxOpenFileFlags(Flags), File);
         if (Error != 0)
             return Error;
         (*File)->Path = LxStrDup(Source->Path);

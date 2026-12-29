@@ -15,6 +15,8 @@
  */
 #define PSP_DEFAULT_STACK_RESERVE 0x100000
 
+#define PSP_MINIMUM_INITIAL_STACK_RESERVE 0x40000
+
 /* How many attributes one creation may carry */
 #define PSP_MAX_ATTRIBUTES 32
 
@@ -30,6 +32,9 @@
 
 /* The longest isolation prefix the Win32 BNO isolation attribute can carry */
 #define PSP_BNO_PREFIX_CHARS 0x88
+
+/* How many handles may keep the objects of an isolation prefix alive */
+#define PSP_MAX_BNO_HANDLES 10
 
 #define PSP_CHILD_PROCESS_RESTRICTED                0x01
 #define PSP_CHILD_PROCESS_OVERRIDE                  0x02
@@ -73,8 +78,9 @@ typedef struct _PSP_CREATE_ATTRIBUTES
     BOOLEAN HasPreferredNode;
     BOOLEAN Chpe;
     BOOLEAN HasBnoIsolation;
-    BOOLEAN BnoIsolationEnabled;
     UNICODE_STRING BnoPrefix;
+    ULONG BnoHandleCount;
+    HANDLE BnoHandles[PSP_MAX_BNO_HANDLES];
     UNICODE_STRING CapturedImageName;
 } PSP_CREATE_ATTRIBUTES, *PPSP_CREATE_ATTRIBUTES;
 

@@ -407,6 +407,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/se/sesddl.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seaudit.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seinit.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/selowbox.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seobject.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesid.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seqos.c
@@ -415,6 +416,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/se/seelevate.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setoken.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenadj.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/setokenattr.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenquery.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenbind.c
     ${REACTOS_SOURCE_DIR}/ntos/tm/enlist.c

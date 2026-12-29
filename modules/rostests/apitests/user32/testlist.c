@@ -14,6 +14,7 @@ extern void func_LayeredNoAttributes(void);
 extern void func_LayeredWindowAlpha(void);
 extern void func_CallWndProcHookThread(void);
 extern void func_MinimizeSizeMessage(void);
+extern void func_MaximizedFrameChange(void);
 extern void func_MinimizeZOrder(void);
 extern void func_PointerData(void);
 extern void func_ThreadCompletions(void);
@@ -107,6 +108,7 @@ extern void func_EnumDisplaySettings(void);
 extern void func_ForegroundAfterClick(void);
 extern void func_ForegroundLockClick(void);
 extern void func_ForegroundAfterHide(void);
+extern void func_ForegroundClickActive(void);
 extern void func_FindWindowExBadName(void);
 extern void func_FontSmoothingSettings(void);
 extern void func_ForegroundConsoleMessageBox(void);
@@ -329,6 +331,7 @@ const struct test winetest_testlist[] =
     { "LayeredWindowAlpha", func_LayeredWindowAlpha },
     { "CallWndProcHookThread", func_CallWndProcHookThread },
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
+    { "MaximizedFrameChange", func_MaximizedFrameChange },
     { "MinimizeZOrder", func_MinimizeZOrder },
     { "PointerData", func_PointerData },
     { "ThreadCompletions", func_ThreadCompletions },
@@ -420,6 +423,7 @@ const struct test winetest_testlist[] =
     { "ForegroundAfterClick", func_ForegroundAfterClick },
     { "ForegroundLockClick", func_ForegroundLockClick },
     { "ForegroundAfterHide", func_ForegroundAfterHide },
+    { "ForegroundClickActive", func_ForegroundClickActive },
     { "FindWindowExBadName", func_FindWindowExBadName },
     { "FontSmoothingSettings", func_FontSmoothingSettings },
     { "ForegroundConsoleMessageBox", func_ForegroundConsoleMessageBox },

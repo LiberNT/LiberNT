@@ -238,6 +238,12 @@ KdNicReceive(
     _Out_ PULONG Handle);
 
 VOID
+KdNicSave(VOID);
+
+VOID
+KdNicRestore(VOID);
+
+VOID
 KdNicRelease(
     _In_ ULONG Handle);
 

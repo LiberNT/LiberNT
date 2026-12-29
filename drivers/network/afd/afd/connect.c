@@ -9,6 +9,7 @@
  */
 
 #include "afd.h"
+#include "connection.h"
 #include <ws2ipdef.h>
 #define IPHLPAPI_DLL_LINKAGE
 #include <netioapi.h>
@@ -863,6 +864,9 @@ AfdStreamSocketSuperConnect(
                     IrpSp->Parameters.DeviceIoControl.InputBufferLength);
 #endif
 
+    if (AfdStreamConnected(FCB))
+        return UnlockAndMaybeComplete(FCB, STATUS_CONNECTION_ACTIVE, Irp, 0);
+
     if (FCB->OnConnectSendBuffer)
     {
         ExFreePoolWithTag(FCB->OnConnectSendBuffer, TAG_AFD_SUPER_CONNECT_BUFFER);
@@ -922,10 +926,6 @@ AfdStreamSocketSuperConnect(
 
     switch (FCB->SharedData.State)
     {
-    case SOCKET_STATE_CONNECTED:
-        Status = STATUS_SUCCESS;
-        break;
-
     case SOCKET_STATE_CONNECTING:
         return LeaveIrpUntilLater( FCB, Irp, FUNCTION_CONNECTEX );
 

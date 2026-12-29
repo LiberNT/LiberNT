@@ -16,6 +16,7 @@ static LONGLONG Clock;
 static HRESULT FlushResult;
 static UINT Flushes, Sleeps, Looks, Yields;
 static DWORD Slept;
+static UINT WheelLines;
 
 static BOOL
 StoppedCounter(LARGE_INTEGER *Counter)
@@ -45,6 +46,15 @@ CountSleep(DWORD Milliseconds)
     Slept = Milliseconds;
 }
 
+static BOOL
+ChosenLines(UINT Action, UINT Param, void *Value, UINT Flags)
+{
+    if (Action != SPI_GETWHEELSCROLLLINES)
+        return SystemParametersInfoW(Action, Param, Value, Flags);
+    *(UINT *)Value = WheelLines;
+    return TRUE;
+}
+
 /* A look without PM_NOYIELD releases everybody who waits until the program is idle */
 static BOOL
 CountLook(MSG *Message, HWND Window, UINT First, UINT Last, UINT Flags)
@@ -60,12 +70,14 @@ CountLook(MSG *Message, HWND Window, UINT First, UINT Last, UINT Flags)
 #define DwmFlush CountFlush
 #define Sleep CountSleep
 #define PeekMessageW CountLook
+#define SystemParametersInfoW ChosenLines
 #include <systemsettings/scrollmotion.c>
 #undef QueryPerformanceCounter
 #undef QueryPerformanceFrequency
 #undef DwmFlush
 #undef Sleep
 #undef PeekMessageW
+#undef SystemParametersInfoW
 
 /* Where a page is that was sent from 100 to the target, with so many frames in the tenth of a second */
 static int
@@ -163,6 +175,52 @@ TestChanges(void)
     ok(SettingsScrollBy(&Motion, 300, 64, 500) && Motion.Target == 364, "The turn after another scroll leads to %d\n", Motion.Target);
 }
 
+static int
+Turn(SCROLL_MOTION *Motion, int Delta, UINT Count, int Notch)
+{
+    int Distance = 0;
+
+    while (Count--)
+        Distance += SettingsWheelDistance(Motion, Delta, Notch);
+    return Distance;
+}
+
+/* A touchpad sends one notch in many small turns, and all of them together go as far */
+static void
+TestWheel(void)
+{
+    static const struct { UINT Lines; int Notch; } Choices[] =
+    {
+        { 0, 0 }, { 1, 21 }, { 3, 64 }, { 6, 128 }, { 100, 500 }, { WHEEL_PAGESCROLL, 500 }
+    };
+    static const int Deltas[] = { 1, 2, 7, 30, 40, 120 };
+    SCROLL_MOTION Motion = { 0 };
+    UINT Index;
+
+    for (Index = 0; Index < _countof(Choices); Index++)
+    {
+        WheelLines = Choices[Index].Lines;
+        ok_int(SettingsWheelNotch(64, 500), Choices[Index].Notch);
+    }
+    for (Index = 0; Index < _countof(Deltas); Index++)
+    {
+        ZeroMemory(&Motion, sizeof(Motion));
+        ok_int(Turn(&Motion, -Deltas[Index], 840 / Deltas[Index], 64), 7 * 64);
+        ok_int(Turn(&Motion, Deltas[Index], 840 / Deltas[Index], 64), -7 * 64);
+    }
+
+    /* What is left of a turn does not hold back a turn the other way */
+    ZeroMemory(&Motion, sizeof(Motion));
+    ok_int(Turn(&Motion, -1, 1, 64), 0);
+    ok_int(Turn(&Motion, 2, 1, 64), -1);
+
+    /* A key goes on from where the page is going */
+    ok_int(SettingsScrollGoal(&Motion, 100), 100);
+    SettingsScrollBy(&Motion, 100, 64, 500);
+    ok_int(SettingsScrollGoal(&Motion, 100), 164);
+    ok_int(SettingsScrollGoal(&Motion, 300), 300);
+}
+
 static void
 TestWait(void)
 {
@@ -229,6 +287,7 @@ START_TEST(ScrollMotion)
     TestWay(30, -64, 5000, 0);
     TestWay(10, 3, 5000, 13);
     TestChanges();
+    TestWheel();
     TestWait();
     TestWork();
 }
