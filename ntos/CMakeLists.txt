@@ -99,6 +99,11 @@ if((CMAKE_C_COMPILER_ID STREQUAL "Clang") OR (CMAKE_C_COMPILER_ID STREQUAL "GNU"
     if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
         add_compile_options(-mxsave -mxsaves -mxsaveopt)
     endif()
+
+    # The kernel owns its variables and reads them directly, not through a pointer the linker could redirect to another image
+    if(ARCH STREQUAL "amd64")
+        add_compile_options($<IF:$<C_COMPILER_ID:Clang>,-fno-auto-import,-mcmodel=small>)
+    endif()
 endif()
 
 list(APPEND PCH_SKIP_SOURCE

@@ -53,7 +53,7 @@ typedef struct { ULONG Header[3]; ULONG Bytes; UCHAR Data[8192]; } PACKET;
 static PACKET Packets[MAX_PACKETS];
 static ULONG PacketCount, WordIndex, PayloadWords;
 static ULONG Interrupts, TransferStatus, Cnfg, FifoControl, InterruptMask;
-static ULONG RxFifo[4096], RxHead, RxTail;
+static ULONG RxFifo[4096], RxHead, RxTail, RxArrived, SlowBus;
 static ULONG CarWrites[16][2], CarWriteCount;
 static ULONG Stalls, NackAt, ResetAt, TxSlots = 8;
 static ULONG DeviceAddress, NackAddress, NackData, Stuck, ErrorLatched, IdleBusy;
@@ -61,10 +61,16 @@ static UCHAR DeviceByte;
 static ULONG CompletePending, ConcurrentIsr, DpcPending;
 static void (*IsrHook)(void);
 
+/* A slow bus shifts the read data in one word at a time; a fast one has it all in the FIFO at once */
+static ULONG RxLevel(void)
+{
+    return (SlowBus ? RxArrived : RxTail) - RxHead;
+}
+
 /* The controller raises the packet's completion once the bytes left to shift out fit the 8-word RX FIFO */
 static void UpdateComplete(void)
 {
-    if (CompletePending && RxTail - RxHead <= 8)
+    if (CompletePending && (!SlowBus || RxArrived == RxTail) && RxLevel() <= 8)
     {
         Interrupts |= 1u << 7;
         CompletePending = 0;
@@ -146,16 +152,16 @@ static ULONG ReadRegister(ULONG Offset)
         case 0x000: return Cnfg;
         case 0x054:
         {
-            ULONG Word = RxHead < RxTail ? RxFifo[RxHead++] : 0;
+            ULONG Word = RxLevel() ? RxFifo[RxHead++] : 0;
 
             UpdateComplete();
             return Word;
         }
         case 0x058: return TransferStatus | IdleBusy;
         case 0x05C: return FifoControl;
-        case 0x060: return (TxSlots << 4) | (ULONG)min(RxTail - RxHead, 8u);
+        case 0x060: return (TxSlots << 4) | (ULONG)min(RxLevel(), 8u);
         case 0x064: return InterruptMask;
-        case 0x068: return Interrupts | (TxSlots ? 2u : 0) | (RxHead < RxTail ? 1u : 0);
+        case 0x068: return Interrupts | (TxSlots ? 2u : 0) | (RxLevel() > ((FifoControl >> 2) & 7) ? 1u : 0);
     }
     printf("%s: read of 0x%x\n", Scenario, Offset);
     exit(1);
@@ -168,10 +174,10 @@ static void WriteRegister(ULONG Offset, ULONG Value)
         case 0x000: Cnfg = Value; return;
         case 0x050: PushWord(Value); return;
         case 0x05C:
-            FifoControl = 0;
+            FifoControl = Value & ~3u;
             if (Value & 3)
             {
-                RxHead = RxTail = 0;
+                RxHead = RxTail = RxArrived = 0;
                 WordIndex = 0;
 
             }
@@ -270,7 +276,7 @@ static void Reset(PTEGRAI2C I2c, ULONG64 Base)
     memset(Packets, 0, sizeof(Packets));
     PacketCount = WordIndex = PayloadWords = 0;
     Interrupts = TransferStatus = Cnfg = FifoControl = InterruptMask = 0;
-    RxHead = RxTail = CompletePending = ConcurrentIsr = DpcPending = 0;
+    RxHead = RxTail = RxArrived = SlowBus = CompletePending = ConcurrentIsr = DpcPending = 0;
     IsrHook = ConcurrentInterrupt;
     CarWriteCount = 0;
     Stalls = 0;
@@ -306,6 +312,11 @@ static void Check(int Condition, const char *What)
 
 static int Pending(void)
 {
+    while (SlowBus && RxArrived < RxTail && RxLevel() < 8 && !(ReadRegister(0x068) & (InterruptMask | 0x80)))
+    {
+        RxArrived++;
+        UpdateComplete();
+    }
     return (ReadRegister(0x068) & (InterruptMask | 0x80)) != 0;
 }
 
@@ -626,6 +637,23 @@ int main(void)
         for (Index = 0; Index < 100; Index++)
             Check(Packets[0].Data[Index] == (UCHAR)(Index * 5), "payload in order");
         Check(CompletedIdle, "the request completes after the driver is idle and the timer stopped");
+    }
+
+    Scenario = "a long read does not interrupt once per word";
+    {
+        static UCHAR Descriptor[2339];
+        REQUEST Request = { 1, { { 0, SpbTransferDirectionFromDevice, sizeof(Descriptor), 0 } }, { NULL }, -1, 0 };
+        MDL DescriptorMdl = { NULL, Descriptor, sizeof(Descriptor) };
+
+        Request.Mdl[0] = &DescriptorMdl;
+        Reset(&I2c, 0x7000C000);
+        SlowBus = 1;
+        Status = Run(&I2c, &Target, &Request);
+        Check(Status == STATUS_SUCCESS && Request.Information == sizeof(Descriptor), "2339 bytes read");
+        for (Index = 0; Index < sizeof(Descriptor); Index++)
+            Check(Descriptor[Index] == (UCHAR)(0x40 + Index), "bytes in order");
+        Check(((FifoControl >> 2) & 7) != 0, "the RX trigger level is raised above one word");
+        Check(ServiceRuns <= (sizeof(Descriptor) + 3) / 4 / 3, "one interrupt for several words, not one per word");
     }
 
     Scenario = "a read larger than the RX FIFO is drained from the interrupt";

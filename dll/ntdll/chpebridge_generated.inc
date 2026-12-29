@@ -4727,15 +4727,11 @@ VOID NTAPI ChpeAutoRtlExitUserProcess(NTSTATUS a0)
     RtlExitUserProcess(a0);
 }
 
-/* Native definition: sdk/lib/rtl/env.c */
-#ifdef RtlExpandEnvironmentStrings
-#undef RtlExpandEnvironmentStrings
-#endif
-NTSTATUS NTAPI RtlExpandEnvironmentStrings(ULONG a0, PVOID a1, SIZE_T a2, PVOID a3, SIZE_T a4, PVOID a5);
-NTSTATUS NTAPI ChpeAutoRtlExpandEnvironmentStrings(ULONG a0, PVOID a1, SIZE_T a2, PVOID a3, SIZE_T a4, PVOID a5)
+NTSTATUS NTAPI ChpeAutoRtlExpandEnvironmentStrings(PVOID a0, PCWSTR a1, SIZE_T a2, PWSTR a3, SIZE_T a4, PSIZE_T a5)
 {
     return RtlExpandEnvironmentStrings(a0, a1, a2, a3, a4, a5);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlExpandEnvironmentStrings), __typeof__(&RtlExpandEnvironmentStrings)), "RtlExpandEnvironmentStrings bridge signature mismatch");
 
 NTSTATUS NTAPI ChpeAutoRtlExpandEnvironmentStrings_U(PWSTR a0, PUNICODE_STRING a1, PUNICODE_STRING a2, PULONG a3)
 {

@@ -1,0 +1,27 @@
+# PROJECT:     LiberNT
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Install the network PowerShell modules
+# COPYRIGHT:   Copyright 2026 LiberNT
+
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/DnsClient/DnsClient.Format.ps1xml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/DnsClient FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/DnsClient/DnsClient.Resolve.Format.ps1xml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/DnsClient FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/DnsClient/DnsClient.Resolve.Types.ps1xml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/DnsClient FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/DnsClient/DnsClient.Types.ps1xml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/DnsClient FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/DnsClient/DnsClient.psd1 DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/DnsClient FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/DnsClient/DnsClient.psm1 DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/DnsClient FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/DnsClient/MSFT_DNSClientServerAddress.cdxml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/DnsClient FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetAdapter/MSFT_NetAdapter.cdxml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetAdapter FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetAdapter/NetAdapter.Format.ps1xml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetAdapter FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetAdapter/NetAdapter.Types.ps1xml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetAdapter FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetAdapter/NetAdapter.psd1 DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetAdapter FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetTCPIP/MSFT_NetIPAddress.cdxml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetTCPIP FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetTCPIP/MSFT_NetIPInterface.cdxml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetTCPIP FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetTCPIP/MSFT_NetNeighbor.cdxml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetTCPIP FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetTCPIP/MSFT_NetRoute.cdxml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetTCPIP FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetTCPIP/MSFT_NetTCPConnection.cdxml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetTCPIP FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetTCPIP/MSFT_NetUDPEndpoint.cdxml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetTCPIP FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetTCPIP/NetTCPIP.Format.ps1xml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetTCPIP FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetTCPIP/NetTCPIP.Scripts.Format.ps1xml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetTCPIP FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetTCPIP/NetTCPIP.Types.ps1xml DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetTCPIP FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetTCPIP/NetTCPIP.psd1 DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetTCPIP FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/NetTCPIP/NetTCPIP.psm1 DESTINATION reactos/system32/WindowsPowerShell/v1.0/Modules/NetTCPIP FOR all)

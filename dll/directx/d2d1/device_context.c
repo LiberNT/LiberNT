@@ -68,6 +68,9 @@ static void d2d_clip_stack_pop(struct d2d_clip_stack *stack)
 
 void d2d_device_context_set_error(struct d2d_device_context *context, HRESULT code)
 {
+    if (FAILED(context->error.code))
+        return;
+
     WARN("code %#lx.\n", code);
     context->error.code = code;
     context->error.tag1 = context->drawing_state.tag1;
@@ -876,14 +879,26 @@ static void STDMETHODCALLTYPE d2d_device_context_PopLayer(ID2D1DeviceContext6 *i
 static HRESULT STDMETHODCALLTYPE d2d_device_context_Flush(ID2D1DeviceContext6 *iface, D2D1_TAG *tag1, D2D1_TAG *tag2)
 {
     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+    HRESULT hr;
 
-    FIXME("iface %p, tag1 %p, tag2 %p stub!\n", iface, tag1, tag2);
+    TRACE("iface %p, tag1 %p, tag2 %p.\n", iface, tag1, tag2);
 
-    d2d_device_context_state_out(context);
-    if (context->ops && context->ops->device_context_present)
-        context->ops->device_context_present(context->outer_unknown);
+    if (!context->drawing)
+        d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
+    else
+    {
+        d2d_device_context_state_out(context);
+        if (SUCCEEDED(context->error.code) && context->ops && context->ops->device_context_present)
+            context->ops->device_context_present(context->outer_unknown);
+    }
+    if (tag1)
+        *tag1 = context->error.tag1;
+    if (tag2)
+        *tag2 = context->error.tag2;
 
-    return S_OK;
+    hr = context->error.code;
+    memset(&context->error, 0, sizeof(context->error));
+    return hr;
 }
 
 static void STDMETHODCALLTYPE d2d_device_context_SaveDrawingState(ID2D1DeviceContext6 *iface,
@@ -1013,8 +1028,7 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_EndDraw(ID2D1DeviceContext6 
     {
         while (context->layer_stack.count)
             d2d_device_context_pop_layer(context, FALSE);
-        if (SUCCEEDED(context->error.code))
-            d2d_device_context_set_error(context, D2DERR_PUSH_POP_UNBALANCED);
+        d2d_device_context_set_error(context, D2DERR_PUSH_POP_UNBALANCED);
     }
 
     if (FAILED(hr = d2d_device_context_render_compositor(context)))
@@ -1025,13 +1039,16 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_EndDraw(ID2D1DeviceContext6 
     if (tag2)
         *tag2 = context->error.tag2;
 
+    hr = context->error.code;
     if (context->ops && context->ops->device_context_present)
     {
-        if (FAILED(hr = context->ops->device_context_present(context->outer_unknown)))
-            context->error.code = hr;
+        HRESULT present_hr = context->ops->device_context_present(context->outer_unknown);
+        if (SUCCEEDED(hr) && FAILED(present_hr))
+            hr = present_hr;
     }
 
-    return context->error.code;
+    memset(&context->error, 0, sizeof(context->error));
+    return hr;
 }
 
 static D2D1_PIXEL_FORMAT * STDMETHODCALLTYPE d2d_device_context_GetPixelFormat(ID2D1DeviceContext6 *iface,

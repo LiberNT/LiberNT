@@ -1975,6 +1975,12 @@ UserSetClassLongPtr(IN PCLS Class,
     switch (Index)
     {
         case GCL_CBWNDEXTRA:
+            if (Class->fnid == FNID_MENU)
+            {
+                EngSetLastError(ERROR_ACCESS_DENIED);
+                return 0;
+            }
+
             Ret = (ULONG_PTR)Class->cbwndExtra;
             Class->cbwndExtra = (INT)NewLong;
 

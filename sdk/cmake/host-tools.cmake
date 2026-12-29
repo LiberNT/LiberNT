@@ -2,7 +2,7 @@
 include(ExternalProject)
 
 function(setup_host_tools)
-    list(APPEND HOST_TOOLS armefi asmpp bin2c gas2armasm widl gendib cabman fatten hpp mkdiskimg mkdrvdb mkhive mkisofs obj2bin spec2def geninc mkshelllink txt2nls utf16le xml2sdb windmc wimage)
+    list(APPEND HOST_TOOLS armefi asmpp bin2c gas2armasm widl gendib cabman fatten hpp mkdiskimg mkdrvdb mkhive mkisofs obj2bin spec2def geninc mkshelllink syscatalog txt2nls utf16le xml2sdb windmc wimage)
     if(NOT CMAKE_HOST_WIN32)
         list(APPEND HOST_TOOLS ntfsimg)
     endif()
@@ -169,7 +169,17 @@ function(setup_host_tools)
         )
 
         ExternalProject_Get_Property(host-tools INSTALL_DIR)
+
+        # Every build has its own key, the nested builds use the one of the build that owns the host tools
+        file(MAKE_DIRECTORY ${INSTALL_DIR}/syscatalog)
+        ExternalProject_Add_Step(host-tools syscatalog
+            COMMAND ${INSTALL_DIR}/bin/${HOST_EXTRA_DIR}syscatalog${HOST_EXE_SUFFIX} key
+                ${INSTALL_DIR}/syscatalog/key.der ${INSTALL_DIR}/syscatalog/certificate.der ${INSTALL_DIR}/syscatalog/syscatalog_root.h
+            DEPENDEES install
+            BYPRODUCTS ${INSTALL_DIR}/syscatalog/syscatalog_root.h
+            ALWAYS TRUE)
     endif()
+    set(SYSCATALOG_DIR ${INSTALL_DIR}/syscatalog PARENT_SCOPE)
 
     foreach(_tool ${HOST_TOOLS})
         add_executable(native-${_tool} IMPORTED)

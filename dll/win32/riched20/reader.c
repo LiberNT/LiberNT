@@ -776,7 +776,13 @@ static void ReadFontTbl(RTF_Info *info)
 
 	for (;;)
 	{
+#ifdef __LIBERNT__
+		do
+			RTFGetToken (info);
+		while (RTFCheckCM (info, rtfText, ' '));
+#else
 		RTFGetToken (info);
+#endif
 		if (info->rtfClass == rtfEOF)
 			break;
 		if (RTFCheckCM (info, rtfGroup, rtfEndGroup))

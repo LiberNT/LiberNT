@@ -36,6 +36,7 @@
 #include "winreg.h"
 #include "winsvc.h"
 #include <remoteconsole.h>
+#include "query.h"
 #endif
 #include "wine/debug.h"
 
@@ -537,17 +538,6 @@ BOOL WINAPI WTSEnumerateSessionsA(HANDLE server, DWORD reserved, DWORD version,
  *                WTSEnumerateEnumerateSessionsW  (WTSAPI32.@)
  */
 #ifdef __LIBERNT__
-static const WCHAR wts_console_name[] = L"Console";
-static const WCHAR wts_services_name[] = L"Services";
-
-typedef struct _WTS_SESSION_USER
-{
-    LUID LogonId;
-    LARGE_INTEGER LogonTime;
-    WCHAR UserName[UNLEN + 1];
-    WCHAR Domain[MAX_PATH];
-} WTS_SESSION_USER;
-
 static SYSTEM_PROCESS_INFORMATION *wts_query_processes(void)
 {
     SYSTEM_PROCESS_INFORMATION *nt_info, *new_info;
@@ -612,7 +602,7 @@ static BOOL wts_get_session_ids(ULONG *sessions, ULONG max_sessions, ULONG *sess
     return TRUE;
 }
 
-static BOOL wts_session_exists(DWORD session_id)
+BOOL wts_session_exists(DWORD session_id)
 {
     ULONG sessions[64], count = 0, i;
 
@@ -649,7 +639,7 @@ static BOOL wts_session_state_call(SESSION_STATE_MESSAGE *message)
     return done;
 }
 
-static BOOL wts_query_session_state(DWORD session_id, SESSION_STATE_MESSAGE *message)
+BOOL wts_query_session_state(DWORD session_id, SESSION_STATE_MESSAGE *message)
 {
     memset(message, 0, sizeof(*message));
     message->Code = SESSION_STATE_QUERY;
@@ -659,65 +649,6 @@ static BOOL wts_query_session_state(DWORD session_id, SESSION_STATE_MESSAGE *mes
     message->UserName[ARRAY_SIZE(message->UserName) - 1] = 0;
     message->Domain[ARRAY_SIZE(message->Domain) - 1] = 0;
     return TRUE;
-}
-
-static BOOL wts_get_session_user(DWORD session_id, WTS_SESSION_USER *user)
-{
-    SESSION_STATE_MESSAGE message;
-
-    if (!wts_query_session_state(session_id, &message) || !(message.Flags & SESSION_STATE_HAS_USER))
-        return FALSE;
-    user->LogonId = message.LogonId;
-    user->LogonTime = message.LogonTime;
-    lstrcpynW(user->UserName, message.UserName, ARRAY_SIZE(user->UserName));
-    lstrcpynW(user->Domain, message.Domain, ARRAY_SIZE(user->Domain));
-    return TRUE;
-}
-
-typedef struct
-{
-    WCHAR station[32];
-    DWORD protocol;
-    DWORD state;
-} WTS_REMOTE_RECORD;
-
-static BOOL wts_get_remote_record(DWORD session_id, WTS_REMOTE_RECORD *record)
-{
-    SESSION_STATE_MESSAGE message;
-
-    memset(record, 0, sizeof(*record));
-    if (!wts_query_session_state(session_id, &message) || !(message.Flags & SESSION_STATE_REMOTE_PRESENT))
-        return FALSE;
-    if (message.Flags & SESSION_STATE_REMOTE_CONNECTED)
-        swprintf(record->station, ARRAY_SIZE(record->station), L"RDP-Tcp#%lu", message.Connection);
-    record->protocol = 2;
-    record->state = (message.Flags & SESSION_STATE_REMOTE_CONNECTED) ? WTSActive : WTSDisconnected;
-    return TRUE;
-}
-
-static WTS_CONNECTSTATE_CLASS wts_session_state(DWORD session_id, BOOL has_user)
-{
-    WTS_REMOTE_RECORD record;
-
-    if (wts_get_remote_record(session_id, &record))
-        return record.state;
-    if (session_id && session_id == WTSGetActiveConsoleSessionId())
-        return has_user ? WTSActive : WTSConnected;
-    return (session_id && has_user) ? WTSActive : WTSDisconnected;
-}
-
-static void wts_session_station(DWORD session_id, WCHAR *station, DWORD count)
-{
-    WTS_REMOTE_RECORD record;
-
-    if (!session_id)
-        lstrcpynW(station, wts_services_name, count);
-    else if (wts_get_remote_record(session_id, &record))
-        lstrcpynW(station, record.station, count);
-    else if (session_id == WTSGetActiveConsoleSessionId())
-        lstrcpynW(station, wts_console_name, count);
-    else
-        lstrcpynW(station, L"", count);
 }
 
 #define WTS_RDP_LISTENER_ID 65536
@@ -750,7 +681,7 @@ BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version,
 {
     ULONG sessions[64], session_count = 0, i;
     BOOL listening;
-    WTS_SESSION_USER user;
+    SESSION_STATE_MESSAGE message;
     WTS_SESSION_INFOW *info;
     WCHAR *name;
 
@@ -772,9 +703,8 @@ BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version,
     for (i = 0; i < session_count; ++i)
     {
         info[i].SessionId = sessions[i];
-        info[i].State = wts_session_state(sessions[i], sessions[i] && wts_get_session_user(sessions[i], &user));
+        info[i].State = WtsDescribeSession(sessions[i], &message, name);
         info[i].pWinStationName = name;
-        wts_session_station(sessions[i], name, WINSTATIONNAME_LENGTH + 1);
         name += WINSTATIONNAME_LENGTH + 1;
     }
     if (listening)
@@ -903,6 +833,9 @@ HANDLE WINAPI WTSOpenServerW(LPWSTR pServerName)
  */
 BOOL WINAPI WTSQuerySessionInformationA(HANDLE server, DWORD session_id, WTS_INFO_CLASS class, char **buffer, DWORD *count)
 {
+#ifdef __LIBERNT__
+    return WtsQuerySession(session_id, class, FALSE, (void **)buffer, count);
+#else
     WCHAR *bufferW = NULL;
 
     TRACE("%p 0x%08lx %d %p %p\n", server, session_id, class, buffer, count);
@@ -913,11 +846,7 @@ BOOL WINAPI WTSQuerySessionInformationA(HANDLE server, DWORD session_id, WTS_INF
         return FALSE;
     }
 
-    if (class == WTSClientProtocolType || class == WTSConnectState
-#ifdef __LIBERNT__
-        || class == WTSSessionId || class == WTSIsRemoteSession
-#endif
-        )
+    if (class == WTSClientProtocolType || class == WTSConnectState)
         return WTSQuerySessionInformationW(server, session_id, class, (WCHAR **)buffer, count);
 
     if (class == WTSSessionInfo)
@@ -990,118 +919,16 @@ BOOL WINAPI WTSQuerySessionInformationA(HANDLE server, DWORD session_id, WTS_INF
 
     WTSFreeMemory(bufferW);
     return TRUE;
+#endif
 }
 
 /************************************************************
  *                WTSQuerySessionInformationW  (WTSAPI32.@)
  */
 #ifdef __LIBERNT__
-static BOOL wts_return_data(WCHAR **buffer, DWORD *count, const void *data, DWORD size)
-{
-    void *copy;
-
-    if (!(copy = malloc(size)))
-    {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
-    memcpy(copy, data, size);
-    *buffer = copy;
-    *count = size;
-    return TRUE;
-}
-
-static BOOL wts_return_string(WCHAR **buffer, DWORD *count, const WCHAR *string)
-{
-    return wts_return_data(buffer, count, string, (wcslen(string) + 1) * sizeof(WCHAR));
-}
-
-static BOOL wts_query_session_info(DWORD session_id, BOOL has_user, const WTS_SESSION_USER *user, WCHAR **buffer, DWORD *count)
-{
-    WTSINFOW info;
-    FILETIME ft;
-
-    memset(&info, 0, sizeof(info));
-    info.State = wts_session_state(session_id, has_user);
-    info.SessionId = session_id;
-    wts_session_station(session_id, info.WinStationName, ARRAY_SIZE(info.WinStationName));
-    if (has_user)
-    {
-        lstrcpynW(info.UserName, user->UserName, ARRAY_SIZE(info.UserName));
-        lstrcpynW(info.Domain, user->Domain, ARRAY_SIZE(info.Domain));
-        info.LogonTime = user->LogonTime;
-    }
-    GetSystemTimeAsFileTime(&ft);
-    info.CurrentTime.LowPart = ft.dwLowDateTime;
-    info.CurrentTime.HighPart = ft.dwHighDateTime;
-    /* TODO: connect, disconnect and last input times and the I/O counters of the session */
-    return wts_return_data(buffer, count, &info, sizeof(info));
-}
-
 BOOL WINAPI WTSQuerySessionInformationW(HANDLE server, DWORD session_id, WTS_INFO_CLASS class, WCHAR **buffer, DWORD *count)
 {
-    WTS_SESSION_USER user;
-    BOOL has_user;
-
-    TRACE("%p 0x%08lx %d %p %p\n", server, session_id, class, buffer, count);
-
-    if (!buffer || !count)
-    {
-        SetLastError(ERROR_INVALID_USER_BUFFER);
-        return FALSE;
-    }
-
-    if (session_id == WTS_CURRENT_SESSION && !ProcessIdToSessionId(GetCurrentProcessId(), &session_id))
-        return FALSE;
-    if (!wts_session_exists(session_id))
-    {
-        SetLastError(ERROR_FILE_NOT_FOUND);
-        return FALSE;
-    }
-    has_user = session_id && wts_get_session_user(session_id, &user);
-
-    switch (class)
-    {
-        case WTSConnectState:
-        {
-            WTS_CONNECTSTATE_CLASS state = wts_session_state(session_id, has_user);
-            return wts_return_data(buffer, count, &state, sizeof(state));
-        }
-        case WTSClientProtocolType:
-        {
-            WTS_REMOTE_RECORD record;
-            USHORT protocol = wts_get_remote_record(session_id, &record) ? (USHORT)record.protocol : 0;
-            return wts_return_data(buffer, count, &protocol, sizeof(protocol));
-        }
-        case WTSSessionId:
-            return wts_return_data(buffer, count, &session_id, sizeof(session_id));
-        case WTSIsRemoteSession:
-        {
-            WTS_REMOTE_RECORD record;
-            BYTE remote = wts_get_remote_record(session_id, &record);
-            return wts_return_data(buffer, count, &remote, sizeof(remote));
-        }
-        case WTSUserName:
-            return wts_return_string(buffer, count, has_user ? user.UserName : L"");
-        case WTSDomainName:
-            return wts_return_string(buffer, count, has_user ? user.Domain : L"");
-        case WTSWinStationName:
-        {
-            WCHAR station[WINSTATIONNAME_LENGTH + 1];
-            wts_session_station(session_id, station, ARRAY_SIZE(station));
-            return wts_return_string(buffer, count, station);
-        }
-        case WTSSessionInfo:
-            return wts_query_session_info(session_id, has_user, &user, buffer, count);
-        default:
-            break;
-    }
-
-    FIXME("Unimplemented class %d\n", class);
-
-    *buffer = NULL;
-    *count = 0;
-    return FALSE;
+    return WtsQuerySession(session_id, class, TRUE, (void **)buffer, count);
 }
 
 static BOOL wts_caller_has_tcb(void)

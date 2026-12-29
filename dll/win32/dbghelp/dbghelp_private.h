@@ -698,6 +698,10 @@ struct dump_module
     DWORD                               timestamp;
     DWORD                               checksum;
     WCHAR                               name[MAX_PATH];
+#ifdef __LIBERNT__
+    BYTE*                               cv_record;
+    ULONG                               cv_size;
+#endif
 };
 
 struct dump_thread

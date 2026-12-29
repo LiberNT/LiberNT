@@ -240,7 +240,8 @@ static void d2d_device_context_draw_real(struct d2d_device_context *render_targe
     }
     if (brush)
     {
-        ID3D11BlendState *bs = render_target->bs[render_target->drawing_state.primitiveBlend];
+        ID3D11BlendState *bs = render_target->ps_shadow_valid && render_target->ps_shadow.cleartype_offset ?
+                render_target->cleartype_blend : render_target->bs[render_target->drawing_state.primitiveBlend];
 
         if (sh->bs != bs)
             ID3D11DeviceContext1_OMSetBlendState(context, sh->bs = bs, NULL, D3D11_DEFAULT_SAMPLE_MASK);
@@ -646,6 +647,13 @@ static HRESULT d2d_device_context_update_ps_cb(struct d2d_device_context *contex
     cb_data.is_arc = is_arc;
     cb_data.mask = context->mask_active;
     cb_data.blend_min = context->drawing_state.primitiveBlend == D2D1_PRIMITIVE_BLEND_MIN;
+    if (context->cleartype_blend && context->drawing_state.primitiveBlend == D2D1_PRIMITIVE_BLEND_SOURCE_OVER &&
+            context->desc.pixelFormat.format != DXGI_FORMAT_A8_UNORM && opacity_brush &&
+            opacity_brush->type == D2D_BRUSH_TYPE_BITMAP && opacity_brush->u.bitmap.cleartype_level > 0.0f)
+    {
+        cb_data.cleartype_offset = opacity_brush->u.bitmap.cleartype_offset;
+        cb_data.cleartype_level = opacity_brush->u.bitmap.cleartype_level;
+    }
     cb_data.mask_origin[0] = context->mask_x;
     cb_data.mask_origin[1] = context->mask_y;
     {
@@ -1674,6 +1682,9 @@ void d2d_device_context_release_blend_states(struct d2d_device_context *context)
             ID3D11BlendState_Release(context->bs[i]);
         context->bs[i] = NULL;
     }
+    if (context->cleartype_blend)
+        ID3D11BlendState_Release(context->cleartype_blend);
+    context->cleartype_blend = NULL;
 }
 
 HRESULT d2d_device_context_create_blend_states(struct d2d_device_context *context)
@@ -1715,6 +1726,13 @@ HRESULT d2d_device_context_create_blend_states(struct d2d_device_context *contex
             return hr;
         }
     }
+    blend_desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC1_COLOR;
+    blend_desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC1_ALPHA;
+    blend_desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    blend_desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    hr = ID3D11Device1_CreateBlendState(context->d3d_device, &blend_desc, &context->cleartype_blend);
+    if (FAILED(hr))
+        WARN("Failed to create ClearType blend state, hr %#lx.\n", hr);
     return S_OK;
 }
 

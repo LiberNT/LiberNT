@@ -47,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Fişiere de program"
     IDS_SHORTCUT_INFOTIP_LOCATION "Locaţie: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Fişiere de program\\Fişiere comune"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

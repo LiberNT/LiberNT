@@ -76,6 +76,9 @@ struct object_property
     WCHAR *key;
     DWORD value_size;
     void *value;
+#ifdef __LIBERNT__
+    BOOL custom;
+#endif
 };
 
 #ifdef __LIBERNT__

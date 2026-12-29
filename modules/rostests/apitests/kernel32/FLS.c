@@ -147,10 +147,348 @@ static VOID init_funcs(void)
 
 
 
+#define LIMIT 30000
+
+typedef struct _FLS_MEETING
+{
+    HANDLE Own;
+    HANDLE Other;
+} FLS_MEETING;
+
+typedef struct _FLS_MUTUAL
+{
+    FLS_MEETING Meeting;
+    struct _FLS_MUTUAL *Other;
+    DWORD Index;
+    LONG Calls;
+} FLS_MUTUAL;
+
+static DWORD g_FlsShared;
+static LONG g_FlsReturning, g_FlsReused;
+static PVOID g_FlsMainFiber;
+static HANDLE g_FlsFreeing, g_FlsFreer, g_FlsOwned, g_FlsOwner;
+
+static DWORD WINAPI SetSharedIndex(PVOID Data)
+{
+    ok(pFlsSetValue(g_FlsShared, Data), "FlsSetValue failed with %lu\n", GetLastError());
+    return 0;
+}
+
+static DWORD WINAPI UseOtherIndex(PVOID Parameter)
+{
+    DWORD Index = pFlsAlloc(NULL);
+
+    ok(Index != FLS_OUT_OF_INDEXES, "FlsAlloc failed with %lu\n", GetLastError());
+    ok(pFlsSetValue(Index, &Index), "FlsSetValue failed with %lu\n", GetLastError());
+    ok(pFlsFree(Index), "FlsFree failed with %lu\n", GetLastError());
+    return 0;
+}
+
+static DWORD WINAPI FreeSharedIndex(PVOID Parameter)
+{
+    SetEvent(g_FlsFreeing);
+    ok(pFlsFree(g_FlsShared), "FlsFree failed with %lu\n", GetLastError());
+    ok(g_FlsReturning != 0, "FlsFree does not wait for the callback\n");
+    return 0;
+}
+
+static DWORD WINAPI OwnSharedIndex(PVOID Parameter)
+{
+    SetSharedIndex(&g_FlsShared);
+    SetEvent(g_FlsOwned);
+    WaitForSingleObject(g_FlsFreeing, LIMIT);
+    return 0;
+}
+
+static VOID WINAPI FlsCallbackThread(PVOID Data)
+{
+    HANDLE Thread = CreateThread(NULL, 0, UseOtherIndex, NULL, 0, NULL);
+    DWORD Wait;
+
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    Wait = WaitForSingleObject(Thread, LIMIT);
+    ok(Wait == WAIT_OBJECT_0, "A thread cannot use FLS during a callback, wait %lu\n", Wait);
+    CloseHandle(Thread);
+    InterlockedIncrement(&g_FlsReturning);
+}
+
+static VOID WINAPI FlsCallbackMeet(PVOID Data)
+{
+    FLS_MEETING *Meeting = Data;
+    DWORD Wait;
+
+    SetEvent(Meeting->Own);
+    Wait = WaitForSingleObject(Meeting->Other, LIMIT);
+    ok(Wait == WAIT_OBJECT_0, "The callback of the other thread does not run, wait %lu\n", Wait);
+}
+
+static VOID WINAPI FlsCallbackFree(PVOID Data)
+{
+    DWORD Wait;
+
+    g_FlsFreer = CreateThread(NULL, 0, FreeSharedIndex, NULL, 0, NULL);
+    ok(g_FlsFreer != NULL, "CreateThread failed with %lu\n", GetLastError());
+    Wait = WaitForSingleObject(g_FlsFreeing, LIMIT);
+    ok(Wait == WAIT_OBJECT_0, "A thread cannot start during a callback, wait %lu\n", Wait);
+    InterlockedIncrement(&g_FlsReturning);
+}
+
+static VOID WINAPI FlsCallbackJoinOwner(PVOID Data)
+{
+    DWORD Wait;
+
+    SetEvent(g_FlsFreeing);
+    Wait = WaitForSingleObject(g_FlsOwner, LIMIT);
+    ok(Wait == WAIT_OBJECT_0, "The owner of the value cannot end, wait %lu\n", Wait);
+    InterlockedIncrement(&g_FlsReturning);
+}
+
+static VOID WINAPI FlsCallbackSetAgain(PVOID Data)
+{
+    if (InterlockedIncrement(&g_FlsReturning) < 3)
+        SetSharedIndex(Data);
+}
+
+static VOID WINAPI FlsCallbackDeleteFiber(PVOID Data)
+{
+    PVOID *Other = Data;
+
+    if (InterlockedIncrement(&g_FlsReturning) == 1)
+        DeleteFiber(*Other);
+}
+
+static VOID WINAPI FlsCallbackDeleteFiberWhileFreeing(PVOID Data)
+{
+    if (InterlockedIncrement(&g_FlsReturning) != 1)
+        return;
+
+    g_FlsFreer = CreateThread(NULL, 0, FreeSharedIndex, NULL, 0, NULL);
+    ok(g_FlsFreer != NULL, "CreateThread failed with %lu\n", GetLastError());
+    WaitForSingleObject(g_FlsFreeing, LIMIT);
+    DeleteFiber(*(PVOID *)Data);
+}
+
+static VOID WINAPI FlsCallbackFreeOwn(PVOID Data)
+{
+    InterlockedIncrement(&g_FlsReturning);
+    ok(pFlsFree(g_FlsShared), "FlsFree failed with %lu\n", GetLastError());
+}
+
+static DWORD WINAPI FreeMutualIndex(PVOID Parameter)
+{
+    FLS_MUTUAL *Mutual = Parameter;
+
+    ok(pFlsSetValue(Mutual->Index, Mutual), "FlsSetValue failed with %lu\n", GetLastError());
+    ok(pFlsFree(Mutual->Index), "FlsFree failed with %lu\n", GetLastError());
+    return 0;
+}
+
+static VOID WINAPI FlsCallbackMutual(PVOID Data)
+{
+    FLS_MUTUAL *Mutual = Data;
+
+    FlsCallbackMeet(&Mutual->Meeting);
+    InterlockedIncrement(&Mutual->Calls);
+    ok(!pFlsFree(Mutual->Other->Index), "Both threads freed index %lu\n", Mutual->Other->Index);
+}
+
+static VOID WINAPI FlsCallbackReused(PVOID Data)
+{
+    ok(Data == &g_FlsReused, "Unexpected value %p\n", Data);
+    InterlockedIncrement(&g_FlsReused);
+}
+
+static VOID WINAPI FlsCallbackReuse(PVOID Data)
+{
+    DWORD Index = g_FlsShared;
+
+    InterlockedIncrement(&g_FlsReturning);
+    ok(pFlsFree(Index), "FlsFree failed with %lu\n", GetLastError());
+    g_FlsShared = pFlsAlloc(FlsCallbackReused);
+    ok(g_FlsShared == Index, "Expected index %lu, got %lu\n", Index, g_FlsShared);
+    SetSharedIndex(&g_FlsReused);
+}
+
+static VOID WINAPI SetIndexInFiber(PVOID Data)
+{
+    SetSharedIndex(Data);
+    SwitchToFiber(g_FlsMainFiber);
+}
+
+static DWORD WINAPI FreeIndexOfFibers(PVOID Parameter)
+{
+    PVOID Fibers[2];
+
+    g_FlsMainFiber = ConvertThreadToFiber(NULL);
+    Fibers[0] = CreateFiber(0, SetIndexInFiber, &Fibers[1]);
+    Fibers[1] = CreateFiber(0, SetIndexInFiber, &Fibers[0]);
+    ok(g_FlsMainFiber && Fibers[0] && Fibers[1], "There are no fibers, error %lu\n", GetLastError());
+    SwitchToFiber(Fibers[0]);
+    SwitchToFiber(Fibers[1]);
+    ok(pFlsFree(g_FlsShared), "FlsFree failed with %lu\n", GetLastError());
+    ok_int(g_FlsReturning, 2);
+    return 0;
+}
+
+static DWORD WINAPI ExitFiber(PVOID Parameter)
+{
+    static PVOID Fiber;
+
+    g_FlsMainFiber = ConvertThreadToFiber(NULL);
+    Fiber = CreateFiber(0, SetIndexInFiber, &Fiber);
+    ok(g_FlsMainFiber && Fiber, "There are no fibers, error %lu\n", GetLastError());
+    SwitchToFiber(Fiber);
+    SetSharedIndex(&Fiber);
+    ConvertFiberToThread();
+    return 0;
+}
+
+static VOID WaitForThread(HANDLE Thread)
+{
+    DWORD Wait;
+
+    ok(Thread != NULL, "There is no thread\n");
+    Wait = WaitForSingleObject(Thread, 3 * LIMIT);
+    ok(Wait == WAIT_OBJECT_0, "The thread does not end, wait %lu\n", Wait);
+    CloseHandle(Thread);
+}
+
+static VOID TestMutualFree(VOID)
+{
+    FLS_MUTUAL Mutual[2] = { { { NULL } } };
+    HANDLE Threads[2];
+    ULONG i;
+
+    Mutual[0].Meeting.Own = Mutual[1].Meeting.Other = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Mutual[1].Meeting.Own = Mutual[0].Meeting.Other = CreateEventW(NULL, TRUE, FALSE, NULL);
+    for (i = 0; i < _countof(Mutual); i++)
+    {
+        Mutual[i].Other = &Mutual[!i];
+        Mutual[i].Index = pFlsAlloc(FlsCallbackMutual);
+    }
+    for (i = 0; i < _countof(Threads); i++)
+        Threads[i] = CreateThread(NULL, 0, FreeMutualIndex, &Mutual[i], 0, NULL);
+    for (i = 0; i < _countof(Threads); i++)
+        WaitForThread(Threads[i]);
+    for (i = 0; i < _countof(Mutual); i++)
+    {
+        ok_int(Mutual[i].Calls, 1);
+        ok(!pFlsFree(Mutual[i].Index), "Index %lu is still allocated\n", Mutual[i].Index);
+        CloseHandle(Mutual[i].Meeting.Own);
+    }
+}
+
+static VOID TestCallbacksWindowsHangsIn(VOID)
+{
+    g_FlsReturning = 0;
+    g_FlsShared = pFlsAlloc(FlsCallbackFreeOwn);
+    SetSharedIndex(&g_FlsShared);
+    ok(pFlsFree(g_FlsShared), "FlsFree failed with %lu\n", GetLastError());
+    ok_int(g_FlsReturning, 1);
+    ok(!pFlsFree(g_FlsShared), "The index is still allocated\n");
+
+    g_FlsReturning = 0;
+    g_FlsShared = pFlsAlloc(FlsCallbackFreeOwn);
+    ok(pFlsSetValue(g_FlsShared, NULL), "FlsSetValue failed with %lu\n", GetLastError());
+    WaitForThread(CreateThread(NULL, 0, SetSharedIndex, &g_FlsShared, 0, NULL));
+    ok_int(g_FlsReturning, 1);
+    ok(!pFlsFree(g_FlsShared), "The index is still allocated\n");
+
+    g_FlsReturning = 0;
+    g_FlsShared = pFlsAlloc(FlsCallbackReuse);
+    SetSharedIndex(&g_FlsShared);
+    ok(pFlsFree(g_FlsShared), "FlsFree failed with %lu\n", GetLastError());
+    ok_int(g_FlsReturning, 1);
+    ok_int(g_FlsReused, 0);
+    ok(pFlsGetValue(g_FlsShared) == &g_FlsReused, "Unexpected value %p\n", pFlsGetValue(g_FlsShared));
+    ok(pFlsFree(g_FlsShared), "FlsFree failed with %lu\n", GetLastError());
+    ok_int(g_FlsReused, 1);
+
+    g_FlsReturning = g_FlsReused = 0;
+    g_FlsShared = pFlsAlloc(FlsCallbackReuse);
+    ok(pFlsSetValue(g_FlsShared, NULL), "FlsSetValue failed with %lu\n", GetLastError());
+    WaitForThread(CreateThread(NULL, 0, SetSharedIndex, &g_FlsShared, 0, NULL));
+    ok_int(g_FlsReturning, 1);
+    ok_int(g_FlsReused, 1);
+    ok(pFlsFree(g_FlsShared), "FlsFree failed with %lu\n", GetLastError());
+    ok_int(g_FlsReused, 1);
+
+    g_FlsFreeing = CreateEventW(NULL, FALSE, FALSE, NULL);
+    g_FlsReturning = 0;
+    g_FlsShared = pFlsAlloc(FlsCallbackDeleteFiberWhileFreeing);
+    ok(pFlsSetValue(g_FlsShared, NULL), "FlsSetValue failed with %lu\n", GetLastError());
+    WaitForThread(CreateThread(NULL, 0, ExitFiber, NULL, 0, NULL));
+    WaitForThread(g_FlsFreer);
+    ok_int(g_FlsReturning, 2);
+    CloseHandle(g_FlsFreeing);
+}
+
+static VOID TestCallbackThreads(VOID)
+{
+    FLS_MEETING Meetings[2];
+    HANDLE Threads[2];
+    ULONG i;
+
+    winetest_push_context("thread exit");
+    g_FlsReturning = 0;
+    g_FlsShared = pFlsAlloc(FlsCallbackThread);
+    WaitForThread(CreateThread(NULL, 0, SetSharedIndex, &g_FlsShared, 0, NULL));
+    ok_int(g_FlsReturning, 1);
+    winetest_pop_context();
+
+    winetest_push_context("FlsFree");
+    SetSharedIndex(&g_FlsShared);
+    ok(pFlsFree(g_FlsShared), "FlsFree failed with %lu\n", GetLastError());
+    ok_int(g_FlsReturning, 2);
+    winetest_pop_context();
+
+    g_FlsShared = pFlsAlloc(FlsCallbackMeet);
+    Meetings[0].Own = Meetings[1].Other = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Meetings[1].Own = Meetings[0].Other = CreateEventW(NULL, TRUE, FALSE, NULL);
+    for (i = 0; i < _countof(Threads); i++)
+        Threads[i] = CreateThread(NULL, 0, SetSharedIndex, &Meetings[i], 0, NULL);
+    for (i = 0; i < _countof(Threads); i++)
+        WaitForThread(Threads[i]);
+    ok(pFlsFree(g_FlsShared), "FlsFree failed with %lu\n", GetLastError());
+    CloseHandle(Meetings[0].Own);
+    CloseHandle(Meetings[1].Own);
+
+    g_FlsReturning = 0;
+    g_FlsShared = pFlsAlloc(FlsCallbackSetAgain);
+    SetSharedIndex(&g_FlsShared);
+    ok(pFlsFree(g_FlsShared), "FlsFree failed with %lu\n", GetLastError());
+    ok_int(g_FlsReturning, 3);
+
+    g_FlsReturning = 0;
+    g_FlsShared = pFlsAlloc(FlsCallbackDeleteFiber);
+    ok(pFlsSetValue(g_FlsShared, NULL), "FlsSetValue failed with %lu\n", GetLastError());
+    WaitForThread(CreateThread(NULL, 0, FreeIndexOfFibers, NULL, 0, NULL));
+
+    g_FlsReturning = 0;
+    g_FlsFreeing = CreateEventW(NULL, FALSE, FALSE, NULL);
+    g_FlsShared = pFlsAlloc(FlsCallbackFree);
+    WaitForThread(CreateThread(NULL, 0, SetSharedIndex, &g_FlsShared, 0, NULL));
+    WaitForThread(g_FlsFreer);
+    ok_int(g_FlsReturning, 1);
+
+    g_FlsReturning = 0;
+    g_FlsOwned = CreateEventW(NULL, FALSE, FALSE, NULL);
+    g_FlsShared = pFlsAlloc(FlsCallbackJoinOwner);
+    ok(pFlsSetValue(g_FlsShared, NULL), "FlsSetValue failed with %lu\n", GetLastError());
+    g_FlsOwner = CreateThread(NULL, 0, OwnSharedIndex, NULL, 0, NULL);
+    WaitForSingleObject(g_FlsOwned, LIMIT);
+    ok(pFlsFree(g_FlsShared), "FlsFree failed with %lu\n", GetLastError());
+    ok_int(g_FlsReturning, 1);
+    WaitForThread(g_FlsOwner);
+    CloseHandle(g_FlsOwned);
+    CloseHandle(g_FlsFreeing);
+}
+
 START_TEST(FLS)
 {
     RTL_OSVERSIONINFOW rtlinfo = { sizeof(rtlinfo) };
-    DWORD dwIndex1, dwIndex2, dwIndex3, dwErr;
+    DWORD dwIndex1, dwIndex2, dwIndex3, dwErr, Wait;
+    HANDLE Thread;
     BOOL bRet;
 
     init_funcs();
@@ -167,6 +505,16 @@ START_TEST(FLS)
 
     RtlGetVersion(&rtlinfo);
     g_WinVersion = (rtlinfo.dwMajorVersion << 8) | rtlinfo.dwMinorVersion;
+
+    TestCallbackThreads();
+    if (is_reactos())
+    {
+        TestCallbacksWindowsHangsIn();
+        TestMutualFree();
+    }
+    else
+        skip("Windows hangs when a callback frees its own index, two callbacks free each other's index, or a callback "
+             "deletes a fiber while FlsFree waits\n");
 
     dwIndex1 = pFlsAlloc(FlsCallback1);
     ok(dwIndex1 != FLS_OUT_OF_INDEXES, "Unable to allocate FLS index\n");
@@ -259,4 +607,9 @@ START_TEST(FLS)
     ok_int(g_FlsCalled1, 1);
     ok_int(g_FlsCalled2, 0);
     ok_int(g_FlsCalled3, 1);
+
+    Thread = CreateThread(NULL, 0, UseOtherIndex, NULL, 0, NULL);
+    Wait = WaitForSingleObject(Thread, LIMIT);
+    ok(Wait == WAIT_OBJECT_0, "A thread cannot use FLS after an exception in a callback, wait %lu\n", Wait);
+    CloseHandle(Thread);
 }

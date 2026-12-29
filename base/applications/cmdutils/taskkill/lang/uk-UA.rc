@@ -1,0 +1,25 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    STRING_USAGE, "Використання: taskkill [/?] [/f] [/im Ім’яПроцесу | /pid PIDПроцесу] [/t]\n"
+    STRING_INVALID_OPTION, "Помилка: указано невідомий або неприпустимий параметр командного рядка.\n"
+    STRING_INVALID_PARAM, "Помилка: указано неприпустимий параметр командного рядка.\n"
+    STRING_MISSING_OPTION, "Помилка: потрібно вказати один із параметрів /im або /pid.\n"
+    STRING_MISSING_PARAM, "Помилка: параметр %1 очікує значення в командному рядку.\n"
+    STRING_MUTUAL_EXCLUSIVE, "Помилка: параметри /im і /pid є взаємовиключними.\n"
+    STRING_CLOSE_PID_SEARCH, "Повідомлення про закриття надіслано вікнам верхнього рівня процесу з PID %1!u!.\n"
+    STRING_CLOSE_PROC_SRCH, "Повідомлення про закриття надіслано вікнам верхнього рівня процесу ""%1"" із PID %2!u!.\n"
+    STRING_TERM_PID_SEARCH, "Процес із PID %1!u! завершено.\n"
+    STRING_TERM_PROC_SEARCH, "Процес ""%1"" із PID %2!u! завершено.\n"
+    STRING_SEARCH_FAILED, "Помилка: не вдалося знайти процес ""%1"".\n"
+    STRING_ENUM_FAILED, "Помилка: не вдалося перерахувати список процесів.\n"
+    STRING_TERMINATE_FAILED, "Помилка: не вдалося завершити процес ""%1"".\n"
+    STRING_SELF_TERMINATION, "Помилка: самозавершення процесу не дозволено.\n"
+    // STRING_CLOSE_CHILD, "Надіслано сигнал завершення процесу з PID %1!u!, дочірньому для PID %2!u!.\n"
+    STRING_CLOSE_CHILD, "Повідомлення про закриття надіслано вікнам верхнього рівня процесу з PID %1!u!, дочірнього для PID %2!u!.\n"
+    STRING_TERM_CHILD, "Процес із PID %1!u! (дочірній для PID %2!u!) завершено.\n"
+    STRING_TERM_CHILD_FAILED, "Помилка: не вдалося завершити процес із PID %1!u!, дочірній для PID %2!u!.\n"
+    STRING_PARAM_TOO_MUCH, "Помилка: неправильний синтаксис. Параметр '%1' не можна вказувати більше ніж '%2!d!' раз(ів).\n"
+    STRING_INVALID_SYNTAX, "Помилка: неправильний синтаксис.\n"
+}

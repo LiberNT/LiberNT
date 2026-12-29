@@ -142,6 +142,7 @@ HRESULT rpc_create_clientchannel(const OXID *oxid, const IPID *ipid, const OXID_
 HRESULT rpc_create_serverchannel(DWORD dest_context, void *dest_context_data, IRpcChannelBuffer **chan);
 #ifdef __LIBERNT__
 extern DWORD com_default_imp_level;
+DWORD *rpc_client_imp_level(IRpcChannelBuffer *iface);
 #endif
 HRESULT rpc_register_interface(REFIID riid);
 void rpc_unregister_interface(REFIID riid);
@@ -292,6 +293,12 @@ struct stub_manager
 HRESULT WINAPI ComCat_CreateInstance(IClassFactory *iface, IUnknown *pUnk, REFIID riid, void **ppv);
 LSTATUS create_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey);
 LSTATUS open_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey);
+#endif
+
+#ifdef __LIBERNT__
+void surrogate_class_ready(void);
+void surrogate_object_exported(void);
+void surrogate_object_removed(void);
 #endif
 
 ULONG stub_manager_int_release(struct stub_manager *stub_manager);

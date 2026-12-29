@@ -78,3 +78,28 @@ if(BUILDSYS_ARM_CLANG AND BUILDSYS_LD AND BUILDSYS_ARM_QEMU)
                 -DQEMU=${BUILDSYS_ARM_QEMU} -DIMAGE=${STACK_PROBE_DIR}/image.elf -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe.cmake)
     set_tests_properties(buildsys.arm_stack_probe PROPERTIES TIMEOUT 60)
 endif()
+
+find_program(BUILDSYS_NINJA NAMES ninja ninja-build)
+find_program(BUILDSYS_LLVM_AR NAMES llvm-ar llvm-ar-21 llvm-ar-20 llvm-ar-19)
+if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR)
+    add_test(NAME buildsys.export_sdk_libraries
+        COMMAND ${CMAKE_COMMAND} -DMACROS=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/CMakeMacros.cmake
+                -DNINJA=${BUILDSYS_NINJA} -DARCHIVER=${BUILDSYS_LLVM_AR}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/export_sdk_libraries.cmake)
+endif()
+
+find_package(Git QUIET)
+if(GIT_FOUND)
+    add_test(NAME buildsys.version_from_tag
+        COMMAND ${CMAKE_COMMAND} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/version-from-tag
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/version_from_tag.cmake
+        WORKING_DIRECTORY ${REACTOS_HOST_SOURCE_ROOT})
+endif()
+
+add_test(NAME buildsys.utf8_manifest_read
+    COMMAND ${CMAKE_COMMAND}
+            -DPACK_SCRIPT=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/pack_rosprofiler_symbols.cmake
+            -DFORMAT_SCRIPT=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/format_ram_partition.cmake
+            -DCC=${CMAKE_C_COMPILER}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/utf8-manifest-read
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/utf8_manifest_read.cmake)

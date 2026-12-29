@@ -1,0 +1,45 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+/*
+ * For the standard names of these groups and accounts, please refer to:
+ * https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-groups
+ * https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers
+ * and their corresponding localized pages.
+ */
+STRINGTABLE
+BEGIN
+    IDS_DOMAIN_BUILTIN_NAME "Builtin"
+    IDS_GROUP_NONE_NAME "Немає"
+    IDS_GROUP_NONE_COMMENT "Звичайні користувачі"
+    IDS_ALIAS_ADMINISTRATORS_NAME "Адміністратори"
+    IDS_ALIAS_ADMINISTRATORS_COMMENT "Адміністратори мають необмежений доступ до комп'ютера або домену."
+    IDS_ALIAS_GUESTS_NAME "Гості"
+    IDS_ALIAS_GUESTS_COMMENT "За замовчуванням гості мають ті самі права, що й члени групи «Користувачі»."
+    IDS_ALIAS_POWER_USERS_NAME "Досвідчені користувачі"
+    IDS_ALIAS_POWER_USERS_COMMENT "Досвідчені користувачі мають більшість прав адміністратора з деякими обмеженнями."
+    IDS_ALIAS_USERS_NAME "Користувачі"
+    IDS_ALIAS_USERS_COMMENT "Користувачам заборонено вносити зміни в усій системі."
+    IDS_ALIAS_PRINT_OPS_NAME "Оператори друку"
+    IDS_ALIAS_PRINT_OPS_COMMENT "Члени цієї групи можуть адмініструвати принтери домену."
+    IDS_ALIAS_BACKUP_OPS_NAME "Оператори резервного копіювання"
+    IDS_ALIAS_BACKUP_OPS_COMMENT "Оператори резервного копіювання можуть обходити обмеження безпеки виключно для резервного копіювання або відновлення файлів."
+    IDS_ALIAS_REPLICATOR_NAME "Реплікатор"
+    IDS_ALIAS_REPLICATOR_COMMENT "Підтримує реплікацію файлів у домені."
+    IDS_ALIAS_REMOTE_DESKTOP_USERS_NAME "Користувачі віддаленого робочого стола"
+    IDS_ALIAS_REMOTE_DESKTOP_USERS_COMMENT "Членам цієї групи надається право віддаленого входу в систему."
+    IDS_ALIAS_NETWORK_CONFIGURATION_OPS_NAME "Оператори настроювання мережі"
+    IDS_ALIAS_NETWORK_CONFIGURATION_OPS_COMMENT "Члени цієї групи можуть мати певні права адміністратора для керування параметрами мережних функцій."
+    IDS_ALIAS_MONITORING_USERS_NAME "Користувачі системного монітора"
+    IDS_ALIAS_MONITORING_USERS_COMMENT "Члени цієї групи мають віддалений доступ для моніторингу цього комп'ютера."
+    IDS_ALIAS_LOGGING_USERS_NAME "Користувачі журналу продуктивності"
+    IDS_ALIAS_LOGGING_USERS_COMMENT "Члени цієї групи мають віддалений доступ для планування ведення журналу лічильників продуктивності на цьому комп'ютері."
+    /*
+     * ATTENTION:
+     *   If you translate the administrator account name, keep IDS_USER_ADMINISTRATOR_NAME and
+     *   syssetup.dll:IDS_ADMINISTRATOR_NAME synchronized.
+     */
+    IDS_USER_ADMINISTRATOR_NAME "Administrator"
+    IDS_USER_ADMINISTRATOR_COMMENT "Вбудований обліковий запис для адміністрування комп'ютера або домену."
+    IDS_USER_GUEST_NAME "Гість"
+    IDS_USER_GUEST_COMMENT "Вбудований обліковий запис для гостьового доступу до комп'ютера або домену."
+END

@@ -32,6 +32,8 @@
 #define TEGRAI2C_FIFO_RX_FULL(s)        ((s) & 0xF)
 #define TEGRAI2C_FIFO_TX_EMPTY(s)       (((s) >> 4) & 0xF)
 #define TEGRAI2C_FIFO_DEPTH             8
+#define TEGRAI2C_FIFO_RX_TRIG(words)    ((ULONG)((words) - 1) << 2)
+#define TEGRAI2C_RX_TRIGGER_WORDS       (TEGRAI2C_FIFO_DEPTH / 2)
 #define TEGRAI2C_INT_RFIFO_DATA_REQ     (1UL << 0)
 #define TEGRAI2C_INT_TFIFO_DATA_REQ     (1UL << 1)
 #define TEGRAI2C_INT_ARB_LOST           (1UL << 2)
@@ -437,6 +439,9 @@ TegraI2cStartPacket(
     I2c->WordsSent = 0;
     I2c->BytesRead = 0;
     I2c->Latched = 0;
+
+    /* At one word the RX request re-fires for every word the bus shifts in: half the FIFO leaves the rest of it as slack */
+    TegraI2cWrite(I2c, TEGRAI2C_FIFO_CONTROL, TEGRAI2C_FIFO_RX_TRIG(TEGRAI2C_RX_TRIGGER_WORDS));
 
     /* Writing 1 to a clear NOACK bit sets it on Tegra 3, so only bits that are set are written back, never NOACK */
     Interrupts = TegraI2cRead(I2c, TEGRAI2C_INTERRUPT_STATUS) & TEGRAI2C_INT_MASTER & ~TEGRAI2C_INT_NOACK;

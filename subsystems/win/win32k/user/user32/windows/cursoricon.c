@@ -1176,6 +1176,76 @@ static BOOL CURSORICON_GetImageSizes(
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static void
+CURSORICON_ResizePixels(const BYTE *source, INT srcWidth, INT srcHeight, BYTE *dest, INT width, INT height)
+{
+    ULONGLONG stepX, stepY;
+    BOOL half;
+    INT x, y, c;
+
+    ASSERT(source != NULL);
+    ASSERT(dest != NULL);
+    ASSERT(srcWidth > 0);
+    ASSERT(srcHeight > 0);
+    ASSERT(width > 0);
+    ASSERT(height > 0);
+
+    if (2LL * width < srcWidth || 2LL * height < srcHeight)
+    {
+        for (y = 0; y < height; ++y)
+        {
+            INT sy = (INT)(((2LL * y + 1) * srcHeight) / (2LL * height));
+            const BYTE *row = source + (SIZE_T)(srcHeight - 1 - sy) * srcWidth * 4;
+            BYTE *out = dest + (SIZE_T)(height - 1 - y) * width * 4;
+
+            for (x = 0; x < width; ++x)
+            {
+                INT sx = (INT)(((2LL * x + 1) * srcWidth) / (2LL * width));
+                CopyMemory(out + (SIZE_T)x * 4, row + (SIZE_T)sx * 4, 4);
+            }
+        }
+        return;
+    }
+
+    half = 2LL * width == srcWidth && 2LL * height == srcHeight;
+    stepX = width > 1 ? ((ULONGLONG)(srcWidth - 1) << 16) / (width - 1) : 0;
+    stepY = height > 1 ? ((ULONGLONG)(srcHeight - 1) << 16) / (height - 1) : 0;
+    for (y = 0; y < height; ++y)
+    {
+        ULONGLONG py = half ? ((ULONGLONG)y << 17) + 0x8000 : y * stepY;
+        INT sy = py >> 16, sy1 = min(sy + 1, srcHeight - 1);
+        ULONG fy = py & 0xffff;
+
+        for (x = 0; x < width; ++x)
+        {
+            ULONGLONG px = half ? ((ULONGLONG)x << 17) + 0x8000 : x * stepX;
+            INT sx = px >> 16, sx1 = min(sx + 1, srcWidth - 1);
+            ULONG fx = px & 0xffff;
+            const BYTE *p00 = source + ((SIZE_T)sy * srcWidth + sx) * 4;
+            const BYTE *p01 = source + ((SIZE_T)sy * srcWidth + sx1) * 4;
+            const BYTE *p10 = source + ((SIZE_T)sy1 * srcWidth + sx) * 4;
+            const BYTE *p11 = source + ((SIZE_T)sy1 * srcWidth + sx1) * 4;
+            BYTE *out = dest + ((SIZE_T)y * width + x) * 4;
+
+            for (c = 0; c < 4; ++c)
+            {
+                if (!fy)
+                    out[c] = (BYTE)((p00[c] * (0x10000 - fx) + p01[c] * fx) >> 16);
+                else if (fx == 0x8000 && fy == 0x8000)
+                    out[c] = (p00[c] + p01[c] + p10[c] + p11[c]) / 4;
+                else
+                {
+                    ULONG a = ((p00[c] * (0x10000 - fx)) >> 16) + ((p01[c] * fx) >> 16);
+                    ULONG b = ((p10[c] * (0x10000 - fx)) >> 16) + ((p11[c] * fx) >> 16);
+                    out[c] = (BYTE)((a * (0x10000 - fy) + b * fy) >> 16);
+                }
+            }
+        }
+    }
+}
+
+#endif
 static BOOL CURSORICON_GetCursorDataFromBMI(
     _Inout_ CURSORDATA* pdata,
     _In_    const BITMAPINFO *pbmi,
@@ -1183,7 +1253,11 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
 )
 {
     DWORD ubmiSize, cbColor, cbMask;
+#ifdef __LIBERNT__
+    PVOID pvNoMask = NULL, scaled = NULL;
+#else
     PVOID pvNoMask = NULL;
+#endif
     BOOL monochrome;
     LONG width, height;
     WORD bpp;
@@ -1280,6 +1354,12 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
     }
     else
     {
+#ifdef __LIBERNT__
+        BITMAPINFO resized = {0};
+        BITMAPINFO *colorInfo = pbmiCopy;
+        LONG colorWidth = width, colorHeight = height;
+
+#endif
         /* Create the bitmap. It has to be compatible with the screen surface */
         pdata->hbmColor = CreateCompatibleBitmap(hdcScreen, pdata->cx, pdata->cy);
         if(!pdata->hbmColor)
@@ -1291,12 +1371,40 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
         hbmpOld = SelectObject(hdc, pdata->hbmColor);
         if(!hbmpOld)
             goto done;
+#ifdef __LIBERNT__
+        if (bpp == 32 && height > 0 && (pdata->cx != (ULONG)width || pdata->cy != (ULONG)height))
+        {
+            if (pdata->cx > (MAXLONG - 31) / 32 || pdata->cy > MAXLONG / sizeof(DWORD) / pdata->cx)
+                goto done;
+            resized.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            resized.bmiHeader.biWidth = colorWidth = pdata->cx;
+            resized.bmiHeader.biHeight = colorHeight = pdata->cy;
+            resized.bmiHeader.biPlanes = 1;
+            resized.bmiHeader.biBitCount = 32;
+            resized.bmiHeader.biSizeImage = (DWORD)((SIZE_T)colorWidth * colorHeight * sizeof(DWORD));
+            scaled = HeapAlloc(GetProcessHeap(), 0, resized.bmiHeader.biSizeImage);
+            if (!scaled)
+                goto done;
+            CURSORICON_ResizePixels(pvColor, width, height, scaled, colorWidth, colorHeight);
+            pvColor = scaled;
+            colorInfo = &resized;
+        }
+        if (!StretchDIBits(hdc, 0, 0, pdata->cx, pdata->cy, 0, 0, colorWidth, colorHeight, pvColor, colorInfo, DIB_RGB_COLORS, SRCCOPY))
+            goto done;
+#else
         if(!StretchDIBits(hdc, 0, 0, pdata->cx, pdata->cy,
                   0, 0, width, height,
                   pvColor, pbmiCopy, DIB_RGB_COLORS, SRCCOPY))
             goto done;
+#endif
         pdata->bpp = GetDeviceCaps(hdcScreen, BITSPIXEL);
+#ifdef __LIBERNT__
+        pdata->hbmAlpha = create_alpha_bitmap(NULL, colorInfo, pvColor, pdata->cx, pdata->cy);
+        if (scaled && !pdata->hbmAlpha && bmi_has_alpha(colorInfo, scaled))
+            goto done;
+#else
         pdata->hbmAlpha = create_alpha_bitmap(NULL, pbmiCopy, pvColor, pdata->cx, pdata->cy);
+#endif
 
         /* Now convert the info to monochrome for the mask bits */
         if (pbmiCopy->bmiHeader.biSize != sizeof(BITMAPCOREHEADER))
@@ -1329,6 +1437,9 @@ done:
     DeleteDC(hdcScreen);
     if(hbmpOld) SelectObject(hdc, hbmpOld);
     DeleteDC(hdc);
+#ifdef __LIBERNT__
+    if (scaled) HeapFree(GetProcessHeap(), 0, scaled);
+#endif
     if(pbmiCopy) HeapFree(GetProcessHeap(), 0, pbmiCopy);
     if(pvNoMask) HeapFree(GetProcessHeap(), 0, pvNoMask);
     /* Clean up in case of failure */
@@ -2651,8 +2762,10 @@ CURSORICON_ResizeColorBitmap(HBITMAP Bitmap, INT Width, INT Height)
     HBITMAP result = NULL;
     BYTE *source = NULL, *dest;
     SIZE_T size;
+#ifndef __LIBERNT__
     ULONGLONG stepX, stepY;
     INT x, y, c;
+#endif
 
     if (!GetObjectW(Bitmap, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0)
         return NULL;
@@ -2667,19 +2780,30 @@ CURSORICON_ResizeColorBitmap(HBITMAP Bitmap, INT Width, INT Height)
         goto done;
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
     info.bmiHeader.biWidth = bm.bmWidth;
+#ifdef __LIBERNT__
+    info.bmiHeader.biHeight = bm.bmHeight;
+#else
     info.bmiHeader.biHeight = -bm.bmHeight;
+#endif
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     if (GetDIBits(dc, Bitmap, 0, bm.bmHeight, source, &info, DIB_RGB_COLORS) != bm.bmHeight)
         goto done;
 
     info.bmiHeader.biWidth = Width;
+#ifdef __LIBERNT__
+    info.bmiHeader.biHeight = Height;
+#else
     info.bmiHeader.biHeight = -Height;
+#endif
     info.bmiHeader.biSizeImage = 0;
     result = CreateDIBSection(dc, &info, DIB_RGB_COLORS, (void **)&dest, NULL, 0);
     if (!result)
         goto done;
 
+#ifdef __LIBERNT__
+    CURSORICON_ResizePixels(source, bm.bmWidth, bm.bmHeight, dest, Width, Height);
+#else
     stepX = Width > 1 ? ((ULONGLONG)(bm.bmWidth - 1) << 16) / (Width - 1) : 0;
     stepY = Height > 1 ? ((ULONGLONG)(bm.bmHeight - 1) << 16) / (Height - 1) : 0;
     for (y = 0; y < Height; ++y)
@@ -2706,11 +2830,113 @@ CURSORICON_ResizeColorBitmap(HBITMAP Bitmap, INT Width, INT Height)
                 dest[((SIZE_T)y * Width + x) * 4 + c] = (BYTE)((p00[c] * w00 + p01[c] * w01 + p10[c] * w10 + p11[c] * w11) >> 32);
         }
     }
+#endif
 
 done:
     HeapFree(GetProcessHeap(), 0, source);
     DeleteDC(dc);
     return result;
+}
+
+static
+HMODULE
+CURSORICON_GetDataFileModule(
+    _In_ PCWSTR Digits)
+{
+    MEMORY_BASIC_INFORMATION Information;
+    ULONG_PTR Value = 0;
+    SIZE_T Count;
+
+    for (Count = 0; Count < 2 * sizeof(ULONG_PTR); Count++)
+    {
+        WCHAR Digit = Digits[Count];
+
+        if (Digit >= L'0' && Digit <= L'9')
+            Value = (Value << 4) | (Digit - L'0');
+        else if (Digit >= L'A' && Digit <= L'F')
+            Value = (Value << 4) | (Digit - L'A' + 10);
+        else
+            return NULL;
+    }
+    if (Digits[Count] || !LDR_IS_RESOURCE(Value))
+        return NULL;
+    if (!VirtualQuery((PVOID)(Value & ~(ULONG_PTR)3), &Information, sizeof(Information)) ||
+        Information.State != MEM_COMMIT ||
+        Information.AllocationBase != (PVOID)(Value & ~(ULONG_PTR)3))
+    {
+        return NULL;
+    }
+    return (HMODULE)Value;
+}
+
+static
+BOOL
+CURSORICON_CanReload(
+    _In_ HICON hicon,
+    _In_ PUNICODE_STRING pustrModule,
+    _In_ PUNICODE_STRING pustrRsrc,
+    _In_ int cxDesired,
+    _In_ int cyDesired,
+    _In_ BOOL bIcon)
+{
+    FINDEXISTINGCURICONPARAM param = { bIcon, cxDesired, cyDesired };
+    SIZE size;
+
+    if (NtUserFindExistingCursorIcon(pustrModule, pustrRsrc, &param))
+        return TRUE;
+    if (!get_icon_size(hicon, &size))
+        return FALSE;
+    param.cx = size.cx;
+    param.cy = size.cy;
+    param.bIcon = TRUE;
+    if (NtUserFindExistingCursorIcon(pustrModule, pustrRsrc, &param) == hicon)
+        return TRUE;
+    param.bIcon = FALSE;
+    return NtUserFindExistingCursorIcon(pustrModule, pustrRsrc, &param) == hicon;
+}
+
+static
+HICON
+CURSORICON_ReloadShared(
+    _In_ HICON hicon,
+    _In_ PUNICODE_STRING pustrModule,
+    _In_ PUNICODE_STRING pustrRsrc,
+    _In_ int cxDesired,
+    _In_ int cyDesired,
+    _In_ UINT fuFlags,
+    _In_ BOOL bIcon)
+{
+    BOOL DataFile = pustrModule->Buffer[0] == 1;
+    HMODULE hModule = NULL;
+    HICON ret;
+
+    if (fuFlags & LR_DEFAULTSIZE)
+    {
+        if (!cxDesired)
+            cxDesired = GetSystemMetrics(bIcon ? SM_CXICON : SM_CXCURSOR);
+        if (!cyDesired)
+            cyDesired = GetSystemMetrics(bIcon ? SM_CYICON : SM_CYCURSOR);
+    }
+    if (CURSORICON_CanReload(hicon, pustrModule, pustrRsrc, cxDesired, cyDesired, bIcon))
+    {
+        if (DataFile)
+            hModule = CURSORICON_GetDataFileModule(pustrModule->Buffer + 1);
+        else
+            hModule = LoadLibraryExW(pustrModule->Buffer, NULL, LOAD_LIBRARY_AS_DATAFILE);
+        if (!hModule)
+            ERR("Unable to use module '%wZ', error %lu.\n", pustrModule, GetLastError());
+    }
+    if (!hModule)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    ret = CURSORICON_LoadImageW(hModule, pustrRsrc->Buffer, cxDesired, cyDesired,
+                                fuFlags & (LR_DEFAULTSIZE | LR_SHARED), bIcon);
+    if (!DataFile)
+        FreeLibrary(hModule);
+    return ret;
 }
 
 static
@@ -2741,7 +2967,6 @@ CURSORICON_CopyImage(
         /* Get the icon module/resource names */
         UNICODE_STRING ustrModule = {0};
         UNICODE_STRING ustrRsrc = {0};
-        HMODULE hModule;
 
         ustrModule.MaximumLength = 0;
         ustrRsrc.MaximumLength = 0;
@@ -2800,26 +3025,7 @@ CURSORICON_CopyImage(
         TRACE("Got module %wZ, resource %p (%S).\n", &ustrModule,
             ustrRsrc.Buffer, IS_INTRESOURCE(ustrRsrc.Buffer) ? L"" : ustrRsrc.Buffer);
 
-        /* Get the module handle or load the module */
-        hModule = LoadLibraryExW(ustrModule.Buffer, NULL, /* NT6+: LOAD_LIBRARY_AS_IMAGE_RESOURCE | */ LOAD_LIBRARY_AS_DATAFILE);
-        if (!hModule)
-        {
-            DWORD err = GetLastError();
-            ERR("Unable to load/use module '%wZ' in process %lu, error %lu.\n", &ustrModule, GetCurrentProcessId(), err);
-            SetLastError(ERROR_INVALID_PARAMETER);
-            goto leave;
-        }
-
-        /* Call the relevant function */
-        ret = CURSORICON_LoadImageW(
-            hModule,
-            ustrRsrc.Buffer,
-            cxDesired,
-            cyDesired,
-            fuFlags & (LR_DEFAULTSIZE | LR_SHARED),
-            bIcon);
-
-        FreeLibrary(hModule);
+        ret = CURSORICON_ReloadShared(hicon, &ustrModule, &ustrRsrc, cxDesired, cyDesired, fuFlags, bIcon);
 
         /* If we're here, that means that the passed icon is shared. Don't destroy it, even if LR_COPYDELETEORG is specified */
     leave:
@@ -3279,6 +3485,16 @@ int WINAPI LookupIconIdFromDirectory(
            fIcon ? GetSystemMetrics(SM_CYICON) : GetSystemMetrics(SM_CYCURSOR), fIcon ? 0 : LR_MONOCHROME );
 }
 
+#ifdef __LIBERNT__
+static LONGLONG
+CURSORICON_SizePenalty(WORD size, INT desired)
+{
+    LONGLONG delta = (LONGLONG)size - desired;
+
+    return delta < 0 ? -2 * delta : delta;
+}
+
+#endif
 int WINAPI LookupIconIdFromDirectoryEx(
   _In_  PBYTE presbits,
   _In_  BOOL fIcon,
@@ -3289,11 +3505,17 @@ int WINAPI LookupIconIdFromDirectoryEx(
 {
     WORD bppDesired;
     CURSORICONDIR* dir = (CURSORICONDIR*)presbits;
+#ifdef __LIBERNT__
+    int i, best = -1;
+    WORD bestDepth = 0;
+    LONGLONG bestScore = 0;
+#else
     CURSORICONDIRENTRY* entry;
     int i, numMatch = 0, iIndex = -1;
     WORD width, height, BitCount = 0;
     BOOL notPaletted = FALSE;
     ULONG bestScore = 0xFFFFFFFF, score;
+#endif
 
     TRACE("%p, %x, %i, %i, %x.\n", presbits, fIcon, cxDesired, cyDesired, Flags);
 
@@ -3317,6 +3539,48 @@ int WINAPI LookupIconIdFromDirectoryEx(
         if(!cyDesired)
             cyDesired = Flags & LR_DEFAULTSIZE ? GetSystemMetrics(fIcon ? SM_CYICON : SM_CYCURSOR) : 256;
 
+#ifdef __LIBERNT__
+        for (i = 0; i < dir->idCount; ++i)
+        {
+            const CURSORICONDIRENTRY *entry = &dir->idEntries[i];
+            WORD width = fIcon ? entry->ResInfo.icon.bWidth : entry->ResInfo.cursor.wWidth;
+            WORD depth = entry->wBitCount;
+            LONGLONG score = CURSORICON_SizePenalty(width ? width : 256, cxDesired);
+
+            if (fIcon)
+            {
+                WORD height = entry->ResInfo.icon.bHeight;
+                score += CURSORICON_SizePenalty(height ? height : 256, cyDesired);
+            }
+
+            if (!depth)
+            {
+                BYTE colors = fIcon ? entry->ResInfo.icon.bColorCount : 0;
+
+                if (!colors)
+                    depth = 8;
+                else if (colors >= 16)
+                    depth = 4;
+                else if (colors >= 8)
+                    depth = 3;
+                else if (colors >= 4)
+                    depth = 2;
+                else
+                    depth = 1;
+            }
+
+            score += 2LL * abs((INT)depth - bppDesired);
+            if (best < 0 || score < bestScore || (score == bestScore && depth > bestDepth))
+            {
+                best = i;
+                bestScore = score;
+                bestDepth = depth;
+            }
+        }
+
+        if (best >= 0)
+            _SEH2_YIELD(return dir->idEntries[best].wResId);
+#else
         /* Find the best match for the desired size */
         for(i = 0; i < dir->idCount; i++)
         {
@@ -3427,6 +3691,7 @@ int WINAPI LookupIconIdFromDirectoryEx(
         }
         if (iIndex >= 0)
             _SEH2_YIELD(return dir->idEntries[iIndex].wResId);
+#endif
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

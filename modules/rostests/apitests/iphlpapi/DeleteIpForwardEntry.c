@@ -128,6 +128,8 @@ TestMaskedRoutes(
     ok(Error == NO_ERROR, "Creating the /24 route returned %lu\n", Error);
     if (Error != NO_ERROR)
         return;
+    Error = CreateIpForwardEntry(&Wide);
+    ok(Error == ERROR_OBJECT_ALREADY_EXISTS, "Creating the /24 route again returned %lu\n", Error);
     Error = CreateIpForwardEntry(&Narrow);
     ok(Error == NO_ERROR, "Creating the /25 route returned %lu\n", Error);
     if (Error != NO_ERROR)

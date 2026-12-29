@@ -71,10 +71,10 @@ BasepApplyThreadAttributeList(
 #define ROUNDDOWN(a,b)  (((a)/(b))*(b))
 
 #define ROUND_DOWN(n, align) \
-    (((ULONG)n) & ~((align) - 1l))
+    (((ULONG_PTR)(n)) & ~((ULONG_PTR)(align) - 1))
 
 #define ROUND_UP(n, align) \
-    ROUND_DOWN(((ULONG)n) + (align) - 1, (align))
+    ROUND_DOWN(((ULONG_PTR)(n)) + (align) - 1, (align))
 
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 
@@ -242,6 +242,10 @@ BOOL
 BasepArchUnwindFrame(
     _Inout_ PCONTEXT Context,
     _Out_ PULONG_PTR ReturnAddress);
+
+VOID
+BasepLogUnhandledException(
+    _In_ PEXCEPTION_POINTERS ExceptionInfo);
 
 VOID
 WINAPI
@@ -450,6 +454,26 @@ WINAPI
 BasepSuspendWow64Thread(
     _In_ HANDLE Thread,
     _Out_ PULONG PreviousSuspendCount);
+
+ULONG
+WINAPI
+BasepNativePointerSize(VOID);
+
+NTSTATUS
+WINAPI
+BasepReadNativeMemory(
+    _In_ HANDLE Process,
+    _In_ ULONG64 Address,
+    _Out_writes_bytes_(Size) PVOID Buffer,
+    _In_ ULONG Size);
+
+NTSTATUS
+WINAPI
+BasepWriteNativeMemory(
+    _In_ HANDLE Process,
+    _In_ ULONG64 Address,
+    _In_reads_bytes_(Size) const VOID *Buffer,
+    _In_ ULONG Size);
 
 NTSYSAPI
 NTSTATUS

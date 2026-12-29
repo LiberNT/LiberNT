@@ -58,7 +58,7 @@ include("${REACTOS_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
 include(ExternalProject)
 
 set(DXILCONV_WORK_DIR "${REACTOS_BINARY_DIR}/submodules/dxilconv")
-set(DXILCONV_SDK_LIBDIR "${DXILCONV_WORK_DIR}/reactos-sdk-lib")
+set(DXILCONV_SDK_LIBDIR "${DXILCONV_WORK_DIR}/libernt-sdk-lib")
 set(DXILCONV_HOST_DIR "${DXILCONV_WORK_DIR}/host-build")
 set(DXILCONV_BUILD_DIR "${DXILCONV_WORK_DIR}/build")
 set(DXILCONV_BUILD_DLL "${DXILCONV_BUILD_DIR}/bin/dxilconv.dll")

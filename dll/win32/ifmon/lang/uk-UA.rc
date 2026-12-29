@@ -1,0 +1,314 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_HLP_IP_ADD "Додає запис конфігурації до таблиці.\n"
+    IDS_HLP_IP_ADD_ADDRESS     "Додає IP-адресу до вказаного інтерфейсу.\n"
+    IDS_HLP_IP_ADD_ADDRESS_EX  "\nВикористання: %1!s! [name=]<рядок> [[addr=]IP-адреса [mask=]маска підмережі IP]\n\
+       [[gateway=]IP-адреса [gwmetric=]ціле число]\n\n\
+Параметри:\n\n\
+      name         - Ім'я IP-інтерфейсу.\n\
+      addr         - IP-адреса, яка додається до інтерфейсу.\n\
+      mask         - Маска підмережі IP для вказаної IP-адреси.\n\
+      gateway      - Основний шлюз для вказаної IP-адреси.\n\
+      gwmetric     - Метрика основного шлюзу.\n\n\
+Примітки: Додає IP-адреси та основні шлюзи до інтерфейсу. Якщо DHCP\n\
+          увімкнено на інтерфейсі, його буде вимкнено.\n\n\
+Приклади:\n\n\
+       %1!s! ""Підключення по локальній мережі"" 10.0.0.2  255.0.0.0\n\
+       %1!s! ""Підключення по локальній мережі"" gateway=10.0.0.3 gwmetric=2\n\n\
+       Перша команда додає статичну IP-адресу 10.0.0.2 із маскою підмережі\n\
+       255.0.0.0 до інтерфейсу «Підключення по локальній мережі». Друга\n\
+       команда додає IP-адресу 10.0.0.3 як другий основний шлюз для цього\n\
+       інтерфейсу з метрикою шлюзу 2.\n"
+
+    IDS_HLP_IP_ADD_DNS    "Додає статичну адресу DNS-сервера.\n"
+    IDS_HLP_IP_ADD_DNS_EX "\nВикористання: %1!s! [name=]<рядок> [addr=]<IP-адреса> [[index=]<ціле число>]\n\n\
+Параметри:\n\n\
+      Тег            Значення\n\
+      name         - Ім'я інтерфейсу, до якого додаються DNS-сервери.\n\
+      addr         - IP-адреса DNS-сервера, який додається.\n\
+      index        - Визначає індекс (пріоритет) для вказаної\n\
+                     адреси DNS-сервера.\n\n\
+Примітки: Додає нову IP-адресу DNS-сервера до статично налаштованого списку.\n\
+          За замовчуванням DNS-сервер додається в кінець списку. Якщо вказано\n\
+          індекс, DNS-сервер буде розміщено на цій позиції у списку, а інші\n\
+          сервери буде зміщено нижче. Якщо DNS-сервери раніше було отримано\n\
+          через DHCP, нова адреса замінить старий список.\n\n\
+Приклади:\n\n\
+       %1!s! ""Підключення по локальній мережі"" 10.0.0.1\n\
+       %1!s! ""Підключення по локальній мережі"" 10.0.0.3 index=2\n"
+
+    IDS_HLP_IP_DELETE            "Видаляє запис конфігурації з таблиці.\n"
+    IDS_HLP_IP_DELETE_ADDRESS    "Видаляє IP-адресу або основний шлюз із указаного інтерфейсу.\n"
+    IDS_HLP_IP_DELETE_ADDRESS_EX "\nВикористання: %1!s! [name=]<рядок> [[addr=]IP-адреса] [[gateway=]IP-адреса|ALL]\n\n\
+Параметри:\n\n\
+      Тег            Значення\n\
+      name         - Ім'я інтерфейсу.\n\
+      addr         - Статична IP-адреса для інтерфейсу, вказаного за іменем.\n\
+      gateway      - Одне з таких значень:\n\
+                     <IP-адреса>: конкретна IP-адреса основного шлюзу для\n\
+                                  статичної IP-адреси, яка видаляється.\n\
+                     ALL: видаляє всі IP-адреси основного шлюзу для\n\
+                          статичної IP-адреси, яка видаляється.\n\n\
+Примітки: Видаляє IP-адресу з інтерфейсу з кількома статичними IP-адресами\n\
+          або видаляє основний шлюз із указаного інтерфейсу.\n\n\
+Приклади:\n\n\
+       %1!s! ""Підключення по локальній мережі"" addr=10.0.0.1 gateway=all\n"
+
+    IDS_HLP_IP_DELETE_ARPCACHE    "Очищає кеш ARP для одного або всіх інтерфейсів.\n"
+    IDS_HLP_IP_DELETE_ARPCACHE_EX "\nВикористання: %1!s! [name=]<рядок>\n\n\
+Параметри:\n\n\
+      Тег            Значення\n\
+      name         - Зрозуміле ім'я певного інтерфейсу. Якщо ім'я\n\
+                     не вказано, очищаються кеші ARP для всіх інтерфейсів.\n\n\
+Примітки: Очищає кеш протоколу ARP (Address Resolution Protocol) на певному\n\
+          інтерфейсі або на всіх інтерфейсах.\n\n\
+Приклади:\n\n\
+       %1!s!\n\
+       %1!s! name=""Підключення по локальній мережі""\n"
+
+    IDS_HLP_IP_DELETE_DNS    "Видаляє DNS-сервер із указаного інтерфейсу.\n"
+    IDS_HLP_IP_DELETE_DNS_EX "\nВикористання: %1!s! [name=]<рядок> [[addr=]<IP-адреса>|ALL ]\n\n\
+Параметри:\n\n\
+      Тег            Значення\n\
+      name         - Ім'я інтерфейсу, з якого видаляються DNS-сервери.\n\
+      addr         - Одне з таких значень:\n\
+                     <IP-адреса>: конкретна IP-адреса DNS-сервера,\n\
+                                  який видаляється.\n\
+                     ALL: видаляє всі налаштовані IP-адреси DNS-серверів.\n\n\
+Примітки: Видаляє статично налаштовані IP-адреси DNS-серверів для\n\
+          певного інтерфейсу.\n\n\
+Приклади:\n\n\
+       %1!s! ""Підключення по локальній мережі"" 10.0.0.1\n\
+       %1!s! ""Підключення по локальній мережі"" all\n"
+
+    IDS_HLP_IP_SET             "Установлює відомості про конфігурацію.\n"
+    IDS_HLP_IP_SET_ADDRESS     "Установлює IP-адресу або основний шлюз для вказаного інтерфейсу.\n"
+    IDS_HLP_IP_SET_ADDRESS_EX  "\nВикористання: %1!s! [name=]<рядок> \n\
+       [[source=]dhcp | \n\
+        [source=] static [addr=]IP-адреса [mask=]маска підмережі IP]\n\
+       [[gateway=]<IP-адреса>|none [gwmetric=]ціле число]\n\n\
+Параметри:\n\n\
+      Тег            Значення\n\
+      name         - Ім'я інтерфейсу.\n\
+      source       - Одне з таких значень:\n\
+                     dhcp: установлює DHCP як джерело конфігурації IP-адрес\n\
+                           для вказаного інтерфейсу.\n\
+                     static: установлює джерело конфігурації IP-адрес\n\
+                             на локальну статичну конфігурацію.\n\
+      gateway      - Одне з таких значень:\n\
+                     <IP-адреса>: конкретний основний шлюз для\n\
+                                  статичної IP-адреси, яка встановлюється.\n\
+                     none: основні шлюзи не встановлюються.\n\
+      gwmetric     - Метрика для основного шлюзу. Це поле не слід\n\
+                     задавати, якщо gateway має значення 'none'.\n\
+      Наступні параметри використовуються лише якщо source має значення 'static':\n\
+      addr         - IP-адреса для вказаного інтерфейсу.\n\
+      mask         - Маска підмережі для вказаної IP-адреси.\n\n\
+Примітки: Використовується для змінення режиму конфігурації IP-адрес із DHCP\n\
+          на статичний або зі статичного на DHCP. Додає IP-адреси на інтерфейсі\n\
+          зі статичною IP-адресою або додає основні шлюзи.\n\n\
+Приклади:\n\n\
+       %1!s! name=""Підключення по локальній мережі"" source=dhcp\n\
+       %1!s! local static 10.0.0.9 255.0.0.0 10.0.0.1 1\n"
+
+    IDS_HLP_IP_SET_DNS         "Установлює режим і адреси DNS-серверів.\n"
+    IDS_HLP_IP_SET_DNS_EX      "\nВикористання: %1!s! [name=]<рядок> [source=]dhcp|static [addr=]<IP-адреса>|none\n\
+             [[register=]none|primary|both]\n\n\
+Параметри:\n\n\
+      Тег            Значення\n\
+      name         - Ім'я інтерфейсу.\n\
+      source       - Одне з таких значень:\n\
+                     dhcp: установлює DHCP як джерело конфігурації DNS-серверів\n\
+                           для вказаного інтерфейсу.\n\
+                     static: установлює джерело конфігурації DNS-серверів\n\
+                             на локальну статичну конфігурацію.\n\
+      addr         - Одне з таких значень:\n\
+                     <IP-адреса>: IP-адреса DNS-сервера.\n\
+                     none: очищає список DNS-серверів.\n\
+      register     - Одне з таких значень:\n\
+                     none: вимикає динамічну реєстрацію DNS.\n\
+                     primary: реєструвати лише за основним суфіксом DNS.\n\
+                     both: реєструвати як за основним суфіксом DNS, так і за\n\
+                           суфіксом конкретного підключення.\n\n\
+Примітки: Переводить конфігурацію DNS-сервера в режим DHCP або статичний режим.\n\
+          Параметр 'addr' доступний для налаштування статичного списку IP-адрес\n\
+          DNS-серверів для вказаного інтерфейсу лише коли source має значення 'static'.\n\n\
+Приклади:\n\n\
+       %1!s! name=""Підключення по локальній мережі"" source=dhcp\n\
+       %1!s! ""Підключення по локальній мережі"" static 10.0.0.1 primary\n"
+
+    IDS_HLP_IP_SHOW              "Відображає відомості IP.\n"
+    IDS_HLP_IP_SHOW_ADDRESSES    "Відображає конфігурацію IP-адрес.\n"
+    IDS_HLP_IP_SHOW_ADDRESSES_EX "\nВикористання: %1!s! [[name=]рядок]\n\n\
+Параметри:\n\n\
+      Тег             Значення\n\
+      name            Ім'я певного інтерфейсу.\n\n\
+Примітки: Відображає конфігурацію IP-адрес для одного або кількох інтерфейсів.\n\n\
+Приклади:\n\n\
+      %1!s! ""Підключення по локальній мережі""\n"
+    IDS_HLP_IP_SHOW_CONFIG       "Відображає IP-адресу та додаткові відомості.\n"
+    IDS_HLP_IP_SHOW_CONFIG_EX    "\nВикористання: %1!s! [[name=]рядок]\n\n\
+Параметри:\n\n\
+      Тег             Значення\n\
+      name            Ім'я певного інтерфейсу.\n\n\
+Примітки: Відображає конфігурацію IP-адреси та DNS-сервера для одного або кількох\nінтерфейсів.\n\n\
+Приклади:\n\n\
+      %1!s! ""Підключення по локальній мережі""\n"
+    IDS_HLP_IP_SHOW_DNS          "Відображає адреси DNS-серверів.\n"
+    IDS_HLP_IP_SHOW_DNS_EX       "\nВикористання: %1!s! [[name=]рядок]\n\n\
+Параметри:\n\n\
+      Тег             Значення\n\
+      name            Ім'я певного інтерфейсу.\n\n\
+Примітки: Відображає конфігурацію DNS-сервера для одного або кількох\nінтерфейсів.\n\n\
+Приклади:\n\n\
+      %1!s! ""Підключення по локальній мережі""\n"
+
+    IDS_HLP_IP_RESET    "Скидає TCP/IP і пов'язані компоненти до початкового стану.\n"
+    IDS_HLP_IP_RESET_EX "\nВикористання: %1!s! [name=]<рядок>\n\n\
+Параметри:\n\n\
+      Тег            Значення\n\
+      name         - Ім'я файлу, до якого слід дописувати відомості\n\
+                     про скинуті параметри.\n\n\
+Примітки: Скидає TCP/IP і пов'язані компоненти до початкового стану.\n\n\
+Приклади:\n\n\
+       %1!s! resetlog.txt\n"
+
+    IDS_HLP_WINSOCK_RESET "Скидає каталог Winsock до початкового стану.\n"
+    IDS_HLP_WINSOCK_RESET_EX "\nВикористання: %1!s!\n\n\
+Примітки: Скидає каталог Winsock до початкового стану.\n"
+    IDS_HLP_WINSOCK_SHOW  "Відображає відомості.\n"
+    IDS_HLP_WINSOCK_SHOW_CATALOG "Відображає вміст каталогу Winsock.\n"
+    IDS_HLP_WINSOCK_SHOW_CATALOG_EX "\nВикористання: %1!s! [[type=]full]\n\n\
+Параметри:\n\n\
+    \n"
+
+    IDS_IP_HEADER        "\nКонфігурація інтерфейсу ""%1!s!""\n"
+    IDS_DHCP_ON          "    DHCP увімкнено:                       Так\n"
+    IDS_DHCP_OFF         "    DHCP увімкнено:                       Ні\n"
+    IDS_NOIPADDRESS      "    IP-адреса:                            Немає\n"
+    IDS_IPADDRESS        "    IP-адреса:                            %1!s!\n"
+    IDS_IPADDRESSES      "    IP-адреси:                            %1!s!\n"
+    IDS_NOSUBNETMASK     "    Маска підмережі:                      Немає\n"
+    IDS_SUBNETMASK       "    Маска підмережі:                      %1!s!\n"
+    IDS_SUBNETMASKS      "    Маски підмережі:                      %1!s!\n"
+    IDS_DEFAULTGATEWAY   "    Основний шлюз:                        %1!s!\n"
+    IDS_GATEWAYMETRIC    "    Метрика шлюзу:                        %1!s!\n"
+    IDS_INTERFACEMETRIC  "    Метрика інтерфейсу:                   %1!s!\n"
+    IDS_STATICNAMESERVER "    Статично налаштовані DNS-сервери:     %1!s!\n"
+    IDS_DHCPNAMESERVER   "    DNS-сервери, налаштовані через DHCP:  %1!s!\n"
+    IDS_EMPTYLINE        "                                          %1!s!\n"
+
+    IDS_DUMP_NEWLINE     "\n"
+    IDS_DUMP_HEADERLINE  "# ----------------------------------\n"
+
+    IDS_DUMP_IP_HEADER    "# Конфігурація IP інтерфейсу\n"
+    IDS_DUMP_IP_INTERFACE "# Конфігурація IP для інтерфейсу ""%1!s!""\n"
+    IDS_DUMP_IP_FOOTER    "# Кінець конфігурації IP інтерфейсу\n"
+
+    IDS_ERROR_INVALID_INTERFACE  "\nУказано неприпустимий інтерфейс %1!s!.\n"
+    IDS_ERROR_BAD_VALUE "\n%1!s! не є допустимим значенням для %2!s!.\n"
+    IDS_ERROR_ALREADY_DHCP "\nDHCP уже ввімкнено на цьому інтерфейсі.\n"
+    IDS_ERROR_GET_PROPERTIES "\nПомилка отримання конфігурації для інтерфейсу %1!s!.\n"
+
+    IDS_ERROR_ADD_DHCP_ADDRESS "\nНе вдається додати статичну IP-адресу до інтерфейсу, налаштованого для DHCP.\n"
+    IDS_ERROR_DELETE_DHCP_ADDRESS "\nНе вдається видалити IP-адресу, налаштовану через DHCP.\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_HLP_IPV6_ADD                  "Додає запис конфігурації до таблиці.\n"
+    IDS_HLP_IPV6_ADD_ADDRESS          "Додає IPv6-адресу на інтерфейсі.\n"
+    IDS_HLP_IPV6_ADD_ADDRESS_EX       "\nВикористання: %1!s! [interface=]<рядок> [address=]<IPv6-адреса>[/<ціле число>]\n             [[validlifetime=]<ціле число>|infinite] [[preferredlifetime=]<ціле число>|infinite]\n\nПараметри:\n\n      Тег               Значення\n      interface         Ім'я або індекс інтерфейсу.\n      address           IPv6-адреса, яку потрібно додати, необов'язково з\n                        довжиною префікса підмережі (за замовчуванням 64).\n      validlifetime     Час життя, протягом якого адреса є дійсною.\n      preferredlifetime Час життя, протягом якого адреса є бажаною.\n\nПриклади:\n\n      %1!s! ""Ethernet"" 2001:db8:1234::5/64\n"
+    IDS_HLP_IPV6_ADD_DNSSERVERS       "Додає статичну адресу DNS-сервера.\n"
+    IDS_HLP_IPV6_ADD_DNSSERVERS_EX    "\nВикористання: %1!s! [interface=]<рядок> [address=]<IPv6-адреса> [[index=]<ціле число>]\n\nПараметри:\n\n      Тег            Значення\n      interface      Ім'я або індекс інтерфейсу.\n      address        IPv6-адреса DNS-сервера.\n      index          Позиція сервера у списку.\n\nПриклади:\n\n      %1!s! ""Ethernet"" 2001:db8:1234::1\n"
+    IDS_HLP_IPV6_ADD_ROUTE            "Додає маршрут на інтерфейсі.\n"
+    IDS_HLP_IPV6_ADD_ROUTE_EX         "\nВикористання: %1!s! [prefix=]<IPv6-адреса>/<ціле число> [interface=]<рядок>\n             [[nexthop=]<IPv6-адреса>] [[metric=]<ціле число>]\n\nПараметри:\n\n      Тег            Значення\n      prefix         Префікс, для якого додається маршрут.\n      interface      Ім'я або індекс інтерфейсу.\n      nexthop        Адреса шлюзу, якщо префікс не локальний.\n      metric         Метрика маршруту.\n\nПриклади:\n\n      %1!s! ::/0 ""Ethernet"" fe80::1\n"
+    IDS_HLP_IPV6_DELETE               "Видаляє запис конфігурації з таблиці.\n"
+    IDS_HLP_IPV6_DELETE_ADDRESS       "Видаляє IPv6-адресу з інтерфейсу.\n"
+    IDS_HLP_IPV6_DELETE_ADDRESS_EX    "\nВикористання: %1!s! [interface=]<рядок> [address=]<IPv6-адреса>\n\nПараметри:\n\n      Тег            Значення\n      interface      Ім'я або індекс інтерфейсу.\n      address        IPv6-адреса, яку потрібно видалити.\n\nПриклади:\n\n      %1!s! ""Ethernet"" 2001:db8:1234::5\n"
+    IDS_HLP_IPV6_DELETE_DNSSERVERS    "Видаляє статичну адресу DNS-сервера.\n"
+    IDS_HLP_IPV6_DELETE_DNSSERVERS_EX "\nВикористання: %1!s! [interface=]<рядок> [address=]<IPv6-адреса>|all\n\nПараметри:\n\n      Тег            Значення\n      interface      Ім'я або індекс інтерфейсу.\n      address        IPv6-адреса DNS-сервера або all.\n\nПриклади:\n\n      %1!s! ""Ethernet"" all\n"
+    IDS_HLP_IPV6_DELETE_ROUTE         "Видаляє маршрут.\n"
+    IDS_HLP_IPV6_DELETE_ROUTE_EX      "\nВикористання: %1!s! [prefix=]<IPv6-адреса>/<ціле число> [interface=]<рядок> [[nexthop=]<IPv6-адреса>]\n\nПараметри:\n\n      Тег            Значення\n      prefix         Префікс маршруту, який потрібно видалити.\n      interface      Ім'я або індекс інтерфейсу.\n      nexthop        Адреса шлюзу маршруту.\n\nПриклади:\n\n      %1!s! ::/0 ""Ethernet"" fe80::1\n"
+    IDS_HLP_IPV6_SHOW                 "Відображає відомості.\n"
+    IDS_HLP_IPV6_SHOW_ADDRESSES       "Показує IPv6-адреси.\n"
+    IDS_HLP_IPV6_SHOW_ADDRESSES_EX    "\nВикористання: %1!s! [[interface=]<рядок>]\n\nПараметри:\n\n      Тег            Значення\n      interface      Ім'я або індекс інтерфейсу.\n\nПримітки: Відображає IPv6-адреси одного або всіх інтерфейсів.\n"
+    IDS_HLP_IPV6_SHOW_DNSSERVERS      "Відображає адреси DNS-серверів.\n"
+    IDS_HLP_IPV6_SHOW_DNSSERVERS_EX   "\nВикористання: %1!s! [[name=]<рядок>]\n"
+    IDS_HLP_IPV6_SHOW_INTERFACES      "Показує параметри інтерфейсу.\n"
+    IDS_HLP_IPV6_SHOW_INTERFACES_EX   "\nВикористання: %1!s!\n"
+    IDS_HLP_IPV6_SHOW_NEIGHBORS       "Показує записи кешу сусідів.\n"
+    IDS_HLP_IPV6_SHOW_NEIGHBORS_EX    "\nВикористання: %1!s!\n"
+    IDS_HLP_IPV6_SHOW_PREFIXPOLICIES  "Показує записи політики префіксів.\n"
+    IDS_HLP_IPV6_SHOW_PREFIXPOLICIES_EX "\nВикористання: %1!s!\n"
+    IDS_HLP_IPV6_ADD_NEIGHBORS        "Додає адресу сусіда.\n"
+    IDS_HLP_IPV6_ADD_NEIGHBORS_EX     "\nВикористання: %1!s! [interface=]<рядок> [address=]<IPv6-адреса>\n             [neighbor=]<рядок> [[store=]active|persistent]\n\nПараметри:\n\n      Тег            Значення\n      interface      Ім'я або індекс інтерфейсу.\n      address        IPv6-адреса сусіда.\n      neighbor       Адреса канального рівня сусіда.\n      store          active: зміна діє лише до наступного завантаження.\n                     persistent: зміна є постійною (за замовчуванням).\n\nПриклади:\n\n      %1!s! ""Ethernet"" fe80::77 02-00-00-00-00-77\n"
+    IDS_HLP_IPV6_DELETE_NEIGHBORS     "Видаляє записи з кешу сусідів.\n"
+    IDS_HLP_IPV6_DELETE_NEIGHBORS_EX  "\nВикористання: %1!s! [interface=]<рядок> [[address=]<IPv6-адреса>] [[store=]active|persistent]\n\nПараметри:\n\n      Тег            Значення\n      interface      Ім'я або індекс інтерфейсу.\n      address        IPv6-адреса сусіда. Якщо не вказано, видаляються всі записи.\n      store          active: зміна діє лише до наступного завантаження.\n                     persistent: зміна є постійною (за замовчуванням).\n\nПриклади:\n\n      %1!s! ""Ethernet"" fe80::77\n"
+    IDS_HLP_IPV6_SET                  "Установлює відомості про конфігурацію.\n"
+    IDS_HLP_IPV6_SET_INTERFACE        "Змінює параметри конфігурації інтерфейсу.\n"
+    IDS_HLP_IPV6_SET_INTERFACE_EX     "\nВикористання: %1!s! [interface=]<рядок> [[metric=]<ціле число>] [[mtu=]<ціле число>]\n             [[siteprefixlength=]<ціле число>] [[routerdiscovery=]enabled|disabled|dhcp]\n             [[dadtransmits=]<ціле число>] [[basereachabletime=]<ціле число>]\n             [[retransmittime=]<ціле число>] [[forwarding=]enabled|disabled]\n             [[advertise=]enabled|disabled] [[managedaddress=]enabled|disabled]\n             [[otherstateful=]enabled|disabled] [[weakhostsend=]enabled|disabled]\n             [[weakhostreceive=]enabled|disabled] [[ignoredefaultroutes=]enabled|disabled]\n             [[advertisedefaultroute=]enabled|disabled] [[store=]active|persistent]\n\nПараметри:\n\n      Тег                   Значення\n      interface             Ім'я або індекс інтерфейсу.\n      metric                Метрика інтерфейсу.\n      mtu                   MTU інтерфейсу.\n      siteprefixlength      Глобальна довжина префікса сайту.\n      routerdiscovery       Поведінка виявлення маршрутизаторів.\n      dadtransmits          Кількість передач виявлення дубльованих адрес.\n      basereachabletime     Базовий час досяжності, у мілісекундах.\n      retransmittime        Інтервал повторної передачі, у мілісекундах.\n      forwarding            Чи можуть пересилатися пакети, що надходять сюди.\n      advertise             Чи надсилаються оголошення маршрутизатора.\n      managedaddress        Ознака керованої конфігурації адрес для оголошення.\n      otherstateful         Ознака іншої конфігурації зі станом для оголошення.\n      weakhostsend          Чи дозволено слабке надсилання вузла.\n      weakhostreceive       Чи дозволено слабке приймання вузла.\n      ignoredefaultroutes   Чи ігноруються маршрути за замовчуванням на цьому інтерфейсі.\n      advertisedefaultroute Чи оголошується маршрут за замовчуванням.\n      store                 active: зміна діє лише до наступного завантаження.\n                            persistent: зміна є постійною (за замовчуванням).\n\nПриклади:\n\n      %1!s! ""Ethernet"" metric=20\n"
+    IDS_HLP_IPV6_SHOW_ROUTE           "Показує записи таблиці маршрутизації.\n"
+    IDS_HLP_IPV6_SHOW_ROUTE_EX        "\nВикористання: %1!s!\n"
+    IDS_IPV6_ADDRESS_HEADER  "\nІнтерфейс %1!lu!: %2!s!\n\nТип адреси Стан DAD    Дійсний ч. Бажан. ч.  Адреса\n---------  ----------- ---------- ---------- ------------------------\n"
+    IDS_IPV6_ROUTE_HEADER    "\nПубл.    Тип       Мет  Префікс                   Інд  Шлюз/Ім'я інтерфейсу\n-------  --------  ---  ------------------------  ---  ------------------------\n"
+    IDS_IPV6_INTERFACE_HEADER "\nІнд     Мет         MTU          Стан                 Ім'я\n---  ----------  ----------  ------------  ---------------------------\n"
+    IDS_IPV6_NEIGHBOR_HEADER "\nІнтерфейс %1!lu!: %2!s!\n\n\nІнтернет-адреса                               Фізична адреса     Тип\n--------------------------------------------  -----------------  -----------\n"
+    IDS_IPV6_DNS_HEADER      "\nКонфігурація інтерфейсу ""%1!s!""\n"
+    IDS_IPV6_DNS_DHCP        "    DNS-сервери, налаштовані через DHCP:  %1!s!\n"
+    IDS_IPV6_DNS_STATIC      "    Статично налаштовані DNS-сервери:     %1!s!\n"
+    IDS_IPV6_DNS_NEXT        "                                          %1!s!\n"
+    IDS_IPV6_DNS_SUFFIX      "    Реєструвати з таким суфіксом:         Лише основний\n"
+    IDS_IPV6_OK              "ОК.\n\n"
+    IDS_IPV6_POLICY_HEADER   "Опитування активного стану...\n\nПріоритет  Мітка  Префікс\n---------- -----  --------------------------------\n"
+    IDS_HLP_WLAN_SHOW               "Відображає відомості про безпроводову локальну мережу.\n"
+    IDS_HLP_WLAN_SHOW_INTERFACES    "Виводить список інтерфейсів безпроводової мережі.\n"
+    IDS_HLP_WLAN_SHOW_INTERFACES_EX "\nВикористання: %1!s!\n"
+    IDS_WLAN_SERVICE_STOPPED        "Служба автоконфігурації безпроводових мереж (wlansvc) не працює.\n"
+    IDS_WLAN_NO_INTERFACE           "У системі немає безпроводових інтерфейсів.\n"
+    IDS_WLAN_INTERFACE_COUNT        "\nБезпроводових інтерфейсів у системі: %1!lu!\n"
+    IDS_WLAN_INTERFACE              "\n    Ім'я                   : %1!s!\n    Опис                   : %2!s!\n    GUID                   : %3!s!\n"
+    IDS_WLAN_PHYSICAL_ADDRESS       "    Фізична адреса         : %1!02x!:%2!02x!:%3!02x!:%4!02x!:%5!02x!:%6!02x!\n"
+    IDS_WLAN_STATE                  "    Стан                   : %1!s!\n"
+    IDS_WLAN_UNKNOWN_STATE          "невідомо"
+    IDS_WLAN_STATE_NOT_READY        "не готово"
+    IDS_WLAN_STATE_CONNECTED        "підключено"
+    IDS_WLAN_STATE_AD_HOC           "сформовано однорангову мережу"
+    IDS_WLAN_STATE_DISCONNECTING    "відключення"
+    IDS_WLAN_STATE_DISCONNECTED     "відключено"
+    IDS_WLAN_STATE_ASSOCIATING      "встановлення зв'язку"
+    IDS_WLAN_STATE_DISCOVERING      "виявлення"
+    IDS_WLAN_STATE_AUTHENTICATING   "автентифікація"
+    IDS_HLP_WLAN_SHOW_PROFILES       "Виводить список збережених профілів безпроводової мережі.\n"
+    IDS_HLP_WLAN_SHOW_PROFILES_EX    "\nВикористання: %1!s! [interface=<ім'я>]\n"
+    IDS_WLAN_NO_SUCH_INTERFACE       "Такого безпроводового інтерфейсу в системі немає.\n"
+    IDS_WLAN_PROFILES_ON_INTERFACE   "\nПрофілі на інтерфейсі %1!s!:\n"
+    IDS_WLAN_GROUP_PROFILES          "\nПрофілі групової політики (лише читання)\n-----------------------------------------\n"
+    IDS_WLAN_USER_PROFILES           "\nПрофілі користувачів\n--------------------\n"
+    IDS_WLAN_GROUP_PROFILE           "    Профіль групової політики : %1!s!\n"
+    IDS_WLAN_ALL_USER_PROFILE        "    Профіль усіх користувачів : %1!s!\n"
+    IDS_WLAN_CURRENT_USER_PROFILE    "    Профіль поточного кор-ча  : %1!s!\n"
+    IDS_WLAN_NO_PROFILES             "    <Немає>\n"
+    IDS_HLP_WLAN_SHOW_AUTOCONFIG     "Відображає стан автоматичної конфігурації безпроводової мережі.\n"
+    IDS_HLP_WLAN_SHOW_AUTOCONFIG_EX  "\nВикористання: %1!s!\n\nПоказує, чи ввімкнено автоматичну конфігурацію на кожному безпроводовому інтерфейсі.\n"
+    IDS_WLAN_SETTINGS_HEADER         "\nПараметри безпроводової локальної мережі\n----------------------------------------\n\n"
+    IDS_WLAN_AUTOCONFIG_ENABLED      "    Логіка автоконфігурації ввімкнена на інтерфейсі ""%1!s!""\n"
+    IDS_WLAN_AUTOCONFIG_DISABLED     "    Логіка автоконфігурації вимкнена на інтерфейсі ""%1!s!""\n"
+    IDS_WLAN_INVALID_PARAMETERS      "Один або кілька параметрів команди неправильні або відсутні.\n"
+    IDS_WLAN_INVALID_ARGUMENT        "'%1!s!' не є допустимим аргументом для цієї команди.\n"
+    IDS_HLP_WLAN_SHOW_NETWORKS        "Виводить список видимих безпроводових мереж.\n"
+    IDS_HLP_WLAN_SHOW_NETWORKS_EX     "\nВикористання: %1!s! [interface=<ім'я>] [[mode=]ssid/bssid]\n\n\
+Укажіть interface, щоб обмежити список одним безпроводовим інтерфейсом.\n\
+Укажіть mode=bssid, щоб включити точки доступу для кожної мережі.\n"
+    IDS_WLAN_NETWORKS_INTERFACE      "\nІм'я інтерфейсу : %1!s!\nЗараз видимих мереж: %2!lu!.\n"
+    IDS_WLAN_NETWORK_ENTRY           "\nSSID %1!lu! : %2!s!\n    Тип мережі              : %3!s!\n    Автентифікація          : %4!s!\n    Шифрування              : %5!s!\n"
+    IDS_WLAN_NETWORK_UNKNOWN         "Невідомо"
+    IDS_WLAN_NETWORK_INFRASTRUCTURE  "Інфраструктура"
+    IDS_WLAN_NETWORK_ADHOC           "Однорангова (Ad hoc)"
+    IDS_WLAN_BSSID_ENTRY             "    BSSID %1!lu!                 : %2!02x!:%3!02x!:%4!02x!:%5!02x!:%6!02x!:%7!02x!\n"
+    IDS_WLAN_BSSID_DETAILS           "         Сигнал             : %1!lu!%%\n         Тип радіозв'язку   : %2!s!\n"
+    IDS_WLAN_BSSID_CHANNEL           "         Канал              : %1!lu!\n"
+    IDS_WLAN_BSSID_FREQUENCY         "         Центральна частота : %1!lu! кГц\n"
+END
