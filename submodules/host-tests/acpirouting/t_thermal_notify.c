@@ -97,6 +97,7 @@ static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
 {
     PIRP Irp = Packet(Object, IRP_MJ_POWER);
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    BOOLEAN WasAwake = Awake;
 
     Requests = 0;
     Passed = FALSE;
@@ -108,8 +109,7 @@ static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
     HostRunWorkItems();
     HOST_CHECK(Passed && Requests == 1);
     HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
-    HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
-    Awake = State == PowerSystemWorking && !FailIssue && !FailWake;
+    HOST_CHECK(Awake == (FailIssue || FailWake ? WasAwake : State == PowerSystemWorking));
     free(Irp);
 }
 
@@ -172,12 +172,37 @@ static void Cycle(ULONG Flags)
     FailWake = FALSE;
     SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(!(PortControl & INTELWDT_EN) && !Device->TimerArmed && !Device->HardwareRunning);
-    IntelWdtStopKeepalive(Device);
+    FailIssue = TRUE;
+    SystemSet(Object, PowerSystemSleeping3);
+    FailIssue = FALSE;
+    PortControl = INTELWDT_EN | INTELWDT_CTL_LCK | 7;
+    Accesses = Reloads = 0;
+    FailWake = TRUE;
+    SystemSet(Object, PowerSystemWorking);
+    FailWake = FALSE;
+    HOST_CHECK(!Accesses && !Reloads && !Device->TimerArmed);
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(Accesses == 2 && Reloads == 1 && Device->TimerArmed);
+    HOST_CHECK(Device->KeepaliveTimer.Header.Inserted && Device->KeepaliveTimer.Period == 4000);
+    Accesses = 0;
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(!Accesses && Reloads == 1 && Device->TimerArmed);
+    FailIssue = TRUE;
+    SystemSet(Object, PowerSystemSleeping3);
+    FailIssue = FALSE;
+    PortControl = 0;
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(!Device->TimerArmed && !Device->KeepaliveTimer.Header.Inserted && !Device->HardwareRunning);
+    FailIssue = TRUE;
+    SystemSet(Object, PowerSystemSleeping3);
+    FailIssue = FALSE;
+    Accesses = 0;
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
     PIRP Irp = Packet(Object, IRP_MJ_PNP);
     IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
     Bus.MajorFunction[IRP_MJ_PNP] = Remove;
     HOST_CHECK(IntelWdtPnp(Object, Irp) == STATUS_SUCCESS);
+    HOST_CHECK(!Accesses);
     HOST_CHECK(!Lower.AttachedDevice && !Driver.DeviceObject && Irp->CurrentLocation == 3);
     free(Irp);
     HOST_CHECK(!HostQueuedWorkItems() && HostPoolAllocations == HostPoolFrees);

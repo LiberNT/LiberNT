@@ -23,6 +23,7 @@ typedef struct _INTELWDT_DEVICE_EXTENSION
     IO_REMOVE_LOCK RemoveLock;
     PIO_WORKITEM PowerWork;
     BOOLEAN Suspended;
+    volatile LONG RecheckOnWake;
     PULONG ControlPort;
     ULONG TimeoutSeconds;
     BOOLEAN Started;
@@ -272,7 +273,13 @@ IntelWdtSystemPassed(
     State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
     Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, IntelWdtSystemDone, Irp, NULL);
     if (Status != STATUS_PENDING)
+    {
+        PINTELWDT_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+
+        if (State.DeviceState == PowerDeviceD3)
+            InterlockedExchange(&Device->RecheckOnWake, 1);
         IntelWdtSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+    }
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
@@ -323,7 +330,12 @@ IntelWdtChangePower(
     }
     if (NT_SUCCESS(Irp->IoStatus.Status))
     {
-        if (Device->Suspended && Device->Started)
+        LONG Recheck = InterlockedExchange(&Device->RecheckOnWake, 0);
+
+        ASSERT(Recheck == 0 || Recheck == 1);
+        if (Recheck)
+            IntelWdtStopKeepalive(Device);
+        if ((Device->Suspended || Recheck) && Device->Started)
             IntelWdtConfigure(Device);
         Device->Suspended = FALSE;
         PoSetPowerState(DeviceObject, DevicePowerState, State);
