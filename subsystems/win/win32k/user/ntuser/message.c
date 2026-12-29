@@ -1158,6 +1158,19 @@ IdlePing(_In_ BOOL Waiting)
    }
 }
 
+VOID FASTCALL
+IdlePong(VOID)
+{
+   PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
+
+   TRACE("IdlePong ppi %p\n", ppi);
+   if ( ppi && ppi->InputIdleEvent )
+   {
+      ASSERT(UserIsEnteredExclusive());
+      KeClearEvent(ppi->InputIdleEvent);
+   }
+}
+
 static BOOL is_message_broadcastable(UINT msg)
 {
     return msg < WM_USER || msg >= 0xc000;
