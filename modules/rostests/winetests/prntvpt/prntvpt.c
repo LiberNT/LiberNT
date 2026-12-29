@@ -242,7 +242,7 @@ static void test_PTGetPrintCapabilities(void)
 
     dm = get_default_devmode(&size);
     if (!dm) goto done;
-    default_orientation = (dm->dmFields & DM_ORIENTATION) ? dm->dmOrientation : 0;
+    default_orientation = (dm->dmFields & DM_ORIENTATION) ? dm->dmOrientation : DMORIENT_PORTRAIT;
     dm->dmFields |= DM_ORIENTATION;
 
     for (i = 0; i < ARRAY_SIZE(orientations); i++)

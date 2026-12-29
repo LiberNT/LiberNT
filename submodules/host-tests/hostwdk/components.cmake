@@ -14,4 +14,4 @@ set(HOSTWDK_COMPONENTS
     kdnet kd_usbnet lsasrv samsrv secur32 scsiport stornvme usbrndis usbuhci videoprt vmbus rpcrt4 pcmcia fastfat wdfldr syssetup
     winlogon netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib services setuplib_static mscoree ks userenv hdaudio
     dbghelp opengl32 rdpserver umpnpmgr portcls wificx kernel32 liberpy hdgfx cdrom parport
-    cdfs udfs)
+    cdfs udfs prntvpt)
