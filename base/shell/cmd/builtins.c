@@ -64,7 +64,11 @@ const WCHAR inbuilt[][10] = {
         L"GOTO",
         L"HELP",
         L"IF",
+#ifdef __LIBERNT__
+        L"",
+#else
         L"LABEL",
+#endif
         L"MD",
         L"MKDIR",
         L"MOVE",
@@ -100,6 +104,9 @@ const WCHAR inbuilt[][10] = {
 };
 static const WCHAR externals[][10] = {
         L"ATTRIB",
+#ifdef __LIBERNT__
+        L"LABEL",
+#endif
         L"XCOPY"
 };
 
