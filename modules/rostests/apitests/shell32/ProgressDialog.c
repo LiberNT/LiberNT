@@ -84,6 +84,59 @@ static void CheckRunningDialog(IProgressDialog *Dialog)
     IOleWindow_Release(Window);
 }
 
+static DWORD WINAPI StartOwnedDialog(void *Parameter)
+{
+    IOperationsProgressDialog *Dialog = NULL;
+    HWND Owner;
+    HRESULT Hr;
+
+    Hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(Hr))
+        return Hr;
+
+    Owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"Progress owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                            0, 0, 240, 100, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    if (!Owner)
+        Hr = E_FAIL;
+    else
+    {
+        Hr = CoCreateInstance(&CLSID_ProgressDialog, NULL, CLSCTX_INPROC_SERVER,
+                              &IID_IOperationsProgressDialog, (void **)&Dialog);
+        if (SUCCEEDED(Hr))
+        {
+            Hr = IOperationsProgressDialog_StartProgressDialog(Dialog, Owner, OPPROGDLG_ENABLEPAUSE);
+            if (SUCCEEDED(Hr))
+                Hr = IOperationsProgressDialog_StopProgressDialog(Dialog);
+            IOperationsProgressDialog_Release(Dialog);
+        }
+        DestroyWindow(Owner);
+    }
+    CoUninitialize();
+    return Hr;
+}
+
+static void CheckOwnedDialog(void)
+{
+    HANDLE Thread;
+    DWORD Wait, Result;
+
+    Thread = CreateThread(NULL, 0, StartOwnedDialog, NULL, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (!Thread)
+        return;
+
+    Wait = WaitForSingleObject(Thread, HANG_GUARD);
+    ok(Wait == WAIT_OBJECT_0, "Owned progress dialog did not finish, wait %#lx\n", Wait);
+    if (Wait == WAIT_OBJECT_0)
+    {
+        if (GetExitCodeThread(Thread, &Result))
+            ok(Result == S_OK, "Owned progress dialog returned %#lx\n", Result);
+        else
+            ok(0, "GetExitCodeThread failed with %lu\n", GetLastError());
+    }
+    CloseHandle(Thread);
+}
+
 START_TEST(ProgressDialog)
 {
     IProgressDialog *Dialog = NULL;
@@ -118,4 +171,5 @@ START_TEST(ProgressDialog)
     if (g_Left)
         CloseHandle(g_Left);
     CoUninitialize();
+    CheckOwnedDialog();
 }
