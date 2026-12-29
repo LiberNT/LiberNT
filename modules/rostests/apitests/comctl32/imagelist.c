@@ -466,16 +466,24 @@ static void AddOverlayTestImage(HIMAGELIST List, INT Image, BOOL Alpha)
     DeleteObject(Bitmap);
 }
 
-static BOOL IsBlendOf(DWORD Color, DWORD Below, BYTE Alpha)
+static DWORD BlendGreen(DWORD Below, BYTE Alpha)
 {
     static const BYTE Green[3] = { 0x00, 0xFF, 0x00 };
+    DWORD Color = 0;
+    INT i;
+
+    for (i = 0; i < 3; i++)
+        Color |= (DWORD)((Green[i] * Alpha + ((Below >> (i * 8)) & 0xFF) * (255 - Alpha)) / 255) << (i * 8);
+    return Color;
+}
+
+static BOOL IsNear(DWORD Color, DWORD Expected, INT Tolerance)
+{
     INT i;
 
     for (i = 0; i < 3; i++)
     {
-        INT Expected = (Green[i] * Alpha + ((Below >> (i * 8)) & 0xFF) * (255 - Alpha)) / 255;
-
-        if (abs((INT)((Color >> (i * 8)) & 0xFF) - Expected) > 2)
+        if (abs((INT)((Color >> (i * 8)) & 0xFF) - (INT)((Expected >> (i * 8)) & 0xFF)) > Tolerance)
             return FALSE;
     }
     return TRUE;
@@ -547,16 +555,23 @@ static void TestOverlay(BOOL Masked, BOOL Alpha, BOOL OverlayAlpha)
         {
             UINT x = Pixel % IL_IMGSIZE, y = Pixel / IL_IMGSIZE;
             DWORD Color = Pixels[Pixel] & 0xFFFFFF, Below = Reference[Pixel] & 0xFFFFFF;
-            BOOL Good;
+            DWORD Expected = Below;
+            INT Tolerance = 0;
 
-            if (!Masked || x >= 8 || y < 8)
-                Good = Color == Below;
-            else if (Modes[i].Style & ILD_MASK)
-                Good = Color == 0;
-            else
-                Good = IsBlendOf(Color, Below, OverlayAlpha && y >= 14 ? 0x80 : 0xFF);
-            if (!Good && !Wrong++)
-                trace("Pixel %u,%u is %06lx, without the overlay %06lx\n", x, y, Color, Below);
+            if (Masked && x < 8 && y >= 8)
+            {
+                if (Modes[i].Style & ILD_MASK)
+                {
+                    Expected = 0;
+                }
+                else
+                {
+                    Expected = BlendGreen(Below, OverlayAlpha && y >= 14 ? 0x80 : 0xFF);
+                    Tolerance = 2;
+                }
+            }
+            if (!IsNear(Color, Expected, Tolerance) && !Wrong++)
+                trace("Pixel %u,%u is %06lx, expected %06lx, without the overlay %06lx\n", x, y, Color, Expected, Below);
         }
         ok(Wrong == 0, "%u wrong pixels\n", Wrong);
         winetest_pop_context();

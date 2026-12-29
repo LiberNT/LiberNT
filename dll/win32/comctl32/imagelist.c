@@ -1359,6 +1359,7 @@ done:
     return ret;
 }
 
+#ifdef __LIBERNT__
 /* draw the overlay image, if any, over the image that was just drawn; blending,
  * effects and the background only apply to that image */
 static void draw_overlay( const IMAGELISTDRAWPARAMS *params )
@@ -1384,7 +1385,7 @@ static void draw_overlay( const IMAGELISTDRAWPARAMS *params )
     overlay.fStyle = ILD_TRANSPARENT | (params->fStyle & ILD_MASK);
     ImageList_DrawIndirect( &overlay );
 }
-
+#endif
 /*************************************************************************
  * ImageList_DrawIndirect [COMCTL32.@]
  *
@@ -1401,7 +1402,11 @@ static void draw_overlay( const IMAGELISTDRAWPARAMS *params )
 BOOL WINAPI
 ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
 {
+#ifdef __LIBERNT__
     INT cx, cy;
+#else
+    INT cx, cy, nOvlIdx;
+#endif
     DWORD fState, dwRop;
     UINT fStyle;
     COLORREF oldImageBk, oldImageFg;
@@ -1567,6 +1572,25 @@ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
 	SelectObject(hBlendMaskDC, hOldBitmap);
     }
 
+#ifdef __LIBERNT__
+    /* the overlay image is drawn over the finished image, see draw_overlay */
+#else
+    /* Now do the overlay image, if any */
+    nOvlIdx = (pimldp->fStyle & ILD_OVERLAYMASK) >> 8;
+    if ( (nOvlIdx >= 1) && (nOvlIdx <= MAX_OVERLAYIMAGE)) {
+	nOvlIdx = himl->nOvlIdx[nOvlIdx - 1];
+        if (nOvlIdx >= 0 && nOvlIdx < himl->cCurImage &&
+            !(himl->item_flags[nOvlIdx] & ILIF_UNLOADED)) {
+            POINT ptOvl;
+            imagelist_point_from_index( himl, nOvlIdx, &ptOvl );
+            ptOvl.x += pimldp->xBitmap;
+	    if (himl->hbmMask && !(fStyle & ILD_IMAGE))
+		BitBlt (hImageDC, 0, 0, cx, cy, hMaskListDC, ptOvl.x, ptOvl.y, SRCAND);
+	    BitBlt (hImageDC, 0, 0, cx, cy, hImageListDC, ptOvl.x, ptOvl.y, SRCPAINT);
+	}
+    }
+#endif
+
     if (fState & ILS_GLOW) FIXME("ILS_GLOW: unimplemented!\n");
     if (fState & ILS_SHADOW) FIXME("ILS_SHADOW: unimplemented!\n");
 
@@ -1597,7 +1621,9 @@ cleanup:
     DeleteObject(hImageBmp);
     DeleteDC(hImageDC);
 
+#ifdef __LIBERNT__
     if (bResult) draw_overlay( pimldp );
+#endif
     return bResult;
 }
 
