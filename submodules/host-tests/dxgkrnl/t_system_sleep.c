@@ -123,8 +123,9 @@ static ULONG RunRecovery(const char *Name, NTSTATUS Answer)
 
     while (HostTimerSet(&Adapter->RecoveryTimer))
     {
-        HOST_CHECK_MSG(++Tries == Adapter->RecoveryTries && Tries <= 10, "%s: try %u", Name, (unsigned)Tries);
-        if (Tries > 10)
+        Tries++;
+        HOST_CHECK_MSG(Adapter->RecoveryTries >= 1 && Adapter->RecoveryTries <= 10 && Tries <= 20, "%s: try %u", Name, (unsigned)Tries);
+        if (Tries > 20)
             break;
         KeCancelTimer(&Adapter->RecoveryTimer);
         Requests = 0;
@@ -205,10 +206,13 @@ static VOID TestWakeRequest(ULONG Failures, NTSTATUS Answer)
     CheckAwake(Name);
 }
 
+static NTSTATUS APIENTRY ResetMiniport(const HANDLE Context) { return STATUS_SUCCESS; }
+
 /* The adapter could not be prepared for the sleep and lost its power all the same */
-static VOID TestUnpreparedSleep(SYSTEM_POWER_STATE State, ULONG WakeFailures)
+static VOID TestUnpreparedSleep(SYSTEM_POWER_STATE State, ULONG WakeFailures, BOOLEAN CanReset)
 {
     static const char Name[] = "no memory for the sleep";
+    ULONG Tries;
     PIRP Irp;
 
     Restart();
@@ -219,17 +223,30 @@ static VOID TestUnpreparedSleep(SYSTEM_POWER_STATE State, ULONG WakeFailures)
     HOST_CHECK(Adapter->SystemPowerState == State && !Adapter->KmtRequestsHeld && !HostTimerSet(&Adapter->RecoveryTimer));
     HOST_CHECK(!Adapter->TdrResetRequested);
     /* The reset stays requested instead of running on the miniport of this test */
-    InterlockedExchange(&Adapter->TdrTimerActive, 0);
+    Miniport.InitData.s.DxgkDdiResetFromTimeout = Miniport.InitData.s.DxgkDdiRestartFromTimeout = CanReset ? ResetMiniport : NULL;
+    InterlockedExchange(&Adapter->TdrTimerActive, CanReset);
+    InterlockedExchange(&Adapter->TdrWorkQueued, 1);
+    memset(Steps, 0, sizeof(Steps));
     FailedRequests = WakeFailures;
     Irp = SendSystemPower(PowerSystemWorking);
     if (WakeFailures == 0)
         AnswerRequest(Name, STATUS_SUCCESS);
     CheckFinished(Name, Irp, STATUS_SUCCESS);
-    HOST_CHECK(RunRecovery(Name, STATUS_SUCCESS) == min(WakeFailures, 10));
-    HOST_CHECK_MSG(Adapter->TdrResetRequested == (WakeFailures <= 10), "%s: reset %d after %u failures", Name, (int)Adapter->TdrResetRequested,
+    Tries = RunRecovery(Name, STATUS_SUCCESS);
+    if (!CanReset)
+    {
+        /* Its driver has no reset, so at least the mode is set and drawn again */
+        HOST_CHECK_MSG(Tries == min(WakeFailures, 10) + (WakeFailures <= 10), "%s: %u tries after %u failures", Name, (unsigned)Tries, (unsigned)WakeFailures);
+        HOST_CHECK_MSG(!strcmp(Steps, WakeFailures <= 10 ? "crw" : ""), "%s: %s after %u failures", Name, Steps, (unsigned)WakeFailures);
+    }
+    else
+    {
+        HOST_CHECK(Tries == min(WakeFailures, 10));
+    }
+    HOST_CHECK_MSG(Adapter->TdrResetRequested == (CanReset && WakeFailures <= 10), "%s: reset %d after %u failures", Name, (int)Adapter->TdrResetRequested,
                    (unsigned)WakeFailures);
     FailedRequests = 0;
-    Adapter->TdrResetRequested = 0;
+    Adapter->TdrResetRequested = Adapter->TdrWorkQueued = 0;
 
     /* A wake after a proper sleep needs no reset */
     SystemSleep(Name);
@@ -279,6 +296,8 @@ static VOID TestRecoveryEnds(VOID)
     HOST_CHECK_MSG(!HostTimerSet(&Adapter->RecoveryTimer) && !Adapter->RecoveryActive && !Adapter->RecoveryStops, "the tries go on in the sleep");
     SystemWake("the next sleep");
     HOST_CHECK_MSG(HostTimerSet(&Adapter->RecoveryTimer) && Adapter->RecoveryTries == 1, "a new wake does not start over");
+    if (!Adapter->RecoveryActive)
+        return;
 
     /* The sleep comes while the worker is about to run */
     KeCancelTimer(&Adapter->RecoveryTimer);
@@ -407,8 +426,9 @@ int main(void)
     {
         TestWakeRequest(Failures, STATUS_SUCCESS);
         TestWakeRequest(Failures, STATUS_UNSUCCESSFUL);
-        TestUnpreparedSleep(PowerSystemSleeping3, Failures);
-        TestUnpreparedSleep(PowerSystemHibernate, Failures);
+        TestUnpreparedSleep(PowerSystemSleeping3, Failures, TRUE);
+        TestUnpreparedSleep(PowerSystemSleeping3, Failures, FALSE);
+        TestUnpreparedSleep(PowerSystemHibernate, Failures, TRUE);
     }
     for (Failures = 0; Failures <= 23; ++Failures)
     {

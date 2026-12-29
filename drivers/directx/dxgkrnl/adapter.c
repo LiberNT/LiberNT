@@ -2110,7 +2110,16 @@ DxgkpCheckAwake(
     {
         /* It lost its power unprepared, so whatever it held is gone */
         Adapter->SleptInD0 = FALSE;
-        DxgkpRequestAdapterTimeoutRecovery(Adapter);
+        if (InterlockedCompareExchange(&Adapter->TdrTimerActive, 0, 0) != 0 &&
+            DXGK_CB_FULL(Adapter, DxgkDdiResetFromTimeout) != NULL && DXGK_CB_FULL(Adapter, DxgkDdiRestartFromTimeout) != NULL)
+        {
+            DxgkpRequestAdapterTimeoutRecovery(Adapter);
+        }
+        else if (Adapter->NumberOfVideoPresentSources != 0)
+        {
+            Adapter->DisplayModeLost = Adapter->DisplayRestorePending = TRUE;
+            DxgkpScheduleRecovery(Adapter, TRUE);
+        }
     }
 }
 
@@ -2141,6 +2150,8 @@ DxgkpTryRestoreDisplay(
     PAGED_CODE();
     if (Commit)
         Status = DxgkDisplayCommitVidPn(Adapter);
+    if (NT_SUCCESS(Status))
+        Adapter->DisplayModeLost = FALSE;
     if (NT_SUCCESS(Status) && Adapter->SharedPrimaryAllocationHandle != NULL)
         Status = DxgkpEnsureSharedDisplaySurfaces(Adapter, Adapter->SharedPrimaryVidPnSourceId);
     Adapter->DisplayRestorePending = !NT_SUCCESS(Status);
@@ -2171,7 +2182,7 @@ DxgkpRecoveryWorker(
         }
         else if (Adapter->DisplayRestorePending)
         {
-            Status = DxgkpTryRestoreDisplay(Adapter, Adapter->DisplayCommitFailed);
+            Status = DxgkpTryRestoreDisplay(Adapter, Adapter->DisplayCommitFailed || Adapter->DisplayModeLost);
             if (NT_SUCCESS(Status))
                 DxgkRepaintLostDisplay(Adapter);
             else

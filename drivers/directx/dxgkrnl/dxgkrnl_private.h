@@ -1241,6 +1241,7 @@ struct _DXGKRNL_ADAPTER
     BOOLEAN                     KmtRequestsHeld;
     BOOLEAN                     SleptInD0;
     BOOLEAN                     DisplayRestorePending;
+    BOOLEAN                     DisplayModeLost;
 
     /* What a wake could not finish is tried again later, for a limited time. */
     KSPIN_LOCK                  RecoveryLock;
