@@ -223,7 +223,7 @@ static void SendKey(WORD wVk, DWORD dwFlags)
     SendInput(1, &input, sizeof(input));
 }
 
-static void CheckLateWindow(HWND hwndA, LPCWSTR pszExe)
+static BOOL CheckLateWindow(HWND hwndA, LPCWSTR pszExe)
 {
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
@@ -234,7 +234,7 @@ static void CheckLateWindow(HWND hwndA, LPCWSTR pszExe)
     UINT i;
 
     if (!MakeForeground(hwndA, "first"))
-        return;
+        return FALSE;
     hklBefore = GetKeyboardLayout(0);
     SendKey(VK_LMENU, 0);
     SendKey(VK_LSHIFT, 0);
@@ -247,7 +247,7 @@ static void CheckLateWindow(HWND hwndA, LPCWSTR pszExe)
     if (!CreateProcessW(NULL, szCmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
     {
         skip("The late child process could not be started\n");
-        return;
+        return TRUE;
     }
     for (i = 0; i < 50 && !hwndC; i++)
     {
@@ -275,6 +275,7 @@ static void CheckLateWindow(HWND hwndA, LPCWSTR pszExe)
     WaitForSingleObject(pi.hProcess, 5000);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    return TRUE;
 }
 
 static BOOL CheckHotkey(HWND hwndA, HWND hwndB, BOOL *pfSwitches)
@@ -309,12 +310,12 @@ static BOOL CheckHotkey(HWND hwndA, HWND hwndB, BOOL *pfSwitches)
 }
 
 /* Num Lock because Left Alt+Left Shift+Num Lock is the MouseKeys hotkey; pressed twice to leave it as it was */
-static void CheckHotkeyCancelled(HWND hwndA)
+static BOOL CheckHotkeyCancelled(HWND hwndA)
 {
     HKL hklBefore;
 
     if (!MakeForeground(hwndA, "first"))
-        return;
+        return FALSE;
     hklBefore = GetKeyboardLayout(0);
     SendKey(VK_LMENU, 0);
     SendKey(VK_LSHIFT, 0);
@@ -334,6 +335,7 @@ static void CheckHotkeyCancelled(HWND hwndA)
     SendKey(VK_LMENU, KEYEVENTF_KEYUP);
     PumpFor(500);
     ok(GetKeyboardLayout(0) != hklBefore, "Left Alt+Shift no longer switches the layout after a cancelled one\n");
+    return TRUE;
 }
 
 static void CheckLateWindows(HWND hwndA, LPCWSTR pszExe)
@@ -350,8 +352,8 @@ static void CheckLateWindows(HWND hwndA, LPCWSTR pszExe)
     }
     else
     {
-        CheckLateWindow(hwndA, pszExe);
-        CheckLateWindow(hwndA, pszExe);
+        if (CheckLateWindow(hwndA, pszExe))
+            CheckLateWindow(hwndA, pszExe);
     }
     if (hTracker)
     {
@@ -373,8 +375,8 @@ static void CheckWindows(HWND hwndA, HWND hwndB, LPCWSTR pszExe)
     {
         return;
     }
-    CheckHotkeyCancelled(hwndA);
-    CheckLateWindows(hwndA, pszExe);
+    if (CheckHotkeyCancelled(hwndA))
+        CheckLateWindows(hwndA, pszExe);
 }
 
 START_TEST(SharedInputLanguage)
