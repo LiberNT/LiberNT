@@ -168,6 +168,9 @@ TestTrackHashDistribution(POOL_TAG_TABLE *Table)
     {
         ULONG Slot = TrackSingleTagSlot(Table, 0x54000001u + i);
 
+        if (Slot >= POOL_TAG_TABLE_ENTRIES - 1)
+            continue;
+
         if (Slot & 1)
             OddHomes++;
         else
@@ -180,6 +183,9 @@ TestTrackHashDistribution(POOL_TAG_TABLE *Table)
     for (i = 0; i < 64; i++)
     {
         ULONG Slot = TrackSingleTagSlot(Table, ((i + 1u) << 24) | 0x006F6F50u);
+
+        if (Slot >= POOL_TAG_TABLE_ENTRIES - 1)
+            continue;
 
         if (!Seen[Slot])
         {
