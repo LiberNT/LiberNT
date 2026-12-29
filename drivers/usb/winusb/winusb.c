@@ -604,6 +604,12 @@ WinUsbDispatchDeviceControl(
         return WinUsbCompleteIrp(Irp, Status, 0);
     if (!ExAcquireRundownProtection(&Device->IoRundown))
     {
+        ULONG Code = IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode;
+
+        /* The remove lock protects the queue. WinUsbSubmitChunk takes rundown before bus I/O. */
+        if (Code == IOCTL_LNT_WINUSB_READ_PIPE || Code == IOCTL_LNT_WINUSB_WRITE_PIPE)
+            return WinUsbControl(DeviceObject, Irp);
+
         IoReleaseRemoveLock(&Device->RemoveLock, Irp);
         return WinUsbCompleteIrp(Irp, STATUS_DEVICE_NOT_READY, 0);
     }
