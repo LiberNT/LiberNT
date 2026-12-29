@@ -326,6 +326,7 @@ list(APPEND SOURCE
     RtlCompareAltitudes.c
     RtlCopyMemoryNonTemporal.c
     RtlEnumerateGenericTableLikeADirectory.c
+    RtlIpv6StringToAddressEx.c
     RtlMemIoResource.c
     RtlMultipleAllocateHeap.c
     RtlNtPathNameToDosPathName.c

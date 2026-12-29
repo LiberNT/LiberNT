@@ -192,6 +192,79 @@ START_TEST(DisplayDeviceRemoval)
         SwDeviceClose(SwDevice);
 }
 
+/* Finds a display of this model under a name that none of the others has */
+static BOOL
+FindReturned(
+    _In_ PCWSTR DeviceId,
+    _In_reads_(OtherCount) const DISPLAY_DEVICEW *Others,
+    _In_ ULONG OtherCount,
+    _Out_ PDISPLAY_DEVICEW Returned)
+{
+    ULONG Index, Other;
+
+    for (Index = 0; Index < MAX_TEST_DEVICES; Index++)
+    {
+        ZeroMemory(Returned, sizeof(*Returned));
+        Returned->cb = sizeof(*Returned);
+        if (!EnumDisplayDevicesW(NULL, Index, Returned, 0))
+            break;
+        for (Other = 0; Other < OtherCount && lstrcmpiW(Others[Other].DeviceName, Returned->DeviceName); Other++);
+        if (Other == OtherCount && !lstrcmpiW(Returned->DeviceID, DeviceId))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* A program that has the adapter open keeps it, and the display that left for the removal is there again, maybe under
+ * another name */
+static VOID
+TestRefusedRemoval(
+    _Inout_ PDISPLAY_DEVICEW pDetached,
+    _In_ DEVINST DevInst)
+{
+    static GUID AdapterInterface = { 0x1ca05180, 0xa699, 0x450a, { 0x9a, 0x0c, 0xde, 0x4f, 0xbe, 0x3d, 0xdd, 0x89 } };
+    WCHAR InstanceId[MAX_DEVICE_ID_LEN], Path[512] = L"", VetoName[MAX_PATH] = L"";
+    PNP_VETO_TYPE VetoType = PNP_VetoTypeUnknown;
+    HANDLE Adapter = INVALID_HANDLE_VALUE;
+    static DISPLAY_DEVICEW Others[MAX_TEST_DEVICES];
+    DISPLAY_DEVICEW Device;
+    ULONG OtherCount = 0, Index;
+    DWORD Start;
+    BOOL Found;
+    CONFIGRET cr;
+
+    if (CM_Get_Device_IDW(DevInst, InstanceId, ARRAYSIZE(InstanceId), 0) == CR_SUCCESS &&
+        CM_Get_Device_Interface_ListW(&AdapterInterface, InstanceId, Path, ARRAYSIZE(Path), CM_GET_DEVICE_INTERFACE_LIST_PRESENT) == CR_SUCCESS &&
+        Path[0])
+    {
+        Adapter = CreateFileW(Path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    }
+    if (Adapter == INVALID_HANDLE_VALUE)
+    {
+        skip("The adapter '%ls' of %ls cannot be opened: %lu\n", Path, pDetached->DeviceName, GetLastError());
+        return;
+    }
+
+    for (Index = 0; Index < MAX_TEST_DEVICES; Index++)
+    {
+        ZeroMemory(&Others[OtherCount], sizeof(Others[OtherCount]));
+        Others[OtherCount].cb = sizeof(Others[OtherCount]);
+        if (!EnumDisplayDevicesW(NULL, Index, &Others[OtherCount], 0))
+            break;
+        if (lstrcmpiW(Others[OtherCount].DeviceName, pDetached->DeviceName))
+            OtherCount++;
+    }
+    cr = CM_Query_And_Remove_SubTreeW(DevInst, &VetoType, VetoName, ARRAYSIZE(VetoName), CM_REMOVE_NO_RESTART);
+    ok(cr == CR_REMOVE_VETOED, "CM_Query_And_Remove_SubTreeW: %lu, veto %d '%ls'\n", cr, VetoType, VetoName);
+    CloseHandle(Adapter);
+    Start = GetTickCount();
+    while (!(Found = FindReturned(pDetached->DeviceID, Others, OtherCount, &Device)) && GetTickCount() - Start <= 10000)
+        Sleep(100);
+    ok(Found, "%ls did not come back after a refused removal\n", pDetached->DeviceID);
+    if (Found)
+        *pDetached = Device;
+}
+
 static VOID
 TestRemoval(
     _In_ PDISPLAY_DEVICEW pDetached)
@@ -213,6 +286,8 @@ TestRemoval(
         skip("No device node for %ls\n", Detached.DeviceID);
         return;
     }
+
+    TestRefusedRemoval(&Detached, DevInst);
 
     ZeroMemory(&Before, sizeof(Before));
     Before.dmSize = sizeof(Before);

@@ -2983,7 +2983,7 @@ public:
     {
         PTASK_ITEM TaskItem;
 
-        if (!::IsWindow(hWnd) || m_Tray->IsSpecialHWND(hWnd))
+        if (!::IsWindowVisible(hWnd) || m_Tray->IsSpecialHWND(hWnd))
             return FALSE;
         if (!ShowsTask(hWnd))
         {

@@ -86,6 +86,7 @@ list(APPEND SOURCE
     client/sysinfo.c
     client/sysinfoansi.c
     client/time.c
+    client/timerperiod.c
     client/timerqueue.c
     client/toolhelp.c
     client/utils.c
