@@ -185,6 +185,94 @@ TestCloseWhileAttached(UINT Round)
     CloseHandle(Windows.Leave);
 }
 
+static VOID
+FlushClosedDesktops(UINT Round)
+{
+    DESKTOP_WINDOWS Windows = {0};
+    WCHAR Name[64];
+    HANDLE Thread;
+
+    swprintf(Name, ARRAYSIZE(Name), L"DesktopCloseWindows%lu_%u_flush", GetCurrentProcessId(), Round);
+    Windows.Desktop = CreateDesktopW(Name, NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok(Windows.Desktop != NULL, "Round %u: CreateDesktopW failed: %lu\n", Round, GetLastError());
+    if (!Windows.Desktop)
+        return;
+    Thread = CreateThread(NULL, 0, QueryDesktopWindows, &Windows, 0, NULL);
+    ok(Thread != NULL, "Round %u: CreateThread failed: %lu\n", Round, GetLastError());
+    if (Thread)
+    {
+        ok_long(WaitForSingleObject(Thread, INFINITE), WAIT_OBJECT_0);
+        CloseHandle(Thread);
+    }
+    ok(Windows.Attached, "Round %u: SetThreadDesktop failed\n", Round);
+    ok(CloseDesktop(Windows.Desktop), "Round %u: CloseDesktop failed: %lu\n", Round, GetLastError());
+    while (Windows.Attached && WindowAlive(Windows.DesktopWindow))
+        SwitchToThread();
+}
+
+typedef struct _CLOSE_INPUT_DESKTOP
+{
+    HDESK InputDesktop;
+    UINT Round;
+    HWND DesktopWindow;
+    HWND MessageParent;
+} CLOSE_INPUT_DESKTOP, *PCLOSE_INPUT_DESKTOP;
+
+static DWORD WINAPI
+CloseInputDesktop(PVOID Parameter)
+{
+    PCLOSE_INPUT_DESKTOP Close = Parameter;
+    HDESK OldDesktop = GetThreadDesktop(GetCurrentThreadId()), Desktop;
+    HWND Window;
+    WCHAR Name[64];
+
+    swprintf(Name, ARRAYSIZE(Name), L"DesktopCloseWindows%lu_%u", GetCurrentProcessId(), Close->Round);
+    Desktop = CreateDesktopW(Name, NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok(Desktop != NULL, "Round %u: CreateDesktopW failed: %lu\n", Close->Round, GetLastError());
+    if (!Desktop)
+        return 1;
+
+    ok(SetThreadDesktop(Desktop), "Round %u: SetThreadDesktop failed: %lu\n", Close->Round, GetLastError());
+    ok(SwitchDesktop(Desktop), "Round %u: SwitchDesktop failed: %lu\n", Close->Round, GetLastError());
+    Close->DesktopWindow = GetDesktopWindow();
+    Window = CreateWindowExW(0, L"STATIC", L"DesktopCloseWindows", 0, 0, 0, 10, 10,
+                             HWND_MESSAGE, NULL, NULL, NULL);
+    ok(Window != NULL, "Round %u: CreateWindowExW failed: %lu\n", Close->Round, GetLastError());
+    Close->MessageParent = GetAncestor(Window, GA_PARENT);
+    ok(DestroyWindow(Window), "Round %u: DestroyWindow failed: %lu\n", Close->Round, GetLastError());
+
+    ok(SetThreadDesktop(OldDesktop), "Round %u: SetThreadDesktop back failed: %lu\n", Close->Round, GetLastError());
+    ok(CloseDesktop(Desktop), "Round %u: CloseDesktop failed: %lu\n", Close->Round, GetLastError());
+    FlushClosedDesktops(Close->Round);
+    ok(SwitchDesktop(Close->InputDesktop), "Round %u: SwitchDesktop back failed: %lu\n", Close->Round, GetLastError());
+    return 0;
+}
+
+static VOID
+TestCloseInputDesktop(UINT Round, HDESK InputDesktop)
+{
+    CLOSE_INPUT_DESKTOP Close = {InputDesktop, Round};
+    HANDLE Thread;
+    HWND Window;
+
+    Thread = CreateThread(NULL, 0, CloseInputDesktop, &Close, 0, NULL);
+    ok(Thread != NULL, "Round %u: CreateThread failed: %lu\n", Round, GetLastError());
+    if (!Thread)
+        return;
+    ok_long(WaitForSingleObject(Thread, INFINITE), WAIT_OBJECT_0);
+    CloseHandle(Thread);
+    FlushClosedDesktops(Round);
+    ok(!WindowAlive(Close.DesktopWindow), "Round %u: desktop window %p still exists after the input left it\n",
+       Round, Close.DesktopWindow);
+    ok(!WindowAlive(Close.MessageParent), "Round %u: message window %p still exists after the input left it\n",
+       Round, Close.MessageParent);
+
+    Window = CreateWindowExW(0, L"STATIC", L"DesktopCloseWindows", WS_POPUP | WS_VISIBLE, 0, 0, 100, 100,
+                             NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "Round %u: CreateWindowExW failed: %lu\n", Round, GetLastError());
+    ok(DestroyWindow(Window), "Round %u: DestroyWindow failed: %lu\n", Round, GetLastError());
+}
+
 START_TEST(DesktopCloseWindows)
 {
     HDESK InputDesktop;
@@ -203,5 +291,7 @@ START_TEST(DesktopCloseWindows)
         return;
     for (Round = 3; Round < 6; ++Round)
         TestCloseDesktop(Round, InputDesktop, FALSE);
+    for (Round = 12; Round < 15; ++Round)
+        TestCloseInputDesktop(Round, InputDesktop);
     CloseDesktop(InputDesktop);
 }

@@ -243,32 +243,61 @@ co_IntDestroyDesktopWindow(_Inout_ PWND *WindowLink)
     UserDereferenceObject(pwnd);
 }
 
+static BOOL
+IntIsDesktopInUse(_In_ PDESKTOP pdesk)
+{
+    return !IsListEmpty(&pdesk->PtiList) || pdesk == gpdeskInputDesktop;
+}
+
+static VOID
+IntDestroyUnusedDesktop(_In_ PDESKTOP pdesk)
+{
+    PUSER_SESSION Session;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    if (!(pdesk->dwDTFlags & DF_DYING) || IntIsDesktopInUse(pdesk))
+        return;
+    Session = UserFindSession(pdesk->dwSessionId);
+    if (Session != NULL)
+        UserWakeDesktopThread(Session);
+}
+
+static PDESKTOP
+IntRemoveUnusedDesktop(_In_ PUSER_SESSION Session)
+{
+    PDESKTOP_DESTROY_REQUEST Request;
+    PLIST_ENTRY Entry;
+    PDESKTOP pdesk;
+
+    for (Entry = Session->DesktopsToDestroy.Flink; Entry != &Session->DesktopsToDestroy; Entry = Entry->Flink)
+    {
+        Request = CONTAINING_RECORD(Entry, DESKTOP_DESTROY_REQUEST, ListEntry);
+        pdesk = Request->Desktop;
+        ASSERT(pdesk->dwDTFlags & DF_DYING);
+        if (!IntIsDesktopInUse(pdesk))
+        {
+            RemoveEntryList(Entry);
+            ExFreePoolWithTag(Request, USERTAG_TRACKDESKTOP);
+            return pdesk;
+        }
+    }
+    return NULL;
+}
+
 static VOID
 co_IntDestroyPendingDesktops(_In_ PUSER_SESSION Session)
 {
-    PDESKTOP_DESTROY_REQUEST Request;
     PDESKTOP pdesk;
 
     ASSERT(UserIsEnteredExclusive());
     ASSERT(Session->DesktopThread == PsGetCurrentThreadWin32Thread());
 
-    while (!IsListEmpty(&Session->DesktopsToDestroy))
+    while ((pdesk = IntRemoveUnusedDesktop(Session)) != NULL)
     {
-        Request = CONTAINING_RECORD(RemoveHeadList(&Session->DesktopsToDestroy), DESKTOP_DESTROY_REQUEST, ListEntry);
-        pdesk = Request->Desktop;
-        ExFreePoolWithTag(Request, USERTAG_TRACKDESKTOP);
-        ASSERT(pdesk->dwDTFlags & DF_DYING);
-
-        if (IsListEmpty(&pdesk->PtiList) && pdesk != gpdeskInputDesktop)
-        {
-            ASSERT(pdesk->pDeskInfo->spwnd == NULL || pdesk->pDeskInfo->spwnd->spwndChild == NULL);
-            co_IntDestroyDesktopWindow(&pdesk->pDeskInfo->spwnd);
-            co_IntDestroyDesktopWindow(&pdesk->spwndMessage);
-        }
-        else
-        {
-            ERR("Desktop %p is closed while it is still in use\n", pdesk);
-        }
+        ASSERT(pdesk->pDeskInfo->spwnd == NULL || pdesk->pDeskInfo->spwnd->spwndChild == NULL);
+        co_IntDestroyDesktopWindow(&pdesk->pDeskInfo->spwnd);
+        co_IntDestroyDesktopWindow(&pdesk->spwndMessage);
         ObDereferenceObject(pdesk);
     }
 }
@@ -277,6 +306,7 @@ VOID FASTCALL
 co_UserEndDesktopThread(_In_ PTHREADINFO pti)
 {
     PUSER_SESSION Session = UserGetDesktopThreadSession(pti);
+    PDESKTOP_DESTROY_REQUEST Request;
 
     ASSERT(UserIsEnteredExclusive());
     ASSERT(pti == PsGetCurrentThreadWin32Thread());
@@ -284,6 +314,14 @@ co_UserEndDesktopThread(_In_ PTHREADINFO pti)
         return;
     co_IntDestroyPendingDesktops(Session);
     UserSetDesktopThread(Session, NULL);
+
+    while (!IsListEmpty(&Session->DesktopsToDestroy))
+    {
+        Request = CONTAINING_RECORD(RemoveHeadList(&Session->DesktopsToDestroy), DESKTOP_DESTROY_REQUEST, ListEntry);
+        ERR("Desktop %p is still in use at the end of its session\n", Request->Desktop);
+        ObDereferenceObject(Request->Desktop);
+        ExFreePoolWithTag(Request, USERTAG_TRACKDESKTOP);
+    }
 }
 
 static BOOL
@@ -1714,6 +1752,7 @@ IntReleaseInputDesktop(VOID)
     if (pdesk->rpwinstaParent->ActiveDesktop == pdesk)
         pdesk->rpwinstaParent->ActiveDesktop = NULL;
     DceUpdateDesktopVisRgns();
+    IntDestroyUnusedDesktop(pdesk);
     ObDereferenceObject(pdesk);
 }
 
@@ -3771,7 +3810,10 @@ NtUserSwitchDesktop(HDESK hdesk)
 
     TRACE("SwitchDesktop gpdeskInputDesktop 0x%p\n", gpdeskInputDesktop);
     if (pdeskPrevious != NULL)
+    {
+        IntDestroyUnusedDesktop(pdeskPrevious);
         ObDereferenceObject(pdeskPrevious);
+    }
 
     Ret = TRUE;
 
@@ -4205,6 +4247,7 @@ IntSetThreadDesktop(IN HDESK hDesktop,
     {
         RemoveEntryList(&pti->PtiLink);
         if (pctiOld) DesktopHeapFree(pdeskOld, pctiOld);
+        IntDestroyUnusedDesktop(pdeskOld);
         IntUnmapDesktopView(pdeskOld);
         ObDereferenceObject(pdeskOld);
     }
