@@ -13,6 +13,7 @@ list(APPEND SOURCE
     MarshalObject.c
     NetClass.c
     NetModules.c
+    NewClass.c
     ObjectPath.c
     PhysicalMemory.c
     PnPEntity.c

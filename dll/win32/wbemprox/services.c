@@ -783,14 +783,18 @@ static HRESULT WINAPI wbem_services_GetObject(
         FIXME( "unsupported flags %#lx\n", lFlags );
     else if (lFlags) TRACE( "repeated unsupported flags %#lx\n", lFlags );
 
-    if (!strObjectPath || !strObjectPath[0])
-        return create_class_object( services->ns, NULL, NULL, 0, NULL, ppObject );
-
 #ifdef __LIBERNT__
     {
         IWbemClassObject *object = NULL;
         HRESULT hr;
 
+        if (!strObjectPath || !strObjectPath[0])
+        {
+            hr = WmiObjectCreateClass( &object );
+            if (ppObject) *ppObject = object;
+            else if (object) IWbemClassObject_Release( object );
+            return hr;
+        }
         if (wbemprox_repository_object( services->ns, L"GetObject", strObjectPath, NULL, lFlags, &object, &hr ))
         {
             if (ppObject) *ppObject = object;
@@ -800,6 +804,10 @@ static HRESULT WINAPI wbem_services_GetObject(
     }
     if (ppObject && WmiRepoSystemClass( wbemprox_namespace_name( services->ns ), strObjectPath, ppObject ) == S_OK)
         return S_OK;
+#else
+    if (!strObjectPath || !strObjectPath[0])
+        return create_class_object( services->ns, NULL, NULL, 0, NULL, ppObject );
+
 #endif
     return get_object( services->ns, strObjectPath, ppObject );
 }
