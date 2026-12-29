@@ -7,15 +7,32 @@
 
 #include "ntos/ex/extimer.c"
 #include "ntos/po/sleep.c"
+#include "ntos/po/podevice.c"
+#include "ntos/po/poshutdown.c"
+#include <setjmp.h>
+#include <pthread.h>
 #include <hostrt.h>
 #include <libernt/drivers/acpitime.h>
 #include "drivers/acpi/acpitime/acpitime.c"
 
 static DEVICE_NODE RootNode, Nodes[3];
 static DEVICE_OBJECT Devices[3];
-static union { IRP Irp; UCHAR Bytes[sizeof(IRP) + 2 * sizeof(IO_STACK_LOCATION)]; } Request;
 static ULONG Refusing;
 static POWER_ACTION Expected;
+static BOOLEAN CheckReasons;
+static SYSTEM_POWER_STATE Previous;
+static DEVICE_OBJECT Target;
+static POWER_ACTION DeviceAction;
+static DEVICE_POWER_STATE DeviceState;
+static UCHAR DeviceMinor;
+static PIRP Held;
+static sigjmp_buf Shutdown;
+static enum { NoRace, InQuery, InSet, Asleep, InWake, Refused, Cancelled, EntryFailed } Phase;
+static pthread_barrier_t Rendezvous;
+static pthread_t ShutdownThread;
+static BOOLEAN Started, Waited;
+static ULONG PowerDowns;
+static _Thread_local BOOLEAN ShuttingDown;
 
 PDEVICE_NODE IopRootDeviceNode;
 POP_POWER_ACTION PopAction;
@@ -32,6 +49,63 @@ BOOLEAN NTAPI ExAcquireTimeRefreshLock(BOOLEAN Wait) { (void)Wait; return FALSE;
 VOID NTAPI PopFlushVolumes(BOOLEAN Wait) { (void)Wait; }
 BOOLEAN NTAPI PopLockConsoleOnWake(VOID) { return FALSE; }
 VOID NTAPI PopPpmResumeFromSystemState(SYSTEM_POWER_STATE SystemState) { (void)SystemState; }
+
+BOOLEAN NTAPI PopHiberIsReady(VOID) { return TRUE; }
+NTSTATUS NTAPI PopHiberPrepare(PVOID *Context) { *Context = NULL; return STATUS_SUCCESS; }
+VOID NTAPI PopHiberInvalidate(VOID) {}
+VOID NTAPI PopHiberRelease(VOID) {}
+VOID NTAPI MmPrepareHibernation(VOID) {}
+VOID NTAPI MmCompleteHibernation(VOID) {}
+
+VOID NTAPI KdpLogWatchdogDisable(VOID)
+{
+    if (Phase != NoRace && !Waited)
+        siglongjmp(Shutdown, 1);
+    HOST_CHECK(!PopAction.IrpMinor && !PopShutdownListAvailable);
+}
+VOID NTAPI IoShutdownSystem(ULONG Pass) {}
+PEPROCESS NTAPI PsGetNextProcess(PEPROCESS Process) { return NULL; }
+NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes) { return STATUS_ACCESS_DENIED; }
+VOID NTAPI CmShutdownSystem(VOID) {}
+VOID NTAPI KdShutdownBootLog(VOID) {}
+VOID NTAPI KdStopPrintWriter(VOID) {}
+VOID NTAPI CcShutdownSystem(VOID) {}
+VOID MmShutdownSystem(ULONG Pass) {}
+BOOLEAN NTAPI KeFreezeExecution(PKTRAP_FRAME Trap, PKEXCEPTION_FRAME Exception) { return TRUE; }
+
+VOID NTAPI HalReturnToFirmware(FIRMWARE_REENTRY Action)
+{
+    HOST_CHECK(Action == HalPowerDownRoutine);
+    ++PowerDowns;
+    siglongjmp(Shutdown, 1);
+}
+
+static PVOID RunShutdown(PVOID Context)
+{
+    ShuttingDown = TRUE;
+    if (sigsetjmp(Shutdown, 0) == 0)
+    {
+        PopShutdownSystem(PowerActionShutdownOff);
+        HOST_CHECK(FALSE);
+    }
+    ShuttingDown = FALSE;
+    if (Phase != NoRace && !Waited)
+        pthread_barrier_wait(&Rendezvous);
+    return NULL;
+}
+
+static VOID StartShutdown(VOID)
+{
+    if (Started)
+        return;
+    Started = TRUE;
+    if (pthread_create(&ShutdownThread, NULL, RunShutdown, NULL))
+        HostFail("Cannot start the shutdown thread");
+    pthread_barrier_wait(&Rendezvous);
+    HOST_CHECK(Waited && !PowerDowns && PopShutdownListAvailable);
+    if (Waited && KeGetCurrentIrql() == PASSIVE_LEVEL)
+        HOST_CHECK(PopShutdownSystem(PowerActionShutdownReset) == STATUS_SUCCESS);
+}
 
 static CHAR Steps[96];
 
@@ -187,12 +261,71 @@ PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOI
     return &Control.Irp;
 }
 
+static NTSTATUS SystemRequest(PDEVICE_OBJECT DeviceObject, PIRP Irp);
+
+static VOID QueueDevice(UCHAR Minor, DEVICE_POWER_STATE State, POWER_ACTION Action)
+{
+    POWER_STATE Power;
+    KIRQL Irql;
+    NTSTATUS Status;
+
+    Power.DeviceState = State;
+    DeviceState = State;
+    DeviceMinor = Minor;
+    DeviceAction = Action;
+    KeRaiseIrql(DISPATCH_LEVEL, &Irql);
+    Status = PoRequestPowerIrp(&Target, Minor, Power, NULL, NULL, NULL);
+    KeLowerIrql(Irql);
+    HOST_CHECK(Status == STATUS_PENDING);
+}
+
+static VOID CheckPower(PIO_STACK_LOCATION Stack)
+{
+    SYSTEM_POWER_STATE State = Stack->Parameters.Power.State.SystemState;
+    SYSTEM_POWER_STATE_CONTEXT Context = Stack->Parameters.Power.SystemPowerStateContext;
+    DEVICE_POWER_STATE D;
+
+    HOST_CHECK(Context.TargetSystemState == State);
+    HOST_CHECK(Context.EffectiveSystemState == State);
+    HOST_CHECK(Context.CurrentSystemState == Previous);
+    if (State == PowerSystemWorking)
+        return;
+
+    HOST_CHECK(HostRunWorkItems() == 1);
+    for (D = PowerDeviceD0; D < PowerDeviceD3; ++D)
+    {
+        QueueDevice(Stack->MinorFunction, D, D == PowerDeviceD0 ? PowerActionNone : Expected);
+        HOST_CHECK(HostRunWorkItems() == 1);
+    }
+    QueueDevice(Stack->MinorFunction, PowerDeviceD3, Expected);
+}
+
 NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT Device, PIRP Irp)
 {
     PACPITIME_TIMER_SET Set = IoInput;
     PACPITIME_TIMER_INFORMATION Get = IoOutput;
     PACPITIME_DEVICE_INFORMATION Info = IoOutput;
-    ULONG Timer = IoInput ? *(PULONG)IoInput : 0;
+    ULONG Timer;
+
+    if (Device == &Target)
+    {
+        PIO_STACK_LOCATION Stack = IoGetNextIrpStackLocation(Irp);
+
+        HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
+        HOST_CHECK(Stack->MinorFunction == DeviceMinor);
+        HOST_CHECK(Stack->Parameters.Power.Type == DevicePowerState);
+        HOST_CHECK(Stack->Parameters.Power.State.DeviceState == DeviceState);
+        HOST_CHECK(Stack->Parameters.Power.SystemContext == 0);
+        HOST_CHECK_MSG(Stack->Parameters.Power.ShutdownType == DeviceAction, "minor %u D%u action %u expected %u",
+                       (unsigned)DeviceMinor, (unsigned)(DeviceState - PowerDeviceD0),
+                       (unsigned)Stack->Parameters.Power.ShutdownType, (unsigned)DeviceAction);
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+        HOST_CHECK(Stack->CompletionRoutine(Device, Irp, Stack->Context) == STATUS_MORE_PROCESSING_REQUIRED);
+        return STATUS_SUCCESS;
+    }
+    if (Irp != &Control.Irp)
+        return SystemRequest(Device, Irp);
+    Timer = IoInput ? *(PULONG)IoInput : 0;
 
     if (IoCode == IOCTL_ACPI_EVAL_METHOD)
     {
@@ -305,7 +438,7 @@ static NTSTATUS TrySleep(VOID)
     Refusing = 0;
     Expected = PowerActionSleep;
     Status = PopSleepSystem(PowerActionSleep, PowerSystemSleeping3, 0);
-    HOST_CHECK(!AlarmOn && !WaitPending && !WakeRequest && !PopSleepInProgress);
+    HOST_CHECK(!AlarmOn && !WaitPending && !WakeRequest && KeReadStateEvent(&PopSleepFinished));
     HOST_CHECK(Seconds[0] == ACPITIME_TIMER_DISABLED && Seconds[1] == ACPITIME_TIMER_DISABLED);
     HOST_CHECK(HostObjectReferences == References);
     HOST_CHECK(!!strstr(Steps, "Zz3") == NT_SUCCESS(Status));
@@ -387,6 +520,8 @@ static VOID TestAlarms(VOID)
 
 PIRP NTAPI IoAllocateIrp(CCHAR StackSize, BOOLEAN ChargeQuota)
 {
+    PIRP Irp;
+
     (void)ChargeQuota;
     if (StackSize == 2)
     {
@@ -397,12 +532,11 @@ PIRP NTAPI IoAllocateIrp(CCHAR StackSize, BOOLEAN ChargeQuota)
         HostInitializeIrp(WakeRequest, sizeof(WaitRequest), StackSize);
         return WakeRequest;
     }
-    HOST_CHECK(StackSize == 1);
-    RtlZeroMemory(&Request, sizeof(Request));
-    Request.Irp.StackCount = 1;
-    Request.Irp.CurrentLocation = 2;
-    Request.Irp.Tail.Overlay.CurrentStackLocation = (PIO_STACK_LOCATION)(&Request.Irp + 1) + 1;
-    return &Request.Irp;
+    HOST_CHECK(StackSize == 1 || StackSize == 3);
+    Irp = ExAllocatePoolWithTag(NonPagedPool, IoSizeOfIrp(StackSize), 'tseT');
+    if (Irp)
+        IoInitializeIrp(Irp, IoSizeOfIrp(StackSize), StackSize);
+    return Irp;
 }
 
 VOID NTAPI IoFreeIrp(PIRP Irp)
@@ -413,10 +547,39 @@ VOID NTAPI IoFreeIrp(PIRP Irp)
         WakeRequest = NULL;
     }
     else
-        HOST_CHECK(Irp == &Request.Irp);
+    {
+        HOST_CHECK(Irp->StackCount == 1 || Irp->StackCount == 3);
+        ExFreePoolWithTag(Irp, 'tseT');
+    }
 }
 
-NTSTATUS NTAPI PoCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+{
+    if (ShuttingDown && Phase != NoRace && !Waited)
+    {
+        HOST_CHECK(Reason == Executive && Mode == KernelMode && !KeReadStateEvent(Object));
+        Waited = TRUE;
+        pthread_barrier_wait(&Rendezvous);
+        pthread_barrier_wait(&Rendezvous);
+    }
+    if (Held)
+    {
+        PIO_STACK_LOCATION Stack = IoGetNextIrpStackLocation(Held);
+        PPOP_SLEEP_IRP_CONTEXT Context = Stack->Context;
+
+        HOST_CHECK(Object == &Context->Traverse->Event);
+        HOST_CHECK(!KeReadStateEvent(Object));
+        CheckPower(Stack);
+        Held->IoStatus.Status = STATUS_SUCCESS;
+        HOST_CHECK(Stack->CompletionRoutine(&Devices[0], Held, Context) == STATUS_MORE_PROCESSING_REQUIRED);
+        Held = NULL;
+    }
+    HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && !Timeout && !Alertable);
+    HOST_CHECK(KeReadStateEvent(Object));
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS SystemRequest(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack = IoGetNextIrpStackLocation(Irp);
     BOOLEAN Query = Stack->MinorFunction == IRP_MN_QUERY_POWER;
@@ -451,10 +614,31 @@ NTSTATUS NTAPI PoCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
     HOST_CHECK(Index < RTL_NUMBER_OF(Devices));
     HOST_CHECK(Stack->Parameters.Power.Type == SystemPowerState);
-    HOST_CHECK_MSG(Stack->Parameters.Power.ShutdownType == Expected, "action %u", (unsigned)Stack->Parameters.Power.ShutdownType);
+    HOST_CHECK_MSG(Stack->Parameters.Power.ShutdownType ==
+                   (Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerActionSleep : Expected),
+                   "action %u", (unsigned)Stack->Parameters.Power.ShutdownType);
+    if (Index == 1 && ((Query && (Phase == InQuery || Phase == Refused)) ||
+                      (!Query && Phase == InSet && Stack->Parameters.Power.State.SystemState == PowerSystemSleeping3) ||
+                      (!Query && Phase == InWake && Stack->Parameters.Power.State.SystemState == PowerSystemWorking)))
+        StartShutdown();
     Step((CHAR)('A' + Index), Query ? 'q' : 's', Stack->Parameters.Power.State.SystemState - PowerSystemWorking);
+    if (CheckReasons && Index == 0)
+    {
+        if (Expected == PowerActionShutdown)
+        {
+            HOST_CHECK(!Held);
+            Held = Irp;
+            return STATUS_PENDING;
+        }
+        CheckPower(Stack);
+    }
     Irp->IoStatus.Status = (Query && (Refusing & (1u << Index))) ? STATUS_POWER_STATE_INVALID : STATUS_SUCCESS;
     HOST_CHECK(Stack->CompletionRoutine(DeviceObject, Irp, Stack->Context) == STATUS_MORE_PROCESSING_REQUIRED);
+    if (CheckReasons && Index == 1 && Expected == PowerActionShutdownReset)
+    {
+        HOST_CHECK(HostRunWorkItems() == 1);
+        QueueDevice(IRP_MN_QUERY_POWER, PowerDeviceD2, Expected);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -465,6 +649,11 @@ VOID NTAPI KiResumeClockTime(ULONGLONG SleepTime) { HOST_CHECK(SleepTime == 0); 
 static NTSTATUS NTAPI
 EnterSleep(PVOID Context, PENTER_STATE_SYSTEM_HANDLER Handler, PVOID System, LONG Count, volatile LONG *Number)
 {
+    Previous = Expected == PowerActionHibernate ? PowerSystemHibernate : PowerSystemSleeping3;
+    if (Phase == Asleep || Phase == Cancelled || Phase == EntryFailed)
+        StartShutdown();
+    if (Phase == Cancelled || Phase == EntryFailed)
+        return Phase == Cancelled ? STATUS_CANCELLED : STATUS_UNSUCCESSFUL;
     Step('Z', 'z', 3);
     return STATUS_SUCCESS;
 }
@@ -501,13 +690,83 @@ static VOID Sleep3(ULONG Flags, ULONG Refuse, PCSTR Order)
     Status = PopSleepSystem(PowerActionSleep, PowerSystemSleeping3, Flags);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "0x%08x", (unsigned)Status);
     HOST_CHECK_MSG(!strcmp(Steps, Order), "refused by %u, flags 0x%x: %s, not %s", (unsigned)Refuse, (unsigned)Flags, Steps, Order);
-    HOST_CHECK(PopSleepInProgress == FALSE && PopAction.Action == PowerActionNone);
+    HOST_CHECK(KeReadStateEvent(&PopSleepFinished) && PopAction.Action == PowerActionNone);
+}
+
+static VOID TestReason(POWER_ACTION Action)
+{
+    LONG References = HostObjectReferences;
+    NTSTATUS Status;
+
+    RtlZeroMemory(Steps, sizeof(Steps));
+    Previous = PowerSystemWorking;
+    Refusing = 0;
+    Expected = Action;
+    CheckReasons = TRUE;
+    QueueDevice(IRP_MN_SET_POWER, PowerDeviceD3, PowerActionNone);
+    if (Action == PowerActionSleep || Action == PowerActionHibernate)
+        Status = PopSleepSystem(Action, PowerSystemSleeping3, 0);
+    else
+        Status = PopShutdownSendDevices(Action);
+    HOST_CHECK(Status == STATUS_SUCCESS);
+    if (Action == PowerActionShutdown)
+    {
+        HOST_CHECK(!Held);
+        HOST_CHECK_MSG(!strcmp(Steps, "Cs5 As5 Bs5"), "%s", Steps);
+    }
+    HOST_CHECK(HostRunWorkItems() == 1);
+    QueueDevice(IRP_MN_QUERY_POWER, PowerDeviceD2, PowerActionNone);
+    HOST_CHECK(HostRunWorkItems() == 1);
+    HOST_CHECK(HostObjectReferences == References);
+    HOST_CHECK(PopAction.Action == PowerActionNone && !PopAction.IrpMinor);
+    CheckReasons = FALSE;
+}
+
+static VOID TestOverlap(VOID)
+{
+    NTSTATUS Status;
+    LONG References = HostObjectReferences;
+
+    HOST_CHECK(!pthread_barrier_init(&Rendezvous, NULL, 2));
+    for (Phase = InQuery; Phase <= EntryFailed; ++Phase)
+    {
+        PopInitShutdownList();
+        Steps[0] = 0;
+        Started = Waited = FALSE;
+        PowerDowns = 0;
+        Refusing = Phase == Refused ? 2 : 0;
+        Expected = PowerActionSleep;
+        Status = PopSleepSystem(PowerActionSleep, PowerSystemSleeping3, 0);
+        HOST_CHECK(Status == (Phase == EntryFailed ? STATUS_UNSUCCESSFUL : Phase == Cancelled ? STATUS_CANCELLED : STATUS_SUCCESS));
+        HOST_CHECK(Started && Waited && !PowerDowns && !PopAction.IrpMinor);
+        if (Phase == Refused)
+            HOST_CHECK(!strcmp(Steps, QUERY STAY SLEEP));
+        if (Waited)
+        {
+            HOST_CHECK(PopShutdownSystem(PowerActionShutdownReset) == STATUS_SUCCESS);
+            HOST_CHECK(PopSleepSystem(PowerActionSleep, PowerSystemSleeping3, 0) == STATUS_DEVICE_BUSY);
+            Expected = PowerActionShutdownOff;
+            Steps[0] = 0;
+            pthread_barrier_wait(&Rendezvous);
+        }
+        if (Started)
+            HOST_CHECK(!pthread_join(ShutdownThread, NULL));
+        HOST_CHECK(PowerDowns == 1 && !PopShutdownListAvailable);
+        HOST_CHECK_MSG(!strcmp(Steps, "Cs5 As5 Bs5"), "phase %u: %s", (unsigned)Phase, Steps);
+        HOST_CHECK(HostObjectReferences == References);
+        PopShutdownStarted = FALSE;
+    }
+    Phase = NoRace;
+    HOST_CHECK(!pthread_barrier_destroy(&Rendezvous));
 }
 
 int main(void)
 {
     ULONG i;
 
+    PopInitializeDevicePower();
+    PopInitShutdownList();
+    Target.StackSize = 2;
     InitializeListHead(&ExpWakeList);
     KeInitializeSpinLock(&ExpWakeListLock);
     HalSetWakeAlarm = SetAlarm;
@@ -538,7 +797,14 @@ int main(void)
         Sleep3(POWER_ACTION_CRITICAL, i, Order);
         Sleep3(POWER_ACTION_QUERY_ALLOWED | POWER_ACTION_CRITICAL, i, Order);
     }
+    PopStateHandlers[PowerStateSleeping4].Handler = EnterSleep;
+    TestReason(PowerActionSleep);
+    TestReason(PowerActionHibernate);
+    TestReason(PowerActionShutdown);
+    TestReason(PowerActionShutdownReset);
+    TestReason(PowerActionShutdownOff);
     TestNotification();
     TestAlarms();
+    TestOverlap();
     return HOST_CHECK_DONE();
 }
