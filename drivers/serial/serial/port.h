@@ -59,6 +59,7 @@ typedef struct _SERIAL_PORT
     KTIMER Timer;
     SERIAL_TIMEOUTS Timeouts;
     SERIAL_ENGINE Engine;
+    PIO_WORKITEM WakeWork;
 } SERIAL_PORT, *PSERIAL_PORT;
 
 VOID SerialInitQueue(PSERIAL_PORT Port);
