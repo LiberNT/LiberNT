@@ -20,9 +20,12 @@ host_c_test(NAME ex.rundown_reuse SOURCE t_rundown_reuse.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.dpc_barrier SOURCE t_dpc_barrier.c COMPONENT ntoskrnl LIBS pthread TIMEOUT 30)
 host_c_test(NAME ke.dpc_retire_window SOURCE t_dpc_retire_window.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.nx_policy SOURCE t_nx_policy.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.po_shutdown SOURCE t_po_shutdown.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.group_affinity_index SOURCE t_group_affinity_index.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.fault_report SOURCE t_fault_report.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.process_flags SOURCE t_process_flags.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.thread_flags_alert SOURCE t_thread_flags_alert.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.thread_flags_preempt SOURCE t_thread_flags_preempt.c COMPONENT ntoskrnl)
 host_c_test(NAME io.error_log_references SOURCE t_error_log_references.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_stack_drivers SOURCE t_pnp_stack_drivers.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.boot_dump_volume_lock SOURCE t_boot_dump_volume_lock.c COMPONENT ntoskrnl)
@@ -30,6 +33,10 @@ host_c_test(NAME ke.system_start_devices SOURCE t_system_start_devices.c COMPONE
 host_c_test(NAME ke.thread_misc_flags SOURCE t_thread_misc_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_software_device_database SOURCE t_pnp_software_device_database.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pool_kdbg_region SOURCE t_pool_kdbg_region.c COMPONENT ntoskrnl)
+
+if(TARGET ke_smp_check)
+    add_test(NAME ke.smp_check_release_low COMMAND ke_smp_check release-low)
+endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_ecam_offset.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/armcommon/acpi/halacpi.c
     FUNCTIONS HalpAcpiEcamOffsetInAllocation HalpAcpiFindMcfgAllocation HalpAcpiAccessConfigEcam)

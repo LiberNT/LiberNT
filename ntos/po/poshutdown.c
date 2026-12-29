@@ -24,6 +24,7 @@ PPOP_SHUTDOWN_WAIT_ENTRY PopShutdownThreadList = NULL;
 ULONG PopShutdownPowerOffPolicy = 0;
 KEVENT PopShutdownEvent;
 
+static KEVENT PopSleepFinished;
 static volatile LONG PopShutdownStarted = FALSE;
 static POWER_ACTION PopShutdownAction = PowerActionShutdown;
 
@@ -120,8 +121,36 @@ PopInitShutdownList(VOID)
     InitializeListHead(&PopShutdownQueue);
     KeInitializeGuardedMutex(&PopShutdownListMutex);
     KeInitializeEvent(&PopShutdownEvent, NotificationEvent, FALSE);
+    KeInitializeEvent(&PopSleepFinished, NotificationEvent, TRUE);
 
     PopShutdownListAvailable = TRUE;
+}
+
+BOOLEAN
+NTAPI
+PopBeginSleep(VOID)
+{
+    KIRQL OldIrql;
+    BOOLEAN Claimed = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeAcquireSpinLock(&PopDopeGlobalLock, &OldIrql);
+    if (!PopShutdownStarted)
+        Claimed = KeResetEvent(&PopSleepFinished) != 0;
+    KeReleaseSpinLock(&PopDopeGlobalLock, OldIrql);
+    return Claimed;
+}
+
+VOID
+NTAPI
+PopEndSleep(VOID)
+{
+    LONG Previous;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Previous = KeSetEvent(&PopSleepFinished, IO_NO_INCREMENT, FALSE);
+    ASSERT(Previous == 0);
+    UNREFERENCED_PARAMETER(Previous);
 }
 
 /* What the machine is to do once it has stopped is read from the registry */
@@ -299,7 +328,7 @@ PopHoldUserThreads(VOID)
     PETHREAD Thread;
 
     PAGED_CODE();
-    ASSERT(PopShutdownStarted != FALSE);
+    ASSERT(ReadAcquire(&PopShutdownStarted) != FALSE);
 
     for (Process = PsGetNextProcess(NULL); Process != NULL; Process = PsGetNextProcess(Process))
     {
@@ -385,11 +414,23 @@ NTAPI
 PopShutdownSystem(
     _In_ POWER_ACTION SystemAction)
 {
+    KIRQL OldIrql;
+
     PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(SystemAction == PowerActionShutdown || SystemAction == PowerActionShutdownReset || SystemAction == PowerActionShutdownOff);
 
-    if (InterlockedExchange(&PopShutdownStarted, TRUE) != FALSE)
+    KeAcquireSpinLock(&PopDopeGlobalLock, &OldIrql);
+    if (PopShutdownStarted)
+    {
+        KeReleaseSpinLock(&PopDopeGlobalLock, OldIrql);
         return STATUS_SUCCESS;
+    }
+    WriteRelease(&PopShutdownStarted, TRUE);
+    KeReleaseSpinLock(&PopDopeGlobalLock, OldIrql);
 
+    KeWaitForSingleObject(&PopSleepFinished, Executive, KernelMode, FALSE, NULL);
+    ASSERT(KeReadStateEvent(&PopSleepFinished) != 0);
     PopShutdownAction = SystemAction;
     PopGracefulShutdown(NULL);
     return STATUS_SUCCESS;

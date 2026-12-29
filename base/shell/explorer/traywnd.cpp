@@ -72,6 +72,8 @@ HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMen
 #define IDHK_ACCESSIBILITY 0x20c
 #define IDHK_SCREENSHOT 0x20d
 #define IDHK_QUICK_LINKS 0x20e
+#define IDHK_CAPTURE_REGION 0x20f
+#define IDHK_CAPTURE_RECORD 0x210
 
 enum { NONE, TILED, CASCADED } g_Arrangement = NONE;
 
@@ -2733,6 +2735,12 @@ public:
         case IDHK_SCREENSHOT:
             TrayScreenshot_Capture();
             break;
+        case IDHK_CAPTURE_REGION:
+            ShellExecuteW(NULL, NULL, L"capture.exe", L"/region", NULL, SW_SHOWNORMAL);
+            break;
+        case IDHK_CAPTURE_RECORD:
+            ShellExecuteW(NULL, NULL, L"capture.exe", L"/record", NULL, SW_SHOWNORMAL);
+            break;
         case IDHK_QUICK_LINKS:
             ShowQuickLinks(NULL);
             break;
@@ -5321,6 +5329,8 @@ ChangePos:
             MAKELONG(IDHK_SETTINGS,       MAKEWORD('I', MOD_WIN)),
             MAKELONG(IDHK_ACCESSIBILITY,  MAKEWORD('U', MOD_WIN)),
             MAKELONG(IDHK_SCREENSHOT,     MAKEWORD(VK_SNAPSHOT, MOD_WIN)),
+            MAKELONG(IDHK_CAPTURE_REGION, MAKEWORD('S', MOD_WIN|MOD_SHIFT)),
+            MAKELONG(IDHK_CAPTURE_RECORD, MAKEWORD('R', MOD_WIN|MOD_SHIFT)),
             MAKELONG(IDHK_QUICK_LINKS,    MAKEWORD('X', MOD_WIN)),
         };
         static const UINT taskmods[] =

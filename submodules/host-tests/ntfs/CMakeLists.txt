@@ -50,6 +50,15 @@ host_c_test(NAME ntfs.dismount_vpb SOURCE t_dismount_vpb.c COMPONENT ntfs SOURCE
     "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/ntfsinit.c"
     "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/dismount.c"
     "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c")
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/dismount.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/fsctrl.c FUNCTIONS NtfsDismountVolume)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/dismount_media.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/env/km/km.cpp BLOCKS "NtfsDiskFlushMediaKm(" "}")
+add_executable(ntfs_dismount t_dismount.c ${CMAKE_CURRENT_BINARY_DIR}/dismount.h ${CMAKE_CURRENT_BINARY_DIR}/dismount_media.h)
+target_include_directories(ntfs_dismount PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ntfs.dismount COMMAND ntfs_dismount)
+
 host_c_test(NAME ntfs.volume_information SOURCE t_volume_information.c COMPONENT ntfs)
 host_c_test(NAME ntfs.dismount_information SOURCE t_dismount_information.c COMPONENT ntfs)
 host_c_test(NAME ntfs.write_flush SOURCE t_write_flush.c COMPONENT ntfs SOURCES "${journal}")
@@ -149,3 +158,5 @@ host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c DEFINES
     SOURCES "${oplock}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
 
 host_c_test(NAME ntfs.read_position SOURCE t_read_position.c COMPONENT ntoskrnl)
+
+host_c_test(NAME ntfs.rename_opens SOURCE t_rename_opens.c COMPONENT ntfs LIBS pthread)

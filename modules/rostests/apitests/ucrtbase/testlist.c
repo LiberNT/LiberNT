@@ -21,7 +21,13 @@ extern void func_cwd(void);
 extern void func_directory(void);
 extern void func_environment(void);
 extern void func_stdio_position(void);
+extern void func_stdio_word_write(void);
+extern void func_stdio_word_read(void);
+extern void func_stdio_word_validate(void);
 extern void func_stdio_block_transfer(void);
+extern void func_stdio_char_narrow(void);
+extern void func_stdio_char_wide(void);
+extern void func_stdio_char_text(void);
 extern void func_stdio_character_transfer(void);
 extern void func_stdio_wide_transfer(void);
 extern void func_stdio_buffering(void);
@@ -36,6 +42,9 @@ extern void func_lowio_create(void);
 extern void func_locking_modes(void);
 extern void func_locking_regions(void);
 extern void func_locking_validation(void);
+extern void func_global_stream_accessors(void);
+extern void func_global_mode_accessors(void);
+extern void func_global_misc_accessors(void);
 extern void func_stdio_stream_state(void);
 extern void func_tempname_mktemp(void);
 extern void func_tempname_wmktemp(void);
@@ -131,6 +140,9 @@ extern void func_runtime_fma3(void);
 extern void func_thread_begin(void);
 extern void func_thread_beginex(void);
 extern void func_thread_beginex_suspend(void);
+extern void func_fpclass_classify(void);
+extern void func_fpclass_finite(void);
+extern void func_fpclass_sign(void);
 extern void func_fphelpers_classify(void);
 extern void func_fphelpers_sign(void);
 extern void func_fphelpers_float_sign(void);
@@ -625,6 +637,9 @@ const struct test winetest_testlist[] =
     { "thread_begin", func_thread_begin },
     { "thread_beginex", func_thread_beginex },
     { "thread_beginex_suspend", func_thread_beginex_suspend },
+    { "fpclass_classify", func_fpclass_classify },
+    { "fpclass_finite", func_fpclass_finite },
+    { "fpclass_sign", func_fpclass_sign },
     { "fphelpers_classify", func_fphelpers_classify },
     { "fphelpers_sign", func_fphelpers_sign },
     { "fphelpers_float_sign", func_fphelpers_float_sign },
@@ -1087,7 +1102,13 @@ const struct test winetest_testlist[] =
     { "directory", func_directory },
     { "environment", func_environment },
     { "stdio_position", func_stdio_position },
+    { "stdio_word_write", func_stdio_word_write },
+    { "stdio_word_read", func_stdio_word_read },
+    { "stdio_word_validate", func_stdio_word_validate },
     { "stdio_block_transfer", func_stdio_block_transfer },
+    { "stdio_char_narrow", func_stdio_char_narrow },
+    { "stdio_char_wide", func_stdio_char_wide },
+    { "stdio_char_text", func_stdio_char_text },
     { "stdio_character_transfer", func_stdio_character_transfer },
     { "stdio_wide_transfer", func_stdio_wide_transfer },
     { "stdio_buffering", func_stdio_buffering },
@@ -1098,6 +1119,9 @@ const struct test winetest_testlist[] =
     { "stdio_lock_file", func_stdio_lock_file },
     { "stdio_open_close", func_stdio_open_close },
     { "stdio_file_management", func_stdio_file_management },
+    { "global_stream_accessors", func_global_stream_accessors },
+    { "global_mode_accessors", func_global_mode_accessors },
+    { "global_misc_accessors", func_global_misc_accessors },
     { "stdio_stream_state", func_stdio_stream_state },
     { "tempname_mktemp", func_tempname_mktemp },
     { "tempname_wmktemp", func_tempname_wmktemp },
