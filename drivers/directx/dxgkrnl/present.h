@@ -373,7 +373,8 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     BOOLEAN                         HdrMetadataApplied;
     BOOLEAN                         HdrMetadataFromFlip;
     DXGK_FLIP_FAULT_CORE            MmioFault;
-    /* Flips that never reached the screen before a mode set, pinned until a later one does. */
+    ULONG64                         MmioFaultClaim;
+    /* Flips that never reached the screen before a mode set or a new claim, pinned until a later one does. */
     LIST_ENTRY                      MmioUnconfirmedList;
     LONG64                          MmioLastFlipSequence;
     /* Ordered MMIO flips wait for scanout on this drainer, never on the

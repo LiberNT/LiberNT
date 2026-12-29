@@ -32,6 +32,7 @@ struct InternalIconData : NOTIFYICONDATA
     INT Kind;
     BOOL bPromoted;
     BOOL bRemoved;
+    RECT rcHidden;
 };
 
 static VOID
@@ -379,6 +380,7 @@ public:
 
 private:
     BOOL IsItemVisible(InternalIconData *pItem);
+    BOOL GetItemPlace(int Index, PRECT prc);
     VOID ApplyButtonSize();
     VOID NotifyParentRealign();
 
@@ -1211,14 +1213,27 @@ HRESULT CNotifyToolbar::GetIconRect(IN CONST NOTIFYICONIDENTIFIER *Identifier, O
         if (!Matches)
             continue;
 
-        if ((Data->dwState & NIS_HIDDEN) || !GetItemRect(Index, IconRect))
-            return E_FAIL;
-
-        ClientToScreen(IconRect);
-        return S_OK;
+        return GetItemPlace(Index, IconRect) ? S_OK : E_FAIL;
     }
 
     return E_FAIL;
+}
+
+BOOL CNotifyToolbar::GetItemPlace(int Index, PRECT prc)
+{
+    InternalIconData *pItem = GetItemData(Index);
+    TRAYICONLIST List;
+
+    if (pItem->dwState & NIS_HIDDEN)
+    {
+        *prc = pItem->rcHidden;
+        return !IsRectEmpty(prc);
+    }
+    if (IsItemVisible(pItem))
+        return GetItemRect(Index, prc) && ClientToScreen(prc);
+
+    GetIcons(&List);
+    return TrayOverflow_GetIconRect(&List, pItem->hWnd, pItem->uID, prc);
 }
 
 BOOL CNotifyToolbar::AddButton(_In_ CONST NOTIFYICONDATA *iconData)
@@ -1377,6 +1392,12 @@ BOOL CNotifyToolbar::UpdateButton(_In_ CONST NOTIFYICONDATA *iconData)
 
     if (iconData->uFlags & NIF_STATE)
     {
+        /* Windows 11 keeps reporting the last place of an icon that gets hidden */
+        if ((iconData->dwState & iconData->dwStateMask & NIS_HIDDEN) && !(notifyItem->dwState & NIS_HIDDEN) &&
+            !GetItemPlace(index, &notifyItem->rcHidden))
+        {
+            SetRectEmpty(&notifyItem->rcHidden);
+        }
         notifyItem->dwState &= ~iconData->dwStateMask;
         notifyItem->dwState |= (iconData->dwState & iconData->dwStateMask);
     }

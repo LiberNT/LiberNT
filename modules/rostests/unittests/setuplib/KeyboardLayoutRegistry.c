@@ -120,9 +120,14 @@ START_TEST(KeyboardLayoutRegistry)
         { { L"0000041f", NULL }, { L"d001041f", L"0001041f" }, { L"00000409", NULL } };
     static const TEST_PRELOAD TurkishWithTurkishF[] =
         { { L"d001041f", L"0001041f" }, { L"0000041f", NULL }, { L"00000409", NULL } };
+    static const TEST_PRELOAD ZhWithGerman[] =
+        { { L"00000407", NULL }, { L"00000409", NULL } };
 
     TestLayoutRegistry(L"00000409", L"00000409", UsWithUs, ARRAYSIZE(UsWithUs));
     TestLayoutRegistry(L"0000041F", L"00000409", UsWithTurkishQ, ARRAYSIZE(UsWithTurkishQ));
     TestLayoutRegistry(L"0000041F", L"0000041F", TurkishWithTurkishQ, ARRAYSIZE(TurkishWithTurkishQ));
     TestLayoutRegistry(L"0001041F", L"0000041F", TurkishWithTurkishF, ARRAYSIZE(TurkishWithTurkishF));
+    TestLayoutRegistry(L"00000409", L"00000804", UsWithUs, ARRAYSIZE(UsWithUs));
+    TestLayoutRegistry(L"00000409", L"00000404", UsWithUs, ARRAYSIZE(UsWithUs));
+    TestLayoutRegistry(L"00000407", L"00000804", ZhWithGerman, ARRAYSIZE(ZhWithGerman));
 }

@@ -384,6 +384,13 @@ License: Apache-2.0 (https://spdx.org/licenses/Apache-2.0.html)
 URL: https://github.com/openssl/openssl
 Modifications: none; only libcrypto and libssl are built, from a no-asm, no-shared, no-module MinGW configuration without the algorithms and protocols the RDP server does not use, generated at configure time
 
+Title: DirectX Shader Compiler (headers)
+Path: sdk/lib/3rdparty/dxc
+Used Version: 1.10.2605.37 (c4d8f4f99aa221da58cd540bf2099a2889632ab6)
+License: NCSA (https://spdx.org/licenses/NCSA.html)
+URL: https://github.com/microsoft/DirectXShaderCompiler
+Modifications: none; only the headers of the view ID validator
+
 Title: STLport
 Path: sdk/lib/3rdparty/stlport
 Used Version: 5.2.1
@@ -493,18 +500,6 @@ Used Version: 1.0.2
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/google/woff2
 Modifications: decoder sources and headers only; woff2_libernt.h is force-included through CMake for the byte swaps
-
-Title: bhyve (vmm)
-Path: ntos/hypervisor/amd64, ntos/hypervisor/compat, ntos/io/iommu/amdvi.c, ntos/io/iommu/dmaremap.c, ntos/io/iommu/vtd.c
-Used Version: FreeBSD f906e143da1 (2026-12-12), sys/amd64/vmm
-License: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html)
-URL: https://cgit.freebsd.org/src/tree/sys/amd64/vmm
-Modifications: changes are under __LIBERNT__; files that start with hv are LiberNT's own. The compat headers replace the FreeBSD kernel interface, and the files in ntos/io/iommu are rewritten for the IOMMU interface of the I/O manager
-
-Title: mingw-w64 Windows Hypervisor Platform headers
-Path: sdk/include/psdk/winhvplatform.h, sdk/include/psdk/winhvplatformdefs.h
-License: Public Domain
-URL: https://www.mingw-w64.org
 
 Title: WinUI 3
 Path: submodules/winui (feed)

@@ -204,6 +204,10 @@ static void UXTHEME_LoadTheme(void)
                                     szCurrentColor[0]?szCurrentColor:NULL,
                                     szCurrentSize[0]?szCurrentSize:NULL,
                                     &pt);
+#ifdef __LIBERNT__
+        if (hr == E_PROP_ID_UNSUPPORTED)
+            hr = MSSTYLES_OpenThemeFile(szCurrentTheme, NULL, NULL, &pt);
+#endif
         if(FAILED(hr)) {
             bThemeActive = FALSE;
             szCurrentTheme[0] = '\0';
@@ -1691,7 +1695,12 @@ HRESULT WINAPI EnumThemes(LPCWSTR pszThemePath, EnumThemeProc callback,
         do {
             if(wfd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY
                && !(wfd.cFileName[0] == '.' && ((wfd.cFileName[1] == '.' && wfd.cFileName[2] == 0) || wfd.cFileName[1] == 0))) {
+                DWORD attributes;
+
                 wsprintfW(szPath, L"%s%s\\%s.msstyles", szDir, wfd.cFileName, wfd.cFileName);
+                attributes = GetFileAttributesW(szPath);
+                if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
+                    continue;
 
                 hr = GetThemeDocumentationProperty(szPath, L"displayname", szName, ARRAY_SIZE(szName));
                 if(SUCCEEDED(hr))

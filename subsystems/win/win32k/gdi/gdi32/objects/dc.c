@@ -1506,10 +1506,20 @@ GdiSelectFont(
     _In_ HDC hdc,
     _In_ HFONT hfont)
 {
+    HANDLE_METADC(HFONT, SelectObject, NULL, hdc, hfont);
+
+    return GdiSelectFontUnrecorded(hdc, hfont);
+}
+
+/* For what only measures: a metafile does not record it */
+HFONT
+WINAPI
+GdiSelectFontUnrecorded(
+    _In_ HDC hdc,
+    _In_ HFONT hfont)
+{
     PDC_ATTR pdcattr;
     HFONT hfontOld;
-
-    HANDLE_METADC(HFONT, SelectObject, NULL, hdc, hfont);
 
     /* Get the DC attribute */
     pdcattr = GdiGetDcAttr(hdc);

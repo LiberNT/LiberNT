@@ -627,6 +627,9 @@ HRESULT VARIANT_ClearInd(VARIANTARG *pVarg)
 HRESULT WINAPI DECLSPEC_HOTPATCH VariantClear(VARIANTARG* pVarg)
 {
   HRESULT hres;
+#ifdef __LIBERNT__
+  VARIANTARG value;
+#endif
 
   TRACE("(%s)\n", debugstr_variant(pVarg));
 
@@ -634,6 +637,11 @@ HRESULT WINAPI DECLSPEC_HOTPATCH VariantClear(VARIANTARG* pVarg)
 
   if (SUCCEEDED(hres))
   {
+#ifdef __LIBERNT__
+    value = *pVarg;
+    V_VT(pVarg) = VT_EMPTY;
+    pVarg = &value;
+#endif
     if (!V_ISBYREF(pVarg))
     {
       if (V_ISARRAY(pVarg) || V_VT(pVarg) == VT_SAFEARRAY)
@@ -660,7 +668,9 @@ HRESULT WINAPI DECLSPEC_HOTPATCH VariantClear(VARIANTARG* pVarg)
           IUnknown_Release(V_UNKNOWN(pVarg));
       }
     }
+#ifndef __LIBERNT__
     V_VT(pVarg) = VT_EMPTY;
+#endif
   }
   return hres;
 }

@@ -207,8 +207,9 @@ const char *debugstr_w(const WCHAR *wstr, size_t wchar_size);
             VKD3D_DBG_PRINTF_##cls
 
 #define VKD3D_DBG_PRINTF(...) \
-            vkd3d_debug_channel_printf(vkd3d_dbg_channel, VKD3D_DEBUG_ENV_NAME, \
-                    vkd3d_dbg_class, __FUNCTION__, __VA_ARGS__); \
+            if (vkd3d_debug_channel_get_flags(vkd3d_dbg_channel, VKD3D_DEBUG_ENV_NAME) & (1u << vkd3d_dbg_class)) \
+                vkd3d_debug_channel_printf(vkd3d_dbg_channel, VKD3D_DEBUG_ENV_NAME, \
+                        vkd3d_dbg_class, __FUNCTION__, __VA_ARGS__); \
         } while (0)
 
 #define VKD3D_DBG_PRINTF_TRACE(...) VKD3D_DBG_PRINTF(__VA_ARGS__)

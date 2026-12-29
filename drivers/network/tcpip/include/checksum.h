@@ -20,12 +20,6 @@ ULONG ChecksumCompute(
     UINT Count,
     ULONG Seed);
 
-unsigned int
-csum_partial(
-  const unsigned char * buff,
-  int len,
-  unsigned int sum);
-
 ULONG
 UDPv4ChecksumCalculate(
   PIPv4_HEADER IPHeader,
@@ -33,8 +27,7 @@ UDPv4ChecksumCalculate(
   ULONG DataLength);
 
 #define IPv4Checksum(Data, Count, Seed)(~ChecksumFold(ChecksumCompute(Data, Count, Seed)))
-#define TCPv4Checksum(Data, Count, Seed)(~ChecksumFold(csum_partial(Data, Count, Seed)))
-//#define TCPv4Checksum(Data, Count, Seed)(~ChecksumFold(ChecksumCompute(Data, Count, Seed)))
+#define TCPv4Checksum(Data, Count, Seed)(~ChecksumFold(ChecksumCompute(Data, Count, Seed)))
 
 /*
  * Macro to check for a correct checksum

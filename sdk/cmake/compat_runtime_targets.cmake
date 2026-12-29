@@ -17,7 +17,9 @@ set(COMPAT_RUNTIME_MODULES
     amstream
     apphelp
     appxalluserstore
+    appxdeploymentclient
     atl
+    atlthunk
     audioses
     authz
     avicap32
@@ -29,9 +31,11 @@ set(COMPAT_RUNTIME_MODULES
     bcryptprimitives
     bluetoothapis
     browseui
+    bthprops
     cabinet
     cabview
     cfgmgr32
+    clbcatq
     clusapi
     colorcnv
     combase
@@ -40,6 +44,7 @@ set(COMPAT_RUNTIME_MODULES
     comdlg32
     coml2
     compstui
+    comsvcs
     concrt140
     credui
     crypt32
@@ -195,7 +200,6 @@ set(COMPAT_RUNTIME_MODULES
     lz32
     magnification
     mapi32
-    mbedtls
     mciavi32
     mcicda
     mciqtz32
@@ -214,10 +218,12 @@ set(COMPAT_RUNTIME_MODULES
     mfreadwrite
     mfsrcsnk
     mgmtapi
+    mi
     midimap
     mlang
     mmcshext
     mmdevapi
+    mofd
     monofusion
     monohost
     mp3dmod
@@ -265,6 +271,7 @@ set(COMPAT_RUNTIME_MODULES
     msvcp60
     msvcp70
     msvcp71
+    msvcp_win
     msvcr100
     msvcr110
     msvcr120
@@ -309,6 +316,10 @@ set(COMPAT_RUNTIME_MODULES
     opcservices
     opengl32
     pdh
+    perfctrs
+    perfdisk
+    perfos
+    perfproc
     photometadatahandler
     portabledevicetypes
     powrprof
@@ -318,6 +329,7 @@ set(COMPAT_RUNTIME_MODULES
     profapi
     propsys
     psapi
+    pwrshsip
     qasf
     qcap
     qedit
@@ -377,6 +389,7 @@ set(COMPAT_RUNTIME_MODULES
     thumbcache
     traffic
     twinapi
+    twinapi_appcore
     tzres
     ucrtbase
     uianimation
@@ -496,7 +509,7 @@ if(MSVC)
     # TODO: list these again once they build with MSVC
     list(REMOVE_ITEM COMPAT_RUNTIME_MODULES concrt140 dmime dmsynth lnttheme msvcp100 msvcp110 msvcp120
         msvcp120_app msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait msvcp140_codecvt_ids msvcp60
-        msvcp70 msvcp71 msvcr100 msvcr110 msvcr120 msvcr120_app msvcr70 msvcr71 msvcrtd vcomp vcomp100
+        msvcp70 msvcp71 msvcp_win msvcr100 msvcr110 msvcr120 msvcr120_app msvcr70 msvcr71 msvcrtd vcomp vcomp100
         vcomp110 vcomp120 vcomp140 vcomp90)
 endif()
 

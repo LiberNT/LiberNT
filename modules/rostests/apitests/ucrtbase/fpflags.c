@@ -12,6 +12,76 @@
 #include <errno.h>
 #include <fenv.h>
 
+static const struct { uint64_t x, y, r32, r64; int fp32, fp64, en32, en64; } rows_pow[] = {
+    { 0x3fe0000000000000ULL, 0x4090cc0000000000ULL, 0, 0, 3, 3, 0, 34 },  /* pow(0.5,1075) exact tie */
+    { 0x3fe0000000000000ULL, 0x4090d00000000000ULL, 0, 0, 3, 3, 0, 34 },  /* pow(0.5,1076) */
+    { 0x4000000000000000ULL, 0xc090cc0000000000ULL, 0, 0, 3, 3, 0, 34 },  /* pow(2,-1075) tie */
+    { 0x3fe0000000000000ULL, 0x4091300000000000ULL, 0, 0, 3, 3, 0, 34 },  /* pow(0.5,1100) */
+    { 0x3fe0000000000000ULL, 0x4092c00000000000ULL, 0, 0, 3, 3, 0, 34 },  /* pow(0.5,1200) */
+    { 0x3feccccccccccccdULL, 0x40bb580000000000ULL, 0x3f1, 0x3f1, 3, 3, 0, 0 },  /* pow(0.9,7000) subnormal control */
+    { 0x3fe0000000000000ULL, 0x4097140000000000ULL, 0, 0, 3, 3, 0, 34 },  /* pow(0.5,1477) shallow boundary */
+    { 0x3fe0000000000000ULL, 0x4097180000000000ULL, 0, 0, 3, 1, 0, 0 },  /* pow(0.5,1478) deep boundary */
+    { 0x3fe0000000000000ULL, 0x4097700000000000ULL, 0, 0, 3, 1, 0, 0 },  /* pow(0.5,1500) deep */
+    { 0x3fd0000000000000ULL, 0x4087700000000000ULL, 0, 0, 3, 1, 0, 0 },  /* pow(0.25,750)=2^-1500 deep */
+    { 0x3fb999999999999aULL, 0x4079000000000000ULL, 0, 0, 3, 3, 0, 34 },  /* pow(0.1,400)=2^-1329 shallow */
+    { 0x3fe8000000000000ULL, 0x40b0680000000000ULL, 0, 0, 3, 1, 0, 0 },  /* pow(0.75,4200)=2^-1743 deep */
+    { 0x3fe0000000000000ULL, 0x4090c40000000000ULL, 0x2, 0x2, 0, 3, 0, 0 },  /* pow(0.5,1073) exact subnormal control */
+    { 0x3fe0000000000000ULL, 0x4090c80000000000ULL, 0x1, 0x1, 0, 3, 0, 0 },  /* pow(0.5,1074) exact min subnormal control */
+};
+
+static const struct { uint64_t x, y, r32, r64; int fp32, fp64, en32, en64; int x86only, todo64; } rows_powhuge[] = {
+    { 0x3fe0000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(0.5,1e65) */
+    { 0x3fe0000000000000ULL, 0xcd6e62c4e38ff872ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34, 1, 0 },  /* pow(0.5,-1e65) overflow control */
+    { 0x3fe0000000000000ULL, 0x46c8a6e32246c99cULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(0.5,1e33) */
+    { 0x3fe8000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(0.75,1e65) */
+    { 0x4000000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(2,-1e65) */
+    { 0x4000000000000000ULL, 0xc3e0000000000000ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(2,-2^63) */
+    { 0x4000000000000000ULL, 0xc3e0000000000001ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(2,-(2^63+1ulp)) */
+    { 0x3ff8000000000000ULL, 0xc3e0000000000000ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(1.5,-2^63) */
+    { 0x3fe0000000000000ULL, 0x43e0000000000000ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(0.5,2^63) */
+    { 0x3fe0000000000000ULL, 0xc3e0000000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34, 1, 0 },  /* pow(0.5,-2^63) overflow control */
+    { 0x4000000000000000ULL, 0xc3dfffffffffffffULL, 0, 0, 3, 1, 0, 0, 1, 0 },  /* pow(2,-(2^63-1ulp)) */
+    { 0xc000000000000000ULL, 0xc3e0000000000000ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(-2,-2^63) */
+    { 0xc000000000000000ULL, 0x43e0000000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34, 1, 0 },  /* pow(-2,2^63) overflow control */
+};
+
+static const struct { int fn; uint64_t x, y, z, r32, r64; int fp32, fp64, en32, en64; } rows2[] = {
+    { 0, 0x4000000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1e65) */
+    { 0, 0x4000000000000000ULL, 0x46c8a6e32246c99cULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1e33) */
+    { 0, 0xc000000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(-2,1e65) */
+    { 0, 0x3ff8000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(1.5,1e65) */
+    { 0, 0x3fe0000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(0.5,-1e65) */
+    { 0, 0x3fe0000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0, 0, 0 },  /* pow(0.5,1e65) — i386 underflow+inexact, amd64 silent */
+    { 0, 0x4000000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0, 0, 0 },  /* pow(2,-1e65) — i386 underflow+inexact, amd64 silent */
+    { 0, 0x3ff8000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0, 0, 0 },  /* pow(1.5,-1e65) — i386 underflow+inexact, amd64 silent */
+    { 0, 0xc000000000000000ULL, 0x4200000000080000ULL, 0, 0xfff0000000000000ULL, 0xfff0000000000000ULL, 5, 5, 34, 34 },  /* pow(-2,2^33+1) — odd integer exponent in [2^31,2^64): overflow keeps the negative sign */
+    { 0, 0xc000000000000000ULL, 0xc200000000080000ULL, 0, 0x8000000000000000ULL, 0x8000000000000000ULL, 3, 1, 0, 0 },  /* pow(-2,-(2^33+1)) — odd exponent: negative zero, i386 underflow+inexact, amd64 inexact only */
+    { 0, 0xc000000000000000ULL, 0xc200000000000000ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 1, 0, 0 },  /* pow(-2,-(2^33)) — even exponent control: positive zero */
+    { 0, 0x4000000000000000ULL, 0x4090000000000000ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1024) */
+    { 0, 0x4000000000000000ULL, 0x4090cc0000000000ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1075) */
+};
+
+
+static const struct { uint64_t x, y, r32, r64; int fp32, fp64, en32, en64; } rows_hypot[] = {
+    { 0x01a56e1fc2f8f358ULL, 0x01a56e1fc2f8f358ULL, 0x1ae4e8d12762225ULL, 0x1ae4e8d12762224ULL, 1, 1, 0, 0 },  /* hypot(1e-300-1ulp,same) */
+    { 0x01a56e1fc2f8f359ULL, 0x01a56e1fc2f8f359ULL, 0x1ae4e8d12762226ULL, 0x1ae4e8d12762225ULL, 1, 1, 0, 0 },  /* hypot(1e-300,same) */
+    { 0x01a56e1fc2f8f35aULL, 0x01a56e1fc2f8f35aULL, 0x1ae4e8d12762227ULL, 0x1ae4e8d12762227ULL, 1, 1, 0, 0 },  /* hypot(1e-300+1ulp,same) */
+    { 0x0000000000000001ULL, 0x0000000000000001ULL, 0x1ULL, 0x1ULL, 3, 3, 0, 0 },  /* hypot(minsub,minsub) */
+    { 0x20b0000000000000ULL, 0x20b0000000000000ULL, 0x20b6a09e667f3bcdULL, 0x20b6a09e667f3bcdULL, 1, 1, 0, 0 },  /* hypot(2^-500,2^-500) scaling-underflow */
+    { 0x20b0000000000000ULL, 0x1cb0000000000000ULL, 0x20b0000000000000ULL, 0x20b0000000000000ULL, 1, 1, 0, 0 },  /* hypot(2^-500,2^-564) exponent gap 64 */
+    { 0x20b0000000000000ULL, 0x1ca0000000000000ULL, 0x20b0000000000000ULL, 0x20b0000000000000ULL, 1, 1, 0, 0 },  /* hypot(2^-500,2^-565) exponent gap 65 */
+    { 0x6550000000000000ULL, 0x6550000000000000ULL, 0x6556a09e667f3bcdULL, 0x6556a09e667f3bcdULL, 1, 1, 0, 0 },  /* hypot(2^598,2^598) scaling-overflow */
+    { 0x7fe1ccf385ebc8a0ULL, 0x7fe1ccf385ebc8a0ULL, 0x7fe92c80954c51f5ULL, 0x7fe92c80954c51f5ULL, 1, 1, 0, 0 },  /* hypot(1e308,1e308) */
+    { 0x7fe69b53fe8f4909ULL, 0x7fe69b53fe8f4909ULL, 0x7feff88494a60beeULL, 0x7feff88494a60bedULL, 1, 1, 0, 0 },  /* hypot(1.27e308,1.27e308) below overflow */
+    { 0x7fe6c8e5ca239029ULL, 0x7fe6c8e5ca239029ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* hypot(1.28e308,1.28e308) overflow */
+};
+
+static const struct { uint32_t x, y, r32, r64; int fp32, fp64, en32, en64; } rows_hypotf[] = {
+    { 0x7f3504f2U, 0x7f3504f2U, 0x7f7ffffeU, 0x7f7ffffeU, 1, 1, 0, 0 },  /* hypotf largest finite equal operands */
+    { 0x7f3504f3U, 0x7f3504f3U, 0x7f800000U, 0x7f800000U, 5, 5, 0, 34 },  /* hypotf first overflowing equal operands */
+    { 0x7f7fffffU, 0x7f7fffffU, 0x7f800000U, 0x7f800000U, 5, 5, 0, 34 },  /* hypotf(FLT_MAX,FLT_MAX) */
+};
+
 static double narrowf(float f)
 {
     volatile float r = f;
@@ -144,6 +214,14 @@ static const struct { int fn; uint64_t x, r32, r64; int fp32, fp64, en32, en64; 
     { 1, 0xc086400000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 3, 0, 0 },  /* xpm1(-712) */
     { 1, 0xc087200000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 3, 0, 0 },  /* xpm1(-740) */
     { 1, 0xc087500000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 3, 0, 0 },  /* xpm1(-746) */
+#if defined(_M_AMD64) || defined(_M_IX86)
+    { 1, 0xc086232c083126e9ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 1, 0, 0 },  /* xpm1(-708.3965) */
+    { 1, 0xc086300000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 1, 0, 0 },  /* xpm1(-710) */
+    { 1, 0xc087433333333333ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 1, 0, 0 },  /* xpm1(-744.4) */
+    { 1, 0xc087480000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 1, 0, 0 },  /* xpm1(-745) */
+    { 1, 0xc087490a3d70a3d7ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 1, 0, 0 },  /* xpm1(-745.13) */
+    { 1, 0xc087491eb851eb85ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 3, 0, 0 },  /* xpm1(-745.14) */
+#endif
     { 2, 0x4086280000000000ULL, 0x7fcd422d2be5dc9bULL, 0x7fcd422d2be5dc9bULL, 1, 1, 0, 0 },  /* sinh(709) */
     { 2, 0x4086300000000000ULL, 0x7fe3e21a464507f9ULL, 0x7fe3e21a464507f9ULL, 1, 1, 0, 0 },  /* sinh(710) */
     { 2, 0x408f400000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 4, 34, 34 },  /* sinh(1000) */
@@ -506,5 +584,142 @@ START_TEST(fpflags)
            "fpflags row %d fn=%d: bits %llx want %llx fp %x want %x errno %d want %d\n",
            (int)i, rows[i].fn, (unsigned long long)rb,
            (unsigned long long)want, fp, wantfp, en, wanten);
+    }
+    for (i = 0; i < sizeof(rows_pow)/sizeof(rows_pow[0]); i++)
+    {
+        double x, y, r;
+        uint64_t rb, want;
+        int fp, en, wantfp, wanten;
+        memcpy(&x, &rows_pow[i].x, 8);
+        memcpy(&y, &rows_pow[i].y, 8);
+        errno = 0; feclearexcept(FE_ALL_EXCEPT);
+        r = pow(x, y);
+        fp = (int)fetestexcept(FE_ALL_EXCEPT);
+        en = errno;
+        memcpy(&rb, &r, 8);
+#ifdef _M_IX86
+        want = rows_pow[i].r32; wantfp = rows_pow[i].fp32; wanten = rows_pow[i].en32;
+#else
+        want = rows_pow[i].r64; wantfp = rows_pow[i].fp64; wanten = rows_pow[i].en64;
+#endif
+        ok(rb == want && fp == wantfp && en == wanten,
+           "fpflags pow row %d: bits %llx want %llx fp %x want %x errno %d want %d\n",
+           (int)i, (unsigned long long)rb,
+           (unsigned long long)want, fp, wantfp, en, wanten);
+    }
+    for (i = 0; i < sizeof(rows_powhuge)/sizeof(rows_powhuge[0]); i++)
+    {
+        double x, y, r;
+        uint64_t rb, want;
+        int fp, en, wantfp, wanten;
+#if !defined(_M_IX86) && !defined(_M_AMD64)
+        if (rows_powhuge[i].x86only)
+        {
+            skip("fpflags pow-huge row %d is scoped to measured x86 widths\n", (int)i);
+            continue;
+        }
+#endif
+        memcpy(&x, &rows_powhuge[i].x, 8);
+        memcpy(&y, &rows_powhuge[i].y, 8);
+        errno = 0; feclearexcept(FE_ALL_EXCEPT);
+        r = pow(x, y);
+        fp = (int)fetestexcept(FE_ALL_EXCEPT);
+        en = errno;
+        memcpy(&rb, &r, 8);
+#ifdef _M_IX86
+        want = rows_powhuge[i].r32; wantfp = rows_powhuge[i].fp32; wanten = rows_powhuge[i].en32;
+#else
+        want = rows_powhuge[i].r64; wantfp = rows_powhuge[i].fp64; wanten = rows_powhuge[i].en64;
+#endif
+        ok(rb == want && en == wanten,
+           "fpflags pow-huge row %d: bits %llx want %llx errno %d want %d\n",
+           (int)i, (unsigned long long)rb,
+           (unsigned long long)want, en, wanten);
+#ifdef _M_AMD64
+        todo_if(is_reactos() && rows_powhuge[i].todo64)
+#endif
+        ok(fp == wantfp,
+           "fpflags pow-huge row %d: fp %x want %x\n",
+           (int)i, fp, wantfp);
+    }
+    /* The rows2 expectations are measured on Windows 11 i386 and amd64
+       only. There is no native Windows arm64 oracle evidence for them, and
+       the portable source does not establish the target's floating-point
+       environment, so all thirteen assertions stay scoped to the measured
+       x86 targets until arm64 rows are measured. */
+#if defined(_M_IX86) || defined(_M_AMD64)
+    for (i = 0; i < sizeof(rows2)/sizeof(rows2[0]); i++)
+    {
+        double x, y, z, r;
+        uint64_t rb, want;
+        int fp, en, wantfp, wanten;
+        memcpy(&x, &rows2[i].x, 8);
+        memcpy(&y, &rows2[i].y, 8);
+        memcpy(&z, &rows2[i].z, 8);
+        errno = 0; feclearexcept(FE_ALL_EXCEPT);
+        r = rows2[i].fn == 0 ? pow(x, y) : fma(x, y, z);
+        fp = (int)fetestexcept(FE_ALL_EXCEPT);
+        en = errno;
+        memcpy(&rb, &r, 8);
+#ifdef _M_IX86
+        want = rows2[i].r32; wantfp = rows2[i].fp32; wanten = rows2[i].en32;
+        ok(rb == want && fp == wantfp && en == wanten,
+           "fpflags row2 %d fn=%d: bits %llx want %llx fp %x want %x errno %d want %d\n",
+           (int)i, rows2[i].fn, (unsigned long long)rb,
+           (unsigned long long)want, fp, wantfp, en, wanten);
+#elif defined(_M_AMD64)
+        want = rows2[i].r64; wantfp = rows2[i].fp64; wanten = rows2[i].en64;
+        ok(rb == want && fp == wantfp && en == wanten,
+           "fpflags row2 %d fn=%d: bits %llx want %llx fp %x want %x errno %d want %d\n",
+           (int)i, rows2[i].fn, (unsigned long long)rb,
+           (unsigned long long)want, fp, wantfp, en, wanten);
+#endif
+    }
+#else
+    for (i = 0; i < sizeof(rows2)/sizeof(rows2[0]); i++)
+        skip("fpflags row2 %d fn=%d: measured only on Windows 11 i386 and amd64\n", (int)i, rows2[i].fn);
+#endif
+    for (i = 0; i < sizeof(rows_hypot)/sizeof(rows_hypot[0]); i++)
+    {
+        double x, y, r;
+        uint64_t rb, want;
+        int fp, en, wantfp, wanten;
+        memcpy(&x, &rows_hypot[i].x, 8);
+        memcpy(&y, &rows_hypot[i].y, 8);
+        errno = 0; feclearexcept(FE_ALL_EXCEPT);
+        r = _hypot(x, y);
+        fp = (int)fetestexcept(FE_ALL_EXCEPT);
+        en = errno;
+        memcpy(&rb, &r, 8);
+#ifdef _M_IX86
+        want = rows_hypot[i].r32; wantfp = rows_hypot[i].fp32; wanten = rows_hypot[i].en32;
+#else
+        want = rows_hypot[i].r64; wantfp = rows_hypot[i].fp64; wanten = rows_hypot[i].en64;
+#endif
+        ok(rb == want && fp == wantfp && en == wanten,
+           "fpflags hypot row %d: bits %llx want %llx fp %x want %x errno %d want %d\n",
+           (int)i, (unsigned long long)rb,
+           (unsigned long long)want, fp, wantfp, en, wanten);
+    }
+    for (i = 0; i < sizeof(rows_hypotf)/sizeof(rows_hypotf[0]); i++)
+    {
+        float x, y, r;
+        uint32_t rb, want;
+        int fp, en, wantfp, wanten;
+        memcpy(&x, &rows_hypotf[i].x, 4);
+        memcpy(&y, &rows_hypotf[i].y, 4);
+        errno = 0; feclearexcept(FE_ALL_EXCEPT);
+        r = _hypotf(x, y);
+        fp = (int)fetestexcept(FE_ALL_EXCEPT);
+        en = errno;
+        memcpy(&rb, &r, 4);
+#ifdef _M_IX86
+        want = rows_hypotf[i].r32; wantfp = rows_hypotf[i].fp32; wanten = rows_hypotf[i].en32;
+#else
+        want = rows_hypotf[i].r64; wantfp = rows_hypotf[i].fp64; wanten = rows_hypotf[i].en64;
+#endif
+        ok(rb == want && fp == wantfp && en == wanten,
+           "fpflags hypotf row %d: bits %x want %x fp %x want %x errno %d want %d\n",
+           (int)i, rb, want, fp, wantfp, en, wanten);
     }
 }

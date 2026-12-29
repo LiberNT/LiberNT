@@ -8,6 +8,8 @@
 #ifndef _CMAPI_H_
 #define _CMAPI_H_
 
+#include <devpkey.h>
+
 #define CMAPI_DEVICE_NAME L"\\Device\\DeviceApi\\CMApi"
 #define CMAPI_USER_DEVICE_NAME L"\\\\?\\GLOBALROOT\\Device\\DeviceApi\\CMApi"
 
@@ -33,5 +35,31 @@ typedef struct _CMAPI_DEVICE_STATUS
     ULONG Status;
     ULONG Problem;
 } CMAPI_DEVICE_STATUS, *PCMAPI_DEVICE_STATUS;
+
+#define IOCTL_CMAPI_GET_DEVICE_PROPERTY CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_READ_ACCESS)
+
+typedef struct _CMAPI_PROPERTY_REQUEST
+{
+    DEVPROPKEY Key;
+    WCHAR Instance[CMAPI_MAX_DEVICE_ID_CHARS];
+} CMAPI_PROPERTY_REQUEST, *PCMAPI_PROPERTY_REQUEST;
+
+typedef struct _CMAPI_PROPERTY_RESULT
+{
+    DEVPROPTYPE Type;
+    ULONG Size;
+} CMAPI_PROPERTY_RESULT, *PCMAPI_PROPERTY_RESULT;
+
+static __inline BOOLEAN
+CmApiIsLiveProperty(const DEVPROPKEY *Key)
+{
+    return IsEqualDevPropKey(*Key, DEVPKEY_Device_Stack) ||
+           IsEqualDevPropKey(*Key, DEVPKEY_Device_IsPresent) ||
+           IsEqualDevPropKey(*Key, DEVPKEY_Device_HasProblem) ||
+           IsEqualDevPropKey(*Key, DEVPKEY_Device_ProblemStatus) ||
+           IsEqualDevPropKey(*Key, DEVPKEY_Device_IsRebootRequired) ||
+           IsEqualDevPropKey(*Key, DEVPKEY_Device_Reported) ||
+           IsEqualDevPropKey(*Key, DEVPKEY_Device_Numa_Node);
+}
 
 #endif /* _CMAPI_H_ */

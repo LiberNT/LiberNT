@@ -28,6 +28,11 @@ target_compile_options(acpica_forward_connection PRIVATE -std=gnu11 -g -Wall -Wn
 target_link_libraries(acpica_forward_connection PRIVATE acpica_hostosl)
 add_test(NAME acpica.forward_connection COMMAND acpica_forward_connection)
 
+add_executable(acpica_class_code t_class_code.c)
+target_compile_options(acpica_class_code PRIVATE -std=gnu11 -g -Wall -Wno-unused-parameter)
+target_link_libraries(acpica_class_code PRIVATE acpica_hostosl)
+add_test(NAME acpica.class_code COMMAND acpica_class_code)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpio_events_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/gpioevent.c
     FROM "#define ACPI_GPIO_EVENT_TAG")
 add_executable(acpica_gpio_events t_gpio_events.c ${CMAKE_CURRENT_BINARY_DIR}/gpio_events_code.h)
@@ -70,3 +75,10 @@ add_executable(acpi_wake_remove t_wake_remove.c ${CMAKE_CURRENT_BINARY_DIR}/wake
 target_compile_options(acpi_wake_remove PRIVATE -std=gnu11 -g -Wall -Wno-unused-parameter -Wno-unused-function -Wno-multichar)
 target_include_directories(acpi_wake_remove PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME acpi.wake_remove COMMAND acpi_wake_remove)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/global_lock_code.h SOURCE ${ACPICA_DIR}/events/evglock.c
+    FUNCTIONS AcpiEvInitGlobalLockHandler AcpiEvRemoveGlobalLockHandler)
+add_executable(acpica_global_lock_early_sci t_global_lock_early_sci.c ${CMAKE_CURRENT_BINARY_DIR}/global_lock_code.h)
+target_compile_options(acpica_global_lock_early_sci PRIVATE -std=gnu11 -g -Wall -Werror -Wno-unused-function)
+target_include_directories(acpica_global_lock_early_sci PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME acpica.global_lock_early_sci COMMAND acpica_global_lock_early_sci)

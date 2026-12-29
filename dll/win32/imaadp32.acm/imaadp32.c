@@ -753,9 +753,15 @@ static	LRESULT	ADPCM_StreamOpen(PACMDRVSTREAMINSTANCE adsi)
          * 4-sample packet pattern
          * we also check that the block alignment is bigger than the expected size
          */
+#ifdef __LIBERNT__
+        if (nspb == 1 || ((nspb - 1) & 7) != 0) goto theEnd;
+        if ((((nspb - 1) / 2) + 4) * adsi->pwfxSrc->nChannels != adsi->pwfxSrc->nBlockAlign)
+            goto theEnd;
+#else
         if (((nspb - 1) & 3) != 0) goto theEnd;
         if ((((nspb - 1) / 2) + 4) * adsi->pwfxSrc->nChannels < adsi->pwfxSrc->nBlockAlign)
             goto theEnd;
+#endif
 
         /* adpcm decoding... */
         if (adsi->pwfxDst->wBitsPerSample == 16 && adsi->pwfxDst->nChannels == 2)
@@ -783,9 +789,15 @@ static	LRESULT	ADPCM_StreamOpen(PACMDRVSTREAMINSTANCE adsi)
          * 4-sample packet pattern
          * we also check that the block alignment is bigger than the expected size
          */
+#ifdef __LIBERNT__
+        if (nspb == 1 || ((nspb - 1) & 7) != 0) goto theEnd;
+        if ((((nspb - 1) / 2) + 4) * adsi->pwfxDst->nChannels != adsi->pwfxDst->nBlockAlign)
+            goto theEnd;
+#else
         if (((nspb - 1) & 3) != 0) goto theEnd;
         if ((((nspb - 1) / 2) + 4) * adsi->pwfxDst->nChannels < adsi->pwfxDst->nBlockAlign)
             goto theEnd;
+#endif
 
 	/* adpcm coding... */
 	if (adsi->pwfxSrc->wBitsPerSample == 16 && adsi->pwfxSrc->nChannels == 2)

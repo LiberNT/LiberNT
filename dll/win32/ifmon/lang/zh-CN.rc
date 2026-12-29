@@ -214,49 +214,223 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_HLP_IPV6_ADD                  "Adds a configuration entry to a table.\n"
-    IDS_HLP_IPV6_ADD_ADDRESS          "Adds an IPv6 address on an interface.\n"
-    IDS_HLP_IPV6_ADD_ADDRESS_EX       "\nUsage: %1!s! [interface=]<string> [address=]<IPv6 address>[/<integer>]\n             [[validlifetime=]<integer>|infinite] [[preferredlifetime=]<integer>|infinite]\n\nParameters:\n\n      Tag               Value\n      interface         Interface name or index.\n      address           IPv6 address to add, optionally followed by the\n                        subnet prefix length (default 64).\n      validlifetime     Lifetime over which the address is valid.\n      preferredlifetime Lifetime over which the address is preferred.\n\nExamples:\n\n      %1!s! ""Ethernet"" 2001:db8:1234::5/64\n"
-    IDS_HLP_IPV6_ADD_DNSSERVERS       "Adds a static DNS server address.\n"
-    IDS_HLP_IPV6_ADD_DNSSERVERS_EX    "\nUsage: %1!s! [interface=]<string> [address=]<IPv6 address> [[index=]<integer>]\n\nParameters:\n\n      Tag            Value\n      interface      Interface name or index.\n      address        IPv6 address of the DNS server.\n      index          Position of the server in the list.\n\nExamples:\n\n      %1!s! ""Ethernet"" 2001:db8:1234::1\n"
-    IDS_HLP_IPV6_ADD_ROUTE            "Adds a route on an interface.\n"
-    IDS_HLP_IPV6_ADD_ROUTE_EX         "\nUsage: %1!s! [prefix=]<IPv6 address>/<integer> [interface=]<string>\n             [[nexthop=]<IPv6 address>] [[metric=]<integer>]\n\nParameters:\n\n      Tag            Value\n      prefix         Prefix for which to add a route.\n      interface      Interface name or index.\n      nexthop        Gateway address, if the prefix is not on-link.\n      metric         Route metric.\n\nExamples:\n\n      %1!s! ::/0 ""Ethernet"" fe80::1\n"
-    IDS_HLP_IPV6_DELETE               "Deletes a configuration entry from a table.\n"
-    IDS_HLP_IPV6_DELETE_ADDRESS       "Deletes an IPv6 address from an interface.\n"
-    IDS_HLP_IPV6_DELETE_ADDRESS_EX    "\nUsage: %1!s! [interface=]<string> [address=]<IPv6 address>\n\nParameters:\n\n      Tag            Value\n      interface      Interface name or index.\n      address        IPv6 address to delete.\n\nExamples:\n\n      %1!s! ""Ethernet"" 2001:db8:1234::5\n"
-    IDS_HLP_IPV6_DELETE_DNSSERVERS    "Deletes a static DNS server address.\n"
-    IDS_HLP_IPV6_DELETE_DNSSERVERS_EX "\nUsage: %1!s! [interface=]<string> [address=]<IPv6 address>|all\n\nParameters:\n\n      Tag            Value\n      interface      Interface name or index.\n      address        IPv6 address of the DNS server, or all.\n\nExamples:\n\n      %1!s! ""Ethernet"" all\n"
-    IDS_HLP_IPV6_DELETE_ROUTE         "Deletes a route.\n"
-    IDS_HLP_IPV6_DELETE_ROUTE_EX      "\nUsage: %1!s! [prefix=]<IPv6 address>/<integer> [interface=]<string> [[nexthop=]<IPv6 address>]\n\nParameters:\n\n      Tag            Value\n      prefix         Prefix of the route to delete.\n      interface      Interface name or index.\n      nexthop        Gateway address of the route.\n\nExamples:\n\n      %1!s! ::/0 ""Ethernet"" fe80::1\n"
-    IDS_HLP_IPV6_SHOW                 "Displays information.\n"
-    IDS_HLP_IPV6_SHOW_ADDRESSES       "Shows IPv6 addresses.\n"
-    IDS_HLP_IPV6_SHOW_ADDRESSES_EX    "\nUsage: %1!s! [[interface=]<string>]\n\nParameters:\n\n      Tag            Value\n      interface      Interface name or index.\n\nRemarks: Displays the IPv6 addresses of one or all interfaces.\n"
-    IDS_HLP_IPV6_SHOW_DNSSERVERS      "Displays the DNS server addresses.\n"
-    IDS_HLP_IPV6_SHOW_DNSSERVERS_EX   "\nUsage: %1!s! [[name=]<string>]\n"
-    IDS_HLP_IPV6_SHOW_INTERFACES      "Shows interface parameters.\n"
-    IDS_HLP_IPV6_SHOW_INTERFACES_EX   "\nUsage: %1!s!\n"
-    IDS_HLP_IPV6_SHOW_NEIGHBORS       "Shows neighbor cache entries.\n"
-    IDS_HLP_IPV6_SHOW_NEIGHBORS_EX    "\nUsage: %1!s!\n"
-    IDS_HLP_IPV6_SHOW_PREFIXPOLICIES  "Shows prefix policy entries.\n"
-    IDS_HLP_IPV6_SHOW_PREFIXPOLICIES_EX "\nUsage: %1!s!\n"
-    IDS_HLP_IPV6_ADD_NEIGHBORS        "Adds a neighbor address.\n"
-    IDS_HLP_IPV6_ADD_NEIGHBORS_EX     "\nUsage: %1!s! [interface=]<string> [address=]<IPv6 address>\n             [neighbor=]<string> [[store=]active|persistent]\n\nParameters:\n\n      Tag            Value\n      interface      Interface name or index.\n      address        IPv6 address of the neighbor.\n      neighbor       Link-layer address of the neighbor.\n      store          active: addition only lasts until next boot.\n                     persistent: addition is persistent. This is the default.\n\nExamples:\n\n      %1!s! ""Ethernet"" fe80::77 02-00-00-00-00-77\n"
-    IDS_HLP_IPV6_DELETE_NEIGHBORS     "Deletes entries from the neighbor cache.\n"
-    IDS_HLP_IPV6_DELETE_NEIGHBORS_EX  "\nUsage: %1!s! [interface=]<string> [[address=]<IPv6 address>] [[store=]active|persistent]\n\nParameters:\n\n      Tag            Value\n      interface      Interface name or index.\n      address        IPv6 address of the neighbor. All entries are deleted if omitted.\n      store          active: deletion only lasts until next boot.\n                     persistent: deletion is persistent. This is the default.\n\nExamples:\n\n      %1!s! ""Ethernet"" fe80::77\n"
-    IDS_HLP_IPV6_SET                  "Sets configuration information.\n"
-    IDS_HLP_IPV6_SET_INTERFACE        "Modifies interface configuration parameters.\n"
-    IDS_HLP_IPV6_SET_INTERFACE_EX     "\nUsage: %1!s! [interface=]<string> [[metric=]<integer>] [[mtu=]<integer>]\n             [[siteprefixlength=]<integer>] [[routerdiscovery=]enabled|disabled|dhcp]\n             [[dadtransmits=]<integer>] [[basereachabletime=]<integer>]\n             [[retransmittime=]<integer>] [[forwarding=]enabled|disabled]\n             [[advertise=]enabled|disabled] [[managedaddress=]enabled|disabled]\n             [[otherstateful=]enabled|disabled] [[weakhostsend=]enabled|disabled]\n             [[weakhostreceive=]enabled|disabled] [[ignoredefaultroutes=]enabled|disabled]\n             [[advertisedefaultroute=]enabled|disabled] [[store=]active|persistent]\n\nParameters:\n\n      Tag                Value\n      interface          Interface name or index.\n      metric             Interface metric.\n      mtu                MTU of the interface.\n      siteprefixlength   Global prefix length of the site.\n      routerdiscovery    Router discovery behavior.\n      dadtransmits       Number of duplicate address detection transmits.\n      basereachabletime  Base reachable time, in milliseconds.\n      retransmittime     Retransmission interval, in milliseconds.\n      forwarding         Whether packets arriving here can be forwarded.\n      advertise          Whether router advertisements are sent.\n      managedaddress     Managed address configuration flag to advertise.\n      otherstateful      Other stateful configuration flag to advertise.\n      weakhostsend       Whether weak host sends are allowed.\n      weakhostreceive    Whether weak host receives are allowed.\n      ignoredefaultroutes Whether default routes on this interface are ignored.\n      advertisedefaultroute Whether a default route is advertised.\n      store              active: set only lasts until next boot.\n                         persistent: set is persistent. This is the default.\n\nExamples:\n\n      %1!s! ""Ethernet"" metric=20\n"
-    IDS_HLP_IPV6_SHOW_ROUTE           "Shows route table entries.\n"
-    IDS_HLP_IPV6_SHOW_ROUTE_EX        "\nUsage: %1!s!\n"
-    IDS_IPV6_ADDRESS_HEADER  "\nInterface %1!lu!: %2!s!\n\nAddr Type  DAD State   Valid Life Pref. Life Address\n---------  ----------- ---------- ---------- ------------------------\n"
-    IDS_IPV6_ROUTE_HEADER    "\nPublish  Type      Met  Prefix                    Idx  Gateway/Interface Name\n-------  --------  ---  ------------------------  ---  ------------------------\n"
-    IDS_IPV6_INTERFACE_HEADER "\nIdx     Met         MTU          State                Name\n---  ----------  ----------  ------------  ---------------------------\n"
-    IDS_IPV6_NEIGHBOR_HEADER "\nInterface %1!lu!: %2!s!\n\n\nInternet Address                              Physical Address   Type\n--------------------------------------------  -----------------  -----------\n"
-    IDS_IPV6_DNS_HEADER      "\nConfiguration for interface ""%1!s!""\n"
-    IDS_IPV6_DNS_DHCP        "    DNS servers configured through DHCP:  %1!s!\n"
-    IDS_IPV6_DNS_STATIC      "    Statically Configured DNS Servers:    %1!s!\n"
+    IDS_HLP_IPV6_ADD                  "将配置项添加到表中。\n"
+    IDS_HLP_IPV6_ADD_ADDRESS          "在接口上添加 IPv6 地址。\n"
+    IDS_HLP_IPV6_ADD_ADDRESS_EX       "\n\
+用法：%1!s! [interface=]<字符串> [address=]<IPv6 地址>[/<整数>]\n\
+             [[validlifetime=]<整数>|infinite] [[preferredlifetime=]<整数>|infinite]\n\
+\n\
+参数：\n\
+\n\
+      标记              值\n\
+      interface         接口名称或索引。\n\
+      address           要添加的 IPv6 地址，后面可选择性地跟上\n\
+                        子网前缀长度（默认为 64）。\n\
+      validlifetime     地址有效的生存期。\n\
+      preferredlifetime 地址作为首选地址的生存期。\n\
+\n\
+示例：\n\
+\n\
+      %1!s! ""Ethernet"" 2001:db8:1234::5/64\n"
+    IDS_HLP_IPV6_ADD_DNSSERVERS       "添加静态 DNS 服务器地址。\n"
+    IDS_HLP_IPV6_ADD_DNSSERVERS_EX    "\n\
+用法：%1!s! [interface=]<字符串> [address=]<IPv6 地址> [[index=]<整数>]\n\
+\n\
+参数：\n\
+\n\
+      标记           值\n\
+      interface      接口名称或索引。\n\
+      address        DNS 服务器的 IPv6 地址。\n\
+      index          服务器在列表中的位置。\n\
+\n\
+示例：\n\
+\n\
+      %1!s! ""Ethernet"" 2001:db8:1234::1\n"
+    IDS_HLP_IPV6_ADD_ROUTE            "在接口上添加路由。\n"
+    IDS_HLP_IPV6_ADD_ROUTE_EX         "\n\
+用法：%1!s! [prefix=]<IPv6 地址>/<整数> [interface=]<字符串>\n\
+             [[nexthop=]<IPv6 地址>] [[metric=]<整数>]\n\
+\n\
+参数：\n\
+\n\
+      标记           值\n\
+      prefix         要添加路由的前缀。\n\
+      interface      接口名称或索引。\n\
+      nexthop        网关地址（如果前缀不在链路上）。\n\
+      metric         路由跃点数。\n\
+\n\
+示例：\n\
+\n\
+      %1!s! ::/0 ""Ethernet"" fe80::1\n"
+    IDS_HLP_IPV6_DELETE               "从表中删除配置项。\n"
+    IDS_HLP_IPV6_DELETE_ADDRESS       "从接口中删除 IPv6 地址。\n"
+    IDS_HLP_IPV6_DELETE_ADDRESS_EX    "\n用法：%1!s! [interface=]<字符串> [address=]<IPv6 地址>\n\n参数：\n\n      标记           值\n      interface      接口名称或索引。\n      address        要删除的 IPv6 地址。\n\n示例：\n\n      %1!s! ""Ethernet"" 2001:db8:1234::5\n"
+    IDS_HLP_IPV6_DELETE_DNSSERVERS    "删除静态 DNS 服务器地址。\n"
+    IDS_HLP_IPV6_DELETE_DNSSERVERS_EX "\n用法：%1!s! [interface=]<字符串> [address=]<IPv6 地址>|all\n\n参数：\n\n      标记           值\n      interface      接口名称或索引。\n      address        DNS 服务器的 IPv6 地址，或 all。\n\n示例：\n\n      %1!s! ""Ethernet"" all\n"
+    IDS_HLP_IPV6_DELETE_ROUTE         "删除路由。\n"
+    IDS_HLP_IPV6_DELETE_ROUTE_EX      "\n\
+用法：%1!s! [prefix=]<IPv6 地址>/<整数> [interface=]<字符串> [[nexthop=]<IPv6 地址>]\n\
+\n\
+参数：\n\
+\n\
+      标记           值\n\
+      prefix         要删除的路由的前缀。\n\
+      interface      接口名称或索引。\n\
+      nexthop        路由的网关地址。\n\
+\n\
+示例：\n\
+\n\
+      %1!s! ::/0 ""Ethernet"" fe80::1\n"
+    IDS_HLP_IPV6_SHOW                 "显示信息。\n"
+    IDS_HLP_IPV6_SHOW_ADDRESSES       "显示 IPv6 地址。\n"
+    IDS_HLP_IPV6_SHOW_ADDRESSES_EX    "\n用法：%1!s! [[interface=]<字符串>]\n\n参数：\n\n      标记           值\n      interface      接口名称或索引。\n\n备注：显示一个或所有接口的 IPv6 地址。\n"
+    IDS_HLP_IPV6_SHOW_DNSSERVERS      "显示 DNS 服务器地址。\n"
+    IDS_HLP_IPV6_SHOW_DNSSERVERS_EX   "\n用法：%1!s! [[name=]<字符串>]\n"
+    IDS_HLP_IPV6_SHOW_INTERFACES      "显示接口参数。\n"
+    IDS_HLP_IPV6_SHOW_INTERFACES_EX   "\n用法：%1!s!\n"
+    IDS_HLP_IPV6_SHOW_NEIGHBORS       "显示邻居缓存项。\n"
+    IDS_HLP_IPV6_SHOW_NEIGHBORS_EX    "\n用法：%1!s!\n"
+    IDS_HLP_IPV6_SHOW_PREFIXPOLICIES  "显示前缀策略项。\n"
+    IDS_HLP_IPV6_SHOW_PREFIXPOLICIES_EX "\n用法：%1!s!\n"
+    IDS_HLP_IPV6_ADD_NEIGHBORS        "添加邻居地址。\n"
+    IDS_HLP_IPV6_ADD_NEIGHBORS_EX     "\n\
+用法：%1!s! [interface=]<字符串> [address=]<IPv6 地址>\n\
+             [neighbor=]<字符串> [[store=]active|persistent]\n\
+\n\
+参数：\n\
+\n\
+      标记           值\n\
+      interface      接口名称或索引。\n\
+      address        邻居的 IPv6 地址。\n\
+      neighbor       邻居的链路层地址。\n\
+      store          active：添加操作仅持续到下次启动。\n\
+                     persistent：添加操作永久保留。这是默认设置。\n\
+\n\
+示例：\n\
+\n\
+      %1!s! ""Ethernet"" fe80::77 02-00-00-00-00-77\n"
+    IDS_HLP_IPV6_DELETE_NEIGHBORS     "从邻居缓存中删除条目。\n"
+    IDS_HLP_IPV6_DELETE_NEIGHBORS_EX  "\n\
+用法：%1!s! [interface=]<字符串> [[address=]<IPv6 地址>] [[store=]active|persistent]\n\
+\n\
+参数：\n\
+\n\
+      标记           值\n\
+      interface      接口名称或索引。\n\
+      address        邻居的 IPv6 地址。如果省略，则删除所有条目。\n\
+      store          active：删除操作仅持续到下次启动。\n\
+                     persistent：永久删除。这是默认值。\n\
+\n\
+示例：\n\
+\n\
+      %1!s! ""Ethernet"" fe80::77\n"
+    IDS_HLP_IPV6_SET                  "设置配置信息。\n"
+    IDS_HLP_IPV6_SET_INTERFACE        "修改接口配置参数。\n"
+    IDS_HLP_IPV6_SET_INTERFACE_EX     "\n\
+用法：%1!s! [interface=]<字符串> [[metric=]<整数>] [[mtu=]<整数>]\n\
+             [[siteprefixlength=]<整数>] [[routerdiscovery=]enabled|disabled|dhcp]\n\
+             [[dadtransmits=]<整数>] [[basereachabletime=]<整数>]\n\
+             [[retransmittime=]<整数>] [[forwarding=]enabled|disabled]\n\
+             [[advertise=]enabled|disabled] [[managedaddress=]enabled|disabled]\n\
+             [[otherstateful=]enabled|disabled] [[weakhostsend=]enabled|disabled]\n\
+             [[weakhostreceive=]enabled|disabled] [[ignoredefaultroutes=]enabled|disabled]\n\
+             [[advertisedefaultroute=]enabled|disabled] [[store=]active|persistent]\n\
+\n\
+参数：\n\
+\n\
+      标记               值\n\
+      interface          接口名称或索引。\n\
+      metric             接口跃点数。\n\
+      mtu                接口的 MTU。\n\
+      siteprefixlength   站点的全局前缀长度。\n\
+      routerdiscovery    路由器发现行为。\n\
+      dadtransmits       重复地址检测传输次数。\n\
+      basereachabletime  基本可达时间，以毫秒为单位。\n\
+      retransmittime     重传间隔，以毫秒为单位。\n\
+      forwarding         是否可以转发到达此处的数据包。\n\
+      advertise          是否发送路由器通告。\n\
+      managedaddress     要通告的托管地址配置标志。\n\
+      otherstateful      要通告的其他有状态配置标志。\n\
+      weakhostsend       是否允许弱主机发送。\n\
+      weakhostreceive    是否允许弱主机接收。\n\
+      ignoredefaultroutes 是否忽略此接口上的默认路由。\n\
+      advertisedefaultroute 是否通告默认路由。\n\
+      store              active: 设置仅持续到下次启动。\n\
+                         persistent: 永久保存设置。这是默认值。\n\
+\n\
+示例：\n\
+\n\
+      %1!s! ""Ethernet"" metric=20\n"
+    IDS_HLP_IPV6_SHOW_ROUTE           "显示路由表项。\n"
+    IDS_HLP_IPV6_SHOW_ROUTE_EX        "\n用法：%1!s!\n"
+    IDS_IPV6_ADDRESS_HEADER  "\n接口 %1!lu!: %2!s!\n\n地址类型   DAD 状态    有效寿命   首选寿命   地址\n---------  ----------- ---------- ---------- ------------------------\n"
+    IDS_IPV6_ROUTE_HEADER    "\n发布     类型      跃点数  前缀                      索引  网关/接口名称\n-------  --------  ------  ------------------------  ----  ------------------------\n"
+    IDS_IPV6_INTERFACE_HEADER "\nIdx     Met         MTU          状态                 名称\n---  ----------  ----------  ------------  ---------------------------\n"
+    IDS_IPV6_NEIGHBOR_HEADER "\n接口 %1!lu!: %2!s!\n\n\nInternet 地址                                 物理地址           类型\n--------------------------------------------  -----------------  -----------\n"
+    IDS_IPV6_DNS_HEADER      "\n接口 ""%1!s!"" 的配置\n"
+    IDS_IPV6_DNS_DHCP        "    通过 DHCP 配置的 DNS 服务器:          %1!s!\n"
+    IDS_IPV6_DNS_STATIC      "    静态配置的 DNS 服务器:                %1!s!\n"
     IDS_IPV6_DNS_NEXT        "                                          %1!s!\n"
-    IDS_IPV6_DNS_SUFFIX      "    Register with which suffix:           Primary only\n"
+    IDS_IPV6_DNS_SUFFIX      "    使用哪个后缀进行注册:                 仅主要\n"
     IDS_IPV6_OK              "Ok.\n\n"
-    IDS_IPV6_POLICY_HEADER   "Querying active state...\n\nPrecedence  Label  Prefix\n----------  -----  --------------------------------\n"
+    IDS_IPV6_POLICY_HEADER   "正在查询活动状态...\n\n优先顺序    标签   前缀\n----------  -----  --------------------------------\n"
+    IDS_HLP_WLAN_SHOW "显示无线局域网信息。\n"
+    IDS_HLP_WLAN_SHOW_AUTOCONFIG "显示无线自动配置状态。\n"
+    IDS_HLP_WLAN_SHOW_AUTOCONFIG_EX "\n用法: %1!s!\n\n显示每个无线接口上是否启用了自动配置。\n"
+    IDS_HLP_WLAN_SHOW_INTERFACES "列出无线局域网接口。\n"
+    IDS_HLP_WLAN_SHOW_INTERFACES_EX "\n用法: %1!s!\n"
+    IDS_HLP_WLAN_SHOW_NETWORKS "列出可见的无线网络。\n"
+    IDS_HLP_WLAN_SHOW_NETWORKS_EX "\n用法: %1!s! [interface=<name>] [[mode=]ssid/bssid]\n\n指定 interface 可将列表限制为单个无线接口。\n指定 mode=bssid 可包含每个网络的接入点。\n"
+    IDS_HLP_WLAN_SHOW_PROFILES "列出已保存的无线局域网配置文件。\n"
+    IDS_HLP_WLAN_SHOW_PROFILES_EX "\n用法: %1!s! [interface=<name>]\n"
+    IDS_IFCTX_CONNECTED "已连接"
+    IDS_IFCTX_DEDICATED "专用"
+    IDS_IFCTX_DETAILS "\n%4!s!                                      \n   类型:                 %3!s!             \n   管理状态:             %1!s!             \n   连接状态:             %2!s!             \n\n"
+    IDS_IFCTX_DISABLED "已禁用"
+    IDS_IFCTX_DISCONNECTED "已断开连接"
+    IDS_IFCTX_DUMP_FOOTER "# 接口配置结束\n"
+    IDS_IFCTX_DUMP_HEADER "#========================\n# 接口配置\n#========================\n"
+    IDS_IFCTX_ENABLED "已启用"
+    IDS_IFCTX_HEADER "\n管理状态       状态           类型             接口名称\n-------------------------------------------------------------------------\n"
+    IDS_IFCTX_NOT_REGISTERED "具有此名称的接口尚未向路由器注册。\n\n"
+    IDS_IFCTX_SHOW "显示信息。\n"
+    IDS_IFCTX_SHOW_INTERFACE "显示接口。\n"
+    IDS_IFCTX_SHOW_INTERFACE_USAGE "\n用法: %1!s! [[name=]string]\n\n参数:\n\n      标记           值\n      name         - 要显示的接口的名称。\n\n注释: 显示每个网络接口或指定接口的类型、管理状态和连接状态。\n\n示例:\n\n       %1!s!\n       %1!s! name=""以太网""\n\n"
+    IDS_WLAN_ALL_USER_PROFILE "    所有用户配置文件      : %1!s!\n"
+    IDS_WLAN_AUTOCONFIG_DISABLED "    接口 ""%1!s!"" 上的自动配置逻辑已禁用\n"
+    IDS_WLAN_AUTOCONFIG_ENABLED "    接口 ""%1!s!"" 上的自动配置逻辑已启用\n"
+    IDS_WLAN_BSSID_CHANNEL "         信道               : %1!lu!\n"
+    IDS_WLAN_BSSID_DETAILS "         信号               : %1!lu!%%\n         无线电类型         : %2!s!\n"
+    IDS_WLAN_BSSID_ENTRY "    BSSID %1!lu!                 : %2!02x!:%3!02x!:%4!02x!:%5!02x!:%6!02x!:%7!02x!\n"
+    IDS_WLAN_BSSID_FREQUENCY "         中心频率           : %1!lu! kHz\n"
+    IDS_WLAN_CURRENT_USER_PROFILE "    当前用户配置文件      : %1!s!\n"
+    IDS_WLAN_GROUP_PROFILE "    组策略配置文件        : %1!s!\n"
+    IDS_WLAN_GROUP_PROFILES "\n组策略配置文件 (只读)\n---------------------\n"
+    IDS_WLAN_INTERFACE "\n    名称                   : %1!s!\n    描述                   : %2!s!\n    GUID                   : %3!s!\n"
+    IDS_WLAN_INTERFACE_COUNT "\n系统上的无线接口: %1!lu!\n"
+    IDS_WLAN_INVALID_ARGUMENT "'%1!s!' 不是此命令的有效参数。\n"
+    IDS_WLAN_INVALID_PARAMETERS "此命令的一个或多个参数不正确或缺失。\n"
+    IDS_WLAN_NETWORKS_INTERFACE "\n接口名称 : %1!s!\n当前有 %2!lu! 个网络可见。\n"
+    IDS_WLAN_NETWORK_ADHOC "临时"
+    IDS_WLAN_NETWORK_ENTRY "\nSSID %1!lu! : %2!s!\n    网络类型                : %3!s!\n    身份验证                : %4!s!\n    加密                    : %5!s!\n"
+    IDS_WLAN_NETWORK_INFRASTRUCTURE "基础结构"
+    IDS_WLAN_NETWORK_UNKNOWN "未知"
+    IDS_WLAN_NO_INTERFACE "系统上没有无线接口。\n"
+    IDS_WLAN_NO_PROFILES "    <无>\n"
+    IDS_WLAN_NO_SUCH_INTERFACE "系统上没有这样的无线接口。\n"
+    IDS_WLAN_PHYSICAL_ADDRESS "    物理地址               : %1!02x!:%2!02x!:%3!02x!:%4!02x!:%5!02x!:%6!02x!\n"
+    IDS_WLAN_PROFILES_ON_INTERFACE "\n接口 %1!s! 上的配置文件:\n"
+    IDS_WLAN_SERVICE_STOPPED "无线自动配置服务 (wlansvc) 未运行。\n"
+    IDS_WLAN_SETTINGS_HEADER "\n无线 LAN 设置\n-------------\n\n"
+    IDS_WLAN_STATE "    状态                   : %1!s!\n"
+    IDS_WLAN_STATE_AD_HOC "已形成临时网络"
+    IDS_WLAN_STATE_ASSOCIATING "正在关联"
+    IDS_WLAN_STATE_AUTHENTICATING "正在验证"
+    IDS_WLAN_STATE_CONNECTED "已连接"
+    IDS_WLAN_STATE_DISCONNECTED "已断开"
+    IDS_WLAN_STATE_DISCONNECTING "正在断开"
+    IDS_WLAN_STATE_DISCOVERING "正在发现"
+    IDS_WLAN_STATE_NOT_READY "未就绪"
+    IDS_WLAN_UNKNOWN_STATE "未知"
+    IDS_WLAN_USER_PROFILES "\n用户配置文件\n------------\n"
 END

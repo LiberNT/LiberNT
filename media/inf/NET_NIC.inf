@@ -39,6 +39,7 @@ DisplayClassName = "Network Adapters"
 
 [Strings.0404]
 DisplayClassName = "網路配接器"
+ReactOS = "LiberNT 專案"
 
 [Strings.0405]
 DisplayClassName = "Síťové adaptéry"
@@ -84,6 +85,7 @@ DisplayClassName = "Tinklo adapteriai"
 
 [Strings.0804]
 DisplayClassName = "网络适配器"
+ReactOS = "LiberNT 项目"
 
 [Strings.0816]
 DisplayClassName = "Adaptadores de rede"

@@ -1115,6 +1115,11 @@ BOOLEAN
 CmpIsHardwareTree(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb);
 
+ULONG
+NTAPI
+CmpGetNameLength(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb);
+
 PUNICODE_STRING
 NTAPI
 CmpConstructName(

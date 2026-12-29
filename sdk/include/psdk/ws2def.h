@@ -192,6 +192,8 @@ typedef USHORT ADDRESS_FAMILY;
 #define SIO_RESERVED_2                      _WSAIOW(IOC_WS2,33)
 #endif
 
+#define SIO_GET_MULTIPLE_EXTENSION_FUNCTION_POINTER _WSAIORW(IOC_WS2,36)
+
 #define IPPROTO_IP                          0
 
 #define IPPORT_TCPMUX           1

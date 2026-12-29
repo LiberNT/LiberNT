@@ -3427,7 +3427,9 @@ static const PCSTR LxNetSysctlPaths[LX_NET_SYSCTL_COUNT] =
     "net/core/somaxconn",
     "net/ipv4/conf/all/tag",
     "net/ipv4/conf/default/tag",
-    "net/ipv4/conf/lo/tag"
+    "net/ipv4/conf/lo/tag",
+    "net/mptcp/pm_type",
+    "net/mptcp/path_manager"
 };
 
 static
@@ -3534,6 +3536,9 @@ static const LX_TABLE_ENTRY LxProcSysTable[] =
     { "net/ipv4/conf/all/tag", 0644, NULL, LxGenNetSysctl, LxWriteNetSysctl },
     { "net/ipv4/conf/default/tag", 0644, NULL, LxGenNetSysctl, LxWriteNetSysctl },
     { "net/ipv4/conf/lo/tag", 0644, NULL, LxGenNetSysctl, LxWriteNetSysctl },
+    { "net/mptcp/available_path_managers", 0444, "kernel userspace\n", NULL, NULL },
+    { "net/mptcp/path_manager", 0644, NULL, LxGenNetSysctl, LxWriteNetSysctl },
+    { "net/mptcp/pm_type", 0644, NULL, LxGenNetSysctl, LxWriteNetSysctl },
     { "net/unix/max_dgram_qlen", 0644, "512\n", NULL, LxWriteAccept },
     { "user/max_user_namespaces", 0644, NULL, LxGenMaxUserNamespaces, LxWriteMaxUserNamespaces },
     { "vm/compact_memory", 0200, "", NULL, LxWriteAccept },
@@ -3555,8 +3560,19 @@ LxGenNetSysctl(
 {
     LONG Index = LxNetSysctlIndex(LxProcSysTable[Synth->Index].Path);
 
-    if (Index >= 0)
-        LxTextPrintf(Text, "%ld\n", LxProcessNs(Self, LxNsNet)->Net.Sysctl[Index]);
+    PLX_NS Ns = LxProcessNs(Self, LxNsNet);
+
+    if (Index == LxNetPathManager || Index == LxNetPmType)
+    {
+        LONG Userspace = ReadAcquire(&Ns->Net.Sysctl[LxNetPmType]);
+
+        if (Index == LxNetPathManager)
+            LxTextPrintf(Text, "%s\n", Userspace ? "userspace" : "kernel");
+        else
+            LxTextPrintf(Text, "%ld\n", Userspace);
+    }
+    else if (Index >= 0)
+        LxTextPrintf(Text, "%ld\n", Ns->Net.Sysctl[Index]);
 }
 
 static
@@ -3581,6 +3597,28 @@ LxWriteNetSysctl(
         return -LX_EINVAL;
     RtlCopyMemory(Buffer, Data, Length);
     Buffer[Length] = '\0';
+    if (Index == LxNetPathManager || Index == LxNetPmType)
+    {
+        PLX_NS Ns = LxProcessNs(Current->Process, LxNsNet);
+
+        if (!LxNsCapable(Current->Process, LxNsOwner(Ns), LX_CAP_NET_ADMIN))
+            return -LX_EPERM;
+        if (Index == LxNetPathManager)
+        {
+            if (Buffer[Length - 1] == '\n')
+                Buffer[--Length] = '\0';
+            if (Length == 9 && RtlEqualMemory(Buffer, "userspace", 9))
+                Value = 1;
+            else if (Length == 6 && RtlEqualMemory(Buffer, "kernel", 6))
+                Value = 0;
+            else
+                return -LX_EINVAL;
+        }
+        else if (LxParseWriteNumber(Buffer, &Value) || Value < 0 || Value > 1)
+            return -LX_EINVAL;
+        WriteRelease(&Ns->Net.Sysctl[LxNetPmType], (LONG)Value);
+        return 0;
+    }
     Error = LxParseWriteNumber(Buffer, &Value);
     if (Error != 0)
         return Error;
