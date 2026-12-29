@@ -112,6 +112,8 @@ WinUsbSystemDone(
     IoReleaseRemoveLock(&Device->RemoveLock, Irp);
 }
 
+static IO_WORKITEM_ROUTINE WinUsbChangePower;
+
 static
 NTSTATUS
 NTAPI
@@ -128,12 +130,15 @@ WinUsbSystemPassed(
     ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
     State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
     Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, WinUsbSystemDone, Irp, NULL);
-    if (Status != STATUS_PENDING)
+    if (Status == STATUS_INSUFFICIENT_RESOURCES && State.DeviceState == PowerDeviceD3)
+    {
+        PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
+        IoQueueWorkItem(Device->PowerWork, WinUsbChangePower, CriticalWorkQueue, Irp);
+    }
+    else if (Status != STATUS_PENDING)
         WinUsbSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
-
-static IO_WORKITEM_ROUTINE WinUsbChangePower;
 
 static
 NTSTATUS
@@ -165,10 +170,14 @@ WinUsbChangePower(
 {
     PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
     PIRP Irp = Context;
-    POWER_STATE State = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State = Stack->Parameters.Power.State;
+    BOOLEAN System = Stack->Parameters.Power.Type == SystemPowerState;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    if (State.DeviceState != PowerDeviceD0)
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(!System || State.SystemState != PowerSystemWorking);
+    if (System || State.DeviceState != PowerDeviceD0)
     {
         if (!Device->Suspended)
         {
@@ -178,6 +187,13 @@ WinUsbChangePower(
             KeReleaseSpinLock(&Device->Lock, Irql);
             ExWaitForRundownProtectionRelease(&Device->IoRundown);
             ExRundownCompleted(&Device->IoRundown);
+        }
+        /* Without a D3 IRP, suspend locally. The bus already saw the system IRP. */
+        if (System)
+        {
+            State.DeviceState = PowerDeviceD3;
+            WinUsbSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+            return;
         }
         PoSetPowerState(DeviceObject, DevicePowerState, State);
         PoCallDriver(Device->Lower, Irp);
