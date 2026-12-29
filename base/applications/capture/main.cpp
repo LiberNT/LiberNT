@@ -6,6 +6,7 @@
  */
 
 #include "app.h"
+#include "command.h"
 #include "studio.h"
 
 #include <commctrl.h>
@@ -165,17 +166,14 @@ void App::Shoot(const Bitmap *frozen)
     RECT screen = ScreenArea(), area = m_Target.Area;
     bool good;
 
-    if (m_Target.From == Source::Window)
-        area = FrameOf(m_Target.Window);
-    good = picture.Resize(area.right - area.left, area.bottom - area.top) && picture.Data != NULL;
-    if (good && frozen)
+    if (!frozen)
+        good = Capture::Shoot(m_Target, picture);
+    else if ((good = picture.Resize(area.right - area.left, area.bottom - area.top) && picture.Data))
     {
         for (int y = 0; y < picture.Height; y++)
             CopyMemory(picture.Row(y), frozen->Row(y + area.top - screen.top) + area.left - screen.left,
                        (size_t)picture.Width * sizeof(Pixel));
     }
-    else if (good)
-        good = Grab(m_Target, picture);
     if (good)
     {
         for (size_t i = 0; i < (size_t)picture.Width * (size_t)picture.Height; i++)
@@ -289,6 +287,8 @@ void App::Command(const wchar_t *command)
         else
             Begin(true, NULL, false);
     }
+    else if (!lstrcmpiW(command, L"/stop"))
+        StopRecording();
     else if (!lstrcmpiW(command, L"/region"))
     {
         Source from = Options.From;
@@ -319,35 +319,43 @@ void App::Command(const wchar_t *command)
         OpenStudio();
 }
 
-void App::Menu(HWND window, const RECT &place)
+void App::Menu(HWND window, const Box &place, bool quality)
 {
     static const DWORD rates[] = { 15, 30, 60 }, qualities[] = { 10, 40, 66, 100 }, delays[] = { 0, 3, 5, 10 };
-    HMENU menu = CreatePopupMenu(), rate = CreatePopupMenu(), quality = CreatePopupMenu(), delay = CreatePopupMenu();
+    HMENU menu = CreatePopupMenu(), delay;
+    RECT at = { place.Left, place.Top, place.Right, place.Bottom };
     wchar_t text[64];
     int chosen;
 
-    for (int i = 0; i < 3; i++)
+    MapWindowPoints(window, NULL, (POINT *)&at, 2);
+    if (quality)
     {
-        StringCchPrintfW(text, ARRAYSIZE(text), L"%u", rates[i]);
-        AppendMenuW(rate, Options.Rate == rates[i] ? MF_CHECKED : 0, (UINT_PTR)(100 + i), text);
+        for (int i = 0; i < 4; i++)
+            AppendMenuW(menu, Options.Quality == qualities[i] ? MF_CHECKED : 0, (UINT_PTR)(110 + i), Str(IDS_LOW + i));
+        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        for (int i = 0; i < 3; i++)
+        {
+            StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_PER_SECOND), (int)rates[i]);
+            AppendMenuW(menu, Options.Rate == rates[i] ? MF_CHECKED : 0, (UINT_PTR)(100 + i), text);
+        }
     }
-    for (int i = 0; i < 4; i++)
-        AppendMenuW(quality, Options.Quality == qualities[i] ? MF_CHECKED : 0, (UINT_PTR)(110 + i), Str(IDS_LOW + i));
-    for (int i = 0; i < 4; i++)
+    else
     {
-        StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_SECONDS), delays[i]);
-        AppendMenuW(delay, Options.Delay == delays[i] ? MF_CHECKED : 0, (UINT_PTR)(120 + i), i ? text : Str(IDS_AT_ONCE));
+        delay = CreatePopupMenu();
+        for (int i = 0; i < 4; i++)
+        {
+            StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_SECONDS), delays[i]);
+            AppendMenuW(delay, Options.Delay == delays[i] ? MF_CHECKED : 0, (UINT_PTR)(120 + i), i ? text : Str(IDS_AT_ONCE));
+        }
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)delay, Str(IDS_START_AFTER));
+        AppendMenuW(menu, Options.Keys ? MF_CHECKED : 0, 2, Str(IDS_KEYS));
+        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(menu, 0, 3, Str(IDS_SAVE_TO));
+        if (!m_Studio)
+            AppendMenuW(menu, 0, 4, Str(IDS_OPEN_STUDIO));
     }
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)rate, Str(IDS_RATE));
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)quality, Str(IDS_QUALITY));
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)delay, Str(IDS_START_AFTER));
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(menu, Options.Clicks ? MF_CHECKED : 0, 1, Str(IDS_CLICKS));
-    AppendMenuW(menu, Options.Keys ? MF_CHECKED : 0, 2, Str(IDS_KEYS));
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(menu, 0, 3, Str(IDS_SAVE_TO));
-    AppendMenuW(menu, 0, 4, Str(IDS_OPEN_STUDIO));
-    chosen = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, place.right, place.bottom, 0, window, NULL);
+    chosen = (int)TrackPopupMenu(menu, TPM_RETURNCMD | (quality ? 0 : TPM_RIGHTALIGN), quality ? at.left : at.right, at.bottom, 0,
+                                 window, NULL);
     DestroyMenu(menu);
     if (chosen >= 100 && chosen < 103)
         Options.Rate = rates[chosen - 100];
@@ -355,8 +363,6 @@ void App::Menu(HWND window, const RECT &place)
         Options.Quality = qualities[chosen - 110];
     else if (chosen >= 120 && chosen < 124)
         Options.Delay = delays[chosen - 120];
-    else if (chosen == 1)
-        Options.Clicks = !Options.Clicks;
     else if (chosen == 2)
         Options.Keys = !Options.Keys;
     else if (chosen == 3)
@@ -439,6 +445,8 @@ int App::Run(const wchar_t *command)
         SendMessageW(other, WM_COPYDATA, 0, (LPARAM)&data);
         return 0;
     }
+    if (!lstrcmpiW(command, L"/stop"))
+        return 1;
     ZeroMemory(&info, sizeof(info));
     info.lpfnWndProc = Proc;
     info.hInstance = GetModuleHandleW(NULL);
@@ -461,6 +469,10 @@ int App::Run(const wchar_t *command)
 
 typedef int (WINAPI *PreferredMode)(int);
 
+#if DBG
+extern "C" int SelfTest();
+#endif
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 {
     INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_STANDARD_CLASSES };
@@ -469,6 +481,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     int count, result;
     wchar_t **words = CommandLineToArgvW(GetCommandLineW(), &count);
 
+#if DBG
+    int failed = SelfTest();
+    if (failed >= 0)
+        return failed;
+#endif
     if (prefer)
         prefer(2);
     InitCommonControlsEx(&controls);
@@ -476,6 +493,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     MFStartup(MF_VERSION, MFSTARTUP_FULL);
     Capture::LoadTheme();
     Capture::Options.Load();
+    result = Capture::CarryOut(count, words);
+    if (result < 0)
     {
         Capture::App app;
         Capture::Program = &app;

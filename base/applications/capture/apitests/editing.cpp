@@ -55,6 +55,9 @@ static void TestSplit()
     ok(!edit.Touched(), "The film still counts as touched\n");
     ok(edit.Redo() && edit.Redo() && edit.Redo() && !edit.Redo(), "The redo steps are wrong\n");
     CheckClips(edit, closed, 2, "Redone");
+    edit.Mark();
+    ok(edit.Undo(), "No undo after an edit that changed nothing\n");
+    CheckClips(edit, three, 3, "Undone past the empty step");
     edit.Remove(0);
     edit.Remove(1);
     edit.CloseGaps();
@@ -105,6 +108,9 @@ static void TestQuiet()
     ok(edit.Length() > 200 && edit.Length() < 230, "%d frames are left\n", edit.Length());
     ok(edit.FrameOf(150) == -1 && edit.FrameOf(80) == 80 && edit.FrameOf(212) != -1, "The wrong part was removed\n");
     ok(!edit.Quiet(peaks, 100, 4, 1), "The quiet part was found twice\n");
+    edit.Open(300, 30);
+    peaks.assign(1000, 0);
+    ok(!edit.Quiet(peaks, 100, 4, 1) && edit.Length() == 300, "Only %d frames of a silent film are left\n", edit.Length());
 }
 
 static void TestZoom()
@@ -122,10 +128,109 @@ static void TestZoom()
         ok(ZoomAt(edit.Now, frame, &x, &y) < ZoomAt(edit.Now, frame + 1, &x, &y), "The zoom does not grow at %d\n", frame);
 }
 
+static int VoiceAt(const Edit &edit, double seconds)
+{
+    VoiceList voices(1);
+    short out[2 * 2];
+    Film film;
+
+    for (int i = 0; i < SoundRate; i++)
+        voices[0].insert(voices[0].end(), 2, (short)(i / (SoundRate / 100) + 1));
+    MixSound(film, edit, voices, (LONGLONG)(seconds * SoundRate + 0.5) + 10, out, 2);
+    return out[0];
+}
+
+static void TestVoice()
+{
+    static const struct { float Speed, Volume; bool Muted, Gap; } clips[] =
+    {
+        { 1, 1, false, false }, { 1, 1, true, false }, { 1, 0, false, false }, { 1, 1, false, true }, { 2, 1, false, false },
+        { 0.5f, 1, false, false }
+    };
+
+    for (size_t i = 0; i < ARRAYSIZE(clips); i++)
+    {
+        Edit edit;
+        double start;
+
+        edit.Open(300, 30);
+        edit.Split(60);
+        edit.Now.Clips[1].Speed = clips[i].Speed;
+        edit.Now.Clips[1].Volume = clips[i].Volume;
+        edit.Now.Clips[1].Muted = clips[i].Muted;
+        edit.Now.Clips[1].Gap = clips[i].Gap;
+        edit.Now.Items.push_back(MakeItem(Kind::Voice, 90, 120));
+        edit.Now.Items[0].Sound = 0;
+        start = edit.FrameOf(90) / 30.0;
+        ok(VoiceAt(edit, start - 0.1) == 0, "Clip %d: the voice starts too early\n", (int)i);
+        ok(VoiceAt(edit, start) == 1, "Clip %d: the voice starts with %d\n", (int)i, VoiceAt(edit, start));
+        ok(VoiceAt(edit, start + 0.5) == 51, "Clip %d: after half a second it is at %d\n", (int)i, VoiceAt(edit, start + 0.5));
+        ok(VoiceAt(edit, start + 1.1) == 0, "Clip %d: the voice does not end\n", (int)i);
+        edit.Now.Items[0].Amount = 2;
+        edit.Now.Items[0].X0 = 0.25f;
+        ok(VoiceAt(edit, start) == 52, "Clip %d: twice as loud, a quarter in, it is %d\n", (int)i, VoiceAt(edit, start));
+        edit.Now.Quiet[1] = true;
+        ok(VoiceAt(edit, start) == 0, "Clip %d: the muted voice can be heard\n", (int)i);
+    }
+
+    Edit edit;
+    int first, last;
+    edit.Open(300, 30);
+    edit.Range(75, 105, &first, &last);
+    edit.Remove(first);
+    edit.CloseGaps();
+    edit.Now.Items.push_back(MakeItem(Kind::Voice, 90, 120));
+    edit.Now.Items[0].Sound = 0;
+    ok(VoiceAt(edit, 2.4) == 0 && VoiceAt(edit, 2.5) == 51 && VoiceAt(edit, 3.1) == 0, "With its start cut the voice is %d\n",
+       VoiceAt(edit, 2.5));
+    edit.Now.Items[0].End = 100;
+    ok(VoiceAt(edit, 2.5) == 0, "The voice of a closed gap can be heard\n");
+}
+
+static void TestFreeze()
+{
+    static const int want[] = { 0, 90, 90, 91, 90, 300 };
+    Edit edit;
+    int wrong = 0;
+
+    edit.Open(300, 30);
+    ok(edit.Freeze(90, 2) == 1, "The still part is not 1\n");
+    CheckClips(edit, want, 3, "Frozen");
+    ok(edit.Now.Clips[1].Still() && !edit.Now.Clips[0].Still() && edit.Now.Clips[1].Muted, "The wrong part is still\n");
+    ok(edit.Now.Clips[1].Length() == 60 && edit.Length() == 360, "It lasts %d of %d\n", edit.Now.Clips[1].Length(), edit.Length());
+    for (int frame = 90; frame < 150; frame++)
+        wrong += edit.At(frame).Source != 90 || edit.At(frame).Clip != 1;
+    ok(!wrong && edit.At(150).Source == 90 && edit.At(151).Source == 91, "%d frames of it move\n", wrong);
+    ok(edit.Split(120) == 1 && edit.Now.Clips.size() == 3, "The still part was split\n");
+    edit.Remove(0);
+    ok(edit.Freeze(10, 2) == -1, "A gap was frozen\n");
+}
+
+static void TestFade()
+{
+    Edit edit;
+
+    edit.Open(300, 30);
+    ok(edit.FadeAt(0) == 1 && edit.FadeAt(299) == 1, "The film fades without being asked\n");
+    edit.Now.Fade[0] = true;
+    ok(edit.FadeAt(0) == 0 && edit.FadeAt(15) == 0.5f && edit.FadeAt(30) == 1 && edit.FadeAt(299) == 1, "The start fades wrong\n");
+    edit.Now.Fade[1] = true;
+    ok(edit.FadeAt(150) == 1 && edit.FadeAt(284) == 0.5f && edit.FadeAt(299) == 0, "The end fades wrong, %f\n", edit.FadeAt(284));
+    edit.Now.Items.push_back(MakeItem(Kind::Voice, 0, 300));
+    edit.Now.Items[0].Sound = 0;
+    ok(VoiceAt(edit, 0.5) == 25, "The sound is %d in the middle of the fade\n", VoiceAt(edit, 0.5));
+    edit.Open(20, 30);
+    edit.Now.Fade[0] = edit.Now.Fade[1] = true;
+    ok(edit.FadeAt(0) == 0 && edit.FadeAt(10) > 0.8f && edit.FadeAt(19) == 0, "A short film reaches %f\n", edit.FadeAt(10));
+}
+
 START_TEST(Editing)
 {
     TestSplit();
     TestSpeed();
     TestQuiet();
     TestZoom();
+    TestVoice();
+    TestFreeze();
+    TestFade();
 }

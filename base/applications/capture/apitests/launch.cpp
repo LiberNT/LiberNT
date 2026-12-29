@@ -53,13 +53,7 @@ START_TEST(Launch)
     DWORD code = 1;
 
     ok(FindWindowW(L"LiberNTCaptureHost", NULL) == NULL, "Capture already runs\n");
-    if (GetFileAttributesW(L"capture.exe") != INVALID_FILE_ATTRIBUTES)
-        GetFullPathNameW(L"capture.exe", ARRAYSIZE(path), path, NULL);
-    else
-    {
-        GetSystemDirectoryW(path, ARRAYSIZE(path));
-        wcscat(path, L"\\capture.exe");
-    }
+    GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
     if (!Run(path, L"/flyout", &first))
     {
         ok(FALSE, "%ls does not start, error %lu\n", path, GetLastError());

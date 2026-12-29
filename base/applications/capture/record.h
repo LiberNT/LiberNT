@@ -56,6 +56,7 @@ RECT ScreenArea();
 RECT FrameOf(HWND window);
 std::vector<TopWindow> ListWindows();
 bool Grab(const Target &target, Bitmap &out);
+bool Shoot(const Target &target, Bitmap &out);
 
 class SoundInput
 {
@@ -99,12 +100,14 @@ public:
     Recorder();
     ~Recorder();
 
-    bool Start(const Target &target, const Settings &settings, HWND notify, UINT message);
+    bool Start(const Target &target, const Settings &settings, HWND notify, UINT message, const wchar_t *path = NULL);
     void Pause(bool pause);
     void Stop();
     void Wait();
+    void WaitFor(HANDLE stop, DWORD milliseconds);
     State Now() const { return (State)m_State; }
-    int Seconds() const { return (int)(m_Elapsed / Second); }
+    LONGLONG Elapsed() const { return m_Elapsed; }
+    int Seconds() const { return (int)(Elapsed() / Second); }
     float Level(int source) { return m_Sound[source].Level(); }
     const wchar_t *Path() const { return m_Path; }
     HRESULT Result() const { return m_Result; }
@@ -114,7 +117,10 @@ private:
     static DWORD WINAPI Thread(void *context);
     void Run();
     HRESULT WriteSound(LONGLONG until);
+    void KeepUnder(int layer, int frame, const Box &under);
     void DrawPointer(int frame);
+    void Watch(bool watch);
+    bool ReadInput(wchar_t *text, size_t length);
     void DrawKeys(int frame);
     void NoteTitle(int frame);
     int ShapeFor(HCURSOR cursor);
@@ -141,12 +147,13 @@ private:
     std::vector<HCURSOR> m_Cursors;
     std::vector<Shape> m_Shapes;
     PointerState m_Pointer;
-    PatchHead m_Patch;
-    TitleMark m_Title;
-    ULONGLONG m_PatchHash;
-    int m_ClickEnd, m_ClickButtons, m_KeysEnd;
+    PatchHead m_Patch[2];
+    TitleMark m_Title, m_Keys;
+    ULONGLONG m_PatchHash[2];
+    int m_ClickEnd, m_ClickButtons;
+    HWND m_InputWindow;
+    int m_Held, m_Clicked;
     bool m_KeyDown[256];
-    wchar_t m_Keys[64];
     std::vector<Pixel> m_Clean;
     std::vector<BYTE> m_Packed, m_Workspace;
 };
