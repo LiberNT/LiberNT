@@ -459,6 +459,8 @@ CcidWakeNotIssued(
     CcidSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
 }
 
+static IO_WORKITEM_ROUTINE CcidChangePower;
+
 static
 NTSTATUS
 NTAPI
@@ -480,13 +482,13 @@ CcidSystemPassed(
         PCCID_DEVICE Device = DeviceObject->DeviceExtension;
         if (State.DeviceState == PowerDeviceD0)
             IoQueueWorkItem(Device->PowerWork, CcidWakeNotIssued, CriticalWorkQueue, Irp);
+        else if (Status == STATUS_INSUFFICIENT_RESOURCES)
+            IoQueueWorkItem(Device->PowerWork, CcidChangePower, CriticalWorkQueue, Irp);
         else
             CcidSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
     }
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
-
-static IO_WORKITEM_ROUTINE CcidChangePower;
 
 static
 NTSTATUS
@@ -518,10 +520,14 @@ CcidChangePower(
 {
     PCCID_DEVICE Device = DeviceObject->DeviceExtension;
     PIRP Irp = Context;
-    POWER_STATE State = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State = Stack->Parameters.Power.State;
+    BOOLEAN System = Stack->Parameters.Power.Type == SystemPowerState;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    if (State.DeviceState != PowerDeviceD0)
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(!System || State.SystemState != PowerSystemWorking);
+    if (System || State.DeviceState != PowerDeviceD0)
     {
         KeWaitForSingleObject(&Device->ReaderLock, Executive, KernelMode, FALSE, NULL);
         if (!Device->Suspended)
@@ -530,6 +536,13 @@ CcidChangePower(
             CcidPauseReader(&Device->Reader);
         }
         KeReleaseMutex(&Device->ReaderLock, FALSE);
+        /* Without a D3 IRP, suspend locally. The bus already saw the system IRP. */
+        if (System)
+        {
+            State.DeviceState = PowerDeviceD3;
+            CcidSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+            return;
+        }
         PoSetPowerState(DeviceObject, DevicePowerState, State);
         PoCallDriver(Device->LowerDevice, Irp);
         return;
