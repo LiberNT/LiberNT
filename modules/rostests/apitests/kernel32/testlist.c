@@ -133,6 +133,7 @@ extern void func_ExpandEnvironmentStrings(void);
 extern void func_FindActCtxSectionStringW(void);
 extern void func_FileStorageInfo(void);
 extern void func_FileIoOverlappedRange(void);
+extern void func_FileTransfer(void);
 extern void func_FindFileNames(void);
 extern void func_FileInfoByHandleEx(void);
 extern void func_FileObjectId(void);
@@ -507,6 +508,7 @@ const struct test winetest_testlist[] =
     { "FindActCtxSectionStringW",    func_FindActCtxSectionStringW },
     { "FileStorageInfo",             func_FileStorageInfo },
     { "FileIoOverlappedRange",       func_FileIoOverlappedRange },
+    { "FileTransfer",                func_FileTransfer },
     { "FindFileNames",               func_FindFileNames },
     { "FileInfoByHandleEx",          func_FileInfoByHandleEx },
     { "FileObjectId",                func_FileObjectId },

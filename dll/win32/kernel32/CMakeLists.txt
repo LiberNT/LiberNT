@@ -117,7 +117,7 @@ list(APPEND SOURCE
     client/file/mntpoint.c
     client/file/mntpointansi.c
     client/file/npipe.c
-    client/file/rw.c
+    client/file/transfer.c
     client/file/tape.c
     client/file/transact.c
     client/file/volume.c

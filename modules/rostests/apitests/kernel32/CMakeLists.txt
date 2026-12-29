@@ -143,6 +143,7 @@ list(APPEND SOURCE
     FindActCtxSectionStringW.c
     FileStorageInfo.c
     FileIoOverlappedRange.c
+    FileTransfer.c
     FindFileNames.c
     FileInfoByHandleEx.c
     FileObjectId.c
