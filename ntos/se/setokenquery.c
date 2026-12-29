@@ -327,8 +327,8 @@ SepAnswerSecurityAttributes(
     Room = (ULONG)sizeof(*Answer);
     if (Present)
     {
-        Room = ALIGN_UP_BY(Room, sizeof(PVOID)) + (ULONG)sizeof(*Attribute) + ProcUniqueName.Length;
-        Room = ALIGN_UP_BY(Room, sizeof(ULONG64)) + 2 * (ULONG)sizeof(ULONG64);
+        Room = (ULONG)ALIGN_UP_BY(Room, sizeof(PVOID)) + (ULONG)sizeof(*Attribute) + ProcUniqueName.Length;
+        Room = (ULONG)ALIGN_UP_BY(Room, sizeof(ULONG64)) + 2 * (ULONG)sizeof(ULONG64);
     }
     *Needed = Room;
 
