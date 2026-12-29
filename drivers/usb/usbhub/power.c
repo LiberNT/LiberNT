@@ -491,6 +491,24 @@ USBH_PowerIrpCompletion(IN PDEVICE_OBJECT DeviceObject,
     return Status;
 }
 
+#define USBH_RESTORE_RETRIES 10
+#define USBH_RESTORE_RETRY_MS 10
+
+/* Nothing else sets up the ports after a sleep, so a request that finds no memory is sent again */
+static
+BOOLEAN
+USBH_RetryRestore(
+    _In_ NTSTATUS Status,
+    _Inout_ PULONG Retries)
+{
+    if (Status != STATUS_INSUFFICIENT_RESOURCES || *Retries == USBH_RESTORE_RETRIES)
+        return FALSE;
+
+    ++*Retries;
+    USBH_Wait(USBH_RESTORE_RETRY_MS);
+    return TRUE;
+}
+
 static
 VOID
 USBH_PowerOnPorts(
@@ -500,11 +518,16 @@ USBH_PowerOnPorts(
     PUSBHUB_PORT_DATA PortData;
     BOOLEAN PortPower;
     BOOLEAN IsWait = FALSE;
+    ULONG Retries = 0;
+    NTSTATUS Status;
     USHORT Port;
 
     for (Port = 1; Port <= HubExtension->HubDescriptor->bNumberOfPorts; Port++)
     {
-        if (!NT_SUCCESS(USBH_SyncGetPortStatus(HubExtension, Port, &PortStatus, sizeof(PortStatus))))
+        do
+            Status = USBH_SyncGetPortStatus(HubExtension, Port, &PortStatus, sizeof(PortStatus));
+        while (USBH_RetryRestore(Status, &Retries));
+        if (!NT_SUCCESS(Status))
             continue;
 
         PortPower = USBH_IsSuperSpeedHub(HubExtension) ? PortStatus.PortStatus.Usb30PortStatus.PortPower :
@@ -514,7 +537,10 @@ USBH_PowerOnPorts(
 
         PortData = &HubExtension->PortData[Port - 1];
         PortData->PortStatus = PortStatus;
-        if (NT_SUCCESS(USBH_SyncPowerOnPort(HubExtension, Port, FALSE)))
+        do
+            Status = USBH_SyncPowerOnPort(HubExtension, Port, FALSE);
+        while (USBH_RetryRestore(Status, &Retries));
+        if (NT_SUCCESS(Status))
             IsWait = TRUE;
     }
 
@@ -531,6 +557,7 @@ USBH_RestorePort(
     PUSBHUB_PORT_DATA PortData = &HubExtension->PortData[Port - 1];
     PUSBHUB_PORT_PDO_EXTENSION PortExtension;
     USB_PORT_STATUS_AND_CHANGE PortStatus;
+    ULONG Retries = 0;
     NTSTATUS Status;
 
     if (!PortData->DeviceObject)
@@ -541,7 +568,11 @@ USBH_RestorePort(
     if (!PortExtension->DeviceHandle)
         return STATUS_SUCCESS;
 
-    Status = USBH_SyncGetPortStatus(HubExtension, Port, &PortStatus, sizeof(PortStatus));
+    do
+        Status = USBH_SyncGetPortStatus(HubExtension, Port, &PortStatus, sizeof(PortStatus));
+    while (USBH_RetryRestore(Status, &Retries));
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+        return Status;
     if (!NT_SUCCESS(Status) || USBH_PortStatusIsResetComplete(&PortStatus))
         return STATUS_SUCCESS;
 
@@ -583,9 +614,10 @@ static
 VOID
 NTAPI
 USBH_RestorePortsWorker(
-    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PVOID Context)
 {
+    PUSBHUB_FDO_EXTENSION HubExtension = DeviceObject->DeviceExtension;
     NTSTATUS Status;
     USHORT Port;
 
@@ -607,7 +639,9 @@ USBH_RestorePortsWorker(
             USBH_CyclePort(HubExtension, Port);
     }
 
-    USBH_PassSystemPower(HubExtension, *(PIRP *)Context);
+    /* The next wake may use the work item again as soon as the request is passed on */
+    USBH_PassSystemPower(HubExtension, Context);
+    IoReleaseRemoveLock(&HubExtension->RestoreLock, Context);
 }
 
 VOID
@@ -619,10 +653,7 @@ USBH_FdoDeferPoRequestCompletion(IN PDEVICE_OBJECT DeviceObject,
                                  IN PIO_STATUS_BLOCK IoStatus)
 {
     PUSBHUB_FDO_EXTENSION HubExtension = Context;
-    PUSBHUB_IO_WORK_ITEM HubIoWorkItem;
     PIRP PowerIrp = HubExtension->PowerIrp;
-    PVOID Buffer;
-    NTSTATUS Status;
 
     DPRINT("USBH_FdoDeferPoRequestCompletion ... \n");
 
@@ -633,22 +664,11 @@ USBH_FdoDeferPoRequestCompletion(IN PDEVICE_OBJECT DeviceObject,
         if (HubExtension->LowerPDO == HubExtension->RootHubPdo)
             HubExtension->SystemPowerState.SystemState = PowerSystemWorking;
 
-        if (NT_SUCCESS(IoStatus->Status) && HubExtension->PortData && HubExtension->HubDescriptor)
+        if (NT_SUCCESS(IoStatus->Status) && HubExtension->PortData && HubExtension->HubDescriptor &&
+            NT_SUCCESS(IoAcquireRemoveLock(&HubExtension->RestoreLock, PowerIrp)))
         {
-            Status = USBH_AllocateWorkItem(HubExtension,
-                                           &HubIoWorkItem,
-                                           USBH_RestorePortsWorker,
-                                           sizeof(PIRP),
-                                           &Buffer,
-                                           DelayedWorkQueue);
-            if (NT_SUCCESS(Status))
-            {
-                *(PIRP *)Buffer = PowerIrp;
-                USBH_QueueWorkItem(HubExtension, HubIoWorkItem);
-                return;
-            }
-
-            DPRINT1("USBH_FdoDeferPoRequestCompletion: the ports are not restored - %lX\n", Status);
+            IoQueueWorkItem(HubExtension->RestoreWorkItem, USBH_RestorePortsWorker, DelayedWorkQueue, PowerIrp);
+            return;
         }
     }
 

@@ -20,14 +20,15 @@ static USBHUB_FDO_EXTENSION Hub;
 static USBHUB_PORT_DATA PortData[PORTS];
 static USBHUB_PORT_PDO_EXTENSION Child[PORTS];
 static USB_HUB_DESCRIPTOR Descriptor = { .bNumberOfPorts = PORTS, .bDescriptorType = USB_20_HUB_DESCRIPTOR_TYPE };
+static DRIVER_OBJECT Driver;
 static DEVICE_OBJECT HubFdo, HubPdo, ChildPdo[PORTS];
 static PORT Port[PORTS];
 static int Device[PORTS][2];
 static PREQUEST_POWER_COMPLETE Complete;
 static PVOID CompleteContext;
 static ULONG Passed, Enumerations;
-static BOOLEAN Woken, StatusFails;
-static LONG FailAfter = -1;
+static BOOLEAN Woken, StatusFails, Deleted, HoldWorker, Removing;
+static LONG FailAfter = -1, NoMemory;
 static const char *Case;
 
 PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG IoControlCode, PDEVICE_OBJECT DeviceObject, PVOID InputBuffer,
@@ -36,6 +37,8 @@ PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG IoControlCode, PDEVICE_OBJECT Dev
 {
     PIRP Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
 
+    if (!Irp)
+        return NULL;
     IoGetNextIrpStackLocation(Irp)->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
     IoGetNextIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode = IoControlCode;
     Irp->UserEvent = Event;
@@ -48,12 +51,38 @@ VOID NTAPI IoInvalidateDeviceRelations(PDEVICE_OBJECT DeviceObject, DEVICE_RELAT
     Enumerations++;
 }
 
-/* A wait with a limit runs out on the simulated clock */
+NTSTATUS NTAPI IoCreateDevice(PDRIVER_OBJECT DriverObject, ULONG ExtensionSize, PUNICODE_STRING DeviceName, DEVICE_TYPE DeviceType,
+                              ULONG Characteristics, BOOLEAN Exclusive, PDEVICE_OBJECT *DeviceObject)
+{
+    HOST_CHECK(ExtensionSize == sizeof(Hub));
+    HubFdo.DeviceExtension = &Hub;
+    HubFdo.StackSize = 1;
+    Deleted = FALSE;
+    *DeviceObject = &HubFdo;
+    return STATUS_SUCCESS;
+}
+
+VOID NTAPI IoDeleteDevice(PDEVICE_OBJECT DeviceObject)
+{
+    if (DeviceObject != &HubFdo)
+        return;
+    HOST_CHECK_MSG(!HostQueuedWorkItems(), "%s: the hub goes away before its work is done", Case);
+    Deleted = TRUE;
+}
+
+NTSTATUS NTAPI IoWMIRegistrationControl(PDEVICE_OBJECT DeviceObject, ULONG Action)
+{
+    return STATUS_SUCCESS;
+}
+
+/* A wait with a limit runs out on the simulated clock, one without lets the workers run */
 NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode,
                                      BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
     PDISPATCHER_HEADER Header = Object;
 
+    if (Header->SignalState <= 0 && !Timeout)
+        HostRunWorkItems();
     if (Header->SignalState > 0)
     {
         if (Header->Type != NotificationEvent)
@@ -82,9 +111,14 @@ static NTSTATUS PortRequest(struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST *Urb)
     PORT *This = &Port[Urb->Index - 1];
 
     HOST_CHECK(Urb->Index >= 1 && Urb->Index <= PORTS);
-    HOST_CHECK_MSG(!Woken, "%s: port %u is used after the wake was passed on", Case, Urb->Index);
+    HOST_CHECK_MSG(!Woken || Removing, "%s: port %u is used after the wake was passed on", Case, Urb->Index);
     if (StatusFails)
         return STATUS_DEVICE_NOT_CONNECTED;
+    if (NoMemory > 0)
+    {
+        NoMemory--;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     if (Urb->Request == USB_REQUEST_SET_FEATURE && Urb->Value == USBHUB_FEATURE_PORT_POWER)
         This->Powered = TRUE;
     if (Urb->Request == USB_REQUEST_CLEAR_FEATURE && Urb->Value == USBHUB_FEATURE_PORT_ENABLE)
@@ -122,6 +156,8 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         Status = PortRequest(Stack->Parameters.Others.Argument1);
     Irp->IoStatus.Status = Status;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    if (Stack->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL)
+        IoFreeIrp(Irp);
     return Status;
 }
 
@@ -192,9 +228,12 @@ static VOID SystemPower(SYSTEM_POWER_STATE State, NTSTATUS DeviceStatus)
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
     HostPoolFailAfter = FailAfter;
     Complete(&HubPdo, IRP_MN_SET_POWER, Power, CompleteContext, &IoStatus);
-    HostPoolFailAfter = -1;
     KeLowerIrql(OldIrql);
+    if (HoldWorker)
+        return;
     HostRunWorkItems();
+    FailAfter = HostPoolFailAfter;
+    HostPoolFailAfter = -1;
     HOST_CHECK_MSG(Passed == 1, "%s: the request for state %d was passed on %u times", Case, State, Passed);
     HOST_CHECK_MSG(Hub.PendingRequestCount == 1 && KeReadStateSemaphore(&Hub.HubSemaphore) == 1 &&
                    KeReadStateSemaphore(&Hub.ResetDeviceSemaphore) == 1, "%s: the hub is still held", Case);
@@ -206,19 +245,15 @@ static VOID Start(const char *Name)
     ULONG Index;
 
     Case = Name;
-    memset(&Hub, 0, sizeof(Hub));
     memset(PortData, 0, sizeof(PortData));
     memset(Child, 0, sizeof(Child));
     memset(Port, 0, sizeof(Port));
     StatusFails = FALSE;
     Enumerations = 0;
-    HubFdo.DeviceExtension = &Hub;
-    HubFdo.StackSize = 1;
+    NoMemory = 0;
     HubPdo.StackSize = 1;
-    Hub.Common.SelfDevice = &HubFdo;
-    Hub.Common.ExtensionType = USBH_EXTENSION_TYPE_HUB;
-    Hub.LowerDevice = &HubPdo;
-    Hub.LowerPDO = &HubPdo;
+    HubPdo.AttachedDevice = NULL;
+    HOST_CHECK(USBH_AddDevice(&Driver, &HubPdo) == STATUS_SUCCESS);
     Hub.RootHubPdo = &HubPdo;
     Hub.PendingRequestCount = 1;
     Hub.HubFlags = USBHUB_FDO_FLAG_DEVICE_STARTED | USBHUB_FDO_FLAG_WITEM_INIT | USBHUB_FDO_FLAG_DEVICE_STOPPING;
@@ -281,9 +316,25 @@ static VOID CheckRestored(ULONG Index, ULONG Times)
                    !Port[Index].Removes, "%s: port %u lost its device", Case, Index + 1);
 }
 
+static VOID CheckAlive(VOID)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < PORTS; Index++)
+    {
+        HOST_CHECK_MSG(Port[Index].Powered, "%s: port %u has no power", Case, Index + 1);
+        if (Index == PORTS - 1)
+            continue;
+        HOST_CHECK_MSG(PortData[Index].DeviceObject ? Port[Index].Restores == 1 && Port[Index].Enabled
+                                                    : Enumerations && PortData[Index].ConnectionStatus == DeviceConnected,
+                       "%s: the device of port %u stays dead", Case, Index + 1);
+    }
+}
+
 int main(void)
 {
-    ULONG Index, Round, Lost;
+    ULONG Index, Round, Lost, Memory = 0;
+    PIRP RemoveIrp;
 
     ExInitializeFastMutex(&USBH_SerialNumberMutex);
     InitializeListHead(&USBH_SerialNumberList);
@@ -347,15 +398,83 @@ int main(void)
     SystemPower(PowerSystemWorking, STATUS_DEVICE_NOT_CONNECTED);
     HOST_CHECK(!Port[0].Resets);
 
-    for (Index = 0; Index < 3; Index++)
+    /* Whichever request for memory fails, no device stays dead and no port without power */
+    for (Lost = 0; Lost < 200; Lost++)
     {
-        Start("no memory");
+        Start("one request without memory");
         SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
-        LosePorts(FALSE);
-        FailAfter = (LONG)Index;
+        LosePorts(TRUE);
+        FailAfter = (LONG)Lost;
         SystemPower(PowerSystemWorking, STATUS_SUCCESS);
-        FailAfter = -1;
-        HOST_CHECK(!Port[0].Resets);
+        CheckAlive();
+        if (FailAfter >= 0)
+            break;
     }
+    HOST_CHECK(Lost > 10 && Lost < 200);
+    FailAfter = -1;
+
+    for (Lost = 1; Lost <= 8; Lost++)
+    {
+        Start("the bus is short of memory");
+        SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+        LosePorts(TRUE);
+        NoMemory = (LONG)Lost;
+        SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        CheckAlive();
+        for (Index = 0; Index < PORTS - 1; Index++)
+            CheckRestored(Index, 1);
+    }
+
+    Start("the bus has no memory");
+    SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+    LosePorts(FALSE);
+    NoMemory = MAXLONG;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    CheckAlive();
+
+    Start("many sleeps");
+    for (Round = 1; Round <= 20; Round++)
+    {
+        SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+        LosePorts(TRUE);
+        SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        for (Index = 0; Index < PORTS - 1; Index++)
+            CheckRestored(Index, Round);
+        if (Round == 1)
+            Memory = HostPoolAllocations - HostPoolFrees;
+    }
+    HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Memory, "%s: the hub keeps memory", Case);
+
+    /* The hub is removed in its sleep, or while its wake waits for a worker */
+    for (Lost = 0; Lost < 2; Lost++)
+    {
+        Start(Lost ? "hub removed while it wakes" : "hub removed in its sleep");
+        Hub.PortData = ExAllocatePoolWithTag(NonPagedPool, sizeof(PortData), USB_HUB_TAG);
+        memset(Hub.PortData, 0, sizeof(PortData));
+        Hub.HubDescriptor = ExAllocatePoolWithTag(NonPagedPool, sizeof(Descriptor), USB_HUB_TAG);
+        *Hub.HubDescriptor = Descriptor;
+        Hub.ResetPortIrp = IoAllocateIrp(1, FALSE);
+        SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+        LosePorts(TRUE);
+        HoldWorker = Lost != 0;
+        if (Lost)
+            SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        HoldWorker = FALSE;
+        Removing = TRUE;
+        RemoveIrp = IoAllocateIrp(2, FALSE);
+        IoSetNextIrpStackLocation(RemoveIrp);
+        IoGetCurrentIrpStackLocation(RemoveIrp)->MajorFunction = IRP_MJ_PNP;
+        IoGetCurrentIrpStackLocation(RemoveIrp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
+        USBH_FdoRemoveDevice(&Hub, RemoveIrp);
+        HOST_CHECK_MSG(Deleted && (!Lost || Passed == 1), "%s: the wake was passed on %u times", Case, Passed);
+        HostRunWorkItems();
+        Removing = FALSE;
+    }
+
+    /* A hub without memory for its wake is not added */
+    HubPdo.AttachedDevice = NULL;
+    HostPoolFailAfter = 0;
+    HOST_CHECK(USBH_AddDevice(&Driver, &HubPdo) == STATUS_INSUFFICIENT_RESOURCES && Deleted && !HubPdo.AttachedDevice);
+    HostPoolFailAfter = -1;
     return HOST_CHECK_DONE();
 }

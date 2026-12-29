@@ -276,6 +276,8 @@ typedef struct _USBHUB_FDO_EXTENSION {
   LONG EnumWorkerQueued;
   LONG EnumWorkerRerun;
   ULONG HubNumber;
+  IO_REMOVE_LOCK RestoreLock;
+  PIO_WORKITEM RestoreWorkItem; /* Reserved with the hub, as waking must not need memory */
 } USBHUB_FDO_EXTENSION, *PUSBHUB_FDO_EXTENSION;
 
 typedef struct _USBHUB_PORT_PDO_EXTENSION {

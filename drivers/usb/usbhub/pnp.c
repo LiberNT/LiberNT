@@ -2191,6 +2191,11 @@ USBH_FdoRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
 
     DPRINT("USBH_FdoRemoveDevice: HubExtension - %p\n", HubExtension);
 
+    /* A wake under way still uses the hub and its ports */
+    Status = IoAcquireRemoveLock(&HubExtension->RestoreLock, Irp);
+    ASSERT(NT_SUCCESS(Status));
+    IoReleaseRemoveLockAndWait(&HubExtension->RestoreLock, Irp);
+
     HubDescriptor = HubExtension->HubDescriptor;
 
     if (HubDescriptor && HubExtension->PortData)
@@ -2239,6 +2244,7 @@ USBH_FdoRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
     Status = USBH_PassIrp(HubExtension->LowerDevice, Irp);
 
     IoDetachDevice(HubExtension->LowerDevice);
+    IoFreeWorkItem(HubExtension->RestoreWorkItem);
     IoDeleteDevice(HubExtension->Common.SelfDevice);
 
     return Status;

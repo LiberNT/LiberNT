@@ -7376,6 +7376,17 @@ USBH_AddDevice(IN PDRIVER_OBJECT DriverObject,
 
     DPRINT("USBH_AddDevice: LowerDevice  - %p\n", LowerDevice);
 
+    IoInitializeRemoveLock(&HubExtension->RestoreLock, USB_HUB_TAG, 0, 0);
+    HubExtension->RestoreWorkItem = IoAllocateWorkItem(DeviceObject);
+
+    if (!HubExtension->RestoreWorkItem)
+    {
+        DPRINT1("USBH_AddDevice: IoAllocateWorkItem() fail\n");
+        IoDetachDevice(LowerDevice);
+        IoDeleteDevice(DeviceObject);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     HubExtension->Common.SelfDevice = DeviceObject;
 
     HubExtension->LowerPDO = LowerPDO;

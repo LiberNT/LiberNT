@@ -135,6 +135,8 @@ static VOID Remove(const char *Name, UCHAR Changes, NTSTATUS Answer, ULONG Queue
     KeInitializeSpinLock(&Hub.WorkItemSpinLock);
     InitializeListHead(&Hub.WorkItemList);
     InitializeListHead(&Hub.PdoList);
+    IoInitializeRemoveLock(&Hub.RestoreLock, USB_HUB_TAG, 0, 0);
+    Hub.RestoreWorkItem = IoAllocateWorkItem(&HubFdo);
 
     *(PUCHAR)Hub.SCEBitmap = Changes;
     Hub.SCEIrp->IoStatus.Status = Answer;
