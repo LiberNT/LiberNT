@@ -73,6 +73,8 @@ add_definitions(
     -D_WINSOCK_DEPRECATED_NO_WARNINGS
     -D__STDC_NO_THREADS__=1
     -DWINPR_THREADPOOL_DEFAULT_MAX_COUNT=16
+    -DCLIPBOARD_FILE_MAX_RECURSION=512
+    -DSTREAMPOOL_SIZE_LIMIT=0x1000000
     -DWINPR_THREADPOOL_DEFAULT_MIN_COUNT=4
     -DYUV_TILE_SIZE=512
     -DWIN32
@@ -147,6 +149,8 @@ list(APPEND WINPR_SOURCE
     winpr/libwinpr/smartcard/smartcard.c
     winpr/libwinpr/smartcard/smartcard_windows.c
     winpr/libwinpr/sspi/CredSSP/credssp.c
+    winpr/libwinpr/sspi/CredSSP/ntlm_rguard.c
+    winpr/libwinpr/sspi/CredSSP/tsrequest.c
     winpr/libwinpr/sspi/Kerberos/kerberos.c
     winpr/libwinpr/sspi/NTLM/ntlm.c
     winpr/libwinpr/sspi/NTLM/ntlm_av_pairs.c
@@ -155,6 +159,7 @@ list(APPEND WINPR_SOURCE
     winpr/libwinpr/sspi/Negotiate/negotiate.c
     winpr/libwinpr/sspi/Schannel/schannel.c
     winpr/libwinpr/sspi/Schannel/schannel_openssl.c
+    winpr/libwinpr/sspi/TSSSP/tsssp.c
     winpr/libwinpr/sspi/sspi.c
     winpr/libwinpr/sspi/sspi_export.c
     winpr/libwinpr/sspi/sspi_gss.c
@@ -179,6 +184,7 @@ list(APPEND WINPR_SOURCE
     winpr/libwinpr/thread/procthreadattr.c
     winpr/libwinpr/thread/thread.c
     winpr/libwinpr/thread/tls.c
+    winpr/libwinpr/timezone/TimeZoneIanaAliases.c
     winpr/libwinpr/timezone/TimeZoneNameMapUtils.c
     winpr/libwinpr/timezone/WindowsZones.c
     winpr/libwinpr/timezone/timezone.c
@@ -200,7 +206,10 @@ list(APPEND WINPR_SOURCE
     winpr/libwinpr/utils/collections/Queue.c
     winpr/libwinpr/utils/collections/Stack.c
     winpr/libwinpr/utils/collections/StreamPool.c
+    winpr/libwinpr/utils/com.c
+    winpr/libwinpr/utils/config-readers.c
     winpr/libwinpr/utils/debug.c
+    winpr/libwinpr/utils/i18n.c
     winpr/libwinpr/utils/image.c
     winpr/libwinpr/utils/ini.c
     winpr/libwinpr/utils/json/json-stub.c
@@ -265,6 +274,7 @@ list(APPEND FREERDP_SOURCE
     libfreerdp/codec/rfx_quantization.c
     libfreerdp/codec/rfx_rlgr.c
     libfreerdp/codec/sse/nsc_sse2.c
+    libfreerdp/codec/sse/planar_sse2.c
     libfreerdp/codec/sse/rfx_sse2.c
     libfreerdp/codec/video.c
     libfreerdp/codec/xcrush.c
@@ -276,6 +286,7 @@ list(APPEND FREERDP_SOURCE
     libfreerdp/common/settings_getters.c
     libfreerdp/common/settings_str.c
     libfreerdp/core/aad.c
+    libfreerdp/core/aad_cloud.c
     libfreerdp/core/activation.c
     libfreerdp/core/autodetect.c
     libfreerdp/core/capabilities.c
@@ -292,6 +303,7 @@ list(APPEND FREERDP_SOURCE
     libfreerdp/core/fastpath.c
     libfreerdp/core/freerdp.c
     libfreerdp/core/gateway/arm.c
+    libfreerdp/core/gateway/gateway.c
     libfreerdp/core/gateway/http.c
     libfreerdp/core/gateway/ncacn_http.c
     libfreerdp/core/gateway/rdg.c
@@ -319,10 +331,12 @@ list(APPEND FREERDP_SOURCE
     libfreerdp/core/nla.c
     libfreerdp/core/orders.c
     libfreerdp/core/peer.c
+    libfreerdp/core/plugin_services.c
     libfreerdp/core/proxy.c
     libfreerdp/core/rdp.c
     libfreerdp/core/rdstls.c
     libfreerdp/core/redirection.c
+    libfreerdp/core/remote_shadow.c
     libfreerdp/core/security.c
     libfreerdp/core/server.c
     libfreerdp/core/settings.c
@@ -336,6 +350,7 @@ list(APPEND FREERDP_SOURCE
     libfreerdp/core/tpdu.c
     libfreerdp/core/tpkt.c
     libfreerdp/core/transport.c
+    libfreerdp/core/tsssp.c
     libfreerdp/core/update.c
     libfreerdp/core/utils.c
     libfreerdp/core/window.c
@@ -371,7 +386,9 @@ list(APPEND FREERDP_SOURCE
     libfreerdp/locale/locale.c
     libfreerdp/primitives/neon/prim_YCoCg_neon.c
     libfreerdp/primitives/neon/prim_YUV_neon.c
+    libfreerdp/primitives/neon/prim_add_neon.c
     libfreerdp/primitives/neon/prim_colors_neon.c
+    libfreerdp/primitives/neon/prim_shift_neon.c
     libfreerdp/primitives/opencl/prim_YUV_opencl.c
     libfreerdp/primitives/prim_YCoCg.c
     libfreerdp/primitives/prim_YUV.c

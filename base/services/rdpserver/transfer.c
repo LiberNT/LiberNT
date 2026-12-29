@@ -127,7 +127,7 @@ static DWORD RemoteOpen(RDP_TRANSFER *t, const char *path, BOOL write, UINT32 *f
 static DWORD RemoteRead(RDP_TRANSFER *t, UINT32 file, UINT64 offset, UINT32 size)
 {
     ResetEvent(t->Reply);
-    return Await(t, t->Channel->DriveReadFile(t->Channel, t, t->Device, file, size, offset));
+    return Await(t, t->Channel->DriveReadFileEx(t->Channel, t, t->Device, file, size, offset));
 }
 
 static DWORD RemoteWrite(RDP_TRANSFER *t, UINT32 file, UINT64 offset, const void *data, UINT32 size)
@@ -137,7 +137,7 @@ static DWORD RemoteWrite(RDP_TRANSFER *t, UINT32 file, UINT64 offset, const void
     {
         DWORD status;
         ResetEvent(t->Reply);
-        status = Await(t, t->Channel->DriveWriteFile(t->Channel, t, t->Device, file, bytes, size, offset));
+        status = Await(t, t->Channel->DriveWriteFileEx(t->Channel, t, t->Device, file, bytes, size, offset));
         if (status) return status;
         if (!t->Length || t->Length > size) return ERROR_WRITE_FAULT;
         bytes += t->Length; offset += t->Length; size -= t->Length;

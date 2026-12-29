@@ -18,7 +18,6 @@
 /* #undef WINPR_HAVE_AIO_H */
 /* #undef WINPR_HAVE_POLL_H */
 /* #undef WINPR_HAVE_SYSLOG_H */
-/* #undef WINPR_HAVE_JOURNALD_H */
 /* #undef WINPR_HAVE_PTHREAD_MUTEX_TIMEDLOCK */
 /* #undef WINPR_HAVE_EXECINFO_H */
 /* #undef WINPR_HAVE_GETLOGIN_R */
@@ -42,6 +41,7 @@
 /* #undef WITH_INTERNAL_MD5 */
 
 /* #undef WITH_WINPR_JSON */
+/* #undef WITH_WINPR_I18N */
 
 /* #undef WITH_DEBUG_NTLM */
 /* #undef WITH_DEBUG_THREADS */
