@@ -195,6 +195,19 @@ i8042KbdStartIo(
 	}
 }
 
+static NTSTATUS NTAPI
+i8042KbdSettingCompletion(
+	IN PDEVICE_OBJECT DeviceObject,
+	IN PIRP Irp,
+	IN PVOID Context)
+{
+	UNREFERENCED_PARAMETER(DeviceObject);
+	UNREFERENCED_PARAMETER(Irp);
+
+	KeSetEvent(Context, IO_NO_INCREMENT, FALSE);
+	return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
 /* The keyboard loses its lights and its repeat rate with its power */
 VOID
 i8042KbdRestoreSettings(
@@ -208,33 +221,29 @@ i8042KbdRestoreSettings(
 		{ IOCTL_KEYBOARD_SET_TYPEMATIC, &Typematic, sizeof(Typematic) },
 	};
 	PDEVICE_OBJECT Fdo = DeviceExtension->Common.Fdo;
-	IO_STATUS_BLOCK IoStatus;
-	NTSTATUS Status;
+	PIRP Irp = DeviceExtension->Common.SettingsIrp;
+	PIO_STACK_LOCATION Stack;
 	KEVENT Event;
-	PIRP Irp;
 	ULONG i;
 
 	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+	ASSERT(Irp != NULL);
 
 	for (i = 0; i < sizeof(Requests) / sizeof(Requests[0]); i++)
 	{
 		KeInitializeEvent(&Event, NotificationEvent, FALSE);
-		Irp = IoBuildDeviceIoControlRequest(Requests[i].IoControlCode, Fdo,
-			Requests[i].Buffer, Requests[i].Length, NULL, 0, TRUE, &Event, &IoStatus);
-		if (!Irp)
-		{
-			WARN_(I8042PRT, "IoBuildDeviceIoControlRequest() failed\n");
-			return;
-		}
+		IoReuseIrp(Irp, STATUS_NOT_SUPPORTED);
+		Irp->AssociatedIrp.SystemBuffer = Requests[i].Buffer;
+		Stack = IoGetNextIrpStackLocation(Irp);
+		Stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
+		Stack->Parameters.DeviceIoControl.IoControlCode = Requests[i].IoControlCode;
+		Stack->Parameters.DeviceIoControl.InputBufferLength = Requests[i].Length;
+		IoSetCompletionRoutine(Irp, i8042KbdSettingCompletion, &Event, TRUE, TRUE, TRUE);
 
-		Status = IoCallDriver(Fdo, Irp);
-		if (Status == STATUS_PENDING)
-		{
-			KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-			Status = IoStatus.Status;
-		}
-		if (!NT_SUCCESS(Status))
-			WARN_(I8042PRT, "Keyboard request 0x%lx failed with status 0x%08lx\n", Requests[i].IoControlCode, Status);
+		IoCallDriver(Fdo, Irp);
+		KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+		if (!NT_SUCCESS(Irp->IoStatus.Status))
+			WARN_(I8042PRT, "Keyboard request 0x%lx failed with status 0x%08lx\n", Requests[i].IoControlCode, Irp->IoStatus.Status);
 	}
 }
 

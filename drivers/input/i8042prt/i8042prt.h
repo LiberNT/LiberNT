@@ -143,6 +143,12 @@ typedef struct _FDO_DEVICE_EXTENSION
 	PPORT_DEVICE_EXTENSION PortDeviceExtension;
 	KSPIN_LOCK MouseTimerLock;
 	BOOLEAN MouseTimerStopping;
+
+	/* Reserved with the device, as waking must not need memory */
+	IO_REMOVE_LOCK RemoveLock;
+	PIO_WORKITEM ResumeWorkItem;
+	PIRP SettingsIrp;
+	PIRP WakeIrp;
 } FDO_DEVICE_EXTENSION, *PFDO_DEVICE_EXTENSION;
 
 typedef struct _I8042_KEYBOARD_EXTENSION
@@ -217,12 +223,6 @@ typedef struct _I8042_HOOK_WORKITEM
 	PIO_WORKITEM WorkItem;
 	PIRP Irp;
 } I8042_HOOK_WORKITEM, *PI8042_HOOK_WORKITEM;
-
-typedef struct _I8042_RESUME_WORKITEM
-{
-	PIO_WORKITEM WorkItem;
-	PIRP Irp;
-} I8042_RESUME_WORKITEM, *PI8042_RESUME_WORKITEM;
 
 /*-----------------------------------------------------
  * Some defines

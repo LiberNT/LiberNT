@@ -81,6 +81,16 @@ i8042AddDevice(
 		goto cleanup;
 	}
 
+	IoInitializeRemoveLock(&DeviceExtension->RemoveLock, I8042PRT_TAG, 0, 0);
+	DeviceExtension->ResumeWorkItem = IoAllocateWorkItem(Fdo);
+	DeviceExtension->SettingsIrp = IoAllocateIrp(Fdo->StackSize, FALSE);
+	if (!DeviceExtension->ResumeWorkItem || !DeviceExtension->SettingsIrp)
+	{
+		WARN_(I8042PRT, "No memory to wake the device later\n");
+		Status = STATUS_INSUFFICIENT_RESOURCES;
+		goto cleanup;
+	}
+
 	ExInterlockedInsertTailList(
 		&DriverExtension->DeviceListHead,
 		&DeviceExtension->ListEntry,
@@ -90,6 +100,10 @@ i8042AddDevice(
 	return STATUS_SUCCESS;
 
 cleanup:
+	if (DeviceExtension && DeviceExtension->SettingsIrp)
+		IoFreeIrp(DeviceExtension->SettingsIrp);
+	if (DeviceExtension && DeviceExtension->ResumeWorkItem)
+		IoFreeWorkItem(DeviceExtension->ResumeWorkItem);
 	if (DeviceExtension && DeviceExtension->LowerDevice)
 		IoDetachDevice(DeviceExtension->LowerDevice);
 	if (Fdo)
@@ -513,27 +527,26 @@ i8042ResumeWorkItem(
 	IN PDEVICE_OBJECT DeviceObject,
 	IN PVOID Context)
 {
-	PI8042_RESUME_WORKITEM WorkItemData = Context;
 	PFDO_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
 	PPORT_DEVICE_EXTENSION PortDeviceExtension = DeviceExtension->PortDeviceExtension;
-	PIO_WORKITEM WorkItem = WorkItemData->WorkItem;
-	PIRP Irp = WorkItemData->Irp;
+	PIRP Irp = Context;
 
 	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+	ASSERT(DeviceExtension->WakeIrp == Irp);
 
 	KeWaitForSingleObject(&PortDeviceExtension->PnpMutex, Executive, KernelMode, FALSE, NULL);
-	if (InterlockedExchange(&PortDeviceExtension->ControllerSleeping, FALSE))
+	if (PortDeviceExtension->ControllerSleeping)
 		i8042RestoreController(PortDeviceExtension);
 	KeReleaseMutex(&PortDeviceExtension->PnpMutex, FALSE);
-
-	PoStartNextPowerIrp(Irp);
-	IoCompleteRequest(Irp, IO_NO_INCREMENT);
 
 	if (DeviceExtension->Type == Keyboard && (PortDeviceExtension->Flags & KEYBOARD_INITIALIZED))
 		i8042KbdRestoreSettings((PI8042_KEYBOARD_EXTENSION)DeviceExtension);
 
-	IoFreeWorkItem(WorkItem);
-	ExFreePoolWithTag(WorkItemData, I8042PRT_TAG);
+	/* The next wake may use the work item again as soon as this one is completed */
+	DeviceExtension->WakeIrp = NULL;
+	PoStartNextPowerIrp(Irp);
+	IoCompleteRequest(Irp, IO_NO_INCREMENT);
+	IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
 }
 
 static NTSTATUS NTAPI
@@ -542,13 +555,13 @@ i8042ResumeCompletion(
 	IN PIRP Irp,
 	IN PVOID Context)
 {
-	PI8042_RESUME_WORKITEM WorkItemData = Context;
+	PFDO_DEVICE_EXTENSION DeviceExtension = Context;
 
 	UNREFERENCED_PARAMETER(DeviceObject);
 
-	ASSERT(WorkItemData->Irp == Irp);
+	ASSERT(DeviceExtension->WakeIrp == Irp);
 
-	IoQueueWorkItem(WorkItemData->WorkItem, i8042ResumeWorkItem, DelayedWorkQueue, WorkItemData);
+	IoQueueWorkItem(DeviceExtension->ResumeWorkItem, i8042ResumeWorkItem, DelayedWorkQueue, Irp);
 	return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
@@ -560,7 +573,6 @@ i8042Power(
 	PFDO_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
 	PDEVICE_OBJECT LowerDevice = DeviceExtension->LowerDevice;
 	PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
-	PI8042_RESUME_WORKITEM WorkItemData;
 
 	if (Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == SystemPowerState)
 	{
@@ -568,24 +580,16 @@ i8042Power(
 		{
 			InterlockedExchange(&DeviceExtension->PortDeviceExtension->ControllerSleeping, TRUE);
 		}
-		else
+		else if (NT_SUCCESS(IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp)))
 		{
-			WorkItemData = ExAllocatePoolWithTag(NonPagedPool, sizeof(*WorkItemData), I8042PRT_TAG);
-			if (WorkItemData)
-			{
-				WorkItemData->WorkItem = IoAllocateWorkItem(DeviceObject);
-				WorkItemData->Irp = Irp;
-				if (WorkItemData->WorkItem)
-				{
-					IoMarkIrpPending(Irp);
-					IoCopyCurrentIrpStackLocationToNext(Irp);
-					IoSetCompletionRoutine(Irp, i8042ResumeCompletion, WorkItemData, TRUE, TRUE, TRUE);
-					PoCallDriver(LowerDevice, Irp);
-					return STATUS_PENDING;
-				}
-				ExFreePoolWithTag(WorkItemData, I8042PRT_TAG);
-			}
-			WARN_(I8042PRT, "No memory to set up the controller after the sleep\n");
+			ASSERT(DeviceExtension->WakeIrp == NULL);
+			DeviceExtension->WakeIrp = Irp;
+
+			IoMarkIrpPending(Irp);
+			IoCopyCurrentIrpStackLocationToNext(Irp);
+			IoSetCompletionRoutine(Irp, i8042ResumeCompletion, DeviceExtension, TRUE, TRUE, TRUE);
+			PoCallDriver(LowerDevice, Irp);
+			return STATUS_PENDING;
 		}
 	}
 

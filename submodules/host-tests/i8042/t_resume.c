@@ -34,14 +34,18 @@ static struct { UCHAR Mode, Command; struct { UCHAR Value; BOOLEAN Mouse; } Out[
 static struct { UCHAR Lights, Repeat, Command; } Keys;
 static struct { UCHAR Id, Command, Rates[3]; BOOLEAN Streaming; int Resets; } Mice;
 
-static PORT_DEVICE_EXTENSION Port;
+static I8042_DRIVER_EXTENSION DriverData;
+#define Port DriverData.Port
 static I8042_KEYBOARD_EXTENSION KeyboardFdo;
 static I8042_MOUSE_EXTENSION MouseFdo;
-static DEVICE_OBJECT KeyboardDevice, MouseDevice, Lower;
+static DEVICE_OBJECT KeyboardDevice, MouseDevice, Lower, MouseLower;
 static DRIVER_OBJECT Driver, LowerDriver;
 static KEYBOARD_INPUT_DATA KeyBuffer[8], LastKey;
 static MOUSE_INPUT_DATA MouseBuffer[8], LastMove;
-static int KeyCount, MoveCount, Locked;
+static int KeyCount, MoveCount, Locked, Deleted;
+static BOOLEAN LateKey;
+
+static VOID Answer(UCHAR Value, BOOLEAN Mouse);
 
 static VOID Answer(UCHAR Value, BOOLEAN Mouse)
 {
@@ -152,6 +156,13 @@ VOID i8042MouHandlePs2pp(PI8042_MOUSE_EXTENSION DeviceExtension, UCHAR Input) { 
 KIRQL KeAcquireInterruptSpinLock(PKINTERRUPT Interrupt)
 {
     HOST_CHECK(Interrupt && !Locked);
+    if (LateKey)
+    {
+        /* 0x24 is E on the keyboard, but J for whoever takes it for a translated byte */
+        LateKey = FALSE;
+        Answer(0x24, FALSE);
+        i8042KbdInterruptService(Interrupt, &KeyboardFdo);
+    }
     Locked = 1;
     return DISPATCH_LEVEL;
 }
@@ -221,7 +232,11 @@ NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR
     (void)Timeout;
     HOST_CHECK(!Locked && HostIrql == PASSIVE_LEVEL);
     if (Object != &Port.PnpMutex)
+    {
         Interrupts();
+        if (Header->SignalState <= 0)
+            HostRunWorkItems();
+    }
     HOST_CHECK_MSG(Header->SignalState > 0, "wait that nothing ends");
     if (Object == &Port.PnpMutex)
         Header->SignalState--;
@@ -244,6 +259,47 @@ PIRP IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOID Inpu
     return Irp;
 }
 
+NTSTATUS IoCreateDevice(PDRIVER_OBJECT Object, ULONG Size, PUNICODE_STRING Name, DEVICE_TYPE Type, ULONG Characteristics, BOOLEAN Exclusive,
+                        PDEVICE_OBJECT *Device)
+{
+    (void)Name;
+    (void)Type;
+    (void)Characteristics;
+    (void)Exclusive;
+    HOST_CHECK(Size >= sizeof(KeyboardFdo) && Size >= sizeof(MouseFdo));
+    *Device = KeyboardDevice.DriverObject ? &MouseDevice : &KeyboardDevice;
+    HOST_CHECK(!(*Device)->DriverObject);
+    (*Device)->DriverObject = Object;
+    (*Device)->DeviceExtension = *Device == &KeyboardDevice ? (PVOID)&KeyboardFdo : (PVOID)&MouseFdo;
+    (*Device)->StackSize = 2;
+    return STATUS_SUCCESS;
+}
+
+VOID IoDeleteDevice(PDEVICE_OBJECT Device)
+{
+    HOST_CHECK_MSG(!HostQueuedWorkItems(), "the device goes away before its work is done");
+    HostRunWorkItems();
+    Device->DriverObject = NULL;
+    Deleted++;
+}
+
+VOID IoDisconnectInterrupt(PKINTERRUPT Interrupt) { HOST_CHECK(Interrupt && !Locked); }
+
+PVOID IoGetDriverObjectExtension(PDRIVER_OBJECT Object, PVOID Id)
+{
+    (void)Object;
+    (void)Id;
+    return &DriverData;
+}
+
+static NTSTATUS NTAPI LowerPnp(PDEVICE_OBJECT Device, PIRP Irp)
+{
+    (void)Device;
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS NTAPI LowerPower(PDEVICE_OBJECT Device, PIRP Irp)
 {
     (void)Device;
@@ -252,23 +308,42 @@ static NTSTATUS NTAPI LowerPower(PDEVICE_OBJECT Device, PIRP Irp)
     return STATUS_SUCCESS;
 }
 
-static VOID SetSystemPower(PDEVICE_OBJECT Device, SYSTEM_POWER_STATE State)
+static IO_STATUS_BLOCK Result;
+
+static VOID SendSystemPower(PDEVICE_OBJECT Device, SYSTEM_POWER_STATE State)
 {
-    ULONG Before = HostCompletedIrps;
     PIRP Irp = HostAllocateIrp(3);
-    IO_STATUS_BLOCK Result = { .Status = STATUS_PENDING };
     PIO_STACK_LOCATION Stack = IoGetNextIrpStackLocation(Irp);
 
+    Result.Status = STATUS_PENDING;
     Stack->MajorFunction = IRP_MJ_POWER;
     Stack->MinorFunction = IRP_MN_SET_POWER;
     Stack->Parameters.Power.Type = SystemPowerState;
     Stack->Parameters.Power.State.SystemState = State;
     Irp->UserIosb = &Result;
     PoCallDriver(Device, Irp);
+}
+
+static VOID SetSystemPower(PDEVICE_OBJECT Device, SYSTEM_POWER_STATE State)
+{
+    ULONG Before = HostCompletedIrps;
+
+    SendSystemPower(Device, State);
     HostRunWorkItems();
     HOST_CHECK_MSG(HostCompletedIrps > Before && Result.Status == STATUS_SUCCESS, "power request not completed");
     Interrupts();
     HOST_CHECK(Port.PnpMutex.Header.SignalState == 1 && !Locked);
+}
+
+static VOID Remove(PDEVICE_OBJECT Device)
+{
+    PIRP Irp = HostAllocateIrp(3);
+    int Before = Deleted;
+
+    IoGetNextIrpStackLocation(Irp)->MajorFunction = IRP_MJ_PNP;
+    IoGetNextIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
+    IoCallDriver(Device, Irp);
+    HOST_CHECK(Deleted == Before + 1 && Port.PnpMutex.Header.SignalState == 1 && !Locked);
 }
 
 /* The way the machine is before a sleep: started, lights on, wheel mouse running */
@@ -278,19 +353,21 @@ static VOID Start(BOOLEAN WithMouse)
     memset(&Keys, 0, sizeof(Keys));
     memset(&Mice, 0, sizeof(Mice));
     memset(&Port, 0, sizeof(Port));
-    memset(&KeyboardFdo, 0, sizeof(KeyboardFdo));
-    memset(&MouseFdo, 0, sizeof(MouseFdo));
+    KeyboardDevice.DriverObject = MouseDevice.DriverObject = NULL;
     KeyCount = MoveCount = 0;
     HostIrql = PASSIVE_LEVEL;
 
     Driver.MajorFunction[IRP_MJ_POWER] = i8042Power;
     Driver.MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = i8042InternalDeviceControl;
     Driver.DriverStartIo = i8042StartIo;
+    Driver.MajorFunction[IRP_MJ_PNP] = i8042Pnp;
     LowerDriver.MajorFunction[IRP_MJ_POWER] = LowerPower;
-    Lower.DriverObject = &LowerDriver;
-    KeyboardDevice.DriverObject = MouseDevice.DriverObject = &Driver;
-    KeyboardDevice.DeviceExtension = &KeyboardFdo;
-    MouseDevice.DeviceExtension = &MouseFdo;
+    LowerDriver.MajorFunction[IRP_MJ_PNP] = LowerPnp;
+    Lower.DriverObject = MouseLower.DriverObject = &LowerDriver;
+    Lower.AttachedDevice = MouseLower.AttachedDevice = NULL;
+    InitializeListHead(&DriverData.DeviceListHead);
+    KeInitializeSpinLock(&DriverData.DeviceListLock);
+    HOST_CHECK(i8042AddDevice(&Driver, &Lower) == STATUS_SUCCESS && i8042AddDevice(&Driver, &MouseLower) == STATUS_SUCCESS);
     KeInitializeDeviceQueue(&KeyboardDevice.DeviceQueue);
 
     KeInitializeMutex(&Port.PnpMutex, 0);
@@ -306,14 +383,11 @@ static VOID Start(BOOLEAN WithMouse)
     Port.Settings.SampleRate = 60;
     Port.Settings.MouseResolution = 3;
     Port.Settings.MouseSynchIn100ns = 10000000;
-    Port.HighestDIRQLInterrupt = (PKINTERRUPT)1;
+    Port.HighestDIRQLInterrupt = Port.KeyboardInterrupt.Object = (PKINTERRUPT)1;
     Port.KeyboardExtension = &KeyboardFdo;
     Port.Flags = KEYBOARD_PRESENT | KEYBOARD_CONNECTED | KEYBOARD_STARTED | KEYBOARD_INITIALIZED;
 
     KeyboardFdo.Common.Type = Keyboard;
-    KeyboardFdo.Common.Fdo = &KeyboardDevice;
-    KeyboardFdo.Common.LowerDevice = &Lower;
-    KeyboardFdo.Common.PortDeviceExtension = &Port;
     KeyboardFdo.KeyboardBuffer = KeyBuffer;
     KeyboardFdo.KeyboardData.ClassService = (PVOID)TakeKeys;
     KeyboardFdo.KeyboardHook.QueueKeyboardPacket = i8042KbdQueuePacket;
@@ -325,9 +399,6 @@ static VOID Start(BOOLEAN WithMouse)
     KeyboardFdo.KeyboardTypematic.Delay = 250;
 
     MouseFdo.Common.Type = Mouse;
-    MouseFdo.Common.Fdo = &MouseDevice;
-    MouseFdo.Common.LowerDevice = &Lower;
-    MouseFdo.Common.PortDeviceExtension = &Port;
     MouseFdo.MouseBuffer = MouseBuffer;
     MouseFdo.MouseData.ClassService = (PVOID)TakeMoves;
     MouseFdo.MouseHook.IsrWritePort = i8042MouIsrWritePort;
@@ -341,6 +412,7 @@ static VOID Start(BOOLEAN WithMouse)
     if (WithMouse)
     {
         Port.MouseExtension = &MouseFdo;
+        Port.MouseInterrupt.Object = (PKINTERRUPT)2;
         Port.Flags |= MOUSE_PRESENT | MOUSE_CONNECTED | MOUSE_STARTED | MOUSE_INITIALIZED;
         Chip.Mode ^= CCB_MOUSE_DISAB | CCB_MOUSE_INT_ENAB;
         MouseFdo.MouseState = MouseResetting;
@@ -397,6 +469,7 @@ int main(void)
 {
     static const UCHAR Modes[] = { CCB_KBD_INT_ENAB | CCB_MOUSE_INT_ENAB, CCB_KBD_DISAB | CCB_MOUSE_DISAB, 0 };
     ULONG i;
+    ULONG Memory = 0;
     int Resets;
 
     for (i = 0; i < 6; i++)
@@ -483,10 +556,86 @@ int main(void)
     SetSystemPower(&KeyboardDevice, PowerSystemWorking);
     HOST_CHECK(Chip.Count == 0);
 
-    /* Without memory the request still goes down */
-    Start(TRUE);
+    /* Waking needs no memory, whichever request for it would fail */
+    for (i = 0; i < 8; i++)
+    {
+        Start(i & 1);
+        PressEnter("before a sleep without memory");
+        SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+        if (i >= 4)
+            LosePower(Modes[0]);
+        HostPoolFailAfter = (i & 3) / 2;
+        SetSystemPower(&KeyboardDevice, PowerSystemWorking);
+        HostPoolFailAfter = -1;
+        PressEnter("after a wake without memory");
+        PressEnter("the second key after a wake without memory");
+        HOST_CHECK_MSG(Keys.Lights == KBD_LED_NUM, "lights %x after a wake without memory", Keys.Lights);
+        if (i & 1)
+            MoveMouse("after a wake without memory");
+    }
+
+    /* A byte that comes just before the controller is set up is still untranslated */
+    Start(FALSE);
     SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
-    HostPoolFailAfter = 0;
+    LosePower(Modes[0]);
+    LateKey = TRUE;
     SetSystemPower(&KeyboardDevice, PowerSystemWorking);
+    HOST_CHECK_MSG(!LateKey && KeyCount == 0, "%d wrong keys just before the setup", KeyCount);
+    PressEnter("after a key just before the setup");
+
+    /* Many sleeps use the same memory */
+    Start(TRUE);
+    for (i = 0; i < 50; i++)
+    {
+        Sleep(&KeyboardDevice, &MouseDevice, Modes[i % 3]);
+        PressEnter("after many sleeps");
+        MoveMouse("after many sleeps");
+        if (i == 0)
+            Memory = HostPoolAllocations - HostPoolFrees;
+    }
+    HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Memory, "sleeps keep memory");
+
+    /* A device can go while it sleeps, and while its wake waits for a worker */
+    for (i = 0; i < 4; i++)
+    {
+        PDEVICE_OBJECT Gone = i & 1 ? &MouseDevice : &KeyboardDevice, Stays = i & 1 ? &KeyboardDevice : &MouseDevice;
+        Memory = HostPoolAllocations - HostPoolFrees;
+        Start(TRUE);
+        SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+        SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+        LosePower(Modes[0]);
+        if (i >= 2)
+            SendSystemPower(Gone, PowerSystemWorking);
+        Remove(Gone);
+        HOST_CHECK_MSG(i < 2 || Result.Status == STATUS_SUCCESS, "the wake of a removed device is lost");
+        SetSystemPower(Stays, PowerSystemWorking);
+        if (i & 1)
+            PressEnter("after the mouse was removed");
+        else
+            MoveMouse("after the keyboard was removed");
+        Remove(Stays);
+        HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Memory, "a removed device keeps memory");
+    }
+
+    /* A device without memory for its wake is not added */
+    for (i = 0; i < 3; i++)
+    {
+        KeyboardDevice.DriverObject = MouseDevice.DriverObject = NULL;
+        Lower.AttachedDevice = NULL;
+        InitializeListHead(&DriverData.DeviceListHead);
+        Memory = HostPoolAllocations - HostPoolFrees;
+        Resets = Deleted;
+        HostPoolFailAfter = i;
+        if (i8042AddDevice(&Driver, &Lower) == STATUS_SUCCESS)
+        {
+            HOST_CHECK(i == 2 && !IsListEmpty(&DriverData.DeviceListHead));
+        }
+        else
+        {
+            HOST_CHECK(i < 2 && Deleted == Resets + 1 && IsListEmpty(&DriverData.DeviceListHead));
+            HOST_CHECK(HostPoolAllocations - HostPoolFrees == Memory);
+        }
+        HostPoolFailAfter = -1;
+    }
     return HOST_CHECK_DONE();
 }

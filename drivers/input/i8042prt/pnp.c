@@ -533,7 +533,10 @@ i8042RestoreController(
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
     if (!i8042AcquireInterrupt(DeviceExtension, &Lock))
+    {
+        InterlockedExchange(&DeviceExtension->ControllerSleeping, FALSE);
         return;
+    }
 
     if (DeviceExtension->Flags & KEYBOARD_INITIALIZED)
     {
@@ -575,6 +578,8 @@ i8042RestoreController(
         }
     }
 
+    /* The interrupt service drops bytes until here, as they are not translated */
+    InterlockedExchange(&DeviceExtension->ControllerSleeping, FALSE);
     i8042ReleaseInterrupt(DeviceExtension, &Lock);
 }
 
@@ -762,6 +767,12 @@ i8042RemoveDevice(
     DeviceExtension = (PFDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
     PortDeviceExtension = DeviceExtension->PortDeviceExtension;
 
+    /* A wake under way still uses the device */
+    Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
+    ASSERT(NT_SUCCESS(Status));
+    IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);
+    ASSERT(DeviceExtension->WakeIrp == NULL);
+
     KeWaitForSingleObject(&PortDeviceExtension->PnpMutex, Executive, KernelMode, FALSE, NULL);
 
     if (DeviceExtension->Type == Mouse)
@@ -804,6 +815,8 @@ i8042RemoveDevice(
 
     IoDetachDevice(DeviceExtension->LowerDevice);
 
+    IoFreeIrp(DeviceExtension->SettingsIrp);
+    IoFreeWorkItem(DeviceExtension->ResumeWorkItem);
     IoDeleteDevice(DeviceObject);
     return Status;
 }
