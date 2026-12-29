@@ -1959,8 +1959,8 @@ Ndis6WdiBuildConnectParameters(
     Ndis6WdiTlvAppend32(Tlvs, RoamReason);
     Ndis6WdiTlvAppend32(Tlvs, RoamTrigger);
     Ndis6WdiTlvAppend8(Tlvs, Wdi->BssTransitionSupported);
-    /* TODO: these four WiFiCx fields were checked only with Intel's BE200. Other cards may need other values; choose them from the card's WDI version and capabilities. */
-    if (Wdi->Wdi == &Wdi->EngineWdi)
+    /* TODO: the WDI version that added these four fields is not published, and their values should follow the card's capabilities */
+    if (Wdi->Wdi == &Wdi->EngineWdi && !Wdi->OlderConnectionSettings)
     {
         Ndis6WdiTlvAppend8(Tlvs, FALSE);
         Ndis6WdiTlvAppend8(Tlvs, FALSE);
@@ -1990,6 +1990,27 @@ Ndis6WdiBuildConnectParameters(
         Ndis6WdiTlvAdd(Tlvs, WDI_TLV_ALLOWED_BSSIDS_LIST, Dot11->DesiredBssids, Dot11->DesiredBssidCount * sizeof(DOT11_MAC_ADDRESS));
 
     Ndis6WdiTlvClose(Tlvs, Outer);
+}
+
+static
+NDIS_STATUS
+Ndis6WdiSendConnect(
+    _In_ PNDIS6_WDI_ADAPTER Wdi,
+    _In_ PDOT11_SSID Ssid,
+    _In_ PNDIS6_WDI_TLV_BUILDER Candidates)
+{
+    NDIS6_WDI_TLV_BUILDER Tlvs;
+    NDIS_STATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Candidates->Failed);
+
+    Ndis6WdiTlvInit(&Tlvs);
+    Ndis6WdiBuildConnectParameters(Wdi, &Tlvs, Ssid, FALSE, 0, WDI_ROAM_TRIGGER_OTHER);
+    Ndis6WdiTlvAppend(&Tlvs, Candidates->Buffer, Candidates->Length);
+    Status = Ndis6WdiTask(Wdi, WDI_TASK_CONNECT, Wdi->PortId, &Tlvs, FALSE, Ndis6WdiConnectComplete, NULL);
+    Ndis6WdiTlvFree(&Tlvs);
+    return Status;
 }
 
 static
@@ -2043,11 +2064,6 @@ Ndis6WdiJobConnect(
 
     (VOID)Ndis6WdiSendPrivacyExemptions(Wdi);
 
-    Ndis6WdiTlvInit(&Tlvs);
-    Ndis6WdiBuildConnectParameters(Wdi, &Tlvs, &Ssid, FALSE, 0, WDI_ROAM_TRIGGER_OTHER);
-    Ndis6WdiTlvAppend(&Tlvs, Candidates.Buffer, Candidates.Length);
-    Ndis6WdiTlvFree(&Candidates);
-
     KeAcquireSpinLock(&Wdi->StateLock, &OldIrql);
     Wdi->Dot11.Connecting = TRUE;
     Wdi->Dot11.Associated = FALSE;
@@ -2056,8 +2072,17 @@ Ndis6WdiJobConnect(
     KeReleaseSpinLock(&Wdi->StateLock, OldIrql);
 
     DbgPrint("WDI: connect to \"%.*s\" with %lu candidates\n", (int)Ssid.uSSIDLength, Ssid.ucSSID, Count);
-    Status = Ndis6WdiTask(Wdi, WDI_TASK_CONNECT, Wdi->PortId, &Tlvs, FALSE, Ndis6WdiConnectComplete, NULL);
-    Ndis6WdiTlvFree(&Tlvs);
+    Status = Ndis6WdiSendConnect(Wdi, &Ssid, &Candidates);
+    if (Status == NDIS_STATUS_INVALID_DATA && Wdi->Wdi == &Wdi->EngineWdi && !Wdi->OlderConnectionSettings)
+    {
+        DbgPrint("WDI: driver version 0x%lx rejected the connect request, sending the older connection settings\n",
+                 Wdi->Wdi->WdiVersion);
+        Wdi->OlderConnectionSettings = TRUE;
+        Status = Ndis6WdiSendConnect(Wdi, &Ssid, &Candidates);
+        if (Status == NDIS_STATUS_INVALID_DATA)
+            Wdi->OlderConnectionSettings = FALSE;
+    }
+    Ndis6WdiTlvFree(&Candidates);
 
     if (Status != NDIS_STATUS_SUCCESS)
     {
