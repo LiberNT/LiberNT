@@ -144,6 +144,14 @@ PspCheckThreadAttributes(
     _In_ const PSP_CREATE_ATTRIBUTES *Attributes,
     _Out_ PGROUP_AFFINITY Affinity);
 
+VOID
+NTAPI
+PspAcquireJobLimits(VOID);
+
+VOID
+NTAPI
+PspReleaseJobLimits(VOID);
+
 KAFFINITY
 NTAPI
 PspQueryJobGroupAffinity(

@@ -915,6 +915,27 @@ PsReturnJobCommitment(
     KeLeaveCriticalRegion();
 }
 
+/* No limit of a job changes, and no process joins one, until PspReleaseJobLimits */
+VOID
+NTAPI
+PspAcquireJobLimits(VOID)
+{
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&PspJobListLock, TRUE);
+}
+
+VOID
+NTAPI
+PspReleaseJobLimits(VOID)
+{
+    PAGED_CODE();
+
+    ExReleaseResourceLite(&PspJobListLock);
+    KeLeaveCriticalRegion();
+}
+
 /* The processors of a group that every job of the process allows. A job limits group 0 and closes all others. */
 KAFFINITY
 NTAPI
@@ -927,8 +948,7 @@ PspQueryJobGroupAffinity(
 
     PAGED_CODE();
 
-    KeEnterCriticalRegion();
-    ExAcquireResourceSharedLite(&PspJobListLock, TRUE);
+    PspAcquireJobLimits();
 
     for (Job = Process->Job; Job != NULL; Job = Job->ParentJob)
     {
@@ -938,8 +958,7 @@ PspQueryJobGroupAffinity(
         ExReleaseResourceLite(&Job->JobLock);
     }
 
-    ExReleaseResourceLite(&PspJobListLock);
-    KeLeaveCriticalRegion();
+    PspReleaseJobLimits();
     return Affinity;
 }
 
@@ -2024,6 +2043,7 @@ NtSetInformationJobObject(
             }
 
             KeEnterCriticalRegion();
+            ExAcquireResourceExclusiveLite(&PspJobListLock, TRUE);
             ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
             ExAcquirePushLockExclusive(&Job->MemoryLimitsLock);
 
@@ -2070,6 +2090,7 @@ NtSetInformationJobObject(
             }
 
             ExReleaseResourceLite(&Job->JobLock);
+            ExReleaseResourceLite(&PspJobListLock);
             KeLeaveCriticalRegion();
 
             Status = STATUS_SUCCESS;

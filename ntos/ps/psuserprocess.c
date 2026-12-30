@@ -602,8 +602,10 @@ PspApplyThreadAttributes(
 
     PAGED_CODE();
 
+    PspAcquireJobLimits();
     if (NT_SUCCESS(PspCheckThreadAttributes(THREAD_TO_PROCESS(Thread), Attributes, &Affinity)) && Affinity.Mask != 0)
         KeSetGroupAffinityThread(&Thread->Tcb, Affinity.Group, Affinity.Mask);
+    PspReleaseJobLimits();
 
     if (Attributes->HasIdealProcessor)
     {
