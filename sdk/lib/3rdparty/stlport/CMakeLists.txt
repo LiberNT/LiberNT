@@ -46,18 +46,18 @@ if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
     target_compile_options(stlport PRIVATE -Wno-tautological-unsigned-zero-compare)
 endif()
 
-target_include_directories(stlport PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include/c++/stlport)
+target_include_directories(stlport PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/include/c++/stlport)
 target_compile_definitions(stlport PRIVATE
     _STLP_USE_EXCEPTIONS _DLL __USE_CRTIMP
-    _BUILD_STLPORT NATIVE_CPP_INCLUDE=${REACTOS_SOURCE_DIR}/sdk/include/c++)
+    _BUILD_STLPORT NATIVE_CPP_INCLUDE=${LIBERNT_SOURCE_DIR}/sdk/include/c++)
 
 target_compile_definitions(stlport PUBLIC
     _CRT_DECLARE_NONSTDC_NAMES=1
     _CRT_NONSTDC_NO_DEPRECATE
 )
 
-target_include_directories(stlport INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:${REACTOS_SOURCE_DIR}/sdk/include/c++/stlport>")
-target_compile_definitions(stlport INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:NATIVE_CPP_INCLUDE=${REACTOS_SOURCE_DIR}/sdk/include/c++>")
+target_include_directories(stlport INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:${LIBERNT_SOURCE_DIR}/sdk/include/c++/stlport>")
+target_compile_definitions(stlport INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:NATIVE_CPP_INCLUDE=${LIBERNT_SOURCE_DIR}/sdk/include/c++>")
 set_target_cpp_properties(stlport WITH_EXCEPTIONS WITH_RTTI)
 
 add_dependencies(stlport xdk)

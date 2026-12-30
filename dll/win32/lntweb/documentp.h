@@ -1445,6 +1445,7 @@ public:
     void Chain(IBindStatusCallback *Previous);
     void SetPost(std::string &&Body, std::string &&ContentType);
     void Abort();
+    bool Started() const { return m_Started; }
 
 private:
     virtual ~LoadCallback();
@@ -1459,6 +1460,7 @@ private:
     bool m_Post = false;
     IBindStatusCallback *m_Previous = nullptr;
     IBinding *m_Binding = nullptr;
+    bool m_Started = false;
     bool m_Done = false;
     bool m_Headers = false;
 };

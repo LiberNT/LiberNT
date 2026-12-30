@@ -7379,6 +7379,9 @@ static UINT ITERATE_WriteEnvironmentString( MSIRECORD *rec, LPVOID param )
         }
     }
     TRACE("setting %s to %s\n", debugstr_w(name), debugstr_w(newval));
+#ifdef __LIBERNT__
+    type = wcschr( newval, '%' ) ? REG_EXPAND_SZ : REG_SZ;
+#endif
     res = RegSetValueExW( env, name, 0, type, (BYTE *)newval, size );
     if (res)
     {
@@ -7535,6 +7538,9 @@ static UINT ITERATE_RemoveEnvironmentString( MSIRECORD *rec, LPVOID param )
     {
         TRACE("setting %s to %s\n", debugstr_w(name), debugstr_w(new_value));
         size = (lstrlenW( new_value ) + 1) * sizeof(WCHAR);
+#ifdef __LIBERNT__
+        type = wcschr( new_value, '%' ) ? REG_EXPAND_SZ : REG_SZ;
+#endif
         res = RegSetValueExW( env, name, 0, type, (BYTE *)new_value, size );
         if (res != ERROR_SUCCESS)
             WARN( "failed to set %s to %s (%ld)\n", debugstr_w(name), debugstr_w(new_value), res );

@@ -3864,6 +3864,40 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
     IActiveScriptSite_Release(script_site);
 }
 
+#ifdef __LIBERNT__
+static void xslt_msxsl_string_compare(xmlXPathParserContextPtr ctxt, int nargs)
+{
+    xsltTransformContextPtr transform = xsltXPathGetTransformContext(ctxt);
+    struct xslt_access *access = transform->_private;
+    BSTR args[4] = { 0 };
+    bool valid;
+    double result;
+
+    valid = nargs >= 2 && nargs <= ARRAY_SIZE(args);
+    for (int i = nargs - 1; valid && i >= 0; --i)
+    {
+        xmlChar *arg = xmlXPathPopString(ctxt);
+
+        valid = arg && (args[i] = bstr_from_xmlChar(arg));
+        xmlFree(arg);
+    }
+
+    if (valid && msxsl_string_compare(args[0], args[1], args[2], args[3], &result))
+    {
+        valuePush(ctxt, xmlXPathNewFloat(result));
+    }
+    else
+    {
+        access->hr = E_FAIL;
+        transform->state = XSLT_STATE_STOPPED;
+        xmlXPathSetError(ctxt, XPATH_INVALID_OPERAND);
+    }
+
+    for (int i = 0; i < ARRAY_SIZE(args); ++i)
+        SysFreeString(args[i]);
+}
+#endif
+
 HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet, BSTR *p,
     ISequentialStream *stream, const struct xslprocessor_params *params)
 {
@@ -3950,6 +3984,9 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
 #ifdef __LIBERNT__
         ctxt->_private = &access;
         xsltSetCtxtSecurityPrefs(xslt_security_prefs, ctxt);
+        if (access.sheet->version == MSXML6)
+            xsltRegisterExtFunction(ctxt, BAD_CAST "string-compare", BAD_CAST "urn:schemas-microsoft-com:xslt",
+                    xslt_msxsl_string_compare);
 #endif
 
         node_transform_bind_scripts(ctxt, owner_doc, sheet_doc, &scripts);

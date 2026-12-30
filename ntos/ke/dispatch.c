@@ -135,6 +135,7 @@ KiEndThreadWait(
 
     ASSERT(Thread == KeGetCurrentThread());
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+    KI_SMP_CHECK(KiSmpJitter(KiJitterWaitEnd));
 
     /* A signaller can be ending a wait still in progress at this very moment, so the register is only touched under the lock */
     KiAcquireThreadLock(Thread);

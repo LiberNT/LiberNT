@@ -19,7 +19,6 @@
 #define LX_COMPOSITOR_PATH      L"\\usr\\local\\lib\\libernt\\lxwayland\\lxwayland"
 #define LX_WAYLAND_DISPLAY      "/run/lxwayland/wayland-0"
 
-static
 PCHAR
 LxReadRootFile(
     _In_ PCWSTR Root,

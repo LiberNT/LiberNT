@@ -57,8 +57,13 @@ typedef struct _VolumeContextBlock
     LIST_ENTRY LinkHash[256];
     /* Open links change under the exclusive metadata lock, or under the shared one while this is held */
     FAST_MUTEX OpenLinkMutex;
-    /* Opens registered without a link, such as opens by file id */
-    volatile LONG LinklessOpenCount;
+    LIST_ENTRY IdOpens;
+    struct
+    {
+        LIST_ENTRY Active;
+        ULONGLONG Reference;
+        ULONGLONG Parent;
+    } OpenParents[256];
     PNOTIFY_SYNC NotifySync;
     LIST_ENTRY NotifyList;
     FAST_MUTEX UsnMutex;
@@ -294,6 +299,7 @@ typedef struct _NTFS_LCB_ENTRY
 {
     NTFS_NATIVE_LCB Lcb;
     LIST_ENTRY HashEntry;
+    struct _NTFS_OPEN_PARENT *OpenParent;
 } NTFS_LCB_ENTRY, *PNTFS_LCB_ENTRY;
 
 /* A link whose name was removed while handles stay open is in no parent or hash list. */

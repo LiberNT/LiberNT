@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 add_definitions(-D_LARGEFILE64_SOURCE=1)
 
 add_executable(appxpackaging_apitest appxpackaging.c package.c testlist.c)

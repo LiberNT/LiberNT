@@ -9,7 +9,7 @@ add_executable(dwmsettings
     dwmsettings.c
     ../../system/dwm/settings.c
     dwmsettings.rc)
-target_include_directories(dwmsettings PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)
+target_include_directories(dwmsettings PRIVATE ${LIBERNT_SOURCE_DIR}/base/system/dwm)
 set_module_type(dwmsettings win32gui UNICODE)
 add_importlibs(dwmsettings uxtheme advapi32 user32 gdi32 msvcrt kernel32)
-add_cd_file(TARGET dwmsettings DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET dwmsettings DESTINATION libernt/system32 FOR all)

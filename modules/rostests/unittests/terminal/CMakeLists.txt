@@ -1,7 +1,7 @@
 
-set(terminal_dir ${REACTOS_SOURCE_DIR}/base/applications/terminal)
+set(terminal_dir ${LIBERNT_SOURCE_DIR}/base/applications/terminal)
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
     ${terminal_dir})
 
 list(APPEND SOURCE

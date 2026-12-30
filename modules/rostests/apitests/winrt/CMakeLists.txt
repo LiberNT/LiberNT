@@ -1,6 +1,6 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
-add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/appxsvc.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(client ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/appxsvc.idl)
 
 list(APPEND SOURCE
     AnalyticsInfo.c

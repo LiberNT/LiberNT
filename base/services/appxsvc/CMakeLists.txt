@@ -1,6 +1,6 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/appxsvc.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/appxsvc.idl)
 spec2def(appxsvc.dll appxsvc.spec)
 
 add_library(appxsvc MODULE
@@ -22,4 +22,4 @@ target_link_libraries(appxsvc appxindex appxpackage zlib uuid)
 add_delay_importlibs(appxsvc crypt32 shell32 wintrust)
 add_importlibs(appxsvc userenv bcrypt xmllite shlwapi ole32 rpcrt4 advapi32 msvcrt kernel32 ntdll)
 add_dependencies(appxsvc psdk)
-add_cd_file(TARGET appxsvc DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET appxsvc DESTINATION libernt/system32 FOR all)

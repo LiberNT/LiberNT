@@ -8,6 +8,7 @@
 #include "precomp.h"
 
 #include <strsafe.h>
+#include <imm.h>
 
 #define READY_EVENT L"user32_apitest_UserHandleGrantAccess_ready"
 #define QUIT_EVENT  L"user32_apitest_UserHandleGrantAccess_quit"
@@ -435,6 +436,64 @@ RunChild(void)
     ExitProcess(0);
 }
 
+static
+LRESULT
+CALLBACK
+OwnHook(int Code, WPARAM wParam, LPARAM lParam)
+{
+    return CallNextHookEx(NULL, Code, wParam, lParam);
+}
+
+/* A process of a job that restricts handles can always use its own */
+static
+void
+RunOwnHandlesChild(void)
+{
+    BOOL (WINAPI *ValidateHandleSecure)(HANDLE);
+    ACCEL Accel = { FVIRTKEY, 'A', 1 };
+    HANDLE hJob, Handles[6];
+    ULONG i;
+
+    ValidateHandleSecure = (PVOID)GetProcAddress(GetModuleHandleW(L"win32u.dll"), "NtUserValidateHandleSecure");
+    ok(ValidateHandleSecure != NULL, "NtUserValidateHandleSecure is missing\n");
+    hJob = CreateRestrictedJob(JOB_OBJECT_UILIMIT_HANDLES);
+    if (hJob == NULL || ValidateHandleSecure == NULL)
+        return;
+
+    Handles[0] = CreateWindowExW(0, L"Static", NULL, WS_POPUP, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+    Handles[1] = CreateMenu();
+    Handles[2] = CreateAcceleratorTableW(&Accel, 1);
+    Handles[3] = BeginDeferWindowPos(1);
+    Handles[4] = SetWindowsHookExW(WH_MSGFILTER, OwnHook, NULL, GetCurrentThreadId());
+    Handles[5] = ImmCreateContext();
+    ok(AssignProcessToJobObject(hJob, GetCurrentProcess()), "AssignProcessToJobObject failed with %lu\n", GetLastError());
+    for (i = 0; i < _countof(Handles); i++)
+    {
+        ok(Handles[i] != NULL, "Handle %lu was not created\n", i);
+        ok(ValidateHandleSecure(Handles[i]) != FALSE, "Own handle %lu is out of reach\n", i);
+    }
+    CloseHandle(hJob);
+}
+
+static
+void
+test_OwnHandles(const char *Program)
+{
+    char CommandLine[MAX_PATH + 40];
+    STARTUPINFOA StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInfo;
+    BOOL Success;
+
+    StringCbPrintfA(CommandLine, sizeof(CommandLine), "\"%s\" UserHandleGrantAccess own", Program);
+    Success = CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInfo);
+    ok(Success, "CreateProcess failed with %lu\n", GetLastError());
+    if (!Success)
+        return;
+    winetest_wait_child_process(ProcessInfo.hProcess);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+}
+
 START_TEST(UserHandleGrantAccess)
 {
     char **argv;
@@ -447,7 +506,14 @@ START_TEST(UserHandleGrantAccess)
         return;
     }
 
+    if (argc >= 3 && !strcmp(argv[2], "own"))
+    {
+        RunOwnHandlesChild();
+        return;
+    }
+
     test_GrantAccess();
+    test_OwnHandles(argv[0]);
     test_ProcessInJob(TRUE);
     test_ProcessInJob(FALSE);
 }

@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 
 list(APPEND SOURCE
     blockmap.c

@@ -568,7 +568,7 @@ IopInitializeDriverModule(
 
     if (IoGetDrvObjExtension(Created)->AddDevice != NULL)
     {
-        Created->Flags &= ~DRVO_LEGACY_DRIVER;
+        InterlockedAnd((PLONG)&Created->Flags, ~DRVO_LEGACY_DRIVER);
     }
 
     /* A request the driver named no routine for is refused, never called */

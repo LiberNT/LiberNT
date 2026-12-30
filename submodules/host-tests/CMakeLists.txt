@@ -8,8 +8,11 @@
 cmake_minimum_required(VERSION 3.16)
 project(reactos_host_tests LANGUAGES C)
 include(CTest)
-get_filename_component(REACTOS_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+get_filename_component(LIBERNT_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include(hostwdk/hostwdk.cmake)
+# Older branches still use the previous names
+set(REACTOS_HOST_SOURCE_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
+set(REACTOS_BINARY_DIR ${LIBERNT_BINARY_DIR})
 host_c_test(NAME hostwdk.complete_twice SOURCE hostwdk/t_complete_twice.c)
 
 if(BUILD_TESTING)
@@ -25,6 +28,7 @@ if(BUILD_TESTING)
     add_subdirectory(serialdrv)
     add_subdirectory(lsasrv)
     add_subdirectory(samsrv)
+    add_subdirectory(secur32)
     add_subdirectory(iphlpapi)
     add_subdirectory(tcpip)
     add_subdirectory(taskmgr)
@@ -373,6 +377,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SERVICES)
     add_subdirectory(appxsvc)
+    add_subdirectory(csrsrv)
     add_subdirectory(services)
 endif()
 

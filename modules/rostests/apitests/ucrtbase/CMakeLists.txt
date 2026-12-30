@@ -1,8 +1,8 @@
 # Hack to replace the old CRT include directory with the UCRT include directory
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
-list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
+list(REMOVE_ITEM INCLUDE_DIRS "${LIBERNT_SOURCE_DIR}/sdk/include/crt")
 set_property(DIRECTORY . PROPERTY INCLUDE_DIRECTORIES ${INCLUDE_DIRS})
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/ucrt)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/ucrt)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
     add_compile_options(-fno-builtin)
@@ -70,6 +70,9 @@ list(APPEND SOURCE
     thread_begin.c
     thread_beginex.c
     thread_beginex_suspend.c
+    fpclass_classify.c
+    fpclass_finite.c
+    fpclass_sign.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
     fpclass_float_sign.c
@@ -124,6 +127,7 @@ list(APPEND SOURCE
     wcsupr_s.c
     complex_math.c
     math_scale.c
+    matherr_calls.c
     math_internal_longdouble.c
     math_poly_log.c
     math_trig_internal.c
@@ -476,7 +480,13 @@ search_lfind.c
     directory.c
     environment.c
     stdio_position.c
+    stdio_word_write.c
+    stdio_word_read.c
+    stdio_word_validate.c
     stdio_block_transfer.c
+    stdio_char_narrow.c
+    stdio_char_wide.c
+    stdio_char_text.c
     stdio_character_transfer.c
     stdio_wide_transfer.c
     stdio_buffering.c
@@ -487,6 +497,9 @@ search_lfind.c
     stdio_lock_file.c
     stdio_open_close.c
     stdio_file_management.c
+    global_stream_accessors.c
+    global_mode_accessors.c
+    global_misc_accessors.c
     stdio_stream_state.c
     tempname_mktemp.c
     tempname_wmktemp.c
@@ -553,6 +566,7 @@ search_lfind.c
 if(ARCH STREQUAL "i386")
     add_asm_files(ucrtbase_apitest_asm
         i386/fabs_bits.s
+        i386/fpclass_bits.s
         i386/trig_regs.s
         ../crt/i386/setjmp_helper.s
     )

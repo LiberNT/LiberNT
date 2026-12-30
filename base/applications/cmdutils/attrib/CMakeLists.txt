@@ -6,4 +6,4 @@
 add_executable(attrib attrib.c attrib.rc)
 set_module_type(attrib win32cui UNICODE)
 add_importlibs(attrib lntcmd msvcrt kernel32)
-add_cd_file(TARGET attrib DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET attrib DESTINATION libernt/system32 FOR all)

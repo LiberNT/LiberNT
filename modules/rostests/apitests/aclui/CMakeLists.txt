@@ -13,7 +13,7 @@ list(APPEND SOURCE
     testlist.c)
 
 set_source_files_properties(regedit.c PROPERTIES
-    INCLUDE_DIRECTORIES ${REACTOS_SOURCE_DIR}/base/applications/regedit
+    INCLUDE_DIRECTORIES ${LIBERNT_SOURCE_DIR}/base/applications/regedit
     COMPILE_DEFINITIONS "UNICODE;_UNICODE")
 add_executable(aclui_apitest ${SOURCE})
 target_link_libraries(aclui_apitest wine uuid ${PSEH_LIB})

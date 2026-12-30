@@ -545,6 +545,7 @@ KiExpireTimer(
 
     Dpc = Timer->Dpc;
     KiReleaseDispatcherObject(&Timer->Header);
+    KI_SMP_CHECK(KiSmpJitter(KiJitterTimerExpired));
     if (Dpc == NULL)
         return;
 

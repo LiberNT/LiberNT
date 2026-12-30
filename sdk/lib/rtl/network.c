@@ -537,8 +537,7 @@ RtlIpv6AddressToStringW(
     _Out_writes_(RTLIPV6A2S_MAX_LEN) PWSTR S)
 {
     NTSTATUS Status;
-    UINT Parts = 8, n;
-    BOOLEAN SkipOnce = TRUE;
+    UINT Parts = 8, n, Run = 0, Longest = 1, Gap;
     PWSTR End;
     size_t Remaining;
 
@@ -580,13 +579,25 @@ RtlIpv6AddressToStringW(
     if (!(Addr->s6_words[4] & 0xfffd) && Addr->s6_words[5] == 0xfe5e)
         Parts = 6;
 
+    /* Compress the first longest run of at least two zero words (RFC 5952, section 4.2). */
+    Gap = Parts;
     for (n = 0; n < Parts; ++n)
     {
-        if (SkipOnce && ((n + 1) < Parts) && !Addr->s6_words[n] && !Addr->s6_words[n + 1])
+        Run = Addr->s6_words[n] ? 0 : Run + 1;
+        if (Run > Longest)
         {
-            SkipOnce = FALSE;
-            while (!Addr->s6_words[n + 1] && (n + 1) < Parts)
-                ++n;
+            Longest = Run;
+            Gap = n + 1 - Run;
+        }
+    }
+
+    for (n = 0; n < Parts; ++n)
+    {
+        if (n == Gap)
+        {
+            ASSERT(Longest >= 2);
+            ASSERT(Longest <= Parts - n);
+            n += Longest - 1;
             *S++ = ':';
             Remaining--;
             if ((n + 1) >= Parts)
@@ -797,12 +808,16 @@ static const int hex_table[] = {
     -1, 10, 11, 12, 13, 14, 15                                      /* 0x60-0x66 */
 };
 
-static BOOL parse_ipv4_component(const WCHAR **str, BOOL strict, ULONG *value)
+static BOOL parse_ipv4_component(const WCHAR **str, BOOL decimal, ULONG *value)
 {
     int base = 10, d;
     WCHAR c;
-    ULONG cur_value, prev_value = 0;
+    ULONG cur_value;
     BOOL success = FALSE;
+
+    ASSERT(str != NULL);
+    ASSERT(*str != NULL);
+    ASSERT(value != NULL);
 
     if (**str == '.')
     {
@@ -810,18 +825,16 @@ static BOOL parse_ipv4_component(const WCHAR **str, BOOL strict, ULONG *value)
         return FALSE;
     }
 
-    if ((*str)[0] == '0')
+    if (!decimal && (*str)[0] == '0')
     {
         if ((*str)[1] == 'x' || (*str)[1] == 'X')
         {
             *str += 2;
-            if (strict) return FALSE;
             base = 16;
         }
         else if ((*str)[1] >= '0' && (*str)[1] <= '9')
         {
             *str += 1;
-            if (strict) return FALSE;
             base = 8;
         }
     }
@@ -832,10 +845,9 @@ static BOOL parse_ipv4_component(const WCHAR **str, BOOL strict, ULONG *value)
         if (c >= ARRAYSIZE(hex_table)) break;
         d = hex_table[c];
         if (d == -1 || d >= base) break;
+        if (cur_value > (MAXULONG - d) / base) return FALSE;
         cur_value = cur_value * base + d;
         success = TRUE;
-        if (cur_value < prev_value) return FALSE; /* overflow */
-        prev_value = cur_value;
     }
 
     if (success) *value = cur_value;

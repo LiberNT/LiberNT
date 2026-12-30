@@ -719,6 +719,10 @@ typedef struct _DWM_FRAME_HEADER
     ULONGLONG ChromeWindow;
     ULONG Displays;           /* out: displays the desktop is on, each of a duplicated group */
     ULONG ChromeContent;      /* out: DWM_READ_* parts that ChromeRequest wants besides the frame */
+    ULONG FlipWindow;         /* out: 1 + the DWM_WIN that alone covers the monitor below, 0 = none */
+    ULONG FlipDirect;         /* out: a window outside this frame is shown on the monitor below without dwm */
+    LONG  FlipL, FlipT;       /* out: that monitor, screen px */
+    LONG  FlipR, FlipB;
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200
