@@ -91,6 +91,16 @@ HRESULT CShellLink::ResolveInstallerTarget()
     return SetTargetPath(Path);
 }
 
+/* A target that turns out to be another link is none */
+HRESULT CShellLink::SetFoundTarget(PCWSTR Path)
+{
+    const HRESULT hr = SetTargetPath(Path);
+
+    if (SUCCEEDED(hr))
+        RefuseOtherLink();
+    return hr;
+}
+
 /* The buffer has room for MAX_PATH characters and gets the path that was found, or the one that is missing */
 HRESULT CShellLink::ResolveTarget(PWSTR Path)
 {
@@ -113,14 +123,14 @@ HRESULT CShellLink::ResolveTarget(PWSTR Path)
 
         CopyMemory(Path, Other, sizeof(Other));
         SetPathBlock(EXP_SZ_LINK_SIG, SLDF_HAS_EXP_SZ, NULL);
-        return SetTargetPath(Path);
+        return SetFoundTarget(Path);
     }
 
     if (hr == S_OK && !PathIsRelativeW(Path) &&
         (!m_Target || ((m_Header.dwFlags & SLDF_HAS_EXP_SZ) &&
                        (!SHGetPathFromIDListW(m_Target, Current) || lstrcmpiW(Current, Path)))))
     {
-        return SetTargetPath(Path);
+        return SetFoundTarget(Path);
     }
     return hr;
 }

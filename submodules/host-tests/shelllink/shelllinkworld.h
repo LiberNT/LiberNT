@@ -26,11 +26,16 @@ static thread_local DWORD HostLastError, HostThreadMode;
 static UINT HostProcessModeChanges;
 static void (*HostProbeHook)(PCWSTR Path);
 
+/* A folder is also found with a backslash behind it */
 static HOST_FILE *HostFind(PCWSTR Path)
 {
+    size_t Length = wcslen(Path);
+
+    if (Length > 3 && Path[Length - 1] == L'\\')
+        Length--;
     for (UINT i = 0; i < HostFileCount; i++)
     {
-        if (HostFiles[i].Path[0] && !_wcsicmp(HostFiles[i].Path, Path))
+        if (HostFiles[i].Path[0] && wcslen(HostFiles[i].Path) == Length && !_wcsnicmp(HostFiles[i].Path, Path, Length))
             return &HostFiles[i];
     }
     return NULL;
@@ -417,6 +422,7 @@ static struct { PCWSTR Name, Value; } const HostVariables[] =
 {
     { L"%SystemRoot%", L"C:\\Windows" },
     { L"%Data%", L"C:\\data" },
+    { L"%Links%", L"C:\\links" },
     { L"%Long%", L"C:\\0123456789012345678901234567890123456789012345678901234567890123456789"
                  L"0123456789012345678901234567890123456789012345678901234567890123456789"
                  L"0123456789012345678901234567890123456789012345678901234567890123456789"
@@ -840,6 +846,21 @@ WINBASEAPI BOOL WINAPI FindClose(HANDLE Handle) { return TRUE; }
 BOOL WINAPI PathFileExistsW(LPCWSTR Path) { return HostFind(Path) && !HostFind(Path)->Error; }
 BOOL WINAPI PathIsDirectoryW(LPCWSTR Path) { return PathFileExistsW(Path) && (HostFind(Path)->Attributes & FILE_ATTRIBUTE_DIRECTORY); }
 WINBASEAPI BOOL WINAPI DeleteFileW(LPCWSTR Path) { HostRemove(Path); return TRUE; }
+/* A file is open for the copy, so it cannot be its own target */
+WINBASEAPI BOOL WINAPI CopyFileW(LPCWSTR From, LPCWSTR To, BOOL Keep)
+{
+    const HOST_FILE *Source = HostFind(From);
+    HOST_FILE *Target = HostFind(To);
+
+    if (!Source || Source->Error || Source == Target || (Target && (Keep || Target->Error)))
+        return FALSE;
+    Target = Target ? Target : HostAdd(To, Source->Attributes);
+    free(Target->Data);
+    Target->Data = (BYTE *)malloc(Source->Size + 1);
+    memcpy(Target->Data, Source->Data, Source->Size);
+    Target->Size = Source->Size;
+    return TRUE;
+}
 WINBASEAPI UINT WINAPI GetDriveTypeW(LPCWSTR Root) { return Root && Root[0] == L'A' ? DRIVE_REMOVABLE : DRIVE_FIXED; }
 WINBASEAPI BOOL WINAPI GetVolumeInformationW(LPCWSTR Root, LPWSTR Label, DWORD Count, LPDWORD Serial, LPDWORD Longest,
                                              LPDWORD Flags, LPWSTR System, DWORD SystemCount)
@@ -1219,6 +1240,23 @@ WINBASEAPI HRSRC WINAPI FindResourceW(HMODULE Module, LPCWSTR Name, LPCWSTR Type
 WINBASEAPI HGLOBAL WINAPI LoadResource(HMODULE Module, HRSRC Resource) { return (HGLOBAL)1; }
 WINBASEAPI LPVOID WINAPI LockResource(HGLOBAL Resource) { return HostBlock; }
 WINBASEAPI DWORD WINAPI SizeofResource(HMODULE Module, HRSRC Resource) { return HostBlockSize; }
+}
+
+/* What an item says about itself. The one that is no file says what the test wants */
+static SFGAOF HostVirtualAttributes = SFGAO_FOLDER;
+
+DWORD SHGetAttributes(IShellFolder *Folder, LPCITEMIDLIST Item, DWORD Attributes)
+{
+    WCHAR Path[MAX_PATH];
+    const HOST_FILE *File;
+
+    if (((const HOST_ITEM *)Item)->Type == HOST_VIRTUAL)
+        return HostVirtualAttributes & Attributes;
+    HostPath((PCIDLIST_ABSOLUTE)Item, Path, _countof(Path));
+    File = HostFind(Path);
+    if (File && (File->Attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return (SFGAO_FILESYSTEM | SFGAO_FOLDER) & Attributes;
+    return (SFGAO_FILESYSTEM | SFGAO_STREAM | (_wcsicmp(PathFindExtensionW(Path), L".lnk") ? 0 : SFGAO_LINK)) & Attributes;
 }
 
 /* Links */

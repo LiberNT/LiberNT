@@ -186,6 +186,29 @@ BOOL CShellLink::GetTargetPath(PWSTR Path)
     return GetRelativeTarget(Path);
 }
 
+/* The path of the target if that is a link file. A folder can have such a name too */
+BOOL CShellLink::GetOtherLink(PWSTR Path)
+{
+    return !(m_Header.dwFlags & SLDF_HAS_DARWINID) && !(m_Header.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+           GetPath(Path, MAX_PATH, NULL, 0) == S_OK && !lstrcmpiW(PathFindExtensionW(Path), L".lnk");
+}
+
+/* Links could lead to each other without an end, so a target that is one goes, unless the link says that it wants it */
+/* FIXME: links that all say so, and lead to each other, are started without an end */
+BOOL CShellLink::RefuseOtherLink()
+{
+    const DWORD LinkFile = SFGAO_LINK | SFGAO_STREAM;
+    WCHAR Path[MAX_PATH];
+
+    if (!m_Target || (m_Header.dwFlags & SLDF_ALLOW_LINK_TO_LINK) || !SHGetPathFromIDListW(m_Target, Path) ||
+        lstrcmpiW(PathFindExtensionW(Path), L".lnk") || SHGetAttributes(NULL, m_Target, LinkFile) != LinkFile)
+    {
+        return FALSE;
+    }
+    m_Target.Free();
+    return TRUE;
+}
+
 /* The relative path starts in the folder of the link. The buffer has room for MAX_PATH characters */
 BOOL CShellLink::GetRelativeTarget(PWSTR Path)
 {

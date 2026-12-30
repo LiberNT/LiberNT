@@ -173,6 +173,63 @@ static void TestLongArguments()
     }
 }
 
+/* No link leads to another one: it becomes a copy of that link, or it is not saved */
+static void TestLinkToLink()
+{
+    static const struct { PCWSTR Target, Name; HRESULT Result; PCWSTR Written; } Cases[] =
+    {
+        { L"C:\\links\\program.lnk", L"C:\\links\\new.lnk", S_OK },
+        { L"C:\\links\\PROGRAM.LNK", L"C:\\links\\old.lnk", S_OK },
+        { L"C:\\links\\program.lnk", L"C:\\links\\new.txt", S_OK, L"C:\\links\\new.lnk" },
+        { L"C:\\links\\program.lnk", L"C:\\links\\old.txt", S_OK, L"C:\\links\\old.lnk" },
+        { L"C:\\links\\program.lnk", L"C:\\links\\new", S_OK, L"C:\\links\\new.lnk" },
+        { L"C:\\links\\gone.lnk", L"C:\\links\\new.lnk", E_FAIL },
+        { L"C:\\links\\gone.lnk", L"C:\\links\\old.lnk", E_FAIL },
+        { L"C:\\links\\old.lnk", L"C:\\links\\old.lnk", E_FAIL },
+        { L"C:\\links\\new.lnk", L"C:\\links\\new.lnk", E_FAIL },
+    };
+
+    for (UINT i = 0; i < 2 * _countof(Cases); i++)
+    {
+        const PCWSTR Name = Cases[i / 2].Written ? Cases[i / 2].Written : Cases[i / 2].Name;
+        const HRESULT Result = Cases[i / 2].Result;
+        const DWORD Allowed = i % 2 ? SLDF_ALLOW_LINK_TO_LINK : 0;
+        HOST_LINK Program, Old, Link;
+        const HOST_FILE *Expected, *File;
+        LPOLESTR Current = NULL;
+        BOOL Existed, Replaced;
+        HRESULT hr;
+
+        HostReset();
+        HOST_CHECK(Program.Link->SetPath(L"C:\\data\\a.txt") == S_OK && Program.Link->SetArguments(L"program") == S_OK);
+        HOST_CHECK(Program.File->Save(L"C:\\links\\program.lnk", TRUE) == S_OK);
+        HOST_CHECK(Old.Link->SetPath(L"C:\\data\\b.txt") == S_OK && Old.File->Save(L"C:\\links\\old.lnk", TRUE) == S_OK);
+        HOST_CHECK(Old.File->Save(L"C:\\links\\before.lnk", TRUE) == S_OK);
+        Existed = HostFind(Name) != NULL;
+        Replaced = HostFind(Cases[i / 2].Name) != NULL;
+
+        HOST_CHECK(Link.Link->SetPath(Cases[i / 2].Target) == S_OK && Link.Link->SetArguments(L"own") == S_OK);
+        HOST_CHECK(SUCCEEDED(Link.Data->SetFlags(Allowed)));
+        HostNotifies = 0;
+        hr = Link.File->Save(Cases[i / 2].Name, TRUE);
+        HOST_CHECK_MSG(hr == Result, "case %u: %x", i, (unsigned)hr);
+        HOST_CHECK_MSG(Link.File->IsDirty() == S_OK, "case %u: the link itself is not saved", i);
+        HOST_CHECK(Link.File->GetCurFile(&Current) == (Result == S_OK ? S_OK : S_FALSE));
+        HOST_CHECK_MSG(Result != S_OK || (Current && !wcscmp(Current, Name)), "case %u: other file", i);
+        CoTaskMemFree(Current);
+        HOST_CHECK(!Cases[i / 2].Written || !HostFind(Cases[i / 2].Name));
+        HOST_CHECK_MSG(HostNotifies == (Result == S_OK), "case %u: %u notifications", i, HostNotifies);
+        if (Result == S_OK)
+            HOST_CHECK(HostNotifyEvent == (Replaced ? SHCNE_UPDATEITEM : SHCNE_CREATE) && !wcscmp(HostNotified, Name));
+
+        File = HostFind(Name);
+        Expected = HostFind(Result == S_OK ? L"C:\\links\\program.lnk" : L"C:\\links\\before.lnk");
+        HOST_CHECK_MSG((File != NULL) == (Result == S_OK || Existed), "case %u: file %d", i, File != NULL);
+        HOST_CHECK_MSG(!File || (File->Size == Expected->Size && !memcmp(File->Data, Expected->Data, File->Size)),
+                       "case %u: contents", i);
+    }
+}
+
 /* Without memory for the contents the file stays as it is. A disk that is full does not cost the link its file */
 static void TestFailedSave()
 {
@@ -290,7 +347,8 @@ static void TestLocation()
 
 int main()
 {
-    static void (*const Tests[])() = { TestRelativePath, TestSizes, TestLongArguments, TestFailedSave, TestLocation };
+    static void (*const Tests[])() = { TestRelativePath, TestSizes, TestLongArguments, TestLinkToLink, TestFailedSave,
+                                       TestLocation };
 
     for (UINT i = 0; i < _countof(Long) - 1; i++)
         Long[i] = L'a' + i % 26;

@@ -100,6 +100,8 @@ class CShellLink :
     void Reset();
     HRESULT ReadContents(IStream *Stream);
     HRESULT WriteContents(IStream *Stream);
+    HRESULT WriteFileContents(PCWSTR Name);
+    HRESULT CopyOtherLink(PCWSTR Other, CComHeapPtr<WCHAR> &Name);
     void RebaseSpecialFolder();
     HRESULT SetField(CComHeapPtr<WCHAR> &Field, PCSTR Value);
     HRESULT SetField(CComHeapPtr<WCHAR> &Field, PCWSTR Value);
@@ -112,6 +114,9 @@ class CShellLink :
     void UpdateRelativePath(PCWSTR Source);
     BOOL GetTargetPath(PWSTR Path);
     BOOL GetRelativeTarget(PWSTR Path);
+    BOOL RefuseOtherLink();
+    HRESULT SetFoundTarget(PCWSTR Path);
+    BOOL GetOtherLink(PWSTR Path);
     HRESULT SetInstallerTarget(PCWSTR Path);
     HRESULT ResolveInstallerTarget();
     HRESULT ResolveTarget(PWSTR Path);
