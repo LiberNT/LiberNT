@@ -349,6 +349,7 @@ list(APPEND SOURCE
     RtlIpv6StringToAddressEx.c
     RtlNetworkAddress.c
     RtlRunOnce.c
+    RtlWorkItems.c
     RtlUnloadEvents.c
     RtlTraceDatabase.c
     RtlRegistryKeys.c

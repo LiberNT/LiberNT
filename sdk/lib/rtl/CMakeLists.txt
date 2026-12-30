@@ -20,7 +20,6 @@ endif()
 
 list(APPEND RTL_WINE_SOURCE
     actctx.c
-    timerqueue.c
     threadpool.c
 )
 set_source_files_properties(threadpool.c PROPERTIES
@@ -125,7 +124,6 @@ list(APPEND SOURCE
     textcompare.c
     vectoreh.c
     versioncheck.c
-    workitem.c
     rtl.h)
 
 if(ARCH STREQUAL "i386")

@@ -452,12 +452,6 @@ DebugService2(
     IN ULONG Service
 );
 
-/* Timer Queue */
-extern HANDLE TimerThreadHandle;
-
-NTSTATUS
-RtlpInitializeTimerThread(VOID);
-
 #endif /* !_BLDR_ */
 
 /* bitset64.c */
