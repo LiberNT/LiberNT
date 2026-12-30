@@ -182,6 +182,108 @@ cleanup:
     }
 }
 
+static BOOL
+OpenPage(PCWSTR Program, PCWSTR Link, PROCESS_INFORMATION *Info, HWND *Window)
+{
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    WCHAR Args[MAX_PATH * 2];
+    DWORD Pid = 0;
+
+    wsprintfW(Args, L"\"%s\" %s", Program, Link);
+    ok(CreateProcessW(Program, Args, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, Info), "Cannot start Settings: %lu\n", GetLastError());
+    if (!Info->hProcess)
+        return FALSE;
+    ok_long(WaitForInputIdle(Info->hProcess, STAGE_TIMEOUT), 0);
+    *Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
+    GetWindowThreadProcessId(*Window, &Pid);
+    ok(Pid == Info->dwProcessId, "No Settings window for %lu\n", Info->dwProcessId);
+    return Pid == Info->dwProcessId;
+}
+
+static void
+ClosePage(PROCESS_INFORMATION *Info, HWND Window)
+{
+    if (!Info->hProcess)
+        return;
+    PostMessageW(Window, WM_CLOSE, 0, 0);
+    if (WaitForSingleObject(Info->hProcess, STAGE_TIMEOUT) != WAIT_OBJECT_0)
+    {
+        ok(0, "Settings did not close\n");
+        TerminateProcess(Info->hProcess, 1);
+    }
+    CloseHandle(Info->hThread);
+    CloseHandle(Info->hProcess);
+    ZeroMemory(Info, sizeof(*Info));
+}
+
+START_TEST(InstalledAppLink)
+{
+    static const PCWSTR Keys[] = { L"{LiberNT} app \x00E9 link", L"LiberNT other link" };
+    static const PCWSTR Names[] = { L"Qzvpage", L"Qzvother" };
+    static const WCHAR Command[] = L"cmd.exe /c exit";
+    WCHAR Program[MAX_PATH], Path[MAX_PATH], Uninstall[80], Modify[80];
+    PROCESS_INFORMATION Info = { 0 };
+    HWND Window = NULL, Search;
+    HMODULE Module;
+    int i;
+
+    GetWindowsDirectoryW(Program, _countof(Program));
+    lstrcatW(Program, L"\\ImmersiveControlPanel\\SystemSettings.exe");
+    Module = LoadLibraryExW(Program, NULL, LOAD_LIBRARY_AS_DATAFILE);
+    if (!Module || FindWindowW(L"LiberNTSettingsWindow", NULL))
+    {
+        skip("Requires an available LiberNT Settings window\n");
+        return;
+    }
+    ok(LoadStringW(Module, IDS_UNINSTALL, Uninstall, _countof(Uninstall)) && LoadStringW(Module, IDS_MODIFY, Modify, _countof(Modify)),
+       "Cannot read the captions\n");
+    for (i = 0; i < 2; i++)
+    {
+        wsprintfW(Path, L"%s\\%s", UNINSTALL, Keys[i]);
+        ok_long(RegSetKeyValueW(HKEY_CURRENT_USER, Path, L"DisplayName", REG_SZ, Names[i], (lstrlenW(Names[i]) + 1) * sizeof(WCHAR)), ERROR_SUCCESS);
+        ok_long(RegSetKeyValueW(HKEY_CURRENT_USER, Path, L"UninstallString", REG_SZ, Command, sizeof(Command)), ERROR_SUCCESS);
+        if (i == 0)
+            ok_long(RegSetKeyValueW(HKEY_CURRENT_USER, Path, L"ModifyPath", REG_SZ, Command, sizeof(Command)), ERROR_SUCCESS);
+    }
+
+    if (OpenPage(Program, L"ms-settings:appsfeatures-app?%7BLiberNT%7D%20app%20%C3%A9%20link", &Info, &Window))
+    {
+        ok_int(CountButtons(Window, Uninstall), 1);
+        ok_int(CountButtons(Window, Modify), 1);
+        wsprintfW(Path, L"%s\\%s", UNINSTALL, Keys[0]);
+        ok_long(RegDeleteTreeW(HKEY_CURRENT_USER, Path), ERROR_SUCCESS);
+        ok(DispatchTab(Window, &Info) == WAIT_OBJECT_0 + 1, "Settings did not take the key after the removal\n");
+        ok(CountButtons(Window, Modify) == 0, "The removed app is still shown\n");
+        ok(CountButtons(Window, Uninstall) >= 1, "Settings did not go back to the list\n");
+    }
+    ClosePage(&Info, Window);
+
+    if (OpenPage(Program, L"ms-settings:appsfeatures-app?LiberNT%20other%20link", &Info, &Window))
+    {
+        ok_int(CountButtons(Window, Uninstall), 1);
+        ok_int(CountButtons(Window, Modify), 0);
+    }
+    ClosePage(&Info, Window);
+
+    if (OpenPage(Program, L"ms-settings:about", &Info, &Window))
+    {
+        Search = FindWindowExW(Window, NULL, L"Edit", NULL);
+        ok(Search != NULL, "Settings has no search box\n");
+        ok_int(CountButtons(Window, Uninstall), 0);
+        SendMessageW(Search, WM_SETTEXT, 0, (LPARAM)Names[1]);
+        SendMessageW(Search, WM_KEYDOWN, VK_RETURN, 1);
+        ok_int(CountButtons(Window, Uninstall), 1);
+    }
+    ClosePage(&Info, Window);
+
+    for (i = 0; i < 2; i++)
+    {
+        wsprintfW(Path, L"%s\\%s", UNINSTALL, Keys[i]);
+        RegDeleteTreeW(HKEY_CURRENT_USER, Path);
+    }
+    FreeLibrary(Module);
+}
+
 static HKEY TestRoot;
 static LSTATUS DeleteStatus, NotifyStatus;
 

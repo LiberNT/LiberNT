@@ -19,6 +19,10 @@
     #include "lang/ja-JP.rc"
     #include "lang/tags.rc"
 #endif
+#ifdef LANGUAGE_UK_UA
+    #include "lang/uk-UA.rc"
+    #include "lang/tags.rc"
+#endif
 #ifdef LANGUAGE_ZH_CN
     #include "lang/zh-CN.rc"
     #include "lang/tags.rc"

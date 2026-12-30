@@ -7,6 +7,7 @@ add_custom_target(umpnpmgr_rpc_headers DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/pnp_s
 spec2def(umpnpmgr.dll umpnpmgr.spec ADD_IMPORTLIB)
 
 add_library(umpnpmgr MODULE
+    disable.c
     eject.c
     event.c
     install.c

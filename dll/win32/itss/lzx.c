@@ -174,9 +174,18 @@ struct LZXstate *LZXinit(int wndsize)
     struct LZXstate *pState=NULL;
     int i, posn_slots;
 
+#ifdef __LIBERNT__
+    if (wndsize < 0x8000 || wndsize > 0x200000 || (wndsize & (wndsize - 1)))
+        return NULL;
+#endif
+
     /* allocate state and associated window */
     pState = HeapAlloc(GetProcessHeap(), 0, sizeof(struct LZXstate));
+#ifdef __LIBERNT__
+    if (!(pState->window = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, wndsize)))
+#else
     if (!(pState->window = HeapAlloc(GetProcessHeap(), 0, wndsize)))
+#endif
     {
         HeapFree(GetProcessHeap(), 0, pState);
         return NULL;
@@ -260,11 +269,20 @@ int LZXreset(struct LZXstate *pState)
 
 #define INIT_BITSTREAM do { bitsleft = 0; bitbuf = 0; } while (0)
 
+#ifdef __LIBERNT__
+#define ENSURE_BITS(n)							\
+  while (bitsleft < (n)) {						\
+    if (inpos < endinp)							\
+      bitbuf |= (((inpos + 1 < endinp ? inpos[1] : 0)<<8)|inpos[0]) << (ULONG_BITS-16 - bitsleft); \
+    bitsleft += 16; inpos+=2;						\
+  }
+#else
 #define ENSURE_BITS(n)							\
   while (bitsleft < (n)) {						\
     bitbuf |= ((inpos[1]<<8)|inpos[0]) << (ULONG_BITS-16 - bitsleft);	\
     bitsleft += 16; inpos+=2;						\
   }
+#endif
 
 #define PEEK_BITS(n)   (bitbuf >> (ULONG_BITS - (n)))
 #define REMOVE_BITS(n) ((bitbuf <<= (n)), (bitsleft -= (n)))
@@ -413,6 +431,9 @@ struct lzx_bits {
   ULONG bb;
   int bl;
   UBYTE *ip;
+#ifdef __LIBERNT__
+  UBYTE *end;
+#endif
 };
 
 static int lzx_read_lens(struct LZXstate *pState, UBYTE *lens, ULONG first, ULONG last, struct lzx_bits *lb) {
@@ -422,6 +443,9 @@ static int lzx_read_lens(struct LZXstate *pState, UBYTE *lens, ULONG first, ULON
     register ULONG bitbuf = lb->bb;
     register int bitsleft = lb->bl;
     UBYTE *inpos = lb->ip;
+#ifdef __LIBERNT__
+    UBYTE *endinp = lb->end;
+#endif
     UWORD *hufftbl;
 
     for (x = 0; x < 20; x++) {
@@ -480,6 +504,9 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
     int copy_length;
 
     INIT_BITSTREAM;
+#ifdef __LIBERNT__
+    lb.end = endinp;
+#endif
 
     /* read header if necessary */
     if (!pState->header_read) {
@@ -523,6 +550,9 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
                     pState->intel_started = 1; /* because we can't assume otherwise */
                     ENSURE_BITS(16); /* get up to 16 pad bits into the buffer */
                     if (bitsleft > 16) inpos -= 2; /* and align the bitstream! */
+#ifdef __LIBERNT__
+                    if (endinp - inpos < 12) return DECR_ILLEGALDATA;
+#endif
                     R0 = inpos[0]|(inpos[1]<<8)|(inpos[2]<<16)|(inpos[3]<<24);inpos+=4;
                     R1 = inpos[0]|(inpos[1]<<8)|(inpos[2]<<16)|(inpos[3]<<24);inpos+=4;
                     R2 = inpos[0]|(inpos[1]<<8)|(inpos[2]<<16)|(inpos[3]<<24);inpos+=4;
@@ -561,6 +591,9 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
 
                 case LZX_BLOCKTYPE_VERBATIM:
                     while (this_run > 0) {
+#ifdef __LIBERNT__
+                        if (inpos > endinp + 4) return DECR_ILLEGALDATA;
+#endif
                         READ_HUFFSYM(MAINTREE, main_element);
 
                         if (main_element < LZX_NUM_CHARS) {
@@ -607,6 +640,10 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
                                 R2 = R0; R0 = match_offset;
                             }
 
+#ifdef __LIBERNT__
+                            if (match_length > this_run) return DECR_ILLEGALDATA;
+                            if (match_offset > window_size) match_offset = ((match_offset - 1) & (window_size - 1)) + 1;
+#endif
                             rundest = window + window_posn;
                             this_run -= match_length;
 
@@ -635,6 +672,9 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
 
                 case LZX_BLOCKTYPE_ALIGNED:
                     while (this_run > 0) {
+#ifdef __LIBERNT__
+                        if (inpos > endinp + 4) return DECR_ILLEGALDATA;
+#endif
                         READ_HUFFSYM(MAINTREE, main_element);
 
                         if (main_element < LZX_NUM_CHARS) {
@@ -697,6 +737,10 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
                                 R2 = R0; R0 = match_offset;
                             }
 
+#ifdef __LIBERNT__
+                            if (match_length > this_run) return DECR_ILLEGALDATA;
+                            if (match_offset > window_size) match_offset = ((match_offset - 1) & (window_size - 1)) + 1;
+#endif
                             rundest = window + window_posn;
                             this_run -= match_length;
 
@@ -737,6 +781,9 @@ int LZXdecompress(struct LZXstate *pState, unsigned char *inpos, unsigned char *
     }
 
     if (togo != 0) return DECR_ILLEGALDATA;
+#ifdef __LIBERNT__
+    if (outlen > ((!window_posn) ? window_size : window_posn)) return DECR_ILLEGALDATA;
+#endif
     memcpy(outpos, window + ((!window_posn) ? window_size : window_posn) - outlen, (size_t) outlen);
 
     pState->window_posn = window_posn;

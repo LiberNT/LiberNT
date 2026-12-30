@@ -24,6 +24,7 @@ ChildThread(LPVOID Parameter)
 {
     MSG Message;
     DWORD Result, Status;
+    BOOL Found;
 
     hChild = CreateWindowExW(WS_EX_NOPARENTNOTIFY, L"AttachedQueueChild", NULL, WS_CHILD | WS_VISIBLE | WS_DISABLED,
                              0, 0, 300, 300, hParent, NULL, NULL, NULL);
@@ -34,10 +35,14 @@ ChildThread(LPVOID Parameter)
 
     /* Look at the queue before the parent's thread, whose window the move is for */
     WaitForSingleObject(MoveSent, INFINITE);
-    ok(!PeekMessageW(&Message, NULL, 0, 0, PM_NOREMOVE), "the child's thread found message 0x%x\n", Message.message);
+    Found = PeekMessageW(&Message, NULL, 0, 0, PM_NOREMOVE);
     SetEvent(ChildLooked);
 
-    WaitForSingleObject(MoveTaken, INFINITE);
+    /* Windows wakes this thread first, and the parent's thread gets the move after this thread looked */
+    while (MsgWaitForMultipleObjectsEx(1, &MoveTaken, INFINITE, QS_ALLINPUT, 0) != WAIT_OBJECT_0)
+        Found |= PeekMessageW(&Message, NULL, 0, 0, PM_NOREMOVE);
+    ok(!Found, "the child's thread found a message\n");
+
     while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
     {
         ok(Message.message != WM_MOUSEMOVE, "the child's thread got the move too\n");

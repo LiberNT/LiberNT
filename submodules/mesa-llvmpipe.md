@@ -30,7 +30,7 @@ the Mesa feed for Vulkan headers and skips building LLVM for BasicRender.
 On Windows, install Git for Windows so `configure.cmd` can fetch missing
 headers, or run `scripts/feeds update mesa` from a POSIX shell first.
 
-CMake downloads the [BasicRender 26.2.2-1 archives](https://github.com/LiberNT/LiberNT/releases/tag/basicrender-26.2.2-1)
+CMake downloads the [BasicRender 26.2.2-2 archives](https://github.com/LiberNT/LiberNT/releases/tag/basicrender-26.2.2-2)
 and checks the SHA-256 values pinned in `mesa-llvmpipe-payload.cmake`.
 Each ABI has one `mesa_swcore.dll` shared by four drivers.
 

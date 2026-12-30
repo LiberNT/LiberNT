@@ -1,0 +1,112 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nВідображає поточну статистику протоколів TCP/IP і мережеві підключення.\n\n\
+NETSTAT [-a] [-b] [-e] [-n] [-o] [-p proto] [-r] [-s] [-t] [-v] [interval]\n\n\
+  -a            Відображає всі підключення та порти прослуховування.\n\
+  -b            FIXME (параметр приймається, але функція ще не реалізована).\n\
+  -e            Відображає статистику Ethernet. Можна поєднувати з\n\
+                параметром -s.\n\
+  -n            Відображає адреси та номери портів у числовому форматі.\n\
+  -o            Відображає ІД процесу для кожного підключення.\n\
+  -p proto      Показує підключення для протоколу 'proto' (TCP або UDP).\n\
+                Якщо використовується з -s для статистики за протоколами,\n\
+                'proto' може бути TCP, UDP або IP.\n\
+  -r            Відображає поточну таблицю маршрутизації.\n\
+  -s            Відображає статистику за протоколами. За замовчуванням\n\
+                показується статистика для IP, ICMP, TCP та UDP;\n\
+                параметр -p дозволяє вказати підмножину протоколів.\n\
+  -t            FIXME (параметр приймається, але функція ще не реалізована).\n\
+  -v            FIXME (параметр приймається, але функція ще не реалізована).\n\
+  interval      Повторно виводить вибрану статистику кожні 'interval' секунд.\n\
+                Натисніть CTRL+C, щоб зупинити виведення. За замовчуванням\n\
+                netstat виводить поточні дані лише один раз.\n"
+    IDS_DISPLAY_THEADER "\n  Прот.  Локальна адреса        Зовнішня адреса        Стан"
+    IDS_DISPLAY_PROCESS "       Процес\n"
+    IDS_ACTIVE_CONNECT "\nАктивні підключення\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_IP4_STAT_HEADER "\nСтатистика IPv4\n\n"
+    IDS_IP_PACK_REC            "  Отримано пакетів                   = %lu\n"
+    IDS_IP_HEAD_REC_ERROR      "  Помилок заголовків                 = %lu\n"
+    IDS_IP_ADDR_REC_ERROR      "  Помилок адрес                      = %lu\n"
+    IDS_IP_DATAG_FWD           "  Перенаправлено датаграм            = %lu\n"
+    IDS_IP_UNKNOWN_PRO_REC     "  Отримано невідомих протоколів      = %lu\n"
+    IDS_IP_REC_PACK_DISCARD    "  Відкинуто отриманих пакетів        = %lu\n"
+    IDS_IP_REC_PACK_DELIVER    "  Доставлено отриманих пакетів       = %lu\n"
+    IDS_IP_OUT_REQUEST         "  Вихідних запитів                   = %lu\n"
+    IDS_IP_ROUTE_DISCARD       "  Відкинуто маршрутів                = %lu\n"
+    IDS_IP_DISCARD_OUT_PACK    "  Відкинуто вихідних пакетів         = %lu\n"
+    IDS_IP_OUT_PACKET_NO_ROUTE "  Вихідних пакетів без маршруту      = %lu\n"
+    IDS_IP_REASSEMBLE_REQUIRED "  Потрібне збирання                  = %lu\n"
+    IDS_IP_REASSEMBLE_SUCCESS  "  Успішно зібрано                    = %lu\n"
+    IDS_IP_REASSEMBLE_FAILURE  "  Помилок збирання                   = %lu\n"
+    IDS_IP_DATAG_FRAG_SUCCESS  "  Успішно фрагментовано датаграм     = %lu\n"
+    IDS_IP_DATAG_FRAG_FAILURE  "  Помилок фрагментації датаграм      = %lu\n"
+    IDS_IP_DATAG_FRAG_CREATE   "  Створено фрагментів                = %lu\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_ICMP4_STAT_HEADER "\nСтатистика ICMPv4\n\n"
+    IDS_ICMP_THEADER             "                            Отримано    Надіслано\n"
+    IDS_ICMP_MSG                 "  Повідомлення              %-11lu %-10lu\n"
+    IDS_ICMP_ERROR               "  Помилки                   %-11lu %-10lu\n"
+    IDS_ICMP_DEST_UNREACH        "  Адресат недосяжний        %-11lu %-10lu\n"
+    IDS_ICMP_TIME_EXCEED         "  Час вичерпано             %-11lu %-10lu\n"
+    IDS_ICMP_PARAM_PROBLEM       "  Помилки параметрів        %-11lu %-10lu\n"
+    IDS_ICMP_SRC_QUENCHES        "  Зниження темпу джерела    %-11lu %-10lu\n"
+    IDS_ICMP_REDIRECT            "  Перенаправлення           %-11lu %-10lu\n"
+    IDS_ICMP_ECHO                "  Запити відлуння           %-11lu %-10lu\n"
+    IDS_ICMP_ECHO_REPLY          "  Відповіді відлуння        %-11lu %-10lu\n"
+    IDS_ICMP_TIMESTAMP           "  Позначки часу             %-11lu %-10lu\n"
+    IDS_ICMP_TIMESTAMP_REPLY     "  Відповіді позначок часу   %-11lu %-10lu\n"
+    IDS_ICMP_ADDRESSS_MASK       "  Маски адрес               %-11lu %-10lu\n"
+    IDS_ICMP_ADDRESSS_MASK_REPLY "  Відповіді масок адрес     %-11lu %-10lu\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TCP4_HEADER         "\nСтатистика TCP для IPv4\n\n"
+    IDS_TCP_ACTIVE_OPEN     "  Активних відкриттів                 = %lu\n"
+    IDS_TCP_PASS_OPEN       "  Пасивних відкриттів                 = %lu\n"
+    IDS_TCP_FAIL_CONNECT    "  Невдалих спроб підключення          = %lu\n"
+    IDS_TCP_RESET_CONNECT   "  Скинутих підключень                 = %lu\n"
+    IDS_TCP_CURRENT_CONNECT "  Поточних підключень                 = %lu\n"
+    IDS_TCP_SEG_RECEIVE     "  Отримано сегментів                  = %lu\n"
+    IDS_TCP_SEG_SENT        "  Надіслано сегментів                 = %lu\n"
+    IDS_TCP_SEG_RETRANSMIT  "  Повторно передано сегментів         = %lu\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_UDP_IP4_HEADER    "\nСтатистика UDP для IPv4\n\n"
+    IDS_UDP_DATAG_RECEIVE "  Отримано датаграм     = %lu\n"
+    IDS_UDP_NO_PORT       "  Без портів            = %lu\n"
+    IDS_UDP_RECEIVE_ERROR "  Помилок отримання     = %lu\n"
+    IDS_UDP_DATAG_SEND    "  Надіслано датаграм    = %lu\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_ETHERNET_INTERFACE_STAT     "Статистика інтерфейсу\n\n"
+    IDS_ETHERNET_THEADER            "                           Отримано            Надіслано\n\n"
+    IDS_ETHERNET_BYTES              "Байти                %14I64u %15I64u\n"
+    IDS_ETHERNET_UNICAST_PACKET     "Одноадресні пакети   %14I64u %15I64u\n"
+    IDS_ETHERNET_NON_UNICAST_PACKET "Неодноадресні пакети %14I64u %15I64u\n"
+    IDS_ETHERNET_DISCARD            "Відкинуто            %14I64u %15I64u\n"
+    IDS_ETHERNET_ERROR              "Помилки              %14I64u %15I64u\n"
+    IDS_ETHERNET_UNKNOWN            "Невідомі протоколи   %14I64u\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_ERROR_WSA_START "ПОМИЛКА: WSAStartup() не вдалося виконати: %d\n"
+    IDS_ERROR_ROUTE "ПОМИЛКА: Не вдалося знайти 'route.exe'\n"
+    IDS_ERROR_TCP_SNAPSHOT "ПОМИЛКА: Не вдалося отримати знімок кінцевих точок TCP.\n"
+    IDS_ERROR_UDP_ENDPOINT "ПОМИЛКА: Не вдалося отримати знімок кінцевих точок UDP.\n"
+    IDS_ERROR_UDP_ENDPOINT_TABLE "ПОМИЛКА: Не вдалося отримати знімок таблиці кінцевих точок UDP.\n"
+END

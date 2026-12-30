@@ -341,6 +341,8 @@ typedef struct _DXGKVMM_ALLOCATION
      * clearing its PTEs while such a command is still in flight makes the GPU
      * read an unmapped page.
      */
+    ULONG               PendingPresentReferences;
+    ULONG               PendingPresentWrites;
     volatile ULONG      LastRefFenceId[DXGK_MAX_TRACKED_NODES];
     volatile ULONG      LastWriteFenceId[DXGK_MAX_TRACKED_NODES];
 
@@ -382,6 +384,7 @@ typedef struct _DXGKVMM_ALLOCATION
     volatile LONG        LogicalHandleReferenceDropped;
     KEVENT               LogicalReferencesDrainedEvent;
     BOOLEAN              Initializing;
+    BOOLEAN              CddCreatorOpened;
 
     /* Optional parent resource wrapper. */
     PDXGKVMM_RESOURCE   Resource;

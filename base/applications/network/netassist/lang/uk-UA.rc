@@ -1,0 +1,33 @@
+/*
+ * PROJECT:     LiberNT Network Assistance
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Ukrainian resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDD_ASSIST DIALOGEX 0, 0, 264, 204
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "Мережева допомога"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    ICON IDI_ASSIST, -1, 12, 12, 20, 20
+    LTEXT "", IDC_STATE, 40, 16, 212, 12
+    LTEXT "", IDC_DETAIL, 12, 40, 240, 82
+    EDITTEXT IDC_KEY, 12, 126, 240, 14, ES_CENTER | ES_READONLY | ES_AUTOHSCROLL
+    PUSHBUTTON "&Копіювати ключ", IDC_COPY, 12, 146, 76, 14
+    CONTROL "Спочатку зверніться до команди: <a href=""https://discord.gg/ETvp4kxHDZ"">Discord</a> або <a href=""https://matrix.to/#/#libernt:matrix.org"">Matrix</a>.", IDC_LINKS, "SysLink", WS_TABSTOP, 12, 168, 240, 10
+    DEFPUSHBUTTON "Закрити", IDCANCEL, 188, 182, 64, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_ON "Мережеву допомогу увімкнено"
+    IDS_ON_DETAIL "Цей запуск виконано в режимі мережевої допомоги. Розробник LiberNT, який має наведений нижче ключ, може підключитися до налагоджувача ядра цього комп’ютера та дослідити його.\n\nНадішліть ключ в особистому повідомленні розробнику, який вам допомагає. Він дійсний до наступного перезавантаження."
+    IDS_OFF "Мережеву допомогу вимкнено"
+    IDS_OFF_DETAIL "Розробник LiberNT може дослідити збій на цьому комп’ютері через мережу, якщо запустити його в режимі мережевої допомоги:\n\n1. Перезавантажте комп’ютер.\n2. У меню завантаження виберіть ""Startup options"".\n3. Виберіть ""Remote assistance"".\n4. Запустіть цю програму знову та надішліть ключ розробнику."
+    IDS_DENIED_DETAIL "Цей запуск виконано в режимі мережевої допомоги, але цьому обліковому запису заборонено читати ключ. Ключ також відображається в кутку робочого столу."
+    IDS_COPIED "Скопійовано"
+    IDS_LINK_FAILED "Не вдалося відкрити цю адресу тут. Відкрийте її на іншому пристрої:\n\n%s"
+END

@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "选择用户"
+    IDS_SELECT_GROUPS "选择组"
+    IDS_SELECT_BOTH "选择用户或组"
+    IDS_SELECT_USER "选择用户"
+    IDS_SELECT_GROUP "选择组"
+    IDS_SELECT_ONE "选择用户或组"
+    IDS_ADVANCED_TITLE "%1 (高级)"
+    IDS_NOT_FOUND_TITLE "找不到名称"
+    IDS_MULTIPLE_TITLE "找到多个名称"
+    IDS_TYPES_TITLE "对象类型"
+    IDS_LOCATIONS_TITLE "位置"
+    IDS_KINDS + 1 "用户"
+    IDS_KINDS + 2 "组"
+    IDS_KINDS + 3 "用户 或 组"
+    IDS_KINDS + 4 "内置安全主体"
+    IDS_KINDS + 5 "用户 或 内置安全主体"
+    IDS_KINDS + 6 "组 或 内置安全主体"
+    IDS_KINDS + 7 "用户、组 或 内置安全主体"
+    IDS_LABEL_TYPES "选择此对象类型(&S):"
+    IDS_LABEL_LOCATION "查找位置(&F):"
+    IDS_LABEL_NAMES "输入要选择的对象名称(&E):"
+    IDS_LABEL_NAME "输入对象名称(&E):"
+    IDS_BUTTON_TYPES "对象类型(&O)..."
+    IDS_BUTTON_LOCATIONS "位置(&L)..."
+    IDS_BUTTON_CHECK "检查名称(&C)"
+    IDS_BUTTON_ADVANCED "高级(&A)..."
+    IDS_BUTTON_FIND "立即查找(&N)"
+    IDS_BUTTON_STOP "停止(&T)"
+    IDS_BUTTON_OK "确定"
+    IDS_BUTTON_CANCEL "取消"
+    IDS_BUTTON_CLOSE "关闭"
+    IDS_CORRECT "更正此对象信息并再次搜索(&C)"
+    IDS_REMOVE "从选择中删除“%1”(&R)"
+    IDS_MATCHES "匹配的名称(&M):"
+    IDS_RESULTS "搜索结果(&U):"
+    IDS_TYPES_TOP "选择要查找的对象类型。"
+    IDS_TYPES_LIST "对象类型(&O):"
+    IDS_LOCATIONS_TOP "选择要搜索的位置。"
+    IDS_LOCATIONS_LIST "位置(&L):"
+    IDS_COLUMN_NAME "名称"
+    IDS_COLUMN_FOLDER "所在文件夹"
+    IDS_NOT_FOUND "找不到名为“%1”的对象。请检查所选的对象类型和位置是否正确，并确保键入的对象名称正确，或者从选择中删除此对象。"
+    IDS_OTHER_PLACE "以下对象不属于所选位置，因此无效:\n%1"
+    IDS_MULTIPLE "有多个对象与名称“%1”匹配。请从列表中选择一个或多个名称，或者重新输入名称。"
+    IDS_ONE_NAME "只能输入一个名称，且名称不能包含分号。请输入有效的名称。"
+    IDS_CHECKING "正在检查名称..."
+    IDS_SEARCHING "正在搜索..."
+    IDS_FOUND "已找到: %1!Iu!"
+    IDS_NO_ANSWER "无法在 %1 上检查名称。\n%2"
+    IDS_CANNOT_LIST "%1 不显示其所有用户和组。你仍然可以键入名称。\n%2"
+    IDS_NO_MEMORY "内存不足，无法搜索。"
+END

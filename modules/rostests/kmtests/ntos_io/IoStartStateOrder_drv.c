@@ -23,6 +23,7 @@ typedef struct _FIXTURE_EXTENSION
     PDEVICE_OBJECT ControlDevice;
     PDEVICE_OBJECT InitializingDevice;
     UNICODE_STRING InterfaceName;
+    volatile LONG Queries;
     volatile LONG Started;
     volatile LONG StateQueried;
     volatile LONG RelationsQueried;
@@ -33,6 +34,27 @@ static WCHAR ResultsPath[300];
 static VOID FixtureRecord(PCWSTR Name, ULONG Value)
 {
     RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, ResultsPath, Name, REG_DWORD, &Value, sizeof(Value));
+}
+
+static BOOLEAN ReadSwitch(PDEVICE_OBJECT Pdo, PWSTR Name)
+{
+    RTL_QUERY_REGISTRY_TABLE Query[2] = {0};
+    ULONG Value = 0;
+    HANDLE Key;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Pdo != NULL);
+    Status = IoOpenDeviceRegistryKey(Pdo, PLUGPLAY_REGKEY_DEVICE, KEY_QUERY_VALUE, &Key);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    Query[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    Query[0].Name = Name;
+    Query[0].EntryContext = &Value;
+    Query[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    Status = RtlQueryRegistryValues(RTL_REGISTRY_HANDLE, (PCWSTR)Key, Query, NULL, NULL);
+    ZwClose(Key);
+    return NT_SUCCESS(Status) && Value != 0;
 }
 
 static VOID FixtureRecordOpen(PCWSTR Phase, PCWSTR Kind, NTSTATUS Status)
@@ -160,6 +182,7 @@ static NTSTATUS NTAPI FixturePnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
                 Status = IoSetDeviceInterfaceState(&Extension->InterfaceName, TRUE);
             Irp->IoStatus.Status = Status;
             FixtureRecordOpens(Extension, L"Start");
+            FixtureRecord(L"QueryRemoves", 0);
             if (NT_SUCCESS(Status))
                 InterlockedExchange(&Extension->Started, 1);
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -170,6 +193,11 @@ static NTSTATUS NTAPI FixturePnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             return FixtureForward(Extension, Irp);
 
         case IRP_MN_QUERY_PNP_DEVICE_STATE:
+            if (ReadSwitch(Extension->PhysicalDevice, L"NotDisableable"))
+            {
+                Irp->IoStatus.Information |= PNP_DEVICE_NOT_DISABLEABLE;
+                Irp->IoStatus.Status = STATUS_SUCCESS;
+            }
             if (InterlockedCompareExchange(&Extension->Started, 0, 0) != 0)
                 InterlockedExchange(&Extension->StateQueried, 1);
             return FixtureForward(Extension, Irp);
@@ -197,6 +225,19 @@ static NTSTATUS NTAPI FixturePnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             return Status;
 
         case IRP_MN_QUERY_REMOVE_DEVICE:
+            if (ReadSwitch(Extension->PhysicalDevice, L"VetoRemove"))
+            {
+                LONG Count = InterlockedIncrement(&Extension->Queries);
+
+                ASSERT(Count > 0);
+                FixtureRecord(L"QueryRemoves", Count);
+                Irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
+                IoCompleteRequest(Irp, IO_NO_INCREMENT);
+                return STATUS_UNSUCCESSFUL;
+            }
+            Irp->IoStatus.Status = STATUS_SUCCESS;
+            return FixtureForward(Extension, Irp);
+
         case IRP_MN_CANCEL_REMOVE_DEVICE:
         case IRP_MN_SURPRISE_REMOVAL:
         case IRP_MN_QUERY_STOP_DEVICE:

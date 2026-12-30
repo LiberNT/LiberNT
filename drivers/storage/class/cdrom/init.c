@@ -376,7 +376,7 @@ Return Value:
     if (NT_SUCCESS(status))
     {
         // Device successfully added and initialized, increase CdRomCount.
-        IoGetConfigurationInformation()->CdRomCount++;
+        InterlockedIncrement((PLONG)&IoGetConfigurationInformation()->CdRomCount);
 
         deviceExtension->IsInitialized = TRUE;
 

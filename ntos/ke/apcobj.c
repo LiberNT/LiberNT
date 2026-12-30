@@ -455,6 +455,7 @@ KiDeliverApcList(
      * noticed by the next pass.
      */
     State->KernelApcPending = FALSE;
+    KeMemoryBarrier();
 
     while (!IsListEmpty(&State->ApcListHead[KernelMode]))
     {
@@ -644,8 +645,7 @@ KeDisableThreadApcQueueing(
     BOOLEAN WasQueueable;
 
     KiAcquireApcLockRaiseToSynch(Thread, &ApcLock);
-    WasQueueable = Thread->ApcQueueable;
-    Thread->ApcQueueable = FALSE;
+    WasQueueable = KiClearThreadMiscFlag(Thread, KTHREAD_APC_QUEUEABLE_BIT);
     KiReleaseApcLock(&ApcLock);
 
     return WasQueueable;

@@ -22,6 +22,7 @@ extern void func_wgl_scaled_attrib(void);
 extern void func_wgl_depth_blit(void);
 extern void func_wgl_color_blit(void);
 extern void func_wgl_render(void);
+extern void func_wgl_gdi_over_frame(void);
 extern void func_wgl_gears(void);
 extern void func_wgl_monitor_off(void);
 extern void func_wgl_quiet_init(void);
@@ -55,6 +56,7 @@ const struct test winetest_testlist[] =
     { "wgl_depth_blit", func_wgl_depth_blit },
     { "wgl_color_blit", func_wgl_color_blit },
     { "wgl_render", func_wgl_render },
+    { "wgl_gdi_over_frame", func_wgl_gdi_over_frame },
     { "wgl_gears", func_wgl_gears },
     { "wgl_monitor_off", func_wgl_monitor_off },
     { "wgl_quiet_init", func_wgl_quiet_init },

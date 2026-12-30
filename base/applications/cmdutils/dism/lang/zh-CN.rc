@@ -9,7 +9,7 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
 STRINGTABLE
 BEGIN
-    IDS_HEADER "\n部署映像服务和管理工具\n版本: %s\n\n"
+    IDS_HEADER "\n部署映像服务和管理工具(DISM)\n版本: %s\n\n"
     IDS_ERROR_DECIMAL "\n错误: %lu\n\n"
     IDS_ERROR_HEX "\n错误: 0x%08lx\n\n"
     IDS_LOG_LOCATION "\nDISM 日志文件位于 %s\n"

@@ -18,6 +18,7 @@ foreach(TEST_DRIVER driver_bus driver_hid driver_hid_poll)
 endforeach()
 
 list(APPEND SOURCE
+    configuration.c
     device8.c
     dinput.c
     force_feedback.c

@@ -49,6 +49,7 @@
 377 stdcall NtNotifyChangeKey(ptr ptr ptr ptr ptr long long ptr long long) ChpeAutoNtNotifyChangeKey
 378 stdcall NtNotifyChangeMultipleKeys(ptr long ptr ptr ptr ptr ptr long long ptr long long) ChpeAutoNtNotifyChangeMultipleKeys
 383 stdcall NtOpenFile(ptr long ptr ptr long long) ChpeAutoNtOpenFile
+420 stdcall NtQueryAttributesFile(ptr ptr) ChpeAutoNtQueryAttributesFile
 418 stdcall NtProtectVirtualMemory(long ptr ptr long ptr) ChpeAutoNtProtectVirtualMemory
 426 stdcall NtQueryDirectoryFile(long long ptr ptr ptr ptr long long long ptr long) ChpeAutoNtQueryDirectoryFile
 436 stdcall NtQueryInformationFile(long ptr ptr long long) ChpeAutoNtQueryInformationFile
@@ -123,6 +124,7 @@
 944 stdcall RtlGetFunctionTableListHead() ChpeRtlGetFunctionTableListHead
 947 stdcall RtlGetLastNtStatus() ChpeRtlGetLastNtStatus
 948 stdcall RtlGetLastWin32Error() ChpeRtlGetLastWin32Error
+2065 stdcall -version=0x601+ RtlSetSearchPathMode(long) ChpeRtlSetSearchPathMode
 927 stdcall RtlGetCurrentProcessorNumber() ChpeRtlGetCurrentProcessorNumber
 928 stdcall -version=0x601+ RtlGetCurrentProcessorNumberEx(ptr) ChpeRtlGetCurrentProcessorNumberEx
 961 stdcall -version=0x600+ RtlGetProductInfo(long long long long ptr) ChpeRtlGetProductInfo
@@ -626,7 +628,6 @@
 416 stdcall -version=0x600+ NtPropagationComplete(ptr long long ptr) ChpeAutoNtPropagationComplete
 417 stdcall -version=0x600+ NtPropagationFailed(ptr long long) ChpeAutoNtPropagationFailed
 419 stdcall NtPulseEvent(long ptr) ChpeAutoNtPulseEvent
-420 stdcall NtQueryAttributesFile(ptr ptr) ChpeAutoNtQueryAttributesFile
 421 stdcall NtQueryBootEntryOrder(ptr ptr) ChpeAutoNtQueryBootEntryOrder
 422 stdcall NtQueryBootOptions(ptr ptr) ChpeAutoNtQueryBootOptions
 423 stdcall NtQueryDebugFilterState(long long) ChpeAutoNtQueryDebugFilterState
