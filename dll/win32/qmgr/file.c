@@ -293,11 +293,40 @@ static void fail_transfer(BackgroundCopyJobImpl *job)
     LeaveCriticalSection(&globalMgr.cs);
 }
 
+/* WinHTTP can still write to the buffer after the job was cancelled, until it closes the request handle */
+struct http_transfer
+{
+    BackgroundCopyFileImpl *file;
+    char buf[4096];
+};
+
+static struct http_transfer *create_http_transfer(BackgroundCopyFileImpl *file)
+{
+    struct http_transfer *transfer;
+
+    if (!(transfer = malloc(sizeof(*transfer))))
+        return NULL;
+    transfer->file = file;
+    IBackgroundCopyFile2_AddRef(&file->IBackgroundCopyFile2_iface);
+    return transfer;
+}
+
+static void free_http_transfer(struct http_transfer *transfer)
+{
+    IBackgroundCopyFile2_Release(&transfer->file->IBackgroundCopyFile2_iface);
+    free(transfer);
+}
+
 #endif
 static void CALLBACK progress_callback_http(HINTERNET handle, DWORD_PTR context, DWORD status,
                                             LPVOID buf, DWORD buflen)
 {
+#ifdef __LIBERNT__
+    struct http_transfer *transfer = (struct http_transfer *)context;
+    BackgroundCopyFileImpl *file = transfer->file;
+#else
     BackgroundCopyFileImpl *file = (BackgroundCopyFileImpl *)context;
+#endif
     BackgroundCopyJobImpl *job = file->owner;
 
     TRACE("%p, %p, %lx, %p, %lu\n", handle, file, status, buf, buflen);
@@ -369,6 +398,11 @@ static void CALLBACK progress_callback_http(HINTERNET handle, DWORD_PTR context,
 #endif
         break;
     }
+#ifdef __LIBERNT__
+    case WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING:
+        free_http_transfer(transfer);
+        return;
+#endif
     default: break;
     }
 
@@ -455,21 +489,50 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
     HANDLE handle;
     HINTERNET ses, con = NULL, req = NULL;
     DWORD flags = (uc->nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+#ifdef __LIBERNT__
+    struct http_transfer *transfer;
+    DWORD_PTR context;
+#else
     char buf[4096];
+#endif
     BOOL ret = FALSE;
     DWORD written;
 
     transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_CONNECTING);
 
     if (!(ses = WinHttpOpen(NULL, 0, NULL, NULL, WINHTTP_FLAG_ASYNC))) return FALSE;
+#ifndef __LIBERNT__
     WinHttpSetStatusCallback(ses, progress_callback_http, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS, 0);
     if (!WinHttpSetOption(ses, WINHTTP_OPTION_CONTEXT_VALUE, &file, sizeof(file))) goto done;
+#endif
 
     if (!(con = WinHttpConnect(ses, uc->lpszHostName, uc->nPort, 0))) goto done;
     if (!(req = WinHttpOpenRequest(con, NULL, uc->lpszUrlPath, NULL, NULL, NULL, flags))) goto done;
+#ifdef __LIBERNT__
+    if (!(transfer = create_http_transfer(file)))
+    {
+        SetLastError(ERROR_OUTOFMEMORY);
+        goto done;
+    }
+    context = (DWORD_PTR)transfer;
+    if (!WinHttpSetOption(req, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)) ||
+        WinHttpSetStatusCallback(req, progress_callback_http,
+                                 WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES,
+                                 0) == WINHTTP_INVALID_STATUS_CALLBACK)
+    {
+        DWORD error = GetLastError();
+        free_http_transfer(transfer);
+        SetLastError(error);
+        goto done;
+    }
+#endif
     if (!set_request_credentials(req, job)) goto done;
 
+#ifdef __LIBERNT__
+    if (!(WinHttpSendRequest(req, job->http_options.headers, ~0u, NULL, 0, 0, context))) goto done;
+#else
     if (!(WinHttpSendRequest(req, job->http_options.headers, ~0u, NULL, 0, 0, (DWORD_PTR)file))) goto done;
+#endif
     if (wait_for_completion(job) || FAILED(job->error.code)) goto done;
 
     if (!(WinHttpReceiveResponse(req, NULL))) goto done;
@@ -483,14 +546,22 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
     for (;;)
     {
         file->read_size = 0;
+#ifdef __LIBERNT__
+        if (!(ret = WinHttpReadData(req, transfer->buf, sizeof(transfer->buf), NULL))) break;
+#else
         if (!(ret = WinHttpReadData(req, buf, sizeof(buf), NULL))) break;
+#endif
         if (wait_for_completion(job) || FAILED(job->error.code))
         {
             ret = FALSE;
             break;
         }
         if (!file->read_size) break;
+#ifdef __LIBERNT__
+        if (!(ret = WriteFile(handle, transfer->buf, file->read_size, &written, NULL))) break;
+#else
         if (!(ret = WriteFile(handle, buf, file->read_size, &written, NULL))) break;
+#endif
 
         EnterCriticalSection(&job->cs);
         file->fileProgress.BytesTransferred += file->read_size;
