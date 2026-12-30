@@ -76,7 +76,7 @@ MiBalanceSetManager(
 
     UNREFERENCED_PARAMETER(Context);
 
-    PsGetCurrentThread()->MemoryMaker = 1;
+    InterlockedOr((PLONG)&PsGetCurrentThread()->SameThreadPassiveFlags, PSP_SAME_THREAD_MEMORY_MAKER_BIT);
     Period.QuadPart = -10 * 1000 * 1000;
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY + 1);
 
@@ -115,7 +115,7 @@ MiModifiedPageWriter(
 
     UNREFERENCED_PARAMETER(Context);
 
-    PsGetCurrentThread()->MemoryMaker = 1;
+    InterlockedOr((PLONG)&PsGetCurrentThread()->SameThreadPassiveFlags, PSP_SAME_THREAD_MEMORY_MAKER_BIT);
     Period.QuadPart = -3 * 10 * 1000 * 1000;
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY + 1);
 

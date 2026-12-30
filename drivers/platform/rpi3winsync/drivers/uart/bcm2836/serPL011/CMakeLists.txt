@@ -26,6 +26,6 @@ target_include_directories(SerPL011 BEFORE PRIVATE
 target_compile_options(SerPL011 PRIVATE -Wno-unknown-pragmas -Wno-missing-braces -Wno-pragma-pack -Wno-unused-variable -Wno-unused-but-set-variable)
 target_link_libraries(SerPL011 sercx2stubs libcntpr ${PSEH_LIB})
 add_importlibs(SerPL011 ntoskrnl hal)
-add_cd_file(TARGET SerPL011 DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET SerPL011 DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(SerPL011 ${_rpi3winsync_root}/reactos-compat/serpl011/SerPL011.inf)
 set_target_properties(SerPL011 PROPERTIES FOLDER "Drivers/Platform/Raspberry Pi 3")

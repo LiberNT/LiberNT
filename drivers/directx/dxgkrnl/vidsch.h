@@ -94,6 +94,8 @@ typedef enum _VIDSCH_SCHEDULER_STATE
  * the compositor, which cannot safely overtake those patched fences. */
 #define VIDSCH_CONTEXT_QUEUE_DEPTH     32
 
+#define VIDSCH_PREEMPTION_EXPIRED 4
+
 /* VIDSCH_DMA_PACKET.SubmitFlags uses the DXGK_SUBMITCOMMANDFLAGS layout. */
 #define VIDSCH_SUBMITFLAG_PAGING        0x00000001u
 #define VIDSCH_SUBMITFLAG_PRESENT       0x00000002u
@@ -203,7 +205,7 @@ typedef struct _VIDSCH_DMA_PACKET
      * assigned; the packet is not dispatched before. */
     volatile LONG               FencePending;
     ULONG                       FenceIdentityEpoch;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* Set before the provider retires a faulted packet as a fence watermark. */
     volatile LONG               Faulted;
     NTSTATUS                    FaultStatus;
@@ -214,6 +216,7 @@ typedef struct _VIDSCH_DMA_PACKET
     /* Borrowed after first kick so preemption can resubmit the same DMA. */
     PDXGKRNL_SUBMIT_DMA_BUFFER  TrackerReservation;
     BOOLEAN                     TrackerOwnsDmaBuffer;
+    struct _DXGK_PRESENT_DISPATCH *PresentDispatch;
     PDXGKRNL_DEVICE_WORK        DeviceWork;
     D3DKMT_HANDLE               SignalSyncObject;   /* fired at retire */
     ULONG64                     SignalFenceValue;
@@ -296,7 +299,7 @@ typedef struct _VIDSCH_ENGINE
      */
     KSPIN_LOCK                  QueueLock;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /*
      * QueueLock protects ActivePacketList. The provider owns every packet
      * reference while its entry is published; retirement removes the entry
@@ -324,6 +327,7 @@ typedef struct _VIDSCH_ENGINE
     ULONG                       CompletedPreemptionEngineOrdinal;
     KEVENT                      PreemptionCompletedEvent;
     volatile LONG               RetryAfterCompletion;
+    BOOLEAN                     PreserveFences;
     ULONG                       PriorityRequest;
     ULONGLONG                   PriorityStart;
 
@@ -491,7 +495,7 @@ VidSchPrepareForStop(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 VOID VidSchCancelContextPackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ struct _DXGKRNL_CONTEXT *Context, _In_ NTSTATUS CompletionStatus);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 VOID VidSchCancelDevicePackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ struct _DXGKRNL_DEVICE *Device, _In_ NTSTATUS CompletionStatus);
 #endif
 VOID VidSchAbortAllPackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ NTSTATUS CompletionStatus);
@@ -697,7 +701,11 @@ VidSchFlipPresent(
  * Scheduler lifecycle and recovery interfaces
  * ====================================================================== */
 
+ULONG VidSchTimeoutHead(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONG Fence);
+BOOLEAN VidSchExpirePreemption(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONG Request, _In_ ULONG Fence);
 NTSTATUS VidSchQueryPriorityRequest(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONGLONG Now, _Out_ PULONG Request, _Out_ PULONG Fence);
+
+NTSTATUS VidSchPreemptTimedOutEngine(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG NodeOrdinal, _In_ ULONG EngineOrdinal, _In_ ULONG WorkFence, _Out_ PULONG PreemptionFenceId);
 
 NTSTATUS
 VidSchPreemptEngine(

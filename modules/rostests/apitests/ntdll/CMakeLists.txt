@@ -9,7 +9,7 @@ include_directories($<TARGET_FILE_DIR:load_notifications>)
 include_directories($<TARGET_FILE_DIR:empty_dll>)
 include_directories($<TARGET_FILE_DIR:ldrfwd_a>)
 include_directories($<TARGET_FILE_DIR:ldrinit_a>)
-include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
+include_directories(${LIBERNT_SOURCE_DIR}/ntos/include)
 spec2def(ntdll_apitest.exe ntdll_apitest.spec)
 
 list(APPEND SOURCE_CRT_TESTS
@@ -82,6 +82,7 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    KernelDebuggerSwitch.c
     ExFatRename.c
     ExFatOverwrite.c
     FileStatInformation.c
@@ -170,7 +171,7 @@ list(APPEND SOURCE
     NtKeHandoff.c
     NtKeyedEvent.c
     ChildDeviceMap.c
-    ${REACTOS_SOURCE_DIR}/dll/win32/syssetup/childproc.c
+    ${LIBERNT_SOURCE_DIR}/dll/win32/syssetup/childproc.c
     NtProcessDeviceMap.c
     NtQueryDirectoryObject.c
     QueryDirectoryBufferProtect.c
@@ -235,6 +236,13 @@ list(APPEND SOURCE
     NtSetInformationToken.c
     NtSetInformationTokenTcb.c
     LinkedToken.c
+    BnoIsolation.c
+    LowBoxCapabilities.c
+    LowBoxHandles.c
+    TokenDynamicSpace.c
+    TokenLongSids.c
+    TokenPrivileges.c
+    TokenSidHash.c
     NtSetValueKey.c
     NtSetTimerEx.c
     NtSetVolumeInformationFile.c
@@ -289,6 +297,7 @@ list(APPEND SOURCE
     RtlDosPathNameToNtPathName_U_PebLock.c
     RtlDosSearchPath_U.c
     RtlDosSearchPath_Ustr.c
+    RtlExecutableHeap.c
     RtlExitUserProcess.c
     RtlFirstFreeAce.c
     RtlGenerate8dot3Name.c
@@ -364,6 +373,7 @@ list(APPEND SOURCE
     WorkingSetWatchRecords.c
     StackOverflow.c
     StackProbe.c
+    UserStackGuard.c
     SystemInfo.c
     SystemProcessAccess.c
     SystemProcessCounters.c

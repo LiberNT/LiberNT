@@ -29,6 +29,10 @@ extern "C" BOOL WINAPI SetRect(LPRECT Rect, int Left, int Top, int Right, int Bo
     return TRUE;
 }
 
+extern "C" BOOL WINAPI SetRectEmpty(LPRECT Rect) { return SetRect(Rect, 0, 0, 0, 0); }
+extern "C" BOOL WINAPI IsRectEmpty(const RECT *Rect) { return Rect->left >= Rect->right || Rect->top >= Rect->bottom; }
+extern "C" BOOL WINAPI EqualRect(const RECT *First, const RECT *Second) { return !memcmp(First, Second, sizeof(*First)); }
+
 extern "C" BOOL WINAPI OffsetRect(LPRECT Rect, int X, int Y)
 {
     return SetRect(Rect, Rect->left + X, Rect->top + Y, Rect->right + X, Rect->bottom + Y);
@@ -199,6 +203,37 @@ int main(void)
     HOST_CHECK(Frame() == 1);
     Change(Value++, 0, 0, 1, 1);
     HOST_CHECK(Frame() == 0);
+
+    /* A window shown on one monitor without the canvas: only the other one is presented, and the first comes back whole. */
+    for (ULONG Shown = 0; Shown < Outputs; ++Shown)
+    {
+        const ULONG Other = !Shown;
+        const LONG Own = Shown * Columns, Beside = Other * Columns;
+        RECT Monitor = {Own * Tile, 0, (Own + Columns) * Tile, Rows * Tile};
+
+        for (ULONG Frames = 1; Frames < DWM_OUTPUT_BUFFERS + 3; ++Frames)
+        {
+            ULONG Before = Output[Shown].Presents, BesideBefore = Output[Other].Presents;
+
+            DwmD3dDirectOutput(&Monitor);
+            for (ULONG Index = 0; Index < Frames; ++Index)
+            {
+                Change(Value++, Beside, 0, Beside + 1, 1);
+                Change(Value++, Own + Index % Columns, 1, Own + Index % Columns + 1, 2);
+                Frame();
+            }
+            HOST_CHECK_MSG(Output[Shown].Presents == Before, "%lu presents over the window on monitor %lu",
+                           (unsigned long)(Output[Shown].Presents - Before), (unsigned long)Shown);
+            HOST_CHECK(Output[Other].Presents == BesideBefore + Frames);
+            DwmD3dDirectOutput(NULL);
+            for (ULONG Index = 0; Index < DWM_OUTPUT_BUFFERS + 1; ++Index)
+            {
+                Change(Value++, Own, 0, Own + 1, 1);
+                Frame();
+                HOST_CHECK(Output[Shown].Presents == Before + Index + 1);
+            }
+        }
+    }
 
     HOST_CHECK_MSG(Output[0].Incomplete == 0, "%lu wrong rows on the first monitor", (unsigned long)Output[0].Incomplete);
     HOST_CHECK_MSG(Output[1].Incomplete == 0, "%lu wrong rows on the further monitor", (unsigned long)Output[1].Incomplete);

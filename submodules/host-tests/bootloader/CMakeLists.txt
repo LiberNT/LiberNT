@@ -4,7 +4,7 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
 if(NOT CMAKE_HOST_WIN32)
-    set(BOOTLOADER_TEST_ROOT ${REACTOS_HOST_SOURCE_ROOT})
+    set(BOOTLOADER_TEST_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
 
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/nls.inc SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/winload/registry.c
         BLOCKS "#define OSL_NLS_ANSI " "#define OSL_NLS_FILES " FUNCTIONS OslLoadNlsData)
@@ -17,14 +17,33 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.nls_pages COMMAND bootloader_nls pages)
     add_test(NAME bootloader.nls_sizes COMMAND bootloader_nls sizes)
 
-    add_executable(bootloader_ntfs_hostile t_ntfs_hostile.c ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfs.c)
-    target_compile_features(bootloader_ntfs_hostile PRIVATE c_std_11)
-    target_compile_definitions(bootloader_ntfs_hostile PRIVATE _DEFAULT_SOURCE)
-    target_compile_options(bootloader_ntfs_hostile PRIVATE -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(bootloader_ntfs_hostile PRIVATE -fsanitize=address,undefined)
-    target_include_directories(bootloader_ntfs_hostile PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ntfsenv ${BOOTLOADER_TEST_ROOT}/bootloader/lib)
-    add_test(NAME bootloader.ntfs_hostile COMMAND bootloader_ntfs_hostile)
-    set_tests_properties(bootloader.ntfs_hostile PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+    add_executable(bootloader_ntfs_reader t_ntfs_reader.c ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfsread.c)
+    target_compile_features(bootloader_ntfs_reader PRIVATE c_std_11)
+    target_compile_definitions(bootloader_ntfs_reader PRIVATE _DEFAULT_SOURCE)
+    target_compile_options(bootloader_ntfs_reader PRIVATE -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_ntfs_reader PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_ntfs_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ntfsenv ${BOOTLOADER_TEST_ROOT}/bootloader/lib)
+    add_test(NAME bootloader.ntfs_reader COMMAND bootloader_ntfs_reader)
+    set_tests_properties(bootloader.ntfs_reader PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
+    set(BOOTLOADER_LIBWIM ${BOOTLOADER_TEST_ROOT}/sdk/lib/libwim)
+    add_executable(bootloader_ntfs_writer t_ntfs_writer.c
+        ${BOOTLOADER_LIBWIM}/lzx.c
+        ${BOOTLOADER_LIBWIM}/sha1.c
+        ${BOOTLOADER_LIBWIM}/wimcore.c
+        ${BOOTLOADER_LIBWIM}/xpress_huff.c)
+    target_compile_features(bootloader_ntfs_writer PRIVATE c_std_11)
+    target_compile_definitions(bootloader_ntfs_writer PRIVATE XPRESS_HUFF_DECOMPRESS_ONLY=1)
+    target_compile_options(bootloader_ntfs_writer PRIVATE
+        -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_ntfs_writer PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_ntfs_writer PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/ntfswriteenv
+        ${BOOTLOADER_TEST_ROOT}/bootloader/include
+        ${BOOTLOADER_TEST_ROOT}/bootloader/lib
+        ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/libs/libwim)
+    add_test(NAME bootloader.ntfs_writer COMMAND bootloader_ntfs_writer)
+    set_tests_properties(bootloader.ntfs_writer PROPERTIES TIMEOUT 300 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
     add_executable(bootloader_bios_disk_chs t_bios_disk_chs.c)
     target_compile_features(bootloader_bios_disk_chs PRIVATE c_std_11)
@@ -182,7 +201,7 @@ foreach(Case arm64-ON amd64-ON i386-ON arm64-OFF amd64-OFF)
     set(Dir ${CMAKE_CURRENT_BINARY_DIR}/install-template-${Case})
     add_test(NAME bootloader.install_template_${Arch}_${Debug}_configure
         COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/install-template -B ${Dir}
-                -DREACTOS_SOURCE_DIR=${REACTOS_HOST_SOURCE_ROOT} -DARCH=${Arch} -DDBG=${Debug})
+                -DLIBERNT_SOURCE_DIR=${LIBERNT_HOST_SOURCE_ROOT} -DARCH=${Arch} -DDBG=${Debug})
     set_tests_properties(bootloader.install_template_${Arch}_${Debug}_configure PROPERTIES FIXTURES_SETUP InstallTemplate${Case})
     add_test(NAME bootloader.install_template_${Arch}_${Debug}
         COMMAND install_template_debug ${Dir}/bcd/bcd.inf ${Dir}/bcd/template/bcd.inf ${Debug})
@@ -199,7 +218,7 @@ find_program(BOOTLOADER_ARM_CLANG NAMES clang)
 find_program(BOOTLOADER_OBJDUMP NAMES llvm-objdump)
 if(BOOTLOADER_ARM_CLANG AND BOOTLOADER_OBJDUMP)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.h
-        SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/arch/arm/stubs.c FUNCTIONS FwArmWritable)
+        SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/arch/arm/stubs.c FUNCTIONS FwArmWritable)
     add_custom_command(OUTPUT arm_par_probe.o
         COMMAND ${BOOTLOADER_ARM_CLANG} --target=armv7-windows-msvc -mcpu=cortex-a9 -fms-extensions -O2
                 -I${CMAKE_CURRENT_BINARY_DIR} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_par_probe.c -o arm_par_probe.o
@@ -212,7 +231,7 @@ if(BOOTLOADER_ARM_CLANG AND BOOTLOADER_OBJDUMP)
 endif()
 
 set(RAMDISK_MEDIUM_TEST ${CMAKE_CURRENT_BINARY_DIR}/ramdisk-medium.c)
-set(RAMDISK_MEDIUM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/winload/ramdisk.c)
+set(RAMDISK_MEDIUM_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/winload/ramdisk.c)
 set(RAMDISK_MEDIUM_FIXTURE ${CMAKE_CURRENT_SOURCE_DIR}/ramdisk-medium.c.in)
 set(RAMDISK_MEDIUM_GENERATOR ${CMAKE_CURRENT_SOURCE_DIR}/make-ramdisk-medium.cmake)
 add_custom_command(OUTPUT ${RAMDISK_MEDIUM_TEST}

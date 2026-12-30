@@ -11,12 +11,12 @@ add_definitions(
     -D__NTDLL__
     -D_NTOSKRNL_
     -DCRTDLL
-    -DNTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+    -DNTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
 include_directories(
     BEFORE include
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys
-    ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/symcrypt/inc)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/symcrypt/inc)
 
 add_library(rtl_um OBJECT
     rtl/libsupp.c
@@ -85,10 +85,10 @@ elseif(ARCH STREQUAL "arm64")
     list(APPEND ASM_SOURCE
         dispatch/arm64/dispatch.S
         ldr/arm64/guardcheck.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/memcpy-advsimd.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/memset.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/strcpy.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/wcscmp.S)
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/memcpy-advsimd.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/memset.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/strcpy.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/wcscmp.S)
     list(APPEND SOURCE dispatch/dispatch.c)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND ASM_SOURCE dispatch/riscv64/dispatch.S)
@@ -170,10 +170,10 @@ endif()
 
 add_pch(ntdll include/ntdll.h "${PCH_SKIP_SOURCE}")
 add_dependencies(ntdll ntstatus asm)
-add_cd_file(TARGET ntdll DESTINATION reactos/system32 NO_CAB FOR all)
+add_cd_file(TARGET ntdll DESTINATION libernt/system32 NO_CAB FOR all)
 
 if(ARM64EC_RUNTIME)
-    include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
+    include_directories(${LIBERNT_SOURCE_DIR}/ntos/include)
     add_arm64ec_x64_source(NTDLL_CHPE_X64_SOURCE chpebridge_x64.c)
 endif()
 
@@ -181,7 +181,7 @@ add_library(ntdll_chpe MODULE EXCLUDE_FROM_ALL
     chpebridge.c
     ${NTDLL_CHPE_X64_SOURCE}
     ${CMAKE_CURRENT_BINARY_DIR}/ntdll_chpe.def)
-target_include_directories(ntdll_chpe PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/cryptlib)
+target_include_directories(ntdll_chpe PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/cryptlib)
 if(ARM64EC_RUNTIME)
     target_sources(ntdll_chpe PRIVATE
         chpedynfntbl.c

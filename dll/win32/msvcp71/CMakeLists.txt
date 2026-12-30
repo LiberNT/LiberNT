@@ -1,6 +1,6 @@
 
-set(MSVCP90_DIR ${REACTOS_SOURCE_DIR}/dll/win32/msvcp90)
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+set(MSVCP90_DIR ${LIBERNT_SOURCE_DIR}/dll/win32/msvcp90)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 include_directories(${MSVCP90_DIR})
 
 add_definitions(-D_MSVCR_VER=71 -D_MSVCP_VER=71 -D__WINESRC__)
@@ -44,4 +44,4 @@ set_module_type(msvcp71 win32dll ENTRYPOINT DllMain 12)
 target_link_libraries(msvcp71 wine ${PSEH_LIB})
 add_importlibs(msvcp71 msvcr71 kernel32 ntdll)
 add_dependencies(msvcp71 psdk)
-add_cd_file(TARGET msvcp71 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET msvcp71 DESTINATION libernt/system32 FOR all)

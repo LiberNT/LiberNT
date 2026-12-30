@@ -288,6 +288,7 @@ typedef struct _DXGKP_SOURCE_OWNER_ADAPTER_STATE
 #define TAG_DXGK_SOURCE_OWNER 'OxgD'
 
 static LIST_ENTRY g_SourceOwnerAdapterList;
+#include "independent.h"
 typedef struct _DXGKP_COMPOSITOR_SOURCE_OWNER
 {
     LIST_ENTRY Entry;
@@ -300,6 +301,7 @@ typedef struct _DXGKP_COMPOSITOR_SOURCE_OWNER
     UINT Width;
     UINT Height;
     LONG64 ScanoutSize;
+    DXGK_FLIP_SOURCE Flip;
 } DXGKP_COMPOSITOR_SOURCE_OWNER, *PDXGKP_COMPOSITOR_SOURCE_OWNER;
 
 static LIST_ENTRY g_CompositorSourceOwnerList;
@@ -384,6 +386,8 @@ DxgkpReadScanoutSourceSize(
     return InterlockedCompareExchange64(&Adapter->ScanoutSourceSize[SourceId], 0, 0);
 }
 
+#include "flipgrant.h"
+
 NTSTATUS
 DxgkpSetCompositorSourceOwner(
     _In_ CONST RXGK_SETCOMPOSITORSOURCEOWNER_PACKET *Packet)
@@ -435,6 +439,8 @@ DxgkpSetCompositorSourceOwner(
             goto Cleanup;
         }
         RtlZeroMemory(NewOwner, sizeof(*NewOwner));
+        KeInitializeSpinLock(&NewOwner->Flip.Lock);
+        NewOwner->Flip.SourceId = Packet->VidPnSourceId;
         NewOwner->AdapterLuid = AdapterLuid;
         NewOwner->SourceId = Packet->VidPnSourceId;
         NewOwner->Process = Process;
@@ -469,6 +475,7 @@ DxgkpSetCompositorSourceOwner(
             Status = STATUS_NOT_FOUND;
         else
         {
+            DxgkpWithdrawLocked(Owner, TRUE);
             RemoveEntryList(&Owner->Entry);
             RetiredOwner = Owner;
         }
@@ -511,6 +518,12 @@ Cleanup:
     }
     if (RetiredOwner != NULL)
     {
+        Count = DxgkReferenceStartedAdapters(Adapters, RTL_NUMBER_OF(Adapters));
+        for (Index = 0; Index < Count; ++Index)
+        {
+            if (RtlEqualMemory(&Adapters[Index]->AdapterLuid, &AdapterLuid, sizeof(LUID)))
+                DxgkPresentSourceGivenUp(Adapters[Index], Packet->VidPnSourceId);
+        }
         ObDereferenceObject(RetiredOwner->Process);
         ExFreePoolWithTag(RetiredOwner, TAG_DXGK_SOURCE_OWNER);
     }
@@ -728,6 +741,7 @@ DxgkVidPnAcquireScanoutLease(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
     _In_ ULONG_PTR Window,
     _In_ ULONG64 Generation,
+    _In_opt_ const struct _DXGKRNL_PRESENT_ENTRY *Frame,
     _Out_ PBOOLEAN Program)
 {
     PDXGKP_COMPOSITOR_SOURCE_OWNER Compositor;
@@ -759,12 +773,30 @@ DxgkVidPnAcquireScanoutLease(
              InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 ||
              InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
         Status = STATUS_DEVICE_REMOVED;
+    else if (Frame && Frame->FlipRevision)
+    {
+        Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
+        if (!Owner && Compositor && Compositor->Generation == Generation &&
+            Frame->Device == Device && Frame->Window == Window && Frame->CompositorGeneration == Generation)
+        {
+            KIRQL Irql;
+            KeAcquireSpinLock(&Compositor->Flip.Lock, &Irql);
+            if (DxgkpFlipMatches(&Compositor->Flip, Adapter, Frame))
+            {
+                *Program = TRUE;
+                Status = STATUS_SUCCESS;
+            }
+            KeReleaseSpinLock(&Compositor->Flip.Lock, Irql);
+        }
+    }
     else if (Generation != 0)
     {
         if (Compositor == NULL || Compositor->Generation != Generation ||
             Compositor->Window != Window || Compositor->Process != Device->OwnerProcess ||
             (Compositor->Device != NULL && Compositor->Device != Device))
             Status = STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
+        else if (Compositor->Flip.Phase == DxgFlipIndependent)
+            Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
         else if (Owner != NULL && Owner->OwnerDevice != Device)
         {
             /* An exclusive application temporarily occludes the registered
@@ -961,6 +993,9 @@ DxgkVidPnCleanupDeviceOwners(
         {
             PDXGKP_COMPOSITOR_SOURCE_OWNER Owner =
                 CONTAINING_RECORD(Entry, DXGKP_COMPOSITOR_SOURCE_OWNER, Entry);
+            if (Owner->Device == Device ||
+                (Owner->Flip.Producer == Device->OwnerProcess && Owner->Flip.Set.Device == Device->Handle))
+                DxgkpWithdrawLocked(Owner, Owner->Device == Device);
             if (Owner->Device == Device)
                 Owner->Device = NULL;
         }
@@ -1016,6 +1051,8 @@ DxgkVidPnReleaseProcessOwners(
         PDXGKP_COMPOSITOR_SOURCE_OWNER Owner =
             CONTAINING_RECORD(Entry, DXGKP_COMPOSITOR_SOURCE_OWNER, Entry);
         PLIST_ENTRY Next = Entry->Flink;
+        if (Owner->Process == Process || Owner->Flip.Producer == Process)
+            DxgkpWithdrawLocked(Owner, Owner->Process == Process);
         if (Owner->Process == Process)
         {
             RemoveEntryList(Entry);
@@ -1066,7 +1103,7 @@ DxgkVidPnReleaseProcessOwners(
     return STATUS_SUCCESS;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 DxgkVidPnQueryExclusiveOwnership(
     _In_ HANDLE ProcessId,
@@ -1843,7 +1880,7 @@ DxgkVidPnEnsurePinnedSourceMode(
         return TRUE;
     }
 
-    if (SrcSet->NumModes >= DXGKP_MAX_MODES)
+    if (SrcSet->NumModes >= DXGKP_MAX_SOURCE_MODES)
         return FALSE;
 
     Mode.Id = SrcSet->NextModeId++;
@@ -3344,7 +3381,7 @@ DxgkpAddEdidPreferredModes(
     }
     if (!Found)
     {
-        if (SourceSet->NumModes >= DXGKP_MAX_MODES)
+        if (SourceSet->NumModes >= DXGKP_MAX_SOURCE_MODES)
             return STATUS_GRAPHICS_RESOURCES_NOT_RELATED;
         SourceMode.Id = SourceSet->NextModeId++;
         SourceSet->Modes[SourceSet->NumModes++] = SourceMode;
@@ -3606,7 +3643,7 @@ DxgkpKeepUnchangedModes(
         for (Mode = 0; Mode < Set->NumModes && !DxgkpAreEquivalentSourceModes(&Set->Modes[Mode], &OldSources->Modes[Source]); Mode++);
         if (Mode == Set->NumModes)
         {
-            if (Set->NumModes >= DXGKP_MAX_MODES)
+            if (Set->NumModes >= DXGKP_MAX_SOURCE_MODES)
                 continue;
             Set->Modes[Mode] = OldSources->Modes[Source];
             Set->Modes[Mode].Id = Set->NextModeId++;
@@ -5650,7 +5687,7 @@ VidPnSourceModeSet_AddMode(
         }
     }
 
-    if (ModeSet->NumModes >= DXGKP_MAX_MODES)
+    if (ModeSet->NumModes >= DXGKP_MAX_SOURCE_MODES)
         return STATUS_GRAPHICS_RESOURCES_NOT_RELATED;
 
     RtlCopyMemory(&ModeSet->Modes[ModeSet->NumModes], &NewMode, sizeof(NewMode));
@@ -9422,11 +9459,13 @@ DxgkpAppendDisplayMode(
         if (DxgkpDisplayModesEqual(&Cache->Entries[Index].Mode, &Mode))
             return STATUS_SUCCESS;
     }
+    /* A mode index has no room for more modes, the listed ones stay usable */
+    if (Cache->Count > DXGKP_DISPLAY_MODE_INDEX_MASK)
+        return STATUS_SUCCESS;
     if (Cache->Count == Cache->Capacity)
     {
         Capacity = Cache->Capacity == 0 ? 8 : Cache->Capacity * 2;
-        if (Capacity > DXGKP_DISPLAY_MODE_INDEX_MASK + 1)
-            return STATUS_INSUFFICIENT_RESOURCES;
+        ASSERT(Capacity <= DXGKP_DISPLAY_MODE_INDEX_MASK + 1);
         Entries = ExAllocatePoolWithTag(PagedPool, Capacity * sizeof(*Entries), TAG_DXGK_MODE);
         if (Entries == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
@@ -9787,6 +9826,8 @@ PublishCache:
     if (Adapter->DisplayModeGeneration == 0)
         Adapter->DisplayModeGeneration = 1;
     Cache->Generation = Adapter->DisplayModeGeneration;
+    if (Cache->Count > DXGKP_DISPLAY_MODE_INDEX_MASK)
+        DXGKRNL_WARN("DxgkpEnsureDisplayModeCacheLocked: the mode list of source %u is full\n", Cache->SourceId);
     ASSERT(VidPnSourceId == D3DDDI_ID_ALL || Cache->SourceId == VidPnSourceId);
     DxgkpFreeDisplayModeCache(*Slot);
     *Slot = Cache;
@@ -10560,6 +10601,15 @@ DxgkpSetVidPnSourceOwnerWithFlagsAndAccessMode(
             InsertTailList(&g_SourceOwnerAdapterList, &State->Entry);
         }
         RtlCopyMemory(State->Owners, StagedOwners, sizeof(State->Owners));
+        for (i = 0; i < DXGKP_MAX_SOURCES; ++i)
+        {
+            PDXGKP_COMPOSITOR_SOURCE_OWNER Desktop;
+            if (!StagedOwners[i].OwnerDevice)
+                continue;
+            Desktop = DxgkpFindCompositorSourceOwnerLocked(&Adapter->AdapterLuid, i);
+            if (Desktop)
+                DxgkpWithdrawLocked(Desktop, TRUE);
+        }
     }
 
 Unlock:

@@ -4,7 +4,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 set(cache_source "${CMAKE_CURRENT_BINARY_DIR}/icon-cache.h")
-host_extract("${cache_source}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/oleaut32/olepicture.c"
+host_extract("${cache_source}" SOURCE "${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/oleaut32/olepicture.c"
     BLOCKS "#define BITMAP_FORMAT_BMP" "#pragma pack(pop)" "typedef struct OLEPictureImpl {" "} OLEPictureImpl"
     FUNCTIONS impl_from_IPicture get_dib_stride serializeBMP serializeIcon serializeEMF OLEPictureImpl_SaveAsFile)
 add_executable(oleaut32_icon_cache test.c "${cache_source}")

@@ -256,6 +256,13 @@ NTSTATUS NtfsDiskFlushVolumeKm(PDEVICE_OBJECT Target)
     return Flushes == FailFlush ? STATUS_IO_DEVICE_ERROR : STATUS_SUCCESS;
 }
 
+NTSTATUS NtfsDiskFlushMediaKm(PDEVICE_OBJECT Target)
+{
+    HOST_CHECK(Target == &Storage && !Volume.VolumeStateMutex.Owner);
+    HOST_CHECK(Volume.Dismounting != Volume.Dismounted);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS SendFile(PFILE_OBJECT Target, UCHAR Major, ULONG Code, BOOLEAN FailPool)
 {
     PIRP Irp = IoAllocateIrp(1, FALSE);

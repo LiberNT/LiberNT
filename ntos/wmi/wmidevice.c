@@ -922,8 +922,8 @@ WmipDriverEntry(
 
     IoCreateSymbolicLink(&AdminLink, &AdminName);
 
-    WmipServiceDeviceObject->Flags |= DO_BUFFERED_IO;
-    WmipAdminDeviceObject->Flags |= DO_BUFFERED_IO;
+    InterlockedOr((PLONG)&WmipServiceDeviceObject->Flags, DO_BUFFERED_IO);
+    InterlockedOr((PLONG)&WmipAdminDeviceObject->Flags, DO_BUFFERED_IO);
 
     IoRegisterShutdownNotification(WmipServiceDeviceObject);
 
@@ -944,8 +944,8 @@ WmipDriverEntry(
                                NULL);
     }
 
-    WmipServiceDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
-    WmipAdminDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&WmipServiceDeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
+    InterlockedAnd((PLONG)&WmipAdminDeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
 
     return STATUS_SUCCESS;
 }

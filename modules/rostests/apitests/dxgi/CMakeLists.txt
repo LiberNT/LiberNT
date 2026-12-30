@@ -78,7 +78,7 @@ add_executable(dxgi_apitest
     exclusive_frames.cpp
     testlist.c)
 
-target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)
+target_include_directories(dxgi_apitest PRIVATE ${LIBERNT_SOURCE_DIR}/base/system/dwm)
 set_module_type(dxgi_apitest win32cui)
 add_importlibs(dxgi_apitest user32 gdi32 advapi32 setupapi cfgmgr32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET dxgi_apitest)

@@ -4,7 +4,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 enable_language(CXX)
-set(source "${REACTOS_HOST_SOURCE_ROOT}/base/applications/taskmgr")
+set(source "${LIBERNT_HOST_SOURCE_ROOT}/base/applications/taskmgr")
 host_extract(types.inc SOURCE "${source}/app.h"
     BLOCKS "#define PF_HASWINDOW" "enum ProcCategory" "struct ProcExtra" "}" "struct ProcRow" "}"
            "struct UserRow" "}" "#define MIF_SEP" "}" "struct ConfirmOpts" "}")

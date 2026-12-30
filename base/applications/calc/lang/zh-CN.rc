@@ -1,0 +1,24 @@
+/*
+ * PROJECT:     LiberNT Calculator
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "计算器"
+    IDS_DIVIDE_BY_ZERO "除数不能为零"
+    IDS_INVALID_INPUT "无效输入"
+    IDS_OVERFLOW "溢出"
+    IDS_UNDEFINED "结果未定义"
+    IDS_STANDARD "标准型"
+    IDS_SCIENTIFIC "科学型"
+    IDS_PROGRAMMER "程序员"
+    IDS_ABOUT "关于"
+    IDS_COPY "复制"
+    IDS_PASTE "粘贴"
+    IDS_NO_HISTORY "暂无历史记录"
+END

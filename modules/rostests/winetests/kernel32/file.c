@@ -6384,6 +6384,35 @@ static void test_eof(void)
 }
 
 #ifdef __LIBERNT__
+static void test_SetFilePointer(void)
+{
+    static const struct
+    {
+        DWORD method;
+        LONG expected_high;
+    } tests[] =
+    {
+        { FILE_CURRENT, 1 },
+        { FILE_END, 1 },
+        { FILE_BEGIN, -1 },
+    };
+    DWORD ret, error;
+    LONG high;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        high = 1;
+        SetLastError(0xdeadbeef);
+        ret = SetFilePointer(INVALID_HANDLE_VALUE, 0, &high, tests[i].method);
+        error = GetLastError();
+        ok(ret == INVALID_SET_FILE_POINTER, "Method %lu returned %#lx.\n", tests[i].method, ret);
+        ok(error == ERROR_INVALID_HANDLE, "Method %lu set error %lu.\n", tests[i].method, error);
+        ok(high == tests[i].expected_high, "Method %lu set high part to %ld, expected %ld.\n",
+           tests[i].method, high, tests[i].expected_high);
+    }
+}
+
 static BOOL file_test_selected(const char *selection, const char *name)
 {
     const char *end;
@@ -6461,6 +6490,7 @@ static BOOL validate_file_tests(const char *selection)
         "test_hard_link",
         "test_move_file",
         "test_eof",
+        "test_SetFilePointer",
     };
     const char *end;
     SIZE_T length;
@@ -6573,6 +6603,7 @@ START_TEST(file)
     run_file_test(test_hard_link);
     run_file_test(test_move_file);
     run_file_test(test_eof);
+    run_file_test(test_SetFilePointer);
 #undef run_file_test
 #else
     test__hread(  );

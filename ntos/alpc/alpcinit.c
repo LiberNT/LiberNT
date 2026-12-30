@@ -679,7 +679,7 @@ AlpcpQueueMessage(
     }
 
     Message->QueuePort = Port;
-    Message->State |= ALPC_MSG_STATE_QUEUED;
+    InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_QUEUED);
     InsertTailList(&Port->MainQueue, &Message->Entry);
     Port->MainQueueLength++;
     if (Port->Flags & ALPC_PORT_FLAG_WAITABLE)
@@ -748,7 +748,7 @@ AlpcpWaitForMessage(
                 KeClearEvent(&Port->WaitEvent);
             }
             *Message = CONTAINING_RECORD(Entry, KALPC_MESSAGE, Entry);
-            (*Message)->State &= ~ALPC_MSG_STATE_QUEUED;
+            InterlockedAnd((PLONG)&(*Message)->State, ~ALPC_MSG_STATE_QUEUED);
             AlpcpReleasePortLock(Port);
             return STATUS_SUCCESS;
         }
@@ -847,7 +847,7 @@ AlpcpWaitForReply(
                 }
                 RemoveEntryList(&Message->CanceledEntry);
                 InitializeListHead(&Message->CanceledEntry);
-                Message->State &= ~ALPC_MSG_STATE_IN_CANCELED_QUEUE;
+                InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_IN_CANCELED_QUEUE);
                 if (Message->CancelQueuePort) Message->CancelQueuePort->CanceledQueueLength--;
                 Message->CancelQueuePort = NULL;
             }
@@ -890,7 +890,7 @@ AlpcpDetachWaiter(
     {
         RemoveEntryList(&Message->Entry);
         InitializeListHead(&Message->Entry);
-        Message->State &= ~ALPC_MSG_STATE_QUEUED;
+        InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_QUEUED);
         if (Message->QueuePort)
         {
             Message->QueuePort->MainQueueLength--;
@@ -967,7 +967,7 @@ AlpcpMarkCallbackReceived(
     if (PsGetCurrentThread()->AlpcMessage == Callback)
     {
         ASSERT(Callback->State & ALPC_MSG_STATE_CALLBACK);
-        Callback->State |= ALPC_MSG_STATE_CALLBACK_RECEIVED;
+        InterlockedOr((PLONG)&Callback->State, ALPC_MSG_STATE_CALLBACK_RECEIVED);
     }
     AlpcpReleasePortLock(Port);
 }
@@ -1047,7 +1047,7 @@ AlpcpRemovePending(
     {
         RemoveEntryList(&Message->Entry);
         InitializeListHead(&Message->Entry);
-        Message->State &= ~ALPC_MSG_STATE_PENDING;
+        InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_PENDING);
         if (Message->QueuePort) Message->QueuePort->PendingQueueLength--;
     }
 }
@@ -1061,7 +1061,7 @@ AlpcpReclaimCanceledMessage(
 
     RemoveEntryList(&Message->CanceledEntry);
     InitializeListHead(&Message->CanceledEntry);
-    Message->State &= ~ALPC_MSG_STATE_IN_CANCELED_QUEUE;
+    InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_IN_CANCELED_QUEUE);
     if (Message->CancelQueuePort) Message->CancelQueuePort->CanceledQueueLength--;
     Message->CancelQueuePort = NULL;
     return TRUE;
@@ -1078,7 +1078,7 @@ AlpcpRequeueCanceledMessage(
     if (!Message->QueuePort || (Message->QueuePort->Flags & ALPC_PORT_FLAG_CLOSED)) return FALSE;
 
     Message->CancelQueuePort = Message->QueuePort;
-    Message->State |= ALPC_MSG_STATE_IN_CANCELED_QUEUE;
+    InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_IN_CANCELED_QUEUE);
     InsertTailList(&Message->CancelQueuePort->CanceledQueue, &Message->CanceledEntry);
     Message->CancelQueuePort->CanceledQueueLength++;
     return TRUE;
@@ -1091,7 +1091,7 @@ AlpcpMakePending(
     _In_ PKALPC_MESSAGE Message)
 {
     Message->QueuePort = Port;
-    Message->State |= ALPC_MSG_STATE_PENDING;
+    InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_PENDING);
     InsertTailList(&Port->PendingQueue, &Message->Entry);
     Port->PendingQueueLength++;
 }
@@ -1103,7 +1103,7 @@ AlpcpCompleteReplyEx(
     _In_ BOOLEAN Handoff)
 {
     AlpcpRemovePending(Message);
-    Message->State |= ALPC_MSG_STATE_REPLIED;
+    InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_REPLIED);
     if (Message->WaitingThread)
     {
         AlpcpSignalWaiterEx(Message->WaitingThread, Handoff);
@@ -1154,7 +1154,7 @@ AlpcpCompleteWithStatus(
     {
         RemoveEntryList(&Message->CanceledEntry);
         InitializeListHead(&Message->CanceledEntry);
-        Message->State &= ~ALPC_MSG_STATE_IN_CANCELED_QUEUE;
+        InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_IN_CANCELED_QUEUE);
         if (Message->CancelQueuePort) Message->CancelQueuePort->CanceledQueueLength--;
         Message->CancelQueuePort = NULL;
     }
@@ -1162,16 +1162,16 @@ AlpcpCompleteWithStatus(
     {
         RemoveEntryList(&Message->Entry);
         InitializeListHead(&Message->Entry);
-        Message->State &= ~ALPC_MSG_STATE_QUEUED;
+        InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_QUEUED);
         if (Message->QueuePort) Message->QueuePort->MainQueueLength--;
     }
     AlpcpRemovePending(Message);
-    Message->State |= StateBits;
+    InterlockedOr((PLONG)&Message->State, StateBits);
     Message->CompletionStatus = Status;
     if ((StateBits == ALPC_MSG_STATE_CANCELED) && Message->QueuePort)
     {
         Message->CancelQueuePort = Message->QueuePort;
-        Message->State |= ALPC_MSG_STATE_IN_CANCELED_QUEUE;
+        InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_IN_CANCELED_QUEUE);
         InsertTailList(&Message->CancelQueuePort->CanceledQueue, &Message->CanceledEntry);
         Message->CancelQueuePort->CanceledQueueLength++;
     }
@@ -1263,7 +1263,7 @@ AlpcpMarkMessageSenderDisconnected(
     if (Message->SenderPort == Port)
     {
         Message->SenderPort = NULL;
-        Message->State |= ALPC_MSG_STATE_SENDER_DISCONNECTED;
+        InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_SENDER_DISCONNECTED);
     }
     if (Message->ActiveCallback) AlpcpMarkMessageSenderDisconnected(Message->ActiveCallback, Port);
 }
@@ -1388,34 +1388,34 @@ AlpcpDisconnectPort(
         AlpcpReleaseLock();
         return STATUS_PORT_DISCONNECTED;
     }
-    Port->Flags |= ALPC_PORT_FLAG_CLOSED;
-    if (!Flush) Port->Flags |= ALPC_PORT_FLAG_NO_FLUSH_ON_CLOSE;
+    InterlockedOr((PLONG)&Port->Flags, ALPC_PORT_FLAG_CLOSED);
+    if (!Flush) InterlockedOr((PLONG)&Port->Flags, ALPC_PORT_FLAG_NO_FLUSH_ON_CLOSE);
 
     Info = Port->CommunicationInfo;
     switch (AlpcpPortType(Port))
     {
         case ALPC_PORT_TYPE_CONNECTION:
-            Port->Flags |= ALPC_PORT_FLAG_NAME_DELETED;
+            InterlockedOr((PLONG)&Port->Flags, ALPC_PORT_FLAG_NAME_DELETED);
             for (Entry = Port->CommunicationPorts.Flink;
                  Entry != &Port->CommunicationPorts;
                  Entry = Entry->Flink)
             {
                 Info = CONTAINING_RECORD(Entry, ALPC_COMMUNICATION_INFO, CommunicationList);
                 if (Info->ClientCommunicationPort)
-                    Info->ClientCommunicationPort->Flags |= ALPC_PORT_FLAG_DISCONNECTED;
+                    InterlockedOr((PLONG)&Info->ClientCommunicationPort->Flags, ALPC_PORT_FLAG_DISCONNECTED);
                 if (Info->ServerCommunicationPort)
-                    Info->ServerCommunicationPort->Flags |= ALPC_PORT_FLAG_DISCONNECTED;
+                    InterlockedOr((PLONG)&Info->ServerCommunicationPort->Flags, ALPC_PORT_FLAG_DISCONNECTED);
             }
             break;
 
         case ALPC_PORT_TYPE_CLIENT:
             if (Info) Peer = Info->ServerCommunicationPort;
-            if (Peer) Peer->Flags |= ALPC_PORT_FLAG_DISCONNECTED;
+            if (Peer) InterlockedOr((PLONG)&Peer->Flags, ALPC_PORT_FLAG_DISCONNECTED);
             break;
 
         case ALPC_PORT_TYPE_SERVER:
             if (Info) Peer = Info->ClientCommunicationPort;
-            if (Peer) Peer->Flags |= ALPC_PORT_FLAG_DISCONNECTED;
+            if (Peer) InterlockedOr((PLONG)&Peer->Flags, ALPC_PORT_FLAG_DISCONNECTED);
             break;
     }
 

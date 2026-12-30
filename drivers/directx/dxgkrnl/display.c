@@ -2113,7 +2113,7 @@ DxgkpEnumerateOutputsAlone(
         {
             PDXGKP_VIDPN_SOURCE_MODESET Set = VidPn->SourceModeSets[Path->VidPnSourceId];
 
-            ASSERT(Sources->NumModes <= DXGKP_MAX_MODES);
+            ASSERT(Sources->NumModes <= DXGKP_MAX_SOURCE_MODES);
             RtlCopyMemory(Set->Modes, Sources->Modes, Sources->NumModes * sizeof(Sources->Modes[0]));
             Set->NumModes = Sources->NumModes;
             Set->PinnedModeId = Sources->PinnedModeId;
@@ -3451,7 +3451,8 @@ DxgkpDisplayCommitSwitchesPrimary(
 static LONG64
 DxgkpPinnedScanoutSize(
     _In_ PDXGKP_VIDPN VidPn,
-    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId)
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
+    _Out_ D3DDDIFORMAT *Format)
 {
     PDXGKP_VIDPN_SOURCE_MODESET Set;
     ULARGE_INTEGER Size;
@@ -3460,11 +3461,13 @@ DxgkpPinnedScanoutSize(
     ASSERT(VidPn != NULL);
     ASSERT(SourceId < DXGKP_MAX_SOURCES);
     Size.QuadPart = 0;
+    *Format = D3DDDIFMT_UNKNOWN;
     Set = VidPn->SourceModeSets[SourceId];
     for (Mode = 0; Set != NULL && Set->PinnedModeId != (UINT)-1 && Mode < Set->NumModes; Mode++)
     {
         if (Set->Modes[Mode].Id != Set->PinnedModeId || Set->Modes[Mode].Type != D3DKMDT_RMT_GRAPHICS)
             continue;
+        *Format = Set->Modes[Mode].Format.Graphics.PixelFormat;
         Size.LowPart = Set->Modes[Mode].Format.Graphics.PrimSurfSize.cx;
         Size.HighPart = Set->Modes[Mode].Format.Graphics.PrimSurfSize.cy;
         break;
@@ -4722,8 +4725,12 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
 
             if (SourceId < RTL_NUMBER_OF(Adapter->ScanoutModeSetGeneration))
             {
-                InterlockedExchange64(&Adapter->ScanoutSourceSize[SourceId], DxgkpPinnedScanoutSize(VidPn, SourceId));
+                D3DDDIFORMAT Format;
+                LONG64 Size = DxgkpPinnedScanoutSize(VidPn, SourceId, &Format);
+                InterlockedExchange64(&Adapter->ScanoutSourceSize[SourceId], Size);
+                InterlockedExchange(&Adapter->ScanoutSourceFormat[SourceId], Format);
                 InterlockedIncrement64(&Adapter->ScanoutModeSetGeneration[SourceId]);
+                DxgkpFlipStop(Adapter, SourceId);
             }
         }
     }

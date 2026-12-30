@@ -113,6 +113,7 @@ LPVOID WINAPI VirtualAlloc(LPVOID Address, SIZE_T Size, DWORD Type, DWORD Protec
 
 DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG W, LONG H) { return DWM_GPU_INITIALIZE_READY; }
 DWM_GPU_RESULT DwmGpuComposeEnd(void) { return DWM_GPU_COMPLETE; }
+void DwmGpuComposeDirectOutput(const RECT *Output) { }
 
 ULONG_PTR Zero(void) { return 0; }
 ULONG_PTR One(void) { return 1; }
