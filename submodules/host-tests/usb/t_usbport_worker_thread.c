@@ -350,12 +350,11 @@ static VOID TestRootHub(VOID)
         Start();
         Extension->MiniPortFlags = (i & 1) ? USBPORT_MPFLAG_INTERRUPTS_ENABLED : 0;
         Extension->Flags |= (i & 2) ? USBPORT_FLAG_RH_INIT_CALLBACK : 0;
-        Extension->RHInitCallBackLock = 1;
         HOST_CHECK(USBPORT_CreateWorkerThread(&Fdo) == STATUS_SUCCESS);
         USBPORT_SignalWorkerThread(&Fdo);
         WaitUntilIdle();
-        HOST_CHECK_MSG(Extension->RHInitCallBackLock == (i != 3) && !!(Extension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK) == (i == 2),
-                       "case %u: the root hub lock is %u", (unsigned)i, (unsigned)Extension->RHInitCallBackLock);
+        HOST_CHECK_MSG(!!(Extension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK) == (i == 2), "case %u: flags %#x", (unsigned)i,
+                       (unsigned)Extension->Flags);
         HOST_CHECK(Checks == 1);
         USBPORT_StopWorkerThread(&Fdo);
         CheckEnd("the root hub", i);

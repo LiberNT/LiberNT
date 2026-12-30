@@ -89,7 +89,7 @@ USBPORT_WorkerThread(
         if ((FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED) &&
             (FdoExtension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK))
         {
-            USBPORT_SynchronizeRootHubCallback(FdoDevice, USBPORT_FindUSB2Controller(FdoDevice));
+            USBPORT_StartRootHub(FdoDevice);
         }
 
         USBPORT_WorkerThreadHandler(FdoDevice);

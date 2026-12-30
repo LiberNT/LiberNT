@@ -1416,8 +1416,6 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
     FdoExtension->BadRequestLockCounter = -1;
     FdoExtension->ChirpRootPortLock = -1;
 
-    FdoExtension->RHInitCallBackLock = 0;
-
     FdoExtension->UsbAddressBitMap[0] = 1;
     FdoExtension->UsbAddressBitMap[1] = 0;
     FdoExtension->UsbAddressBitMap[2] = 0;

@@ -296,9 +296,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION
     PUSBPORT_RHDEVICE_EXTENSION RootHubPdoExtension;
     PUSBPORT_ROOT_HUB_CALLBACK_DATA RootHubCallbackData;
     KSPIN_LOCK RootHubCallbackSpinLock;
-    LONG RHInitCallBackLock;
     LONG ChirpRootPortLock;
-    KSEMAPHORE ControllerSemaphore;
     ULONG FdoNameNumber;
     UNICODE_STRING DosDeviceSymbolicName;
     ULONG UsbBIOSx;
