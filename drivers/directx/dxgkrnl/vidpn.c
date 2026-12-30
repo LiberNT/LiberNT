@@ -1103,7 +1103,7 @@ DxgkVidPnReleaseProcessOwners(
     return STATUS_SUCCESS;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 DxgkVidPnQueryExclusiveOwnership(
     _In_ HANDLE ProcessId,

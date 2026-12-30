@@ -1,11 +1,11 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/lib/evtlib
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/evtlib
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl
     ${CMAKE_CURRENT_BINARY_DIR})
 
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/eventlogrpc.idl)
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/eventlogrpc.idl)
 
 # Named so the host-native eventlog test can order its build against this generated header
 add_custom_target(eventlog_eventlogrpc_s_header DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/eventlogrpc_s.h)
@@ -31,4 +31,4 @@ endif()
 set_module_type(wevtsvc win32dll UNICODE)
 target_link_libraries(wevtsvc evtlib)
 add_importlibs(wevtsvc advapi32 rpcrt4 msvcrt kernel32 ntdll)
-add_cd_file(TARGET wevtsvc DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET wevtsvc DESTINATION libernt/system32 FOR all)

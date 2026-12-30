@@ -351,7 +351,7 @@ DxgkpWaitForPresentQueues(
         KeWaitForSingleObject(&Adapter->PresentQueueCallsDrainedEvent, Executive, KernelMode, FALSE, NULL);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 static NTSTATUS
 DxgkpCreateDwmVBlankEvent(
     _Outptr_ PKEVENT *Event)
@@ -412,7 +412,7 @@ DxgkpSignalQueueVBlankWaiters(
         if (Force || VBlankCount >= Waiter->TargetVBlank)
             KeSetEvent(&Waiter->Event, IO_NO_INCREMENT, FALSE);
     }
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     if (Queue->DwmVBlankEvent != NULL &&
         (Force ||
          (Queue->DwmVBlankTargetArmed &&
@@ -1147,7 +1147,7 @@ Cleanup:
     return Status;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 NTSTATUS
 DxgkPresentOpenDwmVBlankEvent(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -3364,7 +3364,7 @@ DxgkPresentInit(
     ULONG i;
     ULONG NumSources;
     PDXGKRNL_PRESENT_QUEUE Queues;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     NTSTATUS Status;
 #endif
 
@@ -3420,7 +3420,7 @@ DxgkPresentInit(
         Queues[i].MmioFlipWorkQueued = 0;
         InitializeListHead(&Queues[i].VBlankWaiterList);
         DxgkPresentLimitCoreInitialize(&Queues[i].CrossAdapterLimit, DXGK_CROSS_PRESENT_QUEUE_LIMIT);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
         Status = DxgkpCreateDwmVBlankEvent(&Queues[i].DwmVBlankEvent);
         if (!NT_SUCCESS(Status))
         {
@@ -3818,7 +3818,7 @@ VOID
 DxgkPresentTeardown(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     PDXGKRNL_PRESENT_QUEUE Queues;
     ULONG Index;
 #endif
@@ -3840,7 +3840,7 @@ DxgkPresentTeardown(
 
     if (Adapter->PresentQueues != NULL)
     {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
         Queues = (PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues;
         for (Index = 0; Index < Adapter->PresentQueueCount; ++Index)
         {
@@ -5756,7 +5756,7 @@ static BOOLEAN
 DxgkpMpo1Supported(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    return REACTOS_WDDM_TARGET_LEVEL >= 1300 &&
+    return LIBERNT_WDDM_TARGET_LEVEL >= 1300 &&
            Adapter->MiniportContext != NULL &&
            !Adapter->MiniportContext->IsDisplayOnlyDriver &&
            (Adapter->BlockListFlags & DXGKP_BLOCKLIST_DISABLE_MPO) == 0 &&
@@ -7983,7 +7983,7 @@ DxgkpVsyncQueueIdle(
     }
     KeAcquireSpinLock(&Queue->VBlankWaitLock, &OldIrql);
     Idle = IsListEmpty(&Queue->VBlankWaiterList);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     Idle = Idle && !Queue->DwmVBlankTargetArmed;
 #endif
     KeReleaseSpinLock(&Queue->VBlankWaitLock, OldIrql);

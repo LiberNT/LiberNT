@@ -3,7 +3,7 @@
 # Clang/LLVM configuration for ReactOS (clang19+)
 # =============================================================================
 
-if(_REACTOS_CLANG_BUILD_CONFIG)
+if(_LIBERNT_CLANG_BUILD_CONFIG)
 
 if(POLICY CMP0116)
     cmake_policy(SET CMP0116 NEW)
@@ -246,7 +246,7 @@ endif()
 if(SEPARATE_DBG)
     # PDB style debug puts all dwarf debug info in a separate dbg file
     message(STATUS "Building separate debug symbols")
-    file(MAKE_DIRECTORY ${REACTOS_BINARY_DIR}/symbols)
+    file(MAKE_DIRECTORY ${LIBERNT_BINARY_DIR}/symbols)
     if(CMAKE_GENERATOR STREQUAL "Ninja")
         # Those variables seems to be set but empty in newer CMake versions
         # and Ninja generator relies on them to generate PDB name, so unset them.
@@ -260,31 +260,31 @@ if(SEPARATE_DBG)
 
     get_target_property(SYMZ native-symz IMPORTED_LOCATION)
     set(strip_debug "${CMAKE_STRIP} --strip-debug <TARGET>")
-    set(pack_symbols "${SYMZ} <TARGET> ${REACTOS_BINARY_DIR}/symbols/${SYMBOL_FILE}")
+    set(pack_symbols "${SYMZ} <TARGET> ${LIBERNT_BINARY_DIR}/symbols/${SYMBOL_FILE}")
 
     set(CMAKE_C_LINK_EXECUTABLE
         "<CMAKE_C_COMPILER> -Wl,--start-group <CMAKE_C_LINK_FLAGS> <LINK_FLAGS> ${_pdb_name_flags} -o <TARGET> <OBJECTS> <LINK_LIBRARIES> -Wl,--end-group"
-        "${CMAKE_STRIP} --only-keep-debug <TARGET> -o ${REACTOS_BINARY_DIR}/symbols/${SYMBOL_FILE}"
+        "${CMAKE_STRIP} --only-keep-debug <TARGET> -o ${LIBERNT_BINARY_DIR}/symbols/${SYMBOL_FILE}"
         ${strip_debug}
         ${pack_symbols})
     set(CMAKE_CXX_LINK_EXECUTABLE
         "<CMAKE_CXX_COMPILER> -Wl,--start-group <CMAKE_CXX_LINK_FLAGS> <LINK_FLAGS> ${_pdb_name_flags} -o <TARGET> <OBJECTS> <LINK_LIBRARIES> -Wl,--end-group"
-        "${CMAKE_STRIP} --only-keep-debug <TARGET> -o ${REACTOS_BINARY_DIR}/symbols/${SYMBOL_FILE}"
+        "${CMAKE_STRIP} --only-keep-debug <TARGET> -o ${LIBERNT_BINARY_DIR}/symbols/${SYMBOL_FILE}"
         ${strip_debug}
         ${pack_symbols})
     set(CMAKE_C_CREATE_SHARED_LIBRARY
         "<CMAKE_C_COMPILER> -Wl,--start-group <CMAKE_SHARED_LIBRARY_C_FLAGS> <LINK_FLAGS> ${_pdb_name_flags} <CMAKE_SHARED_LIBRARY_CREATE_C_FLAGS> -o <TARGET> <OBJECTS> <LINK_LIBRARIES> -Wl,--end-group"
-        "${CMAKE_STRIP} --only-keep-debug <TARGET> -o ${REACTOS_BINARY_DIR}/symbols/${SYMBOL_FILE}"
+        "${CMAKE_STRIP} --only-keep-debug <TARGET> -o ${LIBERNT_BINARY_DIR}/symbols/${SYMBOL_FILE}"
         ${strip_debug}
         ${pack_symbols})
     set(CMAKE_CXX_CREATE_SHARED_LIBRARY
         "<CMAKE_CXX_COMPILER> -Wl,--start-group <CMAKE_SHARED_LIBRARY_CXX_FLAGS> <LINK_FLAGS> ${_pdb_name_flags} <CMAKE_SHARED_LIBRARY_CREATE_CXX_FLAGS> -o <TARGET> <OBJECTS> <LINK_LIBRARIES> -Wl,--end-group"
-        "${CMAKE_STRIP} --only-keep-debug <TARGET> -o ${REACTOS_BINARY_DIR}/symbols/${SYMBOL_FILE}"
+        "${CMAKE_STRIP} --only-keep-debug <TARGET> -o ${LIBERNT_BINARY_DIR}/symbols/${SYMBOL_FILE}"
         ${strip_debug}
         ${pack_symbols})
     set(CMAKE_RC_CREATE_SHARED_LIBRARY
         "<CMAKE_C_COMPILER> -shared -Wl,--start-group <CMAKE_SHARED_LIBRARY_C_FLAGS> <LINK_FLAGS> ${_pdb_name_flags} -o <TARGET> <OBJECTS> <LINK_LIBRARIES> -Wl,--end-group"
-        "${CMAKE_STRIP} --only-keep-debug <TARGET> -o ${REACTOS_BINARY_DIR}/symbols/${SYMBOL_FILE}"
+        "${CMAKE_STRIP} --only-keep-debug <TARGET> -o ${LIBERNT_BINARY_DIR}/symbols/${SYMBOL_FILE}"
         ${strip_debug}
         ${pack_symbols})
 else()
@@ -300,14 +300,14 @@ set(CMAKE_C_CREATE_SHARED_MODULE ${CMAKE_C_CREATE_SHARED_LIBRARY})
 set(CMAKE_CXX_CREATE_SHARED_MODULE ${CMAKE_CXX_CREATE_SHARED_LIBRARY})
 set(CMAKE_RC_CREATE_SHARED_MODULE ${CMAKE_RC_CREATE_SHARED_LIBRARY})
 
-set(CMAKE_EXE_LINKER_FLAGS "${REACTOS_CLANG_BASE_LINKER_FLAGS} -Wl,--disable-stdcall-fixup,--gc-sections")
-set(CMAKE_SHARED_LINKER_FLAGS "${REACTOS_CLANG_BASE_LINKER_FLAGS} -Wl,--disable-stdcall-fixup")
-set(CMAKE_MODULE_LINKER_FLAGS "${REACTOS_CLANG_BASE_LINKER_FLAGS} -Wl,--disable-stdcall-fixup")
+set(CMAKE_EXE_LINKER_FLAGS "${LIBERNT_CLANG_BASE_LINKER_FLAGS} -Wl,--disable-stdcall-fixup,--gc-sections")
+set(CMAKE_SHARED_LINKER_FLAGS "${LIBERNT_CLANG_BASE_LINKER_FLAGS} -Wl,--disable-stdcall-fixup")
+set(CMAKE_MODULE_LINKER_FLAGS "${LIBERNT_CLANG_BASE_LINKER_FLAGS} -Wl,--disable-stdcall-fixup")
 
 set(CMAKE_C_COMPILE_OBJECT "<CMAKE_C_COMPILER> <DEFINES> ${_compress_debug_sections_flag} ${CLANG_RESOURCE_INCLUDE_FLAG} <INCLUDES> <FLAGS> -o <OBJECT> -c <SOURCE>")
 set(_reactos_cppstl_pre_include_flags "")
 set(CMAKE_CXX_COMPILE_OBJECT "<CMAKE_CXX_COMPILER> <DEFINES>${_reactos_cppstl_pre_include_flags} ${CLANG_RESOURCE_INCLUDE_FLAG} <INCLUDES> <FLAGS> -o <OBJECT> -c <SOURCE>")
-set(CMAKE_ASM_COMPILE_OBJECT "<CMAKE_ASM_COMPILER> ${_compress_debug_sections_flag} -x assembler-with-cpp -o <OBJECT> -I${REACTOS_SOURCE_DIR}/sdk/include/asm -I${REACTOS_BINARY_DIR}/sdk/include/asm <INCLUDES> <FLAGS> <DEFINES> -D__ASM__ -c <SOURCE>")
+set(CMAKE_ASM_COMPILE_OBJECT "<CMAKE_ASM_COMPILER> ${_compress_debug_sections_flag} -x assembler-with-cpp -o <OBJECT> -I${LIBERNT_SOURCE_DIR}/sdk/include/asm -I${LIBERNT_BINARY_DIR}/sdk/include/asm <INCLUDES> <FLAGS> <DEFINES> -D__ASM__ -c <SOURCE>")
 
 set(_rc_target_flag)
 set(RC_PREPROCESSOR_TARGET "--preprocessor-arg=--target=${CMAKE_C_COMPILER_TARGET}")
@@ -321,7 +321,7 @@ endif()
 
 find_program(RCDEPS_PYTHON_EXECUTABLE NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(CMAKE_RC_COMPILE_OBJECT "<CMAKE_RC_COMPILER> ${_rc_target_flag} -O coff <INCLUDES> <FLAGS> -DRC_INVOKED -D__WIN32__=1 -D__FLAT__=1 ${I18N_DEFS} <DEFINES> <SOURCE> <OBJECT>"
-    "\"${RCDEPS_PYTHON_EXECUTABLE}\" \"${REACTOS_SOURCE_DIR}/sdk/tools/rcdeps.py\" <OBJECT> <SOURCE> <INCLUDES>")
+    "\"${RCDEPS_PYTHON_EXECUTABLE}\" \"${LIBERNT_SOURCE_DIR}/sdk/tools/rcdeps.py\" <OBJECT> <SOURCE> <INCLUDES>")
 
 if(CMAKE_HOST_WIN32)
     list(GET CMAKE_RC_COMPILE_OBJECT 0 _rc_compile_command)
@@ -365,7 +365,7 @@ function(set_module_type_toolchain MODULE TYPE)
         -Wl,--major-image-version,${_NT_MAJOR} -Wl,--minor-image-version,0${_NT_MINOR} -Wl,--major-os-version,${_NT_MAJOR} -Wl,--minor-os-version,0${_NT_MINOR})
 
     if(ARCH MATCHES "^(i386|arm|arm64)$")
-        set_property(TARGET ${MODULE} PROPERTY REACTOS_STACK_PROBE chkstk)
+        set_property(TARGET ${MODULE} PROPERTY LIBERNT_STACK_PROBE chkstk)
     endif()
 
     if(ARM64EC_RUNTIME AND NOT TYPE IN_LIST KERNEL_MODULE_TYPES)
@@ -387,9 +387,9 @@ function(set_module_type_toolchain MODULE TYPE)
 
     if(ARCH STREQUAL "arm64" AND NOT ARM64EC_RUNTIME)
         if(TYPE IN_LIST KERNEL_MODULE_TYPES)
-            set_target_properties(${MODULE} PROPERTIES REACTOS_LSE_ATOMICS lse_atomics_km)
+            set_target_properties(${MODULE} PROPERTIES LIBERNT_LSE_ATOMICS lse_atomics_km)
         else()
-            set_target_properties(${MODULE} PROPERTIES REACTOS_LSE_ATOMICS lse_atomics_um)
+            set_target_properties(${MODULE} PROPERTIES LIBERNT_LSE_ATOMICS lse_atomics_um)
         endif()
     endif()
 
@@ -411,7 +411,7 @@ function(set_module_type_toolchain MODULE TYPE)
         # characteristic fixups in the POST_BUILD step.
 
         # Place INIT &.rsrc section at the tail of the module, before .reloc
-        add_linker_script(${MODULE} ${REACTOS_SOURCE_DIR}/sdk/cmake/init-section.lds)
+        add_linker_script(${MODULE} ${LIBERNT_SOURCE_DIR}/sdk/cmake/init-section.lds)
 
         add_custom_command(TARGET ${MODULE} POST_BUILD
             COMMAND native-pefixup --${TYPE} $<TARGET_FILE:${MODULE}>)
@@ -433,7 +433,7 @@ function(add_arm64ec_chpe_support MODULE)
         return()
     endif()
 
-    get_target_property(_chpe_added ${MODULE} REACTOS_ARM64EC_CHPE_ADDED)
+    get_target_property(_chpe_added ${MODULE} LIBERNT_ARM64EC_CHPE_ADDED)
     if(_chpe_added)
         return()
     endif()
@@ -451,8 +451,8 @@ function(add_arm64ec_chpe_support MODULE)
         set_target_properties(${MODULE} PROPERTIES LINKER_LANGUAGE C)
     endif()
 
-    target_sources(${MODULE} PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/vcruntime/arm64ec/chpe.S)
-    set_target_properties(${MODULE} PROPERTIES REACTOS_ARM64EC_CHPE_ADDED TRUE)
+    target_sources(${MODULE} PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/vcruntime/arm64ec/chpe.S)
+    set_target_properties(${MODULE} PROPERTIES LIBERNT_ARM64EC_CHPE_ADDED TRUE)
 endfunction()
 
 function(add_delay_importlibs _module)
@@ -591,7 +591,7 @@ function(CreateBootSectorTarget _target_name _asm_file _binary_file _base_addres
     # Step 1: Preprocess with Clang
     add_custom_command(
         OUTPUT ${_preprocessed_file}
-        COMMAND ${CMAKE_ASM_COMPILER} -E -x assembler-with-cpp -MMD -MF ${_preprocessed_depfile} -MT ${_preprocessed_file} -o ${_preprocessed_file} -I${REACTOS_SOURCE_DIR}/sdk/include/asm -I${REACTOS_BINARY_DIR}/sdk/include/asm ${_includes} ${_defines} -D__ASM__ ${_asm_file}
+        COMMAND ${CMAKE_ASM_COMPILER} -E -x assembler-with-cpp -MMD -MF ${_preprocessed_depfile} -MT ${_preprocessed_file} -o ${_preprocessed_file} -I${LIBERNT_SOURCE_DIR}/sdk/include/asm -I${LIBERNT_BINARY_DIR}/sdk/include/asm ${_includes} ${_defines} -D__ASM__ ${_asm_file}
         DEPENDS ${_asm_file}
         DEPFILE ${_preprocessed_depfile})
 
@@ -640,7 +640,7 @@ function(add_asm16_bin _target _binary_file _base_address)
     # Step 1: Preprocess with Clang
     add_custom_command(
         OUTPUT ${_preprocessed_file}
-        COMMAND ${CMAKE_ASM_COMPILER} -E -x assembler-with-cpp -o ${_preprocessed_file} -I${REACTOS_SOURCE_DIR}/sdk/include/asm -I${REACTOS_BINARY_DIR}/sdk/include/asm ${_directory_includes} ${_source_file_defines} ${_directory_defines} -D__ASM__ ${_concatenated_asm_file}
+        COMMAND ${CMAKE_ASM_COMPILER} -E -x assembler-with-cpp -o ${_preprocessed_file} -I${LIBERNT_SOURCE_DIR}/sdk/include/asm -I${LIBERNT_BINARY_DIR}/sdk/include/asm ${_directory_includes} ${_source_file_defines} ${_directory_defines} -D__ASM__ ${_concatenated_asm_file}
         DEPENDS ${_concatenated_asm_file})
 
     # Step 2: Assemble with Clang (produces ELF objects)
@@ -713,8 +713,8 @@ add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:$<IF:$<BOOL:$<TARGET_PROPERTY:WIT
 
 # Clang/LLVM runtime libraries
 
-set(REACTOS_LIBCXX_ROOT
-    "${REACTOS_BINARY_DIR}/${ARCH}-cxx-runtime" CACHE PATH
+set(LIBERNT_LIBCXX_ROOT
+    "${LIBERNT_BINARY_DIR}/${ARCH}-cxx-runtime" CACHE PATH
     "LLVM runtimes built against the SDK headers (see sdk/tools/cxx-runtime/build-cxx-runtime.py)")
 
 if(ARCH STREQUAL "i386")
@@ -733,26 +733,26 @@ else()
     message(FATAL_ERROR "Unsupported ARCH for the LLVM runtimes: ${ARCH}")
 endif()
 
-set(_clang_rt_builtins "${REACTOS_LIBCXX_ROOT}/lib/windows/${_clang_builtins_name}")
-set(_llvm_libcxx "${REACTOS_LIBCXX_ROOT}/lib/libc++.a")
-set(_llvm_libcxxabi "${REACTOS_LIBCXX_ROOT}/lib/libc++abi.a")
-set(_llvm_libunwind "${REACTOS_LIBCXX_ROOT}/lib/libunwind.a")
+set(_clang_rt_builtins "${LIBERNT_LIBCXX_ROOT}/lib/windows/${_clang_builtins_name}")
+set(_llvm_libcxx "${LIBERNT_LIBCXX_ROOT}/lib/libc++.a")
+set(_llvm_libcxxabi "${LIBERNT_LIBCXX_ROOT}/lib/libc++abi.a")
+set(_llvm_libunwind "${LIBERNT_LIBCXX_ROOT}/lib/libunwind.a")
 
 if(NOT EXISTS "${_clang_rt_builtins}" OR NOT EXISTS "${_llvm_libcxx}" OR
    NOT EXISTS "${_llvm_libcxxabi}" OR NOT EXISTS "${_llvm_libunwind}" OR
-   NOT EXISTS "${REACTOS_LIBCXX_ROOT}/include/c++/v1/__config_site")
+   NOT EXISTS "${LIBERNT_LIBCXX_ROOT}/include/c++/v1/__config_site")
     message(STATUS
         "Build the LLVM runtimes with sdk/tools/cxx-runtime/build-cxx-runtime.py, "
-        "or set REACTOS_LIBCXX_ROOT to their install directory")
+        "or set LIBERNT_LIBCXX_ROOT to their install directory")
 endif()
 
 add_library(libgcc INTERFACE)
 target_link_libraries(libgcc INTERFACE ${_clang_rt_builtins} libkernel32)
 if(ARCH STREQUAL "arm64" AND NOT ARM64EC_RUNTIME)
-    link_libraries("$<TARGET_PROPERTY:REACTOS_LSE_ATOMICS>")
+    link_libraries("$<TARGET_PROPERTY:LIBERNT_LSE_ATOMICS>")
 endif()
 if(ARCH MATCHES "^(i386|arm|arm64)$")
-    link_libraries("$<TARGET_PROPERTY:REACTOS_STACK_PROBE>")
+    link_libraries("$<TARGET_PROPERTY:LIBERNT_STACK_PROBE>")
 endif()
 link_libraries(${_clang_rt_builtins})
 add_link_options(-Wl,--allow-multiple-definition)
@@ -778,10 +778,10 @@ add_library(libstdc++ STATIC IMPORTED GLOBAL)
 set_target_properties(libstdc++ PROPERTIES IMPORTED_LOCATION ${_llvm_libcxx})
 target_link_libraries(libstdc++ INTERFACE libsupc++ oldnames libucrtbase)
 string(APPEND _reactos_cppstl_pre_include_flags
-    " -I${REACTOS_LIBCXX_ROOT}/include/c++/v1")
-if(EXISTS "${REACTOS_SOURCE_DIR}/sdk/include/ucrt")
+    " -I${LIBERNT_LIBCXX_ROOT}/include/c++/v1")
+if(EXISTS "${LIBERNT_SOURCE_DIR}/sdk/include/ucrt")
     target_include_directories(libstdc++ SYSTEM INTERFACE
-        "$<$<COMPILE_LANGUAGE:CXX>:${REACTOS_SOURCE_DIR}/sdk/include/ucrt>")
+        "$<$<COMPILE_LANGUAGE:CXX>:${LIBERNT_SOURCE_DIR}/sdk/include/ucrt>")
 endif()
 
 set(CMAKE_CXX_COMPILE_OBJECT "<CMAKE_CXX_COMPILER> <DEFINES>${_reactos_cppstl_pre_include_flags} ${CLANG_RESOURCE_INCLUDE_FLAG} <INCLUDES> <FLAGS> -o <OBJECT> -c <SOURCE>")
@@ -789,8 +789,8 @@ set(CMAKE_CXX_COMPILE_OBJECT "<CMAKE_CXX_COMPILER> <DEFINES>${_reactos_cppstl_pr
 # Create our alias libraries
 add_library(cppstl ALIAS libstdc++)
 
-else() # NOT _REACTOS_CLANG_BUILD_CONFIG
+else() # NOT _LIBERNT_CLANG_BUILD_CONFIG
 
 message(FATAL_ERROR "Use toolchain-clang.cmake as CMAKE_TOOLCHAIN_FILE")
 
-endif() # _REACTOS_CLANG_BUILD_CONFIG
+endif() # _LIBERNT_CLANG_BUILD_CONFIG

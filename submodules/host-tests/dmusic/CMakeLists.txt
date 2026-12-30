@@ -3,7 +3,7 @@
 # PURPOSE:     Texts of DirectMusic files
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/dmusic_chunk_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/directx/wine/dmusic/dmobject.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/dmusic_chunk_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/dmusic/dmobject.c
     FUNCTIONS stream_chunk_get_wstr)
 add_executable(dmusic_chunk_string t_chunk_string.c ${CMAKE_CURRENT_BINARY_DIR}/dmusic_chunk_code.h)
 target_compile_definitions(dmusic_chunk_string PRIVATE __LIBERNT__)

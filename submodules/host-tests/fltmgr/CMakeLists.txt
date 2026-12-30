@@ -4,6 +4,6 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 set(VolumeList ${CMAKE_CURRENT_BINARY_DIR}/volume_list.inc)
-host_extract(${VolumeList} SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filters/fltmgr/volume.c
+host_extract(${VolumeList} SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/filters/fltmgr/volume.c
     FUNCTIONS FltpEnumerateFileSystemVolumes)
 host_c_test(NAME fltmgr.volume_list SOURCE t_volume_list.c SOURCES ${VolumeList} INCLUDES ${CMAKE_CURRENT_BINARY_DIR})

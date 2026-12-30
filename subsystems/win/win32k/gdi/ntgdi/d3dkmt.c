@@ -67,7 +67,7 @@ C_ASSERT(FIELD_OFFSET(struct _D3DKMT_LOCK2, pData) == 12);
 C_ASSERT(sizeof(struct _D3DKMT_UNLOCK2) == 8);
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 C_ASSERT(sizeof(RXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET) ==
          RXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET_V1_SIZE);
 C_ASSERT(FIELD_OFFSET(RXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET, Size) == 0);
@@ -274,7 +274,7 @@ APIENTRY
 D3DKMTEnumAdapters2(
     _Inout_ CONST D3DKMT_ENUMADAPTERS2 *pData);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 NTSTATUS
 APIENTRY
 D3DKMTGetSharedResourceAdapterLuid(
@@ -292,7 +292,7 @@ NTSTATUS APIENTRY D3DKMTChangeVideoMemoryReservation(_In_ CONST struct _D3DKMT_C
 NTSTATUS APIENTRY D3DKMTSetStablePowerState(_In_ CONST struct _D3DKMT_SETSTABLEPOWERSTATE *pData);
 NTSTATUS APIENTRY D3DKMTSetProcessSchedulingPriorityClass(_In_ HANDLE hProcess, _In_ D3DKMT_SCHEDULINGPRIORITYCLASS Class);
 NTSTATUS APIENTRY D3DKMTGetProcessSchedulingPriorityClass(_In_ HANDLE hProcess, _Out_ D3DKMT_SCHEDULINGPRIORITYCLASS *pClass);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
 NTSTATUS APIENTRY D3DKMTSetContextInProcessSchedulingPriority(_In_ CONST D3DKMT_SETCONTEXTINPROCESSSCHEDULINGPRIORITY *pData);
 NTSTATUS APIENTRY D3DKMTGetContextInProcessSchedulingPriority(_Inout_ D3DKMT_GETCONTEXTINPROCESSSCHEDULINGPRIORITY *pData);
 #endif
@@ -389,7 +389,7 @@ APIENTRY
 D3DKMTUnlock2(
     _In_ CONST struct _D3DKMT_UNLOCK2 *pData);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 APIENTRY
 D3DKMTGetResourcePresentPrivateDriverData(
@@ -406,7 +406,7 @@ D3DKMTReclaimAllocations2(
     _Inout_ struct _D3DKMT_RECLAIMALLOCATIONS2 *pData);
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 NTSTATUS
 APIENTRY
 D3DKMTUpdateAllocationProperty(
@@ -1581,7 +1581,7 @@ NtGdiDdDDIReclaimAllocations2(
     _Inout_ struct _D3DKMT_RECLAIMALLOCATIONS2* unnamedParam1)
 {
     RETURN_STATUS_IF_NULL(unnamedParam1);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     {
         NTSTATUS Status = WddmBridgeRequireReady();
 
@@ -1674,7 +1674,7 @@ NtGdiDdDDIGetResourcePresentPrivateDriverData(
     _Inout_ struct _D3DDDI_GETRESOURCEPRESENTPRIVATEDRIVERDATA* unnamedParam1)
 {
     RETURN_STATUS_IF_NULL(unnamedParam1);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     {
         NTSTATUS Status = WddmBridgeRequireReady();
 
@@ -1841,7 +1841,7 @@ APIENTRY
 NtGdiDdDDIUpdateAllocationProperty(_Inout_ struct D3DDDI_UPDATEALLOCPROPERTY* unnamedParam1)
 {
     RETURN_STATUS_IF_NULL(unnamedParam1);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
     {
         NTSTATUS Status = WddmBridgeRequireReady();
 
@@ -1891,7 +1891,7 @@ NTSTATUS
 APIENTRY
 NtGdiDdDDISetContextInProcessSchedulingPriority(_In_ const struct _D3DKMT_SETCONTEXTINPROCESSSCHEDULINGPRIORITY* unnamedParam1)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
     NTSTATUS Status = D3dkmtValidateWddmThunk(unnamedParam1);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -1907,7 +1907,7 @@ NTSTATUS
 APIENTRY
 NtGdiDdDDIGetContextInProcessSchedulingPriority(_Inout_ struct _D3DKMT_GETCONTEXTINPROCESSSCHEDULINGPRIORITY* unnamedParam1)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
     NTSTATUS Status = D3dkmtValidateWddmThunk(unnamedParam1);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -1962,7 +1962,7 @@ APIENTRY
 NtGdiDdDDIInvalidateCache(_In_ const struct _D3DKMT_INVALIDATECACHE* unnamedParam1)
 {
     RETURN_STATUS_IF_NULL(unnamedParam1);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     {
         NTSTATUS Status = WddmBridgeRequireReady();
 
@@ -1979,7 +1979,7 @@ NTSTATUS
 APIENTRY
 NtGdiDdDDIGetSharedResourceAdapterLuid(_Inout_ struct _D3DKMT_GETSHAREDRESOURCEADAPTERLUID* unnamedParam1)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     NTSTATUS Status = D3dkmtValidateWddmThunk(unnamedParam1);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -2638,7 +2638,7 @@ NTSTATUS
 APIENTRY
 NtGdiDdDDICheckMultiPlaneOverlaySupport(_Inout_ struct _D3DKMT_CHECKMULTIPLANEOVERLAYSUPPORT* unnamedParam1)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
     D3DKMT_CHECKMULTIPLANEOVERLAYSUPPORT Captured;
     D3DKMT_CHECK_MULTIPLANE_OVERLAY_PLANE Plane;
     RXGK_CHECKMPO_PACKET *Packet;
@@ -2765,7 +2765,7 @@ NTSTATUS
 APIENTRY
 NtGdiDdDDIGetMultiPlaneOverlayCaps(_Inout_ struct _D3DKMT_GET_MULTIPLANE_OVERLAY_CAPS* unnamedParam1)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     D3DKMT_GET_MULTIPLANE_OVERLAY_CAPS Captured;
     RXGK_GETMULTIPLANEOVERLAYCAPS_PACKET Packet;
     ULONG_PTR Information = 0;
@@ -2804,7 +2804,7 @@ NTSTATUS
 APIENTRY
 NtGdiDdDDIQueryVidPnExclusiveOwnership(_Inout_ struct _D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP* unnamedParam1)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP Captured;
     RXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET Packet;
     D3DKMT_HANDLE AdapterHandle = 0;
@@ -3010,7 +3010,7 @@ NtGdiDdDDISignalSynchronizationObjectFromGpu2(_In_ const struct _D3DKMT_SIGNALSY
     D3DKMT_CALL_CALLBACK(RxgkIntPfnSignalSynchronizationObjectFromGpu2, unnamedParam1);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static BOOLEAN
 D3dkmtMpoFromAttributes2(
     _In_ const D3DKMT_MULTIPLANE_OVERLAY_ATTRIBUTES2 *Attributes,
@@ -3147,7 +3147,7 @@ NtGdiDdDDIPresentMultiPlaneOverlay2(_In_ const struct _D3DKMT_PRESENT_MULTIPLANE
 }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 /* Dirty rectangles are a hint the overlay path does not need. */
 static BOOLEAN
 D3dkmtMpoFromAttributes3(
@@ -3171,7 +3171,7 @@ D3dkmtMpoFromAttributes3(
     Overlay->AlphaBlend = Attributes->Blend == D3DKMT_MULTIPLANE_OVERLAY_BLEND_ALPHABLEND;
     Overlay->ColorSpace = Attributes->ColorSpace;
     Overlay->StretchQuality = Attributes->StretchQuality;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2300)
     Overlay->SdrWhiteLevel = Attributes->SDRWhiteLevel;
 #endif
     return TRUE;

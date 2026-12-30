@@ -23,8 +23,8 @@ function(add_softgpu_engine _target)
     target_include_directories(${_target} PUBLIC ${SOFTGPU_ENGINE_DIR})
     target_compile_definitions(${_target} PUBLIC
         ${_engine_DEFINITIONS}
-        REACTOS_WDDM_TARGET_LEVEL=${REACTOS_WDDM_TARGET_LEVEL}
-        REACTOS_WDDM_TARGET_INTERFACE_VERSION=${REACTOS_WDDM_TARGET_INTERFACE_VERSION})
+        LIBERNT_WDDM_TARGET_LEVEL=${LIBERNT_WDDM_TARGET_LEVEL}
+        LIBERNT_WDDM_TARGET_INTERFACE_VERSION=${LIBERNT_WDDM_TARGET_INTERFACE_VERSION})
     add_pch(${_target} ${SOFTGPU_ENGINE_DIR}/softgpu.h "${_source}")
     add_dependencies(${_target} bugcodes xdk)
 endfunction()

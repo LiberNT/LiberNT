@@ -4,7 +4,7 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
 if(NOT CMAKE_HOST_WIN32)
-    set(BOOTLOADER_TEST_ROOT ${REACTOS_HOST_SOURCE_ROOT})
+    set(BOOTLOADER_TEST_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
 
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/nls.inc SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/winload/registry.c
         BLOCKS "#define OSL_NLS_ANSI " "#define OSL_NLS_FILES " FUNCTIONS OslLoadNlsData)
@@ -201,7 +201,7 @@ foreach(Case arm64-ON amd64-ON i386-ON arm64-OFF amd64-OFF)
     set(Dir ${CMAKE_CURRENT_BINARY_DIR}/install-template-${Case})
     add_test(NAME bootloader.install_template_${Arch}_${Debug}_configure
         COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/install-template -B ${Dir}
-                -DREACTOS_SOURCE_DIR=${REACTOS_HOST_SOURCE_ROOT} -DARCH=${Arch} -DDBG=${Debug})
+                -DLIBERNT_SOURCE_DIR=${LIBERNT_HOST_SOURCE_ROOT} -DARCH=${Arch} -DDBG=${Debug})
     set_tests_properties(bootloader.install_template_${Arch}_${Debug}_configure PROPERTIES FIXTURES_SETUP InstallTemplate${Case})
     add_test(NAME bootloader.install_template_${Arch}_${Debug}
         COMMAND install_template_debug ${Dir}/bcd/bcd.inf ${Dir}/bcd/template/bcd.inf ${Debug})
@@ -218,7 +218,7 @@ find_program(BOOTLOADER_ARM_CLANG NAMES clang)
 find_program(BOOTLOADER_OBJDUMP NAMES llvm-objdump)
 if(BOOTLOADER_ARM_CLANG AND BOOTLOADER_OBJDUMP)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.h
-        SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/arch/arm/stubs.c FUNCTIONS FwArmWritable)
+        SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/arch/arm/stubs.c FUNCTIONS FwArmWritable)
     add_custom_command(OUTPUT arm_par_probe.o
         COMMAND ${BOOTLOADER_ARM_CLANG} --target=armv7-windows-msvc -mcpu=cortex-a9 -fms-extensions -O2
                 -I${CMAKE_CURRENT_BINARY_DIR} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_par_probe.c -o arm_par_probe.o
@@ -231,7 +231,7 @@ if(BOOTLOADER_ARM_CLANG AND BOOTLOADER_OBJDUMP)
 endif()
 
 set(RAMDISK_MEDIUM_TEST ${CMAKE_CURRENT_BINARY_DIR}/ramdisk-medium.c)
-set(RAMDISK_MEDIUM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/winload/ramdisk.c)
+set(RAMDISK_MEDIUM_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/winload/ramdisk.c)
 set(RAMDISK_MEDIUM_FIXTURE ${CMAKE_CURRENT_SOURCE_DIR}/ramdisk-medium.c.in)
 set(RAMDISK_MEDIUM_GENERATOR ${CMAKE_CURRENT_SOURCE_DIR}/make-ramdisk-medium.cmake)
 add_custom_command(OUTPUT ${RAMDISK_MEDIUM_TEST}

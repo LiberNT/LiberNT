@@ -3,7 +3,7 @@
 # PURPOSE:     Drive the TCP handshake timer without a network or a system clock
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(tcpip "${REACTOS_HOST_SOURCE_ROOT}/drivers/network/tcpip")
+set(tcpip "${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/tcpip")
 set(core "${tcpip}/lwip/src/core")
 set(options "${tcpip}/include/lwip/lwipopts.h")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${options}")
@@ -153,7 +153,7 @@ target_include_directories(tcpip_control PRIVATE ipv4 "${CMAKE_CURRENT_BINARY_DI
 target_compile_features(tcpip_control PRIVATE c_std_11)
 add_test(NAME tcpip.control COMMAND tcpip_control)
 
-set(inet "${REACTOS_HOST_SOURCE_ROOT}/drivers/network/inet")
+set(inet "${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/inet")
 foreach(header precomp.h ntifs.h ndk/exfuncs.h wdmsec.h)
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/driver/${header}" CONTENT "")
 endforeach()
@@ -179,7 +179,7 @@ if(OpenSSL_FOUND)
         "${tcpip}/ip/stream/initial-rto.c"
         "${core}/tcp.c" "${core}/tcp_out.c" "${core}/tcp_in.c"
         "${core}/pbuf.c" "${core}/mem.c" "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
-    target_include_directories(tcpip_primary PRIVATE stream "${inet}" "${REACTOS_HOST_SOURCE_ROOT}/sdk/include"
+    target_include_directories(tcpip_primary PRIVATE stream "${inet}" "${LIBERNT_HOST_SOURCE_ROOT}/sdk/include"
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
     target_compile_definitions(tcpip_primary PRIVATE LWIP_HOOK_FILENAME="primary-hooks.h"
         LWIP_TCP_PCB_NUM_EXT_ARGS=1 LWIP_TCP_TIMESTAMPS=1 LWIP_TCP_SACK_OUT=1

@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/mbedtls)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/mbedtls)
 
 add_executable(winhttp_apitest AuthChallenge.c AutologonPolicy.c CertificateErrors.c ConnectionHeaders.c ConnectionPolicy.c FailedResponse.c GzipChunkedReuse.c HeaderGrowth.c LongHeader.c ProxyScriptHost.c RawHeaders.c RedirectPath.c Renegotiation.c SecureFailure.c TimeFromSystemTime.c WinHttpOpen.c testlist.c)
 target_link_libraries(winhttp_apitest wine mbedtls)

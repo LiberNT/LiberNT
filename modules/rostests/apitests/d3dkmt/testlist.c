@@ -95,7 +95,7 @@ extern void func_vidmm(void);
 extern void func_present(void);
 extern void func_dwm(void);
 extern void func_refused_redirected_blt(void);
-#ifdef REACTOS_D3DKMT_PRIVATE_DWM_TEST
+#ifdef LIBERNT_D3DKMT_PRIVATE_DWM_TEST
 extern void func_dwmdxexport(void);
 extern void func_dwmdxabi(void);
 extern void func_dwmdxarg(void);
@@ -115,7 +115,7 @@ extern void func_cle(void);
 extern void func_v3dsmoke(void);
 extern void func_soft_icd(void);
 extern void func_soft_core(void);
-#ifdef REACTOS_D3DKMT_VC4KMT_TEST
+#ifdef LIBERNT_D3DKMT_VC4KMT_TEST
 extern void func_vc4kmt_smoke(void);
 #endif
 
@@ -215,7 +215,7 @@ const struct test winetest_testlist[] =
     { "present",       func_present },
     { "dwm",           func_dwm },
     { "refused_redirected_blt", func_refused_redirected_blt },
-#ifdef REACTOS_D3DKMT_PRIVATE_DWM_TEST
+#ifdef LIBERNT_D3DKMT_PRIVATE_DWM_TEST
     { "dwmdxexport",   func_dwmdxexport },
     { "dwmdxabi",      func_dwmdxabi },
     { "dwmdxarg",      func_dwmdxarg },
@@ -235,7 +235,7 @@ const struct test winetest_testlist[] =
     { "v3dsmoke",      func_v3dsmoke },
     { "soft_icd",      func_soft_icd },
     { "soft_core",     func_soft_core },
-#ifdef REACTOS_D3DKMT_VC4KMT_TEST
+#ifdef LIBERNT_D3DKMT_VC4KMT_TEST
     { "vc4kmt_smoke",  func_vc4kmt_smoke },
 #endif
     { 0, 0 }

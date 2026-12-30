@@ -8,10 +8,10 @@ find_program(BUILDSYS_LLD_LINK NAMES lld-link lld-link-mp-21 lld-link-mp-19)
 if(BUILDSYS_ARM_CLANG)
     set(POOL_NEON_DIR ${CMAKE_CURRENT_BINARY_DIR}/arm-pool-neon)
     add_custom_command(OUTPUT ${POOL_NEON_DIR}/options.rsp ${POOL_NEON_DIR}/wiring.txt
-        COMMAND ${CMAKE_COMMAND} -DMACROS=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/CMakeMacros.cmake
-                -DBOOTLOADER=${REACTOS_HOST_SOURCE_ROOT}/bootloader/CMakeLists.txt -DOUTPUT=${POOL_NEON_DIR}/options.rsp
+        COMMAND ${CMAKE_COMMAND} -DMACROS=${LIBERNT_HOST_SOURCE_ROOT}/sdk/cmake/CMakeMacros.cmake
+                -DBOOTLOADER=${LIBERNT_HOST_SOURCE_ROOT}/bootloader/CMakeLists.txt -DOUTPUT=${POOL_NEON_DIR}/options.rsp
                 -DWIRING=${POOL_NEON_DIR}/wiring.txt -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_pool_neon_options.cmake
-        DEPENDS ${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/CMakeMacros.cmake ${REACTOS_HOST_SOURCE_ROOT}/bootloader/CMakeLists.txt
+        DEPENDS ${LIBERNT_HOST_SOURCE_ROOT}/sdk/cmake/CMakeMacros.cmake ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/CMakeLists.txt
                 ${CMAKE_CURRENT_SOURCE_DIR}/arm_pool_neon_options.cmake
         VERBATIM)
     set(POOL_NEON_CFLAGS --target=arm-w64-mingw32 -march=armv7-a -mthumb -O2 -S)
@@ -33,9 +33,9 @@ endif()
 if(BUILDSYS_ARM_CLANG AND BUILDSYS_LLD_LINK)
     set(KBDLAYOUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/kbdlayout-arm)
     add_custom_command(OUTPUT ${KBDLAYOUT_DIR}/options.rsp
-        COMMAND ${CMAKE_COMMAND} -DSOURCE=${REACTOS_HOST_SOURCE_ROOT}/dll/keyboard/CMakeLists.txt
+        COMMAND ${CMAKE_COMMAND} -DSOURCE=${LIBERNT_HOST_SOURCE_ROOT}/dll/keyboard/CMakeLists.txt
                 -DOUTPUT=${KBDLAYOUT_DIR}/options.rsp -P ${CMAKE_CURRENT_SOURCE_DIR}/kbdlayout_options.cmake
-        DEPENDS ${REACTOS_HOST_SOURCE_ROOT}/dll/keyboard/CMakeLists.txt ${CMAKE_CURRENT_SOURCE_DIR}/kbdlayout_options.cmake
+        DEPENDS ${LIBERNT_HOST_SOURCE_ROOT}/dll/keyboard/CMakeLists.txt ${CMAKE_CURRENT_SOURCE_DIR}/kbdlayout_options.cmake
         VERBATIM)
     add_custom_command(OUTPUT ${KBDLAYOUT_DIR}/kbdtest.o
         COMMAND ${BUILDSYS_ARM_CLANG} --target=arm-w64-mingw32 -mthumb -O1
@@ -61,20 +61,20 @@ if(BUILDSYS_ARM_CLANG AND BUILDSYS_LD AND BUILDSYS_ARM_QEMU)
     set(STACK_PROBE_TARGET --target=armv7a-none-eabi -mfloat-abi=softfp -march=armv7-a -mfpu=vfpv3)
     add_custom_command(OUTPUT ${STACK_PROBE_DIR}/image.elf
         COMMAND ${BUILDSYS_ARM_CLANG} ${STACK_PROBE_TARGET} -x assembler-with-cpp
-                -c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/crt/except/arm/chkstk_asm.s -o ${STACK_PROBE_DIR}/probe.o
+                -c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/crt/except/arm/chkstk_asm.s -o ${STACK_PROBE_DIR}/probe.o
         COMMAND ${BUILDSYS_ARM_CLANG} ${STACK_PROBE_TARGET} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe_harness.S
                 -o ${STACK_PROBE_DIR}/harness_asm.o
         COMMAND ${BUILDSYS_ARM_CLANG} ${STACK_PROBE_TARGET} -O1 -mthumb -ffreestanding -fno-builtin
                 -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe_harness.c -o ${STACK_PROBE_DIR}/harness.o
         COMMAND ${BUILDSYS_LD} -T ${CMAKE_CURRENT_SOURCE_DIR}/../ke/arm_harness.ld -o ${STACK_PROBE_DIR}/image.elf
                 ${STACK_PROBE_DIR}/probe.o ${STACK_PROBE_DIR}/harness_asm.o ${STACK_PROBE_DIR}/harness.o
-        DEPENDS ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/crt/except/arm/chkstk_asm.s
+        DEPENDS ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/crt/except/arm/chkstk_asm.s
                 ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe_harness.S ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe_harness.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/../ke/arm_harness.ld
         VERBATIM)
     add_custom_target(buildsys_arm_stack_probe_image ALL DEPENDS ${STACK_PROBE_DIR}/image.elf)
     add_test(NAME buildsys.arm_stack_probe
-        COMMAND ${CMAKE_COMMAND} -DCLANG_CMAKE=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/clang.cmake -DWORK=${STACK_PROBE_DIR}
+        COMMAND ${CMAKE_COMMAND} -DCLANG_CMAKE=${LIBERNT_HOST_SOURCE_ROOT}/sdk/cmake/clang.cmake -DWORK=${STACK_PROBE_DIR}
                 -DQEMU=${BUILDSYS_ARM_QEMU} -DIMAGE=${STACK_PROBE_DIR}/image.elf -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe.cmake)
     set_tests_properties(buildsys.arm_stack_probe PROPERTIES TIMEOUT 60)
 endif()
@@ -83,7 +83,7 @@ find_program(BUILDSYS_NINJA NAMES ninja ninja-build)
 find_program(BUILDSYS_LLVM_AR NAMES llvm-ar llvm-ar-21 llvm-ar-20 llvm-ar-19)
 if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR)
     add_test(NAME buildsys.export_sdk_libraries
-        COMMAND ${CMAKE_COMMAND} -DMACROS=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/CMakeMacros.cmake
+        COMMAND ${CMAKE_COMMAND} -DMACROS=${LIBERNT_HOST_SOURCE_ROOT}/sdk/cmake/CMakeMacros.cmake
                 -DNINJA=${BUILDSYS_NINJA} -DARCHIVER=${BUILDSYS_LLVM_AR}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/export_sdk_libraries.cmake)
 endif()
@@ -93,13 +93,13 @@ if(GIT_FOUND)
     add_test(NAME buildsys.version_from_tag
         COMMAND ${CMAKE_COMMAND} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/version-from-tag
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/version_from_tag.cmake
-        WORKING_DIRECTORY ${REACTOS_HOST_SOURCE_ROOT})
+        WORKING_DIRECTORY ${LIBERNT_HOST_SOURCE_ROOT})
 endif()
 
 add_test(NAME buildsys.utf8_manifest_read
     COMMAND ${CMAKE_COMMAND}
-            -DPACK_SCRIPT=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/pack_rosprofiler_symbols.cmake
-            -DFORMAT_SCRIPT=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/format_ram_partition.cmake
+            -DPACK_SCRIPT=${LIBERNT_HOST_SOURCE_ROOT}/sdk/cmake/pack_rosprofiler_symbols.cmake
+            -DFORMAT_SCRIPT=${LIBERNT_HOST_SOURCE_ROOT}/sdk/cmake/format_ram_partition.cmake
             -DCC=${CMAKE_C_COMPILER}
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/utf8-manifest-read
             -P ${CMAKE_CURRENT_SOURCE_DIR}/utf8_manifest_read.cmake)
