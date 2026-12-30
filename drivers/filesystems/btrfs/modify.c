@@ -950,16 +950,49 @@ BtrfsUninline(
     return BtrfsRewriteRange(Fcb, 0, NULL, (ULONG)min(Fcb->InodeItem.Size, Fcb->Vcb->SectorSize), FALSE);
 }
 
+/* TODO: writes through a mapped view do not change the times, and nothing updates the last access time */
+VOID
+BtrfsNoteModified(
+    _Inout_ PBTRFS_FCB Fcb,
+    _In_opt_ const BTRFS_CCB *Ccb)
+{
+    BTRFS_TIME Now = BtrfsNow();
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Fcb->Vcb->TreeLock));
+    if (Ccb == NULL || !Ccb->KeepWriteTime) Fcb->InodeItem.ModifyTime = Now;
+    if (Ccb == NULL || !Ccb->KeepChangeTime) Fcb->InodeItem.ChangeTime = Now;
+    Fcb->TimesPending = TRUE;
+}
+
+NTSTATUS
+BtrfsLoadOpenInode(
+    _In_ PBTRFS_FCB Fcb,
+    _Out_ PBTRFS_INODE_ITEM Item)
+{
+    BTRFS_TIME ModifyTime = Fcb->InodeItem.ModifyTime, ChangeTime = Fcb->InodeItem.ChangeTime;
+    NTSTATUS Status = BtrfsLoadInode(Fcb->Vcb, &Fcb->Root, Fcb->Inode, Item);
+
+    if (NT_SUCCESS(Status) && Fcb->TimesPending)
+    {
+        Item->ModifyTime = ModifyTime;
+        Item->ChangeTime = ChangeTime;
+    }
+    return Status;
+}
+
 static
 NTSTATUS
 BtrfsFinishInodeChange(
     _In_ PBTRFS_FCB Fcb)
 {
     PBTRFS_VCB Vcb = Fcb->Vcb;
+    NTSTATUS Status;
 
     Fcb->InodeItem.TransId = Vcb->TransId;
     Fcb->InodeItem.Sequence++;
-    return BtrfsWriteInode(Vcb, &Fcb->Root, Fcb->Inode, &Fcb->InodeItem);
+    Status = BtrfsWriteInode(Vcb, &Fcb->Root, Fcb->Inode, &Fcb->InodeItem);
+    if (NT_SUCCESS(Status)) Fcb->TimesPending = FALSE;
+    return Status;
 }
 
 /* Data past the end of the file reads as zeros once the file grows over it */
@@ -1012,6 +1045,7 @@ BtrfsWriteFileData(
 NTSTATUS
 BtrfsTruncate(
     _In_ PBTRFS_FCB Fcb,
+    _In_opt_ const BTRFS_CCB *Ccb,
     _In_ ULONGLONG NewSize)
 {
     PBTRFS_VCB Vcb = Fcb->Vcb;
@@ -1048,6 +1082,7 @@ BtrfsTruncate(
     }
 
     Fcb->InodeItem.Size = NewSize;
+    BtrfsNoteModified(Fcb, Ccb);
     return BtrfsFinishInodeChange(Fcb);
 }
 

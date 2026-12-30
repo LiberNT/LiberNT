@@ -142,6 +142,7 @@ BtrfsNonCachedWrite(
     ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
     BtrfsAcquireTreeExclusive(Vcb);
     Sequence = Vcb->ChangeSequence;
+    BtrfsNoteModified(Fcb, FileObject->FsContext2);
     Status = BtrfsWriteFileData(Fcb, Offset, Buffer, Length);
     Status = BtrfsFinishChange(Vcb, Status, Sequence);
     BtrfsReleaseTree(Vcb);
@@ -178,7 +179,7 @@ BtrfsCachedWrite(
     *Extended = FALSE;
     *Information = 0;
 
-    Status = BtrfsReserveCachedWrite(Fcb, Offset, Length);
+    Status = BtrfsReserveCachedWrite(Fcb, FileObject->FsContext2, Offset, Length);
     if (!NT_SUCCESS(Status)) return Status;
 
     if (Offset + Length > OldSize)
@@ -316,7 +317,6 @@ BtrfsDispatchWrite(
 
     if (NT_SUCCESS(Status))
     {
-        Fcb->Modified = TRUE;
         FileObject->Flags |= FO_FILE_MODIFIED;
         if (Extended) FileObject->Flags |= FO_FILE_SIZE_CHANGED;
         if (BooleanFlagOn(FileObject->Flags, FO_SYNCHRONOUS_IO))

@@ -37,7 +37,7 @@ BtrfsDeleteOnCleanup(
     BtrfsAcquireTreeExclusive(Vcb);
     Sequence = Vcb->ChangeSequence;
     Status = BtrfsStartTransaction(Vcb);
-    if (NT_SUCCESS(Status)) Status = BtrfsLoadInode(Vcb, &Fcb->Root, Fcb->Inode, &Fcb->InodeItem);
+    if (NT_SUCCESS(Status)) Status = BtrfsLoadOpenInode(Fcb, &Fcb->InodeItem);
     if (NT_SUCCESS(Status) && Fcb->Directory && Fcb->InodeItem.Size != 0) Status = STATUS_DIRECTORY_NOT_EMPTY;
     if (NT_SUCCESS(Status))
         Status = BtrfsDeleteLink(Vcb, &Fcb->Root, Fcb->ParentInode, &Fcb->LinkName, Fcb->Inode, &Fcb->InodeItem);
