@@ -124,6 +124,27 @@ static void TestInvoke()
     HOST_CHECK(!wcscmp(HostSelected, L"C:\\Windows\\System32\\cmd.exe"));
 }
 
+/* Variables count in the arguments of the link and in those of the invoker, and also in the seam between them */
+static void TestInvokeVariables()
+{
+    static const struct { PCWSTR Link; PCSTR Invoker; PCWSTR Used; } Cases[] =
+    {
+        { L"/k %Data%", NULL, L"/k C:\\data" },
+        { L"%Data%", "%SystemRoot%", L"C:\\data C:\\Windows" },
+        { NULL, "%Data%", L" C:\\data" },
+        { L"%None% 50%", "100%", L"%None% 50% 100%" },
+        { L"%Da", "ta%", L"%Da ta%" },
+    };
+    COMMANDS Link(L"C:\\Windows\\System32\\cmd.exe");
+
+    for (UINT i = 0; i < _countof(Cases); i++)
+    {
+        Link.Link->SetArguments(Cases[i].Link ? Cases[i].Link : L"");
+        HOST_CHECK(Link.Invoke("open", 0, SW_SHOWNORMAL, Cases[i].Invoker) == S_OK);
+        HOST_CHECK_MSG(!wcscmp(HostArguments, Cases[i].Used), "case %u: %s", i, (PCSTR)CStringA(HostArguments));
+    }
+}
+
 static void TestInvokeMissing()
 {
     COMMANDS Link(L"C:\\data\\a.txt");
@@ -293,6 +314,7 @@ int main()
     TestMenu();
     TestNames();
     TestInvoke();
+    TestInvokeVariables();
     TestInvokeMissing();
     TestIcon();
     TestIconVariables();

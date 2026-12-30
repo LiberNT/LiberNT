@@ -102,25 +102,25 @@ HRESULT STDMETHODCALLTYPE CShellLink::InvokeCommand(LPCMINVOKECOMMANDINFO Info)
     return FAILED(hr) ? hr : Open(Info, Command == CommandRunAs ? Commands[Command].Verb : NULL);
 }
 
-static BOOL ExpandDirectory(PCWSTR Directory, CStringW &Path)
+/* The text as it is if there is no memory for the longer one */
+static CStringW ExpandText(PCWSTR Text)
 {
-    DWORD Size, Length;
+    const DWORD Size = ExpandEnvironmentStringsW(Text, NULL, 0);
+    CStringW Expanded;
+    DWORD Length;
 
-    if (StrIsNullOrEmpty(Directory))
-        return FALSE;
-    Size = ExpandEnvironmentStringsW(Directory, NULL, 0);
     if (!Size)
-        return FALSE;
-    Length = ExpandEnvironmentStringsW(Directory, Path.GetBuffer(Size), Size);
-    Path.ReleaseBufferSetLength(Length && Length <= Size ? Length - 1 : 0);
-    return !Path.IsEmpty() && PathIsDirectoryW(Path);
+        return Text;
+    Length = ExpandEnvironmentStringsW(Text, Expanded.GetBuffer(Size), Size);
+    Expanded.ReleaseBufferSetLength(Length && Length <= Size ? Length - 1 : 0);
+    return Length && Length <= Size ? Expanded : CStringW(Text);
 }
 
 HRESULT CShellLink::Open(LPCMINVOKECOMMANDINFO Info, PCWSTR Verb)
 {
     const CMINVOKECOMMANDINFOEX *Extended = (const CMINVOKECOMMANDINFOEX *)Info;
     const BOOL Unicode = IsUnicode(*Info);
-    CStringW Arguments(m_Arguments), Parameters, Directory, InvokerDirectory;
+    CStringW Arguments, Parameters, Directory, InvokerDirectory;
     SHELLEXECUTEINFOW Execute = { sizeof(Execute) };
     WCHAR Path[MAX_PATH];
     DWORD Error;
@@ -146,11 +146,15 @@ HRESULT CShellLink::Open(LPCMINVOKECOMMANDINFO Info, PCWSTR Verb)
         Parameters = Extended->lpParametersW;
     else
         Parameters = Info->lpParameters;
+    if (m_Arguments)
+        Arguments = ExpandText(m_Arguments);
     if (!Parameters.IsEmpty())
-        Arguments += L" " + Parameters;
+        Arguments += L" " + ExpandText(Parameters);
 
     /* A folder that is not there gives way to the one of the invoker */
-    if (!ExpandDirectory(m_WorkingDirectory, Directory))
+    if (m_WorkingDirectory)
+        Directory = ExpandText(m_WorkingDirectory);
+    if (Directory.IsEmpty() || !PathIsDirectoryW(Directory))
     {
         if (Unicode && !StrIsNullOrEmpty(Extended->lpDirectoryW))
             InvokerDirectory = Extended->lpDirectoryW;
