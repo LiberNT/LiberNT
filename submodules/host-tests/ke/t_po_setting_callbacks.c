@@ -58,6 +58,7 @@ typedef struct _WATCH
 static const GUID Setting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x07 } };
 static const GUID OtherSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x08 } };
 static const GUID UnsetSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x09 } };
+static const GUID LongSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x0a } };
 static WATCH First, Second;
 static sem_t InCallback, Leave;
 static ULONG Waits;
@@ -73,6 +74,7 @@ static __thread BOOLEAN SecondStarted;
 static BOOLEAN WorkerHeld, StartWorkerOnWait;
 static sem_t StartWorker;
 static __thread BOOLEAN SecondWaiter;
+static BOOLEAN ChangeOnWait;
 static pthread_t UnregisterThread;
 static sem_t SecondWaits;
 static void *UnregisterSecond(void *Unused);
@@ -106,6 +108,7 @@ static void *RunWork(void *Item)
 
 VOID ExQueueWorkItem(PWORK_QUEUE_ITEM WorkItem, WORK_QUEUE_TYPE QueueType)
 {
+    HOST_CHECK_MSG(QueueType == DelayedWorkQueue, "driver callbacks can block queue %u", (unsigned)QueueType);
     HOST_CHECK(WorkerCount - Drained < RTL_NUMBER_OF(Workers));
     pthread_create(&Workers[WorkerCount++ % RTL_NUMBER_OF(Workers)], NULL, RunWork, WorkItem);
 }
@@ -137,6 +140,15 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
     }
     if (SecondWaiter)
         sem_post(&SecondWaits);
+    if (ChangeOnWait)
+    {
+        ChangeOnWait = FALSE;
+        HOST_CHECK(Set(9) == STATUS_SUCCESS);
+        First.Deed = Hold;
+        sem_post(&Leave);
+        sem_wait(&InCallback);
+        LeaveOnWait = TRUE;
+    }
     if (StartWorkerOnWait)
     {
         StartWorkerOnWait = FALSE;
@@ -370,6 +382,56 @@ static VOID WaitForCalls(VOID)
     HOST_CHECK(IsListEmpty(&PopSettingWaiters) && PopCalledWatcher == NULL && !PopSettingWorkQueued);
 }
 
+/* The value changes again while a wait is under way, and the call that is still to come was asked for before the wait */
+static VOID WaitWhileChanging(VOID)
+{
+    Begin(FALSE);
+    First.Deed = Hold;
+    HOST_CHECK(Set(7) == STATUS_SUCCESS);
+    sem_wait(&InCallback);
+    HOST_CHECK(Set(8) == STATUS_SUCCESS);
+    ChangeOnWait = TRUE;
+    PopWaitForSettingCalls();
+    HOST_CHECK(!ChangeOnWait);
+    HOST_CHECK_MSG(!LeaveOnWait && First.Running == 0, "a later change of the value ended the wait too early");
+    if (LeaveOnWait)
+    {
+        LeaveOnWait = FALSE;
+        sem_post(&Leave);
+    }
+    Drain();
+    HOST_CHECK(First.Calls == 3 && First.Last == 9);
+    End(&First);
+}
+
+static ULONG64 LongValue;
+static ULONG LongLength;
+
+static NTSTATUS NTAPI LongCallback(LPCGUID Guid, PVOID Value, ULONG Length, PVOID Context)
+{
+    HOST_CHECK(IsEqualGUID(Guid, &LongSetting));
+    LongLength = Length;
+    if (Length == sizeof(LongValue))
+        LongValue = *(PULONG64)Value;
+    return STATUS_SUCCESS;
+}
+
+static VOID LongValues(VOID)
+{
+    ULONG64 Value = 0x1122334455667788ULL;
+    PVOID Handle;
+
+    HOST_CHECK(PopSetPowerSettingValue(&LongSetting, PoAc, &Value, sizeof(Value)) == STATUS_SUCCESS);
+    HOST_CHECK(PoRegisterPowerSettingCallback(NULL, &LongSetting, LongCallback, NULL, &Handle) == STATUS_SUCCESS);
+    Drain();
+    HOST_CHECK_MSG(LongLength == sizeof(Value) && LongValue == Value, "told %u bytes, 0x%llx", (unsigned)LongLength, (unsigned long long)LongValue);
+    Value = 0x99AABBCCDDEEFF00ULL;
+    HOST_CHECK(PopSetPowerSettingValue(&LongSetting, PoAc, &Value, sizeof(Value)) == STATUS_SUCCESS);
+    Drain();
+    HOST_CHECK_MSG(LongLength == sizeof(Value) && LongValue == Value, "told %u bytes, 0x%llx", (unsigned)LongLength, (unsigned long long)LongValue);
+    HOST_CHECK(PoUnregisterPowerSettingCallback(Handle) == STATUS_SUCCESS);
+}
+
 /* The setting has no value, so its watcher is not called and the wait ends without a call */
 static VOID WaitWithoutCall(VOID)
 {
@@ -477,6 +539,10 @@ int main(void)
     HOST_CHECK(SetFor(&GUID_ACDC_POWER_SOURCE, PoAc, PoAc) == STATUS_SUCCESS);
     Drain();
     HOST_CHECK(First.Last == 7 && Second.Last == 7);
+    First.Calls = Second.Calls = 0;
+    HOST_CHECK(SetFor(&GUID_ACDC_POWER_SOURCE, PoAc, PoAc) == STATUS_SUCCESS);
+    Drain();
+    HOST_CHECK_MSG(First.Calls == 0 && Second.Calls == 0, "told again although the power source stays");
     End(&First);
     End(&Second);
 
@@ -489,6 +555,8 @@ int main(void)
     End(&First);
     End(&Second);
     WaitForCalls();
+    WaitWhileChanging();
+    LongValues();
     WaitWithoutCall();
     UnregisterEachOther();
     HOST_CHECK(IsListEmpty(&PopSettingWatchers) && IsListEmpty(&PopPendingWatchers));
