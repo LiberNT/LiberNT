@@ -176,6 +176,7 @@ option(HOST_TEST_TASKMGR_USERS "Build native Task Manager session action tests" 
 option(HOST_TEST_SETUPAPI "Build native device installation library tests" ON)
 option(HOST_TEST_WININET "Build native Internet client library tests" ON)
 option(HOST_TEST_PO "Build native power manager tests" ON)
+option(HOST_TEST_WINDOWSCODECS "Build native imaging library tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -773,4 +774,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_PO)
     add_subdirectory(po)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WINDOWSCODECS)
+    add_subdirectory(windowscodecs)
 endif()
