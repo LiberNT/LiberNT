@@ -1489,15 +1489,8 @@ NtfsWriteVolumeContext(_In_opt_ void* Context,
 
                 BOOLEAN Current = NtfsCacheEndFillLocked(&Fill);
                 Slot = NtfsCacheProbe(DeviceObject, Block);
-                if (Slot || Current)
+                if (Slot || Current || Attempt == MaxFillAttempts)
                     break;
-
-                /* Never merge a stale block or spin indefinitely under sustained writes. */
-                if (Attempt == MaxFillAttempts)
-                {
-                    ExReleaseFastMutex(&NtfsCacheMutex);
-                    return STATUS_RETRY;
-                }
             }
 
             if (Slot)
@@ -1554,9 +1547,13 @@ NtfsWriteDiskRangeKm(_In_opt_ void *Context, _In_ ULONG SectorBytes,
     if (!NT_SUCCESS(Status))
         return Status;
 
+    NTFS_CACHE_WRITER Writer;
+    BOOLEAN Serialize = ReadAcquire(&NtfsCacheReady) != 0;
     ULONG Skip = (ULONG)(Offset % SectorBytes);
     if (!Skip && Length % SectorBytes == 0)
     {
+        if (Serialize)
+            NtfsCacheBeginWriteback(Device, &Writer);
         Status = WriteDisk(Device, Offset, Length, Buffer);
     }
     else
@@ -1571,18 +1568,21 @@ NtfsWriteDiskRangeKm(_In_opt_ void *Context, _In_ ULONG SectorBytes,
         PUCHAR Staged = new(NonPagedPool, TAG_NTFS) UCHAR[Capacity];
         if (!Staged)
             return STATUS_INSUFFICIENT_RESOURCES;
+        ULONGLONG Block = DiskOffset >> NTFS_CACHE_BLOCK_SHIFT;
+        BOOLEAN Guard = Serialize && Block == ((DiskOffset + Rounded - 1) >> NTFS_CACHE_BLOCK_SHIFT);
+        if (Serialize)
+            NtfsCacheBeginWriteback(Device, &Writer);
+
         ULONG Copied = 0;
         while (NT_SUCCESS(Status) && Rounded)
         {
             ULONG Piece = (ULONG)min(Rounded, (ULONGLONG)Capacity);
             ULONG Bytes = min(Length - Copied, Piece - Skip);
-            /* A cache miss can fall back to a single-block sector merge. */
             NTFS_PENDING_FILL Fill;
-            ULONGLONG Block = DiskOffset >> NTFS_CACHE_BLOCK_SHIFT;
-            BOOLEAN Guard = NtfsCacheReady && !Copied &&
-                            Block == ((DiskOffset + Rounded - 1) >> NTFS_CACHE_BLOCK_SHIFT);
             if (Guard)
             {
+                ASSERT(!Copied);
+                ASSERT(Piece == Rounded);
                 ExAcquireFastMutex(&NtfsCacheMutex);
                 NtfsCacheBeginFillLocked(&Fill, Device, Block);
                 ExReleaseFastMutex(&NtfsCacheMutex);
@@ -1593,14 +1593,12 @@ NtfsWriteDiskRangeKm(_In_opt_ void *Context, _In_ ULONG SectorBytes,
                 Status = ReadDisk(Device, DiskOffset + Piece - SectorBytes, SectorBytes, Staged + Piece - SectorBytes);
             if (Guard)
             {
+                Guard = FALSE;
                 ExAcquireFastMutex(&NtfsCacheMutex);
                 BOOLEAN Current = NtfsCacheEndFillLocked(&Fill);
                 ExReleaseFastMutex(&NtfsCacheMutex);
                 if (!Current && NT_SUCCESS(Status))
-                {
-                    delete[] Staged;
-                    return STATUS_RETRY;
-                }
+                    continue;
             }
             if (NT_SUCCESS(Status))
             {
@@ -1620,6 +1618,8 @@ NtfsWriteDiskRangeKm(_In_opt_ void *Context, _In_ ULONG SectorBytes,
         NtfsCacheUpdateRange(Device, Offset, Length, Buffer);
     else
         NtfsCacheDropCleanRange(Device, Offset, Length);
+    if (Serialize)
+        NtfsCacheEndWriteback(&Writer);
     return Status;
 }
 
