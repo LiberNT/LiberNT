@@ -17,6 +17,13 @@ host_c_test(NAME explorer.traywnd_message SOURCE t_traywnd_message.cpp COMPONENT
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
+host_extract(taskbar_tint.inc SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../../base/shell/explorer/taskswnd.cpp"
+             BLOCKS "    static VOID TintWell(" "    }")
+add_executable(explorer_taskbar_tint t_taskbar_tint.cpp taskbar_tint.inc)
+target_compile_features(explorer_taskbar_tint PRIVATE cxx_std_11)
+target_include_directories(explorer_taskbar_tint PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${HOSTWDK_DIR}/include")
+add_test(NAME explorer.taskbar_tint COMMAND explorer_taskbar_tint)
+
 host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown.cpp COMPONENT explorer
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
