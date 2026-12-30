@@ -47,6 +47,7 @@ list(APPEND SOURCE
     RtlReading.c
     ScrollBarControl.c
     TabControlKeys.c
+    TabItemExtra.c
     StatusBarResize.c
     SysLinkIdealSize.c
     TaskDialogFont.c

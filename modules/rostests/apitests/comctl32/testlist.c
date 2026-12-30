@@ -54,6 +54,7 @@ extern void func_RebarColors(void);
 extern void func_RtlReading(void);
 extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
+extern void func_TabItemExtra(void);
 extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
 extern void func_ButtonIdealFont(void);
@@ -129,6 +130,7 @@ const struct test winetest_testlist[] =
     { "RtlReading", func_RtlReading },
     { "ScrollBarControl", func_ScrollBarControl },
     { "TabControlKeys", func_TabControlKeys },
+    { "TabItemExtra", func_TabItemExtra },
     { "StatusBarResize", func_StatusBarResize },
     { "SysLinkIdealSize", func_SysLinkIdealSize },
     { "ButtonIdealFont", func_ButtonIdealFont },
