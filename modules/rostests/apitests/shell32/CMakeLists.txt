@@ -93,6 +93,7 @@ list(APPEND SOURCE
     SHChangeNotify.cpp
     SHChangeNotifyLocalized.cpp
     SHChangeNotifyWatch.cpp
+    SHCoCreateInstance.cpp
     SHCreateDataObject.cpp
     SHCreateFileDataObject.cpp
     SHCreateFileExtractIconW.cpp

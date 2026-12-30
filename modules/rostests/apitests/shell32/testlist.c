@@ -125,6 +125,7 @@ extern void func_SHChangeNotifyBroker(void);
 extern void func_SHChangeNotifyReject(void);
 extern void func_SHChangeNotifyShortPath(void);
 extern void func_SHChangeNotifyWatch(void);
+extern void func_SHCoCreateInstance(void);
 extern void func_SHCreateDataObject(void);
 extern void func_SHCreateFileDataObject(void);
 extern void func_SHCreateFileExtractIconW(void);
@@ -336,6 +337,7 @@ const struct test winetest_testlist[] =
     { "SHChangeNotifyReject", func_SHChangeNotifyReject },
     { "SHChangeNotifyShortPath", func_SHChangeNotifyShortPath },
     { "SHChangeNotifyWatch", func_SHChangeNotifyWatch },
+    { "SHCoCreateInstance", func_SHCoCreateInstance },
     { "SHCreateDataObject", func_SHCreateDataObject },
     { "SHCreateFileDataObject", func_SHCreateFileDataObject },
     { "SHCreateFileExtractIconW", func_SHCreateFileExtractIconW },
