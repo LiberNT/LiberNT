@@ -7,6 +7,7 @@
 
 #include "shelltest.h"
 #include <uncshare.h>
+#include <waitlimit.h>
 
 /*
  * A server may send the old and the new name of a renamed file in two answers; Samba does so. The changes are made
@@ -20,7 +21,7 @@
 #define UNC_OTHER_ENV L"APITEST_UNC_OTHER"
 
 static WCHAR Watched[MAX_PATH], Changed[MAX_PATH], Heard[2048], Awaited[MAX_PATH], Next[MAX_PATH];
-static BOOL Arrived, Missed;
+static BOOL Arrived, Missed, Broken;
 static UINT DesktopRenames;
 
 static PCWSTR
@@ -100,13 +101,15 @@ MakeFile(_In_ PCWSTR Name)
     CloseHandle(File);
 }
 
-/* Without a limit a lost announcement ends the wait too: the one for the next file comes first, or the shell says that
+/* With the long limit a lost announcement ends the wait too: the one for the next file comes first, or the shell says that
  * the whole folder changed. */
 static BOOL
 HearMarker(_In_ UINT Number, _In_ DWORD Limit)
 {
     WCHAR Name[32], Path[MAX_PATH];
+    ULONGLONG End;
     MSG Message;
+    DWORD Wait;
 
     StringCchPrintfW(Name, _countof(Name), L"marker%u.txt", Number);
     StringCchCopyW(Awaited, _countof(Awaited), Number < MARKERS ? L"" : Name);
@@ -114,19 +117,21 @@ HearMarker(_In_ UINT Number, _In_ DWORD Limit)
     DeleteFileW(In(Name, Path));
     MakeFile(Name);
     StringCchPrintfW(Next, _countof(Next), L"next%u.txt", Number);
-    if (Limit == INFINITE)
+    if (Limit == WAIT_LIMIT)
     {
         DeleteFileW(In(Next, Path));
         MakeFile(Next);
     }
+    End = GetTickCount64() + Limit;
     while (!Arrived && !Missed)
     {
-        DWORD Wait = MsgWaitForMultipleObjects(0, NULL, FALSE, Limit, QS_ALLINPUT);
-
+        Wait = WaitWithMessages(0, NULL, QS_ALLINPUT, End);
+        Broken = Wait != WAIT_OBJECT_0 && Wait != WAIT_TIMEOUT;
+        ok(!Broken, "The wait fails: %lu, error %lu\n", Wait, GetLastError());
+        if (Wait != WAIT_OBJECT_0)
+            break;
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
-        if (Wait == WAIT_TIMEOUT)
-            break;
     }
     return Arrived;
 }
@@ -166,8 +171,29 @@ Rename(_In_ PCWSTR Old, _In_ PCWSTR New, _In_ UINT Marker, _In_ PCWSTR Expected,
 
     Heard[0] = UNICODE_NULL;
     ok(MoveFileW(In(Old, Path1), In(New, Path2)), "%ls: error %lu\n", Old, GetLastError());
-    ok(HearMarker(Marker, INFINITE), "%ls: the shell missed changes\n", Old);
+    ok(HearMarker(Marker, WAIT_LIMIT), "%ls: the shell missed changes\n", Old);
     ok(!wcscmp(Heard, Expected) || !wcscmp(Heard, Expected2), "%ls: \"%ls\", not \"%ls\"\n", Old, Heard, Expected);
+}
+
+static VOID
+TestRenames(_In_ PCWSTR Other)
+{
+    Rename(L"old.txt", L"new.txt", MARKERS, L"rename old.txt > new.txt;", L"");
+    /* Windows 11 announces a folder both ways */
+    Rename(L"old folder", L"new folder", MARKERS + 1, L"rename folder old folder > new folder;",
+           L"rename folder old folder > new folder;rename old folder > new folder;");
+    if (Other[0])
+    {
+        StringCchPrintfW(Changed, _countof(Changed), L"%s\\%snotify", Other, UNC_SCRATCH_PREFIX);
+        Rename(L"new.txt", L"old.txt", MARKERS + 2, L"rename new.txt > old.txt;", L"");
+        Rename(L"new folder", L"old folder", MARKERS + 3, L"rename folder new folder > old folder;",
+               L"rename folder new folder > old folder;rename new folder > old folder;");
+        StringCchCopyW(Changed, _countof(Changed), Watched);
+    }
+    else
+    {
+        skip("APITEST_UNC_OTHER does not name the share a second time\n");
+    }
 }
 
 START_TEST(UncChangeNotify)
@@ -179,6 +205,7 @@ START_TEST(UncChangeNotify)
     WNDCLASSW Class = { 0 };
     PIDLIST_ABSOLUTE Pidl, DesktopPidl = NULL;
     HWND Window;
+    ULONGLONG End;
     UINT Marker;
 
     if (!UncHaveShare(Root, _countof(Root)))
@@ -225,27 +252,15 @@ START_TEST(UncChangeNotify)
     ok(DesktopId != 0, "not registered\n");
 
     /* the watch starts at some moment after the registration, any of these markers shows that it did */
-    for (Marker = 0; !HearMarker(Marker % MARKERS, 300) && !Missed; Marker++)
+    End = GetTickCount64() + WAIT_LIMIT;
+    for (Marker = 0; !HearMarker(Marker % MARKERS, 300) && !Missed && !Broken && GetTickCount64() < End; Marker++)
         ;
     /* the announcements of the other markers end with this one */
-    while (!HearMarker(MARKERS + 4, INFINITE))
+    while ((Arrived || Missed) && !HearMarker(MARKERS + 4, WAIT_LIMIT) && GetTickCount64() < End)
         ;
-    Rename(L"old.txt", L"new.txt", MARKERS, L"rename old.txt > new.txt;", L"");
-    /* Windows 11 announces a folder both ways */
-    Rename(L"old folder", L"new folder", MARKERS + 1, L"rename folder old folder > new folder;",
-           L"rename folder old folder > new folder;rename old folder > new folder;");
-    if (Other[0])
-    {
-        StringCchPrintfW(Changed, _countof(Changed), L"%s\\%snotify", Other, UNC_SCRATCH_PREFIX);
-        Rename(L"new.txt", L"old.txt", MARKERS + 2, L"rename new.txt > old.txt;", L"");
-        Rename(L"new folder", L"old folder", MARKERS + 3, L"rename folder new folder > old folder;",
-               L"rename folder new folder > old folder;rename new folder > old folder;");
-        StringCchCopyW(Changed, _countof(Changed), Watched);
-    }
-    else
-    {
-        skip("APITEST_UNC_OTHER does not name the share a second time\n");
-    }
+    ok(Arrived, "The shell does not tell of new files\n");
+    if (Arrived)
+        TestRenames(Other);
     ok(DesktopRenames == 0, "%u renames on the desktop\n", DesktopRenames);
 
     SHChangeNotifyDeregister(DesktopId);

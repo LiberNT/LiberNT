@@ -40,12 +40,15 @@ static DWORD WINAPI HeldServerThread(PVOID Parameter)
     HANDLE Events[2] = { Server->Done, Server->Wake };
     SOCKET Clients[HELD_CLIENTS], Client;
     UINT Count = 0, i;
+    DWORD Result;
     BOOL Done;
 
-    WSAEventSelect(Server->Listener, Events[1], FD_ACCEPT);
+    ok(!WSAEventSelect(Server->Listener, Events[1], FD_ACCEPT), "The server of the test hears nothing, error %d\n", WSAGetLastError());
     do
     {
-        Done = WaitForMultipleObjects(2, Events, FALSE, INFINITE) == WAIT_OBJECT_0;
+        Result = WaitForMultipleObjects(2, Events, FALSE, INFINITE);
+        ok(Result == WAIT_OBJECT_0 || Result == WAIT_OBJECT_0 + 1, "The server of the test ends: %lu, error %lu\n", Result, GetLastError());
+        Done = Result != WAIT_OBJECT_0 + 1;
         WSAResetEvent(Events[1]);
         while (Count < HELD_CLIENTS && (Client = accept(Server->Listener, NULL, NULL)) != INVALID_SOCKET)
         {
