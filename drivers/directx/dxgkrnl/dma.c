@@ -1749,9 +1749,10 @@ DxgkpPresent(
             Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
         if (!NT_SUCCESS(Status))
         {
-            DxgkpReleasePresentEntry(&Entry);
+            DxgkpReleaseSharedSurfaceSnapshot(&Entry.SharedSurface);
             if (Status == STATUS_GRAPHICS_PRESENT_OCCLUDED)
                 DxgkDisplayRequestDesktopFrame(Adapter);
+            DxgkpReleasePresentEntry(&Entry);
             return Status;
         }
     }
