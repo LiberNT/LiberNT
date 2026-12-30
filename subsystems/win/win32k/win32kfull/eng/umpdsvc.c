@@ -266,13 +266,42 @@ NtGdiEngCreatePalette(
     FLONG flGreen,
     FLONG flBlue)
 {
-    UNREFERENCED_PARAMETER(iMode);
-    UNREFERENCED_PARAMETER(cColors);
-    UNREFERENCED_PARAMETER(pulColors);
-    UNREFERENCED_PARAMETER(flRed);
-    UNREFERENCED_PARAMETER(flGreen);
-    UNREFERENCED_PARAMETER(flBlue);
-    return NULL;
+    PULONG Colors = NULL;
+    HPALETTE Handle;
+    PVOID Object;
+
+    PAGED_CODE();
+
+    if (iMode == PAL_INDEXED)
+    {
+        if (cColors == 0 || cColors > 256)
+            return NULL;
+        Colors = ExAllocatePoolWithTag(PagedPool, cColors * sizeof(ULONG), W32K_TAG_DRAW);
+        if (Colors == NULL)
+            return NULL;
+        _SEH2_TRY
+        {
+            ProbeForRead(pulColors, cColors * sizeof(ULONG), sizeof(ULONG));
+            RtlCopyMemory(Colors, pulColors, cColors * sizeof(ULONG));
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            ExFreePoolWithTag(Colors, W32K_TAG_DRAW);
+            _SEH2_YIELD(return NULL);
+        }
+        _SEH2_END;
+    }
+    Handle = EngCreatePalette(iMode, cColors, Colors, flRed, flGreen, flBlue);
+    if (Colors != NULL)
+        ExFreePoolWithTag(Colors, W32K_TAG_DRAW);
+    if (Handle == NULL)
+        return NULL;
+    Object = W32kReferenceGdiHandle(Handle, W32kGdiTypePalette);
+    if (Object == NULL)
+        return NULL;
+    W32kSetGdiOwner(Object, PsGetCurrentProcessId());
+    W32kDereferenceGdiObject(Object);
+    return Handle;
 }
 
 NTSTATUS

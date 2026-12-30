@@ -30,6 +30,10 @@
 #include "controls.h"
 #include "wine/debug.h"
 
+/* the arrows of a menu that scrolls; not in the SDK headers */
+#define DFCS_MENUARROWUP 0x0008
+#define DFCS_MENUARROWDOWN 0x0010
+
 WINE_DEFAULT_DEBUG_CHANNEL(graphics);
 
 /* These tables are used in:
@@ -372,12 +376,20 @@ static BOOL UITOOLS95_DrawDiagEdge(HDC hdc, LPRECT rc,
     }
 
     /* Adjust rectangle if asked */
-    if(uFlags & BF_ADJUST)
+    if(retval && (uFlags & BF_ADJUST))
     {
-        if(uFlags & BF_LEFT)   rc->left   += add;
-        if(uFlags & BF_RIGHT)  rc->right  -= add;
-        if(uFlags & BF_TOP)    rc->top    += add;
-        if(uFlags & BF_BOTTOM) rc->bottom -= add;
+        for (; add > 0 && Width > 0 && Height > 0; add--)
+        {
+            int dx = max( 1, Width / Height );
+            int dy = max( 1, Height / Width );
+
+            if (uFlags & BF_TOP) rc->left += dx;
+            else rc->right -= dx;
+            if (uFlags & BF_RIGHT) rc->top += dy;
+            else rc->bottom -= dy;
+            Width -= dx;
+            Height -= dy;
+        }
     }
 
     /* Cleanup */
@@ -596,6 +608,12 @@ static BOOL UITOOLS95_DrawRectEdge(HDC hdc, LPRECT rc,
 BOOL WINAPI DrawEdge( HDC hdc, LPRECT rc, UINT edge, UINT flags )
 {
     TRACE("%p %s %04x %04x\n", hdc, wine_dbgstr_rect(rc), edge, flags );
+
+    if (!GetObjectType( hdc ))
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
 
     if(flags & BF_DIAGONAL)
       return UITOOLS95_DrawDiagEdge(hdc, rc, edge, flags);
@@ -964,6 +982,20 @@ static BOOL UITOOLS95_DrawFrameCaption(HDC dc, LPRECT r, UINT uFlags)
 }
 
 
+/* A line of the size grip; the grip of the lower left corner is the mirror image of the one of the lower right corner */
+static void UITOOLS95_DrawGripLine(HDC dc, const RECT *r, const POINT *line, BOOL mirror)
+{
+    POINT points[4];
+    int i;
+
+    for (i = 0; i < 4; i++)
+    {
+        points[i] = line[i];
+        if (mirror) points[i].x = r->left + r->right - 1 - points[i].x;
+    }
+    Polygon(dc, points, 4);
+}
+
 /************************************************************************
  *      UITOOLS_DrawFrameScroll
  *
@@ -1023,6 +1055,7 @@ static BOOL UITOOLS95_DrawFrameScroll(HDC dc, LPRECT r, UINT uFlags)
         break;
 
     case DFCS_SCROLLSIZEGRIP:
+    case DFCS_SCROLLSIZEGRIPRIGHT:
         /* This one breaks the flow... */
         UITOOLS95_DrawRectEdge(dc, r, EDGE_BUMP, BF_MIDDLE | ((uFlags&(DFCS_MONO|DFCS_FLAT)) ? BF_MONO : 0), 1);
         hpsave = SelectObject(dc, GetStockObject(NULL_PEN));
@@ -1051,14 +1084,14 @@ static BOOL UITOOLS95_DrawFrameScroll(HDC dc, LPRECT r, UINT uFlags)
         Line[2].x = Line[3].x + d46;
         SelectObject(dc, hb);
         SelectObject(dc, hp);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         Line[1].y++; Line[2].x++;
         Line[0].y = Line[1].y + d93;
         Line[3].x = Line[2].x + d93;
         SelectObject(dc, hb2);
         SelectObject(dc, hp2);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         i = 398*SmallDiam/750;
         Line[0].y = r->bottom - i - 1;
@@ -1067,14 +1100,14 @@ static BOOL UITOOLS95_DrawFrameScroll(HDC dc, LPRECT r, UINT uFlags)
         Line[2].x = Line[3].x + d46;
         SelectObject(dc, hb);
         SelectObject(dc, hp);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         Line[1].y++; Line[2].x++;
         Line[0].y = Line[1].y + d93;
         Line[3].x = Line[2].x + d93;
         SelectObject(dc, hb2);
         SelectObject(dc, hp2);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         i = 210*SmallDiam/750;
         Line[0].y = r->bottom - i - 1;
@@ -1083,14 +1116,14 @@ static BOOL UITOOLS95_DrawFrameScroll(HDC dc, LPRECT r, UINT uFlags)
         Line[2].x = Line[3].x + d46;
         SelectObject(dc, hb);
         SelectObject(dc, hp);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         Line[1].y++; Line[2].x++;
         Line[0].y = Line[1].y + d93;
         Line[3].x = Line[2].x + d93;
         SelectObject(dc, hb2);
         SelectObject(dc, hp2);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         SelectObject(dc, hpsave);
         SelectObject(dc, hbsave);
@@ -1165,12 +1198,35 @@ static BOOL UITOOLS95_DrawFrameMenu(HDC dc, LPRECT r, UINT uFlags)
     switch(uFlags & 0xff)
     {
     case DFCS_MENUARROW:
+    case DFCS_MENUARROWRIGHT:
+    case DFCS_MENUARROWUP:
+    case DFCS_MENUARROWDOWN:
         i = 187*SmallDiam/750;
-        Points[2].x = myr.left + 468*SmallDiam/750;
-        Points[2].y = myr.top  + 352*SmallDiam/750+1;
-        Points[0].y = Points[2].y - i;
-        Points[1].y = Points[2].y + i;
-        Points[0].x = Points[1].x = Points[2].x - i;
+        /* the tip lies this far along the arrow's direction, its axis this far across it */
+        xc = 468*SmallDiam/750;
+        yc = 352*SmallDiam/750+1;
+        Points[0].x = Points[1].x = xc - i;
+        Points[0].y = yc - i;
+        Points[1].y = yc + i;
+        Points[2].x = xc;
+        Points[2].y = yc;
+        for (i = 0; i < 3; i++)
+        {
+            int along = Points[i].x, across = Points[i].y;
+
+            if ((uFlags & 0xff) == DFCS_MENUARROWRIGHT || (uFlags & 0xff) == DFCS_MENUARROWUP)
+                along = SmallDiam - 1 - along;
+            if ((uFlags & 0xff) == DFCS_MENUARROWUP || (uFlags & 0xff) == DFCS_MENUARROWDOWN)
+            {
+                Points[i].x = myr.left + across;
+                Points[i].y = myr.top + along;
+            }
+            else
+            {
+                Points[i].x = myr.left + along;
+                Points[i].y = myr.top + across;
+            }
+        }
         Polygon(dc, Points, 3);
         break;
 
@@ -1399,7 +1455,7 @@ BOOL WINAPI SubtractRect( LPRECT dest, const RECT *src1, const RECT *src2 )
     if (!dest) return FALSE;
     if (IsRectEmpty( src1 ))
     {
-        SetRectEmpty( dest );
+        *dest = *src1;
         return FALSE;
     }
     if (IntersectRect( &tmp, src1, src2 ))
@@ -1438,6 +1494,11 @@ INT WINAPI FillRect( HDC hdc, const RECT *rect, HBRUSH hbrush )
 
     if (hbrush <= (HBRUSH) (COLOR_MAX + 1)) hbrush = GetSysColorBrush( HandleToULong(hbrush) - 1 );
 
+    if (!GetObjectType( hdc ))
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return 0;
+    }
     prev_brush = SelectObject( hdc, hbrush );
     PatBlt( hdc, rect->left, rect->top,
               rect->right - rect->left, rect->bottom - rect->top, PATCOPY );
@@ -1489,6 +1550,8 @@ BOOL WINAPI DrawFocusRect( HDC hdc, const RECT* rc )
     INT oldDrawMode, oldBkMode;
     LOGBRUSH lb;
 
+    /* GetCurrentObject keeps the last error and fails for a metafile DC */
+    if (!GetCurrentObject(hdc, OBJ_BRUSH)) return FALSE;
     hOldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
     lb.lbStyle = BS_SOLID;
     lb.lbColor = 0;

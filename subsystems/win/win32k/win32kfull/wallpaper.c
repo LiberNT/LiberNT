@@ -7,6 +7,7 @@
 
 #include "userp.h"
 #include "gdi/gdip.h"
+#include <ndk/inbvfuncs.h>
 #include <ntstrsafe.h>
 
 /* How the wallpaper covers a monitor, from the WallpaperStyle and TileWallpaper values the shell writes */
@@ -27,6 +28,8 @@ typedef struct _W32K_WALLPAPER_SESSION
     LONG Height;
     W32K_WALLPAPER_FIT Fit;
     ULONG Sequence;
+    BOOLEAN BootScreen;
+    BOOLEAN Applied;
     UNICODE_STRING Watermark;
     WCHAR WatermarkBuffer[128];
 } W32K_WALLPAPER_SESSION, *PW32K_WALLPAPER_SESSION;
@@ -89,7 +92,7 @@ W32kAdoptWallpaperBitmap(
     Bitmap = W32kReferenceBitmap(Handle);
     if (Bitmap == NULL)
         return NULL;
-    Usable = !Bitmap->Dib.Present && Bitmap->SelectCount == 0 && Bitmap->Info.bmWidth > 0 &&
+    Usable = !Bitmap->Dib.Present && ReadAcquire(&Bitmap->Surface.Header.Selections) == 0 && Bitmap->Info.bmWidth > 0 &&
              Bitmap->Info.bmHeight > 0;
     if (Usable)
     {
@@ -148,42 +151,94 @@ W32kWallpaperChanged(
     PW32K_WALLPAPER_SESSION Wallpaper = W32kWallpaperOf();
     PW32K_DESKTOP Desktop;
     PW32K_WINDOW Window;
-    HBITMAP Bitmap;
-    LONG Width, Height;
+    HBITMAP Bitmap = NULL;
+    LONG Width = 0, Height = 0;
     ULONG Sequence;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
+    /* The boot screen stays on the desktop until the shell sets a wallpaper */
+    if (!Load && Wallpaper->BootScreen)
+        return;
     Sequence = ++Wallpaper->Sequence;
-    W32kDeleteWallpaper(Wallpaper);
-    Wallpaper->Fit = W32kWallpaperFitOf(Settings->Style, Settings->Tile);
+    Wallpaper->BootScreen = FALSE;
+    Wallpaper->Applied |= Load;
+    /* The old wallpaper stays until the next one is loaded: windows paint while the client loads it */
     if (Load && Settings->Path[0] != UNICODE_NULL)
     {
         Bitmap = W32kLoadWallpaperBitmap(Settings->Path, Flags);
         if (Bitmap != NULL)
             Bitmap = W32kAdoptWallpaperBitmap(Bitmap, &Width, &Height);
-        if (Bitmap != NULL)
+        if (Wallpaper->Sequence != Sequence)
         {
-            if (Wallpaper->Sequence != Sequence || Wallpaper->Bitmap != NULL)
-            {
+            if (Bitmap != NULL)
                 NtGdiDeleteObjectApp(Bitmap);
-            }
-            else
-            {
-                Wallpaper->Bitmap = Bitmap;
-                Wallpaper->Width = Width;
-                Wallpaper->Height = Height;
-            }
+            return;
         }
     }
-    if (Wallpaper->Sequence != Sequence)
-        return;
+    if (Load || Settings->Path[0] == UNICODE_NULL)
+    {
+        W32kDeleteWallpaper(Wallpaper);
+        Wallpaper->Bitmap = Bitmap;
+        Wallpaper->Width = Width;
+        Wallpaper->Height = Height;
+    }
+    ASSERT((Wallpaper->Bitmap != NULL) == (Wallpaper->Width > 0 && Wallpaper->Height > 0));
+    Wallpaper->Fit = W32kWallpaperFitOf(Settings->Style, Settings->Tile);
 
     Desktop = W32kGetInputDesktop();
     Window = (Desktop != NULL) ? W32kGetDesktopWindow(Desktop) : NULL;
     if (Window != NULL)
         W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_ERASE);
+    /* The children of the shell window cover it and show the wallpaper too */
+    Window = (Desktop != NULL && Desktop->Info != NULL) ? W32kValidateWindow(UlongToHandle(Desktop->Info->ShellWindow)) : NULL;
+    if (Window != NULL)
+        W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+VOID
+W32kKeepBootScreenWallpaper(VOID)
+{
+    PW32K_WALLPAPER_SESSION Wallpaper = W32kWallpaperOf();
+    ULONG Width = 0, Height = 0;
+    PW32K_BITMAP Bitmap = NULL;
+    HBITMAP Handle = NULL;
+    NTSTATUS Status = STATUS_NO_MEMORY;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(!Wallpaper->BootScreen);
+
+    if (Wallpaper->Applied)
+    {
+        InbvDiscardBootScreen();
+        return;
+    }
+    if (InbvQueryBootScreen(NULL, 0, &Width, &Height) != STATUS_BUFFER_TOO_SMALL)
+        return;
+    if (Width != 0 && Height != 0 && Width <= MAXLONG && Height <= MAXLONG)
+        Bitmap = W32kCreateBitmapObject((LONG)Width, (LONG)Height, 32, W32K_GDI_CREATE_PUBLIC, &Handle);
+    if (Bitmap != NULL)
+    {
+        Status = InbvQueryBootScreen(Bitmap->Surface.SurfObj.pvScan0, Bitmap->Surface.SurfObj.lDelta, &Width, &Height);
+        ASSERT(!NT_SUCCESS(Status) || (Width == (ULONG)Bitmap->Info.bmWidth && Height == (ULONG)Bitmap->Info.bmHeight));
+        W32kDereferenceGdiObject(Bitmap);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        InbvDiscardBootScreen();
+        if (Handle != NULL)
+            NtGdiDeleteObjectApp(Handle);
+        return;
+    }
+    W32kDeleteWallpaper(Wallpaper);
+    Wallpaper->Sequence++;
+    Wallpaper->Bitmap = Handle;
+    Wallpaper->Width = (LONG)Width;
+    Wallpaper->Height = (LONG)Height;
+    Wallpaper->Fit = W32kWallpaperFill;
+    Wallpaper->BootScreen = TRUE;
 }
 
 /* The rectangle the wallpaper covers inside Area, which is a monitor or, spanned, the virtual screen */
@@ -235,6 +290,7 @@ W32kTileWallpaper(
     _In_ HDC Dc,
     _In_ PW32K_BITMAP Bitmap,
     _In_ const RECT *Bounds,
+    _In_ POINT ScreenOffset,
     _In_ LONG Width,
     _In_ LONG Height)
 {
@@ -257,10 +313,10 @@ W32kTileWallpaper(
     {
         for (X = StartX; X < Bounds->right; X += Width)
         {
-            Target.left = X;
-            Target.top = Y;
-            Target.right = X + Width;
-            Target.bottom = Y + Height;
+            Target.left = X - ScreenOffset.x;
+            Target.top = Y - ScreenOffset.y;
+            Target.right = Target.left + Width;
+            Target.bottom = Target.top + Height;
             Result = W32kDrawBitmapOnSurface(Dc, Bitmap, &Target, &Source) && Result;
         }
     }
@@ -275,6 +331,8 @@ W32kPaintWatermarkLocked(
 {
     PW32K_WALLPAPER_SESSION Wallpaper = W32kWallpaperOf();
     RECT Bounds, Area, Work;
+    POINT ScreenOffset, Origin;
+    PW32K_DC Object;
     COLORREF Color;
     INT Mode;
 
@@ -285,10 +343,18 @@ W32kPaintWatermarkLocked(
     if (Wallpaper->Watermark.Length == 0)
         return;
     ASSERT(Wallpaper->Watermark.Buffer == Wallpaper->WatermarkBuffer);
-    if (!W32kGetDcSurfaceBounds(Dc, &Bounds))
+    if (!W32kGetDcSurfaceBounds(Dc, &Bounds, &ScreenOffset))
         return;
+    W32kOffsetRect(&Bounds, ScreenOffset.x, ScreenOffset.y);
     if (!W32kGetMonitorRectsLocked(&Bounds, MONITOR_DEFAULTTOPRIMARY, &Area, &Work))
         return;
+    Object = W32kLockDc(Dc);
+    if (Object == NULL)
+        return;
+    Origin.x = Object->Origin.x;
+    Origin.y = Object->Origin.y;
+    W32kUnlockDc(Object);
+    W32kOffsetRect(&Work, -(ScreenOffset.x + Origin.x), -(ScreenOffset.y + Origin.y));
     Mode = W32kKSetBkMode(Dc, TRANSPARENT);
     Color = W32kKSetTextColor(Dc, RGB(255, 255, 255));
     W32kKDrawText(Dc, Wallpaper->Watermark.Buffer, Wallpaper->Watermark.Length / sizeof(WCHAR), &Work,
@@ -297,36 +363,91 @@ W32kPaintWatermarkLocked(
     W32kKSetBkMode(Dc, Mode);
 }
 
-/* PaintDesktop: the wallpaper over the background PaintDesktop filled, aligned with the screen */
+/* The background color of the surface around the rectangle the wallpaper covers */
+static
+BOOL
+W32kFillAroundWallpaper(
+    _In_ HDC Dc,
+    _In_ const RECT *Bounds,
+    _In_ POINT ScreenOffset,
+    _In_ const RECT *Covered)
+{
+    RECT Parts[4];
+    RECT Inner;
+    PW32K_DC Object;
+    POINT Origin;
+    ULONG Index;
+    BOOL Result = TRUE;
+
+    ASSERT(Bounds->left < Bounds->right);
+    ASSERT(Bounds->top < Bounds->bottom);
+
+    Object = W32kLockDc(Dc);
+    if (Object == NULL)
+        return FALSE;
+    Origin.x = Object->Origin.x + ScreenOffset.x;
+    Origin.y = Object->Origin.y + ScreenOffset.y;
+    W32kUnlockDc(Object);
+
+    Inner.left = min(max(Covered->left, Bounds->left), Bounds->right);
+    Inner.top = min(max(Covered->top, Bounds->top), Bounds->bottom);
+    Inner.right = max(min(Covered->right, Bounds->right), Inner.left);
+    Inner.bottom = max(min(Covered->bottom, Bounds->bottom), Inner.top);
+    if (Inner.left == Inner.right)
+        Inner.bottom = Inner.top;
+    for (Index = 0; Index < RTL_NUMBER_OF(Parts); Index++)
+        Parts[Index] = *Bounds;
+    Parts[0].bottom = Inner.top;
+    Parts[1].top = Inner.bottom;
+    Parts[2].top = Parts[3].top = Inner.top;
+    Parts[2].bottom = Parts[3].bottom = Inner.bottom;
+    Parts[2].right = Inner.left;
+    Parts[3].left = Inner.right;
+    for (Index = 0; Index < RTL_NUMBER_OF(Parts); Index++)
+    {
+        if (Parts[Index].left >= Parts[Index].right || Parts[Index].top >= Parts[Index].bottom)
+            continue;
+        Parts[Index].left -= Origin.x;
+        Parts[Index].right -= Origin.x;
+        Parts[Index].top -= Origin.y;
+        Parts[Index].bottom -= Origin.y;
+        Result = W32kFillDcBackground(Dc, &Parts[Index], COLOR_BACKGROUND + 1) && Result;
+    }
+    return Result;
+}
+
+/* PaintDesktop: the wallpaper, aligned with the screen, and the background around it. The compositor may take the
+ * surface at any moment, so no pixel is painted with the background first */
 BOOL
 W32kPaintWallpaperLocked(
     _In_ HDC Dc)
 {
     PW32K_WALLPAPER_SESSION Wallpaper = W32kWallpaperOf();
     RECT Bounds, Area, Work, Target, Source;
-    PW32K_BITMAP Bitmap;
+    PW32K_BITMAP Bitmap = NULL;
+    POINT ScreenOffset;
     BOOL Result;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLocked());
 
-    if (Wallpaper->Bitmap == NULL)
-    {
-        W32kPaintWatermarkLocked(Dc);
+    if (!W32kGetDcSurfaceBounds(Dc, &Bounds, &ScreenOffset))
         return TRUE;
+    W32kOffsetRect(&Bounds, ScreenOffset.x, ScreenOffset.y);
+    if (Wallpaper->Bitmap != NULL)
+        Bitmap = W32kReferenceBitmap(Wallpaper->Bitmap);
+    if (Bitmap == NULL)
+    {
+        Result = W32kFillDcBackground(Dc, NULL, COLOR_BACKGROUND + 1);
+        W32kPaintWatermarkLocked(Dc);
+        return Result;
     }
     ASSERT(Wallpaper->Width > 0);
     ASSERT(Wallpaper->Height > 0);
-    /* FIXME: surface coordinates are taken as screen coordinates, which holds while windows draw on the screen */
-    if (!W32kGetDcSurfaceBounds(Dc, &Bounds))
-        return TRUE;
-    Bitmap = W32kReferenceBitmap(Wallpaper->Bitmap);
-    if (Bitmap == NULL)
-        return TRUE;
 
     if (Wallpaper->Fit == W32kWallpaperTile)
     {
-        Result = W32kTileWallpaper(Dc, Bitmap, &Bounds, Wallpaper->Width, Wallpaper->Height);
+        Result = W32kTileWallpaper(Dc, Bitmap, &Bounds, ScreenOffset, Wallpaper->Width, Wallpaper->Height);
     }
     else
     {
@@ -344,7 +465,9 @@ W32kPaintWallpaperLocked(
         Source.top = 0;
         Source.right = Wallpaper->Width;
         Source.bottom = Wallpaper->Height;
-        Result = W32kDrawBitmapOnSurface(Dc, Bitmap, &Target, &Source);
+        Result = W32kFillAroundWallpaper(Dc, &Bounds, ScreenOffset, &Target);
+        W32kOffsetRect(&Target, -ScreenOffset.x, -ScreenOffset.y);
+        Result = W32kDrawBitmapOnSurface(Dc, Bitmap, &Target, &Source) && Result;
     }
     W32kDereferenceGdiObject(Bitmap);
     W32kPaintWatermarkLocked(Dc);

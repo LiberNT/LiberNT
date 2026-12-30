@@ -13,6 +13,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(msctf);
 
 ////////////////////////////////////////////////////////////////////////////
 
+static BOOL find_user_input_method(_In_ LANGID langid, _Out_ CLSID *pclsid, _Out_ GUID *pguidProfile);
+
 class CInputProcessorProfiles
     : public ITfInputProcessorProfiles
     , public ITfSource
@@ -396,8 +398,26 @@ STDMETHODIMP CInputProcessorProfiles::RemoveLanguageProfile(
     _In_ LANGID langid,
     _In_ REFGUID guidProfile)
 {
-    FIXME("STUB:(%p)\n", this);
-    return E_NOTIMPL;
+    HKEY tipkey;
+    WCHAR buf[39], buf2[39], fullkey[168];
+
+    TRACE("(%p) %s %x %s\n", this, debugstr_guid(&rclsid), langid, debugstr_guid(&guidProfile));
+
+    if (cicIsNullPtr(&rclsid) || cicIsNullPtr(&guidProfile))
+        return E_INVALIDARG;
+
+    StringFromGUID2(rclsid, buf, _countof(buf));
+    StringCchPrintfW(fullkey, _countof(fullkey), L"%s\\%s", szwSystemTIPKey, buf);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, fullkey, 0, KEY_READ | KEY_WRITE, &tipkey) != ERROR_SUCCESS)
+        return E_FAIL;
+    RegCloseKey(tipkey);
+
+    StringFromGUID2(guidProfile, buf2, _countof(buf2));
+    StringCchPrintfW(fullkey, _countof(fullkey), L"%s\\%s\\%s\\0x%08x\\%s", szwSystemTIPKey, buf,
+                     L"LanguageProfile", langid, buf2);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, fullkey);
+    RegDeleteTreeW(HKEY_CURRENT_USER, fullkey);
+    return S_OK;
 }
 
 STDMETHODIMP CInputProcessorProfiles::EnumInputProcessorInfo(_Out_ IEnumGUID **ppEnum)
@@ -440,6 +460,7 @@ STDMETHODIMP CInputProcessorProfiles::GetDefaultLanguageProfile(
     }
     CLSIDFromString(buf, pclsid);
 
+    count = sizeof(buf);
     error = RegQueryValueExW(hKey, L"Profile", 0, NULL, (PBYTE)buf, &count);
     if (error == ERROR_SUCCESS)
         CLSIDFromString(buf, pguidProfile);
@@ -635,7 +656,26 @@ STDMETHODIMP CInputProcessorProfiles::ChangeCurrentLanguage(_In_ LANGID langid)
     }
 
     if (m_currentLanguage == langid)
+    {
+        if (TlsGetValue(g_dwTLSIndex) != NULL)
+        {
+            CLSID desiredClsid;
+            GUID desiredProfile;
+            BOOL hasActive = get_active_textservice_by_category(GUID_TFCAT_TIP_KEYBOARD, &active) != FALSE;
+            BOOL hasDesired = find_user_input_method(langid, &desiredClsid, &desiredProfile);
+
+            if (hasActive != hasDesired ||
+                (hasActive && hasDesired &&
+                 (active.clsid != desiredClsid || active.guidProfile != desiredProfile)))
+            {
+                if (hasActive)
+                    deactivate_textservice_by_category(GUID_TFCAT_TIP_KEYBOARD);
+                if (hasDesired)
+                    activate_default_textservice(langid);
+            }
+        }
         return S_OK;
+    }
 
     m_currentLanguage = langid;
     if (get_active_textservice_by_category(GUID_TFCAT_TIP_KEYBOARD, &active) && active.langid != langid)
@@ -760,7 +800,10 @@ get_language_profile_enabled(
 
     error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, fullkey, 0, KEY_READ, &key);
     if (error != ERROR_SUCCESS)
-        return E_FAIL;
+    {
+        *pfEnable = TRUE;
+        return S_OK;
+    }
     count = sizeof(dwEnable);
     error = RegQueryValueExW(key, L"Enable", 0, NULL, (LPBYTE)&dwEnable, &count);
     RegCloseKey(key);
@@ -814,8 +857,32 @@ STDMETHODIMP CInputProcessorProfiles::SubstituteKeyboardLayout(
     _In_ REFGUID guidProfile,
     _In_ HKL hKL)
 {
-    FIXME("STUB:(%p)\n", this);
-    return E_NOTIMPL;
+    HKEY hTipKey, hKey;
+    WCHAR szClsid[39], szProfile[39], szSubKey[168], szText[32];
+    LSTATUS error;
+
+    TRACE("(%p) %s %x %s %p\n", this, debugstr_guid(&rclsid), langid, debugstr_guid(&guidProfile), hKL);
+
+    if (cicIsNullPtr(&rclsid) || cicIsNullPtr(&guidProfile))
+        return E_INVALIDARG;
+
+    StringFromGUID2(rclsid, szClsid, _countof(szClsid));
+    StringCchPrintfW(szSubKey, _countof(szSubKey), L"%s\\%s", szwSystemTIPKey, szClsid);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szSubKey, 0, KEY_READ | KEY_WRITE, &hTipKey) != ERROR_SUCCESS)
+        return E_FAIL;
+
+    StringFromGUID2(guidProfile, szProfile, _countof(szProfile));
+    StringCchPrintfW(szSubKey, _countof(szSubKey), L"LanguageProfile\\0x%08x\\%s", langid, szProfile);
+    error = RegCreateKeyExW(hTipKey, szSubKey, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &hKey, NULL);
+    RegCloseKey(hTipKey);
+    if (error != ERROR_SUCCESS)
+        return E_FAIL;
+
+    StringCchPrintfW(szText, _countof(szText), L"0x%08x", HandleToUlong(hKL));
+    error = RegSetValueExW(hKey, L"SubstituteLayout", 0, REG_SZ, (const BYTE *)szText,
+                           (DWORD)((wcslen(szText) + 1) * sizeof(WCHAR)));
+    RegCloseKey(hKey);
+    return (error == ERROR_SUCCESS) ? S_OK : E_FAIL;
 }
 
 static void
@@ -1736,29 +1803,161 @@ parse_input_method(_In_ LPCWSTR psz, _Out_ LANGID *plangid, _Out_ CLSID *pclsid,
     return TRUE;
 }
 
+struct USER_TIP_ENTRY
+{
+    CLSID clsid;
+    GUID guidProfile;
+    DWORD order;
+};
+
+static BOOL
+find_tip_in_list(
+    _In_reads_(cTips) const USER_TIP_ENTRY *pTips,
+    _In_ UINT cTips,
+    _In_ REFCLSID clsid,
+    _In_ REFGUID guidProfile)
+{
+    assert(pTips != NULL);
+    for (UINT i = 0; i < cTips; ++i)
+    {
+        if (IsEqualCLSID(pTips[i].clsid, clsid) && IsEqualGUID(pTips[i].guidProfile, guidProfile))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL
+find_default_assembly_tip(
+    _In_ LANGID langid,
+    _In_reads_(cTips) const USER_TIP_ENTRY *pTips,
+    _In_ UINT cTips,
+    _Out_ CLSID *pclsid,
+    _Out_ GUID *pguidProfile)
+{
+    WCHAR szCatid[39], szGuid[39], szKey[168];
+    DWORD cb, dwType;
+    CLSID clsid;
+    GUID guidProfile;
+    HKEY hKey;
+    BOOL bFound = FALSE;
+
+    StringFromGUID2(GUID_TFCAT_TIP_KEYBOARD, szCatid, _countof(szCatid));
+    StringCchPrintfW(szKey, _countof(szKey), L"%s\\Assemblies\\0x%08x\\%s", szwSystemCTFKey, langid, szCatid);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, szKey, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+        return FALSE;
+
+    cb = sizeof(szGuid);
+    ZeroMemory(szGuid, sizeof(szGuid));
+    if (RegQueryValueExW(hKey, L"Default", NULL, &dwType, (LPBYTE)szGuid, &cb) == ERROR_SUCCESS &&
+        dwType == REG_SZ && SUCCEEDED(CLSIDFromString(szGuid, &clsid)))
+    {
+        cb = sizeof(szGuid);
+        ZeroMemory(szGuid, sizeof(szGuid));
+        if (RegQueryValueExW(hKey, L"Profile", NULL, &dwType, (LPBYTE)szGuid, &cb) == ERROR_SUCCESS &&
+            dwType == REG_SZ && SUCCEEDED(CLSIDFromString(szGuid, &guidProfile)) &&
+            find_tip_in_list(pTips, cTips, clsid, guidProfile))
+        {
+            *pclsid = clsid;
+            *pguidProfile = guidProfile;
+            bFound = TRUE;
+        }
+    }
+    RegCloseKey(hKey);
+    return bFound;
+}
+
+static BOOL
+find_sorted_tip(
+    _In_ LANGID langid,
+    _In_reads_(cTips) const USER_TIP_ENTRY *pTips,
+    _In_ UINT cTips,
+    _Out_ CLSID *pclsid,
+    _Out_ GUID *pguidProfile)
+{
+    WCHAR szCatid[39], szGuid[39], szName[16], szKey[168];
+    HKEY hKey, hItem;
+    BOOL bFound = FALSE;
+
+    StringFromGUID2(GUID_TFCAT_TIP_KEYBOARD, szCatid, _countof(szCatid));
+    StringCchPrintfW(szKey, _countof(szKey), L"%s\\SortOrder\\AssemblyItem\\0x%08x\\%s",
+                     szwSystemCTFKey, langid, szCatid);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, szKey, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+        return FALSE;
+
+    for (UINT i = 0; !bFound && i < 64; ++i)
+    {
+        DWORD cb, dwType;
+        CLSID clsid;
+        GUID guidProfile;
+
+        StringCchPrintfW(szName, _countof(szName), L"%08u", i);
+        if (RegOpenKeyExW(hKey, szName, 0, KEY_READ, &hItem) != ERROR_SUCCESS)
+            break;
+        cb = sizeof(szGuid);
+        ZeroMemory(szGuid, sizeof(szGuid));
+        if (RegQueryValueExW(hItem, L"CLSID", NULL, &dwType, (LPBYTE)szGuid, &cb) == ERROR_SUCCESS &&
+            dwType == REG_SZ && SUCCEEDED(CLSIDFromString(szGuid, &clsid)))
+        {
+            cb = sizeof(szGuid);
+            ZeroMemory(szGuid, sizeof(szGuid));
+            if (RegQueryValueExW(hItem, L"Profile", NULL, &dwType, (LPBYTE)szGuid, &cb) == ERROR_SUCCESS &&
+                dwType == REG_SZ && SUCCEEDED(CLSIDFromString(szGuid, &guidProfile)) &&
+                find_tip_in_list(pTips, cTips, clsid, guidProfile))
+            {
+                *pclsid = clsid;
+                *pguidProfile = guidProfile;
+                bFound = TRUE;
+            }
+        }
+        RegCloseKey(hItem);
+    }
+    RegCloseKey(hKey);
+    return bFound;
+}
+
 static BOOL
 find_user_input_method(_In_ LANGID langid, _Out_ CLSID *pclsid, _Out_ GUID *pguidProfile)
 {
+    USER_TIP_ENTRY aTips[64];
+    UINT cTips = 0, iBest = 0;
     HKEY hUserProfile;
     WCHAR name[MAX_PATH], prefix[6];
-    DWORD cb;
+    DWORD cb, dwType;
     LANGID found;
+
+    assert(pclsid != NULL);
+    assert(pguidProfile != NULL);
 
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile", 0, KEY_READ,
                       &hUserProfile) != ERROR_SUCCESS)
         return FALSE;
 
+    StringCchPrintfW(prefix, _countof(prefix), L"%04X:", langid);
+
     cb = sizeof(name);
-    if (RegQueryValueExW(hUserProfile, L"InputMethodOverride", NULL, NULL, (LPBYTE)name, &cb) == ERROR_SUCCESS &&
-        parse_input_method(name, &found, pclsid, pguidProfile) && found == langid)
+    ZeroMemory(name, sizeof(name));
+    if (RegQueryValueExW(hUserProfile, L"InputMethodOverride", NULL, &dwType, (LPBYTE)name, &cb) == ERROR_SUCCESS &&
+        dwType == REG_SZ)
     {
-        RegCloseKey(hUserProfile);
-        return TRUE;
+        name[_countof(name) - 1] = UNICODE_NULL;
+        if (parse_input_method(name, &found, pclsid, pguidProfile))
+        {
+            BOOL fOverrideEnabled = FALSE;
+            if (found == langid &&
+                SUCCEEDED(get_language_profile_enabled(*pclsid, langid, *pguidProfile, &fOverrideEnabled)) &&
+                fOverrideEnabled)
+            {
+                RegCloseKey(hUserProfile);
+                return TRUE;
+            }
+        }
+        else if (!_wcsnicmp(name, prefix, 5))
+        {
+            RegCloseKey(hUserProfile);
+            return FALSE;
+        }
     }
 
-    StringCchPrintfW(prefix, _countof(prefix), L"%04X:", langid);
-    DWORD bestOrder = MAXDWORD;
-    BOOL bestIsTip = FALSE;
     WCHAR subkey[LOCALE_NAME_MAX_LENGTH + 1];
     for (DWORD index = 0;; ++index)
     {
@@ -1768,23 +1967,49 @@ find_user_input_method(_In_ LANGID langid, _Out_ CLSID *pclsid, _Out_ GUID *pgui
             break;
         if (RegOpenKeyExW(hUserProfile, subkey, 0, KEY_QUERY_VALUE, &hLang) != ERROR_SUCCESS)
             continue;
-        for (DWORD value = 0;; ++value)
+        for (DWORD value = 0; cTips < _countof(aTips); ++value)
         {
-            DWORD cchName = _countof(name), type, order, cbOrder = sizeof(order);
+            DWORD cchName = _countof(name), type, order = 0, cbOrder = sizeof(order);
+            CLSID itemClsid;
+            GUID itemProfile;
+            BOOL fItemEnabled = FALSE;
             LSTATUS error = RegEnumValueW(hLang, value, name, &cchName, NULL, &type, (LPBYTE)&order, &cbOrder);
             if (error == ERROR_MORE_DATA)
                 continue;
             if (error != ERROR_SUCCESS)
                 break;
-            if (type != REG_DWORD || _wcsnicmp(name, prefix, 5) || order >= bestOrder)
+            if (type != REG_DWORD || _wcsnicmp(name, prefix, 5))
                 continue;
-            bestOrder = order;
-            bestIsTip = parse_input_method(name, &found, pclsid, pguidProfile);
+            if (!parse_input_method(name, &found, &itemClsid, &itemProfile) || found != langid)
+                continue;
+            if (FAILED(get_language_profile_enabled(itemClsid, langid, itemProfile, &fItemEnabled)) || !fItemEnabled)
+                continue;
+            aTips[cTips].clsid = itemClsid;
+            aTips[cTips].guidProfile = itemProfile;
+            aTips[cTips].order = order;
+            ++cTips;
         }
         RegCloseKey(hLang);
     }
     RegCloseKey(hUserProfile);
-    return bestIsTip;
+
+    if (cTips == 0)
+        return FALSE;
+
+    if (find_default_assembly_tip(langid, aTips, cTips, pclsid, pguidProfile))
+        return TRUE;
+
+    if (find_sorted_tip(langid, aTips, cTips, pclsid, pguidProfile))
+        return TRUE;
+
+    for (UINT i = 1; i < cTips; ++i)
+    {
+        if (aTips[i].order < aTips[iBest].order)
+            iBest = i;
+    }
+    *pclsid = aTips[iBest].clsid;
+    *pguidProfile = aTips[iBest].guidProfile;
+    return TRUE;
 }
 
 static BOOL

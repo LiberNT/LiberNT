@@ -26,10 +26,10 @@ set_wine_module(opengl32)
 target_compile_definitions(opengl32 PRIVATE __WINESRC__)
 include_directories(BEFORE
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include)
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/include)
 
 set_module_type(opengl32 win32dll)
 target_link_libraries(opengl32 wine)
 add_importlibs(opengl32 user32 gdi32 advapi32 msvcrt kernel32 ntdll)
 add_delay_importlibs(opengl32 glu32)
-add_cd_file(TARGET opengl32 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET opengl32 DESTINATION libernt/system32 FOR all)

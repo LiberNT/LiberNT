@@ -297,8 +297,10 @@ BOOL
 APIENTRY
 NtUserEnableWindowShellWindowManagementBehavior(
     _In_ HWND Handle,
-    _In_ BOOL Enable)
+    _In_ BOOL Enable,
+    _In_opt_ PVOID Reserved)
 {
+    UNREFERENCED_PARAMETER(Reserved);
     /* TODO: let the shell arrange windows marked so */
     return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_SHELL_MANAGEMENT, Enable, FALSE);
 }
@@ -315,11 +317,10 @@ NtUserMarkWindowForRawMouse(
 BOOL
 APIENTRY
 NtUserDeferWindowDpiChanges(
-    _In_ HWND Handle,
-    _In_ BOOL Defer)
+    _In_ HWND Handle)
 {
     /* TODO: queue the DPI changes of a window that defers them until it restores them */
-    return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_DPI_CHANGES_DEFERRED, Defer, FALSE);
+    return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_DPI_CHANGES_DEFERRED, TRUE, FALSE);
 }
 
 BOOL

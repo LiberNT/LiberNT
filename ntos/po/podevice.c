@@ -421,9 +421,21 @@ PoRequestPowerIrp(
     }
     else
     {
+        Stack->Parameters.Power.SystemContext = 0;
         Stack->Parameters.Power.Type = DevicePowerState;
         Stack->Parameters.Power.State = PowerState;
         Stack->Parameters.Power.ShutdownType = PowerActionNone;
+        if (PowerState.DeviceState >= PowerDeviceD1 && PowerState.DeviceState <= PowerDeviceD3)
+        {
+            KeAcquireSpinLock(&PopDopeGlobalLock, &OldIrql);
+            if (PopAction.IrpMinor != 0 && PopAction.SystemState != PowerSystemWorking)
+            {
+                ASSERT(PopAction.IrpMinor == IRP_MN_QUERY_POWER || PopAction.IrpMinor == IRP_MN_SET_POWER);
+                ASSERT(PopAction.Action != PowerActionNone);
+                Stack->Parameters.Power.ShutdownType = PopAction.Action;
+            }
+            KeReleaseSpinLock(&PopDopeGlobalLock, OldIrql);
+        }
     }
 
     if (IrpOut != NULL) *IrpOut = Irp;
@@ -594,8 +606,8 @@ PoSetSystemState(
     _In_ EXECUTION_STATE Flags)
 {
     /* An asking that nobody holds on to counts once and is forgotten */
-    if (Flags & ES_DISPLAY_REQUIRED)
-        PopNoteDisplayActivity();
+    if (Flags & (ES_DISPLAY_REQUIRED | ES_USER_PRESENT))
+        PopNoteDisplayActivity(Flags);
 
     /* TODO: no system idle timer exists for ES_SYSTEM_REQUIRED to put back */
 }
@@ -661,23 +673,38 @@ PoNotifyVSyncChange(
     PopVSyncState = State;
 }
 
+/* FALSE when no window manager of the session took the event */
 static
-VOID
-NTAPI
-PopNotifySystemTimeWorker(
-    _In_ PVOID Context)
+BOOLEAN
+PopTellSession(
+    _In_ ULONG SessionId,
+    _In_ ULONG Event,
+    _In_ ULONG_PTR Code,
+    _In_ ULONG_PTR Argument)
 {
     W32_POWER_EVENT_CALLOUT Parameters;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.Header.Flags = W32_CALLOUT_FOR_SESSION;
+    Parameters.Header.SessionId = &SessionId;
+    Parameters.Event = Event;
+    Parameters.Code = Code;
+    Parameters.Argument = Argument;
+    return NT_SUCCESS(PsInvokeWin32Callout(W32CalloutPowerEvent, &Parameters)) && Parameters.Taken;
+}
+
+VOID
+PopTellSessions(
+    _In_ ULONG Event,
+    _In_ ULONG_PTR Code,
+    _In_ ULONG_PTR Argument)
+{
     KAPC_STATE ApcState;
     PVOID Session;
-    ULONG SessionId;
 
-    UNREFERENCED_PARAMETER(Context);
-
-    InterlockedExchange(&PopSystemTimeChangeQueued, FALSE);
-
-    if (SetSystemTimeCallback != NULL)
-        ExNotifyCallback(SetSystemTimeCallback, NULL, NULL);
+    PAGED_CODE();
 
     if (!PsWin32CalloutsEstablished())
         return;
@@ -685,16 +712,39 @@ PopNotifySystemTimeWorker(
     {
         if (!NT_SUCCESS(MmAttachSession(Session, &ApcState)))
             continue;
-        SessionId = MmGetSessionIdEx(PsGetCurrentProcess());
-        RtlZeroMemory(&Parameters, sizeof(Parameters));
-        Parameters.Header.Flags = W32_CALLOUT_FOR_SESSION;
-        Parameters.Header.SessionId = &SessionId;
-        Parameters.Event = W32_POWER_EVENT_TIME_CHANGE;
-        Parameters.Code = 0;
-        Parameters.Argument = W32_POWER_EVENT_TIME_CHANGE_ARGUMENT;
-        (VOID)PsInvokeWin32Callout(W32CalloutPowerEvent, &Parameters);
+        (VOID)PopTellSession(MmGetSessionIdEx(PsGetCurrentProcess()), Event, Code, Argument);
         MmDetachSession(Session, &ApcState);
     }
+}
+
+BOOLEAN
+PopTellConsoleSession(
+    _In_ ULONG Event,
+    _In_ ULONG_PTR Code,
+    _In_ ULONG_PTR Argument)
+{
+    ULONG ConsoleId = RtlGetActiveConsoleId();
+
+    PAGED_CODE();
+
+    return PsWin32CalloutsEstablished() && ConsoleId != MAXULONG &&
+           PopTellSession(ConsoleId, Event, Code, Argument);
+}
+
+static
+VOID
+NTAPI
+PopNotifySystemTimeWorker(
+    _In_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+
+    InterlockedExchange(&PopSystemTimeChangeQueued, FALSE);
+
+    if (SetSystemTimeCallback != NULL)
+        ExNotifyCallback(SetSystemTimeCallback, NULL, NULL);
+
+    PopTellSessions(W32_POWER_EVENT, 0, W32_POWER_EVENT_SYSTEM_TIME);
 }
 
 VOID
@@ -794,4 +844,45 @@ PoSetSystemWakeDevice(
 {
     ASSERT(DeviceObject != NULL);
     InterlockedExchangePointer((PVOID volatile *)&PopWakeDevice, DeviceObject);
+}
+
+#define POP_DIRECTED_DRIPS_VALID_FLAGS 0x0000003F
+
+NTSTATUS
+NTAPI
+PoDirectedDripsSetDeviceFlags(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ ULONG Flags)
+{
+    PDEVICE_NODE DeviceNode;
+
+    if (DeviceObject == NULL || (Flags & ~POP_DIRECTED_DRIPS_VALID_FLAGS))
+        return STATUS_INVALID_PARAMETER;
+
+    DeviceNode = IoGetDevObjExtension(DeviceObject)->DeviceNode;
+    if (DeviceNode == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    /* TODO: the flags are kept; no directed runtime idle transition reads them */
+    InterlockedOr((volatile LONG *)&DeviceNode->DirectedDripsState.Flags, (LONG)Flags);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+PoDirectedDripsClearDeviceFlags(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ ULONG Flags)
+{
+    PDEVICE_NODE DeviceNode;
+
+    if (DeviceObject == NULL || (Flags & ~POP_DIRECTED_DRIPS_VALID_FLAGS))
+        return STATUS_INVALID_PARAMETER;
+
+    DeviceNode = IoGetDevObjExtension(DeviceObject)->DeviceNode;
+    if (DeviceNode == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    InterlockedAnd((volatile LONG *)&DeviceNode->DirectedDripsState.Flags, ~(LONG)Flags);
+    return STATUS_SUCCESS;
 }

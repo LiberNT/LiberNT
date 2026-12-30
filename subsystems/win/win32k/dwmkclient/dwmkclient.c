@@ -115,3 +115,20 @@ DwmKmChrome(
 {
     return DwmKmCall(W32kDwmChrome, Param);
 }
+
+LONG
+NTAPI
+DwmKmCloak(
+    _In_ HWND Window,
+    _In_ BOOL Cloak)
+{
+    return DwmKmCall(Cloak ? W32kDwmCloak : W32kDwmUncloak, (ULONG_PTR)Window);
+}
+
+BOOL
+NTAPI
+DwmKmIsCloaked(
+    _In_ HWND Window)
+{
+    return DwmKmCall(W32kDwmIsCloaked, (ULONG_PTR)Window) > 0;
+}

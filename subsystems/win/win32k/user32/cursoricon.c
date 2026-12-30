@@ -24,6 +24,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
 #include <png.h>
 #include <stdlib.h>
 
@@ -147,49 +148,30 @@ int bitmap_info_size( const BITMAPINFO * info, WORD coloruse )
  * Returns whether a DIB can be converted to a monochrome DDB.
  *
  * A DIB can be converted if its color table contains only black and
- * white. Black must be the first color in the color table.
- *
- * Note : If the first color in the color table is white followed by
- *        black, we can't convert it to a monochrome DDB with
- *        SetDIBits, because black and white would be inverted.
+ * white, in any order.
  */
 static BOOL is_dib_monochrome( const BITMAPINFO* info )
 {
+    COLORREF first, second;
+
     if (info->bmiHeader.biSize == sizeof(BITMAPCOREHEADER))
     {
         const RGBTRIPLE *rgb = ((const BITMAPCOREINFO*)info)->bmciColors;
 
         if (((const BITMAPCOREINFO*)info)->bmciHeader.bcBitCount != 1) return FALSE;
-
-        /* Check if the first color is black */
-        if ((rgb->rgbtRed == 0) && (rgb->rgbtGreen == 0) && (rgb->rgbtBlue == 0))
-        {
-            rgb++;
-
-            /* Check if the second color is white */
-            return ((rgb->rgbtRed == 0xff) && (rgb->rgbtGreen == 0xff)
-                 && (rgb->rgbtBlue == 0xff));
-        }
-        else return FALSE;
+        first = RGB( rgb[0].rgbtRed, rgb[0].rgbtGreen, rgb[0].rgbtBlue );
+        second = RGB( rgb[1].rgbtRed, rgb[1].rgbtGreen, rgb[1].rgbtBlue );
     }
     else  /* assume BITMAPINFOHEADER */
     {
-        const RGBQUAD *rgb = info->bmiColors;
+        const RGBQUAD *rgb = (const RGBQUAD *)((const BYTE *)info + info->bmiHeader.biSize);
 
         if (info->bmiHeader.biBitCount != 1) return FALSE;
-
-        /* Check if the first color is black */
-        if ((rgb->rgbRed == 0) && (rgb->rgbGreen == 0) &&
-            (rgb->rgbBlue == 0) && (rgb->rgbReserved == 0))
-        {
-            rgb++;
-
-            /* Check if the second color is white */
-            return ((rgb->rgbRed == 0xff) && (rgb->rgbGreen == 0xff)
-                 && (rgb->rgbBlue == 0xff) && (rgb->rgbReserved == 0));
-        }
-        else return FALSE;
+        first = RGB( rgb[0].rgbRed, rgb[0].rgbGreen, rgb[0].rgbBlue );
+        second = RGB( rgb[1].rgbRed, rgb[1].rgbGreen, rgb[1].rgbBlue );
     }
+    return (first == RGB( 0, 0, 0 ) && second == RGB( 0xff, 0xff, 0xff )) ||
+           (first == RGB( 0xff, 0xff, 0xff ) && second == RGB( 0, 0, 0 ));
 }
 
 /***********************************************************************
@@ -431,201 +413,68 @@ static BITMAPINFO *load_png(const char *png_data, DWORD *size)
 }
 
 
-/*
- *  The following macro functions account for the irregularities of
- *   accessing cursor and icon resources in files and resource entries.
- */
-typedef BOOL (*fnGetCIEntry)( LPCVOID dir, DWORD size, int n,
-                              int *width, int *height, int *bits );
-
-/**********************************************************************
- *	    CURSORICON_FindBestIcon
- *
- * Find the icon closest to the requested size and bit depth.
- */
-static int CURSORICON_FindBestIcon( LPCVOID dir, DWORD size, fnGetCIEntry get_entry,
-                                    int width, int height, int depth, UINT loadflags )
+/* Upscaling costs twice as much as downscaling */
+static LONGLONG get_size_penalty( int size, int desired )
 {
-    int i, cx, cy, bits, bestEntry = -1;
-    UINT iTotalDiff, iXDiff=0, iYDiff=0, iColorDiff;
-    UINT iTempXDiff, iTempYDiff, iTempColorDiff;
+    LONGLONG delta = (LONGLONG)size - desired;
 
-    /* Find Best Fit */
-    iTotalDiff = 0xFFFFFFFF;
-    iColorDiff = 0xFFFFFFFF;
+    return delta < 0 ? -2 * delta : delta;
+}
 
-    if (loadflags & LR_DEFAULTSIZE)
+/* Size and depth are weighed together; for a cursor only the width counts */
+static LONGLONG get_entry_penalty( int cx, int cy, int bits, int width, int height, int depth, BOOL is_icon )
+{
+    LONGLONG penalty = get_size_penalty( cx ? cx : 256, width );
+
+    if (is_icon) penalty += get_size_penalty( cy ? cy : 256, height );
+    return penalty + 2 * abs( bits - depth );
+}
+
+static void get_wanted_size( int *width, int *height, UINT flags, BOOL is_icon )
+{
+    if (!*width) *width = flags & LR_DEFAULTSIZE ? GetSystemMetrics( is_icon ? SM_CXICON : SM_CXCURSOR ) : 256;
+    if (!*height) *height = flags & LR_DEFAULTSIZE ? GetSystemMetrics( is_icon ? SM_CYICON : SM_CYCURSOR ) : 256;
+}
+
+static int get_resource_depth( const CURSORICONDIRENTRY *entry, BOOL is_icon )
+{
+    int colors = is_icon ? entry->ResInfo.icon.bColorCount : 0;
+
+    if (entry->wBitCount) return entry->wBitCount;
+    if (!colors) return 8;
+    if (colors >= 16) return 4;
+    if (colors >= 8) return 3;
+    if (colors >= 4) return 2;
+    return 1;
+}
+
+static const CURSORICONDIRENTRY *find_best_resource( const CURSORICONDIR *dir, DWORD size, int width, int height,
+                                                     int depth, UINT flags, BOOL is_icon )
+{
+    const CURSORICONDIRENTRY *best = NULL;
+    LONGLONG best_penalty = 0;
+    int i, best_bits = 0;
+
+    get_wanted_size( &width, &height, flags, is_icon );
+    for (i = 0; i < dir->idCount; i++)
     {
-        if (!width) width = GetSystemMetrics( SM_CXICON );
-        if (!height) height = GetSystemMetrics( SM_CYICON );
-    }
-    else if (!width && !height)
-    {
-        /* use the size of the first entry */
-        if (!get_entry( dir, size, 0, &width, &height, &bits )) return -1;
-        iTotalDiff = 0;
-    }
+        const CURSORICONDIRENTRY *entry = &dir->idEntries[i];
+        LONGLONG penalty;
+        int cx, cy, bits;
 
-    for ( i = 0; iTotalDiff && get_entry( dir, size, i, &cx, &cy, &bits ); i++ )
-    {
-        iTempXDiff = abs(width - cx);
-        iTempYDiff = abs(height - cy);
-
-        if(iTotalDiff > (iTempXDiff + iTempYDiff))
+        if ((const char *)(entry + 1) - (const char *)dir > size) break;
+        cx = is_icon ? entry->ResInfo.icon.bWidth : entry->ResInfo.cursor.wWidth;
+        cy = is_icon ? entry->ResInfo.icon.bHeight : 0;
+        bits = get_resource_depth( entry, is_icon );
+        penalty = get_entry_penalty( cx, cy, bits, width, height, depth, is_icon );
+        if (!best || penalty < best_penalty || (penalty == best_penalty && bits > best_bits))
         {
-            iXDiff = iTempXDiff;
-            iYDiff = iTempYDiff;
-            iTotalDiff = iXDiff + iYDiff;
+            best = entry;
+            best_penalty = penalty;
+            best_bits = bits;
         }
     }
-
-    /* Find Best Colors for Best Fit */
-    for ( i = 0; get_entry( dir, size, i, &cx, &cy, &bits ); i++ )
-    {
-        TRACE("entry %d: %d x %d, %d bpp\n", i, cx, cy, bits);
-
-        if(abs(width - cx) == iXDiff && abs(height - cy) == iYDiff)
-        {
-            iTempColorDiff = abs(depth - bits);
-            if(iColorDiff > iTempColorDiff)
-            {
-                bestEntry = i;
-                iColorDiff = iTempColorDiff;
-            }
-        }
-    }
-
-    return bestEntry;
-}
-
-static BOOL CURSORICON_GetResIconEntry( LPCVOID dir, DWORD size, int n,
-                                        int *width, int *height, int *bits )
-{
-    const CURSORICONDIR *resdir = dir;
-    const ICONRESDIR *icon;
-
-    if ( resdir->idCount <= n )
-        return FALSE;
-    if ((const char *)&resdir->idEntries[n + 1] - (const char *)dir > size)
-        return FALSE;
-    icon = &resdir->idEntries[n].ResInfo.icon;
-    *width = icon->bWidth;
-    *height = icon->bHeight;
-    *bits = resdir->idEntries[n].wBitCount;
-    if (!*width && !*height) *width = *height = 256;
-    return TRUE;
-}
-
-/**********************************************************************
- *	    CURSORICON_FindBestCursor
- *
- * Find the cursor closest to the requested size.
- *
- * FIXME: parameter 'color' ignored.
- */
-static int CURSORICON_FindBestCursor( LPCVOID dir, DWORD size, fnGetCIEntry get_entry,
-                                      int width, int height, int depth, UINT loadflags )
-{
-    int i, maxwidth, maxheight, maxbits, cx, cy, bits, bestEntry = -1;
-
-    if (loadflags & LR_DEFAULTSIZE)
-    {
-        if (!width) width = GetSystemMetrics( SM_CXCURSOR );
-        if (!height) height = GetSystemMetrics( SM_CYCURSOR );
-    }
-    else if (!width && !height)
-    {
-        /* use the first entry */
-        if (!get_entry( dir, size, 0, &width, &height, &bits )) return -1;
-        return 0;
-    }
-
-    /* First find the largest one smaller than or equal to the requested size*/
-
-    maxwidth = maxheight = maxbits = 0;
-    for ( i = 0; get_entry( dir, size, i, &cx, &cy, &bits ); i++ )
-    {
-        if (cx > width || cy > height) continue;
-        if (cx < maxwidth || cy < maxheight) continue;
-        if (cx == maxwidth && cy == maxheight)
-        {
-            if (loadflags & LR_MONOCHROME)
-            {
-                if (maxbits && bits >= maxbits) continue;
-            }
-            else if (bits <= maxbits) continue;
-        }
-        bestEntry = i;
-        maxwidth  = cx;
-        maxheight = cy;
-        maxbits = bits;
-    }
-    if (bestEntry != -1) return bestEntry;
-
-    /* Now find the smallest one larger than the requested size */
-
-    maxwidth = maxheight = 255;
-    for ( i = 0; get_entry( dir, size, i, &cx, &cy, &bits ); i++ )
-    {
-        if (cx > maxwidth || cy > maxheight) continue;
-        if (cx == maxwidth && cy == maxheight)
-        {
-            if (loadflags & LR_MONOCHROME)
-            {
-                if (maxbits && bits >= maxbits) continue;
-            }
-            else if (bits <= maxbits) continue;
-        }
-        bestEntry = i;
-        maxwidth  = cx;
-        maxheight = cy;
-        maxbits = bits;
-    }
-    if (bestEntry == -1) bestEntry = 0;
-
-    return bestEntry;
-}
-
-static BOOL CURSORICON_GetResCursorEntry( LPCVOID dir, DWORD size, int n,
-                                          int *width, int *height, int *bits )
-{
-    const CURSORICONDIR *resdir = dir;
-    const CURSORDIR *cursor;
-
-    if ( resdir->idCount <= n )
-        return FALSE;
-    if ((const char *)&resdir->idEntries[n + 1] - (const char *)dir > size)
-        return FALSE;
-    cursor = &resdir->idEntries[n].ResInfo.cursor;
-    *width = cursor->wWidth;
-    *height = cursor->wHeight;
-    *bits = resdir->idEntries[n].wBitCount;
-    if (*height == *width * 2) *height /= 2;
-    return TRUE;
-}
-
-static const CURSORICONDIRENTRY *CURSORICON_FindBestIconRes( const CURSORICONDIR * dir, DWORD size,
-                                                             int width, int height, int depth,
-                                                             UINT loadflags )
-{
-    int n;
-
-    n = CURSORICON_FindBestIcon( dir, size, CURSORICON_GetResIconEntry,
-                                 width, height, depth, loadflags );
-    if ( n < 0 )
-        return NULL;
-    return &dir->idEntries[n];
-}
-
-static const CURSORICONDIRENTRY *CURSORICON_FindBestCursorRes( const CURSORICONDIR *dir, DWORD size,
-                                                               int width, int height, int depth,
-                                                               UINT loadflags )
-{
-    int n = CURSORICON_FindBestCursor( dir, size, CURSORICON_GetResCursorEntry,
-                                       width, height, depth, loadflags );
-    if ( n < 0 )
-        return NULL;
-    return &dir->idEntries[n];
+    return best;
 }
 
 static BOOL CURSORICON_GetFileEntry( LPCVOID dir, DWORD size, int n,
@@ -661,26 +510,22 @@ static BOOL CURSORICON_GetFileEntry( LPCVOID dir, DWORD size, int n,
     return TRUE;
 }
 
-static const CURSORICONFILEDIRENTRY *CURSORICON_FindBestCursorFile( const CURSORICONFILEDIR *dir, DWORD size,
-                                                                    int width, int height, int depth,
-                                                                    UINT loadflags )
+static const CURSORICONFILEDIRENTRY *find_best_file_entry( const CURSORICONFILEDIR *dir, DWORD size, int width,
+                                                           int height, int depth, UINT flags, BOOL is_icon )
 {
-    int n = CURSORICON_FindBestCursor( dir, size, CURSORICON_GetFileEntry,
-                                       width, height, depth, loadflags );
-    if ( n < 0 )
-        return NULL;
-    return &dir->idEntries[n];
-}
+    int i, cx, cy, bits, best = -1, best_bits = 0;
+    LONGLONG penalty, best_penalty = 0;
 
-static const CURSORICONFILEDIRENTRY *CURSORICON_FindBestIconFile( const CURSORICONFILEDIR *dir, DWORD size,
-                                                                  int width, int height, int depth,
-                                                                  UINT loadflags )
-{
-    int n = CURSORICON_FindBestIcon( dir, size, CURSORICON_GetFileEntry,
-                                     width, height, depth, loadflags );
-    if ( n < 0 )
-        return NULL;
-    return &dir->idEntries[n];
+    get_wanted_size( &width, &height, flags, is_icon );
+    for (i = 0; CURSORICON_GetFileEntry( dir, size, i, &cx, &cy, &bits ); i++)
+    {
+        penalty = get_entry_penalty( cx, cy, bits, width, height, depth, is_icon );
+        if (best >= 0 && (penalty > best_penalty || (penalty == best_penalty && bits <= best_bits))) continue;
+        best = i;
+        best_penalty = penalty;
+        best_bits = bits;
+    }
+    return best < 0 ? NULL : &dir->idEntries[best];
 }
 
 /***********************************************************************
@@ -696,6 +541,105 @@ static BOOL bmi_has_alpha( const BITMAPINFO *info, const void *bits )
     for (i = 0; i < info->bmiHeader.biWidth * abs(info->bmiHeader.biHeight); i++, ptr += 4)
         if ((has_alpha = (ptr[3] != 0))) break;
     return has_alpha;
+}
+
+/* Scales bottom-up, straight BGRA pixels; the alpha is multiplied in afterwards */
+static void resize_pixels( const BYTE *src, int src_width, int src_height, BYTE *dst, int width, int height )
+{
+    ULONGLONG step_x, step_y;
+    BOOL half;
+    int x, y, c;
+
+    assert( src_width > 0 && src_height > 0 );
+    assert( width > 0 && height > 0 );
+
+    /* below half the size on either axis: the pixel centers, counted from the top left */
+    if (2LL * width < src_width || 2LL * height < src_height)
+    {
+        for (y = 0; y < height; y++)
+        {
+            int src_y = ((2LL * y + 1) * src_height) / (2LL * height);
+            const BYTE *row = src + (SIZE_T)(src_height - 1 - src_y) * src_width * 4;
+            BYTE *out = dst + (SIZE_T)(height - 1 - y) * width * 4;
+
+            for (x = 0; x < width; x++, out += 4)
+                memcpy( out, row + (SIZE_T)(((2LL * x + 1) * src_width) / (2LL * width)) * 4, 4 );
+        }
+        return;
+    }
+
+    /* half the size on both axes averages blocks of four; any other size interpolates between the end points */
+    half = 2LL * width == src_width && 2LL * height == src_height;
+    step_x = width > 1 ? ((ULONGLONG)(src_width - 1) << 16) / (width - 1) : 0;
+    step_y = height > 1 ? ((ULONGLONG)(src_height - 1) << 16) / (height - 1) : 0;
+    for (y = 0; y < height; y++)
+    {
+        ULONGLONG pos_y = half ? ((ULONGLONG)y << 17) + 0x8000 : y * step_y;
+        int y0 = pos_y >> 16, y1 = min( y0 + 1, src_height - 1 );
+        ULONG frac_y = pos_y & 0xffff;
+
+        for (x = 0; x < width; x++, dst += 4)
+        {
+            ULONGLONG pos_x = half ? ((ULONGLONG)x << 17) + 0x8000 : x * step_x;
+            int x0 = pos_x >> 16, x1 = min( x0 + 1, src_width - 1 );
+            ULONG frac_x = pos_x & 0xffff;
+            const BYTE *p00 = src + ((SIZE_T)y0 * src_width + x0) * 4;
+            const BYTE *p01 = src + ((SIZE_T)y0 * src_width + x1) * 4;
+            const BYTE *p10 = src + ((SIZE_T)y1 * src_width + x0) * 4;
+            const BYTE *p11 = src + ((SIZE_T)y1 * src_width + x1) * 4;
+
+            for (c = 0; c < 4; c++)
+            {
+                if (!frac_y) dst[c] = (p00[c] * (0x10000 - frac_x) + p01[c] * frac_x) >> 16;
+                else if (frac_x == 0x8000 && frac_y == 0x8000) dst[c] = (p00[c] + p01[c] + p10[c] + p11[c]) / 4;
+                else
+                {
+                    /* every horizontal part is truncated before the two rows are combined */
+                    ULONG top = ((p00[c] * (0x10000 - frac_x)) >> 16) + ((p01[c] * frac_x) >> 16);
+                    ULONG bottom = ((p10[c] * (0x10000 - frac_x)) >> 16) + ((p11[c] * frac_x) >> 16);
+
+                    dst[c] = (top * (0x10000 - frac_y) + bottom * frac_y) >> 16;
+                }
+            }
+        }
+    }
+}
+
+static BOOL init_bgra_info( BITMAPINFO *info, int width, int height )
+{
+    if (width <= 0 || height <= 0 || width > (MAXLONG - 31) / 32 || height > MAXLONG / 4 / width) return FALSE;
+    memset( info, 0, sizeof(*info) );
+    info->bmiHeader.biSize = sizeof(info->bmiHeader);
+    info->bmiHeader.biWidth = width;
+    info->bmiHeader.biHeight = height;
+    info->bmiHeader.biPlanes = 1;
+    info->bmiHeader.biBitCount = 32;
+    info->bmiHeader.biCompression = BI_RGB;
+    info->bmiHeader.biSizeImage = width * height * 4;
+    return TRUE;
+}
+
+/* helper for CopyImage */
+static HBITMAP resize_color_bitmap( HBITMAP bitmap, int width, int height )
+{
+    BITMAPINFO src_info, dst_info;
+    HBITMAP ret = 0;
+    BITMAP bm;
+    void *src, *dst;
+    HDC hdc;
+
+    if (!GetObjectW( bitmap, sizeof(bm), &bm )) return 0;
+    if (!init_bgra_info( &src_info, bm.bmWidth, bm.bmHeight ) || !init_bgra_info( &dst_info, width, height )) return 0;
+    if (!(src = malloc( src_info.bmiHeader.biSizeImage ))) return 0;
+    if ((hdc = CreateCompatibleDC( 0 )))
+    {
+        if (GetDIBits( hdc, bitmap, 0, bm.bmHeight, src, &src_info, DIB_RGB_COLORS ) == bm.bmHeight &&
+            (ret = CreateDIBSection( hdc, &dst_info, DIB_RGB_COLORS, &dst, NULL, 0 )))
+            resize_pixels( src, bm.bmWidth, bm.bmHeight, dst, width, height );
+        DeleteDC( hdc );
+    }
+    free( src );
+    return ret;
 }
 
 /***********************************************************************
@@ -754,9 +698,9 @@ static HBITMAP create_alpha_bitmap( HBITMAP color, const BITMAPINFO *src_info, c
     for (i = 0, ptr = bits; i < bm.bmWidth * bm.bmHeight; i++, ptr += 4)
     {
         unsigned int alpha = ptr[3];
-        ptr[0] = (ptr[0] * alpha + 127) / 255;
-        ptr[1] = (ptr[1] * alpha + 127) / 255;
-        ptr[2] = (ptr[2] * alpha + 127) / 255;
+        ptr[0] = ptr[0] * alpha / 255;
+        ptr[1] = ptr[1] * alpha / 255;
+        ptr[2] = ptr[2] * alpha / 255;
     }
 
 done:
@@ -770,8 +714,9 @@ static BOOL create_icon_frame( const BITMAPINFO *bmi, DWORD maxsize, POINT hotsp
 {
     DWORD size, color_size, mask_size, compr;
     const void *color_bits, *mask_bits;
-    void *alpha_mask_bits = NULL;
+    void *alpha_mask_bits = NULL, *scaled_bits = NULL;
     LONG bmi_width, bmi_height;
+    BITMAPINFO scaled_info;
     BITMAPINFO *bmi_copy;
     BOOL do_stretch;
     HDC hdc = 0;
@@ -813,6 +758,7 @@ static BOOL create_icon_frame( const BITMAPINFO *bmi, DWORD maxsize, POINT hotsp
 
     size = bitmap_info_size( bmi, DIB_RGB_COLORS );
     DIB_GetBitmapInfo(&bmi->bmiHeader, &bmi_width, &bmi_height, &bpp, &compr);
+    if (!bmi_width || !(bmi_height / 2)) return FALSE;
     color_size = get_dib_image_size( bmi_width, bmi_height / 2,
                                      bpp );
     mask_size = get_dib_image_size( bmi_width, bmi_height / 2, 1 );
@@ -876,13 +822,24 @@ static BOOL create_icon_frame( const BITMAPINFO *bmi, DWORD maxsize, POINT hotsp
         if (!(frame->mask = CreateBitmap( width, height, 1, 1, NULL ))) goto done;
         if (!(frame->color = create_color_bitmap( width, height ))) goto done;
         SelectObject( hdc, frame->color );
-        StretchDIBits( hdc, 0, 0, width, height,
-                       0, 0, bmi_width, bmi_height,
-                       color_bits, bmi_copy, DIB_RGB_COLORS, SRCCOPY );
+        /* the color and the alpha bitmap are made of the same scaled pixels */
+        if (bpp == 32 && do_stretch && bmi_height > 0)
+        {
+            if (!init_bgra_info( &scaled_info, width, height )) goto done;
+            if (!(scaled_bits = malloc( scaled_info.bmiHeader.biSizeImage ))) goto done;
+            resize_pixels( color_bits, bmi_width, bmi_height, scaled_bits, width, height );
+            StretchDIBits( hdc, 0, 0, width, height, 0, 0, width, height,
+                           scaled_bits, &scaled_info, DIB_RGB_COLORS, SRCCOPY );
+        }
+        else
+            StretchDIBits( hdc, 0, 0, width, height,
+                           0, 0, bmi_width, bmi_height,
+                           color_bits, bmi_copy, DIB_RGB_COLORS, SRCCOPY );
 
         if (bmi_has_alpha( bmi_copy, color_bits ))
         {
-            frame->alpha = create_alpha_bitmap( frame->color, bmi_copy, color_bits );
+            if (scaled_bits) frame->alpha = create_alpha_bitmap( frame->color, &scaled_info, scaled_bits );
+            else frame->alpha = create_alpha_bitmap( frame->color, bmi_copy, color_bits );
             if (!mask_size)  /* generate mask from alpha */
             {
                 LONG x, y, dst_stride = ((bmi_width + 31) / 8) & ~3;
@@ -942,7 +899,55 @@ done:
     DeleteDC( hdc );
     free( bmi_copy );
     free( alpha_mask_bits );
+    free( scaled_bits );
     return ret;
+}
+
+/* A module that is mapped as a data file has no loader entry; its handle names it */
+static BOOL get_module_name( HMODULE module, UNICODE_STRING *name )
+{
+    if (!LdrGetDllFullName( module, name )) return TRUE;
+    if (!((ULONG_PTR)module & 3) || name->MaximumLength < (2 + 2 * sizeof(module)) * sizeof(WCHAR)) return FALSE;
+    name->Length = swprintf( name->Buffer, name->MaximumLength / sizeof(WCHAR), L"\x0001%0*IX",
+                             (int)(2 * sizeof(module)), (ULONG_PTR)module ) * sizeof(WCHAR);
+    return TRUE;
+}
+
+static HMODULE get_data_file_module( const WCHAR *digits )
+{
+    MEMORY_BASIC_INFORMATION info;
+    ULONG_PTR value = 0;
+    void *base;
+    unsigned int i;
+
+    for (i = 0; i < 2 * sizeof(value); i++)
+    {
+        if (digits[i] >= '0' && digits[i] <= '9') value = (value << 4) | (digits[i] - '0');
+        else if (digits[i] >= 'A' && digits[i] <= 'F') value = (value << 4) | (digits[i] - 'A' + 10);
+        else return NULL;
+    }
+    if (digits[i] || !(value & 3)) return NULL;
+    base = (void *)(value & ~(ULONG_PTR)3);
+    if (!VirtualQuery( base, &info, sizeof(info) ) || info.State != MEM_COMMIT || info.AllocationBase != base)
+        return NULL;
+    return (HMODULE)value;
+}
+
+static HICON find_shared_icon( UNICODE_STRING *module, const WCHAR *resname, BOOL is_icon, int width, int height )
+{
+    FINDEXISTINGCURICONPARAM param = { is_icon, width, height };
+    UNICODE_STRING res_str = { 0 };
+    DWORD error = GetLastError();
+    HICON icon;
+
+    res_str.Buffer = (WCHAR *)resname;
+    if (!IS_INTRESOURCE(resname))
+    {
+        res_str.Length = lstrlenW( resname ) * sizeof(WCHAR);
+        res_str.MaximumLength = res_str.Length + sizeof(WCHAR);
+    }
+    if (!(icon = NtUserFindExistingCursorIcon( module, &res_str, &param ))) SetLastError( error );
+    return icon;
 }
 
 static HICON create_cursoricon_object( struct cursoricon_desc *desc, BOOL is_icon, HINSTANCE module,
@@ -955,7 +960,7 @@ static HICON create_cursoricon_object( struct cursoricon_desc *desc, BOOL is_ico
 
     if (!(handle = NtUserCreateCursorIcon( is_icon ))) return 0;
 
-    if (module) LdrGetDllFullName( module, &module_name );
+    if (module && !get_module_name( module, &module_name )) module_name.Length = 0;
 
     res_str.Buffer = (WCHAR *)resname;
     if (!IS_INTRESOURCE(resname))
@@ -1009,6 +1014,10 @@ static HICON create_icon_from_bmi( const BITMAPINFO *bmi, DWORD maxsize, HMODULE
 #define ANI_seq__ID RIFF_FOURCC('s', 'e', 'q', ' ')
 #define ANI_fram_ID RIFF_FOURCC('f', 'r', 'a', 'm')
 #define ANI_rate_ID RIFF_FOURCC('r', 'a', 't', 'e')
+
+#define COPYIMAGE_VALID_FLAGS (LR_MONOCHROME | LR_COLOR | LR_COPYRETURNORG | LR_COPYDELETEORG | LR_LOADFROMFILE | \
+                               LR_LOADTRANSPARENT | LR_DEFAULTSIZE | LR_LOADREALSIZE | LR_VGACOLOR | 0x800 | \
+                               LR_LOADMAP3DCOLORS | LR_CREATEDIBSECTION | LR_COPYFROMRESOURCE | LR_SHARED | 0x10000)
 
 #define ANI_FLAG_ICON       0x1
 #define ANI_FLAG_SEQUENCE   0x2
@@ -1104,7 +1113,8 @@ static void riff_find_chunk( DWORD chunk_id, DWORD chunk_type, const riff_chunk_
  *            |- ...
  *            \- CHUNK:icon
  */
-static HCURSOR CURSORICON_CreateIconFromANI( const BYTE *bits, DWORD bits_size, INT width, INT height,
+static HCURSOR CURSORICON_CreateIconFromANI( const BYTE *bits, DWORD bits_size, HINSTANCE module,
+                                             const WCHAR *resname, HRSRC rsrc, INT width, INT height,
                                              INT depth, BOOL is_icon, UINT loadflags )
 {
     struct cursoricon_desc desc = { 0 };
@@ -1121,6 +1131,7 @@ static HCURSOR CURSORICON_CreateIconFromANI( const BYTE *bits, DWORD bits_size, 
     riff_chunk_t seq_chunk = {0};
     const unsigned char *icon_chunk;
     const unsigned char *icon_data;
+    const unsigned char *fram_end;
 
     TRACE("bits %p, bits_size %ld\n", bits, bits_size);
 
@@ -1172,6 +1183,7 @@ static HCURSOR CURSORICON_CreateIconFromANI( const BYTE *bits, DWORD bits_size, 
     }
 
     /* The .ANI stores the display rate in jiffies (1/60s) */
+    desc.flags      = loadflags;
     desc.delay      = header.display_rate;
     desc.num_frames = header.num_frames;
     desc.num_steps  = header.num_steps;
@@ -1180,17 +1192,22 @@ static HCURSOR CURSORICON_CreateIconFromANI( const BYTE *bits, DWORD bits_size, 
 
     icon_chunk = fram_chunk.data;
     icon_data = fram_chunk.data + (2 * sizeof(DWORD));
+    fram_end = fram_chunk.data + fram_chunk.data_size - sizeof(DWORD);
     for (i = 0; i < desc.num_frames; i++)
     {
-        const DWORD chunk_size = *(const DWORD *)(icon_chunk + sizeof(DWORD));
+        DWORD chunk_size = 0;
         const CURSORICONFILEDIRENTRY *entry;
         INT frameWidth, frameHeight;
         const BITMAPINFO *bmi;
         POINT hotspot;
 
-        entry = CURSORICON_FindBestIconFile((const CURSORICONFILEDIR *) icon_data,
-                                            bits + bits_size - icon_data,
-                                            width, height, depth, loadflags );
+        if ((error = icon_data > fram_end ||
+                     *(const DWORD *)(icon_chunk + sizeof(DWORD)) > (DWORD)(fram_end - icon_data)))
+            goto done;
+        chunk_size = *(const DWORD *)(icon_chunk + sizeof(DWORD));
+        entry = find_best_file_entry( (const CURSORICONFILEDIR *) icon_data, chunk_size,
+                                            width, height, depth, loadflags, TRUE );
+        if ((error = !entry)) goto done;
 
         hotspot.x = entry->xHotspot;
         hotspot.y = entry->yHotspot;
@@ -1205,14 +1222,15 @@ static HCURSOR CURSORICON_CreateIconFromANI( const BYTE *bits, DWORD bits_size, 
             frameHeight = header.height;
         }
 
-        if (!(error = entry->dwDIBOffset >= bits + bits_size - icon_data))
+        if (!(error = entry->dwDIBOffset >= chunk_size))
         {
             bmi = (const BITMAPINFO *) (icon_data + entry->dwDIBOffset);
             /* Grab a frame from the animation */
-            error = !create_icon_frame( bmi, bits + bits_size - (const BYTE *)bmi, hotspot,
+            error = !create_icon_frame( bmi, chunk_size - entry->dwDIBOffset, hotspot,
                                         is_icon, frameWidth, frameHeight, loadflags, &desc.frames[i] );
         }
 
+done:
         if (error)
         {
             if (i == 0)
@@ -1231,11 +1249,11 @@ static HCURSOR CURSORICON_CreateIconFromANI( const BYTE *bits, DWORD bits_size, 
         }
 
         /* Advance to the next chunk */
-        icon_chunk += chunk_size + (2 * sizeof(DWORD));
+        icon_chunk += ((chunk_size + 1) & ~1) + (2 * sizeof(DWORD));
         icon_data = icon_chunk + (2 * sizeof(DWORD));
     }
 
-    cursor = create_cursoricon_object( &desc, is_icon, 0, 0, 0 );
+    cursor = create_cursoricon_object( &desc, is_icon, module, resname, rsrc );
     if (!cursor) for (i = 0; i < desc.num_frames; i++) free_icon_frame( &desc.frames[i] );
     HeapFree( GetProcessHeap(), 0, desc.frames );
     return cursor;
@@ -1269,7 +1287,7 @@ HICON WINAPI CreateIconFromResourceEx( LPBYTE bits, DWORD cbSize,
 
     /* Check if the resource is an animated icon/cursor */
     if (!memcmp(bits, "RIFF", 4))
-        return CURSORICON_CreateIconFromANI( bits, cbSize, width, height,
+        return CURSORICON_CreateIconFromANI( bits, cbSize, 0, 0, 0, width, height,
                                              0 /* default depth */, bIcon, cFlag );
 
     if (bIcon)
@@ -1321,7 +1339,7 @@ static HICON CURSORICON_LoadFromFile( LPCWSTR filename,
     /* Check for .ani. */
     if (memcmp( bits, "RIFF", 4 ) == 0)
     {
-        hIcon = CURSORICON_CreateIconFromANI( bits, filesize, width, height, depth, !fCursor, loadflags );
+        hIcon = CURSORICON_CreateIconFromANI( bits, filesize, 0, 0, 0, width, height, depth, !fCursor, loadflags );
         goto end;
     }
 
@@ -1330,9 +1348,9 @@ static HICON CURSORICON_LoadFromFile( LPCWSTR filename,
         goto end;
 
     if ( fCursor )
-        entry = CURSORICON_FindBestCursorFile( dir, filesize, width, height, depth, loadflags );
+        entry = find_best_file_entry( dir, filesize, width, height, depth, loadflags, FALSE );
     else
-        entry = CURSORICON_FindBestIconFile( dir, filesize, width, height, depth, loadflags );
+        entry = find_best_file_entry( dir, filesize, width, height, depth, loadflags, TRUE );
 
     if ( !entry )
         goto end;
@@ -1351,6 +1369,20 @@ end:
     TRACE("loaded %s -> %p\n", debugstr_w( filename ), hIcon );
     UnmapViewOfFile( bits );
     return hIcon;
+}
+
+static HICON find_loaded_icon( HINSTANCE module, const WCHAR *name, int width, int height, BOOL is_cursor, UINT flags )
+{
+    WCHAR module_buf[MAX_PATH];
+    UNICODE_STRING module_str = { 0, sizeof(module_buf), module_buf };
+
+    if (flags & LR_DEFAULTSIZE)
+    {
+        if (!width) width = GetSystemMetrics( is_cursor ? SM_CXCURSOR : SM_CXICON );
+        if (!height) height = GetSystemMetrics( is_cursor ? SM_CYCURSOR : SM_CYICON );
+    }
+    if (!get_module_name( module, &module_str )) return 0;
+    return find_shared_icon( &module_str, name, !is_cursor, width, height );
 }
 
 /**********************************************************************
@@ -1378,7 +1410,16 @@ static HICON CURSORICON_Load(HINSTANCE hInstance, LPCWSTR name,
     if ((loadflags & LR_LOADFROMFILE) && get_app_version() >= 0x4000)    /* Load from file */
         return CURSORICON_LoadFromFile( name, width, height, depth, fCursor, loadflags );
 
-    if (!hInstance) hInstance = user32_module;  /* Load OEM cursor/icon */
+    if (!hInstance)
+    {
+        /* The system cursors and icons can only be shared */
+        if (!(loadflags & LR_SHARED))
+        {
+            SetLastError( fCursor ? ERROR_RESOURCE_NAME_NOT_FOUND : ERROR_RESOURCE_TYPE_NOT_FOUND );
+            return 0;
+        }
+        hInstance = user32_module;
+    }
 
     /* don't cache 16-bit instances (FIXME: should never get 16-bit instances in the first place) */
     if ((ULONG_PTR)hInstance >> 16 == 0) loadflags &= ~LR_SHARED;
@@ -1390,10 +1431,19 @@ static HICON CURSORICON_Load(HINSTANCE hInstance, LPCWSTR name,
     {
         /* try animated resource */
         if (!(hRsrc = FindResourceW( hInstance, name,
-                                    (LPWSTR)(fCursor ? RT_ANICURSOR : RT_ANIICON) ))) return 0;
+                                    (LPWSTR)(fCursor ? RT_ANICURSOR : RT_ANIICON) )))
+        {
+            /* A shared image outlives the data file it came from */
+            if ((loadflags & LR_SHARED) && ((ULONG_PTR)hInstance & 3))
+                return find_loaded_icon( hInstance, name, width, height, fCursor, loadflags );
+            return 0;
+        }
+        if ((loadflags & LR_SHARED) &&
+            (hIcon = find_loaded_icon( hInstance, name, width, height, fCursor, loadflags )))
+            return hIcon;
         if (!(handle = LoadResource( hInstance, hRsrc ))) return 0;
         bits = LockResource( handle );
-        return CURSORICON_CreateIconFromANI( bits, SizeofResource( hInstance, handle ),
+        return CURSORICON_CreateIconFromANI( bits, SizeofResource( hInstance, hRsrc ), hInstance, name, hRsrc,
                                              width, height, depth, !fCursor, loadflags );
     }
 
@@ -1402,10 +1452,7 @@ static HICON CURSORICON_Load(HINSTANCE hInstance, LPCWSTR name,
     if (!(handle = LoadResource( hInstance, hRsrc ))) return 0;
     if (!(dir = LockResource( handle ))) return 0;
     size = SizeofResource( hInstance, hRsrc );
-    if (fCursor)
-        dirEntry = CURSORICON_FindBestCursorRes( dir, size, width, height, depth, loadflags );
-    else
-        dirEntry = CURSORICON_FindBestIconRes( dir, size, width, height, depth, loadflags );
+    dirEntry = find_best_resource( dir, size, width, height, depth, loadflags, !fCursor );
     if (!dirEntry) return 0;
     wResId = dirEntry->wResId;
     FreeResource( handle );
@@ -1415,20 +1462,8 @@ static HICON CURSORICON_Load(HINSTANCE hInstance, LPCWSTR name,
     if (!(hRsrc = FindResourceW(hInstance,MAKEINTRESOURCEW(wResId),
                                 (LPWSTR)(fCursor ? RT_CURSOR : RT_ICON) ))) return 0;
 
-    /* If shared icon, check whether it was already loaded */
-    if (loadflags & LR_SHARED)
-    {
-        WCHAR module_buf[MAX_PATH];
-        UNICODE_STRING module_str, res_str;
-
-        res_str.Length = 0;
-        res_str.Buffer = MAKEINTRESOURCEW(wResId);
-        module_str.Buffer = module_buf;
-        module_str.MaximumLength = sizeof(module_buf);
-        if (!LdrGetDllFullName( hInstance, &module_str ) &&
-            (hIcon = NtUserFindExistingCursorIcon( &module_str, &res_str, hRsrc )))
-            return hIcon;
-    }
+    if ((loadflags & LR_SHARED) && (hIcon = find_loaded_icon( hInstance, name, width, height, fCursor, loadflags )))
+        return hIcon;
 
     if (!(handle = LoadResource( hInstance, hRsrc ))) return 0;
     size = SizeofResource( hInstance, hRsrc );
@@ -1602,19 +1637,26 @@ INT WINAPI LookupIconIdFromDirectoryEx( LPBYTE xdir, BOOL bIcon,
 {
     const CURSORICONDIR *dir = (const CURSORICONDIR*)xdir;
     UINT retVal = 0;
-    if( dir && !dir->idReserved && (dir->idType & 3) )
+
+    __TRY
     {
-        const CURSORICONDIRENTRY* entry;
-        int depth = (cFlag & LR_MONOCHROME) ? 1 : get_display_bpp();
+        if( dir && !dir->idReserved && (dir->idType & 3) )
+        {
+            const CURSORICONDIRENTRY *entry;
+            int depth = (cFlag & LR_MONOCHROME) ? 1 : get_display_bpp();
 
-        if( bIcon )
-            entry = CURSORICON_FindBestIconRes( dir, ~0u, width, height, depth, LR_DEFAULTSIZE );
-        else
-            entry = CURSORICON_FindBestCursorRes( dir, ~0u, width, height, depth, LR_DEFAULTSIZE );
+            entry = find_best_resource( dir, ~0u, width, height, depth, cFlag, bIcon );
 
-        if( entry ) retVal = entry->wResId;
+            if( entry ) retVal = entry->wResId;
+        }
+        else WARN_(cursor)("invalid resource directory\n");
     }
-    else WARN_(cursor)("invalid resource directory\n");
+    __EXCEPT_PAGE_FAULT
+    {
+        WARN_(cursor)("resource directory %p cannot be read\n", dir);
+        retVal = 0;
+    }
+    __ENDTRY
     return retVal;
 }
 
@@ -1623,7 +1665,7 @@ INT WINAPI LookupIconIdFromDirectoryEx( LPBYTE xdir, BOOL bIcon,
  */
 INT WINAPI LookupIconIdFromDirectory( LPBYTE dir, BOOL bIcon )
 {
-    return LookupIconIdFromDirectoryEx( dir, bIcon, 0, 0, bIcon ? 0 : LR_MONOCHROME );
+    return LookupIconIdFromDirectoryEx( dir, bIcon, 0, 0, LR_DEFAULTSIZE | (bIcon ? 0 : LR_MONOCHROME) );
 }
 
 /***********************************************************************
@@ -1819,7 +1861,7 @@ static void stretch_blt_icon( HDC hdc_dst, int dst_x, int dst_y, int dst_width, 
 /**********************************************************************
  *		CreateIconIndirect (USER32.@)
  */
-HICON WINAPI CreateIconIndirect(PICONINFO iconinfo)
+static HICON create_icon_indirect( const ICONINFO *iconinfo, BOOL center )
 {
     struct cursoricon_frame frame = { 0 };
     struct cursoricon_desc desc = { .frames = &frame };
@@ -1831,29 +1873,32 @@ HICON WINAPI CreateIconIndirect(PICONINFO iconinfo)
            iconinfo->hbmColor, iconinfo->hbmMask,
            iconinfo->xHotspot, iconinfo->yHotspot, iconinfo->fIcon);
 
-    if (!iconinfo->hbmMask) return 0;
-
-    GetObjectW( iconinfo->hbmMask, sizeof(bmpAnd), &bmpAnd );
+    if (!GetObjectW( iconinfo->hbmMask, sizeof(bmpAnd), &bmpAnd ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
     TRACE("mask: width %d, height %d, width bytes %d, planes %u, bpp %u\n",
            bmpAnd.bmWidth, bmpAnd.bmHeight, bmpAnd.bmWidthBytes,
            bmpAnd.bmPlanes, bmpAnd.bmBitsPixel);
 
     if (iconinfo->hbmColor)
     {
-        GetObjectW( iconinfo->hbmColor, sizeof(bmpXor), &bmpXor );
+        if (!GetObjectW( iconinfo->hbmColor, sizeof(bmpXor), &bmpXor )) return 0;
         TRACE("color: width %d, height %d, width bytes %d, planes %u, bpp %u\n",
                bmpXor.bmWidth, bmpXor.bmHeight, bmpXor.bmWidthBytes,
                bmpXor.bmPlanes, bmpXor.bmBitsPixel);
 
-        frame.width = bmpXor.bmWidth;
-        frame.height = bmpXor.bmHeight;
-        frame.color = create_color_bitmap( frame.width, frame.height );
+        if (bmpXor.bmWidth < bmpAnd.bmWidth ||
+            (bmpXor.bmHeight != bmpAnd.bmHeight && bmpXor.bmHeight != 2 * bmpAnd.bmHeight))
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return 0;
+        }
     }
-    else
-    {
-        frame.width = bmpAnd.bmWidth;
-        frame.height = bmpAnd.bmHeight;
-    }
+    frame.width = bmpAnd.bmWidth;
+    frame.height = bmpAnd.bmHeight;
+    if (iconinfo->hbmColor && !(frame.color = create_color_bitmap( frame.width, frame.height ))) return 0;
     frame.mask = CreateBitmap( frame.width, frame.height, 1, 1, NULL );
 
     hdc = CreateCompatibleDC( 0 );
@@ -1864,16 +1909,16 @@ HICON WINAPI CreateIconIndirect(PICONINFO iconinfo)
     if (frame.color)
     {
         SelectObject( hdc, frame.color );
-        stretch_blt_icon( hdc, 0, 0, frame.width, frame.height, iconinfo->hbmColor,
-                          frame.width, frame.height );
+        stretch_blt_icon( hdc, 0, 0, bmpXor.bmWidth, bmpXor.bmHeight, iconinfo->hbmColor,
+                          bmpXor.bmWidth, bmpXor.bmHeight );
     }
     else frame.height /= 2;
 
     DeleteDC( hdc );
 
-    frame.alpha = create_alpha_bitmap( iconinfo->hbmColor, NULL, NULL );
+    frame.alpha = create_alpha_bitmap( frame.color, NULL, NULL );
 
-    if (iconinfo->fIcon)
+    if (center)
     {
         frame.hotspot.x = frame.width / 2;
         frame.hotspot.y = frame.height / 2;
@@ -1887,6 +1932,11 @@ HICON WINAPI CreateIconIndirect(PICONINFO iconinfo)
     ret = create_cursoricon_object( &desc, iconinfo->fIcon, 0, 0, 0 );
     if (!ret) free_icon_frame( &frame );
     return ret;
+}
+
+HICON WINAPI CreateIconIndirect(PICONINFO iconinfo)
+{
+    return create_icon_indirect( iconinfo, iconinfo->fIcon );
 }
 
 /***********************************************************************
@@ -2005,6 +2055,13 @@ static HBITMAP BITMAP_Load( HINSTANCE instance, LPCWSTR name,
         if (!(handle = LoadResource( instance, hRsrc ))) return 0;
 
         if ((info = LockResource( handle )) == NULL) return 0;
+
+        /* Some resource compilers keep the color masks that a file has behind a header that holds them already */
+        if (info->bmiHeader.biSize >= sizeof(BITMAPV4HEADER) && info->bmiHeader.biCompression == BI_BITFIELDS &&
+            info->bmiHeader.biSizeImage &&
+            SizeofResource( instance, hRsrc ) ==
+                (ULONGLONG)info->bmiHeader.biSize + 3 * sizeof(DWORD) + info->bmiHeader.biSizeImage)
+            offbits = info->bmiHeader.biSize + 3 * sizeof(DWORD);
     }
     else
     {
@@ -2179,6 +2236,43 @@ HANDLE WINAPI LoadImageW( HINSTANCE hinst, LPCWSTR name, UINT type,
 }
 
 
+/* Only a shared icon of this process is loaded again: the source itself, or one of the same resource and size */
+static BOOL can_reload_icon( HICON icon, const ICONINFOEXW *info, int width, int height, UINT flags )
+{
+    const WCHAR *resname = info->szResName[0] ? info->szResName : MAKEINTRESOURCEW( info->wResID );
+    UNICODE_STRING module;
+    SIZE size;
+
+    if (flags & LR_DEFAULTSIZE)
+    {
+        if (!width) width = GetSystemMetrics( info->fIcon ? SM_CXICON : SM_CXCURSOR );
+        if (!height) height = GetSystemMetrics( info->fIcon ? SM_CYICON : SM_CYCURSOR );
+    }
+    RtlInitUnicodeString( &module, info->szModName );
+    if (find_shared_icon( &module, resname, info->fIcon, width, height )) return TRUE;
+    return get_icon_size( icon, &size ) &&
+           find_shared_icon( &module, resname, info->fIcon, size.cx, size.cy ) == icon;
+}
+
+static HICON reload_icon( const ICONINFOEXW *info, int width, int height, int depth, UINT flags )
+{
+    const WCHAR *resname = info->szResName[0] ? info->szResName : MAKEINTRESOURCEW( info->wResID );
+    BOOL data_file = info->szModName[0] == 1;
+    HMODULE module;
+    HICON ret;
+
+    if (data_file) module = get_data_file_module( info->szModName + 1 );
+    else module = LoadLibraryExW( info->szModName, NULL, LOAD_LIBRARY_AS_DATAFILE );
+    if (!module)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+    ret = CURSORICON_Load( module, resname, width, height, depth, !info->fIcon, flags & (LR_DEFAULTSIZE | LR_SHARED) );
+    if (!data_file) FreeLibrary( module );
+    return ret;
+}
+
 /* StretchBlt from src to dest; helper for CopyImage(). */
 static void stretch_bitmap( HBITMAP dst, HBITMAP src, int dst_width, int dst_height, int src_width, int src_height )
 {
@@ -2226,6 +2320,12 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
     TRACE("hnd=%p, type=%u, desiredx=%d, desiredy=%d, flags=%x\n",
           hnd, type, desiredx, desiredy, flags);
 
+    if (type > IMAGE_CURSOR || (flags & ~COPYIMAGE_VALID_FLAGS) || desiredx < 0 || desiredy < 0)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+
     switch (type)
     {
         case IMAGE_BITMAP:
@@ -2236,8 +2336,11 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
             BITMAPINFO * bi;
 
             objSize = GetObjectW( hnd, sizeof(ds), &ds );
-            if (!objSize) return 0;
-            if ((desiredx < 0) || (desiredy < 0)) return 0;
+            if (!objSize)
+            {
+                SetLastError( ERROR_INVALID_HANDLE );
+                return 0;
+            }
 
             if (flags & LR_COPYFROMRESOURCE)
             {
@@ -2393,28 +2496,25 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
         {
             ICONINFOEXW icon_info;
             int depth = (flags & LR_MONOCHROME) ? 1 : get_display_bpp();
-            HICON resource_icon = 0;
             LONG width, height;
             ICONINFO info;
-            HANDLE module;
             HICON res;
 
             icon_info.cbSize = sizeof(icon_info);
-            if (!GetIconInfoExW( hnd, &icon_info )) return 0;
+            if (!GetIconInfoExW( hnd, &icon_info ))
+            {
+                SetLastError( ERROR_INVALID_CURSOR_HANDLE );
+                return 0;
+            }
 
             if (icon_info.szModName[0] && (flags & LR_COPYFROMRESOURCE) &&
-                (module = GetModuleHandleW( icon_info.szModName )))
+                can_reload_icon( hnd, &icon_info, desiredx, desiredy, flags ))
             {
-                const WCHAR *res = icon_info.szResName[0] ? icon_info.szResName
-                    : MAKEINTRESOURCEW( icon_info.wResID );
-                resource_icon = CURSORICON_Load( module, res, desiredx, desiredy, depth,
-                                                 !icon_info.fIcon, flags );
                 DeleteObject( icon_info.hbmColor );
                 DeleteObject( icon_info.hbmMask );
-                NtUserGetIconSize( resource_icon, 0, &width, &height );
-                if (!GetIconInfoExW( resource_icon, &icon_info )) return 0;
+                return reload_icon( &icon_info, desiredx, desiredy, depth, flags );
             }
-            else NtUserGetIconSize( hnd, 0, &width, &height );
+            NtUserGetIconSize( hnd, 0, &width, &height );
             height /= 2;
 
             if (flags & LR_DEFAULTSIZE)
@@ -2428,36 +2528,39 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
                 if (!desiredy) desiredy = height;
             }
 
+            if ((flags & LR_COPYRETURNORG) && desiredx == width && desiredy == height)
+            {
+                DeleteObject( icon_info.hbmColor );
+                DeleteObject( icon_info.hbmMask );
+                return hnd;
+            }
+
             info.fIcon    = icon_info.fIcon;
-            info.xHotspot = icon_info.xHotspot;
-            info.yHotspot = icon_info.yHotspot;
+            info.xHotspot = MulDiv( icon_info.xHotspot, desiredx, width );
+            info.yHotspot = MulDiv( icon_info.yHotspot, desiredy, height );
 
             if (desiredx == width && desiredy == height)
             {
                 info.hbmColor = icon_info.hbmColor;
                 info.hbmMask  = icon_info.hbmMask;
-                res = CreateIconIndirect( &info );
+                res = create_icon_indirect( &info, FALSE );
             }
             else
             {
                 if (icon_info.hbmColor)
                 {
-                    if (!(info.hbmColor = create_color_bitmap( desiredx, desiredy )))
+                    if (!(info.hbmColor = resize_color_bitmap( icon_info.hbmColor, desiredx, desiredy )))
                     {
                         DeleteObject( icon_info.hbmColor );
                         DeleteObject( icon_info.hbmMask );
-                        if (resource_icon) DestroyIcon( resource_icon );
                         return 0;
                     }
-                    stretch_bitmap( info.hbmColor, icon_info.hbmColor, desiredx, desiredy,
-                                    width, height );
 
                     if (!(info.hbmMask = CreateBitmap( desiredx, desiredy, 1, 1, NULL )))
                     {
                         DeleteObject( icon_info.hbmColor );
                         DeleteObject( icon_info.hbmMask );
                         DeleteObject( info.hbmColor );
-                        if (resource_icon) DestroyIcon( resource_icon );
                         return 0;
                     }
                     stretch_bitmap( info.hbmMask, icon_info.hbmMask, desiredx, desiredy,
@@ -2471,14 +2574,13 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
                     {
                         DeleteObject( icon_info.hbmColor );
                         DeleteObject( icon_info.hbmMask );
-                        if (resource_icon) DestroyIcon( resource_icon );
                         return 0;
                     }
                     stretch_bitmap( info.hbmMask, icon_info.hbmMask, desiredx, desiredy * 2,
                                     width, height * 2 );
                 }
 
-                res = CreateIconIndirect( &info );
+                res = create_icon_indirect( &info, FALSE );
 
                 DeleteObject( info.hbmColor );
                 DeleteObject( info.hbmMask );
@@ -2488,7 +2590,6 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
             DeleteObject( icon_info.hbmMask );
 
             if (res && (flags & LR_COPYDELETEORG)) DestroyIcon( hnd );
-            if (resource_icon) DestroyIcon( resource_icon );
             return res;
         }
     }

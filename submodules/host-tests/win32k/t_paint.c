@@ -220,9 +220,16 @@ HDC W32kGetDcEx(PW32K_WINDOW Window, HRGN Clip, ULONG Flags)
     ULONG Index;
 
     HOST_CHECK(W32kIsUserLockedExclusive());
-    HOST_CHECK_MSG(Lookup(Clip) != NULL && Lookup(Clip)->Live, "the paint DC gets no live clip region");
-    HOST_CHECK(Flags & DCX_INTERSECTRGN);
-    HOST_CHECK(Flags & W32K_DCX_USESTYLE);
+    if (Clip == NULL)
+    {
+        HOST_CHECK(Flags == (DCX_WINDOW | DCX_CACHE));
+    }
+    else
+    {
+        HOST_CHECK_MSG(Lookup(Clip) != NULL && Lookup(Clip)->Live, "the paint DC gets no live clip region");
+        HOST_CHECK(Flags & DCX_INTERSECTRGN);
+        HOST_CHECK(Flags & W32K_DCX_USESTYLE);
+    }
     for (Index = 0; Index < MAX_DCS; Index++)
     {
         if (Dcs[Index].InUse)
@@ -260,10 +267,11 @@ BOOLEAN W32kReleaseDc(HDC Dc, BOOLEAN EndPaint)
     FAKE_DC *Fake = FakeDc(Dc);
 
     HOST_CHECK(W32kIsUserLockedExclusive());
-    HOST_CHECK(EndPaint);
     if (Fake == NULL || !Fake->InUse)
         return FALSE;
-    W32kDeleteGdiHandle(Fake->Clip, W32kGdiTypeRegion);
+    HOST_CHECK(EndPaint == (Fake->Clip != NULL));
+    if (Fake->Clip != NULL)
+        W32kDeleteGdiHandle(Fake->Clip, W32kGdiTypeRegion);
     Fake->InUse = FALSE;
     return TRUE;
 }
@@ -306,7 +314,7 @@ static LRESULT TestProc(PW32K_WINDOW Window, UINT Message, WPARAM Wparam)
             Dc = W32kBeginPaint(Window, &Paint);
             InBeginPaint--;
             if (Dc != NULL)
-                W32kEndPaint(Dc);
+                W32kEndPaint(Window, Dc);
             return 0;
         case WM_ERASEBKGND:
             return EraseResult;
@@ -762,6 +770,123 @@ static VOID TestInternalPaintAndTeardown(VOID)
     HOST_CHECK(LiveKernelRegions() == 0);
 }
 
+static PW32K_WINDOW RedirectedWindow;
+static RECT CopyClip;
+static POINT CopySource;
+static ULONG Copies;
+
+PW32K_WINDOW W32kRedirectionTopLevel(PW32K_WINDOW Window) { return Window == &Child ? &Parent : Window; }
+BOOLEAN W32kIsRedirectedTopLevel(PW32K_WINDOW Window) { return Window == RedirectedWindow; }
+BOOLEAN W32kIsMirroredWindow(PW32K_WINDOW Window) { return Window != NULL && (Window->ExStyle & WS_EX_LAYOUTRTL) != 0; }
+
+INT W32kSelectDcClipRegion(HDC Handle, const W32K_RGN *Region, INT Mode)
+{
+    HOST_CHECK(Handle != NULL && Mode == RGN_COPY);
+    if (Region != NULL)
+        CopyClip = Region->Extents;
+    return SIMPLEREGION;
+}
+
+BOOL APIENTRY NtGdiBitBlt(HDC Target, INT X, INT Y, INT Width, INT Height, HDC Source, INT SourceX, INT SourceY,
+                          DWORD Rop, DWORD Background, FLONG Flags)
+{
+    (VOID)Background;
+    (VOID)Flags;
+    HOST_CHECK(Target == Source && Rop == SRCCOPY);
+    HOST_CHECK(X == CopyClip.left && Y == CopyClip.top && X + Width == CopyClip.right && Y + Height == CopyClip.bottom);
+    CopySource.x = SourceX;
+    CopySource.y = SourceY;
+    Copies++;
+    return TRUE;
+}
+
+/* What a move or resize to New repaints and copies; Whole keeps the frame of the window too */
+static VOID Reposition(PW32K_WINDOW Window, RECT New, RECT NewClient, BOOLEAN Whole)
+{
+    RECT OldWindow = Window->WindowRect;
+    RECT OldClient = Window->ClientRect;
+    W32K_RGN OldVisible;
+    RECT Valid[2];
+    LONG Width, Height;
+
+    Flush();
+    Copies = 0;
+    Valid[0] = Whole ? New : NewClient;
+    Valid[1] = Whole ? OldWindow : OldClient;
+    Width = min(Valid[0].right - Valid[0].left, Valid[1].right - Valid[1].left);
+    Height = min(Valid[0].bottom - Valid[0].top, Valid[1].bottom - Valid[1].top);
+    Valid[0].right = Valid[0].left + Width;
+    Valid[1].right = Valid[1].left + Width;
+    Valid[0].bottom = Valid[0].top + Height;
+    Valid[1].bottom = Valid[1].top + Height;
+    W32kEnterUserExclusive();
+    W32kGetWindowVisibleRegion(Window, DCX_WINDOW, &OldVisible);
+    Window->WindowRect = New;
+    Window->ClientRect = NewClient;
+    W32kExposeWindowPos(Window, &OldWindow, &OldClient, &OldVisible, SWP_NOZORDER, Valid);
+    W32kRgnFree(&OldVisible);
+    W32kLeaveUser();
+}
+
+static VOID TestKeptBits(VOID)
+{
+    RECT Window = Child.WindowRect, Client = Child.ClientRect;
+    RECT New = Window, NewClient = Client;
+    LONG Width = Client.right - Client.left, Height = Client.bottom - Client.top;
+
+    W32kOffsetRect(&New, 20, 0);
+    W32kOffsetRect(&NewClient, 20, 0);
+    Reposition(&Child, New, NewClient, TRUE);
+    CheckNoUpdate(&Child);
+    HOST_CHECK_MSG(W32kHasUpdate(&Parent), "the area a moved child uncovers is not invalidated");
+    HOST_CHECK_MSG(Copies == 1 && CopyClip.left - CopySource.x == 20 && CopyClip.top == CopySource.y,
+                   "a move by 20 copies %lu times by %ld,%ld", (unsigned long)Copies,
+                   (long)(CopyClip.left - CopySource.x), (long)(CopyClip.top - CopySource.y));
+    HOST_CHECK(CopyClip.left == New.left - Parent.WindowRect.left && CopyClip.right == New.right - Parent.WindowRect.left);
+    Reposition(&Child, Window, Client, TRUE);
+    CheckNoUpdate(&Child);
+
+    New = Window;
+    NewClient = Client;
+    New.right += 30;
+    NewClient.right += 30;
+    Reposition(&Child, New, NewClient, FALSE);
+    CheckUpdate(&Child, Width, 0, Width + 30, Height);
+    HOST_CHECK_MSG(Copies == 0, "pixels that stay in place are copied");
+    Reposition(&Child, Window, Client, FALSE);
+    CheckNoUpdate(&Child);
+
+    Child.ExStyle |= WS_EX_LAYOUTRTL;
+    Reposition(&Child, New, NewClient, FALSE);
+    HOST_CHECK(Copies == 0 && W32kHasUpdate(&Child));
+    Child.ExStyle &= ~WS_EX_LAYOUTRTL;
+    Reposition(&Child, Window, Client, FALSE);
+
+    Main.Style |= WS_VISIBLE;
+    RedirectedWindow = &Main;
+    Window = Main.WindowRect;
+    Client = Main.ClientRect;
+    New = Window;
+    W32kOffsetRect(&New, 50, 60);
+    New.right += 100;
+    New.bottom += 100;
+    NewClient = New;
+    Width = Client.right - Client.left;
+    Height = Client.bottom - Client.top;
+    Reposition(&Main, New, NewClient, FALSE);
+    HOST_CHECK_MSG(Copies == 1 && CopyClip.left == 0 && CopyClip.top == 0 && CopyClip.right == Width &&
+                   CopyClip.bottom == Height && CopySource.x == Client.left - Window.left &&
+                   CopySource.y == Client.top - Window.top,
+                   "a client area that reaches the window edge copies %ld,%ld-%ld,%ld from %ld,%ld", (long)CopyClip.left,
+                   (long)CopyClip.top, (long)CopyClip.right, (long)CopyClip.bottom, (long)CopySource.x,
+                   (long)CopySource.y);
+    HOST_CHECK(W32kHasUpdate(&Main));
+    RedirectedWindow = NULL;
+    Main.WindowRect = Window;
+    Main.ClientRect = Client;
+    Flush();
+}
+
 static VOID TestExpose(VOID)
 {
     W32K_RGN OldVisible;
@@ -774,7 +899,7 @@ static VOID TestExpose(VOID)
     W32kGetWindowVisibleRegion(&Child, DCX_WINDOW, &OldVisible);
     W32kOffsetRect(&Child.WindowRect, 20, 0);
     W32kOffsetRect(&Child.ClientRect, 20, 0);
-    W32kExposeWindowPos(&Child, &OldWindow, &OldClient, &OldVisible, SWP_NOSIZE | SWP_NOZORDER);
+    W32kExposeWindowPos(&Child, &OldWindow, &OldClient, &OldVisible, SWP_NOSIZE | SWP_NOZORDER, NULL);
     W32kRgnFree(&OldVisible);
     W32kLeaveUser();
     CheckUpdate(&Child, 0, 0, 98, 98);
@@ -790,7 +915,7 @@ static VOID TestExpose(VOID)
     Child.Style &= ~WS_VISIBLE;
     OldWindow = Child.WindowRect;
     OldClient = Child.ClientRect;
-    W32kExposeWindowPos(&Child, &OldWindow, &OldClient, &OldVisible, SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE);
+    W32kExposeWindowPos(&Child, &OldWindow, &OldClient, &OldVisible, SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE, NULL);
     W32kRgnFree(&OldVisible);
     W32kLeaveUser();
     HOST_CHECK_MSG(W32kHasUpdate(&Parent), "hiding a child does not invalidate its area on the parent");
@@ -825,6 +950,18 @@ static VOID TestThreadDeathInPaint(VOID)
     LogCount = 0;
 }
 
+VOID W32kMirrorClientRgn(PW32K_WINDOW Target, PW32K_RGN Region)
+{
+    UNREFERENCED_PARAMETER(Target);
+    UNREFERENCED_PARAMETER(Region);
+}
+
+BOOLEAN W32kHideWindowCaret(PW32K_WINDOW Target)
+{
+    UNREFERENCED_PARAMETER(Target);
+    return FALSE;
+}
+
 int main(void)
 {
     Setup();
@@ -834,6 +971,7 @@ int main(void)
     TestParentChild();
     TestInternalPaintAndTeardown();
     TestExpose();
+    TestKeptBits();
     TestThreadDeathInPaint();
     HOST_CHECK(LockDepth == 0);
     return HOST_CHECK_DONE();

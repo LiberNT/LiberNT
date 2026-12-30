@@ -21,6 +21,8 @@ typedef struct _TEST_PROP
 } TEST_PROP;
 
 static LONG LockDepth;
+static BOOLEAN ThemeActive = TRUE;
+static UINT CloseState;
 static TEST_PROP Props[32];
 static ULONG PropCount;
 static PW32K_WINDOW Foreground;
@@ -32,6 +34,14 @@ static int RegionObject;
 
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
+
+BOOLEAN NTAPI W32kIsThemeActive(VOID) { return ThemeActive; }
+
+UINT W32kGetMenuState(HMENU Handle, UINT Id, UINT Flags)
+{
+    HOST_CHECK(LockDepth == 1 && Handle == Main.SystemMenu && Id == SC_CLOSE && Flags == MF_BYCOMMAND);
+    return CloseState;
+}
 
 PW32K_WINDOW W32kGetForegroundWindow(VOID)
 {
@@ -143,6 +153,9 @@ static VOID SetRect4(PRECT Rect, LONG Left, LONG Top, LONG Right, LONG Bottom)
 
 static VOID Reset(VOID)
 {
+    ThemeActive = TRUE;
+    CloseState = 0;
+    Main.SystemMenu = NULL;
     PropCount = 0;
     Foreground = NULL;
     Dpi = USER_DEFAULT_SCREEN_DPI;
@@ -579,6 +592,57 @@ static VOID TestCaptionButtons(VOID)
                    "an extended frame loses its caption buttons");
 }
 
+static VOID TestClassic(VOID)
+{
+    const ULONG Classic = DWM_CHROME_CLASSIC | DWM_CHROME_SYSMENU | DWM_CHROME_HAS_CAPTION | DWM_CHROME_DWM_CAPTION |
+                          DWM_CHROME_HAS_BORDER | DWM_CHROME_DWM_FRAME | DWM_CHROME_KEEP_RESIZE_BORDERS;
+    const ULONG Placed = DWM_CAPTION_STATE_VALID | DWM_CAPTION_STATE_RIGHT(DWM_CAPTION_BUTTON_CLOSE) |
+                         DWM_CAPTION_STATE_RIGHT(DWM_CAPTION_BUTTON_MAXIMIZE) |
+                         DWM_CAPTION_STATE_RIGHT(DWM_CAPTION_BUTTON_MINIMIZE);
+    DWM_WIN Out;
+
+    Reset();
+    ThemeActive = FALSE;
+    PutProp(&Main, DWM_PROP_THEMED_FRAME, 1);
+    PutProp(&Main, DWM_PROP_FRAME_ALPHA, 1);
+    PutProp(&Main, DWM_PROP_BACKDROP_NC_EXTEND, 9);
+    PutProp(&Main, DWM_PROP_UXTHEME_BACKDROP_TYPE, DWM_BACKDROP_MAIN);
+    Out = Fill(&Main);
+    HOST_CHECK_MSG(Out.ChromeFlags == Classic, "classic chrome %08lx", (unsigned long)Out.ChromeFlags);
+    HOST_CHECK_MSG(Out.CornerRadius == 0, "a frame without a theme is rounded");
+    HOST_CHECK_MSG(Out.BackdropType == 0, "the backdrop of a theme outlives the theme");
+    HOST_CHECK_MSG(!(Out.LayerFlags & DWM_WINDOW_FRAME_ALPHA), "a classic caption is blended");
+    HOST_CHECK_MSG(Out.CaptionState == Placed, "classic caption state %08lx", (unsigned long)Out.CaptionState);
+    HOST_CHECK(RectIs(&Out.CaptionButtons[DWM_CAPTION_BUTTON_CLOSE], 376, 6, 394, 24));
+    HOST_CHECK(RectIs(&Out.CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE], 356, 6, 374, 24));
+    HOST_CHECK(RectIs(&Out.CaptionButtons[DWM_CAPTION_BUTTON_MINIMIZE], 338, 6, 356, 24));
+
+    Main.SystemMenu = (HMENU)(ULONG_PTR)0x55;
+    Out = Fill(&Main);
+    HOST_CHECK(Out.CaptionState == Placed);
+    CloseState = MF_GRAYED;
+    Main.Style &= ~WS_MAXIMIZEBOX;
+    Out = Fill(&Main);
+    HOST_CHECK(Out.CaptionState == (Placed | DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_CLOSE) |
+                                    DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_MAXIMIZE)));
+    CloseState = MAXULONG;
+    Out = Fill(&Main);
+    HOST_CHECK_MSG(Out.CaptionState & DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_CLOSE),
+                   "a system menu without the close item leaves the button enabled");
+
+    Reset();
+    ThemeActive = FALSE;
+    PutProp(&Main, DWM_PROP_FRAME_ALPHA, 1);
+    PutProp(&Main, DWM_PROP_BACKDROP_NC_EXTEND, 9);
+    Main.ClientRect.top = 104;
+    Out = Fill(&Main);
+    HOST_CHECK_MSG((Out.LayerFlags & DWM_WINDOW_FRAME_ALPHA) && Out.BackdropNcExtend == 8,
+                   "a program that draws its own caption loses the extended frame without a theme");
+
+    Out = Fill(&Popup);
+    HOST_CHECK_MSG(!(Out.ChromeFlags & DWM_CHROME_CLASSIC) && Out.CaptionState == 0, "a bare popup got a classic frame");
+}
+
 int main(void)
 {
     Other.Style = WS_POPUP;
@@ -590,5 +654,6 @@ int main(void)
     TestBackdrop();
     TestExtension();
     TestCaptionButtons();
+    TestClassic();
     return HOST_CHECK_DONE();
 }

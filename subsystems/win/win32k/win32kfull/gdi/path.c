@@ -1838,7 +1838,10 @@ NtGdiGetPath(
 
     Dc = W32kLockPathDc(Handle);
     if (Dc == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return -1;
+    }
     if (Dc->Path == NULL || Dc->PathOpen)
     {
         W32kUnlockDc(Dc);
@@ -1949,9 +1952,13 @@ NtGdiPathToRegion(
     PW32K_DC Dc;
     HRGN Region;
 
-    Dc = W32kLockPathDc(Handle);
+    Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
+    {
+        if (W32K_GDI_HANDLE_TYPE(Handle) != W32kGdiTypeMetaDc)
+            W32kSetLastError(W32K_GDI_HANDLE_TYPE(Handle) == W32kGdiTypeDc ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE);
         return NULL;
+    }
     Path = W32kTakeClosedPath(Dc);
     W32kDcReadAttr(Dc, &Attr);
     W32kUnlockDc(Dc);

@@ -350,7 +350,7 @@ int WINAPI DECLSPEC_HOTPATCH SetScrollPos( HWND hwnd, int bar, int pos, BOOL red
     info.cbSize = sizeof(info);
     info.nPos   = pos;
     info.fMask  = SIF_POS | SIF_RETURNPREV;
-    return NtUserSetScrollInfo( hwnd, bar, &info, redraw );
+    return SetScrollInfo( hwnd, bar, &info, redraw );
 }
 
 
@@ -411,11 +411,16 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetScrollRange(HWND hwnd, INT nBar, INT minVal, IN
  
     TRACE("hwnd=%p nBar=%d min=%d max=%d, bRedraw=%d\n", hwnd, nBar, minVal, maxVal, bRedraw);
 
+    if ((UINT)maxVal - (UINT)minVal > MAXLONG)
+    {
+        SetLastError( ERROR_INVALID_SCROLLBAR_RANGE );
+        return FALSE;
+    }
     info.cbSize = sizeof(info);
     info.fMask  = SIF_RANGE;
     info.nMin   = minVal;
     info.nMax   = maxVal;
-    NtUserSetScrollInfo( hwnd, nBar, &info, bRedraw );
+    SetScrollInfo( hwnd, nBar, &info, bRedraw );
     return TRUE;
 }
 

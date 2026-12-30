@@ -50,6 +50,211 @@ W32kPrepareStretch(
            Stretch->SourceWidth > 0 && Stretch->SourceHeight > 0;
 }
 
+/* The source pixels of one target column or row, counted from the first source pixel of the axis */
+typedef struct _W32K_STRETCH_CELL
+{
+    LONG Sample;
+    LONG First;
+    LONG Last;
+    USHORT FirstWeight;
+    USHORT LastWeight;
+} W32K_STRETCH_CELL, *PW32K_STRETCH_CELL;
+
+#define W32K_CELL_WEIGHT 4096
+
+static
+LONG
+W32kStretchSample(
+    _In_ LONG Index,
+    _In_ LONG SourceSize,
+    _In_ LONG TargetSize,
+    _In_ BOOLEAN Mirror,
+    _In_ BOOLEAN Dib)
+{
+    LONG Sample = (LONG)(((2 * (LONGLONG)Index + 1) * SourceSize) / (2 * (LONGLONG)TargetSize));
+
+    if (Mirror)
+        return SourceSize - 1 - Sample;
+    if (!Dib && (TargetSize - SourceSize == 1 || SourceSize - TargetSize == 1))
+        return min(Index, SourceSize - 1);
+    return Sample;
+}
+
+static
+VOID
+W32kCombineCell(
+    _In_ LONG Index,
+    _In_ LONG SourceSize,
+    _In_ LONG TargetSize,
+    _In_ BOOLEAN Mirror,
+    _In_ BOOLEAN Dib,
+    _Inout_ PW32K_STRETCH_CELL Cell)
+{
+    LONG Even = Mirror ? TargetSize - 1 - Index : Index;
+
+    ASSERT(TargetSize < SourceSize);
+    if (Dib)
+    {
+        Cell->First = (LONG)(((LONGLONG)Even * SourceSize) / TargetSize);
+        Cell->Last = (LONG)((((LONGLONG)Even + 1) * SourceSize) / TargetSize);
+    }
+    else if (Mirror)
+    {
+        Cell->First = W32kStretchSample(Index, SourceSize, TargetSize, TRUE, FALSE);
+        Cell->Last = Index != 0 ? W32kStretchSample(Index - 1, SourceSize, TargetSize, TRUE, FALSE) : SourceSize;
+    }
+    else
+    {
+        Cell->First = Index != 0 ? W32kStretchSample(Index - 1, SourceSize, TargetSize, FALSE, FALSE) + 1 : 0;
+        Cell->Last = W32kStretchSample(Index, SourceSize, TargetSize, FALSE, FALSE) + 1;
+    }
+    ASSERT(Cell->First >= 0);
+    ASSERT(Cell->First < Cell->Last);
+    ASSERT(Cell->Last <= SourceSize);
+}
+
+static
+VOID
+W32kHalftoneCell(
+    _In_ LONG Index,
+    _In_ LONG SourceSize,
+    _In_ LONG TargetSize,
+    _In_ BOOLEAN Mirror,
+    _Inout_ PW32K_STRETCH_CELL Cell)
+{
+    LONGLONG Start, End;
+    LONG Even = Mirror ? TargetSize - 1 - Index : Index;
+
+    Start = ((LONGLONG)Even * SourceSize * W32K_CELL_WEIGHT) / TargetSize;
+    Cell->First = (LONG)(Start / W32K_CELL_WEIGHT);
+    if (TargetSize >= SourceSize)
+    {
+        Cell->LastWeight = (USHORT)(Start % W32K_CELL_WEIGHT);
+        Cell->FirstWeight = (USHORT)(W32K_CELL_WEIGHT - Cell->LastWeight);
+        if (Cell->LastWeight == 0 || Cell->First == SourceSize - 1)
+        {
+            Cell->Last = Cell->First + 1;
+            Cell->FirstWeight = W32K_CELL_WEIGHT;
+        }
+        else
+        {
+            Cell->Last = Cell->First + 2;
+        }
+        return;
+    }
+    End = (((LONGLONG)Even + 1) * SourceSize * W32K_CELL_WEIGHT) / TargetSize;
+    ASSERT(End > Start);
+    Cell->FirstWeight = (USHORT)(W32K_CELL_WEIGHT - Start % W32K_CELL_WEIGHT);
+    Cell->LastWeight = (USHORT)(End % W32K_CELL_WEIGHT);
+    Cell->Last = (LONG)(End / W32K_CELL_WEIGHT) + (Cell->LastWeight != 0);
+    if (Cell->LastWeight == 0)
+        Cell->LastWeight = W32K_CELL_WEIGHT;
+    ASSERT(Cell->Last <= SourceSize);
+}
+
+typedef enum _W32K_STRETCH_KIND
+{
+    W32kStretchPoint,
+    W32kStretchCombine,
+    W32kStretchHalftone
+} W32K_STRETCH_KIND;
+
+static
+VOID
+W32kStretchAxis(
+    _Out_writes_(Count) PW32K_STRETCH_CELL Cells,
+    _In_ LONG Count,
+    _In_ LONG Skipped,
+    _In_ LONG SourceStart,
+    _In_ LONG SourceSize,
+    _In_ LONG TargetSize,
+    _In_ BOOLEAN Mirror,
+    _In_ BOOLEAN Dib,
+    _In_ W32K_STRETCH_KIND Kind)
+{
+    PW32K_STRETCH_CELL Cell;
+    LONG Index;
+
+    ASSERT(Skipped >= 0);
+    ASSERT(Count >= 0 && Count <= TargetSize - Skipped);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Cell = &Cells[Index];
+        Cell->Sample = W32kStretchSample(Skipped + Index, SourceSize, TargetSize, Mirror, Dib);
+        ASSERT(Cell->Sample >= 0 && Cell->Sample < SourceSize);
+        Cell->First = Cell->Sample;
+        Cell->Last = Cell->Sample + 1;
+        Cell->FirstWeight = W32K_CELL_WEIGHT;
+        Cell->LastWeight = W32K_CELL_WEIGHT;
+        if (Kind == W32kStretchCombine && TargetSize < SourceSize)
+            W32kCombineCell(Skipped + Index, SourceSize, TargetSize, Mirror, Dib, Cell);
+        else if (Kind == W32kStretchHalftone)
+            W32kHalftoneCell(Skipped + Index, SourceSize, TargetSize, Mirror, Cell);
+        Cell->Sample += SourceStart;
+        Cell->First += SourceStart;
+        Cell->Last += SourceStart;
+    }
+}
+
+static
+ULONG
+W32kCombinePixels(
+    _In_ SURFOBJ *Source,
+    _In_ const W32K_STRETCH_CELL *Column,
+    _In_ const W32K_STRETCH_CELL *Row,
+    _In_ BOOLEAN And)
+{
+    LONG Right = min(Column->Last, Source->sizlBitmap.cx), Bottom = min(Row->Last, Source->sizlBitmap.cy);
+    ULONG Result = And ? MAXULONG : 0, Pixel;
+    LONG X, Y;
+
+    for (Y = max(Row->First, 0); Y < Bottom; Y++)
+    {
+        for (X = max(Column->First, 0); X < Right; X++)
+        {
+            Pixel = W32kEngGetPixel(Source, X, Y);
+            Result = And ? Result & Pixel : Result | Pixel;
+        }
+    }
+    return Result;
+}
+
+static
+BOOLEAN
+W32kAveragePixels(
+    _In_ SURFOBJ *Source,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_ const W32K_STRETCH_CELL *Column,
+    _In_ const W32K_STRETCH_CELL *Row,
+    _Out_ PULONG Result)
+{
+    LONG Right = min(Column->Last, Source->sizlBitmap.cx), Bottom = min(Row->Last, Source->sizlBitmap.cy);
+    ULONGLONG Sum[3] = { 0, 0, 0 }, Total = 0, Weight, RowWeight;
+    ULONG Pixel;
+    LONG X, Y;
+
+    *Result = 0;
+    for (Y = max(Row->First, 0); Y < Bottom; Y++)
+    {
+        RowWeight = Y == Row->First ? Row->FirstWeight : Y == Row->Last - 1 ? Row->LastWeight : W32K_CELL_WEIGHT;
+        for (X = max(Column->First, 0); X < Right; X++)
+        {
+            Weight = RowWeight * (X == Column->First ? Column->FirstWeight
+                                  : X == Column->Last - 1 ? Column->LastWeight : W32K_CELL_WEIGHT);
+            Pixel = W32kEngTranslate(Xlate, W32kEngGetPixel(Source, X, Y));
+            Sum[0] += Weight * (Pixel & 0xFF);
+            Sum[1] += Weight * ((Pixel >> 8) & 0xFF);
+            Sum[2] += Weight * ((Pixel >> 16) & 0xFF);
+            Total += Weight;
+        }
+    }
+    if (Total == 0)
+        return FALSE;
+    *Result = (ULONG)((Sum[0] + Total / 2) / Total) | ((ULONG)((Sum[1] + Total / 2) / Total) << 8) |
+              ((ULONG)((Sum[2] + Total / 2) / Total) << 16);
+    return TRUE;
+}
+
 static
 BOOLEAN
 W32kStretchSource(
@@ -147,6 +352,169 @@ W32kApplyRop3Full(
     return Result;
 }
 
+static
+BOOLEAN
+W32kStretchCopyRow(
+    _In_ SURFOBJ *Target,
+    _In_ SURFOBJ *Source,
+    _In_ LONG Y,
+    _In_ LONG Left,
+    _In_ LONG Right,
+    _In_ LONG SourceY,
+    _In_ const W32K_STRETCH_CELL *Columns)
+{
+    PULONG TargetRow = (PULONG)((PUCHAR)Target->pvScan0 + (LONG_PTR)Y * Target->lDelta);
+    const ULONG *SourceRow = (const ULONG *)((PUCHAR)Source->pvScan0 + (LONG_PTR)SourceY * Source->lDelta);
+    LONG X, SourceX;
+
+    ASSERT(Target->iBitmapFormat == BMF_32BPP);
+    ASSERT(Source->iBitmapFormat == BMF_32BPP);
+    ASSERT(Y >= 0 && Y < Target->sizlBitmap.cy);
+    ASSERT(Left >= 0 && Right <= Target->sizlBitmap.cx);
+    if (SourceY < 0 || SourceY >= Source->sizlBitmap.cy)
+        return FALSE;
+    for (X = Left; X < Right; X++)
+    {
+        SourceX = Columns[X - Left].Sample;
+        if (SourceX >= 0 && SourceX < Source->sizlBitmap.cx)
+            TargetRow[X] = SourceRow[SourceX];
+    }
+    return TRUE;
+}
+
+BOOL
+W32kEngStretch(
+    _In_ SURFOBJ *Target,
+    _In_opt_ SURFOBJ *Source,
+    _In_opt_ SURFOBJ *Mask,
+    _In_opt_ CLIPOBJ *Clip,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_ const RECTL *TargetRect,
+    _In_ const RECTL *SourceRect,
+    _In_opt_ const POINTL *MaskPoint,
+    _In_ ULONG Mode,
+    _In_opt_ BRUSHOBJ *Brush,
+    _In_ ROP4 Rop4,
+    _In_ BOOLEAN Dib)
+{
+    W32K_STRETCH Stretch;
+    W32K_STRETCH_KIND Kind = W32kStretchPoint;
+    PW32K_STRETCH_CELL Columns, Rows;
+    const W32K_STRETCH_CELL *Column, *Row;
+    RECTL Bounds, Rect;
+    ULONG State = 0, Bits, Mask32;
+    UCHAR Foreground = (UCHAR)(Rop4 & 0xFF), Background = (UCHAR)((Rop4 >> 8) & 0xFF);
+    BOOLEAN UsesSource = W32kRopUsesSource(Foreground) || W32kRopUsesSource(Background), Direct;
+    LONG X, Y, Width, Height, CountX, CountY;
+
+    if (!W32kIsDrawable(Target) || TargetRect == NULL || SourceRect == NULL)
+        return FALSE;
+    if (UsesSource && !W32kIsDrawable(Source))
+        return FALSE;
+    if (Mask != NULL && (MaskPoint == NULL || Mask->iBitmapFormat != BMF_1BPP || Mask->pvScan0 == NULL))
+        return FALSE;
+    if (!W32kPrepareStretch(TargetRect, SourceRect, &Stretch))
+        return TRUE;
+    if (!W32kTargetBounds(Target, &Stretch.Target, &Bounds))
+        return TRUE;
+    if (Clip != NULL && Clip->iDComplexity != DC_TRIVIAL)
+    {
+        Rect = Bounds;
+        if (!W32kEngIntersectRect(&Bounds, &Rect, &Clip->rclBounds))
+            return TRUE;
+    }
+
+    Width = Stretch.Target.right - Stretch.Target.left;
+    Height = Stretch.Target.bottom - Stretch.Target.top;
+    CountX = Bounds.right - Bounds.left;
+    CountY = Bounds.bottom - Bounds.top;
+    ASSERT(CountX > 0 && CountX <= Width);
+    ASSERT(CountY > 0 && CountY <= Height);
+    if (UsesSource && Mode == HALFTONE && Mask == NULL && Rop4 == 0xCCCC &&
+        (Target->iBitmapFormat == BMF_24BPP || Target->iBitmapFormat == BMF_32BPP))
+    {
+        Kind = W32kStretchHalftone;
+    }
+    else if (UsesSource && (Mode == BLACKONWHITE || Mode == WHITEONBLACK) &&
+             (Stretch.SourceWidth > Width || Stretch.SourceHeight > Height))
+    {
+        Kind = W32kStretchCombine;
+    }
+
+    Columns = ExAllocatePoolWithTag(PagedPool, ((SIZE_T)CountX + (SIZE_T)CountY) * sizeof(*Columns), W32K_TAG_DRAW);
+    if (Columns == NULL)
+    {
+        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    Rows = Columns + CountX;
+    W32kStretchAxis(Columns, CountX, Bounds.left - Stretch.Target.left, Stretch.SourceLeft, Stretch.SourceWidth, Width,
+                    Stretch.MirrorX, Dib, Kind);
+    W32kStretchAxis(Rows, CountY, Bounds.top - Stretch.Target.top, Stretch.SourceTop, Stretch.SourceHeight, Height,
+                    Stretch.MirrorY, Dib, Kind);
+
+    Direct = Kind == W32kStretchPoint && Mask == NULL && Rop4 == 0xCCCC && Target->iBitmapFormat == BMF_32BPP &&
+             Source->iBitmapFormat == BMF_32BPP && (Xlate == NULL || (Xlate->flXlate & XO_TRIVIAL));
+    Bits = W32kEngBitsPerPixel(Target->iBitmapFormat);
+    Mask32 = Bits >= 32 ? MAXULONG : (1UL << Bits) - 1;
+    while (W32kEngClipNext(Clip, &Bounds, CD_RIGHTDOWN, &State, &Rect))
+    {
+        for (Y = Rect.top; Y < Rect.bottom; Y++)
+        {
+            Row = &Rows[Y - Bounds.top];
+            if (Direct)
+            {
+                W32kStretchCopyRow(Target, Source, Y, Rect.left, Rect.right, Row->Sample,
+                                   &Columns[Rect.left - Bounds.left]);
+                continue;
+            }
+            for (X = Rect.left; X < Rect.right; X++)
+            {
+                ULONG Rop3 = Foreground, Pattern = 0, Color = 0;
+
+                Column = &Columns[X - Bounds.left];
+                if (Kind == W32kStretchHalftone)
+                {
+                    if (W32kAveragePixels(Source, Xlate, Column, Row, &Color))
+                        W32kEngPutPixel(Target, X, Y, Color);
+                    continue;
+                }
+                if (UsesSource && (Column->Sample < 0 || Row->Sample < 0 || Column->Sample >= Source->sizlBitmap.cx ||
+                                   Row->Sample >= Source->sizlBitmap.cy))
+                {
+                    continue;
+                }
+                if (Mask != NULL && Foreground != Background)
+                {
+                    LONG MaskX = MaskPoint->x + (Column->Sample - Stretch.SourceLeft);
+                    LONG MaskY = MaskPoint->y + (Row->Sample - Stretch.SourceTop);
+
+                    if (MaskX < 0 || MaskY < 0 || MaskX >= Mask->sizlBitmap.cx || MaskY >= Mask->sizlBitmap.cy ||
+                        W32kEngGetPixel(Mask, MaskX, MaskY) == 0)
+                        Rop3 = Background;
+                }
+                if (Brush != NULL && W32kRopUsesPattern(Rop3))
+                {
+                    if (W32kEngBrushTransparent(Brush, NULL, X, Y))
+                        continue;
+                    Pattern = W32kEngBrushColor(Brush, NULL, X, Y);
+                }
+                if (W32kRopUsesSource(Rop3))
+                {
+                    Color = Kind == W32kStretchCombine ? W32kCombinePixels(Source, Column, Row, Mode == BLACKONWHITE)
+                                                       : W32kEngGetPixel(Source, Column->Sample, Row->Sample);
+                    Color = W32kEngTranslate(Xlate, Color);
+                }
+                W32kEngPutPixel(Target, X, Y,
+                                W32kApplyRop3Full(Rop3, Pattern, Color, W32kEngGetPixel(Target, X, Y)) & Mask32);
+            }
+        }
+    }
+    ExFreePoolWithTag(Columns, W32K_TAG_DRAW);
+    Target->iUniq++;
+    return TRUE;
+}
+
 ENGAPI
 BOOL
 APIENTRY
@@ -165,65 +533,11 @@ EngStretchBltROP(
     _In_opt_ BRUSHOBJ *Brush,
     _In_ DWORD Rop4)
 {
-    W32K_STRETCH Stretch;
-    RECTL Bounds, Rect;
-    ULONG State = 0, Bits, Mask32;
-    UCHAR Foreground = (UCHAR)(Rop4 & 0xFF), Background = (UCHAR)((Rop4 >> 8) & 0xFF);
-    LONG X, Y;
-
+    /* TODO: the color adjustment of HALFTONE */
     UNREFERENCED_PARAMETER(Adjustment);
     UNREFERENCED_PARAMETER(HalftoneOrigin);
-    /* FIXME: every stretch mode samples the nearest source pixel; HALFTONE does not average */
-    UNREFERENCED_PARAMETER(Mode);
-
-    if (!W32kIsDrawable(Target) || TargetRect == NULL || SourceRect == NULL)
-        return FALSE;
-    if ((W32kRopUsesSource(Foreground) || W32kRopUsesSource(Background)) && !W32kIsDrawable(Source))
-        return FALSE;
-    if (Mask != NULL && (MaskPoint == NULL || Mask->iBitmapFormat != BMF_1BPP || Mask->pvScan0 == NULL))
-        return FALSE;
-    if (!W32kPrepareStretch(TargetRect, SourceRect, &Stretch))
-        return TRUE;
-    if (!W32kTargetBounds(Target, &Stretch.Target, &Bounds))
-        return TRUE;
-
-    Bits = W32kEngBitsPerPixel(Target->iBitmapFormat);
-    Mask32 = Bits >= 32 ? MAXULONG : (1UL << Bits) - 1;
-    while (W32kEngClipNext(Clip, &Bounds, CD_RIGHTDOWN, &State, &Rect))
-    {
-        for (Y = Rect.top; Y < Rect.bottom; Y++)
-        {
-            for (X = Rect.left; X < Rect.right; X++)
-            {
-                LONG SourceX, SourceY;
-                ULONG Rop3 = Foreground, Pattern = 0, Color = 0;
-
-                if (!W32kStretchSource(&Stretch, Source, X, Y, &SourceX, &SourceY))
-                    continue;
-                if (Mask != NULL && Foreground != Background)
-                {
-                    LONG MaskX = MaskPoint->x + (SourceX - Stretch.SourceLeft);
-                    LONG MaskY = MaskPoint->y + (SourceY - Stretch.SourceTop);
-
-                    if (MaskX < 0 || MaskY < 0 || MaskX >= Mask->sizlBitmap.cx || MaskY >= Mask->sizlBitmap.cy ||
-                        W32kEngGetPixel(Mask, MaskX, MaskY) == 0)
-                        Rop3 = Background;
-                }
-                if (Brush != NULL && W32kRopUsesPattern(Rop3))
-                {
-                    if (W32kEngBrushTransparent(Brush, NULL, X, Y))
-                        continue;
-                    Pattern = W32kEngBrushColor(Brush, NULL, X, Y);
-                }
-                if (W32kRopUsesSource(Rop3))
-                    Color = W32kEngTranslate(Xlate, W32kEngGetPixel(Source, SourceX, SourceY));
-                W32kEngPutPixel(Target, X, Y,
-                                W32kApplyRop3Full(Rop3, Pattern, Color, W32kEngGetPixel(Target, X, Y)) & Mask32);
-            }
-        }
-    }
-    Target->iUniq++;
-    return TRUE;
+    return W32kEngStretch(Target, Source, Mask, Clip, Xlate, TargetRect, SourceRect, MaskPoint, Mode, Brush, Rop4,
+                          FALSE);
 }
 
 ENGAPI

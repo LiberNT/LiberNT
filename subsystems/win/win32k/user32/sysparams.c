@@ -571,8 +571,14 @@ BOOL WINAPI EnumDisplaySettingsExW( const WCHAR *device, DWORD mode,
                                     DEVMODEW *dev_mode, DWORD flags )
 {
     UNICODE_STRING str;
+    DEVMODEW info = { .dmSize = sizeof(info) };
+
+    if (!dev_mode) return FALSE;
     RtlInitUnicodeString( &str, device );
-    return NtUserEnumDisplaySettings( &str, mode, dev_mode, flags );
+    if (NtUserEnumDisplaySettings( device ? &str : NULL, mode, &info, flags )) return FALSE;
+    info.dmSize = FIELD_OFFSET( DEVMODEW, dmICMMethod );
+    memcpy( dev_mode, &info, info.dmSize );
+    return TRUE;
 }
 
 static UINT get_ntuser_dpi_context( DPI_AWARENESS_CONTEXT context )
@@ -691,7 +697,7 @@ BOOL WINAPI AreDpiAwarenessContextsEqual( DPI_AWARENESS_CONTEXT ctx1, DPI_AWAREN
 DPI_AWARENESS WINAPI GetAwarenessFromDpiAwarenessContext( DPI_AWARENESS_CONTEXT context )
 {
     UINT value = get_ntuser_dpi_context( context );
-    if (!is_valid_dpi_awareness_context( value, 0 )) return DPI_AWARENESS_INVALID;
+    if (!is_valid_dpi_awareness_context( value, system_dpi )) return DPI_AWARENESS_INVALID;
     return NTUSER_DPI_CONTEXT_GET_AWARENESS( value );
 }
 
@@ -710,7 +716,29 @@ UINT WINAPI GetDpiFromDpiAwarenessContext( DPI_AWARENESS_CONTEXT handle )
 BOOL WINAPI IsValidDpiAwarenessContext( DPI_AWARENESS_CONTEXT context )
 {
     UINT value = get_ntuser_dpi_context( context );
-    return is_valid_dpi_awareness_context( value, 0 );
+    return is_valid_dpi_awareness_context( value, system_dpi );
+}
+
+/***********************************************************************
+ *              TransformPoint   (USER32.2557)
+ */
+BOOL WINAPI TransformPoint( POINT *point, DPI_AWARENESS_CONTEXT to, DPI_AWARENESS_CONTEXT from )
+{
+    UINT to_dpi, from_dpi;
+
+    if (!IsValidDpiAwarenessContext( from ) || !IsValidDpiAwarenessContext( to ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    to_dpi = GetAwarenessFromDpiAwarenessContext( to ) == DPI_AWARENESS_UNAWARE ? USER_DEFAULT_SCREEN_DPI : system_dpi;
+    from_dpi = GetAwarenessFromDpiAwarenessContext( from ) == DPI_AWARENESS_UNAWARE ? USER_DEFAULT_SCREEN_DPI : system_dpi;
+    if (point && to_dpi != from_dpi)
+    {
+        point->x = MulDiv( point->x, to_dpi, from_dpi );
+        point->y = MulDiv( point->y, to_dpi, from_dpi );
+    }
+    return TRUE;
 }
 
 /***********************************************************************
@@ -764,8 +792,7 @@ DPI_AWARENESS_CONTEXT WINAPI SetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT
  */
 DPI_HOSTING_BEHAVIOR WINAPI GetThreadDpiHostingBehavior( void )
 {
-    FIXME("(): stub\n");
-    return DPI_HOSTING_BEHAVIOR_DEFAULT;
+    return (DPI_HOSTING_BEHAVIOR)NtUserGetThreadInfo()->dpi_hosting;
 }
 
 /**********************************************************************
@@ -773,8 +800,16 @@ DPI_HOSTING_BEHAVIOR WINAPI GetThreadDpiHostingBehavior( void )
  */
 DPI_HOSTING_BEHAVIOR WINAPI SetThreadDpiHostingBehavior( DPI_HOSTING_BEHAVIOR value )
 {
-    FIXME("(%d): stub\n", value);
-    return DPI_HOSTING_BEHAVIOR_DEFAULT;
+    struct ntuser_thread_info *info = NtUserGetThreadInfo();
+    DPI_HOSTING_BEHAVIOR prev = (DPI_HOSTING_BEHAVIOR)info->dpi_hosting;
+
+    if (value != DPI_HOSTING_BEHAVIOR_DEFAULT && value != DPI_HOSTING_BEHAVIOR_MIXED)
+    {
+        RtlSetLastWin32Error( ERROR_INVALID_PARAMETER );
+        return DPI_HOSTING_BEHAVIOR_INVALID;
+    }
+    info->dpi_hosting = (WORD)value;
+    return prev;
 }
 
 /***********************************************************************

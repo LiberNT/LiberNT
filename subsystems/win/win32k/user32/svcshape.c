@@ -8,6 +8,7 @@
 #include "ntstatus.h"
 #define WIN32_NO_STATUS
 #include "user_private.h"
+#include "lightcolors.h"
 
 DWORD WINAPI SetProcessInteractionFlags(DWORD Flags, DWORD Mask);
 
@@ -81,7 +82,7 @@ SetSysColors(
     _In_reads_(Count) CONST INT *Indices,
     _In_reads_(Count) CONST COLORREF *Colors)
 {
-    return NtUserSetSysColors(Count, Indices, Colors, 0);
+    return SetSystemColorTable(Count, Indices, Colors);
 }
 
 BOOL

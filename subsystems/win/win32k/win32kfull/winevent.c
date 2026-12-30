@@ -261,7 +261,7 @@ W32kPostWinEvent(
     Sent->Message = Record->Event;
     W32kReferenceUserObject(Hook);
     Sent->Hook = Hook;
-    InsertTailList(&Owner->Sent, &Sent->Link);
+    InsertTailList(&Owner->WinEvents, &Sent->Link);
     W32kWakeQueue(Owner, QS_SENDMESSAGE);
 }
 

@@ -31,53 +31,35 @@ HGLOBAL createGlobalMemory(const CHAR* pString, DWORD stringLength)
 
 HANDLE setClipboardData(UINT uFormat, HANDLE hGlobalMem)
 {
-    DWORD dwSize = 0;
-    PVOID pMem = NULL;
-    HANDLE hRet = NULL;
-    HANDLE hMem = NULL;
-    SETCLIPBDATA scd = {FALSE, FALSE};
+    struct set_clipboard_params params = { 0 };
+    NTSTATUS Status;
 
-    // Get global memory
-    pMem = GlobalLock(hGlobalMem);
-    dwSize = GlobalSize(hGlobalMem);
- 
-    hMem = NtUserConvertMemHandle(pMem, dwSize);
+    params.data = GlobalLock(hGlobalMem);
+    params.size = GlobalSize(hGlobalMem);
+    Status = NtUserSetClipboardData(uFormat, hGlobalMem, &params);
     GlobalUnlock(hGlobalMem);
-    if (hMem == NULL)
-    {
-        return hMem;
-    }
-
-    scd.fGlobalHandle = TRUE;
-    hRet = NtUserSetClipboardData(uFormat, hMem, &scd);
-
-    return hRet;
+    return NT_SUCCESS(Status) ? hGlobalMem : NULL;
 }
 
 HANDLE getClipboardData(UINT uFormat)
 {
-    HANDLE hData = NULL;
-    HANDLE hGlobal = NULL;
-    PVOID pData = NULL;
-    DWORD cbData = 0;
-    GETCLIPBDATA gcd;
+    struct get_clipboard_params params = { 0 };
+    BYTE buffer[64];
+    HANDLE hGlobal;
+    PVOID pData;
 
-    hData = NtUserGetClipboardData(uFormat, &gcd);
-    if (gcd.fGlobalHandle)
-    {
-        NtUserCreateLocalMemHandle(hData, NULL, 0, &cbData);
-        hGlobal = GlobalAlloc(GMEM_DDESHARE | GMEM_MOVEABLE, cbData);
-
-        if (hGlobal == NULL)
-        {
-            return hGlobal;
-        }
-
-        pData = GlobalLock(hGlobal);
-        NtUserCreateLocalMemHandle(hData, pData, cbData, NULL);
-        GlobalUnlock(hGlobal);
-    }
-
+    params.data = buffer;
+    params.size = sizeof(buffer);
+    params.data_only = TRUE;
+    if (!NtUserGetClipboardData(uFormat, &params))
+        return NULL;
+    ok(params.data_size <= sizeof(buffer), "%Iu bytes\n", params.data_size);
+    hGlobal = GlobalAlloc(GMEM_DDESHARE | GMEM_MOVEABLE, params.data_size);
+    if (hGlobal == NULL)
+        return NULL;
+    pData = GlobalLock(hGlobal);
+    memcpy(pData, buffer, min(params.data_size, sizeof(buffer)));
+    GlobalUnlock(hGlobal);
     return hGlobal;
 }
 

@@ -34,6 +34,10 @@
 #include "windows.foundation.h"
 #define WIDL_using_Windows_Management_Deployment
 #define WIDL_using_Windows_ApplicationModel
+#define WIDL_using_Windows_ApplicationModel_Core
+#define WIDL_using_Windows_Storage
+#define WIDL_using_Windows_Storage_FileProperties
+#define WIDL_using_Windows_System
 #include "windows.management.deployment.h"
 
 extern IActivationFactory *package_manager_factory;
@@ -45,13 +49,46 @@ struct vector_iids
     const GUID *iterator;
     const GUID *vector;
     const GUID *view;
+    const WCHAR *vector_name;
+    const WCHAR *iterator_name;
 };
 
 HRESULT vector_hstring_create( IVector_HSTRING **out );
 HRESULT vector_hstring_create_copy( IIterable_HSTRING *iterable, IVector_HSTRING **out );
 HRESULT vector_inspectable_create( const struct vector_iids *iids, IVector_IInspectable **out );
 
-HRESULT deployment_operation_create_failed( HRESULT error, IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **out );
+enum deployment_action
+{
+    DEPLOYMENT_REGISTER,
+    DEPLOYMENT_REMOVE,
+};
+
+HRESULT deployment_service_call( enum deployment_action action, const WCHAR *target, DWORD options,
+                                 HRESULT *detail, WCHAR **text );
+void __RPC_USER midl_user_free( void __RPC_FAR *ptr );
+
+HRESULT deployment_operation_start( enum deployment_action action, const WCHAR *target, DWORD options,
+                                    IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **out );
+HRESULT deployment_operation_create_failed( HRESULT error, HRESULT detail, IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **out );
+
+/* What a package has to match; an empty string matches every package */
+struct package_filter
+{
+    HSTRING full_name;
+    HSTRING family_name;
+    HSTRING name;
+    HSTRING publisher;
+    PackageTypes types;
+};
+
+HRESULT find_packages_of_all_users( const struct package_filter *filter, IIterable_Package **packages );
+HRESULT find_packages_of_user( HSTRING sid, const struct package_filter *filter, IIterable_Package **packages );
+HRESULT find_package_of_all_users( HSTRING full_name, IPackage **package );
+HRESULT find_package_of_user( HSTRING sid, HSTRING full_name, IPackage **package );
+
+HRESULT package_vector_create( IVector_IInspectable **out );
+HRESULT package_create( const WCHAR *sid, const WCHAR *full_name, IPackage **out );
+const WCHAR *package_get_publisher( IPackage *iface );
 
 #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
     static inline impl_type *impl_from( iface_type *iface )                                        \

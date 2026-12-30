@@ -7,33 +7,40 @@
 #include <immdev.h>
 #include <imm32_undoc.h>
 #include <ddeml.h>
+#include <libernt/dwmframe.h>
+#include <libernt/lntspi.h>
+
+BOOL WINAPI NtUserLoadUserApiHook(void);
 
 HINSTANCE hDllInst;
 DWORD gdwErrorInfoTlsIndex = TLS_OUT_OF_INDEXES;
 
 BOOL UXTHEME_UsesDefaultSysColors(void)
 {
-    /* FIXME: the window manager keeps no default colour table, so the system colours always count as the defaults */
-    return TRUE;
+    return UserUsesLightColors();
 }
 
 void UXTHEME_NotifyWin32kThemeActive(BOOL Active)
 {
-    /* TODO: the window manager learns that a theme is active through the registered user API hook */
-    UNREFERENCED_PARAMETER(Active);
+    LNTSWITCH Switch = { sizeof(Switch), Active };
+
+    SystemParametersInfoW(SPI_SETLNTTHEMEACTIVE, 0, &Switch, 0);
 }
 
 BOOL UXTHEME_ColorSchemeChanged(BOOL Light)
 {
-    static LONG LastLight = -1;
+    return UserSetLightColorScheme(Light);
+}
 
-    /* TODO: tell the window manager the light or dark scheme for the menus it draws */
-    return InterlockedExchange(&LastLight, Light ? 1 : 0) != (Light ? 1 : 0);
+BOOL UXTHEME_IsDwmComposing(void)
+{
+    return DwmKmIsEnabled(0);
 }
 
 BOOL UXTHEME_LoadThemeHooks(void)
 {
-    /* TODO: load the registered user API hook into this process once the window manager delivers it */
+    if (!g_bThemeHooksActive && !RtlIsThreadWithinLoaderCallout())
+        NtUserLoadUserApiHook();
     return g_bThemeHooksActive;
 }
 

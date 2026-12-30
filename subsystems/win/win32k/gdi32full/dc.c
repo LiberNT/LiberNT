@@ -138,12 +138,53 @@ DC_ATTR *get_dc_attr( HDC hdc )
 {
     DWORD type = gdi_handle_type( hdc );
     DC_ATTR *dc_attr;
-    if ((type & 0x1f0000) != NTGDI_OBJ_DC || !(dc_attr = get_gdi_client_ptr( hdc, 0 )))
+    if ((type & 0x1f0000) != NTGDI_OBJ_DC)
     {
-        SetLastError( ERROR_INVALID_HANDLE );
+        /* a metafile DC does not support the call, which is no error */
+        if (type != NTGDI_OBJ_METADC) SetLastError( ERROR_INVALID_HANDLE );
         return NULL;
     }
-    return dc_attr->disabled ? NULL : dc_attr;
+    if (!(dc_attr = get_gdi_client_ptr( hdc, 0 )) || dc_attr->disabled)
+    {
+        SetLastError( !dc_attr && type == NTGDI_OBJ_ENHMETADC ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER );
+        return NULL;
+    }
+    return dc_attr;
+}
+
+/* for the calls that take a handle of another type for a bad parameter too */
+DC_ATTR *get_dc_attr_param( HDC hdc )
+{
+    DC_ATTR *dc_attr = get_dc_attr( hdc );
+
+    if (!dc_attr) SetLastError( ERROR_INVALID_PARAMETER );
+    return dc_attr;
+}
+
+/* for the calls that take a deleted DC for a bad handle too */
+DC_ATTR *get_dc_attr_handle( HDC hdc )
+{
+    DC_ATTR *dc_attr = get_dc_attr( hdc );
+
+    if (!dc_attr && !is_meta_dc( hdc )) SetLastError( ERROR_INVALID_HANDLE );
+    return dc_attr;
+}
+
+/* for the calls that leave the last error alone */
+DC_ATTR *get_dc_attr_quiet( HDC hdc )
+{
+    DWORD error = GetLastError();
+    DC_ATTR *dc_attr = get_dc_attr( hdc );
+
+    if (!dc_attr) SetLastError( error );
+    return dc_attr;
+}
+
+/* for the calls that report a handle of another type, but not a deleted DC */
+static DC_ATTR *get_dc_attr_type( HDC hdc )
+{
+    if ((gdi_handle_type( hdc ) & 0x1f0000) != NTGDI_OBJ_DC) return get_dc_attr( hdc );
+    return get_dc_attr_quiet( hdc );
 }
 
 static BOOL is_display_device( const WCHAR *name )
@@ -567,8 +608,13 @@ BOOL WINAPI DeleteDC( HDC hdc )
 {
     DC_ATTR *dc_attr;
 
-    if (is_meta_dc( hdc )) return METADC_DeleteDC( hdc );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    /* only CloseMetaFile ends a metafile DC */
+    if (is_meta_dc( hdc ))
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->print)
     {
         if (dc_attr->emf)
@@ -631,7 +677,7 @@ INT WINAPI SaveDC( HDC hdc )
     DC_ATTR *dc_attr;
 
     if (is_meta_dc( hdc )) return METADC_SaveDC( hdc );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_SaveDC( dc_attr )) return FALSE;
     return NtGdiSaveDC( hdc );
 }
@@ -644,7 +690,7 @@ BOOL WINAPI RestoreDC( HDC hdc, INT level )
     DC_ATTR *dc_attr;
 
     if (is_meta_dc( hdc )) return METADC_RestoreDC( hdc, level );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_RestoreDC( dc_attr, level )) return FALSE;
     return NtGdiRestoreDC( hdc, level );
 }
@@ -789,7 +835,7 @@ INT WINAPI ExtEscape( HDC hdc, INT escape, INT input_size, const char *input,
 
     if (is_meta_dc( hdc ))
         return METADC_ExtEscape( hdc, escape, input_size, input, output_size, output );
-    if (!(dc_attr = get_dc_attr( hdc ))) return 0;
+    if (!(dc_attr = get_dc_attr_quiet( hdc ))) return 0;
     if (dc_attr->print)
     {
         switch (escape)
@@ -819,8 +865,8 @@ INT WINAPI ExtEscape( HDC hdc, INT escape, INT input_size, const char *input,
  */
 UINT WINAPI GetTextAlign( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
-    return dc_attr ? dc_attr->text_align : 0;
+    DC_ATTR *dc_attr = get_dc_attr_quiet( hdc );
+    return dc_attr ? dc_attr->text_align : GDI_ERROR;
 }
 
 /***********************************************************************
@@ -847,7 +893,7 @@ UINT WINAPI SetTextAlign( HDC hdc, UINT align )
  */
 COLORREF WINAPI GetBkColor( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = get_dc_attr_quiet( hdc );
     return dc_attr ? dc_attr->background_color : CLR_INVALID;
 }
 
@@ -870,7 +916,7 @@ COLORREF WINAPI SetBkColor( HDC hdc, COLORREF color )
  */
 COLORREF WINAPI GetDCBrushColor( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = get_dc_attr_param( hdc );
     return dc_attr ? dc_attr->brush_color : CLR_INVALID;
 }
 
@@ -882,7 +928,7 @@ COLORREF WINAPI SetDCBrushColor( HDC hdc, COLORREF color )
     DC_ATTR *dc_attr;
     COLORREF ret;
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return CLR_INVALID;
+    if (!(dc_attr = get_dc_attr_param( hdc ))) return CLR_INVALID;
     if (dc_attr->emf && !EMFDC_SetDCBrushColor( dc_attr, color )) return CLR_INVALID;
     return NtGdiGetAndSetDCDword( hdc, NtGdiSetDCBrushColor, color, &ret ) ? ret : CLR_INVALID;
 }
@@ -892,7 +938,7 @@ COLORREF WINAPI SetDCBrushColor( HDC hdc, COLORREF color )
  */
 COLORREF WINAPI GetDCPenColor(HDC hdc)
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = get_dc_attr_param( hdc );
     return dc_attr ? dc_attr->pen_color : CLR_INVALID;
 }
 
@@ -904,7 +950,7 @@ COLORREF WINAPI SetDCPenColor( HDC hdc, COLORREF color )
     DC_ATTR *dc_attr;
     COLORREF ret;
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return CLR_INVALID;
+    if (!(dc_attr = get_dc_attr_param( hdc ))) return CLR_INVALID;
     if (dc_attr->emf && !EMFDC_SetDCPenColor( dc_attr, color )) return CLR_INVALID;
     return NtGdiGetAndSetDCDword( hdc, NtGdiSetDCPenColor, color, &ret ) ? ret : CLR_INVALID;
 }
@@ -914,8 +960,8 @@ COLORREF WINAPI SetDCPenColor( HDC hdc, COLORREF color )
  */
 COLORREF WINAPI GetTextColor( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
-    return dc_attr ? dc_attr->text_color : 0;
+    DC_ATTR *dc_attr = get_dc_attr_quiet( hdc );
+    return dc_attr ? dc_attr->text_color : CLR_INVALID;
 }
 
 /***********************************************************************
@@ -937,7 +983,7 @@ COLORREF WINAPI SetTextColor( HDC hdc, COLORREF color )
  */
 INT WINAPI GetBkMode( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = get_dc_attr_quiet( hdc );
     return dc_attr ? dc_attr->background_mode : 0;
 }
 
@@ -969,7 +1015,7 @@ INT WINAPI SetBkMode( HDC hdc, INT mode )
  */
 INT WINAPI GetGraphicsMode( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = get_dc_attr_quiet( hdc );
     return dc_attr ? dc_attr->graphics_mode : 0;
 }
 
@@ -982,6 +1028,7 @@ INT WINAPI SetGraphicsMode( HDC hdc, INT mode )
 
     TRACE( "dc %p mode %#x\n", hdc, mode );
 
+    if (!get_dc_attr_param( hdc )) return 0;
     return NtGdiGetAndSetDCDword( hdc, NtGdiSetGraphicsMode, mode, &ret ) ? ret : 0;
 }
 
@@ -990,7 +1037,7 @@ INT WINAPI SetGraphicsMode( HDC hdc, INT mode )
  */
 INT WINAPI GetArcDirection( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = get_dc_attr_quiet( hdc );
     return dc_attr ? dc_attr->arc_direction : 0;
 }
 
@@ -1010,7 +1057,7 @@ INT WINAPI SetArcDirection( HDC hdc, INT dir )
         return 0;
     }
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return 0;
+    if (!(dc_attr = get_dc_attr_quiet( hdc ))) return 0;
     if (dc_attr->emf && !EMFDC_SetArcDirection( dc_attr, dir )) return 0;
 
     ret = dc_attr->arc_direction;
@@ -1023,7 +1070,7 @@ INT WINAPI SetArcDirection( HDC hdc, INT dir )
  */
 DWORD WINAPI GetLayout( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = is_meta_dc( hdc ) ? NULL : get_dc_attr_param( hdc );
     return dc_attr ? dc_attr->layout : GDI_ERROR;
 }
 
@@ -1045,7 +1092,7 @@ DWORD WINAPI SetLayout( HDC hdc, DWORD layout )
  */
 INT WINAPI GetMapMode( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = is_meta_dc( hdc ) ? NULL : get_dc_attr_param( hdc );
     return dc_attr ? dc_attr->map_mode : 0;
 }
 
@@ -1060,7 +1107,7 @@ INT WINAPI SetMapMode( HDC hdc, INT mode )
     TRACE("%p %d\n", hdc, mode );
 
     if (is_meta_dc( hdc )) return METADC_SetMapMode( hdc, mode );
-    if (!(dc_attr = get_dc_attr( hdc ))) return 0;
+    if (!(dc_attr = get_dc_attr_param( hdc ))) return 0;
     if (dc_attr->emf && !EMFDC_SetMapMode( dc_attr, mode )) return 0;
     return NtGdiGetAndSetDCDword( hdc, NtGdiSetMapMode, mode, &ret ) ? ret : 0;
 }
@@ -1070,7 +1117,7 @@ INT WINAPI SetMapMode( HDC hdc, INT mode )
  */
 INT WINAPI GetTextCharacterExtra( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = get_dc_attr_quiet( hdc );
     return dc_attr ? dc_attr->char_extra : 0x80000000;
 }
 
@@ -1083,7 +1130,7 @@ INT WINAPI SetTextCharacterExtra( HDC hdc, INT extra )
     INT ret;
 
     if (is_meta_dc( hdc )) return METADC_SetTextCharacterExtra( hdc, extra );
-    if (!(dc_attr = get_dc_attr( hdc ))) return 0x80000000;
+    if (!(dc_attr = get_dc_attr_param( hdc ))) return 0x80000000;
     ret = dc_attr->char_extra;
     dc_attr->char_extra = extra;
     return ret;
@@ -1098,7 +1145,7 @@ DWORD WINAPI SetMapperFlags( HDC hdc, DWORD flags )
     DWORD ret;
 
     if (is_meta_dc( hdc )) return METADC_SetMapperFlags( hdc, flags );
-    if (!(dc_attr = get_dc_attr( hdc ))) return GDI_ERROR;
+    if (!(dc_attr = get_dc_attr_param( hdc ))) return GDI_ERROR;
     if (dc_attr->emf && !EMFDC_SetMapperFlags( dc_attr, flags )) return GDI_ERROR;
     ret = dc_attr->mapper_flags;
     dc_attr->mapper_flags = flags;
@@ -1110,7 +1157,7 @@ DWORD WINAPI SetMapperFlags( HDC hdc, DWORD flags )
  */
 INT WINAPI GetPolyFillMode( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = get_dc_attr_quiet( hdc );
     return dc_attr ? dc_attr->poly_fill_mode : 0;
 }
 
@@ -1142,7 +1189,7 @@ INT WINAPI SetPolyFillMode( HDC hdc, INT mode )
  */
 INT WINAPI GetStretchBltMode( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = get_dc_attr_quiet( hdc );
     return dc_attr ? dc_attr->stretch_blt_mode : 0;
 }
 
@@ -1152,7 +1199,7 @@ INT WINAPI GetStretchBltMode( HDC hdc )
 BOOL WINAPI GetBrushOrgEx( HDC hdc, POINT *point )
 {
     DC_ATTR *dc_attr;
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_param( hdc ))) return FALSE;
     *point = dc_attr->brush_org;
     return TRUE;
 }
@@ -1163,7 +1210,12 @@ BOOL WINAPI GetBrushOrgEx( HDC hdc, POINT *point )
 BOOL WINAPI SetBrushOrgEx( HDC hdc, INT x, INT y, POINT *oldorg )
 {
     DC_ATTR *dc_attr;
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (is_meta_dc( hdc ))
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_SetBrushOrgEx( dc_attr, x, y )) return FALSE;
     if (oldorg) *oldorg = dc_attr->brush_org;
     dc_attr->brush_org.x = x;
@@ -1185,11 +1237,8 @@ BOOL WINAPI FixBrushOrgEx( HDC hdc, INT x, INT y, POINT *oldorg )
  */
 BOOL WINAPI GetDCOrgEx( HDC hdc, POINT *point )
 {
-    DC_ATTR *dc_attr;
-    if (!point || !(dc_attr = get_dc_attr( hdc ))) return FALSE;
-    point->x = dc_attr->vis_rect.left;
-    point->y = dc_attr->vis_rect.top;
-    return TRUE;
+    if (!point || !get_dc_attr_quiet( hdc )) return FALSE;
+    return NtGdiGetDCPoint( hdc, NtGdiGetDCOrg, point );
 }
 
 /***********************************************************************
@@ -1198,7 +1247,7 @@ BOOL WINAPI GetDCOrgEx( HDC hdc, POINT *point )
 BOOL WINAPI GetWindowExtEx( HDC hdc, SIZE *size )
 {
     DC_ATTR *dc_attr;
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_quiet( hdc ))) return FALSE;
     *size = dc_attr->wnd_ext;
     return TRUE;
 }
@@ -1228,7 +1277,7 @@ BOOL WINAPI SetWindowExtEx( HDC hdc, INT x, INT y, SIZE *size )
 BOOL WINAPI GetWindowOrgEx( HDC hdc, POINT *point )
 {
     DC_ATTR *dc_attr;
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_quiet( hdc ))) return FALSE;
     *point = dc_attr->wnd_org;
     return TRUE;
 }
@@ -1241,7 +1290,7 @@ BOOL WINAPI SetWindowOrgEx( HDC hdc, INT x, INT y, POINT *point )
     DC_ATTR *dc_attr;
 
     if (is_meta_dc( hdc )) return METADC_SetWindowOrgEx( hdc, x, y );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_SetWindowOrgEx( dc_attr, x, y )) return FALSE;
 
     if (point) *point = dc_attr->wnd_org;
@@ -1258,7 +1307,7 @@ BOOL WINAPI OffsetWindowOrgEx( HDC hdc, INT x, INT y, POINT *point )
     DC_ATTR *dc_attr;
 
     if (is_meta_dc( hdc )) return METADC_OffsetWindowOrgEx( hdc, x, y );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (point) *point = dc_attr->wnd_org;
     dc_attr->wnd_org.x += x;
     dc_attr->wnd_org.y += y;
@@ -1275,7 +1324,7 @@ BOOL WINAPI GetViewportExtEx( HDC hdc, SIZE *size )
     DC_ATTR *dc_attr;
     POINT ext;
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_quiet( hdc ))) return FALSE;
     if (dc_attr->map_mode == MM_ISOTROPIC)
     {
         if (!NtGdiGetDCPoint( hdc, NtGdiGetViewportExt, &ext )) return FALSE;
@@ -1313,7 +1362,7 @@ BOOL WINAPI SetViewportExtEx( HDC hdc, INT x, INT y, LPSIZE size )
 BOOL WINAPI GetViewportOrgEx( HDC hdc, POINT *point )
 {
     DC_ATTR *dc_attr;
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_quiet( hdc ))) return FALSE;
     *point = dc_attr->vport_org;
     return TRUE;
 }
@@ -1326,7 +1375,7 @@ BOOL WINAPI SetViewportOrgEx( HDC hdc, INT x, INT y, POINT *point )
     DC_ATTR *dc_attr;
 
     if (is_meta_dc( hdc )) return METADC_SetViewportOrgEx( hdc, x, y );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_SetViewportOrgEx( dc_attr, x, y )) return FALSE;
 
     if (point) *point = dc_attr->vport_org;
@@ -1343,7 +1392,7 @@ BOOL WINAPI OffsetViewportOrgEx( HDC hdc, INT x, INT y, POINT *point )
     DC_ATTR *dc_attr;
 
     if (is_meta_dc( hdc )) return METADC_OffsetViewportOrgEx( hdc, x, y );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (point) *point = dc_attr->vport_org;
     dc_attr->vport_org.x += x;
     dc_attr->vport_org.y += y;
@@ -1357,6 +1406,7 @@ BOOL WINAPI OffsetViewportOrgEx( HDC hdc, INT x, INT y, POINT *point )
  */
 BOOL WINAPI GetWorldTransform( HDC hdc, XFORM *xform )
 {
+    if (!get_dc_attr_quiet( hdc )) return FALSE;
     return NtGdiGetTransform( hdc, 0x203, xform );
 }
 
@@ -1417,7 +1467,7 @@ INT WINAPI SetStretchBltMode( HDC hdc, INT mode )
 BOOL WINAPI GetCurrentPositionEx( HDC hdc, POINT *point )
 {
     DC_ATTR *dc_attr;
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_param( hdc ))) return FALSE;
     *point = dc_attr->cur_pos;
     return TRUE;
 }
@@ -1427,7 +1477,7 @@ BOOL WINAPI GetCurrentPositionEx( HDC hdc, POINT *point )
  */
 INT WINAPI GetROP2( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = get_dc_attr_quiet( hdc );
     return dc_attr ? dc_attr->rop_mode : 0;
 }
 
@@ -1490,7 +1540,12 @@ INT WINAPI SetROP2( HDC hdc, INT mode )
 BOOL WINAPI SetMiterLimit( HDC hdc, FLOAT limit, FLOAT *old_limit )
 {
     DC_ATTR *dc_attr;
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (is_meta_dc( hdc ))
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_SetMiterLimit( dc_attr, limit )) return 0;
     if (limit < 1.0f) return FALSE;
     return NtGdiSetMiterLimit( hdc, *(DWORD *)&limit, old_limit );
@@ -1515,6 +1570,7 @@ COLORREF WINAPI SetPixel( HDC hdc, INT x, INT y, COLORREF color )
  */
 BOOL WINAPI SetPixelV( HDC hdc, INT x, INT y, COLORREF color )
 {
+    if (!is_meta_dc( hdc ) && !get_dc_attr_type( hdc )) return FALSE;
     return SetPixel( hdc, x, y, color ) != CLR_INVALID;
 }
 
@@ -1528,7 +1584,7 @@ BOOL WINAPI LineTo( HDC hdc, INT x, INT y )
     TRACE( "%p, (%d, %d)\n", hdc, x, y );
 
     if (is_meta_dc( hdc )) return METADC_LineTo( hdc, x, y );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_LineTo( dc_attr, x, y )) return FALSE;
     return NtGdiLineTo( hdc, x, y );
@@ -1564,7 +1620,7 @@ BOOL WINAPI Arc( HDC hdc, INT left, INT top, INT right, INT bottom,
         return METADC_Arc( hdc, left, top, right, bottom,
                            xstart, ystart, xend, yend );
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_ArcChordPie( dc_attr, left, top, right, bottom,
                                             xstart, ystart, xend, yend, EMR_ARC ))
@@ -1585,7 +1641,7 @@ BOOL WINAPI ArcTo( HDC hdc, INT left, INT top, INT right, INT bottom,
     TRACE( "%p, (%d, %d)-(%d, %d), (%d, %d), (%d, %d)\n", hdc, left, top,
            right, bottom, xstart, ystart, xend, yend );
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_ArcChordPie( dc_attr, left, top, right, bottom,
                                             xstart, ystart, xend, yend, EMR_ARCTO ))
@@ -1610,7 +1666,7 @@ BOOL WINAPI Chord( HDC hdc, INT left, INT top, INT right, INT bottom,
         return METADC_Chord( hdc, left, top, right, bottom,
                              xstart, ystart, xend, yend );
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_ArcChordPie( dc_attr, left, top, right, bottom,
                                             xstart, ystart, xend, yend, EMR_CHORD ))
@@ -1635,7 +1691,7 @@ BOOL WINAPI Pie( HDC hdc, INT left, INT top, INT right, INT bottom,
         return METADC_Pie( hdc, left, top, right, bottom,
                            xstart, ystart, xend, yend );
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_ArcChordPie( dc_attr, left, top, right, bottom,
                                             xstart, ystart, xend, yend, EMR_PIE ))
@@ -1654,7 +1710,7 @@ BOOL WINAPI AngleArc( HDC hdc, INT x, INT y, DWORD radius, FLOAT start_angle, FL
 
     TRACE( "%p, (%d, %d), %lu, %f, %f\n", hdc, x, y, radius, start_angle, sweep_angle );
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_AngleArc( dc_attr, x, y, radius, start_angle, sweep_angle ))
         return FALSE;
@@ -1671,7 +1727,7 @@ BOOL WINAPI Ellipse( HDC hdc, INT left, INT top, INT right, INT bottom )
     TRACE( "%p, (%d, %d)-(%d, %d)\n", hdc, left, top, right, bottom );
 
     if (is_meta_dc( hdc )) return METADC_Ellipse( hdc, left, top, right, bottom );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_Ellipse( dc_attr, left, top, right, bottom )) return FALSE;
     return NtGdiEllipse( hdc, left, top, right, bottom );
@@ -1687,7 +1743,7 @@ BOOL WINAPI Rectangle( HDC hdc, INT left, INT top, INT right, INT bottom )
     TRACE( "%p, (%d, %d)-(%d, %d)\n", hdc, left, top, right, bottom );
 
     if (is_meta_dc( hdc )) return METADC_Rectangle( hdc, left, top, right, bottom );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_Rectangle( dc_attr, left, top, right, bottom )) return FALSE;
     return NtGdiRectangle( hdc, left, top, right, bottom );
@@ -1707,7 +1763,7 @@ BOOL WINAPI RoundRect( HDC hdc, INT left, INT top, INT right,
     if (is_meta_dc( hdc ))
         return METADC_RoundRect( hdc, left, top, right, bottom, ell_width, ell_height );
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_RoundRect( dc_attr, left, top, right, bottom,
                                           ell_width, ell_height ))
@@ -1726,7 +1782,7 @@ BOOL WINAPI Polygon( HDC hdc, const POINT *points, INT count )
     TRACE( "%p, %p, %d\n", hdc, points, count );
 
     if (is_meta_dc( hdc )) return METADC_Polygon( hdc, points, count );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_Polygon( dc_attr, points, count )) return FALSE;
     return NtGdiPolyPolyDraw( hdc, points, (const ULONG *)&count, 1, NtGdiPolyPolygon );
@@ -1758,7 +1814,7 @@ BOOL WINAPI Polyline( HDC hdc, const POINT *points, INT count )
     TRACE( "%p, %p, %d\n", hdc, points, count );
 
     if (is_meta_dc( hdc )) return METADC_Polyline( hdc, points, count );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_Polyline( dc_attr, points, count )) return FALSE;
     return NtGdiPolyPolyDraw( hdc, points, (const ULONG *)&count, 1, NtGdiPolyPolyline );
@@ -1788,7 +1844,7 @@ BOOL WINAPI PolyBezier( HDC hdc, const POINT *points, DWORD count )
 
     TRACE( "%p, %p, %lu\n", hdc, points, count );
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_PolyBezier( dc_attr, points, count )) return FALSE;
     return NtGdiPolyPolyDraw( hdc, points, &count, 1, NtGdiPolyBezier );
@@ -1803,7 +1859,7 @@ BOOL WINAPI PolyBezierTo( HDC hdc, const POINT *points, DWORD count )
 
     TRACE( "%p, %p, %lu\n", hdc, points, count );
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_PolyBezierTo( dc_attr, points, count )) return FALSE;
     return NtGdiPolyPolyDraw( hdc, points, &count, 1, NtGdiPolyBezierTo );
@@ -1818,7 +1874,7 @@ BOOL WINAPI PolylineTo( HDC hdc, const POINT *points, DWORD count )
 
     TRACE( "%p, %p, %lu\n", hdc, points, count );
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_PolylineTo( dc_attr, points, count )) return FALSE;
     return NtGdiPolyPolyDraw( hdc, points, &count, 1, NtGdiPolylineTo );
@@ -1833,7 +1889,7 @@ BOOL WINAPI PolyDraw( HDC hdc, const POINT *points, const BYTE *types, INT count
 
     TRACE( "%p, %p, %p, %lu\n", hdc, points, types, count );
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_PolyDraw( dc_attr, points, types, count )) return FALSE;
     return NtGdiPolyDraw( hdc, points, types, count );
@@ -1849,7 +1905,7 @@ BOOL WINAPI FillRgn( HDC hdc, HRGN hrgn, HBRUSH hbrush )
     TRACE( "%p, %p, %p\n", hdc, hrgn, hbrush );
 
     if (is_meta_dc( hdc )) return METADC_FillRgn( hdc, hrgn, hbrush );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_FillRgn( dc_attr, hrgn, hbrush )) return FALSE;
     return NtGdiFillRgn( hdc, hrgn, hbrush );
@@ -1865,7 +1921,7 @@ BOOL WINAPI PaintRgn( HDC hdc, HRGN hrgn )
     TRACE( "%p, %p\n", hdc, hrgn );
 
     if (is_meta_dc( hdc )) return METADC_PaintRgn( hdc, hrgn );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_PaintRgn( dc_attr, hrgn )) return FALSE;
     return NtGdiFillRgn( hdc, hrgn, GetCurrentObject( hdc, OBJ_BRUSH ));
@@ -1881,7 +1937,7 @@ BOOL WINAPI FrameRgn( HDC hdc, HRGN hrgn, HBRUSH hbrush, INT width, INT height )
     TRACE( "%p, %p, %p, %dx%d\n", hdc, hrgn, hbrush, width, height );
 
     if (is_meta_dc( hdc )) return METADC_FrameRgn( hdc, hrgn, hbrush, width, height );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_FrameRgn( dc_attr, hrgn, hbrush, width, height ))
         return FALSE;
@@ -1898,7 +1954,7 @@ BOOL WINAPI InvertRgn( HDC hdc, HRGN hrgn )
     TRACE( "%p, %p\n", hdc, hrgn );
 
     if (is_meta_dc( hdc )) return METADC_InvertRgn( hdc, hrgn );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_InvertRgn( dc_attr, hrgn )) return FALSE;
     return NtGdiInvertRgn( hdc, hrgn );
@@ -1914,7 +1970,7 @@ BOOL WINAPI ExtFloodFill( HDC hdc, INT x, INT y, COLORREF color, UINT fill_type 
     TRACE( "%p, (%d, %d), %08lx, %x\n", hdc, x, y, color, fill_type );
 
     if (is_meta_dc( hdc )) return METADC_ExtFloodFill( hdc, x, y, color, fill_type );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_ExtFloodFill( dc_attr, x, y, color, fill_type )) return FALSE;
     return NtGdiExtFloodFill( hdc, x, y, color, fill_type );
@@ -1959,7 +2015,7 @@ BOOL WINAPI SetTextJustification( HDC hdc, INT extra, INT breaks )
     DC_ATTR *dc_attr;
 
     if (is_meta_dc( hdc )) return METADC_SetTextJustification( hdc, extra, breaks );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_quiet( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_SetTextJustification( dc_attr, extra, breaks ))
         return FALSE;
     return NtGdiSetTextJustification( hdc, extra, breaks );
@@ -1973,7 +2029,7 @@ BOOL WINAPI PatBlt( HDC hdc, INT left, INT top, INT width, INT height, DWORD rop
     DC_ATTR *dc_attr;
 
     if (is_meta_dc( hdc )) return METADC_PatBlt( hdc, left, top, width, height, rop );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_PatBlt( dc_attr, left, top, width, height, rop ))
         return FALSE;
@@ -1990,13 +2046,14 @@ BOOL WINAPI DECLSPEC_HOTPATCH BitBlt( HDC hdc_dst, INT x_dst, INT y_dst, INT wid
 
     if (is_meta_dc( hdc_dst )) return METADC_BitBlt( hdc_dst, x_dst, y_dst, width, height,
                                                  hdc_src, x_src, y_src, rop );
-    if (!(dc_attr = get_dc_attr( hdc_dst ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc_dst ))) return FALSE;
+    if (((rop ^ (rop >> 2)) & 0x330000) && !get_dc_attr_quiet( hdc_src )) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_BitBlt( dc_attr, x_dst, y_dst, width, height,
                                        hdc_src, x_src, y_src, rop ))
         return FALSE;
     return NtGdiBitBlt( hdc_dst, x_dst, y_dst, width, height,
-                        hdc_src, x_src, y_src, rop, 0 /* FIXME */, 0 /* FIXME */ );
+                        hdc_src, x_src, y_src, rop, CLR_INVALID, 0 );
 }
 
 /***********************************************************************
@@ -2019,7 +2076,7 @@ BOOL WINAPI StretchBlt( HDC hdc, INT x_dst, INT y_dst, INT width_dst, INT height
         return FALSE;
     return NtGdiStretchBlt( hdc, x_dst, y_dst, width_dst, height_dst,
                             hdc_src, x_src, y_src, width_src,
-                            height_src, rop, 0 /* FIXME */ );
+                            height_src, rop, CLR_INVALID );
 }
 
 /***********************************************************************
@@ -2048,7 +2105,7 @@ BOOL WINAPI PlgBlt( HDC hdc, const POINT *points, HDC hdc_src, INT x_src, INT y_
 {
     DC_ATTR *dc_attr;
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_PlgBlt( dc_attr, points, hdc_src, x_src, y_src,
                                        width, height, mask, x_mask, y_mask ))
@@ -2146,7 +2203,7 @@ INT WINAPI DECLSPEC_HOTPATCH StretchDIBits( HDC hdc, INT x_dst, INT y_dst, INT w
     if (is_meta_dc( hdc ))
         return METADC_StretchDIBits( hdc, x_dst, y_dst, width_dst, height_dst, x_src, y_src,
                                      width_src, height_src, bits, bmi, coloruse, rop );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->print) print_call_start_page( dc_attr );
     if (dc_attr->emf && !EMFDC_StretchDIBits( dc_attr, x_dst, y_dst, width_dst, height_dst,
                                               x_src, y_src, width_src, height_src, bits,
@@ -2164,7 +2221,7 @@ BOOL WINAPI BeginPath(HDC hdc)
 {
     DC_ATTR *dc_attr;
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_BeginPath( dc_attr )) return FALSE;
     return NtGdiBeginPath( hdc );
 }
@@ -2176,7 +2233,7 @@ BOOL WINAPI EndPath(HDC hdc)
 {
     DC_ATTR *dc_attr;
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_EndPath( dc_attr )) return FALSE;
     return NtGdiEndPath( hdc );
 }
@@ -2188,7 +2245,7 @@ BOOL WINAPI AbortPath( HDC hdc )
 {
     DC_ATTR *dc_attr;
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_AbortPath( dc_attr )) return FALSE;
     return NtGdiAbortPath( hdc );
 }
@@ -2251,7 +2308,7 @@ BOOL WINAPI FlattenPath( HDC hdc )
 {
     DC_ATTR *dc_attr;
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_FlattenPath( dc_attr )) return FALSE;
     return NtGdiFlattenPath( hdc );
 }
@@ -2285,6 +2342,7 @@ BOOL WINAPI SelectClipPath( HDC hdc, INT mode )
  */
 INT WINAPI GetClipRgn( HDC hdc, HRGN rgn )
 {
+    if (!is_meta_dc( hdc ) && !get_dc_attr_param( hdc )) return -1;
     return NtGdiGetRandomRgn( hdc, rgn, NTGDI_RGN_MIRROR_RTL | 1 );
 }
 
@@ -2306,7 +2364,7 @@ INT WINAPI IntersectClipRect( HDC hdc, INT left, INT top, INT right, INT bottom 
     TRACE("%p %d,%d - %d,%d\n", hdc, left, top, right, bottom );
 
     if (is_meta_dc( hdc )) return METADC_IntersectClipRect( hdc, left, top, right, bottom );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_IntersectClipRect( dc_attr, left, top, right, bottom ))
         return FALSE;
     return NtGdiIntersectClipRect( hdc, left, top, right, bottom );
@@ -2320,7 +2378,7 @@ INT WINAPI OffsetClipRgn( HDC hdc, INT x, INT y )
     DC_ATTR *dc_attr;
 
     if (is_meta_dc( hdc )) return METADC_OffsetClipRgn( hdc, x, y );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_OffsetClipRgn( dc_attr, x, y )) return FALSE;
     return NtGdiOffsetClipRgn( hdc, x, y );
 }
@@ -2333,7 +2391,7 @@ INT WINAPI ExcludeClipRect( HDC hdc, INT left, INT top, INT right, INT bottom )
     DC_ATTR *dc_attr;
 
     if (is_meta_dc( hdc )) return METADC_ExcludeClipRect( hdc, left, top, right, bottom );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_ExcludeClipRect( dc_attr, left, top, right, bottom ))
         return FALSE;
     return NtGdiExcludeClipRect( hdc, left, top, right, bottom );
@@ -2349,7 +2407,7 @@ INT WINAPI ExtSelectClipRgn( HDC hdc, HRGN hrgn, INT mode )
     TRACE("%p %p %d\n", hdc, hrgn, mode );
 
     if (is_meta_dc( hdc )) return METADC_ExtSelectClipRgn( hdc, hrgn, mode );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_ExtSelectClipRgn( dc_attr, hrgn, mode ))
         return FALSE;
     return NtGdiExtSelectClipRgn( hdc, hrgn, mode );
@@ -2370,6 +2428,11 @@ INT WINAPI SetMetaRgn( HDC hdc )
 {
     DC_ATTR *dc_attr;
 
+    if (is_meta_dc( hdc ))
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return 0;
+    }
     if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_SetMetaRgn( dc_attr )) return FALSE;
     return NtGdiSetMetaRgn( hdc );
@@ -2451,7 +2514,7 @@ HPALETTE WINAPI SelectPalette( HDC hdc, HPALETTE palette, BOOL force_background 
 
     palette = get_full_gdi_handle( palette );
     if (is_meta_dc( hdc )) return ULongToHandle( METADC_SelectPalette( hdc, palette ) );
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_SelectPalette( dc_attr, palette )) return 0;
     return pfnSelectPalette( hdc, palette, force_background );
 }
@@ -2464,8 +2527,12 @@ UINT WINAPI RealizePalette( HDC hdc )
     DC_ATTR *dc_attr;
 
     if (is_meta_dc( hdc )) return METADC_RealizePalette( hdc );
-    if ((gdi_handle_type( hdc ) & 0x1f0000) != NTGDI_OBJ_DC) return GDI_ERROR;
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if ((gdi_handle_type( hdc ) & 0x1f0000) != NTGDI_OBJ_DC)
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return GDI_ERROR;
+    }
+    if (!(dc_attr = get_dc_attr_type( hdc ))) return FALSE;
     if (dc_attr->emf && !EMFDC_RealizePalette( dc_attr )) return 0;
     return pfnRealizePalette( hdc );
 }
@@ -2484,6 +2551,7 @@ BOOL WINAPI GdiSetPixelFormat( HDC hdc, INT format, const PIXELFORMATDESCRIPTOR 
  */
 BOOL WINAPI CancelDC(HDC hdc)
 {
+    if (!get_dc_attr_type( hdc )) return FALSE;
     return NtGdiCancelDC( hdc );
 }
 

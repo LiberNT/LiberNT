@@ -10,7 +10,7 @@
 
 #define W32K_DX_PUBLISH_FLAGS                                                                                  \
     (DWM_DX_PUBLISH_PREMULTIPLIED | DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_SCANOUT | DWM_DX_PUBLISH_LAYER | \
-     DWM_DX_PUBLISH_SOURCE_REGION)
+     DWM_DX_PUBLISH_SOURCE_REGION | DWM_DX_PUBLISH_FLIP | DWM_DX_PUBLISH_UNSCALED)
 #define W32K_DX_UPDATE_FLAGS (DWM_DX_PUBLISH_PREMULTIPLIED | DWM_DX_UPDATE_PREMULTIPLIED)
 
 static
@@ -38,6 +38,143 @@ W32kNextDxUpdateId(
     State->NextDxUpdateId++;
     ASSERT(State->NextDxUpdateId != 0);
     return State->NextDxUpdateId;
+}
+
+static
+VOID
+W32kForgetDxDirty(
+    _Inout_ PW32K_DX_SURFACE Dx)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Dx->AcceptedUpdateId = 0;
+    Dx->FrameUpdateId = 0;
+    Dx->Dirty.Count = 0;
+    Dx->FrameDirty.Count = 0;
+}
+
+static
+BOOLEAN
+W32kIsValidDxDirty(
+    _In_ const DWM_DX_SURFACE_EXCHANGE *Request)
+{
+    const RECTL *Rect;
+    ULONG Index;
+
+    if (Request->Dirty.Count > ARRAYSIZE(Request->Dirty.Rects))
+        return FALSE;
+    for (Index = 0; Index < Request->Dirty.Count; Index++)
+    {
+        Rect = &Request->Dirty.Rects[Index];
+        if (Rect->left < 0 || Rect->top < 0 || Rect->left >= Rect->right || Rect->top >= Rect->bottom ||
+            (ULONG)Rect->right > Request->Info.Width || (ULONG)Rect->bottom > Request->Info.Height)
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* The rectangles say what differs from the shown frame only when nothing but the pixels changed since that frame */
+static
+BOOLEAN
+W32kIsDxDirtyExact(
+    _In_ const W32K_DX_SURFACE *Dx,
+    _In_ const DWM_DX_SURFACE_EXCHANGE *Request)
+{
+    BOOLEAN Region = (Request->Flags & DWM_DX_PUBLISH_SOURCE_REGION) != 0;
+
+    return Request->Dirty.Count != 0 && Request->UpdateId != 0 && Request->UpdateId == Dx->PublishedUpdateId &&
+           Request->Window == Dx->Window && !(Request->Flags & DWM_DX_PUBLISH_LAYER) && Request->Flags == Dx->Flags &&
+           Request->Rotation == Dx->Rotation && Request->ColorSpace == Dx->ColorSpace &&
+           RtlEqualMemory(&Request->Info, &Dx->Info, sizeof(Dx->Info)) &&
+           (Region ? Request->SourceX : 0) == Dx->SourceX && (Region ? Request->SourceY : 0) == Dx->SourceY &&
+           (Region ? Request->SourceWidth : Request->Info.Width) == Dx->SourceWidth &&
+           (Region ? Request->SourceHeight : Request->Info.Height) == Dx->SourceHeight;
+}
+
+static
+VOID
+W32kAddDxDirty(
+    _Inout_ PW32K_DX_SURFACE Dx,
+    _In_ const DWM_DX_DIRTY *Dirty)
+{
+    ULONG Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Dirty->Count != 0);
+    ASSERT(Dirty->Count <= ARRAYSIZE(Dirty->Rects));
+
+    for (Index = 0; Index < Dirty->Count; Index++)
+    {
+        if (Dx->AcceptedUpdateId != 0)
+            DwmDxDirtyAdd(&Dx->Dirty, &Dirty->Rects[Index]);
+        if (Dx->FrameUpdateId != 0)
+            DwmDxDirtyAdd(&Dx->FrameDirty, &Dirty->Rects[Index]);
+    }
+    ASSERT(Dx->Dirty.Count <= ARRAYSIZE(Dx->Dirty.Rects));
+    ASSERT(Dx->FrameDirty.Count <= ARRAYSIZE(Dx->FrameDirty.Rects));
+}
+
+static
+VOID
+W32kAcceptDxFrame(
+    _Inout_ PW32K_DX_SURFACE Dx,
+    _In_ ULONGLONG UpdateId)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(UpdateId != 0);
+
+    if (Dx->FrameUpdateId != UpdateId)
+        return;
+    ASSERT(Dx->AcceptedUpdateId <= UpdateId);
+    Dx->Dirty = Dx->FrameDirty;
+    Dx->AcceptedUpdateId = UpdateId;
+}
+
+static
+VOID
+W32kFillFrameDxDirty(
+    _Inout_ PW32K_DX_SURFACE Dx,
+    _Inout_ PDWM_WIN Out)
+{
+    RECTL Layer;
+    RECTL Moved;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Dx->PublishedUpdateId != 0);
+    ASSERT(Out->DxUpdateId == Dx->PublishedUpdateId);
+    ASSERT(Out->DxDirty.Count == 0);
+
+    if (Dx->FrameUpdateId != Dx->PublishedUpdateId)
+    {
+        Dx->FrameUpdateId = Dx->PublishedUpdateId;
+        Dx->FrameDirty.Count = 0;
+    }
+    /* TODO: map the rectangles of a rotated or scaled layer; the whole layer is refreshed */
+    if (Dx->AcceptedUpdateId == 0 || Dx->Rotation > DWM_DX_ROTATION_IDENTITY ||
+        Out->DxDrawWidth != Out->DxSourceWidth || Out->DxDrawHeight != Out->DxSourceHeight)
+    {
+        return;
+    }
+    ASSERT(Dx->AcceptedUpdateId <= Dx->PublishedUpdateId);
+    ASSERT(Dx->Dirty.Count <= ARRAYSIZE(Dx->Dirty.Rects));
+    Layer.left = 0;
+    Layer.top = 0;
+    Layer.right = (LONG)Out->DxDrawWidth;
+    Layer.bottom = (LONG)Out->DxDrawHeight;
+    for (Index = 0; Index < Dx->Dirty.Count; Index++)
+    {
+        Moved = Dx->Dirty.Rects[Index];
+        Moved.left -= (LONG)Out->DxSourceX;
+        Moved.top -= (LONG)Out->DxSourceY;
+        Moved.right -= (LONG)Out->DxSourceX;
+        Moved.bottom -= (LONG)Out->DxSourceY;
+        if (W32kIntersectRectl(&Out->DxDirty.Rects[Out->DxDirty.Count], &Moved, &Layer))
+            Out->DxDirty.Count++;
+    }
+    Out->DxPreviousUpdateId = Dx->AcceptedUpdateId;
 }
 
 static
@@ -186,7 +323,8 @@ W32kDrainDxPublications(
     {
         Next = Entry->Flink;
         Publication = CONTAINING_RECORD(Entry, W32K_DX_PUBLICATION, Link);
-        if (!RetiredOnly || Publication->Retired)
+        /* The display can still show a retired scanout surface until the compositor reports it idle */
+        if (!RetiredOnly || (Publication->Retired && (!Publication->Scanout || Publication->Idle)))
             W32kCompleteDxPublication(State, Publication);
     }
     ASSERT(RetiredOnly || IsListEmpty(&State->Publications));
@@ -207,10 +345,12 @@ W32kFillFrameDx(
     _Inout_ PW32K_REDIRECTION Redirection,
     _Inout_ PDWM_WIN Out)
 {
-    PW32K_WINDOW TopLevel = Redirection->Window;
+    PW32K_WINDOW Source = Redirection->Window;
+    PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Source);
     PW32K_DX_SURFACE Dx = &Redirection->Dx;
-    PW32K_WINDOW Source;
+    PW32K_WINDOW Window;
     RECTL Backing;
+    RECTL Parent;
     RECTL Client;
     RECTL Clip;
     BOOLEAN Native;
@@ -220,12 +360,9 @@ W32kFillFrameDx(
 
     if (!W32kHasDxContent(Redirection))
         return;
-    Source = W32kValidateWindow((HWND)(ULONG_PTR)Dx->Window);
-    if (Source == NULL || W32kRedirectionTopLevel(Source) != TopLevel)
-    {
-        W32kFreeDxSurface(State, Redirection);
-        return;
-    }
+    ASSERT(TopLevel != NULL);
+    ASSERT(Redirection->Child == (Source != TopLevel));
+    ASSERT((HWND)(ULONG_PTR)Dx->Window == W32kWindowHandle(Source));
 
     Client.left = Source->ClientRect.left - TopLevel->WindowRect.left;
     Client.top = Source->ClientRect.top - TopLevel->WindowRect.top;
@@ -238,6 +375,17 @@ W32kFillFrameDx(
     Out->DxClientX = Client.left;
     Out->DxClientY = Client.top;
     (VOID)W32kIntersectRectl(&Out->DxClip, &Client, &Backing);
+    for (Window = Source; Window != TopLevel; Window = Window->Parent)
+    {
+        if (!(Window->Style & WS_VISIBLE))
+            RtlZeroMemory(&Out->DxClip, sizeof(Out->DxClip));
+        Parent.left = Window->Parent->ClientRect.left - TopLevel->WindowRect.left;
+        Parent.top = Window->Parent->ClientRect.top - TopLevel->WindowRect.top;
+        Parent.right = Window->Parent->ClientRect.right - TopLevel->WindowRect.left;
+        Parent.bottom = Window->Parent->ClientRect.bottom - TopLevel->WindowRect.top;
+        Backing = Out->DxClip;
+        (VOID)W32kIntersectRectl(&Out->DxClip, &Backing, &Parent);
+    }
     Native = (Dx->Flags & DWM_DX_PUBLISH_LAYER) || Dx->Info.Version == DWM_DX_SURFACE_INFO_VERSION;
     Out->DxDrawWidth = Native ? Dx->Info.Width : (ULONG)(Client.right - Client.left);
     Out->DxDrawHeight = Native ? Dx->Info.Height : (ULONG)(Client.bottom - Client.top);
@@ -266,12 +414,19 @@ W32kFillFrameDx(
     Out->DxSourceY = Dx->SourceY;
     Out->DxSourceWidth = Dx->SourceWidth;
     Out->DxSourceHeight = Dx->SourceHeight;
+    Out->DxRotation = Dx->Rotation;
+    Out->DxColorSpace = Dx->ColorSpace;
+    W32kFillFrameDxDirty(Dx, Out);
     if (Dx->Flags & DWM_DX_PUBLISH_PREMULTIPLIED)
         Out->LayerFlags |= DWM_WINDOW_DX_PREMULTIPLIED_ALPHA;
     if (Dx->Flags & DWM_DX_PUBLISH_RETAINED)
         Out->LayerFlags |= DWM_WINDOW_DX_RETAINED;
     if (Dx->Flags & DWM_DX_PUBLISH_SCANOUT)
         Out->LayerFlags |= DWM_WINDOW_DX_SCANOUT;
+    if (Dx->Flags & DWM_DX_PUBLISH_FLIP)
+        Out->LayerFlags |= DWM_WINDOW_DX_FLIP;
+    if (Dx->Flags & DWM_DX_PUBLISH_UNSCALED)
+        Out->LayerFlags |= DWM_WINDOW_DX_UNSCALED;
     if (Dx->Publication != NULL)
     {
         ASSERT(Dx->Publication->UpdateId == Dx->PublishedUpdateId);
@@ -309,6 +464,18 @@ W32kIsValidDxPublication(
         return FALSE;
     if ((Flags & DWM_DX_PUBLISH_SCANOUT) && !(Flags & DWM_DX_PUBLISH_RETAINED))
         return FALSE;
+    if ((Flags & DWM_DX_PUBLISH_FLIP) && (!(Flags & DWM_DX_PUBLISH_RETAINED) || (Flags & DWM_DX_PUBLISH_LAYER)))
+        return FALSE;
+    if (Request->Rotation > DWM_DX_ROTATION_270 ||
+        (Request->ColorSpace != 0 && !DwmDxColorSpaceSupported(Info->Format, Request->ColorSpace)))
+    {
+        return FALSE;
+    }
+    if ((Request->Rotation > DWM_DX_ROTATION_IDENTITY || Request->ColorSpace != 0 || (Flags & DWM_DX_PUBLISH_UNSCALED)) &&
+        (Flags & (DWM_DX_PUBLISH_LAYER | DWM_DX_PUBLISH_SCANOUT)))
+    {
+        return FALSE;
+    }
     if (Flags & DWM_DX_PUBLISH_SOURCE_REGION)
     {
         if (Flags & (DWM_DX_PUBLISH_LAYER | DWM_DX_PUBLISH_SCANOUT))
@@ -330,7 +497,7 @@ W32kIsValidDxPublication(
         default:
             return FALSE;
     }
-    return Request->UpdateRect.left == 0 && Request->UpdateRect.top == 0 &&
+    return W32kIsValidDxDirty(Request) && Request->UpdateRect.left == 0 && Request->UpdateRect.top == 0 &&
            (ULONG)Request->UpdateRect.right == Info->Width && (ULONG)Request->UpdateRect.bottom == Info->Height;
 }
 
@@ -402,14 +569,21 @@ static
 NTSTATUS
 W32kWriteDxExchange(
     _Out_ PVOID User,
-    _In_ const DWM_DX_SURFACE_EXCHANGE *Request)
+    _In_ const DWM_DX_SURFACE_EXCHANGE *Request,
+    _In_ ULONG NtHandle)
 {
+    DWM_DX_SURFACE_EXCHANGE Output = *Request;
     NTSTATUS Status = STATUS_SUCCESS;
 
+    if (NtHandle != 0)
+    {
+        Output.GlobalShare = NtHandle;
+        Output.Flags |= DWM_DX_PUBLISH_NT_HANDLE;
+    }
     _SEH2_TRY
     {
         ProbeForWrite(User, sizeof(*Request), sizeof(ULONG));
-        *(volatile DWM_DX_SURFACE_EXCHANGE *)User = *Request;
+        *(volatile DWM_DX_SURFACE_EXCHANGE *)User = Output;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -417,6 +591,24 @@ W32kWriteDxExchange(
     }
     _SEH2_END;
     return Status;
+}
+
+static
+BOOLEAN
+W32kMayPresentToWindow(
+    _In_ PW32K_WINDOW Window,
+    _In_ ULONG Flags)
+{
+    PW32K_THREAD Presenter = W32kGetCurrentThread();
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Window->Thread != NULL);
+
+    if (Window->Thread->Process->Process == PsGetCurrentProcess())
+        return TRUE;
+    if (Presenter == NULL || Window->Thread->Desktop != Presenter->Desktop)
+        return FALSE;
+    return !(Flags & DWM_DX_PUBLISH_FLIP) || !W32kIsLowerIntegrity(Presenter, Window->Thread);
 }
 
 static
@@ -439,8 +631,17 @@ W32kDxProducerWindow(
         return Request->Action == DWM_DX_SURFACE_UNREGISTER ? STATUS_NOT_FOUND : STATUS_ACCESS_DENIED;
     if (Window->Flags & W32K_WINDOW_DESKTOP)
         return STATUS_NOT_FOUND;
-    if (Window->Thread == NULL || Window->Thread->Process->Process != PsGetCurrentProcess())
+    if (Window->Thread == NULL)
         return STATUS_ACCESS_DENIED;
+    if (Request->Action == DWM_DX_SURFACE_PUBLISH || Request->Action == DWM_DX_SURFACE_RESERVE)
+    {
+        if (!W32kMayPresentToWindow(Window, Request->Flags))
+            return STATUS_ACCESS_DENIED;
+    }
+    else if (Window->Thread->Process->Process != PsGetCurrentProcess() && Request->Action != DWM_DX_SURFACE_UNREGISTER)
+    {
+        return STATUS_ACCESS_DENIED;
+    }
     *TopLevel = W32kRedirectionTopLevel(Window);
     if (*TopLevel == NULL || !W32kIsComposedTopLevel(*TopLevel))
     {
@@ -499,12 +700,13 @@ W32kDxRegister(
     Request->SurfaceId = Redirection->SurfaceId;
     Request->Generation = W32kNextRedirectionGeneration(State);
     Request->UpdateId = 0;
-    Status = W32kWriteDxExchange(User, Request);
+    Status = W32kWriteDxExchange(User, Request, 0);
     if (!NT_SUCCESS(Status))
         return Status;
 
     W32kReplaceDxSurface(State, Redirection);
     Dx->Window = Request->Window;
+    Dx->Producer = PsGetCurrentProcess();
     Dx->AdapterLuid = Request->AdapterLuid;
     Dx->GlobalShare = Request->GlobalShare;
     Dx->Generation = Request->Generation;
@@ -522,13 +724,19 @@ W32kDxPublish(
     _Inout_ PW32K_COMPOSE_SESSION State,
     _Out_ PVOID User,
     _Inout_ PDWM_DX_SURFACE_EXCHANGE Request,
+    _In_ ULONG NtHandle,
     _Inout_ PW32K_REDIRECTION Redirection,
     _Inout_ PKEVENT *ReadyEvent,
     _Inout_ PW32K_DX_PUBLICATION *Publication)
 {
     PW32K_DX_SURFACE Dx = &Redirection->Dx;
     PW32K_DX_PUBLICATION Record;
+    DWM_DX_DIRTY FrameDirty;
+    DWM_DX_DIRTY Dirty;
+    BOOLEAN ExactDirty;
     BOOLEAN Supersede;
+    ULONGLONG AcceptedUpdateId;
+    ULONGLONG FrameUpdateId;
     ULONGLONG UpdateId;
     NTSTATUS Status;
 
@@ -541,6 +749,7 @@ W32kDxPublish(
     Supersede = (Request->Flags & DWM_DX_PUBLISH_RETAINED) && (Dx->Flags & DWM_DX_PUBLISH_RETAINED);
     if (!Supersede && Dx->IssuedUpdateId > Dx->ConsumedUpdateId)
         return STATUS_DEVICE_BUSY;
+    ExactDirty = W32kIsDxDirtyExact(Dx, Request);
 
     Request->SurfaceId = Redirection->SurfaceId;
     if (W32kIsSameDxResource(Dx, Request) && RtlEqualMemory(&Dx->Info, &Request->Info, sizeof(Dx->Info)))
@@ -548,19 +757,34 @@ W32kDxPublish(
     else
         Request->Generation = W32kNextRedirectionGeneration(State);
     Request->UpdateId = State->NextDxUpdateId + 1;
-    Status = W32kWriteDxExchange(User, Request);
+    Status = W32kWriteDxExchange(User, Request, NtHandle);
     if (!NT_SUCCESS(Status))
         return Status;
     UpdateId = W32kNextDxUpdateId(State);
     ASSERT(UpdateId == Request->UpdateId);
 
+    AcceptedUpdateId = Dx->AcceptedUpdateId;
+    FrameUpdateId = Dx->FrameUpdateId;
+    Dirty = Dx->Dirty;
+    FrameDirty = Dx->FrameDirty;
     W32kReplaceDxSurface(State, Redirection);
+    if (ExactDirty)
+    {
+        Dx->AcceptedUpdateId = AcceptedUpdateId;
+        Dx->FrameUpdateId = FrameUpdateId;
+        Dx->Dirty = Dirty;
+        Dx->FrameDirty = FrameDirty;
+        W32kAddDxDirty(Dx, &Request->Dirty);
+    }
     Dx->Window = Request->Window;
+    Dx->Producer = PsGetCurrentProcess();
     Dx->AdapterLuid = Request->AdapterLuid;
     Dx->GlobalShare = Request->GlobalShare;
     Dx->Generation = Request->Generation;
     Dx->Flags = Request->Flags;
     Dx->Info = Request->Info;
+    Dx->Rotation = Request->Rotation;
+    Dx->ColorSpace = Request->ColorSpace;
     if (Request->Flags & DWM_DX_PUBLISH_SOURCE_REGION)
     {
         Dx->SourceX = Request->SourceX;
@@ -594,6 +818,8 @@ W32kDxPublish(
     Record->Generation = Dx->Generation;
     Record->UpdateId = UpdateId;
     Record->Retained = (Request->Flags & DWM_DX_PUBLISH_RETAINED) != 0;
+    Record->Scanout = (Request->Flags & DWM_DX_PUBLISH_SCANOUT) != 0;
+    ASSERT(!Record->Scanout || Record->Retained);
     InsertTailList(&State->Publications, &Record->Link);
     State->PublicationCount++;
     Dx->Publication = Record;
@@ -609,6 +835,7 @@ W32kDxIssue(
     _Inout_ PW32K_COMPOSE_SESSION State,
     _Out_ PVOID User,
     _Inout_ PDWM_DX_SURFACE_EXCHANGE Request,
+    _In_ ULONG NtHandle,
     _In_ PW32K_WINDOW Source,
     _Inout_ PW32K_REDIRECTION Redirection)
 {
@@ -631,7 +858,7 @@ W32kDxIssue(
     Request->SurfaceId = Redirection->SurfaceId;
     Request->Generation = Dx->Generation;
     Request->UpdateId = State->NextDxUpdateId + 1;
-    Status = W32kWriteDxExchange(User, Request);
+    Status = W32kWriteDxExchange(User, Request, NtHandle);
     if (!NT_SUCCESS(Status))
         return Status;
     UpdateId = W32kNextDxUpdateId(State);
@@ -685,6 +912,7 @@ W32kDxUpdate(
     else
         Dx->Flags &= ~DWM_DX_PUBLISH_PREMULTIPLIED;
     /* TODO: the rectangle an update changed, for a compositor that redraws only what changed; the whole client is redrawn */
+    W32kForgetDxDirty(Dx);
     Dx->PublishedUpdateId = Request->UpdateId;
     W32kWakeDxSurface(State, Redirection);
     return STATUS_SUCCESS;
@@ -696,6 +924,7 @@ W32kDxProducerAction(
     _Inout_ PW32K_COMPOSE_SESSION State,
     _Out_ PVOID User,
     _Inout_ PDWM_DX_SURFACE_EXCHANGE Request,
+    _In_ ULONG NtHandle,
     _Inout_ PKEVENT *ReadyEvent,
     _Inout_ PW32K_DX_PUBLICATION *Publication)
 {
@@ -713,33 +942,46 @@ W32kDxProducerAction(
     Status = W32kDxProducerWindow(Request, &Source, &TopLevel);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (Request->Action == DWM_DX_SURFACE_REGISTER || Request->Action == DWM_DX_SURFACE_PUBLISH)
+    if (Request->Action == DWM_DX_SURFACE_REGISTER || Request->Action == DWM_DX_SURFACE_PUBLISH ||
+        Request->Action == DWM_DX_SURFACE_RESERVE)
     {
-        Redirection = W32kGetCompositionEntry(TopLevel);
+        Redirection = Source == TopLevel ? W32kGetCompositionEntry(TopLevel) : W32kGetChildFrameEntry(Source, TopLevel);
         if (Redirection == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
     }
     else
     {
-        Redirection = TopLevel->Redirection;
+        Redirection = Source->Redirection;
         if (Redirection == NULL)
             return STATUS_NOT_FOUND;
     }
-    ASSERT(Redirection->Window == TopLevel);
+    ASSERT(Redirection->Window == Source);
     Dx = &Redirection->Dx;
 
     switch (Request->Action)
     {
+        case DWM_DX_SURFACE_RESERVE:
+            return STATUS_SUCCESS;
         case DWM_DX_SURFACE_REGISTER:
-            return W32kDxRegister(State, User, Request, Source, Redirection, ReadyEvent);
         case DWM_DX_SURFACE_PUBLISH:
-            return W32kDxPublish(State, User, Request, Redirection, ReadyEvent, Publication);
+            if (Request->Action == DWM_DX_SURFACE_REGISTER)
+                Status = W32kDxRegister(State, User, Request, Source, Redirection, ReadyEvent);
+            else
+                Status = W32kDxPublish(State, User, Request, NtHandle, Redirection, ReadyEvent, Publication);
+            if (!NT_SUCCESS(Status) && Redirection->Child && Dx->GlobalShare == 0)
+                W32kDeleteRedirection(State, Redirection);
+            return Status;
         case DWM_DX_SURFACE_UNREGISTER:
+            if (Source->Thread->Process->Process != PsGetCurrentProcess() && Dx->Producer != PsGetCurrentProcess())
+                return STATUS_ACCESS_DENIED;
             if (!W32kIsSameDxResource(Dx, Request) || Dx->Generation != Request->Generation)
                 return STATUS_NOT_FOUND;
             if (!(Dx->Flags & DWM_DX_PUBLISH_RETAINED) && Dx->IssuedUpdateId > Dx->ConsumedUpdateId)
                 return STATUS_DEVICE_BUSY;
-            W32kFreeDxSurface(State, Redirection);
+            if (Redirection->Child)
+                W32kDeleteRedirection(State, Redirection);
+            else
+                W32kFreeDxSurface(State, Redirection);
             return STATUS_SUCCESS;
         case DWM_DX_SURFACE_PLACE:
             if (!W32kIsSameDxResource(Dx, Request) || !(Dx->Flags & DWM_DX_PUBLISH_LAYER) ||
@@ -753,7 +995,7 @@ W32kDxProducerAction(
             W32kWakeDxSurface(State, Redirection);
             return STATUS_SUCCESS;
         case DWM_DX_SURFACE_ISSUE:
-            return W32kDxIssue(State, User, Request, Source, Redirection);
+            return W32kDxIssue(State, User, Request, NtHandle, Source, Redirection);
         case DWM_DX_SURFACE_UPDATE:
             return W32kDxUpdate(State, Request, Source, Redirection);
         default:
@@ -782,6 +1024,8 @@ W32kDxCompositorAction(
     if (Publication != NULL)
     {
         Redirection = State->Surfaces[Publication->SurfaceId];
+        if (Request->Action == DWM_DX_SURFACE_CONSUMED && Redirection != NULL)
+            W32kAcceptDxFrame(&Redirection->Dx, Publication->UpdateId);
         if (Request->Action == DWM_DX_SURFACE_IDLE)
         {
             if (!Publication->Retained || !Publication->Delivered)
@@ -830,6 +1074,7 @@ W32kDwmDxSurfaceRequest(
     DWM_DX_SURFACE_EXCHANGE Request;
     PW32K_DX_PUBLICATION Publication = NULL;
     PKEVENT ReadyEvent = NULL;
+    ULONG NtHandle = 0;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -848,6 +1093,22 @@ W32kDwmDxSurfaceRequest(
 
     if (Request.StructSize != sizeof(Request))
         return STATUS_INFO_LENGTH_MISMATCH;
+
+    if (Request.Flags & DWM_DX_PUBLISH_NT_HANDLE)
+    {
+        if ((Request.Action != DWM_DX_SURFACE_PUBLISH && Request.Action != DWM_DX_SURFACE_UNREGISTER &&
+             Request.Action != DWM_DX_SURFACE_PLACE && Request.Action != DWM_DX_SURFACE_ISSUE) ||
+            Request.GlobalShare == 0)
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        NtHandle = Request.GlobalShare;
+        Status = W32kResolveDxShare(ULongToHandle(NtHandle), &Request.GlobalShare);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        ASSERT(Request.GlobalShare != 0);
+        Request.Flags &= ~DWM_DX_PUBLISH_NT_HANDLE;
+    }
 
     switch (Request.Action)
     {
@@ -868,6 +1129,7 @@ W32kDwmDxSurfaceRequest(
         case DWM_DX_SURFACE_PLACE:
         case DWM_DX_SURFACE_ISSUE:
         case DWM_DX_SURFACE_UPDATE:
+        case DWM_DX_SURFACE_RESERVE:
             break;
         case DWM_DX_SURFACE_ISSUE_GDI:
         case DWM_DX_SURFACE_CANCEL_GDI:
@@ -879,7 +1141,7 @@ W32kDwmDxSurfaceRequest(
     }
 
     W32kEnterUserExclusive();
-    Status = W32kDxProducerAction(W32kComposeState(), User, &Request, &ReadyEvent, &Publication);
+    Status = W32kDxProducerAction(W32kComposeState(), User, &Request, NtHandle, &ReadyEvent, &Publication);
     W32kLeaveUser();
 
     if (ReadyEvent != NULL)

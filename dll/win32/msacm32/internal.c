@@ -42,7 +42,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(msacm);
 /**********************************************************************/
 
 HANDLE MSACM_hHeap = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef MSACM_pFirstACMDriverID
 static PWINE_ACMDRIVERID MSACM_pFirstACMDriverID = NULL;
 static CRITICAL_SECTION MSACM_RegisterLock;
@@ -173,7 +173,7 @@ static BOOL MSACM_FillCache(PWINE_ACMDRIVERID padid)
 	padid->aFormatTag[ntag].cbwfx = aftd.cbFormatSize;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!padid->pLocalDriver)
         acmDriverClose(had, 0);
 #else
@@ -390,7 +390,7 @@ void MSACM_RegisterAllDrivers(void)
 	    if (!wcsnicmp(valname, msacmW, ARRAY_SIZE(msacmW)))
 		MSACM_RegisterDriver(valname, buf, 0);
 	    ++i;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	    cnt = ARRAY_SIZE(valname);
 	    bufLen = sizeof(buf);
 #endif
@@ -534,7 +534,7 @@ void MSACM_RePositionDriver(PWINE_ACMDRIVERID padid, DWORD dwPriority)
         while (pTargetPosition->pNextACMDriverID != NULL) {
             pTargetPosition = pTargetPosition->pNextACMDriverID;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         padid->pPrevACMDriverID = pTargetPosition;
         padid->pNextACMDriverID = NULL;
         pTargetPosition->pNextACMDriverID = padid;
@@ -790,7 +790,7 @@ PWINE_ACMDRIVERID MSACM_UnregisterDriver(PWINE_ACMDRIVERID p)
     return pNextACMDriverID;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void MSACM_InitializeDriverList(void)
 {
     InitializeCriticalSection(&MSACM_RegisterLock);
@@ -1062,7 +1062,7 @@ PWINE_ACMLOCALDRIVERINST MSACM_OpenLocalDriver(PWINE_ACMLOCALDRIVER paldrv, LPAR
      * + first open with NULL as lParam2 (session instance),
      * + then do a second open with the real non null lParam2)
      */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (MSACM_GetNumberOfModuleRefs(paldrv->hModule, paldrv->lpDrvProc, NULL) == 0 && lParam2)
     {
         PWINE_ACMLOCALDRIVERINST   ret;

@@ -7,7 +7,10 @@
 
 #include "eng/engp.h"
 #include <ndk/kefuncs.h>
+#include <ntddvdeo.h>
 #include <ntstrsafe.h>
+#include <d3dkmthk.h>
+#include "dxgk/wddm_bridge.h"
 
 #define W32K_TAG_DISPLAY_MODES 'jK3W'
 #define W32K_TAG_DISPLAY_CHANGE 'DK3W'
@@ -19,6 +22,8 @@ typedef struct _W32K_MONITOR
 {
     W32K_USER_OBJECT Header;
     PW32K_PDEV Pdev;
+    ULONG Cascaded;
+    LONG ScaleStep;
 } W32K_MONITOR, *PW32K_MONITOR;
 
 typedef struct _W32K_MONITOR_SESSION
@@ -67,6 +72,218 @@ W32kPdevSize(
     }
     *Width = (LONG)Pdev->DevMode.dmPelsWidth;
     *Height = (LONG)Pdev->DevMode.dmPelsHeight;
+}
+
+#define W32K_MIN_SCALED_LINES 600
+#define W32K_EDID_BLOCK 128
+
+static const USHORT W32kScaleDpis[] = { 96, 120, 144, 168, 192, 216, 240, 288, 336, 384, 432, 480 };
+
+/* The scale steps of a monitor count from the recommended one, the system DPI; a larger scale is offered while the
+ * screen keeps 600 lines. A step outside that range is kept as it was asked for and takes the nearest scale. */
+static
+ULONG
+W32kMonitorScaleRange(
+    _In_ const RECT *Monitor,
+    _Out_ PLONG Smallest,
+    _Out_ PLONG Largest)
+{
+    ULONG SystemDpi = W32kGetSystemDpi();
+    ULONG Height = (ULONG)max(Monitor->bottom - Monitor->top, 0);
+    ULONG Recommended = 0;
+    ULONG Last = 0;
+
+    while (Recommended + 1 < RTL_NUMBER_OF(W32kScaleDpis) && W32kScaleDpis[Recommended + 1] <= SystemDpi)
+        Recommended++;
+    while (Last + 1 < RTL_NUMBER_OF(W32kScaleDpis) &&
+           (ULONGLONG)Height * USER_DEFAULT_SCREEN_DPI / W32kScaleDpis[Last + 1] >= W32K_MIN_SCALED_LINES)
+    {
+        Last++;
+    }
+    Last = max(Last, Recommended);
+    *Smallest = -(LONG)Recommended;
+    *Largest = (LONG)(Last - Recommended);
+    ASSERT(*Smallest <= 0);
+    ASSERT(*Largest >= 0);
+    return Recommended;
+}
+
+static
+VOID
+W32kUpdateMonitorDpiLocked(
+    _In_ ULONG Index)
+{
+    LONG Smallest;
+    LONG Largest;
+    ULONG Recommended;
+    LONG Step;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Index < W32kMonitorCount);
+
+    Recommended = W32kMonitorScaleRange(&W32kMonitorViews[Index].Monitor, &Smallest, &Largest);
+    Step = max(min(W32kMonitors[Index]->ScaleStep, Largest), Smallest);
+    ASSERT((LONG)Recommended + Step >= 0);
+    ASSERT((LONG)Recommended + Step < (LONG)RTL_NUMBER_OF(W32kScaleDpis));
+    W32kMonitorViews[Index].Dpi = W32kScaleDpis[(LONG)Recommended + Step];
+}
+
+static PDEVICE_OBJECT W32kReferenceMonitorDevice(_In_ PW32K_PDEV Pdev, _In_ ULONG Index, _Out_ PULONG StateFlags);
+
+/* The base block of the EDID the monitor device keeps in the registry, else the one its target reports */
+static
+BOOLEAN
+W32kReadMonitorEdid(
+    _In_ PW32K_PDEV Pdev,
+    _In_ PCWSTR Device,
+    _Out_writes_bytes_(W32K_EDID_BLOCK) PUCHAR Edid)
+{
+    static const UCHAR Header[8] = { 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 };
+    static UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"EDID");
+    PKEY_VALUE_PARTIAL_INFORMATION Info = NULL;
+    RXGK_TARGET_INFO_PACKET Target;
+    PDEVICE_OBJECT Monitor;
+    BOOLEAN Found = FALSE;
+    ULONG StateFlags;
+    ULONG Length = 0;
+    ULONG Source;
+    LUID Adapter;
+    HANDLE Key;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    C_ASSERT(sizeof(Target.Edid) == W32K_EDID_BLOCK);
+
+    Monitor = W32kReferenceMonitorDevice(Pdev, 0, &StateFlags);
+    if (Monitor != NULL)
+    {
+        Status = IoOpenDeviceRegistryKey(Monitor, PLUGPLAY_REGKEY_DEVICE, KEY_QUERY_VALUE, &Key);
+        if (NT_SUCCESS(Status))
+        {
+            Status = ZwQueryValueKey(Key, &ValueName, KeyValuePartialInformation, NULL, 0, &Length);
+            if ((Status == STATUS_BUFFER_TOO_SMALL || Status == STATUS_BUFFER_OVERFLOW) && Length != 0)
+                Info = ExAllocatePoolWithTag(PagedPool, Length, W32K_TAG_DISPLAY_CHANGE);
+            if (Info != NULL)
+            {
+                Status = ZwQueryValueKey(Key, &ValueName, KeyValuePartialInformation, Info, Length, &Length);
+                if (NT_SUCCESS(Status) && Info->Type == REG_BINARY && Info->DataLength >= W32K_EDID_BLOCK &&
+                    RtlEqualMemory(Info->Data, Header, sizeof(Header)))
+                {
+                    RtlCopyMemory(Edid, Info->Data, W32K_EDID_BLOCK);
+                    Found = TRUE;
+                }
+                ExFreePoolWithTag(Info, W32K_TAG_DISPLAY_CHANGE);
+            }
+            ZwClose(Key);
+        }
+        ObDereferenceObject(Monitor);
+    }
+    if (Found)
+        return TRUE;
+    Status = WddmBridgeQueryDisplayTarget(Device, &Adapter, &Source, &Target);
+    if (!NT_SUCCESS(Status) || Target.Size == 0 || !(Target.Flags & RXGK_TARGET_INFO_CONNECTED) ||
+        !(Target.Flags & RXGK_TARGET_INFO_EDID))
+    {
+        return FALSE;
+    }
+    RtlCopyMemory(Edid, Target.Edid, W32K_EDID_BLOCK);
+    return TRUE;
+}
+
+/* The key of a monitor's scale in the user's settings: the model, serial number and date of its EDID, then its display */
+static
+VOID
+W32kMonitorScaleName(
+    _In_ PW32K_PDEV Pdev,
+    _In_ PCWSTR Device,
+    _Out_writes_(Count) PWCHAR Name,
+    _In_ SIZE_T Count)
+{
+    UCHAR Edid[W32K_EDID_BLOCK];
+    PCWSTR Display = wcsrchr(Device, L'\\') != NULL ? wcsrchr(Device, L'\\') + 1 : Device;
+    ULONG Maker;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!W32kReadMonitorEdid(Pdev, Device, Edid))
+    {
+        Status = RtlStringCchPrintfW(Name, Count, L"NOEDID^%ws", Display);
+    }
+    else
+    {
+        Maker = ((ULONG)Edid[8] << 8) | Edid[9];
+        Status = RtlStringCchPrintfW(Name, Count, L"%wc%wc%wc%04X%lu_%02X_%04X_%02X^%ws",
+                                     L'@' + ((Maker >> 10) & 0x1F), L'@' + ((Maker >> 5) & 0x1F), L'@' + (Maker & 0x1F),
+                                     Edid[10] | (Edid[11] << 8),
+                                     Edid[12] | ((ULONG)Edid[13] << 8) | ((ULONG)Edid[14] << 16) | ((ULONG)Edid[15] << 24),
+                                     Edid[16], 1990 + Edid[17], Edid[23], Display);
+    }
+    ASSERT(NT_SUCCESS(Status));
+}
+
+/* The scales the user chose, read once the user is known; a display without a choice has the recommended scale */
+VOID
+W32kLoadMonitorScales(
+    _In_ BOOLEAN DefaultUser)
+{
+    WCHAR Device[CCHDEVICENAME];
+    WCHAR Name[W32K_SCALE_NAME_CHARS];
+    PW32K_PDEV Pdev = NULL;
+    ULONG Index;
+    LONG Step;
+
+    PAGED_CODE();
+    C_ASSERT(sizeof(Device) == sizeof(((PW32K_MONITOR_VIEW)NULL)->Device));
+
+    for (Index = 0; Index < W32K_MAX_MONITORS; Index++)
+    {
+        W32kEnterUserShared();
+        Device[0] = UNICODE_NULL;
+        if (Index < W32kMonitorCount)
+        {
+            RtlCopyMemory(Device, W32kMonitorViews[Index].Device, sizeof(Device));
+            Pdev = W32kMonitors[Index]->Pdev;
+        }
+        W32kLeaveUser();
+        if (Device[0] == UNICODE_NULL)
+            break;
+        W32kMonitorScaleName(Pdev, Device, Name, RTL_NUMBER_OF(Name));
+        Step = W32kLoadMonitorScale(DefaultUser, Name);
+        W32kEnterUserExclusive();
+        if (Index < W32kMonitorCount && wcscmp(W32kMonitorViews[Index].Device, Device) == 0)
+        {
+            W32kMonitors[Index]->ScaleStep = Step;
+            W32kUpdateMonitorDpiLocked(Index);
+        }
+        W32kLeaveUser();
+    }
+}
+
+BOOLEAN
+W32kGetDisplayScale(
+    _In_ PW32K_PDEV Pdev,
+    _Out_ PLONG Smallest,
+    _Out_ PLONG Current,
+    _Out_ PLONG Largest)
+{
+    BOOLEAN Found = FALSE;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    *Smallest = *Current = *Largest = 0;
+    W32kEnterUserShared();
+    for (Index = 0; Index < W32kMonitorCount && !Found; Index++)
+    {
+        if (W32kMonitors[Index]->Pdev != Pdev)
+            continue;
+        W32kMonitorScaleRange(&W32kMonitorViews[Index].Monitor, Smallest, Largest);
+        *Current = W32kMonitors[Index]->ScaleStep;
+        Found = TRUE;
+    }
+    W32kLeaveUser();
+    return Found;
 }
 
 NTSTATUS
@@ -126,17 +343,17 @@ W32kCreateMonitors(VOID)
         View->Monitor.right = Left + Width;
         View->Monitor.bottom = Top + Height;
         View->Work = View->Monitor;
-        /* FIXME: every monitor reports the system DPI */
-        View->Dpi = USER_DEFAULT_SCREEN_DPI;
         Status = RtlStringCbPrintfW(View->Device, sizeof(View->Device), L"\\\\.\\DISPLAY%lu",
                                    Pdevs[Index]->DeviceNumber + 1);
         ASSERT(NT_SUCCESS(Status));
         NextLeft = max(NextLeft, View->Monitor.right);
         W32kMonitors[W32kMonitorCount++] = Monitor;
+        W32kUpdateMonitorDpiLocked(W32kMonitorCount - 1);
     }
     ASSERT(W32kMonitorCount <= W32K_MAX_MONITORS);
     ASSERT(W32kMonitorCount == 0 || (W32kMonitorViews[0].Flags & W32K_MONITOR_PRIMARY));
     W32kLeaveUser();
+    W32kLoadMonitorScales(TRUE);
     return Status;
 }
 
@@ -261,6 +478,39 @@ W32kGetMonitorRectsLocked(
     return TRUE;
 }
 
+/* Each window at the default place stands one step further down and right, within a quarter of the work area */
+LONG
+NTAPI
+W32kNextCascadeOffset(
+    _In_ const RECT *Rect,
+    _In_ ULONG Flags,
+    _In_ LONG Step)
+{
+    PW32K_MONITOR Monitor;
+    const RECT *Work;
+    ULONG Index;
+    LONG Offset;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Step > 0);
+
+    Index = W32kPickMonitor(W32kMonitorViews, W32kMonitorCount, Rect, Flags);
+    if (Index == W32K_NO_MONITOR)
+        return 0;
+    ASSERT(Index < W32kMonitorCount);
+    Monitor = W32kMonitors[Index];
+    ASSERT(Monitor != NULL);
+    Work = &W32kMonitorViews[Index].Work;
+    Monitor->Cascaded++;
+    Offset = (LONG)Monitor->Cascaded * Step;
+    if (Offset + 2 * Step > (Work->right - Work->left) / 4 || Offset > (Work->bottom - Work->top) / 4)
+    {
+        Offset = Step;
+        Monitor->Cascaded = 0;
+    }
+    return Offset;
+}
+
 BOOLEAN
 NTAPI
 W32kGetMonitorHandleRectsLocked(
@@ -305,6 +555,24 @@ W32kGetMonitorDpiLocked(
         }
     }
     return W32kGetSystemDpi();
+}
+
+/* The DPI of the monitor a rectangle is on, or nearest to */
+ULONG
+NTAPI
+W32kGetRectDpiLocked(
+    _In_ const RECT *Rect)
+{
+    ULONG Index;
+
+    ASSERT(W32kIsUserLocked());
+
+    Index = W32kPickMonitor(W32kMonitorViews, W32kMonitorCount, Rect, MONITOR_DEFAULTTONEAREST);
+    if (Index == W32K_NO_MONITOR)
+        return W32kGetSystemDpi();
+    ASSERT(Index < W32kMonitorCount);
+    ASSERT(W32kMonitorViews[Index].Dpi >= USER_DEFAULT_SCREEN_DPI);
+    return W32kMonitorViews[Index].Dpi;
 }
 
 VOID
@@ -763,6 +1031,149 @@ W32kCopyDisplayString(
     ASSERT(NT_SUCCESS(Status) || Status == STATUS_BUFFER_OVERFLOW);
 }
 
+/* GUID_DEVINTERFACE_MONITOR of ntddvdeo.h */
+static const GUID W32kMonitorInterface =
+    { 0xe6f07b5f, 0xee97, 0x4a90, { 0xb0, 0x76, 0x33, 0xf5, 0x7b, 0xf4, 0xea, 0xa7 } };
+
+/* The device of a monitor on the display, referenced, as the display driver lists it */
+static
+PDEVICE_OBJECT
+W32kReferenceMonitorDevice(
+    _In_ PW32K_PDEV Pdev,
+    _In_ ULONG Index,
+    _Out_ PULONG StateFlags)
+{
+    PVIDEO_MONITOR_DEVICE List = NULL;
+    PDEVICE_OBJECT Found = NULL;
+    ULONG Entry;
+    DWORD Returned;
+
+    PAGED_CODE();
+
+    *StateFlags = 0;
+    if (Pdev->Device == NULL ||
+        EngDeviceIoControl((HANDLE)Pdev->Device, IOCTL_VIDEO_ENUM_MONITOR_PDO, NULL, 0, &List, sizeof(List),
+                           &Returned) != ERROR_SUCCESS ||
+        Returned != sizeof(List) || List == NULL)
+    {
+        return NULL;
+    }
+    for (Entry = 0; List[Entry].pdo != NULL; Entry++)
+    {
+        if (Entry == Index)
+        {
+            Found = (PDEVICE_OBJECT)List[Entry].pdo;
+            *StateFlags = List[Entry].flag;
+        }
+        else
+        {
+            ObDereferenceObject(List[Entry].pdo);
+        }
+    }
+    ExFreePool(List);
+    return Found;
+}
+
+/* The user-mode form of the monitor's interface name */
+static
+VOID
+W32kReadMonitorInterface(
+    _In_ PDEVICE_OBJECT Device,
+    _Out_writes_(Count) PWCHAR Name,
+    _In_ ULONG Count)
+{
+    PWSTR List = NULL;
+
+    PAGED_CODE();
+    ASSERT(Count > 4);
+
+    Name[0] = UNICODE_NULL;
+    if (!NT_SUCCESS(IoGetDeviceInterfaces(&W32kMonitorInterface, Device, 0, &List)))
+        return;
+    ASSERT(List != NULL);
+    if (List[0] != UNICODE_NULL && !NT_SUCCESS(RtlStringCchCopyW(Name, Count, List)))
+        Name[0] = UNICODE_NULL;
+    ExFreePool(List);
+    if (Name[0] == L'\\' && Name[1] == L'?' && Name[2] == L'?' && Name[3] == L'\\')
+        Name[1] = L'\\';
+}
+
+BOOLEAN
+W32kMonitorInterfaceName(
+    _In_ PW32K_PDEV Pdev,
+    _In_ ULONG Index,
+    _Out_writes_(Count) PWCHAR Name,
+    _In_ ULONG Count)
+{
+    PDEVICE_OBJECT Device;
+    ULONG StateFlags;
+
+    PAGED_CODE();
+    ASSERT(Count != 0);
+
+    Name[0] = UNICODE_NULL;
+    Device = W32kReferenceMonitorDevice(Pdev, Index, &StateFlags);
+    if (Device == NULL)
+        return FALSE;
+    W32kReadMonitorInterface(Device, Name, Count);
+    ObDereferenceObject(Device);
+    return Name[0] != UNICODE_NULL;
+}
+
+static
+BOOLEAN
+W32kReadDeviceString(
+    _In_ PDEVICE_OBJECT Device,
+    _In_ DEVICE_REGISTRY_PROPERTY Property,
+    _Out_writes_(Count) PWCHAR Buffer,
+    _In_ ULONG Count)
+{
+    ULONG Length = 0;
+
+    PAGED_CODE();
+    ASSERT(Count != 0);
+
+    if (!NT_SUCCESS(IoGetDeviceProperty(Device, Property, (Count - 1) * sizeof(WCHAR), Buffer, &Length)))
+        Length = 0;
+    ASSERT(Length <= (Count - 1) * sizeof(WCHAR));
+    Buffer[Length / sizeof(WCHAR)] = UNICODE_NULL;
+    return Buffer[0] != UNICODE_NULL;
+}
+
+static
+VOID
+W32kDescribeMonitorDevice(
+    _In_ PDEVICE_OBJECT Device,
+    _In_ DWORD Flags,
+    _Inout_ DISPLAY_DEVICEW *Info)
+{
+    static const WCHAR ClassRoot[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Class\\";
+    WCHAR DriverKey[64];
+    WCHAR HardwareIds[256];
+
+    PAGED_CODE();
+
+    W32kReadDeviceString(Device, DevicePropertyDeviceDescription, Info->DeviceString,
+                         RTL_NUMBER_OF(Info->DeviceString));
+    if (W32kReadDeviceString(Device, DevicePropertyDriverKeyName, DriverKey, RTL_NUMBER_OF(DriverKey)))
+    {
+        W32kCopyDisplayString(Info->DeviceKey, RTL_NUMBER_OF(Info->DeviceKey), ClassRoot);
+        RtlStringCchCatW(Info->DeviceKey, RTL_NUMBER_OF(Info->DeviceKey), DriverKey);
+    }
+    if (Flags & EDD_GET_DEVICE_INTERFACE_NAME)
+    {
+        W32kReadMonitorInterface(Device, Info->DeviceID, RTL_NUMBER_OF(Info->DeviceID));
+        return;
+    }
+    /* The first hardware ID, then the driver key that tells two monitors of one model apart */
+    if (W32kReadDeviceString(Device, DevicePropertyHardwareID, HardwareIds, RTL_NUMBER_OF(HardwareIds)))
+    {
+        W32kCopyDisplayString(Info->DeviceID, RTL_NUMBER_OF(Info->DeviceID), HardwareIds);
+        RtlStringCchCatW(Info->DeviceID, RTL_NUMBER_OF(Info->DeviceID), L"\\");
+        RtlStringCchCatW(Info->DeviceID, RTL_NUMBER_OF(Info->DeviceID), DriverKey);
+    }
+}
+
 NTSTATUS
 NTAPI
 NtUserEnumDisplayDevices(
@@ -775,7 +1186,8 @@ NtUserEnumDisplayDevices(
     W32K_DISPLAY_SNAPSHOT Snapshot;
     UNICODE_STRING Name;
     DISPLAY_DEVICEW Info;
-    BOOLEAN Monitor = FALSE;
+    PDEVICE_OBJECT Monitor = NULL;
+    ULONG MonitorFlags = 0;
     HANDLE Key;
     ULONG Size = 0;
     ULONG Fit;
@@ -808,22 +1220,22 @@ NtUserEnumDisplayDevices(
     }
     else
     {
-        /* FIXME: every display has one monitor, whatever its targets */
-        if (Index != 0 || !W32kSnapshotDisplay(&Name, 0, &Snapshot))
+        if (!W32kSnapshotDisplay(&Name, 0, &Snapshot))
             return STATUS_UNSUCCESSFUL;
-        Monitor = TRUE;
+        Monitor = W32kReferenceMonitorDevice(Snapshot.Pdev, Index, &MonitorFlags);
+        if (Monitor == NULL)
+            return STATUS_UNSUCCESSFUL;
     }
 
     RtlZeroMemory(&Info, sizeof(Info));
-    if (Monitor)
+    if (Monitor != NULL)
     {
-        Status = RtlStringCchPrintfW(Info.DeviceName, RTL_NUMBER_OF(Info.DeviceName), L"%ls\\Monitor0", Snapshot.Device);
+        Status = RtlStringCchPrintfW(Info.DeviceName, RTL_NUMBER_OF(Info.DeviceName), L"%ls\\Monitor%lu",
+                                     Snapshot.Device, Index);
         ASSERT(NT_SUCCESS(Status));
-        /* FIXME: the description of the monitor's own device; the Generic PnP Monitor of monitor.inf is reported */
-        W32kCopyDisplayString(Info.DeviceString, RTL_NUMBER_OF(Info.DeviceString), L"Generic PnP Monitor");
-        Info.StateFlags = DISPLAY_DEVICE_ATTACHED | DISPLAY_DEVICE_ACTIVE;
-        /* TODO: the monitor's device ID, its interface name for EDD_GET_DEVICE_INTERFACE_NAME, and its class key */
-        UNREFERENCED_PARAMETER(Flags);
+        Info.StateFlags = MonitorFlags;
+        W32kDescribeMonitorDevice(Monitor, Flags, &Info);
+        ObDereferenceObject(Monitor);
     }
     else
     {
@@ -1012,7 +1424,7 @@ W32kEnumDisplayMode(
     return Found;
 }
 
-BOOL
+NTSTATUS
 NTAPI
 NtUserEnumDisplaySettings(
     _In_opt_ PUNICODE_STRING UserDevice,
@@ -1025,27 +1437,36 @@ NtUserEnumDisplaySettings(
     UNICODE_STRING Name;
     DEVMODEW Mode;
     BOOLEAN Result;
-    NTSTATUS Status;
+    USHORT Size = 0;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
 
-    if (UserMode == NULL)
+    _SEH2_TRY
     {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
+        ProbeForRead(UserMode, FIELD_OFFSET(DEVMODEW, dmICMMethod), sizeof(ULONG));
+        Size = UserMode->dmSize;
     }
-    Status = W32kCaptureDisplayName(UserDevice, NameBuffer, &Name);
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
     if (!NT_SUCCESS(Status))
-    {
-        if (Status != STATUS_OBJECT_NAME_NOT_FOUND)
-            W32kSetLastNtError(Status);
-        return FALSE;
-    }
-    if (!W32kSnapshotDisplay(&Name, 0, &Snapshot))
-        return FALSE;
+        return Status;
+    if (Size != sizeof(DEVMODEW))
+        return STATUS_BUFFER_TOO_SMALL;
+    Status = W32kCaptureDisplayName(UserDevice, NameBuffer, &Name);
+    if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+        return STATUS_INVALID_PARAMETER_1;
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if ((UserDevice != NULL && Name.Length == 0) || !W32kSnapshotDisplay(&Name, 0, &Snapshot))
+        return STATUS_INVALID_PARAMETER_1;
 
     W32kInitDisplayMode(Snapshot.Pdev, &Mode);
-    if (Index == ENUM_CURRENT_SETTINGS)
+    /* FIXME: what -3 names is not known; it gives the current settings */
+    if (Index == ENUM_CURRENT_SETTINGS || Index == (DWORD)-3)
     {
         W32kCurrentDisplaySettings(&Snapshot, &Mode);
         Result = TRUE;
@@ -1059,7 +1480,8 @@ NtUserEnumDisplaySettings(
         Result = W32kEnumDisplayMode(&Snapshot, Index, Flags, &Mode);
     }
     if (!Result)
-        return FALSE;
+        return STATUS_INVALID_PARAMETER_2;
+    Mode.dmSize = sizeof(DEVMODEW);
 
     _SEH2_TRY
     {
@@ -1071,12 +1493,7 @@ NtUserEnumDisplaySettings(
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
-    if (!NT_SUCCESS(Status))
-    {
-        W32kSetLastNtError(Status);
-        return FALSE;
-    }
-    return TRUE;
+    return Status;
 }
 
 static
@@ -1278,6 +1695,7 @@ W32kWriteRegistryDisplaySettings(
  * out, so the list is not walked across them.
  */
 ULONG
+NTAPI
 W32kSnapshotDisplayDesktopsLocked(
     _Outptr_result_maybenull_ PW32K_DESKTOP **Desktops,
     _Out_ PW32K_DESKTOP *Fallback)
@@ -1323,6 +1741,7 @@ W32kSnapshotDisplayDesktopsLocked(
 }
 
 VOID
+NTAPI
 W32kReleaseDisplayDesktops(
     _In_opt_ PW32K_DESKTOP *Desktops,
     _In_ ULONG Count,
@@ -1378,6 +1797,7 @@ W32kDisplayModeChanged(
         if (!W32kIntersectRect(&W32kMonitorViews[Index].Work, &W32kMonitorViews[Index].Work,
                                &W32kMonitorViews[Index].Monitor))
             W32kMonitorViews[Index].Work = W32kMonitorViews[Index].Monitor;
+        W32kUpdateMonitorDpiLocked(Index);
     }
     W32kLeaveUser();
 
@@ -1393,6 +1813,57 @@ W32kDisplayModeChanged(
     }
     W32kLeaveUser();
     W32kReleaseDisplayDesktops(Desktops, Count, &Fallback);
+}
+
+/* The new scale holds when the call returns; the windows are told when their threads read their queues */
+NTSTATUS
+W32kSetDisplayScale(
+    _In_ PW32K_PDEV Pdev,
+    _In_ PCWSTR Device,
+    _In_ LONG Step)
+{
+    WCHAR Name[W32K_SCALE_NAME_CHARS];
+    PW32K_DESKTOP *Desktops = NULL;
+    PW32K_DESKTOP Fallback = NULL;
+    ULONG BitsPerPixel;
+    ULONG Count;
+    ULONG Index;
+    LONG Width;
+    LONG Height;
+
+    PAGED_CODE();
+
+    W32kMonitorScaleName(Pdev, Device, Name, RTL_NUMBER_OF(Name));
+    if (!W32kSaveMonitorScale(Name, Step))
+        return STATUS_ACCESS_DENIED;
+
+    W32kAcquireDynamicModeChangeLockShared();
+    W32kPdevSize(Pdev, &Width, &Height);
+    BitsPerPixel = Pdev->GdiInfo.cBitsPixel * Pdev->GdiInfo.cPlanes;
+    W32kReleaseDynamicModeChangeLockShared();
+
+    W32kEnterUserExclusive();
+    for (Index = 0; Index < W32kMonitorCount; Index++)
+    {
+        if (W32kMonitors[Index]->Pdev != Pdev)
+            continue;
+        W32kMonitors[Index]->ScaleStep = Step;
+        W32kUpdateMonitorDpiLocked(Index);
+    }
+    W32kLeaveUser();
+
+    W32kPublishSystemInfo();
+    W32kEnterUserExclusive();
+    Count = 0;
+    if (W32kFullCallbacks.DisplayScaleChanged != NULL)
+    {
+        Count = W32kSnapshotDisplayDesktopsLocked(&Desktops, &Fallback);
+        for (Index = 0; Index < Count; Index++)
+            W32kFullCallbacks.DisplayScaleChanged(Desktops[Index], BitsPerPixel);
+    }
+    W32kLeaveUser();
+    W32kReleaseDisplayDesktops(Desktops, Count, &Fallback);
+    return STATUS_SUCCESS;
 }
 
 static
@@ -2027,8 +2498,16 @@ NtGdiGetCertificateSizeByHandle(
 
 NTSTATUS
 APIENTRY
-NtGdiGetPhysicalMonitorFromTarget(VOID)
+NtGdiGetPhysicalMonitorFromTarget(
+    _In_opt_ PVOID Reserved1,
+    _In_opt_ PVOID Reserved2,
+    _In_opt_ PVOID Reserved3,
+    _In_opt_ PVOID Reserved4)
 {
+    UNREFERENCED_PARAMETER(Reserved1);
+    UNREFERENCED_PARAMETER(Reserved2);
+    UNREFERENCED_PARAMETER(Reserved3);
+    UNREFERENCED_PARAMETER(Reserved4);
     /* TODO: measure the shape; physical monitors are handed out per display name only */
     return STATUS_NOT_SUPPORTED;
 }

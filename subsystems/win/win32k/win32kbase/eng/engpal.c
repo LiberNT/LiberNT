@@ -252,30 +252,37 @@ PALOBJ_cGetColors(
 }
 
 static
+VOID
+W32kPaletteMasks(
+    _In_ const W32K_PALETTE *Palette,
+    _Out_writes_(3) FLONG Masks[3])
+{
+    ASSERT(Palette->Mode != PAL_INDEXED);
+
+    Masks[0] = Palette->Mode == PAL_BITFIELDS ? Palette->Red : (Palette->Mode == PAL_RGB ? 0x000000FF : 0x00FF0000);
+    Masks[1] = Palette->Mode == PAL_BITFIELDS ? Palette->Green : 0x0000FF00;
+    Masks[2] = Palette->Mode == PAL_BITFIELDS ? Palette->Blue : (Palette->Mode == PAL_RGB ? 0x00FF0000 : 0x000000FF);
+}
+
+/* Colors that need no translation are copied whole, which keeps the alpha of 32-bit pixels */
+static
 BOOLEAN
 W32kSamePaletteFormat(
     _In_ const W32K_PALETTE *Source,
     _In_ const W32K_PALETTE *Destination)
 {
+    FLONG SourceMasks[3], DestinationMasks[3];
+
     if (Source == Destination)
         return TRUE;
-    if (Source->Mode != Destination->Mode)
-        return FALSE;
-    switch (Source->Mode)
-    {
-        case PAL_RGB:
-        case PAL_BGR:
-            return TRUE;
-        case PAL_BITFIELDS:
-            return Source->Red == Destination->Red && Source->Green == Destination->Green &&
-                   Source->Blue == Destination->Blue;
-        case PAL_INDEXED:
-            return Source->Count == Destination->Count &&
-                   RtlCompareMemory(Source->Entries, Destination->Entries, Source->Count * sizeof(ULONG)) ==
-                       Source->Count * sizeof(ULONG);
-        default:
-            return FALSE;
-    }
+    if (Source->Mode == PAL_INDEXED || Destination->Mode == PAL_INDEXED)
+        return Source->Mode == Destination->Mode && Source->Count == Destination->Count &&
+               RtlCompareMemory(Source->Entries, Destination->Entries, Source->Count * sizeof(ULONG)) ==
+                   Source->Count * sizeof(ULONG);
+    W32kPaletteMasks(Source, SourceMasks);
+    W32kPaletteMasks(Destination, DestinationMasks);
+    return SourceMasks[0] == DestinationMasks[0] && SourceMasks[1] == DestinationMasks[1] &&
+           SourceMasks[2] == DestinationMasks[2];
 }
 
 VOID

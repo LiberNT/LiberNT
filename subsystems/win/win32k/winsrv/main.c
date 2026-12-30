@@ -5,35 +5,26 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define WIN32_NO_STATUS
-#include <windef.h>
-#include <winbase.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
-#define NTOS_MODE_USER
-#include <ndk/ldrtypes.h>
-#include <ndk/rtltypes.h>
-#include <ndk/umfuncs.h>
-#include <ndk/obfuncs.h>
-#include <ndk/exfuncs.h>
-#include <ndk/rtlfuncs.h>
-#include <csr/csrsrv.h>
-
-#include <w32kshared.h>
+#include "usersrv.h"
 
 NTSTATUS NTAPI NtUserInitialize(_In_ HANDLE PowerRequestEvent, _In_ HANDLE MediaChangeEvent);
 NTSTATUS NTAPI NtUserCreateSystemThreads(VOID);
 BOOL NTAPI NtUserUserPowerCalloutWorker(VOID);
+BOOL NTAPI NtUserSoundSentry(VOID);
 BOOL WINAPI ClientThreadSetup(VOID);
 
 static HANDLE UserPowerRequestEvent;
 static HANDLE UserMediaChangeEvent;
-/* TODO: the ExitWindowsEx, EndTask, cancel-shutdown and logon APIs of the user server; until then no logoff or shutdown request reaches Winlogon */
-static PCSR_API_ROUTINE UserServerApiDispatchTable[1];
-static BOOLEAN UserServerApiValidTable[1];
+HINSTANCE UserServerInstance;
+
+/* TODO: answers for UserpActivateDebugger, UserpGetThreadConsoleDesktop, UserpDeviceEvent and UserpRecordShutdownReason; user32 sends none of them */
+static PCSR_API_ROUTINE UserServerApiDispatchTable[] = { UserServerExitWindowsEx };
+static BOOLEAN UserServerApiValidTable[] = { FALSE };
+C_ASSERT(UserpExitWindowsEx == USERSRV_FIRST_API_NUMBER);
+C_ASSERT(RTL_NUMBER_OF(UserServerApiDispatchTable) == RTL_NUMBER_OF(UserServerApiValidTable));
 
 #ifdef CSR_DBG
-static PCHAR UserServerApiNameTable[1];
+static PCHAR UserServerApiNameTable[] = { "ExitWindowsEx" };
 #endif
 
 static
@@ -105,13 +96,20 @@ UserStartSystemThreads(VOID)
     UserStartThread(UserPowerThread, "power");
 }
 
+/* basesrv.dll calls it when a process beeps */
+BOOL
+NTAPI
+_UserSoundSentry(VOID)
+{
+    return NtUserSoundSentry();
+}
+
 CSR_SERVER_DLL_INIT(UserServerDllInitialization)
 {
     NTSTATUS Status;
 
-    /* TODO: the user server APIs: shutdown, logon notification, hard errors, end task */
-    LoadedServerDll->ApiBase = 0;
-    LoadedServerDll->HighestApiSupported = 0;
+    LoadedServerDll->ApiBase = USERSRV_FIRST_API_NUMBER;
+    LoadedServerDll->HighestApiSupported = RTL_NUMBER_OF(UserServerApiDispatchTable);
     LoadedServerDll->DispatchTable = UserServerApiDispatchTable;
     LoadedServerDll->ValidTable = UserServerApiValidTable;
 #ifdef CSR_DBG
@@ -120,8 +118,8 @@ CSR_SERVER_DLL_INIT(UserServerDllInitialization)
     LoadedServerDll->SizeOfProcessData = 0;
     LoadedServerDll->ConnectCallback = NULL;
     LoadedServerDll->DisconnectCallback = NULL;
-    LoadedServerDll->HardErrorCallback = NULL;
-    LoadedServerDll->ShutdownProcessCallback = NULL;
+    LoadedServerDll->HardErrorCallback = UserServerHardError;
+    LoadedServerDll->ShutdownProcessCallback = UserServerShutdownProcess;
 
     /* FIXME: the kind of the two events is not settled; both are notification events */
     Status = NtCreateEvent(&UserPowerRequestEvent, EVENT_ALL_ACCESS, NULL, NotificationEvent, FALSE);
@@ -152,7 +150,10 @@ DllMain(
     UNREFERENCED_PARAMETER(Reserved);
 
     if (Reason == DLL_PROCESS_ATTACH)
+    {
+        UserServerInstance = Instance;
         LdrDisableThreadCalloutsForDll(Instance);
+    }
 
     return TRUE;
 }

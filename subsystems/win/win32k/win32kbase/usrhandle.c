@@ -421,7 +421,7 @@ W32kMapUserObjectView(
 
     *ClientAddress = NULL;
     Entry = W32kLookupUserEntry(Handle);
-    if (Entry == NULL || !W32kIsUserObjectAccessible(Entry->Object->Handle, W32kUserEntryOwnerProcess(Entry)))
+    if (Entry == NULL || !W32kIsUserObjectAccessible(Entry->Object->Handle, W32kUserEntryOwnerProcess(Entry), FALSE))
         return STATUS_INVALID_HANDLE;
 
     Shared = &W32kUserShared->Handles[W32K_USER_HANDLE_INDEX(Entry->Object->Handle)];
@@ -456,7 +456,7 @@ W32kValidateUserHandle(
     Entry = W32kLookupUserEntry(Handle);
     if (Entry == NULL || Entry->Type != (UCHAR)Type)
         return NULL;
-    if (!W32kIsUserObjectAccessible(Entry->Object->Handle, W32kUserEntryOwnerProcess(Entry)))
+    if (!W32kIsUserObjectAccessible(Entry->Object->Handle, W32kUserEntryOwnerProcess(Entry), FALSE))
         return NULL;
 
     ASSERT(Entry->Object->References > 0);
@@ -485,7 +485,7 @@ W32kQueryUserHandleOwner(
     if (Entry == NULL)
         return STATUS_INVALID_HANDLE;
     Process = W32kUserEntryOwnerProcess(Entry);
-    if (!W32kIsUserObjectAccessible(Entry->Object->Handle, Process))
+    if (!W32kIsUserObjectAccessible(Entry->Object->Handle, Process, FALSE))
         return STATUS_INVALID_HANDLE;
 
     *FullHandle = Entry->Object->Handle;
@@ -669,47 +669,19 @@ W32kGetSharedSystemInfo(VOID)
     return W32kUserShared != NULL ? &W32kUserShared->System : NULL;
 }
 
-DWORD
-APIENTRY
-NtUserGetWindowThreadProcessId(
-    _In_ HWND Handle,
-    _Out_opt_ LPDWORD UserProcessId)
+VOID
+NTAPI
+W32kMarkConsoleWindow(
+    _In_ PW32K_USER_OBJECT Object)
 {
-    PW32K_USER_OBJECT Window;
-    DWORD ThreadId, ProcessId;
-    ULONG Index;
+    ULONG Index = W32K_USER_HANDLE_INDEX(Object->Handle);
 
     PAGED_CODE();
-
-    W32kEnterUserShared();
-    Window = W32kValidateUserHandle(Handle, W32kUserWindow);
-    if (Window == NULL)
-    {
-        W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return 0;
-    }
-    Index = W32K_USER_HANDLE_INDEX(Window->Handle);
+    ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Index < W32kUserUsed);
-    ThreadId = W32kUserShared->Handles[Index].OwnerThreadId;
-    ProcessId = W32kUserShared->Handles[Index].OwnerProcessId;
-    W32kLeaveUser();
+    ASSERT(W32kUserShared->Handles[Index].Type == W32kUserWindow);
 
-    if (UserProcessId != NULL)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWrite(UserProcessId, sizeof(*UserProcessId), sizeof(DWORD));
-            *UserProcessId = ProcessId;
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            W32kSetLastNtError(_SEH2_GetExceptionCode());
-            _SEH2_YIELD(return 0);
-        }
-        _SEH2_END;
-    }
-    return ThreadId;
+    W32kUserShared->Handles[Index].Flags |= W32K_USER_HANDLE_CONSOLE_OWNER;
 }
 
 /* FIXME: the argument shape stands in until measured */
@@ -718,20 +690,15 @@ NTAPI
 NtUserValidateHandleSecure(
     _In_opt_ HANDLE Handle)
 {
-    W32K_USER_TYPE Type;
-    BOOL Valid = FALSE;
+    PW32K_USER_ENTRY Entry;
+    BOOL Valid;
 
     PAGED_CODE();
 
     W32kEnterUserShared();
-    for (Type = W32kUserWindow; Type < W32kUserTypeCount; Type++)
-    {
-        if (W32kValidateUserHandle(Handle, Type) != NULL)
-        {
-            Valid = TRUE;
-            break;
-        }
-    }
+    Entry = W32kLookupUserEntry(Handle);
+    Valid = Entry != NULL &&
+            W32kIsUserObjectAccessible(Entry->Object->Handle, W32kUserEntryOwnerProcess(Entry), TRUE);
     W32kLeaveUser();
     return Valid;
 }

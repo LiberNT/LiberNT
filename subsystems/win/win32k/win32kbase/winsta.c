@@ -132,15 +132,14 @@ NTAPI
 W32kWindowStationOkToClose(
     _In_ PW32_OBJECT_OK_TO_CLOSE_CALLOUT Parameters)
 {
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+
     PAGED_CODE();
 
-    if (Parameters->Mode == UserMode &&
-        Parameters->Process == PsGetCurrentProcess() &&
-        Parameters->Handle == PsGetProcessWin32WindowStation(Parameters->Process))
-    {
+    if (Parameters->Mode != UserMode || Parameters->Process != PsGetCurrentProcess() || W32Process == NULL)
+        return STATUS_SUCCESS;
+    if (Parameters->Handle == W32Process->WindowStationHandle || Parameters->Handle == W32Process->WindowStationDuplicate)
         return STATUS_ACCESS_DENIED;
-    }
-
     return STATUS_SUCCESS;
 }
 
@@ -258,8 +257,128 @@ NTAPI
 W32kDesktopOpen(
     _In_ PW32_OBJECT_OPEN_CALLOUT Parameters)
 {
-    UNREFERENCED_PARAMETER(Parameters);
-    return STATUS_SUCCESS;
+    PW32K_DESKTOP Desktop = Parameters->Object;
+    BOOLEAN Gone;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Gone = Desktop->Closed && Desktop->FullState == NULL;
+    if (!Gone)
+        Desktop->Closed = FALSE;
+    W32kLeaveUser();
+    return Gone ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_SUCCESS;
+}
+
+/* A desktop handle is in use as the startup desktop of its process or as the desktop of any of its threads */
+static
+BOOLEAN
+W32kIsDesktopHandleUsed(
+    _In_ HANDLE Handle)
+{
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+    PLIST_ENTRY Entry;
+    BOOLEAN Used;
+
+    PAGED_CODE();
+
+    if (W32Process == NULL || Handle == NULL)
+        return FALSE;
+    W32kEnterUserShared();
+    Used = W32Process->StartupDesktopHandle == Handle;
+    for (Entry = W32Process->Threads.Flink; !Used && Entry != &W32Process->Threads; Entry = Entry->Flink)
+        Used = CONTAINING_RECORD(Entry, W32K_THREAD, ProcessLink)->DesktopHandle == Handle;
+    W32kLeaveUser();
+    return Used;
+}
+
+typedef struct _W32K_DESKTOP_HANDLE
+{
+    LIST_ENTRY Link;
+    HANDLE Handle;
+} W32K_DESKTOP_HANDLE, *PW32K_DESKTOP_HANDLE;
+
+static
+PW32K_DESKTOP_HANDLE
+W32kFindDesktopHandleLocked(
+    _In_ PW32K_PROCESS W32Process,
+    _In_ HANDLE Handle)
+{
+    PW32K_DESKTOP_HANDLE Entry;
+    PLIST_ENTRY Link;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (Link = W32Process->DesktopHandles.Flink; Link != &W32Process->DesktopHandles; Link = Link->Flink)
+    {
+        Entry = CONTAINING_RECORD(Link, W32K_DESKTOP_HANDLE, Link);
+        if (Entry->Handle == Handle)
+            return Entry;
+    }
+    return NULL;
+}
+
+/* A duplicate of such a handle is not marked, and NtClose closes it. Without memory the handle stays unmarked too */
+static
+VOID
+W32kMarkDesktopHandle(
+    _In_ HANDLE Handle)
+{
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+    PW32K_DESKTOP_HANDLE Entry;
+
+    PAGED_CODE();
+    ASSERT(Handle != NULL);
+
+    if (W32Process == NULL)
+        return;
+    Entry = ExAllocatePoolZero(PagedPool, sizeof(*Entry), W32K_TAG_NAME);
+    if (Entry == NULL)
+        return;
+    Entry->Handle = Handle;
+    W32kEnterUserExclusive();
+    if (W32kFindDesktopHandleLocked(W32Process, Handle) == NULL)
+    {
+        InsertTailList(&W32Process->DesktopHandles, &Entry->Link);
+        Entry = NULL;
+    }
+    W32kLeaveUser();
+    if (Entry != NULL)
+        ExFreePoolWithTag(Entry, W32K_TAG_NAME);
+}
+
+static
+BOOLEAN
+W32kUnmarkDesktopHandle(
+    _In_ HANDLE Handle)
+{
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+    PW32K_DESKTOP_HANDLE Entry;
+
+    PAGED_CODE();
+
+    if (W32Process == NULL)
+        return FALSE;
+    W32kEnterUserExclusive();
+    Entry = W32kFindDesktopHandleLocked(W32Process, Handle);
+    if (Entry != NULL)
+        RemoveEntryList(&Entry->Link);
+    W32kLeaveUser();
+    if (Entry == NULL)
+        return FALSE;
+    ExFreePoolWithTag(Entry, W32K_TAG_NAME);
+    return TRUE;
+}
+
+VOID
+W32kFreeDesktopHandles(
+    _Inout_ PW32K_PROCESS W32Process)
+{
+    PAGED_CODE();
+    ASSERT(IsListEmpty(&W32Process->Threads));
+
+    while (!IsListEmpty(&W32Process->DesktopHandles))
+        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&W32Process->DesktopHandles), W32K_DESKTOP_HANDLE, Link), W32K_TAG_NAME);
 }
 
 NTSTATUS
@@ -267,19 +386,66 @@ NTAPI
 W32kDesktopOkToClose(
     _In_ PW32_OBJECT_OK_TO_CLOSE_CALLOUT Parameters)
 {
-    PW32K_THREAD W32Thread;
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+    BOOLEAN Marked;
 
     PAGED_CODE();
 
-    if (Parameters->Mode != UserMode || Parameters->Process != PsGetCurrentProcess())
+    if (Parameters->Mode != UserMode || Parameters->Process != PsGetCurrentProcess() || W32Process == NULL)
         return STATUS_SUCCESS;
+    W32kEnterUserShared();
+    Marked = W32kFindDesktopHandleLocked(W32Process, Parameters->Handle) != NULL;
+    W32kLeaveUser();
+    return Marked || W32kIsDesktopHandleUsed(Parameters->Handle) ? STATUS_ACCESS_DENIED : STATUS_SUCCESS;
+}
 
-    /* FIXME: only the calling thread's desktop is checked; CloseDesktop also fails for the other threads of the process */
-    W32Thread = W32kGetCurrentThread();
-    if (W32Thread != NULL && W32Thread->DesktopHandle == Parameters->Handle)
-        return STATUS_ACCESS_DENIED;
+static
+BOOLEAN
+W32kHasDesktopThreads(
+    _In_ PW32K_DESKTOP Desktop)
+{
+    PW32K_PROCESS W32Process;
+    PLIST_ENTRY Entry;
 
-    return STATUS_SUCCESS;
+    ASSERT(W32kIsUserLocked());
+
+    for (W32Process = W32kNextSessionProcess(NULL); W32Process != NULL; W32Process = W32kNextSessionProcess(W32Process))
+    {
+        for (Entry = W32Process->Threads.Flink; Entry != &W32Process->Threads; Entry = Entry->Flink)
+        {
+            if (CONTAINING_RECORD(Entry, W32K_THREAD, ProcessLink)->Desktop == Desktop)
+                return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* The windows of a desktop go with its last handle, or with the last thread that is on it after that */
+VOID
+W32kRetireDesktop(
+    _Inout_ PW32K_DESKTOP Desktop)
+{
+    PAGED_CODE();
+    ASSERT(!W32kIsUserLockedExclusive());
+
+    W32kEnterUserExclusive();
+    if (!Desktop->Closed || Desktop->FullState == NULL || Desktop == W32kSession.InputDesktop ||
+        W32kHasDesktopThreads(Desktop))
+    {
+        W32kLeaveUser();
+        return;
+    }
+    if (Desktop->WindowStation != NULL)
+    {
+        RemoveEntryList(&Desktop->WindowStationLink);
+        InitializeListHead(&Desktop->WindowStationLink);
+    }
+    if (W32kFullCallbacks.DesktopDelete != NULL)
+        W32kFullCallbacks.DesktopDelete(Desktop);
+    ASSERT(Desktop->FullState == NULL);
+    W32kLeaveUser();
+
+    W32kUnmapViewsOfDesktop(Desktop);
 }
 
 NTSTATUS
@@ -287,7 +453,17 @@ NTAPI
 W32kDesktopClose(
     _In_ PW32_OBJECT_CLOSE_CALLOUT Parameters)
 {
-    UNREFERENCED_PARAMETER(Parameters);
+    PW32K_DESKTOP Desktop = Parameters->Object;
+
+    PAGED_CODE();
+    ASSERT(Desktop != NULL);
+
+    if (Parameters->SystemHandles != 1)
+        return STATUS_SUCCESS;
+    W32kEnterUserExclusive();
+    Desktop->Closed = TRUE;
+    W32kLeaveUser();
+    W32kRetireDesktop(Desktop);
     return STATUS_SUCCESS;
 }
 
@@ -307,7 +483,9 @@ W32kDesktopDelete(
     WindowStation = Desktop->WindowStation;
     if (WindowStation != NULL)
     {
-        RemoveEntryList(&Desktop->WindowStationLink);
+        /* A retired desktop has left the list already */
+        if (!IsListEmpty(&Desktop->WindowStationLink))
+            RemoveEntryList(&Desktop->WindowStationLink);
         Desktop->WindowStation = NULL;
     }
     W32kLeaveUser();
@@ -746,6 +924,7 @@ W32kCreateWindowStationService(
         W32kSetLastNtError(Status);
         return NULL;
     }
+    W32kSetLastError(ERROR_SUCCESS);
     return (HWINSTA)Handle;
 }
 
@@ -854,6 +1033,16 @@ NTAPI
 NtUserCloseWindowStation(
     _In_ HWINSTA WindowStation)
 {
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+
+    PAGED_CODE();
+
+    if (W32Process != NULL && WindowStation != NULL &&
+        (WindowStation == W32Process->WindowStationHandle || WindowStation == W32Process->WindowStationDuplicate))
+    {
+        W32kSetLastError(ERROR_BUSY);
+        return FALSE;
+    }
     return W32kCloseUserObjectHandle(WindowStation, ExWindowStationObjectType);
 }
 
@@ -861,15 +1050,56 @@ HWINSTA
 NTAPI
 NtUserGetProcessWindowStation(VOID)
 {
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
     HANDLE Handle;
 
     PAGED_CODE();
 
-    Handle = PsGetProcessWin32WindowStation(PsGetCurrentProcess());
+    Handle = W32Process != NULL ? W32Process->WindowStationHandle : NULL;
     if (Handle == NULL)
         W32kSetLastError(ERROR_INVALID_HANDLE);
 
     return (HWINSTA)Handle;
+}
+
+/* The process keeps a handle of its own to its window station, next to the one it was given */
+static
+NTSTATUS
+W32kAdoptWindowStation(
+    _Inout_ PW32K_PROCESS W32Process,
+    _In_ PW32K_WINSTA WindowStation,
+    _In_ HANDLE Handle,
+    _In_ ACCESS_MASK Access)
+{
+    PW32K_WINSTA Previous;
+    HANDLE Duplicate, PreviousDuplicate;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(!W32kIsUserLocked());
+    ASSERT(W32Process == W32kGetCurrentProcess());
+    ASSERT(Handle != NULL);
+
+    Status = ObOpenObjectByPointer(WindowStation, 0, NULL, Access, ExWindowStationObjectType, KernelMode, &Duplicate);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    ObReferenceObject(WindowStation);
+    W32kEnterUserExclusive();
+    Previous = W32Process->WindowStation;
+    PreviousDuplicate = W32Process->WindowStationDuplicate;
+    W32Process->WindowStation = WindowStation;
+    W32Process->WindowStationHandle = Handle;
+    W32Process->WindowStationDuplicate = Duplicate;
+    W32Process->WindowStationAccess = Access;
+    PsSetProcessWindowStation(PsGetCurrentProcess(), Duplicate);
+    W32kLeaveUser();
+
+    if (PreviousDuplicate != NULL)
+        ObCloseHandle(PreviousDuplicate, UserMode);
+    if (Previous != NULL)
+        ObDereferenceObject(Previous);
+    return STATUS_SUCCESS;
 }
 
 BOOL
@@ -880,7 +1110,6 @@ NtUserSetProcessWindowStation(
     OBJECT_HANDLE_INFORMATION HandleInformation;
     PW32K_PROCESS W32Process;
     PW32K_WINSTA WindowStation;
-    PW32K_WINSTA Previous;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -900,17 +1129,13 @@ NtUserSetProcessWindowStation(
         return FALSE;
     }
 
-    W32kEnterUserExclusive();
-    Previous = W32Process->WindowStation;
-    W32Process->WindowStation = WindowStation;
-    W32Process->WindowStationHandle = WindowStationHandle;
-    W32Process->WindowStationAccess = HandleInformation.GrantedAccess;
-    PsSetProcessWindowStation(PsGetCurrentProcess(), WindowStationHandle);
-    W32kLeaveUser();
-
-    if (Previous != NULL)
-        ObDereferenceObject(Previous);
-
+    Status = W32kAdoptWindowStation(W32Process, WindowStation, WindowStationHandle, HandleInformation.GrantedAccess);
+    ObDereferenceObject(WindowStation);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
     return TRUE;
 }
 
@@ -994,6 +1219,113 @@ W32kCaptureDesktopName(
     return STATUS_SUCCESS;
 }
 
+/* Opens the desktop of a window station or creates it; the window station reference and the name buffer are used up */
+static
+NTSTATUS
+W32kCreateStationDesktop(
+    _In_ PW32K_WINSTA WindowStation,
+    _In_ PUNICODE_STRING Name,
+    _In_opt_ PSECURITY_DESCRIPTOR Descriptor,
+    _In_ ULONG Attributes,
+    _In_ ULONG Flags,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ULONG HeapSize,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PHANDLE Handle)
+{
+    OBJECT_ATTRIBUTES KernelAttributes;
+    PW32K_DESKTOP Desktop;
+    PW32K_DESKTOP Existing;
+    PSECURITY_DESCRIPTOR Assigned;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Name->Buffer != NULL);
+    ASSERT(!W32kIsUserLocked());
+
+    *Handle = NULL;
+    W32kEnterUserShared();
+    Existing = W32kFindDesktopLocked(WindowStation, Name);
+    if (Existing != NULL)
+        ObReferenceObject(Existing);
+    W32kLeaveUser();
+
+    if (Existing != NULL)
+    {
+        ExFreePoolWithTag(Name->Buffer, W32K_TAG_NAME);
+        ObDereferenceObject(WindowStation);
+        Status = ObOpenObjectByPointer(Existing, Attributes & OBJ_INHERIT, NULL, DesiredAccess,
+                                       ExDesktopObjectType, PreviousMode, Handle);
+        ObDereferenceObject(Existing);
+        return Status;
+    }
+
+    Status = W32kAssignChildDescriptor(WindowStation, Descriptor, FALSE, &W32kDesktopMapping, &Assigned);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Name->Buffer, W32K_TAG_NAME);
+        ObDereferenceObject(WindowStation);
+        return Status;
+    }
+
+    InitializeObjectAttributes(&KernelAttributes, NULL, Attributes & OBJ_INHERIT, NULL, Assigned);
+    Status = ObCreateObject(KernelMode, ExDesktopObjectType, &KernelAttributes, PreviousMode, NULL,
+                            sizeof(W32K_DESKTOP), 0, 0, (PVOID *)&Desktop);
+    SeDeassignSecurity(&Assigned);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Name->Buffer, W32K_TAG_NAME);
+        ObDereferenceObject(WindowStation);
+        return Status;
+    }
+
+    RtlZeroMemory(Desktop, sizeof(*Desktop));
+    Desktop->SessionId = W32kSession.SessionId;
+    Desktop->Flags = Flags;
+    Desktop->HeapSize = (HeapSize != 0) ? HeapSize : W32K_DEFAULT_DESKTOP_HEAP;
+    Desktop->Name = *Name;
+    InitializeListHead(&Desktop->WindowStationLink);
+
+    Status = W32kCreateDesktopHeap(Desktop);
+    if (NT_SUCCESS(Status) && W32kFullCallbacks.DesktopCreate != NULL)
+    {
+        W32kEnterUserExclusive();
+        Status = W32kFullCallbacks.DesktopCreate(Desktop);
+        W32kLeaveUser();
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(Desktop);
+        ObDereferenceObject(WindowStation);
+        return Status;
+    }
+
+    W32kEnterUserExclusive();
+    Existing = W32kFindDesktopLocked(WindowStation, Name);
+    if (Existing == NULL)
+    {
+        Desktop->WindowStation = WindowStation;
+        InsertTailList(&WindowStation->Desktops, &Desktop->WindowStationLink);
+    }
+    else
+    {
+        ObReferenceObject(Existing);
+    }
+    W32kLeaveUser();
+
+    if (Existing != NULL)
+    {
+        ObDereferenceObject(Desktop);
+        ObDereferenceObject(WindowStation);
+        Status = ObOpenObjectByPointer(Existing, Attributes & OBJ_INHERIT, NULL, DesiredAccess,
+                                       ExDesktopObjectType, PreviousMode, Handle);
+        ObDereferenceObject(Existing);
+        return Status;
+    }
+
+    return ObInsertObject(Desktop, NULL, DesiredAccess, 0, NULL, Handle);
+}
+
 HDESK
 NTAPI
 NtUserCreateDesktopEx(
@@ -1005,12 +1337,8 @@ NtUserCreateDesktopEx(
     _In_ ULONG HeapSize)
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    OBJECT_ATTRIBUTES KernelAttributes;
     PW32K_WINSTA WindowStation;
-    PW32K_DESKTOP Desktop;
-    PW32K_DESKTOP Existing;
     PSECURITY_DESCRIPTOR Captured;
-    PSECURITY_DESCRIPTOR Assigned;
     UNICODE_STRING Name;
     HANDLE RootDirectory;
     HANDLE Handle;
@@ -1045,34 +1373,7 @@ NtUserCreateDesktopEx(
         return NULL;
     }
 
-    W32kEnterUserShared();
-    Existing = W32kFindDesktopLocked(WindowStation, &Name);
-    if (Existing != NULL)
-        ObReferenceObject(Existing);
-    W32kLeaveUser();
-
-    if (Existing != NULL)
-    {
-        ExFreePoolWithTag(Name.Buffer, W32K_TAG_NAME);
-        ObDereferenceObject(WindowStation);
-        Status = ObOpenObjectByPointer(Existing, Attributes & OBJ_INHERIT, NULL, DesiredAccess,
-                                       ExDesktopObjectType, PreviousMode, &Handle);
-        ObDereferenceObject(Existing);
-        if (!NT_SUCCESS(Status))
-        {
-            W32kSetLastNtError(Status);
-            return NULL;
-        }
-        return (HDESK)Handle;
-    }
-
     Status = W32kCaptureDescriptor(ObjectAttributes, PreviousMode, &Captured);
-    if (NT_SUCCESS(Status))
-    {
-        Status = W32kAssignChildDescriptor(WindowStation, Captured, FALSE, &W32kDesktopMapping, &Assigned);
-        if (Captured != NULL)
-            SeReleaseSecurityDescriptor(Captured, PreviousMode, TRUE);
-    }
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Name.Buffer, W32K_TAG_NAME);
@@ -1080,76 +1381,16 @@ NtUserCreateDesktopEx(
         W32kSetLastNtError(Status);
         return NULL;
     }
-
-    InitializeObjectAttributes(&KernelAttributes, NULL, Attributes & OBJ_INHERIT, NULL, Assigned);
-    Status = ObCreateObject(KernelMode, ExDesktopObjectType, &KernelAttributes, PreviousMode, NULL,
-                            sizeof(W32K_DESKTOP), 0, 0, (PVOID *)&Desktop);
-    SeDeassignSecurity(&Assigned);
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Name.Buffer, W32K_TAG_NAME);
-        ObDereferenceObject(WindowStation);
-        W32kSetLastNtError(Status);
-        return NULL;
-    }
-
-    RtlZeroMemory(Desktop, sizeof(*Desktop));
-    Desktop->SessionId = W32kSession.SessionId;
-    Desktop->Flags = Flags;
-    Desktop->HeapSize = (HeapSize != 0) ? HeapSize : W32K_DEFAULT_DESKTOP_HEAP;
-    Desktop->Name = Name;
-    InitializeListHead(&Desktop->WindowStationLink);
-
-    Status = W32kCreateDesktopHeap(Desktop);
-    if (NT_SUCCESS(Status) && W32kFullCallbacks.DesktopCreate != NULL)
-    {
-        W32kEnterUserExclusive();
-        Status = W32kFullCallbacks.DesktopCreate(Desktop);
-        W32kLeaveUser();
-    }
-    if (!NT_SUCCESS(Status))
-    {
-        ObDereferenceObject(Desktop);
-        ObDereferenceObject(WindowStation);
-        W32kSetLastNtError(Status);
-        return NULL;
-    }
-
-    W32kEnterUserExclusive();
-    Existing = W32kFindDesktopLocked(WindowStation, &Name);
-    if (Existing == NULL)
-    {
-        Desktop->WindowStation = WindowStation;
-        InsertTailList(&WindowStation->Desktops, &Desktop->WindowStationLink);
-    }
-    else
-    {
-        ObReferenceObject(Existing);
-    }
-    W32kLeaveUser();
-
-    if (Existing != NULL)
-    {
-        ObDereferenceObject(Desktop);
-        ObDereferenceObject(WindowStation);
-        Status = ObOpenObjectByPointer(Existing, Attributes & OBJ_INHERIT, NULL, DesiredAccess,
-                                       ExDesktopObjectType, PreviousMode, &Handle);
-        ObDereferenceObject(Existing);
-        if (!NT_SUCCESS(Status))
-        {
-            W32kSetLastNtError(Status);
-            return NULL;
-        }
-        return (HDESK)Handle;
-    }
-
-    Status = ObInsertObject(Desktop, NULL, DesiredAccess, 0, NULL, &Handle);
+    Status = W32kCreateStationDesktop(WindowStation, &Name, Captured, Attributes, Flags, DesiredAccess, HeapSize,
+                                      PreviousMode, &Handle);
+    if (Captured != NULL)
+        SeReleaseSecurityDescriptor(Captured, PreviousMode, TRUE);
     if (!NT_SUCCESS(Status))
     {
         W32kSetLastNtError(Status);
         return NULL;
     }
-
+    W32kMarkDesktopHandle(Handle);
     return (HDESK)Handle;
 }
 
@@ -1168,13 +1409,14 @@ NtUserOpenDesktop(
     UNREFERENCED_PARAMETER(Flags);
 
     Status = ObOpenObjectByName(ObjectAttributes, ExDesktopObjectType, ExGetPreviousMode(), NULL,
-                                DesiredAccess, NULL, &Handle);
+                                DesiredAccess | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS, NULL, &Handle);
     if (!NT_SUCCESS(Status))
     {
         W32kSetLastNtError(Status);
         return NULL;
     }
 
+    W32kMarkDesktopHandle(Handle);
     return (HDESK)Handle;
 }
 
@@ -1193,14 +1435,13 @@ NtUserOpenInputDesktop(
     UNREFERENCED_PARAMETER(Flags);
 
     W32kEnterUserShared();
-    Desktop = W32kSession.InputDesktop;
+    Desktop = W32kIsOnInteractiveStation() ? W32kSession.InputDesktop : NULL;
     if (Desktop != NULL)
         ObReferenceObject(Desktop);
     W32kLeaveUser();
 
     if (Desktop == NULL)
     {
-        /* FIXME: the error of an open without an input desktop is not settled against Windows 11 */
         W32kSetLastError(ERROR_INVALID_FUNCTION);
         return NULL;
     }
@@ -1214,6 +1455,7 @@ NtUserOpenInputDesktop(
         return NULL;
     }
 
+    W32kMarkDesktopHandle(Handle);
     return (HDESK)Handle;
 }
 
@@ -1222,7 +1464,21 @@ NTAPI
 NtUserCloseDesktop(
     _In_ HDESK Desktop)
 {
-    return W32kCloseUserObjectHandle(Desktop, ExDesktopObjectType);
+    BOOLEAN Marked;
+    BOOL Closed;
+
+    PAGED_CODE();
+
+    if (W32kIsDesktopHandleUsed(Desktop))
+    {
+        W32kSetLastError(ERROR_BUSY);
+        return FALSE;
+    }
+    Marked = W32kUnmarkDesktopHandle(Desktop);
+    Closed = W32kCloseUserObjectHandle(Desktop, ExDesktopObjectType);
+    if (!Closed && Marked)
+        W32kMarkDesktopHandle(Desktop);
+    return Closed;
 }
 
 HDESK
@@ -1234,16 +1490,14 @@ NtUserGetThreadDesktop(
     PW32K_THREAD W32Thread;
     PW32K_DESKTOP Desktop = NULL;
     HANDLE Handle = NULL;
+    BOOLEAN Denied = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
 
     Status = W32kLookupSessionThread(ThreadId, &Thread);
     if (!NT_SUCCESS(Status))
-    {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
-    }
 
     W32kEnterUserShared();
     W32Thread = PsGetThreadWin32Thread(Thread);
@@ -1253,11 +1507,23 @@ NtUserGetThreadDesktop(
         {
             Handle = W32Thread->DesktopHandle;
         }
+        else if (W32Thread->DesktopHandle == NULL)
+        {
+            Denied = TRUE;
+        }
         else
         {
             Desktop = W32Thread->Desktop;
             ObReferenceObject(Desktop);
         }
+    }
+    else if (PsGetThreadProcess(Thread) == PsGetCurrentProcess() && W32kGetCurrentProcess() != NULL)
+    {
+        Handle = W32kGetCurrentProcess()->StartupDesktopHandle;
+    }
+    else if (W32Thread != NULL && PsGetThreadProcess(Thread) != PsGetCurrentProcess())
+    {
+        Denied = TRUE;
     }
     W32kLeaveUser();
 
@@ -1279,7 +1545,7 @@ NtUserGetThreadDesktop(
     if (Handle == NULL)
     {
         /* FIXME: the error for a thread without a desktop is not measured */
-        W32kSetLastError(ERROR_INVALID_HANDLE);
+        W32kSetLastError(Denied ? ERROR_ACCESS_DENIED : ERROR_INVALID_HANDLE);
     }
 
     return (HDESK)Handle;
@@ -1402,6 +1668,21 @@ W32kHasWindowStationAccess(
 }
 
 BOOLEAN
+W32kIsOnInteractiveStation(VOID)
+{
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    if (W32Process == NULL)
+        return FALSE;
+    if (W32Process->Flags & W32K_PROCESS_CSRSS)
+        return TRUE;
+    return W32Process->WindowStation != NULL && (W32Process->WindowStation->Flags & W32K_WINSTA_INTERACTIVE) != 0;
+}
+
+BOOLEAN
 NTAPI
 W32kIsOnInputDesktop(VOID)
 {
@@ -1413,18 +1694,104 @@ W32kIsOnInputDesktop(VOID)
     return W32Thread != NULL && W32Thread->Desktop != NULL && W32Thread->Desktop == W32kGetInputDesktop();
 }
 
-VOID
+/* The desktops of a window station form a ring that ends at the one it started from */
+PW32K_DESKTOP
+NTAPI
+W32kNextDesktop(
+    _In_ PW32K_DESKTOP Desktop)
+{
+    PW32K_WINSTA WindowStation = Desktop->WindowStation;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (WindowStation == NULL || IsListEmpty(&Desktop->WindowStationLink))
+        return Desktop;
+    Entry = Desktop->WindowStationLink.Flink;
+    if (Entry == &WindowStation->Desktops)
+        Entry = Entry->Flink;
+    return CONTAINING_RECORD(Entry, W32K_DESKTOP, WindowStationLink);
+}
+
+static
+PW32K_WINSTA
+W32kReferenceInteractiveStation(VOID)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    PW32K_WINSTA WindowStation;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    InitializeObjectAttributes(&Attributes, (PUNICODE_STRING)&W32kInteractiveName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               W32kSession.WindowStationsDirectory, NULL);
+    Status = ObOpenObjectByName(&Attributes, ExWindowStationObjectType, KernelMode, NULL, 0, NULL, &Handle);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+    Status = ObReferenceObjectByHandle(Handle, 0, ExWindowStationObjectType, KernelMode, (PVOID *)&WindowStation, NULL);
+    ZwClose(Handle);
+    return NT_SUCCESS(Status) ? WindowStation : NULL;
+}
+
+/* A process outside the interactive logon gets the window station of its own logon, made with a Default desktop */
+static
+NTSTATUS
+W32kCreateLogonStation(
+    _In_ PUNICODE_STRING Name)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING DesktopName;
+    PW32K_WINSTA WindowStation;
+    HANDLE Handle, DesktopHandle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    InitializeObjectAttributes(&Attributes, Name, OBJ_CASE_INSENSITIVE | OBJ_OPENIF, W32kSession.WindowStationsDirectory, NULL);
+    Status = W32kCreateSessionWindowStation(&Attributes, KernelMode, Attributes.Attributes, Name, MAXIMUM_ALLOWED, &Handle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = ObReferenceObjectByHandle(Handle, 0, ExWindowStationObjectType, KernelMode, (PVOID *)&WindowStation, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        DesktopName.Length = sizeof(L"Default") - sizeof(UNICODE_NULL);
+        DesktopName.MaximumLength = sizeof(L"Default");
+        DesktopName.Buffer = ExAllocatePoolWithTag(PagedPool, DesktopName.MaximumLength, W32K_TAG_NAME);
+        if (DesktopName.Buffer == NULL)
+        {
+            ObDereferenceObject(WindowStation);
+            Status = STATUS_NO_MEMORY;
+        }
+        else
+        {
+            RtlCopyMemory(DesktopName.Buffer, L"Default", DesktopName.MaximumLength);
+            Status = W32kCreateStationDesktop(WindowStation, &DesktopName, NULL, 0, 0, MAXIMUM_ALLOWED, 0, KernelMode,
+                                              &DesktopHandle);
+        }
+    }
+    /* The process finds both by name and keeps those handles; these stay open with it so that neither goes meanwhile */
+    if (!NT_SUCCESS(Status))
+        ObCloseHandle(Handle, KernelMode);
+    return Status;
+}
+
+NTSTATUS
 W32kConnectThreadDesktop(
     _Inout_ PW32K_THREAD W32Thread)
 {
     PW32K_PROCESS W32Process = W32Thread->Process;
     WCHAR Startup[MAX_PATH];
+    WCHAR LogonName[RTL_NUMBER_OF(L"Service-0xffffffff-ffffffff$")];
     UNICODE_STRING WindowStationName, DesktopName;
+    PW32K_WINSTA Interactive;
     PW32K_WINSTA WindowStation = NULL;
     PW32K_DESKTOP Desktop;
     HANDLE WindowStationHandle = NULL, DesktopHandle;
-    ACCESS_MASK Access;
+    PACCESS_TOKEN Token;
     PWCHAR Separator;
+    BOOLEAN Chosen = FALSE;
+    LUID Logon;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1434,24 +1801,8 @@ W32kConnectThreadDesktop(
     if (W32Thread->Desktop != NULL || (W32Process->Flags & W32K_PROCESS_CSRSS) ||
         W32kSession.WindowStationsDirectory == NULL)
     {
-        return;
+        return STATUS_SUCCESS;
     }
-
-    W32kReadStartupDesktop(Startup, RTL_NUMBER_OF(Startup));
-    Separator = wcsrchr(Startup, OBJ_NAME_PATH_SEPARATOR);
-    if (Separator != NULL)
-    {
-        *Separator = UNICODE_NULL;
-        RtlInitUnicodeString(&WindowStationName, Startup);
-        RtlInitUnicodeString(&DesktopName, Separator + 1);
-    }
-    else
-    {
-        RtlInitUnicodeString(&WindowStationName, NULL);
-        RtlInitUnicodeString(&DesktopName, Startup);
-    }
-    if (DesktopName.Length == 0)
-        RtlInitUnicodeString(&DesktopName, L"Default");
 
     W32kEnterUserExclusive();
     if (W32Process->StartupDesktop != NULL)
@@ -1461,49 +1812,92 @@ W32kConnectThreadDesktop(
         W32Thread->DesktopHandle = W32Process->StartupDesktopHandle;
         W32kPublishClientInfo(W32Thread);
         W32kLeaveUser();
-        return;
+        return STATUS_SUCCESS;
     }
     WindowStation = W32Process->WindowStation;
     if (WindowStation != NULL)
         ObReferenceObject(WindowStation);
     W32kLeaveUser();
+    /* A process that chose its window station itself, such as the logon process, may still have no desktop there */
+    Chosen = WindowStation != NULL;
+
+    W32kReadStartupDesktop(Startup, RTL_NUMBER_OF(Startup));
+    Separator = wcsrchr(Startup, OBJ_NAME_PATH_SEPARATOR);
+    if (Separator != NULL)
+    {
+        *Separator = UNICODE_NULL;
+        RtlInitUnicodeString(&WindowStationName, Startup);
+        RtlInitUnicodeString(&DesktopName, Separator + 1);
+        if (!Chosen && (WindowStationName.Length == 0 || DesktopName.Length == 0))
+            return STATUS_OBJECT_NAME_INVALID;
+    }
+    else
+    {
+        RtlInitUnicodeString(&WindowStationName, NULL);
+        RtlInitUnicodeString(&DesktopName, Startup);
+    }
+    if (DesktopName.Length == 0)
+        RtlInitUnicodeString(&DesktopName, L"Default");
 
     if (WindowStation == NULL)
     {
-        /* TODO: the noninteractive Service-0x<luid>$ window station of a service logon session */
+        /* Until the logon process has made the interactive window station there is nothing to connect to */
+        Interactive = W32kReferenceInteractiveStation();
+        if (Interactive == NULL)
+            return STATUS_SUCCESS;
         if (WindowStationName.Length == 0)
-            WindowStationName = W32kInteractiveName;
+        {
+            Token = PsReferencePrimaryToken(PsGetCurrentProcess());
+            Status = SeQueryAuthenticationIdToken(Token, &Logon);
+            PsDereferencePrimaryToken(Token);
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Interactive);
+                return Status;
+            }
+            if (RtlEqualLuid(&Logon, &Interactive->UserLuid))
+            {
+                WindowStationName = W32kInteractiveName;
+            }
+            else
+            {
+                Status = RtlStringCbPrintfW(LogonName, sizeof(LogonName), L"Service-0x%x-%x$", Logon.HighPart, Logon.LowPart);
+                ASSERT(NT_SUCCESS(Status));
+                RtlInitUnicodeString(&WindowStationName, LogonName);
+                Status = W32kCreateLogonStation(&WindowStationName);
+                if (!NT_SUCCESS(Status))
+                {
+                    ObDereferenceObject(Interactive);
+                    return Status;
+                }
+            }
+        }
+        ObDereferenceObject(Interactive);
+
         Status = W32kOpenUserObjectByName(W32kSession.WindowStationsDirectory, &WindowStationName,
                                           ExWindowStationObjectType, (PVOID *)&WindowStation, &WindowStationHandle);
         if (!NT_SUCCESS(Status))
-            return;
-
-        Access = W32kHandleGrantedAccess(WindowStationHandle, ExWindowStationObjectType);
-        W32kEnterUserExclusive();
-        if (W32Process->WindowStation == NULL)
+            return Status;
+        Status = W32kAdoptWindowStation(W32Process, WindowStation, WindowStationHandle,
+                                        W32kHandleGrantedAccess(WindowStationHandle, ExWindowStationObjectType));
+        if (!NT_SUCCESS(Status))
         {
-            ObReferenceObject(WindowStation);
-            W32Process->WindowStation = WindowStation;
-            W32Process->WindowStationHandle = WindowStationHandle;
-            W32Process->WindowStationAccess = Access;
-            PsSetProcessWindowStation(PsGetCurrentProcess(), WindowStationHandle);
-            WindowStationHandle = NULL;
-        }
-        W32kLeaveUser();
-        if (WindowStationHandle != NULL)
             ObCloseHandle(WindowStationHandle, UserMode);
+            ObDereferenceObject(WindowStation);
+            return Status;
+        }
     }
 
     Status = ObOpenObjectByPointer(WindowStation, OBJ_KERNEL_HANDLE, NULL, 0, ExWindowStationObjectType, KernelMode,
                                    &WindowStationHandle);
     ObDereferenceObject(WindowStation);
     if (!NT_SUCCESS(Status))
-        return;
+        return Chosen ? STATUS_SUCCESS : Status;
     Status = W32kOpenUserObjectByName(WindowStationHandle, &DesktopName, ExDesktopObjectType, (PVOID *)&Desktop,
                                       &DesktopHandle);
     ZwClose(WindowStationHandle);
     if (!NT_SUCCESS(Status))
-        return;
+        return Chosen ? STATUS_SUCCESS : Status;
 
     W32kEnterUserExclusive();
     if (W32Process->StartupDesktop == NULL)
@@ -1526,6 +1920,7 @@ W32kConnectThreadDesktop(
     W32kLeaveUser();
     if (DesktopHandle != NULL)
         ObCloseHandle(DesktopHandle, UserMode);
+    return STATUS_SUCCESS;
 }
 
 BOOL
@@ -1556,6 +1951,13 @@ NtUserSetThreadDesktop(
     }
 
     W32kEnterUserExclusive();
+    if (Desktop->FullState == NULL)
+    {
+        W32kLeaveUser();
+        ObDereferenceObject(Desktop);
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
     Previous = W32Thread->Desktop;
     if (Previous != NULL && Previous != Desktop && W32kFullCallbacks.ThreadHoldsDesktop != NULL &&
         W32kFullCallbacks.ThreadHoldsDesktop(W32Thread))
@@ -1573,7 +1975,10 @@ NtUserSetThreadDesktop(
     W32kLeaveUser();
 
     if (Previous != NULL)
+    {
+        W32kRetireDesktop(Previous);
         ObDereferenceObject(Previous);
+    }
 
     return TRUE;
 }
@@ -1620,7 +2025,15 @@ NtUserSwitchDesktop(
         return FALSE;
     }
 
-    /* TODO: move the input to the new input desktop: its foreground window, focus and cursor clip */
+    if (Desktop->FullState == NULL)
+    {
+        W32kLeaveUser();
+        ObDereferenceObject(Desktop);
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+
+    /* TODO: the cursor clip of the previous input desktop */
     Previous = W32kSession.InputDesktop;
     W32kSession.InputDesktop = Desktop;
     if (Previous != Desktop && W32kFullCallbacks.InputDesktopSwitched != NULL)
@@ -1628,7 +2041,10 @@ NtUserSwitchDesktop(
     W32kLeaveUser();
 
     if (Previous != NULL)
+    {
+        W32kRetireDesktop(Previous);
         ObDereferenceObject(Previous);
+    }
 
     return TRUE;
 }
@@ -2060,10 +2476,30 @@ NtUserGetObjectInformation(
 
     PAGED_CODE();
 
-    Status = W32kReferenceWindowStationOrDesktop(Handle, &Object, &IsDesktop, &HandleInfo);
-    if (!NT_SUCCESS(Status))
+    _SEH2_TRY
     {
-        W32kSetLastNtError(Status);
+        if (Length != 0)
+            ProbeForWrite(UserInfo, Length, sizeof(UCHAR));
+        if (UserNeeded != NULL)
+            ProbeForWrite(UserNeeded, sizeof(*UserNeeded), sizeof(UCHAR));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    Status = W32kReferenceWindowStationOrDesktop(Handle, &Object, &IsDesktop, &HandleInfo);
+    if (Status == STATUS_OBJECT_TYPE_MISMATCH)
+    {
+        Object = NULL;
+        IsDesktop = FALSE;
+        Index = 0;
+    }
+    else if (!NT_SUCCESS(Status))
+    {
+        /* A handle that names nothing fails without a last error */
         return FALSE;
     }
     Desktop = IsDesktop ? Object : NULL;
@@ -2121,7 +2557,7 @@ NtUserGetObjectInformation(
         case UOI_HEAPSIZE:
             if (Desktop == NULL)
             {
-                Status = STATUS_INVALID_PARAMETER;
+                Status = STATUS_OBJECT_TYPE_MISMATCH;
                 break;
             }
             Value = Desktop->HeapSize / 1024;
@@ -2130,40 +2566,48 @@ NtUserGetObjectInformation(
             break;
 
         case UOI_IO:
+            if (Desktop == NULL)
+            {
+                Status = STATUS_OBJECT_TYPE_MISMATCH;
+                break;
+            }
             W32kEnterUserShared();
-            Value = (Desktop != NULL && W32kSession.InputDesktop == Desktop);
+            Value = W32kSession.InputDesktop == Desktop;
             W32kLeaveUser();
             Data = &Value;
             DataLength = sizeof(BOOL);
             break;
 
         default:
-            Status = STATUS_INVALID_PARAMETER;
+            if (NT_SUCCESS(Status))
+                Status = STATUS_INVALID_PARAMETER;
             break;
     }
-    ObDereferenceObject(Object);
-
-    if (!NT_SUCCESS(Status))
-    {
-        W32kSetLastNtError(Status);
-        return FALSE;
-    }
+    if (Object != NULL)
+        ObDereferenceObject(Object);
+    ASSERT(NT_SUCCESS(Status) || DataLength == 0);
 
     _SEH2_TRY
     {
         if (UserNeeded != NULL)
+            RtlCopyMemory(UserNeeded, &DataLength, sizeof(DataLength));
+        if (Status == STATUS_OBJECT_TYPE_MISMATCH)
         {
-            ProbeForWrite(UserNeeded, sizeof(*UserNeeded), sizeof(ULONG));
-            *UserNeeded = DataLength;
+            W32kSetLastError(ERROR_INVALID_FUNCTION);
+            Result = FALSE;
         }
-        if (Length < DataLength)
+        else if (!NT_SUCCESS(Status))
         {
-            W32kSetLastError((Index == UOI_FLAGS) ? ERROR_BUFFER_OVERFLOW : ERROR_INSUFFICIENT_BUFFER);
+            W32kSetLastNtError(Status);
+            Result = FALSE;
+        }
+        else if (Length < DataLength)
+        {
+            W32kSetLastError(ERROR_INSUFFICIENT_BUFFER);
             Result = FALSE;
         }
         else if (DataLength != 0)
         {
-            ProbeForWrite(UserInfo, DataLength, sizeof(UCHAR));
             RtlCopyMemory(UserInfo, Data, DataLength);
         }
     }

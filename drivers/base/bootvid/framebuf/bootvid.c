@@ -91,6 +91,9 @@ NTAPI
 VidSetVirtualFrameBuffer(
     _In_opt_ PVOID VirtualFrameBuffer)
 {
+    if (BackBuffer == NULL)
+        return VidpStartMemoryDisplay(VirtualFrameBuffer);
+
     InterlockedExchangePointer((PVOID volatile *)&FrameBufferStart,
                                VirtualFrameBuffer != NULL ?
                                    VirtualFrameBuffer :
@@ -952,7 +955,7 @@ VidInitialize(
     NTSTATUS Status;
 
     /* Find boot-time framebuffer display information from the LoaderBlock */
-    Status = FindBootDisplay(&VramAddress,
+    Status = VidpFindDisplay(&VramAddress,
                              &VramSize,
                              &VideoConfigData,
                              &MonitorConfigData,
@@ -1137,11 +1140,11 @@ VidInitialize(
     /* Translate the framebuffer from bus-relative to physical address */
     PHYSICAL_ADDRESS TranslatedAddress;
     ULONG AddressSpace = 0; /* MMIO space */
-    if (!BootTranslateBusAddress(Interface,
-                                 BusNumber,
-                                 FrameBuffer,
-                                 &AddressSpace,
-                                 &TranslatedAddress))
+    if (!VidpTranslateDisplayAddress(Interface,
+                                     BusNumber,
+                                     FrameBuffer,
+                                     &AddressSpace,
+                                     &TranslatedAddress))
     {
         DPRINT1("Could not translate framebuffer bus address 0x%I64X\n", FrameBuffer.QuadPart);
         return FALSE;

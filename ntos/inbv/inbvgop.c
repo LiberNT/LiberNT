@@ -1363,7 +1363,7 @@ InbvGopHandleBootBitmap(VOID)
 
     if (!WordmarkDrawn)
     {
-        static const CHAR LoadingMsg[] = "ReactOS";
+        static const CHAR LoadingMsg[] = "LiberNT";
         ULONG CharW;
         ULONG msgPx;
         ULONG x;

@@ -172,6 +172,7 @@ W32kStartDisplay(
         return Status;
     }
 
+    W32kLoadSystemDpi();
     Status = W32kStartDisplayDevices();
     if (!NT_SUCCESS(Status))
     {
@@ -230,7 +231,7 @@ NtUserInitialize(
     ASSERT(W32kSession.MediaChangeEvent == NULL);
     W32kSession.CsrProcess = PsGetCurrentProcess();
     W32kSession.SessionId = PsGetCurrentProcessSessionId();
-    W32kSession.PowerRequestEvent = PowerEvent;
+    W32kSetPowerRequestEvent(PowerEvent);
     W32kSession.MediaChangeEvent = MediaEvent;
     W32Process->Flags |= W32K_PROCESS_CSRSS | W32K_PROCESS_CONNECTED;
     W32kLeaveUser();
@@ -241,7 +242,7 @@ NtUserInitialize(
         DPRINT1("win32kbase: no window stations directory: 0x%08lx\n", Status);
         W32kEnterUserExclusive();
         W32kSession.CsrProcess = NULL;
-        W32kSession.PowerRequestEvent = NULL;
+        W32kSetPowerRequestEvent(NULL);
         W32kSession.MediaChangeEvent = NULL;
         W32Process->Flags &= ~(W32K_PROCESS_CSRSS | W32K_PROCESS_CONNECTED);
         W32kLeaveUser();

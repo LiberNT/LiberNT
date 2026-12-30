@@ -41,6 +41,7 @@ CHAR PspJobSchedulingClasses[PSP_JOB_SCHEDULING_CLASSES] =
 
 static LIST_ENTRY PspJobList;
 static ERESOURCE PspJobListLock;
+static PHANDLE_TABLE PspJobIdTable;
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -363,6 +364,10 @@ PspInitializeJobStructures(VOID)
     InitializeListHead(&PspJobList);
     ExInitializeResourceLite(&PspJobListLock);
 
+    /* Job identifiers are handed out like handles, so they start at 4 and step by 4 */
+    PspJobIdTable = ExCreateHandleTable(NULL, FALSE);
+    ASSERT(PspJobIdTable != NULL);
+
     RtlZeroMemory(&Extended, sizeof(Extended));
     Extended.SeMandatoryLabelMask = SYSTEM_MANDATORY_LABEL_NO_WRITE_UP;
     Extended.Initializer.Length = sizeof(Extended);
@@ -411,7 +416,7 @@ PspCloseJob(
         return;
     }
 
-    Job->CloseDone = TRUE;
+    PspSetJobFlag(Job, PSP_JOB_CLOSE_DONE_BIT);
 
     ExReleaseResourceLite(&Job->JobLock);
     KeLeaveCriticalRegion();
@@ -464,6 +469,14 @@ PspDeleteJob(
 
     PspRundownPropertySet(&Job->PropertySet);
     ExDeleteResourceLite(&Job->JobLock);
+
+    if (Job->JobId != 0)
+    {
+        KeEnterCriticalRegion();
+        ExDestroyHandle(PspJobIdTable, UlongToHandle(Job->JobId), NULL);
+        KeLeaveCriticalRegion();
+        Job->JobId = 0;
+    }
 }
 
 /*
@@ -486,7 +499,7 @@ PspTerminateJobObject(
     /* FIXME: Terminating is written here and cleared below but never read, so concurrent NtTerminateJobObject calls are not serialised by it */
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
-    Job->Terminating = TRUE;
+    PspSetJobFlag(Job, PSP_JOB_TERMINATING_BIT);
     ExReleaseResourceLite(&Job->JobLock);
     KeLeaveCriticalRegion();
 
@@ -498,7 +511,7 @@ PspTerminateJobObject(
 
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
-    Job->Terminating = FALSE;
+    PspClearJobFlag(Job, PSP_JOB_TERMINATING_BIT);
     ExReleaseResourceLite(&Job->JobLock);
     KeLeaveCriticalRegion();
 
@@ -1094,6 +1107,21 @@ PspCreateJob(
     {
         ObDereferenceObject(Job);
         return Status;
+    }
+
+    if (PspJobIdTable != NULL)
+    {
+        HANDLE_TABLE_ENTRY Entry;
+        HANDLE Id;
+
+        ExInitializeEntry(&Entry, Job, 0, 0);
+        Id = ExCreateHandle(PspJobIdTable, &Entry);
+        if (Id == NULL)
+        {
+            ObDereferenceObject(Job);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        Job->JobId = HandleToUlong(Id);
     }
 
     KeEnterCriticalRegion();

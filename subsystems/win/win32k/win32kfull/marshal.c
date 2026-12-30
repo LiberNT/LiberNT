@@ -428,6 +428,39 @@ W32kCaptureDeviceChange(
 }
 
 static
+NTSTATUS
+W32kCapturePowerSetting(
+    _In_ LPARAM LParam,
+    _Outptr_result_maybenull_ PVOID *Copy,
+    _Out_ PSIZE_T CopySize)
+{
+    DWORD Length = 0;
+    NTSTATUS Status = STATUS_SUCCESS;
+    SIZE_T Size;
+
+    *Copy = NULL;
+    _SEH2_TRY
+    {
+        ProbeForRead((PVOID)LParam, FIELD_OFFSET(POWERBROADCAST_SETTING, Data), 1);
+        Length = ((const volatile POWERBROADCAST_SETTING *)LParam)->DataLength;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Length > MAXUSHORT)
+        return STATUS_INVALID_PARAMETER;
+    Size = FIELD_OFFSET(POWERBROADCAST_SETTING, Data) + Length;
+    Status = W32kCaptureStruct(LParam, Size, Size, Copy, CopySize);
+    if (NT_SUCCESS(Status))
+        ((POWERBROADCAST_SETTING *)*Copy)->DataLength = Length;
+    return Status;
+}
+
+static
 BOOLEAN
 W32kComboHasStrings(
     _In_ PW32K_WINDOW Window)
@@ -553,6 +586,8 @@ W32kFixedMessageSize(
             return sizeof(SCROLLINFO);
         case SBM_GETSCROLLBARINFO:
             return sizeof(SCROLLBARINFO);
+        case WM_GETTITLEBARINFOEX:
+            return sizeof(TITLEBARINFOEX);
         case CB_GETCOMBOBOXINFO:
             return sizeof(COMBOBOXINFO);
         case W32K_WM_DROPOBJECT:
@@ -588,6 +623,9 @@ W32kCaptureMessage(
     *Copy = NULL;
     *CopySize = 0;
 
+    /* Only the thread of the window can send it a creation without data */
+    if (LParam == 0 && Message == WM_CREATE)
+        return STATUS_INVALID_PARAMETER;
     if (LParam == 0 && Message != EM_GETSEL && Message != SBM_GETRANGE && Message != CB_GETEDITSEL)
         return STATUS_SUCCESS;
 
@@ -654,6 +692,8 @@ W32kCaptureMessage(
             return W32kCaptureCalcSize(LParam, Copy, CopySize);
         case WM_DEVICECHANGE:
             return W32kCaptureDeviceChange(LParam, Copy, CopySize);
+        case WM_POWERBROADCAST:
+            return W32kCapturePowerSetting(LParam, Copy, CopySize);
         case WM_COPYDATA:
             return W32kCaptureCopyData(LParam, Copy, CopySize);
         case WM_NCCREATE:
@@ -737,9 +777,11 @@ LRESULT
 W32kReturnListText(
     _In_ ULONG_PTR Target,
     _In_ BOOLEAN Ansi,
+    _In_ BOOLEAN InCharacters,
     _In_ const W32K_MESSAGE_DATA *Data,
     _In_ LRESULT Result)
 {
+    UCHAR Value[sizeof(ULONG_PTR) + sizeof(WCHAR)] = { 0 };
     PCWCH Text = (PCWCH)Data->Data;
     SIZE_T Count;
     ULONG Bytes = 0;
@@ -748,8 +790,14 @@ W32kReturnListText(
         return Result;
     if (!Data->Strings)
     {
-        W32kWriteUser(Target, Data->Data, sizeof(ULONG_PTR));
-        return Result;
+        /* The value of an item goes to another thread as if it were text: up to its first null and with its own null */
+        Count = PsGetCurrentProcessWow64Process() != NULL ? sizeof(ULONG) : sizeof(ULONG_PTR);
+        RtlCopyMemory(Value, Data->Data, Count);
+        if (Ansi)
+            W32kWriteUser(Target, Value, strnlen((PCSTR)Value, Count) + sizeof(CHAR));
+        else
+            W32kWriteUser(Target, Value, (wcsnlen((PCWSTR)Value, Count / sizeof(WCHAR)) + 1) * sizeof(WCHAR));
+        return InCharacters ? Result / (LRESULT)sizeof(WCHAR) : Result;
     }
     ASSERT(Data->Size >= sizeof(WCHAR));
     Count = min((SIZE_T)Result, W32kTextChars(Text, Data->Size / sizeof(WCHAR) - 1));
@@ -841,6 +889,7 @@ W32kReturnMessage(
     _In_ WPARAM WParam,
     _In_ LPARAM LParam,
     _In_ BOOLEAN Ansi,
+    _In_ BOOLEAN InCharacters,
     _In_reads_bytes_(CopySize) PVOID Copy,
     _In_ SIZE_T CopySize,
     _In_ LRESULT Result)
@@ -863,7 +912,7 @@ W32kReturnMessage(
                 break;
             case CB_GETLBTEXT:
             case LB_GETTEXT:
-                Returned = W32kReturnListText(LParam, Ansi, Copy, Result);
+                Returned = W32kReturnListText(LParam, Ansi, InCharacters, Copy, Result);
                 break;
             case EM_GETLINE:
                 Returned = W32kReturnLine(LParam, Ansi, Copy, CopySize, Result);
@@ -897,6 +946,7 @@ W32kReturnMessage(
             case WM_NEXTMENU:
             case SBM_GETSCROLLINFO:
             case SBM_GETSCROLLBARINFO:
+            case WM_GETTITLEBARINFOEX:
             case CB_GETCOMBOBOXINFO:
             case W32K_WM_DROPOBJECT:
             case W32K_WM_QUERYDROPOBJECT:

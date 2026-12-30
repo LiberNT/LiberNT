@@ -1001,6 +1001,7 @@ static void METADC_DeleteObject( HDC hdc, HGDIOBJ obj )
     METARECORD mr;
     INT16 index;
 
+    if (!metadc) return;
     if ((index = metadc_find_object( metadc, obj )) < 0) return;
     if (obj == metadc->pen || obj == metadc->brush || obj == metadc->font)
     {
@@ -1034,6 +1035,7 @@ static HBRUSH METADC_SelectBrush( HDC hdc, HBRUSH hbrush )
     INT16 index;
     HBRUSH ret;
 
+    if (!metadc) return 0;
     index = metadc_find_object( metadc, hbrush );
     if( index < 0 )
     {
@@ -1089,6 +1091,7 @@ static HFONT METADC_SelectFont( HDC hdc, HFONT hfont )
     INT16 index;
     HFONT ret;
 
+    if (!metadc) return 0;
     index = metadc_find_object( metadc, hfont );
     if (index < 0)
     {
@@ -1124,6 +1127,7 @@ static HPEN METADC_SelectPen( HDC hdc, HPEN hpen )
     INT16 index;
     HPEN ret;
 
+    if (!metadc) return 0;
     index = metadc_find_object( metadc, hpen );
     if (index < 0)
     {
@@ -1242,6 +1246,9 @@ HGDIOBJ METADC_SelectObject( HDC hdc, HGDIOBJ obj )
     case NTGDI_OBJ_PEN:
     case NTGDI_OBJ_EXTPEN:
         return METADC_SelectPen( hdc, obj );
+    case NTGDI_OBJ_BITMAP:
+        SetLastError( ERROR_INVALID_HANDLE );
+        return 0;
     default:
         SetLastError( ERROR_INVALID_FUNCTION );
         return 0;
@@ -1296,16 +1303,6 @@ static void metadc_free( struct metadc *metadc )
             GDI_hdc_not_using_object( metadc->handles[index], metadc->hdc );
     HeapFree( GetProcessHeap(), 0, metadc->handles );
     HeapFree( GetProcessHeap(), 0, metadc );
-}
-
-BOOL METADC_DeleteDC( HDC hdc )
-{
-    struct metadc *metadc;
-
-    if (!(metadc = get_metadc_ptr( hdc ))) return FALSE;
-    if (!NtGdiDeleteClientObj( hdc )) return FALSE;
-    metadc_free( metadc );
-    return TRUE;
 }
 
 /**********************************************************************

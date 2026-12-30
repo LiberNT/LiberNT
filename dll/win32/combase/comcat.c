@@ -31,7 +31,7 @@
 
 #include "ole2.h"
 #include "comcat.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "combase_private.h"
 #else
 #include "compobj_private.h"
@@ -168,7 +168,7 @@ static HRESULT COMCAT_UnRegisterClassCategories(
 static HRESULT COMCAT_GetCategoryDesc(HKEY key, LCID lcid, PWCHAR pszDesc,
 				      ULONG buf_wchars)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR valname[9];
 #else
     WCHAR valname[5];
@@ -1054,7 +1054,7 @@ static HRESULT WINAPI CLSIDEnumGUID_Clone(
     memcpy(cloned->categories, This->categories, This->categories->size);
 
     cloned->key = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegOpenKeyExW(HKEY_CLASSES_ROOT, L"CLSID", 0, KEY_READ, &cloned->key);
 #else
     open_classes_key(HKEY_CLASSES_ROOT, L"CLSID", KEY_READ, &cloned->key);
@@ -1088,7 +1088,7 @@ static HRESULT CLSIDEnumGUID_Construct(struct class_categories *categories, IEnu
     This->IEnumGUID_iface.lpVtbl = &CLSIDEnumGUIDVtbl;
     This->ref = 1;
     This->categories = categories;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegOpenKeyExW(HKEY_CLASSES_ROOT, L"CLSID", 0, KEY_READ, &This->key);
 #else
     open_classes_key(HKEY_CLASSES_ROOT, L"CLSID", KEY_READ, &This->key);

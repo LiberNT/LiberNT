@@ -166,8 +166,7 @@ ExpFindAtomByNumber(
         return NULL;
     }
 
-    Found = (PEXP_ATOM_ENTRY)((ULONG_PTR)Entry->Object &
-                              ~(ULONG_PTR)OBJ_HANDLE_ATTRIBUTES);
+    Found = ExGetEntryPointer(Entry);
 
     ExUnlockHandleTableEntry(Table->Handles, Entry);
 
@@ -202,8 +201,7 @@ ExpDestroyAtomCallback(
     UNREFERENCED_PARAMETER(Handle);
     UNREFERENCED_PARAMETER(Context);
 
-    Atom = (PEXP_ATOM_ENTRY)((ULONG_PTR)HandleTableEntry->Object &
-                             ~(ULONG_PTR)OBJ_HANDLE_ATTRIBUTES);
+    Atom = ExGetEntryPointer(HandleTableEntry);
     if (Atom != NULL)
     {
         RemoveEntryList(&Atom->HashLink);
@@ -464,9 +462,7 @@ ExpAddAtom(
     RtlCopyMemory(Entry->Name, Name, Length * sizeof(WCHAR));
     Entry->Name[Length] = UNICODE_NULL;
 
-    RtlZeroMemory(&HandleEntry, sizeof(HandleEntry));
-    HandleEntry.Object = Entry;
-    HandleEntry.GrantedAccess = GENERIC_ALL;
+    ExInitializeEntry(&HandleEntry, Entry, 0, 0);
 
     Handle = ExCreateHandle(Table->Handles, &HandleEntry);
     if (Handle == NULL)

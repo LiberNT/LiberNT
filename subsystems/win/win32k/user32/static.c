@@ -376,6 +376,9 @@ LRESULT StaticWndProc_common( HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam
         }
         break;
 
+    case WM_UPDATEUISTATE:
+        return update_ui_state( hwnd, uMsg, wParam, lParam, unicode );
+
     case WM_ENABLE:
         STATIC_TryPaintFcn( hwnd, full_style );
         if (full_style & SS_NOTIFY) {
@@ -622,6 +625,8 @@ static void STATIC_PaintTextfn( HWND hwnd, HDC hdc, HBRUSH hbrush, DWORD style )
 
     if (style & SS_NOPREFIX)
         format |= DT_NOPREFIX;
+    else if (get_ui_state( hwnd ) & UISF_HIDEACCEL)
+        format |= DT_HIDEPREFIX;
 
     if ((style & SS_TYPEMASK) != SS_SIMPLE)
     {

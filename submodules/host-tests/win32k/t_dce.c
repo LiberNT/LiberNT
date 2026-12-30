@@ -505,6 +505,14 @@ static VOID TestDeleteAndTeardown(VOID)
     HOST_CHECK(LockDepth == 0);
 }
 
+VOID W32kSetDcLayout(PW32K_DC Dc, DWORD Layout)
+{
+    UNREFERENCED_PARAMETER(Dc);
+    HOST_CHECK(Layout == 0);
+}
+
+PW32K_DESKTOP NTAPI W32kGetInputDesktop(VOID) { return NULL; }
+
 int main(void)
 {
     HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);

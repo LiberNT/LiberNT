@@ -34,7 +34,7 @@
 
 #include "unixlib.h"
 #include "private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "liberntgl.h"
 void __cdecl qsort_s( void *base, size_t count, size_t size, int (__cdecl *compare)( void *, const void *, const void * ), void *context );
 #endif
@@ -140,7 +140,7 @@ INT WINAPI wglChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR* ppfd)
     count = wglDescribePixelFormat( hdc, 0, 0, NULL );
     if (!count) return 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     is_memdc = liberntgl_is_memdc( hdc );
 #else
     if (!NtGdiGetDCDword( hdc, NtGdiIsMemDC, &is_memdc )) is_memdc = 0;
@@ -347,7 +347,7 @@ static struct wgl_pixel_format *get_pixel_formats( HDC hdc, UINT *num_formats,
     DWORD is_memdc;
 
     *num_formats = *num_onscreen_formats = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!GetObjectType( hdc ))
     {
         SetLastError( ERROR_INVALID_HANDLE );
@@ -758,7 +758,7 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
     TRACE( "hdc %p, attribs_int %p, attribs_float %p, max_formats %u, formats %p, num_formats %p\n",
            hdc, attribs_int, attribs_float, max_formats, formats, num_formats );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     is_memdc = liberntgl_is_memdc( hdc );
 #else
     if (!NtGdiGetDCDword( hdc, NtGdiIsMemDC, &is_memdc )) is_memdc = 0;
@@ -1762,7 +1762,7 @@ BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, LPVOID reserved )
     case DLL_PROCESS_DETACH:
         if (reserved) break;
         UNIX_CALL( process_detach, NULL );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         liberntgl_process_detach();
 #endif
 #ifndef _WIN64

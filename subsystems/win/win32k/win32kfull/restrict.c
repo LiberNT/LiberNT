@@ -65,7 +65,7 @@ NtUserUserHandleGrantAccess(
         return FALSE;
     }
 
-    if ((PsGetJobUIRestrictionsClass(Job) & JOB_OBJECT_UILIMIT_HANDLES) == 0)
+    if (PsGetJobUIRestrictionsClass(Job) == 0)
     {
         ObDereferenceObject(Job);
         W32kSetLastError(ERROR_INVALID_PARAMETER);
@@ -83,7 +83,7 @@ NtUserUserHandleGrantAccess(
     Status = W32kQueryUserHandleOwner(UserHandle, &FullHandle, &OwnerProcess);
     if (!NT_SUCCESS(Status))
     {
-        Error = ERROR_INVALID_HANDLE;
+        Error = ERROR_INVALID_PARAMETER;
     }
     else if (OwnerProcess != NULL && PsGetProcessJob(OwnerProcess) == Job)
     {

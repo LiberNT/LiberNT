@@ -283,88 +283,132 @@ ExpAllocateSharedWaiterSemaphore(
     return Semaphore;
 }
 
-/*
- * The resource remembers the keenest priority waiting on it, so an owner that
- * is holding a high-priority thread up can be lifted to its level.
- */
-static
-VOID
-ExpRecordWaiterPriority(
-    _Inout_ PERESOURCE Resource)
+typedef struct _EXP_RESOURCE_WAITER
 {
-    KPRIORITY Priority = KeGetCurrentThread()->Priority;
+    struct _EXP_RESOURCE_WAITER *Next;
+    PERESOURCE Resource;
+    UCHAR Priority;
+    BOOLEAN Shared;
+} EXP_RESOURCE_WAITER, *PEXP_RESOURCE_WAITER;
 
-    if ((Priority > 0) && (Priority < LOW_REALTIME_PRIORITY) &&
-        ((UCHAR)Priority > (UCHAR)(Resource->Flag >> 8)))
+typedef struct _EXP_RESOURCE_BUCKET
+{
+    KSPIN_LOCK Lock;
+    PEXP_RESOURCE_WAITER Waiters;
+} EXP_RESOURCE_BUCKET, *PEXP_RESOURCE_BUCKET;
+
+static EXP_RESOURCE_BUCKET ExpResourceBuckets[64];
+
+static VOID
+ExpTrackWaiterLocked(PERESOURCE Resource, PEXP_RESOURCE_WAITER Waiter, BOOLEAN Insert)
+{
+    PEXP_RESOURCE_BUCKET Bucket = &ExpResourceBuckets[((ULONG_PTR)Resource / sizeof(PVOID)) % RTL_NUMBER_OF(ExpResourceBuckets)];
+    PEXP_RESOURCE_WAITER *Link, Other;
+    UCHAR Priority = 0;
+
+    ASSERT(ReadULongPtrNoFence(&Resource->SpinLock) == KxSpinLockOwnerValue());
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    KeAcquireSpinLockAtDpcLevel(&Bucket->Lock);
+    ASSERT(!Insert || Waiter != NULL);
+    ASSERT(!Waiter || Waiter->Resource == Resource);
+    if (Insert)
     {
-        Resource->Flag = (USHORT)((Resource->Flag & 0x00FF) |
-                                  ((USHORT)(UCHAR)Priority << 8));
+        Waiter->Next = Bucket->Waiters;
+        Bucket->Waiters = Waiter;
     }
+    else if (Waiter)
+    {
+        Link = &Bucket->Waiters;
+        while (*Link != Waiter)
+        {
+            ASSERT(*Link != NULL);
+            Link = &(*Link)->Next;
+        }
+        *Link = Waiter->Next;
+    }
+    for (Other = Bucket->Waiters; Other; Other = Other->Next)
+    {
+        if (Other->Resource == Resource && Other->Priority > Priority &&
+            (Other->Shared ? Resource->NumberOfSharedWaiters : Resource->NumberOfExclusiveWaiters))
+            Priority = Other->Priority;
+    }
+    KeReleaseSpinLockFromDpcLevel(&Bucket->Lock);
+    ASSERT(Priority < LOW_REALTIME_PRIORITY);
+    Resource->WaiterPriority = Priority;
 }
 
-static
-VOID
-ExpBoostOwnerThread(
-    _In_ POWNER_ENTRY Entry,
-    _In_ KPRIORITY WaiterPriority)
+static VOID
+ExpAdjustOwnerLocked(PERESOURCE Resource, POWNER_ENTRY Entry, KPRIORITY Target, BOOLEAN Rewait)
 {
     PKTHREAD Owner = (PKTHREAD)Entry->OwnerThread;
+    KPRIORITY Priority, Previous;
+    KIRQL Irql;
 
+    ASSERT(ReadULongPtrNoFence(&Resource->SpinLock) == KxSpinLockOwnerValue());
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Target >= 0);
+    ASSERT(Target < LOW_REALTIME_PRIORITY);
+    if (!Owner || (Target && (Resource->Flag & ResourceHasDisabledPriorityBoost)))
+        return;
     if ((ULONG_PTR)Owner & EXP_RESOURCE_OWNER_POINTER_BITS)
     {
         if (!Entry->OwnerReferenced)
-        {
             return;
+        Owner = (PKTHREAD)((ULONG_PTR)Owner & ~(ULONG_PTR)EXP_RESOURCE_OWNER_POINTER_BITS);
+    }
+
+    Irql = KiEnterDispatcher();
+    KiAcquireThreadLock(Owner);
+    Priority = KiGetUnflooredPriority(Owner);
+    Previous = Priority - KiResourceBoost(Owner);
+    ASSERT(Previous >= Owner->BasePriority);
+    ASSERT(Priority <= HIGH_PRIORITY);
+    if (!Target && Previous != Priority)
+    {
+        KiSetResourceBoost(Owner, 0);
+        KiSetPriorityThread(Owner, Previous);
+    }
+    else if (Target > Previous && !Owner->DisableBoost)
+    {
+        if (Rewait)
+            Target = LOW_REALTIME_PRIORITY - 1;
+        if (Target > Priority)
+        {
+            KiSetResourceBoost(Owner, Target - Previous);
+            KiSetThreadQuantum(Owner, Owner->QuantumReset);
+            KiSetPriorityThread(Owner, Target);
+            ASSERT(Owner->Priority >= Target);
         }
-
-        Owner = (PKTHREAD)((ULONG_PTR)Owner &
-                           ~(ULONG_PTR)EXP_RESOURCE_OWNER_POINTER_BITS);
     }
-
-    if (Owner == NULL)
-    {
-        return;
-    }
-
-    if ((Owner->Priority >= WaiterPriority) ||
-        (Owner->Priority >= LOW_REALTIME_PRIORITY - 1))
-    {
-        return;
-    }
-
-    KeBoostPriorityThread(Owner,
-                          (LOW_REALTIME_PRIORITY - 1) - Owner->BasePriority);
+    KiReleaseThreadLock(Owner);
+    KiExitDispatcher(Irql);
 }
 
-static
-VOID
-ExpBoostResourceOwners(
-    _In_ PERESOURCE Resource)
+static VOID
+ExpBoostResourceOwners(PERESOURCE Resource, BOOLEAN Rewait)
 {
-    KPRIORITY WaiterPriority = KeGetCurrentThread()->Priority;
-    ULONG Size = ExpOwnerTableSize(Resource);
-    ULONG Index;
+    ULONG Index, Size = ExpOwnerTableSize(Resource);
+    KPRIORITY Priority = Resource->WaiterPriority;
 
-    if (Resource->Flag & ResourceHasDisabledPriorityBoost)
-    {
+    ASSERT(ReadULongPtrNoFence(&Resource->SpinLock) == KxSpinLockOwnerValue());
+    if (!Priority || (Resource->Flag & ResourceHasDisabledPriorityBoost))
         return;
-    }
-
-    ExpBoostOwnerThread(&Resource->OwnerEntry, WaiterPriority);
-
-    for (Index = 1; Index < Size; Index++)
-    {
-        ExpBoostOwnerThread(&Resource->OwnerTable[Index], WaiterPriority);
-    }
+    ExpAdjustOwnerLocked(Resource, &Resource->OwnerEntry, Priority, Rewait);
+    for (Index = 1; Index < Size; ++Index)
+        ExpAdjustOwnerLocked(Resource, &Resource->OwnerTable[Index], Priority, Rewait);
 }
 
 /* The thread an owner pointer named is handed back for the caller to dereference outside the spin lock */
 static
 PKTHREAD
 ExpClearOwnerEntry(
+    _In_ PERESOURCE Resource,
     _Inout_ POWNER_ENTRY Entry)
 {
     PKTHREAD Referenced = NULL;
+
+    if (Resource->WaiterPriority)
+        ExpAdjustOwnerLocked(Resource, Entry, 0, FALSE);
 
     if (Entry->OwnerReferenced)
     {
@@ -382,12 +426,25 @@ static
 VOID
 ExpWaitForResource(
     _Inout_ PERESOURCE Resource,
-    _In_ PVOID Object)
+    _In_ PVOID Object,
+    _In_ KIRQL OldIrql)
 {
     NTSTATUS Status;
     ULONG Pass = 0;
-    KIRQL OldIrql;
+    EXP_RESOURCE_WAITER Waiter;
+    UCHAR Priority = (UCHAR)ReadNoFence8((volatile CHAR *)&KeGetCurrentThread()->Priority);
 
+    ASSERT(ReadULongPtrNoFence(&Resource->SpinLock) == KxSpinLockOwnerValue());
+    ASSERT(OldIrql <= APC_LEVEL);
+    ASSERT(Object != NULL);
+    ASSERT(Object == Resource->SharedWaiters || Object == Resource->ExclusiveWaiters);
+    ASSERT(Priority <= HIGH_PRIORITY);
+    Waiter.Resource = Resource;
+    Waiter.Priority = min(Priority, LOW_REALTIME_PRIORITY - 1);
+    Waiter.Shared = Object == Resource->SharedWaiters;
+    ExpTrackWaiterLocked(Resource, &Waiter, TRUE);
+    ExpBoostResourceOwners(Resource, FALSE);
+    KeReleaseSpinLock(&Resource->SpinLock, OldIrql);
     InterlockedIncrement((PLONG)&Resource->ContentionCount);
 
     for (;;)
@@ -399,6 +456,10 @@ ExpWaitForResource(
                                        &ExpTimeout);
         if (Status != STATUS_TIMEOUT)
         {
+            ASSERT(Status == STATUS_SUCCESS);
+            KeAcquireSpinLock(&Resource->SpinLock, &OldIrql);
+            ExpTrackWaiterLocked(Resource, &Waiter, FALSE);
+            KeReleaseSpinLock(&Resource->SpinLock, OldIrql);
             return;
         }
 
@@ -412,7 +473,7 @@ ExpWaitForResource(
         }
 
         KeAcquireSpinLock(&Resource->SpinLock, &OldIrql);
-        ExpBoostResourceOwners(Resource);
+        ExpBoostResourceOwners(Resource, TRUE);
         KeReleaseSpinLock(&Resource->SpinLock, OldIrql);
     }
 }
@@ -497,6 +558,8 @@ ExpClaimSharedEntry(
         {
             Entry->OwnerThread = Thread;
             Entry->OwnerCount = 1;
+            if (Resource->WaiterPriority)
+                ExpAdjustOwnerLocked(Resource, Entry, Resource->WaiterPriority, FALSE);
             break;
         }
 
@@ -569,6 +632,8 @@ ExpAcquireResourceShared(
             Entry->OwnerThread = Thread;
             Entry->OwnerCount = 1;
             Resource->ActiveEntries++;
+            if (Resource->WaiterPriority)
+                ExpAdjustOwnerLocked(Resource, Entry, Resource->WaiterPriority, FALSE);
             KeReleaseSpinLock(&Resource->SpinLock, OldIrql);
             return TRUE;
         }
@@ -593,10 +658,7 @@ ExpAcquireResourceShared(
         }
 
         Resource->NumberOfSharedWaiters++;
-        ExpRecordWaiterPriority(Resource);
-        KeReleaseSpinLock(&Resource->SpinLock, OldIrql);
-
-        ExpWaitForResource(Resource, Semaphore);
+        ExpWaitForResource(Resource, Semaphore, OldIrql);
         ExpClaimSharedEntry(Resource, Thread);
         return TRUE;
     }
@@ -813,10 +875,7 @@ ExAcquireResourceExclusiveLite(
         }
 
         Resource->NumberOfExclusiveWaiters++;
-        ExpRecordWaiterPriority(Resource);
-        KeReleaseSpinLock(&Resource->SpinLock, OldIrql);
-
-        ExpWaitForResource(Resource, Event);
+        ExpWaitForResource(Resource, Event, OldIrql);
 
         /* The hand-over left the resource owned; only the name is missing. */
         KeAcquireSpinLock(&Resource->SpinLock, &OldIrql);
@@ -824,6 +883,8 @@ ExAcquireResourceExclusiveLite(
         ASSERT(Resource->OwnerEntry.OwnerThread == 0);
         ASSERT(Resource->OwnerEntry.OwnerCount == 1);
         Resource->OwnerEntry.OwnerThread = Thread;
+        if (Resource->WaiterPriority)
+            ExpAdjustOwnerLocked(Resource, &Resource->OwnerEntry, Resource->WaiterPriority, FALSE);
         KeReleaseSpinLock(&Resource->SpinLock, OldIrql);
         return TRUE;
     }
@@ -889,7 +950,7 @@ ExReleaseResourceForThreadLite(
             return;
         }
 
-        Referenced = ExpClearOwnerEntry(&Resource->OwnerEntry);
+        Referenced = ExpClearOwnerEntry(Resource, &Resource->OwnerEntry);
         Resource->ActiveCount = 0;
         Resource->ActiveEntries = 0;
 
@@ -922,7 +983,7 @@ ExReleaseResourceForThreadLite(
         return;
     }
 
-    Referenced = ExpClearOwnerEntry(Entry);
+    Referenced = ExpClearOwnerEntry(Resource, Entry);
 
     ASSERT(Resource->ActiveEntries > 0);
 
@@ -975,6 +1036,12 @@ ExConvertExclusiveToSharedLite(
 
     Resource->ActiveEntries += Count;
     Resource->NumberOfSharedWaiters = 0;
+    if (Resource->WaiterPriority)
+    {
+        ExpAdjustOwnerLocked(Resource, &Resource->OwnerEntry, 0, FALSE);
+        ExpTrackWaiterLocked(Resource, NULL, FALSE);
+        ExpBoostResourceOwners(Resource, FALSE);
+    }
 
     KeReleaseSpinLock(&Resource->SpinLock, OldIrql);
 
@@ -1023,9 +1090,13 @@ ExSetResourceOwnerPointerEx(
     Entry = ExpFindEntryForThread(Resource, Thread);
     if (Entry != NULL)
     {
+        if (Resource->WaiterPriority)
+            ExpAdjustOwnerLocked(Resource, Entry, 0, FALSE);
         Entry->OwnerThread = (ERESOURCE_THREAD)OwnerPointer;
         Entry->OwnerReferenced = (Named != NULL);
         Resource->Flag |= ResourceReleaseByOtherThread;
+        if (Named && Resource->WaiterPriority)
+            ExpAdjustOwnerLocked(Resource, Entry, Resource->WaiterPriority, FALSE);
         Named = NULL;
     }
 

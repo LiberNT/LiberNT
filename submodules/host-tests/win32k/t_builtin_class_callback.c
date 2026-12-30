@@ -69,6 +69,14 @@ W32kCallClient(
     return STATUS_SUCCESS;
 }
 
+VOID W32kLoadSystemIcons(VOID) { }
+
+PVOID NTAPI W32kGetSystemCursor(W32K_SYSTEM_CURSOR Index)
+{
+    UNREFERENCED_PARAMETER(Index);
+    return NULL;
+}
+
 int main(void)
 {
     static W32K_FULL_PROCESS FullProcess;

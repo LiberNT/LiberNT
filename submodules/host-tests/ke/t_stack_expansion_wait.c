@@ -30,6 +30,7 @@
 #define STATUS_NO_MEMORY ((NTSTATUS)0xC0000017)
 #define STATUS_INVALID_PARAMETER_3 ((NTSTATUS)0xC00000F1)
 #define STATUS_INVALID_PARAMETER_4 ((NTSTATUS)0xC00000F2)
+#define STATUS_INVALID_PARAMETER_5 ((NTSTATUS)0xC00000F3)
 #define NT_SUCCESS(Status) ((NTSTATUS)(Status) >= 0)
 #define UNREFERENCED_PARAMETER(P) ((void)(P))
 #define CHECK(x) do { if (!(x)) { printf("%d: %s failed\n", __LINE__, #x); exit(1); } } while (0)
@@ -144,7 +145,15 @@ Expand(KIRQL Level, BOOLEAN Wait, int Failures)
 int
 main(void)
 {
+    KI_CALLOUT_STACK Context = { .Signature = KI_CALLOUT_STACK_SIGNATURE, .Single = TRUE };
     NTSTATUS Status;
+
+    Irql = PASSIVE_LEVEL;
+    Status = KeExpandKernelStackAndCalloutEx(Callout, &Thread, MAXIMUM_EXPANSION_SIZE + 1, TRUE, &Context);
+    CHECK(Status == STATUS_INVALID_PARAMETER_3);
+    Status = KeExpandKernelStackAndCalloutEx(Callout, &Thread, 0, TRUE, &Context);
+    CHECK(Status == STATUS_INVALID_PARAMETER_5);
+    CHECK(Callouts == 0 && Creates == 0 && Waits == 0);
 
     /* A stack that is there at once is used whether the caller may wait or not */
     Status = Expand(PASSIVE_LEVEL, FALSE, 0);

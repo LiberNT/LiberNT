@@ -69,6 +69,13 @@ typedef struct _W32K_CURSOR_DATA
     DWORD *FrameRates;
 } W32K_CURSOR_DATA, *PW32K_CURSOR_DATA;
 
+typedef struct _W32K_CURSOR_QUERY
+{
+    BOOL Icon;
+    LONG Width;
+    LONG Height;
+} W32K_CURSOR_QUERY, *PW32K_CURSOR_QUERY;
+
 typedef struct _W32K_ICON_CACHE_SESSION
 {
     LIST_ENTRY W32kIconCache;
@@ -241,6 +248,20 @@ W32kAdoptSystemCursor(
             W32kDisownUserObject(Frame);
     }
     return TRUE;
+}
+
+/* LoadImage does not find the image any more */
+VOID
+W32kForgetSharedImage(
+    _Inout_ PW32K_CURSOR Cursor)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Cursor->Shared);
+
+    if (!Cursor->Cached)
+        return;
+    RemoveEntryList(&Cursor->CacheLink);
+    Cursor->Cached = FALSE;
 }
 
 BOOL
@@ -777,7 +798,7 @@ NtUserGetRequiredCursorSizes(
 
     W32kEnterUserShared();
     /* TODO: the CursorBaseSize of the cursor scheme, and one size for each DPI once the displays have their own */
-    Size = (UINT)W32kGetSystemMetric(SM_CXCURSOR) * W32kGetMonitorDpiLocked(NULL) / USER_DEFAULT_SCREEN_DPI;
+    Size = (UINT)W32kGetSystemMetric(SM_CXCURSOR);
     W32kLeaveUser();
     _SEH2_TRY
     {
@@ -804,6 +825,35 @@ NtUserGetRequiredCursorSizes(
     return TRUE;
 }
 
+static
+BOOLEAN
+W32kIsSameResource(
+    _In_opt_ PCWSTR First,
+    _In_opt_ PCWSTR Second)
+{
+    if (IS_INTRESOURCE(First) || IS_INTRESOURCE(Second))
+        return First == Second;
+    return _wcsicmp(First, Second) == 0;
+}
+
+/* A system image matches whatever its size */
+static
+BOOLEAN
+W32kIsCursorOfSize(
+    _In_ PW32K_CURSOR Cursor,
+    _In_ const W32K_CURSOR_QUERY *Query)
+{
+    PW32K_CURSOR Frame;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Cursor->Header.Owner == NULL)
+        return TRUE;
+    Frame = W32kCursorFrame(Cursor, 0);
+    return Frame != NULL && (Query->Width == 0 || Frame->Frame.Width == Query->Width) &&
+           (Query->Height == 0 || Frame->Frame.Height == Query->Height);
+}
+
 HICON
 APIENTRY
 NtUserFindExistingCursorIcon(
@@ -811,28 +861,58 @@ NtUserFindExistingCursorIcon(
     _In_opt_ PUNICODE_STRING ResName,
     _In_opt_ PVOID Desc)
 {
-    UNICODE_STRING Name;
+    W32K_CURSOR_QUERY Query;
+    UNICODE_STRING Name = {0}, ResCopy = {0};
+    NTSTATUS Status = STATUS_SUCCESS;
     PLIST_ENTRY Entry;
     PW32K_CURSOR Cursor;
+    PWSTR Resource = NULL;
     HICON Result = NULL;
 
-    UNREFERENCED_PARAMETER(ResName);
-    /* FIXME: Wine passes the resource handle as the third argument; Windows passes its cursor data */
+    _SEH2_TRY
+    {
+        ProbeForRead(Desc, sizeof(Query), sizeof(ULONG));
+        Query = *(volatile W32K_CURSOR_QUERY *)Desc;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return NULL;
+    }
     if (Module == NULL || !W32kCaptureName(Module, FALSE, &Name, NULL) || Name.Buffer == NULL)
         return NULL;
+    if (!W32kCaptureName(ResName, TRUE, &ResCopy, &Resource))
+    {
+        ExFreePoolWithTag(Name.Buffer, W32K_TAG_CURSOR);
+        return NULL;
+    }
 
     W32kEnterUserShared();
     for (Entry = W32kIconCache.Flink; Entry != &W32kIconCache; Entry = Entry->Flink)
     {
         Cursor = CONTAINING_RECORD(Entry, W32K_CURSOR, CacheLink);
         ASSERT(Cursor->Cached);
-        if (Cursor->Rsrc != (HANDLE)Desc || !RtlEqualUnicodeString(&Cursor->Module, &Name, TRUE))
+        if (Cursor->Header.Owner != NULL && Cursor->Header.Owner != W32kGetCurrentProcess())
             continue;
+        if (!Cursor->IsIcon != !Query.Icon || !W32kIsSameResource(Cursor->ResName, Resource) ||
+            !RtlEqualUnicodeString(&Cursor->Module, &Name, TRUE) || !W32kIsCursorOfSize(Cursor, &Query))
+        {
+            continue;
+        }
         Result = (HICON)Cursor->Header.Handle;
         break;
     }
     W32kLeaveUser();
     ExFreePoolWithTag(Name.Buffer, W32K_TAG_CURSOR);
+    if (ResCopy.Buffer != NULL)
+        ExFreePoolWithTag(ResCopy.Buffer, W32K_TAG_CURSOR);
+    if (Result == NULL)
+        W32kSetLastError(ERROR_INVALID_CURSOR_HANDLE);
     return Result;
 }
 

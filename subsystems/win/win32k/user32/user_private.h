@@ -89,6 +89,7 @@ extern DWORD get_app_version(void);
 extern void init_class_name( UNICODE_STRING *str, const WCHAR *name );
 extern void init_class_name_ansi( UNICODE_STRING *str, const char *name );
 extern void get_class_version( UNICODE_STRING *name, UNICODE_STRING *version, BOOL load );
+extern UNICODE_STRING get_class_base_name( const UNICODE_STRING *name, const UNICODE_STRING *version );
 
 /* kernel callbacks */
 
@@ -181,6 +182,7 @@ HWND WIN_IsCurrentProcess( HWND hwnd );
 HWND WIN_IsCurrentThread( HWND hwnd );
 HWND WIN_CreateWindowEx( CREATESTRUCTW *cs, LPCWSTR className, HINSTANCE module, BOOL unicode );
 HWND *WIN_ListChildren( HWND hwnd );
+void MDI_ChildCreated( HWND client, HWND child );
 void MDI_CalcDefaultChildPos( HWND hwndClient, INT total, LPPOINT lpPos, INT delta, UINT *id );
 HDESK open_winstation_desktop( HWINSTA hwinsta, LPCWSTR name, DWORD flags, BOOL inherit,
                                ACCESS_MASK access );

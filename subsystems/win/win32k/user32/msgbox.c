@@ -34,6 +34,20 @@
 WINE_DEFAULT_DEBUG_CHANNEL(dialog);
 WINE_DECLARE_DEBUG_CHANNEL(msgbox);
 
+#define MSGBOX_TIMER 1
+#ifndef STATUS_SERVICE_NOTIFICATION
+#define STATUS_SERVICE_NOTIFICATION ((NTSTATUS)0x40000018)
+#endif
+#ifndef IDTIMEOUT
+#define IDTIMEOUT 32000
+#endif
+
+struct timed_msgbox
+{
+    const MSGBOXPARAMSW *params;
+    DWORD timeout;
+};
+
 struct ThreadWindows
 {
     UINT numHandles;
@@ -45,7 +59,7 @@ static BOOL CALLBACK MSGBOX_EnumProc(HWND hwnd, LPARAM lParam)
 {
     struct ThreadWindows *threadWindows = (struct ThreadWindows *)lParam;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (threadWindows->numHandles >= threadWindows->numAllocs)
     {
         HWND *newHandles = HeapReAlloc(GetProcessHeap(), 0, threadWindows->handles,
@@ -59,7 +73,7 @@ static BOOL CALLBACK MSGBOX_EnumProc(HWND hwnd, LPARAM lParam)
 
     if (!NtUserEnableWindow(hwnd, FALSE))
     {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         if(threadWindows->numHandles >= threadWindows->numAllocs)
         {
             threadWindows->handles = HeapReAlloc(GetProcessHeap(), 0, threadWindows->handles,
@@ -335,6 +349,58 @@ static void MSGBOX_OnInit(HWND hwnd, LPMSGBOXPARAMSW lpmb)
 }
 
 
+/* Ctrl+C: the caption, the text and the buttons, between dashed lines */
+static void copy_box_text( HWND hwnd )
+{
+    static const WCHAR line[] = L"---------------------------\r\n";
+    static const int buttons[] = { IDYES, IDNO, IDOK, IDABORT, IDRETRY, IDCANCEL, IDIGNORE, IDTRYAGAIN, IDCONTINUE, IDHELP };
+    HWND text = GetDlgItem( hwnd, MSGBOX_IDTEXT );
+    int size = 5 * ARRAY_SIZE(line) + GetWindowTextLengthW( hwnd ) + 2 * GetWindowTextLengthW( text ) + 256;
+    WCHAR *buffer, *ptr, label[64], *src, *dst;
+    HGLOBAL data;
+    HWND button;
+    UINT i;
+
+    if (!(data = GlobalAlloc( GMEM_MOVEABLE, size * sizeof(WCHAR) ))) return;
+    if (!(buffer = GlobalLock( data )))
+    {
+        GlobalFree( data );
+        return;
+    }
+    wcscpy( buffer, line );
+    ptr = buffer + wcslen( buffer );
+    ptr += GetWindowTextW( hwnd, ptr, size - (ptr - buffer) );
+    wcscpy( ptr, L"\r\n" );
+    wcscat( ptr, line );
+    ptr += wcslen( ptr );
+    ptr += GetWindowTextW( text, ptr, size - (ptr - buffer) );
+    wcscpy( ptr, L"\r\n" );
+    wcscat( ptr, line );
+    ptr += wcslen( ptr );
+    for (i = 0; i < ARRAY_SIZE(buttons); i++)
+    {
+        button = GetDlgItem( hwnd, buttons[i] );
+        if (!button || !(GetWindowLongW( button, GWL_STYLE ) & WS_VISIBLE)) continue;
+        GetWindowTextW( button, label, 24 );
+        for (src = dst = label; *src; src++) if (*src != '&') *dst++ = *src;
+        *dst = 0;
+        wcscpy( ptr, label );
+        wcscat( ptr, L"   " );
+        ptr += wcslen( ptr );
+    }
+    wcscpy( ptr, L"\r\n" );
+    wcscat( ptr, line );
+    GlobalUnlock( data );
+
+    if (NtUserOpenClipboard( hwnd, 0 ))
+    {
+        NtUserEmptyClipboard();
+        if (!SetClipboardData( CF_UNICODETEXT, data )) GlobalFree( data );
+        NtUserCloseClipboard();
+    }
+    else GlobalFree( data );
+}
+
 /**************************************************************************
  *           MSGBOX_DlgProc
  *
@@ -346,8 +412,15 @@ static INT_PTR CALLBACK MSGBOX_DlgProc( HWND hwnd, UINT message,
   switch(message) {
    case WM_INITDIALOG:
    {
-       LPMSGBOXPARAMSW mbp = (LPMSGBOXPARAMSW)lParam;
+       const struct timed_msgbox *timed = (const struct timed_msgbox *)lParam;
+       LPMSGBOXPARAMSW mbp = (LPMSGBOXPARAMSW)timed->params;
+
        NtUserSetWindowContextHelpId(hwnd, mbp->dwContextHelpId);
+       /* Without a way to cancel, the box does not close by its caption button either */
+       if ((mbp->dwStyle & MB_TYPEMASK) == MB_ABORTRETRYIGNORE || (mbp->dwStyle & MB_TYPEMASK) == MB_YESNO)
+           NtUserDeleteMenu( NtUserGetSystemMenu( hwnd, FALSE ), SC_CLOSE, MF_BYCOMMAND );
+       if (timed->timeout != INFINITE)
+           NtUserSetTimer( hwnd, MSGBOX_TIMER, timed->timeout, NULL, TIMERV_DEFAULT_COALESCING );
        MSGBOX_OnInit(hwnd, mbp);
        SetPropA(hwnd, "WINE_MSGBOX_HELPCALLBACK", mbp->lpfnMsgBoxCallback);
        break;
@@ -368,9 +441,25 @@ static INT_PTR CALLBACK MSGBOX_DlgProc( HWND hwnd, UINT message,
       EndDialog(hwnd, wParam);
       break;
      case IDHELP:
-      FIXME("Help button not supported yet\n");
-      break;
+    {
+        HELPINFO hi = { sizeof(hi), HELPINFO_WINDOW };
+
+        hi.iCtrlId = (int)GetWindowLongPtrW( hwnd, GWLP_ID );
+        hi.hItemHandle = hwnd;
+        NtUserGetCursorPos( &hi.MousePos );
+        SendMessageW( hwnd, WM_HELP, 0, (LPARAM)&hi );
+        break;
     }
+    }
+    break;
+
+   case WM_TIMER:
+    if (wParam == MSGBOX_TIMER)
+        EndDialog( hwnd, IDTIMEOUT );
+    break;
+
+   case WM_COPY:
+    copy_box_text( hwnd );
     break;
 
     case WM_HELP:
@@ -459,14 +548,66 @@ INT WINAPI MessageBoxExW( HWND hWnd, LPCWSTR text, LPCWSTR title,
     return MessageBoxIndirectW(&msgbox);
 }
 
+/* A box for a service, or any box shown on the desktop of the user: csrss shows it */
+static int service_box( const MSGBOXPARAMSW *msgbox, DWORD timeout )
+{
+    static const struct { UINT response; int id; } ids[] =
+    {
+        { ResponseAbort, IDABORT }, { ResponseCancel, IDCANCEL }, { ResponseIgnore, IDIGNORE }, { ResponseNo, IDNO },
+        { ResponseOk, IDOK }, { ResponseRetry, IDRETRY }, { ResponseYes, IDYES }, { 9 /* ResponseTryAgain */, IDTRYAGAIN },
+        { 10 /* ResponseContinue */, IDCONTINUE }
+    };
+    static const UINT options[] =
+    {
+        OptionOk, OptionOkCancel, OptionAbortRetryIgnore, OptionYesNoCancel, OptionYesNo, OptionRetryCancel, 8 /* OptionCancelTryContinue */
+    };
+    UNICODE_STRING text, caption;
+    void *params[4];
+    HARDERROR_RESPONSE response = ResponseNotHandled;
+    UINT type = msgbox->dwStyle & MB_TYPEMASK;
+    NTSTATUS status;
+    UINT i;
+
+    if (type >= ARRAY_SIZE(options))
+    {
+        SetLastError( ERROR_INVALID_MSGBOX_STYLE );
+        return 0;
+    }
+    RtlInitUnicodeString( &text, msgbox->lpszText );
+    RtlInitUnicodeString( &caption, msgbox->lpszCaption );
+    params[0] = &text;
+    params[1] = &caption;
+    params[2] = ULongToPtr( msgbox->dwStyle & ~(MB_SERVICE_NOTIFICATION | MB_DEFAULT_DESKTOP_ONLY) );
+    params[3] = ULongToPtr( timeout );
+    status = NtRaiseHardError( STATUS_SERVICE_NOTIFICATION | 0x10000000, ARRAY_SIZE(params), 3, params, options[type], &response );
+    if (status)
+    {
+        SetLastError( RtlNtStatusToDosError( status ) );
+        return 0;
+    }
+    for (i = 0; i < ARRAY_SIZE(ids); i++) if (ids[i].response == response) return ids[i].id;
+    return 0;
+}
+
+static int show_message_box( const MSGBOXPARAMSW *msgbox, DWORD timeout );
+INT WINAPI MessageBoxTimeoutW( HWND, LPCWSTR, LPCWSTR, UINT, WORD, DWORD );
+
 /**************************************************************************
  *      MessageBoxTimeoutA (USER32.@)
  */
 INT WINAPI MessageBoxTimeoutA( HWND hWnd, LPCSTR text, LPCSTR title,
                                UINT type, WORD langid, DWORD timeout )
 {
-    FIXME("timeout not supported (%lu)\n", timeout);
-    return MessageBoxExA( hWnd, text, title, type, langid );
+    UNICODE_STRING textW = { 0 }, titleW = { 0 };
+    int ret = 0;
+
+    if ((!text || RtlCreateUnicodeStringFromAsciiz( &textW, text )) &&
+        (!title || RtlCreateUnicodeStringFromAsciiz( &titleW, title )))
+        ret = MessageBoxTimeoutW( hWnd, textW.Buffer, titleW.Buffer, type, langid, timeout );
+    else SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+    RtlFreeUnicodeString( &textW );
+    RtlFreeUnicodeString( &titleW );
+    return ret;
 }
 
 /**************************************************************************
@@ -475,8 +616,10 @@ INT WINAPI MessageBoxTimeoutA( HWND hWnd, LPCSTR text, LPCSTR title,
 INT WINAPI MessageBoxTimeoutW( HWND hWnd, LPCWSTR text, LPCWSTR title,
                                UINT type, WORD langid, DWORD timeout )
 {
-    FIXME("timeout not supported (%lu)\n", timeout);
-    return MessageBoxExW( hWnd, text, title, type, langid );
+    MSGBOXPARAMSW msgbox = { sizeof(msgbox), hWnd, 0, text, title, type };
+
+    msgbox.dwLanguageId = langid;
+    return show_message_box( &msgbox, timeout );
 }
 
 /**************************************************************************
@@ -531,11 +674,32 @@ INT WINAPI MessageBoxIndirectA( const MSGBOXPARAMSA *msgbox )
  */
 INT WINAPI MessageBoxIndirectW( const MSGBOXPARAMSW *msgbox )
 {
+    return show_message_box( msgbox, INFINITE );
+}
+
+static int show_message_box( const MSGBOXPARAMSW *msgbox, DWORD timeout )
+{
+    struct timed_msgbox timed = { msgbox, timeout };
     LPVOID tmplate;
     HRSRC hRes;
     int ret;
     UINT i;
     struct ThreadWindows threadWindows;
+
+    if ((msgbox->dwStyle & (MB_SERVICE_NOTIFICATION | MB_DEFAULT_DESKTOP_ONLY)) && !IS_INTRESOURCE(msgbox->lpszText))
+    {
+        if (msgbox->hwndOwner)
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return 0;
+        }
+        return service_box( msgbox, timeout );
+    }
+    if ((msgbox->dwStyle & MB_TYPEMASK) > MB_CANCELTRYCONTINUE)
+    {
+        SetLastError( ERROR_INVALID_MSGBOX_STYLE );
+        return 0;
+    }
 
     if (!(hRes = FindResourceExW(user32_module, (LPWSTR)RT_DIALOG, L"MSGBOX", msgbox->dwLanguageId)))
     {
@@ -551,7 +715,7 @@ INT WINAPI MessageBoxIndirectW( const MSGBOXPARAMSW *msgbox )
         threadWindows.numHandles = 0;
         threadWindows.numAllocs = 10;
         threadWindows.handles = HeapAlloc(GetProcessHeap(), 0, 10*sizeof(HWND));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (threadWindows.handles != NULL)
             EnumThreadWindows(GetCurrentThreadId(), MSGBOX_EnumProc, (LPARAM)&threadWindows);
 #else
@@ -561,7 +725,7 @@ INT WINAPI MessageBoxIndirectW( const MSGBOXPARAMSW *msgbox )
 
     NtUserModifyUserStartupInfoFlags( STARTF_USESHOWWINDOW, 0 );
     ret=DialogBoxIndirectParamW(msgbox->hInstance, tmplate,
-                                msgbox->hwndOwner, MSGBOX_DlgProc, (LPARAM)msgbox);
+                                msgbox->hwndOwner, MSGBOX_DlgProc, (LPARAM)&timed);
 
     if ((msgbox->dwStyle & MB_TASKMODAL) && (msgbox->hwndOwner==NULL))
     {

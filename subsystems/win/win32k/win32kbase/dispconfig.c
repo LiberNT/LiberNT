@@ -93,6 +93,7 @@ W32kCaptureDisplayConfig(
 {
     PW32K_DISPLAY_CONFIG Config;
     PW32K_DISPLAY_PATH Path;
+    RXGK_TARGET_INFO_PACKET Target;
     BOOLEAN OnInputDesktop;
     ULONG Index;
     NTSTATUS Status;
@@ -115,14 +116,26 @@ W32kCaptureDisplayConfig(
     {
         Path = &Config->Paths[Index];
         ASSERT(Path->Pdev != NULL);
-        Status = WddmBridgeQueryDisplaySource(Path->Device, &Path->AdapterLuid, &Path->SourceId);
+        Status = WddmBridgeQueryDisplayTarget(Path->Device, &Path->AdapterLuid, &Path->SourceId, &Target);
         if (!NT_SUCCESS(Status))
         {
             W32kFreeDisplayConfig(Config);
             return ERROR_NOT_SUPPORTED;
         }
-        /* FIXME: the target is the VidPn target the graphics kernel's topology joins to the source; the source id stands for it */
-        Path->TargetId = Path->SourceId;
+        if (Target.Size == 0)
+        {
+            /* FIXME: an adapter without a committed topology gives its source id for the target */
+            Path->TargetId = Path->SourceId;
+            Path->OutputTechnology = (ULONG)DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER;
+            continue;
+        }
+        Path->TargetId = Target.VidPnTargetId;
+        Path->OutputTechnology = Target.OutputTechnology;
+        Path->ConnectorInstance = Target.ConnectorInstance;
+        Path->Connected = (Target.Flags & RXGK_TARGET_INFO_CONNECTED) != 0;
+        Path->HasEdid = Path->Connected && (Target.Flags & RXGK_TARGET_INFO_EDID) != 0;
+        C_ASSERT(sizeof(Path->Edid) == sizeof(Target.Edid));
+        RtlCopyMemory(Path->Edid, Target.Edid, sizeof(Path->Edid));
     }
     *Result = Config;
     return ERROR_SUCCESS;
@@ -341,8 +354,7 @@ W32kSetPathInfo(
         Info->sourceInfo.modeInfoIdx = SourceMode;
         Info->targetInfo.modeInfoIdx = TargetMode;
     }
-    /* FIXME: the output technology of the target is not taken from the graphics kernel */
-    Info->targetInfo.outputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER;
+    Info->targetInfo.outputTechnology = (DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY)Path->OutputTechnology;
     Info->targetInfo.rotation = W32kModeRotation(&Path->Mode);
     Info->targetInfo.scaling = DISPLAYCONFIG_SCALING_IDENTITY;
     Info->targetInfo.refreshRate.Numerator = Path->Mode.dmDisplayFrequency;
@@ -652,6 +664,62 @@ W32kAdapterDevicePath(
     return STATUS_SUCCESS;
 }
 
+/* The display product name of a base EDID block: descriptor 0xFC, up to 13 characters ended by a line feed */
+static
+BOOLEAN
+W32kReadEdidName(
+    _In_reads_(128) const UCHAR *Edid,
+    _Out_writes_(Count) PWCHAR Name,
+    _In_ ULONG Count)
+{
+    const UCHAR *Descriptor;
+    ULONG Index, Length;
+
+    ASSERT(Count > 13);
+
+    Name[0] = UNICODE_NULL;
+    for (Index = 0; Index < 4; Index++)
+    {
+        Descriptor = &Edid[54 + Index * 18];
+        if (Descriptor[0] != 0 || Descriptor[1] != 0 || Descriptor[3] != 0xFC)
+            continue;
+        for (Length = 0; Length < 13 && Descriptor[5 + Length] != 0 && Descriptor[5 + Length] != '\n'; Length++)
+            Name[Length] = Descriptor[5 + Length];
+        while (Length > 0 && Name[Length - 1] == L' ')
+            Length--;
+        Name[Length] = UNICODE_NULL;
+        return Length != 0;
+    }
+    return FALSE;
+}
+
+static
+VOID
+W32kDescribeDisplayTarget(
+    _In_ const W32K_DISPLAY_PATH *Path,
+    _Inout_ DISPLAYCONFIG_TARGET_DEVICE_NAME *Name)
+{
+    PAGED_CODE();
+
+    Name->outputTechnology = (DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY)Path->OutputTechnology;
+    Name->connectorInstance = Path->ConnectorInstance;
+    if (!Path->Connected)
+        Name->flags.friendlyNameForced = 1;
+    if (Path->HasEdid)
+    {
+        ASSERT(Path->Connected);
+        Name->edidManufactureId = (UINT16)(Path->Edid[8] | (Path->Edid[9] << 8));
+        Name->edidProductCodeId = (UINT16)(Path->Edid[10] | (Path->Edid[11] << 8));
+        Name->flags.edidIdsValid = 1;
+        if (W32kReadEdidName(Path->Edid, Name->monitorFriendlyDeviceName,
+                             RTL_NUMBER_OF(Name->monitorFriendlyDeviceName)))
+        {
+            Name->flags.friendlyNameFromEdid = 1;
+        }
+    }
+    W32kMonitorInterfaceName(Path->Pdev, 0, Name->monitorDevicePath, RTL_NUMBER_OF(Name->monitorDevicePath));
+}
+
 static
 NTSTATUS
 W32kGetDisplayDeviceInfo(
@@ -663,6 +731,9 @@ W32kGetDisplayDeviceInfo(
     NTSTATUS Status;
     LUID Adapter = Packet->Header.adapterId;
     ULONG Id = Packet->Header.id;
+    LONG Smallest;
+    LONG Current;
+    LONG Largest;
 
     PAGED_CODE();
 
@@ -680,10 +751,8 @@ W32kGetDisplayDeviceInfo(
         case DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME:
             Path = W32kFindDisplayTarget(Config, &Adapter, Id);
             if (Path == NULL)
-                return STATUS_UNSUCCESSFUL;
-            /* FIXME: the friendly name and the manufacturer and product codes of the monitor's EDID are not read */
-            Packet->TargetName.outputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER;
-            /* TODO: the monitor's device interface path */
+                return W32kFindDisplayAdapter(Config, &Adapter) != NULL ? STATUS_INVALID_PARAMETER : STATUS_UNSUCCESSFUL;
+            W32kDescribeDisplayTarget(Path, &Packet->TargetName);
             return STATUS_SUCCESS;
 
         case DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE:
@@ -705,9 +774,10 @@ W32kGetDisplayDeviceInfo(
                                          RTL_NUMBER_OF(Packet->AdapterName.adapterDevicePath));
 
         case DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_BASE_TYPE:
-            if (W32kFindDisplayTarget(Config, &Adapter, Id) == NULL)
-                return STATUS_UNSUCCESSFUL;
-            Packet->BaseType.baseOutputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER;
+            Path = W32kFindDisplayTarget(Config, &Adapter, Id);
+            if (Path == NULL)
+                return W32kFindDisplayAdapter(Config, &Adapter) != NULL ? STATUS_INVALID_PARAMETER : STATUS_UNSUCCESSFUL;
+            Packet->BaseType.baseOutputTechnology = (DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY)Path->OutputTechnology;
             return STATUS_SUCCESS;
 
         case DISPLAYCONFIG_DEVICE_INFO_GET_SUPPORT_VIRTUAL_RESOLUTION:
@@ -738,12 +808,12 @@ W32kGetDisplayDeviceInfo(
             return STATUS_SUCCESS;
 
         case DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_DPI_SCALE:
-            if (W32kFindDisplaySource(Config, &Adapter, Id) == NULL)
-                return STATUS_UNSUCCESSFUL;
-            /* FIXME: every display keeps the system DPI, so no scale step is offered around the recommended one */
-            Packet->GetDpiScale.minRelativeScaleStep = 0;
-            Packet->GetDpiScale.curRelativeScaleStep = 0;
-            Packet->GetDpiScale.maxRelativeScaleStep = 0;
+            Path = W32kFindDisplaySource(Config, &Adapter, Id);
+            if (Path == NULL || !W32kGetDisplayScale(Path->Pdev, &Smallest, &Current, &Largest))
+                return STATUS_INVALID_PARAMETER;
+            Packet->GetDpiScale.minRelativeScaleStep = Smallest;
+            Packet->GetDpiScale.curRelativeScaleStep = Current;
+            Packet->GetDpiScale.maxRelativeScaleStep = Largest;
             return STATUS_SUCCESS;
 
         default:
@@ -772,6 +842,7 @@ NtUserDisplayConfigGetDeviceInfo(
     Error = W32kCaptureDisplayConfig(&Config);
     if (Error != ERROR_SUCCESS)
         return (Error == ERROR_ACCESS_DENIED) ? STATUS_ACCESS_DENIED : STATUS_NOT_SUPPORTED;
+    RtlZeroMemory((PUCHAR)&Packet + sizeof(Packet.Header), sizeof(Packet) - sizeof(Packet.Header));
     Status = W32kGetDisplayDeviceInfo(Config, &Packet);
     W32kFreeDisplayConfig(Config);
     if (!NT_SUCCESS(Status))
@@ -798,7 +869,7 @@ NtUserDisplayConfigSetDeviceInfo(
 {
     PW32K_DISPLAY_CONFIG Config;
     W32K_DISPLAY_PACKET Packet;
-    BOOLEAN Found;
+    PW32K_DISPLAY_PATH Path;
     ULONG Size;
     LONG Error;
     NTSTATUS Status;
@@ -813,18 +884,21 @@ NtUserDisplayConfigSetDeviceInfo(
     if (Error != ERROR_SUCCESS)
         return (Error == ERROR_ACCESS_DENIED) ? STATUS_ACCESS_DENIED : STATUS_NOT_SUPPORTED;
     if ((LONG)Packet.Header.type == DISPLAYCONFIG_DEVICE_INFO_SET_SOURCE_DPI_SCALE)
-        Found = W32kFindDisplaySource(Config, &Packet.Header.adapterId, Packet.Header.id) != NULL;
-    else
-        Found = W32kFindDisplayTarget(Config, &Packet.Header.adapterId, Packet.Header.id) != NULL;
+    {
+        Path = W32kFindDisplaySource(Config, &Packet.Header.adapterId, Packet.Header.id);
+        Status = STATUS_INVALID_PARAMETER;
+        if (Path != NULL)
+            Status = W32kSetDisplayScale(Path->Pdev, Path->Device, Packet.SetDpiScale.relativeScaleStep);
+        W32kFreeDisplayConfig(Config);
+        return Status;
+    }
+    Path = W32kFindDisplayTarget(Config, &Packet.Header.adapterId, Packet.Header.id);
     W32kFreeDisplayConfig(Config);
-    if (!Found)
+    if (Path == NULL)
         return STATUS_UNSUCCESSFUL;
 
     switch ((LONG)Packet.Header.type)
     {
-        case DISPLAYCONFIG_DEVICE_INFO_SET_SOURCE_DPI_SCALE:
-            return Packet.SetDpiScale.relativeScaleStep == 0 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
-
         case DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE:
             return Packet.ColorState.value == 0 ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
 

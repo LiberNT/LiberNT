@@ -665,8 +665,10 @@ W32kCaptureHookModule(
         return Status;
     if (Captured.Length == 0)
         return STATUS_SUCCESS;
-    if ((Captured.Length & 1) != 0 || Captured.Length > MAX_PATH * sizeof(WCHAR))
+    if ((Captured.Length & 1) != 0 || Captured.Length > Captured.MaximumLength)
         return STATUS_INVALID_PARAMETER;
+    if (Captured.Length > MAX_PATH * sizeof(WCHAR))
+        return STATUS_DLL_NOT_FOUND;
 
     Module->Buffer = ExAllocatePoolWithTag(PagedPool, Captured.Length, W32K_TAG_HOOK);
     if (Module->Buffer == NULL)
@@ -704,6 +706,11 @@ W32kResolveHookTarget(
     if (!PsIsThreadTerminating(Thread))
         *Target = PsGetThreadWin32Thread(Thread);
     ObDereferenceObject(Thread);
+    if (*Target != NULL && ((*Target)->Process->Flags & W32K_PROCESS_CSRSS) &&
+        (*Target)->Process != W32kGetCurrentProcess())
+    {
+        return ERROR_ACCESS_DENIED;
+    }
     return (*Target != NULL) ? ERROR_SUCCESS : ERROR_INVALID_PARAMETER;
 }
 

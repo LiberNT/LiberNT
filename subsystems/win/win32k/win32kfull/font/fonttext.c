@@ -176,7 +176,8 @@ W32kTextConvertGlyph(
         }
         for (X = 0; X < Width; X++)
         {
-            ULONG Coverage = (min(Row[X], 16U) * 15 + 8) / 16;
+            /* A pixel with a single sample inside the glyph stays as it is */
+            ULONG Coverage = (Row[X] != 0) ? min(Row[X], 16U) - 1 : 0;
 
             Target[X / 2] |= (UCHAR)((X & 1) ? Coverage : Coverage << 4);
         }
@@ -232,7 +233,6 @@ W32kTextDraw(
     RtlZeroMemory(&Foreground, sizeof(Foreground));
     Foreground.Rgb = dc->attr->text_color;
     Foreground.BrushObj.iSolidColor = W32kDrawColor(&Draw, dc->attr->text_color);
-    /* FIXME: gray glyphs are blended linearly, without the gamma ramp of the font smoothing settings */
     Result = W32kDrawText(&Draw, &String.StrObj, &Font, &Foreground);
     W32kDrawEnd(&Draw);
     return Result;
@@ -264,19 +264,28 @@ W32kTextAdvance(
     }
 }
 
+/* Text is drawn in one bit on a surface with few colors, whatever the quality of its font */
+static
+BOOLEAN
+W32kTextTakesSmoothing(
+    _In_ DC *dc)
+{
+    PW32K_DC Object = dc->Dc;
+
+    return Object->Surface != NULL && W32kEngBitsPerPixel(Object->Surface->SurfObj.iBitmapFormat) > 8;
+}
+
 static
 BOOLEAN
 W32kTextTakesSubpixel(
     _In_ DC *dc)
 {
-    PW32K_DC Object = dc->Dc;
-
     if (dc->aa_flags != WINE_GGO_HRGB_BITMAP && dc->aa_flags != WINE_GGO_HBGR_BITMAP &&
         dc->aa_flags != WINE_GGO_VRGB_BITMAP && dc->aa_flags != WINE_GGO_VBGR_BITMAP)
     {
         return FALSE;
     }
-    return Object->Surface != NULL && W32kEngBitsPerPixel(Object->Surface->SurfObj.iBitmapFormat) > 8;
+    return W32kTextTakesSmoothing(dc);
 }
 
 static
@@ -364,7 +373,8 @@ W32kTextSubpixelGlyphs(
             W32kTextDeviceToSurface(Object, rect, &Limit);
         if (W32kDrawBegin(Object, &Draw, (flags & ETO_CLIPPED) ? &Limit : NULL))
         {
-            Result = W32kDrawSubpixelText(&Draw, &Box, Glyphs, Drawn, dc->attr->text_color);
+            Result = W32kDrawSubpixelText(&Draw, &Box, Glyphs, Drawn, dc->attr->text_color, W32kFontLinearRamp(),
+                                          W32kFontGammaCurve());
             W32kDrawEnd(&Draw);
         }
     }
@@ -406,7 +416,7 @@ W32kFontTextGlyphs(
         return FALSE;
     if (W32kTextTakesSubpixel(dc))
         return W32kTextSubpixelGlyphs(dc, x, y, flags, rect, str, count, dx);
-    Gray = dc->aa_flags != GGO_BITMAP;
+    Gray = dc->aa_flags != GGO_BITMAP && W32kTextTakesSmoothing(dc);
     Format = (Gray ? GGO_GRAY4_BITMAP : GGO_BITMAP) | ((flags & ETO_GLYPH_INDEX) ? GGO_GLYPH_INDEX : 0);
     Glyphs = W32kFontAlloc((SIZE_T)count * sizeof(GLYPHPOS), TRUE);
     Defs = W32kFontAlloc((SIZE_T)count * sizeof(GLYPHDEF), TRUE);

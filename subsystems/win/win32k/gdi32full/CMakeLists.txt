@@ -12,11 +12,13 @@ list(APPEND SOURCE
     metafile.c
     objects.c
     opengl.c
+    langpack.c
     text.c
     uniscribe/bidi.c
     uniscribe/bracket.c
     uniscribe/breaking.c
     uniscribe/direction.c
+    uniscribe/fallback_cache.c
     uniscribe/indic.c
     uniscribe/indicsyllable.c
     uniscribe/linebreak.c
@@ -27,6 +29,8 @@ list(APPEND SOURCE
     uniscribe/usp10.c
     engsem.c
     lntexports.c
+    notimpl.c
+    privexports.c
     stubs.c)
 
 add_library(gdi32full MODULE
@@ -41,4 +45,4 @@ target_compile_definitions(gdi32full PRIVATE __WINESRC__ _GDI32_ _W32KCLIENT_)
 target_link_libraries(gdi32full gdi32full_d3dkmt w32kclient wine uuid ${PSEH_LIB} oldnames)
 add_delay_importlibs(gdi32full winspool)
 add_importlibs(gdi32full user32 advapi32 win32u msvcrt kernel32 ntdll)
-add_cd_file(TARGET gdi32full DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET gdi32full DESTINATION libernt/system32 FOR all)

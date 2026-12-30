@@ -608,6 +608,8 @@ PciIdeXFdoRemoveDevice(
     ExReleaseFastMutex(&FdoExt->PdoListSyncMutex);
 
     PciIdeXFdoFreeResources(FdoExt);
+    if (FdoExt->Controller.BusInterfaceDereference)
+        FdoExt->Controller.BusInterfaceDereference(FdoExt->Controller.BusInterfaceContext);
 }
 
 static

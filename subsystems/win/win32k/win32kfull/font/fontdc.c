@@ -346,32 +346,18 @@ static
 VOID
 W32kFontDcTransform(
     _In_ const W32K_DC_ATTR *Attr,
+    _In_ const XFORM *World,
     _Out_ XFORM *World2Vport,
     _Out_ XFORM *Vport2World,
     _Out_ BOOL *Valid)
 {
-    FLOAT ScaleX = Attr->WindowExtent.cx != 0 ? (FLOAT)Attr->ViewportExtent.cx / (FLOAT)Attr->WindowExtent.cx : 1.0f;
-    FLOAT ScaleY = Attr->WindowExtent.cy != 0 ? (FLOAT)Attr->ViewportExtent.cy / (FLOAT)Attr->WindowExtent.cy : 1.0f;
+    XFORM Page;
 
-    /* TODO: the world transform of GM_ADVANCED */
-    World2Vport->eM11 = ScaleX;
-    World2Vport->eM12 = 0.0f;
-    World2Vport->eM21 = 0.0f;
-    World2Vport->eM22 = ScaleY;
-    World2Vport->eDx = (FLOAT)Attr->ViewportOrigin.x - ScaleX * (FLOAT)Attr->WindowOrigin.x;
-    World2Vport->eDy = (FLOAT)Attr->ViewportOrigin.y - ScaleY * (FLOAT)Attr->WindowOrigin.y;
-    *Valid = ScaleX != 0.0f && ScaleY != 0.0f;
+    W32kXformPageToDevice(Attr, &Page);
+    W32kXformCombine(World2Vport, World, &Page);
+    *Valid = W32kXformInvert(World2Vport, Vport2World);
     if (!*Valid)
-    {
         RtlZeroMemory(Vport2World, sizeof(*Vport2World));
-        return;
-    }
-    Vport2World->eM11 = 1.0f / ScaleX;
-    Vport2World->eM12 = 0.0f;
-    Vport2World->eM21 = 0.0f;
-    Vport2World->eM22 = 1.0f / ScaleY;
-    Vport2World->eDx = -World2Vport->eDx / ScaleX;
-    Vport2World->eDy = -World2Vport->eDy / ScaleY;
 }
 
 VOID
@@ -400,7 +386,7 @@ W32kFontInitDc(
     Dc->attr_data.map_mode = Dc->Attr.MapMode;
     Dc->attr_data.layout = Dc->Attr.Layout;
     Dc->attr_data.cur_pos = Dc->Attr.CurrentPosition;
-    W32kFontDcTransform(&Dc->Attr, &Dc->xformWorld2Vport, &Dc->xformVport2World, &Dc->vport2WorldValid);
+    W32kFontDcTransform(&Dc->Attr, &Object->World, &Dc->xformWorld2Vport, &Dc->xformVport2World, &Dc->vport2WorldValid);
     Dc->breakExtra = State->BreakExtra;
     Dc->breakRem = State->BreakRem;
     Dc->aa_flags = State->AaFlags;
@@ -415,13 +401,15 @@ W32kFontInitDc(
     ASSERT(State->RealizedFor == NULL || State->RealizedFor == Object->Font);
     if (Object->Font == NULL)
         return;
-    if (State->RealizedFor == Object->Font && RtlEqualMemory(&State->Xform, &Dc->xformWorld2Vport, sizeof(XFORM)))
+    if (State->RealizedFor == Object->Font && State->GraphicsMode == Dc->Attr.GraphicsMode &&
+        RtlEqualMemory(&State->Xform, &Dc->xformWorld2Vport, FIELD_OFFSET(XFORM, eDx)))
         return;
     font_driver.pSelectFont(&Dc->font_dev.dev, Dc->hFont, &AaFlags);
     Dc->aa_flags = AaFlags != 0 ? AaFlags : GGO_BITMAP;
     State->Realized = Dc->font_dev.font;
     State->RealizedFor = Dc->font_dev.font != NULL ? Object->Font : NULL;
     State->Xform = Dc->xformWorld2Vport;
+    State->GraphicsMode = Dc->Attr.GraphicsMode;
     State->AaFlags = Dc->aa_flags;
 }
 
@@ -446,9 +434,11 @@ W32kFontFinishDc(
     }
 }
 
+static
 DC *
-get_dc_ptr(
-    HDC hdc)
+W32kFontLockDc(
+    _In_opt_ HDC hdc,
+    _In_ BOOLEAN Quiet)
 {
     PW32K_DC Object;
     DC *Dc;
@@ -474,7 +464,7 @@ get_dc_ptr(
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
-    Object = W32kLockDc(hdc);
+    Object = Quiet ? W32kLockDcQuiet(hdc) : W32kLockDc(hdc);
     if (Object == NULL)
     {
         W32kFontFree(Dc);
@@ -487,6 +477,21 @@ get_dc_ptr(
     Object->FontState.Nesting = 1;
     *(PKTHREAD volatile *)&Object->FontState.Owner = KeGetCurrentThread();
     return Dc;
+}
+
+DC *
+get_dc_ptr(
+    HDC hdc)
+{
+    return W32kFontLockDc(hdc, FALSE);
+}
+
+/* For the services that leave the last error alone when the DC is not valid */
+DC *
+get_dc_ptr_quiet(
+    HDC hdc)
+{
+    return W32kFontLockDc(hdc, TRUE);
 }
 
 void

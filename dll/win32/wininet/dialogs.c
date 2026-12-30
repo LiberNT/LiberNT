@@ -105,7 +105,12 @@ extern DWORD WINAPI WNetGetCachedPassword(LPSTR,WORD,LPSTR,LPWORD,BYTE);
 static BOOL WININET_GetSetPassword( HWND hdlg, LPCWSTR szServer, 
                                     LPCWSTR szRealm, BOOL bSet )
 {
+#ifdef __LIBERNT__
+    WCHAR *szResource, szUserPass[0x40];
+    SIZE_T cchResource;
+#else
     WCHAR szResource[0x80], szUserPass[0x40];
+#endif
     LPWSTR p;
     HWND hUserItem, hPassItem;
     DWORD r, dwMagic = 19;
@@ -116,9 +121,17 @@ static BOOL WININET_GetSetPassword( HWND hdlg, LPCWSTR szServer,
     hPassItem = GetDlgItem( hdlg, IDC_PASSWORD );
 
     /* now try fetch the username and password */
+#ifdef __LIBERNT__
+    if (!szServer) return FALSE;
+    cchResource = wcslen( szServer ) + wcslen( szRealm ) + 2;
+    if (cchResource > MAXWORD / sizeof(WCHAR)) return FALSE;
+    if (!(szResource = malloc( cchResource * sizeof(WCHAR) ))) return FALSE;
+    swprintf( szResource, cchResource, L"%s/%s", szServer, szRealm );
+#else
     lstrcpyW( szResource, szServer);
     lstrcatW( szResource, L"/");
     lstrcatW( szResource, szRealm);
+#endif
 
     /*
      * WNetCachePassword is only concerned with the length
@@ -138,6 +151,9 @@ static BOOL WININET_GetSetPassword( HWND hdlg, LPCWSTR szServer,
         u_len = (lstrlenW( szUserPass ) + 1)*sizeof(WCHAR);
         r = WNetCachePassword( (CHAR*)szResource, r_len,
                                (CHAR*)szUserPass, u_len, dwMagic, 0 );
+#ifdef __LIBERNT__
+        free( szResource );
+#endif
 
         return ( r == WN_SUCCESS );
     }
@@ -146,6 +162,9 @@ static BOOL WININET_GetSetPassword( HWND hdlg, LPCWSTR szServer,
     r_len = (lstrlenW( szResource ) + 1)*sizeof(WCHAR);
     r = WNetGetCachedPassword( (CHAR*)szResource, r_len,
                                (CHAR*)szUserPass, &sz, dwMagic );
+#ifdef __LIBERNT__
+    free( szResource );
+#endif
     if( r != WN_SUCCESS )
         return FALSE;
 
@@ -218,6 +237,16 @@ static BOOL WININET_SetAuthorization( http_request_t *request, LPWSTR username,
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static const WCHAR *WININET_GetProxyName( const http_request_t *request )
+{
+    const WCHAR *proxy = request->session->appInfo->proxy;
+
+    if (!proxy && request->proxy) proxy = request->proxy->name;
+    return proxy;
+}
+#endif
+
 /***********************************************************************
  *         WININET_ProxyPasswordDialog
  */
@@ -238,16 +267,27 @@ static INT_PTR WINAPI WININET_ProxyPasswordDialog(
 
         /* extract the Realm from the proxy response and show it */
         if( WININET_GetAuthRealm( params->req->hdr.hInternet,
+#ifdef __LIBERNT__
+                                  szRealm, sizeof( szRealm ), TRUE ) )
+#else
                                   szRealm, ARRAY_SIZE( szRealm ), TRUE ) )
+#endif
         {
             hitem = GetDlgItem( hdlg, IDC_REALM );
             SetWindowTextW( hitem, szRealm );
+#ifdef __LIBERNT__
+            WININET_GetSetPassword( hdlg, WININET_GetProxyName( params->req ), szRealm, FALSE );
+#endif
         }
 
         hitem = GetDlgItem( hdlg, IDC_PROXY );
+#ifdef __LIBERNT__
+        SetWindowTextW( hitem, WININET_GetProxyName( params->req ) );
+#else
         SetWindowTextW( hitem, params->req->session->appInfo->proxy );
 
         WININET_GetSetPassword( hdlg, params->req->session->appInfo->proxy, szRealm, FALSE );
+#endif
 
         return TRUE;
     }
@@ -276,8 +316,13 @@ static INT_PTR WINAPI WININET_ProxyPasswordDialog(
             if( hitem &&
                 SendMessageW( hitem, BM_GETSTATE, 0, 0 ) &&
                 WININET_GetAuthRealm( params->req->hdr.hInternet,
+#ifdef __LIBERNT__
+                                      szRealm, sizeof( szRealm ), TRUE) )
+                WININET_GetSetPassword( hdlg, WININET_GetProxyName( params->req ), szRealm, TRUE );
+#else
                                       szRealm, ARRAY_SIZE( szRealm ), TRUE) )
                 WININET_GetSetPassword( hdlg, params->req->session->appInfo->proxy, szRealm, TRUE );
+#endif
             WININET_SetAuthorization( params->req, username, password, TRUE );
 
             params->req->clear_auth = TRUE;
@@ -315,16 +360,25 @@ static INT_PTR WINAPI WININET_PasswordDialog(
 
         /* extract the Realm from the response and show it */
         if( WININET_GetAuthRealm( params->req->hdr.hInternet,
+#ifdef __LIBERNT__
+                                  szRealm, sizeof( szRealm ), FALSE ) )
+#else
                                   szRealm, ARRAY_SIZE( szRealm ), FALSE ) )
+#endif
         {
             hitem = GetDlgItem( hdlg, IDC_REALM );
             SetWindowTextW( hitem, szRealm );
+#ifdef __LIBERNT__
+            WININET_GetSetPassword( hdlg, params->req->session->hostName, szRealm, FALSE );
+#endif
         }
 
         hitem = GetDlgItem( hdlg, IDC_SERVER );
         SetWindowTextW( hitem, params->req->session->hostName );
 
+#ifndef __LIBERNT__
         WININET_GetSetPassword( hdlg, params->req->session->hostName, szRealm, FALSE );
+#endif
 
         return TRUE;
     }
@@ -353,7 +407,11 @@ static INT_PTR WINAPI WININET_PasswordDialog(
             if( hitem &&
                 SendMessageW( hitem, BM_GETSTATE, 0, 0 ) &&
                 WININET_GetAuthRealm( params->req->hdr.hInternet,
+#ifdef __LIBERNT__
+                                      szRealm, sizeof( szRealm ), FALSE ))
+#else
                                       szRealm, ARRAY_SIZE( szRealm ), FALSE ))
+#endif
             {
                 WININET_GetSetPassword( hdlg, params->req->session->hostName, szRealm, TRUE );
             }

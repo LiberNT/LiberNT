@@ -1,12 +1,15 @@
 /*
  * PROJECT:     LiberNT Win32k
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     The gdi32full.dll exports not written yet: each fails with ERROR_CALL_NOT_IMPLEMENTED
+ * PURPOSE:     The gdi32full.dll exports not written yet: each fails with ERROR_CALL_NOT_IMPLEMENTED or STATUS_NOT_SUPPORTED
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "ntstatus.h"
+#define WIN32_NO_STATUS
 #include <windef.h>
 #include <winbase.h>
+#include <winternl.h>
 
 /* TODO: each function below is an export still to be written */
 
@@ -39,236 +42,22 @@ ULONG_PTR WINAPI ColorMatchToTarget(ULONG_PTR A1, ULONG_PTR A2, ULONG_PTR A3)
     return 0;
 }
 
-ULONG_PTR WINAPI D3DKMTCancelPresents(ULONG_PTR A1)
+NTSTATUS WINAPI D3DKMTDDisplayEnum2(ULONG_PTR A1)
 {
     UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
+    return STATUS_NOT_SUPPORTED;
 }
 
-ULONG_PTR WINAPI D3DKMTCheckSinglePlaneForMultiPlaneOverlaySupport(ULONG_PTR A1)
+NTSTATUS WINAPI D3DKMTNetDispStartMiracastDisplayDeviceEx(ULONG_PTR A1)
 {
     UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
+    return STATUS_NOT_SUPPORTED;
 }
 
-ULONG_PTR WINAPI D3DKMTConnectDoorbell(ULONG_PTR A1)
+NTSTATUS WINAPI D3DKMTQueryFeatureInterface(ULONG_PTR A1)
 {
     UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTCreateDoorbell(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTCreateNativeFence(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTDDisplayEnum2(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTDestroyDoorbell(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTDisplayMuxSwitchExecute(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTDisplayMuxSwitchFinish(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTDisplayMuxSwitchPrepare(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTDuplicateHandle(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTEnumProcesses(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTGetNativeFenceLogDetail(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTGetProcessList(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTGetProperties(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTIsFeatureEnabled(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTNetDispStartMiracastDisplayDevice2(ULONG_PTR A1, ULONG_PTR A2, ULONG_PTR A3)
-{
-    UNREFERENCED_PARAMETER(A1);
-    UNREFERENCED_PARAMETER(A2);
-    UNREFERENCED_PARAMETER(A3);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTNetDispStartMiracastDisplayDeviceEx(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTNotifyWorkSubmission(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTOpenNativeFenceFromNtHandle(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTPinDirectFlipResources(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTPinResources(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTQueryFeatureInterface(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTRegisterTrimNotification(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTRegisterVailProcess(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTSetDisplayPrivateDriverFormat(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTSetProperties(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTUnpinDirectFlipResources(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTUnpinResources(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTUnregisterTrimNotification(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTVailConnect(VOID)
-{
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTVailDisconnect(VOID)
-{
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-ULONG_PTR WINAPI D3DKMTVailPromoteCompositionSurface(ULONG_PTR A1, ULONG_PTR A2)
-{
-    UNREFERENCED_PARAMETER(A1);
-    UNREFERENCED_PARAMETER(A2);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
+    return STATUS_NOT_SUPPORTED;
 }
 
 ULONG_PTR WINAPI DeviceCapabilitiesExA(ULONG_PTR A1, ULONG_PTR A2, ULONG_PTR A3, ULONG_PTR A4, ULONG_PTR A5, ULONG_PTR A6)

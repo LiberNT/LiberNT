@@ -48,6 +48,7 @@ typedef enum _W32K_CALLBACK
     W32kCallbackLoadCursorFile,
     W32kCallbackLoadApiHookModule,
     W32kCallbackRimDeviceChange,
+    W32kCallbackDelegateProc,
     W32kCallbackCount
 } W32K_CALLBACK;
 
@@ -80,6 +81,13 @@ typedef enum _W32K_CLIENT_PROC
 /* A window procedure as a class or window records it: a client address, or a builtin index in a WINPROC handle */
 #define W32K_WINPROC_HANDLE 0xFFFFUL
 #define W32K_BUILTIN_WINPROC(Index) ((ULONG_PTR)((Index) | (W32K_WINPROC_HANDLE << 16)))
+
+/* NtUserGetCPD kinds: the procedure of a window or class for a caller of a character set, a handle for a procedure, and back */
+#define W32K_CPD_ANSI 0x0001
+#define W32K_CPD_WINDOW 0x0002
+#define W32K_CPD_CLASS 0x0004
+#define W32K_CPD_ALLOCATE 0x0008
+#define W32K_CPD_RESOLVE 0x0010
 
 /* NtUserMessageCall types */
 #define W32K_MESSAGE_CALL_SCROLL_BAR_PROC 0x029a
@@ -123,6 +131,26 @@ typedef struct _W32K_CONNECT_INFO
 
 /* TEB.Win32ClientInfo starts with Wine's struct ntuser_thread_info; LiberNT's part follows at this offset */
 #define W32K_CLIENT_INFO_OFFSET 0x80
+
+/* The first members of the Windows CLIENTINFO, at the start of TEB.Win32ClientInfo */
+typedef struct _W32K_CLIENT_HEADER
+{
+    ULONG_PTR Flags;
+    ULONG_PTR Spins;
+    ULONG ExpectedVersion;
+    ULONG CompatFlags;
+    ULONG CompatFlags2;
+    ULONG ThreadFlags;
+} W32K_CLIENT_HEADER, *PW32K_CLIENT_HEADER;
+
+#define W32K_CLIENT_HEADER_SIZE 0x20
+#define W32K_CLIENT_THREAD_FLAGS_OFFSET64 0x1C
+
+C_ASSERT(sizeof(W32K_CLIENT_HEADER) <= W32K_CLIENT_HEADER_SIZE);
+C_ASSERT(sizeof(ULONG_PTR) != 8 || offsetof(W32K_CLIENT_HEADER, ThreadFlags) == W32K_CLIENT_THREAD_FLAGS_OFFSET64);
+
+/* The process is in a job with desktop restrictions: user32 asks the kernel before it reads through a handle */
+#define W32K_CLIENT_JOB_RESTRICTED 0x20000000UL
 
 typedef struct _W32K_CLIENT_INFO
 {
@@ -268,6 +296,20 @@ typedef struct _W32K_LOAD_API_HOOK_MODULE_PARAMS
     WCHAR Module[MAX_PATH];
     WCHAR Function[MAX_PATH];
 } W32K_LOAD_API_HOOK_MODULE_PARAMS, *PW32K_LOAD_API_HOOK_MODULE_PARAMS;
+
+/* W32kCallbackDelegateProc: struct delegate_proc_params */
+typedef struct _W32K_DELEGATE_PROC_PARAMS
+{
+    ULONGLONG Callback;
+    ULONGLONG Context;
+    ULONGLONG Window;
+    ULONGLONG WParam;
+    ULONGLONG LParam;
+    UINT Message;
+    DWORD Time;
+    POINT Point;
+} W32K_DELEGATE_PROC_PARAMS, *PW32K_DELEGATE_PROC_PARAMS;
+C_ASSERT(sizeof(W32K_DELEGATE_PROC_PARAMS) == 56);
 
 /* The raw input manager callback block: one device change for the callback a reader registered */
 typedef struct _W32K_RIM_DEVICE_CHANGE_PARAMS
@@ -514,9 +556,10 @@ typedef struct _W32K_CLIENT_MENU_NAME
     PUNICODE_STRING NameUS;
 } W32K_CLIENT_MENU_NAME, *PW32K_CLIENT_MENU_NAME;
 
-/* Wine's struct ntuser_thread_info, at the start of TEB.Win32ClientInfo */
+/* Wine's struct ntuser_thread_info, at the start of TEB.Win32ClientInfo behind the W32K_CLIENT_HEADER */
 typedef struct _W32K_THREAD_INFO
 {
+    ULONGLONG ClientHeader[W32K_CLIENT_HEADER_SIZE / sizeof(ULONGLONG)];
     ULONGLONG DriverData;
     DWORD MessageTime;
     DWORD MessagePos;
@@ -524,6 +567,7 @@ typedef struct _W32K_THREAD_INFO
     ULONG MessageSourceDeviceType;
     ULONG MessageSourceOriginId;
     WORD RecursionCount;
+    WORD DpiHosting;
     UINT ReceiveFlags;
     UINT TopWindow;
     UINT MessageWindow;
@@ -533,7 +577,7 @@ typedef struct _W32K_THREAD_INFO
     ULONGLONG WmCharData;
 } W32K_THREAD_INFO, *PW32K_THREAD_INFO;
 
-C_ASSERT(sizeof(W32K_THREAD_INFO) == 0x48);
+C_ASSERT(sizeof(W32K_THREAD_INFO) == W32K_CLIENT_HEADER_SIZE + 0x48);
 C_ASSERT(sizeof(W32K_THREAD_INFO) <= W32K_CLIENT_INFO_OFFSET);
 
 /*
@@ -558,6 +602,8 @@ typedef struct _W32K_USER_HANDLE_ENTRY
 C_ASSERT(sizeof(W32K_USER_HANDLE_ENTRY) == 20);
 
 #define W32K_USER_HANDLE_DESTROYED 0x01
+/* A console host gave the window to its client: other processes ask NtUserGetWindowThreadProcessId for the owner */
+#define W32K_USER_HANDLE_CONSOLE_OWNER 0x02
 
 /* The Type of a window and of a menu entry */
 #define W32K_USER_TYPE_WINDOW 1
@@ -694,6 +740,13 @@ W32kPickMonitor(
     return Nearest;
 }
 
+/* The desktop and the window frames look the same in every process: these colors are never the light ones */
+#define W32K_FRAME_COLORS \
+    ((1u << COLOR_BACKGROUND) | (1u << COLOR_ACTIVECAPTION) | (1u << COLOR_INACTIVECAPTION) | \
+     (1u << COLOR_WINDOWFRAME) | (1u << COLOR_CAPTIONTEXT) | (1u << COLOR_ACTIVEBORDER) | \
+     (1u << COLOR_INACTIVEBORDER) | (1u << COLOR_INACTIVECAPTIONTEXT) | \
+     (1u << COLOR_GRADIENTACTIVECAPTION) | (1u << COLOR_GRADIENTINACTIVECAPTION))
+
 typedef struct _W32K_USER_SYSTEM_INFO
 {
     LONG Metrics[W32K_SYSTEM_METRIC_COUNT];
@@ -712,6 +765,9 @@ typedef struct _W32K_USER_SYSTEM_INFO
     LONG CaretBlinkingEnabled;
     LONG ConvertibleSlateMode;
     LONG SystemDocked;
+    LONG ThemeActive;
+    ULONG LightColors[W32K_SYSTEM_COLOR_COUNT];
+    ULONG64 LightColorBrushes[W32K_SYSTEM_COLOR_COUNT];
     W32K_MONITOR_VIEW Monitors[W32K_MAX_MONITORS];
 } W32K_USER_SYSTEM_INFO, *PW32K_USER_SYSTEM_INFO;
 
@@ -762,7 +818,6 @@ typedef struct _W32K_WINDOW_VIEW
     ULONGLONG UserData;
     ULONGLONG Id;
     ULONGLONG DialogInfo;
-    ULONGLONG MDIClientInfo;
     ULONG Parent;
     ULONG Owner;
     ULONG FirstChild;
@@ -784,6 +839,7 @@ typedef struct _W32K_WINDOW_VIEW
     ULONG SystemSubMenu;
     ULONG ScrollOffset;
     ULONG DialogControlDpiBehavior;
+    ULONG DpiHosting;
     RECT ScreenNormalRect;
 } W32K_WINDOW_VIEW, *PW32K_WINDOW_VIEW;
 
@@ -898,3 +954,7 @@ typedef enum _W32K_GDI_TYPE
 
 /* NtUserModifyWindowTouchCapability: the bit that registers the window as touch-capable, next to the TWF_ flags */
 #define W32K_TOUCH_CAPABLE 0x80000000UL
+
+/* NtUserSetInformationThread, for csrss alone: a ULONG with the EWX_ flags of the client thread's request, and the NTSTATUS of a shutdown that stopped */
+#define W32K_THREAD_INITIATE_SHUTDOWN 5
+#define W32K_THREAD_SHUTDOWN_CANCELED 6

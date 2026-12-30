@@ -433,7 +433,7 @@ static BOOL send_device(IMMDevice *device, GUID *guid,
     return keep_going;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Two objects of one device have the same id only */
 static BOOL is_same_device(IMMDevice *left, IMMDevice *right)
 {
@@ -521,7 +521,7 @@ HRESULT enumerate_mmdevices(EDataFlow flow, GUID *guids,
             continue;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(!is_same_device(device, defdev)){
 #else
         if(device != defdev){

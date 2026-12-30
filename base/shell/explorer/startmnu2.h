@@ -119,6 +119,7 @@ HRESULT StartMenu2_Popup(IN HWND hwndPanel, IN const RECT *prcStartBtn, IN UINT 
 VOID StartMenu2_Hide(VOID);
 BOOL StartMenu2_IsVisible(VOID);
 VOID StartMenu2_RecordUsage(IN HWND hWnd);
+VOID StartMenu2_ClearHistory(VOID);
 VOID StartMenu2_Destroy(VOID);
 
 typedef struct _SM2_DATA
@@ -134,6 +135,7 @@ BOOL StartMenu2_RefreshData(OUT SM2_DATA *pData);
 const CAtlArray<SM2ITEM*> *StartMenu2_Search(IN PCWSTR pszQuery);
 VOID StartMenu2_LaunchItem(IN SM2ITEM *pItem);
 BOOL StartMenu2_Execute(IN PCWSTR pszVerb, IN PCWSTR pszFile);
+BOOL StartMenu2_UninstallLink(IN const SM2ITEM *pItem, OUT CStringW &Link);
 HICON StartMenu2_LoadItemIcon(IN SM2ITEM *pItem, IN INT cxIcon);
 VOID StartMenu2_OpenPlace(IN INT nCmd);
 

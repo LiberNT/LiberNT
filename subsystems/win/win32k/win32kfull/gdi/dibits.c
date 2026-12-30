@@ -704,19 +704,25 @@ NtGdiGetDIBitsInternal(
 
     UNREFERENCED_PARAMETER(cjMaxBits);
     UNREFERENCED_PARAMETER(cjMaxInfo);
-    Dc = W32kLockDc(hdc);
-    if (Dc == NULL)
-    {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    Palette = Dc->Palette;
-    ASSERT(Palette != NULL);
-    InterlockedIncrement(&Palette->Header.References);
     DisplayBitsPixel = 0;
-    if (W32kDcGetDeviceCaps(Dc, TECHNOLOGY) == DT_RASDISPLAY)
-        DisplayBitsPixel = (ULONG)W32kDcGetDeviceCaps(Dc, BITSPIXEL);
-    W32kUnlockDc(Dc);
+    Dc = W32kLockDcQuiet(hdc);
+    if (Dc != NULL)
+    {
+        Palette = Dc->Palette;
+        ASSERT(Palette != NULL);
+        InterlockedIncrement(&Palette->Header.References);
+        if (W32kDcGetDeviceCaps(Dc, TECHNOLOGY) == DT_RASDISPLAY)
+            DisplayBitsPixel = (ULONG)W32kDcGetDeviceCaps(Dc, BITSPIXEL);
+        W32kUnlockDc(Dc);
+    }
+    else
+    {
+        if (iUsage != DIB_RGB_COLORS)
+            return 0;
+        Palette = W32kReferenceStock(DEFAULT_PALETTE);
+        if (Palette == NULL)
+            return 0;
+    }
 
     Result = 0;
     if (W32kCaptureUserHeader(pbmi, &Header, &UserSize) && iUsage <= DIB_PAL_COLORS &&
@@ -1141,7 +1147,7 @@ W32kCreateDibFormatBitmap(
         return NULL;
     if ((Init & CBM_INIT) && Bits == NULL)
         return NULL;
-    if (!W32kCaptureDibInfo(&Info, User, ColorUse, MaxInfo, Flags & W32K_DIB_INDEX_TABLE))
+    if (!W32kCaptureDibInfo(&Info, User, ColorUse, MaxInfo, Flags & (W32K_DIB_INDEX_TABLE | W32K_DIB_ANY_PLANES)))
         return NULL;
     if (ColorUse == DIB_PAL_COLORS && Info.Info.bmiHeader.biBitCount <= 8)
     {
@@ -1332,7 +1338,7 @@ NtGdiCreateDIBitmapInternal(
         return NULL;
     cy = cy < 0 ? -cy : cy;
     if (fInit & CBM_CREATDIB)
-        return W32kCreateDibFormatBitmap(hdc, cx, cy, fInit, pjInit, pbmi, iUsage, cjMaxInitInfo, 0);
+        return W32kCreateDibFormatBitmap(hdc, cx, cy, fInit, pjInit, pbmi, iUsage, cjMaxInitInfo, W32K_DIB_ANY_PLANES);
     if (hdc == NULL)
     {
         Handle = NtGdiCreateBitmap(cx, cy, 1, 1, NULL);

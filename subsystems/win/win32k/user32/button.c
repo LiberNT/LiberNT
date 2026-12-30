@@ -187,6 +187,9 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
         default:                 return DLGC_BUTTON;
         }
 
+    case WM_UPDATEUISTATE:
+        return update_ui_state( hWnd, uMsg, wParam, lParam, unicode );
+
     case WM_ENABLE:
         paint_button( hWnd, btn_type, ODA_DRAWENTIRE );
         break;
@@ -255,7 +258,9 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
         NtUserSetCapture( hWnd );
         set_button_state( hWnd, get_button_state( hWnd ) | BUTTON_BTNPRESSED );
         NtUserSetFocus( hWnd );
-        SendMessageW( hWnd, BM_SETSTATE, TRUE, 0 );
+        /* The button is pushed only when the point is on it, as on Windows 11 */
+        GetClientRect( hWnd, &rect );
+        SendMessageW( hWnd, BM_SETSTATE, PtInRect( &rect, pt ), 0 );
         break;
 
     case WM_KEYUP:
@@ -273,8 +278,8 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
             break;
         }
         SendMessageW( hWnd, BM_SETSTATE, FALSE, 0 );
-        GetClientRect( hWnd, &rect );
-	if (uMsg == WM_KEYUP || PtInRect( &rect, pt ))
+        /* A button that is still pushed is clicked wherever the mouse button goes up */
+	if (uMsg == WM_KEYUP || uMsg == WM_LBUTTONUP)
         {
             state = get_button_state( hWnd );
             switch(btn_type)
@@ -688,6 +693,7 @@ static void BUTTON_DrawLabel(HWND hwnd, HDC hdc, UINT dtFlags, const RECT *rc)
          if (!(text = get_button_text( hwnd ))) return;
          lp = (LPARAM)text;
          wp = dtFlags;
+         if (get_ui_state( hwnd ) & UISF_HIDEACCEL) wp |= DT_HIDEPREFIX;
          break;
 
       case BS_ICON:
@@ -785,7 +791,7 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
     SetTextColor( hDC, oldTxtColor );
 
 draw_focus:
-    if (action == ODA_FOCUS || (state & BST_FOCUS))
+    if ((action == ODA_FOCUS || (state & BST_FOCUS)) && !(get_ui_state( hwnd ) & UISF_HIDEFOCUS))
     {
         InflateRect( &rc, -2, -2 );
         DrawFocusRect( hDC, &rc );
@@ -921,7 +927,7 @@ static void CB_Paint( HWND hwnd, HDC hDC, UINT action )
 	BUTTON_DrawLabel(hwnd, hDC, dtFlags, &rtext);
 
     /* ... and focus */
-    if (action == ODA_FOCUS || (state & BST_FOCUS))
+    if ((action == ODA_FOCUS || (state & BST_FOCUS)) && !(get_ui_state( hwnd ) & UISF_HIDEFOCUS))
     {
 	rtext.left--;
 	rtext.right++;
@@ -1032,7 +1038,7 @@ static void UB_Paint( HWND hwnd, HDC hDC, UINT action )
 					(WPARAM)hDC, (LPARAM)hwnd);
 
     FillRect( hDC, &rc, hBrush );
-    if (action == ODA_FOCUS || (state & BST_FOCUS))
+    if ((action == ODA_FOCUS || (state & BST_FOCUS)) && !(get_ui_state( hwnd ) & UISF_HIDEFOCUS))
         DrawFocusRect( hDC, &rc );
 
     switch (action)
@@ -1072,6 +1078,8 @@ static void OB_Paint( HWND hwnd, HDC hDC, UINT action )
     dis.itemState  = ((state & BST_FOCUS) ? ODS_FOCUS : 0) |
                      ((state & BST_PUSHED) ? ODS_SELECTED : 0) |
                      (IsWindowEnabled(hwnd) ? 0: ODS_DISABLED);
+    if (get_ui_state( hwnd ) & UISF_HIDEFOCUS) dis.itemState |= ODS_NOFOCUSRECT;
+    if (get_ui_state( hwnd ) & UISF_HIDEACCEL) dis.itemState |= ODS_NOACCEL;
     dis.hwndItem   = hwnd;
     dis.hDC        = hDC;
     dis.itemData   = 0;

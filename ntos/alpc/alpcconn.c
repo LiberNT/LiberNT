@@ -302,7 +302,7 @@ AlpcpConnectPortInternal(
 
     if (ClientPort->SecurityQos.ContextTrackingMode == SECURITY_DYNAMIC_TRACKING)
     {
-        ClientPort->Flags |= ALPC_PORT_FLAG_DYNAMIC_SECURITY;
+        InterlockedOr((PLONG)&ClientPort->Flags, ALPC_PORT_FLAG_DYNAMIC_SECURITY);
     }
     else
     {
@@ -755,7 +755,7 @@ NtAlpcAcceptConnectPort(
     ClientThread = Message->WaitingThread;
     ObReferenceObject(ClientThread);
     AlpcpRemovePending(Message);
-    Message->State |= ALPC_MSG_STATE_ACCEPT_IN_PROGRESS;
+    InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_ACCEPT_IN_PROGRESS);
     AlpcpReleasePortLock(ConnectionPort);
 
     Message->PortMessage.u1.s1.DataLength = (CSHORT)DataLength;
@@ -768,7 +768,7 @@ NtAlpcAcceptConnectPort(
     if (!AcceptConnection)
     {
         AlpcpAcquirePortLock(ConnectionPort);
-        Message->State &= ~ALPC_MSG_STATE_ACCEPT_IN_PROGRESS;
+        InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_ACCEPT_IN_PROGRESS);
         AlpcpCompleteWithStatus(Message, ALPC_MSG_STATE_REFUSED, STATUS_PORT_CONNECTION_REFUSED);
         AlpcpReleasePortLock(ConnectionPort);
         if (SendAttributes) ExFreePoolWithTag(SendAttributes, 'AcpA');
@@ -829,7 +829,7 @@ NtAlpcAcceptConnectPort(
     if ((Message->State & ALPC_MSG_STATE_CANCELED) || (ConnectionPort->Flags & ALPC_PORT_FLAG_CLOSED))
     {
         Status = (Message->State & ALPC_MSG_STATE_CANCELED) ? STATUS_REPLY_MESSAGE_MISMATCH : STATUS_PORT_DISCONNECTED;
-        Message->State &= ~ALPC_MSG_STATE_ACCEPT_IN_PROGRESS;
+        InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_ACCEPT_IN_PROGRESS);
         AlpcpCompleteWithStatus(Message, ALPC_MSG_STATE_REFUSED, STATUS_PORT_CONNECTION_REFUSED);
         AlpcpReleasePortLock(ConnectionPort);
 
@@ -851,8 +851,8 @@ NtAlpcAcceptConnectPort(
     InsertTailList(&ConnectionPort->CommunicationPorts, &Info->CommunicationList);
     ServerPort->Creator = PsGetCurrentThread()->Cid;
     ClientPort->Creator = Message->PortMessage.ClientId;
-    Message->State &= ~ALPC_MSG_STATE_ACCEPT_IN_PROGRESS;
-    Message->State |= ALPC_MSG_STATE_ACCEPTED;
+    InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_ACCEPT_IN_PROGRESS);
+    InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_ACCEPTED);
     AlpcpSignalWaiter(ClientThread);
     AlpcpReleasePortLock(ConnectionPort);
 
@@ -866,7 +866,7 @@ NtAlpcAcceptConnectPort(
 
 Refuse:
     AlpcpAcquirePortLock(ConnectionPort);
-    Message->State &= ~ALPC_MSG_STATE_ACCEPT_IN_PROGRESS;
+    InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_ACCEPT_IN_PROGRESS);
     AlpcpCompleteWithStatus(Message, ALPC_MSG_STATE_REFUSED, STATUS_PORT_CONNECTION_REFUSED);
     AlpcpReleasePortLock(ConnectionPort);
     if (ServerPort) ObDereferenceObject(ServerPort);

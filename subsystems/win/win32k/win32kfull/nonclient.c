@@ -80,7 +80,6 @@ W32kWindowHasMenu(
     return (Window->Style & (WS_CHILD | WS_POPUP)) != WS_CHILD && W32kWindowMenuHandle(Window) != NULL;
 }
 
-static
 VOID
 W32kInflate(
     _Inout_ PRECT Rect,
@@ -282,6 +281,21 @@ W32kDrawRectEdge(
     return Result;
 }
 
+static
+LONG
+W32kSizingBorderWidth(VOID)
+{
+    return W32kGetSystemMetric(SM_CXFRAME) + W32kGetSystemMetric(SM_CXPADDEDBORDER);
+}
+
+static
+BOOLEAN
+W32kHasPaddedCaption(
+    _In_ ULONG Style)
+{
+    return (Style & WS_CAPTION) == WS_CAPTION && W32kGetSystemMetric(SM_CXPADDEDBORDER) != 0;
+}
+
 /* The window rectangle without the frame, relative to the window */
 VOID
 W32kNcInsideRect(
@@ -296,8 +310,8 @@ W32kNcInsideRect(
     Rect->right = Window->WindowRect.right - Window->WindowRect.left;
     Rect->bottom = Window->WindowRect.bottom - Window->WindowRect.top;
 
-    if (W32kHasThickFrame(Style, ExStyle))
-        W32kInflate(Rect, -W32kGetSystemMetric(SM_CXFRAME), -W32kGetSystemMetric(SM_CYFRAME));
+    if (W32kHasThickFrame(Style, ExStyle) || W32kHasPaddedCaption(Style))
+        W32kInflate(Rect, -W32kSizingBorderWidth(), -W32kSizingBorderWidth());
     else if (W32kHasDialogFrame(Style, ExStyle))
         W32kInflate(Rect, -W32kGetSystemMetric(SM_CXDLGFRAME), -W32kGetSystemMetric(SM_CYDLGFRAME));
     else if (W32kHasThinFrame(Style))
@@ -341,10 +355,10 @@ W32kDrawNcFrame(
     INT Width, Height;
     INT Color;
 
-    if (Style & WS_THICKFRAME)
+    if ((Style & WS_THICKFRAME) || W32kHasPaddedCaption(Style))
     {
-        Width = W32kGetSystemMetric(SM_CXFRAME) - W32kGetSystemMetric(SM_CXDLGFRAME);
-        Height = W32kGetSystemMetric(SM_CYFRAME) - W32kGetSystemMetric(SM_CYDLGFRAME);
+        Width = W32kSizingBorderWidth() - W32kGetSystemMetric(SM_CXDLGFRAME);
+        Height = W32kSizingBorderWidth() - W32kGetSystemMetric(SM_CYDLGFRAME);
         NtGdiSelectBrush(Dc, W32kGetSysColorBrush(Active ? COLOR_ACTIVEBORDER : COLOR_INACTIVEBORDER));
         NtGdiPatBlt(Dc, Rect->left, Rect->top, Rect->right - Rect->left, Height, PATCOPY);
         NtGdiPatBlt(Dc, Rect->left, Rect->top, Width, Rect->bottom - Rect->top, PATCOPY);
@@ -871,6 +885,9 @@ W32kDrawFrameMenu(
     return Result;
 }
 
+/* Windows draws the close button of a tool window 11 pixels wide whatever SM_CXSMSIZE says */
+#define W32K_SMALL_CLOSE_SIZE 11
+
 static
 VOID
 W32kDrawCloseButton(
@@ -886,8 +903,7 @@ W32kDrawCloseButton(
     W32kNcInsideRect(Window, &Rect);
     if (Window->ExStyle & WS_EX_TOOLWINDOW)
     {
-        /* Windows draws the close button of a tool window 11 pixels wide whatever SM_CXSMSIZE says */
-        Bitmap = 11;
+        Bitmap = W32K_SMALL_CLOSE_SIZE;
         Caption = W32kGetSystemMetric(SM_CYSMCAPTION);
         Rect.top = Rect.top + (Caption - 1 - Bitmap) / 2;
         Rect.left = Rect.right - (Caption + 1 + Bitmap) / 2;
@@ -1355,7 +1371,6 @@ W32kDefNcActivate(
 VOID
 W32kNcCalcClientRect(
     _In_ PW32K_WINDOW Window,
-    _In_ BOOLEAN ClientCoordinates,
     _Inout_ PRECT WindowRect)
 {
     RECT Frame = { 0, 0, 0, 0 };
@@ -1371,7 +1386,9 @@ W32kNcCalcClientRect(
         return;
     }
 
-    W32kAdjustWindowRect(&Frame, Style, FALSE, ExStyle & ~WS_EX_CLIENTEDGE);
+    W32kInflate(&Frame, W32kWindowBorderWidth(Style, ExStyle), W32kWindowBorderWidth(Style, ExStyle));
+    if ((Style & WS_CAPTION) == WS_CAPTION)
+        Frame.top -= W32kGetSystemMetric((ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION);
     WindowRect->left -= Frame.left;
     WindowRect->top -= Frame.top;
     WindowRect->right -= Frame.right;
@@ -1388,7 +1405,7 @@ W32kNcCalcClientRect(
 
     if ((Style & WS_VSCROLL) && WindowRect->right - WindowRect->left >= W32kGetSystemMetric(SM_CXVSCROLL))
     {
-        if (!ClientCoordinates && (ExStyle & WS_EX_LAYOUTRTL))
+        if (ExStyle & WS_EX_LAYOUTRTL)
             ExStyle ^= WS_EX_LEFTSCROLLBAR;
         if (ExStyle & WS_EX_LEFTSCROLLBAR)
             WindowRect->left += W32kGetSystemMetric(SM_CXVSCROLL);
@@ -1402,6 +1419,32 @@ W32kNcCalcClientRect(
         WindowRect->bottom = WindowRect->top;
     if (WindowRect->left > WindowRect->right)
         WindowRect->right = WindowRect->left;
+}
+
+/* The button at the start of the caption that opens the system menu, empty in a tool window or a modal frame without an icon */
+VOID
+W32kSystemMenuButtonRect(
+    _Inout_ PW32K_WINDOW Window,
+    _Out_ PRECT Rect)
+{
+    LONG Size = W32kGetSystemMetric(SM_CYCAPTION) - 1;
+    ULONG ExStyle = Window->ExStyle;
+    LONG Border;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(Rect, sizeof(*Rect));
+    if ((ExStyle & WS_EX_TOOLWINDOW) || (W32kNcIcon(Window, FALSE) == NULL && (ExStyle & WS_EX_DLGMODALFRAME)))
+        return;
+
+    Border = W32kWindowBorderWidth(Window->Style & ~WS_MINIMIZE, ExStyle);
+    *Rect = Window->WindowRect;
+    W32kInflate(Rect, -Border, -Border);
+    if (ExStyle & WS_EX_LAYOUTRTL)
+        Rect->left = Rect->right - Size;
+    else
+        Rect->right = Rect->left + Size;
+    Rect->bottom = Rect->top + Size;
 }
 
 LRESULT
@@ -1420,15 +1463,18 @@ W32kDefNcHitTest(
 
     if (!W32kPtInRect(&Outer, Point))
         return HTNOWHERE;
+    if (Style & WS_MINIMIZE)
+        return HTCAPTION;
     if (W32kPtInRect(&Client, Point))
         return HTCLIENT;
 
     if (W32kHasThickFrame(Style, ExStyle))
     {
-        W32kInflate(&Outer, -W32kGetSystemMetric(SM_CXFRAME), -W32kGetSystemMetric(SM_CYFRAME));
+        W32kInflate(&Outer, -W32kSizingBorderWidth(), -W32kSizingBorderWidth());
         if (!W32kPtInRect(&Outer, Point))
         {
-            if (Point.y < Outer.top)
+            /* The padded border above a caption belongs to the caption */
+            if (Point.y < Outer.top - (((Style & WS_CAPTION) == WS_CAPTION) ? W32kGetSystemMetric(SM_CXPADDEDBORDER) : 0))
             {
                 if (Point.x < Outer.left + W32kGetSystemMetric(SM_CXSIZE))
                     return HTTOPLEFT;
@@ -1464,7 +1510,9 @@ W32kDefNcHitTest(
     }
     else
     {
-        if (W32kHasDialogFrame(Style, ExStyle))
+        if (W32kHasPaddedCaption(Style))
+            W32kInflate(&Outer, -W32kSizingBorderWidth(), -W32kSizingBorderWidth());
+        else if (W32kHasDialogFrame(Style, ExStyle))
             W32kInflate(&Outer, -W32kGetSystemMetric(SM_CXDLGFRAME), -W32kGetSystemMetric(SM_CYDLGFRAME));
         else if (W32kHasThinFrame(Style))
             W32kInflate(&Outer, -W32kGetSystemMetric(SM_CXBORDER), -W32kGetSystemMetric(SM_CYBORDER));
@@ -1704,15 +1752,115 @@ W32kSetWindowIcon(
     return Previous;
 }
 
+/* The buttons of the caption that W32kDrawCaptionButton draws, in screen coordinates; empty for one that is not there */
+static
+VOID
+W32kTitleBarButtonRect(
+    _In_ PW32K_WINDOW Window,
+    _In_ LONG HitTest,
+    _Out_ PRECT Rect)
+{
+    LONG Width = W32kGetSystemMetric(SM_CXSIZE);
+    LONG Caption, Right;
+
+    W32kNcInsideRect(Window, Rect);
+    if (Window->ExStyle & WS_EX_TOOLWINDOW)
+    {
+        ASSERT(HitTest == HTCLOSE);
+        Caption = W32kGetSystemMetric(SM_CYSMCAPTION);
+        Rect->top += (Caption - 1 - W32K_SMALL_CLOSE_SIZE) / 2;
+        Rect->left = Rect->right - (Caption + 1 + W32K_SMALL_CLOSE_SIZE) / 2;
+        Rect->bottom = Rect->top + W32K_SMALL_CLOSE_SIZE;
+        Rect->right = Rect->left + W32K_SMALL_CLOSE_SIZE;
+    }
+    else
+    {
+        if (HitTest != HTCLOSE)
+            Rect->right -= Width;
+        if (HitTest == HTMINBUTTON)
+            Rect->right -= Width - 2;
+        Rect->left = Rect->right - Width;
+        Rect->bottom = Rect->top + W32kGetSystemMetric(SM_CYSIZE) - 2;
+        Rect->top += 2;
+        Rect->right -= 2;
+    }
+    if (Window->ExStyle & WS_EX_LAYOUTRTL)
+    {
+        Right = Window->WindowRect.right - Window->WindowRect.left - Rect->left;
+        Rect->left = Window->WindowRect.right - Window->WindowRect.left - Rect->right;
+        Rect->right = Right;
+    }
+    W32kOffsetRect(Rect, Window->WindowRect.left, Window->WindowRect.top);
+}
+
+VOID
+W32kGetTitleBarInfo(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PTITLEBARINFOEX Info)
+{
+    ULONG Style = Window->Style;
+    ULONG ExStyle = Window->ExStyle;
+    LONG Menu = 0;
+    ULONG i;
+
+    ASSERT(W32kIsUserLocked());
+
+    RtlZeroMemory(Info, sizeof(*Info));
+    Info->cbSize = sizeof(*Info);
+    W32kNcInsideRect(Window, &Info->rcTitleBar);
+    Info->rcTitleBar.bottom = Info->rcTitleBar.top +
+                              W32kGetSystemMetric((ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION);
+    /* The title bar starts behind the system menu */
+    if ((Style & WS_SYSMENU) && !(ExStyle & WS_EX_TOOLWINDOW))
+        Menu = W32kGetSystemMetric(SM_CYSIZE);
+    if (ExStyle & WS_EX_LAYOUTRTL)
+        Info->rcTitleBar.right -= Menu;
+    else
+        Info->rcTitleBar.left += Menu;
+    W32kOffsetRect(&Info->rcTitleBar, Window->WindowRect.left, Window->WindowRect.top);
+    Info->rgrect[0] = Info->rcTitleBar;
+
+    Info->rgstate[0] = STATE_SYSTEM_FOCUSABLE;
+    if (!(Style & WS_CAPTION))
+    {
+        Info->rgstate[0] |= STATE_SYSTEM_INVISIBLE;
+        return;
+    }
+    for (i = 1; i <= CCHILDREN_TITLEBAR; i++)
+        Info->rgstate[i] = STATE_SYSTEM_INVISIBLE;
+    if (!(Style & WS_SYSMENU))
+        return;
+    if (Style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX))
+    {
+        Info->rgstate[2] = (Style & WS_MINIMIZEBOX) ? 0 : STATE_SYSTEM_UNAVAILABLE;
+        Info->rgstate[3] = (Style & WS_MAXIMIZEBOX) ? 0 : STATE_SYSTEM_UNAVAILABLE;
+    }
+    if (ExStyle & WS_EX_CONTEXTHELP)
+        Info->rgstate[4] = 0;
+    Info->rgstate[5] = (Window->Class != NULL && (Window->Class->Style & CS_NOCLOSE)) ? STATE_SYSTEM_UNAVAILABLE : 0;
+
+    W32kTitleBarButtonRect(Window, HTCLOSE, &Info->rgrect[5]);
+    if (ExStyle & WS_EX_TOOLWINDOW)
+        return;
+    if (Style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX))
+    {
+        W32kTitleBarButtonRect(Window, HTMINBUTTON, &Info->rgrect[2]);
+        W32kTitleBarButtonRect(Window, HTMAXBUTTON, &Info->rgrect[3]);
+    }
+    else if (ExStyle & WS_EX_CONTEXTHELP)
+    {
+        W32kTitleBarButtonRect(Window, HTHELP, &Info->rgrect[4]);
+    }
+}
+
 BOOL
 APIENTRY
 NtUserGetTitleBarInfo(
     _In_ HWND Handle,
     _Inout_ PTITLEBARINFO UserInfo)
 {
-    TITLEBARINFO Info;
+    TITLEBARINFOEX Info;
     PW32K_WINDOW Window;
-    ULONG Style, ExStyle;
 
     PAGED_CODE();
 
@@ -1731,7 +1879,7 @@ NtUserGetTitleBarInfo(
         _SEH2_YIELD(return FALSE);
     }
     _SEH2_END;
-    if (Info.cbSize != sizeof(Info))
+    if (Info.cbSize != sizeof(*UserInfo))
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -1745,62 +1893,14 @@ NtUserGetTitleBarInfo(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    RtlZeroMemory(&Info, sizeof(Info));
-    Info.cbSize = sizeof(Info);
-    Style = Window->Style;
-    ExStyle = Window->ExStyle;
-    W32kNcInsideRect(Window, &Info.rcTitleBar);
-    W32kOffsetRect(&Info.rcTitleBar, Window->WindowRect.left, Window->WindowRect.top);
-    Info.rcTitleBar.bottom = Info.rcTitleBar.top;
-    if (ExStyle & WS_EX_TOOLWINDOW)
-        Info.rcTitleBar.bottom += W32kGetSystemMetric(SM_CYSMCAPTION);
-    else
-    {
-        Info.rcTitleBar.bottom += W32kGetSystemMetric(SM_CYCAPTION);
-        Info.rcTitleBar.left += W32kGetSystemMetric(SM_CXSIZE);
-    }
-
-    Info.rgstate[0] = STATE_SYSTEM_FOCUSABLE;
-    if (Style & WS_CAPTION)
-    {
-        Info.rgstate[1] = STATE_SYSTEM_INVISIBLE;
-        if (Style & WS_SYSMENU)
-        {
-            if (!(Style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)))
-            {
-                Info.rgstate[2] = STATE_SYSTEM_INVISIBLE;
-                Info.rgstate[3] = STATE_SYSTEM_INVISIBLE;
-            }
-            else
-            {
-                if (!(Style & WS_MINIMIZEBOX))
-                    Info.rgstate[2] = STATE_SYSTEM_UNAVAILABLE;
-                if (!(Style & WS_MAXIMIZEBOX))
-                    Info.rgstate[3] = STATE_SYSTEM_UNAVAILABLE;
-            }
-            if (!(ExStyle & WS_EX_CONTEXTHELP))
-                Info.rgstate[4] = STATE_SYSTEM_INVISIBLE;
-            if (Window->Class != NULL && (Window->Class->Style & CS_NOCLOSE))
-                Info.rgstate[5] = STATE_SYSTEM_UNAVAILABLE;
-        }
-        else
-        {
-            Info.rgstate[2] = STATE_SYSTEM_INVISIBLE;
-            Info.rgstate[3] = STATE_SYSTEM_INVISIBLE;
-            Info.rgstate[4] = STATE_SYSTEM_INVISIBLE;
-            Info.rgstate[5] = STATE_SYSTEM_INVISIBLE;
-        }
-    }
-    else
-    {
-        Info.rgstate[0] |= STATE_SYSTEM_INVISIBLE;
-    }
+    W32kGetTitleBarInfo(Window, &Info);
+    Info.cbSize = sizeof(*UserInfo);
     W32kLeaveUser();
 
     _SEH2_TRY
     {
         ProbeForWrite(UserInfo, sizeof(*UserInfo), sizeof(ULONG));
-        *UserInfo = Info;
+        RtlCopyMemory(UserInfo, &Info, sizeof(*UserInfo));
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

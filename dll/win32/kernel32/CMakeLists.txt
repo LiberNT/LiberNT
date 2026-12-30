@@ -4,6 +4,7 @@ set(KERNEL32_API_SOURCE
     client/ApplicationRestart.c
     client/CheckElevationEnabled.c
     client/CompareObjectHandles.c
+    client/DelayLoadFailureHook.c
     client/DepPolicy.c
     client/DiscardVirtualMemory.c
     client/DllDirectory.c
@@ -35,11 +36,11 @@ set(KERNEL32_API_SOURCE
     client/api.c)
 
 set_source_files_properties(${KERNEL32_API_SOURCE} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-set_source_files_properties(client/firmware.c PROPERTIES COMPILE_DEFINITIONS NTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+set_source_files_properties(client/firmware.c PROPERTIES COMPILE_DEFINITIONS NTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
 add_definitions(-D_KERNEL32_)
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
-include(${REACTOS_SOURCE_DIR}/sdk/cmake/wow64guest.cmake)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys)
+include(${LIBERNT_SOURCE_DIR}/sdk/cmake/wow64guest.cmake)
 wow64_guest_spec(KERNEL32_SPEC kernel32.spec)
 spec2def(kernel32.dll ${KERNEL32_SPEC} ADD_IMPORTLIB)
 
@@ -63,6 +64,7 @@ list(APPEND SOURCE
     client/dllmain.c
     client/environ.c
     client/except.c
+    client/faultlog.c
     client/fiber.c
     client/handle.c
     client/heapmem.c
@@ -84,6 +86,7 @@ list(APPEND SOURCE
     client/sysinfo.c
     client/sysinfoansi.c
     client/time.c
+    client/timerperiod.c
     client/timerqueue.c
     client/toolhelp.c
     client/utils.c
@@ -228,11 +231,11 @@ target_link_libraries(kernel32 psapi_static kernel32_shared wine chkstk symz ${P
 add_importlibs(kernel32 kernelbase ntdll)
 add_pch(kernel32 k32.h SOURCE)
 if(CLANG_NATIVE_SEH AND CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT USE_DUMMY_PSEH)
-    set_property(SOURCE client/except.c PROPERTY SKIP_PRECOMPILE_HEADERS ON)
-    set_property(SOURCE client/except.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
+    set_property(SOURCE client/except.c client/faultlog.c PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+    set_property(SOURCE client/except.c client/faultlog.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
 endif()
 add_dependencies(kernel32 psdk errcodes asm)
-add_cd_file(TARGET kernel32 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET kernel32 DESTINATION libernt/system32 FOR all)
 
 wow64_guest_transition(kernel32)
 if(WOW64_I386_RUNTIME AND ARCH STREQUAL "i386")

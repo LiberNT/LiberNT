@@ -50,9 +50,12 @@ typedef struct _W32K_GDI_OBJECT
 {
     HANDLE Handle;
     LONG References;
-    ULONG Flags;
+    LONG Flags;
+    LONG Selections;
     HANDLE OwnerProcessId;
 } W32K_GDI_OBJECT, *PW32K_GDI_OBJECT;
+
+#define W32K_GDI_OBJECT_DELETE_PENDING 0x00000001L
 
 #define W32K_GDI_CREATE_PUBLIC 0x00000001UL
 #define W32K_GDI_CREATE_SYSTEM 0x00000002UL
@@ -76,6 +79,7 @@ typedef struct _W32K_DESKTOP
     PVOID Heap;
     PW32K_DESKTOP_INFO Info;
     PVOID FullState;
+    BOOLEAN Closed;
 } W32K_DESKTOP, *PW32K_DESKTOP;
 
 typedef struct _W32K_PROCESS
@@ -84,7 +88,9 @@ typedef struct _W32K_PROCESS
     ULONG Flags;
     PW32K_WINSTA WindowStation;
     HANDLE WindowStationHandle;
+    HANDLE WindowStationDuplicate;
     ACCESS_MASK WindowStationAccess;
+    LIST_ENTRY SessionLink;
     LIST_ENTRY Threads;
     PVOID DxgProcess;
     PVOID FullState;
@@ -93,12 +99,16 @@ typedef struct _W32K_PROCESS
     PVOID GdiState;
     PW32K_DESKTOP StartupDesktop;
     HANDLE StartupDesktopHandle;
+    /* The desktop handles CreateDesktop and OpenDesktop gave out: only CloseDesktop closes them */
+    LIST_ENTRY DesktopHandles;
     PVOID CompositionState;
 } W32K_PROCESS, *PW32K_PROCESS;
 
 #define W32K_PROCESS_CONNECTED 0x00000001UL
 #define W32K_PROCESS_CSRSS 0x00000002UL
 #define W32K_PROCESS_TIMERPROC_EXCEPTIONS 0x00000004UL
+#define W32K_PROCESS_LIGHT_COLORS 0x00000008UL
+#define W32K_PROCESS_LEGACY_IMAGE 0x00000010UL
 
 typedef struct _W32K_THREAD_LOCK
 {
@@ -141,6 +151,27 @@ typedef struct _W32K_WALLPAPER_SETTINGS
     LONG Tile;
 } W32K_WALLPAPER_SETTINGS, *PW32K_WALLPAPER_SETTINGS;
 
+#define W32K_POWER_VALUE_MAX 64
+/* A power setting for the programs that asked for it: its new value, or with a cookie the value one of them starts with */
+#define W32K_POWER_REQUEST_SETTING 0x101
+
+typedef struct _W32K_POWER_REQUEST
+{
+    LIST_ENTRY Link;
+    ULONG Event;
+    ULONG_PTR Code;
+    ULONG_PTR Argument;
+    /* The kernel waits on this event for a W32_POWER_TASK, whose request belongs to the waiter */
+    PKEVENT Done;
+    GUID Setting;
+    ULONG Cookie;
+    BOOLEAN HasValue;
+    ULONG Length;
+    ULONG64 Value[W32K_POWER_VALUE_MAX / sizeof(ULONG64)];
+} W32K_POWER_REQUEST, *PW32K_POWER_REQUEST;
+
+struct tagLOGFONTW;
+
 typedef struct _W32K_FULL_CALLBACKS
 {
     VOID (NTAPI *ThreadExit)(_Inout_ PW32K_THREAD W32Thread);
@@ -148,12 +179,12 @@ typedef struct _W32K_FULL_CALLBACKS
     NTSTATUS (NTAPI *DesktopCreate)(_Inout_ PW32K_DESKTOP Desktop);
     VOID (NTAPI *DesktopDelete)(_Inout_ PW32K_DESKTOP Desktop);
     VOID (NTAPI *GdiProcessExit)(_Inout_ PW32K_PROCESS W32Process);
-    VOID (NTAPI *SysColorsChanged)(_In_reads_(Count) const COLORREF *Colors, _In_ ULONG Count);
+    VOID (NTAPI *SysColorsChanged)(_In_reads_(Count) const COLORREF *Colors, _In_reads_(Count) const COLORREF *LightColors, _In_ ULONG Count);
     BOOLEAN (NTAPI *GetDcEnumClip)(_In_ HDC Dc, _Out_ PPOINT Origin, _Out_ PRECT Clip);
     BOOLEAN (NTAPI *DeleteDc)(_In_ HDC Dc);
     VOID (NTAPI *WindowStationDelete)(_Inout_ PW32K_WINSTA WindowStation);
     HWND (NTAPI *TopLevelWindow)(_In_ HWND Window);
-    VOID (NTAPI *FontSmoothingChanged)(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation);
+    VOID (NTAPI *FontSmoothingChanged)(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation, _In_ ULONG Contrast);
     VOID (NTAPI *KeyboardLayoutChanged)(_In_ PW32K_THREAD W32Thread, _In_ HKL Layout, _In_ BOOLEAN Activated, _In_ BOOLEAN TellShell);
     VOID (NTAPI *KeyboardLayoutLeaving)(_In_ PW32K_THREAD W32Thread, _In_opt_ HKL Layout);
     VOID (NTAPI *WallpaperChanged)(_In_ const W32K_WALLPAPER_SETTINGS *Settings, _In_ BOOLEAN Load, _In_ UINT Flags);
@@ -165,10 +196,12 @@ typedef struct _W32K_FULL_CALLBACKS
     VOID (NTAPI *ThreadDesktopChanged)(_In_ PW32K_THREAD W32Thread);
     VOID (NTAPI *InputDesktopSwitched)(_In_ PW32K_DESKTOP Desktop);
     VOID (NTAPI *DisplayModeChanged)(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel, _In_ ULONG Width, _In_ ULONG Height);
-    VOID (NTAPI *WorkAreaChanged)(_In_ PW32K_DESKTOP Desktop);
     BOOLEAN (NTAPI *WindowScreenRect)(_In_ HWND Window, _Out_ PRECT Rect);
     BOOLEAN (NTAPI *PrivateSystemParameter)(_In_ UINT Action, _Inout_updates_bytes_(Size) PVOID Buffer, _In_ ULONG Size);
     VOID (NTAPI *PointerMoved)(_In_ BOOLEAN DisplayChanged);
+    BOOLEAN (NTAPI *MeasureFont)(_In_ const struct tagLOGFONTW *Font, _Out_ PLONG Height, _Out_ PLONG AverageWidth);
+    VOID (NTAPI *FrameMetricsChanged)(_In_ PW32K_DESKTOP Desktop, _In_ INT Caption, _In_ INT Menu, _In_ INT Border);
+    VOID (NTAPI *DisplayScaleChanged)(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel);
 } W32K_FULL_CALLBACKS, *PW32K_FULL_CALLBACKS;
 
 W32KBASEAPI NTSTATUS NTAPI W32kBaseInitialize(VOID);
@@ -176,9 +209,29 @@ W32KBASEAPI NTSTATUS NTAPI W32kCreateSessionArea(_In_reads_(Count) const PCW32K_
 W32KBASEAPI VOID NTAPI W32kRegisterFullCallbacks(_In_ const W32K_FULL_CALLBACKS *Callbacks);
 W32KBASEAPI VOID NTAPI W32kRegisterUserCleanup(_In_ W32K_USER_TYPE Type, _In_ PW32K_USER_CLEANUP Cleanup);
 W32KBASEAPI PW32K_DESKTOP NTAPI W32kGetInputDesktop(VOID);
+W32KBASEAPI BOOLEAN NTAPI W32kIsInputDesktop(_In_ PVOID Desktop);
 W32KBASEAPI BOOLEAN NTAPI W32kHasWindowStationAccess(_In_ ACCESS_MASK Access);
+BOOLEAN W32kIsOnInteractiveStation(VOID);
 W32KBASEAPI BOOLEAN NTAPI W32kIsOnInputDesktop(VOID);
 W32KBASEAPI HKL NTAPI W32kActivateKeyboardLayoutLocked(_In_ PW32K_THREAD W32Thread, _In_ HKL Handle, _In_ UINT Flags);
+W32KBASEAPI PW32K_DESKTOP NTAPI W32kNextDesktop(_In_ PW32K_DESKTOP Desktop);
+W32KBASEAPI VOID NTAPI W32kSetForegroundLayout(_In_ HKL Layout);
+W32KBASEAPI VOID NTAPI W32kSetNewThreadLayout(_In_ HKL Layout);
+
+typedef enum _W32K_LAYOUT_FILTER
+{
+    W32kLayoutOtherLanguage,
+    W32kLayoutSameLanguage,
+    W32kLayoutAny
+} W32K_LAYOUT_FILTER;
+
+W32KBASEAPI HKL NTAPI W32kNextLayoutLocked(_In_ PW32K_THREAD W32Thread, _In_ BOOLEAN Forward, _In_ W32K_LAYOUT_FILTER Filter);
+
+/* The keys that switch the input layout with Shift, as the Language Hotkey and Layout Hotkey values number them */
+#define W32K_TOGGLE_LEFT_ALT 1u
+#define W32K_TOGGLE_CONTROL 2u
+W32KBASEAPI ULONG NTAPI W32kGetLayoutToggleKey(_In_ BOOLEAN Language);
+W32KBASEAPI VOID NTAPI W32kSyncForegroundLayout(_In_ PW32K_THREAD W32Thread);
 W32KBASEAPI PVOID *NTAPI W32kWindowStationFullState(_In_ PW32K_WINSTA WindowStation);
 W32KBASEAPI PVOID NTAPI W32kWindowStationAtomTable(_In_ PW32K_WINSTA WindowStation);
 W32KBASEAPI NTSTATUS NTAPI W32kSetWindowStationUser(_In_ HANDLE Handle, _In_ const LUID *Luid, _In_reads_bytes_opt_(SidLength) PSID Sid, _In_ ULONG SidLength);
@@ -195,15 +248,24 @@ W32KBASEAPI VOID NTAPI W32kEnterUserAfterCallout(_In_ ULONG Depth);
 W32KBASEAPI BOOLEAN NTAPI W32kIsUserLocked(VOID);
 W32KBASEAPI LONG NTAPI W32kGetSystemMetric(_In_ INT Index);
 W32KBASEAPI LONG NTAPI W32kGetSystemMetricForDpi(_In_ INT Index, _In_ ULONG Dpi);
-W32KBASEAPI BOOLEAN NTAPI W32kDequeuePowerRequest(_Out_ PULONG Event, _Out_ PULONG_PTR Code, _Out_ PULONG_PTR Argument);
+W32KBASEAPI ULONG NTAPI W32kSnapshotDisplayDesktopsLocked(_Outptr_result_maybenull_ PW32K_DESKTOP **Desktops, _Out_ PW32K_DESKTOP *Fallback);
+W32KBASEAPI VOID NTAPI W32kReleaseDisplayDesktops(_In_opt_ PW32K_DESKTOP *Desktops, _In_ ULONG Count, _In_ PW32K_DESKTOP *Fallback);
+W32KBASEAPI PW32K_POWER_REQUEST NTAPI W32kDequeuePowerRequest(VOID);
+W32KBASEAPI VOID NTAPI W32kCompletePowerRequest(_In_ PW32K_POWER_REQUEST Request);
+W32KBASEAPI VOID NTAPI W32kQueuePowerSetting(_In_ const GUID *Setting, _In_ ULONG Cookie, _In_reads_bytes_opt_(Length) const VOID *Value, _In_ ULONG Length);
+W32KBASEAPI ULONG NTAPI W32kGetConsoleDisplayState(VOID);
+W32KBASEAPI VOID NTAPI W32kSetConsoleDisplayState(_In_ ULONG State);
+W32KBASEAPI VOID NTAPI W32kRequestConsoleDisplayState(_In_ ULONG State);
 
 W32KBASEAPI VOID NTAPI W32kSetCompositor(_In_opt_ PEPROCESS Process);
 W32KBASEAPI NTSTATUS NTAPI W32kDCompositionCall(_In_ PVOID Request);
 W32KBASEAPI VOID NTAPI W32kDCompositionDisconnectProcess(_In_ PEPROCESS Process);
 W32KBASEAPI VOID NTAPI W32kDCompositionWindowDestroyed(_In_ HWND Window);
 W32KBASEAPI ULONG NTAPI W32kDCompositionQueryWindowTargets(_In_ HWND TopLevel);
+W32KBASEAPI HWND NTAPI W32kDCompositionNextTargetWindow(_In_ HWND TopLevel, _Inout_ PULONG BindingId);
 W32KBASEAPI BOOLEAN NTAPI W32kDCompositionHasPending(VOID);
 W32KBASEAPI NTSTATUS NTAPI W32kValidateDxShareOwner(_In_ const LUID *AdapterLuid, _In_ ULONG GlobalShare);
+W32KBASEAPI NTSTATUS NTAPI W32kResolveDxShare(_In_ HANDLE Handle, _Out_ PULONG GlobalShare);
 W32KBASEAPI NTSTATUS NTAPI W32kQueryDisplaySource(_In_ PCWSTR DeviceName, _Out_ LUID *AdapterLuid, _Out_ ULONG *VidPnSourceId);
 W32KBASEAPI NTSTATUS NTAPI W32kSetCompositorSourceOwner(_In_ const LUID *AdapterLuid, _In_ ULONG VidPnSourceId, _In_ HANDLE ProcessId, _In_ ULONG_PTR Window, _In_ ULONGLONG Generation, _In_ ULONG Width, _In_ ULONG Height, _In_ BOOLEAN Claim);
 W32KBASEAPI BOOLEAN NTAPI W32kDCompositionHasInputRegions(VOID);
@@ -218,6 +280,7 @@ W32KBASEAPI PW32K_THREAD NTAPI W32kGetCurrentThread(VOID);
 W32KBASEAPI NTSTATUS NTAPI W32kLookupSessionThread(_In_ DWORD ThreadId, _Outptr_ PETHREAD *Thread);
 
 W32KBASEAPI PVOID NTAPI W32kCreateUserObject(_In_ W32K_USER_TYPE Type, _In_ SIZE_T Size, _In_opt_ PVOID Owner, _Out_ PHANDLE Handle);
+W32KBASEAPI VOID NTAPI W32kMarkConsoleWindow(_In_ PW32K_USER_OBJECT Object);
 W32KBASEAPI PVOID NTAPI W32kValidateUserHandle(_In_opt_ HANDLE Handle, _In_ W32K_USER_TYPE Type);
 W32KBASEAPI VOID NTAPI W32kReferenceUserObject(_In_ PVOID Object);
 W32KBASEAPI VOID NTAPI W32kDereferenceUserObject(_In_ PVOID Object);
@@ -294,15 +357,19 @@ W32KBASEAPI PVOID NTAPI W32kSetQueueCursor(_Inout_ PW32K_INPUT_QUEUE Queue, _In_
 W32KBASEAPI VOID NTAPI W32kSetQueueWindow(_Inout_ PW32K_USER_OBJECT *Slot, _In_opt_ PVOID Window);
 W32KBASEAPI PW32K_INPUT_QUEUE NTAPI W32kGetForegroundInputQueue(VOID);
 W32KBASEAPI UCHAR NTAPI W32kSpecificKey(_In_ UCHAR Vk, _In_ USHORT Scan, _In_ BOOLEAN Extended);
+W32KBASEAPI BOOLEAN NTAPI W32kIsAsyncKeyLocked(_In_ UCHAR Vk);
+W32KBASEAPI VOID NTAPI W32kEndKeyMode(_Inout_opt_ PW32K_INPUT_QUEUE Queue, _In_ UCHAR Vk);
 W32KBASEAPI VOID NTAPI W32kUpdateAsyncKeyState(_In_ UCHAR Vk, _In_ UCHAR Specific, _In_ BOOLEAN Down);
 W32KBASEAPI BOOLEAN NTAPI W32kIsAsyncKeyDown(_In_ UCHAR Vk);
 W32KBASEAPI USHORT NTAPI W32kGetKeyboardIndicators(VOID);
 W32KBASEAPI VOID NTAPI W32kSetKeyboardIndicators(_In_ USHORT Indicators);
-W32KBASEAPI VOID NTAPI W32kUpdateLastInputTime(VOID);
+W32KBASEAPI VOID NTAPI W32kUpdateLastInputTime(_In_ BOOLEAN Mouse);
+W32KBASEAPI BOOLEAN NTAPI W32kLastInputWasMouse(VOID);
 W32KBASEAPI ULONG NTAPI W32kGetLastInputTime(VOID);
 W32KBASEAPI SHORT NTAPI W32kGetAsyncKeyState(_In_ UCHAR Vk);
 W32KBASEAPI SHORT NTAPI W32kGetKeyState(_In_ PW32K_INPUT_QUEUE Queue, _In_ UCHAR Vk);
 W32KBASEAPI INT NTAPI W32kToUnicode(_In_ PW32K_THREAD W32Thread, _In_ UINT VirtualKey, _In_ UINT Scan, _In_reads_(256) const UCHAR *State, _Out_writes_(8) PWCHAR Buffer, _In_ UINT Flags);
+W32KBASEAPI UCHAR NTAPI W32kNlsKeyFunction(_In_opt_ PW32K_THREAD W32Thread, _In_ UCHAR Vk, _In_ BOOLEAN Down, _Out_ PUCHAR Param);
 W32KBASEAPI UCHAR NTAPI W32kVkFromScan(_In_opt_ PW32K_THREAD W32Thread, _In_ USHORT Scan, _In_ BOOLEAN Extended);
 W32KBASEAPI BOOLEAN NTAPI W32kGetThreadLayoutName(_In_ PW32K_THREAD W32Thread, _Out_writes_(KL_NAMELENGTH) PWCHAR Name);
 W32KBASEAPI VOID NTAPI W32kUpdateKeyStateForMessage(_Inout_ PW32K_INPUT_QUEUE Queue, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
@@ -322,6 +389,7 @@ W32KBASEAPI BOOLEAN NTAPI W32kUpdateScreenCursor(VOID);
 W32KBASEAPI PVOID NTAPI W32kGetDrawnCursor(VOID);
 W32KBASEAPI VOID NTAPI W32kGetCursorPosition(_Out_ PPOINT Position);
 W32KBASEAPI VOID NTAPI W32kClampCursorPosition(_Inout_ PPOINT Point);
+W32KBASEAPI VOID NTAPI W32kAccelerateMouseMove(_Inout_ PLONG DeltaX, _Inout_ PLONG DeltaY);
 W32KBASEAPI BOOLEAN NTAPI W32kSetCursorPosition(_In_ LONG X, _In_ LONG Y);
 W32KBASEAPI UINT NTAPI W32kGetDoubleClickTime(VOID);
 W32KBASEAPI UINT NTAPI W32kGetCaretBlinkTime(VOID);
@@ -341,19 +409,26 @@ W32KBASEAPI ULONG NTAPI W32kGetSystemParameterLocked(_In_ UINT Action);
 W32KBASEAPI ULONG NTAPI W32kGetLowLevelHooksTimeout(VOID);
 W32KBASEAPI VOID NTAPI W32kQueryCursorScheme(_In_ BOOLEAN DefaultUser, _In_ ULONG Count, _In_reads_(Count) const PCWSTR *Names, _Out_writes_(Count * MAX_PATH) PWCHAR Paths);
 W32KBASEAPI BOOLEAN NTAPI W32kGetMonitorRectsLocked(_In_ const RECT *Rect, _In_ ULONG Flags, _Out_ PRECT Monitor, _Out_ PRECT Work);
+W32KBASEAPI LONG NTAPI W32kNextCascadeOffset(_In_ const RECT *Rect, _In_ ULONG Flags, _In_ LONG Step);
 W32KBASEAPI ULONG NTAPI W32kGetMonitorDpiLocked(_In_opt_ HMONITOR Monitor);
+W32KBASEAPI ULONG NTAPI W32kGetRectDpiLocked(_In_ const RECT *Rect);
 W32KBASEAPI BOOLEAN NTAPI W32kGetMonitorHandleRectsLocked(_In_ HMONITOR Monitor, _Out_ PRECT Rect, _Out_ PRECT Work);
 W32KBASEAPI VOID NTAPI W32kGetVirtualScreenLocked(_Out_ PRECT Rect);
+W32KBASEAPI BOOLEAN NTAPI W32kSessionOwnsConsole(VOID);
 W32KBASEAPI COLORREF NTAPI W32kGetSysColor(_In_ INT Index);
 W32KBASEAPI HBRUSH NTAPI W32kGetSysColorBrush(_In_ INT Index);
+W32KBASEAPI BOOLEAN NTAPI W32kUsesLightColor(_In_ ULONG Index);
+W32KBASEAPI BOOLEAN NTAPI W32kIsThemeActive(VOID);
 W32KBASEAPI HPEN NTAPI W32kGetSysColorPen(_In_ INT Index);
-W32KBASEAPI VOID NTAPI W32kSetSystemColorObjects(_In_reads_(Count) const HBRUSH *Brushes, _In_reads_(Count) const HPEN *Pens, _In_ ULONG Count);
+W32KBASEAPI VOID NTAPI W32kSetSystemColorObjects(_In_reads_(Count) const HBRUSH *Brushes, _In_reads_(Count) const HPEN *Pens, _In_reads_(Count) const HBRUSH *LightBrushes, _In_ ULONG Count);
 W32KBASEAPI VOID NTAPI W32kSetDialogBaseUnits(_In_ ULONG Units);
 W32KBASEAPI VOID NTAPI W32kSetGdiUserPointer(_In_ PVOID Object, _In_opt_ PVOID UserPointer);
 W32KBASEAPI VOID NTAPI W32kSetGdiOwner(_In_ PVOID Object, _In_opt_ HANDLE ProcessId);
 W32KBASEAPI VOID NTAPI W32kRegisterGdiCleanup(_In_ W32K_GDI_TYPE Type, _In_ PW32K_GDI_CLEANUP Cleanup);
 W32KBASEAPI PVOID NTAPI W32kReferenceGdiHandle(_In_opt_ HANDLE Handle, _In_ W32K_GDI_TYPE Type);
 W32KBASEAPI VOID NTAPI W32kDereferenceGdiObject(_In_ PVOID Object);
+W32KBASEAPI VOID NTAPI W32kSelectGdiObject(_In_ PVOID Object);
+W32KBASEAPI VOID NTAPI W32kUnselectGdiObject(_In_ PVOID Object);
 W32KBASEAPI BOOLEAN NTAPI W32kDeleteGdiHandle(_In_ HANDLE Handle, _In_ W32K_GDI_TYPE Type);
 W32KBASEAPI BOOLEAN NTAPI W32kMarkGdiUndeletable(_In_ HANDLE Handle, _In_ W32K_GDI_TYPE Type, _In_ BOOLEAN Undeletable);
 W32KBASEAPI ULONG NTAPI W32kCountGdiObjects(_In_opt_ HANDLE ProcessId);

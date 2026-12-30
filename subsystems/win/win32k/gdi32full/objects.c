@@ -417,6 +417,13 @@ HGDIOBJ WINAPI SelectObject( HDC hdc, HGDIOBJ obj )
     return ret;
 }
 
+/* For what only measures: a metafile does not record it */
+HFONT WINAPI GdiSelectFontUnrecorded( HDC hdc, HFONT font )
+{
+    if (get_object_type( font ) != NTGDI_OBJ_FONT) return 0;
+    return NtGdiSelectFont( hdc, font );
+}
+
 /***********************************************************************
  *           GetObjectW    (GDI32.@)
  */
@@ -711,6 +718,7 @@ HBITMAP WINAPI CreateCompatibleBitmap( HDC hdc, INT width, INT height )
     if (!width || !height)
         return GetStockObject( STOCK_LAST + 2 ); /* default 1x1 bitmap */
 
+    if (!hdc) return 0;
     return NtGdiCreateCompatibleBitmap( hdc, width, height );
 }
 
@@ -827,7 +835,7 @@ BOOL WINAPI DeleteColorSpace( HCOLORSPACE cs )
  */
 HCOLORSPACE WINAPI GetColorSpace( HDC hdc )
 {
-    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    DC_ATTR *dc_attr = get_dc_attr_param( hdc );
 
     /* TODO: the default colour space a new DC holds */
     return dc_attr ? ULongToHandle( dc_attr->color_space ) : 0;
@@ -906,6 +914,7 @@ UINT WINAPI GetSystemPaletteEntries( HDC hdc, UINT start, UINT count, PALETTEENT
 {
     UINT i, ret;
 
+    get_dc_attr( hdc );
     ret = NtGdiDoPalette( hdc, start, count, (void *)entries,
                           NtGdiGetSystemPaletteEntries, FALSE );
     if (ret) return ret;
@@ -945,7 +954,7 @@ HBITMAP WINAPI CreateDIBitmap( HDC hdc, const BITMAPINFOHEADER *header, DWORD in
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
-    if (coloruse != DIB_RGB_COLORS && hdc && (gdi_handle_type( hdc ) & 0x1f0000) != NTGDI_OBJ_DC) return 0;
+    if (hdc && !get_dc_attr_quiet( hdc )) return 0;
 
     if (init & CBM_CREATDIB)
     {
@@ -998,13 +1007,37 @@ HBITMAP WINAPI CreateDIBitmap( HDC hdc, const BITMAPINFOHEADER *header, DWORD in
                                         0, 0, 0, 0 );
 }
 
+static UINT get_dib_info_bytes( const BITMAPINFO *info, UINT usage )
+{
+    const BITMAPCOREHEADER *core = (const BITMAPCOREHEADER *)info;
+    BOOL is_core = info->bmiHeader.biSize == sizeof(*core);
+    UINT size = info->bmiHeader.biSize, colors, bpp;
+    UINT entry = usage == DIB_PAL_COLORS ? sizeof(WORD) : is_core ? sizeof(RGBTRIPLE) : sizeof(RGBQUAD);
+
+    if (!is_core && size < sizeof(BITMAPINFOHEADER)) return size;
+    if (!is_core && info->bmiHeader.biCompression == BI_BITFIELDS)
+        return max( size, sizeof(BITMAPINFOHEADER) + 3 * sizeof(DWORD) );
+    bpp = is_core ? core->bcBitCount : info->bmiHeader.biBitCount;
+    colors = bpp <= 8 ? 1u << bpp : 0;
+    if (!is_core && colors && info->bmiHeader.biClrUsed) colors = min( colors, info->bmiHeader.biClrUsed );
+    if (usage == DIB_PAL_INDICES) colors = 0;
+    return size + colors * entry;
+}
+
 /***********************************************************************
  *           CreateDIBSection    (GDI32.@)
  */
 HBITMAP WINAPI DECLSPEC_HOTPATCH CreateDIBSection( HDC hdc, const BITMAPINFO *bmi, UINT usage,
                                                    void **bits, HANDLE section, DWORD offset )
 {
-    return NtGdiCreateDIBSection( hdc, section, offset, bmi, usage, 0, 0, 0, bits );
+    void *address = NULL;
+    HBITMAP ret;
+
+    if (bits) *bits = NULL;
+    if (!bmi) return 0;
+    ret = NtGdiCreateDIBSection( hdc, section, offset, bmi, usage, get_dib_info_bytes( bmi, usage ), 0, 0, &address );
+    if (bits) *bits = address;
+    return ret;
 }
 
 /***********************************************************************
@@ -1013,6 +1046,7 @@ HBITMAP WINAPI DECLSPEC_HOTPATCH CreateDIBSection( HDC hdc, const BITMAPINFO *bm
 INT WINAPI DECLSPEC_HOTPATCH GetDIBits( HDC hdc, HBITMAP hbitmap, UINT startscan, UINT lines,
                                         void *bits, BITMAPINFO *info, UINT coloruse )
 {
+    if (!get_dc_attr_param( hdc )) return 0;
     return NtGdiGetDIBitsInternal( hdc, hbitmap, startscan, lines, bits, info, coloruse, 0, 0 );
 }
 

@@ -61,7 +61,7 @@ struct wgl_pixel_format
 
 #ifdef WINE_UNIX_LIB
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/list.h"
 
 #ifndef W32KAPI

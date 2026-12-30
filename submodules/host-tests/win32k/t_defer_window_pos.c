@@ -187,8 +187,9 @@ BOOLEAN W32kGetWindowVisibleRegion(PW32K_WINDOW Window, ULONG Flags, PW32K_RGN R
 }
 
 VOID W32kExposeWindowPos(PW32K_WINDOW Window, const RECT *OldWindow, const RECT *OldClient, const W32K_RGN *OldVisible,
-                         UINT Flags)
+                         UINT Flags, const RECT *Valid)
 {
+    (VOID)Valid;
     (VOID)Window;
     (VOID)OldWindow;
     (VOID)OldClient;

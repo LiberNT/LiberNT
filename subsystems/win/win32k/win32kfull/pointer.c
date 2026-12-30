@@ -6,10 +6,14 @@
  */
 
 #include "userp.h"
+#include <hidusage.h>
 
-#define W32K_HIMETRIC_PER_INCH 2540
+#define W32K_TOUCH_DEVICE_PROPERTIES 10
+#define W32K_UNIT_INCH 0x33
+#define W32K_EXPONENT_HUNDREDTH 14
+#define W32K_MAX_RAW_PROPERTIES 4096
 
-/* TODO: touch, pen and touchpad digitizers found by the raw input thread; until then the session has no pointer device */
+/* TODO: touch, pen and touchpad digitizers found by the raw input thread; until then injected touch input has the only pointer device */
 /* FIXME: the last errors of a device handle or pointer id that does not exist stand in until measured */
 
 static
@@ -40,8 +44,6 @@ NtUserGetPointerDevices(
 {
     PAGED_CODE();
 
-    UNREFERENCED_PARAMETER(UserDevices);
-
     if (UserCount == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
@@ -58,6 +60,11 @@ NtUserGetPointerDevices(
         _SEH2_YIELD(return FALSE);
     }
     _SEH2_END;
+    if (UserDevices != NULL)
+    {
+        W32kSetLastError(ERROR_SYSTEM_DEVICE_NOT_FOUND);
+        return FALSE;
+    }
     return TRUE;
 }
 
@@ -69,8 +76,61 @@ NtUserGetPointerDevice(
 {
     PAGED_CODE();
 
+    UNREFERENCED_PARAMETER(Device);
     UNREFERENCED_PARAMETER(UserDevice);
-    return W32kNoPointerDevice(Device);
+    W32kSetLastError(ERROR_INVALID_HANDLE);
+    return FALSE;
+}
+
+/* The digitizer that injected touch input comes from has a fixed set of properties, scaled to the virtual screen */
+static
+VOID
+W32kTouchDeviceProperties(
+    _Out_writes_(W32K_TOUCH_DEVICE_PROPERTIES) POINTER_DEVICE_PROPERTY *Properties)
+{
+    static const struct
+    {
+        USHORT Page;
+        USHORT Usage;
+        INT32 Maximum;
+        BOOLEAN Physical;
+    } Description[W32K_TOUCH_DEVICE_PROPERTIES] =
+    {
+        { HID_USAGE_PAGE_DIGITIZER, 0x51, 1, TRUE },
+        { HID_USAGE_PAGE_DIGITIZER, 0x3F, 359, TRUE },
+        { HID_USAGE_PAGE_DIGITIZER, 0x48, 32768, TRUE },
+        { HID_USAGE_PAGE_DIGITIZER, 0x49, 32768, TRUE },
+        { HID_USAGE_PAGE_DIGITIZER, 0x30, 1024, TRUE },
+        { HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_X, 0, TRUE },
+        { HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_Y, 0, TRUE },
+        { 0xFF00, 0xCF, 1, FALSE },
+        { HID_USAGE_PAGE_DIGITIZER, 0x42, 1, FALSE },
+        { HID_USAGE_PAGE_DIGITIZER, 0x32, 1, FALSE },
+    };
+    ULONG Dpi = W32kGetMonitorDpiLocked(NULL);
+    INT32 Width = W32kGetSystemMetric(SM_CXVIRTUALSCREEN);
+    INT32 Height = W32kGetSystemMetric(SM_CYVIRTUALSCREEN);
+    BOOLEAN Horizontal;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLocked());
+    ASSERT(Dpi != 0);
+
+    RtlZeroMemory(Properties, W32K_TOUCH_DEVICE_PROPERTIES * sizeof(*Properties));
+    for (Index = 0; Index < W32K_TOUCH_DEVICE_PROPERTIES; Index++)
+    {
+        Horizontal = Description[Index].Page == HID_USAGE_PAGE_GENERIC && Description[Index].Usage == HID_USAGE_GENERIC_X;
+        Properties[Index].usagePageId = Description[Index].Page;
+        Properties[Index].usageId = Description[Index].Usage;
+        Properties[Index].logicalMax = Description[Index].Maximum;
+        if (Description[Index].Maximum == 0)
+            Properties[Index].logicalMax = Horizontal ? Width : Height;
+        if (!Description[Index].Physical)
+            continue;
+        Properties[Index].physicalMax = (INT32)((LONGLONG)(Horizontal ? Width : Height) * 100 / Dpi);
+        Properties[Index].unit = W32K_UNIT_INCH;
+        Properties[Index].unitExponent = W32K_EXPONENT_HUNDREDTH;
+    }
 }
 
 BOOL
@@ -80,11 +140,49 @@ NtUserGetPointerDeviceProperties(
     _Inout_ UINT32 *UserCount,
     _Out_writes_opt_(*UserCount) POINTER_DEVICE_PROPERTY *UserProperties)
 {
+    POINTER_DEVICE_PROPERTY Properties[W32K_TOUCH_DEVICE_PROPERTIES];
+    ULONG Error = ERROR_SUCCESS;
+
     PAGED_CODE();
 
-    UNREFERENCED_PARAMETER(UserCount);
-    UNREFERENCED_PARAMETER(UserProperties);
-    return W32kNoPointerDevice(Device);
+    if (Device == NULL || UserCount == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Device != W32K_TOUCH_INJECTION_DEVICE)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    W32kEnterUserShared();
+    W32kTouchDeviceProperties(Properties);
+    W32kLeaveUser();
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserCount, sizeof(*UserCount), sizeof(UINT32));
+        if (UserProperties != NULL && *(volatile UINT32 *)UserCount < RTL_NUMBER_OF(Properties))
+        {
+            Error = ERROR_INSUFFICIENT_BUFFER;
+        }
+        else if (UserProperties != NULL)
+        {
+            ProbeForWrite(UserProperties, sizeof(Properties), sizeof(ULONG));
+            RtlCopyMemory(UserProperties, Properties, sizeof(Properties));
+        }
+        *UserCount = RTL_NUMBER_OF(Properties);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Error = ERROR_NOACCESS;
+    }
+    _SEH2_END;
+    if (Error != ERROR_SUCCESS)
+    {
+        W32kSetLastError(Error);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 BOOL
@@ -100,10 +198,10 @@ NtUserGetPointerDeviceRects(
 
     PAGED_CODE();
 
-    if (Device != INVALID_HANDLE_VALUE)
+    if (Device != INVALID_HANDLE_VALUE && Device != W32K_TOUCH_INJECTION_DEVICE)
         return W32kNoPointerDevice(Device);
 
-    /* INVALID_HANDLE_VALUE names no device but the whole virtual screen, in HIMETRIC at the system DPI */
+    /* INVALID_HANDLE_VALUE names no device but the whole virtual screen, which injected touch covers too, in HIMETRIC at the system DPI */
     W32kEnterUserShared();
     DisplayRect.left = W32kGetSystemMetric(SM_XVIRTUALSCREEN);
     DisplayRect.top = W32kGetSystemMetric(SM_YVIRTUALSCREEN);
@@ -154,6 +252,7 @@ NtUserGetPointerDeviceCursors(
     return W32kNoPointerDevice(Device);
 }
 
+/* FIXME: a pointer has one history entry; how many a larger history count needs is not measured */
 BOOL
 NTAPI
 NtUserGetRawPointerDeviceData(
@@ -163,25 +262,78 @@ NtUserGetRawPointerDeviceData(
     _In_reads_(PropertyCount) POINTER_DEVICE_PROPERTY *UserProperties,
     _Out_writes_(HistoryCount * PropertyCount) LONG *UserValues)
 {
+    POINTER_DEVICE_PROPERTY *Properties;
+    PLONG Values;
+    ULONG Error = ERROR_SUCCESS;
+
     PAGED_CODE();
 
-    UNREFERENCED_PARAMETER(HistoryCount);
-    UNREFERENCED_PARAMETER(PropertyCount);
-    UNREFERENCED_PARAMETER(UserProperties);
-    UNREFERENCED_PARAMETER(UserValues);
-    return W32kNoPointer(PointerId);
+    if (HistoryCount == 0 || PropertyCount == 0 || PropertyCount > W32K_MAX_RAW_PROPERTIES || UserProperties == NULL ||
+        UserValues == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Properties = ExAllocatePoolZero(PagedPool, PropertyCount * (sizeof(*Properties) + sizeof(*Values)), W32K_TAG_FULL);
+    if (Properties == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    Values = (PLONG)(Properties + PropertyCount);
+    _SEH2_TRY
+    {
+        ProbeForRead(UserProperties, PropertyCount * sizeof(*Properties), sizeof(ULONG));
+        RtlCopyMemory(Properties, UserProperties, PropertyCount * sizeof(*Properties));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Error = ERROR_NOACCESS;
+    }
+    _SEH2_END;
+    if (Error == ERROR_SUCCESS)
+    {
+        W32kEnterUserShared();
+        Error = W32kQueryPointerRawData(PointerId, Properties, Values, PropertyCount);
+        W32kLeaveUser();
+    }
+    if (Error == ERROR_SUCCESS)
+    {
+        _SEH2_TRY
+        {
+            ProbeForWrite(UserValues, PropertyCount * sizeof(*Values), sizeof(ULONG));
+            RtlCopyMemory(UserValues, Values, PropertyCount * sizeof(*Values));
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Error = ERROR_NOACCESS;
+        }
+        _SEH2_END;
+    }
+    ExFreePoolWithTag(Properties, W32K_TAG_FULL);
+    if (Error != ERROR_SUCCESS)
+    {
+        W32kSetLastError(Error);
+        return FALSE;
+    }
+    return TRUE;
 }
 
-/* FIXME: every pointer id other than 0 reads as the mouse, as Wine answers, until pointer input exists */
 BOOL
 NTAPI
 NtUserGetPointerType(
     _In_ UINT32 PointerId,
     _Out_ POINTER_INPUT_TYPE *UserType)
 {
+    POINTER_INPUT_TYPE Type;
+    ULONG Error;
+
     PAGED_CODE();
 
-    if (PointerId == 0 || UserType == NULL)
+    W32kEnterUserShared();
+    Error = W32kQueryPointerType(PointerId, &Type);
+    W32kLeaveUser();
+    if (Error != ERROR_SUCCESS || UserType == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -189,7 +341,7 @@ NtUserGetPointerType(
     _SEH2_TRY
     {
         ProbeForWrite(UserType, sizeof(*UserType), sizeof(ULONG));
-        *UserType = PT_MOUSE;
+        *UserType = Type;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -231,6 +383,9 @@ NtUserGetPointerInputTransform(
     _In_ UINT32 HistoryCount,
     _Out_writes_(HistoryCount) INPUT_TRANSFORM *UserTransforms)
 {
+    ULONG Error;
+    ULONG Count;
+
     PAGED_CODE();
 
     if (HistoryCount == 0 || UserTransforms == NULL)
@@ -238,8 +393,12 @@ NtUserGetPointerInputTransform(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    /* TODO: the transform of the consumer at the time of the last pointer message the thread retrieved, or ERROR_NO_DATA without one */
-    return W32kNoPointer(PointerId);
+    W32kEnterUserShared();
+    Error = W32kQueryPointerFrame(PointerId, PT_POINTER, 0, NULL, &Count);
+    W32kLeaveUser();
+    /* TODO: the transform of the consumer at the time of the last pointer message the thread retrieved; touch input has none */
+    W32kSetLastError(Error != ERROR_SUCCESS ? Error : ERROR_NO_DATA);
+    return FALSE;
 }
 
 /* FIXME: whether a window of another thread or process is refused stands in until measured */
@@ -267,6 +426,25 @@ NtUserRegisterPointerDeviceNotifications(
     return TRUE;
 }
 
+static
+SIZE_T
+W32kPointerInfoSize(
+    _In_ POINTER_INPUT_TYPE Type)
+{
+    switch (Type)
+    {
+        case PT_POINTER:
+            return sizeof(POINTER_INFO);
+        case PT_TOUCH:
+        case PT_TOUCHPAD:
+            return sizeof(POINTER_TOUCH_INFO);
+        case PT_PEN:
+            return sizeof(POINTER_PEN_INFO);
+        default:
+            return 0;
+    }
+}
+
 /* FIXME: the two arguments after the type are taken without effect, as Wine names them, until measured */
 BOOL
 NTAPI
@@ -280,16 +458,86 @@ NtUserGetPointerInfoList(
     _Inout_ UINT32 *UserPointers,
     _Out_opt_ PVOID UserInfo)
 {
+    POINTER_TOUCH_INFO *Pointers = NULL;
+    UINT32 Entries = 0;
+    UINT32 Capacity = 0;
+    ULONG Error = ERROR_SUCCESS;
+    ULONG Count = 0;
+    ULONG Index;
+
     PAGED_CODE();
 
-    UNREFERENCED_PARAMETER(Type);
     UNREFERENCED_PARAMETER(Reserved0);
     UNREFERENCED_PARAMETER(Reserved1);
-    UNREFERENCED_PARAMETER(Size);
-    UNREFERENCED_PARAMETER(UserEntries);
-    UNREFERENCED_PARAMETER(UserPointers);
-    UNREFERENCED_PARAMETER(UserInfo);
-    return W32kNoPointer(PointerId);
+    C_ASSERT(FIELD_OFFSET(POINTER_TOUCH_INFO, pointerInfo) == 0);
+    if (UserEntries == NULL || UserPointers == NULL || Size == 0 || Size != W32kPointerInfoSize(Type))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserEntries, sizeof(*UserEntries), sizeof(UCHAR));
+        ProbeForWrite(UserPointers, sizeof(*UserPointers), sizeof(UCHAR));
+        Entries = *(volatile UINT32 *)UserEntries;
+        Capacity = *(volatile UINT32 *)UserPointers;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Error = ERROR_NOACCESS;
+    }
+    _SEH2_END;
+    if (Error == ERROR_SUCCESS && UserInfo != NULL)
+    {
+        if (Entries == 0 || Capacity == 0)
+        {
+            Error = ERROR_INVALID_PARAMETER;
+        }
+        else
+        {
+            Pointers = ExAllocatePoolZero(PagedPool, MAX_TOUCH_COUNT * sizeof(*Pointers), W32K_TAG_FULL);
+            if (Pointers == NULL)
+                Error = ERROR_NOT_ENOUGH_MEMORY;
+        }
+    }
+    if (Error == ERROR_SUCCESS)
+    {
+        W32kEnterUserShared();
+        Error = W32kQueryPointerFrame(PointerId, Type, Capacity, Pointers, &Count);
+        W32kLeaveUser();
+    }
+    if (Error == ERROR_SUCCESS || Error == ERROR_INSUFFICIENT_BUFFER)
+    {
+        ASSERT(Count != 0);
+        ASSERT(Size <= sizeof(*Pointers));
+        _SEH2_TRY
+        {
+            if (Error == ERROR_SUCCESS)
+            {
+                if (Pointers != NULL)
+                {
+                    ProbeForWrite(UserInfo, Count * Size, sizeof(UCHAR));
+                    for (Index = 0; Index < Count; Index++)
+                        RtlCopyMemory((PUCHAR)UserInfo + Index * Size, &Pointers[Index], Size);
+                }
+                *UserEntries = 1;
+            }
+            *UserPointers = Count;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Error = ERROR_NOACCESS;
+        }
+        _SEH2_END;
+    }
+    if (Pointers != NULL)
+        ExFreePoolWithTag(Pointers, W32K_TAG_FULL);
+    if (Error != ERROR_SUCCESS)
+    {
+        W32kSetLastError(Error);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 BOOL

@@ -77,7 +77,7 @@
 @ stdcall D3DKMTAddSurfaceToSwapChain(ptr) win32u.NtGdiDdDDIAddSurfaceToSwapChain
 @ stdcall D3DKMTAdjustFullscreenGamma(ptr) win32u.NtGdiDdDDIAdjustFullscreenGamma
 @ stdcall D3DKMTCacheHybridQueryValue(ptr) win32u.NtGdiDdDDICacheHybridQueryValue
-@ stdcall D3DKMTCancelPresents(ptr) gdi32full.D3DKMTCancelPresents
+@ stdcall D3DKMTCancelPresents(ptr) win32u.NtDxgkCancelPresents
 @ stdcall D3DKMTChangeVideoMemoryReservation(ptr) win32u.NtGdiDdDDIChangeVideoMemoryReservation
 @ stdcall D3DKMTCheckExclusiveOwnership() win32u.NtGdiDdDDICheckExclusiveOwnership
 @ stdcall D3DKMTCheckMonitorPowerState(ptr) win32u.NtGdiDdDDICheckMonitorPowerState
@@ -86,11 +86,11 @@
 @ stdcall D3DKMTCheckMultiPlaneOverlaySupport3(ptr) win32u.NtGdiDdDDICheckMultiPlaneOverlaySupport3
 @ stdcall D3DKMTCheckOcclusion(ptr) win32u.NtGdiDdDDICheckOcclusion
 @ stdcall D3DKMTCheckSharedResourceAccess(ptr) win32u.NtGdiDdDDICheckSharedResourceAccess
-@ stdcall D3DKMTCheckSinglePlaneForMultiPlaneOverlaySupport(ptr) gdi32full.D3DKMTCheckSinglePlaneForMultiPlaneOverlaySupport
+@ stdcall D3DKMTCheckSinglePlaneForMultiPlaneOverlaySupport(ptr) win32u.NtDxgkCheckSinglePlaneForMultiPlaneOverlaySupport
 @ stdcall D3DKMTCheckVidPnExclusiveOwnership(ptr) win32u.NtGdiDdDDICheckVidPnExclusiveOwnership
 @ stdcall D3DKMTCloseAdapter(ptr) win32u.NtGdiDdDDICloseAdapter
 @ stdcall D3DKMTConfigureSharedResource(ptr) win32u.NtGdiDdDDIConfigureSharedResource
-@ stdcall D3DKMTConnectDoorbell(ptr) gdi32full.D3DKMTConnectDoorbell
+@ stdcall D3DKMTConnectDoorbell(ptr) win32u.NtDxgkConnectDoorbell
 @ stdcall D3DKMTCreateAllocation(ptr) gdi32full.D3DKMTCreateAllocation
 @ stdcall D3DKMTCreateAllocation2(ptr) win32u.NtGdiDdDDICreateAllocation
 @ stdcall D3DKMTCreateBundleObject(ptr) win32u.NtGdiDdDDICreateBundleObject
@@ -98,12 +98,12 @@
 @ stdcall D3DKMTCreateContextVirtual(ptr) win32u.NtGdiDdDDICreateContextVirtual
 @ stdcall D3DKMTCreateDCFromMemory(ptr) win32u.NtGdiDdDDICreateDCFromMemory
 @ stdcall D3DKMTCreateDevice(ptr) win32u.NtGdiDdDDICreateDevice
-@ stdcall D3DKMTCreateDoorbell(ptr) gdi32full.D3DKMTCreateDoorbell
+@ stdcall D3DKMTCreateDoorbell(ptr) win32u.NtDxgkCreateDoorbell
 @ stdcall D3DKMTCreateHwContext(ptr) win32u.NtGdiDdDDICreateHwContext
 @ stdcall D3DKMTCreateHwQueue(ptr) win32u.NtGdiDdDDICreateHwQueue
 @ stdcall D3DKMTCreateKeyedMutex(ptr) win32u.NtGdiDdDDICreateKeyedMutex
 @ stdcall D3DKMTCreateKeyedMutex2(ptr) win32u.NtGdiDdDDICreateKeyedMutex2
-@ stdcall D3DKMTCreateNativeFence(ptr) gdi32full.D3DKMTCreateNativeFence
+@ stdcall D3DKMTCreateNativeFence(ptr) win32u.NtDxgkCreateNativeFence
 @ stdcall D3DKMTCreateOutputDupl(ptr) win32u.NtGdiDdDDICreateOutputDupl
 @ stdcall D3DKMTCreateOverlay(ptr) win32u.NtGdiDdDDICreateOverlay
 @ stdcall D3DKMTCreatePagingQueue(ptr) win32u.NtGdiDdDDICreatePagingQueue
@@ -118,7 +118,7 @@
 @ stdcall D3DKMTDestroyContext(ptr) win32u.NtGdiDdDDIDestroyContext
 @ stdcall D3DKMTDestroyDCFromMemory(ptr) win32u.NtGdiDdDDIDestroyDCFromMemory
 @ stdcall D3DKMTDestroyDevice(ptr) win32u.NtGdiDdDDIDestroyDevice
-@ stdcall D3DKMTDestroyDoorbell(ptr) gdi32full.D3DKMTDestroyDoorbell
+@ stdcall D3DKMTDestroyDoorbell(ptr) win32u.NtDxgkDestroyDoorbell
 @ stdcall D3DKMTDestroyHwContext(ptr) win32u.NtGdiDdDDIDestroyHwContext
 @ stdcall D3DKMTDestroyHwQueue(ptr) win32u.NtGdiDdDDIDestroyHwQueue
 @ stdcall D3DKMTDestroyKeyedMutex(ptr) win32u.NtGdiDdDDIDestroyKeyedMutex
@@ -127,16 +127,16 @@
 @ stdcall D3DKMTDestroyPagingQueue(ptr) win32u.NtGdiDdDDIDestroyPagingQueue
 @ stdcall D3DKMTDestroyProtectedSession(ptr) win32u.NtGdiDdDDIDestroyProtectedSession
 @ stdcall D3DKMTDestroySynchronizationObject(ptr) win32u.NtGdiDdDDIDestroySynchronizationObject
-@ stdcall D3DKMTDisplayMuxSwitchExecute(ptr) gdi32full.D3DKMTDisplayMuxSwitchExecute
-@ stdcall D3DKMTDisplayMuxSwitchFinish(ptr) gdi32full.D3DKMTDisplayMuxSwitchFinish
-@ stdcall D3DKMTDisplayMuxSwitchPrepare(ptr) gdi32full.D3DKMTDisplayMuxSwitchPrepare
+@ stdcall D3DKMTDisplayMuxSwitchExecute(ptr) win32u.NtDxgkDisplayMuxSwitchExecute
+@ stdcall D3DKMTDisplayMuxSwitchFinish(ptr) win32u.NtDxgkDisplayMuxSwitchFinish
+@ stdcall D3DKMTDisplayMuxSwitchPrepare(ptr) win32u.NtDxgkDisplayMuxSwitchPrepare
 @ stdcall D3DKMTDispMgrCreate(ptr) win32u.NtGdiDdDDIDispMgrCreate
 @ stdcall D3DKMTDispMgrSourceOperation(ptr) win32u.NtGdiDdDDIDispMgrSourceOperation
 @ stdcall D3DKMTDispMgrTargetOperation(ptr) win32u.NtGdiDdDDIDispMgrTargetOperation
-@ stdcall D3DKMTDuplicateHandle(ptr) gdi32full.D3DKMTDuplicateHandle
+@ stdcall D3DKMTDuplicateHandle(ptr) win32u.NtDxgkDuplicateHandle
 @ stdcall D3DKMTEnumAdapters(ptr) win32u.NtGdiDdDDIEnumAdapters
 @ stdcall D3DKMTEnumAdapters2(ptr) win32u.NtGdiDdDDIEnumAdapters2
-@ stdcall D3DKMTEnumProcesses(ptr) gdi32full.D3DKMTEnumProcesses
+@ stdcall D3DKMTEnumProcesses(ptr) win32u.NtDxgkEnumProcesses
 @ stdcall D3DKMTEscape(ptr) win32u.NtGdiDdDDIEscape
 @ stdcall D3DKMTEvict(ptr) win32u.NtGdiDdDDIEvict
 @ stdcall D3DKMTExtractBundleObject(ptr) win32u.NtGdiDdDDIExtractBundleObject
@@ -153,16 +153,16 @@
 @ stdcall D3DKMTGetMemoryBudgetTarget(ptr) win32u.NtGdiDdDDIGetMemoryBudgetTarget
 @ stdcall D3DKMTGetMultiPlaneOverlayCaps(ptr) win32u.NtGdiDdDDIGetMultiPlaneOverlayCaps
 @ stdcall D3DKMTGetMultisampleMethodList(ptr) win32u.NtGdiDdDDIGetMultisampleMethodList
-@ stdcall D3DKMTGetNativeFenceLogDetail(ptr) gdi32full.D3DKMTGetNativeFenceLogDetail
+@ stdcall D3DKMTGetNativeFenceLogDetail(ptr) win32u.NtDxgkGetNativeFenceLogDetail
 @ stdcall D3DKMTGetOverlayState(ptr) win32u.NtGdiDdDDIGetOverlayState
 @ stdcall D3DKMTGetPostCompositionCaps(ptr) win32u.NtGdiDdDDIGetPostCompositionCaps
 @ stdcall D3DKMTGetPresentHistory(ptr) win32u.NtGdiDdDDIGetPresentHistory
 @ stdcall D3DKMTGetPresentQueueEvent(ptr ptr) win32u.NtGdiDdDDIGetPresentQueueEvent
 @ stdcall D3DKMTGetProcessDeviceRemovalSupport(ptr) win32u.NtGdiDdDDIGetProcessDeviceRemovalSupport
-@ stdcall D3DKMTGetProcessList(ptr) gdi32full.D3DKMTGetProcessList
+@ stdcall D3DKMTGetProcessList(ptr) win32u.NtDxgkGetProcessList
 @ stdcall D3DKMTGetProcessSchedulingPriorityBand(ptr) win32u.NtGdiDdDDIGetProcessSchedulingPriorityBand
 @ stdcall D3DKMTGetProcessSchedulingPriorityClass(ptr ptr) win32u.NtGdiDdDDIGetProcessSchedulingPriorityClass
-@ stdcall D3DKMTGetProperties(ptr) gdi32full.D3DKMTGetProperties
+@ stdcall D3DKMTGetProperties(ptr) win32u.NtDxgkGetProperties
 @ stdcall D3DKMTGetResourcePresentPrivateDriverData(ptr) win32u.NtGdiDdDDIGetResourcePresentPrivateDriverData
 @ stdcall D3DKMTGetRuntimeData(ptr) win32u.NtGdiDdDDIGetRuntimeData
 @ stdcall D3DKMTGetScanLine(ptr) win32u.NtGdiDdDDIGetScanLine
@@ -173,7 +173,7 @@
 @ stdcall D3DKMTGetYieldPercentage(ptr) win32u.NtGdiDdDDIGetYieldPercentage
 @ stdcall D3DKMTInvalidateActiveVidPn(ptr) win32u.NtGdiDdDDIInvalidateActiveVidPn
 @ stdcall D3DKMTInvalidateCache(ptr) win32u.NtGdiDdDDIInvalidateCache
-@ stdcall D3DKMTIsFeatureEnabled(ptr) gdi32full.D3DKMTIsFeatureEnabled
+@ stdcall D3DKMTIsFeatureEnabled(ptr) win32u.NtDxgkIsFeatureEnabled
 @ stdcall D3DKMTLock(ptr) win32u.NtGdiDdDDILock
 @ stdcall D3DKMTLock2(ptr) win32u.NtGdiDdDDILock2
 @ stdcall D3DKMTMakeResident(ptr) win32u.NtGdiDdDDIMakeResident
@@ -182,11 +182,11 @@
 @ stdcall D3DKMTNetDispGetNextChunkInfo(ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiDdDDINetDispGetNextChunkInfo
 @ stdcall D3DKMTNetDispQueryMiracastDisplayDeviceStatus(ptr ptr) win32u.NtGdiDdDDINetDispQueryMiracastDisplayDeviceStatus
 @ stdcall D3DKMTNetDispQueryMiracastDisplayDeviceSupport(ptr) win32u.NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport
-@ stdcall D3DKMTNetDispStartMiracastDisplayDevice(ptr ptr) win32u.NtGdiDdDDINetDispStartMiracastDisplayDevice
-@ stdcall D3DKMTNetDispStartMiracastDisplayDevice2(ptr ptr ptr) gdi32full.D3DKMTNetDispStartMiracastDisplayDevice2
+@ stdcall D3DKMTNetDispStartMiracastDisplayDevice(ptr) dxcore.#95
+@ stdcall D3DKMTNetDispStartMiracastDisplayDevice2(ptr ptr ptr) dxcore.#96
 @ stdcall D3DKMTNetDispStartMiracastDisplayDeviceEx(ptr) gdi32full.D3DKMTNetDispStartMiracastDisplayDeviceEx
 @ stdcall D3DKMTNetDispStopMiracastDisplayDevice(ptr ptr) win32u.NtGdiDdDDINetDispStopMiracastDisplayDevice
-@ stdcall D3DKMTNotifyWorkSubmission(ptr) gdi32full.D3DKMTNotifyWorkSubmission
+@ stdcall D3DKMTNotifyWorkSubmission(ptr) win32u.NtDxgkNotifyWorkSubmission
 @ stdcall D3DKMTOfferAllocations(ptr) win32u.NtGdiDdDDIOfferAllocations
 @ stdcall D3DKMTOpenAdapterFromDeviceName(ptr) win32u.NtGdiDdDDIOpenAdapterFromDeviceName
 @ stdcall D3DKMTOpenAdapterFromGdiDisplayName(ptr) gdi32full.D3DKMTOpenAdapterFromGdiDisplayName
@@ -196,7 +196,7 @@
 @ stdcall D3DKMTOpenKeyedMutex(ptr) win32u.NtGdiDdDDIOpenKeyedMutex
 @ stdcall D3DKMTOpenKeyedMutex2(ptr) win32u.NtGdiDdDDIOpenKeyedMutex2
 @ stdcall D3DKMTOpenKeyedMutexFromNtHandle(ptr) win32u.NtGdiDdDDIOpenKeyedMutexFromNtHandle
-@ stdcall D3DKMTOpenNativeFenceFromNtHandle(ptr) gdi32full.D3DKMTOpenNativeFenceFromNtHandle
+@ stdcall D3DKMTOpenNativeFenceFromNtHandle(ptr) win32u.NtDxgkOpenNativeFenceFromNtHandle
 @ stdcall D3DKMTOpenNtHandleFromName(ptr) win32u.NtGdiDdDDIOpenNtHandleFromName
 @ stdcall D3DKMTOpenProtectedSessionFromNtHandle(ptr) win32u.NtGdiDdDDIOpenProtectedSessionFromNtHandle
 @ stdcall D3DKMTOpenResource(ptr) gdi32full.D3DKMTOpenResource
@@ -212,8 +212,8 @@
 @ stdcall D3DKMTOutputDuplGetPointerShapeData(ptr) win32u.NtGdiDdDDIOutputDuplGetPointerShapeData
 @ stdcall D3DKMTOutputDuplPresent(ptr) win32u.NtGdiDdDDIOutputDuplPresent
 @ stdcall D3DKMTOutputDuplReleaseFrame(ptr) win32u.NtGdiDdDDIOutputDuplReleaseFrame
-@ stdcall D3DKMTPinDirectFlipResources(ptr) gdi32full.D3DKMTPinDirectFlipResources
-@ stdcall D3DKMTPinResources(ptr) gdi32full.D3DKMTPinResources
+@ stdcall D3DKMTPinDirectFlipResources(ptr) dxcore.#135
+@ stdcall D3DKMTPinResources(ptr) win32u.NtDxgkPinResources
 @ stdcall D3DKMTPollDisplayChildren(ptr) win32u.NtGdiDdDDIPollDisplayChildren
 @ stdcall D3DKMTPresent(ptr) win32u.NtGdiDdDDIPresent
 @ stdcall D3DKMTPresentMultiPlaneOverlay(ptr) win32u.NtGdiDdDDIPresentMultiPlaneOverlay
@@ -236,8 +236,8 @@
 @ stdcall D3DKMTQueryVidPnExclusiveOwnership(ptr) win32u.NtGdiDdDDIQueryVidPnExclusiveOwnership
 @ stdcall D3DKMTReclaimAllocations(ptr) win32u.NtGdiDdDDIReclaimAllocations
 @ stdcall D3DKMTReclaimAllocations2(ptr) win32u.NtGdiDdDDIReclaimAllocations2
-@ stdcall D3DKMTRegisterTrimNotification(ptr) gdi32full.D3DKMTRegisterTrimNotification
-@ stdcall D3DKMTRegisterVailProcess(ptr) gdi32full.D3DKMTRegisterVailProcess
+@ stdcall D3DKMTRegisterTrimNotification(ptr) dxcore.#133
+@ stdcall D3DKMTRegisterVailProcess(ptr) win32u.NtDxgkRegisterVailProcess
 @ stdcall D3DKMTReleaseKeyedMutex(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex
 @ stdcall D3DKMTReleaseKeyedMutex2(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex2
 @ stdcall D3DKMTReleaseProcessVidPnSourceOwners(ptr) win32u.NtGdiDdDDIReleaseProcessVidPnSourceOwners
@@ -249,7 +249,7 @@
 @ stdcall D3DKMTSetContextInProcessSchedulingPriority(ptr) win32u.NtGdiDdDDISetContextInProcessSchedulingPriority
 @ stdcall D3DKMTSetContextSchedulingPriority(ptr) win32u.NtGdiDdDDISetContextSchedulingPriority
 @ stdcall D3DKMTSetDisplayMode(ptr) win32u.NtGdiDdDDISetDisplayMode
-@ stdcall D3DKMTSetDisplayPrivateDriverFormat(ptr) gdi32full.D3DKMTSetDisplayPrivateDriverFormat
+@ stdcall D3DKMTSetDisplayPrivateDriverFormat(ptr) dxcore.#65
 @ stdcall D3DKMTSetDodIndirectSwapchain(ptr) win32u.NtGdiDdDDISetDodIndirectSwapchain
 @ stdcall D3DKMTSetFSEBlock(ptr) win32u.NtGdiDdDDISetFSEBlock
 @ stdcall D3DKMTSetGammaRamp(ptr) win32u.NtGdiDdDDISetGammaRamp
@@ -259,7 +259,7 @@
 @ stdcall D3DKMTSetProcessDeviceRemovalSupport(ptr) win32u.NtGdiDdDDISetProcessDeviceRemovalSupport
 @ stdcall D3DKMTSetProcessSchedulingPriorityBand(ptr) win32u.NtGdiDdDDISetProcessSchedulingPriorityBand
 @ stdcall D3DKMTSetProcessSchedulingPriorityClass(ptr ptr) win32u.NtGdiDdDDISetProcessSchedulingPriorityClass
-@ stdcall D3DKMTSetProperties(ptr) gdi32full.D3DKMTSetProperties
+@ stdcall D3DKMTSetProperties(ptr) win32u.NtDxgkSetProperties
 @ stdcall D3DKMTSetQueuedLimit(ptr) win32u.NtGdiDdDDISetQueuedLimit
 @ stdcall D3DKMTSetStablePowerState(ptr) win32u.NtGdiDdDDISetStablePowerState
 @ stdcall D3DKMTSetStereoEnabled(ptr) win32u.NtGdiDdDDISetStereoEnabled
@@ -285,15 +285,15 @@
 @ stdcall D3DKMTUnlock(ptr) win32u.NtGdiDdDDIUnlock
 @ stdcall D3DKMTUnlock2(ptr) win32u.NtGdiDdDDIUnlock2
 @ stdcall D3DKMTUnOrderedPresentSwapChain(ptr) win32u.NtGdiDdDDIUnOrderedPresentSwapChain
-@ stdcall D3DKMTUnpinDirectFlipResources(ptr) gdi32full.D3DKMTUnpinDirectFlipResources
-@ stdcall D3DKMTUnpinResources(ptr) gdi32full.D3DKMTUnpinResources
-@ stdcall D3DKMTUnregisterTrimNotification(ptr) gdi32full.D3DKMTUnregisterTrimNotification
+@ stdcall D3DKMTUnpinDirectFlipResources(ptr) dxcore.#136
+@ stdcall D3DKMTUnpinResources(ptr) win32u.NtDxgkUnpinResources
+@ stdcall D3DKMTUnregisterTrimNotification(ptr) dxcore.#134
 @ stdcall D3DKMTUpdateAllocationProperty(ptr) win32u.NtGdiDdDDIUpdateAllocationProperty
 @ stdcall D3DKMTUpdateGpuVirtualAddress(ptr) win32u.NtGdiDdDDIUpdateGpuVirtualAddress
 @ stdcall D3DKMTUpdateOverlay(ptr) win32u.NtGdiDdDDIUpdateOverlay
-@ stdcall D3DKMTVailConnect() gdi32full.D3DKMTVailConnect
-@ stdcall D3DKMTVailDisconnect() gdi32full.D3DKMTVailDisconnect
-@ stdcall D3DKMTVailPromoteCompositionSurface(ptr ptr) gdi32full.D3DKMTVailPromoteCompositionSurface
+@ stdcall D3DKMTVailConnect() win32u.NtDxgkVailConnect
+@ stdcall D3DKMTVailDisconnect() win32u.NtDxgkVailDisconnect
+@ stdcall D3DKMTVailPromoteCompositionSurface(ptr ptr) win32u.NtDxgkVailPromoteCompositionSurface
 @ stdcall D3DKMTWaitForIdle(ptr) win32u.NtGdiDdDDIWaitForIdle
 @ stdcall D3DKMTWaitForSynchronizationObject(ptr) gdi32full.D3DKMTWaitForSynchronizationObject
 @ stdcall D3DKMTWaitForSynchronizationObject2(ptr) win32u.NtGdiDdDDIWaitForSynchronizationObject
@@ -629,43 +629,37 @@
 @ stdcall UpdateICMRegKeyA(ptr ptr ptr ptr) gdi32full.UpdateICMRegKeyA
 @ stdcall UpdateICMRegKeyW(ptr ptr ptr ptr) gdi32full.UpdateICMRegKeyW
 @ stdcall WidenPath(ptr) gdi32full.WidenPath
-1000 stub @
-1001 stub @
-1002 stub @
-1003 stub @
+1000 stdcall -noname DwmHLSurfSetSignalOnDirty(ptr ptr ptr ptr ptr) gdi32full.DwmHLSurfSetSignalOnDirty
+1001 stdcall -noname DwmHLsurfSetPresentFlags(ptr ptr) gdi32full.DwmHLsurfSetPresentFlags
+1002 stdcall -noname DwmHLsurfSetUpdatedId(ptr ptr) gdi32full.DwmHLsurfSetUpdatedId
+1003 stdcall -noname DwmGetSurfaceData(ptr ptr) gdi32full.DwmGetSurfaceData
 1004 stdcall -noname DrvQueryAdapterPopulationUniqueness() gdi32full.DrvQueryAdapterPopulationUniqueness
-1005 stub @
-1006 stub @
-1007 stub @
-1008 stub @
-1009 stub @
-1010 stub @
-1013 stub @
-1014 stub DwmCreatedBitmapRemotingOutput
-1015 stub @
-1016 stub @
-@ stub AddFontResourceTracking
+1005 stdcall -noname DwmQueryCompositionId() gdi32full.DwmQueryCompositionId
+1006 stdcall -noname DwmGetRedirectionStyle(ptr ptr) gdi32full.DwmGetRedirectionStyle
+1007 stdcall -noname DwmHLSurfGetDirtyRgn(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) gdi32full.DwmHLSurfGetDirtyRgn
+1008 stdcall -noname DwmGetDirtyRgn(ptr ptr ptr ptr ptr) gdi32full.DwmGetDirtyRgn
+1009 stdcall -noname DwmHLSurfOpenCompositorRef(ptr) gdi32full.DwmHLSurfOpenCompositorRef
+1010 stdcall -noname DwmHLSurfCloseCompositorRef(ptr) gdi32full.DwmHLSurfCloseCompositorRef
+1011 stdcall pldcGet(ptr) gdi32full.pldcGet
+1013 stdcall -noname DwmGenerateMoveData(ptr) gdi32full.DwmGenerateMoveData
+1014 stdcall DwmCreatedBitmapRemotingOutput() gdi32full.DwmCreatedBitmapRemotingOutput
+1015 stdcall -noname DrvQueryPrivateDisplayChangeUniqueness() gdi32full.DrvQueryPrivateDisplayChangeUniqueness
+1016 stdcall -noname DrvQueryMonitorUniqueness() gdi32full.DrvQueryMonitorUniqueness
 @ stub ByeByeGDI
 @ stub DeviceCapabilitiesEx
 @ stdcall FontIsLinked(long) gdi32full.FontIsLinked
 @ stub FreeImageColorMatcher
 @ stub GdiAssociateObject
-@ stub GdiCleanCacheDC
-@ stub GdiConvertAndCheckDC
 @ stdcall GdiConvertBitmap(ptr) gdi32full.GdiConvertBitmap
 @ stdcall GdiConvertBrush(ptr) gdi32full.GdiConvertBrush
 @ stdcall GdiConvertDC(ptr) gdi32full.GdiConvertDC
-@ stub GdiConvertEnhMetaFile
 @ stdcall GdiConvertFont(ptr) gdi32full.GdiConvertFont
-@ stub GdiConvertMetaFilePict
 @ stdcall GdiConvertPalette(ptr) gdi32full.GdiConvertPalette
 @ stdcall GdiConvertRegion(ptr) gdi32full.GdiConvertRegion
 @ stdcall GdiConvertToDevmodeW(ptr) gdi32full.GdiConvertToDevmodeW
 @ stub GdiCreateLocalBitmap
 @ stub GdiCreateLocalBrush
-@ stub GdiCreateLocalEnhMetaFile
 @ stub GdiCreateLocalFont
-@ stub GdiCreateLocalMetaFilePict
 @ stub GdiCreateLocalPalette
 @ stub GdiCreateLocalRegion
 @ stub GdiDciBeginAccess
@@ -690,7 +684,6 @@
 @ stub GdiGetLocalBitmap
 @ stdcall GdiGetLocalBrush(ptr) gdi32full.GdiGetLocalBrush
 @ stdcall GdiGetLocalDC(ptr) gdi32full.GdiGetLocalDC
-@ stub GdiGetLocalFont
 @ stdcall GdiGetSpoolMessage(ptr long ptr long) gdi32full.GdiGetSpoolMessage
 @ stdcall GdiInitSpool() gdi32full.GdiInitSpool
 @ stdcall GdiInitializeLanguagePack(long) gdi32full.GdiInitializeLanguagePack
@@ -701,7 +694,6 @@
 @ stdcall GdiReleaseLocalDC(ptr) gdi32full.GdiReleaseLocalDC
 @ stdcall GdiSetAttrs(ptr) gdi32full.GdiSetAttrs
 @ stdcall GdiSetPixelFormat(long long ptr) gdi32full.GdiSetPixelFormat
-@ stub GdiSetServerAttr
 @ stdcall GdiSwapBuffers(long) gdi32full.GdiSwapBuffers
 @ stub GdiWinWatchClose
 @ stub GdiWinWatchDidStatusChange
@@ -709,7 +701,6 @@
 @ stub GdiWinWatchOpen
 @ stdcall GetCharWidthInfo(ptr ptr) gdi32full.GetCharWidthInfo
 @ stub GetCharWidthWOW
-@ stub GetETM
 @ stdcall GetFontFileData(long long int64 ptr long) gdi32full.GetFontFileData
 @ stdcall GetFontFileInfo(long long ptr long ptr) gdi32full.GetFontFileInfo
 @ stdcall GetFontRealizationInfo(long ptr) gdi32full.GetFontRealizationInfo
@@ -720,7 +711,6 @@
 @ stub LoadImageColorMatcherW
 @ stdcall MirrorRgn(long long) gdi32full.MirrorRgn
 @ stdcall NamedEscape(long wstr long long ptr long ptr) gdi32full.NamedEscape
-@ stub RemoveFontResourceTracking
 @ stdcall ScriptApplyDigitSubstitution(ptr ptr ptr) gdi32full.ScriptApplyDigitSubstitution
 @ stdcall ScriptApplyLogicalWidth(ptr long long ptr ptr ptr ptr ptr ptr) gdi32full.ScriptApplyLogicalWidth
 @ stdcall ScriptBreak(ptr long ptr ptr) gdi32full.ScriptBreak
@@ -761,8 +751,294 @@
 @ stdcall ScriptXtoCP(long long long ptr ptr ptr ptr ptr ptr) gdi32full.ScriptXtoCP
 @ stdcall SetObjectOwner(long long) gdi32full.SetObjectOwner
 @ stdcall SetVirtualResolution(long long long long long) gdi32full.SetVirtualResolution
-@ stub UnloadNetworkFonts
 @ stdcall UpdateICMRegKey(long str str long) gdi32full.UpdateICMRegKey
 @ extern pfnRealizePalette gdi32full.pfnRealizePalette
 @ extern pfnSelectPalette gdi32full.pfnSelectPalette
 @ stub pstackConnect
+@ stdcall AddFontResourceTracking(ptr ptr) gdi32full.AddFontResourceTracking
+@ stdcall AnyLinkedFonts() win32u.NtGdiAnyLinkedFonts
+@ stdcall BRUSHOBJ_hGetColorTransform(ptr) win32u.NtGdiBRUSHOBJ_hGetColorTransform
+@ stdcall BRUSHOBJ_pvAllocRbrush(ptr ptr) win32u.NtGdiBRUSHOBJ_pvAllocRbrush
+@ stdcall BRUSHOBJ_pvGetRbrush(ptr) win32u.NtGdiBRUSHOBJ_pvGetRbrush
+@ stdcall BRUSHOBJ_ulGetBrushColor(ptr) win32u.NtGdiBRUSHOBJ_ulGetBrushColor
+@ stdcall BeginGdiRendering(ptr ptr ptr) win32u.NtGdiBeginGdiRendering
+@ stdcall CLIPOBJ_bEnum(ptr ptr ptr) win32u.NtGdiCLIPOBJ_bEnum
+@ stdcall CLIPOBJ_cEnumStart(ptr ptr ptr ptr ptr) win32u.NtGdiCLIPOBJ_cEnumStart
+@ stdcall CLIPOBJ_ppoGetPath(ptr) win32u.NtGdiCLIPOBJ_ppoGetPath
+@ stdcall ConfigureOPMProtectedOutput(ptr ptr ptr ptr) win32u.NtGdiConfigureOPMProtectedOutput
+@ stdcall CreateBitmapFromDxSurface2(ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiCreateBitmapFromDxSurface2
+@ stdcall CreateBitmapFromDxSurface(ptr ptr ptr ptr ptr) win32u.NtGdiCreateBitmapFromDxSurface
+@ stdcall CreateDPIScaledDIBSection(ptr ptr ptr ptr ptr ptr ptr) gdi32full.CreateDPIScaledDIBSection
+@ stdcall CreateOPMProtectedOutput(ptr ptr) win32u.NtGdiCreateOPMProtectedOutput
+@ stdcall CreateOPMProtectedOutputs(ptr ptr ptr ptr ptr) win32u.NtGdiCreateOPMProtectedOutputs
+@ stdcall CreateScaledCompatibleBitmap(ptr ptr ptr ptr) gdi32full.CreateScaledCompatibleBitmap
+@ stdcall CreateSessionMappedDIBSection(ptr ptr ptr ptr ptr) gdi32full.CreateSessionMappedDIBSection
+@ stdcall D3DKMTCreateTrackedWorkload(ptr) win32u.NtDxgkCreateTrackedWorkload
+@ stdcall D3DKMTDestroyTrackedWorkload(ptr) win32u.NtDxgkDestroyTrackedWorkload
+@ stdcall D3DKMTDispMgrOperation(ptr) win32u.NtDxgkDispMgrOperation
+@ stdcall D3DKMTDisplayPortOperation(ptr) win32u.NtDxgkDisplayPortOperation
+@ stdcall D3DKMTEnumAdapters3(ptr) win32u.NtDxgkEnumAdapters3
+@ stdcall D3DKMTGetAvailableTrackedWorkloadIndex(ptr) win32u.NtDxgkGetAvailableTrackedWorkloadIndex
+@ stdcall D3DKMTGetTrackedWorkloadStatistics(ptr) win32u.NtDxgkGetTrackedWorkloadStatistics
+@ stdcall D3DKMTOutputDuplPresentToHwQueue(ptr) win32u.NtDxgkOutputDuplPresentToHwQueue
+@ stdcall D3DKMTResetTrackedWorkloadStatistics(ptr) win32u.NtDxgkResetTrackedWorkloadStatistics
+@ stdcall D3DKMTSubmitPresentBltToHwQueue(ptr) win32u.NtDxgkSubmitPresentBltToHwQueue
+@ stdcall D3DKMTSubmitPresentToHwQueue(ptr) win32u.NtDxgkSubmitPresentToHwQueue
+@ stdcall D3DKMTUpdateTrackedWorkload(ptr) win32u.NtDxgkUpdateTrackedWorkload
+@ stdcall DDCCIGetCapabilitiesString(ptr ptr ptr) win32u.NtGdiDDCCIGetCapabilitiesString
+@ stdcall DDCCIGetCapabilitiesStringLength(ptr ptr) win32u.NtGdiDDCCIGetCapabilitiesStringLength
+@ stdcall DDCCIGetTimingReport(ptr ptr) win32u.NtGdiDDCCIGetTimingReport
+@ stdcall DDCCIGetVCPFeature(ptr ptr ptr ptr ptr) win32u.NtGdiDDCCIGetVCPFeature
+@ stdcall DDCCISaveCurrentSettings(ptr) win32u.NtGdiDDCCISaveCurrentSettings
+@ stdcall DDCCISetVCPFeature(ptr ptr ptr) win32u.NtGdiDDCCISetVCPFeature
+@ stdcall DdCreateFullscreenSprite(ptr ptr ptr ptr) win32u.NtGdiDdCreateFullscreenSprite
+@ stdcall DdDestroyFullscreenSprite(ptr ptr) win32u.NtGdiDdDestroyFullscreenSprite
+@ stdcall DdEntry0(ptr ptr ptr ptr ptr ptr) gdi32full.DdEntry0
+@ stdcall DdEntry10(ptr ptr) gdi32full.DdEntry10
+@ stdcall DdEntry11(ptr ptr ptr) gdi32full.DdEntry11
+@ stdcall DdEntry12(ptr ptr) gdi32full.DdEntry12
+@ stdcall DdEntry13(ptr ptr) gdi32full.DdEntry13
+@ stdcall DdEntry14(ptr ptr) gdi32full.DdEntry14
+@ stdcall DdEntry15(ptr) gdi32full.DdEntry15
+@ stdcall DdEntry16(ptr ptr ptr ptr ptr ptr ptr ptr) gdi32full.DdEntry16
+@ stdcall DdEntry17(ptr ptr ptr ptr ptr ptr ptr ptr) gdi32full.DdEntry17
+@ stdcall DdEntry18(ptr ptr) gdi32full.DdEntry18
+@ stdcall DdEntry19(ptr ptr ptr ptr ptr ptr) gdi32full.DdEntry19
+@ stdcall DdEntry1(ptr ptr ptr ptr) gdi32full.DdEntry1
+@ stdcall DdEntry20(ptr) gdi32full.DdEntry20
+@ stdcall DdEntry21(ptr) gdi32full.DdEntry21
+@ stdcall DdEntry22(ptr ptr) gdi32full.DdEntry22
+@ stdcall DdEntry23(ptr ptr) gdi32full.DdEntry23
+@ stdcall DdEntry24(ptr) gdi32full.DdEntry24
+@ stdcall DdEntry25(ptr ptr) gdi32full.DdEntry25
+@ stdcall DdEntry26(ptr ptr ptr ptr ptr) gdi32full.DdEntry26
+@ stdcall DdEntry27(ptr ptr) gdi32full.DdEntry27
+@ stdcall DdEntry28(ptr ptr) gdi32full.DdEntry28
+@ stdcall DdEntry29(ptr ptr) gdi32full.DdEntry29
+@ stdcall DdEntry2(ptr) gdi32full.DdEntry2
+@ stdcall DdEntry30(ptr ptr) gdi32full.DdEntry30
+@ stdcall DdEntry31(ptr ptr) gdi32full.DdEntry31
+@ stdcall DdEntry32(ptr ptr ptr) gdi32full.DdEntry32
+@ stdcall DdEntry33(ptr ptr) gdi32full.DdEntry33
+@ stdcall DdEntry34(ptr ptr) gdi32full.DdEntry34
+@ stdcall DdEntry35(ptr ptr) gdi32full.DdEntry35
+@ stdcall DdEntry36(ptr ptr) gdi32full.DdEntry36
+@ stdcall DdEntry37(ptr ptr) gdi32full.DdEntry37
+@ stdcall DdEntry38(ptr ptr) gdi32full.DdEntry38
+@ stdcall DdEntry39(ptr ptr ptr) gdi32full.DdEntry39
+@ stdcall DdEntry3(ptr) gdi32full.DdEntry3
+@ stdcall DdEntry40(ptr ptr) gdi32full.DdEntry40
+@ stdcall DdEntry41(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) gdi32full.DdEntry41
+@ stdcall DdEntry42(ptr ptr) gdi32full.DdEntry42
+@ stdcall DdEntry43(ptr ptr) gdi32full.DdEntry43
+@ stdcall DdEntry44(ptr) gdi32full.DdEntry44
+@ stdcall DdEntry45(ptr ptr) gdi32full.DdEntry45
+@ stdcall DdEntry46(ptr ptr) gdi32full.DdEntry46
+@ stdcall DdEntry47(ptr ptr) gdi32full.DdEntry47
+@ stdcall DdEntry48(ptr ptr) gdi32full.DdEntry48
+@ stdcall DdEntry49(ptr ptr ptr) gdi32full.DdEntry49
+@ stdcall DdEntry4(ptr) gdi32full.DdEntry4
+@ stdcall DdEntry50(ptr ptr ptr) gdi32full.DdEntry50
+@ stdcall DdEntry51(ptr ptr ptr) gdi32full.DdEntry51
+@ stdcall DdEntry52(ptr ptr) gdi32full.DdEntry52
+@ stdcall DdEntry53(ptr ptr) gdi32full.DdEntry53
+@ stdcall DdEntry54(ptr ptr) gdi32full.DdEntry54
+@ stdcall DdEntry55(ptr ptr ptr) gdi32full.DdEntry55
+@ stdcall DdEntry56(ptr ptr) gdi32full.DdEntry56
+@ stdcall DdEntry5(ptr ptr ptr ptr ptr ptr ptr) gdi32full.DdEntry5
+@ stdcall DdEntry6(ptr) gdi32full.DdEntry6
+@ stdcall DdEntry7(ptr ptr ptr) gdi32full.DdEntry7
+@ stdcall DdEntry8(ptr ptr ptr) gdi32full.DdEntry8
+@ stdcall DdEntry9(ptr ptr) gdi32full.DdEntry9
+@ stdcall DdNotifyFullscreenSpriteUpdate(ptr ptr) win32u.NtGdiDdNotifyFullscreenSpriteUpdate
+@ stdcall DdQueryVisRgnUniqueness() win32u.NtGdiDdQueryVisRgnUniqueness
+@ stdcall DestroyOPMProtectedOutput(ptr) win32u.NtGdiDestroyOPMProtectedOutput
+@ stdcall DestroyPhysicalMonitorInternal(ptr) win32u.NtGdiDestroyPhysicalMonitor
+@ stdcall EndGdiRendering(ptr ptr ptr ptr) win32u.NtGdiEndGdiRendering
+@ stdcall EngAlphaBlend(ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngAlphaBlend
+@ stdcall EngBitBlt(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngBitBlt
+@ stdcall EngCheckAbort(ptr) win32u.NtGdiEngCheckAbort
+@ stdcall EngComputeGlyphSet(ptr ptr ptr) win32u.NtGdiEngComputeGlyphSet
+@ stdcall EngCopyBits(ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngCopyBits
+@ stdcall EngCreateClip() win32u.NtGdiEngCreateClip
+@ stdcall EngDeleteClip(ptr) win32u.NtGdiEngDeleteClip
+@ stdcall EngDeletePath(ptr) win32u.NtGdiEngDeletePath
+@ stdcall EngEraseSurface(ptr ptr ptr) win32u.NtGdiEngEraseSurface
+@ stdcall EngFillPath(ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngFillPath
+@ stdcall EngFindResource(ptr ptr ptr ptr) gdi32full.EngFindResource
+@ stdcall EngFreeModule(ptr) gdi32full.EngFreeModule
+@ stdcall EngGetCurrentCodePage(ptr ptr) gdi32full.EngGetCurrentCodePage
+@ stdcall EngGetDriverName(ptr) gdi32full.EngGetDriverName
+@ stdcall EngGetPrinterDataFileName(ptr) gdi32full.EngGetPrinterDataFileName
+@ stdcall EngGradientFill(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngGradientFill
+@ stdcall EngLineTo(ptr ptr ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngLineTo
+@ stdcall EngLoadModule(ptr) gdi32full.EngLoadModule
+@ stdcall EngLockSurface(ptr) win32u.NtGdiEngLockSurface
+@ stdcall EngMarkBandingSurface(ptr) win32u.NtGdiEngMarkBandingSurface
+@ stdcall EngMultiByteToUnicodeN(ptr ptr ptr ptr ptr) ntdll.RtlMultiByteToUnicodeN
+@ stdcall EngMultiByteToWideChar(ptr ptr ptr ptr ptr) gdi32full.EngMultiByteToWideChar
+@ stdcall EngPaint(ptr ptr ptr ptr ptr) win32u.NtGdiEngPaint
+@ stdcall EngPlgBlt(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngPlgBlt
+@ stdcall EngQueryEMFInfo(ptr ptr) gdi32full.EngQueryEMFInfo
+@ stdcall EngQueryLocalTime(ptr) gdi32full.EngQueryLocalTime
+@ stdcall EngStretchBlt(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngStretchBlt
+@ stdcall EngStretchBltROP(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngStretchBltROP
+@ stdcall EngStrokeAndFillPath(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngStrokeAndFillPath
+@ stdcall EngStrokePath(ptr ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngStrokePath
+@ stdcall EngTextOut(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngTextOut
+@ stdcall EngTransparentBlt(ptr ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiEngTransparentBlt
+@ stdcall EngUnicodeToMultiByteN(ptr ptr ptr ptr ptr) ntdll.RtlUnicodeToMultiByteN
+@ stdcall EngUnlockSurface(ptr) win32u.NtGdiEngUnlockSurface
+@ stdcall EngWideCharToMultiByte(ptr ptr ptr ptr ptr) gdi32full.EngWideCharToMultiByte
+@ stdcall FONTOBJ_cGetAllGlyphHandles(ptr ptr) win32u.NtGdiFONTOBJ_cGetAllGlyphHandles
+@ stdcall FONTOBJ_cGetGlyphs(ptr ptr ptr ptr ptr) win32u.NtGdiFONTOBJ_cGetGlyphs
+@ stdcall FONTOBJ_pQueryGlyphAttrs(ptr ptr) win32u.NtGdiFONTOBJ_pQueryGlyphAttrs
+@ stdcall FONTOBJ_pfdg(ptr) win32u.NtGdiFONTOBJ_pfdg
+@ stdcall FONTOBJ_pifi(ptr) win32u.NtGdiFONTOBJ_pifi
+@ stdcall FONTOBJ_pvTrueTypeFontFile(ptr ptr) win32u.NtGdiFONTOBJ_pvTrueTypeFontFile
+@ stdcall FONTOBJ_pxoGetXform(ptr) win32u.NtGdiFONTOBJ_pxoGetXform
+@ stdcall FONTOBJ_vGetInfo(ptr ptr ptr) win32u.NtGdiFONTOBJ_vGetInfo
+@ stdcall GdiAddFontResourceW(ptr ptr ptr) gdi32full.GdiAddFontResourceW
+@ stdcall GdiAddGlsBounds(ptr ptr) gdi32full.GdiAddGlsBounds
+@ stdcall GdiAddGlsRecord(ptr ptr ptr ptr) gdi32full.GdiAddGlsRecord
+@ stdcall GdiAddInitialFonts() win32u.NtGdiAddInitialFonts
+@ extern GdiBatchLimit
+@ stdcall GdiCleanCacheDC(ptr) gdi32full.GdiCleanCacheDC
+@ stdcall GdiConsoleTextOut(ptr ptr ptr ptr) gdi32full.GdiConsoleTextOut
+@ stdcall GdiConvertAndCheckDC(ptr) gdi32full.GdiConvertAndCheckDC
+@ stdcall GdiConvertBitmapV5(ptr ptr ptr ptr) gdi32full.GdiConvertBitmapV5
+@ stdcall GdiConvertEnhMetaFile(ptr) gdi32full.GdiConvertEnhMetaFile
+@ stdcall GdiConvertMetaFilePict(ptr) gdi32full.GdiConvertMetaFilePict
+@ stdcall GdiCreateLocalEnhMetaFile(ptr) gdi32full.GdiCreateLocalEnhMetaFile
+@ stdcall GdiCreateLocalMetaFilePict(ptr) gdi32full.GdiCreateLocalMetaFilePict
+@ stdcall GdiCurrentProcessSplWow64() gdi32full.GdiCurrentProcessSplWow64
+@ stdcall GdiDisableUMPDSandboxing() win32u.NtGdiDisableUMPDSandboxing
+@ stdcall GdiEntry10(ptr ptr) gdi32full.GdiEntry10
+@ stdcall GdiEntry11(ptr ptr) gdi32full.GdiEntry11
+@ stdcall GdiEntry12(ptr ptr) gdi32full.GdiEntry12
+@ stdcall GdiEntry14(ptr ptr ptr) gdi32full.GdiEntry14
+@ stdcall GdiEntry15(ptr ptr ptr) gdi32full.GdiEntry15
+@ stdcall GdiEntry16(ptr ptr ptr) gdi32full.GdiEntry16
+@ stdcall GdiEntry1(ptr ptr) gdi32full.GdiEntry1
+@ stdcall GdiEntry2(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) gdi32full.GdiEntry2
+@ stdcall GdiEntry3(ptr) gdi32full.GdiEntry3
+@ stdcall GdiEntry4(ptr ptr) gdi32full.GdiEntry4
+@ stdcall GdiEntry5(ptr) gdi32full.GdiEntry5
+@ stdcall GdiEntry6(ptr ptr) gdi32full.GdiEntry6
+@ stdcall GdiEntry7(ptr ptr) gdi32full.GdiEntry7
+@ stdcall GdiEntry8(ptr) gdi32full.GdiEntry8
+@ stdcall GdiEntry9(ptr ptr ptr ptr ptr ptr) gdi32full.GdiEntry9
+@ stdcall GdiFixUpHandle(ptr) gdi32full.GdiFixUpHandle
+@ stdcall GdiFullscreenControl(ptr ptr ptr ptr ptr) win32u.NtGdiFullscreenControl
+@ stdcall GdiGetBitmapBitsSize(ptr) gdi32full.GdiGetBitmapBitsSize
+@ stdcall GdiGetEntry(ptr ptr) win32u.NtGdiGetEntry
+@ stdcall GdiGetLocalFont(ptr) gdi32full.GdiGetLocalFont
+@ stdcall GdiGetVariationStoreDelta(ptr ptr ptr ptr ptr ptr) gdi32full.GdiGetVariationStoreDelta
+@ stdcall GdiHandleBeingTracked(ptr) gdi32full.GdiHandleBeingTracked
+@ stdcall GdiIsScreenDC(ptr) gdi32full.GdiIsScreenDC
+@ stdcall GdiIsUMPDSandboxingEnabled() gdi32full.GdiIsUMPDSandboxingEnabled
+@ stdcall GdiLoadType1Fonts() gdi32full.GdiLoadType1Fonts
+@ stdcall GdiPrinterThunk(ptr ptr ptr ptr) gdi32full.GdiPrinterThunk
+@ stdcall GdiProcessSetup() gdi32full.GdiProcessSetup
+@ stdcall GdiQueryFonts(ptr ptr ptr) win32u.NtGdiQueryFonts
+@ stdcall GdiQueryTable() gdi32full.GdiQueryTable
+@ stdcall GdiReleaseDC(ptr) gdi32full.GdiReleaseDC
+@ stdcall GdiSetLastError(ptr) gdi32full.GdiSetLastError
+@ stdcall GdiSetServerAttr(ptr ptr) gdi32full.GdiSetServerAttr
+@ stdcall GdiSupportsFontChangeEvent() gdi32full.GdiSupportsFontChangeEvent
+@ stdcall GdiTrackHCreate(ptr) gdi32full.GdiTrackHCreate
+@ stdcall GdiTrackHDelete(ptr) gdi32full.GdiTrackHDelete
+@ stdcall GdiValidateHandle(ptr) gdi32full.GdiValidateHandle
+@ stdcall GdiWaitForTextReady() win32u.NtGdiWaitForTextReady
+@ stdcall GdipIsAssertEnabled(ptr) gdi32full.GdipIsAssertEnabled
+@ stdcall GditGetCallerTLStorage() gdi32full.GditGetCallerTLStorage
+@ stdcall GditPopCallerInfo() gdi32full.GditPopCallerInfo
+@ stdcall GditPushCallerInfo(ptr) gdi32full.GditPushCallerInfo
+@ stdcall GetBitmapDpiScaleValue(ptr) win32u.NtGdiGetBitmapDpiScaleValue
+@ stdcall GetCOPPCompatibleOPMInformation(ptr ptr ptr) win32u.NtGdiGetCOPPCompatibleOPMInformation
+@ stdcall GetCertificate(ptr ptr ptr ptr) win32u.NtGdiGetCertificate
+@ stdcall GetCertificateByHandle(ptr ptr ptr ptr) win32u.NtGdiGetCertificateByHandle
+@ stdcall GetCertificateSize(ptr ptr ptr) win32u.NtGdiGetCertificateSize
+@ stdcall GetCertificateSizeByHandle(ptr ptr ptr) win32u.NtGdiGetCertificateSizeByHandle
+@ stdcall GetCharABCWidthsFloatI(ptr ptr ptr ptr ptr) gdi32full.GetCharABCWidthsFloatI
+@ stdcall GetCurrentDpiInfo(ptr ptr) gdi32full.GetCurrentDpiInfo
+@ stdcall GetDCDpiScaleValue(ptr) win32u.NtGdiGetDCDpiScaleValue
+@ stdcall GetETM(ptr ptr) win32u.NtGdiGetETM
+@ stdcall GetEUDCTimeStamp() gdi32full.GetEUDCTimeStamp
+@ stdcall GetEUDCTimeStampExW(ptr) gdi32full.GetEUDCTimeStampExW
+@ stdcall GetHFONT(ptr) gdi32full.GetHFONT
+@ stdcall GetNumberOfPhysicalMonitors(ptr ptr) win32u.NtGdiGetNumberOfPhysicalMonitors
+@ stdcall GetOPMInformation(ptr ptr ptr) win32u.NtGdiGetOPMInformation
+@ stdcall GetOPMRandomNumber(ptr ptr) win32u.NtGdiGetOPMRandomNumber
+@ stdcall GetPhysicalMonitorDescription(ptr ptr ptr) win32u.NtGdiGetPhysicalMonitorDescription
+@ stdcall GetPhysicalMonitorFromTargetInternal(ptr ptr ptr ptr) win32u.NtGdiGetPhysicalMonitorFromTarget
+@ stdcall GetPhysicalMonitors(ptr ptr ptr ptr) win32u.NtGdiGetPhysicalMonitors
+@ stdcall GetProcessSessionFonts(ptr ptr ptr ptr ptr) win32u.NtGdiGetProcessSessionFonts
+@ stdcall GetStringBitmapA(ptr ptr ptr ptr ptr) gdi32full.GetStringBitmapA
+@ stdcall GetStringBitmapW(ptr ptr ptr ptr ptr) win32u.NtGdiGetStringBitmapW
+@ stdcall GetSuggestedOPMProtectedOutputArraySize(ptr ptr) win32u.NtGdiGetSuggestedOPMProtectedOutputArraySize
+@ stdcall HT_Get8BPPFormatPalette(ptr ptr ptr ptr) win32u.NtGdiHT_Get8BPPFormatPalette
+@ stdcall HT_Get8BPPMaskPalette(ptr ptr ptr ptr ptr ptr) win32u.NtGdiHT_Get8BPPMaskPalette
+@ stdcall InternalDeleteDC(ptr) gdi32full.InternalDeleteDC
+@ stdcall InternalDeleteObject(ptr) gdi32full.InternalDeleteObject
+@ stdcall IsValidEnhMetaRecord(ptr ptr) gdi32full.IsValidEnhMetaRecord
+@ stdcall IsValidEnhMetaRecordOffExt(ptr ptr ptr ptr) gdi32full.IsValidEnhMetaRecordOffExt
+@ stdcall LpkDrawTextEx(long long long long long long long long long long) lpk.LpkDrawTextEx
+@ stdcall LpkExtTextOut(long long long long ptr wstr long ptr long) lpk.LpkExtTextOut
+@ stdcall LpkGetCharacterPlacement(long wstr long long ptr long long) lpk.LpkGetCharacterPlacement
+@ stdcall LpkGetEditControl() gdi32full.LpkGetEditControl
+@ stdcall LpkGetTextExtentExPoint(long wstr long long ptr ptr ptr long long) lpk.LpkGetTextExtentExPoint
+@ stdcall LpkInitialize(long) lpk.LpkInitialize
+@ stdcall LpkPSMTextOut(long long long wstr long long) lpk.LpkPSMTextOut
+@ stdcall LpkPresent() gdi32full.LpkPresent
+@ stdcall LpkTabbedTextOut(long long long long long long long long long long long long) lpk.LpkTabbedTextOut
+@ stdcall LpkUseGDIWidthCache(long long long long long) lpk.LpkUseGDIWidthCache
+@ extern LpkpEditControlSize
+@ stdcall LpkpInitializeEditControl(ptr ptr) gdi32full.LpkpInitializeEditControl
+@ stdcall PATHOBJ_bEnum(ptr ptr) win32u.NtGdiPATHOBJ_bEnum
+@ stdcall PATHOBJ_bEnumClipLines(ptr ptr ptr) win32u.NtGdiPATHOBJ_bEnumClipLines
+@ stdcall PATHOBJ_vEnumStart(ptr) win32u.NtGdiPATHOBJ_vEnumStart
+@ stdcall PATHOBJ_vEnumStartClipLines(ptr ptr ptr ptr) win32u.NtGdiPATHOBJ_vEnumStartClipLines
+@ stdcall PATHOBJ_vGetBounds(ptr ptr) win32u.NtGdiPATHOBJ_vGetBounds
+@ stdcall PolyPatBlt(ptr ptr ptr ptr ptr) win32u.NtGdiPolyPatBlt
+@ stdcall QueryFontAssocStatus() gdi32full.QueryFontAssocStatus
+@ stdcall RemoveFontResourceTracking(ptr ptr) gdi32full.RemoveFontResourceTracking
+@ stdcall STROBJ_bEnum(ptr ptr ptr) win32u.NtGdiSTROBJ_bEnum
+@ stdcall STROBJ_bEnumPositionsOnly(ptr ptr ptr) win32u.NtGdiSTROBJ_bEnumPositionsOnly
+@ stdcall STROBJ_bGetAdvanceWidths(ptr ptr ptr ptr) win32u.NtGdiSTROBJ_bGetAdvanceWidths
+@ stdcall STROBJ_dwGetCodePage(ptr) win32u.NtGdiSTROBJ_dwGetCodePage
+@ stdcall STROBJ_vEnumStart(ptr) win32u.NtGdiSTROBJ_vEnumStart
+@ stdcall ScaleRgn(ptr ptr) win32u.NtGdiScaleRgn
+@ stdcall ScaleValues(ptr ptr ptr) win32u.NtGdiScaleValues
+@ stdcall ScriptPositionSingleGlyph(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) gdi32full.ScriptPositionSingleGlyph
+@ stdcall ScriptSubstituteSingleGlyph(ptr ptr ptr ptr ptr ptr ptr ptr ptr) gdi32full.ScriptSubstituteSingleGlyph
+@ stdcall SetLayoutWidth(ptr ptr ptr) gdi32full.SetLayoutWidth
+@ stdcall SetOPMSigningKeyAndSequenceNumbers(ptr ptr) win32u.NtGdiSetOPMSigningKeyAndSequenceNumbers
+@ stdcall UnloadNetworkFonts(ptr) gdi32full.UnloadNetworkFonts
+@ stdcall UspAllocCache(ptr ptr) gdi32full.UspAllocCache
+@ stdcall UspAllocTemp(ptr ptr) gdi32full.UspAllocTemp
+@ stdcall UspFreeMem(ptr) gdi32full.UspFreeMem
+@ stdcall XFORMOBJ_bApplyXform(ptr ptr ptr ptr ptr) win32u.NtGdiXFORMOBJ_bApplyXform
+@ stdcall XFORMOBJ_iGetXform(ptr ptr) win32u.NtGdiXFORMOBJ_iGetXform
+@ stdcall XLATEOBJ_cGetPalette(ptr ptr ptr ptr) win32u.NtGdiXLATEOBJ_cGetPalette
+@ stdcall XLATEOBJ_hGetColorTransform(ptr) win32u.NtGdiXLATEOBJ_hGetColorTransform
+@ stdcall XLATEOBJ_iXlate(ptr ptr) win32u.NtGdiXLATEOBJ_iXlate
+@ stdcall XLATEOBJ_piVector(ptr) gdi32full.XLATEOBJ_piVector
+@ stdcall bCreateDCW(ptr ptr ptr ptr ptr ptr) gdi32full.bCreateDCW
+@ stdcall bDeleteLDC(ptr) gdi32full.bDeleteLDC
+@ stdcall bInitSystemAndFontsDirectoriesW(ptr ptr) gdi32full.bInitSystemAndFontsDirectoriesW
+@ stdcall bMakePathNameW(ptr ptr ptr ptr) gdi32full.bMakePathNameW
+@ stdcall cGetTTFFromFOT(ptr ptr ptr ptr ptr ptr ptr) gdi32full.cGetTTFFromFOT
+@ extern fpClosePrinter
+@ stdcall ftsWordBreak(long long long long long) lpk.ftsWordBreak
+@ extern gCookie
+@ extern gMaxGdiHandleCount
+@ extern gW32PID
+@ extern g_systemCallFilterId
+@ stdcall CreateDCExW(ptr ptr ptr ptr ptr) gdi32full.CreateDCExW
+@ extern ghICM
+@ stdcall hGetPEBHandle(ptr ptr) gdi32full.hGetPEBHandle
+@ extern pGdiDevCaps
+@ extern pGdiSharedHandleTable
+@ extern pGdiSharedMemory
+@ stdcall vSetPldc(ptr ptr) gdi32full.vSetPldc

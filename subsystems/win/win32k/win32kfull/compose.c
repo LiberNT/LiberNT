@@ -23,6 +23,7 @@ W32kInitializeComposeSession(
     InitializeListHead(&State->ScreenReads);
     ExInitializePushLock(&State->DamageLock);
     State->NextGeneration = 1;
+    State->CaptureStamp = 1;
 }
 
 W32K_DEFINE_SESSION_PART(W32kComposeSession, W32K_COMPOSE_SESSION, W32kInitializeComposeSession);
@@ -73,6 +74,16 @@ W32kIsCompositorCaller(VOID)
 {
     ASSERT(W32kIsUserLocked());
     return W32kComposeState()->Compositor != NULL && W32kComposeState()->Compositor == PsGetCurrentProcess();
+}
+
+/* The windows of the compositor carry its output: they show nothing of their own and take no input */
+BOOLEAN
+W32kIsCompositorOwned(
+    _In_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLocked());
+    return W32kComposeState()->Compositor != NULL && Window->Thread != NULL &&
+           Window->Thread->Process->Process == W32kComposeState()->Compositor;
 }
 
 BOOLEAN
@@ -362,14 +373,6 @@ W32kDwmAttachRequest(
 }
 
 static
-ULONG
-W32kBgrxColorKey(
-    _In_ COLORREF Key)
-{
-    return ((ULONG)GetRValue(Key) << 16) | ((ULONG)GetGValue(Key) << 8) | (ULONG)GetBValue(Key);
-}
-
-static
 BOOLEAN
 W32kIsFrameWindow(
     _In_ PW32K_COMPOSE_SESSION State,
@@ -383,8 +386,14 @@ W32kIsFrameWindow(
         return FALSE;
     if (Window->Thread != NULL && Window->Thread->Process->Process == State->Compositor)
         return FALSE;
+    /* A layered window has no picture until its attributes are set or UpdateLayeredWindow draws it */
+    if ((Window->ExStyle & WS_EX_LAYERED) && !Window->LayeredKeepsPicture &&
+        !(Window->Flags & (W32K_WINDOW_LAYERED_INFO | W32K_WINDOW_LAYERED_DRAWN)))
+        return FALSE;
     return Window->WindowRect.right > Window->WindowRect.left && Window->WindowRect.bottom > Window->WindowRect.top;
 }
+
+#define W32K_CLOAKED_OFFSET (-0x10000)
 
 static
 VOID
@@ -402,6 +411,12 @@ W32kFillFrameWindow(
     Out->y = Window->WindowRect.top;
     Out->cx = Window->WindowRect.right - Window->WindowRect.left;
     Out->cy = Window->WindowRect.bottom - Window->WindowRect.top;
+    /* The compositor still takes the frames of a cloaked window, but shows it nowhere */
+    if (Window->Flags & W32K_WINDOW_CLOAKED)
+    {
+        Out->x += W32K_CLOAKED_OFFSET;
+        Out->y += W32K_CLOAKED_OFFSET;
+    }
     Out->SurfaceId = Redirection->SurfaceId;
     Out->Generation = Redirection->Generation;
     Out->Stride = Redirection->Stride;
@@ -419,6 +434,8 @@ W32kFillFrameWindow(
             Out->ColorKey = W32kBgrxColorKey(Window->LayeredKey);
             Out->LayerFlags |= DWM_LWA_COLORKEY;
         }
+        if (Window->LayeredPixelAlpha)
+            Out->LayerFlags |= DWM_WINDOW_PREMULTIPLIED_ALPHA;
     }
     Out->BaseUpdateId = Redirection->UpdateId;
     Out->BasePreviousUpdateId = Redirection->PreviousUpdateId;
@@ -437,13 +454,84 @@ W32kFillFrameWindow(
 }
 
 static
+VOID
+W32kScreenRectl(
+    _In_ const RECT *Rect,
+    _Out_ PRECTL Out)
+{
+    Out->left = Rect->left;
+    Out->top = Rect->top;
+    Out->right = Rect->right;
+    Out->bottom = Rect->bottom;
+}
+
+static
 BOOLEAN
 W32kHasFrameContent(
     _In_ PW32K_REDIRECTION Redirection)
 {
-    if (Redirection->Generation != 0)
-        return Redirection->UpdateId != 0 || W32kHasDxContent(Redirection);
-    return (Redirection->Window->ExStyle & WS_EX_NOREDIRECTIONBITMAP) || W32kHasDxContent(Redirection);
+    if (Redirection->Generation != 0 ? Redirection->UpdateId != 0 :
+        (Redirection->Window->ExStyle & WS_EX_NOREDIRECTIONBITMAP) != 0)
+    {
+        return TRUE;
+    }
+    return W32kHasDxContent(Redirection) || W32kNextChildFrame(Redirection->Window, NULL) != NULL ||
+           W32kDCompositionQueryWindowTargets(W32kWindowHandle(Redirection->Window)) != 0;
+}
+
+/* Puts an entry in the next slot of the frame; returns whether the previous frame had another one there */
+static
+BOOLEAN
+W32kTakeFrameSlot(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _Inout_ PW32K_REDIRECTION Redirection,
+    _In_ ULONG Slot)
+{
+    BOOLEAN Reordered;
+
+    ASSERT(Slot < DWM_MAX_WINDOWS);
+    Reordered = Slot >= State->FrameCount || State->FrameSurfaces[Slot] != Redirection->SurfaceId ||
+                State->FrameGenerations[Slot] != Redirection->Generation;
+    State->FrameSurfaces[Slot] = Redirection->SurfaceId;
+    State->FrameGenerations[Slot] = Redirection->Generation;
+    Redirection->FrameSequence = State->FrameSequence;
+    return Reordered;
+}
+
+/* Adds what changed of the frame of a child window to the damage; returns whether anything did */
+static
+BOOLEAN
+W32kDamageChildFrame(
+    _Inout_ PW32K_REDIRECTION Redirection,
+    _In_ const DWM_WIN *Out,
+    _In_ BOOLEAN Changed,
+    _Inout_ PRECTL Damage)
+{
+    RECTL Rect;
+    RECT Shown;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Shown.left = Out->x + Out->DxClip.left;
+    Shown.top = Out->y + Out->DxClip.top;
+    Shown.right = Out->x + Out->DxClip.right;
+    Shown.bottom = Out->y + Out->DxClip.bottom;
+    if (Redirection->Shown && !Redirection->WholeDamaged && !Changed &&
+        RtlEqualMemory(&Redirection->ShownRect, &Shown, sizeof(Shown)))
+    {
+        return FALSE;
+    }
+    if (Redirection->Shown)
+    {
+        W32kScreenRectl(&Redirection->ShownRect, &Rect);
+        W32kUnionRectl(Damage, &Rect);
+    }
+    W32kScreenRectl(&Shown, &Rect);
+    W32kUnionRectl(Damage, &Rect);
+    Redirection->WholeDamaged = FALSE;
+    Redirection->Shown = TRUE;
+    Redirection->ShownRect = Shown;
+    return TRUE;
 }
 
 static
@@ -505,6 +593,23 @@ W32kCompositionDesktopChanged(VOID)
 
     W32kLockDamage(State);
     W32kAddDamageLocked(State, NULL, TRUE);
+    W32kUnlockDamage(State);
+}
+
+/* The next frame reads the place, the order and the visibility of the windows itself, but has to be asked for */
+VOID
+W32kCompositionPlacementChanged(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Redirection == NULL)
+        return;
+    ASSERT(Window->Redirection->Window == Window);
+    W32kLockDamage(State);
+    W32kAddDamageLocked(State, NULL, FALSE);
     W32kUnlockDamage(State);
 }
 
@@ -584,18 +689,6 @@ W32kTakeRedirectionDirty(
 }
 
 static
-VOID
-W32kScreenRectl(
-    _In_ const RECT *Rect,
-    _Out_ PRECTL Out)
-{
-    Out->left = Rect->left;
-    Out->top = Rect->top;
-    Out->right = Rect->right;
-    Out->bottom = Rect->bottom;
-}
-
-static
 NTSTATUS
 W32kBuildFrame(
     _Inout_ PW32K_COMPOSE_SESSION State,
@@ -604,17 +697,21 @@ W32kBuildFrame(
     _Out_writes_(DWM_MAX_BLUR_RECTS) PRECTL BlurRects,
     _Out_writes_(DWM_MAX_SHAPE_RECTS) PRECTL ShapeRects)
 {
-    PW32K_WINDOW Stack[DWM_MAX_WINDOWS];
+    PW32K_WINDOW Stack[DWM_MAX_TOP_LEVEL_WINDOWS];
     PW32K_PRESENT_GATE PulledGate;
     PW32K_REDIRECTION Redirection;
     PW32K_WINDOW DesktopWindow;
+    PW32K_REDIRECTION Child;
     PW32K_DESKTOP Desktop;
     PW32K_WINDOW Window;
     PLIST_ENTRY Entry;
     PLIST_ENTRY Next;
     PW32K_PDEV Pdev;
+    PDWM_WIN Top;
     BOOLEAN Reordered;
+    BOOLEAN Shown;
     BOOLEAN Damaged;
+    BOOLEAN Excluded = FALSE;
     BOOLEAN Full;
     RECTL Damage;
     RECTL Rect;
@@ -690,11 +787,7 @@ W32kBuildFrame(
     {
         Next = Entry->Flink;
         Redirection = CONTAINING_RECORD(Entry, W32K_REDIRECTION, Link);
-        if (W32kRedirectionTopLevel(Redirection->Window) != Redirection->Window ||
-            !W32kIsComposedTopLevel(Redirection->Window))
-        {
-            W32kDeleteRedirection(State, Redirection);
-        }
+        W32kUpdateRedirectionParent(State, Redirection);
     }
 
     W32kLockDamage(State);
@@ -717,7 +810,7 @@ W32kBuildFrame(
 
 
     for (Entry = DesktopWindow->Children.Flink;
-         Entry != &DesktopWindow->Children && Stacked < DWM_MAX_WINDOWS;
+         Entry != &DesktopWindow->Children && Stacked < DWM_MAX_TOP_LEVEL_WINDOWS;
          Entry = Entry->Flink)
     {
         Window = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
@@ -765,22 +858,41 @@ W32kBuildFrame(
             W32kUnionRectl(&Damage, &Rect);
             Damaged = TRUE;
         }
-        if (Count >= State->FrameCount || State->FrameSurfaces[Count] != Redirection->SurfaceId ||
-            State->FrameGenerations[Count] != Redirection->Generation)
-        {
+        if (W32kTakeFrameSlot(State, Redirection, Count))
             Reordered = TRUE;
-        }
         Redirection->Shown = TRUE;
         Redirection->ShownRect = Window->WindowRect;
-        Redirection->FrameSequence = State->FrameSequence;
         W32kFillFrameWindow(Redirection, Damaged, &Windows[Count]);
         W32kFillFrameDx(State, Redirection, &Windows[Count]);
         W32kFillFrameBlur(Redirection, &Windows[Count], BlurRects, &BlurCount);
         W32kFillFrameShape(Redirection, &Windows[Count], ShapeRects, &ShapeCount);
         W32kFillFrameAttributes(Redirection, &Windows[Count]);
-        State->FrameSurfaces[Count] = Redirection->SurfaceId;
-        State->FrameGenerations[Count] = Redirection->Generation;
-        Count++;
+        if (Windows[Count].LayerFlags & DWM_WINDOW_CAPTURE_EXCLUDED)
+            Excluded = TRUE;
+        Top = &Windows[Count++];
+        if (W32kFillFrameShown(Redirection, Top, ShapeRects, &ShapeCount))
+        {
+            W32kScreenRectl(&Window->WindowRect, &Rect);
+            W32kUnionRectl(&Damage, &Rect);
+            Top->Damaged = TRUE;
+        }
+        for (Child = W32kNextChildFrame(Window, NULL); Child != NULL; Child = W32kNextChildFrame(Window, Child))
+        {
+            ASSERT(Count < DWM_MAX_WINDOWS);
+            if (W32kTakeFrameSlot(State, Child, Count))
+                Reordered = TRUE;
+            W32kFillChildFrame(State, Child, Top, &Windows[Count]);
+            Shown = W32kFillFrameShown(Child, &Windows[Count], ShapeRects, &ShapeCount);
+            Windows[Count].Damaged = W32kDamageChildFrame(Child, &Windows[Count], Shown, &Damage);
+            Count++;
+        }
+        if (Top != &Windows[Count - 1])
+        {
+            Top->LayerFlags |= DWM_WINDOW_HAS_CHILD_LAYERS;
+            Windows[Count - 1].LayerFlags |= DWM_WINDOW_LAST_CHILD_LAYER;
+            Windows[Count - 1].WindowHandle = Top->WindowHandle;
+            Windows[Count - 1].DCompTargetFlags = Top->DCompTargetFlags & DWM_DCOMP_TARGET_TOPMOST;
+        }
     }
     if (Count != State->FrameCount)
         Reordered = TRUE;
@@ -821,6 +933,8 @@ W32kBuildFrame(
     Frame->ShapeRectCount = ShapeCount;
     Frame->FullDamage = Full;
     Frame->Dirty = Full || (Damage.left < Damage.right && Damage.top < Damage.bottom) || Frame->ClosedCount != 0;
+    W32kSetCopyLeavesOut(State, Excluded);
+    Frame->CaptureStamp = State->LeavesOut ? State->CaptureStamp : 0;
     W32kFillFrameScreenRead(State, Frame);
     Frame->DmgL = Damage.left;
     Frame->DmgT = Damage.top;
@@ -881,7 +995,7 @@ W32kDwmGetFrameRequest(
     }
     else
     {
-        W32kTakeScreenReadInput(State, Input.ScreenMirror != 0, Input.ScreenReadServed);
+        W32kTakeScreenReadInput(State, Input.ScreenMirror, Input.ScreenReadServed);
         W32kSetPointerComposed(Input.PointerComposed != 0);
         Status = W32kBuildFrame(State, &Frame, Windows, BlurRects, ShapeRects);
         if (NT_SUCCESS(Status))
@@ -1076,7 +1190,8 @@ W32kDwmFlushRequest(VOID)
 }
 
 NTSTATUS
-W32kWaitForComposedScreen(VOID)
+W32kWaitForComposedScreen(
+    _In_opt_ PLARGE_INTEGER Timeout)
 {
     PW32K_COMPOSE_SESSION State;
     PW32K_PRESENT_GATE Gate = NULL;
@@ -1113,7 +1228,7 @@ W32kWaitForComposedScreen(VOID)
         return STATUS_SUCCESS;
     if (Gate == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    Status = KeWaitForSingleObject(&Gate->Event, UserRequest, UserMode, FALSE, NULL);
+    Status = KeWaitForSingleObject(&Gate->Event, UserRequest, UserMode, FALSE, Timeout);
     W32kDereferencePresentGate(Gate);
     return Status == STATUS_WAIT_0 ? STATUS_SUCCESS : Status;
 }
@@ -1123,12 +1238,14 @@ C_ASSERT(sizeof(DWM_BLUR_REQUEST) == 32);
 C_ASSERT(FIELD_OFFSET(DWM_BLUR_REQUEST, Window) == 8);
 C_ASSERT(FIELD_OFFSET(DWM_BLUR_REQUEST, Region) == 16);
 C_ASSERT(FIELD_OFFSET(DWM_BLUR_REQUEST, TransitionOnMaximized) == 28);
-C_ASSERT(sizeof(DWM_DX_SURFACE_EXCHANGE) == 136);
+C_ASSERT(sizeof(DWM_DX_SURFACE_EXCHANGE) == 276);
 C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, Window) == 8);
 C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, Info) == 40);
 C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, ReadyEvent) == 64);
 C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, UpdateId) == 72);
 C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, SourceHeight) == 132);
+C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, Rotation) == 136);
+C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, Dirty) == 144);
 C_ASSERT(sizeof(DWM_DCOMP_EXCHANGE) == 136);
 C_ASSERT(FIELD_OFFSET(DWM_DCOMP_EXCHANGE, Window) == 24);
 C_ASSERT(FIELD_OFFSET(DWM_DCOMP_EXCHANGE, AdapterLuid) == 40);
@@ -1197,6 +1314,11 @@ W32kDwmEscape(
             return W32kDwmSetGpuOutputRequest(Param);
         case W32kDwmChrome:
             return W32kDwmChromeRequest(Param);
+        case W32kDwmCloak:
+        case W32kDwmUncloak:
+            return W32kDwmCloakRequest((HWND)Param, Call.Routine == W32kDwmCloak);
+        case W32kDwmIsCloaked:
+            return W32kDwmIsCloakedRequest((HWND)Param);
         default:
             return STATUS_INVALID_PARAMETER;
     }

@@ -151,6 +151,17 @@ W32kGetInputDesktop(VOID)
     return W32kSession.InputDesktop;
 }
 
+/* Without the user lock the answer may be old by the time it is used */
+BOOLEAN
+NTAPI
+W32kIsInputDesktop(
+    _In_ PVOID Desktop)
+{
+    PVOID Input = ReadPointerNoFence((PVOID volatile *)&W32kSession.InputDesktop);
+
+    return Input == NULL || Input == Desktop;
+}
+
 NTSTATUS
 NTAPI
 W32kBaseInitialize(VOID)
@@ -181,6 +192,7 @@ W32kBaseInitialize(VOID)
         return Status;
     ExInitializeFastMutex(&W32kSession.PowerRequestLock);
     InitializeListHead(&W32kSession.PowerRequests);
+    W32kSession.DisplayState = PowerMonitorOn;
 
     Status = W32kInitializeUserHandles();
     if (!NT_SUCCESS(Status))

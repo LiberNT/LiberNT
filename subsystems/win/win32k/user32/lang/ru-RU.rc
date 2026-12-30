@@ -1,0 +1,91 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     ru-RU resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine ru.po translation
+ */
+
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+
+SYSMENU MENU
+{
+    MENUITEM "&Восстановить", 61728
+    MENUITEM "&Переместить", 61456
+    MENUITEM "Раз&мер", 61440
+    MENUITEM "&Свернуть", 61472
+    MENUITEM "&Развернуть", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Закрыть\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Восстановить", 61728
+    MENUITEM "&Переместить", 61456
+    MENUITEM "Раз&мер", 61440
+    MENUITEM "&Свернуть", 61472
+    MENUITEM "&Развернуть", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Закрыть\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "С&ледующее\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Отменить", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Вырезать", WM_CUT
+        MENUITEM "&Копировать", WM_COPY
+        MENUITEM "Вст&авить", WM_PASTE
+        MENUITEM "&Удалить", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Выделить в&сё", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Ошибка"
+    IDS_MDI_MOREWINDOWS "&Ещё окна..."
+    IDS_STRING_OK, "ОК"
+    IDS_STRING_CANCEL, "Отмена"
+    IDS_STRING_ABORT, "&Отменить"
+    IDS_STRING_RETRY, "По&втор"
+    IDS_STRING_IGNORE, "&Пропустить"
+    IDS_STRING_YES, "&Да"
+    IDS_STRING_NO, "&Нет"
+    IDS_STRING_CLOSE, "&Закрыть"
+    IDS_STRING_HELP, "&Справка"
+    IDS_STRING_TRYAGAIN, "По&вторить"
+    IDS_STRING_CONTINUE, "П&родолжить"
+}
+
+MSGBOX DIALOG 100, 80, 216, 168
+STYLE DS_MODALFRAME | DS_NOIDLEMSG | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
+BEGIN
+    ICON "", MSGBOX_IDICON, 8, 20, 16, 16, WS_CHILD | WS_VISIBLE
+    PUSHBUTTON "&Да", IDYES, 16, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "&Нет", IDNO, 74, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "&Отменить", IDABORT, 132, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "По&втор", IDRETRY, 190, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "ОК", IDOK, 248, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "Отмена", IDCANCEL, 306, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "&Пропустить", IDIGNORE, 364, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "По&вторить", IDTRYAGAIN, 422, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "П&родолжить", IDCONTINUE, 480, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "&Справка", IDHELP, 538, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    LTEXT "", MSGBOX_IDTEXT, 32, 4, 176, 48, WS_CHILD | WS_VISIBLE | WS_GROUP | SS_NOPREFIX
+END
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Выбор окна"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "ОК", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Отмена", IDCANCEL, 120, 100, 35, 14
+END

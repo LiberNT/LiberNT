@@ -15,7 +15,7 @@ W32K_DECLARE_SESSION_PART(W32kInputSession);
 static const PCW32K_SESSION_PART HostBaseParts[] = { &W32kInputSessionPart };
 
 static LONG LockDepth;
-static LONG References[3];
+static LONG References[4];
 static ULONG Sends;
 static ULONG CaptureSets;
 static BOOLEAN Dying;
@@ -59,12 +59,6 @@ PW32K_WINDOW W32kValidateWindow(HWND Handle)
     return Handle == WINDOW_HANDLE ? &Window : NULL;
 }
 
-PVOID NTAPI W32kGetSystemCursor(W32K_SYSTEM_CURSOR Index)
-{
-    HOST_CHECK(Index == W32kSystemCursorNo);
-    return &NoCursor;
-}
-
 PVOID NTAPI W32kValidateUserHandle(HANDLE Handle, W32K_USER_TYPE Type)
 {
     return (Handle == (HANDLE)CURSOR_HANDLE && Type == W32kUserCursor) ? &DragCursor : NULL;
@@ -101,6 +95,8 @@ static LONG *ReferencesOf(PVOID Object)
         return &References[0];
     if (Object == &Scope)
         return &References[1];
+    if (Object == &NoCursor)
+        return &References[3];
     HOST_CHECK_MSG(Object == &OldCursor, "an unexpected object is referenced");
     return &References[2];
 }
@@ -146,6 +142,10 @@ int main(void)
     Window.Header.Handle = (HANDLE)WINDOW_HANDLE;
     Window.Thread = &Thread;
 
+    W32kEnterUserExclusive();
+    HOST_CHECK(W32kInstallSystemCursor(W32kSystemCursorNo, &NoCursor));
+    W32kLeaveUser();
+
     if (!setjmp(ThreadDeath))
         DragBelowPad();
     HOST_CHECK(Sends == 1);
@@ -164,5 +164,6 @@ int main(void)
     HOST_CHECK_MSG(References[2] == 0, "a thread that dies in the drag loop keeps %ld references to the cursor it replaced",
                    (long)References[2]);
     HOST_CHECK(References[0] == 0 && References[1] == 0);
+    HOST_CHECK_MSG(References[3] == 1, "the system keeps %ld references to its drag cursor", (long)References[3]);
     return HOST_CHECK_DONE();
 }

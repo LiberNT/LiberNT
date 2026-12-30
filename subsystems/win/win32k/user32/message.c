@@ -772,6 +772,25 @@ BOOL WINAPI IsDialogMessageA( HWND hwndDlg, LPMSG pmsg )
 
 
 /***********************************************************************
+ *		TranslateMessageEx (USER32.@)
+ */
+BOOL WINAPI TranslateMessageEx( const MSG *msg, UINT flags )
+{
+    switch (msg->message)
+    {
+    case WM_KEYDOWN:
+    case WM_KEYUP:
+    case WM_SYSKEYDOWN:
+    case WM_SYSKEYUP:
+        return NtUserTranslateMessage( msg, flags );
+    default:
+        if (msg->message & 0xfffe0000) SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+}
+
+
+/***********************************************************************
  *		TranslateMessage (USER32.@)
  *
  * Implementation of TranslateMessage.
@@ -789,7 +808,7 @@ BOOL WINAPI IsDialogMessageA( HWND hwndDlg, LPMSG pmsg )
  */
 BOOL WINAPI TranslateMessage( const MSG *msg )
 {
-    return NtUserTranslateMessage( msg, 0 );
+    return TranslateMessageEx( msg, 0 );
 }
 
 
@@ -881,11 +900,8 @@ LRESULT WINAPI DECLSPEC_HOTPATCH DispatchMessageA( const MSG* msg )
 LRESULT WINAPI DECLSPEC_HOTPATCH DispatchMessageW( const MSG* msg )
 {
       /* Process timer messages */
-    if ((msg->message == WM_TIMER) || (msg->message == WM_SYSTIMER))
-    {
-        if (msg->lParam)
-            return call_timer_proc( msg, FALSE );
-    }
+    if (msg->lParam && msg->message == WM_TIMER)
+        return call_timer_proc( msg, FALSE );
 
     /* whenever possible, avoid using NtUserDispatchMessage to make the call unwindable */
     if (msg->message != WM_SYSTIMER && msg->message != WM_PAINT)
@@ -1225,8 +1241,13 @@ UINT_PTR WINAPI SetSystemTimer( HWND hwnd, UINT_PTR id, UINT timeout, TIMERPROC 
  */
 BOOL WINAPI IsGUIThread( BOOL convert )
 {
-    FIXME( "%u: stub\n", convert );
-    return TRUE;
+    if (NtCurrentTeb()->Win32ThreadInfo) return TRUE;
+    if (!convert) return FALSE;
+
+    NtUserGetThreadState( 0 );
+    if (NtCurrentTeb()->Win32ThreadInfo) return TRUE;
+    SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+    return FALSE;
 }
 
 

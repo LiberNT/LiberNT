@@ -5,7 +5,9 @@ spec2def(dwmapi.dll dwmapi.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
      dwmapi_main.c
      dwmapi_private.c
-     dxsurface.c)
+     dxsurface.c
+     flush.c
+     timing.c)
 
 add_library(dwmapi MODULE
     ${SOURCE}
@@ -22,4 +24,4 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang")
 endif()
 target_link_libraries(dwmapi uuid dx10guid wine dwmkclient)
 add_importlibs(dwmapi advapi32 dcomp gdi32 win32u user32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET dwmapi DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET dwmapi DESTINATION libernt/system32 FOR all)

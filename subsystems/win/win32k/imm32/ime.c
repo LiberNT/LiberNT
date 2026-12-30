@@ -453,12 +453,15 @@ static WNDCLASSEXW ime_ui_class =
 
 BOOL WINAPI ImeInquire( IMEINFO *info, WCHAR *ui_class, DWORD flags )
 {
+    DWORD error = GetLastError();
+
     TRACE( "info %p, ui_class %p, flags %#lx\n", info, ui_class, flags );
 
     ime_ui_class.hInstance = imm32_module;
     ime_ui_class.hCursor = LoadCursorW( NULL, (LPWSTR)IDC_ARROW );
     ime_ui_class.hIcon = LoadIconW( NULL, (LPWSTR)IDI_APPLICATION );
     RegisterClassExW( &ime_ui_class );
+    SetLastError( error );
 
     wcscpy( ui_class, ime_ui_class.lpszClassName );
     memset( info, 0, sizeof(*info) );
@@ -746,7 +749,6 @@ BOOL WINAPI NotifyIME( HIMC himc, DWORD action, DWORD index, DWORD value )
 LRESULT WINAPI ImeEscape( HIMC himc, UINT escape, void *data )
 {
     FIXME( "himc %p, escape %#x, data %p stub!\n", himc, escape, data );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return 0;
 }
 
@@ -755,28 +757,24 @@ DWORD WINAPI ImeGetImeMenuItems( HIMC himc, DWORD flags, DWORD type, IMEMENUITEM
 {
     FIXME( "himc %p, flags %#lx, type %lu, parent %p, menu %p, size %#lx stub!\n",
            himc, flags, type, parent, menu, size );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return 0;
 }
 
 BOOL WINAPI ImeRegisterWord( const WCHAR *reading, DWORD style, const WCHAR *string )
 {
     FIXME( "reading %s, style %lu, string %s stub!\n", debugstr_w(reading), style, debugstr_w(string) );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return FALSE;
 }
 
 UINT WINAPI ImeGetRegisterWordStyle( UINT item, STYLEBUFW *style )
 {
     FIXME( "item %u, style %p stub!\n", item, style );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return 0;
 }
 
 BOOL WINAPI ImeUnregisterWord( const WCHAR *reading, DWORD style, const WCHAR *string )
 {
     FIXME( "reading %s, style %lu, string %s stub!\n", debugstr_w(reading), style, debugstr_w(string) );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return FALSE;
 }
 
@@ -785,6 +783,5 @@ UINT WINAPI ImeEnumRegisterWord( REGISTERWORDENUMPROCW proc, const WCHAR *readin
 {
     FIXME( "proc %p, reading %s, style %lu, string %s, data %p stub!\n",
            proc, debugstr_w(reading), style, debugstr_w(string), data );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return 0;
 }

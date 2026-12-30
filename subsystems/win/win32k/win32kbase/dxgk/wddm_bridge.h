@@ -8,6 +8,7 @@
 #pragma once
 
 #include <libernt/rddm/rxgkinterface.h>
+#include <libernt/rddm/rxgktarget.h>
 
 /* Bridge lifecycle */
 NTSTATUS WddmBridgeInit(VOID);
@@ -29,6 +30,8 @@ VOID     WddmHandOverProcessCallout(_Inout_ PVOID *DxgProcess, _In_ BOOLEAN Crea
 NTSTATUS WddmHandOverStartSession(_Inout_ PVOID *CsrDxgProcess);
 ULONG    WddmBridgeGetInterfaceVersion(VOID);
 NTSTATUS WddmBridgeGetInterface(_Out_ PWIN32K_DXGKRNL_INTERFACE Interface);
+
+NTSTATUS WddmBridgeQueryDisplayTarget(_In_ PCWSTR DeviceName, _Out_ LUID *AdapterLuid, _Out_ ULONG *VidPnSourceId, _Out_opt_ RXGK_TARGET_INFO_PACKET *Target);
 
 typedef struct _WDDM_BRIDGE_TRUSTED_BUFFER
 {
@@ -82,6 +85,11 @@ NTSTATUS
 WddmBridgeValidateSharedResourceOwner(
     _In_ const LUID *AdapterLuid,
     _In_ ULONG GlobalShare);
+
+NTSTATUS
+WddmBridgeResolveSharedResourceNtHandle(
+    _In_ HANDLE NtHandle,
+    _Out_ PULONG GlobalShare);
 
 NTSTATUS
 WddmBridgeQueryPrimarySource(

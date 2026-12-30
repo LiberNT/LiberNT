@@ -52,6 +52,61 @@ W32kSystemWindowIcon(VOID)
     return (HICON)Icon->Handle;
 }
 
+static
+PVOID
+W32kLoadSystemImage(
+    _In_ const WCHAR *Name,
+    _In_ UINT Type)
+{
+    W32K_LOAD_IMAGE_PARAMS Params;
+    PVOID Output;
+    HANDLE Handle;
+    ULONG OutputLength;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&Params, sizeof(Params));
+    Params.Name = Name;
+    Params.Type = Type;
+    Params.Flags = LR_DEFAULTSIZE | LR_SHARED;
+    Status = W32kCallClient(W32kCallbackLoadImage, &Params, sizeof(Params), &Output, &OutputLength);
+    ASSERT(W32kIsUserLockedExclusive());
+    if (!NT_SUCCESS(Status) || Output == NULL || OutputLength < sizeof(HANDLE))
+        return NULL;
+    _SEH2_TRY
+    {
+        ProbeForRead(Output, sizeof(HANDLE), sizeof(UCHAR));
+        Handle = *(volatile HANDLE *)Output;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Handle = NULL;
+    }
+    _SEH2_END;
+    return W32kValidateUserHandle(Handle, W32kUserCursor);
+}
+
+/* The session owns one icon of each kind, which every process gets for every size it asks for */
+static
+VOID
+W32kLoadSharedSystemIcons(VOID)
+{
+    PVOID Icon;
+    ULONG_PTR Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Index = (ULONG_PTR)IDI_APPLICATION; Index <= (ULONG_PTR)IDI_SHIELD; Index++)
+    {
+        Icon = W32kLoadSystemImage((const WCHAR *)Index, IMAGE_ICON);
+        if (Icon != NULL)
+            W32kAdoptSystemCursor(Icon);
+    }
+}
+
 VOID
 W32kLoadSystemIcons(VOID)
 {
@@ -74,16 +129,16 @@ W32kLoadSystemIcons(VOID)
     ASSERT(Icon->Owner == NULL);
     W32kReferenceUserObject(Icon);
     Session->WindowIcon = Icon;
+    /* The small icon belongs to the captions alone */
+    W32kForgetSharedImage((struct _W32K_CURSOR *)Icon);
+    W32kLoadSharedSystemIcons();
 }
 
 VOID
 W32kLoadSystemCursors(VOID)
 {
-    W32K_LOAD_IMAGE_PARAMS Params;
-    PVOID Cursor, Output;
-    HANDLE Handle;
-    ULONG Index, OutputLength;
-    NTSTATUS Status;
+    PVOID Cursor;
+    ULONG Index;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -93,25 +148,7 @@ W32kLoadSystemCursors(VOID)
     {
         if (W32kGetSystemCursor((W32K_SYSTEM_CURSOR)Index) != NULL)
             continue;
-        RtlZeroMemory(&Params, sizeof(Params));
-        Params.Name = (const WCHAR *)(ULONG_PTR)W32kSystemCursorIds[Index];
-        Params.Type = IMAGE_CURSOR;
-        Params.Flags = LR_DEFAULTSIZE | LR_SHARED;
-        Status = W32kCallClient(W32kCallbackLoadImage, &Params, sizeof(Params), &Output, &OutputLength);
-        ASSERT(W32kIsUserLockedExclusive());
-        if (!NT_SUCCESS(Status) || Output == NULL || OutputLength < sizeof(HANDLE))
-            continue;
-        _SEH2_TRY
-        {
-            ProbeForRead(Output, sizeof(HANDLE), sizeof(UCHAR));
-            Handle = *(volatile HANDLE *)Output;
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Handle = NULL;
-        }
-        _SEH2_END;
-        Cursor = W32kValidateUserHandle(Handle, W32kUserCursor);
+        Cursor = W32kLoadSystemImage((const WCHAR *)(ULONG_PTR)W32kSystemCursorIds[Index], IMAGE_CURSOR);
         if (Cursor == NULL || W32kGetSystemCursor((W32K_SYSTEM_CURSOR)Index) != NULL)
             continue;
         if (W32kAdoptSystemCursor(Cursor))
@@ -413,6 +450,7 @@ NtUserGetCursorInfo(
 {
     CURSORINFO Info;
     DWORD Size;
+    BOOLEAN Allowed;
 
     _SEH2_TRY
     {
@@ -431,6 +469,14 @@ NtUserGetCursorInfo(
         return FALSE;
     }
 
+    W32kEnterUserShared();
+    Allowed = W32kHasWindowStationAccess(WINSTA_READATTRIBUTES);
+    W32kLeaveUser();
+    if (!Allowed)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
     RtlZeroMemory(&Info, sizeof(Info));
     if (!W32kReadCursorState(&Info.flags, (PHANDLE)&Info.hCursor, &Info.ptScreenPos))
         return FALSE;

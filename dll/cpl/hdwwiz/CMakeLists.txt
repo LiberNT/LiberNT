@@ -10,4 +10,4 @@ add_library(hdwwiz MODULE
 
 set_module_type(hdwwiz cpl UNICODE)
 add_importlibs(hdwwiz setupapi newdev advapi32 comctl32 comdlg32 rpcrt4 user32 gdi32 devmgr msvcrt kernel32 ntdll)
-add_cd_file(TARGET hdwwiz DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET hdwwiz DESTINATION libernt/system32 FOR all)

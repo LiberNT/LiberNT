@@ -8,8 +8,6 @@
 #include <ntoskrnl.h>
 #include <libernt/smpdbg.h>
 
-#define MAX_SYSCALL_PARAMS 19
-#define KI_REGISTER_PARAMS 4
 
 C_ASSERT(MAX_SYSCALL_PARAMS * sizeof(ULONG64) <= MAX_SYSCALL_PARAM_SIZE);
 C_ASSERT(((sizeof(KTRAP_FRAME) + MAX_SYSCALL_PARAM_SIZE) % 16) == 0);
@@ -184,18 +182,6 @@ KiFlushGdiBatch(VOID)
 }
 
 static
-PKSERVICE_TABLE_DESCRIPTOR
-KiServiceTableOf(
-    _In_ PKTHREAD Thread,
-    _In_ ULONG TableIndex)
-{
-    /* TODO: the table follows GuiThread; not yet checked against Windows 11 */
-    PKSERVICE_TABLE_DESCRIPTOR Tables = Thread->GuiThread ? KeServiceDescriptorTableShadow : KeServiceDescriptorTable;
-
-    return &Tables[TableIndex];
-}
-
-static
 PVOID
 KiServiceTableRoutine(
     _In_ PKSERVICE_TABLE_DESCRIPTOR Table,
@@ -214,13 +200,15 @@ KiServiceTableRoutine(
     }
 
     Entry = ((PLONG)Table->Base)[ServiceNumber];
-    *ArgumentCount = 4 + (ULONG)(Entry & 0xF);
-    return (PUCHAR)Table->Base + (((LONG_PTR)Entry - (Entry & 0xF)) / 16);
+    *ArgumentCount = KI_REGISTER_PARAMS + (ULONG)(Entry & KI_SERVICE_STACK_PARAMS_MASK);
+    return KiCompactServiceRoutine((PLONG)Table->Base, ServiceNumber);
 }
 
 PVOID
 KiSystemCallHandler(
-    _Inout_ PKTRAP_FRAME TrapFrame)
+    _Inout_ PKTRAP_FRAME TrapFrame,
+    _In_reads_(SSDT_MAX_ENTRIES) PKSERVICE_TABLE_DESCRIPTOR Tables,
+    _In_reads_(SSDT_MAX_ENTRIES) PKSERVICE_TABLE_DESCRIPTOR GuiTables)
 {
     PKTHREAD Thread = KiEnterSystemService(TrapFrame);
     PKSERVICE_TABLE_DESCRIPTOR Table;
@@ -250,7 +238,11 @@ KiSystemCallHandler(
     if (TableIndex == WIN32K_SERVICE_INDEX)
         KiFlushGdiBatch();
 
-    Table = KiServiceTableOf(Thread, TableIndex);
+    ASSERT(Tables == KeServiceDescriptorTable);
+    ASSERT(GuiTables == KeServiceDescriptorTableShadow);
+
+    /* TODO: the table follows GuiThread; not yet checked against Windows 11 */
+    Table = Thread->GuiThread ? &GuiTables[TableIndex] : &Tables[TableIndex];
 
     if ((TableIndex == WIN32K_SERVICE_INDEX) &&
         PsGetCurrentProcess()->MitigationFlagsValues.DisallowWin32kSystemCalls)

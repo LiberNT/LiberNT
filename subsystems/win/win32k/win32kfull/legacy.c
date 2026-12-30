@@ -126,21 +126,6 @@ NtUserInitAnsiOem(
     return TRUE;
 }
 
-/* TODO: classes of 16-bit modules; there is no 16-bit subsystem, so none exists */
-PVOID
-APIENTRY
-NtUserGetWOWClass(
-    _In_opt_ HINSTANCE Instance,
-    _In_ PCUNICODE_STRING ClassName)
-{
-    PAGED_CODE();
-
-    UNREFERENCED_PARAMETER(Instance);
-    UNREFERENCED_PARAMETER(ClassName);
-    W32kSetLastError(ERROR_CLASS_DOES_NOT_EXIST);
-    return NULL;
-}
-
 /* TODO: the desktop a 16-bit task starts on; there is no 16-bit subsystem */
 /* FIXME: the status returned is not measured */
 NTSTATUS
@@ -180,26 +165,6 @@ NtUserQueryInformationThread(
     _In_ HANDLE Thread,
     _In_ DWORD InfoClass,
     _Out_writes_bytes_opt_(Size) PVOID Info,
-    _In_ ULONG Size)
-{
-    PAGED_CODE();
-
-    UNREFERENCED_PARAMETER(Thread);
-    UNREFERENCED_PARAMETER(InfoClass);
-    UNREFERENCED_PARAMETER(Info);
-    UNREFERENCED_PARAMETER(Size);
-    if (!SeSinglePrivilegeCheck(SeExports->SeTcbPrivilege, UserMode))
-        return STATUS_ACCESS_DENIED;
-    return STATUS_INVALID_INFO_CLASS;
-}
-
-/* TODO: the information classes of a thread that CSRSS sets; none is measured */
-NTSTATUS
-APIENTRY
-NtUserSetInformationThread(
-    _In_ HANDLE Thread,
-    _In_ DWORD InfoClass,
-    _In_reads_bytes_opt_(Size) PVOID Info,
     _In_ ULONG Size)
 {
     PAGED_CODE();
@@ -258,23 +223,6 @@ NtUserGetWinStationInfo(
     UNREFERENCED_PARAMETER(Info);
     W32kSetLastError(ERROR_INVALID_FUNCTION);
     return FALSE;
-}
-
-/* TODO: call procedure data for A and W window procedures; procedures are converted through their winproc handles in user mode */
-ULONG_PTR
-APIENTRY
-NtUserGetCPD(
-    _In_ HWND Handle,
-    _In_ DWORD Flags,
-    _In_ ULONG_PTR Procedure)
-{
-    PAGED_CODE();
-
-    UNREFERENCED_PARAMETER(Handle);
-    UNREFERENCED_PARAMETER(Flags);
-    UNREFERENCED_PARAMETER(Procedure);
-    W32kSetLastError(ERROR_INVALID_FUNCTION);
-    return 0;
 }
 
 /* TODO: the default window procedure's text in the large string layout, whose shape is not measured */

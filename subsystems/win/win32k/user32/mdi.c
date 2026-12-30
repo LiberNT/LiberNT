@@ -148,7 +148,7 @@ static HWND MDI_GetChildByID(HWND hwnd, UINT id, MDICLIENTINFO *ci)
 {
     int i;
 
-    for (i = 0; ci->nActiveChildren; i++)
+    for (i = 0; i < ci->nActiveChildren; i++)
     {
         if (GetWindowLongPtrW( ci->child[i], GWLP_ID ) == id)
             return ci->child[i];
@@ -981,6 +981,16 @@ static void MDI_UpdateFrameText( HWND frame, HWND hClient, BOOL repaint, LPCWSTR
 }
 
 
+/* A child created maximized gives its title to the frame once it is the active child */
+void MDI_ChildCreated( HWND client, HWND child )
+{
+    MDICLIENTINFO *ci = get_client_info( client );
+
+    if (ci && ci->hwndChildMaximized == child)
+        MDI_UpdateFrameText( GetParent(client), client, TRUE, NULL );
+}
+
+
 /* ----------------------------- Interface ---------------------------- */
 
 
@@ -1221,6 +1231,8 @@ LRESULT MDIClientWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPARAM 
 LRESULT WINAPI DefFrameProcA( HWND hwnd, HWND hwndMDIClient,
                                 UINT message, WPARAM wParam, LPARAM lParam)
 {
+    if (hwndMDIClient && !IsWindow( hwndMDIClient )) return 0;
+
     if (hwndMDIClient)
     {
 	switch (message)
@@ -1256,6 +1268,8 @@ LRESULT WINAPI DefFrameProcW( HWND hwnd, HWND hwndMDIClient,
     MDICLIENTINFO *ci = get_client_info( hwndMDIClient );
 
     TRACE("%p %p %04x (%s) %08Ix %08Ix\n", hwnd, hwndMDIClient, message, SPY_GetMsgName(message, hwnd), wParam, lParam);
+
+    if (hwndMDIClient && !IsWindow( hwndMDIClient )) return 0;
 
     if (ci)
     {
@@ -1690,7 +1704,7 @@ void WINAPI CalcChildScroll( HWND hwnd, INT scroll )
                             info.nMin = childRect.left;
                             info.nMax = childRect.right - clientRect.right;
                             info.nPos = clientRect.left - childRect.left;
-                            NtUserSetScrollInfo(hwnd, SB_HORZ, &info, TRUE);
+                            SetScrollInfo(hwnd, SB_HORZ, &info, TRUE);
                         }
 			if (scroll == SB_HORZ) break;
 			/* fall through */
@@ -1700,7 +1714,7 @@ void WINAPI CalcChildScroll( HWND hwnd, INT scroll )
                             info.nMin = childRect.top;
                             info.nMax = childRect.bottom - clientRect.bottom;
                             info.nPos = clientRect.top - childRect.top;
-                            NtUserSetScrollInfo(hwnd, SB_VERT, &info, TRUE);
+                            SetScrollInfo(hwnd, SB_VERT, &info, TRUE);
                         }
 			break;
     }

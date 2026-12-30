@@ -210,6 +210,24 @@ typedef struct _W32K_PDEV
 
 #define W32K_PDEV_FUNCTION(Pdev, Index) ((Pdev)->Driver->Functions[(Index)])
 
+/* The device whose driver has to do a blit: the one of the target, or of the source when only that one is a device's */
+FORCEINLINE
+PW32K_PDEV
+W32kEngBlitDevice(
+    _In_ SURFOBJ *Target,
+    _In_opt_ SURFOBJ *Source,
+    _In_ FLONG Hook)
+{
+    PW32K_SURFACE Surface = W32K_SURFACE_OF(Target);
+
+    if ((Surface->Hooks & Hook) && Surface->Pdev != NULL)
+        return Surface->Pdev;
+    if (Source == NULL)
+        return NULL;
+    Surface = W32K_SURFACE_OF(Source);
+    return (Surface->Hooks & Hook) ? Surface->Pdev : NULL;
+}
+
 W32KBASEAPI ULONG NTAPI W32kEngBitsPerPixel(_In_ ULONG Format);
 W32KBASEAPI ULONG NTAPI W32kEngStride(_In_ ULONG Format, _In_ LONG Width);
 W32KBASEAPI ULONG NTAPI W32kEngGetPixel(_In_ SURFOBJ *Surface, _In_ LONG X, _In_ LONG Y);

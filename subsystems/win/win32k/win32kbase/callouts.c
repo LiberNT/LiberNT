@@ -34,6 +34,7 @@ W32kCreateProcessState(
     W32Process->Process = Process;
     InitializeListHead(&W32Process->Threads);
     InitializeListHead(&W32Process->DesktopViews);
+    InitializeListHead(&W32Process->DesktopHandles);
 
     Status = W32kMapUserSharedMemory(Process, &W32Process->UserHandles);
     if (!NT_SUCCESS(Status))
@@ -48,6 +49,10 @@ W32kCreateProcessState(
         ExFreePoolWithTag(W32Process, W32K_TAG_PROCESS);
         return Status;
     }
+
+    W32kEnterUserExclusive();
+    W32kLinkSessionProcess(W32Process);
+    W32kLeaveUser();
 
     WddmHandOverProcessCallout(&W32Process->DxgProcess, TRUE);
     return STATUS_SUCCESS;
@@ -72,6 +77,7 @@ W32kDestroyProcessState(
     ASSERT(IsListEmpty(&W32Process->Threads));
 
     W32kEnterUserExclusive();
+    RemoveEntryList(&W32Process->SessionLink);
     W32kDCompositionProcessExit(W32Process);
     if (W32kFullCallbacks.ProcessExit != NULL)
         W32kFullCallbacks.ProcessExit(W32Process);
@@ -87,6 +93,7 @@ W32kDestroyProcessState(
     WddmHandOverProcessCallout(&W32Process->DxgProcess, FALSE);
 
     W32kUnmapDesktopViews(W32Process);
+    W32kFreeDesktopHandles(W32Process);
     if (W32Process->StartupDesktop != NULL)
     {
         ObDereferenceObject(W32Process->StartupDesktop);
@@ -149,46 +156,6 @@ W32kPublishThreadInfo(
 }
 
 static
-NTSTATUS
-W32kCreateThreadState(
-    _In_ PETHREAD Thread)
-{
-    PW32K_PROCESS W32Process;
-    PW32K_THREAD W32Thread;
-
-    PAGED_CODE();
-
-    W32Process = PsGetProcessWin32Process(PsGetThreadProcess(Thread));
-    if (W32Process == NULL)
-        return STATUS_INVALID_PARAMETER;
-
-    if (PsGetThreadWin32Thread(Thread) != NULL)
-        return STATUS_UNSUCCESSFUL;
-
-    W32Thread = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*W32Thread), W32K_TAG_THREAD);
-    if (W32Thread == NULL)
-        return STATUS_NO_MEMORY;
-
-    W32Thread->Thread = Thread;
-    W32Thread->Process = W32Process;
-
-    PsSetThreadWin32Thread(Thread, W32Thread, NULL);
-
-    W32kEnterUserExclusive();
-    InsertTailList(&W32Process->Threads, &W32Thread->ProcessLink);
-    if (Thread == PsGetCurrentThread())
-        W32kPublishClientInfo(W32Thread);
-    W32kLeaveUser();
-
-    if (Thread == PsGetCurrentThread())
-    {
-        W32kPublishThreadInfo(Thread, W32Thread);
-        W32kConnectThreadDesktop(W32Thread);
-    }
-    return STATUS_SUCCESS;
-}
-
-static
 VOID
 W32kDestroyThreadState(
     _In_ PETHREAD Thread)
@@ -220,6 +187,7 @@ W32kDestroyThreadState(
 
     if (W32Thread->Desktop != NULL)
     {
+        W32kRetireDesktop(W32Thread->Desktop);
         ObDereferenceObject(W32Thread->Desktop);
         W32Thread->Desktop = NULL;
     }
@@ -227,6 +195,53 @@ W32kDestroyThreadState(
     Previous = PsSetThreadWin32Thread(Thread, NULL, W32Thread);
     ASSERT(Previous == W32Thread);
     ExFreePoolWithTag(W32Thread, W32K_TAG_THREAD);
+}
+
+static
+NTSTATUS
+W32kCreateThreadState(
+    _In_ PETHREAD Thread)
+{
+    PW32K_PROCESS W32Process;
+    PW32K_THREAD W32Thread;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    W32Process = PsGetProcessWin32Process(PsGetThreadProcess(Thread));
+    if (W32Process == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    if (PsGetThreadWin32Thread(Thread) != NULL)
+        return STATUS_UNSUCCESSFUL;
+
+    W32Thread = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*W32Thread), W32K_TAG_THREAD);
+    if (W32Thread == NULL)
+        return STATUS_NO_MEMORY;
+
+    W32Thread->Thread = Thread;
+    W32Thread->Process = W32Process;
+
+    PsSetThreadWin32Thread(Thread, W32Thread, NULL);
+
+    W32kEnterUserExclusive();
+    InsertTailList(&W32Process->Threads, &W32Thread->ProcessLink);
+    W32kStartThreadLayout(W32Thread);
+    if (Thread == PsGetCurrentThread())
+        W32kPublishClientInfo(W32Thread);
+    W32kLeaveUser();
+
+    if (Thread == PsGetCurrentThread())
+    {
+        W32kPublishThreadInfo(Thread, W32Thread);
+        Status = W32kConnectThreadDesktop(W32Thread);
+        if (!NT_SUCCESS(Status))
+        {
+            W32kDestroyThreadState(Thread);
+            return Status;
+        }
+    }
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS

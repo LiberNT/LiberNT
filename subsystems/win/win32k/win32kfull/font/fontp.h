@@ -177,6 +177,7 @@ static inline DC *get_physdev_dc(PHYSDEV dev)
 }
 
 DC *get_dc_ptr(HDC hdc);
+DC *get_dc_ptr_quiet(HDC hdc);
 void release_dc_ptr(DC *dc);
 BOOL dp_to_lp(DC *dc, POINT *points, INT count);
 void lp_to_dp(DC *dc, POINT *points, INT count);
@@ -190,7 +191,9 @@ VOID W32kFontFinishDc(DC *Dc);
 VOID W32kFontInitCodePages(VOID);
 NTSTATUS W32kFontNlsInitialize(VOID);
 NTSTATUS W32kFontInitialize(VOID);
-VOID NTAPI W32kFontSmoothingChanged(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation);
+VOID NTAPI W32kFontSmoothingChanged(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation, _In_ ULONG Contrast);
+const UCHAR *W32kFontLinearRamp(VOID);
+const UCHAR *W32kFontGammaCurve(VOID);
 VOID W32kFontEnsureLoaded(VOID);
 
 static inline INT muldiv(INT a, INT b, INT c)
@@ -364,6 +367,7 @@ DWORD GreGetGlyphOutline(HDC hdc, UINT ch, UINT format, GLYPHMETRICS *metrics, D
                          const MAT2 *mat2, BOOL ignore_rotation);
 DWORD GreGetKerningPairs(HDC hdc, DWORD count, KERNINGPAIR *kern_pair);
 DWORD GreGetFontData(HDC hdc, DWORD table, DWORD offset, void *buffer, DWORD length);
+DWORD GreGetFontGlyphCount(HDC hdc);
 DWORD GreGetGlyphIndicesW(HDC hdc, const WCHAR *str, INT count, WORD *indices, DWORD flags);
 ULONG GreMakeFontDir(DWORD embed, BYTE *buffer, UINT size, const WCHAR *path, UINT len);
 INT GreAddFontResourceW(const WCHAR *str, ULONG size, ULONG files, DWORD flags, DWORD tid, void *dv);
@@ -378,6 +382,7 @@ BOOL GreGetFontFileData(DWORD instance_id, DWORD file_index, UINT64 *offset, voi
 BOOL GreGetFontFileInfo(DWORD instance_id, DWORD file_index, struct font_fileinfo *info, SIZE_T size,
                         SIZE_T *needed);
 BOOL GreGetCharWidthInfo(HDC hdc, struct char_width_info *info);
+BOOL GreGetFontResourceInfo(const WCHAR *file, UINT type, UINT size, void *buffer, UINT *needed);
 UINT font_init(void);
 void release_gdi_font(struct gdi_font *font);
 ERESOURCE *W32kFontLockOf(VOID);

@@ -264,12 +264,7 @@ PspSetThreadStackAllocation(
     /* The stack is only reserved: whoever builds the thread on it commits what it needs */
     StackBase = NULL;
     ReserveSize = Extended.AllocInfo.ReserveSize;
-    Status = ZwAllocateVirtualMemory(Handle,
-                                     &StackBase,
-                                     Extended.AllocInfo.ZeroBits,
-                                     &ReserveSize,
-                                     MEM_RESERVE,
-                                     PAGE_READWRITE);
+    Status = PspReserveUserStack(Process, Handle, Extended.AllocInfo.ZeroBits, &StackBase, &ReserveSize);
     ZwClose(Handle);
 
     if (!NT_SUCCESS(Status)) return Status;
@@ -1081,7 +1076,10 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->HighGraphicsPriority = Boolean ? 1 : 0;
+            if (Boolean)
+                PspSetProcessFlag3(Process, PSF3_HIGH_GRAPHICS_PRIORITY_BIT);
+            else
+                PspClearProcessFlag3(Process, PSF3_HIGH_GRAPHICS_PRIORITY_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -1175,7 +1173,7 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->SubsystemProcess = TRUE;
+            PspSetProcessFlag3(Process, PSF3_SUBSYSTEM_PROCESS_BIT);
             Status = STATUS_SUCCESS;
             break;
 

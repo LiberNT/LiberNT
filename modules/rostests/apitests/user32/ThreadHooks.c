@@ -14,7 +14,7 @@
 #define EXTRA_INFO 0x5a5a4321
 #define WNDPROC_EVENT (-100)
 
-typedef struct _EVENT
+typedef struct _HOOK_EVENT
 {
     int Source;
     int Code;
@@ -32,9 +32,9 @@ typedef struct _EVENT
     HWND Other;
     BOOL Flag;
     DWORD ThreadId;
-} EVENT;
+} HOOK_EVENT;
 
-static EVENT s_Events[64];
+static HOOK_EVENT s_Events[64];
 static LONG s_Count;
 static HHOOK s_Hook;
 static HHOOK s_Hook2;
@@ -44,9 +44,9 @@ static BOOL s_Modify;
 static LRESULT s_FilterResult;
 static BOOL s_LogWndProc = TRUE;
 
-static EVENT *AddEvent(int Source, int Code, WPARAM WParam, LPARAM LParam)
+static HOOK_EVENT *AddEvent(int Source, int Code, WPARAM WParam, LPARAM LParam)
 {
-    EVENT *Event;
+    HOOK_EVENT *Event;
 
     if (s_Count >= (LONG)_countof(s_Events))
         return NULL;
@@ -60,7 +60,7 @@ static EVENT *AddEvent(int Source, int Code, WPARAM WParam, LPARAM LParam)
     return Event;
 }
 
-static const EVENT *FindEvent(int Source, int Code, LONG Start)
+static const HOOK_EVENT *FindEvent(int Source, int Code, LONG Start)
 {
     LONG Index;
 
@@ -98,12 +98,12 @@ static LONG CountCreations(HWND Window)
     return Count;
 }
 
-static LONG IndexOf(const EVENT *Event)
+static LONG IndexOf(const HOOK_EVENT *Event)
 {
     return Event != NULL ? (LONG)(Event - s_Events) : -1;
 }
 
-static const EVENT *FindMessage(UINT Message)
+static const HOOK_EVENT *FindMessage(UINT Message)
 {
     LONG Index;
 
@@ -117,7 +117,7 @@ static const EVENT *FindMessage(UINT Message)
 
 static LRESULT CALLBACK WndProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
 {
-    EVENT *Event;
+    HOOK_EVENT *Event;
 
     switch (Message)
     {
@@ -160,7 +160,7 @@ static HWND CreateTestWindow(LPCWSTR Name, DWORD Style, int X, int Y, int Width,
 
 static LRESULT CALLBACK CbtProc(int Code, WPARAM WParam, LPARAM LParam)
 {
-    EVENT *Event = AddEvent(WH_CBT, Code, WParam, LParam);
+    HOOK_EVENT *Event = AddEvent(WH_CBT, Code, WParam, LParam);
     CBT_CREATEWNDW *Create;
     CBTACTIVATESTRUCT *Activate;
 
@@ -196,7 +196,7 @@ static LRESULT CALLBACK CbtProc(int Code, WPARAM WParam, LPARAM LParam)
 
 static void Test_CbtCreate(void)
 {
-    const EVENT *Event;
+    const HOOK_EVENT *Event;
     HWND Window;
     RECT Rect;
     DWORD Error;
@@ -254,7 +254,7 @@ static void Test_CbtCreate(void)
 
 static void Test_CbtActivateFocus(void)
 {
-    const EVENT *Event;
+    const HOOK_EVENT *Event;
     HWND First;
     HWND Second;
     HWND Child;
@@ -353,7 +353,7 @@ static void Test_CbtActivateFocus(void)
 static LRESULT CALLBACK GetMsgProc(int Code, WPARAM WParam, LPARAM LParam)
 {
     MSG *Msg = (MSG *)LParam;
-    EVENT *Event = AddEvent(WH_GETMESSAGE, Code, WParam, LParam);
+    HOOK_EVENT *Event = AddEvent(WH_GETMESSAGE, Code, WParam, LParam);
 
     if (Event != NULL)
     {
@@ -421,7 +421,7 @@ static void Test_GetMessage(HWND Window)
 static LRESULT CALLBACK CallWndProcHook(int Code, WPARAM WParam, LPARAM LParam)
 {
     CWPSTRUCT *Cwp = (CWPSTRUCT *)LParam;
-    EVENT *Event;
+    HOOK_EVENT *Event;
 
     if (Cwp->message == MSG_SENT || Cwp->message == MSG_POSTED)
     {
@@ -440,7 +440,7 @@ static LRESULT CALLBACK CallWndProcHook(int Code, WPARAM WParam, LPARAM LParam)
 static LRESULT CALLBACK CallWndRetProcHook(int Code, WPARAM WParam, LPARAM LParam)
 {
     CWPRETSTRUCT *Ret = (CWPRETSTRUCT *)LParam;
-    EVENT *Event;
+    HOOK_EVENT *Event;
 
     if (Ret->message == MSG_SENT || Ret->message == MSG_POSTED)
     {
@@ -470,7 +470,7 @@ static DWORD WINAPI SendingThread(LPVOID Parameter)
 
 static void Test_CallWndProc(HWND Window)
 {
-    const EVENT *Event;
+    const HOOK_EVENT *Event;
     HANDLE Thread;
     LRESULT Result;
     MSG Msg;
@@ -587,7 +587,7 @@ static void Test_Keyboard(HWND Window)
 static LRESULT CALLBACK MouseProc(int Code, WPARAM WParam, LPARAM LParam)
 {
     MOUSEHOOKSTRUCT *Mouse = (MOUSEHOOKSTRUCT *)LParam;
-    EVENT *Event = AddEvent(WH_MOUSE, Code, WParam, LParam);
+    HOOK_EVENT *Event = AddEvent(WH_MOUSE, Code, WParam, LParam);
 
     if (Event != NULL)
     {
@@ -617,7 +617,7 @@ static UINT MoveTo(LONG X, LONG Y)
 
 static void Test_Mouse(HWND Window)
 {
-    const EVENT *Event;
+    const HOOK_EVENT *Event;
     MSG Msg;
 
     SetForegroundWindow(Window);
@@ -657,7 +657,7 @@ static void Test_Mouse(HWND Window)
 static LRESULT CALLBACK MsgFilterProc(int Code, WPARAM WParam, LPARAM LParam)
 {
     MSG *Msg = (MSG *)LParam;
-    EVENT *Event = AddEvent(WH_MSGFILTER, Code, WParam, LParam);
+    HOOK_EVENT *Event = AddEvent(WH_MSGFILTER, Code, WParam, LParam);
 
     if (Event != NULL)
     {

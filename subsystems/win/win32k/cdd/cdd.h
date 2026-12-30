@@ -50,6 +50,7 @@ typedef struct _RCDD_PDEV
    ULONG BlueMask;
    PVOID ScreenPtr;            /* Mapped WDDM scan-out (dxgkrnl shadow FB)    */
    BOOL ScreenMirrorNeeded;   /* The driver cannot capture: reads use DWM's copy */
+   BOOL ScreenMirrorHeld;     /* DWM gave a copy and has not taken it back */
    BOOL ScreenMirrorValid;    /* CaptureSurface holds such a copy */
    BOOL ScreenMirrorProbed;   /* The driver has answered whether it can capture */
    KMUTEX CaptureMutex;       /* Protects the reusable composed-screen DIB. */

@@ -10,6 +10,9 @@
 
 #define W32K_READ_BPP 4u
 
+/* PrintScreen runs on the thread that delivers the input, so each of its two waits is bounded */
+#define W32K_PICTURE_WAIT (250 * 10000LL)
+
 static
 BOOLEAN
 W32kIsReadListed(
@@ -105,16 +108,76 @@ W32kServeScreenReads(
     }
 }
 
+static
+VOID
+W32kUpdateScreenMirror(
+    _Inout_ PW32K_COMPOSE_SESSION State)
+{
+    State->ScreenMirror = (State->MirrorFlags & DWM_MIRROR_NEEDED) != 0 || State->LeavesOut;
+}
+
+/* The compositor copies the screen for a display that can capture itself only to leave protected windows out */
+VOID
+W32kSetCopyLeavesOut(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _In_ BOOLEAN Excluded)
+{
+    BOOLEAN LeavesOut = Excluded && (State->MirrorFlags & DWM_MIRROR_POSSIBLE);
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (State->LeavesOut != LeavesOut)
+    {
+        State->LeavesOut = LeavesOut;
+        State->MirrorCurrent = FALSE;
+        InterlockedExchange(&State->CopyStamp, 0);
+        if (!LeavesOut)
+            W32kDropScreenCopy();
+    }
+    W32kUpdateScreenMirror(State);
+}
+
+VOID
+W32kScreenCopyStored(
+    _In_ ULONG CaptureStamp)
+{
+    InterlockedExchange(&W32kComposeState()->CopyStamp, (LONG)CaptureStamp);
+}
+
+VOID
+W32kCaptureChanged(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+    RECTL Rect;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (++State->CaptureStamp == 0)
+        State->CaptureStamp = 1;
+    State->MirrorCurrent = FALSE;
+    if (State->Compositor == NULL || Window->Redirection == NULL)
+        return;
+    Rect.left = Window->WindowRect.left;
+    Rect.top = Window->WindowRect.top;
+    Rect.right = Window->WindowRect.right;
+    Rect.bottom = Window->WindowRect.bottom;
+    W32kLockDamage(State);
+    W32kAddDamageLocked(State, &Rect, FALSE);
+    W32kUnlockDamage(State);
+}
+
 VOID
 W32kTakeScreenReadInput(
     _Inout_ PW32K_COMPOSE_SESSION State,
-    _In_ BOOLEAN Mirror,
+    _In_ ULONG MirrorFlags,
     _In_ ULONG Served)
 {
     ASSERT(W32kIsUserLockedExclusive());
 
-    State->ScreenMirror = Mirror;
-    if (!Mirror)
+    State->MirrorFlags = MirrorFlags;
+    W32kUpdateScreenMirror(State);
+    if (!State->ScreenMirror)
     {
         State->MirrorCurrent = FALSE;
         W32kServeScreenReads(State, State->NextScreenRead);
@@ -155,15 +218,17 @@ W32kFailScreenReads(
 {
     ASSERT(W32kIsUserLockedExclusive());
 
-    State->ScreenMirror = FALSE;
+    State->MirrorFlags = 0;
+    W32kSetCopyLeavesOut(State, FALSE);
     State->MirrorCurrent = FALSE;
     W32kServeScreenReads(State, State->NextScreenRead);
     ASSERT(IsListEmpty(&State->ScreenReads));
 }
 
+static
 VOID
-W32kPrepareScreenRead(
-    _In_opt_ HDC Source)
+W32kWaitForScreenRead(
+    _In_opt_ PLARGE_INTEGER Timeout)
 {
     PW32K_COMPOSE_SESSION State;
     PW32K_SCREEN_READ Read;
@@ -172,20 +237,18 @@ W32kPrepareScreenRead(
 
     PAGED_CODE();
 
-    if (Source == NULL || ExGetPreviousMode() != UserMode || W32kIsUserLocked() || !W32kIsScreenDc(Source))
-        return;
-
     W32kEnterUserExclusive();
     State = W32kComposeState();
-    if (State->Compositor == NULL || State->Compositor == PsGetCurrentProcess())
+    if (State->Compositor != NULL && State->Compositor != PsGetCurrentProcess() && !State->ScreenMirror)
     {
         W32kLeaveUser();
-        return;
+        (VOID)W32kWaitForComposedScreen(Timeout);
+        W32kEnterUserExclusive();
     }
-    if (!State->ScreenMirror)
+    /* The frame waited for may be the first one that leaves protected windows out of a copy */
+    if (State->Compositor == NULL || State->Compositor == PsGetCurrentProcess() || !State->ScreenMirror)
     {
         W32kLeaveUser();
-        (VOID)W32kWaitForComposedScreen();
         return;
     }
     W32kLockDamage(State);
@@ -210,7 +273,7 @@ W32kPrepareScreenRead(
     W32kWakeForRead(State);
 
     W32kLeaveUser();
-    Status = KeWaitForSingleObject(&Read->Done, UserRequest, UserMode, FALSE, NULL);
+    Status = KeWaitForSingleObject(&Read->Done, UserRequest, UserMode, FALSE, Timeout);
     W32kEnterUserExclusive();
 
     if (W32kIsScreenReadListed(Read))
@@ -220,6 +283,117 @@ W32kPrepareScreenRead(
     }
     W32kLeaveUser();
     ExFreePoolWithTag(Read, W32K_TAG_COMPOSE);
+}
+
+/* FIXME: an excluded window reads black, not as what lies under it, until the compositor's copy leaves it out */
+static
+BOOLEAN
+W32kHideProtectedWindows(
+    _In_ PW32K_COMPOSE_SESSION State,
+    _In_ PW32K_WINDOW DesktopWindow,
+    _Inout_ PW32K_RGN Hidden)
+{
+    BOOLEAN LeftOut = State->LeavesOut && (ULONG)ReadAcquire(&State->CopyStamp) == State->CaptureStamp;
+    PW32K_WINDOW Window;
+    PLIST_ENTRY Entry;
+    W32K_RGN Region;
+    BOOLEAN Added;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (Entry = DesktopWindow->Children.Flink; Entry != &DesktopWindow->Children; Entry = Entry->Flink)
+    {
+        Window = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
+        if (Window->DisplayAffinity == WDA_NONE || (LeftOut && Window->DisplayAffinity == WDA_EXCLUDEFROMCAPTURE))
+            continue;
+        if (!W32kGetWindowScreenRegion(Window, &Region))
+            return FALSE;
+        Added = W32kRgnCombine(Hidden, Hidden, &Region, RGN_OR);
+        W32kRgnFree(&Region);
+        if (!Added)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* Waits for a current screen and returns, in the pixels of the source, what the caller must not read */
+VOID
+W32kPrepareScreenRead(
+    _In_opt_ HDC Source,
+    _Out_ PW32K_RGN Hidden)
+{
+    PW32K_COMPOSE_SESSION State;
+    PW32K_WINDOW Window = NULL;
+    PW32K_DESKTOP Desktop;
+    HWND Handle = NULL;
+    BOOLEAN Complete = TRUE;
+    BOOLEAN Screen;
+
+    PAGED_CODE();
+
+    W32kRgnInitialize(Hidden);
+    if (Source == NULL || ExGetPreviousMode() != UserMode || W32kIsUserLocked() || !W32kIsDisplayDc(Source, &Screen))
+        return;
+    if (Screen)
+        W32kWaitForScreenRead(NULL);
+    else
+        Handle = NtUserWindowFromDC(Source);
+
+    W32kEnterUserShared();
+    State = W32kComposeState();
+    if (State->Compositor == NULL || State->Compositor != PsGetCurrentProcess())
+    {
+        if (Screen)
+        {
+            Desktop = W32kGetInputDesktop();
+            Window = Desktop != NULL ? W32kGetDesktopWindow(Desktop) : NULL;
+            if (Window != NULL)
+                Complete = W32kHideProtectedWindows(State, Window, Hidden);
+        }
+        else if (Handle != NULL)
+        {
+            Window = W32kValidateWindow(Handle);
+            Window = Window != NULL ? W32kRedirectionTopLevel(Window) : NULL;
+            Complete = Window == NULL || Window->DisplayAffinity == WDA_NONE || Window->Thread == NULL ||
+                       Window->Thread->Process == W32kGetCurrentProcess();
+        }
+    }
+    W32kLeaveUser();
+    if (!Complete)
+    {
+        W32kRgnFree(Hidden);
+        W32kRgnInitialize(Hidden);
+        W32kRgnSetRect(Hidden, 0, 0, MAXLONG, MAXLONG);
+    }
+}
+
+VOID
+W32kPrepareScreenPicture(
+    _Out_ PW32K_RGN Hidden)
+{
+    LARGE_INTEGER Timeout;
+    PW32K_DESKTOP Desktop;
+    PW32K_WINDOW Window;
+    BOOLEAN Complete;
+
+    PAGED_CODE();
+    ASSERT(!W32kIsUserLocked());
+
+    W32kRgnInitialize(Hidden);
+    Timeout.QuadPart = -W32K_PICTURE_WAIT;
+    W32kWaitForScreenRead(&Timeout);
+
+    W32kEnterUserShared();
+    Desktop = W32kGetInputDesktop();
+    Window = Desktop != NULL ? W32kGetDesktopWindow(Desktop) : NULL;
+    Complete = Window != NULL && W32kHideProtectedWindows(W32kComposeState(), Window, Hidden);
+    W32kLeaveUser();
+    if (!Complete)
+    {
+        W32kRgnFree(Hidden);
+        W32kRgnInitialize(Hidden);
+        W32kRgnSetRect(Hidden, 0, 0, MAXLONG, MAXLONG);
+    }
 }
 
 NTSTATUS
@@ -361,7 +535,7 @@ W32kBlitWindowRead(
     Previous = Memory != NULL ? NtGdiSelectBitmap(Memory, Handle) : NULL;
     if (Previous != NULL)
     {
-        Copied = NtGdiBitBlt(Target, 0, 0, Width, Height, Memory, X, Y, SRCCOPY, 0, 0);
+        Copied = NtGdiBitBlt(Target, 0, 0, Width, Height, Memory, X, Y, SRCCOPY, CLR_INVALID, 0);
         NtGdiSelectBitmap(Memory, (HBITMAP)Previous);
     }
     if (Memory != NULL)
@@ -429,6 +603,7 @@ W32kPrintComposedWindow(
     Printed = Status == STATUS_WAIT_0 && Read->Ready && W32kWindowAlive(Window) &&
               Window->WindowRect.right - Window->WindowRect.left == Width &&
               Window->WindowRect.bottom - Window->WindowRect.top == Height &&
+              Window->DisplayAffinity == WDA_NONE &&
               W32kBlitWindowRead(Window, Read, Target, ClientOnly);
     ExFreePoolWithTag(Read->Bits, W32K_TAG_COMPOSE);
     ExFreePoolWithTag(Read, W32K_TAG_COMPOSE);

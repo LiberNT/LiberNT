@@ -24,14 +24,14 @@
 #include <imm.h>
 #include <immdev.h>
 #include <shellapi.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <wine/winternl.h>
 #else
 #include <winternl.h>
 #endif
 
 #ifndef W32KAPI
-# if defined(__REACTOS__) && defined(_W32KCLIENT_)
+# if defined(__LIBERNT__) && defined(_W32KCLIENT_)
 #  define W32KAPI
 # elif defined(_WIN32U_) || defined(WINE_UNIX_LIB)
 #  define W32KAPI DECLSPEC_EXPORT
@@ -105,7 +105,8 @@ struct user_entry
     USER32_CALLBACK_ENTRY(LoadWallpaper) \
     USER32_CALLBACK_ENTRY(LoadCursorFile) \
     USER32_CALLBACK_ENTRY(LoadApiHookModule) \
-    USER32_CALLBACK_ENTRY(RimDeviceChange)
+    USER32_CALLBACK_ENTRY(RimDeviceChange) \
+    USER32_CALLBACK_ENTRY(DelegateProc)
 
 enum
 {
@@ -131,12 +132,18 @@ static inline NTSTATUS KeUserDispatchCallback( const struct dispatch_callback_pa
 /* TEB thread info, not compatible with Windows */
 struct ntuser_thread_info
 {
+#ifdef __LIBERNT__
+    UINT64         client_header[4];  /* the first members of the Windows CLIENTINFO */
+#endif
     UINT64         driver_data;       /* driver-specific data */
     DWORD          message_time;      /* value for GetMessageTime */
     DWORD          message_pos;       /* value for GetMessagePos */
     UINT64         message_extra;     /* value for GetMessageExtraInfo */
     INPUT_MESSAGE_SOURCE msg_source;  /* Message source for current message */
     WORD           recursion_count;   /* SendMessage recursion counter */
+#ifdef __LIBERNT__
+    WORD           dpi_hosting;       /* DPI_HOSTING_BEHAVIOR of the windows the thread creates */
+#endif
     UINT           receive_flags;     /* currently received message flags */
     UINT           top_window;        /* desktop window */
     UINT           msg_window;        /* HWND_MESSAGE parent window */
@@ -333,6 +340,19 @@ struct rim_device_change_params
     DWORD input_type;
     USHORT usage;
     USHORT usage_page;
+};
+
+/* NtUserDelegateProc params */
+struct delegate_proc_params
+{
+    UINT64 callback;
+    UINT64 context;
+    UINT64 hwnd;
+    UINT64 wparam;
+    UINT64 lparam;
+    UINT message;
+    DWORD time;
+    POINT pt;
 };
 
 /* NtUserLoadSysMenu params */
@@ -611,6 +631,14 @@ struct cursoricon_desc
     HRSRC rsrc;
 };
 
+/* NtUserFindExistingCursorIcon parameter; a size of 0 matches every size */
+typedef struct tagFINDEXISTINGCURICONPARAM
+{
+    BOOL bIcon;
+    LONG cx;
+    LONG cy;
+} FINDEXISTINGCURICONPARAM;
+
 struct client_menu_name
 {
     char  *nameA;
@@ -808,7 +836,7 @@ struct tagCOMPOSITION_TARGET_ID;
 struct tagCOMPOSITION_TARGET_STATS;
 
 W32KAPI HKL     WINAPI NtUserActivateKeyboardLayout( HKL layout, UINT flags );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 W32KAPI HKL     WINAPI NtUserLoadKeyboardLayoutEx( HANDLE file, DWORD offset, DWORD nls_offset, void *tables,
                                                    HKL unload, UNICODE_STRING *klid, DWORD layout, UINT flags );
 W32KAPI BOOL    WINAPI NtUserUnloadKeyboardLayout( HKL layout );
@@ -894,7 +922,7 @@ W32KAPI UINT    WINAPI NtUserEnumClipboardFormats( UINT format );
 W32KAPI NTSTATUS WINAPI NtUserEnumDisplayDevices( UNICODE_STRING *device, DWORD index,
                                                   DISPLAY_DEVICEW *info, DWORD flags );
 W32KAPI BOOL    WINAPI NtUserEnumDisplayMonitors( HDC hdc, RECT *rect, MONITORENUMPROC proc, LPARAM lp );
-W32KAPI BOOL    WINAPI NtUserEnumDisplaySettings( UNICODE_STRING *device, DWORD mode,
+W32KAPI NTSTATUS WINAPI NtUserEnumDisplaySettings( UNICODE_STRING *device, DWORD mode,
                                                   DEVMODEW *dev_mode, DWORD flags );
 W32KAPI INT     WINAPI NtUserExcludeUpdateRgn( HDC hdc, HWND hwnd );
 W32KAPI HICON   WINAPI NtUserFindExistingCursorIcon( UNICODE_STRING *module, UNICODE_STRING *res_name,
@@ -938,7 +966,7 @@ W32KAPI INT     WINAPI NtUserGetKeyNameText( LONG lparam, WCHAR *buffer, INT siz
 W32KAPI SHORT   WINAPI NtUserGetKeyState( INT vkey );
 W32KAPI HKL     WINAPI NtUserGetKeyboardLayout( DWORD thread_id );
 W32KAPI UINT    WINAPI NtUserGetKeyboardLayoutList( INT size, HKL *layouts );
-W32KAPI BOOL    WINAPI NtUserGetKeyboardLayoutName( WCHAR *name );
+W32KAPI BOOL    WINAPI NtUserGetKeyboardLayoutName( UNICODE_STRING *name );
 W32KAPI BOOL    WINAPI NtUserGetKeyboardState( BYTE *state );
 W32KAPI BOOL    WINAPI NtUserGetLayeredWindowAttributes( HWND hwnd, COLORREF *key, BYTE *alpha, DWORD *flags );
 W32KAPI BOOL    WINAPI NtUserGetMenuBarInfo( HWND hwnd, LONG id, LONG item, MENUBARINFO *info );
@@ -1242,9 +1270,9 @@ W32KAPI BOOL     WINAPI NtUserEnableWindowResizeOptimization( HWND hwnd, BOOL en
 W32KAPI BOOL     WINAPI NtUserEnableResizeLayoutSynchronization( HWND hwnd, BOOL enable );
 W32KAPI BOOL     WINAPI NtUserIsResizeLayoutSynchronizationEnabled( HWND hwnd );
 W32KAPI BOOL     WINAPI NtUserEnableMouseInPointerForWindow( HWND hwnd, BOOL enable );
-W32KAPI BOOL     WINAPI NtUserEnableWindowShellWindowManagementBehavior( HWND hwnd, BOOL enable );
+W32KAPI BOOL     WINAPI NtUserEnableWindowShellWindowManagementBehavior( HWND hwnd, BOOL enable, void *reserved );
 W32KAPI BOOL     WINAPI NtUserMarkWindowForRawMouse( HWND hwnd );
-W32KAPI BOOL     WINAPI NtUserDeferWindowDpiChanges( HWND hwnd, BOOL defer );
+W32KAPI BOOL     WINAPI NtUserDeferWindowDpiChanges( HWND hwnd );
 W32KAPI BOOL     WINAPI NtUserRestoreWindowDpiChanges( HWND hwnd );
 W32KAPI BOOL     WINAPI NtUserEnableModernAppWindowKeyboardIntercept( HWND hwnd, BOOL enable );
 W32KAPI BOOL     WINAPI NtUserGetWindowBand( HWND hwnd, DWORD * band );
@@ -1300,7 +1328,7 @@ W32KAPI BOOL     WINAPI NtUserSetProcessLaunchForegroundPolicy( DWORD pid, DWORD
 W32KAPI BOOL     WINAPI NtUserEnableShellWindowManagementBehavior( HWND hwnd, BOOL enable );
 W32KAPI HANDLE   WINAPI NtUserGetQueueIocp( void );
 W32KAPI HANDLE   WINAPI NtUserInitThreadCoreMessagingIocp( HWND hwnd, DWORD * flags );
-W32KAPI BOOL     WINAPI NtUserDrainThreadCoreMessagingCompletions( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserDrainThreadCoreMessagingCompletions( void );
 W32KAPI BOOL     WINAPI NtUserRemoveQueueCompletion( HWND hwnd );
 W32KAPI BOOL     WINAPI NtUserAcquireIAMKey( ULONG_PTR *key );
 W32KAPI BOOL     WINAPI NtUserAcquireInteractiveControlBackgroundAccess( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 );
@@ -1324,7 +1352,7 @@ W32KAPI BOOL     WINAPI NtUserCreateBaseWindow( ULONG_PTR arg1, ULONG_PTR arg2, 
 W32KAPI BOOL     WINAPI NtUserCreateDCompositionHwndTarget( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 );
 W32KAPI NTSTATUS WINAPI NtUserCreateLocalMemHandle( HANDLE handle, void *buffer, ULONG size, ULONG *needed );
 W32KAPI BOOL     WINAPI NtUserCreatePalmRejectionDelayZone( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3, ULONG_PTR arg4, ULONG_PTR arg5 );
-W32KAPI HSYNTHETICPOINTERDEVICE WINAPI NtUserCreateSyntheticPointerDevice2( const SYNTHETIC_DEVICE_CREATION_PARAMS *params );
+W32KAPI HSYNTHETICPOINTERDEVICE WINAPI NtUserCreateSyntheticPointerDevice2( const SYNTHETIC_DEVICE_CREATION_PARAMS *params, void *reserved );
 W32KAPI HWINSTA  WINAPI NtUserCreateWindowStationEx( OBJECT_ATTRIBUTES *attr, ACCESS_MASK mask, ULONG arg3, ULONG arg4, ULONG arg5, ULONG arg6, ULONG arg7, ULONG arg8, ULONG arg9 );
 W32KAPI BOOL     WINAPI NtUserCsDdeUninitialize( ULONG_PTR arg1 );
 W32KAPI BOOL     WINAPI NtUserCtxDisplayIOCtl( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 );
@@ -1348,7 +1376,7 @@ W32KAPI BOOL     WINAPI NtUserDwmKernelShutdown( void );
 W32KAPI BOOL     WINAPI NtUserDwmKernelStartup( void );
 W32KAPI BOOL     WINAPI NtUserDwmLockScreenUpdates( BOOL lock );
 W32KAPI BOOL     WINAPI NtUserDwmValidateWindow( ULONG_PTR arg1, ULONG_PTR arg2 );
-W32KAPI BOOL     WINAPI NtUserDwmWindowNotificationsEnabled( void );
+W32KAPI BOOL     WINAPI NtUserDwmWindowNotificationsEnabled( HWND hwnd );
 W32KAPI BOOL     WINAPI NtUserEnableIAMAccess( ULONG_PTR key, BOOL enable );
 W32KAPI BOOL     WINAPI NtUserEnableMouseInputForCursorSuppression( BOOL enable );
 W32KAPI BOOL     WINAPI NtUserEnableSessionForMMCSS( BOOL enable );
@@ -1362,14 +1390,14 @@ W32KAPI HWND     WINAPI NtUserFrostCrashedWindow( HWND crashed, HWND frost );
 W32KAPI BOOL     WINAPI NtUserFunctionalizeDisplayConfig( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3, ULONG_PTR arg4, ULONG_PTR arg5, ULONG_PTR arg6 );
 W32KAPI BOOL     WINAPI NtUserGetActiveProcessesDpis( void );
 W32KAPI DWORD    WINAPI NtUserGetAppImeLevel( HWND hwnd );
-W32KAPI BOOL     WINAPI NtUserGetCPD( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 );
+W32KAPI ULONG_PTR WINAPI NtUserGetCPD( HWND hwnd, DWORD flags, ULONG_PTR proc );
 W32KAPI BOOL     WINAPI NtUserGetClipboardAccessToken( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserGetCurrentDpiInfoForWindow( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserGetDCompositionHwndBitmap( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserGetDManipHookInitFunction( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserGetDesktopVisualTransform( ULONG_PTR arg1 );
 W32KAPI DWORD    WINAPI NtUserGetDeviceChangeInfo( void );
-W32KAPI HCURSOR  WINAPI NtUserGetDwmCursorShape( void );
+W32KAPI HCURSOR  WINAPI NtUserGetDwmCursorShape( void *reserved1, void *reserved2, void *reserved3, void *reserved4 );
 W32KAPI BOOL     WINAPI NtUserGetExtendedPointerDeviceProperty( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserGetHDevName( HANDLE hdev, WCHAR *name );
 W32KAPI BOOL     WINAPI NtUserGetHimetricScaleFactorFromPixelLocation( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3, ULONG_PTR arg4, ULONG_PTR arg5 );
@@ -1392,7 +1420,7 @@ W32KAPI BOOL     WINAPI NtUserGetPointerFrameTimes( ULONG_PTR arg1, ULONG_PTR ar
 W32KAPI BOOL     WINAPI NtUserGetPointerIdForPromotion( void );
 W32KAPI BOOL     WINAPI NtUserGetPointerProprietaryId( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserGetProcessUIContextInformation( ULONG_PTR arg1, ULONG_PTR arg2 );
-W32KAPI BOOL     WINAPI NtUserGetProp2( void );
+W32KAPI HANDLE     WINAPI NtUserGetProp2( HWND hwnd, void *name );
 W32KAPI BOOL     WINAPI NtUserGetRequiredCursorSizes( UINT *sizes, UINT *count );
 W32KAPI BOOL     WINAPI NtUserGetResizeDCompositionSynchronizationObject( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserGetSharedWindowData( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3, ULONG_PTR arg4 );
@@ -1451,7 +1479,7 @@ W32KAPI BOOL     WINAPI NtUserPromotePointer( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserPromotePrimaryPointerToDrag( void );
 W32KAPI HWND     WINAPI NtUserQueryBSDRWindow( void );
 W32KAPI BOOL     WINAPI NtUserQueryInformationThread( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3, ULONG_PTR arg4 );
-W32KAPI BOOL     WINAPI NtUserRaiseLowerShellWindow( void );
+W32KAPI BOOL     WINAPI NtUserRaiseLowerShellWindow( HWND hwnd, DWORD raise );
 W32KAPI BOOL     WINAPI NtUserReassociateQueueEventCompletionPacket( void );
 W32KAPI BOOL     WINAPI NtUserRegisterBSDRWindow( HWND hwnd, ULONG_PTR value );
 W32KAPI BOOL     WINAPI NtUserRegisterCoreMessagingEndPoint( void );
@@ -1493,7 +1521,7 @@ W32KAPI BOOL     WINAPI NtUserSendEventMessage( ULONG_PTR arg1, ULONG_PTR arg2, 
 W32KAPI BOOL     WINAPI NtUserSendInteractiveControlHapticsReport( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 );
 W32KAPI BOOL     WINAPI NtUserSetActivationFilter( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserSetActiveProcessForMonitor( ULONG_PTR arg1, ULONG_PTR arg2 );
-W32KAPI BOOL     WINAPI NtUserSetAdditionalPowerThrottlingProcess( void );
+W32KAPI BOOL     WINAPI NtUserSetAdditionalPowerThrottlingProcess( HANDLE process, DWORD throttle, void *reserved );
 W32KAPI BOOL     WINAPI NtUserSetAppImeLevel( HWND hwnd, DWORD level );
 W32KAPI BOOL     WINAPI NtUserSetAutoRotation( BOOL enable );
 W32KAPI BOOL     WINAPI NtUserSetBridgeWindowChild( ULONG_PTR arg1, ULONG_PTR arg2 );
@@ -1502,7 +1530,7 @@ W32KAPI BOOL     WINAPI NtUserSetCalibrationData( ULONG_PTR arg1, ULONG_PTR arg2
 W32KAPI BOOL     WINAPI NtUserSetCancelRotationDelayHintWindow( HWND hwnd );
 W32KAPI BOOL     WINAPI NtUserSetCoreWindow( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserSetCoreWindowPartner( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 );
-W32KAPI BOOL     WINAPI NtUserSetCoveredWindowStates( void );
+W32KAPI BOOL     WINAPI NtUserSetCoveredWindowStates( void *states, DWORD count, void *reserved );
 W32KAPI BOOL     WINAPI NtUserSetCursorIconDataEx( HCURSOR cursor, UNICODE_STRING *module, UNICODE_STRING *res_name,
                                                   struct cursoricon_desc *desc, UINT dpi );
 W32KAPI BOOL     WINAPI NtUserSetDesktopColorTransform( ULONG_PTR arg1 );
@@ -1526,7 +1554,7 @@ W32KAPI BOOL     WINAPI NtUserSetModernAppWindow( HWND hwnd, HWND partner );
 W32KAPI BOOL     WINAPI NtUserSetMonitorWorkArea( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserSetProcessUIAccessZorder( void );
 W32KAPI BOOL     WINAPI NtUserSetProcessWin32Capabilities( void );
-W32KAPI BOOL     WINAPI NtUserSetProp2( void );
+W32KAPI BOOL     WINAPI NtUserSetProp2( HWND hwnd, void *name, HANDLE data );
 W32KAPI BOOL     WINAPI NtUserSetSensorPresence( ULONG_PTR arg1 );
 W32KAPI BOOL     WINAPI NtUserSetSharedWindowData( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 );
 W32KAPI BOOL     WINAPI NtUserSetShellSpecialWindow( void );
@@ -1536,14 +1564,14 @@ W32KAPI BOOL     WINAPI NtUserSetTargetForResourceBrokering( ULONG_PTR arg1, ULO
 W32KAPI BOOL     WINAPI NtUserSetThreadInputBlocked( DWORD tid, BOOL blocked );
 W32KAPI BOOL     WINAPI NtUserSetThreadLayoutHandles( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserSetThreadQueueMergeSetting( DWORD tid, DWORD setting );
-W32KAPI BOOL     WINAPI NtUserSetUserObjectCapability( void );
+W32KAPI BOOL     WINAPI NtUserSetUserObjectCapability( HANDLE object, DWORD capability, DWORD enable, void *reserved );
 W32KAPI BOOL     WINAPI NtUserSetWaitForQueueAttach( BOOL wait );
 W32KAPI BOOL     WINAPI NtUserSetWatermarkStrings( const UNICODE_STRING *str );
 W32KAPI BOOL     WINAPI NtUserSetWindowCompositionAttribute( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserSetWindowCompositionTransition( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3, ULONG_PTR arg4, ULONG_PTR arg5, ULONG_PTR arg6, ULONG_PTR arg7 );
-W32KAPI BOOL     WINAPI NtUserSetWindowMessageCapability( void );
+W32KAPI BOOL     WINAPI NtUserSetWindowMessageCapability( HWND hwnd, DWORD message, DWORD capability, void *reserved );
 W32KAPI BOOL     WINAPI NtUserSetWindowShowState( HWND hwnd, UINT show_state, const RECT *rect, DWORD flags );
-W32KAPI BOOL     WINAPI NtUserShellForegroundBoostProcess( void );
+W32KAPI BOOL     WINAPI NtUserShellForegroundBoostProcess( HANDLE process, DWORD boost );
 W32KAPI BOOL     WINAPI NtUserShellHandwritingDelegateInput( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 );
 W32KAPI BOOL     WINAPI NtUserShellHandwritingHandleDelegatedInput( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI BOOL     WINAPI NtUserShellHandwritingUndelegateInput( ULONG_PTR arg1, ULONG_PTR arg2 );
@@ -1585,7 +1613,7 @@ W32KAPI NTSTATUS WINAPI NtDCompositionCommitSynchronizationObject( ULONG_PTR arg
 W32KAPI NTSTATUS WINAPI NtDCompositionConfirmFrame( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI NTSTATUS WINAPI NtDCompositionConnectPipe( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 );
 W32KAPI NTSTATUS WINAPI NtDCompositionCreateAndBindSharedSection( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3, ULONG_PTR arg4 );
-W32KAPI NTSTATUS WINAPI NtDCompositionCreateBufferCollection( void );
+W32KAPI NTSTATUS WINAPI NtDCompositionCreateBufferCollection( void *reserved1, void *reserved2, void *reserved3, void *reserved4, void *reserved5 );
 W32KAPI NTSTATUS WINAPI NtDCompositionCreateSharedResourceHandle( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI NTSTATUS WINAPI NtDCompositionCreateSynchronizationObject( ULONG_PTR arg1 );
 W32KAPI NTSTATUS WINAPI NtDCompositionDuplicateHandleToProcess( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 );
@@ -1614,7 +1642,7 @@ W32KAPI NTSTATUS WINAPI NtDCompositionSetChannelConnectionId( ULONG_PTR arg1, UL
 W32KAPI NTSTATUS WINAPI NtDCompositionSetChildRootVisual( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI NTSTATUS WINAPI NtDCompositionSetDebugCounter( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI NTSTATUS WINAPI NtDCompositionSuspendAnimations( ULONG_PTR arg1, ULONG_PTR arg2 );
-W32KAPI NTSTATUS WINAPI NtDCompositionSyncWait( void );
+W32KAPI NTSTATUS WINAPI NtDCompositionSyncWait( void *reserved );
 W32KAPI NTSTATUS WINAPI NtDCompositionSynchronize( ULONG_PTR arg1, ULONG_PTR arg2 );
 W32KAPI NTSTATUS WINAPI NtDCompositionTelemetrySetApplicationId( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 );
 W32KAPI NTSTATUS WINAPI NtDCompositionUpdatePointerCapture( ULONG_PTR arg1, ULONG_PTR arg2 );
@@ -1626,9 +1654,9 @@ W32KAPI NTSTATUS WINAPI NtDxgkCheckSinglePlaneForMultiPlaneOverlaySupport( ULONG
 W32KAPI NTSTATUS WINAPI NtDxgkCreateTrackedWorkload( ULONG_PTR arg1 );
 W32KAPI NTSTATUS WINAPI NtDxgkDestroyTrackedWorkload( ULONG_PTR arg1 );
 W32KAPI NTSTATUS WINAPI NtDxgkDispMgrOperation( ULONG_PTR arg1 );
-W32KAPI NTSTATUS WINAPI NtDxgkDisplayMuxSwitchExecute( void );
-W32KAPI NTSTATUS WINAPI NtDxgkDisplayMuxSwitchFinish( void );
-W32KAPI NTSTATUS WINAPI NtDxgkDisplayMuxSwitchPrepare( void );
+W32KAPI NTSTATUS WINAPI NtDxgkDisplayMuxSwitchExecute( void *reserved );
+W32KAPI NTSTATUS WINAPI NtDxgkDisplayMuxSwitchFinish( void *reserved );
+W32KAPI NTSTATUS WINAPI NtDxgkDisplayMuxSwitchPrepare( void *reserved );
 W32KAPI NTSTATUS WINAPI NtDxgkDisplayPortOperation( ULONG_PTR arg1 );
 W32KAPI NTSTATUS WINAPI NtDxgkDuplicateHandle( ULONG_PTR arg1 );
 W32KAPI NTSTATUS WINAPI NtDxgkEnumProcesses( ULONG_PTR arg1 );

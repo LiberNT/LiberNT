@@ -18,14 +18,16 @@ static DRIVER_OBJECT FakeDriver;
 static LONG LockDepth;
 static jmp_buf LeaveThread;
 static ULONG Registrations;
-static PDRIVER_NOTIFICATION_CALLBACK_ROUTINE Callbacks[2];
-static PVOID Contexts[2];
-static const GUID *Classes[2];
+static PDRIVER_NOTIFICATION_CALLBACK_ROUTINE Callbacks[3];
+static PVOID Contexts[3];
+static const GUID *Classes[3];
 static ULONG Waits;
+static BOOLEAN OwnsConsole;
 
 static UNICODE_STRING KeyboardLink = RTL_CONSTANT_STRING(L"\\??\\HID#VID_0627&PID_0001#1&0#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}");
 static UNICODE_STRING MouseLink = RTL_CONSTANT_STRING(L"\\??\\HID#VID_0627&PID_0001#2&0#{378de44c-56ef-11d1-bc8c-00a0c91405dd}");
 
+BOOLEAN NTAPI W32kSessionOwnsConsole(VOID) { return OwnsConsole; }
 PW32K_PROCESS NTAPI W32kGetCurrentProcess(VOID) { return &FakeProcess; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &FakeThread; }
 NTSTATUS W32kEnsureThreadState(PW32K_THREAD Thread)
@@ -120,6 +122,11 @@ QueuedChanges(
     return Found;
 }
 
+USHORT NTAPI W32kGetKeyboardIndicators(VOID) { return 0; }
+
+static KTIMER PointerTimer;
+PKTIMER W32kScreenPointerTimer(VOID) { return &PointerTimer; }
+
 int main(void)
 {
     PW32K_RAW_SIGNALS Signals;
@@ -130,12 +137,26 @@ int main(void)
     W32kInitializeRawDevices(&FakeDriver);
     W32kLeaveUser();
 
+    /* A report goes to one reader only, so a session without the console leaves the devices alone */
     if (setjmp(LeaveThread) == 0)
         NtUserCreateSystemThreads();
     HOST_CHECK(Waits == 1);
-    HOST_CHECK(Registrations == 2);
+    HOST_CHECK(Registrations == 0);
+    HOST_CHECK(W32kRawSignals != NULL);
+    HOST_CHECK(QueuedChanges(RIM_TYPEKEYBOARD, TRUE, &KeyboardLink) == 0);
+
+    ExFreePoolWithTag(W32kRawSignals, W32K_TAG_RAW_DEVICE);
+    W32kRawSignals = NULL;
+    InterlockedExchange(&W32kRawThreadStarted, 0);
+    Registrations = 0;
+    OwnsConsole = TRUE;
+    if (setjmp(LeaveThread) == 0)
+        NtUserCreateSystemThreads();
+    HOST_CHECK(Waits == 2);
+    HOST_CHECK(Registrations == 3);
     HOST_CHECK(IsEqualGUID(Classes[0], &GUID_DEVINTERFACE_KEYBOARD));
     HOST_CHECK(IsEqualGUID(Classes[1], &GUID_DEVINTERFACE_MOUSE));
+    HOST_CHECK(IsEqualGUID(Classes[2], &GUID_DEVINTERFACE_HID));
     Signals = W32kRawSignals;
     HOST_CHECK(Signals != NULL);
     HOST_CHECK(QueuedChanges(RIM_TYPEKEYBOARD, TRUE, &KeyboardLink) == 1);

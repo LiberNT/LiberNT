@@ -24,6 +24,7 @@
 
 #include <stdlib.h>
 #include "user_private.h"
+#include "wine/exception.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(icon);
@@ -235,68 +236,99 @@ static BYTE * ICO_GetIconDirectory( LPBYTE peimage, LPicoICONDIR* lplpiID, ULONG
 	return 0;
 }
 
-/*************************************************************************
- *	ICO_ExtractIconExW		[internal]
- *
- * NOTES
- *  nIcons = 0: returns number of Icons in file
- *
- * returns
- *  invalid file: -1
- *  failure:0;
- *  success: number of icons in file (nIcons = 0) or nr of icons retrieved
- */
-static UINT ICO_ExtractIconExW(
-	LPCWSTR lpszExeFileName,
+static VOID USER32_RedirectToMunFile(LPWSTR lpszPath, DWORD cchPath)
+{
+    static const LPCWSTR SystemDirectories[] = { L"System32", L"SysWOW64" };
+    WCHAR szMunPath[MAX_PATH];
+    LPCWSTR pszName, pszParent;
+    UINT i, cch;
+
+    pszName = wcsrchr(lpszPath, L'\\');
+    if (!pszName || pszName == lpszPath)
+        return;
+    for (pszParent = pszName; pszParent > lpszPath && pszParent[-1] != L'\\'; pszParent--);
+    for (i = 0; i < ARRAY_SIZE(SystemDirectories); i++)
+    {
+        if (wcslen(SystemDirectories[i]) == (SIZE_T)(pszName - pszParent) &&
+            !_wcsnicmp(pszParent, SystemDirectories[i], pszName - pszParent))
+        {
+            break;
+        }
+    }
+    if (i == ARRAY_SIZE(SystemDirectories))
+        return;
+
+    cch = GetSystemWindowsDirectoryW(szMunPath, ARRAY_SIZE(szMunPath));
+    if (!cch || cch >= ARRAY_SIZE(szMunPath) ||
+        _snwprintf(szMunPath + cch, ARRAY_SIZE(szMunPath) - cch, L"\\SystemResources%s.mun", pszName) < 0 ||
+        GetFileAttributesW(szMunPath) == INVALID_FILE_ATTRIBUTES ||
+        wcslen(szMunPath) >= cchPath)
+    {
+        return;
+    }
+    wcscpy(lpszPath, szMunPath);
+}
+
+static BOOL ICO_IsImageFile(const BYTE *data, DWORD size, UINT *type)
+{
+    BOOL ret = FALSE;
+
+    __TRY
+    {
+        const CURSORICONFILEDIR *dir = (const CURSORICONFILEDIR *)data;
+
+        *type = IMAGE_CURSOR;
+        if (size >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "ACON", 4)) ret = TRUE;
+        else if (size >= sizeof(*dir) && !dir->idReserved && dir->idCount && (dir->idType == 1 || dir->idType == 2))
+        {
+            *type = dir->idType == 1 ? IMAGE_ICON : IMAGE_CURSOR;
+            ret = TRUE;
+        }
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        ret = FALSE;
+    }
+    __ENDTRY
+    return ret;
+}
+
+/* An icon or cursor file counts as one icon, in as many sizes as the caller asks for */
+static UINT ICO_LoadImageFile(LPCWSTR path, UINT type, HICON *icons, UINT cx, UINT cy, UINT *ids, UINT flags)
+{
+    UINT i, sizes = HIWORD(cx) && HIWORD(cy) ? 2 : 1, ret = 0;
+
+    if (ids) *ids = 0xFFFFFFFF;
+    for (i = 0; i < sizes; i++)
+    {
+        HICON icon = LoadImageW(NULL, path, type, i ? HIWORD(cx) : LOWORD(cx), i ? HIWORD(cy) : LOWORD(cy),
+                                (flags & ~LR_SHARED) | LR_LOADFROMFILE);
+        if (!icon) continue;
+        ret = 1;
+        if (icons) icons[i] = icon;
+        else if (type == IMAGE_CURSOR) DestroyCursor(icon);
+        else DestroyIcon(icon);
+    }
+    return ret;
+}
+
+static UINT ICO_ExtractIconsFromView(
+	LPBYTE peimage,
+	DWORD fsizel,
 	HICON * RetPtr,
 	INT nIconIndex,
 	UINT nIcons,
 	UINT cxDesired,
 	UINT cyDesired,
 	UINT *pIconId,
-	UINT flags)
+	UINT flags,
+	UINT **ids)
 {
 	UINT		ret = 0;
 	UINT		cx1, cx2, cy1, cy2;
 	LPBYTE		pData;
 	DWORD		sig;
-	HANDLE		hFile;
 	UINT16		iconDirCount = 0,iconCount = 0;
-	LPBYTE		peimage;
-	HANDLE		fmapping;
-	DWORD		fsizeh,fsizel;
-        WCHAR		szExePath[MAX_PATH];
-        DWORD		dwSearchReturn;
-
-	TRACE("%s, %d, %d %p 0x%08x\n", debugstr_w(lpszExeFileName), nIconIndex, nIcons, pIconId, flags);
-
-        dwSearchReturn = SearchPathW(NULL, lpszExeFileName, NULL, ARRAY_SIZE(szExePath), szExePath, NULL);
-        if ((dwSearchReturn == 0) || (dwSearchReturn > ARRAY_SIZE(szExePath)))
-        {
-            WARN("File %s not found or path too long\n", debugstr_w(lpszExeFileName));
-            return -1;
-        }
-
-	hFile = CreateFileW(szExePath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, 0);
-	if (hFile == INVALID_HANDLE_VALUE) return ret;
-	fsizel = GetFileSize(hFile,&fsizeh);
-
-	/* Map the file */
-	fmapping = CreateFileMappingW(hFile, NULL, PAGE_READONLY | SEC_COMMIT, 0, 0, NULL);
-	CloseHandle(hFile);
-	if (!fmapping)
-	{
-          WARN("CreateFileMapping error %ld\n", GetLastError() );
-	  return 0xFFFFFFFF;
-	}
-
-	if (!(peimage = MapViewOfFile(fmapping, FILE_MAP_READ, 0, 0, 0)))
-	{
-          WARN("MapViewOfFile error %ld\n", GetLastError() );
-	  CloseHandle(fmapping);
-	  return 0xFFFFFFFF;
-	}
-	CloseHandle(fmapping);
 
 	cx1 = LOWORD(cxDesired);
 	cx2 = HIWORD(cxDesired);
@@ -306,8 +338,9 @@ static UINT ICO_ExtractIconExW(
 	if (pIconId) /* Invalidate first icon identifier */
 		*pIconId = 0xFFFFFFFF;
 
-	if (!pIconId) /* if no icon identifier array present use the icon handle array as intermediate storage */
-	  pIconId = (UINT*)RetPtr;
+	/* A pair of sizes fills one entry past an odd count */
+	if (!pIconId && RetPtr && !(pIconId = *ids = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (nIcons + 1) * sizeof(UINT))))
+	  return 0;
 
 	sig = USER32_GetResourceTable(peimage, fsizel, &pData);
 
@@ -466,6 +499,9 @@ static UINT ICO_ExtractIconExW(
 	    }
 	  }
 
+	  if (cx2 && cy2 && (nIcons & 1))
+	    goto end;
+
 	  /* assure we don't get too much */
 	  if( nIcons > iconDirCount - nIconIndex )
 	    nIcons = iconDirCount - nIconIndex;
@@ -525,11 +561,113 @@ static UINT ICO_ExtractIconExW(
             if (cx2 && cy2)
                 RetPtr[++i] = CreateIconFromResourceEx(idata, idataent->Size, TRUE, 0x00030000, cx2, cy2, flags);
 	  }
-	  ret = i;	/* return number of retrieved icons */
+	  while (i > 0)
+	    if (RetPtr[--i]) ret++;	/* return number of retrieved icons */
 	}			/* if(sig == IMAGE_NT_SIGNATURE) */
 
 end:
-	UnmapViewOfFile(peimage);	/* success */
+	return ret;
+}
+
+/*************************************************************************
+ *	ICO_ExtractIconExW		[internal]
+ *
+ * NOTES
+ *  nIcons = 0: returns number of Icons in file
+ *
+ * returns
+ *  invalid file: -1
+ *  failure:0;
+ *  success: number of icons in file (nIcons = 0) or nr of icons retrieved
+ */
+static UINT ICO_ExtractIconExW(
+	LPCWSTR lpszExeFileName,
+	HICON * RetPtr,
+	INT nIconIndex,
+	UINT nIcons,
+	UINT cxDesired,
+	UINT cyDesired,
+	UINT *pIconId,
+	UINT flags)
+{
+	UINT		ret = 0, i;
+	UINT		*ids = NULL, type;
+	HANDLE		hFile;
+	LPBYTE		peimage;
+	HANDLE		fmapping;
+	DWORD		fsizeh,fsizel;
+        WCHAR		szExpandedPath[MAX_PATH], szExePath[MAX_PATH];
+        DWORD		dwSearchReturn;
+
+	TRACE("%s, %d, %d %p 0x%08x\n", debugstr_w(lpszExeFileName), nIconIndex, nIcons, pIconId, flags);
+
+	/* Without room for handles the call only counts the icons */
+	if (!RetPtr) nIcons = 0;
+	for (i = 0; i < nIcons; i++)
+	{
+	  RetPtr[i] = NULL;
+	  if (pIconId) pIconId[i] = 0xFFFFFFFF;
+	}
+	dwSearchReturn = ExpandEnvironmentStringsW(lpszExeFileName, szExpandedPath, ARRAY_SIZE(szExpandedPath));
+	if (dwSearchReturn && dwSearchReturn <= ARRAY_SIZE(szExpandedPath)) lpszExeFileName = szExpandedPath;
+
+        dwSearchReturn = SearchPathW(NULL, lpszExeFileName, NULL, ARRAY_SIZE(szExePath), szExePath, NULL);
+        if ((dwSearchReturn == 0) || (dwSearchReturn > ARRAY_SIZE(szExePath)))
+        {
+            WARN("File %s not found or path too long\n", debugstr_w(lpszExeFileName));
+            return RetPtr ? 0xFFFFFFFF : 0;
+        }
+
+	USER32_RedirectToMunFile(szExePath, ARRAY_SIZE(szExePath));
+	hFile = CreateFileW(szExePath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, 0);
+	if (hFile == INVALID_HANDLE_VALUE) return RetPtr ? 0xFFFFFFFF : 0;
+	fsizel = GetFileSize(hFile,&fsizeh);
+	if (!(fsizel | fsizeh))
+	{
+	  CloseHandle(hFile);
+	  return 0;
+	}
+
+	/* Map the file */
+	fmapping = CreateFileMappingW(hFile, NULL, PAGE_READONLY | SEC_COMMIT, 0, 0, NULL);
+	CloseHandle(hFile);
+	if (!fmapping)
+	{
+          WARN("CreateFileMapping error %ld\n", GetLastError() );
+	  return 0xFFFFFFFF;
+	}
+
+	if (!(peimage = MapViewOfFile(fmapping, FILE_MAP_READ, 0, 0, 0)))
+	{
+          WARN("MapViewOfFile error %ld\n", GetLastError() );
+	  CloseHandle(fmapping);
+	  return 0xFFFFFFFF;
+	}
+	CloseHandle(fmapping);
+
+	if (ICO_IsImageFile(peimage, fsizel, &type))
+	{
+	  UnmapViewOfFile(peimage);
+	  return ICO_LoadImageFile(szExePath, type, RetPtr, cxDesired, cyDesired, pIconId, flags);
+	}
+	if (RetPtr && !nIcons)
+	{
+	  UnmapViewOfFile(peimage);
+	  return 0;
+	}
+
+	__TRY
+	{
+	  ret = ICO_ExtractIconsFromView(peimage, fsizel, RetPtr, nIconIndex, nIcons, cxDesired, cyDesired, pIconId, flags, &ids);
+	}
+	__EXCEPT_PAGE_FAULT
+	{
+	  ret = 0;
+	}
+	__ENDTRY
+
+	UnmapViewOfFile(peimage);
+	HeapFree(GetProcessHeap(), 0, ids);
 	return ret;
 }
 

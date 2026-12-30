@@ -229,7 +229,8 @@ W32kShowPointerStep(
 
     KeCancelTimer(&State->StepTimer);
     State->StepDue = 0;
-    Valid = State->Cursor != NULL && W32kGetCursorImage(State->Cursor, State->Step, &Image, &Delay, &Steps);
+    Valid = State->Cursor != NULL && !W32kBootScreenShown() &&
+            W32kGetCursorImage(State->Cursor, State->Step, &Image, &Delay, &Steps);
     State->Steps = Valid ? Steps : 0;
     ASSERT(!Valid || State->Step < max(Steps, 1));
     if (State->Composed)
@@ -423,13 +424,21 @@ W32kAnnounceSoftwarePointer(VOID)
 /* FIXME: the shape is not measured: the compositor gets the cursor it draws, as its frames name it */
 HCURSOR
 APIENTRY
-NtUserGetDwmCursorShape(VOID)
+NtUserGetDwmCursorShape(
+    _In_opt_ PVOID Reserved1,
+    _In_opt_ PVOID Reserved2,
+    _In_opt_ PVOID Reserved3,
+    _In_opt_ PVOID Reserved4)
 {
     PW32K_SCREEN_POINTER_SESSION State;
     HCURSOR Cursor = NULL;
     BOOLEAN Compositor;
 
     PAGED_CODE();
+    UNREFERENCED_PARAMETER(Reserved1);
+    UNREFERENCED_PARAMETER(Reserved2);
+    UNREFERENCED_PARAMETER(Reserved3);
+    UNREFERENCED_PARAMETER(Reserved4);
 
     W32kEnterUserShared();
     Compositor = W32kComposeState()->Compositor == PsGetCurrentProcess();

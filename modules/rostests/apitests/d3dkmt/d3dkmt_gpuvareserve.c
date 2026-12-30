@@ -16,6 +16,7 @@ static PFND3DKMT_MAPGPUVIRTUALADDRESS pfnMap;
 #define GPUVA_PROTECTION_ZERO 0x04
 #define GPUVA_PROTECTION_NO_ACCESS 0x08
 #define GPUVA_PROTECTION_SYSTEM_USE_ONLY 0x10
+#define GPUVA_MANY_RESERVATIONS 20000
 
 static NTSTATUS
 GpuVaReserve(D3DKMT_HANDLE hPagingQueue, D3DGPU_SIZE_T Size, D3DGPU_VIRTUAL_ADDRESS *Address)
@@ -98,6 +99,40 @@ GpuVaMapStates(D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hPagingQueue, LUID Luid)
 }
 
 static void
+GpuVaManyReservations(D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hPagingQueue, LUID Luid)
+{
+    D3DGPU_VIRTUAL_ADDRESS *Addresses;
+    D3DKMT_FREEGPUVIRTUALADDRESS Free;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Count, Index, Failures = 0;
+
+    Addresses = HeapAlloc(GetProcessHeap(), 0, GPUVA_MANY_RESERVATIONS * sizeof(*Addresses));
+    ok(Addresses != NULL, "No memory for the addresses\n");
+    if (Addresses == NULL)
+        return;
+    for (Count = 0; Count < GPUVA_MANY_RESERVATIONS; ++Count)
+    {
+        Status = GpuVaReserve(hPagingQueue, 0x10000, &Addresses[Count]);
+        if (!NT_SUCCESS(Status))
+            break;
+    }
+    ok(Count == GPUVA_MANY_RESERVATIONS, "Adapter %08lx:%08lx: reservation %lu returned 0x%08lx\n",
+       (ULONG)Luid.HighPart, Luid.LowPart, Count, (ULONG)Status);
+    memset(&Free, 0, sizeof(Free));
+    Free.hAdapter = hAdapter;
+    Free.Size = 0x10000;
+    for (Index = 0; Index < Count; ++Index)
+    {
+        Free.BaseAddress = Addresses[Index];
+        if (!NT_SUCCESS(pfnFree(&Free)))
+            ++Failures;
+    }
+    ok(Failures == 0, "Adapter %08lx:%08lx: %lu of %lu reservations could not be freed\n",
+       (ULONG)Luid.HighPart, Luid.LowPart, Failures, Count);
+    HeapFree(GetProcessHeap(), 0, Addresses);
+}
+
+static void
 GpuVaReserveQueue(D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hPagingQueue, LUID Luid)
 {
     D3DGPU_VIRTUAL_ADDRESS Address;
@@ -126,6 +161,7 @@ GpuVaReserveQueue(D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hPagingQueue, LUID Luid)
         GpuVaFree(hAdapter, Address, 0x1800, Luid);
 
     GpuVaMapStates(hAdapter, hPagingQueue, Luid);
+    GpuVaManyReservations(hAdapter, hPagingQueue, Luid);
 }
 
 static void

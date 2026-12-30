@@ -32,6 +32,7 @@
 #include <d3dkmthk.h>
 #include <libernt/rddm/rxgkinterface.h>
 #include <libernt/rddm/rxgkioctl.h>
+#include <libernt/rddm/rxgktarget.h>
 #include <libernt/ntdcomp.h>
 
 struct _D3DKMT_ISFEATUREENABLED;
@@ -71,7 +72,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_SUBMITCOMMAND_PACKET, ContextHandle) == 32);
 C_ASSERT(FIELD_OFFSET(RXGK_SUBMITCOMMAND_PACKET, PrivateDriverDataSize) == 36);
 C_ASSERT(FIELD_OFFSET(RXGK_SUBMITCOMMAND_PACKET, PrivateDriverDataOffset) == 40);
 C_ASSERT(FIELD_OFFSET(RXGK_SUBMITCOMMAND_PACKET, Reserved) == 44);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
 C_ASSERT(sizeof(RXGK_ISFEATUREENABLED_PACKET) == RXGK_ISFEATUREENABLED_PACKET_SIZE);
 C_ASSERT(FIELD_OFFSET(RXGK_ISFEATUREENABLED_PACKET, AdapterHandle) == 0);
 C_ASSERT(FIELD_OFFSET(RXGK_ISFEATUREENABLED_PACKET, FeatureId) == 4);
@@ -92,7 +93,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_INVALIDATECACHE_PACKET, DeviceHandle) == 8);
 C_ASSERT(FIELD_OFFSET(RXGK_INVALIDATECACHE_PACKET, AllocationHandle) == 12);
 C_ASSERT(FIELD_OFFSET(RXGK_INVALIDATECACHE_PACKET, Offset) == 16);
 C_ASSERT(FIELD_OFFSET(RXGK_INVALIDATECACHE_PACKET, Length) == 24);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 C_ASSERT(sizeof(RXGK_GETDWMVERTICALBLANKEVENT_PACKET) ==
          RXGK_GETDWMVERTICALBLANKEVENT_PACKET_V1_SIZE);
 C_ASSERT(FIELD_OFFSET(RXGK_GETDWMVERTICALBLANKEVENT_PACKET, Size) == 0);
@@ -130,7 +131,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_RECLAIMALLOCATIONS2_PACKET, HandlesOffset) == 20);
 C_ASSERT(FIELD_OFFSET(RXGK_RECLAIMALLOCATIONS2_PACKET, DiscardedOffset) == 24);
 C_ASSERT(FIELD_OFFSET(RXGK_RECLAIMALLOCATIONS2_PACKET, Reserved) == 28);
 C_ASSERT(FIELD_OFFSET(RXGK_RECLAIMALLOCATIONS2_PACKET, PagingFenceValue) == 32);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 C_ASSERT(sizeof(RXGK_UPDATEALLOCATIONPROPERTY_PACKET) == RXGK_UPDATEALLOCATIONPROPERTY_PACKET_V1_SIZE);
 C_ASSERT(FIELD_OFFSET(RXGK_UPDATEALLOCATIONPROPERTY_PACKET, Size) == 0);
 C_ASSERT(FIELD_OFFSET(RXGK_UPDATEALLOCATIONPROPERTY_PACKET, Version) == 4);
@@ -156,7 +157,7 @@ C_ASSERT(sizeof(BOOL) == sizeof(ULONG));
 C_ASSERT(sizeof(RXGK_PUBLIC_OPERATION_PACKET) == RXGK_PUBLIC_OPERATION_PACKET_V1_SIZE);
 C_ASSERT(FIELD_OFFSET(RXGK_PUBLIC_OPERATION_PACKET, Pointer0) == 32);
 C_ASSERT(FIELD_OFFSET(RXGK_PUBLIC_OPERATION_PACKET, Value0) == 40);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200) && \
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200) && \
     (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM3_2)
 C_ASSERT(sizeof(DXGK_ISFEATUREENABLED_RESULT) == 4);
 C_ASSERT(sizeof(D3DKMT_ISFEATUREENABLED) == RXGK_ISFEATUREENABLED_PACKET_SIZE);
@@ -310,6 +311,8 @@ typedef struct _DXGKP_PROCESS_PRIORITY_REQUEST
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x131, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_LOCK \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x132, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_D3DKMT_LOCK2 \
+    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x139, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_UNLOCK \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x133, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_QUERYRESOURCEINFO \
@@ -759,8 +762,20 @@ WddmBridgeQueryDisplaySource(
     _Out_ LUID *AdapterLuid,
     _Out_ ULONG *VidPnSourceId)
 {
+    return WddmBridgeQueryDisplayTarget(DeviceName, AdapterLuid, VidPnSourceId, NULL);
+}
+
+/* The target is the one the committed topology joins to the source; its Size is 0 when the adapter does not name one */
+NTSTATUS
+WddmBridgeQueryDisplayTarget(
+    _In_ PCWSTR DeviceName,
+    _Out_ LUID *AdapterLuid,
+    _Out_ ULONG *VidPnSourceId,
+    _Out_opt_ RXGK_TARGET_INFO_PACKET *Target)
+{
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME OpenAdapter;
     D3DKMT_CLOSEADAPTER CloseAdapter;
+    D3DKMT_ESCAPE Escape;
     ULONG_PTR Information = 0;
     NTSTATUS Status;
     NTSTATUS CloseStatus;
@@ -783,6 +798,21 @@ WddmBridgeQueryDisplaySource(
     if (Information != sizeof(OpenAdapter) || OpenAdapter.hAdapter == 0)
         Status = Information != sizeof(OpenAdapter) ?
                  STATUS_INFO_LENGTH_MISMATCH : STATUS_INVALID_HANDLE;
+
+    if (NT_SUCCESS(Status) && Target != NULL)
+    {
+        RtlZeroMemory(Target, sizeof(*Target));
+        Target->Size = sizeof(*Target);
+        Target->Version = RXGK_TARGET_INFO_VERSION_1;
+        Target->VidPnSourceId = OpenAdapter.VidPnSourceId;
+        RtlZeroMemory(&Escape, sizeof(Escape));
+        Escape.hAdapter = OpenAdapter.hAdapter;
+        Escape.Type = (D3DKMT_ESCAPETYPE)RXGK_ESCAPE_TARGET_INFO;
+        Escape.pPrivateDriverData = Target;
+        Escape.PrivateDriverDataSize = sizeof(*Target);
+        if (!NT_SUCCESS(WddmBridgeSendIoctl(IOCTL_D3DKMT_ESCAPE, &Escape, sizeof(Escape), NULL, 0)))
+            RtlZeroMemory(Target, sizeof(*Target));
+    }
 
     if (OpenAdapter.hAdapter != 0)
     {
@@ -1982,7 +2012,7 @@ D3dkmtBridgeOpenResourceEntries2(
     return D3dkmtBridgeOpenResource(pData, sizeof(D3DDDI_OPENALLOCATIONINFO2));
 }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 APIENTRY
 D3DKMTGetResourcePresentPrivateDriverData(
@@ -2348,7 +2378,7 @@ D3DKMTLock2(
     Lock.hAllocation = Captured.hAllocation;
     Lock.Flags.LockEntire = 1;
     Lock.Flags.IgnoreSync = 1;
-    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_LOCK, &Lock, sizeof(Lock), &Lock, sizeof(Lock), &Information);
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_LOCK2, &Lock, sizeof(Lock), &Lock, sizeof(Lock), &Information);
     if (!NT_SUCCESS(Status))
         return Status;
     if (Information != sizeof(Lock))
@@ -2941,7 +2971,7 @@ D3DKMTSetContextSchedulingPriority(
     return WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_SETCONTEXTSCHEDULINGPRIORITY, (PVOID)pData, sizeof(*pData), FALSE);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
 NTSTATUS
 APIENTRY
 D3DKMTSetContextInProcessSchedulingPriority(
@@ -3324,7 +3354,7 @@ D3DKMTOpenAdapterFromLuid(
     return WddmBridgeOpenAdapterIoctl(IOCTL_D3DKMT_OPENADAPTERFROMLUID, (PVOID)pData, sizeof(*pData), FIELD_OFFSET(D3DKMT_OPENADAPTERFROMLUID, hAdapter));
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 NTSTATUS
 APIENTRY
 D3DKMTGetSharedResourceAdapterLuid(
@@ -3769,13 +3799,13 @@ D3DKMTReclaimAllocations(
     return Status;
 }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 APIENTRY
 D3DKMTReclaimAllocations2(
     _Inout_ D3DKMT_RECLAIMALLOCATIONS2 *pData)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
     D3DKMT_RECLAIMALLOCATIONS2 Captured;
     PRXGK_RECLAIMALLOCATIONS3_PACKET Packet = NULL;
     CONST D3DKMT_HANDLE *UserHandles;
@@ -4042,7 +4072,7 @@ Cleanup:
 }
 #endif
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 NTSTATUS
 APIENTRY
 D3DKMTUpdateAllocationProperty(
@@ -4233,7 +4263,7 @@ D3DKMTWaitForVerticalBlankEvent2(
     return WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_WAITFORVERTICALBLANKEVENT2, (PVOID)pData, sizeof(*pData), FALSE);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 NTSTATUS
 APIENTRY
 D3DKMTGetDWMVerticalBlankEvent(
@@ -6018,7 +6048,7 @@ APIENTRY
 D3DKMTIsFeatureEnabled(
     _Inout_ struct _D3DKMT_ISFEATUREENABLED *pData)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL < 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 3200)
     UNREFERENCED_PARAMETER(pData);
     return STATUS_NOT_SUPPORTED;
 #else
@@ -6076,7 +6106,7 @@ NTSTATUS
 APIENTRY
 D3DKMTSetFSEBlock(_In_ CONST struct _D3DKMT_SETFSEBLOCK *pData)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL < 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 2100)
     UNREFERENCED_PARAMETER(pData);
     return STATUS_NOT_SUPPORTED;
 #else
@@ -6089,7 +6119,7 @@ NTSTATUS
 APIENTRY
 D3DKMTQueryFSEBlock(_Inout_ struct _D3DKMT_QUERYFSEBLOCK *pData)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL < 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 2100)
     UNREFERENCED_PARAMETER(pData);
     return STATUS_NOT_SUPPORTED;
 #else
@@ -6102,7 +6132,7 @@ NTSTATUS
 APIENTRY
 D3DKMTCreateHwContext(_Inout_ struct _D3DKMT_CREATEHWCONTEXT *pData)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL < 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 2200)
     UNREFERENCED_PARAMETER(pData);
     return STATUS_NOT_IMPLEMENTED;
 #else
@@ -6115,7 +6145,7 @@ NTSTATUS
 APIENTRY
 D3DKMTDestroyHwContext(_In_ CONST struct _D3DKMT_DESTROYHWCONTEXT *pData)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL < 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 2200)
     UNREFERENCED_PARAMETER(pData);
     return STATUS_NOT_IMPLEMENTED;
 #else
@@ -6128,7 +6158,7 @@ NTSTATUS
 APIENTRY
 D3DKMTSetMonitorColorSpaceTransform(_In_ struct _D3DKMT_SET_COLORSPACE_TRANSFORM *pData)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL < 2300)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 2300)
     UNREFERENCED_PARAMETER(pData);
     return STATUS_NOT_SUPPORTED;
 #else
@@ -6179,7 +6209,7 @@ D3DKMTConfigureSharedResource(_In_ const D3DKMT_CONFIGURESHAREDRESOURCE *pData)
     return D3dkmtSendPublicOperation(RxgkPublicConfigureSharedResource, Captured.hDevice, Captured.hResource, (Captured.IsDwm ? 1U : 0U) | (Captured.AllowAccess ? 2U : 0U), 0, (ULONGLONG)(ULONG_PTR)Captured.hProcess, 0, NULL);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 
 NTSTATUS
 APIENTRY
@@ -6196,7 +6226,7 @@ D3DKMTAdjustFullscreenGamma(_In_ D3DKMT_ADJUSTFULLSCREENGAMMA *pData)
     return D3dkmtSendPublicOperation(RxgkPublicAdjustFullscreenGamma, Captured.hAdapter, Captured.VidPnSourceId, 0, 0, 0, 0, NULL);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2300)
 
 NTSTATUS
 APIENTRY
@@ -6290,7 +6320,7 @@ D3DKMTSetVidPnSourceHwProtection(_In_ D3DKMT_SETVIDPNSOURCEHWPROTECTION *pData)
 
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 
 NTSTATUS
 APIENTRY
@@ -6328,7 +6358,7 @@ D3DKMTTrimProcessCommitment(_Inout_ D3DKMT_TRIMPROCESSCOMMITMENT *pData)
 
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
 
 NTSTATUS
 APIENTRY
@@ -6351,7 +6381,7 @@ D3DKMTGetPostCompositionCaps(_Inout_ D3DKMT_GET_POST_COMPOSITION_CAPS *pData)
 
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2300)
 
 NTSTATUS
 APIENTRY
@@ -6487,7 +6517,7 @@ D3dkmtFixedBufferIsZero(_In_reads_bytes_(Size) const BYTE *Buffer, _In_ SIZE_T S
     return TRUE;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3100)
 
 NTSTATUS
 APIENTRY
@@ -6783,7 +6813,7 @@ D3DKMTNotifyWorkSubmission(_In_ D3DKMT_NOTIFY_WORK_SUBMISSION *pData)
 
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2600)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2600)
 
 NTSTATUS
 APIENTRY
@@ -6802,7 +6832,7 @@ D3DKMTOutputDuplPresentToHwQueue(_In_ const D3DKMT_OUTPUTDUPLPRESENTTOHWQUEUE *p
 
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2400)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2400)
 
 NTSTATUS
 APIENTRY

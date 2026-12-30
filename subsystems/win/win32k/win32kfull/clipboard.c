@@ -86,20 +86,14 @@ W32kCallerClipboard(
 
 static
 PW32K_CLIPBOARD
-W32kProcessClipboard(VOID)
+W32kWindowStationClipboard(
+    _In_ PW32K_WINSTA WindowStation)
 {
-    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+    PVOID *Slot = W32kWindowStationFullState(WindowStation);
     PW32K_CLIPBOARD Clipboard;
-    PVOID *Slot;
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (W32Process == NULL || W32Process->WindowStation == NULL || !W32kHasWindowStationAccess(WINSTA_ACCESSCLIPBOARD))
-    {
-        W32kSetLastError(ERROR_ACCESS_DENIED);
-        return NULL;
-    }
-    Slot = W32kWindowStationFullState(W32Process->WindowStation);
     if (*Slot != NULL)
         return *Slot;
     Clipboard = ExAllocatePoolZero(PagedPool, sizeof(*Clipboard), W32K_TAG_CLIPBOARD);
@@ -111,6 +105,22 @@ W32kProcessClipboard(VOID)
     InitializeListHead(&Clipboard->Formats);
     *Slot = Clipboard;
     return Clipboard;
+}
+
+static
+PW32K_CLIPBOARD
+W32kProcessClipboard(VOID)
+{
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32Process == NULL || W32Process->WindowStation == NULL || !W32kHasWindowStationAccess(WINSTA_ACCESSCLIPBOARD))
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    return W32kWindowStationClipboard(W32Process->WindowStation);
 }
 
 static
@@ -1169,6 +1179,48 @@ NtUserRemoveClipboardFormatListener(
     if (!Removed)
         W32kSetLastError(ERROR_INVALID_PARAMETER);
     return Removed;
+}
+
+/* PrintScreen replaces the content of the clipboard of the input desktop; a program that has it open keeps it */
+VOID
+W32kSetClipboardPicture(
+    _In_ __drv_aliasesMem PVOID Picture,
+    _In_ SIZE_T Size)
+{
+    PW32K_DESKTOP Desktop = W32kGetInputDesktop();
+    PW32K_CLIPBOARD Clipboard = NULL;
+    PW32K_CLIP_FORMAT Format;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Size > sizeof(BITMAP));
+
+    if (Desktop != NULL)
+        Clipboard = W32kWindowStationClipboard(Desktop->WindowStation);
+    if (Clipboard == NULL || Clipboard->OpenThread != NULL)
+    {
+        ExFreePoolWithTag(Picture, W32K_TAG_CLIPBOARD);
+        return;
+    }
+    if (Clipboard->Owner != NULL)
+        W32kSendNotifyMessage(Clipboard->Owner, WM_DESTROYCLIPBOARD, 0, 0);
+    ASSERT(Clipboard->OpenThread == NULL);
+    W32kFreeClipboardFormats(Clipboard);
+    Clipboard->Owner = NULL;
+    Clipboard->Rendering = 0;
+    Clipboard->OpenSeqno = Clipboard->Seqno++;
+    Format = W32kAddFormat(Clipboard, CF_BITMAP);
+    if (Format != NULL)
+    {
+        Format->Seqno = Clipboard->Seqno++;
+        Format->Data = Picture;
+        Format->Size = Size;
+    }
+    else
+    {
+        ExFreePoolWithTag(Picture, W32K_TAG_CLIPBOARD);
+    }
+    W32kNotifyViewer(W32kCloseClipboardState(Clipboard), NULL);
 }
 
 VOID

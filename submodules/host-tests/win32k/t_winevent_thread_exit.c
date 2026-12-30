@@ -60,7 +60,7 @@ NTSTATUS
 W32kCallClient(W32K_CALLBACK Callback, PVOID Arguments, ULONG Length, PVOID *Result, PULONG ResultLength)
 {
     HOST_CHECK(Callback == W32kCallbackWinEventHook);
-    HOST_CHECK(Arguments != NULL && Length >= sizeof(W32K_WIN_EVENT_PARAMS));
+    HOST_CHECK(Arguments != NULL && Length > FIELD_OFFSET(W32K_WIN_EVENT_PARAMS, Module));
     Callbacks++;
     if (DieInCallback)
     {

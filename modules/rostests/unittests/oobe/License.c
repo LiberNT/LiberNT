@@ -80,7 +80,7 @@ OwnerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 static BOOL
 Ask(HWND hwndOwner, PCWSTR Folder, PCWSTR File, BOOL Accept)
 {
-    OOBE_LICENSE License = { L"Test package", Folder, File, TRUE };
+    OOBE_LICENSE License = { L"Test package", Folder, File, IDS_LICENSE_INTRO, IDS_LICENSE_CONFIRM, TRUE };
 
     Confirm = Accept;
     Answered = FALSE;

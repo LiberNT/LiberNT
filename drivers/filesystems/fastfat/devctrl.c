@@ -200,10 +200,17 @@ Return Value:
         SetFlag( IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT );
         FatAcquireExclusiveVolume( IrpContext, Vcb );
 
-        FatFlushAndCleanVolume( IrpContext,
-                                Irp,
-                                Vcb,
-                                FlushWithoutPurge );
+        _SEH2_TRY {
+            Status = FatFlushAndCleanVolume( IrpContext, Irp, Vcb, FlushWithoutPurge );
+        } _SEH2_FINALLY {
+            if (_SEH2_AbnormalTermination() || !NT_SUCCESS(Status)) {
+                FatReleaseVolume( IrpContext, Vcb );
+            }
+        } _SEH2_END;
+        if (!NT_SUCCESS(Status)) {
+            FatCompleteRequest( IrpContext, Irp, Status );
+            return Status;
+        }
 
         KeInitializeEvent( &WaitEvent, NotificationEvent, FALSE );
         CompletionContext = &WaitEvent;

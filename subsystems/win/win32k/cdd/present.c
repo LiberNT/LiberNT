@@ -474,7 +474,12 @@ RcddStoreScreenMirror(PRCDD_PDEV ppdev, CONST DWM_MIRROR_FRAME *Frame, ULONG Byt
       return 0;
    }
    KeWaitForSingleObject(&ppdev->CaptureMutex, Executive, KernelMode, FALSE, NULL);
-   if (RcddEnsureCaptureSurface(ppdev))
+   if (Frame->Height == 0)
+   {
+      ppdev->ScreenMirrorHeld = FALSE;
+      Result = 1;
+   }
+   else if (RcddEnsureCaptureSurface(ppdev))
    {
       Source = (const UCHAR *)(Frame + 1);
       Target = ppdev->CaptureSurface->pvScan0;
@@ -486,7 +491,7 @@ RcddStoreScreenMirror(PRCDD_PDEV ppdev, CONST DWM_MIRROR_FRAME *Frame, ULONG Byt
          Target += ppdev->CaptureSurface->lDelta;
          Source += Frame->Pitch;
       }
-      ppdev->ScreenMirrorNeeded = TRUE;
+      ppdev->ScreenMirrorHeld = TRUE;
       ppdev->ScreenMirrorValid = TRUE;
       Result = 1;
    }
@@ -564,7 +569,8 @@ RcddAcquireScreenReadRegion(
       return TRUE;
 
    KeWaitForSingleObject(&ppdev->CaptureMutex, Executive, KernelMode, FALSE, NULL);
-   if (ppdev->ScreenMirrorNeeded)
+   ASSERT(!ppdev->ScreenMirrorHeld || ppdev->ScreenMirrorValid);
+   if (ppdev->ScreenMirrorNeeded || ppdev->ScreenMirrorHeld)
    {
       if (!ppdev->ScreenMirrorValid)
       {

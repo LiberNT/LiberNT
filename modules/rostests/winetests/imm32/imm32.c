@@ -35,6 +35,8 @@
 
 #include "ime_test.h"
 
+BOOL WINAPI ImmProcessKey(HWND hwnd, HKL hkl, UINT vkey, LPARAM lparam, DWORD unknown);
+
 static const char *debugstr_wm_ime( UINT msg )
 {
     switch (msg)
@@ -87,6 +89,7 @@ static const char *debugstr_ok( const char *cond )
         const WCHAR *v = (r);                                                                      \
         ok( !wcscmp( v, (e) ), "%s %s\n", debugstr_ok(#r), debugstr_w(v) );                        \
     } while (0)
+#undef ok_str
 #define ok_str( e, r )                                                                             \
     do                                                                                             \
     {                                                                                              \

@@ -31,6 +31,7 @@ typedef size_t SIZE_T;
 #define UNICODE_NULL ((WCHAR)0)
 #define FALSE 0
 #define MAXULONG 0xFFFFFFFFUL
+#define MAXLONGLONG INT64_MAX
 #define ASSERT(Condition) assert(Condition)
 #define FIELD_OFFSET(Type, Field) ((LONG)offsetof(Type, Field))
 #define RtlCopyMemory(Destination, Source, Length) memcpy((Destination), (Source), (Length))
@@ -40,7 +41,9 @@ typedef size_t SIZE_T;
 #define min(a, b) (((a) < (b)) ? (a) : (b))
 #endif
 #define _In_
+#define _In_opt_
 #define _Out_
+#define _Inout_
 #define _Out_writes_bytes_(Size)
 
 typedef struct _DK_DEVICE

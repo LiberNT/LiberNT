@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <wincon.h>
 
 #define LAUNCH_HAS_CONSOLE          0x01
 #define LAUNCH_CONSOLE_FOREGROUND   0x02

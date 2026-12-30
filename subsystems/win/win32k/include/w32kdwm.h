@@ -22,6 +22,9 @@ typedef enum _W32K_DWM_ROUTINE
     W32kDwmPresented,
     W32kDwmDComposition,
     W32kDwmChrome,
+    W32kDwmCloak,
+    W32kDwmUncloak,
+    W32kDwmIsCloaked,
     W32kDwmRoutineMax
 } W32K_DWM_ROUTINE;
 

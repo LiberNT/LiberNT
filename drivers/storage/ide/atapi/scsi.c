@@ -63,6 +63,9 @@ AtaSrbStatusToNtStatus(
         case SRB_STATUS_SELECTION_TIMEOUT:
             return STATUS_DEVICE_NOT_CONNECTED;
 
+        case SRB_STATUS_INVALID_REQUEST:
+            return STATUS_INVALID_DEVICE_REQUEST;
+
         default:
             break;
     }

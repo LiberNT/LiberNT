@@ -140,6 +140,7 @@
 #include "precomp.h"
 
 #include <appmgmt.h>
+#include <errhandlingapi.h>
 #include <propvarutil.h>
 #include <propkey.h>
 
@@ -450,12 +451,13 @@ static HRESULT Stream_LoadString(IStream* stm, BOOL unicode, LPWSTR *pstr)
 {
     TRACE("%p\n", stm);
 
-    USHORT len;
+    USHORT length;
     DWORD count = 0;
-    HRESULT hr = stm->Read(&len, sizeof(len), &count);
-    if (FAILED(hr) || count != sizeof(len))
+    HRESULT hr = stm->Read(&length, sizeof(length), &count);
+    if (FAILED(hr) || count != sizeof(length))
         return E_FAIL;
 
+    DWORD len = length;
     if (unicode)
         len *= sizeof(WCHAR);
 
@@ -562,11 +564,15 @@ static BOOL Stream_LoadVolume(LOCAL_VOLUME_INFO *vol, DWORD avail, CShellLink::v
         return FALSE;
     if (size <= vol->dwVolLabelOfs)
         return FALSE;
-    INT len = size - vol->dwVolLabelOfs;
+    DWORD maxlen = min(size - vol->dwVolLabelOfs, (DWORD)_countof(volume->label) - 1);
+    INT len = 0;
 
     LPSTR label = (LPSTR)vol;
     label += vol->dwVolLabelOfs; // FIXME: 0x14 Unicode
-    MultiByteToWideChar(CP_ACP, 0, label, len, volume->label, _countof(volume->label));
+    while ((DWORD)len < maxlen && label[len])
+        len++;
+    len = MultiByteToWideChar(CP_ACP, 0, label, len, volume->label, _countof(volume->label) - 1);
+    volume->label[len] = UNICODE_NULL;
 
     return TRUE;
 }
@@ -604,8 +610,8 @@ static HRESULT Stream_LoadLocation(IStream *stm,
     }
 
     /* if there's valid local volume information, load it */
-    if (loc->dwVolTableOfs &&
-        ((loc->dwVolTableOfs + sizeof(LOCAL_VOLUME_INFO)) <= loc->dwTotalSize))
+    if (loc->dwVolTableOfs && loc->dwVolTableOfs <= loc->dwTotalSize &&
+        loc->dwTotalSize - loc->dwVolTableOfs >= sizeof(LOCAL_VOLUME_INFO))
     {
         LOCAL_VOLUME_INFO *volume_info;
 
@@ -625,6 +631,23 @@ static HRESULT Stream_LoadLocation(IStream *stm,
     return S_OK;
 }
 
+
+static void ShellLink_TerminateStrings(LPDBLIST pList)
+{
+    static const DWORD Signatures[] = { EXP_SZ_LINK_SIG, EXP_SZ_ICON_SIG, EXP_DARWIN_ID_SIG };
+
+    C_ASSERT(sizeof(EXP_DARWIN_LINK) == sizeof(EXP_SZ_LINK));
+    C_ASSERT(FIELD_OFFSET(EXP_DARWIN_LINK, szwDarwinID) == FIELD_OFFSET(EXP_SZ_LINK, szwTarget));
+    for (UINT i = 0; i < _countof(Signatures); i++)
+    {
+        LPEXP_SZ_LINK pInfo = (LPEXP_SZ_LINK)SHFindDataBlock(pList, Signatures[i]);
+        if (pInfo && pInfo->cbSize == sizeof(*pInfo))
+        {
+            pInfo->szTarget[_countof(pInfo->szTarget) - 1] = ANSI_NULL;
+            pInfo->szwTarget[_countof(pInfo->szwTarget) - 1] = UNICODE_NULL;
+        }
+    }
+}
 
 /*
  * The format of the advertised shortcut info is:
@@ -797,6 +820,7 @@ HRESULT STDMETHODCALLTYPE CShellLink::Load(IStream *stm)
     hr = SHReadDataBlockList(stm, &m_pDBList);
     if (FAILED(hr)) // FIXME: Should we fail?
         return hr;
+    ShellLink_TerminateStrings(m_pDBList);
 
     LPEXP_SPECIAL_FOLDER pSpecial = (LPEXP_SPECIAL_FOLDER)SHFindDataBlock(m_pDBList, EXP_SPECIAL_FOLDER_SIG);
     if (pSpecial && pSpecial->cbSize == sizeof(*pSpecial) && ILGetSize(m_pPidl) > pSpecial->cbOffset &&
@@ -1132,35 +1156,36 @@ static HRESULT ShellLink_UpdatePath(LPCWSTR sPathRel, LPCWSTR path, LPCWSTR sWor
 
         /* first try if [directory of link file] + [relative path] finds an existing file */
 
-        GetFullPathNameW(path, MAX_PATH * 2, buffer, &final);
-        if (!final)
+        DWORD cch = GetFullPathNameW(path, _countof(buffer), buffer, &final);
+        if (!cch || cch >= _countof(buffer))
+            *buffer = UNICODE_NULL;
+        if (!final || !*buffer)
             final = buffer;
-        wcscpy(final, sPathRel);
 
         *abs_path = '\0';
 
-        if (SHELL_ExistsFileW(buffer))
+        if (SUCCEEDED(StringCchCopyW(final, _countof(buffer) - (final - buffer), sPathRel)) && SHELL_ExistsFileW(buffer))
         {
-            if (!GetFullPathNameW(buffer, MAX_PATH, abs_path, &final))
-                wcscpy(abs_path, buffer);
+            cch = GetFullPathNameW(buffer, _countof(abs_path), abs_path, &final);
+            if (!cch || cch >= _countof(abs_path))
+                StringCchCopyW(abs_path, _countof(abs_path), buffer);
         }
         else
         {
             /* try if [working directory] + [relative path] finds an existing file */
-            if (sWorkDir)
+            if (sWorkDir && SUCCEEDED(StringCchCopyW(buffer, _countof(buffer), sWorkDir)) &&
+                PathAddBackslashW(buffer) && SUCCEEDED(StringCchCatW(buffer, _countof(buffer), sPathRel)) &&
+                SHELL_ExistsFileW(buffer))
             {
-                wcscpy(buffer, sWorkDir);
-                wcscpy(PathAddBackslashW(buffer), sPathRel);
-
-                if (SHELL_ExistsFileW(buffer))
-                    if (!GetFullPathNameW(buffer, MAX_PATH, abs_path, &final))
-                        wcscpy(abs_path, buffer);
+                cch = GetFullPathNameW(buffer, _countof(abs_path), abs_path, &final);
+                if (!cch || cch >= _countof(abs_path))
+                    StringCchCopyW(abs_path, _countof(abs_path), buffer);
             }
         }
 
         /* FIXME: This is even not enough - not all shell links can be resolved using this algorithm. */
-        if (!*abs_path)
-            wcscpy(abs_path, sPathRel);
+        if (!*abs_path && FAILED(StringCchCopyW(abs_path, _countof(abs_path), sPathRel)))
+            return S_OK;
 
         *psPath = strdupW(abs_path);
         if (!*psPath)
@@ -1498,6 +1523,126 @@ shelllink_get_msi_component_path(LPWSTR component)
     return path;
 }
 
+static HRESULT CheckTarget(PWSTR Path)
+{
+    static const WCHAR Extensions[][5] = { L".pif", L".com", L".exe", L".bat", L".lnk", L".cmd" };
+    DWORD Attributes, Error, OldMode;
+    size_t Length;
+
+    if ((PathGetDriveNumberW(Path) < 0 && !PathIsUNCW(Path)) || PathIsUNCServerW(Path) || PathIsUNCServerShareW(Path))
+        return S_OK;
+
+    SetThreadErrorMode(GetThreadErrorMode() | SEM_FAILCRITICALERRORS, &OldMode);
+    Attributes = GetFileAttributesW(Path);
+    Error = GetLastError();
+    Length = wcslen(Path);
+    if (Attributes == INVALID_FILE_ATTRIBUTES && Error == ERROR_FILE_NOT_FOUND &&
+        !*PathFindExtensionW(Path) && Length + _countof(Extensions[0]) <= MAX_PATH)
+    {
+        for (UINT i = 0; i < _countof(Extensions) && Attributes == INVALID_FILE_ATTRIBUTES; i++)
+        {
+            StringCchCopyW(Path + Length, _countof(Extensions[0]), Extensions[i]);
+            Attributes = GetFileAttributesW(Path);
+        }
+        if (Attributes == INVALID_FILE_ATTRIBUTES)
+            Path[Length] = UNICODE_NULL;
+    }
+    SetThreadErrorMode(OldMode, NULL);
+    if (Attributes != INVALID_FILE_ATTRIBUTES)
+        return S_OK;
+
+    switch (Error)
+    {
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:
+        case ERROR_INVALID_DRIVE:
+        case ERROR_INVALID_NAME:
+        case ERROR_BAD_PATHNAME:
+        case ERROR_BAD_NETPATH:
+        case ERROR_BAD_NET_NAME:
+        case ERROR_NETWORK_UNREACHABLE:
+        case ERROR_HOST_UNREACHABLE:
+            return S_FALSE;
+        case ERROR_ACCESS_DENIED:
+            return PathIsUNCW(Path) ? S_OK : E_ACCESSDENIED;
+        default:
+            return S_OK;
+    }
+}
+
+static void ShowMissingTarget(HWND hwnd, PCWSTR Path)
+{
+    CStringW Text;
+    WCHAR Message[512];
+
+    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, ERROR_FILE_NOT_FOUND,
+                        LANG_USER_DEFAULT, Message, _countof(Message), NULL))
+    {
+        Message[0] = UNICODE_NULL;
+    }
+    Text.Format(L"%s\n\n%s", Path, Message);
+    MessageBoxW(hwnd, Text, NULL, MB_OK | MB_ICONERROR);
+}
+
+BOOL CShellLink::GetTargetPath(PWSTR Path)
+{
+    LPEXP_SZ_LINK Block = NULL;
+    DWORD Length;
+
+    if (m_Header.dwFlags & SLDF_HAS_EXP_SZ)
+        Block = (LPEXP_SZ_LINK)SHFindDataBlock(m_pDBList, EXP_SZ_LINK_SIG);
+    if (Block && Block->cbSize == sizeof(*Block))
+    {
+        WCHAR Raw[_countof(Block->szwTarget)];
+
+        StringCchCopyNW(Raw, _countof(Raw), Block->szwTarget, _countof(Block->szwTarget) - 1);
+        Length = ExpandEnvironmentStringsW(Raw, Path, MAX_PATH);
+        if (Length > 1 && Length <= MAX_PATH)
+            return TRUE;
+    }
+    if (m_pPidl)
+        return SHGetPathFromIDListW(m_pPidl, Path) && *Path;
+    return m_sPath && *m_sPath && SUCCEEDED(StringCchCopyW(Path, MAX_PATH, m_sPath));
+}
+
+HRESULT CShellLink::ResolveTarget(PWSTR Path)
+{
+    WCHAR Current[MAX_PATH], Other[MAX_PATH];
+    LPWSTR Relative = NULL;
+    BOOL Found;
+    HRESULT hr;
+
+    if (!GetTargetPath(Path))
+        return S_OK;
+
+    hr = CheckTarget(Path);
+    /* TODO: search for the moved target and offer to delete the shortcut */
+    if (hr == S_FALSE)
+    {
+        Found = m_sPath && (m_Header.dwFlags & SLDF_HAS_LINK_INFO) && SUCCEEDED(StringCchCopyW(Other, _countof(Other), m_sPath)) &&
+                !PathIsRelativeW(Other) && CheckTarget(Other) == S_OK;
+        if (!Found && m_sPathRel && m_sLinkPath)
+        {
+            ShellLink_UpdatePath(m_sPathRel, m_sLinkPath, NULL, &Relative);
+            Found = Relative && SUCCEEDED(StringCchCopyW(Other, _countof(Other), Relative)) &&
+                    !PathIsRelativeW(Other) && CheckTarget(Other) == S_OK;
+            HeapFree(GetProcessHeap(), 0, Relative);
+        }
+        if (!Found)
+            return S_FALSE;
+        StringCchCopyW(Path, MAX_PATH, Other);
+        m_Header.dwFlags &= ~SLDF_HAS_EXP_SZ;
+        RemoveDataBlock(EXP_SZ_LINK_SIG);
+        return SetTargetFromPIDLOrPath(NULL, Path);
+    }
+    if (hr == S_OK && (m_Header.dwFlags & SLDF_HAS_EXP_SZ) && !PathIsRelativeW(Path) &&
+        (!m_pPidl || !SHGetPathFromIDListW(m_pPidl, Current) || lstrcmpiW(Current, Path)))
+    {
+        return SetTargetFromPIDLOrPath(NULL, Path);
+    }
+    return hr;
+}
+
 HRESULT STDMETHODCALLTYPE CShellLink::Resolve(HWND hwnd, DWORD fFlags)
 {
     HRESULT hr = S_OK;
@@ -1563,6 +1708,13 @@ HRESULT STDMETHODCALLTYPE CShellLink::Resolve(HWND hwnd, DWORD fFlags)
         m_bDirty = TRUE;
     }
 
+    if (hr != S_OK || (m_Header.dwFlags & SLDF_HAS_DARWINID))
+        return hr;
+
+    WCHAR Target[MAX_PATH];
+    hr = ResolveTarget(Target);
+    if (hr == S_FALSE && !(fFlags & SLR_NO_UI))
+        ShowMissingTarget(hwnd, Target);
     return hr;
 }
 
@@ -2545,6 +2697,7 @@ HRESULT STDMETHODCALLTYPE CShellLink::AddDataBlock(void* pDataBlock)
 {
     if (SHAddDataBlock(&m_pDBList, (DATABLOCK_HEADER*)pDataBlock))
     {
+        ShellLink_TerminateStrings(m_pDBList);
         m_bDirty = TRUE;
         return S_OK;
     }
@@ -2673,26 +2826,30 @@ HRESULT STDMETHODCALLTYPE CShellLink::QueryContextMenu(HMENU hMenu, UINT indexMe
     if (!InsertMenuItemW(hMenu, indexMenu++, TRUE, &mii))
         return E_FAIL;
 
-    if ((uFlags & CMF_DEFAULTONLY) || idCmdLast - idCmdFirst < IDCMD_OPENFILELOCATION)
+    if (idCmdLast - idCmdFirst < IDCMD_OPENFILELOCATION)
         return MAKE_HRESULT(SEVERITY_SUCCESS, 0, id);
 
-    mii.fMask = MIIM_TYPE | MIIM_ID | MIIM_STATE;
-    mii.dwTypeData = strOpenFileLoc.GetBuffer();
-    mii.cch = wcslen(mii.dwTypeData);
-    mii.wID = idCmdFirst + id++;
     mii.fState = MFS_ENABLED;
-    mii.fType = MFT_STRING;
-    if (!InsertMenuItemW(hMenu, indexMenu++, TRUE, &mii))
-        return E_FAIL;
+    if (!(uFlags & CMF_DEFAULTONLY))
+    {
+        mii.dwTypeData = strOpenFileLoc.GetBuffer();
+        mii.cch = wcslen(mii.dwTypeData);
+        mii.wID = idCmdFirst + IDCMD_OPENFILELOCATION;
+        if (!InsertMenuItemW(hMenu, indexMenu++, TRUE, &mii))
+            return E_FAIL;
+        id = IDCMD_OPENFILELOCATION + 1;
+    }
 
-    if (idCmdLast - idCmdFirst >= IDCMD_RUNAS && m_sPath && !lstrcmpiW(PathFindExtensionW(m_sPath), L".exe"))
+    WCHAR Target[MAX_PATH];
+    if (idCmdLast - idCmdFirst >= IDCMD_RUNAS && GetTargetPath(Target) && !lstrcmpiW(PathFindExtensionW(Target), L".exe"))
     {
         CStringW strRunAs(MAKEINTRESOURCEW(IDS_RUNAS_VERB));
         mii.dwTypeData = strRunAs.GetBuffer();
         mii.cch = strRunAs.GetLength();
-        mii.wID = idCmdFirst + id++;
+        mii.wID = idCmdFirst + IDCMD_RUNAS;
         if (!InsertMenuItemW(hMenu, indexMenu++, TRUE, &mii))
             return E_FAIL;
+        id = IDCMD_RUNAS + 1;
     }
 
     return MAKE_HRESULT(SEVERITY_SUCCESS, 0, id);
@@ -2743,12 +2900,15 @@ HRESULT STDMETHODCALLTYPE CShellLink::InvokeCommand(LPCMINVOKECOMMANDINFO lpici)
     // as the parent window handle... ?
     /* FIXME: get using interface set from IObjectWithSite?? */
     // NOTE: We might need an extended version of Resolve that provides us with paths...
-    HRESULT hr = Resolve(lpici->hwnd, (lpici->fMask & CMIC_MASK_FLAG_NO_UI) ? SLR_NO_UI : 0);
-    if (FAILED(hr))
+    BOOL bStarts = idCmd != IDCMD_OPENFILELOCATION;
+    HRESULT hr = Resolve(lpici->hwnd, (!bStarts || (lpici->fMask & CMIC_MASK_FLAG_NO_UI)) ? SLR_NO_UI : 0);
+    if (FAILED(hr) && (bStarts || hr != E_ACCESSDENIED))
     {
         TRACE("failed to resolve component error 0x%08x\n", hr);
         return hr;
     }
+    if (hr == S_FALSE && bStarts)
+        return HRESULT_FROM_WIN32(ERROR_CANCELLED);
 
     TRACE("idCmd: %d\n", idCmd);
 
@@ -2838,7 +2998,10 @@ HRESULT CShellLink::DoOpen(LPCMINVOKECOMMANDINFO lpici, PCWSTR pszVerb)
         sei.fMask |= SEE_MASK_HOTKEY;
     }
     CmicPointToSeeMonitor(lpici, &sei);
-    return (ShellExecuteExW(&sei) ? S_OK : E_FAIL);
+    if (ShellExecuteExW(&sei))
+        return S_OK;
+    DWORD dwError = (lpici->fMask & CMIC_MASK_FLAG_NO_UI) ? GetLastError() : ERROR_CANCELLED;
+    return dwError ? HRESULT_FROM_WIN32(dwError) : E_FAIL;
 }
 
 HRESULT STDMETHODCALLTYPE CShellLink::GetCommandString(UINT_PTR idCmd, UINT uType, UINT* pwReserved, LPSTR pszName, UINT cchMax)

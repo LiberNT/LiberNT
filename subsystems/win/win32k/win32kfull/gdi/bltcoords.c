@@ -59,20 +59,20 @@ static BOOL w32k_intersect_rect( RECT *dst, const RECT *src1, const RECT *src2 )
 void W32kBltBoundingRect( RECT *rect, int x, int y, int width, int height )
 {
     rect->left   = x;
-    rect->right  = x + width;
+    rect->right  = (LONG)((ULONG)x + (ULONG)width);
     rect->top    = y;
-    rect->bottom = y + height;
+    rect->bottom = (LONG)((ULONG)y + (ULONG)height);
     if (rect->left > rect->right)
     {
         int tmp = rect->left;
-        rect->left = rect->right + 1;
-        rect->right = tmp + 1;
+        rect->left = (LONG)((ULONG)rect->right + 1);
+        rect->right = (LONG)((ULONG)tmp + 1);
     }
     if (rect->top > rect->bottom)
     {
         int tmp = rect->top;
-        rect->top = rect->bottom + 1;
-        rect->bottom = tmp + 1;
+        rect->top = (LONG)((ULONG)rect->bottom + 1);
+        rect->bottom = (LONG)((ULONG)tmp + 1);
     }
 }
 

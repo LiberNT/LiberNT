@@ -491,10 +491,15 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
             /* We convert the size to pixels and then make it -ve.  This works
              * for both +ve and -ve template.pointSize */
             int pixels = MulDiv(template.pointSize, GetDeviceCaps(dc , LOGPIXELSY), 72);
+            const WCHAR *face = template.faceName;
+
+            if (template.dialogEx && (template.style & DS_SHELLFONT) == DS_SHELLFONT &&
+                !lstrcmpiW( face, L"MS Shell Dlg" ))
+                face = L"MS Shell Dlg 2";
             hUserFont = CreateFontW( -pixels, 0, 0, 0, template.weight,
                                               template.italic, FALSE, FALSE, DEFAULT_CHARSET, 0, 0,
                                               PROOF_QUALITY, FF_DONTCARE,
-                                              template.faceName );
+                                              face );
         }
 
         if (hUserFont)
@@ -701,6 +706,9 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
         if (modal_owner && (capture = GetCapture()))
             SendMessageW( capture, WM_CANCELMODE, 0, 0 );
 
+        if (!(template.style & WS_CHILD))
+            SendMessageW( hwnd, WM_CHANGEUISTATE, MAKEWPARAM( UIS_INITIALIZE, 0 ), 0 );
+
         if (template.style & WS_VISIBLE && !(GetWindowLongW( hwnd, GWL_STYLE ) & WS_VISIBLE))
         {
             NtUserShowWindow( hwnd, SW_SHOWNORMAL ); /* SW_SHOW doesn't always work */
@@ -792,6 +800,8 @@ INT_PTR DIALOG_DoDialogBox( HWND hwnd, HWND owner )
         {
             if (!PeekMessageW( &msg, 0, 0, 0, PM_REMOVE ))
             {
+                if (!IsWindow( hwnd )) return 0;
+                dlgInfo->flags |= DF_WAITING;
                 if (bFirstEmpty)
                 {
                     /* ShowWindow the first time the queue goes empty */
@@ -804,6 +814,7 @@ INT_PTR DIALOG_DoDialogBox( HWND hwnd, HWND owner )
                     SendMessageW( owner, WM_ENTERIDLE, MSGF_DIALOGBOX, (LPARAM)hwnd );
                 }
                 GetMessageW( &msg, 0, 0, 0 );
+                if (IsWindow( hwnd )) dlgInfo->flags &= ~DF_WAITING;
             }
 
             if (msg.message == WM_QUIT)
@@ -1031,15 +1042,16 @@ static BOOL DIALOG_IsAccelerator( HWND hwnd, HWND hwndDlg, WPARAM wParam )
  *
  * The messages that IsDialogMessage sends may not go to the dialog
  * calling IsDialogMessage if that dialog is a child, and it has the
- * DS_CONTROL style set.
- * We propagate up until we hit one that does not have DS_CONTROL, or
- * whose parent is not a dialog.
+ * WS_EX_CONTROLPARENT style set, which DS_CONTROL adds at creation.
+ * We propagate up until we hit one that does not have it, an owned
+ * popup, or one whose parent is not a dialog.
  *
  * This is undocumented behaviour.
  */
 static HWND DIALOG_FindMsgDestination( HWND hwndDlg )
 {
-    while (GetWindowLongA(hwndDlg, GWL_STYLE) & DS_CONTROL)
+    while ((GetWindowLongW(hwndDlg, GWL_STYLE) & WS_CHILD) &&
+           (GetWindowLongW(hwndDlg, GWL_EXSTYLE) & WS_EX_CONTROLPARENT))
     {
         HWND hParent = GetParent(hwndDlg);
 
@@ -1165,6 +1177,11 @@ BOOL WINAPI IsDialogMessageW( HWND hwndDlg, LPMSG msg )
 
     switch(msg->message)
     {
+    case WM_SYSKEYDOWN:
+        if (HIWORD( msg->lParam ) & KF_ALTDOWN)
+            SendMessageW( hwndDlg, WM_CHANGEUISTATE, MAKEWPARAM( UIS_CLEAR, UISF_HIDEFOCUS | UISF_HIDEACCEL ), 0 );
+        break;
+
     case WM_KEYDOWN:
         dlgCode = SendMessageW( msg->hwnd, WM_GETDLGCODE, msg->wParam, (LPARAM)msg );
         if (dlgCode & (DLGC_WANTMESSAGE)) break;
@@ -1176,6 +1193,8 @@ BOOL WINAPI IsDialogMessageW( HWND hwndDlg, LPMSG msg )
             {
                 BOOL fIsDialog = !WIN_IsCurrentProcess( hwndDlg ) ||
                     NtUserGetDialogInfo( hwndDlg ) != NULL;
+
+                SendMessageW( hwndDlg, WM_CHANGEUISTATE, MAKEWPARAM( UIS_CLEAR, UISF_HIDEFOCUS ), 0 );
 
                 /* I am not sure under which circumstances the TAB is handled
                  * each way.  All I do know is that it does not always simply
@@ -1229,6 +1248,8 @@ BOOL WINAPI IsDialogMessageW( HWND hwndDlg, LPMSG msg )
             {
                 BOOL fPrevious = (msg->wParam == VK_LEFT || msg->wParam == VK_UP);
                 HWND hwndNext = GetNextDlgGroupItem( hwndDlg, msg->hwnd, fPrevious );
+
+                SendMessageW( hwndDlg, WM_CHANGEUISTATE, MAKEWPARAM( UIS_CLEAR, UISF_HIDEFOCUS ), 0 );
                 if (hwndNext && SendMessageW( hwndNext, WM_GETDLGCODE, msg->wParam, (LPARAM)msg ) == (DLGC_BUTTON | DLGC_RADIOBUTTON))
                 {
                     NtUserSetFocus( hwndNext );
@@ -1968,4 +1989,57 @@ INT WINAPI DlgDirListComboBoxW( HWND hDlg, LPWSTR spec, INT idCBox,
                                     INT idStatic, UINT attrib )
 {
     return DIALOG_DlgDirListW( hDlg, spec, idCBox, idStatic, attrib, TRUE );
+}
+
+
+/**********************************************************************
+ *		SetDialogDpiChangeBehavior (USER32.@)
+ */
+BOOL WINAPI SetDialogDpiChangeBehavior( HWND hwnd, DIALOG_DPI_CHANGE_BEHAVIORS mask,
+                                        DIALOG_DPI_CHANGE_BEHAVIORS values )
+{
+    DIALOGINFO *info;
+    DWORD pid;
+
+    if (!GetWindowThreadProcessId( hwnd, &pid ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return FALSE;
+    }
+    if (pid != GetCurrentProcessId())
+    {
+        SetLastError( ERROR_ACCESS_DENIED );
+        return FALSE;
+    }
+    if (!(info = DIALOG_get_info( hwnd, FALSE )))
+    {
+        SetLastError( ERROR_WINDOW_NOT_DIALOG );
+        return FALSE;
+    }
+    mask &= DDC_DISABLE_ALL | DDC_DISABLE_RESIZE | DDC_DISABLE_CONTROL_RELAYOUT;
+    /* TODO: the behaviour takes effect once a per-monitor DPI dialog rescales its controls */
+    info->dpi_behavior = (info->dpi_behavior & ~mask) | (values & mask);
+    return TRUE;
+}
+
+
+/**********************************************************************
+ *		GetDialogDpiChangeBehavior (USER32.@)
+ */
+DIALOG_DPI_CHANGE_BEHAVIORS WINAPI GetDialogDpiChangeBehavior( HWND hwnd )
+{
+    DIALOGINFO *info;
+    DWORD pid;
+
+    if (!GetWindowThreadProcessId( hwnd, &pid ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return DDC_DEFAULT;
+    }
+    if (pid != GetCurrentProcessId() || !(info = DIALOG_get_info( hwnd, FALSE )))
+    {
+        SetLastError( ERROR_WINDOW_NOT_DIALOG );
+        return DDC_DEFAULT;
+    }
+    return (DIALOG_DPI_CHANGE_BEHAVIORS)info->dpi_behavior;
 }

@@ -31,9 +31,10 @@
 #include "winternl.h"
 #include "ddk/wdm.h"
 #include "wine/debug.h"
+#include "wine/exception.h"
 #include "user_private.h"
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 WINE_DEFAULT_DEBUG_CHANNEL(winstation);
 #endif
 
@@ -67,7 +68,7 @@ static BOOL enum_names( HWINSTA handle, NAMEENUMPROCW func, LPARAM lparam )
     {
         if (!(list = HeapAlloc( GetProcessHeap(), 0, size )))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             status = STATUS_NO_MEMORY;
 #endif
             break;
@@ -100,6 +101,7 @@ static HANDLE get_winstations_dir_handle(void)
     if (!handle)
     {
         HANDLE dir;
+        NTSTATUS status;
 
         if (!NtCurrentTeb()->Peb->SessionId)
             wcscpy( buffer, L"\\Windows\\WindowStations" );
@@ -107,11 +109,16 @@ static HANDLE get_winstations_dir_handle(void)
         swprintf( buffer, ARRAY_SIZE(buffer), L"\\Sessions\\%u\\Windows\\WindowStations", NtCurrentTeb()->Peb->SessionId );
         RtlInitUnicodeString( &str, buffer );
         InitializeObjectAttributes( &attr, &str, 0, 0, NULL );
-#ifdef __REACTOS__
-        NtOpenDirectoryObject( &dir, DIRECTORY_TRAVERSE, &attr );
+#ifdef __LIBERNT__
+        status = NtOpenDirectoryObject( &dir, DIRECTORY_TRAVERSE, &attr );
 #else
-        NtOpenDirectoryObject( &dir, DIRECTORY_CREATE_OBJECT | DIRECTORY_TRAVERSE, &attr );
+        status = NtOpenDirectoryObject( &dir, DIRECTORY_CREATE_OBJECT | DIRECTORY_TRAVERSE, &attr );
 #endif
+        if (status)
+        {
+            SetLastError( RtlNtStatusToDosError( status ));
+            return NULL;
+        }
         if (InterlockedCompareExchangePointer( &handle, dir, 0 ) != 0) /* someone beat us here */
             CloseHandle( dir );
     }
@@ -123,9 +130,10 @@ static WCHAR default_name[29];
 static BOOL WINAPI winstation_default_name_once( INIT_ONCE *once, void *param, void **context )
 {
     TOKEN_STATISTICS stats;
+    DWORD length;
     BOOL ret;
 
-    ret = GetTokenInformation( GetCurrentProcessToken(), TokenStatistics, &stats, sizeof(stats), NULL );
+    ret = GetTokenInformation( GetCurrentProcessToken(), TokenStatistics, &stats, sizeof(stats), &length );
     if (ret)
         swprintf( default_name, ARRAY_SIZE(default_name), L"Service-0x%x-%x$",
                   stats.AuthenticationId.HighPart, stats.AuthenticationId.LowPart );
@@ -169,12 +177,14 @@ HWINSTA WINAPI CreateWindowStationW( LPCWSTR name, DWORD flags, ACCESS_MASK acce
 {
     OBJECT_ATTRIBUTES attr;
     UNICODE_STRING str;
+    HANDLE dir;
 
     RtlInitUnicodeString( &str, name );
     if (!str.Length) RtlInitUnicodeString( &str, get_winstation_default_name() );
 
+    if (!(dir = get_winstations_dir_handle())) return 0;
     InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE,
-                                get_winstations_dir_handle(), sa ? sa->lpSecurityDescriptor : NULL );
+                                dir, sa ? sa->lpSecurityDescriptor : NULL );
     if (!(flags & CWF_CREATE_ONLY)) attr.Attributes |= OBJ_OPENIF;
     if (sa && sa->bInheritHandle) attr.Attributes |= OBJ_INHERIT;
 
@@ -207,12 +217,13 @@ HWINSTA WINAPI OpenWindowStationW( LPCWSTR name, BOOL inherit, ACCESS_MASK acces
 {
     OBJECT_ATTRIBUTES attr;
     UNICODE_STRING str;
+    HANDLE dir;
 
     RtlInitUnicodeString( &str, name );
     if (!str.Length) RtlInitUnicodeString( &str, get_winstation_default_name() );
 
-    InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE,
-                                get_winstations_dir_handle(), NULL );
+    if (!(dir = get_winstations_dir_handle())) return 0;
+    InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE, dir, NULL );
     if (inherit) attr.Attributes |= OBJ_INHERIT;
 
     return NtUserOpenWindowStation( &attr, access );
@@ -323,7 +334,7 @@ HDESK open_winstation_desktop( HWINSTA hwinsta, LPCWSTR name, DWORD flags, BOOL 
  */
 HDESK WINAPI OpenDesktopW( LPCWSTR name, DWORD flags, BOOL inherit, ACCESS_MASK access )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return open_winstation_desktop( NtUserGetProcessWindowStation(), name, flags, inherit, access );
 #else
     return open_winstation_desktop( NULL, name, flags, inherit, access );
@@ -364,22 +375,46 @@ BOOL WINAPI GetUserObjectInformationA( HANDLE handle, INT index, LPVOID info, DW
     if (index == UOI_TYPE || index == UOI_NAME)
     {
         WCHAR buffer[MAX_PATH];
-        DWORD lenA, lenW;
+        DWORD lenA, lenW = ~0u;
+        BOOL ret;
 
-        if (!NtUserGetObjectInformation( handle, index, buffer, sizeof(buffer), &lenW )) return FALSE;
-        lenA = WideCharToMultiByte( CP_ACP, 0, buffer, -1, NULL, 0, NULL, NULL );
-        if (needed) *needed = lenA;
-        if (lenA > len)
+        ret = NtUserGetObjectInformation( handle, index, buffer, sizeof(buffer), &lenW );
+        __TRY
         {
-            /* If the buffer length supplied by the caller is insufficient, Windows returns a
-               'needed' length based upon the Unicode byte length, so we should do similarly. */
-            if (needed) *needed = lenW;
-
-            SetLastError( ERROR_INSUFFICIENT_BUFFER );
-            return FALSE;
+            if (!ret && lenW == ~0u)
+            {
+                /* the place for the length has to be writable even when nothing is written there */
+                if (needed) *(volatile BYTE *)needed = *(volatile BYTE *)needed;
+            }
+            else if (!ret)
+            {
+                if (needed) memcpy( needed, &lenW, sizeof(lenW) );
+            }
+            else
+            {
+                lenA = WideCharToMultiByte( CP_ACP, 0, buffer, -1, NULL, 0, NULL, NULL );
+                if (lenA > len)
+                {
+                    /* If the buffer length supplied by the caller is insufficient, Windows returns a
+                       'needed' length based upon the Unicode byte length, so we should do similarly. */
+                    if (needed) memcpy( needed, &lenW, sizeof(lenW) );
+                    SetLastError( ERROR_INSUFFICIENT_BUFFER );
+                    ret = FALSE;
+                }
+                else
+                {
+                    if (needed) memcpy( needed, &lenA, sizeof(lenA) );
+                    if (info) WideCharToMultiByte( CP_ACP, 0, buffer, -1, info, len, NULL, NULL );
+                }
+            }
         }
-        if (info) WideCharToMultiByte( CP_ACP, 0, buffer, -1, info, len, NULL, NULL );
-        return TRUE;
+        __EXCEPT_PAGE_FAULT
+        {
+            SetLastError( ERROR_NOACCESS );
+            ret = FALSE;
+        }
+        __ENDTRY
+        return ret;
     }
     return NtUserGetObjectInformation( handle, index, info, len, needed );
 }
@@ -412,7 +447,7 @@ BOOL WINAPI SetUserObjectInformationW( HANDLE handle, INT index, LPVOID info, DW
 BOOL WINAPI GetUserObjectSecurity( HANDLE handle, PSECURITY_INFORMATION info,
                                    PSECURITY_DESCRIPTOR sid, DWORD len, LPDWORD needed )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     NTSTATUS status = NtQuerySecurityObject( handle, *info, sid, len, needed );
 
     if (status)
@@ -440,7 +475,7 @@ BOOL WINAPI GetUserObjectSecurity( HANDLE handle, PSECURITY_INFORMATION info,
 BOOL WINAPI SetUserObjectSecurity( HANDLE handle, PSECURITY_INFORMATION info,
                                    PSECURITY_DESCRIPTOR sid )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     NTSTATUS status = NtSetSecurityObject( handle, *info, sid );
 
     if (status)

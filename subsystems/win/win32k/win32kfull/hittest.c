@@ -23,9 +23,11 @@ W32kIsPointInWindow(
 {
     ASSERT(W32kIsUserLocked());
 
-    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+    if (Window->Flags & (W32K_WINDOW_KERNEL_DESTROYED | W32K_WINDOW_CLOAKED))
         return FALSE;
     if (!(Window->Style & WS_VISIBLE))
+        return FALSE;
+    if (W32kIsCompositorOwned(Window))
         return FALSE;
     /* A disabled child is skipped, a disabled top-level window is hit */
     if ((Window->Style & (WS_POPUP | WS_CHILD | WS_DISABLED)) == (WS_CHILD | WS_DISABLED))
@@ -37,7 +39,7 @@ W32kIsPointInWindow(
     if (Window->WindowRegion != NULL &&
         !W32kRgnPtIn(Window->WindowRegion, Point.x - Window->WindowRect.left, Point.y - Window->WindowRect.top))
         return FALSE;
-    return TRUE;
+    return !W32kIsLayerTransparentAt(Window, Point);
 }
 
 static
@@ -248,8 +250,11 @@ NtUserWindowFromPoint(
     W32kEnterUserExclusive();
     Desktop = W32kCurrentDesktopWindow();
     /* TODO: map the point from the DPI awareness of the calling thread */
-    if (Desktop != NULL)
+    if (Desktop != NULL && X >= Desktop->WindowRect.left && X < Desktop->WindowRect.right &&
+        Y >= Desktop->WindowRect.top && Y < Desktop->WindowRect.bottom)
+    {
         Result = W32kWindowFromPointLocked(Desktop, Point, &HitTest, TRUE);
+    }
     W32kLeaveUser();
     return Result;
 }

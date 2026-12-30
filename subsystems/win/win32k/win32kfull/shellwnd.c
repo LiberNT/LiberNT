@@ -165,6 +165,7 @@ W32kShellNotify(
     W32kThreadUnlock(&Lock);
 }
 
+/* The focus window of the input queue hears of the change, whichever attached thread selected the layout */
 static
 PW32K_WINDOW
 W32kLayoutChangeWindow(
@@ -179,12 +180,26 @@ W32kLayoutChangeWindow(
     if (Input == NULL)
         return NULL;
     Window = (PW32K_WINDOW)Input->Focus;
-    if (W32kWindowAlive(Window) && Window->Thread == W32Thread)
+    if (W32kWindowAlive(Window))
         return Window;
     Window = (PW32K_WINDOW)Input->Active;
-    if (W32kWindowAlive(Window) && Window->Thread == W32Thread)
-        return Window;
-    return NULL;
+    return W32kWindowAlive(Window) ? Window : NULL;
+}
+
+/* Threads that share the foreground input: only the owner of the focus or active window reads the keyboard */
+BOOLEAN
+W32kOwnsKeyboardInput(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_INPUT_QUEUE Input = W32kThreadInput(W32Thread);
+    PW32K_WINDOW Window;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Input == NULL || Input != W32kGetForegroundInputQueue())
+        return FALSE;
+    Window = (PW32K_WINDOW)(Input->Focus != NULL ? Input->Focus : Input->Active);
+    return Window == NULL || Window->Thread == W32Thread;
 }
 
 /* FIXME: the shell hook reports the window that gets WM_INPUTLANGCHANGE; which window Windows reports is not measured */
@@ -197,6 +212,7 @@ W32kKeyboardLayoutChanged(
     _In_ BOOLEAN TellShell)
 {
     W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Foreground = W32kGetForegroundWindow();
     PW32K_WINDOW Window;
     CHARSETINFO Charset;
 
@@ -204,6 +220,10 @@ W32kKeyboardLayoutChanged(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(W32Thread != NULL);
 
+    if (Activated && W32kOwnsKeyboardInput(W32Thread))
+        W32kSetForegroundLayout(Layout);
+    if (Activated && Foreground != NULL && Foreground->Thread != NULL && Foreground->Thread->Process == W32Thread->Process)
+        W32kSetNewThreadLayout(Layout);
     Window = W32kLayoutChangeWindow(W32Thread);
     if (Window != NULL)
         W32kThreadLock(Window, &Lock);
@@ -446,6 +466,8 @@ NtUserSetShellWindowEx(
     WriteULongRelease(&Info->ShellListView,
                       (ListView != NULL && W32kWindowAlive(ListView)) ? HandleToULong(W32kWindowHandle(ListView)) : 0);
     WriteULongRelease(&Info->ShellWindow, HandleToULong(W32kWindowHandle(Shell)));
+    if (W32kGetInputDesktop() != NULL && Shell->Desktop->WindowStation == W32kGetInputDesktop()->WindowStation)
+        W32kReleaseBootDisplay();
     W32kThreadUnlock(&ShellLock);
     W32kLeaveUser();
     return TRUE;

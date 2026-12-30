@@ -300,7 +300,11 @@ APIENTRY
 NtGdiGetSystemPaletteUse(
     _In_ HDC hdc)
 {
-    UNREFERENCED_PARAMETER(hdc);
+    PW32K_DC Dc = W32kReferenceDc(hdc);
+
+    if (Dc == NULL)
+        return SYSPAL_ERROR;
+    W32kDereferenceGdiObject(Dc);
     /* TODO: the static color use of a palette-managed (8 bpp) device */
     return SYSPAL_STATIC;
 }
@@ -612,7 +616,7 @@ NtUserSelectPalette(
     Palette = W32kReferenceLogicalPalette(hpal);
     if (Palette == NULL)
         return NULL;
-    Dc = W32kLockDc(hDC);
+    Dc = W32kLockDcQuiet(hDC);
     if (Dc == NULL)
     {
         W32kDereferenceGdiObject(Palette);
@@ -620,10 +624,11 @@ NtUserSelectPalette(
     }
     ASSERT(Dc->Palette != NULL);
     Previous = Dc->Palette;
+    W32kSelectGdiObject(Palette);
     Dc->Palette = Palette;
     Result = (HPALETTE)W32kStockAwareHandle(&Previous->Header);
     W32kUnlockDc(Dc);
-    W32kDereferenceGdiObject(Previous);
+    W32kUnselectGdiObject(Previous);
     return Result;
 }
 
@@ -650,7 +655,7 @@ NtGdiUpdateColors(
     PW32K_DC Dc;
     INT Size;
 
-    Dc = W32kLockDc(Handle);
+    Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
         return FALSE;
     Size = W32kDcGetDeviceCaps(Dc, SIZEPALETTE);

@@ -501,6 +501,9 @@ W32kCreateDibSection(
     Bitmap->Dib.Section = Section;
     Bitmap->Dib.Offset = Section != NULL ? Offset : 0;
     Bitmap->Dib.Header = *Header;
+    Bitmap->Dib.Header.biXPelsPerMeter = 0;
+    Bitmap->Dib.Header.biYPelsPerMeter = 0;
+    Bitmap->Dib.Header.biClrImportant = 0;
     if (Header->biBitCount == 16 && Header->biCompression == BI_RGB)
         Bitmap->Dib.Header.biCompression = BI_BITFIELDS;
     RtlCopyMemory(Bitmap->Dib.Bitfields, Bitfields, sizeof(Bitfields));
@@ -599,6 +602,9 @@ W32kCreateDibOverMemory(
     Bitmap->Dib.Present = TRUE;
     Bitmap->Dib.External = TRUE;
     Bitmap->Dib.Header = *Header;
+    Bitmap->Dib.Header.biXPelsPerMeter = 0;
+    Bitmap->Dib.Header.biYPelsPerMeter = 0;
+    Bitmap->Dib.Header.biClrImportant = 0;
     Bitmap->Dib.Header.biSizeImage = (DWORD)Size;
     RtlCopyMemory(Bitmap->Dib.Bitfields, Bitfields, sizeof(Bitfields));
     Bitmap->Dib.Bits = Memory;
@@ -629,9 +635,62 @@ W32kCreateDibOverMemory(
     return (HBITMAP)Handle;
 }
 
+/* The bytes of a BITMAPINFO with its color table, which the caller has to name exactly */
+static
+NTSTATUS
+W32kDibInfoBytes(
+    _In_ const BITMAPINFO *User,
+    _In_ UINT Usage,
+    _Out_ PULONG Bytes)
+{
+    BITMAPINFOHEADER Header = { 0 };
+    const BITMAPCOREHEADER *Core = (const BITMAPCOREHEADER *)&Header;
+    ULONG Size = 0, Entry, Colors, BitCount;
+
+    *Bytes = 0;
+    _SEH2_TRY
+    {
+        ProbeForRead(User, sizeof(ULONG), 1);
+        Size = *(UNALIGNED const volatile ULONG *)&User->bmiHeader.biSize;
+        ProbeForRead(User, min(Size, (ULONG)sizeof(Header)), 1);
+        RtlCopyMemory(&Header, User, min(Size, (ULONG)sizeof(Header)));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (Usage == DIB_PAL_COLORS)
+        Entry = sizeof(WORD);
+    else
+        Entry = Size == sizeof(BITMAPCOREHEADER) ? sizeof(RGBTRIPLE) : sizeof(RGBQUAD);
+    if (Size == sizeof(BITMAPCOREHEADER))
+    {
+        BitCount = Core->bcBitCount;
+        Colors = BitCount <= 8 ? 1UL << BitCount : 0;
+    }
+    else if (Header.biCompression == BI_BITFIELDS)
+    {
+        *Bytes = max(Size, (ULONG)(sizeof(Header) + 3 * sizeof(DWORD)));
+        return STATUS_SUCCESS;
+    }
+    else
+    {
+        BitCount = Header.biBitCount;
+        Colors = BitCount <= 8 ? 1UL << BitCount : 0;
+        if (Colors != 0 && Header.biClrUsed != 0)
+            Colors = min(Colors, Header.biClrUsed);
+    }
+    if (Usage == DIB_PAL_INDICES)
+        Colors = 0;
+    *Bytes = Size > MAXLONG ? 0 : Size + Colors * Entry;
+    return STATUS_SUCCESS;
+}
+
+static
 HBITMAP
-APIENTRY
-NtGdiCreateDIBSection(
+W32kCreateDibSectionService(
     _In_ HDC Handle,
     _In_opt_ HANDLE Section,
     _In_ DWORD Offset,
@@ -640,35 +699,55 @@ NtGdiCreateDIBSection(
     _In_ UINT HeaderSize,
     _In_ FLONG Flags,
     _In_ ULONG_PTR ColorSpace,
-    _Outptr_opt_ PVOID *Bits)
+    _Outptr_opt_ PVOID *Bits,
+    _In_ BOOLEAN Unmapped)
 {
     W32K_DIB_INFO Captured;
     PVOID Address = NULL;
     PW32K_PALETTE Palette;
+    ULONG InfoBytes, HeaderBytes = 0;
     BOOL Converted;
     HBITMAP Bitmap;
 
     UNREFERENCED_PARAMETER(Flags);
     UNREFERENCED_PARAMETER(ColorSpace);
     /* TODO: the color space of the DIB (ColorSpace) and the creation flags */
-    if (Bits != NULL)
+    if (Info == NULL)
+        return NULL;
+    if (!NT_SUCCESS(W32kDibInfoBytes(Info, Usage, &InfoBytes)))
     {
-        _SEH2_TRY
-        {
-            ProbeForWrite(Bits, sizeof(*Bits), sizeof(ULONG_PTR));
-            *Bits = NULL;
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return NULL);
-        }
-        _SEH2_END;
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
     }
+    if (InfoBytes != HeaderSize)
+        return NULL;
+    if ((Bits == NULL && !Unmapped) || Usage > DIB_PAL_INDICES)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    _SEH2_TRY
+    {
+        if (Bits != NULL)
+            ProbeForWrite(Bits, sizeof(*Bits), sizeof(ULONG_PTR));
+        ProbeForRead(Info, sizeof(HeaderBytes), sizeof(UCHAR));
+        HeaderBytes = Info->bmiHeader.biSize;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        _SEH2_YIELD(return NULL);
+    }
+    _SEH2_END;
+    if (HeaderBytes % sizeof(ULONG) != 0 && HeaderBytes != sizeof(BITMAPCOREHEADER))
+        return NULL;
     if (Usage > DIB_PAL_COLORS || !W32kCaptureDibInfo(&Captured, Info, Usage, HeaderSize, 0))
         return NULL;
-    if (Captured.Info.bmiHeader.biPlanes != 1 &&
-        Captured.Info.bmiHeader.biPlanes * Captured.Info.bmiHeader.biBitCount > 16)
+    if (Captured.Info.bmiHeader.biPlanes != 1)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
+    }
     if (Captured.Info.bmiHeader.biBitCount <= 8 && Usage == DIB_PAL_COLORS)
     {
         Palette = W32kReferenceDcPalette(Handle);
@@ -684,19 +763,51 @@ NtGdiCreateDIBSection(
     Bitmap = W32kCreateDibSection(Section, Offset, &Captured.Info, &Address);
     if (Bitmap == NULL)
         return NULL;
-    if (Bits != NULL)
+    _SEH2_TRY
     {
-        _SEH2_TRY
-        {
+        if (Bits != NULL)
             *Bits = Address;
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            NOTHING;
-        }
-        _SEH2_END;
     }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        NOTHING;
+    }
+    _SEH2_END;
     return Bitmap;
+}
+
+HBITMAP
+APIENTRY
+NtGdiCreateDIBSection(
+    _In_ HDC Handle,
+    _In_opt_ HANDLE Section,
+    _In_ DWORD Offset,
+    _In_reads_bytes_opt_(HeaderSize) const BITMAPINFO *Info,
+    _In_ UINT Usage,
+    _In_ UINT HeaderSize,
+    _In_ FLONG Flags,
+    _In_ ULONG_PTR ColorSpace,
+    _Outptr_opt_ PVOID *Bits)
+{
+    return W32kCreateDibSectionService(Handle, Section, Offset, Info, Usage, HeaderSize, Flags, ColorSpace, Bits, FALSE);
+}
+
+static
+HBITMAP
+W32kCreateCompatible(
+    _In_ INT Width,
+    _In_ INT Height,
+    _In_ ULONG Planes,
+    _In_ ULONG BitCount)
+{
+    ULONGLONG Row = ((ULONGLONG)(ULONG)Width * Planes * BitCount + 31) / 32 * sizeof(ULONG);
+
+    if (Row * (ULONG)Height > MAXLONG)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    return NtGdiCreateBitmap(Width, Height, Planes, BitCount, NULL);
 }
 
 HBITMAP
@@ -716,9 +827,14 @@ NtGdiCreateCompatibleBitmap(
     BOOLEAN DefaultBitmap;
     BOOLEAN Dib = FALSE;
 
-    if (Width == 0 || Height == 0)
+    if (Width <= 0 || Height <= 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
-    Dc = W32kLockDc(Handle);
+    }
+    if (Handle == NULL)
+        return W32kCreateCompatible(Width, Height, 1, 1);
+    Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
         return NULL;
     Kind = Dc->Kind;
@@ -780,11 +896,11 @@ NtGdiCreateCompatibleBitmap(
     }
     else if (DisplayBits == 16 && Kind == W32kDcDisplay)
     {
-        return NtGdiCreateBitmap(Width, Height, Planes, 32, NULL);
+        return W32kCreateCompatible(Width, Height, Planes, 32);
     }
 
     if (!Dib)
-        return NtGdiCreateBitmap(Width, Height, Planes, BitCount, NULL);
+        return W32kCreateCompatible(Width, Height, Planes, BitCount);
     if (!W32kDibValidFormat(&Info.Info.bmiHeader, 0))
         return NULL;
     if (Info.Info.bmiHeader.biBitCount <= 8)
@@ -828,7 +944,10 @@ NtGdiGetBitmapBits(
 
     Bitmap = W32kReferenceBitmap(Handle);
     if (Bitmap == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
         return 0;
+    }
 
     Size = W32kBitmapBitsSize(Bitmap);
     if (Bits == NULL || Size == 0)
@@ -881,7 +1000,10 @@ NtGdiSetBitmapBits(
         return 0;
     Bitmap = W32kReferenceBitmap(Handle);
     if (Bitmap == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
         return 0;
+    }
 
     if (Count < 0)
         Count = Count == MINLONG ? MAXLONG : -Count;
@@ -907,7 +1029,8 @@ NtGdiSetBitmapBits(
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        Count = 0;
+        /* The count of an unreadable buffer comes back as if it had been copied */
+        NOTHING;
     }
     _SEH2_END;
     Surface->iUniq++;
@@ -989,7 +1112,7 @@ NtGdiCreateSessionMappedDIBSection(
     _In_ ULONG_PTR ColorSpace)
 {
     /* FIXME: the bits are mapped in the calling process instead of session space */
-    return NtGdiCreateDIBSection(Handle, Section, Offset, Info, Usage, HeaderSize, Flags, ColorSpace, NULL);
+    return W32kCreateDibSectionService(Handle, Section, Offset, Info, Usage, HeaderSize, Flags, ColorSpace, NULL, TRUE);
 }
 
 /* TODO: GDI rendering on DirectX surfaces through dxgkrnl; there is no bitmap backed by a DirectX surface yet */

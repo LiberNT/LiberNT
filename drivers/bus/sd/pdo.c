@@ -1420,22 +1420,12 @@ SdBusPdoInternalDeviceControl(
         return Status;
     }
 
-    Status = SdBusAcquireRequestAdmission(FdoExtension);
-    if (!NT_SUCCESS(Status))
-    {
-        Irp->IoStatus.Status = Status;
-        Irp->IoStatus.Information = 0;
-        IoReleaseRemoveLock(&PdoExtension->RemoveLock, Irp);
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return Status;
-    }
     if (!FdoExtension->WorkerStarted ||
         InterlockedCompareExchange(&FdoExtension->WorkerShutdown, 0, 0) != 0)
     {
         Status = STATUS_DEVICE_NOT_READY;
         Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = 0;
-        SdBusReleaseRequestAdmission(FdoExtension);
         IoReleaseRemoveLock(&PdoExtension->RemoveLock, Irp);
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return Status;
@@ -1445,8 +1435,6 @@ SdBusPdoInternalDeviceControl(
     Status = IoCsqInsertIrpEx(&FdoExtension->RequestCsq, Irp, NULL, NULL);
     if (!NT_SUCCESS(Status))
     {
-        SdBusReleaseRequestAdmission(FdoExtension);
-
         Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = 0;
         IoReleaseRemoveLock(&PdoExtension->RemoveLock, Irp);

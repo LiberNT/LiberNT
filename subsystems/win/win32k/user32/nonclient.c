@@ -23,7 +23,6 @@
 #include "wine/debug.h"
 
 
-#define SC_ABOUTWINE            (SC_SCREENSAVE+1)
 
 /***********************************************************************
  *		DrawCaptionTempA (USER32.@)
@@ -56,33 +55,7 @@ BOOL WINAPI DrawCaptionTempA (HWND hwnd, HDC hdc, const RECT *rect, HFONT hFont,
  */
 LRESULT NC_HandleSysCommand( HWND hwnd, WPARAM wParam, LPARAM lParam )
 {
-    if (!NtUserMessageCall( hwnd, WM_SYSCOMMAND, wParam, lParam, 0, NtUserDefWindowProc, FALSE ))
-        return 0;
-
-    switch (wParam & 0xfff0)
-    {
-    case SC_SCREENSAVE:
-        if (wParam == SC_ABOUTWINE)
-        {
-            HMODULE hmodule = LoadLibraryA( "shell32.dll" );
-            if (hmodule)
-            {
-                BOOL (WINAPI *aboutproc)(HWND, LPCSTR, LPCSTR, HICON);
-                const char * (CDECL *p_wine_get_version)(void);
-                char app[256];
-
-                p_wine_get_version = (void *)GetProcAddress( GetModuleHandleW(L"ntdll.dll"), "wine_get_version" );
-                aboutproc = (void *)GetProcAddress( hmodule, "ShellAboutA" );
-                if (p_wine_get_version && aboutproc)
-                {
-                    snprintf( app, ARRAY_SIZE(app), "Wine %s", p_wine_get_version() );
-                    aboutproc( hwnd, app, NULL, 0 );
-                }
-                FreeLibrary( hmodule );
-            }
-        }
-        break;
-    }
+    NtUserMessageCall( hwnd, WM_SYSCOMMAND, wParam, lParam, 0, NtUserDefWindowProc, FALSE );
     return 0;
 }
 

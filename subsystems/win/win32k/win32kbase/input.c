@@ -29,6 +29,7 @@ typedef struct _W32K_INPUT_SESSION
     RECT W32kCursorLock;
     BOOLEAN W32kCursorLocked;
     ULONG W32kLastInputTime;
+    BOOLEAN W32kLastInputMouse;
     USHORT W32kKeyboardIndicators;
     BOOLEAN W32kOneCoreTransformMode;
 } W32K_INPUT_SESSION;
@@ -53,16 +54,19 @@ W32K_DEFINE_SESSION_PART(W32kInputSession, W32K_INPUT_SESSION, NULL);
 #define W32kCursorLock (W32kInputSessionOf()->W32kCursorLock)
 #define W32kCursorLocked (W32kInputSessionOf()->W32kCursorLocked)
 #define W32kLastInputTime (W32kInputSessionOf()->W32kLastInputTime)
+#define W32kLastInputMouse (W32kInputSessionOf()->W32kLastInputMouse)
 #define W32kKeyboardIndicators (W32kInputSessionOf()->W32kKeyboardIndicators)
 
 #define W32K_LOCK_INDICATORS (KEYBOARD_CAPS_LOCK_ON | KEYBOARD_NUM_LOCK_ON | KEYBOARD_SCROLL_LOCK_ON)
 
 #define W32K_KEY_PRESSED 0x01
+#define W32K_KEY_LOCKED 0x02
 
 /* The tick of the last keyboard or mouse event, which GetLastInputInfo reads from KUSER_SHARED_DATA */
 VOID
 NTAPI
-W32kUpdateLastInputTime(VOID)
+W32kUpdateLastInputTime(
+    _In_ BOOLEAN Mouse)
 {
     ULARGE_INTEGER Ticks;
     ULONG Tick;
@@ -73,6 +77,8 @@ W32kUpdateLastInputTime(VOID)
     Ticks.QuadPart = SharedUserData->TickCountQuad;
     Tick = (ULONG)((Ticks.QuadPart * SharedUserData->TickCountMultiplier) >> 24);
     W32kLastInputTime = Tick;
+    W32kLastInputMouse = Mouse;
+    W32kWakeConsoleDisplay();
     /* FIXME: every session writes the one system-wide LastSystemRITEventTickCount */
     RtlSetSystemGlobalData(GlobalDataIdLastSystemRITEventTickCount, &Tick, sizeof(Tick));
 }
@@ -86,11 +92,21 @@ W32kGetLastInputTime(VOID)
     return W32kLastInputTime;
 }
 
+BOOLEAN
+NTAPI
+W32kLastInputWasMouse(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+
+    return W32kLastInputMouse;
+}
+
 PW32K_INPUT_QUEUE
 NTAPI
 W32kAllocInputQueue(VOID)
 {
     PW32K_INPUT_QUEUE Queue;
+    ULONG Vk;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -100,7 +116,15 @@ W32kAllocInputQueue(VOID)
         return NULL;
     Queue->Threads = 1;
     InitializeListHead(&Queue->Messages);
+    for (Vk = 0; Vk < RTL_NUMBER_OF(Queue->KeyState); Vk++)
+    {
+        if (W32kAsyncKeyState[Vk] & W32K_KEY_LOCKED)
+            Queue->KeyState[Vk] = W32K_KEY_TOGGLED;
+    }
     /* A new queue starts with the lock keys as the keyboard shows them */
+    Queue->KeyState[VK_CAPITAL] = 0;
+    Queue->KeyState[VK_NUMLOCK] = 0;
+    Queue->KeyState[VK_SCROLL] = 0;
     if (W32kKeyboardIndicators & KEYBOARD_CAPS_LOCK_ON)
         Queue->KeyState[VK_CAPITAL] |= W32K_KEY_TOGGLED;
     if (W32kKeyboardIndicators & KEYBOARD_NUM_LOCK_ON)
@@ -112,6 +136,20 @@ W32kAllocInputQueue(VOID)
     if (Queue->Cursor != NULL)
         W32kReferenceUserObject(Queue->Cursor);
     return Queue;
+}
+
+/* A program that loses the foreground cannot keep the cursor confined */
+static
+VOID
+W32kChangeForegroundInput(
+    _In_opt_ PW32K_INPUT_QUEUE Queue)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kForegroundInput == Queue)
+        return;
+    W32kForegroundInput = Queue;
+    W32kCursorClipped = FALSE;
 }
 
 static
@@ -131,7 +169,7 @@ W32kFreeInputQueue(
     W32kSetQueueWindow(&Queue->MoveSize, NULL);
     W32kSetQueueWindow(&Queue->Caret.Window, NULL);
     if (W32kForegroundInput == Queue)
-        W32kForegroundInput = NULL;
+        W32kChangeForegroundInput(NULL);
     if (W32kPointerQueue == Queue)
         W32kPointerQueue = NULL;
     if (Queue->Cursor != NULL)
@@ -160,7 +198,7 @@ W32kReleaseInputQueue(
     ASSERT(Queue->Caret.Window == NULL);
     ASSERT(IsListEmpty(&Queue->Messages));
     if (W32kForegroundInput == Queue)
-        W32kForegroundInput = NULL;
+        W32kChangeForegroundInput(NULL);
     if (W32kPointerQueue == Queue)
         W32kPointerQueue = NULL;
     if (Queue->Locks == 0)
@@ -246,7 +284,7 @@ W32kSetForegroundInputQueue(
 {
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Queue == NULL || Queue->Threads > 0);
-    W32kForegroundInput = Queue;
+    W32kChangeForegroundInput(Queue);
 }
 
 PVOID
@@ -635,7 +673,7 @@ NtUserClipCursor(
 
     W32kEnterUserExclusive();
     /* FIXME: the last error of a refused caller stands in until measured */
-    if (!W32kHasWindowStationAccess(WINSTA_WRITEATTRIBUTES))
+    if (!W32kHasWindowStationAccess(WINSTA_WRITEATTRIBUTES) || !W32kIsOnInteractiveStation())
     {
         W32kLeaveUser();
         W32kSetLastError(ERROR_ACCESS_DENIED);
@@ -778,7 +816,32 @@ W32kUpdateAsyncKeyState(
         if (Specific != 0)
             W32kAsyncKeyState[Specific] |= W32K_KEY_PRESSED;
     }
-    W32kUpdateKeyPair(W32kAsyncKeyState, Vk, Specific, Down, 0);
+    W32kUpdateKeyPair(W32kAsyncKeyState, Vk, Specific, Down, W32K_KEY_LOCKED);
+}
+
+BOOLEAN
+NTAPI
+W32kIsAsyncKeyLocked(
+    _In_ UCHAR Vk)
+{
+    ASSERT(W32kIsUserLocked());
+
+    return (W32kAsyncKeyState[Vk] & W32K_KEY_LOCKED) != 0;
+}
+
+/* The key of an input mode that ends is up and no longer locked, however often it went down */
+VOID
+NTAPI
+W32kEndKeyMode(
+    _Inout_opt_ PW32K_INPUT_QUEUE Queue,
+    _In_ UCHAR Vk)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Queue != NULL)
+        Queue->KeyState[Vk] = 0;
+    else
+        W32kAsyncKeyState[Vk] &= ~(W32K_KEY_DOWN | W32K_KEY_LOCKED);
 }
 
 /* The Caps Lock, Num Lock and Scroll Lock state of the session, as KEYBOARD_*_LOCK_ON flags */

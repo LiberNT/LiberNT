@@ -55,6 +55,7 @@
 #include "wine/debug.h"
 #include "gdi_private.h"
 #include "resource.h"
+#include "uniscribe/fallback_cache.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(bidi);
 
@@ -965,6 +966,8 @@ BOOL WINAPI ExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *rect,
     if (dc_attr->emf && !EMFDC_ExtTextOut( dc_attr, x, y, flags, rect, str, count, dx ))
         return FALSE;
 
+    if (LangPackExtTextOut( dc_attr, hdc, x, y, flags, rect, str, count, dx, &ret )) return ret;
+
     if (!(flags & (ETO_GLYPH_INDEX | ETO_IGNORELANGUAGE)) && count > 0)
     {
         UINT bidi_flags;
@@ -1188,6 +1191,8 @@ DWORD WINAPI GetCharacterPlacementW( HDC hdc, const WCHAR *str, INT count, INT m
     if (result->lpCaretPos && (flags & GCP_REORDER))
         FIXME( "Caret positions for complex scripts not implemented\n" );
 
+    if (LangPackGetCharacterPlacement( hdc, str, count, max_extent, result, flags, &ret )) return ret;
+
     set_cnt = (UINT)count;
     if (set_cnt > result->nGlyphs) set_cnt = result->nGlyphs;
 
@@ -1339,6 +1344,7 @@ INT WINAPI GetTextFaceA( HDC hdc, INT count, char *name )
  */
 INT WINAPI GetTextFaceW( HDC hdc, INT count, WCHAR *name )
 {
+    if (!get_dc_attr_quiet( hdc )) return 0;
     return NtGdiGetTextFaceW( hdc, count, name, FALSE );
 }
 
@@ -1385,8 +1391,15 @@ BOOL WINAPI GetTextExtentExPointW( HDC hdc, const WCHAR *str, INT count, INT max
     UINT bidi_flags;
     BOOL ret = TRUE;
 
-    if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (!hdc) return FALSE;
+    if (is_meta_dc( hdc ))
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
+    if (!(dc_attr = get_dc_attr_handle( hdc ))) return FALSE;
     if (count < 0) return FALSE;
+    if (LangPackGetTextExtent( hdc, str, count, max_ext, nfit, dxs, size, &ret )) return ret;
 
     bidi_flags = dc_attr->text_align & TA_RTLREADING ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR;
     bidi_flags |= WINE_GCPW_DISABLE_REORDERING;
@@ -1475,7 +1488,11 @@ BOOL WINAPI GetTextExtentExPointA( HDC hdc, const char *str, INT count, INT max_
     INT *wdxs = NULL;
     WCHAR *p = NULL;
 
-    if (count < 0 || max_ext < -1) return FALSE;
+    if (count < 0 || max_ext < -1)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
 
     if (dxs)
     {
@@ -1495,7 +1512,7 @@ BOOL WINAPI GetTextExtentExPointA( HDC hdc, const char *str, INT count, INT max_
             if (IsDBCSLeadByte( str[j] )) dxs[++j] = wdxs[i];
         }
     }
-    if (nfit) *nfit = WideCharToMultiByte( CP_ACP, 0, p, *nfit, NULL, 0, NULL, NULL );
+    if (nfit && *nfit) *nfit = WideCharToMultiByte( CP_ACP, 0, p, *nfit, NULL, 0, NULL, NULL );
     HeapFree( GetProcessHeap(), 0, p );
     HeapFree( GetProcessHeap(), 0, wdxs );
     return ret;
@@ -1506,6 +1523,7 @@ BOOL WINAPI GetTextExtentExPointA( HDC hdc, const char *str, INT count, INT max_
  */
 BOOL WINAPI GetTextExtentPoint32W( HDC hdc, const WCHAR *str, INT count, SIZE *size )
 {
+    if (!get_dc_attr_param( hdc )) return FALSE;
     return GetTextExtentExPointW( hdc, str, count, 0, NULL, NULL, size );
 }
 
@@ -1514,6 +1532,7 @@ BOOL WINAPI GetTextExtentPoint32W( HDC hdc, const WCHAR *str, INT count, SIZE *s
  */
 BOOL WINAPI GetTextExtentPoint32A( HDC hdc, const char *str, INT count, SIZE *size )
 {
+    if (!get_dc_attr_param( hdc )) return FALSE;
     return GetTextExtentExPointA( hdc, str, count, 0, NULL, NULL, size );
 }
 
@@ -1541,11 +1560,23 @@ BOOL WINAPI GetTextExtentPointW( HDC hdc, const WCHAR *str, INT count, SIZE *siz
     return GetTextExtentPoint32W( hdc, str, count, size );
 }
 
+/* FIXME: known for Shift-JIS only, with a font without the Latin 1 code page */
+static BYTE get_ansi_default_char( HDC hdc, const TEXTMETRICA *metrics )
+{
+    FONTSIGNATURE sig;
+
+    if (metrics->tmCharSet == SHIFTJIS_CHARSET && (metrics->tmPitchAndFamily & TMPF_TRUETYPE) &&
+        NtGdiGetTextCharsetInfo( hdc, &sig, 0 ) == SHIFTJIS_CHARSET && !(sig.fsCsb[0] & FS_LATIN1))
+        return 0xa5;
+    return metrics->tmDefaultChar;
+}
+
 /***********************************************************************
  *           GetTextMetricsW    (GDI32.@)
  */
 BOOL WINAPI GetTextMetricsW( HDC hdc, TEXTMETRICW *metrics )
 {
+    if (!get_dc_attr_quiet( hdc )) return FALSE;
     return NtGdiGetTextMetricsW( hdc, metrics, 0 );
 }
 
@@ -1558,6 +1589,7 @@ BOOL WINAPI GetTextMetricsA( HDC hdc, TEXTMETRICA *metrics )
 
     if (!GetTextMetricsW( hdc, &tm32 )) return FALSE;
     text_metric_WtoA( &tm32, metrics );
+    metrics->tmDefaultChar = get_ansi_default_char( hdc, metrics );
     return TRUE;
 }
 
@@ -1617,6 +1649,7 @@ UINT WINAPI GetOutlineTextMetricsA( HDC hdc, UINT size, OUTLINETEXTMETRICA *otm 
 
     ret = output->otmSize = min( needed, size );
     text_metric_WtoA( &otmW->otmTextMetrics, &output->otmTextMetrics );
+    output->otmTextMetrics.tmDefaultChar = get_ansi_default_char( hdc, &output->otmTextMetrics );
     output->otmFiller = 0;
     output->otmPanoseNumber = otmW->otmPanoseNumber;
     output->otmfsSelection = otmW->otmfsSelection;
@@ -1742,12 +1775,20 @@ UINT WINAPI GetOutlineTextMetricsW( HDC hdc, UINT size, OUTLINETEXTMETRICW *otm 
     return NtGdiGetOutlineTextMetricsInternalW( hdc, size, otm, 0 );
 }
 
+static BOOL check_width_params( HDC hdc, const void *buffer )
+{
+    if (get_dc_attr_param( hdc ) && buffer) return TRUE;
+    SetLastError( ERROR_INVALID_PARAMETER );
+    return FALSE;
+}
+
 /***********************************************************************
  *           GetCharWidthW      (GDI32.@)
  *           GetCharWidth32W    (GDI32.@)
  */
 BOOL WINAPI GetCharWidth32W( HDC hdc, UINT first, UINT last, INT *buffer )
 {
+    if (!check_width_params( hdc, buffer )) return FALSE;
     return NtGdiGetCharWidthW( hdc, first, last, NULL, NTGDI_GETCHARWIDTH_INT, buffer );
 }
 
@@ -1815,6 +1856,7 @@ BOOL WINAPI GetCharWidth32A( HDC hdc, UINT first, UINT last, INT *buffer )
     INT count;
     BOOL ret;
 
+    if (!check_width_params( hdc, buffer )) return FALSE;
     if (!(chars = get_chars_by_range( hdc, first, last, &count ))) return FALSE;
     ret = NtGdiGetCharWidthW( hdc, 0, count, chars, NTGDI_GETCHARWIDTH_INT, buffer );
     HeapFree( GetProcessHeap(), 0, chars );
@@ -1826,6 +1868,7 @@ BOOL WINAPI GetCharWidth32A( HDC hdc, UINT first, UINT last, INT *buffer )
  */
 BOOL WINAPI GetCharWidthFloatW( HDC hdc, UINT first, UINT last, float *buffer )
 {
+    if (!check_width_params( hdc, buffer )) return FALSE;
     return NtGdiGetCharWidthW( hdc, first, last, NULL, 0, buffer );
 }
 
@@ -1838,6 +1881,7 @@ BOOL WINAPI GetCharWidthFloatA( HDC hdc, UINT first, UINT last, float *buffer )
     INT count;
     BOOL ret;
 
+    if (!check_width_params( hdc, buffer )) return FALSE;
     if (!(chars = get_chars_by_range( hdc, first, last, &count ))) return FALSE;
     ret = NtGdiGetCharWidthW( hdc, 0, count, chars, 0, buffer );
     HeapFree( GetProcessHeap(), 0, chars );
@@ -1850,6 +1894,11 @@ BOOL WINAPI GetCharWidthFloatA( HDC hdc, UINT first, UINT last, float *buffer )
 BOOL WINAPI GetCharWidthI( HDC hdc, UINT first, UINT count, WORD *glyphs, INT *buffer )
 {
     TRACE( "(%p, %d, %d, %p, %p)\n", hdc, first, count, glyphs, buffer );
+    if (!buffer)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
     return NtGdiGetCharWidthW( hdc, first, count, glyphs,
                                NTGDI_GETCHARWIDTH_INT | NTGDI_GETCHARWIDTH_INDICES, buffer );
 }
@@ -1955,6 +2004,7 @@ DWORD WINAPI GetGlyphOutlineA( HDC hdc, UINT ch, UINT format, GLYPHMETRICS *metr
 DWORD WINAPI GetGlyphOutlineW( HDC hdc, UINT ch, UINT format, GLYPHMETRICS *metrics,
                                DWORD size, void *buffer, const MAT2 *mat2 )
 {
+    if (!get_dc_attr_quiet( hdc )) return GDI_ERROR;
     return NtGdiGetGlyphOutline( hdc, ch, format, metrics, size, buffer, mat2, FALSE );
 }
 
@@ -2038,6 +2088,11 @@ DWORD WINAPI GetFontLanguageInfo( HDC hdc )
         GCP_REORDER_MASK = FS_HEBREW|FS_ARABIC;
 
 
+    if (is_meta_dc( hdc ) || !get_dc_attr_handle( hdc ))
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return GCP_ERROR;
+    }
     NtGdiGetTextCharsetInfo( hdc, &fontsig, 0 );
     /* We detect each flag we return using a bitmask on the Codepage Bitfields */
 
@@ -2395,9 +2450,13 @@ INT WINAPI AddFontResourceW( const WCHAR *str )
  */
 INT WINAPI AddFontResourceExA( const char *str, DWORD fl, void *pdv )
 {
-    DWORD len = MultiByteToWideChar( CP_ACP, 0, str, -1, NULL, 0 );
-    LPWSTR strW = HeapAlloc( GetProcessHeap(), 0, len * sizeof(WCHAR) );
+    WCHAR *strW;
+    DWORD len;
     INT ret;
+
+    if (IsBadStringPtrA( str, MAXLONG )) return 0;
+    len = MultiByteToWideChar( CP_ACP, 0, str, -1, NULL, 0 );
+    if (!(strW = HeapAlloc( GetProcessHeap(), 0, len * sizeof(WCHAR) ))) return 0;
 
     MultiByteToWideChar( CP_ACP, 0, str, -1, strW, len );
     ret = AddFontResourceExW( strW, fl, pdv );
@@ -2564,11 +2623,25 @@ INT WINAPI AddFontResourceExW( const WCHAR *str, DWORD flags, void *dv )
     BOOL hidden;
     INT ret;
 
-    if ((ret = add_font_resource( str, flags, dv ))) return ret;
+    if (!str[0] || (flags & ~(FR_PRIVATE | FR_NOT_ENUM)))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+    if ((ret = add_font_resource( str, flags, dv )))
+    {
+        uniscribe_fonts_changed();
+        return ret;
+    }
 
-    if (!(filename = get_scalable_filename( str, &hidden ))) return 0;
+    if (!(filename = get_scalable_filename( str, &hidden )))
+    {
+        SetLastError( ERROR_FILE_NOT_FOUND );
+        return 0;
+    }
     if (hidden) flags |= FR_PRIVATE | FR_NOT_ENUM;
     ret = add_font_resource( filename, flags, dv );
+    if (ret) uniscribe_fonts_changed();
     HeapFree( GetProcessHeap(), 0, filename );
     return ret;
 }
@@ -2606,11 +2679,16 @@ BOOL WINAPI RemoveFontResourceExW( const WCHAR *str, DWORD flags, void *dv )
     BOOL hidden;
     INT ret;
 
-    if ((ret = remove_font_resource( str, flags, dv ))) return ret;
+    if ((ret = remove_font_resource( str, flags, dv )))
+    {
+        uniscribe_fonts_changed();
+        return ret;
+    }
 
     if (!(filename = get_scalable_filename( str, &hidden ))) return 0;
     if (hidden) flags |= FR_PRIVATE | FR_NOT_ENUM;
     ret = remove_font_resource( filename, flags, dv );
+    if (ret) uniscribe_fonts_changed();
     HeapFree( GetProcessHeap(), 0, filename );
     return ret;
 }
@@ -2620,8 +2698,48 @@ BOOL WINAPI RemoveFontResourceExW( const WCHAR *str, DWORD flags, void *dv )
  */
 BOOL WINAPI GetFontResourceInfoW( const WCHAR *str, DWORD *size, void *buffer, DWORD type )
 {
-    FIXME( "%s %p(%ld) %p %ld\n", debugstr_w(str), size, size ? *size : 0, buffer, type );
-    return FALSE;
+    WCHAR path[MAX_PATH];
+    UNICODE_STRING nt_name;
+    DWORD needed = 0;
+    UINT len;
+    BOOL ret;
+
+    TRACE( "%s %p(%ld) %p %ld\n", debugstr_w(str), size, size ? *size : 0, buffer, type );
+
+    if (!str || !str[0] || !size)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (!wcspbrk( str, L"\\:" ))
+    {
+        len = GetWindowsDirectoryW( path, ARRAY_SIZE(path) );
+        if (!len || len + wcslen( str ) + 8 > ARRAY_SIZE(path))
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
+        wcscat( path, L"\\Fonts\\" );
+        wcscat( path, str );
+        str = path;
+    }
+    if (!RtlDosPathNameToNtPathName_U( str, &nt_name, NULL, NULL )) return FALSE;
+    ret = NtGdiGetFontResourceInfoInternalW( nt_name.Buffer, nt_name.Length / sizeof(WCHAR) + 1, 1, *size,
+                                             &needed, buffer, type );
+    RtlFreeUnicodeString( &nt_name );
+    if (ret) *size = needed;
+    return ret;
+}
+
+/***********************************************************************
+ *           RemoveFontMemResourceEx    (GDI32.@)
+ */
+BOOL WINAPI RemoveFontMemResourceEx( HANDLE handle )
+{
+    BOOL ret = NtGdiRemoveFontMemResourceEx( handle );
+
+    if (ret) uniscribe_fonts_changed();
+    return ret;
 }
 
 /***********************************************************************
@@ -2629,7 +2747,10 @@ BOOL WINAPI GetFontResourceInfoW( const WCHAR *str, DWORD *size, void *buffer, D
  */
 HANDLE WINAPI AddFontMemResourceEx( void *ptr, DWORD size, void *dv, DWORD *count )
 {
-    return NtGdiAddFontMemResourceEx( ptr, size, dv, 0, count );
+    HANDLE ret = NtGdiAddFontMemResourceEx( ptr, size, dv, 0, count );
+
+    if (ret) uniscribe_fonts_changed();
+    return ret;
 }
 
 #define NE_FFLAGS_LIBMODULE     0x8000

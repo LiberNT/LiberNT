@@ -266,6 +266,9 @@ static VOID TestEnumerate(VOID)
     HOST_CHECK_MSG(!Enumerate(NULL, NULL) && CallCount == 0, "an enumeration with no monitor succeeds");
 }
 
+VOID NTAPI W32kAcquireDynamicModeChangeLockShared(VOID) { }
+VOID NTAPI W32kReleaseDynamicModeChangeLockShared(VOID) { }
+
 int main(void)
 {
     HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);

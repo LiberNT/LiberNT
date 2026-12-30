@@ -2201,7 +2201,7 @@
    *   static-font case where VARC addresses component-internal axes and no
    *   'fvar' table is present.
    */
-#if !defined(__REACTOS__) || defined(TT_CONFIG_OPTION_VARC)
+#if !defined(__LIBERNT__) || defined(TT_CONFIG_OPTION_VARC)
   FT_LOCAL_DEF( FT_Error )
   tt_var_init_gvar( FT_Face  face )
   {

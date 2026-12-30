@@ -101,6 +101,7 @@ W32kScrollDc(
     W32K_RGN Saved;
     W32K_RGN Target;
     W32K_RGN Local;
+    W32K_RGN Entering;
     PW32K_RGN Result = NULL;
     BOOLEAN HadClip;
     BOOLEAN Valid;
@@ -117,12 +118,9 @@ W32kScrollDc(
 
     PAGED_CODE();
 
-    Dc = W32kLockDc(Handle);
+    Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
-    {
-        W32kSetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
-    }
     W32kRgnInitialize(&Visible);
     W32kRgnInitialize(&Saved);
     W32kRgnInitialize(&Target);
@@ -197,13 +195,29 @@ W32kScrollDc(
         W32kDcLogicalToDevice(&Attr, &World, Points, 2);
         Result = (Update != NULL) ? Update : &Local;
         W32kScrollSetNormalRect(Result, Points);
+        if (Scroll != NULL && Clip != NULL)
+        {
+            /* The pixels that would come from outside the clip rectangle are not copied but reported */
+            ClipRect = *Scroll;
+            W32kOffsetRect(&ClipRect, Dx, Dy);
+            W32kScrollIntersectRect(&ClipRect, &ClipRect, Clip);
+            Points[0].x = ClipRect.left;
+            Points[0].y = ClipRect.top;
+            Points[1].x = ClipRect.right;
+            Points[1].y = ClipRect.bottom;
+            W32kDcLogicalToDevice(&Attr, &World, Points, 2);
+            W32kRgnInitialize(&Entering);
+            W32kScrollSetNormalRect(&Entering, Points);
+            W32kRgnCombine(Result, Result, &Entering, RGN_OR);
+            W32kRgnFree(&Entering);
+        }
         W32kRgnCombine(Result, Result, &Visible, RGN_AND);
         W32kRgnCombine(Result, Result, &Target, RGN_DIFF);
     }
 
     W32kGetAppClipBox(Handle, &Box, NULL);
     Done = NtGdiBitBlt(Handle, Box.left, Box.top, Box.right - Box.left, Box.bottom - Box.top, Handle, Box.left - Dx,
-                       Box.top - Dy, SRCCOPY, 0, 0);
+                       Box.top - Dy, SRCCOPY, CLR_INVALID, 0);
 
     if (Done && UpdateRect != NULL)
     {
@@ -299,6 +313,7 @@ NtUserScrollDC(
     RECT ScrollRect;
     RECT ClipRect;
     RECT UpdateRect;
+    PVOID Region;
     NTSTATUS Status;
     BOOL Done;
 
@@ -311,6 +326,17 @@ NtUserScrollDC(
     {
         W32kSetLastNtError(Status);
         return FALSE;
+    }
+
+    if (UpdateRegion != NULL)
+    {
+        Region = W32kReferenceGdiHandle(UpdateRegion, W32kGdiTypeRegion);
+        if (Region == NULL)
+        {
+            W32kSetLastError(ERROR_INVALID_HANDLE);
+            return FALSE;
+        }
+        W32kDereferenceGdiObject(Region);
     }
 
     RtlZeroMemory(&UpdateRect, sizeof(UpdateRect));
@@ -434,7 +460,6 @@ W32kScrollWindowLocked(
     _Inout_opt_ PRECT UpdateRect,
     _In_ UINT Flags)
 {
-    BOOLEAN WantUpdate = Update != NULL || UpdateRect != NULL || (Flags & (SW_INVALIDATE | SW_ERASE)) != 0;
     BOOLEAN OwnRegion = (Update == NULL);
     W32K_THREAD_LOCK CaretLock;
     PW32K_WINDOW CaretWindow = NULL;
@@ -453,6 +478,7 @@ W32kScrollWindowLocked(
     ULONG RedrawFlags;
     ULONG DcFlags = 0;
     INT Result = NULLREGION;
+    INT Pending;
     HDC Dc;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -479,7 +505,7 @@ W32kScrollWindowLocked(
 
     W32kRgnInitialize(&Local);
     W32kRgnInitialize(&Saved);
-    if (OwnRegion && WantUpdate)
+    if (OwnRegion)
         Region = &Local;
 
     if (!W32kScrollRectEmpty(&Clip) && (Dx != 0 || Dy != 0))
@@ -491,7 +517,7 @@ W32kScrollWindowLocked(
             W32kShowCaretLocked(W32kWindowHandle(CaretWindow), FALSE);
         }
 
-        if (!(Flags & SW_NODCCACHE))
+        if (!(Flags & SW_NODCCACHE) || W32kGetWindowDce(Window, FALSE) == NULL)
             DcFlags |= DCX_CACHE;
         if (Window->Style & WS_CLIPSIBLINGS)
             DcFlags |= DCX_CLIPSIBLINGS;
@@ -504,12 +530,10 @@ W32kScrollWindowLocked(
         {
             W32kScrollDc(Dc, Dx, Dy, &Client, &Clip, Region, UpdateRect);
             W32kReleaseDc(Dc, FALSE);
-            if (!WantUpdate)
-                W32kRedrawWindow(Window, NULL, RedrawFlags);
         }
 
-        Result = W32kGetUpdateRgnLocked(Window, &Temp, FALSE);
-        if (Result != NULLREGION && Result != ERROR)
+        Pending = W32kGetUpdateRgnLocked(Window, &Temp, FALSE);
+        if (Pending != NULLREGION && Pending != ERROR)
         {
             if (!OwnRegion)
                 HasSaved = W32kRgnCopy(&Saved, &Temp);
@@ -540,8 +564,7 @@ W32kScrollWindowLocked(
                     }
                 }
                 W32kMirrorClientRgn(Window, &Temp);
-                if (Region != NULL)
-                    W32kRgnCombine(Region, Region, &Temp, RGN_OR);
+                W32kRgnCombine(Region, Region, &Temp, RGN_OR);
                 if (HasSaved)
                     W32kRgnCombine(&Saved, &Saved, &Temp, RGN_OR);
             }
@@ -564,6 +587,7 @@ W32kScrollWindowLocked(
 
     if (HasSaved)
         W32kRgnCombine(Update, Update, &Saved, RGN_OR);
+    Result = W32kRgnComplexity(Region);
 
     if (MoveCaret)
         NtUserSetCaretPos(CaretPosition.x, CaretPosition.y);
@@ -629,8 +653,8 @@ NtUserScrollWindowEx(
     W32kThreadUnlock(&Lock);
     W32kLeaveUser();
 
-    if (UpdateRegion != NULL)
-        W32kStoreRegion(UpdateRegion, &Update);
+    if (UpdateRegion != NULL && !W32kStoreRegion(UpdateRegion, &Update))
+        Result = ERROR;
     W32kRgnFree(&Update);
     Status = W32kScrollReturnRect(UserUpdate, &UpdateRect);
     if (!NT_SUCCESS(Status))

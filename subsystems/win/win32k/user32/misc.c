@@ -30,8 +30,10 @@
 #include "controls.h"
 #include "imm.h"
 #include "user_private.h"
+#include <libernt/lntspi.h>
 
 #include "wine/debug.h"
+#include "wine/exception.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(win);
 
@@ -358,8 +360,29 @@ LRESULT WINAPI SendIMEMessageExW(HWND hwnd, LPARAM lparam)
  */
 HPOWERNOTIFY WINAPI RegisterPowerSettingNotification(HANDLE recipient, const GUID *guid, DWORD flags)
 {
-    FIXME("(%p,%s,%lx): stub\n", recipient, debugstr_guid(guid), flags);
-    return (HPOWERNOTIFY)0xdeadbeef;
+    LNTPOWERNOTIFY notify = { sizeof(notify) };
+
+    TRACE("(%p,%s,%lx)\n", recipient, debugstr_guid(guid), flags);
+
+    if (flags != DEVICE_NOTIFY_WINDOW_HANDLE && flags != DEVICE_NOTIFY_SERVICE_HANDLE)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return NULL;
+    }
+    notify.fService = flags == DEVICE_NOTIFY_SERVICE_HANDLE;
+    notify.ullRecipient = (ULONG_PTR)recipient;
+    __TRY
+    {
+        notify.Setting = *guid;
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        SetLastError( ERROR_NOACCESS );
+        return NULL;
+    }
+    __ENDTRY
+    if (!NtUserSystemParametersInfo( SPI_LNTREGISTERPOWERNOTIFY, 0, &notify, 0 )) return NULL;
+    return (HPOWERNOTIFY)(ULONG_PTR)notify.ulCookie;
 }
 
 /**********************************************************************
@@ -367,8 +390,12 @@ HPOWERNOTIFY WINAPI RegisterPowerSettingNotification(HANDLE recipient, const GUI
  */
 BOOL WINAPI UnregisterPowerSettingNotification(HPOWERNOTIFY handle)
 {
-    FIXME("(%p): stub\n", handle);
-    return TRUE;
+    LNTPOWERNOTIFY notify = { sizeof(notify) };
+
+    TRACE("(%p)\n", handle);
+
+    notify.ulCookie = PtrToUlong( handle );
+    return NtUserSystemParametersInfo( SPI_LNTUNREGISTERPOWERNOTIFY, 0, &notify, 0 );
 }
 
 /**********************************************************************
@@ -395,18 +422,6 @@ BOOL WINAPI UnregisterSuspendResumeNotification(HPOWERNOTIFY handle)
 BOOL WINAPI IsWindowRedirectedForPrint( HWND hwnd )
 {
     FIXME("(%p): stub\n", hwnd);
-    return FALSE;
-}
-
-/**********************************************************************
- * EvaluateProximityToRect [USER32.@]
- */
-BOOL WINAPI EvaluateProximityToRect(const RECT *box,
-                                    const TOUCH_HIT_TESTING_INPUT *input,
-                                    TOUCH_HIT_TESTING_PROXIMITY_EVALUATION *proximity)
-{
-    FIXME("(%p,%p,%p): stub\n", box, input, proximity);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return FALSE;
 }
 

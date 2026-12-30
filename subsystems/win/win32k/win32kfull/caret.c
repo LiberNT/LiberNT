@@ -74,7 +74,7 @@ W32kDrawCaret(
         Previous = (MemoryDc != NULL) ? NtGdiSelectBitmap(MemoryDc, Bitmap) : NULL;
         if (Previous != NULL)
         {
-            NtGdiBitBlt(Dc, Rect->left, Rect->top, Width, Height, MemoryDc, 0, 0, SRCINVERT, 0, 0);
+            NtGdiBitBlt(Dc, Rect->left, Rect->top, Width, Height, MemoryDc, 0, 0, SRCINVERT, CLR_INVALID, 0);
             NtGdiSelectBitmap(MemoryDc, Previous);
         }
         if (MemoryDc != NULL)
@@ -119,15 +119,32 @@ W32kMoveQueueCaret(
 
 static
 VOID
+W32kNotifyCaret(
+    _In_ DWORD Event,
+    _In_ PW32K_WINDOW Window)
+{
+    W32K_THREAD_LOCK Lock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kThreadLock(Window, &Lock);
+    W32kNotifyWinEvent(Event, Window, OBJID_CARET, CHILDID_SELF);
+    W32kThreadUnlock(&Lock);
+}
+
+VOID
 W32kRemoveCaret(
     _Inout_ PW32K_INPUT_QUEUE Input)
 {
+    W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Window = (PW32K_WINDOW)Input->Caret.Window;
+    BOOLEAN Shown = Input->Caret.Hide == 0;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     if (Window == NULL)
         return;
+    W32kThreadLock(Window, &Lock);
     if (Input->Caret.Hide == 0)
     {
         if (W32kWindowAlive(Window) && Window->Thread == W32kGetCurrentThread())
@@ -136,6 +153,11 @@ W32kRemoveCaret(
             W32kDrawCaret(Window, &Input->Caret.Rect, Input->Caret.Bitmap);
     }
     W32kResetQueueCaret(Input);
+    if (Shown && W32kWindowAlive(Window))
+        W32kNotifyWinEvent(EVENT_OBJECT_HIDE, Window, OBJID_CARET, CHILDID_SELF);
+    if (W32kWindowAlive(Window))
+        W32kNotifyWinEvent(EVENT_OBJECT_DESTROY, Window, OBJID_CARET, CHILDID_SELF);
+    W32kThreadUnlock(&Lock);
 }
 
 static
@@ -212,6 +234,7 @@ NtUserCreateCaret(
     _In_ INT Width,
     _In_ INT Height)
 {
+    W32K_THREAD_LOCK Lock;
     PW32K_INPUT_QUEUE Input;
     PW32K_WINDOW Window;
     PW32K_BITMAP Object;
@@ -266,7 +289,15 @@ NtUserCreateCaret(
 
     if ((PW32K_WINDOW)Input->Caret.Window == Window)
         Rect = Input->Caret.Rect;
+    W32kThreadLock(Window, &Lock);
     W32kRemoveCaret(Input);
+    if (!W32kWindowAlive(Window) || W32kWindowInput(Window) != Input)
+    {
+        W32kThreadUnlock(&Lock);
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
     W32kSetQueueWindow(&Input->Caret.Window, Window);
     Input->Caret.Bitmap = Bitmap;
     Input->Caret.Rect.left = Rect.left;
@@ -275,6 +306,8 @@ NtUserCreateCaret(
     Input->Caret.Rect.bottom = Rect.top + Height;
     Input->Caret.Hide = 1;
     Input->Caret.On = FALSE;
+    W32kNotifyWinEvent(EVENT_OBJECT_CREATE, Window, OBJID_CARET, CHILDID_SELF);
+    W32kThreadUnlock(&Lock);
     W32kLeaveUser();
     return TRUE;
 }
@@ -305,6 +338,7 @@ NtUserSetCaretPos(
     _In_ INT X,
     _In_ INT Y)
 {
+    W32K_THREAD_LOCK Lock;
     PW32K_INPUT_QUEUE Input;
     PW32K_WINDOW Window;
     PRECT Rect;
@@ -337,6 +371,11 @@ NtUserSetCaretPos(
         W32kDrawCaret(Window, Rect, Input->Caret.Bitmap);
         W32kStartCaretBlink(Input);
     }
+    W32kThreadLock(Window, &Lock);
+    W32kNotifyWinEvent(EVENT_OBJECT_LOCATIONCHANGE, Window, OBJID_CARET, CHILDID_SELF);
+    if (W32kWindowAlive(Window) && (PW32K_WINDOW)Input->Caret.Window == Window && Input->Caret.Hide == 0)
+        W32kNotifyWinEvent(EVENT_OBJECT_SHOW, Window, OBJID_CARET, CHILDID_SELF);
+    W32kThreadUnlock(&Lock);
     /* TODO: move the IME composition window with the caret */
     W32kLeaveUser();
     return TRUE;
@@ -382,8 +421,9 @@ NtUserGetCaretPos(
     return TRUE;
 }
 
+/* Returns whether the caret was hidden before and is seen now */
 static
-VOID
+BOOLEAN
 W32kShowQueueCaret(
     _Inout_ PW32K_INPUT_QUEUE Input)
 {
@@ -394,17 +434,19 @@ W32kShowQueueCaret(
     ASSERT(Input->Caret.Hide >= 0);
 
     if (Input->Caret.Hide == 0)
-        return;
+        return FALSE;
     Input->Caret.Hide--;
     if (Input->Caret.Hide != 0)
-        return;
+        return FALSE;
     Input->Caret.On = TRUE;
     W32kDrawCaret(Window, &Input->Caret.Rect, Input->Caret.Bitmap);
     W32kStartCaretBlink(Input);
+    return TRUE;
 }
 
+/* Returns whether the caret was seen before and is hidden now */
 static
-VOID
+BOOLEAN
 W32kHideQueueCaret(
     _Inout_ PW32K_INPUT_QUEUE Input)
 {
@@ -422,6 +464,7 @@ W32kHideQueueCaret(
         W32kKillSystemTimer(W32kWindowHandle(Window), W32K_SYSTEM_TIMER_CARET);
     }
     Input->Caret.On = FALSE;
+    return Input->Caret.Hide == 1;
 }
 
 static
@@ -444,8 +487,8 @@ W32kShowWindowCaret(
 {
     PW32K_INPUT_QUEUE Input = W32kWindowCaretInput(Window);
 
-    if (Input != NULL)
-        W32kShowQueueCaret(Input);
+    if (Input != NULL && W32kShowQueueCaret(Input))
+        W32kNotifyCaret(EVENT_OBJECT_SHOW, Window);
 }
 
 BOOLEAN
@@ -456,7 +499,8 @@ W32kHideWindowCaret(
 
     if (Input == NULL)
         return FALSE;
-    W32kHideQueueCaret(Input);
+    if (W32kHideQueueCaret(Input))
+        W32kNotifyCaret(EVENT_OBJECT_HIDE, Window);
     return TRUE;
 }
 
@@ -466,16 +510,16 @@ W32kShowCaretLocked(
     _In_ BOOLEAN Show)
 {
     PW32K_INPUT_QUEUE Input;
+    PW32K_WINDOW Window;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     Input = W32kOwnedCaret(Handle);
     if (Input == NULL)
         return FALSE;
-    if (Show)
-        W32kShowQueueCaret(Input);
-    else
-        W32kHideQueueCaret(Input);
+    Window = (PW32K_WINDOW)Input->Caret.Window;
+    if (Show ? W32kShowQueueCaret(Input) : W32kHideQueueCaret(Input))
+        W32kNotifyCaret(Show ? EVENT_OBJECT_SHOW : EVENT_OBJECT_HIDE, Window);
     return TRUE;
 }
 

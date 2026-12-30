@@ -183,8 +183,18 @@ NtDCompositionCreateAndBindSharedSection(
 
 NTSTATUS
 APIENTRY
-NtDCompositionCreateBufferCollection(VOID)
+NtDCompositionCreateBufferCollection(
+    _In_opt_ PVOID Reserved1,
+    _In_opt_ PVOID Reserved2,
+    _In_opt_ PVOID Reserved3,
+    _In_opt_ PVOID Reserved4,
+    _In_opt_ PVOID Reserved5)
 {
+    UNREFERENCED_PARAMETER(Reserved1);
+    UNREFERENCED_PARAMETER(Reserved2);
+    UNREFERENCED_PARAMETER(Reserved3);
+    UNREFERENCED_PARAMETER(Reserved4);
+    UNREFERENCED_PARAMETER(Reserved5);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -483,8 +493,10 @@ NtDCompositionSuspendAnimations(
 
 NTSTATUS
 APIENTRY
-NtDCompositionSyncWait(VOID)
+NtDCompositionSyncWait(
+    _In_opt_ PVOID Reserved1)
 {
+    UNREFERENCED_PARAMETER(Reserved1);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -559,24 +571,30 @@ NtDxgkDispMgrOperation(
 
 NTSTATUS
 APIENTRY
-NtDxgkDisplayMuxSwitchExecute(VOID)
+NtDxgkDisplayMuxSwitchExecute(
+    _In_opt_ PVOID Reserved1)
 {
+    UNREFERENCED_PARAMETER(Reserved1);
     /* TODO: measure the shape; display mux switching is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDxgkDisplayMuxSwitchFinish(VOID)
+NtDxgkDisplayMuxSwitchFinish(
+    _In_opt_ PVOID Reserved1)
 {
+    UNREFERENCED_PARAMETER(Reserved1);
     /* TODO: measure the shape; display mux switching is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDxgkDisplayMuxSwitchPrepare(VOID)
+NtDxgkDisplayMuxSwitchPrepare(
+    _In_opt_ PVOID Reserved1)
 {
+    UNREFERENCED_PARAMETER(Reserved1);
     /* TODO: measure the shape; display mux switching is not written */
     return STATUS_NOT_SUPPORTED;
 }

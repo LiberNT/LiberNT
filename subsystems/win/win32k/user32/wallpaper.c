@@ -76,7 +76,7 @@ static HBITMAP create_wallpaper_bitmap( const BitmapData *data )
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
 
-    dc = GetDC( NULL );
+    dc = NtUserGetDC( NULL );
     if (!dc) return NULL;
     bitmap = CreateDIBitmap( dc, &info.bmiHeader, CBM_INIT, data->Scan0, &info, DIB_RGB_COLORS );
     ReleaseDC( NULL, dc );

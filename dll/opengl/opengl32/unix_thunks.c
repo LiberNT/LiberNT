@@ -33615,7 +33615,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
 
 C_ASSERT(ARRAYSIZE(__wine_unix_call_funcs) == funcs_count);
 
-#if defined(_WIN64) && !defined(__REACTOS__)
+#if defined(_WIN64) && !defined(__LIBERNT__)
 
 extern NTSTATUS wow64_thread_attach( void *args );
 extern NTSTATUS wow64_process_detach( void *args );

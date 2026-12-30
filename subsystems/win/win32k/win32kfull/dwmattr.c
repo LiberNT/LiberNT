@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Win32k
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     The window attributes the compositor draws behind and around a window's content: blur behind and shape
+ * PURPOSE:     The window attributes the compositor draws behind and around a window's content: blur behind, shape and cloaking
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -164,7 +164,8 @@ W32kFillFrameShape(
     Out->LayerFlags &= ~DWM_WINDOW_SHAPED;
     Out->ShapeRectBase = *ShapeCount;
     Out->ShapeRectCount = 0;
-    if (Region == NULL)
+    /* No other monitor shows the part the monitor of a maximized window cuts off */
+    if (Region == NULL || (Window->MonitorRegion && W32kGetSystemMetric(SM_CMONITORS) <= 1))
         return;
 
     Bounds.left = 0;
@@ -369,4 +370,86 @@ W32kDwmSetBlurRequest(
     if (Rects != NULL)
         ExFreePoolWithTag(Rects, W32K_TAG_COMPOSE);
     return Status;
+}
+
+/* Cloaking a window or uncloaking it does the same to every window it owns */
+static
+VOID
+W32kMarkCloakedLocked(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Cloak)
+{
+    PW32K_WINDOW Other;
+    PW32K_WINDOW Owner;
+    PLIST_ENTRY Link;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Window->Parent != NULL);
+    ASSERT(Window->Parent->Flags & W32K_WINDOW_DESKTOP);
+
+    for (Link = Window->Parent->Children.Flink; Link != &Window->Parent->Children; Link = Link->Flink)
+    {
+        Other = CONTAINING_RECORD(Link, W32K_WINDOW, SiblingLink);
+        for (Owner = Other; Owner != NULL && Owner != Window; Owner = Owner->Owner)
+            ;
+        if (Owner == NULL || !(Other->Flags & W32K_WINDOW_CLOAKED) == !Cloak)
+            continue;
+        Other->Flags ^= W32K_WINDOW_CLOAKED;
+        W32kCompositionWindowChanged(Other);
+    }
+}
+
+VOID
+W32kInheritCloak(
+    _Inout_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Owner == NULL || !(Window->Owner->Flags & W32K_WINDOW_CLOAKED))
+        return;
+    if (Window->Parent == NULL || !(Window->Parent->Flags & W32K_WINDOW_DESKTOP))
+        return;
+    Window->Flags |= W32K_WINDOW_CLOAKED;
+    W32kCompositionWindowChanged(Window);
+    W32kMarkCloakedLocked(Window, TRUE);
+}
+
+NTSTATUS
+W32kDwmCloakRequest(
+    _In_ HWND Handle,
+    _In_ BOOLEAN Cloak)
+{
+    PW32K_WINDOW Window;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL || Window->Parent == NULL || !(Window->Parent->Flags & W32K_WINDOW_DESKTOP))
+        Status = STATUS_INVALID_HANDLE;
+    else if (Window->Thread == NULL || Window->Thread->Process != W32kGetCurrentProcess())
+        Status = STATUS_ACCESS_DENIED;
+    else if (!Cloak && Window->Owner != NULL && (Window->Owner->Flags & W32K_WINDOW_CLOAKED))
+        Status = STATUS_INVALID_PARAMETER;
+    else
+        W32kMarkCloakedLocked(Window, Cloak);
+    W32kLeaveUser();
+    return Status;
+}
+
+INT
+W32kDwmIsCloakedRequest(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+    INT Cloaked;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    Cloaked = (Window != NULL && (Window->Flags & W32K_WINDOW_CLOAKED)) ? 1 : 0;
+    W32kLeaveUser();
+    return Cloaked;
 }

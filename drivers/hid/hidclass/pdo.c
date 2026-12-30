@@ -84,6 +84,7 @@ HidClassPDO_HandleQueryDeviceId(
     LPWSTR NewBuffer, Ptr;
     ULONG Length;
     PHIDCLASS_PDO_DEVICE_EXTENSION PDODeviceExtension = DeviceObject->DeviceExtension;
+    PHIDP_COLLECTION_DESC CollectionDescription;
 
     //
     // copy current stack location
@@ -137,8 +138,13 @@ HidClassPDO_HandleQueryDeviceId(
         wcscat(NewBuffer, Ptr + 1);
     }
 
+    //
+    // a second gamepad collection is the XInput view of the first one
+    //
+    CollectionDescription = HidClassPDO_GetCollectionDescription(&PDODeviceExtension->Common.DeviceDescription, PDODeviceExtension->CollectionNumber);
     Ptr = wcsstr(NewBuffer, L"&IG_");
-    if (Ptr && PDODeviceExtension->CollectionNumber != PDODeviceExtension->Common.DeviceDescription.CollectionDesc[0].CollectionNumber)
+    if (Ptr && CollectionDescription && CollectionDescription != PDODeviceExtension->Common.DeviceDescription.CollectionDesc &&
+        CollectionDescription->UsagePage == HID_USAGE_PAGE_GENERIC && CollectionDescription->Usage == HID_USAGE_GENERIC_GAMEPAD)
     {
         Ptr[1] = L'X';
         Ptr[2] = L'I';

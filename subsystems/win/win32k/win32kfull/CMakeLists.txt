@@ -36,6 +36,7 @@ add_library(win32kfull MODULE
     procset.c
     ptrtarget.c
     touch.c
+    ptrinput.c
     touchinj.c
     coremsg.c
     restrict.c
@@ -62,10 +63,13 @@ add_library(win32kfull MODULE
     sysreg.c
     syscursor.c
     hotkey.c
+    syskeys.c
+    taskswitch.c
     message.c
     marshal.c
     screen.c
     spi.c
+    bootdisplay.c
     wallpaper.c
     window.c
     dce.c
@@ -77,11 +81,15 @@ add_library(win32kfull MODULE
     gpuout.c
     frameattr.c
     dwmread.c
+    childframe.c
     lntspi.c
+    menutheme.c
     screenptr.c
     apihook.c
     paint.c
     winpos.c
+    winproc.c
+    ownertree.c
     winevent.c
     shellwnd.c
     dpi.c
@@ -97,6 +105,7 @@ add_library(win32kfull MODULE
     gdi/bitmap.c
     gdi/blt.c
     gdi/bltcoords.c
+    gdi/capture.c
     gdi/dc.c
     gdi/dcmemory.c
     gdi/dibinfo.c
@@ -105,6 +114,7 @@ add_library(win32kfull MODULE
     gdi/gdiobj.c
     gdi/icm.c
     gdi/kgdi.c
+    gdi/layer.c
     gdi/palette.c
     gdi/path.c
     gdi/print.c
@@ -127,4 +137,4 @@ add_library(win32kfull MODULE
 set_module_type(win32kfull kernelmodedriver)
 target_link_libraries(win32kfull ${PSEH_LIB} libcntpr)
 add_importlibs(win32kfull win32kbase win32k hidparse ntoskrnl hal)
-add_cd_file(TARGET win32kfull DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET win32kfull DESTINATION libernt/system32 FOR all)

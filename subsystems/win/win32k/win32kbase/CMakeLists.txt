@@ -43,13 +43,13 @@ add_library(win32kbase MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/win32kbase.def)
 
 target_include_directories(win32kbase PRIVATE
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers)
 target_compile_definitions(win32kbase PRIVATE
-    REACTOS_WDDM_TARGET_LEVEL=${REACTOS_WDDM_TARGET_LEVEL})
+    LIBERNT_WDDM_TARGET_LEVEL=${LIBERNT_WDDM_TARGET_LEVEL})
 
 set_module_type(win32kbase kernelmodedriver)
 target_link_libraries(win32kbase ${PSEH_LIB} libcntpr)
 add_importlibs(win32kbase win32k watchdog ntoskrnl hal)
 add_dependencies(win32kbase bugcodes xdk)
-add_cd_file(TARGET win32kbase DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET win32kbase DESTINATION libernt/system32 FOR all)
 add_registry_inf(win32kbase_reg.inf)

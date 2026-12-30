@@ -34,6 +34,9 @@ BOOL delete_gdi_client_obj( HGDIOBJ obj );
 #define NtGdiDeleteClientObj(obj) delete_gdi_client_obj(obj)
 void *get_gdi_client_ptr( HGDIOBJ handle, DWORD type );
 DC_ATTR *get_dc_attr( HDC hdc );
+DC_ATTR *get_dc_attr_param( HDC hdc );
+DC_ATTR *get_dc_attr_handle( HDC hdc );
+DC_ATTR *get_dc_attr_quiet( HDC hdc );
 HGDIOBJ get_full_gdi_handle( HGDIOBJ handle );
 void GDI_hdc_using_object( HGDIOBJ obj, HDC hdc, void (*delete)( HDC hdc, HGDIOBJ handle ));
 void GDI_hdc_not_using_object( HGDIOBJ obj, HDC hdc );
@@ -84,7 +87,6 @@ BOOL METADC_BitBlt( HDC hdc_dst, INT x_dst, INT y_dst, INT width, INT height,
                     HDC hdc_src, INT x_src, INT y_src, DWORD rop );
 BOOL METADC_Chord( HDC hdc, INT left, INT top, INT right, INT bottom, INT xstart,
                    INT ystart, INT xend, INT yend );
-BOOL METADC_DeleteDC( HDC hdc );
 BOOL METADC_Ellipse( HDC hdc, INT left, INT top, INT right, INT bottom );
 BOOL METADC_ExcludeClipRect( HDC hdc, INT left, INT top, INT right, INT bottom );
 BOOL METADC_ExtEscape( HDC hdc, INT escape, INT input_size, const void *input,
@@ -302,5 +304,14 @@ static inline int get_dib_info_size( const BITMAPINFO *info, UINT coloruse )
 }
 
 extern HMODULE gdi32_module;
+
+HFONT WINAPI GdiSelectFontUnrecorded( HDC hdc, HFONT font );
+
+BOOL LangPackExtTextOut( DC_ATTR *Attr, HDC Dc, INT x, INT y, UINT Flags, const RECT *Rect, const WCHAR *Text,
+                         UINT Count, const INT *Dx, BOOL *Result );
+BOOL LangPackGetTextExtent( HDC Dc, const WCHAR *Text, INT Count, INT MaxExtent, INT *Fit, INT *Dx, SIZE *Size,
+                            BOOL *Result );
+BOOL LangPackGetCharacterPlacement( HDC Dc, const WCHAR *Text, INT Count, INT MaxExtent, GCP_RESULTSW *Results,
+                                    DWORD Flags, DWORD *Result );
 
 #endif /* __WINE_GDI_PRIVATE_H */

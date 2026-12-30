@@ -842,122 +842,6 @@ done:
     return Status;
 }
 
-static BOOLEAN
-LdrpIsForwarderReferenced(PVOID OwnerBase, PLDR_DATA_TABLE_ENTRY Target)
-{
-    PLDR_DATA_TABLE_ENTRY Owner;
-    return Target->DdagNode->LoadCount == MAXULONG ||
-           (LdrpCheckForLoadedDllHandle(OwnerBase, &Owner) && LdrpHasDependency(Owner, Target));
-}
-
-static
-BOOLEAN
-LdrpFindLoadedForwarder(
-    _In_opt_ PWSTR DllPath,
-    _In_ PUNICODE_STRING DllName,
-    _In_ BOOLEAN Redirected,
-    _Out_ PLDR_DATA_TABLE_ENTRY *LdrEntry)
-{
-    WCHAR NameBuffer[MAX_PATH + 6];
-    UNICODE_STRING RawDllName;
-    const WCHAR *p;
-
-    if (DllName->Length >= sizeof(NameBuffer))
-        return FALSE;
-
-    RtlInitEmptyUnicodeString(&RawDllName, NameBuffer, sizeof(NameBuffer));
-    RtlCopyUnicodeString(&RawDllName, DllName);
-
-    for (p = DllName->Buffer + DllName->Length / sizeof(WCHAR); p > DllName->Buffer; p--)
-    {
-        if (p[-1] == L'.')
-            return LdrpCheckForLoadedDll(DllPath, &RawDllName, FALSE, Redirected, LdrEntry);
-
-        if (p[-1] == L'\\')
-            break;
-    }
-
-    if ((DllName->Length + LdrApiDefaultExtension.Length + sizeof(UNICODE_NULL)) >= sizeof(NameBuffer))
-        return FALSE;
-
-    (VOID)RtlAppendUnicodeStringToString(&RawDllName, &LdrApiDefaultExtension);
-    return LdrpCheckForLoadedDll(DllPath, &RawDllName, FALSE, Redirected, LdrEntry);
-}
-
-static
-NTSTATUS
-LdrpFindReferencedForwarder(
-    _In_ PVOID OwnerBase,
-    _In_opt_ PWSTR DllPath,
-    _In_ PUNICODE_STRING DllName,
-    _In_ BOOLEAN Redirected,
-    _Out_ PVOID *TargetBase)
-{
-    PLDR_DATA_TABLE_ENTRY LdrEntry;
-    NTSTATUS Status = STATUS_RETRY;
-
-    RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
-    _SEH2_TRY
-    {
-        if (!DllPath)
-            DllPath = LdrpGetModuleLoadPath(OwnerBase);
-        if (LdrpFindLoadedForwarder(DllPath, DllName, Redirected, &LdrEntry) &&
-            LdrpIsModuleReady(LdrEntry) &&
-            LdrpIsForwarderReferenced(OwnerBase, LdrEntry))
-        {
-            *TargetBase = LdrEntry->DllBase;
-            Status = STATUS_SUCCESS;
-        }
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = STATUS_RETRY;
-    }
-    _SEH2_END;
-    RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
-
-    return Status;
-}
-
-BOOLEAN
-NTAPI
-LdrpReferenceLoadedDll(
-    _In_opt_ PWSTR DllPath,
-    _In_ PUNICODE_STRING DllName,
-    _In_ BOOLEAN Redirected,
-    _Out_ PVOID *BaseAddress)
-{
-    PLDR_DATA_TABLE_ENTRY LdrEntry = NULL;
-    BOOLEAN Referenced = FALSE;
-
-#if defined(_M_ARM64)
-    if (ChpeIsChpeProcess())
-        return FALSE;
-#endif
-
-    RtlAcquireSRWLockExclusive(&LdrpModuleDatatableLock);
-    _SEH2_TRY
-    {
-        if (LdrpFindLoadedForwarder(DllPath, DllName, Redirected, &LdrEntry) &&
-            LdrpIsModuleInitialized(LdrEntry))
-        {
-            Referenced = LdrpAdjustReference(LdrEntry, FALSE, FALSE);
-        }
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Referenced = FALSE;
-    }
-    _SEH2_END;
-    RtlReleaseSRWLockExclusive(&LdrpModuleDatatableLock);
-
-    if (!Referenced)
-        return FALSE;
-
-    *BaseAddress = LdrEntry->DllBase;
-    return TRUE;
-}
-
 NTSTATUS
 NTAPI
 LdrpSnapThunk(IN PVOID ExportBase,
@@ -1233,12 +1117,7 @@ FailurePath:
                 }
                 else if (NT_SUCCESS(Status))
                 {
-                    if (LdrpFindLoadedForwarder(ForwarderPath, RedirectedImportName, Redirected, &ForwarderLdrEntry) &&
-                        LdrpIsForwarderReferenced(ForwarderOwner, ForwarderLdrEntry))
-                    {
-                        ForwarderHandle = ForwarderLdrEntry->DllBase;
-                    }
-                    else
+                    if (!LdrpFindForwarderTarget(ForwarderOwner, ForwarderPath, RedirectedImportName, Redirected, &ForwarderHandle))
                     {
                         LDR_DLL_LOAD_REASON Reason = StaticImporter ? LoadReasonStaticForwarderDependency
                                                                    : LoadReasonDynamicForwarderDependency;

@@ -91,6 +91,10 @@ VOID NTAPI W32kDereferenceUserObject(PVOID Object)
     ((PW32K_USER_OBJECT)Object)->References--;
 }
 
+static BOOLEAN BootScreen;
+
+BOOLEAN W32kBootScreenShown(VOID) { return BootScreen; }
+
 BOOLEAN NTAPI W32kUpdateScreenCursor(VOID)
 {
     HOST_CHECK(LockDepth > 0);
@@ -497,6 +501,32 @@ static VOID TestFailures(VOID)
     Reset();
 }
 
+ULONG NTAPI W32kGetMonitorDpiLocked(HMONITOR Monitor)
+{
+    HOST_CHECK(Monitor == NULL);
+    return 96;
+}
+
+PVOID W32kCursorForDpi(PVOID Cursor, UINT Dpi)
+{
+    HOST_CHECK(Dpi == 96);
+    return Cursor;
+}
+
+static VOID TestBootScreen(VOID)
+{
+    BootScreen = TRUE;
+    Show(&Arrow, FALSE);
+    Move(41, 32, FALSE);
+    HOST_CHECK_MSG(CallCount == 0 && !Session()->DeviceShape, "the pointer is drawn over the boot screen");
+    BootScreen = FALSE;
+    Show(&Arrow, TRUE);
+    HOST_CHECK_MSG(CallCount == 1 && IsCall(0, 'S', 41, 32), "the pointer does not come with the desktop");
+    Position.x = 40;
+    Position.y = 30;
+    Reset();
+}
+
 int main(void)
 {
     HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);
@@ -517,5 +547,6 @@ int main(void)
     TestComposed();
     TestModeChange();
     TestFailures();
+    TestBootScreen();
     return HOST_CHECK_DONE();
 }

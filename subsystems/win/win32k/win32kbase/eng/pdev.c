@@ -354,19 +354,18 @@ W32kEngSurfaceBitBlt(
     _In_opt_ POINTL *BrushOrigin,
     _In_ ROP4 Rop4)
 {
-    PW32K_SURFACE Surface = W32K_SURFACE_OF(Target);
+    PW32K_PDEV Pdev = W32kEngBlitDevice(Target, Source, HOOK_BITBLT);
     PFN_DrvBitBlt DrvBitBlt;
     BOOL Result;
 
     PAGED_CODE();
 
-    if ((Surface->Hooks & HOOK_BITBLT) && Surface->Pdev != NULL &&
-        (DrvBitBlt = (PFN_DrvBitBlt)W32K_PDEV_FUNCTION(Surface->Pdev, INDEX_DrvBitBlt)) != NULL)
+    if (Pdev != NULL && (DrvBitBlt = (PFN_DrvBitBlt)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvBitBlt)) != NULL)
     {
-        EngAcquireSemaphore(Surface->Pdev->Lock);
+        EngAcquireSemaphore(Pdev->Lock);
         Result = DrvBitBlt(Target, Source, Mask, Clip, Xlate, TargetRect, SourcePoint, MaskPoint, Brush, BrushOrigin,
                            Rop4);
-        EngReleaseSemaphore(Surface->Pdev->Lock);
+        EngReleaseSemaphore(Pdev->Lock);
         return Result;
     }
     return EngBitBlt(Target, Source, Mask, Clip, Xlate, TargetRect, SourcePoint, MaskPoint, Brush, BrushOrigin, Rop4);
@@ -433,6 +432,15 @@ W32kQueryDisplayPdevs(
     return Found;
 }
 
+/* Session 0 runs services: the displays and the input devices belong to the sessions people log on to */
+BOOLEAN
+NTAPI
+W32kSessionOwnsConsole(VOID)
+{
+    /* FIXME: every other session counts as the console session until sessions can be connected to it */
+    return W32kSession.SessionId != 0;
+}
+
 NTSTATUS
 W32kStartDisplayDevices(VOID)
 {
@@ -451,7 +459,7 @@ W32kStartDisplayDevices(VOID)
 
     PAGED_CODE();
 
-    if (W32kSession.SessionId == 0)
+    if (!W32kSessionOwnsConsole())
     {
         /* TODO: the memory display (discdd.dll) of a session that does not own the console */
         return STATUS_SUCCESS;

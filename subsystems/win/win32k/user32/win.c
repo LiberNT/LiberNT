@@ -279,7 +279,7 @@ static BOOL is_default_coord( int x )
 HWND WIN_CreateWindowEx( CREATESTRUCTW *cs, LPCWSTR className, HINSTANCE module, BOOL unicode )
 {
     WCHAR nameW[MAX_ATOM_LEN + 1];
-    UNICODE_STRING class = RTL_CONSTANT_STRING(nameW), version, window_name = {0};
+    UNICODE_STRING class = RTL_CONSTANT_STRING(nameW), version, base, window_name = {0};
     HWND hwnd, top_child = 0;
     MDICREATESTRUCTW mdi_cs;
     WNDCLASSEXW info;
@@ -292,7 +292,7 @@ HWND WIN_CreateWindowEx( CREATESTRUCTW *cs, LPCWSTR className, HINSTANCE module,
     if (!NtUserGetClassInfoEx( module, &class, &info, NULL, FALSE ))
     {
         TRACE( "%s %p -> not found\n", debugstr_us(&class), module );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetLastError( ERROR_CANNOT_FIND_WND_CLASS );
 #else
         SetLastError( ERROR_CLASS_DOES_NOT_EXIST );
@@ -410,11 +410,14 @@ HWND WIN_CreateWindowEx( CREATESTRUCTW *cs, LPCWSTR className, HINSTANCE module,
     if (!menu && info.lpszMenuName && (cs->style & (WS_CHILD | WS_POPUP)) != WS_CHILD)
         menu = LoadMenuW( cs->hInstance, info.lpszMenuName );
 
-    hwnd = NtUserCreateWindowEx( cs->dwExStyle, &class, NULL, &window_name, cs->style,
+    base = get_class_base_name( &class, &version );
+    hwnd = NtUserCreateWindowEx( cs->dwExStyle, &base, &class, &window_name, cs->style,
                                  cs->x, cs->y, cs->cx, cs->cy, cs->hwndParent, menu, module,
                                  cs->lpCreateParams, 0, cs->hInstance, className, !unicode );
     if (!hwnd && menu && menu != cs->hMenu) NtUserDestroyMenu( menu );
     if (!unicode && window_name.Buffer != name_buf) RtlFreeUnicodeString( &window_name );
+    if (hwnd && (cs->dwExStyle & WS_EX_MDICHILD) && (cs->style & WS_VISIBLE))
+        MDI_ChildCreated( cs->hwndParent, hwnd );
     return hwnd;
 }
 
@@ -489,8 +492,13 @@ HWND WINAPI DECLSPEC_HOTPATCH CreateWindowExW( DWORD exStyle, LPCWSTR className,
  */
 BOOL WINAPI CloseWindow( HWND hwnd )
 {
+    if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return FALSE;
+    }
     if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD) return FALSE;
-    NtUserShowWindow( hwnd, SW_MINIMIZE );
+    NtUserShowWindow( hwnd, SW_SHOWMINIMIZED );
     return TRUE;
 }
 
@@ -612,16 +620,6 @@ DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process)
 {
     return LongToHandle( NtUserGetProcessDpiAwarenessContext( process ) );
 }
-
-/***********************************************************************
- *		GetWindowDpiHostingBehavior  (USER32.@)
- */
-DPI_HOSTING_BEHAVIOR WINAPI GetWindowDpiHostingBehavior( HWND hwnd )
-{
-    FIXME("(%p): stub\n", hwnd);
-    return DPI_HOSTING_BEHAVIOR_DEFAULT;
-}
-
 
 static LONG_PTR get_window_long_ptr( HWND hwnd, int offset, LONG_PTR ret, BOOL ansi )
 {
@@ -1218,8 +1216,8 @@ BOOL WINAPI IsWindowVisible( HWND hwnd )
  */
 BOOL WINAPI IsWindowArranged( HWND hwnd )
 {
-    FIXME( "hwnd %p stub.\n", hwnd );
-
+    if (!IsWindow( hwnd )) SetLastError( ERROR_INVALID_PARAMETER );
+    /* TODO: a window snapped to a side or a corner of its monitor is arranged */
     return FALSE;
 }
 
@@ -1567,23 +1565,6 @@ LONG_PTR WINAPI SetWindowLongPtrA( HWND hwnd, INT offset, LONG_PTR newval )
 
 #endif /* _WIN64 */
 
-/*****************************************************************************
- *              SetWindowDisplayAffinity (USER32.@)
- */
-BOOL WINAPI SetWindowDisplayAffinity(HWND hwnd, DWORD affinity)
-{
-    FIXME("(%p, %lu): stub\n", hwnd, affinity);
-
-    if (!hwnd)
-    {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-
-    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-    return FALSE;
-}
-
 static BOOL should_move_window( HWND window, HWND parent, DWORD flags )
 {
     DWORD style = GetWindowLongW( window, GWL_STYLE );
@@ -1719,7 +1700,7 @@ WORD WINAPI TileWindows( HWND parent, UINT flags, const RECT *rect, UINT count, 
             ++tile_count;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!tile_count)
     {
         HeapFree( GetProcessHeap(), 0, children );

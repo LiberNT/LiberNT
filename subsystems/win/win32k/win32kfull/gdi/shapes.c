@@ -477,7 +477,7 @@ W32kPaintPath(
             {
                 RtlZeroMemory(&Brush, sizeof(Brush));
                 Brush.Rgb = Pen.Color;
-                Brush.BrushObj.iSolidColor = W32kDrawColor(&Draw, Pen.Color);
+                Brush.BrushObj.iSolidColor = W32kDrawPaintColor(&Draw, Pen.Color);
             }
             Line = Flat;
             Dashed = NULL;
@@ -762,6 +762,7 @@ NtGdiArcInternal(
     _In_ INT YEnd)
 {
     W32K_SHAPE Shape;
+    PW32K_DC Dc;
     double Width, Height, XRadius, YRadius, XCenter, YCenter, Angle;
 
     RtlZeroMemory(&Shape, sizeof(Shape));
@@ -786,7 +787,13 @@ NtGdiArcInternal(
             Width = abs(Right - Left);
             Height = abs(Bottom - Top);
             if (Width == 0 || Height == 0)
-                return FALSE;
+            {
+                Dc = W32kLockDc(Handle);
+                if (Dc == NULL)
+                    return FALSE;
+                W32kUnlockDc(Dc);
+                return TRUE;
+            }
             XRadius = Width / 2;
             YRadius = Height / 2;
             XCenter = Right > Left ? Left + XRadius : Right + XRadius;
@@ -805,6 +812,11 @@ NtGdiArcInternal(
             Shape.Fill = TRUE;
             break;
         default:
+            Dc = W32kLockDc(Handle);
+            if (Dc == NULL)
+                return FALSE;
+            W32kUnlockDc(Dc);
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
             return FALSE;
     }
     return W32kPaintShape(Handle, &Shape);
@@ -928,6 +940,7 @@ NtGdiPolyPolyDraw(
     W32K_SHAPE Shape;
     PULONG Counts;
     PPOINT Points;
+    PW32K_DC Dc;
     ULONG Total = 0;
     ULONG Index;
     ULONG_PTR Result = 0;
@@ -941,11 +954,25 @@ NtGdiPolyPolyDraw(
     {
         return 0;
     }
+    if (Function == W32K_GDI_POLY_POLYGON_RGN && (ULONG_PTR)Handle != ALTERNATE && (ULONG_PTR)Handle != WINDING)
+        return 0;
     Counts = W32kCaptureArray(UserCounts, Count * sizeof(ULONG), sizeof(ULONG));
     if (Counts == NULL)
         return 0;
     for (Index = 0; Index < Count; Index++)
     {
+        if ((Function == W32K_GDI_POLY_POLYGON || Function == W32K_GDI_POLY_POLYLINE) &&
+            (Counts[Index] < 2 || Counts[Index] > W32K_PATH_MAX_POINTS - Total))
+        {
+            ExFreePoolWithTag(Counts, W32K_TAG_PAINT);
+            Dc = W32kLockDc(Handle);
+            if (Dc != NULL)
+            {
+                W32kUnlockDc(Dc);
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+            }
+            return 0;
+        }
         if (Counts[Index] > W32K_PATH_MAX_POINTS - Total)
         {
             ExFreePoolWithTag(Counts, W32K_TAG_PAINT);
@@ -1520,7 +1547,7 @@ NtGdiRectVisible(
     _SEH2_END;
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
-        return FALSE;
+        return -1;
     W32kPathContext(Dc, &Context);
     Points[0].x = Rect.left;
     Points[0].y = Rect.top;
@@ -1586,7 +1613,10 @@ NtGdiGetMiterLimit(
 
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
+    }
     W32kDcReadAttr(Dc, &Attr);
     W32kUnlockDc(Dc);
     if (Limit != NULL)
@@ -1651,7 +1681,7 @@ NtGdiGetNearestColor(
     PW32K_DC Dc;
     COLORREF Result;
 
-    Dc = W32kLockDc(Handle);
+    Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
         return CLR_INVALID;
     if (W32kDrawBegin(Dc, &Draw, NULL) || W32kDrawBeginSource(Dc, &Draw))

@@ -70,46 +70,16 @@
 @ stdcall CreateScalableFontResourceA(long str str str)
 @ stdcall CreateScalableFontResourceW(long wstr wstr wstr)
 @ stdcall CreateSolidBrush(long)
-@ stdcall D3DKMTCancelPresents(ptr)
-@ stdcall D3DKMTCheckSinglePlaneForMultiPlaneOverlaySupport(ptr)
-@ stdcall D3DKMTConnectDoorbell(ptr)
 @ stdcall D3DKMTCreateAllocation(ptr)
-@ stdcall D3DKMTCreateDoorbell(ptr)
-@ stdcall D3DKMTCreateNativeFence(ptr)
 @ stdcall D3DKMTCreateSynchronizationObject(ptr)
 @ stdcall D3DKMTDDisplayEnum2(ptr)
-@ stdcall D3DKMTDestroyDoorbell(ptr)
-@ stdcall D3DKMTDisplayMuxSwitchExecute(ptr)
-@ stdcall D3DKMTDisplayMuxSwitchFinish(ptr)
-@ stdcall D3DKMTDisplayMuxSwitchPrepare(ptr)
-@ stdcall D3DKMTDuplicateHandle(ptr)
-@ stdcall D3DKMTEnumProcesses(ptr)
-@ stdcall D3DKMTGetNativeFenceLogDetail(ptr)
-@ stdcall D3DKMTGetProcessList(ptr)
-@ stdcall D3DKMTGetProperties(ptr)
-@ stdcall D3DKMTIsFeatureEnabled(ptr)
-@ stdcall D3DKMTNetDispStartMiracastDisplayDevice2(ptr ptr ptr)
 @ stdcall D3DKMTNetDispStartMiracastDisplayDeviceEx(ptr)
-@ stdcall D3DKMTNotifyWorkSubmission(ptr)
 @ stdcall D3DKMTOpenAdapterFromGdiDisplayName(ptr)
-@ stdcall D3DKMTOpenNativeFenceFromNtHandle(ptr)
 @ stdcall D3DKMTOpenResource(ptr)
-@ stdcall D3DKMTPinDirectFlipResources(ptr)
-@ stdcall D3DKMTPinResources(ptr)
 @ stdcall D3DKMTQueryFeatureInterface(ptr)
-@ stdcall D3DKMTRegisterTrimNotification(ptr)
-@ stdcall D3DKMTRegisterVailProcess(ptr)
-@ stdcall D3DKMTSetDisplayPrivateDriverFormat(ptr)
-@ stdcall D3DKMTSetProperties(ptr)
 @ stdcall D3DKMTSetVidPnSourceOwner(ptr)
 @ stdcall D3DKMTSetVidPnSourceOwner1(ptr)
 @ stdcall D3DKMTSignalSynchronizationObject(ptr)
-@ stdcall D3DKMTUnpinDirectFlipResources(ptr)
-@ stdcall D3DKMTUnpinResources(ptr)
-@ stdcall D3DKMTUnregisterTrimNotification(ptr)
-@ stdcall D3DKMTVailConnect()
-@ stdcall D3DKMTVailDisconnect()
-@ stdcall D3DKMTVailPromoteCompositionSurface(ptr ptr)
 @ stdcall D3DKMTWaitForSynchronizationObject(ptr)
 @ stdcall DeleteColorSpace(long)
 @ stdcall DeleteDC(long)
@@ -351,7 +321,7 @@
 @ stdcall Rectangle(long long long long long)
 @ stdcall RectInRegion(long ptr) NtGdiRectInRegion
 @ stdcall RectVisible(long ptr) NtGdiRectVisible
-@ stdcall RemoveFontMemResourceEx(ptr) NtGdiRemoveFontMemResourceEx
+@ stdcall RemoveFontMemResourceEx(ptr)
 @ stdcall RemoveFontResourceA(str)
 @ stdcall RemoveFontResourceExA(str long ptr)
 @ stdcall RemoveFontResourceExW(wstr long ptr)
@@ -450,31 +420,24 @@
 1009 stub @
 1010 stub @
 1013 stub @
-1014 stub DwmCreatedBitmapRemotingOutput
+1014 stdcall DwmCreatedBitmapRemotingOutput() GdiNotImplemented0
 1015 stub @
 1016 stub @
-@ stub AddFontResourceTracking
 @ stub ByeByeGDI
 @ stub DeviceCapabilitiesEx
 @ stdcall FontIsLinked(long) NtGdiFontIsLinked
 @ stub FreeImageColorMatcher
 @ stub GdiAssociateObject
-@ stub GdiCleanCacheDC
-@ stub GdiConvertAndCheckDC
 @ stdcall GdiConvertBitmap(long)
 @ stdcall GdiConvertBrush(long)
 @ stdcall GdiConvertDC(long)
-@ stub GdiConvertEnhMetaFile
 @ stdcall GdiConvertFont(long)
-@ stub GdiConvertMetaFilePict
 @ stdcall GdiConvertPalette(long)
 @ stdcall GdiConvertRegion(long)
 @ stdcall GdiConvertToDevmodeW(ptr)
 @ stub GdiCreateLocalBitmap
 @ stub GdiCreateLocalBrush
-@ stub GdiCreateLocalEnhMetaFile
 @ stub GdiCreateLocalFont
-@ stub GdiCreateLocalMetaFilePict
 @ stub GdiCreateLocalPalette
 @ stub GdiCreateLocalRegion
 @ stub GdiDciBeginAccess
@@ -500,7 +463,6 @@
 @ stub GdiGetLocalBitmap
 @ stdcall GdiGetLocalBrush(long)
 @ stdcall GdiGetLocalDC(long)
-@ stub GdiGetLocalFont
 @ stdcall GdiGetSpoolMessage(ptr long ptr long) NtGdiGetSpoolMessage
 @ stdcall GdiInitSpool() NtGdiInitSpool
 @ stdcall GdiInitializeLanguagePack(long)
@@ -511,7 +473,6 @@
 @ stdcall GdiReleaseLocalDC(long)
 @ stdcall GdiSetAttrs(long)
 @ stdcall GdiSetPixelFormat(long long ptr)
-@ stub GdiSetServerAttr
 @ stdcall GdiSwapBuffers(long) NtGdiSwapBuffers
 @ stub GdiWinWatchClose
 @ stub GdiWinWatchDidStatusChange
@@ -519,7 +480,6 @@
 @ stub GdiWinWatchOpen
 @ stdcall GetCharWidthInfo(ptr ptr) NtGdiGetCharWidthInfo
 @ stub GetCharWidthWOW
-@ stub GetETM
 @ stdcall GetFontFileData(long long int64 ptr long)
 @ stdcall GetFontFileInfo(long long ptr long ptr) NtGdiGetFontFileInfo
 @ stdcall GetFontRealizationInfo(long ptr) NtGdiGetRealizationInfo
@@ -530,7 +490,6 @@
 @ stub LoadImageColorMatcherW
 @ stdcall MirrorRgn(long long)
 @ stdcall NamedEscape(long wstr long long ptr long ptr)
-@ stub RemoveFontResourceTracking
 @ stdcall ScriptApplyDigitSubstitution(ptr ptr ptr)
 @ stdcall ScriptApplyLogicalWidth(ptr long long ptr ptr ptr ptr ptr ptr)
 @ stdcall ScriptBreak(ptr long ptr ptr)
@@ -571,8 +530,172 @@
 @ stdcall ScriptXtoCP(long long long ptr ptr ptr ptr ptr ptr)
 @ stdcall SetObjectOwner(long long)
 @ stdcall SetVirtualResolution(long long long long long) NtGdiSetVirtualResolution
-@ stub UnloadNetworkFonts
 @ stdcall UpdateICMRegKey(long str str long) UpdateICMRegKeyA
 @ extern pfnRealizePalette
 @ extern pfnSelectPalette
 @ stub pstackConnect
+@ stdcall DwmHLSurfSetSignalOnDirty(ptr ptr ptr ptr ptr) GdiNotImplemented5
+@ stdcall DwmHLsurfSetPresentFlags(ptr ptr) GdiNotImplemented2
+@ stdcall DwmHLsurfSetUpdatedId(ptr ptr) GdiNotImplemented2
+@ stdcall DwmGetSurfaceData(ptr ptr) GdiNotImplemented2
+@ stdcall DwmQueryCompositionId() GdiNotImplemented0
+@ stdcall DwmGetRedirectionStyle(ptr ptr) GdiNotImplemented2
+@ stdcall DwmHLSurfGetDirtyRgn(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) GdiNotImplemented10
+@ stdcall DwmGetDirtyRgn(ptr ptr ptr ptr ptr) GdiNotImplemented5
+@ stdcall DwmHLSurfOpenCompositorRef(ptr) GdiNotImplemented1
+@ stdcall DwmHLSurfCloseCompositorRef(ptr) GdiNotImplemented1
+@ stdcall pldcGet(ptr) GdiNotImplemented1
+@ stdcall DwmGenerateMoveData(ptr) GdiNotImplemented1
+@ stdcall DrvQueryPrivateDisplayChangeUniqueness() GdiNotImplemented0
+@ stdcall DrvQueryMonitorUniqueness() GdiNotImplemented0
+@ stdcall AddFontResourceTracking(ptr ptr) GdiNotImplemented2
+@ stdcall CreateDPIScaledDIBSection(ptr ptr ptr ptr ptr ptr ptr)
+@ stdcall CreateScaledCompatibleBitmap(ptr ptr ptr ptr)
+@ stdcall CreateSessionMappedDIBSection(ptr ptr ptr ptr ptr) GdiNotImplemented5
+@ stdcall DdEntry0(ptr ptr ptr ptr ptr ptr) GdiNotImplemented6
+@ stdcall DdEntry10(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry11(ptr ptr ptr) GdiNotImplemented3
+@ stdcall DdEntry12(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry13(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry14(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry15(ptr) GdiNotImplemented1
+@ stdcall DdEntry16(ptr ptr ptr ptr ptr ptr ptr ptr) GdiNotImplemented8
+@ stdcall DdEntry17(ptr ptr ptr ptr ptr ptr ptr ptr) GdiNotImplemented8
+@ stdcall DdEntry18(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry19(ptr ptr ptr ptr ptr ptr) GdiNotImplemented6
+@ stdcall DdEntry1(ptr ptr ptr ptr) GdiNotImplemented4
+@ stdcall DdEntry20(ptr) GdiNotImplemented1
+@ stdcall DdEntry21(ptr) GdiNotImplemented1
+@ stdcall DdEntry22(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry23(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry24(ptr) GdiNotImplemented1
+@ stdcall DdEntry25(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry26(ptr ptr ptr ptr ptr) GdiNotImplemented5
+@ stdcall DdEntry27(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry28(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry29(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry2(ptr) GdiNotImplemented1
+@ stdcall DdEntry30(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry31(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry32(ptr ptr ptr) GdiNotImplemented3
+@ stdcall DdEntry33(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry34(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry35(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry36(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry37(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry38(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry39(ptr ptr ptr) GdiNotImplemented3
+@ stdcall DdEntry3(ptr) GdiNotImplemented1
+@ stdcall DdEntry40(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry41(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) GdiNotImplemented11
+@ stdcall DdEntry42(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry43(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry44(ptr) GdiNotImplemented1
+@ stdcall DdEntry45(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry46(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry47(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry48(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry49(ptr ptr ptr) GdiNotImplemented3
+@ stdcall DdEntry4(ptr) GdiNotImplemented1
+@ stdcall DdEntry50(ptr ptr ptr) GdiNotImplemented3
+@ stdcall DdEntry51(ptr ptr ptr) GdiNotImplemented3
+@ stdcall DdEntry52(ptr ptr) GdiStatusNotImplemented2
+@ stdcall DdEntry53(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry54(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry55(ptr ptr ptr) GdiNotImplemented3
+@ stdcall DdEntry56(ptr ptr) GdiNotImplemented2
+@ stdcall DdEntry5(ptr ptr ptr ptr ptr ptr ptr) GdiNotImplemented7
+@ stdcall DdEntry6(ptr) GdiNotImplemented1
+@ stdcall DdEntry7(ptr ptr ptr) GdiNotImplemented3
+@ stdcall DdEntry8(ptr ptr ptr) GdiNotImplemented3
+@ stdcall DdEntry9(ptr ptr) GdiNotImplemented2
+@ stdcall EngFindResource(ptr ptr ptr ptr)
+@ stdcall EngFreeModule(ptr)
+@ stdcall EngGetCurrentCodePage(ptr ptr)
+@ stdcall EngGetDriverName(ptr) GdiNotImplemented1
+@ stdcall EngGetPrinterDataFileName(ptr) GdiNotImplemented1
+@ stdcall EngLoadModule(ptr)
+@ stdcall EngMultiByteToWideChar(ptr ptr ptr ptr ptr)
+@ stdcall EngQueryEMFInfo(ptr ptr) GdiNotImplemented2
+@ stdcall EngQueryLocalTime(ptr)
+@ stdcall EngWideCharToMultiByte(ptr ptr ptr ptr ptr)
+@ stdcall GdiAddFontResourceW(ptr ptr ptr) AddFontResourceExW
+@ stdcall GdiAddGlsBounds(ptr ptr) GdiNotImplemented2
+@ stdcall GdiAddGlsRecord(ptr ptr ptr ptr) GdiNotImplemented4
+@ stdcall GdiCleanCacheDC(ptr) GdiNotImplemented1
+@ stdcall GdiConsoleTextOut(ptr ptr ptr ptr) GdiNotImplemented4
+@ stdcall GdiConvertAndCheckDC(ptr) GdiNotImplemented1
+@ stdcall GdiConvertBitmapV5(ptr ptr ptr ptr) GdiNotImplemented4
+@ stdcall GdiConvertEnhMetaFile(ptr) GdiNotImplemented1
+@ stdcall GdiConvertMetaFilePict(ptr) GdiNotImplemented1
+@ stdcall GdiCreateLocalEnhMetaFile(ptr) GdiNotImplemented1
+@ stdcall GdiCreateLocalMetaFilePict(ptr) GdiNotImplemented1
+@ stdcall GdiCurrentProcessSplWow64() GdiNotImplemented0
+@ stdcall GdiEntry10(ptr ptr) GdiNotImplemented2
+@ stdcall GdiEntry11(ptr ptr) GdiNotImplemented2
+@ stdcall GdiEntry12(ptr ptr) GdiNotImplemented2
+@ stdcall GdiEntry14(ptr ptr ptr) GdiNotImplemented3
+@ stdcall GdiEntry15(ptr ptr ptr) GdiNotImplemented3
+@ stdcall GdiEntry16(ptr ptr ptr) GdiNotImplemented3
+@ stdcall GdiEntry1(ptr ptr) GdiNotImplemented2
+@ stdcall GdiEntry2(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) GdiNotImplemented11
+@ stdcall GdiEntry3(ptr) GdiNotImplemented1
+@ stdcall GdiEntry4(ptr ptr) GdiNotImplemented2
+@ stdcall GdiEntry5(ptr) GdiNotImplemented1
+@ stdcall GdiEntry6(ptr ptr) GdiNotImplemented2
+@ stdcall GdiEntry7(ptr ptr) GdiNotImplemented2
+@ stdcall GdiEntry8(ptr) GdiNotImplemented1
+@ stdcall GdiEntry9(ptr ptr ptr ptr ptr ptr) GdiNotImplemented6
+@ stdcall GdiFixUpHandle(ptr)
+@ stdcall GdiGetBitmapBitsSize(ptr)
+@ stdcall GdiGetLocalFont(ptr) GdiNotImplemented1
+@ stdcall GdiGetVariationStoreDelta(ptr ptr ptr ptr ptr ptr) GdiNotImplemented6
+@ stdcall GdiHandleBeingTracked(ptr) GdiNotImplemented1
+@ stdcall GdiIsScreenDC(ptr)
+@ stdcall GdiIsUMPDSandboxingEnabled() GdiNotImplemented0
+@ stdcall GdiLoadType1Fonts() GdiNotImplemented0
+@ stdcall GdiPrinterThunk(ptr ptr ptr ptr) GdiNotImplemented4
+@ stdcall GdiProcessSetup() GdiNotImplemented0
+@ stdcall GdiQueryTable() GdiNotImplemented0
+@ stdcall GdiReleaseDC(ptr)
+@ stdcall GdiSetLastError(ptr)
+@ stdcall GdiSetServerAttr(ptr ptr) GdiNotImplemented2
+@ stdcall GdiSupportsFontChangeEvent() GdiNotImplemented0
+@ stdcall GdiTrackHCreate(ptr) GdiNotImplemented1
+@ stdcall GdiTrackHDelete(ptr) GdiNotImplemented1
+@ stdcall GdiValidateHandle(ptr)
+@ stdcall GdipIsAssertEnabled(ptr) GdiNotImplemented1
+@ stdcall GditGetCallerTLStorage() GdiNotImplemented0
+@ stdcall GditPopCallerInfo() GdiNotImplemented0
+@ stdcall GditPushCallerInfo(ptr) GdiNotImplemented1
+@ stdcall GetCharABCWidthsFloatI(ptr ptr ptr ptr ptr)
+@ stdcall GetCurrentDpiInfo(ptr ptr)
+@ stdcall GetEUDCTimeStamp() GdiNotImplemented0
+@ stdcall GetEUDCTimeStampExW(ptr) GdiNotImplemented1
+@ stdcall GetHFONT(ptr)
+@ stdcall GetStringBitmapA(ptr ptr ptr ptr ptr)
+@ stdcall InternalDeleteDC(ptr) DeleteDC
+@ stdcall InternalDeleteObject(ptr) GdiNotImplemented1
+@ stdcall IsValidEnhMetaRecord(ptr ptr) GdiNotImplemented2
+@ stdcall IsValidEnhMetaRecordOffExt(ptr ptr ptr ptr) GdiNotImplemented4
+@ stdcall LpkGetEditControl()
+@ stdcall LpkPresent() GdiNotImplemented0
+@ stdcall LpkpInitializeEditControl(ptr ptr) GdiNotImplemented2
+@ stdcall QueryFontAssocStatus() GdiNotImplemented0
+@ stdcall RemoveFontResourceTracking(ptr ptr) GdiNotImplemented2
+@ stdcall ScriptPositionSingleGlyph(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) ScriptPositionSingleGlyph
+@ stdcall ScriptSubstituteSingleGlyph(ptr ptr ptr ptr ptr ptr ptr ptr ptr) ScriptSubstituteSingleGlyph
+@ stdcall SetLayoutWidth(ptr ptr ptr)
+@ stdcall UnloadNetworkFonts(ptr) GdiNotImplemented1
+@ stdcall UspAllocCache(ptr ptr) GdiNotImplemented2
+@ stdcall UspAllocTemp(ptr ptr) GdiNotImplemented2
+@ stdcall UspFreeMem(ptr) GdiNotImplemented1
+@ stdcall XLATEOBJ_piVector(ptr)
+@ stdcall bCreateDCW(ptr ptr ptr ptr ptr ptr) GdiNotImplemented6
+@ stdcall bDeleteLDC(ptr) GdiNotImplemented1
+@ stdcall bInitSystemAndFontsDirectoriesW(ptr ptr) GdiNotImplemented2
+@ stdcall bMakePathNameW(ptr ptr ptr ptr) GdiNotImplemented4
+@ stdcall cGetTTFFromFOT(ptr ptr ptr ptr ptr ptr ptr) GdiNotImplemented7
+@ stdcall CreateDCExW(ptr ptr ptr ptr ptr) GdiNotImplemented5
+@ stdcall hGetPEBHandle(ptr ptr) GdiNotImplemented2
+@ stdcall vSetPldc(ptr ptr) GdiNotImplemented2

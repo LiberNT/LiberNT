@@ -7,6 +7,6 @@ add_library(gdi32 MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/gdi32.def)
 
 set_module_type(gdi32 win32dll UNICODE ENTRYPOINT DllMain 12)
-add_importlibs(gdi32 kernel32 ntdll)
+add_importlibs(gdi32 win32u kernel32 ntdll)
 add_dependencies(gdi32 gdi32full win32u)
-add_cd_file(TARGET gdi32 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET gdi32 DESTINATION libernt/system32 FOR all)

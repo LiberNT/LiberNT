@@ -32,12 +32,12 @@
 #include "shcore.h"
 #define WINSHLWAPI
 #include "shlwapi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "ntsecapi.h"
 #endif
 
 #include "wine/debug.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/list.h"
 #endif
 
@@ -237,7 +237,7 @@ HRESULT WINAPI _IStream_Read(IStream *stream, void *dest, ULONG size)
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI IStream_Copy(IStream *src, IStream *dst, DWORD size)
 {
     ULARGE_INTEGER count, read, written;
@@ -1064,7 +1064,7 @@ static struct shstream *shstream_create(const IStreamVtbl *vtbl, const BYTE *dat
         data_len = 0;
 
     stream = malloc(sizeof(*stream));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!stream)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1389,7 +1389,7 @@ HRESULT WINAPI SHCreateStreamOnFileEx(const WCHAR *path, DWORD mode, DWORD attri
         return HRESULT_FROM_WIN32(GetLastError());
 
     stream = malloc(sizeof(*stream));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!stream)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1400,7 +1400,7 @@ HRESULT WINAPI SHCreateStreamOnFileEx(const WCHAR *path, DWORD mode, DWORD attri
 
     len = lstrlenW(path);
     stream->u.file.path = malloc((len + 1) * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!stream->u.file.path)
     {
         CloseHandle(hFile);
@@ -2387,17 +2387,23 @@ DWORD WINAPI SHQueryValueExW(HKEY hkey, const WCHAR *name, DWORD *reserved, DWOR
             value = malloc(length);
             RegQueryValueExW(hkey, name, reserved, NULL, (BYTE *)value, &length);
             length = ExpandEnvironmentStringsW(value, NULL, 0);
+#ifdef __LIBERNT__
+            length *= sizeof(WCHAR);
+#endif
         }
         else
         {
             length = (lstrlenW(buff) + 1) * sizeof(WCHAR);
             value = malloc(length);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!value)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
             memcpy(value, buff, length);
             length = ExpandEnvironmentStringsW(value, buff, *buff_len / sizeof(WCHAR));
+#ifdef __LIBERNT__
+            length *= sizeof(WCHAR);
+#endif
             if (length > *buff_len) ret = ERROR_MORE_DATA;
         }
         data_len = max(data_len, length);
@@ -2444,7 +2450,7 @@ DWORD WINAPI SHQueryValueExA(HKEY hkey, const char *name, DWORD *reserved, DWORD
         {
             length = strlen(buff) + 1;
             value = malloc(length);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!value)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2661,7 +2667,7 @@ LONG WINAPI SHQueryInfoKeyW(HKEY hkey, DWORD *subkeys, DWORD *subkey_max, DWORD 
 /*************************************************************************
  * IsOS        [SHCORE.@]
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_domain_member(void)
 {
     LSA_OBJECT_ATTRIBUTES attributes = { sizeof(attributes) };
@@ -2684,7 +2690,7 @@ static BOOL is_domain_member(void)
 BOOL WINAPI IsOS(DWORD feature)
 {
     DWORD platform, majorv, minorv;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     OSVERSIONINFOEXA osvi;
 
     osvi.dwOSVersionInfoSize = sizeof(osvi);
@@ -2756,11 +2762,11 @@ BOOL WINAPI IsOS(DWORD feature)
     case OS_MEORGREATER:
         ISOS_RETURN(platform == VER_PLATFORM_WIN32_WINDOWS && minorv >= 90);
     case OS_XPORGREATER:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ISOS_RETURN(platform == VER_PLATFORM_WIN32_NT && ((majorv >= 5 && minorv >= 1) || majorv >= 6));
 #else
         ISOS_RETURN(platform == VER_PLATFORM_WIN32_NT && majorv >= 5 && minorv >= 1);
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
     case OS_HOME:
         ISOS_RETURN(platform == VER_PLATFORM_WIN32_NT && majorv >= 5 && minorv >= 1);
     case OS_PROFESSIONAL:
@@ -2782,14 +2788,14 @@ BOOL WINAPI IsOS(DWORD feature)
         FIXME("(OS_WELCOMELOGONUI) What should we return here?\n");
         return FALSE;
     case OS_DOMAINMEMBER:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ISOS_RETURN(is_domain_member());
 #else
         FIXME("(OS_DOMAINMEMBER) What should we return here?\n");
         return TRUE;
 #endif
     case OS_ANYSERVER:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ISOS_RETURN(osvi.wProductType > VER_NT_WORKSTATION);
 #else
         ISOS_RETURN(platform == VER_PLATFORM_WIN32_NT);
@@ -2808,7 +2814,7 @@ BOOL WINAPI IsOS(DWORD feature)
         FIXME("(OS_TABLETPC) What should we return here?\n");
         return FALSE;
     case OS_SERVERADMINUI:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             DWORD value = FALSE, size = sizeof(value);
             HKEY hKey = NULL;
@@ -2897,7 +2903,7 @@ void WINAPI RecordFeatureUsage(UINT32 feature, UINT32 kind, UINT32 addend, const
 /*************************************************************************
  * RegisterScaleChangeEvent        [SHCORE.@]
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct scale_change_event
 {
     struct list entry;
@@ -2975,7 +2981,7 @@ HRESULT WINAPI RegisterScaleChangeEvent(HANDLE handle, DWORD_PTR *cookie)
 /*************************************************************************
  * RegisterScaleChangeNotifications        [SHCORE.@]
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct scale_change_notification
 {
     struct list entry;
@@ -3051,7 +3057,7 @@ HRESULT WINAPI RegisterScaleChangeNotifications(DISPLAY_DEVICE_TYPE display_devi
 /*************************************************************************
  * CreateRandomAccessStreamOverStream        [SHCORE.@]
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static FARPROC get_storage_proc(const char *name)
 {
     HMODULE module = LoadLibraryExW(L"windows.storage.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -3062,7 +3068,7 @@ static FARPROC get_storage_proc(const char *name)
 
 HRESULT WINAPI CreateRandomAccessStreamOverStream(IStream *stream, BSOS_OPTIONS options, REFIID riid, void **ppv)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT (WINAPI *create)(IStream *, DWORD, REFIID, void **) =
         (void *)get_storage_proc("StorageCreateRandomAccessStreamOverStream");
 
@@ -3075,7 +3081,7 @@ HRESULT WINAPI CreateRandomAccessStreamOverStream(IStream *stream, BSOS_OPTIONS 
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /*************************************************************************
  * CreateRandomAccessStreamOnFile        [SHCORE.@]
  */

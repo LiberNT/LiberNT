@@ -85,6 +85,7 @@ typedef struct _W32K_RAW_DEVICE_SESSION
     ULONG W32kRawDeviceCount;
     PW32K_RAW_SIGNALS W32kRawSignals;
     LONG W32kRawThreadStarted;
+    PW32K_THREAD W32kRawThread;
 } W32K_RAW_DEVICE_SESSION;
 
 W32K_DEFINE_SESSION_PART(W32kRawDeviceSession, W32K_RAW_DEVICE_SESSION, NULL);
@@ -95,6 +96,7 @@ W32K_DEFINE_SESSION_PART(W32kRawDeviceSession, W32K_RAW_DEVICE_SESSION, NULL);
 #define W32kRawDeviceCount (W32kRawDeviceSessionOf()->W32kRawDeviceCount)
 #define W32kRawSignals (W32kRawDeviceSessionOf()->W32kRawSignals)
 #define W32kRawThreadStarted (W32kRawDeviceSessionOf()->W32kRawThreadStarted)
+#define W32kRawThread (W32kRawDeviceSessionOf()->W32kRawThread)
 
 static
 VOID
@@ -1009,6 +1011,23 @@ W32kRawRegisterClass(
                                           W32kRawDriverObject, W32kRawInterfaceChange, Class, Entry);
 }
 
+/* The desktop windows have no thread here; to programs they belong to the raw input thread of the session */
+PW32K_THREAD
+W32kDesktopWindowThread(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+    return W32kRawThread;
+}
+
+VOID
+W32kRawInputThreadExit(
+    _In_ PW32K_THREAD W32Thread)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    if (W32kRawThread == W32Thread)
+        W32kRawThread = NULL;
+}
+
 static
 VOID
 W32kRawInputThread(
@@ -1107,8 +1126,15 @@ NtUserCreateSystemThreads(VOID)
 
     W32kEnterUserExclusive();
     Status = W32kEnsureThreadState(W32Thread);
+    W32kRawThread = W32Thread;
     InterlockedExchange(&Signals->Indicators, W32kGetKeyboardIndicators());
     W32kLeaveUser();
+    /* A device gives each report to one reader: a second session that reads it takes keys and clicks from the console */
+    if (NT_SUCCESS(Status) && !W32kSessionOwnsConsole())
+    {
+        W32kRawInputThread(W32Thread, WaitBlocks);
+        return STATUS_SUCCESS;
+    }
     if (NT_SUCCESS(Status))
         Status = W32kRawRegisterClass(&GUID_DEVINTERFACE_KEYBOARD, &Signals->Keyboard, RIM_TYPEKEYBOARD, &KeyboardEntry);
     if (NT_SUCCESS(Status))

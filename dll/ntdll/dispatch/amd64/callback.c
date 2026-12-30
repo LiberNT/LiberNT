@@ -10,8 +10,6 @@
 #define NDEBUG
 #include <debug.h>
 
-#define CALLBACK_EXCEPTION_EXIT_CODE 0xFF
-
 extern PRTLP_UNHANDLED_EXCEPTION_FILTER RtlpUnhandledExceptionFilter;
 
 EXCEPTION_DISPOSITION
@@ -44,7 +42,7 @@ KiUserCallbackDispatcherHandler(
 
     DPRINT1("Exception %lx at %p left a user-mode callback, terminating the process\n",
             ExceptionRecord->ExceptionCode, ExceptionRecord->ExceptionAddress);
-    NtTerminateProcess(NtCurrentProcess(), CALLBACK_EXCEPTION_EXIT_CODE);
+    NtTerminateProcess(NtCurrentProcess(), STATUS_FATAL_USER_CALLBACK_EXCEPTION);
     ASSERT(FALSE);
     return ExceptionContinueSearch;
 }

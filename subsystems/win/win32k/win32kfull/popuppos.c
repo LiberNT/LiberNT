@@ -7,6 +7,8 @@
 
 #include "userp.h"
 
+#define W32K_POPUP_VALID_FLAGS 0x0001FDFF
+
 typedef struct _W32K_POPUP_AXIS
 {
     LONG Anchor;
@@ -134,15 +136,15 @@ W32kCalculatePopupPosition(
     Horizontal.Length = Size->cx;
     Horizontal.Min = Bounds->left;
     Horizontal.Max = Bounds->right;
-    Horizontal.EndAligned = (Flags & TPM_RIGHTALIGN) != 0;
-    Horizontal.Centered = !Horizontal.EndAligned && (Flags & TPM_CENTERALIGN) != 0;
+    Horizontal.Centered = (Flags & TPM_CENTERALIGN) != 0;
+    Horizontal.EndAligned = !Horizontal.Centered && (Flags & TPM_RIGHTALIGN) != 0;
     RtlZeroMemory(&Vertical, sizeof(Vertical));
     Vertical.Anchor = Anchor->y;
     Vertical.Length = Size->cy;
     Vertical.Min = Bounds->top;
     Vertical.Max = Bounds->bottom;
-    Vertical.EndAligned = (Flags & TPM_BOTTOMALIGN) != 0;
-    Vertical.Centered = !Vertical.EndAligned && (Flags & TPM_VCENTERALIGN) != 0;
+    Vertical.Centered = (Flags & TPM_VCENTERALIGN) != 0;
+    Vertical.EndAligned = !Vertical.Centered && (Flags & TPM_BOTTOMALIGN) != 0;
 
     X = W32kFitPopupAxis(&Horizontal);
     Y = W32kFitPopupAxis(&Vertical);
@@ -188,6 +190,19 @@ NtUserCalculatePopupWindowPosition(
 
     PAGED_CODE();
 
+    if (Flags & ~W32K_POPUP_VALID_FLAGS)
+    {
+        W32kSetLastError(ERROR_INVALID_FLAGS);
+        return FALSE;
+    }
+    if (UserPosition == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (UserAnchor == NULL || UserSize == NULL)
+        return FALSE;
+
     _SEH2_TRY
     {
         ProbeForRead(UserAnchor, sizeof(*UserAnchor), sizeof(LONG));
@@ -206,6 +221,14 @@ NtUserCalculatePopupWindowPosition(
         _SEH2_YIELD(return FALSE);
     }
     _SEH2_END;
+
+    if (Size.cx < 0 || Size.cy < 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Flags & TPM_LAYOUTRTL)
+        Flags ^= TPM_RIGHTALIGN;
 
     W32kEnterUserShared();
     W32kCalculatePopupPosition(&Anchor, &Size, Flags, UserExclude != NULL ? &Exclude : NULL, &Position);

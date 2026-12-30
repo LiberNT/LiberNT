@@ -2670,6 +2670,45 @@ W32kDCompositionQueryWindowTargets(_In_ HWND TopLevel)
     return Flags;
 }
 
+/* Returns the window of the first target below the content of a top-level window or its descendants after BindingId */
+HWND
+NTAPI
+W32kDCompositionNextTargetWindow(
+    _In_ HWND TopLevel,
+    _Inout_ PULONG BindingId)
+{
+    DCOMP_TARGET_BINDING *Next = NULL;
+    PLIST_ENTRY Entry;
+    HWND Window = NULL;
+
+    PAGED_CODE();
+    ASSERT(TopLevel != NULL);
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32kFullCallbacks.TopLevelWindow(TopLevel) == TopLevel);
+
+    DCompLock();
+    for (Entry = g_DCompTargets.Flink; Entry != &g_DCompTargets; Entry = Entry->Flink)
+    {
+        DCOMP_TARGET_BINDING *Binding = CONTAINING_RECORD(Entry, DCOMP_TARGET_BINDING, GlobalEntry);
+
+        if (Binding->Detached || Binding->Topmost || Binding->BindingId <= *BindingId ||
+            (Next != NULL && Binding->BindingId >= Next->BindingId))
+        {
+            continue;
+        }
+        if (DCompWindowMatchesTarget(TopLevel, Binding->Window))
+            Next = Binding;
+    }
+    if (Next != NULL)
+    {
+        ASSERT(Next->BindingId > *BindingId);
+        *BindingId = Next->BindingId;
+        Window = (HWND)(ULONG_PTR)Next->Window;
+    }
+    DCompUnlock();
+    return Window;
+}
+
 BOOLEAN
 NTAPI
 W32kDCompositionHasPending(VOID)
@@ -3024,6 +3063,7 @@ DCompOpSurfacePublish(DWM_DCOMP_EXCHANGE *Request)
     DCOMP_SURFACE *Surface;
     DCOMP_CONNECTION *Connection;
     LIST_ENTRY RetiredPubs;
+    ULONG GlobalShare = Request->GlobalShare;
     NTSTATUS Status;
 
     if (Request->SurfaceToken == 0)
@@ -3069,7 +3109,14 @@ DCompOpSurfacePublish(DWM_DCOMP_EXCHANGE *Request)
         return Status;
     }
 
-    if (Request->GlobalShare == 0 ||
+    if ((Request->Flags & DWM_DCOMP_SURFACE_NT_HANDLE) && GlobalShare != 0)
+    {
+        Status = WddmBridgeResolveSharedResourceNtHandle(ULongToHandle(Request->GlobalShare), &GlobalShare);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        ASSERT(GlobalShare != 0);
+    }
+    if (GlobalShare == 0 ||
         Request->Info.Magic != DWM_DX_SURFACE_INFO_MAGIC ||
         Request->Info.Width == 0 || Request->Info.Height == 0 ||
         Request->Info.Width > MAXLONG || Request->Info.Height > MAXLONG ||
@@ -3118,7 +3165,7 @@ DCompOpSurfacePublish(DWM_DCOMP_EXCHANGE *Request)
         PLIST_ENTRY Entry = Surface->Publications.Flink;
         Connection = DCompFindConnectionLocked(SessionId);
 
-        if (Surface->GlobalShare != Request->GlobalShare ||
+        if (Surface->GlobalShare != GlobalShare ||
             Surface->Width != Request->Info.Width ||
             Surface->Height != Request->Info.Height ||
             Surface->Format != Request->Info.Format)
@@ -3128,7 +3175,7 @@ DCompOpSurfacePublish(DWM_DCOMP_EXCHANGE *Request)
                 ++Surface->Generation;
         }
         Surface->AdapterLuid = Request->AdapterLuid;
-        Surface->GlobalShare = Request->GlobalShare;
+        Surface->GlobalShare = GlobalShare;
         Surface->Width = Request->Info.Width;
         Surface->Height = Request->Info.Height;
         Surface->Format = Request->Info.Format;

@@ -180,6 +180,25 @@ static BOOL DEFDLG_SetDefButton( HWND hwndDlg, DIALOGINFO *dlgInfo, HWND hwndNew
 }
 
 
+#define REPOSITION_BOTTOM_MARGIN 4
+
+/* Bring a dialog that sticks out of the work area back into it, its top left corner first */
+static void DEFDLG_Reposition( HWND hwnd )
+{
+    MONITORINFO info = { sizeof(info) };
+    RECT rect;
+    int x, y;
+
+    if ((GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD) || IsIconic( hwnd )) return;
+    if (!GetWindowRect( hwnd, &rect )) return;
+    if (!GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTOPRIMARY ), &info )) return;
+
+    x = max( min( rect.left, info.rcWork.right - (rect.right - rect.left) ), info.rcWork.left );
+    y = max( min( rect.top, info.rcWork.bottom - REPOSITION_BOTTOM_MARGIN - (rect.bottom - rect.top) ), info.rcWork.top );
+    if (x != rect.left || y != rect.top)
+        NtUserSetWindowPos( hwnd, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE );
+}
+
 /***********************************************************************
  *           DEFDLG_Proc
  *
@@ -210,6 +229,7 @@ static LRESULT DEFDLG_Proc( HWND hwnd, UINT msg, WPARAM wParam,
             {
                 if (dlgInfo->hUserFont) DeleteObject( dlgInfo->hUserFont );
                 if (dlgInfo->hMenu) NtUserDestroyMenu( dlgInfo->hMenu );
+                if (dlgInfo->flags & DF_WAITING) NtUserPostThreadMessage( GetCurrentThreadId(), WM_NULL, 0, 0 );
                 HeapFree( GetProcessHeap(), 0, dlgInfo );
 
                 NtUserSetDialogInfo( hwnd, NULL );
@@ -244,6 +264,10 @@ static LRESULT DEFDLG_Proc( HWND hwnd, UINT msg, WPARAM wParam,
                 if ((hwndDefId = DEFDLG_FindDefButton( hwnd )))
                     return MAKELONG( GetDlgCtrlID( hwndDefId ), DC_HASDEFID);
             }
+            return 0;
+
+        case DM_REPOSITION:
+            DEFDLG_Reposition( hwnd );
             return 0;
 
         case WM_NEXTDLGCTL:
@@ -305,10 +329,17 @@ DIALOGINFO *DIALOG_get_info( HWND hwnd, BOOL create )
         dlgInfo->yBaseUnit   = 0;
         dlgInfo->idResult    = IDOK;
         dlgInfo->flags       = 0;
+        dlgInfo->dpi_behavior = DDC_DEFAULT;
         NtUserSetDialogInfo( hwnd, dlgInfo );
     }
 
     return dlgInfo;
+}
+
+/* The dialog procedure keeps its data in the extra bytes of the window */
+static BOOL has_dialog_extra( HWND hwnd )
+{
+    return DIALOG_get_info( hwnd, FALSE ) || GetClassLongW( hwnd, GCL_CBWNDEXTRA ) >= DLGWINDOWEXTRA;
 }
 
 static LRESULT USER_DefDlgProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
@@ -316,6 +347,7 @@ static LRESULT USER_DefDlgProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     DIALOGINFO *dlgInfo;
     LRESULT result;
 
+    if (!has_dialog_extra( hwnd )) return 0;
     NtUserSetWindowFNID( hwnd, MAKE_FNID(NTUSER_WNDPROC_DIALOG) );
 
     /* Perform DIALOGINFO initialization if not done */
@@ -336,6 +368,7 @@ static LRESULT USER_DefDlgProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             case WM_ACTIVATE:
             case WM_SETFOCUS:
             case DM_SETDEFID:
+            case DM_REPOSITION:
             case DM_GETDEFID:
             case WM_NEXTDLGCTL:
             case WM_GETFONT:
@@ -370,6 +403,7 @@ static LRESULT USER_DefDlgProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     DIALOGINFO *dlgInfo;
     LRESULT result;
 
+    if (!has_dialog_extra( hwnd )) return 0;
     NtUserSetWindowFNID( hwnd, MAKE_FNID(NTUSER_WNDPROC_DIALOG) );
 
     /* Perform DIALOGINFO initialization if not done */
@@ -389,6 +423,7 @@ static LRESULT USER_DefDlgProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             case WM_ACTIVATE:
             case WM_SETFOCUS:
             case DM_SETDEFID:
+            case DM_REPOSITION:
             case DM_GETDEFID:
             case WM_NEXTDLGCTL:
             case WM_GETFONT:

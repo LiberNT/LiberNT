@@ -22,6 +22,8 @@ static RECT PrimaryRect = { 0, 0, 1280, 720 };
 static RECT PrimaryWork = { 0, 0, 1280, 720 };
 static ULONG ColorCallbacks;
 static COLORREF CallbackWindowColor;
+static COLORREF CallbackLightColor;
+static W32K_PROCESS TestProcess;
 static BOOLEAN JobRestricted;
 static UINT PrivateAction;
 static ULONG PrivateSize;
@@ -40,6 +42,7 @@ VOID NTAPI W32kLeaveUser(VOID)
 }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
+PW32K_PROCESS NTAPI W32kGetCurrentProcess(VOID) { return &TestProcess; }
 VOID NTAPI W32kSetLastError(ULONG Error) { LastError = Error; }
 VOID NTAPI W32kSetLastNtError(NTSTATUS Status) { (VOID)Status; }
 PW32K_USER_SYSTEM_INFO W32kGetSharedSystemInfo(VOID) { return &Shared; }
@@ -240,12 +243,13 @@ NTSTATUS NTAPI ZwSetValueKey(HANDLE Key, PUNICODE_STRING Name, ULONG TitleIndex,
     return STATUS_SUCCESS;
 }
 
-static VOID NTAPI ColorsChanged(const COLORREF *Colors, ULONG Count)
+static VOID NTAPI ColorsChanged(const COLORREF *Colors, const COLORREF *LightColors, ULONG Count)
 {
     HOST_CHECK_MSG(LockDepth > 0, "the colour callback runs without the user lock");
     HOST_CHECK(Count == W32K_SYSTEM_COLOR_COUNT);
     ColorCallbacks++;
     CallbackWindowColor = Colors[COLOR_WINDOW];
+    CallbackLightColor = LightColors[COLOR_WINDOW];
 }
 
 static const FAKE_VALUE *Lookup(const WCHAR *Key, const WCHAR *Name)
@@ -492,6 +496,53 @@ static BOOLEAN NTAPI PrivateParameter(UINT Action, PVOID Buffer, ULONG Size)
     return TRUE;
 }
 
+static COLORREF SysColor(INT Index)
+{
+    COLORREF Color;
+
+    LockDepth++;
+    Color = W32kGetSysColor(Index);
+    LockDepth--;
+    return Color;
+}
+
+static VOID TestLightColors(VOID)
+{
+    LNTSYSTEMCOLORS Table;
+    LNTSWITCH Switch;
+    COLORREF Dark = Shared.Colors[COLOR_WINDOW];
+    COLORREF Caption = Shared.Colors[COLOR_ACTIVECAPTION];
+    ULONG Before = ColorCallbacks;
+
+    memset(&Table, 0, sizeof(Table));
+    Table.cbSize = sizeof(Table);
+    Table.uMask = (1u << COLOR_WINDOW) | (1u << COLOR_ACTIVECAPTION);
+    Table.crColors[COLOR_WINDOW] = RGB(9, 8, 7);
+    Table.crColors[COLOR_ACTIVECAPTION] = RGB(6, 5, 4);
+    HOST_CHECK(Spi(SPI_SETLNTLIGHTCOLORS, 0, &Table, 0));
+    HOST_CHECK(ColorCallbacks == Before + 1 && CallbackLightColor == RGB(9, 8, 7) && CallbackWindowColor == Dark);
+    HOST_CHECK(Shared.LightColors[COLOR_WINDOW] == RGB(9, 8, 7));
+    HOST_CHECK_MSG(SysColor(COLOR_WINDOW) == Dark, "a process that did not ask gets the light colours");
+
+    Switch.cbSize = sizeof(Switch);
+    Switch.fOn = TRUE;
+    HOST_CHECK(Spi(SPI_SETLNTUSESLIGHTCOLORS, 0, &Switch, 0));
+    HOST_CHECK_MSG(SysColor(COLOR_WINDOW) == Dark, "the light colours are used without a theme");
+    HOST_CHECK(Spi(SPI_SETLNTTHEMEACTIVE, 0, &Switch, 0));
+    HOST_CHECK(W32kIsThemeActive() && Shared.ThemeActive);
+    HOST_CHECK(SysColor(COLOR_WINDOW) == RGB(9, 8, 7));
+    HOST_CHECK_MSG(SysColor(COLOR_ACTIVECAPTION) == Caption, "a frame colour follows the light table");
+
+    Table.uMask = 1u << W32K_SYSTEM_COLOR_COUNT;
+    HOST_CHECK_MSG(!Spi(SPI_SETLNTLIGHTCOLORS, 0, &Table, 0), "a colour past the table is accepted");
+    Switch.cbSize--;
+    Switch.fOn = FALSE;
+    HOST_CHECK(!Spi(SPI_SETLNTTHEMEACTIVE, 0, &Switch, 0) && W32kIsThemeActive());
+    Switch.cbSize++;
+    HOST_CHECK(Spi(SPI_SETLNTTHEMEACTIVE, 0, &Switch, 0) && !W32kIsThemeActive());
+    HOST_CHECK(SysColor(COLOR_WINDOW) == Dark);
+}
+
 static VOID TestPrivateRange(VOID)
 {
     static const struct
@@ -559,6 +610,16 @@ static VOID TestPrivateRange(VOID)
     W32kFullCallbacks.PrivateSystemParameter = NULL;
 }
 
+static BOOLEAN MbCodePage;
+BOOLEAN *NlsMbCodePageTag = &MbCodePage;
+
+VOID W32kReleaseDisplayDesktops(PW32K_DESKTOP *Desktops, ULONG Count, PW32K_DESKTOP *Fallback)
+{
+    UNREFERENCED_PARAMETER(Desktops);
+    UNREFERENCED_PARAMETER(Fallback);
+    HOST_CHECK(Count == 0);
+}
+
 int main(void)
 {
     HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
@@ -573,6 +634,7 @@ int main(void)
     TestValueSources();
     TestStructures();
     TestColors();
+    TestLightColors();
     TestPrivateRange();
     return HOST_CHECK_DONE();
 }

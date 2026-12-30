@@ -42,6 +42,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(string);
 #define WPRINTF_WIDE        0x0040  /* Wide arg ('w' prefix) */
 #define WPRINTF_INTPTR      0x0080  /* Pointer-size arg ('I' prefix) */
 #define WPRINTF_I64         0x0100  /* 64-bit arg ('I64' prefix) */
+#define WPRINTF_PRECISION   0x0200  /* Precision given, 0 included */
 
 typedef enum
 {
@@ -98,6 +99,7 @@ static INT WPRINTF_ParseFormatA( LPCSTR format, WPRINTF_FORMAT *res )
     if (*p == '.')  /* precision field */
     {
         p++;
+        res->flags |= WPRINTF_PRECISION;
         while ((*p >= '0') && (*p <= '9'))
         {
             res->precision = res->precision * 10 + *p - '0';
@@ -180,6 +182,7 @@ static INT WPRINTF_ParseFormatW( LPCWSTR format, WPRINTF_FORMAT *res )
     if (*p == '.')  /* precision field */
     {
         p++;
+        res->flags |= WPRINTF_PRECISION;
         while ((*p >= '0') && (*p <= '9'))
         {
             res->precision = res->precision * 10 + *p - '0';
@@ -258,7 +261,7 @@ static UINT WPRINTF_GetLen( WPRINTF_FORMAT *format, WPRINTF_DATA *arg,
         if (dst_is_wide)
         {
             LPCSTR p = arg->lpcstr_view;
-            for (len = 0; (!format->precision || len < format->precision) && *p; p++)
+            for (len = 0; *p; p++)
             {
                 /* This isn't applicable for UTF-8 and UTF-7 */
                 if (IsDBCSLeadByte( *p )) p++;
@@ -268,25 +271,24 @@ static UINT WPRINTF_GetLen( WPRINTF_FORMAT *format, WPRINTF_DATA *arg,
         }
         else
         {
-            for (len = 0; !format->precision || (len < format->precision); len++)
-                if (!*(arg->lpcstr_view + len)) break;
+            len = strlen( arg->lpcstr_view );
         }
+        if ((format->flags & WPRINTF_PRECISION) && len > format->precision) len = format->precision;
         if (len > maxlen) len = maxlen;
         return (format->precision = len);
     case WPR_WSTRING:
         if (!arg->lpcwstr_view) arg->lpcwstr_view = L"(null)";
         if (dst_is_wide)
         {
-            for (len = 0; !format->precision || (len < format->precision); len++)
-                if (!*(arg->lpcwstr_view + len)) break;
+            len = wcslen( arg->lpcwstr_view );
         }
         else
         {
             LPCWSTR p = arg->lpcwstr_view;
-            for (len = 0; (!format->precision || len < format->precision) && *p; p++)
+            for (len = 0; *p; p++)
                 len += WideCharToMultiByte( CP_ACP, 0, p, 1, NULL, 0, NULL, NULL );
-            if (format->precision && len > format->precision) len = format->precision;
         }
+        if ((format->flags & WPRINTF_PRECISION) && len > format->precision) len = format->precision;
         if (len > maxlen) len = maxlen;
         return (format->precision = len);
     case WPR_SIGNED:

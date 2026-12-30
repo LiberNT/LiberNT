@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define __REACTOS__ 1
+#define __LIBERNT__ 1
 #include <hostcheck.h>
 #include <assert.h>
 #include <stdint.h>

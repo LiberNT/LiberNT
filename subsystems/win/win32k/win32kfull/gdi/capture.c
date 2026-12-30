@@ -1,0 +1,347 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Escapes to the display driver and the source of a blit that reads protected windows
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "draw.h"
+#include "../composep.h"
+
+#define W32K_ESCAPE_FAILED (-1)
+
+static
+INT
+W32kCallDriverEscape(
+    _In_ PW32K_PDEV Pdev,
+    _In_ ULONG Escape,
+    _In_ ULONG InputSize,
+    _In_reads_bytes_opt_(InputSize) PVOID Input,
+    _In_ ULONG OutputSize,
+    _Out_writes_bytes_opt_(OutputSize) PVOID Output)
+{
+    PFN_DrvEscape DrvEscape;
+    INT Result = 0;
+
+    PAGED_CODE();
+
+    W32kAcquireDynamicModeChangeLockShared();
+    EngAcquireSemaphore(Pdev->Lock);
+    DrvEscape = (PFN_DrvEscape)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvEscape);
+    if (DrvEscape != NULL && Pdev->PrimarySurface != NULL)
+        Result = (INT)DrvEscape(&Pdev->PrimarySurface->SurfObj, Escape, InputSize, Input, OutputSize, Output);
+    EngReleaseSemaphore(Pdev->Lock);
+    W32kReleaseDynamicModeChangeLockShared();
+    return Result;
+}
+
+static
+BOOLEAN
+W32kIsEscapeAllowed(
+    _In_ INT Escape)
+{
+    BOOLEAN Allowed;
+
+    if (Escape == CDD_ESCAPE_SUPPRESS_CURSOR || Escape == CDD_ESCAPE_PRESENT_SOURCE || Escape == DWM_ESCAPE_PRESENT_BITMAP)
+        return FALSE;
+    if (Escape != DWM_ESCAPE_MIRROR_FRAME)
+        return TRUE;
+    W32kEnterUserShared();
+    Allowed = W32kIsCompositorCaller();
+    W32kLeaveUser();
+    return Allowed;
+}
+
+INT
+W32kDisplayEscape(
+    _In_opt_ HDC Handle,
+    _In_ INT Escape,
+    _In_ INT InputSize,
+    _In_reads_bytes_opt_(InputSize) const char *Input,
+    _In_ INT OutputSize,
+    _Out_writes_bytes_opt_(OutputSize) char *Output)
+{
+    PVOID SafeInput = NULL;
+    PVOID SafeOutput = NULL;
+    PW32K_PDEV Pdev;
+    PW32K_DC Dc;
+    INT Result = W32K_ESCAPE_FAILED;
+
+    PAGED_CODE();
+
+    if (!W32kIsEscapeAllowed(Escape))
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return 0;
+    }
+    if (InputSize < 0 || OutputSize < 0 || (Input == NULL && InputSize != 0))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return W32K_ESCAPE_FAILED;
+    }
+    if (Handle != NULL)
+    {
+        Dc = W32kLockDc(Handle);
+        if (Dc == NULL)
+            return W32K_ESCAPE_FAILED;
+        Pdev = Dc->Pdev;
+        W32kUnlockDc(Dc);
+    }
+    else
+    {
+        Pdev = W32kGetPrimaryPdev();
+    }
+    if (Pdev == NULL)
+        return 0;
+
+    if (InputSize != 0)
+    {
+        SafeInput = ExAllocatePool2(POOL_FLAG_PAGED, (ULONG)InputSize, W32K_TAG_GDIFULL);
+        if (SafeInput == NULL)
+        {
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            goto Exit;
+        }
+    }
+    if (OutputSize != 0 && Output != NULL)
+    {
+        SafeOutput = ExAllocatePool2(POOL_FLAG_PAGED, (ULONG)OutputSize, W32K_TAG_GDIFULL);
+        if (SafeOutput == NULL)
+        {
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            goto Exit;
+        }
+    }
+    _SEH2_TRY
+    {
+        if (SafeInput != NULL)
+        {
+            ProbeForRead(Input, InputSize, 1);
+            RtlCopyMemory(SafeInput, Input, InputSize);
+        }
+        if (SafeOutput != NULL)
+            ProbeForWrite(Output, OutputSize, 1);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        _SEH2_YIELD(goto Exit);
+    }
+    _SEH2_END;
+
+    Result = W32kCallDriverEscape(Pdev, (ULONG)Escape, (ULONG)InputSize, SafeInput,
+                                  SafeOutput != NULL ? (ULONG)OutputSize : 0, SafeOutput);
+    if (Escape == DWM_ESCAPE_MIRROR_FRAME && Result > 0)
+    {
+        ASSERT(SafeInput != NULL);
+        ASSERT((ULONG)InputSize >= sizeof(DWM_MIRROR_FRAME));
+        W32kScreenCopyStored(((const DWM_MIRROR_FRAME *)SafeInput)->CaptureStamp);
+    }
+    if (SafeOutput != NULL)
+    {
+        _SEH2_TRY
+        {
+            RtlCopyMemory(Output, SafeOutput, OutputSize);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            W32kSetLastError(ERROR_NOACCESS);
+            Result = W32K_ESCAPE_FAILED;
+        }
+        _SEH2_END;
+    }
+
+Exit:
+    if (SafeOutput != NULL)
+        ExFreePoolWithTag(SafeOutput, W32K_TAG_GDIFULL);
+    if (SafeInput != NULL)
+        ExFreePoolWithTag(SafeInput, W32K_TAG_GDIFULL);
+    return Result;
+}
+
+/* The display driver answers screen reads from the desktop again, not from the copy it holds */
+VOID
+W32kDropScreenCopy(VOID)
+{
+    PW32K_PDEV Pdev = W32kGetPrimaryPdev();
+    DWM_MIRROR_FRAME None;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&None, sizeof(None));
+    if (Pdev != NULL)
+        (VOID)W32kCallDriverEscape(Pdev, DWM_ESCAPE_MIRROR_FRAME, sizeof(None), &None, 0, NULL);
+}
+
+VOID
+W32kBeginCapture(
+    _Out_ PW32K_CAPTURE Capture,
+    _In_opt_ HDC Source)
+{
+    Capture->Handle = NULL;
+    Capture->Surface = NULL;
+    W32kPrepareScreenRead(Source, &Capture->Hidden);
+}
+
+/* Reads the source from a copy with the protected windows blacked out, so no blit ever holds their pixels */
+static
+BOOLEAN
+W32kHideProtectedPixels(
+    _Inout_ PW32K_CAPTURE Capture,
+    _Inout_ PW32K_DRAW Source)
+{
+    RECTL Whole, Black;
+    POINTL Origin = { 0, 0 };
+    const RECT *Rects;
+    ULONG Index;
+
+    ASSERT(Source->Active);
+    ASSERT(Capture->Surface == NULL);
+
+    if (Capture->Hidden.Count == 0)
+        return TRUE;
+    Whole.left = 0;
+    Whole.top = 0;
+    Whole.right = Source->Surface->sizlBitmap.cx;
+    Whole.bottom = Source->Surface->sizlBitmap.cy;
+    Capture->Handle = (HSURF)EngCreateBitmap(Source->Surface->sizlBitmap,
+                                             (LONG)W32kEngStride(Source->Surface->iBitmapFormat, Whole.right),
+                                             Source->Surface->iBitmapFormat, BMF_TOPDOWN, NULL);
+    Capture->Surface = Capture->Handle != NULL ? EngLockSurface(Capture->Handle) : NULL;
+    if (Capture->Surface == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    if (!W32kEngSurfaceBitBlt(Capture->Surface, Source->Surface, NULL, NULL, NULL, &Whole, &Origin, NULL, NULL, NULL,
+                              0xCCCC))
+    {
+        return FALSE;
+    }
+    Rects = W32kRgnRects(&Capture->Hidden);
+    for (Index = 0; Index < Capture->Hidden.Count; Index++)
+    {
+        Black.left = max(Rects[Index].left, Whole.left);
+        Black.top = max(Rects[Index].top, Whole.top);
+        Black.right = min(Rects[Index].right, Whole.right);
+        Black.bottom = min(Rects[Index].bottom, Whole.bottom);
+        if (Black.left >= Black.right || Black.top >= Black.bottom)
+            continue;
+        if (!W32kEngSurfaceBitBlt(Capture->Surface, NULL, NULL, NULL, NULL, &Black, NULL, NULL, NULL, NULL, 0x0000))
+            return FALSE;
+    }
+    Source->Surface = Capture->Surface;
+    return TRUE;
+}
+
+BOOLEAN
+W32kDrawBeginCapture(
+    _Inout_ PW32K_CAPTURE Capture,
+    _In_ PW32K_DC Dc,
+    _Out_ PW32K_DRAW Source)
+{
+    if (!W32kDrawBeginSource(Dc, Source))
+        return FALSE;
+    if (W32kHideProtectedPixels(Capture, Source))
+        return TRUE;
+    W32kDrawEnd(Source);
+    return FALSE;
+}
+
+BITMAP *
+W32kCopyScreenPicture(
+    _In_ const RECT *Area,
+    _Out_ PSIZE_T Size)
+{
+    SIZE_T Width = (SIZE_T)max(0, (LONGLONG)Area->right - Area->left);
+    SIZE_T Height = (SIZE_T)max(0, (LONGLONG)Area->bottom - Area->top);
+    PW32K_PDEV Pdev = W32kGetPrimaryPdev();
+    PW32K_BITMAP Bitmap = NULL;
+    BITMAP *Picture = NULL;
+    W32K_CAPTURE Capture;
+    W32K_DRAW Source, Target;
+    W32K_XLATE Xlate;
+    HBITMAP Copy = NULL;
+    HDC Handle = NULL;
+    PW32K_DC Dc;
+    RECTL Rect;
+    POINTL Origin;
+    BOOLEAN Copied = FALSE;
+    SIZE_T Row;
+
+    PAGED_CODE();
+    ASSERT(!W32kIsUserLocked());
+
+    *Size = 0;
+    if (Pdev == NULL || Width == 0 || Height == 0 || Width > MAXSHORT || Height > MAXSHORT)
+        return NULL;
+    Capture.Handle = NULL;
+    Capture.Surface = NULL;
+    W32kPrepareScreenPicture(&Capture.Hidden);
+
+    Dc = W32kCreateDc(W32kDcDisplay, Pdev, FALSE, &Handle);
+    if (Dc != NULL)
+        W32kDereferenceGdiObject(Dc);
+    Copy = Dc != NULL ? NtGdiCreateBitmap((INT)Width, (INT)Height, 1, 32, NULL) : NULL;
+    Bitmap = Copy != NULL ? W32kReferenceBitmap(Copy) : NULL;
+    Dc = Bitmap != NULL ? W32kLockDc(Handle) : NULL;
+    if (Dc != NULL)
+    {
+        if (W32kDrawBeginCapture(&Capture, Dc, &Source))
+        {
+            W32kDrawBeginBitmap(Bitmap, &Target);
+            W32kDrawInitXlate(&Target, &Source, &Xlate);
+            Origin.x = max(Area->left, 0);
+            Origin.y = max(Area->top, 0);
+            Rect.left = Origin.x - Area->left;
+            Rect.top = Origin.y - Area->top;
+            Rect.right = min(Area->right, Source.Surface->sizlBitmap.cx) - Area->left;
+            Rect.bottom = min(Area->bottom, Source.Surface->sizlBitmap.cy) - Area->top;
+            Copied = Rect.left < Rect.right && Rect.top < Rect.bottom &&
+                     W32kEngSurfaceBitBlt(Target.Surface, Source.Surface, NULL, NULL, &Xlate.XlateObj, &Rect, &Origin,
+                                          NULL, NULL, NULL, 0xCCCC);
+            W32kDrawEnd(&Target);
+            W32kDrawEnd(&Source);
+        }
+        W32kUnlockDc(Dc);
+    }
+
+    if (Copied)
+        Picture = ExAllocatePoolZero(PagedPool, sizeof(*Picture) + Width * Height * sizeof(ULONG), W32K_TAG_CLIPBOARD);
+    if (Picture != NULL)
+    {
+        Picture->bmWidth = (LONG)Width;
+        Picture->bmHeight = (LONG)Height;
+        Picture->bmWidthBytes = (LONG)(Width * sizeof(ULONG));
+        Picture->bmPlanes = 1;
+        Picture->bmBitsPixel = 32;
+        for (Row = 0; Row < Height; Row++)
+        {
+            RtlCopyMemory((PULONG)(Picture + 1) + Row * Width,
+                          (PUCHAR)Bitmap->Surface.SurfObj.pvScan0 + (LONG_PTR)Row * Bitmap->Surface.SurfObj.lDelta,
+                          Width * sizeof(ULONG));
+        }
+        *Size = sizeof(*Picture) + Width * Height * sizeof(ULONG);
+    }
+    if (Bitmap != NULL)
+        W32kDereferenceGdiObject(Bitmap);
+    if (Copy != NULL)
+        NtGdiDeleteObjectApp(Copy);
+    if (Handle != NULL)
+        NtGdiDeleteObjectApp(Handle);
+    W32kEndCapture(&Capture);
+    return Picture;
+}
+
+VOID
+W32kEndCapture(
+    _Inout_ PW32K_CAPTURE Capture)
+{
+    if (Capture->Surface != NULL)
+        EngUnlockSurface(Capture->Surface);
+    if (Capture->Handle != NULL)
+        EngDeleteSurface(Capture->Handle);
+    Capture->Surface = NULL;
+    Capture->Handle = NULL;
+    W32kRgnFree(&Capture->Hidden);
+}

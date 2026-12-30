@@ -31,6 +31,10 @@ target_compile_definitions(mmmaplockedpagesspecifycache_drv PRIVATE KMT_STANDALO
 #add_pch(mmmaplockedpagesspecifycache_drv ../include/kmt_test.h)
 add_rostests_file(TARGET mmmaplockedpagesspecifycache_drv)
 
+add_library(mmunload_drv MODULE MmUnloadHelper.c)
+set_module_type(mmunload_drv kernelmodedriver)
+add_importlibs(mmunload_drv ntoskrnl)
+add_rostests_file(TARGET mmunload_drv)
 #
 # MmSessionView
 #

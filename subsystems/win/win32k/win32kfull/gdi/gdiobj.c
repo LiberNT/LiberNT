@@ -123,7 +123,8 @@ W32kCleanupBitmap(
 
     PAGED_CODE();
     ASSERT(Bitmap->Surface.BitmapCleanup == W32kCleanupBitmap);
-    ASSERT(Bitmap->SelectCount == 0);
+    ASSERT(Bitmap->Surface.Header.Selections == 0);
+    ASSERT(Bitmap->SelectedDc == NULL);
 
     if (Bitmap->Surface.OwnedBits != NULL)
     {
@@ -380,6 +381,7 @@ typedef struct _W32K_SYSTEM_OBJECT_SESSION
 {
     PW32K_GDI_BRUSH W32kSystemBrushes[W32K_SYSTEM_COLOR_COUNT];
     PW32K_GDI_PEN W32kSystemPens[W32K_SYSTEM_COLOR_COUNT];
+    PW32K_GDI_BRUSH W32kLightBrushes[W32K_SYSTEM_COLOR_COUNT];
     HBRUSH W32kGrayBrush;
 } W32K_SYSTEM_OBJECT_SESSION;
 
@@ -388,6 +390,7 @@ W32K_DEFINE_SESSION_PART(W32kSystemObjectSession, W32K_SYSTEM_OBJECT_SESSION, NU
 #define W32kSystemObjectSessionOf() W32K_FULL_SESSION(W32kSystemObjectSession, W32K_SYSTEM_OBJECT_SESSION)
 #define W32kSystemBrushes (W32kSystemObjectSessionOf()->W32kSystemBrushes)
 #define W32kSystemPens (W32kSystemObjectSessionOf()->W32kSystemPens)
+#define W32kLightBrushes (W32kSystemObjectSessionOf()->W32kLightBrushes)
 #define W32kGrayBrush (W32kSystemObjectSessionOf()->W32kGrayBrush)
 
 static
@@ -440,6 +443,7 @@ NTSTATUS
 W32kCreateSystemColorObjects(VOID)
 {
     HBRUSH Brushes[W32K_SYSTEM_COLOR_COUNT];
+    HBRUSH LightBrushes[W32K_SYSTEM_COLOR_COUNT];
     HPEN Pens[W32K_SYSTEM_COLOR_COUNT];
     HANDLE Handle;
     ULONG Index;
@@ -458,6 +462,14 @@ W32kCreateSystemColorObjects(VOID)
         W32kSystemBrushes[Index]->Style = BS_SOLID;
         Brushes[Index] = (HBRUSH)Handle;
 
+        ASSERT(W32kLightBrushes[Index] == NULL);
+        W32kLightBrushes[Index] = W32kCreateGdiObject(W32kGdiTypeBrush, sizeof(W32K_GDI_BRUSH),
+                                                      W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM, &Handle);
+        if (W32kLightBrushes[Index] == NULL)
+            return STATUS_NO_MEMORY;
+        W32kLightBrushes[Index]->Style = BS_SOLID;
+        LightBrushes[Index] = (HBRUSH)Handle;
+
         W32kSystemPens[Index] = W32kCreateGdiObject(W32kGdiTypePen, sizeof(W32K_GDI_PEN),
                                                     W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM, &Handle);
         if (W32kSystemPens[Index] == NULL)
@@ -472,7 +484,7 @@ W32kCreateSystemColorObjects(VOID)
     if (!NT_SUCCESS(Status))
         return Status;
 
-    W32kSetSystemColorObjects(Brushes, Pens, W32K_SYSTEM_COLOR_COUNT);
+    W32kSetSystemColorObjects(Brushes, Pens, LightBrushes, W32K_SYSTEM_COLOR_COUNT);
     return STATUS_SUCCESS;
 }
 
@@ -480,6 +492,7 @@ VOID
 NTAPI
 W32kUpdateSystemColorObjects(
     _In_reads_(Count) const COLORREF *Colors,
+    _In_reads_(Count) const COLORREF *LightColors,
     _In_ ULONG Count)
 {
     ULONG Index;
@@ -494,6 +507,8 @@ W32kUpdateSystemColorObjects(
             WriteULongNoFence(&W32kSystemBrushes[Index]->Color, Colors[Index]);
         if (W32kSystemPens[Index] != NULL)
             WriteULongNoFence(&W32kSystemPens[Index]->Brush.lbColor, Colors[Index]);
+        if (W32kLightBrushes[Index] != NULL)
+            WriteULongNoFence(&W32kLightBrushes[Index]->Color, LightColors[Index]);
     }
 }
 
@@ -526,7 +541,8 @@ W32kReferenceClassBrush(
         return NULL;
     if (Background <= W32K_SYSTEM_COLOR_COUNT)
     {
-        System = W32kSystemBrushes[Background - 1];
+        System = W32kUsesLightColor((ULONG)(Background - 1)) ? W32kLightBrushes[Background - 1]
+                                                             : W32kSystemBrushes[Background - 1];
         return System != NULL ? W32kReferenceBrush((HBRUSH)System->Header.Handle) : NULL;
     }
     return W32kReferenceBrush((HBRUSH)Background);
@@ -1070,14 +1086,9 @@ NtGdiCreateBitmap(
     ULONG Stride, Row, Ddb;
     PUCHAR Target;
 
-    if (Width > 0x7FFFFFF)
-    {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
+    if (Height < 0 && Bits != NULL)
         return NULL;
-    }
-    if (Width == 0 || Height == 0)
-        return NULL;
-    if (Width < 0 || Height < 0)
+    if (Width <= 0 || Width > 0x7FFFFFF || Height <= 0)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
@@ -1106,6 +1117,10 @@ NtGdiCreateBitmap(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
+
+    /* The rows of a surface are aligned to 32 bits; together with the object they stay below 2 GB */
+    if ((((ULONGLONG)Width * BitsPerPixel + 31) / 32 * sizeof(ULONG)) * (ULONG)Height > MAXLONG - sizeof(*Bitmap))
+        return NULL;
 
     Bitmap = W32kCreateBitmapObject(Width, Height, BitsPerPixel, 0, &Handle);
     if (Bitmap == NULL)

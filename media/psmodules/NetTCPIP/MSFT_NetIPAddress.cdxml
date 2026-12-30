@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ PROJECT:     LiberNT PowerShell modules
+ LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ PURPOSE:     Cmdlet definition of Get-NetIPAddress
+ COPYRIGHT:   Copyright 2026 LiberNT
+-->
+<PowerShellMetadata xmlns="http://schemas.microsoft.com/cmdlets-over-objects/2009/11">
+  <Class ClassName="ROOT/StandardCimv2/MSFT_NetIPAddress" ClassVersion="1.0.0">
+    <Version>1.0.0</Version>
+    <DefaultNoun>NetIPAddress</DefaultNoun>
+    <InstanceCmdlets>
+      <GetCmdletParameters DefaultCmdletParameterSet="Query (cdxml)">
+        <QueryableProperties>
+          <Property PropertyName="IPAddress">
+            <Type PSType="System.String" />
+            <RegularQuery AllowGlobbing="true">
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" Aliases="LocalAddress" Position="0" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="InterfaceIndex">
+            <Type PSType="System.UInt32" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" Aliases="ifIndex" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="InterfaceAlias">
+            <Type PSType="System.String" />
+            <RegularQuery AllowGlobbing="true">
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" Aliases="ifAlias" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="AddressFamily">
+            <Type PSType="NetIPAddress.AddressFamily" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="Type">
+            <Type PSType="NetIPAddress.Type" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="PrefixLength">
+            <Type PSType="System.Byte" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="PrefixOrigin">
+            <Type PSType="NetIPAddress.PrefixOrigin" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="SuffixOrigin">
+            <Type PSType="NetIPAddress.SuffixOrigin" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="AddressState">
+            <Type PSType="NetIPAddress.AddressState" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="ValidLifetime">
+            <Type PSType="System.TimeSpan" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="PreferredLifetime">
+            <Type PSType="System.TimeSpan" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="SkipAsSource">
+            <Type PSType="System.Boolean" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" />
+            </RegularQuery>
+          </Property>
+        </QueryableProperties>
+        <QueryOptions>
+          <Option OptionName="PolicyStore">
+            <Type PSType="System.String" />
+            <CmdletParameterMetadata IsMandatory="false" />
+          </Option>
+          <Option OptionName="IncludeAllCompartments">
+            <Type PSType="System.Management.Automation.SwitchParameter" />
+            <CmdletParameterMetadata IsMandatory="false" />
+          </Option>
+        </QueryOptions>
+      </GetCmdletParameters>
+    </InstanceCmdlets>
+  </Class>
+  <Enums>
+    <Enum EnumName="NetIPAddress.AddressFamily" UnderlyingType="System.UInt16">
+      <Value Name="IPv4" Value="2" />
+      <Value Name="IPv6" Value="23" />
+    </Enum>
+    <Enum EnumName="NetIPAddress.AddressState" UnderlyingType="System.UInt16">
+      <Value Name="Invalid" Value="0" />
+      <Value Name="Tentative" Value="1" />
+      <Value Name="Duplicate" Value="2" />
+      <Value Name="Deprecated" Value="3" />
+      <Value Name="Preferred" Value="4" />
+    </Enum>
+    <Enum EnumName="NetIPAddress.PrefixOrigin" UnderlyingType="System.UInt16">
+      <Value Name="Other" Value="0" />
+      <Value Name="Manual" Value="1" />
+      <Value Name="WellKnown" Value="2" />
+      <Value Name="Dhcp" Value="3" />
+      <Value Name="RouterAdvertisement" Value="4" />
+    </Enum>
+    <Enum EnumName="NetIPAddress.Store" UnderlyingType="System.Byte">
+      <Value Name="PersistentStore" Value="0" />
+      <Value Name="ActiveStore" Value="1" />
+    </Enum>
+    <Enum EnumName="NetIPAddress.SuffixOrigin" UnderlyingType="System.UInt16">
+      <Value Name="Other" Value="0" />
+      <Value Name="Manual" Value="1" />
+      <Value Name="WellKnown" Value="2" />
+      <Value Name="Dhcp" Value="3" />
+      <Value Name="Link" Value="4" />
+      <Value Name="Random" Value="5" />
+    </Enum>
+    <Enum EnumName="NetIPAddress.Type" UnderlyingType="System.Byte">
+      <Value Name="Unicast" Value="1" />
+      <Value Name="Anycast" Value="2" />
+    </Enum>
+  </Enums>
+</PowerShellMetadata>

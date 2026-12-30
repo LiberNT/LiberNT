@@ -20,26 +20,22 @@
 
 #include "resources.h"
 
-#pragma makedep po
-
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 
 SYSMENU MENU
 {
-    MENUITEM "#msgctxt#window#&Restore", 61728
+    MENUITEM "&Restore", 61728
     MENUITEM "&Move", 61456
     MENUITEM "&Size", 61440
     MENUITEM "Mi&nimize", 61472
     MENUITEM "Ma&ximize", 61488
     MENUITEM SEPARATOR
     MENUITEM "&Close\tAlt+F4", 61536
-    MENUITEM SEPARATOR
-    MENUITEM "&About Wine", 61761
 }
 
 SYSMENUMDI MENU
 {
-    MENUITEM "#msgctxt#window#&Restore", 61728
+    MENUITEM "&Restore", 61728
     MENUITEM "&Move", 61456
     MENUITEM "&Size", 61440
     MENUITEM "Mi&nimize", 61472
@@ -108,6 +104,85 @@ BEGIN
     DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 120, 100, 35, 14
 END
+
+/* UTF-8 */
+#pragma code_page(65001)
+
+#if defined(LANGUAGE_BG_BG)
+#include "lang/bg-BG.rc"
+#endif
+#if defined(LANGUAGE_CS_CZ)
+#include "lang/cs-CZ.rc"
+#endif
+#if defined(LANGUAGE_DA_DK)
+#include "lang/da-DK.rc"
+#endif
+#if defined(LANGUAGE_DE_DE)
+#include "lang/de-DE.rc"
+#endif
+#if defined(LANGUAGE_ES_ES)
+#include "lang/es-ES.rc"
+#endif
+#if defined(LANGUAGE_FR_FR)
+#include "lang/fr-FR.rc"
+#endif
+#if defined(LANGUAGE_HE_IL)
+#include "lang/he-IL.rc"
+#endif
+#if defined(LANGUAGE_HU_HU)
+#include "lang/hu-HU.rc"
+#endif
+#if defined(LANGUAGE_IT_IT)
+#include "lang/it-IT.rc"
+#endif
+#if defined(LANGUAGE_JA_JP)
+#include "lang/ja-JP.rc"
+#endif
+#if defined(LANGUAGE_LT_LT)
+#include "lang/lt-LT.rc"
+#endif
+#if defined(LANGUAGE_NL_NL)
+#include "lang/nl-NL.rc"
+#endif
+#if defined(LANGUAGE_NB_NO) || defined(LANGUAGE_NO_NO)
+#include "lang/no-NO.rc"
+#endif
+#if defined(LANGUAGE_PL_PL)
+#include "lang/pl-PL.rc"
+#endif
+#if defined(LANGUAGE_PT_BR)
+#include "lang/pt-BR.rc"
+#endif
+#if defined(LANGUAGE_PT_PT)
+#include "lang/pt-PT.rc"
+#endif
+#if defined(LANGUAGE_RO_RO)
+#include "lang/ro-RO.rc"
+#endif
+#if defined(LANGUAGE_RU_RU)
+#include "lang/ru-RU.rc"
+#endif
+#if defined(LANGUAGE_SK_SK)
+#include "lang/sk-SK.rc"
+#endif
+#if defined(LANGUAGE_SV_SE)
+#include "lang/sv-SE.rc"
+#endif
+#if defined(LANGUAGE_TR_TR)
+#include "lang/tr-TR.rc"
+#endif
+#if defined(LANGUAGE_UK_UA)
+#include "lang/uk-UA.rc"
+#endif
+#if defined(LANGUAGE_ZH_CN)
+#include "lang/zh-CN.rc"
+#endif
+#if defined(LANGUAGE_ZH_HK)
+#include "lang/zh-HK.rc"
+#endif
+#if defined(LANGUAGE_ZH_TW)
+#include "lang/zh-TW.rc"
+#endif
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
@@ -223,92 +298,23 @@ OBM_OLD_CLOSE BITMAP resources/obm_old_close.bmp
 /****************************************************************/
 /* Cursors */
 
-/* @makedep: resources/ocr_normal.cur */
-OCR_NORMAL CURSOR resources/ocr_normal.cur
+102 21 "resources/ocr_wait.ani"
+111 21 "resources/ocr_appstarting.ani"
+OCR_WAIT 21 "resources/ocr_wait.ani"
+OCR_APPSTARTING 21 "resources/ocr_appstarting.ani"
 
-/* @makedep: resources/ocr_ibeam.cur */
-OCR_IBEAM CURSOR resources/ocr_ibeam.cur
-
-/* @makedep: resources/ocr_wait.cur */
-OCR_WAIT CURSOR resources/ocr_wait.cur
-
-/* @makedep: resources/ocr_cross.cur */
-OCR_CROSS CURSOR resources/ocr_cross.cur
-
-/* @makedep: resources/ocr_up.cur */
-OCR_UP CURSOR resources/ocr_up.cur
-
-/* @makedep: resources/ocr_size.cur */
-OCR_SIZE CURSOR resources/ocr_size.cur
-
-/* @makedep: resources/ocr_icon.cur */
-OCR_ICON CURSOR resources/ocr_icon.cur
-
-/* @makedep: resources/ocr_sizenwse.cur */
-OCR_SIZENWSE CURSOR resources/ocr_sizenwse.cur
-
-/* @makedep: resources/ocr_sizenesw.cur */
-OCR_SIZENESW CURSOR resources/ocr_sizenesw.cur
-
-/* @makedep: resources/ocr_sizewe.cur */
-OCR_SIZEWE CURSOR resources/ocr_sizewe.cur
-
-/* @makedep: resources/ocr_sizens.cur */
-OCR_SIZENS CURSOR resources/ocr_sizens.cur
-
-/* @makedep: resources/ocr_sizeall.cur */
-OCR_SIZEALL CURSOR resources/ocr_sizeall.cur
-
-/* @makedep: resources/ocr_no.cur */
-OCR_NO CURSOR resources/ocr_no.cur
-
-/* @makedep: resources/ocr_hand.cur */
-OCR_HAND CURSOR resources/ocr_hand.cur
-
-/* @makedep: resources/ocr_appstarting.cur */
-OCR_APPSTARTING CURSOR resources/ocr_appstarting.cur
-
-/* @makedep: resources/ocr_help.cur */
-OCR_HELP CURSOR resources/ocr_help.cur
-
-/* @makedep: resources/ocr_pen.cur */
-OCR_PEN CURSOR resources/ocr_pen.cur
-
-/* @makedep: resources/ocr_rdrvert.cur */
-OCR_RDRVERT CURSOR resources/ocr_rdrvert.cur
-
-/* @makedep: resources/ocr_rdrhorz.cur */
-OCR_RDRHORZ CURSOR resources/ocr_rdrhorz.cur
-
-/* @makedep: resources/ocr_rdr2dim.cur */
-OCR_RDR2DIM CURSOR resources/ocr_rdr2dim.cur
-
-/* @makedep: resources/ocr_rdrnorth.cur */
-OCR_RDRNORTH CURSOR resources/ocr_rdrnorth.cur
-
-/* @makedep: resources/ocr_rdrsouth.cur */
-OCR_RDRSOUTH CURSOR resources/ocr_rdrsouth.cur
-
-/* @makedep: resources/ocr_rdrwest.cur */
-OCR_RDRWEST CURSOR resources/ocr_rdrwest.cur
-
-/* @makedep: resources/ocr_rdreast.cur */
-OCR_RDREAST CURSOR resources/ocr_rdreast.cur
-
-/* @makedep: resources/ocr_rdrnorthwest.cur */
-OCR_RDRNORTHWEST CURSOR resources/ocr_rdrnorthwest.cur
-
-/* @makedep: resources/ocr_rdrnortheast.cur */
-OCR_RDRNORTHEAST CURSOR resources/ocr_rdrnortheast.cur
-
-/* @makedep: resources/ocr_rdrsouthwest.cur */
-OCR_RDRSOUTHWEST CURSOR resources/ocr_rdrsouthwest.cur
-
-/* @makedep: resources/ocr_rdrsoutheast.cur */
-OCR_RDRSOUTHEAST CURSOR resources/ocr_rdrsoutheast.cur
+/* The other cursors are generated from cursors.in by sdk/tools/curres.py */
+#include "user32_cursors.rc"
 
 /****************************************************************/
 /* Icons */
+
+100 ICON resources/oic_sample.ico
+101 ICON resources/oic_bang.ico
+102 ICON resources/oic_ques.ico
+103 ICON resources/oic_hand.ico
+104 ICON resources/oic_note.ico
+105 ICON resources/oic_libernt.ico
 
 /* @makedep: resources/oic_sample.ico */
 OIC_SAMPLE ICON resources/oic_sample.ico
@@ -334,10 +340,8 @@ OIC_SHIELD ICON resources/oic_shield.ico
 /****************************************************************/
 /* Version */
 
-#define WINE_FILEDESCRIPTION_STR "Wine core dll"
-#define WINE_FILENAME_STR "user32.dll"
-
-/* these values come from Windows XP SP2 */
-#define WINE_FILEVERSION 5,1,2600,2180
-
-#include "wine/wine_common_ver.rc"
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT User API Client Dll"
+#define REACTOS_STR_INTERNAL_NAME     "user32"
+#define REACTOS_STR_ORIGINAL_FILENAME "user32.dll"
+#include <libernt/version.rc>

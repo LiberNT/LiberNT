@@ -5,7 +5,7 @@
 
 enable_language(CXX)
 
-set(NTFSLIB_ROOT ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new)
+set(NTFSLIB_ROOT ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new)
 
 file(GLOB_RECURSE DEFRAG_NTFSLIB ${NTFSLIB_ROOT}/src/*.cpp)
 list(REMOVE_ITEM DEFRAG_NTFSLIB ${NTFSLIB_ROOT}/src/btree/directory/dbg.cpp)
@@ -18,7 +18,7 @@ target_compile_options(defrag_test PRIVATE
 target_link_options(defrag_test PRIVATE -fsanitize=address)
 target_include_directories(defrag_test PRIVATE
     host
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/defrag
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/defrag
     ${NTFSLIB_ROOT}/include/public
     ${NTFSLIB_ROOT}/include/internal
     ${NTFSLIB_ROOT}/env/linux

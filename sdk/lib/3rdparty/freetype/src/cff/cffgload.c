@@ -489,7 +489,7 @@
 
     glyph->hint        = hinting;
     glyph->scaled      = scaled;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     glyph->fractional  = FT_BOOL( scaled && !hinting &&
                                  ( load_flags & FT_LOAD_CFF_FRACTIONAL ) );
     glyph->fractional_bits = glyph->fractional && ( load_flags & FT_LOAD_CFF_EXTENDED_FRACTION )
@@ -541,7 +541,7 @@
       font_offset = cff->top_font.font_dict.font_offset;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ( cff->cff2 && glyph->fractional_bits == FT_CFF_EXTENDED_FRACTION_BITS &&
          !force_scaling && glyph->x_scale == 64L * 0x10000L &&
          glyph->y_scale == 64L * 0x10000L &&
@@ -706,7 +706,7 @@
         glyph->root.format = FT_GLYPH_FORMAT_OUTLINE;
 
         glyph->root.outline.flags = FT_OUTLINE_REVERSE_FILL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ( glyph->fractional_bits == FT_CFF2_DESIGN_FRACTION_BITS )
           glyph->root.outline.flags |= FT_OUTLINE_LIBERNT_CFF2_DESIGN;
 #endif
@@ -780,7 +780,7 @@
 
         if ( font_offset.x || font_offset.y )
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           FT_Pos outline_scale = glyph->fractional ? 1L << glyph->fractional_bits : 1;
 
           FT_Outline_Translate( &glyph->root.outline,
@@ -808,7 +808,7 @@
 
           /* First of all, scale the points */
           if ( !hinting || !decoder.builder.hints_funcs )
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           {
             if ( glyph->fractional )
               for ( n = cur->n_points; n > 0; n--, vec++ )

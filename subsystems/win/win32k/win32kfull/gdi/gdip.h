@@ -83,7 +83,6 @@ typedef struct _W32K_BITMAP
     W32K_SURFACE Surface;
     BITMAP Info;
     SIZE Dimension;
-    LONG SelectCount;
     HDC SelectedDc;
     HPALETTE Palette;
     W32K_BITMAP_DIB Dib;
@@ -130,6 +129,7 @@ typedef struct _W32K_DC_FONT
     PVOID Realized;
     PW32K_GDI_FONT RealizedFor;
     XFORM Xform;
+    LONG GraphicsMode;
     ULONG AaFlags;
     LONG BreakExtra;
     LONG BreakRem;
@@ -150,6 +150,10 @@ typedef struct _W32K_DC
     W32K_DC_ATTR KernelAttr;
     PW32K_SURFACE Surface;
     PW32K_SURFACE Redirection;
+    /* Only compared with the input desktop, never followed */
+    PVOID Desktop;
+    BOOLEAN OffScreen;
+    POINT ScreenOffset;
     ULONG ModeGeneration;
     PW32K_BITMAP Bitmap;
     PW32K_GDI_BRUSH Brush;
@@ -209,7 +213,7 @@ typedef struct _W32K_ICON_FRAME
     LONG Height;
 } W32K_ICON_FRAME, *PW32K_ICON_FRAME;
 
-BOOLEAN W32kGetDcSurfaceBounds(_In_ HDC Handle, _Out_ PRECT Bounds);
+BOOLEAN W32kGetDcSurfaceBounds(_In_ HDC Handle, _Out_ PRECT Bounds, _Out_ PPOINT ScreenOffset);
 BOOL W32kDrawBitmapOnSurface(_In_ HDC Handle, _In_ PW32K_BITMAP Bitmap, _In_ const RECT *Target, _In_ const RECT *Source);
 BOOL W32kDrawIconFrame(_In_ HDC Handle, _In_ INT X, _In_ INT Y, _In_ INT Width, _In_ INT Height, _In_ const W32K_ICON_FRAME *Frame, _In_opt_ PW32K_GDI_BRUSH Brush, _In_ UINT Flags);
 PVOID W32kReferenceStock(_In_ ULONG Index);
@@ -223,7 +227,7 @@ BOOLEAN W32kSetDcOwner(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Current);
 VOID W32kResetDc(_Inout_ PW32K_DC Dc);
 VOID W32kEnableDc(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Enable);
 VOID W32kSetDcLayout(_Inout_ PW32K_DC Dc, _In_ DWORD Layout);
-VOID W32kRedirectDc(_Inout_ PW32K_DC Dc, _In_opt_ PW32K_SURFACE Surface, _In_opt_ const W32K_RGN *Vis, _In_ const RECT *Device);
+VOID W32kRedirectDc(_Inout_ PW32K_DC Dc, _In_opt_ PW32K_SURFACE Surface, _In_opt_ const W32K_RGN *Vis, _In_ const RECT *Device, _In_ POINT ScreenOffset);
 BOOLEAN W32kIsDcRedirectedTo(_In_ PW32K_DC Dc, _In_ PW32K_SURFACE Surface);
 VOID W32kCompositionSurfaceDrawn(_In_ SURFOBJ *Surface, _In_ const RECTL *Drawn);
 INT W32kGetAppClipBox(_In_ HDC Handle, _Out_ PRECT Result, _Out_opt_ PRECT VisRect);

@@ -50,7 +50,7 @@ W32kDibValidFormat(
         return info->biBitCount == (info->biCompression == BI_RLE4 ? 4 : 8);
     }
 
-    if (!info->biPlanes) return FALSE;
+    if (!info->biPlanes && !(flags & W32K_DIB_ANY_PLANES)) return FALSE;
 
     if (!info->biBitCount) return FALSE;
     if (UINT_MAX / info->biBitCount < (UINT)info->biWidth) return FALSE;

@@ -28,7 +28,7 @@
 #include <stdlib.h>
 #include <assert.h>
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <pthread.h>
 #endif
 
@@ -44,7 +44,7 @@
 
 #include "wine/debug.h"
 #include "wine/rbtree.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/vulkan.h"
 /* TODO: GL_EXT_memory_object_fd interop with the Vulkan ICD for WoW64 buffer mapping */
 struct vulkan_funcs
@@ -66,7 +66,7 @@ static BOOL is_wow64(void)
 }
 
 static UINT64 call_gl_debug_message_callback;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static CRITICAL_SECTION_DEBUG wgl_lock_debug =
 {
     0, 0, &wgl_lock,
@@ -236,7 +236,7 @@ static struct wgl_handle wgl_handles[MAX_WGL_HANDLES];
 static struct wgl_handle *next_free;
 static unsigned int handle_count;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static ULONG_PTR zero_bits;
 #endif
 
@@ -1095,7 +1095,7 @@ static BOOL initialize_vk_device( TEB *teb, struct context *ctx )
             .enabledExtensionCount = ARRAYSIZE(instance_extensions),
         };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return FALSE;
 #else
         if (!(vk_funcs = __wine_get_vulkan_driver( WINE_VULKAN_DRIVER_VERSION ))) return FALSE;
@@ -1288,7 +1288,7 @@ static void make_context_current( TEB *teb, const struct opengl_funcs *funcs, HD
     else
     {
         const char *str = (const char *)funcs->p_glGetString( GL_EXTENSIONS );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         size_t len;
 #else
         size_t len = strlen( str );
@@ -1344,7 +1344,7 @@ static void make_context_current( TEB *teb, const struct opengl_funcs *funcs, HD
             FIXME( "GL version %d.%d is not supported on wow64, using 4.3\n", ctx->major_version, ctx->minor_version );
             ctx->major_version = 4;
             ctx->minor_version = 3;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if ((ctx->wow64_version = malloc( strlen( rest ) + sizeof("4.3") ))) sprintf( ctx->wow64_version, "4.3%s", rest );
 #else
             asprintf( &ctx->wow64_version, "4.3%s", rest );
@@ -1498,7 +1498,7 @@ static void flush_context( TEB *teb, void (*flush)(void) )
 
         WARN( "Front buffer rendering emulation, copying front buffer back\n" );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         GetClientRect( draw->client->hwnd, &rect );
 #else
         NtUserGetClientRect( draw->client->hwnd, &rect, NtUserGetDpiForWindow( draw->client->hwnd ) );
@@ -1750,7 +1750,7 @@ static void gl_debug_message_callback( GLenum source, GLenum type, GLuint id, GL
                                        GLsizei length, const GLchar *message, const void *user )
 {
     struct gl_debug_message_callback_params *params;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     void *ret_ptr;
     ULONG ret_len;
 #endif
@@ -1777,7 +1777,7 @@ static void gl_debug_message_callback( GLenum source, GLenum type, GLuint id, GL
     params->length = length;
     memcpy( params->message, message, len );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ((NTSTATUS (WINAPI *)( void *, ULONG ))(UINT_PTR)params->dispatch.callback)( params, size );
 #else
     KeUserDispatchCallback( &params->dispatch, size, &ret_ptr, &ret_len );
@@ -1869,7 +1869,7 @@ void pop_default_fbo( TEB *teb )
     if (!ctx->read_fbo && read->read_fbo) funcs->p_glBindFramebuffer( GL_READ_FRAMEBUFFER, read->read_fbo );
     if (!ctx->has_viewport && draw->draw_fbo && draw->client)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         GetClientRect( draw->client->hwnd, &rect );
 #else
         NtUserGetClientRect( draw->client->hwnd, &rect, NtUserGetDpiForWindow( draw->client->hwnd ) );
@@ -1892,7 +1892,7 @@ void resolve_default_fbo( TEB *teb, BOOL read )
         GLenum mask = GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT;
         RECT rect;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         GetClientRect( drawable->client->hwnd, &rect );
 #else
         NtUserGetClientRect( drawable->client->hwnd, &rect, NtUserGetDpiForWindow( drawable->client->hwnd ) );
@@ -2162,7 +2162,7 @@ NTSTATUS process_attach( void *args )
 {
     struct process_attach_params *params = args;
     call_gl_debug_message_callback = params->call_gl_debug_message_callback;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (is_win64 && is_wow64())
     {
         SYSTEM_BASIC_INFORMATION info;
@@ -2204,7 +2204,7 @@ NTSTATUS process_detach( void *args )
 NTSTATUS get_pixel_formats( void *args )
 {
     struct get_pixel_formats_params *params = args;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return liberntgl_get_pixel_formats( params->hdc, params->formats, params->max_formats,
                                         &params->num_formats, &params->num_onscreen_formats );
 #else
@@ -2216,7 +2216,7 @@ NTSTATUS get_pixel_formats( void *args )
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 struct wgl_context *liberntgl_lookup_context( HGLRC handle )
 {
@@ -2244,7 +2244,7 @@ HGLRC liberntgl_context_handle( const struct wgl_context *context )
 
 #endif
 
-#if defined(_WIN64) && !defined(__REACTOS__)
+#if defined(_WIN64) && !defined(__LIBERNT__)
 
 struct wow64_string_entry
 {

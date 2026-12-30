@@ -21,6 +21,7 @@
  */
 
 #include "userp.h"
+#include "placement.h"
 
 /* Wine's NtUserInputContextClientPtr and NtUserInputContextThreadId, which imm32 passes */
 #define W32K_INPUT_CONTEXT_CLIENT_PTR 0
@@ -660,6 +661,28 @@ W32kDefaultImeWindow(
     return (Queue != NULL) ? Queue->ImeWindow : NULL;
 }
 
+/* The default IME window belongs to the top-level window with the focus and stays above it */
+static
+VOID
+W32kOwnImeWindow(
+    _Inout_ PW32K_WINDOW ImeWindow,
+    _In_ PW32K_WINDOW Owner)
+{
+    PW32K_WINDOW Current;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (ImeWindow->Thread != W32kGetCurrentThread() || Owner->Parent == NULL || Owner->Parent != ImeWindow->Parent)
+        return;
+    for (Current = Owner; Current != NULL; Current = Current->Owner)
+    {
+        if (Current == ImeWindow)
+            return;
+    }
+    ImeWindow->Owner = Owner;
+    W32kBringImeWindows(Owner);
+}
+
 /* Tell imm32 in the default IME window of the window's thread that the window gains or loses the focus */
 VOID
 W32kSendImeInternal(
@@ -674,6 +697,8 @@ W32kSendImeInternal(
     ImeWindow = W32kValidateWindow(W32kDefaultImeWindow(Window->Thread));
     if (ImeWindow == NULL || ImeWindow == Window)
         return;
+    if (Code == W32K_IME_INTERNAL_ACTIVATE)
+        W32kOwnImeWindow(ImeWindow, W32kRootWindow(Window));
     W32kThreadLock(ImeWindow, &Lock);
     W32kSendMessage(ImeWindow, W32K_WM_IME_INTERNAL, Code, (LPARAM)HandleToULong(W32kWindowHandle(Window)), FALSE);
     W32kThreadUnlock(&Lock);

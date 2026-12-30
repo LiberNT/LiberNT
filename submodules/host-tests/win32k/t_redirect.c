@@ -16,6 +16,7 @@
 typedef struct _FAKE_SECTION
 {
     LONG References;
+    BOOLEAN Inserted;
     SIZE_T Size;
 } FAKE_SECTION, *PFAKE_SECTION;
 
@@ -36,6 +37,9 @@ typedef struct _FAKE_SURFACE
 static W32K_COMPOSE_SESSION ComposeState;
 static FAKE_SECTION Sections[MAX_FAKES];
 static ULONG SectionCount;
+static ULONG OpenHandles;
+static int SectionTypeObject;
+POBJECT_TYPE MmSectionObjectType = (POBJECT_TYPE)&SectionTypeObject;
 static FAKE_VIEW Views[MAX_FAKES];
 static ULONG ViewCount;
 static FAKE_SURFACE Surfaces[MAX_FAKES];
@@ -55,6 +59,7 @@ static PW32K_SURFACE ReleasedSurface;
 static BOOLEAN ReleasedWhileLive;
 static ULONG DxFrees;
 static ULONG AttributeFrees;
+static BOOLEAN ChildEntriesFull;
 
 static int AppProcessObject, DwmProcessObject;
 static PEPROCESS CurrentProcess;
@@ -125,31 +130,76 @@ VOID W32kFreeDxSurface(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirectio
     DxFrees++;
 }
 
+BOOLEAN W32kMayAddChildFrame(PW32K_COMPOSE_SESSION State, PW32K_WINDOW TopLevel)
+{
+    HOST_CHECK(State == &ComposeState && TopLevel == &Top);
+    return !ChildEntriesFull;
+}
+
 VOID W32kFreeDwmAttributes(PW32K_REDIRECTION Redirection)
 {
     HOST_CHECK(W32kIsUserLockedExclusive());
     HOST_CHECK_MSG(ComposeState.Surfaces[Redirection->SurfaceId] == Redirection,
                    "the window attributes of an entry are released after it left its slot");
-    HOST_CHECK_MSG(DxFrees == AttributeFrees + 1, "the window attributes are released before the client surfaces");
+    HOST_CHECK_MSG(Redirection->Child || Redirection->Dx.GlobalShare != 0 || DxFrees == AttributeFrees + 1, "the window attributes are released before the client surfaces");
     AttributeFrees++;
+}
+
+static VOID AddSection(PLARGE_INTEGER MaximumSize, ULONG SectionPageProtection, ULONG AllocationAttributes, BOOLEAN Inserted)
+{
+    PFAKE_SECTION Section;
+
+    HOST_CHECK(SectionPageProtection == PAGE_READWRITE);
+    HOST_CHECK(AllocationAttributes == SEC_COMMIT);
+    HOST_CHECK(SectionCount < MAX_FAKES);
+    Section = &Sections[SectionCount++];
+    Section->References = 1;
+    Section->Inserted = Inserted;
+    Section->Size = (SIZE_T)MaximumSize->QuadPart;
 }
 
 NTSTATUS NTAPI MmCreateSection(PVOID *SectionObject, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
                                PLARGE_INTEGER MaximumSize, ULONG SectionPageProtection, ULONG AllocationAttributes,
                                HANDLE FileHandle, PFILE_OBJECT File)
 {
-    PFAKE_SECTION Section;
-
     (VOID)DesiredAccess;
     HOST_CHECK(ObjectAttributes == NULL);
-    HOST_CHECK(SectionPageProtection == PAGE_READWRITE);
-    HOST_CHECK(AllocationAttributes == SEC_COMMIT);
     HOST_CHECK_MSG(FileHandle == NULL && File == NULL, "a redirection bitmap is backed by the paging file");
-    HOST_CHECK(SectionCount < MAX_FAKES);
-    Section = &Sections[SectionCount++];
-    Section->References = 1;
-    Section->Size = (SIZE_T)MaximumSize->QuadPart;
-    *SectionObject = Section;
+    AddSection(MaximumSize, SectionPageProtection, AllocationAttributes, FALSE);
+    *SectionObject = &Sections[SectionCount - 1];
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwCreateSection(PHANDLE SectionHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
+                               PLARGE_INTEGER MaximumSize, ULONG SectionPageProtection, ULONG AllocationAttributes,
+                               HANDLE FileHandle)
+{
+    (VOID)DesiredAccess;
+    HOST_CHECK_MSG(ObjectAttributes != NULL && (ObjectAttributes->Attributes & OBJ_KERNEL_HANDLE), "the drawing process gets a handle to the section");
+    HOST_CHECK_MSG(FileHandle == NULL, "a redirection bitmap is backed by the paging file");
+    AddSection(MaximumSize, SectionPageProtection, AllocationAttributes, TRUE);
+    *SectionHandle = (HANDLE)&Sections[SectionCount - 1];
+    OpenHandles++;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK DesiredAccess, POBJECT_TYPE ObjectType,
+                                         KPROCESSOR_MODE AccessMode, PVOID *Object,
+                                         POBJECT_HANDLE_INFORMATION HandleInformation)
+{
+    (VOID)DesiredAccess;
+    HOST_CHECK(ObjectType == MmSectionObjectType);
+    HOST_CHECK(AccessMode == KernelMode && HandleInformation == NULL);
+    ((PFAKE_SECTION)Handle)->References++;
+    *Object = (PVOID)Handle;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwClose(HANDLE Handle)
+{
+    HOST_CHECK_MSG(OpenHandles == 1, "a section handle is closed that is not open");
+    OpenHandles--;
+    ObfDereferenceObject((PVOID)Handle);
     return STATUS_SUCCESS;
 }
 
@@ -358,6 +408,8 @@ static VOID TestLifetime(VOID)
     HOST_CHECK_MSG(Redirection->Stride == 400, "stride %lu", (unsigned long)Redirection->Stride);
     HOST_CHECK(Surface->SurfObj.sizlBitmap.cx == 100 && Surface->SurfObj.sizlBitmap.cy == 50);
     HOST_CHECK(Sections[0].Size == 100 * 50 * 4);
+    HOST_CHECK_MSG(Sections[0].Inserted, "the compositor cannot open the section of a redirection bitmap: it is not in the object manager");
+    HOST_CHECK_MSG(Sections[0].References == 1 && OpenHandles == 0, "a new section keeps the handle it was created with");
     HOST_CHECK(Redirection->SurfaceId == 0 && ComposeState.Surfaces[0] == Redirection);
     HOST_CHECK_MSG(Redirection->Generation == 1, "a first backing has generation %lu", (unsigned long)Redirection->Generation);
     HOST_CHECK(ComposeState.Redirections.Flink == &Redirection->Link);
@@ -492,6 +544,66 @@ static VOID TestShownDelete(VOID)
     Top.Flags &= ~W32K_WINDOW_KERNEL_DESTROYED;
 }
 
+static VOID TestParentChange(VOID)
+{
+    PW32K_REDIRECTION Redirection;
+    ULONG SurfaceId;
+
+    ResetCalls();
+    SetWindowRect(&Top, 10, 20, 110, 70);
+    SetWindowRect(&Child, 20, 30, 60, 50);
+    Child.Parent = &DesktopWindow;
+    Redirection = W32kCreateOrGetRedirectionBitmap(&Child);
+    HOST_CHECK(Redirection != NULL && !Redirection->Child && Redirection->Surface != NULL);
+    if (Redirection == NULL)
+        return;
+    SurfaceId = Redirection->SurfaceId;
+    Redirection->Dx.GlobalShare = 0x40;
+    Redirection->Shown = TRUE;
+    Redirection->ShownRect = Child.WindowRect;
+
+    Child.Parent = &Top;
+    ResetCalls();
+    W32kUpdateRedirectionParent(&ComposeState, Redirection);
+    HOST_CHECK_MSG(Child.Redirection == Redirection && Redirection->SurfaceId == SurfaceId && DxFrees == 0,
+                   "a window that becomes a child loses its frame");
+    HOST_CHECK_MSG(Redirection->Child && Redirection->Surface == NULL && Redirection->Generation == 0,
+                   "a window that becomes a child keeps its bitmap");
+    HOST_CHECK(RectDamageCalls == 1 && RectEquals(&DamageRect, 20, 30, 60, 50) && !Redirection->Shown);
+    HOST_CHECK(W32kGetChildFrameEntry(&Child, &Top) == Redirection);
+    ResetCalls();
+    W32kUpdateRedirectionParent(&ComposeState, Redirection);
+    HOST_CHECK(DamageCalls == 0 && Child.Redirection == Redirection);
+
+    Child.Parent = &DesktopWindow;
+    HOST_CHECK_MSG(W32kCreateOrGetRedirectionBitmap(&Child) == Redirection && !Redirection->Child &&
+                   Redirection->Surface != NULL && DxFrees == 0,
+                   "a child that becomes a top-level window loses its frame");
+
+    Child.Parent = &Top;
+    ChildEntriesFull = TRUE;
+    W32kUpdateRedirectionParent(&ComposeState, Redirection);
+    HOST_CHECK_MSG(Child.Redirection == NULL && DxFrees == 1, "a frame stays without a free surface for a child");
+    HOST_CHECK(W32kGetChildFrameEntry(&Child, &Top) == NULL);
+    ChildEntriesFull = FALSE;
+
+    Child.Parent = &DesktopWindow;
+    Redirection = W32kCreateOrGetRedirectionBitmap(&Child);
+    HOST_CHECK(Redirection != NULL);
+    Child.Parent = &Top;
+    if (Redirection != NULL)
+        W32kUpdateRedirectionParent(&ComposeState, Redirection);
+    HOST_CHECK_MSG(Child.Redirection == NULL, "a child without a frame keeps an entry");
+
+    Redirection = W32kGetChildFrameEntry(&Child, &Top);
+    HOST_CHECK(Redirection != NULL && Redirection->Child && Redirection->Window == &Child);
+    ComposeState.Compositor = NULL;
+    if (Redirection != NULL)
+        W32kUpdateRedirectionParent(&ComposeState, Redirection);
+    HOST_CHECK(Child.Redirection == NULL && IsListEmpty(&ComposeState.Redirections));
+    ComposeState.Compositor = (PEPROCESS)&DwmProcessObject;
+}
+
 static VOID TestPrimaryDraw(VOID)
 {
     RECTL Drawn;
@@ -566,6 +678,7 @@ int main(void)
     TestTopLevel();
     TestLifetime();
     TestShownDelete();
+    TestParentChange();
     TestPrimaryDraw();
     LockDepth = 0;
     return HOST_CHECK_DONE();

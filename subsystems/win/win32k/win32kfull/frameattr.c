@@ -98,10 +98,15 @@ W32kFillFrameLayerFlags(
     {
         Out->LayerFlags |= DWM_WINDOW_PREMULTIPLIED_ALPHA;
     }
-    if (!(Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)) && (Window->ExStyle & WS_EX_WINDOWEDGE))
+    if (!(Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)) &&
+        ((Window->ExStyle & WS_EX_WINDOWEDGE) || Window->Fnid == (W32K_FNID_BUILTIN | W32kProcMenu)))
+    {
         Out->LayerFlags |= DWM_WINDOW_NC_SHADOW;
+    }
     if (W32kGetForegroundWindow() == Window)
         Out->LayerFlags |= DWM_WINDOW_ACTIVE;
+    if (Window->DisplayAffinity == WDA_EXCLUDEFROMCAPTURE)
+        Out->LayerFlags |= DWM_WINDOW_CAPTURE_EXCLUDED;
     if (W32kFrameProperty(Window, DWM_PROP_IMMERSIVE_DARK_MODE) != 0)
         Out->LayerFlags |= DWM_WINDOW_DARK;
 }
@@ -115,8 +120,7 @@ W32kFrameCornerRadius(
 {
     ULONG_PTR Radius = W32kFrameProperty(Window, DWM_PROP_CORNER_RADIUS);
     BOOLEAN Captioned = (Window->Style & WS_CAPTION) == WS_CAPTION;
-    /* FIXME: without the theme state only a captioned window uxtheme left unthemed counts as classic */
-    BOOLEAN Classic = Captioned && !ThemedFrame;
+    BOOLEAN Classic = !W32kIsThemeActive() || (Captioned && !ThemedFrame);
     ULONG Dpi;
 
     if (Radius != 0 && Radius <= DWM_CORNER_RADIUS_MAX)
@@ -164,6 +168,7 @@ W32kFillFrameChrome(
                     W32kFrameProperty(Window, DWM_PROP_NC_RENDERING_POLICY) != DWM_NC_RENDERING_DISABLED;
     BOOLEAN HasCaption = Drawn && (Style & WS_CAPTION) == WS_CAPTION;
     BOOLEAN HasFrame = Drawn && (HasCaption || (ExStyle & WS_EX_WINDOWEDGE) || (Style & WS_BORDER));
+    BOOLEAN ClassicFrame = !W32kIsThemeActive() && !(Style & WS_CHILD) && (HasCaption || (HasFrame && NoRedirection));
     ULONG Chrome = 0;
     RECT Inside;
 
@@ -182,7 +187,8 @@ W32kFillFrameChrome(
         Chrome |= DWM_CHROME_NO_REDIRECTION;
     if (ThemedFrame)
         Chrome |= DWM_CHROME_THEMED;
-    /* TODO: DWM_CHROME_CLASSIC for a frame the compositor draws while no theme is active; the theme state comes with the user API hook */
+    if (ClassicFrame)
+        Chrome |= DWM_CHROME_CLASSIC;
     if (Style & WS_MAXIMIZE)
         Chrome |= DWM_CHROME_MAXIMIZED;
     if (Style & WS_SYSMENU)
@@ -194,14 +200,14 @@ W32kFillFrameChrome(
     if (Out->CaptionHeight > 0)
     {
         Chrome |= DWM_CHROME_HAS_CAPTION;
-        if ((ThemedFrame || NoRedirection) && !(Style & WS_CHILD) &&
+        if ((ThemedFrame || NoRedirection || ClassicFrame) && !(Style & WS_CHILD) &&
             (NoRedirection || Out->ClientY >= W32kCaptionBarHeight(Window)))
         {
             Chrome |= DWM_CHROME_DWM_CAPTION;
         }
     }
     if (HasFrame && !(Style & WS_MAXIMIZE) && Out->BorderColor != DWM_COLOR_NONE &&
-        (ThemedFrame || NoRedirection || Out->CornerRadius != 0 || Out->BorderColor != DWM_COLOR_DEFAULT))
+        (ThemedFrame || NoRedirection || ClassicFrame || Out->CornerRadius != 0 || Out->BorderColor != DWM_COLOR_DEFAULT))
     {
         Chrome |= DWM_CHROME_HAS_BORDER;
     }
@@ -247,13 +253,14 @@ W32kFillFrameResizeBorders(
     ResizeOnly = W32kFrameProperty(Window, DWM_PROP_RESIZE_ONLY_FRAME) != 0;
     EdgeX = ResizeOnly ? 0 : W32kGetSystemMetric(SM_CXBORDER);
     EdgeY = ResizeOnly ? 0 : W32kGetSystemMetric(SM_CYBORDER);
+    W32kNcInsideRect(Window, &Inside);
     if (!ResizeOnly &&
-        (Out->ClientY != 0 || (W32kFrameProperty(Window, DWM_PROP_CAPTION_STATE) & DWM_CAPTION_STATE_VALID)))
+        (Out->ClientY > ((Style & WS_CAPTION) == WS_CAPTION ? Inside.top : 0) ||
+         (W32kFrameProperty(Window, DWM_PROP_CAPTION_STATE) & DWM_CAPTION_STATE_VALID)))
     {
         Out->ChromeFlags |= DWM_CHROME_KEEP_RESIZE_BORDERS;
     }
 
-    W32kNcInsideRect(Window, &Inside);
     Out->ResizeBorderLeft = max(0L, min(Inside.left, Out->ClientX) - EdgeX);
     Out->ResizeBorderRight = max(0L, min(Inside.left, Out->cx - Out->ClientX - Out->ClientWidth) - EdgeX);
     Out->ResizeBorderBottom = max(0L, min(Inside.top, Out->cy - Out->ClientY - Out->ClientHeight) - EdgeY);
@@ -276,7 +283,7 @@ W32kEffectiveBackdropType(
     if (W32kFrameProperty(Window, DWM_PROP_MICA_EFFECT) != 0)
         return DWM_BACKDROP_MAIN;
     Theme = W32kFrameProperty(Window, DWM_PROP_UXTHEME_BACKDROP_TYPE);
-    if (Theme >= DWM_BACKDROP_MAIN && Theme <= DWM_BACKDROP_TABBED)
+    if (W32kIsThemeActive() && Theme >= DWM_BACKDROP_MAIN && Theme <= DWM_BACKDROP_TABBED)
         return (ULONG)Theme;
     return 0;
 }
@@ -381,22 +388,118 @@ W32kFillCaptionButtons(
 
 static
 VOID
+W32kSetClassicButton(
+    _Inout_ PDWM_WIN Out,
+    _In_ ULONG Button,
+    _In_ LONG Right,
+    _In_ LONG Top,
+    _In_ LONG Size,
+    _In_ BOOLEAN Disabled)
+{
+    PRECTL Rect = &Out->CaptionButtons[Button];
+
+    ASSERT(Button < DWM_CAPTION_BUTTONS);
+    ASSERT(Size > 0);
+
+    Rect->left = Right - Size;
+    Rect->right = Right;
+    Rect->top = Top;
+    Rect->bottom = Top + Size;
+    Out->CaptionState |= DWM_CAPTION_STATE_RIGHT(Button);
+    if (Disabled)
+        Out->CaptionState |= DWM_CAPTION_STATE_DISABLED(Button);
+}
+
+/* The system menu is only looked at: creating it would call user32 on the compositor's thread */
+static
+BOOLEAN
+W32kIsCloseDisabled(
+    _In_ PW32K_WINDOW Window)
+{
+    UINT State;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Class != NULL && (Window->Class->Style & CS_NOCLOSE))
+        return TRUE;
+    if (Window->SystemMenu == NULL)
+        return FALSE;
+    State = W32kGetMenuState(Window->SystemMenu, SC_CLOSE, MF_BYCOMMAND);
+    return State == MAXULONG || (State & (MF_GRAYED | MF_DISABLED));
+}
+
+static
+VOID
+W32kFillClassicCaptionButtons(
+    _In_ PW32K_WINDOW Window,
+    _Inout_ PDWM_WIN Out)
+{
+    BOOLEAN ToolWindow = (Window->ExStyle & WS_EX_TOOLWINDOW) != 0;
+    RECT Inside;
+    LONG Top, Height, Margin, Size, Right;
+
+    ASSERT(!W32kIsThemeActive());
+
+    if (!(Window->Style & WS_SYSMENU) || Out->CaptionHeight <= 0)
+        return;
+
+    W32kNcInsideRect(Window, &Inside);
+    Top = max(0L, Inside.top);
+    Height = min(Out->CaptionHeight, Top + max(1L, W32kCaptionBarHeight(Window) - max(1L, W32kGetSystemMetric(SM_CYBORDER)))) - Top;
+    Height = max(1L, Height);
+    Margin = max(1L, (Height + 4) / 9);
+    Size = max(4L, Height - 2 * Margin);
+    Right = min((LONG)Out->cx, Inside.right) - Margin;
+    if (Right - Size < Inside.left)
+        return;
+
+    Out->CaptionState = DWM_CAPTION_STATE_VALID;
+    if (ToolWindow)
+        Out->CaptionState |= DWM_CAPTION_STATE_TOOLWINDOW;
+    if (Window->Style & WS_MAXIMIZE)
+        Out->CaptionState |= DWM_CAPTION_STATE_RESTORE;
+    W32kSetClassicButton(Out, DWM_CAPTION_BUTTON_CLOSE, Right, Top + Margin, Size, W32kIsCloseDisabled(Window));
+    if (ToolWindow || !(Window->Style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX)))
+        return;
+    Right -= Size + Margin;
+    W32kSetClassicButton(Out, DWM_CAPTION_BUTTON_MAXIMIZE, Right, Top + Margin, Size, !(Window->Style & WS_MAXIMIZEBOX));
+    Right -= Size;
+    W32kSetClassicButton(Out, DWM_CAPTION_BUTTON_MINIMIZE, Right, Top + Margin, Size, !(Window->Style & WS_MINIMIZEBOX));
+}
+
+static
+VOID
 W32kFillFrameExtension(
     _In_ PW32K_WINDOW Window,
     _Inout_ PDWM_WIN Out)
 {
+    if (!W32kIsThemeActive())
+    {
+        if (!(Out->ChromeFlags & DWM_CHROME_CLASSIC))
+            return;
+        if ((Out->ChromeFlags & DWM_CHROME_NO_REDIRECTION) || Out->ClientY > Out->FrameBorderY ||
+            W32kFrameExtent(Window, DWM_PROP_BACKDROP_NC_EXTEND) == 0 ||
+            W32kFrameProperty(Window, DWM_PROP_FRAME_ALPHA) == 0)
+        {
+            if (Out->ChromeFlags & DWM_CHROME_HAS_CAPTION)
+                W32kFillClassicCaptionButtons(Window, Out);
+            return;
+        }
+    }
+
     if (W32kFrameProperty(Window, DWM_PROP_FRAME_ALPHA) != 0 &&
         (Window->ExStyle & (WS_EX_WINDOWEDGE | WS_EX_NOREDIRECTIONBITMAP)))
     {
         Out->LayerFlags |= DWM_WINDOW_FRAME_ALPHA;
         if (Out->ChromeFlags & DWM_CHROME_THEMED)
             Out->ChromeFlags |= DWM_CHROME_DWM_FRAME;
+        if (W32kFrameProperty(Window, DWM_PROP_OPAQUE_FRAME_PAINT) != 0)
+            Out->ChromeFlags |= DWM_CHROME_OPAQUE_PAINT;
         Out->BackdropNcExtend = W32kFrameExtent(Window, DWM_PROP_BACKDROP_NC_EXTEND);
         Out->BackdropNcExtendLeft = W32kFrameExtent(Window, DWM_PROP_BACKDROP_NC_EXTEND_LEFT);
         Out->BackdropNcExtendRight = W32kFrameExtent(Window, DWM_PROP_BACKDROP_NC_EXTEND_RIGHT);
         Out->BackdropNcExtendBottom = W32kFrameExtent(Window, DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM);
     }
-    /* TODO: the caption buttons of a frame the compositor draws while no theme is active */
     if ((Out->LayerFlags & DWM_WINDOW_FRAME_ALPHA) ||
         (Out->ChromeFlags & (DWM_CHROME_NO_REDIRECTION | DWM_CHROME_DWM_CAPTION)))
     {
@@ -422,7 +525,7 @@ W32kFillFrameAttributes(
     Out->BorderColor = W32kFrameColor(Window, DWM_PROP_BORDER_COLOR);
     Out->TextColor = W32kFrameColor(Window, DWM_PROP_TEXT_COLOR);
     W32kFillFrameLayerFlags(Window, Out);
-    ThemedFrame = W32kFrameProperty(Window, DWM_PROP_THEMED_FRAME) != 0;
+    ThemedFrame = W32kIsThemeActive() && W32kFrameProperty(Window, DWM_PROP_THEMED_FRAME) != 0;
     Out->CornerRadius = W32kFrameCornerRadius(Window, Out, ThemedFrame);
     W32kFillFrameChrome(Window, Out, ThemedFrame);
     W32kFillFrameResizeBorders(Window, Out);

@@ -44,6 +44,7 @@ struct gdi_font
     struct list            entry;
     struct list            unused_entry;
     DWORD                  refcount;
+    BOOL                   stale;    /* the loaded fonts changed after this one was realized */
     DWORD                  gm_size;
     struct glyph_metrics **gm;
     OUTLINETEXTMETRICW     otm;

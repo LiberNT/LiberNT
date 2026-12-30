@@ -350,7 +350,7 @@ IopResDbReserveBoot(_In_ PDEVICE_NODE DeviceNode, _In_opt_ PCM_RESOURCE_LIST Boo
 static
 BOOLEAN
 IopResDbCheck(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_NODE CandidateOwner, _In_opt_ PVOID Claimant,
-              _In_ BOOLEAN BootSetting, _Out_opt_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Conflicting)
+              _In_ BOOLEAN BootSetting, _In_ BOOLEAN AllowBootConflict, _Out_opt_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Conflicting)
 {
     PI_RES_CLASS cls;
     PLIST_ENTRY le;
@@ -388,9 +388,14 @@ IopResDbCheck(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_N
             continue;
         if (Claimant != NULL && entry->Claimant == Claimant)
             continue;
-        /* A firmware setting is not refused for what the HAL reports or another device's firmware setting holds */
-        if (BootSetting && (entry->Claimant == &IopResDbHalReport || entry->Claimant == &IopResDbBootClaim))
+        /* A firmware setting is not refused for what the HAL reports; a shared bus window may contain another boot setting */
+        if (BootSetting &&
+            (entry->Claimant == &IopResDbHalReport ||
+             (entry->Claimant == &IopResDbBootClaim &&
+              (AllowBootConflict || Candidate->ShareDisposition == CmResourceShareShared))))
+        {
             continue;
+        }
         if (IopResDbConflict(Candidate, CandidateOwner, &entry->Desc, entry->Owner))
         {
             if (BootSetting && (Candidate->Type == CmResourceTypeMemory || Candidate->Type == CmResourceTypeMemoryLarge))
@@ -434,14 +439,14 @@ IopResDbCheck(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_N
 BOOLEAN
 IopResDbCheckDescriptor(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_NODE CandidateOwner, _In_opt_ PVOID Claimant, _Out_opt_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Conflicting)
 {
-    return IopResDbCheck(Candidate, CandidateOwner, Claimant, FALSE, Conflicting);
+    return IopResDbCheck(Candidate, CandidateOwner, Claimant, FALSE, FALSE, Conflicting);
 }
 
 /* Windows 11 gives a device the boot configuration its firmware describes even where the HAL reports the same range */
 BOOLEAN
-IopResDbCheckBootDescriptor(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_NODE CandidateOwner, _In_opt_ PVOID Claimant)
+IopResDbCheckBootDescriptor(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_NODE CandidateOwner, _In_opt_ PVOID Claimant, _In_ BOOLEAN AllowBootConflict)
 {
-    return IopResDbCheck(Candidate, CandidateOwner, Claimant, TRUE, NULL);
+    return IopResDbCheck(Candidate, CandidateOwner, Claimant, TRUE, AllowBootConflict, NULL);
 }
 
 static

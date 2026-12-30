@@ -52,6 +52,7 @@ struct ime
 
     HKL hkl;
     HMODULE module;
+    BOOL builtin;
     struct list entry;
 
     IMEINFO info;
@@ -76,11 +77,21 @@ struct ime
     DWORD (WINAPI *pImeGetImeMenuItems)(HIMC, DWORD, DWORD, void/*IMEMENUITEMINFOW*/*, void/*IMEMENUITEMINFOW*/*, DWORD);
 };
 
+struct ime_properties
+{
+    struct list entry;
+    HKL hkl;
+    IMEINFO info;
+};
+
 static HRESULT (WINAPI *pCoRevokeInitializeSpy)(ULARGE_INTEGER cookie);
 static void (WINAPI *pCoUninitialize)(void);
 
 struct imc
 {
+    CLIENTIMC client; /* what ImmLockClientImc returns, so it comes first */
+    BOOL initialized;
+
         HIMC            handle;
         DWORD           dwLock;
         INPUTCONTEXT    IMC;
@@ -89,6 +100,7 @@ struct imc
     UINT vkey;
 
     HWND ui_hwnd; /* IME UI window, on the default input context */
+    HWND status_hwnd; /* focus window the status window is open for, on the default input context */
 };
 
 #define WINE_IMC_VALID_MAGIC 0x56434D49
@@ -105,6 +117,7 @@ struct coinit_spy
         IMM_APT_CAN_FREE = 0x4,
         IMM_APT_BROKEN = 0x8
     } apt_flags;
+    ULONG skip_count;
 };
 
 static CRITICAL_SECTION ime_cs;
@@ -398,6 +411,7 @@ static void imm_coinit_thread(void)
         spy->ref = 1;
         spy->cookie.QuadPart = 0;
         spy->apt_flags = 0;
+        spy->skip_count = 0;
         NtUserGetThreadInfo()->client_imm = (UINT_PTR)spy;
 
     }
@@ -464,6 +478,72 @@ BOOL WINAPI ImmFreeLayout( HKL hkl )
     return TRUE;
 }
 
+static struct list ime_properties_list = LIST_INIT( ime_properties_list ); /* guarded by ime_cs */
+
+static struct ime_properties *find_ime_properties( HKL hkl )
+{
+    struct ime_properties *properties;
+
+    LIST_FOR_EACH_ENTRY( properties, &ime_properties_list, struct ime_properties, entry )
+        if (properties->hkl == hkl) return properties;
+    return NULL;
+}
+
+static void save_ime_properties( const struct ime *ime )
+{
+    struct ime_properties *properties;
+
+    if (!(properties = find_ime_properties( ime->hkl )))
+    {
+        if (!(properties = malloc( sizeof(*properties) ))) return;
+        properties->hkl = ime->hkl;
+        list_add_tail( &ime_properties_list, &properties->entry );
+    }
+    properties->info = ime->info;
+}
+
+static void forget_ime_properties( HKL hkl )
+{
+    struct ime_properties *properties;
+
+    EnterCriticalSection( &ime_cs );
+    if ((properties = find_ime_properties( hkl )))
+    {
+        list_remove( &properties->entry );
+        free( properties );
+    }
+    LeaveCriticalSection( &ime_cs );
+}
+
+static void set_builtin_ime_caps( IMEINFO *info, LANGID langid )
+{
+    static const struct
+    {
+        LANGID langid;
+        DWORD property, conversion, sentence, ui, scs, select;
+    } caps[] =
+    {
+        { 0x0404, 0x000d000a, 0x9, 0x01, 0x2, 0x7, 0x0 },
+        { 0x0411, 0x001d000a, 0xb, 0x11, 0x2, 0x7, 0x3 },
+        { 0x0412, 0x001d000a, 0x9, 0x00, 0x2, 0x5, 0x1 },
+        { 0x0804, 0x000d000a, 0x9, 0x01, 0x2, 0x7, 0x0 },
+    };
+    UINT i;
+
+    info->fdwProperty = IME_PROP_UNICODE | IME_PROP_AT_CARET;
+    info->fdwConversionCaps = info->fdwSentenceCaps = info->fdwUICaps = info->fdwSCSCaps = info->fdwSelectCaps = 0;
+    for (i = 0; i < ARRAY_SIZE(caps); i++)
+    {
+        if (caps[i].langid != langid) continue;
+        info->fdwProperty = caps[i].property;
+        info->fdwConversionCaps = caps[i].conversion;
+        info->fdwSentenceCaps = caps[i].sentence;
+        info->fdwUICaps = caps[i].ui;
+        info->fdwSCSCaps = caps[i].scs;
+        info->fdwSelectCaps = caps[i].select;
+    }
+}
+
 BOOL WINAPI ImmLoadIME( HKL hkl )
 {
     WCHAR buffer[MAX_PATH] = {0};
@@ -483,7 +563,7 @@ BOOL WINAPI ImmLoadIME( HKL hkl )
     else if (!(ime->module = LoadLibraryW( buffer ))) use_default_ime = TRUE;
     else use_default_ime = FALSE;
 
-    if (use_default_ime)
+    if ((ime->builtin = use_default_ime))
     {
         if (*buffer) WARN( "Failed to load %s, falling back to default.\n", debugstr_w(buffer) );
         ime->module = LoadLibraryW( L"imm32" );
@@ -534,12 +614,14 @@ BOOL WINAPI ImmLoadIME( HKL hkl )
 
     ime->hkl = hkl;
     if (!ime->pImeInquire( &ime->info, buffer, 0 )) goto failed;
+    if (ime->builtin) set_builtin_ime_caps( &ime->info, LOWORD(hkl) );
 
     if (ime_is_unicode( ime )) lstrcpynW( ime->ui_class, buffer, ARRAY_SIZE(ime->ui_class) );
     else MultiByteToWideChar( CP_ACP, 0, (char *)buffer, -1, ime->ui_class, ARRAY_SIZE(ime->ui_class) );
     list_init( &ime->input_contexts );
 
     list_add_tail( &ime_list, &ime->entry );
+    save_ime_properties( ime );
     LeaveCriticalSection( &ime_cs );
 
     TRACE( "Created IME %p for HKL %p\n", ime, hkl );
@@ -586,6 +668,20 @@ static void ime_release( struct ime *ime )
         ImmFreeLayout( ime->hkl );
 
     LeaveCriticalSection( &ime_cs );
+}
+
+BOOL GetImeInfo( HKL hkl, IMEINFOEX *info )
+{
+    struct ime *ime;
+
+    if (!(ime = ime_acquire( hkl ))) return FALSE;
+    memset( info, 0, sizeof(*info) );
+    info->hkl = hkl;
+    info->ImeInfo = ime->info;
+    info->dwImeWinVersion = IMEVER_0400;
+    lstrcpynW( info->wszUIClass, ime->ui_class, ARRAY_SIZE(info->wszUIClass) );
+    ime_release( ime );
+    return TRUE;
 }
 
 static void ime_save_input_context( struct ime *ime, HIMC himc, INPUTCONTEXT *ctx )
@@ -650,11 +746,18 @@ static void imc_release_ime( struct imc *imc, struct ime *ime )
 static struct ime *imc_select_ime( struct imc *imc )
 {
     HKL hkl = GetKeyboardLayout( 0 );
+    COMPOSITIONFORM form = imc->IMC.cfCompForm;
+    BOOL keep_composition = FALSE;
     struct ime *ime;
+    DWORD init = 0, eudc = imc->IMC.fdwConversion & IME_CMODE_EUDC;
+    LOGFONTW font;
 
     if ((ime = imc->ime))
     {
         if (ime->hkl == hkl) return ime;
+        keep_composition = ime->builtin;
+        font = imc->IMC.lfFont.W;
+        init = imc->IMC.fdwInit & (INIT_COMPFORM | INIT_LOGFONT);
         imc->ime = NULL;
         imc_release_ime( imc, ime );
     }
@@ -667,6 +770,14 @@ static struct ime *imc_select_ime( struct imc *imc )
 
         if ((ctx = ime_find_input_context( imc->ime, imc->handle ))) imc->IMC = *ctx;
         else ime_save_input_context( imc->ime, imc->handle, &imc->IMC );
+        imc->IMC.fdwConversion = (imc->IMC.fdwConversion & ~IME_CMODE_EUDC) | eudc;
+        imc->IMC.fOpen = !!imc->IMC.fOpen;
+        if (keep_composition && imc->ime->builtin)
+        {
+            imc->IMC.cfCompForm = form;
+            imc->IMC.lfFont.W = font;
+            imc->IMC.fdwInit = (imc->IMC.fdwInit & ~(INIT_COMPFORM | INIT_LOGFONT)) | init;
+        }
 
         imc->ime->pImeSelect( imc->handle, TRUE );
     }
@@ -691,6 +802,7 @@ BOOL WINAPI ImmActivateLayout( HKL hkl )
     TRACE( "hkl %p\n", hkl );
 
     if (hkl == GetKeyboardLayout( 0 )) return TRUE;
+    if (!ImmGetDefaultIMEWnd( 0 )) ImmEnumInputContext( 0, enum_deactivate_layout, 0 );
     if (!ActivateKeyboardLayout( hkl, 0 )) return FALSE;
 
     ImmEnumInputContext( 0, enum_activate_layout, 0 );
@@ -714,7 +826,8 @@ static BOOL free_input_context_data( HIMC hIMC )
     ImmDestroyIMCC( data->IMC.hGuideLine );
     ImmDestroyIMCC( data->IMC.hMsgBuf );
 
-    free( data );
+    InterlockedOr( (LONG *)&data->client.dwFlags, CLIENTIMC_DESTROY );
+    ImmUnlockClientImc( &data->client );
 
     return TRUE;
 }
@@ -792,6 +905,8 @@ static void IMM_FreeAllImmHkl(void)
     }
 }
 
+static DWORD text_services_tls = TLS_OUT_OF_INDEXES;
+
 BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
 {
     TRACE( "instance %p, reason %lx, reserved %p\n", instance, reason, reserved );
@@ -799,7 +914,12 @@ BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
     switch (reason)
     {
     case DLL_PROCESS_ATTACH:
-        if (!User32InitializeImmEntryTable( IMM_INIT_MAGIC )) return FALSE;
+        if ((text_services_tls = TlsAlloc()) == TLS_OUT_OF_INDEXES) return FALSE;
+        if (!User32InitializeImmEntryTable( IMM_INIT_MAGIC ))
+        {
+            TlsFree( text_services_tls );
+            return FALSE;
+        }
         imm32_module = instance;
         break;
     case DLL_THREAD_ATTACH:
@@ -811,6 +931,7 @@ BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
         if (reserved) break;
         IMM_FreeThreadData();
         IMM_FreeAllImmHkl();
+        TlsFree( text_services_tls );
         break;
     }
 
@@ -839,10 +960,7 @@ BOOL WINAPI ImmSetActiveContext(HWND hwnd, HIMC himc, BOOL activate)
     }
 
     if (IsWindow(hwnd))
-    {
         SendMessageW(hwnd, WM_IME_SETCONTEXT, activate, ISC_SHOWUIALL);
-        /* TODO: send WM_IME_NOTIFY */
-    }
     SetLastError(0);
     return TRUE;
 }
@@ -912,6 +1030,8 @@ static struct imc *create_input_context( HIMC default_imc )
     struct imc *new_context;
 
     if (!(new_context = calloc( 1, sizeof(*new_context) ))) return NULL;
+    new_context->client.cLockObj = 1;
+    new_context->vkey = VK_PROCESSKEY;
     input_context_init( &new_context->IMC );
 
     if (!default_imc)
@@ -955,7 +1075,6 @@ static HWND get_ime_ui_window(void)
     {
         imc->ui_hwnd = CreateWindowExW( WS_EX_TOOLWINDOW, ime->ui_class, NULL, WS_POPUP, 0, 0, 1, 1,
                                         ImmGetDefaultIMEWnd( 0 ), 0, ime->module, 0 );
-        SetWindowPos( imc->ui_hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
         SetWindowLongPtrW( imc->ui_hwnd, IMMGWL_IMC, (LONG_PTR)NtUserGetWindowInputContext( GetFocus() ) );
     }
     return imc->ui_hwnd;
@@ -1018,7 +1137,7 @@ HIMC WINAPI ImmAssociateContext( HWND hwnd, HIMC new_himc )
     return ret == AICR_FAILED ? 0 : old_himc;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static BOOL CALLBACK enum_associate_context( HWND hwnd, LPARAM lparam )
 {
     ImmAssociateContext( hwnd, (HIMC)lparam );
@@ -1038,7 +1157,7 @@ BOOL WINAPI ImmAssociateContextEx( HWND hwnd, HIMC new_himc, DWORD flags )
 
     if (!hwnd) return FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* win32k gives the context to the descendants of hwnd, so the focus window is the one that may change */
     if (flags == IACE_CHILDREN)
     {
@@ -1172,6 +1291,7 @@ static inline BOOL EscapeRequiresWA(UINT uEscape)
         if (uEscape == IME_ESC_GET_EUDC_DICTIONARY ||
             uEscape == IME_ESC_SET_EUDC_DICTIONARY ||
             uEscape == IME_ESC_IME_NAME ||
+            uEscape == IME_ESC_HANJA_MODE ||
             uEscape == IME_ESC_GETHELPFILENAME)
         return TRUE;
     return FALSE;
@@ -1197,6 +1317,11 @@ LRESULT WINAPI ImmEscapeA( HKL hkl, HIMC himc, UINT code, void *data )
         if (code == IME_ESC_SET_EUDC_DICTIONARY)
         {
             MultiByteToWideChar( CP_ACP, 0, data, -1, buffer, 81 );
+            ret = ime->pImeEscape( himc, code, buffer );
+        }
+        else if (code == IME_ESC_HANJA_MODE)
+        {
+            buffer[MultiByteToWideChar( CP_ACP, 0, data, IsDBCSLeadByte( *(BYTE *)data ) ? 2 : 1, buffer, 80 )] = 0;
             ret = ime->pImeEscape( himc, code, buffer );
         }
         else
@@ -1230,6 +1355,11 @@ LRESULT WINAPI ImmEscapeW( HKL hkl, HIMC himc, UINT code, void *data )
         if (code == IME_ESC_SET_EUDC_DICTIONARY)
         {
             WideCharToMultiByte( CP_ACP, 0, data, -1, buffer, 81, NULL, NULL );
+            ret = ime->pImeEscape( himc, code, buffer );
+        }
+        else if (code == IME_ESC_HANJA_MODE)
+        {
+            buffer[WideCharToMultiByte( CP_ACP, 0, data, 1, buffer, 80, NULL, NULL )] = 0;
             ret = ime->pImeEscape( himc, code, buffer );
         }
         else
@@ -1313,7 +1443,7 @@ DWORD WINAPI ImmGetCandidateListCountA(
     {
         ret = sizeof(CANDIDATEINFO);
         while ( count-- )
-            ret += ImmGetCandidateListA(hIMC, count, NULL, 0);
+            ret += max( ImmGetCandidateListA(hIMC, count, NULL, 0), sizeof(CANDIDATELIST) );
     }
 
     ImmUnlockIMCC(data->IMC.hCandInfo);
@@ -1348,7 +1478,7 @@ DWORD WINAPI ImmGetCandidateListCountW(
     {
         ret = sizeof(CANDIDATEINFO);
         while ( count-- )
-            ret += ImmGetCandidateListW(hIMC, count, NULL, 0);
+            ret += max( ImmGetCandidateListW(hIMC, count, NULL, 0), sizeof(CANDIDATELIST) );
     }
 
     ImmUnlockIMCC(data->IMC.hCandInfo);
@@ -1737,6 +1867,7 @@ static LONG ImmGetCompositionStringT( HIMC hIMC, DWORD dwIndex, LPVOID lpBuf,
         break;
     default:
         FIXME("Unhandled index 0x%lx\n",dwIndex);
+        rc = IMM_ERROR_GENERAL;
         break;
     }
 
@@ -1886,6 +2017,7 @@ BOOL WINAPI ImmGetConversionStatus( HIMC himc, DWORD *conversion, DWORD *sentenc
  */
 HWND WINAPI ImmGetDefaultIMEWnd(HWND hWnd)
 {
+    if (!hWnd) return (HWND)NtUserGetThreadState( UserThreadStateDefaultImeWindow );
     return NtUserQueryWindow( hWnd, WindowDefaultImeWindow );
 }
 
@@ -2028,27 +2160,34 @@ BOOL WINAPI ImmGetOpenStatus( HIMC himc )
  */
 DWORD WINAPI ImmGetProperty( HKL hkl, DWORD index )
 {
+    struct ime_properties *properties;
     struct ime *ime;
-    DWORD ret;
+    IMEINFO info;
 
     TRACE( "hkl %p, index %lu.\n", hkl, index );
 
-    if (!(ime = ime_acquire( hkl ))) return 0;
+    EnterCriticalSection( &ime_cs );
+    if ((properties = find_ime_properties( hkl ))) info = properties->info;
+    LeaveCriticalSection( &ime_cs );
+
+    if (!properties)
+    {
+        if (!(ime = ime_acquire( hkl ))) return 0;
+        info = ime->info;
+        ime_release( ime );
+    }
 
     switch (index)
     {
-    case IGP_PROPERTY: ret = ime->info.fdwProperty; break;
-    case IGP_CONVERSION: ret = ime->info.fdwConversionCaps; break;
-    case IGP_SENTENCE: ret = ime->info.fdwSentenceCaps; break;
-    case IGP_SETCOMPSTR: ret = ime->info.fdwSCSCaps; break;
-    case IGP_SELECT: ret = ime->info.fdwSelectCaps; break;
-    case IGP_GETIMEVERSION: ret = IMEVER_0400; break;
-    case IGP_UI: ret = 0; break;
-    default: ret = 0; break;
+    case IGP_PROPERTY: return info.fdwProperty;
+    case IGP_CONVERSION: return info.fdwConversionCaps;
+    case IGP_SENTENCE: return info.fdwSentenceCaps;
+    case IGP_SETCOMPSTR: return info.fdwSCSCaps;
+    case IGP_SELECT: return info.fdwSelectCaps;
+    case IGP_GETIMEVERSION: return IMEVER_0400;
+    case IGP_UI: return info.fdwUICaps;
+    default: return 0;
     }
-
-    ime_release( ime );
-    return ret;
 }
 
 /***********************************************************************
@@ -2063,14 +2202,13 @@ UINT WINAPI ImmGetRegisterWordStyleA( HKL hkl, UINT count, STYLEBUFA *styleA )
 
     if (!(ime = ime_acquire( hkl ))) return 0;
 
-    if (!ime_is_unicode( ime ))
+    if (!ime_is_unicode( ime ) || !styleA)
         ret = ime->pImeGetRegisterWordStyle( count, styleA );
     else
     {
+        /* Windows does not convert the styles: the buffer of the caller stays as it was */
         STYLEBUFW styleW;
         ret = ime->pImeGetRegisterWordStyle( count, &styleW );
-        WideCharToMultiByte( CP_ACP, 0, styleW.szDescription, -1, styleA->szDescription, 32, NULL, NULL );
-        styleA->dwStyle = styleW.dwStyle;
     }
 
     ime_release( ime );
@@ -2089,14 +2227,12 @@ UINT WINAPI ImmGetRegisterWordStyleW( HKL hkl, UINT count, STYLEBUFW *styleW )
 
     if (!(ime = ime_acquire( hkl ))) return 0;
 
-    if (ime_is_unicode( ime ))
+    if (ime_is_unicode( ime ) || !styleW)
         ret = ime->pImeGetRegisterWordStyle( count, styleW );
     else
     {
         STYLEBUFA styleA;
         ret = ime->pImeGetRegisterWordStyle( count, &styleA );
-        MultiByteToWideChar( CP_ACP, 0, styleA.szDescription, -1, styleW->szDescription, 32 );
-        styleW->dwStyle = styleA.dwStyle;
     }
 
     ime_release( ime );
@@ -2219,7 +2355,8 @@ HKL WINAPI ImmInstallIMEW( const WCHAR *filename, const WCHAR *description )
 
     if (RegSetValueExW( hkey, L"Ime File", 0, REG_SZ, (const BYTE *)buffer, length * sizeof(WCHAR) ) ||
         RegSetValueExW( hkey, L"Layout Text", 0, REG_SZ, (const BYTE *)description,
-                        (wcslen(description) + 1) * sizeof(WCHAR) ))
+                        (wcslen(description) + 1) * sizeof(WCHAR) ) ||
+        RegSetValueExW( hkey, L"Layout File", 0, REG_SZ, (const BYTE *)L"kbdus.dll", sizeof(L"kbdus.dll") ))
     {
         WARN( "Unable to write registry to install IME\n");
         hkl = 0;
@@ -2227,6 +2364,12 @@ HKL WINAPI ImmInstallIMEW( const WCHAR *filename, const WCHAR *description )
     RegCloseKey( hkey );
 
     if (!hkl) RegDeleteKeyW( HKEY_LOCAL_MACHINE, path );
+    else
+    {
+        forget_ime_properties( hkl );
+        swprintf( buffer, ARRAY_SIZE(buffer), L"%08x", (ULONG)(ULONG_PTR)hkl );
+        if (!LoadKeyboardLayoutW( buffer, KLF_NOTELLSHELL )) WARN( "layout %s is not loaded\n", debugstr_w(buffer) );
+    }
     return hkl;
 }
 
@@ -2398,6 +2541,9 @@ LRESULT WINAPI ImmRequestMessageA( HIMC himc, WPARAM wparam, LPARAM lparam )
         return FALSE;
     }
 
+    if (wparam == IMR_RECONVERTSTRING && lparam && ((RECONVERTSTRING *)lparam)->dwSize < sizeof(RECONVERTSTRING))
+        return FALSE;
+
     if (!(ctx = ImmLockIMC( himc ))) return FALSE;
     res = SendMessageA( ctx->hWnd, WM_IME_REQUEST, wparam, lparam );
     ImmUnlockIMC( himc );
@@ -2430,6 +2576,9 @@ LRESULT WINAPI ImmRequestMessageW( HIMC himc, WPARAM wparam, LPARAM lparam )
     default:
         return FALSE;
     }
+
+    if (wparam == IMR_RECONVERTSTRING && lparam && ((RECONVERTSTRING *)lparam)->dwSize < sizeof(RECONVERTSTRING))
+        return FALSE;
 
     if (!(ctx = ImmLockIMC( himc ))) return FALSE;
     res = SendMessageW( ctx->hWnd, WM_IME_REQUEST, wparam, lparam );
@@ -2535,6 +2684,48 @@ BOOL WINAPI ImmSetCompositionFontW( HIMC himc, LOGFONTW *fontW )
     return ret;
 }
 
+static void *convert_composition_data( struct imc *imc, DWORD index, BOOL reading, const void *src, DWORD *len, BOOL to_unicode )
+{
+    const COMPOSITIONSTRING *string;
+    const BYTE *text = NULL;
+    DWORD size, text_len = 0;
+    void *dst;
+
+    if (!src || !*len || *len > MAXLONG / sizeof(WCHAR))
+    {
+        *len = 0;
+        return NULL;
+    }
+
+    size = *len * sizeof(WCHAR);
+    if (!(dst = calloc( 1, size )))
+    {
+        *len = 0;
+        return NULL;
+    }
+
+    if (index == SCS_SETSTR)
+    {
+        if (to_unicode) *len = MultiByteToWideChar( CP_ACP, 0, src, *len, dst, *len ) * sizeof(WCHAR);
+        else *len = WideCharToMultiByte( CP_ACP, 0, src, *len / sizeof(WCHAR), dst, size, NULL, NULL );
+        return dst;
+    }
+
+    if ((string = ImmLockIMCC( imc->IMC.hCompStr )))
+    {
+        text = (const BYTE *)string + (reading ? string->dwCompReadStrOffset : string->dwCompStrOffset);
+        text_len = reading ? string->dwCompReadStrLen : string->dwCompStrLen;
+    }
+
+    if (index == SCS_CHANGECLAUSE)
+        *len = CopyCompClauseIMEtoClient( !to_unicode, (BYTE *)src, *len, (BYTE *)text, dst, size, to_unicode );
+    else
+        *len = CopyCompAttrIMEtoClient( !to_unicode, src, *len, text, min( text_len, *len ), dst, size, to_unicode );
+
+    if (string) ImmUnlockIMCC( imc->IMC.hCompStr );
+    return dst;
+}
+
 /***********************************************************************
  *		ImmSetCompositionStringA (IMM32.@)
  */
@@ -2543,10 +2734,7 @@ BOOL WINAPI ImmSetCompositionStringA(
   LPVOID lpComp, DWORD dwCompLen,
   LPVOID lpRead, DWORD dwReadLen)
 {
-    DWORD comp_len;
-    DWORD read_len;
-    WCHAR *CompBuffer = NULL;
-    WCHAR *ReadBuffer = NULL;
+    void *comp, *read;
     BOOL rc;
     struct imc *data = get_imc_data( hIMC );
     struct ime *ime;
@@ -2572,25 +2760,15 @@ BOOL WINAPI ImmSetCompositionStringA(
 
     if (!ime_is_unicode( ime )) return ime->pImeSetCompositionString( hIMC, dwIndex, lpComp, dwCompLen, lpRead, dwReadLen );
 
-    comp_len = MultiByteToWideChar(CP_ACP, 0, lpComp, dwCompLen, NULL, 0);
-    if (comp_len)
-    {
-        CompBuffer = malloc( comp_len * sizeof(WCHAR) );
-        MultiByteToWideChar(CP_ACP, 0, lpComp, dwCompLen, CompBuffer, comp_len);
-    }
+    /* TODO: convert the RECONVERTSTRING structures */
+    if (dwIndex == SCS_SETRECONVERTSTRING || dwIndex == SCS_QUERYRECONVERTSTRING) return FALSE;
 
-    read_len = MultiByteToWideChar(CP_ACP, 0, lpRead, dwReadLen, NULL, 0);
-    if (read_len)
-    {
-        ReadBuffer = malloc( read_len * sizeof(WCHAR) );
-        MultiByteToWideChar(CP_ACP, 0, lpRead, dwReadLen, ReadBuffer, read_len);
-    }
+    comp = convert_composition_data( data, dwIndex, FALSE, lpComp, &dwCompLen, TRUE );
+    read = convert_composition_data( data, dwIndex, TRUE, lpRead, &dwReadLen, TRUE );
+    rc = ime->pImeSetCompositionString( hIMC, dwIndex, comp, dwCompLen, read, dwReadLen );
 
-    rc =  ImmSetCompositionStringW(hIMC, dwIndex, CompBuffer, comp_len,
-                                   ReadBuffer, read_len);
-
-    free( CompBuffer );
-    free( ReadBuffer );
+    free( comp );
+    free( read );
 
     return rc;
 }
@@ -2603,10 +2781,7 @@ BOOL WINAPI ImmSetCompositionStringW(
 	LPVOID lpComp, DWORD dwCompLen,
 	LPVOID lpRead, DWORD dwReadLen)
 {
-    DWORD comp_len;
-    DWORD read_len;
-    CHAR *CompBuffer = NULL;
-    CHAR *ReadBuffer = NULL;
+    void *comp, *read;
     BOOL rc;
     struct imc *data = get_imc_data( hIMC );
     struct ime *ime;
@@ -2632,29 +2807,15 @@ BOOL WINAPI ImmSetCompositionStringW(
 
     if (ime_is_unicode( ime )) return ime->pImeSetCompositionString( hIMC, dwIndex, lpComp, dwCompLen, lpRead, dwReadLen );
 
-    comp_len = WideCharToMultiByte(CP_ACP, 0, lpComp, dwCompLen, NULL, 0, NULL,
-                                   NULL);
-    if (comp_len)
-    {
-        CompBuffer = malloc( comp_len );
-        WideCharToMultiByte(CP_ACP, 0, lpComp, dwCompLen, CompBuffer, comp_len,
-                            NULL, NULL);
-    }
+    /* TODO: convert the RECONVERTSTRING structures */
+    if (dwIndex == SCS_SETRECONVERTSTRING || dwIndex == SCS_QUERYRECONVERTSTRING) return FALSE;
 
-    read_len = WideCharToMultiByte(CP_ACP, 0, lpRead, dwReadLen, NULL, 0, NULL,
-                                   NULL);
-    if (read_len)
-    {
-        ReadBuffer = malloc( read_len );
-        WideCharToMultiByte(CP_ACP, 0, lpRead, dwReadLen, ReadBuffer, read_len,
-                            NULL, NULL);
-    }
+    comp = convert_composition_data( data, dwIndex, FALSE, lpComp, &dwCompLen, FALSE );
+    read = convert_composition_data( data, dwIndex, TRUE, lpRead, &dwReadLen, FALSE );
+    rc = ime->pImeSetCompositionString( hIMC, dwIndex, comp, dwCompLen, read, dwReadLen );
 
-    rc =  ImmSetCompositionStringA(hIMC, dwIndex, CompBuffer, comp_len,
-                                   ReadBuffer, read_len);
-
-    free( CompBuffer );
-    free( ReadBuffer );
+    free( comp );
+    free( read );
 
     return rc;
 }
@@ -2989,6 +3150,30 @@ DWORD WINAPI ImmGetImeMenuItemsW( HIMC himc, DWORD flags, DWORD type, IMEMENUITE
 }
 
 /***********************************************************************
+ *		ImmLockClientImc (IMM32.@)
+ */
+CLIENTIMC *WINAPI ImmLockClientImc( HIMC himc )
+{
+    struct imc *imc;
+
+    TRACE( "himc %p\n", himc );
+
+    if (!himc || !NtUserQueryInputContext( himc, NtUserInputContextThreadId )) return NULL;
+    if (!(imc = get_imc_data( himc )) || (imc->client.dwFlags & CLIENTIMC_DESTROY)) return NULL;
+    InterlockedIncrement( &imc->client.cLockObj );
+    return &imc->client;
+}
+
+/***********************************************************************
+ *		ImmUnlockClientImc (IMM32.@)
+ */
+void WINAPI ImmUnlockClientImc( CLIENTIMC *client )
+{
+    if (!InterlockedDecrement( &client->cLockObj ) && (client->dwFlags & CLIENTIMC_DESTROY))
+        free( CONTAINING_RECORD( client, struct imc, client ) );
+}
+
+/***********************************************************************
 *		ImmLockIMC(IMM32.@)
 */
 INPUTCONTEXT *WINAPI ImmLockIMC( HIMC himc )
@@ -2998,7 +3183,13 @@ INPUTCONTEXT *WINAPI ImmLockIMC( HIMC himc )
     TRACE( "himc %p\n", himc );
 
     if (!imc) return NULL;
-    imc->dwLock++;
+    if (!imc->initialized)
+    {
+        if (!ImmGetDefaultIMEWnd( 0 )) return NULL;
+        imc->initialized = TRUE;
+        InterlockedOr( (LONG *)&imc->client.dwFlags, CLIENTIMC_WIDE );
+    }
+    if (imc->dwLock < GMEM_LOCKCOUNT) imc->dwLock++;
 
     imc_select_ime( imc );
     return &imc->IMC;
@@ -3034,7 +3225,7 @@ DWORD WINAPI ImmGetIMCLockCount(HIMC hIMC)
 */
 HIMCC  WINAPI ImmCreateIMCC(DWORD size)
 {
-    return GlobalAlloc(GMEM_ZEROINIT | GMEM_MOVEABLE, size);
+    return GlobalAlloc(GMEM_ZEROINIT | GMEM_MOVEABLE, max( size, sizeof(DWORD) ));
 }
 
 /***********************************************************************
@@ -3090,9 +3281,17 @@ DWORD WINAPI ImmGetIMCCSize(HIMCC imcc)
 */
 BOOL WINAPI ImmGenerateMessage( HIMC himc )
 {
+    return CtfImmGenerateMessage( himc, TRUE );
+}
+
+/***********************************************************************
+ *		CtfImmGenerateMessage(IMM32.@)
+ */
+BOOL WINAPI CtfImmGenerateMessage( HIMC himc, BOOL send )
+{
     INPUTCONTEXT *ctx;
 
-    TRACE( "himc %p\n", himc );
+    TRACE( "himc %p, send %u\n", himc, send );
 
     if (NtUserQueryInputContext( himc, NtUserInputContextThreadId ) != GetCurrentThreadId()) return FALSE;
     if (!(ctx = ImmLockIMC( himc ))) return FALSE;
@@ -3108,7 +3307,8 @@ BOOL WINAPI ImmGenerateMessage( HIMC himc )
         msg = msgs[0];
         memmove( msgs, msgs + 1, ctx->dwNumMsgBuf * sizeof(*msgs) );
         ImmUnlockIMCC( ctx->hMsgBuf );
-        SendMessageW( ctx->hWnd, msg.message, msg.wParam, msg.lParam );
+        if (send) SendMessageW( ctx->hWnd, msg.message, msg.wParam, msg.lParam );
+        else PostMessageW( ctx->hWnd, msg.message, msg.wParam, msg.lParam );
     }
     ctx->dwNumMsgBuf++;
     ImmUnlockIMC( himc );
@@ -3127,7 +3327,7 @@ BOOL WINAPI ImmTranslateMessage( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
         struct
         {
             UINT uMsgCount;
-            TRANSMSG TransMsg[10];
+            TRANSMSG TransMsg[256];
         };
         TRANSMSGLIST list;
     } buffer = {.uMsgCount = ARRAY_SIZE(buffer.TransMsg)};
@@ -3169,7 +3369,7 @@ BOOL WINAPI ImmTranslateMessage( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
 *		ImmProcessKey(IMM32.@)
 *       ( Undocumented, called from user32.dll )
 */
-BOOL WINAPI ImmProcessKey( HWND hwnd, HKL hkl, UINT vkey, LPARAM lparam, DWORD unknown )
+DWORD WINAPI ImmProcessKey( HWND hwnd, HKL hkl, UINT vkey, LPARAM lparam, DWORD unknown )
 {
     struct imc *imc;
     struct ime *ime;
@@ -3187,7 +3387,7 @@ BOOL WINAPI ImmProcessKey( HWND hwnd, HKL hkl, UINT vkey, LPARAM lparam, DWORD u
     ret = ime->pImeProcessKey( imc->handle, vkey, lparam, state );
     imc->vkey = ret ? vkey : VK_PROCESSKEY;
 
-    return ret;
+    return ret ? IPHK_PROCESSBYIME : 0;
 }
 
 /***********************************************************************
@@ -3211,6 +3411,8 @@ BOOL WINAPI ImmEnumInputContext( DWORD thread, IMCENUMPROC callback, LPARAM lpar
 
     TRACE( "thread %lu, callback %p, lparam %#Ix\n", thread, callback, lparam );
 
+    if (!thread || thread == GetCurrentThreadId() || thread == (DWORD)-1)
+        NtUserGetThreadState( UserThreadStateDefaultInputContext );
     if ((status = NtUserBuildHimcList( thread, ARRAY_SIZE(buffer), buffer, &size )))
     {
         RtlSetLastWin32Error( RtlNtStatusToDosError( status ) );
@@ -3232,16 +3434,6 @@ BOOL WINAPI ImmGetHotKey(DWORD hotkey, UINT *modifiers, UINT *key, HKL *hkl)
 {
     TRACE("%lx, %p, %p, %p\n", hotkey, modifiers, key, hkl);
     return NtUserGetImeHotKey(hotkey, modifiers, key, hkl);
-}
-
-/***********************************************************************
- *              ImmSetHotKey(IMM32.@)
- */
-BOOL WINAPI ImmSetHotKey(DWORD hotkey, UINT modifiers, UINT key, HKL hkl)
-{
-    TRACE("%lx, %x, %x, %p\n", hotkey, modifiers, key, hkl);
-    /* FIXME: the add action value stands in until measured */
-    return NtUserSetImeHotKey(hotkey, modifiers, key, hkl, 1);
 }
 
 /***********************************************************************
@@ -3283,6 +3475,7 @@ static BOOL is_ime_ui_msg(UINT msg)
 
 static LRESULT ime_internal_msg( WPARAM wparam, LPARAM lparam)
 {
+    COMPOSITIONFORM form;
     HWND hwnd;
     HIMC himc;
 
@@ -3309,6 +3502,12 @@ static LRESULT ime_internal_msg( WPARAM wparam, LPARAM lparam)
         if (!(hwnd = get_ime_ui_window())) break;
         SendMessageW( hwnd, WM_IME_SELECT, FALSE, lparam );
         break;
+    case IMS_UPDATEIMEUI:
+        hwnd = (HWND)lparam;
+        himc = NtUserGetWindowInputContext( hwnd );
+        if (ImmGetCompositionWindow( himc, &form ) && form.dwStyle != CFS_DEFAULT)
+            SendMessageW( hwnd, WM_IME_NOTIFY, IMN_SETCOMPOSITIONWINDOW, 0 );
+        break;
     default:
         FIXME("wparam = %Ix\n", wparam);
         break;
@@ -3331,6 +3530,22 @@ static void init_messages(void)
     WM_MSIME_QUERYPOSITION = RegisterWindowMessageW(L"MSIMEQueryPosition");
     WM_MSIME_DOCUMENTFEED = RegisterWindowMessageW(L"MSIMEDocumentFeed");
     initialized = TRUE;
+}
+
+static void update_status_window( BOOL activate )
+{
+    struct imc *imc = default_input_context();
+    HWND focus = GetFocus(), old;
+
+    if (!imc || activate != !!focus) return;
+
+    old = imc->status_hwnd;
+    imc->status_hwnd = focus;
+    if (old == focus) return;
+    if (old && focus && GetAncestor( old, GA_ROOT ) == GetAncestor( focus, GA_ROOT )) return;
+
+    if (old) SendMessageW( old, WM_IME_NOTIFY, IMN_CLOSESTATUSWINDOW, 0 );
+    if (focus) SendMessageW( focus, WM_IME_NOTIFY, IMN_OPENSTATUSWINDOW, 0 );
 }
 
 LRESULT WINAPI __wine_ime_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL ansi)
@@ -3360,14 +3575,17 @@ LRESULT WINAPI __wine_ime_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
     if (is_ime_ui_msg(msg))
     {
+        LRESULT ret = FALSE;
+
         if ((ui_hwnd = get_ime_ui_window()))
         {
             if (ansi)
-                return SendMessageA(ui_hwnd, msg, wparam, lparam);
+                ret = SendMessageA(ui_hwnd, msg, wparam, lparam);
             else
-                return SendMessageW(ui_hwnd, msg, wparam, lparam);
+                ret = SendMessageW(ui_hwnd, msg, wparam, lparam);
         }
-        return FALSE;
+        if (msg == WM_IME_SETCONTEXT) update_status_window( !!wparam );
+        return ret;
     }
 
     if (ansi)
@@ -3391,9 +3609,55 @@ BOOL WINAPI CtfImmIsCiceroEnabled(void)
  */
 BOOL WINAPI CtfImmIsCiceroStartedInThread(void)
 {
-    /* TODO: report whether the text services framework started in this thread once imm32 starts it */
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return FALSE;
+    return TlsGetValue( text_services_tls ) != NULL;
+}
+
+/***********************************************************************
+ *      CtfImmIsComStartedInThread (IMM32.@)
+ */
+BOOL WINAPI CtfImmIsComStartedInThread(void)
+{
+    struct coinit_spy *spy = get_thread_coinit_spy();
+    return spy && (spy->apt_flags & IMM_APT_INIT);
+}
+
+/***********************************************************************
+ *      CtfImmCoUninitialize (IMM32.@)
+ */
+void WINAPI CtfImmCoUninitialize(void)
+{
+    imm_couninit_thread( TRUE );
+}
+
+/***********************************************************************
+ *      CtfImmEnterCoInitCountSkipMode (IMM32.@)
+ */
+void WINAPI CtfImmEnterCoInitCountSkipMode(void)
+{
+    struct coinit_spy *spy = get_thread_coinit_spy();
+
+    /* TODO: the calls of the thread are still counted while it skips them */
+    if (spy) spy->skip_count++;
+}
+
+/***********************************************************************
+ *      CtfImmLeaveCoInitCountSkipMode (IMM32.@)
+ */
+BOOL WINAPI CtfImmLeaveCoInitCountSkipMode(void)
+{
+    struct coinit_spy *spy = get_thread_coinit_spy();
+
+    if (!spy || !spy->skip_count) return FALSE;
+    spy->skip_count--;
+    return TRUE;
+}
+
+/***********************************************************************
+ *      CtfImmSetCiceroStartInThread (IMM32.@)
+ */
+void WINAPI CtfImmSetCiceroStartInThread(BOOL started)
+{
+    TlsSetValue( text_services_tls, (void *)(UINT_PTR)!!started );
 }
 
 /***********************************************************************
@@ -3409,7 +3673,7 @@ DWORD WINAPI CtfImmHideToolbarWnd(void)
 /***********************************************************************
  *      CtfImmRestoreToolbarWnd (IMM32.@)
  */
-DWORD WINAPI CtfImmRestoreToolbarWnd(DWORD unknown)
+DWORD WINAPI RestoreToolbarWnd(DWORD unknown)
 {
     FIXME("%lx: stub\n", unknown);
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);

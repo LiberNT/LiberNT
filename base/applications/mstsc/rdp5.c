@@ -59,8 +59,13 @@ rdp5_process(STREAM s)
 
 		if (ctype & RDP_MPPC_COMPRESSED)
 		{
-			if (mppc_expand(s->p, length, ctype, &roff, &rlen) == -1)
+			if (!s_check_rem(s, length) ||
+			    mppc_expand(s->p, length, ctype, &roff, &rlen) == -1)
+			{
 				error("error while decompressing packet\n");
+				g_next_packet = s->end;
+				break;
+			}
 
 			/* allocate memory and copy the uncompressed data into the temporary stream */
 			ns->data = (uint8 *) xrealloc(ns->data, rlen);

@@ -79,6 +79,9 @@ __ASM_GLOBAL_FUNC( WINPROC_wrapper,
                    __ASM_CFI(".cfi_def_cfa %esp,4\n\t")
                    __ASM_CFI(".cfi_same_value %ebp\n\t")
                    "ret" )
+#elif defined(_M_AMD64) && !defined(_M_ARM64EC)
+extern LRESULT CALL_EXTERN_WNDPROC( WNDPROC proc, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam );
+#define WINPROC_wrapper CALL_EXTERN_WNDPROC
 #else
 static inline LRESULT WINPROC_wrapper( WNDPROC proc, HWND hwnd, UINT msg,
                                        WPARAM wParam, LPARAM lParam )
@@ -168,6 +171,24 @@ static inline BOOL WINPROC_TestLBForStr( HWND hwnd, UINT msg )
 }
 
 
+/* messages whose text or structure cannot be converted when it is missing */
+static BOOL has_no_data( UINT msg )
+{
+    switch (msg)
+    {
+    case WM_NCCREATE:
+    case WM_CREATE:
+    case WM_MDICREATE:
+    case WM_GETTEXT:
+    case WM_ASKCBFORMATNAME:
+    case EM_GETLINE:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+
 /**********************************************************************
  *	     WINPROC_CallProcAtoW
  *
@@ -179,6 +200,8 @@ LRESULT WINPROC_CallProcAtoW( winproc_callback_t callback, HWND hwnd, UINT msg, 
     LRESULT ret = 0;
 
     TRACE( "(hwnd=%p,msg=%s,wp=%08Ix,lp=%08Ix)\n", hwnd, SPY_GetMsgName(msg, hwnd), wParam, lParam );
+
+    if (!lParam && has_no_data( msg )) return callback( hwnd, msg, wParam, lParam, result, arg );
 
     switch(msg)
     {
@@ -439,6 +462,8 @@ static LRESULT WINPROC_CallProcWtoA( winproc_callback_t callback, HWND hwnd, UIN
     LRESULT ret = 0;
 
     TRACE( "(hwnd=%p,msg=%s,wp=%08Ix,lp=%08Ix)\n", hwnd, SPY_GetMsgName(msg, hwnd), wParam, lParam );
+
+    if (!lParam && has_no_data( msg )) return callback( hwnd, msg, wParam, lParam, result, arg );
 
     switch(msg)
     {
