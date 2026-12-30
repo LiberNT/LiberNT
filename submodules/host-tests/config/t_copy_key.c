@@ -21,6 +21,8 @@ static ULONG Destroyed;
 
 /* What the files under test need from the rest of the registry and of the kernel: no key but the restored one is open */
 ULONG CmpHashTableSize = 0;
+static CM_KEY_HASH_TABLE_ENTRY CacheTable[1];
+PCM_KEY_HASH_TABLE_ENTRY CmpCacheTable = CacheTable;
 BOOLEAN CmpSpecialBootCondition = FALSE, CmpSelfHeal = FALSE, CmpNoWrite = FALSE;
 ULONG CmpBootType = 0;
 PCMHIVE CmiVolatileHive;
@@ -35,9 +37,32 @@ BOOLEAN NTAPI RtlValidRelativeSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor
     return Length >= sizeof(SECURITY_DESCRIPTOR_RELATIVE) && ((PISECURITY_DESCRIPTOR_RELATIVE)Descriptor)->Revision == SECURITY_DESCRIPTOR_REVISION;
 }
 BOOLEAN NTAPI SeSinglePrivilegeCheck(LUID Privilege, KPROCESSOR_MODE Mode) { return TRUE; }
+static PCM_KEY_NODE UpdatedFrom;
 VOID NTAPI CmpCleanUpSubKeyInfo(PCM_KEY_CONTROL_BLOCK Block) { }
 VOID NTAPI CmpCleanUpKcbValueCache(PCM_KEY_CONTROL_BLOCK Block) { }
-VOID NTAPI CmpUpdateKcbFromNode(PCM_KEY_CONTROL_BLOCK Block, PCM_KEY_NODE Node) { }
+VOID NTAPI CmpUpdateKcbFromNode(PCM_KEY_CONTROL_BLOCK Block, PCM_KEY_NODE Node) { UpdatedFrom = Node; }
+VOID NTAPI CmpFlushNotifiesOnKeyBodyList(PCM_KEY_CONTROL_BLOCK Block, BOOLEAN LockHeld) { }
+VOID NTAPI CmpRemoveKeyControlBlock(PCM_KEY_CONTROL_BLOCK Block) { }
+
+/* No memory is left once an allocation has failed */
+static BOOLEAN StaysOut;
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag)
+{
+    PVOID Block;
+
+    if (HostPoolFailAfter == 0)
+    {
+        if (!StaysOut)
+            HostPoolFailAfter = -1;
+        return NULL;
+    }
+    if (HostPoolFailAfter > 0)
+        HostPoolFailAfter--;
+    HostPoolAllocations++;
+    Block = malloc(Size);
+    memset(Block, 0xA5, Size);
+    return Block;
+}
 VOID NTAPI CmpReportNotify(PCM_KEY_CONTROL_BLOCK Block, PHHIVE Hive, HCELL_INDEX Cell, ULONG Filter) { }
 
 static ULONG LocksHeld;
@@ -344,7 +369,8 @@ static const char *const CopyNames[] = { "key", "tree", "merge", "restore", "mer
 
 static VOID Report(ULONG Kind, LONG Failing, BOOLEAN Damaged, BOOLEAN Copied)
 {
-    printf("%s, %s %d: %s\n", CopyNames[Kind], Damaged ? "damaged security" : "failing allocation", (int)Failing, Copied ? "copied" : "refused");
+    printf("%s, %s %d: %s\n", CopyNames[Kind], Damaged ? "damaged security" : StaysOut ? "no memory after allocation" : "failing allocation", (int)Failing,
+           Copied ? "copied" : "refused");
     fflush(stdout);
 }
 
@@ -397,10 +423,27 @@ static VOID FillPages(PCMHIVE Hive)
         NewCell(Hive, 4, 0xEE);
 }
 
+/* The old control set and a key in it are open */
+static CM_KEY_CONTROL_BLOCK SetKcb, GoneKcb;
+
+static VOID OpenKeys(HCELL_INDEX Set, HCELL_INDEX Key)
+{
+    SetKcb.KeyHive = GoneKcb.KeyHive = &Source.Hive;
+    SetKcb.KeyCell = Set;
+    GoneKcb.KeyCell = Key;
+    SetKcb.RefCount = GoneKcb.RefCount = 1;
+    SetKcb.TotalLevels = 3;
+    GoneKcb.TotalLevels = 5;
+    GoneKcb.ParentKcb = &SetKcb;
+    SetKcb.KeyHash.NextHash = &GoneKcb.KeyHash;
+    CacheTable[0].Entry = &SetKcb.KeyHash;
+    CmpHashTableSize = 1;
+}
+
 /* The control set that the system came up on is saved, as a new set or over an old one */
 static ULONG SaveSetWithout(BOOLEAN Old, LONG Failing, BOOLEAN Damaged)
 {
-    HCELL_INDEX Set, Middle, Copy = HCELL_NIL;
+    HCELL_INDEX Set, Middle, Gone, Copy = HCELL_NIL, OldCell = HCELL_NIL;
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"ControlSet002");
     PCM_KEY_SECURITY Security;
     ULONG Used, Cells, SeenBefore;
@@ -415,10 +458,16 @@ static ULONG SaveSetWithout(BOOLEAN Old, LONG Failing, BOOLEAN Damaged)
     AddKey(&Source, Set, L"Other", 0);
     if (Old)
     {
+        /* It has a key and values that the present one has no more */
         Copy = AddKey(&Source, RootCell(&Source), L"ControlSet002", LARGE_CLASS);
+        AddValue(&Source, Copy, 'z', LARGE_VALUE);
         Middle = AddKey(&Source, Copy, L"Middle", 20);
+        AddValue(&Source, Middle, 'y', 10);
+        Gone = AddKey(&Source, Middle, L"Gone", 0);
         FillPages(&Source);
         AddKey(&Source, Middle, L"Deep", 0);
+        OldCell = Copy;
+        OpenKeys(Copy, Gone);
     }
     FillPages(&Source);
     CmpMachineHiveList[CMP_SYSTEM_HIVE].CmHive = &Source;
@@ -448,6 +497,17 @@ static ULONG SaveSetWithout(BOOLEAN Old, LONG Failing, BOOLEAN Damaged)
     {
         HOST_CHECK(Copy != HCELL_NIL);
         CheckCopy(Set, Copy, TRUE);
+        HOST_CHECK_MSG(!Old || (SetKcb.KeyCell == Copy && !SetKcb.Delete && UpdatedFrom == Node(&Source, Copy)),
+                       "the open control set does not show the saved one");
+        HOST_CHECK_MSG(!Old || GoneKcb.Delete, "an open key that is gone does not know it");
+    }
+    else
+    {
+        /* The old set is whole, a new one is not there */
+        HOST_CHECK_MSG(Copy == OldCell && CountCells(&Source) == Cells, "a save that failed leaves %d cells", (int)(CountCells(&Source) - Cells));
+        HOST_CHECK(!Old || (!GoneKcb.Delete && SetKcb.KeyCell == Copy));
+        if (Copy != OldCell || Old)
+            return Used;
     }
     SeenCount = 0;
     SeeKey(&Source, RootCell(&Source));
@@ -561,7 +621,7 @@ static ULONG CopyWithout(ULONG Kind, LONG Failing, BOOLEAN Damaged)
 }
 
 /* Every copy has a process of its own */
-static ULONG RunCopy(ULONG Kind, LONG Failing, BOOLEAN Damaged)
+static ULONG RunCopy(ULONG Kind, LONG Failing, BOOLEAN Damaged, BOOLEAN AllFail)
 {
     unsigned int Counts[3] = { 0, 0, 0 };
     int Pipe[2], Status = 0;
@@ -574,6 +634,7 @@ static ULONG RunCopy(ULONG Kind, LONG Failing, BOOLEAN Damaged)
     {
         HostChecks = HostCheckFailures = 0;
         alarm(20);
+        StaysOut = AllFail;
         Counts[2] = CopyWithout(Kind, Failing, Damaged);
         Counts[0] = HostChecks;
         Counts[1] = HostCheckFailures;
@@ -599,11 +660,14 @@ int main(void)
 
     for (Kind = 0; Kind < CopyCount; Kind++)
     {
-        Total = RunCopy(Kind, -1, FALSE);
+        Total = RunCopy(Kind, -1, FALSE, FALSE);
         HOST_CHECK(Total != 0);
         for (i = 0; i < Total; i++)
-            RunCopy(Kind, i, FALSE);
-        RunCopy(Kind, -1, TRUE);
+        {
+            RunCopy(Kind, i, FALSE, FALSE);
+            RunCopy(Kind, i, FALSE, TRUE);
+        }
+        RunCopy(Kind, -1, TRUE, FALSE);
     }
     return HOST_CHECK_DONE();
 }

@@ -269,72 +269,42 @@ CmpCopyOneKey(
     return NewCell;
 }
 
-/* Walks everything under a key, deepest first, and frees it all */
+/* Frees everything under a key, deepest first. It runs when memory is out too, so it takes none */
 static
 NTSTATUS
 CmpDeleteSubKeys(
     _In_ PHHIVE Hive,
     _In_ HCELL_INDEX Cell)
 {
-    CM_COPY_STACK Stack = {0, 0, NULL};
-    PCM_KEY_NODE Node;
-    CM_COPY_ITEM Item;
+    HCELL_INDEX Current;
     HCELL_INDEX Child;
-    ULONG Children;
-    ULONG i;
+    PCM_KEY_NODE Node;
+    NTSTATUS Status;
 
-    if (!CmpCopyStackPush(&Stack, Cell, HCELL_NIL))
+    do
     {
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
+        Child = Cell;
 
-    for (i = 0; i < Stack.Count; i++)
-    {
-        Item = Stack.Items[i];
-
-        Node = (PCM_KEY_NODE)HvGetCell(Hive, Item.Source);
-        if (Node == NULL) continue;
-
-        Children = Node->SubKeyCounts[Stable] + Node->SubKeyCounts[Volatile];
-
-        for (Child = 0; Child < Children; Child++)
+        do
         {
-            HCELL_INDEX Found = CmpFindSubKeyByNumber(Hive, Node, Child);
+            Current = Child;
 
-            if (Found == HCELL_NIL) continue;
-            if (!CmpCopyStackPush(&Stack, Found, Item.Source))
-            {
-                HvReleaseCell(Hive, Item.Source);
-                CmpCopyStackFree(&Stack);
-                return STATUS_INSUFFICIENT_RESOURCES;
-            }
+            Node = (PCM_KEY_NODE)HvGetCell(Hive, Current);
+            if (Node == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+            Child = CmpFindSubKeyByNumber(Hive, Node, 0);
+            HvReleaseCell(Hive, Current);
+        } while (Child != HCELL_NIL);
+
+        if (Current != Cell)
+        {
+            CmpMarkKeyDirty(Hive, Current, FALSE);
+
+            Status = CmpFreeKeyByCell(Hive, Current, TRUE);
+            if (!NT_SUCCESS(Status)) return Status;
         }
+    } while (Current != Cell);
 
-        HvReleaseCell(Hive, Item.Source);
-    }
-
-    while (CmpCopyStackPop(&Stack, &Item))
-    {
-        if (Item.Source == Cell) continue;
-
-        CmpMarkKeyDirty(Hive, Item.Source, FALSE);
-        CmpFreeKeyByCell(Hive, Item.Source, TRUE);
-    }
-
-    CmpCopyStackFree(&Stack);
-
-    Node = (PCM_KEY_NODE)HvGetCell(Hive, Cell);
-    if (Node == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    if (HvMarkCellDirty(Hive, Cell, FALSE))
-    {
-        Node->SubKeyCounts[Stable] = 0;
-        Node->SubKeyCounts[Volatile] = 0;
-        Node->SubKeyLists[Stable] = HCELL_NIL;
-        Node->SubKeyLists[Volatile] = HCELL_NIL;
-    }
-
-    HvReleaseCell(Hive, Cell);
     return STATUS_SUCCESS;
 }
 
@@ -539,8 +509,9 @@ CmpCmdHiveOpen(
     return Status;
 }
 
-static
+/* The tree hangs under no key any more, or not yet */
 VOID
+NTAPI
 CmpDiscardCopiedTree(
     _In_ PHHIVE Hive,
     _In_ HCELL_INDEX Root)

@@ -459,7 +459,7 @@ CmpOverlayKeyTree(
     return Status;
 }
 
-/* Makes a key of a chosen name under a parent, with the class and the access of another key */
+/* Makes a key of a chosen name for a parent, which does not list it yet, with the class and the access of another key */
 static
 NTSTATUS
 CmpCreateKeyLike(
@@ -471,7 +471,6 @@ CmpCreateKeyLike(
     _Out_ PHCELL_INDEX NewCell)
 {
     HCELL_INDEX SecurityAnchor = HCELL_NIL;
-    PCM_KEY_NODE ParentNode;
     PCM_KEY_NODE Source;
     PCM_KEY_NODE Node;
     HCELL_INDEX Cell;
@@ -530,31 +529,120 @@ CmpCreateKeyLike(
     HvMarkCellDirty(Hive, Cell, FALSE);
     HvReleaseCell(Hive, Cell);
 
-    if (NT_SUCCESS(Status) && !CmpLinkCopiedKey(Hive, ParentCell, Cell))
-        Status = STATUS_INSUFFICIENT_RESOURCES;
-
     if (!NT_SUCCESS(Status))
     {
         CmpFreeUnlinkedKey(Hive, Cell);
         return Status;
     }
 
-    ParentNode = (PCM_KEY_NODE)HvGetCell(Hive, ParentCell);
-
-    if (ParentNode != NULL)
-    {
-        KeQuerySystemTime(&ParentNode->LastWriteTime);
-        HvReleaseCell(Hive, ParentCell);
-    }
-
     *NewCell = Cell;
     return STATUS_SUCCESS;
+}
+
+/* Puts a key in the place of another one of the same name. This needs no memory and no sorting */
+static
+BOOLEAN
+CmpReplaceInIndex(
+    _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX IndexCell,
+    _In_ HCELL_INDEX OldCell,
+    _In_ HCELL_INDEX NewCell)
+{
+    PCM_KEY_FAST_INDEX Fast;
+    PCM_KEY_INDEX Index;
+    PHCELL_INDEX Entry;
+    BOOLEAN Replaced = FALSE;
+    ULONG i;
+
+    Index = (PCM_KEY_INDEX)HvGetCell(Hive, IndexCell);
+    if (Index == NULL) return FALSE;
+
+    Fast = (PCM_KEY_FAST_INDEX)Index;
+
+    for (i = 0; i < Index->Count && !Replaced; i++)
+    {
+        if (Index->Signature == CM_KEY_INDEX_ROOT)
+        {
+            Replaced = CmpReplaceInIndex(Hive, Index->List[i], OldCell, NewCell);
+            continue;
+        }
+
+        if (Index->Signature == CM_KEY_INDEX_LEAF)
+            Entry = &Index->List[i];
+        else
+            Entry = &Fast->List[i].Cell;
+
+        if (*Entry == OldCell && HvMarkCellDirty(Hive, IndexCell, FALSE))
+        {
+            *Entry = NewCell;
+            Replaced = TRUE;
+        }
+    }
+
+    HvReleaseCell(Hive, IndexCell);
+    return Replaced;
+}
+
+/* Lists a key under its parent, in the place of the one that has its name. That one is handed out */
+static
+NTSTATUS
+CmpExchangeSubKey(
+    _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX ParentCell,
+    _In_ PCUNICODE_STRING Name,
+    _In_ HCELL_INDEX NewCell,
+    _Out_ PHCELL_INDEX OldCell)
+{
+    PCM_KEY_NODE ParentNode;
+    PCM_KEY_NODE Node;
+    HCELL_INDEX Old;
+    BOOLEAN Listed;
+
+    *OldCell = HCELL_NIL;
+
+    ParentNode = (PCM_KEY_NODE)HvGetCell(Hive, ParentCell);
+    if (ParentNode == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Node = (PCM_KEY_NODE)HvGetCell(Hive, NewCell);
+    if (Node == NULL)
+    {
+        HvReleaseCell(Hive, ParentCell);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Old = CmpFindSubKeyByName(Hive, ParentNode, Name);
+
+    if (Old == HCELL_NIL)
+    {
+        Listed = CmpLinkCopiedKey(Hive, ParentCell, NewCell);
+    }
+    else
+    {
+        Listed = CmpMarkKeyDirty(Hive, Old, FALSE) &&
+                 CmpReplaceInIndex(Hive,
+                                   ParentNode->SubKeyLists[HvGetCellType(Old)],
+                                   Old,
+                                   NewCell);
+    }
+
+    if (Listed)
+    {
+        if (Node->ClassLength > ParentNode->MaxClassLen) ParentNode->MaxClassLen = Node->ClassLength;
+        KeQuerySystemTime(&ParentNode->LastWriteTime);
+        *OldCell = Old;
+    }
+
+    HvReleaseCell(Hive, NewCell);
+    HvReleaseCell(Hive, ParentCell);
+    return Listed ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
 /*
  * Makes a second copy of a whole tree inside the same hive, under a parent
  * and a name the caller chooses. This is how a control set that has proved
- * itself becomes the one to fall back on.
+ * itself becomes the one to fall back on. The copy takes its place only when
+ * it is complete; the tree that was there is handed to the caller, who frees
+ * it once no open key leads to it.
  */
 NTSTATUS
 NTAPI
@@ -563,41 +651,33 @@ CmpCloneKeyTree(
     _In_ HCELL_INDEX SourceCell,
     _In_ HCELL_INDEX ParentCell,
     _In_ PCUNICODE_STRING NewName,
-    _Out_ PHCELL_INDEX NewCell)
+    _Out_ PHCELL_INDEX NewCell,
+    _Out_ PHCELL_INDEX OldCell)
 {
-    HSTORAGE_TYPE StorageType;
-    PCM_KEY_NODE ParentNode;
-    HCELL_INDEX Existing;
+    HSTORAGE_TYPE StorageType = HvGetCellType(ParentCell);
     HCELL_INDEX Clone;
     NTSTATUS Status;
 
     *NewCell = HCELL_NIL;
+    *OldCell = HCELL_NIL;
 
-    StorageType = HvGetCellType(ParentCell);
-
-    ParentNode = (PCM_KEY_NODE)HvGetCell(Hive, ParentCell);
-    if (ParentNode == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    Existing = CmpFindSubKeyByName(Hive, ParentNode, NewName);
-    HvReleaseCell(Hive, ParentCell);
-
-    if (Existing != HCELL_NIL)
-    {
-        Clone = Existing;
-    }
-    else
-    {
-        Status = CmpCreateKeyLike(Hive,
-                                  SourceCell,
-                                  ParentCell,
-                                  NewName,
-                                  StorageType,
-                                  &Clone);
-        if (!NT_SUCCESS(Status)) return Status;
-    }
+    Status = CmpCreateKeyLike(Hive,
+                              SourceCell,
+                              ParentCell,
+                              NewName,
+                              StorageType,
+                              &Clone);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = CmpOverlayKeyTree(Hive, SourceCell, Hive, Clone, StorageType);
-    if (!NT_SUCCESS(Status)) return Status;
+    if (NT_SUCCESS(Status))
+        Status = CmpExchangeSubKey(Hive, ParentCell, NewName, Clone, OldCell);
+
+    if (!NT_SUCCESS(Status))
+    {
+        CmpDiscardCopiedTree(Hive, Clone);
+        return Status;
+    }
 
     *NewCell = Clone;
     return STATUS_SUCCESS;
