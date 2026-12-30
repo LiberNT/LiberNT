@@ -8979,7 +8979,12 @@ public:
         ULONG count = InterlockedDecrement(&references);
         if (count) return count;
         Detach();
-        if (!primary && (queued_publishes || !AllReleased(0))
+        /* The display thread needs the loader lock to end, which the caller can hold. */
+        EnterCriticalSection(&publish_lock);
+        const bool threads = queued_publishes || display;
+        LeaveCriticalSection(&publish_lock);
+        assert(!primary || !display);
+        if (!primary && (threads || !AllReleased(0))
                 && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
                 reinterpret_cast<LPCWSTR>(DestroyPending), &retirement_module))
         {
