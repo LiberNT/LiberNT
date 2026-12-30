@@ -186,6 +186,7 @@ list(APPEND SOURCE
     MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
+    MenuAfterEndedThread.c
     MenuDestroyedWhileOpen.c
     MenuOfEndedThread.c
     MenuBarBackground.c

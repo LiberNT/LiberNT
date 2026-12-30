@@ -182,6 +182,7 @@ BOOL WINAPI PopupMenuWndProc(PWND Wnd,UINT Message,WPARAM wParam,LPARAM lParam,L
 BOOL FASTCALL IntSetMenuItemInfo(PMENU, PITEM, PROSMENUITEMINFO, PUNICODE_STRING);
 PWND MENU_IsMenuActive(VOID);
 void MENU_EndMenu( PWND pwnd );
+VOID FASTCALL MENU_ForgetThread(PTHREADINFO pti);
 void FASTCALL MENU_InitSysMenuPopup(PMENU menu, DWORD style, DWORD clsStyle, LONG HitTest );
 INT FASTCALL IntMenuItemFromPoint(PWND pWnd, HMENU hMenu, POINT ptScreen);
 

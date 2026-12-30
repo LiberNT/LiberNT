@@ -190,6 +190,7 @@ extern void func_MaximizedMonitorClip(void);
 extern void func_MenuKeyboardCues(void);
 extern void func_MenuUI(void);
 extern void func_MenuItemData(void);
+extern void func_MenuAfterEndedThread(void);
 extern void func_MenuDestroyedWhileOpen(void);
 extern void func_MenuOfEndedThread(void);
 extern void func_MenuBarBackground(void);
@@ -515,6 +516,7 @@ const struct test winetest_testlist[] =
     { "MenuKeyboardCues", func_MenuKeyboardCues },
     { "MenuUI", func_MenuUI },
     { "MenuItemData", func_MenuItemData },
+    { "MenuAfterEndedThread", func_MenuAfterEndedThread },
     { "MenuDestroyedWhileOpen", func_MenuDestroyedWhileOpen },
     { "MenuOfEndedThread", func_MenuOfEndedThread },
     { "MenuBarBackground", func_MenuBarBackground },
