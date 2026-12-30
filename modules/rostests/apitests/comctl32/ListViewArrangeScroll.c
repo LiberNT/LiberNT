@@ -6,17 +6,13 @@
  */
 
 #include <apitest.h>
-#include <wingdi.h>
-#include <winuser.h>
+#include <windows.h>
 #include <commctrl.h>
 
-static void TestNextSlot(BOOL AlignLeft, BOOL Grow)
+static void TestNextSlot(BOOL AlignLeft, INT Before, INT After, BOOL Wrap)
 {
     const INT Spacing = 75;
-    const INT Small = 6 * Spacing + 25;
     const INT Large = 840;
-    const INT Before = Grow ? Small : Large;
-    const INT After = Grow ? Large : Small;
     const DWORD Style = WS_POPUP | LVS_ICON | (AlignLeft ? LVS_ALIGNLEFT : LVS_ALIGNTOP);
     HWND List = CreateWindowW(WC_LISTVIEWW, NULL, Style, 0, 0, AlignLeft ? Large : Before,
                               AlignLeft ? Before : Large, NULL, NULL, NULL, NULL);
@@ -24,8 +20,8 @@ static void TestNextSlot(BOOL AlignLeft, BOOL Grow)
     WCHAR Text[] = L"Folder";
     LVITEMW Item = { LVIF_TEXT | LVIF_IMAGE };
     RECT First, Last;
-    const INT X = Grow ? 0 : Spacing;
-    const INT Y = Grow ? 6 * Spacing : 0;
+    const INT X = Wrap ? Spacing : 0;
+    const INT Y = Wrap ? 0 : 6 * Spacing;
 
     ok(List && Images, "Cannot prepare icon view\n");
     if (List && Images)
@@ -45,8 +41,8 @@ static void TestNextSlot(BOOL AlignLeft, BOOL Grow)
         if (ListView_GetItemRect(List, 0, &First, LVIR_ICON) && ListView_GetItemRect(List, 6, &Last, LVIR_ICON))
         {
             ok(Last.left - First.left == (AlignLeft ? X : Y) && Last.top - First.top == (AlignLeft ? Y : X),
-               "Align left %d grow %d: last icon at %ld,%ld from first\n",
-               AlignLeft, Grow, Last.left - First.left, Last.top - First.top);
+               "Align left %d, resize %d to %d: last icon at %ld,%ld from first\n",
+               AlignLeft, Before, After, Last.left - First.left, Last.top - First.top);
         }
         else
             ok(FALSE, "Cannot read icon bounds\n");
@@ -58,6 +54,17 @@ static void TestNextSlot(BOOL AlignLeft, BOOL Grow)
         ImageList_Destroy(Images);
 }
 
+static void TestNextSlots(void)
+{
+    for (INT Left = 0; Left <= 1; ++Left)
+    {
+        TestNextSlot(Left, 840, 475, TRUE);
+        TestNextSlot(Left, 475, 840, FALSE);
+        TestNextSlot(Left, 525, 524, TRUE);
+        TestNextSlot(Left, 524, 525, FALSE);
+    }
+}
+
 START_TEST(ListViewArrangeScroll)
 {
     HWND List = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_POPUP | WS_VISIBLE | LVS_ICON, 0, 0, 400, 200, NULL, NULL,
@@ -65,6 +72,12 @@ START_TEST(ListViewArrangeScroll)
     SCROLLINFO Info = { sizeof(Info), SIF_RANGE | SIF_PAGE };
     RECT Client;
     POINT Last = { 0 };
+    static const WCHAR Manifest[] = L"comctl32v5.manifest";
+    WCHAR Path[MAX_PATH + ARRAYSIZE(Manifest)], *Separator;
+    ACTCTXW Context = { sizeof(Context) };
+    HANDLE ActCtx;
+    ULONG_PTR Cookie;
+    DWORD Length;
 
     ok(List != NULL, "The list view could not be created\n");
     if (!List)
@@ -91,8 +104,32 @@ START_TEST(ListViewArrangeScroll)
        Info.nPage, Client.bottom);
     DestroyWindow(List);
 
-    TestNextSlot(FALSE, FALSE);
-    TestNextSlot(FALSE, TRUE);
-    TestNextSlot(TRUE, FALSE);
-    TestNextSlot(TRUE, TRUE);
+    winetest_push_context("version 6");
+    TestNextSlots();
+    winetest_pop_context();
+
+    Length = GetModuleFileNameW(NULL, Path, MAX_PATH);
+    if (!Length || Length >= MAX_PATH || !(Separator = wcsrchr(Path, L'\\')))
+    {
+        skip("Cannot locate the test executable\n");
+        return;
+    }
+    wcscpy(Separator + 1, Manifest);
+    Context.lpSource = Path;
+    ActCtx = CreateActCtxW(&Context);
+    if (ActCtx == INVALID_HANDLE_VALUE)
+    {
+        skip("Cannot load comctl32v5.manifest, error %lu\n", GetLastError());
+        return;
+    }
+    if (ActivateActCtx(ActCtx, &Cookie))
+    {
+        winetest_push_context("version 5");
+        TestNextSlots();
+        winetest_pop_context();
+        DeactivateActCtx(0, Cookie);
+    }
+    else
+        ok(FALSE, "Cannot activate comctl32v5.manifest, error %lu\n", GetLastError());
+    ReleaseActCtx(ActCtx);
 }
