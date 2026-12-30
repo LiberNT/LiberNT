@@ -373,7 +373,6 @@ CmpOverlayKeyTree(
     PCM_KEY_NODE TargetNode;
     HCELL_INDEX SourceChild;
     HCELL_INDEX TargetChild;
-    HCELL_INDEX CopiedChild;
     CM_MERGE_ITEM Item;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Children;
@@ -443,20 +442,12 @@ CmpOverlayKeyTree(
                 continue;
             }
 
-            Status = CmpDeepCopyKey(SourceHive,
-                                    SourceChild,
-                                    DestinationHive,
-                                    StorageType,
-                                    &CopiedChild);
+            Status = CmpDeepCopySubKey(SourceHive,
+                                       SourceChild,
+                                       DestinationHive,
+                                       Item.Destination,
+                                       StorageType);
             if (!NT_SUCCESS(Status)) break;
-
-            if (!CmpAddSubKey(DestinationHive,
-                              Item.Destination,
-                              CopiedChild))
-            {
-                Status = STATUS_INSUFFICIENT_RESOURCES;
-                break;
-            }
         }
 
         HvReleaseCell(SourceHive, Item.Source);

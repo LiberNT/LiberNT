@@ -129,6 +129,72 @@ CmpCopyStackFree(
     Stack->Size = 0;
 }
 
+/* Frees the values of a list and the list itself, all already dirty */
+static
+VOID
+CmpFreeValueList(
+    _In_ PHHIVE Hive,
+    _Inout_ PCHILD_LIST ValueList)
+{
+    PCELL_DATA List;
+    ULONG i;
+
+    if (ValueList->List == HCELL_NIL) return;
+
+    List = HvGetCell(Hive, ValueList->List);
+    if (List != NULL)
+    {
+        for (i = 0; i < ValueList->Count; i++)
+        {
+            if (!CmpFreeValue(Hive, List->u.KeyList[i]))
+                HvFreeCell(Hive, List->u.KeyList[i]);
+        }
+
+        HvReleaseCell(Hive, ValueList->List);
+    }
+
+    HvFreeCell(Hive, ValueList->List);
+    ValueList->Count = 0;
+    ValueList->List = HCELL_NIL;
+}
+
+static
+VOID
+CmpFreeUnlinkedKey(
+    _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX Cell)
+{
+    PCM_KEY_NODE Node;
+
+    Node = (PCM_KEY_NODE)HvGetCell(Hive, Cell);
+    if (Node == NULL) return;
+
+    CmpFreeValueList(Hive, &Node->ValueList);
+    if (Node->Class != HCELL_NIL) HvFreeCell(Hive, Node->Class);
+    HvReleaseCell(Hive, Cell);
+
+    CmpFreeSecurityDescriptor(Hive, Cell);
+    HvFreeCell(Hive, Cell);
+}
+
+static
+BOOLEAN
+CmpCopyKeyClass(
+    _In_ PHHIVE SourceHive,
+    _In_ PCM_KEY_NODE Source,
+    _In_ PHHIVE DestinationHive,
+    _Inout_ PCM_KEY_NODE Target,
+    _In_ HSTORAGE_TYPE StorageType)
+{
+    if (Source->Class == HCELL_NIL || Source->ClassLength == 0) return TRUE;
+
+    Target->Class = CmpCopyCell(SourceHive, Source->Class, DestinationHive, StorageType);
+    if (Target->Class == HCELL_NIL) return FALSE;
+
+    Target->ClassLength = Source->ClassLength;
+    return TRUE;
+}
+
 /*
  * Copies one key, and only that key: the copy starts out with no children,
  * its own copy of its values and class, and its own security cell.
@@ -144,12 +210,8 @@ CmpCopyOneKey(
 {
     PCM_KEY_NODE Source;
     PCM_KEY_NODE Target;
-    PCELL_DATA SourceClass;
-    PCELL_DATA TargetClass;
     HCELL_INDEX NewCell;
-    HCELL_INDEX ClassCell;
-    HCELL_INDEX SecurityCell;
-    NTSTATUS Status;
+    BOOLEAN Copied;
 
     NewCell = CmpCopyCell(SourceHive, SourceCell, DestinationHive, StorageType);
     if (NewCell == HCELL_NIL) return HCELL_NIL;
@@ -177,81 +239,42 @@ CmpCopyOneKey(
     Target->ValueList.List = HCELL_NIL;
     Target->Security = HCELL_NIL;
     Target->Class = HCELL_NIL;
+    Target->ClassLength = 0;
     Target->Parent = HCELL_NIL;
     Target->Flags &= ~(KEY_HIVE_ENTRY | KEY_HIVE_EXIT);
 
-    if (Source->ValueList.Count != 0)
-    {
-        Status = CmpCopyKeyValueList(SourceHive,
-                                     &Source->ValueList,
-                                     DestinationHive,
-                                     &Target->ValueList,
-                                     StorageType);
-        if (!NT_SUCCESS(Status))
-        {
-            HvReleaseCell(DestinationHive, NewCell);
-            HvReleaseCell(SourceHive, SourceCell);
-            HvFreeCell(DestinationHive, NewCell);
-            return HCELL_NIL;
-        }
-    }
-
-    if (Source->Class != HCELL_NIL && Source->ClassLength != 0)
-    {
-        ClassCell = HvAllocateCell(DestinationHive,
-                                   Source->ClassLength,
-                                   StorageType,
-                                   NewCell);
-        if (ClassCell != HCELL_NIL)
-        {
-            SourceClass = (PCELL_DATA)HvGetCell(SourceHive, Source->Class);
-            TargetClass = (PCELL_DATA)HvGetCell(DestinationHive, ClassCell);
-
-            if (SourceClass != NULL && TargetClass != NULL)
-            {
-                RtlCopyMemory(TargetClass->u.KeyString,
-                              SourceClass->u.KeyString,
-                              Source->ClassLength);
-                Target->Class = ClassCell;
-                Target->ClassLength = Source->ClassLength;
-            }
-
-            if (TargetClass != NULL) HvReleaseCell(DestinationHive, ClassCell);
-            if (SourceClass != NULL) HvReleaseCell(SourceHive, Source->Class);
-        }
-    }
+    Copied = NT_SUCCESS(CmpCopyKeyValueList(SourceHive,
+                                            &Source->ValueList,
+                                            DestinationHive,
+                                            &Target->ValueList,
+                                            StorageType)) &&
+             CmpCopyKeyClass(SourceHive, Source, DestinationHive, Target, StorageType) &&
+             NT_SUCCESS(CmpCopyKeySecurity(SourceHive,
+                                           SourceCell,
+                                           DestinationHive,
+                                           StorageType,
+                                           SecurityAnchor,
+                                           &Target->Security));
 
     HvReleaseCell(DestinationHive, NewCell);
     HvReleaseCell(SourceHive, SourceCell);
 
-    Status = CmpCopyKeySecurity(SourceHive,
-                                SourceCell,
-                                DestinationHive,
-                                StorageType,
-                                SecurityAnchor,
-                                &SecurityCell);
-    if (NT_SUCCESS(Status) && SecurityCell != HCELL_NIL)
+    if (!Copied)
     {
-        Target = (PCM_KEY_NODE)HvGetCell(DestinationHive, NewCell);
-
-        if (Target != NULL)
-        {
-            Target->Security = SecurityCell;
-            HvReleaseCell(DestinationHive, NewCell);
-        }
+        CmpFreeUnlinkedKey(DestinationHive, NewCell);
+        return HCELL_NIL;
     }
 
     HvMarkCellDirty(DestinationHive, NewCell, FALSE);
     return NewCell;
 }
 
-/* Walks a key and everything under it, deepest first, and frees it all */
+/* Walks everything under a key, deepest first, and frees it all */
 static
 NTSTATUS
-CmpDeleteKeyTree(
+CmpDeleteSubKeys(
     _In_ PHHIVE Hive,
-    _In_ HCELL_INDEX Cell,
-    _In_ BOOLEAN KeepRoot)
+    _In_ HCELL_INDEX Cell)
 {
     CM_COPY_STACK Stack = {0, 0, NULL};
     PCM_KEY_NODE Node;
@@ -292,15 +315,13 @@ CmpDeleteKeyTree(
 
     while (CmpCopyStackPop(&Stack, &Item))
     {
-        if (Item.Source == Cell && KeepRoot) continue;
+        if (Item.Source == Cell) continue;
 
         CmpMarkKeyDirty(Hive, Item.Source, FALSE);
-        CmpFreeKeyByCell(Hive, Item.Source, Item.DestinationParent != HCELL_NIL);
+        CmpFreeKeyByCell(Hive, Item.Source, TRUE);
     }
 
     CmpCopyStackFree(&Stack);
-
-    if (!KeepRoot) return STATUS_SUCCESS;
 
     Node = (PCM_KEY_NODE)HvGetCell(Hive, Cell);
     if (Node == NULL) return STATUS_INSUFFICIENT_RESOURCES;
@@ -518,6 +539,16 @@ CmpCmdHiveOpen(
     return Status;
 }
 
+static
+VOID
+CmpDiscardCopiedTree(
+    _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX Root)
+{
+    if (NT_SUCCESS(CmpDeleteSubKeys(Hive, Root)))
+        CmpFreeUnlinkedKey(Hive, Root);
+}
+
 /* Hangs a copied key under its new parent, which it then names as its parent */
 static
 BOOLEAN
@@ -528,14 +559,13 @@ CmpLinkCopiedKey(
 {
     PCM_KEY_NODE Node;
 
-    if (!CmpAddSubKey(Hive, Parent, Child)) return FALSE;
-
     Node = (PCM_KEY_NODE)HvGetCell(Hive, Child);
     if (Node == NULL) return FALSE;
 
     Node->Parent = Parent;
     HvReleaseCell(Hive, Child);
-    return TRUE;
+
+    return CmpAddSubKey(Hive, Parent, Child);
 }
 
 NTSTATUS
@@ -585,6 +615,7 @@ CmpDeepCopyKey(
                                    Item.DestinationParent,
                                    NewCell))
         {
+            CmpFreeUnlinkedKey(DestinationHive, NewCell);
             Status = STATUS_INSUFFICIENT_RESOURCES;
             break;
         }
@@ -613,9 +644,37 @@ CmpDeepCopyKey(
 
     CmpCopyStackFree(&Stack);
 
-    if (!NT_SUCCESS(Status)) return Status;
+    if (!NT_SUCCESS(Status))
+    {
+        if (Root != HCELL_NIL) CmpDiscardCopiedTree(DestinationHive, Root);
+        return Status;
+    }
 
     if (DestKeyCell != NULL) *DestKeyCell = Root;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+CmpDeepCopySubKey(
+    _In_ PHHIVE SourceHive,
+    _In_ HCELL_INDEX SourceCell,
+    _In_ PHHIVE DestinationHive,
+    _In_ HCELL_INDEX ParentCell,
+    _In_ HSTORAGE_TYPE StorageType)
+{
+    HCELL_INDEX NewCell;
+    NTSTATUS Status;
+
+    Status = CmpDeepCopyKey(SourceHive, SourceCell, DestinationHive, StorageType, &NewCell);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    if (!CmpLinkCopiedKey(DestinationHive, ParentCell, NewCell))
+    {
+        CmpDiscardCopiedTree(DestinationHive, NewCell);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     return STATUS_SUCCESS;
 }
 
@@ -1445,35 +1504,6 @@ CmSaveMergedKeys(
     return Status;
 }
 
-/* Frees the values of a list and the list itself, all already dirty */
-static
-VOID
-CmpFreeValueList(
-    _In_ PHHIVE Hive,
-    _Inout_ PCHILD_LIST ValueList)
-{
-    PCELL_DATA List;
-    ULONG i;
-
-    if (ValueList->List == HCELL_NIL) return;
-
-    List = HvGetCell(Hive, ValueList->List);
-    if (List != NULL)
-    {
-        for (i = 0; i < ValueList->Count; i++)
-        {
-            if (!CmpFreeValue(Hive, List->u.KeyList[i]))
-                HvFreeCell(Hive, List->u.KeyList[i]);
-        }
-
-        HvReleaseCell(Hive, ValueList->List);
-    }
-
-    HvFreeCell(Hive, ValueList->List);
-    ValueList->Count = 0;
-    ValueList->List = HCELL_NIL;
-}
-
 /*
  * Throws away what a key holds and puts the contents of a hive file there
  * instead, which is how a backup is read back in.
@@ -1490,7 +1520,6 @@ CmpRestoreKeyFromFile(
     CHILD_LIST NewValues = {0, HCELL_NIL};
     CHILD_LIST OldValues;
     HCELL_INDEX SourceRoot;
-    HCELL_INDEX NewChild;
     PCM_KEY_NODE Source;
     PCM_KEY_NODE Target;
     PCMHIVE Loaded;
@@ -1556,7 +1585,7 @@ CmpRestoreKeyFromFile(
                                  Type);
 
     if (NT_SUCCESS(Status))
-        Status = CmpDeleteKeyTree(Kcb->KeyHive, Kcb->KeyCell, TRUE);
+        Status = CmpDeleteSubKeys(Kcb->KeyHive, Kcb->KeyCell);
 
     Children = Source->SubKeyCounts[Stable] + Source->SubKeyCounts[Volatile];
 
@@ -1566,18 +1595,11 @@ CmpRestoreKeyFromFile(
 
         if (Child == HCELL_NIL) continue;
 
-        Status = CmpDeepCopyKey(&Loaded->Hive,
-                                Child,
-                                Kcb->KeyHive,
-                                Type,
-                                &NewChild);
-        if (!NT_SUCCESS(Status)) break;
-
-        if (!CmpLinkCopiedKey(Kcb->KeyHive, Kcb->KeyCell, NewChild))
-        {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            break;
-        }
+        Status = CmpDeepCopySubKey(&Loaded->Hive,
+                                   Child,
+                                   Kcb->KeyHive,
+                                   Kcb->KeyCell,
+                                   Type);
     }
 
     Target = NULL;
