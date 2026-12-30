@@ -1067,6 +1067,51 @@ static void test_GetVolumePathNameA(void)
 #endif
 }
 
+#ifdef __LIBERNT__
+static void test_missing_volume_root(const WCHAR *path)
+{
+    static const DWORD lengths[] = {0, 1, 7, MAX_PATH};
+    WCHAR buffer[MAX_PATH + 1];
+    DWORD error, i, length;
+    BOOL ret;
+
+    for (i = 0; i < ARRAY_SIZE(lengths); ++i)
+    {
+        length = lengths[i];
+        memset(buffer, 0xcc, sizeof(buffer));
+        SetLastError(0xdeadbeef);
+        ret = GetVolumePathNameW(path, buffer, length);
+        error = GetLastError();
+        ok(!ret, "%s succeeded at length %lu.\n", debugstr_w(path), length);
+        ok(error == (length ? ERROR_INVALID_NAME : ERROR_INVALID_PARAMETER),
+           "%s returned error %lu at length %lu.\n", debugstr_w(path), error, length);
+        if (length)
+            ok(!buffer[0], "%s did not clear the output at length %lu.\n", debugstr_w(path), length);
+        ok(buffer[length] == 0xcccc, "%s wrote past length %lu.\n", debugstr_w(path), length);
+    }
+}
+
+static void test_missing_volume_roots(void)
+{
+    WCHAR root[] = L"Z:\\", extended[] = L"\\\\?\\Z:\\";
+
+    test_missing_volume_root(L"\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\");
+    test_missing_volume_root(L"\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\dir\\file");
+
+    while (root[0] >= 'A' && GetDriveTypeW(root) != DRIVE_NO_ROOT_DIR)
+        --root[0];
+    if (root[0] < 'A')
+    {
+        skip("No unused drive letter.\n");
+        return;
+    }
+    extended[4] = root[0];
+    test_missing_volume_root(extended);
+    extended[2] = '.';
+    test_missing_volume_root(extended);
+}
+#endif
+
 static void test_GetVolumePathNameW(void)
 {
     WCHAR volume_path[MAX_PATH];
@@ -1972,6 +2017,9 @@ START_TEST(volume)
     test_FindFirstVolume();
     test_GetVolumePathNameA();
     test_GetVolumePathNameW();
+#ifdef __LIBERNT__
+    test_missing_volume_roots();
+#endif
     test_GetVolumeNameForVolumeMountPointA();
     test_GetVolumeNameForVolumeMountPointW();
     test_GetLogicalDriveStringsA();

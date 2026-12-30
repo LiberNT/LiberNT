@@ -845,6 +845,22 @@ GetVolumePathNameW(IN LPCWSTR lpszFileName,
     while (!BasepGetVolumeNameForVolumeMountPoint(FullPath.Buffer, VolumeNameBuf, 0x2000u, &MountPoint))
     {
         USHORT LastSlash;
+        DWORD Error = GetLastError();
+        BOOL ExtendedRoot = FullPath.Length == 7 * sizeof(WCHAR) &&
+                            FullPath.Buffer[0] == L'\\' && FullPath.Buffer[1] == L'\\' &&
+                            (FullPath.Buffer[2] == L'?' || FullPath.Buffer[2] == L'.') &&
+                            FullPath.Buffer[3] == L'\\' && FullPath.Buffer[5] == L':';
+
+        if ((Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND) &&
+            (ExtendedRoot || MOUNTMGR_IS_DOS_VOLUME_NAME_WB(&FullPath)))
+        {
+            RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeNameBuf);
+            RtlFreeHeap(RtlGetProcessHeap(), 0, FullPathBuf);
+            if (cchBufferLength && lpszVolumePathName)
+                lpszVolumePathName[0] = UNICODE_NULL;
+            SetLastError(cchBufferLength ? ERROR_INVALID_NAME : ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
 
         /* Not a mount point, but opening returning access denied? Assume it's one, just not
          * a reparse backed one (classic mount point, a device)!
