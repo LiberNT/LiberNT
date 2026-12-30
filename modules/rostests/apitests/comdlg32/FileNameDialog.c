@@ -693,20 +693,8 @@ static void test_folder_focus(void)
 
 static void remove_keyboard_directory(PCWSTR path)
 {
-    DWORD error, started = GetTickCount();
+    DWORD error = RemoveDirectoryW(path) ? ERROR_SUCCESS : GetLastError();
 
-    for (;;)
-    {
-        if (RemoveDirectoryW(path))
-        {
-            error = ERROR_SUCCESS;
-            break;
-        }
-        error = GetLastError();
-        if (error != ERROR_DIR_NOT_EMPTY || GetTickCount() - started >= 1000)
-            break;
-        Sleep(20);
-    }
     ok(error == ERROR_SUCCESS, "Removing %ls failed: %lu\n", path, error);
 }
 

@@ -25,18 +25,27 @@ public:
     BOOL RestartWatching();
     void QuitWatching();
     BOOL RequestAddWatcher();
-    BOOL RequestTermination();
+    BOOL TerminateAndWait();
     void ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesTransfered);
+    void CompleteIo();
+    void AddRef();
+    void Release();
 
 protected:
     HWND m_hNotifyWnd;
+    LONG m_Refs;
+    HANDLE m_Terminated;
     BOOL m_fDead;
     BOOL m_fRecursive;
+    BOOL m_Watching;
     CDirectoryList m_dir_list;
     OVERLAPPED m_overlapped;
     DWORD m_buffer[0x1000 / sizeof(DWORD)];
 
     BOOL CreateAPCThread();
+    BOOL RequestTermination();
+    void CloseDirectory();
+    void FinishTermination();
     void ProcessNotification();
     CDirectoryWatcher(HWND hNotifyWnd, LPCWSTR pszDirectoryPath, BOOL fSubTree);
 };
