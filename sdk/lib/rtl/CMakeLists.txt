@@ -98,7 +98,7 @@ list(APPEND SOURCE
     rangeset.c
     rbtree.c
     regquery.c
-    registry.c
+    registrykeys.c
     res.c
     resource.c
     rxact.c

@@ -182,6 +182,18 @@ RtlpGetMode(VOID);
 
 NTSTATUS
 NTAPI
+RtlpBuildRegistryPath(
+    _In_ ULONG RelativeTo,
+    _In_opt_ PCWSTR Path,
+    _Out_ PUNICODE_STRING FullPath);
+
+VOID
+NTAPI
+RtlpFreeRegistryPath(
+    _Inout_ PUNICODE_STRING FullPath);
+
+NTSTATUS
+NTAPI
 RtlpAllocateExecutableMemory(
     _Inout_ PVOID *BaseAddress,
     _Inout_ PSIZE_T Size,

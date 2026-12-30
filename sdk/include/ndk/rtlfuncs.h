@@ -4874,6 +4874,16 @@ RtlWriteRegistryValue(
     _In_ ULONG ValueLength
 );
 
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlDeleteRegistryValue(
+    _In_ ULONG RelativeTo,
+    _In_ PCWSTR Path,
+    _In_z_ PCWSTR ValueName
+);
+
 #ifdef NTOS_MODE_USER
 NTSYSAPI
 NTSTATUS
