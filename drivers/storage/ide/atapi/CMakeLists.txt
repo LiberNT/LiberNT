@@ -6,12 +6,16 @@ list(APPEND SOURCE
     atapi.c
     atapi.h
     ataqueue.h
+    channame.c
+    channel.c
+    channel.h
     debug.h
     dev_config.c
     dev_error.c
     dev_identify.c
     dev_power.c
     dev_timings.c
+    devlist.c
     devqueue.c
     enum.c
     fdo.c

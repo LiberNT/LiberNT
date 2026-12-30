@@ -1855,6 +1855,30 @@ static VOID RunCase(PCSTR Name, VOID (*Case)(VOID))
 
 #define RUN_CASE(Case) RunCase(#Case, Case)
 
+/* A new disk stands in the list next to the one it replaces, which is not removed yet */
+static VOID TestSwappedDisk(VOID)
+{
+    ULONG i;
+
+    StartPort(DEPTH, 0);
+    Channel.PdoList.Next = NULL;
+    Devices[2].Device.AtaScsiAddress = AtaMarshallScsiAddress(PORT, 1, 0);
+    AtaFdoDeviceListInsert(&Channel, &Devices[0], TRUE);
+    AtaFdoDeviceListInsert(&Channel, &Devices[1], TRUE);
+    Devices[1].RemovalPending = TRUE;
+    AtaFdoDeviceListInsert(&Channel, &Devices[2], TRUE);
+    for (i = 1; i <= 3; i++)
+    {
+        Request(ACTION_PORT_TIMING, DEVICES);
+        REST("timings for the new device");
+        HOST_CHECK_MSG(!(Devices[2].Device.QueueFlags & QUEUE_FLAG_FROZEN_PORT_BUSY), "round %u: the new disk stays frozen", i);
+        HOST_CHECK_MSG(Devices[2].Common.RemoveLock.Common.IoCount == 1, "round %u: %d references on the new disk", i,
+                       (int)Devices[2].Common.RemoveLock.Common.IoCount);
+        HOST_CHECK(Devices[0].Common.RemoveLock.Common.IoCount == 1 && Devices[1].Common.RemoveLock.Common.IoCount == 1);
+    }
+    Log[0] = 0;
+}
+
 int main(void)
 {
     RUN_CASE(TestScan);
@@ -1907,5 +1931,6 @@ int main(void)
     RUN_CASE(TestRemovalAfterFailedStart);
     RUN_CASE(TestRemovalWithoutSurprise);
     RUN_CASE(TestNextPowerRequest);
+    RUN_CASE(TestSwappedDisk);
     return HOST_CHECK_DONE();
 }
