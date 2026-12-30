@@ -66,7 +66,6 @@ static LIST_ENTRY gPowerNotifyList = { &gPowerNotifyList, &gPowerNotifyList };
 static LIST_ENTRY gPowerSettingList = { &gPowerSettingList, &gPowerSettingList };
 static ULONG gPowerNotifyCookie;
 static MONITOR_DISPLAY_STATE gConsoleDisplayState = PowerMonitorOn;
-static volatile LONG gConsoleDisplayWakePending;
 
 /* PRIVATE FUNCTIONS *********************************************************/
 
@@ -337,7 +336,6 @@ IntHandlePowerEventWorker(
         case PsW32DisplayState:
         {
             gConsoleDisplayState = (MONITOR_DISPLAY_STATE)Code;
-            InterlockedExchange(&gConsoleDisplayWakePending, 0);
             IntBroadcastPowerSetting(NULL, NULL, FALSE);
             break;
         }
@@ -498,7 +496,6 @@ IntHandlePowerStateWorker(
         case PowerState_MonitorOff:
         {
             gConsoleDisplayState = PowerMonitorOff;
-            InterlockedExchange(&gConsoleDisplayWakePending, 0);
             IntBroadcastPowerSetting(NULL, NULL, TRUE);
             break;
         }
@@ -1088,17 +1085,6 @@ UserRequestConsoleDisplayState(
     Status = ZwPowerInformation(SessionDisplayState, &Value, sizeof(Value), NULL, 0);
     if (!NT_SUCCESS(Status))
         ERR("Console display state %lu not requested: 0x%08lx\n", Value, Status);
-}
-
-VOID
-FASTCALL
-UserConsoleDisplayInput(VOID)
-{
-    if (gConsoleDisplayState == PowerMonitorOff &&
-        InterlockedExchange(&gConsoleDisplayWakePending, 1) == 0)
-    {
-        UserRequestConsoleDisplayState(PowerMonitorOn);
-    }
 }
 
 /* EOF */

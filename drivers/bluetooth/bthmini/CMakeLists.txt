@@ -6,8 +6,8 @@
 #
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/drivers/bluetooth/include
-    ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
+    ${LIBERNT_SOURCE_DIR}/drivers/bluetooth/include
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
 
 list(APPEND SOURCE
     bthmini.c
@@ -31,4 +31,4 @@ add_library(bthmini MODULE ${SOURCE} bthmini.rc)
 set_module_type(bthmini kmdfdriver)
 target_link_libraries(bthmini wdmsec libcntpr rsna_supplicant ${PSEH_LIB})
 add_importlibs(bthmini ntoskrnl hal cng)
-add_cd_file(TARGET bthmini DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET bthmini DESTINATION libernt/system32/drivers NO_CAB FOR all)

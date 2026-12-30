@@ -348,11 +348,7 @@ NtAlertThread(
                                        NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /*
-     * A caller in the kernel alerting on behalf of user mode still alerts the
-     * user-mode side, which is the side a thread waits alertably on.
-     */
-    KeAlertThread(&Thread->Tcb, UserMode);
+    KeAlertThread(&Thread->Tcb, PreviousMode);
     ObDereferenceObject(Thread);
 
     return STATUS_SUCCESS;

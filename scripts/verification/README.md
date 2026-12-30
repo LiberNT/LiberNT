@@ -246,6 +246,39 @@ The blkdebug profiles (`read`, `write`, `flush`, `sector`, `second`) execute ins
 
 The oracle grades survival and correctness, not the absence of errors. Clean error lines are expected evidence that injection fired; the verdict is `passed` when the matrix ran to its end marker, the system kept executing, and data written before the fault reads back intact. A matrix that never completes means the guest crashed, hung or its storage stack broke down — `failed`. An adapter that ignores the rules variable records no blkdebug attachment and the verdict is honestly `incomplete` rather than a silent pass without injection.
 
+## NTFS dismount after a media flush error
+
+Build `ntfstestimg` and `ntfs_apitest`. From the build directory, start
+the helper in a separate terminal on the QEMU host.
+
+```sh
+python3 ../scripts/verification/ntfs_dismount.py ntfstest.img
+```
+
+Add the printed drive and device arguments to one headless QEMU boot.
+The helper serves a private, memory-backed view of the scratch disk over
+a local Unix socket. Leave the boot disk and test payload on their usual
+devices. Make sure the guest has only one volume labelled `NTFSTEST`.
+Run the test as an administrator from another volume, then shut down.
+
+```bat
+set NTFS_FLUSH_RETRY=1
+ntfs_apitest.exe DismountFlushRetry
+```
+
+The first 4 KiB pattern arms the fault. The disk rejects every media
+flush with EIO until it sees the replacement pattern in the same block.
+LiberNT should return `STATUS_IO_DEVICE_ERROR`, allow the original file
+handle to read and write, and accept a second dismount on the original
+volume handle. The helper must observe a successful flush and a new read
+of the replacement data. Check both the guest result and the helper exit
+status. This test covers remount recovery. Power loss is outside its scope.
+
+For the Windows 11 reference run, start the helper with `--windows`.
+Windows completed the first dismount in this setup. The test checks that
+the remounted file holds the original pattern, and the helper requires
+evidence of a rejected flush before that read.
+
 ## Windows 11 jobs
 
 These are examples for a disposable test machine only. Create a clean checkpoint, ensure there are no pre-existing verifier settings and check that rollback works from the host. Run elevated where required. Use one compatible, independently installed non-boot test driver at a time. Never replace Windows system files. The generator cannot establish driver compatibility, image signing, boot criticality or isolation.

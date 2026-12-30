@@ -225,7 +225,7 @@ Return Value:
         // Increment system disk device count.
         //
 
-        configurationInformation->DiskCount++;
+        InterlockedIncrement((PLONG)&configurationInformation->DiskCount);
 #ifdef __LIBERNT__
         DiskSetFriendlyName(PhysicalDeviceObject);
 #endif
@@ -934,7 +934,7 @@ Return Value:
 
         FREE_POOL(fdoExtension->SenseData);
 
-        IoGetConfigurationInformation()->DiskCount--;
+        InterlockedDecrement((PLONG)&IoGetConfigurationInformation()->DiskCount);
 
     }
 

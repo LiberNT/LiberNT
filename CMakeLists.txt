@@ -14,7 +14,11 @@ if(POLICY CMP0116)
     cmake_policy(SET CMP0116 OLD)
 endif()
 
-project(REACTOS)
+project(LIBERNT)
+
+# Out-of-tree modules and older branches still use the previous names
+set(REACTOS_SOURCE_DIR ${LIBERNT_SOURCE_DIR})
+set(REACTOS_BINARY_DIR ${LIBERNT_BINARY_DIR})
 
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 set(CMAKE_INCLUDE_DIRECTORIES_PROJECT_BEFORE ON)
@@ -65,20 +69,20 @@ include(sdk/include/libernt/version.cmake)
 # Build stamp: the branch, commit and time the build was made from. It is
 # written once here so the first compile has it, and again at every build so a
 # tree that moved is stamped with where it moved to.
-set(LIBERNT_BUILDSTAMP_HEADER "${REACTOS_BINARY_DIR}/sdk/include/libernt/buildstamp.h")
+set(LIBERNT_BUILDSTAMP_HEADER "${LIBERNT_BINARY_DIR}/sdk/include/libernt/buildstamp.h")
 execute_process(COMMAND ${CMAKE_COMMAND}
-    -DSOURCE_DIR=${REACTOS_SOURCE_DIR}
+    -DSOURCE_DIR=${LIBERNT_SOURCE_DIR}
     -DOUTPUT=${LIBERNT_BUILDSTAMP_HEADER}
     -DBUILD_ARCH=${WINARCH}
     -DCOMPILER_ID=${CMAKE_C_COMPILER_ID}
-    -P ${REACTOS_SOURCE_DIR}/sdk/cmake/buildstamp.cmake)
+    -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/buildstamp.cmake)
 add_custom_target(buildstamp ALL
     COMMAND ${CMAKE_COMMAND}
-        -DSOURCE_DIR=${REACTOS_SOURCE_DIR}
+        -DSOURCE_DIR=${LIBERNT_SOURCE_DIR}
         -DOUTPUT=${LIBERNT_BUILDSTAMP_HEADER}
         -DBUILD_ARCH=${WINARCH}
         -DCOMPILER_ID=${CMAKE_C_COMPILER_ID}
-        -P ${REACTOS_SOURCE_DIR}/sdk/cmake/buildstamp.cmake
+        -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/buildstamp.cmake
     BYPRODUCTS ${LIBERNT_BUILDSTAMP_HEADER}
     COMMENT "Stamping the build with its branch, commit and time"
     VERBATIM)
@@ -86,10 +90,10 @@ add_custom_target(buildstamp ALL
 # Compile options
 include(sdk/cmake/config.cmake)
 
-if(REACTOS_TARGET_NT STREQUAL "0xA00")
-    set(REACTOS_TARGET_NTDDI "0x0A000010")
+if(LIBERNT_TARGET_NT STREQUAL "0xA00")
+    set(LIBERNT_TARGET_NTDDI "0x0A000010")
 else()
-    math(EXPR REACTOS_TARGET_NTDDI "${REACTOS_TARGET_NT} * 65536" OUTPUT_FORMAT HEXADECIMAL)
+    math(EXPR LIBERNT_TARGET_NTDDI "${LIBERNT_TARGET_NT} * 65536" OUTPUT_FORMAT HEXADECIMAL)
 endif()
 
 # Compiler flags handling
@@ -103,17 +107,17 @@ add_definitions(
 )
 
 # There doesn't seem to be a standard for __FILE__ being relative or absolute, so detect it at runtime.
-file(RELATIVE_PATH _PATH_PREFIX ${REACTOS_BINARY_DIR} ${REACTOS_SOURCE_DIR})
+file(RELATIVE_PATH _PATH_PREFIX ${LIBERNT_BINARY_DIR} ${LIBERNT_SOURCE_DIR})
 if (NOT MSVC AND ((CMAKE_C_COMPILER_ID STREQUAL "GNU") AND (CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL "8.0.0")
                OR (CMAKE_C_COMPILER_ID STREQUAL "Clang") AND (CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL "10.0.0")))
     # Thankfully, GCC has this
-    add_compile_options(-ffile-prefix-map=${REACTOS_SOURCE_DIR}=)
+    add_compile_options(-ffile-prefix-map=${LIBERNT_SOURCE_DIR}=)
     add_compile_options(-ffile-prefix-map=${_PATH_PREFIX}=)
 else()
     string(LENGTH ${_PATH_PREFIX} _PATH_PREFIX_LENGTH)
-    string(LENGTH ${REACTOS_SOURCE_DIR} REACTOS_SOURCE_DIR_LENGTH)
-    math(EXPR REACTOS_SOURCE_DIR_LENGTH "${REACTOS_SOURCE_DIR_LENGTH} + 1")
-    add_compile_definitions("$<$<COMPILE_LANGUAGE:C,CXX>:__RELFILE__=&__FILE__[__FILE__[0] == '.' ? ${_PATH_PREFIX_LENGTH} : ${REACTOS_SOURCE_DIR_LENGTH}]>")
+    string(LENGTH ${LIBERNT_SOURCE_DIR} LIBERNT_SOURCE_DIR_LENGTH)
+    math(EXPR LIBERNT_SOURCE_DIR_LENGTH "${LIBERNT_SOURCE_DIR_LENGTH} + 1")
+    add_compile_definitions("$<$<COMPILE_LANGUAGE:C,CXX>:__RELFILE__=&__FILE__[__FILE__[0] == '.' ? ${_PATH_PREFIX_LENGTH} : ${LIBERNT_SOURCE_DIR_LENGTH}]>")
 endif()
 
 if(MSVC_IDE)
@@ -225,7 +229,7 @@ else()
 
     # Add our own target properties
     # General module definitions
-    define_property(TARGET PROPERTY REACTOS_MODULE_TYPE
+    define_property(TARGET PROPERTY LIBERNT_MODULE_TYPE
         BRIEF_DOCS "The type of this module"
         FULL_DOCS [[
 The type of this module.
@@ -258,17 +262,17 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
         set_property(GLOBAL PROPERTY RULE_LAUNCH_COMPILE ccache)
     endif()
 
-    # Version Options (REACTOS_TARGET_NTDDI is computed unconditionally above
+    # Version Options (LIBERNT_TARGET_NTDDI is computed unconditionally above
     # so host-tools see the same value).
-    math(EXPR _NT_MAJOR "${REACTOS_TARGET_NT} / 256")
-    math(EXPR _NT_MINOR "${REACTOS_TARGET_NT} % 256")
-    math(EXPR _NT_VALUE "${REACTOS_TARGET_NT} + 0")
+    math(EXPR _NT_MAJOR "${LIBERNT_TARGET_NT} / 256")
+    math(EXPR _NT_MINOR "${LIBERNT_TARGET_NT} % 256")
+    math(EXPR _NT_VALUE "${LIBERNT_TARGET_NT} + 0")
 
-    add_definitions(-DWINVER=${REACTOS_TARGET_NT}
+    add_definitions(-DWINVER=${LIBERNT_TARGET_NT}
                     -D_WIN32_IE=0x0A00
-                    -D_WIN32_WINNT=${REACTOS_TARGET_NT}
-                    -D_WIN32_WINDOWS=${REACTOS_TARGET_NT}
-                    -D_SETUPAPI_VER=${REACTOS_TARGET_NT}
+                    -D_WIN32_WINNT=${LIBERNT_TARGET_NT}
+                    -D_WIN32_WINDOWS=${LIBERNT_TARGET_NT}
+                    -D_SETUPAPI_VER=${LIBERNT_TARGET_NT}
                     -DMINGW_HAS_SECURE_API=1
                     -DDXGKDDI_INTERFACE_VERSION=0x11007
                     -DDLL_EXPORT_VERSION=${DLL_EXPORT_VERSION}
@@ -276,10 +280,10 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
                     -DVER_PRODUCTMINORVERSION=${_NT_MINOR})
 
     add_definitions(
-        -DD3D_UMD_INTERFACE_VERSION=${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
+        -DD3D_UMD_INTERFACE_VERSION=${LIBERNT_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
     message(STATUS
-        "Display driver model: WDDM ${REACTOS_WDDM_LEVEL} compatibility ceiling "
-        "(UMD ABI ${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})")
+        "Display driver model: WDDM ${LIBERNT_WDDM_LEVEL} compatibility ceiling "
+        "(UMD ABI ${LIBERNT_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})")
 
     if(_NT_VALUE GREATER_EQUAL 2560)
         add_definitions(-DVER_PRODUCTBUILD=26100 -DVER_PRODUCTBUILD_QFE=1)
@@ -354,7 +358,7 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
     if(MSVC)
         include(sdk/cmake/msvc.cmake)
     elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
-        set(_REACTOS_CLANG_BUILD_CONFIG TRUE)
+        set(_LIBERNT_CLANG_BUILD_CONFIG TRUE)
         include(sdk/cmake/clang.cmake)
     else()
         include(sdk/cmake/gcc.cmake)
@@ -381,12 +385,12 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
         sdk/include/libernt/libs
         sdk/include/vcruntime
         sdk/include/winrt
-        ${REACTOS_BINARY_DIR}/sdk/include
-        ${REACTOS_BINARY_DIR}/sdk/include/psdk
-        ${REACTOS_BINARY_DIR}/sdk/include/ddk
-        ${REACTOS_BINARY_DIR}/sdk/include/dxsdk
-        ${REACTOS_BINARY_DIR}/sdk/include/libernt
-        ${REACTOS_BINARY_DIR}/sdk/include/libernt/mc
+        ${LIBERNT_BINARY_DIR}/sdk/include
+        ${LIBERNT_BINARY_DIR}/sdk/include/psdk
+        ${LIBERNT_BINARY_DIR}/sdk/include/ddk
+        ${LIBERNT_BINARY_DIR}/sdk/include/dxsdk
+        ${LIBERNT_BINARY_DIR}/sdk/include/libernt
+        ${LIBERNT_BINARY_DIR}/sdk/include/libernt/mc
         sdk/include/dxsdk
         sdk/lib/pseh/include
     )
@@ -397,9 +401,9 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
 
     # For MSVC builds, this puts all debug symbols file in the same directory.
     if(MSVC)
-        set(CMAKE_PDB_OUTPUT_DIRECTORY "${REACTOS_BINARY_DIR}/msvc_pdb")
+        set(CMAKE_PDB_OUTPUT_DIRECTORY "${LIBERNT_BINARY_DIR}/msvc_pdb")
     elseif(SEPARATE_DBG)
-        set(CMAKE_PDB_OUTPUT_DIRECTORY "${REACTOS_BINARY_DIR}/symbols")
+        set(CMAKE_PDB_OUTPUT_DIRECTORY "${LIBERNT_BINARY_DIR}/symbols")
     endif()
 
     add_custom_target(submodules)
@@ -457,7 +461,7 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
     # Create {bootcd, livecd, preinstall}.lst
     create_iso_lists()
 
-    file(MAKE_DIRECTORY ${REACTOS_BINARY_DIR}/sdk/include/libernt)
+    file(MAKE_DIRECTORY ${LIBERNT_BINARY_DIR}/sdk/include/libernt)
 
     add_dependency_footer()
 endif()

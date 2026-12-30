@@ -295,7 +295,7 @@ LiberNT/
 
 ## المساهمة
 
-أبلغ عن الأخطاء واقترح الميزات في [Issues](https://github.com/LiberNT/LiberNT/issues)، وستجد الأدلة والملاحظات في [Wiki](https://github.com/LiberNT/LiberNT/wiki).
+أبلغ عن الأخطاء واقترح الميزات في [Issues](https://github.com/LiberNT/LiberNT/issues)، وستجد الأدلة والملاحظات في [Wiki](https://libernt.com/wiki/).
 
 راجع [CONTRIBUTING.md](CONTRIBUTING.md) و[PULL_REQUEST_MANAGEMENT.md](PULL_REQUEST_MANAGEMENT.md). إن كنت تخطط لتغيير كبير، فاسأل أولًا في [Issues](https://github.com/LiberNT/LiberNT/issues) أو على [Discord](https://discord.gg/ETvp4kxHDZ).
 
@@ -339,7 +339,7 @@ LiberNT مشروع مستقل. وهو غير تابع لشركة Microsoft، و�
 - [زُر منظمة LiberNT](https://github.com/LiberNT)
 - [الموقع الإلكتروني](https://libernt.com)
 - [نزّل أحدث نسخة](https://github.com/LiberNT/LiberNT/releases)
-- [Wiki](https://github.com/LiberNT/LiberNT/wiki)
+- [Wiki](https://libernt.com/wiki/)
 - تحدّث معنا على [Discord](https://discord.gg/ETvp4kxHDZ) أو [Matrix](https://matrix.to/#/#libernt:matrix.org)
 
 </div>

@@ -265,19 +265,57 @@ SepDumpAccessAndStatusList(
 
 #define SEP_SID_SET_CAPABILITIES 2
 
-#define SEP_LOWBOX_LPAC 0x1
+NTSTATUS
+SepReferenceLowboxNumber(
+    _In_ ULONG SessionId,
+    _In_ PSID Package,
+    _Out_ PSEP_LOWBOX_NUMBER_ENTRY *Entry);
 
-typedef struct _SEP_LOWBOX_INFO
+VOID
+SepShareLowboxNumber(
+    _Inout_ PSEP_LOWBOX_NUMBER_ENTRY Entry);
+
+VOID
+SepDereferenceLowboxNumber(
+    _Inout_ PSEP_LOWBOX_NUMBER_ENTRY Entry);
+
+NTSTATUS
+SepReferenceCachedHandles(
+    _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
+    _In_ const SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR *Descriptor,
+    _In_ ULONG SessionId,
+    _In_ ULONG HandleCount,
+    _In_reads_opt_(HandleCount) const HANDLE *Handles,
+    _In_ KPROCESSOR_MODE HandleMode,
+    _Out_ PSEP_CACHED_HANDLES_ENTRY *Entry);
+
+VOID
+SepShareCachedHandles(
+    _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
+    _Inout_ PSEP_CACHED_HANDLES_ENTRY Entry);
+
+VOID
+SepDereferenceCachedHandles(
+    _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
+    _Inout_ PSEP_CACHED_HANDLES_ENTRY Entry);
+
+NTSTATUS
+SepSetTokenBnoIsolation(
+    _Inout_ PTOKEN Token,
+    _In_ PCUNICODE_STRING Prefix,
+    _In_ ULONG HandleCount,
+    _In_reads_(HandleCount) const HANDLE *Handles,
+    _In_ KPROCESSOR_MODE HandleMode);
+
+VOID
+SepDeleteCachedHandlesTable(
+    _Inout_ PSEP_CACHED_HANDLES_TABLE Table);
+
+typedef struct _SEP_TOKEN_ATTRIBUTES_CHANGE
 {
-    ULONG Flags;
-    ULONG LowBoxNumber;
-    ULONG SessionId;
-    PSID PackageSid;
-    ULONG CapabilityCount;
-    PSID_AND_ATTRIBUTES Capabilities;
-    ULONG HandleCount;
-    PVOID *Handles;
-} SEP_LOWBOX_INFO, *PSEP_LOWBOX_INFO;
+    PVOID Attributes;
+    PULONG Operations;
+} SEP_TOKEN_ATTRIBUTES_CHANGE, *PSEP_TOKEN_ATTRIBUTES_CHANGE;
 
 extern ERESOURCE SepSubjectContextLock;
 
@@ -676,8 +714,29 @@ SepRmInsertLogonSessionIntoToken(
     _Inout_ PTOKEN Token);
 
 NTSTATUS
+SepRmLinkLogonSessions(
+    _In_ PTOKEN Full,
+    _In_ PTOKEN FullCopy,
+    _In_ PTOKEN Limited,
+    _In_ PTOKEN LimitedCopy);
+
+VOID
+SepRmReferenceLinkedTokens(
+    _In_ PTOKEN Token,
+    _Outptr_result_maybenull_ PTOKEN *Own,
+    _Outptr_result_maybenull_ PTOKEN *Partner);
+
+NTSTATUS
 SepRmReferenceLogonSession(
     _Inout_ PLUID LogonLuid);
+
+TOKEN_ELEVATION_TYPE
+SepRmTokenElevationType(
+    _In_ PTOKEN Token);
+
+BOOLEAN
+SepRmTokenTakesPartner(
+    _In_ PTOKEN Token);
 
 NTSTATUS
 NTAPI
@@ -716,6 +775,61 @@ SepAcquireTokenLockShared(
     _Inout_ PTOKEN Token);
 
 NTSTATUS
+SepAnswerSecurityAttributes(
+    _In_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information,
+    _In_reads_opt_(NameCount) PCUNICODE_STRING Names,
+    _In_ ULONG NameCount,
+    _Out_writes_bytes_opt_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG_PTR Placed,
+    _Out_ PULONG Needed);
+
+VOID
+SepFreeSecurityAttributes(
+    _In_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information);
+
+BOOLEAN
+SepAnswersToAllPackages(
+    _In_ PTOKEN Token);
+
+NTSTATUS
+SepInheritSecurityAttributes(
+    _Inout_ PTOKEN Token);
+
+NTSTATUS
+SepMakeSecurityAttributes(
+    _In_opt_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Source,
+    _Outptr_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION *NewInformation);
+
+BOOLEAN
+SepQueryProcUnique(
+    _In_ PTOKEN Token,
+    _Out_writes_(2) PULONG64 Numbers);
+
+NTSTATUS
+SepQueryLinkedToken(
+    _In_ PTOKEN Token,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PHANDLE LinkedToken);
+
+NTSTATUS
+SepReadSecurityAttributesAnswer(
+    _In_ PVOID Answer,
+    _Outptr_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION *NewInformation);
+
+NTSTATUS
+SepSetLinkedToken(
+    _In_ PTOKEN Token,
+    _In_ HANDLE LinkedToken,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+SepSetSecurityAttributes(
+    _Inout_ PTOKEN Token,
+    _In_ const SEP_TOKEN_ATTRIBUTES_CHANGE *Given,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
 NTAPI
 SepCopyImpersonationToken(
     _In_ PACCESS_TOKEN Token,
@@ -751,38 +865,72 @@ SepDeleteToken(
     _In_ PVOID ObjectBody);
 
 VOID
-SepDropTokenGroup(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Index);
-
-VOID
-SepDropTokenPrivilege(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Index);
+SepRenewSidHash(
+    _Inout_ PTOKEN Token);
 
 ULONG
 NTAPI
 SepGetTokenIntegrityRid(
     _In_ PACCESS_TOKEN Token);
 
+#define SEP_DYNAMIC_CHARGE 4096
+
+ULONG
+SepChangeableLength(
+    _In_opt_ PSID PrimaryGroup,
+    _In_opt_ PACL DefaultDacl);
+
 NTSTATUS
-SepGrowChangeablePart(
+SepWriteChangeablePart(
     _Inout_ PTOKEN Token,
-    _In_ ULONG Needed);
+    _In_opt_ PSID PrimaryGroup,
+    _In_opt_ PACL DefaultDacl);
 
 CODE_SEG("INIT")
 BOOLEAN
 NTAPI
 SepInitializeTokenImplementation(VOID);
 
-VOID
-NTAPI
+NTSTATUS
 SepMarkLessPrivilegedAppContainer(
-    _In_ PACCESS_TOKEN Token);
+    _Inout_ PTOKEN Token);
 
 VOID
 SepNoteTokenPrivilegeFlags(
     _Inout_ PTOKEN Token);
+
+#define SEP_MAX_PRIVILEGE_ENTRIES 66
+#define SEP_PRIVILEGE_BIT(Privilege) (1ULL << (Privilege))
+
+/* Windows 11 looks at the low six bits alone when a privilege is adjusted or checked */
+FORCEINLINE
+ULONG64
+SepPrivilegeBit(
+    _In_ const LUID *Privilege)
+{
+    return SEP_PRIVILEGE_BIT(Privilege->LowPart & 63);
+}
+
+NTSTATUS
+SepPackPrivileges(
+    _In_reads_(Count) const LUID_AND_ATTRIBUTES *Privileges,
+    _In_ ULONG Count,
+    _Out_ PSEP_TOKEN_PRIVILEGES Packed);
+
+ULONG
+SepCountPrivileges(
+    _In_ ULONG64 Privileges);
+
+ULONG
+SepPrivilegeAttributes(
+    _In_ const SEP_TOKEN_PRIVILEGES *Privileges,
+    _In_ ULONG64 Bit);
+
+VOID
+SepListPrivileges(
+    _In_ const SEP_TOKEN_PRIVILEGES *Privileges,
+    _In_ ULONG64 Listed,
+    _Out_ PLUID_AND_ATTRIBUTES List);
 
 ULONG
 NTAPI
@@ -798,10 +946,17 @@ SepLimitGroups(
     _Inout_updates_(Count) PSID_AND_ATTRIBUTES Groups,
     _In_ ULONG Count);
 
-BOOLEAN
-SepLimitedTokenKeeps(
-    _In_ const LUID *Privilege,
+ULONG64
+SepLimitedTokenPrivileges(
     _In_ BOOLEAN LostGroup);
+
+ULONG64
+SepPrivilegesAllowedByIntegrity(
+    _In_ PTOKEN Token);
+
+VOID
+SepLimitPrivilegesToIntegrity(
+    _Inout_ PTOKEN Token);
 
 BOOLEAN
 SepTokenIsElevated(

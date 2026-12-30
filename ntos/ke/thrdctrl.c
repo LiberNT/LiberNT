@@ -352,9 +352,10 @@ KeStartThread(
     Thread->BasePriority = (SCHAR)Process->BasePriority;
     Thread->Priority = Thread->BasePriority;
     Thread->QuantumReset = (UCHAR)Process->QuantumReset;
-    Thread->DisableBoost = Process->DisableBoost;
-    Thread->AutoAlignment = Process->AutoAlignment;
-    Thread->DisableQuantum = Process->DisableQuantum;
+    InterlockedOr((PLONG)&Thread->ThreadFlags,
+                  (Process->DisableBoost ? (1L << KTHREAD_DISABLE_BOOST_BIT) : 0) |
+                  (Process->AutoAlignment ? (1L << KTHREAD_AUTO_ALIGNMENT_BIT) : 0) |
+                  (Process->DisableQuantum ? (1L << KTHREAD_DISABLE_QUANTUM_BIT) : 0));
     KiSetThreadQuantum(Thread, Process->QuantumReset);
 
     Group = KiProcessPrimaryGroup(Process);
@@ -924,7 +925,7 @@ KeAlertThreadByThreadId(
     if ((Thread->State == Waiting) &&
         (Thread->WaitReason == WrAlertByThreadId))
     {
-        KiUnwaitThread(Thread, STATUS_ALERTED, THREAD_ALERT_INCREMENT);
+        KiUnwaitThread(Thread, STATUS_ALERTED, EVENT_INCREMENT);
         Woken = TRUE;
     }
     else
@@ -1524,7 +1525,7 @@ KiSetSystemAffinityThread(
         }
     }
 
-    Thread->SystemAffinityActive = TRUE;
+    KiSetThreadMiscFlag(Thread, KTHREAD_SYSTEM_AFFINITY_ACTIVE_BIT);
     KiSetAffinityThread(Thread, NewAffinity);
 
     KiReleaseThreadLock(Thread);
@@ -1579,7 +1580,7 @@ KiRevertToUserGroupAffinityThread(
     }
     else
     {
-        Thread->SystemAffinityActive = FALSE;
+        KiClearThreadMiscFlag(Thread, KTHREAD_SYSTEM_AFFINITY_ACTIVE_BIT);
         KiThreadCpuSetAffinity(Thread, KiThreadUserAffinity(Thread), NewAffinity);
         KiSetAffinityThread(Thread, NewAffinity);
     }
@@ -1681,12 +1682,15 @@ KeSetKernelStackSwapEnable(
     _In_ BOOLEAN Enable)
 {
     PKTHREAD Thread = KeGetCurrentThread();
-    BOOLEAN Previous;
 
-    Previous = (BOOLEAN)Thread->EnableStackSwap;
-    Thread->EnableStackSwap = Enable;
+    if (Enable)
+    {
+        return InterlockedBitTestAndSet((PLONG)&Thread->ThreadFlags,
+                                        KTHREAD_ENABLE_STACK_SWAP_BIT);
+    }
 
-    return Previous;
+    return InterlockedBitTestAndReset((PLONG)&Thread->ThreadFlags,
+                                      KTHREAD_ENABLE_STACK_SWAP_BIT);
 }
 
 /*

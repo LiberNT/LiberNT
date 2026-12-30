@@ -1076,7 +1076,10 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->HighGraphicsPriority = Boolean ? 1 : 0;
+            if (Boolean)
+                PspSetProcessFlag3(Process, PSF3_HIGH_GRAPHICS_PRIORITY_BIT);
+            else
+                PspClearProcessFlag3(Process, PSF3_HIGH_GRAPHICS_PRIORITY_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -1170,7 +1173,7 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->SubsystemProcess = TRUE;
+            PspSetProcessFlag3(Process, PSF3_SUBSYSTEM_PROCESS_BIT);
             Status = STATUS_SUCCESS;
             break;
 

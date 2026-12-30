@@ -1,4 +1,4 @@
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 
 spec2def(opcservices.dll opcservices.spec ADD_IMPORTLIB)
 
@@ -18,5 +18,5 @@ set_module_type(opcservices win32dll)
 target_compile_definitions(opcservices PRIVATE __WINESRC__)
 target_link_libraries(opcservices uuid wine wine_dll_register wine_dll_canunload zlib)
 add_importlibs(opcservices ole32 advapi32 urlmon xmllite oleaut32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET opcservices DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET opcservices DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(opcservices)

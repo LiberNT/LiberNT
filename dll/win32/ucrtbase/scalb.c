@@ -5,11 +5,14 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <errno.h>
 #include <stdint.h>
 #include <fenv.h>
 #include <float.h>
 #include <math.h>
 #include <string.h>
+
+double __cdecl __acrt_report_math_error(int type, const char *name, double arg1, double arg2, double retval, int error);
 
 /* On 64-bit Windows 11 a downward scaling into the subnormal range truncates
    the significand at the result precision instead of rounding it, and the
@@ -44,4 +47,9 @@ double __cdecl ucrt_scalb_result(double value, long scale, double result, fenv_t
         result = scalb_truncated_subnormal(value, scale);
     fesetenv(env);
     return result;
+}
+
+double __cdecl ucrt_scalb_overflow(double value, long scale, double result)
+{
+    return __acrt_report_math_error(_OVERFLOW, "_scalb", value, scale, result, ERANGE);
 }

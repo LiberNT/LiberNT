@@ -2,7 +2,7 @@
 spec2def(scsiport.sys scsiport.spec ADD_IMPORTLIB)
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/sptilib)
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/sptilib)
 
 # Link GCC stack protector lib
 if (STACK_PROTECTOR)
@@ -32,4 +32,4 @@ add_pch(scsiport scsiport.h "${PCH_SKIP_SOURCE}")
 set_module_type(scsiport kernelmodedriver)
 target_link_libraries(scsiport sptilib ${PSEH_LIB})
 add_importlibs(scsiport ntoskrnl hal)
-add_cd_file(TARGET scsiport DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET scsiport DESTINATION libernt/system32/drivers NO_CAB FOR all)

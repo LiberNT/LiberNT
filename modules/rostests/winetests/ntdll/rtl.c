@@ -1721,6 +1721,43 @@ static void init_ip6(IN6_ADDR* addr, const int src[8])
     }
 }
 
+#ifdef __LIBERNT__
+static void test_RtlIpv6AddressToStringW(void)
+{
+    static const struct
+    {
+        const WCHAR *address;
+        int ip[8];
+    } tests[] =
+    {
+        { L"1111:0:0:2222::3333",        { 0x1111, 0, 0, 0x2222, 0, 0, 0, 0x3333 } },
+        { L"1111:0:0:2222:3333::",       { 0x1111, 0, 0, 0x2222, 0x3333, 0, 0, 0 } },
+        { L"0:0:1111::2222:3333",        { 0, 0, 0x1111, 0, 0, 0, 0x2222, 0x3333 } },
+        { L"1111::2222:0:0:3333:4444",   { 0x1111, 0, 0, 0x2222, 0, 0, 0x3333, 0x4444 } },
+        { L"::1111:2222:3333:4444:0:0",  { 0, 0, 0x1111, 0x2222, 0x3333, 0x4444, 0, 0 } },
+        { L"1111::2222:0:0:3333",        { 0x1111, 0, 0, 0, 0x2222, 0, 0, 0x3333 } },
+        { L"1111:0:2222:0:3333:0:4444:0", { 0x1111, 0, 0x2222, 0, 0x3333, 0, 0x4444, 0 } },
+        { L"::",                         { 0 } }
+    };
+    WCHAR buffer[46], *end;
+    IN6_ADDR ip;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        size_t length = wcslen(tests[i].address);
+
+        init_ip6(&ip, tests[i].ip);
+        memset(buffer, '#', sizeof(buffer));
+        end = RtlIpv6AddressToStringW(&ip, buffer);
+        ok(!memcmp(buffer, tests[i].address, (length + 1) * sizeof(*buffer)),
+           "case %u: got %s, expected %s\n", i, wine_dbgstr_wn(buffer, ARRAY_SIZE(buffer)),
+           wine_dbgstr_w(tests[i].address));
+        ok(end == buffer + length, "case %u: got end %p, expected %p\n", i, end, buffer + length);
+    }
+}
+#endif
+
 static void test_RtlIpv6AddressToString(void)
 {
     CHAR buffer[50];
@@ -2179,6 +2216,12 @@ static void test_RtlIpv6StringToAddressEx(void)
             { 0x1ff, 0, 0, 0, 0x800, 8, 0xc20, 0x7a41 } },
         { "[ff01::8:800:200C:417A%1000000]:8080",           STATUS_SUCCESS,             1000000,    0x901f,
             { 0x1ff, 0, 0, 0, 0x800, 8, 0xc20, 0x7a41 } },
+        { "[::1%010]:010",                                  STATUS_SUCCESS,             10,         0x0800,
+            { 0, 0, 0, 0, 0, 0, 0, 0x0100 } },
+        { "[::1%08]:0x50",                                  STATUS_SUCCESS,             8,          0x5000,
+            { 0, 0, 0, 0, 0, 0, 0, 0x0100 } },
+        { "::1%5000000000",                                STATUS_INVALID_PARAMETER,   0xbadf00d,  0xbeef,
+            { 0, 0, 0, 0, 0, 0, 0, 0x0100 } },
         { "[ff01::8:800:200C:417A%4294967295]:8080",        STATUS_SUCCESS,             0xffffffff, 0x901f,
             { 0x1ff, 0, 0, 0, 0x800, 8, 0xc20, 0x7a41 } },
         { "[ff01::8:800:200C:417A%4294967296]:8080",        STATUS_INVALID_PARAMETER,   0xbadf00d,  0xbeef,
@@ -4414,6 +4457,9 @@ START_TEST(rtl)
     test_RtlIpv4StringToAddress();
     test_RtlIpv4StringToAddressEx();
     test_RtlIpv6AddressToString();
+#ifdef __LIBERNT__
+    test_RtlIpv6AddressToStringW();
+#endif
     test_RtlIpv6AddressToStringEx();
     test_RtlIpv6StringToAddress();
     test_RtlIpv6StringToAddressEx();

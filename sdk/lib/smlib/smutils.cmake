@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys)
 
 list(APPEND SOURCE
     smutils.c

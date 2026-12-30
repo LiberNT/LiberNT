@@ -1,5 +1,5 @@
 
-set(MBEDTLS_DIR ${REACTOS_SOURCE_DIR}/dll/3rdparty/mbedtls)
+set(MBEDTLS_DIR ${LIBERNT_SOURCE_DIR}/dll/3rdparty/mbedtls)
 add_host_tool(syscatalog
     syscatalog.c
     ${MBEDTLS_DIR}/aes.c
@@ -18,7 +18,7 @@ add_host_tool(syscatalog
     ${MBEDTLS_DIR}/rsa_alt_helpers.c
     ${MBEDTLS_DIR}/sha1.c
     ${MBEDTLS_DIR}/sha256.c)
-target_include_directories(syscatalog PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${MBEDTLS_DIR} ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs)
+target_include_directories(syscatalog PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${MBEDTLS_DIR} ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs)
 target_compile_definitions(syscatalog PRIVATE MBEDTLS_CONFIG_FILE="syscatalog_config.h")
 if(NOT MSVC)
     target_compile_options(syscatalog PRIVATE -O2)

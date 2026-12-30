@@ -26,10 +26,14 @@ typedef struct _TEST_ATTRIBUTES
 } TEST_ATTRIBUTES, *PTEST_ATTRIBUTES;
 
 typedef NTSTATUS (NTAPI *PSE_QUERY_ATTRIBUTES)(PACCESS_TOKEN, PUNICODE_STRING, ULONG, PVOID, ULONG, PULONG);
+typedef BOOLEAN (NTAPI *PSE_ATTRIBUTE_PRESENT)(PACCESS_TOKEN, PUNICODE_STRING, ULONG);
 
 START_TEST(SeQuerySecurityAttributes)
 {
+    static const ULONG SidSets[] = {0, 1, 2, 3, MAXULONG};
     PSE_QUERY_ATTRIBUTES Query;
+    PSE_ATTRIBUTE_PRESENT Present;
+    ULONG i;
     UNICODE_STRING Name, Names[2];
     PACCESS_TOKEN Token;
     HANDLE TokenHandle;
@@ -53,6 +57,23 @@ START_TEST(SeQuerySecurityAttributes)
     {
         PsDereferencePrimaryToken(Token);
         return;
+    }
+
+    RtlInitUnicodeString(&Name, L"SeSecurityAttributePresent");
+    Present = MmGetSystemRoutineAddress(&Name);
+    ok(Present != NULL, "SeSecurityAttributePresent missing\n");
+    for (i = 0; Present != NULL && i < RTL_NUMBER_OF(SidSets); i++)
+    {
+        RtlInitUnicodeString(&Name, L"TSA://ProcUnique");
+        ok_eq_bool(Present(Token, &Name, SidSets[i]), TRUE);
+        RtlInitUnicodeString(&Name, L"tsa://procunique");
+        ok_eq_bool(Present(Token, &Name, SidSets[i]), TRUE);
+        RtlInitUnicodeString(&Name, L"TSA://ProcUniqu");
+        ok_eq_bool(Present(Token, &Name, SidSets[i]), FALSE);
+        RtlInitUnicodeString(&Name, L"LIBERNT://NoSuchAttribute");
+        ok_eq_bool(Present(Token, &Name, SidSets[i]), FALSE);
+        RtlInitUnicodeString(&Name, L"");
+        ok_eq_bool(Present(Token, &Name, SidSets[i]), FALSE);
     }
 
     Length = 0x77;

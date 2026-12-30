@@ -725,7 +725,6 @@ LxUnixNodeId(
     _Out_ PLONG64 Id)
 {
     FILE_INTERNAL_INFORMATION Internal;
-    OBJECT_ATTRIBUTES ObjectAttributes;
     IO_STATUS_BLOCK Iosb;
     HANDLE Handle;
     NTSTATUS Status;
@@ -743,10 +742,8 @@ LxUnixNodeId(
     }
     if ((Node->Mount == NULL) || (Node->Mount->Kind != LxFsNt))
         return -LX_ECONNREFUSED;
-    InitializeObjectAttributes(&ObjectAttributes, &Node->NtPath, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwOpenFile(&Handle, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &ObjectAttributes, &Iosb,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                        FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT);
+    Status = LxNtCreate(LxCurrentClient(), NULL, &Node->NtPath, FILE_READ_ATTRIBUTES, FILE_OPEN,
+                        FILE_SYNCHRONOUS_IO_NONALERT, 0, LX_NT_SHARE, &Handle);
     if (!NT_SUCCESS(Status))
         return -LxStatusToErrno(Status);
     Status = ZwQueryInformationFile(Handle, &Iosb, &Internal, sizeof(Internal), FileInternalInformation);

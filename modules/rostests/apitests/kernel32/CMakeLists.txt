@@ -92,12 +92,14 @@ list(APPEND SOURCE
     ConsoleVirtualTerminal.c
     CopyContext.c
     CopyFile.c
+    UnstartedThreadExit.c
     VerifyPackageNames.c
     ZeroFillExtend.c
     OplockCreate.c
     OplockFilter.c
     OplockLevel2Break.c
     CopyFileProgress.c
+    CopyFileRestart.c
     CopyFileSharing.c
     CpuSetsApi.c
     CreateAfterMissingName.c
@@ -111,6 +113,7 @@ list(APPEND SOURCE
     BatchShellPath.c
     JobCloseAssign.c
     ProcessIdToSessionId.c
+    ProcessInitModuleName.c
     ProcessImageRename.c
     PipeRelisten.c
     PipeTransactMoreData.c
@@ -186,6 +189,7 @@ list(APPEND SOURCE
     interlck.c
     IoCompletion.c
     CancelIoEx.c
+    CancelWaitingOpen.c
     CreateProcessParameters.c
     IsDBCSLeadByteEx.c
     JapaneseCalendar.c
@@ -205,8 +209,10 @@ list(APPEND SOURCE
     OpenFileModes.c
     LoaderLock.c
     PagingFileOpen.c
+    ChildProcessPolicy.c
     ProcessMitigationPolicy.c
     PriorityBoost.c
+    WakePriority.c
     QuantumRoundRobin.c
     RegisterWaitPeriodic.c
     VirtualUnlock.c

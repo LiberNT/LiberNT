@@ -2409,6 +2409,21 @@ static BOOL ShellExecute_ShellLinkWithProcess(LPSHELLEXECUTEINFOW psei)
     return TRUE;
 }
 
+static UINT GetMissingItemError(const SHELLEXECUTEINFOW *sei)
+{
+    WCHAR path[MAX_PATH];
+    LPCWSTR file = sei->lpFile;
+
+    if ((sei->fMask & SEE_MASK_IDLIST) && sei->lpIDList)
+        file = SHGetPathFromIDListW((LPCITEMIDLIST)sei->lpIDList, path) ? path : NULL;
+    if (StrIsNullOrEmpty(file) || PathIsRelativeW(file) || GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES)
+        return 0;
+    DWORD error = GetLastError();
+    if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+        return 0;
+    return file == path ? error : ERROR_FILE_NOT_FOUND;
+}
+
 static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
 {
     static const DWORD unsupportedFlags =
@@ -2622,14 +2637,28 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
             return TRUE;
         }
         UINT err = HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : GetLastError();
+        UINT missing = GetMissingItemError(&sei_tmp);
         if (err == ERROR_CANCELLED)
         {
-            sei->hInstApp = (HINSTANCE)SE_ERR_ACCESSDENIED;
+            sei->hInstApp = (HINSTANCE)(UINT_PTR)(missing ? missing : SE_ERR_ACCESSDENIED);
             SetLastError(ERROR_CANCELLED);
             return FALSE;
         }
+        if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND)
+            missing = 0;
+        if (missing)
+            err = missing;
+        if (missing || err == ERROR_ACCESS_DENIED)
+            retval = err;
         SetLastError(err ? err : ERROR_ACCESS_DENIED);
-        return ExecuteFailed(retval, *sei, NULL, FALSE) > 32;
+        if (ExecuteFailed(retval, *sei, NULL, FALSE) > 32)
+            return TRUE;
+        if (missing && !(sei->fMask & SEE_MASK_FLAG_NO_UI))
+        {
+            sei->hInstApp = (HINSTANCE)(UINT_PTR)missing;
+            SetLastError(ERROR_CANCELLED);
+        }
+        return FALSE;
     }
 
     if ((sei_tmp.fMask & SEE_MASK_NOCLOSEPROCESS) &&
