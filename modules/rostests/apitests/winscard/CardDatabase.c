@@ -357,6 +357,81 @@ static VOID TestInterfacesAndProviders(VOID)
         SCardFreeMemory(0, Allocated);
 }
 
+static LONG CreateRegistryCard(PCWSTR Card, const BYTE *AtrData, DWORD AtrSize)
+{
+    WCHAR Path[256];
+    HKEY Key = NULL;
+    DWORD Disposition = 0;
+    LONG Error;
+
+    if (wcslen(CARDS_KEY) + wcslen(Card) >= ARRAYSIZE(Path))
+        return ERROR_BUFFER_OVERFLOW;
+    wcscpy(Path, CARDS_KEY);
+    wcscat(Path, Card);
+    Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, Path, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, &Disposition);
+    if (Error)
+        return Error;
+    Error = RegSetValueExW(Key, L"ATR", 0, REG_BINARY, AtrData, AtrSize);
+    RegCloseKey(Key);
+    if (Error && Disposition == REG_CREATED_NEW_KEY)
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, Path);
+    return Error;
+}
+
+static LONG DeleteRegistryCard(PCWSTR Card)
+{
+    WCHAR Path[256];
+
+    if (wcslen(CARDS_KEY) + wcslen(Card) >= ARRAYSIZE(Path))
+        return ERROR_BUFFER_OVERFLOW;
+    wcscpy(Path, CARDS_KEY);
+    wcscat(Path, Card);
+    return RegDeleteKeyW(HKEY_LOCAL_MACHINE, Path);
+}
+
+static VOID TestLegacyLookup(VOID)
+{
+    static const BYTE Empty = 0;
+    static const BYTE BadTs[SCARD_ATR_LENGTH] = { 0x3a, 0x00 };
+    BOOL Created33 = FALSE, Created34 = FALSE, CreatedZero = FALSE;
+    LONG Error;
+
+    Error = CreateRegistryCard(CARD L" Legacy33", Atr33, sizeof(Atr33));
+    ok(Error == ERROR_SUCCESS, "create legacy 33: %ld\n", Error);
+    if (!Error)
+        Created33 = TRUE;
+
+    Error = CreateRegistryCard(CARD L" Legacy34", Atr34, sizeof(Atr34));
+    ok(Error == ERROR_SUCCESS, "create legacy 34: %ld\n", Error);
+    if (!Error)
+        Created34 = TRUE;
+
+    if (Created33 && Created34)
+    {
+        CheckList("legacy 33 enumerated", NULL, NULL, 0, CARD L" Legacy33");
+        CheckList("legacy 34 enumerated", NULL, NULL, 0, CARD L" Legacy34");
+        CheckList("legacy 33 ATR lookup", Atr33, NULL, 0, CARD L" Legacy33");
+        CheckList("legacy 34 ATR lookup", Atr34, NULL, 0, NULL);
+    }
+
+    if (Created34)
+        ok(DeleteRegistryCard(CARD L" Legacy34") == ERROR_SUCCESS, "delete legacy 34\n");
+    if (Created33)
+        ok(DeleteRegistryCard(CARD L" Legacy33") == ERROR_SUCCESS, "delete legacy 33\n");
+
+    Error = CreateRegistryCard(CARD L" LegacyZero", &Empty, 0);
+    ok(Error == ERROR_SUCCESS, "create legacy zero: %ld\n", Error);
+    if (!Error)
+        CreatedZero = TRUE;
+
+    if (CreatedZero)
+    {
+        CheckList("legacy zero enumerated", NULL, NULL, 0, CARD L" LegacyZero");
+        CheckList("legacy zero invalid TS lookup", BadTs, NULL, 0, NULL);
+        ok(DeleteRegistryCard(CARD L" LegacyZero") == ERROR_SUCCESS, "delete legacy zero\n");
+    }
+}
+
 static VOID TestForget(VOID)
 {
     static PCWSTR Names[] = { CARD L" Bare", CARD L" T1", CARD L" T0", CARD L" Short", CARD L" Inverse",
@@ -381,7 +456,7 @@ START_TEST(CardDatabase)
                                   CARD L" Partial", CARD L" MaskedT0", CARD L" MaskedZeroTs", CARD L" MaskedAllZero",
                                   CARD L" MaskedTrunc", CARD L" MaskedBadTs", CARD L" MaskedMax33",
                                   CARD L" MaskedAnsi", CARD L" UnmaskedMax33", CARD L" UnmaskedLen34",
-                                  CARD L" Parsed" };
+                                  CARD L" Parsed", CARD L" Legacy33", CARD L" Legacy34", CARD L" LegacyZero" };
     ULONG i;
 
     for (i = 0; i < ARRAYSIZE(Leftovers); i++)
@@ -390,4 +465,5 @@ START_TEST(CardDatabase)
     TestList();
     TestInterfacesAndProviders();
     TestForget();
+    TestLegacyLookup();
 }
