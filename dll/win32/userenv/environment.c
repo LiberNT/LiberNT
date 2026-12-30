@@ -493,22 +493,56 @@ SetShellFolderVariable(
     _In_ PCWSTR pszDefault,
     _In_ PWSTR pszVariable)
 {
-    WCHAR szPath[MAX_PATH];
+    static const WCHAR szProfileVariable[] = L"%USERPROFILE%";
+    PCWSTR pszFolder = pszDefault;
+    PCWSTR pszSeparator = L"";
+    PWSTR pszValue = NULL;
+    PWSTR pszPath;
+    SIZE_T cchPath;
     DWORD dwType = REG_NONE;
-    DWORD dwSize = sizeof(szPath) - sizeof(WCHAR);
+    DWORD dwSize = 0;
 
-    ZeroMemory(szPath, sizeof(szPath));
-    if (hKeyFolders == NULL ||
-        RegQueryValueExW(hKeyFolders, pszValueName, NULL, &dwType, (LPBYTE)szPath, &dwSize) != ERROR_SUCCESS ||
-        (dwType != REG_SZ && dwType != REG_EXPAND_SZ) ||
-        szPath[0] == UNICODE_NULL)
+    if (hKeyFolders != NULL &&
+        RegQueryValueExW(hKeyFolders, pszValueName, NULL, NULL, NULL, &dwSize) == ERROR_SUCCESS)
     {
-        dwType = REG_SZ;
-        if (FAILED(StringCchPrintfW(szPath, ARRAYSIZE(szPath), L"%s\\%s", pszProfile, pszDefault)))
+        pszValue = LocalAlloc(LPTR, dwSize + sizeof(WCHAR));
+        if (pszValue == NULL)
             return;
+
+        if (RegQueryValueExW(hKeyFolders, pszValueName, NULL, &dwType, (LPBYTE)pszValue, &dwSize) == ERROR_SUCCESS &&
+            (dwType == REG_SZ || dwType == REG_EXPAND_SZ) &&
+            dwSize != 0 && dwSize % sizeof(WCHAR) == 0)
+        {
+            pszFolder = pszValue;
+        }
     }
 
-    SetUserEnvironmentVariable(Environment, pszVariable, szPath, dwType == REG_EXPAND_SZ);
+    if (_wcsnicmp(pszFolder, szProfileVariable, ARRAYSIZE(szProfileVariable) - 1) == 0)
+    {
+        pszFolder += ARRAYSIZE(szProfileVariable) - 1;
+        if (*pszFolder != UNICODE_NULL)
+            pszFolder++;
+        pszSeparator = L"\\";
+    }
+    else
+    {
+        pszProfile = L"";
+    }
+
+    cchPath = wcslen(pszProfile) + wcslen(pszSeparator) + wcslen(pszFolder) + 1;
+    pszPath = LocalAlloc(LPTR, cchPath * sizeof(WCHAR));
+    if (pszPath != NULL)
+    {
+        StringCchPrintfW(pszPath, cchPath, L"%s%s%s", pszProfile, pszSeparator, pszFolder);
+        if ((iswascii(pszPath[0]) && iswalpha(pszPath[0]) && pszPath[1] == L':') ||
+            (pszPath[0] == L'\\' && pszPath[1] == L'\\'))
+        {
+            SetUserEnvironmentVariable(Environment, pszVariable, pszPath, FALSE);
+        }
+        LocalFree(pszPath);
+    }
+
+    LocalFree(pszValue);
 }
 
 
@@ -718,8 +752,10 @@ CreateEnvironmentBlock(OUT LPVOID *lpEnvironment,
         {
             hKeyFolders = NULL;
         }
-        SetShellFolderVariable(Environment, hKeyFolders, Buffer, L"AppData", L"AppData\\Roaming", L"APPDATA");
-        SetShellFolderVariable(Environment, hKeyFolders, Buffer, L"Local AppData", L"AppData\\Local", L"LOCALAPPDATA");
+        SetShellFolderVariable(Environment, hKeyFolders, Buffer,
+                               L"AppData", L"%USERPROFILE%\\AppData\\Roaming", L"APPDATA");
+        SetShellFolderVariable(Environment, hKeyFolders, Buffer,
+                               L"Local AppData", L"%USERPROFILE%\\AppData\\Local", L"LOCALAPPDATA");
         if (hKeyFolders != NULL)
             RegCloseKey(hKeyFolders);
 
