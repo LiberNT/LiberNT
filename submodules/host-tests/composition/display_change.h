@@ -180,7 +180,6 @@ static VOID Fill(PSURFACE Surface, ULONG Color)
         Pixels[Index] = Color;
 }
 
-/* A program draws with a DC that it got before the change; it needs the lock of the display, not the one of the windows */
 static VOID Draw(ULONG Color)
 {
     const RECTL All = {0, 0, CX, CY};
@@ -212,7 +211,6 @@ VOID FASTCALL DceRedirectDCs(PWND Wnd)
     HeldDirect = HeldSurface == NULL;
 }
 
-/* A DC that draws to the display stays there */
 VOID FASTCALL DceResetActiveDCEs(PWND Wnd)
 {
     if (!HeldDirect)

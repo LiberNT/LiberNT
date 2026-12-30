@@ -1045,7 +1045,6 @@ static VOID TestMainAwayFromOrigin(VOID)
     Pdevs[0].pGraphicsDevice = &Devices[0];
 }
 
-/* The windows kept their pictures, but a desktop with another color depth is painted again as a whole */
 static VOID TestColorDepth(VOID)
 {
     static const ULONG Depths[] = { 16, 16, 32 };
