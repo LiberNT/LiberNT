@@ -7,6 +7,7 @@
 
 #include <limits.h>
 #include <math.h>
+#include <setjmp.h>
 #include <strings.h>
 #include "../../../dll/directx/wine/d3d11/native.cpp"
 
@@ -26,7 +27,10 @@ static NativeDevice *Device;
 static NativeSwapChain *Chain;
 static EVENT Latency, Idle, Wake, Stop, Thread, Release[MAX_BUFFERS + 1], Done[MAX_BUFFERS + 1];
 static struct { HANDLE Resource; D3DKMT_HANDLE Share; } Identity[MAX_BUFFERS];
-static UINT Buffers, Released, Blocked, Presents, Sent[4], SentCount;
+static UINT Buffers, Released, Blocked, Presents, Sent[4], SentCount, Joined;
+static LPTHREAD_START_ROUTINE Started;
+static LPVOID StartedContext;
+static jmp_buf ThreadExit;
 
 #define CHECK(Condition) \
     do { ++Checks; if (!(Condition)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Condition); ++Failures; } } while (0)
@@ -55,6 +59,9 @@ BOOL WINAPI IsWindow(HWND Handle) { return Handle == Window; }
 BOOL WINAPI IsIconic(HWND Handle) { return FALSE; }
 HANDLE WINAPI GetPropW(HWND Handle, LPCWSTR Name) { return NULL; }
 HMONITOR WINAPI MonitorFromWindow(HWND Handle, DWORD Flags) { return NULL; }
+DWORD WINAPI GetTickCount(VOID) { return 1; }
+BOOL WINAPI FreeLibrary(HMODULE Module) { return TRUE; }
+VOID WINAPI FreeLibraryAndExitThread(HMODULE Module, DWORD Code) { longjmp(ThreadExit, 1); }
 BOOL WINAPI EqualRect(const RECT *First, const RECT *Second) { return !memcmp(First, Second, sizeof(*First)); }
 BOOL WINAPI CloseHandle(HANDLE Object) { return TRUE; }
 BOOL WINAPI SetEvent(HANDLE Event) { if (Event) static_cast<EVENT *>(Event)->Set = TRUE; return TRUE; }
@@ -77,9 +84,29 @@ BOOL WINAPI DuplicateHandle(HANDLE Process, HANDLE Source, HANDLE Target, LPHAND
     return TRUE;
 }
 
+BOOL WINAPI GetModuleHandleExW(DWORD Flags, LPCWSTR Name, HMODULE *Module)
+{
+    *Module = (HMODULE)(ULONG_PTR)0x40;
+    return TRUE;
+}
+
+HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES Attributes, SIZE_T Stack, LPTHREAD_START_ROUTINE Start, LPVOID Context, DWORD Flags, LPDWORD Id)
+{
+    CHECK(!Started);
+    Started = Start;
+    StartedContext = Context;
+    return (HANDLE)(ULONG_PTR)0x50;
+}
+
 /* Every wait here is for a buffer that nobody gives back, so a wait with a timeout is one the program would see */
 DWORD WINAPI WaitForSingleObject(HANDLE Object, DWORD Timeout)
 {
+    if (Object == &Thread)
+    {
+        CHECK(Stop.Set);
+        ++Joined;
+        return WAIT_OBJECT_0;
+    }
     if (static_cast<EVENT *>(Object)->Set)
         return WAIT_OBJECT_0;
     if (Timeout)
@@ -156,6 +183,7 @@ RuntimeRotate(HANDLE Runtime, const HANDLE *Resources, UINT Count)
 static HRESULT WINAPI RuntimeSetEvent(HANDLE Runtime, HANDLE Event) { return SetEvent(Event) ? S_OK : E_FAIL; }
 static HRESULT APIENTRY DriverRotate(DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *) { return S_OK; }
 static VOID APIENTRY DriverFlush(D3D10DDI_HDEVICE) { }
+static VOID APIENTRY DriverDestroy(D3D10DDI_HDEVICE, D3D10DDI_HRESOURCE) { }
 
 static HRESULT APIENTRY
 DriverPresent(DXGI_DDI_ARG_PRESENT *Args)
@@ -209,6 +237,9 @@ Start(UINT Count, UINT Spare)
         Texture->desc.Width = Desc.Width;
         Texture->desc.Height = Desc.Height;
         Texture->desc.Format = Desc.Format;
+        Texture->chain = Chain;
+        Texture->Retain();
+        Texture->Release();
         Chain->buffers[i] = Texture;
         Identity[i].Resource = Texture->runtime_handle.handle;
         Identity[i].Share = i + 1;
@@ -305,6 +336,24 @@ TestTwoFrames(void)
     CHECK(!Done[NEXT].Set && !Blocked);
 }
 
+/* A thread that ends needs the loader lock, which the program can hold while it gives the chain back */
+static void
+TestLastRelease(bool Running)
+{
+    Start(3, 1);
+    if (!Running)
+        Chain->display = NULL;
+    Joined = 0;
+    Started = NULL;
+    CHECK(Chain->Release() == 0);
+    CHECK(!Joined);
+    CHECK(!Started == !Running);
+    if (Started && !setjmp(ThreadExit))
+        Started(StartedContext);
+    CHECK(Joined == (Running ? 1u : 0u));
+    CHECK(Stop.Set == (Running ? TRUE : FALSE));
+}
+
 int
 main(void)
 {
@@ -319,6 +368,8 @@ main(void)
     Device->get_resource_handles = RuntimeHandles;
     Device->get_single_allocation = RuntimeAllocation;
     Device->enqueue_event = RuntimeSetEvent;
+    Device->functions.pfnDestroyResource = DriverDestroy;
+    Device->release_resource = reinterpret_cast<decltype(Device->release_resource)>((void *)FactoryReference);
 
     for (UINT Count = 3; Count <= 4; Count++)
         for (UINT Spare = 0; Spare <= 1; Spare++)
@@ -326,6 +377,8 @@ main(void)
                 for (UINT Case = 0; Case < 8; Case++)
                     TestPresent(Count, Spare, Busy, Case & 1, Case >> 1 & 1, Case & 4 ? DXGI_PRESENT_DO_NOT_WAIT : 0);
     TestTwoFrames();
+    TestLastRelease(false);
+    TestLastRelease(true);
 
     printf("%d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
