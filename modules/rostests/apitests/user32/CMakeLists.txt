@@ -152,6 +152,7 @@ list(APPEND SOURCE
     HiddenTopmostActivation.c
     ImeWindow.c
     ImeWindowZOrder.c
+    HookChainNested.c
     HookChainRemoval.c
     HookEntry.c
     InitializeLpkHooks.c

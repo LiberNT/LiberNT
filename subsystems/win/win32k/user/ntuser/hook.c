@@ -1094,6 +1094,25 @@ IntBeginHookCall(_Out_ PHOOK_CALL Call, _In_ PHOOK Hook)
     UserDomainUnlockExclusive(DLT_HOOK, Locked);
 }
 
+/* user32 reads phkNext for the call that runs now, which is the newest one of the hook */
+static VOID
+IntUpdateNextHook(_In_ PHOOK Hook)
+{
+    PLIST_ENTRY Entry;
+    PHOOK_CALL Call;
+
+    Hook->phkNext = NULL;
+    for (Entry = gHookCalls.Flink; Entry != &gHookCalls; Entry = Entry->Flink)
+    {
+        Call = CONTAINING_RECORD(Entry, HOOK_CALL, Entry);
+        if (Call->Hook == Hook)
+        {
+            Hook->phkNext = Call->Next;
+            break;
+        }
+    }
+}
+
 VOID
 FASTCALL
 IntEndHookCall(_Inout_ PHOOK_CALL Call)
@@ -1106,7 +1125,7 @@ IntEndHookCall(_Inout_ PHOOK_CALL Call)
 
     Locked = UserDomainLockExclusive(DLT_HOOK);
     RemoveEntryList(&Call->Entry);
-    Call->Hook->phkNext = NULL;
+    IntUpdateNextHook(Call->Hook);
     UserDomainUnlockExclusive(DLT_HOOK, Locked);
 
     pti->sphkCurrent = Call->Previous;
@@ -1169,7 +1188,7 @@ IntSkipHookInCalls(_In_ PHOOK Hook)
         if (Call->Next == Hook)
         {
             Call->Next = IntGetNextHookOnThread(Hook, Call->pti);
-            Call->Hook->phkNext = Call->Next;
+            IntUpdateNextHook(Call->Hook);
         }
     }
 }
