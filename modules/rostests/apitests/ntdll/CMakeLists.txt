@@ -351,6 +351,7 @@ list(APPEND SOURCE
     RtlIpv6StringToAddressEx.c
     RtlNetworkAddress.c
     RtlRunOnce.c
+    RtlSystemVolumeFolder.c
     RtlRXact.c
     RtlPrivileges.c
     RtlSecurityDescriptor.c

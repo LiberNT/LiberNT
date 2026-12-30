@@ -289,6 +289,7 @@ RtlRemovePrivileges(
     }
     if (!NT_SUCCESS(Status))
         goto Done;
+    ASSERT(Privileges != NULL);
 
     for (Index = 0; Index < PrivilegeCount; Index++)
     {
