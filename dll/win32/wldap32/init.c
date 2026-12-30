@@ -352,7 +352,7 @@ LDAP * CDECL ldap_initW( const PWCHAR hostname, ULONG portnumber )
         if (!(hostnameW = wcsdup( hostname ))) return NULL;
         if (!(hostnameU = strWtoU( hostnameW ))) goto exit;
 #ifdef __LIBERNT__
-        if (!(url = urlify_hostnames( (USHORT)portnumber == LDAPS_PORT ? "ldaps://" : "ldap://", hostnameU, portnumber )))
+        if (!(url = urlify_hostnames( is_secure_port( (USHORT)portnumber ) ? "ldaps://" : "ldap://", hostnameU, portnumber )))
             goto exit;
 #else
         if (!(url = urlify_hostnames( "ldap://", hostnameU, portnumber ))) goto exit;
@@ -403,7 +403,7 @@ LDAP * CDECL ldap_openW( WCHAR *hostname, ULONG portnumber )
         if (!(hostnameW = wcsdup( hostname ))) return NULL;
         if (!(hostnameU = strWtoU( hostnameW ))) goto exit;
 #ifdef __LIBERNT__
-        if (!(url = urlify_hostnames( (USHORT)portnumber == LDAPS_PORT ? "ldaps://" : "ldap://", hostnameU, portnumber )))
+        if (!(url = urlify_hostnames( is_secure_port( (USHORT)portnumber ) ? "ldaps://" : "ldap://", hostnameU, portnumber )))
             goto exit;
 #else
         if (!(url = urlify_hostnames( "ldap://", hostnameU, portnumber ))) goto exit;
@@ -455,7 +455,7 @@ LDAP * CDECL ldap_sslinitW( WCHAR *hostname, ULONG portnumber, int secure )
         if (!(hostnameU = strWtoU( hostnameW ))) goto exit;
 
 #ifdef __LIBERNT__
-        if (secure || (USHORT)portnumber == LDAPS_PORT)
+        if (secure || is_secure_port( (USHORT)portnumber ))
 #else
         if (secure)
 #endif

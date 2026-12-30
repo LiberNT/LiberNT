@@ -524,7 +524,7 @@ static char *uri_without_ssl( const char *uri )
         if ((next = strchr( tok, ' ' ))) *next++ = 0;
         if (!_strnicmp( tok, "ldaps://", 8 ) && !ldap_url_parse( tok, &desc ))
         {
-            keep = desc->lud_port == LDAPS_PORT;
+            keep = is_secure_port( desc->lud_port );
             ldap_free_urldesc( desc );
         }
         if (p != ret) *p++ = ' ';

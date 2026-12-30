@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A session uses the low 16 bits of the port number it is given
+ * PURPOSE:     A session uses the low 16 bits of the port number it is given, and TLS on the two secure ports
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -96,16 +96,22 @@ int main(void)
 
     CheckPort("ldap_init", ldap_initW, One, 389, "ldap://server:389");
     CheckPort("ldap_init", ldap_initW, One, 636, "ldaps://server:636");
+    CheckPort("ldap_init", ldap_initW, One, 3268, "ldap://server:3268");
+    CheckPort("ldap_init", ldap_initW, One, 3269, "ldaps://server:3269");
     CheckPort("ldap_init", ldap_initW, One, 65535, "ldap://server:65535");
     CheckPort("ldap_init", ldap_initW, One, 65536 + 389, "ldap://server:389");
     CheckPort("ldap_init", ldap_initW, One, 65536 + 636, "ldaps://server:636");
+    CheckPort("ldap_init", ldap_initW, One, 65536 + 3269, "ldaps://server:3269");
     CheckPort("ldap_init", ldap_initW, One, 4294967295u, "ldap://server:65535");
     CheckPort("ldap_init", ldap_initW, Two, 4294967295u, "ldap://first:65535 ldap://second:3268");
     CheckPort("ldap_open", ldap_openW, One, 65536 + 389, "ldap://server:389");
     CheckPort("ldap_open", ldap_openW, One, 65536 + 636, "ldaps://server:636");
+    CheckPort("ldap_open", ldap_openW, One, 3269, "ldaps://server:3269");
     CheckPort("ldap_sslinit", OpenPlain, One, 65536 + 389, "ldap://server:389");
     CheckPort("ldap_sslinit", OpenPlain, One, 65536 + 636, "ldaps://server:636");
+    CheckPort("ldap_sslinit", OpenPlain, One, 3269, "ldaps://server:3269");
     CheckPort("ldap_sslinit", OpenSecure, One, 65536 + 389, "ldaps://server:389");
+    CheckPort("ldap_sslinit", OpenSecure, One, 3269, "ldaps://server:3269");
     CheckPort("cldap_open", cldap_openW, One, 65536 + 389, "cldap://server:389");
     return HOST_CHECK_DONE();
 }

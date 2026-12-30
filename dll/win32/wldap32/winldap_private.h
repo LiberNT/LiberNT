@@ -476,6 +476,15 @@ ULONG CDECL ldap_extended_operation_sA( LDAP *, char *, struct WLDAP32_berval *,
                                         char **, struct WLDAP32_berval ** );
 ULONG CDECL ldap_extended_operation_sW( LDAP *, WCHAR *, struct WLDAP32_berval *, LDAPControlW **, LDAPControlW **,
                                         WCHAR **, struct WLDAP32_berval ** );
+#ifdef __LIBERNT__
+#define LDAPS_GC_PORT 3269
+
+static inline BOOL is_secure_port( int port )
+{
+    return port == LDAPS_PORT || port == LDAPS_GC_PORT;
+}
+
+#endif
 LDAP * CDECL cldap_openA( char *, ULONG );
 LDAP * CDECL cldap_openW( WCHAR *, ULONG );
 LDAP * CDECL ldap_initA( const PCHAR, ULONG );
