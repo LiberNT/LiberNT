@@ -77,6 +77,9 @@ enum uia_node_flags {
 
 struct uia_node {
     IWineUiaNode IWineUiaNode_iface;
+#ifdef __LIBERNT__
+    IWineUiaPatternSource IWineUiaPatternSource_iface;
+#endif
     LONG ref;
 
     IWineUiaProvider *prov[PROV_TYPE_COUNT];
@@ -108,6 +111,9 @@ static inline struct uia_node *impl_from_IWineUiaNode(IWineUiaNode *iface)
 
 struct uia_provider {
     IWineUiaProvider IWineUiaProvider_iface;
+#ifdef __LIBERNT__
+    IWineUiaPatternSource IWineUiaPatternSource_iface;
+#endif
     LONG ref;
 
     IRawElementProviderSimple *elprov;

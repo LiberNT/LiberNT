@@ -453,6 +453,10 @@ static HRESULT WINAPI uia_node_QueryInterface(IWineUiaNode *iface, REFIID riid, 
     *ppv = NULL;
     if (IsEqualIID(riid, &IID_IWineUiaNode) || IsEqualIID(riid, &IID_IUnknown))
         *ppv = iface;
+#ifdef __LIBERNT__
+    else if (IsEqualIID(riid, &IID_IWineUiaPatternSource))
+        *ppv = &impl_from_IWineUiaNode(iface)->IWineUiaPatternSource_iface;
+#endif
     else
         return E_NOINTERFACE;
 
@@ -664,14 +668,25 @@ static HRESULT get_pattern_prov_from_node(struct uia_node *node, PATTERNID patte
     *out_idx = 0;
     for (i = 0; i < node->prov_count; i++)
     {
+        IWineUiaPatternSource *source;
         IWineUiaProvider *prov;
 
         hr = IWineUiaNode_get_provider(&node->IWineUiaNode_iface, i, &prov);
         if (FAILED(hr))
             break;
 
-        hr = IWineUiaProvider_get_pattern_prov(prov, pattern_id, out_prov);
+        hr = IWineUiaProvider_QueryInterface(prov, &IID_IWineUiaPatternSource, (void **)&source);
         IWineUiaProvider_Release(prov);
+        if (hr == E_NOINTERFACE)
+        {
+            hr = S_OK;
+            continue;
+        }
+        if (FAILED(hr))
+            break;
+
+        hr = IWineUiaPatternSource_get_pattern_prov(source, pattern_id, out_prov);
+        IWineUiaPatternSource_Release(source);
         if (FAILED(hr) || *out_prov)
         {
             *out_idx = i;
@@ -682,10 +697,30 @@ static HRESULT get_pattern_prov_from_node(struct uia_node *node, PATTERNID patte
     return hr;
 }
 
-static HRESULT WINAPI uia_node_get_pattern_prov(IWineUiaNode *iface, int pattern_id,
+static inline struct uia_node *uia_node_from_pattern_source(IWineUiaPatternSource *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_node, IWineUiaPatternSource_iface);
+}
+
+static HRESULT WINAPI uia_node_pattern_source_QueryInterface(IWineUiaPatternSource *iface, REFIID riid, void **ppv)
+{
+    return uia_node_QueryInterface(&uia_node_from_pattern_source(iface)->IWineUiaNode_iface, riid, ppv);
+}
+
+static ULONG WINAPI uia_node_pattern_source_AddRef(IWineUiaPatternSource *iface)
+{
+    return uia_node_AddRef(&uia_node_from_pattern_source(iface)->IWineUiaNode_iface);
+}
+
+static ULONG WINAPI uia_node_pattern_source_Release(IWineUiaPatternSource *iface)
+{
+    return uia_node_Release(&uia_node_from_pattern_source(iface)->IWineUiaNode_iface);
+}
+
+static HRESULT WINAPI uia_node_pattern_source_get_pattern_prov(IWineUiaPatternSource *iface, int pattern_id,
         IWineUiaPatternProvider **out_prov)
 {
-    struct uia_node *node = impl_from_IWineUiaNode(iface);
+    struct uia_node *node = uia_node_from_pattern_source(iface);
     int idx;
 
     TRACE("%p, %d, %p\n", iface, pattern_id, out_prov);
@@ -696,6 +731,13 @@ static HRESULT WINAPI uia_node_get_pattern_prov(IWineUiaNode *iface, int pattern
 
     return get_pattern_prov_from_node(node, pattern_id, out_prov, &idx);
 }
+
+static const IWineUiaPatternSourceVtbl uia_node_pattern_source_vtbl = {
+    uia_node_pattern_source_QueryInterface,
+    uia_node_pattern_source_AddRef,
+    uia_node_pattern_source_Release,
+    uia_node_pattern_source_get_pattern_prov,
+};
 #endif
 
 static const IWineUiaNodeVtbl uia_node_vtbl = {
@@ -707,9 +749,6 @@ static const IWineUiaNodeVtbl uia_node_vtbl = {
     uia_node_disconnect,
     uia_node_get_hwnd,
     uia_node_attach_event,
-#ifdef __LIBERNT__
-    uia_node_get_pattern_prov,
-#endif
 };
 
 static struct uia_node *unsafe_impl_from_IWineUiaNode(IWineUiaNode *iface)
@@ -729,6 +768,9 @@ static HRESULT create_uia_node(struct uia_node **out_node, int node_flags)
         return E_OUTOFMEMORY;
 
     node->IWineUiaNode_iface.lpVtbl = &uia_node_vtbl;
+#ifdef __LIBERNT__
+    node->IWineUiaPatternSource_iface.lpVtbl = &uia_node_pattern_source_vtbl;
+#endif
     list_init(&node->prov_thread_list_entry);
     list_init(&node->node_map_list_entry);
     node->ref = 1;
@@ -1543,6 +1585,10 @@ static HRESULT WINAPI uia_provider_QueryInterface(IWineUiaProvider *iface, REFII
     *ppv = NULL;
     if (IsEqualIID(riid, &IID_IWineUiaProvider) || IsEqualIID(riid, &IID_IUnknown))
         *ppv = iface;
+#ifdef __LIBERNT__
+    else if (IsEqualIID(riid, &IID_IWineUiaPatternSource))
+        *ppv = &impl_from_IWineUiaProvider(iface)->IWineUiaPatternSource_iface;
+#endif
     else
         return E_NOINTERFACE;
 
@@ -2479,11 +2525,31 @@ static HRESULT WINAPI uia_provider_create_node_from_prov(IWineUiaProvider *iface
 }
 
 #ifdef __LIBERNT__
-static HRESULT WINAPI uia_provider_get_pattern_prov(IWineUiaProvider *iface, int pattern_id,
+static inline struct uia_provider *uia_provider_from_pattern_source(IWineUiaPatternSource *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_provider, IWineUiaPatternSource_iface);
+}
+
+static HRESULT WINAPI uia_provider_pattern_source_QueryInterface(IWineUiaPatternSource *iface, REFIID riid, void **ppv)
+{
+    return uia_provider_QueryInterface(&uia_provider_from_pattern_source(iface)->IWineUiaProvider_iface, riid, ppv);
+}
+
+static ULONG WINAPI uia_provider_pattern_source_AddRef(IWineUiaPatternSource *iface)
+{
+    return uia_provider_AddRef(&uia_provider_from_pattern_source(iface)->IWineUiaProvider_iface);
+}
+
+static ULONG WINAPI uia_provider_pattern_source_Release(IWineUiaPatternSource *iface)
+{
+    return uia_provider_Release(&uia_provider_from_pattern_source(iface)->IWineUiaProvider_iface);
+}
+
+static HRESULT WINAPI uia_provider_pattern_source_get_pattern_prov(IWineUiaPatternSource *iface, int pattern_id,
         IWineUiaPatternProvider **out_prov)
 {
     const struct uia_pattern_info *pattern_info = uia_pattern_info_from_id(pattern_id);
-    struct uia_provider *prov = impl_from_IWineUiaProvider(iface);
+    struct uia_provider *prov = uia_provider_from_pattern_source(iface);
     struct uia_pattern_provider *pattern;
     IUnknown *unk, *pattern_prov;
     HRESULT hr;
@@ -2525,6 +2591,13 @@ static HRESULT WINAPI uia_provider_get_pattern_prov(IWineUiaProvider *iface, int
     *out_prov = &pattern->IWineUiaPatternProvider_iface;
     return S_OK;
 }
+
+static const IWineUiaPatternSourceVtbl uia_provider_pattern_source_vtbl = {
+    uia_provider_pattern_source_QueryInterface,
+    uia_provider_pattern_source_AddRef,
+    uia_provider_pattern_source_Release,
+    uia_provider_pattern_source_get_pattern_prov,
+};
 #endif
 
 static const IWineUiaProviderVtbl uia_provider_vtbl = {
@@ -2539,9 +2612,6 @@ static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_attach_event,
     uia_provider_respond_to_win_event,
     uia_provider_create_node_from_prov,
-#ifdef __LIBERNT__
-    uia_provider_get_pattern_prov,
-#endif
 };
 
 static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProviderSimple *elprov,
@@ -2553,6 +2623,9 @@ static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProvid
         return E_OUTOFMEMORY;
 
     prov->IWineUiaProvider_iface.lpVtbl = &uia_provider_vtbl;
+#ifdef __LIBERNT__
+    prov->IWineUiaPatternSource_iface.lpVtbl = &uia_provider_pattern_source_vtbl;
+#endif
     prov->elprov = elprov;
     prov->ref = 1;
     prov->hwnd = node->hwnd;
@@ -2844,6 +2917,9 @@ static void uia_stop_client_thread(void)
  */
 struct uia_nested_node_provider {
     IWineUiaProvider IWineUiaProvider_iface;
+#ifdef __LIBERNT__
+    IWineUiaPatternSource IWineUiaPatternSource_iface;
+#endif
     LONG ref;
 
     IWineUiaNode *nested_node;
@@ -2859,6 +2935,10 @@ static HRESULT WINAPI uia_nested_node_provider_QueryInterface(IWineUiaProvider *
     *ppv = NULL;
     if (IsEqualIID(riid, &IID_IWineUiaProvider) || IsEqualIID(riid, &IID_IUnknown))
         *ppv = iface;
+#ifdef __LIBERNT__
+    else if (IsEqualIID(riid, &IID_IWineUiaPatternSource))
+        *ppv = &impl_from_nested_node_IWineUiaProvider(iface)->IWineUiaPatternSource_iface;
+#endif
     else
         return E_NOINTERFACE;
 
@@ -3065,15 +3145,51 @@ static HRESULT WINAPI uia_nested_node_provider_create_node_from_prov(IWineUiaPro
 }
 
 #ifdef __LIBERNT__
-static HRESULT WINAPI uia_nested_node_provider_get_pattern_prov(IWineUiaProvider *iface, int pattern_id,
+static inline struct uia_nested_node_provider *uia_nested_node_provider_from_pattern_source(IWineUiaPatternSource *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_nested_node_provider, IWineUiaPatternSource_iface);
+}
+
+static HRESULT WINAPI uia_nested_node_provider_pattern_source_QueryInterface(IWineUiaPatternSource *iface, REFIID riid, void **ppv)
+{
+    return uia_nested_node_provider_QueryInterface(&uia_nested_node_provider_from_pattern_source(iface)->IWineUiaProvider_iface, riid, ppv);
+}
+
+static ULONG WINAPI uia_nested_node_provider_pattern_source_AddRef(IWineUiaPatternSource *iface)
+{
+    return uia_nested_node_provider_AddRef(&uia_nested_node_provider_from_pattern_source(iface)->IWineUiaProvider_iface);
+}
+
+static ULONG WINAPI uia_nested_node_provider_pattern_source_Release(IWineUiaPatternSource *iface)
+{
+    return uia_nested_node_provider_Release(&uia_nested_node_provider_from_pattern_source(iface)->IWineUiaProvider_iface);
+}
+
+static HRESULT WINAPI uia_nested_node_provider_pattern_source_get_pattern_prov(IWineUiaPatternSource *iface, int pattern_id,
         IWineUiaPatternProvider **out_prov)
 {
-    struct uia_nested_node_provider *prov = impl_from_nested_node_IWineUiaProvider(iface);
+    struct uia_nested_node_provider *prov = uia_nested_node_provider_from_pattern_source(iface);
+    IWineUiaPatternSource *source;
+    HRESULT hr;
 
     TRACE("%p, %d, %p\n", iface, pattern_id, out_prov);
 
-    return IWineUiaNode_get_pattern_prov(prov->nested_node, pattern_id, out_prov);
+    *out_prov = NULL;
+    hr = IWineUiaNode_QueryInterface(prov->nested_node, &IID_IWineUiaPatternSource, (void **)&source);
+    if (FAILED(hr))
+        return hr == E_NOINTERFACE ? S_OK : hr;
+
+    hr = IWineUiaPatternSource_get_pattern_prov(source, pattern_id, out_prov);
+    IWineUiaPatternSource_Release(source);
+    return hr;
 }
+
+static const IWineUiaPatternSourceVtbl uia_nested_node_provider_pattern_source_vtbl = {
+    uia_nested_node_provider_pattern_source_QueryInterface,
+    uia_nested_node_provider_pattern_source_AddRef,
+    uia_nested_node_provider_pattern_source_Release,
+    uia_nested_node_provider_pattern_source_get_pattern_prov,
+};
 #endif
 
 static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
@@ -3088,9 +3204,6 @@ static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_attach_event,
     uia_nested_node_provider_respond_to_win_event,
     uia_nested_node_provider_create_node_from_prov,
-#ifdef __LIBERNT__
-    uia_nested_node_provider_get_pattern_prov,
-#endif
 };
 
 static BOOL is_nested_node_provider(IWineUiaProvider *iface)
@@ -3177,6 +3290,9 @@ static HRESULT create_wine_uia_nested_node_provider(struct uia_node *node, LRESU
             return E_OUTOFMEMORY;
 
         prov->IWineUiaProvider_iface.lpVtbl = &uia_nested_node_provider_vtbl;
+#ifdef __LIBERNT__
+        prov->IWineUiaPatternSource_iface.lpVtbl = &uia_nested_node_provider_pattern_source_vtbl;
+#endif
         prov->nested_node = nested_node;
         prov->ref = 1;
         provider_iface = &prov->IWineUiaProvider_iface;
