@@ -208,6 +208,7 @@ option(HOST_TEST_AVIFIL32 "Build native AVI file library tests" ON)
 option(HOST_TEST_APPHELP "Build native application compatibility library tests" ON)
 option(HOST_TEST_KEYBOARD "Build native keyboard layout tests" ON)
 option(HOST_TEST_SHELLLINK "Build native shell link tests" ON)
+option(HOST_TEST_WSHOM "Build native script host object tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -937,4 +938,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SHELLLINK)
     add_subdirectory(shelllink)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WSHOM)
+    add_subdirectory(wshom)
 endif()
