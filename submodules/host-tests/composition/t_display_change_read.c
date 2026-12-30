@@ -13,6 +13,8 @@ static KEVENT ReadEvent;
 static union { DWM_FRAME_HEADER Header; UCHAR Space[DWM_FRAME_BYTES]; } Frame;
 static ULONG Served, Waits, ChangeAtWait, Changes, StoredChange;
 static BOOL Stored, Hold, NoCopy;
+static UCHAR Caller;
+static SURFACE OldScreen, NewScreen, Redirected;
 static SERVERINFO ServerInfo;
 static SYSTEM_CURSORINFO Cursor;
 
@@ -21,6 +23,9 @@ SPIVALUES gspv;
 PUSER_MESSAGE_QUEUE gpqForeground;
 ATOM AtomDwmCompositionHold = 1, AtomDwmShellHold, AtomDwmCloseTransitionProgress, AtomDwmGlassClip;
 
+KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return UserMode; }
+VOID FASTCALL UserEnterExclusive(VOID) { HOST_CHECK(!Entered); Entered = TRUE; }
+VOID FASTCALL UserLeave(VOID) { HOST_CHECK(Entered); Entered = FALSE; }
 PWND FASTCALL UserGetDesktopWindow(VOID) { return &Desktop; }
 PWND FASTCALL UserGetInputDesktopWindow(VOID) { return &Desktop; }
 PSYSTEM_CURSORINFO IntGetSysCursorInfo(VOID) { return &Cursor; }
@@ -72,11 +77,20 @@ static VOID Compose(ULONG Request, BOOL ChangeNow)
 NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
                                      PLARGE_INTEGER Timeout)
 {
+    PEPROCESS Reader;
+    BOOL WasEntered;
+
     HOST_CHECK(Object == &ReadEvent);
     if (++Waits > 8)
         HostFail("the reader waits for ever");
+    WasEntered = Entered;
+    Entered = TRUE;
+    Reader = g_DwmProcess;
+    g_DwmProcess = PsGetCurrentProcess();
     Compose(Pull(Served), Waits == ChangeAtWait);
     Pull(Served);
+    g_DwmProcess = Reader;
+    Entered = WasEntered;
     return STATUS_SUCCESS;
 }
 
@@ -212,8 +226,53 @@ static VOID NumbersWrap(VOID)
     }
 }
 
+/* A DC keeps the surface from before the change until it is drawn with or read */
+static VOID ReadDc(const char *When, DCTYPE Type, ULONG Flags, PSURFACE Surface, BOOL Snap, BOOL NewCopy)
+{
+    LONG Before;
+
+    Start();
+    Change();
+    Pull(Served);
+    Before = g_ScreenReadRequest;
+    Waits = 0;
+    Display.pSurface = &NewScreen;
+    Screen.dctype = Type;
+    Screen.fs = Flags;
+    Screen.dclevel.pSurface = Surface;
+    g_DwmProcess = (PEPROCESS)&Caller;
+    Entered = Snap;
+    if (Snap)
+        IntCompositionPrepareScreenReadFromSnap(ScreenDeviceContext);
+    else
+        IntCompositionPrepareScreenRead(ScreenDeviceContext);
+    HOST_CHECK_MSG(Entered == Snap, "%s, snap %d: the lock is wrong", When, Snap);
+    Entered = TRUE;
+    g_DwmProcess = PsGetCurrentProcess();
+    HOST_CHECK_MSG((g_ScreenReadRequest != Before) == NewCopy, "%s, snap %d: asked for %d new copies", When, Snap,
+                   (int)(g_ScreenReadRequest - Before));
+    HOST_CHECK_MSG(!NewCopy || (Stored && StoredChange == Changes), "%s, snap %d: no copy from after the change", When, Snap);
+    HOST_CHECK_MSG(g_ScreenReadServed == g_ScreenReadRequest, "%s, snap %d: a read stays open", When, Snap);
+    HOST_CHECK(Screen.dclevel.pSurface == Surface);
+}
+
+static VOID ReadThroughDc(VOID)
+{
+    BOOL Snap;
+
+    for (Snap = FALSE; Snap <= TRUE; Snap++)
+    {
+        ReadDc("a screen DC", DCTYPE_DIRECT, 0, &NewScreen, Snap, TRUE);
+        ReadDc("a screen DC from before the change", DCTYPE_DIRECT, 0, &OldScreen, Snap, TRUE);
+        ReadDc("a redirected window DC", DCTYPE_DIRECT, DC_REDIRECTION, &Redirected, Snap, FALSE);
+        ReadDc("a memory DC", DCTYPE_MEMORY, 0, &Redirected, Snap, FALSE);
+        ReadDc("a DC without a surface", DCTYPE_DIRECT, 0, NULL, Snap, FALSE);
+    }
+}
+
 int main(void)
 {
+    ReadThroughDc();
     ReportedAgain();
     ReportedInHold();
     ChangedWhileWaiting();

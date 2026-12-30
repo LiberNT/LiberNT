@@ -1516,8 +1516,7 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     pdc = DC_LockDc(hDC);
     if (pdc == NULL)
         return;
-    Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
-             pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
+    Screen = DC_bIsScreen(pdc);
     DC_UnlockDc(pdc);
     if (!Screen)
         return;
@@ -1541,8 +1540,7 @@ IntCompositionPrepareScreenReadFromSnap(_In_opt_ HDC hDC)
     pdc = DC_LockDc(hDC);
     if (pdc == NULL)
         return;
-    Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
-             pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
+    Screen = DC_bIsScreen(pdc);
     DC_UnlockDc(pdc);
     if (!Screen)
         return;

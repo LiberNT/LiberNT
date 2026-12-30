@@ -1,3 +1,4 @@
+host_c_test(NAME win32k.capture_affinity SOURCE t_capture_affinity.c COMPONENT win32k)
 host_c_test(NAME win32k.display_layout SOURCE t_display_layout.c COMPONENT win32k)
 host_c_test(NAME win32k.lost_monitor SOURCE t_lost_monitor.c COMPONENT win32k)
 host_c_test(NAME win32k.returning_monitor SOURCE t_returning_monitor.c COMPONENT win32k)
