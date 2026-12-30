@@ -1,136 +1,125 @@
 /*
- * PROJECT:     ReactOS Drivers
- * LICENSE:     BSD - See COPYING.ARM in the top level directory
- * FILE:        drivers/sac/driver/dispatch.c
- * PURPOSE:     Driver for the Server Administration Console (SAC) for EMS
- * PROGRAMMERS: ReactOS Portable Systems Group
+ * PROJECT:     LiberNT Special Administration Console Driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Requests to the console device, serial port polling and unload
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES *******************************************************************/
 
 #include "sacdrv.h"
 
-/* GLOBALS ********************************************************************/
-
 LONG TimerDpcCount;
 
-/* FUNCTIONS ******************************************************************/
-
+static
 NTSTATUS
-NTAPI
-DispatchDeviceControl(IN PDEVICE_OBJECT DeviceObject,
-                      IN PIRP Irp)
+CompleteRequest(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _In_ NTSTATUS Status)
 {
-    return STATUS_NOT_IMPLEMENTED;
+    PSAC_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, (CCHAR)DeviceExtension->PriorityBoost);
+    return Status;
 }
 
 NTSTATUS
 NTAPI
-DispatchShutdownControl(IN PDEVICE_OBJECT DeviceObject,
-                        IN PIRP Irp)
+DispatchDeviceControl(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
 {
-    return STATUS_NOT_IMPLEMENTED;
+    /* TODO: open, close, read, write and poll channels, register and launch the command console */
+    return CompleteRequest(DeviceObject, Irp, STATUS_INVALID_DEVICE_REQUEST);
 }
 
 NTSTATUS
 NTAPI
-DispatchCreate(IN PSAC_DEVICE_EXTENSION DeviceExtension,
-               IN PIRP Irp)
+DispatchShutdownControl(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
 {
-    return STATUS_NOT_IMPLEMENTED;
+    /* TODO: announce the shutdown on the console and make the SAC channel the current one */
+    return CompleteRequest(DeviceObject, Irp, STATUS_SUCCESS);
 }
 
 NTSTATUS
 NTAPI
-DispatchClose(IN PSAC_DEVICE_EXTENSION DeviceExtension,
-              IN PIRP Irp)
+Dispatch(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
 {
-    return STATUS_NOT_IMPLEMENTED;
-}
+    PSAC_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    NTSTATUS Status;
 
-NTSTATUS
-NTAPI
-Dispatch(IN PDEVICE_OBJECT DeviceObject,
-         IN PIRP Irp)
-{
-    return STATUS_NOT_IMPLEMENTED;
+    switch (IoGetCurrentIrpStackLocation(Irp)->MajorFunction)
+    {
+        case IRP_MJ_CREATE:
+        case IRP_MJ_CLOSE:
+            Status = DeviceExtension->Initialized ? STATUS_SUCCESS : STATUS_INVALID_DEVICE_STATE;
+            break;
+
+        case IRP_MJ_CLEANUP:
+            /* TODO: close the channels of the file object and unregister its command console */
+            Status = STATUS_SUCCESS;
+            break;
+
+        default:
+            Status = STATUS_NOT_IMPLEMENTED;
+            break;
+    }
+
+    return CompleteRequest(DeviceObject, Irp, Status);
 }
 
 VOID
 NTAPI
-TimerDpcRoutine(IN PKDPC Dpc,
-                IN PVOID DeferredContext,
-                IN PVOID SystemArgument1,
-                IN PVOID SystemArgument2)
+TimerDpcRoutine(
+    _In_ PKDPC Dpc,
+    _In_ PVOID DeferredContext,
+    _In_ PVOID SystemArgument1,
+    _In_ PVOID SystemArgument2)
 {
+    PSAC_DEVICE_EXTENSION DeviceExtension = DeferredContext;
     HEADLESS_RSP_GET_BYTE ByteValue;
-    SIZE_T ValueSize;
-    BOOLEAN GotChar;
-    NTSTATUS Status;
-    PSAC_DEVICE_EXTENSION SacExtension;
-
-    /* Update our counter */
+    SIZE_T ValueSize = sizeof(ByteValue);
+    BOOLEAN GotChar = FALSE;
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
-    _InterlockedExchangeAdd(&TimerDpcCount, 1);
+    _InterlockedIncrement(&TimerDpcCount);
 
-    /* Set defaults and loop for new characters */
-    GotChar = FALSE;
-    ValueSize = sizeof(ByteValue);
-    do
+    while (NT_SUCCESS(HeadlessDispatch(HeadlessCmdGetByte, NULL, 0, &ByteValue, &ValueSize)) &&
+           ByteValue.Value)
     {
-        /* Ask the kernel for a byte */
-        Status = HeadlessDispatch(HeadlessCmdGetByte,
-                                  NULL,
-                                  0,
-                                  &ByteValue,
-                                  &ValueSize);
-
-        /* Break out if there's nothing interesting */
-        if (!NT_SUCCESS(Status)) break;
-        if (!ByteValue.Value) break;
-
-        /* Update the serial port buffer */
         SerialPortBuffer[SerialPortProducerIndex] = ByteValue.Value;
         GotChar = TRUE;
 
-        /* Update the index, let it roll-over if needed */
         _InterlockedExchange(&SerialPortProducerIndex,
-                             (SerialPortProducerIndex + 1) &
-                             (SAC_SERIAL_PORT_BUFFER_SIZE - 1));
-    } while (ByteValue.Value);
-
-    /* Did we get anything */
-    if (GotChar)
-    {
-        /* Signal the worker thread that there is work to do */
-        SacExtension = DeferredContext;
-        KeSetEvent(&SacExtension->Event, SacExtension->PriorityBoost, FALSE);
+                             (SerialPortProducerIndex + 1) & (SAC_SERIAL_PORT_BUFFER_SIZE - 1));
     }
+
+    if (GotChar)
+        KeSetEvent(&DeviceExtension->Event, DeviceExtension->PriorityBoost, FALSE);
 }
 
 VOID
 NTAPI
-UnloadHandler(IN PDRIVER_OBJECT DriverObject)
+UnloadHandler(
+    _In_ PDRIVER_OBJECT DriverObject)
 {
     PDEVICE_OBJECT DeviceObject, NextDevice;
+
     SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC UnloadHandler: Entering.\n");
 
-    /* Go over every device part of the driver */
-    DeviceObject = DriverObject->DeviceObject;
-    while (DeviceObject)
+    for (DeviceObject = DriverObject->DeviceObject; DeviceObject; DeviceObject = NextDevice)
     {
-        /* Free and delete the information about this device */
         NextDevice = DeviceObject->NextDevice;
         FreeDeviceData(DeviceObject);
         IoDeleteDevice(DeviceObject);
-
-        /* Move on to the next one */
-        DeviceObject = NextDevice;
     }
 
-    /* Free the driver data and exit */
     FreeGlobalData();
     SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC UnloadHandler: Exiting.\n");
 }
