@@ -18687,7 +18687,7 @@ static DWORD WINAPI uia_hwnd_tree_window_thread(void *arg)
     cls.lpszClassName = L"LiberNT_UiaTreeOwned";
     RegisterClassW(&cls);
 
-    wnds->parent = CreateWindowW(L"LiberNT_UiaTreeParent", L"parent", WS_POPUP | WS_VISIBLE,
+    wnds->parent = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeParent", L"parent", WS_POPUP | WS_VISIBLE,
             0, 0, 200, 200, NULL, NULL, NULL, NULL);
     wnds->child_first = CreateWindowW(L"LiberNT_UiaTreeChild", L"first", WS_CHILD | WS_VISIBLE,
             0, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
@@ -18695,11 +18695,11 @@ static DWORD WINAPI uia_hwnd_tree_window_thread(void *arg)
             50, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
     wnds->child_last = CreateWindowW(L"LiberNT_UiaTreeChild", L"last", WS_CHILD | WS_VISIBLE,
             100, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
-    wnds->owned_last = CreateWindowW(L"LiberNT_UiaTreeOwned", L"owned last", WS_POPUP | WS_VISIBLE,
+    wnds->owned_last = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeOwned", L"owned last", WS_POPUP | WS_VISIBLE,
             0, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
-    wnds->owned_hidden = CreateWindowW(L"LiberNT_UiaTreeOwned", L"owned hidden", WS_POPUP,
+    wnds->owned_hidden = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeOwned", L"owned hidden", WS_POPUP,
             0, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
-    wnds->owned_first = CreateWindowW(L"LiberNT_UiaTreeOwned", L"owned first", WS_POPUP | WS_VISIBLE,
+    wnds->owned_first = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeOwned", L"owned first", WS_POPUP | WS_VISIBLE,
             0, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
 
     SetWindowPos(wnds->child_first, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -18730,6 +18730,126 @@ static DWORD WINAPI uia_hwnd_tree_window_thread(void *arg)
     UnregisterClassW(L"LiberNT_UiaTreeChild", GetModuleHandleW(NULL));
     UnregisterClassW(L"LiberNT_UiaTreeParent", GetModuleHandleW(NULL));
     return 0;
+}
+
+#define UIA_HWND_TREE_OWNED_WINDOWS 2
+#define UIA_HWND_TREE_BOUNDARY_ELEMENTS 4096
+
+struct uia_hwnd_tree_many
+{
+    HANDLE ready;
+    HANDLE stop;
+    HWND parent;
+    HWND bottom_child;
+    HWND owned_first;
+    HWND owned_last;
+    int children;
+    int created;
+};
+
+static DWORD WINAPI uia_hwnd_tree_many_thread(void *arg)
+{
+    struct uia_hwnd_tree_many *many = arg;
+    WNDCLASSW cls = { 0 };
+    MSG msg;
+    int i;
+
+    cls.lpfnWndProc = DefWindowProcW;
+    cls.hInstance = GetModuleHandleW(NULL);
+    cls.lpszClassName = L"LiberNT_UiaTreeManyParent";
+    RegisterClassW(&cls);
+    cls.lpszClassName = L"LiberNT_UiaTreeManyChild";
+    RegisterClassW(&cls);
+    cls.lpszClassName = L"LiberNT_UiaTreeManyOwned";
+    RegisterClassW(&cls);
+
+    many->parent = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeManyParent", L"parent", WS_POPUP | WS_VISIBLE,
+            0, 0, 200, 200, NULL, NULL, NULL, NULL);
+    many->owned_last = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeManyOwned", L"owned last", WS_POPUP | WS_VISIBLE,
+            0, 0, 50, 50, many->parent, NULL, NULL, NULL);
+    many->owned_first = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeManyOwned", L"owned first", WS_POPUP | WS_VISIBLE,
+            0, 0, 50, 50, many->parent, NULL, NULL, NULL);
+
+    for (i = 0; i < many->children; i++)
+    {
+        HWND child = CreateWindowW(L"LiberNT_UiaTreeManyChild", L"child", WS_CHILD | WS_VISIBLE,
+                0, 0, 10, 10, many->parent, NULL, NULL, NULL);
+
+        if (!child)
+            break;
+
+        many->bottom_child = child;
+        many->created++;
+    }
+
+    if (many->owned_first && many->owned_last)
+        SetWindowPos(many->owned_last, many->owned_first, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+
+    if (many->bottom_child)
+        SetWindowPos(many->bottom_child, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+
+    SetEvent(many->ready);
+
+    for (;;)
+    {
+        DWORD res = MsgWaitForMultipleObjects(1, &many->stop, FALSE, INFINITE, QS_ALLINPUT);
+
+        if (res != WAIT_OBJECT_0 + 1)
+            break;
+
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    DestroyWindow(many->owned_last);
+    DestroyWindow(many->owned_first);
+    DestroyWindow(many->parent);
+    UnregisterClassW(L"LiberNT_UiaTreeManyOwned", GetModuleHandleW(NULL));
+    UnregisterClassW(L"LiberNT_UiaTreeManyChild", GetModuleHandleW(NULL));
+    UnregisterClassW(L"LiberNT_UiaTreeManyParent", GetModuleHandleW(NULL));
+    return 0;
+}
+
+struct uia_hwnd_tree_owned
+{
+    HWND owner;
+    int count;
+};
+
+static BOOL CALLBACK uia_hwnd_tree_count_owned_proc(HWND hwnd, LPARAM lparam)
+{
+    struct uia_hwnd_tree_owned *owned = (struct uia_hwnd_tree_owned *)lparam;
+
+    if (GetWindow(hwnd, GW_OWNER) == owned->owner && IsWindowVisible(hwnd))
+        owned->count++;
+
+    return TRUE;
+}
+
+static int uia_hwnd_tree_count_visible_children(HWND parent, HWND *prev_last, HWND *last)
+{
+    HWND hwnd, prev = NULL;
+    int count = 0;
+
+    *prev_last = NULL;
+    *last = NULL;
+
+    for (hwnd = GetWindow(parent, GW_CHILD); hwnd; hwnd = GetWindow(hwnd, GW_HWNDNEXT))
+    {
+        if (!IsWindowVisible(hwnd))
+            continue;
+
+        prev = *last;
+        *last = hwnd;
+        count++;
+    }
+
+    *prev_last = prev;
+    return count;
 }
 
 static HWND uia_hwnd_tree_element_hwnd(IUIAutomationElement *elem)
@@ -18969,11 +19089,117 @@ static void test_uia_string_condition(void)
     CoUninitialize();
 }
 
+static void test_uia_hwnd_tree_boundary(IUIAutomation *uia_iface, IUIAutomationTreeWalker *walker, int children)
+{
+    static struct uia_hwnd_tree_many many;
+    IUIAutomationElement *parent = NULL, *elem = NULL, *sibling = NULL;
+    struct uia_hwnd_tree_owned owned;
+    HWND prev_last, last, hwnd;
+    HANDLE thread = NULL, handles[2];
+    DWORD wait;
+    BOOL windows_ok;
+    int count;
+    HRESULT hr;
+
+    memset(&many, 0, sizeof(many));
+    many.children = children;
+    many.ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(!!many.ready, "Failed to create the ready event, error %lu.\n", GetLastError());
+    many.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(!!many.stop, "Failed to create the stop event, error %lu.\n", GetLastError());
+    if (!many.ready || !many.stop)
+        goto close_events;
+    thread = CreateThread(NULL, 0, uia_hwnd_tree_many_thread, &many, 0, NULL);
+    ok(!!thread, "Failed to create the window thread, error %lu.\n", GetLastError());
+    if (!thread)
+        goto close_events;
+    handles[0] = many.ready;
+    handles[1] = thread;
+    wait = WaitForMultipleObjects(ARRAY_SIZE(handles), handles, FALSE, INFINITE);
+    ok(wait == WAIT_OBJECT_0, "Window thread did not start, wait %#lx.\n", wait);
+    windows_ok = wait == WAIT_OBJECT_0 && many.parent && many.owned_first && many.owned_last &&
+            many.bottom_child && many.created == children;
+    ok(windows_ok, "Failed to create the test windows.\n");
+    if (!windows_ok)
+        goto exit;
+
+    for (hwnd = many.owned_first; hwnd && hwnd != many.owned_last; hwnd = GetWindow(hwnd, GW_HWNDNEXT))
+        ;
+    ok(hwnd == many.owned_last, "Unexpected owned window order.\n");
+
+    count = uia_hwnd_tree_count_visible_children(many.parent, &prev_last, &last);
+    ok(count == children, "Unexpected visible child count %d.\n", count);
+    ok(last == many.bottom_child, "Unexpected bottom child %p, expected %p.\n", last, many.bottom_child);
+
+    owned.owner = many.parent;
+    owned.count = 0;
+    EnumWindows(uia_hwnd_tree_count_owned_proc, (LPARAM)&owned);
+    ok(owned.count == UIA_HWND_TREE_OWNED_WINDOWS, "Unexpected visible owned count %d.\n", owned.count);
+
+    hr = IUIAutomation_ElementFromHandle(uia_iface, many.parent, &parent);
+    ok(hr == S_OK, "ElementFromHandle: unexpected hr %#lx.\n", hr);
+    if (!parent)
+        goto exit;
+
+    hr = IUIAutomationTreeWalker_GetLastChildElement(walker, parent, &elem);
+    ok(hr == S_OK, "GetLastChildElement: unexpected hr %#lx.\n", hr);
+    ok(!!elem, "GetLastChildElement: elem == NULL\n");
+    if (elem)
+    {
+        hwnd = uia_hwnd_tree_element_hwnd(elem);
+        ok(hwnd == many.bottom_child, "Last child: got %p, expected %p.\n", hwnd, many.bottom_child);
+
+        hr = IUIAutomationTreeWalker_GetPreviousSiblingElement(walker, elem, &sibling);
+        ok(hr == S_OK, "GetPreviousSiblingElement: unexpected hr %#lx.\n", hr);
+        ok(!!sibling, "GetPreviousSiblingElement: sibling == NULL\n");
+        if (sibling)
+        {
+            hwnd = uia_hwnd_tree_element_hwnd(sibling);
+            ok(hwnd == prev_last, "Previous sibling: got %p, expected %p.\n", hwnd, prev_last);
+            IUIAutomationElement_Release(sibling);
+        }
+
+        IUIAutomationElement_Release(elem);
+        elem = NULL;
+    }
+
+    hr = IUIAutomationTreeWalker_GetFirstChildElement(walker, parent, &elem);
+    ok(hr == S_OK, "GetFirstChildElement: unexpected hr %#lx.\n", hr);
+    ok(!!elem, "GetFirstChildElement: elem == NULL\n");
+    if (elem)
+    {
+        hwnd = uia_hwnd_tree_element_hwnd(elem);
+        ok(hwnd == many.owned_first, "First child: got %p, expected %p.\n", hwnd, many.owned_first);
+        IUIAutomationElement_Release(elem);
+        elem = NULL;
+    }
+
+exit:
+    if (parent)
+        IUIAutomationElement_Release(parent);
+
+    SetEvent(many.stop);
+    wait = WaitForSingleObject(thread, INFINITE);
+    ok(wait == WAIT_OBJECT_0, "Window thread did not exit, wait %#lx.\n", wait);
+    CloseHandle(thread);
+
+close_events:
+    if (many.ready)
+        CloseHandle(many.ready);
+    if (many.stop)
+        CloseHandle(many.stop);
+}
+
 static void test_uia_hwnd_tree(void)
 {
     static const WCHAR child_class_nul[] = L"LiberNT_UiaTreeChild\0x";
+    static const int boundary_children[] =
+    {
+        UIA_HWND_TREE_BOUNDARY_ELEMENTS - UIA_HWND_TREE_OWNED_WINDOWS,
+        UIA_HWND_TREE_BOUNDARY_ELEMENTS - UIA_HWND_TREE_OWNED_WINDOWS + 1,
+    };
     static struct uia_hwnd_tree_windows wnds;
-    IUIAutomationElement *root = NULL, *parent = NULL;
+    IUIAutomationElement *root = NULL, *parent = NULL, *elem = NULL, *child = NULL;
     IUIAutomationTreeWalker *walker = NULL;
     IUIAutomationCondition *cond = NULL;
     IUIAutomation *uia_iface = NULL;
@@ -19056,6 +19282,24 @@ static void test_uia_hwnd_tree(void)
         ok(hwnds[i] == expected[expected_count - 1 - i], "Backward walk %d: got %p, expected %p.\n",
                 i, hwnds[i], expected[expected_count - 1 - i]);
 
+    hr = IUIAutomation_ElementFromHandle(uia_iface, wnds.child_first, &elem);
+    ok(hr == S_OK, "ElementFromHandle child: unexpected hr %#lx.\n", hr);
+    ok(!!elem, "ElementFromHandle child: elem == NULL\n");
+    if (elem)
+    {
+        hr = IUIAutomationTreeWalker_GetFirstChildElement(walker, elem, &child);
+        ok(hr == S_OK, "Childless first child: unexpected hr %#lx.\n", hr);
+        ok(!child, "Childless first child: got %p, expected NULL.\n", child);
+        if (child)
+        {
+            IUIAutomationElement_Release(child);
+            child = NULL;
+        }
+
+        IUIAutomationElement_Release(elem);
+        elem = NULL;
+    }
+
     V_VT(&v) = VT_BSTR;
     V_BSTR(&v) = SysAllocString(L"LiberNT_UiaTreeParent");
     hwnd = uia_hwnd_tree_find_first(uia_iface, root, UIA_ClassNamePropertyId, &v);
@@ -19102,7 +19346,18 @@ static void test_uia_hwnd_tree(void)
     count = uia_hwnd_tree_find_all(uia_iface, parent, UIA_ProcessIdPropertyId, &v, hwnds, max_hwnds);
     ok(count == 0, "Int FindAll with no match: unexpected count %d.\n", count);
 
+    for (i = 0; i < ARRAY_SIZE(boundary_children); i++)
+    {
+        winetest_push_context("boundary %d", i);
+        test_uia_hwnd_tree_boundary(uia_iface, walker, boundary_children[i]);
+        winetest_pop_context();
+    }
+
 exit:
+    if (elem)
+        IUIAutomationElement_Release(elem);
+    if (child)
+        IUIAutomationElement_Release(child);
     if (root)
         IUIAutomationElement_Release(root);
     if (walker)
