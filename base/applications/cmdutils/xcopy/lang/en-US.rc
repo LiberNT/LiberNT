@@ -49,7 +49,7 @@ Destination\n\
   /R             Allow replacement of read-only files.\n\
   /Y             Replace files without asking.\n\
   /-Y            Ask before replacing files, overriding /Y in COPYCMD.\n\
-  /Z             Request restartable copies.\n\
+  /Z             Accepted; an interrupted copy starts again from the beginning.\n\
 \n\
 Prompts and output\n\
   /W             Wait for a key before starting.\n\
