@@ -57,3 +57,79 @@ G711Partner(const WAVEFORMATEX *Format, BOOL Other)
     Partner.nAvgBytesPerSec = Partner.nSamplesPerSec * Partner.nBlockAlign;
     return Partner;
 }
+
+typedef struct _G711_SUGGESTION
+{
+    const char *Name;
+    WAVEFORMATEX Source;
+    DWORD Given;
+    WAVEFORMATEX Wanted;
+    BOOL Possible;
+    WAVEFORMATEX Suggested;
+} G711_SUGGESTION;
+
+#define GIVEN_TAG ACM_FORMATSUGGESTF_WFORMATTAG
+#define GIVEN_CHANNELS ACM_FORMATSUGGESTF_NCHANNELS
+#define GIVEN_RATE ACM_FORMATSUGGESTF_NSAMPLESPERSEC
+#define GIVEN_BITS ACM_FORMATSUGGESTF_WBITSPERSAMPLE
+
+#define PCM_MONO { WAVE_FORMAT_PCM, 1, 8000, 16000, 2, 16 }
+#define PCM_STEREO { WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16 }
+#define ALAW_MONO { WAVE_FORMAT_ALAW, 1, 8000, 8000, 1, 8 }
+#define ALAW_STEREO { WAVE_FORMAT_ALAW, 2, 48000, 96000, 2, 8 }
+#define MULAW_MONO { WAVE_FORMAT_MULAW, 1, 8000, 8000, 1, 8 }
+#define MULAW_STEREO { WAVE_FORMAT_MULAW, 2, 48000, 96000, 2, 8 }
+
+/* Fields of the wanted format which are not given are filled with other values */
+static const G711_SUGGESTION G711Suggestions[] =
+{
+    { "PCM", PCM_MONO, 0, { 0 }, TRUE, ALAW_MONO },
+    { "PCM stereo", PCM_STEREO, 0, { 0 }, TRUE, ALAW_STEREO },
+    { "PCM to mu-law", PCM_STEREO, GIVEN_TAG, { WAVE_FORMAT_MULAW }, TRUE, MULAW_STEREO },
+    { "PCM to all of A-law", PCM_STEREO, GIVEN_TAG | GIVEN_CHANNELS | GIVEN_RATE | GIVEN_BITS, ALAW_STEREO, TRUE, ALAW_STEREO },
+    { "PCM to 8 bits", PCM_MONO, GIVEN_BITS, { 0, .wBitsPerSample = 8 }, TRUE, ALAW_MONO },
+    { "PCM to 16 bits", PCM_MONO, GIVEN_BITS, { 0, .wBitsPerSample = 16 }, FALSE },
+    { "PCM to PCM", PCM_MONO, GIVEN_TAG, { WAVE_FORMAT_PCM }, FALSE },
+    { "PCM mono to stereo", PCM_MONO, GIVEN_CHANNELS, { 0, 2 }, FALSE },
+    { "PCM stereo to mono", PCM_STEREO, GIVEN_CHANNELS, { 0, 1 }, FALSE },
+    { "PCM to another rate", PCM_MONO, GIVEN_RATE, { 0, 0, 11025 }, FALSE },
+    { "PCM with a wrong byte rate", { WAVE_FORMAT_PCM, 2, 8000, 16000, 4, 16 }, 0, { 0 }, FALSE },
+    { "A-law", ALAW_STEREO, 0, { 0 }, TRUE, PCM_STEREO },
+    { "A-law to PCM", ALAW_MONO, GIVEN_TAG, { WAVE_FORMAT_PCM }, TRUE, PCM_MONO },
+    { "A-law to mu-law", ALAW_STEREO, GIVEN_TAG, { WAVE_FORMAT_MULAW }, TRUE, MULAW_STEREO },
+    { "A-law to A-law", ALAW_STEREO, GIVEN_TAG, { WAVE_FORMAT_ALAW }, FALSE },
+    { "A-law to 8 bits", ALAW_STEREO, GIVEN_BITS, { 0, .wBitsPerSample = 8 }, TRUE, MULAW_STEREO },
+    { "A-law to 16 bits", ALAW_MONO, GIVEN_BITS, { 0, .wBitsPerSample = 16 }, TRUE, PCM_MONO },
+    { "A-law to 12 bits", ALAW_MONO, GIVEN_BITS, { 0, .wBitsPerSample = 12 }, FALSE },
+    { "A-law to PCM of 8 bits", ALAW_MONO, GIVEN_TAG | GIVEN_BITS, { WAVE_FORMAT_PCM, .wBitsPerSample = 8 }, FALSE },
+    { "A-law stereo to mono", ALAW_STEREO, GIVEN_CHANNELS, { 0, 1 }, FALSE },
+    { "A-law with half the byte rate", { WAVE_FORMAT_ALAW, 2, 8000, 8000, 2, 8 }, 0, { 0 }, FALSE },
+    { "mu-law", MULAW_MONO, 0, { 0 }, TRUE, PCM_MONO },
+    { "mu-law to 8 bits", MULAW_MONO, GIVEN_BITS, { 0, .wBitsPerSample = 8 }, TRUE, ALAW_MONO },
+    { "mu-law to another rate", MULAW_MONO, GIVEN_TAG | GIVEN_RATE, { WAVE_FORMAT_PCM, 0, 16000 }, FALSE },
+};
+
+static const DWORD G711Rates[] = { 8000, 11025, 16000, 22050, 44100 };
+
+static WAVEFORMATEX
+G711Wanted(const G711_SUGGESTION *Case)
+{
+    WAVEFORMATEX Format;
+
+    memset(&Format, 0x55, sizeof(Format));
+    if (Case->Given & GIVEN_TAG)
+        Format.wFormatTag = Case->Wanted.wFormatTag;
+    if (Case->Given & GIVEN_CHANNELS)
+        Format.nChannels = Case->Wanted.nChannels;
+    if (Case->Given & GIVEN_RATE)
+        Format.nSamplesPerSec = Case->Wanted.nSamplesPerSec;
+    if (Case->Given & GIVEN_BITS)
+        Format.wBitsPerSample = Case->Wanted.wBitsPerSample;
+    return Format;
+}
+
+static BOOL
+G711SameFormat(const WAVEFORMATEX *First, const WAVEFORMATEX *Second)
+{
+    return !memcmp(First, Second, First->wFormatTag == WAVE_FORMAT_PCM ? sizeof(PCMWAVEFORMAT) : sizeof(WAVEFORMATEX));
+}
