@@ -102,6 +102,7 @@ typedef struct _CLASS_MODULE
     WDF_CLASS_VERSION Version;
     ERESOURCE ClientsListLock;
     LIST_ENTRY ClientsListHead;
+    KEVENT LoaderEvent;
 } CLASS_MODULE, *PCLASS_MODULE;
 
 typedef struct _CLASS_CLIENT_MODULE
@@ -181,6 +182,12 @@ GetVersionServicePath(
     _In_ PWDF_BIND_INFO BindInfo,
     _Out_ PUNICODE_STRING ServicePath);
 
+NTSTATUS
+GetClassServicePath(
+    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
+    _In_ PWDF_BIND_INFO BindInfo,
+    _Out_ PUNICODE_STRING ServicePath);
+
 BOOLEAN
 ServiceCheckBootStart(
     _In_ PUNICODE_STRING Service);
@@ -252,36 +259,44 @@ LibraryUnlinkClient(
     _In_ PLIBRARY_MODULE LibModule,
     _In_ PWDF_BIND_INFO BindInfo);
 
-PCLASS_MODULE
+NTSTATUS
 ClassCreate(
-    _In_ PWDF_CLASS_LIBRARY_INFO ClassLibInfo,
+    _In_opt_ PWDF_CLASS_LIBRARY_INFO ClassLibInfo,
     _In_ PLIBRARY_MODULE LibModule,
-    _In_ PUNICODE_STRING ServiceName);
+    _In_ PUNICODE_STRING ServicePath,
+    _Out_ PCLASS_MODULE* ClassModule);
+
+VOID
+ClassSetLibraryInfo(
+    _Inout_ PCLASS_MODULE ClassModule,
+    _In_ PWDF_CLASS_LIBRARY_INFO ClassLibInfo);
 
 NTSTATUS
 ClassOpen(
     _Inout_ PCLASS_MODULE ClassModule,
-    _In_ PUNICODE_STRING ObjectName);
+    _In_opt_ PUNICODE_STRING ObjectName);
 
 VOID
 ClassClose(
-    _In_ PCLASS_MODULE ClassModule);
+    _Inout_ PCLASS_MODULE ClassModule);
 
-PCLASS_MODULE
-FindClassByServiceNameLocked(
-    _In_ PUNICODE_STRING Path,
-    _Out_ PLIBRARY_MODULE* LibModule);
-
-PLIST_ENTRY
-LibraryAddToClassListLocked(
-    _In_ PLIBRARY_MODULE LibModule,
+VOID
+ClassReference(
     _In_ PCLASS_MODULE ClassModule);
 
 VOID
-ClassRemoveFromLibraryList(
+ClassDereference(
     _In_ PCLASS_MODULE ClassModule);
 
-PLIST_ENTRY
+VOID
+ClassReleaseLoaderLock(
+    _In_ PCLASS_MODULE ClassModule);
+
+PCLASS_MODULE
+FindClassByServicePathLocked(
+    _In_ PUNICODE_STRING ServicePath);
+
+VOID
 LibraryUnloadClasses(
     _In_ PLIBRARY_MODULE LibModule);
 
@@ -293,7 +308,12 @@ ClassLinkInClient(
     _In_ PCLASS_MODULE ClassModule,
     _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
     _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PCLASS_CLIENT_MODULE ClassClientModule);
+    _Inout_ PCLASS_CLIENT_MODULE ClassClientModule);
+
+VOID
+ClassUnlinkClient(
+    _In_ PCLASS_MODULE ClassModule,
+    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo);
 
 NTSTATUS
 ReferenceClassVersion(
@@ -304,5 +324,4 @@ ReferenceClassVersion(
 VOID
 DereferenceClassVersion(
     _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
-    _In_ PWDF_BIND_INFO BindInfo,
     _In_ PWDF_COMPONENT_GLOBALS Globals);

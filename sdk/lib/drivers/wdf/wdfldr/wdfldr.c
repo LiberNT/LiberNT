@@ -336,10 +336,11 @@ WdfRegisterClassLibrary(
 
     FxLdrAcquireLoadedModuleLock();
 
-    classModule = FindClassByServiceNameLocked(SourceString, &libModule);
+    classModule = FindClassByServicePathLocked(SourceString);
     if (classModule != NULL)
     {
-        classModule->ClassLibraryInfo = ClassLibInfo;
+        ClassSetLibraryInfo(classModule, ClassLibInfo);
+        GetImageInfo(&classModule->ImageName, &classModule->ImageAddress, &classModule->ImageSize);
     }
     else
     {
@@ -353,18 +354,13 @@ WdfRegisterClassLibrary(
 
         if (NT_SUCCESS(status))
         {
-            classModule = ClassCreate(ClassLibInfo, libModule, SourceString);
-            if (classModule != NULL)
-            {
-                LibraryAddToClassListLocked(libModule, classModule);
-                created = TRUE;
-            }
-            else
-            {
-                status = STATUS_INSUFFICIENT_RESOURCES;
-            }
+            status = ClassCreate(ClassLibInfo, libModule, SourceString, &classModule);
+            created = NT_SUCCESS(status);
         }
     }
+
+    if (classModule != NULL)
+        InterlockedIncrement(&classModule->ClassRefCount);
 
     FxLdrReleaseLoadedModuleLock();
 
@@ -382,9 +378,13 @@ WdfRegisterClassLibrary(
         classModule->ClassLibraryInfo = NULL;
         ClassClose(classModule);
         if (created)
-            ClassRemoveFromLibraryList(classModule);
+            ClassDereference(classModule);
     }
 
+    if (created)
+        ClassReleaseLoaderLock(classModule);
+
+    ClassDereference(classModule);
     return status;
 }
 
@@ -421,7 +421,7 @@ WdfVersionBindClass(
     if (!NT_SUCCESS(status))
     {
         __DBGPRINT(("ERROR: The class library %S was not bound, status 0x%x\n", ClassBindInfo->ClassName, status));
-        DereferenceClassVersion(ClassBindInfo, BindInfo, ClientGlobals);
+        DereferenceClassVersion(ClassBindInfo, ClientGlobals);
     }
 
     return status;
@@ -434,5 +434,7 @@ WdfVersionUnbindClass(
     _In_ PWDF_COMPONENT_GLOBALS Globals,
     _In_ PWDF_CLASS_BIND_INFO ClassBindInfo)
 {
-    DereferenceClassVersion(ClassBindInfo, BindInfo, Globals);
+    UNREFERENCED_PARAMETER(BindInfo);
+
+    DereferenceClassVersion(ClassBindInfo, Globals);
 }

@@ -8,6 +8,8 @@
 #include "wdfloader.h"
 
 #define SERVICES_PATH L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\"
+#define KMDF_PATH L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Wdf\\Kmdf"
+#define MAX_ULONG_DIGITS 10
 
 static
 NTSTATUS
@@ -42,9 +44,7 @@ OpenVersionKey(
     HANDLE versionsKey;
     NTSTATUS status;
 
-    status = RtlUnicodeStringPrintf(&name,
-                                    L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Wdf\\Kmdf\\%s\\Versions",
-                                    BindInfo->Component);
+    status = RtlUnicodeStringPrintf(&name, KMDF_PATH L"\\%s\\Versions", BindInfo->Component);
     if (!NT_SUCCESS(status))
         return status;
 
@@ -63,10 +63,10 @@ OpenVersionKey(
 static
 NTSTATUS
 AllocateServicePath(
-    _In_ USHORT NameSize,
+    _In_ SIZE_T NameSize,
     _Out_ PUNICODE_STRING ServicePath)
 {
-    ULONG size = NameSize + sizeof(SERVICES_PATH);
+    SIZE_T size = NameSize + sizeof(SERVICES_PATH);
 
     RtlZeroMemory(ServicePath, sizeof(*ServicePath));
 
@@ -124,6 +124,25 @@ BuildServicePath(
 
 static
 NTSTATUS
+ReadServicePath(
+    _In_ HANDLE VersionKey,
+    _Out_ PUNICODE_STRING ServicePath)
+{
+    UNICODE_STRING valueName = RTL_CONSTANT_STRING(L"Service");
+    PKEY_VALUE_PARTIAL_INFORMATION service;
+    NTSTATUS status;
+
+    status = FxLdrQueryData(VersionKey, &valueName, WDFLDR_TAG, &service);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    status = BuildServicePath(service, ServicePath);
+    ExFreePoolWithTag(service, WDFLDR_TAG);
+    return status;
+}
+
+static
+NTSTATUS
 BuildDefaultServicePath(
     _In_ PWDF_BIND_INFO BindInfo,
     _Out_ PUNICODE_STRING ServicePath)
@@ -146,20 +165,13 @@ GetVersionServicePath(
     _In_ PWDF_BIND_INFO BindInfo,
     _Out_ PUNICODE_STRING ServicePath)
 {
-    UNICODE_STRING valueName = RTL_CONSTANT_STRING(L"Service");
-    PKEY_VALUE_PARTIAL_INFORMATION service;
     HANDLE versionKey;
     NTSTATUS status;
 
     status = OpenVersionKey(BindInfo, &versionKey);
     if (NT_SUCCESS(status))
     {
-        status = FxLdrQueryData(versionKey, &valueName, WDFLDR_TAG, &service);
-        if (NT_SUCCESS(status))
-        {
-            status = BuildServicePath(service, ServicePath);
-            ExFreePoolWithTag(service, WDFLDR_TAG);
-        }
+        status = ReadServicePath(versionKey, ServicePath);
         ZwClose(versionKey);
     }
 
@@ -167,6 +179,121 @@ GetVersionServicePath(
     {
         __DBGPRINT(("No service registered, status 0x%x, using the default name\n", status));
         status = BuildDefaultServicePath(BindInfo, ServicePath);
+    }
+
+    return status;
+}
+
+static
+NTSTATUS
+OpenNumberKey(
+    _In_ HANDLE RootKey,
+    _In_ ULONG Number,
+    _Out_ PHANDLE Key)
+{
+    DECLARE_UNICODE_STRING_SIZE(name, MAX_ULONG_DIGITS + 1);
+    NTSTATUS status;
+
+    status = RtlIntegerToUnicodeString(Number, 10, &name);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    return OpenKey(RootKey, &name, KEY_QUERY_VALUE, Key);
+}
+
+static
+NTSTATUS
+OpenClassVersionsKey(
+    _In_ PCWSTR ClassName,
+    _Out_ PHANDLE Key)
+{
+    DECLARE_CONST_UNICODE_STRING(kmdfPath, KMDF_PATH);
+    DECLARE_UNICODE_STRING_SIZE(name, 260);
+    HANDLE kmdfKey;
+    NTSTATUS status;
+
+    status = RtlUnicodeStringPrintf(&name, L"%s\\Versions", ClassName);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    status = OpenKey(NULL, (PUNICODE_STRING)&kmdfPath, KEY_QUERY_VALUE, &kmdfKey);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    status = OpenKey(kmdfKey, &name, KEY_QUERY_VALUE, Key);
+    ZwClose(kmdfKey);
+    return status;
+}
+
+static
+NTSTATUS
+OpenClassVersionKey(
+    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
+    _In_ PWDF_BIND_INFO BindInfo,
+    _Out_ PHANDLE Key)
+{
+    HANDLE versionsKey, classVersionKey;
+    NTSTATUS status;
+
+    status = OpenClassVersionsKey(ClassBindInfo->ClassName, &versionsKey);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    status = OpenNumberKey(versionsKey, ClassBindInfo->Version.Major, &classVersionKey);
+    ZwClose(versionsKey);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    status = OpenNumberKey(classVersionKey, BindInfo->Version.Major, Key);
+    ZwClose(classVersionKey);
+    return status;
+}
+
+static
+NTSTATUS
+BuildDefaultClassServicePath(
+    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
+    _In_ PWDF_BIND_INFO BindInfo,
+    _Out_ PUNICODE_STRING ServicePath)
+{
+    SIZE_T nameLength = wcslen(ClassBindInfo->ClassName) + MAX_ULONG_DIGITS + MAX_ULONG_DIGITS;
+    NTSTATUS status;
+
+    status = AllocateServicePath(nameLength * sizeof(WCHAR), ServicePath);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    status = RtlUnicodeStringPrintf(ServicePath,
+                                    SERVICES_PATH L"%s%02u%02u",
+                                    ClassBindInfo->ClassName,
+                                    ClassBindInfo->Version.Major,
+                                    BindInfo->Version.Major);
+    if (!NT_SUCCESS(status))
+        FreeServicePath(ServicePath);
+
+    return status;
+}
+
+NTSTATUS
+GetClassServicePath(
+    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
+    _In_ PWDF_BIND_INFO BindInfo,
+    _Out_ PUNICODE_STRING ServicePath)
+{
+    HANDLE versionKey;
+    NTSTATUS status;
+
+    status = OpenClassVersionKey(ClassBindInfo, BindInfo, &versionKey);
+    if (NT_SUCCESS(status))
+    {
+        status = ReadServicePath(versionKey, ServicePath);
+        ZwClose(versionKey);
+    }
+
+    if (!NT_SUCCESS(status))
+    {
+        __DBGPRINT(("No class service registered, status 0x%x, using the default name\n", status));
+        status = BuildDefaultClassServicePath(ClassBindInfo, BindInfo, ServicePath);
     }
 
     return status;
