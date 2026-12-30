@@ -11,6 +11,7 @@ extern void func_PasswordDialog(void);
 extern void func_ProxyTunnel(void);
 extern void func_RequestFragment(void);
 extern void func_StatusCodeSize(void);
+extern void func_UrlCacheMutex(void);
 extern void func_UrlCacheSyncTime(void);
 const struct test winetest_testlist[] =
 {
@@ -23,6 +24,7 @@ const struct test winetest_testlist[] =
     { "ProxyTunnel", func_ProxyTunnel },
     { "RequestFragment", func_RequestFragment },
     { "StatusCodeSize", func_StatusCodeSize },
+    { "UrlCacheMutex", func_UrlCacheMutex },
     { "UrlCacheSyncTime", func_UrlCacheSyncTime },
     { 0, 0 }
 };
