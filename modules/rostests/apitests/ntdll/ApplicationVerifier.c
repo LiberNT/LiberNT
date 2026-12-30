@@ -438,7 +438,7 @@ AvChildCsDllUnload(void)
     AVRF_CS_ARM_FN Arm;
 
     DeleteFileW(DllPath);
-    if (!extract_resource(DllPath, (LPCWSTR)(ULONG_PTR)110))
+    if (!extract_resource(DllPath, (LPCWSTR)(ULONG_PTR)115))
         ExitProcess(AV_MISUSE_SETUP_FAILED);
     Module = LoadLibraryW(DllPath);
     if (!Module)
@@ -816,10 +816,10 @@ AvExtractProviderDlls(VOID)
         return FALSE;
     }
 
-    if (!AvExtractProviderDll(SystemDirectory, L"avrfap1.dll", 106) ||
-        !AvExtractProviderDll(SystemDirectory, L"avrfap2.dll", 107) ||
-        !AvExtractProviderDll(SystemDirectory, L"avrfaf4.dll", 108) ||
-        !AvExtractProviderDll(SystemDirectory, L"avrfa1.dll", 109))
+    if (!AvExtractProviderDll(SystemDirectory, L"avrfap1.dll", 111) ||
+        !AvExtractProviderDll(SystemDirectory, L"avrfap2.dll", 112) ||
+        !AvExtractProviderDll(SystemDirectory, L"avrfaf4.dll", 113) ||
+        !AvExtractProviderDll(SystemDirectory, L"avrfa1.dll", 114))
     {
         skip("cannot extract verifier-provider test DLLs\n");
         return FALSE;

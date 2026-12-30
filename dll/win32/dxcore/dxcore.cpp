@@ -17,6 +17,8 @@
 #include <initguid.h>
 #include <dxcore.h>
 
+extern "C" NTSYSAPI NTSTATUS NTAPI RtlGUIDFromString(PCUNICODE_STRING, GUID *);
+
 #define DXCORE_MAX_ADAPTERS 16
 
 class Factory;
@@ -33,7 +35,30 @@ struct AdapterData
     D3DKMDT_PREEMPTION_CAPS Preemption;
     D3DKMT_SEGMENTSIZEINFO Segments;
     UINT PhysicalCount;
+    UINT Attributes;
 };
+
+/* Runtimes first, then the hardware types; an adapter reports the first hardware type it declares */
+static const GUID *const known_attributes[] =
+{
+    &DXCORE_ADAPTER_ATTRIBUTE_D3D11_GRAPHICS,
+    &DXCORE_ADAPTER_ATTRIBUTE_D3D12_GRAPHICS,
+    &DXCORE_ADAPTER_ATTRIBUTE_D3D12_CORE_COMPUTE,
+    &DXCORE_ADAPTER_ATTRIBUTE_D3D12_GENERIC_ML,
+    &DXCORE_ADAPTER_ATTRIBUTE_D3D12_GENERIC_MEDIA,
+    &DXCORE_HARDWARE_TYPE_ATTRIBUTE_GPU,
+    &DXCORE_HARDWARE_TYPE_ATTRIBUTE_COMPUTE_ACCELERATOR,
+    &DXCORE_HARDWARE_TYPE_ATTRIBUTE_NPU,
+    &DXCORE_HARDWARE_TYPE_ATTRIBUTE_MEDIA_ACCELERATOR,
+};
+
+#define ATTRIBUTE_D3D11 (1u << 0)
+#define ATTRIBUTE_D3D12 (1u << 1)
+#define ATTRIBUTE_COMPUTE (1u << 2)
+#define ATTRIBUTE_HARDWARE_SHIFT 5
+#define ATTRIBUTE_RUNTIMES ((1u << ATTRIBUTE_HARDWARE_SHIFT) - 1)
+#define ATTRIBUTE_GPU (1u << ATTRIBUTE_HARDWARE_SHIFT)
+#define ATTRIBUTE_ACCELERATOR (1u << (ATTRIBUTE_HARDWARE_SHIFT + 1))
 
 static NTSTATUS query_adapter(D3DKMT_HANDLE adapter, KMTQUERYADAPTERINFOTYPE type, void *data, UINT size)
 {
@@ -99,6 +124,89 @@ static BOOL query_driver_version(D3DKMT_HANDLE adapter, LARGE_INTEGER *version)
     return FALSE;
 }
 
+/* FALSE when the driver declares no list; *attributes holds the entries DXCore knows */
+static BOOL read_attribute_list(D3DKMT_HANDLE adapter, const WCHAR *name, UINT *attributes)
+{
+    UINT size = 1024 * sizeof(WCHAR);
+    D3DDDI_QUERYREGISTRY_INFO *info;
+    const WCHAR *entry, *end;
+    BOOL found = FALSE;
+    UNICODE_STRING text;
+    GUID guid;
+    UINT i;
+
+    *attributes = 0;
+    for (;;)
+    {
+        UINT total = FIELD_OFFSET(D3DDDI_QUERYREGISTRY_INFO, OutputString) + size;
+
+        if (total < sizeof(*info)) total = sizeof(*info);
+        if (!(info = (D3DDDI_QUERYREGISTRY_INFO *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, total + 2 * sizeof(WCHAR))))
+            return FALSE;
+        info->QueryType = D3DDDI_QUERYREGISTRY_ADAPTERKEY;
+        info->ValueType = REG_MULTI_SZ;
+        lstrcpynW(info->ValueName, name, ARRAYSIZE(info->ValueName));
+        if (!NT_SUCCESS(query_adapter(adapter, KMTQAITYPE_QUERYREGISTRY, info, total)))
+            info->Status = D3DDDI_QUERYREGISTRY_STATUS_FAIL;
+        if (info->Status != D3DDDI_QUERYREGISTRY_STATUS_BUFFER_OVERFLOW || info->OutputValueSize <= size ||
+            info->OutputValueSize > 0x10000)
+            break;
+        size = info->OutputValueSize;
+        HeapFree(GetProcessHeap(), 0, info);
+    }
+
+    if (info->Status == D3DDDI_QUERYREGISTRY_STATUS_SUCCESS && info->OutputValueSize <= size)
+    {
+        /* Two terminators follow the buffer, so a value without its own still ends */
+        end = info->OutputString + info->OutputValueSize / sizeof(WCHAR);
+        for (entry = info->OutputString; entry < end && *entry; entry += lstrlenW(entry) + 1)
+        {
+            found = TRUE;
+            RtlInitUnicodeString(&text, entry);
+            if (!NT_SUCCESS(RtlGUIDFromString(&text, &guid))) continue;
+            for (i = 0; i < ARRAYSIZE(known_attributes); i++)
+                if (IsEqualGUID(guid, *known_attributes[i])) *attributes |= 1u << i;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, info);
+    return found;
+}
+
+static BOOL has_user_mode_driver(D3DKMT_HANDLE adapter, KMTUMDVERSION version)
+{
+    D3DKMT_UMDFILENAMEINFO name = {};
+
+    name.Version = version;
+    return NT_SUCCESS(query_adapter(adapter, KMTQAITYPE_UMDRIVERNAME, &name, sizeof(name)));
+}
+
+static UINT read_attributes(D3DKMT_HANDLE adapter, const D3DKMT_ADAPTERTYPE *type)
+{
+    UINT attributes, hardware;
+
+    if (!read_attribute_list(adapter, L"DXCoreAttributes", &attributes) &&
+        !read_attribute_list(adapter, L"DXAttributes", &attributes) && type->RenderSupported && !type->ComputeOnly)
+    {
+        if (has_user_mode_driver(adapter, KMTUMDVERSION_DX12))
+            attributes = ATTRIBUTE_D3D11 | ATTRIBUTE_D3D12 | ATTRIBUTE_COMPUTE;
+        else if (has_user_mode_driver(adapter, KMTUMDVERSION_DX11) || has_user_mode_driver(adapter, KMTUMDVERSION_DX10) ||
+                 has_user_mode_driver(adapter, KMTUMDVERSION_DX9))
+            attributes = ATTRIBUTE_D3D11;
+    }
+
+    hardware = attributes & ~ATTRIBUTE_RUNTIMES;
+    attributes &= ATTRIBUTE_RUNTIMES;
+    if (hardware)
+        attributes |= hardware & (0u - hardware);
+    else if (attributes & (ATTRIBUTE_D3D11 | ATTRIBUTE_D3D12))
+        attributes |= ATTRIBUTE_GPU;
+    else if (attributes & ATTRIBUTE_COMPUTE)
+        attributes |= ATTRIBUTE_ACCELERATOR;
+    hardware = attributes & ~ATTRIBUTE_RUNTIMES;
+    assert(!(hardware & (hardware - 1)));
+    return attributes;
+}
+
 static BOOL read_adapter(D3DKMT_HANDLE adapter, const LUID *luid, AdapterData *data)
 {
     D3DKMT_QUERY_DEVICE_IDS ids = {};
@@ -149,12 +257,8 @@ static BOOL read_adapter(D3DKMT_HANDLE adapter, const LUID *luid, AdapterData *d
     if (!NT_SUCCESS(query_adapter(adapter, KMTQAITYPE_PHYSICALADAPTERCOUNT, &data->PhysicalCount,
                                   sizeof(data->PhysicalCount))) || !data->PhysicalCount)
         data->PhysicalCount = 1;
+    data->Attributes = read_attributes(adapter, &data->Type);
     return TRUE;
-}
-
-static BOOL adapter_renders(const AdapterData *data)
-{
-    return data->Type.RenderSupported;
 }
 
 static BOOL adapter_visible(const AdapterData *data)
@@ -164,18 +268,10 @@ static BOOL adapter_visible(const AdapterData *data)
 
 static BOOL adapter_has_attribute(const AdapterData *data, REFGUID attribute)
 {
-    BOOL compute_only = data->Type.ComputeOnly;
+    UINT i;
 
-    if (IsEqualGUID(attribute, DXCORE_ADAPTER_ATTRIBUTE_D3D11_GRAPHICS) ||
-        IsEqualGUID(attribute, DXCORE_ADAPTER_ATTRIBUTE_D3D12_GRAPHICS))
-        return adapter_renders(data) && !compute_only;
-    if (IsEqualGUID(attribute, DXCORE_ADAPTER_ATTRIBUTE_D3D12_CORE_COMPUTE) ||
-        IsEqualGUID(attribute, DXCORE_ADAPTER_ATTRIBUTE_D3D12_GENERIC_ML))
-        return adapter_renders(data);
-    if (IsEqualGUID(attribute, DXCORE_HARDWARE_TYPE_ATTRIBUTE_GPU))
-        return adapter_renders(data) && !compute_only;
-    if (IsEqualGUID(attribute, DXCORE_HARDWARE_TYPE_ATTRIBUTE_COMPUTE_ACCELERATOR))
-        return compute_only;
+    for (i = 0; i < ARRAYSIZE(known_attributes); i++)
+        if (IsEqualGUID(attribute, *known_attributes[i])) return !!(data->Attributes & (1u << i));
     return FALSE;
 }
 

@@ -275,4 +275,52 @@ RtlUnlockBootStatusData (
     return ZwClose(FileHandle);
 }
 
+static
+NTSTATUS
+RtlpAccessSystemBootStatus(
+    _In_ BOOLEAN Read,
+    _In_ RTL_BSD_ITEM_TYPE BootStatusInformationClass,
+    _In_ PVOID DataBuffer,
+    _In_ ULONG DataBufferLength,
+    _Out_opt_ PULONG ReturnLength)
+{
+    HANDLE FileHandle;
+    NTSTATUS Status;
+
+    Status = RtlLockBootStatusData(&FileHandle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = RtlGetSetBootStatusData(FileHandle,
+                                     Read,
+                                     BootStatusInformationClass,
+                                     DataBuffer,
+                                     DataBufferLength,
+                                     ReturnLength);
+    RtlUnlockBootStatusData(FileHandle);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+RtlGetSystemBootStatus(
+    _In_ RTL_BSD_ITEM_TYPE BootStatusInformationClass,
+    _Out_writes_bytes_(DataBufferLength) PVOID DataBuffer,
+    _In_ ULONG DataBufferLength,
+    _Out_opt_ PULONG ReturnLength)
+{
+    return RtlpAccessSystemBootStatus(TRUE, BootStatusInformationClass, DataBuffer, DataBufferLength, ReturnLength);
+}
+
+NTSTATUS
+NTAPI
+RtlSetSystemBootStatus(
+    _In_ RTL_BSD_ITEM_TYPE BootStatusInformationClass,
+    _In_reads_bytes_(DataBufferLength) PVOID DataBuffer,
+    _In_ ULONG DataBufferLength,
+    _Out_opt_ PULONG ReturnLength)
+{
+    return RtlpAccessSystemBootStatus(FALSE, BootStatusInformationClass, DataBuffer, DataBufferLength, ReturnLength);
+}
+
 /* EOF */

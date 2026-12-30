@@ -15,9 +15,9 @@ BEGIN
     IDS_COL_TYPE    "類型"
     IDS_COL_SIZE    "大小"
     IDS_COL_MDATE   "修改日期"
-    IDS_COL_PATH    "Path"
-    IDS_COL_ATT     "Attributes"
+    IDS_COL_PATH    "路徑"
+    IDS_COL_ATT     "屬性"
 
-    IDS_EXTRACT     "Extract..."
-    IDS_EXTRACTALL  "Extract &All..."
+    IDS_EXTRACT     "擷取..."
+    IDS_EXTRACTALL  "全部擷取(&A)..."
 END

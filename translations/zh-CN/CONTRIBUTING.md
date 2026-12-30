@@ -45,11 +45,11 @@ Windows 11 是兼容性参照。动手做较大的功能之前，先在 [Issues]
 
 ### 编写文档
 
-指南和设计笔记放在 [Wiki](https://github.com/LiberNT/LiberNT/wiki)。遵循[净室逆向工程]的做法，只写源码、文档或测试运行能够证明的内容。
+指南和设计笔记放在 [docs](../../docs/README.md)。遵循[净室逆向工程]的做法，只写源码、文档或测试运行能够证明的内容。
 
 ### 第三方代码
 
-与 Wine 同步的组件列在 [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt)，其他第三方代码列在 [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt)。对这类代码的改动请放进 `#ifdef __REACTOS__`，原代码留在 `#else` 分支，这样下次同步时改动还在。
+与 Wine 同步的组件列在 [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt)，其他第三方代码列在 [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt)。对这类代码的改动请放进 `#ifdef __LIBERNT__`，原代码留在 `#else` 分支，这样下次同步时改动还在。
 
 ## 贡献方式
 
@@ -105,7 +105,7 @@ LiberNT 和 ReactOS 背后的人，见 [CREDITS.md](../../CREDITS.md)。
 
 - 看看开放的 [Issues](https://github.com/LiberNT/LiberNT/issues)。
 - 找一个失败的测试，与 Windows 11 对照，把它修到通过。
-- 读 [Wiki](https://github.com/LiberNT/LiberNT/wiki) 里的指南和设计笔记。
+- 读 [Wiki](https://libernt.com/wiki/) 里的指南和设计笔记。
 - 到 [Discord](https://discord.gg/ETvp4kxHDZ) 或 [Matrix](https://matrix.to/#/#libernt:matrix.org) 求助。
 
   [净室逆向工程]:                                            https://en.wikipedia.org/wiki/Clean_room_design

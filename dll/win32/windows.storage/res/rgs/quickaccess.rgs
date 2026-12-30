@@ -1,0 +1,35 @@
+HKCR
+{
+	NoRemove CLSID
+	{
+		ForceRemove {679f85cb-0220-4080-b29b-5540cc05aab6}
+		{
+			val LocalizedString = e '@%%SystemRoot%%\system32\windows.storage.dll,-400'
+			val 'System.IsPinnedToNameSpaceTree' = d '1'
+			DefaultIcon = e '%%SystemRoot%%\system32\windows.storage.dll,-123'
+			InprocServer32 = s '%MODULE%'
+			{
+				val ThreadingModel = s 'Apartment'
+			}
+			'ShellFolder'
+			{
+				val 'Attributes' = d '&Ha0100000'
+				val 'FolderValueFlags' = d '1'
+			}
+			shell
+			{
+				pintohome
+				{
+					val MUIVerb = e '@%%SystemRoot%%\system32\windows.storage.dll,-402'
+					val CommandStateHandler = s '{b455f46e-e4af-4035-b0a4-cf18d2f6f28e}'
+					val CommandStateSync = s ''
+					val SkipCloudDownload = d '0'
+					command
+					{
+						val DelegateExecute = s '{b455f46e-e4af-4035-b0a4-cf18d2f6f28e}'
+					}
+				}
+			}
+		}
+	}
+}

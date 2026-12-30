@@ -17,6 +17,18 @@
 #define ACPI_FADT_HW_REDUCED            (1UL << 20)
 #define ACPI_FADT_LOW_POWER_S0_IDLE     (1UL << 21)
 
+#define ACPI_FADT_FIX_RTC               (1UL << 6)
+#define ACPI_FADT_RTC_S4                (1UL << 7)
+#define ACPI_PM1_RTC                    (1UL << 10)
+#define HALP_RTC_SECONDS_ALARM          0x01
+#define HALP_RTC_MINUTES_ALARM          0x03
+#define HALP_RTC_HOURS_ALARM            0x05
+#define HALP_RTC_SET                    0x80
+#define HALP_RTC_BINARY                 0x04
+#define HALP_RTC_24_HOUR                0x02
+#define HALP_RTC_INTERRUPTS             0x70
+#define HALP_RTC_ALARM                  0x20
+
 #define ACPI_PM1_SLP_TYP_SHIFT          10
 #define ACPI_PM1_SLP_TYP_MASK           (7UL << ACPI_PM1_SLP_TYP_SHIFT)
 #define ACPI_PM1_SLP_EN                 (1UL << 13)
@@ -124,6 +136,9 @@ static HALP_ACPI_REGISTER HalpPm1bControl;
 static HALP_ACPI_REGISTER HalpPm1aStatus;
 static HALP_ACPI_REGISTER HalpPm1bStatus;
 static HALP_ACPI_REGISTER HalpSleepControl;
+static BOOLEAN HalpRtcRequested, HalpRtcArmed;
+static LARGE_INTEGER HalpRtcTarget;
+static UCHAR HalpRtcSaved[6];
 static HALP_ACPI_REGISTER HalpSleepStatus;
 static volatile LONG HalpSleepGeneration;
 static volatile LONG64 HalpSleepTscOffset;
@@ -138,6 +153,7 @@ HalpSleepMapRegister(
     _In_ UCHAR Width)
 {
     PHYSICAL_ADDRESS PhysicalAddress;
+    ULONG Length = (Register == &HalpPm1aStatus || Register == &HalpPm1bStatus) ? 2 * Width : Width;
 
     RtlZeroMemory(Register, sizeof(*Register));
     Register->Width = Width;
@@ -146,7 +162,7 @@ HalpSleepMapRegister(
     {
         if (Gas->AddressSpaceID == ACPI_GAS_SYSTEM_IO)
         {
-            if (Gas->Address.QuadPart > MAXUSHORT)
+            if ((ULONGLONG)Gas->Address.QuadPart > MAXUSHORT + 1u - Length)
                 return FALSE;
             Register->SpaceId = ACPI_GAS_SYSTEM_IO;
             Register->Address = (ULONG_PTR)Gas->Address.QuadPart;
@@ -157,14 +173,14 @@ HalpSleepMapRegister(
         {
             PhysicalAddress = Gas->Address;
             Register->SpaceId = ACPI_GAS_SYSTEM_MEMORY;
-            Register->Address = (ULONG_PTR)MmMapIoSpace(PhysicalAddress, Width, MmNonCached);
+            Register->Address = (ULONG_PTR)MmMapIoSpace(PhysicalAddress, Length, MmNonCached);
             return Register->Address != 0;
         }
 
         return FALSE;
     }
 
-    if (LegacyPort == 0 || LegacyPort > MAXUSHORT)
+    if (LegacyPort == 0 || LegacyPort > MAXUSHORT + 1u - Length)
         return FALSE;
 
     Register->SpaceId = ACPI_GAS_SYSTEM_IO;
@@ -564,8 +580,151 @@ HalpSleepClearWakeStatus(VOID)
     HalpSleepWriteRegister(&HalpPm1bStatus, ACPI_PM1_WAK_STS | ACPI_PM1_PWRBTN_STS | ACPI_PM1_SLPBTN_STS);
 }
 
+static BOOLEAN
+HalpRtcWakeSupported(SYSTEM_POWER_STATE State)
+{
+    PFADT Fadt = &HalpFixedAcpiDescTable;
+    UCHAR Day = Fadt->day_alarm_index, Month = Fadt->month_alarm_index;
+
+    if (HalpSleepHwReduced || (Fadt->flags & ACPI_FADT_FIX_RTC) || !HalpIsCmosRtcPresent() ||
+        (Fadt->pm1_evt_len != 4 && Fadt->pm1_evt_len != 8) ||
+        (Day && (Day < 0x0D || Day >= 0x80 || Day == Fadt->century_alarm_index)) ||
+        (Month && (!Day || Month < 0x0D || Month >= 0x80 || Month == Day || Month == Fadt->century_alarm_index)))
+    {
+        return FALSE;
+    }
+    return (State >= PowerSystemSleeping1 && State <= PowerSystemSleeping3) ||
+           (State == PowerSystemHibernate && (Fadt->flags & ACPI_FADT_RTC_S4));
+}
+
+static VOID NTAPI
+HalpSetWakeAlarm(ULONGLONG AcTime, ULONGLONG DcTime)
+{
+    TIME_FIELDS Fields;
+    LARGE_INTEGER Time;
+    ULONGLONG Now, Seconds;
+    PFADT Fadt = &HalpFixedAcpiDescTable;
+
+    ASSERT(!HalpRtcArmed);
+    HalpRtcTarget.QuadPart = 0;
+    if (!HalQueryRealTimeClock(&Fields) || !RtlTimeFieldsToTime(&Fields, &Time))
+        return;
+    Now = KeQueryInterruptTime();
+    if (min(AcTime, DcTime) <= Now)
+        return;
+
+    Seconds = (min(AcTime, DcTime) - Now - 1) / 10000000 + 1;
+    if (Seconds > 86400ULL * (Fadt->month_alarm_index ? 365 : Fadt->day_alarm_index ? 28 : 1))
+        return;
+    HalpRtcTarget.QuadPart = Time.QuadPart + Seconds * 10000000;
+}
+
+static BOOLEAN
+HalpRtcEvent(PHALP_ACPI_REGISTER Status, BOOLEAN Enable)
+{
+    HALP_ACPI_REGISTER Mask = *Status;
+    ULONG Value;
+
+    if (!Mask.Address)
+        return FALSE;
+    Mask.Address += Mask.Width;
+    Value = HalpSleepReadRegister(&Mask);
+    if (Enable)
+        HalpSleepWriteRegister(Status, ACPI_PM1_RTC);
+    HalpSleepWriteRegister(&Mask, Enable ? Value | ACPI_PM1_RTC : Value & ~ACPI_PM1_RTC);
+    if (!Enable)
+        HalpSleepWriteRegister(Status, ACPI_PM1_RTC);
+    return (HalpSleepReadRegister(&Mask) & ACPI_PM1_RTC) != 0;
+}
+
+static VOID NTAPI
+HalpSetWakeEnable(BOOLEAN Enable)
+{
+    PFADT Fadt = &HalpFixedAcpiDescTable;
+
+    HalpRtcRequested = Enable;
+    if (Enable || !HalpRtcArmed)
+        return;
+
+    HalpAcquireCmosSpinLock();
+    HalpWriteCmos(RTC_REGISTER_B, HalpRtcSaved[0] & ~HALP_RTC_INTERRUPTS);
+    (void)HalpReadCmos(RTC_REGISTER_C);
+    (void)HalpRtcEvent(&HalpPm1aStatus, FALSE);
+    (void)HalpRtcEvent(&HalpPm1bStatus, FALSE);
+    HalpWriteCmos(HALP_RTC_SECONDS_ALARM, HalpRtcSaved[1]);
+    HalpWriteCmos(HALP_RTC_MINUTES_ALARM, HalpRtcSaved[2]);
+    HalpWriteCmos(HALP_RTC_HOURS_ALARM, HalpRtcSaved[3]);
+    if (Fadt->day_alarm_index)
+        HalpWriteCmos(Fadt->day_alarm_index, HalpRtcSaved[4]);
+    if (Fadt->month_alarm_index)
+        HalpWriteCmos(Fadt->month_alarm_index, HalpRtcSaved[5]);
+    HalpWriteCmos(RTC_REGISTER_B, HalpRtcSaved[0]);
+    HalpRtcArmed = FALSE;
+    HalpReleaseCmosSpinLock();
+}
+
+static BOOLEAN
+HalpArmRtc(SYSTEM_POWER_STATE State)
+{
+    PFADT Fadt = &HalpFixedAcpiDescTable;
+    TIME_FIELDS Fields;
+    LARGE_INTEGER Now;
+    UCHAR Control;
+    BOOLEAN Enabled;
+
+    ASSERT(!HalpRtcArmed);
+    if (!HalpRtcRequested)
+        return TRUE;
+    if (!HalpRtcWakeSupported(State) || !HalpRtcTarget.QuadPart ||
+        !HalQueryRealTimeClock(&Fields) || !RtlTimeFieldsToTime(&Fields, &Now) ||
+        Now.QuadPart >= HalpRtcTarget.QuadPart)
+    {
+        return FALSE;
+    }
+
+    RtlTimeToTimeFields(&HalpRtcTarget, &Fields);
+    HalpAcquireCmosSpinLock();
+    Control = HalpReadCmos(RTC_REGISTER_B);
+    if ((Control & (HALP_RTC_SET | HALP_RTC_BINARY | HALP_RTC_24_HOUR)) != HALP_RTC_24_HOUR ||
+        (HalpReadCmos(RTC_REGISTER_A) & RTC_REG_A_UIP))
+    {
+        HalpReleaseCmosSpinLock();
+        return FALSE;
+    }
+
+    HalpRtcSaved[0] = Control;
+    HalpRtcSaved[1] = HalpReadCmos(HALP_RTC_SECONDS_ALARM);
+    HalpRtcSaved[2] = HalpReadCmos(HALP_RTC_MINUTES_ALARM);
+    HalpRtcSaved[3] = HalpReadCmos(HALP_RTC_HOURS_ALARM);
+    Control &= ~HALP_RTC_INTERRUPTS;
+    HalpWriteCmos(RTC_REGISTER_B, Control);
+    (void)HalpReadCmos(RTC_REGISTER_C);
+    HalpWriteCmos(HALP_RTC_SECONDS_ALARM, INT_BCD(Fields.Second));
+    HalpWriteCmos(HALP_RTC_MINUTES_ALARM, INT_BCD(Fields.Minute));
+    HalpWriteCmos(HALP_RTC_HOURS_ALARM, INT_BCD(Fields.Hour));
+    if (Fadt->day_alarm_index)
+    {
+        HalpRtcSaved[4] = HalpReadCmos(Fadt->day_alarm_index);
+        HalpWriteCmos(Fadt->day_alarm_index, (HalpRtcSaved[4] & 0xC0) | INT_BCD(Fields.Day));
+    }
+    if (Fadt->month_alarm_index)
+    {
+        HalpRtcSaved[5] = HalpReadCmos(Fadt->month_alarm_index);
+        HalpWriteCmos(Fadt->month_alarm_index, INT_BCD(Fields.Month));
+    }
+    Enabled = HalpRtcEvent(&HalpPm1aStatus, TRUE);
+    Enabled |= HalpRtcEvent(&HalpPm1bStatus, TRUE);
+    HalpWriteCmos(RTC_REGISTER_B, Control | HALP_RTC_ALARM);
+    HalpRtcArmed = TRUE;
+    Enabled &= (HalpReadCmos(RTC_REGISTER_B) & HALP_RTC_ALARM) != 0;
+    HalpReleaseCmosSpinLock();
+
+    return Enabled && HalQueryRealTimeClock(&Fields) && RtlTimeFieldsToTime(&Fields, &Now) &&
+           Now.QuadPart < HalpRtcTarget.QuadPart;
+}
+
 static
-VOID
+NTSTATUS
 HalpSleepEnterState(
     _In_ PHALP_SLEEP_STATE State)
 {
@@ -573,13 +732,16 @@ HalpSleepEnterState(
     ULONG ControlA;
     ULONG ControlB = 0;
 
+    if (!HalpArmRtc(State->SystemState))
+        return STATUS_CANCELLED;
+
     if (HalpSleepHwReduced)
     {
         HalpSleepWriteRegister(&HalpSleepStatus, ACPI_SLEEP_STATUS_WAK_STS);
         Control = (State->SleepTypeA << ACPI_SLEEP_CONTROL_TYP_SHIFT) & ACPI_SLEEP_CONTROL_TYP_MASK;
         __wbinvd();
         HalpSleepWriteRegister(&HalpSleepControl, Control | ACPI_SLEEP_CONTROL_SLP_EN);
-        return;
+        return STATUS_SUCCESS;
     }
 
     HalpSleepWriteRegister(&HalpPm1aStatus, ACPI_PM1_WAK_STS);
@@ -599,6 +761,7 @@ HalpSleepEnterState(
     HalpSleepWriteRegister(&HalpPm1aControl, ControlA | ACPI_PM1_SLP_EN);
     if (HalpPm1bControl.Address)
         HalpSleepWriteRegister(&HalpPm1bControl, ControlB | ACPI_PM1_SLP_EN);
+    return STATUS_SUCCESS;
 }
 
 static
@@ -684,10 +847,11 @@ HalpAcpiSleepHandler(
         while (*Number != NumberProcessors - 1)
             YieldProcessor();
 
-        HalpSleepEnterState(State);
-        if (!HalpSleepWaitForWake(2000))
+        Status = HalpSleepEnterState(State);
+        if (NT_SUCCESS(Status) && !HalpSleepWaitForWake(2000))
             Status = STATUS_UNSUCCESSFUL;
         HalpSleepClearWakeStatus();
+        HalpSetWakeEnable(FALSE);
 
         InterlockedIncrement(&HalpSleepGeneration);
         __writeeflags(Flags);
@@ -739,13 +903,15 @@ HalpAcpiSleepHandler(
             HalpSleepSetWakingVector(HalpLowStubPhysicalAddress.LowPart);
         }
 
-        HalpSleepEnterState(State);
-
-        Woke = HalpSleepWaitForWake(2000);
+        Status = HalpSleepEnterState(State);
+        if (NT_SUCCESS(Status))
+        {
+            Woke = HalpSleepWaitForWake(2000);
+            DPRINT1("The platform did not power down for S%u (wake status %u)\n",
+                    State->SystemState - PowerSystemWorking, Woke);
+            Status = STATUS_UNSUCCESSFUL;
+        }
         HalpSleepSetWakingVector(0);
-        DPRINT1("The platform did not power down for S%u (wake status %u)\n",
-                State->SystemState - PowerSystemWorking, Woke);
-        Status = STATUS_UNSUCCESSFUL;
         goto ResumeProcessors;
     }
 
@@ -762,11 +928,14 @@ HalpAcpiSleepHandler(
     HalpSleepTscOffset = (LONG64)(HalpSleepTsc - __rdtsc());
     HalpSleepRestoreProcessor(0, Save);
     HalpSleepClearWakeStatus();
+    HalpSetWakeEnable(FALSE);
     HalpRestoreInterruptControllers();
     HalpRestoreClock();
     HalpSleepSetWakingVector(0);
 
 ResumeProcessors:
+    if (HalpRtcArmed)
+        HalpSetWakeEnable(FALSE);
     HalpSleepRestartProcessors();
     InterlockedIncrement(&HalpSleepGeneration);
     __writeeflags(Flags);
@@ -795,6 +964,7 @@ HalpSleepRegisterState(
 
     RtlZeroMemory(&Handler, sizeof(Handler));
     Handler.Type = PowerStateSleeping1 + Index;
+    Handler.RtcWake = HalpRtcWakeSupported(State->SystemState);
     Handler.Handler = HalpAcpiSleepHandler;
     Handler.Context = State;
     Status = ZwPowerInformation(SystemPowerStateHandler, &Handler, sizeof(Handler), NULL, 0);
@@ -839,6 +1009,8 @@ HalpInitPowerManagement(
     if (!HalpSleepMapPlatform())
         return STATUS_NOT_SUPPORTED;
 
+    HalSetWakeAlarm = HalpSetWakeAlarm;
+    HalSetWakeEnable = HalpSetWakeEnable;
     HalpSleepDetectProcessorFeatures();
     if (!HalpSleepAllocateProcessors())
         return STATUS_INSUFFICIENT_RESOURCES;

@@ -165,6 +165,9 @@ PiInitPhase0(VOID)
     Status = PnpSwDeviceDriverEntry(NULL, NULL);
     if (!NT_SUCCESS(Status)) DPRINT1("PnP: the software device bus did not come up (%lx)\n", Status);
 
+    Status = PnpDevApiInitialize();
+    if (!NT_SUCCESS(Status)) DPRINT1("PnP: the device API device did not come up (%lx)\n", Status);
+
     Status = PnpRootCreateDeviceObject(&RootDevice);
     if (!NT_SUCCESS(Status))
     {
@@ -203,7 +206,7 @@ PiInitPhase0(VOID)
 
     PiSetDevNodeState(IopRootDeviceNode, DeviceNodeStarted);
 
-    RootDevice->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&RootDevice->Flags, ~DO_DEVICE_INITIALIZING);
 }
 
 CODE_SEG("INIT")

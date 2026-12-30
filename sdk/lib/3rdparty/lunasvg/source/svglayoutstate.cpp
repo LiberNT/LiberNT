@@ -443,6 +443,13 @@ SVGLayoutState::SVGLayoutState(const SVGLayoutState& parent, const SVGElement* e
     for(const auto& attribute : element->attributes()) {
         std::string_view input(attribute.value());
         stripLeadingAndTrailingSpaces(input);
+        if(attribute.id() == PropertyID::Color && !input.empty() && input.compare("inherit") != 0)
+            m_color = parseColor(input, this, Color::Black);
+    }
+
+    for(const auto& attribute : element->attributes()) {
+        std::string_view input(attribute.value());
+        stripLeadingAndTrailingSpaces(input);
         if(input.empty() || input.compare("inherit") == 0)
             continue;
         switch(attribute.id()) {
@@ -550,6 +557,9 @@ SVGLayoutState::SVGLayoutState(const SVGLayoutState& parent, const SVGElement* e
             break;
         case PropertyID::Mask:
             m_mask = parseUrl(input);
+            break;
+        case PropertyID::Filter:
+            m_filter = parseUrl(input);
             break;
         case PropertyID::Clip_Path:
             m_clip_path = parseUrl(input);

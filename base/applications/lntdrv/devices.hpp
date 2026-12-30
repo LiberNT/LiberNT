@@ -99,7 +99,8 @@ std::wstring DeviceStatus(const DeviceInfo &device);
 std::wstring DeviceDetails(const DeviceInfo &device, const std::vector<HistoryEntry> &history);
 std::vector<std::wstring> CatalogQueries(const DeviceInfo &device);
 DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version,
-                               const std::vector<std::wstring> &offeredIds = std::vector<std::wstring>());
+                               const std::vector<std::wstring> &offeredIds = std::vector<std::wstring>(),
+                               const std::wstring &published = std::wstring());
 DWORD InstalledPackageRank(const DeviceInfo &device);
 std::wstring FunctionKey(const std::wstring &instanceId);
 FunctionState ChildFunctions(const std::wstring &instanceId);
@@ -113,6 +114,7 @@ std::wstring LocalDeviceName(const DeviceInfo &device);
 
 std::wstring DownloadsRoot();
 std::wstring PackageDirectory(const std::wstring &updateId);
+bool DownloadsTrusted();
 DWORD PrepareDownloads();
 void CleanupDownloads(DWORD days);
 void DeleteTree(const std::wstring &path);

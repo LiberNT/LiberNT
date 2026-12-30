@@ -42,6 +42,7 @@ typedef struct _RCDD_PDEV
    HDEV hDevEng;               /* GDI device handle (from DrvCompletePDEV)   */
    HSURF hSurfEng;             /* The primary surface handed to GDI          */
    ULONG ModeIndex;
+   ULONG Orientation;          /* DMDO_* of the mode at ModeIndex */
    ULONG ScreenWidth;
    ULONG ScreenHeight;
    ULONG ScreenDelta;          /* Stride in bytes                            */

@@ -11,5 +11,5 @@ set_module_type(dsdmo win32dll)
 target_link_libraries(dsdmo dmoguids strmiids uuid wine wine_dll_canunload wine_dll_register)
 add_importlibs(dsdmo ole32 oleaut32 msvcrt kernel32 ntdll)
 add_dependencies(dsdmo wineheaders)
-add_cd_file(TARGET dsdmo DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET dsdmo DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(dsdmo) # CORE-5743: No ARRAY_SIZE and CONST_VTABLE

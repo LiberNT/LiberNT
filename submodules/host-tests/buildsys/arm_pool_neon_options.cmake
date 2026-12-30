@@ -1,0 +1,61 @@
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Write the ARM32 pool alignment compile options as a response file, and whether kernel modules and UEFI
+#              applications get them
+# COPYRIGHT:   Copyright 2026 LiberNT
+#
+# cmake -DMACROS=<sdk/cmake/CMakeMacros.cmake> -DBOOTLOADER=<bootloader/CMakeLists.txt> -DOUTPUT=<response file>
+#       -DWIRING=<file> -P arm_pool_neon_options.cmake
+
+function(find_block Out Text First Last)
+    set(${Out} "" PARENT_SCOPE)
+    string(FIND "${Text}" "${First}" Begin)
+    if(Begin LESS 0)
+        return()
+    endif()
+    string(SUBSTRING "${Text}" ${Begin} -1 Text)
+    string(FIND "${Text}" "${Last}" End)
+    if(End LESS 0)
+        return()
+    endif()
+    string(LENGTH "${Last}" Length)
+    math(EXPR End "${End} + ${Length}")
+    string(SUBSTRING "${Text}" 0 ${End} Block)
+    set(${Out} "${Block}" PARENT_SCOPE)
+endfunction()
+
+file(READ "${MACROS}" Macros)
+file(READ "${BOOTLOADER}" Bootloader)
+find_block(Function "${Macros}" "\nfunction(add_pool_alignment_options TARGET)\n" "\nendfunction()\n")
+find_block(Kernel "${Macros}" "\n    if(TYPE IN_LIST KERNEL_MODULE_TYPES)\n" "\n    endif()\n")
+find_block(Efi "${Bootloader}" "\nfunction(bootloader_efi_application " "\nendfunction()\n")
+
+set(HasFunction 0)
+set(HasKernel 0)
+set(HasEfi 0)
+if(NOT Function STREQUAL "")
+    set(HasFunction 1)
+endif()
+if(Kernel MATCHES "add_pool_alignment_options[(][$][{]MODULE[}][)]")
+    set(HasKernel 1)
+endif()
+if(Efi MATCHES "add_pool_alignment_options[(][$][{]_target[}][)]")
+    set(HasEfi 1)
+endif()
+set(Wiring "Function ${HasFunction}\nKernel ${HasKernel}\nEfi ${HasEfi}\n")
+file(WRITE "${WIRING}" "${Wiring}")
+
+set(ARCH arm)
+set(MSVC FALSE)
+function(target_compile_options Target Scope)
+    foreach(Option IN LISTS ARGN)
+        string(REGEX REPLACE "^[$]<[$]<COMPILE_LANGUAGE:[^>]*>:(.*)>$" "\\1" Option "${Option}")
+        set_property(GLOBAL APPEND PROPERTY PoolAlignmentOptions ${Option})
+    endforeach()
+endfunction()
+if(NOT Function STREQUAL "")
+    cmake_language(EVAL CODE "${Function}\nadd_pool_alignment_options(ntoskrnl)")
+endif()
+get_property(Options GLOBAL PROPERTY PoolAlignmentOptions)
+list(JOIN Options "\n" Options)
+file(WRITE "${OUTPUT}" "${Options}\n")

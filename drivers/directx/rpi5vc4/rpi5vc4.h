@@ -114,65 +114,7 @@ typedef struct _RPI5VC4_PENDING_SUBMIT
  * are queued to the CLE, everything else completes with the fence.
  * ====================================================================== */
 
-#define RPI5VC4_DMA_PACKET_MAGIC    0x52355644u  /* 'DV5R' */
-
-#define RPI5VC4_DMA_OP_NOP          0
-#define RPI5VC4_DMA_OP_PRESENT      1
-#define RPI5VC4_DMA_OP_V3D_JOB      2
-#define RPI5VC4_DMA_OP_TFU_JOB      3
-#define RPI5VC4_DMA_OP_CSD_JOB      4
-#define RPI5VC4_DMA_V3D_FLUSH_CACHE 0x00000001u
-#define RPI5VC4_DMA_V3D_BCL_INDEPENDENT 0x00000002u
-
-typedef struct _RPI5VC4_DMA_PACKET
-{
-    ULONG Magic;
-    ULONG Op;
-    ULONG Length;                    /* total packet bytes incl. header */
-    ULONG Reserved;
-    union
-    {
-        struct
-        {
-            /* GPU virtual addresses (see RPI5VC4_V3D_SLAB_GPUVA) — OR,
-             * when *AllocIndexPlusOne is nonzero, byte offsets within
-             * that allocation (index-1 into the submission's allocation
-             * list): DxgkDdiRender then emits patch locations and
-             * DxgkDdiPatch relocates the dwords to real GPU VAs.  A
-             * zeroed field keeps absolute-address behaviour. */
-            ULONG BclStart;          /* binning list; Start==End = none  */
-            ULONG BclEnd;
-            ULONG RclStart;          /* render list                      */
-            ULONG RclEnd;
-            ULONG BclAllocIndexPlusOne;
-            ULONG RclAllocIndexPlusOne;
-            /* Per-job tile allocation (absolute GPU VAs). Qms==0 asks the
-             * miniport for a reserved tile-allocation chunk; a real v3dv
-             * job supplies all three. */
-            ULONG Qma;               /* tile allocation memory address    */
-            ULONG Qms;               /* tile allocation memory size       */
-            ULONG Qts;               /* tile state data array address     */
-            ULONG Flags;
-        } V3dJob;
-        struct
-        {
-            RECT DstRect;
-            ULONG Color;
-            ULONG Flags;             /* DXGK_PRESENTFLAGS.Value          */
-        } Present;
-        struct
-        {
-            /* UMD-encoded TFU register image:
-             * [Icfg Iia Ica Iis Iua Ioc Ioa Ios Coef0..Coef3]. */
-            UINT Regs[12];
-        } TfuJob;
-        struct
-        {
-            /* UMD-encoded compute dispatch: QUEUED_CFG0..CFG7. */
-            ULONG Cfg[8];
-        } CsdJob;
-    };
-} RPI5VC4_DMA_PACKET, *PRPI5VC4_DMA_PACKET;
+#include <libernt/v3d_dma.h>
 
 /* Per-object magics. */
 #define RPI5VC4_DEVICE_MAGIC        0x52564430u  /* per-D3D-device        */

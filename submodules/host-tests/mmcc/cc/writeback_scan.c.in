@@ -19,7 +19,7 @@ typedef struct {
         void (*ReleaseFromLazyWrite)(void *);
     } Callbacks;
     unsigned References, Dirty, Attempts;
-    ULONG LazyScan;
+    ULONG LazyScan, ShutdownScan;
     NTSTATUS Error;
 } Map, *PCC_NT_MAP;
 
@@ -38,8 +38,16 @@ static int acquire_write(void *context, int wait)
         assert(&maps[i] == context || !maps[i].References);
     return 1;
 }
+static BOOLEAN start_lazy_scan;
+NTSTATUS CcRosFlushDirtyPages(ULONG, PULONG, BOOLEAN, BOOLEAN);
+
 static PCC_NT_MAP CcNtNextDirtyMap(void)
 {
+    if (start_lazy_scan && maps[0].Attempts == 1) {
+        ULONG flushed;
+        start_lazy_scan = 0;
+        assert(CcRosFlushDirtyPages(~0u, &flushed, 1, 1) == -1 && flushed == 0);
+    }
     for (unsigned i = 0; i < 2; ++i) {
         Map *map = &maps[next++ % 2];
         if (map->Dirty) {
@@ -98,5 +106,14 @@ int main(void)
     assert(status == 0 && written == 2 && maps[0].Dirty == 1 && !maps[1].Dirty);
     assert(refusals > 0 && refusals <= 2);
     assert(!maps[0].References && !maps[1].References);
+    /* Run the lazy writer between the shutdown scan's visits to a failed map. */
+    maps[0] = (Map){ .Dirty = 1, .Error = -1 };
+    maps[1] = (Map){ 0 };
+    start_lazy_scan = 1;
+    status = CcRosFlushDirtyPages(~0u, &written, 1, 0);
+    assert(status == -1 && written == 0 && !start_lazy_scan);
+    assert(maps[0].Attempts == 2 && maps[0].Dirty == 1 && !maps[0].References);
+    maps[0].Error = 0;
+    assert(CcRosFlushDirtyPages(~0u, &written, 1, 0) == 0 && written == 1);
     return 0;
 }

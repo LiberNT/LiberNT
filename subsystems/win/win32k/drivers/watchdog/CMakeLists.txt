@@ -8,4 +8,4 @@ add_library(watchdog MODULE
 
 set_module_type(watchdog kernelmodedriver)
 add_importlibs(watchdog ntoskrnl hal)
-add_cd_file(TARGET watchdog DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET watchdog DESTINATION libernt/system32/drivers FOR all)

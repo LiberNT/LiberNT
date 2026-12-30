@@ -11,10 +11,6 @@
 #define NDEBUG
 #include <debug.h>
 
-/* PRIVATE DATA ***************************************************************/
-
-#define FSRTL_VOLUME_TAG 'vRsF'
-
 /* PRIVATE FUNCTIONS **********************************************************/
 
 static
@@ -42,15 +38,6 @@ FsRtlpVolumeEventGuid(
         case FSRTL_VOLUME_BACKGROUND_FORMAT: return &GUID_IO_VOLUME_BACKGROUND_FORMAT;
         default: return NULL;
     }
-}
-
-static
-VOID
-NTAPI
-FsRtlpVolumeEventComplete(
-    _Inout_opt_ PVOID Context)
-{
-    if (Context != NULL) ExFreePoolWithTag(Context, FSRTL_VOLUME_TAG);
 }
 
 static
@@ -143,48 +130,16 @@ FsRtlNotifyVolumeEvent(
     _In_ PFILE_OBJECT FileObject,
     _In_ ULONG EventCode)
 {
-    PTARGET_DEVICE_CUSTOM_NOTIFICATION Notification;
-    PDEVICE_OBJECT Target;
-    const GUID *Event;
-    NTSTATUS Status;
+    TARGET_DEVICE_CUSTOM_NOTIFICATION Notification;
 
     PAGED_CODE();
 
-    Event = FsRtlpVolumeEventGuid(EventCode);
-    if (Event == NULL) return STATUS_INVALID_PARAMETER;
-
-    Status = IoGetRelatedTargetDevice(FileObject, &Target);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    Notification = ExAllocatePoolWithTag(NonPagedPool,
-                                         sizeof(*Notification),
-                                         FSRTL_VOLUME_TAG);
-
-    if (Notification == NULL)
-    {
-        ObDereferenceObject(Target);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    RtlZeroMemory(Notification, sizeof(*Notification));
-    Notification->Version = 1;
-    Notification->Size = sizeof(*Notification);
-    Notification->Event = *Event;
-    Notification->FileObject = FileObject;
-    Notification->NameBufferOffset = -1;
-
-    Status = IoReportTargetDeviceChangeAsynchronous(Target,
-                                                    Notification,
-                                                    FsRtlpVolumeEventComplete,
-                                                    Notification);
-    ObDereferenceObject(Target);
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Notification, FSRTL_VOLUME_TAG);
-        return Status;
-    }
-
-    return STATUS_SUCCESS;
+    RtlZeroMemory(&Notification, sizeof(Notification));
+    Notification.Version = 1;
+    Notification.Size = sizeof(Notification);
+    Notification.FileObject = FileObject;
+    Notification.NameBufferOffset = -1;
+    return FsRtlNotifyVolumeEventEx(FileObject, EventCode, &Notification);
 }
 
 NTSTATUS

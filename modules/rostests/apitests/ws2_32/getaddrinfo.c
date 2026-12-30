@@ -56,10 +56,14 @@ TestNodeName(VOID)
         { "0.0.0.0:80",                     NULL },
         { "0.0.0.0.0",                      NULL },
         { "1.1.1.256",                      NULL },
-        /* Not numeric, and a DNS server may still answer these as names, so only the parse is checked */
-        { "1.2.3",                          NULL,               0, AI_NUMERICHOST },
-        { "1.2.3.0x4",                      NULL,               0, AI_NUMERICHOST },
-        { "1.2.3.010",                      NULL,               0, AI_NUMERICHOST },
+        /* Short, hexadecimal and octal forms are numeric too */
+        { "1.2.3",                          "1.2.0.3",          AI_NUMERICHOST, AI_NUMERICHOST },
+        { "127.1",                          "127.0.0.1",        AI_NUMERICHOST, AI_NUMERICHOST },
+        { "1",                              "0.0.0.1",          AI_NUMERICHOST, AI_NUMERICHOST },
+        { "1.2.3.0x4",                      "1.2.3.4",          AI_NUMERICHOST, AI_NUMERICHOST },
+        { "1.2.3.010",                      "1.2.3.8",          AI_NUMERICHOST, AI_NUMERICHOST },
+        { "1.2.65536",                      NULL,               0, AI_NUMERICHOST },
+        { "08.1.1.1",                       NULL,               0, AI_NUMERICHOST },
         /* let's just assume this one doesn't change any time soon ;) */
         { "google-public-dns-a.google.com", "8.8.8.8" },
     };
@@ -102,6 +106,42 @@ TestNodeName(VOID)
                 freeaddrinfo(AddrInfo);
             }
         EndSeh(STATUS_SUCCESS);
+    }
+}
+
+static
+VOID
+TestBracketedAddress(VOID)
+{
+    static const struct
+    {
+        PCWSTR NodeName;
+        INT Error;
+    } Tests[] =
+    {
+        { L"[::1]",         0 },
+        { L"[::1]:",        0 },
+        { L"[::1]:80",      0 },
+        { L"[::1%1]:80",    0 },
+        { L"[::1",          WSAHOST_NOT_FOUND },
+        { L"[::1]x",        WSAHOST_NOT_FOUND },
+        { L"[::1]:99999",   WSAHOST_NOT_FOUND },
+    };
+    ADDRINFOW Hints = {0};
+    PADDRINFOW Info;
+    INT Error;
+    ULONG i;
+
+    Hints.ai_flags = AI_NUMERICHOST;
+    Hints.ai_family = AF_INET6;
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        Info = NULL;
+        Error = GetAddrInfoW(Tests[i].NodeName, NULL, &Hints, &Info);
+        ok(Error == Tests[i].Error, "%S: GetAddrInfoW returned %d\n", Tests[i].NodeName, Error);
+        ok((Info != NULL) == (Tests[i].Error == 0), "%S: info %p\n", Tests[i].NodeName, Info);
+        if (Info)
+            FreeAddrInfoW(Info);
     }
 }
 
@@ -271,6 +311,7 @@ START_TEST(getaddrinfo)
 
     TestNodeName();
     TestServiceName();
+    TestBracketedAddress();
     /* TODO: test passing both node name and service name */
     /* TODO: test hints */
     /* TODO: test IPv6 */

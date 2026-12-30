@@ -1166,7 +1166,7 @@ HdgfxDdiSetVidPnSourceAddress(
     _In_ PVOID MiniportDeviceContext,
     _In_ CONST DXGKARG_SETVIDPNSOURCEADDRESS *SetVidPnSourceAddress)
 {
-    PHDGFX_ADAPTER Adapter;
+    PHDGFX_ADAPTER Adapter = MiniportDeviceContext;
     PHDGFX_SCANOUT Scanout;
     ULONGLONG Address;
     ULONGLONG Offset;
@@ -1174,10 +1174,12 @@ HdgfxDdiSetVidPnSourceAddress(
     PHDGFX_ALLOCATION Allocation;
     BOOLEAN Valid;
     ULONG Surface;
+    ULONG SourceWidth;
+    ULONG SourceHeight;
     ULONG Width;
     ULONG Height;
     ULONG Pitch;
-    NTSTATUS Status = STATUS_SUCCESS;
+    KIRQL OldIrql;
 
     if (SetVidPnSourceAddress == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -1188,11 +1190,8 @@ HdgfxDdiSetVidPnSourceAddress(
     {
         return STATUS_GRAPHICS_INVALID_ALLOCATION_USAGE;
     }
-    if (KeGetCurrentIrql() > APC_LEVEL)
-    {
-        DPRINT1("SetVidPnSourceAddress at IRQL %u\n", KeGetCurrentIrql());
-        return STATUS_INVALID_DEVICE_STATE;
-    }
+    if (Adapter == NULL || Adapter->Magic != HDGFX_ADAPTER_MAGIC)
+        return STATUS_INVALID_PARAMETER;
 
     Address = (ULONGLONG)SetVidPnSourceAddress->PrimaryAddress.QuadPart;
     if (Address == 0)
@@ -1202,12 +1201,18 @@ HdgfxDdiSetVidPnSourceAddress(
     if (Allocation == NULL || Allocation->Magic != HDGFX_ALLOCATION_MAGIC)
         return STATUS_INVALID_HANDLE;
 
-    Scanout = HdgfxScanoutAcquire(MiniportDeviceContext, &Adapter);
-    if (Scanout == NULL)
+    OldIrql = HdgfxAcquirePlaneLock(&Adapter->PlaneLock);
+    Scanout = Adapter->Scanout;
+    if (Scanout == NULL || Adapter->Stopped)
+    {
+        HdgfxReleasePlaneLock(&Adapter->PlaneLock, OldIrql);
         return STATUS_DEVICE_NOT_READY;
-    HdgfxLock(Scanout);
-    Width = Allocation->Width != 0 ? Allocation->Width : Scanout->Width;
-    Height = Allocation->Height != 0 ? Allocation->Height : Scanout->Height;
+    }
+    ASSERT(Scanout->PlaneLock == &Adapter->PlaneLock);
+    SourceWidth = Scanout->Width;
+    SourceHeight = Scanout->Height;
+    Width = Allocation->Width != 0 ? Allocation->Width : SourceWidth;
+    Height = Allocation->Height != 0 ? Allocation->Height : SourceHeight;
     Pitch = Allocation->Pitch != 0 ? Allocation->Pitch : Width * HDGFX_BYTES_PER_PIXEL;
     Span = (ULONGLONG)Pitch * (Height - 1) + (ULONGLONG)Width * HDGFX_BYTES_PER_PIXEL;
     if (SetVidPnSourceAddress->PrimarySegment == HDGFX_APERTURE_SEGMENT_ID)
@@ -1224,24 +1229,23 @@ HdgfxDdiSetVidPnSourceAddress(
                 Address >= Scanout->SlabPhysical && Offset < Scanout->SlabSize && Span <= Scanout->SlabSize - Offset;
         Surface = Scanout->SlabAddress + (ULONG)Offset;
     }
-    if (!Valid || Width != Scanout->Width || Height != Scanout->Height || Scanout->SlabGtt == NULL ||
-        Pitch < Width * HDGFX_BYTES_PER_PIXEL || Pitch % HDGFX_STRIDE_ALIGNMENT != 0 ||
-        Offset % PAGE_SIZE != 0 || Span > Allocation->Size)
+    Valid = Valid && Width == SourceWidth && Height == SourceHeight && Scanout->SlabGtt != NULL &&
+            Pitch >= Width * HDGFX_BYTES_PER_PIXEL && Pitch % HDGFX_STRIDE_ALIGNMENT == 0 &&
+            Offset % PAGE_SIZE == 0 && Span <= Allocation->Size;
+    if (Valid)
     {
-        DPRINT1("SetVidPnSourceAddress: %lux%lu pitch %lu at 0x%I64x does not fit the %lux%lu source\n",
-                Width, Height, Pitch, Address, Scanout->Width, Scanout->Height);
-        Status = STATUS_GRAPHICS_INVALID_ALLOCATION_USAGE;
-    }
-    else
-    {
-        Scanout->Surface = Surface;
-        Scanout->Pitch = Pitch;
-        HdgfxPlaneCommit(Scanout);
+        HdgfxPlaneFlip(Scanout, Surface, Pitch);
         InterlockedExchange64(&Adapter->PrimaryAddress, (LONG64)Address);
     }
-    HdgfxUnlock(Scanout);
-    ExReleaseRundownProtection(&Adapter->Rundown);
-    return Status;
+    HdgfxReleasePlaneLock(&Adapter->PlaneLock, OldIrql);
+
+    if (!Valid)
+    {
+        DPRINT1("SetVidPnSourceAddress: %lux%lu pitch %lu at 0x%I64x does not fit the %lux%lu source\n",
+                Width, Height, Pitch, Address, SourceWidth, SourceHeight);
+        return STATUS_GRAPHICS_INVALID_ALLOCATION_USAGE;
+    }
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS

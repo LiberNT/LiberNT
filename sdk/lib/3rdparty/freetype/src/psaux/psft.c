@@ -392,6 +392,13 @@
                                &transform.d,
                                &hinted,
                                &scaled );
+#ifdef __LIBERNT__
+      if ( !is_t1 && builder->glyph->fractional )
+      {
+        transform.a = transform.d = 0x10000;
+        scaled = FALSE;
+      }
+#endif
 
       if ( is_t1 )
         font->isCFF2 = FALSE;

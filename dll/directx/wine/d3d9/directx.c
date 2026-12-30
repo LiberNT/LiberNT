@@ -371,7 +371,7 @@ static HRESULT WINAPI d3d9_CheckDeviceMultiSampleType(IDirect3D9Ex *iface, UINT 
     if (multisample_type > D3DMULTISAMPLE_16_SAMPLES)
         return D3DERR_INVALIDCALL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (format != D3DFMT_UNKNOWN && multisample_type == D3DMULTISAMPLE_NONE
             && wined3dformat_from_d3dformat(format) == WINED3DFMT_UNKNOWN)
     {

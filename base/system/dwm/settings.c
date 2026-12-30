@@ -7,6 +7,9 @@
 
 #include "settings.h"
 #include <libernt/dwmframe.h>
+#include "backdrop.h"
+
+ULONG_PTR DwmBackdropBlurScale;
 
 static const struct
 {
@@ -129,14 +132,10 @@ DwmSettingsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         {
             Error = DwmSettingsRead(&Effects);
             if (Error == ERROR_SUCCESS)
-            {
                 Settings->Effects = Effects;
-                Settings->Changed = TRUE;
-            }
-            else
-            {
-                Settings->Changed = TRUE;
-            }
+            InterlockedExchange(&Settings->Changed, TRUE);
+            if (Settings->Thread != 0)
+                PostThreadMessageW(Settings->Thread, WM_NULL, 0, 0);
         }
         return DWM_SETTINGS_REPLY | Settings->Effects |
                (Settings->GpuActive() ? DWM_SETTINGS_GPU : 0) |
@@ -167,6 +166,17 @@ DwmSettingsUpdateRemote(DWM_SETTINGS *Settings)
     if (Remote == Settings->Remote)
         return;
     Settings->Remote = Remote;
+    Settings->Changed = TRUE;
+}
+
+void
+DwmSettingsUpdateBlurScale(DWM_SETTINGS *Settings)
+{
+    ULONG_PTR Scale = (ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_BLUR_SCALE);
+
+    if (Scale == DwmBackdropBlurScale)
+        return;
+    DwmBackdropBlurScale = Scale;
     Settings->Changed = TRUE;
 }
 

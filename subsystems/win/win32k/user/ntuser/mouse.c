@@ -35,7 +35,7 @@ IntMouseAccelApplyGain(LONG Delta, LONGLONG Gain, LONGLONG *Remainder)
 {
     LONGLONG Value, Whole;
 
-    Value = ((((LONGLONG)Delta << 16) * Gain) >> 16) + *Remainder;
+    Value = ((((LONGLONG)Delta * 0x10000) * Gain) >> 16) + *Remainder;
     Whole = (Value < 0) ? -((-Value) & ~0xFFFFLL) : (Value & ~0xFFFFLL);
     *Remainder = Value - Whole;
     ASSERT(*Remainder > -0x10000 && *Remainder < 0x10000);
@@ -56,8 +56,8 @@ IntApplyMouseAcceleration(LONG *pdx, LONG *pdy)
     if (!gspv.caiMouse.Acceleration)
         return;
 
-    AbsX = (*pdx < 0) ? -((LONGLONG)*pdx << 16) : ((LONGLONG)*pdx << 16);
-    AbsY = (*pdy < 0) ? -((LONGLONG)*pdy << 16) : ((LONGLONG)*pdy << 16);
+    AbsX = ((*pdx < 0) ? -(LONGLONG)*pdx : (LONGLONG)*pdx) * 0x10000;
+    AbsY = ((*pdy < 0) ? -(LONGLONG)*pdy : (LONGLONG)*pdy) * 0x10000;
     Magnitude = max(AbsX, AbsY) + min(AbsX, AbsY) / 2;
     if (!Magnitude)
         return;
@@ -92,9 +92,9 @@ IntApplyMouseAcceleration(LONG *pdx, LONG *pdy)
     ASSERT(Segment < MOUSE_CURVE_POINTS - 1);
     ASSERT(gMouseAccelSegment < MOUSE_CURVE_POINTS - 1);
 
-    Gain = (Intercept[Segment] << 16) / Magnitude + Slope[Segment];
+    Gain = (Intercept[Segment] * 0x10000) / Magnitude + Slope[Segment];
     if (gMouseAccelSegment < Segment)
-        Gain = (Gain + (Intercept[gMouseAccelSegment] << 16) / Magnitude + Slope[gMouseAccelSegment]) >> 1;
+        Gain = (Gain + (Intercept[gMouseAccelSegment] * 0x10000) / Magnitude + Slope[gMouseAccelSegment]) >> 1;
     gMouseAccelSegment = Segment;
 
     *pdx = IntMouseAccelApplyGain(*pdx, Gain, &gMouseAccelRemainder[0]);
@@ -128,6 +128,9 @@ VOID NTAPI
 UserProcessMouseInput(PMOUSE_INPUT_DATA mid)
 {
     MOUSEINPUT mi;
+
+    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
+        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
 
     RawInputProcessMouseData(mid);
 
@@ -278,9 +281,6 @@ UserSendMouseInputWorker(MOUSEINPUT *pmi, BOOL bInjected)
 
     gppiInputProvider = ((PTHREADINFO)PsGetCurrentThreadWin32Thread())->ppi;
 
-    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
-        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
-
     if (bInjected)
         RawInputProcessMouseInput(pmi);
 
@@ -299,8 +299,8 @@ UserSendMouseInputWorker(MOUSEINPUT *pmi, BOOL bInjected)
         else if (pmi->dwFlags & MOUSEEVENTF_VIRTUALDESK)
         {
             /* Absolute move in virtual screen units */
-            ptCursor.x = pmi->dx * UserGetSystemMetrics(SM_CXVIRTUALSCREEN) >> 16;
-            ptCursor.y = pmi->dy * UserGetSystemMetrics(SM_CYVIRTUALSCREEN) >> 16;
+            ptCursor.x = UserGetSystemMetrics(SM_XVIRTUALSCREEN) + (pmi->dx * UserGetSystemMetrics(SM_CXVIRTUALSCREEN) >> 16);
+            ptCursor.y = UserGetSystemMetrics(SM_YVIRTUALSCREEN) + (pmi->dy * UserGetSystemMetrics(SM_CYVIRTUALSCREEN) >> 16);
         }
         else
         {
@@ -490,6 +490,8 @@ UserSendTouchMouseInput(MOUSEINPUT *pmi)
 
     gMouseInputSource.deviceType = IMDT_TOUCH;
     gMouseInputSource.originId = IMO_HARDWARE;
+    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
+        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
     Ret = UserSendMouseInputWorker(pmi, FALSE);
     gMouseInputSource = SavedSource;
     return Ret;

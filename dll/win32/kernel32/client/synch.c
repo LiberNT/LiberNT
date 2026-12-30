@@ -15,8 +15,6 @@
 #define NDEBUG
 #include <debug.h>
 
-DEBUG_CHANNEL(kernel32sync);
-
 #undef InterlockedIncrement
 #undef InterlockedDecrement
 #undef InterlockedExchange
@@ -413,10 +411,14 @@ SetWaitableTimer(IN HANDLE hTimer,
                         (PLARGE_INTEGER)pDueTime,
                         (PTIMER_APC_ROUTINE)pfnCompletionRoutine,
                         lpArgToCompletionRoutine,
-                        (BOOLEAN)fResume,
+                        !!fResume,
                         lPeriod,
                         NULL);
-    if (NT_SUCCESS(Status)) return TRUE;
+    if (NT_SUCCESS(Status))
+    {
+        SetLastError(Status == STATUS_TIMER_RESUME_IGNORED ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS);
+        return TRUE;
+    }
 
     /* If we got here, then we failed */
     BaseSetLastNTError(Status);
@@ -958,9 +960,6 @@ UnregisterWaitEx(IN HANDLE WaitHandle,
 
 /* MMSYSTEM time functions */
 
-#define MMSYSTIME_MININTERVAL 1
-#define MMSYSTIME_MAXINTERVAL 65535
-
 /******************************************************************************
  *		timeGetTime (KERNEL32.@)
  */
@@ -980,52 +979,6 @@ MMRESULT WINAPI timeGetSystemTime(MMTIME *time, UINT size)
         time->u.ms = timeGetTime();
     }
     return 0;
-}
-
-/******************************************************************************
- *		timeGetDevCaps (KERNEL32.@)
- */
-MMRESULT WINAPI timeGetDevCaps(TIMECAPS *caps, UINT size)
-{
-    TRACE("(%p, %u)\n", caps, size);
-
-    if (!caps) return TIMERR_NOCANDO;
-    if (size < sizeof(TIMECAPS)) return TIMERR_NOCANDO;
-    caps->wPeriodMin = MMSYSTIME_MININTERVAL;
-    caps->wPeriodMax = MMSYSTIME_MAXINTERVAL;
-    return 0;
-}
-
-/******************************************************************************
- *		timeBeginPeriod (KERNEL32.@)
- */
-MMRESULT WINAPI timeBeginPeriod(UINT period)
-{
-    ULONG CurrentResolution;
-
-    if (period < MMSYSTIME_MININTERVAL || period > MMSYSTIME_MAXINTERVAL)
-        return TIMERR_NOCANDO;
-
-    return NT_SUCCESS(NtSetTimerResolution(period * 10000,
-                                           TRUE,
-                                           &CurrentResolution)) ?
-           TIMERR_NOERROR : TIMERR_NOCANDO;
-}
-
-/******************************************************************************
- *		timeEndPeriod (KERNEL32.@)
- */
-MMRESULT WINAPI timeEndPeriod(UINT period)
-{
-    ULONG CurrentResolution;
-
-    if (period < MMSYSTIME_MININTERVAL || period > MMSYSTIME_MAXINTERVAL)
-        return TIMERR_NOCANDO;
-
-    return NT_SUCCESS(NtSetTimerResolution(period * 10000,
-                                           FALSE,
-                                           &CurrentResolution)) ?
-           TIMERR_NOERROR : TIMERR_NOCANDO;
 }
 
 /* EOF */

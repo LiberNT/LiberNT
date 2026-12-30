@@ -44,7 +44,7 @@ static RETURN_CODE WCMD_batch_main_loop(void)
             }
             break;
         case RPL_SYNTAXERROR:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 struct batch_context *ctx;
 
@@ -274,7 +274,7 @@ WCHAR *WCMD_parameter (WCHAR *s, int n, WCHAR **start, BOOL raw,
  *       NULL on error or EOF
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void WCMD_skip_past_eol(HANDLE h, LARGE_INTEGER *pos, BOOL crlf)
 {
     char block[256];
@@ -315,7 +315,7 @@ static WCHAR *WCMD_fgets_helper(WCHAR *buf, DWORD noChars, HANDLE h, UINT code_p
         filepos.QuadPart = 0;
         if (GetFileType(h) == FILE_TYPE_DISK && SetFilePointerEx(h, filepos, &filepos, FILE_CURRENT))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             DWORD len = 0;
             char *start;
 
@@ -421,7 +421,7 @@ static UINT get_current_code_page(void)
 
 WCHAR *WCMD_fgets(WCHAR *buf, DWORD noChars, HANDLE h)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return WCMD_fgets_helper(buf, noChars, h, get_current_code_page(), TRUE);
 #else
     return WCMD_fgets_helper(buf, noChars, h, get_current_code_page());
@@ -477,6 +477,9 @@ void WCMD_HandleTildeModifiers(WCHAR **start, BOOL atExecute)
   BOOL  exists          = TRUE;
   BOOL  skipFileParsing = FALSE;
   BOOL  doneModifier    = FALSE;
+#ifdef __LIBERNT__
+  BOOL  batchParameter  = FALSE;
+#endif
 
   /* Search forwards until find invalid character modifier */
   for (; *lastModifier && wcschr(validmodifiers, towlower(*lastModifier)); lastModifier = pos++) {
@@ -491,7 +494,12 @@ void WCMD_HandleTildeModifiers(WCHAR **start, BOOL atExecute)
     WINE_TRACE("Looking backwards for parameter id: %s\n",
                wine_dbgstr_w(lastModifier));
 
+#ifdef __LIBERNT__
+    if (!atExecute && WCMD_is_in_context(NULL) && *lastModifier >= '0' && *lastModifier <= '9') {
+      batchParameter = TRUE;
+#else
     if (!atExecute && context && (*lastModifier >= '0' && *lastModifier <= '9')) {
+#endif
       /* Its a valid parameter identifier - OK */
       break;
 
@@ -518,6 +526,12 @@ void WCMD_HandleTildeModifiers(WCHAR **start, BOOL atExecute)
      Special case param 0 - With %~0 you get the batch label which was called
      whereas if you start applying other modifiers to it, you get the filename
      the batch label is in                                                     */
+#ifdef __LIBERNT__
+  /* A digit can also name a FOR variable at execution time. */
+  if (!batchParameter) {
+    lstrcpyW(outputparam, forloopcontext->variable[*lastModifier]);
+  } else
+#endif
   if (*lastModifier == '0' && modifierLen > 1 && context->batch_file) {
     lstrcpyW(outputparam, context->batch_file->path_name);
   } else if ((*lastModifier >= '0' && *lastModifier <= '9')) {
@@ -812,7 +826,7 @@ void WCMD_set_label_end(WCHAR *string)
 
 static BOOL find_next_label(HANDLE h, ULONGLONG end, WCHAR candidate[MAXSTRING], UINT code_page)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     while (WCMD_fgets_helper(candidate, MAXSTRING, h, code_page, FALSE))
 #else
     while (WCMD_fgets_helper(candidate, MAXSTRING, h, code_page))

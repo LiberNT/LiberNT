@@ -497,6 +497,202 @@ static void TestManyRects(IDXGIFactory2 *Factory, ID3D11Device *Device, ID3D11De
     DestroyWindow(Window);
 }
 
+#define DOT_STEP 8
+#define DOT_COLUMNS (WIDTH / DOT_STEP)
+#define DOT_ROWS (HEIGHT / DOT_STEP - 1)
+
+/* One copy of the window: reading the screen pixel by pixel waits for the compositor every time. */
+static BOOL CaptureWindow(HDC Screen, POINT Origin, COLORREF Pixels[HEIGHT][WIDTH])
+{
+    BITMAPINFO Info = {};
+    HDC Memory = CreateCompatibleDC(Screen);
+    HBITMAP Bitmap, Old;
+    PVOID Bits = NULL;
+    BOOL Copied;
+
+    Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+    Info.bmiHeader.biWidth = WIDTH;
+    Info.bmiHeader.biHeight = -HEIGHT;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
+    ok(Memory && Bitmap, "CreateDIBSection failed\n");
+    if (!Memory || !Bitmap)
+    {
+        if (Memory) DeleteDC(Memory);
+        return FALSE;
+    }
+    Old = static_cast<HBITMAP>(SelectObject(Memory, Bitmap));
+    Copied = BitBlt(Memory, 0, 0, WIDTH, HEIGHT, Screen, Origin.x, Origin.y, SRCCOPY);
+    ok(Copied, "BitBlt: %lu\n", GetLastError());
+    GdiFlush();
+    for (LONG Index = 0; Index < WIDTH * HEIGHT; ++Index)
+        Pixels[Index / WIDTH][Index % WIDTH] = PixelToColor(static_cast<const DWORD *>(Bits)[Index]);
+    SelectObject(Memory, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    return Copied;
+}
+
+/* Small dirty rectangles spread over the scrolled area leave the scrolled content between them. */
+static void TestScrollBetweenRects(IDXGIFactory2 *Factory, ID3D11Device *Device, ID3D11DeviceContext *Context, HDC Screen)
+{
+    static const DWORD Fill = 0xff404040, Dot = 0xffffffff;
+    static RECT Dots[DOT_COLUMNS * DOT_ROWS + 1];
+    static COLORREF Pixels[HEIGHT][WIDTH];
+    POINT Origin = {600, 600};
+    HWND Window = CreateTestWindow(Origin);
+    IDXGISwapChain1 *Chain = Window ? CreateChain(Factory, Device, Window, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL) : NULL;
+    ID3D11Texture2D *Buffer = NULL;
+    UINT Wrong = 0;
+    HRESULT Hr;
+
+    if (!Chain)
+    {
+        if (Window) DestroyWindow(Window);
+        return;
+    }
+
+    Hr = Chain->GetBuffer(0, IID_ID3D11Texture2D, reinterpret_cast<void **>(&Buffer));
+    ok(Hr == S_OK && Buffer, "GetBuffer: %#lx\n", Hr);
+    if (Buffer)
+    {
+        RECT Full = {0, 0, WIDTH, HEIGHT}, Scroll = {0, 0, WIDTH, HEIGHT - DOT_STEP};
+        POINT Offset = {0, -DOT_STEP};
+        DXGI_PRESENT_PARAMETERS Params = {1, &Full, NULL, NULL};
+
+        for (LONG Row = 0; Row < HEIGHT / DOT_STEP; ++Row)
+        {
+            RECT Stripe = {0, Row * DOT_STEP, WIDTH, (Row + 1) * DOT_STEP};
+            FillBuffer(Context, Buffer, &Stripe, 0xff000000 | (Row + 1) * 16);
+        }
+        Hr = Chain->Present1(0, 0, &Params);
+        ok(Hr == S_OK, "Initial Present1: %#lx\n", Hr);
+        ok(WaitForScreenColor(Screen, Origin, 64, HEIGHT - 2, PixelToColor(0xff000000 | (HEIGHT / DOT_STEP) * 16)),
+           "Initial frame never reached the screen\n");
+
+        FillBuffer(Context, Buffer, NULL, Fill);
+        for (LONG Row = 0; Row < DOT_ROWS; ++Row)
+        {
+            for (LONG Column = 0; Column < DOT_COLUMNS; ++Column)
+            {
+                RECT &Rect = Dots[Row * DOT_COLUMNS + Column];
+                SetRect(&Rect, Column * DOT_STEP + 3, Row * DOT_STEP + 3, Column * DOT_STEP + 5, Row * DOT_STEP + 5);
+                FillBuffer(Context, Buffer, &Rect, Dot);
+            }
+        }
+        RECT &Exposed = Dots[DOT_COLUMNS * DOT_ROWS];
+        SetRect(&Exposed, 0, HEIGHT - DOT_STEP, WIDTH, HEIGHT);
+        FillBuffer(Context, Buffer, &Exposed, Dot);
+        Params.DirtyRectsCount = ARRAYSIZE(Dots);
+        Params.pDirtyRects = Dots;
+        Params.pScrollRect = &Scroll;
+        Params.pScrollOffset = &Offset;
+        Hr = Chain->Present1(0, 0, &Params);
+        ok(Hr == S_OK, "Scrolled Present1: %#lx\n", Hr);
+        ok(WaitForScreenColor(Screen, Origin, 64, HEIGHT - 2, PixelToColor(Dot)), "Exposed strip never reached the screen\n");
+
+        BOOL Captured = CaptureWindow(Screen, Origin, Pixels);
+        for (LONG Y = 0; Captured && Y < HEIGHT - DOT_STEP; ++Y)
+        {
+            for (LONG X = 0; X < WIDTH; ++X)
+            {
+                BOOL InDot = X % DOT_STEP >= 3 && X % DOT_STEP < 5 && Y % DOT_STEP >= 3 && Y % DOT_STEP < 5;
+                DWORD Pixel = InDot ? Dot : 0xff000000 | (Y / DOT_STEP + 2) * 16;
+
+                if (Pixels[Y][X] == PixelToColor(Pixel))
+                    continue;
+                if (!Wrong++)
+                    trace("Pixel %ld,%ld shows %06lx, expected %06lx\n", X, Y, Pixels[Y][X], PixelToColor(Pixel));
+            }
+        }
+        ok(Captured && Wrong == 0, "%u pixels are wrong after the scroll\n", Wrong);
+        Buffer->Release();
+    }
+
+    Chain->Release();
+    DestroyWindow(Window);
+}
+
+/* Small dirty rectangles spread over a part of the window leave the previous frame between them. */
+static void TestSpreadRects(IDXGIFactory2 *Factory, ID3D11Device *Device, ID3D11DeviceContext *Context, HDC Screen)
+{
+    static const RECT Area = {2 * DOT_STEP, 2 * DOT_STEP, WIDTH - 2 * DOT_STEP, HEIGHT - 2 * DOT_STEP};
+    static const DWORD Dot[] = {0xffffffff, 0xffffff00, 0xff00ffff};
+    static DWORD Expected[HEIGHT][WIDTH];
+    static COLORREF Pixels[HEIGHT][WIDTH];
+    RECT Dots[DOT_COLUMNS * DOT_ROWS];
+    POINT Origin = {800, 600};
+    HWND Window = CreateTestWindow(Origin);
+    IDXGISwapChain1 *Chain = Window ? CreateChain(Factory, Device, Window, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL) : NULL;
+    ID3D11Texture2D *Buffer = NULL;
+    HRESULT Hr;
+
+    if (!Chain)
+    {
+        if (Window) DestroyWindow(Window);
+        return;
+    }
+
+    Hr = Chain->GetBuffer(0, IID_ID3D11Texture2D, reinterpret_cast<void **>(&Buffer));
+    ok(Hr == S_OK && Buffer, "GetBuffer: %#lx\n", Hr);
+    if (Buffer)
+    {
+        RECT Full = {0, 0, WIDTH, HEIGHT};
+        DXGI_PRESENT_PARAMETERS Params = {1, &Full, NULL, NULL};
+
+        for (LONG Row = 0; Row < HEIGHT / DOT_STEP; ++Row)
+        {
+            RECT Stripe = {0, Row * DOT_STEP, WIDTH, (Row + 1) * DOT_STEP};
+            FillBuffer(Context, Buffer, &Stripe, 0xff000000 | (Row + 1) * 16);
+        }
+        for (LONG Index = 0; Index < WIDTH * HEIGHT; ++Index)
+            Expected[Index / WIDTH][Index % WIDTH] = 0xff000000 | (Index / WIDTH / DOT_STEP + 1) * 16;
+        Hr = Chain->Present1(0, 0, &Params);
+        ok(Hr == S_OK, "Initial Present1: %#lx\n", Hr);
+        ok(WaitForScreenColor(Screen, Origin, 64, HEIGHT - 2, PixelToColor(Expected[HEIGHT - 2][64])),
+           "Initial frame never reached the screen\n");
+
+        for (UINT Present = 0; Present < ARRAYSIZE(Dot); ++Present)
+        {
+            UINT Count = 0, Wrong = 0;
+
+            for (LONG Y = Area.top + Present * 2; Y < Area.bottom; Y += DOT_STEP)
+            {
+                for (LONG X = Area.left + Present * 2; X < Area.right; X += DOT_STEP)
+                {
+                    RECT &Rect = Dots[Count++];
+                    SetRect(&Rect, X, Y, X + 2, Y + 2);
+                    FillBuffer(Context, Buffer, &Rect, Dot[Present]);
+                    for (LONG Index = 0; Index < 4; ++Index)
+                        Expected[Y + Index / 2][X + Index % 2] = Dot[Present];
+                }
+            }
+            Params.DirtyRectsCount = Count;
+            Params.pDirtyRects = Dots;
+            Hr = Chain->Present1(0, 0, &Params);
+            ok(Hr == S_OK, "Present %u with %u dirty rects: %#lx\n", Present, Count, Hr);
+            ok(WaitForScreenColor(Screen, Origin, Dots[Count - 1].left, Dots[Count - 1].top, PixelToColor(Dot[Present])),
+               "Present %u never reached the screen\n", Present);
+
+            BOOL Captured = CaptureWindow(Screen, Origin, Pixels);
+            for (LONG Index = 0; Captured && Index < WIDTH * HEIGHT; ++Index)
+            {
+                LONG X = Index % WIDTH, Y = Index / WIDTH;
+
+                if (Pixels[Y][X] != PixelToColor(Expected[Y][X]) && !Wrong++)
+                    trace("Present %u: pixel %ld,%ld shows %06lx, expected %06lx\n",
+                          Present, X, Y, Pixels[Y][X], PixelToColor(Expected[Y][X]));
+            }
+            ok(Captured && Wrong == 0, "Present %u: %u pixels are wrong\n", Present, Wrong);
+        }
+        Buffer->Release();
+    }
+
+    Chain->Release();
+    DestroyWindow(Window);
+}
+
 /* Discard effects refuse dirty rectangles, even one covering the whole buffer; bitblt SEQUENTIAL takes them. */
 static void TestOtherEffects(IDXGIFactory2 *Factory, ID3D11Device *Device, ID3D11DeviceContext *Context)
 {
@@ -557,6 +753,8 @@ START_TEST(hwnd_damage)
         TestMultipleRects(Factory, Device, Context, Screen, TRUE);
         TestScroll(Factory, Device, Context, Screen);
         TestManyRects(Factory, Device, Context, Screen);
+        TestScrollBetweenRects(Factory, Device, Context, Screen);
+        TestSpreadRects(Factory, Device, Context, Screen);
         TestOtherEffects(Factory, Device, Context);
     }
     if (Screen) ReleaseDC(NULL, Screen);

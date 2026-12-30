@@ -342,6 +342,7 @@ typedef struct _SCSI_PORT_DEVICE_EXTENSION
     UNICODE_STRING DeviceName;
     UNICODE_STRING InterfaceName;
     BOOLEAN DeviceStarted;
+    BOOLEAN Removing; /* protected by SpinLock */
     volatile BOOLEAN DumpMode;
     PSCSIPORT_DUMP_CONTEXT DumpContext;
     UINT8 TotalLUCount;

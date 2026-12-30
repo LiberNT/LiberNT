@@ -1,0 +1,100 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that connecting to the console session fails when its user cannot be queried
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+typedef uint32_t ULONG, DWORD, UINT32;
+typedef int32_t LONG, NTSTATUS;
+typedef int BOOL;
+typedef unsigned char BYTE;
+typedef void *HANDLE;
+typedef struct { ULONG Code; } REMOTE_CONSOLE_MESSAGE;
+typedef struct { int Unused; } AGENT;
+
+#define TRUE 1
+#define FALSE 0
+#define SECURITY_MAX_SID_SIZE 68
+#define REMOTE_CONSOLE_END 6
+#define AGENT_DROP_SUPERSEDED 1
+#define ERROR_SUCCESS 0
+#define ERROR_FILE_NOT_FOUND 2
+#define ERROR_ACCESS_DENIED 5
+#define ERROR_NOT_SUPPORTED 50
+#define ERROR_BAD_PIPE 230
+#define ERROR_PIPE_BUSY 231
+#define ERROR_NO_SUCH_LOGON_SESSION 1312
+
+static DWORD LastError, QueryError, Stopped, Attached, Ended;
+static BOOL ConsoleHasUser;
+
+static void SetLastError(DWORD error) { LastError = error; }
+DWORD GetLastError(void) { return LastError; }
+static DWORD WTSGetActiveConsoleSessionId(void) { return 1; }
+static BOOL SessionStateUserSid(DWORD session, BYTE *sid)
+{
+    assert(session == 1);
+    sid[0] = 1;
+    if (ConsoleHasUser) return TRUE;
+    SetLastError(QueryError);
+    return FALSE;
+}
+static AGENT *CallerAgent(DWORD session) { (void)session; return NULL; }
+static LONG ClientsOf(AGENT *agent) { (void)agent; return 0; }
+static LONG TakeOver(AGENT *agent, UINT32 info) { (void)agent; (void)info; return 0; }
+static void WaitForClientsToLeave(AGENT *agent) { (void)agent; }
+static void ReleaseAgent(AGENT *agent) { (void)agent; }
+static HANDLE OpenWinlogon(DWORD session) { (void)session; return NULL; }
+static DWORD WaitForSingleObject(HANDLE handle, DWORD timeout) { (void)handle; (void)timeout; return 0; }
+static BOOL CloseHandle(HANDLE handle) { (void)handle; return TRUE; }
+static DWORD WinlogonCall(DWORD session, REMOTE_CONSOLE_MESSAGE *message)
+{
+    assert(session == 1);
+    assert(message->Code == REMOTE_CONSOLE_END);
+    ++Ended;
+    return ERROR_SUCCESS;
+}
+static NTSTATUS StopSession(DWORD session) { assert(session == 1); ++Stopped; return 0; }
+static DWORD AttachSession(DWORD session) { assert(session == 2); ++Attached; return ERROR_SUCCESS; }
+static void Log(const char *format, ...) { (void)format; }
+
+@implementation@
+
+static DWORD Connect(BOOL hasUser, DWORD queryError)
+{
+    ConsoleHasUser = hasUser;
+    QueryError = queryError;
+    LastError = ERROR_SUCCESS;
+    Stopped = Attached = Ended = 0;
+    return ConnectSessionTo(2, 1);
+}
+
+static void ExpectDenied(BOOL hasUser, DWORD queryError)
+{
+    assert(Connect(hasUser, queryError) == ERROR_ACCESS_DENIED);
+    assert(Ended == 0);
+    assert(Stopped == 0);
+    assert(Attached == 0);
+}
+
+int main(void)
+{
+    assert(Connect(FALSE, ERROR_NO_SUCH_LOGON_SESSION) == ERROR_SUCCESS);
+    assert(Ended == 1);
+    assert(Stopped == 1);
+    assert(Attached == 1);
+
+    ExpectDenied(TRUE, ERROR_SUCCESS);
+    ExpectDenied(FALSE, ERROR_FILE_NOT_FOUND);
+    ExpectDenied(FALSE, ERROR_BAD_PIPE);
+    ExpectDenied(FALSE, ERROR_PIPE_BUSY);
+
+    puts("rdpserver.connect_console: ok");
+    return 0;
+}

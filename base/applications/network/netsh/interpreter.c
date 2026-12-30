@@ -1,8 +1,9 @@
 /*
- * PROJECT:    ReactOS NetSh
- * LICENSE:    GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:    Network Shell command interpreter
- * COPYRIGHT:  Copyright 2023 Eric Kohl <eric.kohl@reactos.org>
+ * PROJECT:     LiberNT Network Shell
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Command interpreter of netsh.exe
+ * COPYRIGHT:   Copyright 2023 Eric Kohl <eric.kohl@reactos.org>
+ *              Copyright 2026 LiberNT
  */
 
 /* INCLUDES *******************************************************************/
@@ -212,7 +213,9 @@ InterpretCommand(
 
                 /* Check for help keywords */
                 if (((dwArgIndex + 1) == (dwArgCount - 1)) &&
-                    ((_wcsicmp(argv[dwArgIndex + 1], L"?") == 0) || (_wcsicmp(argv[dwArgIndex + 1], L"help") == 0)))
+                    ((_wcsicmp(argv[dwArgIndex + 1], L"?") == 0) ||
+                     (_wcsicmp(argv[dwArgIndex + 1], L"/?") == 0) ||
+                     (_wcsicmp(argv[dwArgIndex + 1], L"help") == 0)))
                 {
                     PrintCommandHelp(pTempContext, pGroup, pCommand);
                     State = STATE_DONE;
@@ -229,6 +232,12 @@ InterpretCommand(
                         {
                             PrintCommandHelp(pTempContext, pGroup, pCommand);
                             dwError = ERROR_SUPPRESS_OUTPUT;
+                        }
+                        else if (dwError == ERROR_INVALID_SYNTAX)
+                        {
+                            PrintError(NULL, ERROR_INVALID_SYNTAX);
+                            PrintCommandHelp(pTempContext, pGroup, pCommand);
+                            dwError = ERROR_SUCCESS;
                         }
                     }
                     else
@@ -370,9 +379,34 @@ InterpretCommand(
         }
     }
 
-    /* Done */
-    return ERROR_SUCCESS;
+    return dwError;
 } 
+
+DWORD
+InterpretArguments(
+    _In_ LPWSTR *Arguments,
+    _In_ DWORD Count)
+{
+    BOOL Done = FALSE;
+    DWORD Error = InterpretCommand(Arguments, Count, &Done);
+
+    if (Error != ERROR_SUCCESS && Error != ERROR_SUPPRESS_OUTPUT)
+    {
+        PWSTR Command = MergeStrings(Arguments, Count);
+        if (Command)
+        {
+            PrintError(NULL, Error, Command);
+            HeapFree(GetProcessHeap(), 0, Command);
+        }
+        else
+        {
+            PrintError(NULL, ERROR_NOT_ENOUGH_MEMORY);
+        }
+        if (Error != ERROR_CMD_NOT_FOUND)
+            ConPuts(StdOut, L"\n");
+    }
+    return Error;
+}
 
 
 /*
@@ -386,10 +420,8 @@ InterpretLine(
     LPWSTR args_vector[MAX_ARGS_COUNT];
     DWORD dwArgCount = 0, i, len;
     BOOL bWhiteSpace = TRUE;
-    BOOL bDone = FALSE;
     BOOL bInQuotes = FALSE;
     LPWSTR ptr, pStartQuote, pEndQuote;
-    DWORD dwError;
 
     memset(args_vector, 0, sizeof(args_vector));
 
@@ -434,14 +466,7 @@ InterpretLine(
         }
     }
 
-    dwError = InterpretCommand(args_vector, dwArgCount, &bDone);
-    if ((dwError != ERROR_SUCCESS) && (dwError != ERROR_SUPPRESS_OUTPUT))
-    {
-        PWSTR pszCommandString = MergeStrings(args_vector, dwArgCount);
-        PrintError(NULL, dwError, pszCommandString);
-        HeapFree(GetProcessHeap(), 0, pszCommandString);
-    }
-    return dwError;
+    return InterpretArguments(args_vector, dwArgCount);
 }
 
 

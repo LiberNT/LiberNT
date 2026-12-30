@@ -18,14 +18,14 @@ list(APPEND SOURCE
     oid.c
     rt2800usb.h)
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
 
 add_library(rt2800usb MODULE ${SOURCE} rt2800usb.rc)
 set_module_type(rt2800usb kernelmodedriver)
 target_link_libraries(rt2800usb rsna_supplicant)
 add_importlibs(rt2800usb ndis ntoskrnl hal usbd)
-add_cd_file(TARGET rt2800usb DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET rt2800usb DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(rt2800usb netrt2800usb.inf)
 
-add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/rt2870.bin DESTINATION reactos/system32/drivers/ralink NO_CAB FOR all)
-add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/LICENCE.ralink-firmware.txt DESTINATION reactos/3rdParty NO_CAB FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/rt2870.bin DESTINATION libernt/system32/drivers/ralink NO_CAB FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/LICENCE.ralink-firmware.txt DESTINATION libernt/3rdParty NO_CAB FOR all)

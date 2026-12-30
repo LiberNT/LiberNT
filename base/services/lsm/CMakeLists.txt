@@ -8,4 +8,4 @@ add_library(lsm MODULE
 
 set_module_type(lsm win32dll UNICODE)
 add_importlibs(lsm advapi32 secur32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET lsm DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET lsm DESTINATION libernt/system32 FOR all)

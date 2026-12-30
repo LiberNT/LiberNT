@@ -1,803 +1,554 @@
 /*
-    ReactOS Kernel Streaming
-    Port Class
+ * PROJECT:     LiberNT DDK
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Audio port classes: the interfaces of portcls.sys, its ports and miniport drivers
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 
-    This file is in the public domain.
-
-    Andrew Greenwood
-
-    NOTES:
-    Does not support PC_OLD_NAMES (which is required for backwards-compatibility
-    with older code)
-
-    Obsolete macros are not implemented. For more info:
-    http://www.osronline.com/ddkx/stream/audpc-struct_167n.htm
-
-
-    == EXPORTS ==
-    DRM (new in XP):
-    * PcAddContentHandlers
-    * PcCreateContentMixed
-    * PcDestroyContent
-    * PcForwardContentToDeviceObject
-    * PcForwardContentToFileObject
-    * PcForwardContentToInterface
-    * PcGetContentRights
-
-    IRP HANDLING:
-    * PcCompleteIrp
-    * PcDispatchIrp
-    * PcForwardIrpSynchronous
-
-    ADAPTER:
-    * PcAddAdapterDevice
-    * PcInitializeAdapterDriver
-
-    FACTORIES:
-    * PcNewDmaChannel
-    * PcNewInterruptSync
-    * PcNewMiniport
-    * PcNewPort
-    * PcNewRegistryKey
-    * PcNewResourceList
-    * PcNewResourceSublist
-    * PcNewServiceGroup
-
-    POWER MANAGEMENT:
-    * PcRegisterAdapterPowerManagement
-    * PcRequestNewPowerState
-
-    PROPERTIES:
-    * PcCompletePendingPropertyRequest
-    * PcGetDeviceProperty
-
-    IO TIMEOUTS:
-    * PcRegisterIoTimeout
-    * PcUnregisterIoTimeout
-
-    PHYSICAL CONNECTIONS:
-    * PcRegisterPhysicalConnection
-    * PcRegisterPhysicalConnectionFromExternal
-    * PcRegisterPhysicalConnectionToExternal
-
-    MISC:
-    * PcGetTimeInterval
-    * PcRegisterSubdevice
-
-
-    == AUDIO HELPER OBJECT INTERFACES ==
-    IDmaChannel
-    IDmaChannelSlave
-    IDmaOperations
-    IDrmPort                        (XP)
-    IDrmPort2                       (XP)
-    IInterruptSync
-    IMasterClock
-    IPortClsVersion                 (XP)
-    IPortEvents
-    IPreFetchOffset                 (XP)
-    IRegistryKey
-    IResourceList
-    IServiceGroup
-    IServiceSink
-    IUnregisterPhysicalConnection   (Vista)
-    IUnregisterSubdevice            (Vista)
-
-    == AUDIO PORT OBJECT INTERFACES ==
-    IPort
-    IPortDMus
-    IPortMidi
-    IPortTopology
-    IPortWaveCyclic
-    IPortWavePci
-
-    == AUDIO MINIPORT OBJECT INTERFACES ==
-    IMiniport
-    IMiniportDMus
-    IMiniportMidi
-    IMiniportTopology
-    IMiniportWaveCyclic
-    IMiniportWavePci
-
-    == AUDIO MINIPORT AUXILIARY INTERFACES ==
-    IMusicTechnology                (XP)
-    IPinCount                       (XP)
-
-    == AUDIO STREAM OBJECT INTERFACES ==
-    IAllocatorMXF
-    IDrmAudioStream                 (XP)
-    IMiniportMidiStream
-    IMiniportWaveCyclicStream
-    IMiniportWavePciStream
-    IMXF
-    IPortWavePciStream
-    ISynthSinkDMus
-
-    == DIRECTMUSIC USERMODE SYNTH AND SYNTH SINK INTERFACES ==
-    IDirectMusicSynth
-    IDirectMusicSynthSink
-
-    == AUDIO POWER MANAGEMENT INTERFACES ==
-    IAdapterPowerManagement
-    IPowerNotify
-*/
-
-#ifndef PORTCLS_H
-#define PORTCLS_H
+#ifndef _PORTCLS_H_
+#define _PORTCLS_H_
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
+#endif
 #include <wdm.h>
+#ifdef __cplusplus
 }
+#endif
+
+#include <windef.h>
+#define NOBITMAP
+#include <mmreg.h>
+#undef NOBITMAP
+#include <ks.h>
+#include <ksmedia.h>
+#include <punknown.h>
+#include <drmk.h>
+
+#ifdef PC_NO_IMPORTS
+#define PORTCLASSAPI EXTERN_C
 #else
+#define PORTCLASSAPI EXTERN_C DECLSPEC_IMPORT
+#endif
+
+struct IInterruptSync;
+
+/* Every object and every caller on Windows returns a structure through memory, also one that fits into a register */
+#define PC_ARGUMENTS_(...) , ##__VA_ARGS__
+#ifdef _MSC_VER
+#define DEFINE_PHYSICAL_ADDRESS() STDMETHOD_(PHYSICAL_ADDRESS, PhysicalAddress)(THIS) PURE;
+#define IMP_PHYSICAL_ADDRESS(Interface, Method, Arguments) STDMETHODIMP_(PHYSICAL_ADDRESS) Method Arguments
+#elif defined(__cplusplus)
+#define DEFINE_PHYSICAL_ADDRESS() \
+    STDMETHOD_(PHYSICAL_ADDRESS *, PhysicalAddress)(THIS_ _Out_ PHYSICAL_ADDRESS *Result) PURE; \
+    PHYSICAL_ADDRESS PhysicalAddress(VOID) \
+    { \
+        PHYSICAL_ADDRESS Result; \
+        \
+        PhysicalAddress(&Result); \
+        return Result; \
+    }
+
+#define IMP_PHYSICAL_ADDRESS(Interface, Method, Arguments) \
+    using Interface::Method; \
+    STDMETHODIMP_(PHYSICAL_ADDRESS *) Method(_Out_ PHYSICAL_ADDRESS *Result PC_ARGUMENTS_ Arguments)
+#else
+#define DEFINE_PHYSICAL_ADDRESS() STDMETHOD_(PHYSICAL_ADDRESS *, PhysicalAddress)(THIS_ _Out_ PHYSICAL_ADDRESS *Result) PURE;
+#endif
+
+#define _100NS_UNITS_PER_SECOND 10000000L
+
+#define PORT_CLASS_DEVICE_EXTENSION_SIZE (64*sizeof(ULONG_PTR))
+
+#define IID_IAdapterPowerManagment IID_IAdapterPowerManagement
+
+#define IID_IAdapterPowerManagment2 IID_IAdapterPowerManagement2
+
+#define PADAPTERPOWERMANAGMENT PADAPTERPOWERMANAGEMENT
+
+#define PADAPTERPOWERMANAGMENT2 PADAPTERPOWERMANAGEMENT2
+#define IMP_IAdapterPnpManagement \
+    STDMETHODIMP_(PC_REBALANCE_TYPE) GetSupportedRebalanceType (); STDMETHODIMP_(void) PnpQueryStop (); STDMETHODIMP_(void) PnpCancelStop (); \
+    STDMETHODIMP_(void) PnpStop ()
+
+#define IMP_IMiniportPnpNotify STDMETHODIMP_(void) PnpStop ( )
+
+#define IMP_IMusicTechnology STDMETHODIMP_(NTSTATUS) SetTechnology ( _In_ const GUID * Technology )
+
+#define PCPROPERTY_ITEM_FLAG_GET            KSPROPERTY_TYPE_GET
+#define PCPROPERTY_ITEM_FLAG_SET            KSPROPERTY_TYPE_SET
+#define PCPROPERTY_ITEM_FLAG_BASICSUPPORT   KSPROPERTY_TYPE_BASICSUPPORT
+#define PCPROPERTY_ITEM_FLAG_SERIALIZERAW   KSPROPERTY_TYPE_SERIALIZERAW
+#define PCPROPERTY_ITEM_FLAG_UNSERIALIZERAW KSPROPERTY_TYPE_UNSERIALIZERAW
+#define PCPROPERTY_ITEM_FLAG_SERIALIZESIZE  KSPROPERTY_TYPE_SERIALIZESIZE
+#define PCPROPERTY_ITEM_FLAG_SERIALIZE      (PCPROPERTY_ITEM_FLAG_SERIALIZERAW |PCPROPERTY_ITEM_FLAG_UNSERIALIZERAW |PCPROPERTY_ITEM_FLAG_SERIALIZESIZE )
+#define PCPROPERTY_ITEM_FLAG_DEFAULTVALUES  KSPROPERTY_TYPE_DEFAULTVALUES
+
+#define PCMETHOD_ITEM_FLAG_NONE         KSMETHOD_TYPE_NONE
+#define PCMETHOD_ITEM_FLAG_READ         KSMETHOD_TYPE_READ
+#define PCMETHOD_ITEM_FLAG_WRITE        KSMETHOD_TYPE_WRITE
+#define PCMETHOD_ITEM_FLAG_MODIFY       KSMETHOD_TYPE_MODIFY
+#define PCMETHOD_ITEM_FLAG_SOURCE       KSMETHOD_TYPE_SOURCE
+#define PCMETHOD_ITEM_FLAG_BASICSUPPORT KSMETHOD_TYPE_BASICSUPPORT
+
+#define PCEVENT_ITEM_FLAG_ENABLE       KSEVENT_TYPE_ENABLE
+#define PCEVENT_ITEM_FLAG_ONESHOT      KSEVENT_TYPE_ONESHOT
+#define PCEVENT_ITEM_FLAG_BASICSUPPORT KSEVENT_TYPE_BASICSUPPORT
+
+#define PCEVENT_VERB_NONE    0
+#define PCEVENT_VERB_ADD     1
+#define PCEVENT_VERB_REMOVE  2
+#define PCEVENT_VERB_SUPPORT 4
+
+#define PCFILTER_NODE KSFILTER_NODE
+#define IMP_IMiniport \
+    STDMETHODIMP_(NTSTATUS) GetDescription (_Out_ PPCFILTER_DESCRIPTOR * Description); \
+    STDMETHODIMP_(NTSTATUS) DataRangeIntersection (_In_ ULONG PinId, _In_ PKSDATARANGE DataRange, _In_ PKSDATARANGE MatchingDataRange, \
+    _In_ ULONG OutputBufferLength, _Out_writes_bytes_to_opt_(OutputBufferLength, *ResultantFormatLength) PVOID ResultantFormat, \
+    _Out_ PULONG ResultantFormatLength)
+#define IMP_IMiniportMidiStream \
+    STDMETHODIMP_(NTSTATUS) SetFormat (_In_ PKSDATAFORMAT DataFormat); STDMETHODIMP_(NTSTATUS) SetState (_In_ KSSTATE State); \
+    STDMETHODIMP_(NTSTATUS) Read (_In_ PVOID BufferAddress, _In_ ULONG BufferLength, _Out_ PULONG BytesRead); \
+    STDMETHODIMP_(NTSTATUS) Write (_In_ PVOID BufferAddress, _In_ ULONG BytesToWrite, _Out_ PULONG BytesWritten)
+#define IMP_IMiniportMidi \
+    IMP_IMiniport; STDMETHODIMP_(NTSTATUS) Init (_In_ PUNKNOWN UnknownAdapter, _In_ PRESOURCELIST ResourceList, _In_ PPORTMIDI Port, \
+    _Out_ PSERVICEGROUP * ServiceGroup); STDMETHODIMP_(void) Service (void); STDMETHODIMP_(NTSTATUS) NewStream (_Out_ PMINIPORTMIDISTREAM * Stream, \
+    _In_opt_ PUNKNOWN OuterUnknown, _In_ POOL_TYPE PoolType, _In_ ULONG Pin, _In_ BOOLEAN Capture, _In_ PKSDATAFORMAT DataFormat, \
+    _Out_ PSERVICEGROUP * ServiceGroup)
+#define IMP_IMiniportTopology \
+    IMP_IMiniport; STDMETHODIMP_(NTSTATUS) Init (_In_ PUNKNOWN UnknownAdapter, _In_ PRESOURCELIST ResourceList, _In_ PPORTTOPOLOGY Port)
+#define IMP_IMiniportWaveCyclicStream \
+    STDMETHODIMP_(NTSTATUS) SetFormat (_In_ PKSDATAFORMAT DataFormat); STDMETHODIMP_(ULONG) SetNotificationFreq (_In_ ULONG Interval, \
+    _Out_ PULONG FrameSize); STDMETHODIMP_(NTSTATUS) SetState (_In_ KSSTATE State); STDMETHODIMP_(NTSTATUS) GetPosition (_Out_ PULONG Position); \
+    STDMETHODIMP_(NTSTATUS) NormalizePhysicalPosition (_Inout_ PLONGLONG PhysicalPosition); \
+    STDMETHODIMP_(void) Silence (_Inout_updates_bytes_(ByteCount) PVOID Buffer, _In_ ULONG ByteCount)
+#define IMP_IMiniportWaveCyclic \
+    IMP_IMiniport; STDMETHODIMP_(NTSTATUS) Init (_In_ PUNKNOWN UnknownAdapter, _In_ PRESOURCELIST ResourceList, _In_ PPORTWAVECYCLIC Port); \
+    STDMETHODIMP_(NTSTATUS) NewStream (_Out_ PMINIPORTWAVECYCLICSTREAM * Stream, _In_opt_ PUNKNOWN OuterUnknown, _In_ POOL_TYPE PoolType, \
+    _In_ ULONG Pin, _In_ BOOLEAN Capture, _In_ PKSDATAFORMAT DataFormat, _Out_ PDMACHANNEL * DmaChannel, _Out_ PSERVICEGROUP * ServiceGroup)
+#define IMP_IMiniportWavePciStream \
+    STDMETHODIMP_(NTSTATUS) SetFormat (_In_ PKSDATAFORMAT DataFormat); STDMETHODIMP_(NTSTATUS) SetState (_In_ KSSTATE State); \
+    STDMETHODIMP_(NTSTATUS) GetPosition (_Out_ PULONGLONG Position); \
+    STDMETHODIMP_(NTSTATUS) NormalizePhysicalPosition (_Inout_ PLONGLONG PhysicalPosition); \
+    STDMETHODIMP_(NTSTATUS) GetAllocatorFraming (_Out_ PKSALLOCATOR_FRAMING AllocatorFraming); \
+    STDMETHODIMP_(NTSTATUS) RevokeMappings (_In_ PVOID FirstTag, _In_ PVOID LastTag, _Out_ PULONG MappingsRevoked); \
+    STDMETHODIMP_(void) MappingAvailable (void); STDMETHODIMP_(void) Service (void)
+#define IMP_IMiniportWavePci \
+    IMP_IMiniport; STDMETHODIMP_(NTSTATUS) Init (_In_ PUNKNOWN UnknownAdapter, _In_ PRESOURCELIST ResourceList, _In_ PPORTWAVEPCI Port, \
+    _Out_ PSERVICEGROUP * ServiceGroup); STDMETHODIMP_(NTSTATUS) NewStream (_Out_ PMINIPORTWAVEPCISTREAM * Stream, _In_opt_ PUNKNOWN OuterUnknown, \
+    _When_((PoolType & NonPagedPoolMustSucceed) != 0, \
+    __drv_reportError("Must succeed pool allocations are forbidden. " "Allocation failures cause a system crash")) _In_ POOL_TYPE PoolType, \
+    _In_ PPORTWAVEPCISTREAM PortStream, _In_ ULONG Pin, _In_ BOOLEAN Capture, _In_ PKSDATAFORMAT DataFormat, _Out_ PDMACHANNEL * DmaChannel, \
+    _Out_ PSERVICEGROUP * ServiceGroup); STDMETHODIMP_(void) Service (void)
+#define IMP_IMiniportWaveRTStream \
+    STDMETHODIMP_(NTSTATUS) SetFormat (_In_ PKSDATAFORMAT DataFormat); STDMETHODIMP_(NTSTATUS) SetState (_In_ KSSTATE State); \
+    STDMETHODIMP_(NTSTATUS) GetPosition (_Out_ PKSAUDIO_POSITION Position); STDMETHODIMP_(NTSTATUS) AllocateAudioBuffer (_In_ ULONG RequestedSize, \
+    _Out_ PMDL *AudioBufferMdl, _Out_ ULONG *ActualSize, _Out_ ULONG *OffsetFromFirstPage, _Out_ MEMORY_CACHING_TYPE *CacheType); \
+    STDMETHODIMP_(VOID) FreeAudioBuffer (_In_opt_ PMDL AudioBufferMdl, _In_ ULONG BufferSize); \
+    STDMETHODIMP_(VOID) GetHWLatency (_Out_ KSRTAUDIO_HWLATENCY *hwLatency); \
+    STDMETHODIMP_(NTSTATUS) GetPositionRegister (_Out_ KSRTAUDIO_HWREGISTER *Register); \
+    STDMETHODIMP_(NTSTATUS) GetClockRegister (_Out_ KSRTAUDIO_HWREGISTER *Register)
+#define IMP_IMiniportWaveRTStreamNotification \
+    STDMETHODIMP_(NTSTATUS) AllocateBufferWithNotification (_In_ ULONG NotificationCount, _In_ ULONG RequestedSize, _Out_ PMDL *AudioBufferMdl, \
+    _Out_ ULONG *ActualSize, _Out_ ULONG *OffsetFromFirstPage, _Out_ MEMORY_CACHING_TYPE *CacheType); \
+    STDMETHODIMP_(VOID) FreeBufferWithNotification (_In_ PMDL AudioBufferMdl, _In_ ULONG BufferSize); \
+    STDMETHODIMP_(NTSTATUS) RegisterNotificationEvent (_In_ PKEVENT NotificationEvent); \
+    STDMETHODIMP_(NTSTATUS) UnregisterNotificationEvent (_In_ PKEVENT NotificationEvent)
+#define IMP_IMiniportWaveRTInputStream \
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHODIMP_(NTSTATUS) GetReadPacket (_Out_ ULONG *PacketNumber, _Out_ DWORD *Flags, \
+    _Out_ ULONG64 *PerformanceCounterValue, _Out_ BOOL *MoreData);
+#define IMP_IMiniportWaveRTOutputStream \
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, SetWritePacket) (_In_ ULONG PacketNumber, _In_ DWORD Flags, _In_ ULONG EosPacketLength); \
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, \
+    GetOutputStreamPresentationPosition) (_Out_ KSAUDIO_PRESENTATION_POSITION *pPresentationPosition); \
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, GetPacketCount) (_Out_ ULONG *pPacketCount);
+#define IMP_IMiniportWaveRT \
+    IMP_IMiniport; STDMETHODIMP_(NTSTATUS) Init (_In_ PUNKNOWN UnknownAdapter, _In_ PRESOURCELIST ResourceList, _In_ PPORTWAVERT Port); \
+    STDMETHODIMP_(NTSTATUS) NewStream (_Out_ PMINIPORTWAVERTSTREAM * Stream, _In_ PPORTWAVERTSTREAM PortStream, _In_ ULONG Pin, \
+    _In_ BOOLEAN Capture, _In_ PKSDATAFORMAT DataFormat); STDMETHODIMP_(NTSTATUS) GetDeviceDescription (_Out_ PDEVICE_DESCRIPTION DeviceDescription)
+#define IMP_IMiniportAudioSignalProcessing \
+    STDMETHODIMP_(NTSTATUS) GetModes (_In_ ULONG Pin, _Out_writes_opt_(*NumSignalProcessingModes) GUID* SignalProcessingModes, \
+    _Inout_ ULONG* NumSignalProcessingModes);
+#define IMP_IAdapterPowerManagement \
+    STDMETHODIMP_(void) PowerChangeState (_In_ POWER_STATE NewState); \
+    STDMETHODIMP_(NTSTATUS) QueryPowerChangeState (_In_ POWER_STATE NewStateQuery); \
+    STDMETHODIMP_(NTSTATUS) QueryDeviceCapabilities (_Inout_updates_bytes_(sizeof(DEVICE_CAPABILITIES)) PDEVICE_CAPABILITIES PowerDeviceCaps)
+#define IMP_IAdapterPowerManagement2 \
+    IMP_IAdapterPowerManagement; STDMETHODIMP_(void) PowerChangeState2 (_In_ DEVICE_POWER_STATE NewDeviceState, \
+    _In_ SYSTEM_POWER_STATE NewSystemState);
+#define IMP_IAdapterPowerManagement3 \
+    IMP_IAdapterPowerManagement2; STDMETHODIMP_(void) PowerChangeState3 (_In_ DEVICE_POWER_STATE NewDeviceState, \
+    _In_ SYSTEM_POWER_STATE NewSystemState, _In_ PC_EXIT_LATENCY D3ExitLatency); \
+    STDMETHODIMP_(NTSTATUS) D3ExitLatencyChanged (_In_ PC_EXIT_LATENCY NewD3ExitLatency);
+
+#define IMP_IPowerNotify STDMETHODIMP_(void) PowerChangeNotify ( _In_ POWER_STATE PowerState )
+#define IMP_IPinCount \
+    STDMETHODIMP_(void) PinCount (_In_ ULONG PinId, _Inout_ PULONG FilterNecessary, _Inout_ PULONG FilterCurrent, _Inout_ PULONG FilterPossible, \
+    _Inout_ PULONG GlobalCurrent, _Inout_ PULONG GlobalPossible)
+#define IMP_IPortEvents \
+    STDMETHODIMP_(void) AddEventToEventList (_In_ PKSEVENT_ENTRY EventEntry); STDMETHODIMP_(void) GenerateEventList (_In_opt_ GUID* Set, \
+    _In_ ULONG EventId, _In_ BOOL PinEvent, _In_ ULONG PinId, _In_ BOOL NodeEvent, _In_ ULONG NodeId)
+#define IMP_IDrmPort \
+    STDMETHODIMP_(NTSTATUS) CreateContentMixed (_In_ PULONG paContentId, _In_ ULONG cContentId, _Out_ PULONG pMixedContentId); \
+    STDMETHODIMP_(NTSTATUS) DestroyContent (_In_ ULONG ContentId); STDMETHODIMP_(NTSTATUS) ForwardContentToFileObject (_In_ ULONG ContentId, \
+    _In_ PFILE_OBJECT FileObject); STDMETHODIMP_(NTSTATUS) ForwardContentToInterface (_In_ ULONG ContentId, _In_ PUNKNOWN pUnknown, \
+    _In_ ULONG NumMethods); STDMETHODIMP_(NTSTATUS) GetContentRights (_In_ ULONG ContentId, _Out_ PDRMRIGHTS DrmRights)
+#define IMP_IDrmPort2 \
+    IMP_IDrmPort; STDMETHODIMP_(NTSTATUS) AddContentHandlers (_In_ ULONG ContentId, _In_reads_(NumHandlers) PVOID * paHandlers, \
+    _In_ ULONG NumHandlers); STDMETHODIMP_(NTSTATUS) ForwardContentToDeviceObject (_In_ ULONG ContentId, _In_ PVOID Reserved, \
+    _In_ PCDRMFORWARD DrmForward)
+
+#define PCUPDATE_PIN_DESC_FLAG_DATARANGES 0x00000001
+
+#define IMP_IPreFetchOffset STDMETHODIMP_(VOID) SetPreFetchOffset ( _In_ ULONG PreFetchOffset )
+
+#define IMP_IUnregisterSubdevice STDMETHODIMP_(NTSTATUS) UnregisterSubdevice ( _In_ PDEVICE_OBJECT DeviceObject, _In_ PUNKNOWN Unknown )
+#define IMP_IUnregisterPhysicalConnection \
+    STDMETHODIMP_(NTSTATUS) UnregisterPhysicalConnection (_In_ PDEVICE_OBJECT DeviceObject, _In_ PUNKNOWN FromUnknown, _In_ ULONG FromPin, \
+    _In_ PUNKNOWN ToUnknown, _In_ ULONG ToPin); STDMETHODIMP_(NTSTATUS) UnregisterPhysicalConnectionToExternal (_In_ PDEVICE_OBJECT DeviceObject, \
+    _In_ PUNKNOWN FromUnknown, _In_ ULONG FromPin, _In_ PUNICODE_STRING ToString, _In_ ULONG ToPin); \
+    STDMETHODIMP_(NTSTATUS) UnregisterPhysicalConnectionFromExternal (_In_ PDEVICE_OBJECT DeviceObject, _In_ PUNICODE_STRING FromString, \
+    _In_ ULONG FromPin, _In_ PUNKNOWN ToUnknown, _In_ ULONG ToPin)
+
+#define IMP_IPinName STDMETHODIMP_(NTSTATUS) GetPinName ( _In_ PIRP Irp, _In_ PKSP_PIN Pin, _Out_ PVOID Data );
+#define IMP_IMiniportAudioEngineNode \
+    STDMETHODIMP_(NTSTATUS) GetAudioEngineDescriptor (_In_ ULONG _ulNodeId, _Out_ KSAUDIOENGINE_DESCRIPTOR *pAudioEngineDescriptor); \
+    STDMETHODIMP_(NTSTATUS) GetGfxState (_In_ ULONG _ulNodeId, _Out_ BOOL *pbEnable); STDMETHODIMP_(NTSTATUS) SetGfxState (_In_ ULONG _ulNodeId, \
+    _In_ BOOL bEnable); STDMETHODIMP_(NTSTATUS) GetEngineFormatSize (_In_ ULONG ulNodeId, _In_ eEngineFormatType formatType, \
+    _Out_ ULONG *pulFormatSize); STDMETHODIMP_(NTSTATUS) GetMixFormat (_In_ ULONG ulNodeId, _Out_ KSDATAFORMAT_WAVEFORMATEX *pFormat, \
+    _In_ ULONG ulBufferSize); STDMETHODIMP_(NTSTATUS) GetDeviceFormat (_In_ ULONG ulNodeId, _Out_ KSDATAFORMAT_WAVEFORMATEX *pFormat, \
+    _In_ ULONG ulBufferSize); STDMETHODIMP_(NTSTATUS) SetDeviceFormat (_In_ ULONG ulNodeId, _In_ KSDATAFORMAT_WAVEFORMATEX *pFormat, \
+    _In_ ULONG ulBufferSize); STDMETHODIMP_(NTSTATUS) GetSupportedDeviceFormats (_In_ ULONG ulNodeId, _Out_ KSMULTIPLE_ITEM* pFormats, \
+    _In_ ULONG ulBufferSize); STDMETHODIMP_(NTSTATUS) GetDeviceChannelCount (_In_ ULONG ulNodeId, _In_ eChannelTargetType targetType, \
+    _Out_ UINT32 *pulChannelCount); STDMETHODIMP_(NTSTATUS) GetDeviceAttributeSteppings (_In_ ULONG ulNodeId, _In_ eChannelTargetType targetType, \
+    _Out_ PKSPROPERTY_STEPPING_LONG pKsPropStepLong, _In_ UINT32 ui32DataSize); STDMETHODIMP_(NTSTATUS) GetDeviceChannelVolume (_In_ ULONG ulNodeId, \
+    _In_ UINT32 ulChannel, _Out_ LONG *plVolume); STDMETHODIMP_(NTSTATUS) SetDeviceChannelVolume (_In_ ULONG ulNodeId, _In_ UINT32 ulChannel, \
+    _In_ LONG lValue); STDMETHODIMP_(NTSTATUS) GetDeviceChannelMute (_In_ ULONG ulNodeId, _In_ UINT32 ulChannel, _Out_ BOOL *pbMute); \
+    STDMETHODIMP_(NTSTATUS) SetDeviceChannelMute (_In_ ULONG ulNodeId, _In_ UINT32 ulChannel, _In_ BOOL bMute); \
+    STDMETHODIMP_(NTSTATUS) GetDeviceChannelPeakMeter (_In_ ULONG ulNodeId, _In_ UINT32 ulChannel, _Out_ LONG *plPeakMeter); \
+    STDMETHODIMP_(NTSTATUS) GetBufferSizeRange (_In_ ULONG ulNodeId, _In_ KSDATAFORMAT_WAVEFORMATEX *pKsDataFormatWfx, \
+    _Out_ KSAUDIOENGINE_BUFFER_SIZE_RANGE *pBufferSizeRange);
+#define IMP_IMiniportStreamAudioEngineNode \
+    STDMETHODIMP_(NTSTATUS) GetLfxState (_Out_ BOOL *pbEnable); STDMETHODIMP_(NTSTATUS) SetLfxState (_In_ BOOL bEnable); \
+    STDMETHODIMP_(NTSTATUS) GetStreamChannelCount (_In_ eChannelTargetType targetType, _Out_ UINT32 *pulChannelCount); \
+    STDMETHODIMP_(NTSTATUS) GetStreamAttributeSteppings (_In_ eChannelTargetType targetType, _Out_ PKSPROPERTY_STEPPING_LONG pKsPropStepLong, \
+    _In_ UINT32 ui32DataSize); STDMETHODIMP_(NTSTATUS) GetStreamChannelVolume (_In_ UINT32 ulChannel, _Out_ LONG *plVolume); \
+    STDMETHODIMP_(NTSTATUS) SetStreamChannelVolume (_In_ UINT32 Channel, _In_ LONG TargetVolume, _In_ AUDIO_CURVE_TYPE CurveType, \
+    _In_ ULONGLONG CurveDuration); STDMETHODIMP_(NTSTATUS) GetStreamChannelMute (_In_ UINT32 ulChannel, _Out_ BOOL *pbMute); \
+    STDMETHODIMP_(NTSTATUS) SetStreamChannelMute (_In_ UINT32 ulChannel, _In_ BOOL bMute); \
+    STDMETHODIMP_(NTSTATUS) GetStreamChannelPeakMeter (_In_ UINT32 ulChannel, _Out_ LONG *plPeakMeter); \
+    STDMETHODIMP_(NTSTATUS) GetStreamPresentationPosition (_Out_ KSAUDIO_PRESENTATION_POSITION *pPresentationPosition); \
+    STDMETHODIMP_(NTSTATUS) SetStreamCurrentWritePosition (_In_ ULONG ulCurrentWritePosition); \
+    STDMETHODIMP_(NTSTATUS) GetStreamLinearBufferPosition (_Out_ ULONGLONG *pullLinearBufferPosition); \
+    STDMETHODIMP_(NTSTATUS) SetStreamLoopbackProtection (_In_ CONSTRICTOR_OPTION ProtectionOption);
+
+#define IMP_IMiniportStreamAudioEngineNode2 STDMETHODIMP_(NTSTATUS) SetStreamCurrentWritePositionForLastBuffer ( _In_ ULONG _ulWritePosition );
+#define IMP_IPortClsNotifications \
+    STDMETHODIMP_(NTSTATUS) AllocNotificationBuffer (_In_ POOL_TYPE PoolType, _In_ USHORT NumberOfBytes, \
+    _Out_ PPCNOTIFICATION_BUFFER* NotificationBuffer); STDMETHODIMP_(void) FreeNotificationBuffer (_In_ PPCNOTIFICATION_BUFFER NotificationBuffer); \
+    STDMETHODIMP_(void) SendNotification (_In_ const GUID* NotificationId, _In_ PPCNOTIFICATION_BUFFER NotificationBuffer)
+
+DEFINE_GUID(IID_IMiniport,                         0xB4C90A24, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IPort,                             0xB4C90A25, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IResourceList,                     0x22C6AC60, 0x851B, 0x11D0, 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE);
+DEFINE_GUID(IID_IMusicTechnology,                  0x80396C3C, 0xCBCB, 0x409B, 0x9F, 0x65, 0x4F, 0x1E, 0x74, 0x67, 0xCD, 0xAF);
+DEFINE_GUID(IID_IDmaChannel,                       0x22C6AC61, 0x851B, 0x11D0, 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE);
+DEFINE_GUID(IID_IInterruptSync,                    0x22C6AC63, 0x851B, 0x11D0, 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE);
+DEFINE_GUID(IID_IServiceSink,                      0x22C6AC64, 0x851B, 0x11D0, 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE);
+DEFINE_GUID(IID_IServiceGroup,                     0x22C6AC65, 0x851B, 0x11D0, 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE);
+DEFINE_GUID(IID_IRegistryKey,                      0xE8DA4302, 0xF304, 0x11D0, 0x95, 0x8B, 0x00, 0xC0, 0x4F, 0xB9, 0x25, 0xD3);
+DEFINE_GUID(IID_IPortMidi,                         0xB4C90A40, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IMiniportMidi,                     0xB4C90A41, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IMiniportMidiStream,               0xB4C90A42, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IPortTopology,                     0xB4C90A30, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IMiniportTopology,                 0xB4C90A31, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IPortWaveCyclic,                   0xB4C90A26, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IMiniportWaveCyclic,               0xB4C90A27, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IMiniportWaveCyclicStream,         0xB4C90A28, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IPortWavePci,                      0xB4C90A50, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IPortWavePciStream,                0xB4C90A51, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IMiniportWavePci,                  0xB4C90A52, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IMiniportWavePciStream,            0xB4C90A53, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(IID_IPortWaveRT,                       0x339FF909, 0x68A9, 0x4310, 0xB0, 0x9B, 0x27, 0x4E, 0x96, 0xEE, 0x4C, 0xBD);
+DEFINE_GUID(IID_IPortWaveRTStream,                 0x1809CE5A, 0x64BC, 0x4E62, 0xBD, 0x7D, 0x95, 0xBC, 0xE4, 0x3D, 0xE3, 0x93);
+DEFINE_GUID(IID_IMiniportWaveRT,                   0x0F9FC4D6, 0x6061, 0x4F3C, 0xB1, 0xFC, 0x07, 0x5E, 0x35, 0xF7, 0x96, 0x0A);
+DEFINE_GUID(IID_IMiniportWaveRTStream,             0x000AC9AB, 0xFAAB, 0x4F3D, 0x94, 0x55, 0x6F, 0xF8, 0x30, 0x6A, 0x74, 0xA0);
+DEFINE_GUID(IID_IMiniportWaveRTStreamNotification, 0x23759128, 0x96F1, 0x423B, 0xAB, 0x4D, 0x81, 0x63, 0x5B, 0xCF, 0x8C, 0xA1);
+DEFINE_GUID(IID_IPortWMIRegistration,              0xD80B18E7, 0x804C, 0x4E1E, 0x82, 0xD3, 0x24, 0x61, 0xEC, 0x06, 0xE7, 0xC7);
+DEFINE_GUID(IID_IPortClsSubdeviceEx,               0xC3D5E80C, 0x7F55, 0x40C5, 0x88, 0xB2, 0x62, 0x10, 0xD0, 0xCB, 0x2B, 0x59);
+DEFINE_GUID(IID_IPortClsPower,                     0x47BA0351, 0xBC4B, 0x4869, 0x81, 0x34, 0xB7, 0x4F, 0xE1, 0x78, 0x52, 0xD8);
+DEFINE_GUID(IID_IPortClsRuntimePower,              0xE057C351, 0x0430, 0x4DBC, 0xB1, 0x72, 0xC7, 0x11, 0xD4, 0x0A, 0x23, 0x73);
+DEFINE_GUID(IID_IPinName,                          0x29CC9AB1, 0xE89D, 0x413C, 0xB6, 0xB2, 0xF6, 0xD5, 0x00, 0x05, 0xD0, 0x63);
+DEFINE_GUID(IID_IPortClsEtwHelper,                 0x80EF6667, 0xE8B1, 0x4252, 0xAB, 0x09, 0x8F, 0x6D, 0x5E, 0xBB, 0xD1, 0x9F);
+DEFINE_GUID(IID_IMiniportWaveRTInputStream,        0xCD8E756A, 0x5FC7, 0x4624, 0x98, 0x4B, 0x2A, 0xF0, 0x29, 0x25, 0xB9, 0x1F);
+DEFINE_GUID(IID_IMiniportWaveRTOutputStream,       0x831FC7BC, 0x6347, 0x44BC, 0xB4, 0x7B, 0xC0, 0xC6, 0x57, 0xB5, 0xBF, 0x73);
+DEFINE_GUID(IID_IPortClsStreamResourceManager,     0xE1CD9915, 0xCAB1, 0x4103, 0xBB, 0x2F, 0x7D, 0xC0, 0x9C, 0x9B, 0xE9, 0x42);
+DEFINE_GUID(IID_IPortClsStreamResourceManager2,    0x0D500BAE, 0xD565, 0x469D, 0xA0, 0xE2, 0xF2, 0x83, 0x76, 0x0D, 0x71, 0x48);
+DEFINE_GUID(IID_IAdapterPnpManagement,             0x706F2368, 0x4086, 0x47F5, 0xB9, 0x13, 0x57, 0xB7, 0x6E, 0xED, 0x1A, 0x32);
+DEFINE_GUID(IID_IMiniportPnpNotify,                0x6B735365, 0x9487, 0x464C, 0x93, 0xE3, 0xFA, 0x2C, 0x63, 0x91, 0xD5, 0xA4);
+DEFINE_GUID(IID_IPortClsPnp,                       0x0485791B, 0x17F5, 0x4B73, 0x90, 0x2A, 0x20, 0x34, 0x48, 0x60, 0xB9, 0xCA);
+DEFINE_GUID(IID_IAdapterPowerManagement,           0x793417D0, 0x35FE, 0x11D1, 0xAD, 0x08, 0x00, 0xA0, 0xC9, 0x0A, 0xB1, 0xB0);
+DEFINE_GUID(IID_IAdapterPowerManagement2,          0xE0F92E5D, 0x67F5, 0x48EE, 0xB5, 0x7A, 0x7D, 0x1E, 0x90, 0xC5, 0xF4, 0x3D);
+DEFINE_GUID(IID_IAdapterPowerManagement3,          0xA8C7303E, 0xF80C, 0x4BC9, 0xB2, 0xE3, 0xFB, 0x2D, 0x08, 0xBE, 0x92, 0x0F);
+DEFINE_GUID(IID_IPowerNotify,                      0x3DD648B8, 0x969F, 0x11D1, 0x95, 0xA9, 0x00, 0xC0, 0x4F, 0xB9, 0x25, 0xD3);
+DEFINE_GUID(IID_IWaveCyclicClock,                  0xDEC1EC78, 0x419A, 0x11D1, 0xAD, 0x09, 0x00, 0xC0, 0x4F, 0xB9, 0x1B, 0xC4);
+DEFINE_GUID(IID_IWavePciClock,                     0xD5D7A256, 0x5D10, 0x11D1, 0xAD, 0xAE, 0x00, 0xC0, 0x4F, 0xB9, 0x1B, 0xC4);
+DEFINE_GUID(IID_IPortEvents,                       0xA80F29C4, 0x5498, 0x11D2, 0x95, 0xD9, 0x00, 0xC0, 0x4F, 0xB9, 0x25, 0xD3);
+DEFINE_GUID(IID_IDrmPort,                          0x286D3DF8, 0xCA22, 0x4E2E, 0xB9, 0xBC, 0x20, 0xB4, 0xF0, 0xE2, 0x01, 0xCE);
+DEFINE_GUID(IID_IDrmPort2,                         0x1ACCE59C, 0x7311, 0x4B6B, 0x9F, 0xBA, 0xCC, 0x3B, 0xA5, 0x9A, 0xCD, 0xCE);
+DEFINE_GUID(IID_IPortClsVersion,                   0x7D89A7BB, 0x869B, 0x4567, 0x8D, 0xBE, 0x1E, 0x16, 0x8C, 0xC8, 0x53, 0xDE);
+DEFINE_GUID(IID_IPinCount,                         0x5DADB7DC, 0xA2CB, 0x4540, 0xA4, 0xA8, 0x42, 0x5E, 0xE4, 0xAE, 0x90, 0x51);
+DEFINE_GUID(IID_IPreFetchOffset,                   0x7000F480, 0xED44, 0x4E8B, 0xB3, 0x8A, 0x41, 0x2F, 0x8D, 0x7A, 0x50, 0x4D);
+DEFINE_GUID(IID_IUnregisterSubdevice,              0x16738177, 0xE199, 0x41F9, 0x9A, 0x87, 0xAB, 0xB2, 0xA5, 0x43, 0x2F, 0x21);
+DEFINE_GUID(IID_IUnregisterPhysicalConnection,     0x6C38E231, 0x2A0D, 0x428D, 0x81, 0xF8, 0x07, 0xCC, 0x42, 0x8B, 0xB9, 0xA4);
+DEFINE_GUID(CLSID_PortMidi,                        0xB4C90A43, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(CLSID_PortTopology,                    0xB4C90A32, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(CLSID_PortWaveCyclic,                  0xB4C90A2A, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(CLSID_PortWavePci,                     0xB4C90A54, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(CLSID_PortWaveRT,                      0xCC9BE57A, 0xEB9E, 0x42B4, 0x94, 0xFC, 0x0C, 0xAD, 0x3D, 0xBC, 0xE7, 0xFA);
+DEFINE_GUID(CLSID_MiniportDriverFmSynth,           0xB4C90AE0, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(CLSID_MiniportDriverUart,              0xB4C90AE1, 0x5791, 0x11D0, 0x86, 0xF9, 0x00, 0xA0, 0xC9, 0x11, 0xB5, 0x44);
+DEFINE_GUID(CLSID_MiniportDriverFmSynthWithVol,    0xE5A3C139, 0xF0F2, 0x11D1, 0x81, 0xAF, 0x00, 0x60, 0x08, 0x33, 0x16, 0xC1);
+DEFINE_GUID(IID_IMiniportAudioEngineNode,          0x2EBF536C, 0xEF57, 0x4C64, 0xBE, 0xDC, 0x25, 0xC1, 0xA6, 0xD6, 0x68, 0xE6);
+DEFINE_GUID(IID_IMiniportStreamAudioEngineNode,    0xBD6EEB4B, 0xE6E5, 0x40FD, 0x8D, 0x5A, 0x5B, 0x1D, 0xCD, 0xE2, 0x0C, 0x42);
+DEFINE_GUID(IID_IMiniportStreamAudioEngineNode2,   0xAEB7F86A, 0x6CBA, 0x44CF, 0xA2, 0xD2, 0xB3, 0xFA, 0x5B, 0x69, 0x68, 0x17);
+DEFINE_GUID(IID_IMiniportAudioSignalProcessing,    0xB532678C, 0xBE50, 0x472D, 0x99, 0x73, 0x8A, 0x6F, 0x16, 0x59, 0x49, 0x89);
+DEFINE_GUID(IID_IPortClsNotifications,             0x1E092CE2, 0xDB25, 0x483B, 0x84, 0x46, 0xB0, 0x96, 0x12, 0x15, 0x25, 0x8B);
+
+#ifdef __cplusplus
 #include <wdm.h>
+#endif
+
+#if !(defined(__cplusplus))
+#include <wdm.h>
+#endif
+
+#ifndef IRP_MN_FILTER_RESOURCE_REQUIREMENTS
+#define IRP_MN_FILTER_RESOURCE_REQUIREMENTS 0x0D
 #endif
 
 #include <windef.h>
 
-#define NOBITMAP
 #include <mmreg.h>
-#undef NOBITMAP
+
+#include <ks.h>
+
+#include <ksmedia.h>
 
 #include <punknown.h>
-#include <ks.h>
-#include <ksmedia.h>
+
 #include <drmk.h>
 
-#ifndef PC_NO_IMPORTS
-#define PORTCLASSAPI EXTERN_C __declspec(dllimport)
-#else
-#define PORTCLASSAPI EXTERN_C
+#ifndef DEFINE_ABSTRACT_UNKNOWN
+#define DEFINE_ABSTRACT_UNKNOWN() \
+    STDMETHOD_(NTSTATUS, QueryInterface)(THIS_ _In_ REFIID InterfaceId, _COM_Outptr_ PVOID *Interface) PURE; \
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE; \
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
 #endif
 
-/* TODO */
-#define PCFILTER_NODE ((ULONG) -1)
+#ifndef DEFINE_ABSTRACT_PORT
+#define DEFINE_ABSTRACT_PORT() \
+    STDMETHOD_(NTSTATUS, Init)(THIS_ \
+        _In_ PDEVICE_OBJECT DeviceObject, \
+        _In_opt_ PIRP Irp, \
+        _In_ PUNKNOWN UnknownMiniport, \
+        _In_opt_ PUNKNOWN UnknownAdapter, \
+        _In_ PRESOURCELIST ResourceList) PURE; \
+    STDMETHOD_(NTSTATUS, GetDeviceProperty)(THIS_ \
+        _In_ DEVICE_REGISTRY_PROPERTY DeviceProperty, \
+        _In_ ULONG BufferLength, \
+        _Out_ PVOID PropertyBuffer, \
+        _Out_ PULONG ResultLength) PURE; \
+    STDMETHOD_(NTSTATUS, NewRegistryKey)(THIS_ \
+        _Out_ PREGISTRYKEY *OutRegistryKey, \
+        _In_opt_ PUNKNOWN OuterUnknown, \
+        _In_ ULONG RegistryKeyType, \
+        _In_ ACCESS_MASK DesiredAccess, \
+        _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes, \
+        _In_opt_ ULONG CreateOptions, \
+        _Out_opt_ PULONG Disposition) PURE;
+#endif
 
-/* HACK */
-/* typedef PVOID CM_RESOURCE_TYPE; */
+#ifndef DEFINE_ABSTRACT_MINIPORT
+#define DEFINE_ABSTRACT_MINIPORT() \
+    STDMETHOD_(NTSTATUS, GetDescription)(THIS_ _Out_ PPCFILTER_DESCRIPTOR *Description) PURE; \
+    STDMETHOD_(NTSTATUS, DataRangeIntersection)(THIS_ \
+        _In_ ULONG PinId, \
+        _In_ PKSDATARANGE DataRange, \
+        _In_ PKSDATARANGE MatchingDataRange, \
+        _In_ ULONG OutputBufferLength, \
+        _Out_writes_bytes_to_opt_(OutputBufferLength, *ResultantFormatLength) PVOID ResultantFormat, \
+        _Out_ PULONG ResultantFormatLength) PURE;
+#endif
 
-#define _100NS_UNITS_PER_SECOND 10000000L
-#define PORT_CLASS_DEVICE_EXTENSION_SIZE ( 64 * sizeof(ULONG_PTR) )
+#ifndef DEFINE_ABSTRACT_DMACHANNEL
+#define DEFINE_ABSTRACT_DMACHANNEL() \
+    STDMETHOD_(NTSTATUS, AllocateBuffer)(THIS_ _In_ ULONG BufferSize, _In_opt_ PPHYSICAL_ADDRESS PhysicalAddressConstraint) PURE; \
+    STDMETHOD_(void, FreeBuffer)(THIS) PURE; \
+    STDMETHOD_(ULONG, TransferCount)(THIS) PURE; \
+    STDMETHOD_(ULONG, MaximumBufferSize)(THIS) PURE; \
+    STDMETHOD_(ULONG, AllocatedBufferSize)(THIS) PURE; \
+    STDMETHOD_(ULONG, BufferSize)(THIS) PURE; \
+    STDMETHOD_(void, SetBufferSize)(THIS_ _In_ ULONG BufferSize) PURE; \
+    STDMETHOD_(PVOID, SystemAddress)(THIS) PURE; \
+    DEFINE_PHYSICAL_ADDRESS() \
+    STDMETHOD_(PADAPTER_OBJECT, GetAdapterObject)(THIS) PURE; \
+    STDMETHOD_(void, CopyTo)(THIS_ \
+        _Inout_updates_bytes_(ByteCount) PVOID Destination, \
+        _In_reads_bytes_(ByteCount) PVOID Source, \
+        _In_ ULONG ByteCount) PURE; \
+    STDMETHOD_(void, CopyFrom)(THIS_ \
+        _Inout_updates_bytes_(ByteCount) PVOID Destination, \
+        _In_reads_bytes_(ByteCount) PVOID Source, \
+        _In_ ULONG ByteCount) PURE;
+#endif
 
+#ifndef DEFINE_ABSTRACT_DRMPORT
+#define DEFINE_ABSTRACT_DRMPORT() \
+    STDMETHOD_(NTSTATUS, CreateContentMixed)(THIS_ _In_ PULONG paContentId, _In_ ULONG cContentId, _Out_ PULONG pMixedContentId) PURE; \
+    STDMETHOD_(NTSTATUS, DestroyContent)(THIS_ _In_ ULONG ContentId) PURE; \
+    STDMETHOD_(NTSTATUS, ForwardContentToFileObject)(THIS_ _In_ ULONG ContentId, _In_ PFILE_OBJECT FileObject) PURE; \
+    STDMETHOD_(NTSTATUS, ForwardContentToInterface)(THIS_ _In_ ULONG ContentId, _In_ PUNKNOWN pUnknown, _In_ ULONG NumMethods) PURE; \
+    STDMETHOD_(NTSTATUS, GetContentRights)(THIS_ _In_ ULONG ContentId, _Out_ PDRMRIGHTS DrmRights) PURE;
+#endif
 
-DEFINE_GUID(CLSID_MiniportDriverFmSynth, 0xb4c90ae0L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-DEFINE_GUID(CLSID_MiniportDriverFmSynthWithVol, 0xe5a3c139L, 0xf0f2, 0x11d1, 0x81, 0xaf, 0x00, 0x60, 0x08, 0x33, 0x16, 0xc1);
+#ifndef DEFINE_ABSTRACT_MINIPORTWAVERTSTREAM
+#define DEFINE_ABSTRACT_MINIPORTWAVERTSTREAM() \
+    STDMETHOD_(NTSTATUS, SetFormat)(THIS_ _In_ PKSDATAFORMAT DataFormat) PURE; \
+    STDMETHOD_(NTSTATUS, SetState)(THIS_ _In_ KSSTATE State) PURE; \
+    STDMETHOD_(NTSTATUS, GetPosition)(THIS_ _Out_ PKSAUDIO_POSITION Position) PURE; \
+    STDMETHOD_(NTSTATUS, AllocateAudioBuffer)(THIS_ \
+        _In_ ULONG RequestedSize, \
+        _Out_ PMDL *AudioBufferMdl, \
+        _Out_ ULONG *ActualSize, \
+        _Out_ ULONG *OffsetFromFirstPage, \
+        _Out_ MEMORY_CACHING_TYPE *CacheType) PURE; \
+    STDMETHOD_(VOID, FreeAudioBuffer)(THIS_ _In_opt_ PMDL AudioBufferMdl, _In_ ULONG BufferSize) PURE; \
+    STDMETHOD_(VOID, GetHWLatency)(THIS_ _Out_ KSRTAUDIO_HWLATENCY *hwLatency) PURE; \
+    STDMETHOD_(NTSTATUS, GetPositionRegister)(THIS_ _Out_ KSRTAUDIO_HWREGISTER *Register) PURE; \
+    STDMETHOD_(NTSTATUS, GetClockRegister)(THIS_ _Out_ KSRTAUDIO_HWREGISTER *Register) PURE;
+#endif
 
-/* ===============================================================
-    Event Item Flags - TODO
-*/
-#define PCEVENT_ITEM_FLAG_ENABLE            KSEVENT_TYPE_ENABLE
-#define PCEVENT_ITEM_FLAG_ONESHOT           KSEVENT_TYPE_ONESHOT
-#define PCEVENT_ITEM_FLAG_BASICSUPPORT      KSEVENT_TYPE_BASICSUPPORT
+#ifndef DEFINE_ABSTRACT_MINIPORTWAVERTSTREAMNOTIFICATION
+#define DEFINE_ABSTRACT_MINIPORTWAVERTSTREAMNOTIFICATION() \
+    STDMETHOD_(NTSTATUS, AllocateBufferWithNotification)( \
+        _In_ ULONG NotificationCount, \
+        _In_ ULONG RequestedSize, \
+        _Out_ PMDL *AudioBufferMdl, \
+        _Out_ ULONG *ActualSize, \
+        _Out_ ULONG *OffsetFromFirstPage, \
+        _Out_ MEMORY_CACHING_TYPE *CacheType) PURE; \
+    STDMETHOD_(VOID, FreeBufferWithNotification)(_In_ PMDL AudioBufferMdl, _In_ ULONG BufferSize) PURE; \
+    STDMETHOD_(NTSTATUS, RegisterNotificationEvent)(_In_ PKEVENT NotificationEvent) PURE; \
+    STDMETHOD_(NTSTATUS, UnregisterNotificationEvent)(_In_ PKEVENT NotificationEvent) PURE;
+#endif
 
+#ifndef DEFINE_ABSTRACT_MINIPORTWAVERTINPUTSTREAM
+#define DEFINE_ABSTRACT_MINIPORTWAVERTINPUTSTREAM() \
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, GetReadPacket) (THIS_ _Out_ ULONG *PacketNumber, _Out_ DWORD *Flags, _Out_ ULONG64 *PerformanceCounterValue, _Out_ BOOL *MoreData) PURE
+#endif
 
-/* ===============================================================
-    Event Verbs - TODO
-*/
-#define PCEVENT_VERB_NONE       0
-#define PCEVENT_VERB_ADD        1
-#define PCEVENT_VERB_REMOVE     2
-#define PCEVENT_VERB_SUPPORT    4
+#ifndef DEFINE_ABSTRACT_MINIPORTWAVERTOUTPUTSTREAM
+#define DEFINE_ABSTRACT_MINIPORTWAVERTOUTPUTSTREAM() \
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, SetWritePacket) (THIS_ _In_ ULONG PacketNumber, _In_ DWORD Flags, _In_ ULONG EosPacketLength) PURE; \
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, GetOutputStreamPresentationPosition) (THIS_ _Out_ KSAUDIO_PRESENTATION_POSITION *pPresentationPosition) PURE; \
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, GetPacketCount) (THIS_ _Out_ ULONG *pPacketCount) PURE
+#endif
 
+typedef enum
+{
+    PcRebalanceNotSupported = 0,
+    PcRebalanceRemoveSubdevices
+} PC_REBALANCE_TYPE;
 
-/* ===============================================================
-    Method Item Flags - TODO
-*/
-#define PCMETHOD_ITEM_FLAG_NONE             KSMETHOD_TYPE_NONE
-#define PCMETHOD_ITEM_FLAG_READ             KSMETHOD_TYPE_READ
-#define PCMETHOD_ITEM_FLAG_WRITE            KSMETHOD_TYPE_WRITE
-#define PCMETHOD_ITEM_FLAG_MODIFY           KSMETHOD_TYPE_MODIFY
-#define PCMETHOD_ITEM_FLAG_SOURCE           KSMETHOD_TYPE_SOURCE
+#ifndef DEFINE_ABSTRACT_ADAPTERPNPMANAGEMENT
+#define DEFINE_ABSTRACT_ADAPTERPNPMANAGEMENT() \
+    STDMETHOD_(PC_REBALANCE_TYPE, GetSupportedRebalanceType)(THIS) PURE; \
+    STDMETHOD_(void, PnpQueryStop)(THIS) PURE; \
+    STDMETHOD_(void, PnpCancelStop)(THIS) PURE; \
+    STDMETHOD_(void, PnpStop)(THIS) PURE;
+#endif
 
-
-/* ===============================================================
-    Method Verbs - TODO
-*/
-#define PCMETHOD_ITEM_FLAG_BASICSUPPORT     KSMETHOD_TYPE_BASICSUPPORT
-#define PCMETHOD_ITEM_FLAG_SEND
-#define PCMETHOD_ITEM_FLAG_SETSUPPORT
-
-
-/* ===============================================================
-    Versions
-    IoIsWdmVersionAvailable may also be used by older drivers.
-*/
-
-enum {
-  kVersionInvalid = -1,
-  kVersionWin98,
-  kVersionWin98SE,
-  kVersionWin2K,
-  kVersionWin98SE_QFE2,
-  kVersionWin2K_SP2,
-  kVersionWinME,
-  kVersionWin98SE_QFE3,
-  kVersionWinME_QFE1,
-  kVersionWinXP,
-  kVersionWinXPSP1,
-  kVersionWinServer2003,
-  kVersionWin2K_UAAQFE,           /* These support IUnregister* interface */
-  kVersionWinXP_UAAQFE,
-  kVersionWinServer2003_UAAQFE,
-  kVersionWindowsLonghorn = 0xE,
+#undef INTERFACE
+#define INTERFACE IAdapterPnpManagement
+DECLARE_INTERFACE_(IAdapterPnpManagement, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_ADAPTERPNPMANAGEMENT()
 };
 
-/* ===============================================================
-    Properties
-*/
+typedef IAdapterPnpManagement *PADAPTERPNPMANAGEMENT;
 
-struct _PCPROPERTY_REQUEST;
+#ifndef DEFINE_ABSTRACT_MINIPORTPNPNOTIFY
+#define DEFINE_ABSTRACT_MINIPORTPNPNOTIFY() \
+    STDMETHOD_(void, PnpStop)(THIS) PURE;
+#endif
 
-typedef struct _PCPROPERTY_REQUEST PCPROPERTY_REQUEST, *PPCPROPERTY_REQUEST;
-
-typedef NTSTATUS
-(NTAPI *PCPFNPROPERTY_HANDLER)(
-  IN  PPCPROPERTY_REQUEST PropertyRequest);
-
-typedef struct {
-  const GUID *Set;
-  ULONG Id;
-  ULONG Flags;
-#define PCPROPERTY_ITEM_FLAG_GET            KSPROPERTY_TYPE_GET
-#define PCPROPERTY_ITEM_FLAG_SET            KSPROPERTY_TYPE_SET
-#define PCPROPERTY_ITEM_FLAG_BASICSUPPORT   KSPROPERTY_TYPE_BASICSUPPORT
-  //not supported #define PCPROPERTY_ITEM_FLAG_RELATIONS      KSPROPERTY_TYPE_RELATIONS
-#define PCPROPERTY_ITEM_FLAG_SERIALIZERAW   KSPROPERTY_TYPE_SERIALIZERAW
-#define PCPROPERTY_ITEM_FLAG_UNSERIALIZERAW KSPROPERTY_TYPE_UNSERIALIZERAW
-#define PCPROPERTY_ITEM_FLAG_SERIALIZESIZE  KSPROPERTY_TYPE_SERIALIZESIZE
-#define PCPROPERTY_ITEM_FLAG_SERIALIZE\
-  (PCPROPERTY_ITEM_FLAG_SERIALIZERAW\
-  |PCPROPERTY_ITEM_FLAG_UNSERIALIZERAW\
-  |PCPROPERTY_ITEM_FLAG_SERIALIZESIZE\
-  )
-#define PCPROPERTY_ITEM_FLAG_DEFAULTVALUES  KSPROPERTY_TYPE_DEFAULTVALUES
-  PCPFNPROPERTY_HANDLER Handler;
-}
-PCPROPERTY_ITEM, *PPCPROPERTY_ITEM;
-
-struct _PCPROPERTY_REQUEST {
-  PUNKNOWN MajorTarget;
-  PUNKNOWN MinorTarget;
-  ULONG Node;
-  const PCPROPERTY_ITEM *PropertyItem;
-  ULONG Verb;
-  ULONG InstanceSize;
-  PVOID Instance;
-  ULONG ValueSize;
-  PVOID Value;
-  PIRP Irp;
+#undef INTERFACE
+#define INTERFACE IMiniportPnpNotify
+DECLARE_INTERFACE_(IMiniportPnpNotify, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_MINIPORTPNPNOTIFY()
 };
 
-struct _PCEVENT_REQUEST;
+typedef IMiniportPnpNotify *PMINIPORTPNPNOTIFY;
 
-typedef NTSTATUS
-(NTAPI *PCPFNEVENT_HANDLER)(
-  IN struct _PCEVENT_REQUEST* EventRequest);
+#undef INTERFACE
+#define INTERFACE IPortClsPnp
+DECLARE_INTERFACE_(IPortClsPnp, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(NTSTATUS, RegisterAdapterPnpManagement)(THIS_ _In_ PUNKNOWN pUnknown, _In_ PDEVICE_OBJECT DeviceObject) PURE;
+    STDMETHOD_(NTSTATUS, UnregisterAdapterPnpManagement)(THIS_ _In_ PDEVICE_OBJECT DeviceObject) PURE;
+};
 
-typedef struct _PCEVENT_ITEM {
-  const GUID* Set;
-  ULONG Id;
-  ULONG Flags;
-  PCPFNEVENT_HANDLER Handler;
-} PCEVENT_ITEM, *PPCEVENT_ITEM;
+typedef IPortClsPnp *PPORTCLSPNP;
 
-typedef struct _PCEVENT_REQUEST {
-  PUNKNOWN MajorTarget;
-  PUNKNOWN MinorTarget;
-  ULONG Node;
-  const PCEVENT_ITEM* EventItem;
-  PKSEVENT_ENTRY EventEntry;
-  ULONG Verb;
-  PIRP Irp;
-} PCEVENT_REQUEST, *PPCEVENT_REQUEST;
+#ifndef DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT
+#define DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT() \
+    STDMETHOD_(void, PowerChangeState)(THIS_ _In_ POWER_STATE NewState) PURE; \
+    STDMETHOD_(NTSTATUS, QueryPowerChangeState)(THIS_ _In_ POWER_STATE NewStateQuery) PURE; \
+    STDMETHOD_(NTSTATUS, QueryDeviceCapabilities)(THIS_ _Inout_updates_bytes_(sizeof(DEVICE_CAPABILITIES)) PDEVICE_CAPABILITIES PowerDeviceCaps) PURE;
+#endif
 
-struct _PCMETHOD_REQUEST;
-
-typedef NTSTATUS
-(NTAPI *PCPFNMETHOD_HANDLER)(
-  IN struct _PCMETHOD_REQUEST* MethodRequest);
-
-typedef struct _PCMETHOD_ITEM {
-  const GUID* Set;
-  ULONG Id;
-  ULONG Flags;
-  PCPFNMETHOD_HANDLER Handler;
-} PCMETHOD_ITEM, *PPCMETHOD_ITEM;
-
-typedef struct _PCMETHOD_REQUEST {
-  PUNKNOWN MajorTarget;
-  PUNKNOWN MinorTarget;
-  ULONG Node;
-  const PCMETHOD_ITEM* MethodItem;
-  ULONG Verb;
-} PCMETHOD_REQUEST, *PPCMETHOD_REQUEST;
-
-/* ===============================================================
-    Structures (unsorted)
-*/
-
-typedef struct {
-  ULONG PropertyItemSize;
-  ULONG PropertyCount;
-  const PCPROPERTY_ITEM* Properties;
-  ULONG MethodItemSize;
-  ULONG MethodCount;
-  const PCMETHOD_ITEM* Methods;
-  ULONG EventItemSize;
-  ULONG EventCount;
-  const PCEVENT_ITEM* Events;
-  ULONG Reserved;
-} PCAUTOMATION_TABLE, *PPCAUTOMATION_TABLE;
-
-typedef struct {
-  ULONG FromNode;
-  ULONG FromNodePin;
-  ULONG ToNode;
-  ULONG ToNodePin;
-} PCCONNECTION_DESCRIPTOR, *PPCCONNECTION_DESCRIPTOR;
-
-typedef struct {
-  ULONG MaxGlobalInstanceCount;
-  ULONG MaxFilterInstanceCount;
-  ULONG MinFilterInstanceCount;
-  const PCAUTOMATION_TABLE* AutomationTable;
-  KSPIN_DESCRIPTOR KsPinDescriptor;
-} PCPIN_DESCRIPTOR, *PPCPIN_DESCRIPTOR;
-
-typedef struct {
-  ULONG Flags;
-  const PCAUTOMATION_TABLE* AutomationTable;
-  const GUID* Type;
-  const GUID* Name;
-} PCNODE_DESCRIPTOR, *PPCNODE_DESCRIPTOR;
-
-typedef struct {
-  ULONG Version;
-  const PCAUTOMATION_TABLE* AutomationTable;
-  ULONG PinSize;
-  ULONG PinCount;
-  const PCPIN_DESCRIPTOR* Pins;
-  ULONG NodeSize;
-  ULONG NodeCount;
-  const PCNODE_DESCRIPTOR* Nodes;
-  ULONG ConnectionCount;
-  const PCCONNECTION_DESCRIPTOR* Connections;
-  ULONG CategoryCount;
-  const GUID* Categories;
-} PCFILTER_DESCRIPTOR, *PPCFILTER_DESCRIPTOR;
-
-#define DEFINE_PCAUTOMATION_TABLE_PROP(AutomationTable,PropertyTable) \
-  const PCAUTOMATION_TABLE AutomationTable = {                        \
-    sizeof(PropertyTable[0]),                                         \
-    SIZEOF_ARRAY(PropertyTable),                                      \
-    (const PCPROPERTY_ITEM *) PropertyTable,                          \
-    0,0,NULL,                                                         \
-    0,0,NULL,                                                         \
-    0                                                                 \
-  }
-
-#define DEFINE_PCAUTOMATION_TABLE_PROP_EVENT(AutomationTable,PropertyTable,EventTable) \
-  const PCAUTOMATION_TABLE AutomationTable = {                                   \
-    sizeof(PropertyTable[0]),                                                    \
-    SIZEOF_ARRAY(PropertyTable),                                                 \
-    (const PCPROPERTY_ITEM *) PropertyTable,                                     \
-    0,0,NULL,                                                                    \
-    sizeof(EventTable[0]),                                                       \
-    SIZEOF_ARRAY(EventTable),                                                    \
-    (const PCEVENT_ITEM *) EventTable,                                           \
-    0                                                                            \
-  }
-
-#define DEFINE_PCAUTOMATION_TABLE_EVENT(AutomationTable,EventTable) \
-  const PCAUTOMATION_TABLE AutomationTable = {                      \
-    0,0,NULL,                                                       \
-    0,0,NULL,                                                       \
-    sizeof(EventTable[0]),                                          \
-    SIZEOF_ARRAY(EventTable),                                       \
-    (const PCEVENT_ITEM *) EventTable,                              \
-    0                                                               \
-  }
-
-/* ===============================================================
-    IResourceList Interface
-*/
+#ifndef DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT2
+#define DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT2() \
+    STDMETHOD_(void, PowerChangeState2)(THIS_ _In_ DEVICE_POWER_STATE NewDeviceState, _In_ SYSTEM_POWER_STATE NewSystemState) PURE;
+#endif
 
 #undef INTERFACE
 #define INTERFACE IResourceList
-
-DEFINE_GUID(IID_IResourceList, 0x22C6AC60L, 0x851B, 0x11D0, 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE);
-
-DECLARE_INTERFACE_(IResourceList, IUnknown) {
-  DEFINE_ABSTRACT_UNKNOWN()
-
-  STDMETHOD_(ULONG, NumberOfEntries)( THIS ) PURE;
-
-  STDMETHOD_(ULONG, NumberOfEntriesOfType)( THIS_
-    IN CM_RESOURCE_TYPE Type) PURE;
-
-  STDMETHOD_(PCM_PARTIAL_RESOURCE_DESCRIPTOR, FindTranslatedEntry)( THIS_
-    IN CM_RESOURCE_TYPE Type,
-    IN ULONG Index) PURE;
-
-  STDMETHOD_(PCM_PARTIAL_RESOURCE_DESCRIPTOR, FindUntranslatedEntry)( THIS_
-    IN CM_RESOURCE_TYPE Type,
-    IN ULONG Index) PURE;
-
-  STDMETHOD_(NTSTATUS, AddEntry)( THIS_
-    IN PCM_PARTIAL_RESOURCE_DESCRIPTOR Translated,
-    IN PCM_PARTIAL_RESOURCE_DESCRIPTOR Untranslated) PURE;
-
-  STDMETHOD_(NTSTATUS, AddEntryFromParent)( THIS_
-    IN IResourceList* Parent,
-    IN CM_RESOURCE_TYPE Type,
-    IN ULONG Index) PURE;
-
-  STDMETHOD_(PCM_RESOURCE_LIST, TranslatedList)( THIS ) PURE;
-  STDMETHOD_(PCM_RESOURCE_LIST, UntranslatedList)( THIS ) PURE;
+DECLARE_INTERFACE_(IResourceList, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(ULONG, NumberOfEntries)(THIS) PURE;
+    STDMETHOD_(ULONG, NumberOfEntriesOfType)(THIS_ _In_ CM_RESOURCE_TYPE Type) PURE;
+    STDMETHOD_(PCM_PARTIAL_RESOURCE_DESCRIPTOR, FindTranslatedEntry)(THIS_ _In_ CM_RESOURCE_TYPE Type, _In_ ULONG Index) PURE;
+    STDMETHOD_(PCM_PARTIAL_RESOURCE_DESCRIPTOR, FindUntranslatedEntry)(THIS_ _In_ CM_RESOURCE_TYPE Type, _In_ ULONG Index) PURE;
+    STDMETHOD_(NTSTATUS, AddEntry)(THIS_ _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Translated, _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Untranslated) PURE;
+    STDMETHOD_(NTSTATUS, AddEntryFromParent)(THIS_ _In_ struct IResourceList *Parent, _In_ CM_RESOURCE_TYPE Type, _In_ ULONG Index) PURE;
+    STDMETHOD_(PCM_RESOURCE_LIST, TranslatedList)(THIS) PURE;
+    STDMETHOD_(PCM_RESOURCE_LIST, UntranslatedList)(THIS) PURE;
 };
-
-#define IMP_IResourceList \
-    STDMETHODIMP_(ULONG) NumberOfEntries(void); \
-\
-    STDMETHODIMP_(ULONG) NumberOfEntriesOfType( \
-        IN  CM_RESOURCE_TYPE Type); \
-\
-    STDMETHODIMP_(PCM_PARTIAL_RESOURCE_DESCRIPTOR) FindTranslatedEntry( \
-        IN  CM_RESOURCE_TYPE Type, \
-        IN  ULONG Index); \
-\
-    STDMETHODIMP_(PCM_PARTIAL_RESOURCE_DESCRIPTOR) FindUntranslatedEntry( \
-        IN  CM_RESOURCE_TYPE Type, \
-        IN  ULONG Index); \
-\
-    STDMETHODIMP_(NTSTATUS) AddEntry( \
-        IN  PCM_PARTIAL_RESOURCE_DESCRIPTOR Translated, \
-        IN  PCM_PARTIAL_RESOURCE_DESCRIPTOR Untranslated); \
-\
-    STDMETHODIMP_(NTSTATUS) AddEntryFromParent( \
-        IN  IResourceList* Parent, \
-        IN  CM_RESOURCE_TYPE Type, \
-        IN  ULONG Index); \
-\
-    STDMETHODIMP_(PCM_RESOURCE_LIST) TranslatedList(void); \
-    STDMETHODIMP_(PCM_RESOURCE_LIST) UntranslatedList(void);
 
 typedef IResourceList *PRESOURCELIST;
 
-#define NumberOfPorts() \
-  NumberOfEntriesOfType(CmResourceTypePort)
-
-#define FindTranslatedPort(n) \
-  FindTranslatedEntry(CmResourceTypePort, (n))
-
-#define FindUntranslatedPort(n) \
-  FindUntranslatedEntry(CmResourceTypePort, (n))
-
-#define AddPortFromParent(p, n) \
-  AddEntryFromParent((p), CmResourceTypePort, (n))
-
-#define NumberOfInterrupts() \
-  NumberOfEntriesOfType(CmResourceTypeInterrupt)
-
-#define FindTranslatedInterrupt(n) \
-  FindTranslatedEntry(CmResourceTypeInterrupt, (n))
-
-#define FindUntranslatedInterrupt(n) \
-  FindUntranslatedEntry(CmResourceTypeInterrupt, (n))
-
-#define AddInterruptFromParent(p, n) \
-  AddEntryFromParent((p), CmResourceTypeInterrupt, (n))
-
-#define NumberOfMemories() \
-  NumberOfEntriesOfType(CmResourceTypeMemory)
-
-#define FindTranslatedMemory(n) \
-  FindTranslatedEntry(CmResourceTypeMemory, (n))
-
-#define FindUntranslatedMemory(n) \
-  FindUntranslatedEntry(CmResourceTypeMemory, (n))
-
-#define AddMemoryFromParent(p, n) \
-  AddEntryFromParent((p), CmResourceTypeMemory, (n))
-
-#define NumberOfDmas() \
-  NumberOfEntriesOfType(CmResourceTypeDma)
-
-#define FindTranslatedDma(n) \
-  FindTranslatedEntry(CmResourceTypeDma, (n))
-
-#define FindUntranslatedDma(n) \
-  FindUntranslatedEntry(CmResourceTypeDma, (n))
-
-#define AddDmaFromParent(p, n) \
-  AddEntryFromParent((p), CmResourceTypeInterrupt, (n))
-
-#define NumberOfDeviceSpecifics() \
-  NumberOfEntriesOfType(CmResourceTypeDeviceSpecific)
-
-#define FindTranslatedDeviceSpecific(n) \
-  FindTranslatedEntry(CmResourceTypeDeviceSpecific, (n))
-
-#define FindUntranslatedDeviceSpecific(n) \
-  FindUntranslatedEntry(CmResourceTypeDeviceSpecific, (n))
-
-#define AddDeviceSpecificFromParent(p, n) \
-  AddEntryFromParent((p), CmResourceTypeDeviceSpecific, (n))
-
-#define NumberOfBusNumbers() \
-  NumberOfEntriesOfType(CmResourceTypeBusNumber)
-
-#define FindTranslatedBusNumber(n) \
-  FindTranslatedEntry(CmResourceTypeBusNumber, (n))
-
-#define FindUntranslatedBusNumber(n) \
-  FindUntranslatedEntry(CmResourceTypeBusNumber, (n))
-
-#define AddBusNumberFromParent(p, n) \
-  AddEntryFromParent((p), CmResourceTypeBusNumber, (n))
-
-#define NumberOfDevicePrivates() \
-  NumberOfEntriesOfType(CmResourceTypeDevicePrivate)
-
-#define FindTranslatedDevicePrivate(n) \
-  FindTranslatedEntry(CmResourceTypeDevicePrivate, (n))
-
-#define FindUntranslatedDevicePrivate(n) \
-  FindUntranslatedEntry(CmResourceTypeDevicePrivate, (n))
-
-#define AddDevicePrivateFromParent(p, n) \
-  AddEntryFromParent((p), CmResourceTypeDevicePrivate, (n))
-
-#define NumberOfAssignedResources() \
-  NumberOfEntriesOfType(CmResourceTypeAssignedResource)
-
-#define FindTranslatedAssignedResource(n) \
-  FindTranslatedEntry(CmResourceTypeAssignedResource, (n))
-
-#define FindUntranslatedAssignedResource(n) \
-  FindUntranslatedEntry(CmResourceTypeAssignedResource, (n))
-
-#define AddAssignedResourceFromParent(p, n) \
-  AddEntryFromParent((p), CmResourceTypeAssignedResource, (n))
-
-#define NumberOfSubAllocateFroms() \
-  NumberOfEntriesOfType(CmResourceTypeSubAllocateFrom)
-
-#define FindTranslatedSubAllocateFrom(n) \
-  FindTranslatedEntry(CmResourceTypeSubAllocateFrom, (n))
-
-#define FindUntranslatedSubAllocateFrom(n) \
-  FindUntranslatedEntry(CmResourceTypeSubAllocateFrom, (n))
-
-#define AddSubAllocateFromFromParent(p, n) \
-  AddEntryFromParent((p), CmResourceTypeSubAllocateFrom, (n))
-
-#undef INTERFACE
-
-/* ===============================================================
-    IServiceSink Interface
-*/
-#define INTERFACE IServiceSink
-
-DEFINE_GUID(IID_IServiceSink, 0x22C6AC64L, 0x851B, 0x11D0, 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE);
-
-DECLARE_INTERFACE_(IServiceSink, IUnknown) {
-  DEFINE_ABSTRACT_UNKNOWN()
-  STDMETHOD_(void, RequestService)( THIS ) PURE;
-};
-
-#define IMP_IServiceSink \
-  STDMETHODIMP_(void) RequestService(void);
-
-typedef IServiceSink *PSERVICESINK;
-
-/* ===============================================================
-    IServiceGroup Interface
-*/
-#undef INTERFACE
-#define INTERFACE IServiceGroup
-
-DEFINE_GUID(IID_IServiceGroup, 0x22C6AC65L, 0x851B, 0x11D0, 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE);
-
-DECLARE_INTERFACE_(IServiceGroup, IServiceSink) {
-  DEFINE_ABSTRACT_UNKNOWN()
-
-  STDMETHOD_(void, RequestService)( THIS ) PURE;  /* IServiceSink */
-
-  STDMETHOD_(NTSTATUS, AddMember)( THIS_
-    IN PSERVICESINK pServiceSink) PURE;
-
-  STDMETHOD_(void, RemoveMember)( THIS_
-    IN PSERVICESINK pServiceSink) PURE;
-
-  STDMETHOD_(void, SupportDelayedService)( THIS ) PURE;
-
-  STDMETHOD_(void, RequestDelayedService)( THIS_
-    IN ULONGLONG ullDelay) PURE;
-
-  STDMETHOD_(void, CancelDelayedService)( THIS ) PURE;
-};
-
-#define IMP_IServiceGroup \
-    IMP_IServiceSink; \
-\
-    STDMETHODIMP_(NTSTATUS) AddMember( \
-        IN  PSERVICESINK pServiceSink); \
-\
-    STDMETHODIMP_(void) RemoveMember( \
-        IN  PSERVICESINK pServiceSink); \
-\
-    STDMETHODIMP_(void) SupportDelayedService(void); \
-\
-    STDMETHODIMP_(void) RequestDelayedService( \
-        IN  ULONGLONG ullDelay); \
-\
-    STDMETHODIMP_(void) CancelDelayedService(void);
-
-typedef IServiceGroup *PSERVICEGROUP;
-
-
-#if (NTDDI_VERSION >= NTDDI_WS03)
-/* ===============================================================
-    IUnregisterSubdevice Interface
-*/
-
-DEFINE_GUID(IID_IUnregisterSubdevice, 0x16738177L, 0xe199, 0x41f9, 0x9a, 0x87, 0xab, 0xb2, 0xa5, 0x43, 0x2f, 0x21);
-
-#undef INTERFACE
-#define INTERFACE IUnregisterSubdevice
-
-DECLARE_INTERFACE_(IUnregisterSubdevice,IUnknown) {
-  DEFINE_ABSTRACT_UNKNOWN()
-
-  STDMETHOD_(NTSTATUS,UnregisterSubdevice)(THIS_
-    IN PDEVICE_OBJECT DeviceObject,
-    IN PUNKNOWN Unknown) PURE;
-};
-
-typedef IUnregisterSubdevice *PUNREGISTERSUBDEVICE;
-
-#define IMP_IUnregisterSubdevice                      \
-  STDMETHODIMP_(NTSTATUS) UnregisterSubdevice(THIS_   \
-    IN PDEVICE_OBJECT DeviceObject,                   \
-    IN PUNKNOWN Unknown)
-
-/* ===============================================================
-    IUnregisterPhysicalConnection Interface
-*/
-
-#undef INTERFACE
-#define INTERFACE IUnregisterPhysicalConnection
-
-DEFINE_GUID(IID_IUnregisterPhysicalConnection, 0x6c38e231L, 0x2a0d, 0x428d, 0x81, 0xf8, 0x07, 0xcc, 0x42, 0x8b, 0xb9, 0xa4);
-
-DECLARE_INTERFACE_(IUnregisterPhysicalConnection,IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS,UnregisterPhysicalConnection)(THIS_
-        IN  PDEVICE_OBJECT  DeviceObject,
-        IN  PUNKNOWN        FromUnknown,
-        IN  ULONG           FromPin,
-        IN  PUNKNOWN        ToUnknown,
-        IN  ULONG           ToPin)PURE;
-
-    STDMETHOD_(NTSTATUS,UnregisterPhysicalConnectionToExternal)(THIS_
-        IN  PDEVICE_OBJECT  DeviceObject,
-        IN  PUNKNOWN        FromUnknown,
-        IN  ULONG           FromPin,
-        IN  PUNICODE_STRING ToString,
-        IN  ULONG           ToPin)PURE;
-
-    STDMETHOD_(NTSTATUS,UnregisterPhysicalConnectionFromExternal)(THIS_
-        IN  PDEVICE_OBJECT  DeviceObject,
-        IN  PUNICODE_STRING FromString,
-        IN  ULONG           FromPin,
-        IN  PUNKNOWN        ToUnknown,
-        IN  ULONG           ToPin)PURE;
-};
-
-typedef IUnregisterPhysicalConnection *PUNREGISTERPHYSICALCONNECTION;
+#ifdef PC_IMPLEMENTATION
+#define IMP_IResourceList \
+    STDMETHODIMP_(ULONG) NumberOfEntries(VOID); \
+    STDMETHODIMP_(ULONG) NumberOfEntriesOfType(_In_ CM_RESOURCE_TYPE Type); \
+    STDMETHODIMP_(PCM_PARTIAL_RESOURCE_DESCRIPTOR) FindTranslatedEntry(_In_ CM_RESOURCE_TYPE Type, _In_ ULONG Index); \
+    STDMETHODIMP_(PCM_PARTIAL_RESOURCE_DESCRIPTOR) FindUntranslatedEntry(_In_ CM_RESOURCE_TYPE Type, _In_ ULONG Index); \
+    STDMETHODIMP_(NTSTATUS) AddEntry(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Translated, _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Untranslated); \
+    STDMETHODIMP_(NTSTATUS) AddEntryFromParent(_In_ struct IResourceList *Parent, _In_ CM_RESOURCE_TYPE Type, _In_ ULONG Index); \
+    STDMETHODIMP_(PCM_RESOURCE_LIST) TranslatedList(VOID); \
+    STDMETHODIMP_(PCM_RESOURCE_LIST) UntranslatedList(VOID)
 #endif
-
-#define IMP_IUnregisterPhysicalConnection                                    \
-    STDMETHODIMP_(NTSTATUS) UnregisterPhysicalConnection(                    \
-        IN  PDEVICE_OBJECT  DeviceObject,                                    \
-        IN  PUNKNOWN        FromUnknown,                                     \
-        IN  ULONG           FromPin,                                         \
-        IN  PUNKNOWN        ToUnknown,                                       \
-        IN  ULONG           ToPin);                                          \
-                                                                             \
-    STDMETHODIMP_(NTSTATUS) UnregisterPhysicalConnectionToExternal(          \
-        IN  PDEVICE_OBJECT  DeviceObject,                                    \
-        IN  PUNKNOWN        FromUnknown,                                     \
-        IN  ULONG           FromPin,                                         \
-        IN  PUNICODE_STRING ToString,                                        \
-        IN  ULONG           ToPin);                                          \
-                                                                             \
-    STDMETHODIMP_(NTSTATUS) UnregisterPhysicalConnectionFromExternal(        \
-        IN  PDEVICE_OBJECT  DeviceObject,                                    \
-        IN  PUNICODE_STRING FromString,                                      \
-        IN  ULONG           FromPin,                                         \
-        IN  PUNKNOWN        ToUnknown,                                       \
-        IN  ULONG           ToPin)
-
-
-/* ===============================================================
-    IDmaChannel Interface
-*/
-
-/* C++ ABI HACK: IDmaChannel::PhysicalAddress */
-#if defined(__cplusplus) && !defined(_MSC_VER)
-#define DEFINE_ABSTRACT_DMACHANNEL_PhysicalAddress \
-    STDMETHOD_(PHYSICAL_ADDRESS*, PhysicalAddress)( THIS_ PHYSICAL_ADDRESS* pRet ) PURE; \
-    PHYSICAL_ADDRESS PhysicalAddress() { PHYSICAL_ADDRESS tmp; PhysicalAddress(&tmp); return tmp; }
-#else
-#define DEFINE_ABSTRACT_DMACHANNEL_PhysicalAddress \
-    STDMETHOD_(PHYSICAL_ADDRESS, PhysicalAddress)( THIS ) PURE
-#endif
-
-#define DEFINE_ABSTRACT_DMACHANNEL() \
-    STDMETHOD_(NTSTATUS, AllocateBuffer)( THIS_ \
-        IN  ULONG BufferSize, \
-        IN  PPHYSICAL_ADDRESS PhysicalAddressConstraint OPTIONAL) PURE; \
-\
-    STDMETHOD_(void, FreeBuffer)( THIS ) PURE; \
-    STDMETHOD_(ULONG, TransferCount)( THIS ) PURE; \
-    STDMETHOD_(ULONG, MaximumBufferSize)( THIS ) PURE; \
-    STDMETHOD_(ULONG, AllocatedBufferSize)( THIS ) PURE; \
-    STDMETHOD_(ULONG, BufferSize)( THIS ) PURE; \
-\
-    STDMETHOD_(void, SetBufferSize)( THIS_ \
-        IN  ULONG BufferSize) PURE; \
-\
-    STDMETHOD_(PVOID, SystemAddress)( THIS ) PURE; \
-    DEFINE_ABSTRACT_DMACHANNEL_PhysicalAddress; \
-    STDMETHOD_(PADAPTER_OBJECT, GetAdapterObject)( THIS ) PURE; \
-\
-    STDMETHOD_(void, CopyTo)( THIS_ \
-        IN  PVOID Destination, \
-        IN  PVOID Source, \
-        IN  ULONG ByteCount) PURE; \
-\
-    STDMETHOD_(void, CopyFrom)( THIS_ \
-        IN  PVOID Destination, \
-        IN  PVOID Source, \
-        IN  ULONG ByteCount) PURE;
-
-#define IMP_IDmaChannel                                                   \
-    STDMETHODIMP_(NTSTATUS) AllocateBuffer(                               \
-        IN  ULONG BufferSize,                                             \
-        IN  PPHYSICAL_ADDRESS PhysicalAddressConstraint OPTIONAL);        \
-                                                                          \
-    STDMETHODIMP_(void) FreeBuffer(void);                                 \
-    STDMETHODIMP_(ULONG) TransferCount(void);                             \
-    STDMETHODIMP_(ULONG) MaximumBufferSize(void);                         \
-    STDMETHODIMP_(ULONG) AllocatedBufferSize(void);                       \
-    STDMETHODIMP_(ULONG) BufferSize(void);                                \
-                                                                          \
-    STDMETHODIMP_(void) SetBufferSize(                                    \
-        IN  ULONG BufferSize);                                            \
-                                                                          \
-    STDMETHODIMP_(PVOID) SystemAddress(void);                             \
-    STDMETHODIMP_(PHYSICAL_ADDRESS) PhysicalAddress(void);                \
-    STDMETHODIMP_(PADAPTER_OBJECT) GetAdapterObject(void);                \
-                                                                          \
-    STDMETHODIMP_(void) CopyTo(                                           \
-        IN  PVOID Destination,                                            \
-        IN  PVOID Source,                                                 \
-        IN  ULONG ByteCount);                                             \
-                                                                          \
-    STDMETHODIMP_(void) CopyFrom(                                         \
-        IN  PVOID Destination,                                            \
-        IN  PVOID Source,                                                 \
-        IN  ULONG ByteCount)
 
 #undef INTERFACE
 #define INTERFACE IDmaChannel
-
-DEFINE_GUID(IID_IDmaChannel, 0x22C6AC61L, 0x851B, 0x11D0, 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE);
-
 DECLARE_INTERFACE_(IDmaChannel, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
@@ -806,57 +557,23 @@ DECLARE_INTERFACE_(IDmaChannel, IUnknown)
 
 typedef IDmaChannel *PDMACHANNEL;
 
-
-/* ===============================================================
-    IDmaChannelSlave Interface
-*/
-
-#define DEFINE_ABSTRACT_DMACHANNELSLAVE() \
-    STDMETHOD_(NTSTATUS, Start)( THIS_ \
-        IN  ULONG MapSize, \
-        IN  BOOLEAN WriteToDevice) PURE; \
-\
-    STDMETHOD_(NTSTATUS, Stop)( THIS ) PURE; \
-    STDMETHOD_(ULONG, ReadCounter)( THIS ) PURE; \
-\
-    STDMETHOD_(NTSTATUS, WaitForTC)( THIS_ \
-        ULONG Timeout) PURE;
-
-#define IMP_IDmaChannelSlave                   \
-    IMP_IDmaChannel;                           \
-    STDMETHODIMP_(NTSTATUS) Start(             \
-        IN  ULONG MapSize,                     \
-        IN  BOOLEAN WriteToDevice);            \
-                                               \
-    STDMETHODIMP_(NTSTATUS) Stop(void);        \
-    STDMETHODIMP_(ULONG) ReadCounter(void);    \
-                                               \
-    STDMETHODIMP_(NTSTATUS) WaitForTC(         \
-        ULONG Timeout)
-
-#undef INTERFACE
-#define INTERFACE IDmaChannelSlave
-
-#if (NTDDI_VERSION < NTDDI_LONGHORN)
-DEFINE_GUID(IID_IDmaChannelSlave, 0x22C6AC62L, 0x851B, 0x11D0, 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE);
+#ifdef PC_IMPLEMENTATION
+#define IMP_IDmaChannel \
+    STDMETHODIMP_(NTSTATUS) AllocateBuffer(_In_ ULONG BufferSize, _In_opt_ PPHYSICAL_ADDRESS PhysicalAddressConstraint); \
+    STDMETHODIMP_(void) FreeBuffer(VOID); \
+    STDMETHODIMP_(ULONG) TransferCount(VOID); \
+    STDMETHODIMP_(ULONG) MaximumBufferSize(VOID); \
+    STDMETHODIMP_(ULONG) AllocatedBufferSize(VOID); \
+    STDMETHODIMP_(ULONG) BufferSize(VOID); \
+    STDMETHODIMP_(void) SetBufferSize(_In_ ULONG BufferSize); \
+    STDMETHODIMP_(PVOID) SystemAddress(VOID); \
+    IMP_PHYSICAL_ADDRESS(IDmaChannel, PhysicalAddress, ()); \
+    STDMETHODIMP_(PADAPTER_OBJECT) GetAdapterObject(VOID); \
+    STDMETHODIMP_(void) CopyTo(_Inout_updates_bytes_(ByteCount) PVOID Destination, _In_reads_bytes_(ByteCount) PVOID Source, _In_ ULONG ByteCount); \
+    STDMETHODIMP_(void) CopyFrom(_Inout_updates_bytes_(ByteCount) PVOID Destination, _In_reads_bytes_(ByteCount) PVOID Source, _In_ ULONG ByteCount)
 #endif
 
-#undef INTERFACE
-#define INTERFACE IDmaChannelSlave
-
-DECLARE_INTERFACE_(IDmaChannelSlave, IDmaChannel)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-    DEFINE_ABSTRACT_DMACHANNEL()
-    DEFINE_ABSTRACT_DMACHANNELSLAVE()
-};
-
-typedef IDmaChannelSlave *PDMACHANNELSLAVE;
-
-
-/* ===============================================================
-    IInterruptSync Interface
-*/
+typedef PVOID PDMACHANNELSLAVE;
 
 typedef enum
 {
@@ -865,464 +582,287 @@ typedef enum
     InterruptSyncModeRepeat
 } INTERRUPTSYNCMODE;
 
-struct IInterruptSync;
-
-typedef NTSTATUS (NTAPI *PINTERRUPTSYNCROUTINE)(
-    IN  struct IInterruptSync* InterruptSync,
-    IN  PVOID DynamicContext);
+typedef NTSTATUS
+(NTAPI *PINTERRUPTSYNCROUTINE)(
+    _In_ struct IInterruptSync *InterruptSync,
+    _In_ PVOID DynamicContext);
 
 #undef INTERFACE
 #define INTERFACE IInterruptSync
-
 DECLARE_INTERFACE_(IInterruptSync, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS, CallSynchronizedRoutine)( THIS_
-        IN  PINTERRUPTSYNCROUTINE Routine,
-        IN  PVOID DynamicContext) PURE;
-
-    STDMETHOD_(PKINTERRUPT, GetKInterrupt)( THIS ) PURE;
-    STDMETHOD_(NTSTATUS, Connect)( THIS ) PURE;
-    STDMETHOD_(void, Disconnect)( THIS ) PURE;
-
-    STDMETHOD_(NTSTATUS, RegisterServiceRoutine)( THIS_
-        IN  PINTERRUPTSYNCROUTINE Routine,
-        IN  PVOID DynamicContext,
-        IN  BOOLEAN First) PURE;
+    STDMETHOD_(NTSTATUS, CallSynchronizedRoutine)(THIS_ _In_ PINTERRUPTSYNCROUTINE Routine, _In_ PVOID DynamicContext) PURE;
+    STDMETHOD_(PKINTERRUPT, GetKInterrupt)(THIS) PURE;
+    STDMETHOD_(NTSTATUS, Connect)(THIS) PURE;
+    STDMETHOD_(void, Disconnect)(THIS) PURE;
+    STDMETHOD_(NTSTATUS, RegisterServiceRoutine)(THIS_ _In_ PINTERRUPTSYNCROUTINE Routine, _In_ PVOID DynamicContext, _In_ BOOLEAN First) PURE;
 };
-
-DEFINE_GUID(IID_IInterruptSync, 0x22C6AC63L, 0x851B, 0x11D0, 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE);
-
-#define IMP_IInterruptSync                           \
-    STDMETHODIMP_(NTSTATUS) CallSynchronizedRoutine( \
-        IN  PINTERRUPTSYNCROUTINE Routine,           \
-        IN  PVOID DynamicContext);                   \
-                                                     \
-    STDMETHODIMP_(PKINTERRUPT) GetKInterrupt(void);  \
-    STDMETHODIMP_(NTSTATUS) Connect(void);           \
-    STDMETHODIMP_(void) Disconnect(void);            \
-                                                     \
-    STDMETHODIMP_(NTSTATUS) RegisterServiceRoutine(  \
-        IN  PINTERRUPTSYNCROUTINE Routine,           \
-        IN  PVOID DynamicContext,                    \
-        IN  BOOLEAN First)
 
 typedef IInterruptSync *PINTERRUPTSYNC;
 
+#ifdef PC_IMPLEMENTATION
+#define IMP_IInterruptSync \
+    STDMETHODIMP_(NTSTATUS) CallSynchronizedRoutine(_In_ PINTERRUPTSYNCROUTINE Routine, _In_ PVOID DynamicContext); \
+    STDMETHODIMP_(PKINTERRUPT) GetKInterrupt(VOID); \
+    STDMETHODIMP_(NTSTATUS) Connect(VOID); \
+    STDMETHODIMP_(void) Disconnect(VOID); \
+    STDMETHODIMP_(NTSTATUS) RegisterServiceRoutine(_In_ PINTERRUPTSYNCROUTINE Routine, _In_ PVOID DynamicContext, _In_ BOOLEAN First)
+#endif
 
-/* ===============================================================
-    IRegistryKey Interface
-*/
+#undef INTERFACE
+#define INTERFACE IServiceSink
+DECLARE_INTERFACE_(IServiceSink, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(void, RequestService)(THIS) PURE;
+};
+
+typedef IServiceSink *PSERVICESINK;
+
+#ifdef PC_IMPLEMENTATION
+#define IMP_IServiceSink \
+    STDMETHODIMP_(void) RequestService(VOID)
+#endif
+
+#undef INTERFACE
+#define INTERFACE IServiceGroup
+DECLARE_INTERFACE_(IServiceGroup, IServiceSink)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(void, RequestService)(THIS) PURE;
+    STDMETHOD_(NTSTATUS, AddMember)(THIS_ _In_ PSERVICESINK pServiceSink) PURE;
+    STDMETHOD_(void, RemoveMember)(THIS_ _In_ PSERVICESINK pServiceSink) PURE;
+    STDMETHOD_(void, SupportDelayedService)(THIS) PURE;
+    STDMETHOD_(void, RequestDelayedService)(THIS_ _In_ ULONGLONG ullDelay) PURE;
+    STDMETHOD_(void, CancelDelayedService)(THIS) PURE;
+};
+
+typedef IServiceGroup *PSERVICEGROUP;
+
+#ifdef PC_IMPLEMENTATION
+#define IMP_IServiceGroup \
+    IMP_IServiceSink; \
+    STDMETHODIMP_(NTSTATUS) AddMember(_In_ PSERVICESINK pServiceSink); \
+    STDMETHODIMP_(void) RemoveMember(_In_ PSERVICESINK pServiceSink); \
+    STDMETHODIMP_(void) SupportDelayedService(VOID); \
+    STDMETHODIMP_(void) RequestDelayedService(_In_ ULONGLONG ullDelay); \
+    STDMETHODIMP_(void) CancelDelayedService(VOID)
+#endif
 
 #undef INTERFACE
 #define INTERFACE IRegistryKey
-
-enum
-{
-    GeneralRegistryKey,
-    DeviceRegistryKey,
-    DriverRegistryKey,
-    HwProfileRegistryKey,
-    DeviceInterfaceRegistryKey
-};
-
-DEFINE_GUID(IID_IRegistryKey, 0xE8DA4302l, 0xF304, 0x11D0, 0x95, 0x8B, 0x00, 0xC0, 0x4F, 0xB9, 0x25, 0xD3);
-
 DECLARE_INTERFACE_(IRegistryKey, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS, QueryKey)( THIS_
-        IN  KEY_INFORMATION_CLASS KeyInformationClass,
-        OUT PVOID KeyInformation,
-        IN  ULONG Length,
-        OUT PULONG ResultLength) PURE;
-
-    STDMETHOD_(NTSTATUS, EnumerateKey)( THIS_
-        IN  ULONG Index,
-        IN  KEY_INFORMATION_CLASS KeyInformationClass,
-        OUT PVOID KeyInformation,
-        IN  ULONG Length,
-        OUT PULONG ResultLength) PURE;
-
-    STDMETHOD_(NTSTATUS, QueryValueKey)( THIS_
-        IN  PUNICODE_STRING ValueName,
-        IN  KEY_VALUE_INFORMATION_CLASS KeyValueInformationClass,
-        OUT PVOID KeyValueInformation,
-        IN  ULONG Length,
-        OUT PULONG ResultLength) PURE;
-
-    STDMETHOD_(NTSTATUS, EnumerateValueKey)( THIS_
-        IN  ULONG Index,
-        IN  KEY_VALUE_INFORMATION_CLASS KeyValueInformationClass,
-        OUT PVOID KeyValueInformation,
-        IN  ULONG Length,
-        OUT PULONG ResultLength) PURE;
-
-    STDMETHOD_(NTSTATUS, SetValueKey)( THIS_
-        IN  PUNICODE_STRING ValueName OPTIONAL,
-        IN  ULONG Type,
-        IN  PVOID Data,
-        IN  ULONG DataSize) PURE;
-
-    STDMETHOD_(NTSTATUS, QueryRegistryValues)( THIS_
-        IN  PRTL_QUERY_REGISTRY_TABLE QueryTable,
-        IN  PVOID Context OPTIONAL) PURE;
-
-    STDMETHOD_(NTSTATUS, NewSubKey)( THIS_
-        OUT IRegistryKey** RegistrySubKey,
-        IN  PUNKNOWN OuterUnknown,
-        IN  ACCESS_MASK DesiredAccess,
-        IN  PUNICODE_STRING SubKeyName,
-        IN  ULONG CreateOptions,
-        OUT PULONG Disposition OPTIONAL) PURE;
-
-    STDMETHOD_(NTSTATUS, DeleteKey)( THIS ) PURE;
+    STDMETHOD_(NTSTATUS, QueryKey)(THIS_
+        _In_ KEY_INFORMATION_CLASS KeyInformationClass,
+        _Out_ PVOID KeyInformation,
+        _In_ ULONG Length,
+        _Out_ PULONG ResultLength) PURE;
+    STDMETHOD_(NTSTATUS, EnumerateKey)(THIS_
+        _In_ ULONG Index,
+        _In_ KEY_INFORMATION_CLASS KeyInformationClass,
+        _Out_ PVOID KeyInformation,
+        _In_ ULONG Length,
+        _Out_ PULONG ResultLength) PURE;
+    STDMETHOD_(NTSTATUS, QueryValueKey)(THIS_
+        _In_ PUNICODE_STRING ValueName,
+        _In_ KEY_VALUE_INFORMATION_CLASS KeyValueInformationClass,
+        _Out_ PVOID KeyValueInformation,
+        _In_ ULONG Length,
+        _Out_ PULONG ResultLength) PURE;
+    STDMETHOD_(NTSTATUS, EnumerateValueKey)(THIS_
+        _In_ ULONG Index,
+        _In_ KEY_VALUE_INFORMATION_CLASS KeyValueInformationClass,
+        _Out_ PVOID KeyValueInformation,
+        _In_ ULONG Length,
+        _Out_ PULONG ResultLength) PURE;
+    STDMETHOD_(NTSTATUS, SetValueKey)(THIS_ _In_opt_ PUNICODE_STRING ValueName, _In_ ULONG Type, _In_ PVOID Data, _In_ ULONG DataSize) PURE;
+    STDMETHOD_(NTSTATUS, QueryRegistryValues)(THIS_ _In_ PRTL_QUERY_REGISTRY_TABLE QueryTable, _In_opt_ PVOID Context) PURE;
+    STDMETHOD_(NTSTATUS, NewSubKey)(THIS_
+        _Out_ IRegistryKey **RegistrySubKey,
+        _In_opt_ PUNKNOWN OuterUnknown,
+        _In_ ACCESS_MASK DesiredAccess,
+        _In_ PUNICODE_STRING SubKeyName,
+        _In_ ULONG CreateOptions,
+        _Out_opt_ PULONG Disposition) PURE;
+    STDMETHOD_(NTSTATUS, DeleteKey)(THIS) PURE;
 };
-
-#define IMP_IRegistryKey \
-    STDMETHODIMP_(NTSTATUS) QueryKey( \
-        IN  KEY_INFORMATION_CLASS KeyInformationClass, \
-        OUT PVOID KeyInformation, \
-        IN  ULONG Length, \
-        OUT PULONG ResultLength); \
-\
-    STDMETHODIMP_(NTSTATUS) EnumerateKey( \
-        IN  ULONG Index, \
-        IN  KEY_INFORMATION_CLASS KeyInformationClass, \
-        OUT PVOID KeyInformation, \
-        IN  ULONG Length, \
-        OUT PULONG ResultLength); \
-\
-    STDMETHODIMP_(NTSTATUS) QueryValueKey( \
-        IN  PUNICODE_STRING ValueName, \
-        IN  KEY_VALUE_INFORMATION_CLASS KeyValueInformationClass, \
-        OUT PVOID KeyValueInformation, \
-        IN  ULONG Length, \
-        OUT PULONG ResultLength); \
-\
-    STDMETHODIMP_(NTSTATUS) EnumerateValueKey( \
-        IN  ULONG Index, \
-        IN  KEY_VALUE_INFORMATION_CLASS KeyValueInformationClass, \
-        OUT PVOID KeyValueInformation, \
-        IN  ULONG Length, \
-        OUT PULONG ResultLength); \
-\
-    STDMETHODIMP_(NTSTATUS) SetValueKey( \
-        IN  PUNICODE_STRING ValueName OPTIONAL, \
-        IN  ULONG Type, \
-        IN  PVOID Data, \
-        IN  ULONG DataSize); \
-\
-    STDMETHODIMP_(NTSTATUS) QueryRegistryValues( \
-        IN  PRTL_QUERY_REGISTRY_TABLE QueryTable, \
-        IN  PVOID Context OPTIONAL); \
-\
-    STDMETHODIMP_(NTSTATUS) NewSubKey( \
-        OUT IRegistryKey** RegistrySubKey, \
-        IN  PUNKNOWN OuterUnknown, \
-        IN  ACCESS_MASK DesiredAccess, \
-        IN  PUNICODE_STRING SubKeyName, \
-        IN  ULONG CreateOptions, \
-        OUT PULONG Disposition OPTIONAL); \
-\
-    STDMETHODIMP_(NTSTATUS) DeleteKey(void);
 
 typedef IRegistryKey *PREGISTRYKEY;
 
+#ifdef PC_IMPLEMENTATION
+#define IMP_IRegistryKey \
+    STDMETHODIMP_(NTSTATUS) QueryKey( \
+        _In_ KEY_INFORMATION_CLASS KeyInformationClass, \
+        _Out_ PVOID KeyInformation, \
+        _In_ ULONG Length, \
+        _Out_ PULONG ResultLength); \
+    STDMETHODIMP_(NTSTATUS) EnumerateKey( \
+        _In_ ULONG Index, \
+        _In_ KEY_INFORMATION_CLASS KeyInformationClass, \
+        _Out_ PVOID KeyInformation, \
+        _In_ ULONG Length, \
+        _Out_ PULONG ResultLength); \
+    STDMETHODIMP_(NTSTATUS) QueryValueKey( \
+        _In_ PUNICODE_STRING ValueName, \
+        _In_ KEY_VALUE_INFORMATION_CLASS KeyValueInformationClass, \
+        _Out_ PVOID KeyValueInformation, \
+        _In_ ULONG Length, \
+        _Out_ PULONG ResultLength); \
+    STDMETHODIMP_(NTSTATUS) EnumerateValueKey( \
+        _In_ ULONG Index, \
+        _In_ KEY_VALUE_INFORMATION_CLASS KeyValueInformationClass, \
+        _Out_ PVOID KeyValueInformation, \
+        _In_ ULONG Length, \
+        _Out_ PULONG ResultLength); \
+    STDMETHODIMP_(NTSTATUS) SetValueKey(_In_opt_ PUNICODE_STRING ValueName, _In_ ULONG Type, _In_ PVOID Data, _In_ ULONG DataSize); \
+    STDMETHODIMP_(NTSTATUS) QueryRegistryValues(_In_ PRTL_QUERY_REGISTRY_TABLE QueryTable, _In_opt_ PVOID Context); \
+    STDMETHODIMP_(NTSTATUS) NewSubKey( \
+        _Out_ IRegistryKey **RegistrySubKey, \
+        _In_opt_ PUNKNOWN OuterUnknown, \
+        _In_ ACCESS_MASK DesiredAccess, \
+        _In_ PUNICODE_STRING SubKeyName, \
+        _In_ ULONG CreateOptions, \
+        _Out_opt_ PULONG Disposition); \
+    STDMETHODIMP_(NTSTATUS) DeleteKey(VOID)
+#endif
 
-/* ===============================================================
-    IMusicTechnology Interface
-*/
-
+#undef INTERFACE
+#define INTERFACE IMusicTechnology
 DECLARE_INTERFACE_(IMusicTechnology, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS, SetTechnology)( THIS_
-        IN  const GUID* Technology) PURE;
+    STDMETHOD_(NTSTATUS, SetTechnology)(THIS_ _In_ const GUID *Technology) PURE;
 };
-
-#define IMP_IMusicTechnology \
-    STDMETHODIMP_(NTSTATUS) SetTechnology( \
-        IN  const GUID* Technology);
 
 typedef IMusicTechnology *PMUSICTECHNOLOGY;
+typedef struct _PCPROPERTY_REQUEST PCPROPERTY_REQUEST, *PPCPROPERTY_REQUEST;
+typedef struct _PCMETHOD_REQUEST PCMETHOD_REQUEST, *PPCMETHOD_REQUEST;
+typedef struct _PCEVENT_REQUEST PCEVENT_REQUEST, *PPCEVENT_REQUEST;
 
+typedef NTSTATUS
+(NTAPI *PCPFNPROPERTY_HANDLER)(
+    _In_ PPCPROPERTY_REQUEST PropertyRequest);
 
-/* ===============================================================
-    IPort Interface
-*/
+typedef NTSTATUS
+(NTAPI *PCPFNMETHOD_HANDLER)(
+    _In_ PPCMETHOD_REQUEST MethodRequest);
 
-#if 0
-#define STATIC_IPort 0xb4c90a25L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44
-DEFINE_GUIDSTRUCT("0xB4C90A25-5791-11d0-86f9-00a0c911b544", IID_IPort);
-#define IID_IPort DEFINE_GUIDNAMED(IID_IPort)
-#endif
+typedef NTSTATUS
+(NTAPI *PCPFNEVENT_HANDLER)(
+    _In_ PPCEVENT_REQUEST EventRequest);
 
-DEFINE_GUID(IID_IMiniport,
-    0xb4c90a24L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-DEFINE_GUID(IID_IPort,
-    0xb4c90a25L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-#define DEFINE_ABSTRACT_PORT() \
-    STDMETHOD_(NTSTATUS, Init)( THIS_ \
-        IN  PDEVICE_OBJECT DeviceObject, \
-        IN  PIRP Irp, \
-        IN  PUNKNOWN UnknownMiniport, \
-        IN  PUNKNOWN UnknownAdapter OPTIONAL, \
-        IN  PRESOURCELIST ResourceList) PURE; \
-\
-    STDMETHOD_(NTSTATUS, GetDeviceProperty)( THIS_ \
-        IN  DEVICE_REGISTRY_PROPERTY DeviceProperty, \
-        IN  ULONG BufferLength, \
-        OUT PVOID PropertyBuffer, \
-        OUT PULONG ResultLength) PURE; \
-\
-    STDMETHOD_(NTSTATUS, NewRegistryKey)( THIS_ \
-        OUT PREGISTRYKEY* OutRegistryKey, \
-        IN  PUNKNOWN OuterUnknown OPTIONAL, \
-        IN  ULONG RegistryKeyType, \
-        IN  ACCESS_MASK DesiredAccess, \
-        IN  POBJECT_ATTRIBUTES ObjectAttributes OPTIONAL, \
-        IN  ULONG CreateOptiona OPTIONAL, \
-        OUT PULONG Disposition OPTIONAL) PURE;
-
-#ifdef PC_IMPLEMENTATION
-#define IMP_IPort\
-    STDMETHODIMP_(NTSTATUS) Init\
-    (   IN      PDEVICE_OBJECT  DeviceObject,\
-        IN      PIRP            Irp,\
-        IN      PUNKNOWN        UnknownMiniport,\
-        IN      PUNKNOWN        UnknownAdapter      OPTIONAL,\
-        IN      PRESOURCELIST   ResourceList\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetDeviceProperty\
-    (   IN      DEVICE_REGISTRY_PROPERTY    DeviceProperty,\
-        IN      ULONG                       BufferLength,\
-        OUT     PVOID                       PropertyBuffer,\
-        OUT     PULONG                      ResultLength\
-    );\
-    STDMETHODIMP_(NTSTATUS) NewRegistryKey\
-    (   OUT     PREGISTRYKEY *      OutRegistryKey,\
-        IN      PUNKNOWN            OuterUnknown        OPTIONAL,\
-        IN      ULONG               RegistryKeyType,\
-        IN      ACCESS_MASK         DesiredAccess,\
-        IN      POBJECT_ATTRIBUTES  ObjectAttributes    OPTIONAL,\
-        IN      ULONG               CreateOptions       OPTIONAL,\
-        OUT     PULONG              Disposition         OPTIONAL\
-    )
-#endif
-
-#undef INTERFACE
-#define INTERFACE IPort
-
-DECLARE_INTERFACE_(IPort, IUnknown)
+typedef struct
 {
-    DEFINE_ABSTRACT_UNKNOWN()
-    DEFINE_ABSTRACT_PORT()
-};
+    const GUID *Set;
+    ULONG Id;
+    ULONG Flags;
+    PCPFNPROPERTY_HANDLER Handler;
+} PCPROPERTY_ITEM, *PPCPROPERTY_ITEM;
 
-typedef IPort *PPORT;
-
-
-/* ===============================================================
-    IPortMidi Interface
-*/
-
-DEFINE_GUID(IID_IPortMidi,
-    0xb4c90a40L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-DEFINE_GUID(CLSID_PortMidi,
-    0xb4c90a43L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-#undef INTERFACE
-#define INTERFACE IPortMidi
-
-DECLARE_INTERFACE_(IPortMidi, IPort)
+typedef struct
 {
-    DEFINE_ABSTRACT_UNKNOWN()
-    DEFINE_ABSTRACT_PORT()
+    const GUID *Set;
+    ULONG Id;
+    ULONG Flags;
+    PCPFNMETHOD_HANDLER Handler;
+} PCMETHOD_ITEM, *PPCMETHOD_ITEM;
 
-    STDMETHOD_(VOID, Notify)(THIS_
-        IN  PSERVICEGROUP ServiceGroup OPTIONAL) PURE;
-
-    STDMETHOD_(NTSTATUS, RegisterServiceGroup)(THIS_
-        IN  PSERVICEGROUP ServiceGroup) PURE;
-};
-
-typedef IPortMidi *PPORTMIDI;
-
-#define IMP_IPortMidi() \
-    STDMETHODIMP_(VOID) Notify( \
-        IN  PSERVICEGROUP ServiceGroup OPTIONAL); \
-\
-    STDMETHODIMP_(NTSTATUS) RegisterServiceGroup( \
-        IN  PSERVICEGROUP ServiceGroup);
-
-#undef INTERFACE
-
-/* ===============================================================
-    IPortWaveCyclic Interface
-*/
-
-DEFINE_GUID(IID_IPortWaveCyclic,
-    0xb4c90a26L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-DEFINE_GUID(CLSID_PortWaveCyclic,
-    0xb4c90a2aL, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-#define INTERFACE IPortWaveCyclic
-
-DECLARE_INTERFACE_(IPortWaveCyclic, IPort)
+typedef struct
 {
-    DEFINE_ABSTRACT_UNKNOWN()
+    const GUID *Set;
+    ULONG Id;
+    ULONG Flags;
+    PCPFNEVENT_HANDLER Handler;
+} PCEVENT_ITEM, *PPCEVENT_ITEM;
 
-    DEFINE_ABSTRACT_PORT()
-
-    STDMETHOD_(VOID, Notify)(THIS_
-        IN  PSERVICEGROUP ServiceGroup) PURE;
-
-    STDMETHOD_(NTSTATUS, NewSlaveDmaChannel)(THIS_
-        OUT PDMACHANNELSLAVE* DmaChannel,
-        IN  PUNKNOWN OuterUnknown,
-        IN  PRESOURCELIST ResourceList OPTIONAL,
-        IN  ULONG DmaIndex,
-        IN  ULONG MaximumLength,
-        IN  BOOLEAN DemandMode,
-        IN  DMA_SPEED DmaSpeed) PURE;
-
-    STDMETHOD_(NTSTATUS, NewMasterDmaChannel)(THIS_
-        OUT PDMACHANNEL* DmaChannel,
-        IN  PUNKNOWN OuterUnknown,
-        IN  PRESOURCELIST ResourceList OPTIONAL,
-        IN  ULONG MaximumLength,
-        IN  BOOLEAN Dma32BitAddresses,
-        IN  BOOLEAN Dma64BitAddresses,
-        IN  DMA_WIDTH DmaWidth,
-        IN  DMA_SPEED DmaSpeed) PURE;
-
-};
-
-typedef IPortWaveCyclic *PPORTWAVECYCLIC;
-
-#ifdef PC_IMPLEMENTATION
-#define IMP_IPortWaveCyclic                           \
-    IMP_IPort;                                        \
-    STDMETHODIMP_(VOID) Notify(                       \
-        IN  PSERVICEGROUP ServiceGroup);              \
-                                                      \
-    STDMETHODIMP_(NTSTATUS) NewSlaveDmaChannel(       \
-        OUT PDMACHANNELSLAVE* DmaChannel,             \
-        IN  PUNKNOWN OuterUnknown,                    \
-        IN  PRESOURCELIST ResourceList OPTIONAL,      \
-        IN  ULONG DmaIndex,                           \
-        IN  ULONG MaximumLength,                      \
-        IN  BOOLEAN DemandMode,                       \
-        IN  DMA_SPEED DmaSpeed);                      \
-                                                      \
-    STDMETHODIMP_(NTSTATUS) NewMasterDmaChannel(      \
-        OUT PDMACHANNEL* DmaChannel,                  \
-        IN  PUNKNOWN OuterUnknown,                    \
-        IN  PRESOURCELIST ResourceList OPTIONAL,      \
-        IN  ULONG MaximumLength,                      \
-        IN  BOOLEAN Dma32BitAddresses,                \
-        IN  BOOLEAN Dma64BitAddresses,                \
-        IN  DMA_WIDTH DmaWidth,                       \
-        IN  DMA_SPEED DmaSpeed)
-#endif
-
-
-#undef INTERFACE
-/* ===============================================================
-    IPortWavePci Interface
-*/
-#undef INTERFACE
-#define INTERFACE IPortWavePci
-
-DEFINE_GUID(IID_IPortWavePci,
-    0xb4c90a50L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-DEFINE_GUID(CLSID_PortWavePci,
-    0xb4c90a54L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-DECLARE_INTERFACE_(IPortWavePci, IPort)
+typedef struct _PCPROPERTY_REQUEST
 {
-    DEFINE_ABSTRACT_UNKNOWN()
-    DEFINE_ABSTRACT_PORT()
+    PUNKNOWN MajorTarget;
+    PUNKNOWN MinorTarget;
+    ULONG Node;
+    const PCPROPERTY_ITEM *PropertyItem;
+    ULONG Verb;
+    ULONG InstanceSize;
+    PVOID Instance;
+    ULONG ValueSize;
+    PVOID Value;
+    PIRP Irp;
+} PCPROPERTY_REQUEST, *PPCPROPERTY_REQUEST;
 
-    STDMETHOD_(VOID, Notify)(THIS_
-        IN  PSERVICEGROUP ServiceGroup) PURE;
+typedef struct _PCMETHOD_REQUEST
+{
+    PUNKNOWN MajorTarget;
+    PUNKNOWN MinorTarget;
+    ULONG Node;
+    const PCMETHOD_ITEM *MethodItem;
+    ULONG Verb;
+} PCMETHOD_REQUEST, *PPCMETHOD_REQUEST;
 
-    STDMETHOD_(NTSTATUS, NewMasterDmaChannel)(THIS_
-        OUT PDMACHANNEL* DmaChannel,
-        IN  PUNKNOWN OuterUnknown,
-        IN  POOL_TYPE PoolType,
-        IN  PRESOURCELIST ResourceList OPTIONAL,
-        IN  BOOLEAN ScatterGather,
-        IN  BOOLEAN Dma32BitAddresses,
-        IN  BOOLEAN Dma64BitAddresses,
-        IN  BOOLEAN IgnoreCount,
-        IN  DMA_WIDTH DmaWidth,
-        IN  DMA_SPEED DmaSpeed,
-        IN  ULONG MaximumLength,
-        IN  ULONG DmaPort) PURE;
-};
+typedef struct _PCEVENT_REQUEST
+{
+    PUNKNOWN MajorTarget;
+    PUNKNOWN MinorTarget;
+    ULONG Node;
+    const PCEVENT_ITEM *EventItem;
+    PKSEVENT_ENTRY EventEntry;
+    ULONG Verb;
+    PIRP Irp;
+} PCEVENT_REQUEST, *PPCEVENT_REQUEST;
 
-typedef IPortWavePci *PPORTWAVEPCI;
+typedef struct
+{
+    ULONG PropertyItemSize;
+    ULONG PropertyCount;
+    const PCPROPERTY_ITEM *Properties;
+    ULONG MethodItemSize;
+    ULONG MethodCount;
+    const PCMETHOD_ITEM *Methods;
+    ULONG EventItemSize;
+    ULONG EventCount;
+    const PCEVENT_ITEM *Events;
+    ULONG Reserved;
+} PCAUTOMATION_TABLE, *PPCAUTOMATION_TABLE;
+
+typedef struct
+{
+    ULONG MaxGlobalInstanceCount;
+    ULONG MaxFilterInstanceCount;
+    ULONG MinFilterInstanceCount;
+    const PCAUTOMATION_TABLE *AutomationTable;
+    KSPIN_DESCRIPTOR KsPinDescriptor;
+} PCPIN_DESCRIPTOR, *PPCPIN_DESCRIPTOR;
+
+typedef struct
+{
+    ULONG Flags;
+    const PCAUTOMATION_TABLE *AutomationTable;
+    const GUID *Type;
+    const GUID *Name;
+} PCNODE_DESCRIPTOR, *PPCNODE_DESCRIPTOR;
+
+typedef KSTOPOLOGY_CONNECTION PCCONNECTION_DESCRIPTOR, *PPCCONNECTION_DESCRIPTOR;
+
+typedef struct
+{
+    ULONG Version;
+    const PCAUTOMATION_TABLE *AutomationTable;
+    ULONG PinSize;
+    ULONG PinCount;
+    const PCPIN_DESCRIPTOR *Pins;
+    ULONG NodeSize;
+    ULONG NodeCount;
+    const PCNODE_DESCRIPTOR *Nodes;
+    ULONG ConnectionCount;
+    const PCCONNECTION_DESCRIPTOR *Connections;
+    ULONG CategoryCount;
+    const GUID *Categories;
+} PCFILTER_DESCRIPTOR, *PPCFILTER_DESCRIPTOR;
+
 #undef INTERFACE
-
-#ifdef PC_IMPLEMENTATION
-#define IMP_IPortWavePci                                     \
-    IMP_IPort;                                               \
-    STDMETHODIMP_(VOID) Notify(                              \
-        IN  PSERVICEGROUP ServiceGroup);                     \
-                                                             \
-    STDMETHODIMP_(NTSTATUS) NewMasterDmaChannel(             \
-        OUT PDMACHANNEL* DmaChannel,                         \
-        IN  PUNKNOWN OuterUnknown,                           \
-        IN  POOL_TYPE PoolType,                              \
-        IN  PRESOURCELIST ResourceList OPTIONAL,             \
-        IN  BOOLEAN ScatterGather,                           \
-        IN  BOOLEAN Dma32BitAddresses,                       \
-        IN  BOOLEAN Dma64BitAddresses,                       \
-        IN  BOOLEAN IgnoreCount,                             \
-        IN  DMA_WIDTH DmaWidth,                              \
-        IN  DMA_SPEED DmaSpeed,                              \
-        IN  ULONG MaximumLength,                             \
-        IN  ULONG DmaPort);
-#endif
-
-/* ===============================================================
-    IMiniPort Interface
-*/
-
-DEFINE_GUID(IID_IMiniPort,
-    0xb4c90a24L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-#define DEFINE_ABSTRACT_MINIPORT() \
-    STDMETHOD_(NTSTATUS, GetDescription)( THIS_ \
-        OUT  PPCFILTER_DESCRIPTOR* Description) PURE; \
-\
-    STDMETHOD_(NTSTATUS, DataRangeIntersection)( THIS_ \
-        IN  ULONG PinId, \
-        IN  PKSDATARANGE DataRange, \
-        IN  PKSDATARANGE MatchingDataRange, \
-        IN  ULONG OutputBufferLength, \
-        OUT PVOID ResultantFormat OPTIONAL, \
-        OUT PULONG ResultantFormatLength) PURE;
-
-#define IMP_IMiniport                                        \
-    STDMETHODIMP_(NTSTATUS) GetDescription(                  \
-        OUT  PPCFILTER_DESCRIPTOR* Description);             \
-                                                             \
-    STDMETHODIMP_(NTSTATUS) DataRangeIntersection(           \
-        IN  ULONG PinId,                                     \
-        IN  PKSDATARANGE DataRange,                          \
-        IN  PKSDATARANGE MatchingDataRange,                  \
-        IN  ULONG OutputBufferLength,                        \
-        OUT PVOID ResultantFormat OPTIONAL,                  \
-        OUT PULONG ResultantFormatLength)
-
+#define INTERFACE IMiniport
 DECLARE_INTERFACE_(IMiniport, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
@@ -1331,104 +871,97 @@ DECLARE_INTERFACE_(IMiniport, IUnknown)
 
 typedef IMiniport *PMINIPORT;
 
+#undef INTERFACE
+#define INTERFACE IPort
+DECLARE_INTERFACE_(IPort, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_PORT()
+};
 
-/* ===============================================================
-    IMiniportMidiStream Interface
-*/
+typedef IPort *PPORT;
+
+#ifdef PC_IMPLEMENTATION
+#define IMP_IPort \
+    STDMETHODIMP_(NTSTATUS) Init( \
+        _In_ PDEVICE_OBJECT DeviceObject, \
+        _In_opt_ PIRP Irp, \
+        _In_ PUNKNOWN UnknownMiniport, \
+        _In_opt_ PUNKNOWN UnknownAdapter, \
+        _In_ PRESOURCELIST ResourceList); \
+    STDMETHODIMP_(NTSTATUS) GetDeviceProperty( \
+        _In_ DEVICE_REGISTRY_PROPERTY DeviceProperty, \
+        _In_ ULONG BufferLength, \
+        _Out_ PVOID PropertyBuffer, \
+        _Out_ PULONG ResultLength); \
+    STDMETHODIMP_(NTSTATUS) NewRegistryKey( \
+        _Out_ PREGISTRYKEY *OutRegistryKey, \
+        _In_opt_ PUNKNOWN OuterUnknown, \
+        _In_ ULONG RegistryKeyType, \
+        _In_ ACCESS_MASK DesiredAccess, \
+        _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes, \
+        _In_opt_ ULONG CreateOptions, \
+        _Out_opt_ PULONG Disposition)
+#endif
+
+#undef INTERFACE
+#define INTERFACE IPortMidi
+DECLARE_INTERFACE_(IPortMidi, IPort)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_PORT()
+    STDMETHOD_(void, Notify)(THIS_ _In_opt_ PSERVICEGROUP ServiceGroup) PURE;
+    STDMETHOD_(void, RegisterServiceGroup)(THIS_ _In_ PSERVICEGROUP ServiceGroup) PURE;
+};
+
+typedef IPortMidi *PPORTMIDI;
+
+#ifdef PC_IMPLEMENTATION
+#define IMP_IPortMidi \
+    IMP_IPort; \
+    STDMETHODIMP_(void) Notify(_In_opt_ PSERVICEGROUP ServiceGroup); \
+    STDMETHODIMP_(void) RegisterServiceGroup(_In_ PSERVICEGROUP ServiceGroup)
+#endif
+
 #undef INTERFACE
 #define INTERFACE IMiniportMidiStream
-
-DEFINE_GUID(IID_IMiniportMidiStream,
-    0xb4c90a42L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
 DECLARE_INTERFACE_(IMiniportMidiStream, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS,SetFormat)(THIS_
-        IN PKSDATAFORMAT DataFormat)PURE;
-
-    STDMETHOD_(NTSTATUS,SetState)(THIS_
-        IN KSSTATE State)PURE;
-
-    STDMETHOD_(NTSTATUS,Read)(THIS_
-        IN PVOID BufferAddress,
-        IN ULONG BufferLength,
-        OUT PULONG BytesRead)PURE;
-
-    STDMETHOD_(NTSTATUS,Write)(THIS_
-        IN PVOID BufferAddress,
-        IN ULONG BytesToWrite,
-        OUT PULONG BytesWritten)PURE;
+    STDMETHOD_(NTSTATUS, SetFormat)(THIS_ _In_ PKSDATAFORMAT DataFormat) PURE;
+    STDMETHOD_(NTSTATUS, SetState)(THIS_ _In_ KSSTATE State) PURE;
+    STDMETHOD_(NTSTATUS, Read)(THIS_ _In_ PVOID BufferAddress, _In_ ULONG BufferLength, _Out_ PULONG BytesRead) PURE;
+    STDMETHOD_(NTSTATUS, Write)(THIS_ _In_ PVOID BufferAddress, _In_ ULONG BytesToWrite, _Out_ PULONG BytesWritten) PURE;
 };
 
-typedef IMiniportMidiStream* PMINIPORTMIDISTREAM;
-#undef INTERFACE
+typedef IMiniportMidiStream *PMINIPORTMIDISTREAM;
 
-/* ===============================================================
-    IMiniportMidi Interface
-*/
 #undef INTERFACE
 #define INTERFACE IMiniportMidi
-
-DEFINE_GUID(IID_IMiniportMidi,
-    0xb4c90a41L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
 DECLARE_INTERFACE_(IMiniportMidi, IMiniport)
 {
     DEFINE_ABSTRACT_UNKNOWN()
     DEFINE_ABSTRACT_MINIPORT()
-
     STDMETHOD_(NTSTATUS, Init)(THIS_
-    IN  PUNKNOWN UnknownAdapter,
-    IN  PRESOURCELIST ResourceList,
-    IN  PPORTMIDI Port,
-    OUT PSERVICEGROUP* ServiceGroup) PURE;
-
+        _In_ PUNKNOWN UnknownAdapter,
+        _In_ PRESOURCELIST ResourceList,
+        _In_ PPORTMIDI Port,
+        _Out_ PSERVICEGROUP *ServiceGroup) PURE;
     STDMETHOD_(void, Service)(THIS) PURE;
-
     STDMETHOD_(NTSTATUS, NewStream)(THIS_
-        OUT PMINIPORTMIDISTREAM *Stream,
-        IN  PUNKNOWN OuterUnknown OPTIONAL,
-        IN  POOL_TYPE PoolType,
-        IN  ULONG Pin,
-        IN  BOOLEAN Capture,
-        IN  PKSDATAFORMAT DataFormat,
-        OUT PSERVICEGROUP* ServiceGroup) PURE;
-
+        _Out_ PMINIPORTMIDISTREAM *Stream,
+        _In_opt_ PUNKNOWN OuterUnknown,
+        _In_ POOL_TYPE PoolType,
+        _In_ ULONG Pin,
+        _In_ BOOLEAN Capture,
+        _In_ PKSDATAFORMAT DataFormat,
+        _Out_ PSERVICEGROUP *ServiceGroup) PURE;
 };
 
 typedef IMiniportMidi *PMINIPORTMIDI;
-#undef INTERFACE
-
-/* ===============================================================
-    IMiniportDriverUart Interface
-*/
-
-DEFINE_GUID(IID_MiniportDriverUart,
-    0xb4c90ae1L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-DEFINE_GUID(CLSID_MiniportDriverUart,
-    0xb4c90ae1L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-/* ===============================================================
-    IPortTopology Interface
-*/
-#if 0
-#define STATIC_IPortTopology \
-    0xb4c90a30L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44
-DEFINE_GUIDSTRUCT("0xB4C90A30-5791-11d0-86f9-00a0c911b544", IID_IPortTopology);
-#define IID_IPortTopology DEFINE_GUIDNAMED(IID_IPortTopology)
-#endif
 
 #undef INTERFACE
 #define INTERFACE IPortTopology
-
-DEFINE_GUID(IID_IPortTopology, 0xb4c90a30L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-DEFINE_GUID(CLSID_PortTopology, 0xb4c90a32L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-#undef INTERFACE
-#define INTERFACE IPortTopology
-
 DECLARE_INTERFACE_(IPortTopology, IPort)
 {
     DEFINE_ABSTRACT_UNKNOWN()
@@ -1437,448 +970,283 @@ DECLARE_INTERFACE_(IPortTopology, IPort)
 
 typedef IPortTopology *PPORTTOPOLOGY;
 
-#define IMP_IPortTopology IMP_IPort
-
-
-/* ===============================================================
-    IMiniportTopology Interface
-*/
+#ifdef PC_IMPLEMENTATION
+#define IMP_IPortTopology \
+    IMP_IPort
+#endif
 
 #undef INTERFACE
 #define INTERFACE IMiniportTopology
-
-DEFINE_GUID(IID_IMiniportTopology, 0xb4c90a31L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-#undef INTERFACE
-#define INTERFACE IMiniportTopology
-
-DECLARE_INTERFACE_(IMiniportTopology,IMiniport)
+DECLARE_INTERFACE_(IMiniportTopology, IMiniport)
 {
     DEFINE_ABSTRACT_UNKNOWN()
     DEFINE_ABSTRACT_MINIPORT()
-
-    STDMETHOD_(NTSTATUS,Init)(THIS_
-        IN PUNKNOWN UnknownAdapter,
-        IN PRESOURCELIST ResourceList,
-        IN PPORTTOPOLOGY Port)PURE;
+    STDMETHOD_(NTSTATUS, Init)(THIS_ _In_ PUNKNOWN UnknownAdapter, _In_ PRESOURCELIST ResourceList, _In_ PPORTTOPOLOGY Port) PURE;
 };
 
 typedef IMiniportTopology *PMINIPORTTOPOLOGY;
 
-#define IMP_IMiniportTopology\
-    IMP_IMiniport;\
-    STDMETHODIMP_(NTSTATUS) Init(\
-        IN PUNKNOWN UnknownAdapter,\
-        IN PRESOURCELIST ResourceList,\
-        IN PPORTTOPOLOGY Port);
+#undef INTERFACE
+#define INTERFACE IPortWaveCyclic
+DECLARE_INTERFACE_(IPortWaveCyclic, IPort)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_PORT()
+    STDMETHOD_(void, Notify)(THIS_ _In_ PSERVICEGROUP ServiceGroup) PURE;
+    STDMETHOD_(NTSTATUS, NewSlaveDmaChannel)(THIS_
+        _Out_ PDMACHANNELSLAVE *DmaChannel,
+        _In_ PUNKNOWN OuterUnknown,
+        _In_ PRESOURCELIST ResourceList,
+        _In_ ULONG DmaIndex,
+        _In_ ULONG MaximumLength,
+        _In_ BOOLEAN DemandMode,
+        _In_ DMA_SPEED DmaSpeed) PURE;
+    STDMETHOD_(NTSTATUS, NewMasterDmaChannel)(THIS_
+        _Out_ PDMACHANNEL *DmaChannel,
+        _In_ PUNKNOWN OuterUnknown,
+        _In_opt_ PRESOURCELIST ResourceList,
+        _In_ ULONG MaximumLength,
+        _In_ BOOLEAN Dma32BitAddresses,
+        _In_ BOOLEAN Dma64BitAddresses,
+        _In_ DMA_WIDTH DmaWidth,
+        _In_ DMA_SPEED DmaSpeed) PURE;
+};
 
-/* ===============================================================
-    IMiniportWaveCyclicStream Interface
-*/
+typedef IPortWaveCyclic *PPORTWAVECYCLIC;
+
+#ifdef PC_IMPLEMENTATION
+#define IMP_IPortWaveCyclic \
+    IMP_IPort; \
+    STDMETHODIMP_(void) Notify(_In_ PSERVICEGROUP ServiceGroup); \
+    STDMETHODIMP_(NTSTATUS) NewSlaveDmaChannel( \
+        _Out_ PDMACHANNELSLAVE *DmaChannel, \
+        _In_ PUNKNOWN OuterUnknown, \
+        _In_ PRESOURCELIST ResourceList, \
+        _In_ ULONG DmaIndex, \
+        _In_ ULONG MaximumLength, \
+        _In_ BOOLEAN DemandMode, \
+        _In_ DMA_SPEED DmaSpeed); \
+    STDMETHODIMP_(NTSTATUS) NewMasterDmaChannel( \
+        _Out_ PDMACHANNEL *DmaChannel, \
+        _In_ PUNKNOWN OuterUnknown, \
+        _In_opt_ PRESOURCELIST ResourceList, \
+        _In_ ULONG MaximumLength, \
+        _In_ BOOLEAN Dma32BitAddresses, \
+        _In_ BOOLEAN Dma64BitAddresses, \
+        _In_ DMA_WIDTH DmaWidth, \
+        _In_ DMA_SPEED DmaSpeed)
+#endif
 
 #undef INTERFACE
 #define INTERFACE IMiniportWaveCyclicStream
-
-DEFINE_GUID(IID_IMiniportWaveCyclicStream,
-0xb4c90a28L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-DECLARE_INTERFACE_(IMiniportWaveCyclicStream,IUnknown)
+DECLARE_INTERFACE_(IMiniportWaveCyclicStream, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS,SetFormat)(THIS_
-        IN PKSDATAFORMAT DataFormat)PURE;
-
-    STDMETHOD_(ULONG,SetNotificationFreq)(THIS_
-        IN ULONG Interval,
-        OUT PULONG FrameSize) PURE;
-
-    STDMETHOD_(NTSTATUS,SetState)(THIS_
-        IN KSSTATE State) PURE;
-
-    STDMETHOD_(NTSTATUS,GetPosition)( THIS_
-        OUT PULONG Position) PURE;
-
-    STDMETHOD_(NTSTATUS,NormalizePhysicalPosition)(THIS_
-        IN OUT PLONGLONG PhysicalPosition) PURE;
-
-    STDMETHOD_(void, Silence)( THIS_
-        IN PVOID Buffer,
-        IN ULONG ByteCount) PURE;
+    STDMETHOD_(NTSTATUS, SetFormat)(THIS_ _In_ PKSDATAFORMAT DataFormat) PURE;
+    STDMETHOD_(ULONG, SetNotificationFreq)(THIS_ _In_ ULONG Interval, _Out_ PULONG FrameSize) PURE;
+    STDMETHOD_(NTSTATUS, SetState)(THIS_ _In_ KSSTATE State) PURE;
+    STDMETHOD_(NTSTATUS, GetPosition)(THIS_ _Out_ PULONG Position) PURE;
+    STDMETHOD_(NTSTATUS, NormalizePhysicalPosition)(THIS_ _Inout_ PLONGLONG PhysicalPosition) PURE;
+    STDMETHOD_(void, Silence)(THIS_ _Inout_updates_bytes_(ByteCount) PVOID Buffer, _In_ ULONG ByteCount) PURE;
 };
 
 typedef IMiniportWaveCyclicStream *PMINIPORTWAVECYCLICSTREAM;
 
-#define IMP_IMiniportWaveCyclicStream\
-    STDMETHODIMP_(NTSTATUS) SetFormat\
-    (   IN      PKSDATAFORMAT   DataFormat\
-    );\
-    STDMETHODIMP_(ULONG) SetNotificationFreq\
-    (   IN      ULONG           Interval,\
-        OUT     PULONG          FrameSize\
-    );\
-    STDMETHODIMP_(NTSTATUS) SetState\
-    (   IN      KSSTATE         State\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetPosition\
-    (   OUT     PULONG          Position\
-    );\
-    STDMETHODIMP_(NTSTATUS) NormalizePhysicalPosition\
-    (   IN OUT PLONGLONG        PhysicalPosition\
-    );\
-    STDMETHODIMP_(void) Silence\
-    (   IN      PVOID           Buffer,\
-        IN      ULONG           ByteCount\
-    )
-
-
-/* ===============================================================
-    IMiniportWaveCyclic Interface
-*/
 #undef INTERFACE
-
-DEFINE_GUID(IID_IMiniportWaveCyclic,
-    0xb4c90a27L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
 #define INTERFACE IMiniportWaveCyclic
-
 DECLARE_INTERFACE_(IMiniportWaveCyclic, IMiniport)
 {
     DEFINE_ABSTRACT_UNKNOWN()
     DEFINE_ABSTRACT_MINIPORT()
-
-    STDMETHOD_(NTSTATUS, Init)(THIS_
-        IN PUNKNOWN  UnknownAdapter,
-        IN PRESOURCELIST  ResourceList,
-        IN PPORTWAVECYCLIC  Port) PURE;
-
+    STDMETHOD_(NTSTATUS, Init)(THIS_ _In_ PUNKNOWN UnknownAdapter, _In_ PRESOURCELIST ResourceList, _In_ PPORTWAVECYCLIC Port) PURE;
     STDMETHOD_(NTSTATUS, NewStream)(THIS_
-        OUT PMINIPORTWAVECYCLICSTREAM  *Stream,
-        IN PUNKNOWN  OuterUnknown  OPTIONAL,
-        IN POOL_TYPE  PoolType,
-        IN ULONG  Pin,
-        IN BOOLEAN  Capture,
-        IN PKSDATAFORMAT  DataFormat,
-        OUT PDMACHANNEL  *DmaChannel,
-        OUT PSERVICEGROUP  *ServiceGroup) PURE;
+        _Out_ PMINIPORTWAVECYCLICSTREAM *Stream,
+        _In_opt_ PUNKNOWN OuterUnknown,
+        _In_ POOL_TYPE PoolType,
+        _In_ ULONG Pin,
+        _In_ BOOLEAN Capture,
+        _In_ PKSDATAFORMAT DataFormat,
+        _Out_ PDMACHANNEL *DmaChannel,
+        _Out_ PSERVICEGROUP *ServiceGroup) PURE;
 };
 
 typedef IMiniportWaveCyclic *PMINIPORTWAVECYCLIC;
+
 #undef INTERFACE
+#define INTERFACE IPortWavePci
+DECLARE_INTERFACE_(IPortWavePci, IPort)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_PORT()
+    STDMETHOD_(void, Notify)(THIS_ _In_ PSERVICEGROUP ServiceGroup) PURE;
+    STDMETHOD_(NTSTATUS, NewMasterDmaChannel)(THIS_
+        _Out_ PDMACHANNEL *OutDmaChannel,
+        _In_opt_ PUNKNOWN OuterUnknown,
+        _In_ POOL_TYPE PoolType,
+        _In_opt_ PRESOURCELIST ResourceList,
+        _In_ BOOLEAN ScatterGather,
+        _In_ BOOLEAN Dma32BitAddresses,
+        _In_ BOOLEAN Dma64BitAddresses,
+        _In_ BOOLEAN IgnoreCount,
+        _In_ DMA_WIDTH DmaWidth,
+        _In_ DMA_SPEED DmaSpeed,
+        _In_ ULONG MaximumLength,
+        _In_ ULONG DmaPort) PURE;
+};
 
-#define IMP_IMiniportWaveCyclic\
-    IMP_IMiniport;\
-    STDMETHODIMP_(NTSTATUS) Init\
-    (   IN      PUNKNOWN        UnknownAdapter,\
-        IN      PRESOURCELIST   ResourceList,\
-        IN      PPORTWAVECYCLIC Port\
-    );\
-    STDMETHODIMP_(NTSTATUS) NewStream\
-    (   OUT     PMINIPORTWAVECYCLICSTREAM * Stream,\
-        IN      PUNKNOWN                    OuterUnknown    OPTIONAL,\
-        IN      POOL_TYPE                   PoolType,\
-        IN      ULONG                       Pin,\
-        IN      BOOLEAN                     Capture,\
-        IN      PKSDATAFORMAT               DataFormat,\
-        OUT     PDMACHANNEL *               DmaChannel,\
-        OUT     PSERVICEGROUP *             ServiceGroup\
-    )
+typedef IPortWavePci *PPORTWAVEPCI;
 
+#ifdef PC_IMPLEMENTATION
+#define IMP_IPortWavePci \
+    IMP_IPort; \
+    STDMETHODIMP_(void) Notify(_In_ PSERVICEGROUP ServiceGroup); \
+    STDMETHODIMP_(NTSTATUS) NewMasterDmaChannel( \
+        _Out_ PDMACHANNEL *OutDmaChannel, \
+        _In_opt_ PUNKNOWN OuterUnknown, \
+        _In_ POOL_TYPE PoolType, \
+        _In_opt_ PRESOURCELIST ResourceList, \
+        _In_ BOOLEAN ScatterGather, \
+        _In_ BOOLEAN Dma32BitAddresses, \
+        _In_ BOOLEAN Dma64BitAddresses, \
+        _In_ BOOLEAN IgnoreCount, \
+        _In_ DMA_WIDTH DmaWidth, \
+        _In_ DMA_SPEED DmaSpeed, \
+        _In_ ULONG MaximumLength, \
+        _In_ ULONG DmaPort)
+#endif
 
-/* ===============================================================
-    IPortWavePciStream Interface
-*/
 #undef INTERFACE
 #define INTERFACE IPortWavePciStream
-
-DEFINE_GUID(IID_IPortWavePciStream, 0xb4c90a51L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-DECLARE_INTERFACE_(IPortWavePciStream,IUnknown)
+DECLARE_INTERFACE_(IPortWavePciStream, IUnknown)
 {
-    DEFINE_ABSTRACT_UNKNOWN()   //  For IUnknown
-
-    STDMETHOD_(NTSTATUS,GetMapping)(THIS_
-        IN PVOID Tag,
-        OUT PPHYSICAL_ADDRESS PhysicalAddress,
-        OUT PVOID * VirtualAddress,
-        OUT PULONG ByteCount,
-        OUT PULONG Flags)PURE;
-
-    STDMETHOD_(NTSTATUS,ReleaseMapping)(THIS_
-        IN PVOID Tag)PURE;
-
-    STDMETHOD_(NTSTATUS,TerminatePacket)(THIS)PURE;
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(NTSTATUS, GetMapping)(THIS_
+        _In_ PVOID Tag,
+        _Out_ PPHYSICAL_ADDRESS PhysicalAddress,
+        _Out_ PVOID *VirtualAddress,
+        _Out_ PULONG ByteCount,
+        _Out_ PULONG Flags) PURE;
+    STDMETHOD_(NTSTATUS, ReleaseMapping)(THIS_ _In_ PVOID Tag) PURE;
+    STDMETHOD_(NTSTATUS, TerminatePacket)(THIS) PURE;
 };
 
 typedef IPortWavePciStream *PPORTWAVEPCISTREAM;
 
-#define IMP_IPortWavePciStream                             \
-    STDMETHODIMP_(NTSTATUS) GetMapping(                    \
-        IN PVOID Tag,                                      \
-        OUT PPHYSICAL_ADDRESS PhysicalAddress,             \
-        OUT PVOID * VirtualAddress,                        \
-        OUT PULONG ByteCount,                              \
-        OUT PULONG Flags);                                 \
-                                                           \
-    STDMETHODIMP_(NTSTATUS) ReleaseMapping(                \
-        IN PVOID Tag);                                     \
-                                                           \
-    STDMETHODIMP_(NTSTATUS) TerminatePacket(THIS)
+#ifdef PC_IMPLEMENTATION
+#define IMP_IPortWavePciStream \
+    STDMETHODIMP_(NTSTATUS) GetMapping( \
+        _In_ PVOID Tag, \
+        _Out_ PPHYSICAL_ADDRESS PhysicalAddress, \
+        _Out_ PVOID *VirtualAddress, \
+        _Out_ PULONG ByteCount, \
+        _Out_ PULONG Flags); \
+    STDMETHODIMP_(NTSTATUS) ReleaseMapping(_In_ PVOID Tag); \
+    STDMETHODIMP_(NTSTATUS) TerminatePacket(VOID)
+#endif
 
-
-/* ===============================================================
-    IMiniportWavePciStream Interface
-*/
 #undef INTERFACE
 #define INTERFACE IMiniportWavePciStream
-
-DEFINE_GUID(IID_IMiniportWavePciStream, 0xb4c90a53L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-DECLARE_INTERFACE_(IMiniportWavePciStream,IUnknown)
+DECLARE_INTERFACE_(IMiniportWavePciStream, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS,SetFormat)(THIS_
-        IN PKSDATAFORMAT DataFormat)PURE;
-
-    STDMETHOD_(NTSTATUS,SetState)(THIS_
-        IN KSSTATE State)PURE;
-
-    STDMETHOD_(NTSTATUS,GetPosition)(THIS_
-        OUT PULONGLONG Position)PURE;
-
-    STDMETHOD_(NTSTATUS,NormalizePhysicalPosition)(THIS_
-        IN OUT PLONGLONG PhysicalPosition)PURE;
-
-    STDMETHOD_(NTSTATUS,GetAllocatorFraming)(THIS_
-        OUT PKSALLOCATOR_FRAMING AllocatorFraming) PURE;
-
-    STDMETHOD_(NTSTATUS,RevokeMappings)(THIS_
-        IN PVOID FirstTag,
-        IN PVOID LastTag,
-        OUT PULONG MappingsRevoked)PURE;
-
-    STDMETHOD_(void,MappingAvailable)(THIS)PURE;
-
-    STDMETHOD_(void,Service)(THIS)PURE;
+    STDMETHOD_(NTSTATUS, SetFormat)(THIS_ _In_ PKSDATAFORMAT DataFormat) PURE;
+    STDMETHOD_(NTSTATUS, SetState)(THIS_ _In_ KSSTATE State) PURE;
+    STDMETHOD_(NTSTATUS, GetPosition)(THIS_ _Out_ PULONGLONG Position) PURE;
+    STDMETHOD_(NTSTATUS, NormalizePhysicalPosition)(THIS_ _Inout_ PLONGLONG PhysicalPosition) PURE;
+    STDMETHOD_(NTSTATUS, GetAllocatorFraming)(THIS_ _Out_ PKSALLOCATOR_FRAMING AllocatorFraming) PURE;
+    STDMETHOD_(NTSTATUS, RevokeMappings)(THIS_ _In_ PVOID FirstTag, _In_ PVOID LastTag, _Out_ PULONG MappingsRevoked) PURE;
+    STDMETHOD_(void, MappingAvailable)(THIS) PURE;
+    STDMETHOD_(void, Service)(THIS) PURE;
 };
 
 typedef IMiniportWavePciStream *PMINIPORTWAVEPCISTREAM;
 
-#define IMP_IMiniportWavePciStream\
-    STDMETHODIMP_(NTSTATUS) SetFormat(\
-        IN PKSDATAFORMAT DataFormat);\
-    STDMETHODIMP_(NTSTATUS) SetState(\
-        IN KSSTATE State);\
-    STDMETHODIMP_(NTSTATUS) GetPosition(\
-        OUT PULONGLONG Position);\
-    STDMETHODIMP_(NTSTATUS) NormalizePhysicalPosition(\
-        IN OUT PLONGLONG PhysicalPosition);\
-    STDMETHODIMP_(NTSTATUS) GetAllocatorFraming(\
-        OUT PKSALLOCATOR_FRAMING AllocatorFraming);\
-    STDMETHODIMP_(NTSTATUS) RevokeMappings(\
-        IN PVOID FirstTag,\
-        IN PVOID LastTag,\
-        OUT PULONG MappingsRevoked);\
-    STDMETHODIMP_(void) MappingAvailable(void);\
-    STDMETHODIMP_(void) Service(void);
-
-/* ===============================================================
-    IMiniportWavePci Interface
-*/
 #undef INTERFACE
 #define INTERFACE IMiniportWavePci
-
-DEFINE_GUID(IID_IMiniportWavePci, 0xb4c90a52L, 0x5791, 0x11d0, 0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
-
-DECLARE_INTERFACE_(IMiniportWavePci,IMiniport)
+DECLARE_INTERFACE_(IMiniportWavePci, IMiniport)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
     DEFINE_ABSTRACT_MINIPORT()
-
-    STDMETHOD_(NTSTATUS,Init)(THIS_
-        IN PUNKNOWN UnknownAdapter,
-        IN PRESOURCELIST ResourceList,
-        IN PPORTWAVEPCI Port,
-        OUT PSERVICEGROUP * ServiceGroup)PURE;
-
-    STDMETHOD_(NTSTATUS,NewStream)(THIS_
-        OUT PMINIPORTWAVEPCISTREAM *    Stream,
-        IN PUNKNOWN OuterUnknown    OPTIONAL,
-        IN POOL_TYPE PoolType,
-        IN PPORTWAVEPCISTREAM PortStream,
-        IN ULONG Pin,
-        IN BOOLEAN Capture,
-        IN PKSDATAFORMAT DataFormat,
-        OUT PDMACHANNEL * DmaChannel,
-        OUT PSERVICEGROUP * ServiceGroup)PURE;
-
-    STDMETHOD_(void,Service)(THIS)PURE;
+    STDMETHOD_(NTSTATUS, Init)(THIS_
+        _In_ PUNKNOWN UnknownAdapter,
+        _In_ PRESOURCELIST ResourceList,
+        _In_ PPORTWAVEPCI Port,
+        _Out_ PSERVICEGROUP *ServiceGroup) PURE;
+    STDMETHOD_(NTSTATUS, NewStream)(THIS_
+        _Out_ PMINIPORTWAVEPCISTREAM *Stream,
+        _In_opt_ PUNKNOWN OuterUnknown,
+        _When_((PoolType & NonPagedPoolMustSucceed) != 0, __drv_reportError("Must succeed pool allocations are forbidden. " "Allocation failures cause a system crash")) _In_ POOL_TYPE PoolType,
+        _In_ PPORTWAVEPCISTREAM PortStream,
+        _In_ ULONG Pin,
+        _In_ BOOLEAN Capture,
+        _In_ PKSDATAFORMAT DataFormat,
+        _Out_ PDMACHANNEL *DmaChannel,
+        _Out_ PSERVICEGROUP *ServiceGroup) PURE;
+    STDMETHOD_(void, Service)(THIS) PURE;
 };
 
 typedef IMiniportWavePci *PMINIPORTWAVEPCI;
 
-#define IMP_IMiniportWavePci\
-    IMP_IMiniport;\
-    STDMETHODIMP_(NTSTATUS) Init(\
-        IN PUNKNOWN UnknownAdapter,\
-        IN PRESOURCELIST ResourceList,\
-        IN PPORTWAVEPCI Port,\
-        OUT PSERVICEGROUP * ServiceGroup);\
-    STDMETHODIMP_(NTSTATUS) NewStream(\
-        OUT PMINIPORTWAVEPCISTREAM *    Stream,\
-        IN PUNKNOWN OuterUnknown   ,\
-        IN POOL_TYPE PoolType,\
-        IN PPORTWAVEPCISTREAM PortStream,\
-        IN ULONG Pin,\
-        IN BOOLEAN Capture,\
-        IN PKSDATAFORMAT DataFormat,\
-        OUT PDMACHANNEL * DmaChannel,\
-        OUT PSERVICEGROUP * ServiceGroup);\
-    STDMETHODIMP_(void) Service(void);
-
-
-#if !defined(DEFINE_ABSTRACT_MINIPORTWAVERTSTREAM)
-
-#define DEFINE_ABSTRACT_MINIPORTWAVERTSTREAM()                 \
-    STDMETHOD_(NTSTATUS,SetFormat)                             \
-    (   THIS_                                                  \
-        IN      PKSDATAFORMAT   DataFormat                   \
-    )   PURE;                                                  \
-    STDMETHOD_(NTSTATUS,SetState)                              \
-    (   THIS_                                                  \
-        IN      KSSTATE         State                        \
-    )   PURE;                                                  \
-    STDMETHOD_(NTSTATUS,GetPosition)                           \
-    (   THIS_                                                  \
-        OUT     PKSAUDIO_POSITION   Position                 \
-    )   PURE;                                                  \
-    STDMETHOD_(NTSTATUS,AllocateAudioBuffer)                   \
-    (   THIS_                                                  \
-        IN  ULONG                   RequestedSize,           \
-        OUT PMDL                    *AudioBufferMdl,         \
-        OUT ULONG                   *ActualSize,             \
-        OUT ULONG                   *OffsetFromFirstPage,    \
-        OUT MEMORY_CACHING_TYPE     *CacheType               \
-    ) PURE;                                                    \
-    STDMETHOD_(VOID,FreeAudioBuffer)                           \
-    (   THIS_                                                  \
-        IN     PMDL                    AudioBufferMdl,          \
-        IN     ULONG                   BufferSize               \
-    ) PURE;                                                    \
-    STDMETHOD_(VOID,GetHWLatency)                              \
-    (   THIS_                                                  \
-        OUT KSRTAUDIO_HWLATENCY     *hwLatency               \
-    ) PURE;                                                    \
-    STDMETHOD_(NTSTATUS,GetPositionRegister)                   \
-    (   THIS_                                                  \
-        OUT KSRTAUDIO_HWREGISTER    *Register                \
-    ) PURE;                                                    \
-    STDMETHOD_(NTSTATUS,GetClockRegister)                      \
-    (   THIS_                                                  \
-        OUT KSRTAUDIO_HWREGISTER    *Register                \
-    ) PURE;
-
-#endif
-
-
-/* ===============================================================
-    IAdapterPowerManagement Interface
-*/
-
-#if (NTDDI_VERSION >= NTDDI_VISTA)
-/* ===============================================================
-    IPortWaveRT Interface
-*/
-
-DEFINE_GUID(CLSID_PortWaveRT, 0xcc9be57a, 0xeb9e, 0x42b4, 0x94, 0xfc, 0xc, 0xad, 0x3d, 0xbc, 0xe7, 0xfa);
-DEFINE_GUID(IID_IPortWaveRT, 0x339ff909, 0x68a9, 0x4310, 0xb0, 0x9b, 0x27, 0x4e, 0x96, 0xee, 0x4c, 0xbd);
-
 #undef INTERFACE
 #define INTERFACE IPortWaveRT
-
-DECLARE_INTERFACE_(IPortWaveRT,IPort)
+DECLARE_INTERFACE_(IPortWaveRT, IPort)
 {
-    DEFINE_ABSTRACT_UNKNOWN()   //  For IUnknown
-
-    DEFINE_ABSTRACT_PORT()      //  For IPort
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_PORT()
 };
 
 typedef IPortWaveRT *PPORTWAVERT;
 
 #ifdef PC_IMPLEMENTATION
-#define IMP_IPortWaveRT IMP_IPort
+#define IMP_IPortWaveRT \
+    IMP_IPort
 #endif
-
-
-/* ===============================================================
-    IPortWaveRTStream Interface
-*/
 
 #undef INTERFACE
 #define INTERFACE IPortWaveRTStream
-
-DEFINE_GUID(IID_IPortWaveRTStream, 0x1809ce5a, 0x64bc, 0x4e62, 0xbd, 0x7d, 0x95, 0xbc, 0xe4, 0x3d, 0xe3, 0x93);
-
 DECLARE_INTERFACE_(IPortWaveRTStream, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(PMDL, AllocatePagesForMdl)(THIS_ _In_ PHYSICAL_ADDRESS HighAddress, _In_ SIZE_T TotalBytes) PURE;
+    STDMETHOD_(PMDL, AllocateContiguousPagesForMdl)(THIS_
+        _In_ PHYSICAL_ADDRESS LowAddress,
+        _In_ PHYSICAL_ADDRESS HighAddress,
+        _In_ SIZE_T TotalBytes) PURE;
+    STDMETHOD_(PVOID, MapAllocatedPages)(THIS_ _In_ PMDL MemoryDescriptorList, _In_ MEMORY_CACHING_TYPE CacheType) PURE;
+    STDMETHOD_(VOID, UnmapAllocatedPages)(THIS_ _In_ PVOID BaseAddress, _In_ PMDL MemoryDescriptorList) PURE;
+    STDMETHOD_(VOID, FreePagesFromMdl)(THIS_ _In_ PMDL MemoryDescriptorList) PURE;
+    STDMETHOD_(ULONG, GetPhysicalPagesCount)(THIS_ _In_ PMDL MemoryDescriptorList) PURE;
+#ifdef _MSC_VER
+    STDMETHOD_(PHYSICAL_ADDRESS, GetPhysicalPageAddress)(THIS_ _In_ PMDL MemoryDescriptorList, _In_ ULONG Index) PURE;
+#else
+    STDMETHOD_(PHYSICAL_ADDRESS *, GetPhysicalPageAddress)(THIS_ _Out_ PHYSICAL_ADDRESS *Result, _In_ PMDL MemoryDescriptorList, _In_ ULONG Index) PURE;
+#ifdef __cplusplus
+    PHYSICAL_ADDRESS GetPhysicalPageAddress(_In_ PMDL MemoryDescriptorList, _In_ ULONG Index)
+    {
+        PHYSICAL_ADDRESS Result;
 
-    STDMETHOD_(PMDL, AllocatePagesForMdl)
-    (   THIS_
-        IN      PHYSICAL_ADDRESS    HighAddress,
-        IN      SIZE_T              TotalBytes
-    )   PURE;
-
-    STDMETHOD_(PMDL, AllocateContiguousPagesForMdl)
-    (   THIS_
-        IN      PHYSICAL_ADDRESS    LowAddress,
-        IN      PHYSICAL_ADDRESS    HighAddress,
-        IN      SIZE_T              TotalBytes
-    )   PURE;
-
-    STDMETHOD_(PVOID, MapAllocatedPages)
-    (   THIS_
-        IN      PMDL                    MemoryDescriptorList,
-        IN      MEMORY_CACHING_TYPE     CacheType
-    )   PURE;
-
-    STDMETHOD_(VOID, UnmapAllocatedPages)
-    (   THIS_
-        IN      PVOID   BaseAddress,
-        IN      PMDL    MemoryDescriptorList
-    )   PURE;
-
-    STDMETHOD_(VOID, FreePagesFromMdl)
-    (   THIS_
-        IN      PMDL    MemoryDescriptorList
-    )   PURE;
-
-    STDMETHOD_(ULONG, GetPhysicalPagesCount)
-    (   THIS_
-        IN      PMDL    MemoryDescriptorList
-    )   PURE;
-
-    STDMETHOD_(PHYSICAL_ADDRESS, GetPhysicalPageAddress)
-    (   THIS_
-        IN      PMDL    MemoryDescriptorList,
-        IN      ULONG   Index
-    )   PURE;
+        GetPhysicalPageAddress(&Result, MemoryDescriptorList, Index);
+        return Result;
+    }
+#endif
+#endif
 };
 
 typedef IPortWaveRTStream *PPORTWAVERTSTREAM;
 
-
-/* ===============================================================
-    IMiniportWaveRTStream Interface
-*/
+#ifdef PC_IMPLEMENTATION
+#define IMP_IPortWaveRTStream \
+    STDMETHODIMP_(PMDL) AllocatePagesForMdl(_In_ PHYSICAL_ADDRESS HighAddress, _In_ SIZE_T TotalBytes); \
+    STDMETHODIMP_(PMDL) AllocateContiguousPagesForMdl(_In_ PHYSICAL_ADDRESS LowAddress, _In_ PHYSICAL_ADDRESS HighAddress, _In_ SIZE_T TotalBytes); \
+    STDMETHODIMP_(PVOID) MapAllocatedPages(_In_ PMDL MemoryDescriptorList, _In_ MEMORY_CACHING_TYPE CacheType); \
+    STDMETHODIMP_(VOID) UnmapAllocatedPages(_In_ PVOID BaseAddress, _In_ PMDL MemoryDescriptorList); \
+    STDMETHODIMP_(VOID) FreePagesFromMdl(_In_ PMDL MemoryDescriptorList); \
+    STDMETHODIMP_(ULONG) GetPhysicalPagesCount(_In_ PMDL MemoryDescriptorList); \
+    IMP_PHYSICAL_ADDRESS(IPortWaveRTStream, GetPhysicalPageAddress, (_In_ PMDL MemoryDescriptorList, _In_ ULONG Index))
+#endif
 
 #undef INTERFACE
 #define INTERFACE IMiniportWaveRTStream
-
-DEFINE_GUID(IID_IMiniportWaveRTStream, 0xac9ab, 0xfaab, 0x4f3d, 0x94, 0x55, 0x6f, 0xf8, 0x30, 0x6a, 0x74, 0xa0);
-
 DECLARE_INTERFACE_(IMiniportWaveRTStream, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
@@ -1887,365 +1255,178 @@ DECLARE_INTERFACE_(IMiniportWaveRTStream, IUnknown)
 
 typedef IMiniportWaveRTStream *PMINIPORTWAVERTSTREAM;
 
-#define IMP_IMiniportWaveRTStream\
-    STDMETHODIMP_(NTSTATUS) SetFormat\
-    (   IN      PKSDATAFORMAT   DataFormat\
-    );\
-    STDMETHODIMP_(NTSTATUS) SetState\
-    (   IN      KSSTATE         State\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetPosition\
-    (   OUT     PKSAUDIO_POSITION   Position\
-    );\
-    STDMETHODIMP_(NTSTATUS) AllocateAudioBuffer\
-    (\
-        IN      ULONG                   RequestedSize,\
-        OUT     PMDL                    *AudioBufferMdl,\
-        OUT     ULONG                   *ActualSize,\
-        OUT     ULONG                   *OffsetFromFirstPage,\
-        OUT     MEMORY_CACHING_TYPE     *CacheType\
-    );\
-    STDMETHODIMP_(VOID) FreeAudioBuffer\
-    (\
-        IN  PMDL                    AudioBufferMdl,\
-        IN  ULONG                   BufferSize\
-    );\
-    STDMETHODIMP_(VOID) GetHWLatency\
-    (\
-        OUT KSRTAUDIO_HWLATENCY     *hwLatency\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetPositionRegister\
-    (\
-        OUT KSRTAUDIO_HWREGISTER    *Register\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetClockRegister\
-    (\
-        OUT KSRTAUDIO_HWREGISTER    *Register\
-    )
-
-
-/* ===============================================================
-    IMiniportWaveRTStreamNotification Interface
-*/
-
 #undef INTERFACE
 #define INTERFACE IMiniportWaveRTStreamNotification
-
-DEFINE_GUID(IID_IMiniportWaveRTStreamNotification, 0x23759128, 0x96f1, 0x423b, 0xab, 0x4d, 0x81, 0x63, 0x5b, 0xcf, 0x8c, 0xa1);
-
 DECLARE_INTERFACE_(IMiniportWaveRTStreamNotification, IMiniportWaveRTStream)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
     DEFINE_ABSTRACT_MINIPORTWAVERTSTREAM()
-
-    STDMETHOD_(NTSTATUS,AllocateBufferWithNotification)
-    (   THIS_
-        IN      ULONG                   NotificationCount,
-        IN      ULONG                   RequestedSize,
-        OUT     PMDL                    *AudioBufferMdl,
-        OUT     ULONG                   *ActualSize,
-        OUT     ULONG                   *OffsetFromFirstPage,
-        OUT     MEMORY_CACHING_TYPE     *CacheType
-    )   PURE;
-
-    STDMETHOD_(VOID,FreeBufferWithNotification)
-    (   THIS_
-        IN      PMDL            AudioBufferMdl,
-        IN      ULONG           BufferSize
-    )   PURE;
-
-    STDMETHOD_(NTSTATUS,RegisterNotificationEvent)
-    (   THIS_
-        IN      PKEVENT         NotificationEvent
-    )   PURE;
-
-    STDMETHOD_(NTSTATUS,UnregisterNotificationEvent)
-    (   THIS_
-        IN      PKEVENT         NotificationEvent
-    )   PURE;
+    STDMETHOD_(NTSTATUS, AllocateBufferWithNotification)(THIS_
+        _In_ ULONG NotificationCount,
+        _In_ ULONG RequestedSize,
+        _Out_ PMDL *AudioBufferMdl,
+        _Out_ ULONG *ActualSize,
+        _Out_ ULONG *OffsetFromFirstPage,
+        _Out_ MEMORY_CACHING_TYPE *CacheType) PURE;
+    STDMETHOD_(VOID, FreeBufferWithNotification)(THIS_ _In_ PMDL AudioBufferMdl, _In_ ULONG BufferSize) PURE;
+    STDMETHOD_(NTSTATUS, RegisterNotificationEvent)(THIS_ _In_ PKEVENT NotificationEvent) PURE;
+    STDMETHOD_(NTSTATUS, UnregisterNotificationEvent)(THIS_ _In_ PKEVENT NotificationEvent) PURE;
 };
 
 typedef IMiniportWaveRTStreamNotification *PMINIPORTWAVERTSTREAMNOTIFICATION;
 
-#define IMP_IMiniportWaveRTStreamNotification\
-    STDMETHODIMP_(NTSTATUS) AllocateBufferWithNotification\
-     (\
-               IN ULONG NotificationCount,\
-               IN ULONG RequestedSize,\
-               OUT PMDL *AudioBufferMdl,\
-               OUT ULONG *ActualSize,\
-               OUT ULONG *OffsetFromFirstPage,\
-               OUT MEMORY_CACHING_TYPE *CacheType\
-         );\
-    STDMETHODIMP_(VOID) FreeBufferWithNotification(\
-        IN PMDL AudioBufferMdl,\
-        IN ULONG BufferSize\
-        );\
-    STDMETHODIMP_(NTSTATUS) RegisterNotificationEvent(\
-                IN PKEVENT NotificationEvent\
-        );\
-    STDMETHODIMP_(NTSTATUS) UnregisterNotificationEvent(\
-                IN PKEVENT NotificationEvent\
-    )
+#undef INTERFACE
+#define INTERFACE IMiniportWaveRTInputStream
+DECLARE_INTERFACE_(IMiniportWaveRTInputStream, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, GetReadPacket)(THIS_
+        _Out_ ULONG *PacketNumber,
+        _Out_ DWORD *Flags,
+        _Out_ ULONG64 *PerformanceCounterValue,
+        _Out_ BOOL *MoreData) PURE;
+};
 
-/* ===============================================================
-    IMiniportWaveRTOutputStream Interface
-*/
+typedef IMiniportWaveRTInputStream *PMINIPORTWAVERTINPUTSTREAM;
 
 #undef INTERFACE
 #define INTERFACE IMiniportWaveRTOutputStream
-
-DEFINE_GUID(IID_IMiniportWaveRTOutputStream,
-    0x831fc7bc, 0x6347, 0x44bc, 0xb4, 0x7b, 0xc0, 0xc6, 0x57, 0xb5, 0xbf, 0x73);
-
 DECLARE_INTERFACE_(IMiniportWaveRTOutputStream, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS, SetWritePacket)(THIS_
-        IN ULONG PacketNumber,
-        IN DWORD Flags,
-        IN ULONG EosPacketLength) PURE;
-
-    STDMETHOD_(NTSTATUS, GetOutputStreamPresentationPosition)(THIS_
-        OUT KSAUDIO_PRESENTATION_POSITION *PresentationPosition) PURE;
-
-    STDMETHOD_(NTSTATUS, GetPacketCount)(THIS_
-        OUT ULONG *PacketCount) PURE;
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, SetWritePacket)(THIS_
+        _In_ ULONG PacketNumber,
+        _In_ DWORD Flags,
+        _In_ ULONG EosPacketLength) PURE;
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, GetOutputStreamPresentationPosition)(THIS_
+        _Out_ KSAUDIO_PRESENTATION_POSITION *pPresentationPosition) PURE;
+    _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, GetPacketCount)(THIS_ _Out_ ULONG *pPacketCount) PURE;
 };
 
 typedef IMiniportWaveRTOutputStream *PMINIPORTWAVERTOUTPUTSTREAM;
 
-#define IMP_IMiniportWaveRTOutputStream \
-    STDMETHODIMP_(NTSTATUS) SetWritePacket(IN ULONG PacketNumber, IN DWORD Flags, IN ULONG EosPacketLength); \
-    STDMETHODIMP_(NTSTATUS) GetOutputStreamPresentationPosition(OUT KSAUDIO_PRESENTATION_POSITION *PresentationPosition); \
-    STDMETHODIMP_(NTSTATUS) GetPacketCount(OUT ULONG *PacketCount)
-
-/* ===============================================================
-    IMiniportWaveRT Interface
-*/
-
 #undef INTERFACE
 #define INTERFACE IMiniportWaveRT
-
-DEFINE_GUID(IID_IMiniportWaveRT, 0xf9fc4d6, 0x6061, 0x4f3c, 0xb1, 0xfc, 0x7, 0x5e, 0x35, 0xf7, 0x96, 0xa);
-
 DECLARE_INTERFACE_(IMiniportWaveRT, IMiniport)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
     DEFINE_ABSTRACT_MINIPORT()
-
-    STDMETHOD_(NTSTATUS,Init)
-    (   THIS_
-        IN      PUNKNOWN            UnknownAdapter,
-        IN      PRESOURCELIST       ResourceList,
-        IN      PPORTWAVERT             Port
-    )   PURE;
-
-    STDMETHOD_(NTSTATUS,NewStream)
-    (   THIS_
-        OUT     PMINIPORTWAVERTSTREAM *         Stream,
-        IN      PPORTWAVERTSTREAM               PortStream,
-        IN      ULONG                       Pin,
-        IN      BOOLEAN                     Capture,
-        IN      PKSDATAFORMAT               DataFormat
-    )   PURE;
-
-    STDMETHOD_(NTSTATUS,GetDeviceDescription)
-    (   THIS_
-        OUT     PDEVICE_DESCRIPTION     DeviceDescription
-    )   PURE;
+    STDMETHOD_(NTSTATUS, Init)(THIS_ _In_ PUNKNOWN UnknownAdapter, _In_ PRESOURCELIST ResourceList, _In_ PPORTWAVERT Port) PURE;
+    STDMETHOD_(NTSTATUS, NewStream)(THIS_
+        _Out_ PMINIPORTWAVERTSTREAM *Stream,
+        _In_ PPORTWAVERTSTREAM PortStream,
+        _In_ ULONG Pin,
+        _In_ BOOLEAN Capture,
+        _In_ PKSDATAFORMAT DataFormat) PURE;
+    STDMETHOD_(NTSTATUS, GetDeviceDescription)(THIS_ _Out_ PDEVICE_DESCRIPTION DeviceDescription) PURE;
 };
 
 typedef IMiniportWaveRT *PMINIPORTWAVERT;
 
-#define IMP_IMiniportWaveRT\
-    IMP_IMiniport;\
-    STDMETHODIMP_(NTSTATUS) Init\
-    (   IN      PUNKNOWN            UnknownAdapter,\
-        IN      PRESOURCELIST       ResourceList,\
-        IN      PPORTWAVERT             Port\
-    );\
-    STDMETHODIMP_(NTSTATUS) NewStream\
-    (   OUT     PMINIPORTWAVERTSTREAM *         Stream,\
-        IN      PPORTWAVERTSTREAM               PortStream,\
-        IN      ULONG                       Pin,\
-        IN      BOOLEAN                     Capture,\
-        IN      PKSDATAFORMAT               DataFormat\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetDeviceDescription\
-    (   OUT     PDEVICE_DESCRIPTION     DeviceDescription\
-    )
+#undef INTERFACE
+#define INTERFACE IMiniportAudioSignalProcessing
+DECLARE_INTERFACE_(IMiniportAudioSignalProcessing, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(NTSTATUS, GetModes)(THIS_
+        _In_ ULONG Pin,
+        _Out_writes_opt_(*NumSignalProcessingModes) GUID *SignalProcessingModes,
+        _Inout_ ULONG *NumSignalProcessingModes) PURE;
+};
 
-#endif
-
-/* ===============================================================
-    IAdapterPowerManagement Interface
-*/
+typedef IMiniportAudioSignalProcessing *PMINIPORTAudioSignalProcessing;
 
 #undef INTERFACE
 #define INTERFACE IAdapterPowerManagement
-
-DEFINE_GUID(IID_IAdapterPowerManagement, 0x793417D0L, 0x35FE, 0x11D1, 0xAD, 0x08, 0x00, 0xA0, 0xC9, 0x0A, 0xB1, 0xB0);
-
 DECLARE_INTERFACE_(IAdapterPowerManagement, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(void,PowerChangeState)(THIS_
-        IN POWER_STATE NewState) PURE;
-
-    STDMETHOD_(NTSTATUS,QueryPowerChangeState)(THIS_
-        IN POWER_STATE NewStateQuery) PURE;
-
-    STDMETHOD_(NTSTATUS,QueryDeviceCapabilities)(THIS_
-        IN PDEVICE_CAPABILITIES PowerDeviceCaps) PURE;
+    STDMETHOD_(void, PowerChangeState)(THIS_ _In_ POWER_STATE NewState) PURE;
+    STDMETHOD_(NTSTATUS, QueryPowerChangeState)(THIS_ _In_ POWER_STATE NewStateQuery) PURE;
+    STDMETHOD_(NTSTATUS, QueryDeviceCapabilities)(THIS_ _Inout_updates_bytes_(sizeof(DEVICE_CAPABILITIES)) PDEVICE_CAPABILITIES PowerDeviceCaps) PURE;
 };
-
-#define IMP_IAdapterPowerManagement                       \
-    STDMETHODIMP_(void) PowerChangeState                  \
-    (   IN      POWER_STATE     NewState                  \
-    );                                                    \
-    STDMETHODIMP_(NTSTATUS) QueryPowerChangeState         \
-    (   IN      POWER_STATE     NewStateQuery             \
-    );                                                    \
-    STDMETHODIMP_(NTSTATUS) QueryDeviceCapabilities       \
-    (   IN      PDEVICE_CAPABILITIES    PowerDeviceCaps   \
-    )
 
 typedef IAdapterPowerManagement *PADAPTERPOWERMANAGEMENT;
 
+#undef INTERFACE
+#define INTERFACE IAdapterPowerManagement2
+DECLARE_INTERFACE_(IAdapterPowerManagement2, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT()
+    STDMETHOD_(void, PowerChangeState2)(THIS_ _In_ DEVICE_POWER_STATE NewDeviceState, _In_ SYSTEM_POWER_STATE NewSystemState) PURE;
+};
 
-/* ===============================================================
-    IPowerNotify Interface
-*/
+typedef IAdapterPowerManagement2 *PADAPTERPOWERMANAGEMENT2;
+
+typedef enum _PC_EXIT_LATENCY
+{
+    PcExitLatencyInstant = 0,
+    PcExitLatencyFast,
+    PcExitLatencyResponsive
+} PC_EXIT_LATENCY, *PPC_EXIT_LATENCY;
+
+#undef INTERFACE
+#define INTERFACE IAdapterPowerManagement3
+DECLARE_INTERFACE_(IAdapterPowerManagement3, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT()
+    DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT2()
+    STDMETHOD_(void, PowerChangeState3)(THIS_
+        _In_ DEVICE_POWER_STATE NewDeviceState,
+        _In_ SYSTEM_POWER_STATE NewSystemState,
+        _In_ PC_EXIT_LATENCY D3ExitLatency) PURE;
+    STDMETHOD_(NTSTATUS, D3ExitLatencyChanged)(THIS_ _In_ PC_EXIT_LATENCY NewD3ExitLatency) PURE;
+};
+
+typedef IAdapterPowerManagement3 *PADAPTERPOWERMANAGEMENT3;
 
 #undef INTERFACE
 #define INTERFACE IPowerNotify
-
-DEFINE_GUID(IID_IPowerNotify, 0x3DD648B8L, 0x969F, 0x11D1, 0x95, 0xA9, 0x00, 0xC0, 0x4F, 0xB9, 0x25, 0xD3);
-
 DECLARE_INTERFACE_(IPowerNotify, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(void, PowerChangeNotify)(THIS_
-        IN POWER_STATE PowerState)PURE;
+    STDMETHOD_(void, PowerChangeNotify)(THIS_ _In_ POWER_STATE PowerState) PURE;
 };
 
 typedef IPowerNotify *PPOWERNOTIFY;
 
-#define IMP_IPowerNotify\
-    STDMETHODIMP_(void) PowerChangeNotify\
-    (   IN  POWER_STATE     PowerState\
-    )
-
-
-#undef INTERFACE
-
-/* ===============================================================
-    IPinCount Interface
-*/
-#if (NTDDI_VERSION >= NTDDI_WINXP)
-
 #undef INTERFACE
 #define INTERFACE IPinCount
-
-DEFINE_GUID(IID_IPinCount, 0x5dadb7dcL, 0xa2cb, 0x4540, 0xa4, 0xa8, 0x42, 0x5e, 0xe4, 0xae, 0x90, 0x51);
-
 DECLARE_INTERFACE_(IPinCount, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(void,PinCount)(THIS_
-        IN ULONG PinId,
-        IN OUT PULONG FilterNecessary,
-        IN OUT PULONG FilterCurrent,
-        IN OUT PULONG FilterPossible,
-        IN OUT PULONG GlobalCurrent,
-        IN OUT PULONG GlobalPossible) PURE;
+    STDMETHOD_(void, PinCount)(THIS_
+        _In_ ULONG PinId,
+        _Inout_ PULONG FilterNecessary,
+        _Inout_ PULONG FilterCurrent,
+        _Inout_ PULONG FilterPossible,
+        _Inout_ PULONG GlobalCurrent,
+        _Inout_ PULONG GlobalPossible) PURE;
 };
+
 typedef IPinCount *PPINCOUNT;
 
 #undef INTERFACE
-#endif
-
-
-/* ===============================================================
-    IPortEvents Interface
-*/
-
-#undef INTERFACE
 #define INTERFACE IPortEvents
-
-DEFINE_GUID(IID_IPortEvents, 0xA80F29C4L, 0x5498, 0x11D2, 0x95, 0xD9, 0x00, 0xC0, 0x4F, 0xB9, 0x25, 0xD3);
 DECLARE_INTERFACE_(IPortEvents, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(void,AddEventToEventList)(THIS_
-        IN  PKSEVENT_ENTRY EventEntry)PURE;
-
-    STDMETHOD_(void,GenerateEventList)(THIS_
-        IN  GUID* Set OPTIONAL,
-        IN  ULONG EventId,
-        IN  BOOL PinEvent,
-        IN  ULONG PinId,
-        IN  BOOL NodeEvent,
-        IN  ULONG NodeId)PURE;
+    STDMETHOD_(void, AddEventToEventList)(THIS_ _In_ PKSEVENT_ENTRY EventEntry) PURE;
+    STDMETHOD_(void, GenerateEventList)(THIS_
+        _In_opt_ GUID *Set,
+        _In_ ULONG EventId,
+        _In_ BOOL PinEvent,
+        _In_ ULONG PinId,
+        _In_ BOOL NodeEvent,
+        _In_ ULONG NodeId) PURE;
 };
 
 typedef IPortEvents *PPORTEVENTS;
 
-
-#define IMP_IPortEvents                        \
-    STDMETHODIMP_(void) AddEventToEventList(   \
-        IN  PKSEVENT_ENTRY EventEntry);        \
-                                               \
-    STDMETHODIMP_(void) GenerateEventList(     \
-        IN  GUID* Set OPTIONAL,                \
-        IN  ULONG EventId,                     \
-        IN  BOOL PinEvent,                     \
-        IN  ULONG PinId,                       \
-        IN  BOOL NodeEvent,                    \
-        IN  ULONG NodeId)
-
-/* ===============================================================
-    IDrmPort / IDrmPort2 Interfaces
-    These are almost identical, except for the addition of two extra methods.
-*/
-
 #undef INTERFACE
 #define INTERFACE IDrmPort
-
-#if (NTDDI_VERSION >= NTDDI_WINXP)
-DEFINE_GUID(IID_IDrmPort, 0x286D3DF8L, 0xCA22, 0x4E2E, 0xB9, 0xBC, 0x20, 0xB4, 0xF0, 0xE2, 0x01, 0xCE);
-#endif
-
-#define DEFINE_ABSTRACT_DRMPORT()                          \
-    STDMETHOD_(NTSTATUS,CreateContentMixed)(THIS_          \
-        IN  PULONG paContentId,                            \
-        IN  ULONG cContentId,                              \
-        OUT PULONG pMixedContentId)PURE;                   \
-                                                           \
-    STDMETHOD_(NTSTATUS,DestroyContent)(THIS_              \
-        IN ULONG ContentId)PURE;                           \
-                                                           \
-    STDMETHOD_(NTSTATUS,ForwardContentToFileObject)(THIS_  \
-        IN ULONG        ContentId,                         \
-        IN PFILE_OBJECT FileObject)PURE;                   \
-                                                           \
-    STDMETHOD_(NTSTATUS,ForwardContentToInterface)(THIS_   \
-        IN ULONG ContentId,                                \
-        IN PUNKNOWN pUnknown,                              \
-        IN ULONG NumMethods)PURE;                          \
-                                                           \
-    STDMETHOD_(NTSTATUS,GetContentRights)(THIS_            \
-        IN  ULONG ContentId,                               \
-        OUT PDRMRIGHTS  DrmRights)PURE;
-
 DECLARE_INTERFACE_(IDrmPort, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
@@ -2254,96 +1435,81 @@ DECLARE_INTERFACE_(IDrmPort, IUnknown)
 
 typedef IDrmPort *PDRMPORT;
 
-#define IMP_IDrmPort                                       \
-    STDMETHODIMP_(NTSTATUS) CreateContentMixed(            \
-        IN  PULONG paContentId,                            \
-        IN  ULONG cContentId,                              \
-        OUT PULONG pMixedContentId);                       \
-                                                           \
-    STDMETHODIMP_(NTSTATUS) DestroyContent(                \
-        IN ULONG ContentId);                               \
-                                                           \
-    STDMETHODIMP_(NTSTATUS) ForwardContentToFileObject(    \
-        IN ULONG        ContentId,                         \
-        IN PFILE_OBJECT FileObject);                       \
-                                                           \
-    STDMETHODIMP_(NTSTATUS) ForwardContentToInterface(     \
-        IN ULONG ContentId,                                \
-        IN PUNKNOWN pUnknown,                              \
-        IN ULONG NumMethods);                              \
-                                                           \
-    STDMETHODIMP_(NTSTATUS) GetContentRights(              \
-        IN  ULONG ContentId,                               \
-        OUT PDRMRIGHTS  DrmRights)
-
-
-/* ===============================================================
-    IDrmPort2 Interface
-*/
-
 #undef INTERFACE
 #define INTERFACE IDrmPort2
-
-#if (NTDDI_VERSION >= NTDDI_WINXP)
-DEFINE_GUID(IID_IDrmPort2, 0x1ACCE59CL, 0x7311, 0x4B6B, 0x9F, 0xBA, 0xCC, 0x3B, 0xA5, 0x9A, 0xCD, 0xCE);
-#endif
-
 DECLARE_INTERFACE_(IDrmPort2, IDrmPort)
 {
     DEFINE_ABSTRACT_UNKNOWN()
     DEFINE_ABSTRACT_DRMPORT()
-
-    STDMETHOD_(NTSTATUS,AddContentHandlers)(THIS_
-        IN ULONG ContentId,
-        IN PVOID * paHandlers,
-        IN ULONG NumHandlers)PURE;
-
-    STDMETHOD_(NTSTATUS,ForwardContentToDeviceObject)(THIS_
-        IN ULONG ContentId,
-        IN PVOID Reserved,
-        IN PCDRMFORWARD DrmForward)PURE;
+    STDMETHOD_(NTSTATUS, AddContentHandlers)(THIS_ _In_ ULONG ContentId, _In_reads_(NumHandlers) PVOID *paHandlers, _In_ ULONG NumHandlers) PURE;
+    STDMETHOD_(NTSTATUS, ForwardContentToDeviceObject)(THIS_ _In_ ULONG ContentId, _In_ PVOID Reserved, _In_ PCDRMFORWARD DrmForward) PURE;
 };
 
 typedef IDrmPort2 *PDRMPORT2;
 
-#define IMP_IDrmPort2                                                \
-    IMP_IDrmPort;                                                    \
-    STDMETHODIMP_(NTSTATUS) AddContentHandlers(                      \
-        IN ULONG ContentId,                                          \
-        IN PVOID * paHandlers,                                       \
-        IN ULONG NumHandlers);                                       \
-                                                                     \
-    STDMETHODIMP_(NTSTATUS) ForwardContentToDeviceObject(            \
-        IN ULONG ContentId,                                          \
-        IN PVOID Reserved,                                           \
-        IN PCDRMFORWARD DrmForward)
-
-
-/* ===============================================================
-    IPortClsVersion Interface
-*/
 #undef INTERFACE
 #define INTERFACE IPortClsVersion
-
-#if (NTDDI_VERSION >= NTDDI_WINXP)
-DEFINE_GUID(IID_IPortClsVersion, 0x7D89A7BBL, 0x869B, 0x4567, 0x8D, 0xBE, 0x1E, 0x16, 0x8C, 0xC8, 0x53, 0xDE);
-#endif
-
 DECLARE_INTERFACE_(IPortClsVersion, IUnknown)
 {
-    DEFINE_ABSTRACT_UNKNOWN()
-
     STDMETHOD_(DWORD, GetVersion)(THIS) PURE;
 };
-
-#define IMP_IPortClsVersion \
-    STDMETHODIMP_(DWORD) GetVersion(void);
 
 typedef IPortClsVersion *PPORTCLSVERSION;
 
 #undef INTERFACE
+#define INTERFACE IPortClsSubdeviceEx
+DECLARE_INTERFACE_(IPortClsSubdeviceEx, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(NTSTATUS, UpdatePinDescriptor)(_In_ ULONG _ulPinId, _In_ ULONG _ulFlags, _In_ PPCPIN_DESCRIPTOR _pPinDescriptor) PURE;
+};
 
-typedef enum {
+typedef IPortClsSubdeviceEx *PPORTCLSSubdeviceEx;
+
+#undef INTERFACE
+#define INTERFACE IPortClsPower
+DECLARE_INTERFACE_(IPortClsPower, IUnknown)
+{
+    STDMETHOD_(NTSTATUS, RegisterAdapterPowerManagement)(_In_ PUNKNOWN _pUnknown, _In_ PDEVICE_OBJECT _DeviceObject) PURE;
+    STDMETHOD_(NTSTATUS, UnregisterAdapterPowerManagement)(_In_ PDEVICE_OBJECT _DeviceObject) PURE;
+    STDMETHOD_(NTSTATUS, SetIdlePowerManagement)(_In_ PDEVICE_OBJECT _DeviceObject, _In_ BOOLEAN _bEnabled) PURE;
+};
+
+typedef IPortClsPower *PPORTCLSPOWER;
+
+typedef NTSTATUS _IRQL_requires_max_(DISPATCH_LEVEL)
+(NTAPI *PCPFNRUNTIME_POWER_CONTROL_CALLBACK)(
+    _In_ LPCGUID PowerControlCode,
+    _In_opt_ PVOID InBuffer,
+    _In_ SIZE_T InBufferSize,
+    _Out_opt_ PVOID OutBuffer,
+    _In_ SIZE_T OutBufferSize,
+    _Out_opt_ PSIZE_T BytesReturned,
+    _In_opt_ PVOID Context);
+
+#undef INTERFACE
+#define INTERFACE IPortClsRuntimePower
+DECLARE_INTERFACE_(IPortClsRuntimePower, IUnknown)
+{
+    STDMETHOD_(NTSTATUS, SendPowerControl)(
+        _In_ PDEVICE_OBJECT _DeviceObject,
+        _In_ LPCGUID _PowerControlCode,
+        _In_opt_ PVOID _InBuffer,
+        _In_ SIZE_T _InBufferSize,
+        _Out_opt_ PVOID _OutBuffer,
+        _In_ SIZE_T _OutBufferSize,
+        _Out_opt_ PSIZE_T _BytesReturned) PURE;
+    STDMETHOD_(NTSTATUS, RegisterPowerControlCallback)(
+        _In_ PDEVICE_OBJECT _DeviceObject,
+        _In_ PCPFNRUNTIME_POWER_CONTROL_CALLBACK _Callback,
+        _In_opt_ PVOID _Context) PURE;
+    STDMETHOD_(NTSTATUS, UnregisterPowerControlCallback)(_In_ PDEVICE_OBJECT _DeviceObject) PURE;
+};
+
+typedef IPortClsRuntimePower *PPORTCLSRUNTIMEPOWER;
+
+typedef enum
+{
     eMINIPORT_IHV_DEFINED = 0,
     eMINIPORT_BUFFER_COMPLETE,
     eMINIPORT_PIN_STATE,
@@ -2358,1234 +1524,214 @@ typedef enum {
     eMINIPORT_MaxValue
 } EPcMiniportEngineEvent;
 
-/* PortCls ETW helper exposed to audio miniports through QueryInterface. */
+#undef INTERFACE
 #define INTERFACE IPortClsEtwHelper
-
-DEFINE_GUID(IID_IPortClsEtwHelper,
-    0x80ef6667, 0xe8b1, 0x4252, 0xab, 0x09, 0x8f, 0x6d, 0x5e, 0xbb, 0xd1, 0x9f);
-
 DECLARE_INTERFACE_(IPortClsEtwHelper, IUnknown)
 {
-    DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS, MiniportWriteEtwEvent)(THIS_
-        IN EPcMiniportEngineEvent MiniportEventType,
-        IN ULONGLONG Data1,
-        IN ULONGLONG Data2,
-        IN ULONGLONG Data3,
-        IN ULONGLONG Data4) PURE;
+    STDMETHOD_(NTSTATUS, MiniportWriteEtwEvent)(
+        _In_ EPcMiniportEngineEvent miniportEventType,
+        _In_ ULONGLONG pvData1,
+        _In_ ULONGLONG pvData2,
+        _In_ ULONGLONG ulData3,
+        _In_ ULONGLONG ulData4) PURE;
 };
 
 typedef IPortClsEtwHelper *PPORTCLSETWHELPER;
 
-#undef INTERFACE
-
-typedef enum {
-    eMixFormat,
-    eDeviceFormat,
-    eSupportedDeviceFormats,
-} eEngineFormatType;
-
-typedef enum {
-    eVolumeAttribute,
-    eMuteAttribute,
-    ePeakMeterAttribute,
-} eChannelTargetType;
-
-#define INTERFACE IMiniportAudioEngineNode
-
-DEFINE_GUID(IID_IMiniportAudioEngineNode,
-    0x2ebf536c, 0xef57, 0x4c64, 0xbe, 0xdc, 0x25, 0xc1, 0xa6, 0xd6, 0x68, 0xe6);
-
-DECLARE_INTERFACE_(IMiniportAudioEngineNode, IUnknown)
+enum
 {
-    DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS, GetAudioEngineDescriptor)(THIS_
-        IN ULONG NodeId,
-        OUT KSAUDIOENGINE_DESCRIPTOR *AudioEngineDescriptor) PURE;
-    STDMETHOD_(NTSTATUS, GetGfxState)(THIS_
-        IN ULONG NodeId,
-        OUT BOOL *Enabled) PURE;
-    STDMETHOD_(NTSTATUS, SetGfxState)(THIS_
-        IN ULONG NodeId,
-        IN BOOL Enabled) PURE;
-    STDMETHOD_(NTSTATUS, GetEngineFormatSize)(THIS_
-        IN ULONG NodeId,
-        IN eEngineFormatType FormatType,
-        OUT ULONG *FormatSize) PURE;
-    STDMETHOD_(NTSTATUS, GetMixFormat)(THIS_
-        IN ULONG NodeId,
-        OUT KSDATAFORMAT_WAVEFORMATEX *Format,
-        IN ULONG BufferSize) PURE;
-    STDMETHOD_(NTSTATUS, GetDeviceFormat)(THIS_
-        IN ULONG NodeId,
-        OUT KSDATAFORMAT_WAVEFORMATEX *Format,
-        IN ULONG BufferSize) PURE;
-    STDMETHOD_(NTSTATUS, SetDeviceFormat)(THIS_
-        IN ULONG NodeId,
-        IN KSDATAFORMAT_WAVEFORMATEX *Format,
-        IN ULONG BufferSize) PURE;
-    STDMETHOD_(NTSTATUS, GetSupportedDeviceFormats)(THIS_
-        IN ULONG NodeId,
-        OUT KSMULTIPLE_ITEM *Formats,
-        IN ULONG BufferSize) PURE;
-    STDMETHOD_(NTSTATUS, GetDeviceChannelCount)(THIS_
-        IN ULONG NodeId,
-        IN eChannelTargetType TargetType,
-        OUT UINT32 *ChannelCount) PURE;
-    STDMETHOD_(NTSTATUS, GetDeviceAttributeSteppings)(THIS_
-        IN ULONG NodeId,
-        IN eChannelTargetType TargetType,
-        OUT PKSPROPERTY_STEPPING_LONG Stepping,
-        IN UINT32 DataSize) PURE;
-    STDMETHOD_(NTSTATUS, GetDeviceChannelVolume)(THIS_
-        IN ULONG NodeId,
-        IN UINT32 Channel,
-        OUT LONG *Volume) PURE;
-    STDMETHOD_(NTSTATUS, SetDeviceChannelVolume)(THIS_
-        IN ULONG NodeId,
-        IN UINT32 Channel,
-        IN LONG Volume) PURE;
-    STDMETHOD_(NTSTATUS, GetDeviceChannelMute)(THIS_
-        IN ULONG NodeId,
-        IN UINT32 Channel,
-        OUT BOOL *Mute) PURE;
-    STDMETHOD_(NTSTATUS, SetDeviceChannelMute)(THIS_
-        IN ULONG NodeId,
-        IN UINT32 Channel,
-        IN BOOL Mute) PURE;
-    STDMETHOD_(NTSTATUS, GetDeviceChannelPeakMeter)(THIS_
-        IN ULONG NodeId,
-        IN UINT32 Channel,
-        OUT LONG *PeakMeter) PURE;
-    STDMETHOD_(NTSTATUS, GetBufferSizeRange)(THIS_
-        IN ULONG NodeId,
-        IN KSDATAFORMAT_WAVEFORMATEX *Format,
-        OUT KSAUDIOENGINE_BUFFER_SIZE_RANGE *BufferSizeRange) PURE;
+    kVersionInvalid = -1,
+    kVersionWin98,
+    kVersionWin98SE,
+    kVersionWin2K,
+    kVersionWin98SE_QFE2,
+    kVersionWin2K_SP2,
+    kVersionWinME,
+    kVersionWin98SE_QFE3,
+    kVersionWinME_QFE1,
+    kVersionWinXP,
+    kVersionWinXPSP1,
+    kVersionWinServer2003,
+    kVersionWin2K_UAAQFE,
+    kVersionWinXP_UAAQFE,
+    kVersionWinServer2003_UAAQFE,
+    kVersionWindowsLonghorn
 };
-
-typedef IMiniportAudioEngineNode *PIMINIPORTAudioEngineNode;
-
-#define IMP_IMiniportAudioEngineNode \
-    STDMETHODIMP_(NTSTATUS) GetAudioEngineDescriptor(IN ULONG NodeId, OUT KSAUDIOENGINE_DESCRIPTOR *AudioEngineDescriptor); \
-    STDMETHODIMP_(NTSTATUS) GetGfxState(IN ULONG NodeId, OUT BOOL *Enabled); \
-    STDMETHODIMP_(NTSTATUS) SetGfxState(IN ULONG NodeId, IN BOOL Enabled); \
-    STDMETHODIMP_(NTSTATUS) GetEngineFormatSize(IN ULONG NodeId, IN eEngineFormatType FormatType, OUT ULONG *FormatSize); \
-    STDMETHODIMP_(NTSTATUS) GetMixFormat(IN ULONG NodeId, OUT KSDATAFORMAT_WAVEFORMATEX *Format, IN ULONG BufferSize); \
-    STDMETHODIMP_(NTSTATUS) GetDeviceFormat(IN ULONG NodeId, OUT KSDATAFORMAT_WAVEFORMATEX *Format, IN ULONG BufferSize); \
-    STDMETHODIMP_(NTSTATUS) SetDeviceFormat(IN ULONG NodeId, IN KSDATAFORMAT_WAVEFORMATEX *Format, IN ULONG BufferSize); \
-    STDMETHODIMP_(NTSTATUS) GetSupportedDeviceFormats(IN ULONG NodeId, OUT KSMULTIPLE_ITEM *Formats, IN ULONG BufferSize); \
-    STDMETHODIMP_(NTSTATUS) GetDeviceChannelCount(IN ULONG NodeId, IN eChannelTargetType TargetType, OUT UINT32 *ChannelCount); \
-    STDMETHODIMP_(NTSTATUS) GetDeviceAttributeSteppings(IN ULONG NodeId, IN eChannelTargetType TargetType, OUT PKSPROPERTY_STEPPING_LONG Stepping, IN UINT32 DataSize); \
-    STDMETHODIMP_(NTSTATUS) GetDeviceChannelVolume(IN ULONG NodeId, IN UINT32 Channel, OUT LONG *Volume); \
-    STDMETHODIMP_(NTSTATUS) SetDeviceChannelVolume(IN ULONG NodeId, IN UINT32 Channel, IN LONG Volume); \
-    STDMETHODIMP_(NTSTATUS) GetDeviceChannelMute(IN ULONG NodeId, IN UINT32 Channel, OUT BOOL *Mute); \
-    STDMETHODIMP_(NTSTATUS) SetDeviceChannelMute(IN ULONG NodeId, IN UINT32 Channel, IN BOOL Mute); \
-    STDMETHODIMP_(NTSTATUS) GetDeviceChannelPeakMeter(IN ULONG NodeId, IN UINT32 Channel, OUT LONG *PeakMeter); \
-    STDMETHODIMP_(NTSTATUS) GetBufferSizeRange(IN ULONG NodeId, IN KSDATAFORMAT_WAVEFORMATEX *Format, OUT KSAUDIOENGINE_BUFFER_SIZE_RANGE *BufferSizeRange)
 
 #undef INTERFACE
-
-#define INTERFACE IPortClsPower
-
-DEFINE_GUID(IID_IPortClsPower,
-    0x47ba0351, 0xbc4b, 0x4869, 0x81, 0x34, 0xb7, 0x4f, 0xe1, 0x78, 0x52, 0xd8);
-
-DECLARE_INTERFACE_(IPortClsPower, IUnknown)
+#define INTERFACE IPortWMIRegistration
+DECLARE_INTERFACE_(IPortWMIRegistration, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS, RegisterAdapterPowerManagement)(THIS_
-        IN PUNKNOWN Unknown,
-        IN PDEVICE_OBJECT DeviceObject) PURE;
-
-    STDMETHOD_(NTSTATUS, UnregisterAdapterPowerManagement)(THIS_
-        IN PDEVICE_OBJECT DeviceObject) PURE;
-
-    STDMETHOD_(NTSTATUS, SetIdlePowerManagement)(THIS_
-        IN PDEVICE_OBJECT DeviceObject,
-        IN BOOLEAN Enabled) PURE;
-};
-
-typedef IPortClsPower *PPORTCLSPOWER;
-
-#undef INTERFACE
-
-#if (NTDDI_VERSION >= NTDDI_WINXP)
-DEFINE_GUID(IID_IMusicTechnology,
-0x80396C3CL, 0xCBCB, 0x409B, 0x9F, 0x65, 0x4F, 0x1E, 0x74, 0x67, 0xCD, 0xAF);
-#endif
-
-/* ===============================================================
-    IDmaOperations Interface
-*/
-
-/* ===============================================================
-    IPreFetchOffset Interface
-*/
-#undef INTERFACE
-#define INTERFACE IPreFetchOffset
-
-#if (NTDDI_VERSION >= NTDDI_WINXP)
-DEFINE_GUID(IID_IPreFetchOffset, 0x7000f480L, 0xed44, 0x4e8b, 0xb3, 0x8a, 0x41, 0x2f, 0x8d, 0x7a, 0x50, 0x4d);
-#endif
-
-DECLARE_INTERFACE_(IPreFetchOffset, IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(DWORD, SetPreFetchOffset)(THIS_
-      IN ULONG PreFetchOffset) PURE;
-};
-
-#define IMP_IPreFetchOffset \
-    STDMETHODIMP_(DWORD) SetPreFetchOffset(IN ULONG PreFetchOffset);
-    
-typedef IPreFetchOffset *PPREFETCHOFFSET;
-
-/* ===============================================================
-    PortCls API Functions
-*/
-
-typedef NTSTATUS
-(NTAPI *PCPFNSTARTDEVICE)(
-  IN PDEVICE_OBJECT DeviceObject,
-  IN PIRP Irp,
-  IN PRESOURCELIST ResourceList);
-
-/* This is in NTDDK.H */
-/*
-typedef NTSTATUS (*PDRIVER_ADD_DEVICE)(
-    IN struct _DRIVER_OBJECT* DriverObject,
-    IN struct _DEVICE_OBJECT* PhysicalDeviceObject);
-*/
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcAddAdapterDevice(
-  IN PDRIVER_OBJECT DriverObject,
-  IN PDEVICE_OBJECT PhysicalDeviceObject,
-  IN PCPFNSTARTDEVICE StartDevice,
-  IN ULONG MaxObjects,
-  IN ULONG DeviceExtensionSize);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcInitializeAdapterDriver(
-  IN PDRIVER_OBJECT DriverObject,
-  IN PUNICODE_STRING RegistryPathName,
-  IN PDRIVER_ADD_DEVICE AddDevice);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcGetPhysicalDeviceObject(
-  IN PDEVICE_OBJECT DeviceObject,
-  OUT PDEVICE_OBJECT *PhysicalDeviceObject);
-
-/* ===============================================================
-    Factories (TODO: Move elsewhere)
-*/
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcNewDmaChannel(
-  OUT PDMACHANNEL* OutDmaChannel,
-  IN PUNKNOWN OuterUnknown OPTIONAL,
-  IN POOL_TYPE PoolType,
-  IN PDEVICE_DESCRIPTION DeviceDescription,
-  IN PDEVICE_OBJECT DeviceObject);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcNewInterruptSync(
-  OUT PINTERRUPTSYNC* OUtInterruptSync,
-  IN PUNKNOWN OuterUnknown OPTIONAL,
-  IN PRESOURCELIST ResourceList,
-  IN ULONG ResourceIndex,
-  IN INTERRUPTSYNCMODE Mode);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcNewMiniport(
-  OUT PMINIPORT* OutMiniport,
-  IN REFCLSID ClassId);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcNewPort(
-  OUT PPORT* OutPort,
-  IN REFCLSID ClassId);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcNewRegistryKey(
-  OUT PREGISTRYKEY* OutRegistryKey,
-  IN PUNKNOWN OuterUnknown OPTIONAL,
-  IN ULONG RegistryKeyType,
-  IN ACCESS_MASK DesiredAccess,
-  IN PVOID DeviceObject OPTIONAL,
-  IN PVOID SubDevice OPTIONAL,
-  IN POBJECT_ATTRIBUTES ObjectAttributes OPTIONAL,
-  IN ULONG CreateOptions OPTIONAL,
-  OUT PULONG Disposition OPTIONAL);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcNewResourceList(
-  OUT PRESOURCELIST* OutResourceList,
-  IN PUNKNOWN OuterUnknown OPTIONAL,
-  IN POOL_TYPE PoolType,
-  IN PCM_RESOURCE_LIST TranslatedResources,
-  IN PCM_RESOURCE_LIST UntranslatedResources);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcNewResourceSublist(
-  OUT PRESOURCELIST* OutResourceList,
-  IN PUNKNOWN OuterUnknown OPTIONAL,
-  IN POOL_TYPE PoolType,
-  IN PRESOURCELIST ParentList,
-  IN ULONG MaximumEntries);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcNewServiceGroup(
-  OUT PSERVICEGROUP* OutServiceGroup,
-  IN PUNKNOWN OuterUnknown OPTIONAL);
-
-
-/* ===============================================================
-    IRP Handling
-*/
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcDispatchIrp(
-  IN PDEVICE_OBJECT DeviceObject,
-  IN PIRP Irp);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcCompleteIrp(
-  IN PDEVICE_OBJECT DeviceObject,
-  IN PIRP Irp,
-  IN NTSTATUS Status);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcForwardIrpSynchronous(
-  IN PDEVICE_OBJECT DeviceObject,
-  IN PIRP Irp);
-
-/* ===============================================================
-    Power Management
-*/
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcRegisterAdapterPowerManagement(
-  IN PUNKNOWN pUnknown,
-  IN PVOID pvContext1);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcUnregisterAdapterPowerManagement(
-  IN PDEVICE_OBJECT DeviceObject);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcRequestNewPowerState(
-  IN PDEVICE_OBJECT pDeviceObject,
-  IN DEVICE_POWER_STATE RequestedNewState);
-
-/* ===============================================================
-    Properties
-*/
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcGetDeviceProperty(
-  IN PVOID DeviceObject,
-  IN DEVICE_REGISTRY_PROPERTY DeviceProperty,
-  IN ULONG BufferLength,
-  OUT PVOID PropertyBuffer,
-  OUT PULONG ResultLength);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcCompletePendingPropertyRequest(
-  IN PPCPROPERTY_REQUEST PropertyRequest,
-  IN NTSTATUS NtStatus);
-
-/* ===============================================================
-    I/O Timeouts
-*/
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcRegisterIoTimeout(
-  IN PDEVICE_OBJECT pDeviceObject,
-  IN PIO_TIMER_ROUTINE pTimerRoutine,
-  IN PVOID pContext);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcUnregisterIoTimeout(
-  IN PDEVICE_OBJECT pDeviceObject,
-  IN PIO_TIMER_ROUTINE pTimerRoutine,
-  IN PVOID pContext);
-
-/* ===============================================================
-    Physical Connections
-*/
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcRegisterPhysicalConnection(
-  IN PDEVICE_OBJECT DeviceObject,
-  IN PUNKNOWN FromUnknown,
-  IN ULONG FromPin,
-  IN PUNKNOWN ToUnknown,
-  IN ULONG ToPin);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcRegisterPhysicalConnectionFromExternal(
-  IN PDEVICE_OBJECT DeviceObject,
-  IN PUNICODE_STRING FromString,
-  IN ULONG FromPin,
-  IN PUNKNOWN ToUnknown,
-  IN ULONG ToPin);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcRegisterPhysicalConnectionToExternal(
-  IN PDEVICE_OBJECT DeviceObject,
-  IN PUNKNOWN FromUnknown,
-  IN ULONG FromPin,
-  IN PUNICODE_STRING ToString,
-  IN ULONG ToPin);
-
-DECLARE_HANDLE(PCSTREAMRESOURCE);
-
-typedef enum _PcStreamResourceType {
-  ePcStreamResourceInterrupt,
-  ePcStreamResourceThread,
-  ePcStreamResourceSet
-} PcStreamResourceType, *PPcStreamResourceType;
-
-typedef struct _PCSTREAMRESOURCE_DESCRIPTOR {
-  ULONG Size;
-  ULONG Flags;
-  PDEVICE_OBJECT Pdo;
-  PcStreamResourceType Type;
-  union {
-    struct {
-      ULONG Version;
-      PVOID Generic;
-    } Interrupt;
-    PETHREAD Thread;
-    PVOID ResourceSet;
-  } Resource;
-} PCSTREAMRESOURCE_DESCRIPTOR, *PPCSTREAMRESOURCE_DESCRIPTOR;
-
-FORCEINLINE
-VOID
-PCSTREAMRESOURCE_DESCRIPTOR_INIT(
-  OUT PPCSTREAMRESOURCE_DESCRIPTOR Resource)
-{
-  RtlZeroMemory(Resource, sizeof(PCSTREAMRESOURCE_DESCRIPTOR));
-  Resource->Size = sizeof(PCSTREAMRESOURCE_DESCRIPTOR);
-}
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcAddStreamResource(
-  IN PDEVICE_OBJECT PhysicalDeviceObject,
-  IN PVOID ResourceSet,
-  IN PPCSTREAMRESOURCE_DESCRIPTOR ResourceDescriptor,
-  OUT PCSTREAMRESOURCE *ResourceHandle);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcRemoveStreamResource(
-  IN PCSTREAMRESOURCE ResourceHandle);
-
-/* ===============================================================
-    Misc
-*/
-
-PORTCLASSAPI ULONGLONG NTAPI
-PcGetTimeInterval(
-  IN ULONGLONG Since);
-
-#define GTI_SECONDS(t)      (ULONGLONG(t)*10000000)
-#define GTI_MILLISECONDS(t) (ULONGLONG(t)*10000)
-#define GTI_MICROSECONDS(t) (ULONGLONG(t)*10)
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcRegisterSubdevice(
-  IN PDEVICE_OBJECT DeviceObject,
-  IN PWCHAR Name,
-  IN PUNKNOWN Unknown);
-
-/* ===============================================================
-    Digital Rights Management Functions
-    Implemented in XP and above
-*/
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcAddContentHandlers(
-  IN ULONG ContentId,
-  IN PVOID *paHandlers,
-  IN ULONG NumHandlers);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcCreateContentMixed(
-  IN PULONG paContentId,
-  IN ULONG cContentId,
-  OUT PULONG pMixedContentId);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcDestroyContent(
-  IN ULONG ContentId);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcForwardContentToDeviceObject(
-  IN ULONG ContentId,
-  IN PVOID Reserved,
-  IN PCDRMFORWARD DrmForward);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcForwardContentToFileObject(
-  IN ULONG ContentId,
-  IN PFILE_OBJECT FileObject);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcForwardContentToInterface(
-  IN ULONG ContentId,
-  IN PUNKNOWN pUnknown,
-  IN ULONG NumMethods);
-
-PORTCLASSAPI NTSTATUS NTAPI
-PcGetContentRights(
-  IN ULONG ContentId,
-  OUT PDRMRIGHTS DrmRights);
-
-#if ((NTDDI_VERSION >= NTDDI_VISTA))
-
-DEFINE_GUID(IID_IPortClsRuntimePower,
-0xe057c351, 0x430, 0x4dbc, 0xb1, 0x72, 0xc7, 0x11, 0xd4, 0xa, 0x23, 0x73);
-
-#endif
-#if ((NTDDI_VERSION >= NTDDI_WINTHRESHOLD))
-
-DEFINE_GUID(IID_IMiniportWaveRTInputStream,
-0xcd8e756a, 0x5fc7, 0x4624, 0x98, 0x4b, 0x2a, 0xf0, 0x29, 0x25, 0xb9, 0x1f);
-
-DEFINE_GUID(IID_IPortClsStreamResourceManager,
-0xe1cd9915, 0xcab1, 0x4103, 0xbb, 0x2f, 0x7d, 0xc0, 0x9c, 0x9b, 0xe9, 0x42);
-
-DEFINE_GUID(IID_IPortClsStreamResourceManager2,
-0x0d500bae, 0xd565, 0x469d, 0xa0, 0xe2, 0xf2, 0x83, 0x76, 0x0d, 0x71, 0x48);
-
-#endif
-#if ((NTDDI_VERSION >= NTDDI_VISTA))
-#if ((NTDDI_VERSION >= NTDDI_WINTHRESHOLD))
-
-DECLARE_INTERFACE_(IMiniportWaveRTInputStream, IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-    _IRQL_requires_max_(PASSIVE_LEVEL)
-    STDMETHOD_(NTSTATUS, GetReadPacket)
-        (THIS_
-        _Out_ ULONG     *PacketNumber,
-        _Out_ DWORD     *Flags,
-        _Out_ ULONG64   *PerformanceCounterValue,
-        _Out_ BOOL      *MoreData
-        )   PURE;
-};
-
-typedef IMiniportWaveRTInputStream *PMINIPORTWAVERTINPUTSTREAM;
-
-#define IMP_IMiniportWaveRTInputStream                          \
-    _IRQL_requires_max_(PASSIVE_LEVEL)                          \
-    STDMETHODIMP_(NTSTATUS) GetReadPacket                       \
-    (                                                           \
-        _Out_ ULONG     *PacketNumber,                          \
-        _Out_ DWORD     *Flags,                                 \
-        _Out_ ULONG64   *PerformanceCounterValue,               \
-        _Out_ BOOL      *MoreData                               \
-    );
-
-#endif
-
-DECLARE_INTERFACE_(IMiniportAudioSignalProcessing,IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-    STDMETHOD_(NTSTATUS,GetModes)
-    (   THIS_
-        _In_                                        ULONG   Pin,
-        _Out_writes_opt_(*NumSignalProcessingModes) GUID*   SignalProcessingModes,
-        _Inout_                                     ULONG*  NumSignalProcessingModes
-    )   PURE;
-};
-
-typedef IMiniportAudioSignalProcessing *PMINIPORTAudioSignalProcessing;
-
-#define IMP_IMiniportAudioSignalProcessing\
-    STDMETHODIMP_(NTSTATUS) GetModes\
-    (\
-        _In_                                        ULONG   Pin,\
-        _Out_writes_opt_(*NumSignalProcessingModes) GUID*   SignalProcessingModes,\
-        _Inout_                                     ULONG*  NumSignalProcessingModes\
-    );
-
-#endif
-#if ((NTDDI_VERSION >= NTDDI_WINXP))
-
-typedef
-NTSTATUS
-_IRQL_requires_max_(DISPATCH_LEVEL)
-(*PCPFNRUNTIME_POWER_CONTROL_CALLBACK)
-(
-    _In_        LPCGUID PowerControlCode,
-    _In_opt_    PVOID   InBuffer,
-    _In_        SIZE_T  InBufferSize,
-    _Out_opt_   PVOID   OutBuffer,
-    _In_        SIZE_T  OutBufferSize,
-    _Out_opt_   PSIZE_T BytesReturned,
-    _In_opt_    PVOID   Context
-);
-
-DECLARE_INTERFACE_(IPortClsRuntimePower,IUnknown)
-{
-    STDMETHOD_(NTSTATUS,SendPowerControl)
-    (
-        _In_        PDEVICE_OBJECT  _DeviceObject,
-        _In_        LPCGUID         _PowerControlCode,
-        _In_opt_    PVOID           _InBuffer,
-        _In_        SIZE_T          _InBufferSize,
-        _Out_opt_   PVOID           _OutBuffer,
-        _In_        SIZE_T          _OutBufferSize,
-        _Out_opt_   PSIZE_T         _BytesReturned
-    )   PURE;
-    STDMETHOD_(NTSTATUS,RegisterPowerControlCallback)
-    (
-        _In_        PDEVICE_OBJECT                      _DeviceObject,
-        _In_        PCPFNRUNTIME_POWER_CONTROL_CALLBACK _Callback,
-        _In_opt_    PVOID                               _Context
-    ) PURE;
-    STDMETHOD_(NTSTATUS,UnregisterPowerControlCallback)
-    (
-        _In_        PDEVICE_OBJECT  _DeviceObject
-    ) PURE;
-};
-
-typedef IPortClsRuntimePower *PPORTCLSRUNTIMEPOWER;
-
-#endif
-#if ((NTDDI_VERSION >= NTDDI_WIN8))
-
-DEFINE_GUID(IID_IMiniportAudioSignalProcessing,
-0xb532678c, 0xbe50, 0x472d, 0x99, 0x73, 0x8a, 0x6f, 0x16, 0x59, 0x49, 0x89);
-
-#endif
-#if ((NTDDI_VERSION >= NTDDI_WINTHRESHOLD))
-#if (!defined(DEFINE_ABSTRACT_IPORTCLSSTREAMRESOURCEMANAGER))
-
-#define DEFINE_ABSTRACT_IPORTCLSSTREAMRESOURCEMANAGER()         \
-    STDMETHOD_(NTSTATUS,AddStreamResource)                      \
-    (   THIS_                                                   \
-        _In_  PVOID             ResourceSet,                    \
-        _In_  PPCSTREAMRESOURCE_DESCRIPTOR ResourceDescriptor,  \
-        _Out_ PCSTREAMRESOURCE* ResourceHandle                  \
-    ) PURE;                                                     \
-    STDMETHOD_(NTSTATUS,RemoveStreamResource)                   \
-    (                                                           \
-        THIS_                                                   \
-        _In_ PCSTREAMRESOURCE   ResourceHandle                  \
-    ) PURE;
-
-#endif
-
-DECLARE_INTERFACE_(IPortClsStreamResourceManager,IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-    DEFINE_ABSTRACT_IPORTCLSSTREAMRESOURCEMANAGER()
-};
-
-typedef IPortClsStreamResourceManager *PPORTCLSStreamResourceManager;
-
-DECLARE_INTERFACE_(IPortClsStreamResourceManager2,IPortClsStreamResourceManager)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-    DEFINE_ABSTRACT_IPORTCLSSTREAMRESOURCEMANAGER()
-    STDMETHOD_(NTSTATUS,AddStreamResource2)
-    (   THIS_
-        _In_  PDEVICE_OBJECT    PhysicalDeviceObject,
-        _In_  PVOID             ResourceSet,
-        _In_  PPCSTREAMRESOURCE_DESCRIPTOR ResourceDescriptor,
-        _Out_ PCSTREAMRESOURCE* ResourceHandle
-    ) PURE;
-};
-
-typedef IPortClsStreamResourceManager2 *PPORTCLSStreamResourceManager2;
-
-#endif
-
-#if ((NTDDI_VERSION >= NTDDI_WIN10_RS2))
-
-typedef struct _PCNOTIFICATION_BUFFER
-{
-    UCHAR NotificationBuffer[1];
-} PCNOTIFICATION_BUFFER, *PPCNOTIFICATION_BUFFER;
-
-DECLARE_INTERFACE_(IPortClsNotifications,IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-    STDMETHOD_(NTSTATUS, AllocNotificationBuffer)
-    (   THIS_
-        _In_    POOL_TYPE               PoolType,
-        _In_    USHORT                  NumberOfBytes,
-        _Out_   PPCNOTIFICATION_BUFFER* NotificationBuffer
-    )   PURE;
-    STDMETHOD_(void, FreeNotificationBuffer)
-    (   THIS_
-        _In_    PPCNOTIFICATION_BUFFER  NotificationBuffer
-    )   PURE;
-    STDMETHOD_(void, SendNotification)
-    (   THIS_
-        _In_    const GUID*             NotificationId,
-        _In_    PPCNOTIFICATION_BUFFER  NotificationBuffer
-    )   PURE;
-};
-
-typedef IPortClsNotifications *PPORTCLSNOTIFICATIONS;
-
-#endif
-
-#if (NTDDI_VERSION >= NTDDI_WINTHRESHOLD)
-
-typedef enum{
-    PcRebalanceNotSupported = 0,
-    PcRebalanceRemoveSubdevices
-} PC_REBALANCE_TYPE;
-
-typedef enum _PC_EXIT_LATENCY {
-    PcExitLatencyInstant = 0,
-    PcExitLatencyFast,
-    PcExitLatencyResponsive
-} PC_EXIT_LATENCY, *PPC_EXIT_LATENCY;
-
-#define DEFINE_ABSTRACT_ADAPTERPNPMANAGEMENT()                  \
-    STDMETHOD_(PC_REBALANCE_TYPE, GetSupportedRebalanceType)    \
-    (   THIS                                                    \
-    )   PURE;                                                   \
-    STDMETHOD_(void, PnpQueryStop)                              \
-    (   THIS                                                    \
-    )   PURE;                                                   \
-    STDMETHOD_(void, PnpCancelStop)                             \
-    (   THIS                                                    \
-    )   PURE;                                                   \
-    STDMETHOD_(void, PnpStop)                                   \
-    (   THIS                                                    \
-    )   PURE;
-
-#define DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT()                \
-    STDMETHOD_(void,PowerChangeState)                           \
-    (   THIS_                                                   \
-        _In_      POWER_STATE     NewState                      \
-    )   PURE;                                                   \
-    STDMETHOD_(NTSTATUS,QueryPowerChangeState)                  \
-    (   THIS_                                                   \
-        _In_      POWER_STATE     NewStateQuery                 \
-    )   PURE;                                                   \
-    STDMETHOD_(NTSTATUS,QueryDeviceCapabilities)                \
-    (   THIS_                                                   \
-        _Inout_updates_bytes_(sizeof(DEVICE_CAPABILITIES)) PDEVICE_CAPABILITIES    PowerDeviceCaps       \
-    )   PURE;
-
-#define DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT2()               \
-    STDMETHOD_(void,PowerChangeState2)                          \
-    (   THIS_                                                   \
-        _In_      DEVICE_POWER_STATE    NewDeviceState,         \
-        _In_      SYSTEM_POWER_STATE    NewSystemState          \
-    )   PURE;
-
-#define DEFINE_ABSTRACT_MINIPORTPNPNOTIFY()                     \
-    STDMETHOD_(void, PnpStop)                                   \
-    (   THIS                                                    \
-    )   PURE;
-
-DEFINE_GUID(IID_IPortWMIRegistration,
-0xd80b18e7, 0x804c, 0x4e1e, 0x82, 0xd3, 0x24, 0x61, 0xec, 0x6, 0xe7, 0xc7);
-
-DEFINE_GUID(IID_IPortClsSubdeviceEx,
-0xc3d5e80c, 0x7f55, 0x40c5, 0x88, 0xb2, 0x62, 0x10, 0xd0, 0xcb, 0x2b, 0x59);
-
-DEFINE_GUID(IID_IPinName,
-0x29cc9ab1, 0xe89d, 0x413c, 0xb6, 0xb2, 0xf6, 0xd5, 0x0, 0x5, 0xd0, 0x63);
-
-DEFINE_GUID(IID_IAdapterPnpManagement,
-0x706f2368L, 0x4086, 0x47f5, 0xb9, 0x13, 0x57, 0xb7, 0x6e, 0xed, 0x1a, 0x32);
-
-DEFINE_GUID(IID_IMiniportPnpNotify,
-0x6b735365L, 0x9487, 0x464c, 0x93, 0xe3, 0xfa, 0x2c, 0x63, 0x91, 0xd5, 0xa4);
-
-DEFINE_GUID(IID_IPortClsPnp,
-0x0485791b, 0x17f5, 0x4b73, 0x90, 0x2a, 0x20, 0x34, 0x48, 0x60, 0xb9, 0xca);
-
-DEFINE_GUID(IID_IAdapterPowerManagement2,
-0xE0F92E5DL, 0x67F5, 0x48EE, 0xB5, 0x7A, 0x7D, 0x1E, 0x90, 0xC5, 0xF4, 0x3D);
-
-DEFINE_GUID(IID_IAdapterPowerManagement3,
-0xA8C7303EL, 0xF80C, 0x4BC9, 0xB2, 0xE3, 0xFB, 0x2D, 0x08, 0xBE, 0x92, 0x0F);
-
-DEFINE_GUID(IID_IWaveCyclicClock,
-0xdec1ec78L, 0x419a, 0x11d1, 0xad, 0x09, 0x00, 0xc0, 0x4f, 0xb9, 0x1b, 0xc4);
-
-DEFINE_GUID(IID_IWavePciClock,
-0xd5d7a256L, 0x5d10, 0x11d1, 0xad, 0xae, 0x00, 0xc0, 0x4f, 0xb9, 0x1b, 0xc4);
-
-DEFINE_GUID(IID_IMiniportStreamAudioEngineNode,
-0xbd6eeb4b, 0xe6e5, 0x40fd, 0x8d, 0x5a, 0x5b, 0x1d, 0xcd, 0xe2, 0xc, 0x42);
-
-DEFINE_GUID(IID_IMiniportStreamAudioEngineNode2,
-0xaeb7f86a, 0x6cba, 0x44cf, 0xa2, 0xd2, 0xb3, 0xfa, 0x5b, 0x69, 0x68, 0x17);
-
-DEFINE_GUID(IID_IPortClsNotifications,
-0x1E092CE2L, 0xDB25, 0x483B, 0x84, 0x46, 0xB0, 0x96, 0x12, 0x15, 0x25, 0x8B);
-
-DECLARE_INTERFACE_(IAdapterPnpManagement,IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-    DEFINE_ABSTRACT_ADAPTERPNPMANAGEMENT()
-};
-
-typedef IAdapterPnpManagement *PADAPTERPNPMANAGEMENT;
-
-#define IMP_IAdapterPnpManagement                               \
-    STDMETHODIMP_(PC_REBALANCE_TYPE) GetSupportedRebalanceType  \
-    (                                                           \
-    );                                                          \
-    STDMETHODIMP_(void) PnpQueryStop                            \
-    (                                                           \
-    );                                                          \
-    STDMETHODIMP_(void) PnpCancelStop                           \
-    (                                                           \
-    );                                                          \
-    STDMETHODIMP_(void) PnpStop                                 \
-    (                                                           \
-    )
-
-DECLARE_INTERFACE_(IMiniportPnpNotify,IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-    DEFINE_ABSTRACT_MINIPORTPNPNOTIFY()
-};
-
-typedef IMiniportPnpNotify *PMINIPORTPNPNOTIFY;
-
-#define IMP_IMiniportPnpNotify                                  \
-    STDMETHODIMP_(void) PnpStop                                 \
-    (                                                           \
-    )
-
-DECLARE_INTERFACE_(IPortClsPnp,IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS,RegisterAdapterPnpManagement)
-    (  THIS_
-        _In_      PUNKNOWN        pUnknown,
-        _In_      PDEVICE_OBJECT  DeviceObject
-    )   PURE;
-    STDMETHOD_(NTSTATUS,UnregisterAdapterPnpManagement)
-    (  THIS_
-        _In_      PDEVICE_OBJECT  DeviceObject
-    )   PURE;
-};
-
-typedef IPortClsPnp *PPORTCLSPNP;
-
-DECLARE_INTERFACE_(IAdapterPowerManagement2,IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-    DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT()
-
-    STDMETHOD_(void,PowerChangeState2)
-    (   THIS_
-        _In_      DEVICE_POWER_STATE     NewDeviceState,
-        _In_      SYSTEM_POWER_STATE     NewSystemState
-    )   PURE;
-};
-
-typedef IAdapterPowerManagement2 *PADAPTERPOWERMANAGEMENT2;
-
-#define IMP_IAdapterPowerManagement2\
-    IMP_IAdapterPowerManagement;\
-    STDMETHODIMP_(void) PowerChangeState2\
-    (   _In_      DEVICE_POWER_STATE     NewDeviceState,\
-        _In_      SYSTEM_POWER_STATE     NewSystemState\
-    );\
-
-
-DECLARE_INTERFACE_(IAdapterPowerManagement3,IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-    DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT()
-    DEFINE_ABSTRACT_ADAPTERPOWERMANAGEMENT2()
-
-    STDMETHOD_(void,PowerChangeState3)
-    (   THIS_
-        _In_    DEVICE_POWER_STATE      NewDeviceState,
-        _In_    SYSTEM_POWER_STATE      NewSystemState,
-        _In_    PC_EXIT_LATENCY         D3ExitLatency
-    )   PURE;
-
-    STDMETHOD_(NTSTATUS,D3ExitLatencyChanged)
-    (   THIS_
-        _In_      PC_EXIT_LATENCY       NewD3ExitLatency
-    )   PURE;
-};
-
-typedef IAdapterPowerManagement3 *PADAPTERPOWERMANAGEMENT3;
-
-#define IMP_IAdapterPowerManagement3\
-    IMP_IAdapterPowerManagement2;\
-    STDMETHODIMP_(void) PowerChangeState3\
-    (   _In_    DEVICE_POWER_STATE      NewDeviceState,\
-        _In_    SYSTEM_POWER_STATE      NewSystemState,\
-        _In_    PC_EXIT_LATENCY         D3ExitLatency\
-    );\
-    STDMETHODIMP_(NTSTATUS) D3ExitLatencyChanged\
-    (   _In_    PC_EXIT_LATENCY         NewD3ExitLatency\
-    );\
-
-
-DECLARE_INTERFACE_(IPortClsSubdeviceEx,IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS, UpdatePinDescriptor)
-    (
-        _In_      ULONG             _ulPinId,
-        _In_      ULONG             _ulFlags,
-        _In_      PPCPIN_DESCRIPTOR _pPinDescriptor
-    ) PURE;
-};
-
-#define PCUPDATE_PIN_DESC_FLAG_DATARANGES 0x00000001
-
-typedef IPortClsSubdeviceEx *PPORTCLSSubdeviceEx;
-
-DECLARE_INTERFACE_(IPortWMIRegistration,IUnknown)
-{
-    DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS,RegisterWMIProvider)
-    (   THIS_
-        PDEVICE_OBJECT,
-        PVOID
-    ) PURE;
-    STDMETHOD_(NTSTATUS,UnregisterWMIProvider)
-    (
-        THIS_
-        PDEVICE_OBJECT
-    ) PURE;
+    STDMETHOD_(NTSTATUS, RegisterWMIProvider)(THIS_ PDEVICE_OBJECT, PVOID) PURE;
+    STDMETHOD_(NTSTATUS, UnregisterWMIProvider)(THIS_ PDEVICE_OBJECT) PURE;
 };
 
 typedef IPortWMIRegistration *PPORTWMIREGISTRATION;
 
-DECLARE_INTERFACE_(IPinName,IUnknown)
+#undef INTERFACE
+#define INTERFACE IPreFetchOffset
+DECLARE_INTERFACE_(IPreFetchOffset, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(VOID, SetPreFetchOffset)(THIS_ _In_ ULONG PreFetchOffset) PURE;
+};
 
-    STDMETHOD_(NTSTATUS,GetPinName)
-    (   THIS_
-        _In_      PIRP            Irp,
-        _In_      PKSP_PIN        Pin,
-        _Out_     PVOID           Data
-    )   PURE;
+typedef IPreFetchOffset *PPREFETCHOFFSET;
+
+#undef INTERFACE
+#define INTERFACE IUnregisterSubdevice
+DECLARE_INTERFACE_(IUnregisterSubdevice, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(NTSTATUS, UnregisterSubdevice)(THIS_ _In_ PDEVICE_OBJECT DeviceObject, _In_ PUNKNOWN Unknown) PURE;
+};
+
+typedef IUnregisterSubdevice *PUNREGISTERSUBDEVICE;
+
+#undef INTERFACE
+#define INTERFACE IUnregisterPhysicalConnection
+DECLARE_INTERFACE_(IUnregisterPhysicalConnection, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(NTSTATUS, UnregisterPhysicalConnection)(THIS_
+        _In_ PDEVICE_OBJECT DeviceObject,
+        _In_ PUNKNOWN FromUnknown,
+        _In_ ULONG FromPin,
+        _In_ PUNKNOWN ToUnknown,
+        _In_ ULONG ToPin) PURE;
+    STDMETHOD_(NTSTATUS, UnregisterPhysicalConnectionToExternal)(THIS_
+        _In_ PDEVICE_OBJECT DeviceObject,
+        _In_ PUNKNOWN FromUnknown,
+        _In_ ULONG FromPin,
+        _In_ PUNICODE_STRING ToString,
+        _In_ ULONG ToPin) PURE;
+    STDMETHOD_(NTSTATUS, UnregisterPhysicalConnectionFromExternal)(THIS_
+        _In_ PDEVICE_OBJECT DeviceObject,
+        _In_ PUNICODE_STRING FromString,
+        _In_ ULONG FromPin,
+        _In_ PUNKNOWN ToUnknown,
+        _In_ ULONG ToPin) PURE;
+};
+
+typedef IUnregisterPhysicalConnection *PUNREGISTERPHYSICALCONNECTION;
+
+#undef INTERFACE
+#define INTERFACE IPinName
+DECLARE_INTERFACE_(IPinName, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(NTSTATUS, GetPinName)(THIS_ _In_ PIRP Irp, _In_ PKSP_PIN Pin, _Out_ PVOID Data) PURE;
 };
 
 typedef IPinName *PIPINNAME;
 
-#define IMP_IPinName                        \
-    STDMETHODIMP_(NTSTATUS) GetPinName      \
-    (       _In_      PIRP            Irp,  \
-            _In_      PKSP_PIN        Pin,  \
-            _Out_     PVOID           Data  \
-    );
+typedef enum
+{
+    eMixFormat,
+    eDeviceFormat,
+    eSupportedDeviceFormats
+} eEngineFormatType;
 
-DECLARE_INTERFACE_(IMiniportStreamAudioEngineNode,IUnknown)
+typedef enum
+{
+    eVolumeAttribute,
+    eMuteAttribute,
+    ePeakMeterAttribute
+} eChannelTargetType;
+
+#undef INTERFACE
+#define INTERFACE IMiniportAudioEngineNode
+DECLARE_INTERFACE_(IMiniportAudioEngineNode, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-
-    STDMETHOD_(NTSTATUS,GetLfxState)
-    (   THIS_
-        _Out_ BOOL *pbEnable
-    )   PURE;
-    STDMETHOD_(NTSTATUS,SetLfxState)
-    (   THIS_
-        _In_ BOOL bEnable
-    )   PURE;
-    STDMETHOD_(NTSTATUS,GetStreamChannelCount)
-    (   THIS_
-        _In_ eChannelTargetType targetType,
-        _Out_ UINT32 *pulChannelCount
-    )   PURE;
-    STDMETHOD_(NTSTATUS,GetStreamAttributeSteppings)
-    (   THIS_
+    STDMETHOD_(NTSTATUS, GetAudioEngineDescriptor)(THIS_ _In_ ULONG ulNodeId, _Out_ KSAUDIOENGINE_DESCRIPTOR *pAudioEngineDescriptor) PURE;
+    STDMETHOD_(NTSTATUS, GetGfxState)(THIS_ _In_ ULONG ulNodeId, _Out_ BOOL *pbEnable) PURE;
+    STDMETHOD_(NTSTATUS, SetGfxState)(THIS_ _In_ ULONG ulNodeId, _In_ BOOL bEnable) PURE;
+    STDMETHOD_(NTSTATUS, GetEngineFormatSize)(THIS_ _In_ ULONG ulNodeId, _In_ eEngineFormatType formatType, _Out_ ULONG *pulFormatSize) PURE;
+    STDMETHOD_(NTSTATUS, GetMixFormat)(THIS_ _In_ ULONG ulNodeId, _Out_ KSDATAFORMAT_WAVEFORMATEX *pFormat, _In_ ULONG ulBufferSize) PURE;
+    STDMETHOD_(NTSTATUS, GetDeviceFormat)(THIS_ _In_ ULONG ulNodeId, _Out_ KSDATAFORMAT_WAVEFORMATEX *pFormat, _In_ ULONG ulBufferSize) PURE;
+    STDMETHOD_(NTSTATUS, SetDeviceFormat)(THIS_ _In_ ULONG ulNodeId, _In_ KSDATAFORMAT_WAVEFORMATEX *pFormat, _In_ ULONG ulBufferSize) PURE;
+    STDMETHOD_(NTSTATUS, GetSupportedDeviceFormats)(THIS_ _In_ ULONG ulNodeId, _Out_ KSMULTIPLE_ITEM *pFormats, _In_ ULONG ulBufferSize) PURE;
+    STDMETHOD_(NTSTATUS, GetDeviceChannelCount)(THIS_ _In_ ULONG ulNodeId, _In_ eChannelTargetType targetType, _Out_ UINT32 *pulChannelCount) PURE;
+    STDMETHOD_(NTSTATUS, GetDeviceAttributeSteppings)(THIS_
+        _In_ ULONG ulNodeId,
         _In_ eChannelTargetType targetType,
         _Out_ PKSPROPERTY_STEPPING_LONG pKsPropStepLong,
-        _In_ UINT32 ui32DataSize
-    )   PURE;
-    STDMETHOD_(NTSTATUS,GetStreamChannelVolume)
-    (   THIS_
-        _In_ UINT32 ulChannel,
-        _Out_ LONG     *plValue
-    )   PURE;
-     STDMETHOD_(NTSTATUS,SetStreamChannelVolume)
-    (   THIS_
-        _In_ UINT32                                 Channel,
-        _In_ LONG                                   TargetVolume,
-        _In_ AUDIO_CURVE_TYPE                       CurveType,
-        _In_ ULONGLONG                              CurveDuration
-    )   PURE;
-    STDMETHOD_(NTSTATUS,GetStreamChannelMute)
-    (   THIS_
-        _In_ UINT32 ulChannel,
-        _Out_ BOOL    *pbMute
-    )   PURE;
-    STDMETHOD_(NTSTATUS,SetStreamChannelMute)
-    (   THIS_
-        _In_ UINT32 ulChannel,
-        _In_ BOOL    bMute
-    )   PURE;
-    STDMETHOD_(NTSTATUS,GetStreamChannelPeakMeter)
-    (   THIS_
-        _In_ UINT32 ulChannel,
-        _Out_ LONG     *plPeakMeter
-    )   PURE;
-    STDMETHOD_(NTSTATUS,GetStreamPresentationPosition)
-    (   THIS_
-        _Out_ KSAUDIO_PRESENTATION_POSITION *pPresentationPosition
-    )   PURE;
-    STDMETHOD_(NTSTATUS,SetStreamCurrentWritePosition)
-    (   THIS_
-        _In_ ULONG ulCurrentWritePosition
-    )   PURE;
-    STDMETHOD_(NTSTATUS,GetStreamLinearBufferPosition)
-    (   THIS_
-        _Out_ ULONGLONG *pullLinearBufferPosition
-    )   PURE;
-    STDMETHOD_(NTSTATUS,SetStreamLoopbackProtection)
-    (   THIS_
-        _In_ CONSTRICTOR_OPTION ProtectionOption
-    )   PURE;
+        _In_ UINT32 ui32DataSize) PURE;
+    STDMETHOD_(NTSTATUS, GetDeviceChannelVolume)(THIS_ _In_ ULONG ulNodeId, _In_ UINT32 ulChannel, _Out_ LONG *plVolume) PURE;
+    STDMETHOD_(NTSTATUS, SetDeviceChannelVolume)(THIS_ _In_ ULONG ulNodeId, _In_ UINT32 ulChannel, _In_ LONG lVolume) PURE;
+    STDMETHOD_(NTSTATUS, GetDeviceChannelMute)(THIS_ _In_ ULONG ulNodeId, _In_ UINT32 ulChannel, _Out_ BOOL *pbMute) PURE;
+    STDMETHOD_(NTSTATUS, SetDeviceChannelMute)(THIS_ _In_ ULONG ulNodeId, _In_ UINT32 ulChannel, _In_ BOOL bMute) PURE;
+    STDMETHOD_(NTSTATUS, GetDeviceChannelPeakMeter)(THIS_ _In_ ULONG ulNodeId, _In_ UINT32 ulChannel, _Out_ LONG *plPeakMeter) PURE;
+    STDMETHOD_(NTSTATUS, GetBufferSizeRange)(THIS_
+        _In_ ULONG ulNodeId,
+        _In_ KSDATAFORMAT_WAVEFORMATEX *pKsDataFormatWfx,
+        _Out_ KSAUDIOENGINE_BUFFER_SIZE_RANGE *pBufferSizeRange) PURE;
+};
+
+typedef IMiniportAudioEngineNode *PIMINIPORTAudioEngineNode;
+
+#undef INTERFACE
+#define INTERFACE IMiniportStreamAudioEngineNode
+DECLARE_INTERFACE_(IMiniportStreamAudioEngineNode, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(NTSTATUS, GetLfxState)(THIS_ _Out_ BOOL *pbEnable) PURE;
+    STDMETHOD_(NTSTATUS, SetLfxState)(THIS_ _In_ BOOL bEnable) PURE;
+    STDMETHOD_(NTSTATUS, GetStreamChannelCount)(THIS_ _In_ eChannelTargetType targetType, _Out_ UINT32 *pulChannelCount) PURE;
+    STDMETHOD_(NTSTATUS, GetStreamAttributeSteppings)(THIS_
+        _In_ eChannelTargetType targetType,
+        _Out_ PKSPROPERTY_STEPPING_LONG pKsPropStepLong,
+        _In_ UINT32 ui32DataSize) PURE;
+    STDMETHOD_(NTSTATUS, GetStreamChannelVolume)(THIS_ _In_ UINT32 ulChannel, _Out_ LONG *plValue) PURE;
+    STDMETHOD_(NTSTATUS, SetStreamChannelVolume)(THIS_
+        _In_ UINT32 Channel,
+        _In_ LONG TargetVolume,
+        _In_ AUDIO_CURVE_TYPE CurveType,
+        _In_ ULONGLONG CurveDuration) PURE;
+    STDMETHOD_(NTSTATUS, GetStreamChannelMute)(THIS_ _In_ UINT32 ulChannel, _Out_ BOOL *pbMute) PURE;
+    STDMETHOD_(NTSTATUS, SetStreamChannelMute)(THIS_ _In_ UINT32 ulChannel, _In_ BOOL bMute) PURE;
+    STDMETHOD_(NTSTATUS, GetStreamChannelPeakMeter)(THIS_ _In_ UINT32 ulChannel, _Out_ LONG *plPeakMeter) PURE;
+    STDMETHOD_(NTSTATUS, GetStreamPresentationPosition)(THIS_ _Out_ KSAUDIO_PRESENTATION_POSITION *pPresentationPosition) PURE;
+    STDMETHOD_(NTSTATUS, SetStreamCurrentWritePosition)(THIS_ _In_ ULONG ulCurrentWritePosition) PURE;
+    STDMETHOD_(NTSTATUS, GetStreamLinearBufferPosition)(THIS_ _Out_ ULONGLONG *pullLinearBufferPosition) PURE;
+    STDMETHOD_(NTSTATUS, SetStreamLoopbackProtection)(THIS_ _In_ CONSTRICTOR_OPTION ProtectionOption) PURE;
 };
 
 typedef IMiniportStreamAudioEngineNode *PIMINIPORTStreamAudioEngineNode;
 
-#define IMP_IMiniportStreamAudioEngineNode                    \
-    STDMETHODIMP_(NTSTATUS) GetLfxState  \
-    (       \
-        _Out_ BOOL *pbEnable\
-    );\
-    STDMETHODIMP_(NTSTATUS) SetLfxState  \
-    (       \
-        _In_ BOOL bEnable\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetStreamChannelCount  \
-    (       \
-        _In_ eChannelTargetType targetType,\
-        _Out_ UINT32 *pulChannelCount\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetStreamAttributeSteppings  \
-    (       \
-        _In_ eChannelTargetType targetType,\
-        _Out_ PKSPROPERTY_STEPPING_LONG pKsPropStepLong,\
-        _In_ UINT32 ui32DataSize\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetStreamChannelVolume  \
-    (       \
-        _In_ UINT32 ulChannel,\
-        _Out_ LONG *plVolume\
-    );\
-    STDMETHODIMP_(NTSTATUS) SetStreamChannelVolume  \
-    (       \
-        _In_ UINT32                                 Channel, \
-        _In_ LONG                                   TargetVolume, \
-        _In_ AUDIO_CURVE_TYPE                       CurveType, \
-        _In_ ULONGLONG                              CurveDuration \
-    );\
-    STDMETHODIMP_(NTSTATUS) GetStreamChannelMute  \
-    (       \
-        _In_ UINT32 ulChannel,\
-        _Out_ BOOL *pbMute\
-    );\
-    STDMETHODIMP_(NTSTATUS) SetStreamChannelMute  \
-    (       \
-        _In_ UINT32 ulChannel,\
-        _In_ BOOL bMute\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetStreamChannelPeakMeter  \
-    (       \
-        _In_ UINT32 ulChannel,\
-        _Out_ LONG    *plPeakMeter\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetStreamPresentationPosition  \
-    (       \
-        _Out_ KSAUDIO_PRESENTATION_POSITION *pPresentationPosition\
-    );\
-    STDMETHODIMP_(NTSTATUS) SetStreamCurrentWritePosition  \
-    (       \
-        _In_ ULONG ulCurrentWritePosition\
-    );\
-    STDMETHODIMP_(NTSTATUS) GetStreamLinearBufferPosition  \
-    (       \
-        _Out_ ULONGLONG *pullLinearBufferPosition\
-    );\
-    STDMETHODIMP_(NTSTATUS) SetStreamLoopbackProtection  \
-    (       \
-        _In_ CONSTRICTOR_OPTION ProtectionOption\
-    );
-
-DECLARE_INTERFACE_(IMiniportStreamAudioEngineNode2,IUnknown)
+#undef INTERFACE
+#define INTERFACE IMiniportStreamAudioEngineNode2
+DECLARE_INTERFACE_(IMiniportStreamAudioEngineNode2, IUnknown)
 {
     DEFINE_ABSTRACT_UNKNOWN()
-    STDMETHOD_(NTSTATUS,SetStreamCurrentWritePositionForLastBuffer)
-    (   THIS_
-        _In_ ULONG _ulWritePosition
-    )   PURE;
+    STDMETHOD_(NTSTATUS, SetStreamCurrentWritePositionForLastBuffer)(THIS_ _In_ ULONG _ulWritePosition) PURE;
 };
 
 typedef IMiniportStreamAudioEngineNode2 *PIMINIPORTStreamAudioEngineNode2;
 
-#define IMP_IMiniportStreamAudioEngineNode2  \
-    STDMETHODIMP_(NTSTATUS) SetStreamCurrentWritePositionForLastBuffer  \
-    (   \
-        _In_ ULONG _ulWritePosition\
-        \
-    );
-
-#if ((NTDDI_VERSION >= NTDDI_WINTHRESHOLD))
-
-
-#endif
-
-#endif
-
-#undef INTERFACE
-
-#define IID_IAdapterPowerManagment IID_IAdapterPowerManagement
-#define IID_IAdapterPowerManagment2 IID_IAdapterPowerManagement2
-#define IMP_IMiniportMidi IMP_IMiniport; STDMETHODIMP_(NTSTATUS) Init(_In_ PUNKNOWN UnknownAdapter, _In_ PRESOURCELIST ResourceList, _In_ PPORTMIDI Port, _Out_ PSERVICEGROUP * ServiceGroup); STDMETHODIMP_(void) Service(void); STDMETHODIMP_(NTSTATUS) NewStream(_Out_ PMINIPORTMIDISTREAM * Stream, _In_opt_ PUNKNOWN OuterUnknown, _In_ POOL_TYPE PoolType, _In_ ULONG Pin, _In_ BOOLEAN Capture, _In_ PKSDATAFORMAT DataFormat, _Out_ PSERVICEGROUP * ServiceGroup)
-#define IMP_IMiniportMidiStream STDMETHODIMP_(NTSTATUS) SetFormat(_In_ PKSDATAFORMAT DataFormat); STDMETHODIMP_(NTSTATUS) SetState(_In_ KSSTATE State); STDMETHODIMP_(NTSTATUS) Read(_In_ PVOID BufferAddress, _In_ ULONG BufferLength, _Out_ PULONG BytesRead); STDMETHODIMP_(NTSTATUS) Write(_In_ PVOID BufferAddress, _In_ ULONG BytesToWrite, _Out_ PULONG BytesWritten)
-#define IMP_IPinCount STDMETHODIMP_(void) PinCount(_In_ ULONG PinId, _Inout_ PULONG FilterNecessary, _Inout_ PULONG FilterCurrent, _Inout_ PULONG FilterPossible, _Inout_ PULONG GlobalCurrent, _Inout_ PULONG GlobalPossible)
-#define IMP_IPortClsNotifications STDMETHODIMP_(NTSTATUS) AllocNotificationBuffer(_In_ POOL_TYPE PoolType, _In_ USHORT NumberOfBytes, _Out_ PPCNOTIFICATION_BUFFER * NotificationBuffer); STDMETHODIMP_(void) FreeNotificationBuffer(_In_ PPCNOTIFICATION_BUFFER NotificationBuffer); STDMETHODIMP_(void) SendNotification(_In_ const GUID * NotificationId, _In_ PPCNOTIFICATION_BUFFER NotificationBuffer)
-#define PADAPTERPOWERMANAGMENT PADAPTERPOWERMANAGEMENT
-#define PADAPTERPOWERMANAGMENT2 PADAPTERPOWERMANAGEMENT2
-
-typedef NTSTATUS NTAPI EVT_PC_POST_PO_FX_REGISTER_DEVICE(PVOID, POHANDLE);
-
-typedef void NTAPI EVT_PC_PRE_PO_FX_UNREGISTER_DEVICE(PVOID, POHANDLE);
-
-typedef struct IAdapterPnpManagementVtbl IAdapterPnpManagementVtbl;
-
-typedef struct IAdapterPowerManagement2Vtbl IAdapterPowerManagement2Vtbl;
-
-typedef struct IAdapterPowerManagement3Vtbl IAdapterPowerManagement3Vtbl;
-
-typedef struct IAdapterPowerManagementVtbl IAdapterPowerManagementVtbl;
-
-typedef struct IDmaChannelVtbl IDmaChannelVtbl;
-
-typedef struct IDrmPort2Vtbl IDrmPort2Vtbl;
-
-typedef struct IDrmPortVtbl IDrmPortVtbl;
-
-typedef struct IInterruptSyncVtbl IInterruptSyncVtbl;
-
-typedef struct IMiniportAudioEngineNodeVtbl IMiniportAudioEngineNodeVtbl;
-
-typedef struct IMiniportAudioSignalProcessingVtbl IMiniportAudioSignalProcessingVtbl;
-
-typedef struct IMiniportMidiStreamVtbl IMiniportMidiStreamVtbl;
-
-typedef struct IMiniportMidiVtbl IMiniportMidiVtbl;
-
-typedef struct IMiniportPnpNotifyVtbl IMiniportPnpNotifyVtbl;
-
-typedef struct IMiniportStreamAudioEngineNode2Vtbl IMiniportStreamAudioEngineNode2Vtbl;
-
-typedef struct IMiniportStreamAudioEngineNodeVtbl IMiniportStreamAudioEngineNodeVtbl;
-
-typedef struct IMiniportTopologyVtbl IMiniportTopologyVtbl;
-
-typedef struct IMiniportVtbl IMiniportVtbl;
-
-typedef struct IMiniportWaveCyclicStreamVtbl IMiniportWaveCyclicStreamVtbl;
-
-typedef struct IMiniportWaveCyclicVtbl IMiniportWaveCyclicVtbl;
-
-typedef struct IMiniportWavePciStreamVtbl IMiniportWavePciStreamVtbl;
-
-typedef struct IMiniportWavePciVtbl IMiniportWavePciVtbl;
-
-typedef struct IMiniportWaveRTInputStreamVtbl IMiniportWaveRTInputStreamVtbl;
-
-typedef struct IMiniportWaveRTOutputStreamVtbl IMiniportWaveRTOutputStreamVtbl;
-
-typedef struct IMiniportWaveRTStreamNotificationVtbl IMiniportWaveRTStreamNotificationVtbl;
-
-typedef struct IMiniportWaveRTStreamVtbl IMiniportWaveRTStreamVtbl;
-
-typedef struct IMiniportWaveRTVtbl IMiniportWaveRTVtbl;
-
-typedef struct IMusicTechnologyVtbl IMusicTechnologyVtbl;
-
-typedef struct IPinCountVtbl IPinCountVtbl;
-
-typedef struct IPinNameVtbl IPinNameVtbl;
-
-typedef struct IPortClsEtwHelperVtbl IPortClsEtwHelperVtbl;
-
-typedef struct IPortClsNotificationsVtbl IPortClsNotificationsVtbl;
-
-typedef struct IPortClsPnpVtbl IPortClsPnpVtbl;
-
-typedef struct IPortClsPowerVtbl IPortClsPowerVtbl;
-
-typedef struct IPortClsRuntimePowerVtbl IPortClsRuntimePowerVtbl;
-
-typedef struct IPortClsStreamResourceManager2Vtbl IPortClsStreamResourceManager2Vtbl;
-
-typedef struct IPortClsStreamResourceManagerVtbl IPortClsStreamResourceManagerVtbl;
-
-typedef struct IPortClsSubdeviceExVtbl IPortClsSubdeviceExVtbl;
-
-typedef struct IPortClsVersionVtbl IPortClsVersionVtbl;
-
-typedef struct IPortEventsVtbl IPortEventsVtbl;
-
-typedef struct IPortMidiVtbl IPortMidiVtbl;
-
-typedef struct IPortTopologyVtbl IPortTopologyVtbl;
-
-typedef struct IPortVtbl IPortVtbl;
-
-typedef struct IPortWaveCyclicVtbl IPortWaveCyclicVtbl;
-
-typedef struct IPortWavePciStreamVtbl IPortWavePciStreamVtbl;
-
-typedef struct IPortWavePciVtbl IPortWavePciVtbl;
-
-typedef struct IPortWaveRTStreamVtbl IPortWaveRTStreamVtbl;
-
-typedef struct IPortWaveRTVtbl IPortWaveRTVtbl;
-
-typedef struct IPortWMIRegistrationVtbl IPortWMIRegistrationVtbl;
-
-typedef struct IPowerNotifyVtbl IPowerNotifyVtbl;
-
-typedef struct IPreFetchOffsetVtbl IPreFetchOffsetVtbl;
-
-typedef struct IRegistryKeyVtbl IRegistryKeyVtbl;
-
-typedef struct IResourceListVtbl IResourceListVtbl;
-
-typedef struct IServiceGroupVtbl IServiceGroupVtbl;
-
-typedef struct IServiceSinkVtbl IServiceSinkVtbl;
-
-typedef struct IUnregisterPhysicalConnectionVtbl IUnregisterPhysicalConnectionVtbl;
-
-typedef struct IUnregisterSubdeviceVtbl IUnregisterSubdeviceVtbl;
-
-
+typedef NTSTATUS
+(NTAPI *PCPFNSTARTDEVICE)(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_ PRESOURCELIST ResourceList);
+
+enum
+{
+    GeneralRegistryKey,
+    DeviceRegistryKey,
+    DriverRegistryKey,
+    HwProfileRegistryKey,
+    DeviceInterfaceRegistryKey
+};
+
+typedef _Function_class_(EVT_PC_POST_PO_FX_REGISTER_DEVICE) _IRQL_requires_same_ _IRQL_requires_max_(PASSIVE_LEVEL) NTSTATUS EVT_PC_POST_PO_FX_REGISTER_DEVICE(_In_ PVOID PoFxDeviceContext, _In_ POHANDLE PoHandle);
 typedef EVT_PC_POST_PO_FX_REGISTER_DEVICE *PFN_PC_POST_PO_FX_REGISTER_DEVICE;
-
+typedef _Function_class_(EVT_PC_PRE_PO_FX_UNREGISTER_DEVICE) _IRQL_requires_same_ _IRQL_requires_max_(PASSIVE_LEVEL) VOID EVT_PC_PRE_PO_FX_UNREGISTER_DEVICE(_In_ PVOID PoFxDeviceContext, _In_ POHANDLE PoHandle);
 typedef EVT_PC_PRE_PO_FX_UNREGISTER_DEVICE *PFN_PC_PRE_PO_FX_UNREGISTER_DEVICE;
 
-struct _PC_POWER_FRAMEWORK_SETTINGS
+typedef struct _PC_POWER_FRAMEWORK_SETTINGS
 {
     ULONG Size;
     PFN_PC_POST_PO_FX_REGISTER_DEVICE EvtPcPostPoFxRegisterDevice;
@@ -3596,27 +1742,531 @@ struct _PC_POWER_FRAMEWORK_SETTINGS
     PPO_FX_COMPONENT_IDLE_STATE_CALLBACK ComponentIdleStateCallback;
     PPO_FX_POWER_CONTROL_CALLBACK PowerControlCallback;
     PVOID PoFxDeviceContext;
+} PC_POWER_FRAMEWORK_SETTINGS, *PPC_POWER_FRAMEWORK_SETTINGS;
+
+DECLARE_HANDLE(PCSTREAMRESOURCE);
+
+typedef enum _PcStreamResourceType
+{
+    ePcStreamResourceInterrupt,
+    ePcStreamResourceThread,
+    ePcStreamResourceSet
+} PcStreamResourceType, *PPcStreamResourceType;
+
+typedef struct _PCSTREAMRESOURCE_DESCRIPTOR
+{
+    ULONG Size;
+    ULONG Flags;
+    PDEVICE_OBJECT Pdo;
+    PcStreamResourceType Type;
+    union
+    {
+        struct
+        {
+            ULONG Version;
+            PVOID Generic;
+        } Interrupt;
+        PETHREAD Thread;
+        PVOID ResourceSet;
+    } Resource;
+} PCSTREAMRESOURCE_DESCRIPTOR, *PPCSTREAMRESOURCE_DESCRIPTOR;
+
+#ifndef DEFINE_ABSTRACT_IPORTCLSSTREAMRESOURCEMANAGER
+#define DEFINE_ABSTRACT_IPORTCLSSTREAMRESOURCEMANAGER() \
+    STDMETHOD_(NTSTATUS, AddStreamResource)(THIS_ \
+        _In_ PVOID ResourceSet, \
+        _In_ PPCSTREAMRESOURCE_DESCRIPTOR ResourceDescriptor, \
+        _Out_ PCSTREAMRESOURCE *ResourceHandle) PURE; \
+    STDMETHOD_(NTSTATUS, RemoveStreamResource)(THIS_ _In_ PCSTREAMRESOURCE ResourceHandle) PURE;
+#endif
+
+#undef INTERFACE
+#define INTERFACE IPortClsStreamResourceManager
+DECLARE_INTERFACE_(IPortClsStreamResourceManager, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_IPORTCLSSTREAMRESOURCEMANAGER()
 };
 
-typedef struct _PC_POWER_FRAMEWORK_SETTINGS PC_POWER_FRAMEWORK_SETTINGS;
+typedef IPortClsStreamResourceManager *PPORTCLSStreamResourceManager;
 
-typedef struct _PC_POWER_FRAMEWORK_SETTINGS *PPC_POWER_FRAMEWORK_SETTINGS;
-
-#ifdef __cplusplus
-extern "C" {
+#ifdef PC_IMPLEMENTATION
+#define IMP_IPortClsStreamResourceManager \
+    STDMETHODIMP_(NTSTATUS) AddStreamResource( \
+        _In_ PVOID ResourceSet, \
+        _In_ PPCSTREAMRESOURCE_DESCRIPTOR ResourceDescriptor, \
+        _Out_ PCSTREAMRESOURCE *ResourceHandle); \
+    STDMETHODIMP_(NTSTATUS) RemoveStreamResource(_In_ PCSTREAMRESOURCE ResourceHandle)
 #endif
 
-/* TODO: LiberNT does not implement the functions below yet */
-void PC_POWER_FRAMEWORK_SETTINGS_INIT(PPC_POWER_FRAMEWORK_SETTINGS PowerFrameworkSettings);
-NTSTATUS NTAPI PcAssignPowerFrameworkSettings(PDEVICE_OBJECT DeviceObject, PPC_POWER_FRAMEWORK_SETTINGS PowerFrameworkSettings);
-NTSTATUS NTAPI PcRegisterAdapterPnpManagement(PUNKNOWN Unknown, PDEVICE_OBJECT DeviceObject);
-NTSTATUS NTAPI PcUnregisterAdapterPnpManagement(PDEVICE_OBJECT DeviceObject);
+#undef INTERFACE
+#define INTERFACE IPortClsStreamResourceManager2
+DECLARE_INTERFACE_(IPortClsStreamResourceManager2, IPortClsStreamResourceManager)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_IPORTCLSSTREAMRESOURCEMANAGER()
+    STDMETHOD_(NTSTATUS, AddStreamResource2)(THIS_
+        _In_ PDEVICE_OBJECT PhysicalDeviceObject,
+        _In_ PVOID ResourceSet,
+        _In_ PPCSTREAMRESOURCE_DESCRIPTOR ResourceDescriptor,
+        _Out_ PCSTREAMRESOURCE *ResourceHandle) PURE;
+};
 
-#ifdef __cplusplus
+typedef IPortClsStreamResourceManager2 *PPORTCLSStreamResourceManager2;
+
+#ifdef PC_IMPLEMENTATION
+#define IMP_IPortClsStreamResourceManager2 \
+    IMP_IPortClsStreamResourceManager STDMETHODIMP_(NTSTATUS) AddStreamResource2 (_In_ PDEVICE_OBJECT PhysicalDeviceObject, _In_ PVOID ResourceSet, _In_ PPCSTREAMRESOURCE_DESCRIPTOR ResourceDescriptor, _Out_ PCSTREAMRESOURCE* ResourceHandle)
+#endif
+
+typedef struct _PCNOTIFICATION_BUFFER
+{
+    UCHAR NotificationBuffer[1];
+} PCNOTIFICATION_BUFFER, *PPCNOTIFICATION_BUFFER;
+
+#undef INTERFACE
+#define INTERFACE IPortClsNotifications
+DECLARE_INTERFACE_(IPortClsNotifications, IUnknown)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    STDMETHOD_(NTSTATUS, AllocNotificationBuffer)(THIS_
+        _In_ POOL_TYPE PoolType,
+        _In_ USHORT NumberOfBytes,
+        _Out_ PPCNOTIFICATION_BUFFER *NotificationBuffer) PURE;
+    STDMETHOD_(void, FreeNotificationBuffer)(THIS_ _In_ PPCNOTIFICATION_BUFFER NotificationBuffer) PURE;
+    STDMETHOD_(void, SendNotification)(THIS_ _In_ const GUID *NotificationId, _In_ PPCNOTIFICATION_BUFFER NotificationBuffer) PURE;
+};
+
+typedef IPortClsNotifications *PPORTCLSNOTIFICATIONS;
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcInitializeAdapterDriver(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PUNICODE_STRING RegistryPathName,
+    _In_ PDRIVER_ADD_DEVICE AddDevice);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcDispatchIrp(
+    _In_ PDEVICE_OBJECT pDeviceObject,
+    _In_ PIRP pIrp);
+
+_Kernel_clear_do_init_(__yes)
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcAddAdapterDevice(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
+    _In_ PCPFNSTARTDEVICE StartDevice,
+    _In_ ULONG MaxObjects,
+    _In_ ULONG DeviceExtensionSize);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcCompleteIrp(
+    _In_ PDEVICE_OBJECT pDeviceObject,
+    _In_ PIRP pIrp,
+    _In_ NTSTATUS ntStatus);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcForwardIrpSynchronous(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcRegisterSubdevice(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PWSTR Name,
+    _In_ PUNKNOWN Unknown);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcRegisterPhysicalConnection(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PUNKNOWN FromUnknown,
+    _In_ ULONG FromPin,
+    _In_ PUNKNOWN ToUnknown,
+    _In_ ULONG ToPin);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcRegisterPhysicalConnectionToExternal(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PUNKNOWN FromUnknown,
+    _In_ ULONG FromPin,
+    _In_ PUNICODE_STRING ToString,
+    _In_ ULONG ToPin);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcRegisterPhysicalConnectionFromExternal(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PUNICODE_STRING FromString,
+    _In_ ULONG FromPin,
+    _In_ PUNKNOWN ToUnknown,
+    _In_ ULONG ToPin);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcNewPort(
+    _Out_ PPORT *OutPort,
+    _In_ REFCLSID ClassID);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcNewMiniport(
+    _Out_ PMINIPORT *OutMiniPort,
+    _In_ REFCLSID ClassID);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcNewDmaChannel(
+    _Out_ PDMACHANNEL *OutDmaChannel,
+    _In_opt_ PUNKNOWN OuterUnknown,
+    _In_ POOL_TYPE PoolType,
+    _In_ PDEVICE_DESCRIPTION DeviceDescription,
+    _In_ PDEVICE_OBJECT DeviceObject);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcCompletePendingPropertyRequest(
+    _In_ PPCPROPERTY_REQUEST PropertyRequest,
+    _In_ NTSTATUS NtStatus);
+
+PORTCLASSAPI
+ULONGLONG
+NTAPI
+PcGetTimeInterval(
+    _In_ ULONGLONG Since);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcNewResourceList(
+    _Out_ PRESOURCELIST *OutResourceList,
+    _In_opt_ PUNKNOWN OuterUnknown,
+    _In_ POOL_TYPE PoolType,
+    _In_ PCM_RESOURCE_LIST TranslatedResources,
+    _In_ PCM_RESOURCE_LIST UntranslatedResources);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcNewResourceSublist(
+    _Out_ PRESOURCELIST *OutResourceList,
+    _In_opt_ PUNKNOWN OuterUnknown,
+    _In_ POOL_TYPE PoolType,
+    _In_ PRESOURCELIST ParentList,
+    _In_ ULONG MaximumEntries);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcNewInterruptSync(
+    _Out_ PINTERRUPTSYNC *OutInterruptSync,
+    _In_opt_ PUNKNOWN OuterUnknown,
+    _In_ PRESOURCELIST ResourceList,
+    _In_ ULONG ResourceIndex,
+    _In_ INTERRUPTSYNCMODE Mode);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcNewServiceGroup(
+    _Out_ PSERVICEGROUP *OutServiceGroup,
+    _In_opt_ PUNKNOWN OuterUnknown);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcNewRegistryKey(
+    _Out_ PREGISTRYKEY *OutRegistryKey,
+    _In_opt_ PUNKNOWN OuterUnknown,
+    _In_ ULONG RegistryKeyType,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ PVOID DeviceObject,
+    _In_opt_ PVOID SubDevice,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ ULONG CreateOptions,
+    _Out_opt_ PULONG Disposition);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcGetDeviceProperty(
+    _In_ PVOID DeviceObject,
+    _In_ DEVICE_REGISTRY_PROPERTY DeviceProperty,
+    _In_ ULONG BufferLength,
+    _Out_ PVOID PropertyBuffer,
+    _Out_ PULONG ResultLength);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcRegisterAdapterPowerManagement(
+    _In_ PUNKNOWN Unknown,
+    _In_ PVOID pvContext1);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcUnregisterAdapterPowerManagement(
+    _In_ PDEVICE_OBJECT pDeviceObject);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcRequestNewPowerState(
+    _In_ PDEVICE_OBJECT pDeviceObject,
+    _In_ DEVICE_POWER_STATE RequestedNewState);
+
+#ifndef ARM
+_IRQL_requires_max_(PASSIVE_LEVEL)
+PORTCLASSAPI
+DECLSPEC_DEPRECATED_DDK
+NTSTATUS
+NTAPI
+PcRegisterIoTimeout(
+    _In_ PDEVICE_OBJECT pDeviceObject,
+    _In_ PIO_TIMER_ROUTINE pTimerRoutine,
+    _In_ PVOID pContext);
+
+PORTCLASSAPI
+DECLSPEC_DEPRECATED_DDK
+NTSTATUS
+NTAPI
+PcUnregisterIoTimeout(
+    _In_ PDEVICE_OBJECT pDeviceObject,
+    _In_ PIO_TIMER_ROUTINE pTimerRoutine,
+    _In_ PVOID pContext);
+#endif
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcGetPhysicalDeviceObject(
+    IN PDEVICE_OBJECT pDeviceObject,
+    OUT PDEVICE_OBJECT *ppPhysicalObject);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcAddContentHandlers(
+    _In_ ULONG ContentId,
+    _In_reads_(NumHandlers) PVOID *paHandlers,
+    _In_ ULONG NumHandlers);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcCreateContentMixed(
+    _In_ PULONG paContentId,
+    _In_ ULONG cContentId,
+    _Out_ PULONG pMixedContentId);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcDestroyContent(
+    _In_ ULONG ContentId);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcForwardContentToDeviceObject(
+    _In_ ULONG ContentId,
+    _In_ PVOID Reserved,
+    _In_ PCDRMFORWARD DrmForward);
+
+__drv_preferredFunction("DrmForwardContentToDeviceObject", "Obsolete")
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcForwardContentToFileObject(
+    _In_ ULONG ContentId,
+    _In_ PFILE_OBJECT FileObject);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcForwardContentToInterface(
+    _In_ ULONG ContentId,
+    _In_ PUNKNOWN pUnknown,
+    _In_ ULONG NumMethods);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcGetContentRights(
+    _In_ ULONG ContentId,
+    _Out_ PDRMRIGHTS DrmRights);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcAssignPowerFrameworkSettings(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PPC_POWER_FRAMEWORK_SETTINGS PowerFrameworkSettings);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcAddStreamResource(
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
+    _In_ PVOID ResourceSet,
+    _In_ PPCSTREAMRESOURCE_DESCRIPTOR ResourceDescriptor,
+    _Out_ PCSTREAMRESOURCE *ResourceHandle);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcRemoveStreamResource(
+    _In_ PCSTREAMRESOURCE ResourceHandle);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcRegisterAdapterPnpManagement(
+    _In_ PUNKNOWN Unknown,
+    _In_ PDEVICE_OBJECT DeviceObject);
+
+PORTCLASSAPI
+NTSTATUS
+NTAPI
+PcUnregisterAdapterPnpManagement(
+    _In_ PDEVICE_OBJECT DeviceObject);
+
+static
+__inline
+VOID
+PC_POWER_FRAMEWORK_SETTINGS_INIT(
+    _Out_ PPC_POWER_FRAMEWORK_SETTINGS PowerFrameworkSettings)
+{
+    RtlZeroMemory(PowerFrameworkSettings, sizeof(*PowerFrameworkSettings));
+    PowerFrameworkSettings->Size = sizeof(*PowerFrameworkSettings);
 }
-#endif
 
-#define DEFINE_ABSTRACT_MINIPORTWAVERTINPUTSTREAM() _IRQL_requires_max_(PASSIVE_LEVEL) STDMETHOD_(NTSTATUS, GetReadPacket) (THIS_ _Out_ ULONG * PacketNumber, _Out_ DWORD * Flags, _Out_ ULONG64 * PerformanceCounterValue, _Out_ BOOL * MoreData) PURE;
-#define DEFINE_ABSTRACT_MINIPORTWAVERTSTREAMNOTIFICATION() STDMETHOD_(NTSTATUS, AllocateBufferWithNotification) (_In_ ULONG NotificationCount, _In_ ULONG RequestedSize, _Out_ PMDL * AudioBufferMdl, _Out_ ULONG * ActualSize, _Out_ ULONG * OffsetFromFirstPage, _Out_ MEMORY_CACHING_TYPE * CacheType) PURE; STDMETHOD_(VOID, FreeBufferWithNotification) (_In_ PMDL AudioBufferMdl, _In_ ULONG BufferSize) PURE; STDMETHOD_(NTSTATUS, RegisterNotificationEvent) (_In_ PKEVENT NotificationEvent) PURE; STDMETHOD_(NTSTATUS, UnregisterNotificationEvent) (_In_ PKEVENT NotificationEvent) PURE;
+static
+__inline
+VOID
+PCSTREAMRESOURCE_DESCRIPTOR_INIT(
+    _Out_ PPCSTREAMRESOURCE_DESCRIPTOR Resource)
+{
+    RtlZeroMemory(Resource, sizeof(*Resource));
+    Resource->Size = sizeof(*Resource);
+}
 
-#endif /* PORTCLS_H */
+#define DEFINE_PCAUTOMATION_TABLE_PROP_EVENT(AutomationTable, PropertyTable, EventTable) \
+    const PCAUTOMATION_TABLE AutomationTable = \
+    { \
+        sizeof((PropertyTable)[0]), SIZEOF_ARRAY(PropertyTable), (const PCPROPERTY_ITEM *)(PropertyTable), 0, 0, NULL, \
+        sizeof((EventTable)[0]), SIZEOF_ARRAY(EventTable), (const PCEVENT_ITEM *)(EventTable), 0 \
+    }
+
+#define DEFINE_PCAUTOMATION_TABLE_PROP(AutomationTable, PropertyTable) \
+    const PCAUTOMATION_TABLE AutomationTable = \
+    { \
+        sizeof((PropertyTable)[0]), SIZEOF_ARRAY(PropertyTable), (const PCPROPERTY_ITEM *)(PropertyTable), 0, 0, NULL, 0, 0, NULL, 0 \
+    }
+
+#define DEFINE_PCAUTOMATION_TABLE_EVENT(AutomationTable, EventTable) \
+    const PCAUTOMATION_TABLE AutomationTable = \
+    { \
+        0, 0, NULL, 0, 0, NULL, sizeof((EventTable)[0]), SIZEOF_ARRAY(EventTable), (const PCEVENT_ITEM *)(EventTable), 0 \
+    }
+
+#define NumberOfPorts() NumberOfEntriesOfType(CmResourceTypePort)
+
+#define FindTranslatedPort(n) FindTranslatedEntry(CmResourceTypePort, (n))
+
+#define FindUntranslatedPort(n) FindUntranslatedEntry(CmResourceTypePort, (n))
+
+#define AddPortFromParent(p, n) AddEntryFromParent((p), CmResourceTypePort, (n))
+
+#define NumberOfInterrupts() NumberOfEntriesOfType(CmResourceTypeInterrupt)
+
+#define FindTranslatedInterrupt(n) FindTranslatedEntry(CmResourceTypeInterrupt, (n))
+
+#define FindUntranslatedInterrupt(n) FindUntranslatedEntry(CmResourceTypeInterrupt, (n))
+
+#define AddInterruptFromParent(p, n) AddEntryFromParent((p), CmResourceTypeInterrupt, (n))
+
+#define NumberOfMemories() NumberOfEntriesOfType(CmResourceTypeMemory)
+
+#define FindTranslatedMemory(n) FindTranslatedEntry(CmResourceTypeMemory, (n))
+
+#define FindUntranslatedMemory(n) FindUntranslatedEntry(CmResourceTypeMemory, (n))
+
+#define AddMemoryFromParent(p, n) AddEntryFromParent((p), CmResourceTypeMemory, (n))
+
+#define NumberOfDmas() NumberOfEntriesOfType(CmResourceTypeDma)
+
+#define FindTranslatedDma(n) FindTranslatedEntry(CmResourceTypeDma, (n))
+
+#define FindUntranslatedDma(n) FindUntranslatedEntry(CmResourceTypeDma, (n))
+
+#define AddDmaFromParent(p, n) AddEntryFromParent((p), CmResourceTypeDma, (n))
+
+#define NumberOfDeviceSpecifics() NumberOfEntriesOfType(CmResourceTypeDeviceSpecific)
+
+#define FindTranslatedDeviceSpecific(n) FindTranslatedEntry(CmResourceTypeDeviceSpecific, (n))
+
+#define FindUntranslatedDeviceSpecific(n) FindUntranslatedEntry(CmResourceTypeDeviceSpecific, (n))
+
+#define AddDeviceSpecificFromParent(p, n) AddEntryFromParent((p), CmResourceTypeDeviceSpecific, (n))
+
+#define NumberOfBusNumbers() NumberOfEntriesOfType(CmResourceTypeBusNumber)
+
+#define FindTranslatedBusNumber(n) FindTranslatedEntry(CmResourceTypeBusNumber, (n))
+
+#define FindUntranslatedBusNumber(n) FindUntranslatedEntry(CmResourceTypeBusNumber, (n))
+
+#define AddBusNumberFromParent(p, n) AddEntryFromParent((p), CmResourceTypeBusNumber, (n))
+
+#define NumberOfDevicePrivates() NumberOfEntriesOfType(CmResourceTypeDevicePrivate)
+
+#define FindTranslatedDevicePrivate(n) FindTranslatedEntry(CmResourceTypeDevicePrivate, (n))
+
+#define FindUntranslatedDevicePrivate(n) FindUntranslatedEntry(CmResourceTypeDevicePrivate, (n))
+
+#define AddDevicePrivateFromParent(p, n) AddEntryFromParent((p), CmResourceTypeDevicePrivate, (n))
+
+#define NumberOfAssignedResources() NumberOfEntriesOfType(CmResourceTypeAssignedResource)
+
+#define FindTranslatedAssignedResource(n) FindTranslatedEntry(CmResourceTypeAssignedResource, (n))
+
+#define FindUntranslatedAssignedResource(n) FindUntranslatedEntry(CmResourceTypeAssignedResource, (n))
+
+#define AddAssignedResourceFromParent(p, n) AddEntryFromParent((p), CmResourceTypeAssignedResource, (n))
+
+#define NumberOfSubAllocateFroms() NumberOfEntriesOfType(CmResourceTypeSubAllocateFrom)
+
+#define FindTranslatedSubAllocateFrom(n) FindTranslatedEntry(CmResourceTypeSubAllocateFrom, (n))
+
+#define FindUntranslatedSubAllocateFrom(n) FindUntranslatedEntry(CmResourceTypeSubAllocateFrom, (n))
+
+#define AddSubAllocateFromFromParent(p, n) AddEntryFromParent((p), CmResourceTypeSubAllocateFrom, (n))
+
+#define GTI_SECONDS(t) (ULONGLONG(t)*10000000)
+
+#define GTI_MILLISECONDS(t) (ULONGLONG(t)*10000)
+
+#define GTI_MICROSECONDS(t) (ULONGLONG(t)*10)
+
+#endif /* _PORTCLS_H_ */

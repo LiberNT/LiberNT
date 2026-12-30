@@ -31,6 +31,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(wbemprox);
 
+#ifndef __LIBERNT__
 static HRESULT get_owner( VARIANT *user, VARIANT *domain, VARIANT *retval )
 {
     DWORD len;
@@ -111,19 +112,28 @@ done:
     return hr;
 }
 
+#endif
 HRESULT process_create( IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out )
 {
     VARIANT command_line, current_directory, startup_info;
     HRESULT ret = WBEM_E_INVALID_PARAMETER, hr;
     IWbemClassObject *sig, *out_params = NULL;
     PROCESS_INFORMATION pi;
+#ifdef __LIBERNT__
+    WMI_STARTUP startup;
+#else
     STARTUPINFOW si;
+#endif
     UINT32 error;
     VARIANT v;
     BOOL bret;
     CIMTYPE type;
 
+#ifdef __LIBERNT__
+    TRACE("%p, %p, %p, %p\n", obj, context, in, out);
+#else
     FIXME("%p, %p, %p, %p stub\n", obj, context, in, out);
+#endif
 
     *out = NULL;
 
@@ -145,10 +155,15 @@ HRESULT process_create( IWbemClassObject *obj, IWbemContext *context, IWbemClass
     else
         TRACE( "CurrentDirectory %s.\n", debugstr_w( V_BSTR( &current_directory )));
 
+#ifdef __LIBERNT__
+    IWbemClassObject_Get( in, L"ProcessStartupInformation", 0, &startup_info, &type, NULL );
+    error = WmiReadStartup( &startup_info, &startup );
+#else
     if (SUCCEEDED(IWbemClassObject_Get( in, L"ProcessStartupInformation", 0, &startup_info, &type, NULL ))
             && V_VT( &startup_info ) == VT_UNKNOWN && V_UNKNOWN( &startup_info ))
         FIXME( "ProcessStartupInformation is not implemented, vt_type %u, type %lu, val %p\n",
                 V_VT( &startup_info ), type, V_UNKNOWN( &startup_info ));
+#endif
 
     if (out && (hr = IWbemClassObject_SpawnInstance( sig, 0, &out_params )))
     {
@@ -156,6 +171,14 @@ HRESULT process_create( IWbemClassObject *obj, IWbemContext *context, IWbemClass
         goto done;
     }
 
+#ifdef __LIBERNT__
+    if (error) bret = FALSE;
+    else if (V_VT( &command_line ) == VT_BSTR && V_BSTR( &command_line ))
+    {
+        bret = CreateProcessW( NULL, V_BSTR( &command_line ), NULL, NULL, FALSE, startup.Flags,
+                startup.Environment, V_VT( &current_directory ) == VT_BSTR ? V_BSTR( &current_directory ) : NULL,
+                &startup.Info, &pi );
+#else
     memset( &si, 0, sizeof(si) );
     si.cb = sizeof(si);
 
@@ -164,6 +187,7 @@ HRESULT process_create( IWbemClassObject *obj, IWbemContext *context, IWbemClass
         bret = CreateProcessW( NULL, V_BSTR( &command_line ), NULL, NULL, FALSE, 0L,
                 NULL, V_VT( &current_directory ) == VT_BSTR ? V_BSTR( &current_directory ) : NULL,
                 &si, &pi );
+#endif
         TRACE( "CreateProcessW ret %d, GetLastError() %lu\n", bret, GetLastError() );
         if (bret)
         {
@@ -199,7 +223,11 @@ HRESULT process_create( IWbemClassObject *obj, IWbemContext *context, IWbemClass
         VariantInit( &v );
 
         V_VT( &v ) = VT_UI4;
+#ifdef __LIBERNT__
+        V_UI4( &v ) = bret ? pi.dwProcessId : 0;
+#else
         V_UI4( &v ) = pi.dwProcessId;
+#endif
 
         if (bret && (ret = IWbemClassObject_Put( out_params, L"ProcessId", 0, &v, 0 ))) goto done;
 
@@ -217,6 +245,9 @@ done:
     VariantClear( &command_line );
     VariantClear( &current_directory );
     VariantClear( &startup_info );
+#ifdef __LIBERNT__
+    WmiFreeStartup( &startup );
+#endif
     TRACE( "ret %#lx\n", ret );
     return ret;
 }
