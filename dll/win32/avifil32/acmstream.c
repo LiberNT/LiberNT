@@ -54,6 +54,9 @@ typedef struct _IAVIStreamImpl {
   LONG            cbOutFormat;
 
   ACMSTREAMHEADER acmStreamHdr;
+#ifdef __LIBERNT__
+  BOOL            passThrough;
+#endif
 } IAVIStreamImpl;
 
 /***********************************************************************/
@@ -88,7 +91,11 @@ static HRESULT AVIFILE_OpenCompressor(IAVIStreamImpl *This)
   assert(This != NULL);
   assert(This->pStream != NULL);
 
+#ifdef __LIBERNT__
+  if (This->has != NULL || This->passThrough)
+#else
   if (This->has != NULL)
+#endif
     return AVIERR_OK;
 
   if (This->lpInFormat == NULL) {
@@ -121,6 +128,23 @@ static HRESULT AVIFILE_OpenCompressor(IAVIStreamImpl *This)
 
     if (This->lpOutFormat == NULL) {
       /* we must decode to default format */
+#ifdef __LIBERNT__
+      This->cbOutFormat = max(This->cbInFormat, (LONG)sizeof(WAVEFORMATEX));
+      This->lpOutFormat = calloc(1, This->cbOutFormat);
+      if (This->lpOutFormat == NULL)
+        return AVIERR_MEMORY;
+
+      This->lpOutFormat->wFormatTag = WAVE_FORMAT_PCM;
+      if (This->lpInFormat->wFormatTag == WAVE_FORMAT_PCM ||
+          acmFormatSuggest(NULL, This->lpInFormat, This->lpOutFormat,
+                           This->cbOutFormat, ACM_FORMATSUGGESTF_WFORMATTAG) != S_OK) {
+        This->cbOutFormat = This->cbInFormat;
+        memcpy(This->lpOutFormat, This->lpInFormat, This->cbInFormat);
+        This->passThrough = TRUE;
+        return AVIERR_OK;
+      }
+      This->cbOutFormat = sizeof(WAVEFORMATEX);
+#else
       This->cbOutFormat = sizeof(WAVEFORMATEX);
       This->lpOutFormat = malloc(This->cbOutFormat);
       if (This->lpOutFormat == NULL)
@@ -130,6 +154,7 @@ static HRESULT AVIFILE_OpenCompressor(IAVIStreamImpl *This)
       if (acmFormatSuggest(NULL, This->lpInFormat, This->lpOutFormat,
                            This->cbOutFormat, ACM_FORMATSUGGESTF_WFORMATTAG) != S_OK)
         return AVIERR_NOCOMPRESSOR;
+#endif
     }
   } else if (This->lpOutFormat == NULL)
     return AVIERR_ERROR; /* To what should I encode? */
@@ -289,11 +314,21 @@ static HRESULT WINAPI ACMStream_fnCreate(IAVIStream *iface, LPARAM lParam1,
     else
       This->cbOutFormat = sizeof(WAVEFORMATEX);
 
+#ifdef __LIBERNT__
+    /* FIXME: a PCM format is reported with the size of WAVEFORMATEX, not of PCMWAVEFORMAT */
+    This->lpOutFormat = calloc(1, This->cbOutFormat);
+    if (This->lpOutFormat == NULL)
+      return AVIERR_MEMORY;
+
+    memcpy(This->lpOutFormat, (LPVOID)lParam2,
+           ((LPWAVEFORMATEX)lParam2)->wFormatTag == WAVE_FORMAT_PCM ? (LONG)sizeof(PCMWAVEFORMAT) : This->cbOutFormat);
+#else
     This->lpOutFormat = malloc(This->cbOutFormat);
     if (This->lpOutFormat == NULL)
       return AVIERR_MEMORY;
 
     memcpy(This->lpOutFormat, (LPVOID)lParam2, This->cbOutFormat);
+#endif
   } else {
     This->lpOutFormat = NULL;
     This->cbOutFormat = 0;
@@ -406,6 +441,11 @@ static HRESULT WINAPI ACMStream_fnReadFormat(IAVIStream *iface, LONG pos,
 static HRESULT WINAPI ACMStream_fnSetFormat(IAVIStream *iface, LONG pos,
 					     LPVOID format, LONG formatsize)
 {
+#ifdef __LIBERNT__
+  TRACE("(%p,%ld,%p,%ld)\n", iface, pos, format, formatsize);
+
+  return AVIERR_UNSUPPORTED;
+#else
   IAVIStreamImpl *This = impl_from_IAVIStream(iface);
 
   HRESULT hr;
@@ -446,6 +486,7 @@ static HRESULT WINAPI ACMStream_fnSetFormat(IAVIStream *iface, LONG pos,
   /* tell the nested stream the new format */
   return IAVIStream_SetFormat(This->pStream, pos, This->lpOutFormat,
 			      This->cbOutFormat);
+#endif
 }
 
 static HRESULT WINAPI ACMStream_fnRead(IAVIStream *iface, LONG start,
@@ -571,6 +612,12 @@ static HRESULT WINAPI ACMStream_fnWrite(IAVIStream *iface, LONG start,
 					 LPLONG sampwritten,
 					 LPLONG byteswritten)
 {
+#ifdef __LIBERNT__
+  TRACE("(%p,%ld,%ld,%p,%ld,0x%08lX,%p,%p)\n", iface, start, samples,
+	buffer, buffersize, flags, sampwritten, byteswritten);
+
+  return AVIERR_UNSUPPORTED;
+#else
   IAVIStreamImpl *This = impl_from_IAVIStream(iface);
 
   HRESULT hr;
@@ -656,11 +703,17 @@ static HRESULT WINAPI ACMStream_fnWrite(IAVIStream *iface, LONG start,
 			  This->lpOutFormat->nBlockAlign,This->acmStreamHdr.pbDst,
 			  This->acmStreamHdr.cbDstLengthUsed,flags,sampwritten,
 			  byteswritten);
+#endif
 }
 
 static HRESULT WINAPI ACMStream_fnDelete(IAVIStream *iface, LONG start,
 					  LONG samples)
 {
+#ifdef __LIBERNT__
+  TRACE("(%p,%ld,%ld)\n", iface, start, samples);
+
+  return AVIERR_UNSUPPORTED;
+#else
   IAVIStreamImpl *This = impl_from_IAVIStream(iface);
 
   TRACE("(%p,%ld,%ld)\n", iface, start, samples);
@@ -690,6 +743,7 @@ static HRESULT WINAPI ACMStream_fnDelete(IAVIStream *iface, LONG start,
   CONVERT_THIS_to_STREAM(&samples);
 
   return IAVIStream_Delete(This->pStream, start, samples);
+#endif
 }
 
 static HRESULT WINAPI ACMStream_fnReadData(IAVIStream *iface, DWORD fcc,
@@ -707,6 +761,11 @@ static HRESULT WINAPI ACMStream_fnReadData(IAVIStream *iface, DWORD fcc,
 static HRESULT WINAPI ACMStream_fnWriteData(IAVIStream *iface, DWORD fcc,
 					     LPVOID lp, LONG size)
 {
+#ifdef __LIBERNT__
+  TRACE("(%p,0x%08lx,%p,%ld)\n", iface, fcc, lp, size);
+
+  return AVIERR_UNSUPPORTED;
+#else
   IAVIStreamImpl *This = impl_from_IAVIStream(iface);
 
   TRACE("(%p,0x%08lx,%p,%ld)\n", iface, fcc, lp, size);
@@ -714,14 +773,21 @@ static HRESULT WINAPI ACMStream_fnWriteData(IAVIStream *iface, DWORD fcc,
   assert(This->pStream != NULL);
 
   return IAVIStream_WriteData(This->pStream, fcc, lp, size);
+#endif
 }
 
 static HRESULT WINAPI ACMStream_fnSetInfo(IAVIStream *iface,
 					   LPAVISTREAMINFOW info, LONG infolen)
 {
+#ifdef __LIBERNT__
+  TRACE("(%p,%p,%ld)\n", iface, info, infolen);
+
+  return AVIERR_UNSUPPORTED;
+#else
   FIXME("(%p,%p,%ld): stub\n", iface, info, infolen);
 
   return E_FAIL;
+#endif
 }
 
 static const struct IAVIStreamVtbl iacmst = {
