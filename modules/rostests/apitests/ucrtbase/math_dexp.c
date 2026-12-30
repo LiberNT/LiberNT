@@ -7,15 +7,10 @@
 
 #include <apitest.h>
 
-/* Signaling-NaN payload expectations. Black-box probing of Windows 11 with
-   bitwise-constructed inputs shows the reference implementation returns a
-   signaling NaN in the first argument bit-identical on both architectures
-   (0x7ff0000000000001 in, the same bits out; likewise 0x7f800001 for the
-   float helper). The construction helper in this file returns its value in
-   a floating-point register, and on the x87 32-bit ABI the round trip
-   through the register file quiets the payload before the call, so the rows
-   below observe the quieted pattern on the 32-bit build even though the CRT
-   itself propagates the payload bitwise. */
+/* Signaling-NaN payload expectations. The first-argument rows construct the
+   input object bitwise. Black-box validation shows that the amd64 reference
+   returns the raw payload, while the i386 reference returns the quieted
+   payload even for that bitwise input. */
 #ifdef _M_AMD64
 #define DSNAN_BITS 0x7ff0000000000001ULL
 #define FSNAN_BITS 0x7f800001U
@@ -109,6 +104,25 @@ static const DEXP_CASE DCases[] =
     { 0x4086300000000000ULL, 0x3fe0000000000000ULL, -100, 0x79a3e21a464507f9ULL, -1, 7 },
     { 0x4086300000000000ULL, 0xbff0000000000000ULL, -100, 0xf9b3e21a464507f9ULL, -1, 7 },
     { 0x4085e00000000000ULL, 0x0000000000000000ULL, -50, 0x0000000000000000ULL, 0, 7 },
+    /* Centered-mantissa factor rounding, extreme scale arithmetic and the
+       signed saturated-input rows measured on Windows 11. */
+    { 0x3fe0000000000000ULL, 0x7fefffffffffffffULL, -1, 0x7fea61298e1e069bULL, -1, 7 },
+    { 0x3fe0000000000000ULL, 0x7fefffffffffffffULL, 0, 0x7ff0000000000000ULL, 1, 34 },
+    { 0x3fe0000000000000ULL, 0x7fefffffffffffffULL, -2, 0x7fda61298e1e069bULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x0000000000000001ULL, 1022, 0x3ca0000000000000ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x0000000000000001ULL, 1021, 0x3c90000000000000ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x0000000000000001ULL, 1023, 0x3cb0000000000000ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x8000000000000001ULL, 1022, 0xbca0000000000000ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x3ff0000000000000ULL, -2147483647, 0x0000000000000000ULL, 0, 34 },
+    { 0xbff0000000000000ULL, 0xbff0000000000000ULL, -2147483647, 0x8000000000000000ULL, 0, 34 },
+    { 0x41a0000000000000ULL, 0x0000000000000000ULL, 0, 0x0000000000000000ULL, 0, 7 },
+    { 0x41a0000000000000ULL, 0x8000000000000000ULL, 0, 0x8000000000000000ULL, 0, 7 },
+    { 0x41a0000000000000ULL, 0x3ff0000000000000ULL, 0, 0x7ff0000000000000ULL, 1, 34 },
+    { 0x41a0000000000000ULL, 0xbff0000000000000ULL, 0, 0xfff0000000000000ULL, 1, 34 },
+    { 0xc1a0000000000000ULL, 0x3ff0000000000000ULL, 0, 0x0000000000000000ULL, 0, 7 },
+    { 0xc1a0000000000000ULL, 0xbff0000000000000ULL, 0, 0x8000000000000000ULL, 0, 7 },
+    { 0x41a0000000000000ULL, 0x3ff0000000000000ULL, -387270501, 0x7ff0000000000000ULL, 1, 34 },
+    { 0xc1a0000000000000ULL, 0x3ff0000000000000ULL, 387270501, 0x0000000000000000ULL, 0, 7 },
 };
 
 static const FDEXP_CASE FCases[] =
@@ -167,7 +181,29 @@ static const FDEXP_CASE FCases[] =
     { 0x42b20000U, 0x3f800000U, -10, 0x7aa8e166U, -1, 7 },
     { 0x42b00000U, 0x3f800000U, 0, 0x7ef882b7U, -1, 7 },
     { 0xc2b20000U, 0x3f800000U, 100, 0x314207deU, -1, 7 },
+    /* Float-precision factor rounding, the float core exponent limit and
+       signed saturated-input rows measured on Windows 11. */
+    { 0x3f800000U, 0x7f7fffffU, -2, 0x7f800000U, 1, 34 },
+    { 0x3f800000U, 0x7f7fffffU, -1, 0x7f800000U, 1, 34 },
+    { 0x3f800000U, 0x7f7fffffU, -3, 0x7f800000U, 1, 34 },
+    { 0x3f800000U, 0xff7fffffU, -2, 0xff800000U, 1, 34 },
+    { 0x3f800000U, 0x00000001U, 128, 0x35800000U, -1, 7 },
+    { 0x3f800000U, 0x00000001U, 127, 0x35000000U, -1, 7 },
+    { 0x3f800000U, 0x00000001U, 129, 0x36000000U, -1, 7 },
+    { 0x3f800000U, 0x80000001U, 128, 0xb5800000U, -1, 7 },
+    { 0x43480000U, 0x3f800000U, -288, 0x3fb9fb07U, -1, 7 },
+    { 0xc3480000U, 0x3f800000U, 288, 0x3f3030c1U, -1, 7 },
+    { 0x44318000U, 0x3f800000U, -1024, 0x7f800000U, 1, 34 },
+    { 0xc4318000U, 0x3f800000U, 1025, 0x00000000U, 0, 7 },
+    { 0x4d000000U, 0x00000000U, 0, 0x00000000U, 0, 7 },
+    { 0x4d000000U, 0x80000000U, 0, 0x80000000U, 0, 7 },
+    { 0x4d000000U, 0x3f800000U, 0, 0x7f800000U, 1, 34 },
+    { 0x4d000000U, 0xbf800000U, 0, 0xff800000U, 1, 34 },
+    { 0xcd000000U, 0x3f800000U, 0, 0x00000000U, 0, 7 },
+    { 0xcd000000U, 0xbf800000U, 0, 0x80000000U, 0, 7 },
 };
+
+
 
 static double D(uint64_t Bits)
 {
@@ -203,8 +239,9 @@ START_TEST(math_dexp)
 
     for (i = 0; i < sizeof(DCases) / sizeof(DCases[0]); ++i)
     {
-        double Value = D(DCases[i].Input);
+        double Value;
 
+        memcpy(&Value, &DCases[i].Input, sizeof(Value));
         errno = 7;
         ok_eq_int(_dexp(&Value, D(DCases[i].Y), DCases[i].Eoff), DCases[i].Result);
         ok_eq_hex64(DB(Value), DCases[i].Expected);
@@ -213,8 +250,9 @@ START_TEST(math_dexp)
 
     for (i = 0; i < sizeof(FCases) / sizeof(FCases[0]); ++i)
     {
-        float Value = F(FCases[i].Input);
+        float Value;
 
+        memcpy(&Value, &FCases[i].Input, sizeof(Value));
         errno = 7;
         ok_eq_int(_fdexp(&Value, F(FCases[i].Y), FCases[i].Eoff), FCases[i].Result);
         ok_eq_hex(FB(Value), FCases[i].Expected);

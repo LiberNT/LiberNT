@@ -11,6 +11,7 @@
 #include <string.h>
 
 double __cdecl scalbn(double X, int N);
+float __cdecl scalbnf(float X, int N);
 
 extern const unsigned long long __two_to_jby64_table[];
 extern const unsigned long long __two_to_jby64_head_table[];
@@ -26,6 +27,24 @@ static inline uint64_t double_to_bits(double Value)
 {
     union { double f; uint64_t i; } u = { Value };
     return u.i;
+}
+
+static inline float bits_to_float(uint32_t Bits)
+{
+    union { uint32_t i; float f; } u = { Bits };
+    return u.f;
+}
+
+static inline uint32_t float_to_bits(float Value)
+{
+    union { float f; uint32_t i; } u = { Value };
+    return u.i;
+}
+
+static float RoundToFloat(float Value)
+{
+    volatile float Rounded = Value;
+    return Rounded;
 }
 
 #define EXP_POSITIVE_INFINITY   0x7ff0000000000000ULL
@@ -56,19 +75,115 @@ static short ClassifyResultF(float X)
     return _FINITE;
 }
 
+static int NegativeInputSaturates(double X)
+{
+    /* The reference reduction is a signed 32-bit truncating conversion.
+       Inputs below the conversion range saturate to a signed zero without a
+       range error; the sign and a zero factor are still observable. */
+    return X * bits_to_double(0x40571547652b82feULL) < -2147483648.0;
+}
+
+static int FloatNegativeInputSaturates(float X)
+{
+    double xn = (double)X * bits_to_double(0x40571547652b82feULL);
+    long long n;
+
+    if (xn < -200000000000.0)
+        xn = -200000000000.0;
+    n = (long long)xn;
+    return (n >> 6) < -1023;
+}
+
+/*
+ * Compute the unscaled mantissa and binary exponent of exp(X). The range
+ * reduction follows the amd64 libm_sse2 exp core step for step, but keeps
+ * the power of two separate so callers can combine it with their own scale.
+ */
+static double
+DexpCore(double X, long long *Exponent, int NormalizeMantissa, long long *RawExponent)
+{
+    uint64_t ux = double_to_bits(X) & 0x7fffffffffffffffULL;
+    double dn, r, r2, r4, q, y;
+    long long n, m;
+    int j;
+
+    if (ux <= EXP_2_TO_NEG_26)
+    {
+        /* exp(x) is 1+x exactly in this range; scale that value. */
+        if (ux <= EXP_MIN_NORMAL)
+        {
+            volatile double min_normal = bits_to_double(EXP_MIN_NORMAL);
+            y = 1.0 + min_normal;
+        }
+        else
+            y = X + 1.0;
+        m = 0;
+        if (RawExponent != NULL)
+            *RawExponent = m;
+    }
+    else
+    {
+        /* n = int(x * (64/ln(2))), truncating conversion. Inputs beyond the
+         * rescuable exponent range saturate far outside the maximum long
+         * scale factor, but remain defined and keep the sign of the large
+         * exponential result. */
+        double xn = X * bits_to_double(0x40571547652b82feULL);
+
+        if (xn > 200000000000.0)
+            xn = 200000000000.0;
+        else if (xn < -200000000000.0)
+            xn = -200000000000.0;
+
+        n = (long long)xn;
+        dn = (double)n;
+
+        r = (X + dn * bits_to_double(0xbf862e42fefa0000ULL)) +
+            dn * bits_to_double(0xbd1cf79abc9e3b39ULL);
+
+        r2 = r * r;
+        r4 = r2 * r2;
+        q = (r + r2 * (bits_to_double(0x3fe0000000000000ULL) +
+                       r * bits_to_double(0x3fc5555555555555ULL))) +
+            r4 * (bits_to_double(0x3fa5555555555555ULL) +
+                  r * (bits_to_double(0x3f81111111111111ULL) +
+                       r * bits_to_double(0x3f56c16c16c16c17ULL)));
+
+        j = (int)(n & 0x3f);
+        m = n >> 6;
+
+        y = q * bits_to_double(__two_to_jby64_table[j]);
+        y = y + bits_to_double(__two_to_jby64_tail_table[j]);
+        y = y + bits_to_double(__two_to_jby64_head_table[j]);
+
+        if (RawExponent != NULL)
+            *RawExponent = m;
+
+        if (NormalizeMantissa && y >= bits_to_double(0x3ff6a09e667f3bcdULL))
+        {
+            /* Keep the factor multiplication in the centered mantissa binade
+             * [sqrt(1/2), sqrt(2)). The lower half is already precise enough,
+             * while the upper half is halved so a large factor cannot overflow
+             * merely because the core chose a mantissa close to two. The exact
+             * power of two is folded into the wide exponent. */
+            y *= 0.5;
+            m += 1;
+        }
+    }
+
+    *Exponent = m;
+    return y;
+}
+
 /*
  * Compute exp(X) * 2^Eoff * Y.
  *
  * The evaluation follows the amd64 libm_sse2 exp core step for step, so the
  * mantissa bits are exactly those of exp(X) whenever that value is
- * representable. The scaling exponent Eoff is folded into the decomposition
- * exponent before any rounding takes place, and Y multiplies the mantissa
- * before the power of two is applied. Multiplication by a power of two is
- * exact outside the subnormal range and commutes with rounding, so in-range
- * inputs keep the bit patterns of the exp(X)-then-scale ordering, while
- * inputs whose intermediate exponential or scaling step would overflow or
- * underflow the representable range still produce the correctly scaled
- * finite result whenever the final value is representable.
+ * representable. The normalized mantissa multiplies Y in double precision
+ * before the power of two is applied. This ordering is observable when Y is
+ * subnormal or near the overflow boundary; Windows 11 probes show that the
+ * double helper keeps the normalized double product, while the float helper
+ * performs the corresponding multiplication in float precision.
  */
 static double
 DexpValue(double X, double Y, long Eoff)
@@ -87,83 +202,84 @@ DexpValue(double X, double Y, long Eoff)
     }
 
     {
-        double dn, r, r2, r4, q, y;
-        long long n, m;
-        long ktot;
-        int j;
+        double xn = X * bits_to_double(0x40571547652b82feULL);
+        double y;
+        long long m, ktot;
 
-        if (ux <= EXP_2_TO_NEG_26)
+        if (xn >= 2147483648.0)
         {
-            /* exp(x) is 1+x exactly in this range; scale that value. */
-            if (ux <= EXP_MIN_NORMAL)
-            {
-                volatile double min_normal = bits_to_double(EXP_MIN_NORMAL);
-                y = 1.0 + min_normal;
-            }
-            else
-                y = X + 1.0;
-            m = 0;
+            if (Y == 0.0)
+                return Y;
+            return bits_to_double(EXP_POSITIVE_INFINITY) * Y;
         }
-        else
-        {
-            /* n = int(x * (64/ln(2))), truncating conversion. Inputs beyond
-             * the representable exponential range saturate the truncation;
-             * their results lie outside any rescuable range anyway. */
-            double xn = X * bits_to_double(0x40571547652b82feULL);
+        if (xn < -2147483648.0)
+            return 0.0 * Y;
 
-            if (xn > 2000000000.0)
-                return bits_to_double(EXP_POSITIVE_INFINITY);
-            if (xn < -2000000000.0)
-                return 0.0;
+        y = DexpCore(X, &m, 1, NULL);
 
-            n = (int)xn;
-            dn = (double)n;
-
-            r = (X + dn * bits_to_double(0xbf862e42fefa0000ULL)) +
-                dn * bits_to_double(0xbd1cf79abc9e3b39ULL);
-
-            r2 = r * r;
-            r4 = r2 * r2;
-            q = (r + r2 * (bits_to_double(0x3fe0000000000000ULL) +
-                           r * bits_to_double(0x3fc5555555555555ULL))) +
-                r4 * (bits_to_double(0x3fa5555555555555ULL) +
-                      r * (bits_to_double(0x3f81111111111111ULL) +
-                           r * bits_to_double(0x3f56c16c16c16c17ULL)));
-
-            j = (int)(n & 0x3f);
-            m = n >> 6;
-
-            y = q * bits_to_double(__two_to_jby64_table[j]);
-            y = y + bits_to_double(__two_to_jby64_tail_table[j]);
-            y = y + bits_to_double(__two_to_jby64_head_table[j]);
-        }
-
-        /* Multiply the mantissa by the factor before scaling, so a factor
-           outside the overflowed or underflowed intermediate range can
-           still rescue the final result. */
+        /* Multiply the normalized mantissa by the factor before scaling.
+           This product is itself a rounded double-precision intermediate:
+           subnormal factors round here, and an overflow here is not rescued
+           by a later negative scale. */
         y = y * Y;
         if (y == 0.0 || !isfinite(y))
             return y;
 
-        /* Apply the combined exponent m + Eoff in one scaling step. The
-           power of two scaling is exact outside the subnormal range, and
-           the final multiplication rounds into the subnormal range exactly
-           once, matching the reference implementation's mechanism. */
-        /* scalbn applies the power of two in exact steps and rounds into
-           the subnormal range exactly once, bit-identical to the reference
-           implementation's exponent arithmetic for every representable
-           result. The mantissa may lie anywhere in the representable range
-           after the factor multiplication, and the combined exponent can be
-           arbitrarily large in either direction, so the full scaling range
-           is required: the clamp only keeps the long-to-int conversion exact,
-           and scalbn itself produces the correct infinity or zero beyond the
-           representable range. */
-        ktot = (long)m + Eoff;
+        /* Apply the combined exponent m + Eoff in one scaling step. Keep the
+           addition in long long so extreme long offsets cannot overflow the
+           32-bit long arithmetic of the target ABI. The clamp only keeps the
+           final conversion to int defined; scalbn itself produces the correct
+           infinity or zero beyond the representable range. */
+        ktot = m + (long long)Eoff;
         if (ktot > 30000)
             ktot = 30000;
         if (ktot < -30000)
             ktot = -30000;
         return scalbn(y, (int)ktot);
+    }
+}
+
+static float
+FdexpValue(float X, float Y, long Eoff)
+{
+    uint32_t ux = float_to_bits(X) & 0x7fffffffU;
+
+    if (ux >= 0x7f800000U)
+    {
+        uint32_t sx = float_to_bits(X);
+
+        if (sx == 0x7f800000U)
+            return X * Y;
+        if (sx == 0xff800000U)
+            return 0.0f * Y;
+        return bits_to_float(sx | 0x00400000U);
+    }
+
+    {
+        float y;
+        long long m, mraw, ktot;
+
+        y = DexpCore((double)X, &m, 1, &mraw);
+        if (mraw > 1023)
+        {
+            if (Y == 0.0f)
+                return Y;
+            return bits_to_float(0x7f800000U) * Y;
+        }
+        if (mraw < -1023)
+            return 0.0f * Y;
+
+        y = RoundToFloat((float)y);
+        y = RoundToFloat(y * Y);
+        if (y == 0.0f || !isfinite(y))
+            return y;
+
+        ktot = m + (long long)Eoff;
+        if (ktot > 30000)
+            ktot = 30000;
+        if (ktot < -30000)
+            ktot = -30000;
+        return scalbnf(y, (int)ktot);
     }
 }
 
@@ -191,7 +307,8 @@ short __cdecl _dexp(double *Px, double Y, long Eoff)
 
     if (isinf(Result) && !isinf(X) && !isinf(Y))
         errno = ERANGE;
-    else if (Result == 0.0 && !isinf(X) && !isinf(Y) && Y != 0.0)
+    else if (Result == 0.0 && !isinf(X) && !isinf(Y) && Y != 0.0 &&
+             !NegativeInputSaturates(X))
         errno = ERANGE;
     return ClassifyResult(Result);
 }
@@ -199,7 +316,6 @@ short __cdecl _dexp(double *Px, double Y, long Eoff)
 short __cdecl _fdexp(float *Px, float Y, long Eoff)
 {
     const float X = *Px;
-    double Wide;
     float Result;
     uint32_t xbits;
 
@@ -213,15 +329,14 @@ short __cdecl _fdexp(float *Px, float Y, long Eoff)
         return _NANCODE;
     }
 
-    /* Evaluate in double precision and round once, so that a scaling step
-       inside the subnormal float range cannot lose a rescuable result. */
-    Wide = DexpValue((double)X, (double)Y, Eoff);
-    Result = (float)Wide;
+    Result = FdexpValue(X, Y, Eoff);
     *Px = Result;
 
     if (isinf(Result) && !isinf(X) && !isinf(Y))
         errno = ERANGE;
-    else if (Result == 0.0f && !isinf(X) && !isinf(Y) && Y != 0.0f)
+    else if (Result == 0.0f && !isinf(X) && !isinf(Y) && Y != 0.0f &&
+             !NegativeInputSaturates((double)X) &&
+             !FloatNegativeInputSaturates(X))
         errno = ERANGE;
     return ClassifyResultF(Result);
 }
