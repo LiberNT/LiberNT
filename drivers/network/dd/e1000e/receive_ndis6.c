@@ -120,7 +120,11 @@ E1000InitializeRxQueue(
     }
 
     /* Program hardware registers for this queue */
-    if (QueueIndex == 0)
+    if (QueueIndex == 0 && Adapter->IsIgc)
+    {
+        RxQueue->Tail = RxQueue->Count - 1;
+    }
+    else if (QueueIndex == 0)
     {
         ULONG RctlValue;
 
@@ -200,6 +204,11 @@ E1000AllocateRxBuffers(
             {
                 i--;
                 RxBuffer = &RxQueue->Buffers[i];
+                if (RxBuffer->Mdl != NULL)
+                {
+                    NdisFreeMdl(RxBuffer->Mdl);
+                    RxBuffer->Mdl = NULL;
+                }
                 NdisMFreeSharedMemory(
                     Adapter->MiniportAdapterHandle,
                     E1000_RX_BUFFER_SIZE,
@@ -215,6 +224,13 @@ E1000AllocateRxBuffers(
         RxBuffer->PhysicalAddress = BufferPa;
         RxBuffer->BufferLength = E1000_RX_BUFFER_SIZE;
         RxBuffer->Flags = 0;
+
+        /* Persistent MDL over this buffer, length-adjusted per indication */
+        RxBuffer->Mdl = NdisAllocateMdl(
+            Adapter->MiniportAdapterHandle,
+            BufferVa,
+            E1000_RX_BUFFER_SIZE
+            );
 
         /* Setup descriptor to point to this buffer */
         RxDesc->Address = BufferPa.QuadPart;
@@ -286,6 +302,12 @@ E1000FreeRxQueue(
                 NdisFreeNetBufferList(RxBuffer->NetBufferList);
                 RxBuffer->NetBufferList = NULL;
             }
+
+            if (RxBuffer->Mdl != NULL)
+            {
+                NdisFreeMdl(RxBuffer->Mdl);
+                RxBuffer->Mdl = NULL;
+            }
         }
 
         NdisFreeMemory(RxQueue->Buffers, sizeof(E1000_RX_BUFFER) * RxQueue->Count, 0);
@@ -308,6 +330,42 @@ E1000FreeRxQueue(
     NdisFreeSpinLock(&RxQueue->Lock);
 
     DPRINT1("E1000: RX queue %u freed\n", RxQueue->QueueIndex);
+}
+
+
+/* ============================================================================
+ * E1000AdvanceRxTail - Give free receive buffers back to the hardware
+ *
+ * The caller holds the queue lock. Buffers go back in ring order, so the tail
+ * stops at the first one that a protocol driver still holds. RDT is written
+ * once for each E1000_RX_BUFFER_WRITE buffers, because register writes are slow,
+ * or for fewer when the hardware has used all buffers up to the last RDT.
+ * ============================================================================ */
+
+static VOID
+E1000AdvanceRxTail(
+    _In_ PE1000_RX_QUEUE RxQueue
+    )
+{
+    ULONG Next, Rdt;
+
+    for (;;)
+    {
+        Next = (RxQueue->Tail + 1) % RxQueue->Count;
+        if (Next == RxQueue->Head || (RxQueue->Buffers[RxQueue->Tail].Flags & E1000_RX_BUFFER_IN_USE))
+            break;
+        RxQueue->Tail = Next;
+        RxQueue->CleanedCount++;
+    }
+
+    Rdt = (RxQueue->Tail + RxQueue->Count - RxQueue->CleanedCount) % RxQueue->Count;
+    if (RxQueue->CleanedCount >= E1000_RX_BUFFER_WRITE || (RxQueue->CleanedCount && Rdt == RxQueue->Head))
+    {
+        /* The descriptors must be visible before the hardware owns them */
+        KeMemoryBarrier();
+        E1000_WRITE_REG(RxQueue->Adapter, E1000_REG_RDT, RxQueue->Tail);
+        RxQueue->CleanedCount = 0;
+    }
 }
 
 
@@ -342,6 +400,12 @@ E1000IndicateReceive(
     ULONG PacketsReceived = 0;
     ULONG WorkDone = 0;
     NDIS_TCP_IP_CHECKSUM_NET_BUFFER_LIST_INFO ChecksumInfo;
+    volatile E1000_ADV_RECEIVE_DESCRIPTOR *AdvDesc;
+    ULONG StatusError;
+    BOOLEAN Failed;
+    BOOLEAN EndOfPacket;
+    UCHAR ChecksumStatus;
+    UCHAR ChecksumErrors;
 
     /* Ensure budget is at least 1 */
     if (Budget == 0)
@@ -371,33 +435,55 @@ E1000IndicateReceive(
     {
         RxDesc = &RxQueue->Descriptors[Head];
 
-        /* Check if descriptor is done (DD bit set) */
-        if (!(RxDesc->Status & E1000_RXDESC_STAT_DD))
+        if (Adapter->IsIgc)
         {
-            break;  /* No more completed descriptors */
+            AdvDesc = (volatile E1000_ADV_RECEIVE_DESCRIPTOR *)RxDesc;
+            StatusError = AdvDesc->StatusError;
+            if (!(StatusError & E1000_ADV_RXD_STAT_DD))
+                break;
+            KeMemoryBarrier();
+            PacketLength = AdvDesc->Length;
+            Failed = (StatusError & E1000_ADV_RXD_ERR_RXE) != 0;
+            EndOfPacket = (StatusError & E1000_ADV_RXD_STAT_EOP) != 0;
+            /* TODO: report the I225/I226 advanced write-back checksum results */
+            ChecksumStatus = 0;
+            ChecksumErrors = 0;
+        }
+        else
+        {
+            /* Check if descriptor is done (DD bit set) */
+            if (!(RxDesc->Status & E1000_RXDESC_STAT_DD))
+            {
+                break;  /* No more completed descriptors */
+            }
+
+            /*
+             * Read barrier after checking DD status.
+             * Ensures we read packet data only after confirming DD is set.
+             */
+            KeMemoryBarrier();
+
+            PacketLength = RxDesc->Length;
+            Failed = RxDesc->Errors != 0;
+            EndOfPacket = (RxDesc->Status & E1000_RXDESC_STAT_EOP) != 0;
+            ChecksumStatus = RxDesc->Status;
+            ChecksumErrors = RxDesc->Errors;
         }
 
-        /*
-         * Read barrier after checking DD status.
-         * Ensures we read packet data only after confirming DD is set.
-         */
-        KeMemoryBarrier();
-
         RxBuffer = &RxQueue->Buffers[Head];
-        PacketLength = RxDesc->Length;
 
         /* Count this as work done regardless of success/failure */
         WorkDone++;
 
         /* Check for errors */
-        if (RxDesc->Errors != 0)
+        if (Failed)
         {
             RxQueue->ReceiveErrors++;
             goto NextDescriptor;
         }
 
         /* Check for end-of-packet (we don't support multi-descriptor packets) */
-        if (!(RxDesc->Status & E1000_RXDESC_STAT_EOP))
+        if (!EndOfPacket)
         {
             RxQueue->ReceiveErrors++;
             goto NextDescriptor;
@@ -410,18 +496,14 @@ E1000IndicateReceive(
             goto NextDescriptor;
         }
 
-        /* Allocate an NBL for this packet */
-        Mdl = NdisAllocateMdl(
-                Adapter->MiniportAdapterHandle,
-                RxBuffer->VirtualAddress,
-                PacketLength
-                );
-
+        /* Adjust the buffer's persistent MDL for this packet */
+        Mdl = RxBuffer->Mdl;
         if (Mdl == NULL)
         {
             RxQueue->DroppedPackets++;
             goto NextDescriptor;
         }
+        NdisAdjustMdlLength(Mdl, PacketLength);
 
         Nbl = NdisAllocateNetBufferAndNetBufferList(
                 Adapter->RxNblPool,
@@ -434,7 +516,6 @@ E1000IndicateReceive(
 
         if (Nbl == NULL)
         {
-            NdisFreeMdl(Mdl);
             RxQueue->DroppedPackets++;
             goto NextDescriptor;
         }
@@ -442,14 +523,15 @@ E1000IndicateReceive(
         /* Mark buffer as in use */
         RxBuffer->Flags |= E1000_RX_BUFFER_IN_USE;
         RxBuffer->NetBufferList = Nbl;
+        NET_BUFFER_LIST_MINIPORT_RESERVED(Nbl)[0] = RxBuffer;
 
         /* Set checksum offload status */
         ChecksumInfo.Value = 0;
 
-        if (RxDesc->Status & E1000_RXDESC_STAT_IPCS)
+        if (ChecksumStatus & E1000_RXDESC_STAT_IPCS)
         {
             /* IP checksum was calculated */
-            if (RxDesc->Errors & E1000_RXDESC_ERR_IPE)
+            if (ChecksumErrors & E1000_RXDESC_ERR_IPE)
             {
                 ChecksumInfo.Receive.IpChecksumFailed = 1;
             }
@@ -459,10 +541,10 @@ E1000IndicateReceive(
             }
         }
 
-        if (RxDesc->Status & E1000_RXDESC_STAT_TCPCS)
+        if (ChecksumStatus & E1000_RXDESC_STAT_TCPCS)
         {
             /* TCP/UDP checksum was calculated */
-            if (RxDesc->Errors & E1000_RXDESC_ERR_TCPE)
+            if (ChecksumErrors & E1000_RXDESC_ERR_TCPE)
             {
                 ChecksumInfo.Receive.TcpChecksumFailed = 1;
             }
@@ -494,9 +576,20 @@ E1000IndicateReceive(
 
 NextDescriptor:
         /* Clear descriptor status for reuse */
-        RxDesc->Status = 0;
-        RxDesc->Errors = 0;
-        RxDesc->Length = 0;
+        if (Adapter->IsIgc)
+        {
+            AdvDesc = (volatile E1000_ADV_RECEIVE_DESCRIPTOR *)RxDesc;
+            AdvDesc->Address = RxBuffer->PhysicalAddress.QuadPart;
+            AdvDesc->StatusError = 0;
+            AdvDesc->Length = 0;
+            AdvDesc->Vlan = 0;
+        }
+        else
+        {
+            RxDesc->Status = 0;
+            RxDesc->Errors = 0;
+            RxDesc->Length = 0;
+        }
 
         /* Advance head */
         Head = (Head + 1) % RxQueue->Count;
@@ -504,6 +597,7 @@ NextDescriptor:
 
     RxQueue->Head = Head;
     RxQueue->PacketsReceived += PacketsReceived;
+    E1000AdvanceRxTail(RxQueue);
 
     NdisReleaseSpinLock(&RxQueue->Lock);
 
@@ -530,14 +624,6 @@ NextDescriptor:
  * E1000ReturnNetBufferLists - Return NBLs back to the miniport
  *
  * Called by NDIS when protocol drivers are done with indicated NBLs.
- *
- * Implements batched RDT updates for efficiency:
- *   - Tracks CleanedCount of buffers returned since last RDT write
- *   - Only writes RDT when CleanedCount >= E1000_RX_BUFFER_WRITE (16)
- *   - This reduces register write overhead and improves cache behavior
- *
- * Like Linux e1000_alloc_rx_buffers(), batching RDT updates is important
- * because register writes are expensive (PCIe round-trips).
  * ============================================================================ */
 
 VOID
@@ -552,88 +638,27 @@ E1000ReturnNetBufferLists(
     PE1000_RX_QUEUE RxQueue = &Adapter->RxQueues[0];  /* Primary queue */
     PNET_BUFFER_LIST CurrentNbl;
     PNET_BUFFER_LIST NextNbl;
-    PNET_BUFFER Nb;
-    PMDL Mdl;
-    ULONG RefillCount = 0;
-    ULONG Tail;
-    BOOLEAN UpdateRdt = FALSE;
+    PE1000_RX_BUFFER RxBuffer;
 
     UNREFERENCED_PARAMETER(ReturnFlags);
 
     NdisAcquireSpinLock(&RxQueue->Lock);
 
-    Tail = RxQueue->Tail;
-
-    /* Process returned NBLs */
     for (CurrentNbl = NetBufferLists; CurrentNbl != NULL; CurrentNbl = NextNbl)
     {
         NextNbl = NET_BUFFER_LIST_NEXT_NBL(CurrentNbl);
 
-        /* Get the NET_BUFFER and its MDL */
-        Nb = NET_BUFFER_LIST_FIRST_NB(CurrentNbl);
-        if (Nb != NULL)
-        {
-            Mdl = NET_BUFFER_FIRST_MDL(Nb);
-            if (Mdl != NULL)
-            {
-                /* The MDL was allocated by us, free it */
-                NdisFreeMdl(Mdl);
-            }
-        }
+        RxBuffer = NET_BUFFER_LIST_MINIPORT_RESERVED(CurrentNbl)[0];
+        RxBuffer->NetBufferList = NULL;
+        RxBuffer->Flags &= ~E1000_RX_BUFFER_IN_USE;
 
-        /* Free the NBL */
+        /* Queue teardown frees the persistent RX buffer MDL. */
         NdisFreeNetBufferList(CurrentNbl);
-
-        /* Find the corresponding RX buffer and mark it available */
-        /* For now, we refill from the tail position */
-        /* In a more sophisticated implementation, we would track which buffer
-         * corresponds to which NBL */
-
-        /* Advance tail to refill descriptors */
-        Tail = (Tail + 1) % RxQueue->Count;
-        RefillCount++;
     }
 
-    if (RefillCount > 0)
-    {
-        RxQueue->Tail = Tail;
-
-        /* Accumulate cleaned count for batched RDT updates */
-        RxQueue->CleanedCount += RefillCount;
-
-        /*
-         * Only write RDT when we have accumulated enough cleaned buffers.
-         * This batching reduces register write overhead.
-         *
-         * Like Linux e1000_alloc_rx_buffers():
-         *   if (cleaned_count >= E1000_RX_BUFFER_WRITE) {
-         *       writel(i, ring->tail);
-         *       cleaned_count = 0;
-         *   }
-         */
-        if (RxQueue->CleanedCount >= E1000_RX_BUFFER_WRITE)
-        {
-            UpdateRdt = TRUE;
-        }
-    }
+    E1000AdvanceRxTail(RxQueue);
 
     NdisReleaseSpinLock(&RxQueue->Lock);
-
-    /* Update RDT outside the lock to minimize lock hold time */
-    if (UpdateRdt)
-    {
-        /*
-         * Memory barrier before RDT write.
-         * Ensures all descriptor updates are visible before telling
-         * hardware about new buffers.
-         */
-        KeMemoryBarrier();
-
-        E1000_WRITE_REG(Adapter, E1000_REG_RDT, Tail);
-
-        /* Reset cleaned count after RDT update */
-        InterlockedExchange((LONG*)&RxQueue->CleanedCount, 0);
-    }
 }
 
 

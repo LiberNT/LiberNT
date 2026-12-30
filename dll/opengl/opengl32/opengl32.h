@@ -80,6 +80,9 @@ struct wgl_dc_data
 
 /* Existing DC data lookup for the ICD callback path. */
 struct wgl_dc_data* IntGetDcData(HDC hdc);
+BOOL IntIsSoftwareIcdDc(HDC hdc);
+VOID IntBeginSoftwareIcdDc(VOID);
+VOID IntEndSoftwareIcdDc(VOID);
 struct wgl_context* get_context(HGLRC hglrc);
 
 /* Clean up functions */

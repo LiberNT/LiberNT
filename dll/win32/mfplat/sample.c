@@ -52,7 +52,7 @@ struct sample
     /* Tracked sample functionality. */
     IRtwqAsyncResult *tracked_result;
     LONG tracked_refcount;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IRtwqAsyncResult *orphaned_result;
 #endif
 };
@@ -68,7 +68,7 @@ struct sample_allocator
     IDirect3DDeviceManager9 *d3d9_device_manager;
     IMFDXGIDeviceManager *dxgi_device_manager;
 
-    struct
+    struct sample_allocator_frame_desc
     {
         unsigned int width;
         unsigned int height;
@@ -199,7 +199,7 @@ static ULONG WINAPI sample_tracked_Release(IMFSample *iface)
 
         /* Call could fail if queue system is not initialized, it's not critical. */
         if (FAILED(hr = RtwqInvokeCallback(tracked_result)))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             /* The allocator still lists the sample: the result keeps it alive until the allocator takes it back */
             sample->orphaned_result = tracked_result;
@@ -1141,7 +1141,7 @@ static ULONG WINAPI sample_allocator_AddRef(IMFVideoSampleAllocatorEx *iface)
     return refcount;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL sample_release_orphaned_result(struct sample *sample)
 {
     IRtwqAsyncResult *result;
@@ -1171,7 +1171,7 @@ static void sample_allocator_release_samples(struct sample_allocator *allocator)
     LIST_FOR_EACH_ENTRY_SAFE(iter, iter2, &allocator->used_samples, struct queued_sample, entry)
     {
         list_remove(&iter->entry);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         sample_release_orphaned_result(impl_from_IMFSample(iter->sample));
 #endif
         free(iter);
@@ -1294,7 +1294,6 @@ static HRESULT WINAPI sample_allocator_UninitializeSampleAllocator(IMFVideoSampl
     EnterCriticalSection(&allocator->cs);
 
     sample_allocator_release_samples(allocator);
-    sample_allocator_set_media_type(allocator, NULL);
     sample_allocator_set_attributes(allocator, NULL);
     memset(&allocator->frame_desc, 0, sizeof(allocator->frame_desc));
 
@@ -1449,6 +1448,7 @@ static HRESULT sample_allocator_allocate_sample(struct sample_allocator *allocat
 static HRESULT sample_allocator_initialize(struct sample_allocator *allocator, unsigned int sample_count,
         unsigned int max_sample_count, IMFAttributes *attributes, IMFMediaType *media_type)
 {
+    struct sample_allocator_frame_desc previous_desc;
     struct surface_service service;
     struct queued_sample *sample;
     DXGI_FORMAT dxgi_format;
@@ -1473,7 +1473,10 @@ static HRESULT sample_allocator_initialize(struct sample_allocator *allocator, u
     if (sample_count > max_sample_count)
         return E_INVALIDARG;
 
+    previous_desc = allocator->frame_desc;
+
     usage = D3D11_USAGE_DEFAULT;
+    allocator->frame_desc.buffer_count = 0;
     if (attributes)
     {
         IMFAttributes_GetUINT32(attributes, &MF_SA_BUFFERS_PER_SAMPLE, &allocator->frame_desc.buffer_count);
@@ -1520,6 +1523,9 @@ static HRESULT sample_allocator_initialize(struct sample_allocator *allocator, u
     allocator->frame_desc.height = frame_size;
     allocator->frame_desc.buffer_count = max(1, allocator->frame_desc.buffer_count);
 
+    if (previous_desc.width && !memcmp(&previous_desc, &allocator->frame_desc, sizeof(previous_desc)))
+        return S_OK;
+
     if (FAILED(hr = sample_allocator_get_surface_service(allocator, &service)))
         return hr;
 
@@ -1550,6 +1556,8 @@ static HRESULT WINAPI sample_allocator_InitializeSampleAllocator(IMFVideoSampleA
 
     if (!sample_count)
         return E_INVALIDARG;
+    if (!media_type)
+        return E_POINTER;
 
     EnterCriticalSection(&allocator->cs);
 
@@ -1593,7 +1601,7 @@ static void sample_allocator_reclaim_released_samples(struct sample_allocator *a
         list_add_tail(&allocator->free_samples, &iter->entry);
         IMFSample_AddRef(iter->sample);
         allocator->free_sample_count++;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!sample_release_orphaned_result(sample))
 #endif
         iter->reclaimed++;
@@ -1673,6 +1681,9 @@ static HRESULT WINAPI sample_allocator_InitializeSampleAllocatorEx(IMFVideoSampl
     HRESULT hr;
 
     TRACE("%p, %lu, %lu, %p, %p.\n", iface, initial_sample_count, max_sample_count, attributes, media_type);
+
+    if (!media_type)
+        return E_POINTER;
 
     EnterCriticalSection(&allocator->cs);
 

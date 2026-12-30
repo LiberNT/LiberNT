@@ -42,6 +42,32 @@ CreateWithSystemSecurity(PFN_NT_CREATE_EVENT CreateEvent)
     return Status;
 }
 
+static void
+TestNamedExObjects(void)
+{
+    HANDLE Created, Opened;
+
+    SetLastError(0xdeadbeef);
+    Created = CreateEventExW(NULL, L"LiberNTObjectCreationEvent", 0, EVENT_ALL_ACCESS);
+    ok(Created != NULL, "named CreateEventExW failed: %lu\n", GetLastError());
+    Opened = OpenEventW(EVENT_ALL_ACCESS, FALSE, L"LiberNTObjectCreationEvent");
+    ok(Opened != NULL, "OpenEventW of the CreateEventExW event failed: %lu\n", GetLastError());
+    if (Opened)
+        CloseHandle(Opened);
+    if (Created)
+        CloseHandle(Created);
+
+    SetLastError(0xdeadbeef);
+    Created = CreateMutexExW(NULL, L"LiberNTObjectCreationMutex", 0, MUTEX_ALL_ACCESS);
+    ok(Created != NULL, "named CreateMutexExW failed: %lu\n", GetLastError());
+    Opened = OpenMutexW(MUTEX_ALL_ACCESS, FALSE, L"LiberNTObjectCreationMutex");
+    ok(Opened != NULL, "OpenMutexW of the CreateMutexExW mutex failed: %lu\n", GetLastError());
+    if (Opened)
+        CloseHandle(Opened);
+    if (Created)
+        CloseHandle(Created);
+}
+
 START_TEST(ObjectCreation)
 {
     PFN_NT_CREATE_EVENT CreateEvent = (PFN_NT_CREATE_EVENT)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtCreateEvent");
@@ -76,4 +102,6 @@ START_TEST(ObjectCreation)
     ok(Event != NULL, "CreateEventExW with ACCESS_SYSTEM_SECURITY failed: %lu\n", GetLastError());
     if (Event)
         CloseHandle(Event);
+
+    TestNamedExObjects();
 }

@@ -58,6 +58,7 @@ list(APPEND SOURCE
     StrDup.c
     StrCmpLogicalW.c
     StrFormatByteSizeW.c
+    StrRChr.c
     StrCSpnW.c
     StrFormatKBSizeA.c
     StrFormatKBSizeW.c
@@ -71,6 +72,7 @@ list(APPEND SOURCE
 add_rc_deps(testdata.rc ${CMAKE_CURRENT_BINARY_DIR}/shlwapi_resource_dll/shlwapi_resource_dll.dll)
 
 list(APPEND SOURCE
+    UrlBounds.c
     UrlCanonicalizeA.c
     UrlCanonicalizeW.c
     UrlEscapeA.c

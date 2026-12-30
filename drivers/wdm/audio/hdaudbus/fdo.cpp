@@ -95,6 +95,12 @@ HDAGraphicsPowerInterfaceCallback(
     PVOID Context
 );
 
+void
+NTAPI
+HDAGraphicsCodecWorkItem(
+    WDFWORKITEM WorkItem
+);
+
 NTSTATUS
 NTAPI
 Fdo_Initialize(
@@ -284,6 +290,22 @@ Fdo_Initialize(
         return status;
     }
 
+    WDF_WORKITEM_CONFIG codecWorkItemConfig;
+    WDF_OBJECT_ATTRIBUTES codecWorkItemAttributes;
+    WDF_WORKITEM_CONFIG_INIT(&codecWorkItemConfig, HDAGraphicsCodecWorkItem);
+    WDF_OBJECT_ATTRIBUTES_INIT(&codecWorkItemAttributes);
+    codecWorkItemAttributes.ParentObject = device;
+    FdoCtx->GraphicsCodecRequest = HDA_GRAPHICS_CODEC_REQUEST_NONE;
+    status = WdfWorkItemCreate(&codecWorkItemConfig, &codecWorkItemAttributes, &FdoCtx->GraphicsCodecWorkItem);
+    if (!NT_SUCCESS(status))
+    {
+        SklHdAudBusPrint(DEBUG_LEVEL_ERROR, DBG_PNP,
+            "Error creating WDF work item - %!STATUS!",
+            status);
+
+        return status;
+    }
+
     return STATUS_SUCCESS;
 }
 
@@ -333,6 +355,10 @@ Fdo_EvtInterruptEnable(
         return STATUS_DEVICE_HARDWARE_ERROR;
     }
 
+    fdoCtx->CodecWakeMask = fdoCtx->UseSGPCCodec ?
+        (UINT16)(1 << fdoCtx->GraphicsCodecAddress) : 0;
+    hda_write16(fdoCtx, WAKEEN, fdoCtx->CodecWakeMask);
+
     fdoCtx->InterruptConnected = TRUE;
 
     SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_PNP,
@@ -362,8 +388,11 @@ Fdo_EvtInterruptDisable(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (fdoCtx->m_BAR0.Base.Base != NULL)
+    if (fdoCtx->m_BAR0.Base.Base != NULL) {
+        hda_write16(fdoCtx, WAKEEN, 0);
         hda_write32(fdoCtx, INTCTL, 0);
+    }
+    fdoCtx->CodecWakeMask = 0;
 
     fdoCtx->InterruptConnected = FALSE;
     SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_PNP,
@@ -653,6 +682,15 @@ Fdo_EvtDevicePrepareHardware(
 
         /* Lets walk the linked capabilities list */
         while (offset) {
+            if ((offset & (sizeof(UINT32) - 1)) != 0 ||
+                fdoCtx->m_BAR0.Len < sizeof(UINT32) ||
+                offset > fdoCtx->m_BAR0.Len - sizeof(UINT32)) {
+                SklHdAudBusPrint(DEBUG_LEVEL_ERROR, DBG_INIT,
+                    "Capability offset 0x%x outside the 0x%lx byte register window\n",
+                    offset, fdoCtx->m_BAR0.Len);
+                break;
+            }
+
             cur_cap = read32(fdoCtx->m_BAR0.Base.baseptr + offset);
 
             SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
@@ -730,17 +768,19 @@ Fdo_EvtDevicePrepareHardware(
         return STATUS_NO_MEMORY;
     }
 
+    PHYSICAL_ADDRESS zeroAddr;
+    zeroAddr.QuadPart = 0;
     PHYSICAL_ADDRESS maxAddr;
     maxAddr.QuadPart = fdoCtx->is64BitOK ? MAXULONG64 : MAXULONG32;
 
-    fdoCtx->posbuf = MmAllocateContiguousMemory(PAGE_SIZE, maxAddr);
+    fdoCtx->posbuf = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, zeroAddr, maxAddr, zeroAddr, MmNonCached);
     if (!fdoCtx->posbuf) {
         return STATUS_NO_MEMORY;
     }
 
     RtlZeroMemory(fdoCtx->posbuf, PAGE_SIZE);
 
-    fdoCtx->rb = (UINT8 *)MmAllocateContiguousMemory(PAGE_SIZE, maxAddr);
+    fdoCtx->rb = (UINT8 *)MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, zeroAddr, maxAddr, zeroAddr, MmNonCached);
     if (!fdoCtx->rb) {
         return STATUS_NO_MEMORY;
     }
@@ -767,6 +807,7 @@ Fdo_EvtDevicePrepareHardware(
 
                 PHDAC_STREAM stream = &fdoCtx->streams[i];
                 stream->FdoContext = fdoCtx;
+                KeInitializeSpinLock(&stream->eventLock);
                 /* offset: SDI0=0x80, SDI1=0xa0, ... SDO3=0x160 */
                 stream->sdAddr = fdoCtx->m_BAR0.Base.baseptr + (0x20 * idx + 0x80);
                 /* int mask: SDI0=0x01, SDI1=0x02, ... SDO3=0x80 */
@@ -784,7 +825,7 @@ Fdo_EvtDevicePrepareHardware(
                     stream->spib_addr = fdoCtx->spbcap + HDA_SPB_BASE + (HDA_SPB_INTERVAL * idx) + HDA_SPB_SPIB;
                 }
 
-                stream->bdl = (PHDAC_BDLENTRY)MmAllocateContiguousMemory(BDL_SIZE, maxAddr);
+                stream->bdl = (PHDAC_BDLENTRY)MmAllocateContiguousMemorySpecifyCache(BDL_SIZE, zeroAddr, maxAddr, zeroAddr, MmNonCached);
                 if (stream->bdl) {
                     RtlZeroMemory(stream->bdl, BDL_SIZE);
                 }
@@ -829,8 +870,10 @@ Fdo_EvtDevicePrepareHardware(
         NTSTATUS status2 = GetSOFTplg(Device, &sofTplg);
         if (NT_SUCCESS(status2) && sofTplg.magic == SOFTPLG_MAGIC) {
             fdoCtx->sofTplg = ExAllocatePoolUninitialized(NonPagedPool, sofTplg.length, SKLHDAUDBUS_POOL_TAG);
-            RtlCopyMemory(fdoCtx->sofTplg, &sofTplg, sofTplg.length);
-            fdoCtx->sofTplgSz = sofTplg.length;
+            if (fdoCtx->sofTplg) {
+                RtlCopyMemory(fdoCtx->sofTplg, &sofTplg, sofTplg.length);
+                fdoCtx->sofTplgSz = sofTplg.length;
+            }
         }
     }
 
@@ -887,12 +930,12 @@ Fdo_EvtDeviceReleaseHardware(
 
     if (fdoCtx->posbuf)
     {
-        MmFreeContiguousMemory(fdoCtx->posbuf);
+        MmFreeContiguousMemorySpecifyCache(fdoCtx->posbuf, PAGE_SIZE, MmNonCached);
         fdoCtx->posbuf = NULL;
     }
     if (fdoCtx->rb)
     {
-        MmFreeContiguousMemory(fdoCtx->rb);
+        MmFreeContiguousMemorySpecifyCache(fdoCtx->rb, PAGE_SIZE, MmNonCached);
         fdoCtx->rb = NULL;
     }
 
@@ -900,7 +943,7 @@ Fdo_EvtDeviceReleaseHardware(
         for (UINT32 i = 0; i < fdoCtx->numStreams; i++) {
             PHDAC_STREAM stream = &fdoCtx->streams[i];
             if (stream->bdl) {
-                MmFreeContiguousMemory(stream->bdl);
+                MmFreeContiguousMemorySpecifyCache(stream->bdl, BDL_SIZE, MmNonCached);
                 stream->bdl = NULL;
             }
         }
@@ -991,7 +1034,7 @@ Fdo_EvtDeviceD0Entry(
         val = val | INTEL_HDA_CGCTL_MISCBDCGE;
         pci_write_cfg_dword(&fdoCtx->BusInterface, INTEL_HDA_CGCTL, val);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (fdoCtx->mlcap)
             hda_update32(fdoCtx, VS_EM2, HDA_VS_EM2_DUM, HDA_VS_EM2_DUM);
 #else
@@ -1147,7 +1190,11 @@ Fdo_EnumerateCodec(
         return;
     }
 
-    fdoCtx->numCodecs += 1;
+    if ((fdoCtx->enumeratedCodecMask & (1 << addr)) == 0) {
+        fdoCtx->enumeratedCodecMask |= (UINT16)(1 << addr);
+        fdoCtx->numCodecs += 1;
+    }
+    ASSERT(fdoCtx->numCodecs <= HDA_MAX_CODECS);
 
     UINT8 startID = (nodeCount >> 16) & 0xFF;
     nodeCount = (nodeCount & 0x7FFF);
@@ -1233,6 +1280,7 @@ Fdo_EvtDeviceSelfManagedIoInit(
     WdfChildListBeginScan(WdfFdoGetDefaultChildList(Device));
 
     fdoCtx->numCodecs = 0;
+    fdoCtx->enumeratedCodecMask = 0;
 #if ENABLE_HDA
     for (UINT8 addr = 0; addr < HDA_MAX_CODECS; addr++) {
         fdoCtx->codecs[addr] = NULL;
@@ -1245,7 +1293,7 @@ Fdo_EvtDeviceSelfManagedIoInit(
         Fdo_EnumerateCodec(fdoCtx, addr);
     }
 
-    if (fdoCtx->mlcap) {
+    if (fdoCtx->UseSGPCCodec) {
         if (!NT_SUCCESS(IoRegisterPlugPlayNotification(
             EventCategoryDeviceInterfaceChange,
             PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES,

@@ -138,6 +138,14 @@ SetMiterLimit(
     BOOL Ret;
     gxf_long worker, worker1;
 
+    if (GDI_HANDLE_GET_TYPE(hdc) == GDILoObjType_LO_ALTDC_TYPE)
+    {
+        PLDC pldc = GdiGetLDC(hdc);
+
+        if (!pldc || (pldc->iType == LDC_EMFLDC && !EMFDC_SetMiterLimit(pldc, a1)))
+            return FALSE;
+    }
+
     worker.f  = a1;
     Ret = NtGdiSetMiterLimit ( hdc, worker.l, a2 ? &worker1.l : NULL  );
     if (a2 && Ret) *a2 = worker1.f;

@@ -454,12 +454,21 @@ HRESULT stream_chunk_get_wstr(IStream *stream, const struct chunk_entry *chunk, 
     ULONG len;
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    if (size < sizeof(WCHAR))
+        return E_FAIL;
+
+#endif
     hr = IStream_Read(stream, str, min(chunk->size, size), &len);
     if (FAILED(hr))
         return hr;
 
     /* Don't assume the string is properly zero terminated */
+#ifdef __LIBERNT__
+    str[min(len, size - sizeof(WCHAR)) / sizeof(WCHAR)] = 0;
+#else
     str[min(len, size - 1)] = 0;
+#endif
 
     if (len < chunk->size)
         return S_FALSE;

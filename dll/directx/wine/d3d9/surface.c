@@ -23,7 +23,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d9);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const GUID reactos_dxva_surface_fence_guid = REACTOS_DXVA_SURFACE_FENCE_GUID_INIT;
 
 static HRESULT d3d9_surface_get_dxva_color_space(
@@ -186,7 +186,7 @@ static HRESULT WINAPI d3d9_surface_SetPrivateData(IDirect3DSurface9 *iface, REFG
         const void *data, DWORD data_size, DWORD flags)
 {
     struct d3d9_surface *surface = impl_from_IDirect3DSurface9(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IReactOSDxvaSurfaceFence *binding;
     enum wined3d_yuv_color_space color_space;
     HRESULT hr;
@@ -194,7 +194,7 @@ static HRESULT WINAPI d3d9_surface_SetPrivateData(IDirect3DSurface9 *iface, REFG
     TRACE("iface %p, guid %s, data %p, data_size %lu, flags %#lx.\n",
             iface, debugstr_guid(guid), data, data_size, flags);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID(guid, &reactos_dxva_surface_fence_guid))
     {
         if (!(flags & D3DSPD_IUNKNOWN) || data_size != sizeof(binding) ||
@@ -249,12 +249,12 @@ static HRESULT WINAPI d3d9_surface_GetPrivateData(IDirect3DSurface9 *iface, REFG
 static HRESULT WINAPI d3d9_surface_FreePrivateData(IDirect3DSurface9 *iface, REFGUID guid)
 {
     struct d3d9_surface *surface = impl_from_IDirect3DSurface9(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT hr;
 #endif
     TRACE("iface %p, guid %s.\n", iface, debugstr_guid(guid));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID(guid, &reactos_dxva_surface_fence_guid) &&
             FAILED(hr = d3d9_surface_detach_dxva_memory(surface)))
         return hr;
@@ -280,7 +280,7 @@ static void WINAPI d3d9_surface_PreLoad(IDirect3DSurface9 *iface)
 
     TRACE("iface %p.\n", iface);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(d3d9_surface_prepare_dxva_composition(surface, 0)))
         return;
 #endif
@@ -336,7 +336,7 @@ static HRESULT WINAPI d3d9_surface_GetDesc(IDirect3DSurface9 *iface, D3DSURFACE_
     return D3D_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT d3d9_surface_get_dxva_binding(struct d3d9_surface *surface,
         IReactOSDxvaSurfaceFence **binding)
 {
@@ -468,7 +468,7 @@ static HRESULT WINAPI d3d9_surface_LockRect(IDirect3DSurface9 *iface,
     TRACE("iface %p, locked_rect %p, rect %s, flags %#lx.\n",
             iface, locked_rect, wine_dbgstr_rect(rect), flags);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = d3d9_surface_prepare_dxva_fallback(
              surface,
              flags & D3DLOCK_DONOTWAIT
@@ -498,6 +498,7 @@ static HRESULT WINAPI d3d9_surface_LockRect(IDirect3DSurface9 *iface,
 static HRESULT WINAPI d3d9_surface_UnlockRect(IDirect3DSurface9 *iface)
 {
     struct d3d9_surface *surface = impl_from_IDirect3DSurface9(iface);
+    struct wined3d_resource_desc desc;
     HRESULT hr;
 
     TRACE("iface %p.\n", iface);
@@ -506,6 +507,7 @@ static HRESULT WINAPI d3d9_surface_UnlockRect(IDirect3DSurface9 *iface)
     hr = wined3d_resource_unmap(wined3d_texture_get_resource(surface->wined3d_texture), surface->sub_resource_idx);
     if (SUCCEEDED(hr) && surface->texture)
         d3d9_texture_flag_auto_gen_mipmap(surface->texture);
+    wined3d_resource_get_desc(wined3d_texture_get_resource(surface->wined3d_texture), &desc);
     wined3d_mutex_unlock();
 
     if (hr == WINEDDERR_NOTLOCKED)
@@ -515,7 +517,8 @@ static HRESULT WINAPI d3d9_surface_UnlockRect(IDirect3DSurface9 *iface)
             type = IDirect3DBaseTexture9_GetType(&surface->texture->IDirect3DBaseTexture9_iface);
         else
             type = D3DRTYPE_SURFACE;
-        hr = type == D3DRTYPE_TEXTURE ? D3D_OK : D3DERR_INVALIDCALL;
+        hr = type == D3DRTYPE_TEXTURE && (desc.access & (WINED3D_RESOURCE_ACCESS_MAP_R | WINED3D_RESOURCE_ACCESS_MAP_W))
+                ? D3D_OK : D3DERR_INVALIDCALL;
     }
     return hr;
 }
@@ -527,7 +530,7 @@ static HRESULT WINAPI d3d9_surface_GetDC(IDirect3DSurface9 *iface, HDC *dc)
 
     TRACE("iface %p, dc %p.\n", iface, dc);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = d3d9_surface_prepare_dxva_fallback(surface, 0)))
         return hr;
 #endif

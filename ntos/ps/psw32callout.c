@@ -159,6 +159,6 @@ PsConvertToGuiThread(VOID)
     if (!NT_SUCCESS(Status)) return Status;
 
     KiArchSetGuiServiceTable(Thread);
-    Thread->Tcb.GuiThread = TRUE;
+    InterlockedBitTestAndSet((PLONG)&Thread->Tcb.ThreadFlags, KTHREAD_GUI_THREAD_BIT);
     return STATUS_SUCCESS;
 }

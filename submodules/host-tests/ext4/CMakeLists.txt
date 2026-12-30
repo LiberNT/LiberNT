@@ -16,7 +16,7 @@ target_compile_definitions(ext4_core PRIVATE
 target_compile_options(ext4_core PRIVATE -w)
 
 # One run per on-disk layout the driver mounts; each needs mkfs.ext4 and e2fsck on the host and is skipped without them
-foreach(LAYOUT default nojournal nocsum ext3 ext2 bs1k)
+foreach(LAYOUT default nojournal nocsum ext3 ext2 bs1k groups staged)
     add_test(NAME ext4.core.${LAYOUT}
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/stress.sh $<TARGET_FILE:ext4_core> ${LAYOUT})
     set_tests_properties(ext4.core.${LAYOUT} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
@@ -28,3 +28,23 @@ foreach(LAYOUT default bs1k smalljournal)
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/powercut.sh $<TARGET_FILE:ext4_core> ${LAYOUT})
     set_tests_properties(ext4.powercut.${LAYOUT} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
 endforeach()
+
+host_c_test(NAME ext4.close_lock SOURCE t_close_lock.c COMPONENT ext4)
+host_c_test(NAME ext4.readonly_delete SOURCE t_readonly_delete.c COMPONENT ext4)
+host_c_test(NAME ext4.rename_delete SOURCE t_rename_delete.c COMPONENT ext4)
+
+# The trusted.libernt.dosattrib round-trip on a real image: files and directories, remount persistence, the explicit all-clear
+add_executable(ext4_dosattrib t_dosattrib.c ${EXT4_CORE_DIR}/e4core.c ${EXT4_CORE_DIR}/e4resize.c ${EXT4_CORE_DIR}/e4stage.c ${LWEXT4_SOURCE})
+target_include_directories(ext4_dosattrib PRIVATE ${LWEXT4_DIR}/include ${EXT4_CORE_DIR})
+target_compile_definitions(ext4_dosattrib PRIVATE
+    CONFIG_USE_DEFAULT_CFG=1 CONFIG_HAVE_PORT_DEBUG=1 CONFIG_HAVE_OWN_ERRNO=1 CONFIG_UNALIGNED_ACCESS=1)
+target_compile_options(ext4_dosattrib PRIVATE -w)
+add_test(NAME ext4.dosattrib COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/dosattrib.sh $<TARGET_FILE:ext4_dosattrib>)
+set_tests_properties(ext4.dosattrib PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ext4_verify_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ext4/volume.c
+    FUNCTIONS Ext4VerifyVolume)
+host_c_test(NAME ext4.verify_flag SOURCE t_verify_flag.c COMPONENT ext4
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/ext4_verify_code.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})

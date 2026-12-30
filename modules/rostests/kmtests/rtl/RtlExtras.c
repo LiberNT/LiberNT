@@ -229,7 +229,7 @@ TestReplaceSid(VOID)
     UCHAR AclBuffer[128];
     PSECURITY_DESCRIPTOR Sd = (PSECURITY_DESCRIPTOR)Buffer;
     PACL Acl = (PACL)AclBuffer;
-    SID_IDENTIFIER_AUTHORITY World = SECURITY_WORLD_SID_AUTHORITY, Nt = SECURITY_NT_AUTHORITY;
+    SID_IDENTIFIER_AUTHORITY World = { SECURITY_WORLD_SID_AUTHORITY }, Nt = { SECURITY_NT_AUTHORITY };
     UCHAR OldSid[SECURITY_MAX_SID_SIZE], NewSid[SECURITY_MAX_SID_SIZE], LongSid[SECURITY_MAX_SID_SIZE];
     UCHAR OwnerSid[SECURITY_MAX_SID_SIZE];
     ULONG Changes = 99;
@@ -274,6 +274,9 @@ TestNonVolatile(VOID)
     UCHAR Region[64], Source[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
     NV_MEMORY_RANGE Ranges[2];
     PVOID Token = NULL;
+
+    if (skip(sizeof(PVOID) == sizeof(ULONG64), "Non-volatile memory routines are 64-bit only\n"))
+        return;
 
     ok_eq_hex(RtlGetNonVolatileToken(Region, sizeof(Region), &Token), STATUS_SUCCESS);
     if (Token == NULL) return;

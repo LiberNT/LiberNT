@@ -95,13 +95,27 @@ EXTERN_C HRESULT SHELL32_AssocGetFileDescription(PCWSTR Name, PWSTR Buf, UINT cc
  * METHODS
  */
 
-CQueryAssociations::CQueryAssociations() : hkeySource(0), hkeyProgID(0), bByExeName(FALSE)
+CQueryAssociations::CQueryAssociations() : hkeySource(0), hkeyProgID(0), bByExeName(FALSE), bUserChoice(FALSE)
 {
 }
 
 CQueryAssociations::~CQueryAssociations()
 {
+#ifdef __LIBERNT__
+    CloseKeys();
+#endif
 }
+
+#ifdef __LIBERNT__
+void CQueryAssociations::CloseKeys()
+{
+    if (hkeySource)
+        RegCloseKey(hkeySource);
+    if (hkeyProgID && hkeyProgID != hkeySource)
+        RegCloseKey(hkeyProgID);
+    hkeySource = hkeyProgID = NULL;
+}
+#endif
 
 /**************************************************************************
  *  IQueryAssociations_Init
@@ -140,11 +154,16 @@ HRESULT STDMETHODCALLTYPE CQueryAssociations::Init(
         FIXME("unsupported flags: %x\n", cfFlags);
     }
 
+#ifdef __LIBERNT__
+    CloseKeys();
+#else
     RegCloseKey(this->hkeySource);
     if (this->hkeyProgID != this->hkeySource)
         RegCloseKey(this->hkeyProgID);
     this->hkeySource = this->hkeyProgID = NULL;
+#endif
     this->bByExeName = FALSE;
+    this->bUserChoice = FALSE;
     if (pszAssoc != NULL)
     {
         WCHAR *progId;
@@ -173,6 +192,20 @@ HRESULT STDMETHODCALLTYPE CQueryAssociations::Init(
             pchDotExt = PathFindExtensionW(pszAssoc);
             if (pchDotExt && *pchDotExt)
                 pszAssoc = pchDotExt;
+        }
+
+        WCHAR szUserChoice[MAX_PATH];
+        BOOL bChoice = (*pszAssoc == L'.') ?
+                       HCR_GetUserChoiceProgIdW(pszAssoc, szUserChoice, _countof(szUserChoice)) :
+                       (cfFlags & ASSOCF_IS_PROTOCOL) &&
+                       HCR_GetUrlUserChoiceProgIdW(pszAssoc, szUserChoice, _countof(szUserChoice));
+        if (bChoice &&
+            RegOpenKeyExW(HKEY_CLASSES_ROOT, szUserChoice, 0, KEY_READ, &this->hkeyProgID) == ERROR_SUCCESS)
+        {
+            if (RegOpenKeyExW(HKEY_CLASSES_ROOT, pszAssoc, 0, KEY_READ, &this->hkeySource) != ERROR_SUCCESS)
+                this->hkeySource = this->hkeyProgID;
+            this->bUserChoice = TRUE;
+            return S_OK;
         }
 
         LONG ret = RegOpenKeyExW(HKEY_CLASSES_ROOT,
@@ -208,9 +241,15 @@ HRESULT STDMETHODCALLTYPE CQueryAssociations::Init(
             if (ret != ERROR_SUCCESS)
                 return S_OK;
             hr = this->GetValue(progIdKey, NULL, (void**)&progId, NULL);
+#ifdef __LIBERNT__
+            RegCloseKey(progIdKey);
+            if (FAILED(hr))
+                return S_OK;
+#else
             if (FAILED(hr))
                 return S_OK;
             RegCloseKey(progIdKey);
+#endif
         }
 
         /* open the actual progid key, the one with the shell subkey */
@@ -708,8 +747,11 @@ HRESULT CQueryAssociations::GetCommand(const WCHAR *extra, WCHAR **command)
 
     /* When looking for file extension it's possible to have a default value
      that points to another key that contains 'shell/<verb>/command' subtree. */
-    hr = this->GetValue(this->hkeySource, NULL, (void**)&filetype, NULL);
-    if (hr == S_OK)
+    if (this->bUserChoice)
+    {
+        ret = RegOpenKeyExW(this->hkeyProgID, L"shell", 0, KEY_READ, &hkeyShell);
+    }
+    else if ((hr = this->GetValue(this->hkeySource, NULL, (void**)&filetype, NULL)) == S_OK)
     {
         HKEY hkeyFile;
 
@@ -820,6 +862,13 @@ HRESULT CQueryAssociations::GetExecutable(LPCWSTR pszExtra, LPWSTR path, DWORD p
     {
         expLen++;
         WCHAR *buf = static_cast<WCHAR *>(HeapAlloc(GetProcessHeap(), 0, expLen * sizeof(WCHAR)));
+#ifdef __LIBERNT__
+        if (!buf)
+        {
+            HeapFree(GetProcessHeap(), 0, pszCommand);
+            return E_OUTOFMEMORY;
+        }
+#endif
         ExpandEnvironmentStringsW(pszCommand, buf, expLen);
         HeapFree(GetProcessHeap(), 0, pszCommand);
         pszCommand = buf;

@@ -1,0 +1,6 @@
+@ stdcall -private DllInitialize(ptr)
+@ stdcall -private DllUnload()
+@ stdcall RpiqFirmwareOpen(int64 ptr)
+@ stdcall RpiqFirmwareClose(ptr)
+@ stdcall RpiqFirmwareProperty(ptr ptr long)
+@ stdcall RpiqFirmwareVchiq(ptr long)

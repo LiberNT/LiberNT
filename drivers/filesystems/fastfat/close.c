@@ -161,7 +161,7 @@ Return Value:
 
     if (Ccb && IsFileObjectReadOnly(FileObject)) {
 
-        SetFlag( Ccb->Flags, CCB_FLAG_READ_ONLY );
+        FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_READ_ONLY );
     }
 
     _SEH2_TRY {
@@ -249,7 +249,7 @@ Return Value:
                 CloseContext = &Ccb->CloseContext;
                 CloseContext->Free = FALSE;
 
-                SetFlag( Ccb->Flags, CCB_FLAG_CLOSE_CONTEXT );
+                FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_CLOSE_CONTEXT );
             }
 
             //
@@ -956,14 +956,13 @@ Return Value:
     //  objects, which are handled in a special case loop.
     //
 
-    if ( FlagOn(Vcb->VcbState, VCB_STATE_FLAG_CLOSE_IN_PROGRESS) ) {
+    if ( FatInterlockedTestAndSetFlag(Vcb->VcbState, VCB_STATE_FLAG_CLOSE_IN_PROGRESS) ) {
 
         RecursiveClose = TRUE;
 
     } else {
 
 
-        SetFlag(Vcb->VcbState, VCB_STATE_FLAG_CLOSE_IN_PROGRESS);
         RecursiveClose = FALSE;
 
         //
@@ -1115,18 +1114,20 @@ Return Value:
         //
 
         if (((NodeType(Fcb) == FAT_NTC_FCB) &&
-             (Fcb->OpenCount == 0))
+             (Fcb->OpenCount == 0) &&
+             (Fcb->OpenInProgressCount == 0))
 
                 ||
 
              ((NodeType(Fcb) == FAT_NTC_DCB) &&
               (IsListEmpty(&Fcb->Specific.Dcb.ParentDcbQueue)) &&
               (Fcb->OpenCount == 0) &&
+              (Fcb->OpenInProgressCount == 0) &&
               (Fcb->Specific.Dcb.DirectoryFileOpenCount == 0))) {
 
             ParentDcb = Fcb->ParentDcb;
 
-            SetFlag( Vcb->VcbState, VCB_STATE_FLAG_DELETED_FCB );
+            FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_DELETED_FCB );
 
             FatDeleteFcb( &IrpContext, &Fcb );
 
@@ -1166,7 +1167,7 @@ Return Value:
                     CurrentDcb = ParentDcb;
                     ParentDcb = CurrentDcb->ParentDcb;
 
-                    SetFlag( Vcb->VcbState, VCB_STATE_FLAG_DELETED_FCB );
+                    FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_DELETED_FCB );
 
                     FatDeleteFcb( &IrpContext, &CurrentDcb );
 
@@ -1268,7 +1269,7 @@ Return Value:
 
             if (!LocalVcbDeleted) {
 
-                ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_CLOSE_IN_PROGRESS );
+                FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_CLOSE_IN_PROGRESS );
             }
         }
 

@@ -15,11 +15,15 @@
 #ifndef __DXVA2_DECODER_H
 #define __DXVA2_DECODER_H
 
-HRESULT dxva2_decoder_get_device_guids(IDirect3DDevice9 *device, UINT *count, GUID **guids);
-HRESULT dxva2_decoder_get_render_targets(IDirect3DDevice9 *device, REFGUID guid,
-        UINT *count, D3DFORMAT **formats);
-HRESULT dxva2_decoder_get_configurations(IDirect3DDevice9 *device, REFGUID guid,
-        const DXVA2_VideoDesc *video_desc, UINT *count, DXVA2_ConfigPictureDecode **configs);
+struct dxva2_caps;
+
+void dxva2_decoder_release_caps(struct dxva2_caps **caps);
+HRESULT dxva2_decoder_get_device_guids(struct dxva2_caps **caps, IDirect3DDevice9 *device,
+        UINT *count, GUID **guids);
+HRESULT dxva2_decoder_get_render_targets(struct dxva2_caps **caps, IDirect3DDevice9 *device,
+        REFGUID guid, UINT *count, D3DFORMAT **formats);
+HRESULT dxva2_decoder_get_configurations(struct dxva2_caps **caps, IDirect3DDevice9 *device,
+        REFGUID guid, const DXVA2_VideoDesc *video_desc, UINT *count, DXVA2_ConfigPictureDecode **configs);
 HRESULT dxva2_decoder_create(IDirectXVideoDecoderService *service, IDirect3DDevice9 *device,
         REFGUID guid, const DXVA2_VideoDesc *video_desc, const DXVA2_ConfigPictureDecode *config,
         IDirect3DSurface9 **render_targets, UINT surface_count, IDirectXVideoDecoder **decoder);

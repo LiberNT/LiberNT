@@ -160,31 +160,58 @@ RtlpGetImpersonationToken(OUT PHANDLE TokenHandle)
     return Status;
 }
 
+static ULONG
+NTAPI
+RtlpWorkerThreadProc(IN PVOID Parameter);
+
+static ULONG
+NTAPI
+RtlpIoWorkerThreadProc(IN PVOID Parameter);
+
+/* The caller holds the pool lock and may hold the loader lock, which the new thread needs: never wait for it. */
 static NTSTATUS
-RtlpStartWorkerThread(PTHREAD_START_ROUTINE StartRoutine)
+RtlpStartWorkerThread(VOID)
 {
     NTSTATUS Status;
     HANDLE ThreadHandle;
-    volatile LONG WorkerInitialized = 0;
-    LONG NotInitialized = 0;
 
-    /* Start the thread */
-    Status = RtlpStartThreadFunc(StartRoutine, (PVOID)&WorkerInitialized, &ThreadHandle);
-    if (NT_SUCCESS(Status))
+    ASSERT(ThreadPoolWorkerThreads >= 0 && ThreadPoolWorkerThreads < MAX_WORKERTHREADS);
+    InterlockedIncrement(&ThreadPoolWorkerThreads);
+
+    Status = RtlpStartThreadFunc(RtlpWorkerThreadProc, NULL, &ThreadHandle);
+    if (!NT_SUCCESS(Status))
     {
-        NtResumeThread(ThreadHandle, NULL);
-
-        while (WorkerInitialized == 0)
-        {
-            RtlWaitOnAddress((PVOID)&WorkerInitialized,
-                             &NotInitialized,
-                             sizeof(WorkerInitialized),
-                             NULL);
-        }
-
-        NtClose(ThreadHandle);
+        InterlockedDecrement(&ThreadPoolWorkerThreads);
+        return Status;
     }
 
+    NtResumeThread(ThreadHandle, NULL);
+    NtClose(ThreadHandle);
+    return Status;
+}
+
+static NTSTATUS
+RtlpStartIoWorkerThread(VOID)
+{
+    PRTLP_IOWORKERTHREAD IoThread;
+    NTSTATUS Status;
+
+    ASSERT(ThreadPoolIOWorkerThreads >= 0 && ThreadPoolIOWorkerThreads < MAX_WORKERTHREADS);
+    IoThread = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(*IoThread));
+    if (IoThread == NULL)
+        return STATUS_NO_MEMORY;
+
+    IoThread->Flags = 0;
+    Status = RtlpStartThreadFunc(RtlpIoWorkerThreadProc, IoThread, &IoThread->ThreadHandle);
+    if (!NT_SUCCESS(Status))
+    {
+        RtlFreeHeap(RtlGetProcessHeap(), 0, IoThread);
+        return Status;
+    }
+
+    InterlockedIncrement(&ThreadPoolIOWorkerThreads);
+    InsertHeadList(&ThreadPoolIOWorkerThreadsList, &IoThread->ListEntry);
+    NtResumeThread(IoThread->ThreadHandle, NULL);
     return Status;
 }
 
@@ -217,18 +244,10 @@ RtlpExecuteWorkItem(IN OUT PVOID NormalContext,
         }
     }
 
-    _SEH2_TRY
-    {
-        DPRINT("RtlpExecuteWorkItem: Function: 0x%p Context: 0x%p ImpersonationToken: 0x%p\n", WorkItem.Function, WorkItem.Context, WorkItem.TokenHandle);
+    DPRINT("RtlpExecuteWorkItem: Function: 0x%p Context: 0x%p ImpersonationToken: 0x%p\n", WorkItem.Function, WorkItem.Context, WorkItem.TokenHandle);
 
-        /* Execute the function */
-        RtlpCallWorkItemCallback(WorkItem.Function, WorkItem.Context);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        DPRINT1("Exception 0x%x while executing IO work item 0x%p\n", _SEH2_GetExceptionCode(), WorkItem.Function);
-    }
-    _SEH2_END;
+    /* Execute the function */
+    RtlpCallWorkItemCallback(WorkItem.Function, WorkItem.Context);
 
     if (Impersonated)
     {
@@ -334,18 +353,10 @@ RtlpExecuteIoWorkItem(IN OUT PVOID NormalContext,
         }
     }
 
-    _SEH2_TRY
-    {
-        DPRINT("RtlpExecuteIoWorkItem: Function: 0x%p Context: 0x%p ImpersonationToken: 0x%p\n", WorkItem.Function, WorkItem.Context, WorkItem.TokenHandle);
+    DPRINT("RtlpExecuteIoWorkItem: Function: 0x%p Context: 0x%p ImpersonationToken: 0x%p\n", WorkItem.Function, WorkItem.Context, WorkItem.TokenHandle);
 
-        /* Execute the function */
-        RtlpCallWorkItemCallback(WorkItem.Function, WorkItem.Context);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        DPRINT1("Exception 0x%x while executing IO work item 0x%p\n", _SEH2_GetExceptionCode(), WorkItem.Function);
-    }
-    _SEH2_END;
+    /* Execute the function */
+    RtlpCallWorkItemCallback(WorkItem.Function, WorkItem.Context);
 
     if (Impersonated)
     {
@@ -559,51 +570,10 @@ static ULONG
 NTAPI
 RtlpIoWorkerThreadProc(IN PVOID Parameter)
 {
-    volatile RTLP_IOWORKERTHREAD ThreadInfo;
+    PRTLP_IOWORKERTHREAD ThreadInfo = Parameter;
     LARGE_INTEGER Timeout;
     BOOLEAN Terminate;
     NTSTATUS Status = STATUS_SUCCESS;
-
-    if (InterlockedIncrement(&ThreadPoolIOWorkerThreads) > MAX_WORKERTHREADS)
-    {
-        /* Oops, too many worker threads... */
-        goto InitFailed;
-    }
-
-    /* Get a thread handle to ourselves */
-    Status = NtDuplicateObject(NtCurrentProcess(),
-                               NtCurrentThread(),
-                               NtCurrentProcess(),
-                               (PHANDLE)&ThreadInfo.ThreadHandle,
-                               0,
-                               0,
-                               DUPLICATE_SAME_ACCESS);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("Failed to create handle to own thread! Status: 0x%x\n", Status);
-
-InitFailed:
-        InterlockedDecrement(&ThreadPoolIOWorkerThreads);
-
-        /* Signal initialization completion */
-        InterlockedExchange((PLONG)Parameter,
-                            1);
-        RtlWakeAddressAll(Parameter);
-
-        RtlpExitThreadFunc(Status);
-        return 0;
-    }
-
-    ThreadInfo.Flags = 0;
-
-    /* Insert the thread into the list */
-    InsertHeadList((PLIST_ENTRY)&ThreadPoolIOWorkerThreadsList,
-                   (PLIST_ENTRY)&ThreadInfo.ListEntry);
-
-    /* Signal initialization completion */
-    InterlockedExchange((PLONG)Parameter,
-                         1);
-    RtlWakeAddressAll(Parameter);
 
     for (;;)
     {
@@ -625,7 +595,7 @@ Wait:
         Status = RtlEnterCriticalSection(&ThreadPoolLock);
         if (NT_SUCCESS(Status))
         {
-            if (ThreadInfo.Flags & WT_EXECUTEINPERSISTENTIOTHREAD)
+            if (ThreadInfo->Flags & WT_EXECUTEINPERSISTENTIOTHREAD)
             {
                 /* This thread is supposed to be persistent. Don't terminate! */
                 RtlLeaveCriticalSection(&ThreadPoolLock);
@@ -643,14 +613,14 @@ Wait:
             if (Terminate)
             {
                 /* Prevent termination as long as IO is pending */
-                Terminate = !RtlpIsIoPending(ThreadInfo.ThreadHandle);
+                Terminate = !RtlpIsIoPending(ThreadInfo->ThreadHandle);
             }
 
             if (Terminate)
             {
                 /* Rundown the thread and unlink it from the list */
                 InterlockedDecrement(&ThreadPoolIOWorkerThreads);
-                RemoveEntryList((PLIST_ENTRY)&ThreadInfo.ListEntry);
+                RemoveEntryList(&ThreadInfo->ListEntry);
             }
 
             RtlLeaveCriticalSection(&ThreadPoolLock);
@@ -669,7 +639,8 @@ Wait:
         }
     }
 
-    NtClose(ThreadInfo.ThreadHandle);
+    NtClose(ThreadInfo->ThreadHandle);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, ThreadInfo);
     RtlpExitThreadFunc(Status);
     return 0;
 }
@@ -686,23 +657,6 @@ RtlpWorkerThreadProc(IN PVOID Parameter)
     PKNORMAL_ROUTINE ApcRoutine;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    if (InterlockedIncrement(&ThreadPoolWorkerThreads) > MAX_WORKERTHREADS)
-    {
-        /* Signal initialization completion */
-        InterlockedExchange((PLONG)Parameter,
-                             1);
-        RtlWakeAddressAll(Parameter);
-
-        /* Oops, too many worker threads... */
-        RtlpExitThreadFunc(Status);
-        return 0;
-    }
-
-    /* Signal initialization completion */
-    InterlockedExchange((PLONG)Parameter,
-                         1);
-    RtlWakeAddressAll(Parameter);
-
     for (;;)
     {
         Timeout.QuadPart = -50000000LL; /* Wait for 5 seconds by default */
@@ -718,18 +672,10 @@ RtlpWorkerThreadProc(IN PVOID Parameter)
         {
             TimeoutCount = 0;
 
-            _SEH2_TRY
-            {
-                /* Call the APC routine */
-                ApcRoutine((PVOID)(ULONG_PTR)RtlNtStatusToDosError(IoStatusBlock.Status),
-                           (PVOID)IoStatusBlock.Information,
-                           SystemArgument2);
-            }
-            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-            {
-                (void)0;
-            }
-            _SEH2_END;
+            /* Call the APC routine */
+            ApcRoutine((PVOID)(ULONG_PTR)RtlNtStatusToDosError(IoStatusBlock.Status),
+                       (PVOID)IoStatusBlock.Information,
+                       SystemArgument2);
         }
         else
         {
@@ -843,7 +789,7 @@ RtlQueueWorkItem(IN WORKERCALLBACKFUNC Function,
                 (FreeWorkers <= 0 || ThreadPoolIOWorkerThreads - ThreadPoolIOWorkerThreadsRequests < WORKERTHREAD_CREATION_THRESHOLD))
             {
                 /* Grow the thread pool */
-                Status = RtlpStartWorkerThread(RtlpIoWorkerThreadProc);
+                Status = RtlpStartIoWorkerThread();
 
                 if (!NT_SUCCESS(Status) && *((volatile LONG*)&ThreadPoolIOWorkerThreads) != 0)
                 {
@@ -870,7 +816,7 @@ RtlQueueWorkItem(IN WORKERCALLBACKFUNC Function,
                 (FreeWorkers <= 0 || ThreadPoolWorkerThreads - ThreadPoolWorkerThreadsRequests < WORKERTHREAD_CREATION_THRESHOLD))
             {
                 /* Grow the thread pool */
-                Status = RtlpStartWorkerThread(RtlpWorkerThreadProc);
+                Status = RtlpStartWorkerThread();
 
                 if (!NT_SUCCESS(Status) && *((volatile LONG*)&ThreadPoolWorkerThreads) != 0)
                 {
@@ -944,7 +890,7 @@ RtlSetIoCompletionCallback(IN HANDLE FileHandle,
     if (NT_SUCCESS(Status))
     {
         if (*((volatile LONG*)&ThreadPoolWorkerThreads) == 0)
-            Status = RtlpStartWorkerThread(RtlpWorkerThreadProc);
+            Status = RtlpStartWorkerThread();
 
         RtlLeaveCriticalSection(&ThreadPoolLock);
     }

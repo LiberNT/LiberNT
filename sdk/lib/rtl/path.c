@@ -35,7 +35,6 @@ const UNICODE_STRING DeviceRootString = RTL_CONSTANT_STRING(L"\\\\.\\");
 
 const UNICODE_STRING RtlpDosDevicesUncPrefix = RTL_CONSTANT_STRING(L"\\??\\UNC\\");
 const UNICODE_STRING RtlpWin32NtRootSlash    = RTL_CONSTANT_STRING(L"\\\\?\\");
-const UNICODE_STRING RtlpDosSlashCONDevice   = RTL_CONSTANT_STRING(L"\\\\.\\CON");
 const UNICODE_STRING RtlpDosDevicesPrefix    = RTL_CONSTANT_STRING(L"\\??\\");
 
 const UNICODE_STRING RtlpDosLPTDevice = RTL_CONSTANT_STRING(L"LPT");
@@ -99,6 +98,8 @@ RtlIsDosDeviceName_Ustr(IN PCUNICODE_STRING PathString)
     PWCHAR Start, End;
     USHORT PathChars, ColonCount = 0;
     USHORT ReturnOffset = 0, ReturnLength, OriginalLength;
+    BOOLEAN HasPrefix = FALSE;
+    PWCHAR Rest;
     WCHAR c;
 
     /* Validate the input */
@@ -107,18 +108,10 @@ RtlIsDosDeviceName_Ustr(IN PCUNICODE_STRING PathString)
     /* Check what type of path this is */
     switch (RtlDetermineDosPathNameType_Ustr(PathString))
     {
-        /* Fail for UNC or unknown paths */
+        /* Fail for UNC, local device or unknown paths */
         case RtlPathTypeUnknown:
         case RtlPathTypeUncAbsolute:
-            return 0;
-
-        /* Make special check for the CON device */
         case RtlPathTypeLocalDevice:
-            if (RtlEqualUnicodeString(PathString, &RtlpDosSlashCONDevice, TRUE))
-            {
-                /* This should return 0x80006 */
-                return MAKELONG(RtlpDosCONDevice.Length, DeviceRootString.Length);
-            }
             return 0;
 
         default:
@@ -187,6 +180,7 @@ RtlIsDosDeviceName_Ustr(IN PCUNICODE_STRING PathString)
 
                     /* Save new amount of chars in the path */
                     PathChars = PathCopy.Length / sizeof(WCHAR);
+                    HasPrefix = TRUE;
 
                     break;
                 }
@@ -216,6 +210,11 @@ RtlIsDosDeviceName_Ustr(IN PCUNICODE_STRING PathString)
         Start++;
     }
 
+    for (Rest = Start; Rest < End; Rest++)
+    {
+        if ((*Rest != L'.') && (*Rest != L':') && (*Rest != L' ')) return 0;
+    }
+
     /* And then go backwards to get rid of spaces */
     while ((Start > PathCopy.Buffer) && (Start[-1] == L' ')) --Start;
 
@@ -224,7 +223,7 @@ RtlIsDosDeviceName_Ustr(IN PCUNICODE_STRING PathString)
     PathCopy.Length = PathChars * sizeof(WCHAR);
 
     /* Check if this is a COM or LPT port, which has a digit after it */
-    if ((PathChars == 4) &&
+    if (!HasPrefix && (PathChars == 4) &&
         (iswdigit(PathCopy.Buffer[3]) && (PathCopy.Buffer[3] != L'0')))
     {
         /* Don't compare the number part, just check for LPT or COM */
@@ -238,17 +237,19 @@ RtlIsDosDeviceName_Ustr(IN PCUNICODE_STRING PathString)
         }
     }
     else if ((PathChars == 3) &&
-             ((RtlEqualUnicodeString(&PathCopy, &RtlpDosPRNDevice, TRUE)) ||
-              (RtlEqualUnicodeString(&PathCopy, &RtlpDosAUXDevice, TRUE)) ||
-              (RtlEqualUnicodeString(&PathCopy, &RtlpDosNULDevice, TRUE)) ||
-              (RtlEqualUnicodeString(&PathCopy, &RtlpDosCONDevice, TRUE))))
+             ((RtlEqualUnicodeString(&PathCopy, &RtlpDosNULDevice, TRUE)) ||
+              (!HasPrefix &&
+               ((RtlEqualUnicodeString(&PathCopy, &RtlpDosPRNDevice, TRUE)) ||
+                (RtlEqualUnicodeString(&PathCopy, &RtlpDosAUXDevice, TRUE)) ||
+                (RtlEqualUnicodeString(&PathCopy, &RtlpDosCONDevice, TRUE))))))
     {
         /* Otherwise this was something like AUX, NUL, PRN, or CON */
         ReturnLength = sizeof(L"AUX") - sizeof(WCHAR);
         return MAKELONG(ReturnLength, ReturnOffset);
     }
-    else if (((PathChars == 6) && RtlEqualUnicodeString(&PathCopy, &RtlpDosCONINDevice, TRUE)) ||
-             ((PathChars == 7) && RtlEqualUnicodeString(&PathCopy, &RtlpDosCONOUTDevice, TRUE)))
+    else if (!HasPrefix &&
+             (((PathChars == 6) && RtlEqualUnicodeString(&PathCopy, &RtlpDosCONINDevice, TRUE)) ||
+              ((PathChars == 7) && RtlEqualUnicodeString(&PathCopy, &RtlpDosCONOUTDevice, TRUE))))
     {
         return MAKELONG(PathCopy.Length, ReturnOffset);
     }
@@ -395,8 +396,9 @@ RtlpCollapsePath(PWSTR Path, /* ULONG PathBufferSize, ULONG PathLength, */ ULONG
         while (*p && *p != L'\\') p++;
         if (*p == L'\\')
         {
+            ASSERT(p < EndPath);
             /* Remove last dot in previous dir name */
-            if (p > Path + mark && p[-1] == L'.')
+            if (p > Path + mark + 1 && p[-1] == L'.' && p[-2] != L'.')
             {
                 // ASSERT(EndPath - p == wcslen(p));
                 RtlMoveMemory(p - 1, p, (EndPath - p + 1) * sizeof(WCHAR));
@@ -777,6 +779,8 @@ RtlGetFullPathName_Ustr(
     ULONG  SourceLength;
 
 
+    Size = min(Size, MAXUSHORT);
+
     /* For now, assume the name is valid */
     DPRINT("Filename: %wZ\n", FileName);
     DPRINT("Size and buffer: %lx %p\n", Size, Buffer);
@@ -959,7 +963,7 @@ RtlGetFullPathName_Ustr(
                         break;
 
                     case STATUS_BUFFER_TOO_SMALL:
-                        reqsize = EnvVarValue.Length + SourceLength + sizeof(UNICODE_NULL);
+                        reqsize = EnvVarValue.Length + sizeof(WCHAR) + SourceLength + sizeof(UNICODE_NULL);
                         goto Quit;
 
                     default:
@@ -1052,14 +1056,6 @@ RtlGetFullPathName_Ustr(
     /* Copy the remaining part of the path */
     RtlMoveMemory(Buffer + PrefixLength / sizeof(WCHAR), Source, SourceLength + sizeof(WCHAR));
 
-    /* Some cleanup */
-    Prefix = NULL;
-    if (EnvVarValue.Buffer)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, EnvVarValue.Buffer);
-        EnvVarValue.Buffer = NULL;
-    }
-
     /*
      * Finally, put the path in canonical form (remove redundant . and ..,
      * (back)slashes...) and retrieve the length of the full path name
@@ -1090,9 +1086,12 @@ RtlGetFullPathName_Ustr(
     }
 
 Quit:
+    if (EnvVarValue.Buffer) RtlFreeHeap(RtlGetProcessHeap(), 0, EnvVarValue.Buffer);
+
     /* Release PEB lock */
     RtlReleasePebLock();
 
+    if (reqsize > UNICODE_STRING_MAX_BYTES) return 0;
     return reqsize;
 }
 
@@ -1382,6 +1381,7 @@ RtlpDosPathNameToRelativeNtPathName_Ustr(IN BOOLEAN HaveRelative,
                     if (!HaveRelative)
                     {
                         RelativeName->ContainingDirectory = CurrentDirectory->Handle;
+                        RtlReleasePebLock();
                         return Status;
                     }
 
@@ -1489,7 +1489,7 @@ RtlDoesFileExists_UstrEx(IN PCUNICODE_STRING FileName,
                                NULL);
 
     /* Query the attributes and free the buffer now */
-    Status = ZwQueryAttributesFile(&ObjectAttributes, &BasicInformation);
+    Status = NtQueryAttributesFile(&ObjectAttributes, &BasicInformation);
     RtlReleaseRelativeName(&RelativeName);
     RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
 

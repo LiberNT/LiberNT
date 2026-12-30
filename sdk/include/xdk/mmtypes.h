@@ -99,6 +99,7 @@ typedef ULONG NODE_REQUIREMENT;
 #define MEM_MAPPED          0x40000
 #define MEM_RESET           0x80000
 #define MEM_TOP_DOWN       0x100000
+#define MEM_RESET_UNDO      0x1000000
 #define MEM_LARGE_PAGES  0x20000000
 #define MEM_4MB_PAGES    0x80000000
 

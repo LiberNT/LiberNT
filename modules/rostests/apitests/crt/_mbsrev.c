@@ -22,7 +22,7 @@ static void CheckReverse(const char *name,
                          int expected_errno)
 {
     unsigned char buffer[32];
-    unsigned char *result;
+    unsigned char *result = (unsigned char *)(ULONG_PTR)1;
 
     memset(buffer, 0xa5, sizeof(buffer));
     memcpy(buffer, input, input_size);
@@ -53,7 +53,7 @@ START_TEST(_mbsrev)
     static const unsigned char middle_pair_reversed[] = {0x42, 0x82, 0x41, 0};
     _locale_t japanese;
     _locale_t c_locale;
-    unsigned char *result;
+    unsigned char *result = (unsigned char *)(ULONG_PTR)1;
 
     *_errno() = 0;
     StartSeh()

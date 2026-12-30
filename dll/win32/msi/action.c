@@ -91,7 +91,7 @@ static void ui_actioninfo(MSIPACKAGE *package, const WCHAR *action, BOOL start, 
     if (!start) package->LastActionResult = rc;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static INT action_result(UINT rc)
 {
     switch (rc)
@@ -247,7 +247,7 @@ UINT msi_parse_command_line( MSIPACKAGE *package, LPCWSTR szCommandLine,
         while (ptr[len - 1] == ' ') len--;
 
         prop = malloc( (len + 1) * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!prop)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -260,7 +260,7 @@ UINT msi_parse_command_line( MSIPACKAGE *package, LPCWSTR szCommandLine,
 
         num_quotes = 0;
         val = malloc( (wcslen( ptr2 ) + 1) * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!val)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -385,7 +385,7 @@ UINT msi_set_sourcedir_props(MSIPACKAGE *package, BOOL replace)
     }
     len = p - db + 2;
     source = malloc( len * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!source)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -547,7 +547,7 @@ static UINT ACTION_HandleCustomAction(MSIPACKAGE *package, LPCWSTR action)
         return ERROR_INSTALL_USEREXIT;
     ui_actioninfo(package, action, TRUE, 0);
     arc = ACTION_CustomAction(package, action);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     uirc = action_result(arc);
 #else
     uirc = !arc;
@@ -645,7 +645,7 @@ INSTALLSTATE msi_get_component_action( MSIPACKAGE *package, MSICOMPONENT *comp )
         TRACE("component is disabled: %s\n", debugstr_w(comp->Component));
         return INSTALLSTATE_UNKNOWN;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (package->need_rollback)
         return comp->Installed == INSTALLSTATE_UNKNOWN ? INSTALLSTATE_ABSENT : comp->Installed;
 #else
@@ -1414,7 +1414,7 @@ static UINT load_all_folders( MSIPACKAGE *package )
     return r;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void set_root_drive( MSIPACKAGE *package )
 {
     WCHAR drives[128], best[4] = L"C:\\", *drive, *value;
@@ -1446,7 +1446,7 @@ static void set_root_drive( MSIPACKAGE *package )
 static UINT ACTION_CostInitialize(MSIPACKAGE *package)
 {
     msi_set_property( package->db, L"CostingComplete", L"0", -1 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     set_root_drive( package );
 #else
     msi_set_property( package->db, L"ROOTDRIVE", L"C:\\", -1 );
@@ -1612,7 +1612,7 @@ static BOOL process_state_property(MSIPACKAGE* package, int level,
 
             while (ptr)
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 int len = ptr2 ? ptr2 - ptr : 0;
 #else
                 int len = ptr2 - ptr;
@@ -2093,7 +2093,7 @@ WCHAR * WINAPIV msi_build_directory_name( DWORD count, ... )
     va_end( va );
 
     dir = malloc( sz * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!dir)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2259,6 +2259,37 @@ static BOOL is_admin_install( MSIPACKAGE *package )
     return ret;
 }
 
+#ifdef __LIBERNT__
+static void load_installed_folders( MSIPACKAGE *package )
+{
+    const WCHAR *sid = package->Context == MSIINSTALLCONTEXT_MACHINE ? L"S-1-5-18" : NULL;
+    WCHAR squashed_pc[SQUASHED_GUID_SIZE], *path, *name;
+    MSICOMPONENT *comp;
+    MSIFOLDER *folder;
+    HKEY hkey;
+
+    if (is_admin_install( package ) || !msi_get_property_int( package->db, L"Installed", 0 ) ||
+        !squash_guid( package->ProductCode, squashed_pc )) return;
+
+    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
+    {
+        if (!comp->ComponentId || comp->assembly) continue;
+        if (comp->KeyPath && !msi_get_loaded_file( package, comp->KeyPath )) continue;
+        if (!(folder = msi_get_loaded_folder( package, comp->Directory )) || folder->InstalledTarget) continue;
+        if (MSIREG_OpenUserDataComponentKey( comp->ComponentId, sid, &hkey, FALSE )) continue;
+
+        path = msi_reg_get_val_str( hkey, squashed_pc );
+        RegCloseKey( hkey );
+        if (path && path[0] && (path[1] == ':' || path[1] == '\\') && (name = wcsrchr( path, '\\' )))
+        {
+            name[1] = 0;
+            folder->InstalledTarget = msi_normalize_path( path );
+        }
+        free( path );
+    }
+}
+#endif
+
 void msi_resolve_target_folder( MSIPACKAGE *package, const WCHAR *name, BOOL load_prop )
 {
     FolderList *fl;
@@ -2269,6 +2300,11 @@ void msi_resolve_target_folder( MSIPACKAGE *package, const WCHAR *name, BOOL loa
 
     if (!(folder = msi_get_loaded_folder( package, name ))) return;
 
+#ifdef __LIBERNT__
+    if (folder->InstalledTarget)
+        path = wcsdup( folder->InstalledTarget );
+    else
+#endif
     if (!wcscmp( folder->Directory, L"TARGETDIR" )) /* special resolving for target root dir */
     {
         if (!(path = get_install_location( package )) &&
@@ -2324,6 +2360,9 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
     UINT rc;
 
     TRACE("Building directory properties\n");
+#ifdef __LIBERNT__
+    load_installed_folders( package );
+#endif
     msi_resolve_target_folder( package, L"TARGETDIR", TRUE );
 
     TRACE("Evaluating component conditions\n");
@@ -2382,7 +2421,7 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
                 primary_folder[2] = 0;
                 if (GetDiskFreeSpaceExW( primary_folder, &free, NULL, NULL ))
                 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     swprintf( buf, ARRAY_SIZE(buf), L"%I64u", free.QuadPart / 512 );
 #else
                     swprintf( buf, ARRAY_SIZE(buf), L"%lu", free.QuadPart / 512 );
@@ -2390,14 +2429,14 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
                     msi_set_property( package->db, L"PrimaryVolumeSpaceAvailable", buf, -1 );
                 }
                 required = get_volume_space_required( package );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 swprintf( buf, ARRAY_SIZE(buf), L"%I64u", required );
 #else
                 swprintf( buf, ARRAY_SIZE(buf), L"%lu", required );
 #endif
                 msi_set_property( package->db, L"PrimaryVolumeSpaceRequired", buf, -1 );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 swprintf( buf, ARRAY_SIZE(buf), L"%I64u", (free.QuadPart / 512) - required );
 #else
                 swprintf( buf, ARRAY_SIZE(buf), L"%lu", (free.QuadPart / 512) - required );
@@ -2725,13 +2764,13 @@ static BYTE *build_multi_string_value( BYTE *old_value, DWORD old_size,
     const WCHAR *new_ptr = NULL, *old_ptr = NULL;
     enum join_op op = JOIN_OP_REPLACE;
     WCHAR **old = NULL, **new = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BYTE *ret = NULL;
 #else
     BYTE *ret;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (new_size / sizeof(WCHAR) > 2)
 #else
     if (new_size / sizeof(WCHAR) - 1 > 1)
@@ -2758,11 +2797,11 @@ static BYTE *build_multi_string_value( BYTE *old_value, DWORD old_size,
             new_ptr++;
         }
         new = split_multi_string_values( new_ptr, new_len, &new_count );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!new) goto done;
 #endif
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (old_size / sizeof(WCHAR) > 2)
 #else
     if (old_size / sizeof(WCHAR) - 1 > 1)
@@ -2771,12 +2810,12 @@ static BYTE *build_multi_string_value( BYTE *old_value, DWORD old_size,
         old_ptr = (const WCHAR *)old_value;
         old_len = old_size / sizeof(WCHAR) - 1;
         old = split_multi_string_values( old_ptr, old_len, &old_count );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!old) goto done;
 #endif
     }
     ret = (BYTE *)join_multi_string_values( op, old, old_count, new, new_count, size );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 done:
     if (old) for (i = 0; i < old_count; i++) free( old[i] );
     if (new) for (i = 0; i < new_count; i++) free( new[i] );
@@ -2845,7 +2884,7 @@ static UINT ITERATE_WriteRegistryValues(MSIRECORD *row, LPVOID param)
 
     deformat_string(package, key , &deformated);
     uikey = malloc( (wcslen(deformated) + wcslen(szRoot) + 1) * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!uikey)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2861,7 +2900,7 @@ static UINT ITERATE_WriteRegistryValues(MSIRECORD *row, LPVOID param)
     }
     free( deformated );
     str = msi_record_get_string( row, 5, NULL );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     package->short_file_names = 1;
     len = deformat_string( package, str, &deformated );
     package->short_file_names = 0;
@@ -3008,6 +3047,63 @@ static void delete_value( const MSICOMPONENT *comp, HKEY root, const WCHAR *path
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL remove_added_strings( MSIPACKAGE *package, const MSICOMPONENT *comp, HKEY root,
+                                  const WCHAR *path, const WCHAR *name, const WCHAR *value )
+{
+    WCHAR *deformated, *added, *strings, *src, *dst;
+    DWORD type, added_len, len, size = 0;
+    const WCHAR *p, *end;
+    BOOL ret = FALSE;
+    HKEY hkey;
+
+    if (!value) return FALSE;
+    package->short_file_names = 1;
+    package->no_component_paths = !package->need_rollback;
+    len = deformat_string( package, value, &deformated );
+    package->short_file_names = package->no_component_paths = 0;
+    if (!deformated) return TRUE;
+    added = (WCHAR *)parse_value( package, deformated, len, &type, &added_len );
+    free( deformated );
+    if (!added) return TRUE;
+    added_len = added_len / sizeof(WCHAR) - 1;
+    end = added + added_len;
+    if (type != REG_MULTI_SZ || !added[0] == !added[added_len - 1] ||
+        !(hkey = open_key( comp, root, path, FALSE, KEY_SET_VALUE | KEY_QUERY_VALUE )))
+    {
+        free( added );
+        return FALSE;
+    }
+    if (!RegQueryValueExW( hkey, name, NULL, &type, NULL, &size ) && type == REG_MULTI_SZ)
+    {
+        ret = TRUE;
+        strings = calloc( 1, size + 3 * sizeof(WCHAR) );
+        if (strings && !RegQueryValueExW( hkey, name, NULL, NULL, (BYTE *)strings, &size ))
+        {
+            for (src = dst = strings; *src; src += len)
+            {
+                len = lstrlenW( src ) + 1;
+                for (p = added + !added[0]; p < end && *p && wcsicmp( p, src ) != 0; p += lstrlenW( p ) + 1) {}
+                if (p >= end || !*p)
+                {
+                    memmove( dst, src, len * sizeof(WCHAR) );
+                    dst += len;
+                }
+            }
+            *dst++ = 0;
+            if (dst - strings > 1)
+                RegSetValueExW( hkey, name, 0, REG_MULTI_SZ, (BYTE *)strings, (dst - strings) * sizeof(WCHAR) );
+            else
+                ret = FALSE;
+        }
+        free( strings );
+    }
+    RegCloseKey( hkey );
+    free( added );
+    return ret;
+}
+#endif
+
 static void delete_tree( const MSICOMPONENT *comp, HKEY root, const WCHAR *path )
 {
     LONG res;
@@ -3068,7 +3164,7 @@ static UINT ITERATE_RemoveRegistryValuesOnUninstall( MSIRECORD *row, LPVOID para
     deformat_string( package, key_str, &deformated_key );
     size = lstrlenW( deformated_key ) + lstrlenW( root_key_str ) + 1;
     ui_key_str = malloc( size * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ui_key_str)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -3078,7 +3174,12 @@ static UINT ITERATE_RemoveRegistryValuesOnUninstall( MSIRECORD *row, LPVOID para
     deformat_string( package, name, &deformated_name );
 
     if (delete_key) delete_tree( comp, hkey_root, deformated_key );
+#ifdef __LIBERNT__
+    else if (!remove_added_strings( package, comp, hkey_root, deformated_key, deformated_name, MSI_RecordGetString( row, 5 ) ))
+        delete_value( comp, hkey_root, deformated_key, deformated_name );
+#else
     else delete_value( comp, hkey_root, deformated_key, deformated_name );
+#endif
     free( deformated_key );
 
     uirow = MSI_CreateRecord( 2 );
@@ -3135,7 +3236,7 @@ static UINT ITERATE_RemoveRegistryValuesOnInstall( MSIRECORD *row, LPVOID param 
     deformat_string( package, key_str, &deformated_key );
     size = lstrlenW( deformated_key ) + lstrlenW( root_key_str ) + 1;
     ui_key_str = malloc( size * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ui_key_str)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -3202,7 +3303,7 @@ static UINT ACTION_InstallValidate(MSIPACKAGE *package)
     UINT rc;
 
     TRACE("InstallValidate\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     package->install_validated = TRUE;
 #endif
 
@@ -3221,7 +3322,7 @@ static UINT ACTION_InstallValidate(MSIPACKAGE *package)
     LIST_FOR_EACH_ENTRY( file, &package->files, MSIFILE, entry )
         total += file->FileSize;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* FIXME: Windows sends a second reset with the total of the script when it starts running it */
     msi_ui_progress( package, 0, total, 0, 1 );
 #else
@@ -3365,8 +3466,14 @@ static void refcount_component( MSIPACKAGE *package, MSICOMPONENT *comp )
     BOOL write = FALSE;
 
     /* only refcount DLLs */
+#ifdef __LIBERNT__
+    if (!comp->KeyPath || !comp->FullKeypath || comp->assembly ||
+        comp->Attributes & msidbComponentAttributesRegistryKeyPath ||
+        comp->Attributes & msidbComponentAttributesODBCDataSource)
+#else
     if (!comp->KeyPath || comp->assembly || comp->Attributes & msidbComponentAttributesRegistryKeyPath ||
         comp->Attributes & msidbComponentAttributesODBCDataSource)
+#endif
         write = FALSE;
     else
     {
@@ -3472,7 +3579,11 @@ static UINT ACTION_ProcessComponents(MSIPACKAGE *package)
 
         squash_guid( comp->ComponentId, squashed_cc );
         free( comp->FullKeypath );
+#ifdef __LIBERNT__
+        comp->FullKeypath = comp->Enabled ? build_full_keypath( package, comp ) : NULL;
+#else
         comp->FullKeypath = build_full_keypath( package, comp );
+#endif
 
         refcount_component( package, comp );
 
@@ -3603,7 +3714,7 @@ static BOOL CALLBACK Typelib_EnumResNameProc( HMODULE hModule, LPCWSTR lpszType,
     else
     {
         tl_struct->path = malloc(sz * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         swprintf(tl_struct->path, sz, L"%s\\%d", tl_struct->source, (WORD)(INT_PTR)lpszName);
 #else
         swprintf(tl_struct->path, sz, L"%s\\%d", tl_struct->source, lpszName);
@@ -4527,7 +4638,7 @@ static UINT ITERATE_WriteIniValues(MSIRECORD *row, LPVOID param)
 
     deformat_string(package,section,&deformated_section);
     deformat_string(package,key,&deformated_key);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     package->short_file_names = 1;
     deformat_string(package,value,&deformated_value);
     package->short_file_names = 0;
@@ -4624,7 +4735,7 @@ static UINT ITERATE_RemoveIniValuesOnUninstall( MSIRECORD *row, LPVOID param )
 
     deformat_string( package, section, &deformated_section );
     deformat_string( package, key, &deformated_key );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     package->short_file_names = 1;
     deformat_string( package, value, &deformated_value );
     package->short_file_names = 0;
@@ -4692,7 +4803,7 @@ static UINT ITERATE_RemoveIniValuesOnInstall( MSIRECORD *row, LPVOID param )
 
     deformat_string( package, section, &deformated_section );
     deformat_string( package, key, &deformated_key );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     package->short_file_names = 1;
     deformat_string( package, value, &deformated_value );
     package->short_file_names = 0;
@@ -4929,7 +5040,7 @@ static UINT ACTION_PublishFeatures(MSIPACKAGE *package)
             size += lstrlenW( feature->Feature_Parent )+2;
 
         data = malloc(size * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!data)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -4973,7 +5084,7 @@ static UINT ACTION_PublishFeatures(MSIPACKAGE *package)
         {
             size += 2*sizeof(WCHAR);
             data = malloc(size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!data)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -5050,6 +5161,36 @@ static UINT ACTION_UnpublishFeatures(MSIPACKAGE *package)
     return ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
+/* FIXME: Windows also counts registry values and the ReserveCost table */
+static DWORD get_estimated_size(MSIPACKAGE *package, HKEY hkey)
+{
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    DWORD previous = 0, len = sizeof(previous);
+    ULONGLONG size = 0, added = 0, file_size;
+    MSIFILE *file;
+
+    LIST_FOR_EACH_ENTRY(file, &package->files, MSIFILE, entry)
+    {
+        MSICOMPONENT *comp = file->Component;
+        INSTALLSTATE state = comp->ActionRequest;
+
+        if (state == INSTALLSTATE_UNKNOWN)
+            state = comp->Installed;
+        if (!comp->Enabled || state != INSTALLSTATE_LOCAL)
+            continue;
+        file_size = ((ULONGLONG)(DWORD)file->FileSize + 4095) & ~4095ull;
+        size += file_size;
+        if (comp->ComponentId && comp->Installed != INSTALLSTATE_LOCAL)
+            added += file_size;
+    }
+    RegGetValueW(hkey, NULL, L"EstimatedSize", RRF_RT_REG_DWORD, NULL, &previous, &len);
+    if (!previous && size <= 16384 && GetFileAttributesExW(package->localfile, GetFileExInfoStandard, &data))
+        size += (((ULONGLONG)data.nFileSizeHigh << 32) + data.nFileSizeLow + 4095) & ~4095ull;
+    return max(previous + added / 1024, size / 1024);
+}
+#endif
+
 static UINT publish_install_properties(MSIPACKAGE *package, HKEY hkey)
 {
     static const WCHAR *propval[] =
@@ -5113,8 +5254,12 @@ static UINT publish_install_properties(MSIPACKAGE *package, HKEY hkey)
         free(buffer);
     }
 
+#ifdef __LIBERNT__
+    msi_reg_set_val_dword(hkey, L"EstimatedSize", get_estimated_size(package, hkey));
+#else
     /* FIXME: Write real Estimated Size when we have it */
     msi_reg_set_val_dword(hkey, L"EstimatedSize", 0);
+#endif
 
     GetLocalTime(&systime);
     swprintf(date, ARRAY_SIZE(date), L"%d%02d%02d", systime.wYear, systime.wMonth, systime.wDay);
@@ -5520,7 +5665,7 @@ end:
     return rc;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_hidden_property(MSIPACKAGE *package, const WCHAR *name)
 {
     WCHAR *list, *p, *q;
@@ -5551,7 +5696,7 @@ static UINT iterate_properties(MSIRECORD *record, void *param)
 
     uirow = MSI_CloneRecord(record);
     if (!uirow) return ERROR_OUTOFMEMORY;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_hidden_property(param, MSI_RecordGetString(record, 1)))
         MSI_RecordSetStringW(uirow, 2, L"**********");
 #endif
@@ -5649,7 +5794,7 @@ static UINT ACTION_ExecuteAction(MSIPACKAGE *package)
         rc = ACTION_ProcessExecSequence(package, exec_sequence);
 
         /* Send return value and INSTALLEND. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ui_actioninfo(package, action, FALSE, action_result(rc));
 #else
         ui_actioninfo(package, action, FALSE, !rc);
@@ -5663,7 +5808,7 @@ static UINT ACTION_ExecuteAction(MSIPACKAGE *package)
         MSI_RecordSetStringW(uirow, 0, NULL);
         MSI_RecordSetStringW(uirow, 1, productname);
         MSI_RecordSetStringW(uirow, 2, package->ProductCode);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         MSI_RecordSetInteger(uirow, 3, action_result(rc));
 #else
         MSI_RecordSetInteger(uirow, 3, !rc);
@@ -5798,7 +5943,7 @@ static UINT ITERATE_PublishComponent(MSIRECORD *rec, LPVOID param)
     if (text)
     {
         p = malloc( (wcslen( advertise ) + wcslen( text ) + 1) * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!p)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -6209,7 +6354,7 @@ static UINT ITERATE_StartService(MSIRECORD *rec, LPVOID param)
         while (status.dwCurrentState == SERVICE_START_PENDING)
         {
             if (GetTickCount64() - start_time > 30000) break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* A service usually reports running within milliseconds, so it is checked every tick rather than every second */
             Sleep(10);
 #else
@@ -6574,7 +6719,7 @@ static UINT ITERATE_InstallODBCDriver( MSIRECORD *rec, LPVOID param )
         driver_file->TargetPath = msi_build_directory_name( 2, dir, driver_file->FileName );
     }
     driver_path = wcsdup(driver_file->TargetPath);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!driver_path)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -6661,7 +6806,7 @@ static UINT ITERATE_InstallODBCTranslator( MSIRECORD *rec, LPVOID param )
     *ptr = '\0';
 
     translator_path = wcsdup(translator_file->TargetPath);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!translator_path)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -7526,7 +7671,7 @@ static UINT admin_update_package_info( MSIPACKAGE *package )
     UINT r, type;
     int flags;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((r = msi_get_suminfo( package->db->storage, 1, &info ))) return r;
 #else
     if ((r = msi_get_suminfo( package->db->storage, 0, &info ))) return r;
@@ -8021,12 +8166,12 @@ static UINT ACTION_HandleStandardAction(MSIPACKAGE *package, LPCWSTR action)
             {
                 ui_actioninfo( package, action, TRUE, 0 );
                 rc = StandardActions[i].handler( package );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 ui_actioninfo( package, action, FALSE, action_result( rc ) );
 #else
                 ui_actioninfo( package, action, FALSE, !rc );
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (rc == ERROR_FUNCTION_NOT_CALLED)
                     rc = ERROR_SUCCESS;
 #endif
@@ -8126,7 +8271,7 @@ static UINT ACTION_PerformEndAction( MSIPACKAGE *package, const WCHAR *action, U
     return rc;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void enable_shutdown_privilege(void)
 {
     TOKEN_PRIVILEGES privileges;
@@ -8206,7 +8351,7 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
     UINT rc;
     DWORD len = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     enable_shutdown_privilege();
 #endif
 
@@ -8216,7 +8361,7 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
         LPCWSTR file;
 
         dir = wcsdup(szPackagePath);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!dir)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -8230,7 +8375,7 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
         {
             free(dir);
             dir = malloc(MAX_PATH * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!dir)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -8260,6 +8405,9 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
 
     msi_apply_transforms( package );
     msi_apply_patches( package );
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+    msi_start_install_log( package );
+#endif
 
     if (msi_get_property( package->db, L"ACTION", NULL, &len ))
         msi_set_property( package->db, L"ACTION", L"INSTALL", -1 );
@@ -8286,11 +8434,11 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
         msi_set_property( package->db, L"RollbackDisabled", L"1", -1 );
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     msi_basic_ui_start( package );
 #endif
     rc = ACTION_PerformAction(package, action);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (rc == ERROR_FUNCTION_NOT_CALLED)
         rc = ERROR_INSTALL_FAILURE;
 #endif
@@ -8322,7 +8470,7 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
     free( reinstall );
     free( action );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         MSIQUERY *view;
         MSIRECORD *info;
@@ -8344,7 +8492,7 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
     }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     rc = restart_after_install( package, rc );
     msi_basic_ui_end( package );
     return rc;

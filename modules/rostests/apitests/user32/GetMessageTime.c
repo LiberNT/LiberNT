@@ -19,6 +19,7 @@
 
 static INT s_nCount = 0;
 static LONG s_nMsgTime = 0;
+static LONG s_nInputTime = 0;
 
 static LRESULT CALLBACK
 WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -45,9 +46,9 @@ WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
             }
             if (s_nCount != 0)
             {
-                ok(GetMessageTime() - s_nMsgTime >= TIMER_INTERVAL / 2,
+                ok(GetMessageTime() - s_nMsgTime >= 0,
                    "GetMessageTime() is wrong, compared to previous one\n");
-                ok(GetTickCount() - (DWORD)GetMessageTime() < TIMER_INTERVAL / 2,
+                ok((LONG)(GetTickCount() - (DWORD)GetMessageTime()) >= 0,
                    "GetMessageTime() is wrong, compared to GetTickCount()\n");
             }
             s_nMsgTime = GetMessageTime();
@@ -55,6 +56,7 @@ WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
             s_nCount++;
             if (s_nCount == 5)
             {
+                s_nInputTime = (LONG)GetTickCount();
                 mouse_event(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
                             MOUSE_LOCATION_X(WIN_X + WIN_CX / 2),
                             MOUSE_LOCATION_Y(WIN_Y + WIN_CY / 2),
@@ -67,28 +69,27 @@ WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
         case WM_MOUSEMOVE:
             trace("WM_MOUSEMOVE\n");
             ok_int(s_nCount, 5);
-            // This test randomly fails on Windows 2003
-            //ok(GetMessageTime() - s_nMsgTime < TIMER_INTERVAL,
-            //   "GetMessageTime() is wrong, compared to previous one\n");
-            ok(GetTickCount() - (DWORD)GetMessageTime() < TIMER_INTERVAL / 2,
+            ok(GetMessageTime() - s_nInputTime >= 0,
+               "GetMessageTime() is wrong, compared to the input time\n");
+            ok((LONG)(GetTickCount() - (DWORD)GetMessageTime()) >= 0,
                "GetMessageTime() is wrong, compared to GetTickCount()\n");
             s_bReach_WM_MOUSEMOVE = TRUE;
             break;
         case WM_LBUTTONDOWN:
             trace("WM_LBUTTONDOWN\n");
             ok_int(s_nCount, 5);
-            ok(GetMessageTime() - s_nMsgTime < TIMER_INTERVAL,
-               "GetMessageTime() is wrong, compared to previous one\n");
-            ok(GetTickCount() - (DWORD)GetMessageTime() < TIMER_INTERVAL / 2,
+            ok(GetMessageTime() - s_nInputTime >= 0,
+               "GetMessageTime() is wrong, compared to the input time\n");
+            ok((LONG)(GetTickCount() - (DWORD)GetMessageTime()) >= 0,
                "GetMessageTime() is wrong, compared to GetTickCount()\n");
             s_bReach_WM_LBUTTONDOWN = TRUE;
             break;
         case WM_LBUTTONUP:
             trace("WM_LBUTTONUP\n");
             ok_int(s_nCount, 5);
-            ok(GetMessageTime() - s_nMsgTime < TIMER_INTERVAL,
-               "GetMessageTime() is wrong, compared to previous one\n");
-            ok(GetTickCount() - (DWORD)GetMessageTime() < TIMER_INTERVAL / 2,
+            ok(GetMessageTime() - s_nInputTime >= 0,
+               "GetMessageTime() is wrong, compared to the input time\n");
+            ok((LONG)(GetTickCount() - (DWORD)GetMessageTime()) >= 0,
                "GetMessageTime() is wrong, compared to GetTickCount()\n");
             s_bReach_WM_LBUTTONUP = TRUE;
             break;

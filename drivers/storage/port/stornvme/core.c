@@ -129,7 +129,7 @@ NvmeAdminSubmitLocked(_In_ PNVME_DEVICE_EXTENSION Device,
         Device->Transport->Submit(Device, Queue, Slot, Command);
         return Slot;
     }
-    Queue->Sq[Queue->SqTail] = *Command;
+    *NvmeSqEntry(Queue, Queue->SqTail) = *Command;
     KeMemoryBarrier();
     Queue->SqTail = NextTail;
     NvmeWriteRegister(Device, Queue->SqDoorbell, Queue->SqTail);
@@ -342,7 +342,7 @@ NvmeResetAdminState(_In_ PNVME_DEVICE_EXTENSION Device)
 {
     PNVME_QUEUE Queue = &Device->AdminQueue;
 
-    RtlZeroMemory(Queue->Sq, Queue->Entries * sizeof(NVME_COMMAND));
+    RtlZeroMemory(Queue->Sq, (SIZE_T)Queue->Entries << Queue->SqEntryShift);
     RtlZeroMemory(Queue->Cq, Queue->Entries * sizeof(NVME_COMPLETION));
     RtlZeroMemory(Device->AdminSlots, sizeof(Device->AdminSlots));
     Queue->SqTail = 0;
@@ -374,7 +374,9 @@ NvmeIdentifyController(_In_ PNVME_DEVICE_EXTENSION Device)
 
     EntrySizeMin = Identify->SQES & 0xF;
     EntrySizeMax = Identify->SQES >> 4;
-    if (EntrySizeMin > 6 || EntrySizeMax < 6)
+    if (Device->Quirks & NVME_QUIRK_128_BYTE_IO_SQES)
+        DPRINT1("stornvme: controller reports submission entry sizes %lu..%lu, I/O queues use 128 bytes\n", EntrySizeMin, EntrySizeMax);
+    else if (EntrySizeMin > 6 || EntrySizeMax < 6)
     {
         DPRINT1("stornvme: unsupported submission entry size range %lu..%lu\n", EntrySizeMin, EntrySizeMax);
         return FALSE;

@@ -434,6 +434,7 @@ IcmpSendEcho2(
     PIO_STATUS_BLOCK IoStatusBlock;
     HANDLE hEvent = NULL;
     PVOID InputBuffer;
+    ULONG InputBufferLength;
     PICMP_ECHO_REQUEST Request;
     DWORD nReplies;
     NTSTATUS Status;
@@ -456,7 +457,14 @@ IcmpSendEcho2(
         return 0;
     }
 
-    InputBuffer = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, ReplySize);
+    InputBufferLength = sizeof(ICMP_ECHO_REQUEST) + RequestSize;
+    if (RequestOptions != NULL)
+        InputBufferLength += RequestOptions->OptionsSize;
+
+    if (InputBufferLength < ReplySize)
+        InputBufferLength = ReplySize;
+
+    InputBuffer = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, InputBufferLength);
     if (InputBuffer == NULL)
     {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -524,7 +532,7 @@ IcmpSendEcho2(
         IoStatusBlock,
         IOCTL_ICMP_ECHO_REQUEST,
         InputBuffer,
-        ReplySize,
+        InputBufferLength,
         ReplyBuffer,
         ReplySize);         // TODO: Determine how Windows calculates OutputBufferLength.
 
@@ -569,7 +577,7 @@ IcmpSendEcho2(
     return nReplies;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD WINAPI IcmpSendEcho2Ex(HANDLE IcmpHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext, IPAddr SourceAddress, IPAddr DestinationAddress, LPVOID RequestData, WORD RequestSize, PIP_OPTION_INFORMATION RequestOptions, LPVOID ReplyBuffer, DWORD ReplySize, DWORD Timeout)
 {
     if (SourceAddress != INADDR_ANY)

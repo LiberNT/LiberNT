@@ -869,11 +869,38 @@ static PVOID CasePointer(UCHAR Pointer)
     }
 }
 
+static BOOLEAN HoldsTcbPrivilege(void)
+{
+    PRIVILEGE_SET Privileges;
+    HANDLE Token;
+    BOOL Held = FALSE;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token))
+        return FALSE;
+    Privileges.PrivilegeCount = 1;
+    Privileges.Control = PRIVILEGE_SET_ALL_NECESSARY;
+    Privileges.Privilege[0].Luid.LowPart = SE_TCB_PRIVILEGE;
+    Privileges.Privilege[0].Luid.HighPart = 0;
+    Privileges.Privilege[0].Attributes = 0;
+    if (!PrivilegeCheck(Token, &Privileges, &Held))
+        Held = FALSE;
+    CloseHandle(Token);
+    return (BOOLEAN)Held;
+}
+
 static void RunCase(const INFO_CASE *Case)
 {
     ULONG ReturnLength = RETLEN_UNTOUCHED;
     PVOID Pointer = CasePointer(Case->Pointer);
+    NTSTATUS Expected = Case->Status;
     NTSTATUS Status;
+
+    /* A caller that may set an exception port gets past the privilege check to the port handle */
+    if (Case->Kind == SET_PROCESS && Case->Class == ProcessExceptionPort &&
+        Expected == STATUS_PRIVILEGE_NOT_HELD && HoldsTcbPrivilege())
+    {
+        Expected = STATUS_INVALID_HANDLE;
+    }
 
     RtlZeroMemory(Buffer, sizeof(Buffer));
     RtlCopyMemory(Buffer, &Case->Fill, sizeof(Case->Fill));
@@ -893,8 +920,8 @@ static void RunCase(const INFO_CASE *Case)
                                              Case->Class, Pointer, Case->Length);
             break;
     }
-    ok(Status == Case->Status, "kind %u class %lu pointer %u length %lu fill %lu: status 0x%lx, expected 0x%lx\n",
-       Case->Kind, Case->Class, Case->Pointer, Case->Length, Case->Fill, Status, Case->Status);
+    ok(Status == Expected, "kind %u class %lu pointer %u length %lu fill %lu: status 0x%lx, expected 0x%lx\n",
+       Case->Kind, Case->Class, Case->Pointer, Case->Length, Case->Fill, Status, Expected);
     if (Case->Kind != SET_PROCESS && Case->ReturnLength != RETLEN_ANY)
     {
         ok(ReturnLength == Case->ReturnLength, "kind %u class %lu pointer %u length %lu: return length 0x%lx, expected 0x%lx\n",

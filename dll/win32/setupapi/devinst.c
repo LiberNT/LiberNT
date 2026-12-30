@@ -83,7 +83,7 @@ static SP_ALTPLATFORM_INFO CurrentPlatform;
 static BYTE CurrentProductType;
 static WORD CurrentSuiteMask;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 bool array_reserve(void **elements, size_t *capacity, size_t count, size_t size)
 {
     unsigned int new_capacity, max_capacity;
@@ -1532,62 +1532,6 @@ HKEY WINAPI SetupDiCreateDevRegKeyA(
     return key;
 }
 
-/***********************************************************************
- *              SetupDiRemoveDevice (SETUPAPI.@)
- */
-BOOL WINAPI
-SetupDiRemoveDevice(HDEVINFO DeviceInfoSet, PSP_DEVINFO_DATA DeviceInfoData)
-{
-    struct DeviceInfoSet *Set = (struct DeviceInfoSet *)DeviceInfoSet;
-    struct DeviceInfo *Device;
-    PLIST_ENTRY ListEntry;
-    CONFIGRET cr;
-    PNP_VETO_TYPE VetoType;
-    WCHAR VetoName[MAX_PATH];
-
-    if (!Set || DeviceInfoSet == INVALID_HANDLE_VALUE || Set->magic != SETUP_DEVICE_INFO_SET_MAGIC)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-    if (!DeviceInfoData || DeviceInfoData->cbSize != sizeof(*DeviceInfoData) || !DeviceInfoData->Reserved)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    Device = (struct DeviceInfo *)DeviceInfoData->Reserved;
-    if (Device->set != Set || !Device->dnDevInst)
-    {
-        SetLastError(ERROR_NO_SUCH_DEVINST);
-        return FALSE;
-    }
-    if (!pSetupIsUserAdmin())
-    {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
-
-    cr = CM_Query_And_Remove_SubTree_ExW(Device->dnDevInst, &VetoType, VetoName,
-                                       ARRAYSIZE(VetoName), CM_REMOVE_UI_NOT_OK, Set->hMachine);
-    if (cr != CR_SUCCESS && cr != CR_NO_SUCH_DEVNODE)
-    {
-        SetLastError(GetErrorCodeFromCrCode(cr));
-        return FALSE;
-    }
-    cr = CM_Uninstall_DevNode_Ex(Device->dnDevInst, 0, Set->hMachine);
-    if (cr != CR_SUCCESS)
-    {
-        SetLastError(GetErrorCodeFromCrCode(cr));
-        return FALSE;
-    }
-    for (ListEntry = Device->InterfaceListHead.Flink; ListEntry != &Device->InterfaceListHead; ListEntry = ListEntry->Flink)
-        CONTAINING_RECORD(ListEntry, struct DeviceInterface, ListEntry)->Flags |= SPINT_REMOVED;
-    Device->dnDevInst = 0;
-    DeviceInfoData->DevInst = 0;
-    SetLastError(ERROR_SUCCESS);
-    return TRUE;
-}
-
 static HKEY
 OpenHardwareProfileKey(
     IN HKEY HKLM,
@@ -1655,6 +1599,11 @@ HKEY WINAPI SetupDiCreateDevRegKeyW(
     }
 
     deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
+    if (!deviceInfo->dnDevInst)
+    {
+        SetLastError(KeyType == DIREG_DEV ? ERROR_NO_SUCH_DEVINST : ERROR_DEVINFO_NOT_REGISTERED);
+        return INVALID_HANDLE_VALUE;
+    }
 
         if (Scope == DICS_FLAG_GLOBAL)
             RootKey = set->HKLM;
@@ -2686,7 +2635,7 @@ HDEVINFO WINAPI SetupDiGetClassDevsExW(
         return INVALID_HANDLE_VALUE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((flags & DIGCF_DEVICEINTERFACE) && enumstr && *enumstr)
     {
         PCWSTR Separator = wcschr(enumstr, L'\\');
@@ -3230,8 +3179,8 @@ HKEY WINAPI SetupDiCreateDeviceInterfaceRegKeyW(
                                              hDevParamKey,
                                              NULL,
                                              0,
-                                             set->SelectedDevice->InstallParams.InstallMsgHandler,
-                                             set->SelectedDevice->InstallParams.InstallMsgHandlerContext,
+                                             DevItf->DeviceInfo->InstallParams.InstallMsgHandler,
+                                             DevItf->DeviceInfo->InstallParams.InstallMsgHandlerContext,
                                              INVALID_HANDLE_VALUE,
                                              NULL))
             {
@@ -3487,7 +3436,7 @@ BOOL WINAPI SetupDiGetDeviceInterfaceDetailA(
         return FALSE;
     }
 
-    if((DeviceInterfaceDetailDataSize != 0) &&
+    if((DeviceInterfaceDetailData || DeviceInterfaceDetailDataSize != 0) &&
         (DeviceInterfaceDetailDataSize < (FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath) + sizeof(CHAR))))
     {
         SetLastError(ERROR_INVALID_USER_BUFFER);
@@ -3503,12 +3452,18 @@ BOOL WINAPI SetupDiGetDeviceInterfaceDetailA(
 
     if (DeviceInterfaceDetailData != NULL)
     {
-        sizeW = FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath)
-            + (DeviceInterfaceDetailDataSize - FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath)) * sizeof(WCHAR);
+        struct DeviceInterface *deviceInterface = (struct DeviceInterface *)DeviceInterfaceData->Reserved;
+        DWORD pathLength = lstrlenW(deviceInterface->SymbolicLink) + 1;
+
+        if (pathLength > DeviceInterfaceDetailDataSize - FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath))
+            pathLength = DeviceInterfaceDetailDataSize - FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath);
+
+        sizeW = FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath) + pathLength * sizeof(WCHAR);
         DeviceInterfaceDetailDataW = (PSP_DEVICE_INTERFACE_DETAIL_DATA_W)MyMalloc(sizeW);
         if (!DeviceInterfaceDetailDataW)
         {
             SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
         }
         DeviceInterfaceDetailDataW->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
     }
@@ -3674,7 +3629,7 @@ static struct PropertyMapEntry PropertyMap[] = {
     { REG_SZ, "ContainerId", L"ContainerId", DEVPROP_TYPE_GUID }, /* SPDRP_BASE_CONTAINERID */
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_valid_property_type(DEVPROPTYPE prop_type)
 {
     DWORD type = prop_type & DEVPROP_MASK_TYPE;
@@ -4332,7 +4287,7 @@ static DWORD get_device_property(struct DeviceInfo *device, HDEVINFO devinfo,
             *req_size = size;
         return error;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID(&prop_key->fmtid, &DEVPKEY_Device_DriverDate.fmtid) &&
         prop_key->pid >= DEVPKEY_Device_DriverDate.pid && prop_key->pid <= DEVPKEY_Device_DriverCoInstallers.pid)
     {
@@ -4461,7 +4416,7 @@ BOOL WINAPI SetupDiGetDevicePropertyW(HDEVINFO devinfo, PSP_DEVINFO_DATA device_
     return !error;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD SETUPDI_GetReadOnlyRegistryPropertyError(IN DWORD Property);
 
 #endif
@@ -4494,7 +4449,7 @@ BOOL WINAPI SetupDiSetDevicePropertyW(HDEVINFO devinfo, PSP_DEVINFO_DATA device_
         return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualDevPropKey(*key, DEVPKEY_Device_InstanceId) ||
         IsEqualDevPropKey(*key, DEVPKEY_Device_Parent) ||
         IsEqualDevPropKey(*key, DEVPKEY_Device_Siblings) ||
@@ -4871,7 +4826,7 @@ BOOL WINAPI SetupDiGetDeviceRegistryPropertyW(
 /***********************************************************************
  *		Internal for SetupDiSetDeviceRegistryPropertyA/W
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD
 SETUPDI_GetReadOnlyRegistryPropertyError(
     IN DWORD Property)
@@ -4926,7 +4881,7 @@ BOOL WINAPI IntSetupDiSetDeviceRegistryPropertyAW(
 
     deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SETUPDI_GetReadOnlyRegistryPropertyError(Property) != ERROR_SUCCESS || Property == SPDRP_CLASS)
     {
         SetLastError(ERROR_INVALID_REG_PROPERTY);
@@ -5319,9 +5274,10 @@ AddOpenedDeviceInterface(
 {
     struct DeviceInfo *deviceInfo;
     struct DeviceInterface *deviceInterface;
-    DWORD Linked = 0, LinkedSize = sizeof(Linked);
+    PWSTR Present = SETUP_GetPresentInterfaces(ClassId);
+    BOOL Linked = SETUP_IsInterfacePresent(Present, SymbolicLink);
 
-    RegGetValueW(hSymKey, L"Control", L"Linked", RRF_RT_REG_DWORD, NULL, &Linked, &LinkedSize);
+    HeapFree(GetProcessHeap(), 0, Present);
     if (!CreateDeviceInfo(list, InstancePath, ClassId, &deviceInfo))
         return FALSE;
 
@@ -5693,9 +5649,15 @@ BOOL WINAPI SetupDiSetClassInstallParamsA(
         PSP_CLASSINSTALL_HEADER ClassInstallParams,
         DWORD ClassInstallParamsSize)
 {
-    FIXME("%p %p %x %u\n",DeviceInfoSet, DeviceInfoData,
+#ifdef __LIBERNT__
+    /* The class install parameters supported by the wide entry point contain no strings. */
+    return SetupDiSetClassInstallParamsW(DeviceInfoSet, DeviceInfoData, ClassInstallParams,
+                                         ClassInstallParamsSize);
+#else
+    FIXME("%p %p %x %u\n", DeviceInfoSet, DeviceInfoData,
           ClassInstallParams->InstallFunction, ClassInstallParamsSize);
     return FALSE;
+#endif
 }
 
 static BOOL WINAPI
@@ -6931,7 +6893,6 @@ SetupDiChangeState(
     struct DeviceInfo *deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
     PSP_PROPCHANGE_PARAMS PropChange;
     HKEY hRootKey = INVALID_HANDLE_VALUE, hKey = INVALID_HANDLE_VALUE;
-    LPCWSTR RegistryValueName;
     DWORD dwConfigFlags, dwLength, dwRegType;
     LONG rc;
     BOOL ret = FALSE;
@@ -6948,24 +6909,17 @@ SetupDiChangeState(
         goto cleanup;
     }
 
-    if (PropChange->Scope == DICS_FLAG_GLOBAL)
-        RegistryValueName = REGSTR_VAL_CONFIGFLAGS;
-    else
-        RegistryValueName = REGSTR_VAL_CSCONFIGFLAGS;
-
     switch (PropChange->StateChange)
     {
         case DICS_ENABLE:
         case DICS_DISABLE:
         {
             if (PropChange->Scope == DICS_FLAG_GLOBAL)
-                hRootKey = set->HKLM;
-            else /* PropChange->Scope == DICS_FLAG_CONFIGSPECIFIC */
-            {
-                hRootKey = OpenHardwareProfileKey(set->HKLM, PropChange->HwProfile, KEY_CREATE_SUB_KEY);
-                if (hRootKey == INVALID_HANDLE_VALUE)
-                    goto cleanup;
-            }
+                return SETUPAPI_ChangeGlobalState(set, deviceInfo, PropChange->StateChange);
+
+            hRootKey = OpenHardwareProfileKey(set->HKLM, PropChange->HwProfile, KEY_CREATE_SUB_KEY);
+            if (hRootKey == INVALID_HANDLE_VALUE)
+                goto cleanup;
 
             /* Enable/disable device in registry */
             hKey = SETUPDI_OpenDrvKey(hRootKey, deviceInfo, KEY_QUERY_VALUE | KEY_SET_VALUE);
@@ -6976,7 +6930,7 @@ SetupDiChangeState(
             dwLength = sizeof(DWORD);
             rc = RegQueryValueExW(
                 hKey,
-                RegistryValueName,
+                REGSTR_VAL_CSCONFIGFLAGS,
                 NULL,
                 &dwRegType,
                 (LPBYTE)&dwConfigFlags, &dwLength);
@@ -6993,12 +6947,12 @@ SetupDiChangeState(
                 goto cleanup;
             }
             if (PropChange->StateChange == DICS_ENABLE)
-                dwConfigFlags &= ~(PropChange->Scope == DICS_FLAG_GLOBAL ? CONFIGFLAG_DISABLED : CSCONFIGFLAG_DISABLED);
+                dwConfigFlags &= ~CSCONFIGFLAG_DISABLED;
             else
-                dwConfigFlags |= (PropChange->Scope == DICS_FLAG_GLOBAL ? CONFIGFLAG_DISABLED : CSCONFIGFLAG_DISABLED);
+                dwConfigFlags |= CSCONFIGFLAG_DISABLED;
             rc = RegSetValueExW(
                 hKey,
-                RegistryValueName,
+                REGSTR_VAL_CSCONFIGFLAGS,
                 0,
                 REG_DWORD,
                 (LPBYTE)&dwConfigFlags, sizeof(DWORD));
@@ -7009,8 +6963,7 @@ SetupDiChangeState(
             }
 
             /* Enable/disable device if needed */
-            if (PropChange->Scope == DICS_FLAG_GLOBAL
-                || PropChange->HwProfile == 0
+            if (PropChange->HwProfile == 0
                 || PropChange->HwProfile == SETUPAPI_GetCurrentHwProfile(DeviceInfoSet))
             {
                 if (PropChange->StateChange == DICS_ENABLE)
@@ -7204,6 +7157,33 @@ InfIsFromOEMLocation(
         }
         MyFree(Windir);
     }
+    return TRUE;
+}
+
+BOOL
+SETUPAPI_PublishSelectedDriver(
+    IN struct DriverInfoElement *SelectedDriver)
+{
+    WCHAR NewFileName[MAX_PATH];
+    struct InfFileDetails *NewInfFileDetails;
+    BOOL NeedtoCopyFile;
+
+    if (!InfIsFromOEMLocation(SelectedDriver->Details.InfFileName, &NeedtoCopyFile))
+        return FALSE;
+    if (!NeedtoCopyFile)
+        return TRUE;
+    if (!SetupCopyOEMInfW(SelectedDriver->Details.InfFileName, NULL, SPOST_NONE, SP_COPY_NOOVERWRITE, NewFileName,
+                          MAX_PATH, NULL, NULL) &&
+        GetLastError() != ERROR_FILE_EXISTS)
+    {
+        return FALSE;
+    }
+    NewInfFileDetails = CreateInfFileDetails(NewFileName);
+    if (!NewInfFileDetails)
+        return FALSE;
+    DereferenceInfFile(SelectedDriver->InfFileDetails);
+    SelectedDriver->InfFileDetails = NewInfFileDetails;
+    strcpyW(SelectedDriver->Details.InfFileName, NewFileName);
     return TRUE;
 }
 
@@ -7722,6 +7702,30 @@ InstallExtensionSoftware(
     DereferenceInfFile(Details);
 }
 
+static BOOL
+InstallDriverClass(
+    IN HWND hwndParent,
+    IN struct DriverInfoElement *SelectedDriver,
+    IN DWORD InstallFlags)
+{
+    WCHAR SectionName[MAX_PATH];
+
+    ASSERT(SelectedDriver != NULL);
+    ASSERT(SelectedDriver->InfFileDetails != NULL);
+
+    if (!SetupDiGetActualSectionToInstallW(SelectedDriver->InfFileDetails->hInf, L"ClassInstall32", SectionName,
+                                           ARRAYSIZE(SectionName), NULL, NULL) ||
+        SetupGetLineCountW(SelectedDriver->InfFileDetails->hInf, SectionName) == -1)
+    {
+        /* TODO: name the class key of a package whose class is not installed and that has no ClassInstall32 */
+        return TRUE;
+    }
+
+    /* FIXME: the class description of ClassInstall32 lands in the default value instead of an indirect ClassDesc string */
+    return SetupDiInstallClassExW(hwndParent, SelectedDriver->Details.InfFileName, InstallFlags & DI_QUIETINSTALL,
+                                  NULL, NULL, NULL, NULL);
+}
+
 /***********************************************************************
  *		SetupDiInstallDevice (SETUPAPI.@)
  */
@@ -7751,7 +7755,6 @@ SetupDiInstallDevice(
     DWORD ConfigFlags, ConfigFlagsType;
     HKEY hKey = INVALID_HANDLE_VALUE;
     HKEY hHwKey = INVALID_HANDLE_VALUE;
-    BOOL NeedtoCopyFile;
     LARGE_INTEGER fullVersion;
     LONG rc;
     PVOID Context = NULL;
@@ -7862,34 +7865,12 @@ SetupDiInstallDevice(
     lpFullGuidString[RequiredSize + 1] = '}';
     lpFullGuidString[RequiredSize + 2] = '\0';
 
-    /* Copy .inf file to Inf\ directory (if needed) */
-    Result = InfIsFromOEMLocation(SelectedDriver->Details.InfFileName, &NeedtoCopyFile);
+    Result = SETUPAPI_PublishSelectedDriver(SelectedDriver);
     if (!Result)
         goto cleanup;
-    if (NeedtoCopyFile)
-    {
-        WCHAR NewFileName[MAX_PATH];
-        struct InfFileDetails *newInfFileDetails;
-        Result = SetupCopyOEMInfW(
-            SelectedDriver->Details.InfFileName,
-            NULL,
-            SPOST_NONE,
-            SP_COPY_NOOVERWRITE,
-            NewFileName, MAX_PATH,
-            NULL,
-            NULL);
-        if (!Result && GetLastError() != ERROR_FILE_EXISTS)
-            goto cleanup;
-        /* Create a new struct InfFileDetails, and set it to
-         * SelectedDriver->InfFileDetails, to release use of
-         * current InfFile */
-        newInfFileDetails = CreateInfFileDetails(NewFileName);
-        if (!newInfFileDetails)
-            goto cleanup;
-        DereferenceInfFile(SelectedDriver->InfFileDetails);
-        SelectedDriver->InfFileDetails = newInfFileDetails;
-        strcpyW(SelectedDriver->Details.InfFileName, NewFileName);
-    }
+
+    if (!InstallDriverClass(InstallParams.hwndParent, SelectedDriver, InstallParams.Flags))
+        goto cleanup;
 
     deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
 
@@ -8121,6 +8102,8 @@ SetupDiInstallDevice(
 
     if (ret)
     {
+        *pSectionName = UNICODE_NULL;
+        SETUPAPI_RecordDeviceInstall(DeviceInfoSet, DeviceInfoData, SelectedDriver, SectionName);
         strcpyW(pSectionName, DotSoftware);
         InstallDeviceSoftware(SelectedDriver->InfFileDetails->hInf, SectionName, DeviceInfoSet, DeviceInfoData);
         for (ExtensionIndex = 0; ExtensionIndex < ExtensionCount; ExtensionIndex++)
@@ -8149,7 +8132,7 @@ cleanup:
 
 HKEY SETUPDI_CreateDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesired)
 {
-    HKEY enumKey, key = INVALID_HANDLE_VALUE;
+    HKEY enumKey, key;
     LONG l;
 
     l = RegCreateKeyExW(RootKey, REGSTR_PATH_SYSTEMENUM, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_CREATE_SUB_KEY, NULL, &enumKey, NULL);
@@ -8159,7 +8142,10 @@ HKEY SETUPDI_CreateDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDe
         RegCloseKey(enumKey);
     }
     if (l)
+    {
         SetLastError(l);
+        return INVALID_HANDLE_VALUE;
+    }
     return key;
 }
 
@@ -8330,7 +8316,7 @@ cleanup:
 
 HKEY SETUPDI_OpenDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesired)
 {
-    HKEY enumKey, key = INVALID_HANDLE_VALUE;
+    HKEY enumKey, key;
     LONG l;
 
     l = RegOpenKeyExW(RootKey, REGSTR_PATH_SYSTEMENUM, 0, READ_CONTROL, &enumKey);
@@ -8340,7 +8326,10 @@ HKEY SETUPDI_OpenDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesi
         RegCloseKey(enumKey);
     }
     if (l)
+    {
         SetLastError(l);
+        return INVALID_HANDLE_VALUE;
+    }
     return key;
 }
 
@@ -8467,6 +8456,11 @@ HKEY WINAPI SetupDiOpenDevRegKey(
     if (devInfo->set != set)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (!devInfo->dnDevInst)
+    {
+        SetLastError(KeyType == DIREG_DEV ? ERROR_NO_SUCH_DEVINST : ERROR_DEVINFO_NOT_REGISTERED);
         return INVALID_HANDLE_VALUE;
     }
     if (devInfo->Phantom)
@@ -8603,6 +8597,11 @@ BOOL WINAPI SetupDiDeleteDevRegKey(
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
+    }
+    if (!devInfo->dnDevInst)
+    {
+        SetLastError(ERROR_SUCCESS);
+        return TRUE;
     }
     if (devInfo->Phantom)
     {

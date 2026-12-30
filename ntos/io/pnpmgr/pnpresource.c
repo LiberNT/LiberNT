@@ -17,6 +17,13 @@
 
 static ULONG IopNextOneCloseProcessor;
 
+#define IOP_RAW_LINE_INTERRUPT_AFFINITY ((KAFFINITY)0xFFFFFFFF)
+
+/* Raw message interrupts carry tokens counting down from CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN; slot i holds the HAL vector of token TOKEN - i, 0 when free */
+#define IOP_MESSAGE_TOKEN_COUNT 256
+static ULONG IopMessageTokenVector[IOP_MESSAGE_TOKEN_COUNT];
+static KSPIN_LOCK IopMessageTokenLock;
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 static
@@ -59,7 +66,7 @@ IopInterruptPolicyAffinity(
 
     Targeted = Requirement->u.Interrupt.TargetedProcessors;
     if (Requirement->u.Interrupt.AffinityPolicy > IrqPolicyAllProcessorsInMachineWhenSteered)
-        return !Message && Targeted != 0;
+        return !Message && Targeted != 0 && !(Targeted & ~KeQueryActiveProcessors());
 
     if (Requirement->u.Interrupt.AffinityPolicy != IrqPolicySpecifiedProcessors || Targeted == 0)
         return TRUE;
@@ -270,6 +277,75 @@ IopPreviousAlignedStart(
     return TRUE;
 }
 
+/*
+ * Whether a requirement has exactly one legal placement.  A single resource
+ * descriptor is not enough: a memory or port descriptor with a range larger
+ * than its length and alignment can offer several aligned placements, and
+ * must still be moved when it conflicts with another boot setting.
+ */
+static
+BOOLEAN
+IopRequirementHasSinglePlacement(
+    _In_ PIO_RESOURCE_DESCRIPTOR Requirement)
+{
+    ULONGLONG Alignment;
+    ULONGLONG Minimum;
+    ULONGLONG Maximum;
+    ULONGLONG Length;
+    ULONGLONG Start;
+    ULONGLONG Previous;
+
+    switch (Requirement->Type)
+    {
+        case CmResourceTypePort:
+            Minimum = (ULONGLONG)Requirement->u.Port.MinimumAddress.QuadPart;
+            Maximum = (ULONGLONG)Requirement->u.Port.MaximumAddress.QuadPart;
+            Length = Requirement->u.Port.Length;
+            Alignment = Requirement->u.Port.Alignment;
+            break;
+
+        case CmResourceTypeMemory:
+            Minimum = (ULONGLONG)Requirement->u.Memory.MinimumAddress.QuadPart;
+            Maximum = min((ULONGLONG)Requirement->u.Memory.MaximumAddress.QuadPart,
+                          MmGetPhysicalAddressLimit() - 1);
+            Length = Requirement->u.Memory.Length;
+            Alignment = Requirement->u.Memory.Alignment;
+            break;
+
+        case CmResourceTypeMemoryLarge:
+            Length = RtlIoDecodeMemIoResource(Requirement,
+                                              &Alignment,
+                                              &Minimum,
+                                              &Maximum);
+            if (Length == 0) return TRUE;
+            Maximum = min(Maximum, MmGetPhysicalAddressLimit() - 1);
+            break;
+
+        case CmResourceTypeInterrupt:
+            return ((ULONGLONG)Requirement->u.Interrupt.MinimumVector + 1 >
+                    (ULONGLONG)Requirement->u.Interrupt.MaximumVector);
+
+        case CmResourceTypeDma:
+            if (Requirement->Flags & CM_RESOURCE_DMA_V3) return TRUE;
+            return ((ULONGLONG)Requirement->u.Dma.MinimumChannel + 1 >
+                    (ULONGLONG)Requirement->u.Dma.MaximumChannel);
+
+        case CmResourceTypeBusNumber:
+            return ((ULONGLONG)Requirement->u.BusNumber.MinBusNumber +
+                        Requirement->u.BusNumber.Length >
+                    (ULONGLONG)Requirement->u.BusNumber.MaxBusNumber);
+
+        default:
+            return TRUE;
+    }
+
+    if (!IopLastAlignedStart(Minimum, Alignment, Length, Maximum, &Start))
+        return FALSE;
+
+    Previous = Start;
+    return !IopPreviousAlignedStart(Minimum, Alignment, &Previous);
+}
+
 static
 NTSTATUS
 IopDescribeFromRequirement(
@@ -465,8 +541,143 @@ IopAdvanceCandidate(
     }
 }
 
+static
+BOOLEAN
+IopMessageTokenSlot(
+    _In_ ULONG Token,
+    _Out_ PULONG Slot)
+{
+    if (Token > CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN ||
+        CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - Token >= IOP_MESSAGE_TOKEN_COUNT)
+    {
+        return FALSE;
+    }
+
+    *Slot = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - Token;
+    return TRUE;
+}
+
+static
+VOID
+IopReleaseHalMessageVectors(
+    _In_ ULONG Vector,
+    _In_ ULONG MessageCount)
+{
+    HAL_MESSAGE_ROUTING_INFO RoutingInfo;
+    ULONG Message;
+
+    for (Message = 0; Message < MessageCount; Message++)
+    {
+        RtlZeroMemory(&RoutingInfo, sizeof(RoutingInfo));
+        RoutingInfo.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
+        RoutingInfo.Flags = HAL_MSI_ROUTING_RELEASE_VECTOR;
+        RoutingInfo.MessageCount = 1;
+        RoutingInfo.Vector = Vector + Message;
+        HalpGetMessageRoutingInfo(&RoutingInfo);
+    }
+}
+
+/* The highest free token, one for the whole vector block that starts at Vector */
+static
+BOOLEAN
+IopClaimMessageTokens(
+    _In_ ULONG MessageCount,
+    _In_ ULONG Vector,
+    _Out_ PULONG Token)
+{
+    ULONG Slot;
+    KIRQL OldIrql;
+
+    ASSERT(MessageCount != 0);
+    ASSERT(Vector != 0 &&
+           Vector <= CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - IOP_MESSAGE_TOKEN_COUNT &&
+           MessageCount - 1 <= (CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - IOP_MESSAGE_TOKEN_COUNT) - Vector);
+
+    KeAcquireSpinLock(&IopMessageTokenLock, &OldIrql);
+    for (Slot = 0; Slot < IOP_MESSAGE_TOKEN_COUNT; Slot++)
+    {
+        if (IopMessageTokenVector[Slot] != 0) continue;
+
+        IopMessageTokenVector[Slot] = Vector;
+        KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
+
+        *Token = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - Slot;
+        return TRUE;
+    }
+    KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
+
+    return FALSE;
+}
+
+/* The HAL vector a raw message token stands for, 0 for a value that is no token in use */
+static
+ULONG
+IopMessageTokenToVector(
+    _In_ ULONG Token)
+{
+    ULONG Vector;
+    ULONG Slot;
+    KIRQL OldIrql;
+
+    if (!IopMessageTokenSlot(Token, &Slot)) return 0;
+
+    KeAcquireSpinLock(&IopMessageTokenLock, &OldIrql);
+    Vector = IopMessageTokenVector[Slot];
+    KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
+
+    return Vector;
+}
+
+static
+VOID
+IopFreeMessageTokens(
+    _In_ ULONG Token)
+{
+    ULONG Slot;
+    KIRQL OldIrql;
+
+    if (!IopMessageTokenSlot(Token, &Slot)) return;
+
+    KeAcquireSpinLock(&IopMessageTokenLock, &OldIrql);
+    ASSERT(IopMessageTokenVector[Slot] != 0);
+    IopMessageTokenVector[Slot] = 0;
+    KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
+}
+
+static
+NTSTATUS
+IopAllocateMessageBlock(
+    _In_ PIO_RESOURCE_DESCRIPTOR Requirement,
+    _In_ ULONG MessageCount,
+    _Out_ PHAL_MESSAGE_ROUTING_INFO RoutingInfo,
+    _Out_ PULONG Token)
+{
+    NTSTATUS Status;
+
+    ASSERT(MessageCount != 0);
+
+    RtlZeroMemory(RoutingInfo, sizeof(*RoutingInfo));
+    RoutingInfo->Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
+    RoutingInfo->Flags = HAL_MSI_ROUTING_ALLOCATE_VECTOR;
+    RoutingInfo->MessageCount = MessageCount;
+    RoutingInfo->TargetProcessors = Requirement->u.Interrupt.TargetedProcessors;
+
+    /* TODO: the i386 HAL does not export the message router yet */
+    Status = HalpGetMessageRoutingInfo(RoutingInfo);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    if (!IopClaimMessageTokens(MessageCount, RoutingInfo->Vector, Token))
+    {
+        IopReleaseHalMessageVectors(RoutingInfo->Vector, MessageCount);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    return STATUS_SUCCESS;
+}
+
 /* A message interrupt is a block of vectors the HAL hands out; the requirement's
- * range below the message token gives the number of messages */
+ * range below the message token gives the number of messages; a block the free vectors cannot hold becomes one
+ * message, and a block larger than any the HAL can give fails this choice */
 static
 NTSTATUS
 IopAllocateMessageInterrupt(
@@ -477,6 +688,7 @@ IopAllocateMessageInterrupt(
     KAFFINITY PolicyAffinity;
     ULONG MessageCount = 1;
     NTSTATUS Status;
+    ULONG Token;
 
     if (!IopInterruptPolicyAffinity(Requirement, TRUE, 0, &PolicyAffinity))
         return STATUS_CONFLICTING_ADDRESSES;
@@ -488,23 +700,22 @@ IopAllocateMessageInterrupt(
                        Requirement->u.Interrupt.MinimumVector + 1;
     }
 
-    RtlZeroMemory(&RoutingInfo, sizeof(RoutingInfo));
-    RoutingInfo.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
-    RoutingInfo.Flags = HAL_MSI_ROUTING_ALLOCATE_VECTOR;
-    RoutingInfo.MessageCount = MessageCount;
-    RoutingInfo.TargetProcessors = Requirement->u.Interrupt.TargetedProcessors;
-
-    /* TODO: the i386 HAL does not export the message router yet */
-    Status = HalpGetMessageRoutingInfo(&RoutingInfo);
+    Status = IopAllocateMessageBlock(Requirement, MessageCount, &RoutingInfo, &Token);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES && MessageCount > 1)
+    {
+        MessageCount = 1;
+        Status = IopAllocateMessageBlock(Requirement, MessageCount, &RoutingInfo, &Token);
+    }
     if (!NT_SUCCESS(Status)) return Status;
+    ASSERT(RoutingInfo.MessageCount == MessageCount);
+    ASSERT(IopMessageTokenToVector(Token) == RoutingInfo.Vector);
 
     RtlZeroMemory(Descriptor, sizeof(*Descriptor));
     Descriptor->Type = CmResourceTypeInterrupt;
     Descriptor->ShareDisposition = Requirement->ShareDisposition;
     Descriptor->Flags = Requirement->Flags;
     Descriptor->u.MessageInterrupt.Raw.MessageCount = (USHORT)MessageCount;
-    /* FIXME: the raw value is the HAL vector, where Windows 11 gives a message token below CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN */
-    Descriptor->u.MessageInterrupt.Raw.Vector = RoutingInfo.Vector;
+    Descriptor->u.MessageInterrupt.Raw.Vector = Token;
     Descriptor->u.MessageInterrupt.Raw.Affinity = RoutingInfo.TargetProcessors;
 
     return STATUS_SUCCESS;
@@ -519,6 +730,7 @@ IopPickBootSetting(
     _In_opt_ PVOID Claimant,
     _In_reads_opt_(ChosenCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Chosen,
     _In_ ULONG ChosenCount,
+    _In_ BOOLEAN AllowBootConflict,
     _Inout_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
 {
     PCM_RESOURCE_LIST Boot = DeviceNode->BootResources;
@@ -561,7 +773,7 @@ IopPickBootSetting(
                 Candidate = *Descriptor;
                 Candidate.u.Generic.Start.QuadPart = (LONGLONG)Start;
 
-                if (!IopResDbCheckBootDescriptor(&Candidate, DeviceNode, Claimant) &&
+                if (!IopResDbCheckBootDescriptor(&Candidate, DeviceNode, Claimant, AllowBootConflict) &&
                     !IopResDbConflictsWithChosen(&Candidate, DeviceNode, Chosen, ChosenCount))
                 {
                     *Descriptor = Candidate;
@@ -778,6 +990,7 @@ IopPickOneDescriptor(
     _In_opt_ PVOID Claimant,
     _In_reads_opt_(ChosenCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Chosen,
     _In_ ULONG ChosenCount,
+    _In_ BOOLEAN AllowBootConflict,
     _Out_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
 {
     KAFFINITY LineAffinity = 0;
@@ -807,7 +1020,9 @@ IopPickOneDescriptor(
             return STATUS_CONFLICTING_ADDRESSES;
         }
 
-        Descriptor->u.Interrupt.Affinity = LineAffinity;
+        UNREFERENCED_PARAMETER(LineAffinity);
+        Descriptor->Flags &= ~CM_RESOURCE_INTERRUPT_POLICY_INCLUDED;
+        Descriptor->u.Interrupt.Affinity = IOP_RAW_LINE_INTERRUPT_AFFINITY;
     }
 
     if (Requirement->Type == CmResourceTypeDevicePrivate ||
@@ -819,7 +1034,7 @@ IopPickOneDescriptor(
 
     /* TODO: a boot setting outside the windows of the bus above the device is still taken when it is free */
     if (DeviceNode != NULL &&
-        IopPickBootSetting(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
+        IopPickBootSetting(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, AllowBootConflict, Descriptor))
     {
         return STATUS_SUCCESS;
     }
@@ -882,6 +1097,7 @@ IopFixupResourceListWithRequirements(
     ULONG Alternative;
     ULONG Choice;
     ULONG Count;
+    ULONG Pass;
     ULONG Size;
     ULONG Index;
     ULONG Next;
@@ -893,74 +1109,97 @@ IopFixupResourceListWithRequirements(
     if (RequirementsList == NULL) return STATUS_INVALID_PARAMETER;
     if (RequirementsList->AlternativeLists == 0) return STATUS_SUCCESS;
 
-    for (Alternative = 0;
-         Alternative < RequirementsList->AlternativeLists;
-         Alternative++)
+    /*
+     * First try every alternative list with the normal conflict rules, so a
+     * free alternative wins over keeping a fixed boot address. Only when no
+     * list has a free placement, retry the fixed firmware settings (a single
+     * descriptor with one legal placement) with boot conflicts allowed.
+     */
+    for (Pass = 0; Pass < 2; Pass++)
     {
-        List = IopSelectAlternativeList(RequirementsList, Alternative);
-
-        Size = (ULONG)(FIELD_OFFSET(CM_RESOURCE_LIST, List) +
-                       FIELD_OFFSET(CM_FULL_RESOURCE_DESCRIPTOR,
-                                    PartialResourceList.PartialDescriptors) +
-                       List->Count * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR));
-
-        Allocated = ExAllocatePoolZero(PagedPool, Size, TAG_IO_RESOURCE);
-        if (Allocated == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-        Allocated->Count = 1;
-        Allocated->List[0].InterfaceType = RequirementsList->InterfaceType;
-        Allocated->List[0].BusNumber = RequirementsList->BusNumber;
-        Allocated->List[0].PartialResourceList.Version = 1;
-        Allocated->List[0].PartialResourceList.Revision = 1;
-        Allocated->List[0].PartialResourceList.Count = List->Count;
-
-        Partial =
-            Allocated->List[0].PartialResourceList.PartialDescriptors;
-
-        Status = STATUS_SUCCESS;
-        Count = 0;
-
-        for (Index = 0; Index < List->Count; Index = Next)
+        for (Alternative = 0;
+             Alternative < RequirementsList->AlternativeLists;
+             Alternative++)
         {
-            /* A descriptor and the alternatives after it describe one resource */
-            Next = Index + 1;
-            while (Next < List->Count &&
-                   (List->Descriptors[Next].Option & IO_RESOURCE_ALTERNATIVE))
+            List = IopSelectAlternativeList(RequirementsList, Alternative);
+
+            Size = (ULONG)(FIELD_OFFSET(CM_RESOURCE_LIST, List) +
+                           FIELD_OFFSET(CM_FULL_RESOURCE_DESCRIPTOR,
+                                        PartialResourceList.PartialDescriptors) +
+                           List->Count * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR));
+
+            Allocated = ExAllocatePoolZero(PagedPool, Size, TAG_IO_RESOURCE);
+            if (Allocated == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+            Allocated->Count = 1;
+            Allocated->List[0].InterfaceType = RequirementsList->InterfaceType;
+            Allocated->List[0].BusNumber = RequirementsList->BusNumber;
+            Allocated->List[0].PartialResourceList.Version = 1;
+            Allocated->List[0].PartialResourceList.Revision = 1;
+            Allocated->List[0].PartialResourceList.Count = List->Count;
+
+            Partial =
+                Allocated->List[0].PartialResourceList.PartialDescriptors;
+
+            Status = STATUS_SUCCESS;
+            Count = 0;
+
+            for (Index = 0; Index < List->Count; Index = Next)
             {
-                Next++;
+                /* A descriptor and the alternatives after it describe one resource */
+                Next = Index + 1;
+                while (Next < List->Count &&
+                       (List->Descriptors[Next].Option & IO_RESOURCE_ALTERNATIVE))
+                {
+                    Next++;
+                }
+
+                if (List->Descriptors[Index].Type == CmResourceTypeConfigData) continue;
+
+                if (IopChoicesBeyondReach(List, Index, Next)) continue;
+
+                Status = STATUS_CONFLICTING_ADDRESSES;
+                for (Choice = Index; Choice < Next && !NT_SUCCESS(Status); Choice++)
+                {
+                    Status = IopPickOneDescriptor(&List->Descriptors[Choice],
+                                                  DeviceNode,
+                                                  Claimant,
+                                                  Partial,
+                                                  Count,
+                                                  FALSE,
+                                                  &Partial[Count]);
+                }
+
+                /* A fixed firmware setting with no alternate range keeps its boot address even when it overlaps another device's boot setting; flexible settings above move instead */
+                if (!NT_SUCCESS(Status) && Pass == 1 &&
+                    Next == Index + 1 &&
+                    IopRequirementHasSinglePlacement(&List->Descriptors[Index]))
+                {
+                    Status = IopPickOneDescriptor(&List->Descriptors[Index],
+                                                  DeviceNode,
+                                                  Claimant,
+                                                  Partial,
+                                                  Count,
+                                                  TRUE,
+                                                  &Partial[Count]);
+                }
+
+                if (!NT_SUCCESS(Status)) break;
+
+                Count++;
             }
 
-            if (List->Descriptors[Index].Type == CmResourceTypeConfigData) continue;
+            Allocated->List[0].PartialResourceList.Count = Count;
 
-            if (IopChoicesBeyondReach(List, Index, Next)) continue;
-
-            Status = STATUS_CONFLICTING_ADDRESSES;
-            for (Choice = Index; Choice < Next && !NT_SUCCESS(Status); Choice++)
+            if (NT_SUCCESS(Status))
             {
-                Status = IopPickOneDescriptor(&List->Descriptors[Choice],
-                                              DeviceNode,
-                                              Claimant,
-                                              Partial,
-                                              Count,
-                                              &Partial[Count]);
+                *ResourceList = Allocated;
+                return STATUS_SUCCESS;
             }
 
-            if (!NT_SUCCESS(Status)) break;
-
-            Count++;
+            IopReleaseMessageTokens(Allocated);
+            ExFreePoolWithTag(Allocated, TAG_IO_RESOURCE);
         }
-
-        Allocated->List[0].PartialResourceList.Count = Count;
-
-        if (NT_SUCCESS(Status))
-        {
-            *ResourceList = Allocated;
-            return STATUS_SUCCESS;
-        }
-
-        /* TODO: a multi-message request that cannot be granted gets exactly one message instead of the next alternative */
-        IopReleaseMessageTokens(Allocated);
-        ExFreePoolWithTag(Allocated, TAG_IO_RESOURCE);
     }
 
     return Status;
@@ -1082,6 +1321,22 @@ IopMessageAffinity(
     return Affinity;
 }
 
+/* The translated affinity of a line interrupt: a valid override first, whatever the policy, then one close processor */
+static
+KAFFINITY
+IopLineAffinity(
+    _In_ ULONG Policy,
+    _In_ KAFFINITY Override)
+{
+    KAFFINITY Active = KeQueryActiveProcessors();
+
+    if (Override != 0 && !(Override & ~Active))
+        return Override;
+    if (Policy == IrqPolicyOneCloseProcessor)
+        return IopActiveProcessorAffinity(IopNextOneCloseProcessor++);
+    return Active;
+}
+
 /* Turns the bus-relative list into the one the processor uses, a copy of its own */
 static
 NTSTATUS
@@ -1143,7 +1398,12 @@ IopTranslateResourceList(
                         RtlZeroMemory(&RoutingInfo, sizeof(RoutingInfo));
                         RoutingInfo.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
                         RoutingInfo.MessageCount = Descriptor->u.MessageInterrupt.Raw.MessageCount;
-                        RoutingInfo.Vector = Descriptor->u.MessageInterrupt.Raw.Vector;
+                        RoutingInfo.Vector = IopMessageTokenToVector(Descriptor->u.MessageInterrupt.Raw.Vector);
+                        if (RoutingInfo.Vector == 0)
+                        {
+                            ExFreePoolWithTag(List, TAG_IO_RESOURCE);
+                            return STATUS_UNSUCCESSFUL;
+                        }
                         RoutingInfo.TargetProcessors = Affinity;
 
                         if (!NT_SUCCESS(HalpGetMessageRoutingInfo(&RoutingInfo)))
@@ -1173,7 +1433,8 @@ IopTranslateResourceList(
 
                     Descriptor->u.Interrupt.Level = Irql;
                     Descriptor->u.Interrupt.Vector = Vector;
-                    Descriptor->u.Interrupt.Affinity = Affinity;
+                    Descriptor->u.Interrupt.Affinity = Included ? IopLineAffinity(Policy, Override) : Affinity;
+                    ASSERT(Descriptor->u.Interrupt.Affinity != 0);
                     break;
 
                 case CmResourceTypePort:
@@ -1371,8 +1632,9 @@ IopReleaseNewMessageVectors(
     _In_ ULONG OldCount)
 {
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
-    HAL_MESSAGE_ROUTING_INFO RoutingInfo;
-    ULONG Message;
+    ULONG MessageCount;
+    ULONG Vector;
+    ULONG Token;
     ULONG Seen = 0;
     ULONG Index;
 
@@ -1388,21 +1650,18 @@ IopReleaseNewMessageVectors(
          Index++)
     {
         if (Descriptor->Type == CmResourceTypeInterrupt &&
-            (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+            (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE) &&
+            ++Seen > OldCount)
         {
-            Seen++;
-
-            for (Message = 0;
-                 Seen > OldCount && Message < Descriptor->u.MessageInterrupt.Raw.MessageCount;
-                 Message++)
+            Token = Descriptor->u.MessageInterrupt.Raw.Vector;
+            MessageCount = Descriptor->u.MessageInterrupt.Raw.MessageCount;
+            Vector = IopMessageTokenToVector(Token);
+            ASSERT(MessageCount != 0);
+            ASSERT(Vector != 0);
+            if (Vector != 0 && MessageCount != 0)
             {
-                RtlZeroMemory(&RoutingInfo, sizeof(RoutingInfo));
-                RoutingInfo.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
-                RoutingInfo.Flags = HAL_MSI_ROUTING_RELEASE_VECTOR;
-                RoutingInfo.MessageCount = 1;
-                RoutingInfo.Vector = Descriptor->u.MessageInterrupt.Raw.Vector + Message;
-
-                HalpGetMessageRoutingInfo(&RoutingInfo);
+                IopReleaseHalMessageVectors(Vector, MessageCount);
+                IopFreeMessageTokens(Token);
             }
         }
 

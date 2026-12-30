@@ -17,6 +17,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
 #include <stdarg.h>
 
 #define COBJMACROS
@@ -73,6 +74,13 @@ enum media_stream_flags
     STREAM_FLAG_STOPPED = 0x8,          /* Received MEStreamStopped */
 };
 
+enum transform_entry_state
+{
+    MFT_STATE_READY = 0,
+    MFT_STATE_DRAINING,
+    MFT_STATE_DRAINED,
+};
+
 struct transform_entry
 {
     struct list entry;
@@ -82,6 +90,7 @@ struct transform_entry
     GUID category;
     BOOL hidden;
     BOOL attributes_initialized;
+    enum transform_entry_state state;
 };
 
 struct media_stream
@@ -216,10 +225,11 @@ static void transform_entry_destroy(struct transform_entry *entry)
     free(entry);
 }
 
-static void media_stream_destroy(struct media_stream *stream)
+static void media_stream_clear_transforms(struct media_stream *stream)
 {
     struct transform_entry *entry, *next;
 
+    assert(!stream->transform_service || !list_empty(&stream->transforms));
     LIST_FOR_EACH_ENTRY_SAFE(entry, next, &stream->transforms, struct transform_entry, entry)
     {
         list_remove(&entry->entry);
@@ -227,7 +237,15 @@ static void media_stream_destroy(struct media_stream *stream)
     }
 
     if (stream->transform_service)
+    {
         IMFTransform_Release(stream->transform_service);
+        stream->transform_service = NULL;
+    }
+}
+
+static void media_stream_destroy(struct media_stream *stream)
+{
+    media_stream_clear_transforms(stream);
     if (stream->stream)
         IMFMediaStream_Release(stream->stream);
     if (stream->current)
@@ -290,7 +308,7 @@ static ULONG WINAPI source_reader_async_command_AddRef(IUnknown *iface)
 static ULONG WINAPI source_reader_async_command_Release(IUnknown *iface)
 {
     struct source_reader_async_command *command = impl_from_async_command_IUnknown(iface);
-    ULONG refcount = InterlockedIncrement(&command->refcount);
+    ULONG refcount = InterlockedDecrement(&command->refcount);
 
     if (!refcount)
     {
@@ -317,6 +335,7 @@ static HRESULT source_reader_create_async_op(enum source_reader_async_op op, str
         return E_OUTOFMEMORY;
 
     command->IUnknown_iface.lpVtbl = &source_reader_async_command_vtbl;
+    command->refcount = 1;
     command->op = op;
 
     *ret = command;
@@ -407,17 +426,20 @@ static HRESULT WINAPI source_reader_callback_GetParameters(IMFAsyncCallback *ifa
 static void source_reader_response_ready(struct source_reader *reader, struct stream_response *response)
 {
     struct source_reader_async_command *command;
-    struct media_stream *stream = &reader->streams[response->stream_index];
+    struct media_stream *stream = NULL;
     HRESULT hr;
 
-    if (!stream->requests)
+    if (response->stream_index < reader->stream_count)
+        stream = &reader->streams[response->stream_index];
+
+    if (stream && !stream->requests)
         return;
 
     if (reader->async_callback)
     {
         if (SUCCEEDED(source_reader_create_async_op(SOURCE_READER_ASYNC_SAMPLE_READY, &command)))
         {
-            command->u.sample.stream_index = stream->index;
+            command->u.sample.stream_index = response->stream_index;
             if (FAILED(hr = MFPutWorkItem(reader->queue, &reader->async_commands_callback, &command->IUnknown_iface)))
                 WARN("Failed to submit async result, hr %#lx.\n", hr);
             IUnknown_Release(&command->IUnknown_iface);
@@ -426,7 +448,8 @@ static void source_reader_response_ready(struct source_reader *reader, struct st
     else
         WakeAllConditionVariable(&reader->sample_event);
 
-    stream->requests--;
+    if (stream)
+        stream->requests--;
 }
 
 static void source_reader_copy_sample_buffer(IMFSample *src, IMFSample *dst)
@@ -680,16 +703,27 @@ static ULONG WINAPI source_reader_stream_events_callback_Release(IMFAsyncCallbac
     return source_reader_release(reader);
 }
 
-static HRESULT source_reader_allocate_stream_sample(MFT_OUTPUT_STREAM_INFO *info, IMFSample **out)
+static HRESULT source_reader_allocate_stream_sample(struct transform_entry *entry, MFT_OUTPUT_STREAM_INFO *info, IMFSample **out)
 {
     IMFMediaBuffer *buffer;
+    IMFMediaType *type;
     IMFSample *sample;
     HRESULT hr;
 
+    assert(!(info->dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)));
     *out = NULL;
     if (FAILED(hr = MFCreateSample(&sample)))
         return hr;
-    if (SUCCEEDED(hr = MFCreateAlignedMemoryBuffer(info->cbSize, info->cbAlignment, &buffer)))
+    if (IsEqualGUID(&entry->category, &MFT_CATEGORY_VIDEO_DECODER)
+            && SUCCEEDED(IMFTransform_GetOutputCurrentType(entry->transform, 0, &type)))
+    {
+        hr = MFCreateMediaBufferFromMediaType(type, 0, info->cbSize, info->cbAlignment, &buffer);
+        IMFMediaType_Release(type);
+    }
+    else
+        hr = MFCreateAlignedMemoryBuffer(info->cbSize, info->cbAlignment, &buffer);
+
+    if (SUCCEEDED(hr))
     {
         if (SUCCEEDED(hr = IMFSample_AddBuffer(sample, buffer)))
         {
@@ -714,6 +748,16 @@ static void media_type_try_copy_attr(IMFMediaType *dst, IMFMediaType *src, const
     PropVariantClear(&value);
 }
 
+static HRESULT media_type_get_uint32_pair(IMFMediaType *type, const GUID *key, UINT32 *hi, UINT32 *lo)
+{
+    UINT64 data;
+    HRESULT hr = IMFMediaType_GetUINT64(type, key, &data);
+    if (FAILED(hr)) return hr;
+
+    *hi = data >> 32;
+    *lo = data & 0xffffffff;
+    return hr;
+}
 
 /* Update a media type with additional attributes reported by another media type, */
 /* also present as update_media_type_from_upstream in mf/topology_loader.c pipeline. */
@@ -755,7 +799,7 @@ HRESULT update_media_type(IMFMediaType *dst_type, IMFMediaType *src_type, BOOL a
 }
 
 static HRESULT source_reader_pull_transform_samples(struct source_reader *reader, struct media_stream *stream,
-        struct transform_entry *entry);
+        struct transform_entry *entry, BOOL drain);
 static HRESULT source_reader_push_transform_samples(struct source_reader *reader, struct media_stream *stream,
         struct transform_entry *entry, IMFSample *sample)
 {
@@ -763,11 +807,14 @@ static HRESULT source_reader_push_transform_samples(struct source_reader *reader
 
     do
     {
-        if (FAILED(hr = source_reader_pull_transform_samples(reader, stream, entry))
+        if (FAILED(hr = source_reader_pull_transform_samples(reader, stream, entry, FALSE))
                 && hr != MF_E_TRANSFORM_NEED_MORE_INPUT)
             return hr;
         if (SUCCEEDED(hr = IMFTransform_ProcessInput(entry->transform, 0, sample, 0)))
-            return source_reader_pull_transform_samples(reader, stream, entry);
+        {
+            hr = source_reader_pull_transform_samples(reader, stream, entry, FALSE);
+            return hr == MF_E_TRANSFORM_NEED_MORE_INPUT ? S_OK : hr;
+        }
     }
     while (hr == MF_E_NOTACCEPTING);
 
@@ -861,14 +908,17 @@ static void transform_entry_initialize_attributes(struct source_reader *reader, 
 }
 
 static HRESULT source_reader_pull_transform_samples(struct source_reader *reader, struct media_stream *stream,
-        struct transform_entry *entry)
+        struct transform_entry *entry, BOOL drain)
 {
+    enum transform_entry_state upstream_state = drain ? MFT_STATE_DRAINED : MFT_STATE_READY;
     MFT_OUTPUT_STREAM_INFO stream_info = {0};
     struct transform_entry *next = NULL;
     struct list *ptr;
     DWORD status;
     HRESULT hr;
 
+    if ((ptr = list_prev(&stream->transforms, &entry->entry)))
+        upstream_state = LIST_ENTRY(ptr, struct transform_entry, entry)->state;
     if ((ptr = list_next(&stream->transforms, &entry->entry)))
         next = LIST_ENTRY(ptr, struct transform_entry, entry);
 
@@ -882,14 +932,21 @@ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader
         return hr;
     stream_info.cbSize = max(stream_info.cbSize, entry->min_buffer_size);
 
-    while (SUCCEEDED(hr))
+    do
     {
         MFT_OUTPUT_DATA_BUFFER out_buffer = {0};
         IMFMediaType *media_type;
 
         if (!(stream_info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES))
-                && FAILED(hr = source_reader_allocate_stream_sample(&stream_info, &out_buffer.pSample)))
+                && FAILED(hr = source_reader_allocate_stream_sample(entry, &stream_info, &out_buffer.pSample)))
             break;
+
+        if (upstream_state == MFT_STATE_DRAINED && entry->state == MFT_STATE_READY)
+        {
+            if (FAILED(hr = IMFTransform_ProcessMessage(entry->transform, MFT_MESSAGE_COMMAND_DRAIN, 0)))
+                WARN("Failed to drain transform %p, hr %#lx\n", entry->transform, hr);
+            entry->state = MFT_STATE_DRAINING;
+        }
 
         if (SUCCEEDED(hr = IMFTransform_ProcessOutput(entry->transform, 0, 1, &out_buffer, &status)))
         {
@@ -913,6 +970,10 @@ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader
 
             entry->pending_flags = 0;
         }
+        else if (entry->state == MFT_STATE_DRAINING && hr == MF_E_TRANSFORM_NEED_MORE_INPUT)
+        {
+            entry->state = MFT_STATE_DRAINED;
+        }
 
         if (hr == MF_E_TRANSFORM_STREAM_CHANGE && SUCCEEDED(hr = IMFTransform_GetOutputCurrentType(entry->transform, 0, &media_type)))
         {
@@ -931,6 +992,7 @@ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader
         if (out_buffer.pEvents)
             IMFCollection_Release(out_buffer.pEvents);
     }
+    while (SUCCEEDED(hr) && next); /* output only one sample from the last transform to avoid exhausting its allocator on drain */
 
     return hr;
 }
@@ -945,9 +1007,9 @@ static HRESULT source_reader_drain_transform_samples(struct source_reader *reade
     if ((ptr = list_next(&stream->transforms, &entry->entry)))
         next = LIST_ENTRY(ptr, struct transform_entry, entry);
 
-    if (FAILED(hr = IMFTransform_ProcessMessage(entry->transform, MFT_MESSAGE_COMMAND_DRAIN, 0)))
-        WARN("Failed to drain transform %p, hr %#lx\n", entry->transform, hr);
-    if (FAILED(hr = source_reader_pull_transform_samples(reader, stream, entry))
+    /* MF_E_SAMPLEALLOCATOR_EMPTY can occur here if many samples are drained
+     * from a transform, but it's not an issue if a later call succeeds. */
+    if (FAILED(hr = source_reader_pull_transform_samples(reader, stream, entry, TRUE))
             && hr != MF_E_TRANSFORM_NEED_MORE_INPUT)
         WARN("Failed to pull pending samples, hr %#lx.\n", hr);
 
@@ -966,6 +1028,7 @@ static HRESULT source_reader_flush_transform_samples(struct source_reader *reade
 
     if (FAILED(hr = IMFTransform_ProcessMessage(entry->transform, MFT_MESSAGE_COMMAND_FLUSH, 0)))
         WARN("Failed to flush transform %p, hr %#lx\n", entry->transform, hr);
+    entry->state = MFT_STATE_READY;
 
     return next ? source_reader_flush_transform_samples(reader, stream, next) : S_OK;
 }
@@ -998,8 +1061,7 @@ static HRESULT source_reader_process_sample(struct source_reader *reader, struct
     entry = LIST_ENTRY(ptr, struct transform_entry, entry);
 
     /* It's assumed that decoder has 1 input and 1 output, both id's are 0. */
-    if (SUCCEEDED(hr = source_reader_push_transform_samples(reader, stream, entry, sample))
-            || hr == MF_E_TRANSFORM_NEED_MORE_INPUT)
+    if (SUCCEEDED(hr = source_reader_push_transform_samples(reader, stream, entry, sample)))
         hr = stream->requests ? source_reader_request_sample(reader, stream) : S_OK;
     else
         WARN("Transform failed to process output, hr %#lx.\n", hr);
@@ -1086,14 +1148,29 @@ static HRESULT source_reader_media_stream_state_handler(struct source_reader *re
                     stream->state = STREAM_STATE_EOS;
                     stream->flags &= ~STREAM_FLAG_SAMPLE_REQUESTED;
 
+                    /* The request which triggered MEEndOfStream is now dangling. If transforms are present,
+                     * complete the dangling request by draining a sample. Subsequent samples will be drained
+                     * in the sample read handler. If draining errors out here (the error is never NEED_INPUT),
+                     * we rely on the app continuing after the error response if it makes sense to do so. For
+                     * example, after a sample allocation failure, requests will succeed once the app has
+                     * released enough samples. Failure should be very rare. */
                     if ((ptr = list_head(&stream->transforms)))
                     {
                         struct transform_entry *entry = LIST_ENTRY(ptr, struct transform_entry, entry);
                         if (FAILED(hr = source_reader_drain_transform_samples(reader, stream, entry)))
+                        {
                             WARN("Failed to drain pending samples, hr %#lx.\n", hr);
+                            if (stream->requests)
+                                source_reader_queue_response(reader, stream, hr, 0, 0, NULL);
+                        }
+                        /* Wake the synchronous reader loop to break on EOS in case nothing was drained. */
+                        if (!reader->async_callback)
+                        {
+                            stream->requests = 0;
+                            WakeAllConditionVariable(&reader->sample_event);
+                        }
                     }
-
-                    while (stream->requests)
+                    else while (stream->requests)
                         source_reader_queue_response(reader, stream, S_OK, MF_SOURCE_READERF_ENDOFSTREAM, 0, NULL);
 
                     break;
@@ -1120,7 +1197,7 @@ static HRESULT source_reader_media_stream_state_handler(struct source_reader *re
                     source_reader_queue_response(reader, stream, hr, MF_SOURCE_READERF_STREAMTICK, timestamp, NULL);
 
                     break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 case MEError:
                 {
                     HRESULT status = E_FAIL;
@@ -1176,7 +1253,7 @@ static HRESULT WINAPI source_reader_stream_events_callback_Invoke(IMFAsyncCallba
         case MEStreamStopped:
         case MEStreamTick:
         case MEEndOfStream:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case MEError:
 #endif
             hr = source_reader_media_stream_state_handler(reader, stream, event);
@@ -1244,7 +1321,8 @@ static struct stream_response *media_stream_pop_response(struct source_reader *r
         if (stream && response->stream_index != stream->index)
             continue;
 
-        if (!stream) stream = &reader->streams[response->stream_index];
+        if (!stream && response->stream_index < reader->stream_count)
+            stream = &reader->streams[response->stream_index];
 
         if (response->sample && stream->allocator)
         {
@@ -1354,8 +1432,20 @@ static BOOL source_reader_get_read_result(struct source_reader *reader, struct m
 {
     struct stream_response *response = NULL;
     BOOL request_sample = FALSE;
+    HRESULT hr = S_OK;
+    struct list *ptr;
 
-    if ((response = media_stream_pop_response(reader, stream)))
+    if (!(response = media_stream_pop_response(reader, stream)) && stream->state == STREAM_STATE_EOS
+            && (ptr = list_head(&stream->transforms)))
+    {
+        struct transform_entry *entry = LIST_ENTRY(ptr, struct transform_entry, entry);
+
+        /* Try to drain a sample at EOS if transforms are present. Draining one at a time prevents
+         * exhaustion of the allocator in some cases. This call never returns NEED_INPUT. */
+        hr = source_reader_drain_transform_samples(reader, stream, entry);
+    }
+
+    if (response || (response = media_stream_pop_response(reader, stream)))
     {
         *status = response->status;
         *stream_index = stream->index;
@@ -1369,18 +1459,20 @@ static BOOL source_reader_get_read_result(struct source_reader *reader, struct m
     }
     else
     {
-        *status = S_OK;
+        *status = hr;
         *stream_index = stream->index;
         *timestamp = 0;
         *sample = NULL;
 
-        if (stream->state == STREAM_STATE_EOS)
+        /* If an error other than NEED_INPUT occurs during draining, we should probably return it and not
+         * flag EOS. This is difficult to test in native because it's highly dependent on decoder behaviour. */
+        if (SUCCEEDED(hr) && stream->state == STREAM_STATE_EOS)
         {
             *stream_flags = MF_SOURCE_READERF_ENDOFSTREAM;
         }
         else
         {
-            request_sample = !(flags & MF_SOURCE_READER_CONTROLF_DRAIN);
+            request_sample = stream->state != STREAM_STATE_EOS && !(flags & MF_SOURCE_READER_CONTROLF_DRAIN);
             *stream_flags = 0;
         }
     }
@@ -1521,7 +1613,7 @@ static HRESULT source_reader_flush(struct source_reader *reader, unsigned int in
 static HRESULT WINAPI source_reader_async_commands_callback_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
 {
     struct source_reader *reader = impl_from_async_commands_callback_IMFAsyncCallback(iface);
-    struct media_stream *stream, stub_stream = { .requests = 1 };
+    struct media_stream *stream = NULL, stub_stream = { .requests = 1 };
     struct source_reader_async_command *command;
     struct stream_response *response;
     DWORD stream_index, stream_flags;
@@ -1558,6 +1650,10 @@ static HRESULT WINAPI source_reader_async_commands_callback_Invoke(IMFAsyncCallb
                 else
                 {
                     stub_stream.index = command->u.read.stream_index;
+                    if (stub_stream.index < reader->stream_count)
+                        reader->streams[stub_stream.index].requests++;
+                    if (hr == MF_E_MEDIA_SOURCE_NO_STREAMS_SELECTED)
+                        hr = MF_E_INVALIDREQUEST;
                     source_reader_queue_response(reader, &stub_stream, hr, MF_SOURCE_READERF_ERROR, 0, NULL);
                 }
             }
@@ -1576,10 +1672,10 @@ static HRESULT WINAPI source_reader_async_commands_callback_Invoke(IMFAsyncCallb
         case SOURCE_READER_ASYNC_SEEK:
 
             EnterCriticalSection(&reader->cs);
-            if (SUCCEEDED(IMFMediaSource_Start(reader->source, reader->descriptor, &command->u.seek.format,
+            if (FAILED(IMFMediaSource_Start(reader->source, reader->descriptor, &command->u.seek.format,
                     &command->u.seek.position)))
             {
-                reader->flags |= SOURCE_READER_SEEKING;
+                reader->flags &= ~SOURCE_READER_SEEKING;
             }
             LeaveCriticalSection(&reader->cs);
 
@@ -1588,7 +1684,8 @@ static HRESULT WINAPI source_reader_async_commands_callback_Invoke(IMFAsyncCallb
         case SOURCE_READER_ASYNC_SAMPLE_READY:
 
             EnterCriticalSection(&reader->cs);
-            stream = &reader->streams[command->u.sample.stream_index];
+            if (command->u.sample.stream_index < reader->stream_count)
+                stream = &reader->streams[command->u.sample.stream_index];
             response = media_stream_pop_response(reader, stream);
             LeaveCriticalSection(&reader->cs);
 
@@ -1916,7 +2013,6 @@ static HRESULT source_reader_get_source_type_handler(struct source_reader *reade
 static HRESULT source_reader_set_compatible_media_type(struct source_reader *reader, DWORD index, IMFMediaType *type)
 {
     struct media_stream *stream = &reader->streams[index];
-    struct transform_entry *entry, *next;
     IMFMediaTypeHandler *type_handler;
     IMFMediaType *native_type;
     BOOL type_set = FALSE;
@@ -1934,17 +2030,6 @@ static HRESULT source_reader_set_compatible_media_type(struct source_reader *rea
     if (flags & MF_MEDIATYPE_EQUAL_FORMAT_DATA)
         return S_OK;
 
-    if (stream->transform_service)
-    {
-        IMFTransform_Release(stream->transform_service);
-        stream->transform_service = NULL;
-    }
-    LIST_FOR_EACH_ENTRY_SAFE(entry, next, &stream->transforms, struct transform_entry, entry)
-    {
-        list_remove(&entry->entry);
-        transform_entry_destroy(entry);
-    }
-
     if (FAILED(hr = source_reader_get_source_type_handler(reader, index, &type_handler)))
         return hr;
 
@@ -1955,7 +2040,10 @@ static HRESULT source_reader_set_compatible_media_type(struct source_reader *rea
         if (SUCCEEDED(IMFMediaType_IsEqual(native_type, type, &flags)) && (flags & compare_flags) == compare_flags)
         {
             if ((type_set = SUCCEEDED(IMFMediaTypeHandler_SetCurrentMediaType(type_handler, native_type))))
+            {
+                media_stream_clear_transforms(stream);
                 IMFMediaType_CopyAllItems(native_type, (IMFAttributes *)stream->current);
+            }
         }
 
         IMFMediaType_Release(native_type);
@@ -2071,32 +2159,73 @@ static void mediatype_get_stride_and_sample_size(IMFMediaType *mediatype, LONG *
         *hr = MFGetPlaneSize(subtype.Data1, frame_size >> 32, frame_size & 0xffffffff, sample_size);
 }
 
-static HRESULT set_default_video_attributes(struct source_reader *reader, IMFMediaType *output_type)
+static HRESULT set_video_sample_layout(IMFMediaType *output_type, BOOL processor)
 {
     DWORD sample_size;
-    BOOL compressed;
     LONG stride;
+    HRESULT hr = S_OK;
+
+    mediatype_get_stride_and_sample_size(output_type, &stride, &sample_size, &hr);
+    if (FAILED(hr))
+        return processor ? hr : S_OK;
+
+    if (processor || FAILED(IMFMediaType_GetItem(output_type, &MF_MT_FIXED_SIZE_SAMPLES, NULL)))
+        mediatype_set_uint32(output_type, &MF_MT_FIXED_SIZE_SAMPLES, TRUE, &hr);
+    if (processor || FAILED(IMFMediaType_GetItem(output_type, &MF_MT_ALL_SAMPLES_INDEPENDENT, NULL)))
+        mediatype_set_uint32(output_type, &MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE, &hr);
+    if (processor || FAILED(IMFMediaType_GetItem(output_type, &MF_MT_DEFAULT_STRIDE, NULL)))
+        mediatype_set_uint32(output_type, &MF_MT_DEFAULT_STRIDE, abs(stride), &hr);
+    if (processor || FAILED(IMFMediaType_GetItem(output_type, &MF_MT_SAMPLE_SIZE, NULL)))
+        mediatype_set_uint32(output_type, &MF_MT_SAMPLE_SIZE, sample_size, &hr);
+    return hr;
+}
+
+static HRESULT set_video_processor_attributes(IMFMediaType *output_type, BOOL advanced)
+{
     HRESULT hr;
 
-    if (FAILED(hr = IMFMediaType_IsCompressedFormat(output_type, &compressed)))
-        return hr;
-
-    if (!compressed)
+    if (advanced)
     {
-        mediatype_get_stride_and_sample_size(output_type, &stride, &sample_size, &hr);
-
-        mediatype_set_uint32(output_type, &MF_MT_COMPRESSED, compressed, &hr);
-        mediatype_set_uint32(output_type, &MF_MT_DEFAULT_STRIDE, abs(stride), &hr);
-        mediatype_set_uint32(output_type, &MF_MT_SAMPLE_SIZE, sample_size, &hr);
+        hr = IMFMediaType_DeleteItem(output_type, &MF_MT_PIXEL_ASPECT_RATIO);
+        mediatype_set_uint32(output_type, &MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE, &hr);
     }
+    else
+        hr = set_video_sample_layout(output_type, TRUE);
 
+    mediatype_set_uint32(output_type, &MF_MT_COMPRESSED, FALSE, &hr);
+    mediatype_set_uint32(output_type, &MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive, &hr);
     return hr;
+}
+
+static HRESULT apply_pixel_aspect_ratio(IMFMediaType *dst_type, IMFMediaType *src_type)
+{
+    UINT64 dst_frame_size;
+    UINT32 par_w, par_h, w, h;
+
+    if (SUCCEEDED(media_type_get_uint32_pair(src_type, &MF_MT_FRAME_SIZE, &w, &h)) &&
+            FAILED(IMFMediaType_GetUINT64(dst_type, &MF_MT_FRAME_SIZE, &dst_frame_size)) &&
+            SUCCEEDED(media_type_get_uint32_pair(src_type, &MF_MT_PIXEL_ASPECT_RATIO, &par_w, &par_h)))
+    {
+        /* Video processor should rectify the aspect ratio so the output has aspect ratio of 1:1.
+         * We are doing this here by explicitly changing the target frame size. */
+
+        UINT64 new_h = h, new_w = w;
+        if (par_w < par_h) new_h  = h * par_h / par_w;
+        else new_w = w * par_w / par_h;
+
+        new_h = (new_h + 1) & ~1;
+        new_w = (new_w + 1) & ~1;
+
+        return IMFMediaType_SetUINT64(dst_type, &MF_MT_FRAME_SIZE, ((UINT64)new_w << 32) + new_h);
+    }
+    return S_OK;
 }
 
 static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL decoder, BOOL allow_processor,
         IMFMediaType *input_type, IMFMediaType *output_type, struct transform_entry **out)
 {
     MFT_REGISTER_TYPE_INFO in_type, out_type;
+    const MFT_REGISTER_TYPE_INFO *filter;
     struct transform_entry *entry;
     IMFActivate **activates;
     GUID category;
@@ -2142,9 +2271,9 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
         out_type.guidSubtype = MFVideoFormat_RGB32;
     }
 
-
+    filter = allow_processor || IsEqualGUID(&category, &MFT_CATEGORY_VIDEO_DECODER) ? NULL : &out_type;
     count = 0;
-    if (SUCCEEDED(hr = MFTEnumEx(category, 0, &in_type, allow_processor ? NULL : &out_type, &activates, &count)))
+    if (SUCCEEDED(hr = MFTEnumEx(category, 0, &in_type, filter, &activates, &count)))
     {
         if (!count)
         {
@@ -2177,7 +2306,8 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
                         IMFTransform_ProcessMessage(transform, MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)reader->device_manager);
                 }
 
-                entry->attributes_initialized = !d3d_aware;
+                entry->attributes_initialized = !d3d_aware && !((reader->flags & SOURCE_READER_D3D9_DEVICE_MANAGER)
+                        && IsEqualGUID(&category, &MFT_CATEGORY_VIDEO_PROCESSOR));
                 IMFAttributes_Release(attributes);
             }
 
@@ -2185,24 +2315,39 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
                     && SUCCEEDED(hr = IMFTransform_GetInputCurrentType(transform, 0, &media_type)))
             {
                 BOOL enable_advanced;
+                IMFMediaType *output_type_copy = NULL;
+
+                hr = MFCreateMediaType(&output_type_copy);
+                if (SUCCEEDED(hr))
+                    hr = IMFMediaType_CopyAllItems(output_type, (IMFAttributes *)output_type_copy);
 
                 source_reader_allow_video_processor(reader, &enable_advanced);
 
-                if ((SUCCEEDED(hr = update_media_type(output_type, media_type, enable_advanced)))
-                        && FAILED(hr = IMFTransform_SetOutputType(transform, 0, output_type, 0))
-                        && FAILED(hr = set_matching_transform_output_type(transform, output_type)) && allow_processor
+                if (SUCCEEDED(hr) && enable_advanced)
+                    hr = apply_pixel_aspect_ratio(output_type_copy, media_type);
+                if (SUCCEEDED(hr))
+                    hr = update_media_type(output_type_copy, media_type, enable_advanced);
+                IMFMediaType_Release(media_type);
+                if (SUCCEEDED(hr) && IsEqualGUID(&category, &MFT_CATEGORY_VIDEO_PROCESSOR))
+                    hr = set_video_processor_attributes(output_type_copy, enable_advanced);
+
+                if (SUCCEEDED(hr) && FAILED(hr = IMFTransform_SetOutputType(transform, 0, output_type_copy, 0))
+                        && FAILED(hr = set_matching_transform_output_type(transform, output_type_copy)) && allow_processor
                         && SUCCEEDED(hr = IMFTransform_GetOutputAvailableType(transform, 0, 0, &media_type)))
                 {
                     struct transform_entry *converter;
 
                     if (SUCCEEDED(hr = IMFTransform_SetOutputType(transform, 0, media_type, 0))
-                            && SUCCEEDED(hr = update_media_type(output_type, media_type, enable_advanced))
-                            && (enable_advanced || SUCCEEDED(hr = set_default_video_attributes(reader, output_type)))
-                            && SUCCEEDED(hr = source_reader_create_transform(reader, FALSE, FALSE, media_type, output_type, &converter)))
+                            && (!enable_advanced || SUCCEEDED(hr = apply_pixel_aspect_ratio(output_type_copy, media_type)))
+                            && SUCCEEDED(hr = update_media_type(output_type_copy, media_type, enable_advanced))
+                            && SUCCEEDED(hr = source_reader_create_transform(reader, FALSE, FALSE, media_type, output_type_copy, &converter)))
                         list_add_tail(&entry->entry, &converter->entry);
 
                     IMFMediaType_Release(media_type);
                 }
+
+                if(output_type_copy)
+                    IMFMediaType_Release(output_type_copy);
 
                 if (SUCCEEDED(hr))
                 {
@@ -2225,17 +2370,43 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
     return hr;
 }
 
-static HRESULT source_reader_create_decoder_for_stream(struct source_reader *reader, DWORD index, IMFMediaType *output_type)
+static HRESULT source_reader_get_transform_type(struct transform_entry *service, IMFMediaType **current)
+{
+    IMFMediaType *type;
+    HRESULT hr;
+
+    if (FAILED(hr = IMFTransform_GetOutputCurrentType(service->transform, 0, &type)))
+    {
+        WARN("Failed to get decoder output media type, hr %#lx\n", hr);
+        return hr;
+    }
+
+    if (SUCCEEDED(hr = MFCreateMediaType(current)))
+    {
+        hr = IMFMediaType_CopyAllItems(type, (IMFAttributes *)*current);
+        if (SUCCEEDED(hr) && IsEqualGUID(&service->category, &MFT_CATEGORY_VIDEO_DECODER))
+            hr = set_video_sample_layout(*current, FALSE);
+        if (FAILED(hr))
+            IMFMediaType_Release(*current);
+    }
+    IMFMediaType_Release(type);
+    return hr;
+}
+
+static HRESULT source_reader_create_decoder_for_stream(struct source_reader *reader, DWORD index, IMFMediaType *output_type,
+        const GUID *subtype)
 {
     BOOL enable_advanced = FALSE, allow_processor = TRUE;
     struct media_stream *stream = &reader->streams[index];
+    HRESULT result = MF_E_TOPO_CODEC_NOT_FOUND;
     IMFMediaType *input_type;
     unsigned int i = 0;
     GUID major;
     HRESULT hr;
 
     if (SUCCEEDED(IMFMediaType_GetMajorType(output_type, &major)) && IsEqualGUID(&major, &MFMediaType_Video))
-        allow_processor = source_reader_allow_video_processor(reader, &enable_advanced);
+        allow_processor = source_reader_allow_video_processor(reader, &enable_advanced)
+                && (enable_advanced || IsEqualGUID(subtype, &MFVideoFormat_RGB32));
 
     while (SUCCEEDED(hr = source_reader_get_native_media_type(reader, index, i++, &input_type)))
     {
@@ -2248,7 +2419,21 @@ static HRESULT source_reader_create_decoder_for_stream(struct source_reader *rea
             struct list *ptr = list_head(&entry->entry);
             struct transform_entry *service = ptr ? LIST_ENTRY(ptr, struct transform_entry, entry) : entry;
             IMFMediaTypeHandler *type_handler;
+            IMFMediaType *current;
 
+            assert(service == entry || list_next(&entry->entry, ptr) == NULL);
+            if (FAILED(hr = source_reader_get_transform_type(service, &current)))
+            {
+                if (service != entry)
+                    transform_entry_destroy(service);
+                transform_entry_destroy(entry);
+                IMFMediaType_Release(input_type);
+                return hr;
+            }
+
+            media_stream_clear_transforms(stream);
+            IMFMediaType_Release(stream->current);
+            stream->current = current;
             if (enable_advanced)
             {
                 /* when advanced video processing is enabled, converters are exposed as stream transform service */
@@ -2286,28 +2471,23 @@ static HRESULT source_reader_create_decoder_for_stream(struct source_reader *rea
                 IMFMediaTypeHandler_Release(type_handler);
             }
 
-            if (FAILED(hr = IMFTransform_GetOutputCurrentType(service->transform, 0, &output_type)))
-                WARN("Failed to get decoder output media type, hr %#lx\n", hr);
-            else
-            {
-                IMFMediaType_CopyAllItems(output_type, (IMFAttributes *)stream->current);
-                IMFMediaType_Release(output_type);
-            }
-
             IMFMediaType_Release(input_type);
             return S_OK;
         }
 
+        if (!allow_processor && hr == MF_E_NO_MORE_TYPES)
+            result = MF_E_INVALIDMEDIATYPE;
         IMFMediaType_Release(input_type);
     }
 
-    return MF_E_TOPO_CODEC_NOT_FOUND;
+    return result;
 }
 
 static HRESULT WINAPI src_reader_SetCurrentMediaType(IMFSourceReaderEx *iface, DWORD index, DWORD *reserved,
         IMFMediaType *type)
 {
     struct source_reader *reader = impl_from_IMFSourceReaderEx(iface);
+    GUID subtype;
     HRESULT hr;
 
     TRACE("%p, %#lx, %p, %p.\n", iface, index, reserved, type);
@@ -2326,6 +2506,8 @@ static HRESULT WINAPI src_reader_SetCurrentMediaType(IMFSourceReaderEx *iface, D
 
     if (index >= reader->stream_count)
         return MF_E_INVALIDSTREAMNUMBER;
+    if (!type || FAILED(IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &subtype)))
+        return E_INVALIDARG;
 
     /* FIXME: setting the output type while streaming should trigger a flush */
 
@@ -2333,7 +2515,7 @@ static HRESULT WINAPI src_reader_SetCurrentMediaType(IMFSourceReaderEx *iface, D
 
     hr = source_reader_set_compatible_media_type(reader, index, type);
     if (hr == S_FALSE)
-        hr = source_reader_create_decoder_for_stream(reader, index, type);
+        hr = source_reader_create_decoder_for_stream(reader, index, type, &subtype);
     if (SUCCEEDED(hr))
         hr = source_reader_setup_sample_allocator(reader, index);
 
@@ -2372,9 +2554,13 @@ static HRESULT WINAPI src_reader_SetCurrentPosition(IMFSourceReaderEx *iface, RE
 
     if (SUCCEEDED(hr))
     {
+        reader->flags |= SOURCE_READER_SEEKING;
+
+        source_reader_flush(reader, MF_SOURCE_READER_ALL_STREAMS);
         for (i = 0; i < reader->stream_count; ++i)
         {
             reader->streams[i].last_sample_ts = 0;
+            reader->streams[i].state = STREAM_STATE_READY;
         }
 
         if (reader->async_callback)
@@ -2390,13 +2576,16 @@ static HRESULT WINAPI src_reader_SetCurrentPosition(IMFSourceReaderEx *iface, RE
         }
         else
         {
-            if (SUCCEEDED(IMFMediaSource_Start(reader->source, reader->descriptor, format, position)))
+            if (SUCCEEDED(hr = IMFMediaSource_Start(reader->source, reader->descriptor, format, position)))
             {
-                reader->flags |= SOURCE_READER_SEEKING;
                 while (reader->flags & SOURCE_READER_SEEKING)
                 {
                     SleepConditionVariableCS(&reader->state_event, &reader->cs, INFINITE);
                 }
+            }
+            else
+            {
+                reader->flags &= ~SOURCE_READER_SEEKING;
             }
         }
     }

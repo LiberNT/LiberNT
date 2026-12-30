@@ -3,8 +3,8 @@
  * LICENSE:     MIT (https://spdx.org/licenses/MIT)
  * PURPOSE:     round, nearest integral value with halfway cases away from
  *              zero, matching the Windows contract: computed entirely with
- *              integer bit manipulation, so it never raises floating-point
- *              exceptions and passes every NaN through bit-exact.  No hardware
+ *              integer bit manipulation, so it raises no floating-point
+ *              exception except when it quiets a signaling NaN.  No hardware
  *              rounding mode implements half-away-from-zero, which is why
  *              Windows uses the same class of implementation.
  * COPYRIGHT:   Copyright 2026 LiberNT Contributors
@@ -12,15 +12,20 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 double __cdecl round(double x)
 {
-    union { double f; uint64_t i; } u = { x };
-    uint64_t sign = u.i & 0x8000000000000000ULL;
-    uint64_t mag = u.i & 0x7fffffffffffffffULL;
-    unsigned int e = (unsigned int)(mag >> 52);
+    union { double f; uint64_t i; } u;
+    uint64_t sign, mag;
+    unsigned int e;
     unsigned int shift;
     uint64_t mask, half;
+
+    memcpy(&u.i, &x, sizeof(u.i));
+    sign = u.i & 0x8000000000000000ULL;
+    mag = u.i & 0x7fffffffffffffffULL;
+    e = (unsigned int)(mag >> 52);
 
     if (mag > 0x7ff0000000000000ULL)
         return x + x;

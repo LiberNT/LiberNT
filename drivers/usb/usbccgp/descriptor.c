@@ -238,6 +238,13 @@ RetryConfiguration:
      // allocate full descriptor
      //
      Status = USBCCGP_GetDescriptor(DeviceExtension->NextDeviceObject, USB_CONFIGURATION_DESCRIPTOR_TYPE, DescriptorLength, 0, 0, (PVOID*)&DeviceExtension->ConfigurationDescriptor);
+     if (NT_SUCCESS(Status) &&
+         DeviceExtension->ConfigurationDescriptor->wTotalLength != DescriptorLength)
+     {
+         FreeItem(DeviceExtension->ConfigurationDescriptor);
+         DeviceExtension->ConfigurationDescriptor = NULL;
+         Status = STATUS_DEVICE_DATA_ERROR;
+     }
      if (!NT_SUCCESS(Status))
      {
          if (Attempt < 3)

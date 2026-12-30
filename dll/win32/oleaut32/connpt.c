@@ -298,7 +298,7 @@ static EnumConnectionsImpl *EnumConnectionsImpl_Construct(IUnknown *pUnk,
 							  CONNECTDATA *pCD)
 {
   EnumConnectionsImpl *Obj = malloc(sizeof(*Obj));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!Obj)
       RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

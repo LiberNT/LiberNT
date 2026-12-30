@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Показывать быстрый доступ"
     IDS_CAB_TITLE "Проводник"
     IDS_CAB_TITLE_FORMAT "%s - Проводник"
+    IDS_CAB_HOME "Главная"
+    IDS_CAB_PINNED "Закреплённые"
+    IDS_CAB_LOCATION "Расположение"
+    IDS_CAB_NEW_FOLDER "Новая папка"
 END

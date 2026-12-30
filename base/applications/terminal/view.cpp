@@ -19,6 +19,36 @@ bool KeyDown(int key)
     return (GetKeyState(key) & 0x8000) != 0;
 }
 
+UINT KeyState(LPARAM lParam)
+{
+    UINT state = 0;
+
+    if (KeyDown(VK_RMENU))
+        state |= RIGHT_ALT_PRESSED;
+    if (KeyDown(VK_LMENU))
+        state |= LEFT_ALT_PRESSED;
+    if (KeyDown(VK_RCONTROL))
+        state |= RIGHT_CTRL_PRESSED;
+    if (KeyDown(VK_LCONTROL))
+        state |= LEFT_CTRL_PRESSED;
+    if (KeyDown(VK_SHIFT))
+        state |= SHIFT_PRESSED;
+    if (GetKeyState(VK_NUMLOCK) & 1)
+        state |= NUMLOCK_ON;
+    if (GetKeyState(VK_SCROLL) & 1)
+        state |= SCROLLLOCK_ON;
+    if (GetKeyState(VK_CAPITAL) & 1)
+        state |= CAPSLOCK_ON;
+    if (lParam & (1 << 24))
+        state |= ENHANCED_KEY;
+    return state;
+}
+
+UINT ScanCode(LPARAM lParam)
+{
+    return (UINT)(lParam >> 16) & 0xff;
+}
+
 COLORREF Blend(COLORREF a, COLORREF b)
 {
     return RGB((GetRValue(a) + GetRValue(b)) / 2, (GetGValue(a) + GetGValue(b)) / 2, (GetBValue(a) + GetBValue(b)) / 2);
@@ -204,6 +234,12 @@ TermView::GridFor(const Profile &profile, int width, int height, int *cols, int 
 void
 TermView::SetTab(Tab *tab)
 {
+    if (m_Tab != tab)
+    {
+        EndSgrMouse(NULL);
+        m_SgrWheelDelta = 0;
+        m_AlternateWheelDelta = 0;
+    }
     m_Tab = tab;
     m_Selecting = false;
     ApplyFont(m_Dpi);
@@ -254,6 +290,15 @@ TermView::OnOutput(size_t scrolled)
 {
     if (!m_Tab || !m_Tab->Term)
         return;
+    const Vt::Screen &screen = m_Tab->Term->Screen();
+    const bool sgrTracking = screen.TracksSgrButtons();
+    if (!sgrTracking)
+    {
+        m_SgrWheelDelta = 0;
+        EndSgrMouse(NULL);
+    }
+    if (sgrTracking || !screen.AlternateScreen())
+        m_AlternateWheelDelta = 0;
     if (m_Tab->ScrollOffset > 0)
     {
         m_Tab->ScrollOffset += scrolled;
@@ -379,7 +424,6 @@ TermView::DrawRow(HDC hdc, int row, const RECT &client)
     int padding = MulDiv(profile.Padding, (int)m_Dpi, 96);
     size_t lineIndex = FirstVisibleLine() + (size_t)row;
     int y = padding + row * m_Cell.cy;
-    std::wstring text;
     std::vector<int> advances;
     RECT rowRect = { client.left, y, client.right, y + m_Cell.cy };
     bool reverse = screen.ReverseVideo();
@@ -394,7 +438,6 @@ TermView::DrawRow(HDC hdc, int row, const RECT &client)
 
     const Vt::Line &line = screen.LineAt(lineIndex);
     int cols = (int)line.Cells.size();
-    int col = 0;
 
     {
         RECT left = { client.left, y, padding, y + m_Cell.cy };
@@ -405,61 +448,24 @@ TermView::DrawRow(HDC hdc, int row, const RECT &client)
         DeleteObject(brush);
     }
 
-    while (col < cols)
+    for (const Vt::PaintRun &run : Vt::SplitPaintRuns(
+             line, [&](int column) { return IsSelected(lineIndex, column); },
+             [&](int column, bool *current) { return IsMatch(lineIndex, column, current); }))
     {
-        const Vt::Cell &first = line.Cells[col];
-        bool selected = IsSelected(lineIndex, col);
-        bool currentMatch = false;
-        bool match = IsMatch(lineIndex, col, &currentMatch);
-        int start = col;
+        const Vt::Cell &first = line.Cells[run.Start];
+        bool selected = run.Selected;
+        bool currentMatch = run.CurrentMatch;
+        bool match = run.Match;
+        int start = run.Start;
+        int col = run.End;
         COLORREF fore, back;
         uint16_t flags = first.Attr.Flags;
         HFONT font;
         RECT runRect;
 
-        text.clear();
         advances.clear();
-        while (col < cols)
-        {
-            const Vt::Cell &cell = line.Cells[col];
-            bool cellCurrent = false;
-
-            if (cell.Attr != first.Attr || IsSelected(lineIndex, col) != selected ||
-                IsMatch(lineIndex, col, &cellCurrent) != match || cellCurrent != currentMatch)
-            {
-                break;
-            }
-            if (cell.Attr.Flags & Vt::CellWideTail)
-            {
-                if (!advances.empty())
-                    advances.back() += m_Cell.cx;
-                else
-                {
-                    text += L' ';
-                    advances.push_back(m_Cell.cx);
-                }
-                col++;
-                continue;
-            }
-            {
-                char32_t ch = cell.Ch ? cell.Ch : U' ';
-
-                if (ch >= 0x10000)
-                {
-                    ch -= 0x10000;
-                    text += (wchar_t)(0xD800 + (ch >> 10));
-                    text += (wchar_t)(0xDC00 + (ch & 0x3FF));
-                    advances.push_back(m_Cell.cx);
-                    advances.push_back(0);
-                }
-                else
-                {
-                    text += (wchar_t)ch;
-                    advances.push_back(m_Cell.cx);
-                }
-            }
-            col++;
-        }
+        for (int span : run.Spans)
+            advances.push_back(span * m_Cell.cx);
 
         fore = ResolveColor(first.Attr.Foreground, true, (flags & Vt::CellBold) != 0);
         back = ResolveColor(first.Attr.Background, false, false);
@@ -496,8 +502,8 @@ TermView::DrawRow(HDC hdc, int row, const RECT &client)
         runRect.right = padding + col * m_Cell.cx;
         runRect.top = y;
         runRect.bottom = y + m_Cell.cy;
-        ExtTextOutW(hdc, runRect.left, y, ETO_OPAQUE | ETO_CLIPPED, &runRect, text.c_str(), (UINT)text.size(),
-                    advances.data());
+        ExtTextOutW(hdc, runRect.left, y, ETO_OPAQUE | ETO_CLIPPED, &runRect, (const wchar_t *)run.Text.c_str(),
+                    (UINT)run.Text.size(), advances.data());
 
         if (flags & (Vt::CellUnderline | Vt::CellDoubleUnderline | Vt::CellStrike))
         {
@@ -653,6 +659,44 @@ TermView::Paint(HDC hdc, const RECT &update)
            update.top, SRCCOPY);
     SelectObject(memory, oldBitmap);
     DeleteDC(memory);
+}
+
+std::string
+TermView::SgrMouseReport(Vt::SgrMouseEvent event, POINT position) const
+{
+    if (!m_Tab || !m_Tab->Term || m_Tab->Term->Exited())
+        return std::string();
+
+    const Vt::Screen &screen = m_Tab->Term->Screen();
+    const size_t history = screen.HistorySize();
+    if (FirstVisibleLine() != history)
+        return std::string();
+
+    TextPosition cell = HitTest(position.x, position.y, true);
+    if (cell.Line < history)
+        return std::string();
+    return screen.SgrMouseReport(event, cell.Col, (int)(cell.Line - history));
+}
+
+void
+TermView::EndSgrMouse(const POINT *position)
+{
+    if (m_SgrMouseRelease.empty())
+        return;
+
+    std::string savedRelease;
+    savedRelease.swap(m_SgrMouseRelease);
+    if (m_Tab && m_Tab->Term && !m_Tab->Term->Exited())
+    {
+        const Vt::Screen &screen = m_Tab->Term->Screen();
+        if (screen.TracksSgrButtons())
+        {
+            std::string release = position ? SgrMouseReport(Vt::SgrMouseEvent::LeftRelease, *position) : std::string();
+            m_Tab->Term->Write(release.empty() ? savedRelease : release);
+        }
+    }
+    if (GetCapture() == m_hwnd)
+        ReleaseCapture();
 }
 
 TextPosition
@@ -910,6 +954,106 @@ TermView::SendBytes(const std::string &bytes)
     m_Tab->Term->Write(bytes);
 }
 
+std::string
+Win32KeyInput::Record(UINT key, UINT scan, WCHAR ch, bool down, UINT state, UINT repeat)
+{
+    char record[80];
+
+    StringCbPrintfA(record, sizeof(record), "\x1b[%u;%u;%u;%u;%u;%u_", key, scan, (UINT)ch, down ? 1u : 0u, state,
+                    repeat);
+    return record;
+}
+
+bool
+Win32KeyInput::IsModifier(UINT key)
+{
+    switch (key)
+    {
+        case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
+        case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+        case VK_MENU: case VK_LMENU: case VK_RMENU:
+        case VK_LWIN: case VK_RWIN:
+        case VK_CAPITAL: case VK_NUMLOCK: case VK_SCROLL:
+            return true;
+        default:
+            return false;
+    }
+}
+
+void
+Win32KeyInput::Press(UINT key, UINT scan, UINT state, UINT repeat)
+{
+    if (key >= ARRAYSIZE(m_Down))
+        return;
+    m_Pending = true;
+    m_Key = key;
+    m_Scan = scan;
+    m_State = state;
+    m_Repeat = repeat ? repeat : 1;
+}
+
+std::string
+Win32KeyInput::NoCharacter()
+{
+    if (!m_Pending)
+        return std::string();
+    m_Pending = false;
+    m_Down[m_Key] = true;
+    m_Chars[m_Key] = 0;
+    return Record(m_Key, m_Scan, 0, true, m_State, m_Repeat);
+}
+
+void
+Win32KeyInput::DeadCharacter()
+{
+    m_Pending = false;
+}
+
+std::string
+Win32KeyInput::Character(WCHAR ch, UINT state)
+{
+    if (!m_Pending)
+        return Record(0, 0, ch, true, state, 1) + Record(0, 0, ch, false, state, 1);
+    m_Pending = false;
+    m_Down[m_Key] = true;
+    m_Chars[m_Key] = ch;
+    return Record(m_Key, m_Scan, ch, true, m_State, m_Repeat);
+}
+
+std::string
+Win32KeyInput::Release(UINT key, UINT scan, UINT state)
+{
+    WCHAR ch;
+
+    if (key >= ARRAYSIZE(m_Down) || !m_Down[key])
+        return std::string();
+    if (m_Pending && m_Key == key)
+        m_Pending = false;
+    ch = m_Chars[key];
+    m_Down[key] = false;
+    m_Chars[key] = 0;
+    return Record(key, scan, ch, false, state, 1);
+}
+
+void
+Win32KeyInput::Reset()
+{
+    m_Pending = false;
+    memset(m_Down, 0, sizeof(m_Down));
+    memset(m_Chars, 0, sizeof(m_Chars));
+}
+
+void
+TermView::SendKeyRecord(const std::string &record, bool typing)
+{
+    if (record.empty() || !m_Tab || !m_Tab->Term || m_Tab->Term->Exited())
+        return;
+    if (typing)
+        SendBytes(record);
+    else
+        m_Tab->Term->Write(record);
+}
+
 bool
 TermView::HandleKey(UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -921,7 +1065,6 @@ TermView::HandleKey(UINT msg, WPARAM wParam, LPARAM lParam)
     char sequence[32];
     int modifier;
 
-    UNREFERENCED_PARAMETER(lParam);
     if (!m_Tab || !m_Tab->Term)
         return false;
 
@@ -950,6 +1093,12 @@ TermView::HandleKey(UINT msg, WPARAM wParam, LPARAM lParam)
     {
         Paste();
         return true;
+    }
+
+    if (m_Tab->Term->Screen().Win32InputMode())
+    {
+        m_Win32Keys.Press(key & 0xff, ScanCode(lParam), KeyState(lParam), (UINT)lParam & 0xffff);
+        return false;
     }
 
     modifier = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
@@ -1051,6 +1200,11 @@ TermView::ShowContextMenu(POINT screen)
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, IDM_FIND, LoadStr(IDS_FIND).c_str());
     AppendMenuW(menu, MF_STRING, IDM_CLEAR_BUFFER, LoadStr(IDS_CLEAR_BUFFER).c_str());
+    ShellFrame::SetMenuGlyph(menu, IDM_COPY, FALSE, L"copy_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_PASTE, FALSE, L"clipboard_paste_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_SELECT_ALL, FALSE, L"select_all_on_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_FIND, FALSE, L"search_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_CLEAR_BUFFER, FALSE, L"eraser_20_regular");
     command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, 0, m_hwnd, NULL);
     DestroyMenu(menu);
     switch (command)
@@ -1089,6 +1243,7 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 
         case WM_KILLFOCUS:
             m_Focused = false;
+            m_Win32Keys.Reset();
             KillTimer(m_hwnd, TIMER_CURSOR);
             Refresh(false);
             return 0;
@@ -1121,6 +1276,41 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             }
             return 0;
 
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            if (m_Win32Keys.Pending())
+            {
+                MSG next;
+
+                if (PeekMessageW(&next, m_hwnd, WM_CHAR, WM_DEADCHAR, PM_NOREMOVE) ||
+                    PeekMessageW(&next, m_hwnd, WM_SYSCHAR, WM_SYSDEADCHAR, PM_NOREMOVE))
+                {
+                    if (next.message == WM_DEADCHAR || next.message == WM_SYSDEADCHAR)
+                        m_Win32Keys.DeadCharacter();
+                }
+                else
+                {
+                    SendKeyRecord(m_Win32Keys.NoCharacter(), !Win32KeyInput::IsModifier((UINT)wParam & 0xff));
+                }
+                if (msg == WM_KEYDOWN)
+                    return 0;
+            }
+            break;
+
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            if (m_Tab && m_Tab->Term && m_Tab->Term->Screen().Win32InputMode())
+                SendKeyRecord(m_Win32Keys.Release((UINT)wParam & 0xff, ScanCode(lParam), KeyState(lParam)), false);
+            if (msg == WM_SYSKEYUP && (wParam == VK_MENU || wParam == VK_F10))
+                return 0;
+            break;
+
+        case WM_DEADCHAR:
+        case WM_SYSDEADCHAR:
+            if (m_Tab && m_Tab->Term && m_Tab->Term->Screen().Win32InputMode())
+                return 0;
+            break;
+
         case WM_CHAR:
         case WM_SYSCHAR:
         {
@@ -1130,7 +1320,15 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             if (!m_Tab || !m_Tab->Term)
                 return 0;
             if (msg == WM_SYSCHAR && ch == L' ')
+            {
+                m_Win32Keys.Cancel();
                 break;
+            }
+            if (m_Tab->Term->Screen().Win32InputMode())
+            {
+                SendKeyRecord(m_Win32Keys.Character(ch, KeyState(lParam)), true);
+                return 0;
+            }
             if (ch >= 0xD800 && ch <= 0xDBFF)
             {
                 m_HighSurrogate = ch;
@@ -1150,11 +1348,6 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             return 0;
         }
 
-        case WM_SYSKEYUP:
-            if (wParam == VK_MENU || wParam == VK_F10)
-                return 0;
-            break;
-
         case WM_LBUTTONDOWN:
         case WM_LBUTTONDBLCLK:
         {
@@ -1165,6 +1358,17 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             SetFocus(m_hwnd);
             if (!m_Tab || !m_Tab->Term)
                 return 0;
+            if (!(wParam & (MK_SHIFT | MK_CONTROL)) && !KeyDown(VK_MENU))
+            {
+                std::string press = SgrMouseReport(Vt::SgrMouseEvent::LeftPress, pt);
+                if (!press.empty())
+                {
+                    m_SgrMouseRelease = SgrMouseReport(Vt::SgrMouseEvent::LeftRelease, pt);
+                    m_Tab->Term->Write(press);
+                    SetCapture(m_hwnd);
+                    return 0;
+                }
+            }
             if (msg == WM_LBUTTONDBLCLK)
                 m_ClickCount = 2;
             else if (m_ClickCount == 2 && now - m_LastClick <= GetDoubleClickTime() &&
@@ -1227,7 +1431,18 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             }
             return 0;
 
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+            EndSgrMouse(NULL);
+            break;
+
         case WM_LBUTTONUP:
+            if (!m_SgrMouseRelease.empty())
+            {
+                POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                EndSgrMouse(&pt);
+                return 0;
+            }
             if (m_Selecting)
             {
                 m_Selecting = false;
@@ -1275,18 +1490,41 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 
             if (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL)
             {
+                m_SgrWheelDelta = 0;
+                m_AlternateWheelDelta = 0;
                 m_Owner->PerformAction(delta > 0 ? Action::ZoomIn : Action::ZoomOut, 0);
                 return 0;
             }
+            if (!(GET_KEYSTATE_WPARAM(wParam) & MK_SHIFT) && !KeyDown(VK_MENU))
+            {
+                int trackedDelta = m_SgrWheelDelta + delta;
+                POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                ScreenToClient(m_hwnd, &pt);
+                Vt::SgrMouseEvent event = trackedDelta > 0 ? Vt::SgrMouseEvent::WheelUp : Vt::SgrMouseEvent::WheelDown;
+                std::string report = SgrMouseReport(event, pt);
+                if (!report.empty())
+                {
+                    m_SgrWheelDelta = trackedDelta % WHEEL_DELTA;
+                    m_AlternateWheelDelta = 0;
+                    int notches = abs(trackedDelta) / WHEEL_DELTA;
+                    for (int index = 0; index < notches; ++index)
+                        m_Tab->Term->Write(report);
+                    return 0;
+                }
+            }
+            m_SgrWheelDelta = 0;
             if (m_Tab && m_Tab->Term && m_Tab->Term->Screen().AlternateScreen())
             {
-                int notches = abs(delta) / WHEEL_DELTA;
-                const char *arrow = delta > 0 ? (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOA" : "\x1b[A")
-                                              : (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOB" : "\x1b[B");
-                for (int i = 0; i < notches * 3; i++)
+                int trackedDelta = m_AlternateWheelDelta + delta;
+                m_AlternateWheelDelta = trackedDelta % WHEEL_DELTA;
+                int notches = abs(trackedDelta) / WHEEL_DELTA;
+                const char *arrow = trackedDelta > 0 ? (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOA" : "\x1b[A")
+                                                     : (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOB" : "\x1b[B");
+                for (int i = 0; i < notches; i++)
                     m_Tab->Term->Write(arrow);
                 return 0;
             }
+            m_AlternateWheelDelta = 0;
             ScrollBy(-(long)(delta * 3 / WHEEL_DELTA));
             return 0;
         }

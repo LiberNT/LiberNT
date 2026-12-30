@@ -2,6 +2,7 @@
 #include <winuser.h>
 
 #include "resource.h"
+#include "interfaceres.h"
 
 #define REACTOS_VERSION_DLL
 #define REACTOS_STR_FILE_DESCRIPTION  "LiberNT IF Monitor DLL"
@@ -17,8 +18,12 @@
 #ifdef LANGUAGE_EN_US
     #include "lang/en-US.rc"
 #endif
+#include "lang/interface-en-US.rc"
 #ifdef LANGUAGE_JA_JP
     #include "lang/ja-JP.rc"
+#endif
+#ifdef LANGUAGE_UK_UA
+    #include "lang/uk-UA.rc"
 #endif
 #ifdef LANGUAGE_ZH_CN
     #include "lang/zh-CN.rc"

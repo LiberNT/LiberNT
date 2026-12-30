@@ -17,6 +17,11 @@ typedef struct _PCI_BAR {
 #define MAX_NOTIF_EVENTS 16
 #define HDA_MAX_CODECS		16	/* limit by controller side */
 
+#define HDA_GRAPHICS_CODEC_REQUEST_NONE      0
+#define HDA_GRAPHICS_CODEC_REQUEST_ENUMERATE 1
+#define HDA_GRAPHICS_CODEC_REQUEST_EJECT     2
+#define HDA_GRAPHICS_CODEC_REQUEST_REPROBE   3
+
 struct _FDO_CONTEXT;
 struct _PDO_DEVICE_DATA;
 
@@ -67,6 +72,7 @@ typedef struct _HDAC_STREAM {
 
     HDAUDIO_STREAM_FORMAT streamFormat;
 
+    KSPIN_LOCK eventLock;
     PKEVENT registeredEvents[MAX_NOTIF_EVENTS];
     HDAC_STREAM_CALLBACK registeredCallbacks[MAX_NOTIF_EVENTS];
 
@@ -133,6 +139,10 @@ typedef struct _FDO_CONTEXT
     ULONG GraphicsCodecAddress;
     BOOLEAN UseSGPCCodec;
     BOOLEAN GraphicsCodecConnected;
+    WDFWORKITEM GraphicsCodecWorkItem;
+    volatile LONG GraphicsCodecRequest;
+    UINT16 CodecWakeMask;
+    volatile LONG CodecStateChange;
 
     UINT8 *mlcap;
     UINT8 *ppcap;
@@ -141,6 +151,7 @@ typedef struct _FDO_CONTEXT
     BOOLEAN ControllerEnabled;
 
     BOOLEAN is64BitOK;
+    BOOLEAN isStripingSupported;
     UINT16 hwVersion;
 
     UINT32 captureIndexOff;
@@ -161,6 +172,7 @@ typedef struct _FDO_CONTEXT
 
     //bit flags of detected codecs
     UINT16 codecMask;
+    UINT16 enumeratedCodecMask;
     USHORT numCodecs;
 
     HDAC_RB corb;
@@ -173,6 +185,11 @@ typedef struct _FDO_CONTEXT
 } FDO_CONTEXT, * PFDO_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FDO_CONTEXT, Fdo_GetContext)
+
+void
+HDAGraphicsCodecStateChange(
+    _In_ PFDO_CONTEXT fdoCtx
+);
 
 NTSTATUS
 NTAPI

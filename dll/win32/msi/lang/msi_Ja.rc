@@ -10,7 +10,7 @@ STRINGTABLE
     13 "機能があるネットワーク ドライブがありません"
     14 "機能の場所:"
     15 "%s のあるフォルダを選択してください"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT インストーラ パッケージ"
     35 "LiberNT Installer Patch"
     36 "インストール" //FIXME: add accel
@@ -165,7 +165,7 @@ STRINGTABLE
     IDS_TEMP_WRITEREGISTRYVALUES "Key: [1], Name: [2], Value: [3]"
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 STRINGTABLE
 {
     IDS_BASIC_UI_TITLE "Windows インストーラー"

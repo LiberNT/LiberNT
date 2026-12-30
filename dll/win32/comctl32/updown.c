@@ -758,7 +758,7 @@ static HWND UPDOWN_SetBuddy (UPDOWN_INFO* infoPtr, HWND bud)
             return old_buddy;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetWindowLongW(infoPtr->Self, GWL_STYLE, infoPtr->dwStyle & ~WS_BORDER);
         SetWindowLongW(infoPtr->Self, GWL_EXSTYLE, GetWindowLongW(infoPtr->Self, GWL_EXSTYLE));
 #endif
@@ -789,7 +789,7 @@ static HWND UPDOWN_SetBuddy (UPDOWN_INFO* infoPtr, HWND bud)
                      budRect.top - DEFAULT_ADDTOP, width,
                      budRect.bottom - budRect.top + DEFAULT_ADDTOP + DEFAULT_ADDBOT,
                      SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_NOZORDER);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     } else if (!(infoPtr->dwStyle & UDS_HORZ) && (infoPtr->dwStyle & (UDS_ALIGNLEFT | UDS_ALIGNRIGHT)) && old_buddy != NULL) {
         /* FIXME: Windows 11 also sizes the attached control from SM_CXVSCROLL (one pixel more), not from DEFAULT_WIDTH */
         RECT rect;
@@ -1014,7 +1014,7 @@ static LRESULT WINAPI UpDownWindowProc(HWND hwnd, UINT message, WPARAM wParam, L
 	    /* initialize the info struct */
 	    infoPtr->Self = hwnd;
 	    infoPtr->Notify  = pcs->hwndParent;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             SendMessageW (infoPtr->Notify, WM_NOTIFYFORMAT, (WPARAM)hwnd, NF_QUERY);
 #endif
 	    infoPtr->dwStyle = pcs->style;
@@ -1036,7 +1036,7 @@ static LRESULT WINAPI UpDownWindowProc(HWND hwnd, UINT message, WPARAM wParam, L
             infoPtr->AccelVect[2].nSec = 5;
             infoPtr->AccelVect[2].nInc = 20;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             SetWindowLongW (hwnd, GWL_STYLE, infoPtr->dwStyle & ~WS_BORDER);
 #endif
 	    if (!(infoPtr->dwStyle & UDS_HORZ))

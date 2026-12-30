@@ -89,7 +89,7 @@ START_TEST(ProcessAddressSpaceIsolation)
 
     for (i = 0; i < CHILD_COUNT; i++)
     {
-        sprintf(CommandLine, "\"%s\" ProcessAddressSpaceIsolation child %lu %s %s %lu", Path, i, Ready, Go, GetCurrentProcessId());
+        snprintf(CommandLine, sizeof(CommandLine), "\"%s\" ProcessAddressSpaceIsolation child %lu %s %s %lu", Path, i, Ready, Go, GetCurrentProcessId());
         if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, DETACHED_PROCESS, NULL, NULL, &Startup, &Children[i]))
             break;
         CloseHandle(Children[i].hThread);

@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     NumberConversion.c
+    ScriptLimits.c
     testlist.c)
 
 add_executable(jscript_apitest ${SOURCE})

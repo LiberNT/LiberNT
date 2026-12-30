@@ -9,6 +9,7 @@
 import argparse
 import fcntl
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -54,12 +55,17 @@ def sign(args, path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--osslsigncode', required=True)
-    parser.add_argument('--cert', required=True)
-    parser.add_argument('--key', required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--osslsigncode')
+    mode.add_argument('--export', metavar='DIR')
+    mode.add_argument('--import', dest='import_dir', metavar='DIR')
+    parser.add_argument('--cert')
+    parser.add_argument('--key')
     parser.add_argument('--root', required=True)
     parser.add_argument('lists', nargs='+')
     args = parser.parse_args()
+    if args.osslsigncode and not (args.cert and args.key):
+        parser.error('--osslsigncode needs --cert and --key')
 
     root = os.path.realpath(args.root) + os.sep
     files = set()
@@ -76,8 +82,25 @@ def main():
     with open(os.path.join(root, '.codesign.lock'), 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         pending = sorted(path for path in files if needs_signature(path))
-        with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as executor:
-            failures = [(path, error) for path, error in executor.map(lambda p: sign(args, p), pending) if error]
+        if args.export:
+            for path in pending:
+                target = os.path.join(args.export, os.path.relpath(path, root))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copyfile(path, target)
+            return 0
+        if args.import_dir:
+            failures = []
+            for path in pending:
+                signed = os.path.join(args.import_dir, os.path.relpath(path, root))
+                if not os.path.isfile(signed) or needs_signature(signed):
+                    failures.append((path, 'no signed copy in %s\n' % args.import_dir))
+                    continue
+                temp = '%s.%d.signing' % (path, os.getpid())
+                shutil.copyfile(signed, temp)
+                os.replace(temp, path)
+        else:
+            with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as executor:
+                failures = [(path, error) for path, error in executor.map(lambda p: sign(args, p), pending) if error]
 
     for path, error in failures:
         sys.stderr.write('codesign_image: cannot sign %s\n%s\n' % (path, error))
