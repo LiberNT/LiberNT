@@ -314,16 +314,28 @@ static HRESULT WINAPI script_persist_stream_Load(IPersistStream *iface, IStream 
             case DMUS_FOURCC_SCRIPTLANGUAGE_CHUNK:
                 if (This->lang)
                     free(This->lang);
+#ifdef __LIBERNT__
+                hr = E_OUTOFMEMORY;
+                if ((This->lang = calloc(1, (SIZE_T)chunk.size + sizeof(WCHAR))))
+                    hr = stream_chunk_get_wstr(stream, &chunk, This->lang, chunk.size + sizeof(WCHAR));
+#else
                 This->lang = calloc(1, chunk.size);
                 hr = stream_chunk_get_wstr(stream, &chunk, This->lang, chunk.size);
+#endif
                 if (SUCCEEDED(hr))
                     TRACE("language: %s\n", debugstr_w(This->lang));
                 break;
             case DMUS_FOURCC_SCRIPTSOURCE_CHUNK:
                 if (This->source)
                     free(This->source);
+#ifdef __LIBERNT__
+                hr = E_OUTOFMEMORY;
+                if ((This->source = calloc(1, (SIZE_T)chunk.size + sizeof(WCHAR))))
+                    hr = stream_chunk_get_wstr(stream, &chunk, This->source, chunk.size + sizeof(WCHAR));
+#else
                 This->source = calloc(1, chunk.size);
                 hr = stream_chunk_get_wstr(stream, &chunk, This->source, chunk.size);
+#endif
                 if (SUCCEEDED(hr))
                     TRACE("source: %s\n", debugstr_w(This->source));
                 break;

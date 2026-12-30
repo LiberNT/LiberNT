@@ -184,7 +184,7 @@ __ASM_GLOBAL_FUNC( call_float_method,
 __ASM_GLOBAL_FUNC( call_double_method,
                    "b " __ASM_NAME("call_method") )
 
-#elif defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#elif defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
 
 __ASM_GLOBAL_FUNC( call_method,
                    "addi sp,sp,-16\n\t"

@@ -38,7 +38,7 @@
 #include "wine/debug.h"
 #include "wine/list.h"
 #include "netprofm_private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/netlist.h>
 #include <libernt/nlaprobe.h>
 #endif
@@ -56,7 +56,7 @@ struct network
     VARIANT_BOOL         connected_to_internet_v6;
     VARIANT_BOOL         connected_v4;
     VARIANT_BOOL         connected_v6;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IPropertyBag         IPropertyBag_iface;
     DWORD                internet_flags_v4;
     DWORD                internet_flags_v6;
@@ -78,7 +78,7 @@ struct connection
     VARIANT_BOOL           connected_to_internet_v6;
     VARIANT_BOOL           connected_v4;
     VARIANT_BOOL           connected_v6;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IPropertyBag           IPropertyBag_iface;
     DWORD                  internet_flags_v4;
     DWORD                  internet_flags_v6;
@@ -111,7 +111,7 @@ struct list_manager
     struct connection_point cost_mgr_cp;
     struct connection_point conn_mgr_cp;
     struct connection_point events_cp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HKEY                nla_key;
     HANDLE              nla_event;
     HANDLE              nla_quit;
@@ -128,7 +128,7 @@ struct sink_entry
     IUnknown *unk;
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_setup_in_progress(void)
 {
     DWORD value = 0, size = sizeof(value);
@@ -158,7 +158,7 @@ static void start_list_service( struct list_manager *mgr )
 
 static ULONG network_release_internal( struct network *network );
 static ULONG connection_release_internal( struct connection *connection );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void unwatch_nla_state( struct list_manager *mgr );
 #endif
 
@@ -281,7 +281,7 @@ static HRESULT WINAPI connection_point_Advise(
     if (!sink || !cookie)
         return E_POINTER;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     start_list_service( mgr );
 #endif
 
@@ -399,7 +399,7 @@ static HRESULT WINAPI network_QueryInterface(
         INetwork_AddRef( iface );
         return S_OK;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualIID( riid, &IID_IPropertyBag ))
     {
         *obj = &network->IPropertyBag_iface;
@@ -779,7 +779,7 @@ static const struct INetworkVtbl network_vtbl =
     network_SetCategory
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT read_internet_property( LPCOLESTR name, VARIANT *var, DWORD flags_v4, DWORD flags_v6 )
 {
     if (!name || !var) return E_POINTER;
@@ -852,7 +852,7 @@ static struct network *create_network( struct list_manager *mgr, const GUID *id 
     if (!(ret = calloc( 1, sizeof(*ret) ))) return NULL;
 
     ret->INetwork_iface.lpVtbl = &network_vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret->IPropertyBag_iface.lpVtbl = &network_bag_vtbl;
     GetLocalTime( &ret->first_seen );
 #endif
@@ -887,7 +887,7 @@ static ULONG WINAPI cost_manager_Release(
     return INetworkListManager_Release( &mgr->INetworkListManager_iface );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD default_route_interface( NET_IFINDEX *index )
 {
     MIB_IPFORWARD_TABLE2 *table;
@@ -1581,7 +1581,7 @@ static ULONG WINAPI list_manager_Release(
         if (mgr->iface_change) CancelMibChangeNotify2( mgr->iface_change );
         if (mgr->addr_change) CancelMibChangeNotify2( mgr->addr_change );
         if (mgr->route_change) CancelMibChangeNotify2( mgr->route_change );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         unwatch_nla_state( mgr );
 #endif
 
@@ -1689,7 +1689,7 @@ static HRESULT WINAPI list_manager_GetNetworks(
     struct list_manager *mgr = impl_from_INetworkListManager( iface );
 
     TRACE( "%p, %x, %p\n", iface, Flags, ppEnumNetwork );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     start_list_service( mgr );
 #endif
 
@@ -1705,7 +1705,7 @@ static HRESULT WINAPI list_manager_GetNetwork(
     struct network *network;
 
     TRACE( "%p, %s, %p\n", iface, debugstr_guid(&gdNetworkId), ppNetwork );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     start_list_service( mgr );
 #endif
 
@@ -1732,7 +1732,7 @@ static HRESULT WINAPI list_manager_GetNetworkConnections(
     struct list_manager *mgr = impl_from_INetworkListManager( iface );
 
     TRACE( "%p, %p\n", iface, ppEnum );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     start_list_service( mgr );
 #endif
     return create_connections_enum( mgr, ppEnum );
@@ -1748,7 +1748,7 @@ static HRESULT WINAPI list_manager_GetNetworkConnection(
 
     TRACE( "%p, %s, %p\n", iface, debugstr_guid(&gdNetworkConnectionId),
             ppNetworkConnection );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     start_list_service( mgr );
 #endif
 
@@ -1776,7 +1776,7 @@ static HRESULT WINAPI list_manager_IsConnectedToInternet(
     struct network *network;
 
     TRACE( "%p, %p\n", iface, pbIsConnected );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     start_list_service( mgr );
 #endif
 
@@ -1804,7 +1804,7 @@ static HRESULT WINAPI list_manager_IsConnected(
     struct network *network;
 
     TRACE( "%p, %p\n", iface, pbIsConnected );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     start_list_service( mgr );
 #endif
 
@@ -1832,7 +1832,7 @@ static HRESULT WINAPI list_manager_GetConnectivity(
     struct network *network;
 
     TRACE( "%p, %p\n", iface, pConnectivity );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     start_list_service( mgr );
 #endif
 
@@ -1973,7 +1973,7 @@ static HRESULT WINAPI connection_QueryInterface(
     {
         *obj = &connection->INetworkConnectionCost_iface;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualIID( riid, &IID_IPropertyBag ))
     {
         *obj = &connection->IPropertyBag_iface;
@@ -2249,7 +2249,7 @@ static const INetworkConnectionCostVtbl connection_cost_vtbl =
     connection_cost_GetDataPlanStatus
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline struct connection *impl_from_connection_IPropertyBag( IPropertyBag *iface )
 {
     return CONTAINING_RECORD( iface, struct connection, IPropertyBag_iface );
@@ -2306,7 +2306,7 @@ static struct connection *create_connection( struct list_manager *mgr, const GUI
 
     ret->INetworkConnection_iface.lpVtbl     = &connection_vtbl;
     ret->INetworkConnectionCost_iface.lpVtbl = &connection_cost_vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret->IPropertyBag_iface.lpVtbl = &connection_bag_vtbl;
 #endif
     ret->refs = 1;
@@ -2384,7 +2384,7 @@ struct adapter_state
     VARIANT_BOOL connected_to_internet_v6;
     VARIANT_BOOL connected_v4;
     VARIANT_BOOL connected_v6;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD        internet_flags_v4;
     DWORD        internet_flags_v6;
 #endif
@@ -2403,7 +2403,7 @@ static void get_adapter_state( const IP_ADAPTER_ADDRESSES *aa, struct adapter_st
     if (has_ipv4_gateway_address( aa )) state->connected_to_internet_v4 = VARIANT_TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD get_probe_result( const GUID *id, const WCHAR *family )
 {
     WCHAR path[ARRAY_SIZE(NLA_CONNECTIVITY_KEY) + 40] = NLA_CONNECTIVITY_KEY L"\\";
@@ -2632,7 +2632,7 @@ static void update_networks( struct list_manager *mgr, BOOL notify )
     {
         if (!get_adapter_id( aa, &id )) continue;
         get_adapter_state( aa, &state );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         apply_probe_state( &id, &state );
 #endif
 
@@ -2643,7 +2643,7 @@ static void update_networks( struct list_manager *mgr, BOOL notify )
                 network->connected_v6 == state.connected_v6 &&
                 network->connected_to_internet_v4 == state.connected_to_internet_v4 &&
                 network->connected_to_internet_v6 == state.connected_to_internet_v6
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 && network->internet_flags_v4 == state.internet_flags_v4 &&
                 network->internet_flags_v6 == state.internet_flags_v6
 #endif
@@ -2673,7 +2673,7 @@ static void update_networks( struct list_manager *mgr, BOOL notify )
         network->connected_v6 = state.connected_v6;
         network->connected_to_internet_v4 = state.connected_to_internet_v4;
         network->connected_to_internet_v6 = state.connected_to_internet_v6;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         network->internet_flags_v4 = state.internet_flags_v4;
         network->internet_flags_v6 = state.internet_flags_v6;
 #endif
@@ -2684,7 +2684,7 @@ static void update_networks( struct list_manager *mgr, BOOL notify )
             connection->connected_v6 = state.connected_v6;
             connection->connected_to_internet_v4 = state.connected_to_internet_v4;
             connection->connected_to_internet_v6 = state.connected_to_internet_v6;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             connection->internet_flags_v4 = state.internet_flags_v4;
             connection->internet_flags_v6 = state.internet_flags_v6;
 #endif
@@ -2778,7 +2778,7 @@ static void WINAPI route_change_callback( PVOID context, PMIB_IPFORWARD_ROW2 row
     INetworkListManager_Release( &mgr->INetworkListManager_iface );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HMODULE nla_module;
 
 static DWORD WINAPI nla_watch_thread( void *context )
@@ -2873,7 +2873,7 @@ HRESULT list_manager_create( void **obj )
     error = NotifyRouteChange2( AF_UNSPEC, route_change_callback, mgr, FALSE,
                                 &mgr->route_change );
     if (error) WARN( "failed to register route notifications, error %lu\n", error );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     watch_nla_state( mgr );
 #endif
 

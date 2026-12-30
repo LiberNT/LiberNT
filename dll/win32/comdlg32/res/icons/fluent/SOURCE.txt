@@ -1,0 +1,16 @@
+Source: Microsoft Fluent UI System Icons
+Repository: https://github.com/microsoft/fluentui-system-icons
+Revision: 4d685f77b2cb8f3f412a74ec8d920c8c91149528
+License: MIT (see LICENSE)
+
+Files used, copied unmodified and rasterized by render-chevrons.py:
+- assets/Chevron Down/SVG/ic_fluent_chevron_down_16_regular.svg
+- assets/Chevron Down/SVG/ic_fluent_chevron_down_20_regular.svg
+- assets/Chevron Down/SVG/ic_fluent_chevron_down_24_regular.svg
+- assets/Chevron Down/SVG/ic_fluent_chevron_down_32_regular.svg
+- assets/Chevron Down/SVG/ic_fluent_chevron_down_48_regular.svg
+- assets/Chevron Up/SVG/ic_fluent_chevron_up_16_regular.svg
+- assets/Chevron Up/SVG/ic_fluent_chevron_up_20_regular.svg
+- assets/Chevron Up/SVG/ic_fluent_chevron_up_24_regular.svg
+- assets/Chevron Up/SVG/ic_fluent_chevron_up_32_regular.svg
+- assets/Chevron Up/SVG/ic_fluent_chevron_up_48_regular.svg

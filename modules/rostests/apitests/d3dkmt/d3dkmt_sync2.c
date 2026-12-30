@@ -338,6 +338,92 @@ D3dkmtTestIsSoftGpuAdapter(
 }
 
 static void
+EscapeCpuEventUsage(PFN_D3DKMTEscape pEscape, D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice,
+                    D3DKMT_HANDLE hSyncObject, NTSTATUS *Status, UINT64 *Cookie)
+{
+    D3DDDI_DRIVERESCAPE_CPUEVENTUSAGE Usage;
+    D3DKMT_ESCAPE Escape;
+
+    memset(&Usage, 0, sizeof(Usage));
+    Usage.EscapeType = D3DDDI_DRIVERESCAPETYPE_CPUEVENTUSAGE;
+    Usage.hSyncObject = hSyncObject;
+    Usage.Usage[0] = 1;
+    memset(&Escape, 0, sizeof(Escape));
+    Escape.hAdapter = hAdapter;
+    Escape.hDevice = hDevice;
+    Escape.Type = D3DKMT_ESCAPE_DRIVERPRIVATE;
+    Escape.Flags.DriverKnownEscape = 1;
+    Escape.Flags.NoAdapterSynchronization = 1;
+    Escape.pPrivateDriverData = &Usage;
+    Escape.PrivateDriverDataSize = sizeof(Usage);
+    *Status = pEscape(&Escape);
+    *Cookie = Usage.hKmdCpuEvent;
+}
+
+static void
+Test_KmdCpuEvent_OtherDevice(PFND3DKMT_CREATESYNCHRONIZATIONOBJECT2 pCreate, PFN_D3DKMTEscape pEscape,
+                             D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice, HANDLE Event)
+{
+    PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT pDestroy;
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Create = {0};
+    D3DKMT_HANDLE hOther;
+    NTSTATUS Status;
+    UINT64 Cookie;
+
+    pDestroy = (PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT)LoadD3DKMTProc("D3DKMTDestroySynchronizationObject");
+    hOther = CreateTestDevice(hAdapter);
+    ok(hOther != 0, "second CreateDevice failed\n");
+    if (hOther == 0 || pDestroy == NULL)
+        return;
+
+    Create.hDevice = hOther;
+    Create.Info.Type = D3DDDI_CPU_NOTIFICATION;
+    Create.Info.Flags.SignalByKmd = 1;
+    Create.Info.CPUNotification.Event = Event;
+    Status = pCreate(&Create);
+    ok_succeeded(Status, "SignalByKmd creation on a second device failed 0x%08lX\n", (long)Status);
+    if (NT_SUCCESS(Status))
+    {
+        EscapeCpuEventUsage(pEscape, hAdapter, hDevice, Create.hSyncObject, &Status, &Cookie);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        ok(Cookie == 0, "escape through the wrong device wrote cookie %I64x\n", Cookie);
+
+        EscapeCpuEventUsage(pEscape, hAdapter, 0, Create.hSyncObject, &Status, &Cookie);
+        ok_succeeded(Status, "escape without a device handle on the second device's CPU event failed 0x%08lX\n", (long)Status);
+        ok(Cookie == 0, "escape without a device handle on the second device leaked cookie %I64x\n", Cookie);
+
+        D3dkmtTestDestroySyncObject(pDestroy, Create.hSyncObject);
+    }
+    DestroyTestDevice(hOther);
+}
+
+static void
+Test_KmdCpuEvent_NotSignalByKmd(PFND3DKMT_CREATESYNCHRONIZATIONOBJECT2 pCreate, PFN_D3DKMTEscape pEscape,
+                                D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice, HANDLE Event)
+{
+    PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT pDestroy;
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Create = {0};
+    NTSTATUS Status;
+    UINT64 Cookie;
+
+    pDestroy = (PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT)LoadD3DKMTProc("D3DKMTDestroySynchronizationObject");
+    if (pDestroy == NULL)
+        return;
+    Create.hDevice = hDevice;
+    Create.Info.Type = D3DDDI_CPU_NOTIFICATION;
+    Create.Info.CPUNotification.Event = Event;
+    Status = pCreate(&Create);
+    ok_succeeded(Status, "CPU notification creation without SignalByKmd failed 0x%08lX\n", (long)Status);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    EscapeCpuEventUsage(pEscape, hAdapter, 0, Create.hSyncObject, &Status, &Cookie);
+    ok_failed(Status, "escape without a device handle accepted a CPU event the driver does not signal\n");
+    ok(Cookie == 0, "escape on a CPU event the driver does not signal wrote cookie %I64x\n", Cookie);
+    D3dkmtTestDestroySyncObject(pDestroy, Create.hSyncObject);
+}
+
+static void
 Test_KmdCpuEvent_LifecycleAndKnownEscape(void)
 {
     PFND3DKMT_CREATESYNCHRONIZATIONOBJECT2 pCreate;
@@ -435,6 +521,35 @@ Test_KmdCpuEvent_LifecycleAndKnownEscape(void)
        "known escape leaked KMD CPU-event cookie %I64x\n",
        Usage.hKmdCpuEvent);
 
+    Escape.hDevice = 0;
+    Status = pEscape(&Escape);
+    ok_succeeded(Status,
+                 "CPUEVENTUSAGE known escape without a device handle failed 0x%08lX\n",
+                 (long)Status);
+    ok(Usage.hKmdCpuEvent == 0,
+       "known escape without a device handle leaked KMD CPU-event cookie %I64x\n",
+       Usage.hKmdCpuEvent);
+
+    Usage.hKmdCpuEvent = 0x1122334455667788ULL;
+    Status = pEscape(&Escape);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok(Usage.hKmdCpuEvent == 0x1122334455667788ULL,
+       "refused escape without a device handle rewrote caller cookie to %I64x\n",
+       Usage.hKmdCpuEvent);
+    Usage.hKmdCpuEvent = 0;
+
+    Escape.hContext = 0x40000040;
+    Status = pEscape(&Escape);
+    ok_failed(Status, "known escape without a device handle accepted a context handle\n");
+    ok(Usage.hKmdCpuEvent == 0,
+       "refused escape with a context handle wrote cookie %I64x\n",
+       Usage.hKmdCpuEvent);
+    Escape.hContext = 0;
+    Escape.hDevice = hDevice;
+
+    Test_KmdCpuEvent_OtherDevice(pCreate, pEscape, hAdapter, hDevice, Event);
+    Test_KmdCpuEvent_NotSignalByKmd(pCreate, pEscape, hAdapter, hDevice, Event);
+
     Usage.hKmdCpuEvent = 0x1122334455667788ULL;
     Status = pEscape(&Escape);
     ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
@@ -448,6 +563,13 @@ Test_KmdCpuEvent_LifecycleAndKnownEscape(void)
 
     Status = pEscape(&Escape);
     ok_failed(Status, "known escape accepted a destroyed CPU event\n");
+    Escape.hDevice = 0;
+    Status = pEscape(&Escape);
+    ok_failed(Status, "known escape without a device handle accepted a destroyed CPU event\n");
+    ok(Usage.hKmdCpuEvent == 0,
+       "escape on a destroyed CPU event wrote cookie %I64x\n",
+       Usage.hKmdCpuEvent);
+    Escape.hDevice = hDevice;
 
     /*
      * The device cleanup path owns the same exactly-once DestroyCpuEvent
@@ -655,6 +777,121 @@ D3dkmtTestSignal2Semaphore(
     D3dkmtTestDestroySyncObject(Destroy, Sync.hSyncObject);
 }
 #endif
+
+#if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_0)
+static NTSTATUS
+D3dkmtTestGpuFence(
+    _In_ BOOL SignalIt,
+    _In_ D3DKMT_HANDLE Context,
+    _In_ D3DKMT_HANDLE Object,
+    _In_ UINT64 Value,
+    _In_ PFND3DKMT_SIGNALSYNCHRONIZATIONOBJECT2 Signal,
+    _In_ PFND3DKMT_WAITFORSYNCHRONIZATIONOBJECT2 Wait)
+{
+    D3DKMT_SIGNALSYNCHRONIZATIONOBJECT2 SignalArgs;
+    D3DKMT_WAITFORSYNCHRONIZATIONOBJECT2 WaitArgs;
+
+    if (SignalIt)
+    {
+        memset(&SignalArgs, 0, sizeof(SignalArgs));
+        SignalArgs.hContext = Context;
+        SignalArgs.ObjectCount = 1;
+        SignalArgs.ObjectHandleArray[0] = Object;
+        SignalArgs.Fence.FenceValue = Value;
+        return Signal(&SignalArgs);
+    }
+    memset(&WaitArgs, 0, sizeof(WaitArgs));
+    WaitArgs.hContext = Context;
+    WaitArgs.ObjectCount = 1;
+    WaitArgs.ObjectHandleArray[0] = Object;
+    WaitArgs.Fence.FenceValue = Value;
+    return Wait(&WaitArgs);
+}
+#endif
+
+/* A GPU wait on a fence may not come before the signal it waits for, and a monitored fence is not waited on this way. */
+static void Test_WaitSyncObject2_FenceBeforeSignal(void)
+{
+#if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_0)
+    D3DKMT_CREATECONTEXTVIRTUAL Context;
+    D3DKMT_DESTROYCONTEXT DestroyContext;
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Sync;
+    D3DKMT_HANDLE hAdapter, hDevice;
+    UINT64 Value;
+    NTSTATUS Status;
+
+    LOADFN(PFND3DKMT_CREATECONTEXTVIRTUAL, pCreateContext, "D3DKMTCreateContextVirtual");
+    LOADFN(PFND3DKMT_DESTROYCONTEXT, pDestroyContext, "D3DKMTDestroyContext");
+    LOADFN(PFND3DKMT_CREATESYNCHRONIZATIONOBJECT2, pCreate, "D3DKMTCreateSynchronizationObject2");
+    LOADFN(PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT, pDestroy, "D3DKMTDestroySynchronizationObject");
+    LOADFN(PFND3DKMT_SIGNALSYNCHRONIZATIONOBJECT2, pSignal, "D3DKMTSignalSynchronizationObject2");
+    LOADFN(PFND3DKMT_WAITFORSYNCHRONIZATIONOBJECT2, pWait, "D3DKMTWaitForSynchronizationObject2");
+    LOADFN(PFND3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMCPU, pSignalCpu, "D3DKMTSignalSynchronizationObjectFromCpu");
+
+    hAdapter = OpenRenderAdapter();
+    if (!hAdapter) { skip("No render adapter\n"); return; }
+    hDevice = CreateTestDevice(hAdapter);
+    if (!hDevice)
+    {
+        skip("CreateDevice failed on the render adapter\n");
+        CloseAdapter(hAdapter);
+        return;
+    }
+    memset(&Context, 0, sizeof(Context));
+    Context.hDevice = hDevice;
+    Context.EngineAffinity = 1;
+    Context.Flags.NullRendering = 1;
+    Status = pCreateContext(&Context);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("CreateContextVirtual refused 0x%08lX\n", (long)Status);
+        DestroyTestDevice(hDevice);
+        CloseAdapter(hAdapter);
+        return;
+    }
+
+    memset(&Sync, 0, sizeof(Sync));
+    Sync.hDevice = hDevice;
+    Sync.Info.Type = D3DDDI_FENCE;
+    Status = pCreate(&Sync);
+    ok_succeeded(Status, "Create fence: 0x%08lX\n", (long)Status);
+    if (NT_SUCCESS(Status))
+    {
+        Status = D3dkmtTestGpuFence(FALSE, Context.hContext, Sync.hSyncObject, 1, pSignal, pWait);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        Status = D3dkmtTestGpuFence(TRUE, Context.hContext, Sync.hSyncObject, 1, pSignal, pWait);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        Status = D3dkmtTestGpuFence(FALSE, Context.hContext, Sync.hSyncObject, 1, pSignal, pWait);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        Status = D3dkmtTestGpuFence(FALSE, Context.hContext, Sync.hSyncObject, 2, pSignal, pWait);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        D3dkmtTestDestroySyncObject(pDestroy, Sync.hSyncObject);
+    }
+
+    memset(&Sync, 0, sizeof(Sync));
+    Sync.hDevice = hDevice;
+    Sync.Info.Type = D3DDDI_MONITORED_FENCE;
+    Status = pCreate(&Sync);
+    ok_succeeded(Status, "Create monitored fence: 0x%08lX\n", (long)Status);
+    if (NT_SUCCESS(Status))
+    {
+        Status = D3dkmtTestGpuFence(FALSE, Context.hContext, Sync.hSyncObject, 5, pSignal, pWait);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        Value = 5;
+        Status = D3dkmtTestSignalFromCpu(pSignalCpu, hDevice, &Sync.hSyncObject, &Value, 1, FALSE);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        D3dkmtTestDestroySyncObject(pDestroy, Sync.hSyncObject);
+    }
+
+    memset(&DestroyContext, 0, sizeof(DestroyContext));
+    DestroyContext.hContext = Context.hContext;
+    ok_succeeded(pDestroyContext(&DestroyContext), "DestroyContext failed\n");
+    DestroyTestDevice(hDevice);
+    CloseAdapter(hAdapter);
+#else
+    skip("WDDM 2.0 contexts are not in this build\n");
+#endif
+}
 
 static void Test_SignalSyncObject2_FenceValueWithoutFence(void)
 {
@@ -1808,6 +2045,7 @@ START_TEST(sync2)
     Test_MonitoredFence_GpuMonotonicityAndRewindBatch();
     Test_MonitoredFence_RepeatedAsyncEventWaits();
     Test_SignalSyncObject2_FenceValueWithoutFence();
+    Test_WaitSyncObject2_FenceBeforeSignal();
 #if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM3_0)
     Test_KmdCpuEvent_LifecycleAndKnownEscape();
 #if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM3_2)

@@ -31,7 +31,7 @@ STRINGTABLE
     13 "Eksik özellik için ağ sürücüsü"
     14 "Şuradan özellik:"
     15 "%s içeren dizini seçiniz."
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Yükleyicisi Paketi"
     35 "LiberNT Installer Patch"
     36 "Yükle" //FIXME: add accel

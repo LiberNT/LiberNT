@@ -9,6 +9,8 @@
 
 UINT Random(VOID);
 
+NTSTATUS MapTransferBuffer(PNDIS_BUFFER Buffer, UINT Length, PCHAR *Data);
+
 UINT CopyBufferToBufferChain(
     PNDIS_BUFFER DstBuffer,
     UINT DstOffset,
@@ -33,20 +35,6 @@ UINT CopyPacketToBufferChain(
     PNDIS_PACKET SrcPacket,
     UINT SrcOffset,
     UINT Length);
-
-VOID FreeNdisPacketX(
-    PNDIS_PACKET Packet,
-    PCHAR File,
-    UINT Line);
-
-PVOID AdjustPacket(
-    PNDIS_PACKET Packet,
-    UINT Available,
-    UINT Needed);
-
-UINT ResizePacket(
-    PNDIS_PACKET Packet,
-    UINT Size);
 
 NDIS_STATUS AllocatePacketWithBuffer( PNDIS_PACKET *NdisPacket,
 				       PCHAR Data, UINT Len );

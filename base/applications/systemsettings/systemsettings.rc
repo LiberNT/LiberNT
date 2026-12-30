@@ -18,6 +18,7 @@
 IDR_OPENH264_LICENSE RCDATA "res/OpenH264License.txt"
 
 IDI_SYSTEMSETTINGS ICON "res/systemsettings.ico"
+IDI_EASEOFACCESS ICON "res/easeofaccess.ico"
 
 #pragma code_page(65001)
 
@@ -33,6 +34,9 @@ IDI_SYSTEMSETTINGS ICON "res/systemsettings.ico"
 #endif
 #ifdef LANGUAGE_JA_JP
     #include "lang/ja-JP.rc"
+#endif
+#ifdef LANGUAGE_UK_UA
+    #include "lang/uk-UA.rc"
 #endif
 #ifdef LANGUAGE_ZH_CN
     #include "lang/zh-CN.rc"

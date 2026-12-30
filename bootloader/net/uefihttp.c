@@ -1036,7 +1036,10 @@ FwDownloadFile(
     {
         Status = SnpHttpDownload(Url, Address, Wanted, Context, &Image, Size);
         if (Status == EFI_NOT_FOUND && UefiNetLoadNicDrivers())
+        {
             Status = SnpHttpDownload(Url, Address, Wanted, Context, &Image, Size);
+            NicSnpDetach();
+        }
         if (!EFI_ERROR(Status))
             return Image;
         if (Status == EFI_INVALID_PARAMETER || Status == EFI_ALREADY_STARTED)

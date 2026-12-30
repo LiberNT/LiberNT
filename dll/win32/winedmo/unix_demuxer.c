@@ -141,13 +141,21 @@ NTSTATUS demuxer_create( void *arg )
     BOOL needs_find_stream_info = FALSE;
     const AVInputFormat *format;
     struct demuxer *demuxer;
+#ifdef __LIBERNT__
+    struct winedmo_stream *input;
+#endif
     int i, ret;
 
     TRACE( "context %p, url %s, mime %s\n", params->context, debugstr_a(params->url), debugstr_a(params->mime_type) );
 
     if (!(demuxer = calloc( 1, sizeof(*demuxer) ))) return STATUS_NO_MEMORY;
     if (!(demuxer->ctx = avformat_alloc_context())) goto failed;
+#ifdef __LIBERNT__
+    input = (struct winedmo_stream *)(UINT_PTR)params->context->stream;
+    if (!(demuxer->ctx->pb = avio_alloc_context( NULL, 0, 0, params->context, unix_read_callback, NULL, input->p_seek ? unix_seek_callback : NULL ))) goto failed;
+#else
     if (!(demuxer->ctx->pb = avio_alloc_context( NULL, 0, 0, params->context, unix_read_callback, NULL, unix_seek_callback ))) goto failed;
+#endif
 
     if ((ret = avformat_open_input( &demuxer->ctx, NULL, NULL, NULL )) < 0)
     {

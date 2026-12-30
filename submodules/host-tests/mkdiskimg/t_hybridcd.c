@@ -26,11 +26,7 @@
 #define ENTRY_SIZE 128u
 #define ENTRY_SECTORS (ENTRY_COUNT * ENTRY_SIZE / SECTOR)
 #define BOOT_CODE_SIZE 432u
-#define SIGNATURE 0x1234ABCDu
-#define DISK_ID "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
 
-static const uint8_t DiskIdBytes[16] =
-    {0x3c, 0x2d, 0x1e, 0x0f, 0x5a, 0x4b, 0x78, 0x69, 0x87, 0x96, 0xa5, 0xb4, 0xc3, 0xd2, 0xe1, 0xf0};
 static const uint8_t EspType[16] =
     {0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B};
 
@@ -184,15 +180,15 @@ static void BuildIso(uint8_t* iso)
         iso[i] = (uint8_t)(i * 7 + 3);
 }
 
-static int RunTool(const char* iso, const char* mbr)
+static int RunTool(const char* iso, const char* mbr, const char* options)
 {
     char command[4096];
     int status;
 
     if (mbr)
-        snprintf(command, sizeof(command), "'%s' -cd '%s' -mbr '%s' -signature %08x -diskid %s", Tool, iso, mbr, SIGNATURE, DISK_ID);
+        snprintf(command, sizeof(command), "'%s' -cd '%s' -mbr '%s' %s", Tool, iso, mbr, options);
     else
-        snprintf(command, sizeof(command), "'%s' -cd '%s' -signature %08x -diskid %s", Tool, iso, SIGNATURE, DISK_ID);
+        snprintf(command, sizeof(command), "'%s' -cd '%s' %s", Tool, iso, options);
     status = system(command);
     return (status != -1 && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
 }
@@ -212,7 +208,8 @@ static void CheckHeader(const uint8_t* disk, uint64_t lba, uint64_t alternate, u
     CHECK(Get64(h + 32) == alternate, "AlternateLBA %llu", (unsigned long long)Get64(h + 32));
     CHECK(Get64(h + 40) == 34, "FirstUsableLBA %llu", (unsigned long long)Get64(h + 40));
     CHECK(Get64(h + 48) == TOTAL_SECTORS - ENTRY_SECTORS - 2, "LastUsableLBA %llu", (unsigned long long)Get64(h + 48));
-    CHECK(memcmp(h + 56, DiskIdBytes, 16) == 0, "disk GUID differs from -diskid");
+    CHECK((h[56 + 7] & 0xF0) == 0x40 && (h[56 + 8] & 0xC0) == 0x80, "disk GUID is not a version 4 GUID");
+    CHECK(memcmp(h + 56, disk + SECTOR + 56, 16) == 0, "disk GUID differs from the primary header");
     CHECK(Get64(h + 72) == entries_lba, "PartitionEntryLBA %llu", (unsigned long long)Get64(h + 72));
     CHECK(Get32(h + 80) == ENTRY_COUNT && Get32(h + 84) == ENTRY_SIZE, "entry count/size %u/%u", Get32(h + 80), Get32(h + 84));
     CHECK(Get32(h + 88) == Crc32(disk + entries_lba * SECTOR, ENTRY_COUNT * ENTRY_SIZE), "entry array CRC at LBA %llu", (unsigned long long)entries_lba);
@@ -237,7 +234,7 @@ static void CheckHybrid(const uint8_t* disk, size_t size, const uint8_t* iso, co
     {
         CHECK(IsZero(disk, 440), "EFI-only image has MBR boot code");
     }
-    CHECK(Get32(disk + 440) == SIGNATURE, "MBR disk signature %08x", Get32(disk + 440));
+    CHECK(Get32(disk + 440) == 0, "MBR disk signature %08x", Get32(disk + 440));
     CHECK(disk[510] == 0x55 && disk[511] == 0xAA, "MBR boot signature missing");
 
     CHECK(e[0] == 0x00, "protective entry is marked active (%02x)", e[0]);
@@ -301,7 +298,7 @@ static uint8_t* MakeImage(const char* path, uint8_t* iso, size_t extra, uint8_t 
     return data;
 }
 
-static void TestRejected(const char* label, size_t extra, uint8_t poke_sector, const char* mbr, uint8_t* iso)
+static void TestRejected(const char* label, size_t extra, uint8_t poke_sector, const char* mbr, const char* options, uint8_t* iso)
 {
     char path[1024];
     uint8_t *before, *after;
@@ -312,7 +309,7 @@ static void TestRejected(const char* label, size_t extra, uint8_t poke_sector, c
     CHECK(before != NULL, "%s: cannot write the image", label);
     if (!before)
         return;
-    CHECK(RunTool(path, mbr) != 0, "%s: mkdiskimg accepted the image", label);
+    CHECK(RunTool(path, mbr, options) != 0, "%s: mkdiskimg accepted the image", label);
     after = ReadFile(path, &size);
     CHECK(after && size == VOLUME_SECTORS * SECTOR + extra && memcmp(before, after, size) == 0, "%s: rejected image was modified", label);
     free(before);
@@ -345,13 +342,13 @@ int main(int argc, char** argv)
     seed = MakeImage(iso_path, iso, 0, 0);
     CHECK(seed && IsZero(seed + SECTOR, 33 * SECTOR), "cannot write the BIOS and EFI image");
     free(seed);
-    CHECK(RunTool(iso_path, mbr_path) == 0, "BIOS and EFI image rejected");
+    CHECK(RunTool(iso_path, mbr_path, "") == 0, "BIOS and EFI image rejected");
     first = ReadFile(iso_path, &first_size);
     CHECK(first != NULL, "cannot read the BIOS and EFI result");
     if (first)
         CheckHybrid(first, first_size, iso, boot_code);
 
-    CHECK(RunTool(iso_path, mbr_path) == 0, "second run rejected its own output");
+    CHECK(RunTool(iso_path, mbr_path, "") == 0, "second run rejected its own output");
     second = ReadFile(iso_path, &second_size);
     CHECK(first && second && first_size == second_size && memcmp(first, second, first_size) == 0,
           "second run changed the image");
@@ -360,15 +357,17 @@ int main(int argc, char** argv)
 
     seed = MakeImage(iso_path, iso, 0, 0);
     free(seed);
-    CHECK(RunTool(iso_path, NULL) == 0, "EFI-only image rejected");
+    CHECK(RunTool(iso_path, NULL, "") == 0, "EFI-only image rejected");
     first = ReadFile(iso_path, &first_size);
     CHECK(first != NULL, "cannot read the EFI-only result");
     if (first)
         CheckHybrid(first, first_size, iso, NULL);
     free(first);
 
-    TestRejected("system area in use", 0, 5, mbr_path, iso);
-    TestRejected("data behind the volume", (TAIL_SECTORS + 4) * SECTOR, 0, mbr_path, iso);
+    TestRejected("system area in use", 0, 5, mbr_path, "", iso);
+    TestRejected("data behind the volume", (TAIL_SECTORS + 4) * SECTOR, 0, mbr_path, "", iso);
+    TestRejected("MBR disk signature", 0, 0, mbr_path, "-signature 1234abcd", iso);
+    TestRejected("disk GUID", 0, 0, mbr_path, "-diskid 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", iso);
 
     free(iso);
     if (Failures)

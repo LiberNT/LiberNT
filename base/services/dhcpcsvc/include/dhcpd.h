@@ -155,7 +155,7 @@ struct client_lease {
 	time_t			 expiry, renewal, rebind;
 	struct iaddr		 address;
 	char			*server_name;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	u_int32_t		 lease;
 	time_t			 obtained;
 	struct iaddr		 serveraddress;
@@ -418,6 +418,7 @@ void send_release(void *);
 
 void state_reboot(void *);
 void state_init(void *);
+void state_stop(void *);
 void state_release(void *);
 void state_selecting(void *);
 void state_requesting(void *);

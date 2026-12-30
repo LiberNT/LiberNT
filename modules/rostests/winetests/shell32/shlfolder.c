@@ -86,7 +86,7 @@ static BOOL check_window_exists(const char *name)
 {
     HWND window = NULL;
     DWORD start;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char win11_title[MAX_PATH + 16];
 
     /* Windows 11 titles the folder window "<name> - File Explorer" */
@@ -97,7 +97,7 @@ static BOOL check_window_exists(const char *name)
     do
     {
         if ((window = FindWindowA("ExplorerWClass", name))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             || (window = FindWindowA("CabinetWClass", win11_title))
 #endif
             || (window = FindWindowA("CabinetWClass", name)))
@@ -6048,7 +6048,7 @@ static void test_copy_paste(void)
 
     GetCurrentDirectoryW(ARRAY_SIZE(cwd), cwd);
     GetTempPathW(ARRAY_SIZE(temp_path), temp_path);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetLongPathNameW(temp_path, temp_path, ARRAY_SIZE(temp_path));
 #endif
     SetCurrentDirectoryW(temp_path);

@@ -76,11 +76,11 @@
 #define DXGKDDI_INTERFACE_VERSION_WDDM3_2 0x11007
 #endif
 
-#ifndef REACTOS_WDDM_TARGET_LEVEL
-#define REACTOS_WDDM_TARGET_LEVEL 2000
+#ifndef LIBERNT_WDDM_TARGET_LEVEL
+#define LIBERNT_WDDM_TARGET_LEVEL 2000
 #endif
-#ifndef REACTOS_WDDM_TARGET_INTERFACE_VERSION
-#define REACTOS_WDDM_TARGET_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_0
+#ifndef LIBERNT_WDDM_TARGET_INTERFACE_VERSION
+#define LIBERNT_WDDM_TARGET_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_0
 #endif
 
 /*
@@ -90,65 +90,65 @@
  * Optional feature families remain independently negotiated and may be
  * disabled even when their declaration tail is present.
  */
-#if (REACTOS_WDDM_TARGET_LEVEL < 2000)
-#define SOFTGPU_DECLARED_INTERFACE_VERSION REACTOS_WDDM_TARGET_INTERFACE_VERSION
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 2000)
+#define SOFTGPU_DECLARED_INTERFACE_VERSION LIBERNT_WDDM_TARGET_INTERFACE_VERSION
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2100)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_0
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2200)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2200)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_1
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2300)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2300)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_2
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2400)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2400)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_3
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2500)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2500)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_4
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2600)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2600)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_5
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2700)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2700)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_6
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2800)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2800)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_7
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2900)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2900)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_8
-#elif (REACTOS_WDDM_TARGET_LEVEL < 3000)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 3000)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_9
-#elif (REACTOS_WDDM_TARGET_LEVEL < 3100)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 3100)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM3_0
-#elif (REACTOS_WDDM_TARGET_LEVEL < 3200)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 3200)
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM3_1
 #else
 #define SOFTGPU_DECLARED_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM3_2
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL < 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 1200)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv1_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 1300)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 1300)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv1_2_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2000)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2000)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv1_3_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2100)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2100)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv2_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2200)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2200)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv2_1_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2300)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2300)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv2_2_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2400)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2400)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv2_3_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2500)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2500)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv2_4_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2600)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2600)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv2_5_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2700)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2700)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv2_6_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2800)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2800)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv2_7_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2900)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2900)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv2_8_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 3000)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 3000)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv2_9_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 3100)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 3100)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv3_0_ENUM
-#elif (REACTOS_WDDM_TARGET_LEVEL < 3200)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 3200)
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv3_1_ENUM
 #else
 #define SOFTGPU_DECLARED_WDDM_VERSION DXGKDDI_WDDMv3_2_ENUM
@@ -414,7 +414,7 @@ DriverEntry(
     InitData.DxgkDdiQueryChildRelations             = SoftGpuDdiQueryChildRelations;
     InitData.DxgkDdiQueryChildStatus                = SoftGpuDdiQueryChildStatus;
     InitData.DxgkDdiQueryDeviceDescriptor           = SoftGpuDdiQueryDeviceDescriptor;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
     InitData.DxgkDdiGetNodeMetadata                 = SoftGpuDdiGetNodeMetadata;
 #endif
 
@@ -481,14 +481,14 @@ DriverEntry(
 
     /* --- Interrupt control ----------------------------------------------- */
     InitData.DxgkDdiControlInterrupt                = SoftGpuDdiControlInterrupt;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
     InitData.DxgkDdiControlInterrupt2               = SoftGpuDdiControlInterrupt2;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2600)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2600)
     InitData.DxgkDdiCollectDiagnosticInfo           =
         SoftGpuDdiCollectDiagnosticInfo;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2700)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2700)
     InitData.DxgkDdiControlInterrupt3               = SoftGpuDdiControlInterrupt3;
 #endif
 
@@ -506,7 +506,7 @@ DriverEntry(
      * periodic-frame, MPO, post-composition, or advanced display-control
      * features, so their callbacks remain NULL and their capability bits zero.
      */
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     InitData.DxgkDdiCreateProcess                   = SoftGpuDdiCreateProcess;
     InitData.DxgkDdiDestroyProcess                  = SoftGpuDdiDestroyProcess;
     InitData.DxgkDdiGetRootPageTableSize            = SoftGpuDdiGetRootPageTableSize;
@@ -515,19 +515,19 @@ DriverEntry(
     InitData.DxgkDdiUnmapCpuHostAperture           = SoftGpuDdiUnmapCpuHostAperture;
     InitData.DxgkDdiSubmitCommandVirtual           = SoftGpuDdiSubmitCommandVirtual;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
     InitData.DxgkDdiValidateUpdateAllocationProperty =
         SoftGpuDdiValidateUpdateAllocationProperty;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2300)
     InitData.DxgkDdiSetTimingsFromVidPn =
         SoftGpuDdiSetTimingsFromVidPn;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000) || \
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000) || \
     defined(SOFTGPU_PLATFORM_PRIVATE_ESCAPE)
     InitData.DxgkDdiEscape                         = SoftGpuDdiEscape;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
     InitData.DxgkDdiCreateCpuEvent                 =
         SoftGpuDdiCreateCpuEvent;
     InitData.DxgkDdiDestroyCpuEvent                =
@@ -613,7 +613,7 @@ SoftGpuDdiAddDevice(
     KeInitializeEvent(&Device->ShadowPresentInterfaceZeroEvent,
                       NotificationEvent,
                       TRUE);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
     KeInitializeEvent(&Device->FeatureInterfaceZeroEvent,
                       NotificationEvent,
                       TRUE);
@@ -700,7 +700,7 @@ SoftGpuShadowPresentInterfaceDereference(
     KeReleaseSpinLock(&Device->ShadowPresentInterfaceLock, OldIrql);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
 static const GUID SoftGpuWddmFeatureInterfaceGuid =
 {
     0x94bb3993, 0xc6c3, 0x4da7,
@@ -923,7 +923,7 @@ SoftGpuDdiQueryInterface(
         return STATUS_SUCCESS;
     }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
     if (RtlEqualMemory(QueryInterface->InterfaceType,
                        &SoftGpuWddmFeatureInterfaceGuid,
                        sizeof(SoftGpuWddmFeatureInterfaceGuid)))
@@ -1096,6 +1096,39 @@ SoftGpuQueryAcpiPanelEdid(
     Device->EdidLength = SOFTGPU_EDID_SIZE;
 }
 
+static BOOLEAN
+SoftGpuAcpiOutputHasBrightnessLevels(
+    _In_ PDXGK_INTERFACE DxgkInterface,
+    _In_ ULONG ChildAcpiUid)
+{
+    ACPI_EVAL_INPUT_BUFFER_COMPLEX Input;
+    PACPI_EVAL_OUTPUT_BUFFER Output;
+    PUCHAR End;
+    NTSTATUS Status;
+    BOOLEAN Found;
+
+    PAGED_CODE();
+
+    Output = ExAllocatePoolZero(PagedPool, SOFTGPU_ACPI_BCL_OUTPUT_SIZE, SOFTGPU_POOL_TAG);
+    if (Output == NULL)
+        return FALSE;
+
+    RtlZeroMemory(&Input, sizeof(Input));
+    Input.Signature = DXGK_ACPI_USE_ACPI_UID;
+    Input.MethodNameAsUlong = ACPI_METHOD_OUTPUT_BCL;
+    Status = DxgkInterface->DxgkCbEvalAcpiMethod(DxgkInterface->DeviceHandle,
+                                                 ChildAcpiUid,
+                                                 &Input,
+                                                 sizeof(Input),
+                                                 Output,
+                                                 SOFTGPU_ACPI_BCL_OUTPUT_SIZE);
+    Found = Status == STATUS_BUFFER_TOO_SMALL ||
+            Status == STATUS_BUFFER_OVERFLOW ||
+            (NT_SUCCESS(Status) && SoftGpuAcpiFirstArgument(Output, SOFTGPU_ACPI_BCL_OUTPUT_SIZE, &End) != NULL);
+    ExFreePoolWithTag(Output, SOFTGPU_POOL_TAG);
+    return Found;
+}
+
 static VOID
 SoftGpuQueryAcpiPanel(
     _Inout_ PSOFTGPU_DEVICE Device,
@@ -1106,6 +1139,8 @@ SoftGpuQueryAcpiPanel(
     PACPI_METHOD_ARGUMENT Argument;
     PUCHAR End;
     ULONG Index;
+    ULONG LegacyUids[SOFTGPU_ACPI_MAX_LEGACY_OUTPUTS];
+    ULONG LegacyCount = 0;
 
     PAGED_CODE();
 
@@ -1145,7 +1180,25 @@ SoftGpuQueryAcpiPanel(
                 Device->ChildOutputTechnology = D3DKMDT_VOT_INTERNAL;
                 break;
             }
+            if (Argument->Type == ACPI_METHOD_ARGUMENT_INTEGER &&
+                Argument->DataLength >= sizeof(ULONG) &&
+                LegacyCount < RTL_NUMBER_OF(LegacyUids))
+            {
+                LegacyUids[LegacyCount++] = Argument->Argument & SOFTGPU_ACPI_DOD_ADR_MASK;
+            }
             Argument = ACPI_METHOD_NEXT_ARGUMENT(Argument);
+        }
+
+        /* _BCL belongs to the integrated panel (ACPI spec), so it names the panel when no entry has the type */
+        for (Index = 0;
+             Device->ChildOutputTechnology != D3DKMDT_VOT_INTERNAL && Index < LegacyCount;
+             Index++)
+        {
+            if (SoftGpuAcpiOutputHasBrightnessLevels(DxgkInterface, LegacyUids[Index]))
+            {
+                Device->ChildAcpiUid = LegacyUids[Index];
+                Device->ChildOutputTechnology = D3DKMDT_VOT_INTERNAL;
+            }
         }
     }
 
@@ -1363,7 +1416,7 @@ SoftGpuStartDevice(
                       sizeof(Device->DxgkInterface)));
 
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
     {
         BOOLEAN FeatureStateResolved = FALSE;
 
@@ -1375,7 +1428,7 @@ SoftGpuStartDevice(
                     sizeof(DxgkInterface->DxgkCbSignalEvent) &&
             DxgkInterface->DxgkCbSignalEvent != NULL)
         {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
             InterlockedExchange(
                 &Device->FeatureNegotiationActive, 1);
             if (DxgkInterface->Size >=
@@ -1436,7 +1489,7 @@ SoftGpuStartDevice(
                 &Device->FeatureNegotiationActive, 0);
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL < 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 3200)
             if (!FeatureStateResolved &&
                 DxgkInterface->Size >=
                     FIELD_OFFSET(DXGK_INTERFACE,
@@ -1607,7 +1660,7 @@ SoftGpuDdiStopDevice(
      * closed, remove queued work and wait for any running callback to return. */
     KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
     Device->Stopped = 1;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
     Device->FeatureNegotiationActive = 0;
 #endif
     KeReleaseSpinLock(&Device->FenceLock, OldIrql);
@@ -1715,7 +1768,7 @@ SoftGpuDdiRemoveDevice(
     Status = SoftGpuDdiStopDevice(Device);
     if (!NT_SUCCESS(Status))
         return Status;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
     {
         KIRQL OldIrql;
 
@@ -1772,7 +1825,7 @@ SoftGpuDdiGetNodeMetadata(
     RtlZeroMemory(GetNodeMetadata, sizeof(*GetNodeMetadata));
     SoftGpuPlatformFillNodeMetadata(NodeOrdinalAndAdapterIndex & 0xFFFF,
                                     GetNodeMetadata);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     GetNodeMetadata->GpuMmuSupported = SOFTGPU_GPUMMU_END_TO_END;
     GetNodeMetadata->IoMmuSupported = FALSE;
 #endif
@@ -1865,7 +1918,7 @@ SoftGpuDdiQueryAdapterInfo(
         }
         return STATUS_SUCCESS;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     case DXGKQAITYPE_GPUMMUCAPS:
     {
         /*
@@ -1959,7 +2012,7 @@ SoftGpuDdiQueryAdapterInfo(
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2600)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2600)
     case DXGKQAITYPE_WDDMDEVICECAPS:
         if (pQueryAdapterInfo->pOutputData == NULL)
             return STATUS_INVALID_PARAMETER;
@@ -2071,7 +2124,7 @@ SoftGpuDdiQueryAdapterInfo(
         return STATUS_SUCCESS;
     }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     case DXGKQAITYPE_QUERYSEGMENT4:
     {
         /* WDDM 2.0 flavour: stride-addressed descriptor array. */
@@ -2109,7 +2162,7 @@ SoftGpuDdiQueryAdapterInfo(
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     case DXGKQAITYPE_QUERYSEGMENT3:
     {
         /* WDDM 2.x flavour of QUERYSEGMENT (distinct descriptor layout). */
@@ -2172,7 +2225,7 @@ SoftGpuDdiCreateDevice(
         return STATUS_INVALID_PARAMETER;
     }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     Process = (PSOFTGPU_PROCESS)CreateDevice->hKmdProcess;
     if ((!CreateDevice->Flags.SystemDevice && Process == NULL) ||
         (Process != NULL &&
@@ -2239,7 +2292,7 @@ SoftGpuDdiDestroyDevice(
     return STATUS_SUCCESS;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
 NTSTATUS
 APIENTRY
 SoftGpuDdiCreateCpuEvent(
@@ -2400,7 +2453,7 @@ SoftGpuDdiEscape(
 }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL < 3000) && \
+#if (LIBERNT_WDDM_TARGET_LEVEL < 3000) && \
     defined(SOFTGPU_PLATFORM_PRIVATE_ESCAPE)
 NTSTATUS
 APIENTRY
@@ -2925,7 +2978,7 @@ SoftGpuDdiDestroyAllocation(
     return STATUS_SUCCESS;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 NTSTATUS
 APIENTRY
 SoftGpuDdiValidateUpdateAllocationProperty(
@@ -3099,7 +3152,7 @@ SoftGpuDdiOpenAllocation(
     Device = KmdDevice->Adapter;
     if (Device == NULL || Device->Magic != SOFTGPU_DEVICE_MAGIC)
         return STATUS_INVALID_HANDLE;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (KmdDevice->Process == NULL ||
         KmdDevice->Process->Magic != SOFTGPU_PROCESS_MAGIC ||
         KmdDevice->Process->Adapter != Device)
@@ -3290,7 +3343,7 @@ SoftGpuDdiCloseAllocation(
     Device = KmdDevice->Adapter;
     if (Device == NULL || Device->Magic != SOFTGPU_DEVICE_MAGIC)
         return STATUS_INVALID_HANDLE;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (KmdDevice->Process == NULL ||
         KmdDevice->Process->Magic != SOFTGPU_PROCESS_MAGIC ||
         KmdDevice->Process->Adapter != Device)
@@ -3557,6 +3610,8 @@ SoftGpuDdiSetPowerState(
     DbgPrint("SOFTGPU: display power %s (D%d): %lx\n", Off ? "off" : "on",
              DevicePowerState - PowerDeviceD0, Status);
     if (Status == STATUS_NOT_SUPPORTED)
+        Status = SoftGpuScanoutSetBlank(Device, Off);
+    if (Status == STATUS_NOT_SUPPORTED)
         Status = STATUS_SUCCESS;
     if (NT_SUCCESS(Status))
         Device->DisplayPowerOff = Off;
@@ -3645,7 +3700,7 @@ SoftGpuDdiControlInterrupt(
                    : DXGK_INTERRUPT_DISABLE);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
 NTSTATUS
 APIENTRY
 SoftGpuDdiControlInterrupt2(
@@ -3666,7 +3721,7 @@ SoftGpuDdiControlInterrupt2(
 }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2600)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2600)
 NTSTATUS
 APIENTRY
 SoftGpuDdiCollectDiagnosticInfo(
@@ -3710,7 +3765,7 @@ SoftGpuDdiCollectDiagnosticInfo(
             break;
 
         case DXGK_DI_BLACKSCREEN:
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2700)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2700)
             Bucket = "softgpu_blackscreen";
             Description = "softgpu_scanout_failure_state";
             BucketSize = sizeof("softgpu_blackscreen") - 1;
@@ -3751,7 +3806,7 @@ SoftGpuDdiCollectDiagnosticInfo(
     RtlZeroMemory(&Payload, sizeof(Payload));
     Payload.Size = sizeof(Payload);
     Payload.Version = SOFTGPU_DIAGNOSTIC_PAYLOAD_VERSION;
-    Payload.TargetLevel = REACTOS_WDDM_TARGET_LEVEL;
+    Payload.TargetLevel = LIBERNT_WDDM_TARGET_LEVEL;
     Payload.Type = CollectDiagnosticInfo->Type;
     Payload.AdapterContextAvailable = (Device != NULL);
     RtlCopyMemory(CollectDiagnosticInfo->pBuffer, &Payload, sizeof(Payload));
@@ -3760,7 +3815,7 @@ SoftGpuDdiCollectDiagnosticInfo(
 }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2700)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2700)
 NTSTATUS
 APIENTRY
 SoftGpuDdiControlInterrupt3(

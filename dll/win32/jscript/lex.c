@@ -450,7 +450,7 @@ HRESULT parse_decimal(const WCHAR **iter, const WCHAR *end, double *ret)
         }
 
         while(ptr < end && is_digit(*ptr)) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             int digit = *ptr++ - '0';
 
             if(e > (INT_MAX - digit) / 10)
@@ -474,7 +474,7 @@ HRESULT parse_decimal(const WCHAR **iter, const WCHAR *end, double *ret)
         return JS_E_MISSING_SEMICOLON;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HRESULT hres = decimal_to_double(*iter, ptr - *iter, ret);
 
@@ -703,7 +703,7 @@ static int next_token(parser_ctx_t *ctx, unsigned *loc, void *lval)
             switch(*ctx->ptr) {
             case '-':  /* -- or --> */
                 ctx->ptr++;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if(ctx->nl && ctx->ptr < ctx->end && *ctx->ptr == '>') {
 #else
                 if(ctx->is_html && ctx->nl && ctx->ptr < ctx->end && *ctx->ptr == '>') {

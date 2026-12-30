@@ -1,5 +1,5 @@
 
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 add_definitions(-D__WINESRC__)
 
 list(APPEND SOURCE
@@ -14,4 +14,4 @@ set_module_type(cmd win32cui UNICODE)
 target_link_libraries(cmd wine)
 add_importlibs(cmd advapi32 kernelbase msvcrt kernel32 ntdll)
 add_delay_importlibs(cmd shell32 user32)
-add_cd_file(TARGET cmd DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET cmd DESTINATION libernt/system32 FOR all)

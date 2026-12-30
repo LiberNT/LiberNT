@@ -21,9 +21,11 @@ enum Rle_EscapeCodes
 VOID DecompressBitmap(SIZEL Size, BYTE *CompressedBits, BYTE *UncompressedBits,
                       LONG Delta, ULONG Format, ULONG cjSizeImage)
 {
-    INT x = 0, y = Size.cy - 1;
+    UINT x = 0;
+    INT y = Size.cy - 1;
     INT i, c = 0, c2, length;
-    INT width = Size.cx, height = y;
+    UINT width = Size.cx;
+    INT height = y;
     BYTE *begin = CompressedBits;
     BYTE *end = CompressedBits + cjSizeImage;
     BYTE *bits = CompressedBits;
@@ -46,7 +48,7 @@ VOID DecompressBitmap(SIZEL Size, BYTE *CompressedBits, BYTE *UncompressedBits,
                 for (i = 0; i < length; i++)
                 {
                     if (x >= width) break;
-                    temp = UncompressedBits + (height - y) * Delta;
+                    temp = UncompressedBits + (LONG_PTR)(height - y) * Delta;
                     if (is4bpp)
                     {
                         temp += x / 2;
@@ -94,7 +96,7 @@ VOID DecompressBitmap(SIZEL Size, BYTE *CompressedBits, BYTE *UncompressedBits,
 
                         if (x < width)
                         {
-                            temp = UncompressedBits + (height - y) * Delta;
+                            temp = UncompressedBits + (LONG_PTR)(height - y) * Delta;
                             if (is4bpp)
                             {
                                 temp += x / 2;

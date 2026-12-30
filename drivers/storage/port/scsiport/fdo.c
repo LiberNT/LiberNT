@@ -531,7 +531,7 @@ FdoRemoveAdapter(
     }
 
     // remove the dos device link
-    WCHAR dosNameBuffer[12];
+    WCHAR dosNameBuffer[20];
     UNICODE_STRING dosDeviceName;
 
     _swprintf(dosNameBuffer, L"\\??\\Scsi%lu:", DeviceExtension->PortNumber);
@@ -543,7 +543,7 @@ FdoRemoveAdapter(
     if (DeviceExtension->DeviceStarted)
     {
         PCONFIGURATION_INFORMATION sysConfig = IoGetConfigurationInformation();
-        sysConfig->ScsiPortCount--;
+        InterlockedDecrement((PLONG)&sysConfig->ScsiPortCount);
     }
 
     // disconnect the interrupts
@@ -624,7 +624,7 @@ NTSTATUS
 FdoStartAdapter(
     _In_ PSCSI_PORT_DEVICE_EXTENSION PortExtension)
 {
-    WCHAR dosNameBuffer[12];
+    WCHAR dosNameBuffer[20];
     UNICODE_STRING dosDeviceName;
     NTSTATUS status;
 
@@ -645,7 +645,7 @@ FdoStartAdapter(
 
     // increase the port count
     PCONFIGURATION_INFORMATION sysConfig = IoGetConfigurationInformation();
-    sysConfig->ScsiPortCount++;
+    InterlockedIncrement((PLONG)&sysConfig->ScsiPortCount);
 
     // Register and enable the device interface
     status = IoRegisterDeviceInterface(PortExtension->Common.DeviceObject,

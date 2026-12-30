@@ -2212,12 +2212,6 @@ NTSTATUS NTAPI ChpeAutoNtPulseEvent(HANDLE a0, PLONG a1)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoNtPulseEvent), __typeof__(&NtPulseEvent)), "NtPulseEvent bridge signature mismatch");
 
-NTSTATUS NTAPI ChpeAutoNtQueryAttributesFile(POBJECT_ATTRIBUTES a0, PFILE_BASIC_INFORMATION a1)
-{
-    return NtQueryAttributesFile(a0, a1);
-}
-_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoNtQueryAttributesFile), __typeof__(&NtQueryAttributesFile)), "NtQueryAttributesFile bridge signature mismatch");
-
 NTSTATUS NTAPI ChpeAutoNtQueryBootEntryOrder(PULONG a0, PULONG a1)
 {
     return NtQueryBootEntryOrder(a0, a1);
@@ -4727,15 +4721,11 @@ VOID NTAPI ChpeAutoRtlExitUserProcess(NTSTATUS a0)
     RtlExitUserProcess(a0);
 }
 
-/* Native definition: sdk/lib/rtl/env.c */
-#ifdef RtlExpandEnvironmentStrings
-#undef RtlExpandEnvironmentStrings
-#endif
-NTSTATUS NTAPI RtlExpandEnvironmentStrings(ULONG a0, PVOID a1, SIZE_T a2, PVOID a3, SIZE_T a4, PVOID a5);
-NTSTATUS NTAPI ChpeAutoRtlExpandEnvironmentStrings(ULONG a0, PVOID a1, SIZE_T a2, PVOID a3, SIZE_T a4, PVOID a5)
+NTSTATUS NTAPI ChpeAutoRtlExpandEnvironmentStrings(PVOID a0, PCWSTR a1, SIZE_T a2, PWSTR a3, SIZE_T a4, PSIZE_T a5)
 {
     return RtlExpandEnvironmentStrings(a0, a1, a2, a3, a4, a5);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlExpandEnvironmentStrings), __typeof__(&RtlExpandEnvironmentStrings)), "RtlExpandEnvironmentStrings bridge signature mismatch");
 
 NTSTATUS NTAPI ChpeAutoRtlExpandEnvironmentStrings_U(PWSTR a0, PUNICODE_STRING a1, PUNICODE_STRING a2, PULONG a3)
 {
@@ -6096,7 +6086,7 @@ ULONG NTAPI ChpeAutoRtlNumberOfSetBits(PRTL_BITMAP a0)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlNumberOfSetBits), __typeof__(&RtlNumberOfSetBits)), "RtlNumberOfSetBits bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/bitmap.c */
+/* Native definition: sdk/lib/rtl/bitset.c */
 #ifdef RtlNumberOfSetBitsUlongPtr
 #undef RtlNumberOfSetBitsUlongPtr
 #endif

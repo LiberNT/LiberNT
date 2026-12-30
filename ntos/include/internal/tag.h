@@ -170,7 +170,8 @@
 
 #define TAG_SE_TOKEN_LOCK       'lTeS'
 
-#define TAG_SE_BNO                      'nBeS'
+
+#define TAG_SE_ATTRIBUTE        'tAeS'
 
 #define TAG_DACL                'lcaD'
 

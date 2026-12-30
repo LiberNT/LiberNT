@@ -216,6 +216,60 @@ cleanup:
     ok(TRUE, "[%s] completed without corruption\n", Desc);
 }
 
+static
+VOID
+CheckProtections(
+    _In_ PMDL Mdl)
+{
+    static const struct
+    {
+        ULONG Protection;
+        NTSTATUS Status;
+    } Cases[] =
+    {
+        { PAGE_READONLY, STATUS_SUCCESS },
+        { PAGE_READWRITE, STATUS_SUCCESS },
+        { PAGE_EXECUTE, STATUS_SUCCESS },
+        { PAGE_EXECUTE_READ, STATUS_SUCCESS },
+        { PAGE_EXECUTE_READWRITE, STATUS_SUCCESS },
+        { PAGE_NOACCESS, STATUS_SUCCESS },
+        { PAGE_WRITECOPY, STATUS_INVALID_PAGE_PROTECTION },
+        { PAGE_EXECUTE_WRITECOPY, STATUS_INVALID_PAGE_PROTECTION },
+        { PAGE_READONLY | PAGE_READWRITE, STATUS_INVALID_PAGE_PROTECTION },
+        { PAGE_READWRITE | PAGE_GUARD, STATUS_INVALID_PAGE_PROTECTION },
+        { PAGE_READWRITE | PAGE_NOCACHE, STATUS_INVALID_PAGE_PROTECTION },
+        { PAGE_READWRITE | PAGE_WRITECOMBINE, STATUS_INVALID_PAGE_PROTECTION },
+        { 0, STATUS_INVALID_PAGE_PROTECTION },
+        { MAXULONG, STATUS_INVALID_PAGE_PROTECTION }
+    };
+    PUCHAR Address = Mdl->MappedSystemVa;
+    SHORT Flags = Mdl->MdlFlags;
+    ULONG Index;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+    BOOLEAN Valid;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); Index++)
+    {
+        OldIrql = KeRaiseIrqlToDpcLevel();
+        Status = MmProtectMdlSystemAddress(Mdl, Cases[Index].Protection);
+        ok_irql(DISPATCH_LEVEL);
+        KeLowerIrql(OldIrql);
+        ok(Status == Cases[Index].Status, "Protection %lx returned %lx expected %lx\n",
+           Cases[Index].Protection, Status, Cases[Index].Status);
+        ok_eq_pointer(Mdl->MappedSystemVa, Address);
+        ok_eq_uint(Mdl->MdlFlags, Flags);
+        Valid = Cases[Index].Protection != PAGE_NOACCESS;
+        ok_eq_bool(MmIsAddressValid(Address), Valid);
+        ok_eq_bool(MmIsAddressValid(Address + PAGE_SIZE), Valid);
+        Status = MmProtectMdlSystemAddress(Mdl, PAGE_READWRITE);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+            return;
+        ok_eq_uint(*(volatile UCHAR *)(Address + PAGE_SIZE), PATTERN_BYTE(0));
+    }
+}
+
 /*
  * MmProtectMdlSystemAddress on a real mapped MDL: PAGE_READONLY then
  * PAGE_READWRITE must both succeed, and the buffer must read back correctly
@@ -253,6 +307,11 @@ TestProtectMdlSystemAddress(VOID)
     if (!Locked)
         goto cleanup;
 
+    Status = MmProtectMdlSystemAddress(Mdl, PAGE_READWRITE);
+    ok_eq_hex(Status, STATUS_NOT_MAPPED_VIEW);
+    Status = MmProtectMdlSystemAddress(Mdl, 0);
+    ok_eq_hex(Status, STATUS_NOT_MAPPED_VIEW);
+
     _SEH2_TRY {
         Va = MmMapLockedPagesSpecifyCache(Mdl, KernelMode, MmCached,
                                           NULL, FALSE, NormalPagePriority);
@@ -262,6 +321,8 @@ TestProtectMdlSystemAddress(VOID)
     Mapped = (Va != NULL);
     if (!ok(Mapped, "map returned NULL\n"))
         goto cleanup;
+
+    CheckProtections(Mdl);
 
     Status = STATUS_UNSUCCESSFUL;
     _SEH2_TRY {

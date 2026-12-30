@@ -88,44 +88,13 @@ HRESULT CInternetToolbar_CreateInstance(REFIID riid, void **ppv)
 #endif
 }
 
-typedef HRESULT(WINAPI * PMENUBAND_CREATEINSTANCE)(REFIID riid, void **ppv);
-typedef HRESULT(WINAPI * PMERGEDFOLDER_CREATEINSTANCE)(REFIID riid, void **ppv);
-
 HRESULT CMergedFolder_CreateInstance(REFIID riid, void **ppv)
 {
-#if USE_CUSTOM_MERGEDFOLDER
-    /* Honor an already-loaded experimental module, but do not issue a
-       failing load for a library that is not shipped */
-    HMODULE hRShell = GetModuleHandle(L"rshell.dll");
-    if (hRShell)
-    {
-        PMERGEDFOLDER_CREATEINSTANCE pCMergedFolder_CreateInstance = (PMERGEDFOLDER_CREATEINSTANCE)
-             GetProcAddress(hRShell, "CMergedFolder_CreateInstance");
-
-        if (pCMergedFolder_CreateInstance)
-        {
-            return pCMergedFolder_CreateInstance(riid, ppv);
-        }
-    }
-#endif
     return CoCreateInstance(CLSID_MergedFolder, NULL, CLSCTX_INPROC_SERVER, riid, ppv);
 }
 
 HRESULT CMenuBand_CreateInstance(REFIID iid, LPVOID *ppv)
 {
-#if USE_CUSTOM_MENUBAND
-    /* Honor an already-loaded experimental module, but do not issue a
-       failing load for a library that is not shipped */
-    HMODULE hRShell = GetModuleHandleW(L"rshell.dll");
-    if (hRShell)
-    {
-        PMENUBAND_CREATEINSTANCE func = (PMENUBAND_CREATEINSTANCE) GetProcAddress(hRShell, "CMenuBand_CreateInstance");
-        if (func)
-        {
-            return func(iid , ppv);
-        }
-    }
-#endif
     return CoCreateInstance(CLSID_MenuBand, NULL, CLSCTX_INPROC_SERVER, iid, ppv);
 }
 

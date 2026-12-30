@@ -26,18 +26,18 @@ STRINGTABLE
     IDS_TIME_INTERVAL_HOURS    " 小时"
     IDS_TIME_INTERVAL_MINUTES  " 分"
     IDS_TIME_INTERVAL_SECONDS  " 秒"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IDS_KB_FORMAT "%s KB"
     IDS_MB_FORMAT "%s MB"
     IDS_GB_FORMAT "%s GB"
     IDS_TB_FORMAT "%s TB"
     IDS_PB_FORMAT "%s PB"
     IDS_EB_FORMAT "%s EB"
-    IDS_RESTRICTED "This operation has been cancelled due to restrictions on this computer. Please contact your system administrator."
-    IDS_RESTRICTIONS "Restrictions"
-    IDS_ANY_FILE "%s File"
-    IDS_FILE "File"
-    IDS_FOLDER "Folder"
+    IDS_RESTRICTED "由于本计算机的限制，此操作已被取消。请与系统管理员联系。"
+    IDS_RESTRICTIONS "限制"
+    IDS_ANY_FILE "%s 文件"
+    IDS_FILE "文件"
+    IDS_FOLDER "文件夹"
 #endif
 }
 

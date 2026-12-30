@@ -1,0 +1,35 @@
+/*
+ * PROJECT:     LiberNT AppX Deployment Service
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Private interface between the package manager classes and the service
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <ms-dtyp.idl>
+
+[
+    uuid(5e0c0f0b-6b1f-4c3f-9c1e-2f7a86d3b9a4),
+    version(1.0),
+    pointer_default(unique),
+    endpoint("ncalrpc:[AppXSvc]")
+]
+interface IAppxDeployment
+{
+    LONG
+    __stdcall
+    AppxRpcRegister(
+        [in] handle_t Binding,
+        [in, ref, string] const WCHAR *ManifestPath,
+        [in] DWORD Options,
+        [out, ref] LONG *Detail,
+        [out, ref, string] WCHAR **Text);
+
+    LONG
+    __stdcall
+    AppxRpcRemove(
+        [in] handle_t Binding,
+        [in, ref, string] const WCHAR *FullName,
+        [in] DWORD Options,
+        [out, ref] LONG *Detail,
+        [out, ref, string] WCHAR **Text);
+}

@@ -20,6 +20,17 @@ static inline UINT Native12SelectDdiBuild(const UINT64 *versions, UINT32 count)
     return best;
 }
 
+#define NATIVE12_MAXIMUM_PIPELINE_LEVEL D3D12DDI_3DPIPELINELEVEL_12_2
+
+/* The older query cannot name a level above 12_1. The newer one takes the maximum of the runtime, and the driver stays
+ * below it; an answer that breaks this contract or names no known level leaves the older one in place. */
+static inline D3D12DDI_3DPIPELINELEVEL Native12SelectPipelineLevel(D3D12DDI_3DPIPELINELEVEL older, HRESULT hr,
+        D3D12DDI_3DPIPELINELEVEL newer)
+{
+    if (FAILED(hr) || newer <= older || newer > NATIVE12_MAXIMUM_PIPELINE_LEVEL) return older;
+    return newer;
+}
+
 static inline D3D12DDI_RASTERIZER_DESC_0010 Native12RasterizerDesc0010(const D3D12DDI_RASTERIZER_DESC_0102 &input)
 {
     D3D12DDI_RASTERIZER_DESC_0010 output = {};

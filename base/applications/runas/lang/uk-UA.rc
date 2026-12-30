@@ -1,0 +1,31 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE01 "ВИКОРИСТАННЯ RUNAS\n\n"
+    IDS_USAGE02 "RUNAS [ [/noprofile | /profile] [/env] [/savecred | /netonly] ]\n"
+    IDS_USAGE03 "      /user:<UserName> program\n\n"
+    IDS_USAGE04 "RUNAS [ [/noprofile | /profile] [/env] [/savecred | /netonly] ]\n"
+    IDS_USAGE05 "      /smartcard [/user:<UserName>] program\n\n"
+    IDS_USAGE06 "   /noprofile      не завантажувати профіль користувача.\n"
+    IDS_USAGE07 "                   Це пришвидшує запуск програми, але може спричинити\n"
+    IDS_USAGE08 "                   неправильну роботу деяких програм.\n"
+    IDS_USAGE09 "   /profile        завантажувати профіль користувача.\n"
+    IDS_USAGE10 "                   Використовується за замовчуванням.\n" 
+    IDS_USAGE11 "   /env            використовувати поточне середовище замість середовища користувача.\n"
+    IDS_USAGE12 "   /netonly        використовувати вказані облікові дані лише для\n"
+    IDS_USAGE13 "                   віддаленого доступу.\n"
+    IDS_USAGE14 "   /savecred       Ще не реалізовано.\n"
+    IDS_USAGE15 "   /smartcard      Ще не реалізовано.\n"
+    IDS_USAGE16 "   /user           <UserName> у форматі USER@DOMAIN або DOMAIN\\USER\n"
+    IDS_USAGE17 "   program         командний рядок для EXE. Дивіться приклади нижче\n\n"
+    IDS_USAGE18 "Приклад:\n"
+    IDS_USAGE19 "> runas /noprofile /user:mymachine\\administrator cmd\n\n"
+    IDS_USAGE20 "ПРИМІТКА: /profile несумісний із /netonly.\n"
+
+    IDS_START     "Спроба запуску %s від імені користувача ""%s\\%s""...\n"
+    IDS_RUN_ERROR "ПОМИЛКА RUNAS: Не вдалося запустити %s\n"
+    IDS_INTERNAL_ERROR "ПОМИЛКА RUNAS: Внутрішня помилка %ld\n"
+
+    IDS_PASSWORD  "Введіть пароль для ""%s\\%s"": "
+END
