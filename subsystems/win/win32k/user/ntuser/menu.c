@@ -5537,6 +5537,25 @@ IntTrackPopupMenuEx(
     return ret;
 }
 
+VOID FASTCALL
+MenuFreePopup(PWND Wnd)
+{
+  PPOPUPMENU pPopupMenu = ((PMENUWND)Wnd)->ppopupmenu;
+
+  ASSERT(UserIsEnteredExclusive());
+  ASSERT(Wnd->fnid == FNID_MENU);
+  ASSERT(pPopupMenu != NULL);
+  ASSERT(pPopupMenu->spwndPopupMenu == Wnd);
+
+  if (pPopupMenu->spmenu)
+  {
+     IntReleaseMenuObject(pPopupMenu->spmenu);
+  }
+  DesktopHeapFree(Wnd->head.rpdesk, pPopupMenu);
+  ((PMENUWND)Wnd)->ppopupmenu = NULL;
+  Wnd->fnid = FNID_DESTROY;
+}
+
 //
 // Menu Class Proc.
 //
@@ -5664,16 +5683,8 @@ PopupMenuWndProc(
       break;
 
     case WM_NCDESTROY:
-      {
-         if (pPopupMenu->spmenu)
-         {
-            IntReleaseMenuObject(pPopupMenu->spmenu);
-         }
-         DesktopHeapFree(Wnd->head.rpdesk, pPopupMenu );
-         ((PMENUWND)Wnd)->ppopupmenu = 0;
-         Wnd->fnid = FNID_DESTROY;
-         break;
-      }
+      MenuFreePopup(Wnd);
+      break;
 
     case MM_SETMENUHANDLE: // wine'isms
     case MN_SETHMENU:

@@ -723,6 +723,10 @@ LRESULT co_UserFreeWindow(PWND Window,
       ExFreePoolWithTag(Children, USERTAG_WINDOWLIST);
    }
 
+   /* The window of an ended thread gets no WM_NCDESTROY */
+   if (Window->fnid == FNID_MENU)
+      MenuFreePopup(Window);
+
    UserClipboardFreeWindow(Window);
 
    DestroyTimersForWindow(ThreadData, Window);
