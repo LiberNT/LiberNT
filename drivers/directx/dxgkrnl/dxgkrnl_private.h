@@ -1430,7 +1430,7 @@ struct _DXGKRNL_ADAPTER
      * DxgkDdiQueryAdapterInfo(DXGKQAITYPE_DRIVERCAPS), queried once.
      * All state is written from the display IOCTL dispatch at PASSIVE_LEVEL.
      */
-    BOOLEAN                     PointerCapsQueried;
+    LONG                        PointerCapsQueried;
     BOOLEAN                     PointerHwSupported;
     ULONG                       PointerMaxWidth;
     ULONG                       PointerMaxHeight;

@@ -8821,7 +8821,7 @@ DxgkCbNotifyCursorSupportChange(
         return STATUS_INVALID_PARAMETER;
     }
 
-    Adapter->PointerCapsQueried = FALSE;
+    InterlockedExchange(&Adapter->PointerCapsQueried, FALSE);
     ExReleaseRundownProtection(&Adapter->ReverseCallbackRundownRef);
     /* FIXME: win32k is not told to re-query pointer capabilities; the next pointer request re-reads them */
     return STATUS_SUCCESS;

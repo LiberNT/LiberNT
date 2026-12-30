@@ -5721,6 +5721,7 @@ DxgkpPointerBridgeSupported(
 {
     UCHAR CapsBuffer[DXGKP_DRIVERCAPS_QUERY_SIZE];
     PDXGK_DRIVERCAPS Caps = (PDXGK_DRIVERCAPS)CapsBuffer;
+    BOOLEAN Supported;
     NTSTATUS Status;
 
     if (Adapter == NULL || Adapter->MiniportContext == NULL)
@@ -5730,39 +5731,29 @@ DxgkpPointerBridgeSupported(
     if (!*(volatile BOOLEAN *)&Adapter->VidPnCommitted || *(volatile BOOLEAN *)&Adapter->HeadlessDesktop)
         return FALSE;
 
-    if (Adapter->PointerCapsQueried)
+    if (InterlockedCompareExchange(&Adapter->PointerCapsQueried, 0, 0))
         return Adapter->PointerHwSupported;
 
-    Adapter->PointerCapsQueried = TRUE;
-    Adapter->PointerHwSupported = FALSE;
-
-    if (DXGK_CB(Adapter, DxgkDdiSetPointerShape) == NULL ||
-        DXGK_CB(Adapter, DxgkDdiSetPointerPosition) == NULL)
-    {
-        return FALSE;
-    }
-
     Status = DxgkpGetDriverCaps(Adapter, Caps);
+    Supported = NT_SUCCESS(Status) &&
+                DXGK_CB(Adapter, DxgkDdiSetPointerShape) != NULL &&
+                DXGK_CB(Adapter, DxgkDdiSetPointerPosition) != NULL &&
+                Caps->PointerCaps.Color &&
+                Caps->MaxPointerWidth != 0 &&
+                Caps->MaxPointerHeight != 0;
 
-    if (!NT_SUCCESS(Status) ||
-        !Caps->PointerCaps.Color ||
-        Caps->MaxPointerWidth == 0 ||
-        Caps->MaxPointerHeight == 0)
+    DXGKRNL_TRACE("DxgkpPointerBridgeSupported: hardware pointer %u "
+                  "(status=0x%08lX color=%u %ux%u)\n",
+                  Supported, Status, Caps->PointerCaps.Color,
+                  Caps->MaxPointerWidth, Caps->MaxPointerHeight);
+    if (Supported)
     {
-        DXGKRNL_TRACE("DxgkpPointerBridgeSupported: no hardware pointer "
-                      "(status=0x%08lX color=%u %ux%u)\n",
-                      Status, Caps->PointerCaps.Color,
-                      Caps->MaxPointerWidth, Caps->MaxPointerHeight);
-        return FALSE;
+        Adapter->PointerMaxWidth = Caps->MaxPointerWidth;
+        Adapter->PointerMaxHeight = Caps->MaxPointerHeight;
     }
-
-    Adapter->PointerMaxWidth = Caps->MaxPointerWidth;
-    Adapter->PointerMaxHeight = Caps->MaxPointerHeight;
-    Adapter->PointerHwSupported = TRUE;
-
-    DXGKRNL_TRACE("DxgkpPointerBridgeSupported: hardware pointer %lux%lu\n",
-                  Adapter->PointerMaxWidth, Adapter->PointerMaxHeight);
-    return TRUE;
+    Adapter->PointerHwSupported = Supported;
+    InterlockedExchange(&Adapter->PointerCapsQueried, TRUE);
+    return Supported;
 }
 
 /* Push the tracked pointer position/visibility to the miniport. */
