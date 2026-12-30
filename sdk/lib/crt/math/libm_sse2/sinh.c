@@ -265,12 +265,13 @@ double sinh(double x)
 
   if (y >= max_sinh_arg)
     {
+      const int ovf_flags = SINH_OVERFLOW_FLAGS;
       if (xneg)
         return _handle_error("sinh", OP_SINH, NINFBITPATT_DP64, _OVERFLOW,
-                            AMD_F_OVERFLOW, ERANGE, x, 0.0, 1);
+                            ovf_flags, ERANGE, x, 0.0, 1);
       else
         return _handle_error("sinh", OP_SINH, PINFBITPATT_DP64, _OVERFLOW,
-                            AMD_F_OVERFLOW, ERANGE, x, 0.0, 1);
+                            ovf_flags, ERANGE, x, 0.0, 1);
     }
   else if (y >= small_threshold)
     {

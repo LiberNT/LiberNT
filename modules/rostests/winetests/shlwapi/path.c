@@ -71,7 +71,7 @@ static void test_PathBuildRootBounds(void)
 }
 
 static BOOL (WINAPI *pPathIsValidCharA)(char,DWORD);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathIsSystemFolderA(void)
 {
     static const struct
@@ -97,7 +97,7 @@ static void test_PathIsSystemFolderA(void)
 #endif
 
 static BOOL (WINAPI *pPathIsValidCharW)(WCHAR,DWORD);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathRemoveArgsW(void)
 {
     static const struct
@@ -126,7 +126,7 @@ static void test_PathRemoveArgsW(void)
 #endif
 
 static LPWSTR  (WINAPI *pPathCombineW)(LPWSTR, LPCWSTR, LPCWSTR);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathRemoveArgsA(void)
 {
     static const struct
@@ -155,7 +155,7 @@ static void test_PathRemoveArgsA(void)
 #endif
 
 static HRESULT (WINAPI *pPathCreateFromUrlA)(LPCSTR, LPSTR, LPDWORD, DWORD);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathIsContentTypeW(void)
 {
     static const WCHAR html[] = L"text/html";
@@ -200,7 +200,7 @@ static void test_PathIsContentTypeW(void)
 #endif
 
 static HRESULT (WINAPI *pPathCreateFromUrlW)(LPCWSTR, LPWSTR, LPDWORD, DWORD);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathIsDirectoryW(void)
 {
     static const BOOL expected[] = { FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_DIRECTORY, FALSE, FALSE };
@@ -247,7 +247,7 @@ static void test_PathIsDirectoryW(void)
 #endif
 
 static HRESULT (WINAPI *pPathCreateFromUrlAlloc)(LPCWSTR, LPWSTR*, DWORD);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathMakePrettyW(void)
 {
     static const struct
@@ -280,7 +280,7 @@ static void test_PathMakePrettyW(void)
 #endif
 
 static BOOL    (WINAPI *pPathAppendA)(LPSTR, LPCSTR);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathIsDirectoryA(void)
 {
     static const BOOL expected[] = { FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_DIRECTORY, FALSE, FALSE };
@@ -327,7 +327,7 @@ static void test_PathIsDirectoryA(void)
 #endif
 
 static BOOL    (WINAPI *pPathUnExpandEnvStringsA)(LPCSTR, LPSTR, UINT);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathIsContentTypeA(void)
 {
     static const struct
@@ -354,7 +354,7 @@ static void test_PathIsContentTypeA(void)
 #endif
 
 static BOOL    (WINAPI *pPathUnExpandEnvStringsW)(LPCWSTR, LPWSTR, UINT);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathIsNetworkPath(void)
 {
     static const struct
@@ -385,7 +385,7 @@ static void test_PathIsNetworkPath(void)
 #endif
 
 static BOOL    (WINAPI *pPathIsRelativeA)(LPCSTR);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathIsSystemFolderW(void)
 {
     static const struct
@@ -564,7 +564,7 @@ static const struct {
 };
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathIsURLW(void)
 {
     static const struct
@@ -669,7 +669,7 @@ static const struct {
     { "\"",                        ""               }
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_PathMatchSpecW(void)
 {
     static const struct
@@ -1193,7 +1193,7 @@ static void test_PathMakePretty(void)
 {
    char buff[MAX_PATH];
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathMakePrettyW();
 #endif
    ok (PathMakePrettyA(NULL) == FALSE, "PathMakePretty: NULL path succeeded\n");
@@ -3216,43 +3216,43 @@ START_TEST(path)
         return;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathIsSystemFolderA();
 #endif
     pPathCreateFromUrlA = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlA");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathRemoveArgsA();
 #endif
     pPathCreateFromUrlW = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlW");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathIsContentTypeA();
 #endif
     pPathCreateFromUrlAlloc = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlAlloc");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathMatchSpecW();
 #endif
     pPathCombineW = (void*)GetProcAddress(hShlwapi, "PathCombineW");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathIsDirectoryW();
 #endif
     pPathIsValidCharA = (void*)GetProcAddress(hShlwapi, (LPSTR)455);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathIsContentTypeW();
 #endif
     pPathIsValidCharW = (void*)GetProcAddress(hShlwapi, (LPSTR)456);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathIsDirectoryA();
 #endif
     pPathAppendA = (void*)GetProcAddress(hShlwapi, "PathAppendA");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathIsSystemFolderW();
 #endif
     pPathUnExpandEnvStringsA = (void*)GetProcAddress(hShlwapi, "PathUnExpandEnvStringsA");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathIsNetworkPath();
 #endif
     pPathUnExpandEnvStringsW = (void*)GetProcAddress(hShlwapi, "PathUnExpandEnvStringsW");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathRemoveArgsW();
 #endif
     pPathIsRelativeA = (void*)GetProcAddress(hShlwapi, "PathIsRelativeA");
@@ -3264,7 +3264,7 @@ START_TEST(path)
     test_PathCreateFromUrl();
     test_PathIsFileSpec();
     test_PathIsUrl();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_PathIsURLW();
 #endif
 

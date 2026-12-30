@@ -32,6 +32,7 @@
 DBG_DEFAULT_CHANNEL(UserMenu);
 #else
 #include <user32.h>
+#include <usp10.h>
 #include <wine/debug.h>
 WINE_DEFAULT_DEBUG_CHANNEL(text);
 #endif
@@ -287,7 +288,7 @@ static void TEXT_PathEllipsify (HDC hdc, WCHAR *str, unsigned int max_len,
     lastFwdSlash = strrchrW (str, FORWARD_SLASH);
 #endif
     lastSlash = lastBkSlash > lastFwdSlash ? lastBkSlash : lastFwdSlash;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!lastSlash) lastSlash = str + *len_str;
 #else
     if (!lastSlash) lastSlash = str;
@@ -880,6 +881,59 @@ static const WCHAR *TEXT_NextLineW( HDC hdc, const WCHAR *str, int *count,
 }
 
 
+/*********************************************************************
+ *                      TEXT_LengthDrawn (static)
+ *
+ *  Return the number of characters that a line adds to uiLengthDrawn
+ *
+ * A line counts the characters taken from the text.  If an ellipsis shortens
+ * it, only the characters that are kept and the ellipsis count.  Without
+ * DT_SINGLELINE this applies only to the last line that fits in the rectangle.
+ *
+ * Parameters
+ *   str        [in] The start of the line in the original text
+ *   used       [in] The number of characters taken from the original text
+ *   line       [in] The resulting line
+ *   len        [in] The number of characters in the resulting line
+ *   format     [in] The format flags in effect
+ *   last_line  [in] TRUE if this is the last line that fits
+ *   pellip     [in] The ellipsification results
+ */
+static int TEXT_LengthDrawn (const WCHAR *str, int used, const WCHAR *line,
+                             int len, DWORD format, int last_line,
+                             const ellipsis_data *pellip)
+{
+    DWORD end_ellipsis = DT_END_ELLIPSIS;
+    int left;
+    const WCHAR *end;
+
+    if (format & DT_SINGLELINE)
+        end_ellipsis |= DT_WORD_ELLIPSIS;
+    else if (!last_line)
+        return used;
+
+    if (!pellip->len)
+        return used;
+
+    /* DT_PATH_ELLIPSIS alone changes the count only at a backslash */
+    if (!(format & end_ellipsis) &&
+        (!pellip->after || line[len - pellip->after] != BACK_SLASH))
+        return used;
+
+    if (!pellip->after)
+    {
+        /* The prefixes of the kept characters count too */
+        TEXT_SkipChars (&left, &end, used, str, used, min(len - pellip->len, used),
+                        !(format & DT_NOPREFIX));
+
+        /* An ellipsis in front of a tab does not shorten the text before it */
+        if (left > 0 && *end == TAB && (format & DT_EXPANDTABS))
+            return used;
+        len = used - left + pellip->len;
+    }
+    return min(len, used);
+}
+
 /***********************************************************************
  *                      TEXT_DrawUnderscore
  *
@@ -891,11 +945,13 @@ static const WCHAR *TEXT_NextLineW( HDC hdc, const WCHAR *str, int *count,
  *   y          [in] The y location of where the underscore should appear
  *                   (logical coordinates)
  *   str        [in] The text of the line segment
+ *   len        [in] The number of characters in the line segment
  *   offset     [in] The offset of the underscored character within str
+ *   rtl        [in] The segment is read from right to left
  *   rect       [in] Clipping rectangle (if not NULL)
  */
 /* Synced with wine 1.1.32 */
-static void TEXT_DrawUnderscore (HDC hdc, int x, int y, const WCHAR *str, int offset, const RECT *rect)
+static void TEXT_DrawUnderscore (HDC hdc, int x, int y, const WCHAR *str, int len, int offset, BOOL rtl, const RECT *rect)
 {
     int prefix_x;
     int prefix_end;
@@ -915,6 +971,28 @@ static void TEXT_DrawUnderscore (HDC hdc, int x, int y, const WCHAR *str, int of
 #endif
     prefix_end = x + size.cx - 1;
     /* The above method may eventually be slightly wrong due to kerning etc. */
+#ifndef _WIN32K_
+    rtl = rtl || (GetLayout (hdc) & LAYOUT_RTL) || (GetTextAlign (hdc) & TA_RTLREADING);
+    if (rtl || ScriptIsComplex (str, len, SIC_COMPLEX) == S_OK)
+    {
+        SCRIPT_CONTROL control = { 0 };
+        SCRIPT_STATE state = { 0 };
+        SCRIPT_STRING_ANALYSIS analysis;
+        int leading, trailing;
+
+        if (ScriptStringAnalyse (hdc, str, len, 3 * len / 2 + 16, -1, SSA_GLYPHS | SSA_FALLBACK | (rtl ? SSA_RTL : 0), 0,
+                                 &control, &state, NULL, NULL, NULL, &analysis) == S_OK)
+        {
+            if (ScriptStringCPtoX (analysis, offset, FALSE, &leading) == S_OK &&
+                ScriptStringCPtoX (analysis, offset, TRUE, &trailing) == S_OK)
+            {
+                prefix_x = x + min (leading, trailing);
+                prefix_end = x + max (leading, trailing) - 1;
+            }
+            ScriptStringFree (&analysis);
+        }
+    }
+#endif
 
     /* Check for clipping */
     if (rect)
@@ -1093,7 +1171,9 @@ INT WINAPI DrawTextExWorker( HDC hdc,
     int last_line;
     int tabwidth /* to keep gcc happy */ = 0;
     int prefix_offset;
-    ellipsis_data ellip;
+    ellipsis_data ellip = {0};
+    const WCHAR *line_start;
+    int line_count, drawn = 0;
     BOOL invert_y=FALSE;
 
 #ifdef _WIN32K_
@@ -1165,6 +1245,8 @@ INT WINAPI DrawTextExWorker( HDC hdc,
 #endif
         if (count == 0)
         {
+            if (dtp)
+                dtp->uiLengthDrawn = 0;
             if( flags & DT_CALCRECT)
             {
                 rect->right = rect->left;
@@ -1218,9 +1300,13 @@ INT WINAPI DrawTextExWorker( HDC hdc,
             last_line = !(flags & DT_NOCLIP) && y - ((flags & DT_EDITCONTROL) ? 2*lh : lh) < rect->bottom;
 	else
             last_line = !(flags & DT_NOCLIP) && y + ((flags & DT_EDITCONTROL) ? 2*lh : lh) > rect->bottom;
+	line_start = strPtr;
+	line_count = count;
 	strPtr = TEXT_NextLineW(hdc, strPtr, &count, line, &len, width, flags, &size, last_line, &p_retstr, tabwidth, &prefix_offset, &ellip);
+	if (dtp)
+	    drawn = TEXT_LengthDrawn(line_start, line_count - count, line, len, flags, last_line, &ellip);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (flags & DT_CENTER)
     {
         if (((rect->right - rect->left) < size.cx) && (flags & DT_CALCRECT))
@@ -1240,7 +1326,7 @@ INT WINAPI DrawTextExWorker( HDC hdc,
 
 	if (flags & DT_SINGLELINE)
 	{
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (flags & DT_VCENTER) y = rect->top +
             (rect->bottom - rect->top + (invert_y ? size.cy : -size.cy)) / 2;
         else if (flags & DT_BOTTOM)
@@ -1301,9 +1387,10 @@ INT WINAPI DrawTextExWorker( HDC hdc,
 #endif
                     return 0;
                 }
-                if (prefix_offset != -1 && prefix_offset < len_seg)
+                if (prefix_offset != -1 && prefix_offset < len_seg && !(flags & DT_HIDEPREFIX))
                 {
-                    TEXT_DrawUnderscore (hdc, xseg, y + tm.tmAscent + 1, str, prefix_offset, (flags & DT_NOCLIP) ? NULL : rect);
+                    TEXT_DrawUnderscore (hdc, xseg, y + tm.tmAscent + 1, str, len_seg, prefix_offset,
+                                         (flags & DT_RTLREADING) != 0, (flags & DT_NOCLIP) ? NULL : rect);
                 }
                 len -= len_seg;
                 str += len_seg;
@@ -1335,7 +1422,7 @@ INT WINAPI DrawTextExWorker( HDC hdc,
 
         y += invert_y ? -lh : lh;
         if (dtp)
-            dtp->uiLengthDrawn += len;
+            dtp->uiLengthDrawn += drawn;
     }
     while (strPtr && !last_line);
 

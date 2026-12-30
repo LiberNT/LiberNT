@@ -46,7 +46,7 @@
 #include "tlogstg.h"
 #include "exdispid.h"
 #include "mshtml_test.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "httpserver.h"
 #endif
 #include "mscoree.h"
@@ -9842,7 +9842,7 @@ START_TEST(htmldoc)
 
     container_hwnd = create_container_window();
     register_protocol();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The http checks load their pages from a loopback server, with their URLs unchanged */
     ok(start_local_http_server(NULL), "the local http server did not start\n");
 #endif
@@ -9875,7 +9875,7 @@ START_TEST(htmldoc)
     test_com_aggregation(&CLSID_HTMLDocument);
     test_iframes();
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     stop_local_http_server();
 #endif
     DestroyWindow(container_hwnd);

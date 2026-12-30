@@ -39,14 +39,14 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(path);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 /* The PathCch functions use size_t, but Wine's implementation uses SIZE_T,
  * so temporarily change the define'd SIZE_T type to the compatible one... */
 #undef SIZE_T
 #define SIZE_T size_t
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 
 static const char hexDigits[] = "0123456789ABCDEF";
@@ -1057,7 +1057,7 @@ BOOL WINAPI PathIsUNCA(const char *path)
 {
     TRACE("%s\n", wine_dbgstr_a(path));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!path || path[0] != '\\' || path[1] != '\\')
         return FALSE;
     if (path[2] == '?' && (path[3] == '\\' || !path[3]))
@@ -1072,7 +1072,7 @@ BOOL WINAPI PathIsUNCW(const WCHAR *path)
 {
     TRACE("%s\n", wine_dbgstr_w(path));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!path || path[0] != '\\' || path[1] != '\\')
         return FALSE;
     if (path[2] == '?' && (path[3] == '\\' || !path[3]))
@@ -1478,7 +1478,7 @@ BOOL WINAPI PathCanonicalizeW(WCHAR *buffer, const WCHAR *path)
             *dst++ = *src++;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         WCHAR *seg = dst;
         BOOL dots_only = TRUE;
@@ -1975,7 +1975,7 @@ BOOL WINAPI PathIsUNCServerA(const char *path)
     if (!(path && path[0] == '\\' && path[1] == '\\'))
         return FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (path[2] == '?' && (path[3] == '\\' || !path[3]))
         return FALSE;
 #endif
@@ -1998,7 +1998,7 @@ BOOL WINAPI PathIsUNCServerW(const WCHAR *path)
     if (!(path && path[0] == '\\' && path[1] == '\\'))
         return FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (path[2] == '?' && (path[3] == '\\' || !path[3]))
         return FALSE;
 #endif
@@ -3423,7 +3423,7 @@ static BOOL url_needs_escape(WCHAR ch, DWORD flags, DWORD int_flags)
     if (flags & URL_ESCAPE_SPACES_ONLY)
         return ch == ' ';
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((flags & URL_ESCAPE_ASCII_URI_COMPONENT) && ch < 0x80 && ch != '/')
         return !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
                  (ch >= '0' && ch <= '9') || ch == '-' || ch == '.' || ch == '_' || ch == '~');
@@ -3481,7 +3481,7 @@ HRESULT WINAPI UrlEscapeA(const char *url, char *escaped, DWORD *escaped_len, DW
     if (!RtlCreateUnicodeStringFromAsciiz(&urlW, url))
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (flags & (URL_ESCAPE_AS_UTF8 | URL_ESCAPE_ASCII_URI_COMPONENT))
 #else
     if (flags & URL_ESCAPE_AS_UTF8)
@@ -3530,7 +3530,7 @@ static inline void append_escaped_span(WCHAR *buffer, DWORD capacity, ULONGLONG 
     *length += count;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Copy the scheme and authority, leaving just the URI path for percent-encoding. */
 static const WCHAR *escape_uri_prefix(const WCHAR *url, const PARSEDURLW *parsed, DWORD *flags,
                                       WCHAR *buffer, DWORD capacity, ULONGLONG *length)
@@ -3607,7 +3607,7 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
     INT i, len;
     HRESULT hr;
     SIZE_T bytes;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const BOOL escape_uri = (flags & (URL_ESCAPE_SPACES_ONLY | URL_ESCAPE_ASCII_URI_COMPONENT)) ==
                            URL_ESCAPE_ASCII_URI_COMPONENT;
 #endif
@@ -3619,7 +3619,7 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
 
     if (flags & ~(URL_ESCAPE_SPACES_ONLY | URL_ESCAPE_SEGMENT_ONLY | URL_DONT_ESCAPE_EXTRA_INFO |
             URL_ESCAPE_PERCENT | URL_ESCAPE_AS_UTF8
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             | URL_ESCAPE_ASCII_URI_COMPONENT
 #endif
             ))
@@ -3678,7 +3678,7 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
                 int_flags |= WINE_URL_ESCAPE_SLASH;
             break;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (escape_uri)
             src = escape_uri_prefix(url, &parsed_url, &int_flags, dst, *escaped_len, &needed);
 #endif
@@ -3719,7 +3719,7 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
         }
         if (len == 0)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (escape_uri && !stop_escaping && cur == '#' &&
                 (int_flags & (WINE_URL_STOP_ON_HASH | WINE_URL_STOP_ON_QUESTION)) ==
                 (WINE_URL_STOP_ON_HASH | WINE_URL_STOP_ON_QUESTION))
@@ -4503,6 +4503,22 @@ HRESULT WINAPI UrlCanonicalizeW(const WCHAR *src_url, WCHAR *canonicalized, DWOR
     return hr;
 }
 
+#ifdef __LIBERNT__
+static HRESULT url_copy_to_ansi(const WCHAR *url, char *out, DWORD *out_len)
+{
+    DWORD len = WideCharToMultiByte(CP_ACP, 0, url, -1, NULL, 0, NULL, NULL);
+
+    if (!out || len > *out_len)
+    {
+        *out_len = len;
+        return E_POINTER;
+    }
+    WideCharToMultiByte(CP_ACP, 0, url, -1, out, *out_len, NULL, NULL);
+    *out_len = len - 1;
+    return S_OK;
+}
+#endif
+
 HRESULT WINAPI UrlApplySchemeA(const char *url, char *out, DWORD *out_len, DWORD flags)
 {
     LPWSTR inW, outW;
@@ -4514,6 +4530,23 @@ HRESULT WINAPI UrlApplySchemeA(const char *url, char *out, DWORD *out_len, DWORD
     if (!url || !out || !out_len)
         return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    len = INTERNET_MAX_URL_LENGTH;
+    inW = heap_strdupAtoW(url);
+    outW = heap_alloc(len * sizeof(WCHAR));
+    hr = inW && outW ? UrlApplySchemeW(inW, outW, &len, flags) : E_OUTOFMEMORY;
+    if (hr == E_POINTER)
+    {
+        heap_free(outW);
+        outW = heap_alloc(len * sizeof(WCHAR));
+        hr = outW ? UrlApplySchemeW(inW, outW, &len, flags) : E_OUTOFMEMORY;
+    }
+    if (hr == S_OK)
+        hr = url_copy_to_ansi(outW, out, out_len);
+    heap_free(outW);
+    heap_free(inW);
+    return hr;
+#else
     inW = heap_alloc(2 * INTERNET_MAX_URL_LENGTH * sizeof(WCHAR));
     outW = inW + INTERNET_MAX_URL_LENGTH;
 
@@ -4541,6 +4574,7 @@ cleanup:
     *out_len = len;
     heap_free(inW);
     return hr;
+#endif
 }
 
 static HRESULT url_guess_scheme(const WCHAR *url, WCHAR *out, DWORD *out_len)
@@ -4570,7 +4604,7 @@ static HRESULT url_guess_scheme(const WCHAR *url, WCHAR *out, DWORD *out_len)
             j = ChrCmpIW(Wxx, Wyy);
             if (j) break;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((i == value_len) && !j && url[value_len])
 #else
         if ((i == value_len) && !j)
@@ -4744,7 +4778,7 @@ INT WINAPI UrlCompareW(const WCHAR *url1, const WCHAR *url2, BOOL ignore_slash)
     return -1;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static bool scheme_has_authority( URL_SCHEME scheme )
 {
     switch (scheme)
@@ -4766,7 +4800,7 @@ static bool scheme_has_authority( URL_SCHEME scheme )
 
 HRESULT WINAPI UrlFixupW(const WCHAR *url, WCHAR *translatedUrl, DWORD maxChars)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR fixed[INTERNET_MAX_URL_LENGTH];
     const WCHAR *rest;
     PARSEDURLW base;
@@ -4857,12 +4891,35 @@ const WCHAR * WINAPI UrlGetLocationW(const WCHAR *url)
 HRESULT WINAPI UrlGetPartA(const char *url, char *out, DWORD *out_len, DWORD part, DWORD flags)
 {
     LPWSTR inW, outW;
+#ifdef __LIBERNT__
+    DWORD len;
+#else
     DWORD len, len2;
+#endif
     HRESULT hr;
 
     if (!url || !out || !out_len || !*out_len)
         return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    len = INTERNET_MAX_URL_LENGTH;
+    inW = heap_strdupAtoW(url);
+    outW = heap_alloc(len * sizeof(WCHAR));
+    hr = inW && outW ? UrlGetPartW(inW, outW, &len, part, flags) : E_OUTOFMEMORY;
+    if (hr == E_POINTER)
+    {
+        heap_free(outW);
+        outW = heap_alloc(len * sizeof(WCHAR));
+        hr = outW ? UrlGetPartW(inW, outW, &len, part, flags) : E_OUTOFMEMORY;
+    }
+    if (hr == S_OK)
+        hr = url_copy_to_ansi(outW, out, out_len);
+    if (hr == S_OK && !*out_len)
+        hr = S_FALSE;
+    heap_free(outW);
+    heap_free(inW);
+    return hr;
+#else
     inW = heap_alloc(2 * INTERNET_MAX_URL_LENGTH * sizeof(WCHAR));
     outW = inW + INTERNET_MAX_URL_LENGTH;
 
@@ -4888,6 +4945,7 @@ HRESULT WINAPI UrlGetPartA(const char *url, char *out, DWORD *out_len, DWORD par
     heap_free(inW);
     if (hr == S_OK && !*out_len) hr = S_FALSE;
     return hr;
+#endif
 }
 
 static const WCHAR *parse_url_element( const WCHAR *url, const WCHAR *separators )
@@ -5135,7 +5193,7 @@ BOOL WINAPI UrlIsA(const char *url, URLIS Urlis)
     case URLIS_URL:
         return PathIsURLA(url);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case URLIS_HASQUERY:
         return url[strcspn(url, "?#")] == '?';
 
@@ -5190,7 +5248,7 @@ BOOL WINAPI UrlIsW(const WCHAR *url, URLIS Urlis)
     case URLIS_URL:
         return PathIsURLW(url);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case URLIS_HASQUERY:
         return url[wcscspn(url, L"?#")] == '?';
 
@@ -5286,7 +5344,11 @@ HRESULT WINAPI UrlCreateFromPathW(const WCHAR *path, WCHAR *url, DWORD *url_len,
 HRESULT WINAPI UrlCombineA(const char *base, const char *relative, char *combined, DWORD *combined_len, DWORD flags)
 {
     WCHAR *baseW, *relativeW, *combinedW;
+#ifdef __LIBERNT__
+    DWORD len;
+#else
     DWORD len, len2;
+#endif
     HRESULT hr;
 
     TRACE("%s, %s, %ld, %#lx\n", debugstr_a(base), debugstr_a(relative), combined_len ? *combined_len : 0, flags);
@@ -5294,6 +5356,25 @@ HRESULT WINAPI UrlCombineA(const char *base, const char *relative, char *combine
     if (!base || !relative || !combined_len)
         return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    len = INTERNET_MAX_URL_LENGTH;
+    baseW = heap_strdupAtoW(base);
+    relativeW = heap_strdupAtoW(relative);
+    combinedW = heap_alloc(len * sizeof(WCHAR));
+    hr = baseW && relativeW && combinedW ? UrlCombineW(baseW, relativeW, combinedW, &len, flags) : E_OUTOFMEMORY;
+    if (hr == E_POINTER)
+    {
+        heap_free(combinedW);
+        combinedW = heap_alloc(len * sizeof(WCHAR));
+        hr = combinedW ? UrlCombineW(baseW, relativeW, combinedW, &len, flags) : E_OUTOFMEMORY;
+    }
+    if (hr == S_OK)
+        hr = url_copy_to_ansi(combinedW, combined, combined_len);
+    heap_free(combinedW);
+    heap_free(relativeW);
+    heap_free(baseW);
+    return hr;
+#else
     baseW = heap_alloc(3 * INTERNET_MAX_URL_LENGTH * sizeof(WCHAR));
     relativeW = baseW + INTERNET_MAX_URL_LENGTH;
     combinedW = relativeW + INTERNET_MAX_URL_LENGTH;
@@ -5321,12 +5402,17 @@ HRESULT WINAPI UrlCombineA(const char *base, const char *relative, char *combine
     *combined_len = len2;
     heap_free(baseW);
     return S_OK;
+#endif
 }
 
 HRESULT WINAPI UrlCombineW(const WCHAR *baseW, const WCHAR *relativeW, WCHAR *combined, DWORD *combined_len, DWORD flags)
 {
     DWORD i, len, process_case = 0, myflags, sizeloc = 0;
+#ifdef __LIBERNT__
+    LPWSTR work, preliminary, mbase;
+#else
     LPWSTR work, preliminary, mbase, canonicalized;
+#endif
     PARSEDURLW base, relative;
     HRESULT hr;
 
@@ -5338,6 +5424,31 @@ HRESULT WINAPI UrlCombineW(const WCHAR *baseW, const WCHAR *relativeW, WCHAR *co
     base.cbSize = sizeof(base);
     relative.cbSize = sizeof(relative);
 
+#ifdef __LIBERNT__
+    myflags = flags & (URL_DONT_SIMPLIFY | URL_UNESCAPE);
+    len = INTERNET_MAX_URL_LENGTH;
+    mbase = heap_alloc(len * sizeof(WCHAR));
+    hr = mbase ? UrlCanonicalizeW(baseW, mbase, &len, myflags) : E_OUTOFMEMORY;
+    if (hr == E_POINTER)
+    {
+        heap_free(mbase);
+        mbase = heap_alloc(len * sizeof(WCHAR));
+        hr = mbase ? UrlCanonicalizeW(baseW, mbase, &len, myflags) : E_OUTOFMEMORY;
+    }
+    if (FAILED(hr))
+    {
+        heap_free(mbase);
+        return hr;
+    }
+
+    preliminary = heap_alloc((wcslen(mbase) + wcslen(relativeW) + ARRAY_SIZE(L"file:///")) * sizeof(WCHAR));
+    if (!preliminary)
+    {
+        heap_free(mbase);
+        return E_OUTOFMEMORY;
+    }
+    *preliminary = '\0';
+#else
     /* Get space for duplicates of the input and the output */
     preliminary = heap_alloc(3 * INTERNET_MAX_URL_LENGTH * sizeof(WCHAR));
     mbase = preliminary + INTERNET_MAX_URL_LENGTH;
@@ -5348,6 +5459,7 @@ HRESULT WINAPI UrlCombineW(const WCHAR *baseW, const WCHAR *relativeW, WCHAR *co
     myflags = flags & (URL_DONT_SIMPLIFY | URL_UNESCAPE);
     len = INTERNET_MAX_URL_LENGTH;
     UrlCanonicalizeW(baseW, mbase, &len, myflags);
+#endif
 
     /* See if the base has a scheme */
     if (ParseURLW(mbase, &base) != S_OK)
@@ -5583,13 +5695,34 @@ HRESULT WINAPI UrlCombineW(const WCHAR *baseW, const WCHAR *relativeW, WCHAR *co
     {
         if (*combined_len == 0)
             *combined_len = 1;
+#ifdef __LIBERNT__
+        if (combined)
+            hr = UrlCanonicalizeW(preliminary, combined, combined_len, flags & ~URL_FILE_USE_PATHURL);
+        else
+        {
+            WCHAR empty;
+
+            len = 1;
+            hr = UrlCanonicalizeW(preliminary, &empty, &len, flags & ~URL_FILE_USE_PATHURL);
+            if (hr == E_POINTER)
+            {
+                if (len <= *combined_len)
+                    hr = S_OK;
+                *combined_len = len;
+            }
+        }
+#else
         hr = UrlCanonicalizeW(preliminary, canonicalized, combined_len, flags & ~URL_FILE_USE_PATHURL);
         if (SUCCEEDED(hr) && combined)
             lstrcpyW( combined, canonicalized );
+#endif
 
         TRACE("return-%ld len=%ld, %s\n", process_case, *combined_len, debugstr_w(combined));
     }
 
+#ifdef __LIBERNT__
+    heap_free(mbase);
+#endif
     heap_free(preliminary);
     return hr;
 }
@@ -5656,7 +5789,7 @@ HRESULT WINAPI UrlHashW(const WCHAR *url, unsigned char *dest, DWORD dest_len)
 
 BOOL WINAPI IsInternetESCEnabled(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD value = 0, size = sizeof(value);
 
     TRACE("\n");

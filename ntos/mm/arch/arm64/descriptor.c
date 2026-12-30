@@ -24,17 +24,17 @@ static const MI_ARCH_DESCRIPTOR MiArchDescriptor =
     (2ULL * 1024 * 1024),
     MI_ARCH_LARGE_LEVEL,
     {
-        { MI_ARCH_L0_SHIFT, MI_ARCH_L0_BITS, (1ULL << MI_ARCH_L0_BITS) - 1, 1ULL << MI_ARCH_L0_BITS },
-        { MI_ARCH_L1_SHIFT, MI_ARCH_L1_BITS, (1ULL << MI_ARCH_L1_BITS) - 1, 1ULL << MI_ARCH_L1_BITS },
-        { MI_ARCH_L2_SHIFT, MI_ARCH_L2_BITS, (1ULL << MI_ARCH_L2_BITS) - 1, 1ULL << MI_ARCH_L2_BITS },
-        { MI_ARCH_L3_SHIFT, MI_ARCH_L3_BITS, (1ULL << MI_ARCH_L3_BITS) - 1, 1ULL << MI_ARCH_L3_BITS },
-        { MI_ARCH_L4_SHIFT, MI_ARCH_L4_BITS, (1ULL << MI_ARCH_L4_BITS) - 1, 1ULL << MI_ARCH_L4_BITS },
+        { MI_ARCH_L0_SHIFT, MI_ARCH_L0_BITS, (1ULL << MI_ARCH_L0_BITS) - 1, 1ULL << MI_ARCH_L0_BITS, 1 },
+        { MI_ARCH_L1_SHIFT, MI_ARCH_L1_BITS, (1ULL << MI_ARCH_L1_BITS) - 1, 1ULL << MI_ARCH_L1_BITS, 1 },
+        { MI_ARCH_L2_SHIFT, MI_ARCH_L2_BITS, (1ULL << MI_ARCH_L2_BITS) - 1, 1ULL << MI_ARCH_L2_BITS, 1 },
+        { MI_ARCH_L3_SHIFT, MI_ARCH_L3_BITS, (1ULL << MI_ARCH_L3_BITS) - 1, 1ULL << MI_ARCH_L3_BITS, 1 },
+        { MI_ARCH_L4_SHIFT, MI_ARCH_L4_BITS, (1ULL << MI_ARCH_L4_BITS) - 1, 1ULL << MI_ARCH_L4_BITS, 1 },
     },
     0x0000000000010000ULL,
     0x00007FFFFFFEFFFFULL,
     0xFFFF800000000000ULL,
     0xFFFFFFFFFFFFFFFFULL,
-    FALSE,
+    TRUE,
     TRUE,
     TRUE,
     TRUE,
@@ -52,7 +52,9 @@ static const MI_ARCH_DESCRIPTOR MiArchDescriptor =
     0,
     /* TODO: region rotation suits the BCM2712 memory controller; no board can ask for it yet, so it is off. */
     FALSE,
-    MI_ARM64_SESSION_TOP_ENTRIES
+    MI_ARM64_SESSION_TOP_ENTRIES,
+    /* TODO: no SystemImageBase yet, drivers are loaded among the system PTEs. */
+    .RecursiveMapBase = 0xFFFFF68000000000ULL
 };
 
 const MI_ARCH_DESCRIPTOR *

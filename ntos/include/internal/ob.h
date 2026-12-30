@@ -18,12 +18,6 @@
 
 #define OBJ_AUDIT_OBJECT_CLOSE                          0x04
 
-#define OBJ_HANDLE_ATTRIBUTES                           (OBJ_PROTECT_CLOSE |\
-                                                         OBJ_INHERIT |      \
-                                                         OBJ_AUDIT_OBJECT_CLOSE)
-
-#define ObpAccessProtectCloseBit 0x02000000L
-
 #define OB_HANDLE_EXCEPTIONS_ENABLED 0x2
 
 #ifdef _WIN64
@@ -50,8 +44,7 @@
 #define ObMarkHandleAsKernelHandle(Handle)              \
     (HANDLE)((ULONG_PTR)(Handle) | KERNEL_HANDLE_FLAG)
 
-#define ObpGetHandleObject(x)                           \
-    ((POBJECT_HEADER)((ULONG_PTR)x->Object & ~OBJ_HANDLE_ATTRIBUTES))
+#define ObpGetHandleObject(x) ((POBJECT_HEADER)ExGetEntryPointer(x))
 
 #define ObpGetHeaderForSd(x) \
     CONTAINING_RECORD((x), SECURITY_DESCRIPTOR_HEADER, SecurityDescriptor)
@@ -242,6 +235,19 @@ NTAPI
 ObSetDirectoryDeviceMap(
     _Out_ PDEVICE_MAP * DeviceMap,
     _In_ HANDLE DirectoryHandle);
+
+NTSTATUS
+NTAPI
+ObpCreateLogonDeviceMap(
+    _In_ PLUID LogonId,
+    _In_ PSID User,
+    _In_ PSID Group,
+    _Outptr_ PDEVICE_MAP *DeviceMap);
+
+VOID
+NTAPI
+ObpCleanupLogonDeviceMap(
+    _In_ PDEVICE_MAP DeviceMap);
 
 VOID
 FASTCALL

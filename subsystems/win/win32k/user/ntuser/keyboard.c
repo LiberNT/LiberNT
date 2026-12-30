@@ -8,11 +8,13 @@
  */
 
 #include <win32k.h>
+#include <ime.h>
 DBG_DEFAULT_CHANNEL(UserKbd);
 
 BYTE gafAsyncKeyState[256 * 2 / 8]; // 2 bits per key
 static BYTE gafAsyncKeyStateRecentDown[256 / 8]; // 1 bit per key
 static BYTE gafRawKeyState[256 * 2 / 8]; // 2 bits per key
+static UINT gfsSecureModifiers;
 static PKEYBOARD_INDICATOR_TRANSLATION gpKeyboardIndicatorTrans = NULL;
 static KEYBOARD_INDICATOR_PARAMETERS gIndicators = {0, 0};
 KEYBOARD_ATTRIBUTES gKeyboardInfo;
@@ -51,6 +53,7 @@ InitKeyboardImpl(VOID)
     RtlZeroMemory(&gafAsyncKeyState, sizeof(gafAsyncKeyState));
     RtlZeroMemory(&gafAsyncKeyStateRecentDown, sizeof(gafAsyncKeyStateRecentDown));
     RtlZeroMemory(&gafRawKeyState, sizeof(gafRawKeyState));
+    gfsSecureModifiers = 0;
     // Clear and set default information.
     RtlZeroMemory(&gKeyboardInfo, sizeof(gKeyboardInfo));
     gKeyboardInfo.KeyboardIdentifier.Type = 4; /* AT-101 */
@@ -411,13 +414,16 @@ IntTranslateChar(WORD wVirtKey,
             {
                 dwVkModBits = dwModBits;
 
-                /* If CapsLock is enabled for this key and locked, add SHIFT bit */
-                if ((pVkToVch->Attributes & wCaplokAttr) &&
-                    pKeyState &&
-                    IS_KEY_LOCKED(pKeyState, VK_CAPITAL))
+                if (pKeyState && IS_KEY_LOCKED(pKeyState, VK_CAPITAL))
                 {
-                    /* Note: we use special value here instead of getting VK_SHIFT mod bit - it's verified */
-                    dwVkModBits ^= KBDSHIFT;
+                    if (pVkToVch->Attributes & SGCAPS)
+                    {
+                        PVK_TO_WCHARS10 CapsRow = (PVK_TO_WCHARS10)((PBYTE)pVkToVch + pVkToVchTbl->cbSize);
+                        if (CapsRow->VirtualKey == pVkToVch->VirtualKey)
+                            pVkToVch = CapsRow;
+                    }
+                    else if (pVkToVch->Attributes & wCaplokAttr)
+                        dwVkModBits ^= KBDSHIFT;
                 }
 
                 if (dwVkModBits > pKbdTbl->pCharModifiers->wMaxModBits)
@@ -627,6 +633,16 @@ IntVkToVsc(WORD wVk, PKBDTABLES pKbdTbl)
     {
         if ((pKbdTbl->pVSCtoVK_E1[i].Vk & 0xFF) == wVk)
             return 0xE100 | pKbdTbl->pVSCtoVK_E1[i].Vsc;
+    }
+
+    if ((wVk >= VK_NUMPAD0 && wVk <= VK_NUMPAD9) || wVk == VK_DECIMAL)
+    {
+        for (i = 0; i < pKbdTbl->bMaxVSCtoVK; i++)
+        {
+            WORD entry = pKbdTbl->pusVSCtoVK[i];
+            if ((entry & KBDNUMPAD) && IntTranslateNumpadKey(entry & 0xFF) == wVk)
+                return i;
+        }
     }
 
     /* Virtual key has not been found */
@@ -847,31 +863,63 @@ SnapWindow(HWND hWnd)
     HBITMAP hbm = NULL, hbmOld;
     HDC hdc = NULL, hdcMem;
     SETCLIPBDATA scd;
-    INT cx, cy;
+    INT x = 0, y = 0, cx = 0, cy = 0;
     PWND pWnd = NULL;
+    BOOL bFullScreen = (hWnd == NULL);
 
     TRACE("SnapWindow(%p)\n", hWnd);
 
-    /* If no windows is given, make snapshot of desktop window */
-    if (!hWnd)
-        hWnd = IntGetInputDesktopWindow();
-
-    pWnd = UserGetWindowObject(hWnd);
-    if (!pWnd)
+    if (bFullScreen)
     {
-        ERR("Invalid window\n");
-        goto cleanup;
+        /* Capture the composed screen DC rather than the desktop window's DC,
+         * which only holds the wallpaper and watermark under DWM composition. */
+        hdc = UserGetDCEx(NULL, NULL, DCX_CACHE | DCX_WINDOW);
+        if (!hdc)
+        {
+            ERR("UserGetDCEx(screen) failed!\n");
+            goto cleanup;
+        }
+        x = UserGetSystemMetrics(SM_XVIRTUALSCREEN);
+        y = UserGetSystemMetrics(SM_YVIRTUALSCREEN);
+        cx = UserGetSystemMetrics(SM_CXVIRTUALSCREEN);
+        cy = UserGetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if (cx <= 0 || cy <= 0)
+        {
+            PWND pDesktop = UserGetWindowObject(IntGetInputDesktopWindow());
+            if (!pDesktop)
+            {
+                ERR("Invalid desktop window\n");
+                goto cleanup;
+            }
+            x = 0;
+            y = 0;
+            cx = pDesktop->rcWindow.right - pDesktop->rcWindow.left;
+            cy = pDesktop->rcWindow.bottom - pDesktop->rcWindow.top;
+        }
+        IntCompositionPrepareScreenReadFromSnap(hdc);
+    }
+    else
+    {
+        pWnd = UserGetWindowObject(hWnd);
+        if (!pWnd)
+        {
+            ERR("Invalid window\n");
+            goto cleanup;
+        }
+
+        hdc = UserGetDCEx(pWnd, NULL, DCX_USESTYLE | DCX_WINDOW);
+        if (!hdc)
+        {
+            ERR("UserGetDCEx failed!\n");
+            goto cleanup;
+        }
+
+        cx = pWnd->rcWindow.right - pWnd->rcWindow.left;
+        cy = pWnd->rcWindow.bottom - pWnd->rcWindow.top;
     }
 
-    hdc = UserGetDCEx(pWnd, NULL, DCX_USESTYLE | DCX_WINDOW);
-    if (!hdc)
-    {
-        ERR("UserGetDCEx failed!\n");
+    if (cx <= 0 || cy <= 0)
         goto cleanup;
-    }
-
-    cx = pWnd->rcWindow.right - pWnd->rcWindow.left;
-    cy = pWnd->rcWindow.bottom - pWnd->rcWindow.top;
 
     hbm = NtGdiCreateCompatibleBitmap(hdc, cx, cy);
     if (!hbm)
@@ -888,7 +936,7 @@ SnapWindow(HWND hWnd)
     }
 
     hbmOld = NtGdiSelectBitmap(hdcMem, hbm);
-    NtGdiBitBlt(hdcMem, 0, 0, cx, cy, hdc, 0, 0, SRCCOPY, CLR_INVALID, 0);
+    NtGdiBitBlt(hdcMem, 0, 0, cx, cy, hdc, x, y, SRCCOPY | CAPTUREBLT, CLR_INVALID, 0);
     NtGdiSelectBitmap(hdcMem, hbmOld);
     IntGdiDeleteDC(hdcMem, FALSE);
 
@@ -918,7 +966,7 @@ static PKL FASTCALL
 IntGetNextKL(
     _In_ PKL pKL,
     _In_ BOOL bNext,
-    _In_ BOOL bSameLang)
+    _In_ KEYBOARD_LAYOUT_FILTER Filter)
 {
     PKL pFirstKL = pKL;
     LANGID LangID = LOWORD(pKL->hkl);
@@ -927,7 +975,9 @@ IntGetNextKL(
     {
         pKL = (bNext ? pKL->pklNext : pKL->pklPrev);
 
-        if (!(pKL->dwKL_Flags & KL_UNLOAD) && bSameLang == (LangID == LOWORD(pKL->hkl)))
+        if (!(pKL->dwKL_Flags & KL_UNLOAD) &&
+            (Filter == KeyboardLayoutAnyLanguage ||
+             (Filter == KeyboardLayoutSameLanguage) == (LangID == LOWORD(pKL->hkl))))
             return pKL;
     } while (pKL != pFirstKL);
 
@@ -935,15 +985,17 @@ IntGetNextKL(
 }
 
 /* Perform layout toggle by [Left Alt]+Shift or Ctrl+Shift */
-static VOID
+VOID FASTCALL
 IntLanguageToggle(
     _In_ PUSER_MESSAGE_QUEUE pFocusQueue,
-    _In_ BOOL bSameLang,
+    _In_ KEYBOARD_LAYOUT_FILTER Filter,
     _In_ INT nKeyState)
 {
     PWND pWnd;
     PTHREADINFO pti;
     PKL pkl;
+
+    ASSERT(nKeyState == INPUTLANGCHANGE_FORWARD || nKeyState == INPUTLANGCHANGE_BACKWARD);
 
     if (!pFocusQueue)
     {
@@ -958,13 +1010,16 @@ IntLanguageToggle(
 
     pti = pWnd->head.pti;
     pkl = pti->KeyboardLayout;
+    if (!pkl)
+        return;
 
     if (nKeyState == INPUTLANGCHANGE_FORWARD)
-        pkl = IntGetNextKL(pkl, TRUE, bSameLang);
+        pkl = IntGetNextKL(pkl, TRUE, Filter);
     else if (nKeyState == INPUTLANGCHANGE_BACKWARD)
-        pkl = IntGetNextKL(pkl, FALSE, bSameLang);
+        pkl = IntGetNextKL(pkl, FALSE, Filter);
 
-    IntSetForegroundKeyboardLayout(pkl->hkl);
+    if (pkl)
+        IntSetForegroundKeyboardLayout(pkl->hkl);
 }
 
 /* Check Language Toggle by [Left Alt]+Shift or Ctrl+Shift */
@@ -993,7 +1048,10 @@ IntCheckLanguageToggle(
         if (*pKeyState == 0)
             return FALSE;
 
-        IntLanguageToggle(pFocusQueue, (pKeyState == &gLayoutToggleKeyState), *pKeyState);
+        IntLanguageToggle(pFocusQueue,
+                          pKeyState == &gLayoutToggleKeyState ?
+                              KeyboardLayoutSameLanguage : KeyboardLayoutOtherLanguages,
+                          *pKeyState);
         *pKeyState = 0;
     }
     return TRUE;
@@ -1231,8 +1289,15 @@ IntIsKeyDownForQueue(PUSER_MESSAGE_QUEUE MessageQueue, WORD wSimpleVk)
  *
  * Process keyboard input from input devices and SendInput API
  */
-BOOL NTAPI
-ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD dwTime, DWORD dwExtraInfo)
+static BOOL
+IntProcessKeyEvent(
+    _In_ WORD wVk,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo,
+    _In_ BOOL bModeEnds)
 {
     WORD wSimpleVk, wFixedVk, wVk2;
     PUSER_MESSAGE_QUEUE pFocusQueue;
@@ -1240,7 +1305,8 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     BOOL bExt = (dwFlags & KEYEVENTF_EXTENDEDKEY) ? TRUE : FALSE;
     BOOL bIsDown = (dwFlags & KEYEVENTF_KEYUP) ? FALSE : TRUE;
     BOOL bPacket = ((dwFlags & KEYEVENTF_UNICODE) && wVk == VK_PACKET) ? TRUE : FALSE;
-    BOOL bWasSimpleDown = FALSE, bPostMsg = TRUE, bIsSimpleDown, bStateOnly;
+    BOOL bWasSimpleDown = FALSE, bPostMsg = TRUE, bIsSimpleDown, bStateOnly, bSecure, bSwallowed;
+    UINT fSecureModifiers;
     MSG Msg;
     static BOOL bMenuDownRecently = FALSE;
     BOOL bLangToggled = FALSE;
@@ -1250,18 +1316,6 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
 
     /* Get virtual key without shifts (VK_(L|R)* -> VK_*) */
     wSimpleVk = IntSimplifyVk(wVk);
-
-    if (PRIMARYLANGID(gusLanguageID) == LANG_JAPANESE)
-    {
-        /* Japanese special! */
-        if (IS_KEY_DOWN(gafAsyncKeyState, VK_SHIFT))
-        {
-            if (wSimpleVk == VK_OEM_ATTN)
-                wSimpleVk = VK_CAPITAL;
-            else if (wSimpleVk == VK_OEM_COPY)
-                wSimpleVk = VK_OEM_FINISH;
-        }
-    }
 
     /* Handle Alt+Numpad character composition */
     if (IntHandleAltNumpad(wSimpleVk, bIsDown, dwTime))
@@ -1277,9 +1331,20 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     SET_KEY_DOWN(gafRawKeyState, IntFixVk(wSimpleVk, bExt), bIsDown);
     SET_KEY_DOWN(gafRawKeyState, wSimpleVk, bIsDown || IS_KEY_DOWN(gafRawKeyState, wVk2));
 
+    if (!bInjected)
+    {
+        if (bIsDown)
+            gfsSecureModifiers |= UserModifierFromVk(wSimpleVk);
+        else
+            gfsSecureModifiers &= ~UserModifierFromVk(wSimpleVk);
+    }
+    fSecureModifiers = gfsSecureModifiers;
+
     /* Call WH_KEYBOARD_LL hook */
-    if (co_CallLowLevelKeyboardHook((wVk == VK_SHIFT || wVk == VK_CONTROL || wVk == VK_MENU) ? IntFixVk(wVk, wVk != VK_SHIFT && bExt) : wVk,
-                                    wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo, wSimpleVk, bIsSimpleDown))
+    bSwallowed = co_CallLowLevelKeyboardHook((wVk == VK_SHIFT || wVk == VK_CONTROL || wVk == VK_MENU) ? IntFixVk(wVk, wVk != VK_SHIFT && bExt) : wVk,
+                                             wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo, wSimpleVk, bIsSimpleDown) != 0;
+    bSecure = !bInjected && UserIsSecureHotKey(fSecureModifiers, wSimpleVk);
+    if (bSwallowed && !bSecure)
     {
         ERR("Kbd msg dropped by WH_KEYBOARD_LL hook\n");
         return TRUE;
@@ -1295,7 +1360,8 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     UpdateAsyncKeyState(wSimpleVk, bIsSimpleDown);
 
     /* Check if this is a hotkey */
-    if (co_UserProcessHotKeys(wSimpleVk, bIsDown)) //// Check if this is correct, refer to hotkey sequence message tests.
+    if (co_UserProcessHotKeys(wSimpleVk, bIsDown, bIsDown && bWasSimpleDown,
+                             bSecure ? fSecureModifiers : UserGetModifiers(gafAsyncKeyState))) //// Check if this is correct, refer to hotkey sequence message tests.
     {
         TRACE("HotKey Processed\n");
         bPostMsg = FALSE;
@@ -1347,6 +1413,8 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     /* Update async state of not simplified vk here.
        See user32_apitest:GetKeyState */
     UpdateAsyncKeyState(wFixedVk, bIsDown);
+    if (bModeEnds)
+        SET_KEY_LOCKED(gafAsyncKeyState, wFixedVk, FALSE);
 
     /* Alt-Tab/Esc Check. Use FocusQueue or RIT Queue */
     if (bIsSimpleDown && !bWasSimpleDown &&
@@ -1484,12 +1552,163 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
         else if (!RawInputIsNoLegacy(pti->ppi, RIM_TYPEKEYBOARD))
         {
             INPUT_MESSAGE_SOURCE KbdSource = { IMDT_KEYBOARD, bInjected ? IMO_INJECTED : IMO_HARDWARE };
-            MsqPostMessageEx(pti, &Msg, TRUE, QS_KEY, 0, dwExtraInfo, &KbdSource);
+            MsqPostMessageEx(pti, &Msg, TRUE, QS_KEY, bModeEnds ? POSTEVENT_MODEENDS : 0, dwExtraInfo, &KbdSource);
             if (bIsDown)
                 gppiLastInput = pti->ppi;
         }
     }
     return TRUE;
+}
+
+BOOL NTAPI
+ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD dwTime, DWORD dwExtraInfo)
+{
+    return IntProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo, FALSE);
+}
+
+static BOOL
+IntToggleInputMode(
+    _In_ WORD wVkOn,
+    _In_ WORD wVkOff,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo)
+{
+    BOOL bOn = IS_KEY_LOCKED(gafAsyncKeyState, wVkOn) && !IS_KEY_LOCKED(gafAsyncKeyState, wVkOff);
+
+    if (dwFlags & KEYEVENTF_KEYUP)
+        return TRUE;
+
+    IntProcessKeyEvent(bOn ? wVkOn : wVkOff, wScanCode, dwFlags | KEYEVENTF_KEYUP,
+                       bInjected, dwTime, dwExtraInfo, TRUE);
+    return ProcessKeyEvent(bOn ? wVkOff : wVkOn, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+}
+
+static BOOL
+IntSelectInputMode(
+    _In_ WORD wVk,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo)
+{
+    WORD wVkOld = VK_DBE_ALPHANUMERIC;
+
+    if (dwFlags & KEYEVENTF_KEYUP)
+        return TRUE;
+
+    if (!IS_KEY_LOCKED(gafAsyncKeyState, wVk))
+    {
+        if (!IS_KEY_LOCKED(gafAsyncKeyState, VK_DBE_ALPHANUMERIC))
+        {
+            if (IS_KEY_LOCKED(gafAsyncKeyState, VK_DBE_HIRAGANA))
+                wVkOld = VK_DBE_HIRAGANA;
+            else if (IS_KEY_LOCKED(gafAsyncKeyState, VK_DBE_KATAKANA))
+                wVkOld = VK_DBE_KATAKANA;
+        }
+        IntProcessKeyEvent(wVkOld, wScanCode, dwFlags | KEYEVENTF_KEYUP,
+                           bInjected, dwTime, dwExtraInfo, TRUE);
+    }
+    return ProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+}
+
+static VK_FPARAM
+IntGetNlsFunction(
+    _Inout_ PKBDFILE pkf,
+    _In_ const VK_F *pVkToF,
+    _In_ BOOL bIsDown)
+{
+    PULONG pfAlternate = &pkf->afNlsAlternate[pVkToF->Vk / 32];
+    ULONG fMask = 1UL << (pVkToF->Vk % 32);
+    UINT iModifiers = 0;
+    BOOL bAlternate;
+
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_SHIFT))
+        iModifiers |= KBDSHIFT;
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_CONTROL))
+        iModifiers |= KBDCTRL;
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_MENU))
+        iModifiers |= KBDALT;
+
+    if (pVkToF->NLSFEProcType == KBDNLS_TYPE_TOGGLE && bIsDown && (pVkToF->NLSFEProcSwitch & (1 << iModifiers)))
+        *pfAlternate |= fMask;
+
+    bAlternate = (*pfAlternate & fMask) != 0;
+    if (!bIsDown)
+        *pfAlternate &= ~fMask;
+
+    return bAlternate ? pVkToF->NLSFEProcAlt[iModifiers] : pVkToF->NLSFEProc[iModifiers];
+}
+
+static BOOL
+IntProcessNlsKeyEvent(
+    _Inout_ PKBDFILE pkf,
+    _In_ WORD wVk,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo)
+{
+    PKBDNLSTABLES pKbdNlsTbl = pkf->pKbdNlsTbl;
+    VK_FPARAM Function = { KBDNLS_SEND_BASE_VK, 0 };
+    UINT i;
+
+    if (pKbdNlsTbl && !(dwFlags & KEYEVENTF_UNICODE))
+    {
+        for (i = 0; i < pKbdNlsTbl->NumOfVkToF; ++i)
+        {
+            if (pKbdNlsTbl->pVkToF[i].Vk == wVk)
+            {
+                Function = IntGetNlsFunction(pkf, &pKbdNlsTbl->pVkToF[i], !(dwFlags & KEYEVENTF_KEYUP));
+                break;
+            }
+        }
+    }
+
+    switch (Function.NLSFEProcIndex)
+    {
+        case KBDNLS_NULL:
+        case KBDNLS_NOEVENT:
+            return TRUE;
+
+        case KBDNLS_SEND_PARAM_VK:
+            wVk = (WORD)Function.NLSFEProcParam;
+            break;
+
+        case KBDNLS_KANALOCK:
+            wVk = VK_KANA;
+            break;
+
+        case KBDNLS_ALPHANUM:
+            return IntSelectInputMode(VK_DBE_ALPHANUMERIC, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_HIRAGANA:
+            return IntSelectInputMode(VK_DBE_HIRAGANA, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_KATAKANA:
+            return IntSelectInputMode(VK_DBE_KATAKANA, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_SBCSDBCS:
+            return IntToggleInputMode(VK_DBE_DBCSCHAR, VK_DBE_SBCSCHAR, wScanCode, dwFlags,
+                                      bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_ROMAN:
+            return IntToggleInputMode(VK_DBE_ROMAN, VK_DBE_NOROMAN, wScanCode, dwFlags,
+                                      bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_CODEINPUT:
+            return IntToggleInputMode(VK_DBE_CODEINPUT, VK_DBE_NOCODEINPUT, wScanCode, dwFlags,
+                                      bInjected, dwTime, dwExtraInfo);
+
+        default:
+            break;
+    }
+
+    return ProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
 }
 
 BOOL NTAPI
@@ -1577,7 +1796,8 @@ UserSendKeyboardInput(KEYBDINPUT *pKbdInput, BOOL bInjected)
     }
 
     /* Finally process this key */
-    return ProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, pKbdInput->dwExtraInfo);
+    return IntProcessNlsKeyEvent(pKl->spkf, wVk, wScanCode, dwFlags,
+                                 bInjected, dwTime, pKbdInput->dwExtraInfo);
 }
 
 /*

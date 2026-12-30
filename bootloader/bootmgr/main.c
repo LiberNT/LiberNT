@@ -18,6 +18,7 @@
 #define BM_LIBERNT_TITLE   L"LiberNT"
 #define BM_LIBERNT_ENTRY   L"{354fa6e5-5e45-49af-91bf-1fd2754e470a}"
 #define BM_INSTALL_IMAGE_OPTION L"INSTALLIMAGE="
+#define BM_SYNC_URL_OPTION L"HTTPSYNCURL="
 #define BM_UPDATE_STATE    L"\\EFI\\LiberNT\\Boot\\update.state"
 #define BM_UPDATE_STARTS   3
 #define BM_UPDATE_UNDO_STARTS (BM_UPDATE_STARTS * 2)
@@ -524,6 +525,18 @@ BmIsUpdateEntry(
 }
 
 static
+BOOLEAN
+BmIsNetworkUpdateEntry(
+    _In_ PBM_ENTRY Entry)
+{
+    WCHAR Options[BM_LOAD_OPTIONS_CHARS];
+
+    return !Entry->FirmwareDevice &&
+           BcdGetString(&Entry->Object, BcdLibraryString_LoadOptionsString, Options, RTL_NUMBER_OF(Options)) &&
+           wcsstr(Options, BM_SYNC_URL_OPTION) != NULL;
+}
+
+static
 PBM_ENTRY
 BmUpdateFallback(
     _In_ PBM_ENTRY Failed)
@@ -619,7 +632,13 @@ BmCountLiberNTStart(
         return Startup;
 
     Starts = BmReadBootStarts(&Exists);
-    if (Starts >= BM_FAILED_STARTS && Startup->Profile == 0 && !Entry->EditedOptions)
+    if (Starts != 0 && !Startup->LastStartFailed)
+    {
+        *Recovery = *Startup;
+        Recovery->LastStartFailed = TRUE;
+        Startup = Recovery;
+    }
+    if (Starts >= BM_FAILED_STARTS && Startup->Profile == 0 && !Entry->EditedOptions && !BmIsNetworkUpdateEntry(Entry))
     {
         FwPrint(L"\r\nLiberNT did not finish starting the last %lu times; starting Safe mode.\r\n", Starts);
         if (FwDebugEnabled)

@@ -586,8 +586,17 @@ IsPreservedEntry(
     _In_ PUPGRADE_PLAN Plan)
 {
     INFCONTEXT Context;
+    WCHAR Marker[MAX_PATH], Path[MAX_PATH];
 
-    return SpInfFindFirstLine(Plan->SetupData->SetupInf, L"SystemTrees.Preserve", Plan->Name, &Context);
+    if (!SpInfFindFirstLine(Plan->SetupData->SetupInf, L"SystemTrees.Preserve", Plan->Name, &Context))
+        return FALSE;
+    if (SpInfGetFieldCount(&Context) < 2)
+        return TRUE;
+    if (!SpInfGetStringField(&Context, 2, Marker, ARRAYSIZE(Marker), NULL))
+        return FALSE;
+    return !Marker[0] ||
+           (NT_SUCCESS(CombinePaths(Path, ARRAYSIZE(Path), 2, Plan->Trees[Plan->SystemTree].Target, Marker)) &&
+            DoesFileExist(NULL, Path));
 }
 
 static NTSTATUS

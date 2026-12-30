@@ -1,6 +1,5 @@
 
 add_subdirectory(adns)
-add_subdirectory(cardlib)
 add_subdirectory(fatfs)
 add_subdirectory(faudio)
 if(NOT MSVC)
@@ -11,15 +10,20 @@ add_subdirectory(freetype)
 add_subdirectory(jxr)
 add_subdirectory(libgsm)
 add_subdirectory(lcms2)
+add_subdirectory(plutovg)
+if(NOT MSVC)
+    add_subdirectory(lunasvg)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(lunasvg PRIVATE "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/libstdcxx_libernt.h")
+    endif()
+endif()
 if(ENABLE_LNTWEB AND NOT MSVC)
     add_subdirectory(brotli)
     add_subdirectory(litehtml)
-    add_subdirectory(lunasvg)
-    add_subdirectory(plutovg)
     add_subdirectory(quickjs)
     add_subdirectory(woff2)
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-        foreach(_target litehtml lunasvg woff2dec)
+        foreach(_target litehtml woff2dec)
             target_compile_options(${_target} PRIVATE "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/libstdcxx_libernt.h")
         endforeach()
         target_compile_options(litehtml PRIVATE -fno-trapping-math)
@@ -51,9 +55,9 @@ if(ENABLE_RDPSERVER AND RDPSERVER_FROM_SOURCE)
             "-DAR=${CMAKE_AR}"
             "-DLIBRARIES=${_rdpserver_payload_libraries}"
             "-DINCLUDES=$<JOIN:$<TARGET_PROPERTY:libcrypto,INTERFACE_INCLUDE_DIRECTORIES>,|>|$<JOIN:$<TARGET_PROPERTY:winpr,INTERFACE_INCLUDE_DIRECTORIES>,|>|$<JOIN:$<TARGET_PROPERTY:bzip2,INTERFACE_INCLUDE_DIRECTORIES>,|>"
-            "-DLICENSES=FreeRDP-LICENSE=${REACTOS_SOURCE_DIR}/submodules/freerdp/LICENSE|OpenSSL-LICENSE=${REACTOS_SOURCE_DIR}/submodules/openssl/LICENSE.txt|bzip2-LICENSE=${REACTOS_SOURCE_DIR}/submodules/bzip2/LICENSE"
-            -P "${REACTOS_SOURCE_DIR}/submodules/rdpserver-payload-pack.cmake"
-        DEPENDS libcrypto libssl winpr freerdp freerdp-server bzip2 "${REACTOS_SOURCE_DIR}/submodules/rdpserver-payload-pack.cmake"
+            "-DLICENSES=FreeRDP-LICENSE=${LIBERNT_SOURCE_DIR}/submodules/freerdp/LICENSE|OpenSSL-LICENSE=${LIBERNT_SOURCE_DIR}/submodules/openssl/LICENSE.txt|bzip2-LICENSE=${LIBERNT_SOURCE_DIR}/submodules/bzip2/LICENSE"
+            -P "${LIBERNT_SOURCE_DIR}/submodules/rdpserver-payload-pack.cmake"
+        DEPENDS libcrypto libssl winpr freerdp freerdp-server bzip2 "${LIBERNT_SOURCE_DIR}/submodules/rdpserver-payload-pack.cmake"
         VERBATIM)
     add_custom_target(rdpserver_payload DEPENDS "${_rdpserver_payload}")
 endif()

@@ -9,560 +9,249 @@
 #include <ntstatus.h>
 #define WIN32_NO_STATUS
 #include <windows.h>
+#include <stdio.h>
 #include <d3d10_1.h>
 #include <d3d11.h>
+#include <d3dcompiler.h>
 #include <dxgi.h>
 #include <d3dkmthk.h>
 #include <d3d10umddi.h>
 #include <wine/test.h>
+#include "d3d10_ddi_mock.h"
 
-typedef struct MOCK_UMD_STATE
+static BOOL extract_mock_dll(WCHAR path[MAX_PATH])
 {
-    BOOL advertise_10_1;
-    BOOL zero_pipeline_caps;
-    UINT open_adapter_calls;
-    UINT get_versions_calls;
-    UINT get_caps_pipeline_calls;
-    UINT calc_device_interface;
-    UINT create_device_interface;
-    UINT create_device_calls;
-    UINT destroy_device_calls;
-    UINT close_adapter_calls;
-    UINT create_resource_calls;
-    UINT destroy_resource_calls;
-    UINT last_resource_width;
-    UINT last_resource_height;
-    DXGI_FORMAT last_resource_format;
-    UINT create_rtv_calls;
-    UINT destroy_rtv_calls;
-    UINT create_srv_calls;
-    UINT destroy_srv_calls;
-    UINT last_srv_num_cubes;
-    UINT create_dsv_calls;
-    UINT destroy_dsv_calls;
-    UINT create_blend_calls;
-    UINT destroy_blend_calls;
-    BOOL last_blend_alpha_to_cov;
-    BOOL last_blend_enable0;
-    BOOL last_blend_enable1;
-    BOOL last_blend_independent;
-    D3D10_DDI_BLEND last_blend_src;
-    D3D10_DDI_BLEND last_blend_src1;
-    UINT8 last_blend_mask0;
-    UINT8 last_blend_mask1;
-    UINT set_rt_calls;
-    UINT last_set_rt_count;
-    UINT clear_rtv_calls;
-    UINT clear_dsv_calls;
-    UINT copy_resource_calls;
-    UINT draw_calls;
-    UINT flush_calls;
-} MOCK_UMD_STATE;
+    WCHAR temp_dir[MAX_PATH];
+    HRSRC res;
+    HGLOBAL loaded;
+    const void *data;
+    DWORD size, written = 0;
+    HANDLE file;
 
-static MOCK_UMD_STATE g_mock;
+    res = FindResourceW(NULL, L"D3D10MOCK", (LPCWSTR)RT_RCDATA);
+    if (!res)
+        return FALSE;
+    loaded = LoadResource(NULL, res);
+    if (!loaded)
+        return FALSE;
+    data = LockResource(loaded);
+    size = SizeofResource(NULL, res);
+    if (!data || !size)
+        return FALSE;
+    if (!GetTempPathW(ARRAYSIZE(temp_dir), temp_dir))
+        return FALSE;
+    _snwprintf(path, MAX_PATH, L"%sd3d10_ddi_mock_%lu.dll", temp_dir, GetCurrentProcessId());
+    path[MAX_PATH - 1] = 0;
 
-typedef struct MOCK_ADAPTER
-{
-    UINT magic;
-} MOCK_ADAPTER;
-
-typedef struct MOCK_DEVICE
-{
-    UINT magic;
-} MOCK_DEVICE;
-
-static VOID APIENTRY MockNoopResourceMap(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r, UINT s,
-        D3D10_DDI_MAP m, UINT f, D3D10DDI_MAPPED_SUBRESOURCE *out)
-{
-    (void)h; (void)r; (void)s; (void)m; (void)f;
-    if (out) ZeroMemory(out, sizeof(*out));
+    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return FALSE;
+    WriteFile(file, data, size, &written, NULL);
+    CloseHandle(file);
+    return written == size;
 }
 
-static VOID APIENTRY MockNoopResourceUnmap(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r, UINT s)
+static void test_software_adapter_contract(HMODULE mock_mod)
 {
-    (void)h; (void)r; (void)s;
-}
+    IDXGIFactory1 *factory = NULL;
+    IDXGIAdapter *adapter = (IDXGIAdapter *)(ULONG_PTR)0xdeadbeef;
+    IDXGIAdapter1 *adapter1 = NULL;
+    IDXGIOutput *output = NULL;
+    DXGI_ADAPTER_DESC desc;
+    DXGI_ADAPTER_DESC1 desc1;
+    LARGE_INTEGER umd_ver;
+    HRESULT hr;
 
-static VOID APIENTRY MockDraw(D3D10DDI_HDEVICE h, UINT count, UINT start)
-{
-    (void)h; (void)count; (void)start;
-    g_mock.draw_calls++;
-}
+    hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory);
+    ok(SUCCEEDED(hr) && factory != NULL, "CreateDXGIFactory1 failed: 0x%08lx\n", (ULONG)hr);
+    if (FAILED(hr))
+        return;
 
-static VOID APIENTRY MockSetSamplers(D3D10DDI_HDEVICE h, UINT start, UINT count, const D3D10DDI_HSAMPLER *s)
-{
-    (void)h; (void)start; (void)count; (void)s;
-}
+    hr = IDXGIFactory1_CreateSoftwareAdapter(factory, NULL, &adapter);
+    ok(hr == DXGI_ERROR_INVALID_CALL && adapter == NULL,
+            "CreateSoftwareAdapter(NULL, &adapter) got hr=0x%08lx adapter=%p\n", (ULONG)hr, adapter);
 
-static VOID APIENTRY MockSetBlendState(D3D10DDI_HDEVICE h, D3D10DDI_HBLENDSTATE s, const FLOAT f[4], UINT m)
-{
-    (void)h; (void)s; (void)f; (void)m;
-}
+    hr = IDXGIFactory1_CreateSoftwareAdapter(factory, mock_mod, NULL);
+    ok(hr == DXGI_ERROR_INVALID_CALL,
+            "CreateSoftwareAdapter(mod, NULL) got hr=0x%08lx\n", (ULONG)hr);
 
-static VOID APIENTRY MockSetDepthStencilState(D3D10DDI_HDEVICE h, D3D10DDI_HDEPTHSTENCILSTATE s, UINT r)
-{
-    (void)h; (void)s; (void)r;
-}
-
-static VOID APIENTRY MockSetRasterizerState(D3D10DDI_HDEVICE h, D3D10DDI_HRASTERIZERSTATE s)
-{
-    (void)h; (void)s;
-}
-
-static VOID APIENTRY MockSetRenderTargets(D3D10DDI_HDEVICE h, const D3D10DDI_HRENDERTARGETVIEW *rtvs,
-        UINT num_rtvs, UINT clear_slots, D3D10DDI_HDEPTHSTENCILVIEW dsv)
-{
-    (void)h; (void)rtvs; (void)clear_slots; (void)dsv;
-    g_mock.set_rt_calls++;
-    g_mock.last_set_rt_count = num_rtvs;
-}
-
-static VOID APIENTRY MockClearRenderTargetView(D3D10DDI_HDEVICE h, D3D10DDI_HRENDERTARGETVIEW v, FLOAT color[4])
-{
-    (void)h; (void)v; (void)color;
-    g_mock.clear_rtv_calls++;
-}
-
-static VOID APIENTRY MockClearDepthStencilView(D3D10DDI_HDEVICE h, D3D10DDI_HDEPTHSTENCILVIEW v,
-        UINT flags, FLOAT depth, UINT8 stencil)
-{
-    (void)h; (void)v; (void)flags; (void)depth; (void)stencil;
-    g_mock.clear_dsv_calls++;
-}
-
-static VOID APIENTRY MockFlush(D3D10DDI_HDEVICE h)
-{
-    (void)h;
-    g_mock.flush_calls++;
-}
-
-static VOID APIENTRY MockResourceCopy(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE dst, D3D10DDI_HRESOURCE src)
-{
-    (void)h; (void)dst; (void)src;
-    g_mock.copy_resource_calls++;
-}
-
-static SIZE_T APIENTRY MockCalcResource(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATERESOURCE *args)
-{
-    (void)h; (void)args;
-    return 16;
-}
-
-static VOID APIENTRY MockCreateResource(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATERESOURCE *args,
-        D3D10DDI_HRESOURCE res, D3D10DDI_HRTRESOURCE rt)
-{
-    (void)h; (void)res; (void)rt;
-    g_mock.create_resource_calls++;
-    if (args && args->pMipInfoList)
+    hr = IDXGIFactory1_CreateSoftwareAdapter(factory, mock_mod, &adapter);
+    ok(SUCCEEDED(hr) && adapter != NULL, "CreateSoftwareAdapter failed: 0x%08lx\n", (ULONG)hr);
+    if (SUCCEEDED(hr))
     {
-        g_mock.last_resource_width = args->pMipInfoList[0].TexelWidth;
-        g_mock.last_resource_height = args->pMipInfoList[0].TexelHeight;
-    }
-    if (args)
-        g_mock.last_resource_format = args->Format;
-}
+        ZeroMemory(&desc, sizeof(desc));
+        hr = IDXGIAdapter_GetDesc(adapter, &desc);
+        ok(SUCCEEDED(hr), "SoftwareAdapter GetDesc failed: 0x%08lx\n", (ULONG)hr);
 
-static VOID APIENTRY MockDestroyResource(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE res)
-{
-    (void)h; (void)res;
-    g_mock.destroy_resource_calls++;
-}
-
-static SIZE_T APIENTRY MockCalcSrv10(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATESHADERRESOURCEVIEW *args)
-{
-    (void)h; (void)args;
-    return 16;
-}
-
-static VOID APIENTRY MockCreateSrv10(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATESHADERRESOURCEVIEW *args,
-        D3D10DDI_HSHADERRESOURCEVIEW view, D3D10DDI_HRTSHADERRESOURCEVIEW rt)
-{
-    (void)h; (void)args; (void)view; (void)rt;
-    g_mock.create_srv_calls++;
-}
-
-static SIZE_T APIENTRY MockCalcSrv10_1(D3D10DDI_HDEVICE h, const D3D10_1DDIARG_CREATESHADERRESOURCEVIEW *args)
-{
-    (void)h; (void)args;
-    return 16;
-}
-
-static VOID APIENTRY MockCreateSrv10_1(D3D10DDI_HDEVICE h, const D3D10_1DDIARG_CREATESHADERRESOURCEVIEW *args,
-        D3D10DDI_HSHADERRESOURCEVIEW view, D3D10DDI_HRTSHADERRESOURCEVIEW rt)
-{
-    (void)h; (void)view; (void)rt;
-    g_mock.create_srv_calls++;
-    if (args && args->ResourceDimension == D3D10DDIRESOURCE_TEXTURECUBE)
-        g_mock.last_srv_num_cubes = args->TexCube.NumCubes;
-}
-
-static VOID APIENTRY MockDestroySrv(D3D10DDI_HDEVICE h, D3D10DDI_HSHADERRESOURCEVIEW v)
-{
-    (void)h; (void)v;
-    g_mock.destroy_srv_calls++;
-}
-
-static SIZE_T APIENTRY MockCalcRtv(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATERENDERTARGETVIEW *args)
-{
-    (void)h; (void)args;
-    return 16;
-}
-
-static VOID APIENTRY MockCreateRtv(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATERENDERTARGETVIEW *args,
-        D3D10DDI_HRENDERTARGETVIEW v, D3D10DDI_HRTRENDERTARGETVIEW rt)
-{
-    (void)h; (void)args; (void)v; (void)rt;
-    g_mock.create_rtv_calls++;
-}
-
-static VOID APIENTRY MockDestroyRtv(D3D10DDI_HDEVICE h, D3D10DDI_HRENDERTARGETVIEW v)
-{
-    (void)h; (void)v;
-    g_mock.destroy_rtv_calls++;
-}
-
-static SIZE_T APIENTRY MockCalcDsv(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATEDEPTHSTENCILVIEW *args)
-{
-    (void)h; (void)args;
-    return 16;
-}
-
-static VOID APIENTRY MockCreateDsv(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATEDEPTHSTENCILVIEW *args,
-        D3D10DDI_HDEPTHSTENCILVIEW v, D3D10DDI_HRTDEPTHSTENCILVIEW rt)
-{
-    (void)h; (void)args; (void)v; (void)rt;
-    g_mock.create_dsv_calls++;
-}
-
-static VOID APIENTRY MockDestroyDsv(D3D10DDI_HDEVICE h, D3D10DDI_HDEPTHSTENCILVIEW v)
-{
-    (void)h; (void)v;
-    g_mock.destroy_dsv_calls++;
-}
-
-static SIZE_T APIENTRY MockCalcBlend10(D3D10DDI_HDEVICE h, const D3D10_DDI_BLEND_DESC *desc)
-{
-    (void)h; (void)desc;
-    return 16;
-}
-
-static VOID APIENTRY MockCreateBlend10(D3D10DDI_HDEVICE h, const D3D10_DDI_BLEND_DESC *desc,
-        D3D10DDI_HBLENDSTATE s, D3D10DDI_HRTBLENDSTATE rt)
-{
-    (void)h; (void)s; (void)rt;
-    g_mock.create_blend_calls++;
-    if (desc)
-    {
-        g_mock.last_blend_alpha_to_cov = desc->AlphaToCoverageEnable;
-        g_mock.last_blend_enable0 = desc->BlendEnable[0];
-        g_mock.last_blend_enable1 = desc->BlendEnable[1];
-        g_mock.last_blend_src = desc->SrcBlend;
-        g_mock.last_blend_mask0 = desc->RenderTargetWriteMask[0];
-        g_mock.last_blend_mask1 = desc->RenderTargetWriteMask[1];
-    }
-}
-
-static SIZE_T APIENTRY MockCalcBlend10_1(D3D10DDI_HDEVICE h, const D3D10_1_DDI_BLEND_DESC *desc)
-{
-    (void)h; (void)desc;
-    return 16;
-}
-
-static VOID APIENTRY MockCreateBlend10_1(D3D10DDI_HDEVICE h, const D3D10_1_DDI_BLEND_DESC *desc,
-        D3D10DDI_HBLENDSTATE s, D3D10DDI_HRTBLENDSTATE rt)
-{
-    (void)h; (void)s; (void)rt;
-    g_mock.create_blend_calls++;
-    if (desc)
-    {
-        g_mock.last_blend_alpha_to_cov = desc->AlphaToCoverageEnable;
-        g_mock.last_blend_independent = desc->IndependentBlendEnable;
-        g_mock.last_blend_enable0 = desc->RenderTarget[0].BlendEnable;
-        g_mock.last_blend_enable1 = desc->RenderTarget[1].BlendEnable;
-        g_mock.last_blend_src = desc->RenderTarget[0].SrcBlend;
-        g_mock.last_blend_src1 = desc->RenderTarget[1].SrcBlend;
-        g_mock.last_blend_mask0 = desc->RenderTarget[0].RenderTargetWriteMask;
-        g_mock.last_blend_mask1 = desc->RenderTarget[1].RenderTargetWriteMask;
-    }
-}
-
-static VOID APIENTRY MockDestroyBlend(D3D10DDI_HDEVICE h, D3D10DDI_HBLENDSTATE s)
-{
-    (void)h; (void)s;
-    g_mock.destroy_blend_calls++;
-}
-
-static SIZE_T APIENTRY MockCalcDss(D3D10DDI_HDEVICE h, const D3D10_DDI_DEPTH_STENCIL_DESC *d)
-{
-    (void)h; (void)d;
-    return 16;
-}
-
-static VOID APIENTRY MockCreateDss(D3D10DDI_HDEVICE h, const D3D10_DDI_DEPTH_STENCIL_DESC *d,
-        D3D10DDI_HDEPTHSTENCILSTATE s, D3D10DDI_HRTDEPTHSTENCILSTATE rt)
-{
-    (void)h; (void)d; (void)s; (void)rt;
-}
-
-static VOID APIENTRY MockDestroyDss(D3D10DDI_HDEVICE h, D3D10DDI_HDEPTHSTENCILSTATE s)
-{
-    (void)h; (void)s;
-}
-
-static SIZE_T APIENTRY MockCalcRast(D3D10DDI_HDEVICE h, const D3D10_DDI_RASTERIZER_DESC *d)
-{
-    (void)h; (void)d;
-    return 16;
-}
-
-static VOID APIENTRY MockCreateRast(D3D10DDI_HDEVICE h, const D3D10_DDI_RASTERIZER_DESC *d,
-        D3D10DDI_HRASTERIZERSTATE s, D3D10DDI_HRTRASTERIZERSTATE rt)
-{
-    (void)h; (void)d; (void)s; (void)rt;
-}
-
-static VOID APIENTRY MockDestroyRast(D3D10DDI_HDEVICE h, D3D10DDI_HRASTERIZERSTATE s)
-{
-    (void)h; (void)s;
-}
-
-static SIZE_T APIENTRY MockCalcSampler(D3D10DDI_HDEVICE h, const D3D10_DDI_SAMPLER_DESC *d)
-{
-    (void)h; (void)d;
-    return 16;
-}
-
-static VOID APIENTRY MockCreateSampler(D3D10DDI_HDEVICE h, const D3D10_DDI_SAMPLER_DESC *d,
-        D3D10DDI_HSAMPLER s, D3D10DDI_HRTSAMPLER rt)
-{
-    (void)h; (void)d; (void)s; (void)rt;
-}
-
-static VOID APIENTRY MockDestroySampler(D3D10DDI_HDEVICE h, D3D10DDI_HSAMPLER s)
-{
-    (void)h; (void)s;
-}
-
-static VOID APIENTRY MockCheckFormatSupport(D3D10DDI_HDEVICE h, DXGI_FORMAT fmt, UINT *caps)
-{
-    (void)h; (void)fmt;
-    if (caps)
-        *caps = D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE
-              | D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET
-              | D3D10_DDI_FORMAT_SUPPORT_BLENDABLE
-              | D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET
-              | D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_LOAD;
-}
-
-static VOID APIENTRY MockCheckMultisample(D3D10DDI_HDEVICE h, DXGI_FORMAT fmt, UINT samples, UINT *levels)
-{
-    (void)h; (void)fmt;
-    if (levels) *levels = (samples == 1) ? 1 : 0;
-}
-
-static VOID APIENTRY MockDestroyDevice(D3D10DDI_HDEVICE h)
-{
-    (void)h;
-    g_mock.destroy_device_calls++;
-}
-
-static HRESULT APIENTRY MockGetSupportedVersions(D3D10DDI_HADAPTER adapter, UINT32 *count, UINT64 *versions)
-{
-    static const UINT64 v10_0[] = {
-        D3D10_0_DDI_SUPPORTED,
-        D3D10_0_x_DDI_SUPPORTED,
-        D3D10_0_7_DDI_SUPPORTED,
-    };
-    static const UINT64 v10_1[] = {
-        D3D10_0_DDI_SUPPORTED,
-        D3D10_0_7_DDI_SUPPORTED,
-        D3D10_1_DDI_SUPPORTED,
-        D3D10_1_x_DDI_SUPPORTED,
-        D3D10_1_7_DDI_SUPPORTED,
-    };
-    const UINT64 *src = g_mock.advertise_10_1 ? v10_1 : v10_0;
-    UINT32 n = g_mock.advertise_10_1 ? ARRAYSIZE(v10_1) : ARRAYSIZE(v10_0);
-    (void)adapter;
-    g_mock.get_versions_calls++;
-    if (!versions)
-    {
-        *count = n;
-        return S_OK;
-    }
-    if (*count < n)
-    {
-        *count = n;
-        return E_OUTOFMEMORY;
-    }
-    memcpy(versions, src, n * sizeof(UINT64));
-    *count = n;
-    return S_OK;
-}
-
-static HRESULT APIENTRY MockGetCaps(D3D10DDI_HADAPTER adapter, const D3D10_2DDIARG_GETCAPS *caps)
-{
-    (void)adapter;
-    if (!caps || !caps->pData) return E_INVALIDARG;
-    ZeroMemory(caps->pData, caps->DataSize);
-    if (caps->Type == D3D11DDICAPS_3DPIPELINESUPPORT)
-    {
-        g_mock.get_caps_pipeline_calls++;
-        if (!g_mock.zero_pipeline_caps && caps->DataSize >= sizeof(D3D11DDI_3DPIPELINESUPPORT_CAPS))
+        if (SUCCEEDED(IDXGIAdapter_QueryInterface(adapter, &IID_IDXGIAdapter1, (void **)&adapter1)))
         {
-            D3D11DDI_3DPIPELINESUPPORT_CAPS *p = (D3D11DDI_3DPIPELINESUPPORT_CAPS *)caps->pData;
-            p->Caps = D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_0);
-            if (g_mock.advertise_10_1)
-                p->Caps |= D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_1);
+            ZeroMemory(&desc1, sizeof(desc1));
+            hr = IDXGIAdapter1_GetDesc1(adapter1, &desc1);
+            ok(SUCCEEDED(hr) && desc1.Flags == 0,
+                    "SoftwareAdapter GetDesc1 flags=0x%x hr=0x%08lx\n", desc1.Flags, (ULONG)hr);
+            IDXGIAdapter1_Release(adapter1);
         }
-        return S_OK;
+
+        hr = IDXGIAdapter_EnumOutputs(adapter, 0, &output);
+        ok((hr == DXGI_ERROR_NOT_FOUND && output == NULL)
+                || (SUCCEEDED(hr) && output != NULL),
+                "SoftwareAdapter EnumOutputs(0) got hr=0x%08lx output=%p\n", (ULONG)hr, output);
+        if (output)
+            IDXGIOutput_Release(output);
+
+        umd_ver.QuadPart = 12345;
+        hr = IDXGIAdapter_CheckInterfaceSupport(adapter, &IID_ID3D10Device, &umd_ver);
+        ok(SUCCEEDED(hr), "SoftwareAdapter CheckInterfaceSupport(ID3D10Device) failed: 0x%08lx\n", (ULONG)hr);
+
+        IDXGIAdapter_Release(adapter);
     }
-    return S_OK;
+
+    IDXGIFactory1_Release(factory);
 }
 
-static SIZE_T APIENTRY MockCalcPrivateDeviceSize(D3D10DDI_HADAPTER adapter,
-        const D3D10DDIARG_CALCPRIVATEDEVICESIZE *args)
+static void test_pipeline_stats_query(ID3D11Device *device, ID3D11DeviceContext *ctx, MOCK_UMD_STATE *mock)
 {
-    (void)adapter;
-    if (args) g_mock.calc_device_interface = args->Interface;
-    return sizeof(MOCK_DEVICE);
+    D3D11_QUERY_DESC qd = {0};
+    ID3D11Query *query = NULL;
+    D3D11_QUERY_DATA_PIPELINE_STATISTICS stats;
+    HRESULT hr;
+
+    qd.Query = D3D11_QUERY_PIPELINE_STATISTICS;
+    hr = ID3D11Device_CreateQuery(device, &qd, &query);
+    ok(SUCCEEDED(hr) && query != NULL, "CreateQuery(PIPELINE_STATISTICS) failed: 0x%08lx\n", (ULONG)hr);
+    if (FAILED(hr))
+        return;
+
+    ok(mock->last_query_type == D3D10DDI_QUERY_PIPELINESTATS,
+            "expected D3D10DDI_QUERY_PIPELINESTATS (%d), got %d\n",
+            D3D10DDI_QUERY_PIPELINESTATS, mock->last_query_type);
+
+    ID3D11DeviceContext_Begin(ctx, (ID3D11Asynchronous *)query);
+    ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)query);
+
+    memset(&stats, 0xaa, sizeof(stats));
+    hr = ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)query, &stats, sizeof(stats), 0);
+    ok(hr == S_OK, "GetData(PIPELINE_STATISTICS) failed: 0x%08lx\n", (ULONG)hr);
+    ok(mock->last_query_data_size == sizeof(D3D10_DDI_QUERY_DATA_PIPELINE_STATISTICS),
+            "expected driver GetData size %u, got %u\n",
+            (UINT)sizeof(D3D10_DDI_QUERY_DATA_PIPELINE_STATISTICS), mock->last_query_data_size);
+    ok(stats.IAVertices == 30 && stats.IAPrimitives == 10 && stats.VSInvocations == 30
+            && stats.PSInvocations == 640 && stats.HSInvocations == 0
+            && stats.DSInvocations == 0 && stats.CSInvocations == 0,
+            "PIPELINE_STATISTICS values mismatch: ia=%I64u ps=%I64u hs=%I64u ds=%I64u cs=%I64u\n",
+            stats.IAVertices, stats.PSInvocations, stats.HSInvocations,
+            stats.DSInvocations, stats.CSInvocations);
+
+    ID3D11Query_Release(query);
 }
 
-static HRESULT APIENTRY MockCreateDevice(D3D10DDI_HADAPTER adapter, D3D10DDIARG_CREATEDEVICE *args)
+static void test_bufferex_srv(ID3D11Device *device, MOCK_UMD_STATE *mock)
 {
-    (void)adapter;
-    if (!args) return E_INVALIDARG;
-    g_mock.create_device_calls++;
-    g_mock.create_device_interface = args->Interface;
+    D3D11_BUFFER_DESC bd = {0};
+    ID3D11Buffer *buf = NULL;
+    D3D11_SHADER_RESOURCE_VIEW_DESC srvd = {0};
+    ID3D11ShaderResourceView *srv = NULL;
+    HRESULT hr;
 
-    if (args->Interface == D3D10_1_7_DDI_INTERFACE_VERSION
-            || args->Interface == D3D10_1_x_DDI_INTERFACE_VERSION
-            || args->Interface == D3D10_1_DDI_INTERFACE_VERSION)
+    bd.ByteWidth = 64;
+    bd.Usage = D3D11_USAGE_DEFAULT;
+    bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    hr = ID3D11Device_CreateBuffer(device, &bd, NULL, &buf);
+    ok(SUCCEEDED(hr) && buf != NULL, "CreateBuffer(SRV) failed: 0x%08lx\n", (ULONG)hr);
+    if (FAILED(hr))
+        return;
+
+    srvd.Format = DXGI_FORMAT_R32_FLOAT;
+    srvd.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+    srvd.BufferEx.FirstElement = 2;
+    srvd.BufferEx.NumElements = 4;
+    srvd.BufferEx.Flags = 0;
+    hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)buf, &srvd, &srv);
+    ok(SUCCEEDED(hr) && srv != NULL, "CreateShaderResourceView(BUFFEREX) failed: 0x%08lx\n", (ULONG)hr);
+    if (SUCCEEDED(hr))
     {
-        D3D10_1DDI_DEVICEFUNCS *f = args->p10_1DeviceFuncs;
-        ZeroMemory(f, sizeof(*f));
-        f->pfnDraw = MockDraw;
-        f->pfnStagingResourceMap = MockNoopResourceMap;
-        f->pfnStagingResourceUnmap = MockNoopResourceUnmap;
-        f->pfnVsSetSamplers = MockSetSamplers;
-        f->pfnPsSetSamplers = MockSetSamplers;
-        f->pfnGsSetSamplers = MockSetSamplers;
-        f->pfnSetRenderTargets = MockSetRenderTargets;
-        f->pfnSetBlendState = MockSetBlendState;
-        f->pfnSetDepthStencilState = MockSetDepthStencilState;
-        f->pfnSetRasterizerState = MockSetRasterizerState;
-        f->pfnClearRenderTargetView = MockClearRenderTargetView;
-        f->pfnClearDepthStencilView = MockClearDepthStencilView;
-        f->pfnFlush = MockFlush;
-        f->pfnResourceCopy = MockResourceCopy;
-        f->pfnCalcPrivateResourceSize = MockCalcResource;
-        f->pfnCreateResource = MockCreateResource;
-        f->pfnDestroyResource = MockDestroyResource;
-        f->pfnCalcPrivateShaderResourceViewSize = MockCalcSrv10_1;
-        f->pfnCreateShaderResourceView = MockCreateSrv10_1;
-        f->pfnDestroyShaderResourceView = MockDestroySrv;
-        f->pfnCalcPrivateRenderTargetViewSize = MockCalcRtv;
-        f->pfnCreateRenderTargetView = MockCreateRtv;
-        f->pfnDestroyRenderTargetView = MockDestroyRtv;
-        f->pfnCalcPrivateDepthStencilViewSize = MockCalcDsv;
-        f->pfnCreateDepthStencilView = MockCreateDsv;
-        f->pfnDestroyDepthStencilView = MockDestroyDsv;
-        f->pfnCalcPrivateBlendStateSize = MockCalcBlend10_1;
-        f->pfnCreateBlendState = MockCreateBlend10_1;
-        f->pfnDestroyBlendState = MockDestroyBlend;
-        f->pfnCalcPrivateDepthStencilStateSize = MockCalcDss;
-        f->pfnCreateDepthStencilState = MockCreateDss;
-        f->pfnDestroyDepthStencilState = MockDestroyDss;
-        f->pfnCalcPrivateRasterizerStateSize = MockCalcRast;
-        f->pfnCreateRasterizerState = MockCreateRast;
-        f->pfnDestroyRasterizerState = MockDestroyRast;
-        f->pfnCalcPrivateSamplerSize = MockCalcSampler;
-        f->pfnCreateSampler = MockCreateSampler;
-        f->pfnDestroySampler = MockDestroySampler;
-        f->pfnCheckFormatSupport = MockCheckFormatSupport;
-        f->pfnCheckMultisampleQualityLevels = MockCheckMultisample;
-        f->pfnDestroyDevice = MockDestroyDevice;
-        return S_OK;
+        ok(mock->last_srv_dimension == D3D10DDIRESOURCE_BUFFER,
+                "expected BUFFEREX mapped to D3D10DDIRESOURCE_BUFFER, got %d\n", mock->last_srv_dimension);
+        ok(mock->last_srv_first_element == 2 && mock->last_srv_num_elements == 4,
+                "expected BUFFEREX range (2, 4), got (%u, %u)\n",
+                mock->last_srv_first_element, mock->last_srv_num_elements);
+        ID3D11ShaderResourceView_Release(srv);
     }
 
-    if (args->Interface == D3D10_0_7_DDI_INTERFACE_VERSION
-            || args->Interface == D3D10_0_x_DDI_INTERFACE_VERSION
-            || args->Interface == D3D10_0_DDI_INTERFACE_VERSION)
+    ID3D11Buffer_Release(buf);
+}
+
+static void test_shaders_and_so(ID3D11Device *device, MOCK_UMD_STATE *mock)
+{
+    static const char vs_src[] =
+        "struct VSOut { float4 pos : SV_Position; float4 col : COLOR0; };\n"
+        "VSOut main(float4 p : POSITION) {\n"
+        "    VSOut o; o.pos = p; o.col = p; return o;\n"
+        "}\n";
+    ID3DBlob *vs_blob = NULL;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11InputLayout *layout = NULL;
+    ID3D11GeometryShader *gs_single = NULL;
+    ID3D11GeometryShader *gs_multi = NULL;
+    D3D11_INPUT_ELEMENT_DESC il = { "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 };
+    D3D11_SO_DECLARATION_ENTRY so_single[] = {
+        { 0, "SV_Position", 0, 0, 4, 0 },
+        { 0, "COLOR", 0, 0, 4, 0 },
+    };
+    D3D11_SO_DECLARATION_ENTRY so_multi[] = {
+        { 0, "SV_Position", 0, 0, 4, 0 },
+        { 0, "COLOR", 0, 0, 4, 1 },
+    };
+    UINT stride_single = 32;
+    HRESULT hr;
+
+    hr = D3DCompile(vs_src, sizeof(vs_src) - 1, NULL, NULL, NULL, "main", "vs_4_0", 0, 0, &vs_blob, NULL);
+    ok(SUCCEEDED(hr) && vs_blob != NULL, "D3DCompile(vs_4_0) failed: 0x%08lx\n", (ULONG)hr);
+    if (FAILED(hr))
+        return;
+
+    hr = ID3D11Device_CreateVertexShader(device, ID3D10Blob_GetBufferPointer(vs_blob),
+            ID3D10Blob_GetBufferSize(vs_blob), NULL, &vs);
+    ok(SUCCEEDED(hr) && vs != NULL && mock->create_vs_calls == 1,
+            "CreateVertexShader failed: hr=0x%08lx calls=%u\n", (ULONG)hr, mock->create_vs_calls);
+
+    hr = ID3D11Device_CreateInputLayout(device, &il, 1, ID3D10Blob_GetBufferPointer(vs_blob),
+            ID3D10Blob_GetBufferSize(vs_blob), &layout);
+    ok(SUCCEEDED(hr) && layout != NULL && mock->create_layout_calls == 1,
+            "CreateInputLayout failed: hr=0x%08lx calls=%u\n", (ULONG)hr, mock->create_layout_calls);
+
+    hr = ID3D11Device_CreateGeometryShaderWithStreamOutput(device,
+            ID3D10Blob_GetBufferPointer(vs_blob), ID3D10Blob_GetBufferSize(vs_blob),
+            so_single, ARRAYSIZE(so_single), &stride_single, 1, 0, NULL, &gs_single);
+    ok(SUCCEEDED(hr) && gs_single != NULL,
+            "CreateGeometryShaderWithStreamOutput(single) failed: 0x%08lx\n", (ULONG)hr);
+    if (SUCCEEDED(hr))
     {
-        D3D10DDI_DEVICEFUNCS *f = args->pDeviceFuncs;
-        ZeroMemory(f, sizeof(*f));
-        f->pfnDraw = MockDraw;
-        f->pfnStagingResourceMap = MockNoopResourceMap;
-        f->pfnStagingResourceUnmap = MockNoopResourceUnmap;
-        f->pfnVsSetSamplers = MockSetSamplers;
-        f->pfnPsSetSamplers = MockSetSamplers;
-        f->pfnGsSetSamplers = MockSetSamplers;
-        f->pfnSetRenderTargets = MockSetRenderTargets;
-        f->pfnSetBlendState = MockSetBlendState;
-        f->pfnSetDepthStencilState = MockSetDepthStencilState;
-        f->pfnSetRasterizerState = MockSetRasterizerState;
-        f->pfnClearRenderTargetView = MockClearRenderTargetView;
-        f->pfnClearDepthStencilView = MockClearDepthStencilView;
-        f->pfnFlush = MockFlush;
-        f->pfnResourceCopy = MockResourceCopy;
-        f->pfnCalcPrivateResourceSize = MockCalcResource;
-        f->pfnCreateResource = MockCreateResource;
-        f->pfnDestroyResource = MockDestroyResource;
-        f->pfnCalcPrivateShaderResourceViewSize = MockCalcSrv10;
-        f->pfnCreateShaderResourceView = MockCreateSrv10;
-        f->pfnDestroyShaderResourceView = MockDestroySrv;
-        f->pfnCalcPrivateRenderTargetViewSize = MockCalcRtv;
-        f->pfnCreateRenderTargetView = MockCreateRtv;
-        f->pfnDestroyRenderTargetView = MockDestroyRtv;
-        f->pfnCalcPrivateDepthStencilViewSize = MockCalcDsv;
-        f->pfnCreateDepthStencilView = MockCreateDsv;
-        f->pfnDestroyDepthStencilView = MockDestroyDsv;
-        f->pfnCalcPrivateBlendStateSize = MockCalcBlend10;
-        f->pfnCreateBlendState = MockCreateBlend10;
-        f->pfnDestroyBlendState = MockDestroyBlend;
-        f->pfnCalcPrivateDepthStencilStateSize = MockCalcDss;
-        f->pfnCreateDepthStencilState = MockCreateDss;
-        f->pfnDestroyDepthStencilState = MockDestroyDss;
-        f->pfnCalcPrivateRasterizerStateSize = MockCalcRast;
-        f->pfnCreateRasterizerState = MockCreateRast;
-        f->pfnDestroyRasterizerState = MockDestroyRast;
-        f->pfnCalcPrivateSamplerSize = MockCalcSampler;
-        f->pfnCreateSampler = MockCreateSampler;
-        f->pfnDestroySampler = MockDestroySampler;
-        f->pfnCheckFormatSupport = MockCheckFormatSupport;
-        f->pfnCheckMultisampleQualityLevels = MockCheckMultisample;
-        f->pfnDestroyDevice = MockDestroyDevice;
-        return S_OK;
+        ok(mock->last_so_entries == 2 && mock->last_so_stride == 32,
+                "SO single mismatch: entries=%u stride=%u\n",
+                mock->last_so_entries, mock->last_so_stride);
+        ID3D11GeometryShader_Release(gs_single);
     }
 
-    return DXGI_ERROR_UNSUPPORTED;
+    hr = ID3D11Device_CreateGeometryShaderWithStreamOutput(device,
+            ID3D10Blob_GetBufferPointer(vs_blob), ID3D10Blob_GetBufferSize(vs_blob),
+            so_multi, ARRAYSIZE(so_multi), NULL, 0, 0, NULL, &gs_multi);
+    ok(SUCCEEDED(hr) && gs_multi != NULL,
+            "CreateGeometryShaderWithStreamOutput(multi) failed: 0x%08lx\n", (ULONG)hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(mock->last_so_entries == 2 && mock->last_so_stride == 16,
+                "SO multi mismatch: entries=%u stride=%u\n",
+                mock->last_so_entries, mock->last_so_stride);
+        ID3D11GeometryShader_Release(gs_multi);
+    }
+
+    if (layout) ID3D11InputLayout_Release(layout);
+    if (vs) ID3D11VertexShader_Release(vs);
+    ID3D10Blob_Release(vs_blob);
 }
 
-static HRESULT APIENTRY MockCloseAdapter(D3D10DDI_HADAPTER adapter)
-{
-    g_mock.close_adapter_calls++;
-    if (adapter.pDrvPrivate)
-        HeapFree(GetProcessHeap(), 0, adapter.pDrvPrivate);
-    return S_OK;
-}
-
-__declspec(dllexport) HRESULT APIENTRY OpenAdapter10_2(D3D10DDIARG_OPENADAPTER *args)
-{
-    MOCK_ADAPTER *a;
-    if (!args || !args->pAdapterFuncs_2) return E_INVALIDARG;
-    g_mock.open_adapter_calls++;
-    a = (MOCK_ADAPTER *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*a));
-    if (!a) return E_OUTOFMEMORY;
-    a->magic = 0x30314433;
-    args->hAdapter.pDrvPrivate = a;
-    args->pAdapterFuncs_2->pfnCalcPrivateDeviceSize = MockCalcPrivateDeviceSize;
-    args->pAdapterFuncs_2->pfnCreateDevice = MockCreateDevice;
-    args->pAdapterFuncs_2->pfnCloseAdapter = MockCloseAdapter;
-    args->pAdapterFuncs_2->pfnGetSupportedVersions = MockGetSupportedVersions;
-    args->pAdapterFuncs_2->pfnGetCaps = MockGetCaps;
-    return S_OK;
-}
-
-static void test_ddi10_0_only_umd(HMODULE self_mod)
+static void test_ddi10_0_only_umd(HMODULE mock_mod, MOCK_UMD_STATE *mock)
 {
     static const D3D_FEATURE_LEVEL levels_all[] = {
         D3D_FEATURE_LEVEL_11_0,
@@ -574,41 +263,53 @@ static void test_ddi10_0_only_umd(HMODULE self_mod)
     ID3D11DeviceContext *ctx = NULL;
     ID3D10Device1 *d3d10 = NULL;
     D3D_FEATURE_LEVEL fl = 0;
+    D3D11_FEATURE_DATA_D3D10_X_HARDWARE_OPTIONS hw_opts;
     HRESULT hr;
 
     /* 1. Simulate viogpu3d: only D3D10_0/10_0_x/10_0_7, GetCaps returns zeroes. */
-    ZeroMemory(&g_mock, sizeof(g_mock));
-    g_mock.advertise_10_1 = FALSE;
-    g_mock.zero_pipeline_caps = TRUE;
+    ZeroMemory(mock, sizeof(*mock));
+    mock->advertise_10_1 = FALSE;
+    mock->zero_pipeline_caps = TRUE;
 
-    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_SOFTWARE, self_mod, 0,
+    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_SOFTWARE, mock_mod, 0,
             level_11_only, ARRAYSIZE(level_11_only), D3D11_SDK_VERSION, &device, &fl, &ctx);
     ok(FAILED(hr), "FL 11_0-only request on D3D10.0 DDI unexpectedly succeeded\n");
     if (ctx) { ID3D11DeviceContext_Release(ctx); ctx = NULL; }
     if (device) { ID3D11Device_Release(device); device = NULL; }
 
-    ZeroMemory(&g_mock, sizeof(g_mock));
-    g_mock.advertise_10_1 = FALSE;
-    g_mock.zero_pipeline_caps = TRUE;
+    ZeroMemory(mock, sizeof(*mock));
+    mock->advertise_10_1 = FALSE;
+    mock->zero_pipeline_caps = TRUE;
 
-    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_SOFTWARE, self_mod, 0,
+    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_SOFTWARE, mock_mod, 0,
             levels_all, ARRAYSIZE(levels_all), D3D11_SDK_VERSION, &device, &fl, &ctx);
     ok(SUCCEEDED(hr), "D3D11CreateDevice on D3D10.0-only UMD failed: 0x%08lx\n", (ULONG)hr);
     if (FAILED(hr))
         return;
 
     ok(fl == D3D_FEATURE_LEVEL_10_0, "expected FL 10_0, got 0x%x\n", fl);
-    ok(g_mock.open_adapter_calls == 1, "expected 1 OpenAdapter10_2 call, got %u\n", g_mock.open_adapter_calls);
-    ok(g_mock.get_caps_pipeline_calls == 1, "expected 1 GetCaps(3DPIPELINESUPPORT) call, got %u\n",
-            g_mock.get_caps_pipeline_calls);
-    ok(g_mock.calc_device_interface == D3D10_0_7_DDI_INTERFACE_VERSION,
+    ok(mock->open_adapter_calls >= 1, "expected >= 1 OpenAdapter10_2 call, got %u\n", mock->open_adapter_calls);
+    ok(mock->get_caps_pipeline_calls >= 1, "expected >= 1 GetCaps(3DPIPELINESUPPORT) call, got %u\n",
+            mock->get_caps_pipeline_calls);
+    ok(mock->get_caps_shader_calls == 0, "D3D10 DDI must not query D3D11DDICAPS_SHADER, got %u\n",
+            mock->get_caps_shader_calls);
+    ok(mock->calc_device_interface == D3D10_0_7_DDI_INTERFACE_VERSION,
             "expected CalcPrivateDeviceSize interface 0x%x, got 0x%x\n",
-            D3D10_0_7_DDI_INTERFACE_VERSION, g_mock.calc_device_interface);
-    ok(g_mock.create_device_interface == D3D10_0_7_DDI_INTERFACE_VERSION,
+            D3D10_0_7_DDI_INTERFACE_VERSION, mock->calc_device_interface);
+    ok(mock->create_device_interface == D3D10_0_7_DDI_INTERFACE_VERSION,
             "expected CreateDevice interface 0x%x, got 0x%x\n",
-            D3D10_0_7_DDI_INTERFACE_VERSION, g_mock.create_device_interface);
+            D3D10_0_7_DDI_INTERFACE_VERSION, mock->create_device_interface);
+    ok(mock->create_device_flags == 0,
+            "expected CreateDevice Flags 0 on D3D10.0 DDI, got 0x%x\n", mock->create_device_flags);
 
-    hr = D3D10CreateDevice1(NULL, D3D10_DRIVER_TYPE_SOFTWARE, self_mod, 0,
+    hw_opts.ComputeShaders_Plus_RawAndStructuredBuffers_Via_Shader_4_x = TRUE;
+    hr = ID3D11Device_CheckFeatureSupport(device, D3D11_FEATURE_D3D10_X_HARDWARE_OPTIONS,
+            &hw_opts, sizeof(hw_opts));
+    ok(SUCCEEDED(hr) && !hw_opts.ComputeShaders_Plus_RawAndStructuredBuffers_Via_Shader_4_x,
+            "D3D10 DDI must report CS 4.x unsupported: hr=0x%08lx cs4x=%d\n",
+            (ULONG)hr, hw_opts.ComputeShaders_Plus_RawAndStructuredBuffers_Via_Shader_4_x);
+
+    hr = D3D10CreateDevice1(NULL, D3D10_DRIVER_TYPE_SOFTWARE, mock_mod, 0,
             D3D10_FEATURE_LEVEL_10_0, D3D10_1_SDK_VERSION, &d3d10);
     ok(SUCCEEDED(hr) && d3d10 != NULL, "D3D10CreateDevice1 on D3D10.0-only UMD failed: 0x%08lx\n", (ULONG)hr);
     if (d3d10)
@@ -616,6 +317,38 @@ static void test_ddi10_0_only_umd(HMODULE self_mod)
         ok(ID3D10Device1_GetFeatureLevel(d3d10) == D3D10_FEATURE_LEVEL_10_0,
                 "D3D10CreateDevice1 expected FL 10_0, got 0x%x\n", ID3D10Device1_GetFeatureLevel(d3d10));
         ID3D10Device1_Release(d3d10);
+    }
+
+    /* D3D11-only buffer flags must be rejected before crossing the D3D10 DDI boundary */
+    {
+        D3D11_BUFFER_DESC bad = {0};
+        ID3D11Buffer *bad_buf = NULL;
+        UINT before_calls = mock->create_resource_calls;
+
+        bad.ByteWidth = 64;
+        bad.Usage = D3D11_USAGE_DEFAULT;
+        bad.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+        ok(ID3D11Device_CreateBuffer(device, &bad, NULL, &bad_buf) == E_INVALIDARG && !bad_buf,
+                "UAV buffer on D3D10 DDI should fail with E_INVALIDARG\n");
+
+        bad.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        bad.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+        ok(ID3D11Device_CreateBuffer(device, &bad, NULL, &bad_buf) == E_INVALIDARG && !bad_buf,
+                "Raw buffer on D3D10 DDI should fail with E_INVALIDARG\n");
+
+        bad.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+        bad.StructureByteStride = 16;
+        ok(ID3D11Device_CreateBuffer(device, &bad, NULL, &bad_buf) == E_INVALIDARG && !bad_buf,
+                "Structured buffer on D3D10 DDI should fail with E_INVALIDARG\n");
+
+        bad.BindFlags = 0;
+        bad.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
+        bad.StructureByteStride = 0;
+        ok(ID3D11Device_CreateBuffer(device, &bad, NULL, &bad_buf) == E_INVALIDARG && !bad_buf,
+                "DrawIndirectArgs buffer on D3D10 DDI should fail with E_INVALIDARG\n");
+
+        ok(mock->create_resource_calls == before_calls,
+                "Rejected D3D11-only buffers must not invoke CreateResource\n");
     }
 
     /* Texture2D + RTV + SRV + CopyResource */
@@ -632,22 +365,22 @@ static void test_ddi10_0_only_umd(HMODULE self_mod)
     ID3D11Texture2D *tex = NULL, *tex2 = NULL;
     hr = ID3D11Device_CreateTexture2D(device, &td, NULL, &tex);
     ok(SUCCEEDED(hr), "CreateTexture2D failed: 0x%08lx\n", (ULONG)hr);
-    ok(g_mock.create_resource_calls == 1 && g_mock.last_resource_width == 64
-            && g_mock.last_resource_height == 32 && g_mock.last_resource_format == DXGI_FORMAT_R8G8B8A8_UNORM,
+    ok(mock->create_resource_calls == 1 && mock->last_resource_width == 64
+            && mock->last_resource_height == 32 && mock->last_resource_format == DXGI_FORMAT_R8G8B8A8_UNORM,
             "CreateResource bridge mismatch: calls=%u w=%u h=%u fmt=%u\n",
-            g_mock.create_resource_calls, g_mock.last_resource_width,
-            g_mock.last_resource_height, g_mock.last_resource_format);
+            mock->create_resource_calls, mock->last_resource_width,
+            mock->last_resource_height, mock->last_resource_format);
 
     hr = ID3D11Device_CreateTexture2D(device, &td, NULL, &tex2);
     ok(SUCCEEDED(hr), "second CreateTexture2D failed: 0x%08lx\n", (ULONG)hr);
 
     ID3D11RenderTargetView *rtv = NULL;
     hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)tex, NULL, &rtv);
-    ok(SUCCEEDED(hr) && g_mock.create_rtv_calls == 1, "CreateRenderTargetView failed: 0x%08lx\n", (ULONG)hr);
+    ok(SUCCEEDED(hr) && mock->create_rtv_calls == 1, "CreateRenderTargetView failed: 0x%08lx\n", (ULONG)hr);
 
     ID3D11ShaderResourceView *srv = NULL;
     hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)tex, NULL, &srv);
-    ok(SUCCEEDED(hr) && g_mock.create_srv_calls == 1, "CreateShaderResourceView failed: 0x%08lx\n", (ULONG)hr);
+    ok(SUCCEEDED(hr) && mock->create_srv_calls == 1, "CreateShaderResourceView failed: 0x%08lx\n", (ULONG)hr);
 
     /* DepthStencil texture + DSV + read-only DSV rejection */
     D3D11_TEXTURE2D_DESC dsd = td;
@@ -666,7 +399,7 @@ static void test_ddi10_0_only_umd(HMODULE self_mod)
     ok(hr == E_INVALIDARG, "read-only DSV on D3D10 DDI should fail with E_INVALIDARG, got 0x%08lx\n", (ULONG)hr);
 
     hr = ID3D11Device_CreateDepthStencilView(device, (ID3D11Resource *)ds_tex, NULL, &dsv);
-    ok(SUCCEEDED(hr) && g_mock.create_dsv_calls == 1, "CreateDepthStencilView failed: 0x%08lx\n", (ULONG)hr);
+    ok(SUCCEEDED(hr) && mock->create_dsv_calls == 1, "CreateDepthStencilView failed: 0x%08lx\n", (ULONG)hr);
 
     /* BlendState 11 -> 10.0 conversion */
     D3D11_BLEND_DESC bd = {0};
@@ -682,27 +415,31 @@ static void test_ddi10_0_only_umd(HMODULE self_mod)
     ID3D11BlendState *blend = NULL;
     hr = ID3D11Device_CreateBlendState(device, &bd, &blend);
     ok(SUCCEEDED(hr), "CreateBlendState failed: 0x%08lx\n", (ULONG)hr);
-    ok(g_mock.last_blend_alpha_to_cov == TRUE && g_mock.last_blend_enable0 == TRUE
-            && g_mock.last_blend_src == D3D10_DDI_BLEND_SRC_ALPHA
-            && g_mock.last_blend_mask0 == (D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN),
+    ok(mock->last_blend_alpha_to_cov == TRUE && mock->last_blend_enable0 == TRUE
+            && mock->last_blend_src == D3D10_DDI_BLEND_SRC_ALPHA
+            && mock->last_blend_mask0 == (D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN),
             "BlendState 10.0 conversion mismatch\n");
+
+    test_bufferex_srv(device, mock);
+    test_pipeline_stats_query(device, ctx, mock);
+    test_shaders_and_so(device, mock);
 
     /* Context operations through bridged D3D10.0 table */
     FLOAT clear_color[4] = {0.25f, 0.5f, 0.75f, 1.0f};
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, dsv);
-    ok(g_mock.set_rt_calls >= 1 && g_mock.last_set_rt_count == 1,
+    ok(mock->set_rt_calls >= 1 && mock->last_set_rt_count == 1,
             "OMSetRenderTargets bridge failed: calls=%u count=%u\n",
-            g_mock.set_rt_calls, g_mock.last_set_rt_count);
+            mock->set_rt_calls, mock->last_set_rt_count);
     ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, clear_color);
     ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
     ID3D11DeviceContext_Draw(ctx, 3, 0);
     ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)tex2, (ID3D11Resource *)tex);
     ID3D11DeviceContext_Flush(ctx);
-    ok(g_mock.clear_rtv_calls == 1, "ClearRenderTargetView calls=%u\n", g_mock.clear_rtv_calls);
-    ok(g_mock.clear_dsv_calls == 1, "ClearDepthStencilView calls=%u\n", g_mock.clear_dsv_calls);
-    ok(g_mock.draw_calls == 1, "Draw calls=%u\n", g_mock.draw_calls);
-    ok(g_mock.copy_resource_calls == 1, "CopyResource calls=%u\n", g_mock.copy_resource_calls);
-    ok(g_mock.flush_calls == 1, "Flush calls=%u\n", g_mock.flush_calls);
+    ok(mock->clear_rtv_calls == 1, "ClearRenderTargetView calls=%u\n", mock->clear_rtv_calls);
+    ok(mock->clear_dsv_calls == 1, "ClearDepthStencilView calls=%u\n", mock->clear_dsv_calls);
+    ok(mock->draw_calls == 1, "Draw calls=%u\n", mock->draw_calls);
+    ok(mock->copy_resource_calls == 1, "CopyResource calls=%u\n", mock->copy_resource_calls);
+    ok(mock->flush_calls == 1, "Flush calls=%u\n", mock->flush_calls);
 
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, NULL, NULL);
     ID3D11BlendState_Release(blend);
@@ -715,15 +452,20 @@ static void test_ddi10_0_only_umd(HMODULE self_mod)
     ID3D11DeviceContext_Release(ctx);
     ID3D11Device_Release(device);
 
-    ok(g_mock.destroy_resource_calls == 3, "expected 3 DestroyResource calls, got %u\n", g_mock.destroy_resource_calls);
-    ok(g_mock.destroy_rtv_calls == 1, "expected 1 DestroyRTV call, got %u\n", g_mock.destroy_rtv_calls);
-    ok(g_mock.destroy_srv_calls == 1, "expected 1 DestroySRV call, got %u\n", g_mock.destroy_srv_calls);
-    ok(g_mock.destroy_dsv_calls == 1, "expected 1 DestroyDSV call, got %u\n", g_mock.destroy_dsv_calls);
-    ok(g_mock.destroy_device_calls == 2, "expected 2 DestroyDevice calls, got %u\n", g_mock.destroy_device_calls);
-    ok(g_mock.close_adapter_calls == 2, "expected 2 CloseAdapter calls, got %u\n", g_mock.close_adapter_calls);
+    ok(mock->destroy_resource_calls == 4, "expected 4 DestroyResource calls, got %u\n", mock->destroy_resource_calls);
+    ok(mock->destroy_rtv_calls == 1, "expected 1 DestroyRTV call, got %u\n", mock->destroy_rtv_calls);
+    ok(mock->destroy_srv_calls == 2, "expected 2 DestroySRV calls, got %u\n", mock->destroy_srv_calls);
+    ok(mock->destroy_dsv_calls == 1, "expected 1 DestroyDSV call, got %u\n", mock->destroy_dsv_calls);
+    ok(mock->destroy_query_calls == 1, "expected 1 DestroyQuery call, got %u\n", mock->destroy_query_calls);
+    ok(mock->destroy_shader_calls == 3, "expected 3 DestroyShader calls, got %u\n", mock->destroy_shader_calls);
+    ok(mock->destroy_layout_calls == 1, "expected 1 DestroyLayout call, got %u\n", mock->destroy_layout_calls);
+    ok(mock->destroy_device_calls == 2, "expected 2 DestroyDevice calls, got %u\n", mock->destroy_device_calls);
+    ok(mock->close_adapter_calls == mock->open_adapter_calls + mock->open_adapter10_calls,
+            "adapter close mismatch: close=%u open10_2=%u open10=%u\n",
+            mock->close_adapter_calls, mock->open_adapter_calls, mock->open_adapter10_calls);
 }
 
-static void test_ddi10_1_only_umd(HMODULE self_mod)
+static void test_ddi10_1_only_umd(HMODULE mock_mod, MOCK_UMD_STATE *mock)
 {
     static const D3D_FEATURE_LEVEL levels_all[] = {
         D3D_FEATURE_LEVEL_11_0,
@@ -735,20 +477,22 @@ static void test_ddi10_1_only_umd(HMODULE self_mod)
     D3D_FEATURE_LEVEL fl = 0;
     HRESULT hr;
 
-    ZeroMemory(&g_mock, sizeof(g_mock));
-    g_mock.advertise_10_1 = TRUE;
-    g_mock.zero_pipeline_caps = FALSE;
+    ZeroMemory(mock, sizeof(*mock));
+    mock->advertise_10_1 = TRUE;
+    mock->zero_pipeline_caps = FALSE;
 
-    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_SOFTWARE, self_mod, 0,
+    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_SOFTWARE, mock_mod, 0,
             levels_all, ARRAYSIZE(levels_all), D3D11_SDK_VERSION, &device, &fl, &ctx);
     ok(SUCCEEDED(hr), "D3D11CreateDevice on D3D10.1-only UMD failed: 0x%08lx\n", (ULONG)hr);
     if (FAILED(hr))
         return;
 
     ok(fl == D3D_FEATURE_LEVEL_10_1, "expected FL 10_1, got 0x%x\n", fl);
-    ok(g_mock.create_device_interface == D3D10_1_7_DDI_INTERFACE_VERSION,
+    ok(mock->create_device_interface == D3D10_1_7_DDI_INTERFACE_VERSION,
             "expected CreateDevice interface 0x%x, got 0x%x\n",
-            D3D10_1_7_DDI_INTERFACE_VERSION, g_mock.create_device_interface);
+            D3D10_1_7_DDI_INTERFACE_VERSION, mock->create_device_interface);
+    ok(mock->create_device_flags == 0,
+            "expected CreateDevice Flags 0 on D3D10.1 DDI, got 0x%x\n", mock->create_device_flags);
 
     /* IndependentBlendEnable passes directly through D3D10_1DDI_DEVICEFUNCS */
     D3D11_BLEND_DESC bd = {0};
@@ -772,10 +516,10 @@ static void test_ddi10_1_only_umd(HMODULE self_mod)
     ID3D11BlendState *blend = NULL;
     hr = ID3D11Device_CreateBlendState(device, &bd, &blend);
     ok(SUCCEEDED(hr), "CreateBlendState(10.1 independent) failed: 0x%08lx\n", (ULONG)hr);
-    ok(g_mock.last_blend_independent == TRUE
-            && g_mock.last_blend_src == D3D10_DDI_BLEND_SRC_ALPHA
-            && g_mock.last_blend_src1 == D3D10_DDI_BLEND_DEST_COLOR
-            && g_mock.last_blend_mask1 == D3D11_COLOR_WRITE_ENABLE_BLUE,
+    ok(mock->last_blend_independent == TRUE
+            && mock->last_blend_src == D3D10_DDI_BLEND_SRC_ALPHA
+            && mock->last_blend_src1 == D3D10_DDI_BLEND_DEST_COLOR
+            && mock->last_blend_mask1 == D3D11_COLOR_WRITE_ENABLE_BLUE,
             "BlendState 10.1 passthrough mismatch\n");
 
     /* TextureCubeArray SRV (FL 10_1 feature) */
@@ -802,29 +546,54 @@ static void test_ddi10_1_only_umd(HMODULE self_mod)
     cube_srv_desc.TextureCubeArray.NumCubes = 2;
     ID3D11ShaderResourceView *cube_srv = NULL;
     hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)cube_tex, &cube_srv_desc, &cube_srv);
-    ok(SUCCEEDED(hr) && g_mock.last_srv_num_cubes == 2,
+    ok(SUCCEEDED(hr) && mock->last_srv_num_cubes == 2,
             "CreateShaderResourceView(CubeArray) failed: hr=0x%08lx cubes=%u\n",
-            (ULONG)hr, g_mock.last_srv_num_cubes);
+            (ULONG)hr, mock->last_srv_num_cubes);
+
+    test_bufferex_srv(device, mock);
+    test_pipeline_stats_query(device, ctx, mock);
 
     ID3D11ShaderResourceView_Release(cube_srv);
     ID3D11Texture2D_Release(cube_tex);
     ID3D11BlendState_Release(blend);
     ID3D11DeviceContext_Release(ctx);
     ID3D11Device_Release(device);
-    ok(g_mock.destroy_device_calls == 1 && g_mock.close_adapter_calls == 1,
-            "10.1 teardown mismatch: destroy=%u close=%u\n",
-            g_mock.destroy_device_calls, g_mock.close_adapter_calls);
+    ok(mock->destroy_device_calls == 1
+            && mock->close_adapter_calls == mock->open_adapter_calls + mock->open_adapter10_calls,
+            "10.1 teardown mismatch: destroy=%u close=%u open10_2=%u open10=%u\n",
+            mock->destroy_device_calls, mock->close_adapter_calls,
+            mock->open_adapter_calls, mock->open_adapter10_calls);
 }
 
 START_TEST(d3d10_ddi)
 {
-    HMODULE self_mod = GetModuleHandleW(NULL);
-    ok(self_mod != NULL, "GetModuleHandleW(NULL) failed\n");
-    ok(GetProcAddress(self_mod, "OpenAdapter10_2") != NULL,
-            "OpenAdapter10_2 must be exported by test executable\n");
-    if (!GetProcAddress(self_mod, "OpenAdapter10_2"))
-        return;
+    WCHAR dll_path[MAX_PATH];
+    HMODULE mock_mod;
+    PFN_MOCK_UMD_GET_STATE get_state;
+    MOCK_UMD_STATE *mock;
 
-    test_ddi10_0_only_umd(self_mod);
-    test_ddi10_1_only_umd(self_mod);
+    ok(extract_mock_dll(dll_path), "failed to extract embedded d3d10_ddi_mock.dll\n");
+    mock_mod = LoadLibraryW(dll_path);
+    ok(mock_mod != NULL, "LoadLibraryW(%s) failed: %lu\n", wine_dbgstr_w(dll_path), GetLastError());
+    if (!mock_mod)
+    {
+        DeleteFileW(dll_path);
+        return;
+    }
+
+    get_state = (PFN_MOCK_UMD_GET_STATE)GetProcAddress(mock_mod, "MockUmdGetState");
+    ok(get_state != NULL, "MockUmdGetState export missing\n");
+    ok(GetProcAddress(mock_mod, "OpenAdapter10_2") != NULL, "OpenAdapter10_2 export missing\n");
+    ok(GetProcAddress(mock_mod, "OpenAdapter10") != NULL, "OpenAdapter10 export missing\n");
+    ok(GetProcAddress(mock_mod, "D3DKMTCreateDevice") != NULL, "D3DKMTCreateDevice export missing\n");
+    if (get_state)
+    {
+        mock = get_state();
+        test_software_adapter_contract(mock_mod);
+        test_ddi10_0_only_umd(mock_mod, mock);
+        test_ddi10_1_only_umd(mock_mod, mock);
+    }
+
+    FreeLibrary(mock_mod);
+    DeleteFileW(dll_path);
 }

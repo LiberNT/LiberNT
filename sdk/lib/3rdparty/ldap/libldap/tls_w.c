@@ -164,7 +164,7 @@ tlsw_session_accept( tls_session *session )
 static ssize_t
 tlsw_recv( Sockbuf_IO_Desc *sbiod, void *buf, size_t len )
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	tlsw_session *session;
 #endif
 	if ( sbiod == NULL || buf == NULL || len <= 0 ) return 0;
@@ -175,7 +175,7 @@ tlsw_recv( Sockbuf_IO_Desc *sbiod, void *buf, size_t len )
 static ssize_t
 tlsw_send( Sockbuf_IO_Desc *sbiod, const void *buf, size_t len )
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	tlsw_session *session;
 #endif
 	if ( sbiod == NULL || buf == NULL || len <= 0 ) return 0;
@@ -221,6 +221,15 @@ tlsw_session_connect( LDAP *ld, tls_session *session, const char *name_in )
 			in_bufs[0].cbBuffer = recv_offset = 0;
 		}
 
+#ifdef __LIBERNT__
+		if ( expected > max_token - recv_offset ) {
+			void *new_buf = ber_memrealloc( in_bufs[0].pvBuffer, recv_offset + expected );
+			if ( !new_buf )
+				goto done;
+			in_bufs[0].pvBuffer = new_buf;
+			max_token = recv_offset + expected;
+		}
+#endif
 		while ( expected > 0 ) {
 			size = tlsw_recv( s->sbiod, (char *)in_bufs[0].pvBuffer + recv_offset, expected );
 			if ( size <= 0 )
@@ -261,7 +270,7 @@ tlsw_session_errmsg( tls_session *session, int rc, char *buf, size_t len )
 	return NULL;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static void
 tlsw_x509_cert_dn( struct berval *cert, struct berval *dn, int get_subject )
 {
@@ -382,7 +391,7 @@ tlsw_sb_setup( Sockbuf_IO_Desc *sbiod, void *arg )
 {
 	struct tls_data *tls;
 	tlsw_session *session = arg;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	SECURITY_STATUS status;
 #endif
 

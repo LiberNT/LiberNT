@@ -65,6 +65,23 @@ PreparePeer(enum shutdown_case Scenario, SOCKET *Client, SOCKET Server)
     return !result;
 }
 
+/* shutdown(SD_SEND) orders data before FIN, but does not synchronize a
+ * nonblocking peer's receive queue. Wait for each indication separately. */
+static int
+ReceiveWhenReadable(SOCKET Client, char *Byte)
+{
+    fd_set Ready;
+    int Result;
+
+    FD_ZERO(&Ready);
+    FD_SET(Client, &Ready);
+    Result = select(0, &Ready, NULL, NULL, NULL);
+    ok(Result == 1, "read select returned %d, error %d\n", Result, WSAGetLastError());
+    if (Result != 1)
+        return SOCKET_ERROR;
+    return recv(Client, Byte, 1, 0);
+}
+
 static void
 TestShutdown(enum shutdown_case Scenario)
 {
@@ -82,9 +99,9 @@ TestShutdown(enum shutdown_case Scenario)
         ok(!result, "shutdown case %d returned %d, error %d\n", Scenario, result, WSAGetLastError());
         if (!result && Scenario == PeerReadsEof)
         {
-            result = recv(client, &byte, 1, 0);
+            result = ReceiveWhenReadable(client, &byte);
             ok(result == 1 && byte == 'x', "Expected data, got %d, error %d\n", result, WSAGetLastError());
-            result = recv(client, &byte, 1, 0);
+            result = ReceiveWhenReadable(client, &byte);
             ok(!result, "Expected EOF, got %d, error %d\n", result, WSAGetLastError());
         }
     }
@@ -194,6 +211,96 @@ TestShutdownBehindBlockedSend(void)
     closesocket(listener);
 }
 
+typedef struct
+{
+    SOCKET Socket;
+    HANDLE Start;
+    WSAOVERLAPPED Read;
+    WSABUF Buffer;
+    char Byte;
+    DWORD Flags;
+} CLOSE_PEER;
+
+static DWORD WINAPI
+ClosePeer(void *Argument)
+{
+    CLOSE_PEER *Peer = Argument;
+
+    if (WaitForSingleObject(Peer->Start, INFINITE) != WAIT_OBJECT_0)
+        return ERROR_INVALID_HANDLE;
+    if (closesocket(Peer->Socket))
+        return WSAGetLastError();
+    return 0;
+}
+
+static void
+TestConcurrentClose(void)
+{
+    CLOSE_PEER Peers[8] = {0};
+    HANDLE Threads[ARRAYSIZE(Peers)];
+    SOCKET Receivers[ARRAYSIZE(Peers)];
+    HANDLE Start = CreateEventW(NULL, TRUE, FALSE, NULL);
+    DWORD Count = 0;
+
+    ok(!!Start, "CreateEvent failed with %lu\n", GetLastError());
+    if (!Start)
+        return;
+    for (; Count < ARRAYSIZE(Peers); ++Count)
+    {
+        CLOSE_PEER *Peer = &Peers[Count];
+        SOCKET Listener;
+        DWORD Bytes;
+        int Result;
+
+        if (!ConnectLoopback(&Listener, &Receivers[Count], &Peer->Socket))
+        {
+            ok(FALSE, "Loopback setup failed with %d\n", WSAGetLastError());
+            if (Listener != INVALID_SOCKET) closesocket(Listener);
+            if (Receivers[Count] != INVALID_SOCKET) closesocket(Receivers[Count]);
+            break;
+        }
+        closesocket(Listener);
+        Peer->Start = Start;
+        Peer->Read.hEvent = WSACreateEvent();
+        if (Peer->Read.hEvent == WSA_INVALID_EVENT)
+        {
+            ok(FALSE, "WSACreateEvent failed with %d\n", WSAGetLastError());
+            closesocket(Peer->Socket);
+            closesocket(Receivers[Count]);
+            break;
+        }
+        Peer->Buffer.buf = &Peer->Byte;
+        Peer->Buffer.len = 1;
+        Peer->Byte = 'x';
+        Result = WSARecv(Receivers[Count], &Peer->Buffer, 1, &Bytes, &Peer->Flags, &Peer->Read, NULL);
+        ok(Result == SOCKET_ERROR && WSAGetLastError() == WSA_IO_PENDING, "Expected pending receive, got %d error %d\n", Result, WSAGetLastError());
+        Threads[Count] = CreateThread(NULL, 0, ClosePeer, Peer, 0, NULL);
+        ok(!!Threads[Count], "Failed to start peer %lu\n", Count);
+        if (!Threads[Count])
+            closesocket(Peer->Socket);
+    }
+
+    SetEvent(Start);
+    for (DWORD i = 0; i < Count; ++i)
+    {
+        CLOSE_PEER *Peer = &Peers[i];
+        DWORD Bytes = 1, Error = 1;
+
+        if (Threads[i])
+        {
+            ok(WaitForSingleObject(Threads[i], INFINITE) == WAIT_OBJECT_0, "Peer %lu wait failed\n", i);
+            ok(GetExitCodeThread(Threads[i], &Error) && !Error, "Peer %lu close failed with %lu\n", i, Error);
+            CloseHandle(Threads[i]);
+        }
+        ok(WSAGetOverlappedResult(Receivers[i], &Peer->Read, &Bytes, TRUE, &Peer->Flags),
+           "Receive %lu ended with %d\n", i, WSAGetLastError());
+        ok(!Bytes && Peer->Byte == 'x', "Peer %lu returned %lu bytes at EOF\n", i, Bytes);
+        closesocket(Receivers[i]);
+        WSACloseEvent(Peer->Read.hEvent);
+    }
+    CloseHandle(Start);
+}
+
 START_TEST(gracefulclose)
 {
     WSADATA data;
@@ -205,5 +312,6 @@ START_TEST(gracefulclose)
     TestShutdown(PeerCloseObserved);
     TestShutdownBehindBufferedSends();
     TestShutdownBehindBlockedSend();
+    TestConcurrentClose();
     WSACleanup();
 }

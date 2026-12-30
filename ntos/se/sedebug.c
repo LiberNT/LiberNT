@@ -110,7 +110,7 @@ SepDumpTokenDebugInfo(
     DPRINT1("SE:   %lu users and groups, %lu restricted, %lu privileges\n",
             Token->UserAndGroupCount,
             Token->RestrictedSidCount,
-            Token->PrivilegeCount);
+            SepCountPrivileges(Token->Privileges.Present));
 }
 
 /* Writes out where a check has got to: what is granted, denied and left */

@@ -235,7 +235,7 @@ DxgkEngAddRedirBitmapD3DDirtyRgn(
     _In_ UINT ContextCount)
 {
     CDDDXGK_REDIRBITMAPPRESENTINFO DirtyInfo;
-    PPDEVOBJ ppdev;
+    PFN_DrvAccumulateD3DDirtyRect pfnAccumulate;
     PSURFACE psurf;
     BOOLEAN Result = FALSE;
 
@@ -251,10 +251,8 @@ DxgkEngAddRedirBitmapD3DDirtyRgn(
     if (psurf == NULL)
         return FALSE;
 
-    ppdev = (PPDEVOBJ)psurf->SurfObj.hdev;
-    if ((psurf->flags & REDIRECTION_SURFACE) != 0 &&
-        ppdev != NULL && !(ppdev->flFlags & PDEV_DISABLED) &&
-        ppdev->DriverFunctions.AccumulateD3DDirtyRect != NULL)
+    pfnAccumulate = SURFACE_pfnAccumulateDirtyRect(psurf);
+    if (pfnAccumulate != NULL)
     {
         RtlZeroMemory(&DirtyInfo, sizeof(DirtyInfo));
         DirtyInfo.NumDirtyRects = DirtyRectCount;
@@ -266,8 +264,7 @@ DxgkEngAddRedirBitmapD3DDirtyRgn(
                           Contexts,
                           ContextCount * sizeof(Contexts[0]));
         }
-        Result = ppdev->DriverFunctions.AccumulateD3DDirtyRect(
-                     &psurf->SurfObj, &DirtyInfo);
+        Result = pfnAccumulate(&psurf->SurfObj, &DirtyInfo);
     }
 
     SURFACE_ShareUnlockSurface(psurf);
@@ -871,6 +868,70 @@ NtGdiFlush(
     return STATUS_SUCCESS;
 }
 
+static VOID
+GdiAddPatBltBounds(INT x, INT y, INT cx, INT cy, PRECTL prclBounds)
+{
+  RECTL Rect = {x, y, x + cx, y + cy};
+
+  RECTL_vMakeWellOrdered(&Rect);
+  RECTL_bUnionRect(prclBounds, prclBounds, &Rect);
+}
+
+/* Tells the compositor what a batch is about to draw over */
+static VOID
+GdiMergeFrameForBatch(HDC hDC, PVOID Batch, ULONG Count)
+{
+  RECTL Bounds = {0, 0, 0, 0};
+  BOOLEAN Draws = FALSE, Known = TRUE, NewClip = FALSE;
+  ULONG Offset = 0, Size, Index;
+
+  for (; Count > 0 && Offset + sizeof(GDIBATCHHDR) <= GDIBATCHBUFSIZE; Count--)
+  {
+     PGDIBATCHHDR pHdr = (PGDIBATCHHDR)((PUCHAR)Batch + Offset);
+
+     Size = pHdr->Size;
+     if (Size < sizeof(GDIBATCHHDR) || Size > GDIBATCHBUFSIZE - Offset || Size < GdiBatchCommandSize(pHdr->Cmd)) break;
+     switch (pHdr->Cmd)
+     {
+        case GdiBCPatBlt:
+        {
+           PGDIBSPATBLT pgDPB = (PGDIBSPATBLT)pHdr;
+
+           Draws = TRUE;
+           GdiAddPatBltBounds(pgDPB->nXLeft, pgDPB->nYLeft, pgDPB->nWidth, pgDPB->nHeight, &Bounds);
+           break;
+        }
+        case GdiBCPolyPatBlt:
+        {
+           PGDIBSPPATBLT pgDPB = (PGDIBSPPATBLT)pHdr;
+
+           if (pgDPB->Count > (Size - FIELD_OFFSET(GDIBSPPATBLT, pRect)) / sizeof(PATRECT)) break;
+           Draws = TRUE;
+           for (Index = 0; Index < pgDPB->Count; ++Index)
+           {
+              const RECT *r = &pgDPB->pRect[Index].r;
+
+              GdiAddPatBltBounds(r->left, r->top, r->right, r->bottom, &Bounds);
+           }
+           break;
+        }
+        case GdiBCTextOut:
+        case GdiBCExtTextOut:
+           Draws = TRUE;
+           Known = FALSE;
+           break;
+        case GdiBCExtSelClipRgn:
+           NewClip = TRUE;
+           break;
+        default:
+           break;
+     }
+     Offset += Size;
+  }
+  if (Draws)
+     IntCompositionMergeFrameEx(hDC, Known ? &Bounds : NULL, NewClip);
+}
+
 /*
  * NtGdiFlushUserBatch
  *
@@ -913,6 +974,7 @@ NtGdiFlushUserBatch(VOID)
            GDI_HANDLE_GET_TYPE(hDC) == GDILoObjType_LO_ALTDC_TYPE) &&
           GreIsHandleValid(hDC))
       {
+          GdiMergeFrameForBatch(hDC, Batch, GdiBatchCount);
           pDC = DC_LockDc(hDC);
       }
 

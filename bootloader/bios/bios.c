@@ -281,6 +281,11 @@ FwGetAcpiRootPointer(VOID)
     return Rsdp ? Rsdp : BiosScanRsdp(BIOS_TABLE_SCAN_BASE, BIOS_TABLE_SCAN_END);
 }
 
+VOID
+FwPrepareNetworkAdapters(VOID)
+{
+}
+
 PVOID
 FwGetSmbiosEntryPoint(VOID)
 {

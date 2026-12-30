@@ -447,6 +447,21 @@ AhciPortStartIdentify(
 
 static
 BOOLEAN
+AhciLinkShowsDevice(
+    _In_ ULONG Status)
+{
+    ULONG PowerState = Status & AHCI_PX_SSTS_IPM_MASK;
+
+    if ((Status & AHCI_PX_SSTS_DET_MASK) == AHCI_PX_SSTS_DET_PRESENT)
+        return TRUE;
+
+    /* Link power management counts as a device on the port (AHCI 10.3.1) */
+    return PowerState == AHCI_PX_SSTS_IPM_PARTIAL || PowerState == AHCI_PX_SSTS_IPM_SLUMBER ||
+           PowerState == AHCI_PX_SSTS_IPM_DEVSLEEP;
+}
+
+static
+BOOLEAN
 AhciPortStartStep(
     _In_ PAHCI_ADAPTER Adapter,
     _In_ PAHCI_PORT Port)
@@ -459,7 +474,8 @@ AhciPortStartStep(
         {
             case AhciStartWaitLink:
             case AhciStartWaitReset:
-                if ((AhciPortRead(Adapter, Port, AHCI_PX_SSTS) & AHCI_PX_SSTS_DET_MASK) == AHCI_PX_SSTS_DET_PRESENT)
+                Status = AhciPortRead(Adapter, Port, AHCI_PX_SSTS);
+                if (AhciLinkShowsDevice(Status))
                 {
                     AhciPortWrite(Adapter, Port, AHCI_PX_SERR, MAXULONG);
                     AhciPortStartEnter(Port, AhciStartWaitReady);
@@ -467,7 +483,8 @@ AhciPortStartStep(
                 }
                 if (Port->StartTicks < (Port->StartState == AhciStartWaitLink ? AHCI_START_LINK_TICKS : AHCI_START_RESET_TICKS))
                     break;
-                if (Port->StartState == AhciStartWaitReset)
+                /* A port whose phy never saw a device has nothing to reset */
+                if (Port->StartState == AhciStartWaitReset || (Status & AHCI_PX_SSTS_DET_MASK) != AHCI_PX_SSTS_DET_NO_COMM)
                     return AhciPortStartFinish(Adapter, Port, FALSE);
                 AhciComReset(Adapter, Port);
                 AhciPortStartEnter(Port, AhciStartWaitReset);

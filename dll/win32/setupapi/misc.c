@@ -1230,50 +1230,12 @@ pSetupGetVersionInfoFromImage(LPWSTR lpFileName,
 /***********************************************************************
  *      SetupUninstallOEMInfW  (SETUPAPI.@)
  */
-static BOOL
-IsOemInfInUse(
-    IN PCWSTR InfFileName)
-{
-    SP_DEVINFO_DATA DeviceInfoData;
-    HDEVINFO DeviceInfoSet;
-    BOOL InUse = FALSE;
-    DWORD Index;
-
-    DeviceInfoSet = SetupDiGetClassDevsW(NULL, NULL, NULL, DIGCF_ALLCLASSES);
-    if (DeviceInfoSet == INVALID_HANDLE_VALUE)
-        return FALSE;
-
-    DeviceInfoData.cbSize = sizeof(DeviceInfoData);
-    for (Index = 0; !InUse && SetupDiEnumDeviceInfo(DeviceInfoSet, Index, &DeviceInfoData); Index++)
-    {
-        WCHAR InfPath[MAX_PATH];
-        DWORD Size = sizeof(InfPath) - sizeof(WCHAR);
-        DWORD Type;
-        HKEY hKey;
-
-        hKey = SetupDiOpenDevRegKey(DeviceInfoSet, &DeviceInfoData, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE);
-        if (hKey == INVALID_HANDLE_VALUE)
-            continue;
-
-        if (RegQueryValueExW(hKey, REGSTR_VAL_INFPATH, NULL, &Type, (LPBYTE)InfPath, &Size) == ERROR_SUCCESS &&
-            Type == REG_SZ)
-        {
-            InfPath[Size / sizeof(WCHAR)] = UNICODE_NULL;
-            InUse = !strcmpiW(InfPath, InfFileName);
-        }
-        RegCloseKey(hKey);
-    }
-
-    SetupDiDestroyDeviceInfoList(DeviceInfoSet);
-    return InUse;
-}
-
 BOOL WINAPI SetupUninstallOEMInfW( PCWSTR inf_file, DWORD flags, PVOID reserved )
 {
     static const WCHAR infW[] = {'\\','i','n','f','\\',0};
     WCHAR target[MAX_PATH];
     PCWSTR digits;
-    DWORD attributes;
+    DWORD attributes, error;
     UINT length;
 
     TRACE("%s, 0x%08x, %p\n", debugstr_w(inf_file), flags, reserved);
@@ -1316,9 +1278,29 @@ BOOL WINAPI SetupUninstallOEMInfW( PCWSTR inf_file, DWORD flags, PVOID reserved 
         return FALSE;
     }
 
-    if (!(flags & SUOI_FORCEDELETE) && IsOemInfInUse(inf_file))
+    if (flags & SUOI_FORCEDELETE)
+    {
+        SYSTEM_INFO System;
+
+        GetNativeSystemInfo(&System);
+        if (System.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_INTEL &&
+            System.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_AMD64 &&
+            System.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_IA64)
+        {
+            flags &= ~SUOI_FORCEDELETE;
+        }
+    }
+
+    if (!(flags & SUOI_FORCEDELETE) && SETUPAPI_IsInfInUse(inf_file))
     {
         SetLastError(ERROR_INF_IN_USE_BY_DEVICES);
+        return FALSE;
+    }
+
+    /* The name is free for another package from the deletion on */
+    if ((flags & SUOI_FORCEDELETE) && (error = SETUPAPI_DetachInf(inf_file)) != ERROR_SUCCESS)
+    {
+        SetLastError(error);
         return FALSE;
     }
 
@@ -1360,27 +1342,53 @@ DWORD WINAPI InstallCatalog( LPCSTR catalog, LPCSTR basename, LPSTR fullname )
  */
 DWORD WINAPI pSetupInstallCatalog( LPCWSTR catalog, LPCWSTR basename, LPWSTR fullname )
 {
+    static const GUID driver_verify = DRIVER_ACTION_VERIFY;
+    CATALOG_INFO info = { sizeof(info) };
     HCATADMIN admin;
     HCATINFO cat;
+    DWORD rc = NO_ERROR;
 
     TRACE ("%s, %s, %p\n", debugstr_w(catalog), debugstr_w(basename), fullname);
 
-    if (!CryptCATAdminAcquireContext(&admin,NULL,0))
+    if (!basename)
+        return ERROR_INVALID_PARAMETER;
+
+    if (!CryptCATAdminAcquireContext(&admin, &driver_verify, 0))
         return GetLastError();
 
+#ifdef __LIBERNT__
+    if (CryptCATAdminResolveCatalogPath(admin, (PWSTR)basename, &info, 0))
+        SetFileAttributesW(info.wszCatalogFile, FILE_ATTRIBUTE_NORMAL);
+#endif
     if (!(cat = CryptCATAdminAddCatalog( admin, (PWSTR)catalog, (PWSTR)basename, 0 )))
     {
-        DWORD rc = GetLastError();
+        rc = GetLastError();
         CryptCATAdminReleaseContext(admin, 0);
         return rc;
     }
+
+#ifdef __LIBERNT__
+    if (!CryptCATCatalogInfoFromContext(cat, &info, 0))
+        rc = GetLastError();
+    else
+    {
+        SetFileAttributesW(info.wszCatalogFile, FILE_ATTRIBUTE_ARCHIVE);
+        if (fullname)
+            lstrcpynW(fullname, info.wszCatalogFile, MAX_PATH);
+    }
+#else
+    if (fullname)
+    {
+        if (CryptCATCatalogInfoFromContext(cat, &info, 0))
+            lstrcpynW(fullname, info.wszCatalogFile, MAX_PATH);
+        else
+            rc = GetLastError();
+    }
+#endif
     CryptCATAdminReleaseCatalogContext(admin, cat, 0);
     CryptCATAdminReleaseContext(admin,0);
 
-    if (fullname)
-        FIXME("not returning full installed catalog path\n");
-
-    return NO_ERROR;
+    return rc;
 }
 
 static UINT detect_compression_type( LPCWSTR file )

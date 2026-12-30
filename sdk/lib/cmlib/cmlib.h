@@ -205,17 +205,8 @@
 #define ROUND_DOWN(a,b)      (((a)/(b))*(b))
 #endif
 
-//
-// PAGE_SIZE definition
-//
-#ifndef PAGE_SIZE
-#if defined(TARGET_i386) || defined(TARGET_amd64) || \
-    defined(TARGET_arm)  || defined(TARGET_arm64) || defined(TARGET_riscv64) || \
-    defined(TARGET_ppc)
-#define PAGE_SIZE 0x1000
-#else
-#error Local PAGE_SIZE definition required when built as host
-#endif
+#if defined(CMLIB_HOST) && !defined(PAGE_SIZE)
+#define PAGE_SIZE HBLOCK_SIZE
 #endif
 
 #define TAG_CM             '  MC'
@@ -283,6 +274,7 @@ typedef ULONG CM_CHECK_REGISTRY_STATUS;
 #define CM_CHECK_REGISTRY_CORRUPT_LEAF_ON_ROOT         37
 #define CM_CHECK_REGISTRY_CORRUPT_LEAF_SIGNATURE       38
 #define CM_CHECK_REGISTRY_CORRUPT_KEY_INDEX_SIGNATURE  39
+#define CM_CHECK_REGISTRY_BAD_KEY_NODE_FLAGS           40
 
 //
 // Check Registry success macro
@@ -1117,6 +1109,37 @@ CmpGetValueData(
     OUT PHCELL_INDEX CellToRelease
 );
 
+BOOLEAN
+NTAPI
+CmpGetBigValueData(
+    _In_ PHHIVE Hive,
+    _In_ PCM_KEY_VALUE Value,
+    _In_ ULONG Length,
+    _Out_ PVOID *Buffer,
+    _Out_ PBOOLEAN Allocated);
+
+VOID
+NTAPI
+CmpFreeBigValueData(
+    _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX BigCell);
+
+BOOLEAN
+NTAPI
+CmpMarkBigValueDataDirty(
+    _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX BigCell);
+
+NTSTATUS
+NTAPI
+CmpSetBigValueData(
+    _In_ PHHIVE Hive,
+    _In_ HSTORAGE_TYPE StorageType,
+    _In_ HCELL_INDEX ValueCell,
+    _In_ PVOID Data,
+    _In_ ULONG DataSize,
+    _Out_ PHCELL_INDEX BigCell);
+
 NTSTATUS
 NTAPI
 CmpCopyKeyValueList(
@@ -1152,10 +1175,14 @@ CmpDereferenceSecurityCell(
 #if !defined(CMLIB_HOST) && !defined(_BLDR_)
 VOID NTAPI CmpLockHiveSecurity(IN PHHIVE Hive);
 VOID NTAPI CmpUnlockHiveSecurity(IN PHHIVE Hive);
+VOID NTAPI CmpLockHiveSecurityShared(IN PHHIVE Hive);
+VOID NTAPI CmpUnlockHiveSecurityShared(IN PHHIVE Hive);
 VOID NTAPI CmpRemoveFromSecurityCache(IN PHHIVE Hive, IN HCELL_INDEX SecurityCell);
 #else
 #define CmpLockHiveSecurity(Hive) ((void)(Hive))
 #define CmpUnlockHiveSecurity(Hive) ((void)(Hive))
+#define CmpLockHiveSecurityShared(Hive) ((void)(Hive))
+#define CmpUnlockHiveSecurityShared(Hive) ((void)(Hive))
 #define CmpRemoveFromSecurityCache(Hive, SecurityCell) ((void)(Hive), (void)(SecurityCell))
 #endif
 

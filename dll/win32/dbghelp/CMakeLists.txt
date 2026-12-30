@@ -7,8 +7,8 @@ if(CMAKE_CROSSCOMPILING)
         -D_IMAGEHLP_SOURCE_)
 
     include_directories(
-        BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine
-        ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+        BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine
+        ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 
     spec2def(dbghelp.dll dbghelp.spec ADD_IMPORTLIB)
 
@@ -37,7 +37,7 @@ if(CMAKE_CROSSCOMPILING)
         type.c)
 
     if(ARCH STREQUAL "riscv64")
-        include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/rtl)
+        include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/rtl)
         list(APPEND SOURCE cpu_riscv64.c)
     elseif(ARCH STREQUAL "ppc")
         list(APPEND SOURCE cpu_ppc.c)
@@ -56,7 +56,7 @@ if(CMAKE_CROSSCOMPILING)
     endif()
     add_delay_importlibs(dbghelp version)
     add_importlibs(dbghelp psapi msvcrt kernel32 ntdll)
-    add_cd_file(TARGET dbghelp DESTINATION reactos/system32 FOR all)
+    add_cd_file(TARGET dbghelp DESTINATION libernt/system32 FOR all)
     set_wine_module(dbghelp)
 
     if(MSVC)

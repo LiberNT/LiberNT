@@ -261,11 +261,66 @@ CcidStartDevice(
     Status = CcidStartReader(Device, &DeviceDescriptor, ClassDescriptor);
     if (!NT_SUCCESS(Status))
         return Status;
+    Device->WakeFailed = FALSE;
+    Device->Suspended = FALSE;
     Device->Started = TRUE;
     Status = IoSetDeviceInterfaceState(&Device->InterfaceName, TRUE);
     if (!NT_SUCCESS(Status))
         DPRINT1("USBCCID: enabling the reader interface failed %x\n", Status);
     return STATUS_SUCCESS;
+}
+
+static
+VOID
+NTAPI
+CcidCancelHeld(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    PCCID_DEVICE Device = DeviceObject->DeviceExtension;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    CcidComplete(Irp, STATUS_CANCELLED);
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+}
+
+static
+VOID
+CcidDrainHeld(
+    _Inout_ PCCID_DEVICE Device,
+    _In_opt_ PFILE_OBJECT FileObject,
+    _In_ NTSTATUS Status)
+{
+    PLIST_ENTRY Entry;
+    KIRQL Irql;
+    PIRP Irp;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(KeReadStateMutex(&Device->ReaderLock) == 0);
+    IoAcquireCancelSpinLock(&Irql);
+    Entry = Device->Held.Flink;
+    while (Entry != &Device->Held)
+    {
+        Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
+        if (FileObject && IoGetCurrentIrpStackLocation(Irp)->FileObject != FileObject)
+        {
+            Entry = Entry->Flink;
+            continue;
+        }
+        IoSetCancelRoutine(Irp, NULL);
+        RemoveEntryList(Entry);
+        IoReleaseCancelSpinLock(Irql);
+        if (NT_SUCCESS(Status) && Device->Started)
+            SmartcardDeviceControl(&Device->Smartcard, Irp);
+        else
+            CcidComplete(Irp, NT_SUCCESS(Status) ? STATUS_DEVICE_REMOVED : Status);
+        IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+        IoAcquireCancelSpinLock(&Irql);
+        Entry = Device->Held.Flink;
+    }
+    IoReleaseCancelSpinLock(Irql);
 }
 
 static
@@ -276,13 +331,19 @@ CcidStopDevice(
     NTSTATUS Status;
 
     PAGED_CODE();
+    KeWaitForSingleObject(&Device->ReaderLock, Executive, KernelMode, FALSE, NULL);
     if (!Device->Started)
+    {
+        KeReleaseMutex(&Device->ReaderLock, FALSE);
         return;
+    }
     Device->Started = FALSE;
+    CcidDrainHeld(Device, NULL, STATUS_DEVICE_REMOVED);
     Status = IoSetDeviceInterfaceState(&Device->InterfaceName, FALSE);
     if (!NT_SUCCESS(Status))
         DPRINT1("USBCCID: disabling the reader interface failed %x\n", Status);
     CcidStopReader(Device);
+    KeReleaseMutex(&Device->ReaderLock, FALSE);
 }
 
 static
@@ -330,6 +391,7 @@ CcidPnp(
                 ExFreePool(Device->SelectUrb);
             if (Device->Configuration)
                 ExFreePoolWithTag(Device->Configuration, CCID_TAG);
+            IoFreeWorkItem(Device->PowerWork);
             IoDeleteDevice(DeviceObject);
             return Status;
 
@@ -350,6 +412,173 @@ CcidPnp(
 }
 
 static
+VOID
+NTAPI
+CcidSystemDone(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ UCHAR MinorFunction,
+    _In_ POWER_STATE State,
+    _In_opt_ PVOID Context,
+    _In_ PIO_STATUS_BLOCK Result)
+{
+    PCCID_DEVICE Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(MinorFunction == IRP_MN_SET_POWER);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PoStartNextPowerIrp(Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+}
+
+static
+VOID
+CcidFailWake(
+    _Inout_ PCCID_DEVICE Device)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeWaitForSingleObject(&Device->ReaderLock, Executive, KernelMode, FALSE, NULL);
+    Device->WakeFailed = TRUE;
+    CcidDrainHeld(Device, NULL, STATUS_DEVICE_NOT_READY);
+    KeReleaseMutex(&Device->ReaderLock, FALSE);
+}
+
+static
+VOID
+NTAPI
+CcidRetryWake(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PCCID_DEVICE Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State;
+    BOOLEAN Retry;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    KeWaitForSingleObject(&Device->ReaderLock, Executive, KernelMode, FALSE, NULL);
+    Retry = Device->Started && Device->Suspended;
+    KeReleaseMutex(&Device->ReaderLock, FALSE);
+    State.DeviceState = PowerDeviceD0;
+    if (Retry && PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, CcidSystemDone, Irp, NULL) == STATUS_PENDING)
+        return;
+
+    if (Retry)
+        CcidFailWake(Device);
+    CcidSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
+static IO_WORKITEM_ROUTINE CcidChangePower;
+
+static
+NTSTATUS
+NTAPI
+CcidSystemPassed(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
+    State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+    Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, CcidSystemDone, Irp, NULL);
+    if (Status != STATUS_PENDING)
+    {
+        PCCID_DEVICE Device = DeviceObject->DeviceExtension;
+        if (State.DeviceState == PowerDeviceD0)
+            IoQueueWorkItem(Device->PowerWork, CcidRetryWake, CriticalWorkQueue, Irp);
+        else if (Status == STATUS_INSUFFICIENT_RESOURCES)
+            IoQueueWorkItem(Device->PowerWork, CcidChangePower, CriticalWorkQueue, Irp);
+        else
+            CcidSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+    }
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static
+NTSTATUS
+NTAPI
+CcidDevicePassed(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PCCID_DEVICE Device = DeviceObject->DeviceExtension;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.DeviceState == PowerDeviceD0)
+    {
+        IoQueueWorkItem(Device->PowerWork, CcidChangePower, CriticalWorkQueue, Irp);
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+    PoStartNextPowerIrp(Irp);
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static
+VOID
+NTAPI
+CcidChangePower(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PCCID_DEVICE Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State = Stack->Parameters.Power.State;
+    BOOLEAN System = Stack->Parameters.Power.Type == SystemPowerState;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(!System || State.SystemState != PowerSystemWorking);
+    if (System || State.DeviceState != PowerDeviceD0)
+    {
+        KeWaitForSingleObject(&Device->ReaderLock, Executive, KernelMode, FALSE, NULL);
+        if (!Device->Suspended)
+        {
+            Device->Suspended = TRUE;
+            CcidPauseReader(&Device->Reader);
+        }
+        KeReleaseMutex(&Device->ReaderLock, FALSE);
+        /* Without a D3 IRP, suspend locally. The bus already saw the system IRP. */
+        if (System)
+        {
+            State.DeviceState = PowerDeviceD3;
+            CcidSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+            return;
+        }
+        PoSetPowerState(DeviceObject, DevicePowerState, State);
+        PoCallDriver(Device->LowerDevice, Irp);
+        return;
+    }
+    if (NT_SUCCESS(Irp->IoStatus.Status))
+    {
+        KeWaitForSingleObject(&Device->ReaderLock, Executive, KernelMode, FALSE, NULL);
+        if (Device->Suspended && Device->Started)
+            CcidResumeReader(&Device->Reader);
+        Device->Suspended = FALSE;
+        Device->WakeFailed = FALSE;
+        CcidDrainHeld(Device, NULL, STATUS_SUCCESS);
+        KeReleaseMutex(&Device->ReaderLock, FALSE);
+        PoSetPowerState(DeviceObject, DevicePowerState, State);
+    }
+    else
+    {
+        CcidFailWake(Device);
+    }
+    PoStartNextPowerIrp(Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+}
+
+static
 NTSTATUS
 NTAPI
 CcidPower(
@@ -357,10 +586,36 @@ CcidPower(
     _Inout_ PIRP Irp)
 {
     PCCID_DEVICE Device = DeviceObject->DeviceExtension;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
 
-    PoStartNextPowerIrp(Irp);
-    IoSkipCurrentIrpStackLocation(Irp);
-    return PoCallDriver(Device->LowerDevice, Irp);
+    if (Stack->MinorFunction != IRP_MN_SET_POWER)
+    {
+        PoStartNextPowerIrp(Irp);
+        IoSkipCurrentIrpStackLocation(Irp);
+        return PoCallDriver(Device->LowerDevice, Irp);
+    }
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    if (!NT_SUCCESS(IoAcquireRemoveLock(&Device->RemoveLock, Irp)))
+    {
+        PoStartNextPowerIrp(Irp);
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    IoMarkIrpPending(Irp);
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    if (Stack->Parameters.Power.Type == SystemPowerState)
+        IoSetCompletionRoutine(Irp, CcidSystemPassed, NULL, TRUE, TRUE, TRUE);
+    else
+    {
+        IoSetCompletionRoutine(Irp, CcidDevicePassed, NULL, TRUE, TRUE, TRUE);
+        if (Stack->Parameters.Power.State.DeviceState != PowerDeviceD0)
+        {
+            IoQueueWorkItem(Device->PowerWork, CcidChangePower, CriticalWorkQueue, Irp);
+            return STATUS_PENDING;
+        }
+    }
+    PoCallDriver(Device->LowerDevice, Irp);
+    return STATUS_PENDING;
 }
 
 static
@@ -412,8 +667,15 @@ CcidCleanup(
 {
     PCCID_DEVICE Device = DeviceObject->DeviceExtension;
 
-    if (Device->SmartcardInitialized)
-        CcidCompleteTracking(&Device->Smartcard, STATUS_CANCELLED);
+    if (NT_SUCCESS(IoAcquireRemoveLock(&Device->RemoveLock, Irp)))
+    {
+        KeWaitForSingleObject(&Device->ReaderLock, Executive, KernelMode, FALSE, NULL);
+        CcidDrainHeld(Device, IoGetCurrentIrpStackLocation(Irp)->FileObject, STATUS_CANCELLED);
+        if (Device->SmartcardInitialized)
+            CcidCompleteTracking(&Device->Smartcard, STATUS_CANCELLED);
+        KeReleaseMutex(&Device->ReaderLock, FALSE);
+        IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+    }
     return CcidComplete(Irp, STATUS_SUCCESS);
 }
 
@@ -430,10 +692,28 @@ CcidDeviceControl(
     Status = IoAcquireRemoveLock(&Device->RemoveLock, Irp);
     if (!NT_SUCCESS(Status))
         return CcidComplete(Irp, Status);
-    if (!Device->Started)
+    KeWaitForSingleObject(&Device->ReaderLock, Executive, KernelMode, FALSE, NULL);
+    if (!Device->Started || Device->WakeFailed)
         Status = CcidComplete(Irp, STATUS_DEVICE_NOT_READY);
+    else if (Device->Suspended)
+    {
+        KIRQL Irql;
+        IoAcquireCancelSpinLock(&Irql);
+        if (!Irp->Cancel)
+        {
+            IoMarkIrpPending(Irp);
+            InsertTailList(&Device->Held, &Irp->Tail.Overlay.ListEntry);
+            IoSetCancelRoutine(Irp, CcidCancelHeld);
+            IoReleaseCancelSpinLock(Irql);
+            KeReleaseMutex(&Device->ReaderLock, FALSE);
+            return STATUS_PENDING;
+        }
+        IoReleaseCancelSpinLock(Irql);
+        Status = CcidComplete(Irp, STATUS_CANCELLED);
+    }
     else
         Status = SmartcardDeviceControl(&Device->Smartcard, Irp);
+    KeReleaseMutex(&Device->ReaderLock, FALSE);
     IoReleaseRemoveLock(&Device->RemoveLock, Irp);
     return Status;
 }
@@ -474,7 +754,17 @@ CcidAddDevice(
     }
     Device->Reader.DeviceObject = DeviceObject;
     Device->Reader.LowerDevice = Device->LowerDevice;
-    DeviceObject->Flags |= DO_BUFFERED_IO | DO_POWER_PAGABLE;
+    Device->PowerWork = IoAllocateWorkItem(DeviceObject);
+    if (!Device->PowerWork)
+    {
+        IoDetachDevice(Device->LowerDevice);
+        RtlFreeUnicodeString(&Device->InterfaceName);
+        IoDeleteDevice(DeviceObject);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    KeInitializeMutex(&Device->ReaderLock, 0);
+    InitializeListHead(&Device->Held);
+    DeviceObject->Flags |= DO_BUFFERED_IO | (Device->LowerDevice->Flags & DO_POWER_PAGABLE);
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
 }

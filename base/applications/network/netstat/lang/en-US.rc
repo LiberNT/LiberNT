@@ -94,12 +94,12 @@ STRINGTABLE
 BEGIN
     IDS_ETHERNET_INTERFACE_STAT     "Interface Statistics\n\n"
     IDS_ETHERNET_THEADER            "                           Received            Sent\n\n"
-    IDS_ETHERNET_BYTES              "Bytes                %14lu %15lu\n"
-    IDS_ETHERNET_UNICAST_PACKET     "Unicast packets      %14lu %15lu\n"
-    IDS_ETHERNET_NON_UNICAST_PACKET "Non-unicast packets  %14lu %15lu\n"
-    IDS_ETHERNET_DISCARD            "Discards             %14lu %15lu\n"
-    IDS_ETHERNET_ERROR              "Errors               %14lu %15lu\n"
-    IDS_ETHERNET_UNKNOWN            "Unknown protocols    %14lu\n"
+    IDS_ETHERNET_BYTES              "Bytes                %14I64u %15I64u\n"
+    IDS_ETHERNET_UNICAST_PACKET     "Unicast packets      %14I64u %15I64u\n"
+    IDS_ETHERNET_NON_UNICAST_PACKET "Non-unicast packets  %14I64u %15I64u\n"
+    IDS_ETHERNET_DISCARD            "Discards             %14I64u %15I64u\n"
+    IDS_ETHERNET_ERROR              "Errors               %14I64u %15I64u\n"
+    IDS_ETHERNET_UNKNOWN            "Unknown protocols    %14I64u\n"
 END
 
 STRINGTABLE

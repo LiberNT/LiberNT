@@ -1,6 +1,6 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/lib/udmihelp)
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/udmihelp)
 
 list(APPEND SOURCE
     system.c
@@ -37,4 +37,4 @@ target_link_libraries(dxdiag dxguid udmihelp ${PSEH_LIB})
 add_dependencies(dxdiag d3d_idl_headers)
 add_importlibs(dxdiag user32 advapi32 comctl32 dinput8 setupapi dsound ddraw version gdi32 winmm d3d8 d3d9 d3d10 d3d11 d3d12 dxgi d3dcompiler_47 opengl32 msvcrt kernel32 ntdll)
 add_pch(dxdiag precomp.h SOURCE)
-add_cd_file(TARGET dxdiag DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET dxdiag DESTINATION libernt/system32 FOR all)

@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Ahmed ARIF"
+            }
+        ],
+        "Description": "Caption buttons of the default visual style",
+        "Id": "aero-caption",
+        "License": "GPL-2.0-or-later",
+        "Name": "aero-caption"
+    },
+    "X-LiberNT-Glyphs": "Fluent UI System Icons (MIT), media/themes/KDE/sources/caption-glyphs"
+}

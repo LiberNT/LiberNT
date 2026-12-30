@@ -275,6 +275,34 @@ BiosTransfer(
     return FALSE;
 }
 
+/* Hyper-V reports success for a read past the last sector and leaves the buffer alone */
+static
+BOOLEAN
+BiosReadPastReportedSize(
+    _In_ PBIOS_DISK Disk,
+    _In_ ULONGLONG Block,
+    _In_ ULONG Count)
+{
+    static const UCHAR Fills[] = {0x55, 0xAA};
+    PUCHAR Last = (PUCHAR)(ULONG_PTR)BIOS_TRANSFER_DATA + (Count - 1) * Disk->BlockSize;
+    ULONG Fill, Index;
+
+    for (Fill = 0; Fill < sizeof(Fills); Fill++)
+    {
+        RtlFillMemory(Last, Disk->BlockSize, Fills[Fill]);
+        if (!BiosTransfer(Disk, FALSE, Block, Count))
+            return FALSE;
+
+        for (Index = 0; Index < Disk->BlockSize; Index++)
+        {
+            if (Last[Index] != Fills[Fill])
+                return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
 BOOLEAN
 FwReadBlocks(
     _In_ PVOID Firmware,
@@ -289,8 +317,15 @@ FwReadBlocks(
     while (Count != 0)
     {
         Chunk = min(Count, MaxChunk);
-        if (!BiosTransfer(Disk, FALSE, Block, Chunk))
+        if (Disk->BlockCount != 0 && (Block >= Disk->BlockCount || Chunk > Disk->BlockCount - Block))
+        {
+            if (!BiosReadPastReportedSize(Disk, Block, Chunk))
+                return FALSE;
+        }
+        else if (!BiosTransfer(Disk, FALSE, Block, Chunk))
+        {
             return FALSE;
+        }
 
         RtlCopyMemory(Output, (PVOID)(ULONG_PTR)BIOS_TRANSFER_DATA, Chunk * Disk->BlockSize);
         Output += Chunk * Disk->BlockSize;
@@ -723,6 +758,16 @@ FwIsUsbVolume(
 }
 
 BOOLEAN
+FwIsUsbDisk(
+    _In_ PDK_DEVICE Device,
+    _Out_ PBOOLEAN Xhci)
+{
+    UNREFERENCED_PARAMETER(Device);
+    *Xhci = FALSE;
+    return FALSE;
+}
+
+BOOLEAN
 FwIsBootVolume(
     _In_ PVOID Device)
 {
@@ -838,11 +883,15 @@ FwDownloadFile(
     _In_ PCSTR Url,
     _In_opt_ PCSTR Address,
     _In_ BOOLEAN Wait,
+    _In_opt_ PFW_DOWNLOAD_WANTED Wanted,
+    _In_opt_ PVOID Context,
     _Out_ PULONG Size)
 {
     UNREFERENCED_PARAMETER(Url);
     UNREFERENCED_PARAMETER(Address);
     UNREFERENCED_PARAMETER(Wait);
+    UNREFERENCED_PARAMETER(Wanted);
+    UNREFERENCED_PARAMETER(Context);
     /* TODO: download files through the PXE TFTP services */
     *Size = 0;
     return NULL;

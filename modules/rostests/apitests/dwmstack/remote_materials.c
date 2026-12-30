@@ -36,7 +36,7 @@ static void TestBackdrop(BOOL Remote, ULONG Type, ULONG Region, DWM_BACKDROP_EFF
        Window.BackdropRegion, Region);
     ok(Window.BackdropOpacity == 200, "remote %d type %lu: opacity %lu, expected 200\n", Remote, Type,
        Window.BackdropOpacity);
-    DwmBackdropEvaluatePlan(&Window, FALSE, 16, &Plan);
+    DwmBackdropEvaluatePlan(&Window, 16, &Plan);
     ok(Plan.Effect == ExpectedEffect, "remote %d type %lu: effect %u, expected %u\n", Remote, Type,
        (unsigned)Plan.Effect, (unsigned)ExpectedEffect);
     if (ExpectedEffect == DwmBackdropEffectSolidFallback)

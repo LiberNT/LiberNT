@@ -305,7 +305,7 @@ static void write_serialize_function(FILE *file, const type_t *type, const type_
         fprintf(file, "{\n");
         fprintf(file, "    0x33205054,\n");
         fprintf(file, "    0x3,\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         fprintf(file, "    { 0, 0, 0 }\n");
 #else
         fprintf(file, "    0,\n");

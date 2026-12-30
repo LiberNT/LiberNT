@@ -1,12 +1,12 @@
 
-set(MSVCP90_DIR ${REACTOS_SOURCE_DIR}/dll/win32/msvcp90)
+set(MSVCP90_DIR ${LIBERNT_SOURCE_DIR}/dll/win32/msvcp90)
 
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 include_directories(${MSVCP90_DIR})
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
-list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
+list(REMOVE_ITEM INCLUDE_DIRS "${LIBERNT_SOURCE_DIR}/sdk/include/crt")
 set_property(DIRECTORY . PROPERTY INCLUDE_DIRECTORIES ${INCLUDE_DIRS})
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/ucrt)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/ucrt)
 
 add_definitions(-D_MSVCP_VER=140 -D__WINESRC__ -D_CRT_DECLARE_NONSTDC_NAMES=1)
 add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-include${CMAKE_CURRENT_SOURCE_DIR}/msvcp140_crt.h>")
@@ -34,4 +34,4 @@ set_module_type(msvcp140 win32dll ENTRYPOINT DllMain 12)
 target_link_libraries(msvcp140 wine pseh)
 add_importlibs(msvcp140 vcruntime140 ucrtbase kernel32 ntdll)
 add_dependencies(msvcp140 psdk)
-add_cd_file(TARGET msvcp140 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET msvcp140 DESTINATION libernt/system32 FOR all)

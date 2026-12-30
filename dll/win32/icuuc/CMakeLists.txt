@@ -9,4 +9,4 @@ if(MSVC)
     # icu.spec lists the stub icu.dll; the forwarded names are those of the full ICU icu.dll
     spec2def_import_forwarded_names(icuuc icu)
 endif()
-add_cd_file(TARGET icuuc DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET icuuc DESTINATION libernt/system32 FOR all)
