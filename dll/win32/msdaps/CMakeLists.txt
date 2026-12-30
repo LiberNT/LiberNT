@@ -4,6 +4,10 @@ spec2def(msdaps.dll msdaps.spec)
 include_directories(${CMAKE_CURRENT_BINARY_DIR})
 add_idl_headers(msdaps_idlheader row_server.idl)
 
+if(ARCH STREQUAL "i386")
+    list(APPEND IDL_FLAGS --packing=2)
+endif()
+
 add_rpcproxy_files(
     msdaps.idl
     msdaps_transact.idl

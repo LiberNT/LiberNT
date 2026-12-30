@@ -720,6 +720,7 @@ windows/system32/mscoree.dll
 windows/system32/msctf.dll
 windows/system32/msctfime.ime
 windows/system32/msctfp.dll
+windows/system32/msdaps.dll
 windows/system32/msdmo.dll
 windows/system32/msftedit.dll
 windows/system32/msg711.acm
@@ -1313,6 +1314,7 @@ windows/syswow64/mscms.dll
 windows/syswow64/mscoree.dll
 windows/syswow64/msctf.dll
 windows/syswow64/msctfime.ime
+windows/syswow64/msdaps.dll
 windows/syswow64/msdmo.dll
 windows/syswow64/msftedit.dll
 windows/syswow64/msg711.acm
