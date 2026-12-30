@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test list for avifil32_apitest
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#define STANDALONE
+#include <apitest.h>
+
+extern void func_WaveFormat(void);
+
+const struct test winetest_testlist[] =
+{
+    { "WaveFormat", func_WaveFormat },
+    { 0, 0 }
+};

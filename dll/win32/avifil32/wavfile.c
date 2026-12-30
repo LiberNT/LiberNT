@@ -1035,6 +1035,16 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 
   if (mmioRead(This->hmmio, (HPSTR)This->lpFormat, ck.cksize) != ck.cksize)
     return AVIERR_FILEREAD;
+#ifdef __LIBERNT__
+  if (ck.cksize < sizeof(PCMWAVEFORMAT))
+    return AVIERR_FILEREAD;
+  if (This->lpFormat->wFormatTag != WAVE_FORMAT_PCM &&
+      (ck.cksize < sizeof(WAVEFORMATEX) ||
+       ck.cksize - sizeof(WAVEFORMATEX) < This->lpFormat->cbSize))
+    return AVIERR_FILEREAD;
+  if (This->lpFormat->nBlockAlign == 0)
+    return AVIERR_FILEREAD;
+#endif
   if (mmioAscend(This->hmmio, &ck, 0) != S_OK)
     return AVIERR_FILEREAD;
 
@@ -1170,7 +1180,11 @@ static HRESULT AVIFILE_LoadSunFile(IAVIFileImpl *This)
 
   This->lpFormat->nBlockAlign =
     (This->lpFormat->nChannels * This->lpFormat->wBitsPerSample) / 8;
+#ifdef __LIBERNT__
+  if (This->lpFormat->nBlockAlign == 0)
+#else
   if (This->lpFormat->nBlockAlign == 0 && This->lpFormat->wBitsPerSample < 8)
+#endif
     This->lpFormat->nBlockAlign++;
   This->lpFormat->nAvgBytesPerSec =
     This->lpFormat->nBlockAlign * This->lpFormat->nSamplesPerSec;
