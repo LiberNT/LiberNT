@@ -58,6 +58,12 @@ START_TEST(WerCustomMetadata)
     ok(pUnregister(L"XmlKey") == NotFound, "unregister of XmlKey was accepted\n");
     CHECK_REGISTER(L"axml", L"v", S_OK);
     ok(pUnregister(L"axml") == S_OK, "unregister of axml failed\n");
+    CHECK_REGISTER(L"xm", L"v", S_OK);
+    ok(pUnregister(L"xm") == S_OK, "unregister of xm failed\n");
+    CHECK_REGISTER(L"xmm", L"v", S_OK);
+    ok(pUnregister(L"xmm") == S_OK, "unregister of xmm failed\n");
+    CHECK_REGISTER(L"_xml", L"v", S_OK);
+    ok(pUnregister(L"_xml") == S_OK, "unregister of _xml failed\n");
 
     for (i = 0; i < 128; i++)
         Text[i] = L'k';
