@@ -10735,7 +10735,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested,
             NativeFlipOutput(window, &device->adapter_luid, &cross_adapter, candidate ? &requested : NULL, &mode) &&
             NativeOptionalPrimary(&optional, &mode.DisplayMode, requested.Format);
     optional.VidPnSourceId = mode.VidPnSourceId;
-    const bool tearing = (requested.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) &&
+    bool tearing = (requested.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) &&
             requested.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD && requested.BufferCount < ARRAYSIZE(buffers);
     for (UINT i = 0; i < requested.BufferCount + (display && tearing);)
     {
@@ -10750,7 +10750,16 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested,
             hr = device->get_single_allocation(device->runtime_device, identity, &allocation);
             if (SUCCEEDED(hr)) hr = device->get_resource_handles(device->runtime_device, identity, NULL, &share);
         }
-        if (NativeFlipRetry(&display, hr, NativeCanScanOut(&optional, allocation, share)))
+        const BOOL scanout = NativeCanScanOut(&optional, allocation, share);
+        if (i == requested.BufferCount && (hr != S_OK || !scanout))
+        {
+            assert(display && tearing);
+            if (texture) texture->Release();
+            tearing = false;
+            hr = S_OK;
+            break;
+        }
+        if (NativeFlipRetry(&display, hr, scanout))
         {
             if (texture) texture->Release();
             /* Rotating identities requires every buffer to have the same capabilities. */

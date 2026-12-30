@@ -26,11 +26,13 @@ static int Checks, Failures;
 static NativeDevice *Device;
 static NativeSwapChain *Chain;
 static EVENT Latency, Idle, Wake, Stop, Thread, Release[MAX_BUFFERS + 1], Done[MAX_BUFFERS + 1];
-static struct { HANDLE Resource; D3DKMT_HANDLE Share; } Identity[MAX_BUFFERS];
+static struct { HANDLE Resource; D3DKMT_HANDLE Share; } Identity[2 * MAX_BUFFERS];
 static UINT Buffers, Released, Blocked, Presents, Sent[4], SentCount, Joined;
 static LPTHREAD_START_ROUTINE Started;
 static LPVOID StartedContext;
 static jmp_buf ThreadExit;
+static UINT Creates, FailingCreate;
+static bool Adding, NoScanout;
 
 #define CHECK(Condition) \
     do { ++Checks; if (!(Condition)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Condition); ++Failures; } } while (0)
@@ -58,7 +60,8 @@ DWORD WINAPI GetCurrentThreadId(VOID) { return 1; }
 BOOL WINAPI IsWindow(HWND Handle) { return Handle == Window; }
 BOOL WINAPI IsIconic(HWND Handle) { return FALSE; }
 HANDLE WINAPI GetPropW(HWND Handle, LPCWSTR Name) { return NULL; }
-HMONITOR WINAPI MonitorFromWindow(HWND Handle, DWORD Flags) { return NULL; }
+HMONITOR WINAPI MonitorFromWindow(HWND Handle, DWORD Flags) { return Adding ? (HMONITOR)(ULONG_PTR)0x30 : NULL; }
+LONG WINAPI GetWindowLongW(HWND Handle, INT Index) { return 0; }
 DWORD WINAPI GetTickCount(VOID) { return 1; }
 BOOL WINAPI FreeLibrary(HMODULE Module) { return TRUE; }
 VOID WINAPI FreeLibraryAndExitThread(HMODULE Module, DWORD Code) { longjmp(ThreadExit, 1); }
@@ -96,6 +99,45 @@ HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES Attributes, SIZE_T Stack, LPTHR
     Started = Start;
     StartedContext = Context;
     return (HANDLE)(ULONG_PTR)0x50;
+}
+
+BOOL WINAPI GetMonitorInfoW(HMONITOR Monitor, LPMONITORINFO Info)
+{
+    Info->rcMonitor.left = Info->rcMonitor.top = 0;
+    Info->rcMonitor.right = 640;
+    Info->rcMonitor.bottom = 480;
+    return TRUE;
+}
+
+NTSTATUS WINAPI D3DKMTOpenAdapterFromGdiDisplayName(D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *Open)
+{
+    Open->hAdapter = 7;
+    Open->AdapterLuid = Device->adapter_luid;
+    Open->VidPnSourceId = 0;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI D3DKMTCloseAdapter(const D3DKMT_CLOSEADAPTER *Close) { return STATUS_SUCCESS; }
+
+NTSTATUS WINAPI D3DKMTQueryAdapterInfo(CONST D3DKMT_QUERYADAPTERINFO *Query)
+{
+    if (Query->Type == KMTQAITYPE_ADAPTERTYPE)
+    {
+        D3DKMT_ADAPTERTYPE *Type = static_cast<D3DKMT_ADAPTERTYPE *>(Query->pPrivateDriverData);
+
+        Type->RenderSupported = Type->DisplaySupported = 1;
+        return STATUS_SUCCESS;
+    }
+    CHECK(Query->Type == KMTQAITYPE_CURRENTDISPLAYMODE);
+    D3DKMT_DISPLAYMODE &Mode = static_cast<D3DKMT_CURRENTDISPLAYMODE *>(Query->pPrivateDriverData)->DisplayMode;
+    Mode.Width = 640;
+    Mode.Height = 480;
+    Mode.Format = D3DDDIFMT_A8R8G8B8;
+    Mode.RefreshRate.Numerator = 60;
+    Mode.RefreshRate.Denominator = 1;
+    Mode.ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
+    Mode.DisplayOrientation = D3DDDI_ROTATION_IDENTITY;
+    return STATUS_SUCCESS;
 }
 
 /* Every wait here is for a buffer that nobody gives back, so a wait with a timeout is one the program would see */
@@ -151,6 +193,12 @@ Find(HANDLE Resource)
     for (UINT i = 0; i < Buffers; i++)
         if (Identity[i].Resource == Resource)
             return i;
+    if (Adding && Buffers < ARRAYSIZE(Identity))
+    {
+        Identity[Buffers].Resource = Resource;
+        Identity[Buffers].Share = 100 + Buffers;
+        return Buffers++;
+    }
     CHECK(!"known resource");
     return 0;
 }
@@ -183,7 +231,21 @@ RuntimeRotate(HANDLE Runtime, const HANDLE *Resources, UINT Count)
 static HRESULT WINAPI RuntimeSetEvent(HANDLE Runtime, HANDLE Event) { return SetEvent(Event) ? S_OK : E_FAIL; }
 static HRESULT APIENTRY DriverRotate(DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *) { return S_OK; }
 static VOID APIENTRY DriverFlush(D3D10DDI_HDEVICE) { }
+static SIZE_T APIENTRY DriverResourceSize(D3D10DDI_HDEVICE, const D3D11DDIARG_CREATERESOURCE *) { return 1; }
 static VOID APIENTRY DriverDestroy(D3D10DDI_HDEVICE, D3D10DDI_HRESOURCE) { }
+static HRESULT WINAPI RuntimeRegister(HANDLE, HANDLE, D3DKMT_CREATEALLOCATIONFLAGS, const void *, UINT) { return S_OK; }
+
+static VOID APIENTRY
+DriverCreate(D3D10DDI_HDEVICE, const D3D11DDIARG_CREATERESOURCE *Args, D3D10DDI_HRESOURCE, D3D10DDI_HRTRESOURCE)
+{
+    if (Creates++ != FailingCreate)
+        return;
+    CHECK(Args->pPrimaryDesc);
+    if (NoScanout)
+        Args->pPrimaryDesc->DriverFlags |= DXGI_DDI_PRIMARY_DRIVER_FLAG_NO_SCANOUT;
+    else
+        Device->operation_error = E_OUTOFMEMORY;
+}
 
 static HRESULT APIENTRY
 DriverPresent(DXGI_DDI_ARG_PRESENT *Args)
@@ -354,6 +416,34 @@ TestLastRelease(bool Running)
     CHECK(Stop.Set == (Running ? TRUE : FALSE));
 }
 
+/* The spare buffer is an extra: a chain that cannot have it still shows its own buffers directly */
+static void
+TestSpareMissing(UINT Count, UINT Failing, bool Scanout)
+{
+    DXGI_SWAP_CHAIN_DESC1 Desc;
+    bool Direct = Failing >= Count, Spare = Failing > Count;
+
+    Start(Count, 0);
+    Desc = Chain->desc;
+    Desc.BufferUsage = DXGI_USAGE_BACK_BUFFER;
+    Desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+    Adding = true;
+    Creates = 0;
+    FailingCreate = Failing;
+    NoScanout = Scanout;
+    Device->operation_error = S_OK;
+    CHECK(Chain->AllocateBuffers(Desc, TRUE) == S_OK);
+    Adding = false;
+    CHECK(Creates == (Direct ? Count + 1 : Failing + 1 + Count));
+    CHECK(Chain->primaries.Count == (Direct ? Count + Spare : 0));
+    CHECK(Chain->spare == (Spare ? 1u : 0u));
+    for (UINT i = 0; i < ARRAYSIZE(Chain->buffers); i++)
+    {
+        CHECK(!Chain->buffers[i] == (i >= Count + Spare));
+        CHECK(!Chain->scanout_done[i] == (i >= Chain->primaries.Count));
+    }
+}
+
 int
 main(void)
 {
@@ -368,7 +458,11 @@ main(void)
     Device->get_resource_handles = RuntimeHandles;
     Device->get_single_allocation = RuntimeAllocation;
     Device->enqueue_event = RuntimeSetEvent;
+    Device->feature_level = D3D_FEATURE_LEVEL_11_0;
+    Device->functions.pfnCalcPrivateResourceSize = DriverResourceSize;
+    Device->functions.pfnCreateResource = DriverCreate;
     Device->functions.pfnDestroyResource = DriverDestroy;
+    Device->register_resource = RuntimeRegister;
     Device->release_resource = reinterpret_cast<decltype(Device->release_resource)>((void *)FactoryReference);
 
     for (UINT Count = 3; Count <= 4; Count++)
@@ -379,6 +473,10 @@ main(void)
     TestTwoFrames();
     TestLastRelease(false);
     TestLastRelease(true);
+    for (UINT Count = 2; Count <= 4; Count++)
+        for (UINT Failing = 0; Failing <= Count + 1; Failing++)
+            for (UINT Case = 0; Case < 2; Case++)
+                TestSpareMissing(Count, Failing, Case);
 
     printf("%d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
