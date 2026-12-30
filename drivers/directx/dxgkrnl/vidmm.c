@@ -17137,6 +17137,7 @@ DxgkpVidMmSaveOwned(
             return STATUS_NO_MEMORY;
         DxgkpVidMmPrepareBacking(Allocation, BackingSize);
     }
+    /* FIXME: what a program writes through a CPU mapping after this copy is lost */
     Status = DxgkpVidMmTransferAllocationContent(Adapter, Allocation, FALSE);
     Allocation->SavedInPlace = NT_SUCCESS(Status);
     return Status;
