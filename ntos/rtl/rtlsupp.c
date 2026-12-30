@@ -214,11 +214,13 @@ RtlReleasePebLock(VOID)
 {
 }
 
-NTSTATUS
+VOID
 NTAPI
-LdrShutdownThread(VOID)
+RtlExitUserThread(
+    _In_ NTSTATUS Status)
 {
-    return STATUS_SUCCESS;
+    UNREFERENCED_PARAMETER(Status);
+    ASSERT(FALSE);
 }
 
 BOOLEAN

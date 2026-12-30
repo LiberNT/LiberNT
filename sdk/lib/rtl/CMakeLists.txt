@@ -114,10 +114,10 @@ list(APPEND SOURCE
     splay.c
     sxsmanifest.c
     sysvol.c
-    thread.c
     zoneinfo.c
     tracedatabase.c
     codepages.c
+    createthread.c
     computername.c
     counted.c
     guidtext.c

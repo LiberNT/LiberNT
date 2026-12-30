@@ -1137,6 +1137,9 @@ static void WINAPI timer_queue_thread_proc(LPVOID p)
     HANDLE completion_event;
 #endif
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = (ULONG_PTR)q;
+#endif
     set_thread_name(L"wine_threadpool_timer_queue");
     timeout_ms = INFINITE;
     for (;;)
@@ -1177,6 +1180,7 @@ static void WINAPI timer_queue_thread_proc(LPVOID p)
     RtlFreeHeap(GetProcessHeap(), 0, q);
 #ifdef __LIBERNT__
     if (completion_event) NtSetEvent(completion_event, NULL);
+    NtCurrentTeb()->ThreadPoolData = 0;
 #endif
     RtlExitUserThread( 0 );
 #ifdef __LIBERNT__
@@ -1715,6 +1719,9 @@ static void CALLBACK timerqueue_thread_proc( void *param )
 {
     LARGE_INTEGER abs_now, rel_now;
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = (ULONG_PTR)&timerqueue;
+#endif
     TRACE( "starting timer queue thread\n" );
     set_thread_name(L"wine_threadpool_timerqueue");
 
@@ -1744,6 +1751,9 @@ static void CALLBACK timerqueue_thread_proc( void *param )
     RtlLeaveCriticalSection( &timerqueue.cs );
 
     TRACE( "terminating timer queue thread\n" );
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = 0;
+#endif
     RtlExitUserThread( 0 );
 #ifdef __LIBERNT__
     return STATUS_SUCCESS;
@@ -1912,6 +1922,9 @@ static void CALLBACK waitqueue_thread_proc( void *param )
     DWORD i;
 #endif
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = (ULONG_PTR)bucket;
+#endif
     TRACE( "starting wait queue thread\n" );
     set_thread_name(L"wine_threadpool_waitqueue");
 
@@ -2109,6 +2122,9 @@ static void CALLBACK waitqueue_thread_proc( void *param )
     NtClose( bucket->update_event );
 
     RtlFreeHeap( GetProcessHeap(), 0, bucket );
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = 0;
+#endif
     RtlExitUserThread( 0 );
 }
 
@@ -2230,6 +2246,9 @@ static void CALLBACK ioqueue_thread_proc( void *param )
     BOOL destroy, skip;
     NTSTATUS status;
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = (ULONG_PTR)&ioqueue;
+#endif
     TRACE( "starting I/O completion thread\n" );
     set_thread_name(L"wine_threadpool_ioqueue");
 
@@ -2336,6 +2355,9 @@ check_idle:
 
     TRACE( "terminating I/O completion thread\n" );
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = 0;
+#endif
     RtlExitUserThread( 0 );
 
 #ifdef __LIBERNT__
@@ -3280,6 +3302,9 @@ static void CALLBACK threadpool_worker_proc( void *param )
     NTSTATUS status;
 #endif
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = (ULONG_PTR)&worker;
+#endif
     TRACE( "starting worker thread for pool %p\n", pool );
     set_thread_name(L"wine_threadpool_worker");
 #ifdef __LIBERNT__
@@ -3344,6 +3369,9 @@ static void CALLBACK threadpool_worker_proc( void *param )
 
     TRACE( "terminating worker thread for pool %p\n", pool );
     tp_threadpool_release( pool );
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = 0;
+#endif
     RtlExitUserThread( 0 );
 #ifdef __LIBERNT__
     return STATUS_SUCCESS;

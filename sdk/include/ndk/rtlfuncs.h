@@ -3157,6 +3157,18 @@ RtlExitUserThread(
     _In_ NTSTATUS Status);
 
 NTSYSAPI
+NTSTATUS
+NTAPI
+TpCheckTerminateWorker(
+    _In_opt_ HANDLE Thread);
+
+NTSYSAPI
+VOID
+NTAPI
+RtlExitUserProcess(
+    _In_ NTSTATUS Status);
+
+NTSYSAPI
 VOID
 NTAPI
 RtlInitializeContext(
@@ -3243,7 +3255,7 @@ RtlRemoteCall(
     _In_ HANDLE Thread,
     _In_ PVOID CallSite,
     _In_ ULONG ArgumentCount,
-    _In_ PULONG Arguments,
+    _In_reads_(ArgumentCount) PULONG_PTR Arguments,
     _In_ BOOLEAN PassContext,
     _In_ BOOLEAN AlreadySuspended
 );

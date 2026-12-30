@@ -6451,7 +6451,7 @@ void NTAPI ChpeAutoRtlReleaseResource(PRTL_RESOURCE a0)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlReleaseResource), __typeof__(&RtlReleaseResource)), "RtlReleaseResource bridge signature mismatch");
 
-NTSTATUS NTAPI ChpeAutoRtlRemoteCall(HANDLE a0, HANDLE a1, PVOID a2, ULONG a3, PULONG a4, BOOLEAN a5, BOOLEAN a6)
+NTSTATUS NTAPI ChpeAutoRtlRemoteCall(HANDLE a0, HANDLE a1, PVOID a2, ULONG a3, PULONG_PTR a4, BOOLEAN a5, BOOLEAN a6)
 {
     return RtlRemoteCall(a0, a1, a2, a3, a4, a5, a6);
 }
@@ -7820,10 +7820,11 @@ ULONG_PTR NTAPI ChpeStubTpCaptureCaller(ULONG a0)
     return 0;
 }
 
-ULONG_PTR NTAPI ChpeStubTpCheckTerminateWorker(PVOID a0)
+NTSTATUS NTAPI ChpeAutoTpCheckTerminateWorker(HANDLE a0)
 {
-    return 0;
+    return TpCheckTerminateWorker(a0);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoTpCheckTerminateWorker), __typeof__(&TpCheckTerminateWorker)), "TpCheckTerminateWorker bridge signature mismatch");
 
 ULONG_PTR NTAPI ChpeStubTpDbgDumpHeapUsage(ULONG a0, PVOID a1, ULONG a2)
 {
