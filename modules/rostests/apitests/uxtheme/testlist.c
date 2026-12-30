@@ -25,6 +25,7 @@ extern void func_DrawThemeParentBackground(void);
 extern void func_DrawThemeParentBackgroundEx(void);
 extern void func_DwmCaptionButton(void);
 extern void func_FrameMica(void);
+extern void func_GetThemeBackgroundRegion(void);
 extern void func_GetThemeMargins(void);
 extern void func_GetThemeParseErrorInfo(void);
 extern void func_CustomCaptionInset(void);
@@ -85,6 +86,7 @@ const struct test winetest_testlist[] =
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
     { "DrawThemeParentBackgroundEx", func_DrawThemeParentBackgroundEx },
     { "DwmCaptionButton", func_DwmCaptionButton },
+    { "GetThemeBackgroundRegion", func_GetThemeBackgroundRegion },
     { "GetThemeMargins", func_GetThemeMargins },
     { "GetThemeParseErrorInfo", func_GetThemeParseErrorInfo },
     { "CustomCaptionInset", func_CustomCaptionInset },
