@@ -2366,6 +2366,7 @@ DxgkVidMmCreateContextAllocation(
     HANDLE AllocationHandle = NULL;
     HANDLE ContextAllocationHandle;
     PDXGKP_CONTEXT_ALLOCATION_HANDLE ContextHandle;
+    BOOLEAN Pinned = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -2413,6 +2414,18 @@ DxgkVidMmCreateContextAllocation(
                                                  &ContextHandle->ContextResource);
     ContextAllocationHandle = ContextHandle;
     Status = DxgkVidMmMakeResident(Allocation, Adapter);
+    if (NT_SUCCESS(Status))
+    {
+        /* The memory must not move while the GPU writes it */
+        Status = DxgkpVidMmLockResidencyForExternalOperation(Allocation);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Pinned = DxgkSubmissionResidencyPinTryAcquire(&Allocation->SubmissionResidencyPinCount);
+        KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
+        if (!Pinned)
+            Status = STATUS_INTEGER_OVERFLOW;
+    }
     if (NT_SUCCESS(Status))
     {
         if (!Allocation->Resident ||
@@ -2502,6 +2515,8 @@ DxgkVidMmCreateContextAllocation(
                 DxgkpVidMmFlushCpuCache(Allocation->SystemMemory, Allocation->Size);
         }
     }
+    if (Pinned)
+        DxgkVidMmReleaseSubmissionResidencyPin(Allocation);
     if (NT_SUCCESS(Status))
     {
         ExAcquireFastMutex(&DxgkVidMmAllocationListLock);

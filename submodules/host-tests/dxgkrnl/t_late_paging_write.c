@@ -43,7 +43,7 @@ static ULONG Recoveries;
 static PUCHAR ContextMemory;
 DPT_BANK g_DxgPresentTrace;
 static PDXGKVMM_ALLOCATION UpdatedContext;
-static BOOLEAN NoRetiredBacking;
+static BOOLEAN CreatesContext, NoRetiredBacking;
 static VOID (*OtherThread)(VOID);
 static PUCHAR FreedPages;
 static ULONG PageFrees, WritesToFreedPages;
@@ -282,6 +282,14 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE Wai
 
     if (Object == &Adapter->FenceProgressEvent)
     {
+        if (CreatesContext)
+        {
+            PDXGKVMM_ALLOCATION Context = CONTAINING_RECORD(DxgkVidMmAllocationListHead.Flink, DXGKVMM_ALLOCATION, GlobalAllocationEntry);
+            BOOLEAN Unmap;
+
+            HOST_CHECK(Context->ContextAllocation && Context->Resident);
+            HOST_CHECK_MSG(DxgkpVidMmPrepareEvictionOwned(Context, &Unmap) == STATUS_DEVICE_BUSY, "new context memory can be moved while the card writes it");
+        }
         if (UpdatedContext != NULL)
         {
             BOOLEAN Unmap;
@@ -628,7 +636,9 @@ ContextLeaves(PCSTR Name, BOOLEAN Update)
 
     Setup(PARTS);
     CardRuns = Update;
+    CreatesContext = !Update;
     Status = CreateContextMemory(&Handle);
+    CreatesContext = FALSE;
     if (Update)
     {
         HOST_CHECK_MSG(Status == STATUS_SUCCESS && Handle != NULL, "%s: the context memory is not created: 0x%08x", Name, (unsigned)Status);
