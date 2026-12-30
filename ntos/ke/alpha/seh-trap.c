@@ -160,7 +160,7 @@ int KiAlphaActivateSehContext(AlphaSehEnvironment *E, const AlphaSehLease *Image
     Base = Environments + Cpu;
     if (E->Image.ImageBase != Base->Image.ImageBase || E->Image.ImageSize != Base->Image.ImageSize ||
         E->Records != Base->Records || E->PcStates != Base->PcStates || E->PcStateCount != Base->PcStateCount ||
-        E->Gp != Base->Gp || E->FaultContext ||
+        E->Gp != Base->Gp ||
         E->StackLow >= E->StackHigh || ((E->StackLow | E->StackHigh) & 15)) return 0;
     if (To && (To->Low != E->StackLow || To->High != E->StackHigh)) return 0;
     if (Images)

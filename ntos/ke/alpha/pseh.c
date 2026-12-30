@@ -28,8 +28,8 @@ typedef struct AlphaPsehState
 } AlphaPsehState;
 
 static AlphaPsehState States[64];
-static AlphaPsehState ThreadStates[256];
-static AlphaSehEnvironment ThreadEnvironments[256];
+static AlphaPsehState ThreadStates[1024];
+static AlphaSehEnvironment ThreadEnvironments[1024];
 static volatile LONG PsehThreadTableLock;
 static AlphaPsehState *ActiveStates[64];
 static AlphaPsehState *PendingFrom[64];
@@ -230,7 +230,7 @@ int KiAlphaEnablePseh(const void *Image, size_t Bytes, uint64_t Gp)
     AlphaPsehState *S;
     unsigned Index;
     if (Cpu >= 64 || (ActiveStates[Cpu] && (ActiveStates[Cpu]->Head || ActiveStates[Cpu]->Images.Catalog))) return 0;
-    for (Index = 0; Index < 256; ++Index)
+    for (Index = 0; Index < 1024; ++Index)
         if (ThreadStates[Index].Owner && ThreadStates[Index].Cpu == Cpu) return 0;
     if (!KiAlphaEnableSeh(Image, Bytes, Gp)) return 0;
     S = States + Cpu;
@@ -247,7 +247,7 @@ static AlphaPsehState *FindThread(PKTHREAD Thread)
 {
     unsigned Index;
     if (!Thread) return NULL;
-    for (Index = 0; Index < 256; ++Index)
+    for (Index = 0; Index < 1024; ++Index)
         if (ThreadStates[Index].Owner == Thread) return ThreadStates + Index;
     return NULL;
 }
@@ -262,7 +262,7 @@ static int ThreadBounds(PKTHREAD Thread, uint64_t *Low, uint64_t *High)
     uintptr_t Address = (uintptr_t)Thread;
     const uint64_t Base = UINT64_C(0xfffffc0000000000), Limit = UINT64_C(0xfffffffffffff000);
     if (!Thread || (Address & 7) || Address < Base || Address >= Limit || sizeof(*Thread) > Limit - Address ||
-        Thread->Header.Type != ThreadObject) return 0;
+        (Thread->Header.Type & KOBJECT_TYPE_MASK) != ThreadObject) return 0;
     *Low = Thread->StackLimit; *High = (uintptr_t)Thread->StackBase;
     return *Low >= Base && *High <= Limit && *High > *Low &&
         *High - *Low >= KERNEL_STACK_SIZE && *High - *Low <= KERNEL_LARGE_STACK_SIZE &&
@@ -342,10 +342,11 @@ static NTSTATUS RegisterThread(AlphaPsehState *CurrentState, PKTHREAD Thread)
     if (Thread == CurrentState->Owner && CurrentState->Head) return STATUS_DEVICE_BUSY;
     while (__atomic_exchange_n(&PsehThreadTableLock, 1, __ATOMIC_ACQUIRE) != 0)
         __asm__ __volatile__("mb" ::: "memory");
-    for (Index = 0; Index < 256; ++Index)
+    for (Index = 0; Index < 1024; ++Index)
     {
         AlphaPsehState *Other = ThreadStates + Index;
         if (!Other->Owner) { if (!S) S = Other; continue; }
+        if (Other->Retiring) continue;
         if (Low < Other->Environment->StackHigh && Other->Environment->StackLow < High)
         {
             __atomic_store_n(&PsehThreadTableLock, 0, __ATOMIC_RELEASE);
@@ -433,6 +434,30 @@ NTSTATUS KiAlphaPsehUnregisterThread(PKTHREAD Thread)
     return STATUS_SUCCESS;
 }
 
+static void SyncStackBounds(AlphaPsehState *S, uint64_t Low, uint64_t High)
+{
+    if (Low != S->Environment->StackLow || High != S->Environment->StackHigh)
+    {
+        int64_t Delta = (int64_t)High - (int64_t)S->Environment->StackHigh;
+        unsigned i;
+        for (i = 0; i < S->Traps.Depth; ++i)
+        {
+            if (S->Traps.Entries[i].Frame)
+            {
+                S->Traps.Entries[i].Frame = (PKTRAP_FRAME)((uintptr_t)S->Traps.Entries[i].Frame + Delta);
+                if (S->Traps.Entries[i].Frame->Previous)
+                    S->Traps.Entries[i].Frame->Previous = (PKTRAP_FRAME)((uintptr_t)S->Traps.Entries[i].Frame->Previous + Delta);
+            }
+            if (S->Traps.Entries[i].PreviousThreadFrame)
+                S->Traps.Entries[i].PreviousThreadFrame = (PKTRAP_FRAME)((uintptr_t)S->Traps.Entries[i].PreviousThreadFrame + Delta);
+        }
+        S->Environment->StackLow = Low;
+        S->Environment->StackHigh = High;
+        S->Traps.Low = Low;
+        S->Traps.High = High;
+    }
+}
+
 static int PrepareSwitch(PKTHREAD From, PKTHREAD To, unsigned Kind, int Initial,
                          void (*Complete)(PKTHREAD, PKTHREAD))
 {
@@ -449,22 +474,26 @@ static int PrepareSwitch(PKTHREAD From, PKTHREAD To, unsigned Kind, int Initial,
             S->Environment->FaultContext = NULL;
     }
     if (!S || S != FindThread(From) || S->Owner != From || S->Cpu != Cpu || PendingFrom[Cpu] ||
-        S->Environment != KiAlphaGetSehEnvironment() || S->Environment->FaultContext ||
+        S->Environment != KiAlphaGetSehEnvironment() ||
         (S->SwitchKind && S->SwitchKind != Kind) || (S->Retiring && From->State != Terminated) ||
-        (!S->Retiring && From->State == Terminated) || !ThreadBounds(From, &Low, &High) ||
-        Low != S->Environment->StackLow || High != S->Environment->StackHigh) return 0;
+        (!S->Retiring && From->State == Terminated) || !ThreadBounds(From, &Low, &High))
+        return 0;
+    SyncStackBounds(S, Low, High);
     if (!Next && Kind == 2 && Initial)
     {
-        if (!NT_SUCCESS(RegisterThread(S, To))) return 0;
+        if (!NT_SUCCESS(RegisterThread(S, To)))
+            return 0;
         Next = FindThread(To);
     }
     if (!Next || Next == S || Next->Retiring ||
-        (Next->SwitchKind && Next->SwitchKind != Kind) || Next->Environment->FaultContext ||
-        !ThreadBounds(To, &Low, &High) || Low != Next->Environment->StackLow || High != Next->Environment->StackHigh)
+        (Next->SwitchKind && Next->SwitchKind != Kind) ||
+        !ThreadBounds(To, &Low, &High))
         return 0;
+    SyncStackBounds(Next, Low, High);
     Next->Cpu = Cpu;
     if (!KiAlphaActivateSehContext(Next->Environment, Next->Images.Catalog ? &Next->Images : NULL,
-        &S->Traps, &Next->Traps)) return 0;
+        &S->Traps, &Next->Traps))
+        return 0;
     S->SwitchKind = Next->SwitchKind = Kind;
     PendingFrom[Cpu] = S; PendingCompletion[Cpu] = Complete;
     ActiveStates[Cpu] = Next;

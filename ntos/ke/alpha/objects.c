@@ -10,6 +10,9 @@
 #include "pseh-thread.h"
 #include "seh.h"
 extern VOID NTAPI KiAlphaPublishPcr(PKPCR);
+extern PKNODE KeNodeBlock[];
+extern KNODE KiNode0;
+extern PKPRCB KiProcessorBlock[];
 static int ValidSpan(ULONG_PTR Address,SIZE_T Size)
 {
     const ULONG_PTR Base=UINT64_C(0xfffffc0000000000),End=UINT64_C(0xfffffd0000000000);
@@ -68,6 +71,10 @@ static NTSTATUS Initialize(PKPCR Pcr,PKPROCESS Process,PKTHREAD Thread,
     Pcr->CurrentIrql=HIGH_LEVEL;
     Pcr->Prcb.ProcessorState.SpecialRegisters=*State;
     Pcr->Prcb.CurrentThread=Thread;Pcr->Prcb.IdleThread=Thread;Pcr->Prcb.SetMember=1;
+    KiProcessorBlock[0]=&Pcr->Prcb;
+    KeNodeBlock[0]=&KiNode0;
+    Pcr->Prcb.ParentNode=KeNodeBlock[0];
+    KeNodeBlock[0]->ProcessorMask|=1ULL;
     Pcr->Prcb.BuildType=PRCB_BUILD_UNIPROCESSOR;
     Pcr->Prcb.MultiThreadProcessorSet=1;Pcr->Prcb.MultiThreadSetMaster=&Pcr->Prcb;
     Pcr->Prcb.CoresPerPhysicalProcessor=Pcr->Prcb.LogicalProcessorsPerCore=1;

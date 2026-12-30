@@ -36,6 +36,8 @@ static void CheckEntry(const SLIST_ENTRY *Entry)
     if (!Entry || ((ULONG_PTR)Entry&15)) RtlRaiseStatus(STATUS_DATATYPE_MISALIGNMENT);
 }
 
+static volatile LONG AlphaSListLock;
+
 static AlphaSListScope Enter(void)
 {
     AlphaSListScope Scope;
@@ -48,12 +50,16 @@ static AlphaSListScope Enter(void)
         if (!NT_SUCCESS(Status)) KiAlphaInterruptControlFailure(Status);
         RtlRaiseStatus(STATUS_NOT_SUPPORTED);
     }
+    while (__atomic_exchange_n(&AlphaSListLock, 1, __ATOMIC_ACQUIRE) != 0)
+        __asm__ __volatile__("mb" ::: "memory");
     return Scope;
 }
 
 static void Leave(AlphaSListScope Scope)
 {
-    NTSTATUS Status=KiAlphaEndInterruptScope(Scope.Token);
+    NTSTATUS Status;
+    __atomic_store_n(&AlphaSListLock, 0, __ATOMIC_RELEASE);
+    Status=KiAlphaEndInterruptScope(Scope.Token);
     if (!NT_SUCCESS(Status)) KiAlphaInterruptControlFailure(Status);
 }
 

@@ -10,6 +10,16 @@
 #include <ndk/alpha/exception.h>
 #endif
 
+#ifndef IPI_FROZEN_STATE_RUNNING
+#define IPI_FROZEN_STATE_RUNNING        0
+#define IPI_FROZEN_STATE_FROZEN         2
+#define IPI_FROZEN_STATE_THAW           3
+#define IPI_FROZEN_STATE_OWNER          4
+#define IPI_FROZEN_STATE_TARGET_FREEZE  5
+#define IPI_FROZEN_STATE_SAVING         6
+#define IPI_FROZEN_FLAG_ACTIVE          0x20
+#endif
+
 enum AlphaEntryKind { AlphaInterrupt, AlphaArithmetic, AlphaMemory, AlphaInstruction, AlphaUnaligned, AlphaSyscall };
 #define ALPHA_FPCR_MASK UINT64_C(0xffff800000000000)
 typedef struct ALPHA_ALIGN16 _KTRAP_FRAME

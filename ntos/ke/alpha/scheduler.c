@@ -18,6 +18,7 @@ extern PKPRCB KiProcessorBlock[MAXIMUM_PROCESSORS];
 extern LIST_ENTRY PspReaperListHead;
 extern EX_WORK_QUEUE ExWorkerQueue[MaximumWorkQueue];
 extern VOID FASTCALL KiQueueThreadForReaping(PKTHREAD);
+extern VOID FASTCALL KiDeferredReadyThread(PKTHREAD);
 
 extern VOID KiAlphaPrintHexLine(PCSTR Label, ULONG64 Value);
 
@@ -98,19 +99,27 @@ static BOOLEAN ReaperQueueAllowed(PKTHREAD Incoming)
 static VOID CompleteSwitch(PKTHREAD Old, PKTHREAD Next)
 {
     BOOLEAN Reap = Old->State == Terminated;
+    BOOLEAN ReadyTransition;
     (void)ReaperQueueAllowed;
-    if (!ActiveSwitchAllowed() || Old->ReadyTransition)
+    if (!ActiveSwitchAllowed())
         SchedulerFailure(STATUS_INVALID_DEVICE_STATE);
     Next->Running = TRUE;
     KeMemoryBarrier();
-    KeAcquireSpinLockAtDpcLevel(&Old->ThreadLock);
+    while (InterlockedExchange((PLONG)&Old->ThreadLock, 1) != 0)
+        KeMemoryBarrier();
     if (!Old->Running) SchedulerFailure(STATUS_INVALID_DEVICE_STATE);
+    ReadyTransition = Old->ReadyTransition;
+    Old->ReadyTransition = FALSE;
     KeMemoryBarrier();
     Old->Running = FALSE;
-    KeReleaseSpinLockFromDpcLevel(&Old->ThreadLock);
-    if (Reap) KiQueueThreadForReaping(Old);
+    KeMemoryBarrier();
+    InterlockedExchange((PLONG)&Old->ThreadLock, 0);
     if (!NT_SUCCESS(KiAlphaFinishThreadSwitch()))
         SchedulerFailure(STATUS_INVALID_DEVICE_STATE);
+    if (ReadyTransition)
+        KiDeferredReadyThread(Old);
+    else if (Reap)
+        KiQueueThreadForReaping(Old);
 }
 
 VOID NTAPI KiRundownThread(PKTHREAD Thread)
@@ -131,15 +140,27 @@ BOOLEAN FASTCALL KiSwapContext(KIRQL WaitIrql, PKTHREAD Current)
     KIRQL EntryIrql = Pcr->CurrentIrql, OldIrql;
     NTSTATUS Status;
     BOOLEAN Initial;
+    while (Next->Running)
+        KeMemoryBarrier();
     if (!BeginSchedulerSwitch()) SchedulerFailure(STATUS_INVALID_DEVICE_STATE);
     Initial = KiAlphaPsehNeedsInitialFrame(Next);
     {
         NTSTATUS ValStatus = KiAlphaValidateKernelSwitch(Current, Next, TRUE, Initial);
-        if (WaitIrql > DISPATCH_LEVEL ||
-            !NT_SUCCESS(ValStatus) ||
-            Current->ReadyTransition ||
-            !KiAlphaPsehPrepareSchedulerSwitch(Current, Next, Initial, CompleteSwitch))
+        int PsehOk = 0;
+        if (WaitIrql <= DISPATCH_LEVEL && NT_SUCCESS(ValStatus))
+            PsehOk = KiAlphaPsehPrepareSchedulerSwitch(Current, Next, Initial, CompleteSwitch);
+        if (!PsehOk)
+        {
+            KiAlphaPrintHexLine("  SW cpu=", (ULONG64)KeGetCurrentProcessorNumber());
+            KiAlphaPrintHexLine("  SW val=", (ULONG64)(ULONG)ValStatus);
+            KiAlphaPrintHexLine("  SW cur=", (ULONG64)(ULONG_PTR)Current);
+            KiAlphaPrintHexLine("  SW nxt=", (ULONG64)(ULONG_PTR)Next);
+            KiAlphaPrintHexLine("  SW cstate=", (ULONG64)Current->State);
+            KiAlphaPrintHexLine("  SW nstate=", (ULONG64)Next->State);
+            KiAlphaPrintHexLine("  SW crun=", (ULONG64)Current->Running);
+            KiAlphaPrintHexLine("  SW nrun=", (ULONG64)Next->Running);
             SchedulerFailure(STATUS_INVALID_DEVICE_STATE);
+        }
     }
     ++Current->ContextSwitches;
     ++Pcr->Prcb.KeContextSwitches;
@@ -147,6 +168,7 @@ BOOLEAN FASTCALL KiSwapContext(KIRQL WaitIrql, PKTHREAD Current)
         Next->ApcState.Process->DirectoryTableBase != Current->ApcState.Process->DirectoryTableBase)
         KiSwapProcess(Next->ApcState.Process, Current->ApcState.Process);
     KiAlphaSwapKernelStack(Current, Next, Pcr);
+    Pcr = KeGetPcr();
     if (KeGetCurrentThread() != Current || Current->State != Running || !Current->Running ||
         !SchedulerSwitchAllowed())
         SchedulerFailure(STATUS_INVALID_DEVICE_STATE);

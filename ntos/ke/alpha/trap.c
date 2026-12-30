@@ -355,7 +355,7 @@ static int KiAlphaPopTrapMasked(PKTRAP_FRAME Frame, UCHAR ExpectedState)
     {
         S = TrapStack(&State[Cpu]);
         Frame->Context.Fpcr &= ALPHA_FPCR_MASK;
-        if ((!S->Owner || KiAlphaTrapStackBound(S)) && PublicationValid(S) && Owned(S, Frame) && S->Depth &&
+        if ((!S->Owner || Frame->EntryKind == AlphaInterrupt || KiAlphaTrapStackBound(S)) && PublicationValid(S) && Owned(S, Frame) && S->Depth &&
             S->Depth <= RTL_NUMBER_OF(S->Entries) && S->Entries[S->Depth - 1].Frame == Frame &&
             Frame->EntryKind == S->Entries[S->Depth - 1].Kind &&
             ((Frame->Pal.Ps & 8) ? UserMode : KernelMode) == S->Entries[S->Depth - 1].Mode &&
@@ -422,7 +422,16 @@ int KiAlphaTrapHandler(KTRAP_FRAME *Frame)
     if (Cpu>=64) return 0;
     S=&State[Cpu];
     Stack=TrapStack(S);
-    if ((Stack->Owner && !KiAlphaTrapStackBound(Stack)) || !PublicationValid(Stack) || !Owned(Stack, Frame)) return 0;
+    if ((Frame->EntryKind != AlphaInterrupt && Stack->Owner && !KiAlphaTrapStackBound(Stack)) || !PublicationValid(Stack) || !Owned(Stack, Frame))
+    {
+        extern VOID KiAlphaPrintHexLine(PCSTR, ULONG64);
+        KiAlphaPrintHexLine("  TRAP0 cpu=", Cpu);
+        KiAlphaPrintHexLine("  TRAP0 kind=", Frame->EntryKind);
+        KiAlphaPrintHexLine("  TRAP0 pc=", Frame->Pal.Pc);
+        KiAlphaPrintHexLine("  TRAP0 a0=", Frame->Arguments[0]);
+        KiAlphaPrintHexLine("  TRAP0 owner=", (ULONG64)(ULONG_PTR)Stack->Owner);
+        return 0;
+    }
     Handler = S->Handler;
     Context = S->Context;
     if (Frame->EntryKind == AlphaSyscall && S->ServiceHandler)
@@ -430,7 +439,15 @@ int KiAlphaTrapHandler(KTRAP_FRAME *Frame)
     Frame->Context.Fpcr &= ALPHA_FPCR_MASK;
     if (!(Frame->EntryKind == AlphaInterrupt ? S->InterruptHandler != NULL : Handler != NULL) ||
         Stack->Depth>=RTL_NUMBER_OF(Stack->Entries) ||
-        (!(Frame->Pal.Ps & 8) && !KiAlphaValidateTrapReturn(Frame,(uint64_t)(uintptr_t)Frame+sizeof(*Frame)+48))) return 0;
+        (!(Frame->Pal.Ps & 8) && !KiAlphaValidateTrapReturn(Frame,(uint64_t)(uintptr_t)Frame+sizeof(*Frame)+48)))
+    {
+        extern VOID KiAlphaPrintHexLine(PCSTR, ULONG64);
+        KiAlphaPrintHexLine("  TRAP1 cpu=", Cpu);
+        KiAlphaPrintHexLine("  TRAP1 kind=", Frame->EntryKind);
+        KiAlphaPrintHexLine("  TRAP1 pc=", Frame->Pal.Pc);
+        KiAlphaPrintHexLine("  TRAP1 depth=", Stack->Depth);
+        return 0;
+    }
     if (Stack->Owner && Frame->EntryKind == AlphaSyscall &&
         (!S->ServiceHandler || !(Frame->Pal.Ps & 8))) return 0;
     Previous=Stack->Depth ? Stack->Entries[Stack->Depth-1].Frame : NULL;

@@ -29,7 +29,8 @@ typedef struct _ALPHA_ZW_SLOT
     ALPHA_ZW_FRAME *Head;
 } ALPHA_ZW_SLOT;
 
-static ALPHA_ZW_SLOT ZwSlots[64];
+static ALPHA_ZW_SLOT ZwSlots[512];
+static volatile LONG ZwSlotLock;
 
 extern DECLSPEC_NORETURN VOID KiAlphaTrapFailure(VOID);
 extern NTSTATUS NTAPI KiAlphaCopyMemoryProtected(PVOID Dst, const VOID *Src, SIZE_T Bytes);
@@ -101,15 +102,23 @@ static ALPHA_ZW_SLOT *FindZwSlot(PKTHREAD Thread, int Allocate)
 static void PopZwFrame(PKTHREAD Thread)
 {
     KI_ALPHA_INTERRUPT_STATE Prior = KiAlphaSaveAndDisableInterrupts();
-    ALPHA_ZW_SLOT *Slot = Thread ? FindZwSlot(Thread, 0) : NULL;
-    ALPHA_ZW_FRAME *Frame = Slot ? Slot->Head : NULL;
+    ALPHA_ZW_SLOT *Slot;
+    ALPHA_ZW_FRAME *Frame;
     KPROCESSOR_MODE OldMode;
+    while (__atomic_exchange_n(&ZwSlotLock, 1, __ATOMIC_ACQUIRE) != 0)
+        __asm__ __volatile__("mb" ::: "memory");
+    Slot = Thread ? FindZwSlot(Thread, 0) : NULL;
+    Frame = Slot ? Slot->Head : NULL;
     if (!Slot || !Frame || !Frame->Entered || Frame->Thread != Thread)
+    {
+        __atomic_store_n(&ZwSlotLock, 0, __ATOMIC_RELEASE);
         KiAlphaTrapFailure();
+    }
     OldMode = Frame->OldMode;
     Frame->Entered = 0;
     Slot->Head = Frame->Previous;
     if (!Slot->Head) Slot->Thread = NULL;
+    __atomic_store_n(&ZwSlotLock, 0, __ATOMIC_RELEASE);
     if (!KiAlphaLeaveZwMode(Thread, OldMode))
         KiAlphaTrapFailure();
     (void)KiAlphaRestoreInterrupts(Prior);
@@ -136,14 +145,20 @@ VOID NTAPI KiAlphaZwEnter(ALPHA_ZW_FRAME *Frame, ULONG_PTR FrameBase, ULONG_PTR 
     Frame->Registration.Target = 0;
     Frame->Thread = Thread;
     Prior = KiAlphaSaveAndDisableInterrupts();
+    while (__atomic_exchange_n(&ZwSlotLock, 1, __ATOMIC_ACQUIRE) != 0)
+        __asm__ __volatile__("mb" ::: "memory");
     Slot = FindZwSlot(Thread, 1);
     if (!Slot || !KiAlphaEnterZwMode(Thread, &Frame->OldMode))
+    {
+        __atomic_store_n(&ZwSlotLock, 0, __ATOMIC_RELEASE);
         KiAlphaTrapFailure();
+    }
     if (Frame->OldMode == UserMode)
         Slot->Head = NULL;
     Frame->Previous = Slot->Head;
     Frame->Entered = 1;
     Slot->Head = Frame;
+    __atomic_store_n(&ZwSlotLock, 0, __ATOMIC_RELEASE);
     (void)KiAlphaRestoreInterrupts(Prior);
     if (KiAlphaGetSehEnvironment() && !AlphaPsehPush(&Frame->Registration))
         KiAlphaTrapFailure();

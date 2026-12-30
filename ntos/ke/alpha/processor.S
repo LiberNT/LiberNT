@@ -50,5 +50,10 @@ KiAlphaReadHardwareCpu:
         call_pal 0x3c
         ret $31,($26),1
 KiAlphaInterruptControlFailure:
+        mov $26,$17
+        lda $16,0x1111($31)
+        lda $27,KiAlphaDebugHalt
+        jsr $26,($27),0
+.Lictl_halt:
         call_pal 0
-        br $31,KiAlphaInterruptControlFailure
+        br $31,.Lictl_halt

@@ -30,10 +30,11 @@ NTSTATUS NTAPI KiAlphaValidateKernelSwitch(PKTHREAD Current,PKTHREAD Next,BOOLEA
         return STATUS_NOT_SUPPORTED;
     if(!KernelSpan((ULONG_PTR)Current,sizeof(*Current))||!KernelSpan((ULONG_PTR)Next,sizeof(*Next))||
        Current==Next)return STATUS_INVALID_PARAMETER;
-    if(Current->Header.Type!=ThreadObject||Next->Header.Type!=ThreadObject||!Current->Running||Next->Running||
+    if((Current->Header.Type&KOBJECT_TYPE_MASK)!=ThreadObject||(Next->Header.Type&KOBJECT_TYPE_MASK)!=ThreadObject||!Current->Running||Next->Running||
        (Scheduler?(Next->State!=Running||(Current==Pcr->Prcb.IdleThread?Current->State!=Running:
-        (Current->State!=Ready&&Current->State!=Waiting&&Current->State!=Terminated&&Current->State!=DeferredReady))):
-        (Current->State!=Running||(Next->State!=Initialized&&Next->State!=Ready))))return STATUS_INVALID_PARAMETER;
+        (Current->State!=Ready&&Current->State!=Waiting&&Current->State!=Terminated&&Current->State!=DeferredReady&&Current->State!=GateWait))):
+        (Current->State!=Running||(Next->State!=Initialized&&Next->State!=Ready))))
+        return STATUS_INVALID_PARAMETER;
     if(!KiAlphaPsehThreadContextValid(Current)||!KiAlphaPsehThreadContextValid(Next)||
        !KernelSpan((ULONG_PTR)Current->ApcState.Process,sizeof(KPROCESS))||
        !KernelSpan((ULONG_PTR)Next->ApcState.Process,sizeof(KPROCESS))||

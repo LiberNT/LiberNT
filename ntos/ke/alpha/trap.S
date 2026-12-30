@@ -159,9 +159,13 @@ alpha_restore_frame:
         .globl KiAlphaTrapFailure,KiAlphaTrapFailureHalt
 KiAlphaTrapFailure:
 alpha_trap_failed:
+        mov $26,$17
         lda $16,7($31)
         call_pal 0x35
         mb
+        lda $16,0x7777($31)
+        lda $27,KiAlphaDebugHalt
+        jsr $26,($27),0
 KiAlphaTrapFailureHalt:
         call_pal 0
         br $31,KiAlphaTrapFailureHalt

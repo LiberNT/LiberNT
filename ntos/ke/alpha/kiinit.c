@@ -3738,14 +3738,6 @@ static BOOLEAN KiAlphaExercisePhase1IoDriver(PLOADER_PARAMETER_BLOCK LoaderBlock
         HalDisplayString("FAIL MmInitSystem(1)\n");
         return FALSE;
     }
-    {
-        ULONG CpuIdx;
-        for (CpuIdx = 0; CpuIdx < (ULONG)KeNumberProcessors; ++CpuIdx)
-        {
-            if (KiProcessorBlock[CpuIdx])
-                KiInitSpinLocks(KiProcessorBlock[CpuIdx], CpuIdx);
-        }
-    }
     if (KiAlphaNlsAnsiKseg && KiAlphaNlsOemKseg && KiAlphaNlsCaseKseg)
     {
         VOID NTAPI RtlpSetNlsTables(_In_ PUSHORT AnsiTableBase,
@@ -5199,7 +5191,11 @@ static VOID KiAlphaRunIdleDispatchOnce(PKPCR Pcr, PKTHREAD IdleThread)
     KIRQL OldIrql;
     if (!Pcr->Prcb.NextThread && !Pcr->Prcb.ReadySummary && !Pcr->Prcb.TimerRequest &&
         !Pcr->Prcb.DpcData[0].DpcQueueDepth)
+    {
+        if (!(KiIdleSummary[0] & Pcr->Prcb.SetMember))
+            _InterlockedOr64((volatile LONG64 *)&KiIdleSummary[0], (LONG64)Pcr->Prcb.SetMember);
         return;
+    }
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
     if (Pcr->Prcb.DpcData[0].DpcQueueDepth && !Pcr->Prcb.DpcRoutineActive)
         KiRetireDpcList(&Pcr->Prcb);
@@ -5211,6 +5207,8 @@ static VOID KiAlphaRunIdleDispatchOnce(PKPCR Pcr, PKTHREAD IdleThread)
         Next = KiSelectReadyThread(0, &Pcr->Prcb);
     if (Next && Next != IdleThread)
     {
+        _InterlockedAnd64((volatile LONG64 *)&KiIdleSummary[0], ~(LONG64)Pcr->Prcb.SetMember);
+        IdleThread->State = Running;
         Next->State = Running;
         Pcr->Prcb.CurrentThread = Next;
         KiReleasePrcbLock(&Pcr->Prcb);
@@ -5218,6 +5216,9 @@ static VOID KiAlphaRunIdleDispatchOnce(PKPCR Pcr, PKTHREAD IdleThread)
     }
     else
     {
+        if (!Pcr->Prcb.NextThread && !Pcr->Prcb.ReadySummary &&
+            !(KiIdleSummary[0] & Pcr->Prcb.SetMember))
+            _InterlockedOr64((volatile LONG64 *)&KiIdleSummary[0], (LONG64)Pcr->Prcb.SetMember);
         KiReleasePrcbLock(&Pcr->Prcb);
     }
     KeLowerIrql(OldIrql);
@@ -5376,6 +5377,8 @@ VOID KiAlphaSecondaryStartup(VOID)
     Pcr->CurrentIrql = HIGH_LEVEL;
     Pcr->Prcb.Number = (UCHAR)Cpu;
     Pcr->Prcb.SetMember = 1ULL << Cpu;
+    Pcr->Prcb.ParentNode = KeNodeBlock[0];
+    _InterlockedOr64((volatile LONG64 *)&KeNodeBlock[0]->ProcessorMask, (LONG64)(1ULL << Cpu));
     Pcr->Prcb.CurrentThread = IdleThread;
     Pcr->Prcb.IdleThread = IdleThread;
     Pcr->Prcb.MultiThreadProcessorSet = 1ULL << Cpu;
@@ -5384,6 +5387,8 @@ VOID KiAlphaSecondaryStartup(VOID)
     Pcr->Prcb.LogicalProcessorsPerCore = 1;
     Pcr->Prcb.CoreProcessorSet = 1ULL << Cpu;
     KiProcessorBlock[Cpu] = &Pcr->Prcb;
+    KiInitSpinLocks(&Pcr->Prcb, (CCHAR)Cpu);
+    Pcr->Prcb.DpcData[DPC_NORMAL].DpcList.LastEntry = &Pcr->Prcb.DpcData[DPC_NORMAL].DpcList.ListHead;
     KiAlphaRegisterInterruptControl(Pcr);
     KiAlphaApOnline[Cpu] = 3;
     __asm__ __volatile__("mb" ::: "memory");
@@ -5397,7 +5402,13 @@ VOID KiAlphaSecondaryStartup(VOID)
         register ULONG64 Kind __asm__("$17") = 0;
         __asm__ __volatile__("call_pal 0x34" : "+r"(Entry), "+r"(Kind) : : "memory");
     }
+    {
+        register ULONG64 Entry __asm__("$16") = (ULONG64)(ULONG_PTR)KiAlphaSyscallEntry;
+        register ULONG64 Kind __asm__("$17") = 5;
+        __asm__ __volatile__("call_pal 0x34" : "+r"(Entry), "+r"(Kind) : : "memory");
+    }
     KiAlphaSetInterruptHandler(KiAlphaPlatformInterrupt, NULL);
+    KiAlphaInstallSystemServiceHandler();
     KiAlphaConfigureInterruptPolicy(KiAlphaIrqlToIpl);
     KiAlphaReleaseBootInterruptMask();
     KiAlphaApOnline[Cpu] = 4;
@@ -5470,6 +5481,8 @@ KiSystemStartup(
     KeActiveProcessors.Size = 1;
     KeActiveProcessors.Bitmap[0] = 1ULL;
     KiProcessorBlock[0] = KeGetCurrentPrcb();
+    KiInitSpinLocks(KiProcessorBlock[0], 0);
+    KiProcessorBlock[0]->DpcData[DPC_NORMAL].DpcList.LastEntry = &KiProcessorBlock[0]->DpcData[DPC_NORMAL].DpcList.ListHead;
     KiAlphaBootInfoVa = LoaderBlock->u.Alpha.BootInfoVa;
     KiAlphaBootKernelGp = ((const AlphaBootInfo *)(ULONG_PTR)KiAlphaBootInfoVa)->KernelGpVa;
     KiAlphaBootKernelBase = ((const AlphaBootInfo *)(ULONG_PTR)KiAlphaBootInfoVa)->KernelBaseVa;
@@ -5688,6 +5701,10 @@ KiSystemStartup(
         }
         HalAllProcessorsStarted();
         HalDisplayString("  [5] N-way SMP bring-up + cross-CPU TLB shootdown ok\n");
+        {
+            extern BOOLEAN KiRelaxedTiming;
+            KiRelaxedTiming = TRUE;
+        }
         KeSetTimeIncrement(156250, 156250);
         ExpInitializeHandleTables();
         if (!ObInitSystem())
@@ -5715,6 +5732,7 @@ KiSystemStartup(
         }
         if (PsInitialSystemProcess && !PsInitialSystemProcess->Pcb.DirectoryTableBase)
             PsInitialSystemProcess->Pcb.DirectoryTableBase = KiAlphaBootRootPfn() << PAGE_SHIFT;
+        KiExpandInitialProcessAffinities();
         HalDisplayString("  [8] PsInitSystem(0) -> PsInitialSystemProcess + Phase1 thread ok\n");
         {
             ULONG WorkerCount = TotalCpus;
@@ -5794,8 +5812,9 @@ KiSystemStartup(
             HalDisplayString("  [10] Typhoon RTC clock + KeUpdateSystemTime ok\n");
             {
                 ULONG ExpectedWorkers = TotalCpus;
-                ULONG W;
                 ULONG Spin;
+#ifndef CONFIG_SMP
+                ULONG W;
                 KIRQL OldIrql;
                 KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
                 for (W = 1; W < ExpectedWorkers; ++W)
@@ -5809,6 +5828,7 @@ KiSystemStartup(
                     }
                 }
                 KeLowerIrql(OldIrql);
+#endif
                 __atomic_store_n(&KiAlphaSchedulerLive, 1, __ATOMIC_RELEASE);
                 KiAlphaRunIdleDispatchOnce(KeGetPcr(), KeGetCurrentThread());
                 for (Spin = 0; Spin < 500000000; ++Spin)
@@ -5922,6 +5942,8 @@ KiSystemStartup(
     {
         PKPCR Pcr = KeGetPcr();
         PKTHREAD IdleThread = KeGetCurrentThread();
+        IdleThread->Priority = 0;
+        IdleThread->BasePriority = 0;
         for (;;)
         {
             KiAlphaRunIdleDispatchOnce(Pcr, IdleThread);
@@ -5933,6 +5955,15 @@ KiSystemStartup(
     {
         __asm__ __volatile__("call_pal 0" ::: "memory");
     }
+}
+
+VOID KiAlphaDebugHalt(ULONG64 Tag, ULONG64 Caller)
+{
+    register ULONG64 Cpu __asm__("$0");
+    __asm__ __volatile__("call_pal 0x3c" : "=r"(Cpu) : : "memory");
+    KiAlphaPrintHexLine("HALT tag=", Tag);
+    KiAlphaPrintHexLine("HALT cpu=", Cpu);
+    KiAlphaPrintHexLine("HALT ra=", Caller);
 }
 
 CODE_SEG("INIT")
@@ -6402,8 +6433,9 @@ ULONG_PTR NTAPI KeIpiGenericCall(_In_ PKIPI_BROADCAST_WORKER Function, _In_ ULON
 
 VOID FASTCALL KiIpiSend(_In_ KAFFINITY TargetSet, _In_ ULONG IpiRequest)
 {
-    UNREFERENCED_PARAMETER(TargetSet);
     UNREFERENCED_PARAMETER(IpiRequest);
+    if (TargetSet != 0)
+        HalRequestIpi(TargetSet);
 }
 
 VOID NTAPI KiQueryProcessorDomains(_Out_ PKI_PROCESSOR_DOMAINS Domains)
