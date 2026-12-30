@@ -1,12 +1,9 @@
 /*
- * COPYRIGHT:         See COPYING in the top level directory
- * PROJECT:           ReactOS system libraries
- * PURPOSE:           System setup
- * FILE:              dll/win32/syssetup/netinstall.c
- * PROGRAMER:         Eric Kohl
+ * PROJECT:     LiberNT system setup
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Installation of a network component from the INF file that describes it
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES *****************************************************************/
 
 #include "precomp.h"
 
@@ -17,216 +14,327 @@
 #define NDEBUG
 #include <debug.h>
 
-typedef struct _COMPONENT_INFO
+typedef struct _NETWORK_COMPONENT
 {
-    PWSTR pszInfPath;
-    PWSTR pszInfSection;
-    PWSTR pszComponentId;
-    PWSTR pszDescription;
-    PWSTR pszClassGuid;
-    DWORD dwCharacteristics;
-} COMPONENT_INFO, *PCOMPONENT_INFO;
+    HINF Inf;
+    DWORD Characteristics;
+    WCHAR InfName[MAX_PATH];
+    WCHAR InfSection[MAX_INF_SECTION_NAME_LENGTH + 1];
+    WCHAR Description[LINE_LEN];
+    WCHAR ClassGuid[MAX_GUID_STRING_LEN];
+} NETWORK_COMPONENT, *PNETWORK_COMPONENT;
 
+typedef struct _SERVICE_SETTINGS
+{
+    DWORD Type;
+    DWORD Start;
+    DWORD ErrorControl;
+    WCHAR ImagePath[MAX_PATH];
+} SERVICE_SETTINGS, *PSERVICE_SETTINGS;
 
-/* GLOBALS ******************************************************************/
-
-
-/* FUNCTIONS ****************************************************************/
+typedef struct _NAME_LIST
+{
+    DWORD Length;
+    WCHAR Names[MAX_PATH];
+} NAME_LIST, *PNAME_LIST;
 
 static
 BOOL
-SetServiceString(
-    _In_ HKEY hKey,
-    _In_ PCWSTR ValueName,
+SetValue(
+    _In_ HKEY Key,
+    _In_ PCWSTR Name,
     _In_ DWORD Type,
-    _In_ PCWSTR Data,
-    _In_ DWORD cbData)
+    _In_reads_bytes_(Size) const VOID *Data,
+    _In_ DWORD Size)
 {
-    LONG rc = RegSetValueExW(hKey, ValueName, 0, Type, (const BYTE*)Data, cbData);
-    SetLastError(rc);
-    return (rc == ERROR_SUCCESS);
+    LONG Error = RegSetValueExW(Key, Name, 0, Type, Data, Size);
+
+    if (Error == ERROR_SUCCESS)
+        return TRUE;
+
+    DPRINT1("The value %S was not set (Error %ld)\n", Name, Error);
+    SetLastError(Error);
+    return FALSE;
 }
 
 static
 BOOL
-InstallOfflineService(
-    _In_ HINF hInf,
-    _In_ PCWSTR ServiceName,
-    _In_ PCWSTR ServiceSection)
+SetNumber(
+    _In_ HKEY Key,
+    _In_ PCWSTR Name,
+    _In_ DWORD Number)
 {
-    WCHAR WindowsDirectory[MAX_PATH];
-    WCHAR Binary[MAX_PATH];
-    WCHAR Buffer[MAX_PATH];
-    WCHAR Services[MAX_PATH], Groups[MAX_PATH];
-    INFCONTEXT Context;
-    INT ServiceType, StartType, ErrorControl;
-    DWORD cchDirectory, cchServices = 0, cchGroups = 0, cchField, i, FieldCount;
-    HKEY hServiceKey;
-    LONG rc;
-    BOOL ret = FALSE;
-
-    if (!SetupFindFirstLineW(hInf, ServiceSection, L"ServiceType", &Context) ||
-        !SetupGetIntField(&Context, 1, &ServiceType) ||
-        !SetupFindFirstLineW(hInf, ServiceSection, L"StartType", &Context) ||
-        !SetupGetIntField(&Context, 1, &StartType) ||
-        !SetupFindFirstLineW(hInf, ServiceSection, L"ErrorControl", &Context) ||
-        !SetupGetIntField(&Context, 1, &ErrorControl) ||
-        !SetupGetLineTextW(NULL, hInf, ServiceSection, L"ServiceBinary", Binary, ARRAYSIZE(Binary), NULL))
-    {
-        return FALSE;
-    }
-
-    cchDirectory = GetWindowsDirectoryW(WindowsDirectory, ARRAYSIZE(WindowsDirectory));
-    if (cchDirectory != 0 && cchDirectory < ARRAYSIZE(WindowsDirectory) &&
-        wcslen(Binary) > cchDirectory && Binary[cchDirectory] == L'\\' &&
-        _wcsnicmp(Binary, WindowsDirectory, cchDirectory) == 0)
-    {
-        StringCchPrintfW(Buffer, ARRAYSIZE(Buffer), L"%s%s",
-                         (ServiceType & SERVICE_WIN32) ? L"%SystemRoot%" : L"\\SystemRoot",
-                         &Binary[cchDirectory]);
-        StringCchCopyW(Binary, ARRAYSIZE(Binary), Buffer);
-    }
-
-    StringCchPrintfW(Buffer, ARRAYSIZE(Buffer), L"SYSTEM\\CurrentControlSet\\Services\\%s", ServiceName);
-    rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE,
-                         Buffer,
-                         0,
-                         NULL,
-                         REG_OPTION_NON_VOLATILE,
-                         KEY_ALL_ACCESS,
-                         NULL,
-                         &hServiceKey,
-                         NULL);
-    if (rc != ERROR_SUCCESS)
-    {
-        SetLastError(rc);
-        return FALSE;
-    }
-
-    if (RegSetValueExW(hServiceKey, L"Type", 0, REG_DWORD, (const BYTE*)&ServiceType, sizeof(DWORD)) != ERROR_SUCCESS ||
-        RegSetValueExW(hServiceKey, L"Start", 0, REG_DWORD, (const BYTE*)&StartType, sizeof(DWORD)) != ERROR_SUCCESS ||
-        RegSetValueExW(hServiceKey, L"ErrorControl", 0, REG_DWORD, (const BYTE*)&ErrorControl, sizeof(DWORD)) != ERROR_SUCCESS ||
-        !SetServiceString(hServiceKey, L"ImagePath", REG_EXPAND_SZ, Binary, (DWORD)((wcslen(Binary) + 1) * sizeof(WCHAR))))
-    {
-        goto done;
-    }
-
-    if (!SetupGetLineTextW(NULL, hInf, ServiceSection, L"DisplayName", Buffer, ARRAYSIZE(Buffer), NULL))
-        StringCchCopyW(Buffer, ARRAYSIZE(Buffer), ServiceName);
-    if (!SetServiceString(hServiceKey, L"DisplayName", REG_SZ, Buffer, (DWORD)((wcslen(Buffer) + 1) * sizeof(WCHAR))))
-        goto done;
-
-    if (SetupGetLineTextW(NULL, hInf, ServiceSection, L"Description", Buffer, ARRAYSIZE(Buffer), NULL) &&
-        !SetServiceString(hServiceKey, L"Description", REG_SZ, Buffer, (DWORD)((wcslen(Buffer) + 1) * sizeof(WCHAR))))
-    {
-        goto done;
-    }
-
-    if (SetupGetLineTextW(NULL, hInf, ServiceSection, L"LoadOrderGroup", Buffer, ARRAYSIZE(Buffer), NULL) &&
-        *Buffer &&
-        !SetServiceString(hServiceKey, L"Group", REG_SZ, Buffer, (DWORD)((wcslen(Buffer) + 1) * sizeof(WCHAR))))
-    {
-        goto done;
-    }
-
-    if (SetupGetLineTextW(NULL, hInf, ServiceSection, L"StartName", Buffer, ARRAYSIZE(Buffer), NULL) && *Buffer)
-    {
-        if (!SetServiceString(hServiceKey, L"ObjectName", REG_SZ, Buffer, (DWORD)((wcslen(Buffer) + 1) * sizeof(WCHAR))))
-            goto done;
-    }
-    else if (ServiceType & SERVICE_WIN32)
-    {
-        if (!SetServiceString(hServiceKey, L"ObjectName", REG_SZ, L"LocalSystem", sizeof(L"LocalSystem")))
-            goto done;
-    }
-
-    if (SetupFindFirstLineW(hInf, ServiceSection, L"Dependencies", &Context))
-    {
-        FieldCount = SetupGetFieldCount(&Context);
-        for (i = 1; i <= FieldCount; i++)
-        {
-            if (!SetupGetStringFieldW(&Context, i, Buffer, ARRAYSIZE(Buffer), NULL) || !*Buffer)
-                continue;
-
-            if (Buffer[0] == SC_GROUP_IDENTIFIERW)
-            {
-                cchField = (DWORD)wcslen(&Buffer[1]) + 1;
-                if (cchGroups + cchField + 1 > ARRAYSIZE(Groups))
-                    continue;
-                CopyMemory(&Groups[cchGroups], &Buffer[1], cchField * sizeof(WCHAR));
-                cchGroups += cchField;
-            }
-            else
-            {
-                cchField = (DWORD)wcslen(Buffer) + 1;
-                if (cchServices + cchField + 1 > ARRAYSIZE(Services))
-                    continue;
-                CopyMemory(&Services[cchServices], Buffer, cchField * sizeof(WCHAR));
-                cchServices += cchField;
-            }
-        }
-
-        if (cchServices)
-        {
-            Services[cchServices++] = UNICODE_NULL;
-            if (!SetServiceString(hServiceKey, L"DependOnService", REG_MULTI_SZ, Services, cchServices * sizeof(WCHAR)))
-                goto done;
-        }
-        if (cchGroups)
-        {
-            Groups[cchGroups++] = UNICODE_NULL;
-            if (!SetServiceString(hServiceKey, L"DependOnGroup", REG_MULTI_SZ, Groups, cchGroups * sizeof(WCHAR)))
-                goto done;
-        }
-    }
-
-    ret = SetupInstallFromInfSectionW(NULL,
-                                      hInf,
-                                      ServiceSection,
-                                      SPINST_REGISTRY,
-                                      hServiceKey,
-                                      NULL,
-                                      0,
-                                      NULL,
-                                      NULL,
-                                      NULL,
-                                      NULL);
-
-done:
-    RegCloseKey(hServiceKey);
-    return ret;
+    return SetValue(Key, Name, REG_DWORD, &Number, sizeof(Number));
 }
 
 static
 BOOL
-InstallOfflineServices(
-    _In_ HINF hInf,
+SetString(
+    _In_ HKEY Key,
+    _In_ PCWSTR Name,
+    _In_ DWORD Type,
+    _In_ PCWSTR String)
+{
+    return SetValue(Key, Name, Type, String, (DWORD)((wcslen(String) + 1) * sizeof(WCHAR)));
+}
+
+static
+BOOL
+CreateKey(
+    _In_ PCWSTR Path,
+    _In_ REGSAM Access,
+    _Out_ PHKEY Key)
+{
+    LONG Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, Path, 0, NULL, REG_OPTION_NON_VOLATILE, Access, NULL, Key, NULL);
+
+    if (Error == ERROR_SUCCESS)
+        return TRUE;
+
+    DPRINT1("The key %S was not created (Error %ld)\n", Path, Error);
+    SetLastError(Error);
+    return FALSE;
+}
+
+static
+BOOL
+FormatString(
+    _Out_writes_(Size) PWSTR Buffer,
+    _In_ SIZE_T Size,
+    _In_ PCWSTR Format,
+    ...)
+{
+    va_list Arguments;
+    HRESULT Result;
+
+    va_start(Arguments, Format);
+    Result = StringCchVPrintfW(Buffer, Size, Format, Arguments);
+    va_end(Arguments);
+    if (SUCCEEDED(Result))
+        return TRUE;
+
+    SetLastError(ERROR_BUFFER_OVERFLOW);
+    return FALSE;
+}
+
+static
+BOOL
+GetLineString(
+    _In_ HINF Inf,
+    _In_ PCWSTR Section,
+    _In_ PCWSTR Key,
+    _Out_writes_(Size) PWSTR Buffer,
+    _In_ DWORD Size)
+{
+    return SetupGetLineTextW(NULL, Inf, Section, Key, Buffer, Size, NULL) && *Buffer != UNICODE_NULL;
+}
+
+static
+BOOL
+GetLineNumber(
+    _In_ HINF Inf,
+    _In_ PCWSTR Section,
+    _In_ PCWSTR Key,
+    _Out_ PDWORD Number)
+{
+    INFCONTEXT Line;
+
+    return SetupFindFirstLineW(Inf, Section, Key, &Line) && SetupGetIntField(&Line, 1, (PINT)Number);
+}
+
+static
+BOOL
+AppendName(
+    _Inout_ PNAME_LIST List,
+    _In_ PCWSTR Name)
+{
+    DWORD Size = (DWORD)wcslen(Name) + 1;
+
+    if (Size >= ARRAYSIZE(List->Names) - List->Length)
+    {
+        SetLastError(ERROR_BUFFER_OVERFLOW);
+        return FALSE;
+    }
+
+    CopyMemory(&List->Names[List->Length], Name, Size * sizeof(WCHAR));
+    List->Length += Size;
+    List->Names[List->Length] = UNICODE_NULL;
+    return TRUE;
+}
+
+static
+BOOL
+SetNameList(
+    _In_ HKEY Key,
+    _In_ PCWSTR Name,
+    _In_ const NAME_LIST *List)
+{
+    return List->Length == 0 || SetValue(Key, Name, REG_MULTI_SZ, List->Names, (List->Length + 1) * sizeof(WCHAR));
+}
+
+static
+BOOL
+WriteServiceDependencies(
+    _In_ HKEY ServiceKey,
+    _In_ HINF Inf,
     _In_ PCWSTR Section)
 {
-    WCHAR ServiceName[MAX_PATH];
-    WCHAR ServiceSection[MAX_PATH];
-    INFCONTEXT Context;
-    BOOL ret;
+    NAME_LIST Services, Groups;
+    WCHAR Name[MAX_PATH];
+    INFCONTEXT Line;
+    DWORD Field, FieldCount;
+    BOOL Appended;
 
-    if (!SetupFindFirstLineW(hInf, Section, NULL, &Context))
+    if (!SetupFindFirstLineW(Inf, Section, L"Dependencies", &Line))
+        return TRUE;
+
+    Services.Length = 0;
+    Groups.Length = 0;
+    FieldCount = SetupGetFieldCount(&Line);
+    for (Field = 1; Field <= FieldCount; Field++)
+    {
+        if (!SetupGetStringFieldW(&Line, Field, Name, ARRAYSIZE(Name), NULL))
+            return FALSE;
+        if (*Name == UNICODE_NULL)
+            continue;
+
+        if (*Name == SC_GROUP_IDENTIFIERW)
+            Appended = AppendName(&Groups, &Name[1]);
+        else
+            Appended = AppendName(&Services, Name);
+        if (!Appended)
+            return FALSE;
+    }
+
+    return SetNameList(ServiceKey, L"DependOnService", &Services) && SetNameList(ServiceKey, L"DependOnGroup", &Groups);
+}
+
+static
+BOOL
+ReadServiceSettings(
+    _In_ HINF Inf,
+    _In_ PCWSTR Section,
+    _Out_ PSERVICE_SETTINGS Settings)
+{
+    WCHAR Binary[MAX_PATH], WindowsDirectory[MAX_PATH];
+    PCWSTR Root = L"", Rest = Binary;
+    DWORD Length;
+
+    if (!GetLineNumber(Inf, Section, L"ServiceType", &Settings->Type) ||
+        !GetLineNumber(Inf, Section, L"StartType", &Settings->Start) ||
+        !GetLineNumber(Inf, Section, L"ErrorControl", &Settings->ErrorControl) ||
+        !SetupGetLineTextW(NULL, Inf, Section, L"ServiceBinary", Binary, ARRAYSIZE(Binary), NULL))
+    {
+        return FALSE;
+    }
+
+    Length = GetWindowsDirectoryW(WindowsDirectory, ARRAYSIZE(WindowsDirectory));
+    if (Length != 0 && Length < ARRAYSIZE(WindowsDirectory) &&
+        _wcsnicmp(Binary, WindowsDirectory, Length) == 0 && Binary[Length] == L'\\')
+    {
+        Root = (Settings->Type & SERVICE_WIN32) ? L"%SystemRoot%" : L"\\SystemRoot";
+        Rest = &Binary[Length];
+    }
+
+    return FormatString(Settings->ImagePath, ARRAYSIZE(Settings->ImagePath), L"%s%s", Root, Rest);
+}
+
+static
+BOOL
+WriteServiceValues(
+    _In_ HKEY ServiceKey,
+    _In_ HINF Inf,
+    _In_ PCWSTR ServiceName,
+    _In_ PCWSTR Section,
+    _In_ const SERVICE_SETTINGS *Settings)
+{
+    WCHAR Text[MAX_PATH];
+    PCWSTR DisplayName, ObjectName;
+
+    if (!SetNumber(ServiceKey, L"Type", Settings->Type) ||
+        !SetNumber(ServiceKey, L"Start", Settings->Start) ||
+        !SetNumber(ServiceKey, L"ErrorControl", Settings->ErrorControl) ||
+        !SetString(ServiceKey, L"ImagePath", REG_EXPAND_SZ, Settings->ImagePath))
+    {
+        return FALSE;
+    }
+
+    DisplayName = GetLineString(Inf, Section, L"DisplayName", Text, ARRAYSIZE(Text)) ? Text : ServiceName;
+    if (!SetString(ServiceKey, L"DisplayName", REG_SZ, DisplayName))
+        return FALSE;
+
+    if (GetLineString(Inf, Section, L"Description", Text, ARRAYSIZE(Text)) &&
+        !SetString(ServiceKey, L"Description", REG_SZ, Text))
+    {
+        return FALSE;
+    }
+
+    if (GetLineString(Inf, Section, L"LoadOrderGroup", Text, ARRAYSIZE(Text)) &&
+        !SetString(ServiceKey, L"Group", REG_SZ, Text))
+    {
+        return FALSE;
+    }
+
+    ObjectName = (Settings->Type & SERVICE_WIN32) ? L"LocalSystem" : NULL;
+    if (GetLineString(Inf, Section, L"StartName", Text, ARRAYSIZE(Text)))
+        ObjectName = Text;
+    if (ObjectName != NULL && !SetString(ServiceKey, L"ObjectName", REG_SZ, ObjectName))
+        return FALSE;
+
+    return WriteServiceDependencies(ServiceKey, Inf, Section) &&
+           SetupInstallFromInfSectionW(NULL, Inf, Section, SPINST_REGISTRY, ServiceKey, NULL, 0, NULL, NULL, NULL, NULL);
+}
+
+static
+BOOL
+WriteService(
+    _In_ HINF Inf,
+    _In_ PCWSTR ServiceName,
+    _In_ PCWSTR Section)
+{
+    WCHAR Path[MAX_PATH];
+    SERVICE_SETTINGS Settings;
+    HKEY ServiceKey;
+    BOOL Written;
+
+    if (!ReadServiceSettings(Inf, Section, &Settings) ||
+        !FormatString(Path, ARRAYSIZE(Path), L"SYSTEM\\CurrentControlSet\\Services\\%s", ServiceName) ||
+        !CreateKey(Path, KEY_ALL_ACCESS, &ServiceKey))
+    {
+        return FALSE;
+    }
+
+    Written = WriteServiceValues(ServiceKey, Inf, ServiceName, Section, &Settings);
+    RegCloseKey(ServiceKey);
+    return Written;
+}
+
+static
+BOOL
+WriteServices(
+    _In_ HINF Inf,
+    _In_ PCWSTR ServicesSection)
+{
+    WCHAR ServiceName[MAX_PATH], ServiceSection[MAX_INF_SECTION_NAME_LENGTH + 1];
+    INFCONTEXT Line;
+    BOOL Found;
+
+    if (!SetupFindFirstLineW(Inf, ServicesSection, NULL, &Line))
     {
         SetLastError(ERROR_SECTION_NOT_FOUND);
         return FALSE;
     }
 
-    for (ret = SetupFindFirstLineW(hInf, Section, L"AddService", &Context);
-         ret;
-         ret = SetupFindNextMatchLineW(&Context, L"AddService", &Context))
+    for (Found = SetupFindFirstLineW(Inf, ServicesSection, L"AddService", &Line);
+         Found;
+         Found = SetupFindNextMatchLineW(&Line, L"AddService", &Line))
     {
-        if (!SetupGetStringFieldW(&Context, 1, ServiceName, ARRAYSIZE(ServiceName), NULL) ||
-            !*ServiceName ||
-            !SetupGetStringFieldW(&Context, 3, ServiceSection, ARRAYSIZE(ServiceSection), NULL))
+        if (SetupGetStringFieldW(&Line, 1, ServiceName, ARRAYSIZE(ServiceName), NULL) &&
+            *ServiceName != UNICODE_NULL &&
+            SetupGetStringFieldW(&Line, 3, ServiceSection, ARRAYSIZE(ServiceSection), NULL) &&
+            !WriteService(Inf, ServiceName, ServiceSection))
         {
-            continue;
-        }
-
-        if (!InstallOfflineService(hInf, ServiceName, ServiceSection))
             return FALSE;
+        }
     }
 
     return TRUE;
@@ -234,502 +342,241 @@ InstallOfflineServices(
 
 static
 BOOL
-InstallInfSections(
-    _In_ HWND hWnd,
-    _In_ HKEY hKey,
-    _In_ LPCWSTR InfFile,
-    _In_ LPCWSTR InfSection,
-    _In_ BOOL bOffline)
+ReadComponent(
+    _In_ HINF Inf,
+    _In_ PINFCONTEXT ModelLine,
+    _Inout_ PNETWORK_COMPONENT Component)
 {
-    WCHAR Buffer[MAX_PATH];
-    HINF hInf = INVALID_HANDLE_VALUE;
-    UINT BufferSize;
-    PVOID Context = NULL;
-    BOOL ret = FALSE;
+    INFCONTEXT Line;
 
-    DPRINT("InstallInfSections()\n");
-
-    if (InfSection == NULL)
-        return FALSE;
-
-    /* Get Windows directory */
-    BufferSize = ARRAYSIZE(Buffer) - 5 - wcslen(InfFile);
-    if (GetWindowsDirectoryW(Buffer, BufferSize) > BufferSize)
+    if (!SetupGetStringFieldW(ModelLine, 0, Component->Description, ARRAYSIZE(Component->Description), NULL) ||
+        !SetupGetStringFieldW(ModelLine, 1, Component->InfSection, ARRAYSIZE(Component->InfSection), NULL))
     {
-        /* Function failed */
-        SetLastError(ERROR_GEN_FAILURE);
-        goto cleanup;
-    }
-
-    /* We have enough space to add some information in the buffer */
-    if (Buffer[wcslen(Buffer) - 1] != '\\')
-        wcscat(Buffer, L"\\");
-    wcscat(Buffer, L"Inf\\");
-    wcscat(Buffer, InfFile);
-
-    /* Install specified section */
-    hInf = SetupOpenInfFileW(Buffer, NULL, INF_STYLE_WIN4, NULL);
-    if (hInf == INVALID_HANDLE_VALUE)
-        goto cleanup;
-
-    Context = SetupInitDefaultQueueCallback(hWnd);
-    if (Context == NULL)
-        goto cleanup;
-
-    ret = SetupInstallFromInfSectionW(
-                hWnd, hInf,
-                InfSection, SPINST_ALL,
-                hKey, NULL, SP_COPY_NEWER,
-                SetupDefaultQueueCallbackW, Context,
-                NULL, NULL);
-    if (ret == FALSE)
-    {
-        DPRINT1("SetupInstallFromInfSectionW(%S) failed (Error %lx)\n", InfSection, GetLastError());
-        goto cleanup;
-    }
-
-    wcscpy(Buffer, InfSection);
-    wcscat(Buffer, L".Services");
-
-    if (bOffline)
-        ret = InstallOfflineServices(hInf, Buffer);
-    else
-        ret = SetupInstallServicesFromInfSectionW(hInf, Buffer, 0);
-    if (ret == FALSE)
-    {
-        DPRINT1("SetupInstallServicesFromInfSectionW(%S) failed (Error %lx)\n", Buffer, GetLastError());
-        goto cleanup;
-    }
-
-cleanup:
-    if (Context)
-        SetupTermDefaultQueueCallback(Context);
-
-    if (hInf != INVALID_HANDLE_VALUE)
-        SetupCloseInfFile(hInf);
-
-    DPRINT("InstallInfSections() done %u\n", ret);
-
-    return ret;
-}
-
-
-static
-BOOL
-CreateInstanceKey(
-    _In_ PCOMPONENT_INFO pComponentInfo,
-    _Out_ PHKEY pInstanceKey)
-{
-    WCHAR szKeyBuffer[128];
-    LPWSTR UuidString = NULL;
-    UUID Uuid;
-    RPC_STATUS RpcStatus;
-    HKEY hInstanceKey;
-    DWORD rc;
-    BOOL ret = FALSE;
-
-    DPRINT("CreateInstanceKey()\n");
-
-    *pInstanceKey = NULL;
-
-    wcscpy(szKeyBuffer, L"SYSTEM\\CurrentControlSet\\Control\\Network\\");
-    wcscat(szKeyBuffer, pComponentInfo->pszClassGuid);
-    wcscat(szKeyBuffer, L"\\{");
-
-    /* Create a new UUID */
-    RpcStatus = UuidCreate(&Uuid);
-    if (RpcStatus != RPC_S_OK && RpcStatus != RPC_S_UUID_LOCAL_ONLY)
-    {
-        DPRINT1("UuidCreate() failed with RPC status 0x%lx\n", RpcStatus);
-        goto done;
-    }
-
-    RpcStatus = UuidToStringW(&Uuid, &UuidString);
-    if (RpcStatus != RPC_S_OK)
-    {
-        DPRINT1("UuidToStringW() failed with RPC status 0x%lx\n", RpcStatus);
-        goto done;
-    }
-
-    wcscat(szKeyBuffer, UuidString);
-    wcscat(szKeyBuffer, L"}");
-
-    RpcStringFreeW(&UuidString);
-
-    DPRINT("szKeyBuffer %S\n", szKeyBuffer);
-
-    rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE,
-                         szKeyBuffer,
-                         0,
-                         NULL,
-                         REG_OPTION_NON_VOLATILE,
-                         KEY_CREATE_SUB_KEY | KEY_SET_VALUE,
-                         NULL,
-                         &hInstanceKey,
-                         NULL);
-    if (rc != ERROR_SUCCESS)
-    {
-        DPRINT1("RegCreateKeyExW() failed with error 0x%lx\n", rc);
-        goto done;
-    }
-
-    rc = RegSetValueExW(hInstanceKey,
-                        L"Characteristics",
-                        0,
-                        REG_DWORD,
-                        (LPBYTE)&pComponentInfo->dwCharacteristics,
-                        sizeof(DWORD));
-    if (rc != ERROR_SUCCESS)
-    {
-        DPRINT1("RegSetValueExW() failed with error 0x%lx\n", rc);
-        goto done;
-    }
-
-    rc = RegSetValueExW(hInstanceKey,
-                        L"ComponentId",
-                        0,
-                        REG_SZ,
-                        (LPBYTE)pComponentInfo->pszComponentId,
-                        (wcslen(pComponentInfo->pszComponentId) + 1) * sizeof(WCHAR));
-    if (rc != ERROR_SUCCESS)
-    {
-        DPRINT1("RegSetValueExW() failed with error 0x%lx\n", rc);
-        goto done;
-    }
-
-    rc = RegSetValueExW(hInstanceKey,
-                        L"Description",
-                        0,
-                        REG_SZ,
-                        (LPBYTE)pComponentInfo->pszDescription,
-                        (wcslen(pComponentInfo->pszDescription) + 1) * sizeof(WCHAR));
-    if (rc != ERROR_SUCCESS)
-    {
-        DPRINT1("RegSetValueExW() failed with error 0x%lx\n", rc);
-        goto done;
-    }
-
-    rc = RegSetValueExW(hInstanceKey,
-                        L"InfPath",
-                        0,
-                        REG_SZ,
-                        (LPBYTE)pComponentInfo->pszInfPath,
-                        (wcslen(pComponentInfo->pszInfPath) + 1) * sizeof(WCHAR));
-    if (rc != ERROR_SUCCESS)
-    {
-        DPRINT1("RegSetValueExW() failed with error 0x%lx\n", rc);
-        goto done;
-    }
-
-    rc = RegSetValueExW(hInstanceKey,
-                        L"InfSection",
-                        0,
-                        REG_SZ,
-                        (LPBYTE)pComponentInfo->pszInfSection,
-                        (wcslen(pComponentInfo->pszInfSection) + 1) * sizeof(WCHAR));
-    if (rc != ERROR_SUCCESS)
-    {
-        DPRINT1("RegSetValueExW() failed with error 0x%lx\n", rc);
-        goto done;
-    }
-
-    *pInstanceKey = hInstanceKey;
-    ret = TRUE;
-
-done:
-    if (ret == FALSE)
-        RegCloseKey(hInstanceKey);
-
-    DPRINT("CreateInstanceKey() done %u\n", ret);
-
-    return ret;
-}
-
-
-static
-BOOL
-CheckInfFile(
-    _In_ PWSTR pszFullInfName,
-    _In_ PWSTR pszComponentId,
-    _In_ PCOMPONENT_INFO pComponentInfo)
-{
-    WCHAR szLineBuffer[MAX_PATH];
-    HINF hInf = INVALID_HANDLE_VALUE;
-    INFCONTEXT MfgContext, DevContext, MiscContext;
-    DWORD dwLength;
-
-    hInf = SetupOpenInfFileW(pszFullInfName,
-                             NULL,
-                             INF_STYLE_WIN4,
-                             NULL);
-    if (hInf == INVALID_HANDLE_VALUE)
-    {
-        DPRINT1("\n");
         return FALSE;
     }
 
-    if (!SetupFindFirstLineW(hInf,
-                             L"Manufacturer",
-                             NULL,
-                             &MfgContext))
+    if (!SetupFindFirstLineW(Inf, L"Version", L"ClassGuid", &Line))
     {
-        DPRINT("No Manufacurer section found!\n");
-        goto done;
+        SetLastError(ERROR_NO_ASSOCIATED_CLASS);
+        return FALSE;
     }
+    if (!SetupGetStringFieldW(&Line, 1, Component->ClassGuid, ARRAYSIZE(Component->ClassGuid), NULL))
+        return FALSE;
 
-    for (;;)
+    if (!GetLineNumber(Inf, Component->InfSection, L"Characteristics", &Component->Characteristics))
+        Component->Characteristics = 0;
+
+    return TRUE;
+}
+
+static
+BOOL
+FindModel(
+    _In_ HINF Inf,
+    _In_ PCWSTR ComponentId,
+    _Out_ PINFCONTEXT ModelLine)
+{
+    WCHAR Section[MAX_INF_SECTION_NAME_LENGTH + 1], HardwareId[MAX_DEVICE_ID_LEN];
+    INFCONTEXT Manufacturer;
+    BOOL MoreManufacturers, MoreModels;
+
+    /* TODO: The platform decorations of the Manufacturer, Models and install sections are not used */
+    for (MoreManufacturers = SetupFindFirstLineW(Inf, L"Manufacturer", NULL, &Manufacturer);
+         MoreManufacturers;
+         MoreManufacturers = SetupFindNextLine(&Manufacturer, &Manufacturer))
     {
-        if (!SetupGetStringFieldW(&MfgContext,
-                                  1,
-                                  szLineBuffer,
-                                  MAX_PATH,
-                                  NULL))
-            break;
+        if (!SetupGetStringFieldW(&Manufacturer, 1, Section, ARRAYSIZE(Section), NULL))
+            continue;
 
-        DPRINT("Manufacturer: %S\n", szLineBuffer);
-        if (!SetupFindFirstLineW(hInf,
-                                 szLineBuffer,
-                                 NULL,
-                                 &DevContext))
-            break;
-
-        for (;;)
+        for (MoreModels = SetupFindFirstLineW(Inf, Section, NULL, ModelLine);
+             MoreModels;
+             MoreModels = SetupFindNextLine(ModelLine, ModelLine))
         {
-            if (!SetupGetStringFieldW(&DevContext,
-                                      2,
-                                      szLineBuffer,
-                                      MAX_PATH,
-                                      NULL))
-                break;
-
-            DPRINT("Device: %S\n", szLineBuffer);
-            if (_wcsicmp(szLineBuffer, pszComponentId) == 0)
+            if (SetupGetStringFieldW(ModelLine, 2, HardwareId, ARRAYSIZE(HardwareId), NULL) &&
+                _wcsicmp(HardwareId, ComponentId) == 0)
             {
-                DPRINT("Found it!\n");
-
-                /* Get the section name*/
-                SetupGetStringFieldW(&DevContext,
-                                     1,
-                                     NULL,
-                                     0,
-                                     &dwLength);
-
-                pComponentInfo->pszInfSection = HeapAlloc(GetProcessHeap(),
-                                                          0,
-                                                          dwLength * sizeof(WCHAR));
-                if (pComponentInfo->pszInfSection)
-                {
-                    SetupGetStringFieldW(&DevContext,
-                                         1,
-                                         pComponentInfo->pszInfSection,
-                                         dwLength,
-                                         &dwLength);
-                }
-
-                /* Get the description*/
-                SetupGetStringFieldW(&DevContext,
-                                     0,
-                                     NULL,
-                                     0,
-                                     &dwLength);
-
-                pComponentInfo->pszDescription = HeapAlloc(GetProcessHeap(),
-                                                           0,
-                                                           dwLength * sizeof(WCHAR));
-                if (pComponentInfo->pszDescription)
-                {
-                    SetupGetStringFieldW(&DevContext,
-                                         0,
-                                         pComponentInfo->pszDescription,
-                                         dwLength,
-                                         &dwLength);
-                }
-
-                /* Get the class GUID */
-                if (SetupFindFirstLineW(hInf,
-                                        L"Version",
-                                        L"ClassGuid",
-                                        &MiscContext))
-                {
-                    SetupGetStringFieldW(&MiscContext,
-                                         1,
-                                         NULL,
-                                         0,
-                                         &dwLength);
-
-                    pComponentInfo->pszClassGuid = HeapAlloc(GetProcessHeap(),
-                                                             0,
-                                                             dwLength * sizeof(WCHAR));
-                    if (pComponentInfo->pszInfSection)
-                    {
-                        SetupGetStringFieldW(&MiscContext,
-                                             1,
-                                             pComponentInfo->pszClassGuid,
-                                             dwLength,
-                                             &dwLength);
-                    }
-                }
-
-                /* Get the Characteristics value */
-                if (SetupFindFirstLineW(hInf,
-                                        pComponentInfo->pszInfSection,
-                                        L"Characteristics",
-                                        &MiscContext))
-                {
-                    SetupGetIntField(&MiscContext,
-                                     1,
-                                     (PINT)&pComponentInfo->dwCharacteristics);
-                }
-
-                SetupCloseInfFile(hInf);
                 return TRUE;
             }
-
-            if (!SetupFindNextLine(&DevContext, &DevContext))
-                break;
         }
-
-        if (!SetupFindNextLine(&MfgContext, &MfgContext))
-            break;
     }
-
-done:
-    if (hInf != INVALID_HANDLE_VALUE)
-        SetupCloseInfFile(hInf);
 
     return FALSE;
 }
 
+static
+BOOL
+OpenComponentInf(
+    _In_ PCWSTR InfName,
+    _In_ PCWSTR ComponentId,
+    _Out_ HINF *Inf,
+    _Out_ PINFCONTEXT ModelLine)
+{
+    *Inf = SetupOpenInfFileW(InfName, NULL, INF_STYLE_WIN4, NULL);
+    if (*Inf == INVALID_HANDLE_VALUE)
+        return FALSE;
+
+    if (FindModel(*Inf, ComponentId, ModelLine))
+        return TRUE;
+
+    SetupCloseInfFile(*Inf);
+    return FALSE;
+}
 
 static
 BOOL
-ScanForInfFile(
-    _In_ PWSTR pszComponentId,
-    _In_ PCOMPONENT_INFO pComponentInfo)
+FindComponent(
+    _In_ PCWSTR ComponentId,
+    _Out_ PNETWORK_COMPONENT Component)
 {
-    WCHAR szInfPath[MAX_PATH];
-    WCHAR szFullInfName[MAX_PATH];
-    WCHAR szPathBuffer[MAX_PATH];
-    WIN32_FIND_DATAW fdw;
-    HANDLE hFindFile = INVALID_HANDLE_VALUE;
-    BOOL bFound = FALSE;
+    WCHAR Pattern[MAX_PATH + ARRAYSIZE(L"\\inf\\*.inf")];
+    WIN32_FIND_DATAW FindData;
+    INFCONTEXT ModelLine;
+    HANDLE Find;
+    DWORD Length, Error;
+    BOOL Found;
 
-    GetWindowsDirectoryW(szInfPath, MAX_PATH);
-    wcscat(szInfPath, L"\\inf");
-
-    wcscpy(szPathBuffer, szInfPath);
-    wcscat(szPathBuffer, L"\\*.inf");
-
-    hFindFile = FindFirstFileW(szPathBuffer, &fdw);
-    if (hFindFile == INVALID_HANDLE_VALUE)
+    Length = GetWindowsDirectoryW(Pattern, MAX_PATH);
+    if (Length == 0)
         return FALSE;
-
-    for (;;)
+    if (Length >= MAX_PATH || FAILED(StringCchCatW(Pattern, ARRAYSIZE(Pattern), L"\\inf\\*.inf")))
     {
-        if (wcscmp(fdw.cFileName, L".") == 0 ||
-            wcscmp(fdw.cFileName, L"..") == 0)
-            continue;
-
-        DPRINT("FileName: %S\n", fdw.cFileName);
-
-        wcscpy(szFullInfName, szInfPath);
-        wcscat(szFullInfName, L"\\");
-        wcscat(szFullInfName, fdw.cFileName);
-
-        DPRINT("Full Inf Name: %S\n", szFullInfName);
-        if (CheckInfFile(szFullInfName,
-                         pszComponentId,
-                         pComponentInfo))
-        {
-            pComponentInfo->pszInfPath = HeapAlloc(GetProcessHeap(),
-                                                   0,
-                                                   (wcslen(fdw.cFileName) + 1) * sizeof(WCHAR));
-            if (pComponentInfo->pszInfPath)
-                wcscpy(pComponentInfo->pszInfPath, fdw.cFileName);
-
-            pComponentInfo->pszComponentId = HeapAlloc(GetProcessHeap(),
-                                                       0,
-                                                       (wcslen(pszComponentId) + 1) * sizeof(WCHAR));
-            if (pComponentInfo->pszComponentId)
-                wcscpy(pComponentInfo->pszComponentId, pszComponentId);
-
-            bFound = TRUE;
-            break;
-        }
-
-        if (!FindNextFileW(hFindFile, &fdw))
-            break;
+        SetLastError(ERROR_BUFFER_OVERFLOW);
+        return FALSE;
     }
 
-    if (hFindFile != INVALID_HANDLE_VALUE)
-        FindClose(hFindFile);
+    Find = FindFirstFileW(Pattern, &FindData);
+    if (Find == INVALID_HANDLE_VALUE)
+        return FALSE;
 
-    return bFound;
+    do
+    {
+        Found = OpenComponentInf(FindData.cFileName, ComponentId, &Component->Inf, &ModelLine);
+    } while (!Found && FindNextFileW(Find, &FindData));
+
+    Error = GetLastError();
+    FindClose(Find);
+    if (!Found)
+    {
+        SetLastError(Error);
+        return FALSE;
+    }
+
+    if (SUCCEEDED(StringCchCopyW(Component->InfName, ARRAYSIZE(Component->InfName), FindData.cFileName)) &&
+        ReadComponent(Component->Inf, &ModelLine, Component))
+    {
+        return TRUE;
+    }
+
+    Error = GetLastError();
+    SetupCloseInfFile(Component->Inf);
+    SetLastError(Error);
+    return FALSE;
 }
 
+static
+BOOL
+CreateInstanceKey(
+    _In_ PCWSTR ComponentId,
+    _In_ const NETWORK_COMPONENT *Component,
+    _Out_ PHKEY InstanceKey)
+{
+    WCHAR Path[128];
+    RPC_WSTR InstanceId;
+    RPC_STATUS Status;
+    UUID Uuid;
+    BOOL Formatted;
+
+    Status = UuidCreate(&Uuid);
+    if (Status == RPC_S_OK || Status == RPC_S_UUID_LOCAL_ONLY)
+        Status = UuidToStringW(&Uuid, &InstanceId);
+    if (Status != RPC_S_OK)
+    {
+        DPRINT1("No instance identifier (Status %ld)\n", Status);
+        SetLastError(Status);
+        return FALSE;
+    }
+
+    Formatted = FormatString(Path, ARRAYSIZE(Path), L"SYSTEM\\CurrentControlSet\\Control\\Network\\%s\\{%s}",
+                             Component->ClassGuid, InstanceId);
+    RpcStringFreeW(&InstanceId);
+    if (!Formatted || !CreateKey(Path, KEY_CREATE_SUB_KEY | KEY_SET_VALUE, InstanceKey))
+        return FALSE;
+
+    if (SetNumber(*InstanceKey, L"Characteristics", Component->Characteristics) &&
+        SetString(*InstanceKey, L"ComponentId", REG_SZ, ComponentId) &&
+        SetString(*InstanceKey, L"Description", REG_SZ, Component->Description) &&
+        SetString(*InstanceKey, L"InfPath", REG_SZ, Component->InfName) &&
+        SetString(*InstanceKey, L"InfSection", REG_SZ, Component->InfSection))
+    {
+        return TRUE;
+    }
+
+    RegCloseKey(*InstanceKey);
+    return FALSE;
+}
+
+static
+BOOL
+InstallSections(
+    _In_ const NETWORK_COMPONENT *Component,
+    _In_ HKEY InstanceKey,
+    _In_ BOOL Offline)
+{
+    WCHAR ServicesSection[MAX_INF_SECTION_NAME_LENGTH + ARRAYSIZE(L".Services")];
+    PVOID QueueContext;
+    DWORD Error;
+    BOOL Installed;
+
+    QueueContext = SetupInitDefaultQueueCallback(NULL);
+    if (QueueContext == NULL)
+        return FALSE;
+
+    Installed = SetupInstallFromInfSectionW(NULL, Component->Inf, Component->InfSection, SPINST_ALL, InstanceKey, NULL,
+                                            SP_COPY_NEWER, SetupDefaultQueueCallbackW, QueueContext, NULL, NULL);
+    Error = GetLastError();
+    SetupTermDefaultQueueCallback(QueueContext);
+    if (!Installed)
+    {
+        DPRINT1("The section %S was not installed (Error %lx)\n", Component->InfSection, Error);
+        SetLastError(Error);
+        return FALSE;
+    }
+
+    if (!FormatString(ServicesSection, ARRAYSIZE(ServicesSection), L"%s.Services", Component->InfSection))
+        return FALSE;
+
+    return Offline ? WriteServices(Component->Inf, ServicesSection)
+                   : SetupInstallServicesFromInfSectionW(Component->Inf, ServicesSection, 0);
+}
 
 BOOL
 InstallNetworkComponent(
     _In_ PWSTR pszComponentId,
     _In_ BOOL bOffline)
 {
-    COMPONENT_INFO ComponentInfo;
-    HKEY hInstanceKey = NULL;
-    BOOL bResult = FALSE;
+    NETWORK_COMPONENT Component;
+    HKEY InstanceKey;
+    DWORD Error;
+    BOOL Installed = FALSE;
 
-    DPRINT("InstallNetworkComponent(%S)\n", pszComponentId);
+    if (!FindComponent(pszComponentId, &Component))
+        return FALSE;
 
-    ZeroMemory(&ComponentInfo, sizeof(COMPONENT_INFO));
-
-    if (!ScanForInfFile(pszComponentId, &ComponentInfo))
-        goto done;
-
-    DPRINT("Characteristics: 0x%lx\n", ComponentInfo.dwCharacteristics);
-    DPRINT("ComponentId: %S\n", ComponentInfo.pszComponentId);
-    DPRINT("Description: %S\n", ComponentInfo.pszDescription);
-    DPRINT("InfPath: %S\n", ComponentInfo.pszInfPath);
-    DPRINT("InfSection: %S\n", ComponentInfo.pszInfSection);
-    DPRINT("ClassGuid: %S\n", ComponentInfo.pszClassGuid);
-
-    if (!CreateInstanceKey(&ComponentInfo,
-                           &hInstanceKey))
+    if (CreateInstanceKey(pszComponentId, &Component, &InstanceKey))
     {
-        DPRINT1("CreateInstanceKey() failed (Error %lx)\n", GetLastError());
-        goto done;
+        Installed = InstallSections(&Component, InstanceKey, bOffline);
+        Error = GetLastError();
+        RegCloseKey(InstanceKey);
+    }
+    else
+    {
+        Error = GetLastError();
     }
 
-    if (!InstallInfSections(NULL,
-                            hInstanceKey,
-                            ComponentInfo.pszInfPath,
-                            ComponentInfo.pszInfSection,
-                            bOffline))
-    {
-        DPRINT1("InstallInfSections() failed (Error %lx)\n", GetLastError());
-        goto done;
-    }
+    SetupCloseInfFile(Component.Inf);
+    if (!Installed)
+        DPRINT1("The network component %S was not installed (Error %lx)\n", pszComponentId, Error);
 
-    bResult = TRUE;
-
-done:
-    if (hInstanceKey != NULL)
-        RegCloseKey(hInstanceKey);
-
-    if (ComponentInfo.pszInfPath)
-        HeapFree(GetProcessHeap(), 0, ComponentInfo.pszInfPath);
-
-    if (ComponentInfo.pszInfSection)
-        HeapFree(GetProcessHeap(), 0, ComponentInfo.pszInfSection);
-
-    if (ComponentInfo.pszComponentId)
-        HeapFree(GetProcessHeap(), 0, ComponentInfo.pszComponentId);
-
-    if (ComponentInfo.pszDescription)
-        HeapFree(GetProcessHeap(), 0, ComponentInfo.pszDescription);
-
-    if (ComponentInfo.pszClassGuid)
-        HeapFree(GetProcessHeap(), 0, ComponentInfo.pszClassGuid);
-
-    return bResult;
+    SetLastError(Error);
+    return Installed;
 }
-
-/* EOF */
