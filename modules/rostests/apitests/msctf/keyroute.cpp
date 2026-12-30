@@ -328,40 +328,24 @@ struct USED_LAYOUT
 {
     HKL hkl;
     HKL hklOld;
-    BOOL fWasLoaded;
+    HKL ahklBefore[64];
+    int cBefore;
 };
 
-static BOOL IsLayoutLoaded(HKL hkl, BOOL *pfLoaded)
+static BOOL ListLayouts(USED_LAYOUT *pUsed)
 {
-    HKL ahkl[64];
-    int cLayouts = GetKeyboardLayoutList(_countof(ahkl), ahkl);
-
-    *pfLoaded = FALSE;
-    if (cLayouts <= 0 || cLayouts >= (int)_countof(ahkl))
-        return FALSE;
-    for (int i = 0; i < cLayouts; i++)
-    {
-        if (ahkl[i] == hkl)
-            *pfLoaded = TRUE;
-    }
-    return TRUE;
+    pUsed->cBefore = GetKeyboardLayoutList(_countof(pUsed->ahklBefore), pUsed->ahklBefore);
+    return pUsed->cBefore > 0 && pUsed->cBefore < (int)_countof(pUsed->ahklBefore);
 }
 
-static BOOL UseLayout(USED_LAYOUT *pUsed, LPCWSTR pszLayout)
+static BOOL WasLoaded(const USED_LAYOUT *pUsed, HKL hkl)
 {
-    LANGID LangId = (LANGID)wcstoul(pszLayout, NULL, 16);
-
-    pUsed->hkl = NULL;
-    pUsed->hklOld = GetKeyboardLayout(0);
-    if (!pUsed->hklOld || !IsLayoutLoaded((HKL)(ULONG_PTR)MAKELONG(LangId, LangId), &pUsed->fWasLoaded))
+    for (int i = 0; i < pUsed->cBefore; i++)
     {
-        ok(FALSE, "the layout %p or the list of layouts is not known\n", pUsed->hklOld);
-        return FALSE;
+        if (pUsed->ahklBefore[i] == hkl)
+            return TRUE;
     }
-    pUsed->hkl = LoadKeyboardLayoutW(pszLayout, KLF_ACTIVATE);
-    ok(pUsed->hkl == (HKL)(ULONG_PTR)MAKELONG(LangId, LangId), "layout %S is %p, error %lu\n", pszLayout, pUsed->hkl,
-       GetLastError());
-    return pUsed->hkl != NULL;
+    return FALSE;
 }
 
 static void ReleaseLayout(const USED_LAYOUT *pUsed)
@@ -369,22 +353,40 @@ static void ReleaseLayout(const USED_LAYOUT *pUsed)
     ActivateKeyboardLayout(pUsed->hklOld, 0);
     HKL hkl = GetKeyboardLayout(0);
     ok(hkl == pUsed->hklOld, "the layout is %p after going back to %p\n", hkl, pUsed->hklOld);
-    if (hkl == pUsed->hklOld && !pUsed->fWasLoaded)
+    if (hkl == pUsed->hklOld && !WasLoaded(pUsed, pUsed->hkl))
         ok(UnloadKeyboardLayout(pUsed->hkl), "UnloadKeyboardLayout failed with error %lu\n", GetLastError());
+}
+
+static BOOL UseLayout(USED_LAYOUT *pUsed, LPCWSTR pszLayout)
+{
+    LANGID LangId = (LANGID)wcstoul(pszLayout, NULL, 16);
+    HKL hklExpected = (HKL)(ULONG_PTR)MAKELONG(LangId, LangId);
+
+    pUsed->cBefore = 0;
+    pUsed->hklOld = GetKeyboardLayout(0);
+    if (!pUsed->hklOld || !ListLayouts(pUsed))
+    {
+        ok(FALSE, "the layout %p or the list of %d layouts is not known\n", pUsed->hklOld, pUsed->cBefore);
+        return FALSE;
+    }
+    pUsed->hkl = LoadKeyboardLayoutW(pszLayout, KLF_ACTIVATE);
+    ok(pUsed->hkl == hklExpected, "layout %S is %p, error %lu\n", pszLayout, pUsed->hkl, GetLastError());
+    if (pUsed->hkl && pUsed->hkl != hklExpected)
+        ReleaseLayout(pUsed);
+    return pUsed->hkl == hklExpected;
 }
 
 static void CheckLoadedLayoutStays(void)
 {
-    USED_LAYOUT German, English;
-    BOOL fLoaded;
+    USED_LAYOUT German, English, After;
 
     if (!UseLayout(&German, L"00000407"))
         return;
     if (UseLayout(&English, L"00000409"))
     {
-        ok(English.fWasLoaded, "the English layout is not in the list\n");
+        ok(WasLoaded(&English, English.hkl), "the English layout is not in the list\n");
         ReleaseLayout(&English);
-        ok(IsLayoutLoaded(English.hkl, &fLoaded) && fLoaded, "the English layout was unloaded\n");
+        ok(ListLayouts(&After) && WasLoaded(&After, English.hkl), "the English layout was unloaded\n");
     }
     ReleaseLayout(&German);
 }
