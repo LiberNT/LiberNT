@@ -145,7 +145,7 @@ elseif(ARCH STREQUAL "amd64")
         amd64/unwind-asm.s)
     list(APPEND SOURCE
         bitset64.c
-        dynfntbl.c
+        functiontables.c
         amd64/except.c
         amd64/unwind.c
         amd64/stubs.c
@@ -179,7 +179,7 @@ elseif(ARCH STREQUAL "arm64")
         arm64/context.c
         arm64/except.c
         arm64/unwind.c
-        dynfntbl.c
+        functiontables.c
         unwind2.c)
 elseif(ARCH STREQUAL "riscv64")
     list(REMOVE_ITEM SOURCE slist.c)
@@ -189,7 +189,7 @@ elseif(ARCH STREQUAL "riscv64")
         riscv64/except_asm.S)
     list(APPEND SOURCE
         bitset64.c
-        dynfntbl.c
+        functiontables.c
         riscv64/except.c
         riscv64/context.c
         riscv64/dispatch.c
