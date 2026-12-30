@@ -264,6 +264,11 @@ PassFiles(ULONG Files, BOOLEAN WantsCredentials)
     HOST_CHECK(Message.Header.ControlLength == Offset + LX_ALIGN_UP(Control->Length, 8));
     for (Index = 0; Index < Files; Index++)
         HOST_CHECK(((PLONG)(Control + 1))[Index] == (LONG)(FIRST_PASSED + Index));
+    if (Files & 1)
+    {
+        HOST_CHECK_MSG(((PLONG)(Control + 1))[Files] == 0, "%u files: 0x%x from the kernel stack behind the last one",
+                       (unsigned)Files, (unsigned)((PLONG)(Control + 1))[Files]);
+    }
     HOST_CHECK(Close() == Files);
 }
 

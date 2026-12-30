@@ -1917,6 +1917,7 @@ LxUnixDeliverControl(
             }
             if (Installed != 0)
             {
+                Values[Installed] = 0;
                 Cmsg->Length = sizeof(LX_CMSGHDR) + Installed * sizeof(LONG);
                 Cmsg->Level = LX_SOL_SOCKET;
                 Cmsg->Type = LX_SCM_RIGHTS;
