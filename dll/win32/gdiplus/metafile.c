@@ -2076,6 +2076,10 @@ static GpStatus metafile_deserialize_image(const BYTE *record_data, UINT data_si
 
                 if (data_size <= palette_size)
                     return InvalidParameter;
+#ifdef __LIBERNT__
+                if (palette_obj->PaletteCount > (data_size - palette_size) / sizeof(EmfPlusARGB))
+                    return InvalidParameter;
+#endif
                 palette_size += palette_obj->PaletteCount * sizeof(EmfPlusARGB);
 
                 if (data_size < palette_size)
@@ -2091,8 +2095,14 @@ static GpStatus metafile_deserialize_image(const BYTE *record_data, UINT data_si
                 scan0 = bitmapdata->BitmapData;
             }
 
+#ifdef __LIBERNT__
+            if (data_size < (UINT64)bitmapdata->Height * bitmapdata->Stride ||
+                    bitmapdata->Stride < ((UINT64)bitmapdata->Width * PIXELFORMATBPP(bitmapdata->PixelFormat) + 7) / 8)
+                return InvalidParameter;
+#else
             if (data_size < bitmapdata->Height * bitmapdata->Stride)
                 return InvalidParameter;
+#endif
 
             status = GdipCreateBitmapFromScan0(bitmapdata->Width, bitmapdata->Height, bitmapdata->Stride,
                 bitmapdata->PixelFormat, scan0, (GpBitmap **)image);
@@ -2180,7 +2190,11 @@ static GpStatus metafile_deserialize_path(const BYTE *record_data, UINT data_siz
 {
     EmfPlusPath *data = (EmfPlusPath *)record_data;
     BYTE *types;
+#ifdef __LIBERNT__
+    UINT64 size;
+#else
     UINT size;
+#endif
     DWORD i;
 
     *path = NULL;
@@ -3532,7 +3546,12 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
             GpSolidFill *solidfill = NULL;
             GpFillMode mode;
             GpBrush *brush;
+#ifdef __LIBERNT__
+            UINT64 size;
+            UINT i;
+#else
             UINT size, i;
+#endif
 
             if (dataSize <= fixed_part_size)
                 return InvalidParameter;
@@ -3540,12 +3559,22 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
             if (fill->Count == 0)
                 return InvalidParameter;
 
+#ifdef __LIBERNT__
+            size = fill->Count;
+            if (flags & 0x800) /* P */
+                size = (fixed_part_size + sizeof(EmfPlusPointR7) * size + 3) & ~3;
+            else if (flags & 0x4000) /* C */
+                size = fixed_part_size + sizeof(EmfPlusPoint) * size;
+            else
+                size = fixed_part_size + sizeof(EmfPlusPointF) * size;
+#else
             if (flags & 0x800) /* P */
                 size = (fixed_part_size + sizeof(EmfPlusPointR7) * fill->Count + 3) & ~3;
             else if (flags & 0x4000) /* C */
                 size = fixed_part_size + sizeof(EmfPlusPoint) * fill->Count;
             else
                 size = fixed_part_size + sizeof(EmfPlusPointF) * fill->Count;
+#endif
 
             if (dataSize != size)
                 return InvalidParameter;
@@ -3807,7 +3836,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
         case EmfPlusRecordTypeDrawDriverString:
         {
             GpBrush *brush;
+#ifdef __LIBERNT__
+            UINT64 expected_size;
+#else
             DWORD expected_size;
+#endif
             UINT16 *text;
             PointF *positions;
             GpSolidFill *solidfill = NULL;
@@ -3825,7 +3858,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
             if (dataSize < expected_size || draw->GlyphCount <= 0)
                 return InvalidParameter;
 
+#ifdef __LIBERNT__
+            expected_size += (UINT64)draw->GlyphCount * (sizeof(*text) + sizeof(*positions));
+#else
             expected_size += draw->GlyphCount * (sizeof(*text) + sizeof(*positions));
+#endif
             if (draw->MatrixPresent)
                 expected_size += sizeof(*matrix);
 
