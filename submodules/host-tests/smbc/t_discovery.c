@@ -8,8 +8,7 @@
 #include <hostcheck.h>
 
 #define CHECK HOST_CHECK
-#define PROBE_SOCKET 5
-#define PROBE6_SOCKET 6
+#define PROBE_SOCKET 100
 #define HTTP_SOCKET 7
 
 #define ANSWER \
@@ -57,7 +56,12 @@ typedef struct _NETWORK_DEVICE {
 /* the network: what waits to be read, and a clock that only a wait moves */
 static ULONGLONG Clock;
 static int OpenSockets, Unreachable, Deaf;
-static struct { char Text[4096], Sender[64]; int Family; ULONGLONG At; } Datagram[96];
+static struct { char Text[4096], Sender[64]; int Family; ULONGLONG At; SOCKET To; } Datagram[96];
+/* the sockets of a search, each with the address it is bound to; the one that asks gets the answers */
+static struct { int Family; ULONG Bound, Interface; BOOL Open; } Probing[16];
+static ULONG ProbingCount;
+static SOCKET Asking;
+static BOOL NoBind;
 static ULONG Late;    /* how long after a question its answer comes */
 static ULONG FirstDatagram, LastDatagram;
 static const NETWORK_DEVICE *Devices;
@@ -65,7 +69,7 @@ static ULONG DeviceCount, Resolves, Connects;
 static BOOL Hostile;
 /* each device answers a question once, by its MessageID, and only on its own network, as wsdd does */
 static BOOL Apart;
-static ULONG Interface4;
+static ULONG Source4;
 static char Asked[64][SMBC_WSD_MESSAGE_ID_SIZE];
 static ULONG AskedCount;
 static char Request[8192], Response[8192];
@@ -119,13 +123,14 @@ static void Arrive(int Family, PCSTR Sender, PCSTR Format, ...)
     va_end(Arguments);
     strcpy(Datagram[LastDatagram].Sender, Sender);
     Datagram[LastDatagram].At = Clock + Late;
+    Datagram[LastDatagram].To = Asking;
     Datagram[LastDatagram++].Family = Family;
 }
 
 static SOCKET ReadySocket(void)
 {
     if (FirstDatagram == LastDatagram || Datagram[FirstDatagram].At > Clock) return INVALID_SOCKET;
-    return Datagram[FirstDatagram].Family == AF_INET ? PROBE_SOCKET : PROBE6_SOCKET;
+    return Datagram[FirstDatagram].To;
 }
 
 static BOOL CallOver;
@@ -154,10 +159,20 @@ int WSAAPI ioctlsocket(SOCKET Socket, LONG Command, u_long *Argument)
 
 int WSAAPI setsockopt(SOCKET Socket, int Level, int Name, const char *Value, int Length)
 {
-    UNREFERENCED_PARAMETER(Socket);
     UNREFERENCED_PARAMETER(Length);
     if (Level == IPPROTO_IP && Name == IP_MULTICAST_IF)
-        Interface4 = ntohl(((const struct in_addr *)Value)->s_addr);
+        Probing[Socket - PROBE_SOCKET].Interface = ntohl(((const struct in_addr *)Value)->s_addr);
+    return 0;
+}
+
+int WSAAPI bind(SOCKET Socket, const struct sockaddr *Address, int Length)
+{
+    const struct sockaddr_in *Own = (const struct sockaddr_in *)Address;
+
+    HOST_CHECK(Length == sizeof(*Own) && Own->sin_family == AF_INET && Own->sin_port == 0);
+    HOST_CHECK(Probing[Socket - PROBE_SOCKET].Family == AF_INET && Probing[Socket - PROBE_SOCKET].Open);
+    if (NoBind) return SOCKET_ERROR;
+    Probing[Socket - PROBE_SOCKET].Bound = ntohl(Own->sin_addr.s_addr);
     return 0;
 }
 
@@ -183,12 +198,21 @@ SOCKET WSAAPI socket(int Family, int Type, int Protocol)
     UNREFERENCED_PARAMETER(Protocol);
     OpenSockets++;
     if (Type != SOCK_DGRAM) return HTTP_SOCKET;
-    return Family == AF_INET ? PROBE_SOCKET : PROBE6_SOCKET;
+    if (OpenSockets == 1) ProbingCount = 0;
+    HOST_CHECK(ProbingCount < ARRAYSIZE(Probing));
+    memset(&Probing[ProbingCount], 0, sizeof(Probing[0]));
+    Probing[ProbingCount].Family = Family;
+    Probing[ProbingCount].Open = TRUE;
+    return PROBE_SOCKET + ProbingCount++;
 }
 
 int WSAAPI closesocket(SOCKET Socket)
 {
-    UNREFERENCED_PARAMETER(Socket);
+    if (Socket != HTTP_SOCKET)
+    {
+        HOST_CHECK(Probing[Socket - PROBE_SOCKET].Open);
+        Probing[Socket - PROBE_SOCKET].Open = FALSE;
+    }
     OpenSockets--;
     return 0;
 }
@@ -334,7 +358,7 @@ static void AskDevices(const char *Message, PCSTR Id, int Family)
     {
         if (Devices[i].Family != Family) continue;
         AddressOf(Devices[i].Sender, &Address);
-        if (Apart && Family == AF_INET && (ntohl(((struct sockaddr_in *)&Address)->sin_addr.s_addr) ^ Interface4) >> 8 != 0) continue;
+        if (Apart && Family == AF_INET && (ntohl(((struct sockaddr_in *)&Address)->sin_addr.s_addr) ^ Source4) >> 8 != 0) continue;
         if (!Resolve)
         {
             if (strcmp(Type, "wsdp:Device") == 0 || (Devices[i].AnyPrefix && strstr(Type, ":Device") != NULL))
@@ -354,7 +378,11 @@ int WSAAPI sendto(SOCKET Socket, const char *Buffer, int Length, int Flags, cons
 
     UNREFERENCED_PARAMETER(Flags);
     UNREFERENCED_PARAMETER(ToLength);
-    HOST_CHECK(Socket == (To->sa_family == AF_INET ? PROBE_SOCKET : PROBE6_SOCKET));
+    HOST_CHECK(Socket - PROBE_SOCKET < ProbingCount && Probing[Socket - PROBE_SOCKET].Family == To->sa_family);
+    Asking = Socket;
+    /* the interface does not choose among its own addresses: that is always the first one */
+    Source4 = Probing[Socket - PROBE_SOCKET].Bound != 0 ? Probing[Socket - PROBE_SOCKET].Bound : 0xC0000202;
+    HOST_CHECK(Probing[Socket - PROBE_SOCKET].Bound == 0 || Probing[Socket - PROBE_SOCKET].Bound == Probing[Socket - PROBE_SOCKET].Interface);
     HOST_CHECK(((const struct sockaddr_in *)To)->sin_port == htons(SMBC_WSD_PORT_WIRE));
     memcpy(Probe, Buffer, Length);
     Probe[Length] = 0;
@@ -989,6 +1017,11 @@ static void TestNetworks(void)
     HOST_CHECK_MSG(Result == 3 && Connects == 3, "%d devices, %u connections: %s", Result, Connects, Found);
     HOST_CHECK(strstr(Found, "WSDD-21=192.0.2.21:5357;") != NULL && strstr(Found, "WSDD-23=192.0.2.23:5357;") != NULL);
     HOST_CHECK_MSG(strstr(Found, "WSDD-22=198.51.100.22:5357;") != NULL, "the second network is not asked: %s", Found);
+    /* an address that has just gone is no reason to stop */
+    NoBind = TRUE;
+    Result = CycleOf(Both, ARRAYSIZE(Both), FALSE);
+    HOST_CHECK_MSG(Result == 2 && strstr(Found, "WSDD-21=192.0.2.21:5357;") != NULL, "%d devices: %s", Result, Found);
+    NoBind = FALSE;
     Apart = FALSE;
 }
 

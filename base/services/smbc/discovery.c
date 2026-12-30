@@ -62,6 +62,8 @@ typedef struct _SMBC_WSD_NETWORK {
     size_t LinkCount;
 } SMBC_WSD_NETWORK, *PSMBC_WSD_NETWORK;
 
+C_ASSERT(SMBC_WSD_TARGETS_MAX <= FD_SETSIZE);
+
 /* ---- the clock, the UUID, the sockets ----------------------------------------------------------- */
 
 static LONG g_WsdStopped;   /* the service ends: a search that runs ends early */
@@ -367,34 +369,62 @@ SmbcWsdLogNamespaces(const char *Packet, size_t Len)
     }
 }
 
-/* a Resolve for Endpoint, or a Probe without one, to the targets that the socket can reach; the number of
- * those it went out to */
+/* A socket for each target: an answer comes back to the address and the port that the question left from. A card with two
+ * IPv4 addresses is on two networks, and a device on the second one may know no way to the first. */
+static void
+SmbcWsdOpenTargets(const SMBC_WSD_TARGET *Targets, size_t Count, SOCKET *Sockets)
+{
+    int Hops = SMBC_WSD_HOPS;
+    struct sockaddr_in Own;
+    size_t i;
+
+    for (i = 0; i < Count; i++)
+    {
+        const SMBC_WSD_TARGET *Target = &Targets[i];
+
+        Sockets[i] = socket(Target->Address.ss_family, SOCK_DGRAM, IPPROTO_UDP);
+        if (Sockets[i] == INVALID_SOCKET)
+            continue;
+        if (Target->Address.ss_family == AF_INET6)
+        {
+            setsockopt(Sockets[i], IPPROTO_IPV6, IPV6_MULTICAST_HOPS, (const char *)&Hops, sizeof(Hops));
+            if (Target->IfIndex6 != 0)
+                setsockopt(Sockets[i], IPPROTO_IPV6, IPV6_MULTICAST_IF, (const char *)&Target->IfIndex6,
+                           sizeof(Target->IfIndex6));
+            continue;
+        }
+        setsockopt(Sockets[i], IPPROTO_IP, IP_MULTICAST_TTL, (const char *)&Hops, sizeof(Hops));
+        if (Target->IfAddress4.s_addr == 0)
+            continue;
+        setsockopt(Sockets[i], IPPROTO_IP, IP_MULTICAST_IF, (const char *)&Target->IfAddress4,
+                   sizeof(Target->IfAddress4));
+        memset(&Own, 0, sizeof(Own));
+        Own.sin_family = AF_INET;
+        Own.sin_addr = Target->IfAddress4;
+        if (bind(Sockets[i], (const struct sockaddr *)&Own, sizeof(Own)) != 0)
+            SmbcLog("smbc: wsd: an address of this computer is not usable: %d\n", WSAGetLastError());
+    }
+}
+
+/* a Resolve for Endpoint, or a Probe without one, to the targets of the protocol; the number of those it went out to */
 static ULONG
-SmbcWsdSendTargets(SOCKET Sock, int Family, const SMBC_WSD_TARGET *Targets, size_t Count, const char *MessageId,
-                   const char *Endpoint)
+SmbcWsdSendTargets(const SOCKET *Sockets, int Family, const SMBC_WSD_TARGET *Targets, size_t Count,
+                   const char *MessageId, const char *Endpoint)
 {
     char Envelope[SMBC_WSD_ENVELOPE_SIZE], Own[SMBC_WSD_MESSAGE_ID_SIZE];
     int Length;
     ULONG Sent = 0;
     size_t i;
 
-    if (Sock == INVALID_SOCKET)
-        return 0;
     for (i = 0; i < Count; i++)
     {
-        if (Targets[i].Address.ss_family != Family)
+        if (Targets[i].Address.ss_family != Family || Sockets[i] == INVALID_SOCKET)
             continue;
         SmbcWsdQuestionId(MessageId, (unsigned int)i, Own);
         Length = Endpoint != NULL ? SmbcWsdBuildResolve(Envelope, sizeof(Envelope), Own, Endpoint)
                                   : SmbcWsdBuildProbe(Envelope, sizeof(Envelope), Own);
         assert(Length > 0);
-        if (Family == AF_INET && Targets[i].IfAddress4.s_addr != 0)
-            setsockopt(Sock, IPPROTO_IP, IP_MULTICAST_IF, (const char *)&Targets[i].IfAddress4,
-                       sizeof(Targets[i].IfAddress4));
-        if (Family == AF_INET6 && Targets[i].IfIndex6 != 0)
-            setsockopt(Sock, IPPROTO_IPV6, IPV6_MULTICAST_IF, (const char *)&Targets[i].IfIndex6,
-                       sizeof(Targets[i].IfIndex6));
-        if (sendto(Sock, Envelope, Length, 0, (const struct sockaddr *)&Targets[i].Address, Targets[i].Length) > 0)
+        if (sendto(Sockets[i], Envelope, Length, 0, (const struct sockaddr *)&Targets[i].Address, Targets[i].Length) > 0)
             Sent++;
         else
             SmbcLog("smbc: wsd: a message to a target did not go out\n");
@@ -404,7 +434,7 @@ SmbcWsdSendTargets(SOCKET Sock, int Family, const SMBC_WSD_TARGET *Targets, size
 
 /* a Resolve for every match that came without its address, over the protocol that it answered on */
 static void
-SmbcWsdAskAddresses(SOCKET Sock, int Family, const SMBC_WSD_TARGET *Targets, size_t Count, PSMBC_WSD_PROBE Probe)
+SmbcWsdAskAddresses(const SOCKET *Sockets, int Family, const SMBC_WSD_TARGET *Targets, size_t Count, PSMBC_WSD_PROBE Probe)
 {
     PSMBC_WSD_MATCH Match;
     unsigned char Uuid[16];
@@ -413,7 +443,7 @@ SmbcWsdAskAddresses(SOCKET Sock, int Family, const SMBC_WSD_TARGET *Targets, siz
     {
         SmbcWsdUuid(Uuid);
         SmbcWsdMessageId(Uuid, Match->ResolveId);
-        SmbcWsdSendTargets(Sock, Family, Targets, Count, Match->ResolveId, Match->Endpoint);
+        SmbcWsdSendTargets(Sockets, Family, Targets, Count, Match->ResolveId, Match->Endpoint);
     }
 }
 
@@ -568,10 +598,9 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
     char Packet[SMBC_WSD_PACKET_SIZE];
     char MessageId[SMBC_WSD_MESSAGE_ID_SIZE];
     unsigned char Uuid[16];
-    int Hops = SMBC_WSD_HOPS;
     ULONGLONG WindowEnd;
     ULONG Sent;
-    SOCKET Sock4 = INVALID_SOCKET, Sock6 = INVALID_SOCKET;
+    SOCKET Sockets[SMBC_WSD_TARGETS_MAX];
     int FoundCount = 0;
     BOOL Over = FALSE;
     size_t i;
@@ -583,24 +612,13 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
     SmbcWsdProbeStart(&Probe, MessageId);
     assert(Count <= SMBC_WSD_TARGETS_MAX);
     Probe.Questions = (unsigned int)Count;
-    /* one socket per family: an answer comes back to the port the Probe left from */
-    for (i = 0; i < Count; i++)
-    {
-        if (Targets[i].Address.ss_family == AF_INET && Sock4 == INVALID_SOCKET)
-            Sock4 = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        else if (Targets[i].Address.ss_family == AF_INET6 && Sock6 == INVALID_SOCKET)
-            Sock6 = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
-    }
-    if (Sock4 != INVALID_SOCKET)
-        setsockopt(Sock4, IPPROTO_IP, IP_MULTICAST_TTL, (const char *)&Hops, sizeof(Hops));
-    if (Sock6 != INVALID_SOCKET)
-        setsockopt(Sock6, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, (const char *)&Hops, sizeof(Hops));
-    Sent = SmbcWsdSendTargets(Sock4, AF_INET, Targets, Count, MessageId, NULL) +
-           SmbcWsdSendTargets(Sock6, AF_INET6, Targets, Count, MessageId, NULL);
+    SmbcWsdOpenTargets(Targets, Count, Sockets);
+    Sent = SmbcWsdSendTargets(Sockets, AF_INET, Targets, Count, MessageId, NULL) +
+           SmbcWsdSendTargets(Sockets, AF_INET6, Targets, Count, MessageId, NULL);
     if (Sent == 0)
     {
-        SmbcWsdClose(Sock4);
-        SmbcWsdClose(Sock6);
+        for (i = 0; i < Count; i++)
+            SmbcWsdClose(Sockets[i]);
         return -1;
     }
     /* the window */
@@ -612,16 +630,12 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
         int N = 0, Ready;
 
         FD_ZERO(&ReadFds);
-        if (Sock4 != INVALID_SOCKET)
+        for (i = 0; i < Count; i++)
         {
-            FD_SET(Sock4, &ReadFds);
-            N = (int)Sock4 + 1;
-        }
-        if (Sock6 != INVALID_SOCKET)
-        {
-            FD_SET(Sock6, &ReadFds);
-            if ((int)Sock6 + 1 > N)
-                N = (int)Sock6 + 1;
+            if (Sockets[i] == INVALID_SOCKET)
+                continue;
+            FD_SET(Sockets[i], &ReadFds);
+            N = max(N, (int)Sockets[i] + 1);
         }
         SmbcWsdTimeout(&Timeout, SmbcWsdSlice(WindowEnd));
         Ready = select(N, &ReadFds, NULL, NULL, &Timeout);
@@ -629,21 +643,18 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
             continue;
         if (Ready < 0)
             break;
-        if (Sock4 != INVALID_SOCKET && FD_ISSET(Sock4, &ReadFds))
+        for (i = 0; i < Count; i++)
         {
-            SmbcWsdReceive(Sock4, Network, &Probe, Packet, sizeof(Packet));
-            SmbcWsdAskAddresses(Sock4, AF_INET, Targets, Count, &Probe);
-        }
-        if (Sock6 != INVALID_SOCKET && FD_ISSET(Sock6, &ReadFds))
-        {
-            SmbcWsdReceive(Sock6, Network, &Probe, Packet, sizeof(Packet));
-            SmbcWsdAskAddresses(Sock6, AF_INET6, Targets, Count, &Probe);
+            if (Sockets[i] == INVALID_SOCKET || !FD_ISSET(Sockets[i], &ReadFds))
+                continue;
+            SmbcWsdReceive(Sockets[i], Network, &Probe, Packet, sizeof(Packet));
+            SmbcWsdAskAddresses(Sockets, Targets[i].Address.ss_family, Targets, Count, &Probe);
         }
         if (Early)
             Over = SmbcWsdResolve(&Probe, End, Found, Context, &FoundCount);
     }
-    SmbcWsdClose(Sock4);
-    SmbcWsdClose(Sock6);
+    for (i = 0; i < Count; i++)
+        SmbcWsdClose(Sockets[i]);
     SmbcWsdProbeEnd(&Probe);
     if (!Over)
         SmbcWsdResolve(&Probe, End, Found, Context, &FoundCount);
