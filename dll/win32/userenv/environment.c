@@ -483,6 +483,35 @@ SetSystemEnvironment(PWSTR* Environment)
 }
 
 
+static
+VOID
+SetShellFolderVariable(
+    _Inout_ PWSTR *Environment,
+    _In_opt_ HKEY hKeyFolders,
+    _In_ PCWSTR pszProfile,
+    _In_ PCWSTR pszValueName,
+    _In_ PCWSTR pszDefault,
+    _In_ PWSTR pszVariable)
+{
+    WCHAR szPath[MAX_PATH];
+    DWORD dwType = REG_NONE;
+    DWORD dwSize = sizeof(szPath) - sizeof(WCHAR);
+
+    ZeroMemory(szPath, sizeof(szPath));
+    if (hKeyFolders == NULL ||
+        RegQueryValueExW(hKeyFolders, pszValueName, NULL, &dwType, (LPBYTE)szPath, &dwSize) != ERROR_SUCCESS ||
+        (dwType != REG_SZ && dwType != REG_EXPAND_SZ) ||
+        szPath[0] == UNICODE_NULL)
+    {
+        dwType = REG_SZ;
+        if (FAILED(StringCchPrintfW(szPath, ARRAYSIZE(szPath), L"%s\\%s", pszProfile, pszDefault)))
+            return;
+    }
+
+    SetUserEnvironmentVariable(Environment, pszVariable, szPath, dwType == REG_EXPAND_SZ);
+}
+
+
 BOOL
 WINAPI
 CreateEnvironmentBlock(OUT LPVOID *lpEnvironment,
@@ -496,6 +525,7 @@ CreateEnvironmentBlock(OUT LPVOID *lpEnvironment,
     DWORD dwType;
     HKEY hKey;
     HKEY hKeyUser;
+    HKEY hKeyFolders;
     LPWSTR lpUserName = NULL;
     LPWSTR lpDomainName = NULL;
     WCHAR Buffer[MAX_PATH];
@@ -679,6 +709,19 @@ CreateEnvironmentBlock(OUT LPVOID *lpEnvironment,
                                    L"USERPROFILE",
                                    Buffer,
                                    FALSE);
+
+        if (RegOpenKeyExW(hKeyUser,
+                          L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+                          0,
+                          KEY_QUERY_VALUE,
+                          &hKeyFolders) != ERROR_SUCCESS)
+        {
+            hKeyFolders = NULL;
+        }
+        SetShellFolderVariable(Environment, hKeyFolders, Buffer, L"AppData", L"AppData\\Roaming", L"APPDATA");
+        SetShellFolderVariable(Environment, hKeyFolders, Buffer, L"Local AppData", L"AppData\\Local", L"LOCALAPPDATA");
+        if (hKeyFolders != NULL)
+            RegCloseKey(hKeyFolders);
 
         // FIXME: Strangely enough the following two environment variables
         // are not set by userenv.dll in Windows... See r68284 / CORE-9875

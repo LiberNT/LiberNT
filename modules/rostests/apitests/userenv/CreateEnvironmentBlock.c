@@ -34,6 +34,87 @@ FindVariable(
 
 static
 VOID
+CheckVariable(
+    _In_ HANDLE hToken,
+    _In_ PCWSTR Name,
+    _In_ PCWSTR Expected)
+{
+    PVOID Environment = NULL;
+    PCWSTR Value;
+
+    ok(CreateEnvironmentBlock(&Environment, hToken, FALSE), "CreateEnvironmentBlock failed %lu\n", GetLastError());
+    if (Environment == NULL)
+        return;
+
+    Value = FindVariable(Environment, Name);
+    ok(Value != NULL && _wcsicmp(Value, Expected) == 0, "%ls is %ls, expected %ls\n",
+       Name, Value ? Value : L"(none)", Expected);
+    DestroyEnvironmentBlock(Environment);
+}
+
+static
+VOID
+SetUserValue(
+    _In_ HKEY UserKey,
+    _In_ PCWSTR SubKey,
+    _In_ PCWSTR Name,
+    _In_opt_ PCWSTR Value,
+    _In_ DWORD Type)
+{
+    HKEY Key;
+    LONG Error;
+
+    Error = RegCreateKeyExW(UserKey, SubKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL);
+    ok(Error == ERROR_SUCCESS, "RegCreateKeyExW(%ls) failed %ld\n", SubKey, Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+
+    if (Value != NULL)
+        Error = RegSetValueExW(Key, Name, 0, Type, (const BYTE *)Value, (DWORD)((wcslen(Value) + 1) * sizeof(WCHAR)));
+    else
+        Error = RegDeleteValueW(Key, Name);
+    ok(Error == ERROR_SUCCESS, "changing %ls failed %ld\n", Name, Error);
+    RegCloseKey(Key);
+}
+
+static
+VOID
+TestApplicationData(
+    _In_ HANDLE hToken,
+    _In_ HKEY UserKey,
+    _In_ PCWSTR Directory)
+{
+    static const WCHAR Folders[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
+    WCHAR Roaming[MAX_PATH], Local[MAX_PATH], Other[MAX_PATH];
+
+    _snwprintf(Roaming, ARRAYSIZE(Roaming), L"%ls\\AppData\\Roaming", Directory);
+    _snwprintf(Local, ARRAYSIZE(Local), L"%ls\\AppData\\Local", Directory);
+    _snwprintf(Other, ARRAYSIZE(Other), L"%ls\\Other", Directory);
+
+    CheckVariable(hToken, L"APPDATA", Roaming);
+    CheckVariable(hToken, L"LOCALAPPDATA", Local);
+
+    SetUserValue(UserKey, Folders, L"AppData", L"%USERPROFILE%\\Other", REG_EXPAND_SZ);
+    SetUserValue(UserKey, Folders, L"Local AppData", L"D:\\Local", REG_SZ);
+    CheckVariable(hToken, L"APPDATA", Other);
+    CheckVariable(hToken, L"LOCALAPPDATA", L"D:\\Local");
+
+    SetUserValue(UserKey, Folders, L"AppData", NULL, 0);
+    SetUserValue(UserKey, Folders, L"Local AppData", NULL, 0);
+    CheckVariable(hToken, L"APPDATA", Roaming);
+    CheckVariable(hToken, L"LOCALAPPDATA", Local);
+
+    SetUserValue(UserKey, L"Environment", L"LntEnvBlock", L"%APPDATA%\\x", REG_EXPAND_SZ);
+    wcscat(Roaming, L"\\x");
+    CheckVariable(hToken, L"LntEnvBlock", Roaming);
+
+    SetUserValue(UserKey, L"Environment", L"APPDATA", L"E:\\Own", REG_SZ);
+    CheckVariable(hToken, L"APPDATA", L"E:\\Own");
+    SetUserValue(UserKey, L"Environment", L"APPDATA", NULL, 0);
+}
+
+static
+VOID
 TestEnvironment(
     _In_ HANDLE hToken)
 {
@@ -69,6 +150,7 @@ TestEnvironment(
            Value ? Value : L"(none)", Directory);
         DestroyEnvironmentBlock(Environment);
     }
+    TestApplicationData(hToken, Profile.hProfile, Directory);
 
     ok(UnloadUserProfile(hToken, Profile.hProfile), "UnloadUserProfile failed %lu\n", GetLastError());
 }
@@ -102,6 +184,11 @@ TestRefused(VOID)
     PVOID Environment = NULL;
     DWORD Error;
     BOOL Result;
+
+    ok(CreateEnvironmentBlock(&Environment, NULL, FALSE), "CreateEnvironmentBlock failed %lu\n", GetLastError());
+    if (Environment != NULL)
+        DestroyEnvironmentBlock(Environment);
+    Environment = NULL;
 
     if (!ImpersonateAnonymousToken(GetCurrentThread()))
     {
