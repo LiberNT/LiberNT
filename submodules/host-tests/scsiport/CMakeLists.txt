@@ -20,3 +20,6 @@ host_c_test(NAME scsiport.adapter SOURCE t_adapter.c COMPONENT scsiport
 host_c_test(NAME scsiport.scan_frozen_queue SOURCE t_scan_frozen_queue.c COMPONENT scsiport
     SOURCES ${SCSIPORT_SOURCE}/fdo.c ${SCSIPORT_SOURCE}/scan.c ${SCSIPORT_SOURCE}/pdo.c ${SCSIPORT_SOURCE}/scsi.c
     OPTIONS -fsanitize=thread -fno-omit-frame-pointer LIBS -fsanitize=thread pthread)
+host_c_test(NAME scsiport.inquiry_answers SOURCE t_inquiry_answers.c COMPONENT scsiport
+    SOURCES ${SCSIPORT_SOURCE}/fdo.c ${SCSIPORT_SOURCE}/scan.c ${SCSIPORT_SOURCE}/pdo.c ${SCSIPORT_SOURCE}/scsi.c
+    OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)

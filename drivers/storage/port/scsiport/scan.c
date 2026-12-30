@@ -148,6 +148,52 @@ InquireUnit(
     return Status;
 }
 
+/* Miniports and the timer of the port find a unit in the list, so it changes under both locks */
+static
+BOOLEAN
+NTAPI
+ListUnit(
+    _In_ PVOID Context)
+{
+    PSCSI_PORT_LUN_EXTENSION Unit = Context;
+    PSCSI_PORT_DEVICE_EXTENSION Adapter = Unit->Common.LowerDevice->DeviceExtension;
+    PSCSI_BUS_INFO Bus = &Adapter->Buses[Unit->PathId];
+
+    InsertTailList(&Bus->LunsListHead, &Unit->LunEntry);
+    Bus->LogicalUnitsCount++;
+    Adapter->TotalLUCount++;
+    return TRUE;
+}
+
+static
+BOOLEAN
+NTAPI
+UnlistUnit(
+    _In_ PVOID Context)
+{
+    PSCSI_PORT_LUN_EXTENSION Unit = Context;
+    PSCSI_PORT_DEVICE_EXTENSION Adapter = Unit->Common.LowerDevice->DeviceExtension;
+
+    RemoveEntryList(&Unit->LunEntry);
+    Adapter->Buses[Unit->PathId].LogicalUnitsCount--;
+    Adapter->TotalLUCount--;
+    return TRUE;
+}
+
+static
+VOID
+ChangeUnitList(
+    _In_ PSCSI_PORT_DEVICE_EXTENSION Adapter,
+    _In_ PSCSI_PORT_LUN_EXTENSION Unit,
+    _In_ PKSYNCHRONIZE_ROUTINE Change)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&Adapter->SpinLock, &OldIrql);
+    KeSynchronizeExecution(Adapter->Interrupt[0], Change, Unit);
+    KeReleaseSpinLock(&Adapter->SpinLock, OldIrql);
+}
+
 static
 NTSTATUS
 ScanUnit(
@@ -156,11 +202,9 @@ ScanUnit(
     _In_ UCHAR TargetId,
     _In_ UCHAR Lun)
 {
-    PSCSI_BUS_INFO Bus = &Adapter->Buses[PathId];
     PSCSI_PORT_LUN_EXTENSION Unit;
     PDEVICE_OBJECT DeviceObject;
     NTSTATUS Status;
-    KIRQL OldIrql;
 
     /* TODO: take a unit that no longer answers out of the list, so that the PnP manager removes it */
     Unit = GetLunByPath(Adapter, PathId, TargetId, Lun);
@@ -179,22 +223,21 @@ ScanUnit(
     Unit->PathId = PathId;
     Unit->TargetId = TargetId;
     Unit->Lun = Lun;
+    ChangeUnitList(Adapter, Unit, ListUnit);
 
     Status = InquireUnit(Adapter, Unit);
     if (!NT_SUCCESS(Status) || (Unit->InquiryData.DeviceTypeQualifier == DEVICE_QUALIFIER_NOT_SUPPORTED))
     {
+        ChangeUnitList(Adapter, Unit, UnlistUnit);
+
+        /* The timer or the DPC may still hold the unit */
+        KeFlushQueuedDpcs();
         IoDeleteDevice(DeviceObject);
         return Status;
     }
 
     DPRINT1("Found device of type %d at controller %lu bus %d tid %d lun %d, PDO: %p\n",
             Unit->InquiryData.DeviceType, Adapter->PortNumber, PathId, TargetId, Lun, DeviceObject);
-
-    KeAcquireSpinLock(&Adapter->SpinLock, &OldIrql);
-    InsertTailList(&Bus->LunsListHead, &Unit->LunEntry);
-    Bus->LogicalUnitsCount++;
-    Adapter->TotalLUCount++;
-    KeReleaseSpinLock(&Adapter->SpinLock, OldIrql);
     return STATUS_SUCCESS;
 }
 
