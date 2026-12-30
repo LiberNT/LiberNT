@@ -19378,6 +19378,12 @@ DxgkpMiniportPowerDispatch(
             if (!NT_SUCCESS(KmdStatus))
             {
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down DxgkDdiSetPowerState failed 0x%08lX\n", KmdStatus);
+                /* The adapter keeps its power until the system sleeps, and the wake resets it */
+                if (KmdStatus == STATUS_NOT_SUPPORTED || Adapter->SystemPowerState != PowerSystemWorking)
+                {
+                    Status = KmdStatus;
+                    goto RollbackPowerDown;
+                }
                 goto FailPowerDown;
             }
             /* The driver has quieted its device, so what it queued last can still run */

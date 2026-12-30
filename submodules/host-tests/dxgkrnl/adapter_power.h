@@ -211,6 +211,8 @@ static PIRP NewIrp(UCHAR MajorFunction, UCHAR MinorFunction)
     return Irp;
 }
 
+static ULONG ExpectedLowerCalls = 1;
+
 static PIRP NewPowerIrp(DEVICE_POWER_STATE State)
 {
     PIRP Irp = NewIrp(IRP_MJ_POWER, IRP_MN_SET_POWER);
@@ -230,7 +232,7 @@ static NTSTATUS SetPower(DEVICE_POWER_STATE State)
     PIRP Irp = NewPowerIrp(State);
     NTSTATUS Status = DxgkpMiniportPowerDispatch(Fdo, Irp);
 
-    HOST_CHECK_MSG(Completions == 1 && LowerCalls == 1, "completed %u times, %u calls to the bus driver", (unsigned)Completions,
+    HOST_CHECK_MSG(Completions == 1 && LowerCalls == ExpectedLowerCalls, "completed %u times, %u calls to the bus driver", (unsigned)Completions,
                    (unsigned)LowerCalls);
     HOST_CHECK_MSG(Status == Irp->IoStatus.Status, "returned 0x%08x, completed 0x%08x", (unsigned)Status, (unsigned)Irp->IoStatus.Status);
     HOST_CHECK(!Adapter->Level3TransitionOwnerThread && !Adapter->KmdExclusiveOwnerThread);

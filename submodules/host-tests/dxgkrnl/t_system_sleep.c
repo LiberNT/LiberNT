@@ -283,6 +283,35 @@ static VOID TestDarkDisplay(NTSTATUS Failure, ULONG Failures)
     CheckAwake(Name);
 }
 
+/* The driver refuses to power the adapter down, and the system sleeps all the same */
+static VOID TestRefusedSleep(NTSTATUS Refusal, BOOLEAN CanReset)
+{
+    static const char Name[] = "the driver refuses to power down";
+    PIRP Irp;
+
+    Restart();
+    KmdStatus = Refusal;
+    Irp = SendSystemPower(PowerSystemSleeping3);
+    ExpectedLowerCalls = 0;
+    AnswerRequest(Name, Refusal);
+    ExpectedLowerCalls = 1;
+    CheckFinished(Name, Irp, STATUS_SUCCESS);
+    HOST_CHECK_MSG(Open() && !PnpFailed() && Adapter->DevicePowerState == PowerDeviceD0, "%s: the adapter is given up", Name);
+    HOST_CHECK_MSG(!strcmp(Steps, "qhbhe3aptmlmgcrw") && !RenderingHeld, "%s: %s", Name, Steps);
+    KmdStatus = STATUS_SUCCESS;
+    if (PnpFailed())
+        return;
+
+    Miniport.InitData.s.DxgkDdiResetFromTimeout = Miniport.InitData.s.DxgkDdiRestartFromTimeout = CanReset ? ResetMiniport : NULL;
+    InterlockedExchange(&Adapter->TdrTimerActive, CanReset);
+    InterlockedExchange(&Adapter->TdrWorkQueued, 1);
+    SystemWake(Name);
+    RunRecovery(Name, STATUS_SUCCESS);
+    HOST_CHECK_MSG(Adapter->TdrResetRequested == CanReset, "%s: reset %d after the wake", Name, (int)Adapter->TdrResetRequested);
+    HOST_CHECK_MSG(Open() && !PnpFailed() && !Adapter->KmtRequestsHeld && !RenderingHeld, "%s: the adapter is not back", Name);
+    Adapter->TdrResetRequested = Adapter->TdrWorkQueued = 0;
+}
+
 /* The hardware does not finish in time, so nothing is copied that it may still change */
 static VOID TestBusyHardware(VOID)
 {
@@ -413,12 +442,10 @@ int main(void)
     TestWakeMode("no memory at all", STATUS_NO_MEMORY, ~0u, "i0aptmslmgccccccccccc", 10);
     TestWakeMode("the driver refuses the mode", STATUS_UNSUCCESSFUL, 1, "i0aptmslmgc", 0);
 
-    Restart();
-    KmdStatus = STATUS_UNSUCCESSFUL;
-    Irp = SendSystemPower(PowerSystemSleeping3);
-    AnswerRequest("DxgkDdiSetPowerState fails", STATUS_SUCCESS);
-    CheckFinished("DxgkDdiSetPowerState fails", Irp, STATUS_SUCCESS);
-    HOST_CHECK(Closed() && PnpFailed());
+    TestRefusedSleep(STATUS_NOT_SUPPORTED, FALSE);
+    TestRefusedSleep(STATUS_NOT_SUPPORTED, TRUE);
+    TestRefusedSleep(STATUS_UNSUCCESSFUL, FALSE);
+    TestRefusedSleep(STATUS_UNSUCCESSFUL, TRUE);
 
     Restart();
     Adapter->NumberOfVideoPresentSources = 0;
