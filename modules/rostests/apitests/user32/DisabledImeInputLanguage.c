@@ -21,7 +21,16 @@ typedef enum
     PeerExit
 } PEER_ACTION;
 
-static HANDLE s_Command, s_Done, s_Changed, s_KeyUp;
+typedef enum
+{
+    FaultNone,
+    FaultCommandEvent,
+    FaultPeerExit
+} PEER_FAULT;
+
+static HANDLE s_Command, s_Done, s_Changed, s_KeyUp, s_Peer;
+static PEER_FAULT s_Fault;
+static BOOL s_PeerLost;
 static PEER_ACTION s_Action;
 static HKL s_Layout, s_LastLayout;
 static HWND s_MainWnd, s_PeerWnd;
@@ -81,7 +90,7 @@ PeerThread(PVOID Param)
     s_PeerWnd = CreateTestWindow(300);
     ReadMessages();
     SetEvent(s_Done);
-    while (WaitAndReadMessages(s_Command, INFINITE) && s_Action != PeerExit)
+    while (WaitAndReadMessages(s_Command, INFINITE) && s_Action != PeerExit && s_Fault != FaultPeerExit)
     {
         if (s_Action == PeerActivate)
             ActivateKeyboardLayout(s_Layout, 0);
@@ -95,13 +104,87 @@ PeerThread(PVOID Param)
     return 0;
 }
 
-static void
+static BOOL
+WaitForAnswer(void)
+{
+    HANDLE Objects[] = { s_Done, s_Peer };
+    DWORD Result;
+
+    do
+    {
+        Result = MsgWaitForMultipleObjectsEx(_countof(Objects), Objects, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        ReadMessages();
+    } while (Result == WAIT_OBJECT_0 + _countof(Objects));
+    return Result == WAIT_OBJECT_0;
+}
+
+// After the first command without an answer all others fail at once.
+static BOOL
 RunPeer(PEER_ACTION Action, HKL Layout)
 {
+    if (s_PeerLost)
+        return FALSE;
     s_Action = Action;
     s_Layout = Layout;
-    SetEvent(s_Command);
-    ok(WaitAndReadMessages(s_Done, INFINITE), "the peer thread did not answer\n");
+    s_PeerLost = !SetEvent(s_Command) || !WaitForAnswer();
+    ok(s_PeerLost == (s_Fault == FaultPeerExit), "fault %d: the peer thread %s\n", s_Fault,
+       s_PeerLost ? "did not answer" : "answered");
+    return !s_PeerLost;
+}
+
+static BOOL
+StartPeer(PEER_FAULT Fault)
+{
+    s_Fault = Fault;
+    s_PeerLost = FALSE;
+    s_Command = Fault == FaultCommandEvent ? NULL : CreateEventW(NULL, FALSE, FALSE, NULL);
+    s_Done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!s_Command || !s_Done)
+        return FALSE;
+    s_Peer = CreateThread(NULL, 0, PeerThread, NULL, 0, &s_PeerTid);
+    return s_Peer && WaitForAnswer();
+}
+
+static BOOL
+StopPeer(void)
+{
+    BOOL Joined;
+
+    if (s_Peer)
+    {
+        s_Action = PeerExit;
+        SetEvent(s_Command);
+        Joined = WaitAndReadMessages(s_Peer, INFINITE);
+        ok(Joined, "fault %d: the wait for the peer thread failed\n", s_Fault);
+        if (!Joined)
+            return FALSE;
+        CloseHandle(s_Peer);
+        s_Peer = NULL;
+    }
+    if (s_Command)
+        CloseHandle(s_Command);
+    if (s_Done)
+        CloseHandle(s_Done);
+    return TRUE;
+}
+
+static BOOL
+TestPeerFaults(void)
+{
+    BOOL Started = StartPeer(FaultCommandEvent);
+
+    ok(!Started && !s_Peer, "the peer thread started without the command event\n");
+    if (!StopPeer())
+        return FALSE;
+
+    Started = StartPeer(FaultPeerExit);
+    ok(Started, "the peer thread did not start\n");
+    if (Started)
+    {
+        RunPeer(PeerRead, NULL);
+        ok(!RunPeer(PeerRead, NULL), "a peer thread that ended took a command\n");
+    }
+    return StopPeer();
 }
 
 static DWORD WINAPI
@@ -114,21 +197,28 @@ LayoutThread(PVOID Param)
 static void
 Check(PCSTR Case, HKL Main, HKL Peer, HKL New, UINT MainChanges)
 {
-    HKL NewLayout = NULL;
+    static HKL NewLayout;
     HANDLE Thread;
+    BOOL Joined;
 
     ReadMessages();
-    RunPeer(PeerRead, NULL);
+    if (!RunPeer(PeerRead, NULL))
+        return;
+    NewLayout = NULL;
     Thread = CreateThread(NULL, 0, LayoutThread, &NewLayout, 0, NULL);
     ok(Thread != NULL, "%s: CreateThread failed with error %lu\n", Case, GetLastError());
     if (!Thread)
         return;
-    ok(WaitAndReadMessages(Thread, INFINITE), "%s: the wait for the new thread failed\n", Case);
-    CloseHandle(Thread);
+    Joined = WaitAndReadMessages(Thread, INFINITE);
+    ok(Joined, "%s: the wait for the new thread failed\n", Case);
+    if (Joined)
+    {
+        CloseHandle(Thread);
+        ok(NewLayout == New, "%s: a new thread has %p, expected %p\n", Case, NewLayout, New);
+    }
     ok(GetKeyboardLayout(0) == Main, "%s: the thread has %p, expected %p\n", Case, GetKeyboardLayout(0), Main);
     ok(GetKeyboardLayout(s_PeerTid) == Peer, "%s: the peer thread has %p, expected %p\n", Case,
        GetKeyboardLayout(s_PeerTid), Peer);
-    ok(NewLayout == New, "%s: a new thread has %p, expected %p\n", Case, NewLayout, New);
     ok(s_MainChanges == MainChanges, "%s: the window got %u WM_INPUTLANGCHANGE, expected %u\n", Case, s_MainChanges,
        MainChanges);
     ok(s_PeerChanges == 0, "%s: the peer window got %u WM_INPUTLANGCHANGE\n", Case, s_PeerChanges);
@@ -139,11 +229,13 @@ Prepare(PCSTR Case, HKL Layout, HKL Other)
 {
     SetForegroundWindow(s_MainWnd);
     ReadMessages();
-    RunPeer(PeerActivate, Layout);
+    if (!RunPeer(PeerActivate, Layout))
+        return FALSE;
     ActivateKeyboardLayout(Other, 0);
     ActivateKeyboardLayout(Layout, 0);
     ReadMessages();
-    RunPeer(PeerRead, NULL);
+    if (!RunPeer(PeerRead, NULL))
+        return FALSE;
     if (GetForegroundWindow() != s_MainWnd || GetFocus() != s_MainWnd)
     {
         skip("%s: the test window is not the foreground window with the keyboard focus\n", Case);
@@ -235,9 +327,11 @@ TestLayouts(HKL First, HKL Second)
     {
         ActivateKeyboardLayout(Second, 0);
         Check("ActivateKeyboardLayout", Second, First, Second, 1);
-        RunPeer(PeerTakeFocus, NULL);
-        ok(GetForegroundWindow() == s_PeerWnd, "the peer window is not the foreground window\n");
-        Check("focus", Second, First, Second, 1);
+        if (RunPeer(PeerTakeFocus, NULL))
+        {
+            ok(GetForegroundWindow() == s_PeerWnd, "the peer window is not the foreground window\n");
+            Check("focus", Second, First, Second, 1);
+        }
     }
     if (Prepare("KLF_SETFORPROCESS", First, Second))
     {
@@ -309,7 +403,7 @@ START_TEST(DisabledImeInputLanguage)
     WNDCLASSW wc = { 0 };
     HKL OldLayout = GetKeyboardLayout(0);
     HKL English, Japanese;
-    HANDLE Thread;
+    BOOL Started;
     char **Arguments;
     BOOL Control = winetest_get_mainargs(&Arguments) >= 4;
 
@@ -323,32 +417,31 @@ START_TEST(DisabledImeInputLanguage)
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = CLASSNAME;
     ok(RegisterClassW(&wc) != 0, "RegisterClassW failed with error %lu\n", GetLastError());
-    s_Command = CreateEventW(NULL, FALSE, FALSE, NULL);
-    s_Done = CreateEventW(NULL, FALSE, FALSE, NULL);
     s_Changed = CreateEventW(NULL, FALSE, FALSE, NULL);
     s_KeyUp = CreateEventW(NULL, FALSE, FALSE, NULL);
-    ok(s_Command && s_Done && s_Changed && s_KeyUp, "CreateEventW failed with error %lu\n", GetLastError());
+    ok(s_Changed && s_KeyUp, "CreateEventW failed with error %lu\n", GetLastError());
+    if (!s_Changed || !s_KeyUp)
+        return;
     s_MainWnd = CreateTestWindow(50);
     ok(s_MainWnd != NULL, "CreateWindowW failed with error %lu\n", GetLastError());
+    if (!s_MainWnd)
+        return;
     if (Control)
         ControlProcess((HWND)(SIZE_T)strtoul(Arguments[3], NULL, 10), English, Japanese);
 
-    Thread = CreateThread(NULL, 0, PeerThread, NULL, 0, &s_PeerTid);
-    ok(Thread != NULL, "CreateThread failed with error %lu\n", GetLastError());
-    if (!Thread)
+    if (!TestPeerFaults())
         return;
-    ok(WaitAndReadMessages(s_Done, INFINITE), "the peer thread did not start\n");
+    Started = StartPeer(FaultNone);
+    ok(Started, "the peer thread did not start, error %lu\n", GetLastError());
+    if (Started)
+    {
+        TestLayouts(English, Japanese);
+        TestLayouts(Japanese, English);
+        TestKeys(English, Japanese);
+    }
+    if (!StopPeer())
+        return;
 
-    TestLayouts(English, Japanese);
-    TestLayouts(Japanese, English);
-    TestKeys(English, Japanese);
-
-    s_Action = PeerExit;
-    SetEvent(s_Command);
-    ok(WaitAndReadMessages(Thread, INFINITE), "the wait for the peer thread failed\n");
-    CloseHandle(Thread);
-    CloseHandle(s_Command);
-    CloseHandle(s_Done);
     CloseHandle(s_Changed);
     CloseHandle(s_KeyUp);
     DestroyWindow(s_MainWnd);
