@@ -377,6 +377,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SERVICES)
     add_subdirectory(appxsvc)
+    add_subdirectory(csrsrv)
     add_subdirectory(services)
 endif()
 

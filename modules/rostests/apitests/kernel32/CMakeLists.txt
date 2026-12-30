@@ -92,6 +92,7 @@ list(APPEND SOURCE
     ConsoleVirtualTerminal.c
     CopyContext.c
     CopyFile.c
+    UnstartedThreadExit.c
     VerifyPackageNames.c
     ZeroFillExtend.c
     OplockCreate.c
