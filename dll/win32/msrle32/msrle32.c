@@ -1346,10 +1346,16 @@ static LRESULT CompressQuery(const CodecInfo *pi, LPCBITMAPINFOHEADER lpbiIn,
     if (!isSupportedDIB(lpbiIn))
       return ICERR_BADFORMAT;
 
+#ifdef __LIBERNT__
+    if (lpbiIn->biBitCount != 8 || lpbiIn->biCompression != BI_RGB)
+      return ICERR_BADFORMAT;
+#else
     /* for 4-bit need an even width */
     if (lpbiIn->biBitCount <= 4 && (lpbiIn->biWidth % 2))
       return ICERR_BADFORMAT;
+#endif
 
+    /* FIXME: the RLE4 handler takes no input, it has to work like the MRLE handler */
     if (pi->fccHandler == FOURCC_RLE4 && lpbiIn->biBitCount > 4)
       return ICERR_UNSUPPORTED;
     else if (lpbiIn->biBitCount > 8)
