@@ -276,6 +276,7 @@ RtlFormatMessageEx(
     PWSTR End = Buffer + BufferSize / sizeof(WCHAR);
     PWSTR Line = Buffer;
     PWSTR LastSpace = NULL;
+    ULONGLONG TabPadding = 0;
 
     Args.Last = 0;
     Args.Array = ArgumentsAreAnArray ? (ULONG_PTR *)Arguments : NULL;
@@ -310,19 +311,23 @@ RtlFormatMessageEx(
                     case 0:
                         return STATUS_INVALID_PARAMETER;
                     case L't':
-                        if (!MaxWidth)
+                        if (MaxWidth)
                         {
-                            Status = RtlpFormatAddChars(&Buffer, End, &Tab, 1);
-                            break;
+                            TabPadding += 8 - ((Buffer - Line + TabPadding) % 8);
+                            LastSpace = Buffer;
                         }
+                        Status = RtlpFormatAddChars(&Buffer, End, &Tab, 1);
+                        break;
                     case L'n':
                         Status = RtlpFormatAddChars(&Buffer, End, CrLf, 2);
                         Line = Buffer;
+                        TabPadding = 0;
                         LastSpace = NULL;
                         break;
                     case L'r':
                         Status = RtlpFormatAddChars(&Buffer, End, &Cr, 1);
                         Line = Buffer;
+                        TabPadding = 0;
                         LastSpace = NULL;
                         break;
                     case L'0':
@@ -357,7 +362,12 @@ RtlFormatMessageEx(
         if (!NT_SUCCESS(Status))
             return Status;
 
-        if (MaxWidth && (ULONG)(Buffer - Line) >= MaxWidth)
+        ASSERT(Line >= Start);
+        ASSERT(Line <= Buffer);
+        ASSERT(Buffer <= End);
+        ASSERT(!LastSpace || (LastSpace >= Line && LastSpace < Buffer));
+        ASSERT(TabPadding <= (ULONGLONG)(Buffer - Line) * 8);
+        if (MaxWidth && Buffer - Line + TabPadding >= MaxWidth)
         {
             LONG_PTR Diff = 2;
             PWSTR Next;
@@ -380,6 +390,7 @@ RtlFormatMessageEx(
             Buffer += Diff;
             RtlCopyMemory(LastSpace, CrLf, sizeof(CrLf));
             Line = LastSpace + 2;
+            TabPadding = 0;
             LastSpace = NULL;
         }
     }
