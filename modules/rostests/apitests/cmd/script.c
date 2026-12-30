@@ -328,21 +328,38 @@ static void test_set_filter_redirections(void)
     delete_file("setfilter.cmd");
 }
 
+static const char *get_alias(const char *path, char short_path[MAX_PATH])
+{
+    const char *name, *original;
+    DWORD length = GetShortPathNameA(path, short_path, MAX_PATH);
+
+    ok(length && length < MAX_PATH, "Short path length for %s is %lu, error %lu\n", path, length, GetLastError());
+    if (!length || length >= MAX_PATH)
+        return NULL;
+
+    name = strrchr(short_path, '\\');
+    name = name ? name + 1 : short_path;
+    original = strrchr(path, '\\');
+    if (!lstrcmpiA(name, original ? original + 1 : path))
+    {
+        skip("No distinct short name for %s\n", path);
+        return NULL;
+    }
+    return name;
+}
+
 static void test_short_path_modifiers(void)
 {
     char path[MAX_PATH], short_path[MAX_PATH], expected[MAX_PATH + 64];
-    DWORD length;
+    const char *name;
 
     write_file("long file name.txt", "");
     StringCbPrintfA(path, sizeof(path), "%s\\long file name.txt", s_dir);
-    length = GetShortPathNameA(path, short_path, sizeof(short_path));
-    ok(length && length < sizeof(short_path), "File short path length %lu, error %lu\n", length, GetLastError());
-    if (length && length < sizeof(short_path))
+    name = get_alias(path, short_path);
+    if (name)
     {
-        const char *name = strrchr(short_path, '\\');
-
         write_file("short.cmd", "@echo [%~snx1][%~nx1]\r\n");
-        StringCbPrintfA(expected, sizeof(expected), "[%s][long file name.txt]\r\n", name ? name + 1 : short_path);
+        StringCbPrintfA(expected, sizeof(expected), "[%s][long file name.txt]\r\n", name);
         check_cmd(__LINE__, "cmd /d /a /e:on /c short.cmd \"long file name.txt\"", NULL, 0, expected, TRUE);
         delete_file("short.cmd");
     }
@@ -354,9 +371,7 @@ static void test_short_path_modifiers(void)
         ok(0, "CreateDirectoryA failed with %lu\n", GetLastError());
         return;
     }
-    length = GetShortPathNameA(path, short_path, sizeof(short_path));
-    ok(length && length < sizeof(short_path), "Directory short path length %lu, error %lu\n", length, GetLastError());
-    if (length && length < sizeof(short_path))
+    if (get_alias(path, short_path))
     {
         StringCbPrintfA(expected, sizeof(expected), "[%s]\r\n", short_path);
         check_cmd(__LINE__, "cmd /d /a /e:on /c for %G in (\"long directory\") do @echo [%~sG]",
