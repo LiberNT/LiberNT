@@ -176,6 +176,7 @@ extern void func_DeleteLongPath(void);
 extern void func_ModernShell(void);
 extern void func_Thumbnails(void);
 extern void func_ShellItemProperties(void);
+extern void func_ShellItemZone(void);
 extern void func_SearchFolder(void);
 extern void func_RecentDocs(void);
 extern void func_RunFileDlg(void);
@@ -192,6 +193,7 @@ const struct test winetest_testlist[] =
     { "ModernShell", func_ModernShell },
     { "Thumbnails", func_Thumbnails },
     { "ShellItemProperties", func_ShellItemProperties },
+    { "ShellItemZone", func_ShellItemZone },
     { "SearchFolder", func_SearchFolder },
     { "RecentDocs", func_RecentDocs },
     { "RunFileDlg", func_RunFileDlg },
