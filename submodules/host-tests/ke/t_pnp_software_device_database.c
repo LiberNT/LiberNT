@@ -122,7 +122,7 @@ static int Configure(PDEVICE_NODE Parent, PDRIVER_OBJECT PdoDriver, BOOLEAN IdsC
     Node.PhysicalDeviceObject = &Pdo;
     RtlInitUnicodeString(&Node.InstancePath, L"SWD\\RemoteDisplayEnum\\RdpVdd_RemoteDisplay&SessionId_0001");
     Opened = DatabaseOpens = 0;
-    HOST_CHECK(!IopConfigureDeviceFromDriverDatabase(&Node, IdsChanged));
+    HOST_CHECK(!IopConfigureDeviceFromDriverDatabase(&Node, IdsChanged, FALSE));
     return Opened;
 }
 
