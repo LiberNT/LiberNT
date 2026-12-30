@@ -33,11 +33,17 @@ class DepcheckError(Exception):
     pass
 
 
-def unescape(token):
+def unescape(token, variables=None):
     out = []
     i = 0
     while i < len(token):
         if token[i] == '$' and i + 1 < len(token):
+            match = VAR_RE.match(token, i) if variables else None
+            name = (match.group(1) or match.group(2)) if match else None
+            if match and name in variables:
+                out.append(variables[name])
+                i = match.end()
+                continue
             out.append(token[i + 1])
             i += 2
             continue
@@ -129,9 +135,9 @@ class Graph:
         return any(out in self.default_nodes for out in edge.outs)
 
     def path(self, token):
-        token = unescape(token)
-        workdir = self.globals.get('cmake_ninja_workdir', self.build_dir + '/')
-        token = token.replace('${cmake_ninja_workdir}', workdir).replace('$cmake_ninja_workdir', workdir)
+        workdir = self.globals.get('cmake_ninja_workdir')
+        workdir = unescape(workdir) if workdir is not None else self.build_dir + '/'
+        token = unescape(token, {'cmake_ninja_workdir': workdir})
         if not os.path.isabs(token):
             token = os.path.join(self.build_dir, token)
         return os.path.normpath(token)
