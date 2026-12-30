@@ -13,3 +13,4 @@ host_c_test(NAME btrfs.readonly_delete SOURCE t_readonly_delete.c COMPONENT btrf
 host_c_test(NAME btrfs.verify_flag SOURCE t_verify_flag.c COMPONENT btrfs
     SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/btrfs/checksum.c)
 host_c_test(NAME btrfs.set_times_race SOURCE t_set_times_race.c COMPONENT btrfs)
+host_c_test(NAME btrfs.hard_link_data SOURCE t_hard_link_data.c COMPONENT btrfs)

@@ -665,7 +665,7 @@ BtrfsRenameOrLink(
             BtrfsReleaseRenameName(Storage);
             return STATUS_ACCESS_DENIED;
         }
-        CcPurgeCacheSection(&Victim->SectionObjectPointers, NULL, 0, FALSE);
+        if (Victim->InodeItem.LinkCount <= 1) CcPurgeCacheSection(&Victim->SectionObjectPointers, NULL, 0, FALSE);
     }
 
     BtrfsAcquireTreeExclusive(Vcb);
@@ -688,7 +688,11 @@ BtrfsRenameOrLink(
         Status = BtrfsWriteInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
     }
     Status = BtrfsFinishChange(Vcb, Status, Sequence);
-    if (NT_SUCCESS(Status)) BtrfsTakeNameChange(Fcb, &Item);
+    if (NT_SUCCESS(Status))
+    {
+        BtrfsTakeNameChange(Fcb, &Item);
+        if (Victim != NULL) BtrfsTakeNameChange(Victim, &VictimItem);
+    }
     BtrfsReleaseTree(Vcb);
 
     if (!NT_SUCCESS(Status))
