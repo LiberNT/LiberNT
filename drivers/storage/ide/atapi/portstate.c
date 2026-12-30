@@ -12,6 +12,12 @@
 #define PORT_RESET_LIMIT   10
 #define STATE_LOOP_LIMIT   1500
 
+/* The last action, after those of ATA_PORT_ACTION: the link has changed, so there may be a new device */
+#define ACTION_FIND_NEW_DEVICES (1 << 8)
+
+/* ATA_WORKER_CONTEXT.Flags: the PnP manager waits for what this run finds */
+#define WORKER_FLAG_PNP_SCAN 0x00000004
+
 static DRIVER_CONTROL AtaPortControllerReady;
 
 /* EVENTS *********************************************************************/
@@ -190,7 +196,7 @@ AtaPortNotification(
                 break;
 
             AtaPortPauseCommands(PortData, TRUE);
-            AtaPortRaiseEvents(PortData, NULL, ACTION_PORT_RESET);
+            AtaPortRaiseEvents(PortData, NULL, ACTION_PORT_RESET | ACTION_FIND_NEW_DEVICES);
             break;
 
         case AtaResetDetected:
@@ -376,17 +382,36 @@ AtaPortCountDevices(
     PortData->Worker.DeviceCount = PortData->EnumerateChannel(PortData->ChannelContext);
     _InterlockedAnd(&PortData->InterruptFlags, ~PORT_INT_FLAG_IGNORE_LINK_IRQ);
 
-    /* TODO: ask for a rescan when a reset finds a device that is not known yet */
-
     /* The PnP manager gets its answer when the devices can be used again */
     if (AtaPortClearEvent(&PortData->Worker.EventsPending, ACTION_ENUM_PORT))
-        PortData->Worker.Flags |= WORKER_FLAG_COMPLETE_PORT_ENUM_EVENT;
+        PortData->Worker.Flags |= WORKER_FLAG_COMPLETE_PORT_ENUM_EVENT | WORKER_FLAG_PNP_SCAN;
 
     Address.AsULONG = 0;
     while ((DevExt = AtaFdoFindNextDeviceByPath(ChanExt, &Address, FALSE, NULL)) != NULL)
     {
         if (Address.TargetId >= PortData->Worker.DeviceCount)
             DevExt->Worker.Flags |= DEV_WORKER_FLAG_REMOVED;
+    }
+}
+
+/* A new device that is bad resets the port each time it is scanned, so the scan itself asks for no other one */
+static
+VOID
+AtaPortFindNewDevices(
+    _In_ PATAPORT_PORT_DATA PortData)
+{
+    PATAPORT_CHANNEL_EXTENSION ChanExt = CONTAINING_RECORD(PortData, ATAPORT_CHANNEL_EXTENSION, PortData);
+    ULONG TargetId;
+
+    AtaPortClearEvent(&PortData->Worker.EventsPending, ACTION_FIND_NEW_DEVICES);
+
+    if (PortData->Worker.Flags & WORKER_FLAG_PNP_SCAN)
+        return;
+
+    for (TargetId = 0; TargetId < PortData->Worker.DeviceCount; TargetId++)
+    {
+        if (!AtaFdoFindDeviceByPath(ChanExt, AtaMarshallScsiAddress(PortData->PortNumber, TargetId, 0), NULL))
+            PortData->Worker.Flags |= WORKER_FLAG_NEED_RESCAN;
     }
 }
 
@@ -428,6 +453,7 @@ AtaPortScanDevice(
         /* This device is not in the list yet */
         DevExt = PortData->Worker.EnumDevExt;
         AtaReqFreezeQueue(DevExt, QUEUE_FLAG_FROZEN_PORT_BUSY);
+        PortData->Worker.Flags |= WORKER_FLAG_PNP_SCAN;
     }
     else
     {
@@ -593,6 +619,10 @@ AtaPortRunActions(
             case ACTION_DEVICE_ERROR:
             case ACTION_DEVICE_POWER:
                 Status = AtaPortServeDevice(PortData, Action);
+                break;
+
+            case ACTION_FIND_NEW_DEVICES:
+                AtaPortFindNewDevices(PortData);
                 break;
 
             default:

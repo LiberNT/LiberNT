@@ -271,6 +271,7 @@ AtaDevSubmitSrb(
     return Status;
 }
 
+/* Returns the quiesce requests that waited, linked by NextSrb */
 _Requires_lock_held_(Device->QueueLock)
 PSCSI_REQUEST_BLOCK
 AtaDevReportStopped(
@@ -295,11 +296,19 @@ VOID
 AtaDevCompleteQuiesce(
     _In_ PSCSI_REQUEST_BLOCK Srb)
 {
-    PIRP Irp = Srb->OriginalRequest;
+    PSCSI_REQUEST_BLOCK Next;
+    PIRP Irp;
 
-    Srb->SrbStatus = SRB_STATUS_SUCCESS;
-    Irp->IoStatus.Status = STATUS_SUCCESS;
-    IoCompleteRequest(Irp, IO_DISK_INCREMENT);
+    for (; Srb != NULL; Srb = Next)
+    {
+        Next = Srb->NextSrb;
+        Srb->NextSrb = NULL;
+        Srb->SrbStatus = SRB_STATUS_SUCCESS;
+
+        Irp = Srb->OriginalRequest;
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+        IoCompleteRequest(Irp, IO_DISK_INCREMENT);
+    }
 }
 
 static
@@ -378,9 +387,11 @@ AtaReqWaitForOutstandingIoToComplete(
     ASSERT(Device->QueueFlags & QUEUE_FLAGS_FROZEN);
 
     KeClearEvent(&Device->QueueStoppedEvent);
-    /* FIXME: a second quiesce request replaces the first one, which then never completes */
     if (Srb)
+    {
+        Srb->NextSrb = Device->QuiescenceSrb;
         Device->QuiescenceSrb = Srb;
+    }
 
     _InterlockedOr(&Device->QueueFlags, QUEUE_FLAG_SIGNAL_STOP);
 

@@ -1058,6 +1058,18 @@ static VOID TestQuiesce(VOID)
     Function(0, SRB_FUNCTION_UNLOCK_QUEUE);
     Idle();
 
+    /* Two at the same time */
+    A = Send(0, 'a');
+    Function(0, SRB_FUNCTION_LOCK_QUEUE);
+    Q = Submit(0, NewIo('q', SRB_FUNCTION_QUIESCE_DEVICE));
+    B = Submit(0, NewIo('r', SRB_FUNCTION_QUIESCE_DEVICE));
+    HOST_CHECK(!Q->Done && !B->Done);
+    Good(A);
+    HOST_CHECK_MSG(Q->Done == 1 && B->Done == 1, "of two quiesce requests %u and %u completed", Q->Done, B->Done);
+    HOST_CHECK(Q->Status == STATUS_SUCCESS && B->Status == STATUS_SUCCESS && !Devices[0].Device.QuiescenceSrb);
+    Function(0, SRB_FUNCTION_UNLOCK_QUEUE);
+    Idle();
+
     /* The wait of the plug and play code */
     A = Send(0, 'a');
     AtaReqFreezeQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);

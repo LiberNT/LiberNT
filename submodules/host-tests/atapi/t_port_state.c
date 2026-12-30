@@ -788,6 +788,58 @@ static VOID TestDeviceGone(VOID)
     HOST_CHECK(!Rescans && Devices[1].RemovalPending && Port->Worker.DeviceCount == 1);
 }
 
+/* A device is plugged into the last place, which was empty */
+static VOID UnplugLast(VOID)
+{
+    Devices[1].ListEntry.Next = NULL;
+    Targets = 2;
+}
+static VOID TestDevicePlugged(VOID)
+{
+    StartPort(DEPTH, 0);
+    UnplugLast();
+    ChangeLink();
+    REST("link change without a new device");
+    HOST_CHECK(!Rescans);
+    Targets = 3;
+    ChangeLink();
+    REST("a device is plugged in");
+    HOST_CHECK_MSG(Rescans == 1, "a new device was reported %u times", Rescans);
+    Log[0] = 0;
+
+    /* The PnP manager looks for it, and it is bad: the resets that follow ask for no further scan */
+    Request(ACTION_ENUM_PORT, DEVICES);
+    REST("scan");
+    HOST_CHECK(Port->Worker.DeviceCount == 3 && Rescans == 1);
+    IdentifyStatus[2] = DEV_STATUS_FAILED;
+    Devices[2].Device.DeviceFlags = DEVICE_UNINITIALIZED;
+    Port->Worker.EnumDevExt = &Devices[2];
+    Request(ACTION_ENUM_DEVICE_NEW, 2);
+    REST("bad new device");
+    HOST_CHECK(Devices[2].Worker.EnumStatus == DEV_STATUS_NO_DEVICE && Rescans == 1);
+
+    /* Nor does an error of another device */
+    IdentifyStatus[0] = DEV_STATUS_SAME_DEVICE;
+    Notify(AtaRequestFailed, NULL);
+    REST("reset after an error");
+    HOST_CHECK(Rescans == 1);
+    CheckIdle(__LINE__, 2);
+}
+/* The link changes while the PnP manager has a new device identified: the answer that it waits for is enough */
+static VOID TestLinkChangeDuringScan(VOID)
+{
+    StartPort(DEPTH, 0);
+    UnplugLast();
+    Targets = 3;
+    Devices[2].Device.DeviceFlags = DEVICE_UNINITIALIZED;
+    IdentifyStatus[2] = DEV_STATUS_NEW_DEVICE;
+    Port->Worker.EnumDevExt = &Devices[2];
+    CommandHook = ChangeLink;
+    Request(ACTION_ENUM_DEVICE_NEW, 2);
+    REST("link change during a scan");
+    HOST_CHECK(Devices[2].Worker.EnumStatus == DEV_STATUS_NEW_DEVICE && !Rescans);
+}
+
 static VOID TestLinkChangeAfterReset(VOID)
 {
     StartPort(DEPTH, 0);
@@ -1287,6 +1339,8 @@ int main(void)
     RUN_CASE(TestLinkChange);
     RUN_CASE(TestDeviceRemoved);
     RUN_CASE(TestDeviceGone);
+    RUN_CASE(TestDevicePlugged);
+    RUN_CASE(TestLinkChangeDuringScan);
     RUN_CASE(TestLinkChangeAfterReset);
     RUN_CASE(TestLinkChangeWhileResetEnds);
     RUN_CASE(TestTimingsAskedAgain);
