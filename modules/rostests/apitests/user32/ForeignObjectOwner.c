@@ -16,8 +16,6 @@ static const struct
     DWORD TimerError;
 } Expected = { TRUE, TRUE, FALSE, ERROR_ACCESS_DENIED };
 
-#define CHILD_TITLE L"ForeignObjectOwner child"
-
 static HANDLE Ready, Next;
 
 static HANDLE
@@ -29,6 +27,12 @@ OpenStep(DWORD ProcessId, const char *Name)
     return CreateEventA(NULL, FALSE, FALSE, Buffer);
 }
 
+static void
+GetChildTitle(DWORD ParentId, WCHAR Title[64])
+{
+    wsprintfW(Title, L"ForeignObjectOwner child of %lu", ParentId);
+}
+
 static DWORD
 Count(HANDLE Process)
 {
@@ -38,9 +42,12 @@ Count(HANDLE Process)
 static void
 Child(DWORD ParentId)
 {
-    HWND Window = CreateWindowExW(0, L"STATIC", CHILD_TITLE, WS_POPUP, 0, 0, 1, 1, NULL, NULL, NULL, NULL);
+    WCHAR Title[64];
+    HWND Window;
     DWORD Error;
 
+    GetChildTitle(ParentId, Title);
+    Window = CreateWindowExW(0, L"STATIC", Title, WS_POPUP, 0, 0, 1, 1, NULL, NULL, NULL, NULL);
     ok(Window != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
     Ready = OpenStep(ParentId, "Ready");
     Next = OpenStep(ParentId, "Next");
@@ -207,6 +214,7 @@ START_TEST(ForeignObjectOwner)
     STARTUPINFOA Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
     char **Arguments;
+    WCHAR Title[64];
     BOOL Created;
     HWND Window;
 
@@ -228,7 +236,8 @@ START_TEST(ForeignObjectOwner)
         return;
 
     WaitForSingleObject(Ready, INFINITE);
-    Window = FindWindowW(L"Static", CHILD_TITLE);
+    GetChildTitle(GetCurrentProcessId(), Title);
+    Window = FindWindowW(L"Static", Title);
     ok(Window != NULL, "the child's window was not found\n");
     winetest_push_context("below the limit");
     TestHook(&Process, TRUE);
