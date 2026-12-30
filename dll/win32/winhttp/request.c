@@ -938,6 +938,29 @@ DWORD process_header( struct request *request, const WCHAR *field, const WCHAR *
     return ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
+DWORD add_request_headers( struct request *request, const WCHAR *headers, DWORD len, DWORD flags )
+{
+    const WCHAR *p, *q, *end;
+    struct header *header;
+    DWORD ret;
+
+    if (len == ~0u) len = lstrlenW( headers );
+    end = headers + len;
+
+    for (p = headers; ; p = q)
+    {
+        while (p < end && (*p == '\r' || *p == '\n')) ++p;
+        if (p == end) return ERROR_SUCCESS;
+        for (q = p; q < end && *q != '\r' && *q != '\n'; ++q)
+            ;
+        if (!(header = parse_header( p, q - p, FALSE ))) return ERROR_INVALID_PARAMETER;
+        ret = request ? process_header( request, header->field, header->value, flags, TRUE ) : ERROR_SUCCESS;
+        free_header( header );
+        if (ret) return ret;
+    }
+}
+#else
 DWORD add_request_headers( struct request *request, const WCHAR *headers, DWORD len, DWORD flags )
 {
     DWORD ret = ERROR_WINHTTP_INVALID_HEADER;
@@ -970,6 +993,7 @@ DWORD add_request_headers( struct request *request, const WCHAR *headers, DWORD 
 
     return ret;
 }
+#endif
 
 /***********************************************************************
  *          WinHttpAddRequestHeaders (winhttp.@)
@@ -981,7 +1005,11 @@ BOOL WINAPI WinHttpAddRequestHeaders( HINTERNET hrequest, const WCHAR *headers, 
 
     TRACE( "%p, %s, %lu, %#lx\n", hrequest, debugstr_wn(headers, len), len, flags );
 
+#ifdef __LIBERNT__
+    if (!headers || !len || (len == ~0u && !headers[0]))
+#else
     if (!headers || !len)
+#endif
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
@@ -2597,6 +2625,9 @@ static DWORD send_request( struct request *request, const WCHAR *headers, DWORD 
 
     request->reply_len = 0;
     request->state = REQUEST_STATE_NONE;
+#ifdef __LIBERNT__
+    if (context) request->hdr.context = context;
+#endif
 
     if (request->flags & REQUEST_FLAG_WEBSOCKET_UPGRADE
         && request->websocket_set_send_buffer_size < MIN_WEBSOCKET_SEND_BUFFER_SIZE)
@@ -2644,7 +2675,11 @@ static DWORD send_request( struct request *request, const WCHAR *headers, DWORD 
         process_header( request, L"Upgrade", L"websocket", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
         process_header( request, L"Connection", L"Upgrade", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
         process_header( request, L"Sec-WebSocket-Version", L"13", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
+#ifdef __LIBERNT__
+        if ((ret = add_websocket_key_header( request ))) goto end;
+#else
         if ((ret = add_websocket_key_header( request ))) return ret;
+#endif
     }
     else if (!(request->hdr.disable_flags & WINHTTP_DISABLE_KEEP_ALIVE))
     {
@@ -2659,7 +2694,11 @@ static DWORD send_request( struct request *request, const WCHAR *headers, DWORD 
                                                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE )))
     {
         TRACE( "failed to add request headers: %lu\n", ret );
+#ifdef __LIBERNT__
+        goto end;
+#else
         return ret;
+#endif
     }
     if (request->hdr.decompression)
     {
@@ -2672,7 +2711,11 @@ static DWORD send_request( struct request *request, const WCHAR *headers, DWORD 
     if (!(request->hdr.disable_flags & WINHTTP_DISABLE_COOKIES) && (ret = add_cookie_headers( request )))
     {
         WARN( "failed to add cookie headers: %lu\n", ret );
+#ifdef __LIBERNT__
+        goto end;
+#else
         return ret;
+#endif
     }
 
     if (context) request->hdr.context = context;
@@ -2756,6 +2799,14 @@ BOOL WINAPI WinHttpSendRequest( HINTERNET hrequest, const WCHAR *headers, DWORD 
     }
 
     if (headers && !headers_len) headers_len = lstrlenW( headers );
+#ifdef __LIBERNT__
+    if (headers && (ret = add_request_headers( NULL, headers, headers_len, 0 )))
+    {
+        release_object( &request->hdr );
+        SetLastError( ret );
+        return FALSE;
+    }
+#endif
 
     if (request->connect->hdr.flags & WINHTTP_FLAG_ASYNC)
     {
@@ -3522,7 +3573,12 @@ static DWORD receive_response( struct request *request )
     else goto done;
 
     request->state = REQUEST_STATE_RECURSIVE_REQUEST;
+#ifdef __LIBERNT__
+    if (!async) return receive_response( request );
+    if (!(ret = queue_receive_response( request ))) return ERROR_SUCCESS;
+#else
     return async ? queue_receive_response( request ) : receive_response( request );
+#endif
 
 done:
     if (!ret)
