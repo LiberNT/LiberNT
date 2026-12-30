@@ -68,6 +68,7 @@ extern void func_stdio_fdopen(void);
 extern void func_stdio_fdopen_append(void);
 extern void func_stdio_fdopen_translation(void);
 extern void func_printfa(void);
+extern void func_localepin(void);
 extern void func_stdio_wformat_out(void);
 extern void func_stdio_wformat_in(void);
 extern void func_stdio_vformat_in(void);
@@ -103,6 +104,7 @@ extern void func_fenv_rounding(void);
 extern void func_math_edge(void);
 extern void func_math_edge2(void);
 extern void func_math_edge3(void);
+extern void func_matherr_calls(void);
 extern void func_startup_command_line(void);
 extern void func_runtime_app_type(void);
 extern void func_runtime_fmode(void);
@@ -596,6 +598,7 @@ const struct test winetest_testlist[] =
     { "math_edge", func_math_edge },
     { "math_edge2", func_math_edge2 },
     { "math_edge3", func_math_edge3 },
+    { "matherr_calls", func_matherr_calls },
     { "startup_command_line", func_startup_command_line },
     { "runtime_app_type", func_runtime_app_type },
     { "runtime_fmode", func_runtime_fmode },
@@ -1142,6 +1145,7 @@ const struct test winetest_testlist[] =
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "printfa", func_printfa },
+    { "localepin", func_localepin },
     { "stdio_wformat_out", func_stdio_wformat_out },
     { "stdio_wformat_in", func_stdio_wformat_in },
     { "stdio_vformat_in", func_stdio_vformat_in },

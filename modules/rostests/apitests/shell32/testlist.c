@@ -52,6 +52,7 @@ extern void func_DesktopFolderNotifications(void);
 extern void func_CShellDispatch(void);
 extern void func_DesktopLink(void);
 extern void func_CShellLink(void);
+extern void func_CShellLinkExecuteClass(void);
 extern void func_CShellLinkExecuteProcessHandle(void);
 extern void func_CUserNotification(void);
 extern void func_DragDrop(void);
@@ -79,9 +80,11 @@ extern void func_ImageAssociations(void);
 extern void func_ILCreateFromPath(void);
 extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
+extern void func_ItemIDListLongName(void);
 extern void func_FolderViewClosing(void);
 extern void func_FolderViewDriveNotifications(void);
 extern void func_FolderViewDuplicateItems(void);
+extern void func_FolderViewEmptyMessage(void);
 extern void func_FolderViewIconLoading(void);
 extern void func_FolderViewResize(void);
 extern void func_FolderViewSelectItem(void);
@@ -247,6 +250,7 @@ const struct test winetest_testlist[] =
     { "CShellDispatch", func_CShellDispatch },
     { "DesktopLink", func_DesktopLink },
     { "CShellLink", func_CShellLink },
+    { "CShellLinkExecuteClass", func_CShellLinkExecuteClass },
     { "CShellLinkExecuteProcessHandle", func_CShellLinkExecuteProcessHandle },
     //{ "CUserNotification", func_CUserNotification }, // Test is broken on Win 2003
     { "DragDrop", func_DragDrop },
@@ -274,9 +278,11 @@ const struct test winetest_testlist[] =
     { "ILCreateFromPath", func_ILCreateFromPath },
     { "ILIsEqual", func_ILIsEqual },
     { "Int64ToString", func_Int64ToString },
+    { "ItemIDListLongName", func_ItemIDListLongName },
     { "FolderViewClosing", func_FolderViewClosing },
     { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
     { "FolderViewDuplicateItems", func_FolderViewDuplicateItems },
+    { "FolderViewEmptyMessage", func_FolderViewEmptyMessage },
     { "FolderViewIconLoading", func_FolderViewIconLoading },
     { "FolderViewResize", func_FolderViewResize },
     { "FolderViewSelectItem", func_FolderViewSelectItem },

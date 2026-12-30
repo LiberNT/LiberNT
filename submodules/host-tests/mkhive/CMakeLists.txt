@@ -3,7 +3,7 @@
 # PURPOSE:     Registry hive maker host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-set(MKHIVE_ROOT ${REACTOS_HOST_SOURCE_ROOT})
+set(MKHIVE_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
 set(MKHIVE_HOST_INCLUDE ${MKHIVE_ROOT}/sdk/include/host)
 
 set(MKHIVE_UNICODE_SOURCES

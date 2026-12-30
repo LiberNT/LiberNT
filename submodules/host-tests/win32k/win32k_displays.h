@@ -17,6 +17,8 @@ static DEVMODEENTRY Entries[DISPLAY_COUNT][DISPLAY_MODES];
 static ULONG ModeCounts[DISPLAY_COUNT];
 static VIDEO_MODE_INFORMATION DriverModes[DISPLAY_COUNT];
 static BOOL Lost[DISPLAY_COUNT], Removed[DISPLAY_COUNT], SourceOn[DISPLAY_COUNT], ListsWhileOff, FailSwitch, FailAttach, FailDetach;
+/* One bit for each display that cannot attach */
+static ULONG FailAttachOf;
 /* Displays without saved settings, which join the desktop when they have a monitor */
 static BOOL Unarranged[DISPLAY_COUNT];
 /* A driver without the query for monitors */
@@ -32,7 +34,9 @@ static SERVERINFO ServerInfo;
 static DESKTOP InputDesktop;
 static USER_SESSION DisplaySession;
 static PVOID Cursor = &Cursor;
-static ULONG ModeSets, FailedModeSets, Broadcasts, RemovedReleases, Messages;
+static ULONG ModeSets, FailedModeSets, Broadcasts, BroadcastDepth, Redraws, RemovedReleases, Messages;
+static BOOL PicturesKept;
+static ULONG PictureRedraws;
 static VOID (*Unlocked)(VOID);
 
 PMDEVOBJ gpmdev;
@@ -40,6 +44,10 @@ PSERVERINFO gpsi = &ServerInfo;
 PUSER_SESSION gpDisplaySession = &DisplaySession;
 PDESKTOP gpdeskInputDesktop = &InputDesktop;
 HDC hSystemBM;
+
+/* The caller is winlogon */
+static BOOL LogonProcess;
+BOOLEAN FASTCALL UserIsLogonProcess(HANDLE ProcessId) { return (BOOLEAN)LogonProcess; }
 
 static ULONG IndexOfDevice(PGRAPHICS_DEVICE pGraphicsDevice)
 {
@@ -97,11 +105,14 @@ static VOID StartDesktop(ULONG Displays)
 
     gpmdev = &Desktop.Mdev;
     GlobalPdev.cPdevRefs = 1;
+    GlobalPdev.gdiinfo.cPlanes = 1;
+    GlobalPdev.gdiinfo.cBitsPixel = 32;
     ServerInfo.BitCount = 32;
     PrimaryDevice = &Devices[0];
     gpmdev->ppdevGlobal = &GlobalPdev;
     gpmdev->cDev = Displays;
     ModeSets = FailedModeSets = Broadcasts = RemovedReleases = 0;
+    FailAttachOf = 0;
     FailSwitch = FailAttach = FailDetach = AnnounceSwitches = FALSE;
     for (i = 0; i < DISPLAY_COUNT; i++)
     {
@@ -412,7 +423,7 @@ BOOL NTAPI PDEVOBJ_bAttachDisplay(PMDEVOBJ *ppmdev, PGRAPHICS_DEVICE pGraphicsDe
     ULONG Index;
 
     HOST_CHECK(SourceOn[IndexOfDevice(pGraphicsDevice)]);
-    if (FailAttach)
+    if (FailAttach || (FailAttachOf & (1u << IndexOfDevice(pGraphicsDevice))))
         return FALSE;
     if ((*ppmdev)->cDev == 1)
     {
@@ -460,6 +471,8 @@ VOID FASTCALL UserForEachSessionDesktop(PUSER_SESSION Session, VOID (FASTCALL *C
 BOOL FASTCALL UserSendNotifyMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
     Broadcasts += Msg == WM_DISPLAYCHANGE;
+    if (Msg == WM_DISPLAYCHANGE)
+        BroadcastDepth = (ULONG)wParam;
     Messages++;
     return TRUE;
 }
@@ -472,7 +485,7 @@ PCURICON_OBJECT FASTCALL UserSetCursor(PCURICON_OBJECT New, BOOL ForceChange)
 }
 VOID IntRestorePointerShape(VOID) { }
 VOID IntCompositionOnDisplayChangeBegin(VOID) { }
-VOID IntCompositionOnDisplayChangeEnd(VOID) { }
+VOID IntCompositionOnDisplayChangeEnd(BOOL Changed) { }
 PDESKTOP FASTCALL IntGetActiveDesktop(VOID) { return &InputDesktop; }
 PWND FASTCALL UserGetInputDesktopWindow(VOID) { return NULL; }
 BOOL FASTCALL UserIsEnteredExclusive(VOID) { return TRUE; }
@@ -482,7 +495,8 @@ VOID FASTCALL DceResetActiveDCEs(PWND Window) { }
 PMONITOR NTAPI UserMonitorFromPoint(POINTL Point, DWORD Flags) { return (PMONITOR)&InputDesktop; }
 VOID FASTCALL IntUpdateMaximizedWindows(PWND Window) { }
 VOID UserDpiDisplaysChanged(PWND Window) { }
-VOID FASTCALL UserRedrawDesktop(VOID) { }
+VOID FASTCALL UserRedrawDesktop(VOID) { Redraws++; }
+BOOL IntCompositionRedrawLostPictures(VOID) { PictureRedraws++; return PicturesKept; }
 PMONITOR NTAPI UserGetMonitorFromHDev(HDEV hDev) { return (PMONITOR)&InputDesktop; }
 NTSTATUS NTAPI UserUpdateMonitorSize(HDEV hDev) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI UserAttachMonitor(HDEV hDev) { return STATUS_SUCCESS; }
