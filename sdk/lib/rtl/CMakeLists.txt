@@ -89,7 +89,7 @@ list(APPEND SOURCE
     nls.c
     path.c
     ppb.c
-    prefix.c
+    prefixtable.c
     priv.c
     process.c
     processor.c
@@ -123,7 +123,6 @@ list(APPEND SOURCE
     numbertext.c
     stringbuffer.c
     textcompare.c
-    unicodeprefix.c
     vectoreh.c
     versioncheck.c
     workitem.c

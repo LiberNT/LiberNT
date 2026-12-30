@@ -3238,7 +3238,7 @@ NTSTATUS NTAPI ChpeAutoNtYieldExecution(VOID)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoNtYieldExecution), __typeof__(&NtYieldExecution)), "NtYieldExecution bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/prefix.c */
+/* Native definition: sdk/lib/rtl/prefixtable.c */
 #ifdef PfxFindPrefix
 #undef PfxFindPrefix
 #endif
@@ -3248,7 +3248,7 @@ PVOID NTAPI ChpeAutoPfxFindPrefix(PVOID a0, PVOID a1)
     return PfxFindPrefix(a0, a1);
 }
 
-/* Native definition: sdk/lib/rtl/prefix.c */
+/* Native definition: sdk/lib/rtl/prefixtable.c */
 #ifdef PfxInitialize
 #undef PfxInitialize
 #endif
@@ -3258,7 +3258,7 @@ VOID NTAPI ChpeAutoPfxInitialize(PVOID a0)
     PfxInitialize(a0);
 }
 
-/* Native definition: sdk/lib/rtl/prefix.c */
+/* Native definition: sdk/lib/rtl/prefixtable.c */
 #ifdef PfxInsertPrefix
 #undef PfxInsertPrefix
 #endif
@@ -3268,7 +3268,7 @@ BOOLEAN NTAPI ChpeAutoPfxInsertPrefix(PVOID a0, PVOID a1, PVOID a2)
     return PfxInsertPrefix(a0, a1, a2);
 }
 
-/* Native definition: sdk/lib/rtl/prefix.c */
+/* Native definition: sdk/lib/rtl/prefixtable.c */
 #ifdef PfxRemovePrefix
 #undef PfxRemovePrefix
 #endif

@@ -577,6 +577,7 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlRangeList.c
     rtl/RtlCmResource.c
     rtl/RtlNameTablesKM.c
+    rtl/RtlUnicodePrefixKM.c
     rtl/RtlStringSupportKM.c
     win32ss/CddDisplay.c
     ${COMMON_SOURCE}
