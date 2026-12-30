@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that a menu stops counting when the program destroyed it while it was open
+ * PURPOSE:     Test menus that the program destroys or ends while they are open
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -50,11 +50,49 @@ static const CASE Cases[] =
     { "menu bar after the system menu, WM_NEXTMENU", SwitchedMenuBar, WM_NEXTMENU },
 };
 
+/* What the program does in WM_ENTERIDLE, and the message that waits then */
+typedef enum
+{
+    CallEndMenu,
+    SendCancelMode,
+    DestroyOwner
+} MENU_END;
+
+typedef struct
+{
+    const char *Name;
+    MENU_END End;
+    BOOL OtherWindow;
+    UINT Message;
+    WPARAM Key;
+} WAITING;
+
+#define WM_THREADMESSAGE (WM_APP + 2)
+#define WM_POSTED        (WM_APP + 1)
+
+static const WAITING WaitingCases[] =
+{
+    { "EndMenu, thread message", CallEndMenu, FALSE, WM_THREADMESSAGE },
+    { "EndMenu, WM_QUIT", CallEndMenu, FALSE, WM_QUIT },
+    { "EndMenu, posted message", CallEndMenu, FALSE, WM_POSTED },
+    { "EndMenu, key A", CallEndMenu, FALSE, WM_KEYDOWN, 'A' },
+    { "EndMenu, arrow down", CallEndMenu, FALSE, WM_KEYDOWN, VK_DOWN },
+    { "EndMenu, key for another window", CallEndMenu, TRUE, WM_KEYDOWN, VK_RETURN },
+    { "WM_CANCELMODE, thread message", SendCancelMode, FALSE, WM_THREADMESSAGE },
+    { "WM_CANCELMODE, WM_QUIT", SendCancelMode, FALSE, WM_QUIT },
+    { "DestroyWindow, thread message", DestroyOwner, FALSE, WM_THREADMESSAGE },
+    { "DestroyWindow, WM_QUIT", DestroyOwner, FALSE, WM_QUIT },
+    { "DestroyWindow, key for another window", DestroyOwner, TRUE, WM_KEYDOWN, VK_RETURN },
+};
+
 static const CASE *Current;
 static HDESK Desktop;
 static HMENU Menu, SubMenu;
 static UINT Destroyed, KeysPressed;
 static BOOL BarOpen;
+static HWND OtherWindow;
+static const WAITING *Waiting;
+static UINT Commands, Posted;
 
 static BOOL
 IsWindowMenu(MENU_KIND Kind)
@@ -77,6 +115,29 @@ Count(void)
 static LRESULT CALLBACK
 OwnerProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
+    if (Message == WM_COMMAND)
+        Commands++;
+    if (Message == WM_POSTED)
+        Posted++;
+    if (Message == WM_ENTERIDLE && Waiting)
+    {
+        const WAITING *Case = Waiting;
+
+        Waiting = NULL;
+        if (Case->End == DestroyOwner)
+            DestroyWindow(Window);
+        else if (Case->End == SendCancelMode)
+            SendMessageW(Window, WM_CANCELMODE, 0, 0);
+        else
+            EndMenu();
+        if (Case->Message == WM_QUIT)
+            PostQuitMessage(7);
+        else if (Case->Message == WM_THREADMESSAGE)
+            PostThreadMessageW(GetCurrentThreadId(), WM_THREADMESSAGE, 0, 0);
+        else
+            PostMessageW(Case->OtherWindow ? OtherWindow : Window, Case->Message, Case->Key, 0);
+        return 0;
+    }
     if (Message == WM_INITMENUPOPUP && (HMENU)wParam == SubMenu)
         BarOpen = TRUE;
     /* The arrow key goes from the system menu to the menu bar, along its items, and back */
@@ -191,6 +252,65 @@ TestCase(const CASE *Case, UINT Round)
         ok(After == Before, "%s, round %u: %lu objects, before %lu\n", Case->Name, Round, After, Before);
 }
 
+static BOOL CALLBACK
+CountOpenMenus(HWND Window, LPARAM Parameter)
+{
+    WCHAR Name[16];
+
+    if (GetClassNameW(Window, Name, _countof(Name)) && !wcscmp(Name, L"#32768") && IsWindowVisible(Window))
+        ++*(UINT *)Parameter;
+    return TRUE;
+}
+
+/* A message that waits when the menu ends is for the program */
+static void
+TestWaitingMessage(const WAITING *Case, BOOL Bar)
+{
+    const char *Kind = Bar ? "menu bar" : "popup";
+    HMENU Popup = CreatePopupMenu();
+    UINT Left = 0, Open = 0;
+    HWND Window;
+    MSG Msg;
+
+    Menu = Bar ? CreateMenu() : CreatePopupMenu();
+    AppendMenuW(Popup, MF_STRING, 2, L"two");
+    AppendMenuW(Menu, MF_STRING, 1, L"one");
+    AppendMenuW(Menu, MF_POPUP, (UINT_PTR)Popup, L"&more");
+    Window = CreateWindowExW(0, L"MenuDestroyedWhileOpen", NULL, WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             0, 0, 200, 200, NULL, Bar ? Menu : NULL, GetModuleHandleW(NULL), NULL);
+    OtherWindow = CreateWindowExW(0, L"MenuDestroyedWhileOpen", NULL, WS_OVERLAPPEDWINDOW,
+                                  0, 0, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL && OtherWindow != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
+
+    Commands = Posted = 0;
+    Waiting = Case;
+    if (Bar)
+        SendMessageW(Window, WM_SYSCOMMAND, SC_KEYMENU, 'm');
+    else
+        TrackPopupMenu(Menu, 0, 10, 10, 0, Window, NULL);
+    ok(Waiting == NULL, "%s, %s: WM_ENTERIDLE did not come\n", Kind, Case->Name);
+    ok(Posted == 0, "%s, %s: the menu delivered %u posted messages\n", Kind, Case->Name, Posted);
+    ok(Commands == 0, "%s, %s: %u commands\n", Kind, Case->Name, Commands);
+    EnumThreadWindows(GetCurrentThreadId(), CountOpenMenus, (LPARAM)&Open);
+    ok(Open == 0, "%s, %s: %u open menus\n", Kind, Case->Name, Open);
+
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+    {
+        if (Msg.message == Case->Message && (Msg.message == WM_QUIT || Msg.wParam == Case->Key))
+            Left++;
+    }
+    ok(Left == 1, "%s, %s: %u messages left\n", Kind, Case->Name, Left);
+
+    ok(IsWindow(Window) == (Case->End != DestroyOwner), "%s, %s: wrong window state\n", Kind, Case->Name);
+    if (Case->End != DestroyOwner)
+        DestroyWindow(Window);
+    if (!Bar)
+        ok(DestroyMenu(Menu), "DestroyMenu failed with %lu\n", GetLastError());
+    DestroyWindow(OtherWindow);
+}
+
 /* Windows 11 ignores both menus here */
 static void
 TestMenuWindow(BOOL Other, UINT Round)
@@ -238,5 +358,11 @@ START_TEST(MenuDestroyedWhileOpen)
             TestCase(&Cases[i], Round);
         TestMenuWindow(FALSE, Round);
         TestMenuWindow(TRUE, Round);
+    }
+
+    for (i = 0; i < _countof(WaitingCases); i++)
+    {
+        TestWaitingMessage(&WaitingCases[i], FALSE);
+        TestWaitingMessage(&WaitingCases[i], TRUE);
     }
 }

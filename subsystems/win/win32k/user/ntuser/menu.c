@@ -4967,6 +4967,17 @@ static VOID FASTCALL MENU_EndTracking(MTRACKER *pmt, UINT wFlags)
     }
 }
 
+static BOOL
+MENU_IsTrackingOver(MTRACKER *pmt, HWND CaptureWindow)
+{
+    ASSERT(UserIsEnteredExclusive());
+
+    return (pmt->TrackFlags & TF_ENDED) ||
+           !VerifyWnd(pmt->OwnerWnd) ||
+           !ValidateHwndNoErr(pmt->CurrentMenu->hWnd) ||
+           CaptureWindow != IntGetCapture();
+}
+
 static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
                             PWND pwnd)
 {
@@ -5043,17 +5054,7 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
             }
             else
             {
-                if (mt.TrackFlags & TF_ENDED)
-                {
-                   ErrorExit = TRUE;
-                   break;
-                }
-
-                /* ReactOS Checks */
-                if (!VerifyWnd(mt.OwnerWnd)                            ||
-                    !ValidateHwndNoErr(mt.CurrentMenu->hWnd)           ||
-                     //pti->MessageQueue->QF_flags & QF_ACTIVATIONCHANGE || // See CORE-17338
-                     capture_win != IntGetCapture() ) // Should not happen, but this is ReactOS...
+                if (MENU_IsTrackingOver(&mt, capture_win))
                 {
                    ErrorExit = TRUE; // Do not wait on dead windows, now win test_capture_4 works.
                    break;
@@ -5064,7 +5065,12 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
                   HWND win = mt.CurrentMenu->fFlags & MNF_POPUP ? mt.CurrentMenu->hWnd : NULL;
                   enterIdleSent = TRUE;
                   co_IntSendMessage( UserHMGetHandle(mt.OwnerWnd), WM_ENTERIDLE, MSGF_MENU, (LPARAM) win);
-                  continue; /* The owner may have ended the menu or destroyed its window */
+                  /* A message that waits now is not for a menu that has ended */
+                  if (MENU_IsTrackingOver(&mt, capture_win))
+                  {
+                     ErrorExit = TRUE;
+                     break;
+                  }
                 }
                 co_IntWaitMessage(NULL, 0, 0);
             }
