@@ -916,6 +916,50 @@ AfunixPairConnections(
     Client->Connected = TRUE;
 }
 
+static PAFUNIX_CONNECTION
+AfunixTakeListener(PAFUNIX_ENDPOINT Endpoint, PIRP *ListenIrp)
+{
+    PAFUNIX_CONNECTION Connection;
+    PLIST_ENTRY Entry;
+
+    for (Entry = Endpoint->ListenQueue.Flink; Entry != &Endpoint->ListenQueue; Entry = Entry->Flink)
+    {
+        Connection = CONTAINING_RECORD(Entry, AFUNIX_CONNECTION, ListenEntry);
+        if (!Connection->PendingListen || IoSetCancelRoutine(Connection->PendingListen, NULL) == NULL)
+            continue;
+
+        *ListenIrp = Connection->PendingListen;
+        Connection->PendingListen = NULL;
+        RemoveEntryList(&Connection->ListenEntry);
+        InitializeListHead(&Connection->ListenEntry);
+        return Connection;
+    }
+
+    return NULL;
+}
+
+static PAFUNIX_CONNREQ
+AfunixTakeConnectRequest(PAFUNIX_ENDPOINT Endpoint, PIRP *ConnectIrp)
+{
+    PAFUNIX_CONNREQ Request;
+    PLIST_ENTRY Entry;
+
+    for (Entry = Endpoint->ConnectQueue.Flink; Entry != &Endpoint->ConnectQueue; Entry = Entry->Flink)
+    {
+        Request = CONTAINING_RECORD(Entry, AFUNIX_CONNREQ, ListEntry);
+        if (!Request->Client->PendingConnect || IoSetCancelRoutine(Request->Client->PendingConnect, NULL) == NULL)
+            continue;
+
+        *ConnectIrp = Request->Client->PendingConnect;
+        Request->Client->PendingConnect = NULL;
+        RemoveEntryList(&Request->ListEntry);
+        Endpoint->ConnectQueueCount--;
+        return Request;
+    }
+
+    return NULL;
+}
+
 static NTSTATUS
 AfunixConnect(PAFUNIX_CONNECTION Connection, PIRP Irp)
 {
@@ -925,8 +969,8 @@ AfunixConnect(PAFUNIX_CONNECTION Connection, PIRP Irp)
     PAFUNIX_PIPE ToServer;
     PAFUNIX_PIPE ToClient;
     PAFUNIX_CONNREQ ConnectRequest = NULL;
-    PAFUNIX_CONNECTION ServerConnection = NULL;
-    PIRP ListenIrp = NULL;
+    PAFUNIX_CONNECTION ServerConnection;
+    PIRP ListenIrp;
     CHAR Path[AFUNIX_PATH_LENGTH];
     ULONG PathLength = 0;
     ULONG VolumeSerialNumber;
@@ -996,18 +1040,11 @@ AfunixConnect(PAFUNIX_CONNECTION Connection, PIRP Irp)
     RtlCopyMemory(Connection->PeerPath, Path, AFUNIX_PATH_LENGTH);
     Connection->PeerPathLength = PathLength;
 
-    if (!IsListEmpty(&Server->ListenQueue))
+    ServerConnection = AfunixTakeListener(Server, &ListenIrp);
+    if (ServerConnection)
     {
-        PLIST_ENTRY Entry = RemoveHeadList(&Server->ListenQueue);
-
-        ServerConnection = CONTAINING_RECORD(Entry, AFUNIX_CONNECTION, ListenEntry);
-        InitializeListHead(&ServerConnection->ListenEntry);
-
-        ListenIrp = ServerConnection->PendingListen;
-        ServerConnection->PendingListen = NULL;
-
-        if (ListenIrp && IoSetCancelRoutine(ListenIrp, NULL) == NULL)
-            ListenIrp = NULL;
+        PIO_STACK_LOCATION ListenSp = IoGetCurrentIrpStackLocation(ListenIrp);
+        PTDI_REQUEST_KERNEL_LISTEN ListenRequest = (PTDI_REQUEST_KERNEL_LISTEN)&ListenSp->Parameters;
 
         AfunixPairConnections(ServerConnection, Connection, ToServer, ToClient);
 
@@ -1021,18 +1058,11 @@ AfunixConnect(PAFUNIX_CONNECTION Connection, PIRP Irp)
 
         ExFreePoolWithTag(ConnectRequest, TAG_AFUNIX_REQ);
 
-        if (ListenIrp)
-        {
-            PIO_STACK_LOCATION ListenSp = IoGetCurrentIrpStackLocation(ListenIrp);
-            PTDI_REQUEST_KERNEL_LISTEN ListenRequest =
-                (PTDI_REQUEST_KERNEL_LISTEN)&ListenSp->Parameters;
+        AfunixFillReturnConnectionInfo(ListenRequest->ReturnConnectionInformation,
+                                       ServerConnection->PeerPath,
+                                       ServerConnection->PeerPathLength);
 
-            AfunixFillReturnConnectionInfo(ListenRequest->ReturnConnectionInformation,
-                                           ServerConnection->PeerPath,
-                                           ServerConnection->PeerPathLength);
-
-            AfunixDeferCompletion(ListenIrp, STATUS_SUCCESS, 0);
-        }
+        AfunixDeferCompletion(ListenIrp, STATUS_SUCCESS, 0);
 
         AfunixFillReturnConnectionInfo(Request->ReturnConnectionInformation,
                                        Path,
@@ -1098,9 +1128,9 @@ AfunixListen(PAFUNIX_CONNECTION Connection, PIRP Irp)
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
     PTDI_REQUEST_KERNEL_LISTEN Request = (PTDI_REQUEST_KERNEL_LISTEN)&IrpSp->Parameters;
     PAFUNIX_ENDPOINT Endpoint = Connection->Endpoint;
-    PAFUNIX_CONNREQ ConnectRequest = NULL;
-    PAFUNIX_CONNECTION Client = NULL;
-    PIRP ConnectIrp = NULL;
+    PAFUNIX_CONNREQ ConnectRequest;
+    PAFUNIX_CONNECTION Client;
+    PIRP ConnectIrp;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -1114,20 +1144,13 @@ AfunixListen(PAFUNIX_CONNECTION Connection, PIRP Irp)
 
     Endpoint->HasListened = TRUE;
 
-    if (!IsListEmpty(&Endpoint->ConnectQueue))
+    ConnectRequest = AfunixTakeConnectRequest(Endpoint, &ConnectIrp);
+    if (ConnectRequest)
     {
-        PLIST_ENTRY Entry = RemoveHeadList(&Endpoint->ConnectQueue);
+        PIO_STACK_LOCATION ConnectSp = IoGetCurrentIrpStackLocation(ConnectIrp);
+        PTDI_REQUEST_KERNEL_CONNECT ConnectKernel = (PTDI_REQUEST_KERNEL_CONNECT)&ConnectSp->Parameters;
 
-        Endpoint->ConnectQueueCount--;
-        ConnectRequest = CONTAINING_RECORD(Entry, AFUNIX_CONNREQ, ListEntry);
         Client = ConnectRequest->Client;
-
-        ConnectIrp = Client->PendingConnect;
-        Client->PendingConnect = NULL;
-
-        if (ConnectIrp && IoSetCancelRoutine(ConnectIrp, NULL) == NULL)
-            ConnectIrp = NULL;
-
         Connection->Rx = ConnectRequest->ToServer;
         Connection->Tx = ConnectRequest->ToClient;
         Connection->Connected = TRUE;
@@ -1142,18 +1165,11 @@ AfunixListen(PAFUNIX_CONNECTION Connection, PIRP Irp)
                                        ConnectRequest->Path,
                                        ConnectRequest->PathLength);
 
-        if (ConnectIrp)
-        {
-            PIO_STACK_LOCATION ConnectSp = IoGetCurrentIrpStackLocation(ConnectIrp);
-            PTDI_REQUEST_KERNEL_CONNECT ConnectKernel =
-                (PTDI_REQUEST_KERNEL_CONNECT)&ConnectSp->Parameters;
+        AfunixFillReturnConnectionInfo(ConnectKernel->ReturnConnectionInformation,
+                                       Endpoint->Path,
+                                       Endpoint->PathLength);
 
-            AfunixFillReturnConnectionInfo(ConnectKernel->ReturnConnectionInformation,
-                                           Endpoint->Path,
-                                           Endpoint->PathLength);
-
-            AfunixDeferCompletion(ConnectIrp, STATUS_SUCCESS, 0);
-        }
+        AfunixDeferCompletion(ConnectIrp, STATUS_SUCCESS, 0);
 
         AfunixDereferenceConnection(Client);
         ExFreePoolWithTag(ConnectRequest, TAG_AFUNIX_REQ);
