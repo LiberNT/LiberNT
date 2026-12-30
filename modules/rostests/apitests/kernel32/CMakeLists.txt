@@ -210,6 +210,7 @@ list(APPEND SOURCE
     LoaderLock.c
     PagingFileOpen.c
     ChildProcessPolicy.c
+    ClosedFileCache.c
     ProcessMitigationPolicy.c
     PriorityBoost.c
     WakePriority.c

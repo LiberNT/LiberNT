@@ -160,6 +160,9 @@ typedef struct _MI_SYSTEM
     ULONG UnusedSegmentCount;
     ULONG UnusedSegmentLimit;
     volatile LONG64 UnusedSegmentHits;
+    PLIST_ENTRY UnusedSegmentSweep;
+    LONG64 UnusedSegmentSweepMark;
+    ULONG64 LowMemoryPages;
     PVOID Context;
     BOOLEAN (*ChargeOwnerCommit)(_In_ PVOID Owner, _In_ LONG64 Pages);
     VOID (*ReturnOwnerCommit)(_In_ PVOID Owner, _In_ LONG64 Pages);
