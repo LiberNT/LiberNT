@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A decoded object identifier fits the size its decoder asked for
+ * PURPOSE:     Object identifiers fit the size their coder asked for and keep every number
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -38,6 +38,15 @@ static const struct
     { "2^31", { 0x2a, 0x88, 0x80, 0x80, 0x80, 0x00 }, 6, "1.2.-2147483648" },
     { "2^32 - 1", { 0x2a, 0x8f, 0xff, 0xff, 0xff, 0x7f }, 6, "1.2.-1" },
     { "2^32", { 0x2a, 0x90, 0x80, 0x80, 0x80, 0x00 }, 6, NULL, CRYPT_E_ASN1_LARGE },
+    { "0.39", { 0x27 }, 1, "0.39" },
+    { "1.0", { 0x28 }, 1, "1.0" },
+    { "2.39", { 0x77 }, 1, "2.39" },
+    { "2.40", { 0x78 }, 1, "2.40" },
+    { "2.47", { 0x7f, 0x01 }, 2, "2.47.1" },
+    { "2.48", { 0x81, 0x00, 0x01 }, 3, "2.48.1" },
+    { "2.999", { 0x88, 0x37, 0x03 }, 3, "2.999.3" },
+    { "largest first number", { 0x8f, 0xff, 0xff, 0xff, 0x7f }, 5, "2.-81" },
+    { "too large first number", { 0x90, 0x80, 0x80, 0x80, 0x00 }, 5, NULL, CRYPT_E_ASN1_LARGE },
 };
 
 static BYTE *AllocateGuarded(DWORD Size)
@@ -144,6 +153,28 @@ static VOID CheckIndirectData(ULONG Case)
     free(Buffer);
 }
 
+static VOID CheckEncode(const char *Name, const char *Text, const BYTE *Data, DWORD Size)
+{
+    SPC_STATEMENT_TYPE Statement;
+    LPSTR Identifier = (LPSTR)Text;
+    DWORD Needed = 0, Written;
+    BYTE *Buffer;
+    BOOL Result;
+
+    Statement.cKeyPurposeId = 1;
+    Statement.rgpszKeyPurposeId = &Identifier;
+    Result = WVTAsn1SpcStatementTypeEncode(X509_ASN_ENCODING, SPC_STATEMENT_TYPE_STRUCT, &Statement, NULL, &Needed);
+    HOST_CHECK_MSG(Result && Needed == Size + 4, "%s: encoding needs %u bytes, expected %u", Name, Needed, Size + 4);
+    if (!Result)
+        return;
+    Buffer = AllocateGuarded(Needed);
+    Result = WVTAsn1SpcStatementTypeEncode(X509_ASN_ENCODING, SPC_STATEMENT_TYPE_STRUCT, &Statement, Buffer, &Needed);
+    Written = GuardBytesWritten(Buffer, Needed);
+    HOST_CHECK_MSG(Result && !Written, "%s: result %d, %u bytes written past the %u of the encoding", Name, Result, Written, Needed);
+    HOST_CHECK_MSG(Buffer[2] == 0x06 && Buffer[3] == Size && !memcmp(Buffer + 4, Data, Size), "%s: wrong bytes", Name);
+    free(Buffer);
+}
+
 int main(void)
 {
     ULONG Case;
@@ -152,6 +183,9 @@ int main(void)
     {
         CheckStatementType(Case);
         CheckIndirectData(Case);
+        if (!Cases[Case].Error && !strchr(Cases[Case].Text, '-'))
+            CheckEncode(Cases[Case].Name, Cases[Case].Text, Cases[Case].Data, Cases[Case].Size);
     }
+    CheckEncode("empty", "", NULL, 0);
     return HOST_CHECK_DONE();
 }

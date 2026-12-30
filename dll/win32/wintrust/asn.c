@@ -511,6 +511,22 @@ BOOL WINAPI WVTAsn1SpcPeImageDataEncode(DWORD dwCertEncodingType,
     return ret;
 }
 
+#ifdef __LIBERNT__
+static DWORD CRYPT_EncodeOidNumber(DWORD number, BYTE *pbEncoded)
+{
+    DWORD i, count = 1;
+
+    while (count < 5 && number >> (7 * count))
+        count++;
+    if (pbEncoded)
+    {
+        for (i = 0; i < count; i++)
+            pbEncoded[i] = ((number >> (7 * (count - 1 - i))) & 0x7f) | (i < count - 1 ? 0x80 : 0);
+    }
+    return count;
+}
+
+#endif
 static BOOL WINAPI CRYPT_AsnEncodeOid(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const void *pvStructInfo, BYTE *pbEncoded,
  DWORD *pcbEncoded)
@@ -519,7 +535,11 @@ static BOOL WINAPI CRYPT_AsnEncodeOid(DWORD dwCertEncodingType,
     DWORD bytesNeeded = 0, lenBytes;
     BOOL ret = TRUE;
     int firstPos = 0;
+#ifdef __LIBERNT__
+    DWORD firstNumber = 0;
+#else
     BYTE firstByte = 0;
+#endif
 
     TRACE("%s\n", debugstr_a(pszObjId));
 
@@ -537,8 +557,13 @@ static BOOL WINAPI CRYPT_AsnEncodeOid(DWORD dwCertEncodingType,
             SetLastError(CRYPT_E_ASN1_ERROR);
             return FALSE;
         }
+#ifdef __LIBERNT__
+        firstNumber = (DWORD)val1 * 40 + val2;
+        bytesNeeded += CRYPT_EncodeOidNumber(firstNumber, NULL);
+#else
         bytesNeeded++;
         firstByte = val1 * 40 + val2;
+#endif
         ptr = pszObjId + firstPos;
         if (*ptr == '.')
         {
@@ -589,12 +614,20 @@ static BOOL WINAPI CRYPT_AsnEncodeOid(DWORD dwCertEncodingType,
             *pbEncoded++ = ASN_OBJECTIDENTIFIER;
             CRYPT_EncodeLen(bytesNeeded - 1 - lenBytes, pbEncoded, &lenBytes);
             pbEncoded += lenBytes;
+#ifdef __LIBERNT__
+            if (pszObjId && *pszObjId)
+#else
             if (pszObjId)
+#endif
             {
                 const char *ptr;
                 int val, pos;
 
+#ifdef __LIBERNT__
+                pbEncoded += CRYPT_EncodeOidNumber(firstNumber, pbEncoded);
+#else
                 *pbEncoded++ = firstByte;
+#endif
                 ptr = pszObjId + firstPos;
                 while (ret && *ptr)
                 {
@@ -1826,6 +1859,91 @@ BOOL WINAPI WVTAsn1SpcPeImageDataDecode(DWORD dwCertEncodingType,
     return ret;
 }
 
+#ifdef __LIBERNT__
+/* FIXME: Leading zero bits and more than 16 components are accepted, and a cut number does not give CRYPT_E_ASN1_RULE */
+static BOOL CRYPT_DecodeOidNumber(const BYTE **data, const BYTE *end, DWORD *number)
+{
+    const BYTE *ptr = *data;
+    DWORD value = 0;
+    BOOL large = FALSE;
+
+    while (ptr < end && (*ptr & 0x80))
+    {
+        large |= (value & 0xfe000000) != 0;
+        value = value << 7 | (*ptr++ & 0x7f);
+    }
+    if (ptr == end)
+    {
+        SetLastError(CRYPT_E_ASN1_CORRUPT);
+        return FALSE;
+    }
+    if (large || (value & 0xfe000000))
+    {
+        SetLastError(CRYPT_E_ASN1_LARGE);
+        return FALSE;
+    }
+    *number = value << 7 | *ptr++;
+    *data = ptr;
+    return TRUE;
+}
+
+static BOOL CRYPT_FormatOid(const BYTE *data, DWORD dataLen, char *text, DWORD *textLen)
+{
+    char part[sizeof("2.-2147483648")];
+    const BYTE *ptr = data, *end = data + dataLen;
+    DWORD number, first;
+    int len;
+
+    *textLen = 0;
+    while (ptr < end)
+    {
+        BOOL isFirst = ptr == data;
+
+        if (!CRYPT_DecodeOidNumber(&ptr, end, &number))
+            return FALSE;
+        if (isFirst)
+        {
+            first = min(number / 40, 2);
+            len = snprintf(part, sizeof(part), "%d.%d", (int)first, (int)(number - first * 40));
+        }
+        else
+            len = snprintf(part, sizeof(part), ".%d", (int)number);
+        if (text)
+            memcpy(text + *textLen, part, len);
+        *textLen += len;
+    }
+    if (text)
+        text[*textLen] = 0;
+    return TRUE;
+}
+
+static BOOL WINAPI CRYPT_AsnDecodeOidIgnoreTag(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
+ void *pvStructInfo, DWORD *pcbStructInfo)
+{
+    DWORD dataLen, textLen, bytesNeeded;
+    const BYTE *data;
+
+    TRACE("%p, %ld, %08lx, %p, %p\n", pbEncoded, cbEncoded, dwFlags,
+     pvStructInfo, pcbStructInfo);
+
+    if (!CRYPT_GetLen(pbEncoded, cbEncoded, &dataLen))
+        return FALSE;
+    data = pbEncoded + 1 + GET_LEN_BYTES(pbEncoded[1]);
+    if (!CRYPT_FormatOid(data, dataLen, NULL, &textLen))
+        return FALSE;
+
+    bytesNeeded = sizeof(LPSTR) + textLen + 1;
+    if (pvStructInfo && *pcbStructInfo < bytesNeeded)
+    {
+        *pcbStructInfo = bytesNeeded;
+        SetLastError(ERROR_MORE_DATA);
+        return FALSE;
+    }
+    *pcbStructInfo = bytesNeeded;
+    return !pvStructInfo || CRYPT_FormatOid(data, dataLen, *(LPSTR *)pvStructInfo, &textLen);
+}
+#else
 static BOOL WINAPI CRYPT_AsnDecodeOidIgnoreTag(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
  void *pvStructInfo, DWORD *pcbStructInfo)
@@ -1857,21 +1975,13 @@ static BOOL WINAPI CRYPT_AsnDecodeOidIgnoreTag(DWORD dwCertEncodingType,
             for (ptr = pbEncoded + 2 + lenBytes; ret &&
              ptr - pbEncoded - 1 - lenBytes < dataLen; )
             {
-#ifdef __LIBERNT__
-                char str[sizeof(".-2147483648")];
-#else
                 /* large enough for ".4000000" */
                 char str[9];
-#endif
                 int val = 0;
 
                 while (ptr - pbEncoded - 1 - lenBytes < dataLen &&
                  (*ptr & 0x80))
                 {
-#ifdef __LIBERNT__
-                    if (val & 0xfe000000)
-                        ret = FALSE;
-#endif
                     val <<= 7;
                     val |= *ptr & 0x7f;
                     ptr++;
@@ -1882,13 +1992,6 @@ static BOOL WINAPI CRYPT_AsnDecodeOidIgnoreTag(DWORD dwCertEncodingType,
                     SetLastError(CRYPT_E_ASN1_CORRUPT);
                     ret = FALSE;
                 }
-#ifdef __LIBERNT__
-                else if (!ret || (val & 0xfe000000))
-                {
-                    SetLastError(CRYPT_E_ASN1_LARGE);
-                    ret = FALSE;
-                }
-#endif
                 else
                 {
                     val <<= 7;
@@ -1942,6 +2045,7 @@ static BOOL WINAPI CRYPT_AsnDecodeOidIgnoreTag(DWORD dwCertEncodingType,
     }
     return ret;
 }
+#endif
 
 static BOOL WINAPI CRYPT_AsnDecodeOid(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
