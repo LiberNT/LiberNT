@@ -224,6 +224,20 @@ OpenEffectiveToken(
 }
 
 /*************************************************************************
+ *                SHSetFolderPathW (SHELL32.232)
+ */
+EXTERN_C
+HRESULT WINAPI
+SHELL32_SHSetFolderPathW(
+    _In_ INT csidl,
+    _In_ HANDLE hToken,
+    _In_ DWORD dwFlags,
+    _In_ LPCWSTR pszPath)
+{
+    return SHSetFolderPathW(csidl, hToken, dwFlags, pszPath);
+}
+
+/*************************************************************************
  *                SHSetFolderPathA (SHELL32.231)
  *
  * @see https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shsetfolderpatha
@@ -839,7 +853,11 @@ SHFindComputer(LPCITEMIDLIST pidlRoot, LPCITEMIDLIST pidlSavedSearch)
     if (FAILED(hr))
     {
         ERR("0x%08X\n", hr);
+#ifdef __LIBERNT__
+        return FALSE;
+#else
         return hr;
+#endif
     }
 
     CMINVOKECOMMANDINFO InvokeInfo = { sizeof(InvokeInfo) };

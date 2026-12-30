@@ -7,7 +7,11 @@
 
 // This program is used in SHChangeNotify and ShellExecCmdLine testcases.
 
-#include "shelltest.h"
+#include <windows.h>
+#include <shlobj.h>
+#include <shellapi.h>
+#include <shlwapi.h>
+#include <strsafe.h>
 #include "shell32_apitest_sub.h"
 #include <assert.h>
 

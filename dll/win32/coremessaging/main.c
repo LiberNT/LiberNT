@@ -141,12 +141,16 @@ static HRESULT WINAPI queue_statics_GetTrustLevel(IDispatcherQueueStatics *iface
                                  trust_level);
 }
 
+HRESULT WINAPI GetDispatcherQueueForCurrentThread(IDispatcherQueue **result)
+{
+    if (!result) return E_POINTER;
+    return dispatcher_queue_get_for_current_thread(result);
+}
+
 static HRESULT WINAPI queue_statics_GetForCurrentThread(IDispatcherQueueStatics *iface, IDispatcherQueue **result)
 {
     TRACE("iface %p, result %p.\n", iface, result);
-
-    if (!result) return E_POINTER;
-    return dispatcher_queue_get_for_current_thread(result);
+    return GetDispatcherQueueForCurrentThread(result);
 }
 
 static const IDispatcherQueueStaticsVtbl queue_statics_vtbl =
@@ -304,3 +308,12 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
     if (*factory) return S_OK;
     return CLASS_E_CLASSNOTAVAILABLE;
 }
+
+/* Public symbols: CoreUICreate@4; the Windows App SDK framework imports it. */
+HRESULT WINAPI CoreUICreate(void *arg)
+{
+    /* TODO: create the CoreUI messaging object; the parameter is undocumented */
+    FIXME("(%p) stub\n", arg);
+    return E_NOTIMPL;
+}
+

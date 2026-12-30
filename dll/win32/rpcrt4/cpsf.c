@@ -157,22 +157,22 @@ static void init_psfactory( CStdPSFactoryBuffer *psfac, const ProxyFileInfo **fi
              * async interfaces */
             void * const *pSrcRpcStubVtbl = (void * const *)&CStdStubBuffer_Vtbl;
             void **pRpcStubVtbl = (void **)&stubs[j]->Vtbl;
+            const MIDL_SERVER_INFO *info = stubs[j]->header.pServerInfo;
+            BOOL delegated = file_list[i]->pDelegatedIIDs && file_list[i]->pDelegatedIIDs[j];
 
-            if (file_list[i]->pDelegatedIIDs && file_list[i]->pDelegatedIIDs[j])
+            if (delegated) pSrcRpcStubVtbl = (void * const *)&CStdStubBuffer_Delegating_Vtbl;
+
+            if (!info || (info->pStubDesc && info->pStubDesc->Version < 0x60002))
             {
                 void **vtbl = proxies[j]->Vtbl;
                 if (file_list[i]->TableVersion > 1) vtbl++;
-                fill_delegated_proxy_table( (IUnknownVtbl *)vtbl, stubs[j]->header.DispatchTableCount );
-                pSrcRpcStubVtbl = (void * const *)&CStdStubBuffer_Delegating_Vtbl;
-            }
-#ifdef __REACTOS__
-            else
-            {
-                void **vtbl = proxies[j]->Vtbl;
-                if (file_list[i]->TableVersion > 1) vtbl++;
-                fill_stubless_null_entries( (IUnknownVtbl *)vtbl, stubs[j]->header.DispatchTableCount );
-            }
+                if (delegated)
+                    fill_delegated_proxy_table( (IUnknownVtbl *)vtbl, stubs[j]->header.DispatchTableCount );
+#ifdef __LIBERNT__
+                else
+                    fill_stubless_null_entries( (IUnknownVtbl *)vtbl, stubs[j]->header.DispatchTableCount );
 #endif
+            }
 
             /* FIXME: an async interface stub gets the synchronous CStdStubBuffer methods; CStdAsyncStubBuffer is not implemented */
             for (k = 0; k < sizeof(IRpcStubBufferVtbl)/sizeof(void *); k++)

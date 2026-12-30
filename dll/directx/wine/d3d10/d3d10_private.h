@@ -30,7 +30,7 @@
 #include "winuser.h"
 #include "objbase.h"
 
-#include "d3d10.h"
+#include "d3d10_1.h"
 #include "d3dcompiler.h"
 #include "utils.h"
 
@@ -118,6 +118,7 @@ struct d3d10_effect_state_object_variable
         D3D10_RASTERIZER_DESC rasterizer;
         D3D10_DEPTH_STENCIL_DESC depth_stencil;
         D3D10_BLEND_DESC blend;
+        D3D10_BLEND_DESC1 blend1;
         struct d3d10_effect_sampler_desc sampler;
     } desc;
     union
@@ -129,6 +130,7 @@ struct d3d10_effect_state_object_variable
         IUnknown *object;
     } object;
     unsigned int index;
+    BOOL unavailable;
     struct d3d10_effect_prop_dependencies dependencies;
 };
 
@@ -263,6 +265,7 @@ enum d3d10_effect_flags
 {
     D3D10_EFFECT_OPTIMIZED = 0x1,
     D3D10_EFFECT_IS_POOL   = 0x2,
+    D3D10_EFFECT_ALLOW_FX_4_1 = 0x4,
 };
 
 struct d3d10_effect_var_array
@@ -314,6 +317,10 @@ HRESULT d3d10_effect_parse(struct d3d10_effect *effect, const void *data, SIZE_T
 /* D3D10Core */
 HRESULT WINAPI D3D10CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapter,
         unsigned int flags, D3D_FEATURE_LEVEL feature_level, ID3D10Device **device);
+#ifdef __LIBERNT__
+HRESULT WINAPI RosD3D10CoreCreateDevice(IDXGIAdapter *adapter, unsigned int flags, D3D_FEATURE_LEVEL feature_level,
+        ID3D10Device **device);
+#endif
 
 /* d3dcompiler_39 function prototypes */
 HRESULT WINAPI D3DCompileFromMemory(const void *data, SIZE_T data_size, const char *filename,

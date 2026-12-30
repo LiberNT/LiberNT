@@ -44,7 +44,7 @@ typedef struct
 } DOC_TEXTBLOCK, *PDOC_TEXTBLOCK;
 
 #define LIF_FLAGSMASK   (LIF_STATE | LIF_ITEMID | LIF_URL)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define LIS_MASK        (LIS_FOCUSED | LIS_ENABLED | LIS_VISITED | LIS_DEFAULTCOLORS)
 #else
 #define LIS_MASK        (LIS_FOCUSED | LIS_ENABLED | LIS_VISITED)
@@ -1333,6 +1333,28 @@ static VOID SYSLINK_Render (const SYSLINK_INFO *infoPtr, HDC hdc, PRECT pRect)
     pRect->bottom = pRect->top + szDoc.cy;
 }
 
+#ifdef __LIBERNT__
+/* Windows 11 asks the parent for its colors and announces the drawing each time the control draws, and once at creation */
+static HBRUSH SYSLINK_BeginDraw(const SYSLINK_INFO *infoPtr, HDC hdc)
+{
+    NMCUSTOMDRAW nmcd;
+    HBRUSH brush;
+
+    brush = (HBRUSH)SendMessageW(infoPtr->Notify, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)infoPtr->Self);
+
+    ZeroMemory(&nmcd, sizeof(nmcd));
+    nmcd.hdr.hwndFrom = infoPtr->Self;
+    nmcd.hdr.idFrom = GetWindowLongPtrW(infoPtr->Self, GWLP_ID);
+    nmcd.hdr.code = NM_CUSTOMDRAW;
+    nmcd.dwDrawStage = CDDS_PREPAINT;
+    nmcd.hdc = hdc;
+    GetClientRect(infoPtr->Self, &nmcd.rc);
+    /* FIXME: the answer to the notification is not acted on */
+    SendMessageW(infoPtr->Notify, WM_NOTIFY, nmcd.hdr.idFrom, (LPARAM)&nmcd);
+    return brush;
+}
+#endif
+
 /***********************************************************************
  * SYSLINK_Draw
  * Draws the SysLink control.
@@ -1343,7 +1365,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
     PDOC_ITEM Current;
     HFONT hOldFont;
     COLORREF OldTextColor, OldBkColor;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     COLORREF TextColor;
 #endif
     HBRUSH hBrush;
@@ -1360,10 +1382,12 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
 
     if(rc.right < 0 || rc.bottom < 0) return 0;
 
+#ifdef __LIBERNT__
+    hBrush = SYSLINK_BeginDraw(infoPtr, hdc);
+    TextColor = GetTextColor(hdc);
+#else
     hBrush = (HBRUSH)SendMessageW(infoPtr->Notify, WM_CTLCOLORSTATIC,
                                   (WPARAM)hdc, (LPARAM)infoPtr->Self);
-#ifdef __REACTOS__
-    TextColor = GetTextColor(hdc);
 #endif
     if (!(infoPtr->Style & LWS_TRANSPARENT))
     {
@@ -1372,7 +1396,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
     }
     else SetBkMode( hdc, TRANSPARENT );
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     DeleteObject(hBrush);
 #endif
 
@@ -1391,7 +1415,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
             if(Current->Type == slText)
             {
                  SelectObject(hdc, infoPtr->Font);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                  SetTextColor(hdc, TextColor);
 #else
                  SetTextColor(hdc, infoPtr->TextColor);
@@ -1403,7 +1427,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
                  BOOL Highlight = (Current == infoPtr->HotItem) ||
                                   ((Current->u.Link.state & LIS_FOCUSED) && infoPtr->HasFocus);
                  SelectObject(hdc, Highlight ? infoPtr->LinkFont : infoPtr->Font);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                  if (Current->u.Link.state & LIS_DEFAULTCOLORS)
                      SetTextColor(hdc, TextColor);
                  else
@@ -2176,6 +2200,7 @@ static LRESULT WINAPI SysLinkWindowProc(HWND hwnd, UINT message,
                 SYSLINK_Render(infoPtr, hdc, &rcClient);
                 ReleaseDC(infoPtr->Self, hdc);
             }
+            InvalidateRect(infoPtr->Self, NULL, TRUE);
         }
         return 0;
     }
@@ -2328,6 +2353,17 @@ static LRESULT WINAPI SysLinkWindowProc(HWND hwnd, UINT message,
         infoPtr->IgnoreReturn = infoPtr->Style & LWS_IGNORERETURN;
         TRACE("SysLink Ctrl creation, hwnd=%p\n", hwnd);
         SYSLINK_SetText(infoPtr, cs->lpszName);
+#ifdef __LIBERNT__
+        {
+            HDC hdc = GetDC(hwnd);
+
+            if (hdc)
+            {
+                SYSLINK_BeginDraw(infoPtr, hdc);
+                ReleaseDC(hwnd, hdc);
+            }
+        }
+#endif
         return 0;
     }
     case WM_DESTROY:
@@ -2375,7 +2411,7 @@ VOID SYSLINK_Register (void)
     WNDCLASSW wndClass;
 
     ZeroMemory (&wndClass, sizeof(wndClass));
-    wndClass.style         = CS_GLOBALCLASS | CS_VREDRAW | CS_HREDRAW;
+    wndClass.style         = CS_GLOBALCLASS;
     wndClass.lpfnWndProc   = SysLinkWindowProc;
     wndClass.cbClsExtra    = 0;
     wndClass.cbWndExtra    = sizeof (SYSLINK_INFO *);

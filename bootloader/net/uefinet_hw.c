@@ -20,9 +20,111 @@
 #define RTL8168_EEM_NORMAL   0x00
 #define RTL8168_EEM_WRITE    0xc0
 
+#define SMBIOS_ANCHOR_64            "_SM3_"
+#define SMBIOS_ANCHOR_32            "_SM_"
+#define SMBIOS_64_TABLE_SIZE_OFFSET 0x0C
+#define SMBIOS_64_TABLE_OFFSET      0x10
+#define SMBIOS_32_TABLE_SIZE_OFFSET 0x16
+#define SMBIOS_32_TABLE_OFFSET      0x18
+#define SMBIOS_HEADER_SIZE          4
+#define SMBIOS_TYPE_SYSTEM          1
+#define SMBIOS_TYPE_END             127
+#define SMBIOS_SYSTEM_UUID_OFFSET   8
+#define SMBIOS_SYSTEM_UUID_SIZE     16
+
 static EFI_GUID EfiPciIoGuid = EFI_PCI_IO_PROTOCOL_GUID;
 static const UINT8 LattePandaFallbackMac[6] =
     {0x02, 0xde, 0xad, 0x10, 0xec, 0x68};
+static UINT8 StationAddress[6];
+static BOOLEAN StationAddressChosen;
+
+/* A NIC without an address of its own gets one from the system UUID: the same on every start of a machine, different between machines. */
+static BOOLEAN
+UefiDeriveStationAddress(
+    _In_reads_(16) const UINT8 *Uuid,
+    _Out_writes_(6) UINT8 *Address)
+{
+    UINT64 Hash = 0xcbf29ce484222325ULL;
+    BOOLEAN AllZero = TRUE;
+    BOOLEAN AllOnes = TRUE;
+    UINTN Index;
+
+    for (Index = 0; Index < 16; Index++)
+    {
+        AllZero = AllZero && Uuid[Index] == 0x00;
+        AllOnes = AllOnes && Uuid[Index] == 0xFF;
+        Hash ^= Uuid[Index];
+        Hash *= 0x100000001b3ULL;
+    }
+    if (AllZero || AllOnes)
+        return FALSE;
+
+    Address[0] = 0x02;
+    for (Index = 1; Index < 6; Index++)
+        Address[Index] = (UINT8)(Hash >> ((Index - 1) * 8));
+    ASSERT((Address[0] & 0x03) == 0x02);
+    return TRUE;
+}
+
+static BOOLEAN
+UefiFindSystemUuid(
+    _Out_writes_(16) UINT8 *Uuid)
+{
+    const UCHAR *Entry = FwGetSmbiosEntryPoint();
+    const UCHAR *Structure;
+    const UCHAR *End;
+    const UCHAR *Next;
+
+    if (!Entry)
+        return FALSE;
+    if (RtlEqualMemory(Entry, SMBIOS_ANCHOR_64, sizeof(SMBIOS_ANCHOR_64) - 1))
+    {
+        Structure = (const UCHAR *)(ULONG_PTR)LeUlonglong(Entry + SMBIOS_64_TABLE_OFFSET);
+        End = Structure + LeUlong(Entry + SMBIOS_64_TABLE_SIZE_OFFSET);
+    }
+    else if (RtlEqualMemory(Entry, SMBIOS_ANCHOR_32, sizeof(SMBIOS_ANCHOR_32) - 1))
+    {
+        Structure = (const UCHAR *)(ULONG_PTR)LeUlong(Entry + SMBIOS_32_TABLE_OFFSET);
+        End = Structure + (Entry[SMBIOS_32_TABLE_SIZE_OFFSET] | (Entry[SMBIOS_32_TABLE_SIZE_OFFSET + 1] << 8));
+    }
+    else
+    {
+        return FALSE;
+    }
+
+    while (Structure &&
+           Structure + SMBIOS_HEADER_SIZE <= End &&
+           Structure[1] >= SMBIOS_HEADER_SIZE &&
+           Structure + Structure[1] < End &&
+           Structure[0] != SMBIOS_TYPE_END)
+    {
+        if (Structure[0] == SMBIOS_TYPE_SYSTEM)
+        {
+            if (Structure[1] < SMBIOS_SYSTEM_UUID_OFFSET + SMBIOS_SYSTEM_UUID_SIZE)
+                return FALSE;
+            RtlCopyMemory(Uuid, Structure + SMBIOS_SYSTEM_UUID_OFFSET, SMBIOS_SYSTEM_UUID_SIZE);
+            return TRUE;
+        }
+        for (Next = Structure + Structure[1]; Next + 1 < End && (Next[0] || Next[1]); Next++)
+            ;
+        Structure = Next + 2;
+    }
+    return FALSE;
+}
+
+static const UINT8 *
+UefiChooseStationAddress(VOID)
+{
+    UINT8 Uuid[SMBIOS_SYSTEM_UUID_SIZE];
+
+    if (!StationAddressChosen)
+    {
+        if (!UefiFindSystemUuid(Uuid) || !UefiDeriveStationAddress(Uuid, StationAddress))
+            RtlCopyMemory(StationAddress, LattePandaFallbackMac, sizeof(StationAddress));
+        StationAddressChosen = TRUE;
+    }
+    return StationAddress;
+}
 
 typedef struct _RTL_REGISTER_IO
 {
@@ -114,12 +216,13 @@ UefiRtlWriteRegister(
 static EFI_STATUS
 UefiRtlProgramMac(
     _In_ EFI_PCI_IO_PROTOCOL *PciIo,
-    _In_ RTL_REGISTER_IO *Registers)
+    _In_ RTL_REGISTER_IO *Registers,
+    _In_reads_(6) const UINT8 *Address)
 {
     EFI_STATUS Status;
     EFI_STATUS RestoreStatus;
     UINT8 RegisterValue;
-    UINT8 ReadBack[sizeof(LattePandaFallbackMac)];
+    UINT8 ReadBack[6];
     UINTN Index;
 
     RegisterValue = RTL8168_EEM_WRITE;
@@ -132,8 +235,8 @@ UefiRtlProgramMac(
         PciIo,
         Registers,
         RTL8168_MAC_REGISTER,
-        sizeof(LattePandaFallbackMac),
-        (VOID *)LattePandaFallbackMac);
+        sizeof(ReadBack),
+        (VOID *)Address);
 
     RegisterValue = RTL8168_EEM_NORMAL;
     RestoreStatus = UefiRtlWriteRegister(
@@ -157,7 +260,7 @@ UefiRtlProgramMac(
 
     for (Index = 0; Index < sizeof(ReadBack); Index++)
     {
-        if (ReadBack[Index] != LattePandaFallbackMac[Index])
+        if (ReadBack[Index] != Address[Index])
             return EFI_DEVICE_ERROR;
     }
 
@@ -239,7 +342,9 @@ UefiLattePandaPrepareNic(VOID)
 
         if (UefiMacIsZero(MacAddress, sizeof(MacAddress)))
         {
-            Status = UefiRtlProgramMac(PciIo, &Registers);
+            const UINT8 *Address = UefiChooseStationAddress();
+
+            Status = UefiRtlProgramMac(PciIo, &Registers, Address);
             if (EFI_ERROR(Status))
             {
                 TRACE("UEFI RTL8168: cannot program fallback MAC (Status %llx)\n",
@@ -247,7 +352,8 @@ UefiLattePandaPrepareNic(VOID)
                 continue;
             }
 
-            TRACE("UEFI RTL8168: programmed fallback MAC 02:de:ad:10:ec:68\n");
+            TRACE("UEFI RTL8168: programmed MAC %02x:%02x:%02x:%02x:%02x:%02x\n",
+                  Address[0], Address[1], Address[2], Address[3], Address[4], Address[5]);
         }
     }
 
@@ -280,8 +386,8 @@ UefiLattePandaFixMac(
     RtlZeroMemory(&Address, sizeof(Address));
     RtlCopyMemory(
         Address.Addr,
-        LattePandaFallbackMac,
-        sizeof(LattePandaFallbackMac));
+        UefiChooseStationAddress(),
+        sizeof(StationAddress));
 
     Status = Snp->StationAddress(Snp, FALSE, &Address);
     if (EFI_ERROR(Status))

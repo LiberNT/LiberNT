@@ -43,6 +43,7 @@
     ROS_SYSCALL_ENTRY( NtCommitEnlistment ) \
     ROS_SYSCALL_ENTRY( NtCompactKeys ) \
     ROS_SYSCALL_ENTRY( NtCompressKey ) \
+    ROS_SYSCALL_ENTRY( NtCopyFileChunk ) \
     ROS_SYSCALL_ENTRY( NtCreateEnlistment ) \
     ROS_SYSCALL_ENTRY( NtCreateEventPair ) \
     ROS_SYSCALL_ENTRY( NtCreateJobSet ) \
@@ -68,6 +69,7 @@
     ROS_SYSCALL_ENTRY( NtExtendSection ) \
     ROS_SYSCALL_ENTRY( NtFlushWriteBuffer ) \
     ROS_SYSCALL_ENTRY( NtFreeUserPhysicalPages ) \
+    ROS_SYSCALL_ENTRY( NtGetCachedSigningLevel ) \
     ROS_SYSCALL_ENTRY( NtGetCurrentProcessorNumberEx ) \
     ROS_SYSCALL_ENTRY( NtGetDevicePowerState ) \
     ROS_SYSCALL_ENTRY( NtGetNotificationResourceManager ) \
@@ -130,6 +132,8 @@
     ROS_SYSCALL_ENTRY( NtRollforwardTransactionManager ) \
     ROS_SYSCALL_ENTRY( NtSaveKeyEx ) \
     ROS_SYSCALL_ENTRY( NtSaveMergedKeys ) \
+    ROS_SYSCALL_ENTRY( NtSerializeBoot ) \
+    ROS_SYSCALL_ENTRY( NtSetCachedSigningLevel ) \
     ROS_SYSCALL_ENTRY( NtSetBootEntryOrder ) \
     ROS_SYSCALL_ENTRY( NtSetBootOptions ) \
     ROS_SYSCALL_ENTRY( NtSetDefaultHardErrorPort ) \
@@ -146,6 +150,8 @@
     ROS_SYSCALL_ENTRY( NtSetSystemEnvironmentValue ) \
     ROS_SYSCALL_ENTRY( NtSetSystemEnvironmentValueEx ) \
     ROS_SYSCALL_ENTRY( NtSetSystemPowerState ) \
+    ROS_SYSCALL_ENTRY( NtSetTimerEx ) \
+    ROS_SYSCALL_ENTRY( NtQuerySecurityAttributesToken ) \
     ROS_SYSCALL_ENTRY( NtSetUuidSeed ) \
     ROS_SYSCALL_ENTRY( NtSinglePhaseReject ) \
     ROS_SYSCALL_ENTRY( NtStartProfile ) \

@@ -514,7 +514,8 @@ Lookup(PNtfsVolume Volume,
 static int
 ProbeReparseLookup(PNtfsVolume Volume,
                    const char* Path,
-                   bool OpenFinal)
+                   bool OpenFinal,
+                   const char* ExpectedPath)
 {
     std::vector<WCHAR> NtfsPath;
     PNtfsFileRecord File = NULL;
@@ -531,14 +532,31 @@ ProbeReparseLookup(PNtfsVolume Volume,
     ULONG QueryLength =
         (ULONG)(NtfsPath.size() - 1);
     NtfsPath.back() = L'X';
-    Status =
-        NtfsMasterFileTableGetFileRecordFromQueryEx(
-            NtfsVolumeGetMft(Volume),
-            NtfsPath.data(),
-            QueryLength,
-            OpenFinal,
-            &RemainingNameLength,
-            &File);
+    auto Lookup = ExpectedPath
+        ? NtfsMasterFileTableGetFileRecordFromQueryCanonical
+        : NtfsMasterFileTableGetFileRecordFromQueryEx;
+    Status = Lookup(NtfsVolumeGetMft(Volume),
+                    NtfsPath.data(),
+                    QueryLength,
+                    OpenFinal,
+                    &RemainingNameLength,
+                    &File);
+    if (ExpectedPath)
+    {
+        std::vector<WCHAR> Expected;
+        if (!Utf8ToNtfsPath(ExpectedPath, Expected))
+        {
+            NtfsFileRecordDestroy(File);
+            return 1;
+        }
+        Expected.back() = L'X';
+        if (NtfsPath != Expected)
+        {
+            fprintf(stderr, "Unexpected path after lookup of %s, expected %s\n", Path, ExpectedPath);
+            NtfsFileRecordDestroy(File);
+            return 1;
+        }
+    }
     printf("0x%08" PRIx32 " %u %u\n",
            (uint32_t)Status,
            RemainingNameLength,
@@ -547,6 +565,8 @@ ProbeReparseLookup(PNtfsVolume Volume,
                     MFTRecordNumber
                : 0);
     NtfsFileRecordDestroy(File);
+    if (ExpectedPath && Status == STATUS_NOT_FOUND)
+        return 0;
     return Status == STATUS_REPARSE ||
            NT_SUCCESS(Status)
         ? 0
@@ -2328,8 +2348,15 @@ struct SecurityRule
 {
     bool Directory;
     bool Recursive;
+    bool Component;
     std::string Path;
     std::vector<UCHAR> Descriptor;
+};
+
+struct SecurityPolicy
+{
+    std::vector<SecurityRule> Rules;
+    std::unordered_set<std::string> Components;
 };
 
 static bool
@@ -2624,16 +2651,55 @@ SecurityRulePath(const std::string& Input)
 }
 
 static bool
-LoadSecurityRules(const char* PolicyPath, std::vector<SecurityRule>& Rules)
+LoadComponentList(const char* PolicyPath,
+                  const std::string& Name,
+                  std::unordered_set<std::string>& Components)
+{
+    std::string ListPath = Name;
+    const char* Slash = strrchr(PolicyPath, '/');
+    FILE* List;
+    char* Line = NULL;
+    size_t Capacity = 0;
+    ssize_t Length;
+    bool Result;
+
+    if (Slash && !ListPath.empty() && ListPath.front() != '/')
+        ListPath.insert(0, PolicyPath, (size_t)(Slash - PolicyPath) + 1);
+    List = fopen(ListPath.c_str(), "rb");
+    if (!List)
+    {
+        fprintf(stderr, "%s: %s\n", ListPath.c_str(), strerror(errno));
+        return false;
+    }
+    while ((Length = getline(&Line, &Capacity, List)) >= 0)
+    {
+        while (Length > 0 &&
+               (Line[Length - 1] == '\n' ||
+                Line[Length - 1] == '\r' ||
+                Line[Length - 1] == ' '))
+        {
+            Line[--Length] = '\0';
+        }
+        if (Length != 0)
+            Components.insert(SecurityRulePath(Line));
+    }
+    Result = feof(List) != 0;
+    free(Line);
+    fclose(List);
+    return Result;
+}
+
+static bool
+LoadSecurityRules(const char* PolicyPath, SecurityPolicy& Policy)
 {
     std::unordered_map<std::string, std::string> Definitions;
-    FILE* Policy = fopen(PolicyPath, "rb");
+    FILE* PolicyFile = fopen(PolicyPath, "rb");
     char* Line = NULL;
     size_t Capacity = 0;
     unsigned long LineNumber = 0;
     bool Result = false;
 
-    if (!Policy)
+    if (!PolicyFile)
     {
         fprintf(stderr, "%s: %s\n", PolicyPath, strerror(errno));
         return false;
@@ -2650,10 +2716,10 @@ LoadSecurityRules(const char* PolicyPath, std::vector<SecurityRule>& Rules)
         ssize_t Length;
         size_t Open;
 
-        Length = getline(&Line, &Capacity, Policy);
+        Length = getline(&Line, &Capacity, PolicyFile);
         if (Length < 0)
         {
-            Result = feof(Policy) != 0;
+            Result = feof(PolicyFile) != 0;
             break;
         }
         LineNumber++;
@@ -2666,6 +2732,12 @@ LoadSecurityRules(const char* PolicyPath, std::vector<SecurityRule>& Rules)
         }
         if (Length == 0)
             continue;
+        if (strncmp(Line, "componentlist ", 14) == 0)
+        {
+            if (!LoadComponentList(PolicyPath, Line + 14, Policy.Components))
+                break;
+            continue;
+        }
 
         Separator = strchr(Line, '=');
         Space = strchr(Line, ' ');
@@ -2696,15 +2768,16 @@ LoadSecurityRules(const char* PolicyPath, std::vector<SecurityRule>& Rules)
         }
         if (Kind == "dir" || Kind == "dirs")
             Rule.Directory = true;
-        else if (Kind == "file" || Kind == "files")
+        else if (Kind == "file" || Kind == "files" || Kind == "components")
             Rule.Directory = false;
         else
             break;
         Rule.Recursive = Kind.back() == 's';
+        Rule.Component = Kind == "components";
         Rule.Path = SecurityRulePath(Name);
         if (!ParseSddl(Value, Rule.Descriptor))
             break;
-        Rules.push_back(std::move(Rule));
+        Policy.Rules.push_back(std::move(Rule));
     }
 
     if (!Result)
@@ -2715,20 +2788,23 @@ LoadSecurityRules(const char* PolicyPath, std::vector<SecurityRule>& Rules)
                 LineNumber);
     }
     free(Line);
-    fclose(Policy);
+    fclose(PolicyFile);
     return Result;
 }
 
 static const SecurityRule*
-FindSecurityRule(const std::vector<SecurityRule>& Rules,
+FindSecurityRule(const SecurityPolicy& Policy,
                  const std::string& Path,
                  bool Directory)
 {
     const SecurityRule* Best = NULL;
 
-    for (const SecurityRule& Rule : Rules)
+    for (const SecurityRule& Rule : Policy.Rules)
     {
         if (Rule.Directory != Directory)
+            continue;
+        assert(!Rule.Component || (Rule.Recursive && !Rule.Directory));
+        if (Rule.Component && Policy.Components.count(Path) == 0)
             continue;
         if (!Rule.Recursive)
         {
@@ -2736,8 +2812,13 @@ FindSecurityRule(const std::vector<SecurityRule>& Rules,
                 Best = &Rule;
             continue;
         }
-        if (Best && (!Best->Recursive || Best->Path.size() > Rule.Path.size()))
+        if (Best &&
+            (!Best->Recursive ||
+             Best->Path.size() > Rule.Path.size() ||
+             (Best->Path.size() == Rule.Path.size() && Best->Component)))
+        {
             continue;
+        }
         if (Rule.Path.empty()
                 ? !Path.empty()
                 : (Path.size() > Rule.Path.size() &&
@@ -2752,7 +2833,7 @@ FindSecurityRule(const std::vector<SecurityRule>& Rules,
 
 static NTSTATUS
 ApplySecurityRules(NtfsFuseState* State,
-                   const std::vector<SecurityRule>& Rules,
+                   const SecurityPolicy& Policy,
                    const std::string& Path,
                    bool IsDirectory)
 {
@@ -2766,7 +2847,7 @@ ApplySecurityRules(NtfsFuseState* State,
     Status = Lookup(State->Volume, Path.empty() ? "/" : Path.c_str(), &File);
     if (NT_SUCCESS(Status))
     {
-        Rule = FindSecurityRule(Rules, SecurityRulePath(Path), IsDirectory);
+        Rule = FindSecurityRule(Policy, SecurityRulePath(Path), IsDirectory);
         if (Rule)
         {
             Status = NtfsFileRecordSetSecurityDescriptor(
@@ -2819,7 +2900,7 @@ ApplySecurityRules(NtfsFuseState* State,
 
     for (const auto& Child : Children)
     {
-        Status = ApplySecurityRules(State, Rules, Child.first, Child.second);
+        Status = ApplySecurityRules(State, Policy, Child.first, Child.second);
         if (!NT_SUCCESS(Status))
             return Status;
     }
@@ -2829,11 +2910,11 @@ ApplySecurityRules(NtfsFuseState* State,
 static int
 ApplySecurityFromPolicy(NtfsFuseState* State, const char* PolicyPath)
 {
-    std::vector<SecurityRule> Rules;
+    SecurityPolicy Policy;
 
-    if (!LoadSecurityRules(PolicyPath, Rules))
+    if (!LoadSecurityRules(PolicyPath, Policy))
         return 1;
-    return NT_SUCCESS(ApplySecurityRules(State, Rules, std::string(), true))
+    return NT_SUCCESS(ApplySecurityRules(State, Policy, std::string(), true))
         ? 0
         : 1;
 }
@@ -5016,12 +5097,19 @@ NtfsLowInit(void* UserData, struct fuse_conn_info* Connection)
     State->WritebackCache = State->Writable && !State->DirectIo && State->WritebackCache &&
                             (Connection->capable & FUSE_CAP_WRITEBACK_CACHE);
     NtfsUseWritebackClockLinux(State->WritebackCache);
+#ifdef FUSE_CAP_HANDLE_KILLPRIV_V2
     if (State->Writable && (Connection->capable & FUSE_CAP_HANDLE_KILLPRIV_V2))
+    {
         Connection->want |= FUSE_CAP_HANDLE_KILLPRIV_V2;
-    else if (State->WritebackCache)
-        Connection->want &= ~FUSE_CAP_HANDLE_KILLPRIV;
-    else if (State->Writable && (Connection->capable & FUSE_CAP_HANDLE_KILLPRIV))
-        Connection->want |= FUSE_CAP_HANDLE_KILLPRIV;
+    }
+    else
+#endif
+    {
+        if (State->WritebackCache)
+            Connection->want &= ~FUSE_CAP_HANDLE_KILLPRIV;
+        else if (State->Writable && (Connection->capable & FUSE_CAP_HANDLE_KILLPRIV))
+            Connection->want |= FUSE_CAP_HANDLE_KILLPRIV;
+    }
     /* mmap of a direct-I/O file fails with ENODEV unless this capability is granted. */
 #ifdef FUSE_CAP_DIRECT_IO_ALLOW_MMAP
     if (State->DirectIo && (Connection->capable & FUSE_CAP_DIRECT_IO_ALLOW_MMAP))
@@ -8342,7 +8430,7 @@ main(int Argc, char** Argv)
     {
         bool OpenFinal;
 
-        if (First + 4 != Argc ||
+        if ((First + 4 != Argc && First + 5 != Argc) ||
             (strcmp(Argv[First + 3], "0") != 0 &&
              strcmp(Argv[First + 3], "1") != 0))
         {
@@ -8360,7 +8448,8 @@ main(int Argc, char** Argv)
         Result = ProbeReparseLookup(
             State.Volume,
             Argv[First + 2],
-            OpenFinal);
+            OpenFinal,
+            First + 5 == Argc ? Argv[First + 4] : nullptr);
         CloseImage(&State);
         return Result;
     }

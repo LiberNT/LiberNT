@@ -76,6 +76,18 @@ typedef struct _GRAPHICS_DEVICE
     PVIDEO_MONITOR_DEVICE pvMonDev;
     PFILE_OBJECT     FileObject;
     DWORD            ProtocolType;
+    volatile LONG    lMonitorEvent;
+    struct _GRAPHICS_DEVICE * pNextEventDevice;     /* Protected by the lock of the monitor events */
+    BOOLEAN          bLeftThisSession;
+    BOOLEAN          bRemoved;                       /* Plug and Play removed it; it is freed once nothing uses it */
+    BOOLEAN          bSourceOff;                     /* This session switched its source off */
+    BOOLEAN          bSourceOnToJoin;                /* Its source went on for a join that is still running */
+    BOOLEAN          bSourceLeftOn;                  /* Its driver failed to switch the source off, which the next join tries again */
+    BOOLEAN          bEventTried;                    /* Its monitor event was tried before the join that is running */
+    BOOLEAN          bMonitorSeen;                   /* It had a monitor when the session last looked for displays that join */
+    SIZEL            sizlOwn;                        /* The size it showed before it was duplicated */
+    SIZEL            sizlStart;                      /* The mode it first joined the desktop in, or joined in as a new display */
+    ULONG            ulStartFrequency;
 } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
 
 typedef struct _PDEVOBJ
@@ -159,12 +171,6 @@ NTAPI
 EngpGetPDEV(
     _In_opt_ PUNICODE_STRING pustrDevice);
 
-NTSTATUS
-NTAPI
-EngpGetPrimaryDisplayNtName(
-    _Out_writes_(cchName) PWSTR pwszName,
-    _In_ SIZE_T cchName);
-
 FORCEINLINE
 VOID
 PDEVOBJ_vReference(
@@ -204,11 +210,68 @@ NTSTATUS
 NTAPI
 InitPDEVImpl(VOID);
 
+PPDEVOBJ
+NTAPI
+PDEVOBJ_pCreatePrinterPDEV(
+    _In_ PUNICODE_STRING pustrDevice,
+    _In_ PDEVMODEW pdm,
+    _In_opt_ PUNICODE_STRING pustrLogAddr,
+    _In_ HANDLE hSpool,
+    _In_ BOOL bSurface);
+
+BOOL
+NTAPI
+PDEVOBJ_bIsUserModePrinterDevice(
+    _In_ HDEV hdev);
+
+CODE_SEG("INIT")
+NTSTATUS
+NTAPI
+InitUMPDImpl(VOID);
+
+struct _LDEVOBJ *
+NTAPI
+UMPD_pldevLoad(VOID);
+
+BOOL
+NTAPI
+UMPD_bCreateContext(
+    _In_ PPDEVOBJ ppdev,
+    _In_ HANDLE hSpool,
+    _In_ PUNICODE_STRING pustrDevice,
+    _In_opt_ PUNICODE_STRING pustrLogAddr);
+
+VOID
+NTAPI
+UMPD_vDeleteContext(
+    _In_ PPDEVOBJ ppdev);
+
+BOOL
+NTAPI
+UMPD_bIsCurrentProcessDevice(
+    _In_ PPDEVOBJ ppdev);
+
+VOID
+NTAPI
+FreePDEVImpl(VOID);
+
 PSIZEL
 FASTCALL
 PDEVOBJ_sizl(
     _In_ PPDEVOBJ ppdev,
     _Out_ PSIZEL psizl);
+
+VOID
+NTAPI
+PDEVOBJ_vGetDeviceSize(
+    _In_ PPDEVOBJ ppdev,
+    _Out_ PSIZEL pszlPixel,
+    _Out_ PSIZEL pszlMm);
+
+BOOL
+NTAPI
+PDEVOBJ_bIsScaled(
+    _In_ PPDEVOBJ ppdev);
 
 BOOL
 NTAPI
@@ -235,8 +298,9 @@ BOOL
 NTAPI
 PDEVOBJ_bSwitchMultiDisplayMode(
     _Inout_ PMDEVOBJ pmdev,
-    _Inout_ PPDEVOBJ ppdevDisplay,
-    _In_ PDEVMODEW pdm);
+    _In_ ULONG cDisplays,
+    _In_reads_(cDisplays) PPDEVOBJ *appdevDisplay,
+    _In_reads_(cDisplays) PDEVMODEW *apdm);
 
 BOOL
 NTAPI
@@ -251,6 +315,38 @@ PDEVOBJ_vEnableDisplay(
 BOOL
 PDEVOBJ_bDisableDisplay(
     _Inout_ PPDEVOBJ ppdev);
+
+BOOL
+NTAPI
+PDEVOBJ_bMoveToDisplay(
+    _Inout_ PPDEVOBJ ppdev,
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PDEVMODEW pdm);
+
+BOOL
+NTAPI
+PDEVOBJ_bReturnToDetachedDisplay(
+    _Inout_ PPDEVOBJ ppdev);
+
+extern PPDEVOBJ gppdevDetached;
+
+BOOL
+NTAPI
+PDEVOBJ_bParkDetachedDisplay(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PDEVMODEW pdm);
+
+VOID
+NTAPI
+PDEVOBJ_vReleaseDetachedDisplay(VOID);
+
+PPDEVOBJ
+NTAPI
+EngpGetDetachedPDEV(VOID);
+
+BOOL
+PDEVOBJ_bGraphicsDeviceInUse(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
 
 PPDEVOBJ
 PDEVOBJ_Create(

@@ -520,7 +520,8 @@ static void Test_UmdDriverVersion(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HANDLE 
 {
     D3DKMT_UMD_DRIVER_VERSION uv;
     D3DKMT_UMDFILENAMEINFO name;
-    NTSTATUS st, name_st;
+    D3DKMT_ADAPTERTYPE type;
+    NTSTATUS st, name_st, type_st;
 
     memset(&name, 0, sizeof(name));
     name.Version = KMTUMDVERSION_DX9;
@@ -532,7 +533,13 @@ static void Test_UmdDriverVersion(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HANDLE 
               (unsigned long long)uv.DriverVersion.QuadPart);
     else
         trace("UMD_DRIVER_VERSION not available (0x%08lX)\n", (long)st);
-    if (NT_SUCCESS(name_st) && name.UmdFileName[0])
+    memset(&type, 0, sizeof(type));
+    type_st = QueryAI(pfn, h, KMTQAITYPE_ADAPTERTYPE, &type, sizeof(type));
+    if (NT_SUCCESS(type_st) && type.SoftwareDevice)
+    {
+        ok(st == STATUS_OBJECT_NAME_NOT_FOUND, "UMD_DRIVER_VERSION of a software adapter: 0x%08lX\n", (long)st);
+    }
+    else if (NT_SUCCESS(name_st) && name.UmdFileName[0])
     {
         ok(NT_SUCCESS(st), "UMD_DRIVER_VERSION failed (0x%08lX) for a published UMD\n", (long)st);
         ok(!NT_SUCCESS(st) || uv.DriverVersion.QuadPart != 0, "UMD_DRIVER_VERSION is zero\n");
@@ -968,6 +975,105 @@ static void Test_DisplayNamesAndCaps(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HAND
  * START_TEST: exhaustive selector sweep
  * -------------------------------------------------------------------------- */
 
+/* A full display adapter takes the boot display over from the software fallback and alone reports PostDevice. */
+static void Test_PostDevice(PFND3DKMT_QUERYADAPTERINFO pfn)
+{
+    PFND3DKMT_ENUMADAPTERS2 pfnEnum = (PFND3DKMT_ENUMADAPTERS2)LoadD3DKMTProc("D3DKMTEnumAdapters2");
+    PFND3DKMT_CLOSEADAPTER pfnClose = (PFND3DKMT_CLOSEADAPTER)LoadD3DKMTProc("D3DKMTCloseAdapter");
+    D3DKMT_ADAPTERINFO Adapters[16];
+    D3DKMT_ENUMADAPTERS2 Enum;
+    ULONG i, PostCount = 0, FullDisplayCount = 0, SoftwarePostCount = 0;
+
+    if (!pfnEnum || !pfnClose)
+    {
+        skip("D3DKMTEnumAdapters2 or D3DKMTCloseAdapter not exported by gdi32.dll\n");
+        return;
+    }
+    memset(&Enum, 0, sizeof(Enum));
+    Enum.NumAdapters = ARRAYSIZE(Adapters);
+    Enum.pAdapters = Adapters;
+    if (!NT_SUCCESS(pfnEnum(&Enum)))
+    {
+        skip("D3DKMTEnumAdapters2 failed\n");
+        return;
+    }
+    for (i = 0; i < Enum.NumAdapters; i++)
+    {
+        D3DKMT_ADAPTERTYPE Type;
+        D3DKMT_CLOSEADAPTER Close;
+        NTSTATUS st;
+
+        memset(&Type, 0, sizeof(Type));
+        st = QueryAI(pfn, Adapters[i].hAdapter, KMTQAITYPE_ADAPTERTYPE, &Type, sizeof(Type));
+        trace("adapter %lu luid %08lx:%08lx type 0x%x (0x%lx)\n", i, Adapters[i].AdapterLuid.HighPart,
+              Adapters[i].AdapterLuid.LowPart, Type.Value, st);
+        if (NT_SUCCESS(st))
+        {
+            if (Type.DisplaySupported && !Type.SoftwareDevice)
+                FullDisplayCount++;
+            if (Type.PostDevice)
+                PostCount++;
+            if (Type.PostDevice && Type.SoftwareDevice)
+                SoftwarePostCount++;
+        }
+        Close.hAdapter = Adapters[i].hAdapter;
+        pfnClose(&Close);
+    }
+    ok(SoftwarePostCount == 0, "%lu software adapters report PostDevice\n", SoftwarePostCount);
+    if (FullDisplayCount == 0)
+    {
+        ok(PostCount == 0, "no full display adapter, yet %lu adapters report PostDevice\n", PostCount);
+        return;
+    }
+    /* The firmware display may belong to the display-only Basic Display adapter, which reports no PostDevice. */
+    ok(PostCount <= 1, "%lu full display adapters, %lu report PostDevice\n", FullDisplayCount, PostCount);
+}
+
+/* An adapter renders only through the user-mode or OpenGL driver that it names */
+static void Test_RenderDriver(PFND3DKMT_QUERYADAPTERINFO pfn)
+{
+    D3DKMT_ENUMADAPTERS2 Enum;
+    D3DKMT_ADAPTERINFO Adapters[16];
+    D3DKMT_CLOSEADAPTER Close;
+    D3DKMT_ADAPTERTYPE Type;
+    D3DKMT_UMDFILENAMEINFO Name;
+    D3DKMT_OPENGLINFO OpenGl;
+    BOOL Named;
+    UINT i, Version;
+    NTSTATUS Status;
+    LOAD_D3DKMT(D3DKMTCloseAdapter);
+    LOADFN(PFND3DKMT_ENUMADAPTERS2, pEnum, "D3DKMTEnumAdapters2");
+
+    memset(&Enum, 0, sizeof(Enum));
+    Enum.NumAdapters = ARRAYSIZE(Adapters);
+    Enum.pAdapters = Adapters;
+    Status = pEnum(&Enum);
+    ok(NT_SUCCESS(Status), "D3DKMTEnumAdapters2 failed 0x%08lX\n", (long)Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    for (i = 0; i < Enum.NumAdapters; i++)
+    {
+        Named = FALSE;
+        for (Version = KMTUMDVERSION_DX9; Version < NUM_KMTUMDVERSIONS && !Named; Version++)
+        {
+            memset(&Name, 0, sizeof(Name));
+            Name.Version = (KMTUMDVERSION)Version;
+            Named = NT_SUCCESS(QueryAI(pfn, Adapters[i].hAdapter, KMTQAITYPE_UMDRIVERNAME, &Name, sizeof(Name))) &&
+                    Name.UmdFileName[0] != 0;
+        }
+        memset(&OpenGl, 0, sizeof(OpenGl));
+        if (!Named)
+            Named = NT_SUCCESS(QueryAI(pfn, Adapters[i].hAdapter, KMTQAITYPE_UMOPENGLINFO, &OpenGl, sizeof(OpenGl))) &&
+                    OpenGl.UmdOpenGlIcdFileName[0] != 0;
+        memset(&Type, 0, sizeof(Type));
+        Status = QueryAI(pfn, Adapters[i].hAdapter, KMTQAITYPE_ADAPTERTYPE, &Type, sizeof(Type));
+        ok(NT_SUCCESS(Status), "ADAPTERTYPE of adapter %u failed 0x%08lX\n", i, (long)Status);
+        ok(!Type.RenderSupported || Named, "Adapter %u supports rendering without a user-mode driver\n", i);
+        Close.hAdapter = Adapters[i].hAdapter;
+        pfnD3DKMTCloseAdapter(&Close);
+    }
+}
+
 START_TEST(D3dkmtAdapterInfo)
 {
     PFND3DKMT_QUERYADAPTERINFO pfn;
@@ -982,6 +1088,9 @@ START_TEST(D3dkmtAdapterInfo)
         skip("D3DKMTQueryAdapterInfo not exported by gdi32.dll\n");
         return;
     }
+
+    Test_PostDevice(pfn);
+    Test_RenderDriver(pfn);
 
     hAdapter = OpenAdapterFromDisplay1();
     if (!hAdapter)

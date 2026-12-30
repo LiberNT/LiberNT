@@ -8,6 +8,9 @@
 
 #include <ntoskrnl.h>
 #include "pspriv.h"
+#ifdef KDBG
+#include "../kdbg/kdbbreak.h"
+#endif
 #define NDEBUG
 #include <debug.h>
 
@@ -41,20 +44,21 @@ NTAPI
 PspCatchCriticalBreak(
     _In_ PCSTR Message,
     _In_ PVOID Object,
-    _In_ PCSTR ImageName)
+    _In_ BOOLEAN IsThread,
+    _In_ PCSTR ImageName,
+    _In_ NTSTATUS ExitStatus)
 {
-    UNREFERENCED_PARAMETER(Object);
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, Message, Object, ImageName, ExitStatus);
 
     if (!KdDebuggerEnabled || KdDebuggerNotPresent)
     {
         KeBugCheckEx(CRITICAL_PROCESS_DIED,
                      (ULONG_PTR)Object,
-                     0,
+                     IsThread,
                      0,
                      0);
     }
 
-    DbgPrint(Message, ImageName);
     DbgBreakPoint();
 }
 
@@ -120,14 +124,15 @@ PspNotifyExceptionPortOfExit(
 }
 
 /*
- * A user-mode APC that was queued but never delivered is dropped here. A
+ * An APC that was queued but never delivered is dropped here. A
  * thread on its way out will not run one, and whoever queued it has no claim
  * on the memory the control block sits in.
  */
 static
 VOID
-PspDrainUserApcs(
-    _In_ PETHREAD Thread)
+PspDrainApcs(
+    _In_ PETHREAD Thread,
+    _In_ KPROCESSOR_MODE Mode)
 {
     PLIST_ENTRY First;
     PLIST_ENTRY Entry;
@@ -137,7 +142,7 @@ PspDrainUserApcs(
     /* A timer still set by the thread could queue its APC again while the ring below is walked */
     ASSERT(IsListEmpty(&Thread->ActiveTimerListHead));
 
-    First = KeFlushQueueApc(&Thread->Tcb, UserMode);
+    First = KeFlushQueueApc(&Thread->Tcb, Mode);
     if (First == NULL) return;
 
     /* What comes back is the list with its head taken out, so it is a ring */
@@ -149,7 +154,7 @@ PspDrainUserApcs(
         Entry = Entry->Flink;
 
         if (Apc->RundownRoutine != NULL) Apc->RundownRoutine(Apc);
-        else ExFreePool(Apc);
+        else if (Mode == UserMode) ExFreePool(Apc);
     } while (Entry != First);
 }
 
@@ -249,16 +254,18 @@ PspExitThread(
 
     PAGED_CODE();
 
+    InterlockedCompareExchange((PLONG)&Thread->ExitStatus, ExitStatus, STATUS_PENDING);
     PspSetCrossThreadFlag(Thread, CT_TERMINATED_BIT);
 
     if (Thread->BreakOnTermination)
     {
-        PspCatchCriticalBreak("Terminating critical thread 0x%p\n",
+        PspCatchCriticalBreak("Terminating critical thread 0x%p (in %s), exit status 0x%08lx\n",
                               Thread,
-                              (PCSTR)Process->ImageFileName);
+                              TRUE,
+                              (PCSTR)Process->ImageFileName,
+                              ExitStatus);
     }
 
-    Thread->ExitStatus = ExitStatus;
     KeQuerySystemTime(&Thread->ExitTime);
 
     /*
@@ -270,7 +277,7 @@ PspExitThread(
     IoCancelThreadIo(Thread);
     ExTimerRundown();
     CmpFlushNotifyThread(Thread);
-    PspDrainUserApcs(Thread);
+    PspDrainApcs(Thread, UserMode);
     PspSendTerminationMessages(Thread);
     LpcExitThread(Thread);
     DbgkCloseThreadDebugObject(Thread);
@@ -289,6 +296,7 @@ PspExitThread(
     PspRundownPropertySet(&Thread->PropertySet);
     PopReleaseThreadPowerObject(Thread->LegacyPowerObject);
     Thread->LegacyPowerObject = NULL;
+    PopRemoveShutdownWait(Thread);
 
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&Process->ProcessLock);
@@ -298,7 +306,7 @@ PspExitThread(
 
     if (LastThread)
     {
-        Process->ProcessExiting = TRUE;
+        PspSetProcessFlag(Process, PSF_PROCESS_EXITING_BIT);
         if (Process->ExitStatus == STATUS_PENDING)
             Process->ExitStatus = ExitStatus;
     }
@@ -327,7 +335,8 @@ PspExitThread(
     if (Teb != NULL)
     {
         /* The last thread's stack and TEB went with the address space PspExitProcess cleaned */
-        if (!LastThread)
+        /* A thread the process exit ended keeps them for the DLL_PROCESS_DETACH code that still reaches them */
+        if (!LastThread && !Process->ProcessExiting)
         {
             PspReleaseUserStack(Teb);
             MmDeleteTeb(Process, Teb);
@@ -338,6 +347,12 @@ PspExitThread(
     PspRunLegoRoutine(&Thread->Tcb);
 
     KeDisableThreadApcQueueing(&Thread->Tcb);
+
+    ASSERT(Thread->Tcb.CombinedApcDisable == 0);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!IsListEmpty(&Thread->Tcb.ApcState.ApcListHead[KernelMode])) KiCheckForKernelApcDelivery();
+    PspDrainApcs(Thread, KernelMode);
+    PspDrainApcs(Thread, UserMode);
 
     /* The scheduler does not come back to a terminated thread */
     KeTerminateThread(0);
@@ -357,31 +372,37 @@ PspExitProcess(
 
     PAGED_CODE();
 
-    Process->ProcessExiting = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_EXITING_BIT);
     KeQuerySystemTime(&Process->ExitTime);
 
     if (!LastThread) return;
 
     if (Process->BreakOnTermination)
     {
-        PspCatchCriticalBreak("Terminating critical process 0x%p (%s)\n",
+        PspCatchCriticalBreak("Terminating critical process 0x%p (%s), exit status 0x%08lx\n",
                               Process,
-                              (PCSTR)Process->ImageFileName);
+                              FALSE,
+                              (PCSTR)Process->ImageFileName,
+                              Process->ExitStatus);
     }
 
     if (Process->PicoCreated) PspPicoProcessExit(Process);
 
     if (Process->CreateReported)
     {
-        Process->CreateReported = FALSE;
-        Process->ExitProcessReported = TRUE;
-        PspRunCreateProcessNotifyRoutines(Process, FALSE);
+        PspClearProcessFlag(Process, PSF_CREATE_REPORTED_BIT);
+        PspSetProcessFlag2(Process, PSF2_EXIT_PROCESS_REPORTED_BIT);
+        PspRunCreateProcessNotifyRoutines(Process, NULL);
     }
 
     ObKillProcess(Process);
+    ExpWnfExitProcess(Process);
 
     if (Process->DebugPort != NULL) DbgkExitProcess(Process->ExitStatus);
 
+#ifdef KDBG
+    KdbProcessExit(Process);
+#endif
     MmCleanProcessAddressSpace(Process);
 
     /* With no view of it left the process lets go of its image, so whoever waited for it may replace the file */
@@ -423,6 +444,7 @@ PsExitSpecialApc(
 
     *NormalRoutine = NULL;
 
+    KeAlertThread(KeGetCurrentThread(), UserMode);
     KeInitializeApc(Apc,
                     KeGetCurrentThread(),
                     OriginalApcEnvironment,
@@ -448,6 +470,13 @@ PspExitNormalApc(
     PAGED_CODE();
 
     ExFreePoolWithTag(SystemArgument1, TAG_PS_APC);
+    /* A thread already on its way out, for one it began itself, does not start again */
+    if (InterlockedCompareExchange((PLONG)&PsGetCurrentThread()->ExitStatus,
+                                   (LONG)(ULONG_PTR)NormalContext,
+                                   STATUS_PENDING) != STATUS_PENDING)
+    {
+        return;
+    }
     PspExitThread((NTSTATUS)(ULONG_PTR)NormalContext);
 }
 
@@ -510,11 +539,16 @@ PspTerminateThreadByPointer(
                     KernelMode,
                     (PVOID)(ULONG_PTR)ExitStatus);
 
+    /* A thread that no longer takes APCs is already past the point where it could be stopped from ending */
     if (!KeInsertQueueApc(Apc, Apc, NULL, 2))
     {
         ExFreePoolWithTag(Apc, TAG_PS_APC);
-        return STATUS_UNSUCCESSFUL;
+        return STATUS_SUCCESS;
     }
+
+    /* An alertable wait, in either mode, ends with STATUS_ALERTED when the thread is told to end */
+    /* Woken only once the APC is queued: a thread that sees it is ending must not get back to user mode first */
+    KeAlertThread(&Thread->Tcb, KernelMode);
 
     /*
      * A thread waiting in user mode has to be woken for the APC to run, and
@@ -522,6 +556,8 @@ PspTerminateThreadByPointer(
      */
     if (Thread->Tcb.State == Terminated) return STATUS_SUCCESS;
 
+    /* An alertable wait in kernel mode ends with STATUS_ALERTED so the thread reaches its exit */
+    KeAlertThread(&Thread->Tcb, KernelMode);
     KeForceResumeThread(&Thread->Tcb);
     return STATUS_SUCCESS;
 }
@@ -546,16 +582,20 @@ PspTerminateProcessThreads(
 
     if (Process->BreakOnTermination)
     {
-        PspCatchCriticalBreak("Terminating critical process 0x%p (%s)\n",
+        PspCatchCriticalBreak("Terminating critical process 0x%p (%s), exit status 0x%08lx\n",
                               Process,
-                              (PCSTR)Process->ImageFileName);
+                              FALSE,
+                              (PCSTR)Process->ImageFileName,
+                              ExitStatus);
     }
 
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&Process->ProcessLock);
-    if (Process->ExitStatus == STATUS_PENDING) Process->ExitStatus = ExitStatus;
+    /* A process that never had a thread has no exit to report */
+    if (Process->ExitStatus == STATUS_PENDING && (!IsListEmpty(&Process->ThreadListHead) || Process->PicoCreated))
+        Process->ExitStatus = ExitStatus;
     WasExiting = (BOOLEAN)Process->ProcessExiting;
-    Process->ProcessExiting = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_EXITING_BIT);
     ExReleasePushLockExclusive(&Process->ProcessLock);
     KeLeaveCriticalRegion();
 
@@ -578,6 +618,13 @@ PspTerminateProcessThreads(
     /* No last thread will tell the provider that a pico process with none has ended */
     if (Status == STATUS_NOTHING_TO_TERMINATE && !WasExiting && Process->PicoCreated)
         PspPicoProcessExit(Process);
+
+    /* With no last thread to run its exit, the process gives up its handles and is signalled here */
+    if (Status == STATUS_NOTHING_TO_TERMINATE && !WasExiting)
+    {
+        ObClearProcessHandleTable(Process);
+        KeSetProcess(&Process->Pcb, 0, FALSE);
+    }
 
     if (EndCaller && THREAD_TO_PROCESS(Self) == Process)
     {
@@ -662,7 +709,7 @@ PspDeleteThread(
             KeEnterCriticalRegion();
             ExAcquirePushLockExclusive(&Process->ProcessLock);
             RemoveEntryList(&Thread->ThreadListEntry);
-            Thread->ThreadInserted = FALSE;
+            PspClearCrossThreadFlag(Thread, CT_THREAD_INSERTED_BIT);
             ExReleasePushLockExclusive(&Process->ProcessLock);
             KeLeaveCriticalRegion();
         }
@@ -685,7 +732,9 @@ PspDeleteProcess(
 
     PAGED_CODE();
 
-    Process->ProcessDelete = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_DELETE_BIT);
+
+    /* FIXME: a process deleted without ever having had a thread keeps the handles it inherited open */
 
     /* A process deleted without having exited leaves its jobs while it still has its identifier */
     PspRemoveProcessFromJob(Process);
@@ -703,7 +752,7 @@ PspDeleteProcess(
         RemoveEntryList(&Process->ActiveProcessLinks);
         ExReleasePushLockExclusive(&PspActiveProcessLock);
         KeLeaveCriticalRegion();
-        Process->ProcessInserted = FALSE;
+        PspClearProcessFlag(Process, PSF_PROCESS_INSERTED_BIT);
     }
 
     PspDeleteProcessSecurity(Process);
@@ -769,7 +818,7 @@ PspDeleteProcess(
     if (Process->HasAddressSpace)
     {
         MmDeleteProcessAddressSpace(Process);
-        Process->HasAddressSpace = FALSE;
+        PspClearProcessFlag(Process, PSF_HAS_ADDRESS_SPACE_BIT);
     }
 
     KeUninitializeProcess(&Process->Pcb);
@@ -920,9 +969,6 @@ NtTerminateProcess(
     /* The caller does not come back, so it ends only once this call holds nothing */
     if (EndCaller) PspTerminateThreadByPointer(PsGetCurrentThread(), ExitStatus, TRUE);
 
-    /* Nothing was running in it, so there was nothing to end */
-    if (Status == STATUS_NOTHING_TO_TERMINATE) return STATUS_SUCCESS;
-
     return Status;
 }
 
@@ -967,17 +1013,17 @@ NtTerminateThread(
         return STATUS_INVALID_HANDLE;
     }
 
-    if (Thread->Terminated)
-    {
-        ObDereferenceObject(Thread);
-        return STATUS_THREAD_IS_TERMINATING;
-    }
-
     /* A thread ending itself does not come back, so it lets go of the object first: running keeps it alive */
     if (Thread == Self)
     {
         ObDereferenceObject(Thread);
         return PspTerminateThreadByPointer(Thread, ExitStatus, TRUE);
+    }
+
+    if (Thread->Terminated)
+    {
+        ObDereferenceObject(Thread);
+        return STATUS_THREAD_IS_TERMINATING;
     }
 
     Status = PspTerminateThreadByPointer(Thread, ExitStatus, FALSE);

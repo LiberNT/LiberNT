@@ -136,7 +136,8 @@ FASTCALL
 FindSystemTimer(PMSG pMsg)
 {
   PLIST_ENTRY pLE;
-  PTIMER pTmr = NULL;
+  PTIMER pTmr, RetTmr = NULL;
+  PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
 
   TimerEnterExclusive();
   pLE = TimersListHead.Flink;
@@ -144,15 +145,20 @@ FindSystemTimer(PMSG pMsg)
   {
     pTmr = CONTAINING_RECORD(pLE, TIMER, ptmrList);
 
-    if ( pMsg->lParam == (LPARAM)pTmr->pfn &&
-         (pTmr->flags & TMRF_SYSTEM) )
+    if ( (pTmr->flags & (TMRF_SYSTEM|TMRF_RIT)) == TMRF_SYSTEM &&
+         pTmr->pti == pti &&
+         pTmr->nID == pMsg->wParam &&
+         (pTmr->pWnd ? UserHMGetHandle(pTmr->pWnd) : NULL) == pMsg->hwnd )
+    {
+       RetTmr = pTmr;
        break;
+    }
 
     pLE = pLE->Flink;
   }
   TimerLeave();
 
-  return pTmr;
+  return RetTmr;
 }
 
 BOOL
@@ -264,6 +270,7 @@ IntSetTimer( PWND Window,
         else
            pTmr->pti = PsGetCurrentThreadWin32Thread();
      }
+     ASSERT(pTmr->pti == NULL || !(pTmr->pti->TIF_flags & TIF_INCLEANUP) || pTmr->pti == PsGetCurrentThreadWin32Thread());
 
      pTmr->pWnd    = Window;
      pTmr->cmsCountdown = Elapse;
@@ -682,6 +689,23 @@ InitTimerImpl(VOID)
    InitializeListHead(&TimersListHead);
 
    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+FreeTimerImpl(VOID)
+{
+   if (Mutex == NULL)
+      return;
+   ASSERT(IsListEmpty(&TimersListHead));
+   ExDeleteResourceLite(&TimerLock);
+   if (WindowLessTimersBitMapBuffer)
+   {
+      ExFreePoolWithTag(WindowLessTimersBitMapBuffer, TAG_TIMERBMP);
+      WindowLessTimersBitMapBuffer = NULL;
+   }
+   ExFreePoolWithTag(Mutex, TAG_INTERNAL_SYNC);
+   Mutex = NULL;
 }
 
 UINT_PTR

@@ -134,6 +134,12 @@ static void CreateObjectsFromPersistFolder()
         hr = spFolder->QueryInterface(IID_PPV_ARG(IDropTarget, &spDropTarget));
         ok_hex(hr, E_NOINTERFACE);
 
+        // The drop target is a view object of the folder
+        CComPtr<IDropTarget> spViewDropTarget;
+        hr = spShellFolder->CreateViewObject(NULL, IID_PPV_ARG(IDropTarget, &spViewDropTarget));
+        ok_hex(hr, S_OK);
+        ok(spViewDropTarget != NULL, "No drop target\n");
+
         CComPtr<IExtractIconW> spExtractIcon;
         hr = spFolder->QueryInterface(IID_PPV_ARG(IExtractIconW, &spExtractIcon));
         ok_hex(hr, E_NOINTERFACE);

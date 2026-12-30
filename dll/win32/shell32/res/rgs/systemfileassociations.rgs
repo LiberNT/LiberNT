@@ -116,11 +116,7 @@ HKCR
         }
         NoRemove audio
         {
-            NoRemove DefaultIcon = e '%%SystemRoot%%\system32\mplay32.exe,-10'
-            NoRemove OpenWithList
-            {
-                NoRemove mplay32.exe
-            }
+            NoRemove DefaultIcon = e '%%SystemRoot%%\system32\shell32.dll,-225'
         }
         NoRemove image
         {
@@ -146,11 +142,7 @@ HKCR
         }
         NoRemove video
         {
-            NoRemove DefaultIcon = e '%%SystemRoot%%\system32\mplay32.exe,-10'
-            NoRemove OpenWithList
-            {
-                NoRemove mplay32.exe
-            }
+            NoRemove DefaultIcon = e '%%SystemRoot%%\system32\shell32.dll,-224'
         }
     }
 }

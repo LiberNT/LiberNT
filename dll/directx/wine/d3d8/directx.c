@@ -287,8 +287,8 @@ static HRESULT WINAPI d3d8_CheckDeviceFormat(IDirect3D8 *iface, UINT adapter, D3
 
         case D3DRTYPE_VERTEXBUFFER:
         case D3DRTYPE_INDEXBUFFER:
-            wined3d_rtype = WINED3D_RTYPE_BUFFER;
-            break;
+            WARN("Buffer resource type %#x has no format support.\n", resource_type);
+            return D3DERR_INVALIDCALL;
 
         default:
             FIXME("Unhandled resource type %#x.\n", resource_type);

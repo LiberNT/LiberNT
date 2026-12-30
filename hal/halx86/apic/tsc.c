@@ -25,9 +25,21 @@ ULONG64 TscCalibrationArray[NUM_SAMPLES];
 #define SAMPLE_FREQUENCY ((32768 << 1) >> RTC_MODE)
 
 #define PM_TIMER_FREQUENCY 3579545UL
-#define PM_CALIBRATION_TICKS (PM_TIMER_FREQUENCY / 20) /* 50 ms */
-#define PM_CALIBRATION_MIN_TICKS (PM_TIMER_FREQUENCY / 100) /* 10 ms */
 #define PM_CALIBRATION_MAX_POLLS 1000000UL
+
+/* IA-PC HPET: capabilities with the period in femtoseconds, configuration, main counter */
+#define HPET_GENERAL_CAPABILITIES 0x000
+#define HPET_GENERAL_CONFIGURATION 0x010
+#define HPET_MAIN_COUNTER 0x0F0
+#define HPET_ENABLE_CNF 0x1
+#define HPET_MIN_PERIOD_FS 1000000UL
+#define HPET_MAX_PERIOD_FS 100000000UL
+
+/* The RTC gives NUM_SAMPLES interrupts in a few milliseconds; one that never
+ * interrupts is given up on after 2^30 TSC ticks, a fraction of a second. */
+#define RTC_CALIBRATION_MAX_TSC_TICKS (1ULL << 30)
+
+typedef ULONG (*PHALP_READ_COUNTER)(PVOID Context);
 
 /* PRIVATE FUNCTIONS *********************************************************/
 
@@ -88,27 +100,46 @@ HalpReadHypervisorFrequency(
 }
 
 static
-BOOLEAN
-HalpCalibrateTscWithPmTimer(OUT PULONG64 Frequency)
+ULONG
+HalpReadPmTimerCounter(PVOID Context)
 {
-    ULONG Port, Mask, Start, Elapsed, Poll, Sample, Attempt;
+    return READ_PORT_ULONG((PULONG)Context);
+}
+
+static
+ULONG
+HalpReadHpetCounter(PVOID Context)
+{
+    return READ_REGISTER_ULONG((PULONG)((PUCHAR)Context + HPET_MAIN_COUNTER));
+}
+
+static
+BOOLEAN
+HalpCalibrateTscWithCounter(
+    _In_ PHALP_READ_COUNTER ReadCounter,
+    _In_ PVOID Context,
+    _In_ ULONG CounterFrequency,
+    _In_ ULONG Mask,
+    _Out_ PULONG64 Frequency)
+{
+    ULONG Start, Elapsed, Poll, Sample, Attempt;
     ULONG64 StartTsc, DeltaTsc, Samples[3], Swap;
 
-    if (!HalpGetPmTimer(&Port, &Mask))
-        return FALSE;
+    ASSERT(CounterFrequency != 0);
+    ASSERT(Mask != 0);
 
     Sample = 0;
     for (Attempt = 0; Attempt < 9 && Sample < RTL_NUMBER_OF(Samples); ++Attempt)
     {
-        Start = READ_PORT_ULONG((PULONG)(ULONG_PTR)Port) & Mask;
+        Start = ReadCounter(Context) & Mask;
         StartTsc = HalpReadOrderedTsc();
 
         /* Read the counter itself, not the number of delivered interrupts.
          * A bounded poll also handles absent or stopped firmware timers. */
         for (Poll = 0; Poll < PM_CALIBRATION_MAX_POLLS; ++Poll)
         {
-            Elapsed = (READ_PORT_ULONG((PULONG)(ULONG_PTR)Port) - Start) & Mask;
-            if (Elapsed >= PM_CALIBRATION_TICKS)
+            Elapsed = (ReadCounter(Context) - Start) & Mask;
+            if (Elapsed >= CounterFrequency / 20)
                 break;
         }
         DeltaTsc = HalpReadOrderedTsc() - StartTsc;
@@ -117,17 +148,17 @@ HalpCalibrateTscWithPmTimer(OUT PULONG64 Frequency)
          * The mask above handles either 24-bit or 32-bit counter wraparound. */
         /* Fast port emulation can exhaust the polling budget before 50 ms.
          * A shorter, sufficiently long interval is still valid: the divisor
-         * is the measured PM delta, not the requested duration or poll count. */
-        if (Elapsed < PM_CALIBRATION_MIN_TICKS)
+         * is the measured counter delta, not the requested duration or poll count. */
+        if (Elapsed < CounterFrequency / 100)
             return FALSE;
 
-        if (Elapsed > PM_TIMER_FREQUENCY / 5 ||
-            !DeltaTsc || DeltaTsc > MAXULONGLONG / PM_TIMER_FREQUENCY)
+        if (Elapsed > CounterFrequency / 5 ||
+            !DeltaTsc || DeltaTsc > MAXULONGLONG / CounterFrequency)
         {
             continue;
         }
 
-        Samples[Sample] = DeltaTsc * PM_TIMER_FREQUENCY / Elapsed;
+        Samples[Sample] = DeltaTsc * CounterFrequency / Elapsed;
         if (Samples[Sample])
             ++Sample;
     }
@@ -151,6 +182,62 @@ HalpCalibrateTscWithPmTimer(OUT PULONG64 Frequency)
     }
     *Frequency = Samples[1];
     return TRUE;
+}
+
+static
+BOOLEAN
+HalpCalibrateTscWithPmTimer(OUT PULONG64 Frequency)
+{
+    ULONG Port, Mask;
+
+    if (!HalpGetPmTimer(&Port, &Mask))
+        return FALSE;
+
+    return HalpCalibrateTscWithCounter(HalpReadPmTimerCounter, (PVOID)(ULONG_PTR)Port,
+                                       PM_TIMER_FREQUENCY, Mask, Frequency);
+}
+
+static
+BOOLEAN
+HalpCalibrateTscWithHpet(OUT PULONG64 Frequency)
+{
+    PHARDWARE_PTE PointerPte;
+    PUCHAR Registers;
+    ULONG64 Capabilities, Configuration;
+    ULONG Period;
+    BOOLEAN Calibrated = FALSE;
+
+    if (HalpHpetPhysicalAddress.QuadPart == 0)
+        return FALSE;
+
+    Registers = HalpMapPhysicalMemory64(HalpHpetPhysicalAddress, 1);
+    if (Registers == NULL)
+        return FALSE;
+
+    PointerPte = HalAddressToPte(Registers);
+    PointerPte->CacheDisable = 1;
+    PointerPte->WriteThrough = 1;
+    HalpFlushTLB();
+
+    Capabilities = READ_REGISTER_ULONG((PULONG)(Registers + HPET_GENERAL_CAPABILITIES)) |
+                   ((ULONG64)READ_REGISTER_ULONG((PULONG)(Registers + HPET_GENERAL_CAPABILITIES + 4)) << 32);
+    Period = (ULONG)(Capabilities >> 32);
+    if (Period >= HPET_MIN_PERIOD_FS && Period <= HPET_MAX_PERIOD_FS)
+    {
+        /* Leave the counter in the state the firmware left it in */
+        Configuration = READ_REGISTER_ULONG((PULONG)(Registers + HPET_GENERAL_CONFIGURATION));
+        if (!(Configuration & HPET_ENABLE_CNF))
+            WRITE_REGISTER_ULONG((PULONG)(Registers + HPET_GENERAL_CONFIGURATION), (ULONG)(Configuration | HPET_ENABLE_CNF));
+
+        Calibrated = HalpCalibrateTscWithCounter(HalpReadHpetCounter, Registers,
+                                                 (ULONG)(1000000000000000ULL / Period), MAXULONG, Frequency);
+
+        if (!(Configuration & HPET_ENABLE_CNF))
+            WRITE_REGISTER_ULONG((PULONG)(Registers + HPET_GENERAL_CONFIGURATION), (ULONG)Configuration);
+    }
+
+    HalpUnmapVirtualAddress(Registers, 1);
+    return Calibrated;
 }
 
 static
@@ -186,7 +273,7 @@ HalpInitializeTsc(VOID)
     ULONG_PTR Flags;
     PVOID PreviousHandler;
     UCHAR RegisterA, RegisterB;
-    ULONG64 Frequency;
+    ULONG64 Frequency, StartTsc;
 
     /* Check if the CPU supports RDTSC */
     if (!(KeGetCurrentPrcb()->FeatureBits & KF_RDTSC))
@@ -208,6 +295,23 @@ HalpInitializeTsc(VOID)
     if (HalpCalibrateTscWithPmTimer(&Frequency))
     {
         HalpCpuClockFrequency.QuadPart = Frequency;
+        __writeeflags(Flags);
+        return;
+    }
+
+    if (HalpCalibrateTscWithHpet(&Frequency))
+    {
+        HalpCpuClockFrequency.QuadPart = Frequency;
+        DPRINT1("TSC frequency from the HPET: %I64u Hz\n", Frequency);
+        __writeeflags(Flags);
+        return;
+    }
+
+    if (!HalpIsCmosRtcPresent())
+    {
+        /* FIXME: no timer is left to measure the TSC against; the stall count default stands */
+        DPRINT1("TSC not calibrated: no PM timer, HPET or CMOS RTC, using %I64u Hz\n",
+                HalpCpuClockFrequency.QuadPart);
         __writeeflags(Flags);
         return;
     }
@@ -235,8 +339,10 @@ HalpInitializeTsc(VOID)
     HalpReadCmos(RTC_REGISTER_C);
 
     /* Wait for completion */
+    StartTsc = __rdtsc();
     _enable();
-    while (TscCalibrationPhase < NUM_SAMPLES) _ReadWriteBarrier();
+    while (TscCalibrationPhase < NUM_SAMPLES && __rdtsc() - StartTsc < RTC_CALIBRATION_MAX_TSC_TICKS)
+        _ReadWriteBarrier();
     _disable();
 
     /* Disable the periodic interrupt in the CMOS */
@@ -248,6 +354,15 @@ HalpInitializeTsc(VOID)
 
     /* Restore the previous handler */
     KeRegisterInterruptHandler(APIC_CLOCK_VECTOR, PreviousHandler);
+
+    if (TscCalibrationPhase < NUM_SAMPLES)
+    {
+        /* FIXME: the RTC never interrupted; the stall count default stands */
+        DPRINT1("TSC not calibrated: the CMOS RTC gave %u of %u interrupts, using %I64u Hz\n",
+                TscCalibrationPhase, NUM_SAMPLES, HalpCpuClockFrequency.QuadPart);
+        __writeeflags(Flags);
+        return;
+    }
 
     /* Calculate an average, using simplified linear regression */
     HalpCpuClockFrequency.QuadPart = DoLinearRegression(NUM_SAMPLES - 1,

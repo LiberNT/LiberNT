@@ -559,7 +559,7 @@ BthRfcommReceive(
             }
             Dlc->State = BthDlcOpen;
             BthRfcommSendControl(Dev, Session, Dlci, RFCOMM_UA);
-            DPRINT1("BTHMINI: RFCOMM channel %u accepted from %012I64x, frame %u, credits %lu\n",
+            DPRINT("BTHMINI: RFCOMM channel %u accepted from %012I64x, frame %u, credits %lu\n",
                     Dlci >> 1, Session->Remote->Address, Dlc->FrameSize, Dlc->TxCredits);
             BthRfcommSendModemStatus(Dev, Dlc, TRUE);
             if (Dlc->Callbacks->Opened)
@@ -586,7 +586,7 @@ BthRfcommReceive(
             else if (Dlc && Dlc->State == BthDlcWaitUa)
             {
                 Dlc->State = BthDlcOpen;
-                DPRINT1("BTHMINI: RFCOMM channel %u open, frame %u, credits %lu\n",
+                DPRINT("BTHMINI: RFCOMM channel %u open, frame %u, credits %lu\n",
                         Dlci >> 1, Dlc->FrameSize, Dlc->TxCredits);
                 BthRfcommSendModemStatus(Dev, Dlc, TRUE);
                 if (Dlc->Callbacks->Opened)

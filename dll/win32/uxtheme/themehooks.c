@@ -8,6 +8,7 @@
 
 #include "uxthemep.h"
 #include <libernt/colorscheme.h>
+#include <menuglyphs.h>
 
 USERAPIHOOK g_user32ApiHook;
 BYTE gabDWPmessages[UAHOWP_MAX_SIZE];
@@ -29,6 +30,20 @@ typedef struct _WND_DATA_ENTRY
 
 static PWND_DATA_ENTRY g_WndDataBuckets[WND_DATA_BUCKETS];
 static SRWLOCK g_WndDataLock = SRWLOCK_INIT;
+static SRWLOCK g_ThemeChangeLock = SRWLOCK_INIT;
+static ULONG g_ThemeChange;
+
+static VOID
+ThemeReloadForChange(ULONG Change)
+{
+    AcquireSRWLockExclusive(&g_ThemeChangeLock);
+    if (!(Change & LNT_THEME_CHANGE_NAMED) || Change != g_ThemeChange)
+    {
+        UXTHEME_ReloadTheme(TRUE);
+        g_ThemeChange = Change;
+    }
+    ReleaseSRWLockExclusive(&g_ThemeChangeLock);
+}
 
 static PWND_DATA_ENTRY *
 ThemeWndDataBucket(HWND hWnd)
@@ -246,12 +261,31 @@ HTHEME GetNCCaptionTheme(HWND hWnd, DWORD style)
     return pwndData->hthemeWindow;
 }
 
+BOOL ThemeIsScrollBarControl(HWND hWnd, DWORD style)
+{
+    static ATOM ScrollBarAtom;
+    WNDCLASSEXW Class = { sizeof(Class) };
+    DWORD Error;
+    BOOL Result;
+
+    if (style & (WS_HSCROLL | WS_VSCROLL | SBS_SIZEBOX | SBS_SIZEGRIP))
+        return FALSE;
+    Error = GetLastError();
+    if (!ScrollBarAtom)
+        ScrollBarAtom = (ATOM)GetClassInfoExW(NULL, L"ScrollBar", &Class);
+    Result = ScrollBarAtom && (ATOM)GetClassLongPtrW(hWnd, GCW_ATOM) == ScrollBarAtom &&
+             (HMODULE)GetClassLongPtrW(hWnd, GCLP_HMODULE) == GetModuleHandleW(L"user32.dll");
+    SetLastError(Error);
+    return Result;
+}
+
 HTHEME GetNCScrollbarTheme(HWND hWnd, DWORD style)
 {
     PWND_DATA pwndData;
+    BOOL Control = ThemeIsScrollBarControl(hWnd, style);
 
     /* We only get the theme for the scrollbar class if the window has a scrollbar */
-    if((style & (WS_HSCROLL|WS_VSCROLL)) == 0)
+    if((style & (WS_HSCROLL|WS_VSCROLL)) == 0 && !Control)
         return NULL;
 
     /* Get theme data for this window */
@@ -271,7 +305,8 @@ HTHEME GetNCScrollbarTheme(HWND hWnd, DWORD style)
 
     /* If the theme data was not cached, open it now */
     if (!pwndData->hthemeScrollbar)
-        pwndData->hthemeScrollbar = UXTHEME_OpenNcThemeData(hWnd, L"SCROLLBAR", OTD_NONCLIENT);
+        pwndData->hthemeScrollbar = Control ? OpenThemeData(hWnd, L"SCROLLBAR")
+                                            : UXTHEME_OpenNcThemeData(hWnd, L"SCROLLBAR", OTD_NONCLIENT);
 
     return pwndData->hthemeScrollbar;
 }
@@ -452,10 +487,45 @@ ThemeMarkPrintClient(HWND hWnd, UINT Msg)
         SetPropW(hWnd, UXTHEME_PARENTBKGND_PROP, UlongToHandle(flags | UXTHEME_PARENTBKGND_UNHANDLED));
 }
 
+static BOOL
+ThemeApplyDialogCtlColorBrush(HWND hWnd, WPARAM wParam, LPARAM lParam, LRESULT *pResult)
+{
+    HBRUSH brush;
+    POINT org = {0, 0};
+    HDC hdc;
+
+    if (!IsThemeDialogTextureEnabled(hWnd))
+        return FALSE;
+
+    brush = UXTHEME_GetDialogBackgroundBrush(hWnd, FALSE);
+    if (!brush)
+        return FALSE;
+
+    hdc = (HDC)wParam;
+    SetTextColor(hdc, GetSysColor(COLOR_WINDOWTEXT));
+    SetBkColor(hdc, GetSysColor(COLOR_BTNFACE));
+    SetBkMode(hdc, TRANSPARENT);
+    MapWindowPoints((HWND)lParam, hWnd, &org, 1);
+    SetBrushOrgEx(hdc, -org.x, -org.y, NULL);
+    *pResult = (LRESULT)brush;
+    return TRUE;
+}
+
 static LRESULT CALLBACK
-ThemeDefWindowProcW(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+ThemeDefWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, WNDPROC RealDefProc)
 {
     PWND_DATA pwndData;
+    LRESULT Result;
+
+    if (!hWnd)
+        return RealDefProc(hWnd, Msg, wParam, lParam);
+
+    if ((Msg == WM_CTLCOLORMSGBOX || Msg == WM_CTLCOLORBTN || Msg == WM_CTLCOLORSTATIC) &&
+        UXTHEME_IsAppThemed() &&
+        ThemeApplyDialogCtlColorBrush(hWnd, wParam, lParam, &Result))
+    {
+        return Result;
+    }
 
     ThemeMarkPrintClient(hWnd, Msg);
     pwndData = ThemeFindWndData(hWnd);
@@ -464,42 +534,22 @@ ThemeDefWindowProcW(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
        !(GetThemeAppProperties() & STAP_ALLOW_NONCLIENT) ||
        (pwndData && pwndData->HasAppDefinedRgn))
     {
-        return g_user32ApiHook.DefWindowProcW(hWnd,
-                                            Msg,
-                                            wParam,
-                                            lParam);
+        return RealDefProc(hWnd, Msg, wParam, lParam);
     }
 
-    return ThemeWndProc(hWnd,
-                        Msg,
-                        wParam,
-                        lParam,
-                        g_user32ApiHook.DefWindowProcW);
+    return ThemeWndProc(hWnd, Msg, wParam, lParam, RealDefProc);
+}
+
+static LRESULT CALLBACK
+ThemeDefWindowProcW(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    return ThemeDefWindowProc(hWnd, Msg, wParam, lParam, g_user32ApiHook.DefWindowProcW);
 }
 
 static LRESULT CALLBACK
 ThemeDefWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
-    PWND_DATA pwndData;
-
-    ThemeMarkPrintClient(hWnd, Msg);
-    pwndData = ThemeFindWndData(hWnd);
-
-    if(!UXTHEME_IsAppThemed() ||
-       !(GetThemeAppProperties() & STAP_ALLOW_NONCLIENT) ||
-       (pwndData && pwndData->HasAppDefinedRgn))
-    {
-        return g_user32ApiHook.DefWindowProcA(hWnd,
-                                            Msg,
-                                            wParam,
-                                            lParam);
-    }
-
-    return ThemeWndProc(hWnd,
-                        Msg,
-                        wParam,
-                        lParam,
-                        g_user32ApiHook.DefWindowProcA);
+    return ThemeDefWindowProc(hWnd, Msg, wParam, lParam, g_user32ApiHook.DefWindowProcA);
 }
 
 static VOID
@@ -583,12 +633,48 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
 
     switch(Msg)
     {
+        case WM_PAINT:
+        case WM_LBUTTONDOWN:
+        {
+            DWORD Style = GetWindowLongW(hWnd, GWL_STYLE);
+            DRAW_CONTEXT Context;
+            PAINTSTRUCT Paint;
+            POINT Point;
+
+            if ((Msg == WM_PAINT && wParam) || !ThemeIsScrollBarControl(hWnd, Style) ||
+                !GetNCScrollbarTheme(hWnd, Style))
+                break;
+            if (Msg == WM_LBUTTONDOWN)
+            {
+                Point.x = GET_X_LPARAM(lParam);
+                Point.y = GET_Y_LPARAM(lParam);
+                ClientToScreen(hWnd, &Point);
+                ThemeTrackScrollBarCtl(hWnd, Point);
+            }
+            else
+            {
+                BeginPaint(hWnd, &Paint);
+                ThemeInitDrawContext(&Context, hWnd, 0);
+                ThemeDrawScrollBar(&Context, SB_CTL, NULL);
+                ThemeCleanupDrawContext(&Context);
+                EndPaint(hWnd, &Paint);
+            }
+            *(LRESULT *)ret = 0;
+            return TRUE;
+        }
         case WM_SETTINGCHANGE:
             if (lParam && !lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet") &&
                 UserSetLightColorScheme(DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT))
             {
                 EnumWindows(ThemeNotifyProcessColorScheme, 0);
+                if (!IsWindow(hWnd))
+                {
+                    *(LRESULT *)ret = 0;
+                    return TRUE;
+                }
             }
+            if (wParam == SPI_SETDESKWALLPAPER && GetAncestor(hWnd, GA_ROOT) == hWnd)
+                UXTHEME_ApplyAdaptiveMica(hWnd);
             break;
         case WM_CREATE:
         case WM_STYLECHANGED:
@@ -597,6 +683,9 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
         {
             if (Msg == WM_STYLECHANGED)
                 ThemeDwmUpdateThemedFrame(hWnd);
+            if (Msg == WM_WINDOWPOSCHANGED && !(((const WINDOWPOS *)lParam)->flags & SWP_NOMOVE && ((const WINDOWPOS *)lParam)->flags & SWP_NOSIZE) &&
+                GetAncestor(hWnd, GA_ROOT) == hWnd)
+                UXTHEME_ApplyAdaptiveMica(hWnd);
             if(UXTHEME_IsAppThemed() && (GetThemeAppProperties() & STAP_ALLOW_NONCLIENT))
                 ThemeCalculateCaptionButtonsPos(hWnd, NULL);
             break;
@@ -606,7 +695,7 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
             PWND_DATA pwndData = ThemeGetWndData(hWnd);
 
             if (GetAncestor(hWnd, GA_PARENT) == GetDesktopWindow())
-                UXTHEME_ReloadTheme(TRUE);
+                ThemeReloadForChange((ULONG)wParam);
 
             if (pwndData == NULL)
                 return 0;
@@ -638,6 +727,8 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
             ThemeDwmUpdateThemedFrame(hWnd);
             if(UXTHEME_IsAppThemed() && (GetThemeAppProperties() & STAP_ALLOW_NONCLIENT))
                 ThemeCalculateCaptionButtonsPos(hWnd, NULL);
+            else
+                UXTHEME_ClearNonClientLiquidProperties(hWnd);
 
             pwndData->DirtyThemeRegion = TRUE;
             break;
@@ -683,6 +774,11 @@ ThemePostWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR
         case WM_PAINT:
         {
             ThemeDwmRepaintCaptionButtons(hWnd);
+            return 0;
+        }
+        case WM_INITMENUPOPUP:
+        {
+            ShellFrameSetWindowMenuGlyphs(hWnd, (HMENU)wParam, HIWORD(lParam));
             return 0;
         }
         case WM_NCDESTROY:
@@ -860,21 +956,8 @@ ThemeDlgPreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_P
                 *pResult = lr;
                 return TRUE;
             }
-            brush = UXTHEME_GetDialogBackgroundBrush(hWnd, FALSE);
-            if (!brush)
-            {
+            if (!ThemeApplyDialogCtlColorBrush(hWnd, wParam, lParam, pResult))
                 *pResult = DefWindowProcW(hWnd, Msg, wParam, lParam);
-                return TRUE;
-            }
-            hdc = (HDC)wParam;
-            SetTextColor(hdc, GetSysColor(COLOR_WINDOWTEXT));
-            SetBkColor(hdc, GetSysColor(COLOR_BTNFACE));
-            SetBkMode(hdc, TRANSPARENT);
-            org.x = 0;
-            org.y = 0;
-            MapWindowPoints((HWND)lParam, hWnd, &org, 1);
-            SetBrushOrgEx(hdc, -org.x, -org.y, NULL);
-            *pResult = (LRESULT)brush;
             return TRUE;
         }
     }
@@ -977,21 +1060,39 @@ INT WINAPI ThemeSetScrollInfo(HWND hWnd, int fnBar, LPCSCROLLINFO lpsi, BOOL bRe
     SCROLLINFO siout;
     LPSCROLLINFO lpsiout = &siout;
     BOOL IsThemed = FALSE;
+    INT ret;
 
     pwndData = ThemeGetWndData(hWnd);
 
     if (!pwndData)
         goto dodefault;
 
-    if (pwndData->hthemeScrollbar)
+    if (fnBar == SB_CTL)
+        IsThemed = ThemeIsScrollBarControl(hWnd, GetWindowLongW(hWnd, GWL_STYLE)) &&
+                   GetNCScrollbarTheme(hWnd, GetWindowLongW(hWnd, GWL_STYLE)) != NULL;
+    else if (pwndData->hthemeScrollbar)
         IsThemed = TRUE;
 
     memcpy(&siout, lpsi, sizeof(SCROLLINFO));
     if (IsThemed)
         siout.fMask |= SIF_THEMED;
 
+    ret = g_user32ApiHook.SetScrollInfo(hWnd, fnBar, lpsiout, bRedraw);
+
+    /* The bar is drawn at once and the window is sent no paint message, as on Windows 11 */
+    if (IsThemed && bRedraw && (fnBar == SB_HORZ || fnBar == SB_VERT || fnBar == SB_CTL) && IsWindowVisible(hWnd))
+    {
+        DRAW_CONTEXT context;
+
+        ThemeInitDrawContext(&context, hWnd, 0);
+        ThemeDrawScrollBar(&context, fnBar, NULL);
+        ThemeCleanupDrawContext(&context);
+    }
+
+    return ret;
+
 dodefault:
-    return g_user32ApiHook.SetScrollInfo(hWnd, fnBar, lpsiout, bRedraw);
+    return g_user32ApiHook.SetScrollInfo(hWnd, fnBar, lpsi, bRedraw);
 }
 
 /**********************************************************************
@@ -1002,6 +1103,8 @@ VOID WINAPI
 ThemeDwmFrameChanged(HWND hWnd)
 {
     gabMSGPmessages[WM_PAINT / 8] |= (1 << (WM_PAINT % 8));
+    if (IsWindow(hWnd) && GetAncestor(hWnd, GA_ROOT) == hWnd && UXTHEME_WidgetStyleDrawsFrames())
+        UXTHEME_ApplyWidgetFrameGlass(hWnd);
     ThemeDwmUpdateCaptionButtons(hWnd);
 }
 
@@ -1060,6 +1163,9 @@ ThemeInitApiHook(UAPIHK State, PUSERAPIHOOK puah)
     UAH_HOOK_MESSAGE(puah->DefWndProcArray, WM_PRINTCLIENT);
 
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_CREATE);
+    UAH_HOOK_MESSAGE(puah->WndProcArray, WM_PAINT);
+    UAH_HOOK_MESSAGE(puah->WndProcArray, WM_LBUTTONDOWN);
+    UAH_HOOK_MESSAGE(puah->WndProcArray, WM_INITMENUPOPUP);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_SETTINGCHANGE);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_DRAWITEM);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_MEASUREITEM);

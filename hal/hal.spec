@@ -80,6 +80,7 @@
 @ stdcall HalpRegisterPciRouteQuery(ptr)
 @ stdcall HalpSetPciRoutingMap(ptr long)
 @ stdcall HalpRecordPciMaxGsi(ptr)
+@ stdcall HalpSetAcpiInterruptShape(long long long)
 @ stdcall -arch=i386,win64 HalpKdReadPciConfig(long long ptr long long)
 @ stdcall -arch=win64 HalpGetInterruptTargetInformation(ptr)
 @ stdcall HalpGetMessageRoutingInfo(ptr)
@@ -180,6 +181,7 @@
 @ stdcall -arch=riscv64 HalpRiscvProfileInterrupt(ptr)
 @ stdcall -arch=riscv64 HalpRiscvSuspendClockTick()
 @ stdcall -arch=riscv64 HalpRiscvResumeClockTick()
+@ stdcall -arch=riscv64 HalpRiscvQuerySuspendedClockTicks(long)
 @ stdcall -arch=riscv64 HalpRiscvClaimPlicInterrupt()
 @ stdcall -arch=riscv64 HalpRiscvCompletePlicInterrupt(long)
 @ stdcall -arch=riscv64 HalpRiscvQueryProcessorHartId(long ptr)
@@ -192,8 +194,8 @@
 @ stdcall -arch=ppc HalpPpcDeferExternal()
 @ stdcall -arch=ppc HalpPpcRestoreExternal()
 @ stub -arch=x86_64 HalAcpiGetTableEx
-@ stub -arch=x86_64 HalDmaAllocateCrashDumpRegistersEx
-@ stub -arch=x86_64 HalDmaFreeCrashDumpRegistersEx
+@ stdcall -arch=i386,x86_64 HalDmaAllocateCrashDumpRegistersEx(ptr long long ptr ptr)
+@ stdcall -arch=i386,x86_64 HalDmaFreeCrashDumpRegistersEx(ptr long)
 @ stub -arch=x86_64 HalEnumerateProcessors
 @ stub -arch=x86_64 HalHandleMcheck
 @ stub -arch=x86_64 HalInitializeOnResume

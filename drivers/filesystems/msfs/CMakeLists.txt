@@ -6,11 +6,12 @@ list(APPEND SOURCE
     msfs.c
     msfssup.c
     rw.c
+    seinfo.c
     msfs.h)
 
 add_library(msfs MODULE ${SOURCE} msfs.rc)
 set_module_type(msfs kernelmodedriver)
 add_importlibs(msfs ntoskrnl hal)
 add_pch(msfs msfs.h SOURCE)
-add_cd_file(TARGET msfs DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET msfs DESTINATION libernt/system32/drivers FOR all)
 add_registry_inf(msfs_reg.inf)

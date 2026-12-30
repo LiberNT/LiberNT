@@ -43,7 +43,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(winhttp);
 #define DEFAULT_CONNECT_TIMEOUT             20000
 #define DEFAULT_SEND_TIMEOUT                30000
 #define DEFAULT_RECEIVE_TIMEOUT             30000
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define DEFAULT_RECEIVE_RESPONSE_TIMEOUT    90000
 #else
 #define DEFAULT_RECEIVE_RESPONSE_TIMEOUT    ~0u
@@ -249,7 +249,7 @@ static BOOL session_set_option( struct object_header *hdr, DWORD option, void *b
             return FALSE;
         }
         session->receive_timeout = *(DWORD *)buffer;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((DWORD)session->receive_response_timeout < (DWORD)session->receive_timeout)
             session->receive_response_timeout = session->receive_timeout;
 #endif
@@ -262,7 +262,7 @@ static BOOL session_set_option( struct object_header *hdr, DWORD option, void *b
             SetLastError( ERROR_INSUFFICIENT_BUFFER );
             return FALSE;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         session->receive_response_timeout = max( *(DWORD *)buffer, (DWORD)session->receive_timeout );
 #else
         session->receive_response_timeout = *(DWORD *)buffer;
@@ -367,6 +367,23 @@ static BOOL session_set_option( struct object_header *hdr, DWORD option, void *b
         FIXME( "WINHTTP_OPTION_IPV6_FAST_FALLBACK: %d\n", *(BOOL *)buffer );
         return TRUE;
 
+    case WINHTTP_OPTION_AUTOLOGON_POLICY:
+    {
+        if (buflen != sizeof(hdr->logon_policy))
+        {
+            SetLastError( ERROR_INSUFFICIENT_BUFFER );
+            return FALSE;
+        }
+        if (*(DWORD *)buffer > WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
+        hdr->logon_policy = *(DWORD *)buffer;
+        TRACE( "logon_policy %#lx\n", hdr->logon_policy );
+        return TRUE;
+    }
+
     default:
         FIXME( "unimplemented option %lu\n", option );
         SetLastError( ERROR_WINHTTP_INVALID_OPTION );
@@ -393,8 +410,15 @@ HINTERNET WINAPI WinHttpOpen( LPCWSTR agent, DWORD access, LPCWSTR proxy, LPCWST
     TRACE( "%s, %lu, %s, %s, %#lx\n", debugstr_w(agent), access, debugstr_w(proxy), debugstr_w(bypass), flags );
     if (flags & ~WINHTTP_FLAG_ASYNC) FIXME( "flags %#lx not supported\n", flags );
 
+#ifdef __LIBERNT__
+    static LONG last_id;
+#endif
+
     if (!(session = calloc( 1, sizeof(*session) ))) return NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    session->id = InterlockedIncrement( &last_id );
+#endif
+#ifdef __LIBERNT__
     winsock_init();
 #endif
 
@@ -514,7 +538,7 @@ static BOOL connect_query_option( struct object_header *hdr, DWORD option, void 
         *buflen = sizeof(DWORD);
         return TRUE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WINHTTP_OPTION_WEB_SOCKET_RECEIVE_BUFFER_SIZE:
     case WINHTTP_OPTION_WEB_SOCKET_SEND_BUFFER_SIZE:
     case WINHTTP_OPTION_WEB_SOCKET_KEEPALIVE_INTERVAL:
@@ -529,7 +553,7 @@ static BOOL connect_query_option( struct object_header *hdr, DWORD option, void 
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL connect_set_option( struct object_header *hdr, DWORD option, void *buffer, DWORD buflen )
 {
     if (option == WINHTTP_OPTION_CALLBACK)
@@ -555,7 +579,7 @@ static const struct object_vtbl connect_vtbl =
     NULL,
     connect_destroy,
     connect_query_option,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     connect_set_option
 #else
     NULL
@@ -789,7 +813,8 @@ static void request_destroy( struct object_header *hdr )
     free( request->version );
     free( request->raw_headers );
     free( request->status_text );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    free( request->fragment );
     free( request->username );
     free( request->password );
 #endif
@@ -882,7 +907,7 @@ static WCHAR *build_url( struct request *request )
     uc.lpszHostName = request->connect->hostname;
     uc.dwHostNameLength = wcslen( uc.lpszHostName );
     uc.nPort = request->connect->hostport;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     uc.lpszUserName = request->username;
     uc.dwUserNameLength = request->username ? wcslen( request->username ) : 0;
     uc.lpszPassword = request->password;
@@ -895,6 +920,10 @@ static WCHAR *build_url( struct request *request )
 #endif
     uc.lpszUrlPath = request->path;
     uc.dwUrlPathLength = wcslen( uc.lpszUrlPath );
+#ifdef __LIBERNT__
+    uc.lpszExtraInfo = request->fragment;
+    uc.dwExtraInfoLength = request->fragment ? wcslen( request->fragment ) : 0;
+#endif
 
     WinHttpCreateUrl( &uc, 0, NULL, &len );
     if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || !(ret = malloc( len * sizeof(WCHAR) ))) return NULL;
@@ -1078,7 +1107,7 @@ static BOOL request_query_option( struct object_header *hdr, DWORD option, void 
         *buflen = sizeof(DWORD);
         return TRUE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WINHTTP_OPTION_USERNAME:
         return return_string_option( buffer, request->username, buflen );
 
@@ -1195,6 +1224,11 @@ static BOOL request_set_option( struct object_header *hdr, DWORD option, void *b
             SetLastError( ERROR_INSUFFICIENT_BUFFER );
             return FALSE;
         }
+        if (*(DWORD *)buffer > WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
         hdr->logon_policy = *(DWORD *)buffer;
         TRACE( "logon_policy %#lx\n", hdr->logon_policy );
         return TRUE;
@@ -1270,7 +1304,7 @@ static BOOL request_set_option( struct object_header *hdr, DWORD option, void *b
             return FALSE;
         }
         request->receive_timeout = *(DWORD *)buffer;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((DWORD)request->receive_response_timeout < (DWORD)request->receive_timeout)
             request->receive_response_timeout = request->receive_timeout;
 #endif
@@ -1283,7 +1317,7 @@ static BOOL request_set_option( struct object_header *hdr, DWORD option, void *b
             SetLastError( ERROR_INSUFFICIENT_BUFFER );
             return FALSE;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         request->receive_response_timeout = max( *(DWORD *)buffer, (DWORD)request->receive_timeout );
 #else
         request->receive_response_timeout = *(DWORD *)buffer;
@@ -1291,7 +1325,7 @@ static BOOL request_set_option( struct object_header *hdr, DWORD option, void *b
         TRACE( "receive_response_timeout %u\n", request->receive_response_timeout );
         return TRUE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WINHTTP_OPTION_USERNAME:
         free( request->username );
         if (!(request->username = buffer_to_str( buffer, buflen ))) return FALSE;
@@ -1437,7 +1471,7 @@ static BOOL request_set_option( struct object_header *hdr, DWORD option, void *b
         FIXME( "WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL %#lx\n", *(DWORD *)buffer );
         return TRUE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WINHTTP_OPTION_WEB_SOCKET_KEEPALIVE_INTERVAL:
         SetLastError( ERROR_WINHTTP_INCORRECT_HANDLE_TYPE );
         return FALSE;
@@ -1575,6 +1609,7 @@ HINTERNET WINAPI WinHttpOpenRequest( HINTERNET hconnect, const WCHAR *verb, cons
     request->hdr.context = connect->hdr.context;
     request->hdr.redirect_policy = connect->hdr.redirect_policy;
     request->hdr.decompression = connect->hdr.decompression;
+    request->hdr.logon_policy = connect->session->hdr.logon_policy;
     init_queue( &request->queue );
 
     addref_object( &connect->hdr );
@@ -1679,6 +1714,19 @@ static BOOL query_option( struct object_header *hdr, DWORD option, void *buffer,
         if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
 
         *(DWORD *)buffer = 0;
+        *buflen = sizeof(DWORD);
+        return TRUE;
+    }
+    case WINHTTP_OPTION_AUTOLOGON_POLICY:
+    {
+        if (hdr->type == WINHTTP_HANDLE_TYPE_CONNECT)
+        {
+            SetLastError( ERROR_WINHTTP_INCORRECT_HANDLE_TYPE );
+            return FALSE;
+        }
+        if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
+
+        *(DWORD *)buffer = hdr->logon_policy;
         *buflen = sizeof(DWORD);
         return TRUE;
     }
@@ -2420,9 +2468,9 @@ static BOOL run_script( char *script, DWORD size, const WCHAR *url, WINHTTP_PROX
     uc.dwSchemeLength = -1;
     uc.dwHostNameLength = -1;
 
-    if (!WinHttpCrackUrl( url, 0, 0, &uc ))
-        return FALSE;
+    if (!WinHttpCrackUrl( url, 0, 0, &uc )) return FALSE;
 
+    if (uc.dwSchemeLength > MAX_SCHEME_LENGTH) return FALSE;
     memcpy( scheme, uc.lpszScheme, uc.dwSchemeLength * sizeof(WCHAR) );
     scheme[uc.dwSchemeLength] = 0;
     wcslwr( scheme );
@@ -2430,6 +2478,7 @@ static BOOL run_script( char *script, DWORD size, const WCHAR *url, WINHTTP_PROX
 
     if (flags & WINHTTP_AUTOPROXY_HOST_LOWERCASE && !(flags & WINHTTP_AUTOPROXY_HOST_KEEPCASE))
     {
+        if (uc.dwHostNameLength > MAX_HOST_NAME_LENGTH) return FALSE;
         memcpy( buf, uc.lpszHostName, uc.dwHostNameLength * sizeof(WCHAR) );
         buf[uc.dwHostNameLength] = 0;
         wcslwr( buf );
@@ -2449,8 +2498,8 @@ static BOOL run_script( char *script, DWORD size, const WCHAR *url, WINHTTP_PROX
     urlA[len_scheme++] = '/';
     WideCharToMultiByte( CP_ACP, 0, hostname, uc.dwHostNameLength, urlA + len_scheme, len_hostname, NULL, NULL );
     hostnameA = urlA + len_scheme;
-    WideCharToMultiByte( CP_ACP, 0, uc.lpszHostName + uc.dwHostNameLength, -1,
-            urlA + len_scheme + len_hostname, len, NULL, NULL );
+    WideCharToMultiByte( CP_ACP, 0, uc.lpszHostName + uc.dwHostNameLength, -1, urlA + len_scheme + len_hostname,
+                         len, NULL, NULL );
 
     buffer.dwStructSize = sizeof(buffer);
     buffer.lpszScriptBuffer = script;
@@ -2807,7 +2856,7 @@ BOOL WINAPI WinHttpSetTimeouts( HINTERNET handle, int resolve, int connect, int 
         if (send < 0) send = 0;
         request->send_timeout = send;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((DWORD)request->receive_response_timeout < (DWORD)receive)
             request->receive_response_timeout = receive;
 #endif
@@ -2832,7 +2881,7 @@ BOOL WINAPI WinHttpSetTimeouts( HINTERNET handle, int resolve, int connect, int 
         if (send < 0) send = 0;
         session->send_timeout = send;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((DWORD)session->receive_response_timeout < (DWORD)receive)
             session->receive_response_timeout = receive;
 #endif
@@ -2861,7 +2910,7 @@ BOOL WINAPI WinHttpTimeFromSystemTime( const SYSTEMTIME *time, LPWSTR string )
 {
     TRACE("%p, %p\n", time, string);
 
-    if (!time || !string)
+    if (!time || !string || time->wDayOfWeek > 6 || time->wMonth < 1 || time->wMonth > 12)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;

@@ -8,6 +8,8 @@
 
 #include "lsasrv.h"
 
+#include <ntsecapi.h>
+
 #include <ndk/sefuncs.h>
 #include <ndk/umfuncs.h>
 
@@ -540,7 +542,8 @@ LsapGetClientInfo(
         NtClose(TokenHandle);
     }
 
-    ClientInfo->HasTcbPrivilege = (BOOLEAN)LsapIsTrustedClient(LogonContext->ClientProcessHandle);
+    ClientInfo->HasTcbPrivilege = LogonContext->SspiNetworkLogon ||
+                                  (BOOLEAN)LsapIsTrustedClient(LogonContext->ClientProcessHandle);
 
     return STATUS_SUCCESS;
 }
@@ -649,6 +652,7 @@ LsapCallAuthenticationPackage(PLSA_API_MSG RequestMsg,
     NTSTATUS Status;
 
     TRACE("(%p %p)\n", RequestMsg, LogonContext);
+    ASSERT(LogonContext != NULL);
 
     PackageId = RequestMsg->CallAuthenticationPackage.Request.AuthenticationPackage;
 
@@ -734,8 +738,13 @@ LsapCopyLocalGroups(
     ULONG i;
     NTSTATUS Status;
 
-    LocalGroupsLength = sizeof(TOKEN_GROUPS) +
-                        (ClientGroupsCount - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES);
+    ASSERT(ClientGroupsCount != 0);
+
+    if (ClientGroupsCount > (MAXULONG - FIELD_OFFSET(TOKEN_GROUPS, Groups)) / sizeof(SID_AND_ATTRIBUTES))
+        return STATUS_INVALID_PARAMETER;
+
+    LocalGroupsLength = FIELD_OFFSET(TOKEN_GROUPS, Groups) +
+                        ClientGroupsCount * sizeof(SID_AND_ATTRIBUTES);
     LocalGroups = RtlAllocateHeap(RtlGetProcessHeap(),
                                   HEAP_ZERO_MEMORY,
                                   LocalGroupsLength);
@@ -753,6 +762,11 @@ LsapCopyLocalGroups(
     if (!NT_SUCCESS(Status))
         goto done;
 
+    if (LocalGroups->GroupCount != ClientGroupsCount)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        goto done;
+    }
 
     SidHeaderLength  = RtlLengthRequiredSid(0);
     SidHeader = RtlAllocateHeap(RtlGetProcessHeap(),
@@ -776,6 +790,12 @@ LsapCopyLocalGroups(
         if (!NT_SUCCESS(Status))
             goto done;
 
+        if (!RtlValidSid(SidHeader))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            goto done;
+        }
+
         SidLength = RtlLengthSid(SidHeader);
         TRACE("Sid %lu: Length %lu\n", i, SidLength);
 
@@ -796,6 +816,13 @@ LsapCopyLocalGroups(
         if (!NT_SUCCESS(Status))
         {
             RtlFreeHeap(RtlGetProcessHeap(), 0, DstSid);
+            goto done;
+        }
+
+        if (!RtlValidSid(DstSid) || RtlLengthSid(DstSid) != SidLength)
+        {
+            RtlFreeHeap(RtlGetProcessHeap(), 0, DstSid);
+            Status = STATUS_INVALID_PARAMETER;
             goto done;
         }
 
@@ -926,7 +953,7 @@ LsapAddDefaultGroups(
         if (TokenInfo1->Groups != NULL)
         {
             Length = sizeof(TOKEN_GROUPS) +
-                     (TokenInfo1->Groups->GroupCount + 2 - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES);
+                     (TokenInfo1->Groups->GroupCount + 3 - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES);
 
             Groups = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, Length);
             if (Groups == NULL)
@@ -951,7 +978,7 @@ LsapAddDefaultGroups(
         else
         {
             Length = sizeof(TOKEN_GROUPS) +
-                     (2 - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES);
+                     (3 - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES);
 
             Groups = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, Length);
             if (Groups == NULL)
@@ -984,11 +1011,13 @@ LsapAddDefaultGroups(
         switch (LogonType)
         {
             case Interactive:
+            case RemoteInteractive:
             case Unlock:
                 SrcSid = LsapInteractiveSid;
                 break;
 
             case Network:
+            case NetworkCleartext:
                 SrcSid = LsapNetworkSid;
                 break;
 
@@ -1020,6 +1049,18 @@ LsapAddDefaultGroups(
             SE_GROUP_ENABLED | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_MANDATORY;
 
         Groups->GroupCount++;
+
+        if (LogonType == RemoteInteractive)
+        {
+            Length = RtlLengthSid(LsapRemoteInteractiveSid);
+            Groups->Groups[Groups->GroupCount].Sid = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, Length);
+            if (Groups->Groups[Groups->GroupCount].Sid == NULL)
+                return STATUS_INSUFFICIENT_RESOURCES;
+            RtlCopyMemory(Groups->Groups[Groups->GroupCount].Sid, LsapRemoteInteractiveSid, Length);
+            Groups->Groups[Groups->GroupCount].Attributes =
+                SE_GROUP_ENABLED | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_MANDATORY;
+            Groups->GroupCount++;
+        }
     }
     else
     {
@@ -1059,6 +1100,7 @@ LsapAppendSidToGroups(
         if (Groups == NULL)
         {
             ERR("Group buffer allocation failed!\n");
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Sid);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -1088,6 +1130,7 @@ LsapAppendSidToGroups(
         if (Groups == NULL)
         {
             ERR("Group buffer allocation failed!\n");
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Sid);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -1511,10 +1554,7 @@ LsapSetPrivileges(
     {
         TokenInfo1 = (PLSA_TOKEN_INFORMATION_V1)TokenInformation;
 
-        Status = LsarOpenPolicy(NULL,
-                                NULL,
-                                0,
-                                &PolicyHandle);
+        Status = LsaIOpenPolicyTrusted(&PolicyHandle);
         if (!NT_SUCCESS(Status))
             return Status;
 
@@ -1575,6 +1615,152 @@ LsapSetPrivileges(
 }
 
 
+static
+NTSTATUS
+LsapCheckLogonRights(
+    IN PVOID TokenInformation,
+    IN LSA_TOKEN_INFORMATION_TYPE TokenInformationType,
+    IN SECURITY_LOGON_TYPE LogonType)
+{
+    PLSA_TOKEN_INFORMATION_V1 TokenInfo1;
+    LSAPR_HANDLE PolicyHandle = NULL;
+    LSAPR_HANDLE AccountHandle = NULL;
+    ACCESS_MASK Allow, Deny, Rights = 0, SystemAccess;
+    ULONG i;
+    NTSTATUS Status;
+
+    switch (LogonType)
+    {
+        case Interactive:
+        case Unlock:
+        case CachedInteractive:
+        case CachedUnlock:
+            Allow = SECURITY_ACCESS_INTERACTIVE_LOGON;
+            Deny = SECURITY_ACCESS_DENY_INTERACTIVE_LOGON;
+            break;
+
+        case Network:
+        case NetworkCleartext:
+            Allow = SECURITY_ACCESS_NETWORK_LOGON;
+            Deny = SECURITY_ACCESS_DENY_NETWORK_LOGON;
+            break;
+
+        case Batch:
+            Allow = SECURITY_ACCESS_BATCH_LOGON;
+            Deny = SECURITY_ACCESS_DENY_BATCH_LOGON;
+            break;
+
+        /* TODO: check SeServiceLogonRight once service tokens carry NT SERVICE\ALL SERVICES (S-1-5-80-0) */
+        case RemoteInteractive:
+        case CachedRemoteInteractive:
+            Allow = SECURITY_ACCESS_REMOTE_INTERACTIVE_LOGON;
+            Deny = SECURITY_ACCESS_DENY_REMOTE_INTERACTIVE_LOGON;
+            break;
+
+        default:
+            return STATUS_SUCCESS;
+    }
+
+    if (TokenInformationType != LsaTokenInformationV1)
+        return STATUS_SUCCESS;
+
+    TokenInfo1 = (PLSA_TOKEN_INFORMATION_V1)TokenInformation;
+
+    Status = LsaIOpenPolicyTrusted(&PolicyHandle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    for (i = 0; i <= TokenInfo1->Groups->GroupCount; i++)
+    {
+        Status = LsarOpenAccount(PolicyHandle,
+                                 (i < TokenInfo1->Groups->GroupCount) ?
+                                     TokenInfo1->Groups->Groups[i].Sid :
+                                     TokenInfo1->User.User.Sid,
+                                 ACCOUNT_VIEW,
+                                 &AccountHandle);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        SystemAccess = 0;
+        Status = LsarGetSystemAccessAccount(AccountHandle, &SystemAccess);
+        if (NT_SUCCESS(Status))
+            Rights |= SystemAccess;
+
+        LsarClose(&AccountHandle);
+    }
+
+    LsarClose(&PolicyHandle);
+
+    if ((Rights & Deny) || !(Rights & Allow))
+    {
+        WARN("Logon type %d is not granted (rights 0x%lx)\n", LogonType, Rights);
+        return STATUS_LOGON_TYPE_NOT_GRANTED;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+
+static
+NTSTATUS
+LsapCreateLogonSidGroups(
+    OUT PTOKEN_GROUPS *TokenGroups)
+{
+    SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
+    PTOKEN_GROUPS Groups;
+    PSID LogonSid;
+    LUID Luid;
+    NTSTATUS Status;
+
+    Status = NtAllocateLocallyUniqueId(&Luid);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Groups = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(TOKEN_GROUPS));
+    if (Groups == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    LogonSid = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, RtlLengthRequiredSid(SECURITY_LOGON_IDS_RID_COUNT));
+    if (LogonSid == NULL)
+    {
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Groups);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    RtlInitializeSid(LogonSid, &NtAuthority, SECURITY_LOGON_IDS_RID_COUNT);
+    *RtlSubAuthoritySid(LogonSid, 0) = SECURITY_LOGON_IDS_RID;
+    *RtlSubAuthoritySid(LogonSid, 1) = (ULONG)Luid.HighPart;
+    *RtlSubAuthoritySid(LogonSid, 2) = Luid.LowPart;
+
+    Groups->GroupCount = 1;
+    Groups->Groups[0].Sid = LogonSid;
+    Groups->Groups[0].Attributes = SE_GROUP_LOGON_ID | SE_GROUP_MANDATORY |
+                                   SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_ENABLED;
+
+    *TokenGroups = Groups;
+
+    return STATUS_SUCCESS;
+}
+
+
+NTSTATUS
+LsapSspiNetworkLogon(PLSA_API_MSG RequestMsg,
+                     PLSAP_LOGON_CONTEXT LogonContext)
+{
+    NTSTATUS Status;
+
+    if (RequestMsg->LogonUser.Request.LogonType != Network ||
+        RequestMsg->LogonUser.Request.LocalGroupsCount != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    ASSERT(!LogonContext->SspiNetworkLogon);
+    LogonContext->SspiNetworkLogon = TRUE;
+    Status = LsapLogonUser(RequestMsg, LogonContext);
+    LogonContext->SspiNetworkLogon = FALSE;
+    return Status;
+}
+
+
 NTSTATUS
 LsapLogonUser(PLSA_API_MSG RequestMsg,
               PLSAP_LOGON_CONTEXT LogonContext)
@@ -1595,6 +1781,11 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
     ULONG i;
     ULONG PackageId;
     SECURITY_LOGON_TYPE LogonType;
+    BOOLEAN S4ULogon = FALSE;
+    BOOLEAN S4UIdentify = FALSE;
+    BOOLEAN Msv1_0Package;
+    BOOLEAN PackageCalled = FALSE;
+    ULONG MessageType = 0;
     NTSTATUS Status;
 
     PUNICODE_STRING UserName = NULL;
@@ -1604,6 +1795,11 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
 
 
     TRACE("LsapLogonUser(%p %p)\n", RequestMsg, LogonContext);
+    ASSERT(LogonContext != NULL);
+
+    C_ASSERT(FIELD_OFFSET(LSA_LOGON_USER_MSG, Reply.SubStatus) >=
+             sizeof(((PLSA_LOGON_USER_MSG)NULL)->Request));
+    RequestMsg->LogonUser.Reply.SubStatus = STATUS_SUCCESS;
 
     PackageId = RequestMsg->LogonUser.Request.AuthenticationPackage;
     LogonType = RequestMsg->LogonUser.Request.LogonType;
@@ -1615,6 +1811,9 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         ERR("LsapGetAuthenticationPackage() failed to find a package\n");
         return STATUS_NO_SUCH_PACKAGE;
     }
+
+    if (RequestMsg->LogonUser.Request.LocalGroupsCount > 0 && !LogonContext->TrustedCaller)
+        return STATUS_ACCESS_DENIED;
 
     if (RequestMsg->LogonUser.Request.AuthenticationInformationLength > 0)
     {
@@ -1656,8 +1855,48 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
 
         TRACE("GroupCount: %lu\n", LocalGroups->GroupCount);
     }
+    else if (!LogonContext->TrustedCaller)
+    {
+        Status = LsapCreateLogonSidGroups(&LocalGroups);
+        if (!NT_SUCCESS(Status))
+            goto done;
+    }
 
     LsapSetClientContext(LogonContext);
+
+    Msv1_0Package = Package->Name != NULL &&
+                    Package->Name->Buffer != NULL &&
+                    Package->Name->Length == sizeof(MSV1_0_PACKAGE_NAME) - 1 &&
+                    _strnicmp(Package->Name->Buffer, MSV1_0_PACKAGE_NAME, Package->Name->Length) == 0;
+    if (Msv1_0Package &&
+        LocalAuthInfo != NULL &&
+        RequestMsg->LogonUser.Request.AuthenticationInformationLength >= sizeof(ULONG))
+        MessageType = *(PULONG)LocalAuthInfo;
+
+    if (MessageType == MsV1_0S4ULogon)
+    {
+        S4ULogon = TRUE;
+        S4UIdentify = !LsapIsTrustedClient(LogonContext->ClientProcessHandle);
+    }
+
+    if (LogonContext->SspiNetworkLogon &&
+        MessageType != MsV1_0Lm20Logon &&
+        MessageType != MsV1_0NetworkLogon)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        goto done;
+    }
+
+    if (!LogonContext->SspiNetworkLogon &&
+        (MessageType == MsV1_0Lm20Logon || MessageType == MsV1_0NetworkLogon) &&
+        RequestMsg->LogonUser.Request.AuthenticationInformationLength >= sizeof(MSV1_0_LM20_LOGON) &&
+        ((PMSV1_0_LM20_LOGON)LocalAuthInfo)->Workstation.Length == 0)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        goto done;
+    }
+
+    PackageCalled = TRUE;
 
     if (Package->LsaApLogonUserEx2 != NULL)
     {
@@ -1755,6 +1994,12 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         goto done;
     }
 
+    Status = LsapCheckLogonRights(TokenInformation,
+                                  TokenInformationType,
+                                  LogonType);
+    if (!NT_SUCCESS(Status))
+        goto done;
+
     Status = LsapSetTokenOwner(TokenInformation,
                                TokenInformationType);
     if (!NT_SUCCESS(Status))
@@ -1835,7 +2080,7 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         }
 
         Qos.Length = sizeof(SECURITY_QUALITY_OF_SERVICE);
-        Qos.ImpersonationLevel = SecurityImpersonation;
+        Qos.ImpersonationLevel = S4UIdentify ? SecurityIdentification : SecurityImpersonation;
         Qos.ContextTrackingMode = SECURITY_DYNAMIC_TRACKING;
         Qos.EffectiveOnly = FALSE;
 
@@ -1850,7 +2095,7 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         Status = NtCreateToken(&TokenHandle,
                                TOKEN_ALL_ACCESS,
                                &ObjectAttributes,
-                               (LogonType == Network) ? TokenImpersonation : TokenPrimary,
+                               (S4UIdentify || LogonType == Network || LogonType == NetworkCleartext) ? TokenImpersonation : TokenPrimary,
                                &RequestMsg->LogonUser.Reply.LogonId,
                                &TokenInfo1->ExpirationTime,
                                &TokenInfo1->User,
@@ -1877,13 +2122,17 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         goto done;
     }
 
-    if (LogonType == Interactive ||
-        LogonType == Batch ||
-        LogonType == Service ||
-        LogonType == Unlock)
+    if (!S4ULogon &&
+        (LogonType == Interactive ||
+         LogonType == RemoteInteractive ||
+         LogonType == Batch ||
+         LogonType == Service ||
+         LogonType == Unlock))
     {
         UserName = &((PMSV1_0_INTERACTIVE_LOGON)LocalAuthInfo)->UserName;
         LogonDomainName = &((PMSV1_0_INTERACTIVE_LOGON)LocalAuthInfo)->LogonDomainName;
+        if (AuthenticatingAuthority != NULL && AuthenticatingAuthority->Length != 0)
+            LogonDomainName = AuthenticatingAuthority;
     }
     else
     {
@@ -1929,7 +2178,7 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
     }
 
 done:
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status) && PackageCalled)
     {
         /* Notify the authentification package of the failure */
         Package->LsaApLogonTerminated(&RequestMsg->LogonUser.Reply.LogonId);

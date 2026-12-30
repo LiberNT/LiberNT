@@ -132,6 +132,7 @@ extern SYSTEMCURICO gasyscur[];
 #define SYSTEMICO(func) (gasysico[ROIC_ ## func].handle)
 
 VOID IntLoadSystenIcons(HICON,DWORD);
+VOID FASTCALL IntReleaseSessionCursors(VOID);
 VOID FASTCALL IntApplySystemArrowToPendingClasses(PCURICON_OBJECT);
 
 BOOL InitCursorImpl(VOID);
@@ -148,6 +149,7 @@ PCURICON_OBJECT IntSystemSetCursor(PCURICON_OBJECT);
 VOID FASTCALL IntSetCurrentCursorObject(_In_opt_ PCURICON_OBJECT pcur);
 VOID FASTCALL IntSetPointerShape(_In_ HDC hdcScreen, _In_ PCURICON_OBJECT pcur);
 VOID FASTCALL IntResumeCursorAnimation(VOID);
+VOID FASTCALL IntRestorePointerShape(VOID);
 PCURICON_OBJECT FASTCALL IntGetPhysicalCursor(_In_opt_ PCURICON_OBJECT pcur);
 VOID FASTCALL IntUpdateCursorImage(VOID);
 VOID FASTCALL IntCalcStartCursorHide(_In_opt_ PPROCESSINFO ppi, _In_ DWORD timeAdd);

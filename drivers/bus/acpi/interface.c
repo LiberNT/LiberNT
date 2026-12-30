@@ -366,7 +366,7 @@ AcpiBusGetDmaAdapter(
         return NULL;
     }
 
-    DPRINT1("ACPI: DMA adapter for %p uses %lu inherited _DMA window(s)\n", Context, WindowCount);
+    DPRINT("ACPI: DMA adapter for %p uses %lu inherited _DMA window(s)\n", Context, WindowCount);
     return DmaAdapter;
 }
 
@@ -1144,6 +1144,7 @@ Bus_PDO_QueryInterface(PPDO_DEVICE_DATA DeviceData,
   PACPI_INTERFACE_STANDARD AcpiInterface;
   PACPI_INTERFACE_STANDARD2 AcpiInterface2;
   PTHERMAL_COOLING_INTERFACE ThermalInterface;
+  PACPI_GPIO_REGION_INTERFACE GpioRegionInterface;
 #if defined(_M_ARM64) || defined(__aarch64__)
   PBUS_INTERFACE_STANDARD BusInterface;
 #endif
@@ -1234,6 +1235,24 @@ Bus_PDO_QueryInterface(PPDO_DEVICE_DATA DeviceData,
 
       return STATUS_SUCCESS;
   }
+  else if (RtlCompareMemory(IrpSp->Parameters.QueryInterface.InterfaceType,
+                             &GUID_ACPI_GPIO_REGION_INTERFACE, sizeof(GUID)) == sizeof(GUID))
+  {
+      if (IrpSp->Parameters.QueryInterface.Size < sizeof(ACPI_GPIO_REGION_INTERFACE))
+          return STATUS_BUFFER_TOO_SMALL;
+
+      GpioRegionInterface = (PACPI_GPIO_REGION_INTERFACE)IrpSp->Parameters.QueryInterface.Interface;
+      RtlZeroMemory(GpioRegionInterface, sizeof(*GpioRegionInterface));
+      GpioRegionInterface->Size = sizeof(*GpioRegionInterface);
+      GpioRegionInterface->Version = ACPI_GPIO_REGION_INTERFACE_VERSION;
+      GpioRegionInterface->Context = DeviceData->Common.Self;
+      GpioRegionInterface->InterfaceReference = AcpiInterfaceReference;
+      GpioRegionInterface->InterfaceDereference = AcpiInterfaceDereference;
+      GpioRegionInterface->Connect = AcpiGpioRegionConnect;
+      GpioRegionInterface->Disconnect = AcpiGpioRegionDisconnect;
+      AcpiInterfaceReference(GpioRegionInterface->Context);
+      return STATUS_SUCCESS;
+  }
 #if defined(_M_ARM64) || defined(__aarch64__)
   else if (RtlCompareMemory(IrpSp->Parameters.QueryInterface.InterfaceType, &GUID_BUS_INTERFACE_STANDARD, sizeof(GUID)) == sizeof(GUID))
   {
@@ -1257,7 +1276,7 @@ Bus_PDO_QueryInterface(PPDO_DEVICE_DATA DeviceData,
 #endif
   else
   {
-      DPRINT1("Invalid GUID\n");
+      DPRINT("Invalid GUID\n");
       return STATUS_NOT_SUPPORTED;
   }
 }

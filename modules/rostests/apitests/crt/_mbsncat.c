@@ -7,6 +7,9 @@
  */
 
 #include <apitest.h>
+#include <errno.h>
+#include <locale.h>
+#include <mbctype.h>
 #include <mbstring.h>
 #define WIN32_NO_STATUS
 #include <pseh/pseh2.h>
@@ -147,10 +150,109 @@ VOID mbsncat_PerformTests(_In_ LPSTR fname, _In_opt_ PFN__mbsncat func)
      * should probably be done with actual multibyte-character strings. */
 }
 
+
+#ifdef TEST_MSVCRT
+static void
+CheckCharCat(const unsigned char *Initial, size_t InitialSize,
+             const unsigned char *Source, size_t Count,
+             const unsigned char *Expected, size_t ExpectedSize,
+             int ExpectedErrno, _locale_t Locale)
+{
+    unsigned char Buffer[16];
+    unsigned char *Result;
+
+    memset(Buffer, 0xaa, sizeof(Buffer));
+    memcpy(Buffer, Initial, InitialSize);
+    errno = 0xdead;
+    Result = _mbsncat_l(Buffer, Source, Count, Locale);
+    ok(Result == Buffer, "Wrong return pointer %p\n", Result);
+    ok_int(errno, ExpectedErrno);
+    ok(!memcmp(Buffer, Expected, ExpectedSize), "Wrong concatenated bytes\n");
+}
+
+static void
+RunCharCatTests(void)
+{
+    static const unsigned char DestA[] = { 'A', 0x00 };
+    static const unsigned char DestDangling[] = { 'A', 0x82, 0x00 };
+    static const unsigned char DestPair[] = { 'A', 0x82, 0xa0, 0x00 };
+    static const unsigned char Pair[] = { 0x82, 0xa0, 0x00 };
+    static const unsigned char PairX[] = { 0x82, 0xa0, 'X', 0x00 };
+    static const unsigned char TwoPairs[] = { 0x82, 0xa0, 0x83, 0x40, 0x00 };
+    static const unsigned char Dangling[] = { 0x82, 0x00 };
+    static const unsigned char X[] = "X";
+    static const unsigned char ExpectedA[] = { 'A', 0x00 };
+    static const unsigned char ExpectedALead[] = { 'A', 0x82, 0x00 };
+    static const unsigned char ExpectedALeadX[] = { 'A', 0x82, 'X', 0x00 };
+    static const unsigned char ExpectedAPair[] = { 'A', 0x82, 0xa0, 0x00 };
+    static const unsigned char ExpectedAPairX[] = { 'A', 0x82, 0xa0, 'X', 0x00 };
+    static const unsigned char ExpectedATwoPairs[] = { 'A', 0x82, 0xa0, 0x83, 0x40, 0x00 };
+    unsigned char Buffer[16];
+    unsigned char *Result;
+    _locale_t JapaneseLocale;
+    _locale_t CLocale;
+    int OriginalCodePage;
+
+    ok(setlocale(LC_CTYPE, "Japanese_Japan.932") != NULL, "setlocale failed\n");
+    JapaneseLocale = _create_locale(LC_CTYPE, "Japanese_Japan.932");
+    CLocale = _create_locale(LC_CTYPE, "C");
+    ok(JapaneseLocale != NULL, "_create_locale failed\n");
+    ok(CLocale != NULL, "_create_locale failed\n");
+    if (JapaneseLocale == NULL || CLocale == NULL)
+        return;
+
+    CheckCharCat(DestA, sizeof(DestA), Pair, 1,
+                 ExpectedAPair, sizeof(ExpectedAPair), 0xdead, JapaneseLocale);
+    CheckCharCat(DestA, sizeof(DestA), Pair, 2,
+                 ExpectedAPair, sizeof(ExpectedAPair), 0xdead, JapaneseLocale);
+    CheckCharCat(DestA, sizeof(DestA), PairX, 2,
+                 ExpectedAPairX, sizeof(ExpectedAPairX), 0xdead, JapaneseLocale);
+    CheckCharCat(DestA, sizeof(DestA), TwoPairs, 1,
+                 ExpectedAPair, sizeof(ExpectedAPair), 0xdead, JapaneseLocale);
+    CheckCharCat(DestA, sizeof(DestA), TwoPairs, 2,
+                 ExpectedATwoPairs, sizeof(ExpectedATwoPairs), 0xdead, JapaneseLocale);
+    CheckCharCat(DestA, sizeof(DestA), Dangling, 1,
+                 ExpectedA, sizeof(ExpectedA), EINVAL, JapaneseLocale);
+    CheckCharCat(DestDangling, sizeof(DestDangling), X, 1,
+                 ExpectedALeadX, sizeof(ExpectedALeadX), 0xdead, JapaneseLocale);
+    CheckCharCat(DestPair, sizeof(DestPair), X, 1,
+                 ExpectedAPairX, sizeof(ExpectedAPairX), 0xdead, JapaneseLocale);
+    CheckCharCat(DestA, sizeof(DestA), Pair, 0,
+                 ExpectedA, sizeof(ExpectedA), 0xdead, JapaneseLocale);
+    CheckCharCat(DestA, sizeof(DestA), Pair, 1,
+                 ExpectedALead, sizeof(ExpectedALead), 0xdead, CLocale);
+
+    OriginalCodePage = _getmbcp();
+    memset(Buffer, 0xaa, sizeof(Buffer));
+    memcpy(Buffer, DestA, sizeof(DestA));
+    errno = 0xdead;
+    Result = _mbsncat(Buffer, Pair, 1);
+    ok(Result == Buffer, "Wrong return pointer %p\n", Result);
+    ok_int(errno, 0xdead);
+    ok(!memcmp(Buffer, ExpectedALead, sizeof(ExpectedALead)), "Wrong default-locale bytes\n");
+
+    ok_int(_setmbcp(932), 0);
+    memset(Buffer, 0xaa, sizeof(Buffer));
+    memcpy(Buffer, DestA, sizeof(DestA));
+    errno = 0xdead;
+    Result = _mbsncat(Buffer, Pair, 1);
+    ok(Result == Buffer, "Wrong return pointer %p\n", Result);
+    ok_int(errno, 0xdead);
+    ok(!memcmp(Buffer, ExpectedAPair, sizeof(ExpectedAPair)), "Wrong CP932 bytes\n");
+    _setmbcp(OriginalCodePage);
+
+    _free_locale(JapaneseLocale);
+    _free_locale(CLocale);
+}
+#endif
+
 START_TEST(_mbsncat)
 {
 #ifndef TEST_STATIC_CRT
     #define _mbsncat NULL
 #endif
     mbsncat_PerformTests("_mbsncat", _mbsncat);
+#ifdef TEST_MSVCRT
+    RunCharCatTests();
+#endif
 }

@@ -36,6 +36,13 @@ static const RGBQUAD DefLogPaletteQuads[20] =   /* Copy of Default Logical Palet
     { 0xff, 0xff, 0xff, 0x00 }
 };
 
+static BOOL
+IntIsDibBitCount(WORD BitCount)
+{
+    return BitCount == 1 || BitCount == 4 || BitCount == 8 ||
+           BitCount == 16 || BitCount == 24 || BitCount == 32;
+}
+
 PPALETTE
 NTAPI
 CreateDIBPalette(
@@ -467,7 +474,7 @@ IntGdiCreateMaskFromRLE(
 
     x = y = 0;
 
-    while (i < BitsSize)
+    while ((i + 1) < BitsSize)
     {
         NumPixels = Bits[i];
         Data = Bits[i + 1];
@@ -546,6 +553,115 @@ done:
     return Mask;
 }
 
+/* An oversized stretch extent fails only when its span, added with 32-bit wraparound, reaches the clip bounds */
+static
+BOOL
+IntStretchSpanReaches(
+    _In_ LONG lStart,
+    _In_ LONG lExtent,
+    _In_ LONG lOrigin,
+    _In_ LONG lClipStart,
+    _In_ LONG lClipEnd)
+{
+    LONG lFirst, lLast;
+
+    IntWrapStretchSpan((LONG)((ULONG)lStart + (ULONG)lOrigin), lExtent, &lFirst, &lLast);
+    return IntStretchSpanOverlaps(lFirst, lLast, lClipStart, lClipEnd);
+}
+
+/* A source span is used when its wrapped width stays below the stretch limit and it overlaps the source */
+static
+BOOL
+IntStretchSourceSpanValid(
+    _In_ LONG lStart,
+    _In_ LONG lExtent,
+    _In_ LONG lSize)
+{
+    LONG lFirst, lLast;
+
+    IntWrapStretchSpan(lStart, lExtent, &lFirst, &lLast);
+    return (IntStretchSpanWidth(lFirst, lLast) <= MAX_STRETCH_EXTENT) &&
+           IntStretchSpanOverlaps(lFirst, lLast, 0, lSize);
+}
+
+/* RLE8 bits copied unstretched into a 1 bpp destination keep the low bit of each index; only index 0 is translated */
+static
+HBITMAP
+IntCreateMonoSourceFromRle8(
+    _In_ SURFOBJ *psoDecoded,
+    _In_ const BYTE *pjRle,
+    _In_ ULONG cjRle,
+    _In_ ULONG iIndexZero)
+{
+    HBITMAP hbmMask, hbmMono;
+    SURFOBJ *psoMask, *psoMono;
+    LONG x, y;
+    ULONG iIndex;
+
+    ASSERT(psoDecoded->iBitmapFormat == BMF_8BPP);
+    ASSERT(iIndexZero <= 1);
+
+    hbmMask = IntGdiCreateMaskFromRLE(psoDecoded->sizlBitmap.cx, psoDecoded->sizlBitmap.cy, BI_RLE8, pjRle, cjRle);
+    if (!hbmMask)
+        return NULL;
+    psoMask = EngLockSurface((HSURF)hbmMask);
+    if (!psoMask)
+    {
+        GreDeleteObject(hbmMask);
+        return NULL;
+    }
+
+    hbmMono = GreCreateBitmapEx(psoDecoded->sizlBitmap.cx, psoDecoded->sizlBitmap.cy, 0, BMF_1BPP, 0, 0, NULL, 0);
+    psoMono = hbmMono ? EngLockSurface((HSURF)hbmMono) : NULL;
+    if (psoMono)
+    {
+        ASSERT(psoMono->pvBits != NULL);
+        RtlZeroMemory(psoMono->pvBits, psoMono->cjBits);
+        for (y = 0; y < psoDecoded->sizlBitmap.cy; y++)
+        {
+            for (x = 0; x < psoDecoded->sizlBitmap.cx; x++)
+            {
+                if (!DIB_1BPP_GetPixel(psoMask, x, y))
+                    continue;
+                iIndex = DIB_8BPP_GetPixel(psoDecoded, x, y);
+                DIB_1BPP_PutPixel(psoMono, x, y, iIndex ? (iIndex & 1) : iIndexZero);
+            }
+        }
+        EngUnlockSurface(psoMono);
+    }
+    else if (hbmMono)
+    {
+        GreDeleteObject(hbmMono);
+        hbmMono = NULL;
+    }
+
+    EngUnlockSurface(psoMask);
+    GreDeleteObject(hbmMask);
+    return hbmMono;
+}
+
+static
+VOID
+IntWrapDeviceCoordinate(_Inout_ FLOATOBJ *pfo)
+{
+    FLOATOBJ foRange;
+
+    if (!FLOATOBJ_LessThanLong(pfo, 1L << 28) || !FLOATOBJ_GreaterThanLong(pfo, -(1L << 28)))
+    {
+        FLOATOBJ_SetLong(pfo, 0);
+        return;
+    }
+    FLOATOBJ_SetLong(&foRange, 1L << 28);
+    if (!FLOATOBJ_LessThanLong(pfo, 1L << 27))
+    {
+        FLOATOBJ_Sub(pfo, &foRange);
+    }
+    else if (FLOATOBJ_LessThanLong(pfo, -(1L << 27)))
+    {
+        FLOATOBJ_Add(pfo, &foRange);
+    }
+}
+
 /* SetDIBitsToDevice maps only the destination origin and rounds fractional
  * device coordinates to the nearest pixel. */
 static
@@ -577,6 +693,16 @@ IntLPtoDP_RoundOrigin(PDC pdc, PPOINTL ppt)
     FLOATOBJ_DivLong(&foTmp, 2);
     FLOATOBJ_Add(&foX, &foTmp);
     FLOATOBJ_Add(&foY, &foTmp);
+    if ((pmx->flAccel & (XFORM_SCALE | XFORM_UNITY)) != (XFORM_SCALE | XFORM_UNITY))
+    {
+        /* A scaled origin goes through the 28.4 device coordinate range */
+        IntWrapDeviceCoordinate(&foX);
+        IntWrapDeviceCoordinate(&foY);
+    }
+    if (FLOATOBJ_GreaterThanLong(&foX, MAX_COORD)) FLOATOBJ_SetLong(&foX, MAX_COORD);
+    if (FLOATOBJ_LessThanLong(&foX, MIN_COORD)) FLOATOBJ_SetLong(&foX, MIN_COORD);
+    if (FLOATOBJ_GreaterThanLong(&foY, MAX_COORD)) FLOATOBJ_SetLong(&foY, MAX_COORD);
+    if (FLOATOBJ_LessThanLong(&foY, MIN_COORD)) FLOATOBJ_SetLong(&foY, MIN_COORD);
     lX = FLOATOBJ_GetLong(&foX);
     lY = FLOATOBJ_GetLong(&foY);
     if (FLOATOBJ_LessThanLong(&foX, lX)) lX--;
@@ -631,6 +757,7 @@ NtGdiSetDIBitsToDeviceInternal(
     if (!Bits) return 0;
     if (cjMaxInfo < sizeof(BITMAPCOREHEADER)) return 0;
 
+    IntCompositionMergeRect(hDC, XDest, YDest, Width, Height);
     pbmiSafe = ExAllocatePoolZero(PagedPool, sizeof(BITMAPV5HEADER) + 256 * sizeof(RGBQUAD), 'pmTG');
     if (!pbmiSafe) return 0;
 
@@ -820,6 +947,12 @@ NtGdiSetDIBitsToDeviceInternal(
     }
     else
     {
+        if (!IntIsDibBitCount(bmi->bmiHeader.biBitCount))
+        {
+            ret = 0;
+            goto Exit;
+        }
+
         cjNeeded = (((ULONGLONG)(ULONG)bmi->bmiHeader.biWidth * bmi->bmiHeader.biBitCount + 31) & ~31ULL) >> 3;
         cjNeeded *= (ULONG)lBandHeight;
     }
@@ -863,7 +996,7 @@ NtGdiSetDIBitsToDeviceInternal(
                                       BitmapFormat(bmi->bmiHeader.biBitCount,
                                                    bmi->bmiHeader.biCompression),
                                       bTopDown ? BMF_TOPDOWN : 0,
-                                      bCompressed ? (ULONG)cjNeeded : bmi->bmiHeader.biSizeImage,
+                                      (ULONG)cjNeeded,
                                       Bits,
                                       0);
 
@@ -998,8 +1131,10 @@ GreGetDIBitsInternal(
     WORD planes, bpp;
     DWORD compr, size ;
     USHORT i;
+    ULONG cColors;
     int bitmap_type;
     RGBQUAD* rgbQuads;
+    BOOLEAN SourceColorTable = FALSE;
 
     DPRINT("Entered GreGetDIBitsInternal()\n");
 
@@ -1059,8 +1194,6 @@ GreGetDIBitsInternal(
         /* We need a BITMAPINFO to create a DIB, but we have to fill
          * the BITMAPCOREINFO we're provided */
         pbmci = (BITMAPCOREINFO*)Info;
-        /* fill in the the bit count, so we can calculate the right ColorsSize during the conversion */
-        pbmci->bmciHeader.bcBitCount = BitsPerFormat(psurf->SurfObj.iBitmapFormat);
         Info = DIB_ConvertBitmapInfo((BITMAPINFO*)pbmci, Usage);
         if(Info == NULL)
         {
@@ -1145,7 +1278,8 @@ GreGetDIBitsInternal(
     case 8:
         /* Windows leaves biClrUsed as 0 here, while still returning the
            full color table and reporting its size in biClrImportant */
-        Info->bmiHeader.biClrImportant = 1 << bpp;
+        cColors = 1 << bpp;
+        Info->bmiHeader.biClrImportant = cColors;
 
         /* If the bitmap is a DIB section and has the same format as what
          * is requested, go ahead! */
@@ -1155,7 +1289,8 @@ GreGetDIBitsInternal(
         {
             if(Usage == DIB_RGB_COLORS)
             {
-                ULONG colors = min(psurf->ppal->NumColors, 256);
+                ULONG colors = min(psurf->ppal->NumColors, cColors);
+                SourceColorTable = TRUE;
                 for(i = 0; i < colors; i++)
                 {
                     rgbQuads[i].rgbRed = psurf->ppal->IndexedColors[i].peRed;
@@ -1163,21 +1298,21 @@ GreGetDIBitsInternal(
                     rgbQuads[i].rgbBlue = psurf->ppal->IndexedColors[i].peBlue;
                     rgbQuads[i].rgbReserved = 0;
                 }
-                if (colors < (1UL << bpp))
+                if (colors < cColors)
                     RtlZeroMemory(&rgbQuads[colors],
-                                  ((1UL << bpp) - colors) * sizeof(RGBQUAD));
+                                  (cColors - colors) * sizeof(RGBQUAD));
             }
             else if (psurf->ppal->flFlags & PAL_BRUSHHACK)
             {
-                ULONG colors = min(psurf->ppal->NumColors, 256);
+                ULONG colors = min(psurf->ppal->NumColors, cColors);
                 for(i = 0; i < colors; i++)
                     ((WORD*)rgbQuads)[i] = (WORD)PALETTE_ulGetRGBColorFromIndex(psurf->ppal, i);
-                for(; i < 256; i++)
+                for(; i < cColors; i++)
                     ((WORD*)rgbQuads)[i] = 0;
             }
             else
             {
-                for(i = 0; i < 256; i++)
+                for(i = 0; i < cColors; i++)
                     ((WORD*)rgbQuads)[i] = i;
             }
         }
@@ -1185,7 +1320,7 @@ GreGetDIBitsInternal(
         {
             if(Usage == DIB_PAL_COLORS)
             {
-                for(i = 0; i < 256; i++)
+                for(i = 0; i < cColors; i++)
                 {
                     ((WORD*)rgbQuads)[i] = i;
                 }
@@ -1201,7 +1336,7 @@ GreGetDIBitsInternal(
                     ScanLines = 0 ;
                     goto done ;
                 }
-                for (i = 0; i < pDcPal->NumColors; i++)
+                for (i = 0; i < min(pDcPal->NumColors, cColors); i++)
                 {
                     rgbQuads[i].rgbRed      = pDcPal->IndexedColors[i].peRed;
                     rgbQuads[i].rgbGreen    = pDcPal->IndexedColors[i].peGreen;
@@ -1391,7 +1526,12 @@ GreGetDIBitsInternal(
             }
         }
 
-        EXLATEOBJ_vInitialize(&exlo, psurf->ppal, psurfDest->ppal, 0xffffff, 0xffffff, 0);
+        EXLATEOBJ_vInitialize(&exlo,
+                              psurf->ppal,
+                              SourceColorTable ? psurf->ppal : psurfDest->ppal,
+                              0xffffff,
+                              0xffffff,
+                              0);
 
         ret = IntEngCopyBits(&psurfDest->SurfObj,
                              &psurf->SurfObj,
@@ -1605,9 +1745,17 @@ NtGdiStretchDIBitsInternal(
     RECTL rcSrc, rcDst;
     PDC pdc;
     HBITMAP hbmTmp = 0, hbmMask = 0;
-    PSURFACE psurfTmp = 0, psurfDst = 0;
+    PSURFACE psurfTmp = 0, psurfDst = 0, psurfMono = NULL;
     SURFOBJ *psoMask = NULL;
+    HBITMAP hbmMono = NULL;
+    EXLATEOBJ exloMono;
     BOOL bRleMask = FALSE;
+    BOOL bRle8Unstretched = FALSE;
+    BOOL bHugeDst;
+    BOOL bNoDraw;
+    BOOL bMirrorDstX = FALSE, bMirrorDstY = FALSE, bMirrorSrcX = FALSE, bMirrorSrcY = FALSE;
+    RECTL rcDstEng, rcSrcEng;
+    BOOL bSampled;
     POINTL ptlMask;
     PPALETTE ppalDIB = 0;
     EXLATEOBJ exlo;
@@ -1621,6 +1769,7 @@ NtGdiStretchDIBitsInternal(
     /* Check for bad iUsage */
     if (dwUsage > 2) return 0;
 
+    IntCompositionMergeRect(hdc, xDst, yDst, cxDst, cyDst);
     /* We must have LPBITMAPINFO */
     if (!pbmi)
     {
@@ -1680,14 +1829,27 @@ NtGdiStretchDIBitsInternal(
         return 0;
     }
 
-    if (((cxSrc < 0) && (((xSrc + cxSrc) < 0) ||
-                         (xSrc > pbmiSafe->bmiHeader.biWidth))) ||
-        ((cySrc < 0) && (((ySrc + cySrc) < 0) ||
-                         (ySrc > abs(pbmiSafe->bmiHeader.biHeight)))))
+    if (pbmiSafe->bmiHeader.biHeight == LONG_MIN)
     {
         ExFreePoolWithTag(pbmiSafe, 'imBG');
         return 0;
     }
+
+    /* The vertical source span is counted from the last scan line, whatever the DIB orientation */
+    if (!IntStretchSourceSpanValid(xSrc, cxSrc, pbmiSafe->bmiHeader.biWidth) ||
+        !IntStretchSourceSpanValid((LONG)((ULONG)abs(pbmiSafe->bmiHeader.biHeight) - (ULONG)ySrc - (ULONG)cySrc),
+                                   cySrc, abs(pbmiSafe->bmiHeader.biHeight)))
+    {
+        ExFreePoolWithTag(pbmiSafe, 'imBG');
+        return 0;
+    }
+
+    /* Accepted spans the blit cannot address draw nothing */
+    bNoDraw = xSrc < MIN_COORD || xSrc > MAX_COORD || ySrc < MIN_COORD || ySrc > MAX_COORD ||
+              cxSrc < -MAX_STRETCH_EXTENT || cxSrc > MAX_STRETCH_EXTENT ||
+              cySrc < -MAX_STRETCH_EXTENT || cySrc > MAX_STRETCH_EXTENT ||
+              ((cxSrc < 0) && (((xSrc + cxSrc) < 0) || (xSrc > pbmiSafe->bmiHeader.biWidth))) ||
+              ((cySrc < 0) && (((ySrc + cySrc) < 0) || (ySrc > abs(pbmiSafe->bmiHeader.biHeight))));
 
     if (!(pdc = DC_LockDc(hdc)))
     {
@@ -1717,7 +1879,31 @@ NtGdiStretchDIBitsInternal(
         ExFreePoolWithTag(pbmiSafe, 'imBG');
         return LinesCopied;
     }
+
+    bHugeDst = cxDst < -MAX_STRETCH_EXTENT || cxDst > MAX_STRETCH_EXTENT ||
+               cyDst < -MAX_STRETCH_EXTENT || cyDst > MAX_STRETCH_EXTENT;
+    if (bHugeDst)
+    {
+        /* FIXME: the span rule is measured with the identity mapping only */
+        if (pdc->fs & DC_DIRTY_RAO)
+            CLIPPING_UpdateGCRegion(pdc);
+        if (IntStretchSpanReaches(xDst, cxDst, pdc->ptlDCOrig.x,
+                                  pdc->co.rclBounds.left, pdc->co.rclBounds.right) &&
+            IntStretchSpanReaches(yDst, cyDst, pdc->ptlDCOrig.y,
+                                  pdc->co.rclBounds.top, pdc->co.rclBounds.bottom))
+        {
+            LinesCopied = 0;
+        }
+        DC_UnlockDc(pdc);
+        ExFreePoolWithTag(pbmiSafe, 'imBG');
+        return LinesCopied;
+    }
     DC_UnlockDc(pdc);
+    if (bNoDraw)
+    {
+        ExFreePoolWithTag(pbmiSafe, 'imBG');
+        return LinesCopied;
+    }
 
     if (pjInit && (cjMaxBits > 0))
     {
@@ -1764,11 +1950,19 @@ NtGdiStretchDIBitsInternal(
             BOOL bTopDown = (pbmiSafe->bmiHeader.biHeight < 0);
             BOOL bNonStretch;
 
+            if (xDst < MIN_COORD || xDst > MAX_COORD || yDst < MIN_COORD || yDst > MAX_COORD)
+                goto cleanup;
+
             rcDst.left = xDst;
             rcDst.top = yDst;
             rcDst.right = xDst + cxDst;
             rcDst.bottom = yDst + cyDst;
             IntLPtoDP(pdc, (POINTL *)&rcDst, 2);
+            if (rcDst.left < MIN_COORD || rcDst.left > MAX_COORD || rcDst.top < MIN_COORD || rcDst.top > MAX_COORD ||
+                rcDst.right < MIN_COORD || rcDst.right > MAX_COORD || rcDst.bottom < MIN_COORD || rcDst.bottom > MAX_COORD)
+            {
+                goto cleanup;
+            }
             RECTL_vOffsetRect(&rcDst, pdc->ptlDCOrig.x, pdc->ptlDCOrig.y);
 
             dstX = rcDst.left;
@@ -1778,6 +1972,7 @@ NtGdiStretchDIBitsInternal(
             bNonStretch = (srcX == 0) && (srcY == 0) &&
                           (srcW == dstW) && (srcH == dstH);
 
+            bRle8Unstretched = bNonStretch && (pbmiSafe->bmiHeader.biCompression == BI_RLE8);
             bRleMask = bNonStretch && (dwRop == SRCCOPY) &&
                        (pbmiSafe->bmiHeader.biCompression == BI_RLE8 ||
                         pbmiSafe->bmiHeader.biCompression == BI_RLE4);
@@ -1816,6 +2011,10 @@ NtGdiStretchDIBitsInternal(
                 rcSrc.bottom = srcY + lAdjust;
             }
 
+            bMirrorDstX = (dstW < 0);
+            bMirrorDstY = (dstH < 0);
+            bMirrorSrcX = (srcW < 0);
+            bMirrorSrcY = (srcH < 0);
             if (dstW >= 0)
             {
                 rcDst.left = dstX;
@@ -1899,28 +2098,82 @@ NtGdiStretchDIBitsInternal(
                               pdc->pdcattr->crBackgroundClr,
                               pdc->pdcattr->crForegroundClr);
 
+        if (bRle8Unstretched && psurfDst->SurfObj.iBitmapFormat == BMF_1BPP && pvBits &&
+            psurfTmp->SurfObj.iBitmapFormat == BMF_8BPP)
+        {
+            hbmMono = IntCreateMonoSourceFromRle8(&psurfTmp->SurfObj, pvBits, cjMaxBits,
+                                                  XLATEOBJ_iXlate(&exlo.xlo, 0) & 1);
+            psurfMono = hbmMono ? SURFACE_ShareLockSurface(hbmMono) : NULL;
+            if (psurfMono)
+            {
+                EXLATEOBJ_vInitialize(&exloMono, psurfDst->ppal, psurfDst->ppal, 0, 0, 0);
+                ASSERT(exloMono.xlo.flXlate & XO_TRIVIAL);
+            }
+        }
+
+        /* The engine takes a negative extent as a reversed rectangle */
+        rcDstEng = rcDst;
+        rcSrcEng = rcSrc;
+        if (bMirrorDstX)
+        {
+            rcDstEng.left = rcDst.right;
+            rcDstEng.right = rcDst.left;
+        }
+        if (bMirrorDstY)
+        {
+            rcDstEng.top = rcDst.bottom;
+            rcDstEng.bottom = rcDst.top;
+        }
+        if (bMirrorSrcX)
+        {
+            rcSrcEng.left = rcSrc.right;
+            rcSrcEng.right = rcSrc.left;
+        }
+        if (bMirrorSrcY)
+        {
+            rcSrcEng.top = rcSrc.bottom;
+            rcSrcEng.bottom = rcSrc.top;
+        }
+
+        /* A source reaching outside the DIB draws only its clipped piece; nothing when no pixel is sampled */
+        /* TODO: clip masked RLE stretches too */
+        bSampled = psoMask ||
+                   (IntClipStretchSourceSpan(&rcDstEng.left, &rcDstEng.right, &rcSrcEng.left, &rcSrcEng.right,
+                                             psurfTmp->SurfObj.sizlBitmap.cx) &&
+                    IntClipStretchSourceSpan(&rcDstEng.top, &rcDstEng.bottom, &rcSrcEng.top, &rcSrcEng.bottom,
+                                             psurfTmp->SurfObj.sizlBitmap.cy));
+
         /* Perform the stretch operation (equal extents delegate to the fast
          * IntEngBitBlt path inside IntEngStretchBlt). */
-        IntEngStretchBlt(&psurfDst->SurfObj,
-                         &psurfTmp->SurfObj,
-                         psoMask,
-                         (CLIPOBJ *)&pdc->co,
-                         &exlo.xlo,
-                         &pdc->dclevel.ca,
-                         &rcDst,
-                         &rcSrc,
-                         psoMask ? &ptlMask : NULL,
-                         &pdc->eboFill.BrushObject,
-                         NULL,
-                         pdc->pdcattr->jStretchBltMode,
-                         psoMask ? ROP4_MASK : WIN32_ROP3_TO_ENG_ROP4(dwRop),
-                         TRUE);
+        if (bSampled)
+        {
+            IntEngStretchBlt(&psurfDst->SurfObj,
+                             psurfMono ? &psurfMono->SurfObj : &psurfTmp->SurfObj,
+                             psoMask,
+                             (CLIPOBJ *)&pdc->co,
+                             psurfMono ? &exloMono.xlo : &exlo.xlo,
+                             &pdc->dclevel.ca,
+                             &rcDstEng,
+                             &rcSrcEng,
+                             psoMask ? &ptlMask : NULL,
+                             &pdc->eboFill.BrushObject,
+                             NULL,
+                             pdc->pdcattr->jStretchBltMode,
+                             psoMask ? ROP4_MASK : WIN32_ROP3_TO_ENG_ROP4(dwRop),
+                             TRUE);
+        }
 
         /* Cleanup */
         DC_vFinishBlit(pdc, NULL);
+        if (psurfMono)
+        {
+            EXLATEOBJ_vCleanup(&exloMono);
+            SURFACE_ShareUnlockSurface(psurfMono);
+        }
         EXLATEOBJ_vCleanup(&exlo);
 
     cleanup:
+        if (hbmMono) GreDeleteObject(hbmMono);
         if (ppalDIB) PALETTE_ShareUnlockPalette(ppalDIB);
         if (psurfTmp) SURFACE_ShareUnlockSurface(psurfTmp);
         if (hbmTmp) GreDeleteObject(hbmTmp);
@@ -1954,6 +2207,9 @@ IntCreateDIBitmap(
     HBITMAP handle;
     BOOL fColor;
     ULONG BmpFormat = 0;
+
+    if ((init & CBM_CREATDIB) && !IntIsDibBitCount(bpp))
+        return NULL;
 
     if (planes && bpp)
         BmpFormat = BitmapFormat(planes * bpp, compression);
@@ -1989,7 +2245,7 @@ IntCreateDIBitmap(
             PPALETTE Palette;
 
             /* Undocumented flag which creates a DDB of the format specified by the bitmap info. */
-            handle = IntCreateCompatibleBitmap(Dc, width, height, planes, bpp);
+            handle = IntCreateCompatibleBitmap(Dc, width, height, 1, bpp);
             if (!handle)
             {
                 DPRINT1("IntCreateCompatibleBitmap() failed!\n");
@@ -2506,8 +2762,15 @@ DIB_CreateDIBSection(
     }
 
     if ((bi->biWidth <= 0) || (bi->biHeight == 0) ||
-        (bi->biHeight == LONG_MIN) || (bi->biBitCount == 0))
+        (bi->biHeight == LONG_MIN) || (bi->biPlanes == 0) ||
+        !IntIsDibBitCount(bi->biBitCount))
     {
+        return (HBITMAP)NULL;
+    }
+
+    if (bi->biPlanes != 1)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
         return (HBITMAP)NULL;
     }
 
@@ -2602,7 +2865,7 @@ DIB_CreateDIBSection(
     res = GreCreateBitmapEx(bm.bmWidth,
                             abs(bm.bmHeight),
                             bm.bmWidthBytes,
-                            BitmapFormat(bi->biBitCount * bi->biPlanes, bi->biCompression),
+                            BitmapFormat(bi->biBitCount, bi->biCompression),
                             BMF_DONTCACHE | BMF_USERMEM | BMF_NOZEROINIT |
                             ((bi->biHeight < 0) ? BMF_TOPDOWN : 0),
                             totalSize,
@@ -2828,7 +3091,7 @@ DIB_ConvertBitmapInfo (CONST BITMAPINFO* pbmi, DWORD Usage)
     if(pbmi->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER)) return (BITMAPINFO*)pbmi;
     if(pbmi->bmiHeader.biSize != sizeof(BITMAPCOREHEADER)) return NULL;
 
-    if(pbmci->bmciHeader.bcBitCount <= 8)
+    if(pbmci->bmciHeader.bcBitCount != 0 && pbmci->bmciHeader.bcBitCount <= 8)
     {
         numColors = 1 << pbmci->bmciHeader.bcBitCount;
         if(Usage == DIB_PAL_COLORS)
@@ -2840,12 +3103,6 @@ DIB_ConvertBitmapInfo (CONST BITMAPINFO* pbmi, DWORD Usage)
             ColorsSize = numColors * sizeof(RGBQUAD);
         }
     }
-    else if (Usage == DIB_PAL_COLORS)
-    {
-        /* Invalid at high-res */
-        return NULL;
-    }
-
     pNewBmi = ExAllocatePoolWithTag(PagedPool, sizeof(BITMAPINFOHEADER) + ColorsSize, TAG_DIB);
     if(!pNewBmi) return NULL;
 
@@ -2886,7 +3143,8 @@ FASTCALL
 DIB_FreeConvertedBitmapInfo(BITMAPINFO* converted, BITMAPINFO* orig, DWORD usage)
 {
     BITMAPCOREINFO* pbmci;
-    if(converted == orig)
+    UINT originalBitCount;
+    if(!converted || converted == orig)
         return;
 
     if(usage == -1)
@@ -2898,6 +3156,7 @@ DIB_FreeConvertedBitmapInfo(BITMAPINFO* converted, BITMAPINFO* orig, DWORD usage
 
     /* Perform inverse conversion */
     pbmci = (BITMAPCOREINFO*)orig;
+    originalBitCount = pbmci->bmciHeader.bcBitCount;
 
     ASSERT(pbmci->bmciHeader.bcSize == sizeof(BITMAPCOREHEADER));
     pbmci->bmciHeader.bcBitCount = converted->bmiHeader.biBitCount;
@@ -2905,7 +3164,8 @@ DIB_FreeConvertedBitmapInfo(BITMAPINFO* converted, BITMAPINFO* orig, DWORD usage
     pbmci->bmciHeader.bcHeight = converted->bmiHeader.biHeight;
     pbmci->bmciHeader.bcPlanes = converted->bmiHeader.biPlanes;
 
-    if(pbmci->bmciHeader.bcBitCount <= 8)
+    /* A zero input bit count is a header-only query and has no color table. */
+    if(originalBitCount != 0 && pbmci->bmciHeader.bcBitCount <= 8)
     {
         UINT numColors = converted->bmiHeader.biClrUsed;
         if(!numColors) numColors = 1 << pbmci->bmciHeader.bcBitCount;

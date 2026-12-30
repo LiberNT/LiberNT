@@ -29,7 +29,7 @@
 #include "textserv.h"
 #include "wine/debug.h"
 #include "editstr.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "riched20.h"
 #endif
 
@@ -83,6 +83,8 @@ static ULONG WINAPI ITextServicesImpl_Release(IUnknown *iface)
     if (!ref)
     {
         richole_release_children( services );
+        /* Text the editor copied stays on the clipboard once the editor is gone */
+        OleFlushClipboard();
         ME_DestroyEditor( services->editor );
         if (services->file != INVALID_HANDLE_VALUE) CloseHandle( services->file );
         free( services );
@@ -218,7 +220,11 @@ HRESULT __thiscall fnTextSrv_TxGetVScroll( ITextServices *iface, LONG *min_pos, 
     struct text_services *services = impl_from_ITextServices( iface );
 
     if (min_pos) *min_pos = services->editor->vert_si.nMin;
+#ifdef __LIBERNT__
+    if (max_pos) *max_pos = services->editor->vert_sb_enabled ? services->editor->vert_si.nMax : 0;
+#else
     if (max_pos) *max_pos = services->editor->vert_si.nMax;
+#endif
     if (pos) *pos = services->editor->vert_si.nPos;
     if (page) *page = services->editor->vert_si.nPage;
     if (enabled) *enabled = services->editor->vert_sb_enabled;
@@ -318,7 +324,11 @@ HRESULT __thiscall fnTextSrv_TxGetText( ITextServices *iface, BSTR *text )
         if (bstr == NULL) return E_OUTOFMEMORY;
 
         cursor_from_char_ofs( services->editor, 0, &start );
+#ifdef __LIBERNT__
+        ME_GetTextWObj( services->editor, bstr, length, &start, INT_MAX, FALSE, FALSE, TRUE );
+#else
         ME_GetTextW( services->editor, bstr, length, &start, INT_MAX, FALSE, FALSE );
+#endif
         *text = bstr;
     }
     else *text = NULL;

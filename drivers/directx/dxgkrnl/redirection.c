@@ -9,6 +9,7 @@
 #include "present.h"
 #include "vidmm.h"
 #include <libernt/dwmframe.h>
+#include <ndk/psfuncs.h>
 
 NTKERNELAPI VOID FASTCALL
 ExfAcquirePushLockExclusive(_Inout_ PEX_PUSH_LOCK PushLock);
@@ -33,8 +34,15 @@ typedef struct _DXGKP_REDIRECTION_SYNC_SNAPSHOT
 } DXGKP_REDIRECTION_SYNC_SNAPSHOT,
  *PDXGKP_REDIRECTION_SYNC_SNAPSHOT;
 
+typedef struct _DXGKP_WIN32K_CDD_SESSION
+{
+    LIST_ENTRY Entry;
+    ULONG SessionId;
+    DXGKRNL_WIN32K_CDD_INTERFACE Interface;
+} DXGKP_WIN32K_CDD_SESSION, *PDXGKP_WIN32K_CDD_SESSION;
+
 static EX_PUSH_LOCK DxgkpWin32kCddInterfaceLock;
-static DXGKRNL_WIN32K_CDD_INTERFACE DxgkpWin32kCddInterface;
+static LIST_ENTRY DxgkpWin32kCddSessions;
 static KEVENT DxgkpWindowBltRetiredEvent;
 
 static BOOLEAN
@@ -50,16 +58,46 @@ DxgkRedirectionInitialize(VOID)
 {
     RtlZeroMemory(&DxgkpWin32kCddInterfaceLock,
                   sizeof(DxgkpWin32kCddInterfaceLock));
-    RtlZeroMemory(&DxgkpWin32kCddInterface,
-                  sizeof(DxgkpWin32kCddInterface));
+    InitializeListHead(&DxgkpWin32kCddSessions);
     KeInitializeEvent(&DxgkpWindowBltRetiredEvent, NotificationEvent, FALSE);
 }
+
+static
+PDXGKP_WIN32K_CDD_SESSION
+DxgkpFindWin32kCddSessionLocked(
+    _In_ ULONG SessionId)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = DxgkpWin32kCddSessions.Flink; Entry != &DxgkpWin32kCddSessions; Entry = Entry->Flink)
+    {
+        PDXGKP_WIN32K_CDD_SESSION Session = CONTAINING_RECORD(Entry, DXGKP_WIN32K_CDD_SESSION, Entry);
+
+        if (Session->SessionId == SessionId)
+            return Session;
+    }
+    return NULL;
+}
+
+static
+const DXGKRNL_WIN32K_CDD_INTERFACE *
+DxgkpCurrentWin32kCddInterfaceLocked(VOID)
+{
+    PDXGKP_WIN32K_CDD_SESSION Session = DxgkpFindWin32kCddSessionLocked(PsGetCurrentProcessSessionId());
+
+    return Session != NULL ? &Session->Interface : NULL;
+}
+
+#define DXGKP_WIN32K_CDD_CALLBACK(Field) \
+    (DxgkpCurrentWin32kCddInterfaceLocked() != NULL ? DxgkpCurrentWin32kCddInterfaceLocked()->Field : NULL)
 
 NTSTATUS
 DxgkRegisterWin32kCddInterface(
     _In_ const DXGKRNL_WIN32K_CDD_INTERFACE *Interface)
 {
+    PDXGKP_WIN32K_CDD_SESSION NewSession = NULL, Old;
     ULONG RequiredSize;
+    ULONG SessionId;
 
     if (Interface == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -117,13 +155,29 @@ DxgkRegisterWin32kCddInterface(
     if (Interface->Size != RequiredSize)
         return STATUS_INFO_LENGTH_MISMATCH;
 
+    SessionId = PsGetCurrentProcessSessionId();
+    if (Interface->AddRedirectionDirtyRegion != NULL)
+    {
+        NewSession = ExAllocatePoolZero(NonPagedPool, sizeof(*NewSession), TAG_DXGK_DISPLAY);
+        if (NewSession == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        NewSession->SessionId = SessionId;
+        RtlCopyMemory(&NewSession->Interface, Interface, RequiredSize);
+    }
+
     KeEnterCriticalRegion();
     ExfAcquirePushLockExclusive(&DxgkpWin32kCddInterfaceLock);
-    RtlZeroMemory(&DxgkpWin32kCddInterface,
-                  sizeof(DxgkpWin32kCddInterface));
-    RtlCopyMemory(&DxgkpWin32kCddInterface, Interface, RequiredSize);
+    Old = DxgkpFindWin32kCddSessionLocked(SessionId);
+    ASSERT(NewSession == NULL || Old == NULL);
+    if (Old != NULL)
+        RemoveEntryList(&Old->Entry);
+    if (NewSession != NULL)
+        InsertTailList(&DxgkpWin32kCddSessions, &NewSession->Entry);
     ExfReleasePushLockExclusive(&DxgkpWin32kCddInterfaceLock);
     KeLeaveCriticalRegion();
+
+    if (Old != NULL)
+        ExFreePoolWithTag(Old, TAG_DXGK_DISPLAY);
     return STATUS_SUCCESS;
 }
 
@@ -140,7 +194,7 @@ DxgkDispatchWin32kNtGdi(
 
     KeEnterCriticalRegion();
     ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
-    Callback = DxgkpWin32kCddInterface.DispatchNtGdi;
+    Callback = DXGKP_WIN32K_CDD_CALLBACK(DispatchNtGdi);
     ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
     KeLeaveCriticalRegion();
 
@@ -244,7 +298,7 @@ DxgkQueryWindowPresentState(_In_ ULONG_PTR WindowHandle)
 
     KeEnterCriticalRegion();
     ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
-    Callback = DxgkpWin32kCddInterface.QueryWindowPresentState;
+    Callback = DXGKP_WIN32K_CDD_CALLBACK(QueryWindowPresentState);
     ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
     KeLeaveCriticalRegion();
 
@@ -261,7 +315,7 @@ DxgkQueryRedirectedBltClient(
 
     KeEnterCriticalRegion();
     ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
-    Callback = DxgkpWin32kCddInterface.QueryRedirectedBltClient;
+    Callback = DXGKP_WIN32K_CDD_CALLBACK(QueryRedirectedBltClient);
     Status = Callback != NULL ? Callback(Present, ClientRect) : STATUS_NOT_SUPPORTED;
     ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
     KeLeaveCriticalRegion();
@@ -280,7 +334,7 @@ DxgkIssueWindowBltTarget(
 
     KeEnterCriticalRegion();
     ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
-    Callback = DxgkpWin32kCddInterface.IssueWindowBltTarget;
+    Callback = DXGKP_WIN32K_CDD_CALLBACK(IssueWindowBltTarget);
     ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
     KeLeaveCriticalRegion();
 
@@ -314,7 +368,7 @@ DxgkCancelWindowBltTarget(
 
     KeEnterCriticalRegion();
     ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
-    Callback = DxgkpWin32kCddInterface.CancelWindowBltTarget;
+    Callback = DXGKP_WIN32K_CDD_CALLBACK(CancelWindowBltTarget);
     ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
     KeLeaveCriticalRegion();
 
@@ -329,15 +383,47 @@ static VOID
 DxgkpRefreshCompositionNow(VOID)
 {
     PDXGKENG_REFRESH_COMPOSITION Callback;
+    DXGK_WIN32K_ATTACHMENT Attachment;
+    PLIST_ENTRY Entry;
+    ULONG SessionId, Next;
+    BOOLEAN Found;
 
-    KeEnterCriticalRegion();
-    ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
-    Callback = DxgkpWin32kCddInterface.RefreshComposition;
-    ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
-    KeLeaveCriticalRegion();
+    PAGED_CODE();
 
-    if (Callback != NULL)
-        Callback();
+    for (Next = 0;;)
+    {
+        Found = FALSE;
+        KeEnterCriticalRegion();
+        ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
+        for (Entry = DxgkpWin32kCddSessions.Flink; Entry != &DxgkpWin32kCddSessions; Entry = Entry->Flink)
+        {
+            PDXGKP_WIN32K_CDD_SESSION Session = CONTAINING_RECORD(Entry, DXGKP_WIN32K_CDD_SESSION, Entry);
+
+            if (Session->SessionId >= Next && (!Found || Session->SessionId < SessionId))
+            {
+                SessionId = Session->SessionId;
+                Found = TRUE;
+            }
+        }
+        ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
+        KeLeaveCriticalRegion();
+        if (!Found)
+            break;
+        Next = SessionId + 1;
+
+        if (!DxgkDisplayAttachWin32kSession(SessionId, &Attachment))
+            continue;
+        KeEnterCriticalRegion();
+        ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
+        Callback = DXGKP_WIN32K_CDD_CALLBACK(RefreshComposition);
+        ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
+        KeLeaveCriticalRegion();
+        if (Callback != NULL)
+            Callback();
+        DxgkDisplayDetachWin32kSession(&Attachment);
+        if (Next == 0)
+            break;
+    }
 }
 
 static VOID
@@ -391,7 +477,7 @@ DxgkAdmitRedirectedBltPresent(
 
     KeEnterCriticalRegion();
     ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
-    Callback = DxgkpWin32kCddInterface.AdmitRedirectedBltPresent;
+    Callback = DXGKP_WIN32K_CDD_CALLBACK(AdmitRedirectedBltPresent);
     Status = Callback != NULL ? Callback(Present) : STATUS_NOT_SUPPORTED;
     ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
     KeLeaveCriticalRegion();
@@ -409,7 +495,7 @@ DxgkCancelRedirectedBltPresent(
 
     KeEnterCriticalRegion();
     ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
-    Callback = DxgkpWin32kCddInterface.CancelRedirectedBltPresent;
+    Callback = DXGKP_WIN32K_CDD_CALLBACK(CancelRedirectedBltPresent);
     if (Callback != NULL)
         (VOID)Callback(Present);
     ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
@@ -422,9 +508,6 @@ typedef struct _DXGKP_REDIRECTED_BLT_WORK
     DXGKRNL_REDIRECTED_BLT_PRESENT Present;
     HANDLE Context;
     BOOLEAN Complete;
-    PDXGKRNL_GDI_BLT_TEXTURE GdiBltTexture;
-    ULONG ProducerNodeOrdinal;
-    ULONG ProducerFenceId;
     UINT DirtyRectCount;
     RECT DirtyRects[DXGK_PRESENT_CORE_MAX_SUBRECTS];
 } DXGKP_REDIRECTED_BLT_WORK, *PDXGKP_REDIRECTED_BLT_WORK;
@@ -436,12 +519,6 @@ DxgkpCompleteRedirectedBltPresentWithHandle(
     _In_ UINT DirtyRectCount,
     _In_opt_ HANDLE ContextHandle);
 
-static NTSTATUS
-DxgkpWaitForRedirectionFence(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG NodeOrdinal,
-    _In_ ULONG SubmissionFenceId);
-
 static VOID
 NTAPI
 DxgkpRedirectedBltWorker(
@@ -449,24 +526,13 @@ DxgkpRedirectedBltWorker(
 {
     PDXGKP_REDIRECTED_BLT_WORK Work = Parameter;
     NTSTATUS Status = Work->Complete ? STATUS_SUCCESS : STATUS_CANCELLED;
-    KAPC_STATE ApcState;
-    PEPROCESS SessionProcess;
+    DXGK_WIN32K_ATTACHMENT Attachment;
 
     PAGED_CODE();
 
     /* The win32k callouts below are session-space code; a system worker runs outside every session */
-    if (DxgkDisplayAttachWin32kSession(&ApcState, &SessionProcess))
+    if (DxgkDisplayAttachWin32kSession(PsGetProcessSessionId(Work->Present.OwnerProcess), &Attachment))
     {
-        /* The CDD copy reads the GDI blt texture on its own context: the producer's present must retire first */
-        if (NT_SUCCESS(Status) && Work->GdiBltTexture != NULL)
-            Status = DxgkpWaitForRedirectionFence(Work->GdiBltTexture->Adapter, Work->ProducerNodeOrdinal,
-                                                  Work->ProducerFenceId);
-        if (NT_SUCCESS(Status) && Work->GdiBltTexture != NULL)
-        {
-            Status = Work->DirtyRectCount != 0 ?
-                DxgkExecuteCddGdiBitBlt(Work->GdiBltTexture, Work->DirtyRects, Work->DirtyRectCount) :
-                DxgkExecuteCddGdiBitBlt(Work->GdiBltTexture, &Work->Present.DestinationRect, 1);
-        }
         if (NT_SUCCESS(Status))
             Status = DxgkpCompleteRedirectedBltPresentWithHandle(&Work->Present,
                                                                  Work->DirtyRects,
@@ -474,11 +540,9 @@ DxgkpRedirectedBltWorker(
                                                                  Work->Context);
         if (!NT_SUCCESS(Status))
             DxgkCancelRedirectedBltPresent(&Work->Present);
-        DxgkDisplayDetachWin32kSession(&ApcState, SessionProcess);
+        DxgkDisplayDetachWin32kSession(&Attachment);
     }
     KeSetEvent(&DxgkpWindowBltRetiredEvent, IO_NO_INCREMENT, FALSE);
-    if (Work->GdiBltTexture != NULL)
-        DxgkDereferenceGdiBltTexture(Work->GdiBltTexture);
     ObDereferenceObject(Work->Present.OwnerProcess);
     ExFreePoolWithTag(Work, TAG_DXGK_PRESENT);
 }
@@ -503,10 +567,7 @@ DxgkQueueRedirectedBltPresent(
     _In_ BOOLEAN Complete,
     _In_reads_opt_(DirtyRectCount) const RECT *DirtyRects,
     _In_ UINT DirtyRectCount,
-    _In_opt_ struct _DXGKRNL_CONTEXT *Context,
-    _In_opt_ PDXGKRNL_GDI_BLT_TEXTURE GdiBltTexture,
-    _In_ ULONG ProducerNodeOrdinal,
-    _In_ ULONG ProducerFenceId)
+    _In_opt_ struct _DXGKRNL_CONTEXT *Context)
 {
     PDXGKP_REDIRECTED_BLT_WORK Item = Work;
 
@@ -516,9 +577,6 @@ DxgkQueueRedirectedBltPresent(
     Item->Present = *Present;
     Item->Context = Context != NULL ? (HANDLE)(ULONG_PTR)Context->Handle : NULL;
     Item->Complete = Complete;
-    Item->GdiBltTexture = GdiBltTexture;
-    Item->ProducerNodeOrdinal = ProducerNodeOrdinal;
-    Item->ProducerFenceId = ProducerFenceId;
     Item->DirtyRectCount = DirtyRectCount;
     if (DirtyRectCount != 0)
         RtlCopyMemory(Item->DirtyRects, DirtyRects, DirtyRectCount * sizeof(RECT));
@@ -559,7 +617,7 @@ DxgkpCompleteRedirectedBltPresentWithHandle(
 
     KeEnterCriticalRegion();
     ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
-    Callback = DxgkpWin32kCddInterface.CompleteRedirectedBltPresent;
+    Callback = DXGKP_WIN32K_CDD_CALLBACK(CompleteRedirectedBltPresent);
     Status = Callback != NULL
                  ? Callback(Present,
                             DirtyRects,
@@ -570,220 +628,6 @@ DxgkpCompleteRedirectedBltPresentWithHandle(
     ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
     KeLeaveCriticalRegion();
     return Status;
-}
-
-static NTSTATUS
-DxgkpCreateGdiBltTexture(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG StagingShare,
-    _Out_ PDXGKRNL_GDI_BLT_TEXTURE *OutTexture)
-{
-    DXGK_REDIRECTION_SURFACE_CREATE Create;
-    const DWM_DX_SHARED_SURFACE_INFO *Info;
-    PDXGKVMM_RESOURCE Resource = NULL;
-    PDXGKVMM_ALLOCATION *Allocations = NULL;
-    PDXGKRNL_GDI_BLT_TEXTURE Texture = NULL;
-    UINT AllocationCount = 0;
-    UINT PrivateDataSize = 0;
-    NTSTATUS Status;
-
-    PAGED_CODE();
-    *OutTexture = NULL;
-    Status = DxgkVidMmReferenceResource(StagingShare, TRUE, NULL, &Resource);
-    if (!NT_SUCCESS(Status))
-        return STATUS_NOT_FOUND;
-    Info = Resource->PrivateRuntimeData;
-    if (Resource->Adapter != Adapter || Resource->Device != NULL || Info == NULL ||
-        Resource->PrivateRuntimeDataSize != sizeof(*Info) ||
-        Info->Magic != DWM_DX_SURFACE_INFO_MAGIC ||
-        Info->Format != DWM_DX_FORMAT_B8G8R8A8_UNORM ||
-        Info->Width == 0 || Info->Height == 0 || Info->Pitch < Info->Width * sizeof(ULONG))
-    {
-        Status = STATUS_NOT_SUPPORTED;
-    }
-    else
-    {
-        Status = DxgkVidMmSnapshotResourceAllocations(Resource, Adapter, &Allocations,
-                                                      &AllocationCount, &PrivateDataSize);
-    }
-    if (NT_SUCCESS(Status) &&
-        (AllocationCount != 1 ||
-         InterlockedCompareExchangePointer((PVOID volatile *)&Allocations[0]->RedirectionSurfaceHandle,
-                                           NULL, NULL) == NULL))
-    {
-        Status = STATUS_NOT_SUPPORTED;
-    }
-    if (NT_SUCCESS(Status))
-    {
-        Texture = ExAllocatePoolZero(PagedPool, sizeof(*Texture), TAG_DXGK_DISPLAY);
-        if (Texture == NULL)
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-    }
-    if (NT_SUCCESS(Status))
-    {
-        RtlZeroMemory(&Create, sizeof(Create));
-        Create.StructSize = sizeof(Create);
-        Create.Width = Info->Width;
-        Create.Height = Info->Height;
-        Create.Format = Info->Format;
-        Status = DxgkCreateGdiTextureSurface(Adapter, &Create);
-    }
-    if (NT_SUCCESS(Status))
-    {
-        Texture->ReferenceCount = 1;
-        Texture->Adapter = Adapter;
-        Texture->StagingShare = StagingShare;
-        Texture->StagingAllocation = Allocations[0]->Handle;
-        Texture->StagingPitch = Info->Pitch;
-        Texture->Width = Info->Width;
-        Texture->Height = Info->Height;
-        Texture->TextureAllocation = (D3DKMT_HANDLE)Create.AllocationHandle;
-        Texture->TextureResource = Create.ResourceHandle;
-        Texture->TextureShare = Create.GlobalShare;
-        Texture->TexturePitch = Create.Pitch;
-        *OutTexture = Texture;
-        Texture = NULL;
-    }
-    if (Texture != NULL)
-        ExFreePoolWithTag(Texture, TAG_DXGK_DISPLAY);
-    DxgkVidMmReleaseAllocationSnapshot(Allocations, AllocationCount);
-    DxgkVidMmDereferenceResource(Resource);
-    return Status;
-}
-
-static VOID
-DxgkpDestroyGdiBltTexture(
-    _In_ PDXGKRNL_GDI_BLT_TEXTURE Texture)
-{
-    DXGK_REDIRECTION_SURFACE_DESTROY Destroy;
-
-    PAGED_CODE();
-    DxgkReleaseCddGdiBltBindings(Texture);
-    if (Texture->TextureAllocation != 0)
-    {
-        RtlZeroMemory(&Destroy, sizeof(Destroy));
-        Destroy.StructSize = sizeof(Destroy);
-        Destroy.AllocationHandle = Texture->TextureAllocation;
-        Destroy.ResourceHandle = Texture->TextureResource;
-        Destroy.GlobalShare = Texture->TextureShare;
-        (VOID)DxgkDestroyRedirectionSurface(Texture->Adapter, &Destroy);
-    }
-    ExFreePoolWithTag(Texture, TAG_DXGK_DISPLAY);
-}
-
-NTSTATUS
-DxgkReferenceGdiBltTexture(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG StagingShare,
-    _Out_ PDXGKRNL_GDI_BLT_TEXTURE *OutTexture)
-{
-    PDXGKRNL_GDI_BLT_TEXTURE Texture = NULL;
-    PLIST_ENTRY Link;
-    NTSTATUS Status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-    *OutTexture = NULL;
-    if (Adapter == NULL || StagingShare == 0)
-        return STATUS_INVALID_PARAMETER;
-    if (!Adapter->GdiHardwareAcceleration)
-        return STATUS_NOT_SUPPORTED;
-
-    KeWaitForSingleObject(&Adapter->GdiBltTextureMutex, Executive, KernelMode, FALSE, NULL);
-    for (Link = Adapter->GdiBltTextureList.Flink; Link != &Adapter->GdiBltTextureList; Link = Link->Flink)
-    {
-        PDXGKRNL_GDI_BLT_TEXTURE Candidate = CONTAINING_RECORD(Link, DXGKRNL_GDI_BLT_TEXTURE, Link);
-
-        if (Candidate->StagingShare == StagingShare)
-        {
-            Texture = Candidate;
-            break;
-        }
-    }
-    if (Texture == NULL)
-    {
-        Status = DxgkpCreateGdiBltTexture(Adapter, StagingShare, &Texture);
-        if (NT_SUCCESS(Status))
-        {
-            InsertTailList(&Adapter->GdiBltTextureList, &Texture->Link);
-            Texture->Linked = TRUE;
-        }
-    }
-    if (Texture != NULL)
-        InterlockedIncrement(&Texture->ReferenceCount);
-    KeReleaseMutex(&Adapter->GdiBltTextureMutex, FALSE);
-    *OutTexture = Texture;
-    return Status;
-}
-
-VOID
-DxgkDereferenceGdiBltTexture(
-    _In_ PDXGKRNL_GDI_BLT_TEXTURE Texture)
-{
-    LONG References = InterlockedDecrement(&Texture->ReferenceCount);
-
-    ASSERT(References >= 0);
-    if (References == 0)
-        DxgkpDestroyGdiBltTexture(Texture);
-}
-
-VOID
-DxgkRetireGdiBltTexture(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG StagingShare)
-{
-    PDXGKRNL_GDI_BLT_TEXTURE Texture = NULL;
-    PLIST_ENTRY Link;
-
-    PAGED_CODE();
-    if (Adapter == NULL || StagingShare == 0)
-        return;
-    KeWaitForSingleObject(&Adapter->GdiBltTextureMutex, Executive, KernelMode, FALSE, NULL);
-    for (Link = Adapter->GdiBltTextureList.Flink; Link != &Adapter->GdiBltTextureList; Link = Link->Flink)
-    {
-        PDXGKRNL_GDI_BLT_TEXTURE Candidate = CONTAINING_RECORD(Link, DXGKRNL_GDI_BLT_TEXTURE, Link);
-
-        if (Candidate->StagingShare == StagingShare)
-        {
-            RemoveEntryList(&Candidate->Link);
-            Candidate->Linked = FALSE;
-            Texture = Candidate;
-            break;
-        }
-    }
-    KeReleaseMutex(&Adapter->GdiBltTextureMutex, FALSE);
-    if (Texture != NULL)
-        DxgkDereferenceGdiBltTexture(Texture);
-}
-
-VOID
-DxgkForgetGdiBltTextures(
-    _In_ PDXGKRNL_ADAPTER Adapter)
-{
-    LIST_ENTRY Retired;
-
-    PAGED_CODE();
-    InitializeListHead(&Retired);
-    KeWaitForSingleObject(&Adapter->GdiBltTextureMutex, Executive, KernelMode, FALSE, NULL);
-    while (!IsListEmpty(&Adapter->GdiBltTextureList))
-    {
-        PLIST_ENTRY Link = RemoveHeadList(&Adapter->GdiBltTextureList);
-        PDXGKRNL_GDI_BLT_TEXTURE Texture = CONTAINING_RECORD(Link, DXGKRNL_GDI_BLT_TEXTURE, Link);
-
-        /* The adapter's handles are purged with its devices; nothing is left to close. */
-        Texture->Linked = FALSE;
-        Texture->CddDevice = 0;
-        Texture->CddTextureBinding = 0;
-        Texture->CddStagingBinding = 0;
-        Texture->TextureAllocation = 0;
-        InsertTailList(&Retired, Link);
-    }
-    KeReleaseMutex(&Adapter->GdiBltTextureMutex, FALSE);
-    while (!IsListEmpty(&Retired))
-    {
-        PLIST_ENTRY Link = RemoveHeadList(&Retired);
-
-        DxgkDereferenceGdiBltTexture(CONTAINING_RECORD(Link, DXGKRNL_GDI_BLT_TEXTURE, Link));
-    }
 }
 
 static NTSTATUS

@@ -11,6 +11,7 @@
 
 #define DXGK_PRESENT_CORE_MAX_SUBRECTS 64U
 #define DXGK_PRESENT_CORE_WDDM_2_0 0x2000U
+#define DXGK_PRESENT_CORE_WDDM_2_4 0x2400U
 
 typedef struct _DXGK_PRESENT_SCANOUT_RETIRE_POLICY
 {
@@ -27,6 +28,47 @@ typedef enum _DXGK_PRESENT_GDI_COMMAND_DDI
     DxgkPresentGdiCommandDdiRenderGdi,
 } DXGK_PRESENT_GDI_COMMAND_DDI;
 
+/* A flip of a window with no destination allocation may be a compositor output that another adapter scans out;
+ * that adapter receives the frame as a cross-adapter copy instead of a flip on this adapter's sources. */
+FORCEINLINE
+BOOLEAN
+DxgkPresentCoreFlipMayTargetOtherAdapter(
+    _In_ BOOLEAN Flip,
+    _In_ BOOLEAN HasDestination,
+    _In_ BOOLEAN HasWindow)
+{
+    return Flip && !HasDestination && HasWindow;
+}
+
+/* A surface the graphics kernel created without a device gets its creating open from the CDD device that owns it;
+ * any other binding opens an allocation that already has its creator. */
+FORCEINLINE
+BOOLEAN
+DxgkPresentCoreBindingCreatesOpen(
+    _In_ BOOLEAN BackingHasCreatorDevice,
+    _In_ BOOLEAN CddOwnerBinding)
+{
+    return CddOwnerBinding && !BackingHasCreatorDevice;
+}
+
+/* An MPO3 flip carries the source's virtual mode and its mapping onto the physical mode; a miniport may build the
+ * complete surface state (compression included) only when the flip describes it. */
+FORCEINLINE BOOLEAN
+DxgkPresentCorePostCompositionRects(
+    _In_ ULONG ModeWidth,
+    _In_ ULONG ModeHeight,
+    _Out_ RECT *SrcRect,
+    _Out_ RECT *DstRect)
+{
+    SrcRect->left = 0;
+    SrcRect->top = 0;
+    SrcRect->right = (LONG)ModeWidth;
+    SrcRect->bottom = (LONG)ModeHeight;
+    /* TODO: a scaled or centered path maps the virtual mode onto part of the target mode; this is the identity mapping */
+    *DstRect = *SrcRect;
+    return ModeWidth != 0 && ModeHeight != 0 && ModeWidth <= MAXLONG && ModeHeight <= MAXLONG;
+}
+
 /* GDI command buffers go to DxgkDdiRenderGdi on a context that supports virtual addressing, to DxgkDdiRenderKm on
  * any other context, and nowhere when the driver lacks that DDI. */
 FORCEINLINE
@@ -41,7 +83,7 @@ DxgkPresentCoreGdiCommandDdi(
     return HasRenderKm ? DxgkPresentGdiCommandDdiRenderKm : DxgkPresentGdiCommandDdiNone;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 /*
  * Sync refresh counts are public 32-bit serial numbers.  Targets are expected
  * to be within one signed 32-bit interval of the current count; this comparison
@@ -160,6 +202,16 @@ DxgkVidPnCoreSourceFormatRank(
         return 1;
 
     return 2;
+}
+
+/* TODO: an indirect display adapter keeps the cap its driver reported */
+FORCEINLINE
+BOOLEAN
+DxgkPresentCoreFlipImmediateMmIo(
+    _In_ BOOLEAN Reported,
+    _In_ ULONG DriverWddmVersion)
+{
+    return Reported || DriverWddmVersion >= DXGK_PRESENT_CORE_WDDM_2_4;
 }
 
 /* WDK: DxgkDdiSetVidPnSourceAddress switches the mode and performs MMIO flips; any other flip is the DMA buffer DxgkDdiPresent built */
@@ -583,4 +635,80 @@ DxgkPresentCoreMpoV1Supported(
            HasMiniportPresent &&
            HasKmtCheck &&
            HasKmtPresent;
+}
+
+/* A flip scans out its source allocation, so without an explicit source it goes to the one its primary was created for. */
+FORCEINLINE
+ULONG
+DxgkPresentCoreResolveSource(
+    _In_ BOOLEAN Flip,
+    _In_ BOOLEAN Restricted,
+    _In_ ULONG RequestedSourceId,
+    _In_ BOOLEAN SourceIsPrimary,
+    _In_ ULONG PrimarySourceId)
+{
+    if (Restricted)
+        return RequestedSourceId;
+    return Flip && SourceIsPrimary ? PrimarySourceId : 0;
+}
+
+/* The source of any other flip may belong to another adapter, so this adapter has no mode for it. */
+FORCEINLINE
+BOOLEAN
+DxgkPresentCoreFlipTakesSourceMode(
+    _In_ BOOLEAN Flip,
+    _In_ BOOLEAN DesktopSource,
+    _In_ BOOLEAN CompositorOwned,
+    _In_ BOOLEAN PrimaryOfSource)
+{
+    return Flip && !DesktopSource && (CompositorOwned || PrimaryOfSource);
+}
+
+/* A source other than the desktop's scans out at its own mode; one without a mode shows nothing. */
+FORCEINLINE
+NTSTATUS
+DxgkPresentCoreScanoutSize(
+    _In_ BOOLEAN DesktopSource,
+    _In_ BOOLEAN CompositorOwned,
+    _In_ ULONG DesktopWidth,
+    _In_ ULONG DesktopHeight,
+    _In_ BOOLEAN SourceSizeKnown,
+    _In_ ULONG SourceWidth,
+    _In_ ULONG SourceHeight,
+    _Out_ ULONG *Width,
+    _Out_ ULONG *Height)
+{
+    *Width = 0;
+    *Height = 0;
+    if (DesktopSource)
+    {
+        *Width = DesktopWidth;
+        *Height = DesktopHeight;
+        return STATUS_SUCCESS;
+    }
+    if (!SourceSizeKnown || SourceWidth == 0 || SourceHeight == 0)
+        return CompositorOwned ? STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE : STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    *Width = SourceWidth;
+    *Height = SourceHeight;
+    return STATUS_SUCCESS;
+}
+
+FORCEINLINE
+VOID
+DxgkPresentCoreDefaultRect(
+    _In_ BOOLEAN RectGiven,
+    _In_ const RECT *Given,
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _Out_ RECT *Rect)
+{
+    if (RectGiven)
+    {
+        *Rect = *Given;
+        return;
+    }
+    Rect->left = 0;
+    Rect->top = 0;
+    Rect->right = (LONG)Width;
+    Rect->bottom = (LONG)Height;
 }

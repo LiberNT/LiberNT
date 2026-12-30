@@ -32,11 +32,14 @@
 #include "shcore.h"
 #define WINSHLWAPI
 #include "shlwapi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "ntsecapi.h"
 #endif
 
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include "wine/list.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(shcore);
 
@@ -234,6 +237,23 @@ HRESULT WINAPI _IStream_Read(IStream *stream, void *dest, ULONG size)
     return hr;
 }
 
+#ifdef __LIBERNT__
+HRESULT WINAPI IStream_Copy(IStream *src, IStream *dst, DWORD size)
+{
+    ULARGE_INTEGER count, read, written;
+    HRESULT hr;
+
+    TRACE("(%p, %p, %lu)\n", src, dst, size);
+
+    count.QuadPart = size;
+    read.QuadPart = written.QuadPart = 0;
+    hr = IStream_CopyTo(src, dst, count, &read, &written);
+    if (SUCCEEDED(hr) && (read.QuadPart != size || written.QuadPart != size))
+        hr = E_FAIL;
+    return hr;
+}
+#endif
+
 HRESULT WINAPI IStream_Reset(IStream *stream)
 {
     static const LARGE_INTEGER zero;
@@ -270,6 +290,42 @@ HRESULT WINAPI _IStream_Write(IStream *stream, const void *src, ULONG size)
     if (SUCCEEDED(hr) && written != size)
         hr = E_FAIL;
 
+    return hr;
+}
+
+HRESULT WINAPI IStream_ReadStr(IStream *stream, WCHAR **str)
+{
+    USHORT length;
+    WCHAR *buffer;
+    HRESULT hr;
+
+    TRACE("%p, %p.\n", stream, str);
+
+    *str = NULL;
+    if (FAILED(hr = _IStream_Read(stream, &length, sizeof(length))))
+        return hr;
+    if (!(buffer = CoTaskMemAlloc((length + 1) * sizeof(WCHAR))))
+        return E_OUTOFMEMORY;
+    if (length && FAILED(hr = _IStream_Read(stream, buffer, length * sizeof(WCHAR))))
+    {
+        CoTaskMemFree(buffer);
+        return hr;
+    }
+    buffer[length] = 0;
+    *str = buffer;
+    return S_OK;
+}
+
+HRESULT WINAPI IStream_WriteStr(IStream *stream, const WCHAR *str)
+{
+    USHORT length = str ? (USHORT)lstrlenW(str) : 0;
+    HRESULT hr;
+
+    TRACE("%p, %s.\n", stream, debugstr_w(str));
+
+    hr = _IStream_Write(stream, &length, sizeof(length));
+    if (SUCCEEDED(hr) && length)
+        hr = _IStream_Write(stream, str, length * sizeof(WCHAR));
     return hr;
 }
 
@@ -1008,7 +1064,7 @@ static struct shstream *shstream_create(const IStreamVtbl *vtbl, const BYTE *dat
         data_len = 0;
 
     stream = malloc(sizeof(*stream));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!stream)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1333,7 +1389,7 @@ HRESULT WINAPI SHCreateStreamOnFileEx(const WCHAR *path, DWORD mode, DWORD attri
         return HRESULT_FROM_WIN32(GetLastError());
 
     stream = malloc(sizeof(*stream));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!stream)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1344,6 +1400,14 @@ HRESULT WINAPI SHCreateStreamOnFileEx(const WCHAR *path, DWORD mode, DWORD attri
 
     len = lstrlenW(path);
     stream->u.file.path = malloc((len + 1) * sizeof(WCHAR));
+#ifdef __LIBERNT__
+    if (!stream->u.file.path)
+    {
+        CloseHandle(hFile);
+        free(stream);
+        return E_OUTOFMEMORY;
+    }
+#endif
     memcpy(stream->u.file.path, path, (len + 1) * sizeof(WCHAR));
 
     *ret = &stream->IStream_iface;
@@ -1799,15 +1863,11 @@ static DWORD WINAPI shcore_thread_wrapper(void *data)
     return retval;
 }
 
-/*************************************************************************
- *      SHCreateThread        [SHCORE.@]
- */
-BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags, LPTHREAD_START_ROUTINE callback)
+static BOOL create_thread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags, LPTHREAD_START_ROUTINE callback,
+                          HANDLE *thread_handle)
 {
     struct thread_data thread_data;
     BOOL called = FALSE;
-
-    TRACE("%p, %p, %#lx, %p.\n", thread_proc, data, flags, callback);
 
     thread_data.thread_proc = thread_proc;
     thread_data.callback = callback;
@@ -1836,7 +1896,10 @@ BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD
         {
             /* Wait for the thread to signal us to continue */
             WaitForSingleObject(thread_data.hEvent, INFINITE);
-            CloseHandle(hThread);
+            if (thread_handle)
+                *thread_handle = hThread;
+            else
+                CloseHandle(hThread);
             called = TRUE;
         }
         CloseHandle(thread_data.hEvent);
@@ -1861,6 +1924,30 @@ BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD
     }
 
     return called;
+}
+
+/*************************************************************************
+ *      SHCreateThread        [SHCORE.@]
+ */
+BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags, LPTHREAD_START_ROUTINE callback)
+{
+    TRACE("%p, %p, %#lx, %p.\n", thread_proc, data, flags, callback);
+
+    return create_thread(thread_proc, data, flags, callback, NULL);
+}
+
+/*************************************************************************
+ *      SHCreateThreadWithHandle        [SHCORE.@]
+ */
+BOOL WINAPI SHCreateThreadWithHandle(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags,
+                                     LPTHREAD_START_ROUTINE callback, HANDLE *thread_handle)
+{
+    TRACE("%p, %p, %#lx, %p, %p.\n", thread_proc, data, flags, callback, thread_handle);
+
+    if (!thread_handle)
+        return FALSE;
+    *thread_handle = NULL;
+    return create_thread(thread_proc, data, flags, callback, thread_handle);
 }
 
 /*************************************************************************
@@ -2300,17 +2387,23 @@ DWORD WINAPI SHQueryValueExW(HKEY hkey, const WCHAR *name, DWORD *reserved, DWOR
             value = malloc(length);
             RegQueryValueExW(hkey, name, reserved, NULL, (BYTE *)value, &length);
             length = ExpandEnvironmentStringsW(value, NULL, 0);
+#ifdef __LIBERNT__
+            length *= sizeof(WCHAR);
+#endif
         }
         else
         {
             length = (lstrlenW(buff) + 1) * sizeof(WCHAR);
             value = malloc(length);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!value)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
             memcpy(value, buff, length);
             length = ExpandEnvironmentStringsW(value, buff, *buff_len / sizeof(WCHAR));
+#ifdef __LIBERNT__
+            length *= sizeof(WCHAR);
+#endif
             if (length > *buff_len) ret = ERROR_MORE_DATA;
         }
         data_len = max(data_len, length);
@@ -2357,7 +2450,7 @@ DWORD WINAPI SHQueryValueExA(HKEY hkey, const char *name, DWORD *reserved, DWORD
         {
             length = strlen(buff) + 1;
             value = malloc(length);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!value)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2574,7 +2667,7 @@ LONG WINAPI SHQueryInfoKeyW(HKEY hkey, DWORD *subkeys, DWORD *subkey_max, DWORD 
 /*************************************************************************
  * IsOS        [SHCORE.@]
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_domain_member(void)
 {
     LSA_OBJECT_ATTRIBUTES attributes = { sizeof(attributes) };
@@ -2597,7 +2690,7 @@ static BOOL is_domain_member(void)
 BOOL WINAPI IsOS(DWORD feature)
 {
     DWORD platform, majorv, minorv;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     OSVERSIONINFOEXA osvi;
 
     osvi.dwOSVersionInfoSize = sizeof(osvi);
@@ -2669,11 +2762,11 @@ BOOL WINAPI IsOS(DWORD feature)
     case OS_MEORGREATER:
         ISOS_RETURN(platform == VER_PLATFORM_WIN32_WINDOWS && minorv >= 90);
     case OS_XPORGREATER:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ISOS_RETURN(platform == VER_PLATFORM_WIN32_NT && ((majorv >= 5 && minorv >= 1) || majorv >= 6));
 #else
         ISOS_RETURN(platform == VER_PLATFORM_WIN32_NT && majorv >= 5 && minorv >= 1);
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
     case OS_HOME:
         ISOS_RETURN(platform == VER_PLATFORM_WIN32_NT && majorv >= 5 && minorv >= 1);
     case OS_PROFESSIONAL:
@@ -2695,14 +2788,14 @@ BOOL WINAPI IsOS(DWORD feature)
         FIXME("(OS_WELCOMELOGONUI) What should we return here?\n");
         return FALSE;
     case OS_DOMAINMEMBER:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ISOS_RETURN(is_domain_member());
 #else
         FIXME("(OS_DOMAINMEMBER) What should we return here?\n");
         return TRUE;
 #endif
     case OS_ANYSERVER:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ISOS_RETURN(osvi.wProductType > VER_NT_WORKSTATION);
 #else
         ISOS_RETURN(platform == VER_PLATFORM_WIN32_NT);
@@ -2721,7 +2814,7 @@ BOOL WINAPI IsOS(DWORD feature)
         FIXME("(OS_TABLETPC) What should we return here?\n");
         return FALSE;
     case OS_SERVERADMINUI:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             DWORD value = FALSE, size = sizeof(value);
             HKEY hKey = NULL;
@@ -2810,15 +2903,147 @@ void WINAPI RecordFeatureUsage(UINT32 feature, UINT32 kind, UINT32 addend, const
 /*************************************************************************
  * RegisterScaleChangeEvent        [SHCORE.@]
  */
+#ifdef __LIBERNT__
+struct scale_change_event
+{
+    struct list entry;
+    HANDLE event;
+    DWORD_PTR cookie;
+};
+
+static struct list scale_change_events = LIST_INIT(scale_change_events);
+static DWORD_PTR scale_change_cookie;
+static CRITICAL_SECTION scale_change_cs;
+static CRITICAL_SECTION_DEBUG scale_change_cs_debug =
+{
+    0, 0, &scale_change_cs,
+    { &scale_change_cs_debug.ProcessLocksList, &scale_change_cs_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": scale_change_cs") }
+};
+static CRITICAL_SECTION scale_change_cs = { &scale_change_cs_debug, -1, 0, 0, 0, 0 };
+
+HRESULT WINAPI RegisterScaleChangeEvent(HANDLE handle, DWORD_PTR *cookie)
+{
+    struct scale_change_event *entry;
+
+    TRACE("(%p, %p)\n", handle, cookie);
+
+    if (!handle)
+        return E_HANDLE;
+    if (!(entry = calloc(1, sizeof(*entry))))
+        return E_OUTOFMEMORY;
+    if (!DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(), &entry->event, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS))
+    {
+        free(entry);
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+    /* FIXME: registered events are not signaled when the scale changes */
+    EnterCriticalSection(&scale_change_cs);
+    entry->cookie = ++scale_change_cookie;
+    list_add_tail(&scale_change_events, &entry->entry);
+    *cookie = entry->cookie;
+    LeaveCriticalSection(&scale_change_cs);
+    return S_OK;
+}
+
+HRESULT WINAPI UnregisterScaleChangeEvent(DWORD_PTR cookie)
+{
+    struct scale_change_event *entry, *found = NULL;
+
+    TRACE("(%Ix)\n", cookie);
+
+    EnterCriticalSection(&scale_change_cs);
+    LIST_FOR_EACH_ENTRY(entry, &scale_change_events, struct scale_change_event, entry)
+    {
+        if (entry->cookie == cookie)
+        {
+            list_remove(&entry->entry);
+            found = entry;
+            break;
+        }
+    }
+    LeaveCriticalSection(&scale_change_cs);
+    if (!found)
+        return E_INVALIDARG;
+    CloseHandle(found->event);
+    free(found);
+    return S_OK;
+}
+#else
 HRESULT WINAPI RegisterScaleChangeEvent(HANDLE handle, DWORD_PTR *cookie)
 {
     FIXME("(%p, %p) stub\n", handle, cookie);
     return E_NOTIMPL;
 }
+#endif
 
 /*************************************************************************
  * RegisterScaleChangeNotifications        [SHCORE.@]
  */
+#ifdef __LIBERNT__
+struct scale_change_notification
+{
+    struct list entry;
+    HWND hwnd;
+    UINT msg;
+    DWORD cookie;
+};
+
+static struct list scale_change_notifications[DEVICE_IMMERSIVE + 1] =
+{
+    LIST_INIT(scale_change_notifications[DEVICE_PRIMARY]),
+    LIST_INIT(scale_change_notifications[DEVICE_IMMERSIVE]),
+};
+static DWORD scale_change_notification_cookies[DEVICE_IMMERSIVE + 1];
+
+HRESULT WINAPI RegisterScaleChangeNotifications(DISPLAY_DEVICE_TYPE display_device, HWND hwnd, UINT msg, DWORD *cookie)
+{
+    struct scale_change_notification *entry;
+
+    TRACE("(%d, %p, %u, %p)\n", display_device, hwnd, msg, cookie);
+
+    *cookie = 0;
+    if ((UINT)display_device > DEVICE_IMMERSIVE || !IsWindow(hwnd))
+        return E_INVALIDARG;
+    if (!(entry = calloc(1, sizeof(*entry))))
+        return E_OUTOFMEMORY;
+    entry->hwnd = hwnd;
+    entry->msg = msg;
+    /* FIXME: registered windows are not notified when the scale changes */
+    EnterCriticalSection(&scale_change_cs);
+    entry->cookie = ++scale_change_notification_cookies[display_device];
+    list_add_tail(&scale_change_notifications[display_device], &entry->entry);
+    *cookie = entry->cookie;
+    LeaveCriticalSection(&scale_change_cs);
+    return S_OK;
+}
+
+HRESULT WINAPI RevokeScaleChangeNotifications(DISPLAY_DEVICE_TYPE display_device, DWORD cookie)
+{
+    struct scale_change_notification *entry, *found = NULL;
+
+    TRACE("(%d, %lu)\n", display_device, cookie);
+
+    if ((UINT)display_device > DEVICE_IMMERSIVE)
+        return E_INVALIDARG;
+    EnterCriticalSection(&scale_change_cs);
+    LIST_FOR_EACH_ENTRY(entry, &scale_change_notifications[display_device], struct scale_change_notification, entry)
+    {
+        if (entry->cookie == cookie)
+        {
+            list_remove(&entry->entry);
+            found = entry;
+            break;
+        }
+    }
+    LeaveCriticalSection(&scale_change_cs);
+    if (!found)
+        return E_INVALIDARG;
+    free(found);
+    return S_OK;
+}
+#else
 HRESULT WINAPI RegisterScaleChangeNotifications(DISPLAY_DEVICE_TYPE display_device, HWND hwnd, UINT msg, DWORD *cookie)
 {
     FIXME("(%d, %p, %u, %p) stub\n", display_device, hwnd, msg, cookie);
@@ -2827,15 +3052,62 @@ HRESULT WINAPI RegisterScaleChangeNotifications(DISPLAY_DEVICE_TYPE display_devi
 
     return E_NOTIMPL;
 }
+#endif
 
 /*************************************************************************
  * CreateRandomAccessStreamOverStream        [SHCORE.@]
  */
+#ifdef __LIBERNT__
+static FARPROC get_storage_proc(const char *name)
+{
+    HMODULE module = LoadLibraryExW(L"windows.storage.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+
+    return module ? GetProcAddress(module, name) : NULL;
+}
+#endif
+
 HRESULT WINAPI CreateRandomAccessStreamOverStream(IStream *stream, BSOS_OPTIONS options, REFIID riid, void **ppv)
 {
+#ifdef __LIBERNT__
+    HRESULT (WINAPI *create)(IStream *, DWORD, REFIID, void **) =
+        (void *)get_storage_proc("StorageCreateRandomAccessStreamOverStream");
+
+    TRACE("(%p, %d, %s, %p)\n", stream, options, debugstr_guid(riid), ppv);
+
+    return create ? create(stream, options, riid, ppv) : E_NOTIMPL;
+#else
     FIXME("(%p, %d, %s, %p) stub\n", stream, options, debugstr_guid(riid), ppv);
     return E_NOTIMPL;
+#endif
 }
+
+#ifdef __LIBERNT__
+/*************************************************************************
+ * CreateRandomAccessStreamOnFile        [SHCORE.@]
+ */
+HRESULT WINAPI CreateRandomAccessStreamOnFile(PCWSTR path, DWORD mode, REFIID riid, void **ppv)
+{
+    HRESULT (WINAPI *create)(PCWSTR, DWORD, REFIID, void **) =
+        (void *)get_storage_proc("StorageCreateRandomAccessStreamOnFile");
+
+    TRACE("(%s, %#lx, %s, %p)\n", debugstr_w(path), mode, debugstr_guid(riid), ppv);
+
+    return create ? create(path, mode, riid, ppv) : E_NOTIMPL;
+}
+
+/*************************************************************************
+ * CreateStreamOverRandomAccessStream        [SHCORE.@]
+ */
+HRESULT WINAPI CreateStreamOverRandomAccessStream(IUnknown *stream, REFIID riid, void **ppv)
+{
+    HRESULT (WINAPI *create)(IUnknown *, REFIID, void **) =
+        (void *)get_storage_proc("StorageCreateStreamOverRandomAccessStream");
+
+    TRACE("(%p, %s, %p)\n", stream, debugstr_guid(riid), ppv);
+
+    return create ? create(stream, riid, ppv) : E_NOTIMPL;
+}
+#endif
 
 LSTATUS WINAPI SHRegGetValueFromHKCUHKLM(PCWSTR path, PCWSTR value, SRRF flags,
                                          DWORD *type, void *data, DWORD *size)

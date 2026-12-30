@@ -105,29 +105,7 @@ SleepConditionVariableSRW(
     return TRUE;
 }
 
-static NTSTATUS
-BaseGetNamedObjectDirectory(
-    _Out_ HANDLE *Directory)
-{
-    static HANDLE BaseDirectory;
-    WCHAR Buffer[64];
-    UNICODE_STRING Name;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    NTSTATUS Status = STATUS_SUCCESS;
-
-    if (!BaseDirectory)
-    {
-        HANDLE NewDirectory;
-
-        swprintf(Buffer, ARRAY_SIZE(Buffer), L"\\Sessions\\%u\\BaseNamedObjects", NtCurrentTeb()->Peb->SessionId);
-        RtlInitUnicodeString(&Name, Buffer);
-        InitializeObjectAttributes(&ObjectAttributes, &Name, 0, 0, NULL);
-        Status = NtOpenDirectoryObject(&NewDirectory, DIRECTORY_CREATE_OBJECT | DIRECTORY_TRAVERSE, &ObjectAttributes);
-        if (!Status && InterlockedCompareExchangePointer(&BaseDirectory, NewDirectory, 0) != 0) CloseHandle(NewDirectory);
-    }
-    *Directory = BaseDirectory;
-    return Status;
-}
+NTSTATUS WINAPI BaseGetNamedObjectDirectory(_Out_ PHANDLE DirectoryHandle);
 
 static void
 GetCreateObjectAttributes(

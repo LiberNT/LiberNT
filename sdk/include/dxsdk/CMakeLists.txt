@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/psdk)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/psdk)
 
 list(APPEND SOURCE
     amstream.idl
@@ -8,6 +8,7 @@ list(APPEND SOURCE
     #axcore.idl
     #axextend.idl
     bdatif.idl
+    d3dx11core.idl
     ddstream.idl
     devenum.idl
     dmodshow.idl

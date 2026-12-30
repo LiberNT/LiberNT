@@ -283,7 +283,7 @@ HalpArm64BuildIdmapPageTable(
     HalpArm64SmpCleanDcacheRange(L1Va, PAGE_SIZE);
     HalpArm64SmpCleanDcacheRange(L2Va, PAGE_SIZE);
 
-    DPRINT1("[arm64][HAL] Identity-map page table: L0[%lu]→L1[%lu]→L2[%lu] block=0x%llx (trampoline PA=0x%llx)\n",
+    DPRINT("[arm64][HAL] Identity-map page table: L0[%lu]→L1[%lu]→L2[%lu] block=0x%llx (trampoline PA=0x%llx)\n",
             L0Idx, L1Idx, L2Idx, BlockPa, TrampolinePa);
 
     return L0Pa;
@@ -385,11 +385,25 @@ HalpArm64InitApTrampoline(
         return FALSE;
     }
 
-    DPRINT1("[arm64][HAL] AP trampoline initialized at PA=0x%llx VA=%p size=%lu idmap_ttbr0=0x%llx\n",
+    DPRINT("[arm64][HAL] AP trampoline initialized at PA=0x%llx VA=%p size=%lu idmap_ttbr0=0x%llx\n",
             HalpApTrampolinePa.QuadPart, HalpApTrampolineVa, TrampolineSize, HalpApIdmapTtbr0Pa);
 
     HalpApTrampolineInitialized = TRUE;
     return TRUE;
+}
+
+/*
+ * Prepare CPACR_EL1 for an AP: enable base FP/SIMD at EL1 and keep SVE/SME
+ * trapped, even when firmware left FPEN at its reset value of 0.
+ */
+static __inline UINT64
+HalpArm64CpacrWithBaseFpSimd(
+    _In_ UINT64 Cpacr)
+{
+    Cpacr |= (3ULL << 20);
+    Cpacr &= ~(3ULL << 16);
+    Cpacr &= ~(3ULL << 24);
+    return Cpacr;
 }
 
 /*
@@ -419,7 +433,7 @@ HalpArm64PrepareApData(
     {
         UINT64 Cpacr;
         Cpacr = ARM64_READ_SYSREG(CPACR_EL1);
-        HalpApDataVa->CpacrEl1 = Cpacr;
+        HalpApDataVa->CpacrEl1 = HalpArm64CpacrWithBaseFpSimd(Cpacr);
     }
     HalpApDataVa->VbarEl1 = HalpArm64ReadVbarEl1();
 
@@ -561,7 +575,7 @@ HalpArm64DiscoverParkedCpus(
 
     HalpParkedCpuCount = Index;
 
-    DPRINT1("[arm64][HAL] Discovered %lu CPUs, parking protocol %s\n",
+    DPRINT("[arm64][HAL] Discovered %lu CPUs, parking protocol %s\n",
             HalpParkedCpuCount,
             HalpParkingProtocolAvailable ? "available" : "not available");
 }
@@ -724,7 +738,7 @@ HalStartNextProcessor(
     /* Check if we have more processors to start from MADT GICC entries */
     if (ProcessorNumber >= HalpArm64GicInfo.GiccEntryCount)
     {
-        DPRINT1("[arm64][HAL] HalStartNextProcessor: no more processors (started=%lu, available=%lu)\n",
+        DPRINT("[arm64][HAL] HalStartNextProcessor: no more processors (started=%lu, available=%lu)\n",
                 ProcessorNumber, HalpArm64GicInfo.GiccEntryCount);
         return FALSE;
     }

@@ -132,6 +132,12 @@ typedef struct
     PDEVICE_OBJECT FunctionalDeviceObject;                                               // functional device object
     PDEVICE_OBJECT PhysicalDeviceObject;                                                 // physical device object
     PDEVICE_OBJECT LowerDeviceObject;                                                    // lower device object
+    IO_REMOVE_LOCK PowerLock;
+    PIRP DownIrp;
+    PIO_WORKITEM PowerWorkItem;
+    BOOLEAN Suspended;
+    BOOLEAN PowerFailed;
+    BOOLEAN Removing;
     USB_BUS_INTERFACE_USBDI_V2 BusInterface;                                             // bus interface of device
     PUSB_DEVICE_DESCRIPTOR DeviceDescriptor;                                             // usb device descriptor
     PUSB_CONFIGURATION_DESCRIPTOR ConfigurationDescriptor;                               // usb configuration descriptor
@@ -193,6 +199,8 @@ typedef struct _USBSTOR_DUMP_CONTEXT
     CSW Csw;
     ULONG BytesPerSector;
     ULONG Tag;
+    SENSE_DATA Sense;
+    BOOLEAN NoSynchronizeCache;
 } USBSTOR_DUMP_CONTEXT, *PUSBSTOR_DUMP_CONTEXT;
 
 // we need this to be compatible with ReactOS' classpnp (which is compiled with NTDDI_WIN8)
@@ -413,5 +421,22 @@ VOID
 NTAPI
 USBSTOR_QueueResetDevice(
     IN PFDO_DEVICE_EXTENSION FDODeviceExtension);
+
+VOID
+USBSTOR_SetAvailability(
+    _In_ PFDO_DEVICE_EXTENSION Fdo,
+    _In_ BOOLEAN Failed,
+    _In_ BOOLEAN Removing);
+
+VOID
+USBSTOR_FailQueued(
+    _In_ PFDO_DEVICE_EXTENSION Fdo,
+    _In_opt_ PPDO_DEVICE_EXTENSION Child);
+
+VOID
+USBSTOR_ForwardDevicePower(
+    _In_ PFDO_DEVICE_EXTENSION Fdo,
+    _In_ PIRP Irp,
+    _In_ BOOLEAN Stopped);
 
 #endif // _USBSTOR_H_

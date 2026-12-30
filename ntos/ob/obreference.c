@@ -314,12 +314,12 @@ ObReferenceObjectByName(
 
     *Object = NULL;
 
-    if (ObjectName == NULL || ObjectName->Length == 0)
-        return STATUS_OBJECT_NAME_INVALID;
+    if (ObjectName == NULL) return STATUS_OBJECT_NAME_INVALID;
 
     /* The lookup walks the name as it goes, so it gets a copy of its own */
     Status = ObpCaptureObjectName(&Captured, ObjectName, AccessMode, TRUE);
     if (!NT_SUCCESS(Status)) return Status;
+    if (Captured.Length == 0) return STATUS_OBJECT_NAME_INVALID;
 
     if (AccessState == NULL)
     {
@@ -506,7 +506,7 @@ ObReferenceObjectByHandle(
         return STATUS_OBJECT_TYPE_MISMATCH;
     }
 
-    Granted = Entry->GrantedAccess & ~ObpAccessProtectCloseBit;
+    Granted = Entry->GrantedAccessBits;
 
     /* The kernel is trusted with whatever the handle names */
     if (AccessMode != KernelMode && (DesiredAccess & ~Granted) != 0)
@@ -520,8 +520,7 @@ ObReferenceObjectByHandle(
 
     if (HandleInformation != NULL)
     {
-        HandleInformation->HandleAttributes =
-            (ULONG)(Entry->ObAttributes & OBJ_HANDLE_ATTRIBUTES);
+        HandleInformation->HandleAttributes = ExGetEntryAttributes(Entry);
         HandleInformation->GrantedAccess = Granted;
     }
 
@@ -588,3 +587,52 @@ ObReferenceFileObjectForWrite(
 }
 
 /* EOF */
+
+BOOLEAN
+FASTCALL
+ObReferenceObjectSafeWithTag(
+    _In_ PVOID Object,
+    _In_ ULONG Tag)
+{
+    UNREFERENCED_PARAMETER(Tag);
+    return ObReferenceObjectSafe(Object);
+}
+
+NTSTATUS
+NTAPI
+ObReferenceObjectByPointerWithTag(
+    _In_ PVOID Object,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_TYPE ObjectType,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_ ULONG Tag)
+{
+    UNREFERENCED_PARAMETER(Tag);
+    return ObReferenceObjectByPointer(Object, DesiredAccess, ObjectType, AccessMode);
+}
+
+VOID
+NTAPI
+ObDereferenceObjectDeferDeleteWithTag(
+    _In_ PVOID Object,
+    _In_ ULONG Tag)
+{
+    UNREFERENCED_PARAMETER(Tag);
+    ObDereferenceObjectDeferDelete(Object);
+}
+
+NTSTATUS
+NTAPI
+ObOpenObjectByPointerWithTag(
+    _In_ PVOID Object,
+    _In_ ULONG HandleAttributes,
+    _In_opt_ PACCESS_STATE PassedAccessState,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_TYPE ObjectType,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_ ULONG Tag,
+    _Out_ PHANDLE Handle)
+{
+    UNREFERENCED_PARAMETER(Tag);
+    return ObOpenObjectByPointer(Object, HandleAttributes, PassedAccessState, DesiredAccess, ObjectType, AccessMode, Handle);
+}

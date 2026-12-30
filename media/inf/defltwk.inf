@@ -27,21 +27,18 @@ EnableGuestAccount = 0
 ;NewGuestName =
 
 [Application Log]
-MaximumLogSize = 512
-AuditLogRetentionPeriod = 1
-RetentionDays = 7
+MaximumLogSize = 20480
+AuditLogRetentionPeriod = 0
 RestrictGuestAccess = 1
 
 [Security Log]
-MaximumLogSize = 512
-AuditLogRetentionPeriod = 1
-RetentionDays = 7
+MaximumLogSize = 20480
+AuditLogRetentionPeriod = 0
 RestrictGuestAccess = 1
 
 [System Log]
-MaximumLogSize = 512
-AuditLogRetentionPeriod = 1
-RetentionDays = 7
+MaximumLogSize = 20480
+AuditLogRetentionPeriod = 0
 RestrictGuestAccess = 1
 
 [Event Audit]
@@ -58,7 +55,7 @@ AuditLogonEvents = 0;
 SeAssignPrimaryTokenPrivilege = *S-1-5-19, *S-1-5-20
 SeAuditPrivilege = *S-1-5-19, *S-1-5-20
 SeBackupPrivilege = *S-1-5-32-544, *S-1-5-32-551
-SeBatchLogonRight =
+SeBatchLogonRight = *S-1-5-32-544, *S-1-5-32-551, *S-1-5-32-559
 SeChangeNotifyPrivilege = *S-1-1-0, *S-1-5-32-544, *S-1-5-32-545, *S-1-5-32-551
 SeCreateGlobalPrivilege = *S-1-5-4, *S-1-5-6, *S-1-5-32-544
 SeCreatePagefilePrivilege = *S-1-5-32-544

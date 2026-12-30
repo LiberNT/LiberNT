@@ -19,7 +19,8 @@ static unsigned long Checks, Failures;
 
 static const char *Script;
 static ULONG GlobalFlags;
-static ULONG Reports, Prompts, Breaks, ContextHints, ProcessEnds, ThreadEnds;
+static BOOLEAN DebuggerEnabled = TRUE;
+static ULONG Reports, Prompts, Breaks, ContextHints, ProcessEnds, ThreadEnds, NoAnswers;
 static ULONG PromptBufferSize;
 static NTSTATUS Raised;
 static char LastReport[256];
@@ -31,11 +32,8 @@ enum
     ESCAPE_ASKED_FOREVER
 };
 
-ULONG DbgPrint(const char *Format, ...)
+static ULONG RecordPrint(const char *Format, va_list Arguments)
 {
-    va_list Arguments;
-
-    va_start(Arguments, Format);
     if (strncmp(Format, "\n*** Assertion failed", 21) == 0)
     {
         Reports++;
@@ -45,8 +43,38 @@ ULONG DbgPrint(const char *Format, ...)
     {
         ContextHints++;
     }
+    else if (strncmp(Format, "*** No answer", 13) == 0)
+    {
+        NoAnswers++;
+    }
+    return 0;
+}
+
+ULONG DbgPrint(const char *Format, ...)
+{
+    va_list Arguments;
+
+    va_start(Arguments, Format);
+    RecordPrint(Format, Arguments);
     va_end(Arguments);
     return 0;
+}
+
+ULONG DbgPrintEx(ULONG ComponentId, ULONG Level, const char *Format, ...)
+{
+    va_list Arguments;
+
+    CHECK(ComponentId == DPFLTR_DEFAULT_ID);
+    CHECK(Level == DPFLTR_ERROR_LEVEL);
+    va_start(Arguments, Format);
+    RecordPrint(Format, Arguments);
+    va_end(Arguments);
+    return 0;
+}
+
+BOOLEAN RtlpKernelDebuggerEnabled(VOID)
+{
+    return DebuggerEnabled;
 }
 
 ULONG DbgPrompt(PCCH Prompt, PCH Response, ULONG MaximumResponseLength)
@@ -110,7 +138,7 @@ static int Fail(const char *Answers, ULONG Flags, char *Message)
 
     Script = Answers;
     GlobalFlags = Flags;
-    Reports = Prompts = Breaks = ContextHints = ProcessEnds = ThreadEnds = 0;
+    Reports = Prompts = Breaks = ContextHints = ProcessEnds = ThreadEnds = NoAnswers = 0;
     PromptBufferSize = 0;
     Raised = 0;
     LastReport[0] = '\0';
@@ -124,11 +152,12 @@ static int Fail(const char *Answers, ULONG Flags, char *Message)
 
 int main(void)
 {
-    /* Nobody answers: one report, one breakpoint, and the caller gets control back */
+    /* Nobody answers: one report, ignored without breaking, and the caller gets control back */
     CHECK(Fail("", 0, NULL) == 0);
     CHECK(Reports == 1);
     CHECK(Prompts == 1);
-    CHECK(Breaks == 1);
+    CHECK(Breaks == 0);
+    CHECK(NoAnswers == 1);
     CHECK(ContextHints == 0);
     CHECK(PromptBufferSize == 2);
     CHECK(strcmp(LastReport, "\n*** Assertion failed: Count == 0\n***   Source File: driver.c, line 42\n\n") == 0);
@@ -166,10 +195,11 @@ int main(void)
     CHECK(Prompts == 3);
     CHECK(Breaks == 0);
 
-    /* An answer that means nothing, then nobody: the stop */
+    /* An answer that means nothing, then nobody: ignored without breaking */
     CHECK(Fail("x", 0, NULL) == 0);
     CHECK(Prompts == 2);
-    CHECK(Breaks == 1);
+    CHECK(Breaks == 0);
+    CHECK(NoAnswers == 1);
 
     /* Terminations that come back ask again */
     CHECK(Fail("pi", 0, NULL) == 0);
@@ -190,6 +220,14 @@ int main(void)
     CHECK(Reports == 1);
     CHECK(Prompts == 0);
     CHECK(Breaks == 0);
+
+    /* No kernel debugger attached: reported, never prompted, returns without breaking */
+    DebuggerEnabled = FALSE;
+    CHECK(Fail("o", 0, NULL) == 0);
+    CHECK(Reports == 1);
+    CHECK(Prompts == 0);
+    CHECK(Breaks == 0);
+    DebuggerEnabled = TRUE;
 
     printf("rtl_assert: %lu checks, %lu failures\n", Checks, Failures);
     return Failures != 0;

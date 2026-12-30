@@ -26,14 +26,28 @@ LsapDeregisterLogonProcess(PLSA_API_MSG RequestMsg,
     if (LogonContext == NULL)
         return STATUS_SUCCESS;
 
+    NtClose(LogonContext->ClientProcessHandle);
+    LogonContext->ClientProcessHandle = NULL;
+
+    return STATUS_SUCCESS;
+}
+
+
+static VOID
+LsapFreeLogonContext(PLSAP_LOGON_CONTEXT LogonContext)
+{
+    TRACE("LsapFreeLogonContext(%p)\n", LogonContext);
+
+    if (LogonContext == NULL)
+        return;
+
     RemoveEntryList(&LogonContext->Entry);
 
-    NtClose(LogonContext->ClientProcessHandle);
+    if (LogonContext->ClientProcessHandle != NULL)
+        NtClose(LogonContext->ClientProcessHandle);
     NtClose(LogonContext->ConnectionHandle);
 
     RtlFreeHeap(RtlGetProcessHeap(), 0, LogonContext);
-
-    return STATUS_SUCCESS;
 }
 
 
@@ -144,12 +158,15 @@ LsapCheckLogonProcess(PLSA_API_MSG RequestMsg,
             break;
 
         case YES:
-            Context->TrustedCaller = TRUE;
-            break;
-
         case CHECK:
         default:
-            Context->TrustedCaller = LsapIsTrustedClient(ProcessHandle);
+            if (!LsapIsTrustedClient(ProcessHandle))
+            {
+                RtlFreeHeap(RtlGetProcessHeap(), 0, Context);
+                NtClose(ProcessHandle);
+                return STATUS_PORT_CONNECTION_REFUSED;
+            }
+            Context->TrustedCaller = TRUE;
             break;
     }
 
@@ -279,6 +296,7 @@ AuthPortThreadRoutine(PVOID Param)
 
             case LPC_PORT_CLOSED:
                 TRACE("Port closed\n");
+                LsapFreeLogonContext(LogonContext);
                 ReplyMsg = NULL;
                 break;
 
@@ -289,6 +307,19 @@ AuthPortThreadRoutine(PVOID Param)
 
             default:
                 TRACE("Received request (ApiNumber: %lu)\n", RequestMsg.ApiNumber);
+
+                if (LogonContext != NULL && LogonContext->ClientProcessHandle == NULL)
+                    LogonContext = NULL;
+
+                if (LogonContext == NULL &&
+                    (RequestMsg.ApiNumber == LSASS_REQUEST_CALL_AUTHENTICATION_PACKAGE ||
+                     RequestMsg.ApiNumber == LSASS_REQUEST_LOGON_USER ||
+                     RequestMsg.ApiNumber == LSASS_REQUEST_SSPI_NETWORK_LOGON))
+                {
+                    RequestMsg.Status = STATUS_ACCESS_DENIED;
+                    ReplyMsg = &RequestMsg;
+                    break;
+                }
 
                 LsapLockLogonSessions();
 
@@ -301,27 +332,20 @@ AuthPortThreadRoutine(PVOID Param)
                         break;
 
                     case LSASS_REQUEST_DEREGISTER_LOGON_PROCESS:
-
+                        RequestMsg.Status = LsapDeregisterLogonProcess(&RequestMsg,
+                                                                       LogonContext);
                         ReplyMsg = &RequestMsg;
-                        RequestMsg.Status = STATUS_SUCCESS;
-                        NtAlpcSendWaitReceivePort(AuthPortHandle,
-                                                  ALPC_MSGFLG_REPLY_MESSAGE,
-                                                  &ReplyMsg->h,
-                                                  NULL,
-                                                  NULL,
-                                                  NULL,
-                                                  NULL,
-                                                  NULL);
-
-                        LsapDeregisterLogonProcess(&RequestMsg,
-                                                   LogonContext);
-
-                        ReplyMsg = NULL;
                         break;
 
                     case LSASS_REQUEST_LOGON_USER:
                         RequestMsg.Status = LsapLogonUser(&RequestMsg,
                                                           LogonContext);
+                        ReplyMsg = &RequestMsg;
+                        break;
+
+                    case LSASS_REQUEST_SSPI_NETWORK_LOGON:
+                        RequestMsg.Status = LsapSspiNetworkLogon(&RequestMsg,
+                                                                 LogonContext);
                         ReplyMsg = &RequestMsg;
                         break;
 
@@ -395,8 +419,8 @@ StartAuthenticationPort(VOID)
         AuthPortSacl = RtlAllocateHeap(RtlGetProcessHeap(), 0, SaclSize);
         if (!AuthPortSacl) return STATUS_NO_MEMORY;
         RtlCreateAcl(AuthPortSacl, SaclSize, ACL_REVISION);
-        RtlAddMandatoryAce(AuthPortSacl, ACL_REVISION, 0, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
-                           SYSTEM_MANDATORY_LABEL_ACE_TYPE, UntrustedSid);
+        RtlAddMandatoryAce(AuthPortSacl, ACL_REVISION, 0, UntrustedSid,
+                           SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
         RtlCreateSecurityDescriptor(&AuthPortSd, SECURITY_DESCRIPTOR_REVISION);
         RtlSetDaclSecurityDescriptor(&AuthPortSd, TRUE, NULL, FALSE);
         RtlSetSaclSecurityDescriptor(&AuthPortSd, TRUE, AuthPortSacl, FALSE);

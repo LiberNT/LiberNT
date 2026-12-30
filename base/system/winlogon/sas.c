@@ -58,67 +58,13 @@ typedef struct tagLOGON_SOUND_DATA
 /* FUNCTIONS ****************************************************************/
 
 static BOOL
-StartTaskManager(
-    IN OUT PWLSESSION Session)
+StartSystemProcess(
+    IN PWSTR CommandLine)
 {
-    LPVOID lpEnvironment;
-    BOOL ret;
-
-    if (!Session->Gina.Functions.WlxStartApplication)
-        return FALSE;
-
-    if (!CreateEnvironmentBlock(
-        &lpEnvironment,
-        Session->UserToken,
-        TRUE))
-    {
-        return FALSE;
-    }
-
-    ret = Session->Gina.Functions.WlxStartApplication(
-        Session->Gina.Context,
-        L"Default",
-        lpEnvironment,
-        L"taskmgr.exe");
-
-    DestroyEnvironmentBlock(lpEnvironment);
-    return ret;
-}
-
-static BOOL
-StartSystemShell(VOID)
-{
-    WCHAR Shell[MAX_PATH] = L"explorer.exe";
-    WCHAR CommandLine[MAX_PATH];
-    DWORD Size = sizeof(Shell) - sizeof(UNICODE_NULL);
-    DWORD Type;
-    HKEY hKey;
     LPVOID lpEnvironment = NULL;
     STARTUPINFOW StartupInfo;
     PROCESS_INFORMATION ProcessInformation;
     BOOL ret;
-
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                      L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
-                      0,
-                      KEY_QUERY_VALUE,
-                      &hKey) == ERROR_SUCCESS)
-    {
-        if (RegQueryValueExW(hKey, L"Shell", NULL, &Type, (LPBYTE)Shell, &Size) != ERROR_SUCCESS ||
-            (Type != REG_SZ && Type != REG_EXPAND_SZ) || Size < sizeof(WCHAR))
-        {
-            StringCchCopyW(Shell, ARRAYSIZE(Shell), L"explorer.exe");
-        }
-        else
-        {
-            Shell[Size / sizeof(WCHAR)] = UNICODE_NULL;
-        }
-        RegCloseKey(hKey);
-    }
-
-    Size = ExpandEnvironmentStringsW(Shell, CommandLine, ARRAYSIZE(CommandLine));
-    if (!Size || Size > ARRAYSIZE(CommandLine))
-        return FALSE;
 
     if (!CreateEnvironmentBlock(&lpEnvironment, NULL, TRUE))
         lpEnvironment = NULL;
@@ -144,12 +90,79 @@ StartSystemShell(VOID)
     }
     else
     {
-        ERR("WL: Failed to restart the shell %s (error %lu)\n", debugstr_w(CommandLine), GetLastError());
+        ERR("WL: Failed to start %s (error %lu)\n", debugstr_w(CommandLine), GetLastError());
     }
 
     if (lpEnvironment)
         DestroyEnvironmentBlock(lpEnvironment);
     return ret;
+}
+
+static BOOL
+StartTaskManager(
+    IN OUT PWLSESSION Session)
+{
+    WCHAR TaskManager[] = L"taskmgr.exe";
+    LPVOID lpEnvironment;
+    BOOL ret;
+
+    /* The live system's shell runs without a signed-in user, so the GINA has no token to start it with */
+    if (Session->LiveSystem)
+        return StartSystemProcess(TaskManager);
+
+    if (!Session->Gina.Functions.WlxStartApplication)
+        return FALSE;
+
+    if (!CreateEnvironmentBlock(
+        &lpEnvironment,
+        Session->UserToken,
+        TRUE))
+    {
+        return FALSE;
+    }
+
+    ret = Session->Gina.Functions.WlxStartApplication(
+        Session->Gina.Context,
+        L"Default",
+        lpEnvironment,
+        TaskManager);
+
+    DestroyEnvironmentBlock(lpEnvironment);
+    return ret;
+}
+
+static BOOL
+StartSystemShell(VOID)
+{
+    WCHAR Shell[MAX_PATH] = L"explorer.exe";
+    WCHAR CommandLine[MAX_PATH];
+    DWORD Size = sizeof(Shell) - sizeof(UNICODE_NULL);
+    DWORD Type;
+    HKEY hKey;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                      L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+                      0,
+                      KEY_QUERY_VALUE,
+                      &hKey) == ERROR_SUCCESS)
+    {
+        if (RegQueryValueExW(hKey, L"Shell", NULL, &Type, (LPBYTE)Shell, &Size) != ERROR_SUCCESS ||
+            (Type != REG_SZ && Type != REG_EXPAND_SZ) || Size < sizeof(WCHAR))
+        {
+            StringCchCopyW(Shell, ARRAYSIZE(Shell), L"explorer.exe");
+        }
+        else
+        {
+            Shell[Size / sizeof(WCHAR)] = UNICODE_NULL;
+        }
+        RegCloseKey(hKey);
+    }
+
+    Size = ExpandEnvironmentStringsW(Shell, CommandLine, ARRAYSIZE(CommandLine));
+    if (!Size || Size > ARRAYSIZE(CommandLine))
+        return FALSE;
+
+    return StartSystemProcess(CommandLine);
 }
 
 static HANDLE
@@ -209,147 +222,6 @@ WaitForUserDesktopReady(
 }
 
 static BOOL
-IsConsoleBoot(VOID)
-{
-    PWSTR Options = NULL;
-    PWSTR Option;
-    PWSTR Next;
-    DWORD Size = 0;
-    DWORD Type;
-    HKEY hKey;
-    BOOL Console = FALSE;
-
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control", 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS)
-        return FALSE;
-    if (RegQueryValueExW(hKey, L"SystemStartOptions", NULL, &Type, NULL, &Size) == ERROR_SUCCESS && Type == REG_SZ)
-        Options = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size + sizeof(WCHAR));
-    if (Options != NULL && RegQueryValueExW(hKey, L"SystemStartOptions", NULL, &Type, (LPBYTE)Options, &Size) != ERROR_SUCCESS)
-        Options[0] = UNICODE_NULL;
-    RegCloseKey(hKey);
-    for (Option = Options; Option != NULL && !Console; Option = Next)
-    {
-        Next = wcschr(Option, L' ');
-        if (Next != NULL)
-            *Next++ = UNICODE_NULL;
-        Console = _wcsicmp(Option, L"CONSOLE") == 0;
-    }
-    HeapFree(GetProcessHeap(), 0, Options);
-    return Console;
-}
-
-static VOID CALLBACK
-DesktopCompositorExited(
-    _In_ PVOID Context,
-    _In_ BOOLEAN TimedOut)
-{
-    UNREFERENCED_PARAMETER(TimedOut);
-    ASSERT(WLSession != NULL);
-    PostMessageW(WLSession->SASWindow, WL_WM_DWM_EXITED, (WPARAM)Context, 0);
-}
-
-static VOID
-StopDesktopCompositorWatch(
-    _Inout_ PWLSESSION Session)
-{
-    if (Session->DwmWait != NULL)
-    {
-        UnregisterWaitEx(Session->DwmWait, INVALID_HANDLE_VALUE);
-        Session->DwmWait = NULL;
-    }
-    if (Session->DwmProcess != NULL)
-    {
-        CloseHandle(Session->DwmProcess);
-        Session->DwmProcess = NULL;
-    }
-    Session->DwmGeneration++;
-}
-
-static BOOL
-StartDesktopCompositor(
-    _Inout_ PWLSESSION Session,
-    _In_opt_ PVOID Environment)
-{
-    WCHAR Path[MAX_PATH];
-    STARTUPINFOW StartupInfo;
-    PROCESS_INFORMATION ProcessInformation;
-    HANDLE hToken;
-    UINT Length;
-    BOOL ret;
-
-    ASSERT(Session->UserToken != NULL);
-    ASSERT(Session->DwmProcess == NULL);
-    ASSERT(Session->DwmWait == NULL);
-    if (IsConsoleBoot())
-        return FALSE;
-    Length = GetSystemDirectoryW(Path, ARRAYSIZE(Path));
-    if (Length == 0 || Length >= ARRAYSIZE(Path) ||
-        FAILED(StringCchCatW(Path, ARRAYSIZE(Path), L"\\dwm.exe")))
-    {
-        ERR("WL: Failed to build the desktop compositor path\n");
-        return FALSE;
-    }
-    /* TODO: run the compositor under its own Window Manager account instead of the user's token */
-    if (!DuplicateTokenEx(Session->UserToken, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &hToken))
-    {
-        ERR("WL: DuplicateTokenEx() failed with error %lu\n", GetLastError());
-        return FALSE;
-    }
-    ZeroMemory(&StartupInfo, sizeof(StartupInfo));
-    StartupInfo.cb = sizeof(StartupInfo);
-    StartupInfo.lpDesktop = L"WinSta0\\Default";
-    ret = CreateProcessAsUserW(hToken,
-                               Path,
-                               NULL,
-                               NULL,
-                               NULL,
-                               FALSE,
-                               CREATE_UNICODE_ENVIRONMENT,
-                               Environment,
-                               NULL,
-                               &StartupInfo,
-                               &ProcessInformation);
-    CloseHandle(hToken);
-    if (!ret)
-    {
-        ERR("WL: Failed to start the desktop compositor %s (error %lu)\n", debugstr_w(Path), GetLastError());
-        return FALSE;
-    }
-    CloseHandle(ProcessInformation.hThread);
-    Session->DwmProcess = ProcessInformation.hProcess;
-    Session->DwmGeneration++;
-    if (!RegisterWaitForSingleObject(&Session->DwmWait,
-                                     Session->DwmProcess,
-                                     DesktopCompositorExited,
-                                     (PVOID)(ULONG_PTR)Session->DwmGeneration,
-                                     INFINITE,
-                                     WT_EXECUTEONLYONCE))
-    {
-        ERR("WL: Failed to watch the desktop compositor (error %lu)\n", GetLastError());
-        Session->DwmWait = NULL;
-    }
-    return TRUE;
-}
-
-static VOID
-RestartDesktopCompositor(
-    _Inout_ PWLSESSION Session)
-{
-    LPVOID lpEnvironment = NULL;
-    BOOLEAN Old;
-
-    if (Session->UserToken == NULL || Session->DwmProcess != NULL)
-        return;
-    if (!CreateEnvironmentBlock(&lpEnvironment, Session->UserToken, TRUE))
-    {
-        ERR("WL: CreateEnvironmentBlock() failed with error %lu\n", GetLastError());
-        return;
-    }
-    RtlAdjustPrivilege(SE_ASSIGNPRIMARYTOKEN_PRIVILEGE, TRUE, FALSE, &Old);
-    StartDesktopCompositor(Session, lpEnvironment);
-    DestroyEnvironmentBlock(lpEnvironment);
-}
-
-static BOOL
 StartUserShell(
     IN OUT PWLSESSION Session)
 {
@@ -373,8 +245,7 @@ StartUserShell(
     /* FIXME: reverting to lower privileges after creating user shell? */
     RtlAdjustPrivilege(SE_ASSIGNPRIMARYTOKEN_PRIVILEGE, TRUE, FALSE, &Old);
 
-    if (Session->DwmProcess == NULL)
-        StartDesktopCompositor(Session, lpEnvironment);
+    RestartDesktopCompositor(Session);
     ReadyEvent = CreateUserDesktopReadyEvent(Session);
     ret = Session->Gina.Functions.WlxActivateUserShell(
                 Session->Gina.Context,
@@ -735,17 +606,17 @@ PlayLogonSoundThread(
         goto Cleanup;
     }
 
-    /* Open the wdmaud service */
-    hService = OpenServiceW(hSCManager, L"wdmaud", GENERIC_READ);
+    /* Open the audio service */
+    hService = OpenServiceW(hSCManager, L"AudioSrv", GENERIC_READ);
     if (!hService)
     {
         /* The service is not installed */
-        TRACE("Failed to open wdmaud service (%x)\n", GetLastError());
+        TRACE("Failed to open the audio service (%x)\n", GetLastError());
         CloseServiceHandle(hSCManager);
         goto Cleanup;
     }
 
-    /* Wait for wdmaud to start */
+    /* Wait for the audio service to start */
     do
     {
         if (!QueryServiceStatusEx(hService, SC_STATUS_PROCESS_INFO, (LPBYTE)&Info, sizeof(SERVICE_STATUS_PROCESS), &dwSize))
@@ -764,10 +635,10 @@ PlayLogonSoundThread(
     CloseServiceHandle(hService);
     CloseServiceHandle(hSCManager);
 
-    /* If wdmaud is not running exit */
+    /* If the audio service is not running exit */
     if (Info.dwCurrentState != SERVICE_RUNNING)
     {
-        WARN("wdmaud has not started!\n");
+        WARN("The audio service has not started!\n");
         goto Cleanup;
     }
 
@@ -791,7 +662,6 @@ Cleanup:
     return 0;
 }
 
-static
 VOID
 PlayLogonSound(
     _In_ PWLSESSION Session)
@@ -816,7 +686,6 @@ PlayLogonSound(
 }
 
 /* A logon accepts the boot unless Winlogon\ReportBootOk is "0" (a boot verification program reports it instead). */
-static
 VOID
 ReportBootOk(VOID)
 {
@@ -1185,6 +1054,7 @@ cleanup:
         SwitchDesktop(Session->ApplicationDesktop);
         RemoveStatusMessage(Session);
         Session->LogonState = STATE_LOGGED_ON;
+        SetSessionLogon(Session->UserToken);
     }
     return ret;
 }
@@ -1550,6 +1420,7 @@ HandleLogoff(
     UpdateNamedObjectAccess(Session->UserToken, FALSE);
 
     /* Switch back to default SYSTEM user */
+    SetSessionLogon(NULL);
     CloseHandle(Session->UserToken);
     Session->UserToken = NULL;
     Session->LogonId = LuidNone;
@@ -1668,6 +1539,7 @@ HandleShutdown(
     if (Session->LogonState == STATE_INIT)
     {
         /* A setup shell has no separate user-logoff phase. */
+        StopDesktopCompositorWatch(Session);
         CallNotificationDlls(Session, ShutdownHandler);
         if (Session->Gina.Initialized)
             Session->Gina.Functions.WlxShutdown(Session->Gina.Context, wlxAction);
@@ -1740,22 +1612,37 @@ DoGenericAction(
     IN OUT PWLSESSION Session,
     IN DWORD wlxAction)
 {
+    DWORD dwSignIn;
+
     switch (wlxAction)
     {
         case WLX_SAS_ACTION_LOGON: /* 0x01 */
             if (Session->LogonState == STATE_LOGGED_OFF_SAS)
             {
-                if (!HandleLogon(Session))
+                dwSignIn = HandOverConsoleSignIn(Session);
+                if (dwSignIn == ERROR_SUCCESS || dwSignIn == ERROR_CANCELLED)
                 {
+                    CloseHandle(Session->UserToken);
+                    Session->UserToken = NULL;
                     Session->LogonState = STATE_LOGGED_OFF;
+                    if (dwSignIn == ERROR_SUCCESS)
+                        EndConsoleSession();
                     Session->Gina.Functions.WlxDisplaySASNotice(Session->Gina.Context);
                 }
+                else if (!HandleLogon(Session))
+                {
+                    Session->LogonState = STATE_LOGGED_OFF;
+                    HandleRemoteLogonDone(Session);
+                    Session->Gina.Functions.WlxDisplaySASNotice(Session->Gina.Context);
+                }
+                HandleRemoteLogonDone(Session);
             }
             break;
         case WLX_SAS_ACTION_NONE: /* 0x02 */
             if (Session->LogonState == STATE_LOGGED_OFF_SAS)
             {
                 Session->LogonState = STATE_LOGGED_OFF;
+                HandleRemoteLogonDone(Session);
                 Session->Gina.Functions.WlxDisplaySASNotice(Session->Gina.Context);
             }
             else if (Session->LogonState == STATE_LOGGED_ON_SAS)
@@ -1827,12 +1714,14 @@ DoGenericAction(
             {
                 RemoveStatusMessage(Session);
                 Session->LogonState = STATE_LOGGED_OFF;
+                EndRemoteOnlySession();
                 Session->Gina.Functions.WlxDisplaySASNotice(Session->Gina.Context);
             }
             break;
         case WLX_SAS_ACTION_TASKLIST: /* 0x07 */
             if ((Session->LogonState == STATE_LOGGED_ON) ||
-                (Session->LogonState == STATE_LOGGED_ON_SAS))
+                (Session->LogonState == STATE_LOGGED_ON_SAS) ||
+                (Session->LiveSystem && Session->LogonState == STATE_INIT))
             {
                 /* Start a Task-Manager instance on the application desktop.
                  * If the user pressed Ctrl-Shift-Esc while being on the
@@ -1850,10 +1739,11 @@ DoGenericAction(
             if ((Session->LogonState == STATE_LOCKED) ||
                 (Session->LogonState == STATE_LOCKED_SAS))
             {
-                CallNotificationDlls(Session, UnlockHandler);
                 SwitchDesktop(Session->ApplicationDesktop);
+                CallNotificationDlls(Session, UnlockHandler);
                 RemoveStatusMessage(Session);
                 Session->LogonState = STATE_LOGGED_ON;
+                HandleConsoleSignIn(Session);
             }
             break;
         default:
@@ -1877,6 +1767,23 @@ DispatchSAS(
             switch (Session->LogonState)
             {
                 case STATE_INIT:
+                    if (Session->LiveSystem)
+                    {
+                        /* The live system stays in setup with its shell running: offer the logged-on SAS screen */
+                        if (Session->LiveSas)
+                            return;
+                        Session->LiveSas = TRUE;
+                        SwitchDesktop(Session->WinlogonDesktop);
+                        wlxAction = (DWORD)Session->Gina.Functions.WlxLoggedOnSAS(Session->Gina.Context, dwSasType, NULL);
+                        Session->LiveSas = FALSE;
+                        if (!WLX_SHUTTINGDOWN(wlxAction))
+                        {
+                            SwitchDesktop(Session->ApplicationDesktop);
+                            if (wlxAction != WLX_SAS_ACTION_TASKLIST)
+                                wlxAction = WLX_SAS_ACTION_NONE;
+                        }
+                        break;
+                    }
                     Session->LogonState = STATE_LOGGED_OFF;
                     RemoveStatusMessage(Session);
                     Session->Gina.Functions.WlxDisplaySASNotice(Session->Gina.Context);
@@ -1949,6 +1856,27 @@ DispatchSAS(
             }
             break;
 
+        case WLX_SAS_TYPE_AUTHENTICATED:
+            if (Session->LogonState != STATE_LOGGED_OFF)
+            {
+                HandleRemoteLogonDone(Session);
+                return;
+            }
+            Session->LogonState = STATE_LOGGED_OFF_SAS;
+            CloseAllDialogWindows();
+            Session->Options = 0;
+            wlxAction = (DWORD)Session->Gina.Functions.WlxLoggedOutSAS(Session->Gina.Context,
+                                                                       WLX_SAS_TYPE_AUTHENTICATED,
+                                                                       &Session->LogonId,
+                                                                       LogonSid,
+                                                                       &Session->Options,
+                                                                       &Session->UserToken,
+                                                                       &Session->MprNotifyInfo,
+                                                                       (PVOID*)&Session->Profile);
+            if (wlxAction != WLX_SAS_ACTION_LOGON && wlxAction != WLX_SAS_ACTION_NONE)
+                HandleRemoteLogonDone(Session);
+            break;
+
         case WLX_SAS_TYPE_TIMEOUT:
             return;
 
@@ -2009,10 +1937,13 @@ RegisterHotKeys(
     if (!Session->TaskManHotkey)
         WARN("WL: Unable to register Ctrl+Shift+Esc hotkey\n");
 
-    /* Register Win+L "Lock Workstation" hotkey (optional) */
-    Session->LockWkStaHotkey = RegisterHotKey(hwndSAS, IDHK_WIN_L, MOD_WIN, 'L');
-    if (!Session->LockWkStaHotkey)
-        WARN("WL: Unable to register Win+L hotkey\n");
+    /* Register Win+L "Lock Workstation" hotkey (optional); the live system has no user to unlock it */
+    if (!Session->LiveSystem)
+    {
+        Session->LockWkStaHotkey = RegisterHotKey(hwndSAS, IDHK_WIN_L, MOD_WIN, 'L');
+        if (!Session->LockWkStaHotkey)
+            WARN("WL: Unable to register Win+L hotkey\n");
+    }
 
     return TRUE;
 }
@@ -2118,13 +2049,13 @@ SASWindowProc(
 
             /* Save the Session pointer */
             SetWindowLongPtrW(hwndDlg, GWLP_USERDATA, (LONG_PTR)Session);
-            if (GetSetupType())
+            if (GetSetupType() && !Session->LiveSystem)
                 return TRUE;
             return RegisterHotKeys(Session, hwndDlg);
         }
         case WM_DESTROY:
         {
-            if (!GetSetupType())
+            if (!GetSetupType() || Session->LiveSystem)
                 UnregisterHotKeys(Session, hwndDlg);
             PostQuitMessage(0);
             return TRUE;
@@ -2137,6 +2068,27 @@ SASWindowProc(
             {
                 SetEvent(Session->hScreenSaverParametersChanged);
             }
+            return TRUE;
+        }
+        case WLX_WM_REMOTE_CONSOLE:
+        {
+            return HandleRemoteConsoleMessage(Session, (struct _REMOTE_CONSOLE_MESSAGE *)lParam);
+        }
+        case WLX_WM_REMOTE_END:
+        {
+            if (Session->LogonState == STATE_LOGGED_OFF)
+                EndConsoleSession();
+            return TRUE;
+        }
+        case WLX_WM_REMOTE_CONTENTION:
+        {
+            ResolveRemoteContention(Session);
+            return TRUE;
+        }
+        case WLX_WM_REMOTE_LOCKED:
+        {
+            if (Session->LogonState == STATE_LOCKED)
+                Session->Gina.Functions.WlxDisplayLockedNotice(Session->Gina.Context);
             return TRUE;
         }
         case WM_LOGONNOTIFY:
@@ -2273,9 +2225,9 @@ SASWindowProc(
                 KillTimer(hwndDlg, 1);
                 RestartUserShell(Session);
             }
-            else if (wParam == 2)
+            else if (wParam == WL_TIMER_COMPOSITOR)
             {
-                KillTimer(hwndDlg, 2);
+                KillTimer(hwndDlg, WL_TIMER_COMPOSITOR);
                 if (Session->LogonState != STATE_LOGGED_OFF &&
                     Session->LogonState != STATE_LOGGED_OFF_SAS)
                 {
@@ -2284,18 +2236,14 @@ SASWindowProc(
             }
             break;
         }
+        case WL_WM_DWM_STARTED:
+        {
+            DesktopCompositorStarted(Session);
+            return TRUE;
+        }
         case WL_WM_DWM_EXITED:
         {
-            if ((ULONG)wParam == Session->DwmGeneration && Session->DwmProcess != NULL)
-            {
-                StopDesktopCompositorWatch(Session);
-                /* TODO: INFO_NEEDED: the Windows limit on repeated compositor restarts */
-                if (Session->LogonState != STATE_LOGGED_OFF &&
-                    Session->LogonState != STATE_LOGGED_OFF_SAS)
-                {
-                    SetTimer(hwndDlg, 2, 1000, NULL);
-                }
-            }
+            DesktopCompositorEnded(Session, (ULONG)wParam);
             return TRUE;
         }
         case WLX_WM_SAS:
@@ -2306,6 +2254,8 @@ SASWindowProc(
         case WL_WM_SETUP_DONE:
         {
             RegisterHotKeys(Session, hwndDlg);
+            if (!StartRemoteConsole(Session))
+                TRACE("WL: No remote console for this session\n");
             SwitchDesktop(Session->WinlogonDesktop);
             PostMessageW(hwndDlg, WLX_WM_SAS, WLX_SAS_TYPE_CTRL_ALT_DEL, 0);
             return TRUE;

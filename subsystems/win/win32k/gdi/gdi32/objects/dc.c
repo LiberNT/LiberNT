@@ -37,7 +37,8 @@ IntCreateDICW(
              (!_wcsnicmp(lpwszDriver, L"\\\\.\\DISPLAY", 11))))
         {
             Display = TRUE;
-            RtlInitUnicodeString(&Device, lpwszDriver);
+            RtlInitUnicodeString(&Device, (_wcsicmp(lpwszDriver, L"DISPLAY") == 0 && lpwszDevice != NULL &&
+                                           _wcsnicmp(lpwszDevice, L"\\\\.\\DISPLAY", 11) == 0) ? lpwszDevice : lpwszDriver);
         }
         else if ((lpwszDevice) && (wcslen(lpwszDevice) != 0))
         {
@@ -55,13 +56,7 @@ IntCreateDICW(
     // Handle Print device or something else.
     if (!Display)
     {
-        if ( !ghSpooler && !LoadTheSpoolerDrv())
-        {
-            DPRINT1("WinSpooler.Drv Did not load!\n");
-        }
-        // WIP - GDI Print Commit coming in soon.
-        DPRINT1("Not a DISPLAY device! %wZ\n", &Device);
-        return NULL; // Return NULL until then.....
+        return UMPD_hCreatePrinterDC(&Device, lpwszOutput, lpInitData, iType);
     }
 
     hdc = NtGdiOpenDCW((Default ? NULL : &Device),
@@ -1511,10 +1506,20 @@ GdiSelectFont(
     _In_ HDC hdc,
     _In_ HFONT hfont)
 {
+    HANDLE_METADC(HFONT, SelectObject, NULL, hdc, hfont);
+
+    return GdiSelectFontUnrecorded(hdc, hfont);
+}
+
+/* For what only measures: a metafile does not record it */
+HFONT
+WINAPI
+GdiSelectFontUnrecorded(
+    _In_ HDC hdc,
+    _In_ HFONT hfont)
+{
     PDC_ATTR pdcattr;
     HFONT hfontOld;
-
-    HANDLE_METADC(HFONT, SelectObject, NULL, hdc, hfont);
 
     /* Get the DC attribute */
     pdcattr = GdiGetDcAttr(hdc);

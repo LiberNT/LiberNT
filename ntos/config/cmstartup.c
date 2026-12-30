@@ -281,6 +281,7 @@ CmpAttachHiveFile(
                               TRUE,
                               TRUE,
                               FALSE,
+                              FALSE,
                               NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
@@ -872,12 +873,10 @@ CmpWriteVersionData(
     _In_ PCUNICODE_STRING VersionPath)
 {
     UNICODE_STRING KernelType = RTL_CONSTANT_STRING(CMP_KERNEL_TYPE);
+    /* Kept at 6.3 for applications that compare this string */
+    UNICODE_STRING CompatVersion = RTL_CONSTANT_STRING(L"6.3");
     UNICODE_STRING BuildLab;
-    UNICODE_STRING Minor;
-    UNICODE_STRING Text;
     ANSI_STRING Narrow;
-    WCHAR MinorBuffer[16];
-    WCHAR Buffer[64];
     HANDLE KeyHandle;
     NTSTATUS Status;
 
@@ -886,24 +885,10 @@ CmpWriteVersionData(
                                  &KeyHandle);
     if (!NT_SUCCESS(Status)) return;
 
-    Text.Buffer = Buffer;
-    Text.Length = 0;
-    Text.MaximumLength = sizeof(Buffer);
-
-    Minor.Buffer = MinorBuffer;
-    Minor.Length = 0;
-    Minor.MaximumLength = sizeof(MinorBuffer);
-
-    if (NT_SUCCESS(RtlIntegerToUnicodeString(NtMajorVersion, 10, &Text)) &&
-        NT_SUCCESS(RtlIntegerToUnicodeString(NtMinorVersion, 10, &Minor)))
-    {
-        RtlAppendUnicodeToString(&Text, L".");
-        RtlAppendUnicodeStringToString(&Text, &Minor);
-        CmpWriteStringValue(KeyHandle, L"CurrentVersion", &Text);
-    }
-
-    CmpWriteNumberAsString(KeyHandle, L"CurrentBuildNumber", NtBuildNumber);
-    CmpWriteNumberAsString(KeyHandle, L"CurrentBuild", NtBuildNumber);
+    CmpWriteStringValue(KeyHandle, L"CurrentVersion", &CompatVersion);
+    CmpWriteNumberAsString(KeyHandle, L"CurrentBuildNumber", NtBuildNumber & 0xFFFF);
+    CmpWriteNumberAsString(KeyHandle, L"CurrentBuild", NtBuildNumber & 0xFFFF);
+    CmpWriteDwordValue(KeyHandle, L"UBR", VER_PRODUCTBUILD_QFE);
     CmpWriteDwordValue(KeyHandle, L"CurrentMajorVersionNumber", NtMajorVersion);
     CmpWriteDwordValue(KeyHandle, L"CurrentMinorVersionNumber", NtMinorVersion);
     CmpWriteStringValue(KeyHandle, L"CurrentType", &KernelType);
@@ -1001,6 +986,26 @@ CmpMarkPerformanceKeys(VOID)
     }
 }
 
+static
+VOID
+CmpMachineHiveNotLoaded(
+    _In_ PCUNICODE_STRING HiveName,
+    _In_ NTSTATUS Status)
+{
+    ASSERT(!NT_SUCCESS(Status));
+
+    /* Text-mode setup boots with the system hive alone */
+    if (ExpInTextModeSetup) return;
+
+    DPRINT1("CM: machine hive %wZ could not be loaded (0x%08lx)\n", HiveName, Status);
+
+#if DBG
+    KeBugCheckEx(BAD_SYSTEM_CONFIG_INFO, 0, 0, 0, (ULONG_PTR)Status);
+#else
+    /* FIXME: release builds go on without the hive instead of stopping with BAD_SYSTEM_CONFIG_INFO */
+#endif
+}
+
 /*
  * Reads in every hive the machine is made of that is not already in memory.
  * Only possible once a file system is running, so it is asked for again from
@@ -1020,11 +1025,11 @@ CmpInitializeHiveList(VOID)
 
     if (CmpHiveListLoaded) return;
 
-    ExAcquirePushLockExclusive(&CmpLoadHiveLock);
+    CmpAcquireLoadHiveLock();
 
     if (CmpHiveListLoaded)
     {
-        ExReleasePushLockExclusive(&CmpLoadHiveLock);
+        CmpReleaseLoadHiveLock();
         return;
     }
 
@@ -1057,8 +1062,13 @@ CmpInitializeHiveList(VOID)
                                      &Hive,
                                      &Allocate,
                                      CM_CHECK_REGISTRY_VALIDATE_HIVE |
-                                     CM_CHECK_REGISTRY_PURGE_VOLATILES);
-        if (!NT_SUCCESS(Status)) continue;
+                                     CM_CHECK_REGISTRY_PURGE_VOLATILES,
+                                     FALSE);
+        if (!NT_SUCCESS(Status))
+        {
+            CmpMachineHiveNotLoaded(&HiveName, Status);
+            continue;
+        }
 
         Hive->Flags |= Entry->CmHiveFlags;
         Entry->CmHive = Hive;
@@ -1072,6 +1082,7 @@ CmpInitializeHiveList(VOID)
         {
             Entry->CmHive = NULL;
             CmpDestroyHive(Hive);
+            CmpMachineHiveNotLoaded(&HiveName, Status);
             continue;
         }
 
@@ -1083,11 +1094,18 @@ CmpInitializeHiveList(VOID)
         CmpNotifyMachineHiveLoaded(&HiveName, Hive);
     }
 
+    for (i = 0; i < CM_NUMBER_OF_MACHINE_HIVES; i++)
+    {
+        ASSERT(ExpInTextModeSetup ||
+               CmpMachineHiveList[i].BaseName == NULL ||
+               CmpMachineHiveList[i].CmHive != NULL);
+    }
+
     /* Published only once every hive is in place, so the unlocked fast path above cannot see a half-built list */
     KeMemoryBarrier();
     CmpHiveListLoaded = TRUE;
 
-    ExReleasePushLockExclusive(&CmpLoadHiveLock);
+    CmpReleaseLoadHiveLock();
 
     if (sizeof(PVOID) == sizeof(ULONGLONG)) CmpCreateWow64Links();
 
@@ -1130,7 +1148,7 @@ CmGetSystemDriverList(VOID)
 
     InitializeListHead(&DriverList);
 
-    if (!CmpFindDrivers(Hive, ControlSet, SystemLoad, NULL, &DriverList))
+    if (!CmpFindDrivers(Hive, ControlSet, SystemLoad, 0, NULL, &DriverList))
     {
         return NULL;
     }

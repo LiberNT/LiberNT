@@ -47,36 +47,42 @@
 KSPIN_LOCK   DxgkAdapterGlobalListLock;
 LIST_ENTRY   DxgkAdapterGlobalListHead;
 
-BOOLEAN
-DxgkBeginKmdTransaction(
-    _In_ PDXGKRNL_ADAPTER Adapter)
+static NTSTATUS
+DxgkpBeginKmdTransaction(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PLARGE_INTEGER Timeout,
+    _In_ PVOID Caller)
 {
     PVOID CurrentThread;
     NTSTATUS WaitStatus;
 
     PAGED_CODE();
-    if (Adapter == NULL)
-        return FALSE;
+    ASSERT(Adapter != NULL);
     CurrentThread = PsGetCurrentThread();
     if (Adapter->KmdTransactionOwnerThread == CurrentThread)
     {
         ASSERT(InterlockedCompareExchange(&Adapter->KmdTransactionDepth, 0, 0) > 0);
         InterlockedIncrement(&Adapter->KmdTransactionDepth);
-        Adapter->KmdTraceBeginCaller = _ReturnAddress();
-        return TRUE;
+        Adapter->KmdTraceBeginCaller = Caller;
+        return STATUS_SUCCESS;
     }
     {
         DPT_SCOPE Trace = DptBegin(&g_DxgPresentTrace, DPT_DEVICE_LOCK);
-        WaitStatus = KeWaitForSingleObject(&Adapter->KmdTransactionMutex, Executive, KernelMode, FALSE, NULL);
+        WaitStatus = KeWaitForSingleObject(&Adapter->KmdTransactionMutex, Executive, KernelMode, FALSE, Timeout);
         DptEnd(&g_DxgPresentTrace, Trace, TRUE, 0);
+    }
+    if (WaitStatus == STATUS_TIMEOUT)
+    {
+        ASSERT(Timeout != NULL);
+        return STATUS_DEVICE_BUSY;
     }
     /* A wait broken by process termination returns without the mutex. */
     if (WaitStatus != STATUS_SUCCESS && WaitStatus != STATUS_ABANDONED)
-        return FALSE;
+        return STATUS_UNSUCCESSFUL;
     if (!DxgkAcquireKmdCall(Adapter))
     {
         KeReleaseMutex(&Adapter->KmdTransactionMutex, FALSE);
-        return FALSE;
+        return STATUS_DELETE_PENDING;
     }
     if (Adapter->KmdTransactionOwnerThread != NULL || WaitStatus != STATUS_SUCCESS ||
         Adapter->KmdTransactionMutex.OwnerThread != CurrentThread)
@@ -86,17 +92,41 @@ DxgkBeginKmdTransaction(
                  Adapter->KmdTransactionDepth, WaitStatus,
                  Adapter->KmdTransactionMutex.OwnerThread,
                  Adapter->KmdTransactionMutex.Header.SignalState,
-                 Adapter->KmdTransactionMutex.Abandoned, _ReturnAddress(),
+                 Adapter->KmdTransactionMutex.Abandoned, Caller,
                  Adapter->KmdTraceBeginCaller, Adapter->KmdTraceEndCaller, KeGetCurrentIrql());
     ASSERT(Adapter->KmdTransactionOwnerThread == NULL);
     ASSERT(InterlockedCompareExchange(&Adapter->KmdTransactionDepth, 0, 0) == 0);
     InterlockedExchange(&Adapter->KmdTransactionDepth, 1);
-    Adapter->KmdTraceBeginCaller = _ReturnAddress();
+    Adapter->KmdTraceBeginCaller = Caller;
     Adapter->KmdTraceOwnerPid = PsGetCurrentProcessId();
     KeMemoryBarrier();
     Adapter->KmdTransactionOwnerThread = CurrentThread;
     KeMemoryBarrier();
-    return TRUE;
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN
+DxgkBeginKmdTransaction(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PAGED_CODE();
+    if (Adapter == NULL)
+        return FALSE;
+    return DxgkpBeginKmdTransaction(Adapter, NULL, _ReturnAddress()) == STATUS_SUCCESS;
+}
+
+NTSTATUS
+DxgkBeginKmdTransactionWithin(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs)
+{
+    LARGE_INTEGER Timeout;
+
+    PAGED_CODE();
+    if (Adapter == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Timeout.QuadPart = -(LONGLONG)TimeoutMs * 10000;
+    return DxgkpBeginKmdTransaction(Adapter, &Timeout, _ReturnAddress());
 }
 
 BOOLEAN
@@ -115,6 +145,53 @@ DxgkBeginKmdTransactionAfterReset(
             InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0)
             return DxgkBeginKmdTransaction(Adapter);
         KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+    return TRUE;
+}
+
+BOOLEAN
+DxgkBeginKmdTransactionAcrossEngineReset(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    LARGE_INTEGER Slice;
+    NTSTATUS WaitStatus;
+    BOOLEAN RetriedOpen = FALSE;
+    BOOLEAN StillBlocked;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    Slice.QuadPart = -(LONGLONG)(10 * 1000 * 10);
+    while (!DxgkBeginKmdTransaction(Adapter))
+    {
+        ASSERT(Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread());
+        ASSERT(Adapter->KmdTransactionOwnerThread != PsGetCurrentThread());
+        if (Adapter->State != DxgkAdapterStateStarted ||
+            InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0 ||
+            InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0 ||
+            InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 ||
+            InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) != 0)
+        {
+            return FALSE;
+        }
+        if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
+        {
+            if (RetriedOpen)
+                return FALSE;
+            RetriedOpen = TRUE;
+            continue;
+        }
+        RetriedOpen = FALSE;
+        WaitStatus = KeWaitForSingleObject(&Adapter->KmdExclusiveMutex, Executive, KernelMode, FALSE, &Slice);
+        if (WaitStatus == STATUS_SUCCESS || WaitStatus == STATUS_ABANDONED)
+        {
+            StillBlocked = InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) != 0;
+            KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
+            if (StillBlocked)
+                return FALSE;
+            continue;
+        }
+        if (InterlockedCompareExchange(&Adapter->EngineResetActive, 0, 0) == 0)
+            return FALSE;
     }
     return TRUE;
 }
@@ -162,6 +239,7 @@ NTSTATUS
 DxgkYieldKmdTransactionForContextRoom(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PDXGKRNL_CONTEXT Context,
+    _In_ DXGK_CONTEXT_ORDER_ROOM Room,
     _In_ ULONGLONG Deadline,
     _Inout_ PBOOLEAN TransactionHeld)
 {
@@ -180,7 +258,7 @@ DxgkYieldKmdTransactionForContextRoom(
 
     DxgkEndKmdTransaction(Adapter);
     *TransactionHeld = FALSE;
-    Status = DxgkContextOrderWaitForRoom(Context, Deadline);
+    Status = DxgkContextOrderWaitForRoom(Context, Room, Deadline);
     if (!NT_SUCCESS(Status))
         return Status;
     Trace = DxgPresentTraceProducerBegin(Context, DxgTraceTransactionReacquire);
@@ -452,6 +530,8 @@ DxgkTdrIsTestMode(VOID)
     return TestMode != 0;
 }
 
+ULONG DxgkDisableIndependentFlip;
+
 static VOID
 DxgkpLoadTdrConfig(VOID)
 {
@@ -470,6 +550,7 @@ DxgkpLoadTdrConfig(VOID)
         return;
     }
 
+    (VOID)DxgkpReadTdrDword(KeyHandle, L"DisableIndependentFlip", &DxgkDisableIndependentFlip);
     (VOID)DxgkpReadTdrDword(KeyHandle, L"TdrDelay", &g_TdrConfig.TdrDelay);
     (VOID)DxgkpReadTdrDword(KeyHandle, L"TdrDdiDelay", &g_TdrConfig.TdrDdiDelay);
     (VOID)DxgkpReadTdrDword(KeyHandle, L"TdrLevel", &g_TdrConfig.TdrLevel);
@@ -489,7 +570,7 @@ DxgkpLoadTdrConfig(VOID)
 BOOLEAN
 DxgkpBootLogHoldsDisplay(VOID)
 {
-    return InbvCheckDisplayOwnership();
+    return DxgkPostDisplayCoreBootLogHoldsDisplay(InbvCheckDisplayOwnership(), DxgkBootScreenDrawsToCopy());
 }
 
 BOOLEAN

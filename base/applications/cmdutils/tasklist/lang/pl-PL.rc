@@ -28,4 +28,6 @@ Opis:\
     IDS_VALUE_EXPECTED, "ERROR: Invalid syntax. Value expected for '%1'.\n"
     IDS_TYPE_HELP, "Type ""TASKLIST /?"" for usage.\n"
     IDS_NO_MATCHING_TASKS, "INFO: No tasks are running which match the specified criteria.\n"
+    IDS_HEADER_SERVICES, "Services"
+    IDS_SERVICES_NA, "N/A"
 END

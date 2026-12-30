@@ -166,8 +166,12 @@ WmiInitialize(VOID)
 
     WmipInitializeProviders();
     EtwpInitializeProviders();
+    EtwpInitializeEnable();
 
     Status = EtwpInitializeRegistrations();
+    if (!NT_SUCCESS(Status)) return FALSE;
+
+    Status = EtwpInitializeConsumers();
     if (!NT_SUCCESS(Status)) return FALSE;
 
     WmipCaptureSMBiosFromLoader(KeLoaderBlock);
@@ -236,7 +240,7 @@ IoWMIQueryAllData(
 
     if (WmipIsKernelDataBlock(&Guid))
     {
-        return WmipQueryKernelDataBlock(&Guid, InOutBufferSize, OutBuffer);
+        return WmipQueryKernelDataBlock(&Guid, NULL, InOutBufferSize, OutBuffer);
     }
 
     return WmipQueryAllData(&Guid, InOutBufferSize, OutBuffer);
@@ -284,7 +288,7 @@ IoWMIQuerySingleInstance(
 
     if (WmipIsKernelDataBlock(&Guid))
     {
-        return WmipQueryKernelDataBlock(&Guid, InOutBufferSize, OutBuffer);
+        return WmipQueryKernelDataBlock(&Guid, InstanceName, InOutBufferSize, OutBuffer);
     }
 
     return WmipQuerySingleInstance(&Guid,

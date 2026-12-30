@@ -617,6 +617,26 @@ OslInfToken(
 }
 
 static
+BOOLEAN
+OslHasPreserveMarker(
+    _In_ POSL_INSTALL Install,
+    _In_z_ PCSTR Marker)
+{
+    CHAR Path[OSL_INSTALL_PATH_CHARS];
+    BOOLEAN Directory;
+    PVOID File;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfA(Path, sizeof(Path), "%s%s", Install->SystemRoot, Marker)) ||
+        !NT_SUCCESS(NtfsBlOpenFile(Path, &File, NULL, &Directory)))
+    {
+        return FALSE;
+    }
+
+    NtfsBlCloseFile(File);
+    return !Directory;
+}
+
+static
 VOID
 OslParseSetupLine(
     _Inout_ POSL_INSTALL Install,
@@ -644,19 +664,31 @@ OslParseSetupLine(
         {
             return;
         }
-        File = &Install->ComputerFiles[Install->ComputerCount++];
-        RtlStringCbPrintfA(File->Media, sizeof(File->Media), "%s\\%s\\%s",
-                           Install->Trees[Install->SystemTree].Media, Fields[0], Key);
-        RtlStringCbPrintfA(File->Source, sizeof(File->Source), "%s%s\\%s", Install->SystemRoot, Fields[0], Key);
-        RtlStringCbPrintfA(File->Target, sizeof(File->Target), "%s%s\\%s", Install->SystemRoot, Fields[0], Fields[1]);
+        File = &Install->ComputerFiles[Install->ComputerCount];
+        if (!NT_SUCCESS(RtlStringCbPrintfA(File->Media, sizeof(File->Media), "%s\\%s\\%s",
+                                           Install->Trees[Install->SystemTree].Media, Fields[0], Key)) ||
+            !NT_SUCCESS(RtlStringCbPrintfA(File->Source, sizeof(File->Source), "%s%s\\%s",
+                                           Install->SystemRoot, Fields[0], Key)) ||
+            !NT_SUCCESS(RtlStringCbPrintfA(File->Target, sizeof(File->Target), "%s%s\\%s",
+                                           Install->SystemRoot, Fields[0], Fields[1])))
+        {
+            FwPrint(L"INSTALL: the path of %hs is too long; the file is skipped.\r\n", Key);
+            return;
+        }
+        Install->ComputerCount++;
         return;
     }
 
     if (_stricmp(Section, "SystemTrees") == 0 && Install->TreeCount < OSL_INSTALL_TREES)
     {
-        Tree = &Install->Trees[Install->TreeCount++];
-        RtlStringCbCopyA(Tree->Media, sizeof(Tree->Media), Key);
-        RtlStringCbCopyA(Tree->Target, sizeof(Tree->Target), Fields[0]);
+        Tree = &Install->Trees[Install->TreeCount];
+        if (!NT_SUCCESS(RtlStringCbCopyA(Tree->Media, sizeof(Tree->Media), Key)) ||
+            !NT_SUCCESS(RtlStringCbCopyA(Tree->Target, sizeof(Tree->Target), Fields[0])))
+        {
+            FwPrint(L"INSTALL: the tree %hs has a name too long; it is skipped.\r\n", Key);
+            return;
+        }
+        Install->TreeCount++;
     }
     else if (_stricmp(Section, "SystemTrees.Exclude") == 0)
     {
@@ -664,7 +696,8 @@ OslParseSetupLine(
     }
     else if (_stricmp(Section, "SystemTrees.Preserve") == 0)
     {
-        OslAddName(&Install->Preserve, Key);
+        if (!Fields[1][0] || OslHasPreserveMarker(Install, Fields[1]))
+            OslAddName(&Install->Preserve, Key);
     }
     else if (_strnicmp(Section, "Computer.", 9) == 0)
     {

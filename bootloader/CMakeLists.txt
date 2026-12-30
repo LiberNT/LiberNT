@@ -5,18 +5,22 @@
 ## COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 ##
 
-if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
-    return()
+if(KDBG AND NOT _WINKD_)
+    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_LIBERNT_DEBUGGER)
+endif()
+if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386" OR ARCH STREQUAL "arm64") AND
+   NOT KD_DEBUGGER STREQUAL "NONE")
+    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_WINDBG)
 endif()
 
 include_directories(BEFORE include)
 include_directories(
-    ${REACTOS_SOURCE_DIR}/ntos/include
-    ${REACTOS_SOURCE_DIR}/sdk/lib/cmlib
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/edk2)
+    ${LIBERNT_SOURCE_DIR}/ntos/include
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/cmlib
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/edk2)
 
-add_definitions(-D_NTHAL_ -D_BLDR_ -D_NTSYSTEM_ -DNTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+add_definitions(-D_NTHAL_ -D_BLDR_ -D_NTSYSTEM_ -DNTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
 function(bootloader_ofw_application _target _base)
     set_target_properties(${_target} PROPERTIES SUFFIX ".exe")
@@ -54,8 +58,8 @@ function(bootloader_efi_application _target _entry)
     endif()
 
     if(ARCH STREQUAL "arm")
-        add_asm_files(${_target}_entry_asm ${REACTOS_SOURCE_DIR}/bootloader/arch/arm/efientry.S)
-        target_sources(${_target} PRIVATE ${${_target}_entry_asm} ${REACTOS_SOURCE_DIR}/bootloader/arch/arm/efireloc.c)
+        add_asm_files(${_target}_entry_asm ${LIBERNT_SOURCE_DIR}/bootloader/arch/arm/efientry.S)
+        target_sources(${_target} PRIVATE ${${_target}_entry_asm} ${LIBERNT_SOURCE_DIR}/bootloader/arch/arm/efireloc.c)
         target_compile_definitions(${_target} PRIVATE ARM_EFI_ENTRY=${_entry})
         set_entrypoint(${_target} ArmEfiEntry)
     else()
@@ -67,6 +71,8 @@ function(bootloader_efi_application _target _entry)
         set_property(TARGET ${_target} APPEND PROPERTY LINK_DEPENDS $<TARGET_PROPERTY:native-armefi,IMPORTED_LOCATION>)
     endif()
     target_link_libraries(${_target} bootlib blcmlib blrtl libcntpr)
+    add_pool_alignment_options(${_target})
+    set_property(GLOBAL APPEND PROPERTY POOL_ALIGNMENT_MODULES ${_target})
     if(RUNTIME_CHECKS)
         target_link_libraries(${_target} runtmchk)
     endif()
@@ -74,9 +80,9 @@ function(bootloader_efi_application _target _entry)
         target_link_libraries(${_target} mini_hal)
     endif()
     if(ARCH STREQUAL "arm64")
-        set_target_properties(${_target} PROPERTIES REACTOS_LSE_ATOMICS lse_atomics_boot)
+        set_target_properties(${_target} PROPERTIES LIBERNT_LSE_ATOMICS lse_atomics_boot)
         if(MSVC)
-            add_asm_files(${_target}_chkstk_asm ${REACTOS_SOURCE_DIR}/bootloader/arch/arm64/chkstk.S)
+            add_asm_files(${_target}_chkstk_asm ${LIBERNT_SOURCE_DIR}/bootloader/arch/arm64/chkstk.S)
             target_sources(${_target} PRIVATE ${${_target}_chkstk_asm})
         endif()
     endif()
@@ -92,8 +98,9 @@ list(APPEND BOOTLIB_COMMON_SOURCE
     lib/fs.c
     lib/gpt.c
     lib/libsupp.c
-    lib/ntfs.c
-    lib/sha256.c)
+    lib/ntfsread.c
+    lib/sha256.c
+    winload/options.c)
 list(APPEND BOOTLIB_SOURCE ${BOOTLIB_COMMON_SOURCE})
 
 if(ARCH STREQUAL "ppc")
@@ -105,6 +112,14 @@ if(ARCH STREQUAL "ppc")
     list(APPEND BOOTGUI_FIRMWARE_SOURCE
         ofw/console.c)
 else()
+    option(UEFI_MIRROR_FIRMWARE_SERIAL
+        "Enable UEFI serial output including fallback without COM1 (slow on phantom UARTs)" OFF)
+    if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
+        set_property(SOURCE uefi/serial.c APPEND PROPERTY COMPILE_DEFINITIONS UEFI_DIRECT_COM1)
+    endif()
+    if(UEFI_MIRROR_FIRMWARE_SERIAL)
+        set_property(SOURCE uefi/serial.c APPEND PROPERTY COMPILE_DEFINITIONS UEFI_MIRROR_FIRMWARE_SERIAL)
+    endif()
     list(APPEND BOOTLIB_SOURCE
         net/udplog.c
         net/uefinet_hw.c
@@ -137,23 +152,22 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
 endif()
 add_dependencies(bootlib bugcodes asm xdk)
 
-add_library(bootntfs lib/ntfsenv.cpp $<TARGET_PROPERTY:ntfslib_new,SOURCES>
-    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/bootsect.cpp
-    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/format.cpp
-    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/record.cpp
-    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/sysfiles.cpp
-    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/tables.cpp)
-target_include_directories(bootntfs PRIVATE
-    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/include/public
-    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/include/internal
-    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format)
+add_library(bootntfs
+    lib/ntfsbl.c
+    lib/ntfsdata.c
+    lib/ntfsformat.c
+    lib/ntfssecurity.c
+    lib/ntfstree.c
+    lib/ntfsvol.c)
+target_include_directories(bootntfs PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/libwim)
+target_compile_definitions(bootntfs PRIVATE XPRESS_HUFF_DECOMPRESS_ONLY=1)
 add_dependencies(bootntfs bugcodes xdk psdk)
 
 foreach(_asset font mono icons logo)
     if(_asset STREQUAL "font")
-        set(_asset_source ${REACTOS_SOURCE_DIR}/media/fonts/selawk.ttf)
+        set(_asset_source ${LIBERNT_SOURCE_DIR}/media/fonts/selawk.ttf)
     elseif(_asset STREQUAL "mono")
-        set(_asset_source ${REACTOS_SOURCE_DIR}/media/fonts/lucon.ttf)
+        set(_asset_source ${LIBERNT_SOURCE_DIR}/media/fonts/lucon.ttf)
     elseif(_asset STREQUAL "icons")
         set(_asset_source ${CMAKE_CURRENT_SOURCE_DIR}/gui/assets/icons.alpha)
     else()
@@ -184,13 +198,13 @@ target_link_libraries(bootgui setjmp freetype)
 add_dependencies(bootgui bugcodes asm xdk)
 
 add_library(bootwim
-    ${REACTOS_SOURCE_DIR}/sdk/lib/libwim/lzx.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/libwim/sha1.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/libwim/wimboot.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/libwim/wimcore.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/libwim/xpress_huff.c)
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/libwim/lzx.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/libwim/sha1.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/libwim/wimboot.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/libwim/wimcore.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/libwim/xpress_huff.c)
 set_property(TARGET bootwim PROPERTY C_STANDARD 11)
-target_include_directories(bootwim PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/libwim)
+target_include_directories(bootwim PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/libwim)
 target_compile_definitions(bootwim PRIVATE XPRESS_HUFF_DECOMPRESS_ONLY=1)
 add_dependencies(bootwim xdk)
 
@@ -204,6 +218,14 @@ if(ARCH STREQUAL "ppc")
     bootloader_ofw_application(bootmgfw 0x00100000)
 else()
     bootloader_efi_application(bootmgfw EfiEntry)
+    add_cd_file(TARGET bootmgfw DESTINATION libernt/Boot/EFI NO_CAB FOR all)
+    if(DBG)
+        # winload/httpsync.c needs them where the firmware has no network; Setup puts them on the system partition
+        file(GLOB _uefi_network_drivers CONFIGURE_DEPENDS "${LIBERNT_SOURCE_DIR}/media/boot/uefi_drivers/${ARCH}/*.efi")
+        foreach(_uefi_network_driver ${_uefi_network_drivers})
+            add_cd_file(FILE ${_uefi_network_driver} DESTINATION libernt/Boot/EFI/drivers NO_CAB FOR all)
+        endforeach()
+    endif()
 endif()
 target_link_libraries(bootmgfw bootgui bootwim)
 if(MSVC)
@@ -213,6 +235,11 @@ endif()
 if(NOT ARCH STREQUAL "ppc")
     add_executable(testrun testrun/testrun.c)
     bootloader_efi_application(testrun TestRunEntry)
+endif()
+
+if(ARCH STREQUAL "arm")
+    add_executable(tegrafb board/tegra/tegrafb.c board/tegra/tegrafbcore.c)
+    bootloader_efi_application(tegrafb TegraFbEntry)
 endif()
 
 add_custom_target(bootloader DEPENDS bootmgfw)
@@ -306,16 +333,19 @@ elseif(ARCH STREQUAL "ppc")
 endif()
 
 if(NOT ARCH STREQUAL "ppc")
-    list(APPEND WINLOAD_SOURCE
-        net/uefidhcp.c
-        net/uefihttp.c
-        net/uefinet.c
-        net/snpnet.c
-        uefi/memory.c)
+    list(APPEND WINLOAD_SOURCE uefi/memory.c)
+    if(DBG)
+        list(APPEND WINLOAD_SOURCE
+            net/nicsnp.c
+            net/uefidhcp.c
+            net/uefihttp.c
+            net/uefinet.c
+            net/snpnet.c)
+    endif()
 endif()
 
 list(APPEND WINLOAD_COMMON_SOURCE
-    ${REACTOS_SOURCE_DIR}/ntos/config/cmboot.c
+    ${LIBERNT_SOURCE_DIR}/ntos/config/cmboot.c
     lib/mm.c
     lib/pe.c
     winload/hw.c
@@ -324,14 +354,16 @@ list(APPEND WINLOAD_COMMON_SOURCE
     winload/memory.c
     ramdisk/fatformat.c
     ramdisk/fatwrite.c
-    winload/options.c
     winload/ramdisk.c
     winload/registry.c
     winload/resume.c
     winload/smbios.c
     winload/startup.c
-    winload/httpsync.c
     winload/install.c)
+
+if(DBG)
+    list(APPEND WINLOAD_COMMON_SOURCE winload/httpsync.c)
+endif()
 
 if(WINLOAD_ASM_SOURCE)
     add_asm_files(winload_asm ${WINLOAD_ASM_SOURCE})
@@ -346,15 +378,18 @@ if(WINLOAD_ASM_SOURCE)
         bootloader_efi_application(winload EfiEntry)
     endif()
     target_link_libraries(winload bootwim bootntfs)
+    if(DBG AND NOT ARCH STREQUAL "ppc")
+        target_link_libraries(winload basicnic)
+    endif()
     if(MSVC)
         set_property(TARGET winload PROPERTY C_STANDARD 11)
     endif()
     add_dependencies(bootloader winload)
     if(ARCH STREQUAL "riscv64")
-        target_include_directories(winload PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/jh7110disp)
+        target_include_directories(winload PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/jh7110disp)
         target_link_libraries(winload jh7110disp)
     endif()
-    add_cd_file(TARGET winload DESTINATION reactos/system32 FOR all)
+    add_cd_file(TARGET winload DESTINATION libernt/system32 FOR all)
 endif()
 
 if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
@@ -426,7 +461,7 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
     if(MSVC)
         set_property(TARGET winloadpcat PROPERTY C_STANDARD 11)
     endif()
-    add_cd_file(TARGET winloadpcat DESTINATION reactos/system32 FOR all)
+    add_cd_file(TARGET winloadpcat DESTINATION libernt/system32 FOR all)
 
     if(MSVC)
         # TODO: assemble the BOOTMGR startup stub with ML; the MSVC build ships no BIOS \bootmgr
@@ -458,12 +493,33 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
             ${CMAKE_CURRENT_SOURCE_DIR}/bios/etfs.S
             ${CMAKE_CURRENT_BINARY_DIR}/etfsboot.com
             0)
-        add_dependencies(bootmgrbios biosmbr biosfat32 biosntfs biosetfs)
+        CreateBootSectorTarget(biosisombr
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/isombr.S
+            ${CMAKE_CURRENT_BINARY_DIR}/isombr.bin
+            0)
+        CreateBootSectorTarget(biosfat32pcat
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/fat32pcat.S
+            ${CMAKE_CURRENT_BINARY_DIR}/fat32pcat.bin
+            0)
+        CreateBootSectorTarget(biosntfspcat
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/ntfspcat.S
+            ${CMAKE_CURRENT_BINARY_DIR}/ntfspcat.bin
+            0)
+        concatenate_files(${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media
+            ${CMAKE_CURRENT_BINARY_DIR}/bootmgr_stub.bin
+            ${CMAKE_CURRENT_BINARY_DIR}/fat32pcat.bin
+            ${CMAKE_CURRENT_BINARY_DIR}/ntfspcat.bin)
+        add_custom_target(bootmgrmedia DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media)
+        add_custom_command(TARGET bootmgrmedia POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -DFILE=${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media
+                -DHEADER=${CMAKE_CURRENT_SOURCE_DIR}/include/bios.h -P ${CMAKE_CURRENT_SOURCE_DIR}/bios/startsize.cmake)
+        add_dependencies(bootmgrmedia bootmgrstub biosfat32pcat biosntfspcat)
+        add_dependencies(bootmgrbios biosmbr biosfat32 biosntfs biosetfs biosisombr bootmgrmedia)
 
-        add_cd_file(TARGET bootmgrbios FILE ${CMAKE_CURRENT_BINARY_DIR}/bootmgr DESTINATION reactos/Boot/PCAT NO_CAB FOR all)
-        add_cd_file(TARGET biosmbr FILE ${CMAKE_CURRENT_BINARY_DIR}/mbr.bin DESTINATION reactos/Boot/PCAT NO_CAB FOR all)
-        add_cd_file(TARGET biosfat32 FILE ${CMAKE_CURRENT_BINARY_DIR}/fat32.bin DESTINATION reactos/Boot/PCAT NO_CAB FOR all)
-        add_cd_file(TARGET biosntfs FILE ${CMAKE_CURRENT_BINARY_DIR}/ntfs.bin DESTINATION reactos/Boot/PCAT NO_CAB FOR all)
+        add_cd_file(TARGET bootmgrbios FILE ${CMAKE_CURRENT_BINARY_DIR}/bootmgr DESTINATION libernt/Boot/PCAT NO_CAB FOR all)
+        add_cd_file(TARGET biosmbr FILE ${CMAKE_CURRENT_BINARY_DIR}/mbr.bin DESTINATION libernt/Boot/PCAT NO_CAB FOR all)
+        add_cd_file(TARGET biosfat32 FILE ${CMAKE_CURRENT_BINARY_DIR}/fat32.bin DESTINATION libernt/Boot/PCAT NO_CAB FOR all)
+        add_cd_file(TARGET biosntfs FILE ${CMAKE_CURRENT_BINARY_DIR}/ntfs.bin DESTINATION libernt/Boot/PCAT NO_CAB FOR all)
     endif()
     add_dependencies(bootloader bootmgrbios winloadpcat)
 endif()

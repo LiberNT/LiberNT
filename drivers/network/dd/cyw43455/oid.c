@@ -387,7 +387,8 @@ CywIndicateLinkState(
 
 VOID
 CywIndicateDisassociation(
-    _In_ PCYW_ADAPTER Adapter)
+    _In_ PCYW_ADAPTER Adapter,
+    _In_ ULONG Reason)
 {
     DOT11_DISASSOCIATION_PARAMETERS Params;
 
@@ -396,7 +397,7 @@ CywIndicateDisassociation(
     Params.Header.Revision = DOT11_DISASSOCIATION_PARAMETERS_REVISION_1;
     Params.Header.Size = sizeof(DOT11_DISASSOCIATION_PARAMETERS);
     RtlCopyMemory(Params.MacAddr, Adapter->ConnectedBssid, CYW_ADDRESS_LENGTH);
-    Params.uReason = DOT11_ASSOC_STATUS_UNREACHABLE;
+    Params.uReason = Reason;
 
     CywIndicateDot11Status(Adapter, NDIS_STATUS_DOT11_DISASSOCIATION,
                            &Params, sizeof(Params));
@@ -462,7 +463,10 @@ CywCompletePendingConnect(
             (Status == NDIS_STATUS_SUCCESS) ? DOT11_ASSOC_STATUS_SUCCESS
                                              : DOT11_ASSOC_STATUS_FAILURE;
 
-        DPRINT1("CYW: connect request completed with %lx\n", Status);
+        if (Status != NDIS_STATUS_SUCCESS)
+            DPRINT1("CYW: connect request failed with %lx\n", Status);
+        else
+            DPRINT("CYW: connect request completed\n");
 
         CywIndicateAssocComplete(Adapter, AssocStatus);
         CywIndicateConnectComplete(Adapter, AssocStatus);
@@ -612,8 +616,11 @@ CywIndicateScanCompleteInternal(
     {
         return FALSE;
     }
-    DPRINT1("CYW: %sscan complete with status %08lx, %lu networks%s\n", Internal ? "join " : "", ScanStatus, BssCount,
-            CheckSequence ? " (no completion event, timed out)" : "");
+    if (ScanStatus != NDIS_STATUS_SUCCESS)
+        DPRINT1("CYW: %sscan failed with status %08lx, %lu networks%s\n", Internal ? "join " : "", ScanStatus, BssCount,
+                CheckSequence ? " (no completion event, timed out)" : "");
+    else
+        DPRINT("CYW: %sscan complete, %lu networks\n", Internal ? "join " : "", BssCount);
     KeSetEvent(&Adapter->ScanDoneEvent, IO_NO_INCREMENT, FALSE);
     if (Internal)
     {
@@ -1518,7 +1525,7 @@ CywOidSet(
                     }
                     if (WasUp)
                     {
-                        CywIndicateDisassociation(Adapter);
+                        CywIndicateDisassociation(Adapter, DOT11_ASSOC_STATUS_UNREACHABLE);
                         CywIndicateLinkState(Adapter, FALSE, 0);
                     }
                 }
@@ -1608,6 +1615,10 @@ CywOidSet(
                 Algorithm != DOT11_AUTH_ALGO_WPA_PSK &&
                 Algorithm != DOT11_AUTH_ALGO_RSNA_PSK &&
                 Algorithm != DOT11_AUTH_ALGO_WPA3_SAE)
+            {
+                return NDIS_STATUS_NOT_SUPPORTED;
+            }
+            if (Algorithm == DOT11_AUTH_ALGO_WPA3_SAE && !Adapter->FirmwareSaeSupported)
             {
                 return NDIS_STATUS_NOT_SUPPORTED;
             }
@@ -1798,7 +1809,7 @@ CywOidSet(
             Status = CywDisconnect(Adapter);
             if (WasUp)
             {
-                CywIndicateDisassociation(Adapter);
+                CywIndicateDisassociation(Adapter, DOT11_ASSOC_STATUS_UNREACHABLE);
             }
             CywIndicateLinkState(Adapter, FALSE, 0);
             Request->DATA.SET_INFORMATION.BytesRead = Length;
@@ -1833,87 +1844,90 @@ CywOidSet(
             Request->DATA.SET_INFORMATION.BytesRead = Needed + List->uNumOfEntries * sizeof(DOT11_PRIVACY_EXEMPTION);
             return NDIS_STATUS_SUCCESS;
         }
-        case OID_DOT11_RESET_REQUEST:
-        {
-            PDOT11_RESET_REQUEST Reset;
-            BOOLEAN WasUp;
-            NTSTATUS ResetStatus;
-            NDIS_STATUS Status;
-            DOT11_STATUS_INDICATION Confirm;
-            static const UCHAR ZeroAddress[CYW_ADDRESS_LENGTH] = { 0 };
-
-            if (Length < sizeof(DOT11_RESET_REQUEST))
-            {
-                return CywOidSetInvalidLength(Request, sizeof(DOT11_RESET_REQUEST));
-            }
-            Reset = (PDOT11_RESET_REQUEST)Buffer;
-            if (Reset->dot11ResetType < dot11_reset_type_phy ||
-                Reset->dot11ResetType > dot11_reset_type_phy_and_mac ||
-                (Reset->dot11ResetType != dot11_reset_type_phy &&
-                 ((Reset->dot11MacAddress[0] & 1) != 0 ||
-                  RtlEqualMemory(Reset->dot11MacAddress, ZeroAddress,
-                                 CYW_ADDRESS_LENGTH))))
-            {
-                return NDIS_STATUS_INVALID_DATA;
-            }
-
-            CywAbortPendingOids(Adapter, NDIS_STATUS_REQUEST_ABORTED);
-
-            NdisAcquireSpinLock(&Adapter->Lock);
-            WasUp = Adapter->LinkUp;
-            NdisReleaseSpinLock(&Adapter->Lock);
-
-            ResetStatus = CywDisconnect(Adapter);
-            if (WasUp)
-            {
-                CywIndicateDisassociation(Adapter);
-                CywIndicateLinkState(Adapter, FALSE, 0);
-            }
-
-            if (NT_SUCCESS(ResetStatus) &&
-                Reset->dot11ResetType != dot11_reset_type_phy)
-            {
-                ResetStatus = CywFilIovarSet(Adapter, "cur_etheraddr",
-                                             Reset->dot11MacAddress,
-                                             CYW_ADDRESS_LENGTH);
-                if (NT_SUCCESS(ResetStatus))
-                {
-                    RtlCopyMemory(Adapter->CurrentAddress,
-                                  Reset->dot11MacAddress,
-                                  CYW_ADDRESS_LENGTH);
-                }
-            }
-
-            NdisAcquireSpinLock(&Adapter->Lock);
-            Adapter->DesiredSsidLength = 0;
-            Adapter->HasDesiredBssid = FALSE;
-            RtlSecureZeroMemory(Adapter->SaePassword, sizeof(Adapter->SaePassword));
-            Adapter->SaePasswordLen = 0;
-            Adapter->DefaultKeyId = 0;
-            if (Reset->bSetDefaultMIB)
-            {
-                Adapter->BssCount = 0;
-                Adapter->AuthAlgorithm = DOT11_AUTH_ALGO_80211_OPEN;
-                Adapter->UnicastCipher = DOT11_CIPHER_ALGO_NONE;
-                Adapter->MulticastCipher = DOT11_CIPHER_ALGO_NONE;
-            }
-            NdisReleaseSpinLock(&Adapter->Lock);
-            InterlockedExchange64(&Adapter->TxOkCount, 0);
-            InterlockedExchange64(&Adapter->TxErrCount, 0);
-            InterlockedExchange64(&Adapter->RxOkCount, 0);
-
-            Status = CywNtStatusToNdisStatus(ResetStatus);
-            RtlZeroMemory(&Confirm, sizeof(Confirm));
-            Confirm.uStatusType = DOT11_STATUS_RESET_CONFIRM;
-            Confirm.ndisStatus = Status;
-            CywIndicateDot11Status(Adapter, NDIS_STATUS_MEDIA_SPECIFIC_INDICATION,
-                                   &Confirm, sizeof(Confirm));
-            Request->DATA.SET_INFORMATION.BytesRead = sizeof(DOT11_RESET_REQUEST);
-            return Status;
-        }
         default:
             return NDIS_STATUS_NOT_SUPPORTED;
     }
+}
+
+static
+NDIS_STATUS
+CywOidResetRequest(
+    _Inout_ PCYW_ADAPTER Adapter,
+    _Inout_ PNDIS_OID_REQUEST Request)
+{
+    PVOID Buffer = Request->DATA.METHOD_INFORMATION.InformationBuffer;
+    PDOT11_STATUS_INDICATION Confirm = Buffer;
+    DOT11_RESET_REQUEST Reset;
+    BOOLEAN WasUp;
+    NTSTATUS ResetStatus;
+    static const UCHAR ZeroAddress[CYW_ADDRESS_LENGTH] = { 0 };
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Request->DATA.METHOD_INFORMATION.Oid == OID_DOT11_RESET_REQUEST);
+
+    if (Request->DATA.METHOD_INFORMATION.InputBufferLength < sizeof(DOT11_RESET_REQUEST))
+    {
+        Request->DATA.METHOD_INFORMATION.BytesNeeded = sizeof(DOT11_RESET_REQUEST);
+        return NDIS_STATUS_INVALID_LENGTH;
+    }
+    if (Request->DATA.METHOD_INFORMATION.OutputBufferLength < sizeof(DOT11_STATUS_INDICATION))
+    {
+        Request->DATA.METHOD_INFORMATION.BytesNeeded = sizeof(DOT11_STATUS_INDICATION);
+        return NDIS_STATUS_BUFFER_OVERFLOW;
+    }
+    RtlCopyMemory(&Reset, Buffer, sizeof(Reset));
+    if (Reset.dot11ResetType != dot11_reset_type_phy_and_mac ||
+        (Reset.dot11MacAddress[0] & 1) != 0 ||
+        RtlEqualMemory(Reset.dot11MacAddress, ZeroAddress, CYW_ADDRESS_LENGTH))
+    {
+        return NDIS_STATUS_INVALID_DATA;
+    }
+
+    CywAbortPendingOids(Adapter, NDIS_STATUS_REQUEST_ABORTED);
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    WasUp = Adapter->LinkUp;
+    NdisReleaseSpinLock(&Adapter->Lock);
+
+    ResetStatus = CywDisconnect(Adapter);
+    if (WasUp)
+    {
+        CywIndicateDisassociation(Adapter, DOT11_ASSOC_STATUS_DISASSOCIATED_BY_OS);
+        CywIndicateLinkState(Adapter, FALSE, 0);
+    }
+    /* TODO: fail the sends queued in TxQueue with NDIS_STATUS_RESET_IN_PROGRESS */
+
+    if (NT_SUCCESS(ResetStatus))
+    {
+        ResetStatus = CywFilIovarSet(Adapter, "cur_etheraddr", Reset.dot11MacAddress, CYW_ADDRESS_LENGTH);
+        if (NT_SUCCESS(ResetStatus))
+        {
+            RtlCopyMemory(Adapter->CurrentAddress, Reset.dot11MacAddress, CYW_ADDRESS_LENGTH);
+        }
+    }
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Adapter->DesiredSsidLength = 0;
+    Adapter->HasDesiredBssid = FALSE;
+    RtlSecureZeroMemory(Adapter->SaePassword, sizeof(Adapter->SaePassword));
+    Adapter->SaePasswordLen = 0;
+    Adapter->DefaultKeyId = 0;
+    if (Reset.bSetDefaultMIB)
+    {
+        Adapter->BssCount = 0;
+        Adapter->AuthAlgorithm = DOT11_AUTH_ALGO_80211_OPEN;
+        Adapter->UnicastCipher = DOT11_CIPHER_ALGO_NONE;
+        Adapter->MulticastCipher = DOT11_CIPHER_ALGO_NONE;
+    }
+    NdisReleaseSpinLock(&Adapter->Lock);
+    InterlockedExchange64(&Adapter->TxOkCount, 0);
+    InterlockedExchange64(&Adapter->TxErrCount, 0);
+    InterlockedExchange64(&Adapter->RxOkCount, 0);
+
+    Confirm->uStatusType = DOT11_STATUS_RESET_CONFIRM;
+    Confirm->ndisStatus = CywNtStatusToNdisStatus(ResetStatus);
+    Request->DATA.METHOD_INFORMATION.BytesRead = sizeof(DOT11_RESET_REQUEST);
+    return NDIS_STATUS_SUCCESS;
 }
 
 NDIS_STATUS
@@ -1956,6 +1970,10 @@ CywMiniportOidRequest(
                     OidRequest->DATA.METHOD_INFORMATION.InputBufferLength;
                 OidRequest->DATA.METHOD_INFORMATION.BytesWritten = Written;
                 return NDIS_STATUS_SUCCESS;
+            }
+            if (OidRequest->DATA.METHOD_INFORMATION.Oid == OID_DOT11_RESET_REQUEST)
+            {
+                return CywOidResetRequest(Adapter, OidRequest);
             }
             return NDIS_STATUS_NOT_SUPPORTED;
         default:

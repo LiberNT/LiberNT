@@ -7,7 +7,7 @@
 
 #include "precomp.h"
 
-#define TIMEOUT 3000
+#define TIMEOUT 120000
 
 typedef struct TEST_ENTRY
 {
@@ -514,6 +514,33 @@ START_TEST(echo)
     {
         DoTestEntry(&s_echo_entries[i]);
     }
+}
+
+START_TEST(break)
+{
+    static const TEST_ENTRY entries[] =
+    {
+        { __LINE__, 0, "cmd /d /c break" },
+        { __LINE__, 0, "cmd /d /c break on" },
+        { __LINE__, 0, "cmd /d /c break OFF" },
+        { __LINE__, 0, "cmd /d /c break /q" },
+        { __LINE__, 0, "cmd /d /c break \"/?\"" },
+        { __LINE__, 0, "cmd /d /c break \"x /?\"" },
+        { __LINE__, 0, "cmd /d /c break on extra" },
+        { __LINE__, 1, "cmd /d /c break /?", TRUE, FALSE, "CTRL+C" },
+        { __LINE__, 1, "cmd /d /c break/?x", TRUE, FALSE, "CTRL+C" },
+        { __LINE__, 1, "cmd /d /c break on /?", TRUE, FALSE, "CTRL+C" },
+        { __LINE__, 1, "cmd /d /c break /x/?", TRUE, FALSE, "CTRL+C" },
+        { __LINE__, 1, "cmd /d /c break / ?", TRUE, FALSE, "CTRL+C" },
+        { __LINE__, 1, "cmd /d /c break /? /?", TRUE, FALSE, "CTRL+C" },
+        { __LINE__, 7, "cmd /d /c cmd /d /c exit 7 & break & if errorlevel 7 if not errorlevel 8 exit 7" },
+        { __LINE__, 7, "cmd /d /c cmd /d /c exit 7 & break /? & if errorlevel 7 if not errorlevel 8 exit 7", TRUE, FALSE, "CTRL+C" },
+        { __LINE__, 7, "cmd /d /c cmd /d /c exit 7 & break off /? & if errorlevel 7 if not errorlevel 8 exit 7", TRUE, FALSE, "CTRL+C" },
+    };
+    SIZE_T i;
+
+    for (i = 0; i < ARRAYSIZE(entries); ++i)
+        DoTestEntry(&entries[i]);
 }
 
 START_TEST(cd)

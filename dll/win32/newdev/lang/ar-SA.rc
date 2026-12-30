@@ -1,0 +1,97 @@
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+IDD_WELCOMEPAGE DIALOGEX 0, 0, 317, 193
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "تثبيت الجهاز"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "مرحبًا", IDC_WELCOMETITLE, 120, 8, 195, 24
+    LTEXT "يثبّت هذا المعالج برنامج تشغيل جهاز جديدًا لـ:", IDC_STATIC, 120, 21, 195, 16
+    LTEXT "انقر فوق التالي للمتابعة.", IDC_STATIC, 120, 169, 195, 16
+    LTEXT "جهاز غير معروف", IDC_DEVICE, 148, 36, 147, 17
+    LTEXT "تحذير! قد يؤدي تثبيت جهاز مخصص إلى تجميد الكمبيوتر أو منعه من الإقلاع!", IDC_STATIC, 120, 59, 195, 16
+    CONTROL "تثبيت برنامج التشغيل تلقائيًا", IDC_RADIO_AUTO, "Button", BS_AUTORADIOBUTTON, 120, 112, 195, 12
+    CONTROL "تثبيت برنامج التشغيل من موقع محدد", IDC_RADIO_MANUAL, "Button", BS_AUTORADIOBUTTON, 120, 133, 195, 12
+END
+
+IDD_NODRIVER DIALOGEX 0, 0, 317, 193
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "تثبيت الجهاز"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "فشل التثبيت", IDC_FINISHTITLE, 120, 8, 195, 16
+    LTEXT "تعذّر تثبيت الجهاز لأنه تعذّر العثور على برنامج التشغيل.", IDC_STATIC, 120, 32, 195, 16
+    LTEXT "انقر فوق السابق إذا كان لديك قرص برنامج تشغيل أو كنت تعرف مسار برنامج التشغيل.", IDC_STATIC, 120, 98, 195, 16
+    CONTROL "عدم إظهار مربع الحوار هذا مرة أخرى", IDC_DONOTSHOWDLG, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 120, 170, 195, 12
+END
+
+IDD_INSTALLFAILED DIALOGEX 0, 0, 317, 193
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "تثبيت الجهاز"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "فشل التثبيت", IDC_FINISHTITLE, 120, 8, 195, 16
+    LTEXT "تعذّر تثبيت الجهاز بسبب حدوث خطأ غير متوقع.", IDC_STATIC, 120, 32, 195, 16
+    LTEXT "جهاز غير معروف", IDC_DEVICE, 148, 53, 147, 17
+END
+
+IDD_CHSOURCE DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "تثبيت الجهاز"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "البحث في هذه المواقع", IDC_RADIO_SEARCHHERE, "Button", BS_AUTORADIOBUTTON, 27, 11, 239, 12
+    CONTROL "اختيار برنامج التشغيل يدويًا", IDC_RADIO_CHOOSE, "Button", BS_AUTORADIOBUTTON, 27, 98, 171, 12
+    CONTROL "البحث في الوسائط القابلة للإزالة", IDC_CHECK_MEDIA, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 47, 33, 163, 12
+    CONTROL "تضمين هذا المسار", IDC_CHECK_PATH, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 47, 54, 162, 12
+    PUSHBUTTON "استعراض", IDC_BROWSE, 248, 70, 50, 14
+    COMBOBOX IDC_COMBO_PATH, 61, 71, 176, 12, CBS_DROPDOWN | CBS_SORT | WS_VSCROLL | WS_TABSTOP | CBS_AUTOHSCROLL
+END
+
+IDD_SEARCHDRV DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "تثبيت الجهاز"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "جهاز غير معروف", IDC_DEVICE, 51, 20, 169, 16
+END
+
+IDD_INSTALLDRV DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "تثبيت الجهاز"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "جهاز غير معروف", IDC_DEVICE, 51, 20, 169, 16
+END
+
+IDD_NEEDREBOOT DIALOGEX 0, 0, 317, 193
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "تثبيت الجهاز"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اكتمل التثبيت", IDC_FINISHTITLE, 120, 8, 195, 12
+    LTEXT "يجب إعادة التشغيل لإنهاء تثبيت:", IDC_STATIC, 120, 32, 195, 16
+    LTEXT "انقر فوق إنهاء لإغلاق المعالج.", IDC_STATIC, 120, 174, 195, 12
+    LTEXT "جهاز غير معروف", IDC_DEVICE, 148, 53, 147, 17
+END
+
+IDD_FINISHPAGE DIALOGEX 0, 0, 317, 193
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "تثبيت الجهاز"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اكتمل التثبيت", IDC_FINISHTITLE, 120, 8, 195, 12
+    LTEXT "أنهى المعالج تثبيت برنامج التشغيل لـ:", IDC_STATIC, 120, 32, 195, 16
+    LTEXT "انقر فوق إنهاء لإغلاق المعالج.", IDC_STATIC, 120, 174, 195, 12
+    LTEXT "جهاز غير معروف", IDC_DEVICE, 148, 53, 147, 17
+END
+
+STRINGTABLE
+BEGIN
+    IDS_INSTALLWIZARDTITLE "معالج الأجهزة الجديدة"
+    IDS_UPDATEWIZARDTITLE "معالج تحديث برنامج التشغيل"
+    IDS_CHSOURCE_TITLE "اختيار خيارات البحث والتثبيت"
+    IDS_SEARCHDRV_TITLE "جارٍ البحث..."
+    IDS_INSTALLDRV_TITLE "جارٍ التثبيت..."
+    IDS_BROWSE_FOR_FOLDER_TITLE "حدد المجلد الذي يحتوي على برامج التشغيل المناسبة لهذه الأجهزة."
+END

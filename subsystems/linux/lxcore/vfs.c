@@ -209,8 +209,10 @@ LxPathJoin(
     return Result;
 }
 
+static
 LONG
-LxNtOpenHandle(
+LxNtOpenAs(
+    _In_opt_ PLX_CLIENT Client,
     _In_ PCUNICODE_STRING NtPath,
     _In_ ACCESS_MASK Access,
     _In_ ULONG Disposition,
@@ -218,15 +220,10 @@ LxNtOpenHandle(
     _In_ ULONG Attributes,
     _Out_ PHANDLE Handle)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    IO_STATUS_BLOCK Iosb;
     NTSTATUS Status;
 
-    InitializeObjectAttributes(&ObjectAttributes, (PUNICODE_STRING)NtPath,
-                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwCreateFile(Handle, Access | SYNCHRONIZE, &ObjectAttributes, &Iosb, NULL, Attributes,
-                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, Disposition,
-                          Options | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT, NULL, 0);
+    Status = LxNtCreate(Client, NULL, NtPath, Access, Disposition, Options | FILE_SYNCHRONOUS_IO_NONALERT,
+                        Attributes, LX_NT_SHARE, Handle);
     if (!NT_SUCCESS(Status))
     {
         *Handle = NULL;
@@ -241,6 +238,18 @@ LxNtOpenHandle(
     return 0;
 }
 
+LONG
+LxNtOpenHandle(
+    _In_ PCUNICODE_STRING NtPath,
+    _In_ ACCESS_MASK Access,
+    _In_ ULONG Disposition,
+    _In_ ULONG Options,
+    _In_ ULONG Attributes,
+    _Out_ PHANDLE Handle)
+{
+    return LxNtOpenAs(LxCurrentClient(), NtPath, Access, Disposition, Options, Attributes, Handle);
+}
+
 static
 NTSTATUS
 LxNtCreateById(
@@ -250,17 +259,12 @@ LxNtCreateById(
     _In_ ULONG Options,
     _Out_ PHANDLE Handle)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING Id;
-    IO_STATUS_BLOCK Iosb;
 
     Id.Buffer = (PWCH)&FileId;
     Id.Length = Id.MaximumLength = sizeof(FileId);
-    InitializeObjectAttributes(&ObjectAttributes, &Id, OBJ_KERNEL_HANDLE, Root, NULL);
-    return ZwCreateFile(Handle, Access | SYNCHRONIZE, &ObjectAttributes, &Iosb, NULL, 0,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-                        Options | FILE_OPEN_BY_FILE_ID | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT,
-                        NULL, 0);
+    return LxNtCreate(LxCurrentClient(), Root, &Id, Access, FILE_OPEN,
+                      Options | FILE_OPEN_BY_FILE_ID | FILE_SYNCHRONOUS_IO_NONALERT, 0, LX_NT_SHARE, Handle);
 }
 
 static
@@ -453,15 +457,17 @@ LxNtSetSpecialAttribute(
     return NT_SUCCESS(Status) ? 0 : -LxStatusToErrno(Status);
 }
 
+static
 LONG
 LxNtCreateDirectory(
+    _In_ PLX_CLIENT Client,
     _In_ PCUNICODE_STRING NtPath,
     _In_ ULONG Mode)
 {
     HANDLE Handle;
     LONG Error;
 
-    Error = LxNtOpenHandle(NtPath, FILE_LIST_DIRECTORY | FILE_WRITE_EA | FILE_READ_EA, FILE_OPEN_IF,
+    Error = LxNtOpenAs(Client, NtPath, FILE_LIST_DIRECTORY | FILE_WRITE_EA | FILE_READ_EA, FILE_OPEN_IF,
                            FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_NORMAL, &Handle);
     if (Error != 0)
         return Error;
@@ -473,6 +479,7 @@ LxNtCreateDirectory(
 static
 LONG
 LxNtDeleteTreeHandle(
+    _In_ PLX_CLIENT Client,
     _In_ HANDLE Directory)
 {
     PUCHAR Buffer = LxAllocPaged(LX_IO_CHUNK);
@@ -496,7 +503,6 @@ LxNtDeleteTreeHandle(
 
         for (;;)
         {
-            OBJECT_ATTRIBUTES ObjectAttributes;
             UNICODE_STRING Name;
             HANDLE Child;
 
@@ -506,17 +512,14 @@ LxNtDeleteTreeHandle(
             if (!((Name.Length == 2) && (Name.Buffer[0] == L'.')) &&
                 !((Name.Length == 4) && (Name.Buffer[0] == L'.') && (Name.Buffer[1] == L'.')))
             {
-                InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, Directory, NULL);
-                if (NT_SUCCESS(ZwCreateFile(&Child, DELETE | FILE_LIST_DIRECTORY | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
-                                            &ObjectAttributes, &Iosb, NULL, 0,
-                                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-                                            FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT, NULL, 0)))
+                if (NT_SUCCESS(LxNtCreate(Client, Directory, &Name, DELETE | FILE_LIST_DIRECTORY | FILE_WRITE_ATTRIBUTES,
+                                          FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, 0, LX_NT_SHARE, &Child)))
                 {
                     FILE_DISPOSITION_INFORMATION Disposition = { TRUE };
                     FILE_BASIC_INFORMATION Basic;
 
-                    if (Entry->FileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-                        LxNtDeleteTreeHandle(Child);
+                    if ((Entry->FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == FILE_ATTRIBUTE_DIRECTORY)
+                        LxNtDeleteTreeHandle(Client, Child);
                     RtlZeroMemory(&Basic, sizeof(Basic));
                     Basic.FileAttributes = FILE_ATTRIBUTE_NORMAL;
                     ZwSetInformationFile(Child, &Iosb, &Basic, sizeof(Basic), FileBasicInformation);
@@ -534,8 +537,10 @@ LxNtDeleteTreeHandle(
     return 0;
 }
 
+static
 LONG
 LxNtDeleteTree(
+    _In_ PLX_CLIENT Client,
     _In_ PCUNICODE_STRING NtPath)
 {
     FILE_DISPOSITION_INFORMATION Disposition = { TRUE };
@@ -543,10 +548,10 @@ LxNtDeleteTree(
     HANDLE Handle;
     LONG Error;
 
-    Error = LxNtOpenHandle(NtPath, DELETE | FILE_LIST_DIRECTORY, FILE_OPEN, FILE_DIRECTORY_FILE, 0, &Handle);
+    Error = LxNtOpenAs(Client, NtPath, DELETE | FILE_LIST_DIRECTORY, FILE_OPEN, FILE_DIRECTORY_FILE, 0, &Handle);
     if (Error != 0)
         return Error;
-    LxNtDeleteTreeHandle(Handle);
+    LxNtDeleteTreeHandle(Client, Handle);
     ZwSetInformationFile(Handle, &Iosb, &Disposition, sizeof(Disposition), FileDispositionInformation);
     ZwClose(Handle);
     return 0;
@@ -591,13 +596,6 @@ LxNtCreateNode(
     ZwClose(Handle);
     return Error;
 }
-
-static
-PLX_MOUNT
-LxMountFindLocked(
-    _In_ PLX_NS Ns,
-    _In_ PCSTR Path,
-    _Out_opt_ PCSTR *Relative);
 
 static
 BOOLEAN
@@ -654,6 +652,151 @@ LxMountInsert(
     LxVcacheInvalidate();
 }
 
+typedef struct _LX_NT_WATCH
+{
+    LIST_ENTRY Link;
+    PKTHREAD Thread;
+    PLX_CLIENT Client;
+    KEVENT Stop;
+    UNICODE_STRING Root;
+    ULONG Buffer[256];
+} LX_NT_WATCH, *PLX_NT_WATCH;
+
+static KSTART_ROUTINE LxNtWatchThread;
+
+static
+VOID
+NTAPI
+LxNtWatchThread(
+    _In_ PVOID Context)
+{
+    PLX_NT_WATCH Watch = Context;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Iosb, CancelIosb;
+    HANDLE Handle, EventHandle;
+    PKEVENT Changed;
+    PVOID Objects[2];
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Status = LxNtCreate(Watch->Client, NULL, &Watch->Root, FILE_LIST_DIRECTORY, FILE_OPEN, FILE_DIRECTORY_FILE, 0,
+                        LX_NT_SHARE, &Handle);
+    if (!NT_SUCCESS(Status))
+        PsTerminateSystemThread(Status);
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateEvent(&EventHandle, EVENT_ALL_ACCESS, &Attributes, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(Handle);
+        PsTerminateSystemThread(Status);
+    }
+    Status = ObReferenceObjectByHandle(EventHandle, EVENT_ALL_ACCESS, *ExEventObjectType, KernelMode,
+                                       (PVOID *)&Changed, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(EventHandle);
+        ZwClose(Handle);
+        PsTerminateSystemThread(Status);
+    }
+
+    Objects[0] = &Watch->Stop;
+    Objects[1] = Changed;
+    for (;;)
+    {
+        Status = ZwNotifyChangeDirectoryFile(Handle, EventHandle, NULL, NULL, &Iosb, Watch->Buffer, sizeof(Watch->Buffer),
+                                             FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME, TRUE);
+        if (!NT_SUCCESS(Status))
+            break;
+        Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(Objects), Objects, WaitAny, Executive, KernelMode, FALSE, NULL, NULL);
+        if (Status == STATUS_WAIT_0)
+        {
+            ZwCancelIoFile(Handle, &CancelIosb);
+            KeWaitForSingleObject(Changed, Executive, KernelMode, FALSE, NULL);
+            break;
+        }
+        ASSERT(Status == STATUS_WAIT_1);
+        LxVcacheInvalidate();
+        if (!NT_SUCCESS(Iosb.Status))
+            break;
+    }
+    ObDereferenceObject(Changed);
+    ZwClose(EventHandle);
+    ZwClose(Handle);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static
+VOID
+LxNtWatchStart(
+    _In_ PLX_INSTANCE Instance,
+    _In_ PCUNICODE_STRING Root)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    PLX_NT_WATCH Watch;
+    HANDLE Thread;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Watch = LxAlloc(sizeof(*Watch));
+    if (Watch == NULL)
+        return;
+    Watch->Client = Instance->Client;
+    Watch->Root.Buffer = LxAlloc(Root->Length + sizeof(WCHAR));
+    if (Watch->Root.Buffer == NULL)
+    {
+        LxFree(Watch);
+        return;
+    }
+    RtlCopyMemory(Watch->Root.Buffer, Root->Buffer, Root->Length);
+    Watch->Root.Length = Root->Length;
+    Watch->Root.MaximumLength = Root->Length + sizeof(WCHAR);
+    KeInitializeEvent(&Watch->Stop, NotificationEvent, FALSE);
+
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, &Attributes, NULL, NULL, LxNtWatchThread, Watch);
+    if (NT_SUCCESS(Status))
+    {
+        Status = ObReferenceObjectByHandle(Thread, SYNCHRONIZE, *PsThreadType, KernelMode, (PVOID *)&Watch->Thread, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            KeSetEvent(&Watch->Stop, IO_NO_INCREMENT, FALSE);
+            ZwWaitForSingleObject(Thread, FALSE, NULL);
+        }
+        ZwClose(Thread);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        /* FIXME: without a watch, names changed outside the subsystem stay cached until the next local change */
+        LxFree(Watch->Root.Buffer);
+        LxFree(Watch);
+        return;
+    }
+
+    ExAcquireFastMutex(&Instance->Lock);
+    InsertTailList(&Instance->NtWatches, &Watch->Link);
+    ExReleaseFastMutex(&Instance->Lock);
+}
+
+static
+VOID
+LxNtWatchStopAll(
+    _In_ PLX_INSTANCE Instance)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Instance->RefCount == 0);
+    while (!IsListEmpty(&Instance->NtWatches))
+    {
+        PLX_NT_WATCH Watch = CONTAINING_RECORD(RemoveHeadList(&Instance->NtWatches), LX_NT_WATCH, Link);
+
+        ASSERT(Watch->Thread != NULL);
+        KeSetEvent(&Watch->Stop, IO_NO_INCREMENT, FALSE);
+        KeWaitForSingleObject(Watch->Thread, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(Watch->Thread);
+        LxFree(Watch->Root.Buffer);
+        LxFree(Watch);
+    }
+}
+
 static
 LONG
 LxInstanceMountNt(
@@ -663,6 +806,7 @@ LxInstanceMountNt(
     _In_ PCSTR FsType,
     _In_ ULONG Flags,
     _In_ PCUNICODE_STRING NtRoot,
+    _In_ BOOLEAN Drive,
     _In_ ULONG64 Magic,
     _Out_opt_ PLX_MOUNT *Out)
 {
@@ -672,6 +816,7 @@ LxInstanceMountNt(
         return -LX_ENOMEM;
 
     Mount->Kind = LxFsNt;
+    Mount->Drive = Drive;
     Mount->Target = LxStrDup(Target);
     Mount->Source = LxStrDup(Source);
     Mount->FsType = LxStrDup(FsType);
@@ -695,6 +840,8 @@ LxInstanceMountNt(
     Mount->NtRoot.Length = NtRoot->Length;
 
     LxMountInsert(Ns, Mount, FALSE);
+    if (!Drive)
+        LxNtWatchStart(Ns->Instance, &Mount->NtRoot);
     if (Out != NULL)
         *Out = Mount;
     return 0;
@@ -927,7 +1074,8 @@ LxPopulateDev(
 PLX_INSTANCE
 LxInstanceCreate(
     _In_ PCUNICODE_STRING RootNt,
-    _In_ BOOLEAN Boot)
+    _In_ BOOLEAN Boot,
+    _In_ PLX_CLIENT Client)
 {
     static const WCHAR TmpSuffix[] = L".lxtmp";
     PLX_INSTANCE Instance;
@@ -945,6 +1093,7 @@ LxInstanceCreate(
     InitializeListHead(&Instance->AllMounts);
     InitializeListHead(&Instance->DevptsList);
     InitializeListHead(&Instance->Loops);
+    InitializeListHead(&Instance->NtWatches);
     Instance->NextMountId = 20;
     Instance->NextPid = 1;
     Instance->Booted = Boot;
@@ -982,6 +1131,8 @@ LxInstanceCreate(
         LxFree(Instance);
         return NULL;
     }
+    LxClientReference(Client);
+    Instance->Client = Client;
     Instance->RootNs[LxNsCgroup]->Cgroup.Root = Instance->RootCgroup;
     LxUnicodeAppend(&Instance->RootNt, RootNt->Buffer, RootNt->Length);
     LxUnicodeAppend(&Instance->TmpNt, RootNt->Buffer, RootNt->Length);
@@ -1011,15 +1162,15 @@ LxInstanceCreate(
         if (Other != NULL)
             LxInstanceDereference(Other);
         else
-            LxNtDeleteTree(&Instance->TmpNt);
-        LxNtCreateDirectory(&Instance->TmpNt, 0755);
+            LxNtDeleteTree(Instance->Client, &Instance->TmpNt);
+        LxNtCreateDirectory(Instance->Client, &Instance->TmpNt, 0755);
         RtlStringCbPrintfW(Id, sizeof(Id), L"\\%lu", (ULONG)InterlockedIncrement(&LxInstanceCounter));
         LxUnicodeAppend(&Instance->TmpNt, Id, (ULONG)(wcslen(Id) * sizeof(WCHAR)));
-        LxNtCreateDirectory(&Instance->TmpNt, 0755);
+        LxNtCreateDirectory(Instance->Client, &Instance->TmpNt, 0755);
     }
 
     Ns = Instance->RootNs[LxNsMnt];
-    LxInstanceMountNt(Ns, "/", "/dev/root", "lxfs", 0, &Instance->RootNt, LX_MAGIC_NTFS, NULL);
+    LxInstanceMountNt(Ns, "/", "/dev/root", "lxfs", 0, &Instance->RootNt, FALSE, LX_MAGIC_NTFS, NULL);
     LxInstanceMountSynthetic(Ns, "/proc", "proc", "proc", LX_MS_NOSUID | LX_MS_NODEV | LX_MS_NOEXEC,
                              LxFsProc, LX_MAGIC_PROC, NULL);
     LxInstanceMountSynthetic(Ns, "/sys", "sysfs", "sysfs", LX_MS_NOSUID | LX_MS_NODEV | LX_MS_NOEXEC,
@@ -1086,6 +1237,7 @@ LxInstanceDereference(
     RemoveEntryList(&Instance->Link);
     ExReleaseFastMutex(&LxInstanceListLock);
 
+    LxNtWatchStopAll(Instance);
     while (!IsListEmpty(&Instance->AllMounts))
     {
         PLX_MOUNT Mount = CONTAINING_RECORD(RemoveHeadList(&Instance->AllMounts), LX_MOUNT, InstanceLink);
@@ -1119,7 +1271,8 @@ LxInstanceDereference(
         LxTtyDereference(Instance->Console);
     LxDevptsFreeAll(Instance);
     LxCgroupFreeTree(Instance->RootCgroup);
-    LxNtDeleteTree(&Instance->TmpNt);
+    LxNtDeleteTree(Instance->Client, &Instance->TmpNt);
+    LxClientRelease(Instance->Client);
     LxFree(Instance->RootNt.Buffer);
     LxFree(Instance->TmpNt.Buffer);
     LxFree(Instance);
@@ -1277,7 +1430,6 @@ LxMountCoveredAmong(
     return FALSE;
 }
 
-static
 PLX_MOUNT
 LxMountFindLocked(
     _In_ PLX_NS Ns,
@@ -1292,6 +1444,7 @@ LxMountFindLocked(
     PLX_MOUNT Best = NULL;
     SIZE_T BestLength = 0;
 
+    ASSERT(Ns->Instance->Lock.Owner == KeGetCurrentThread());
     /* One pass picks out the few mounts the path can belong to; most differ from it within two characters */
     for (Entry = Ns->Mnt.Mounts.Flink; Complete && (Entry != &Ns->Mnt.Mounts); Entry = Entry->Flink)
     {
@@ -1395,6 +1548,10 @@ LxMountFindLocked(
         while (*Rest == '/')
             Rest++;
         *Relative = Rest;
+    }
+    else if (Relative != NULL)
+    {
+        *Relative = NULL;
     }
     return Best;
 }
@@ -1514,7 +1671,7 @@ LxInstanceMountDrive(
             Magic = LX_MAGIC_BTRFS;
     }
 
-    Error = LxInstanceMountNt(Ns, Target, Source, FsType, Flags, &NtRoot, Magic, Mount);
+    Error = LxInstanceMountNt(Ns, Target, Source, FsType, Flags, &NtRoot, TRUE, Magic, Mount);
     LxFreePaged(NtRoot.Buffer);
     return Error;
 }
@@ -1534,6 +1691,8 @@ LxMountAdd(
     PLX_MOUNT Existing, Mount = NULL;
     LONG Error;
 
+    if (!strcmp(FsType, "binfmt_misc") && !strcmp(Target, "/proc/sys/fs/binfmt_misc"))
+        return 0;
     Existing = LxMountFind(Ns, Target, &Relative);
     if ((Existing != NULL) && (Relative[0] == '\0') && (strcmp(Existing->FsType, FsType) == 0) &&
         (Existing->Kind != LxFsProc) && (Existing->Kind != LxFsCgroup) && (Existing->Magic != LX_MAGIC_SQUASHFS) &&
@@ -1797,6 +1956,7 @@ LxMountClone(
         return -LX_ENOMEM;
 
     Mount->Kind = Source->Kind;
+    Mount->Drive = Source->Drive;
     Mount->Target = LxStrDup(Target);
     Mount->Source = LxStrDup(Source->Source);
     Mount->FsType = LxStrDup(Source->FsType);
@@ -2519,6 +2679,7 @@ LxMountNsCopy(
         if (Copy == NULL)
             continue;
         Copy->Kind = Source->Kind;
+        Copy->Drive = Source->Drive;
         Copy->Target = LxStrDup(Source->Target);
         Copy->Source = LxStrDup(Source->Source);
         Copy->FsType = LxStrDup(Source->FsType);
@@ -3012,7 +3173,6 @@ LxNodeQuery(
     _Out_opt_ PBOOLEAN LeafMissing)
 {
     FILE_NETWORK_OPEN_INFORMATION Information;
-    OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING NtPath;
     PLX_MOUNT Mount;
     PCSTR Relative;
@@ -3040,8 +3200,7 @@ LxNodeQuery(
     if (Error != 0)
         return Error;
 
-    InitializeObjectAttributes(&ObjectAttributes, &NtPath, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwQueryFullAttributesFile(&ObjectAttributes, &Information);
+    Status = LxNtQueryAttributes(&NtPath, &Information);
     if (!NT_SUCCESS(Status))
     {
         LxFreePaged(NtPath.Buffer);
@@ -3326,7 +3485,7 @@ LxLookupWalk(
         if ((Joined != NULL) && (LxPathNormalize(Joined, Normalized) == 0))
         {
             Error = LxNodeQuery(Process, Normalized, &Mount, &Relative, &Type, &LinkTarget, &LeafMissing);
-            if ((Mount != NULL) && (Mount->Kind != LxFsNt))
+            if ((Mount != NULL) && ((Mount->Kind != LxFsNt) || Mount->Drive))
                 *Synthetic = TRUE;
             if ((Error == -LX_ENOENT) && LeafMissing)
             {
@@ -3388,7 +3547,7 @@ LxLookupWalk(
         if (*Cursor == '\0')
         {
             Error = LxNodeQuery(Process, Current, &Mount, &Relative, &Type, NULL, NULL);
-            if ((Mount != NULL) && (Mount->Kind != LxFsNt))
+            if ((Mount != NULL) && ((Mount->Kind != LxFsNt) || Mount->Drive))
                 *Synthetic = TRUE;
             if (Error == 0)
             {
@@ -3462,7 +3621,7 @@ LxLookupWalk(
         }
 
         Error = LxNodeQuery(Process, Candidate, &Mount, &Relative, &Type, &LinkTarget, NULL);
-        if ((Mount != NULL) && (Mount->Kind != LxFsNt))
+        if ((Mount != NULL) && ((Mount->Kind != LxFsNt) || Mount->Drive))
             *Synthetic = TRUE;
         if ((Mount != NULL) && (Mount->Magic == LX_MAGIC_BPF) && (strchr(Component, '.') != NULL))
         {
@@ -3658,6 +3817,7 @@ typedef struct _LX_VCACHE_ENTRY
     ULONG Hash;
     LONG64 Generation;
     LONG64 ModeGeneration;
+    LONG64 StatGeneration;
     LONG64 Time;
     LONG Error;
     BOOLEAN Exists;
@@ -3675,6 +3835,7 @@ static FAST_MUTEX LxVcacheLock;
 static ULONG LxVcacheCount;
 static volatile LONG64 LxVcacheGeneration = 1;
 static volatile LONG64 LxVcacheModeGeneration = 1;
+static volatile LONG64 LxVcacheStatGeneration = 1;
 
 VOID
 LxVcacheInitialize(VOID)
@@ -3811,6 +3972,7 @@ LxVcacheInvalidatePath(
     ULONG Hash;
     PLX_VCACHE_ENTRY Entry;
 
+    InterlockedIncrement64(&LxVcacheStatGeneration);
     if (Owner == NULL)
         return;
     Hash = LxVcacheHash(Owner, LX_VCACHE_STAT, Path);
@@ -4421,6 +4583,16 @@ LxLookup(
 }
 
 static
+ULONG
+LxOpenFileFlags(
+    _In_ ULONG Flags)
+{
+    if (Flags & LX_O_PATH)
+        return LX_O_PATH;
+    return Flags & (LX_O_ACCMODE | LX_O_APPEND | LX_O_NONBLOCK | LX_O_SYNC);
+}
+
+static
 LONG
 LxVfsOpenTmpfs(
     _In_ PLX_PROCESS Process,
@@ -4530,7 +4702,7 @@ LxVfsOpenTmpfs(
         Error = -LX_ENOTDIR;
     }
     if (Error == 0)
-        Error = LxTmpfsOpenFile(Inode, Flags & (LX_O_ACCMODE | LX_O_APPEND | LX_O_NONBLOCK | LX_O_PATH), &File);
+        Error = LxTmpfsOpenFile(Inode, LxOpenFileFlags(Flags), &File);
     LxTmpfsInodeDereference(Inode);
     if (Error != 0)
         return Error;
@@ -4688,7 +4860,9 @@ LxVfsOpenNode(
                 Access = FILE_GENERIC_READ | FILE_GENERIC_WRITE;
                 break;
             default:
-                Access = FILE_GENERIC_READ | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES;
+                Access = FILE_GENERIC_READ;
+                if (!Node->Exists || !Node->Mount->Drive)
+                    Access |= FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES;
                 break;
         }
     }
@@ -4708,7 +4882,10 @@ LxVfsOpenNode(
     if (Flags & LX_O_DIRECTORY)
         Options |= FILE_DIRECTORY_FILE;
 
-    FileId = (Disposition == FILE_OPEN) ? LxVcacheGetFileId(Process, Node->Path) : 0;
+    if ((Flags & LX_O_SYNC) && !(Flags & LX_O_PATH) && (!Node->Exists || Node->Type == LX_S_IFREG))
+        Options |= FILE_WRITE_THROUGH;
+
+    FileId = ((Disposition == FILE_OPEN) && !Node->Mount->Drive) ? LxVcacheGetFileId(Process, Node->Path) : 0;
     Root = (FileId != 0) ? LxMountNtRootHandle(Node->Mount) : NULL;
     Status = STATUS_UNSUCCESSFUL;
     if (Root != NULL)
@@ -4720,13 +4897,13 @@ LxVfsOpenNode(
 
     if (NT_SUCCESS(Status))
     {
-        File = LxFileFromNtHandleOfType(Handle, Flags & (LX_O_ACCMODE | LX_O_APPEND | LX_O_NONBLOCK | LX_O_PATH),
+        File = LxFileFromNtHandleOfType(Handle, LxOpenFileFlags(Flags),
                                         Node->Type == LX_S_IFDIR);
     }
     else
     {
         Error = LxNtOpenHandle(&Node->NtPath, Access, Disposition, Options, FILE_ATTRIBUTE_NORMAL, &Handle);
-        if ((Error == -LX_EACCES) && !(Flags & LX_O_PATH) && Node->Exists)
+        if ((Error == -LX_EACCES) && !(Flags & LX_O_PATH) && Node->Exists && !Node->Mount->Drive)
         {
             Access &= ~(FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES);
             Error = LxNtOpenHandle(&Node->NtPath, Access, Disposition, Options, FILE_ATTRIBUTE_NORMAL, &Handle);
@@ -4744,10 +4921,10 @@ LxVfsOpenNode(
             LxInotifyEvent(Process, Node->Path, 0x00000100, FALSE);
         }
         FileId = LxNtReopenById(&Handle, Access, Options);
-        if ((FileId != 0) && Node->Exists)
+        if ((FileId != 0) && Node->Exists && !Node->Mount->Drive)
             LxVcachePutFileId(Process, Node->Path, CacheGeneration, FileId);
 
-        File = LxFileFromNtHandle(Handle, Flags & (LX_O_ACCMODE | LX_O_APPEND | LX_O_NONBLOCK | LX_O_PATH));
+        File = LxFileFromNtHandle(Handle, LxOpenFileFlags(Flags));
     }
     if (File == NULL)
     {
@@ -4935,7 +5112,7 @@ LxVfsReopen(
             if (Error != 0)
                 return Error;
         }
-        Error = LxTmpfsOpenFile(Inode, Flags & (LX_O_ACCMODE | LX_O_APPEND | LX_O_NONBLOCK | LX_O_PATH), File);
+        Error = LxTmpfsOpenFile(Inode, LxOpenFileFlags(Flags), File);
         if (Error != 0)
             return Error;
         (*File)->Path = LxStrDup(Source->Path);
@@ -5001,17 +5178,34 @@ LxVfsReopen(
     return Error;
 }
 
+static
 LONG
-LxVfsStatNode(
-    _In_ PLX_PROCESS Process,
+LxNtStatNode(
     _In_ PLX_NODE Node,
     _Out_ PLX_STAT Stat)
 {
     HANDLE Handle;
     LONG Error;
 
+    Error = LxNtOpenHandle(&Node->NtPath, FILE_READ_ATTRIBUTES | FILE_READ_EA, FILE_OPEN, 0, 0, &Handle);
+    if (Error != 0)
+        return Error;
+    Error = LxNtStatHandle(Handle, Node->Mount, Stat);
+    ZwClose(Handle);
+    return Error;
+}
+
+LONG
+LxVfsStatNode(
+    _In_ PLX_PROCESS Process,
+    _In_ PLX_NODE Node,
+    _Out_ PLX_STAT Stat)
+{
+    LONG Error;
+
     PLX_VCACHE_ENTRY Entry;
-    LONG64 Generation = LxVcacheGeneration, Now = (LONG64)KeQueryInterruptTime();
+    LONG64 Generation = LxVcacheGeneration, StatGeneration = LxVcacheStatGeneration;
+    LONG64 ModeGeneration = LxVcacheModeGeneration, Now = (LONG64)KeQueryInterruptTime();
     ULONG Hash;
 
     if (Node->Mount->Kind == LxFsTmpfs)
@@ -5028,10 +5222,14 @@ LxVfsStatNode(
     if (Node->Mount->Kind != LxFsNt)
         return LxSynthStat(Process, Node, Stat);
 
+    if (Node->Mount->Drive)
+        return LxNtStatNode(Node, Stat);
+
     Hash = LxVcacheHash(LxProcessNs(Process, LxNsMnt), LX_VCACHE_STAT, Node->Path);
     ExAcquireFastMutex(&LxVcacheLock);
     Entry = LxVcacheFind(LxProcessNs(Process, LxNsMnt), LX_VCACHE_STAT, 0, Node->Path, Hash);
-    if ((Entry != NULL) && (Entry->Generation == Generation) && (Now - Entry->Time < LX_VCACHE_STAT_TTL))
+    if ((Entry != NULL) && (Entry->Generation == Generation) && (Entry->StatGeneration == StatGeneration) &&
+        (Entry->ModeGeneration == ModeGeneration) && (Now - Entry->Time < LX_VCACHE_STAT_TTL))
     {
         *Stat = Entry->Stat;
         ExReleaseFastMutex(&LxVcacheLock);
@@ -5039,12 +5237,7 @@ LxVfsStatNode(
     }
     ExReleaseFastMutex(&LxVcacheLock);
 
-    Error = LxNtOpenHandle(&Node->NtPath, FILE_READ_ATTRIBUTES | FILE_READ_EA, FILE_OPEN, 0, 0, &Handle);
-    if (Error != 0)
-        return Error;
-    Error = LxNtStatHandle(Handle, Node->Mount, Stat);
-    ZwClose(Handle);
-
+    Error = LxNtStatNode(Node, Stat);
     if (Error == 0)
     {
         Entry = LxAlloc(sizeof(*Entry));
@@ -5062,6 +5255,8 @@ LxVfsStatNode(
                 Entry->Kind = LX_VCACHE_STAT;
                 Entry->Hash = Hash;
                 Entry->Generation = Generation;
+                Entry->StatGeneration = StatGeneration;
+                Entry->ModeGeneration = ModeGeneration;
                 Entry->Time = Now;
                 Entry->Stat = *Stat;
                 LxVcachePut(Entry);
@@ -5405,34 +5600,40 @@ LxVfsUnlink(
     if (!Directory && (Node->Type == LX_S_IFDIR))
         return -LX_EISDIR;
 
-    Error = LxNtOpenHandle(&Node->NtPath, DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | FILE_LIST_DIRECTORY,
+    Error = LxNtOpenHandle(&Node->NtPath, Node->Mount->Drive ? DELETE :
+                           DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | FILE_LIST_DIRECTORY,
                            FILE_OPEN, Directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE, 0, &Handle);
     if (Error != 0)
         return Error;
 
-    if (Directory && !LxNtDirectoryEmpty(Handle))
+    if (!Node->Mount->Drive && Directory && !LxNtDirectoryEmpty(Handle))
     {
         ZwClose(Handle);
         return -LX_ENOTEMPTY;
     }
 
-    PosixDisposition.Flags = FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS |
-                             FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE;
+    PosixDisposition.Flags = FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS;
+    if (!Node->Mount->Drive)
+        PosixDisposition.Flags |= FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE;
     Status = ZwSetInformationFile(Handle, &Iosb, &PosixDisposition, sizeof(PosixDisposition),
                                   FileDispositionInformationEx);
     if ((Status == STATUS_INVALID_INFO_CLASS) || (Status == STATUS_INVALID_PARAMETER) ||
         (Status == STATUS_NOT_SUPPORTED) || (Status == STATUS_NOT_IMPLEMENTED) ||
         (Status == STATUS_CANNOT_DELETE))
     {
-        RtlZeroMemory(&Basic, sizeof(Basic));
-        if (NT_SUCCESS(ZwQueryInformationFile(Handle, &Iosb, &Basic, sizeof(Basic), FileBasicInformation)) &&
-            (Basic.FileAttributes & FILE_ATTRIBUTE_READONLY))
+        Moved = FALSE;
+        if (!Node->Mount->Drive)
         {
-            Basic.FileAttributes &= ~FILE_ATTRIBUTE_READONLY;
-            ZwSetInformationFile(Handle, &Iosb, &Basic, sizeof(Basic), FileBasicInformation);
-        }
+            RtlZeroMemory(&Basic, sizeof(Basic));
+            if (NT_SUCCESS(ZwQueryInformationFile(Handle, &Iosb, &Basic, sizeof(Basic), FileBasicInformation)) &&
+                (Basic.FileAttributes & FILE_ATTRIBUTE_READONLY))
+            {
+                Basic.FileAttributes &= ~FILE_ATTRIBUTE_READONLY;
+                ZwSetInformationFile(Handle, &Iosb, &Basic, sizeof(Basic), FileBasicInformation);
+            }
 
-        Moved = (LxNtMoveToTrash(Process, Handle) == 0);
+            Moved = (LxNtMoveToTrash(Process, Handle) == 0);
+        }
         Status = ZwSetInformationFile(Handle, &Iosb, &Disposition, sizeof(Disposition), FileDispositionInformation);
         if (Moved && (Status == STATUS_CANNOT_DELETE))
             Status = STATUS_SUCCESS;
@@ -5516,32 +5717,43 @@ LxVfsRename(
             return -LX_ENOTDIR;
         if ((From->Type != LX_S_IFDIR) && (To->Type == LX_S_IFDIR))
             return -LX_EISDIR;
-        Error = LxVfsUnlink(Process, To, To->Type == LX_S_IFDIR);
-        if (Error != 0)
-            return Error;
+        if (!To->Mount->Drive)
+        {
+            Error = LxVfsUnlink(Process, To, To->Type == LX_S_IFDIR);
+            if (Error != 0)
+                return Error;
+        }
     }
 
     Error = LxNtOpenHandle(&From->NtPath, DELETE | FILE_READ_ATTRIBUTES, FILE_OPEN, 0, 0, &Handle);
     if (Error != 0)
         return Error;
 
-    Size = FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + To->NtPath.Length;
-    Rename = LxAllocPaged(Size);
-    if (Rename == NULL)
+    if (To->Mount->Drive)
     {
-        ZwClose(Handle);
-        return -LX_ENOMEM;
+        Error = LxNtSetName(Process, Handle, To, From->Type == LX_S_IFDIR, FileRenameInformation);
     }
-    Rename->ReplaceIfExists = TRUE;
-    Rename->RootDirectory = NULL;
-    Rename->FileNameLength = To->NtPath.Length;
-    RtlCopyMemory(Rename->FileName, To->NtPath.Buffer, To->NtPath.Length);
-    Status = ZwSetInformationFile(Handle, &Iosb, Rename, Size, FileRenameInformation);
-    LxFreePaged(Rename);
+    else
+    {
+        Size = FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + To->NtPath.Length;
+        Rename = LxAllocPaged(Size);
+        if (Rename == NULL)
+        {
+            ZwClose(Handle);
+            return -LX_ENOMEM;
+        }
+        Rename->ReplaceIfExists = TRUE;
+        Rename->RootDirectory = NULL;
+        Rename->FileNameLength = To->NtPath.Length;
+        RtlCopyMemory(Rename->FileName, To->NtPath.Buffer, To->NtPath.Length);
+        Status = ZwSetInformationFile(Handle, &Iosb, Rename, Size, FileRenameInformation);
+        LxFreePaged(Rename);
+        Error = -LxStatusToErrno(Status);
+    }
     ZwClose(Handle);
     LxVcacheInvalidate();
-    if (!NT_SUCCESS(Status))
-        return -LxStatusToErrno(Status);
+    if (Error != 0)
+        return Error;
 
     if (From->Type == LX_S_IFDIR)
         InterlockedIncrement(&LxVfsDirRenameGeneration);
@@ -5612,23 +5824,31 @@ LxVfsLink(
     if (Error != 0)
         return Error;
 
-    Size = FIELD_OFFSET(FILE_LINK_INFORMATION, FileName) + To->NtPath.Length;
-    Link = LxAllocPaged(Size);
-    if (Link == NULL)
+    if (To->Mount->Drive)
     {
-        ZwClose(Handle);
-        return -LX_ENOMEM;
+        Error = LxNtSetName(Process, Handle, To, From->Type == LX_S_IFDIR, FileLinkInformation);
     }
-    Link->ReplaceIfExists = FALSE;
-    Link->RootDirectory = NULL;
-    Link->FileNameLength = To->NtPath.Length;
-    RtlCopyMemory(Link->FileName, To->NtPath.Buffer, To->NtPath.Length);
-    Status = ZwSetInformationFile(Handle, &Iosb, Link, Size, FileLinkInformation);
-    LxFreePaged(Link);
+    else
+    {
+        Size = FIELD_OFFSET(FILE_LINK_INFORMATION, FileName) + To->NtPath.Length;
+        Link = LxAllocPaged(Size);
+        if (Link == NULL)
+        {
+            ZwClose(Handle);
+            return -LX_ENOMEM;
+        }
+        Link->ReplaceIfExists = FALSE;
+        Link->RootDirectory = NULL;
+        Link->FileNameLength = To->NtPath.Length;
+        RtlCopyMemory(Link->FileName, To->NtPath.Buffer, To->NtPath.Length);
+        Status = ZwSetInformationFile(Handle, &Iosb, Link, Size, FileLinkInformation);
+        LxFreePaged(Link);
+        Error = -LxStatusToErrno(Status);
+    }
     ZwClose(Handle);
     LxVcacheInvalidate();
-    if (!NT_SUCCESS(Status))
-        return -LxStatusToErrno(Status);
+    if (Error != 0)
+        return Error;
     LxInotifyEvent(Process, To->Path, 0x00000100, FALSE);
     return 0;
 }
@@ -5718,7 +5938,9 @@ LxVfsSetAttributes(
     }
     else if ((File != NULL) && (File->Handle != NULL))
     {
-        Handle = File->Handle;
+        Error = LxXattrOpenFile(File, TRUE, &Handle, &Close);
+        if (Error != 0)
+            return Error;
     }
     else if ((File == NULL) && (Node != NULL) && (Node->Mount != NULL) && (Node->Mount->Kind == LxFsCgroup))
     {
@@ -5883,7 +6105,16 @@ LxVfsSetTimes(
     }
     if ((File != NULL) && (File->Handle != NULL))
     {
-        Handle = File->Handle;
+        if (File->Mount && File->Mount->Drive)
+        {
+            LONG Error = LxNtReopenFile(File->Handle, FILE_WRITE_ATTRIBUTES, LX_NT_SHARE, &Handle);
+
+            if (Error != 0)
+                return Error;
+            Close = TRUE;
+        }
+        else
+            Handle = File->Handle;
     }
     else if ((Node != NULL) && (Node->Mount->Kind == LxFsNt))
     {
@@ -6088,25 +6319,18 @@ LxXattrOpenFile(
     _Out_ PHANDLE Handle,
     _Out_ PBOOLEAN Close)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    UNICODE_STRING Empty = { 0, 0, NULL };
-    IO_STATUS_BLOCK Iosb;
+    LONG Error;
 
     *Handle = NULL;
     *Close = FALSE;
     if ((File->Handle == NULL) || (File->NtPipe) || (File->Mount == NULL) || (File->Mount->Kind != LxFsNt))
         return -LX_EOPNOTSUPP;
-    if (Write)
+    if (!Write)
     {
-        InitializeObjectAttributes(&ObjectAttributes, &Empty, OBJ_KERNEL_HANDLE, File->Handle, NULL);
-        if (NT_SUCCESS(ZwCreateFile(Handle, FILE_READ_EA | FILE_WRITE_EA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
-                                    &ObjectAttributes, &Iosb, NULL, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                    FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0)))
-        {
-            *Close = TRUE;
-            return 0;
-        }
+        *Handle = File->Handle;
+        return 0;
     }
-    *Handle = File->Handle;
-    return 0;
+    Error = LxNtReopenFile(File->Handle, FILE_READ_EA | FILE_WRITE_EA | FILE_READ_ATTRIBUTES, LX_NT_SHARE, Handle);
+    *Close = Error == 0;
+    return Error;
 }

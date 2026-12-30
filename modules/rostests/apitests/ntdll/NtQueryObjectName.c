@@ -20,7 +20,7 @@ static void ok_object_name(HANDLE Handle, PCWSTR Expected)
     ok_ntstatus(Status, STATUS_SUCCESS);
     ok(Name.Info.Name.Length == wcslen(Expected) * sizeof(WCHAR) &&
        !wcsncmp(Name.Info.Name.Buffer, Expected, Name.Info.Name.Length / sizeof(WCHAR)),
-       "got %wZ, expected %S\n", &Name.Info.Name, Expected);
+       "got %.*ls, expected %S\n", (int)(Name.Info.Name.Length / sizeof(WCHAR)), Name.Info.Name.Buffer, Expected);
     ok(Length >= sizeof(OBJECT_NAME_INFORMATION) + Name.Info.Name.Length, "got length %lu\n", Length);
 }
 
@@ -32,8 +32,11 @@ static void test_temporary_object(void)
     HANDLE Event;
     NTSTATUS Status;
 
-    _swprintf(Path, L"\\Sessions\\%lu\\BaseNamedObjects\\LiberNTNtQueryObjectName",
-              NtCurrentPeb()->SessionId);
+    if (NtCurrentPeb()->SessionId)
+        _swprintf(Path, L"\\Sessions\\%lu\\BaseNamedObjects\\LiberNTNtQueryObjectName",
+                  NtCurrentPeb()->SessionId);
+    else
+        wcscpy(Path, L"\\BaseNamedObjects\\LiberNTNtQueryObjectName");
     RtlInitUnicodeString(&Name, Path);
     InitializeObjectAttributes(&Attributes, &Name, 0, NULL, NULL);
     Status = NtCreateEvent(&Event, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, FALSE);

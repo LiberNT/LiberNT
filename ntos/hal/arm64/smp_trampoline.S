@@ -125,6 +125,7 @@ HalpArm64ApTrampolineEntry:
     mrs     x0, cnthctl_el2
     orr     x0, x0, #(3 << 10)
     msr     cnthctl_el2, x0
+    msr     cntvoff_el2, xzr
     mov     x0, #0x300000
     msr     cptr_el2, x0
     mov     x0, #0x0800
@@ -160,6 +161,17 @@ HalpArm64ApTrampolineEntry:
     eret
 
 .Lap_el1_entry:
+    /* Enable base FP/SIMD at EL1 even if firmware left FPEN=0; keep SVE/SME trapped. */
+.Lap_cpacr_start:
+    mrs x0, cpacr_el1
+    mov x1, #3
+    orr x0, x0, x1, lsl #20
+    bic x0, x0, x1, lsl #16
+    bic x0, x0, x1, lsl #24
+    msr cpacr_el1, x0
+    isb
+.Lap_cpacr_end:
+
     adr     x19, HalpArm64ApDataPhys
     ldr     x19, [x19]              /* Load the data structure physical address */
     cbz     x19, .Lap_halt          /* Safety: halt if no data */
@@ -404,4 +416,3 @@ HalpArm64ApTrampolineSize:
     .balign 4
 HalpArm64ApDataPhysOffset:
     .long   HalpArm64ApDataPhys - HalpArm64ApTrampolineEntry
-

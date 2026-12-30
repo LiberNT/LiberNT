@@ -450,6 +450,24 @@ RtlRealPredecessor(
     _In_ PRTL_SPLAY_LINKS Links
 );
 
+NTSYSAPI
+VOID
+NTAPI
+RtlRbInsertNodeEx(
+    _Inout_ PRTL_RB_TREE Tree,
+    _In_opt_ PRTL_BALANCED_NODE Parent,
+    _In_ BOOLEAN Right,
+    _Out_ PRTL_BALANCED_NODE Node
+);
+
+NTSYSAPI
+VOID
+NTAPI
+RtlRbRemoveNode(
+    _Inout_ PRTL_RB_TREE Tree,
+    _Inout_ PRTL_BALANCED_NODE Node
+);
+
 #define RtlIsLeftChild(Links) \
     (RtlLeftChild(RtlParent(Links)) == (PRTL_SPLAY_LINKS)(Links))
 
@@ -779,6 +797,34 @@ ULONG
 NTAPI
 RtlGetThreadErrorMode(
     VOID
+);
+
+NTSYSAPI
+CHAR
+NTAPI
+RtlQueryProcessPlaceholderCompatibilityMode(
+    VOID
+);
+
+NTSYSAPI
+CHAR
+NTAPI
+RtlQueryThreadPlaceholderCompatibilityMode(
+    VOID
+);
+
+NTSYSAPI
+CHAR
+NTAPI
+RtlSetProcessPlaceholderCompatibilityMode(
+    _In_ CHAR Mode
+);
+
+NTSYSAPI
+CHAR
+NTAPI
+RtlSetThreadPlaceholderCompatibilityMode(
+    _In_ CHAR Mode
 );
 
 NTSYSAPI
@@ -1345,13 +1391,47 @@ RtlAddAuditAccessObjectAce(
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlAddProcessTrustLabelAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG AceRevision,
+    _In_ ULONG AceFlags,
+    _In_ PSID ProcessTrustLabelSid,
+    _In_ UCHAR AceType,
+    _In_ ACCESS_MASK AccessMask);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlSidHashInitialize(
+    _In_reads_opt_(SidCount) PSID_AND_ATTRIBUTES SidAttr,
+    _In_ ULONG SidCount,
+    _Out_ PSID_AND_ATTRIBUTES_HASH SidAttrHash);
+
+NTSYSAPI
+PSID_AND_ATTRIBUTES
+NTAPI
+RtlSidHashLookup(
+    _In_opt_ PSID_AND_ATTRIBUTES_HASH SidAttrHash,
+    _In_opt_ PSID Sid);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlCheckTokenCapability(
+    _In_opt_ HANDLE TokenHandle,
+    _In_ PSID CapabilitySidToCheck,
+    _Out_ PBOOLEAN HasCapability);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlAddMandatoryAce(
     _Inout_ PACL Acl,
     _In_ ULONG Revision,
     _In_ ULONG Flags,
-    _In_ ULONG MandatoryFlags,
+    _In_ PSID LabelSid,
     _In_ UCHAR AceType,
-    _In_ PSID LabelSid);
+    _In_ ACCESS_MASK AccessMask);
 
 NTSYSAPI
 NTSTATUS
@@ -2994,6 +3074,18 @@ RtlCreateProcessParametersEx (
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlCreateProcessReflection(
+    _In_ HANDLE ProcessHandle,
+    _In_ ULONG Flags,
+    _In_opt_ PVOID StartRoutine,
+    _In_opt_ PVOID StartContext,
+    _In_opt_ HANDLE EventHandle,
+    _Out_opt_ PRTLP_PROCESS_REFLECTION_REFLECTION_INFORMATION ReflectionInformation
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlCreateUserProcess(
     _In_ PUNICODE_STRING ImageFileName,
     _In_ ULONG Attributes,
@@ -3012,7 +3104,7 @@ RtlCreateUserProcess(
  * The Win7+ variant has a completely different parameter layout that
  * ReactOS does not implement.
  */
-#if !defined(__REACTOS__)
+#if !defined(__LIBERNT__)
 NTSYSAPI
 NTSTATUS
 NTAPI
@@ -3383,6 +3475,18 @@ RtlDosPathNameToRelativeNtPathName_U(
     _Out_ PRTL_RELATIVE_NAME_U RelativeName
 );
 
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlExpandEnvironmentStrings(
+    _In_opt_ PVOID Environment,
+    _In_reads_(SourceLength) PCWSTR Source,
+    _In_ SIZE_T SourceLength,
+    _Out_writes_(DestinationLength) PWSTR Destination,
+    _In_ SIZE_T DestinationLength,
+    _Out_opt_ PSIZE_T ReturnLength
+);
+
 _At_(Destination->Buffer, _Out_bytecap_(Destination->MaximumLength))
 NTSYSAPI
 NTSTATUS
@@ -3403,6 +3507,35 @@ RtlGetCurrentDirectory_U(
 );
 
 NTSYSAPI
+NTSTATUS
+NTAPI
+RtlSetSearchPathMode(
+    _In_ ULONG Flags
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlGetSearchPath(
+    _Outptr_ PWSTR *Path
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlGetExePath(
+    _In_z_ PCWSTR Name,
+    _Outptr_ PWSTR *Path
+);
+
+NTSYSAPI
+VOID
+NTAPI
+RtlReleasePath(
+    _In_ PWSTR Path
+);
+
+NTSYSAPI
 ULONG
 NTAPI
 RtlGetFullPathName_U(
@@ -3416,11 +3549,11 @@ NTSYSAPI
 NTSTATUS
 NTAPI
 RtlGetFullPathName_UEx(
-    _In_ PWSTR FileName,
+    _In_ PCWSTR FileName,
     _In_ ULONG BufferLength,
-    _Out_ PWSTR Buffer,
+    _Out_writes_bytes_(BufferLength) PWSTR Buffer,
     _Out_opt_ PWSTR *FilePart,
-    _Out_opt_ RTL_PATH_TYPE *InputPathType
+    _Out_opt_ PULONG BytesRequired
     );
 
 NTSTATUS
@@ -3905,7 +4038,7 @@ RtlFindSetBitsAndClear(
     _In_ ULONG HintIndex
 );
 
-#ifdef __REACTOS__ // ReactOS improvement
+#ifdef __LIBERNT__ // ReactOS improvement
 _At_(BitMapHeader->SizeOfBitMap, _Post_equal_to_(SizeOfBitMap))
 _At_(BitMapHeader->Buffer, _Post_equal_to_(BitMapBuffer))
 #endif

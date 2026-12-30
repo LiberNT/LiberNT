@@ -6,39 +6,57 @@
  */
 
 #include "k32_api.h"
+#include <appmodel.h>
 
 LONG
 WINAPI
-GetPackagesByPackageFamily(
-    _In_ PCWSTR packageFamilyName,
-    _Inout_ UINT32 *count,
-    _Out_writes_opt_(*count) PWSTR *packageFullNames,
+GetPackageApplicationIds(
+    _In_ PACKAGE_INFO_REFERENCE packageInfoReference,
     _Inout_ UINT32 *bufferLength,
-    _Out_writes_opt_(*bufferLength) WCHAR *buffer)
+    _Out_writes_bytes_opt_(*bufferLength) BYTE *buffer,
+    _Out_opt_ UINT32 *count)
 {
-    UNREFERENCED_PARAMETER(packageFamilyName);
-    UNREFERENCED_PARAMETER(packageFullNames);
+    UNREFERENCED_PARAMETER(bufferLength);
     UNREFERENCED_PARAMETER(buffer);
+    UNREFERENCED_PARAMETER(count);
 
-    if (!count || !bufferLength)
+    if (!packageInfoReference)
         return ERROR_INVALID_PARAMETER;
 
-    *count = 0;
-    *bufferLength = 0;
-    return ERROR_SUCCESS;
+    /* TODO: resolve package references once a package repository exists */
+    return ERROR_INVALID_PARAMETER;
 }
 
+/* Public symbols: GetSystemMetadataPathForPackage@12 (kernel.appcore); the Windows App SDK framework imports it. */
 LONG
 WINAPI
-GetPackagePathByFullName(
-    _In_ PCWSTR packageFullName,
-    _Inout_ UINT32 *pathLength,
-    _Out_writes_opt_(*pathLength) PWSTR path)
+GetSystemMetadataPathForPackage(
+    _In_opt_ PVOID Arg1,
+    _In_opt_ PVOID Arg2,
+    _In_opt_ PVOID Arg3)
 {
-    UNREFERENCED_PARAMETER(path);
+    UNREFERENCED_PARAMETER(Arg1);
+    UNREFERENCED_PARAMETER(Arg2);
+    UNREFERENCED_PARAMETER(Arg3);
 
-    if (!packageFullName || !pathLength)
-        return ERROR_INVALID_PARAMETER;
+    /* TODO: report the package's system metadata folder once a package repository exists; its parameters are
+     * undocumented */
+    return APPMODEL_ERROR_NO_PACKAGE;
+}
 
+/* Public symbols: GetEffectivePackageStatusForUserSid@12 (kernel.appcore). */
+LONG
+WINAPI
+GetEffectivePackageStatusForUserSid(
+    _In_opt_ PVOID Arg1,
+    _In_opt_ PVOID Arg2,
+    _In_opt_ PVOID Arg3)
+{
+    UNREFERENCED_PARAMETER(Arg1);
+    UNREFERENCED_PARAMETER(Arg2);
+    UNREFERENCED_PARAMETER(Arg3);
+
+    /* TODO: report a package's status for a user once a package repository exists; its parameters are
+     * undocumented */
     return APPMODEL_ERROR_NO_PACKAGE;
 }

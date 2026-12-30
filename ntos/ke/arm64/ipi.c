@@ -45,7 +45,7 @@ static __inline __attribute__((always_inline))
 VOID
 KiArm64IpiWakeWaiters(VOID)
 {
-    ARM64_DMB(ISHST);
+    ARM64_DSB(ISHST);
     ARM64_SEV();
 }
 #endif

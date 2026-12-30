@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Zobrazit Rychlý přístup"
     IDS_CAB_TITLE "Průzkumník souborů"
     IDS_CAB_TITLE_FORMAT "%s - Průzkumník souborů"
+    IDS_CAB_HOME "Domů"
+    IDS_CAB_PINNED "Připnuté"
+    IDS_CAB_LOCATION "Umístění"
+    IDS_CAB_NEW_FOLDER "Nová složka"
 END

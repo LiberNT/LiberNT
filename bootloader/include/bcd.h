@@ -25,6 +25,7 @@ typedef enum _BCD_ELEMENT
     BcdLibraryInteger_SerialDebuggerPort     = 0x15000013,
     BcdLibraryInteger_SerialDebuggerBaudRate = 0x15000014,
     BcdLibraryString_LoadOptionsString       = 0x12000030,
+    BcdLibraryBoolean_DisableIntegrityChecks = 0x16000048,
 
     BcdOSLoaderDevice_OSDevice               = 0x21000001,
     BcdOSLoaderString_SystemRoot             = 0x22000002,
@@ -45,6 +46,7 @@ typedef enum _BCD_ELEMENT
     BcdOSLoaderBoolean_EmsEnabled            = 0x260000b0,
 
     BcdBootMgrObjectList_DisplayOrder        = 0x24000001,
+    BcdBootMgrObjectList_BootSequence        = 0x24000002,
     BcdBootMgrObject_DefaultObject           = 0x23000003,
     BcdBootMgrInteger_Timeout                = 0x25000004,
     BcdBootMgrObjectList_ToolsDisplayOrder   = 0x24000010,
@@ -124,6 +126,15 @@ BcdGetDevice(
     _In_ PBCD_OBJECT Object,
     _In_ ULONG Element,
     _Out_ PBCD_DEVICE Device);
+
+BOOLEAN
+BcdDeleteElement(
+    _In_ PBCD_OBJECT Object,
+    _In_ ULONG Element);
+
+PVOID
+BcdGetStoreImage(
+    _Out_ PULONG Size);
 
 HCELL_INDEX
 BlRegSubKey(

@@ -43,8 +43,8 @@ static TEST_CASE TestCases[] =
     {STATUS_PRIVILEGE_NOT_HELD, RTL_CONSTANT_STRING(L"LastKnownGood"), FALSE, 0, 0, 0},
     {STATUS_PRIVILEGE_NOT_HELD, RTL_CONSTANT_STRING(L"LastKnownGood"), FALSE, MIN_BUFFER_LENGTH, 0, 0},
     {STATUS_PRIVILEGE_NOT_HELD, RTL_CONSTANT_STRING(L"LastKnownGood"), FALSE, MAX_BUFFER_LENGTH, 0, 0},
-    {STATUS_BUFFER_OVERFLOW   , RTL_CONSTANT_STRING(L"LastKnownGood"), TRUE , 0                , MIN_BUFFER_LENGTH, MAX_BUFFER_LENGTH},
-    {STATUS_BUFFER_OVERFLOW   , RTL_CONSTANT_STRING(L"LastKnownGood"), TRUE , MIN_BUFFER_LENGTH, MIN_BUFFER_LENGTH, MAX_BUFFER_LENGTH},
+    {STATUS_BUFFER_OVERFLOW   , RTL_CONSTANT_STRING(L"LastKnownGood"), TRUE , 0                , 0, 0},
+    {STATUS_BUFFER_OVERFLOW   , RTL_CONSTANT_STRING(L"LastKnownGood"), TRUE , MIN_BUFFER_LENGTH, 0, 0},
     {STATUS_SUCCESS           , RTL_CONSTANT_STRING(L"LastKnownGood"), TRUE , MAX_BUFFER_LENGTH, MIN_BUFFER_LENGTH, MAX_BUFFER_LENGTH},
 };
 
@@ -79,6 +79,8 @@ static void Test_API(IN ULONG TestNumber,
         ok(NT_SUCCESS(Status), "RtlAdjustPrivilege(%lu) failed : 0x%08lx\n", TestNumber, Status);
     }
 
+    RtlFillMemory(ValueBuffer, sizeof(ValueBuffer), 0x55);
+
     //
     // Get the system environment value and set the privilege back.
     //
@@ -110,6 +112,15 @@ static void Test_API(IN ULONG TestNumber,
         ReturnedLength,
         MinimalLength,
         MaximalLength);
+
+    if (Status == STATUS_SUCCESS)
+    {
+        ok(ReturnedLength == wcsnlen(ValueBuffer, RTL_NUMBER_OF(ValueBuffer)) * sizeof(WCHAR),
+           "NtQuerySystemEnvironmentValue(%lu) returned length %lu for a value of %Iu characters\n",
+           TestNumber,
+           ReturnedLength,
+           wcsnlen(ValueBuffer, RTL_NUMBER_OF(ValueBuffer)));
+    }
 }
 
 START_TEST(NtQuerySystemEnvironmentValue)

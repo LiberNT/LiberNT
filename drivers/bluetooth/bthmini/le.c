@@ -57,9 +57,6 @@
 #define LE_SUPERVISION_TIMEOUT              0x01F4
 #define LE_CONNECT_TIMEOUT_MS               15000
 #define LE_AUTO_CONNECT_RETRY_MS            5000
-#define LE_INITIATOR_IDLE                   0
-#define LE_INITIATOR_DIRECT                 1
-#define LE_INITIATOR_ACCEPT_LIST            2
 #define LE_FILTER_PEER_ADDRESS              0x00
 #define LE_FILTER_ACCEPT_LIST               0x01
 
@@ -131,7 +128,7 @@ BthLeInitialize(
         Dev->LePrivacy = TRUE;
     }
     Dev->LeAcceptListDirty = TRUE;
-    DPRINT1("BTHMINI: LE features 0x%I64x, %s scanning\n", Dev->LeFeatures, Dev->LeExtendedScan ? "extended" : "legacy");
+    DPRINT("BTHMINI: LE features 0x%I64x, %s scanning\n", Dev->LeFeatures, Dev->LeExtendedScan ? "extended" : "legacy");
 }
 
 static
@@ -390,7 +387,7 @@ BthLeStartDirect(
         return Status;
     Dev->LeInitiator = LE_INITIATOR_DIRECT;
     Dev->LeConnectDeadline = KeQueryInterruptTime() / 10000 + LE_CONNECT_TIMEOUT_MS;
-    DPRINT1("BTHMINI: LE connecting to %012I64x (%s address)\n", Remote->Address,
+    DPRINT("BTHMINI: LE connecting to %012I64x (%s address)\n", Remote->Address,
             Remote->LeAddressType ? "random" : "public");
     return STATUS_SUCCESS;
 }
@@ -402,13 +399,15 @@ BthLeConnect(
 {
     NTSTATUS Status;
 
+    if (Remote->LeDisconnecting)
+        return STATUS_DEVICE_BUSY;
     if (Remote->LeConnected)
         return STATUS_SUCCESS;
     if (Remote->LeConnecting)
         return STATUS_PENDING;
     if (!Dev->LeEnabled)
         return STATUS_NOT_SUPPORTED;
-    if (Dev->LeConnectPending)
+    if (Dev->LeConnectPending || Dev->LeInitiator == LE_INITIATOR_DIRECT)
         return STATUS_DEVICE_BUSY;
 
     Dev->LeConnectPending = Remote;
@@ -517,11 +516,12 @@ BthLeDisconnect(
 {
     UCHAR Parameters[3];
 
-    if (!Remote->LeConnected)
+    if (!Remote->LeConnected || Remote->LeDisconnecting)
         return;
     BthLePut16(Parameters, Remote->LeHandle);
     Parameters[2] = HCI_REMOTE_USER_TERMINATED;
-    BthHciQueueCommand(Dev, HCI_DISCONNECT, Parameters, sizeof(Parameters));
+    if (NT_SUCCESS(BthHciQueueCommand(Dev, HCI_DISCONNECT, Parameters, sizeof(Parameters))))
+        Remote->LeDisconnecting = TRUE;
 }
 
 static
@@ -593,6 +593,15 @@ BthLeConnectionComplete(
             Dev->LeAutoConnectAfter = KeQueryInterruptTime() / 10000 + LE_AUTO_CONNECT_RETRY_MS;
         return;
     }
+    if (Initiator == LE_INITIATOR_DIRECT && !Dev->LeConnectPending)
+    {
+        UCHAR Disconnect[3];
+
+        BthLePut16(Disconnect, BthLeGet16(Parameters + 1) & 0x0FFF);
+        Disconnect[2] = HCI_REMOTE_USER_TERMINATED;
+        BthHciQueueCommand(Dev, HCI_DISCONNECT, Disconnect, sizeof(Disconnect));
+        return;
+    }
     Remote = BthRadioFindRemote(Dev, BthReadAddress(Parameters + 5));
     if (!Remote)
         Remote = BthRadioGetRemote(Dev, BthReadAddress(Parameters + 5));
@@ -610,10 +619,10 @@ BthLeConnectionComplete(
     if (Parameters[3])
         Remote->Flags |= BDIF_CONNECTION_INBOUND;
     BthRadioReportInRange(Dev, Remote, Previous);
-    DPRINT1("BTHMINI: LE connected to %012I64x, handle 0x%03x, role %u\n",
+    DPRINT("BTHMINI: LE connected to %012I64x, handle 0x%03x, role %u\n",
             Remote->Address, Remote->LeHandle, Parameters[3]);
     BthSmpLinkUp(Dev, Remote);
-    if (!Remote->Smp)
+    if (!Remote->Smp && !Remote->LeDisconnecting && (!Remote->HasLeKey || Remote->LeEncrypted))
         BthGattLinkReady(Dev, Remote);
 }
 
@@ -732,10 +741,11 @@ BthLeLinkEvent(
             Previous = Remote->Flags;
             BthL2capLeLinkDown(Dev, Remote);
             Remote->LeConnected = FALSE;
+            Remote->LeDisconnecting = FALSE;
             Remote->LeEncrypted = FALSE;
             Remote->Flags &= ~(BDIF_LE_CONNECTED | BDIF_CONNECTION_INBOUND);
             BthRadioReportInRange(Dev, Remote, Previous);
-            DPRINT1("BTHMINI: LE disconnected from %012I64x, reason 0x%02x\n", Remote->Address, Parameters[3]);
+            DPRINT("BTHMINI: LE disconnected from %012I64x, reason 0x%02x\n", Remote->Address, Parameters[3]);
             BthSmpLinkDown(Dev, Remote, STATUS_REMOTE_DISCONNECT);
             BthGattLinkDown(Dev, Remote, STATUS_REMOTE_DISCONNECT);
             return TRUE;

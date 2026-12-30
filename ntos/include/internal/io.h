@@ -42,6 +42,7 @@ typedef struct _FILE_OBJECT_EXTENSION
     ULONG FoExtFlags;
     IO_PRIORITY_HINT PriorityHint;
     PMDL IoStatusBlockRange;
+    IO_FOEXT_SHADOW_FILE ShadowFile;
 
 } FILE_OBJECT_EXTENSION, *PFILE_OBJECT_EXTENSION;
 
@@ -90,7 +91,8 @@ typedef enum _COMPLETION_PACKET_TYPE
     IopCompletionPacketIrp,
     IopCompletionPacketMini,
     IopCompletionPacketQuota,
-    IopCompletionPacketWait
+    IopCompletionPacketWait,
+    IopCompletionPacketUser
 } COMPLETION_PACKET_TYPE, *PCOMPLETION_PACKET_TYPE;
 
 typedef struct _IOP_MINI_COMPLETION_PACKET
@@ -110,7 +112,25 @@ typedef struct _IOP_MINI_COMPLETION_PACKET
     ULONG_PTR IoStatusInformation;
 } IOP_MINI_COMPLETION_PACKET, *PIOP_MINI_COMPLETION_PACKET;
 
-#define IOP_IRP_EXTENSION_ACTIVITY_ID 0x0001
+C_ASSERT(IopCompletionPacketUser == 4);
+C_ASSERT(FIELD_OFFSET(IOP_MINI_COMPLETION_PACKET, PacketType) == FIELD_OFFSET(IO_MINI_COMPLETION_PACKET_USER, PacketType));
+C_ASSERT(FIELD_OFFSET(IOP_MINI_COMPLETION_PACKET, KeyContext) == FIELD_OFFSET(IO_MINI_COMPLETION_PACKET_USER, KeyContext));
+C_ASSERT(FIELD_OFFSET(IOP_MINI_COMPLETION_PACKET, ApcContext) == FIELD_OFFSET(IO_MINI_COMPLETION_PACKET_USER, ApcContext));
+C_ASSERT(FIELD_OFFSET(IOP_MINI_COMPLETION_PACKET, IoStatus) == FIELD_OFFSET(IO_MINI_COMPLETION_PACKET_USER, IoStatus));
+C_ASSERT(FIELD_OFFSET(IOP_MINI_COMPLETION_PACKET, IoStatusInformation) ==
+         FIELD_OFFSET(IO_MINI_COMPLETION_PACKET_USER, IoStatusInformation));
+
+#define IOP_IRP_EXTENSION_ACTIVITY_ID      0x0001
+#define IOP_IRP_EXTENSION_ZEROING_REQUIRED 0x0004
+#define IOP_IRP_EXTENSION_ZEROING_OFFSET   0x0008
+#define IOP_IRP_EXTENSION_TRACK_OFFSET     0x0010
+#define IOP_IRP_EXTENSION_ATTRIBUTION      0x0020
+#define IOP_IRP_EXTENSION_COPY_INFORMATION 0x0040
+#define IOP_IRP_EXTENSION_GENERIC          0x0080
+#define IOP_PROPAGATE_ACTIVITY_ID  0x0002
+#define IOP_PROPAGATE_TRACK_OFFSET 0x0004
+#define IOP_IRP_PRIORITY_HINT_SHIFT 17
+#define IOP_IRP_PRIORITY_HINT_MASK  0x000E0000
 
 typedef struct _IOP_IRP_EXTENSION
 {
@@ -223,9 +243,11 @@ typedef struct _EXTENDED_IO_REMOVE_LOCK
 
 typedef struct _DUMMY_FILE_OBJECT
 {
-    OBJECT_HEADER ObjectHeader;
-    CHAR FileObjectBody[sizeof(FILE_OBJECT)];
+    UCHAR ObjectHeaderSpace[FIELD_OFFSET(OBJECT_HEADER, Body)];
+    FILE_OBJECT FileObjectBody;
 } DUMMY_FILE_OBJECT, *PDUMMY_FILE_OBJECT;
+
+C_ASSERT(FIELD_OFFSET(DUMMY_FILE_OBJECT, FileObjectBody) == FIELD_OFFSET(OBJECT_HEADER, Body));
 
 typedef struct _OPEN_PACKET
 {
@@ -322,6 +344,7 @@ typedef struct _DRIVER_REINIT_ITEM
     PDRIVER_OBJECT DriverObject;
     PDRIVER_REINITIALIZE ReinitRoutine;
     PVOID Context;
+    LONG64 Sequence;
 } DRIVER_REINIT_ITEM, *PDRIVER_REINIT_ITEM;
 
 typedef
@@ -371,6 +394,7 @@ typedef enum _DEVICE_ACTION
     PiActionQueryRemoveDevice,
     PiActionCloseRemovedDevice,
     PiActionEjectDevice,
+    PiActionStartSystemDevices,
 } DEVICE_ACTION;
 
 extern BOOLEAN PnpEnableParallelEnum;
@@ -437,6 +461,9 @@ typedef struct _IOP_IOMMU_PROVIDER
 {
     DMA_IOMMU_INTERFACE_V1 Legacy;
     DMA_IOMMU_INTERFACE_V3 Extended;
+    /* Around the time without power: after the devices went to sleep, and before one of them wakes */
+    VOID (NTAPI *Sleep)(VOID);
+    VOID (NTAPI *Wake)(VOID);
 } IOP_IOMMU_PROVIDER, *PIOP_IOMMU_PROVIDER;
 
 typedef NTSTATUS
@@ -487,6 +514,12 @@ FsRtlpMarkCallerEcps(
     _In_ struct _ECP_LIST *EcpList);
 
 //
+// PnP device API device
+//
+NTSTATUS
+PnpDevApiInitialize(VOID);
+
+//
 // PnP software devices
 //
 VOID
@@ -506,6 +539,10 @@ PnpSwDeviceAddChildren(
 VOID
 PnpSwDeviceParentRemoved(
     _In_ PDEVICE_OBJECT Parent);
+
+BOOLEAN
+PnpSwIsDevice(
+    _In_ PDEVICE_OBJECT DeviceObject);
 
 VOID
 NTAPI
@@ -607,6 +644,18 @@ VOID
 NTAPI
 IopDeleteDriver(
     _In_ PVOID ObjectBody);
+
+NTSTATUS
+NTAPI
+IopCreateDriver(
+    _In_opt_ PUNICODE_STRING DriverName,
+    _In_ PDRIVER_INITIALIZE InitializationFunction,
+    _Out_opt_ PDRIVER_OBJECT *CreatedDriver);
+
+VOID
+NTAPI
+IoUnloadSessionDriver(
+    _In_ PVOID Driver);
 
 NTSTATUS
 IopGetDriverNames(
@@ -767,6 +816,10 @@ IopVerifyDiskSignature(
     _In_ PARC_DISK_SIGNATURE ArcDiskSignature,
     _Out_ PULONG Signature);
 
+CODE_SEG("INIT")
+VOID
+IopEnableBootDriverDisplay(VOID);
+
 VOID
 IopBootLog(
     _In_ PUNICODE_STRING DriverName,
@@ -925,6 +978,14 @@ NTSTATUS
 NTAPI
 IopRegisterIommuProvider(
     _In_ const IOP_IOMMU_PROVIDER *Provider);
+
+VOID
+NTAPI
+IopSleepIommu(VOID);
+
+VOID
+NTAPI
+IopWakeIommu(VOID);
 
 PIRP
 NTAPI
@@ -1173,6 +1234,26 @@ IoGetRelatedTargetDevice(
     _In_ PFILE_OBJECT FileObject,
     _Out_ PDEVICE_OBJECT *DeviceObject);
 
+VOID
+NTAPI
+PipDeleteDeviceDependencies(
+    _In_ PDEVICE_OBJECT DeviceObject);
+
+/* From ntosp.h */
+#define PNP_DEPENDENCY_TYPE_INITIALIZATION 0x1
+#define PNP_DEPENDENCY_TYPE_START          0x2
+
+BOOLEAN
+NTAPI
+PipDeviceAwaitsProviders(
+    _In_ PDEVICE_OBJECT Dependent,
+    _In_ ULONG Types);
+
+VOID
+NTAPI
+PipProviderStarted(
+    _In_ PDEVICE_OBJECT Provider);
+
 NTSTATUS
 IopFreeDeviceNode(
     _In_ PDEVICE_NODE DeviceNode);
@@ -1244,6 +1325,10 @@ NTAPI
 PiUpdateServiceEnum(
     _In_ PDEVICE_NODE DeviceNode,
     _In_ BOOLEAN Add);
+
+HANDLE
+PiOpenDeviceClassKey(
+    _In_ HANDLE InstanceKey);
 
 PDEVICE_NODE
 PipAllocateDeviceNode(
@@ -1347,6 +1432,34 @@ NTSTATUS
 PiIrpStartDevice(
     _In_ PDEVICE_NODE DeviceNode);
 
+CODE_SEG("INIT")
+VOID
+PiInitDeviceCompletionQueue(VOID);
+
+BOOLEAN
+PiDispatchDeviceRequest(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ UCHAR MinorFunction,
+    _In_ BOOLEAN Walk,
+    _Out_ PIO_STATUS_BLOCK IoStatus);
+
+BOOLEAN
+PiHasDispatchedRequests(VOID);
+
+PDEVICE_NODE
+PiWaitForCompletedRequest(
+    _Out_ PUCHAR MinorFunction,
+    _Out_ PIO_STATUS_BLOCK IoStatus,
+    _Out_ PBOOLEAN Walk);
+
+/* AsynchronousOptions under CurrentControlSet\Control\Pnp: which Plug and Play requests are sent without waiting */
+#define PNP_ASYNC_OPTIONS_DEFAULT 0x80000003
+#define PNP_ASYNC_START 0x00000001
+#define PNP_ASYNC_ENUMERATION 0x00000002
+/* TODO: bit 2, new device nodes processed on worker threads for drivers that set PnpAsyncNewDevices, is not implemented */
+
+extern volatile ULONG PnpAsyncOptions;
+
 NTSTATUS
 PiIrpStopDevice(
     _In_ PDEVICE_NODE DeviceNode);
@@ -1417,7 +1530,8 @@ BOOLEAN
 IopResDbCheckBootDescriptor(
     _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate,
     _In_opt_ PDEVICE_NODE CandidateOwner,
-    _In_opt_ PVOID Claimant);
+    _In_opt_ PVOID Claimant,
+    _In_ BOOLEAN AllowBootConflict);
 
 BOOLEAN
 IopResDbGetDecodingWindows(
@@ -1621,7 +1735,7 @@ IopIs32BitFileIo(PFILE_OBJECT FileObject, KPROCESSOR_MODE RequestorMode)
 #ifdef _WIN64
     return RequestorMode != KernelMode &&
            FileObject != NULL &&
-           !(FileObject->Flags & FO_SYNCHRONOUS_IO) &&
+           !(ReadULongNoFence(&FileObject->Flags) & FO_SYNCHRONOUS_IO) &&
            PsGetCurrentProcessWow64Process() != NULL;
 #else
     UNREFERENCED_PARAMETER(FileObject);

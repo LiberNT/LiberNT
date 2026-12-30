@@ -13,6 +13,7 @@
 #define nls                     207
 #define kernel32sync            208
 
+#define PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE ProcThreadAttributeValue(10, FALSE, TRUE, FALSE)
 
 typedef struct _BASE_PROC_THREAD_ATTRIBUTE
 {
@@ -70,10 +71,10 @@ BasepApplyThreadAttributeList(
 #define ROUNDDOWN(a,b)  (((a)/(b))*(b))
 
 #define ROUND_DOWN(n, align) \
-    (((ULONG)n) & ~((align) - 1l))
+    (((ULONG_PTR)(n)) & ~((ULONG_PTR)(align) - 1))
 
 #define ROUND_UP(n, align) \
-    ROUND_DOWN(((ULONG)n) + (align) - 1, (align))
+    ROUND_DOWN(((ULONG_PTR)(n)) + (align) - 1, (align))
 
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 
@@ -85,7 +86,6 @@ typedef struct _CODEPAGE_ENTRY
 {
     LIST_ENTRY Entry;
     UINT CodePage;
-    HANDLE SectionHandle;
     PBYTE SectionMapping;
     CPTABLEINFO CodePageTable;
 } CODEPAGE_ENTRY, *PCODEPAGE_ENTRY;
@@ -109,12 +109,6 @@ typedef enum _BASE_SEARCH_PATH_TYPE
     BaseSearchPathCurrent,
     BaseSearchPathMax
 } BASE_SEARCH_PATH_TYPE, *PBASE_SEARCH_PATH_TYPE;
-
-typedef struct _BASE_DLL_DIRECTORY_ENTRY
-{
-    LIST_ENTRY ListEntry;
-    WCHAR NtPath[ANYSIZE_ARRAY];
-} BASE_DLL_DIRECTORY_ENTRY, *PBASE_DLL_DIRECTORY_ENTRY;
 
 typedef enum _BASE_CURRENT_DIR_PLACEMENT
 {
@@ -166,16 +160,11 @@ extern WaitForInputIdleType UserWaitForInputIdleRoutine;
 extern BOOL bIsFileApiAnsi;
 extern HMODULE hCurrentModule;
 
-extern RTL_CRITICAL_SECTION BaseDllDirectoryLock;
-extern LIST_ENTRY BaseDllDirectoryList;
-
 VOID
 BasepInheritDllDirectory(VOID);
 
-extern UNICODE_STRING BaseDllDirectory;
 extern UNICODE_STRING BaseDefaultPath;
 extern UNICODE_STRING BaseDefaultPathAppend;
-extern DWORD BaseDefaultDllDirectoriesFlags;
 extern PLDR_DATA_TABLE_ENTRY BasepExeLdrEntry;
 
 extern LPTOP_LEVEL_EXCEPTION_FILTER GlobalTopLevelExceptionFilter;
@@ -255,9 +244,12 @@ BasepArchUnwindFrame(
     _Out_ PULONG_PTR ReturnAddress);
 
 VOID
+BasepLogUnhandledException(
+    _In_ PEXCEPTION_POINTERS ExceptionInfo);
+
+VOID
 WINAPI
-BasepRunApplicationRecovery(
-    _In_ NTSTATUS ExitStatus);
+BasepRunApplicationRecovery(VOID);
 
 VOID
 NTAPI
@@ -393,12 +385,6 @@ BaseComputeProcessDllPath(
 
 LPWSTR
 WINAPI
-BaseComputeSecureDllPath(
-    IN LPCWSTR FullPath,
-    IN DWORD Flags);
-
-LPWSTR
-WINAPI
 BaseComputeProcessExePath(
     IN LPWSTR FullPath
 );
@@ -468,6 +454,26 @@ WINAPI
 BasepSuspendWow64Thread(
     _In_ HANDLE Thread,
     _Out_ PULONG PreviousSuspendCount);
+
+ULONG
+WINAPI
+BasepNativePointerSize(VOID);
+
+NTSTATUS
+WINAPI
+BasepReadNativeMemory(
+    _In_ HANDLE Process,
+    _In_ ULONG64 Address,
+    _Out_writes_bytes_(Size) PVOID Buffer,
+    _In_ ULONG Size);
+
+NTSTATUS
+WINAPI
+BasepWriteNativeMemory(
+    _In_ HANDLE Process,
+    _In_ ULONG64 Address,
+    _In_reads_bytes_(Size) const VOID *Buffer,
+    _In_ ULONG Size);
 
 NTSYSAPI
 NTSTATUS

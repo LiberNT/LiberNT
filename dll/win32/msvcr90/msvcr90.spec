@@ -329,7 +329,7 @@
 @ extern __wargv MSVCRT___wargv
 @ cdecl __wcserror(wstr)
 @ cdecl __wcserror_s(ptr long wstr)
-@ stub __wcsncnt
+@ cdecl __wcsncnt(wstr long)
 @ cdecl __wgetmainargs(ptr ptr ptr long ptr)
 @ extern __winitenv MSVCRT___winitenv
 @ cdecl _abnormal_termination() __intrinsic_abnormal_termination
@@ -407,10 +407,10 @@
 @ cdecl -arch=!i386 _copysignf(float float)
 @ varargs _cprintf(str)
 @ varargs _cprintf_l(str ptr)
-@ stub _cprintf_p
-@ stub _cprintf_p_l
-@ stub _cprintf_s
-@ stub _cprintf_s_l
+@ varargs _cprintf_p(str)
+@ varargs _cprintf_p_l(str ptr)
+@ varargs _cprintf_s(str)
+@ varargs _cprintf_s_l(str ptr)
 @ cdecl _cputs(str)
 @ cdecl _cputws(wstr)
 @ cdecl _creat(str long)
@@ -428,10 +428,10 @@
 @ cdecl _cwait(ptr long long)
 @ varargs _cwprintf(wstr)
 @ varargs _cwprintf_l(wstr ptr)
-@ stub _cwprintf_p
-@ stub _cwprintf_p_l
-@ stub _cwprintf_s
-@ stub _cwprintf_s_l
+@ varargs _cwprintf_p(wstr)
+@ varargs _cwprintf_p_l(wstr ptr)
+@ varargs _cwprintf_s(wstr)
+@ varargs _cwprintf_s_l(wstr ptr)
 @ varargs _cwscanf(wstr)
 @ varargs _cwscanf_l(wstr ptr)
 @ varargs _cwscanf_s(wstr)
@@ -625,26 +625,26 @@
 @ cdecl _isgraph_l(long ptr)
 @ cdecl _isleadbyte_l(long ptr)
 @ cdecl _islower_l(long ptr)
-@ stub _ismbbalnum(long)
-@ stub _ismbbalnum_l
-@ stub _ismbbalpha(long)
-@ stub _ismbbalpha_l
-@ stub _ismbbgraph(long)
-@ stub _ismbbgraph_l
-@ stub _ismbbkalnum(long)
-@ stub _ismbbkalnum_l
+@ cdecl _ismbbalnum(long)
+@ cdecl _ismbbalnum_l(long ptr)
+@ cdecl _ismbbalpha(long)
+@ cdecl _ismbbalpha_l(long ptr)
+@ cdecl _ismbbgraph(long)
+@ cdecl _ismbbgraph_l(long ptr)
+@ cdecl _ismbbkalnum(long)
+@ cdecl _ismbbkalnum_l(long ptr)
 @ cdecl _ismbbkana(long)
 @ cdecl _ismbbkana_l(long ptr)
-@ stub _ismbbkprint(long)
-@ stub _ismbbkprint_l
-@ stub _ismbbkpunct(long)
-@ stub _ismbbkpunct_l
+@ cdecl _ismbbkprint(long)
+@ cdecl _ismbbkprint_l(long ptr)
+@ cdecl _ismbbkpunct(long)
+@ cdecl _ismbbkpunct_l(long ptr)
 @ cdecl _ismbblead(long)
 @ cdecl _ismbblead_l(long ptr)
-@ stub _ismbbprint(long)
-@ stub _ismbbprint_l
-@ stub _ismbbpunct(long)
-@ stub _ismbbpunct_l
+@ cdecl _ismbbprint(long)
+@ cdecl _ismbbprint_l(long ptr)
+@ cdecl _ismbbpunct(long)
+@ cdecl _ismbbpunct_l(long ptr)
 @ cdecl _ismbbtrail(long)
 @ cdecl _ismbbtrail_l(long ptr)
 @ cdecl _ismbcalnum(long)
@@ -731,7 +731,7 @@
 @ cdecl _lrotl(long long) MSVCRT__lrotl
 @ cdecl _lrotr(long long) MSVCRT__lrotr
 @ cdecl _lsearch(ptr ptr ptr long ptr)
-@ stub _lsearch_s
+@ cdecl _lsearch_s(ptr ptr ptr long ptr ptr)
 @ cdecl _lseek(long long long)
 @ cdecl -ret64 _lseeki64(long int64 long)
 @ cdecl _ltoa(long ptr long)
@@ -816,18 +816,18 @@
 @ cdecl _mbsnbicoll_l(str str long ptr)
 @ cdecl _mbsnbset(ptr long long)
 @ cdecl _mbsnbset_l(str long long ptr)
-@ stub _mbsnbset_s
-@ stub _mbsnbset_s_l
+@ cdecl _mbsnbset_s(ptr long long long)
+@ cdecl _mbsnbset_s_l(ptr long long long ptr)
 @ cdecl _mbsncat(str str long)
 @ cdecl _mbsncat_l(str str long ptr)
-@ stub _mbsncat_s
-@ stub _mbsncat_s_l
+@ cdecl _mbsncat_s(str long str long)
+@ cdecl _mbsncat_s_l(str long str long ptr)
 @ cdecl _mbsnccnt(str long)
 @ cdecl _mbsnccnt_l(str long ptr)
 @ cdecl _mbsncmp(str str long)
 @ cdecl _mbsncmp_l(str str long ptr)
-@ stub _mbsncoll(str str long)
-@ stub _mbsncoll_l
+@ cdecl _mbsncoll(str str long)
+@ cdecl _mbsncoll_l(str str long ptr)
 @ cdecl _mbsncpy(ptr str long)
 @ cdecl _mbsncpy_l(ptr str long ptr)
 @ cdecl _mbsncpy_s(ptr long str long)
@@ -836,16 +836,16 @@
 @ cdecl _mbsnextc_l(str ptr)
 @ cdecl _mbsnicmp(str str long)
 @ cdecl _mbsnicmp_l(str str long ptr)
-@ stub _mbsnicoll(str str long)
-@ stub _mbsnicoll_l
+@ cdecl _mbsnicoll(str str long)
+@ cdecl _mbsnicoll_l(str str long ptr)
 @ cdecl _mbsninc(str long)
-@ stub _mbsninc_l
+@ cdecl _mbsninc_l(str long ptr)
 @ cdecl _mbsnlen(str long)
 @ cdecl _mbsnlen_l(str long ptr)
 @ cdecl _mbsnset(ptr long long)
 @ cdecl _mbsnset_l(ptr long long ptr)
-@ stub _mbsnset_s
-@ stub _mbsnset_s_l
+@ cdecl _mbsnset_s(ptr long long long)
+@ cdecl _mbsnset_s_l(ptr long long long ptr)
 @ cdecl _mbspbrk(str str)
 @ cdecl _mbspbrk_l(str str ptr)
 @ cdecl _mbsrchr(str long)
@@ -854,14 +854,14 @@
 @ cdecl _mbsrev_l(str ptr)
 @ cdecl _mbsset(ptr long)
 @ cdecl _mbsset_l(ptr long ptr)
-@ stub _mbsset_s
-@ stub _mbsset_s_l
+@ cdecl _mbsset_s(ptr long long)
+@ cdecl _mbsset_s_l(ptr long long ptr)
 @ cdecl _mbsspn(str str)
 @ cdecl _mbsspn_l(str str ptr)
 @ cdecl _mbsspnp(str str)
 @ cdecl _mbsspnp_l(str str ptr)
 @ cdecl _mbsstr(str str)
-@ stub _mbsstr_l
+@ cdecl _mbsstr_l(str str ptr)
 @ cdecl _mbstok(str str)
 @ cdecl _mbstok_l(str str ptr)
 @ cdecl _mbstok_s(str str ptr)
@@ -870,8 +870,8 @@
 @ cdecl _mbstowcs_s_l(ptr ptr long str long ptr)
 @ cdecl _mbstrlen(str)
 @ cdecl _mbstrlen_l(str ptr)
-@ stub _mbstrnlen
-@ stub _mbstrnlen_l
+@ cdecl _mbstrnlen(str long)
+@ cdecl _mbstrnlen_l(str long ptr)
 @ cdecl _mbsupr(str)
 @ cdecl _mbsupr_l(str ptr)
 @ cdecl _mbsupr_s(str long)
@@ -1017,7 +1017,7 @@
 @ cdecl _strdate_s(ptr long)
 @ cdecl _strdup(str)
 @ cdecl _strerror(long)
-@ stub _strerror_s
+@ cdecl _strerror_s(ptr long str)
 @ cdecl _strftime_l(ptr long str ptr ptr)
 @ cdecl _stricmp(str str)
 @ cdecl _stricmp_l(str str ptr)
@@ -1037,7 +1037,7 @@
 @ cdecl _strnset_s(str long long long)
 @ cdecl _strrev(str)
 @ cdecl _strset(str long)
-@ stub _strset_s
+@ cdecl _strset_s(str long long)
 @ cdecl _strtime(ptr)
 @ cdecl _strtime_s(ptr long)
 @ cdecl _strtod_l(str ptr ptr)
@@ -1086,7 +1086,7 @@
 @ cdecl _ultow(long ptr long)
 @ cdecl _ultow_s(long ptr long long)
 @ cdecl _umask(long)
-@ stub _umask_s
+@ cdecl _umask_s(long ptr)
 @ cdecl _ungetc_nolock(long ptr)
 @ cdecl _ungetch(long)
 @ cdecl _ungetch_nolock(long)
@@ -1101,16 +1101,16 @@
 @ cdecl _utime64(str ptr)
 @ cdecl _vcprintf(str ptr)
 @ cdecl _vcprintf_l(str ptr ptr)
-@ stub _vcprintf_p
-@ stub _vcprintf_p_l
-@ stub _vcprintf_s
-@ stub _vcprintf_s_l
+@ cdecl _vcprintf_p(str ptr)
+@ cdecl _vcprintf_p_l(str ptr ptr)
+@ cdecl _vcprintf_s(str ptr)
+@ cdecl _vcprintf_s_l(str ptr ptr)
 @ cdecl _vcwprintf(wstr ptr)
 @ cdecl _vcwprintf_l(wstr ptr ptr)
-@ stub _vcwprintf_p
-@ stub _vcwprintf_p_l
-@ stub _vcwprintf_s
-@ stub _vcwprintf_s_l
+@ cdecl _vcwprintf_p(wstr ptr)
+@ cdecl _vcwprintf_p_l(wstr ptr ptr)
+@ cdecl _vcwprintf_s(wstr ptr)
+@ cdecl _vcwprintf_s_l(wstr ptr ptr)
 @ cdecl _vfprintf_l(ptr str ptr ptr)
 @ cdecl _vfprintf_p(ptr str ptr)
 @ cdecl _vfprintf_p_l(ptr str ptr ptr)

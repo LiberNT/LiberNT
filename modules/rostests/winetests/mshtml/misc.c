@@ -128,7 +128,7 @@ static IHTMLDocument2 *create_doc_from_url(const WCHAR *start_url)
             (void**)&doc);
     ok(hres == S_OK, "CoCreateInstance failed: 0x%08lx\n", hres);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hres))
     {
         IMoniker_Release(url_mon);
@@ -220,7 +220,7 @@ static void test_HTMLStorage(void)
 
     doc = create_doc_from_url(L"http://www.codeweavers.com/");
     doc2 = create_doc_from_url(L"http://www.codeweavers.com/");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!doc || !doc2)
     {
         if (doc) IHTMLDocument2_Release(doc);

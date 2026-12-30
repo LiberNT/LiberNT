@@ -2203,6 +2203,11 @@ REGION_AllocRgnWithHandle(
     //HRGN hReg;
     PREGION pReg;
 
+    if ((nReg < 0) || ((ULONG)nReg > MAXULONG / sizeof(RECT)))
+    {
+        return NULL;
+    }
+
     pReg = (PREGION)GDIOBJ_AllocateObject(GDIObjType_RGN_TYPE,
                                           sizeof(REGION),
                                           BASEFLAG_LOOKASIDE);
@@ -2436,12 +2441,15 @@ NTAPI
 REGION_vCleanup(PVOID ObjectBody)
 {
     PREGION pRgn = (PREGION)ObjectBody;
-    PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
-    ASSERT(ppi);
+    PPROCESSINFO ppi;
 
     ASSERT(pRgn->prgnattr);
     if (pRgn->prgnattr != &pRgn->rgnattr)
+    {
+        ppi = PsGetCurrentProcessWin32Process();
+        ASSERT(ppi);
         GdiPoolFree(ppi->pPoolRgnAttr, pRgn->prgnattr);
+    }
 
     if (pRgn->Buffer && pRgn->Buffer != &pRgn->rdh.rcBound)
         ExFreePoolWithTag(pRgn->Buffer, TAG_REGION);
@@ -3831,6 +3839,10 @@ NtGdiExtCreateRegion(
     XFORMOBJ xo;
 
     DPRINT("NtGdiExtCreateRegion\n");
+
+    if (Count < sizeof(RGNDATAHEADER))
+        return NULL;
+
     _SEH2_TRY
     {
         ProbeForRead(RgnData, Count, 1);
@@ -3846,13 +3858,10 @@ NtGdiExtCreateRegion(
     _SEH2_END;
 
     if (!NT_SUCCESS(Status))
-    {
-        SetLastNtError(Status);
         return NULL;
-    }
 
     /* Check parameters, but don't set last error here */
-    if ((Count < sizeof(RGNDATAHEADER) + nCount * sizeof(RECT)) ||
+    if ((nCount > (Count - sizeof(RGNDATAHEADER)) / sizeof(RECT)) ||
         (iType != RDH_RECTANGLES) ||
         (dwSize != sizeof(RGNDATAHEADER)))
     {

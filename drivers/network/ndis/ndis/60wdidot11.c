@@ -50,6 +50,7 @@ static NDIS_OID Ndis6WdiSupportedOids[] =
     OID_DOT11_CURRENT_PACKET_FILTER,
     OID_DOT11_CURRENT_PHY_TYPE,
     OID_DOT11_SUPPORTED_PHY_TYPES,
+    OID_DOT11_EXTSTA_CAPABILITY,
     OID_DOT11_NIC_POWER_STATE,
     OID_DOT11_HARDWARE_PHY_STATE,
     OID_DOT11_MAC_ADDRESS,
@@ -543,7 +544,10 @@ Ndis6WdiDot11ParseCapabilities(
     if (Ndis6WdiTlvFind(Tlvs, Length, WDI_TLV_STATION_ATTRIBUTES, &Container))
     {
         if (Ndis6WdiTlvFind(Container.Value, Container.Length, WDI_TLV_STATION_CAPABILITIES, &Tlv))
+        {
             Wdi->BssListCached = Ndis6WdiStationCapsBssListCached(Tlv.Value, Tlv.Length);
+            Wdi->HaveExtStaCapability = Ndis6WdiStationCapsExtSta(Tlv.Value, Tlv.Length, &Wdi->ExtStaCapability);
+        }
         if (Ndis6WdiTlvFind(Container.Value, Container.Length, WDI_TLV_UNICAST_ALGORITHM_LIST, &Tlv))
             Wdi->UnicastPairCount = Ndis6WdiParsePairs(&Tlv, Wdi->UnicastPairs);
         if (Ndis6WdiTlvFind(Container.Value, Container.Length, WDI_TLV_MULTICAST_DATA_ALGORITHM_LIST, &Tlv))
@@ -900,19 +904,21 @@ Ndis6WdiQuery(
         }
         case OID_DOT11_CURRENT_PHY_TYPE:
             return Ndis6WdiQueryUlong(Request, (ULONG)Dot11->CurrentPhyType);
+        case OID_DOT11_EXTSTA_CAPABILITY:
+            if (!Wdi->HaveExtStaCapability)
+                return NDIS_STATUS_NOT_SUPPORTED;
+            return Ndis6WdiQueryBuffer(Request, &Wdi->ExtStaCapability, sizeof(Wdi->ExtStaCapability));
         case OID_DOT11_SUPPORTED_PHY_TYPES:
         {
-            UCHAR Buffer[FIELD_OFFSET(DOT11_PHY_TYPE_LIST, dot11PhyType) + NDIS6_WDI_MAX_PHY_TYPES * sizeof(DOT11_PHY_TYPE)];
-            PDOT11_PHY_TYPE_LIST List = (PDOT11_PHY_TYPE_LIST)Buffer;
+            UCHAR Buffer[FIELD_OFFSET(DOT11_SUPPORTED_PHY_TYPES, dot11PHYType) + NDIS6_WDI_MAX_PHY_TYPES * sizeof(DOT11_PHY_TYPE)];
+            PDOT11_SUPPORTED_PHY_TYPES List = (PDOT11_SUPPORTED_PHY_TYPES)Buffer;
 
+            ASSERT(Wdi->PhyTypeCount <= NDIS6_WDI_MAX_PHY_TYPES);
             RtlZeroMemory(Buffer, sizeof(Buffer));
-            List->Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
-            List->Header.Revision = DOT11_PHY_TYPE_LIST_REVISION_1;
-            List->Header.Size = sizeof(DOT11_PHY_TYPE_LIST);
             List->uNumOfEntries = Wdi->PhyTypeCount;
             List->uTotalNumOfEntries = Wdi->PhyTypeCount;
-            RtlCopyMemory(List->dot11PhyType, Wdi->PhyTypes, Wdi->PhyTypeCount * sizeof(DOT11_PHY_TYPE));
-            return Ndis6WdiQueryBuffer(Request, Buffer, FIELD_OFFSET(DOT11_PHY_TYPE_LIST, dot11PhyType) + Wdi->PhyTypeCount * sizeof(DOT11_PHY_TYPE));
+            RtlCopyMemory(List->dot11PHYType, Wdi->PhyTypes, Wdi->PhyTypeCount * sizeof(DOT11_PHY_TYPE));
+            return Ndis6WdiQueryBuffer(Request, Buffer, FIELD_OFFSET(DOT11_SUPPORTED_PHY_TYPES, dot11PHYType) + Wdi->PhyTypeCount * sizeof(DOT11_PHY_TYPE));
         }
         case OID_DOT11_CURRENT_PHY_ID:
             return Ndis6WdiQueryUlong(Request, 0);
@@ -1953,6 +1959,14 @@ Ndis6WdiBuildConnectParameters(
     Ndis6WdiTlvAppend32(Tlvs, RoamReason);
     Ndis6WdiTlvAppend32(Tlvs, RoamTrigger);
     Ndis6WdiTlvAppend8(Tlvs, Wdi->BssTransitionSupported);
+    /* TODO: the WDI version that added these four fields is not published, and their values should follow the card's capabilities */
+    if (Wdi->Wdi == &Wdi->EngineWdi && !Wdi->OlderConnectionSettings)
+    {
+        Ndis6WdiTlvAppend8(Tlvs, FALSE);
+        Ndis6WdiTlvAppend8(Tlvs, FALSE);
+        Ndis6WdiTlvAppend8(Tlvs, FALSE);
+        Ndis6WdiTlvAppend8(Tlvs, FALSE);
+    }
     Ndis6WdiTlvClose(Tlvs, Inner);
 
     Ndis6WdiTlvAdd(Tlvs, WDI_TLV_SSID, Ssid->ucSSID, Ssid->uSSIDLength);
@@ -1976,6 +1990,27 @@ Ndis6WdiBuildConnectParameters(
         Ndis6WdiTlvAdd(Tlvs, WDI_TLV_ALLOWED_BSSIDS_LIST, Dot11->DesiredBssids, Dot11->DesiredBssidCount * sizeof(DOT11_MAC_ADDRESS));
 
     Ndis6WdiTlvClose(Tlvs, Outer);
+}
+
+static
+NDIS_STATUS
+Ndis6WdiSendConnect(
+    _In_ PNDIS6_WDI_ADAPTER Wdi,
+    _In_ PDOT11_SSID Ssid,
+    _In_ PNDIS6_WDI_TLV_BUILDER Candidates)
+{
+    NDIS6_WDI_TLV_BUILDER Tlvs;
+    NDIS_STATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Candidates->Failed);
+
+    Ndis6WdiTlvInit(&Tlvs);
+    Ndis6WdiBuildConnectParameters(Wdi, &Tlvs, Ssid, FALSE, 0, WDI_ROAM_TRIGGER_OTHER);
+    Ndis6WdiTlvAppend(&Tlvs, Candidates->Buffer, Candidates->Length);
+    Status = Ndis6WdiTask(Wdi, WDI_TASK_CONNECT, Wdi->PortId, &Tlvs, FALSE, Ndis6WdiConnectComplete, NULL);
+    Ndis6WdiTlvFree(&Tlvs);
+    return Status;
 }
 
 static
@@ -2029,11 +2064,6 @@ Ndis6WdiJobConnect(
 
     (VOID)Ndis6WdiSendPrivacyExemptions(Wdi);
 
-    Ndis6WdiTlvInit(&Tlvs);
-    Ndis6WdiBuildConnectParameters(Wdi, &Tlvs, &Ssid, FALSE, 0, WDI_ROAM_TRIGGER_OTHER);
-    Ndis6WdiTlvAppend(&Tlvs, Candidates.Buffer, Candidates.Length);
-    Ndis6WdiTlvFree(&Candidates);
-
     KeAcquireSpinLock(&Wdi->StateLock, &OldIrql);
     Wdi->Dot11.Connecting = TRUE;
     Wdi->Dot11.Associated = FALSE;
@@ -2042,8 +2072,17 @@ Ndis6WdiJobConnect(
     KeReleaseSpinLock(&Wdi->StateLock, OldIrql);
 
     DbgPrint("WDI: connect to \"%.*s\" with %lu candidates\n", (int)Ssid.uSSIDLength, Ssid.ucSSID, Count);
-    Status = Ndis6WdiTask(Wdi, WDI_TASK_CONNECT, Wdi->PortId, &Tlvs, FALSE, Ndis6WdiConnectComplete, NULL);
-    Ndis6WdiTlvFree(&Tlvs);
+    Status = Ndis6WdiSendConnect(Wdi, &Ssid, &Candidates);
+    if (Status == NDIS_STATUS_INVALID_DATA && Wdi->Wdi == &Wdi->EngineWdi && !Wdi->OlderConnectionSettings)
+    {
+        DbgPrint("WDI: driver version 0x%lx rejected the connect request, sending the older connection settings\n",
+                 Wdi->Wdi->WdiVersion);
+        Wdi->OlderConnectionSettings = TRUE;
+        Status = Ndis6WdiSendConnect(Wdi, &Ssid, &Candidates);
+        if (Status == NDIS_STATUS_INVALID_DATA)
+            Wdi->OlderConnectionSettings = FALSE;
+    }
+    Ndis6WdiTlvFree(&Candidates);
 
     if (Status != NDIS_STATUS_SUCCESS)
     {

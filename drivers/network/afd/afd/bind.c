@@ -70,7 +70,9 @@ NTSTATUS WarmSocketForBind( PAFD_FCB FCB, ULONG ShareType ) {
 
         if (NT_SUCCESS(Status))
         {
-            Status = AfdRearmDatagram(FCB);
+            Status = AfdApplyDatagramReceiveWindow(FCB);
+            if (NT_SUCCESS(Status))
+                Status = AfdRearmDatagram(FCB);
         }
     }
 
@@ -93,9 +95,19 @@ AfdBindSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     AFD_DbgPrint(MID_TRACE,("Called\n"));
 
     if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
+    if( FCB->SuperAcceptIrp )
+        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
     if( !(BindReq = LockRequest( Irp, IrpSp, FALSE, NULL )) )
         return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY,
                                        Irp, 0 );
+
+    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < FIELD_OFFSET(AFD_BIND_DATA, Address) ||
+        !TaIsValidTransportAddress(&BindReq->Address,
+                                   IrpSp->Parameters.DeviceIoControl.InputBufferLength -
+                                   FIELD_OFFSET(AFD_BIND_DATA, Address)))
+    {
+        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
+    }
 
     if (FCB->LocalAddress)
     {
@@ -112,7 +124,11 @@ AfdBindSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         Status = WarmSocketForBind( FCB, BindReq->ShareType );
     AFD_DbgPrint(MID_TRACE,("FCB->Flags %x\n", FCB->Flags));
 
-    if (NT_SUCCESS(Status))
+    if (NT_SUCCESS(Status) && Irp->RequestorMode == KernelMode)
+    {
+        FCB->SharedData.State = SOCKET_STATE_BOUND;
+    }
+    else if (NT_SUCCESS(Status))
     {
         Status = ObOpenObjectByPointer(FCB->AddressFile.Object,
                                        0,

@@ -7,7 +7,7 @@
 
 #include <bios.h>
 
-#define VBR_BASE            0x7C00
+#define VBR_BASE            BIOS_VBR_BASE
 #define A(x)                ((x) - Vbr + VBR_BASE)
 #define VBR_EXTRA_SECTOR    14
 
@@ -18,7 +18,7 @@
 #define BPB_HIDDEN          (VBR_BASE + 0x1C)
 #define BPB_FAT_SIZE        (VBR_BASE + 0x24)
 #define BPB_ROOT_CLUSTER    (VBR_BASE + 0x2C)
-#define BPB_DRIVE           (VBR_BASE + 0x40)
+#define BPB_DRIVE           (VBR_BASE + BIOS_VBR_FAT32_DRIVE)
 
 #define VAR_FILE_OFFSET     0x0500
 #define VAR_FILE_SIZE       0x0504
@@ -30,11 +30,17 @@
 #define VAR_LEFT            0x051C
 #define VAR_CHUNK           0x051E
 #define VAR_MAX_CHUNK       0x0520
+#define VAR_SPT             0x0524
+#define VAR_HEADS           0x0528
 #define MOVE_GDT            0x0530
 #define DIR_BUFFER          0x8000
 #define FAT_BUFFER          0x9000
 #define BOUNCE_SEGMENT      (BIOS_TRANSFER_BASE >> 4)
 #define END_OF_CHAIN        0x0FFFFFF8
+
+#ifndef VBR_FILE_NAME
+#define VBR_FILE_NAME       "BOOTMGR    "
+#endif
 
     .text
     .code16
@@ -42,7 +48,7 @@
 Vbr:
     jmp VbrStart
     nop
-    .org 0x5A
+    .org BIOS_VBR_FAT32_CODE
 
 VbrStart:
     cli
@@ -55,26 +61,50 @@ VbrStart:
     cld
     movb %dl, BPB_DRIVE
 
-    movb $0x41, %ah
-    movw $0x55AA, %bx
-    int $0x13
-    jc VbrDiskError
-    cmpw $0xAA55, %bx
-    jne VbrDiskError
-    testb $0x01, %cl
-    jz VbrDiskError
+    call VbrGeometry
 
     movl $VBR_EXTRA_SECTOR, %eax
-    movw $(VBR_BASE + 0x200), %bx
+    movw $(VBR_BASE + BIOS_VBR_STAGE2_OFFSET), %bx
     movw $1, %cx
     call VbrRead
     jmp VbrStage2
 
+/* Leaves VAR_SPT zero when the drive has the INT 13h extensions, else its CHS geometry there and in VAR_HEADS. */
+VbrGeometry:
+    movb $0x41, %ah
+    movw $0x55AA, %bx
+    movb BPB_DRIVE, %dl
+    int $0x13
+    jc 1f
+    cmpw $0xAA55, %bx
+    jne 1f
+    xorl %eax, %eax
+    testb $0x01, %cl
+    jnz 2f
+1:
+    movb $0x08, %ah
+    movb BPB_DRIVE, %dl
+    int $0x13
+    jc VbrDiskError
+    pushw %ds
+    popw %es
+    movzbl %dh, %eax
+    incw %ax
+    movl %eax, VAR_HEADS
+    movl %ecx, %eax
+    andl $0x3F, %eax
+    jz VbrDiskError
+2:
+    movl %eax, VAR_SPT
+    ret
+
 /* Reads CX sectors at volume sector EAX into ES:BX. */
 VbrRead:
     pushal
-    pushl $0
     addl BPB_HIDDEN, %eax
+    cmpb $0, VAR_SPT
+    jne VbrReadChs
+    pushl $0
     pushl %eax
     pushw %es
     pushw %bx
@@ -89,8 +119,35 @@ VbrRead:
     popal
     ret
 
+VbrReadChs:
+    movw %cx, %bp
+1:
+    pushl %eax
+    xorl %edx, %edx
+    divl VAR_SPT
+    movw %dx, %cx
+    incw %cx
+    xorl %edx, %edx
+    divl VAR_HEADS
+    cmpl $1023, %eax
+    ja VbrDiskError
+    movb %dl, %dh
+    movb %al, %ch
+    shlb $6, %ah
+    orb %ah, %cl
+    movb BPB_DRIVE, %dl
+    movw $0x0201, %ax
+    int $0x13
+    jc VbrDiskError
+    popl %eax
+    incl %eax
+    addb $0x02, %bh
+    decw %bp
+    jnz 1b
+    popal
+    ret
+
 VbrDiskError:
-    /* TODO: read through CHS addressing when the INT 13h extensions are missing */
     movw $A(VbrMessageDisk), %si
 VbrFail:
     call VbrPrint
@@ -149,13 +206,15 @@ VbrMessageMissing:
 VbrMessageRestart:
     .asciz "\r\nPress Ctrl+Alt+Del to restart\r\n"
 VbrName:
-    .ascii "BOOTMGR    "
+    .ascii VBR_FILE_NAME
+    .fill 11 - (. - VbrName), 1, 0x20
 
-    .org 0x1FE
+    .org BIOS_VBR_STAGE2_OFFSET - 2
     .word 0xAA55
 
 /* Second sector, read from reserved sector 14 of the volume. */
 VbrStage2:
+    call VbrGeometry
     movzwl BPB_BYTES_PER_SEC, %ecx
     movl $0x8000, %eax
     xorl %edx, %edx
@@ -319,4 +378,4 @@ VbrStart2:
     movl VAR_FILE_SIZE, %ecx
     ljmp $BIOS_STUB_SEGMENT, $0
 
-    .org 0x400
+    .org BIOS_VBR_FAT32_SIZE

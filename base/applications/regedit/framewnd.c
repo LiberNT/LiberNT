@@ -1012,6 +1012,7 @@ static BOOL CreateNewValue(HKEY hRootKey, LPCWSTR pszKeyPath, DWORD dwType)
         ListView_SetItemState(g_pChildWnd->hListWnd, iIndex,
                               LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
         ListView_EnsureVisible(g_pChildWnd->hListWnd, iIndex, FALSE);
+        SetFocus(g_pChildWnd->hListWnd);
         (void)ListView_EditLabel(g_pChildWnd->hListWnd, iIndex);
     }
 

@@ -30,8 +30,5 @@
 #define CC_READ_AHEAD_MAX           (8 * 1024 * 1024)
 #define CC_SEQUENTIAL_HITS          2
 
-#define CC_LAZY_DIVISOR             8
-#define CC_LAZY_MIN_PAGES           16
-
 C_ASSERT(CC_VIEW_PAGES <= 64);
 C_ASSERT((CC_LRU_SHARDS & (CC_LRU_SHARDS - 1)) == 0);

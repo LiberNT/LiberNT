@@ -10,6 +10,7 @@
 typedef struct _PROTOCOL_BINDING {
     LIST_ENTRY                    ListEntry;        /* Entry on global list */
     KSPIN_LOCK                    Lock;             /* Protecting spin lock */
+    EX_RUNDOWN_REF                Rundown;
     NDIS_PROTOCOL_CHARACTERISTICS Chars;            /* Characteristics */
     WORK_QUEUE_ITEM               WorkItem;         /* Work item */
     LIST_ENTRY                    AdapterListHead;  /* List of adapter bindings */
@@ -71,6 +72,11 @@ typedef struct _NDIS_UNBIND_CONTEXT {
     NDIS_STATUS Status;
 } NDIS_UNBIND_CONTEXT, *PNDIS_UNBIND_CONTEXT;
 
+typedef struct _NDIS_BIND_CONTEXT {
+    KEVENT      Event;
+    NDIS_STATUS Status;
+} NDIS_BIND_CONTEXT, *PNDIS_BIND_CONTEXT;
+
 PLOGICAL_ADAPTER
 Ndis6AdapterFromBindingHandle(
     NDIS_HANDLE NdisBindingHandle);
@@ -117,5 +123,13 @@ ndisUnbindProtocolsFromAdapter(IN PLOGICAL_ADAPTER Adapter);
 VOID
 NTAPI
 ndisQueueProtocolBinding(VOID);
+
+NTSTATUS
+NTAPI
+ndisReferenceAllProtocols(OUT PPROTOCOL_BINDING **Snapshot, OUT PULONG Count);
+
+VOID
+NTAPI
+ndisDereferenceProtocols(IN PPROTOCOL_BINDING *Snapshot, IN ULONG Count);
 
 /* EOF */

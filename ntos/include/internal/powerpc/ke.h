@@ -18,19 +18,6 @@
  * controller is deferred only at this device level or higher. */
 #define KI_PPC_EXTERNAL_IRQL (IPI_LEVEL - 2)
 
-FORCEINLINE
-ULONG64
-ReadTimeStampCounter(VOID)
-{
-    ULONG Upper, Lower, Check;
-
-    do
-    {
-        __asm__ __volatile__("mftbu %0\n\tmftb %1\n\tmftbu %2" : "=r"(Upper), "=r"(Lower), "=r"(Check));
-    } while (Upper != Check);
-    return ((ULONG64)Upper << 32) | Lower;
-}
-
 /*
  * Trap model. Interrupts enter little-endian real mode (MSR[ILE]). The
  * vector code is copied to physical 0x100 and finds the PCR through SPRG1
@@ -411,8 +398,11 @@ extern PCONTEXT KiProcessorContext[MAXIMUM_PROCESSORS];
 #define KI_PRCB_CPU_TYPE_OFFSET 0
 #define KI_PRCB_VENDOR_STRING_OFFSET 0
 #define KI_PRCB_CONTEXT_OFFSET 0
+#define KI_DEBUGGER_DATA_FIELDS .PaeEnabled = FALSE
+#define KiQueryProcessorCycles() 0ULL
 #define KiClockTickSuspended(Prcb) FALSE
 #define KiClockTimerInserted(DueTime) ((VOID)(DueTime))
 #define KiRefreshProcessorRunTime(Prcb) ((VOID)(Prcb))
 #define KiQueryEffectiveProcessorMhz(Number) (KiProcessorBlock[(Number)]->MHz)
-#define KiQueryClockTickBaseline(Counter, Remainder) (*(Counter) = KeQueryPerformanceCounter(NULL), *(Remainder) = 0)
+#define KiQueryClockTickBaseline(Counter, Remainder, Stopped) KiQueryClockCatchUpBaseline(Counter, Remainder, Stopped)
+#define KiQueryClockStoppedTicks() (KdTimerDifference.QuadPart)

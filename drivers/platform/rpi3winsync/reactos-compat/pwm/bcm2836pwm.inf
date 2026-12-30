@@ -8,10 +8,15 @@ Provider=%ProviderString%
 DefaultDestDir=12
 
 [Manufacturer]
-%MSFT%=Standard,NTarm64
+%MSFT%=Standard,NTarm,NTarm64
+
+[Standard.NTarm]
+%bcm2836pwm.DeviceDesc%=bcm2836pwm_Device,ACPI\BCM2844
+%bcm2836pwm.DeviceDesc%=bcm2836pwm_Device,FDT\brcm_bcm2835-pwm
 
 [Standard.NTarm64]
 %bcm2836pwm.DeviceDesc%=bcm2836pwm_Device,ACPI\BCM2844
+%bcm2836pwm.DeviceDesc%=bcm2836pwm_Device,FDT\brcm_bcm2835-pwm
 
 [bcm2836pwm_Device.NT]
 CopyFiles=Drivers_Dir

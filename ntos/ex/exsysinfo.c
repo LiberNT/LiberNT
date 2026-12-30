@@ -101,9 +101,10 @@ ExpQueryProcessorBrandString(
     RtlInitEmptyUnicodeString(&Name, Wide, sizeof(Wide) - sizeof(WCHAR));
 
     RtlZeroMemory(Table, sizeof(Table));
-    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[0].Name = L"ProcessorNameString";
     Table[0].EntryContext = &Name;
+    Table[0].DefaultType = (REG_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     /* Every architecture records the processor's own name there while it boots */
     if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE,
@@ -143,12 +144,14 @@ ExpQueryDynamicTimeZone(
                               sizeof(Dynamic->TimeZoneKeyName) - sizeof(WCHAR));
 
     RtlZeroMemory(Table, sizeof(Table));
-    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[0].Name = L"TimeZoneKeyName";
     Table[0].EntryContext = &KeyName;
-    Table[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].DefaultType = (REG_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    Table[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[1].Name = L"DynamicDaylightTimeDisabled";
     Table[1].EntryContext = &Disabled;
+    Table[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     (VOID)RtlQueryRegistryValues(RTL_REGISTRY_CONTROL,
                                  L"TimeZoneInformation",
@@ -333,8 +336,11 @@ ExpQueryModuleInformationWorker(
     ANSI_STRING Ansi;
     NTSTATUS Status = STATUS_SUCCESS;
 
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(ReturnLength != NULL);
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(&PsLoadedModuleResource, TRUE);
+    ASSERT(ExIsResourceAcquiredSharedLite(&PsLoadedModuleResource) != 0);
 
     for (Entry = PsLoadedModuleList.Flink;
          Entry != &PsLoadedModuleList;
@@ -359,6 +365,7 @@ ExpQueryModuleInformationWorker(
     Fit = min(Count,
               (Length - FIELD_OFFSET(RTL_PROCESS_MODULES, Modules)) /
                   (ULONG)sizeof(RTL_PROCESS_MODULE_INFORMATION));
+    ASSERT(Fit <= Count);
     if (Fit != Count) Status = STATUS_INFO_LENGTH_MISMATCH;
 
     Modules->NumberOfModules = Count;
@@ -371,16 +378,15 @@ ExpQueryModuleInformationWorker(
 
         Module = CONTAINING_RECORD(Entry, KLDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
 
-        RtlZeroMemory(Info, sizeof(*Info));
-
-        Info->Section = 0;
-        Info->MappedBase = NULL;
+        /* Windows leaves Section and MappedBase untouched. */
         Info->ImageBase = Module->DllBase;
         Info->ImageSize = Module->SizeOfImage;
         Info->Flags = Module->Flags;
         Info->LoadOrderIndex = (USHORT)Index;
         Info->InitOrderIndex = 0;
         Info->LoadCount = Module->LoadCount;
+        Info->OffsetToFileName = 0;
+        RtlZeroMemory(Info->FullPathName, sizeof(Info->FullPathName));
 
         Ansi.Buffer = Info->FullPathName;
         Ansi.Length = 0;
@@ -493,7 +499,7 @@ VOID NTAPI ExpFreeCapturedUnicodeString(_Inout_ PUNICODE_STRING);
 
 /* The classes served by this subsystem's other files */
 NTSTATUS NTAPI ExpQueryProcessInformation(_Out_opt_ PVOID, _In_ ULONG,
-    _Out_ PULONG, _In_ BOOLEAN, _In_ ULONG, _In_ BOOLEAN);
+    _Out_ PULONG, _In_ BOOLEAN, _In_ BOOLEAN, _In_ ULONG, _In_ BOOLEAN);
 NTSTATUS NTAPI ExpQueryProcessIdInformation(
     _Inout_ PSYSTEM_PROCESS_ID_INFORMATION);
 NTSTATUS NTAPI ExpQuerySessionProcessInformation(
@@ -1130,12 +1136,14 @@ NtQuerySystemInformation(
             case SystemExtendedProcessInformation:
             case SystemFullProcessInformation:
             {
+                /* TODO: the full form adds the user, package and app id strings the extension's offsets name */
                 Status = ExpQueryProcessInformation(
                              SystemInformation,
                              Length,
                              &ResultLength,
                              (BOOLEAN)(SystemInformationClass !=
                                        SystemProcessInformation),
+                             TRUE,
                              0,
                              FALSE);
                 break;
@@ -1210,6 +1218,31 @@ NtQuerySystemInformation(
                 Status = ExpQueryPerformanceInformation(SystemInformation,
                                                         Length,
                                                         &ResultLength);
+                break;
+            }
+
+            case SystemBasicPerformanceInformation:
+            {
+                struct
+                {
+                    SIZE_T AvailablePages;
+                    SIZE_T CommittedPages;
+                    SIZE_T CommitLimit;
+                    SIZE_T PeakCommitment;
+                } Information;
+
+                ResultLength = sizeof(Information);
+                if (Length != ResultLength)
+                {
+                    Status = STATUS_INFO_LENGTH_MISMATCH;
+                    break;
+                }
+
+                Information.AvailablePages = MmQueryAvailablePages();
+                Information.CommittedPages = MmQuerySystemCommitCharge(&Information.PeakCommitment);
+                Information.CommitLimit = MmTotalCommitLimit;
+                RtlCopyMemory(SystemInformation, &Information, sizeof(Information));
+                Status = STATUS_SUCCESS;
                 break;
             }
 
@@ -1333,8 +1366,7 @@ NtQuerySystemInformation(
                     break;
                 }
 
-                /* TODO: kernel-mode code integrity is not enforced, so no option is reported */
-                ((PSYSTEM_CODEINTEGRITY_INFORMATION)SystemInformation)->CodeIntegrityOptions = 0;
+                ((PSYSTEM_CODEINTEGRITY_INFORMATION)SystemInformation)->CodeIntegrityOptions = MmQueryCodeIntegrityOptions();
                 Status = STATUS_SUCCESS;
                 break;
             }
@@ -1580,7 +1612,7 @@ NtQuerySystemInformation(
                 /* TODO: the memory manager keeps no free count per node, so a machine with several nodes reports all of it on node 0 */
                 for (Node = 0; Node < Room; Node++)
                 {
-                    Numa->AvailableMemory[Node] = (Node == 0) ? ((ULONGLONG)MmAvailablePages << PAGE_SHIFT) : 0;
+                    Numa->AvailableMemory[Node] = (Node == 0) ? ((ULONGLONG)MmQueryAvailablePages() << PAGE_SHIFT) : 0;
                 }
 
                 ResultLength = Header + Room * sizeof(Numa->AvailableMemory[0]);
@@ -2261,21 +2293,12 @@ NtSetSystemInformation(
 
             case SystemMemoryListInformation:
             {
-                if (Length != sizeof(ULONG))
-                {
+                if (Length < sizeof(ULONG))
                     Status = STATUS_INFO_LENGTH_MISMATCH;
-                    break;
-                }
-
-                if (!SeSinglePrivilegeCheck(SeProfileSingleProcessPrivilege,
-                                            PreviousMode))
-                {
-                    Status = STATUS_ACCESS_DENIED;
-                    break;
-                }
-
-                /* TODO: the page lists cannot be emptied on request. */
-                Status = STATUS_NOT_IMPLEMENTED;
+                else if (SystemInformation == NULL)
+                    Status = STATUS_ACCESS_VIOLATION;
+                else
+                    Status = MmSetMemoryListInformation(*(PULONG)SystemInformation, PreviousMode);
                 break;
             }
 
@@ -2348,6 +2371,93 @@ NtSetSystemInformation(
 
 /* ENVIRONMENT VARIABLES ******************************************************/
 
+/* Without EFI: the value comes with its terminator but is counted without it, and a value that does not fit reports a zero length */
+static
+NTSTATUS
+ExpQueryArcEnvironmentValue(
+    _In_ PUNICODE_STRING Name,
+    _Out_writes_bytes_(Length) PWSTR Value,
+    _In_ ULONG Length,
+    _Out_opt_ PULONG ReturnLength)
+{
+    ANSI_STRING AnsiName;
+    ANSI_STRING AnsiValue;
+    UNICODE_STRING Contents;
+    USHORT Capacity;
+    PCHAR Buffer;
+    ARC_STATUS ArcStatus;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(ExpFirmwareType != FirmwareTypeUefi);
+
+    Capacity = (USHORT)min(max(Length / sizeof(WCHAR), 1), MAXUSHORT);
+
+    Status = RtlUnicodeStringToAnsiString(&AnsiName, Name, TRUE);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    Buffer = ExAllocatePoolZero(PagedPool, Capacity, EXP_SYSINFO_TAG);
+    if (Buffer == NULL)
+    {
+        RtlFreeAnsiString(&AnsiName);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    ArcStatus = HalGetEnvironmentVariable(AnsiName.Buffer, Capacity, Buffer);
+    RtlFreeAnsiString(&AnsiName);
+
+    if (ArcStatus != ESUCCESS)
+    {
+        ExFreePoolWithTag(Buffer, EXP_SYSINFO_TAG);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    if (Buffer[Capacity - 1] != ANSI_NULL)
+    {
+        ExFreePoolWithTag(Buffer, EXP_SYSINFO_TAG);
+        ExpReportLength(ReturnLength, 0);
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    RtlInitAnsiString(&AnsiValue, Buffer);
+    Status = RtlAnsiStringToUnicodeString(&Contents, &AnsiValue, TRUE);
+    ExFreePoolWithTag(Buffer, EXP_SYSINFO_TAG);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    ASSERT((Contents.Length % sizeof(WCHAR)) == 0);
+    if ((ULONG)Contents.Length + sizeof(WCHAR) > Length)
+    {
+        RtlFreeUnicodeString(&Contents);
+        ExpReportLength(ReturnLength, 0);
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    _SEH2_TRY
+    {
+        RtlCopyMemory(Value, Contents.Buffer, Contents.Length);
+        Value[Contents.Length / sizeof(WCHAR)] = UNICODE_NULL;
+
+        if (ReturnLength != NULL)
+        {
+            *ReturnLength = Contents.Length;
+        }
+    }
+    _SEH2_EXCEPT(ExSystemExceptionFilter())
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    RtlFreeUnicodeString(&Contents);
+    return Status;
+}
+
 /*
  * The older form of the firmware variable interface. It names no vendor, so the
  * variable is looked for under the firmware's own, and it carries its value as
@@ -2391,6 +2501,13 @@ NtQuerySystemEnvironmentValue(
     Status = ExpCaptureUnicodeString(&Name, VariableName);
     if (!NT_SUCCESS(Status))
     {
+        return Status;
+    }
+
+    if (ExpFirmwareType != FirmwareTypeUefi)
+    {
+        Status = ExpQueryArcEnvironmentValue(&Name, Value, Length, ReturnLength);
+        ExpFreeCapturedUnicodeString(&Name);
         return Status;
     }
 
@@ -2508,6 +2625,11 @@ NtQuerySystemEnvironmentValueEx(
         return STATUS_PRIVILEGE_NOT_HELD;
     }
 
+    if (ExpFirmwareType != FirmwareTypeUefi)
+    {
+        return STATUS_NOT_IMPLEMENTED;
+    }
+
     if ((VendorGuid == NULL) || (ReturnLength == NULL))
     {
         return STATUS_INVALID_PARAMETER;
@@ -2617,14 +2739,14 @@ NtSetSystemEnvironmentValueEx(
 
     PAGED_CODE();
 
-    if (!SeSinglePrivilegeCheck(SeSystemEnvironmentPrivilege, PreviousMode))
-    {
-        return STATUS_PRIVILEGE_NOT_HELD;
-    }
-
     if (ExpFirmwareType != FirmwareTypeUefi)
     {
         return STATUS_NOT_IMPLEMENTED;
+    }
+
+    if (!SeSinglePrivilegeCheck(SeSystemEnvironmentPrivilege, PreviousMode))
+    {
+        return STATUS_PRIVILEGE_NOT_HELD;
     }
 
     if (ValueLength > EXP_FIRMWARE_VALUE_MAXIMUM)
@@ -2632,7 +2754,8 @@ NtSetSystemEnvironmentValueEx(
         return STATUS_INVALID_PARAMETER_4;
     }
 
-    if ((VendorGuid == NULL) || ((Value == NULL) && (ValueLength != 0)))
+    if ((VendorGuid == NULL) || ((Value == NULL) && (ValueLength != 0)) ||
+        !(Attributes & VARIABLE_ATTRIBUTE_NON_VOLATILE))
     {
         return STATUS_INVALID_PARAMETER;
     }

@@ -537,7 +537,7 @@ ObpLookupObjectName(
     _Out_ POBP_LOOKUP_CONTEXT LookupContext,
     _Out_ PVOID *FoundObject)
 {
-    KPROCESSOR_MODE CheckMode = AccessMode;
+    KPROCESSOR_MODE CheckMode;
     UNICODE_STRING Component;
     POBJECT_HEADER Header;
     POBJECT_TYPE FoundType;
@@ -546,6 +546,9 @@ ObpLookupObjectName(
     PVOID Object;
 
     PAGED_CODE();
+
+    CheckMode = (Attributes & OBJ_FORCE_ACCESS_CHECK) ? UserMode : AccessMode;
+    ASSERT(CheckMode == AccessMode || AccessMode == KernelMode);
 
     RtlInitEmptyUnicodeString(&Component, NULL, 0);
     *FoundObject = NULL;
@@ -556,9 +559,6 @@ ObpLookupObjectName(
 
     if (ObpCaseInsensitive && (ObjectType == NULL || ObjectType->TypeInfo.CaseInsensitive))
         Attributes |= OBJ_CASE_INSENSITIVE;
-
-    /* An insertion is the kernel naming an object it already owns */
-    if (InsertObject != NULL) CheckMode = KernelMode;
 
     /* A lone separator names the root itself, which hangs from nothing: the
      * first directory created under that name becomes the root */
@@ -665,8 +665,23 @@ ObpLookupObjectName(
                 break;
             }
 
+            if (CheckMode != KernelMode &&
+                !ObCheckCreateObjectAccess(Walk.Directory,
+                                           (ObpGetObjectTypeFromHeader(OBJECT_TO_OBJECT_HEADER(InsertObject)) ==
+                                            ObpDirectoryObjectType) ?
+                                           DIRECTORY_CREATE_SUBDIRECTORY : DIRECTORY_CREATE_OBJECT,
+                                           AccessState,
+                                           &Component,
+                                           FALSE,
+                                           CheckMode,
+                                           &AccessStatus))
+            {
+                Status = AccessStatus;
+                break;
+            }
+
             if (!ObpMayInsertGlobalName(Walk.Directory, InsertObject,
-                                        &Component, Attributes, AccessMode))
+                                        &Component, Attributes, CheckMode))
             {
                 Status = STATUS_ACCESS_DENIED;
                 break;
@@ -746,9 +761,9 @@ ObpLookupObjectName(
             break;
         }
 
-        /* Walking through a directory needs the right to traverse it */
+        /* Walking through a directory needs the right to traverse it; a creation passes the one it leaves */
         if (CheckMode != KernelMode &&
-            !ObpCheckTraverseAccess(Object,
+            !ObpCheckTraverseAccess((InsertObject != NULL) ? Walk.Directory : Object,
                                     DIRECTORY_TRAVERSE,
                                     AccessState,
                                     TRUE,

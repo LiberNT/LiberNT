@@ -1,4 +1,4 @@
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /*
  *                 Shell basics
  *
@@ -1219,7 +1219,7 @@ HRESULT WINAPI SHCreateDataObject(PCIDLIST_ABSOLUTE pidl_folder, UINT count, PCU
     FIXME("%p %d %p %p %s %p: stub\n", pidl_folder, count, pidl_array, object, debugstr_guid(riid), ppv);
     return E_NOTIMPL;
 }
-#else /* __REACTOS__ */
+#else /* __LIBERNT__ */
 /*
  *                 Shell basics
  *
@@ -1839,9 +1839,6 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path,DWORD dwFileAttributes,
             uGilFlags |= GIL_FORSHORTCUT;
     }
 
-    if (flags & SHGFI_OVERLAYINDEX)
-        FIXME("SHGFI_OVERLAYINDEX unhandled\n");
-
     if (flags & SHGFI_SELECTED)
         FIXME("set icon to selected, stub\n");
 
@@ -1998,6 +1995,23 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path,DWORD dwFileAttributes,
             psfi->hIcon = ImageList_GetIcon( small_icons, psfi->iIcon, ILD_NORMAL);
         else
             psfi->hIcon = ImageList_GetIcon( big_icons, psfi->iIcon, ILD_NORMAL);
+    }
+
+    if (SUCCEEDED(hr) && (flags & SHGFI_ICON) && (flags & SHGFI_OVERLAYINDEX))
+    {
+        IShellIconOverlay *psio;
+        INT overlay = -1;
+
+        if (psfParent && SUCCEEDED(IShellFolder_QueryInterface(psfParent, &IID_IShellIconOverlay, (void **)&psio)))
+        {
+            if (IShellIconOverlay_GetOverlayIndex(psio, pidlLast, &overlay) != S_OK)
+                overlay = -1;
+            IShellIconOverlay_Release(psio);
+        }
+        if (overlay <= 0 && SHELL_IsShortcut(pidlLast))
+            overlay = SHGetIconOverlayIndexW(NULL, IDO_SHGIOI_LINK);
+        if (overlay > 0)
+            psfi->iIcon = (psfi->iIcon & 0x00FFFFFF) | (overlay << 24);
     }
 
     if (flags & ~SHGFI_KNOWN_FLAGS)
@@ -2211,7 +2225,7 @@ VOID WINAPI Printers_UnregisterWindow(HANDLE hClassPidl, HWND hwnd)
 typedef struct
 {
     LPCWSTR  szApp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPCWSTR  szOSVersion;
 #endif
     LPCWSTR  szOtherStuff;
@@ -2314,7 +2328,7 @@ INT_PTR CALLBACK AboutAuthorsDlgProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define ABOUT_BAND_EDGE  RGB(198, 212, 223)
 #define ABOUT_BAND_NOTE  RGB(58, 64, 66)
 
@@ -2346,7 +2360,7 @@ static HFONT AboutCreateBandFont(HDC hdc, INT CapHeight, INT Weight)
  */
 static INT_PTR CALLBACK AboutDlgProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
     static const WCHAR szLogoCopyright[] = L"\u00A9 2026 LiberNT Team & Contributors";
     static HWND    hWndAuthors;
@@ -2564,7 +2578,7 @@ static INT_PTR CALLBACK AboutDlgProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM
             break;
     }
 
-#endif // __REACTOS__
+#endif // __LIBERNT__
 
     return 0;
 }
@@ -2610,7 +2624,7 @@ BOOL WINAPI ShellAboutW( HWND hWnd, LPCWSTR szApp, LPCWSTR szOtherStuff,
     HRSRC hRes;
     DLGTEMPLATE *DlgTemplate;
     BOOL bRet;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR szVersionString[256];
     WCHAR szFormat[256];
 #endif
@@ -2626,14 +2640,14 @@ BOOL WINAPI ShellAboutW( HWND hWnd, LPCWSTR szApp, LPCWSTR szOtherStuff,
     if(!DlgTemplate)
         return FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Output the version OS kernel strings */
     LoadStringW(shell32_hInstance, IDS_ABOUT_VERSION_STRING, szFormat, _countof(szFormat));
     StringCchPrintfW(szVersionString, _countof(szVersionString), szFormat, KERNEL_VERSION_STR, KERNEL_VERSION_BUILD_STR);
 #endif
 
     info.szApp        = szApp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     info.szOSVersion  = szVersionString;
 #endif
     info.szOtherStuff = szOtherStuff;
@@ -2660,4 +2674,4 @@ HRESULT WINAPI SHLoadNonloadedIconOverlayIdentifiers( VOID )
     FIXME("stub\n");
     return S_OK;
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

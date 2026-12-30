@@ -16,6 +16,7 @@ HKR,,Icon,0,"-24"
 HKR,,NoInstallClass,0,1
 
 [ClassInstall32.NT]
+AddProperty=ClassProperties.AddProperty
 AddReg=HIDClass.NT.AddReg
 
 [Manufacturer]
@@ -37,6 +38,7 @@ AddReg=HIDClass.NT.AddReg
 %HID.DeviceDesc% = HID_Inst,GENERIC_HID_DEVICE
 %HID.DeviceDesc% = HID_Inst,USB\Class_03&SubClass_01
 %HID.DeviceDesc% = HID_Inst,USB\Class_03
+%HID_DEVICE_SYSTEM_GAME%=HID_Raw_Inst,, HID_DEVICE_SYSTEM_GAME
 %HID_DEVICE%=HID_Raw_Inst,, HID_DEVICE
 
 ;---------------------------- HID RAW DEVICE ----------------------------
@@ -71,6 +73,11 @@ ErrorControl = 1
 ServiceBinary = %12%\hidusb.sys
 LoadOrderGroup = Extended Base
 
+[ClassProperties.AddProperty]
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},3,0x11,,1
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},4,0x11,,1
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},6,0x11,,1
+
 [Strings]
 ; Non-localizable
 ReactOS="LiberNT Project"
@@ -83,6 +90,7 @@ HID.ClassName="Human Interface Devices"
 StdMfg="(Standard Human Interface Devices)"
 HID.DeviceDesc="USB Human Interface Device"
 HID_DEVICE="HID-compatible Device"
+HID_DEVICE_SYSTEM_GAME="HID-compliant game controller"
 
 USB\VID_045E&PID_0009.DeviceDesc="Microsoft IntelliMouse (USB)"
 USB\VID_045E&PID_001E.DeviceDesc="Microsoft IntelliMouse Explorer (USB)"
@@ -100,6 +108,17 @@ HID.ClassName="人性化介面裝置"
 StdMfg="（標準人性化介面裝置）"
 HID.DeviceDesc="USB 人性化介面裝置"
 HID_DEVICE="HID 相容裝置"
+ReactOS = "LiberNT 專案"
+HID_DEVICE_SYSTEM_GAME = "符合 HID 標準的遊戲控制器"
+USB\VID_045E&PID_0009.DeviceDesc = "Microsoft IntelliMouse (USB)"
+USB\VID_045E&PID_001E.DeviceDesc = "Microsoft IntelliMouse Explorer (USB)"
+USB\VID_045E&PID_0023.DeviceDesc = "Microsoft Trackball Optical (USB)"
+USB\VID_045E&PID_0024.DeviceDesc = "Microsoft Trackball Explorer (USB)"
+USB\VID_045E&PID_0025.DeviceDesc = "Microsoft IntelliMouse mit IntelliEye (USB)"
+USB\VID_045E&PID_0029.DeviceDesc = "Microsoft IntelliMouse Web (USB)"
+USB\VID_045E&PID_0039.DeviceDesc = "Microsoft IntelliMouse Optical (USB)"
+USB\VID_045E&PID_0040.DeviceDesc = "Microsoft Wheel Mouse Optical (USB)"
+USB\VID_045E&PID_0047.DeviceDesc = "Microsoft IntelliMouse Explorer 3.0 (USB)"
 
 [Strings.0405]
 HID.ClassName="Zařízení standardu HID"
@@ -152,6 +171,17 @@ HID.ClassName="人体学接口设备"
 StdMfg="(标准人体学接口设备)"
 HID.DeviceDesc="USB 人体学接口设备"
 HID_DEVICE="HID 兼容设备"
+ReactOS = "LiberNT 项目"
+HID_DEVICE_SYSTEM_GAME = "符合 HID 标准的游戏控制器"
+USB\VID_045E&PID_0009.DeviceDesc = "Microsoft IntelliMouse (USB)"
+USB\VID_045E&PID_001E.DeviceDesc = "Microsoft IntelliMouse Explorer (USB)"
+USB\VID_045E&PID_0023.DeviceDesc = "Microsoft Trackball Optical (USB)"
+USB\VID_045E&PID_0024.DeviceDesc = "Microsoft Trackball Explorer (USB)"
+USB\VID_045E&PID_0025.DeviceDesc = "Microsoft IntelliMouse mit IntelliEye (USB)"
+USB\VID_045E&PID_0029.DeviceDesc = "Microsoft IntelliMouse Web (USB)"
+USB\VID_045E&PID_0039.DeviceDesc = "Microsoft IntelliMouse Optical (USB)"
+USB\VID_045E&PID_0040.DeviceDesc = "Microsoft Wheel Mouse Optical (USB)"
+USB\VID_045E&PID_0047.DeviceDesc = "Microsoft IntelliMouse Explorer 3.0 (USB)"
 
 [Strings.0816]
 HID.ClassName="Dispositivos de interface humana"

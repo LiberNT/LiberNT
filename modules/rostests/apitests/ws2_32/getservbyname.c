@@ -7,6 +7,36 @@
 
 #include "ws2_32.h"
 
+static DWORD CountHeapBlocks(void)
+{
+    PROCESS_HEAP_ENTRY entry = {0};
+    HANDLE heap = GetProcessHeap();
+    DWORD blocks = 0, error;
+
+    if (!HeapLock(heap))
+        return MAXDWORD;
+    while (HeapWalk(heap, &entry))
+        if (entry.wFlags & PROCESS_HEAP_ENTRY_BUSY)
+            blocks++;
+    error = GetLastError();
+    HeapUnlock(heap);
+    return error == ERROR_NO_MORE_ITEMS ? blocks : MAXDWORD;
+}
+
+static void TestLookupCleanup(void)
+{
+    DWORD before, after;
+
+    getservbyname("http", "tcp");
+    getservbyname("libernt-no-such-service", "tcp");
+    before = CountHeapBlocks();
+    getservbyname("http", "tcp");
+    getservbyname("libernt-no-such-service", "tcp");
+    after = CountHeapBlocks();
+    ok(before != MAXDWORD && after != MAXDWORD, "HeapWalk failed\n");
+    ok(after == before, "Heap use grew from %lu to %lu busy blocks\n", before, after);
+}
+
 START_TEST(getservbyname)
 {
     WSADATA WsaData;
@@ -133,6 +163,7 @@ START_TEST(getservbyname)
         } while (Tests[i].Protos[Proto++].Proto != NULL);
     }
 
+    TestLookupCleanup();
     Error = WSACleanup();
     ok_dec(Error, 0);
 }

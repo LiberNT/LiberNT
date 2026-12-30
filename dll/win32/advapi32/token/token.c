@@ -343,3 +343,56 @@ GetSiteSidFromToken(IN HANDLE TokenHandle)
     RtlFreeHeap(RtlGetProcessHeap(), 0, RestrictedSids);
     return PSiteSid;
 }
+
+BOOL
+WINAPI
+IsTokenUntrusted(IN HANDLE TokenHandle)
+{
+    GENERIC_MAPPING Mapping = { 1, 2, 0, 3 };
+    PRIVILEGE_SET Privileges = { 0 };
+    DWORD PrivilegesLength = sizeof(Privileges);
+    DWORD Size = 0, Granted = 0, AclSize;
+    BOOL AccessStatus = FALSE;
+    PTOKEN_USER User;
+    PSECURITY_DESCRIPTOR Sd;
+    PACL Acl;
+    HANDLE ThreadToken;
+
+    if (!GetTokenInformation(TokenHandle, TokenUser, NULL, 0, &Size) &&
+        (User = LocalAlloc(LPTR, Size)) != NULL)
+    {
+        if (GetTokenInformation(TokenHandle, TokenUser, User, Size, &Size) &&
+            (Sd = LocalAlloc(LPTR, SECURITY_DESCRIPTOR_MIN_LENGTH)) != NULL)
+        {
+            if (InitializeSecurityDescriptor(Sd, SECURITY_DESCRIPTOR_REVISION))
+            {
+                AclSize = sizeof(ACL) + FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) + GetLengthSid(User->User.Sid);
+                Acl = LocalAlloc(LPTR, AclSize);
+                if (Acl != NULL)
+                {
+                    if (InitializeAcl(Acl, AclSize, ACL_REVISION2) &&
+                        AddAccessAllowedAce(Acl, ACL_REVISION2, 3, User->User.Sid) &&
+                        SetSecurityDescriptorDacl(Sd, TRUE, Acl, FALSE))
+                    {
+                        SetSecurityDescriptorGroup(Sd, User->User.Sid, FALSE);
+                        SetSecurityDescriptorOwner(Sd, User->User.Sid, FALSE);
+                        if (ImpersonateLoggedOnUser(TokenHandle) &&
+                            OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, FALSE, &ThreadToken))
+                        {
+                            if (!AccessCheck(Sd, ThreadToken, 1, &Mapping, &Privileges, &PrivilegesLength,
+                                             &Granted, &AccessStatus))
+                                AccessStatus = FALSE;
+                            CloseHandle(ThreadToken);
+                        }
+                    }
+                    LocalFree(Acl);
+                }
+            }
+            LocalFree(Sd);
+        }
+        LocalFree(User);
+    }
+
+    RevertToSelf();
+    return !AccessStatus;
+}

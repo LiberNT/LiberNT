@@ -1,5 +1,6 @@
 
-add_definitions(${I18N_DEFS})
+separate_arguments(_setup_language_flags NATIVE_COMMAND "${I18N_DEFS}")
+add_compile_options("$<$<COMPILE_LANGUAGE:C>:${_setup_language_flags}>")
 if(_WINKD_)
     add_definitions(-D_WINKD_)
 endif()
@@ -22,9 +23,12 @@ list(APPEND SOURCE
     utils/partlist.c
     utils/regutil.c
     utils/volutil.c
+    bcddev.c
+    efiboot.c
     bootcode.c
     bootsup.c
     fsutil.c
+    hivefile.c
     install.c
     mui.c
     registry.c
@@ -48,5 +52,5 @@ add_dependencies(setuplib xdk) # psdk
 set_module_type(setuplib nativedll)
 target_link_libraries(setuplib vfatlib ntfslib ${PSEH_LIB})
 add_importlibs(setuplib ntdll)
-add_cd_file(TARGET setuplib DESTINATION reactos/system32 NO_CAB FOR bootcd livecd)
+add_cd_file(TARGET setuplib DESTINATION libernt/system32 NO_CAB FOR bootcd livecd)
 add_cd_file(TARGET setuplib DESTINATION ${ARCH}/system32 FOR preinstall)

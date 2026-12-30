@@ -954,6 +954,7 @@ KiArm64EnsureIdentityMapping(_Inout_ PARM64_BOOT_CONTEXT BootContext)
 
     ARM64_DSB(ISHST);
     ARM64_WRITE_SYSREG(TTBR0_EL1, Ttbr0Physical);
+    ARM64_ISB();
     ARM64_DSB(ISH);
     ARM64_TLBI_ALL(VMALLE1IS);
     ARM64_DSB(ISH);

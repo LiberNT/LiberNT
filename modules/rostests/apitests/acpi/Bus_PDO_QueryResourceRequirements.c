@@ -153,6 +153,36 @@ AcpiGetPossibleResources (
     return AE_OK;
 }
 
+/* HAL functions (mock) */
+#ifndef NTHALAPI
+#define NTHALAPI
+#endif
+#include <libernt/hal/acpi_pci.h>
+
+static ULONG InterruptShapeCount;
+static struct
+{
+    ULONG Gsi;
+    UCHAR Polarity;
+    UCHAR TriggerMode;
+} InterruptShapes[8];
+
+VOID
+NTAPI
+HalpSetAcpiInterruptShape(
+    _In_ ULONG Gsi,
+    _In_ UCHAR Polarity,
+    _In_ UCHAR TriggerMode)
+{
+    ok(InterruptShapeCount < RTL_NUMBER_OF(InterruptShapes), "Unexpected interrupt shape for GSI 0x%lx\n", Gsi);
+    if (InterruptShapeCount >= RTL_NUMBER_OF(InterruptShapes))
+        return;
+    InterruptShapes[InterruptShapeCount].Gsi = Gsi;
+    InterruptShapes[InterruptShapeCount].Polarity = Polarity;
+    InterruptShapes[InterruptShapeCount].TriggerMode = TriggerMode;
+    InterruptShapeCount++;
+}
+
 #define END_TAG_LENGTH ((12 + sizeof(ACPI_SIZE) - 1) & ~(sizeof(ACPI_SIZE) - 1))
 #define BuspGetCurrentResources AcpiGetCurrentResources
 #define BuspGetPossibleResources AcpiGetPossibleResources
@@ -622,4 +652,172 @@ START_TEST(Bus_PDO_QueryResourceRequirements)
     ExFreePoolWithTag(ReqList, 'RpcA');
     CurrentBuffer.Pointer = NULL;
     CurrentBuffer.Length = 0;
+
+    /* Every interrupt of a current extended interrupt descriptor is consumed */
+    AcpiCallExpected = TRUE;
+    Irp.IoStatus.Status = STATUS_WAIT_0 + 17;
+    Irp.IoStatus.Information = 0;
+    DeviceData.AcpiHandle = CorrectHandle;
+    DeviceData.HardwareIDs = L"BCM2845\0";
+    Resource = ResourcesBuffer;
+    RtlZeroMemory(Resource, sizeof(*Resource));
+    Resource->Type = ACPI_RESOURCE_TYPE_EXTENDED_IRQ;
+    Resource->Length = FIELD_OFFSET(ACPI_RESOURCE, Data) + FIELD_OFFSET(ACPI_RESOURCE_EXTENDED_IRQ, Interrupts[4]);
+    Resource->Data.ExtendedIrq.ProducerConsumer = ACPI_CONSUMER;
+    Resource->Data.ExtendedIrq.Triggering = ACPI_LEVEL_SENSITIVE;
+    Resource->Data.ExtendedIrq.Polarity = ACPI_ACTIVE_HIGH;
+    Resource->Data.ExtendedIrq.Shareable = ACPI_SHARED;
+    Resource->Data.ExtendedIrq.InterruptCount = 4;
+    Resource->Data.ExtendedIrq.Interrupts[0] = 0x51;
+    Resource->Data.ExtendedIrq.Interrupts[1] = 0x52;
+    Resource->Data.ExtendedIrq.Interrupts[2] = 0x53;
+    Resource->Data.ExtendedIrq.Interrupts[3] = 0x54;
+    Resource = ACPI_NEXT_RESOURCE(Resource);
+    Resource->Type = ACPI_RESOURCE_TYPE_END_TAG;
+    Resource->Length = END_TAG_LENGTH;
+    Resource++;
+    PossibleBuffer.Pointer = NULL;
+    PossibleBuffer.Length = 0;
+    CurrentBuffer.Pointer = ResourcesBuffer;
+    CurrentBuffer.Length = (ULONG_PTR)Resource - (ULONG_PTR)ResourcesBuffer;
+    Status = Bus_PDO_QueryResourceRequirements(&DeviceData, &Irp);
+    ok(Status == STATUS_SUCCESS, "Status = 0x%lx\n", Status);
+    ReqList = (PVOID)Irp.IoStatus.Information;
+    ok(ReqList != NULL, "ReqList is NULL\n");
+    if (ReqList == NULL)
+    {
+        skip("No ReqList\n");
+        return;
+    }
+    ok(ReqList->AlternativeLists == 1, "AlternativeLists = %lu\n", ReqList->AlternativeLists);
+    ok(ReqList->List[0].Count == 4, "List[0].Count = %lu\n", ReqList->List[0].Count);
+    expect_irq(&ReqList->List[0].Descriptors[0], IO_RESOURCE_PREFERRED, CmResourceShareShared, 0x51, 0x51);
+    expect_irq(&ReqList->List[0].Descriptors[1], IO_RESOURCE_PREFERRED, CmResourceShareShared, 0x52, 0x52);
+    expect_irq(&ReqList->List[0].Descriptors[2], IO_RESOURCE_PREFERRED, CmResourceShareShared, 0x53, 0x53);
+    expect_irq(&ReqList->List[0].Descriptors[3], IO_RESOURCE_PREFERRED, CmResourceShareShared, 0x54, 0x54);
+    ok_int(ReqList->ListSize, (ULONG_PTR)&ReqList->List[0].Descriptors[4] - (ULONG_PTR)ReqList);
+    ExFreePoolWithTag(ReqList, 'RpcA');
+
+    /* A possible extended interrupt descriptor offers its interrupts as alternatives */
+    AcpiCallExpected = TRUE;
+    Irp.IoStatus.Status = STATUS_WAIT_0 + 17;
+    Irp.IoStatus.Information = 0;
+    Resource = ResourcesBuffer;
+    RtlZeroMemory(Resource, sizeof(*Resource));
+    Resource->Type = ACPI_RESOURCE_TYPE_EXTENDED_IRQ;
+    Resource->Length = FIELD_OFFSET(ACPI_RESOURCE, Data) + FIELD_OFFSET(ACPI_RESOURCE_EXTENDED_IRQ, Interrupts[2]);
+    Resource->Data.ExtendedIrq.ProducerConsumer = ACPI_CONSUMER;
+    Resource->Data.ExtendedIrq.Triggering = ACPI_LEVEL_SENSITIVE;
+    Resource->Data.ExtendedIrq.Shareable = ACPI_EXCLUSIVE;
+    Resource->Data.ExtendedIrq.InterruptCount = 2;
+    Resource->Data.ExtendedIrq.Interrupts[0] = 0x40;
+    Resource->Data.ExtendedIrq.Interrupts[1] = 0x41;
+    Resource = ACPI_NEXT_RESOURCE(Resource);
+    Resource->Type = ACPI_RESOURCE_TYPE_END_TAG;
+    Resource->Length = END_TAG_LENGTH;
+    Resource++;
+    CurrentBuffer.Pointer = NULL;
+    CurrentBuffer.Length = 0;
+    PossibleBuffer.Pointer = ResourcesBuffer;
+    PossibleBuffer.Length = (ULONG_PTR)Resource - (ULONG_PTR)ResourcesBuffer;
+    Status = Bus_PDO_QueryResourceRequirements(&DeviceData, &Irp);
+    ok(Status == STATUS_SUCCESS, "Status = 0x%lx\n", Status);
+    ReqList = (PVOID)Irp.IoStatus.Information;
+    ok(ReqList != NULL, "ReqList is NULL\n");
+    if (ReqList == NULL)
+    {
+        skip("No ReqList\n");
+        return;
+    }
+    ok(ReqList->List[0].Count == 2, "List[0].Count = %lu\n", ReqList->List[0].Count);
+    expect_irq(&ReqList->List[0].Descriptors[0], IO_RESOURCE_PREFERRED, CmResourceShareDeviceExclusive, 0x40, 0x40);
+    expect_irq(&ReqList->List[0].Descriptors[1], IO_RESOURCE_ALTERNATIVE, CmResourceShareDeviceExclusive, 0x41, 0x41);
+    ExFreePoolWithTag(ReqList, 'RpcA');
+    PossibleBuffer.Pointer = NULL;
+    PossibleBuffer.Length = 0;
+
+    /* The HAL is given the polarity and trigger of every interrupt a device consumes */
+    AcpiCallExpected = TRUE;
+    Irp.IoStatus.Status = STATUS_WAIT_0 + 17;
+    Irp.IoStatus.Information = 0;
+    DeviceData.AcpiHandle = CorrectHandle;
+    DeviceData.HardwareIDs = L"PNP0C50\0";
+    Resource = ResourcesBuffer;
+    RtlZeroMemory(Resource, sizeof(*Resource));
+    Resource->Type = ACPI_RESOURCE_TYPE_EXTENDED_IRQ;
+    Resource->Length = FIELD_OFFSET(ACPI_RESOURCE, Data) + FIELD_OFFSET(ACPI_RESOURCE_EXTENDED_IRQ, Interrupts[1]);
+    Resource->Data.ExtendedIrq.ProducerConsumer = ACPI_CONSUMER;
+    Resource->Data.ExtendedIrq.Triggering = ACPI_LEVEL_SENSITIVE;
+    Resource->Data.ExtendedIrq.Polarity = ACPI_ACTIVE_HIGH;
+    Resource->Data.ExtendedIrq.Shareable = ACPI_EXCLUSIVE;
+    Resource->Data.ExtendedIrq.InterruptCount = 1;
+    Resource->Data.ExtendedIrq.Interrupts[0] = 0x5c;
+    Resource = ACPI_NEXT_RESOURCE(Resource);
+    RtlZeroMemory(Resource, sizeof(*Resource));
+    Resource->Type = ACPI_RESOURCE_TYPE_EXTENDED_IRQ;
+    Resource->Length = FIELD_OFFSET(ACPI_RESOURCE, Data) + FIELD_OFFSET(ACPI_RESOURCE_EXTENDED_IRQ, Interrupts[2]);
+    Resource->Data.ExtendedIrq.ProducerConsumer = ACPI_CONSUMER;
+    Resource->Data.ExtendedIrq.Triggering = ACPI_EDGE_SENSITIVE;
+    Resource->Data.ExtendedIrq.Polarity = ACPI_ACTIVE_LOW;
+    Resource->Data.ExtendedIrq.Shareable = ACPI_EXCLUSIVE;
+    Resource->Data.ExtendedIrq.InterruptCount = 2;
+    Resource->Data.ExtendedIrq.Interrupts[0] = 0x5d;
+    Resource->Data.ExtendedIrq.Interrupts[1] = 0x5e;
+    Resource = ACPI_NEXT_RESOURCE(Resource);
+    RtlZeroMemory(Resource, sizeof(*Resource));
+    Resource->Type = ACPI_RESOURCE_TYPE_EXTENDED_IRQ;
+    Resource->Length = FIELD_OFFSET(ACPI_RESOURCE, Data) + FIELD_OFFSET(ACPI_RESOURCE_EXTENDED_IRQ, Interrupts[1]);
+    Resource->Data.ExtendedIrq.ProducerConsumer = ACPI_PRODUCER;
+    Resource->Data.ExtendedIrq.Triggering = ACPI_LEVEL_SENSITIVE;
+    Resource->Data.ExtendedIrq.Polarity = ACPI_ACTIVE_LOW;
+    Resource->Data.ExtendedIrq.InterruptCount = 1;
+    Resource->Data.ExtendedIrq.Interrupts[0] = 0x5f;
+    Resource = ACPI_NEXT_RESOURCE(Resource);
+    RtlZeroMemory(Resource, sizeof(*Resource));
+    Resource->Type = ACPI_RESOURCE_TYPE_EXTENDED_IRQ;
+    Resource->Length = FIELD_OFFSET(ACPI_RESOURCE, Data) + FIELD_OFFSET(ACPI_RESOURCE_EXTENDED_IRQ, Interrupts[1]);
+    Resource->Data.ExtendedIrq.ProducerConsumer = ACPI_CONSUMER;
+    Resource->Data.ExtendedIrq.Triggering = ACPI_LEVEL_SENSITIVE;
+    Resource->Data.ExtendedIrq.Polarity = ACPI_ACTIVE_LOW;
+    Resource->Data.ExtendedIrq.Shareable = ACPI_EXCLUSIVE;
+    Resource->Data.ExtendedIrq.ResourceSource.StringLength = 6;
+    Resource->Data.ExtendedIrq.ResourceSource.StringPtr = "\\GIO0";
+    Resource->Data.ExtendedIrq.InterruptCount = 1;
+    Resource->Data.ExtendedIrq.Interrupts[0] = 0x10;
+    Resource = ACPI_NEXT_RESOURCE(Resource);
+    Resource->Type = ACPI_RESOURCE_TYPE_END_TAG;
+    Resource->Length = END_TAG_LENGTH;
+    Resource++;
+    PossibleBuffer.Pointer = NULL;
+    PossibleBuffer.Length = 0;
+    CurrentBuffer.Pointer = ResourcesBuffer;
+    CurrentBuffer.Length = (ULONG_PTR)Resource - (ULONG_PTR)ResourcesBuffer;
+    InterruptShapeCount = 0;
+    Status = Bus_PDO_QueryResourceRequirements(&DeviceData, &Irp);
+    ok(Status == STATUS_SUCCESS, "Status = 0x%lx\n", Status);
+    ReqList = (PVOID)Irp.IoStatus.Information;
+    ok(ReqList != NULL, "ReqList is NULL\n");
+    if (ReqList == NULL)
+    {
+        skip("No ReqList\n");
+        return;
+    }
+    ok(ReqList->List[0].Count == 4, "List[0].Count = %lu\n", ReqList->List[0].Count);
+    expect_irq(&ReqList->List[0].Descriptors[0], IO_RESOURCE_PREFERRED, CmResourceShareDeviceExclusive, 0x5c, 0x5c);
+    expect_irq(&ReqList->List[0].Descriptors[1], IO_RESOURCE_PREFERRED, CmResourceShareDeviceExclusive, 0x5d, 0x5d);
+    expect_irq(&ReqList->List[0].Descriptors[2], IO_RESOURCE_PREFERRED, CmResourceShareDeviceExclusive, 0x5e, 0x5e);
+    expect_irq(&ReqList->List[0].Descriptors[3], IO_RESOURCE_PREFERRED, CmResourceShareDeviceExclusive, 0x10, 0x10);
+    ExFreePoolWithTag(ReqList, 'RpcA');
+    CurrentBuffer.Pointer = NULL;
+    CurrentBuffer.Length = 0;
+    ok(InterruptShapeCount == 3, "InterruptShapeCount = %lu\n", InterruptShapeCount);
+    ok_hex(InterruptShapes[0].Gsi, 0x5c);
+    ok_int(InterruptShapes[0].Polarity, HAL_ACPI_POLARITY_HIGH);
+    ok_int(InterruptShapes[0].TriggerMode, HAL_ACPI_TRIGGER_LEVEL);
+    ok_hex(InterruptShapes[1].Gsi, 0x5d);
+    ok_int(InterruptShapes[1].Polarity, HAL_ACPI_POLARITY_LOW);
+    ok_int(InterruptShapes[1].TriggerMode, HAL_ACPI_TRIGGER_EDGE);
+    ok_hex(InterruptShapes[2].Gsi, 0x5e);
+    ok_int(InterruptShapes[2].Polarity, HAL_ACPI_POLARITY_LOW);
+    ok_int(InterruptShapes[2].TriggerMode, HAL_ACPI_TRIGGER_EDGE);
 }

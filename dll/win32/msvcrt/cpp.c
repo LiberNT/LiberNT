@@ -716,6 +716,7 @@ void CDECL terminate(void)
     if (data->terminate_handler) data->terminate_handler();
     abort();
 }
+#endif /* !__UCRTSUPPORT__ */
 
 /******************************************************************
  *		?unexpected@@YAXXZ (MSVCRT.@)
@@ -726,7 +727,6 @@ void CDECL unexpected(void)
     if (data->unexpected_handler) data->unexpected_handler();
     terminate();
 }
-#endif /* !__UCRTSUPPORT__ */
 
 
 /******************************************************************
@@ -1015,7 +1015,7 @@ typedef struct
 
 static void* CDECL type_info_entry_malloc(size_t size)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     type_info_entry *ret;
 
     if (size > ~(size_t)0 - FIELD_OFFSET(type_info_entry, name)) return NULL;

@@ -21,6 +21,7 @@
  */
 
 #include "d3d10_private.h"
+#include "dxgi1_4.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d10);
 
@@ -58,7 +59,7 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
         return E_INVALIDARG;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (device)
         *device = NULL;
     if (flags & D3D10_CREATE_DEVICE_DEBUG)
@@ -90,7 +91,30 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
         switch (driver_type)
         {
             case D3D10_DRIVER_TYPE_WARP:
-                FIXME("WARP driver not implemented, falling back to hardware.\n");
+            {
+                IDXGIFactory4 *factory4;
+
+                hr = IDXGIFactory_QueryInterface(factory, &IID_IDXGIFactory4, (void **)&factory4);
+                if (SUCCEEDED(hr))
+                {
+                    hr = IDXGIFactory4_EnumWarpAdapter(factory4, &IID_IDXGIAdapter, (void **)&adapter);
+                    IDXGIFactory4_Release(factory4);
+                }
+                IDXGIFactory_Release(factory);
+                if (FAILED(hr))
+                {
+                    WARN("Failed to obtain the WARP adapter, returning %#lx.\n", hr);
+                    return hr;
+                }
+                hr = IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory, (void **)&factory);
+                if (FAILED(hr))
+                {
+                    WARN("Failed to get the WARP factory, returning %#lx.\n", hr);
+                    IDXGIAdapter_Release(adapter);
+                    return hr;
+                }
+                break;
+            }
             case D3D10_DRIVER_TYPE_HARDWARE:
             {
                 hr = IDXGIFactory_EnumAdapters(factory, 0, &adapter);
@@ -104,7 +128,7 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
             }
 
             case D3D10_DRIVER_TYPE_NULL:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 HRESULT (WINAPI *create_null_adapter)(REFIID iid, void **adapter);
 
@@ -161,7 +185,7 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
             }
 
             default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 WARN("Invalid driver type %#x.\n", driver_type);
                 IDXGIFactory_Release(factory);
                 return E_INVALIDARG;
@@ -173,7 +197,11 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
         }
     }
 
+#ifdef __LIBERNT__
+    hr = RosD3D10CoreCreateDevice(adapter, flags, D3D_FEATURE_LEVEL_10_0, device);
+#else
     hr = D3D10CoreCreateDevice(factory, adapter, flags, D3D_FEATURE_LEVEL_10_0, device);
+#endif
     IDXGIAdapter_Release(adapter);
     IDXGIFactory_Release(factory);
     if (FAILED(hr))

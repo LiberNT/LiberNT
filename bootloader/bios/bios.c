@@ -258,7 +258,7 @@ BiosScanRsdp(
         if (Candidate[15] >= 2)
         {
             Length = LeUlong(Candidate + BIOS_RSDP_LENGTH_OFFSET);
-            if (Length < BIOS_RSDP_V2_MINIMUM || Base + Length > End || !BiosChecksum(Candidate, Length))
+            if (Length < BIOS_RSDP_V2_MINIMUM || Length > End - Base || !BiosChecksum(Candidate, Length))
                 continue;
         }
 
@@ -278,6 +278,11 @@ FwGetAcpiRootPointer(VOID)
         Rsdp = BiosScanRsdp(Ebda, Ebda + BIOS_EBDA_SCAN);
 
     return Rsdp ? Rsdp : BiosScanRsdp(BIOS_TABLE_SCAN_BASE, BIOS_TABLE_SCAN_END);
+}
+
+VOID
+FwPrepareNetworkAdapters(VOID)
+{
 }
 
 PVOID
@@ -416,6 +421,7 @@ FwGetImageDirectory(
 
 BOOLEAN
 FwStartImage(
+    _In_z_ PCWSTR Path,
     _In_reads_bytes_(Size) PVOID Image,
     _In_ ULONG Size,
     _In_ PCWSTR LoadOptions,
@@ -427,6 +433,8 @@ FwStartImage(
     PBIOS_APPLICATION_ENTRY Entry;
     PUCHAR Base;
     ULONG ImageSize, Copy, i;
+
+    UNREFERENCED_PARAMETER(Path);
 
     *Cancelled = FALSE;
 

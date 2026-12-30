@@ -180,6 +180,28 @@ KPROCESSOR_MODE
 NTAPI
 RtlpGetMode(VOID);
 
+NTSTATUS
+NTAPI
+RtlpAllocateExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG AllocationType);
+
+NTSTATUS
+NTAPI
+RtlpFreeExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG FreeType);
+
+NTSTATUS
+NTAPI
+RtlpProtectExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG NewProtection,
+    _Out_ PULONG OldProtection);
+
 BOOLEAN
 NTAPI
 RtlpCaptureStackLimits(
@@ -212,6 +234,10 @@ RtlLeaveHeapLock(IN OUT PHEAP_LOCK Lock);
 BOOLEAN
 NTAPI
 RtlpCheckForActiveDebugger(VOID);
+
+BOOLEAN
+NTAPI
+RtlpWaitCouldDeadlock(VOID);
 
 BOOLEAN
 NTAPI
@@ -380,7 +406,7 @@ RtlpInitializeTimerThread(VOID);
 
 #endif /* !_BLDR_ */
 
-/* bitmap64.c */
+/* bitset64.c */
 typedef struct _RTL_BITMAP64
 {
     ULONG64 SizeOfBitMap;
@@ -407,7 +433,39 @@ WCHAR
 NTAPI
 RtlpDowncaseUnicodeChar(IN WCHAR Source);
 
+/* <arch>/: processor.c */
+BOOLEAN
+NTAPI
+RtlpGetCurrentProcessorNumberFast(
+    _Out_ PPROCESSOR_NUMBER ProcessorNumber);
+
+BOOLEAN
+NTAPI
+RtlpIsProcessorFeaturePresentArch(
+    _In_ ULONG ProcessorFeature,
+    _Out_ PBOOLEAN Present);
+
 #ifndef _BLDR_
+
+/* sectoken.c */
+NTSTATUS
+NTAPI
+RtlpSecurityQueryToken(
+    _In_opt_ HANDLE Token,
+    _In_ TOKEN_INFORMATION_CLASS Class,
+    _Out_ PVOID *Information);
+
+NTSTATUS
+NTAPI
+RtlpSecurityCheckPrivilege(
+    _In_opt_ HANDLE Token,
+    _In_ ULONG Privilege);
+
+NTSTATUS
+NTAPI
+RtlpSecurityValidateOwner(
+    _In_opt_ HANDLE Token,
+    _In_ PSID Owner);
 
 /* ReactOS only */
 VOID

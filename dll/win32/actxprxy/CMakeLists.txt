@@ -12,6 +12,7 @@ add_rpcproxy_files(
     actxprxy_htiframe.idl
     actxprxy_imapi.idl
     actxprxy_notificationactivationcallback.idl
+    actxprxy_objectarray.idl
     actxprxy_objsafe.idl
     actxprxy_ocmm.idl
     actxprxy_servprov.idl
@@ -31,6 +32,7 @@ list(APPEND SOURCE
     ${CMAKE_CURRENT_BINARY_DIR}/actxprxy_htiframe_p.c
     ${CMAKE_CURRENT_BINARY_DIR}/actxprxy_imapi_p.c
     ${CMAKE_CURRENT_BINARY_DIR}/actxprxy_notificationactivationcallback_p.c
+    ${CMAKE_CURRENT_BINARY_DIR}/actxprxy_objectarray_p.c
     ${CMAKE_CURRENT_BINARY_DIR}/actxprxy_objsafe_p.c
     ${CMAKE_CURRENT_BINARY_DIR}/actxprxy_ocmm_p.c
     ${CMAKE_CURRENT_BINARY_DIR}/actxprxy_servprov_p.c
@@ -56,6 +58,7 @@ add_idl_reg_scripts(actxprxy registry
     actxprxy_htiframe.idl
     actxprxy_imapi.idl
     actxprxy_notificationactivationcallback.idl
+    actxprxy_objectarray.idl
     actxprxy_objsafe.idl
     actxprxy_ocmm.idl
     actxprxy_servprov.idl
@@ -67,4 +70,4 @@ add_idl_reg_scripts(actxprxy registry
 target_link_libraries(actxprxy uuid wine ${PSEH_LIB})
 add_importlibs(actxprxy rpcrt4 ole32 oleaut32 user32 gdi32 msvcrt kernel32 ntdll)
 add_pch(actxprxy precomp.h SOURCE)
-add_cd_file(TARGET actxprxy DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET actxprxy DESTINATION libernt/system32 FOR all)

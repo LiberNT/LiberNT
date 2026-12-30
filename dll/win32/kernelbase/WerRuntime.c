@@ -34,7 +34,7 @@ FindRuntimeModule(
         Module = (PWER_RUNTIME_MODULE)(ULONG_PTR)*Link;
         Name.Buffer = Module->Name;
         Name.Length = Name.MaximumLength = (USHORT)Module->Shared.NameLength;
-        if (Module->Shared.Address == (ULONG_PTR)Context && RtlEqualUnicodeString(&Name, DllName, TRUE)) return Link;
+        if (Module->Shared.Address == (ULONG_PTR)Context && RtlEqualUnicodeString(&Name, DllName, FALSE)) return Link;
     }
 
     return NULL;
@@ -101,14 +101,14 @@ WerUnregisterRuntimeExceptionModule(
     if (BaseWerGetState() & BASE_WER_RECOVERY_IN_PROGRESS) return WER_E_INVALID_STATE;
     RtlInitUnicodeString(&Name, DllName);
     Registration = BaseWerGetRegistration(FALSE);
-    if (!Registration) return WER_E_NOT_FOUND;
+    if (!Registration) return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 
     RtlAcquireSRWLockExclusive(&WerRuntimeLock);
     Link = FindRuntimeModule(Registration, &Name, Context);
     if (!Link)
     {
         RtlReleaseSRWLockExclusive(&WerRuntimeLock);
-        return WER_E_NOT_FOUND;
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     }
 
     Module = (PWER_RUNTIME_MODULE)(ULONG_PTR)*Link;

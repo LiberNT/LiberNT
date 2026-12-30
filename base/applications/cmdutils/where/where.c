@@ -1,8 +1,8 @@
 /*
- * PROJECT:     ReactOS WHERE command
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Search executable files
- * COPYRIGHT:   Copyright 2021 Katayama Hirofumi MZ <katayama.hirofumi.mz@gmail.com>
+ * PROJECT:     LiberNT WHERE command
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Show the location of the files that match a pattern
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include <stdlib.h>
@@ -11,476 +11,795 @@
 #include <winnls.h>
 #include <strsafe.h>
 #include <conutils.h>
-#include "strlist.h" // strlist_...
 #include "resource.h"
 
-#define FLAG_HELP (1 << 0) // "/?"
-#define FLAG_R (1 << 1) // recursive directory
-#define FLAG_Q (1 << 2) // quiet mode
-#define FLAG_F (1 << 3) // double quote
-#define FLAG_T (1 << 4) // detailed info
+#define WHERE_MAX_PATH 32767
 
-static DWORD s_dwFlags = 0;
-static LPWSTR s_pszRecursiveDir = NULL;
-static strlist_t s_patterns = strlist_default;
-static strlist_t s_results = strlist_default;
-static strlist_t s_pathext = strlist_default;
-
-// is it either "." or ".."?
-#define IS_DOTS(pch) \
-    (*(pch) == L'.' && ((pch)[1] == 0 || ((pch)[1] == L'.' && (pch)[2] == 0)))
-
-#define DEFAULT_PATHEXT L".com;.exe;.bat;.cmd"
-
-typedef enum WRET // return code of WHERE command
+typedef enum _WHERE_EXIT
 {
-    WRET_SUCCESS = 0,
-    WRET_NOT_FOUND = 1,
-    WRET_ERROR = 2
-} WRET;
+    WhereFound = 0,
+    WhereNotFound = 1,
+    WhereFailed = 2
+} WHERE_EXIT;
 
-static VOID WhereError(UINT nID)
+typedef struct _WHERE_LIST
 {
-    if (!(s_dwFlags & FLAG_Q)) // not quiet mode?
-        ConResPuts(StdErr, nID);
-}
+    PWSTR *Items;
+    ULONG Count;
+    ULONG Capacity;
+} WHERE_LIST, *PWHERE_LIST;
 
-typedef BOOL (CALLBACK *WHERE_CALLBACK)(LPCWSTR pattern, LPCWSTR path, PWIN32_FIND_DATAW data);
+typedef struct _WHERE_DIRECTORY_MATCH
+{
+    WIN32_FIND_DATAW Data;
+    SIZE_T Copies;
+    BOOL Direct;
+} WHERE_DIRECTORY_MATCH, *PWHERE_DIRECTORY_MATCH;
+
+typedef struct _WHERE_DIRECTORY_MATCHES
+{
+    PWHERE_DIRECTORY_MATCH Items;
+    SIZE_T Count;
+    SIZE_T Capacity;
+} WHERE_DIRECTORY_MATCHES, *PWHERE_DIRECTORY_MATCHES;
+
+static BOOL Quiet;
+static BOOL Quote;
+static BOOL Details;
+static PCWSTR RecursiveRoot;
+static WHERE_LIST Patterns;
+static WHERE_LIST Extensions;
+static WHERE_LIST Results;
+static WHERE_LIST Missing;
 
 static BOOL
-WhereSearchGeneric(LPCWSTR pattern, LPWSTR path, size_t path_len, BOOL bDir,
-                   WHERE_CALLBACK callback)
+ListAdd(PWHERE_LIST List, PCWSTR Text, SIZE_T Length)
 {
-    LPWSTR pch;
-    size_t cch;
-    BOOL ret = FALSE;
-    WIN32_FIND_DATAW data;
-    HANDLE hFind = FindFirstFileExW(path, FindExInfoStandard, &data, FindExSearchNameMatch,
-                                    NULL, 0);
-    if (hFind == INVALID_HANDLE_VALUE)
-        return TRUE; // not found
+    PWSTR Copy;
 
-    pch = wcsrchr(path, L'\\') + 1;
-    cch = path_len - (pch - path);
+    if (List->Count == List->Capacity)
+    {
+        ULONG Capacity = List->Capacity ? List->Capacity * 2 : 16;
+        PWSTR *Items = realloc(List->Items, Capacity * sizeof(PWSTR));
+
+        if (!Items)
+            return FALSE;
+        List->Items = Items;
+        List->Capacity = Capacity;
+    }
+    Copy = malloc((Length + 1) * sizeof(WCHAR));
+    if (!Copy)
+        return FALSE;
+    CopyMemory(Copy, Text, Length * sizeof(WCHAR));
+    Copy[Length] = UNICODE_NULL;
+    List->Items[List->Count++] = Copy;
+    return TRUE;
+}
+
+static BOOL
+ListContains(PWHERE_LIST List, PCWSTR Text)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < List->Count; Index++)
+    {
+        if (!_wcsicmp(List->Items[Index], Text))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static VOID
+ListFree(PWHERE_LIST List)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < List->Count; Index++)
+        free(List->Items[Index]);
+    free(List->Items);
+    ZeroMemory(List, sizeof(*List));
+}
+
+static VOID
+ReportSystemError(DWORD Error)
+{
+    PWSTR Message = NULL, Text, Out;
+    PCWSTR In;
+    DWORD Length;
+
+    Length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS,
+                            NULL, Error, LANG_USER_DEFAULT, (PWSTR)&Message, 0, NULL);
+    ConPuts(StdErr, L"ERROR: ");
+    if (!Length)
+        return;
+    /* The message keeps its own line ends, each expanded the way a text-mode stream writes it (CR CR LF). */
+    Text = malloc((2 * Length + 1) * sizeof(WCHAR));
+    if (Text)
+    {
+        for (In = Message, Out = Text; *In; In++)
+        {
+            if (In[0] == L'\r' && In[1] == L'\n')
+                *Out++ = L'\r';
+            *Out++ = *In;
+        }
+        *Out = UNICODE_NULL;
+        ConPuts(StdErr, Text);
+        free(Text);
+    }
+    LocalFree(Message);
+}
+
+static VOID
+ReportError(UINT Id)
+{
+    if (!Quiet)
+        ConResPuts(StdErr, Id);
+}
+
+static PWSTR
+CanonicalDirectory(PCWSTR Directory, BOOL Recursive)
+{
+    PWSTR Full, Final;
+    DWORD Length, Size;
+
+    Size = GetFullPathNameW(Directory, 0, NULL, NULL);
+    if (!Size)
+        return NULL;
+    Full = malloc(Size * sizeof(WCHAR));
+    if (!Full)
+        return NULL;
+    Length = GetFullPathNameW(Directory, Size, Full, NULL);
+    if (!Length || Length >= Size)
+    {
+        free(Full);
+        return NULL;
+    }
+
+    Final = malloc(WHERE_MAX_PATH * sizeof(WCHAR));
+    if (!Final)
+        return Full;
+    if (Recursive)
+    {
+        Length = GetLongPathNameW(Full, Final, WHERE_MAX_PATH);
+    }
+    else
+    {
+        HANDLE Handle = CreateFileW(Full, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+
+        Length = 0;
+        if (Handle != INVALID_HANDLE_VALUE)
+        {
+            Length = GetFinalPathNameByHandleW(Handle, Final, WHERE_MAX_PATH, VOLUME_NAME_DOS);
+            CloseHandle(Handle);
+        }
+    }
+    if (!Length || Length >= WHERE_MAX_PATH)
+    {
+        free(Final);
+        return Full;
+    }
+    free(Full);
+    if (!wcsncmp(Final, L"\\\\?\\UNC\\", 8))
+    {
+        MoveMemory(Final + 1, Final + 7, (Length - 6) * sizeof(WCHAR));
+        Final[0] = L'\\';
+    }
+    else if (!wcsncmp(Final, L"\\\\?\\", 4))
+    {
+        MoveMemory(Final, Final + 4, (Length - 3) * sizeof(WCHAR));
+    }
+    return Final;
+}
+
+static PWSTR
+JoinPath(PCWSTR Directory, PCWSTR Name, PCWSTR Suffix)
+{
+    SIZE_T Length = wcslen(Directory);
+    BOOL Separator = Length && Directory[Length - 1] != L'\\';
+    SIZE_T Total = Length + Separator + wcslen(Name) + wcslen(Suffix) + 1;
+    PWSTR Path;
+
+    if (Total > WHERE_MAX_PATH)
+        return NULL;
+    Path = malloc(Total * sizeof(WCHAR));
+    if (Path)
+        StringCchPrintfW(Path, Total, Separator ? L"%s\\%s%s" : L"%s%s%s", Directory, Name, Suffix);
+    return Path;
+}
+
+static BOOL
+PrintMatch(PCWSTR Path, PWIN32_FIND_DATAW Data)
+{
+    WCHAR Date[64], Time[64];
+    LARGE_INTEGER Size;
+    FILETIME Local;
+    SYSTEMTIME System;
+
+    if (Details)
+    {
+        FileTimeToLocalFileTime(&Data->ftLastWriteTime, &Local);
+        FileTimeToSystemTime(&Local, &System);
+        GetDateFormatW(LOCALE_USER_DEFAULT, 0, &System, NULL, Date, _countof(Date));
+        GetTimeFormatW(LOCALE_USER_DEFAULT, 0, &System, NULL, Time, _countof(Time));
+        Size.LowPart = Data->nFileSizeLow;
+        Size.HighPart = Data->nFileSizeHigh;
+        if (Quote)
+        {
+            SIZE_T QuotedLength = wcslen(Path) + 3;
+            PWSTR Quoted = malloc(QuotedLength * sizeof(WCHAR));
+
+            if (!Quoted)
+                return FALSE;
+            StringCchPrintfW(Quoted, QuotedLength, L"\"%ls\"", Path);
+            ConResPrintf(StdOut, IDS_FILE_INFO, Size.QuadPart, Date, Time, Quoted);
+            free(Quoted);
+        }
+        else
+        {
+            ConResPrintf(StdOut, IDS_FILE_INFO, Size.QuadPart, Date, Time, Path);
+        }
+    }
+    else
+    {
+        ConPrintf(StdOut, Quote ? L"\"%s\"\n" : L"%s\n", Path);
+    }
+    return TRUE;
+}
+
+static PWHERE_DIRECTORY_MATCH
+FindDirectoryMatch(PWHERE_DIRECTORY_MATCHES Matches, PCWSTR Name)
+{
+    SIZE_T Index;
+
+    for (Index = 0; Index < Matches->Count; Index++)
+    {
+        if (!wcscmp(Matches->Items[Index].Data.cFileName, Name))
+            return &Matches->Items[Index];
+    }
+    return NULL;
+}
+
+static BOOL
+AddDirectoryMatch(PWHERE_DIRECTORY_MATCHES Matches, PWIN32_FIND_DATAW Data, BOOL Direct)
+{
+    PWHERE_DIRECTORY_MATCH Match, Items;
+    SIZE_T Capacity;
+
+    Match = FindDirectoryMatch(Matches, Data->cFileName);
+    if (Match)
+    {
+        if (!Match->Direct)
+            Match->Copies++;
+        return TRUE;
+    }
+
+    if (Matches->Count == Matches->Capacity)
+    {
+        if (Matches->Capacity > (SIZE_T)-1 / 2 / sizeof(*Items))
+            return FALSE;
+        Capacity = Matches->Capacity ? Matches->Capacity * 2 : 16;
+        Items = realloc(Matches->Items, Capacity * sizeof(*Items));
+        if (!Items)
+            return FALSE;
+        Matches->Items = Items;
+        Matches->Capacity = Capacity;
+    }
+
+    Match = &Matches->Items[Matches->Count++];
+    Match->Data = *Data;
+    Match->Copies = 1;
+    Match->Direct = Direct;
+    return TRUE;
+}
+
+static BOOL
+EmitDirectoryMatch(PCWSTR Directory, PWHERE_DIRECTORY_MATCH Match)
+{
+    PWSTR Path;
+    SIZE_T Index;
+    BOOL Success = TRUE;
+
+    Path = JoinPath(Directory, Match->Data.cFileName, L"");
+    if (Path)
+    {
+        if (!ListContains(&Results, Path))
+        {
+            Success = ListAdd(&Results, Path, wcslen(Path));
+            if (Success && !Quiet)
+            {
+                for (Index = 0; Success && Index < Match->Copies; Index++)
+                    Success = PrintMatch(Path, &Match->Data);
+            }
+        }
+        free(Path);
+    }
+
+    Match->Copies = 0;
+    return Success;
+}
+
+static BOOL
+PrintDirectoryMatches(PCWSTR Directory, PWHERE_DIRECTORY_MATCHES Matches)
+{
+    WIN32_FIND_DATAW Data;
+    PWHERE_DIRECTORY_MATCH Match;
+    HANDLE Find;
+    PWSTR Query;
+    SIZE_T Index, Remaining = Matches->Count;
+    BOOL Success = TRUE;
+
+    if (Remaining > 1)
+    {
+        Query = JoinPath(Directory, L"*", L"");
+        if (Query)
+        {
+            Find = FindFirstFileExW(Query, FindExInfoBasic, &Data, FindExSearchNameMatch, NULL, 0);
+            free(Query);
+            if (Find != INVALID_HANDLE_VALUE)
+            {
+                do
+                {
+                    if (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                        continue;
+                    Match = FindDirectoryMatch(Matches, Data.cFileName);
+                    if (Match && Match->Copies)
+                    {
+                        Success = EmitDirectoryMatch(Directory, Match);
+                        Remaining--;
+                    }
+                } while (Success && Remaining && FindNextFileW(Find, &Data));
+                FindClose(Find);
+            }
+        }
+    }
+
+    for (Index = 0; Success && Remaining && Index < Matches->Count; Index++)
+    {
+        if (Matches->Items[Index].Copies)
+        {
+            Success = EmitDirectoryMatch(Directory, &Matches->Items[Index]);
+            Remaining--;
+        }
+    }
+    return Success;
+}
+
+/* Prints the files of Directory that match Pattern, as given and with every PATHEXT extension. */
+static BOOL
+SearchDirectory(PCWSTR Directory, PCWSTR Pattern)
+{
+    WHERE_DIRECTORY_MATCHES Matches = { 0 };
+    WIN32_FIND_DATAW Data;
+    ULONG Index;
+    HANDLE Find;
+    PWSTR Query;
+    BOOL Success = TRUE;
+
+    for (Index = 0; Success && Index < Extensions.Count; Index++)
+    {
+        Query = JoinPath(Directory, Pattern, Extensions.Items[Index]);
+        if (!Query)
+            continue;
+        Find = FindFirstFileExW(Query, FindExInfoBasic, &Data, FindExSearchNameMatch, NULL, 0);
+        free(Query);
+        if (Find == INVALID_HANDLE_VALUE)
+            continue;
+        do
+        {
+            if (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                continue;
+            Success = AddDirectoryMatch(&Matches, &Data, Index == 0);
+        } while (Success && FindNextFileW(Find, &Data));
+        FindClose(Find);
+    }
+
+    if (Success)
+        Success = PrintDirectoryMatches(Directory, &Matches);
+    free(Matches.Items);
+    return Success;
+}
+
+static BOOL
+SearchTree(PCWSTR Directory, PCWSTR Pattern)
+{
+    WIN32_FIND_DATAW Data;
+    HANDLE Find;
+    PWSTR Query, Child;
+    BOOL Success;
+
+    Success = SearchDirectory(Directory, Pattern);
+    Query = JoinPath(Directory, L"*", L"");
+    if (!Success || !Query)
+        return Success;
+    Find = FindFirstFileExW(Query, FindExInfoBasic, &Data, FindExSearchNameMatch, NULL, 0);
+    free(Query);
+    if (Find == INVALID_HANDLE_VALUE)
+        return TRUE;
     do
     {
-        if (bDir != !!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        if (!(Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+            !wcscmp(Data.cFileName, L".") || !wcscmp(Data.cFileName, L".."))
+        {
             continue;
-        if (bDir && IS_DOTS(data.cFileName))
-            continue; // ignore "." and ".."
-        if (data.dwFileAttributes & FILE_ATTRIBUTE_VIRTUAL)
-            continue; // ignore virtual
-
-        StringCchCopyW(pch, cch, data.cFileName); // build full path
-
-        ret = callback(pattern, path, &data);
-        if (!ret) // out of memory
-            break;
-    } while (FindNextFileW(hFind, &data));
-    FindClose(hFind);
-    return ret;
+        }
+        Child = JoinPath(Directory, Data.cFileName, L"");
+        if (!Child)
+            continue;
+        Success = SearchTree(Child, Pattern);
+        free(Child);
+    } while (Success && FindNextFileW(Find, &Data));
+    FindClose(Find);
+    return Success;
 }
 
-static BOOL CALLBACK WherePrintPath(LPCWSTR pattern, LPCWSTR path, PWIN32_FIND_DATAW data)
+/* Searches every directory of a ';' separated list, after the current directory when asked. */
+static BOOL
+SearchDirectoryList(PCWSTR List, PCWSTR Pattern, BOOL CurrentFirst)
 {
-    WCHAR szPath[MAX_PATH + 2], szDate[32], szTime[32];
-    LARGE_INTEGER FileSize;
-    FILETIME ftLocal;
-    SYSTEMTIME st;
+    PWSTR Copy, Next, Entry, Directory;
+    BOOL Success = TRUE;
 
-    if (strlist_find_i(&s_results, path) >= 0)
-        return TRUE; // already exists
-    if (!strlist_add(&s_results, path))
-        return FALSE; // out of memory
-    if (s_dwFlags & FLAG_Q) // quiet mode?
+    if (!*List)
         return TRUE;
 
-    if (s_dwFlags & FLAG_T) // print detailed info
+    if (CurrentFirst)
     {
-        // convert date/time
-        FileTimeToLocalFileTime(&data->ftLastWriteTime, &ftLocal);
-        FileTimeToSystemTime(&ftLocal, &st);
-        // get date/time strings
-        GetDateFormatW(LOCALE_USER_DEFAULT, 0, &st, NULL, szDate, _countof(szDate));
-        GetTimeFormatW(LOCALE_USER_DEFAULT, 0, &st, NULL, szTime, _countof(szTime));
-        // set size
-        FileSize.LowPart = data->nFileSizeLow;
-        FileSize.HighPart = data->nFileSizeHigh;
-        // print
-        if (s_dwFlags & FLAG_F) // double quote
-            StringCchPrintfW(szPath, _countof(szPath), L"\"%s\"", path);
-        else
-            StringCchCopyW(szPath, _countof(szPath), path);
-        ConResPrintf(StdOut, IDS_FILE_INFO, FileSize.QuadPart, szDate, szTime, szPath);
-    }
-    else // print path only
-    {
-        if (s_dwFlags & FLAG_F) // double quote
-            ConPrintf(StdOut, L"\"%ls\"\n", path);
-        else
-            ConPrintf(StdOut, L"%ls\n", path);
-    }
-    return TRUE; // success
-}
-
-static BOOL WhereSearchFiles(LPCWSTR pattern, LPCWSTR dir)
-{
-    INT iExt;
-    size_t cch;
-    WCHAR szPath[MAX_PATH];
-    StringCchCopyW(szPath, _countof(szPath), dir);
-    StringCchCatW(szPath, _countof(szPath), L"\\");
-    StringCchCatW(szPath, _countof(szPath), pattern);
-    cch = wcslen(szPath);
-
-    for (iExt = 0; iExt < s_pathext.count; ++iExt)
-    {
-        szPath[cch] = 0; // cut off extension
-        // append extension
-        StringCchCatW(szPath, _countof(szPath), strlist_get_at(&s_pathext, iExt));
-
-        if (!WhereSearchGeneric(pattern, szPath, _countof(szPath), FALSE, WherePrintPath))
+        Directory = CanonicalDirectory(L".", FALSE);
+        if (!Directory)
             return FALSE;
-    }
-    return TRUE;
-}
-
-static BOOL WhereSearchRecursive(LPCWSTR pattern, LPCWSTR dir);
-
-static BOOL CALLBACK
-WhereSearchRecursiveCallback(LPCWSTR pattern, LPCWSTR path, PWIN32_FIND_DATAW data)
-{
-    return WhereSearchRecursive(pattern, path);
-}
-
-// FIXME: Too slow. Optimize for speed.
-static BOOL WhereSearchRecursive(LPCWSTR pattern, LPCWSTR dir)
-{
-    WCHAR szPath[MAX_PATH];
-    if (!WhereSearchFiles(pattern, dir))
-        return FALSE; // out of memory
-
-    // build path with wildcard
-    StringCchCopyW(szPath, _countof(szPath), dir);
-    StringCchCatW(szPath, _countof(szPath), L"\\*");
-    return WhereSearchGeneric(pattern, szPath, _countof(szPath), TRUE,
-                              WhereSearchRecursiveCallback);
-}
-
-static BOOL WhereSearch(LPCWSTR pattern, strlist_t *dirlist)
-{
-    UINT iDir;
-    for (iDir = 0; iDir < dirlist->count; ++iDir)
-    {
-        if (!WhereSearchFiles(pattern, strlist_get_at(dirlist, iDir)))
-            return FALSE;
-    }
-    return TRUE;
-}
-
-static BOOL WhereGetVariable(LPCWSTR name, LPWSTR *value)
-{
-    DWORD cch = GetEnvironmentVariableW(name, NULL, 0);
-    if (cch == 0) // variable not found
-    {
-        *value = NULL;
-        if (!(s_dwFlags & FLAG_Q)) // not quiet mode?
-            ConResPrintf(StdErr, IDS_BAD_ENVVAR, name);
-        return TRUE; // it is error, but continue the task
+        Success = SearchDirectory(Directory, Pattern);
+        free(Directory);
     }
 
-    *value = malloc(cch * sizeof(WCHAR));
-    if (!*value || !GetEnvironmentVariableW(name, *value, cch))
+    Copy = _wcsdup(List);
+    if (!Copy)
+        return FALSE;
+    for (Entry = Copy; Success && Entry; Entry = Next)
     {
-        free(*value);
-        *value = NULL;
-        return FALSE; // error
+        Next = wcschr(Entry, L';');
+        if (Next)
+            *Next++ = UNICODE_NULL;
+        if (!*Entry)
+            continue;
+        Directory = CanonicalDirectory(Entry, FALSE);
+        if (!Directory)
+            continue;
+        Success = SearchDirectory(Directory, Pattern);
+        free(Directory);
     }
-    return TRUE;
+    free(Copy);
+    return Success;
 }
 
-static BOOL WhereDoOption(DWORD flag, LPCWSTR option)
+static BOOL
+SearchVariable(PCWSTR Name, PCWSTR Pattern, BOOL CurrentFirst, BOOL *Reported)
 {
-    if (s_dwFlags & flag)
+    DWORD Length = GetEnvironmentVariableW(Name, NULL, 0);
+    PWSTR Value;
+    BOOL Success;
+
+    if (Length <= 1)
     {
-        ConResPrintf(StdErr, IDS_TOO_MANY, option, 1);
+        if (!Quiet)
+            ConResPrintf(StdErr, IDS_BAD_ENVVAR, Name);
+        *Reported = TRUE;
+        return CurrentFirst ? SearchDirectoryList(L"", Pattern, TRUE) : TRUE;
+    }
+    Value = malloc(Length * sizeof(WCHAR));
+    if (!Value)
+        return FALSE;
+    if (!GetEnvironmentVariableW(Name, Value, Length))
+        Value[0] = UNICODE_NULL;
+    Success = SearchDirectoryList(Value, Pattern, CurrentFirst);
+    free(Value);
+    return Success;
+}
+
+static BOOL
+LoadExtensions(VOID)
+{
+    DWORD Length = GetEnvironmentVariableW(L"PATHEXT", NULL, 0);
+    PWSTR Value, Entry, Next;
+    BOOL Success = TRUE;
+
+    if (!ListAdd(&Extensions, L"", 0))
+        return FALSE;
+    if (!Length)
+        return TRUE;
+    Value = malloc(Length * sizeof(WCHAR));
+    if (!Value)
+        return FALSE;
+    if (!GetEnvironmentVariableW(L"PATHEXT", Value, Length))
+        Value[0] = UNICODE_NULL;
+    for (Entry = Value; Success && Entry; Entry = Next)
+    {
+        Next = wcschr(Entry, L';');
+        if (Next)
+            *Next++ = UNICODE_NULL;
+        if (*Entry == L'.')
+            Success = ListAdd(&Extensions, Entry, wcslen(Entry));
+    }
+    free(Value);
+    return Success;
+}
+
+static BOOL
+SetFlag(BOOL *Flag, PCWSTR Option)
+{
+    if (*Flag)
+    {
+        ConResPrintf(StdErr, IDS_TOO_MANY, Option, 1);
         ConResPuts(StdErr, IDS_TYPE_HELP);
         return FALSE;
     }
-    s_dwFlags |= flag;
+    *Flag = TRUE;
     return TRUE;
 }
 
-static BOOL WhereParseCommandLine(INT argc, WCHAR** argv)
+static PWSTR
+TrimArgument(PWSTR Argument)
 {
-    INT iArg;
-    for (iArg = 1; iArg < argc; ++iArg)
+    SIZE_T Length;
+
+    Argument += wcsspn(Argument, L" \t");
+    Length = wcslen(Argument);
+    while (Length && (Argument[Length - 1] == L' ' || Argument[Length - 1] == L'\t'))
+        Length--;
+    Argument[Length] = UNICODE_NULL;
+    return Argument;
+}
+
+static BOOL
+IsWhereOption(PCWSTR Argument)
+{
+    return Argument[0] == L'/' && Argument[1] && !Argument[2] &&
+           wcschr(L"?QFTR", towupper(Argument[1])) != NULL;
+}
+
+static BOOL
+CheckArgumentValues(INT argc, WCHAR **argv)
+{
+    PCWSTR RecursiveOption = NULL;
+    INT Index;
+
+    for (Index = 1; Index < argc; Index++)
     {
-        LPWSTR arg = argv[iArg];
-        if (arg[0] == L'/' || arg[0] == L'-')
+        PCWSTR Argument = argv[Index];
+
+        if (RecursiveOption && IsWhereOption(Argument))
+            break;
+        if (!Argument[wcsspn(Argument, L" \t")])
         {
-            if (arg[2] == 0)
-            {
-                switch (towupper(arg[1]))
-                {
-                    case L'?':
-                        if (!WhereDoOption(FLAG_HELP, L"/?"))
-                            return FALSE;
-                        continue;
-                    case L'F':
-                        if (!WhereDoOption(FLAG_F, L"/F"))
-                            return FALSE;
-                        continue;
-                    case L'Q':
-                        if (!WhereDoOption(FLAG_Q, L"/Q"))
-                            return FALSE;
-                        continue;
-                    case L'T':
-                        if (!WhereDoOption(FLAG_T, L"/T"))
-                            return FALSE;
-                        continue;
-                    case L'R':
-                    {
-                        if (!WhereDoOption(FLAG_R, L"/R"))
-                            return FALSE;
-                        if (iArg + 1 < argc)
-                        {
-                            ++iArg;
-                            s_pszRecursiveDir = argv[iArg];
-                            continue;
-                        }
-                        ConResPrintf(StdErr, IDS_WANT_VALUE, L"/R");
-                        ConResPuts(StdErr, IDS_TYPE_HELP);
-                        return FALSE;
-                    }
-                }
-            }
-            ConResPrintf(StdErr, IDS_BAD_ARG, argv[iArg]);
+            if (RecursiveOption)
+                ConResPrintf(StdErr, IDS_EMPTY_RECURSIVE, RecursiveOption);
+            else
+                ConResPuts(StdErr, IDS_EMPTY_DEFAULT);
             ConResPuts(StdErr, IDS_TYPE_HELP);
             return FALSE;
         }
-        else // pattern?
+        RecursiveOption = !RecursiveOption && !_wcsicmp(Argument, L"/R") ? Argument : NULL;
+    }
+
+    if (RecursiveOption)
+    {
+        ConResPrintf(StdErr, IDS_WANT_VALUE, RecursiveOption);
+        ConResPuts(StdErr, IDS_TYPE_HELP);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL
+ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
+{
+    BOOL Recursive = FALSE;
+    INT Index;
+
+    for (Index = 1; Index < argc; Index++)
+    {
+        PCWSTR Argument = argv[Index];
+
+        if (Argument[0] != L'/' || !Argument[1] || Argument[2])
         {
-            if (!strlist_add(&s_patterns, argv[iArg])) // append pattern
+            Argument = TrimArgument(argv[Index]);
+            if (Argument[0] == L'/')
+            {
+                ConResPrintf(StdErr, IDS_BAD_ARG, Argument);
+                return FALSE;
+            }
+            if (!ListContains(&Patterns, Argument) && !ListAdd(&Patterns, Argument, wcslen(Argument)))
             {
                 ConResPuts(StdErr, IDS_OUTOFMEMORY);
                 return FALSE;
             }
+            continue;
+        }
+
+        switch (towupper(Argument[1]))
+        {
+            case L'?':
+                if (!SetFlag(Help, Argument))
+                    return FALSE;
+                break;
+            case L'Q':
+                if (!SetFlag(&Quiet, Argument))
+                    return FALSE;
+                break;
+            case L'F':
+                if (!SetFlag(&Quote, Argument))
+                    return FALSE;
+                break;
+            case L'T':
+                if (!SetFlag(&Details, Argument))
+                    return FALSE;
+                break;
+            case L'R':
+                if (!SetFlag(&Recursive, Argument))
+                    return FALSE;
+                RecursiveRoot = TrimArgument(argv[++Index]);
+                break;
+            default:
+                ConResPrintf(StdErr, IDS_BAD_ARG, Argument);
+                return FALSE;
         }
     }
-
-    return TRUE; // success
+    return TRUE;
 }
 
-static BOOL WhereGetPathExt(strlist_t *ext_list)
+static BOOL
+SearchPattern(PWSTR Pattern, BOOL *Reported)
 {
-    BOOL ret = TRUE;
-    LPWSTR pszPathExt, ext;
-    DWORD cchPathExt = GetEnvironmentVariableW(L"PATHEXT", NULL, 0);
+    PWSTR Separator = wcsrchr(Pattern, L':');
 
-    pszPathExt = (cchPathExt ? malloc(cchPathExt * sizeof(WCHAR)) : str_clone(DEFAULT_PATHEXT));
-    if (!pszPathExt)
-        return FALSE; // out of memory
-
-    if (cchPathExt)
-        GetEnvironmentVariableW(L"PATHEXT", pszPathExt, cchPathExt);
-
-    if (!strlist_add(ext_list, L"")) // add empty extension for normal search
+    if (Separator)
     {
-        strlist_destroy(ext_list);
-        free(pszPathExt);
-        return FALSE;
+        BOOL Success;
+
+        if (wcspbrk(Separator + 1, L"\\/"))
+            return TRUE;
+
+        *Separator = UNICODE_NULL;
+        if (Pattern[0] == L'$')
+            Success = SearchVariable(Pattern + 1, Separator + 1, FALSE, Reported);
+        else
+            Success = SearchDirectoryList(Pattern, Separator + 1, FALSE);
+        *Separator = L':';
+        return Success;
     }
 
-    for (ext = wcstok(pszPathExt, L";"); ext; ext = wcstok(NULL, L";")) // for all extensions
-    {
-        if (!strlist_add(ext_list, ext)) // add extension to ext_list
-        {
-            strlist_destroy(ext_list);
-            ret = FALSE;
-            break;
-        }
-    }
-
-    free(pszPathExt);
-    return ret;
-}
-
-static BOOL WhereFindByDirs(LPCWSTR pattern, LPWSTR dirs)
-{
-    BOOL ret;
-    size_t cch;
-    WCHAR szPath[MAX_PATH];
-    LPWSTR dir, pch;
-    strlist_t dirlist = strlist_default;
-
-    GetCurrentDirectoryW(_countof(szPath), szPath);
-    if (!strlist_add(&dirlist, szPath))
-        return FALSE; // out of memory
-
-    for (dir = wcstok(dirs, L";"); dir; dir = wcstok(NULL, L";"))
-    {
-        if (*dir == L'"') // began from '"'
-        {
-            pch = wcschr(++dir, L'"'); // find '"'
-            if (*pch)
-                *pch = 0; // cut off
-        }
-
-        if (*dir != '\\' && dir[1] != L':')
-            continue; // relative path
-
-        cch = wcslen(dir);
-        if (cch > 0 && dir[cch - 1] == L'\\')
-            dir[cch - 1] = 0; // remove trailing backslash
-
-        if (!strlist_add(&dirlist, dir))
-        {
-            strlist_destroy(&dirlist);
-            return FALSE; // out of memory
-        }
-    }
-
-    ret = WhereSearch(pattern, &dirlist);
-    strlist_destroy(&dirlist);
-    return ret;
-}
-
-static BOOL WhereFindByVar(LPCWSTR pattern, LPCWSTR name)
-{
-    LPWSTR value;
-    BOOL ret = WhereGetVariable(name, &value);
-    if (ret && value)
-        ret = WhereFindByDirs(pattern, value);
-    free(value);
-    return ret;
-}
-
-static BOOL WhereIsRecursiveDirOK(LPCWSTR name)
-{
-    if (wcschr(name, L';') != NULL)
-    {
-        WhereError(IDS_BAD_NAME);
-        return FALSE;
-    }
-    else
-    {
-        DWORD attrs = GetFileAttributesW(name);
-        if (attrs == INVALID_FILE_ATTRIBUTES) // file not found
-        {
-            WhereError(IDS_CANT_FOUND);
-            return FALSE;
-        }
-        if (!(attrs & FILE_ATTRIBUTE_DIRECTORY))
-        {
-            WhereError(IDS_BAD_DIR);
-            return FALSE;
-        }
+    if (wcspbrk(Pattern, L"\\/"))
         return TRUE;
-    }
-}
 
-static BOOL WhereDoPattern(LPWSTR pattern)
-{
-    BOOL ret;
-    LPWSTR pch = wcsrchr(pattern, L':');
-    if (pch)
+    if (RecursiveRoot)
     {
-        *pch++ = 0;
-        if (pattern[0] == L'$') // $env:pattern
-        {
-            if (s_dwFlags & FLAG_R) // recursive?
-            {
-                WhereError(IDS_ENVPAT_WITH_R);
-                return FALSE;
-            }
-            ret = WhereFindByVar(pch, pattern + 1);
-        }
-        else // path:pattern
-        {
-            if (s_dwFlags & FLAG_R) // recursive?
-            {
-                WhereError(IDS_PATHPAT_WITH_R);
-                return FALSE;
-            }
-            if (wcschr(pch, L'\\') != NULL) // found '\\'?
-            {
-                WhereError(IDS_BAD_PATHPAT);
-                return FALSE;
-            }
-            ret = WhereFindByDirs(pch, pattern);
-        }
-    }
-    else if (s_pszRecursiveDir) // recursive
-    {
-        WCHAR szPath[MAX_PATH];
+        PWSTR Root = CanonicalDirectory(RecursiveRoot, TRUE);
+        BOOL Success;
 
-        if (!WhereIsRecursiveDirOK(s_pszRecursiveDir))
+        if (!Root)
             return FALSE;
-
-        GetFullPathNameW(s_pszRecursiveDir, _countof(szPath), szPath, NULL);
-
-        ret = WhereSearchRecursive(pattern, szPath);
+        Success = SearchTree(Root, Pattern);
+        free(Root);
+        return Success;
     }
-    else // otherwise
-    {
-        ret = WhereFindByVar(pattern, L"PATH");
-    }
-
-    if (!ret)
-        WhereError(IDS_OUTOFMEMORY);
-    return ret;
+    return SearchVariable(L"PATH", Pattern, TRUE, Reported);
 }
 
-INT wmain(INT argc, WCHAR **argv)
+static BOOL
+CheckRecursiveRoot(VOID)
 {
-    typedef BOOL (WINAPI *FN_DISABLE_WOW)(PVOID *);
-    HANDLE hKernel32 = GetModuleHandleA("kernel32");
-    FN_DISABLE_WOW DisableWOW =
-        (FN_DISABLE_WOW)GetProcAddress(hKernel32, "Wow64DisableWow64FsRedirection");
-    DWORD iPattern;
-    WRET ret = WRET_ERROR;
-    PVOID dummy;
+    DWORD Attributes;
 
-    ConInitStdStreams(); // Initialize the Console Standard Streams
+    Attributes = GetFileAttributesW(RecursiveRoot);
+    if (Attributes == INVALID_FILE_ATTRIBUTES)
+    {
+        ReportSystemError(GetLastError());
+        return FALSE;
+    }
+    if (!(Attributes & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        ConResPuts(StdErr, IDS_BAD_DIR);
+        return FALSE;
+    }
+    return TRUE;
+}
 
-    if (!WhereParseCommandLine(argc, argv))
-        goto quit;
+static WHERE_EXIT
+RunWhere(INT argc, WCHAR **argv)
+{
+    typedef BOOL (WINAPI *PFN_DISABLE_REDIRECTION)(PVOID *);
+    PFN_DISABLE_REDIRECTION DisableRedirection;
+    BOOL Help = FALSE, Found = FALSE;
+    PVOID Redirection;
+    ULONG Index;
 
-    if ((s_dwFlags & FLAG_HELP) || !s_patterns.count)
+    if (!CheckArgumentValues(argc, argv) || !ParseArguments(argc, argv, &Help))
+        return WhereFailed;
+    if (Help || argc == 1)
     {
         ConResPuts(StdOut, IDS_USAGE);
-        goto quit;
+        return Help ? WhereFound : WhereFailed;
     }
-
-    if (DisableWOW)
-        DisableWOW(&dummy);
-
-    if (!WhereGetPathExt(&s_pathext))
+    if (!Patterns.Count)
     {
-        WhereError(IDS_OUTOFMEMORY);
-        goto quit;
+        ConResPuts(StdErr, IDS_MISSING_DEFAULT);
+        ConResPuts(StdErr, IDS_TYPE_HELP);
+        return WhereFailed;
     }
+    if (RecursiveRoot && !CheckRecursiveRoot())
+        return WhereFailed;
 
-    ret = WRET_SUCCESS;
-    for (iPattern = 0; iPattern < s_patterns.count; ++iPattern)
+    for (Index = 0; Index < Patterns.Count; Index++)
     {
-        if (!WhereDoPattern(strlist_get_at(&s_patterns, iPattern)))
+        PCWSTR Pattern = Patterns.Items[Index];
+        PCWSTR Separator = wcsrchr(Pattern, L':');
+        WCHAR Drive = towupper(Pattern[0]);
+
+        if (!Separator)
+            continue;
+        if (RecursiveRoot)
         {
-            ret = WRET_ERROR;
-            goto quit;
+            ConResPuts(StdErr, Pattern[0] == L'$' ? IDS_ENVPAT_WITH_R : IDS_PATHPAT_WITH_R);
+            return WhereFailed;
+        }
+        if (!Separator[1])
+        {
+            ConResPrintf(StdErr, IDS_MISSING_PATTERN, Pattern[0] == L'$' ? L"$env:pattern" : L"path:pattern");
+            return WhereFailed;
+        }
+        if (Drive >= L'A' && Drive <= L'Z' &&
+            Separator == Pattern + 1 && (Separator[1] == L'\\' || Separator[1] == L'/'))
+        {
+            ConResPuts(StdErr, IDS_BAD_PATHPAT);
+            return WhereFailed;
         }
     }
 
-    if (!s_results.count)
+    DisableRedirection = (PFN_DISABLE_REDIRECTION)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
+                                                                 "Wow64DisableWow64FsRedirection");
+    if (DisableRedirection)
+        DisableRedirection(&Redirection);
+
+    if (!LoadExtensions())
     {
-        WhereError(IDS_NOT_FOUND);
-        ret = WRET_NOT_FOUND;
+        ReportError(IDS_OUTOFMEMORY);
+        return WhereFailed;
+    }
+    for (Index = 0; Index < Patterns.Count; Index++)
+    {
+        PWSTR Pattern = Patterns.Items[Index];
+        BOOL Reported = FALSE;
+
+        if (!SearchPattern(Pattern, &Reported) ||
+            (!Results.Count && !Reported && !Quiet && !ListAdd(&Missing, Pattern, wcslen(Pattern))))
+        {
+            ReportError(IDS_OUTOFMEMORY);
+            return WhereFailed;
+        }
+        Found |= Results.Count != 0;
+        ListFree(&Results);
     }
 
-quit:
-    strlist_destroy(&s_results);
-    strlist_destroy(&s_patterns);
-    strlist_destroy(&s_pathext);
-    return ret;
+    if (Found)
+    {
+        for (Index = 0; Index < Missing.Count; Index++)
+            ConResPrintf(StdErr, IDS_PATTERN_NOT_FOUND, Missing.Items[Index]);
+        return WhereFound;
+    }
+    ReportError(IDS_NOT_FOUND);
+    return WhereNotFound;
+}
+
+INT
+wmain(INT argc, WCHAR **argv)
+{
+    WHERE_EXIT Exit;
+
+    ConInitStdStreams();
+    Exit = RunWhere(argc, argv);
+    ListFree(&Results);
+    ListFree(&Missing);
+    ListFree(&Patterns);
+    ListFree(&Extensions);
+    return Exit;
 }

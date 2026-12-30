@@ -17,6 +17,8 @@ LONG NTAPI NtDCompositionCreateChannel(UINT *Channel, UINT *SectionSize, PVOID *
 LONG NTAPI NtDCompositionDestroyChannel(UINT Channel);
 LONG NTAPI NtDCompositionProcessChannelBatchBuffer(UINT Channel, UINT ByteCount, UINT *CommandCount, BOOLEAN *State);
 LONG NTAPI NtDCompositionCommitChannel(UINT Channel, UINT *CommitId, BOOLEAN *State, ULONG Flags, HANDLE Synchronization, const VOID *Commands, const UINT *Resources, UINT ResourceCount);
+struct _OBJECT_ATTRIBUTES;
+LONG NTAPI NtCreateCompositionSurfaceHandle(struct _OBJECT_ATTRIBUTES *ObjectAttributes, ACCESS_MASK DesiredAccess, HANDLE *Handle);
 
 /* Producer protocol values observed on Windows 11 build 26100. The external
  * buffer address occupies 64 bits in the command stream. */
@@ -28,10 +30,81 @@ typedef enum _DCOMP_COMMAND
     DCompCommandSetIntegerProperty = 11,
     DCompCommandSetFloatProperty = 12,
     DCompCommandAddVisualChild = 20,
-    DCompCommandRemoveVisualChild = 23
+    DCompCommandRemoveVisualChild = 23,
+    DCompCommandSetReferenceProperty = 0x1001,
+    DCompCommandSetTargetWindow = 0x1002,
+    DCompCommandSetSurfaceToken = 0x1003,
+    DCompCommandSetFloatArray = 0x1004,
+    DCompCommandSetAnimation = 0x1005,
+    DCompCommandSetSharedHandle = 0x1006,
+    DCompCommandSetInputSink = 0x1007
 } DCOMP_COMMAND;
 
-#define DCOMP_RESOURCE_VISUAL 181
+#define DCOMP_RESOURCE_VISUAL         181u
+#define DCOMP_RESOURCE_HWND_TARGET    0x1001u
+#define DCOMP_RESOURCE_SURFACE        0x1002u
+#define DCOMP_RESOURCE_RECTANGLE_CLIP 0x1003u
+#define DCOMP_RESOURCE_TRANSFORM_2D   0x1004u
+#define DCOMP_RESOURCE_TRANSFORM_3D   0x1005u
+#define DCOMP_RESOURCE_EFFECT_GROUP   0x1006u
+#define DCOMP_RESOURCE_ANIMATION      0x1007u
+#define DCOMP_RESOURCE_SHARED_TARGET  0x1008u
+
+#define DCOMP_REF_VISUAL_CONTENT      1u
+#define DCOMP_REF_VISUAL_CLIP         2u
+#define DCOMP_REF_VISUAL_TRANSFORM    3u
+#define DCOMP_REF_VISUAL_EFFECT       4u
+#define DCOMP_REF_TARGET_ROOT         10u
+#define DCOMP_REF_EFFECT_TRANSFORM3D  20u
+
+#define DCOMP_FARR_CLIP_RECT          1u
+#define DCOMP_FARR_CLIP_RADII         2u
+#define DCOMP_FARR_TRANSFORM_2D       3u
+#define DCOMP_FARR_TRANSFORM_3D       4u
+#define DCOMP_FARR_EFFECT_PARAMS      5u
+#define DCOMP_FARR_VISUAL_CLIP_RECT   6u
+#define DCOMP_FARR_VISUAL_TRANSFORM   7u
+#define DCOMP_FARR_TRANSFORM_2D_PARAMS 8u
+#define DCOMP_FARR_TRANSFORM_GROUP    9u
+
+#define DCOMP_TR2D_KIND_NONE          0u
+#define DCOMP_TR2D_KIND_TRANSLATE     1u
+#define DCOMP_TR2D_KIND_SCALE         2u
+#define DCOMP_TR2D_KIND_ROTATE        3u
+#define DCOMP_TR2D_KIND_SKEW          4u
+
+#define DCOMP_EFFECT_MODE_NONE        0u
+#define DCOMP_EFFECT_MODE_BLUR        1u
+#define DCOMP_EFFECT_MODE_BACKDROP    2u
+
+#define DCOMP_ANIM_MAX_SEGMENTS       16u
+#define DCOMP_ANIM_SEG_CUBIC          0u
+#define DCOMP_ANIM_SEG_SINUSOIDAL     1u
+#define DCOMP_ANIM_SEG_REPEAT         2u
+
+#define DCOMP_ANIM_PROP_OFFSET_X      1u
+#define DCOMP_ANIM_PROP_OFFSET_Y      2u
+#define DCOMP_ANIM_PROP_OFFSET_Z      3u
+#define DCOMP_ANIM_PROP_OPACITY       26u
+#define DCOMP_ANIM_PROP_CLIP_LEFT     100u
+#define DCOMP_ANIM_PROP_CLIP_TOP      101u
+#define DCOMP_ANIM_PROP_CLIP_RIGHT    102u
+#define DCOMP_ANIM_PROP_CLIP_BOTTOM   103u
+#define DCOMP_ANIM_PROP_CLIP_RADIUS_BASE 104u
+#define DCOMP_ANIM_PROP_MATRIX_BASE   120u
+#define DCOMP_ANIM_PROP_TR2D_PARAM_BASE 140u
+#define DCOMP_ANIM_PROP_MAT2D_BASE    144u
+#define DCOMP_ANIM_PROP_EFFECT_OPACITY 160u
+
+typedef struct _DCOMP_ANIM_SEGMENT
+{
+    UINT Type;
+    float BeginOffset;
+    float Param0;
+    float Param1;
+    float Param2;
+    float Param3;
+} DCOMP_ANIM_SEGMENT;
 
 /* Compositor commands have a byte length, an opcode and a resource identifier.
  * These values belong to the consumer protocol, not the producer commands. */
@@ -56,7 +129,14 @@ typedef enum _DCOMP_MIL_COMMAND
     DCompMilVisualRelativeSize = 400,
     DCompMilVisualRenderOptions = 401,
     DCompMilVisualSize = 403,
-    DCompMilVisualVisible = 407
+    DCompMilVisualVisible = 407,
+    DCompMilSetReference = 0x1001,
+    DCompMilSetTargetWindow = 0x1002,
+    DCompMilSetSurfaceToken = 0x1003,
+    DCompMilSetFloatArray = 0x1004,
+    DCompMilSetAnimation = 0x1005,
+    DCompMilSetSharedToken = 0x1006,
+    DCompMilSetInputSink = 0x1007
 } DCOMP_MIL_COMMAND;
 
 typedef struct _DCOMP_EXTERNAL_BUFFER

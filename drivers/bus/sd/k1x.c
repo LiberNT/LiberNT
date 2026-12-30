@@ -498,6 +498,7 @@ SdBusK1xAttach(_In_ PFDO_EXTENSION FdoExtension)
     }
 
     FdoExtension->HardwareExtension = Extension;
+    FdoExtension->Adma2ViaAdapter = TRUE;
     DPRINT("SdBusK1xAttach: host 0x%I64x clock %lu kHz phy %lu cd %lu\n",
            Extension->Base, Extension->ClockKhz, Extension->PhyModule, Extension->CardDetectGpio);
     return STATUS_SUCCESS;

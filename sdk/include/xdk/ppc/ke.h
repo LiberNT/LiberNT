@@ -63,6 +63,20 @@ FORCEINLINE VOID YieldProcessor(VOID)
 }
 #endif
 #define PAUSE_PROCESSOR YieldProcessor()
+
+FORCEINLINE
+ULONG64
+ReadTimeStampCounter(VOID)
+{
+    ULONG Upper, Lower, Check;
+
+    do
+    {
+        __asm__ __volatile__("mftbu %0\n\tmftb %1\n\tmftbu %2" : "=r"(Upper), "=r"(Lower), "=r"(Check));
+    } while (Upper != Check);
+    return ((ULONG64)Upper << 32) | Lower;
+}
+
 #define DbgRaiseAssertionFailure() __debugbreak()
 #define KeMemoryBarrier() MemoryBarrier()
 

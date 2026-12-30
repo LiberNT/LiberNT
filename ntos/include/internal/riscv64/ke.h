@@ -284,6 +284,7 @@ BOOLEAN NTAPI KiRiscvConsoleGetByte(_Out_ PUCHAR Byte);
 VOID NTAPI KiRiscvIdentifyProcessor(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock);
 VOID NTAPI KiRiscvReportProcessorFeatures(VOID);
 VOID NTAPI KiRiscvSaveProcessorClock(_In_ PKPRCB Prcb);
+ULONG64 NTAPI KiRiscvQueryProcessorCycles(VOID);
 extern ULONG64 KiRiscvVectorLength;
 VOID NTAPI KiRiscvInitializeVector(VOID);
 PVOID NTAPI KiRiscvInitializeVectorArea(_Inout_ PKTHREAD Thread, _In_ PVOID StackTop);
@@ -322,6 +323,7 @@ NTHALAPI VOID NTAPI HalpRiscvClockInterrupt(_In_ PKTRAP_FRAME TrapFrame);
 NTHALAPI VOID NTAPI HalpRiscvProfileInterrupt(_In_ PKTRAP_FRAME TrapFrame);
 NTHALAPI VOID NTAPI HalpRiscvSuspendClockTick(VOID);
 NTHALAPI ULONG NTAPI HalpRiscvResumeClockTick(VOID);
+NTHALAPI ULONG NTAPI HalpRiscvQuerySuspendedClockTicks(_In_ ULONG Number);
 DECLSPEC_NORETURN VOID NTAPI KiRiscvUnimplemented(_In_ const CHAR *Routine);
 ULONG NTAPI KeGetCurrentProcessorNumber(VOID);
 PKTRAP_FRAME NTAPI KeGetTrapFrame(_In_ PKTHREAD Thread);
@@ -562,16 +564,20 @@ extern PCONTEXT KiProcessorContext[MAXIMUM_PROCESSORS];
 #define KI_PRCB_CPU_TYPE_OFFSET 0
 #define KI_PRCB_VENDOR_STRING_OFFSET 0
 #define KI_PRCB_CONTEXT_OFFSET 0
+#define KI_DEBUGGER_DATA_FIELDS .PaeEnabled = FALSE
+#define KiQueryProcessorCycles() KiRiscvQueryProcessorCycles()
 #define KiClockTickSuspended(Prcb) ((Prcb)->Sleeping != FALSE)
 #define KiClockTimerInserted(DueTime) ((VOID)(DueTime))
-#define KiRefreshProcessorRunTime(Prcb) ((VOID)(Prcb))
-#define KiQueryClockTickBaseline(Counter, Remainder) (*(Counter) = KeQueryPerformanceCounter(NULL), *(Remainder) = 0)
+#define KiRefreshProcessorRunTime(Prcb) KiRiscvRefreshProcessorRunTime(Prcb)
+#define KiQueryClockTickBaseline(Counter, Remainder, Stopped) KiQueryClockCatchUpBaseline(Counter, Remainder, Stopped)
+#define KiQueryClockStoppedTicks() (KdTimerDifference.QuadPart)
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 VOID NTAPI KiRiscvInitializePcr(PKPCR Pcr, PKTHREAD Thread, ULONG_PTR HartId,
                               ULONG Number, PVOID DpcStack, PVOID PanicStack);
+VOID NTAPI KiRiscvRefreshProcessorRunTime(_In_ PKPRCB Prcb);
 NTHALAPI BOOLEAN NTAPI HalpRiscvQueryProcessorHartId(ULONG Number, PULONG_PTR HartId);
 NTHALAPI VOID NTAPI HalpRiscvAbandonProcessor(ULONG Number);
 NTHALAPI VOID NTAPI HalpRiscvRemoteFence(KAFFINITY Targets, PVOID Address, SIZE_T Size, BOOLEAN Instruction);

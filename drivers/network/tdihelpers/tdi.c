@@ -777,14 +777,23 @@ NTSTATUS TdiQueryInformation(
     KEVENT Event;
     PIRP Irp;
 
+    if (!MdlBuffer)
+        return STATUS_INVALID_PARAMETER;
+
     if (!FileObject) {
         DPRINT("Bad file object.\n");
+        if (MdlBuffer->MdlFlags & MDL_PAGES_LOCKED)
+            MmUnlockPages(MdlBuffer);
+        IoFreeMdl(MdlBuffer);
         return STATUS_INVALID_PARAMETER;
     }
 
     DeviceObject = IoGetRelatedDeviceObject(FileObject);
     if (!DeviceObject) {
         DPRINT("Bad device object.\n");
+        if (MdlBuffer->MdlFlags & MDL_PAGES_LOCKED)
+            MmUnlockPages(MdlBuffer);
+        IoFreeMdl(MdlBuffer);
         return STATUS_INVALID_PARAMETER;
     }
 
@@ -796,6 +805,9 @@ NTSTATUS TdiQueryInformation(
                                            &Event,
                                            &Iosb);
     if (!Irp) {
+        if (MdlBuffer->MdlFlags & MDL_PAGES_LOCKED)
+            MmUnlockPages(MdlBuffer);
+        IoFreeMdl(MdlBuffer);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -1101,6 +1113,19 @@ NTSTATUS TdiReceive(
     PIO_COMPLETION_ROUTINE CompletionRoutine,
     PVOID CompletionContext)
 {
+    return TdiReceiveEx(Irp, TransportObject, Flags, Buffer, BufferLength, CompletionRoutine, CompletionContext, FALSE);
+}
+
+NTSTATUS TdiReceiveEx(
+    PIRP *Irp,
+    PFILE_OBJECT TransportObject,
+    USHORT Flags,
+    PCHAR Buffer,
+    UINT BufferLength,
+    PIO_COMPLETION_ROUTINE CompletionRoutine,
+    PVOID CompletionContext,
+    BOOLEAN NonPaged)
+{
     PDEVICE_OBJECT DeviceObject;
     PMDL Mdl;
 
@@ -1138,7 +1163,10 @@ NTSTATUS TdiReceive(
 
     _SEH2_TRY {
         DPRINT("probe and lock\n");
-        MmProbeAndLockPages(Mdl, (*Irp)->RequestorMode, IoModifyAccess);
+        if (NonPaged)
+            MmBuildMdlForNonPagedPool(Mdl);
+        else
+            MmProbeAndLockPages(Mdl, (*Irp)->RequestorMode, IoModifyAccess);
         DPRINT("probe and lock done\n");
     } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         DPRINT("MmProbeAndLockPages() failed.\n");

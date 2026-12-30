@@ -51,11 +51,12 @@ static BOOL ReadRequest(SOCKET Socket)
 static DWORD WINAPI ServerThread(void *Context)
 {
     SOCKET Socket;
+    BOOL Done = FALSE;
 
-    while ((Socket = accept(ListenSocket, NULL, NULL)) != INVALID_SOCKET)
+    while (!Done && (Socket = accept(ListenSocket, NULL, NULL)) != INVALID_SOCKET)
     {
         InterlockedIncrement(&Connections);
-        while (ReadRequest(Socket))
+        while (!Done && ReadRequest(Socket))
         {
             if (InterlockedIncrement(&Requests) == 1)
             {
@@ -69,6 +70,7 @@ static DWORD WINAPI ServerThread(void *Context)
             else
             {
                 send(Socket, PlainResponse, sizeof(PlainResponse) - 1, 0);
+                Done = TRUE;
             }
         }
         closesocket(Socket);

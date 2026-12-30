@@ -10,12 +10,14 @@
 #define _LPK_H
 
 #include <stdarg.h>
+#include <math.h>
 
 #define WIN32_NO_STATUS
 #include <windef.h>
 #include <winbase.h>
 #include <wingdi.h>
 #include <winnls.h>
+#include <winreg.h>
 #include <usp10.h>
 #include <strsafe.h>
 #include "undocgdi.h"

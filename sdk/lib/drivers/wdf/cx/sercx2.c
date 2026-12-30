@@ -819,6 +819,7 @@ SerCx2EvtDmaTransferComplete(
     size_t Bytes = WdfDmaTransactionGetBytesTransferred(DmaTransaction);
     NTSTATUS Status = STATUS_SUCCESS;
     NTSTATUS FinalStatus;
+    BOOLEAN Drain;
     KIRQL OldIrql;
 
     UNREFERENCED_PARAMETER(Direction);
@@ -827,6 +828,7 @@ SerCx2EvtDmaTransferComplete(
     WdfDmaTransactionRelease(DmaTransaction);
 
     KeAcquireSpinLock(&Device->Lock, &OldIrql);
+    ASSERT(!Transaction->Draining);
     Transaction->Transferred = Bytes;
     if (Transaction->AbortPending)
         Status = Transaction->AbortStatus;
@@ -834,12 +836,13 @@ SerCx2EvtDmaTransferComplete(
         Status = STATUS_CANCELLED;
     else if (DmaStatus != DmaComplete)
         Status = STATUS_IO_DEVICE_ERROR;
+    Drain = !Receive && NT_SUCCESS(Status) && Dma != NULL &&
+            Dma->TxConfig.EvtSerCx2SystemDmaTransmitDrainFifo != NULL;
+    Transaction->Draining = Drain;
     KeReleaseSpinLock(&Device->Lock, OldIrql);
 
-    if (!Receive && NT_SUCCESS(Status) && Dma != NULL &&
-        Dma->TxConfig.EvtSerCx2SystemDmaTransmitDrainFifo != NULL)
+    if (Drain)
     {
-        Transaction->Draining = TRUE;
         Dma->TxConfig.EvtSerCx2SystemDmaTransmitDrainFifo(Device->SystemDmaTransmit);
         return;
     }

@@ -85,7 +85,7 @@ static NTSTATUS
 K1QueryBinary(_In_ HANDLE Key, _In_z_ PCWSTR Name, _Out_writes_bytes_(Size) PUCHAR Buffer,
               _In_ ULONG Size, _Out_ PULONG Length)
 {
-    UCHAR Storage[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + 128];
+    ULONG Storage[(FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + 128 + sizeof(ULONG) - 1) / sizeof(ULONG)];
     PKEY_VALUE_PARTIAL_INFORMATION Information = (PKEY_VALUE_PARTIAL_INFORMATION)Storage;
     UNICODE_STRING ValueName;
     ULONG Result;

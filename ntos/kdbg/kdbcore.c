@@ -8,6 +8,7 @@
 #include <ntoskrnl.h>
 #include "kdb.h"
 #include "kdbpriv.h"
+#include "kdbbreak.h"
 #include "../kd/kdterminal.h"
 #define NDEBUG
 #include <debug.h>
@@ -47,6 +48,13 @@ BOOLEAN KdbSingleStepOver = FALSE;
 #define KDB_MAXIMUM_EXCEPTION_NR        19
 
 static KDB_BREAKPOINT KdbpBreakPoints[KDB_MAXIMUM_BREAKPOINT_COUNT];
+static volatile LONG KdbpProcessBreakPoints;
+static volatile LONG KdbpRetiredFrames[KDB_MAXIMUM_BREAKPOINT_COUNT];
+static PVOID volatile KdbpRetiredProcesses[KDB_MAXIMUM_BREAKPOINT_COUNT];
+static volatile LONG KdbpReleasePending;
+static volatile LONG KdbpPatchEpoch;
+static volatile LONG64 KdbpPatchLocation[KDB_MAXIMUM_BREAKPOINT_COUNT];
+static volatile LONG KdbpOriginalCode[KDB_MAXIMUM_BREAKPOINT_COUNT];
 
 /*
  * The text of each breakpoint's condition, kept here rather than allocated:
@@ -74,12 +82,27 @@ static KD_CONTINUE_TYPE KdbpContinueType = kdHandleException;
 /* The breakpoints taken out of memory for one instruction, each until its thread's step is done */
 typedef struct _KDB_STEP_OVER
 {
-    PKTHREAD Thread;
+    PKTHREAD volatile Thread;
     LONG BreakPointNr;
     BOOLEAN InUse;
 } KDB_STEP_OVER;
 
 static KDB_STEP_OVER KdbpStepOvers[MAXIMUM_PROCESSORS];
+
+/* Software breakpoints recently taken out of memory, so only our own traps can be treated as stale */
+typedef struct _KDB_REMOVED_BREAKPOINT
+{
+    ULONG_PTR Address;
+    ULONG64 Physical;
+    PVOID Session;
+    BOOLEAN Pinned;
+    BOOLEAN Global;
+    BOOLEAN Valid;
+} KDB_REMOVED_BREAKPOINT, *PKDB_REMOVED_BREAKPOINT;
+
+static KDB_REMOVED_BREAKPOINT KdbpRemovedBreakPoints[KDB_MAXIMUM_BREAKPOINT_COUNT];
+static ULONG KdbpRemovedBreakPointNext;
+static BOOLEAN KdbpHasRemovedBreakPoints;
 
 /* The thread the person at the prompt is stepping */
 static PKTHREAD KdbpStepThread;
@@ -168,6 +191,21 @@ KdbpBreakPointNr(
     return Index;
 }
 
+static
+BOOLEAN
+KdbpSameAddressSpace(
+    _In_opt_ PEPROCESS Owner,
+    _In_opt_ PEPROCESS Process,
+    _In_ ULONG_PTR Address)
+{
+    if (Owner == Process)
+        return TRUE;
+
+    /* Session space is shared by every process of one session */
+    return (Owner != NULL) && (Process != NULL) && MmIsSessionAddress((PVOID)Address) &&
+           (Owner->Session != NULL) && (Owner->Session == Process->Session);
+}
+
 /*
  * Whether a breakpoint belongs to what is running now. A breakpoint set on a
  * user address belongs to the process it was set in; one in the system
@@ -181,7 +219,105 @@ KdbpBreakPointApplies(
     if (BreakPoint->Global)
         return TRUE;
 
-    return (BreakPoint->Process == KdbCurrentProcess);
+    return KdbpSameAddressSpace(BreakPoint->Process, KdbCurrentProcess, BreakPoint->Address);
+}
+
+BOOLEAN
+KdbIsUserBreakPointTrap(
+    _In_ NTSTATUS Code)
+{
+    ULONG Index;
+
+    if (Code != STATUS_BREAKPOINT && Code != STATUS_SINGLE_STEP)
+        return FALSE;
+    if (ReadAcquire(&KdbpProcessBreakPoints))
+        return TRUE;
+
+    if (Code == STATUS_SINGLE_STEP)
+    {
+        for (Index = 0; Index < RTL_NUMBER_OF(KdbpStepOvers); Index++)
+        {
+            if (ReadPointerAcquire((PVOID volatile *)&KdbpStepOvers[Index].Thread) == KeGetCurrentThread())
+                return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+/* A freeze may have interrupted a copy-on-write in the middle of copying the page. */
+VOID
+KdbCopyUserPage(
+    _Out_writes_bytes_(PAGE_SIZE) PVOID Target,
+    _In_reads_bytes_(PAGE_SIZE) PVOID Source,
+    _In_ ULONG Frame)
+{
+    LONG Epoch;
+    ULONG Index;
+
+    ASSERT(Target != NULL);
+    ASSERT(Source != NULL);
+    do
+    {
+        Epoch = ReadAcquire(&KdbpPatchEpoch);
+        RtlCopyMemory(Target, Source, PAGE_SIZE);
+        if (ReadAcquire(&KdbpProcessBreakPoints))
+        {
+            for (Index = 0; Index < KDB_MAXIMUM_BREAKPOINT_COUNT; Index++)
+            {
+                ULONG64 Location = (ULONG64)ReadAcquire64(&KdbpPatchLocation[Index]);
+                KD_BREAKPOINT_TYPE *Instruction;
+
+                if (!Location || ((Location - 1) >> PAGE_SHIFT) != Frame)
+                    continue;
+
+                Instruction = (KD_BREAKPOINT_TYPE *)((PUCHAR)Target + ((Location - 1) & (PAGE_SIZE - 1)));
+                if (*Instruction == KD_BREAKPOINT_VALUE)
+                    *Instruction = (KD_BREAKPOINT_TYPE)ReadAcquire(&KdbpOriginalCode[Index]);
+            }
+        }
+        KeMemoryBarrier();
+    } while (Epoch != ReadAcquire(&KdbpPatchEpoch));
+}
+
+static
+VOID
+KdbpRetirePage(
+    _Inout_ PKDB_BREAKPOINT BreakPoint)
+{
+    LONG Index = KdbpBreakPointNr(BreakPoint);
+    LONG Previous;
+
+    ASSERT(Index >= 0);
+    ASSERT(BreakPoint->Pinned);
+    ASSERT((BreakPoint->Physical >> PAGE_SHIFT) < MAXULONG);
+    Previous = InterlockedExchange(&KdbpRetiredFrames[Index], (LONG)((BreakPoint->Physical >> PAGE_SHIFT) + 1));
+    ASSERT(Previous == 0);
+    InterlockedExchange(&KdbpReleasePending, TRUE);
+    BreakPoint->Pinned = FALSE;
+}
+
+VOID
+KdbReleaseBreakPointPages(VOID)
+{
+    ULONG Index;
+
+    if (!ReadAcquire(&KdbpReleasePending) || KeGetCurrentIrql() > APC_LEVEL)
+        return;
+
+    if (!InterlockedExchange(&KdbpReleasePending, FALSE))
+        return;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(KdbpRetiredFrames); Index++)
+    {
+        ULONG Frame = (ULONG)InterlockedExchange(&KdbpRetiredFrames[Index], 0);
+        PEPROCESS Process = InterlockedExchangePointer(&KdbpRetiredProcesses[Index], NULL);
+
+        if (Frame)
+            MmDbgReleasePage(Frame - 1);
+        if (Process)
+            ObDereferenceObjectDeferDelete(Process);
+    }
 }
 
 /*
@@ -196,36 +332,70 @@ KdbpApplySoftwareBreakPoint(
     KD_BREAKPOINT_TYPE Instruction = KD_BREAKPOINT_VALUE;
     PEPROCESS Process = BreakPoint->Global ? NULL : BreakPoint->Process;
     NTSTATUS Status;
+    ULONG64 Target = BreakPoint->Address;
+    ULONG Flags = MMDBG_COPY_UNSAFE;
+    KD_BREAKPOINT_TYPE Current;
 
-    /* A breakpoint of a process is written in that process, wherever the machine stopped */
-    if (Process == PsGetCurrentProcess())
+    if (BreakPoint->Pinned)
+    {
+        ASSERT(Process != NULL);
+        ASSERT(!KdbpIsSystemAddress(BreakPoint->Address));
+        Target = BreakPoint->Physical;
+        Flags |= MMDBG_COPY_PHYSICAL | MMDBG_COPY_CACHED;
         Process = NULL;
+    }
+    else if (Process == PsGetCurrentProcess())
+        Process = NULL;
+
+    Status = KdpCopyProcessMemoryChunks(Process, Target, &Current, sizeof(Current), 0, Flags, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     if (Enable)
     {
-        Status = KdpCopyProcessMemoryChunks(Process,
-                                            (ULONG64)BreakPoint->Address,
-                                            &BreakPoint->Data.SavedInstruction,
-                                            sizeof(KD_BREAKPOINT_TYPE),
-                                            0,
-                                            MMDBG_COPY_UNSAFE,
-                                            NULL);
-        if (!NT_SUCCESS(Status))
-            return Status;
+        if (Current == KD_BREAKPOINT_VALUE)
+            return STATUS_OBJECT_NAME_COLLISION;
+        BreakPoint->Data.SavedInstruction = Current;
     }
+    else if (Current != KD_BREAKPOINT_VALUE)
+    {
+        if (Current != BreakPoint->Data.SavedInstruction)
+            return STATUS_UNSUCCESSFUL;
+    }
+    else
+        Instruction = BreakPoint->Data.SavedInstruction;
 
-    Status = KdpCopyProcessMemoryChunks(Process,
-                                        (ULONG64)BreakPoint->Address,
-                                        Enable ? &Instruction : &BreakPoint->Data.SavedInstruction,
-                                        sizeof(KD_BREAKPOINT_TYPE),
-                                        0,
-                                        MMDBG_COPY_UNSAFE | MMDBG_COPY_WRITE,
-                                        NULL);
+    if (Enable || Current == KD_BREAKPOINT_VALUE)
+        Status = KdpCopyProcessMemoryChunks(Process, Target, &Instruction, sizeof(Instruction), 0, Flags | MMDBG_COPY_WRITE, NULL);
 
     /* The instruction fetch path does not see a store to code until it is told to */
     if (NT_SUCCESS(Status))
     {
-        if (Process == NULL)
+        if (BreakPoint->Pinned)
+        {
+            LONG Index = KdbpBreakPointNr(BreakPoint);
+
+            ASSERT(Index >= 0);
+            ASSERT(BreakPoint->Data.SavedInstruction != KD_BREAKPOINT_VALUE);
+            WriteRelease(&KdbpOriginalCode[Index], BreakPoint->Data.SavedInstruction);
+            WriteRelease64(&KdbpPatchLocation[Index], Enable ? (LONG64)(Target + 1) : 0);
+            InterlockedIncrement(&KdbpPatchEpoch);
+        }
+        if (!Enable)
+        {
+            PKDB_REMOVED_BREAKPOINT Removed = &KdbpRemovedBreakPoints[KdbpRemovedBreakPointNext];
+
+            Removed->Address = BreakPoint->Address;
+            Removed->Physical = BreakPoint->Physical;
+            Removed->Pinned = BreakPoint->Pinned;
+            Removed->Session = BreakPoint->Process ? BreakPoint->Process->Session : NULL;
+            Removed->Global = BreakPoint->Global;
+            Removed->Valid = TRUE;
+            KdbpRemovedBreakPointNext = (KdbpRemovedBreakPointNext + 1) % RTL_NUMBER_OF(KdbpRemovedBreakPoints);
+            KdbpHasRemovedBreakPoints = TRUE;
+        }
+
+        if (Process == NULL && !BreakPoint->Pinned)
             KeSweepICache((PVOID)BreakPoint->Address, sizeof(KD_BREAKPOINT_TYPE));
         else
             KeSweepICache(NULL, 0);
@@ -254,6 +424,23 @@ KdbpApplyBreakPoint(
     }
 
     return KdbpApplySoftwareBreakPoint(BreakPoint, Enable);
+}
+
+static
+LONG
+KdbpFindPhysicalBreakPoint(
+    _In_ ULONG64 Physical)
+{
+    LONG Index;
+
+    for (Index = 0; Index < KDB_MAXIMUM_BREAKPOINT_COUNT; Index++)
+    {
+        PKDB_BREAKPOINT BreakPoint = &KdbpBreakPoints[Index];
+
+        if (BreakPoint->Pinned && BreakPoint->Physical == Physical)
+            return Index;
+    }
+    return -1;
 }
 
 /*
@@ -334,15 +521,30 @@ KdbpEndStepOverAt(
 
     BreakPointNr = KdbpStepOvers[Index].BreakPointNr;
     KdbpStepOvers[Index].InUse = FALSE;
-    KdbpStepOvers[Index].Thread = NULL;
+    WritePointerRelease((PVOID volatile *)&KdbpStepOvers[Index].Thread, NULL);
     KdbpStepOvers[Index].BreakPointNr = -1;
 
     if (KdbpBreakPointSteppedOver(BreakPointNr))
         return;
 
     BreakPoint = KdbpBreakPointFromNr(BreakPointNr);
-    if ((BreakPoint != NULL) && BreakPoint->Enabled)
-        KdbpApplyBreakPoint(BreakPoint, TRUE);
+    if (BreakPoint && BreakPoint->DeletePending)
+    {
+        BreakPoint->Enabled = FALSE;
+        KdbpDeleteBreakPoint(BreakPointNr, BreakPoint);
+        return;
+    }
+    if (BreakPoint && BreakPoint->DisablePending)
+    {
+        BreakPoint->DisablePending = FALSE;
+        BreakPoint->Enabled = FALSE;
+        return;
+    }
+    if (BreakPoint && BreakPoint->Enabled && !NT_SUCCESS(KdbpApplyBreakPoint(BreakPoint, TRUE)))
+    {
+        BreakPoint->Enabled = FALSE;
+        KdbPrintf("Breakpoint %ld disabled, could not rearm at %p\n", BreakPointNr, (PVOID)BreakPoint->Address);
+    }
 }
 
 /* The thread's step past a breakpoint is done: the breakpoint goes back once no other step needs it out */
@@ -383,16 +585,24 @@ KdbpBeginStepOver(
 
     /* More steps in flight than processors: the breakpoint stays and fires again */
     if (Index == (LONG)RTL_NUMBER_OF(KdbpStepOvers))
+    {
+        KdbPrintf("Cannot step past breakpoint %ld, every step slot is busy\n", BreakPointNr);
         return;
+    }
 
-    if (!KdbpBreakPointSteppedOver(BreakPointNr))
-        KdbpApplyBreakPoint(BreakPoint, FALSE);
+    if (!KdbpBreakPointSteppedOver(BreakPointNr) && !NT_SUCCESS(KdbpApplyBreakPoint(BreakPoint, FALSE)))
+    {
+        KdbPrintf("Cannot step past breakpoint %ld at %p, still armed\n", BreakPointNr, (PVOID)BreakPoint->Address);
+        return;
+    }
 
     KdbpStepOvers[Index].InUse = TRUE;
     KdbpStepOvers[Index].BreakPointNr = BreakPointNr;
 
     /* A step that cannot be taken leaves the breakpoint out until the machine next stops */
-    KdbpStepOvers[Index].Thread = NT_SUCCESS(KdbpArchSetSingleStep(Context, TRUE)) ? Thread : NULL;
+    if (!NT_SUCCESS(KdbpArchSetSingleStep(Context, TRUE)))
+        Thread = NULL;
+    WritePointerRelease((PVOID volatile *)&KdbpStepOvers[Index].Thread, Thread);
 }
 
 /* Every step past a breakpoint is given up, and every breakpoint goes back */
@@ -444,6 +654,7 @@ KdbpSafeReadMemory(
      */
     while ((Bytes > sizeof(ULONG64)) &&
            KdbpIsSystemAddress((ULONG_PTR)Source) &&
+           ((KdbpMemoryProcess() == NULL) || !MmIsSessionAddress(Source)) &&
            ((ULONG_PTR)Source + Bytes > (ULONG_PTR)Source) &&
            MmIsAddressValid(Source))
     {
@@ -589,13 +800,17 @@ KdbpInsertBreakPoint(
     if (Type != KdbBreakPointHardware)
         Address &= ~(ULONG_PTR)(KD_BREAKPOINT_SIZE - 1);
 
+    if (!Global && KdbCurrentProcess && KdbCurrentProcess->ProcessExiting)
+        return STATUS_PROCESS_IS_TERMINATING;
+
     /* The same address is not watched twice */
     if (KdbpFindBreakPointAt(Address) >= 0)
         return STATUS_OBJECT_NAME_COLLISION;
 
     for (Index = 0; Index < KDB_MAXIMUM_BREAKPOINT_COUNT; Index++)
     {
-        if (KdbpBreakPoints[Index].Type == KdbBreakPointNone)
+        if (KdbpBreakPoints[Index].Type == KdbBreakPointNone && !ReadAcquire(&KdbpRetiredFrames[Index]) &&
+            !ReadPointerAcquire(&KdbpRetiredProcesses[Index]))
         {
             BreakPoint = &KdbpBreakPoints[Index];
             break;
@@ -627,6 +842,9 @@ KdbpInsertBreakPoint(
 
         if (Register < 0)
             return STATUS_INSUFFICIENT_RESOURCES;
+
+        if (AccessType == KdbAccessExec && Size != 1)
+            return STATUS_INVALID_PARAMETER;
 
         if ((Size != 1) && (Size != 2) && (Size != 4) && (Size != 8))
             return STATUS_INVALID_PARAMETER;
@@ -675,9 +893,33 @@ KdbpInsertBreakPoint(
         BreakPoint->Condition = KdbpConditionText[Index];
     }
 
+    if (Type != KdbBreakPointHardware && BreakPoint->Process && !KdbpIsSystemAddress(Address))
+    {
+        ULONG64 Physical;
+        LONG Existing;
+
+        if (!MmDbgTranslateUserAddress(BreakPoint->Process, Address, &Physical, TRUE))
+        {
+            BreakPoint->Type = KdbBreakPointNone;
+            return STATUS_UNSUCCESSFUL;
+        }
+
+        Existing = KdbpFindPhysicalBreakPoint(Physical);
+        BreakPoint->Physical = Physical;
+        BreakPoint->Pinned = TRUE;
+        if (Existing >= 0)
+        {
+            KdbpRetirePage(BreakPoint);
+            BreakPoint->Type = KdbBreakPointNone;
+            return STATUS_OBJECT_NAME_COLLISION;
+        }
+    }
+
     Status = KdbpApplyBreakPoint(BreakPoint, TRUE);
     if (!NT_SUCCESS(Status))
     {
+        if (BreakPoint->Pinned)
+            KdbpRetirePage(BreakPoint);
         BreakPoint->Type = KdbBreakPointNone;
         BreakPoint->ConditionExpression = NULL;
         BreakPoint->Condition = NULL;
@@ -689,7 +931,14 @@ KdbpInsertBreakPoint(
 
     /* The process has to outlive the breakpoint that writes into it */
     if (BreakPoint->Process != NULL)
+    {
+        LONG Count;
+
         ObReferenceObject(BreakPoint->Process);
+        Count = InterlockedIncrement(&KdbpProcessBreakPoints);
+        ASSERT(Count > 0);
+        ASSERT(Count <= KDB_MAXIMUM_BREAKPOINT_COUNT);
+    }
 
     if (BreakPointNr != NULL)
         *BreakPointNr = Index;
@@ -717,8 +966,14 @@ KdbpDeleteBreakPoint(
     if ((BreakPoint == NULL) || (BreakPointNr < 0))
         return FALSE;
 
-    if (BreakPoint->Enabled && !KdbpBreakPointSteppedOver(BreakPointNr))
-        KdbpApplyBreakPoint(BreakPoint, FALSE);
+    if (BreakPoint->Enabled && !KdbpBreakPointSteppedOver(BreakPointNr) &&
+        !NT_SUCCESS(KdbpApplyBreakPoint(BreakPoint, FALSE)))
+    {
+        if (!BreakPoint->DeletePending)
+            KdbPrintf("Cannot remove breakpoint %ld at %p, still armed, will retry\n", BreakPointNr, (PVOID)BreakPoint->Address);
+        BreakPoint->DeletePending = TRUE;
+        return FALSE;
+    }
 
     /* A step in flight past it still ends silently, with nothing to write back */
     for (Index = 0; Index < RTL_NUMBER_OF(KdbpStepOvers); Index++)
@@ -731,13 +986,27 @@ KdbpDeleteBreakPoint(
     {
         UCHAR Register = BreakPoint->Data.Hw.DebugReg;
 
-        if (Register < RTL_NUMBER_OF(KdbpHardwareOwner))
-            KdbpHardwareOwner[Register] = -1;
+        ASSERT(Register < RTL_NUMBER_OF(KdbpHardwareOwner));
+        ASSERT(KdbpHardwareOwner[Register] == BreakPointNr);
+        KdbpHardwareOwner[Register] = -1;
     }
 
     /* The machine is stopped: the last reference may only be dropped by a deferred delete */
+    if (BreakPoint->Pinned)
+    {
+        ASSERT(ReadAcquire64(&KdbpPatchLocation[BreakPointNr]) == 0);
+        KdbpRetirePage(BreakPoint);
+    }
     if (BreakPoint->Process != NULL)
-        ObDereferenceObjectDeferDelete(BreakPoint->Process);
+    {
+        PVOID Previous;
+        LONG Count = InterlockedDecrement(&KdbpProcessBreakPoints);
+
+        ASSERT(Count >= 0);
+        Previous = InterlockedExchangePointer(&KdbpRetiredProcesses[BreakPointNr], BreakPoint->Process);
+        ASSERT(Previous == NULL);
+        InterlockedExchange(&KdbpReleasePending, TRUE);
+    }
 
     RtlZeroMemory(BreakPoint, sizeof(*BreakPoint));
     BreakPoint->Type = KdbBreakPointNone;
@@ -746,6 +1015,38 @@ KdbpDeleteBreakPoint(
         KdbLastBreakPointNr = -1;
 
     return TRUE;
+}
+
+VOID
+KdbProcessExit(
+    _In_ PEPROCESS Process)
+{
+    BOOLEAN Enable;
+    LONG Index;
+    CONTEXT Context = {0};
+
+    ASSERT(Process != NULL);
+    ASSERT(Process->ProcessExiting);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KdbReleaseBreakPointPages();
+    if (!ReadAcquire(&KdbpProcessBreakPoints))
+        return;
+
+    Enable = KdEnterDebugger(NULL, NULL);
+    if (KiHasFreezeFailure())
+        return;
+
+    ASSERT(KdbCurrentTrapFrame == NULL);
+    KdbCurrentTrapFrame = &Context;
+    for (Index = 0; Index < KDB_MAXIMUM_BREAKPOINT_COUNT; Index++)
+    {
+        PKDB_BREAKPOINT BreakPoint = &KdbpBreakPoints[Index];
+
+        if (BreakPoint->Type != KdbBreakPointNone && BreakPoint->Process == Process)
+            KdbpDeleteBreakPoint(Index, NULL);
+    }
+    KdbCurrentTrapFrame = NULL;
+    KdExitDebugger(Enable);
 }
 
 /*
@@ -884,7 +1185,8 @@ BOOLEAN
 KdbpBreakPointStops(
     _Inout_ PKDB_BREAKPOINT BreakPoint)
 {
-    if (!BreakPoint->Enabled || !KdbpCheckBreakPointCondition(BreakPoint))
+    if (!BreakPoint->Enabled || BreakPoint->DeletePending || BreakPoint->DisablePending ||
+        !KdbpBreakPointApplies(BreakPoint) || !KdbpCheckBreakPointCondition(BreakPoint))
         return FALSE;
 
     BreakPoint->HitCount++;
@@ -919,6 +1221,20 @@ KdbpTakeBreakPointStop(
     KdbLastBreakPointNr = BreakPointNr;
 }
 
+PCSTR
+KdbpPendingBreakPointAction(
+    _In_ LONG BreakPointNr)
+{
+    PKDB_BREAKPOINT BreakPoint = KdbpBreakPointFromNr(BreakPointNr);
+
+    ASSERT(BreakPoint != NULL);
+    if (BreakPoint->DeletePending)
+        return "removal pending";
+    if (BreakPoint->DisablePending)
+        return "disable pending";
+    return NULL;
+}
+
 BOOLEAN
 KdbpEnableBreakPoint(
     _In_ LONG BreakPointNr,
@@ -930,6 +1246,8 @@ KdbpEnableBreakPoint(
     if (BreakPoint == NULL)
         return FALSE;
 
+    if (BreakPoint->DeletePending || BreakPoint->DisablePending)
+        return FALSE;
     if (BreakPoint->Enabled)
         return TRUE;
 
@@ -961,11 +1279,32 @@ KdbpDisableBreakPoint(
     if (!KdbpBreakPointSteppedOver(KdbpBreakPointNr(BreakPoint)) &&
         !NT_SUCCESS(KdbpApplyBreakPoint(BreakPoint, FALSE)))
     {
+        if (!BreakPoint->DisablePending)
+            KdbPrintf("Cannot disable breakpoint %ld at %p, still armed, will retry\n", BreakPointNr, (PVOID)BreakPoint->Address);
+        BreakPoint->DisablePending = TRUE;
         return FALSE;
     }
 
+    BreakPoint->DisablePending = FALSE;
     BreakPoint->Enabled = FALSE;
     return TRUE;
+}
+
+static
+VOID
+KdbpRetryBreakPoints(VOID)
+{
+    LONG Index;
+
+    for (Index = 0; Index < KDB_MAXIMUM_BREAKPOINT_COUNT; Index++)
+    {
+        PKDB_BREAKPOINT BreakPoint = &KdbpBreakPoints[Index];
+
+        if (BreakPoint->DeletePending)
+            KdbpDeleteBreakPoint(Index, BreakPoint);
+        else if (BreakPoint->DisablePending)
+            KdbpDisableBreakPoint(Index, BreakPoint);
+    }
 }
 
 /*
@@ -1318,6 +1657,40 @@ KdbpStepPastBreakInstruction(
 
 static
 BOOLEAN
+KdbpWasBreakPointRemoved(
+    _In_ ULONG_PTR Address)
+{
+    PEPROCESS Process;
+    ULONG Index;
+    ULONG64 Physical = 0;
+    BOOLEAN Translated;
+
+    if (!KdbpHasRemovedBreakPoints)
+        return FALSE;
+
+    Process = PsGetCurrentProcess();
+    Translated = !KdbpIsSystemAddress(Address) && MmDbgTranslateUserAddress(Process, Address, &Physical, FALSE);
+    for (Index = 0; Index < RTL_NUMBER_OF(KdbpRemovedBreakPoints); Index++)
+    {
+        PKDB_REMOVED_BREAKPOINT Removed = &KdbpRemovedBreakPoints[Index];
+
+        if (!Removed->Valid)
+            continue;
+        if (Removed->Pinned)
+        {
+            if (Translated && Removed->Physical == Physical)
+                return TRUE;
+        }
+        else if (Removed->Address == Address &&
+                 (Removed->Global || (Removed->Session && Process && Removed->Session == Process->Session)))
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+static
+BOOLEAN
 KdbpIsStaleBreak(
     _In_opt_ PEXCEPTION_RECORD64 ExceptionRecord,
     _In_ PCONTEXT Context)
@@ -1338,7 +1711,8 @@ KdbpIsStaleBreak(
     if ((Pc != Address) && (Pc != Address + KD_BREAKPOINT_SIZE))
         return FALSE;
 
-    return (KdbpFindBreakPointAt(Address) < 0) && !KdbpArchIsBreakInstruction(Address);
+    return KdbpWasBreakPointRemoved(Address) &&
+           !KdbpArchIsBreakInstruction(Address);
 }
 
 /*
@@ -1393,17 +1767,20 @@ KdbEnterDebuggerException(
         return kdContinue;
     }
 
+    KdbCurrentTrapFrame = Context;
+    KdbpRetryBreakPoints();
+
     /* A breakpoint taken out after its trap and before the trap reached the debugger: the code runs on as written */
     if (KdbpIsStaleBreak(ExceptionRecord, Context))
     {
         KeSetContextPc(Context, (ULONG_PTR)ExceptionRecord->ExceptionAddress);
+        KdbCurrentTrapFrame = NULL;
         return kdContinue;
     }
 
     ExceptionNr = (ExceptionRecord != NULL)
                   ? KdbpExceptionNumber(ExceptionRecord->ExceptionCode) : 3;
 
-    KdbCurrentTrapFrame = Context;
     KdbOriginalThread = PsGetCurrentThread();
     KdbOriginalProcess = PsGetCurrentProcess();
     KdbCurrentThread = KdbOriginalThread;
@@ -1438,16 +1815,26 @@ KdbEnterDebuggerException(
          * The exception is reported at the breakpoint instruction on every
          * processor, wherever each leaves the program counter.
          */
-        BreakPointNr = KdbpFindBreakPointAt((ULONG_PTR)ExceptionRecord->ExceptionAddress);
+        ULONG_PTR Address = (ULONG_PTR)ExceptionRecord->ExceptionAddress;
+        ULONG64 Physical;
+
+        if (KdbpIsSystemAddress(Address))
+            BreakPointNr = KdbpFindBreakPointAt(Address);
+        else if (!(ExceptionRecord->ExceptionFlags & EXCEPTION_SOFTWARE_ORIGINATE) &&
+                 MmDbgTranslateUserAddress(KdbCurrentProcess, Address, &Physical, FALSE))
+            BreakPointNr = KdbpFindPhysicalBreakPoint(Physical);
+
+        if (BreakPointNr >= 0 && (!KdbpBreakPoints[BreakPointNr].Enabled ||
+                                  KdbpBreakPoints[BreakPointNr].Type == KdbBreakPointHardware))
+            BreakPointNr = -1;
 
         if (BreakPointNr >= 0)
         {
             PKDB_BREAKPOINT BreakPoint = &KdbpBreakPoints[BreakPointNr];
 
-            /* Back onto the instruction the breakpoint stands in for */
-            KeSetContextPc(Context, BreakPoint->Address);
+            KeSetContextPc(Context, Address);
 
-            if (!KdbpBreakPointStops(BreakPoint))
+            if (Address != BreakPoint->Address || !KdbpBreakPointStops(BreakPoint))
             {
                 /*
                  * Not this time. The instruction goes back, the thread steps
@@ -1573,6 +1960,9 @@ KdbEnterDebuggerException(
     }
 
     /* A step's own breakpoints mean nothing once the machine has stopped, wherever that was */
+    if (BreakPointNr < 0)
+        KdbLastBreakPointNr = -1;
+
     if (StoppedAtInternal)
     {
         BreakPointNr = -1;

@@ -13,10 +13,13 @@ if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR MSVC)
     return()
 endif()
 
-set(LXGPU_VIRGLRENDERER_ARCHIVE "https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/1.1.1/virglrenderer-1.1.1.tar.gz"
-    CACHE STRING "virglrenderer 1.1.1 source archive (URL or local file)")
-set(LXGPU_EPOXY_ARCHIVE "https://github.com/anholt/libepoxy/archive/refs/tags/1.5.10.tar.gz"
-    CACHE STRING "libepoxy 1.5.10 source archive (URL or local file)")
+set(_lxgpu_mirror "https://github.com/LiberNT/LiberNT/releases/download/lxgpu-sources-1")
+set(LXGPU_VIRGLRENDERER_ARCHIVE
+    "https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/1.1.1/virglrenderer-1.1.1.tar.gz;${_lxgpu_mirror}/virglrenderer-1.1.1.tar.gz"
+    CACHE STRING "virglrenderer 1.1.1 source archive (URLs tried in order, or a local file)")
+set(LXGPU_EPOXY_ARCHIVE
+    "https://github.com/anholt/libepoxy/archive/refs/tags/1.5.10.tar.gz;${_lxgpu_mirror}/libepoxy-1.5.10.tar.gz"
+    CACHE STRING "libepoxy 1.5.10 source archive (URLs tried in order, or a local file)")
 
 if(ARCH STREQUAL "amd64")
     set(_lxgpu_cpu x86_64)
@@ -32,17 +35,17 @@ endif()
 find_program(LXGPU_NINJA NAMES ninja REQUIRED)
 find_program(LXGPU_PATCH NAMES patch REQUIRED)
 find_program(LXGPU_PYTHON NAMES python3 python REQUIRED)
-find_program(LXGPU_STRIP NAMES llvm-strip HINTS "${REACTOS_CLANG_LLVM_MINGW_ROOT}/bin" NO_CACHE REQUIRED)
+find_program(LXGPU_STRIP NAMES llvm-strip HINTS "${LIBERNT_CLANG_LLVM_MINGW_ROOT}/bin" NO_CACHE REQUIRED)
 execute_process(COMMAND "${LXGPU_PYTHON}" -c "import yaml" RESULT_VARIABLE _lxgpu_python_status
                 ERROR_VARIABLE _lxgpu_python_error)
 if(NOT _lxgpu_python_status EQUAL 0)
     message(FATAL_ERROR "The Linux GPU renderer needs the Python yaml module for ${LXGPU_PYTHON}: ${_lxgpu_python_error}")
 endif()
-include("${REACTOS_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
+include("${LIBERNT_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
 include(ExternalProject)
 
 set(LXGPU_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/lxgpu")
-set(LXGPU_SDK_LIBDIR "${LXGPU_WORK_DIR}/reactos-sdk-lib")
+set(LXGPU_SDK_LIBDIR "${LXGPU_WORK_DIR}/libernt-sdk-lib")
 set(LXGPU_VIRGL_SOURCE_DIR "${LXGPU_WORK_DIR}/virglrenderer-source")
 set(LXGPU_EPOXY_SOURCE_DIR "${LXGPU_WORK_DIR}/libepoxy-source")
 set(LXGPU_BINARY_DIR "${LXGPU_WORK_DIR}/build")
@@ -100,22 +103,22 @@ ExternalProject_Add(lxgpu-build
         -DCMAKE_TOOLCHAIN_FILE:FILEPATH=${CMAKE_CURRENT_LIST_DIR}/reactos-sdk.cmake
         -DCMAKE_MAKE_PROGRAM:FILEPATH=${LXGPU_NINJA}
         -DCMAKE_BUILD_TYPE:STRING=Release
-        -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
-        -DREACTOS_SDK_ARCH:STRING=${_lxgpu_cpu}
-        -DREACTOS_SDK_TRIPLE:STRING=${_lxgpu_cpu}-w64-mingw32
-        "-DREACTOS_SDK_ARCH_FLAGS:STRING=${_lxgpu_arch_flags_string}"
-        -DREACTOS_SDK_SOURCE_DIR:PATH=${REACTOS_SOURCE_DIR}
-        -DREACTOS_SDK_BUILD_DIR:PATH=${REACTOS_BINARY_DIR}
-        -DREACTOS_SDK_LIBDIR:PATH=${LXGPU_SDK_LIBDIR}
-        -DREACTOS_SDK_CXX_RUNTIME:PATH=${REACTOS_LIBCXX_ROOT}
+        -DLIBERNT_CLANG_LLVM_MINGW_ROOT:PATH=${LIBERNT_CLANG_LLVM_MINGW_ROOT}
+        -DLIBERNT_SDK_ARCH:STRING=${_lxgpu_cpu}
+        -DLIBERNT_SDK_TRIPLE:STRING=${_lxgpu_cpu}-w64-mingw32
+        "-DLIBERNT_SDK_ARCH_FLAGS:STRING=${_lxgpu_arch_flags_string}"
+        -DLIBERNT_SDK_SOURCE_DIR:PATH=${LIBERNT_SOURCE_DIR}
+        -DLIBERNT_SDK_BUILD_DIR:PATH=${LIBERNT_BINARY_DIR}
+        -DLIBERNT_SDK_LIBDIR:PATH=${LXGPU_SDK_LIBDIR}
+        -DLIBERNT_SDK_CXX_RUNTIME:PATH=${LIBERNT_LIBCXX_ROOT}
         -DEPOXY_SOURCE_DIR:PATH=${LXGPU_EPOXY_SOURCE_DIR}
         -DVIRGL_SOURCE_DIR:PATH=${LXGPU_VIRGL_SOURCE_DIR}
-        -DLXGPU_SOURCE_DIR:PATH=${REACTOS_SOURCE_DIR}/subsystems/linux/lxgpu
-        -DLXGPU_INCLUDE_DIR:PATH=${REACTOS_SOURCE_DIR}/subsystems/linux/include
+        -DLXGPU_SOURCE_DIR:PATH=${LIBERNT_SOURCE_DIR}/subsystems/linux/lxgpu
+        -DLXGPU_INCLUDE_DIR:PATH=${LIBERNT_SOURCE_DIR}/subsystems/linux/include
         -DLXGPU_PYTHON:FILEPATH=${LXGPU_PYTHON}
         -DLXGPU_CPU:STRING=${_lxgpu_cpu}
-        ${REACTOS_NESTED_COMPILER_LAUNCHER}
-    BUILD_COMMAND ${REACTOS_NESTED_BUILD} <BINARY_DIR>
+        ${LIBERNT_NESTED_COMPILER_LAUNCHER}
+    BUILD_COMMAND ${LIBERNT_NESTED_BUILD} <BINARY_DIR>
     BUILD_ALWAYS TRUE
     INSTALL_COMMAND ""
     BUILD_BYPRODUCTS "${LXGPU_BINARY_DIR}/lxgpu.exe"
@@ -138,5 +141,5 @@ add_custom_command(
     VERBATIM)
 
 add_custom_target(lxgpu ALL DEPENDS "${LXGPU_EXE}" "${LXGPU_LICENSES}")
-add_cd_file(FILE "${LXGPU_EXE}" TARGET lxgpu DESTINATION reactos/system32 FOR all)
-add_cd_file(FILE "${LXGPU_LICENSES}" TARGET lxgpu DESTINATION reactos/3rdParty FOR all)
+add_cd_file(FILE "${LXGPU_EXE}" TARGET lxgpu DESTINATION libernt/system32 FOR all)
+add_cd_file(FILE "${LXGPU_LICENSES}" TARGET lxgpu DESTINATION libernt/3rdParty FOR all)

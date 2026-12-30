@@ -72,6 +72,7 @@ FsRtlInitSystem(VOID)
     FsRtlInitializeContexts();
     FsRtlInitializeLargeMcbs();
     FsRtlInitializeTunnels();
+    FsRtlInitializeUncProviders();
     FsRtlInitializeWorkerThread();
 
     return TRUE;

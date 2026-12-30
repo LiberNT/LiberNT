@@ -22,8 +22,8 @@
 
 #if DBG
 
-PCHAR A2S(
-    PIP_ADDRESS Address);
+PCHAR AddrDescribe(PIP_ADDRESS Address, PCHAR Buffer);
+#define A2S(Address) AddrDescribe((Address), (CHAR[sizeof("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255%255")]){0})
 
 #endif /* DBG */
 
@@ -72,6 +72,9 @@ BOOLEAN AddrIsEqualIPv4(
 
 PIP_INTERFACE AddrLocateInterface(
     PIP_ADDRESS MatchAddress);
+
+BOOLEAN AddrFileReferenceByPointer(
+    PADDRESS_FILE AddrFile);
 
 PADDRESS_FILE AddrSearchFirst(
     PIP_ADDRESS Address,

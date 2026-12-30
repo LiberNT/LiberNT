@@ -41,6 +41,7 @@ GENERIC_MAPPING ExpTimerMapping =
 
 LIST_ENTRY ExpWakeList;
 KSPIN_LOCK ExpWakeListLock;
+static volatile LONG ExpWakeGeneration;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -294,6 +295,7 @@ ExpDeleteTimer(
     {
         RemoveEntryList(&Timer->WakeTimerListEntry);
         Timer->WakeTimerListEntry.Flink = NULL;
+        InterlockedIncrement(&ExpWakeGeneration);
     }
 
     KeReleaseSpinLock(&ExpWakeListLock, OldIrql);
@@ -320,6 +322,47 @@ ExpCancelTimerApc(
     return References;
 }
 
+BOOLEAN
+NTAPI
+ExQueryWakeTimer(
+    _Out_ PULONGLONG Deadline,
+    _Out_ PLONG Generation)
+{
+    PLIST_ENTRY Entry;
+    PETIMER Timer;
+    KIRQL Irql;
+    BOOLEAN Found = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    *Deadline = 0;
+    KeRaiseIrql(SYNCH_LEVEL, &Irql);
+    KeAcquireSpinLockAtDpcLevel(&ExpWakeListLock);
+    for (Entry = ExpWakeList.Flink; Entry != &ExpWakeList; Entry = Entry->Flink)
+    {
+        Timer = CONTAINING_RECORD(Entry, ETIMER, WakeTimerListEntry);
+        ASSERT(Timer->WakeTimer);
+        KiAcquireDispatcherObject(&Timer->KeTimer.Header);
+        if (Timer->KeTimer.Header.Inserted && (!Found || Timer->KeTimer.DueTime.QuadPart < *Deadline))
+        {
+            *Deadline = Timer->KeTimer.DueTime.QuadPart;
+            Found = TRUE;
+        }
+        KiReleaseDispatcherObject(&Timer->KeTimer.Header);
+    }
+    *Generation = ReadAcquire(&ExpWakeGeneration);
+    KeReleaseSpinLockFromDpcLevel(&ExpWakeListLock);
+    KeLowerIrql(Irql);
+    return Found;
+}
+
+BOOLEAN
+NTAPI
+ExWakeTimersChanged(
+    _In_ LONG Generation)
+{
+    return ReadAcquire(&ExpWakeGeneration) != Generation;
+}
+
 static
 VOID
 ExpSetWakeTimer(
@@ -340,7 +383,10 @@ ExpSetWakeTimer(
         Timer->WakeTimerListEntry.Flink = NULL;
     }
 
+    if (Wake || Timer->WakeTimer)
+        InterlockedIncrement(&ExpWakeGeneration);
     Timer->WakeTimer = Wake;
+    ASSERT(!!Wake == (Timer->WakeTimerListEntry.Flink != NULL));
 
     KeReleaseSpinLock(&ExpWakeListLock, OldIrql);
 }
@@ -534,9 +580,15 @@ NtCreateTimer2(
         return STATUS_INVALID_PARAMETER_4;
     }
 
+    /* A timer made here is never named and takes no object attributes */
+    if (ObjectAttributes != NULL)
+    {
+        return STATUS_INVALID_PARAMETER_3;
+    }
+
     return ExpCreateTimer(TimerHandle,
                           DesiredAccess,
-                          ObjectAttributes,
+                          NULL,
                           (Attributes & EX_TIMER_NOTIFICATION) ?
                           NotificationTimer : SynchronizationTimer,
                           (Attributes & EX_TIMER_HIGH_RESOLUTION) != 0);
@@ -599,52 +651,30 @@ NtOpenTimer(
     return Status;
 }
 
+static
 NTSTATUS
-NTAPI
-NtSetTimer(
+ExpSetTimer(
     _In_ HANDLE TimerHandle,
-    _In_ PLARGE_INTEGER DueTime,
+    _In_ LARGE_INTEGER SafeDueTime,
     _In_opt_ PTIMER_APC_ROUTINE TimerApcRoutine,
     _In_opt_ PVOID TimerContext,
     _In_ BOOLEAN WakeTimer,
-    _In_opt_ LONG Period,
-    _Out_opt_ PBOOLEAN PreviousState)
+    _In_ LONG Period,
+    _Out_ PBOOLEAN PreviousState,
+    _In_ KPROCESSOR_MODE PreviousMode)
 {
-    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PETHREAD Thread = PsGetCurrentThread();
     PETIMER Timer;
-    LARGE_INTEGER SafeDueTime;
     ULONGLONG Now;
-    BOOLEAN State;
+    BOOLEAN State, Requested = WakeTimer;
     LONG References;
     KIRQL OldIrql;
     NTSTATUS Status;
 
     PAGED_CODE();
+    ASSERT(Period >= 0);
 
-    if (Period < 0)
-    {
-        return STATUS_INVALID_PARAMETER_6;
-    }
-
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForReadLargeInteger(DueTime);
-            SafeDueTime = *DueTime;
-            if (PreviousState != NULL) ProbeForWriteBoolean(PreviousState);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
-    else
-    {
-        SafeDueTime = *DueTime;
-    }
+    WakeTimer = Requested && PopWakeTimerSupported();
 
     Status = ObReferenceObjectByHandle(TimerHandle,
                                        TIMER_MODIFY_STATE,
@@ -711,9 +741,63 @@ NtSetTimer(
 
     ObDereferenceObjectEx(Timer, References + 1);
 
-    if (PreviousState == NULL)
+    *PreviousState = State;
+    return Requested && !WakeTimer ? STATUS_TIMER_RESUME_IGNORED : STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+NtSetTimer(
+    _In_ HANDLE TimerHandle,
+    _In_ PLARGE_INTEGER DueTime,
+    _In_opt_ PTIMER_APC_ROUTINE TimerApcRoutine,
+    _In_opt_ PVOID TimerContext,
+    _In_ BOOLEAN WakeTimer,
+    _In_opt_ LONG Period,
+    _Out_opt_ PBOOLEAN PreviousState)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    LARGE_INTEGER SafeDueTime;
+    BOOLEAN State;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Period < 0)
     {
-        return STATUS_SUCCESS;
+        return STATUS_INVALID_PARAMETER_6;
+    }
+
+    if (PreviousMode != KernelMode)
+    {
+        _SEH2_TRY
+        {
+            ProbeForReadLargeInteger(DueTime);
+            SafeDueTime = *DueTime;
+            if (PreviousState != NULL) ProbeForWriteBoolean(PreviousState);
+        }
+        _SEH2_EXCEPT(ExSystemExceptionFilter())
+        {
+            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        }
+        _SEH2_END;
+    }
+    else
+    {
+        SafeDueTime = *DueTime;
+    }
+
+    Status = ExpSetTimer(TimerHandle,
+                         SafeDueTime,
+                         TimerApcRoutine,
+                         TimerContext,
+                         WakeTimer,
+                         Period,
+                         &State,
+                         PreviousMode);
+    if (!NT_SUCCESS(Status) || PreviousState == NULL)
+    {
+        return Status;
     }
 
     if (PreviousMode != KernelMode)
@@ -732,7 +816,90 @@ NtSetTimer(
     }
 
     *PreviousState = State;
-    return STATUS_SUCCESS;
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+NtSetTimerEx(
+    _In_ HANDLE TimerHandle,
+    _In_ TIMER_SET_INFORMATION_CLASS TimerSetInformationClass,
+    _Inout_updates_bytes_opt_(TimerSetInformationLength) PVOID TimerSetInformation,
+    _In_ ULONG TimerSetInformationLength)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    TIMER_SET_COALESCABLE_TIMER_INFO Info;
+    BOOLEAN State;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (TimerSetInformationClass != TimerSetCoalescableTimer)
+    {
+        return STATUS_INVALID_INFO_CLASS;
+    }
+
+    if (TimerSetInformationLength != sizeof(Info))
+    {
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+
+    if (PreviousMode != KernelMode)
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(TimerSetInformation, sizeof(Info), sizeof(ULONG));
+            Info = *(PTIMER_SET_COALESCABLE_TIMER_INFO)TimerSetInformation;
+        }
+        _SEH2_EXCEPT(ExSystemExceptionFilter())
+        {
+            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        }
+        _SEH2_END;
+    }
+    else
+    {
+        ASSERT(TimerSetInformation != NULL);
+        Info = *(PTIMER_SET_COALESCABLE_TIMER_INFO)TimerSetInformation;
+    }
+
+    if (Info.Period > MAXLONG)
+    {
+        return STATUS_INVALID_PARAMETER_3;
+    }
+
+    /* TODO: TolerableDelay does not let the timer be coalesced, and the wake reason is not recorded */
+    Status = ExpSetTimer(TimerHandle,
+                         Info.DueTime,
+                         Info.TimerApcRoutine,
+                         Info.TimerContext,
+                         Info.WakeContext != NULL,
+                         (LONG)Info.Period,
+                         &State,
+                         PreviousMode);
+    if (!NT_SUCCESS(Status) || Info.PreviousState == NULL)
+    {
+        return Status;
+    }
+
+    /* A previous state the caller cannot receive does not undo the timer it set */
+    if (PreviousMode != KernelMode)
+    {
+        _SEH2_TRY
+        {
+            ProbeForWriteBoolean(Info.PreviousState);
+            *Info.PreviousState = State;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            NOTHING;
+        }
+        _SEH2_END;
+        return Status;
+    }
+
+    *Info.PreviousState = State;
+    return Status;
 }
 
 NTSTATUS
@@ -823,6 +990,7 @@ NtQueryTimer(
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PETIMER Timer;
     TIMER_BASIC_INFORMATION Basic;
+    KIRQL Irql;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -864,17 +1032,14 @@ NtQueryTimer(
         return Status;
     }
 
-    Basic.TimeRemaining.QuadPart = 0;
-    Basic.SignalState = KeReadStateTimer(&Timer->KeTimer);
-
-    if (!Basic.SignalState)
-    {
-        LARGE_INTEGER Now;
-
-        KeQuerySystemTime(&Now);
-        Basic.TimeRemaining.QuadPart =
-            Timer->KeTimer.DueTime.QuadPart - Now.QuadPart;
-    }
+    RtlZeroMemory(&Basic, sizeof(Basic));
+    KeRaiseIrql(SYNCH_LEVEL, &Irql);
+    KiAcquireDispatcherObject(&Timer->KeTimer.Header);
+    Basic.SignalState = Timer->KeTimer.Header.SignalState != 0;
+    if (Timer->KeTimer.Header.Inserted)
+        Basic.TimeRemaining.QuadPart = (LONGLONG)(Timer->KeTimer.DueTime.QuadPart - KeQueryInterruptTime());
+    KiReleaseDispatcherObject(&Timer->KeTimer.Header);
+    KeLowerIrql(Irql);
 
     ObDereferenceObject(Timer);
 

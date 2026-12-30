@@ -727,7 +727,7 @@ static void test_LresultFromObject(const char *name)
     memset(&startup, 0, sizeof(startup));
     startup.cb = sizeof(startup);
     CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &proc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     wait_child_process(proc.hProcess);
 #else
     wait_child_process(&proc);
@@ -1285,7 +1285,7 @@ static void test_default_client_accessible_object(void)
     hr = IAccessible_get_accName(acc, vid, &str);
     ok(hr == S_OK, "got %lx\n", hr);
     /* Window names don't have keyboard shortcuts */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     todo_wine ok(!lstrcmpW(str, L"wnd &t &junk") ||
 #else
     ok(!lstrcmpW(str, L"wnd &t &junk") ||
@@ -1295,7 +1295,7 @@ static void test_default_client_accessible_object(void)
     SysFreeString(str);
 
     hr = IAccessible_get_accKeyboardShortcut(acc, vid, &str);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     todo_wine ok(hr == S_FALSE || broken(hr == S_OK), "got %lx\n", hr);
     todo_wine ok(str == NULL || broken(!lstrcmpW(str, L"Alt+t")), "str = %s\n", wine_dbgstr_w(str));
 #else

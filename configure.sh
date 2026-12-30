@@ -1,20 +1,34 @@
 #!/bin/sh
 
-REACTOS_SOURCE_DIR=$(cd "$(dirname "$0")" && pwd -P)
-REACTOS_START_DIR=$(pwd -P)
+LIBERNT_SOURCE_DIR=$(cd "$(dirname "$0")" && pwd -P)
+LIBERNT_START_DIR=$(pwd -P)
 
-# rosconfig (menuconfig) support: the host tool is built below the source tree,
+# lntconfig (menuconfig) support: the host tool is built below the source tree,
 # while every output tree owns its configuration cache and CMake pre-load file.
-# See sdk/tools/rosconfig/README.md.
-ROSCONFIG_DIR="$REACTOS_SOURCE_DIR/.rosconfig"
-ROSCONFIG_BIN="$ROSCONFIG_DIR/rosconfig"
-ROSCONFIG_BUILD="$REACTOS_SOURCE_DIR/sdk/tools/rosconfig/build.sh"
-ROSCONFIG_DEF="$REACTOS_SOURCE_DIR/sdk/cmake/rosconfig.def"
-ROSCONFIG_STATE_DIR=
-ROSCONFIG_CACHE=
-ROSCONFIG_OVERRIDES=
-ROSCONFIG_OK=0
-ROSCONFIG_EXIT_SKIP_CONFIGURE=3
+# See sdk/tools/lntconfig/README.md.
+LNTCONFIG_DIR="$LIBERNT_SOURCE_DIR/.lntconfig"
+LNTCONFIG_BIN="$LNTCONFIG_DIR/lntconfig"
+LNTCONFIG_BUILD="$LIBERNT_SOURCE_DIR/sdk/tools/lntconfig/build.sh"
+LNTCONFIG_DEF="$LIBERNT_SOURCE_DIR/sdk/cmake/lntconfig.def"
+LNTCONFIG_STATE_DIR=
+LNTCONFIG_CACHE=
+LNTCONFIG_OVERRIDES=
+LNTCONFIG_OK=0
+LNTCONFIG_EXIT_SKIP_CONFIGURE=3
+
+# Trees configured before lntconfig was named keep their state in .rosconfig.
+lntconfig_migrate_dir() {
+	[ -d "$1/.rosconfig" ] && [ ! -e "$1/.lntconfig" ] || return 0
+	mv "$1/.rosconfig" "$1/.lntconfig" || return 1
+	rm -f "$1/.lntconfig/rosconfig" "$1/.lntconfig/rosconfig.exe" "$1/.lntconfig/rosconfig.compiler" \
+		"$1"/.lntconfig/rosconfig*.o "$1"/.lntconfig/rosconfig*.obj
+	if [ -f "$1/.lntconfig/overrides.cmake" ]; then
+		sed 's/ROSCONFIG_/LNTCONFIG_/g' "$1/.lntconfig/overrides.cmake" > "$1/.lntconfig/overrides.cmake.new" &&
+			mv "$1/.lntconfig/overrides.cmake.new" "$1/.lntconfig/overrides.cmake"
+	fi
+}
+lntconfig_migrate_dir "$LIBERNT_SOURCE_DIR"
+lntconfig_migrate_dir "$LIBERNT_START_DIR"
 
 # RosBE installation precedence:
 #   1. ROSBE_DOCKER_ACTIVE=1 (set by `rosbe enable` from the docker bootstrap):
@@ -88,14 +102,14 @@ fail() {
 	exit 1
 }
 
-# Read one raw value from a rosconfig cache (empty output if absent).
-rosconfig_file_get() {
+# Read one raw value from a lntconfig cache (empty output if absent).
+lntconfig_file_get() {
 	[ -f "$1" ] || return 0
 	sed -n "s/^$2=//p" "$1" | head -n 1
 }
 
-rosconfig_cache_get() {
-	rosconfig_file_get "$ROSCONFIG_CACHE" "$1"
+lntconfig_cache_get() {
+	lntconfig_file_get "$LNTCONFIG_CACHE" "$1"
 }
 
 # Read one value from an existing CMake cache.
@@ -104,18 +118,18 @@ cmake_cache_get() {
 	sed -n "s/^$2:[^=]*=//p" "$1" | head -n 1
 }
 
-# Compile the rosconfig host tool if it is missing or outdated.
-rosconfig_build() {
-	[ -x "$ROSCONFIG_BUILD" ] || return 1
-	if ! "$ROSCONFIG_BUILD" "$ROSCONFIG_DIR" "$ROSCONFIG_BIN"; then
-		echo "configure.sh: warning: failed to build the rosconfig tool; menuconfig selections will not be applied." >&2
-		rm -f "$ROSCONFIG_BIN"
+# Compile the lntconfig host tool if it is missing or outdated.
+lntconfig_build() {
+	[ -x "$LNTCONFIG_BUILD" ] || return 1
+	if ! "$LNTCONFIG_BUILD" "$LNTCONFIG_DIR" "$LNTCONFIG_BIN"; then
+		echo "configure.sh: warning: failed to build the lntconfig tool; menuconfig selections will not be applied." >&2
+		rm -f "$LNTCONFIG_BIN"
 		return 1
 	fi
 }
 
 # FEX ARM64EC is enabled by default for ARM64 builds. An explicit CMake value
-# takes precedence over menuconfig; otherwise the rosconfig value is used.
+# takes precedence over menuconfig; otherwise the lntconfig value is used.
 fex_arm64ec_enabled() {
 	FEX_ARM64EC_OVERRIDE_SET=0
 	FEX_ARM64EC_OVERRIDE=
@@ -140,7 +154,7 @@ fex_arm64ec_enabled() {
 		esac
 	fi
 
-	case "$(rosconfig_cache_get ENABLE_FEX_ARM64EC)" in
+	case "$(lntconfig_cache_get ENABLE_FEX_ARM64EC)" in
 		y) return 0 ;;
 		n) return 1 ;;
 	esac
@@ -157,7 +171,7 @@ ffmpeg_enabled() {
 		*) return 1 ;;
 	esac
 
-	FFMPEG_SETTING=$(rosconfig_cache_get ENABLE_FFMPEG)
+	FFMPEG_SETTING=$(lntconfig_cache_get ENABLE_FFMPEG)
 	for FFMPEG_ARG in $ROS_CMAKEOPTS; do
 		case "$FFMPEG_ARG" in
 			-DENABLE_FFMPEG=*|-DENABLE_FFMPEG:*=*)
@@ -167,6 +181,58 @@ ffmpeg_enabled() {
 	done
 
 	case "$FFMPEG_SETTING" in
+		y|1|ON|YES|TRUE|Y) return 0 ;;
+	esac
+	return 1
+}
+
+rdpserver_from_source_enabled() {
+	case "$ARCH" in
+		i386|amd64|arm64) ;;
+		*) return 1 ;;
+	esac
+
+	RDPSERVER_SETTING=$(lntconfig_cache_get ENABLE_RDPSERVER)
+	RDPSERVER_SOURCE_SETTING=$(lntconfig_cache_get RDPSERVER_FROM_SOURCE)
+	for RDPSERVER_ARG in $ROS_CMAKEOPTS; do
+		case "$RDPSERVER_ARG" in
+			-DENABLE_RDPSERVER=*|-DENABLE_RDPSERVER:*=*)
+				RDPSERVER_SETTING=$(printf %s "${RDPSERVER_ARG#*=}" | tr [:lower:] [:upper:])
+				;;
+			-DRDPSERVER_FROM_SOURCE=*|-DRDPSERVER_FROM_SOURCE:*=*)
+				RDPSERVER_SOURCE_SETTING=$(printf %s "${RDPSERVER_ARG#*=}" | tr [:lower:] [:upper:])
+				;;
+		esac
+	done
+
+	case "$RDPSERVER_SETTING" in
+		y|1|ON|YES|TRUE|Y) ;;
+		*) return 1 ;;
+	esac
+	case "$RDPSERVER_SOURCE_SETTING" in
+		y|1|ON|YES|TRUE|Y) return 0 ;;
+	esac
+	return 1
+}
+
+# The WinUI 3 source is opt-in. An explicit CMake value takes precedence over
+# menuconfig.
+winui_enabled() {
+	case "$ARCH" in
+		i386|amd64|arm64) ;;
+		*) return 1 ;;
+	esac
+
+	WINUI_SETTING=$(lntconfig_cache_get ENABLE_WINUI)
+	for WINUI_ARG in $ROS_CMAKEOPTS; do
+		case "$WINUI_ARG" in
+			-DENABLE_WINUI=*|-DENABLE_WINUI:*=*)
+				WINUI_SETTING=$(printf '%s' "${WINUI_ARG#*=}" | tr '[:lower:]' '[:upper:]')
+				;;
+		esac
+	done
+
+	case "$WINUI_SETTING" in
 		y|1|ON|YES|TRUE|Y) return 0 ;;
 	esac
 	return 1
@@ -195,18 +261,18 @@ optional_fex_warning() {
 }
 
 sync_glmark2_submodule() {
-	GLMARK2_DIR="$REACTOS_SOURCE_DIR/base/applications/cmdutils/glmark2"
+	GLMARK2_DIR="$LIBERNT_SOURCE_DIR/base/applications/cmdutils/glmark2"
 	if [ -f "$GLMARK2_DIR/src/benchmark-collection.cpp" ] &&
 	   [ -f "$GLMARK2_DIR/src/zlib/adler32.c" ]; then
 		return 0
 	fi
 
 	command -v git >/dev/null 2>&1 || fail "git is required to initialize the glmark2 submodule"
-	git -C "$REACTOS_SOURCE_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "glmark2 sources are missing; configure from a recursive Git checkout"
+	git -C "$LIBERNT_SOURCE_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "glmark2 sources are missing; configure from a recursive Git checkout"
 
 	echo "Syncing glmark2 submodule..."
-	git -C "$REACTOS_SOURCE_DIR" submodule sync -- base/applications/cmdutils/glmark2 || fail "failed to sync glmark2 submodule metadata"
-	git -C "$REACTOS_SOURCE_DIR" submodule update --init --depth 1 -- base/applications/cmdutils/glmark2 || fail "failed to initialize the glmark2 submodule"
+	git -C "$LIBERNT_SOURCE_DIR" submodule sync -- base/applications/cmdutils/glmark2 || fail "failed to sync glmark2 submodule metadata"
+	git -C "$LIBERNT_SOURCE_DIR" submodule update --init --depth 1 -- base/applications/cmdutils/glmark2 || fail "failed to initialize the glmark2 submodule"
 	[ -f "$GLMARK2_DIR/src/benchmark-collection.cpp" ] &&
 	[ -f "$GLMARK2_DIR/src/zlib/adler32.c" ] || fail "glmark2 submodule is incomplete after synchronization"
 }
@@ -238,7 +304,7 @@ install_host_packages() {
 # They are checked out under submodules/ and track their configured branch.
 sync_feeds() {
 	[ "$SKIP_FEEDS_UPDATE" = "0" ] || return 0
-	[ -x "$REACTOS_SOURCE_DIR/scripts/feeds" ] || fail "missing $REACTOS_SOURCE_DIR/scripts/feeds"
+	[ -x "$LIBERNT_SOURCE_DIR/scripts/feeds" ] || fail "missing $LIBERNT_SOURCE_DIR/scripts/feeds"
 
 	FEEDS_WANTED=mesa
 	FEEDS_WANT_KDB_ZYDIS=0
@@ -256,15 +322,21 @@ sync_feeds() {
 	if felix86_enabled; then
 		FEEDS_WANTED="$FEEDS_WANTED felix86"
 	fi
+	if rdpserver_from_source_enabled; then
+		FEEDS_WANTED="$FEEDS_WANTED openssl freerdp openh264 bzip2"
+	fi
+	if winui_enabled; then
+		FEEDS_WANTED="$FEEDS_WANTED winui"
+	fi
 
 	echo "Updating source feeds:$FEEDS_WANTED"
 	# shellcheck disable=SC2086
-	"$REACTOS_SOURCE_DIR/scripts/feeds" update $FEEDS_WANTED ||
+	"$LIBERNT_SOURCE_DIR/scripts/feeds" update $FEEDS_WANTED ||
 		fail "could not update the source feeds; pass --no-feeds-update to skip"
 
 	[ "$FEEDS_WANT_KDB_ZYDIS" = "1" ] || return 0
 	echo "Updating source feeds: fex-arm64ec ($KDB_ZYDIS_FEED_PATHS)"
-	"$REACTOS_SOURCE_DIR/scripts/feeds" update --paths "$KDB_ZYDIS_FEED_PATHS" fex-arm64ec ||
+	"$LIBERNT_SOURCE_DIR/scripts/feeds" update --paths "$KDB_ZYDIS_FEED_PATHS" fex-arm64ec ||
 		fail "could not update the fex-arm64ec feed; pass --no-feeds-update to skip"
 }
 
@@ -289,7 +361,7 @@ kdb_zydis_enabled() {
 			;;
 	esac
 
-	case "$(rosconfig_cache_get KD_DEBUGGER)" in
+	case "$(lntconfig_cache_get KD_DEBUGGER)" in
 		NONE|none|EXTERNAL|external)
 			return 1
 			;;
@@ -305,7 +377,7 @@ verify_kdb_sources() {
 	[ "$SKIP_FEEDS_UPDATE" = "0" ] || return 0
 	kdb_zydis_enabled || return 0
 
-	KDB_FEX_DIR="$REACTOS_SOURCE_DIR/submodules/fex-arm64ec"
+	KDB_FEX_DIR="$LIBERNT_SOURCE_DIR/submodules/fex-arm64ec"
 	KDB_ZYDIS_DIR="$KDB_FEX_DIR/External/zydis"
 	KDB_ZYCORE_DIR="$KDB_ZYDIS_DIR/dependencies/zycore"
 	[ -f "$KDB_ZYDIS_DIR/src/MetaInfo.c" ] && [ -f "$KDB_ZYCORE_DIR/src/API/Memory.c" ] ||
@@ -321,7 +393,7 @@ verify_arm64_sources() {
 	fi
 	[ "$SKIP_FEEDS_UPDATE" = "0" ] || return 0
 
-	FEX_CHECKOUT_DIR="$REACTOS_SOURCE_DIR/submodules/fex-arm64ec"
+	FEX_CHECKOUT_DIR="$LIBERNT_SOURCE_DIR/submodules/fex-arm64ec"
 	[ -f "$FEX_CHECKOUT_DIR/CMakeLists.txt" ] &&
 		[ -f "$FEX_CHECKOUT_DIR/External/fmt/CMakeLists.txt" ] &&
 		[ -f "$FEX_CHECKOUT_DIR/External/range-v3/CMakeLists.txt" ] &&
@@ -467,12 +539,12 @@ done
 # When configure.sh is launched from an existing output tree, use that tree's
 # identity as the default. Command-line target flags still win. No source-wide
 # configuration cache participates in target selection.
-if [ "$REACTOS_START_DIR" != "$REACTOS_SOURCE_DIR" ]; then
-	CURRENT_CMAKE_CACHE="$REACTOS_START_DIR/CMakeCache.txt"
-	CURRENT_ROSCONFIG_CACHE="$REACTOS_START_DIR/.rosconfig/config.cache"
+if [ "$LIBERNT_START_DIR" != "$LIBERNT_SOURCE_DIR" ]; then
+	CURRENT_CMAKE_CACHE="$LIBERNT_START_DIR/CMakeCache.txt"
+	CURRENT_LNTCONFIG_CACHE="$LIBERNT_START_DIR/.lntconfig/config.cache"
 	if [ "$USER_ARCH" = "0" ]; then
 		CACHED_ARCH=$(cmake_cache_get "$CURRENT_CMAKE_CACHE" ARCH)
-		[ -n "$CACHED_ARCH" ] || CACHED_ARCH=$(rosconfig_file_get "$CURRENT_ROSCONFIG_CACHE" ARCH)
+		[ -n "$CACHED_ARCH" ] || CACHED_ARCH=$(lntconfig_file_get "$CURRENT_LNTCONFIG_CACHE" ARCH)
 		case "$CACHED_ARCH" in
 			amd64|i386|arm64|arm|riscv64|ppc) ARCH=$CACHED_ARCH ;;
 		esac
@@ -483,7 +555,7 @@ if [ "$REACTOS_START_DIR" != "$REACTOS_SOURCE_DIR" ]; then
 			*toolchain-clang.cmake) USE_CLANG=1 ;;
 			*toolchain-gcc.cmake) USE_CLANG=0 ;;
 			*)
-				case "$(rosconfig_file_get "$CURRENT_ROSCONFIG_CACHE" TOOLCHAIN)" in
+				case "$(lntconfig_file_get "$CURRENT_LNTCONFIG_CACHE" TOOLCHAIN)" in
 					clang) USE_CLANG=1 ;;
 					gcc) USE_CLANG=0 ;;
 				esac
@@ -492,7 +564,7 @@ if [ "$REACTOS_START_DIR" != "$REACTOS_SOURCE_DIR" ]; then
 	fi
 	if [ "$USER_BUILD_TYPE_FLAG" = "0" ] && [ "$USER_BUILD_TYPE" = "0" ]; then
 		CACHED_BUILD_TYPE=$(cmake_cache_get "$CURRENT_CMAKE_CACHE" CMAKE_BUILD_TYPE)
-		[ -n "$CACHED_BUILD_TYPE" ] || CACHED_BUILD_TYPE=$(rosconfig_file_get "$CURRENT_ROSCONFIG_CACHE" BUILD_TYPE)
+		[ -n "$CACHED_BUILD_TYPE" ] || CACHED_BUILD_TYPE=$(lntconfig_file_get "$CURRENT_LNTCONFIG_CACHE" BUILD_TYPE)
 		case "$CACHED_BUILD_TYPE" in
 			Debug|Release) BUILD_TYPE=$CACHED_BUILD_TYPE ;;
 		esac
@@ -506,61 +578,63 @@ else
 	BUILD_ENVIRONMENT=GCC
 fi
 
-REACTOS_OUTPUT_PATH=output-$BUILD_ENVIRONMENT-$ARCH-$BUILD_TYPE_SUFFIX$ROSBE_OUTPUT_SUFFIX
-EXPECTED_BUILD_DIR="$REACTOS_SOURCE_DIR/$REACTOS_OUTPUT_PATH"
+LIBERNT_OUTPUT_PATH=output-$BUILD_ENVIRONMENT-$ARCH-$BUILD_TYPE_SUFFIX$ROSBE_OUTPUT_SUFFIX
+EXPECTED_BUILD_DIR="$LIBERNT_SOURCE_DIR/$LIBERNT_OUTPUT_PATH"
 
 # Never reconfigure one target's output directory as another target. This check
 # runs before any CMake cache or generated build state is removed.
-if [ "$REACTOS_START_DIR" = "$REACTOS_SOURCE_DIR" ]; then
+if [ "$LIBERNT_START_DIR" = "$LIBERNT_SOURCE_DIR" ]; then
 	BUILD_DIR="$EXPECTED_BUILD_DIR"
-	BUILD_HINT_PATH="./$REACTOS_OUTPUT_PATH"
+	BUILD_HINT_PATH="./$LIBERNT_OUTPUT_PATH"
 	if [ "$RUN_MENUCONFIG" = "0" ]; then
-		echo "Creating directories in $REACTOS_OUTPUT_PATH"
+		echo "Creating directories in $LIBERNT_OUTPUT_PATH"
 		mkdir -p "$BUILD_DIR"
 	fi
-elif [ "$REACTOS_START_DIR" = "$EXPECTED_BUILD_DIR" ]; then
-	BUILD_DIR="$REACTOS_START_DIR"
+elif [ "$LIBERNT_START_DIR" = "$EXPECTED_BUILD_DIR" ]; then
+	BUILD_DIR="$LIBERNT_START_DIR"
 	BUILD_HINT_PATH="$BUILD_DIR"
 else
-	fail "refusing to configure '$REACTOS_START_DIR' as $BUILD_ENVIRONMENT/$ARCH/$BUILD_TYPE; expected output directory '$EXPECTED_BUILD_DIR'"
+	fail "refusing to configure '$LIBERNT_START_DIR' as $BUILD_ENVIRONMENT/$ARCH/$BUILD_TYPE; expected output directory '$EXPECTED_BUILD_DIR'"
 fi
 
-ROSCONFIG_STATE_DIR="$BUILD_DIR/.rosconfig"
-ROSCONFIG_CACHE="$ROSCONFIG_STATE_DIR/config.cache"
-ROSCONFIG_OVERRIDES="$ROSCONFIG_STATE_DIR/overrides.cmake"
+lntconfig_migrate_dir "$BUILD_DIR"
+
+LNTCONFIG_STATE_DIR="$BUILD_DIR/.lntconfig"
+LNTCONFIG_CACHE="$LNTCONFIG_STATE_DIR/config.cache"
+LNTCONFIG_OVERRIDES="$LNTCONFIG_STATE_DIR/overrides.cmake"
 if [ "$RUN_MENUCONFIG" = "0" ]; then
-	mkdir -p "$ROSCONFIG_STATE_DIR"
+	mkdir -p "$LNTCONFIG_STATE_DIR"
 fi
 
 if [ "$USE_CLANG" -eq 1 ]; then
-	ROSCONFIG_TOOLCHAIN=clang
+	LNTCONFIG_TOOLCHAIN=clang
 else
-	ROSCONFIG_TOOLCHAIN=gcc
+	LNTCONFIG_TOOLCHAIN=gcc
 fi
 
 # Build the host configurator and seed this output tree's cache. The target
 # identity is persisted rather than existing only as a transient override.
-if rosconfig_build; then
-	ROSCONFIG_OK=1
+if lntconfig_build; then
+	LNTCONFIG_OK=1
 	if [ "$RUN_MENUCONFIG" = "0" ]; then
-		if ! "$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$ROSCONFIG_TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE"; then
-			ROSCONFIG_OK=0
+		if ! "$LNTCONFIG_BIN" --def "$LNTCONFIG_DEF" --cache "$LNTCONFIG_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$LNTCONFIG_TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE"; then
+			LNTCONFIG_OK=0
 		fi
 	fi
 fi
 
 if [ "$RUN_MENUCONFIG" = "1" ]; then
-	[ "$ROSCONFIG_OK" = "1" ] || fail "menuconfig requested but the rosconfig tool could not be built"
-	ROSCONFIG_MENU_DIR=$(mktemp -d "${TMPDIR:-/tmp}/reactos-menuconfig.XXXXXX") || fail "could not create a temporary menuconfig directory"
-	ROSCONFIG_MENU_CACHE="$ROSCONFIG_MENU_DIR/config.cache"
-	trap 'rm -rf "$ROSCONFIG_MENU_DIR"' 0 1 2 3 15
-	if [ -f "$ROSCONFIG_CACHE" ]; then
-		cp "$ROSCONFIG_CACHE" "$ROSCONFIG_MENU_CACHE" || fail "could not prepare the menuconfig cache"
+	[ "$LNTCONFIG_OK" = "1" ] || fail "menuconfig requested but the lntconfig tool could not be built"
+	LNTCONFIG_MENU_DIR=$(mktemp -d "${TMPDIR:-/tmp}/reactos-menuconfig.XXXXXX") || fail "could not create a temporary menuconfig directory"
+	LNTCONFIG_MENU_CACHE="$LNTCONFIG_MENU_DIR/config.cache"
+	trap 'rm -rf "$LNTCONFIG_MENU_DIR"' 0 1 2 3 15
+	if [ -f "$LNTCONFIG_CACHE" ]; then
+		cp "$LNTCONFIG_CACHE" "$LNTCONFIG_MENU_CACHE" || fail "could not prepare the menuconfig cache"
 	fi
-	"$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_MENU_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$ROSCONFIG_TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE" || fail "could not initialize the menuconfig cache"
-	"$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_MENU_CACHE" --menu --ask-configure
+	"$LNTCONFIG_BIN" --def "$LNTCONFIG_DEF" --cache "$LNTCONFIG_MENU_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$LNTCONFIG_TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE" || fail "could not initialize the menuconfig cache"
+	"$LNTCONFIG_BIN" --def "$LNTCONFIG_DEF" --cache "$LNTCONFIG_MENU_CACHE" --menu --ask-configure
 	menu_status=$?
-	if [ "$menu_status" -ne 0 ] && [ "$menu_status" -ne "$ROSCONFIG_EXIT_SKIP_CONFIGURE" ]; then
+	if [ "$menu_status" -ne 0 ] && [ "$menu_status" -ne "$LNTCONFIG_EXIT_SKIP_CONFIGURE" ]; then
 		[ "$menu_status" -eq 130 ] && echo "configure.sh: menuconfig cancelled; build configuration was not started." >&2
 		exit "$menu_status"
 	fi
@@ -568,7 +642,7 @@ if [ "$RUN_MENUCONFIG" = "1" ]; then
 	# Unlike standalone menuconfig, the integrated workflow may select another
 	# target. Command-line target options still take precedence over the menu.
 	if [ "$USER_ARCH" = "0" ]; then
-		ARCH=$(rosconfig_file_get "$ROSCONFIG_MENU_CACHE" ARCH)
+		ARCH=$(lntconfig_file_get "$LNTCONFIG_MENU_CACHE" ARCH)
 	fi
 	case "$ARCH" in
 		amd64|i386|arm64|arm|riscv64|ppc) ;;
@@ -576,7 +650,7 @@ if [ "$RUN_MENUCONFIG" = "1" ]; then
 	esac
 
 	if [ "$USER_TOOLCHAIN" = "0" ]; then
-		case "$(rosconfig_file_get "$ROSCONFIG_MENU_CACHE" TOOLCHAIN)" in
+		case "$(lntconfig_file_get "$LNTCONFIG_MENU_CACHE" TOOLCHAIN)" in
 			clang) USE_CLANG=1 ;;
 			gcc) USE_CLANG=0 ;;
 			msvc) fail "the MSVC toolchain selected by menuconfig is only supported by configure.cmd" ;;
@@ -585,7 +659,7 @@ if [ "$RUN_MENUCONFIG" = "1" ]; then
 	fi
 
 	if [ "$USER_BUILD_TYPE_FLAG" = "0" ] && [ "$USER_BUILD_TYPE" = "0" ]; then
-		BUILD_TYPE=$(rosconfig_file_get "$ROSCONFIG_MENU_CACHE" BUILD_TYPE)
+		BUILD_TYPE=$(lntconfig_file_get "$LNTCONFIG_MENU_CACHE" BUILD_TYPE)
 		case "$BUILD_TYPE" in
 			Debug|Release) ;;
 			*) fail "menuconfig selected an unsupported build type: $BUILD_TYPE" ;;
@@ -595,25 +669,26 @@ if [ "$RUN_MENUCONFIG" = "1" ]; then
 
 	if [ "$USE_CLANG" -eq 1 ]; then
 		BUILD_ENVIRONMENT=Clang
-		ROSCONFIG_TOOLCHAIN=clang
+		LNTCONFIG_TOOLCHAIN=clang
 	else
 		BUILD_ENVIRONMENT=GCC
-		ROSCONFIG_TOOLCHAIN=gcc
+		LNTCONFIG_TOOLCHAIN=gcc
 	fi
-	REACTOS_OUTPUT_PATH=output-$BUILD_ENVIRONMENT-$ARCH-$BUILD_TYPE_SUFFIX$ROSBE_OUTPUT_SUFFIX
-	BUILD_DIR="$REACTOS_SOURCE_DIR/$REACTOS_OUTPUT_PATH"
+	LIBERNT_OUTPUT_PATH=output-$BUILD_ENVIRONMENT-$ARCH-$BUILD_TYPE_SUFFIX$ROSBE_OUTPUT_SUFFIX
+	BUILD_DIR="$LIBERNT_SOURCE_DIR/$LIBERNT_OUTPUT_PATH"
 	BUILD_HINT_PATH="$BUILD_DIR"
-	ROSCONFIG_STATE_DIR="$BUILD_DIR/.rosconfig"
-	ROSCONFIG_CACHE="$ROSCONFIG_STATE_DIR/config.cache"
-	ROSCONFIG_OVERRIDES="$ROSCONFIG_STATE_DIR/overrides.cmake"
-	mkdir -p "$ROSCONFIG_STATE_DIR" || fail "could not create $ROSCONFIG_STATE_DIR"
-	cp "$ROSCONFIG_MENU_CACHE" "$ROSCONFIG_CACHE" || fail "could not store the menuconfig selections in $ROSCONFIG_CACHE"
-	"$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$ROSCONFIG_TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE" || fail "could not preserve the output tree identity in $ROSCONFIG_CACHE"
-	rm -rf "$ROSCONFIG_MENU_DIR"
+	lntconfig_migrate_dir "$BUILD_DIR"
+	LNTCONFIG_STATE_DIR="$BUILD_DIR/.lntconfig"
+	LNTCONFIG_CACHE="$LNTCONFIG_STATE_DIR/config.cache"
+	LNTCONFIG_OVERRIDES="$LNTCONFIG_STATE_DIR/overrides.cmake"
+	mkdir -p "$LNTCONFIG_STATE_DIR" || fail "could not create $LNTCONFIG_STATE_DIR"
+	cp "$LNTCONFIG_MENU_CACHE" "$LNTCONFIG_CACHE" || fail "could not store the menuconfig selections in $LNTCONFIG_CACHE"
+	"$LNTCONFIG_BIN" --def "$LNTCONFIG_DEF" --cache "$LNTCONFIG_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$LNTCONFIG_TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE" || fail "could not preserve the output tree identity in $LNTCONFIG_CACHE"
+	rm -rf "$LNTCONFIG_MENU_DIR"
 	trap - 0 1 2 3 15
 
-	if [ "$menu_status" -eq "$ROSCONFIG_EXIT_SKIP_CONFIGURE" ]; then
-		echo "configure.sh: configuration stored in $ROSCONFIG_CACHE; CMake was not started."
+	if [ "$menu_status" -eq "$LNTCONFIG_EXIT_SKIP_CONFIGURE" ]; then
+		echo "configure.sh: configuration stored in $LNTCONFIG_CACHE; CMake was not started."
 		exit 0
 	fi
 fi
@@ -628,16 +703,16 @@ fi
 # target selection.
 if [ "$USE_CLANG" -eq 1 ]; then
 	TOOLCHAIN_FILE=toolchain-clang.cmake
-	LLVM_ROOT_OVERRIDE=${REACTOS_CLANG_LLVM_MINGW_ROOT:-}
+	LLVM_ROOT_OVERRIDE=${LIBERNT_CLANG_LLVM_MINGW_ROOT:-}
 	for LLVM_ROOT_ARG in $ROS_CMAKEOPTS; do
 		case "$LLVM_ROOT_ARG" in
-			-DREACTOS_CLANG_LLVM_MINGW_ROOT=*|-DREACTOS_CLANG_LLVM_MINGW_ROOT:*=*)
+			-DLIBERNT_CLANG_LLVM_MINGW_ROOT=*|-DLIBERNT_CLANG_LLVM_MINGW_ROOT:*=*)
 				LLVM_ROOT_OVERRIDE=${LLVM_ROOT_ARG#*=}
 				;;
 		esac
 	done
 	if [ -z "$LLVM_ROOT_OVERRIDE" ]; then
-		LLVM_ROOT_OVERRIDE=$(cmake_cache_get "$BUILD_DIR/CMakeCache.txt" REACTOS_CLANG_LLVM_MINGW_ROOT)
+		LLVM_ROOT_OVERRIDE=$(cmake_cache_get "$BUILD_DIR/CMakeCache.txt" LIBERNT_CLANG_LLVM_MINGW_ROOT)
 		[ -f "$LLVM_ROOT_OVERRIDE/src/llvm-project/runtimes/CMakeLists.txt" ] || LLVM_ROOT_OVERRIDE=
 	fi
 	if [ -n "$LLVM_ROOT_OVERRIDE" ]; then
@@ -649,11 +724,11 @@ if [ "$USE_CLANG" -eq 1 ]; then
 		[ -x "$ROSBE_LLVM_ROOT/bin/clang++" ] || fail "missing RosBE LLVM clang++ at $ROSBE_LLVM_ROOT/bin"
 	fi
 
-	export REACTOS_CLANG_LLVM_MINGW_ROOT="$ROSBE_LLVM_ROOT"
+	export LIBERNT_CLANG_LLVM_MINGW_ROOT="$ROSBE_LLVM_ROOT"
 	export LLVM_MINGW_ROOT="$ROSBE_LLVM_ROOT"
 	export PATH="$ROSBE_LLVM_ROOT/bin:$PATH"
 
-	ROS_CMAKEOPTS=$ROS_CMAKEOPTS" -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=$ROSBE_LLVM_ROOT"
+	ROS_CMAKEOPTS=$ROS_CMAKEOPTS" -DLIBERNT_CLANG_LLVM_MINGW_ROOT:PATH=$ROSBE_LLVM_ROOT"
 else
 	TOOLCHAIN_FILE=toolchain-gcc.cmake
 	ROSBE_GCC_ROOT="$ROSBE_ROOT/mingw-gcc"
@@ -670,18 +745,18 @@ fi
 
 # Turn this output tree's selections into the CMake pre-load fragment consumed
 # by /PreLoad.cmake. Explicit -D arguments still take precedence.
-ROSCONFIG_CCACHE_ARG="-DENABLE_CCACHE:BOOL=0"
-if [ "$ROSCONFIG_OK" = "1" ]; then
-	if "$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_CACHE" --generate "$ROSCONFIG_OVERRIDES"; then
-		ROSCONFIG_CCACHE_ARG=
+LNTCONFIG_CCACHE_ARG="-DENABLE_CCACHE:BOOL=0"
+if [ "$LNTCONFIG_OK" = "1" ]; then
+	if "$LNTCONFIG_BIN" --def "$LNTCONFIG_DEF" --cache "$LNTCONFIG_CACHE" --generate "$LNTCONFIG_OVERRIDES"; then
+		LNTCONFIG_CCACHE_ARG=
 	else
-		rm -f "$ROSCONFIG_OVERRIDES"
+		rm -f "$LNTCONFIG_OVERRIDES"
 	fi
 else
-	rm -f "$ROSCONFIG_OVERRIDES"
+	rm -f "$LNTCONFIG_OVERRIDES"
 fi
 
-echo "Configuring a new ReactOS build on:"
+echo "Configuring a new LiberNT build on:"
 uname -srm
 echo
 echo "RosBE root:    $ROSBE_ROOT"
@@ -692,9 +767,9 @@ echo "Compiler:      $BUILD_ENVIRONMENT"
 echo "Architecture:  $ARCH"
 echo "Build type:    $BUILD_TYPE"
 echo "Generator:     $CMAKE_GENERATOR"
-echo "Output path:   $REACTOS_OUTPUT_PATH"
-if [ "$ROSCONFIG_OK" = "1" ]; then
-	echo "Config cache:  $ROSCONFIG_CACHE"
+echo "Output path:   $LIBERNT_OUTPUT_PATH"
+if [ "$LNTCONFIG_OK" = "1" ]; then
+	echo "Config cache:  $LNTCONFIG_CACHE"
 fi
 echo
 
@@ -715,18 +790,18 @@ unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
 unset CPATH LIBRARY_PATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH
 
 cmake -G "$CMAKE_GENERATOR" \
-	$ROSCONFIG_CCACHE_ARG \
+	$LNTCONFIG_CCACHE_ARG \
 	-DCMAKE_TOOLCHAIN_FILE:FILEPATH="$TOOLCHAIN_FILE" \
 	-DARCH:STRING="$ARCH" \
 	$ROS_CMAKEOPTS \
-	"$REACTOS_SOURCE_DIR"
+	"$LIBERNT_SOURCE_DIR"
 if [ $? -ne 0 ]; then
-	echo "An error occurred while configuring ReactOS"
+	echo "An error occurred while configuring LiberNT"
 	exit 1
 fi
 
 if [ "$USE_CLANG" -eq 1 ]; then
-	"$REACTOS_SOURCE_DIR/sdk/tools/cxx-runtime/build-cxx-runtime.py" --reactos-build "$BUILD_DIR"
+	"$LIBERNT_SOURCE_DIR/sdk/tools/cxx-runtime/build-cxx-runtime.py" --reactos-build "$BUILD_DIR"
 	if [ $? -ne 0 ]; then
 		echo "An error occurred while building the LLVM runtimes"
 		exit 1

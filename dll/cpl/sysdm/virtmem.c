@@ -245,7 +245,7 @@ ParseMemSettings(PVIRTMEM pVirtMem)
 
                 /*
                  * Check whether the volume is FAT, which cannot support files
-                 * larger than 4GB (for FAT32 and FATX, and less for FAT16).
+                 * larger than 4GB (for FAT32, and less for FAT16).
                  * This will limit the maximum size of the pagefile this volume
                  * can contain (see GetMaxPageFileSize()).
                  */
@@ -296,6 +296,12 @@ WritePageFileSettings(PVIRTMEM pVirtMem)
             szPagingFiles[nPos] = _T('\0');
             nPos++;
         }
+    }
+
+    if (nPos == 0)
+    {
+        szPagingFiles[nPos++] = _T('\0');
+        szPagingFiles[nPos++] = _T('\0');
     }
 
     if (RegCreateKeyEx(HKEY_LOCAL_MACHINE,

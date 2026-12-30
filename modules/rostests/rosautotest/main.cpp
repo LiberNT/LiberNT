@@ -63,7 +63,7 @@ IntPrintUsage()
          << "                              less than one second of CPU time before it is" << endl
          << "                              ended (1-3600, 30 when not set)." << endl
          << "    ROSAUTOTEST_RUN_TIMEOUT - Seconds a test may run before it is ended" << endl
-         << "                              (1-3600, 170 when not set)." << endl;
+         << "                              (1-3600, 800 when not set)." << endl;
 }
 
 static

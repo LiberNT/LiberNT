@@ -97,6 +97,8 @@ WsNqDelete(IN PNSQUERY NsQuery)
     DeleteCriticalSection(&NsQuery->Lock);
 
     /* Free us */
+    if (NsQuery->QuerySet)
+        HeapFree(WsSockHeap, 0, NsQuery->QuerySet);
     HeapFree(WsSockHeap, 0, NsQuery);
 }
 

@@ -6,6 +6,7 @@ PTRANSPORT_ADDRESS TaCopyTransportAddress(PTRANSPORT_ADDRESS OtherAddress);
 PTRANSPORT_ADDRESS TaBuildNullTransportAddress(UINT AddressType);
 UINT TaLengthOfAddress(PTA_ADDRESS Addr);
 UINT TaLengthOfTransportAddress(PTRANSPORT_ADDRESS Addr);
+BOOLEAN TaIsValidTransportAddress(PTRANSPORT_ADDRESS Addr, ULONG Length);
 UINT TaLengthOfTransportAddressByType(UINT AddressType);
 VOID TaCopyTransportAddressInPlace(PTRANSPORT_ADDRESS Target, PTRANSPORT_ADDRESS Source);
 UINT TdiAddressSizeFromType(UINT Type);
@@ -51,6 +52,16 @@ NTSTATUS TdiReceive(
     UINT BufferLength,
     PIO_COMPLETION_ROUTINE CompletionRoutine,
     PVOID CompletionContext);
+
+NTSTATUS TdiReceiveEx(
+    PIRP *Irp,
+    PFILE_OBJECT ConnectionObject,
+    USHORT Flags,
+    PCHAR Buffer,
+    UINT BufferLength,
+    PIO_COMPLETION_ROUTINE CompletionRoutine,
+    PVOID CompletionContext,
+    BOOLEAN NonPaged);
 
 NTSTATUS TdiSend(
     PIRP * Irp,

@@ -16,6 +16,9 @@
 #elif defined(_M_ARM) || defined(_M_ARM64) || defined(_M_RISCV64)
 #define CONTEXT_PC(Context) ((Context)->Pc)
 #define CONTEXT_SP(Context) ((Context)->Sp)
+#elif defined(_M_PPC)
+#define CONTEXT_PC(Context) ((Context)->Iar)
+#define CONTEXT_SP(Context) ((Context)->Gpr1)
 #endif
 
 typedef BOOL (WINAPI *PFN_COPY_CONTEXT)(PCONTEXT Destination, DWORD ContextFlags, PCONTEXT Source);

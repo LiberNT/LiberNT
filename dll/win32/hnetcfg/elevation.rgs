@@ -1,0 +1,45 @@
+HKCR
+{
+    NoRemove AppID
+    {
+        ForceRemove '{2C5BC43E-3369-4C33-AB0C-BE9469677AF4}'
+        {
+            val DllSurrogate = s ''
+        }
+        ForceRemove '{304CE942-6E39-40D8-943A-B913C40C9CD4}'
+        {
+            val DllSurrogate = s ''
+        }
+        ForceRemove '{E2B3C97F-6AE1-41AC-817A-F6F92166D7DD}'
+        {
+            val DllSurrogate = s ''
+        }
+    }
+    NoRemove CLSID
+    {
+        NoRemove '{2C5BC43E-3369-4C33-AB0C-BE9469677AF4}'
+        {
+            val AppID = s '{2C5BC43E-3369-4C33-AB0C-BE9469677AF4}'
+            Elevation
+            {
+                val Enabled = d 1
+            }
+        }
+        NoRemove '{304CE942-6E39-40D8-943A-B913C40C9CD4}'
+        {
+            val AppID = s '{304CE942-6E39-40D8-943A-B913C40C9CD4}'
+            Elevation
+            {
+                val Enabled = d 1
+            }
+        }
+        NoRemove '{E2B3C97F-6AE1-41AC-817A-F6F92166D7DD}'
+        {
+            val AppID = s '{E2B3C97F-6AE1-41AC-817A-F6F92166D7DD}'
+            Elevation
+            {
+                val Enabled = d 1
+            }
+        }
+    }
+}

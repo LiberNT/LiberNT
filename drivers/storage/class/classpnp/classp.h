@@ -33,7 +33,7 @@ Revision History:
 
 #include <ntddk.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <pseh/pseh2.h>
 #endif
 
@@ -62,7 +62,7 @@ Revision History:
 
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef MdlMappingNoExecute
 #define MdlMappingNoExecute 0
 #define NonPagedPoolNx NonPagedPool
@@ -867,6 +867,7 @@ struct _CLASS_PRIVATE_FDO_DATA {
         /*
          *  Logging fields for ForceUnitAccess and Flush
          */
+        KSPIN_LOCK DbgFlushLock;
         BOOLEAN DbgInitFlushLogging;         // must reset this to 1 for each logging session
         ULONG DbgNumIORequests;
         ULONG DbgNumFUAs;       // num I/O requests with ForceUnitAccess bit set
@@ -1265,7 +1266,7 @@ ClasspMarkIrpAsIdle(
     BOOLEAN Idle
     )
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 // truncation is not an issue for this use case
 // nonstandard extension used is not an issue for this use case
 #pragma warning(suppress:4305; suppress:4213)
@@ -1295,13 +1296,33 @@ ClasspGetCurrentTime(
 {
     LARGE_INTEGER currentTime;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     currentTime.QuadPart = KeQueryUnbiasedInterruptTimePrecise((ULONG64*)&currentTime.QuadPart);
 #else
     currentTime = KeQueryPerformanceCounter(NULL);
 #endif
 
     return currentTime;
+}
+
+C_ASSERT(FIELD_OFFSET(CLASS_PRIVATE_FDO_DATA, LastNonIdleIoTime) % sizeof(LONG64) == 0);
+C_ASSERT(FIELD_OFFSET(CLASS_PRIVATE_FDO_DATA, LastIoCompletionTime) % sizeof(LONG64) == 0);
+
+FORCEINLINE
+LONGLONG
+ClasspRecordIoTime(
+    _Inout_ PLARGE_INTEGER Timestamp,
+    _In_ LARGE_INTEGER CurrentTime)
+{
+    LONGLONG Previous = InterlockedCompareExchange64(&Timestamp->QuadPart, 0, 0);
+    while (Previous < CurrentTime.QuadPart)
+    {
+        LONGLONG Observed = InterlockedCompareExchange64(&Timestamp->QuadPart, CurrentTime.QuadPart, Previous);
+        if (Observed == Previous)
+            break;
+        Previous = Observed;
+    }
+    return Previous;
 }
 
 FORCEINLINE
@@ -2267,6 +2288,15 @@ ClasspRefreshFunctionSupportInfo(
     _In_ BOOLEAN ForceQuery
     );
 
+#ifdef __LIBERNT__
+ULONG
+ClasspDumpTransferLimit(
+    _In_ ULONG PortLimit,
+    _In_ ULONG BytesPerSector,
+    _In_ PCLASS_VPD_B0_DATA BlockLimits
+    );
+#endif
+
 NTSTATUS
 ClasspBlockLimitsDataSnapshot(
     _In_ PFUNCTIONAL_DEVICE_EXTENSION FdoExtension,
@@ -2663,7 +2693,7 @@ ClasspLowerLayerNotSupport (
             (Status == STATUS_INVALID_PARAMETER_1));
 }
 
-#if defined(__REACTOS__) && (NTDDI_VERSION >= NTDDI_WINBLUE)
+#if defined(__LIBERNT__) && (NTDDI_VERSION >= NTDDI_WINBLUE)
 FORCEINLINE
 BOOLEAN
 ClasspSrbTimeOutStatus (

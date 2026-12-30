@@ -150,16 +150,63 @@ static NTSTATUS NTAPI USBSTOR_DumpWrite(_In_ PVOID Context, _In_ ULONG64 DiskByt
     return USBSTOR_DumpCommand(DumpContext, (PUCHAR)&Cdb, CdbLength, NULL, Buffer, TRUE, Length, FALSE);
 }
 
+static BOOLEAN USBSTOR_DumpCommandFailed(_In_ PUSBSTOR_DUMP_CONTEXT DumpContext)
+{
+    return (DumpContext->Csw.Signature == CSW_SIGNATURE) && (DumpContext->Csw.Tag == DumpContext->Cbw.Tag) && (DumpContext->Csw.Status == CSW_STATUS_COMMAND_FAILED);
+}
+
+static NTSTATUS USBSTOR_DumpRequestSense(_In_ PUSBSTOR_DUMP_CONTEXT DumpContext)
+{
+    CDB Cdb;
+    PHYSICAL_ADDRESS PhysicalAddress;
+    NTSTATUS Status;
+
+    C_ASSERT(sizeof(DumpContext->Sense) <= MAXUCHAR);
+
+    RtlZeroMemory(&Cdb, sizeof(Cdb));
+    RtlZeroMemory(&DumpContext->Sense, sizeof(DumpContext->Sense));
+    PhysicalAddress.QuadPart = 0;
+    Cdb.CDB6GENERIC.OperationCode = SCSIOP_REQUEST_SENSE;
+    Cdb.AsByte[4] = (UCHAR)sizeof(DumpContext->Sense);
+    Status = USBSTOR_DumpCommand(DumpContext, (PUCHAR)&Cdb, 6, &DumpContext->Sense, PhysicalAddress, FALSE, sizeof(DumpContext->Sense), TRUE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if ((DumpContext->Sense.ErrorCode != SCSI_SENSE_ERRORCODE_FIXED_CURRENT) && (DumpContext->Sense.ErrorCode != SCSI_SENSE_ERRORCODE_FIXED_DEFERRED))
+        return STATUS_DEVICE_PROTOCOL_ERROR;
+
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS NTAPI USBSTOR_DumpFlush(_In_ PVOID Context)
 {
     PUSBSTOR_DUMP_CONTEXT DumpContext = Context;
     CDB Cdb;
     PHYSICAL_ADDRESS PhysicalAddress;
+    NTSTATUS Status;
+
+    ASSERT(DumpContext != NULL);
+
+    if (DumpContext->NoSynchronizeCache)
+        return STATUS_SUCCESS;
 
     RtlZeroMemory(&Cdb, sizeof(Cdb));
     PhysicalAddress.QuadPart = 0;
     Cdb.CDB10.OperationCode = SCSIOP_SYNCHRONIZE_CACHE;
-    return USBSTOR_DumpCommand(DumpContext, (PUCHAR)&Cdb, 10, NULL, PhysicalAddress, FALSE, 0, FALSE);
+    Status = USBSTOR_DumpCommand(DumpContext, (PUCHAR)&Cdb, 10, NULL, PhysicalAddress, FALSE, 0, FALSE);
+    if (NT_SUCCESS(Status) || !USBSTOR_DumpCommandFailed(DumpContext))
+        return Status;
+
+    /* A device without SYNCHRONIZE CACHE has no write cache to commit: its completed writes are already on the medium. */
+    if (NT_SUCCESS(USBSTOR_DumpRequestSense(DumpContext)) &&
+        (DumpContext->Sense.SenseKey == SCSI_SENSE_ILLEGAL_REQUEST) &&
+        (DumpContext->Sense.AdditionalSenseCode == SCSI_ADSENSE_ILLEGAL_COMMAND))
+    {
+        DumpContext->NoSynchronizeCache = TRUE;
+        return STATUS_SUCCESS;
+    }
+
+    return Status;
 }
 
 static NTSTATUS USBSTOR_GetDumpInterface(_In_ PPDO_DEVICE_EXTENSION PdoExtension, _Inout_ PROS_STORAGE_DUMP_INTERFACE Interface)
@@ -201,7 +248,7 @@ static NTSTATUS USBSTOR_GetDumpInterface(_In_ PPDO_DEVICE_EXTENSION PdoExtension
         Status = USBSTOR_SyncInternalRequest(FdoExtension->LowerDeviceObject, IOCTL_INTERNAL_REACTOS_USB_GET_DUMP_INTERFACE, &UsbInterface);
         if (!NT_SUCCESS(Status))
         {
-            DPRINT1("USBSTOR: USB dump interface request failed (0x%08lx)\n", Status);
+            DPRINT("USBSTOR: USB dump interface request failed (0x%08lx)\n", Status);
             return Status;
         }
         if ((UsbInterface.Version != ROS_USB_DUMP_INTERFACE_VERSION) || (UsbInterface.Size < sizeof(UsbInterface)) || (UsbInterface.Context == NULL) || (UsbInterface.Prepare == NULL) || (UsbInterface.Transfer == NULL) || (UsbInterface.TransferPhysical == NULL))
@@ -309,11 +356,18 @@ USBSTOR_HandleInternalDeviceControl(
     PPDO_DEVICE_EXTENSION PDODeviceExtension;
     NTSTATUS Status;
 
+    PDODeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
+    if (PDODeviceExtension->Common.IsFDO)
+    {
+        Irp->IoStatus.Information = 0;
+        Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
     IoStack = IoGetCurrentIrpStackLocation(Irp);
     Request = (PSCSI_REQUEST_BLOCK)IoStack->Parameters.Others.Argument1;
     ASSERT(Request);
-    PDODeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
-    ASSERT(PDODeviceExtension->Common.IsFDO == FALSE);
 
     Status = IoAcquireRemoveLock(&PDODeviceExtension->RemoveLock, Irp);
     if (NT_SUCCESS(Status) && PDODeviceExtension->Removed)
@@ -410,12 +464,10 @@ USBSTOR_HandleInternalDeviceControl(
         case SRB_FUNCTION_FLUSH:
         case SRB_FUNCTION_FLUSH_QUEUE:
         {
-            // wait for pending requests to finish
-            USBSTOR_QueueWaitForPendingRequests(PDODeviceExtension->LowerDeviceObject);
-
-            Request->SrbStatus = SRB_STATUS_SUCCESS;
-            Status = STATUS_SUCCESS;
-            break;
+            Request->SrbStatus = SRB_STATUS_PENDING;
+            USBSTOR_QueueAddIrp(PDODeviceExtension->LowerDeviceObject, Irp);
+            IoReleaseRemoveLock(&PDODeviceExtension->RemoveLock, Irp);
+            return STATUS_PENDING;
         }
         default:
         {
@@ -477,7 +529,10 @@ USBSTOR_HandleQueryProperty(
     DPRINT("USBSTOR_HandleQueryProperty\n");
 
     IoStack = IoGetCurrentIrpStackLocation(Irp);
-    ASSERT(IoStack->Parameters.DeviceIoControl.InputBufferLength >= sizeof(STORAGE_PROPERTY_QUERY));
+    if (IoStack->Parameters.DeviceIoControl.InputBufferLength < sizeof(STORAGE_PROPERTY_QUERY))
+    {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
     ASSERT(Irp->AssociatedIrp.SystemBuffer);
 
     PropertyQuery = (PSTORAGE_PROPERTY_QUERY)Irp->AssociatedIrp.SystemBuffer;
@@ -510,7 +565,10 @@ USBSTOR_HandleQueryProperty(
 
         PDODeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
         ASSERT(PDODeviceExtension);
-        ASSERT(PDODeviceExtension->Common.IsFDO == FALSE);
+        if (PDODeviceExtension->Common.IsFDO)
+        {
+            return STATUS_INVALID_DEVICE_REQUEST;
+        }
 
         FDODeviceExtension = (PFDO_DEVICE_EXTENSION)PDODeviceExtension->LowerDeviceObject->DeviceExtension;
         ASSERT(FDODeviceExtension);
@@ -608,11 +666,15 @@ USBSTOR_HandleQueryProperty(
 
         DPRINT("USBSTOR_HandleQueryProperty StorageAdapterProperty OutputBufferLength %lu\n", IoStack->Parameters.DeviceIoControl.OutputBufferLength);
 
+        if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(STORAGE_DESCRIPTOR_HEADER))
+        {
+            return STATUS_BUFFER_TOO_SMALL;
+        }
+
         if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(STORAGE_ADAPTER_DESCRIPTOR_WIN8))
         {
             // buffer too small
             DescriptorHeader = (PSTORAGE_DESCRIPTOR_HEADER)Irp->AssociatedIrp.SystemBuffer;
-            ASSERT(IoStack->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(STORAGE_DESCRIPTOR_HEADER));
 
             // return required size
             DescriptorHeader->Version = sizeof(STORAGE_ADAPTER_DESCRIPTOR_WIN8);
@@ -666,7 +728,7 @@ USBSTOR_HandleDeviceControl(
     {
         case IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE:
             PDODeviceExtension = DeviceObject->DeviceExtension;
-            if (PDODeviceExtension->Common.IsFDO)
+            if (PDODeviceExtension->Common.IsFDO || Irp->RequestorMode != KernelMode)
             {
                 Status = STATUS_INVALID_DEVICE_REQUEST;
                 break;
@@ -694,7 +756,11 @@ USBSTOR_HandleDeviceControl(
 
             ASSERT(KeGetCurrentIrql() < DISPATCH_LEVEL);
             ASSERT(PDODeviceExtension);
-            ASSERT(PDODeviceExtension->Common.IsFDO == FALSE);
+            if (PDODeviceExtension->Common.IsFDO)
+            {
+                Status = STATUS_INVALID_DEVICE_REQUEST;
+                break;
+            }
 
             /* Skip requests that bypassed the class driver. See also cdrom!RequestHandleScsiPassThrough */
             if ((IoGetCurrentIrpStackLocation(Irp)->MinorFunction == 0) && PDODeviceExtension->Claimed)
@@ -715,51 +781,47 @@ USBSTOR_HandleDeviceControl(
             break;
         case IOCTL_SCSI_GET_CAPABILITIES:
         {
-            PIO_SCSI_CAPABILITIES Capabilities;
+            PIO_SCSI_CAPABILITIES Capabilities = Irp->AssociatedIrp.SystemBuffer;
 
-            // Legacy port capability query
-            if (IoStack->Parameters.DeviceIoControl.OutputBufferLength == sizeof(PVOID))
+            if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*Capabilities))
             {
-                Capabilities = *((PVOID *)Irp->AssociatedIrp.SystemBuffer) = ExAllocatePoolWithTag(NonPagedPool,
-                                                                                                   sizeof(IO_SCSI_CAPABILITIES),
-                                                                                                   USB_STOR_TAG);
-                Irp->IoStatus.Information = sizeof(PVOID);
-            }
-            else
-            {
-                Capabilities = Irp->AssociatedIrp.SystemBuffer;
-                Irp->IoStatus.Information = sizeof(IO_SCSI_CAPABILITIES);
+                Status = STATUS_BUFFER_TOO_SMALL;
+                break;
             }
 
-            if (Capabilities)
-            {
-                Capabilities->MaximumTransferLength = USBSTOR_FdoFromDevice(DeviceObject)->MaxTransferLength;
-                Capabilities->MaximumPhysicalPages = USBSTOR_MaxPhysicalPages(USBSTOR_FdoFromDevice(DeviceObject));
-                Capabilities->SupportedAsynchronousEvents = 0;
-                Capabilities->AlignmentMask = 0;
-                Capabilities->TaggedQueuing = FALSE;
-                Capabilities->AdapterScansDown = FALSE;
-                Capabilities->AdapterUsesPio = FALSE;
-                Status = STATUS_SUCCESS;
-            }
-            else
-            {
-                Status = STATUS_INSUFFICIENT_RESOURCES;
-            }
+            RtlZeroMemory(Capabilities, sizeof(*Capabilities));
+            Capabilities->Length = sizeof(*Capabilities);
+            Capabilities->MaximumTransferLength = USBSTOR_FdoFromDevice(DeviceObject)->MaxTransferLength;
+            Capabilities->MaximumPhysicalPages = USBSTOR_MaxPhysicalPages(USBSTOR_FdoFromDevice(DeviceObject));
+            Irp->IoStatus.Information = sizeof(*Capabilities);
+            Status = STATUS_SUCCESS;
 
             break;
         }
         case IOCTL_SCSI_GET_INQUIRY_DATA:
         {
+            const ULONG ReplyLength = sizeof(SCSI_ADAPTER_BUS_INFO) + FIELD_OFFSET(SCSI_INQUIRY_DATA, InquiryData) + sizeof(INQUIRYDATA);
+
             PDODeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
             ASSERT(PDODeviceExtension);
-            ASSERT(PDODeviceExtension->Common.IsFDO == FALSE);
+            if (PDODeviceExtension->Common.IsFDO)
+            {
+                Status = STATUS_INVALID_DEVICE_REQUEST;
+                break;
+            }
+
+            if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < ReplyLength)
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+                break;
+            }
 
             // get parameters
             BusInfo = Irp->AssociatedIrp.SystemBuffer;
             ScsiInquiryData = (PSCSI_INQUIRY_DATA)(BusInfo + 1);
             InquiryData = (PINQUIRYDATA)ScsiInquiryData->InquiryData;
 
+            RtlZeroMemory(BusInfo, ReplyLength);
 
             BusInfo->NumberOfBuses = 1;
             BusInfo->BusData[0].NumberOfLogicalUnits = 1; //FIXME
@@ -774,13 +836,12 @@ USBSTOR_HandleDeviceControl(
             ScsiInquiryData->NextInquiryDataOffset = 0;
 
             // Note: INQUIRYDATA structure is larger than INQUIRYDATABUFFERSIZE
-            RtlZeroMemory(InquiryData, sizeof(INQUIRYDATA));
             RtlCopyMemory(InquiryData, &PDODeviceExtension->InquiryData, sizeof(PDODeviceExtension->InquiryData));
 
             InquiryData->Versions = 0x04;
             InquiryData->ResponseDataFormat = 0x02; // some devices set this to 1
 
-            Irp->IoStatus.Information = sizeof(SCSI_ADAPTER_BUS_INFO) + sizeof(SCSI_INQUIRY_DATA) + sizeof(INQUIRYDATA) - 1;
+            Irp->IoStatus.Information = ReplyLength;
             Status = STATUS_SUCCESS;
 
             break;
@@ -789,11 +850,24 @@ USBSTOR_HandleDeviceControl(
         {
             PSCSI_ADDRESS Address = Irp->AssociatedIrp.SystemBuffer;
 
+            PDODeviceExtension = DeviceObject->DeviceExtension;
+            if (PDODeviceExtension->Common.IsFDO)
+            {
+                Status = STATUS_INVALID_DEVICE_REQUEST;
+                break;
+            }
+
+            if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*Address))
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+                break;
+            }
+
             Address->Length = sizeof(SCSI_ADDRESS);
             Address->PortNumber = 0;
             Address->PathId = 0;
             Address->TargetId = 0;
-            Address->Lun = (((PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension)->LUN & MAX_LUN);
+            Address->Lun = PDODeviceExtension->LUN & MAX_LUN;
             Irp->IoStatus.Information = sizeof(SCSI_ADDRESS);
 
             Status = STATUS_SUCCESS;

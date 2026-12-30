@@ -57,6 +57,13 @@
 #define NVME_APST_MAX_LATENCY_US    100000
 #define NVME_APST_MIN_ITPT_MS       100
 #define NVME_APST_MAX_ITPT_MS       60000
+#define NVME_SQES_STANDARD          6
+#define NVME_SQES_128_BYTES         7
+
+#define NVME_QUIRK_SINGLE_VECTOR        0x00000001
+#define NVME_QUIRK_128_BYTE_IO_SQES     0x00000002
+#define NVME_QUIRK_SHARED_COMMAND_IDS   0x00000004
+#define NVME_QUIRK_IDENTIFY_CNS_LIMITED 0x00000008
 
 /* Admin slot owners; the completion drain dispatches on these. */
 #define NVME_SLOT_FREE          0
@@ -77,6 +84,8 @@ typedef struct _NVME_QUEUE
     ULONG QueueId;
     ULONG Vector;
     ULONG Entries;
+    ULONG SqEntryShift;
+    ULONG CommandIdBase;
     ULONG SqTail;
     ULONG SqHead;
     ULONG CqHead;
@@ -127,6 +136,7 @@ typedef struct _NVME_DEVICE_EXTENSION
     const NVME_TRANSPORT *Transport;
     PVOID TransportContext;
     ULONG Version;
+    ULONG Quirks;
     ULONG DoorbellStride;
     ULONG TimeoutMilliseconds;
     ULONG SystemIoBusNumber;
@@ -157,6 +167,7 @@ typedef struct _NVME_DEVICE_EXTENSION
     ULONGLONG WriteWindowFirst[NVME_MAX_WRITE_WINDOWS];
     ULONGLONG WriteWindowLast[NVME_MAX_WRITE_WINDOWS];
     BOOLEAN MessageInterrupts;
+    BOOLEAN MessageRanges;
     ULONG MessageCount;
     BOOLEAN InterruptsLive;
     BOOLEAN LineMasked;
@@ -225,6 +236,15 @@ typedef struct _NVME_COMPLETED_SRB
     UCHAR SlotType;
 } NVME_COMPLETED_SRB, *PNVME_COMPLETED_SRB;
 
+FORCEINLINE
+PNVME_COMMAND
+NvmeSqEntry(_In_ PNVME_QUEUE Queue, _In_ ULONG Index)
+{
+    ASSERT(Queue->SqEntryShift == NVME_SQES_STANDARD || Queue->SqEntryShift == NVME_SQES_128_BYTES);
+    ASSERT(Index < Queue->Entries);
+    return (PNVME_COMMAND)((PUCHAR)Queue->Sq + ((SIZE_T)Index << Queue->SqEntryShift));
+}
+
 #define NVME_COMPLETION_BATCH   32
 #define NVME_DPC_BATCH_LIMIT    8
 
@@ -257,7 +277,7 @@ ULONG NvmeRegisterPlatformAdapters(_In_ PVOID DriverObject, _In_ PVOID RegistryP
 /* queue.c */
 ULONG NvmeQueueVector(_In_ PNVME_DEVICE_EXTENSION Device, _In_ ULONG QueueId);
 BOOLEAN NvmeCreateIoQueues(_In_ PNVME_DEVICE_EXTENSION Device);
-PNVME_QUEUE NvmeSelectQueue(_In_ PNVME_DEVICE_EXTENSION Device);
+PNVME_QUEUE NvmeSelectQueue(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUEST_BLOCK Srb);
 BOOLEAN NvmeSubmitIoCommand(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PNVME_QUEUE Queue, _In_ PSCSI_REQUEST_BLOCK Srb, _Inout_ PNVME_COMMAND Command);
 BOOLEAN NvmeDrainIoQueue(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PNVME_QUEUE Queue);
 VOID NvmeRetireQueue(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PNVME_QUEUE Queue, _In_ UCHAR SrbStatus);

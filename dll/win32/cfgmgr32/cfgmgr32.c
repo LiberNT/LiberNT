@@ -19,8 +19,8 @@
 
 #include "cfgmgr32_private.h"
 #include "initguid.h"
-#include "devpkey.h"
-#ifdef __REACTOS__
+#include <drivers/cmapi.h>
+#ifdef __LIBERNT__
 #include "sddl.h"
 #endif
 
@@ -88,7 +88,12 @@ static HKEY cache_root_key( HKEY root, const WCHAR *key, const WCHAR **path )
         if (wcsnicmp( key, entry->prefix, entry->prefix_len )) continue;
         if (path) *path = key + entry->prefix_len;
 
+#ifdef __LIBERNT__
+        /* A caller that may not write the key still reads it: a standard user, a low-integrity or a sandboxed process */
+        if (entry->hkey != (HKEY)-1 || RegOpenKeyExW( root, entry->prefix, 0, MAXIMUM_ALLOWED, &hkey )) return entry->hkey;
+#else
         if (entry->hkey != (HKEY)-1 || RegOpenKeyExW( root, entry->prefix, 0, KEY_ALL_ACCESS, &hkey )) return entry->hkey;
+#endif
         if (InterlockedCompareExchangePointer( (void *)&entry->hkey, hkey, (HKEY)-1 ) != (HKEY)-1) RegCloseKey( hkey );
         return entry->hkey;
     }
@@ -109,13 +114,13 @@ static LSTATUS open_key( HKEY root, const WCHAR *key, REGSAM access, BOOL open, 
     return err;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LSTATUS query_device_container_id( const WCHAR *instance_id, struct property *prop );
 
 #endif
 static LSTATUS query_value( HKEY hkey, const WCHAR *value, WCHAR *buffer, DWORD len )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     len *= sizeof(WCHAR);
 #endif
     return RegQueryValueExW( hkey, value, NULL, NULL, (BYTE *)buffer, &len );
@@ -187,7 +192,7 @@ static LSTATUS query_property( HKEY root, const WCHAR *prefix, DEVPROPTYPE type,
 
 static LSTATUS query_named_property( HKEY hkey, const WCHAR *nameW, DEVPROPTYPE type, struct property *prop )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD local_type = REG_NONE, *reg_type = &local_type;
 #else
     DWORD *reg_type = prop->reg_type;
@@ -214,7 +219,7 @@ static LSTATUS query_named_property( HKEY hkey, const WCHAR *nameW, DEVPROPTYPE 
         err = RegQueryValueExW( hkey, nameW, NULL, reg_type, prop->buffer, prop->size );
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((!err || err == ERROR_MORE_DATA) && prop->reg_type) *prop->reg_type = local_type;
 #endif
     if (!err && !prop->buffer) err = ERROR_MORE_DATA;
@@ -274,7 +279,7 @@ struct property_desc
     const WCHAR      *name;
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const struct property_desc class_properties[] =
 {
     { &DEVPKEY_DeviceClass_ClassName,          DEVPROP_TYPE_STRING,                     L"Class" },
@@ -328,7 +333,7 @@ static const struct property_desc class_properties[] =
 };
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LSTATUS return_registry_property( struct property *prop, DEVPROPTYPE type, DWORD reg_type, const void *data, DWORD size )
 {
     LSTATUS err = *prop->size >= size ? ERROR_SUCCESS : ERROR_MORE_DATA;
@@ -430,7 +435,7 @@ static LSTATUS query_class_property( HKEY hkey, struct property *prop )
     {
         const struct property_desc *desc = class_properties + i;
         if (memcmp( desc->key, &prop->key, sizeof(prop->key) )) continue;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!memcmp( desc->key, &DEVPKEY_DeviceClass_Security, sizeof(desc->key->fmtid) ) &&
             desc->key->pid >= DEVPKEY_DeviceClass_Security.pid)
             return query_class_device_property( hkey, desc, prop );
@@ -450,7 +455,7 @@ static LSTATUS query_class_property( HKEY hkey, struct property *prop )
     return query_property( hkey, L"Properties\\", DEVPROP_TYPE_EMPTY, prop );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LSTATUS get_interface_class_property( const GUID *class, struct property *prop )
 {
     WCHAR path[39];
@@ -479,6 +484,9 @@ static LSTATUS get_class_property( const GUID *class, struct property *prop )
     if (!(err = open_class_key( HKEY_LOCAL_MACHINE, path, KEY_QUERY_VALUE, TRUE, &hkey )))
     {
         err = query_class_property( hkey, prop );
+#ifdef __LIBERNT__
+        if (err == ERROR_FILE_NOT_FOUND) err = ERROR_NOT_FOUND;
+#endif
         RegCloseKey( hkey );
     }
 
@@ -492,7 +500,7 @@ static LSTATUS enum_class_property_keys( HKEY hkey, DEVPROPKEY *buffer, ULONG *s
     LSTATUS err = ERROR_SUCCESS;
     HKEY props_key;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     for (UINT i = 0; i < ARRAY_SIZE(class_properties); i++)
     {
         const struct property_desc *desc = class_properties + i;
@@ -509,7 +517,7 @@ static LSTATUS enum_class_property_keys( HKEY hkey, DEVPROPKEY *buffer, ULONG *s
         else buffer[count - 1] = *desc->key;
     }
 
-    if (!open_key( hkey, L"Properties", KEY_ENUMERATE_SUB_KEYS, TRUE, &props_key ))
+    if (!open_key( hkey, L"Properties", KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS, TRUE, &props_key ))
     {
         WCHAR name[MAX_PATH];
         for (ULONG i = 0, len = ARRAY_SIZE(name); !RegEnumValueW( props_key, i, name, &len, 0, NULL, NULL, NULL ); i++, len = ARRAY_SIZE(name))
@@ -524,6 +532,27 @@ static LSTATUS enum_class_property_keys( HKEY hkey, DEVPROPKEY *buffer, ULONG *s
             if (capacity < ++count || !buffer) err = ERROR_MORE_DATA;
             else buffer[count - 1] = key;
         }
+        for (ULONG i = 0, len = ARRAY_SIZE(name); !RegEnumKeyExW( props_key, i, name, &len, NULL, NULL, NULL, NULL ); i++, len = ARRAY_SIZE(name))
+        {
+            WCHAR pid_name[16];
+            HKEY fmtid_key;
+            DEVPROPKEY key;
+
+            if (guid_from_string( name, &key.fmtid )) continue;
+            if (open_key( props_key, name, KEY_ENUMERATE_SUB_KEYS, TRUE, &fmtid_key )) continue;
+            for (ULONG k = 0, pid_len = ARRAY_SIZE(pid_name); !RegEnumKeyExW( fmtid_key, k, pid_name, &pid_len, NULL, NULL, NULL, NULL ); k++, pid_len = ARRAY_SIZE(pid_name))
+            {
+                UINT j;
+
+                if (swscanf( pid_name, L"%04X", &key.pid ) != 1) continue;
+                for (j = 0; j < ARRAY_SIZE(class_properties); j++)
+                    if (!memcmp( class_properties[j].key, &key, sizeof(key) )) break;
+                if (j < ARRAY_SIZE(class_properties)) continue;
+                if (capacity < ++count || !buffer) err = ERROR_MORE_DATA;
+                else buffer[count - 1] = key;
+            }
+            RegCloseKey( fmtid_key );
+        }
         RegCloseKey( props_key );
     }
 #else
@@ -537,7 +566,7 @@ static LSTATUS enum_class_property_keys( HKEY hkey, DEVPROPKEY *buffer, ULONG *s
         }
     }
 
-    if (!open_key( hkey, L"Properties", KEY_ENUMERATE_SUB_KEYS, TRUE, &props_key ))
+    if (!open_key( hkey, L"Properties", KEY_QUERY_VALUE, TRUE, &props_key ))
     {
         WCHAR name[MAX_PATH];
         for (ULONG i = 0, len = ARRAY_SIZE(name); !RegEnumValueW( props_key, i, name, &len, 0, NULL, NULL, NULL ); i++, len = ARRAY_SIZE(name))
@@ -590,6 +619,39 @@ LSTATUS open_device_interface_key( const struct device_interface *iface, REGSAM 
     return open_device_classes_key( HKEY_LOCAL_MACHINE, path, access, open, hkey );
 }
 
+#ifdef __LIBERNT__
+static ULONG device_interface_path( const WCHAR *instance, const struct device_interface *iface, WCHAR *path, ULONG size )
+{
+    return (iface->refstr[0] == '#' && iface->refstr[1]) ?
+        swprintf( path, size, L"\\\\?\\%s#%s\\%s", instance, iface->class, iface->refstr + 1 ) :
+        swprintf( path, size, L"\\\\?\\%s#%s", instance, iface->class );
+}
+
+/* The kernel lists the \\??\\ form of the paths, so the prefix is not compared */
+static BOOL interface_path_in_list( const WCHAR *list, const WCHAR *path )
+{
+    if (wcslen( path ) <= 4) return FALSE;
+    for (; list && *list; list += wcslen( list ) + 1)
+        if (wcslen( list ) > 4 && !wcsicmp( list + 4, path + 4 )) return TRUE;
+    return FALSE;
+}
+
+/* An interface is enabled while the kernel lists it as present */
+static DEVPROP_BOOLEAN device_interface_enabled( HKEY hkey, const struct device_interface *iface )
+{
+    WCHAR instance[MAX_PATH], path[MAX_PATH], *tmp, *present;
+    DEVPROP_BOOLEAN ret;
+
+    if (query_value( hkey, L"DeviceInstance", instance, ARRAY_SIZE(instance) )) return DEVPROP_FALSE;
+    for (tmp = wcschr( instance, '\\' ); tmp; tmp = wcschr( tmp, '\\' )) *tmp = '#';
+    device_interface_path( instance, iface, path, ARRAY_SIZE(path) );
+
+    present = CfgmgrGetPresentInterfaceList( (GUID *)&iface->class_guid );
+    ret = interface_path_in_list( present, path ) ? DEVPROP_TRUE : DEVPROP_FALSE;
+    HeapFree( GetProcessHeap(), 0, present );
+    return ret;
+}
+#else
 static DEVPROP_BOOLEAN device_interface_enabled( HKEY hkey, const struct device_interface *iface )
 {
     DWORD linked, linked_size = sizeof(linked);
@@ -599,33 +661,38 @@ static DEVPROP_BOOLEAN device_interface_enabled( HKEY hkey, const struct device_
     if (RegGetValueW( hkey, control, L"Linked", RRF_RT_DWORD, NULL, &linked, &linked_size )) return DEVPROP_FALSE;
     return linked ? DEVPROP_TRUE : DEVPROP_FALSE;
 }
+#endif
 
 static LSTATUS enum_class_device_interfaces( HKEY root, struct device_interface *iface, DEVINSTID_W instance_id, BOOL all,
                                              enum_objects_cb callback, void *context )
 {
     LSTATUS err = ERROR_SUCCESS;
     HKEY iface_key;
+#ifdef __LIBERNT__
+    WCHAR *present = all ? NULL : CfgmgrGetPresentInterfaceList( &iface->class_guid );
+#endif
 
     for (UINT i = 0; !err && !(err = RegEnumKeyW( root, i, iface->name, ARRAY_SIZE(iface->name) )); i++)
     {
         WCHAR *tmp, instance[MAX_PATH], path[MAX_PATH];
 
-        if ((err = open_key( root, iface->name, KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, TRUE, &iface_key ))) continue;
+        if (iface->name[0] != '#') continue;
+        if (open_key( root, iface->name, KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, TRUE, &iface_key )) continue;
 
-        if (!(err = query_value( iface_key, L"DeviceInstance", instance, ARRAY_SIZE(instance) )) &&
+        if (!query_value( iface_key, L"DeviceInstance", instance, ARRAY_SIZE(instance) ) &&
             (!instance_id || !wcsicmp( instance_id, instance )))
         {
             for (tmp = wcschr( instance, '\\' ); tmp; tmp = wcschr( tmp, '\\' )) *tmp = '#';
             for (UINT j = 0; !err && !(err = RegEnumKeyW( iface_key, j, iface->refstr, ARRAY_SIZE(iface->refstr) )); j++)
             {
-#ifdef __REACTOS__
-                ULONG len = (iface->refstr[0] == '#' && iface->refstr[1]) ?
-                    swprintf( path, ARRAY_SIZE(path), L"\\\\?\\%s#%s\\%s", instance, iface->class, iface->refstr + 1 ) :
-                    swprintf( path, ARRAY_SIZE(path), L"\\\\?\\%s#%s", instance, iface->class );
+                if (iface->refstr[0] != '#') continue;
+#ifdef __LIBERNT__
+                ULONG len = device_interface_path( instance, iface, path, ARRAY_SIZE(path) );
+                if (all || interface_path_in_list( present, path )) err = callback( iface_key, iface, path, len + 1, context );
 #else
                 ULONG len = swprintf( path, ARRAY_SIZE(path), L"\\\\?\\%s%s%s", instance, iface->refstr, iface->class );
-#endif
                 if (all || device_interface_enabled( iface_key, iface )) err = callback( iface_key, iface, path, len + 1, context );
+#endif
             }
             if (err == ERROR_NO_MORE_ITEMS) err = ERROR_SUCCESS;
         }
@@ -633,11 +700,14 @@ static LSTATUS enum_class_device_interfaces( HKEY root, struct device_interface 
         RegCloseKey( iface_key );
     }
     if (err == ERROR_NO_MORE_ITEMS) err = ERROR_SUCCESS;
+#ifdef __LIBERNT__
+    HeapFree( GetProcessHeap(), 0, present );
+#endif
 
     return err;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 LSTATUS enum_device_interfaces_filtered( BOOL all, const GUID *class_guid, const WCHAR *instance_id,
                                          enum_objects_cb callback, void *context )
 {
@@ -649,9 +719,9 @@ LSTATUS enum_device_interfaces_filtered( BOOL all, const GUID *class_guid, const
 
     for (UINT i = 0; !err && !(err = RegEnumKeyW( root, i, iface.class, ARRAY_SIZE(iface.class) )); i++)
     {
-        if ((err = guid_from_string( iface.class, &iface.class_guid ))) continue;
+        if (guid_from_string( iface.class, &iface.class_guid )) continue;
         if (class_guid && !IsEqualGUID( class_guid, &iface.class_guid )) continue;
-        if ((err = open_key( root, iface.class, KEY_ENUMERATE_SUB_KEYS, TRUE, &class_key ))) continue;
+        if (open_key( root, iface.class, KEY_ENUMERATE_SUB_KEYS, TRUE, &class_key )) continue;
         err = enum_class_device_interfaces( class_key, &iface, (DEVINSTID_W)instance_id, all, callback, context );
         RegCloseKey( class_key );
     }
@@ -671,8 +741,8 @@ LSTATUS enum_device_interfaces( BOOL all, enum_objects_cb callback, void *contex
 
     for (UINT i = 0; !err && !(err = RegEnumKeyW( root, i, iface.class, ARRAY_SIZE(iface.class) )); i++)
     {
-        if ((err = guid_from_string( iface.class, &iface.class_guid ))) continue;
-        if ((err = open_key( root, iface.class, KEY_ENUMERATE_SUB_KEYS, TRUE, &class_key ))) continue;
+        if (guid_from_string( iface.class, &iface.class_guid )) continue;
+        if (open_key( root, iface.class, KEY_ENUMERATE_SUB_KEYS, TRUE, &class_key )) continue;
         err = enum_class_device_interfaces( class_key, &iface, NULL, all, callback, context );
         RegCloseKey( class_key );
     }
@@ -681,7 +751,7 @@ LSTATUS enum_device_interfaces( BOOL all, enum_objects_cb callback, void *contex
     return err;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct interface_paths
 {
     WCHAR **paths;
@@ -766,7 +836,8 @@ static LSTATUS enum_device_interface_list( GUID *class, DEVINSTID_W instance_id,
     if (instance_id && !*instance_id) instance_id = NULL;
 
     guid_string( class, iface.class, ARRAY_SIZE(iface.class) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    iface.class_guid = *class;
     err = open_device_classes_key( HKEY_LOCAL_MACHINE, iface.class, KEY_ENUMERATE_SUB_KEYS, TRUE, &class_key );
     if (err == ERROR_FILE_NOT_FOUND)
     {
@@ -802,7 +873,7 @@ LSTATUS query_device_interface_property( HKEY hkey, const struct device_interfac
         return query_named_property( hkey, L"DeviceInstance", DEVPROP_TYPE_STRING, prop );
     if (!memcmp( &DEVPKEY_DeviceInterface_ClassGuid, &prop->key, sizeof(prop->key) ))
         return return_property( prop, DEVPROP_TYPE_GUID, &iface->class_guid, sizeof(iface->class_guid) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!memcmp( &DEVPKEY_DeviceInterface_ReferenceString, &prop->key, sizeof(prop->key) ))
     {
         if (!iface->refstr[1]) return ERROR_NOT_FOUND;
@@ -823,7 +894,7 @@ LSTATUS query_device_interface_property( HKEY hkey, const struct device_interfac
         const struct property_desc *desc = device_interface_properties + i;
         if (memcmp( desc->key, &prop->key, sizeof(prop->key) )) continue;
         if (!desc->name) return query_property( hkey, prefix, desc->type, prop );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             WCHAR params[MAX_PATH];
             HKEY params_key;
@@ -872,7 +943,7 @@ LSTATUS enum_device_interface_property_keys( HKEY hkey, const struct device_inte
     if (capacity < ++count || !buffer) err = ERROR_MORE_DATA;
     else buffer[count - 1] = DEVPKEY_DeviceInterface_ClassGuid;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (iface->refstr[1])
     {
         if (capacity < ++count || !buffer) err = ERROR_MORE_DATA;
@@ -897,7 +968,7 @@ LSTATUS enum_device_interface_property_keys( HKEY hkey, const struct device_inte
     for (UINT i = 0; i < ARRAY_SIZE(device_interface_properties); i++)
     {
         const struct property_desc *desc = device_interface_properties + i;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (desc->name && !RegGetValueW( hkey, path, desc->name, RRF_RT_ANY, NULL, NULL, NULL ))
 #else
         if (desc->name && !RegQueryValueExW( hkey, desc->name, NULL, NULL, NULL, NULL ))
@@ -909,7 +980,7 @@ LSTATUS enum_device_interface_property_keys( HKEY hkey, const struct device_inte
     }
 
     swprintf( path, ARRAY_SIZE(path), L"%s\\Properties", iface->refstr );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!open_key( hkey, path, KEY_ENUMERATE_SUB_KEYS, TRUE, &props_key ))
     {
         WCHAR guid[39], pid[16], name[64];
@@ -1040,22 +1111,27 @@ static const struct property_desc device_properties[] =
     { &DEVPKEY_Device_RemovalPolicyDefault,         DEVPROP_TYPE_UINT32,                        L"RemovalPolicyDefault" },
     { &DEVPKEY_Device_RemovalPolicyOverride,        DEVPROP_TYPE_UINT32,                        L"RemovalPolicyOverride" },
     { &DEVPKEY_Device_InstallState,                 DEVPROP_TYPE_UINT32,                        L"InstallState" },
+    /* TODO: Build location paths from the bus location interfaces. */
     { &DEVPKEY_Device_LocationPaths,                DEVPROP_TYPE_STRING_LIST,                   L"LocationPaths" },
     { &DEVPKEY_Device_BaseContainerId,              DEVPROP_TYPE_GUID,                          L"BaseContainerId" },
     /* unicode-only properties */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &DEVPKEY_NAME,                                DEVPROP_TYPE_STRING },
 #endif
     { &DEVPKEY_Device_InstanceId,                   DEVPROP_TYPE_STRING },
     { &DEVPKEY_Device_DevNodeStatus,                DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_ProblemCode,                  DEVPROP_TYPE_UINT32 },
+    /* TODO: Publish the device IDs from EjectionRelations. */
     { &DEVPKEY_Device_EjectionRelations,            DEVPROP_TYPE_STRING_LIST },
+    /* TODO: Publish the device IDs from RemovalRelations. */
     { &DEVPKEY_Device_RemovalRelations,             DEVPROP_TYPE_STRING_LIST },
+    /* TODO: Publish the device IDs from PowerRelations. */
     { &DEVPKEY_Device_PowerRelations,               DEVPROP_TYPE_STRING_LIST },
     { &DEVPKEY_Device_BusRelations,                 DEVPROP_TYPE_STRING_LIST },
     { &DEVPKEY_Device_Parent,                       DEVPROP_TYPE_STRING },
     { &DEVPKEY_Device_Children,                     DEVPROP_TYPE_STRING_LIST },
     { &DEVPKEY_Device_Siblings,                     DEVPROP_TYPE_STRING_LIST },
+    /* TODO: Publish the device IDs from TransportRelations. */
     { &DEVPKEY_Device_TransportRelations,           DEVPROP_TYPE_STRING_LIST },
     { &DEVPKEY_Device_ProblemStatus,                DEVPROP_TYPE_NTSTATUS },
     { &DEVPKEY_Device_Reported,                     DEVPROP_TYPE_BOOLEAN },
@@ -1070,15 +1146,19 @@ static const struct property_desc device_properties[] =
     { &DEVPKEY_Device_SignalStrength,               DEVPROP_TYPE_INT32 },
     { &DEVPKEY_Device_IsAssociateableByUserAction,  DEVPROP_TYPE_BOOLEAN },
     { &DEVPKEY_Device_ShowInUninstallUI,            DEVPROP_TYPE_BOOLEAN },
+    /* TODO: Publish the firmware proximity domain for the device. */
     { &DEVPKEY_Device_Numa_Proximity_Domain,        DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_DHP_Rebalance_Policy,         DEVPROP_TYPE_UINT32 },
+    /* TODO: Populate the devnode index from the firmware domain and node map. */
     { &DEVPKEY_Device_Numa_Node,                    DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_BusReportedDeviceDesc,        DEVPROP_TYPE_STRING },
     { &DEVPKEY_Device_IsPresent,                    DEVPROP_TYPE_BOOLEAN },
     { &DEVPKEY_Device_HasProblem,                   DEVPROP_TYPE_BOOLEAN },
     { &DEVPKEY_Device_ConfigurationId,              DEVPROP_TYPE_STRING },
+    /* TODO: Establish how Windows hashes the IDs reported by the bus. */
     { &DEVPKEY_Device_ReportedDeviceIdsHash,        DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_PhysicalDeviceLocation,       DEVPROP_TYPE_BINARY },
+    /* TODO: Publish the ACPI namespace path for devices with a firmware node. */
     { &DEVPKEY_Device_BiosDeviceName,               DEVPROP_TYPE_STRING },
     { &DEVPKEY_Device_DriverProblemDesc,            DEVPROP_TYPE_STRING },
     { &DEVPKEY_Device_DebuggerSafe,                 DEVPROP_TYPE_UINT32 },
@@ -1097,6 +1177,7 @@ static const struct property_desc device_properties[] =
     { &DEVPKEY_Device_InstallDate,                  DEVPROP_TYPE_FILETIME },
     { &DEVPKEY_Device_FirstInstallDate,             DEVPROP_TYPE_FILETIME },
     { &DEVPKEY_Device_LastArrivalDate,              DEVPROP_TYPE_FILETIME },
+    /* TODO: Record the time when a device leaves the tree. */
     { &DEVPKEY_Device_LastRemovalDate,              DEVPROP_TYPE_FILETIME },
     { &DEVPKEY_Device_DriverDate,                   DEVPROP_TYPE_FILETIME,                      L"DriverDateData" },
     { &DEVPKEY_Device_DriverVersion,                DEVPROP_TYPE_STRING,                        L"DriverVersion" },
@@ -1113,13 +1194,14 @@ static const struct property_desc device_properties[] =
     { &DEVPKEY_Device_DriverRank,                   DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_DriverLogoLevel,              DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_NoConnectSound,               DEVPROP_TYPE_BOOLEAN },
+    /* TODO: Record when driver selection chose a generic driver. */
     { &DEVPKEY_Device_GenericDriverInstalled,       DEVPROP_TYPE_BOOLEAN },
     { &DEVPKEY_Device_AdditionalSoftwareRequested,  DEVPROP_TYPE_BOOLEAN },
     { &DEVPKEY_Device_SafeRemovalRequired,          DEVPROP_TYPE_BOOLEAN },
     { &DEVPKEY_Device_SafeRemovalRequiredOverride,  DEVPROP_TYPE_BOOLEAN },
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DEVINST device_get_devnode( const struct device *dev )
 {
     WCHAR instance_id[3 * MAX_PATH];
@@ -1256,7 +1338,7 @@ static LSTATUS query_driver_property( HKEY hkey, const struct property_desc *des
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Windows keeps no class name in an instance key: it is the Class value of the class key ClassGUID names */
 static LSTATUS query_device_class_name( HKEY hkey, struct property *prop )
 {
@@ -1278,7 +1360,13 @@ static LSTATUS query_device_class_name( HKEY hkey, struct property *prop )
 
 static LSTATUS query_device_property( HKEY hkey, const struct device *dev, struct property *prop )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    if (!memcmp( &DEVPKEY_Device_InLocalMachineContainer, &prop->key, sizeof(prop->key) ))
+        return CfgmgrQueryMachineContainer( device_get_devnode( dev ), prop );
+    if (CmApiIsLiveProperty( &prop->key ))
+        return CfgmgrQueryDeviceProperty( device_get_devnode( dev ), prop );
+    if (!memcmp( &DEVPKEY_Device_SecuritySDS, &prop->key, sizeof(prop->key) ))
+        return query_class_security_string( hkey, prop );
     if (!memcmp( &DEVPKEY_Device_Class, &prop->key, sizeof(prop->key) ))
         return query_device_class_name( hkey, prop );
     if (!memcmp( &DEVPKEY_Device_Parent, &prop->key, sizeof(prop->key) ))
@@ -1305,12 +1393,12 @@ static LSTATUS query_device_property( HKEY hkey, const struct device *dev, struc
             len += swprintf( instance_id + len, ARRAY_SIZE(instance_id) - len, L"\\%s", dev->device );
         if (*dev->instance)
             swprintf( instance_id + len, ARRAY_SIZE(instance_id) - len, L"\\%s", dev->instance );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         wcsupr( instance_id );
 #endif
         return return_property_string( prop, instance_id );
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!memcmp( &DEVPKEY_NAME, &prop->key, sizeof(prop->key) ))
     {
         LSTATUS err = query_named_property( hkey, L"FriendlyName", DEVPROP_TYPE_STRING, prop );
@@ -1323,7 +1411,7 @@ static LSTATUS query_device_property( HKEY hkey, const struct device *dev, struc
     {
         const struct property_desc *desc = device_properties + i;
         if (memcmp( desc->key, &prop->key, sizeof(prop->key) )) continue;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!memcmp( &DEVPKEY_Device_DeviceDesc, &prop->key, sizeof(prop->key.fmtid) ) &&
             CfgmgrIsKernelDevNodeProperty( prop->key.pid - 1 ))
             return query_kernel_device_property( dev, prop->key.pid - 1, desc->type, prop );
@@ -1358,7 +1446,7 @@ static LSTATUS get_device_property( HKEY root, const struct device *dev, struct 
     return err;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LSTATUS query_device_container_id( const WCHAR *instance_id, struct property *prop )
 {
     struct device dev;
@@ -1374,7 +1462,7 @@ LSTATUS enum_device_property_keys( HKEY hkey, const struct device *dev, DEVPROPK
     LSTATUS err = ERROR_SUCCESS;
     HKEY props_key;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     for (UINT i = 0; i < ARRAY_SIZE(device_properties); i++)
     {
         const struct property_desc *desc = device_properties + i;
@@ -1404,7 +1492,7 @@ LSTATUS enum_device_property_keys( HKEY hkey, const struct device *dev, DEVPROPK
     }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!open_key( hkey, L"Properties", KEY_ENUMERATE_SUB_KEYS, TRUE, &props_key ))
     {
         WCHAR guid[39], pid[16], name[64];
@@ -1462,7 +1550,7 @@ static LSTATUS get_device_property_keys( HKEY root, const struct device *dev, DE
 
 static LSTATUS get_device_strings( const WCHAR *instance_id, const DEVPROPKEY *key, ULONG *size, WCHAR *buffer )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const WCHAR *instance = instance_id;
 #else
     const WCHAR *instance = instance_id && *instance_id ? instance_id : L"HTREE\\ROOT\\0";
@@ -1472,7 +1560,7 @@ static LSTATUS get_device_strings( const WCHAR *instance_id, const DEVPROPKEY *k
     DEVPROPTYPE type;
     LSTATUS err;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!instance || !*instance || init_device( &dev, instance )) return ERROR_NOT_FOUND;
 #else
     if ((err = init_device( &dev, instance ))) return err;
@@ -1493,13 +1581,66 @@ static LSTATUS matches_device_property( HKEY hkey, struct device *dev, const DEV
 
     if (!key) return ERROR_SUCCESS;
     if ((err = init_property( &prop, key, &type, (BYTE *)buffer, &size, FALSE ))) return err;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((err = query_device_property( hkey, dev, &prop ))) return (err == ERROR_FILE_NOT_FOUND || err == ERROR_NOT_FOUND) ? ERROR_NO_MATCH : err;
 #else
     if ((err = query_device_property( hkey, dev, &prop ))) return err == ERROR_FILE_NOT_FOUND ? ERROR_NO_MATCH : err;
 #endif
     return wcsicmp( buffer, value ) ? ERROR_NO_MATCH : ERROR_SUCCESS;
 }
+
+#ifdef __LIBERNT__
+/* ERROR_NO_MATCH when neither filter list of the key names the service */
+static LSTATUS matches_filters( HKEY hkey, const WCHAR *service )
+{
+    static const WCHAR *const values[] = { L"UpperFilters", L"LowerFilters" };
+
+    for (UINT i = 0; i < ARRAY_SIZE(values); i++)
+    {
+        WCHAR *list = NULL, *name;
+        DWORD size = 0;
+        LSTATUS err;
+
+        while ((!(err = RegGetValueW( hkey, NULL, values[i], RRF_RT_REG_MULTI_SZ, NULL, list, &size )) && !list) || err == ERROR_MORE_DATA)
+        {
+            free( list );
+            if (!(list = calloc( 1, size + 2 * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
+        }
+
+        if (!err && list)
+        {
+            for (name = list; *name; name += wcslen( name ) + 1)
+            {
+                if (wcsicmp( name, service )) continue;
+                free( list );
+                return ERROR_SUCCESS;
+            }
+        }
+        free( list );
+    }
+
+    return ERROR_NO_MATCH;
+}
+
+/* a device belongs to its function driver and to every filter driver registered for it or for its class */
+static LSTATUS matches_device_service( HKEY hkey, struct device *dev, const WCHAR *service )
+{
+    WCHAR guid[39];
+    DWORD size = sizeof(guid);
+    HKEY root, class_key;
+    LSTATUS err;
+
+    if ((err = matches_device_property( hkey, dev, &DEVPKEY_Device_Service, service )) != ERROR_NO_MATCH) return err;
+    if ((err = matches_filters( hkey, service )) != ERROR_NO_MATCH) return err;
+    if (RegGetValueW( hkey, NULL, L"ClassGUID", RRF_RT_REG_SZ, NULL, guid, &size )) return ERROR_NO_MATCH;
+
+    root = cache_root_key( HKEY_LOCAL_MACHINE, control_classW, NULL );
+    if (root == (HKEY)-1 || open_key( root, guid, KEY_QUERY_VALUE, TRUE, &class_key )) return ERROR_NO_MATCH;
+    err = matches_filters( class_key, service );
+    RegCloseKey( class_key );
+    return err;
+}
+#endif
 
 static LSTATUS enum_device_instances( HKEY root, struct device *dev, const DEVPROPKEY *key, const WCHAR *value,
                                       BOOL all, enum_objects_cb callback, void *context )
@@ -1511,11 +1652,19 @@ static LSTATUS enum_device_instances( HKEY root, struct device *dev, const DEVPR
     for (UINT i = 0; !err && !(err = RegEnumKeyW( root, i, dev->instance, ARRAY_SIZE(dev->instance) )); i++)
     {
         if ((err = open_key( root, dev->instance, KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, TRUE, &hkey ))) break;
+#ifdef __LIBERNT__
+        err = key == &DEVPKEY_Device_Service ? matches_device_service( hkey, dev, value ) : matches_device_property( hkey, dev, key, value );
+        if (err == ERROR_NO_MATCH) err = ERROR_SUCCESS;
+#else
         if ((err = matches_device_property( hkey, dev, key, value )) == ERROR_NO_MATCH) err = ERROR_SUCCESS;
+#endif
         else if (!err)
         {
             WCHAR path[MAX_PATH];
             len = swprintf( path, ARRAY_SIZE(path), L"%s\\%s\\%s", dev->enumerator, dev->device, dev->instance );
+#ifdef __LIBERNT__
+            if (all || CfgmgrIsDevicePresent( path ))
+#endif
             err = callback( hkey, dev, path, len + 1, context );
         }
         RegCloseKey( hkey );
@@ -1633,7 +1782,7 @@ static LSTATUS devnode_get_device( DEVINST node, struct device *dev )
     return err;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DEVINST CfgmgrDevInstFromId( const WCHAR *id )
 {
     struct device dev;
@@ -1679,7 +1828,7 @@ static CONFIGRET map_error( LSTATUS err )
     }
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static CONFIGRET map_error_node( LSTATUS err )
 {
     switch (err)
@@ -1728,7 +1877,7 @@ DWORD WINAPI CM_MapCrToWin32Err( CONFIGRET code, DWORD default_error )
     return default_error;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /***********************************************************************
  *      CM_Connect_MachineW  (cfgmgr32.@)
  */
@@ -1767,7 +1916,7 @@ CONFIGRET WINAPI CM_Enumerate_Classes_Ex( ULONG index, GUID *class, ULONG flags,
     HKEY root;
 
     TRACE( "index %lu, class %s, flags %#lx, machine %p\n", index, debugstr_guid(class), flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -1780,8 +1929,14 @@ CONFIGRET WINAPI CM_Enumerate_Classes_Ex( ULONG index, GUID *class, ULONG flags,
     else root = cache_root_key( HKEY_LOCAL_MACHINE, device_classesW, NULL );
     if (root == (HKEY)-1) return CR_NO_SUCH_REGISTRY_KEY;
 
-    if ((err = RegEnumKeyW( root, index, buffer, ARRAY_SIZE(buffer) ))) return map_error( err );
-    return map_error( guid_from_string( buffer, class ) );
+    for (ULONG i = 0, found = 0; ; i++)
+    {
+        err = RegEnumKeyW( root, i, buffer, ARRAY_SIZE(buffer) );
+        if (err == ERROR_MORE_DATA) continue;
+        if (err) return map_error( err );
+        if (guid_from_string( buffer, class )) continue;
+        if (found++ == index) return CR_SUCCESS;
+    }
 }
 
 /***********************************************************************
@@ -1801,7 +1956,7 @@ CONFIGRET WINAPI CM_Enumerate_Enumerators_ExW( ULONG index, WCHAR *buffer, ULONG
     HKEY root;
 
     TRACE( "index %lu, buffer %p, len %p, flags %#lx, machine %p\n", index, buffer, len, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -1863,7 +2018,7 @@ CONFIGRET WINAPI CM_Get_Class_Key_Name_ExW( GUID *guid, WCHAR *name, ULONG *len,
     UINT capacity;
 
     TRACE( "guid %s, name %p, len %p, flags %#lx, machine %p\n", debugstr_guid(guid), name, len, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -1918,7 +2073,7 @@ CONFIGRET WINAPI CM_Open_Class_Key_ExW( GUID *class, const WCHAR *name, REGSAM a
     WCHAR buffer[39];
 
     TRACE( "class %s, name %s, access %#lx, disposition %#lx, hkey %p, flags %#lx\n", debugstr_guid(class), debugstr_w(name), access, disposition, hkey, flags );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -1973,7 +2128,7 @@ CONFIGRET WINAPI CM_Get_Class_Registry_PropertyW( GUID *class, ULONG property, U
     LSTATUS err;
 
     TRACE( "class %s, property %#lx, type %p, buffer %p, len %p, flags %#lx, machine %p\n", debugstr_guid(class), property, type, buffer, len, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -1995,7 +2150,7 @@ CONFIGRET WINAPI CM_Get_Class_Registry_PropertyA( GUID *class, ULONG property, U
     LSTATUS err;
 
     TRACE( "class %s, property %#lx, type %p, buffer %p, len %p, flags %#lx, machine %p\n", debugstr_guid(class), property, type, buffer, len, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2008,7 +2163,7 @@ CONFIGRET WINAPI CM_Get_Class_Registry_PropertyA( GUID *class, ULONG property, U
     return map_error( get_class_property( class, &prop ) );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /***********************************************************************
  *      CM_Set_Class_Registry_PropertyW (cfgmgr32.@)
  */
@@ -2041,12 +2196,12 @@ CONFIGRET WINAPI CM_Get_Class_Property_ExW( const GUID *class, const DEVPROPKEY 
     LSTATUS err;
 
     TRACE( "class %s, key %s, type %p, buffer %p, size %p, flags %#lx, machine %p\n", debugstr_guid(class), debugstr_DEVPROPKEY(key), type, buffer, size, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (flags & ~CM_CLASS_PROPERTY_BITS) return CR_INVALID_FLAG;
 #else
     if (flags) FIXME( "flags %#lx not implemented!\n", flags );
@@ -2054,7 +2209,7 @@ CONFIGRET WINAPI CM_Get_Class_Property_ExW( const GUID *class, const DEVPROPKEY 
 
     if (!class) return CR_INVALID_POINTER;
     if ((err = init_property( &prop, key, type, buffer, size, TRUE ))) return map_error( err );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (flags == CM_CLASS_PROPERTY_INTERFACE) return map_error( get_interface_class_property( class, &prop ) );
 #endif
     return map_error( get_class_property( class, &prop ) );
@@ -2076,7 +2231,7 @@ CONFIGRET WINAPI CM_Get_Class_Property_Keys_Ex( const GUID *class, DEVPROPKEY *k
     LSTATUS err;
 
     TRACE( "class %s, keys %p, size %p, flags %#lx, machine %p\n", debugstr_guid(class), keys, count, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2108,7 +2263,7 @@ CONFIGRET WINAPI CM_Get_Device_Interface_List_Size_ExW( ULONG *len, GUID *class,
     BOOL all = flags == CM_GET_DEVICE_INTERFACE_LIST_ALL_DEVICES;
 
     TRACE( "len %p, class %s, instance %s, flags %#lx, machine %p\n", len, debugstr_guid(class), debugstr_w(instance_id), flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2119,7 +2274,7 @@ CONFIGRET WINAPI CM_Get_Device_Interface_List_Size_ExW( ULONG *len, GUID *class,
     if (flags & ~CM_GET_DEVICE_INTERFACE_LIST_BITS) return CR_INVALID_FLAG;
 
     *len = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (instance_id && *instance_id)
     {
         struct device dev;
@@ -2165,7 +2320,7 @@ CONFIGRET WINAPI CM_Get_Device_Interface_List_ExW( GUID *class, DEVINSTID_W inst
     BOOL all = flags == CM_GET_DEVICE_INTERFACE_LIST_ALL_DEVICES;
 
     TRACE( "class %s, instance %s, buffer %p, len %lu, flags %#lx, machine %p\n", debugstr_guid(class), debugstr_w(instance_id), buffer, len, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2177,7 +2332,7 @@ CONFIGRET WINAPI CM_Get_Device_Interface_List_ExW( GUID *class, DEVINSTID_W inst
     if (flags & ~CM_GET_DEVICE_INTERFACE_LIST_BITS) return CR_INVALID_FLAG;
 
     memset( buffer, 0, len * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (instance_id && *instance_id)
     {
         struct device dev;
@@ -2236,16 +2391,18 @@ CONFIGRET WINAPI CM_Open_Device_Interface_Key_ExW( const WCHAR *name, REGSAM acc
     LSTATUS err;
 
     TRACE( "name %s, access %#lx, disposition %#lx, hkey %p, flags %#lx\n", debugstr_w(name), access, disposition, hkey, flags );
-#ifdef __REACTOS__
-    if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
+#ifdef __LIBERNT__
+    if (!CfgmgrIsValidMachine( machine )) return CR_INVALID_POINTER;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
 #endif
 
-    if (!name) return CR_INVALID_POINTER;
-    if (init_device_interface( &iface, name )) return CR_INVALID_DATA;
     if (!hkey) return CR_INVALID_POINTER;
+    *hkey = NULL;
+    if (!name) return CR_INVALID_POINTER;
     if (flags) return CR_INVALID_FLAG;
+    if (disposition & ~1UL) return CR_INVALID_DATA;
+    if (init_device_interface( &iface, name )) return CR_INVALID_DATA;
 
     if (open_device_interface_key( &iface, KEY_ALL_ACCESS, TRUE, &iface_key )) return CR_NO_SUCH_DEVICE_INTERFACE;
     swprintf( path, ARRAY_SIZE(path), L"%s\\Device Parameters", iface.refstr );
@@ -2295,14 +2452,14 @@ CONFIGRET WINAPI CM_Get_Device_Interface_Property_ExW( const WCHAR *name, const 
     LSTATUS err;
 
     TRACE( "name %s, key %p, type %p, buffer %p, size %p, flags %#lx\n", debugstr_w(name), key, type, buffer, size, flags);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
 #endif
 
     if (!name) return CR_INVALID_POINTER;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (init_device_interface( &iface, name ))
     {
         if (size) *size = 0;
@@ -2334,7 +2491,7 @@ CONFIGRET WINAPI CM_Get_Device_Interface_Property_Keys_ExW( const WCHAR *name, D
     LSTATUS err;
 
     TRACE( "name %s, buffer %p, size %p, flags %#lx\n", debugstr_w(name), buffer, size, flags);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2363,7 +2520,7 @@ CONFIGRET WINAPI CM_Get_Device_Interface_Property_KeysW( const WCHAR *iface, DEV
     return CM_Get_Device_Interface_Property_Keys_ExW( iface, keys, count, flags, NULL );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /***********************************************************************
  *      CM_Get_Device_Interface_AliasW (cfgmgr32.@)
  */
@@ -2393,7 +2550,7 @@ CONFIGRET WINAPI CM_Get_Device_ID_List_Size_ExW( ULONG *len, const WCHAR *filter
     GUID guid;
 
     TRACE( "len %p, filter %s, flags %#lx, machine %p\n", len, debugstr_w(filter), flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2412,7 +2569,7 @@ CONFIGRET WINAPI CM_Get_Device_ID_List_Size_ExW( ULONG *len, const WCHAR *filter
     case 0:                                      err = enum_devices( NULL, NULL, NULL, all, enum_objects_size, len ); break;
     case CM_GETIDLIST_FILTER_ENUMERATOR:         err = enum_devices( filter, NULL, NULL, all, enum_objects_size, len ); break;
     case CM_GETIDLIST_FILTER_CLASS:              err = enum_devices( NULL, &DEVPKEY_Device_ClassGuid, filter, all, enum_objects_size, len ); break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CM_GETIDLIST_FILTER_SERVICE:            err = enum_devices( NULL, filter && !*filter ? NULL : &DEVPKEY_Device_Service, filter, all, enum_objects_size, len ); break;
 #else
     case CM_GETIDLIST_FILTER_SERVICE:            err = enum_devices( NULL, &DEVPKEY_Device_Service, filter, all, enum_objects_size, len ); break;
@@ -2466,7 +2623,7 @@ CONFIGRET WINAPI CM_Get_Device_ID_List_ExW( const WCHAR *filter, WCHAR *buffer, 
     GUID guid;
 
     TRACE( "filter %s, buffer %p, len %lu, flags %#lx, machine %p\n", debugstr_w(filter), buffer, len, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2486,7 +2643,7 @@ CONFIGRET WINAPI CM_Get_Device_ID_List_ExW( const WCHAR *filter, WCHAR *buffer, 
     case 0:                                      err = enum_devices( NULL, NULL, NULL, all, enum_objects_append, &params ); break;
     case CM_GETIDLIST_FILTER_ENUMERATOR:         err = enum_devices( filter, NULL, NULL, all, enum_objects_append, &params ); break;
     case CM_GETIDLIST_FILTER_CLASS:              err = enum_devices( NULL, &DEVPKEY_Device_ClassGuid, filter, all, enum_objects_append, &params ); break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CM_GETIDLIST_FILTER_SERVICE:            err = enum_devices( NULL, filter && !*filter ? NULL : &DEVPKEY_Device_Service, filter, all, enum_objects_append, &params ); break;
 #else
     case CM_GETIDLIST_FILTER_SERVICE:            err = enum_devices( NULL, &DEVPKEY_Device_Service, filter, all, enum_objects_append, &params ); break;
@@ -2539,7 +2696,7 @@ CONFIGRET WINAPI CM_Get_Device_ID_ListA( const char *filter, char *buffer, ULONG
     return CM_Get_Device_ID_List_ExA( filter, buffer, len, flags, NULL );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /***********************************************************************
  *           CM_Locate_DevNode_ExW (cfgmgr32.@)
  */
@@ -2647,7 +2804,7 @@ CONFIGRET WINAPI CM_Get_Device_ID_Size_Ex( ULONG *len, DEVINST node, ULONG flags
     struct device dev;
 
     TRACE( "len %p, node %#lx, flags %#lx, machine %p\n", len, node, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2682,7 +2839,7 @@ CONFIGRET WINAPI CM_Get_Device_ID_ExW( DEVINST node, WCHAR *buffer, ULONG len, U
     ULONG path_len;
 
     TRACE( "node %#lx, buffer %p, len %lu, flags %#lx, machine %p\n", node, buffer, len, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2691,14 +2848,14 @@ CONFIGRET WINAPI CM_Get_Device_ID_ExW( DEVINST node, WCHAR *buffer, ULONG len, U
 
     if (!buffer) return CR_INVALID_POINTER;
     if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!len) return CR_INVALID_POINTER;
 #endif
 
     path_len = swprintf( path, ARRAY_SIZE(path), L"%s", dev.enumerator );
     if (*dev.device) path_len += swprintf( path + path_len, ARRAY_SIZE(path) - path_len, L"\\%s", dev.device );
     if (*dev.instance) path_len += swprintf( path + path_len, ARRAY_SIZE(path) - path_len, L"\\%s", dev.instance );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     wcsupr( path );
 #endif
 
@@ -2756,7 +2913,7 @@ CONFIGRET WINAPI CM_Open_DevNode_Key_Ex( DEVINST node, REGSAM access, ULONG prof
     LSTATUS err;
 
     TRACE( "node %#lx, access %#lx, profile %lu, disposition %#lx, hkey %p, flags %#lx, machine %p\n", node, access, profile, disposition, hkey, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2773,7 +2930,12 @@ CONFIGRET WINAPI CM_Open_DevNode_Key_Ex( DEVINST node, REGSAM access, ULONG prof
         WCHAR driver[MAX_PATH];
         DWORD len = sizeof(driver);
 
+#ifdef __LIBERNT__
+        /* The driver value is read whatever access the caller asks for on the software key */
+        if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev, KEY_QUERY_VALUE, open, &dev_key ))) return map_error( err );
+#else
         if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev, access, open, &dev_key ))) return map_error( err );
+#endif
         if (RegQueryValueExW( dev_key, L"Driver", NULL, NULL, (BYTE *)driver, &len )) err = ERROR_NOT_FOUND;
         RegCloseKey( dev_key );
 
@@ -2808,14 +2970,14 @@ CONFIGRET WINAPI CM_Get_DevNode_Registry_Property_ExW( DEVINST node, ULONG prope
     LSTATUS err;
 
     TRACE( "node %#lx, property %#lx, type %p, buffer %p, len %p, flags %#lx, machine %p\n", node, property, type, buffer, len, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
 #endif
     if (flags) FIXME( "flags %#lx not implemented!\n", flags );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (CfgmgrIsKernelDevNodeProperty( property ))
         return CfgmgrGetDevNodeRegistryPropertyW( node, property, type, buffer, len, flags, machine );
 #endif
@@ -2835,14 +2997,14 @@ CONFIGRET WINAPI CM_Get_DevNode_Registry_Property_ExA( DEVINST node, ULONG prope
     LSTATUS err;
 
     TRACE( "node %#lx, property %#lx, type %p, buffer %p, len %p, flags %#lx, machine %p\n", node, property, type, buffer, len, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
 #endif
     if (flags) FIXME( "flags %#lx not implemented!\n", flags );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (CfgmgrIsKernelDevNodeProperty( property ))
         return CfgmgrGetDevNodeRegistryPropertyA( node, property, type, buffer, len, flags, machine );
 #endif
@@ -2878,7 +3040,7 @@ CONFIGRET WINAPI CM_Get_DevNode_Property_ExW( DEVINST node, const DEVPROPKEY *ke
     LSTATUS err;
 
     TRACE( "node %#lx, key %s, type %p, buffer %p, size %p, flags %#lx, machine %p\n", node, debugstr_DEVPROPKEY(key), type, buffer, size, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2908,7 +3070,7 @@ CONFIGRET WINAPI CM_Get_DevNode_Property_Keys_Ex( DEVINST node, DEVPROPKEY *keys
     LSTATUS err;
 
     TRACE( "node %#lx, keys %p, count %p, flags %#lx, machine %p\n", node, keys, count, flags, machine );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
@@ -2933,7 +3095,7 @@ CONFIGRET WINAPI CM_Get_DevNode_Property_Keys( DEVINST node, DEVPROPKEY *keys, U
     return CM_Get_DevNode_Property_Keys_Ex( node, keys, count, flags, NULL );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /***********************************************************************
  *             CM_Get_Child_Ex  (cfgmgr32.@)
  */
@@ -3066,10 +3228,224 @@ WORD WINAPI CM_Get_Version( void )
     return 0x0400;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 CONFIGRET WINAPI CM_Request_Eject_PC( void )
 {
     FIXME( "stub\n" );
     return CR_FAILURE;
+}
+#endif
+
+#ifdef __LIBERNT__
+static LSTATUS set_property( HKEY base, const WCHAR *prefix, const DEVPROPKEY *key, DEVPROPTYPE type, const BYTE *buffer, ULONG size )
+{
+    WCHAR path[MAX_PATH];
+    LSTATUS err;
+    HKEY hkey;
+
+    propkey_string( key, prefix, path, ARRAY_SIZE(path) );
+    switch (type)
+    {
+    case DEVPROP_TYPE_EMPTY:
+        err = RegDeleteKeyW( base, path );
+        break;
+    case DEVPROP_TYPE_NULL:
+        if (!(err = RegOpenKeyExW( base, path, 0, KEY_SET_VALUE, &hkey )))
+        {
+            err = RegDeleteValueW( hkey, NULL );
+            RegCloseKey( hkey );
+        }
+        break;
+    default:
+        if (!(err = RegCreateKeyExW( base, path, 0, NULL, 0, KEY_SET_VALUE, NULL, &hkey, NULL )))
+        {
+            err = RegSetValueExW( hkey, NULL, 0, 0xffff0000 | (0xffff & type), buffer, size );
+            RegCloseKey( hkey );
+        }
+        break;
+    }
+    return err == ERROR_FILE_NOT_FOUND ? ERROR_NOT_FOUND : err;
+}
+
+static CONFIGRET check_set_property( const DEVPROPKEY *key, DEVPROPTYPE type, const BYTE *buffer, ULONG size )
+{
+    if (size && !buffer) return CR_INVALID_POINTER;
+    if (!key) return CR_FAILURE;
+    if ((type == DEVPROP_TYPE_EMPTY || type == DEVPROP_TYPE_NULL) && size) return CR_INVALID_DATA;
+    if (type != DEVPROP_TYPE_EMPTY && type != DEVPROP_TYPE_NULL && !size) return CR_INVALID_DATA;
+    return CR_SUCCESS;
+}
+
+static BOOL is_read_only_device_property( const DEVPROPKEY *key )
+{
+    static const DEVPROPKEY *const keys[] =
+    {
+        &DEVPKEY_Device_InstanceId, &DEVPKEY_Device_Parent, &DEVPKEY_Device_Children, &DEVPKEY_Device_Siblings,
+        &DEVPKEY_Device_DevNodeStatus, &DEVPKEY_Device_ProblemCode, &DEVPKEY_Device_ContainerId,
+    };
+
+    for (UINT i = 0; i < ARRAY_SIZE(keys); i++)
+        if (!memcmp( keys[i], key, sizeof(*key) )) return TRUE;
+    return FALSE;
+}
+
+/***********************************************************************
+ *           CM_Set_DevNode_Property_ExW (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Set_DevNode_Property_ExW( DEVINST node, const DEVPROPKEY *key, DEVPROPTYPE type, const BYTE *buffer, ULONG size, ULONG flags, HMACHINE machine )
+{
+    struct device dev;
+    CONFIGRET cr;
+    LSTATUS err;
+    HKEY hkey;
+
+    TRACE( "node %#lx, key %s, type %#lx, buffer %p, size %lu, flags %#lx, machine %p\n", node, debugstr_DEVPROPKEY(key), type, buffer, size, flags, machine );
+
+    if (!CfgmgrIsValidMachine( machine )) return CR_INVALID_POINTER;
+    if (flags & 0x7fffffff) return CR_INVALID_FLAG;
+    if (!node) return CR_INVALID_DEVNODE;
+    if ((cr = check_set_property( key, type, buffer, size ))) return cr;
+    if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
+    if (is_read_only_device_property( key )) return CR_ACCESS_DENIED;
+
+    if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev, KEY_ALL_ACCESS, TRUE, &hkey ))) return map_error( err );
+    err = set_property( hkey, L"Properties\\", key, type, buffer, size );
+    RegCloseKey( hkey );
+    return map_error( err );
+}
+
+/***********************************************************************
+ *           CM_Set_DevNode_PropertyW (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Set_DevNode_PropertyW( DEVINST node, const DEVPROPKEY *key, DEVPROPTYPE type, const BYTE *buffer, ULONG size, ULONG flags )
+{
+    return CM_Set_DevNode_Property_ExW( node, key, type, buffer, size, flags, NULL );
+}
+
+/***********************************************************************
+ *           CM_Set_Class_Property_ExW (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Set_Class_Property_ExW( const GUID *class, const DEVPROPKEY *key, DEVPROPTYPE type, const BYTE *buffer, ULONG size, ULONG flags, HMACHINE machine )
+{
+    WCHAR path[39];
+    CONFIGRET cr;
+    LSTATUS err;
+    HKEY hkey;
+
+    TRACE( "class %s, key %s, type %#lx, buffer %p, size %lu, flags %#lx, machine %p\n", debugstr_guid(class), debugstr_DEVPROPKEY(key), type, buffer, size, flags, machine );
+
+    if (!CfgmgrIsValidMachine( machine )) return CR_INVALID_POINTER;
+    if (flags & 0x7ffffffe) return CR_INVALID_FLAG;
+    if (!class) return CR_INVALID_POINTER;
+    if ((cr = check_set_property( key, type, buffer, size ))) return cr;
+
+    guid_string( class, path, ARRAY_SIZE(path) );
+    if (flags & CM_CLASS_PROPERTY_INTERFACE)
+        err = open_device_classes_key( HKEY_LOCAL_MACHINE, path, KEY_ALL_ACCESS, TRUE, &hkey );
+    else
+        err = open_class_key( HKEY_LOCAL_MACHINE, path, KEY_ALL_ACCESS, TRUE, &hkey );
+    if (err) return err == ERROR_FILE_NOT_FOUND ? CR_NO_SUCH_REGISTRY_KEY : map_error( err );
+
+    err = set_property( hkey, L"Properties\\", key, type, buffer, size );
+    RegCloseKey( hkey );
+    return map_error( err );
+}
+
+/***********************************************************************
+ *           CM_Set_Class_PropertyW (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Set_Class_PropertyW( const GUID *class, const DEVPROPKEY *key, DEVPROPTYPE type, const BYTE *buffer, ULONG size, ULONG flags )
+{
+    return CM_Set_Class_Property_ExW( class, key, type, buffer, size, flags, NULL );
+}
+
+/***********************************************************************
+ *           CM_Set_Device_Interface_Property_ExW (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Set_Device_Interface_Property_ExW( const WCHAR *name, const DEVPROPKEY *key, DEVPROPTYPE type, const BYTE *buffer, ULONG size, ULONG flags, HMACHINE machine )
+{
+    struct device_interface iface;
+    WCHAR prefix[MAX_PATH];
+    CONFIGRET cr;
+    LSTATUS err;
+    HKEY hkey;
+
+    TRACE( "name %s, key %s, type %#lx, buffer %p, size %lu, flags %#lx, machine %p\n", debugstr_w(name), debugstr_DEVPROPKEY(key), type, buffer, size, flags, machine );
+
+    if (!CfgmgrIsValidMachine( machine )) return CR_INVALID_POINTER;
+    if (flags & 0x7fffffff) return CR_INVALID_FLAG;
+    if (!name) return CR_INVALID_POINTER;
+    if ((cr = check_set_property( key, type, buffer, size ))) return cr;
+    if (init_device_interface( &iface, name )) return CR_NO_SUCH_DEVICE_INTERFACE;
+    if (!memcmp( &DEVPKEY_DeviceInterface_Enabled, key, sizeof(*key) ) ||
+        !memcmp( &DEVPKEY_DeviceInterface_ClassGuid, key, sizeof(*key) ) ||
+        !memcmp( &DEVPKEY_Device_InstanceId, key, sizeof(*key) ))
+        return CR_ACCESS_DENIED;
+
+    if (open_device_interface_key( &iface, KEY_ALL_ACCESS, TRUE, &hkey )) return CR_NO_SUCH_DEVICE_INTERFACE;
+    swprintf( prefix, ARRAY_SIZE(prefix), L"%s\\Properties\\", iface.refstr );
+    err = set_property( hkey, prefix, key, type, buffer, size );
+    RegCloseKey( hkey );
+    return map_error( err );
+}
+
+/***********************************************************************
+ *           CM_Set_Device_Interface_PropertyW (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Set_Device_Interface_PropertyW( const WCHAR *name, const DEVPROPKEY *key, DEVPROPTYPE type, const BYTE *buffer, ULONG size, ULONG flags )
+{
+    return CM_Set_Device_Interface_Property_ExW( name, key, type, buffer, size, flags, NULL );
+}
+
+/***********************************************************************
+ *           CM_Delete_Device_Interface_Key_ExW (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Delete_Device_Interface_Key_ExW( const WCHAR *name, ULONG flags, HMACHINE machine )
+{
+    struct device_interface iface;
+    WCHAR path[MAX_PATH];
+    LSTATUS err;
+    HKEY hkey;
+
+    TRACE( "name %s, flags %#lx, machine %p\n", debugstr_w(name), flags, machine );
+
+    if (!CfgmgrIsValidMachine( machine )) return CR_INVALID_POINTER;
+    if (!name) return CR_INVALID_POINTER;
+    if (flags) return CR_INVALID_FLAG;
+    if (init_device_interface( &iface, name )) return CR_NO_SUCH_DEVICE_INTERFACE;
+
+    if (open_device_interface_key( &iface, KEY_ALL_ACCESS, TRUE, &hkey )) return CR_NO_SUCH_DEVICE_INTERFACE;
+    swprintf( path, ARRAY_SIZE(path), L"%s\\Device Parameters", iface.refstr );
+    err = RegDeleteTreeW( hkey, path );
+    RegCloseKey( hkey );
+    if (err == ERROR_FILE_NOT_FOUND) return CR_NO_SUCH_REGISTRY_KEY;
+    return map_error( err );
+}
+
+/***********************************************************************
+ *           CM_Delete_Device_Interface_KeyW (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Delete_Device_Interface_KeyW( const WCHAR *name, ULONG flags )
+{
+    return CM_Delete_Device_Interface_Key_ExW( name, flags, NULL );
+}
+
+/***********************************************************************
+ *           CM_Delete_Device_Interface_Key_ExA (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Delete_Device_Interface_Key_ExA( const char *name, ULONG flags, HMACHINE machine )
+{
+    WCHAR nameW[MAX_PATH];
+
+    if (name) MultiByteToWideChar( CP_ACP, 0, name, -1, nameW, ARRAY_SIZE(nameW) );
+    return CM_Delete_Device_Interface_Key_ExW( name ? nameW : NULL, flags, machine );
+}
+
+/***********************************************************************
+ *           CM_Delete_Device_Interface_KeyA (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Delete_Device_Interface_KeyA( const char *name, ULONG flags )
+{
+    return CM_Delete_Device_Interface_Key_ExA( name, flags, NULL );
 }
 #endif

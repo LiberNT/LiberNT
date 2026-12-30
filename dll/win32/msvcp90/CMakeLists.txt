@@ -1,6 +1,6 @@
 set(VC90_ASSEMBLY ${WINARCH}_microsoft.vc90.crt_1fc8b3b9a1e18e3b_9.0.30729.6161_none_deadbeef)
 
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 
 add_definitions(-D_MSVCR_VER=90 -D_MSVCP_VER=90 -D__WINESRC__)
 
@@ -44,4 +44,4 @@ set_module_type(msvcp90 win32dll ENTRYPOINT DllMain 12)
 target_link_libraries(msvcp90 wine)
 add_importlibs(msvcp90 msvcr90 kernel32 ntdll)
 add_dependencies(msvcp90 psdk)
-add_cd_file(TARGET msvcp90 DESTINATION reactos/winsxs/${VC90_ASSEMBLY} FOR all)
+add_cd_file(TARGET msvcp90 DESTINATION libernt/winsxs/${VC90_ASSEMBLY} FOR all)

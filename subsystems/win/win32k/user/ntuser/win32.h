@@ -178,6 +178,12 @@ typedef struct _THREADINFO
 
     LIST_ENTRY WindowListHead;
     LIST_ENTRY W32CallbackListHead;
+    HANDLE hCompletionPort;
+    HANDLE hCompletionPortClient;
+    PVOID pCompletionPort;
+    BOOLEAN MouseInPointerEnabled;
+    LIST_ENTRY CompletionWindows;
+    LIST_ENTRY DispatchNotifications;
     SINGLE_LIST_ENTRY  ReferencesList;
     ULONG cExclusiveLocks;
     ULONG_PTR ulCritDisposition;
@@ -266,6 +272,7 @@ typedef struct _W32PROCESS
     RTL_AVL_TABLE GDIEngUserMemAllocTable;  /* Process AVL Table. */
     LIST_ENTRY    GDIDcAttrFreeList;
     LIST_ENTRY    GDIBrushAttrFreeList;
+    PVOID         DxgProcess;
 } W32PROCESS, *PW32PROCESS;
 
 #define CLIBS 32

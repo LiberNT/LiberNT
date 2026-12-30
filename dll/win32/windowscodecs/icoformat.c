@@ -412,6 +412,13 @@ static HRESULT ReadIcoPng(IStream *stream, IcoFrameDecode *result)
     hr = IWICBitmapFrameDecode_GetResolution(sourceFrame, &result->dpiX, &result->dpiY);
     if (FAILED(hr))
         goto end;
+#ifdef __LIBERNT__
+    if (!result->width || !result->height || result->width > UINT_MAX / 4 / result->height)
+    {
+        hr = WINCODEC_ERR_BADIMAGE;
+        goto end;
+    }
+#endif
     result->bits = malloc(4 * result->width * result->height);
     if (result->bits == NULL)
     {
@@ -535,12 +542,14 @@ static HRESULT WINAPI IcoDecoder_Initialize(IWICBitmapDecoder *iface, IStream *p
         goto end;
     }
 
+#ifndef __LIBERNT__
     if (This->header.idReserved != 0 ||
         This->header.idType != 1)
     {
         hr = E_FAIL;
         goto end;
     }
+#endif
 
     hr = IStream_Stat(pIStream, &statstg, STATFLAG_NONAME);
     if (FAILED(hr))

@@ -10,6 +10,7 @@
 #define WIN32_NO_STATUS
 #include <ndk/ntndk.h>
 #include <winreg.h>
+#include <dpfilter.h>
 #include <wchar.h>
 #include <libernt/fdtlib.h>
 
@@ -36,6 +37,7 @@ typedef struct _INTERFACE
     PVOID InterfaceDereference;
 } INTERFACE, *PINTERFACE;
 
+#define NTHALAPI
 #define PagedPool 1
 #define PLUGPLAY_REGKEY_DEVICE 1
 

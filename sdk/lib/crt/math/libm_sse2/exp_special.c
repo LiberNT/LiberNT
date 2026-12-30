@@ -45,11 +45,7 @@ float _expf_special(float x, float y, U32 code)
     switch(code)
     {
     case EXP_X_NAN:
-        {
-            UT64 ym; ym.u64 = 0; ym.f32[0] = y;
-            _handle_errorf("expf", _FpCodeExp, ym.u64, _DOMAIN, 0, EDOM, x, 0.0, 1);
-        }
-        break;
+        return y;
 
     case EXP_Y_ZERO:
         {
@@ -75,11 +71,7 @@ double _exp_special(double x, double y, U32 code)
     switch(code)
     {
     case EXP_X_NAN:
-        {
-            UT64 ym; ym.f64 = y;
-            _handle_error("exp", _FpCodeExp, ym.u64, _DOMAIN, 0, EDOM, x, 0.0, 1);
-        }
-        break;
+        return y;
 
     case EXP_Y_ZERO:
         {

@@ -6,7 +6,10 @@ typedef struct _ReactOS_ShimData
 {
     DWORD dwSize;
     DWORD dwMagic;
-    DWORD dwReserved1[973];
+    DWORD dwReserved1[44];
+    DWORD dwExeCount;
+    DWORD dwLayerCount;
+    DWORD dwReserved3[927];
     DWORD dwRosProcessCompatVersion;
     union
     {
