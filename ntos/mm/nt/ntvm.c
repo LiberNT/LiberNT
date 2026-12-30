@@ -262,7 +262,9 @@ MmQueryProcessVirtualSize(
     PMI_PROCESS Native = MI_PROCESS_OF(Process);
     ULONG64 Size = 0, Peak = 0;
 
-    if (Native != NULL)
+    if (Native != NULL && PsGetProcessWow64Process(Process) != NULL)
+        MiProcessQueryLowVirtualSize(Native, &Size, &Peak);
+    else if (Native != NULL)
         MiProcessQueryVirtualSize(Native, &Size, &Peak);
     *VirtualSize = (SIZE_T)Size;
     *PeakVirtualSize = (SIZE_T)Peak;
