@@ -6755,6 +6755,9 @@ DxgkVidMmTeardownAdapter(
     DPRINT("DxgkVidMmTeardownAdapter: Adapter %p\n", Adapter);
 
     DxgkVidMmQuiesceAdapter(Adapter);
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
+    DxgkGpuVaReapRetiredPageTables(Adapter, TRUE);
+#endif
     while (InterlockedCompareExchange(&Adapter->VidMmBackingCount, 0, 0) != 0)
     {
         LONG BeforeCount = InterlockedCompareExchange(&Adapter->VidMmBackingCount, 0, 0);

@@ -8,6 +8,8 @@
 #include "drivers/directx/dxgkrnl/vidmm.c"
 #include <hostrt.h>
 
+VOID DxgkGpuVaReapRetiredPageTables(PDXGKRNL_ADAPTER Adapter, BOOLEAN Force) { }
+
 #define MAX_PINS 16
 
 typedef struct _PIN
