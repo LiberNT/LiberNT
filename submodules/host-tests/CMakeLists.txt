@@ -197,6 +197,7 @@ option(HOST_TEST_DMSYNTH "Build native DirectMusic synthesizer tests" ON)
 option(HOST_TEST_WLDAP32 "Build native directory client tests" ON)
 option(HOST_TEST_WINTRUST "Build native trust provider tests" ON)
 option(HOST_TEST_MCICDA "Build native CD audio driver tests" ON)
+option(HOST_TEST_MCIAVI32 "Build native video player tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -878,4 +879,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MCICDA)
     add_subdirectory(mcicda)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MCIAVI32)
+    add_subdirectory(mciavi32)
 endif()
