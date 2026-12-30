@@ -320,15 +320,10 @@ co_HOOK_CallLowLevelChain(PHOOK Hook, INT Code, WPARAM wParam, LPARAM lParam)
 {
     PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
     PCLIENTINFO ClientInfo = pti->pClientInfo;
-    PHOOK SaveHook = pti->sphkCurrent;
+    HOOK_CALL Call;
     LRESULT Result;
-    USER_REFERENCE_ENTRY Ref;
 
-    UserRefObjectCo(Hook, &Ref);
-    pti->sphkCurrent = Hook;
-    BOOLEAN bDom0 = UserDomainLockExclusive(DLT_HOOK);
-    Hook->phkNext = IntGetNextHook(Hook);
-    UserDomainUnlockExclusive(DLT_HOOK, bDom0);
+    IntBeginHookCall(&Call, Hook);
     if (ClientInfo)
     {
        _SEH2_TRY
@@ -356,7 +351,7 @@ co_HOOK_CallLowLevelChain(PHOOK Hook, INT Code, WPARAM wParam, LPARAM lParam)
     {
        _SEH2_TRY
        {
-          ClientInfo->phkCurrent = SaveHook;
+          ClientInfo->phkCurrent = Call.Previous;
        }
        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
        {
@@ -364,11 +359,7 @@ co_HOOK_CallLowLevelChain(PHOOK Hook, INT Code, WPARAM wParam, LPARAM lParam)
        }
        _SEH2_END;
     }
-    pti->sphkCurrent = SaveHook;
-    BOOLEAN bDom1 = UserDomainLockExclusive(DLT_HOOK);
-    Hook->phkNext = NULL;
-    UserDomainUnlockExclusive(DLT_HOOK, bDom1);
-    UserDerefObjectCo(Hook);
+    IntEndHookCall(&Call);
     return Result;
 }
 
@@ -1051,13 +1042,11 @@ IntGetGlobalHookHandles(PDESKTOP pdo, int HookId)
 }
 
 /* Find the next hook in the chain  */
-PHOOK
-FASTCALL
-IntGetNextHook(PHOOK Hook)
+static PHOOK
+IntGetNextHookOnThread(PHOOK Hook, PTHREADINFO pti)
 {
     int HookId = Hook->HookId;
     PLIST_ENTRY pLastHead, pElem;
-    PTHREADINFO pti;
 
     if (Hook->ptiHooked)
     {
@@ -1066,7 +1055,6 @@ IntGetNextHook(PHOOK Hook)
     }
     else
     {
-       pti = PsGetCurrentThreadWin32Thread();
        pLastHead = &pti->rpdesk->pDeskInfo->aphkStart[HOOKID_TO_INDEX(HookId)];
     }
 
@@ -1076,12 +1064,123 @@ IntGetNextHook(PHOOK Hook)
     return NULL;
 }
 
+PHOOK
+FASTCALL
+IntGetNextHook(PHOOK Hook)
+{
+    return IntGetNextHookOnThread(Hook, PsGetCurrentThreadWin32Thread());
+}
+
+static LIST_ENTRY gHookCalls = { &gHookCalls, &gHookCalls };
+
+VOID
+FASTCALL
+IntBeginHookCall(_Out_ PHOOK_CALL Call, _In_ PHOOK Hook)
+{
+    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+    BOOLEAN Locked;
+
+    ASSERT(UserIsEntered());
+    UserRefObjectCo(Hook, &Call->Reference);
+    Call->pti = pti;
+    Call->Hook = Hook;
+    Call->Previous = pti->sphkCurrent;
+    pti->sphkCurrent = Hook;
+
+    Locked = UserDomainLockExclusive(DLT_HOOK);
+    Call->Next = IntGetNextHook(Hook);
+    Hook->phkNext = Call->Next;
+    InsertHeadList(&gHookCalls, &Call->Entry);
+    UserDomainUnlockExclusive(DLT_HOOK, Locked);
+}
+
+VOID
+FASTCALL
+IntEndHookCall(_Inout_ PHOOK_CALL Call)
+{
+    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+    BOOLEAN Locked;
+
+    ASSERT(UserIsEntered());
+    ASSERT(Call->pti == pti);
+
+    Locked = UserDomainLockExclusive(DLT_HOOK);
+    RemoveEntryList(&Call->Entry);
+    Call->Hook->phkNext = NULL;
+    UserDomainUnlockExclusive(DLT_HOOK, Locked);
+
+    pti->sphkCurrent = Call->Previous;
+    UserDerefObjectCo(Call->Hook);
+}
+
+/* The hook after the one whose procedure the thread runs now */
+PHOOK
+FASTCALL
+IntGetNextHookToCall(_In_ PTHREADINFO pti)
+{
+    PLIST_ENTRY Entry;
+    PHOOK_CALL Call;
+    PHOOK Next = NULL;
+    BOOLEAN Locked;
+
+    Locked = UserDomainLockExclusive(DLT_HOOK);
+    for (Entry = gHookCalls.Flink; Entry != &gHookCalls; Entry = Entry->Flink)
+    {
+        Call = CONTAINING_RECORD(Entry, HOOK_CALL, Entry);
+        if (Call->pti == pti)
+        {
+            Next = Call->Next;
+            break;
+        }
+    }
+    UserDomainUnlockExclusive(DLT_HOOK, Locked);
+    return Next;
+}
+
+/* A thread that ends inside a hook procedure never returns to IntEndHookCall */
+VOID
+FASTCALL
+IntForgetHookCalls(_In_ PTHREADINFO pti)
+{
+    PLIST_ENTRY Entry, Next;
+    PHOOK_CALL Call;
+
+    ASSERT(UserIsEnteredExclusive());
+    for (Entry = gHookCalls.Flink; Entry != &gHookCalls; Entry = Next)
+    {
+        Next = Entry->Flink;
+        Call = CONTAINING_RECORD(Entry, HOOK_CALL, Entry);
+        if (Call->pti == pti)
+            RemoveEntryList(Entry);
+    }
+    pti->sphkCurrent = NULL;
+}
+
+static VOID
+IntSkipHookInCalls(_In_ PHOOK Hook)
+{
+    PLIST_ENTRY Entry;
+    PHOOK_CALL Call;
+
+    ASSERT(UserIsEnteredExclusive());
+    for (Entry = gHookCalls.Flink; Entry != &gHookCalls; Entry = Entry->Flink)
+    {
+        Call = CONTAINING_RECORD(Entry, HOOK_CALL, Entry);
+        if (Call->Next == Hook)
+        {
+            Call->Next = IntGetNextHookOnThread(Hook, Call->pti);
+            Call->Hook->phkNext = Call->Next;
+        }
+    }
+}
+
 /* Free a hook, removing it from its chain */
 static
 VOID
 FASTCALL
 IntFreeHook(PHOOK Hook)
 {
+    IntSkipHookInCalls(Hook);
     RemoveEntryList(&Hook->Chain);
     if (Hook->ModuleName.Buffer)
     {
@@ -1187,7 +1286,8 @@ co_HOOK_CallHooks( INT HookId,
                    WPARAM wParam,
                    LPARAM lParam)
 {
-    PHOOK Hook, SaveHook;
+    PHOOK Hook;
+    HOOK_CALL Call;
     PTHREADINFO pti;
     PCLIENTINFO ClientInfo;
     PLIST_ENTRY pLastHead;
@@ -1253,20 +1353,15 @@ co_HOOK_CallHooks( INT HookId,
        Hook = CONTAINING_RECORD(pLastHead->Flink, HOOK, Chain);
        ObReferenceObject(pti->pEThread);
        IntReferenceThreadInfo(pti);
-       UserRefObjectCo(Hook, &Ref);
 
        ClientInfo = pti->pClientInfo;
-       SaveHook = pti->sphkCurrent;
        /* Note: Setting pti->sphkCurrent will also lock the next hook to this
         *       hook ID. So, the CallNextHookEx will only call to that hook ID
         *       chain anyway. For Thread Hooks....
         */
 
        /* Load it for the next call. */
-       pti->sphkCurrent = Hook;
-       BOOLEAN bDom2 = UserDomainLockExclusive(DLT_HOOK);
-       Hook->phkNext = IntGetNextHook(Hook);
-       UserDomainUnlockExclusive(DLT_HOOK, bDom2);
+       IntBeginHookCall(&Call, Hook);
        if (ClientInfo)
        {
           _SEH2_TRY
@@ -1292,7 +1387,7 @@ co_HOOK_CallHooks( INT HookId,
        {
           _SEH2_TRY
           {
-             ClientInfo->phkCurrent = SaveHook;
+             ClientInfo->phkCurrent = Call.Previous;
           }
           _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
           {
@@ -1301,11 +1396,7 @@ co_HOOK_CallHooks( INT HookId,
           }
           _SEH2_END;
        }
-       pti->sphkCurrent = SaveHook;
-       BOOLEAN bDom3 = UserDomainLockExclusive(DLT_HOOK);
-       Hook->phkNext = NULL;
-       UserDomainUnlockExclusive(DLT_HOOK, bDom3);
-       UserDerefObjectCo(Hook);
+       IntEndHookCall(&Call);
        ObDereferenceObject(pti->pEThread);
        IntDereferenceThreadInfo(pti);
 
@@ -1472,7 +1563,8 @@ NtUserCallNextHookEx( int Code,
                       BOOL Ansi)
 {
     PTHREADINFO pti;
-    PHOOK HookObj, NextObj;
+    PHOOK NextObj;
+    HOOK_CALL Call;
     PCLIENTINFO ClientInfo;
     LRESULT lResult = 0;
 
@@ -1481,14 +1573,13 @@ NtUserCallNextHookEx( int Code,
 
     pti = GetW32ThreadInfo();
 
-    HookObj = pti->sphkCurrent;
-
-    if (!HookObj)
+    if (!pti->sphkCurrent)
        goto Exit; // Return 0
 
-    NextObj = HookObj->phkNext;
+    NextObj = IntGetNextHookToCall(pti);
+    if (!NextObj)
+       goto Exit;
 
-    pti->sphkCurrent = NextObj;
     ClientInfo = pti->pClientInfo;
     _SEH2_TRY
     {
@@ -1501,12 +1592,20 @@ NtUserCallNextHookEx( int Code,
     _SEH2_END;
 
     /* Now in List run down. */
-    if (ClientInfo && NextObj)
+    if (ClientInfo)
     {
-       BOOLEAN bDom4 = UserDomainLockExclusive(DLT_HOOK);
-       NextObj->phkNext = IntGetNextHook(NextObj);
-       UserDomainUnlockExclusive(DLT_HOOK, bDom4);
+       IntBeginHookCall(&Call, NextObj);
        lResult = co_UserCallNextHookEx( NextObj, Code, wParam, lParam, NextObj->Ansi);
+       IntEndHookCall(&Call);
+       _SEH2_TRY
+       {
+          ClientInfo->phkCurrent = pti->sphkCurrent;
+       }
+       _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+       {
+          (void)0;
+       }
+       _SEH2_END;
     }
 
 Exit:
