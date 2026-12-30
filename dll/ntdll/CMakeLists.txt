@@ -16,6 +16,7 @@ add_definitions(
 include_directories(
     BEFORE include
     ${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys
+    ${REACTOS_SOURCE_DIR}/sdk/lib/cryptlib
     ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/symcrypt/inc)
 
 # The other architectures unwind the stack in the shared runtime library
@@ -26,9 +27,13 @@ endif()
 add_library(rtl_um OBJECT
     ${FRAME_CHAIN_SOURCE}
     rtl/bootstatus.c
+    rtl/atomhandles.c
+    rtl/dllredirect.c
     rtl/heapsupp.c
+    rtl/importhash.c
     rtl/imageheader.c
-    rtl/libsupp.c
+    rtl/resourcesearch.c
+    rtl/usersupp.c
     rtl/nlstables.c
     rtl/tokenmembership.c
     rtl/tracememory.c

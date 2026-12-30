@@ -427,6 +427,8 @@ extern void func_RtlIpv6StringToAddressEx(void);
 extern void func_RtlIpv4StringToAddressEx(void);
 extern void func_RtlEthernetAddress(void);
 extern void func_RtlRunOnce(void);
+extern void func_RtlImportTableHash(void);
+extern void func_RtlFileIsolation(void);
 extern void func_RtlValidateHeap(void);
 extern void func_RtlWalkHeap(void);
 extern void func_RtlCreateHeap(void);
@@ -877,6 +879,8 @@ const struct test winetest_testlist[] =
     { "RtlIpv4StringToAddressEx", func_RtlIpv4StringToAddressEx },
     { "RtlEthernetAddress", func_RtlEthernetAddress },
     { "RtlRunOnce", func_RtlRunOnce },
+    { "RtlImportTableHash", func_RtlImportTableHash },
+    { "RtlFileIsolation", func_RtlFileIsolation },
     { "RtlValidateHeap", func_RtlValidateHeap },
     { "RtlWalkHeap", func_RtlWalkHeap },
     { "RtlCreateHeap", func_RtlCreateHeap },
