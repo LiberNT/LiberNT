@@ -2886,6 +2886,46 @@ static void test_RtlFormatMessage(void)
     ok( size == 0xdeadbeef, "wrong size %lu\n", size );
 
     /* ignore inserts */
+#ifdef __LIBERNT__
+    {
+        static const struct
+        {
+            const WCHAR *src, *expected;
+            ULONG width, capacity;
+            NTSTATUS status;
+        } tests[] =
+        {
+            { L"%1!s!", L"%1", 0, 3, STATUS_SUCCESS },
+            { L"%12!s!%999!s!", L"%12%999", 0, 8, STATUS_SUCCESS },
+            { L"%1!S!%2!!", L"%1!S!%2!!", 0, 16, STATUS_SUCCESS },
+            { L"%2!08x!z", L"%2!08x!\r\nz", 4, 16, STATUS_SUCCESS },
+            { L"%2!*.*s!", L"%2!*.*s!", 0, 16, STATUS_SUCCESS },
+            { L"%1!%n!", L"%1!%n!", 0, 16, STATUS_SUCCESS },
+            { L"%1!123456789012345678901234567890!", L"%1!123456789012345678901234567890!", 0, 35, STATUS_SUCCESS },
+            { L"%1!1234567890123456789012345678901!", NULL, 0, 40, STATUS_INVALID_PARAMETER },
+            { L"%1!***s!", NULL, 0, 16, STATUS_INVALID_PARAMETER },
+            { L"%1234", NULL, 0, 16, STATUS_INVALID_PARAMETER },
+            { L"%1!s", NULL, 0, 16, STATUS_INVALID_PARAMETER },
+            { L"%1!s!%2!", L"%1", 0, 16, STATUS_INVALID_PARAMETER },
+            { L"%1", NULL, 0, 0, STATUS_BUFFER_OVERFLOW },
+            { L"%1!s!", L"%", 0, 2, STATUS_BUFFER_OVERFLOW },
+            { L"a%12!x!", L"a%1", 0, 4, STATUS_BUFFER_OVERFLOW },
+        };
+
+        for (i = 0; i < ARRAY_SIZE(tests); ++i)
+        {
+            ULONG length = tests[i].expected ? lstrlenW(tests[i].expected) + 1 : 0;
+
+            memset( buffer, 0xcc, sizeof(buffer) );
+            status = fmt( tests[i].src, tests[i].width, TRUE, FALSE, buffer,
+                          tests[i].capacity * sizeof(WCHAR), &size );
+            ok( status == tests[i].status, "case %lu: status %lx\n", i, status );
+            ok( (!length || !memcmp( buffer, tests[i].expected, length * sizeof(WCHAR) )) && buffer[length] == 0xcccc,
+                "case %lu: got %s\n", i, wine_dbgstr_wn(buffer, length + 1) );
+            ok( size == (tests[i].status ? 0xdeadbeef : length * sizeof(WCHAR)), "case %lu: size %lu\n", i, size );
+        }
+    }
+#endif
     lstrcpyW( buffer, L"xxxxxxxxxx" );
     status = fmt( L"%1!x!%r%%%n%t", 0, TRUE, FALSE, buffer, sizeof(buffer), &size );
     ok( !lstrcmpW( buffer, L"%1!x!\r%%\r\n\t" ), "got %s\n", wine_dbgstr_w(buffer) );
