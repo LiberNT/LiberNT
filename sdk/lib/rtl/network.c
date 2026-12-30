@@ -537,8 +537,7 @@ RtlIpv6AddressToStringW(
     _Out_writes_(RTLIPV6A2S_MAX_LEN) PWSTR S)
 {
     NTSTATUS Status;
-    UINT Parts = 8, n;
-    BOOLEAN SkipOnce = TRUE;
+    UINT Parts = 8, n, Run = 0, Longest = 1, Gap;
     PWSTR End;
     size_t Remaining;
 
@@ -580,13 +579,25 @@ RtlIpv6AddressToStringW(
     if (!(Addr->s6_words[4] & 0xfffd) && Addr->s6_words[5] == 0xfe5e)
         Parts = 6;
 
+    /* Compress the first longest run of at least two zero words (RFC 5952, section 4.2). */
+    Gap = Parts;
     for (n = 0; n < Parts; ++n)
     {
-        if (SkipOnce && ((n + 1) < Parts) && !Addr->s6_words[n] && !Addr->s6_words[n + 1])
+        Run = Addr->s6_words[n] ? 0 : Run + 1;
+        if (Run > Longest)
         {
-            SkipOnce = FALSE;
-            while (!Addr->s6_words[n + 1] && (n + 1) < Parts)
-                ++n;
+            Longest = Run;
+            Gap = n + 1 - Run;
+        }
+    }
+
+    for (n = 0; n < Parts; ++n)
+    {
+        if (n == Gap)
+        {
+            ASSERT(Longest >= 2);
+            ASSERT(Longest <= Parts - n);
+            n += Longest - 1;
             *S++ = ':';
             Remaining--;
             if ((n + 1) >= Parts)
