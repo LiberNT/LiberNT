@@ -26,6 +26,7 @@ extern void func_DesktopPropertiesMnemonic(void);
 extern void func_CheckEscapes(void);
 extern void func_CIDLData(void);
 extern void func_CMyComputer(void);
+extern void func_CopyMoveToMenu(void);
 extern void func_DriveDesktopShortcut(void);
 extern void func_DesktopThisPCFind(void);
 extern void func_CommandLineToArgvW(void);
@@ -233,6 +234,7 @@ const struct test winetest_testlist[] =
     { "CheckEscapes", func_CheckEscapes },
     { "CIDLData", func_CIDLData },
     { "CMyComputer", func_CMyComputer },
+    { "CopyMoveToMenu", func_CopyMoveToMenu },
     { "DriveDesktopShortcut", func_DriveDesktopShortcut },
     { "DesktopThisPCFind", func_DesktopThisPCFind },
     { "CommandLineToArgvW", func_CommandLineToArgvW },

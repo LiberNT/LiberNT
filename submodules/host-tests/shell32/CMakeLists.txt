@@ -15,6 +15,8 @@ host_c_test(NAME shell32.icon_lock SOURCE t_icon_lock.cpp
 host_c_test(NAME shell32.background_icons SOURCE t_background_icons.cpp
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32
     DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE)
+# The socket headers collide with those of the host
+host_c_test(NAME shell32.copy_move_menu SOURCE t_copy_move_menu.cpp
 
 host_c_test(NAME shell32.default_context_menu SOURCE t_default_context_menu.cpp
     SOURCES ../shelllink/guids.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/uuid/undoc.c
