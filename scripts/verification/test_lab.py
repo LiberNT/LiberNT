@@ -1762,7 +1762,7 @@ class LiberntAppGenerationTest(unittest.TestCase):
     def test_positive_control_precedes_target_and_never_aborts(self):
         lines = self._generate()
         ctrl = next(i for i, l in enumerate(lines) if l.startswith('"%KIT%lockscanary.exe" static'))
-        target = next(i for i, l in enumerate(lines) if l.startswith('"%windir%\\System32\\cmd.exe"'))
+        target = next(i for i, l in enumerate(lines) if l.startswith('"%TARGETEXE%"'))
         self.assertLess(ctrl, target)
         self.assertEqual('>"ctrl-rc.txt" echo %ERRORLEVEL%', lines[ctrl + 1])
 
@@ -1802,7 +1802,8 @@ class LiberntAppGenerationTest(unittest.TestCase):
     def test_com_target_accepted_on_libernt_rejected_on_win11(self):
         lines = self._generate({"args": "/?"}, target="format.com")
         text = "\n".join(lines)
-        self.assertIn('"%windir%\\System32\\format.com" /? >>"%LOG%" 2>&1', text)
+        self.assertIn('"%TARGETEXE%" /? >>"%LOG%" 2>&1', text)
+        self.assertIn('set "TARGETEXE=%windir%\\System32\\format.com"', text)
         self.assertIn("format.com\" /v VerifierFlags", text)
 
         class A:
@@ -1819,6 +1820,16 @@ class LiberntAppGenerationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exe"):
             lab.generate(a)
 
+    def test_target_path_probe_order_and_loud_failure(self):
+        lines = self._generate(target="regedit.exe")
+        text = "\n".join(lines)
+        sys32 = next(i for i, l in enumerate(lines) if l == 'set "TARGETEXE=%windir%\\System32\\regedit.exe" >>"%LOG%" 2>&1')
+        root = next(i for i, l in enumerate(lines) if l.startswith('if not exist "%TARGETEXE%" if exist "%windir%\\regedit.exe"'))
+        missing = next(i for i, l in enumerate(lines) if l == 'if not exist "%TARGETEXE%" goto failed')
+        self.assertLess(sys32, root)
+        self.assertLess(root, missing)
+        self.assertIn("TARGET MISSING regedit.exe", text)
+
     def test_unvalidated_modes_rejected(self):
         for mode in ("lowres", "cuzz"):
             with self.assertRaisesRegex(ValueError, "Basics minus Locks"):
@@ -1827,7 +1838,7 @@ class LiberntAppGenerationTest(unittest.TestCase):
     def test_gui_target_uses_detached_harness(self):
         lines = self._generate({"gui": "1"}, target="notepad.exe")
         text = "\n".join(lines)
-        self.assertIn('start "" "%windir%\\System32\\notepad.exe"', text)
+        self.assertIn('start "" "%TARGETEXE%"', text)
         self.assertIn("taskkill /im notepad.exe /f >taskkill.txt 2>&1", text)
         for i, line in enumerate(lines):
             if line.startswith(("start ", "ping ", "taskkill ")):
@@ -1836,8 +1847,8 @@ class LiberntAppGenerationTest(unittest.TestCase):
 
     def test_invocation_args_embedded(self):
         lines = self._generate({"args": "/c ver"})
-        exec_lines = [l for l in lines if l.startswith('"%windir%\\System32\\cmd.exe"')]
-        self.assertEqual(['"%windir%\\System32\\cmd.exe" /c ver >>"%LOG%" 2>&1'], exec_lines)
+        exec_lines = [l for l in lines if l.startswith('"%TARGETEXE%"')]
+        self.assertEqual(['"%TARGETEXE%" /c ver >>"%LOG%" 2>&1'], exec_lines)
 
 
 class LiberntAppOracleTest(unittest.TestCase):

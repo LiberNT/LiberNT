@@ -215,9 +215,18 @@ def _app_libernt_steps(a, target, extra):
     steps += arm("lockscanary.exe", locks_on)
     steps.append('@ctrl "%KIT%lockscanary.exe" static')
     steps.append('reg delete "' + ifeo + 'lockscanary.exe" /f')
-    # target phase
-    exe_ref = "%windir%\\System32\\" + target
+    # target phase: system binaries are not all in System32 — regedit.exe
+    # lives in the Windows root on LiberNT (measured: System32 invocation
+    # fails with cmd rc 9009). Probe the documented locations in order and
+    # fail loudly when the target does not exist at all.
     steps += arm(target, locks_off)
+    steps += [
+        f'set "TARGETEXE=%windir%\\System32\\{target}"',
+        f'if not exist "%TARGETEXE%" if exist "%windir%\\{target}" set "TARGETEXE=%windir%\\{target}"',
+        f'if not exist "%TARGETEXE%" echo TARGET MISSING {target}',
+        'if not exist "%TARGETEXE%" goto failed',
+    ]
+    exe_ref = "%TARGETEXE%"
     target_args = ""
     if extra.get("args"):
         target_args = " " + str(extra["args"])
