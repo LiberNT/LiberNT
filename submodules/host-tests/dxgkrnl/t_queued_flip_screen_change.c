@@ -32,12 +32,12 @@ ULONG DxgkDisableIndependentFlip;
 
 static DXGKRNL_ADAPTER Adapter, Renderer;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
-static DXGKRNL_DEVICE Device;
+static DXGKRNL_DEVICE Device, OtherDevice;
 static DXGKP_DISPLAY_BRIDGE Bridge;
 static DXGKP_WIN32K_SESSION Session;
-static DXGKVMM_ALLOCATION Buffer, Primaries[2], Shadow;
-static ULONG Work, Ran, Ended, Resolved, Repaints;
-static NTSTATUS EndStatus;
+static DXGKVMM_ALLOCATION Buffer, OtherBuffer, Primaries[2], Shadow;
+static ULONG Work, OtherWork, Ran, Ended, OtherEnded, Resolved, Repaints;
+static NTSTATUS EndStatus, OtherEndStatus;
 static const char *Case = "start";
 
 static ucontext_t MainThread, ChangeThread;
@@ -264,12 +264,14 @@ NTSTATUS DxgkVidMmWaitForSubmissionSequence(PDXGKVMM_ALLOCATION Allocation, ULON
     HOST_CHECK_MSG(Unheld || Adapter.SharedSurfaceRundown.Count > 1, "%s: a present runs without holding the shared surface", Case);
     HOST_CHECK_MSG(!Unheld || Adapter.SharedSurfaceRundown.Count < 2, "%s: a present holds a shared surface that it does not use", Case);
     ++Ran;
+    if (Allocation == &OtherBuffer)
+        return STATUS_INVALID_DEVICE_STATE;
     return RunIsOccluded ? STATUS_GRAPHICS_PRESENT_OCCLUDED : STATUS_CANCELLED;
 }
 
 NTSTATUS DxgkDeviceWorkCreate(PDXGKRNL_DEVICE d, BOOLEAN Memory, PDXGKRNL_DEVICE_WORK *Item)
 {
-    *Item = (PDXGKRNL_DEVICE_WORK)&Work;
+    *Item = (PDXGKRNL_DEVICE_WORK)(d == &OtherDevice ? &OtherWork : &Work);
     return STATUS_SUCCESS;
 }
 
@@ -283,6 +285,13 @@ VOID DxgkDeviceWorkDestroy(PDXGKRNL_DEVICE_WORK Item) { }
 
 VOID DxgkDeviceCompletePresent(PDXGKRNL_DEVICE d, PDXGKRNL_DEVICE_WORK Item, NTSTATUS Status)
 {
+    if (d == &OtherDevice)
+    {
+        HOST_CHECK(Item == (PDXGKRNL_DEVICE_WORK)&OtherWork);
+        ++OtherEnded;
+        OtherEndStatus = Status;
+        return;
+    }
     HOST_CHECK(d == &Device && Item == (PDXGKRNL_DEVICE_WORK)&Work);
     ++Ended;
     EndStatus = Status;
@@ -388,8 +397,8 @@ static VOID Begin(const char *Name)
     Case = Name;
     Change(NewVidPn(3));
     HostRunWorkItems();
-    Ran = Ended = Repaints = Waits = 0;
-    EndStatus = STATUS_PENDING;
+    Ran = Ended = OtherEnded = Repaints = Waits = 0;
+    EndStatus = OtherEndStatus = STATUS_PENDING;
 }
 
 static DXGKRNL_PRESENT_ENTRY NewEntry(ULONG Source)
@@ -463,11 +472,13 @@ static VOID CheckIdle(VOID)
         HOST_CHECK_MSG(Queue(Source)->Count == 0, "%s: a present is left on source %u", Case, Source);
         HOST_CHECK_MSG(DxgkPresentLimitCoreGetReserved(DxgkDevicePresentLimitForSource(&Device.PresentLimit, Source)) == 0,
                        "%s: a present still counts on source %u", Case, Source);
+        HOST_CHECK_MSG(DxgkPresentLimitCoreGetReserved(DxgkDevicePresentLimitForSource(&OtherDevice.PresentLimit, Source)) == 0,
+                       "%s: a present of the other program still counts on source %u", Case, Source);
         HOST_CHECK_MSG(Queue(Source)->VSyncWorkQueued == 0, "%s: the worker of source %u does not end", Case, Source);
     }
     HOST_CHECK_MSG(Adapter.SharedSurfaceRundown.Count == 0, "%s: the shared surface is still held", Case);
     HOST_CHECK_MSG(Adapter.PresentQueueActiveCalls == 0, "%s: the present queues are still held", Case);
-    HOST_CHECK_MSG(Buffer.ReferenceCount == 0 && Primaries[0].ReferenceCount == 0 && Primaries[1].ReferenceCount == 0 && Shadow.ReferenceCount == 0,
+    HOST_CHECK_MSG(Buffer.ReferenceCount == 0 && OtherBuffer.ReferenceCount == 0 && Primaries[0].ReferenceCount == 0 && Primaries[1].ReferenceCount == 0 && Shadow.ReferenceCount == 0,
                    "%s: an allocation is still referenced", Case);
 }
 
@@ -999,6 +1010,121 @@ static VOID CheckForeignFlip(VOID)
     ExpectOccludedAndDrawn(0);
 }
 
+/* Moves an entry to the other program, whose presents end with STATUS_INVALID_DEVICE_STATE when they run */
+static DXGKRNL_PRESENT_ENTRY FromOther(DXGKRNL_PRESENT_ENTRY Entry)
+{
+    --Buffer.ReferenceCount;
+    ++OtherBuffer.ReferenceCount;
+    Entry.SourceAllocation = &OtherBuffer;
+    Entry.Device = &OtherDevice;
+    return Entry;
+}
+
+static DXGKRNL_PRESENT_ENTRY WithoutVSync(DXGKRNL_PRESENT_ENTRY Entry)
+{
+    Entry.FlipInterval = D3DDDI_FLIPINTERVAL_IMMEDIATE;
+    return Entry;
+}
+
+/* A refresh whose worker has not run yet */
+static VOID CountRefresh(VOID)
+{
+    KIRQL Irql;
+
+    KeRaiseIrql(DISPATCH_LEVEL, &Irql);
+    DxgkpNotifyVSync(&Adapter, 1);
+    KeLowerIrql(Irql);
+}
+
+/* The worker takes the caller's flip, and a new one of the other program takes its place */
+static VOID ReplaceOwnFlip(VOID)
+{
+    Refresh(1);
+    Refresh(1);
+    HOST_CHECK(Send(FromOther(NewEntry(1))) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Ended == 1 && Queue(1)->Count == 1, "%s: ended %u, %u in the queue", Case, Ended, Queue(1)->Count);
+    CountRefresh();
+}
+
+static VOID ExpectBoth(NTSTATUS Status, NTSTATUS OtherStatus, ULONG Frames)
+{
+    HOST_CHECK_MSG(Ended == 1 && EndStatus == Status, "%s: ended %u times, 0x%08X, expected 0x%08X", Case, Ended, EndStatus, Status);
+    HOST_CHECK_MSG(OtherEnded == 1 && OtherEndStatus == OtherStatus, "%s: the other program's present ended %u times, 0x%08X, expected 0x%08X",
+                   Case, OtherEnded, OtherEndStatus, OtherStatus);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(Ended == 1 && OtherEnded == 1, "%s: a present ends twice", Case);
+    HOST_CHECK_MSG(Repaints == Frames, "%s: the desktop is asked for %u new frames, expected %u", Case, Repaints, Frames);
+    CheckIdle();
+}
+
+/* A program's own call may run older presents of another one, and returns the result of its own */
+static VOID CheckOwnResult(VOID)
+{
+    DXGKRNL_PRESENT_ENTRY Entry;
+    NTSTATUS Status;
+
+    Unheld = TRUE;
+    Begin("flip behind another program's copy, path lost");
+    HOST_CHECK(Send(FromOther(NewUnheldCopy(1))) == STATUS_SUCCESS);
+    Change(NewVidPn(1));
+    HOST_CHECK(Queue(1)->Count == 1 && OtherEnded == 0);
+    Status = Send(NewEntry(1));
+    HOST_CHECK_MSG(Status == STATUS_GRAPHICS_PRESENT_OCCLUDED, "%s: the flip returns 0x%08X", Case, Status);
+    ExpectBoth(STATUS_GRAPHICS_PRESENT_OCCLUDED, STATUS_INVALID_DEVICE_STATE, 0);
+
+    Begin("flip after the worker ran another program's copy, path lost");
+    HOST_CHECK(Send(FromOther(NewUnheldCopy(1))) == STATUS_SUCCESS);
+    Change(NewVidPn(1));
+    HostRunWorkItems();
+    HOST_CHECK(Queue(1)->Count == 0 && OtherEnded == 1);
+    Status = Send(NewEntry(1));
+    HOST_CHECK_MSG(Status == STATUS_GRAPHICS_PRESENT_OCCLUDED, "%s: the flip returns 0x%08X", Case, Status);
+    ExpectBoth(STATUS_GRAPHICS_PRESENT_OCCLUDED, STATUS_INVALID_DEVICE_STATE, 0);
+
+    Begin("copy behind another program's flip, path lost");
+    HOST_CHECK(Send(FromOther(NewEntry(1))) == STATUS_SUCCESS);
+    Change(NewVidPn(1));
+    HOST_CHECK(Queue(1)->Count == 1 && OtherEnded == 0);
+    Status = Send(NewUnheldCopy(1));
+    HOST_CHECK_MSG(Status == STATUS_CANCELLED, "%s: the copy returns 0x%08X", Case, Status);
+    ExpectBoth(STATUS_CANCELLED, STATUS_GRAPHICS_PRESENT_OCCLUDED, 1);
+    Unheld = FALSE;
+
+    Begin("flip without VSync behind another program's flip");
+    HOST_CHECK(Send(FromOther(NewEntry(1))) == STATUS_SUCCESS);
+    CountRefresh();
+    Status = Send(WithoutVSync(NewEntry(1)));
+    HOST_CHECK_MSG(Status == STATUS_CANCELLED, "%s: the flip returns 0x%08X", Case, Status);
+    ExpectBoth(STATUS_CANCELLED, STATUS_INVALID_DEVICE_STATE, 0);
+
+    Begin("flip without VSync behind another program's flip that waits for its refresh");
+    HOST_CHECK(Send(FromOther(NewEntry(1))) == STATUS_SUCCESS);
+    Status = Send(WithoutVSync(NewEntry(1)));
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: the flip returns 0x%08X", Case, Status);
+    HOST_CHECK_MSG(Queue(1)->Count == 2 && Ended == 0 && OtherEnded == 0, "%s: %u in the queue", Case, Queue(1)->Count);
+    Refresh(1);
+    ExpectBoth(STATUS_CANCELLED, STATUS_INVALID_DEVICE_STATE, 0);
+
+    Begin("another program's newer flip runs in the call");
+    Entry = WithoutVSync(NewEntry(1));
+    OnceQueued = ReplaceOwnFlip;
+    Status = Send(Entry);
+    HOST_CHECK(OnceQueued == NULL);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: the flip returns 0x%08X", Case, Status);
+    ExpectBoth(STATUS_CANCELLED, STATUS_INVALID_DEVICE_STATE, 0);
+
+    Begin("the queues stop with the flip accepted");
+    Entry = WithoutVSync(NewEntry(1));
+    OnceQueued = StopTheQueues;
+    Status = Send(Entry);
+    HOST_CHECK(OnceQueued == NULL);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: the flip returns 0x%08X", Case, Status);
+    ExpectWaiting(1);
+    DxgkPresentResume(&Adapter);
+    Refresh(1);
+    ExpectRan();
+}
+
 static VOID CheckTeardown(VOID)
 {
     Begin("device destroyed");
@@ -1077,9 +1203,10 @@ int main(void)
     KeInitializeEvent(&Adapter.PresentQueueCallsDrainedEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Adapter.PresentStopEvent, NotificationEvent, FALSE);
     Miniport.InitData.s.DxgkDdiPresent = DriverPresent;
-    Device.Adapter = Buffer.Adapter = Primaries[0].Adapter = Primaries[1].Adapter = Shadow.Adapter = &Adapter;
-    Device.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    Device.Adapter = OtherDevice.Adapter = Buffer.Adapter = OtherBuffer.Adapter = Primaries[0].Adapter = Primaries[1].Adapter = Shadow.Adapter = &Adapter;
+    Device.ExecutionState = OtherDevice.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
     DxgkDevicePresentLimitInitialize(&Device.PresentLimit, 3);
+    DxgkDevicePresentLimitInitialize(&OtherDevice.PresentLimit, 3);
     ExInitializeRundownProtection(&Bridge.Rundown);
     ExInitializeRundownProtection(&Session.Rundown);
     InsertTailList(&g_DisplayWin32kSessions, &Session.Entry);
@@ -1096,6 +1223,7 @@ int main(void)
     CheckWorker();
     CheckRunningChange();
     CheckForeignFlip();
+    CheckOwnResult();
     CheckTeardown();
     CheckSubmittedFlips();
     CheckDisplayOnly();

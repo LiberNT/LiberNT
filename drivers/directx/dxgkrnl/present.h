@@ -606,12 +606,11 @@ DxgkpEndSharedSurfaceMutationLocked(
 /*
  * DxgkpProcessPresentQueue
  *
- * Dequeues and executes the head present from the specified VidPn source
- * queue.  Called from the VSync work item or directly for an immediate
- * present.
+ * Runs the queue of the specified VidPn source up to the caller's present,
+ * for a present that does not wait for a refresh.
  *
- * Returns STATUS_SUCCESS if a present was executed, STATUS_NO_MORE_ENTRIES
- * if the queue was empty.
+ * Returns the result of the caller's present, or STATUS_PENDING if it is
+ * still queued or another thread took it from the queue.
  *
  * IRQL: PASSIVE_LEVEL (called from work-item context)
  */
