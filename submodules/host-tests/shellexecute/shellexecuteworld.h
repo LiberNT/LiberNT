@@ -176,7 +176,7 @@ struct HOST_START
 static HOST_START HostStart;
 static DWORD HostStartError, HostLogonError;
 static UINT HostOpenHandles, HostWaits;
-static BOOL HostElevated, HostMaximize, HostNoSearchPath;
+static BOOL HostElevated, HostMaximize, HostNoSearchPath, HostSearchPolicy;
 
 /* The dialog that asks for an account */
 static UINT HostDialogs, HostErrorBoxes;
@@ -222,7 +222,7 @@ static void HostResetWorld()
     HostResetStart();
     HostEntryCount = HostMenuItems = 0;
     HostListener = HostListenerTopic = HostDialogName = NULL;
-    HostListenerStarts = HostElevated = HostMaximize = HostNoSearchPath = HostHooksAllowed = HostDialogOther = FALSE;
+    HostListenerStarts = HostElevated = HostMaximize = HostNoSearchPath = HostSearchPolicy = HostHooksAllowed = HostDialogOther = FALSE;
     HostDialogAnswer = IDCANCEL;
     HostDelegateResult = HostInvokeResult = S_OK;
     HostInvokeAction = NULL;
@@ -417,7 +417,6 @@ static size_t HostSpan(PCWSTR Text, PCWSTR Ends)
 
 #include "shellexecutewindows.h"
 
-#include "dll/win32/shell32/evalcmd/evalcmd.cpp"
 #include "dll/win32/shell32/execute/arguments.cpp"
 #include "dll/win32/shell32/execute/association.cpp"
 #include "dll/win32/shell32/execute/commandline.cpp"
@@ -427,6 +426,7 @@ static size_t HostSpan(PCWSTR Text, PCWSTR Ends)
 #include "dll/win32/shell32/execute/link.cpp"
 #include "dll/win32/shell32/execute/menuverbs.cpp"
 #include "dll/win32/shell32/execute/process.cpp"
+#include "dll/win32/shell32/execute/template.cpp"
 
 static CStringW Repeat(WCHAR Character, int Count)
 {

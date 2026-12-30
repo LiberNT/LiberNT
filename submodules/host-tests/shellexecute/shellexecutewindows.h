@@ -150,7 +150,13 @@ BOOL WINAPI SHRegGetBoolUSValueW(LPCWSTR Key, LPCWSTR Name, BOOL Ignore, BOOL De
 }
 DWORD WINAPI SH32_InternalRestricted(DWORD Policy) { return HostHooksAllowed; }
 ULONG WINAPI SHGetAppCompatFlags(ULONG Mask) { return HostCompatibility & Mask; }
-HRESULT WINAPI SHWindowsPolicyGetValue(REFGUID Policy, LPVOID Data, LPDWORD Size) { return E_FAIL; }
+HRESULT WINAPI SHWindowsPolicyGetValue(REFGUID Policy, LPVOID Data, LPDWORD Size)
+{
+    if (!HostSearchPolicy || !IsEqualGUID(Policy, POLID_UsePathEnvVarForCommandTemplates) || *Size < sizeof(DWORD))
+        return E_FAIL;
+    *(DWORD *)Data = TRUE;
+    return S_OK;
+}
 
 /* Text */
 int WINAPI StrCmpNIW(LPCWSTR First, LPCWSTR Second, int Count) { return _wcsnicmp(First, Second, Count); }

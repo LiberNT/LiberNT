@@ -34,6 +34,7 @@ list(APPEND SOURCE
     ShellLinkFile.cpp
     ShellNotifyIconData.c
     #CUserNotification.cpp # Test is broken on Win 2003
+    CommandTemplate.cpp
     Control_RunDLLW.cpp
     DragDrop.cpp
     DriveOptimizeAvailability.cpp

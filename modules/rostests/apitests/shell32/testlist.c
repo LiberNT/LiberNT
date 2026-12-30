@@ -29,6 +29,7 @@ extern void func_CMyComputer(void);
 extern void func_DriveDesktopShortcut(void);
 extern void func_DesktopThisPCFind(void);
 extern void func_CommandLineToArgvW(void);
+extern void func_CommandTemplate(void);
 extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
 extern void func_DesktopWallpaper(void);
@@ -232,6 +233,7 @@ const struct test winetest_testlist[] =
     { "DriveDesktopShortcut", func_DriveDesktopShortcut },
     { "DesktopThisPCFind", func_DesktopThisPCFind },
     { "CommandLineToArgvW", func_CommandLineToArgvW },
+    { "CommandTemplate", func_CommandTemplate },
     { "ControlPanelItem", func_ControlPanelItem },
     { "CShellDesktop", func_CShellDesktop },
     { "DesktopWallpaper", func_DesktopWallpaper },
