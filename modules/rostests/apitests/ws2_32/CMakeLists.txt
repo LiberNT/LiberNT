@@ -49,6 +49,7 @@ list(APPEND SOURCE
     open_osfhandle.c
     pollable_event.c
     recv.c
+    select_many.c
     SendAfterReset.c
     send.c
     sendto_neighbor.c

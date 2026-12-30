@@ -51,6 +51,7 @@ extern void func_pollable_event(void);
 extern void func_loopback_pingpong(void);
 extern void func_LoopbackRange(void);
 extern void func_recv(void);
+extern void func_select_many(void);
 extern void func_send(void);
 extern void func_sendto_neighbor(void);
 extern void func_mptcp(void);
@@ -126,6 +127,7 @@ const struct test winetest_testlist[] =
     { "loopback_pingpong", func_loopback_pingpong },
     { "LoopbackRange", func_LoopbackRange },
     { "recv", func_recv },
+    { "select_many", func_select_many },
     { "send", func_send },
     { "sendto_neighbor", func_sendto_neighbor },
     { "mptcp", func_mptcp },
