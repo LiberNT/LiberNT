@@ -12,6 +12,7 @@ extern void func_MiniDumpSnapshot(void);
 extern void func_MiniDumpThreads(void);
 extern void func_pdb(void);
 extern void func_SymGetSymbolFile(void);
+extern void func_SymSessions(void);
 extern void func_TypeFromName(void);
 
 const struct test winetest_testlist[] =
@@ -26,6 +27,7 @@ const struct test winetest_testlist[] =
     { "MiniDumpThreads", func_MiniDumpThreads },
     { "pdb", func_pdb },
     { "SymGetSymbolFile", func_SymGetSymbolFile },
+    { "SymSessions", func_SymSessions },
     { "TypeFromName", func_TypeFromName },
     { 0, 0 }
 };

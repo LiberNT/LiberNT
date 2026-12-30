@@ -23,3 +23,6 @@ host_c_test(NAME dbghelp.symbol_lines SOURCE t_symbol_lines.c COMPONENT dbghelp
             LIBS -Wl,--gc-sections -fsanitize=address)
 host_c_test(NAME dbghelp.make_path SOURCE t_make_path.c COMPONENT dbghelp DEFINES _WINSOCK2API_ _WINSOCKAPI_ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS
             OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
+host_c_test(NAME dbghelp.sessions SOURCE t_sessions.c COMPONENT dbghelp
+            DEFINES _WINSOCK2API_ _WINSOCKAPI_ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS wcsnicmp=_wcsnicmp
+            OPTIONS -ftrivial-auto-var-init=pattern -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)

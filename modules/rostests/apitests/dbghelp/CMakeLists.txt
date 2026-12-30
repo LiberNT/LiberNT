@@ -16,6 +16,7 @@ list(APPEND SOURCE
     MiniDumpThreads.c
     pdb.c
     SymGetSymbolFile.c
+    SymSessions.c
     TypeFromName.c
     data.c
     testlist.c)
