@@ -258,6 +258,10 @@ static HRESULT test_register_package( IPackageManager *manager, IPackage **out )
     GetTempFileNameW( temp, L"winetest-winrt", 0, temp );
     DeleteFileW( temp );
     CreateDirectoryW( temp, NULL );
+#ifdef __LIBERNT__
+    /* InstalledLocation has the long path, TEMP can have short names in it */
+    GetLongPathNameW( temp, temp, ARRAY_SIZE(temp) );
+#endif
 
     swprintf( path, MAX_PATH, L"%s\\%s", temp, L"application.exe" );
     load_resource( L"application.exe", L"TESTDLL", path );
@@ -404,6 +408,14 @@ static void test_execute_package( IPackage *package )
     ok( hr == S_OK, "got hr %#lx.\n", hr );
 
     hr = IPackage3_GetAppListEntriesAsync( package3, &async_list );
+#ifdef __LIBERNT__
+    if (hr == E_NOTIMPL)
+    {
+        skip( "GetAppListEntriesAsync is not implemented, skipping launch tests\n" );
+        IPackage3_Release( package3 );
+        return;
+    }
+#endif
     ok( hr == S_OK, "got hr %#lx.\n", hr );
     res = await_IAsyncOperation_IVectorView_AppListEntry( async_list, 5000 );
     ok( res == 0, "await_IAsyncOperation_IVectorView_AppListEntry returned %#x.\n", res );
@@ -523,12 +535,12 @@ static void test_PackageManager(void)
         ok( hr == S_OK, "got hr %#lx.\n", hr );
         if (!has_current)
         {
-            skip( "No package is installed, skipping package manager tests\n" );
+            skip( "No package is installed, skipping the tests of an installed package\n" );
             ref = IIterator_Package_Release( iter );
             ok( !ref, "got ref %ld.\n", ref );
             ref = IIterable_Package_Release( packages );
             ok( !ref, "got ref %ld.\n", ref );
-            goto skip_tests;
+            goto register_tests;
         }
     }
 #endif
@@ -551,6 +563,9 @@ static void test_PackageManager(void)
     ref = IIterable_Package_Release( packages );
     ok( !ref, "got ref %ld.\n", ref );
 
+#ifdef __LIBERNT__
+register_tests:
+#endif
     if (SUCCEEDED(test_register_package( manager, &package )))
     {
         test_execute_package( package );

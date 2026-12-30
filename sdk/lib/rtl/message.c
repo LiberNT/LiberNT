@@ -309,6 +309,10 @@ RtlFormatMessageEx(
                 {
                     case 0:
                         return STATUS_INVALID_PARAMETER;
+                    case L'b':
+                        LastSpace = Buffer;
+                        Status = RtlpFormatAddChars(&Buffer, End, &Space, 1);
+                        break;
                     case L't':
                         if (!MaxWidth)
                         {

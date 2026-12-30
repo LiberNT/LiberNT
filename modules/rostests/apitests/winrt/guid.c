@@ -25,6 +25,7 @@
 #include <windows.ui.notifications.h>
 #include <windows.applicationmodel.store.preview.installcontrol.h>
 #include <windows.system.h>
+#include <windows.system.power.h>
 #include <windows.system.profile.h>
 #include <windows.applicationmodel.core.h>
 #include <windows.globalization.datetimeformatting.h>

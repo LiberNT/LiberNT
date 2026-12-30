@@ -39,11 +39,13 @@
 #include "sddl.h"
 
 #include "kernelbase.h"
+#include "nls_display.h"
 #include "wine/debug.h"
 #include "wine/exception.h"
 #include "wine/list.h"
 #ifdef __LIBERNT__
 #include "../../advapi32/reg/reg.h"
+#include <regview.h>
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(reg);
@@ -163,29 +165,47 @@ static BOOL is_classes_wow6432node( HKEY key )
 #ifdef __LIBERNT__
 static BOOL is_redirected_classes_subkey( const UNICODE_STRING *name )
 {
-    static const WCHAR * const redirected[] =
-        { L"CLSID", L"DirectShow", L"Interface", L"Media Type", L"MediaFoundation" };
-    DWORD i, len = 0, total = name->Length / sizeof(WCHAR);
-
-    while (len < total && name->Buffer[len] != '\\') len++;
-    for (i = 0; i < ARRAY_SIZE(redirected); i++)
-    {
-        if (wcslen( redirected[i] ) == len && !wcsnicmp( name->Buffer, redirected[i], len )) return TRUE;
-    }
-    return FALSE;
+    return RegViewIsRedirectedClass( name );
 }
 #endif
 
 /* Open the Wow6432Node subkey of the specified key */
+#ifdef __LIBERNT__
+static HANDLE open_wow6432node( HANDLE key, const UNICODE_STRING *name, BOOL create )
+#else
 static HANDLE open_wow6432node( HANDLE key )
+#endif
 {
+#ifdef __LIBERNT__
+    char buffer[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    KEY_NAME_INFORMATION *info = (KEY_NAME_INFORMATION *)buffer;
+    UNICODE_STRING key_name;
+    ULONG len;
+#endif
     UNICODE_STRING nameW = RTL_CONSTANT_STRING( L"Wow6432Node" );
     OBJECT_ATTRIBUTES attr;
     HANDLE ret;
 
     InitializeObjectAttributes( &attr, &nameW, REG_KEY_ATTRIBUTES, key, NULL );
+#ifdef __LIBERNT__
+    if (NtOpenKeyEx( &ret, MAXIMUM_ALLOWED | KEY_WOW64_64KEY, &attr, 0 )) ret = 0;
+    if (!ret && !create) return key;
+    if (!NtQueryKey( key, KeyNameInformation, info, sizeof(buffer), &len ))
+    {
+        key_name.Buffer = info->Name;
+        key_name.Length = key_name.MaximumLength = info->NameLength;
+        if (RegViewEntersNode( &key_name, name ))
+        {
+            if (ret || !NtCreateKey( &ret, MAXIMUM_ALLOWED | KEY_WOW64_64KEY, &attr, 0, NULL, 0, NULL )) return ret;
+            return key;
+        }
+    }
+    if (ret) NtClose( ret );
+    return key;
+#else
     if (NtOpenKeyEx( &ret, MAXIMUM_ALLOWED | KEY_WOW64_64KEY, &attr, 0 )) return key;
     return ret;
+#endif
 }
 
 /* Open HKCR, which should already exist because it's used when we're in its Wow6432Node child */
@@ -295,7 +315,11 @@ static NTSTATUS open_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DWOR
 
         if (is_wow64_key && !is_wow6432node( name ))
         {
+#ifdef __LIBERNT__
+            HKEY wow6432node = open_wow6432node( *subkey, name, create );
+#else
             HKEY wow6432node = open_wow6432node( *subkey );
+#endif
             if (wow6432node != *subkey)
             {
                 NtClose( *subkey );
@@ -306,6 +330,26 @@ static NTSTATUS open_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DWOR
 
     return status;
 }
+
+#ifdef __LIBERNT__
+static BOOL is_same_key( HANDLE key1, HANDLE key2 )
+{
+    char buffer1[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    char buffer2[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    KEY_NAME_INFORMATION *info1 = (KEY_NAME_INFORMATION *)buffer1;
+    KEY_NAME_INFORMATION *info2 = (KEY_NAME_INFORMATION *)buffer2;
+    UNICODE_STRING name1, name2;
+    ULONG len;
+
+    if (NtQueryKey( key1, KeyNameInformation, info1, sizeof(buffer1), &len )) return FALSE;
+    if (NtQueryKey( key2, KeyNameInformation, info2, sizeof(buffer2), &len )) return FALSE;
+    name1.Buffer = info1->Name;
+    name1.Length = name1.MaximumLength = info1->NameLength;
+    name2.Buffer = info2->Name;
+    name2.Length = name2.MaximumLength = info2->NameLength;
+    return RtlEqualUnicodeString( &name1, &name2, TRUE );
+}
+#endif
 
 static NTSTATUS open_wow6432node_parent( HKEY *retkey, HKEY root, DWORD options, ACCESS_MASK access )
 {
@@ -390,12 +434,32 @@ static NTSTATUS open_key( HKEY *retkey, HKEY root, UNICODE_STRING *name, DWORD o
             subkey_root = root;
             status = STATUS_SUCCESS;
         }
+        else if (subkey_root != root && is_same_key( subkey_root, root ))
+        {
+            NtClose( subkey_root );
+            subkey_root = root;
+        }
+
+        if (!status)
+        {
+            HKEY wow6432node = open_wow6432node( subkey_root, name, create );
+            if (wow6432node != subkey_root)
+            {
+                if (subkey_root != root) NtClose( subkey_root );
+                subkey_root = wow6432node;
+            }
+        }
 #endif
     }
     else if (root && is_wow64 && !(access & KEY_WOW64_64KEY) && !is_wow6432node( name ))
     {
+#ifdef __LIBERNT__
+        subkey_root = open_wow6432node( root, name, create );
+        if (!is_classes_wow6432node( subkey_root ) && subkey_root != root && !is_redirected_classes_subkey( name ))
+#else
         subkey_root = open_wow6432node( root );
         if (!is_classes_wow6432node( subkey_root ) && subkey_root != root)
+#endif
         {
             NtClose( subkey_root );
             subkey_root = root;
@@ -548,6 +612,18 @@ static NTSTATUS create_key( HKEY *retkey, HKEY root, UNICODE_STRING name, ULONG 
         status = STATUS_SUCCESS;
         while (!status && name.Length)
         {
+#ifdef __LIBERNT__
+            if (((is_win64 && (access & KEY_WOW64_32KEY)) || (is_wow64 && !(access & KEY_WOW64_64KEY))) &&
+                is_redirected_classes_subkey( &name ))
+            {
+                HKEY wow6432node = open_wow6432node( subkey_root, &name, TRUE );
+                if (wow6432node != subkey_root)
+                {
+                    if (subkey_root && subkey_root != root) NtClose( subkey_root );
+                    subkey_root = wow6432node;
+                }
+            }
+#endif
             status = create_subkey( &subkey, subkey_root, &name, options, access, class, sa, dispos );
             if (subkey_root && subkey_root != root) NtClose( subkey_root );
 #ifdef __LIBERNT__
@@ -1581,7 +1657,11 @@ static LSTATUS RegSetValueExW_root( HKEY hkey, HKEY root, LPCWSTR name, DWORD re
     {
         LPCWSTR str = (LPCWSTR)data;
         /* if user forgot to count terminating null, add it (yes NT does this) */
+#ifdef __LIBERNT__
+        if (!(count % sizeof(WCHAR)) && str[count / sizeof(WCHAR) - 1] && !str[count / sizeof(WCHAR)])
+#else
         if (str[count / sizeof(WCHAR) - 1] && !str[count / sizeof(WCHAR)])
+#endif
             count += sizeof(WCHAR);
     }
 #ifdef __LIBERNT__
@@ -2343,6 +2423,11 @@ static void apply_restrictions( DWORD dwFlags, DWORD dwType, DWORD cbData, PLONG
     {
         DWORD dwMask = 0;
 
+#ifdef __LIBERNT__
+        if ((dwFlags & RRF_RT_ANY) == RRF_RT_ANY)
+            return;
+#endif
+
         switch (dwType)
         {
         case REG_NONE: dwMask = RRF_RT_REG_NONE; break;
@@ -2374,6 +2459,40 @@ static void apply_restrictions( DWORD dwFlags, DWORD dwType, DWORD cbData, PLONG
     }
 }
 
+
+#ifdef __LIBERNT__
+static LONG finish_string_value( DWORD type, WCHAR *buf, DWORD raw, void *data, DWORD capacity, DWORD *size )
+{
+    DWORD count = raw / sizeof(WCHAR);
+    DWORD wanted = (type == REG_MULTI_SZ) ? 2 : 1;
+    DWORD nuls = 0;
+    DWORD fixed = raw;
+
+    while (nuls < wanted && nuls < count && !buf[count - 1 - nuls])
+        nuls++;
+
+    if (nuls < wanted)
+    {
+        for (fixed = count * sizeof(WCHAR); nuls < wanted; nuls++)
+        {
+            buf[fixed / sizeof(WCHAR)] = 0;
+            fixed += sizeof(WCHAR);
+        }
+    }
+
+    if (data && raw <= capacity)
+    {
+        *size = fixed;
+        if (fixed > capacity)
+            return ERROR_MORE_DATA;
+        CopyMemory(data, buf, fixed);
+        return ERROR_SUCCESS;
+    }
+
+    *size = raw + wanted * sizeof(WCHAR);
+    return data ? ERROR_MORE_DATA : ERROR_SUCCESS;
+}
+#endif
 
 /******************************************************************************
  * RegGetValueW   (kernelbase.@)
@@ -2442,15 +2561,23 @@ LSTATUS WINAPI RegGetValueW( HKEY hKey, LPCWSTR pszSubKey, LPCWSTR pszValue,
     /* If the value is a string, we need to read in the whole value to be able
      * to know exactly how many bytes are needed after expanding the string and
      * ensuring that it is null-terminated. */
+#ifdef __LIBERNT__
+    if (is_string(dwType) && (ret == ERROR_MORE_DATA || ret == ERROR_SUCCESS))
+#else
     if (is_string(dwType) &&
         (ret == ERROR_MORE_DATA ||
          (ret == ERROR_SUCCESS && dwType == REG_EXPAND_SZ && !(dwFlags & RRF_NOEXPAND)) ||
          (ret == ERROR_SUCCESS && (cbData < sizeof(WCHAR) || (pvData && *((WCHAR *)pvData + cbData / sizeof(WCHAR) - 1))))))
+#endif
     {
         do {
             HeapFree(GetProcessHeap(), 0, pvBuf);
 
+#ifdef __LIBERNT__
+            pvBuf = HeapAlloc(GetProcessHeap(), 0, cbData + 2 * sizeof(WCHAR));
+#else
             pvBuf = HeapAlloc(GetProcessHeap(), 0, cbData + sizeof(WCHAR));
+#endif
             if (!pvBuf)
             {
                 ret = ERROR_NOT_ENOUGH_MEMORY;
@@ -2469,6 +2596,14 @@ LSTATUS WINAPI RegGetValueW( HKEY hKey, LPCWSTR pszSubKey, LPCWSTR pszValue,
             }
         } while (ret == ERROR_MORE_DATA);
 
+#ifdef __LIBERNT__
+        if (ret == ERROR_SUCCESS && is_string(dwType) &&
+            (dwType != REG_EXPAND_SZ || (dwFlags & RRF_NOEXPAND)))
+        {
+            ret = finish_string_value(dwType, pvBuf, cbData, pvData, pvData ? *pcbData : 0, &cbData);
+        }
+        else
+#endif
         if (ret == ERROR_SUCCESS)
         {
             /* Ensure null termination */
@@ -3608,7 +3743,7 @@ static int reg_mui_cache_get(const WCHAR *file_name, UINT index, WCHAR **buffer)
 
     LIST_FOR_EACH_ENTRY(ent, &reg_mui_cache, struct mui_cache_entry, entry)
     {
-        if (ent->index == index && ent->locale == GetThreadLocale() &&
+        if (ent->index == index && ent->locale == (LCID)NlsGetCurrentUILangId() &&
             !lstrcmpiW(ent->file_name, file_name))
             goto found;
     }
@@ -3642,7 +3777,7 @@ static void reg_mui_cache_put(const WCHAR *file_name, UINT index, const WCHAR *b
     }
     lstrcpyW(ent->file_name, file_name);
     ent->index = index;
-    ent->locale = GetThreadLocale();
+    ent->locale = (LCID)NlsGetCurrentUILangId();
     ent->text = HeapAlloc(GetProcessHeap(), 0, (size + 1) * sizeof(WCHAR));
     if (!ent->text) {
         free_mui_cache_entry(ent);

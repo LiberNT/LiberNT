@@ -71,6 +71,7 @@ USB\CLASS_09.DeviceDesc = "Generic USB Hub"
 GenericMfg = "(標準 USB 集線器)"
 USB\COMPOSITE.DeviceDesc = "USB 複合裝置"
 USB\CLASS_09.DeviceDesc = "標準 USB 集線器"
+ReactOS = "LiberNT 專案"
 
 [Strings.0405]
 GenericMfg = "(Obecné USB rozbočovače)"
@@ -138,6 +139,7 @@ USB\CLASS_09.DeviceDesc = "Standartinis USB šakotuvas"
 GenericMfg = "(通用 USB 集线器)"
 USB\COMPOSITE.DeviceDesc = "USB 聚合设备"
 USB\CLASS_09.DeviceDesc = "通用 USB 集线器"
+ReactOS = "LiberNT 项目"
 
 [Strings.0816]
 GenericMfg = "(Hub USB padrão)"

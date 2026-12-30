@@ -35,6 +35,23 @@ FramelessProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
     return DefWindowProcW(Window, Message, WParam, LParam);
 }
 
+static RECT
+VisibleClient(HWND Window)
+{
+    MONITORINFO Monitor = { sizeof(Monitor) };
+    RECT Client;
+
+    GetClientRect(Window, &Client);
+    if (IsZoomed(Window))
+    {
+        ok(GetMonitorInfoW(MonitorFromWindow(Window, MONITOR_DEFAULTTONEAREST), &Monitor),
+           "GetMonitorInfo: %lu\n", GetLastError());
+        MapWindowPoints(NULL, Window, (POINT *)&Monitor.rcMonitor, 2);
+        IntersectRect(&Client, &Client, &Monitor.rcMonitor);
+    }
+    return Client;
+}
+
 static void
 ShowAndCheckPaint(const char *Name, HWND Window, int Show)
 {
@@ -44,9 +61,9 @@ ShowAndCheckPaint(const char *Name, HWND Window, int Show)
     SetRectEmpty(&PaintRect);
     ShowWindow(Window, Show);
     UpdateWindow(Window);
-    GetClientRect(Window, &Client);
+    Client = VisibleClient(Window);
     ok(PaintCount != 0, "%s: no WM_PAINT after ShowWindow and UpdateWindow\n", Name);
-    ok(EqualRect(&PaintRect, &Client), "%s: painted (%ld,%ld,%ld,%ld), client (%ld,%ld,%ld,%ld)\n", Name,
+    ok(EqualRect(&PaintRect, &Client), "%s: painted (%ld,%ld,%ld,%ld), expected (%ld,%ld,%ld,%ld)\n", Name,
        PaintRect.left, PaintRect.top, PaintRect.right, PaintRect.bottom, Client.left, Client.top, Client.right,
        Client.bottom);
 }

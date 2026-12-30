@@ -1,6 +1,8 @@
 
 #include "precomp.h"
 
+#define MAXFILE 0x100000
+
 /* update NUM_SETTINGS in precomp.h */
 LPWSTR lpSettings[NUM_SETTINGS] =
 {
@@ -118,7 +120,7 @@ SetStringToSettings(PRDPSETTINGS pRdpSettings,
 {
     BOOL bRet = FALSE;
 
-    if (pRdpSettings)
+    if (pRdpSettings && wcslen(lpValue) < MAXVALUE)
     {
         INT i;
 
@@ -246,6 +248,7 @@ ParseSettings(PRDPSETTINGS pRdpSettings,
               LPWSTR lpBuffer)
 {
     LPWSTR lpStr = lpBuffer;
+    LPWSTR lpEnd = lpBuffer + wcslen(lpBuffer);
     WCHAR szSeps[] = L":\r\n";
     WCHAR szNewline[] = L"\r\n";
     LPWSTR lpToken;
@@ -266,6 +269,8 @@ ParseSettings(PRDPSETTINGS pRdpSettings,
             if (wcscmp(lpToken, pRdpSettings->pSettings[i].Key) == 0)
             {
                 lpToken = wcstok(NULL, szSeps);
+                if (lpToken == NULL)
+                    return;
                 if (lpToken[0] == L'i')
                 {
                     pRdpSettings->pSettings[i].Type = lpToken[0];
@@ -275,13 +280,15 @@ ParseSettings(PRDPSETTINGS pRdpSettings,
                 }
                 else if (lpToken[0] == L's')
                 {
-                    pRdpSettings->pSettings[i].Type = lpToken[0];
-                    if (lpToken[2] == 13 || lpToken[2] == 10 || lpToken[2] == 0)
+                    if (lpEnd - lpToken <= 2 || lpToken[2] == 13 || lpToken[2] == 10 || lpToken[2] == 0)
                         lpToken[0] = 0; // terminate string
                     else
                         lpToken = wcstok(NULL, szNewline);
-                    if (lpToken != NULL)
+                    if (lpToken != NULL && wcslen(lpToken) < MAXVALUE)
+                    {
+                        pRdpSettings->pSettings[i].Type = L's';
                         wcscpy(pRdpSettings->pSettings[i].Value.s, lpToken);
+                    }
                 }
                 bFound = TRUE;
             }
@@ -307,7 +314,7 @@ ReadRdpFile(HANDLE hFile)
     if (hFile)
     {
         BytesToRead = GetFileSize(hFile, NULL);
-        if (BytesToRead)
+        if (BytesToRead && BytesToRead <= MAXFILE)
         {
             lpBuffer = HeapAlloc(GetProcessHeap(),
                                  0,
@@ -355,7 +362,7 @@ OpenRdpFile(LPWSTR path, BOOL bWrite)
                             NULL);
     }
 
-    return hFile;
+    return hFile == INVALID_HANDLE_VALUE ? NULL : hFile;
 }
 
 
@@ -388,7 +395,7 @@ SaveRdpSettingsToFile(LPWSTR lpFile,
                                  &lpidl);
         if (hr == S_OK)
         {
-            if (SHGetPathFromIDListW(lpidl, pszPath))
+            if (SHGetPathFromIDListW(lpidl, pszPath) && wcslen(pszPath) + _countof(L"\\Default.rdp") <= _countof(pszPath))
             {
                 wcscat(pszPath, L"\\Default.rdp");
                 lpFile = pszPath;
@@ -436,7 +443,7 @@ LoadRdpSettingsFromFile(PRDPSETTINGS pRdpSettings,
                                  &lpidl);
         if (hr == S_OK)
         {
-            if (SHGetPathFromIDListW(lpidl, pszPath))
+            if (SHGetPathFromIDListW(lpidl, pszPath) && wcslen(pszPath) + _countof(L"\\Default.rdp") <= _countof(pszPath))
             {
                 wcscat(pszPath, L"\\Default.rdp");
                 lpFile = pszPath;

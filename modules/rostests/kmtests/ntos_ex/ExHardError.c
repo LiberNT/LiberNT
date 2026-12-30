@@ -7,6 +7,7 @@
 
 #include <kmt_test.h>
 #include <ntifs.h>
+#include <ndk/ketypes.h>
 
 /* TODO: don't require user interaction, test Io* routines,
  *       test NTSTATUS values with special handling */
@@ -327,4 +328,190 @@ START_TEST(ExHardError)
 START_TEST(ExHardErrorInteractive)
 {
     TestHardError(TRUE, TRUE, TRUE, TRUE);
+}
+
+static
+VOID
+RunThread(
+    _In_opt_ HANDLE Process,
+    _In_ PKSTART_ROUTINE Routine,
+    _In_ PVOID Context)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = PsCreateSystemThread(&Handle, SYNCHRONIZE, &ObjectAttributes, Process, NULL, Routine, Context);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Status = ZwWaitForSingleObject(Handle, FALSE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ObCloseHandle(Handle, KernelMode);
+}
+
+typedef struct _MODE_CASE
+{
+    BOOLEAN Override;
+    BOOLEAN Disabled;
+    ULONG Response;
+} MODE_CASE, *PMODE_CASE;
+
+static
+ULONG
+RaiseNotification(
+    _In_ BOOLEAN Override,
+    _In_ BOOLEAN Disabled)
+{
+    UNICODE_STRING Text = RTL_CONSTANT_STRING(L"This box closes by itself");
+    UNICODE_STRING Caption = RTL_CONSTANT_STRING(L"LiberNT hard error test");
+    ULONG_PTR Parameters[4] = { (ULONG_PTR)&Text, (ULONG_PTR)&Caption, 0, 1 };
+    ULONG Response = NoResponse;
+    BOOLEAN OldEnabled;
+    NTSTATUS Status;
+
+    OldEnabled = IoSetThreadHardErrorMode(!Disabled);
+    Status = ExRaiseHardError(Override ? STATUS_SERVICE_NOTIFICATION | HARDERROR_OVERRIDE_ERRORMODE : STATUS_SERVICE_NOTIFICATION,
+                              RTL_NUMBER_OF(Parameters), 3, Parameters, OptionOk, &Response);
+    IoSetThreadHardErrorMode(OldEnabled);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    return Response;
+}
+
+static
+VOID
+NTAPI
+RaiseWithoutTeb(
+    _In_ PVOID Context)
+{
+    PMODE_CASE Case = Context;
+
+    ok(PsGetCurrentThreadTeb() == NULL, "A system thread has a TEB\n");
+    Case->Response = RaiseNotification(Case->Override, Case->Disabled);
+}
+
+typedef struct _TEB_CASE
+{
+    PVOID Teb;
+    ULONG Response;
+} TEB_CASE, *PTEB_CASE;
+
+static
+VOID
+NTAPI
+RaiseWithTebThread(
+    _In_ PVOID Context)
+{
+    PTEB_CASE Case = Context;
+    PKTHREAD Thread = KeGetCurrentThread();
+
+    ok(Thread->Teb == NULL, "The thread has a TEB\n");
+    Thread->Teb = Case->Teb;
+    Case->Response = RaiseNotification(FALSE, FALSE);
+    Thread->Teb = NULL;
+}
+
+static
+ULONG
+RaiseWithTeb(
+    _In_ PVOID Teb)
+{
+    TEB_CASE Case = { Teb, NoResponse };
+
+    /* A thread that never returns to user mode, in this process */
+    RunThread(NtCurrentProcess(), RaiseWithTebThread, &Case);
+    return Case.Response;
+}
+
+static
+VOID
+TestDamagedTeb(VOID)
+{
+    PVOID Base = NULL;
+    SIZE_T Size = sizeof(TEB);
+    NTSTATUS Status;
+    PTEB Teb;
+
+    Status = ZwAllocateVirtualMemory(NtCurrentProcess(), &Base, 0, &Size, MEM_RESERVE, PAGE_NOACCESS);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok_eq_ulong(RaiseWithTeb(Base), (ULONG)ResponseOk);
+        Size = 0;
+        Status = ZwFreeVirtualMemory(NtCurrentProcess(), &Base, &Size, MEM_RELEASE);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+
+    Teb = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Teb), 'TmtK');
+    ok(Teb != NULL, "No memory\n");
+    if (Teb)
+    {
+        RtlZeroMemory(Teb, sizeof(*Teb));
+        Teb->HardErrorMode = RTL_SEM_FAILCRITICALERRORS;
+        ok_eq_ulong(RaiseWithTeb(Teb), (ULONG)ResponseOk);
+        ExFreePoolWithTag(Teb, 'TmtK');
+    }
+}
+
+START_TEST(ExHardErrorMode)
+{
+    static const ULONG ThreadModes[] = { 0, RTL_SEM_FAILCRITICALERRORS, RTL_SEM_NOGPFAULTERRORBOX };
+    PTEB Teb = PsGetCurrentThreadTeb();
+    ULONG OldThreadMode, OldProcessMode, ProcessMode, Response, Expected, i;
+    BOOLEAN Override, Disabled;
+    KAPC_STATE ApcState;
+    MODE_CASE Case;
+    NTSTATUS Status;
+
+    ok(Teb != NULL, "The test thread has no TEB\n");
+    if (skip(Teb != NULL, "No TEB\n"))
+        return;
+
+    OldThreadMode = Teb->HardErrorMode;
+    Status = ZwQueryInformationProcess(NtCurrentProcess(), ProcessDefaultHardErrorMode, &OldProcessMode, sizeof(OldProcessMode), NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    for (Override = 0; Override < 2; Override++)
+    {
+        for (Disabled = 0; Disabled < 2; Disabled++)
+        {
+            for (ProcessMode = 0; ProcessMode < 2; ProcessMode++)
+            {
+                Status = ZwSetInformationProcess(NtCurrentProcess(), ProcessDefaultHardErrorMode, &ProcessMode, sizeof(ProcessMode));
+                ok_eq_hex(Status, STATUS_SUCCESS);
+                for (i = 0; i < RTL_NUMBER_OF(ThreadModes); i++)
+                {
+                    Teb->HardErrorMode = ThreadModes[i];
+                    /* A set bit in the process mode means that errors are shown */
+                    Expected = Disabled || (ThreadModes[i] & RTL_SEM_FAILCRITICALERRORS) || (!ProcessMode && !Override) ? ResponseReturnToCaller : ResponseOk;
+                    Response = RaiseNotification(Override, Disabled);
+                    ok(Response == Expected, "override %d, disabled %d, process mode %lu, thread mode 0x%lx: response %lu, expected %lu\n",
+                       Override, Disabled, ProcessMode, ThreadModes[i], Response, Expected);
+                }
+            }
+
+            Case.Override = Override;
+            Case.Disabled = Disabled;
+            Case.Response = NoResponse;
+            RunThread(NULL, RaiseWithoutTeb, &Case);
+            ok_eq_ulong(Case.Response, (ULONG)(Disabled ? ResponseReturnToCaller : ResponseNotHandled));
+
+            Teb->HardErrorMode = RTL_SEM_FAILCRITICALERRORS;
+            KeStackAttachProcess((PKPROCESS)PsInitialSystemProcess, &ApcState);
+            Response = RaiseNotification(Override, Disabled);
+            KeUnstackDetachProcess(&ApcState);
+            ok_eq_ulong(Response, (ULONG)(Disabled ? ResponseReturnToCaller : ResponseNotHandled));
+        }
+    }
+
+    ProcessMode = 1;
+    Status = ZwSetInformationProcess(NtCurrentProcess(), ProcessDefaultHardErrorMode, &ProcessMode, sizeof(ProcessMode));
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    TestDamagedTeb();
+
+    Teb->HardErrorMode = OldThreadMode;
+    Status = ZwSetInformationProcess(NtCurrentProcess(), ProcessDefaultHardErrorMode, &OldProcessMode, sizeof(OldProcessMode));
+    ok_eq_hex(Status, STATUS_SUCCESS);
 }

@@ -436,7 +436,11 @@ static HRESULT run_exec(script_ctx_t *ctx, jsval_t vthis, jsval_t arg,
         return hres;
 
     if(regexp->jsregexp->flags & REG_GLOB) {
+#ifdef __LIBERNT__
+        if(regexp->last_index < 0 || regexp->last_index > jsstr_length(jsstr)) {
+#else
         if(regexp->last_index < 0) {
+#endif
             jsstr_release(jsstr);
             set_last_index(regexp, 0);
             *ret = FALSE;

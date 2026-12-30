@@ -213,16 +213,21 @@ PcAddAdapterDevice(
     Extension->PhysicalDevice = PhysicalDeviceObject;
     Extension->StartDevice = StartDevice;
     Device->DeviceObject = DeviceObject;
-    Device->LowerDevice = IoAttachDeviceToDeviceStack(DeviceObject, PhysicalDeviceObject);
+    Device->WakeWork = IoAllocateWorkItem(DeviceObject);
+    if (Device->WakeWork != NULL)
+        Device->LowerDevice = IoAttachDeviceToDeviceStack(DeviceObject, PhysicalDeviceObject);
     if (Device->LowerDevice == NULL)
     {
+        Status = Device->WakeWork ? STATUS_DEVICE_REMOVED : STATUS_INSUFFICIENT_RESOURCES;
+        if (Device->WakeWork)
+            IoFreeWorkItem(Device->WakeWork);
         IoDeleteDevice(DeviceObject);
         KsFreeDeviceHeader(Device->Header);
         ExFreePoolWithTag(Device, PCP_TAG);
-        return STATUS_DEVICE_REMOVED;
+        return Status;
     }
     KsSetDevicePnpAndBaseObject(Device->Header, Device->LowerDevice, DeviceObject);
-    DeviceObject->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
+    DeviceObject->Flags |= DO_DIRECT_IO | (Device->LowerDevice->Flags & DO_POWER_PAGABLE);
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
 }
@@ -899,9 +904,51 @@ PcpStartDevice(
     ASSERT(Status != STATUS_PENDING);
     if (!NT_SUCCESS(Status))
         return Status;
-    Device->Started = TRUE;
+    WriteBooleanRelease(&Device->Started, TRUE);
     PcpEnableInterfaces(Device, TRUE);
     return STATUS_SUCCESS;
+}
+
+static IO_WORKITEM_ROUTINE_EX PcpFinishStart;
+
+static
+VOID
+NTAPI
+PcpFinishStart(
+    _In_ PVOID IoObject,
+    _In_opt_ PVOID Context,
+    _In_ PIO_WORKITEM WorkItem)
+{
+    PPCP_DEVICE Device = PcpDevice(static_cast<PDEVICE_OBJECT>(IoObject));
+    PIRP Irp = static_cast<PIRP>(Context);
+
+    PAGED_CODE();
+    ASSERT(Irp != NULL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_START_DEVICE);
+    PcpCompleteIrp(Irp, PcpStartDevice(Device, Irp));
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+    IoFreeWorkItem(WorkItem);
+}
+
+/* The start routine of the adapter driver may take long, and the system starts other devices meanwhile. The work item owns the remove lock */
+static
+NTSTATUS
+PcpQueueStart(
+    _In_ PPCP_DEVICE Device,
+    _In_ PIRP Irp)
+{
+    PIO_WORKITEM WorkItem = IoAllocateWorkItem(Device->DeviceObject);
+
+    PAGED_CODE();
+    if (WorkItem == NULL)
+    {
+        PcpCompleteIrp(Irp, STATUS_INSUFFICIENT_RESOURCES);
+        IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    IoMarkIrpPending(Irp);
+    IoQueueWorkItemEx(WorkItem, PcpFinishStart, DelayedWorkQueue, Irp);
+    return STATUS_PENDING;
 }
 
 static
@@ -912,7 +959,7 @@ PcpStopDevice(
     if (!Device->Started)
         return;
     PcpEnableInterfaces(Device, FALSE);
-    Device->Started = FALSE;
+    WriteBooleanRelease(&Device->Started, FALSE);
     PcpStopSubdevices(Device);
 }
 
@@ -943,6 +990,7 @@ PcpRemoveDevice(
 
     PcpStopDevice(Device);
     IoReleaseRemoveLockAndWait(&Device->RemoveLock, Irp);
+    IoFreeWorkItem(Device->WakeWork);
     PcpCleanDevice(Device);
     Irp->IoStatus.Status = STATUS_SUCCESS;
     IoSkipCurrentIrpStackLocation(Irp);
@@ -965,9 +1013,6 @@ PcpServicePnp(
 
     switch (IoGetCurrentIrpStackLocation(Irp)->MinorFunction)
     {
-        case IRP_MN_START_DEVICE:
-            return PcpCompleteIrp(Irp, PcpStartDevice(Device, Irp));
-
         case IRP_MN_QUERY_CAPABILITIES:
             return PcpCompleteIrp(Irp, PcpQueryCapabilities(Device, Irp));
 
@@ -1023,6 +1068,8 @@ PcpDispatchPnp(
         return PcpCompleteIrp(Irp, Status);
     if (IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_REMOVE_DEVICE)
         return PcpRemoveDevice(Device, Irp);
+    if (IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_START_DEVICE)
+        return PcpQueueStart(Device, Irp);
     Status = PcpServicePnp(Device, Irp);
     IoReleaseRemoveLock(&Device->RemoveLock, Irp);
     return Status;
@@ -1041,6 +1088,9 @@ PcpDispatchPowerIrp(
     Status = IoAcquireRemoveLock(&Device->RemoveLock, Irp);
     if (!NT_SUCCESS(Status))
     {
+        PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+        if (Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == SystemPowerState)
+            Status = STATUS_SUCCESS;
         PoStartNextPowerIrp(Irp);
         return PcpCompleteIrp(Irp, Status);
     }

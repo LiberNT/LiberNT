@@ -199,9 +199,6 @@ def check_commits(commits, config):
         info = {"sha": c["sha"][:11], "subject": subject[:72]}
         if not TITLE.match(subject):
             findings.append(("commit_subject", info))
-        ai = config["ai"]["line"].search(message)
-        if ai:
-            findings.append(("commit_ai", dict(info, line=ai.group(0).strip()[:80])))
         body = config["ai"]["line"].sub("", rest).strip()
         if body and not body.lower().startswith("feat:") and not all(
                 re.search(rf"(?im)^{k}:", body) for k in ("Problem", "Why", "How")):

@@ -6,5 +6,5 @@
 add_library(rhproxy MODULE rhproxy.c rhproxy.rc)
 set_module_type(rhproxy kernelmodedriver)
 add_importlibs(rhproxy ntoskrnl hal)
-add_cd_file(TARGET rhproxy DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET rhproxy DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(rhproxy rhproxy.inf)

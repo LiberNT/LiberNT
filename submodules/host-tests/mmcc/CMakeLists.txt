@@ -5,11 +5,12 @@
 # SPDX-FileCopyrightText: 2026 Ahmed ARIF
 # SPDX-License-Identifier: GPL-3.0-only
 
-set(MMCC_KERNEL_ROOT "${REACTOS_HOST_SOURCE_ROOT}/ntos")
+set(MMCC_KERNEL_ROOT "${LIBERNT_HOST_SOURCE_ROOT}/ntos")
 include_directories(${MMCC_KERNEL_ROOT} ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 add_subdirectory(nvs/core)
 add_subdirectory(mm/bootstrap)
+add_subdirectory(mm/copymemory)
 add_subdirectory(mm/mdlcache)
 add_subdirectory(mm/directcache)
 add_subdirectory(mm/mdlmapuser)

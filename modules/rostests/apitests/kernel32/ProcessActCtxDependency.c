@@ -8,6 +8,7 @@
 #include "precomp.h"
 #include <ndk/mmfuncs.h>
 
+#if defined(_M_AMD64) || defined(_M_IX86)
 static const char DependencyName[] = "kernel32_actctxdep";
 
 typedef struct _MAP_WATCH
@@ -129,6 +130,7 @@ static void OnBreakpoint(PMAP_WATCH Watch, const DEBUG_EVENT *Event, DWORD *Cont
     Watch->Stepping = TRUE;
     Watch->StepThread = Event->dwThreadId;
 }
+#endif
 
 START_TEST(ProcessActCtxDependency)
 {

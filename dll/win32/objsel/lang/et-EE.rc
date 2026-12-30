@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Estonian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ESTONIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Kasutajate valimine"
+    IDS_SELECT_GROUPS "Rühmade valimine"
+    IDS_SELECT_BOTH "Kasutajate või rühmade valimine"
+    IDS_SELECT_USER "Kasutaja valimine"
+    IDS_SELECT_GROUP "Rühma valimine"
+    IDS_SELECT_ONE "Kasutaja või rühma valimine"
+    IDS_ADVANCED_TITLE "%1 (Täpsemalt)"
+    IDS_NOT_FOUND_TITLE "Nime ei leitud"
+    IDS_MULTIPLE_TITLE "Leiti mitu nime"
+    IDS_TYPES_TITLE "Objektitüübid"
+    IDS_LOCATIONS_TITLE "Asukohad"
+    IDS_KINDS + 1 "Kasutajad"
+    IDS_KINDS + 2 "Rühmad"
+    IDS_KINDS + 3 "Kasutajad või Rühmad"
+    IDS_KINDS + 4 "Sisseehitatud turbesubjektid"
+    IDS_KINDS + 5 "Kasutajad või Sisseehitatud turbesubjektid"
+    IDS_KINDS + 6 "Rühmad või Sisseehitatud turbesubjektid"
+    IDS_KINDS + 7 "Kasutajad, Rühmad või Sisseehitatud turbesubjektid"
+    IDS_LABEL_TYPES "&Valige objekti tüüp:"
+    IDS_LABEL_LOCATION "&Sellest asukohast:"
+    IDS_LABEL_NAMES "S&isestage valitavate objektide nimed:"
+    IDS_LABEL_NAME "S&isestage objekti nimi:"
+    IDS_BUTTON_TYPES "&Objektitüübid..."
+    IDS_BUTTON_LOCATIONS "&Asukohad..."
+    IDS_BUTTON_CHECK "&Kontrolli nimesid"
+    IDS_BUTTON_ADVANCED "&Täpsemalt..."
+    IDS_BUTTON_FIND "Ot&si kohe"
+    IDS_BUTTON_STOP "&Peata"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Loobu"
+    IDS_BUTTON_CLOSE "Sule"
+    IDS_CORRECT "Paranda objekti an&dmed ja otsi uuesti"
+    IDS_REMOVE "&Eemalda ""%1"" valikust"
+    IDS_MATCHES "Vastavad &nimed:"
+    IDS_RESULTS "Ots&ingutulemid:"
+    IDS_TYPES_TOP "Valige objektitüübid, mida soovite otsida."
+    IDS_TYPES_LIST "&Objektitüübid:"
+    IDS_LOCATIONS_TOP "Valige asukoht, kust soovite otsida."
+    IDS_LOCATIONS_LIST "&Asukoht:"
+    IDS_COLUMN_NAME "Nimi"
+    IDS_COLUMN_FOLDER "Kaustas"
+    IDS_NOT_FOUND "Objekti nimega ""%1"" ei leitud. Kontrollige objektitüüpe, asukohta ja nime õigekirja või eemaldage see objekt valikust."
+    IDS_OTHER_PLACE "Järgmine objekt ei pärine valitud asukohast ega ole seetõttu lubatud:\n%1"
+    IDS_MULTIPLE "Nimele ""%1"" vastab mitu objekti. Valige loendist üks või mitu nime või sisestage nimi uuesti."
+    IDS_ONE_NAME "Sisestada saab ainult ühe nime ja see ei tohi sisaldada semikoolonit. Sisestage sobiv nimi."
+    IDS_CHECKING "Nimede kontrollimine..."
+    IDS_SEARCHING "Otsimine..."
+    IDS_FOUND "Leitud: %1!Iu!"
+    IDS_NO_ANSWER "Nimesid ei saanud kontrollida asukohas %1.\n%2"
+    IDS_CANNOT_LIST "%1 ei näita kõiki kasutajaid ja rühmi. Saate siiski nime tippida.\n%2"
+    IDS_NO_MEMORY "Otsimiseks pole piisavalt mälu."
+END

@@ -6,6 +6,7 @@
  */
 
 #include "settings.h"
+#include "contraststyle.h"
 #include <mmsystem.h>
 #include <setupapi.h>
 #include <devguid.h>
@@ -233,6 +234,50 @@ AddAccessFlag(PageBuilder &page, UINT title, UINT detail, LPCWSTR icon, UINT get
 }
 
 static void
+AddAccessTimeout(PageBuilder &page)
+{
+    ACCESSTIMEOUT timeout = { sizeof(timeout) };
+    bool supported = page.Indexing || SystemParametersInfoW(SPI_GETACCESSTIMEOUT, sizeof(timeout), &timeout, 0);
+    std::vector<DWORD> periods;
+    std::vector<std::wstring> options;
+    int selected = 0;
+
+    periods.push_back(0);
+    options.push_back(Str(IDS_OFF));
+    for (DWORD minutes = 5; minutes <= 30; minutes += 5)
+    {
+        periods.push_back(minutes * 60000);
+        options.push_back(Format(IDS_MINUTES, minutes));
+        if ((timeout.dwFlags & ATF_TIMEOUTON) && timeout.iTimeOutMSec == periods.back())
+            selected = (int)periods.size() - 1;
+    }
+    if ((timeout.dwFlags & ATF_TIMEOUTON) && !selected)
+    {
+        selected = (int)periods.size();
+        periods.push_back(timeout.iTimeOutMSec);
+        options.push_back(Format(IDS_ACCESS_TIMEOUT_MS, timeout.iTimeOutMSec));
+    }
+
+    page.Choice(Str(IDS_ACCESS_TIMEOUT), std::wstring(), NULL, options, selected,
+                [periods](int index)
+                {
+                    ACCESSTIMEOUT current = { sizeof(current) };
+
+                    if (index < 0 || (size_t)index >= periods.size() ||
+                        !SystemParametersInfoW(SPI_GETACCESSTIMEOUT, sizeof(current), &current, 0))
+                        return;
+                    if (index == 0)
+                        current.dwFlags &= ~ATF_TIMEOUTON;
+                    else
+                    {
+                        current.dwFlags |= ATF_TIMEOUTON;
+                        current.iTimeOutMSec = periods[index];
+                    }
+                    SetAccess(SPI_SETACCESSTIMEOUT, current);
+                }).Enabled = supported;
+}
+
+static void
 AddStickyKeys(PageBuilder &page)
 {
     STICKYKEYS sticky = page.Indexing ? STICKYKEYS() : GetAccess<STICKYKEYS>(SPI_GETSTICKYKEYS);
@@ -439,14 +484,34 @@ SaveContrastPalette(BOOL themed)
     return status == ERROR_SUCCESS;
 }
 
-static void
-RestoreContrastVisualStyle(std::wstring style, const std::wstring &color, const std::wstring &size)
+static int
+ExpandContrastStylePath(const wchar_t *input, wchar_t *output, size_t output_cap, void *ctx)
+{
+    DWORD count;
+
+    UNREFERENCED_PARAMETER(ctx);
+    count = ExpandEnvironmentStringsW(input, output, (DWORD)output_cap);
+    return count > 0 && count <= output_cap;
+}
+
+static int
+ApplyContrastVisualStyle(const wchar_t *style, const wchar_t *color, const wchar_t *size, void *ctx)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    return SUCCEEDED(SetSystemVisualStyle(style, color, size, 0));
+}
+
+static bool
+RestoreContrastVisualStyle(const std::wstring &style, const std::wstring &color, const std::wstring &size)
 {
     WCHAR windows[MAX_PATH];
+    std::wstring fallback;
 
-    if (style.empty() && GetWindowsDirectoryW(windows, _countof(windows)))
-        style = std::wstring(windows) + L"\\Resources\\Themes\\Aero\\aero.msstyles";
-    SetSystemVisualStyle(style.c_str(), color.c_str(), size.c_str(), 0);
+    if (GetWindowsDirectoryW(windows, _countof(windows)))
+        fallback = std::wstring(windows) + L"\\Resources\\Themes\\Aero\\aero.msstyles";
+    return ContrastRestoreVisualStyleCore(style.c_str(), color.c_str(), size.c_str(),
+                                          fallback.empty() ? NULL : fallback.c_str(),
+                                          ExpandContrastStylePath, ApplyContrastVisualStyle, NULL) != 0;
 }
 
 static bool
@@ -493,11 +558,10 @@ RestoreContrastPalette()
 
     if (MissingRegistryEntry(status))
     {
-        RestoreContrastVisualStyle(
+        return RestoreContrastVisualStyle(
             ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyle"),
             ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyleColor"),
             ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyleSize"));
-        return true;
     }
     if (status != ERROR_SUCCESS)
         return false;
@@ -522,14 +586,22 @@ RestoreContrastPalette()
 
     if (ReadDword(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"Themed", TRUE))
     {
-        RestoreContrastVisualStyle(
-            ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"DllName"),
-            ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"ColorName"),
-            ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"SizeName"));
+        if (!RestoreContrastVisualStyle(
+                ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"DllName"),
+                ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"ColorName"),
+                ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"SizeName")))
+        {
+            RegCloseKey(paletteKey);
+            return false;
+        }
     }
     else if (ReadString(HKEY_CURRENT_USER, THEME_MANAGER_KEY, L"ThemeActive") == L"1")
     {
-        SetSystemVisualStyle(NULL, NULL, NULL, 0);
+        if (FAILED(SetSystemVisualStyle(NULL, NULL, NULL, 0)))
+        {
+            RegCloseKey(paletteKey);
+            return false;
+        }
     }
     status = RegCreateKeyExW(HKEY_CURRENT_USER, SYSTEM_COLORS_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &colorsKey, NULL);
     if (status == ERROR_SUCCESS)
@@ -706,6 +778,8 @@ void
 BuildAccessibility(PageBuilder &page)
 {
     DWORD caret = 1;
+    BOOL showSounds = FALSE;
+    bool soundsSupported = page.Indexing || SystemParametersInfoW(SPI_GETSHOWSOUNDS, 0, &showSounds, 0);
     bool caretSupported;
 
     caretSupported = page.Indexing || SystemParametersInfoW(SPI_GETCARETWIDTH, 0, &caret, 0);
@@ -725,6 +799,9 @@ BuildAccessibility(PageBuilder &page)
     AddBoolToggle(page, IDS_CLIENT_ANIMATIONS, IDS_CLIENT_ANIMATIONS_DESC, L"slide_text_20_regular",
                   SPI_GETCLIENTAREAANIMATION, SPI_SETCLIENTAREAANIMATION);
 
+    page.Toggle(Str(IDS_SHOW_SOUNDS), Str(IDS_SHOW_SOUNDS_DESC), NULL, showSounds != FALSE,
+                [](int on) { ApplySpi(SPI_SETSHOWSOUNDS, on != 0, NULL); }).Enabled = soundsSupported;
+
     page.Group(Str(IDS_INTERACTION_KEYBOARD));
     AddBoolToggle(page, IDS_KEYBOARD_CUES, IDS_KEYBOARD_CUES_DESC, L"keyboard_20_regular", SPI_GETKEYBOARDCUES,
                   SPI_SETKEYBOARDCUES);
@@ -736,6 +813,7 @@ BuildAccessibility(PageBuilder &page)
 
     page.Group(Str(IDS_INTERACTION_MOUSE));
     AddMouseKeys(page);
+    AddAccessTimeout(page);
 }
 
 void

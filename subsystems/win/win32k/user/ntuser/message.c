@@ -1120,7 +1120,7 @@ CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize, SIZE_T
 // Wakeup any thread/process waiting on idle input.
 //
 VOID FASTCALL
-IdlePing(VOID)
+IdlePing(_In_ BOOL Waiting)
 {
    PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
    PTHREADINFO pti;
@@ -1150,7 +1150,11 @@ IdlePing(VOID)
    if ( ppi && ppi->InputIdleEvent )
    {
       TRACE("InputIdleEvent\n");
-      KeSetEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
+      ASSERT(UserIsEnteredExclusive());
+      if (Waiting)
+         KeSetEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
+      else if (!KeReadStateEvent(ppi->InputIdleEvent))
+         KePulseEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
    }
 }
 
@@ -1162,6 +1166,7 @@ IdlePong(VOID)
    TRACE("IdlePong ppi %p\n", ppi);
    if ( ppi && ppi->InputIdleEvent )
    {
+      ASSERT(UserIsEnteredExclusive());
       KeClearEvent(ppi->InputIdleEvent);
    }
 }
@@ -1629,6 +1634,7 @@ co_IntPeekMessage( PMSG Msg,
     BOOL RunEvents;
     PUSER_MESSAGE Delegated;
     BOOLEAN Passed;
+    const INPUT_MESSAGE_SOURCE NoSource = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
 
     pti = PsGetCurrentThreadWin32Thread();
 
@@ -1643,8 +1649,6 @@ co_IntPeekMessage( PMSG Msg,
 
     RunEvents = Window != PWND_BOTTOM &&
                 (bGMSG || ((ProcessMask & QS_SENDMESSAGE) && (ProcessMask & QS_INPUT)));
-
-    IdlePong();
 
     do
     {
@@ -1810,11 +1814,7 @@ co_IntPeekMessage( PMSG Msg,
     while (TRUE);
 
 GotMessage:
-    if (pti->pClientInfo)
-    {
-        pti->pClientInfo->MsgSource.deviceType = IMDT_UNAVAILABLE;
-        pti->pClientInfo->MsgSource.originId = IMO_UNAVAILABLE;
-    }
+    UserSetMessageSource(pti, NoSource);
 GotHardwareMessage:
     /* Update the last message-queue access time */
     pti->pcti->timeLastRead = EngGetTickCount32();
@@ -1835,6 +1835,10 @@ co_IntWaitMessage( PWND Window,
 
     do
     {
+        /* New input ends the wait and stays for the caller, sent messages included */
+        if (pti->pcti->fsChangeBits & GetWakeMask(MsgFilterMin, MsgFilterMax))
+            return TRUE;
+
         if ( co_IntPeekMessage( &Msg,       // Dont reenter!
                                  Window,
                                  MsgFilterMin,
@@ -1981,13 +1985,12 @@ co_IntGetPeekMessage( PMSG pMsg,
         {
            if (!(RemoveMsg & PM_NOYIELD))
            {
-              IdlePing();
+              IdlePing(FALSE);
               // Yield this thread!
               UserLeave();
               ZwYieldExecution();
               UserEnterExclusive();
               // Fall through to exit.
-              IdlePong();
            }
            break;
         }
@@ -3149,7 +3152,7 @@ IntUipiIsAllowed(PPROCESSINFO ppiSender, PPROCESSINFO ppiTarget, PWND Window, UI
         return TRUE;
     if (IntGetProcessIntegrity(ppiSender->peProcess) >= IntUipiGetTargetIntegrity(ppiTarget, Window))
         return TRUE;
-    if (Window && Window->fnid == FNID_DESKTOP)
+    if (Window && Window == Window->head.rpdesk->pDeskInfo->spwnd)
         return TRUE;
 
     for (i = 0; i < RTL_NUMBER_OF(gUipiAllowedMessages); i++)
@@ -3971,6 +3974,16 @@ co_IntCallDefWindowProc(PWND Window, UINT Msg, WPARAM wParam, LPARAM lParam, BOO
     return Result;
 }
 
+static PWND
+IntGetOwnWindowObject(HWND hWnd)
+{
+    PWND Window = UserGetWindowObject(hWnd);
+
+    if (Window && Window->head.pti->ppi != PsGetCurrentProcessWin32Process())
+        return NULL;
+    return Window;
+}
+
 LRESULT APIENTRY
 NtUserMessageCall( HWND hWnd,
                    UINT Msg,
@@ -4052,30 +4065,36 @@ NtUserMessageCall( HWND hWnd,
         }
     case FNID_DESKTOP:
         {
-           Window = UserGetWindowObject(hWnd);
+           Window = IntGetOwnWindowObject(hWnd);
            if (Window)
            {
               //ERR("FNID_DESKTOP IN\n");
+              UserRefObjectCo(Window, &Ref);
               Ret = DesktopWindowProc(Window, Msg, wParam, lParam, &lResult);
+              UserDerefObjectCo(Window);
               //ERR("FNID_DESKTOP OUT\n");
            }
            break;
         }
    case FNID_MENU:
        {
-          Window = UserGetWindowObject(hWnd);
+          Window = IntGetOwnWindowObject(hWnd);
           if (Window)
           {
+              UserRefObjectCo(Window, &Ref);
               Ret = PopupMenuWndProc( Window, Msg, wParam, lParam, &lResult);
+              UserDerefObjectCo(Window);
           }
           break;
        }
    case FNID_MESSAGEWND:
        {
-           Window = UserGetWindowObject(hWnd);
+           Window = IntGetOwnWindowObject(hWnd);
            if (Window)
            {
+                UserRefObjectCo(Window, &Ref);
                 Ret = !UserMessageWindowProc(Window, Msg, wParam, lParam, &lResult);
+                UserDerefObjectCo(Window);
            }
            break;
        }

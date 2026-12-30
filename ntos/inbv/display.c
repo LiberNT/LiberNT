@@ -10,6 +10,7 @@
 #include "inbvp.h"
 #include "inbvgop.h"
 #include <libernt/drivers/bootvid/framebuf.h>
+#include <libernt/drivers/bootvid/screenowner.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -29,6 +30,16 @@ static BOOLEAN InbvResetDisplayPending = FALSE;
 
 /* What a display driver asked us to call when it takes the display away */
 static INBV_RESET_DISPLAY_PARAMETERS InbvResetDisplayCallback = NULL;
+
+/* What puts the display driver's own picture back after a stop took the display from it */
+static PINBV_RESTORE_DISPLAY_ROUTINE InbvRestoreDisplayRoutine = NULL;
+
+/* The display was taken from whoever had it, and nobody has asked them to put their picture back yet */
+static LONG InbvDriverDisplayTaken = FALSE;
+
+/* How much of the physical screen the display write routine shows, from its top left corner; 0 is all of it */
+static ULONG InbvShownWidth = 0;
+static ULONG InbvShownHeight = 0;
 
 /* What somebody asked to look at every string before it is drawn */
 static INBV_DISPLAY_STRING_FILTER InbvDisplayFilter = NULL;
@@ -51,6 +62,11 @@ static BOOLEAN InbvSnapshotTaken = FALSE;
 /* What the boot loader said about the firmware framebuffer */
 static LOADER_PARAMETER_FRAMEBUFFER InbvGopFrameBuffer;
 static BOOLEAN InbvGopFrameBufferValid = FALSE;
+/* The memory of that screen belongs to someone else: the boot driver draws in this copy */
+static volatile BOOLEAN InbvScreenGivenUp = FALSE;
+static PVOID InbvScreenCopy;
+static EX_PUSH_LOCK InbvScreenOwnerLock;
+static BOOLEAN InbvDrawsInMemory = FALSE;
 static LOADER_PARAMETER_FRAMEBUFFER_TRANSFORM InbvGopTransform;
 static BOOLEAN InbvGopTransformValid = FALSE;
 static LOADER_PARAMETER_BGRT InbvBgrtInfo;
@@ -359,6 +375,9 @@ InbvAcquireDisplayOwnership(VOID)
     INBV_RESET_DISPLAY_PARAMETERS Callback = InbvResetDisplayCallback;
     VID_DISPLAY_INFO DisplayInfo;
 
+    if (InbvDisplayState == INBV_DISPLAY_STATE_LOST && !KeBugCheckActive)
+        InterlockedExchange(&InbvDriverDisplayTaken, TRUE);
+
     if (Callback != NULL && !KeBugCheckActive)
     {
         if (VidQueryDisplayInfo(&DisplayInfo))
@@ -418,6 +437,30 @@ InbvSetResetDisplayRoutine(
     ASSERT(InbvCheckDisplayOwnership() == DisplayOwned);
 
     InbvReleaseLock();
+}
+
+VOID
+NTAPI
+InbvSetRestoreDisplayRoutine(
+    _In_opt_ PINBV_RESTORE_DISPLAY_ROUTINE Routine)
+{
+    InterlockedExchangePointer((PVOID volatile *)&InbvRestoreDisplayRoutine, (PVOID)Routine);
+}
+
+/* The machine runs again after a stop: a driver that lost its display to the stop is asked to put its picture back */
+VOID
+NTAPI
+InbvRestoreDriverDisplay(VOID)
+{
+    PINBV_RESTORE_DISPLAY_ROUTINE Routine;
+
+    /* A crash keeps the display, and so does a stop that was not given it back */
+    if (KeBugCheckActive || InbvCheckDisplayOwnership()) return;
+
+    if (InterlockedExchange(&InbvDriverDisplayTaken, FALSE) == FALSE) return;
+
+    Routine = (PINBV_RESTORE_DISPLAY_ROUTINE)ReadPointerAcquire((PVOID volatile *)&InbvRestoreDisplayRoutine);
+    if (Routine != NULL) Routine();
 }
 
 VOID
@@ -504,8 +547,24 @@ InbvQueryDisplayInfo(
     _Out_ PVID_DISPLAY_INFO DisplayInfo)
 {
     if (!InbvBootDriverInstalled) return FALSE;
+    if (!VidQueryDisplayInfo(DisplayInfo)) return FALSE;
 
-    return VidQueryDisplayInfo(DisplayInfo);
+    /* TODO: a turned screen keeps its whole size, so an output smaller than it cuts text off */
+    if (InbvGopTransformValid && InbvGopTransform.Rotation != LoaderFramebufferRotationIdentity) return TRUE;
+
+    if (InbvShownWidth != 0 && InbvShownWidth < DisplayInfo->PhysicalWidth)
+    {
+        DisplayInfo->Width = (ULONG)((ULONGLONG)DisplayInfo->Width * InbvShownWidth / DisplayInfo->PhysicalWidth);
+        DisplayInfo->PhysicalWidth = InbvShownWidth;
+    }
+
+    if (InbvShownHeight != 0 && InbvShownHeight < DisplayInfo->PhysicalHeight)
+    {
+        DisplayInfo->Height = (ULONG)((ULONGLONG)DisplayInfo->Height * InbvShownHeight / DisplayInfo->PhysicalHeight);
+        DisplayInfo->PhysicalHeight = InbvShownHeight;
+    }
+
+    return TRUE;
 }
 
 /* Narrows the font so more of a line fits across the screen */
@@ -707,14 +766,11 @@ InbvRestoreDisplaySnapshot(VOID)
     InbvReleaseLock();
 }
 
-/* What the loader found as the firmware framebuffer, if it found one */
+static
 BOOLEAN
-NTAPI
-InbvGetGopFrameBufferInfo(
+InbvQueryFirmwareScreen(
     _Out_ PLOADER_PARAMETER_FRAMEBUFFER FrameBufferInfo)
 {
-    if (FrameBufferInfo == NULL) return FALSE;
-
     if (InbvBootDriverInstalled && VidQueryFrameBufferInfo(FrameBufferInfo))
     {
         return TRUE;
@@ -724,6 +780,17 @@ InbvGetGopFrameBufferInfo(
 
     *FrameBufferInfo = InbvGopFrameBuffer;
     return TRUE;
+}
+
+/* What the loader found as the firmware framebuffer, if it found one and it is still this system's */
+BOOLEAN
+NTAPI
+InbvGetGopFrameBufferInfo(
+    _Out_ PLOADER_PARAMETER_FRAMEBUFFER FrameBufferInfo)
+{
+    if (FrameBufferInfo == NULL || InbvScreenGivenUp) return FALSE;
+
+    return InbvQueryFirmwareScreen(FrameBufferInfo);
 }
 
 BOOLEAN
@@ -781,6 +848,43 @@ InbvQueryBgrtInfo(
     return TRUE;
 }
 
+static
+NTSTATUS
+InbvStartMemoryDisplay(
+    _In_opt_ PINBV_VIRTUAL_FRAME_BUFFER VirtualFrameBuffer)
+{
+    static LONG Started;
+    LONG WasStarted;
+    NTSTATUS Status;
+
+    if (VirtualFrameBuffer == NULL || InbvGopFrameBufferValid) return STATUS_NOT_IMPLEMENTED;
+    if (VirtualFrameBuffer->Buffer == NULL) return STATUS_INVALID_PARAMETER;
+    if (VirtualFrameBuffer->Size < VID_MEMORY_DISPLAY_SIZE) return STATUS_BUFFER_TOO_SMALL;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    WasStarted = InterlockedCompareExchange(&Started, 1, 0);
+    ASSERT((WasStarted == 0) || (WasStarted == 1));
+    if (WasStarted != 0) return STATUS_ALREADY_INITIALIZED;
+
+    Status = VidSetVirtualFrameBuffer(VirtualFrameBuffer->Buffer);
+    if (!NT_SUCCESS(Status))
+    {
+        WasStarted = InterlockedExchange(&Started, 0);
+        ASSERT(WasStarted == 1);
+        return Status;
+    }
+
+    InbvAcquireLock();
+    ASSERT(!InbvBootDriverInstalled);
+    ASSERT(InbvDisplayState == INBV_DISPLAY_STATE_LOST);
+    InbvBootDriverInstalled = TRUE;
+    InbvDisplayStringEnabled = TRUE;
+    InbvReleaseLock();
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 InbvSetVirtualFrameBuffer(
@@ -790,13 +894,13 @@ InbvSetVirtualFrameBuffer(
     PVOID Buffer = NULL;
     NTSTATUS Status;
 
-    if (!InbvBootDriverInstalled) return STATUS_DEVICE_NOT_READY;
+    if (!InbvBootDriverInstalled) return InbvStartMemoryDisplay(VirtualFrameBuffer);
 
     if (VirtualFrameBuffer != NULL)
     {
         Buffer = VirtualFrameBuffer->Buffer;
         if (Buffer == NULL) return STATUS_INVALID_PARAMETER;
-        if (InbvGetGopFrameBufferInfo(&FrameBufferInfo) &&
+        if (InbvQueryFirmwareScreen(&FrameBufferInfo) &&
             VirtualFrameBuffer->Size < FrameBufferInfo.FrameBufferSize)
         {
             return STATUS_BUFFER_TOO_SMALL;
@@ -805,23 +909,131 @@ InbvSetVirtualFrameBuffer(
 
     /* Drawing holds this lock, so none is still going to the previous frame buffer once this returns */
     InbvAcquireLock();
-    Status = VidSetVirtualFrameBuffer(Buffer);
+    ASSERT(!InbvScreenGivenUp || InbvScreenCopy != NULL);
+    Status = VidSetVirtualFrameBuffer((Buffer == NULL && InbvScreenGivenUp) ? InbvScreenCopy : Buffer);
+    if (NT_SUCCESS(Status)) InbvDrawsInMemory = (Buffer != NULL);
     InbvReleaseLock();
 
+    return Status;
+}
+
+/* Sets the flag before any display driver is told, so that none that starts now takes the screen again */
+static
+NTSTATUS
+InbvLeaveFirmwareScreen(
+    _In_ const INBV_SCREEN_GIVEN_UP *GivenUp,
+    _Out_ PBOOLEAN Left)
+{
+    LOADER_PARAMETER_FRAMEBUFFER Screen;
+    NTSTATUS Status = STATUS_SUCCESS;
+    PVOID Copy;
+
+    *Left = FALSE;
+    if (InbvScreenGivenUp ||
+        !InbvQueryFirmwareScreen(&Screen) ||
+        !InbvScreenMemoryOverlaps(GivenUp, (ULONG64)Screen.FrameBufferBase.QuadPart, Screen.FrameBufferSize))
+    {
+        return STATUS_SUCCESS;
+    }
+
+    Copy = ExAllocatePoolZero(NonPagedPoolNx, Screen.FrameBufferSize, INBV_TAG);
+    if (Copy == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    /* Drawing holds this lock, so none is still going to the screen once it is released */
+    InbvAcquireLock();
+    if (InbvBootDriverInstalled && !InbvDrawsInMemory) Status = VidSetVirtualFrameBuffer(Copy);
+    if (NT_SUCCESS(Status))
+    {
+        InbvScreenCopy = Copy;
+        InbvScreenGivenUp = TRUE;
+    }
+    InbvReleaseLock();
+
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Copy, INBV_TAG);
+        return Status;
+    }
+    *Left = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+InbvReturnToFirmwareScreen(VOID)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    PVOID Copy = NULL;
+
+    ASSERT(InbvScreenGivenUp);
+    ASSERT(InbvScreenCopy != NULL);
+
+    InbvAcquireLock();
+    if (InbvBootDriverInstalled && !InbvDrawsInMemory) Status = VidSetVirtualFrameBuffer(NULL);
+    if (NT_SUCCESS(Status))
+    {
+        Copy = InbvScreenCopy;
+        InbvScreenCopy = NULL;
+        InbvScreenGivenUp = FALSE;
+    }
+    InbvReleaseLock();
+
+    if (Copy != NULL) ExFreePoolWithTag(Copy, INBV_TAG);
+}
+
+/*
+ * This memory goes to another owner, as the device of a virtual machine. When it holds the screen, nothing of this
+ * system draws there any more once this succeeds: not the boot driver, not the debugger and no display driver.
+ */
+NTSTATUS
+NTAPI
+InbvGiveUpScreenMemory(
+    _In_ ULONG64 Address,
+    _In_ ULONG64 Length)
+{
+    INBV_SCREEN_GIVEN_UP GivenUp = { Address, Length, STATUS_SUCCESS };
+    NTSTATUS Status;
+    BOOLEAN Left;
+
+    PAGED_CODE();
+    ASSERT(Length != 0);
+    ASSERT(Address + (Length - 1) >= Address);
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&InbvScreenOwnerLock);
+    Status = InbvLeaveFirmwareScreen(&GivenUp, &Left);
+    if (NT_SUCCESS(Status))
+    {
+        ASSERT(BootScreenGivenUpCallback != NULL);
+        ExNotifyCallback(BootScreenGivenUpCallback, &GivenUp, NULL);
+        Status = GivenUp.Status;
+        if (!NT_SUCCESS(Status) && Left) InbvReturnToFirmwareScreen();
+    }
+    ExReleasePushLockExclusive(&InbvScreenOwnerLock);
+    KeLeaveCriticalRegion();
     return Status;
 }
 
 NTSTATUS
 NTAPI
 InbvSetDisplayWriteRoutine(
-    _In_opt_ PVID_DISPLAY_WRITE_ROUTINE Routine)
+    _In_opt_ PVID_DISPLAY_WRITE_ROUTINE Routine,
+    _In_ ULONG ShownWidth,
+    _In_ ULONG ShownHeight)
 {
     NTSTATUS Status;
+
+    ASSERT((Routine != NULL) || (ShownWidth == 0 && ShownHeight == 0));
 
     if (!InbvBootDriverInstalled) return STATUS_DEVICE_NOT_READY;
 
     InbvAcquireLock();
     Status = VidSetDisplayWriteRoutine(Routine);
+    if (NT_SUCCESS(Status))
+    {
+        InbvShownWidth = ShownWidth;
+        InbvShownHeight = ShownHeight;
+    }
     InbvReleaseLock();
 
     return Status;

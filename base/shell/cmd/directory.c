@@ -529,7 +529,7 @@ static RETURN_CODE WCMD_list_directory (DIRECTORY_STACK *inputparms, int level, 
 
 #ifdef __LIBERNT__
     if (!bare && return_code == NO_ERROR && entry_count > 0) {
-       WCMD_output (L"%1!16d! File(s)%2!15s! bytes\n", file_count, WCMD_filesize64 (byte_count.QuadPart));
+       WCMD_output (L"%1!16d! File(s) %2!14s! bytes\n", file_count, WCMD_filesize64 (byte_count.QuadPart));
     }
 #else
     if (!bare && return_code == NO_ERROR) {
@@ -652,11 +652,16 @@ static void WCMD_dir_trailer(const WCHAR *path) {
 
     if (!bare) {
       if (recurse) {
+#ifdef __LIBERNT__
+        WCMD_output (L"\n     Total Files Listed:\n%1!16d! File(s) %2!14s! bytes\n", file_total, WCMD_filesize64 (byte_total));
+        WCMD_output (L"%1!16d! Dir(s)  %2!14s! bytes free\n", dir_total, WCMD_filesize64 (freebytes.QuadPart));
+#else
         WCMD_output (L"\n     Total files listed:\n%1!8d! files%2!25s! bytes\n", file_total, WCMD_filesize64 (byte_total));
         WCMD_output (L"%1!8d! directories %2!18s! bytes free\n\n", dir_total, WCMD_filesize64 (freebytes.QuadPart));
+#endif
       } else {
 #ifdef __LIBERNT__
-        WCMD_output (L"%1!16s! bytes free\n", WCMD_filesize64 (freebytes.QuadPart));
+        WCMD_output (L"  %1!14s! bytes free\n", WCMD_filesize64 (freebytes.QuadPart));
 #else
         WCMD_output (L" %1!18s! bytes free\n\n", WCMD_filesize64 (freebytes.QuadPart));
 #endif
