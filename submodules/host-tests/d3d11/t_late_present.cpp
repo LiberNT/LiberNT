@@ -33,9 +33,11 @@ static UINT DriverPresents, Presents, Waits, Locked;
 static D3DKMT_PRESENT Presented;
 static NTSTATUS PresentStatus;
 static HRESULT LateResult;
-static UINT Signals, Published;
+static UINT Signals, Published, DirtyCount;
 static bool Retired = true;
-static HANDLE Signalled;
+static HANDLE Signalled, AnswerAtLimit;
+static HANDLE Events[256], SetByGpu;
+static UINT EventCount;
 static bool Dangling, InDriver, OldAnswers;
 static DXGIDDICB_PRESENT Old;
 static DWORD Thread = CALLER;
@@ -51,14 +53,35 @@ VOID WINAPI InitializeCriticalSection(LPCRITICAL_SECTION Section) { }
 VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section) { }
 VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Section) { }
 VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION Section) { }
-HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES Attributes, BOOL Manual, BOOL Set, LPCWSTR Name) { return (HANDLE)(ULONG_PTR)0x30; }
-BOOL WINAPI CloseHandle(HANDLE Object) { return TRUE; }
+HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES Attributes, BOOL Manual, BOOL Set, LPCWSTR Name)
+{
+    CHECK(EventCount < ARRAYSIZE(Events));
+    Events[EventCount] = (HANDLE)(ULONG_PTR)(0x1000 + 4 * EventCount);
+    return Events[EventCount++];
+}
+
+BOOL WINAPI CloseHandle(HANDLE Object)
+{
+    for (UINT i = 0; i < EventCount; i++)
+        if (Events[i] == Object)
+            Events[i] = NULL;
+    return TRUE;
+}
+
 HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES, SIZE_T, LPTHREAD_START_ROUTINE, LPVOID, DWORD, LPDWORD) { return (HANDLE)(ULONG_PTR)0x31; }
 BOOL WINAPI GetModuleHandleExW(DWORD, LPCWSTR, HMODULE *Module) { *Module = NULL; return TRUE; }
 BOOL WINAPI InitOnceExecuteOnce(PINIT_ONCE, PINIT_ONCE_FN Function, PVOID, LPVOID *) { return native_publish_queue.usable || Function(NULL, NULL, NULL); }
 BOOL WINAPI SetEvent(HANDLE Event) { return TRUE; }
 BOOL WINAPI ResetEvent(HANDLE Event) { return TRUE; }
-DWORD WINAPI WaitForSingleObject(HANDLE Object, DWORD Timeout) { return Retired ? WAIT_OBJECT_0 : WAIT_TIMEOUT; }
+static HRESULT AnswerFrom(DWORD From, HANDLE Runtime);
+
+DWORD WINAPI WaitForSingleObject(HANDLE Object, DWORD Timeout)
+{
+    if (Object && Object == AnswerAtLimit)
+        CHECK(AnswerFrom(WORKER, RuntimeDevice) == S_OK);
+    return Retired ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+}
+
 DWORD WINAPI GetCurrentThreadId(VOID) { return Thread; }
 DWORD WINAPI GetTickCount(VOID) { return 1; }
 ULONGLONG WINAPI GetTickCount64(VOID) { return Time; }
@@ -67,7 +90,10 @@ HANDLE WINAPI GetPropW(HWND Window, LPCWSTR Name) { return (HANDLE)(ULONG_PTR)(W
 extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
 {
     if (reinterpret_cast<DWM_DX_SURFACE_EXCHANGE *>(Param)->Action == DWM_DX_SURFACE_PUBLISH)
+    {
         ++Published;
+        DirtyCount = reinterpret_cast<DWM_DX_SURFACE_EXCHANGE *>(Param)->Dirty.Count;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -85,6 +111,30 @@ BOOL WINAPI GetClientRect(HWND Window, LPRECT Rect)
 }
 
 BOOL WINAPI EqualRect(const RECT *One, const RECT *Two) { return !memcmp(One, Two, sizeof(*One)); }
+BOOL WINAPI SetRectEmpty(LPRECT Rect) { *Rect = {}; return TRUE; }
+BOOL WINAPI IsRectEmpty(const RECT *Rect) { return Rect->left >= Rect->right || Rect->top >= Rect->bottom; }
+BOOL WINAPI SetRect(LPRECT Rect, int Left, int Top, int Right, int Bottom) { *Rect = { Left, Top, Right, Bottom }; return TRUE; }
+
+BOOL WINAPI IntersectRect(LPRECT Rect, const RECT *One, const RECT *Two)
+{
+    *Rect = { max(One->left, Two->left), max(One->top, Two->top), min(One->right, Two->right), min(One->bottom, Two->bottom) };
+    if (!IsRectEmpty(Rect))
+        return TRUE;
+    *Rect = {};
+    return FALSE;
+}
+
+BOOL WINAPI UnionRect(LPRECT Rect, const RECT *One, const RECT *Two)
+{
+    if (IsRectEmpty(One) || IsRectEmpty(Two))
+    {
+        *Rect = IsRectEmpty(One) ? *Two : *One;
+        return !IsRectEmpty(Rect);
+    }
+    *Rect = { min(One->left, Two->left), min(One->top, Two->top), max(One->right, Two->right), max(One->bottom, Two->bottom) };
+    return !IsRectEmpty(Rect);
+}
+
 BOOL WINAPI GetWindowRect(HWND Window, LPRECT Rect) { return GetClientRect(Window, Rect); }
 
 BOOL WINAPI OffsetRect(LPRECT Rect, int X, int Y)
@@ -322,6 +372,29 @@ AnswerLate(UINT Count)
     CHECK(Count == DriverPresents);
 }
 
+static NativePublishRecord *
+TakeFrame(void)
+{
+    NativePublishRecord *Record = native_publish_queue.head;
+
+    CHECK(Record != NULL);
+    if (!Record)
+        return NULL;
+    native_publish_queue.head = Record->next;
+    if (!native_publish_queue.head)
+        native_publish_queue.tail = NULL;
+    return Record;
+}
+
+static void
+Finish(NativeSwapChain *Chain)
+{
+    NativePublishRecord *Record = TakeFrame();
+
+    if (Record)
+        Chain->CompletePublish(Record);
+}
+
 /* The frame of a present reaches DWM after the driver submitted it, so after its answer */
 static void
 TestFrame(NativeSwapChain *Chain, ANSWER How, bool Answered)
@@ -331,11 +404,9 @@ TestFrame(NativeSwapChain *Chain, ANSWER How, bool Answered)
 
     Published = 0;
     CHECK(Show(Chain, How) == S_OK);
-    Record = native_publish_queue.head;
-    CHECK(Record != NULL);
+    Record = TakeFrame();
     if (!Record)
         return;
-    native_publish_queue.head = native_publish_queue.tail = NULL;
     if (How == ANSWER_NEVER)
     {
         CHECK(Signals == Before);
@@ -350,6 +421,73 @@ TestFrame(NativeSwapChain *Chain, ANSWER How, bool Answered)
     CHECK(Published == (Answered ? 1 : 0));
     AnswerLate(DriverPresents);
     CHECK(Signals == Before + (Answered ? 1 : 0));
+}
+
+/* The GPU ends a frame after DWM's thread gave it up. The next frame must not take that for its own end. */
+static void
+TestGivenUp(NativeSwapChain *Chain, ANSWER How)
+{
+    NativePublishRecord *Record, *Next;
+    const UINT Before = Signals;
+
+    Published = 0;
+    CHECK(Show(Chain, How) == S_OK);
+    Record = TakeFrame();
+    if (!Record)
+        return;
+    if (How == ANSWER_NEVER)
+        AnswerAtLimit = Record->completion;
+    Retired = false;
+    Chain->CompletePublish(Record);
+    Retired = true;
+    AnswerAtLimit = NULL;
+    CHECK(Published == 0);
+    CHECK(Signals == Before + 1);
+    SetByGpu = Signalled;
+
+    CHECK(Show(Chain, ANSWER_AT_ONCE) == S_OK);
+    Next = TakeFrame();
+    CHECK(Next == Record);
+    if (!Next)
+        return;
+    CHECK(Next->completion != NULL);
+    CHECK(Next->completion != SetByGpu);
+    CHECK(Signalled == Next->completion);
+    Chain->CompletePublish(Next);
+    CHECK(Published == 1);
+}
+
+/* A software driver's frame goes to DWM without a wait for the GPU, so only its answer says that it is complete */
+static void
+TestSoftware(NativeSwapChain *Chain)
+{
+    const RECT Dirty = { 1, 1, 2, 2 };
+    DXGI_PRESENT_PARAMETERS Parameters = {};
+    UINT Count = Chain->present_count;
+
+    Parameters.DirtyRectsCount = 1;
+    Parameters.pDirtyRects = const_cast<RECT *>(&Dirty);
+    Published = 0;
+    CHECK(Show(Chain, ANSWER_AT_ONCE) == S_OK);
+    CHECK(Published == 1 && Waits == 0);
+    CHECK(Show(Chain, ANSWER_AT_ONCE_FROM_WORKER) == S_OK);
+    CHECK(Published == 2 && Waits == 0);
+    CHECK(Show(Chain, ANSWER_IN_WAIT) == S_OK);
+    CHECK(Published == 3 && Waits == 2);
+    CHECK(Chain->Present1(0, 0, &Parameters) == S_OK);
+    CHECK(Published == 4 && DirtyCount == 1);
+    CHECK(Show(Chain, ANSWER_NEVER) == S_OK);
+    CHECK(Published == 4 && Waits == 1);
+    CHECK(Chain->present_count == Count + 5);
+    AnswerLate(DriverPresents);
+    CHECK(Published == 4);
+
+    /* DWM never saw the frame before, so the next one is all new. */
+    Answer = ANSWER_AT_ONCE;
+    CHECK(Chain->Present1(0, 0, &Parameters) == S_OK);
+    CHECK(Published == 5 && DirtyCount == 0);
+    CHECK(Chain->Present1(0, 0, &Parameters) == S_OK);
+    CHECK(Published == 6 && DirtyCount == 1);
 }
 
 static void
@@ -417,24 +555,32 @@ main(void)
     /* DWM composes a window: nobody waits for the driver, as on Windows 11. */
     Chain = CreateChain(ClientWindow);
     CHECK(!Chain->primary && !Chain->exclusive);
+    Device->software_render = false;
     for (ANSWER How : All)
     {
         CHECK(Show(Chain, How) == S_OK);
         CHECK(Presents == 0 && Waits == 0);
         CHECK(Chain->present_count == ++Count);
         AnswerLate(DriverPresents);
+        Finish(Chain);
     }
     CHECK(Show(Chain, ANSWER_NEVER) == S_OK);
+    Device->software_render = true;
     CHECK(Chain->ResizeBuffers(0, 320, 240, DXGI_FORMAT_UNKNOWN, 0) == S_OK);
-    AnswerLate(DriverPresents);
-
     Device->software_render = false;
+    AnswerLate(DriverPresents);
+    Finish(Chain);
+
     TestFrame(Chain, ANSWER_AT_ONCE, true);
     TestFrame(Chain, ANSWER_AT_ONCE_FROM_WORKER, true);
     TestFrame(Chain, ANSWER_NEVER, true);
     TestFrame(Chain, ANSWER_NEVER, false);
     TestFrame(Chain, ANSWER_AT_ONCE, true);
+    TestGivenUp(Chain, ANSWER_AT_ONCE);
+    TestGivenUp(Chain, ANSWER_NEVER);
+    TestGivenUp(Chain, ANSWER_AT_ONCE);
     Device->software_render = true;
+    TestSoftware(Chain);
 
     for (UINT i = 0; i < ARRAYSIZE(Chain->scanout); i++)
     {

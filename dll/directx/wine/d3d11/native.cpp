@@ -9545,6 +9545,12 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
     assert(record->busy);
     assert(queued_publishes);
     device->ForgetAnswer(record);
+    if (status == STATUS_CANCELLED)
+    {
+        /* The GPU can still set this event, which would end the wait for the record's next frame. */
+        CloseHandle(record->completion);
+        record->completion = NULL;
+    }
     if (!published) SetEvent(record->release);
     else if (record->composition) dcomp_published = true;
     if (record->primary.Set.Count && latency_semaphore)
@@ -11618,14 +11624,16 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
     args.pDXGIContext = NativeBeginPresent(device, &context);
     HRESULT hr = NativeDriverPresent(device, &args);
     const bool shown_by_driver = primary || exclusive;
+    /* Nothing else says when a software driver has finished a frame for DWM. */
+    const bool needs_answer = shown_by_driver || device->software_render;
     const bool answered = NativeEndPresent(device,
-            shown_by_driver && hr == S_OK && SUCCEEDED(device->operation_error) ? NATIVE_PRESENT_ANSWER_LIMIT : 0);
+            needs_answer && hr == S_OK && SUCCEEDED(device->operation_error) ? NATIVE_PRESENT_ANSWER_LIMIT : 0);
     trace_driver += NativeTraceNow() - trace_driver_start;
     if (FAILED(hr)) return hr;
     if (FAILED(device->operation_error)) return device->operation_error;
     if (hr != S_OK) return hr;
     if (answered && !context.completed) NativeCompletePresent(&context, &context.answer);
-    else if (!answered && !shown_by_driver)
+    else if (!answered && !needs_answer)
     {
         context.composed = true;
         context.result = S_OK;
@@ -11634,9 +11642,9 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
     {
         ERR("The driver did not answer a present within %u ms.\n", NATIVE_PRESENT_ANSWER_LIMIT);
         /* An application gets S_OK, as on Windows 11; DWM has to know that its frame is not on the display. */
-        if (exclusive) context.result = S_OK;
+        if (!primary) context.result = S_OK;
     }
-    const bool dropped = exclusive && !answered;
+    const bool dropped = needs_answer && !primary && !answered;
     /* Drivers may return S_OK after a nonfatal callback result. A suspended
      * output did not present a frame and must not advance buffer identities. */
     if (context.result != S_OK) return context.result;
@@ -11649,7 +11657,8 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
     if (!primary && !exclusive && sequence)
     {
         transport_valid = transport != NULL;
-        if (composition)
+        if (dropped) send_lost = true;
+        else if (composition)
         {
             hr = PublishDComp(source);
             if (FAILED(hr)) return hr;
@@ -11666,7 +11675,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
             else hr = ForeignAdapter() ? PublishForeign(source) : Publish(source, dirty, context.kernel_context, interval);
             if (FAILED(hr)) return hr;
         }
-        present_lost = direct;
+        if (!dropped) present_lost = direct;
     }
     first_frame = false;
     statistics.Presented(++present_count, DxgiIsFlipEffect(desc.SwapEffect), interval);
