@@ -10,6 +10,54 @@
 #include <winuser.h>
 #include <commctrl.h>
 
+static void TestNextSlot(BOOL AlignLeft, BOOL Grow)
+{
+    const INT Spacing = 75;
+    const INT Small = 6 * Spacing + 25;
+    const INT Large = 840;
+    const INT Before = Grow ? Small : Large;
+    const INT After = Grow ? Large : Small;
+    const DWORD Style = WS_POPUP | LVS_ICON | (AlignLeft ? LVS_ALIGNLEFT : LVS_ALIGNTOP);
+    HWND List = CreateWindowW(WC_LISTVIEWW, NULL, Style, 0, 0, AlignLeft ? Large : Before,
+                              AlignLeft ? Before : Large, NULL, NULL, NULL, NULL);
+    HIMAGELIST Images = ImageList_Create(32, 32, ILC_COLOR32, 1, 1);
+    WCHAR Text[] = L"Folder";
+    LVITEMW Item = { LVIF_TEXT | LVIF_IMAGE };
+    RECT First, Last;
+    const INT X = Grow ? 0 : Spacing;
+    const INT Y = Grow ? 6 * Spacing : 0;
+
+    ok(List && Images, "Cannot prepare icon view\n");
+    if (List && Images)
+    {
+        ListView_SetImageList(List, Images, LVSIL_NORMAL);
+        ListView_SetIconSpacing(List, Spacing, Spacing);
+        ListView_SetExtendedListViewStyleEx(List, LVS_EX_SNAPTOGRID, LVS_EX_SNAPTOGRID);
+        Item.pszText = Text;
+        for (INT i = 0; i < 7; ++i)
+        {
+            if (i == 6)
+                ok(MoveWindow(List, 0, 0, AlignLeft ? Large : After, AlignLeft ? After : Large, FALSE),
+                   "Cannot resize the list\n");
+            Item.iItem = i;
+            ok(SendMessageW(List, LVM_INSERTITEMW, 0, (LPARAM)&Item) == i, "Cannot insert item %d\n", i);
+        }
+        if (ListView_GetItemRect(List, 0, &First, LVIR_ICON) && ListView_GetItemRect(List, 6, &Last, LVIR_ICON))
+        {
+            ok(Last.left - First.left == (AlignLeft ? X : Y) && Last.top - First.top == (AlignLeft ? Y : X),
+               "Align left %d grow %d: last icon at %ld,%ld from first\n",
+               AlignLeft, Grow, Last.left - First.left, Last.top - First.top);
+        }
+        else
+            ok(FALSE, "Cannot read icon bounds\n");
+        ListView_SetImageList(List, NULL, LVSIL_NORMAL);
+    }
+    if (List)
+        DestroyWindow(List);
+    if (Images)
+        ImageList_Destroy(Images);
+}
+
 START_TEST(ListViewArrangeScroll)
 {
     HWND List = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_POPUP | WS_VISIBLE | LVS_ICON, 0, 0, 400, 200, NULL, NULL,
@@ -42,4 +90,9 @@ START_TEST(ListViewArrangeScroll)
     ok(Info.nPage == (UINT)Client.bottom, "The vertical scroll page is %u instead of the client height %ld\n",
        Info.nPage, Client.bottom);
     DestroyWindow(List);
+
+    TestNextSlot(FALSE, FALSE);
+    TestNextSlot(FALSE, TRUE);
+    TestNextSlot(TRUE, FALSE);
+    TestNextSlot(TRUE, TRUE);
 }
