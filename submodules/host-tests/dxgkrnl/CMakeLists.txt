@@ -81,7 +81,7 @@ host_c_test(NAME dxgkrnl.growing_context_stream SOURCE t_growing_context_stream.
 host_c_test(NAME dxgkrnl.backing_prepare SOURCE t_backing_prepare.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.late_paging_write SOURCE t_late_paging_write.c COMPONENT dxgkrnl
             INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
-            SOURCES rtl_tree.c video_memory_ledger.c ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/paging.c
+            SOURCES rtl_tree.c video_memory_ledger.c ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/paging.c
                     ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/paging_core.c ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/residency_core.c)
 host_c_test(NAME dxgkrnl.moved_mappings SOURCE t_moved_mappings.c COMPONENT dxgkrnl
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/residency_core.c)
