@@ -99,8 +99,7 @@ static BOOL TargetWait(HANDLE Object, FAULT Point)
 {
     HANDLE Objects[] = { Object, Stop };
 
-    return Fault != Point &&
-           WaitForMultipleObjects(ARRAYSIZE(Objects), Objects, FALSE, INFINITE) == WAIT_OBJECT_0;
+    return WaitForMultipleObjects(ARRAYSIZE(Objects), Objects, FALSE, INFINITE) == WAIT_OBJECT_0 && Fault != Point;
 }
 
 static DWORD WINAPI TargetThread(PVOID Parameter)
