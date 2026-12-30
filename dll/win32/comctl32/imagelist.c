@@ -1360,15 +1360,12 @@ done:
 }
 
 #ifdef __LIBERNT__
-/* draw the overlay image, if any, over the image that was just drawn; blending,
- * effects and the background only apply to that image */
 static void draw_overlay( const IMAGELISTDRAWPARAMS *params )
 {
     IMAGELISTDRAWPARAMS overlay = { sizeof(overlay) };
     HIMAGELIST himl = params->himl;
     INT index = (params->fStyle & ILD_OVERLAYMASK) >> 8;
 
-    /* a list without a mask has no overlay images */
     if (index < 1 || index > MAX_OVERLAYIMAGE || !himl->hbmMask) return;
 
     overlay.himl = himl;
@@ -1572,9 +1569,7 @@ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
 	SelectObject(hBlendMaskDC, hOldBitmap);
     }
 
-#ifdef __LIBERNT__
-    /* the overlay image is drawn over the finished image, see draw_overlay */
-#else
+#ifndef __LIBERNT__
     /* Now do the overlay image, if any */
     nOvlIdx = (pimldp->fStyle & ILD_OVERLAYMASK) >> 8;
     if ( (nOvlIdx >= 1) && (nOvlIdx <= MAX_OVERLAYIMAGE)) {
