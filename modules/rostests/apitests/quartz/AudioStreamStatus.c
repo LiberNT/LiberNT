@@ -74,6 +74,34 @@ CheckGivenUp(const char *Name, DWORD Flags)
     CheckStatus(Name, Second, 0, 0, S_OK);
 }
 
+/* A sample that is released while it waits is gone at once, and the data goes to the next one */
+static void
+CheckReleased(const char *Name, LONG Part)
+{
+    IAudioStreamSample *Sample;
+    IAudioData *Data;
+    ULONG References;
+
+    Sample = CreateAudioSample(&Source, Name, FIRST_LENGTH, NULL, &Data);
+    if (Sample)
+    {
+        StartUpdate(Name, Sample);
+        StartUpdate(Name, Second);
+        if (Part)
+            SendAudio(&Source, Name, Part, 0);
+        References = IAudioStreamSample_Release(Sample);
+        ok(References == 0, "%s: %lu references are left\n", Name, References);
+        SendAudio(&Source, Name, SECOND_LENGTH, 0);
+        CheckStatus(Name, Second, 0, 0, S_OK);
+        CheckActual(Name, SecondData, SECOND_LENGTH);
+    }
+    if (Data)
+    {
+        References = IAudioData_Release(Data);
+        ok(References == 0, "%s: %lu references to the data are left\n", Name, References);
+    }
+}
+
 typedef enum _EVENT { NoEvent, DataArrives, GivenUp, StreamEnds, StreamStops } EVENT;
 
 static DWORD WINAPI
@@ -137,6 +165,9 @@ START_TEST(AudioStreamStatus)
             CheckGivenUp("abort", COMPSTAT_ABORT);
             CheckGivenUp("no update and wait", COMPSTAT_NOUPDATEOK | COMPSTAT_WAIT);
             CheckGivenUp("abort and wait", COMPSTAT_ABORT | COMPSTAT_WAIT);
+
+            CheckReleased("released", 0);
+            CheckReleased("released with a part", 200);
 
             CheckWait("wait in vain", NoEvent, 200, MS_S_PENDING);
             CheckStatus("wait in vain", First, COMPSTAT_WAIT, 0, MS_S_PENDING);

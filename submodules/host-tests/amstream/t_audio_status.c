@@ -24,7 +24,7 @@ typedef enum _EVENT { Nothing, Spurious, DataArrives, GivenUp, StreamEnds } EVEN
 static BYTE Received[FIRST_LENGTH], Copied[2][FIRST_LENGTH];
 static struct audio_stream Stream;
 static struct audio_sample First, Second;
-static LONG Locks, ReceivedLength;
+static LONG Locks, ReceivedLength, DataReferences;
 static DWORD Actual[2], Now, Waits, Wakes;
 static EVENT Events[4];
 
@@ -38,6 +38,21 @@ void WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section)
 void WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Section)
 {
     Locks--;
+}
+
+HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES Security, BOOL Manual, BOOL State, LPCWSTR Name)
+{
+    return (HANDLE)0x100;
+}
+
+BOOL WINAPI CloseHandle(HANDLE Handle)
+{
+    HOST_CHECK(Handle == (HANDLE)0x100);
+    return TRUE;
+}
+
+void WINAPI InitializeConditionVariable(PCONDITION_VARIABLE Variable)
+{
 }
 
 BOOL WINAPI SetEvent(HANDLE Event)
@@ -146,7 +161,16 @@ static HRESULT WINAPI Data_SetActual(IAudioData *This, DWORD Length)
     return S_OK;
 }
 
-static IAudioDataVtbl DataVtbl = { .GetInfo = Data_GetInfo, .SetActual = Data_SetActual };
+static ULONG WINAPI Data_AddRef(IAudioData *This) { return ++DataReferences; }
+static ULONG WINAPI Data_Release(IAudioData *This) { return --DataReferences; }
+
+static IAudioDataVtbl DataVtbl =
+{
+    .AddRef = Data_AddRef,
+    .Release = Data_Release,
+    .GetInfo = Data_GetInfo,
+    .SetActual = Data_SetActual,
+};
 static IPin Peer;
 
 static void SendData(LONG Length)
@@ -206,6 +230,35 @@ static void CheckWait(EVENT One, EVENT Two, DWORD Milliseconds, HRESULT Expected
         HOST_CHECK(Status(&First, COMPSTAT_ABORT, 0) == MS_S_NOUPDATE);
 }
 
+/* A sample that goes while it waits is out of the queue, and the next one gets the data */
+static void CheckReleased(LONG Part, BOOL End)
+{
+    IAudioStreamSample *Gone = NULL;
+
+    Stream.ref = 1;
+    DataReferences = 1;
+    HOST_CHECK(audiostreamsample_create(&Stream, &Data[0], &Gone) == S_OK);
+    HOST_CHECK(Stream.ref == 2 && DataReferences == 2);
+    HOST_CHECK(IAudioStreamSample_Update(Gone, SSUPDATE_ASYNC, NULL, NULL, 0) == MS_S_PENDING);
+    HOST_CHECK(Update(&Second) == MS_S_PENDING);
+    if (Part)
+        SendData(Part);
+    HOST_CHECK(IAudioStreamSample_Release(Gone) == 0);
+    HOST_CHECK(Stream.ref == 1 && DataReferences == 1 && !Locks);
+    if (End)
+    {
+        Stream.eos = TRUE;
+        EnterCriticalSection(&Stream.cs);
+        process_updates(&Stream);
+        LeaveCriticalSection(&Stream.cs);
+        Stream.eos = FALSE;
+        HOST_CHECK(Status(&Second, 0, 0) == MS_S_ENDOFSTREAM);
+        return;
+    }
+    SendData(400);
+    HOST_CHECK(Status(&Second, 0, 0) == S_OK && Actual[1] == 400);
+}
+
 int main(void)
 {
     WAVEFORMATEX Format = { WAVE_FORMAT_PCM, 1, 11025, 22050, 2, 16, 0 };
@@ -213,6 +266,7 @@ int main(void)
     list_init(&Stream.receive_queue);
     list_init(&Stream.update_queue);
     Stream.IMemInputPin_iface.lpVtbl = &audio_meminput_vtbl;
+    Stream.IAMMediaStream_iface.lpVtbl = &audio_IAMMediaStream_vtbl;
     Stream.state = State_Running;
     Stream.peer = &Peer;
     Stream.mt.pbFormat = (BYTE *)&Format;
@@ -238,6 +292,9 @@ int main(void)
     CheckWait(Spurious, DataArrives, 1000, S_OK, 20);
     CheckWait(DataArrives, Nothing, INFINITE, S_OK, 10);
     CheckWait(GivenUp, Nothing, 1000, MS_S_NOUPDATE, 10);
+    CheckReleased(0, FALSE);
+    CheckReleased(200, FALSE);
+    CheckReleased(0, TRUE);
     Now = 0xFFFFFFFB;
     CheckWait(Spurious, DataArrives, 1000, S_OK, 20);
     CheckWait(StreamEnds, Nothing, 1000, MS_S_ENDOFSTREAM, 10);

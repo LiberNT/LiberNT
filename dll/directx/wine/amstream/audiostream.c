@@ -139,6 +139,7 @@ static void process_update(struct audio_sample *sample, struct queued_receive *r
 
     sample->end_time = stream_time_from_position(sample->parent, receive);
 
+    /* TODO: IAudioData::GetInfo does not tell how many bytes a pending sample has so far */
     sample->update_hr = (sample->position == sample->length) ? S_OK : MS_S_PENDING;
 }
 
@@ -209,6 +210,13 @@ static ULONG WINAPI audio_sample_Release(IAudioStreamSample *iface)
     TRACE("%p decreasing refcount to %lu.\n", sample, refcount);
     if (!refcount)
     {
+#ifdef __LIBERNT__
+        EnterCriticalSection(&sample->parent->cs);
+        if (sample->update_hr == MS_S_PENDING)
+            remove_queued_update(sample);
+        LeaveCriticalSection(&sample->parent->cs);
+
+#endif
         IAMMediaStream_Release(&sample->parent->IAMMediaStream_iface);
         IAudioData_Release(sample->audio_data);
         CloseHandle(sample->update_event);
