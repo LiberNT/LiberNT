@@ -776,6 +776,12 @@ DisplayConfigAnswerDeviceInfo(
         case DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_BASE_TYPE:
             ExpectedSize = sizeof(DISPLAYCONFIG_TARGET_BASE_TYPE);
             break;
+        case DISPLAYCONFIG_DEVICE_INFO_GET_SUPPORT_VIRTUAL_RESOLUTION:
+            ExpectedSize = sizeof(DISPLAYCONFIG_SUPPORT_VIRTUAL_RESOLUTION);
+            break;
+        case DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2:
+            ExpectedSize = sizeof(DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2);
+            break;
         case DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO:
             ExpectedSize = sizeof(DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO);
             break;
@@ -790,6 +796,23 @@ DisplayConfigAnswerDeviceInfo(
         return ERROR_INVALID_PARAMETER;
 
     Local = DisplayConfigFindPath(packet, Paths, Count, &AdapterFound);
+    if (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_SUPPORT_VIRTUAL_RESOLUTION)
+    {
+        DISPLAYCONFIG_SUPPORT_VIRTUAL_RESOLUTION *Virtual = (DISPLAYCONFIG_SUPPORT_VIRTUAL_RESOLUTION *)packet;
+
+        if (!AdapterFound)
+            return ERROR_INVALID_PARAMETER;
+        Virtual->value = 0;
+        return Local ? ERROR_SUCCESS : ERROR_DEV_NOT_EXIST;
+    }
+    if (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2)
+    {
+        if (!AdapterFound)
+            return ERROR_INVALID_PARAMETER;
+        /* An inactive target may share a source name with another target. */
+        if (!Local || !Local->Active)
+            return ERROR_GEN_FAILURE;
+    }
     if (Local == NULL && AdapterFound &&
         (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME ||
          packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_BASE_TYPE))
@@ -881,6 +904,7 @@ DisplayConfigAnswerDeviceInfo(
             return ERROR_SUCCESS;
         }
         case DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO:
+        case DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2:
         {
             DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO *Info = (DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO *)packet;
             RXGK_ADVANCED_COLOR_PACKET Color;
@@ -891,6 +915,21 @@ DisplayConfigAnswerDeviceInfo(
             Status = DisplayConfigAdvancedColor(Local, &Color);
             if (!NT_SUCCESS(Status))
                 return DisplayConfigStatusToError(Status);
+            if (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2)
+            {
+                DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 *Info2 = (DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 *)packet;
+
+                Info2->value = 0;
+                Info2->advancedColorSupported = (Color.Flags & RXGK_ADVANCED_COLOR_SUPPORTED) != 0;
+                Info2->advancedColorActive = (Color.Flags & RXGK_ADVANCED_COLOR_ENABLED) != 0;
+                Info2->highDynamicRangeSupported = Info2->advancedColorSupported;
+                Info2->highDynamicRangeUserEnabled = (Color.Flags & RXGK_ADVANCED_COLOR_REQUESTED) != 0;
+                Info2->colorEncoding = (DISPLAYCONFIG_COLOR_ENCODING)Color.ColorEncoding;
+                Info2->bitsPerColorChannel = Color.BitsPerColorChannel;
+                Info2->activeColorMode = Info2->advancedColorActive ? DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR :
+                                                                     DISPLAYCONFIG_ADVANCED_COLOR_MODE_SDR;
+                return ERROR_SUCCESS;
+            }
             Info->value = 0;
             Info->advancedColorSupported = (Color.Flags & RXGK_ADVANCED_COLOR_SUPPORTED) != 0;
             Info->advancedColorEnabled = (Color.Flags & RXGK_ADVANCED_COLOR_ENABLED) != 0;
