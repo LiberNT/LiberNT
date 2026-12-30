@@ -37,5 +37,5 @@ endif()
 
 add_importlibs(usbrndis ndis ntoskrnl hal usbd)
 add_pch(usbrndis usbrndis.h "${PCH_SKIP_SOURCE}")
-add_cd_file(TARGET usbrndis DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET usbrndis DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(usbrndis usbrndis.inf)

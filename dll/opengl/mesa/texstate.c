@@ -61,6 +61,7 @@
 #else
 #include "context.h"
 #include "macros.h"
+#include "shared.h"
 #include "matrix.h"
 #include "texobj.h"
 #include "texstate.h"
@@ -1018,6 +1019,16 @@ void gl_GetTexGeniv( GLcontext *ctx,
 
 
 
+static void validate_texture( struct gl_texture_object *t )
+{
+   if (t->Dirty) {
+      gl_test_texture_object_completeness(t);
+      gl_set_texture_sampler(t);
+      t->Dirty = GL_FALSE;
+   }
+}
+
+
 /*
  * This is called by gl_update_state() if the NEW_TEXTURING bit in
  * ctx->NewState is set.
@@ -1036,13 +1047,14 @@ void gl_update_texture_state( GLcontext *ctx )
       ctx->Texture.Current = NULL;
 
    if (ctx->Texture.AnyDirty) {
+      validate_texture(ctx->Texture.Default1D);
+      validate_texture(ctx->Texture.Default2D);
+      validate_texture(ctx->Texture.Default3D);
+      gl_lock_shared(ctx->Shared);
       for (t = ctx->Shared->TexObjectList; t; t = t->Next) {
-         if (t->Dirty) {
-            gl_test_texture_object_completeness(t);
-            gl_set_texture_sampler(t);
-            t->Dirty = GL_FALSE;
-         }
+         validate_texture(t);
       }
+      gl_unlock_shared(ctx->Shared);
       ctx->Texture.AnyDirty = GL_FALSE;
    }
 }

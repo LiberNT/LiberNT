@@ -30,12 +30,12 @@
 
 #include "windef.h"
 #include "winbase.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/ntgdi.h"
 #else
 #include "ntgdi.h"
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "ntuser.h"
 #endif
 #include "winerror.h"
@@ -45,12 +45,17 @@
 #include "usp10.h"
 
 #include "usp10_internal.h"
+#include "fallback_cache.h"
 
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(uniscribe);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+HFONT WINAPI GdiSelectFontUnrecorded(HDC hdc, HFONT hfont);
+#endif
+
+#ifdef __LIBERNT__
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #define NtUserGetSysColor GetSysColor
 #endif
@@ -795,7 +800,7 @@ static inline BOOL set_cache_glyph_widths(SCRIPT_CACHE *psc, WORD glyph, ABC *ab
 static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
 {
     ScriptCache *sc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ScriptCache *new_sc;
 #endif
     unsigned size;
@@ -836,7 +841,7 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
     if (size)
     {
         sc->otm = malloc(size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!sc->otm)
         {
             free(sc);
@@ -844,7 +849,7 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
         }
 #endif
         sc->otm->otmSize = size;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!GetOutlineTextMetricsW(hdc, size, sc->otm))
         {
             free(sc->otm);
@@ -858,7 +863,7 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
     sc->sfnt = (NtGdiGetFontData(hdc, MS_MAKE_TAG('h','e','a','d'), 0, NULL, 0) != GDI_ERROR);
     if (!set_cache_font_properties(hdc, sc))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         free(sc->otm);
 #endif
         free(sc);
@@ -866,35 +871,35 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
     }
     sc->lf = lf;
     sc->refcount = 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     new_sc = sc;
 #else
     *psc = sc;
 #endif
 
     EnterCriticalSection(&cs_script_cache);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     list_add_head(&script_cache_list, &new_sc->entry);
 #else
     list_add_head(&script_cache_list, &sc->entry);
 #endif
     LIST_FOR_EACH_ENTRY(sc, &script_cache_list, ScriptCache, entry)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (sc != new_sc && !memcmp(&sc->lf, &lf, sizeof(lf)))
 #else
         if (sc != *psc && !memcmp(&sc->lf, &lf, sizeof(lf)))
 #endif
         {
             /* Another thread won the race. Use their cache instead of ours */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             list_remove(&new_sc->entry);
 #else
             list_remove(&sc->entry);
 #endif
             sc->refcount++;
             LeaveCriticalSection(&cs_script_cache);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             free(new_sc->otm);
             free(new_sc);
 #else
@@ -905,7 +910,7 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
         }
     }
     LeaveCriticalSection(&cs_script_cache);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *psc = new_sc;
     sc = new_sc;
 #endif
@@ -962,6 +967,11 @@ static enum usp10_script get_char_script(const WCHAR *str, unsigned int index,
     /* These chars are itemized as Punctuation by Windows */
     if (str[index] == 0x2212 || str[index] == 0x2044)
         return Script_Punctuation;
+
+#ifdef __LIBERNT__
+    if (str[index] == 0xad)
+        return Script_Latin;
+#endif
 
     /* Currency Symbols by Unicode point */
     switch (str[index])
@@ -1318,6 +1328,123 @@ static BOOL script_is_numeric(enum usp10_script script)
     return scriptInformation[script].props.fNumeric;
 }
 
+#ifdef __LIBERNT__
+/* Windows 11: tabs and line breaks are items of their own, the other C0 control characters stay together */
+static BOOL continues_control_item(WCHAR previous, WCHAR ch)
+{
+    static const WCHAR separate[] = L"\t\n\r\x1c\x1d\x1e\x85";
+
+    if (wcschr(separate, ch))
+        return FALSE;
+    if (previous == ch)
+        return TRUE;
+    return ch < 0xa0 && previous < 0xa0 && ch != '\v' && ch != 0x1f && previous != '\v' && previous != 0x1f &&
+           !wcschr(separate, previous);
+}
+
+/* The next character that is not a tab or the like: -1 or count when there is none */
+static int skip_control_characters(const WCHAR *text, const enum usp10_script *scripts, int index, int count, int step,
+                                   BOOL line_breaks)
+{
+    do
+        index += step;
+    while (index >= 0 && index < count && scripts[index] == Script_Control && text[index] < 0xa0 &&
+           (line_breaks || !text[index] || !wcschr(L"\n\r\x1c\x1d\x1e\x85", text[index])));
+    return index;
+}
+
+/* Whether left-to-right text or mark comes before the number, with only signs, spaces and numbers after *stop */
+static BOOL follows_left_to_right(const WCHAR *text, const enum usp10_script *scripts, const WORD *levels, int index,
+                                  int *stop)
+{
+    while (--index >= 0 && text[index] != 0x200e)
+    {
+        if (scripts[index] != Script_CR && scripts[index] != Script_Punctuation &&
+            scripts[index] != Script_Punctuation2 && !script_is_numeric(scripts[index]))
+            break;
+    }
+    *stop = index;
+    return index >= 0 && (text[index] == 0x200e || (scripts[index] != Script_Control && !odd(levels[index])));
+}
+
+/* Whether the text is a number, also a fullwidth one with an accent */
+static BOOL is_number(const WCHAR *text, const enum usp10_script *scripts, int index)
+{
+    if (script_is_numeric(scripts[index]))
+        return TRUE;
+    while (index > 0 && text[index] >= 0x300 && text[index] <= 0x36f)
+        index--;
+    return text[index] >= 0xff10 && text[index] <= 0xff19;
+}
+
+/* Windows 11: any other script takes the numbers and signs next to it, a number the signs, a comma the other signs */
+static void merge_neutral_items(const WCHAR *text, enum usp10_script *scripts, const WORD *levels,
+                                const WORD *layout_levels, const WORD *overrides, int count)
+{
+    enum { Space, Punctuation, Punctuation2, Number, Other } kind, own;
+    int pass, i;
+
+    for (i = 0; i < count; i++)
+        if (text[i] == 0x2028 || text[i] == 0x2029)
+            scripts[i] = Script_CR;
+
+    for (kind = Other; kind > Space; kind--)
+    {
+        /* The text right before and after comes first, then the text behind spaces */
+        for (pass = 0; pass < 4; pass++)
+        {
+            int step = pass % 2 ? -1 : 1, source = -1, stop = count, checked = -1;
+            BOOL joins = FALSE, number = FALSE;
+
+            for (i = step > 0 ? 0 : count - 1; i >= 0 && i < count; i += step)
+            {
+                /* An override leaves a number after right-to-left text in a left-to-right line alone */
+                BOOL alone = scripts[i] == Script_Control || (overrides && overrides[i] && !odd(levels[i]) &&
+                             layout_levels[i] > levels[i] && script_is_numeric(scripts[i]));
+
+                if (alone || (levels && source >= 0 && levels[i] != levels[source]))
+                    source = -1;
+                if (pass < 2 && scripts[i] == Script_CR)
+                    source = -1;
+                if (alone || (pass < 2 && scripts[i] == Script_CR))
+                    continue;
+                switch (scripts[i])
+                {
+                    case Script_CR: own = Space; break;
+                    case Script_Punctuation: own = Punctuation; break;
+                    case Script_Punctuation2: own = Punctuation2; break;
+                    case Script_Numeric: own = Number; break;
+                    default: own = Other; break;
+                }
+                if (own == Number && own < kind && source >= 0)
+                {
+                    if (levels && step < 0 && i <= stop)
+                        joins = follows_left_to_right(text, scripts, levels, i, &stop);
+                    if (checked != source)
+                        number = is_number(text, scripts, source);
+                    checked = source;
+                }
+                /* A number in right-to-left text keeps apart from the text after it, a separator that starts a cell from
+                   the number */
+                if (own < kind && source >= 0 && levels && step < 0 && !(overrides && overrides[i]) &&
+                    (own == Number ? !joins :
+                     kind == Number && i > 0 && scripts[i - 1] == Script_Control && text[i - 1] < 0xa0 &&
+                     text[i] && wcschr(L"+-,./:", text[i])))
+                    continue;
+                /* The degree sign goes with the Latin text after it, not with the Chinese text before it */
+                if (own < kind && source >= 0 && text[i] == 0xb0 && scripts[source] == Script_CJK_Han && i + 1 < count &&
+                    scripts[i + 1] == Script_Latin)
+                    continue;
+                if (own < kind && source >= 0 && (own != Number || !number))
+                    scripts[i] = scripts[source];
+                else if (own == kind)
+                    source = i;
+            }
+        }
+    }
+}
+#endif
+
 static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                 int cMaxItems, const SCRIPT_CONTROL *psControl,
                 const SCRIPT_STATE *psState, SCRIPT_ITEM *pItems,
@@ -1343,7 +1470,14 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
     BOOL  new_run;
     WORD layoutRTL = 0;
     BOOL forceLevels = FALSE;
+#ifdef __LIBERNT__
+    BOOL controls = FALSE;
+#endif
     unsigned int consumed = 0;
+#ifdef __LIBERNT__
+    int next_text = 0, joiner_end = 0, space_end = 0, text_start = 0;
+    WORD joiner_level = 0;
+#endif
     HRESULT res = E_OUTOFMEMORY;
 
     TRACE("%s,%d,%d,%p,%p,%p,%p\n", debugstr_wn(pwcInChars, cInChars), cInChars, cMaxItems, 
@@ -1384,6 +1518,11 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             (pwcInChars[i] >= 0x2066 && pwcInChars[i] <= 0x2069)))
 
             forceLevels = TRUE;
+#ifdef __LIBERNT__
+        /* Windows 11: so does a control character */
+        if (scripts[i] == Script_Control)
+            controls = TRUE;
+#endif
 
         /* Diacritical marks merge with other scripts */
         if (scripts[i] == Script_Diacritical)
@@ -1411,7 +1550,11 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                         if (original == Script_Punctuation2)
                             break;
                     }
+#ifdef __LIBERNT__
+                    if (j >= 0 && scripts[j] == first_script && (scriptInformation[scripts[j]].props.fComplex || asian))
+#else
                     if (j >= 0 && (scriptInformation[scripts[j]].props.fComplex || asian))
+#endif
                         scripts[i] = scripts[j];
                 }
             }
@@ -1428,7 +1571,11 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                 scripts[i] = scripts[i-1];
             else
             {
+#ifdef __LIBERNT__
+                for (j = max(i+1, next_text); j < cInChars; j++)
+#else
                 for (j = i+1; j < cInChars; j++)
+#endif
                 {
                     if (pwcInChars[j] != ZWJ && pwcInChars[j] != ZWNJ
                             && pwcInChars[j] != ZWSP && pwcInChars[j] != Numeric_space)
@@ -1437,6 +1584,9 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                         break;
                     }
                 }
+#ifdef __LIBERNT__
+                next_text = j;
+#endif
             }
         }
     }
@@ -1469,6 +1619,22 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     }
             }
 
+#ifdef __LIBERNT__
+            /* Windows 11: the override ends at the first line break */
+            if (controls)
+            {
+                SCRIPT_STATE s = *psState;
+                int end = 0;
+
+                while (end < cInChars && (!pwcInChars[end] || !wcschr(L"\n\r\x1c\x1d\x1e\x85", pwcInChars[end])))
+                    end++;
+                s.fOverrideDirection = FALSE;
+                BIDI_DetermineLevels(pwcInChars, cInChars, &s, psControl, levels, overrides);
+                if (end)
+                    BIDI_DetermineLevels(pwcInChars, end, psState, psControl, levels, overrides);
+            }
+            else
+#endif
             BIDI_DetermineLevels(pwcInChars, cInChars, psState, psControl, levels, overrides);
         }
         else
@@ -1481,6 +1647,9 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
         for (i = 0; i < cInChars; i++)
             if (levels[i]!=levels[0])
                 break;
+#ifdef __LIBERNT__
+        forceLevels |= controls;
+#endif
         if (i >= cInChars && !odd(baselevel) && !odd(psState->uBidiLevel) && !forceLevels)
         {
             free(levels);
@@ -1506,6 +1675,34 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
 
             /* Math punctuation bordered on both sides by numbers can be
                merged into the number */
+#ifdef __LIBERNT__
+            /* Windows 11: also when control characters are in between */
+            for (i = 0; i < cInChars; i++)
+            {
+                int first, last, end = i + 1;
+                BOOL line_breaks = wcschr(L"#$%", pwcInChars[i]) && ((i > 0 && script_is_numeric(scripts[i - 1])) ||
+                                   (end < cInChars && script_is_numeric(scripts[end])));
+
+                if (scripts[i] == Script_Control || !wcschr(L"#$%+,-./:\x2212\x2044\x00a0", pwcInChars[i]))
+                    continue;
+                first = skip_control_characters(pwcInChars, scripts, i, cInChars, -1, line_breaks);
+                if (first < 0 || !script_is_numeric(scripts[first]))
+                    continue;
+                if (wcschr(L"#$%+-/\x2212\x2044", pwcInChars[i]))
+                    while (end < cInChars && pwcInChars[end] == pwcInChars[i])
+                        end++;
+                last = skip_control_characters(pwcInChars, scripts, end - 1, cInChars, 1, line_breaks);
+                if (last == cInChars || !script_is_numeric(scripts[last]))
+                    continue;
+                for (; i < end; i++)
+                {
+                    scripts[i] = scripts[last];
+                    levels[i] = levels[first];
+                    strength[i] = strength[first];
+                }
+                i = last;
+            }
+#else
             for (i = 0; i < cInChars; i++)
             {
                 if (i > 0 && i < cInChars-1 &&
@@ -1538,6 +1735,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     }
                 }
             }
+#endif
 
             for (i = 0; i < cInChars; i++)
             {
@@ -1555,15 +1753,36 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     if (i+1 == cInChars && levels[i-1] == levels[i])
                         strength[i] = strength[i-1];
                     else
+#ifdef __LIBERNT__
+                    {
+                        for (j = levels[i] == joiner_level ? max(i+1, joiner_end) : i+1;
+                             j < cInChars && levels[i] == levels[j]; j++)
+#else
                         for (j = i+1; j < cInChars && levels[i] == levels[j]; j++)
+#endif
                             if (pwcInChars[j] != ZWJ && pwcInChars[j] != ZWNJ
                                     && pwcInChars[j] != ZWSP && pwcInChars[j] != Numeric_space)
                             {
                                 strength[i] = strength[j];
                                 break;
                             }
+#ifdef __LIBERNT__
+                        joiner_end = j;
+                        joiner_level = levels[i];
+                    }
+#endif
                 }
             }
+#ifdef __LIBERNT__
+            if (psControl->fMergeNeutralItems)
+                merge_neutral_items(pwcInChars, scripts, levels, layout_levels,
+                                    psState->fOverrideDirection ? overrides : NULL, cInChars);
+        }
+
+        if (!levels && psControl->fMergeNeutralItems)
+        {
+            merge_neutral_items(pwcInChars, scripts, NULL, NULL, NULL, cInChars);
+#else
             if (psControl->fMergeNeutralItems)
             {
                 /* Merge the neutrals */
@@ -1602,6 +1821,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     }
                 }
             }
+#endif
         }
     }
 
@@ -1614,6 +1834,10 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
         cnt = 0;
         New_Script = scripts[cnt];
     }
+#ifdef __LIBERNT__
+    if (scripts[cnt] == Script_Control)
+        cnt = 0;
+#endif
 
     pItems[index].iCharPos = 0;
     pItems[index].a = scriptInformation[scripts[cnt]].a;
@@ -1636,7 +1860,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
         if (overrides)
             pItems[index].a.s.fOverrideDirection = (overrides[cnt] != 0);
         pItems[index].a.fRTL = odd(levels[cnt]);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Arabic numbers keep their right-to-left layout unless an override applies */
         if (pItems[index].a.eScript == Script_Arabic_Numeric && !(overrides && overrides[cnt]))
             pItems[index].a.fLayoutRTL = TRUE;
@@ -1648,7 +1872,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             pItems[index].a.fLayoutRTL = pItems[index].a.fRTL;
         pItems[index].a.s.uBidiLevel = levels[cnt];
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* An override also brings a script whose own level is not the base one down to it */
     else if (!pItems[index].a.s.uBidiLevel || (overrides && overrides[cnt]) ||
              (psState && psState->fOverrideDirection))
@@ -1677,14 +1901,39 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             New_Script = scripts[cnt];
         else if (levels)
         {
+#ifdef __LIBERNT__
+            int j = max(1, space_end - cnt);
+#else
             int j = 1;
+#endif
             while (cnt + j < cInChars - 1 && pwcInChars[cnt+j] == Numeric_space && levels[cnt] == levels[cnt+j])
                 j++;
+#ifdef __LIBERNT__
+            space_end = cnt + j;
+#endif
             if (cnt + j < cInChars && levels[cnt] == levels[cnt+j])
                 New_Script = scripts[cnt+j];
             else
                 New_Script = scripts[cnt];
         }
+#ifdef __LIBERNT__
+        /* A space is never a part of the control characters next to it: those have no width */
+        if (pwcInChars[cnt] == Numeric_space &&
+            (New_Script == Script_Control || (New_Script == -1 && pItems[index].a.eScript == Script_Control)))
+        {
+            int j = max(cnt + 1, text_start);
+
+            while (j < cInChars && pwcInChars[j] == Numeric_space)
+                j++;
+            text_start = j;
+            if (pItems[index].a.eScript != Script_Control && (!levels || levels[cnt] == pItems[index].a.s.uBidiLevel))
+                New_Script = pItems[index].a.eScript;
+            else if (!levels && psState && psControl && j < cInChars && scripts[j] != Script_Control)
+                New_Script = scripts[j];
+            else
+                New_Script = Script_CR;
+        }
+#endif
 
         new_run = FALSE;
         /* merge space strengths*/
@@ -1700,14 +1949,22 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             TRACE("Level break(%i/%i)\n",pItems[index].a.s.uBidiLevel,levels[cnt]);
             new_run = TRUE;
         }
+#ifndef __LIBERNT__
         /* changes in strength */
         else if (strength && pwcInChars[cnt] != Numeric_space && str != strength[cnt])
         {
             TRACE("Strength break (%i/%i)\n",str,strength[cnt]);
             new_run = TRUE;
         }
+#endif
         /* changes in script */
+#ifdef __LIBERNT__
+        else if (((pwcInChars[cnt] != Numeric_space || pItems[index].a.eScript == Script_Control) && (New_Script != -1) &&
+                  (New_Script != pItems[index].a.eScript)) ||
+                 (New_Script == Script_Control && !continues_control_item(pwcInChars[cnt - 1], pwcInChars[cnt])))
+#else
         else if (((pwcInChars[cnt] != Numeric_space) && (New_Script != -1) && (New_Script != pItems[index].a.eScript)) || (New_Script == Script_Control))
+#endif
         {
             TRACE("Script break(%i/%i)\n",pItems[index].a.eScript,New_Script);
             new_run = TRUE;
@@ -1746,7 +2003,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                 else
                     layoutRTL = (layoutRTL || odd(layout_levels[cnt]));
                 pItems[index].a.fRTL = odd(levels[cnt]);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (pItems[index].a.eScript == Script_Arabic_Numeric && !(overrides && overrides[cnt]))
                     pItems[index].a.fLayoutRTL = TRUE;
                 else
@@ -1757,7 +2014,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     pItems[index].a.fLayoutRTL = pItems[index].a.fRTL;
                 pItems[index].a.s.uBidiLevel = levels[cnt];
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             else if (!pItems[index].a.s.uBidiLevel || (overrides && overrides[cnt]) ||
                      (psState && psState->fOverrideDirection))
 #else
@@ -1885,7 +2142,11 @@ static inline int getGivenTabWidth(ScriptCache *psc, SCRIPT_TABDEF *pTabdef, int
     }
     else
     {
+#ifdef __LIBERNT__
+        if (cTabStops && pTabdef->iScale)
+#else
         if (pTabdef->iScale)
+#endif
             defWidth = (32 * pTabdef->iScale) / 4;
         else
             defWidth = 8 * psc->tm.tmAveCharWidth;
@@ -1927,6 +2188,7 @@ static inline int getGivenTabWidth(ScriptCache *psc, SCRIPT_TABDEF *pTabdef, int
 /***********************************************************************
  * Helper function for ScriptStringAnalyse
  */
+#ifndef __LIBERNT__
 static BOOL requires_fallback(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa,
                               const WCHAR *pwcInChars, int cChars )
 {
@@ -1953,6 +2215,7 @@ static BOOL requires_fallback(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa,
 
     return FALSE;
 }
+#endif
 
 static void find_fallback_font(enum usp10_script scriptid, WCHAR *FaceName)
 {
@@ -1972,7 +2235,7 @@ static void find_fallback_font(enum usp10_script scriptid, WCHAR *FaceName)
     else
         lstrcpyW(FaceName,scriptInformation[scriptid].fallbackFont);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     switch (scriptid)
     {
         case Script_CJK_Han:
@@ -2010,6 +2273,236 @@ static void find_fallback_font(enum usp10_script scriptid, WCHAR *FaceName)
     }
 #endif
 }
+
+#ifdef __LIBERNT__
+static BOOL needs_no_glyph(DWORD ch)
+{
+    return ch < 0x20 || ch == 0x7f || ch == 0xad || ch == 0x34f || (ch >= 0x200b && ch <= 0x200f) ||
+           (ch >= 0x2028 && ch <= 0x202e) || (ch >= 0x2060 && ch <= 0x206f) || (ch >= 0xfe00 && ch <= 0xfe0f) ||
+           ch == 0xfeff;
+}
+
+static int count_missing_chars(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa, const WCHAR *str, int count)
+{
+    int i, missing = 0;
+    WORD glyph;
+
+    if (init_script_cache(hdc, psc) != S_OK)
+        return count;
+
+    for (i = 0; i < count; i++)
+    {
+        DWORD ch = decode_surrogate_pair(str, i, count);
+
+        if (ch)
+            i++;
+        else
+            ch = str[i];
+        if (needs_no_glyph(ch))
+            continue;
+        if (OpenType_CMAP_GetGlyphIndex(hdc, (ScriptCache *)*psc, ch, &glyph, GGI_MARK_NONEXISTING_GLYPHS) == GDI_ERROR ||
+            glyph == 0xffff)
+        {
+            missing++;
+        }
+    }
+
+    if (!missing && SHAPE_CheckFontForRequiredFeatures(hdc, (ScriptCache *)*psc, psa) != S_OK)
+        missing = 1;
+    ASSERT(missing >= 0 && missing <= count);
+    return missing;
+}
+
+struct fallback_search
+{
+    HDC hdc;
+    SCRIPT_ANALYSIS *psa;
+    const WCHAR *str;
+    int count;
+    LOGFONTW lf;
+    HFONT font;
+    WCHAR face[LF_FACESIZE];
+    int missing;
+};
+
+static BOOL try_fallback_font(struct fallback_search *search, const WCHAR *face)
+{
+    SCRIPT_CACHE sc = NULL;
+    HGDIOBJ previous;
+    HFONT font;
+    int missing;
+
+    if (!*face || lstrlenW(face) >= LF_FACESIZE)
+        return FALSE;
+    lstrcpyW(search->lf.lfFaceName, face);
+    if (!(font = CreateFontIndirectW(&search->lf)))
+        return FALSE;
+
+    previous = SelectObject(search->hdc, font);
+    missing = count_missing_chars(search->hdc, &sc, search->psa, search->str, search->count);
+    ScriptFreeCache(&sc);
+    SelectObject(search->hdc, previous);
+
+    if (missing >= search->missing)
+    {
+        DeleteObject(font);
+        return FALSE;
+    }
+    if (search->font)
+        DeleteObject(search->font);
+    search->font = font;
+    lstrcpynW(search->face, face, ARRAY_SIZE(search->face));
+    search->missing = missing;
+    return !missing;
+}
+
+static BOOL try_linked_fonts(struct fallback_search *search, HKEY links_key, const WCHAR *face)
+{
+    WCHAR name[LF_FACESIZE], *links, *entry, *start, *end;
+    DWORD size = 0, type;
+    BOOL done = FALSE;
+    size_t length;
+
+    if (!*face || RegQueryValueExW(links_key, face, NULL, &type, NULL, &size) || type != REG_MULTI_SZ)
+        return FALSE;
+    if (!(links = calloc(1, size + 2 * sizeof(WCHAR))))
+        return FALSE;
+
+    if (!RegQueryValueExW(links_key, face, NULL, &type, (BYTE *)links, &size) && type == REG_MULTI_SZ)
+    {
+        for (entry = links; *entry && !done; entry += lstrlenW(entry) + 1)
+        {
+            if (!(start = wcschr(entry, ',')))
+                continue;
+            start++;
+            end = wcschr(start, ',');
+            length = end ? (size_t)(end - start) : (size_t)lstrlenW(start);
+            if (length >= ARRAY_SIZE(name))
+                continue;
+            memcpy(name, start, length * sizeof(WCHAR));
+            name[length] = 0;
+            done = try_fallback_font(search, name);
+        }
+    }
+    free(links);
+    return done;
+}
+
+static HFONT select_fallback_font(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa, const WCHAR *str, int count)
+{
+    static const WCHAR links_path[] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink";
+    struct fallback_search search = { NULL, psa, str, count };
+    struct fallback_cache_entry key;
+    BOOL cacheable = count > 0 && count <= FALLBACK_CACHE_CHARS;
+    WCHAR requested[LF_FACESIZE], actual[LF_FACESIZE], script_face[LF_FACESIZE];
+    HKEY links_key = NULL;
+    TEXTMETRICW metrics;
+    BOOL han;
+
+    if (!GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(search.lf), &search.lf))
+        return NULL;
+    search.missing = count_missing_chars(hdc, psc, psa, str, count);
+    if (!search.missing)
+        return NULL;
+
+    lstrcpynW(requested, search.lf.lfFaceName, ARRAY_SIZE(requested));
+    if (!GetTextFaceW(hdc, ARRAY_SIZE(actual), actual))
+        actual[0] = 0;
+    search.lf.lfCharSet = DEFAULT_CHARSET;
+
+    if (cacheable)
+    {
+        fallback_cache_key(&key, &search.lf, actual, psa->eScript, str, count);
+        if (fallback_cache_find(&key))
+        {
+            if (!key.face[0])
+                return NULL;
+            lstrcpynW(search.lf.lfFaceName, key.face, ARRAY_SIZE(search.lf.lfFaceName));
+            return CreateFontIndirectW(&search.lf);
+        }
+    }
+
+    /* The search selects many fonts, which a metafile would record */
+    if (!(search.hdc = CreateCompatibleDC(NULL)))
+        return NULL;
+    script_face[0] = 0;
+    find_fallback_font(psa->eScript, script_face);
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, links_path, 0, KEY_QUERY_VALUE, &links_key))
+        links_key = NULL;
+
+    /* The forms of Han characters follow the system language, which the static link lists do not */
+    han = psa->eScript == Script_CJK_Han || psa->eScript == Script_Ideograph || psa->eScript == Script_Bopomofo ||
+          psa->eScript == Script_Kana || psa->eScript == Script_Hangul;
+
+    if ((han && try_fallback_font(&search, script_face)) ||
+        (links_key && try_linked_fonts(&search, links_key, requested)) ||
+        (links_key && lstrcmpiW(actual, requested) && try_linked_fonts(&search, links_key, actual)) ||
+        (GetTextMetricsW(hdc, &metrics) && !(metrics.tmPitchAndFamily & TMPF_FIXED_PITCH) &&
+         try_fallback_font(&search, L"Courier New")) ||
+        try_fallback_font(&search, script_face))
+    {
+        ASSERT(search.font != NULL);
+    }
+    else if (links_key)
+    {
+        try_linked_fonts(&search, links_key, L"Segoe UI");
+    }
+
+    if (links_key)
+        RegCloseKey(links_key);
+    DeleteDC(search.hdc);
+    if (cacheable)
+        fallback_cache_add(&key, search.font ? search.face : L"");
+    return search.font;
+}
+
+/* Moves a point along the line of the text and down from it, for a turned font and for axes that point the other way */
+static void move_text_point(HDC hdc, const LOGFONTW *lf, int along, int down, int *x, int *y)
+{
+    int move_x = along, move_y = down;
+    SIZE window, viewport;
+
+    if (lf->lfEscapement % 3600)
+    {
+        double angle = lf->lfEscapement * 3.14159265358979323846 / 1800.0;
+
+        move_x = (int)floor(along * cos(angle) + down * sin(angle) + 0.5);
+        move_y = (int)floor(down * cos(angle) - along * sin(angle) + 0.5);
+    }
+    /* the advanced mode turns and mirrors the letters together with the place of the text */
+    if (GetGraphicsMode(hdc) != GM_ADVANCED && GetMapMode(hdc) != MM_TEXT &&
+        GetWindowExtEx(hdc, &window) && GetViewportExtEx(hdc, &viewport))
+    {
+        if ((window.cx < 0) != (viewport.cx < 0))
+            move_x = -move_x;
+        if ((window.cy < 0) != (viewport.cy < 0))
+            move_y = -move_y;
+    }
+    *x += move_x;
+    *y += move_y;
+}
+
+static void apply_logical_widths(const int *widths, int chars, const WORD *clusters, int glyphs, BOOL rtl, int *advances)
+{
+    int i, glyph, first, total, step = rtl ? -1 : 1;
+
+    for (i = 0; i < chars; )
+    {
+        first = clusters[i];
+        for (total = 0; i < chars && clusters[i] == first; i++)
+            total += widths[i];
+        ASSERT(first < glyphs);
+        for (glyph = first + step; glyph >= 0 && glyph < glyphs; glyph += step)
+        {
+            if (USP10_FindGlyphInLogClust(clusters, chars, glyph) >= 0)
+                break;
+            total -= advances[rtl ? glyph : glyph - 1];
+        }
+        advances[rtl ? first : glyph - 1] = total;
+    }
+}
+#endif
 
 /***********************************************************************
  *      ScriptStringAnalyse (USP10.@)
@@ -2057,6 +2550,10 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
         sState = *psState;
     else
         memset(&sState, 0, sizeof(SCRIPT_STATE));
+#ifdef __LIBERNT__
+    /* Windows 11 takes the direction from the flag alone, whatever level the state has, and a mirrored DC turns it around */
+    sState.uBidiLevel = ((dwFlags & SSA_RTL) != 0) != (hdc && (GetLayout(hdc) & LAYOUT_RTL));
+#endif
 
     if (psControl)
         sControl = *psControl;
@@ -2134,6 +2631,19 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
                 goto error;
             }
 
+#ifdef __LIBERNT__
+            if ((dwFlags & SSA_FALLBACK) && !analysis->pItem[i].a.fNoGlyphIndex)
+            {
+                analysis->glyphs[i].fallbackFont = select_fallback_font(hdc, sc, &analysis->pItem[i].a,
+                                                                        &pStr[analysis->pItem[i].iCharPos], cChar);
+                if (analysis->glyphs[i].fallbackFont)
+                {
+                    ScriptFreeCache(sc);
+                    /* A metafile records nothing here: this only measures */
+                    originalFont = GdiSelectFontUnrecorded(hdc, analysis->glyphs[i].fallbackFont);
+                }
+            }
+#else
             if ((dwFlags & SSA_FALLBACK) && requires_fallback(hdc, sc, &analysis->pItem[i].a, &pStr[analysis->pItem[i].iCharPos], cChar))
             {
                 LOGFONTW lf;
@@ -2151,6 +2661,7 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
                     }
                 }
             }
+#endif
 
             /* FIXME: When we properly shape Hangul remove this check */
             if ((dwFlags & SSA_LINK) && !analysis->glyphs[i].fallbackFont && analysis->pItem[i].a.eScript == Script_Hangul)
@@ -2197,8 +2708,13 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
                 break;
             }
 
+#ifdef __LIBERNT__
+            if (originalFont)
+                GdiSelectFontUnrecorded(hdc, originalFont);
+#else
             if (originalFont)
                 SelectObject(hdc,originalFont);
+#endif
 
             if (FAILED(hr))
             {
@@ -2209,6 +2725,12 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
                 free(pGoffset);
                 goto error;
             }
+
+#ifdef __LIBERNT__
+            if (piDx)
+                apply_logical_widths(&piDx[analysis->pItem[i].iCharPos], cChar, pwLogClust, numGlyphsReturned,
+                                     analysis->pItem[i].a.fRTL && !analysis->pItem[i].a.fLogicalOrder, piAdvance);
+#endif
 
             if (dwFlags & SSA_TAB)
             {
@@ -2238,7 +2760,12 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
             BidiLevel[i] = analysis->pItem[i].a.s.uBidiLevel;
     }
 
+#ifdef __LIBERNT__
+    /* The item at each place on the screen, whatever the name of the array says */
+    ScriptLayout(analysis->numItems, BidiLevel, analysis->logical2visual, NULL);
+#else
     ScriptLayout(analysis->numItems, BidiLevel, NULL, analysis->logical2visual);
+#endif
     free(BidiLevel);
 
     *pssa = analysis;
@@ -2288,6 +2815,10 @@ static HRESULT SS_ItemOut( SCRIPT_STRING_ANALYSIS ssa,
     HFONT oldFont = 0x0;
     RECT  crc;
     int i;
+#ifdef __LIBERNT__
+    LOGFONTW lfBase = { 0 };
+    int iDown = 0, xText, yText;
+#endif
 
     TRACE("(%p,%d,%d,%d,%d,%d, 0x%1x, %d, %d)\n",
          ssa, iX, iY, iItem, cStart, cEnd, uOptions, fSelected, fDisabled);
@@ -2314,23 +2845,31 @@ static HRESULT SS_ItemOut( SCRIPT_STRING_ANALYSIS ssa,
     }
     if (analysis->glyphs[iItem].fallbackFont)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         TEXTMETRICW tmBase, tmFallback;
         BOOL fBase = GetTextMetricsW(analysis->hdc, &tmBase);
+
+        GetObjectW(GetCurrentObject(analysis->hdc, OBJ_FONT), sizeof(lfBase), &lfBase);
 #endif
         oldFont = SelectObject(analysis->hdc, analysis->glyphs[iItem].fallbackFont);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (fBase && GetTextMetricsW(analysis->hdc, &tmFallback))
         {
             UINT uAlign = GetTextAlign(analysis->hdc) & (TA_TOP | TA_BASELINE | TA_BOTTOM);
 
             if (uAlign == TA_TOP)
-                iY += tmBase.tmAscent - tmFallback.tmAscent;
+                iDown = tmBase.tmAscent - tmFallback.tmAscent;
             else if (uAlign == TA_BOTTOM)
-                iY += tmFallback.tmDescent - tmBase.tmDescent;
+                iDown = tmFallback.tmDescent - tmBase.tmDescent;
         }
 #endif
     }
+#ifdef __LIBERNT__
+    else
+    {
+        GetObjectW(GetCurrentObject(analysis->hdc, OBJ_FONT), sizeof(lfBase), &lfBase);
+    }
+#endif
 
     if (cStart >= 0 && analysis->pItem[iItem+1].iCharPos > cStart && analysis->pItem[iItem].iCharPos <= cStart)
         runStart = cStart - analysis->pItem[iItem].iCharPos;
@@ -2407,9 +2946,18 @@ static HRESULT SS_ItemOut( SCRIPT_STRING_ANALYSIS ssa,
         }
     }
 
+#ifdef __LIBERNT__
+    xText = iX;
+    yText = iY;
+    move_text_point(analysis->hdc, &lfBase, off_x, iDown, &xText, &yText);
+    hr = ScriptTextOut(analysis->hdc,
+                       (SCRIPT_CACHE *)&analysis->glyphs[iItem].sc, xText,
+                       yText, uOptions, &crc, &analysis->pItem[iItem].a, NULL, 0,
+#else
     hr = ScriptTextOut(analysis->hdc,
                        (SCRIPT_CACHE *)&analysis->glyphs[iItem].sc, iX + off_x,
                        iY, uOptions, &crc, &analysis->pItem[iItem].a, NULL, 0,
+#endif
                        &analysis->glyphs[iItem].glyphs[iGlyph], cGlyphs,
                        &analysis->glyphs[iItem].piAdvance[iGlyph], NULL,
                        &analysis->glyphs[iItem].pGoffset[iGlyph]);
@@ -2468,6 +3016,40 @@ HRESULT WINAPI ScriptStringOut(SCRIPT_STRING_ANALYSIS ssa,
 
     if (!(analysis = ssa)) return E_INVALIDARG;
     if (!(analysis->ssa_flags & SSA_GLYPHS)) return E_INVALIDARG;
+
+#ifdef __LIBERNT__
+    /* The analysis is turned around for a mirrored DC already, so its parts go from left to right there too */
+    if (GetLayout(analysis->hdc) & LAYOUT_RTL)
+    {
+        const SIZE *size = ScriptString_pSize(ssa);
+        POINT text[2] = {{iX, iY}, {iX, iY}};
+        RECT rect;
+        DWORD layout;
+
+        if (!size) return E_OUTOFMEMORY;
+        text[1].x += size->cx;
+        LPtoDP(analysis->hdc, text, 2);
+        if (prc)
+        {
+            rect = *prc;
+            LPtoDP(analysis->hdc, (POINT *)&rect, 2);
+        }
+        layout = SetLayout(analysis->hdc, 0);
+        DPtoLP(analysis->hdc, text, 2);
+        if (prc)
+        {
+            LONG left;
+
+            DPtoLP(analysis->hdc, (POINT *)&rect, 2);
+            left = rect.right + 1;
+            rect.right = rect.left + 1;
+            rect.left = left;
+        }
+        hr = ScriptStringOut(ssa, text[1].x + 1, text[1].y, uOptions, prc ? &rect : NULL, iMinSel, iMaxSel, fDisabled);
+        SetLayout(analysis->hdc, layout);
+        return hr;
+    }
+#endif
 
     for (item = 0; item < analysis->numItems; item++)
     {
@@ -2589,8 +3171,12 @@ HRESULT WINAPI ScriptStringXtoCP(SCRIPT_STRING_ANALYSIS ssa, int iX, int* piCh, 
         int i;
         int CP;
 
+#ifdef __LIBERNT__
+        i = analysis->logical2visual[item];
+#else
         for (i = 0; i < analysis->numItems && analysis->logical2visual[i] != item; i++)
         /* nothing */;
+#endif
 
         CP = analysis->pItem[i+1].iCharPos - analysis->pItem[i].iCharPos;
         /* initialize max extents for uninitialized runs */
@@ -3137,7 +3723,7 @@ HRESULT WINAPI ScriptBreak(const WCHAR *chars, int count, const SCRIPT_ANALYSIS 
     if (count < 0 || !la) return E_INVALIDARG;
     if (count == 0) return E_FAIL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return BREAK_line(chars, count, sa, la);
 #else
     BREAK_line(chars, count, sa, la);
@@ -3177,7 +3763,7 @@ HRESULT WINAPI ScriptIsComplex(const WCHAR *chars, int len, DWORD flag)
             return S_OK;
 
         script = get_char_script(chars,i,len, &consumed);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((scriptInformation[script].props.fComplex && (flag & SIC_COMPLEX)) ||
             ((flag & SIC_NEUTRAL) && BIDI_IsNeutral(chars[i])))
             return S_OK;
@@ -3342,7 +3928,7 @@ HRESULT WINAPI ScriptShapeOpenType( HDC hdc, SCRIPT_CACHE *psc,
             return hr;
         }
         SHAPE_ApplyDefaultOpentypeFeatures(hdc, (ScriptCache *)*psc, psa, pwOutGlyphs, pcGlyphs, cMaxGlyphs, cChars, pwLogClust);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hr = SHAPE_CharGlyphProp(hdc, (ScriptCache *)*psc, psa, pwcChars, cChars, pwOutGlyphs, *pcGlyphs, pwLogClust, pCharProps, pOutGlyphProps);
         if (FAILED(hr))
         {
@@ -3915,7 +4501,7 @@ HRESULT WINAPI ScriptLayout(int runs, const BYTE *level, int *vistolog, int *log
  */
 HRESULT WINAPI ScriptStringGetLogicalWidths(SCRIPT_STRING_ANALYSIS ssa, int *piDx)
 {
-    int i, j, next = 0;
+    int i;
     StringAnalysis *analysis = ssa;
 
     TRACE("%p, %p\n", ssa, piDx);
@@ -3925,27 +4511,11 @@ HRESULT WINAPI ScriptStringGetLogicalWidths(SCRIPT_STRING_ANALYSIS ssa, int *piD
 
     for (i = 0; i < analysis->numItems; i++)
     {
-        int cChar = analysis->pItem[i+1].iCharPos - analysis->pItem[i].iCharPos;
-        int direction = 1;
+        const SCRIPT_ITEM *item = &analysis->pItem[i];
+        const StringGlyphs *glyphs = &analysis->glyphs[i];
 
-        if (analysis->pItem[i].a.fRTL && ! analysis->pItem[i].a.fLogicalOrder)
-            direction = -1;
-
-        for (j = 0; j < cChar; j++)
-        {
-            int k;
-            int glyph = analysis->glyphs[i].pwLogClust[j];
-            int clust_size = get_cluster_size(analysis->glyphs[i].pwLogClust,
-                                              cChar, j, direction, NULL, NULL);
-            int advance = get_glyph_cluster_advance(analysis->glyphs[i].piAdvance, analysis->glyphs[i].psva, analysis->glyphs[i].pwLogClust, analysis->glyphs[i].numGlyphs, cChar, glyph, direction);
-
-            for (k = 0; k < clust_size; k++)
-            {
-                piDx[next] = advance / clust_size;
-                next++;
-                if (k) j++;
-            }
-        }
+        ScriptGetLogicalWidths(&item->a, item[1].iCharPos - item->iCharPos, glyphs->numGlyphs, glyphs->piAdvance,
+                               glyphs->pwLogClust, glyphs->psva, piDx + item->iCharPos);
     }
     return S_OK;
 }
@@ -4221,7 +4791,7 @@ HRESULT WINAPI ScriptGetFontAlternateGlyphs( HDC hdc, SCRIPT_CACHE *sc, SCRIPT_A
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL usp10_script_tag_matches(const SCRIPT_ANALYSIS *psa, OPENTYPE_TAG tag)
 {
     if (!psa)

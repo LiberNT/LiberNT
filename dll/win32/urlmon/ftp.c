@@ -75,7 +75,7 @@ static HRESULT FtpProtocol_open_request(Protocol *prot, IUri *uri, DWORD request
         return hres;
 
     hres = UrlUnescapeW(url, NULL, &path_size, URL_UNESCAPE_INPLACE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(SUCCEEDED(hres)) {
         BSTR host;
 
@@ -471,7 +471,7 @@ HRESULT FtpProtocol_Construct(IUnknown *outer, void **ppv)
     URLMON_LockModule();
 
     ret = calloc(1, sizeof(FtpProtocol));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

@@ -1,0 +1,56 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USER_HEADER "ВІДОМОСТІ ПРО КОРИСТУВАЧА"
+    IDS_GROU_HEADER "ВІДОМОСТІ ПРО ГРУПИ"
+    IDS_PRIV_HEADER "ВІДОМОСТІ ПРО ПРИВІЛЕЇ"
+    IDS_COL_USER_NAME "Ім’я користувача"
+    IDS_COL_GROUP_NAME "Ім’я групи"
+    IDS_COL_TYPE "Тип"
+    IDS_COL_SID "SID"
+    IDS_COL_ATTRIB "Атрибути"
+    IDS_COL_PRIV_NAME "Ім’я привілею"
+    IDS_COL_DESCRIPTION "Опис"
+    IDS_COL_STATE "Стан"
+    IDS_TP_WELL_KNOWN_GROUP "Загальновідома група"
+    IDS_TP_ALIAS "Псевдонім"
+    IDS_TP_LABEL "Мітка"
+
+    /* [!] important note from the programmer: the program tries to remove
+       the last ', ' after concatenating, so keep than in mind when translating.
+
+       you can test your translation of these attributes by using 'whoami /groups' */
+
+    IDS_ATTR_GROUP_MANDATORY "Обов’язкова група, "
+    IDS_ATTR_GROUP_ENABLED_BY_DEFAULT "Увімкнено за замовчуванням, "
+    IDS_ATTR_GROUP_ENABLED "Увімкнена група, "
+    IDS_ATTR_GROUP_OWNER "Власник групи, "
+    IDS_UNKNOWN_DESCRIPTION "???"
+    IDS_STATE_ENABLED "Увімкнено"
+    IDS_STATE_DISABLED "Вимкнено"
+    IDS_ERROR_UPN "ПОМИЛКА: не вдалося отримати головне ім’я користувача (UPN), оскільки\nпоточний користувач не є користувачем домену.\n"
+    IDS_ERROR_FQDN "ПОМИЛКА: не вдалося отримати повне розрізнювальне ім’я (FQDN), оскільки\nпоточний користувач не є користувачем домену.\n"
+    IDS_ERROR_VALUEXPECTED "ПОМИЛКА: неправильний синтаксис. Очікується значення для '/fo'.\nВведіть ""WHOAMI /?"" для довідки.\n"
+    IDS_ERROR_VALUENOTALLOWED "ПОМИЛКА: неправильний синтаксис. Значення '%s' не допускається для параметра '/fo'.\nВведіть ""WHOAMI /?"" для довідки.\n"
+    IDS_ERROR_1TIMES "ПОМИЛКА: неправильний синтаксис. Параметр '%s' не можна вказувати більше ніж '1' раз.\nВведіть ""WHOAMI /?"" для довідки.\n"
+    IDS_ERROR_INVALIDSYNTAX "ПОМИЛКА: неправильний синтаксис.\nВведіть ""WHOAMI /?"" для довідки.\n"
+    IDS_ERROR_INVALIDARG "ПОМИЛКА: неприпустимий аргумент або параметр - '%s'.\nВведіть ""WHOAMI /?"" для довідки.\n"
+    IDS_ERROR_NH_LIST "ПОМИЛКА: параметр /NH не можна використовувати з форматом LIST.\nВведіть ""WHOAMI /?"" для довідки.\n"
+    IDS_HELP "ОПИС:\n\
+  Відображає відомості про користувача, групи та привілеї для поточного\n\
+  локального користувача. Без аргументів виводить домен та ім’я користувача.\n\
+\n\
+  Доступні формати виводу для параметра '/fo': 'csv', 'list' і 'table'.\n\
+  Використовуйте '/nh', щоб приховати заголовки. За замовчуванням — таблиця.\n\
+\n\
+СИНТАКСИС:\n\
+  whoami [/upn | /fqdn | /logonid]\n\
+  whoami {[/user] [/groups] [/priv]} [/fo <Формат>] [/nh]\n\
+  whoami /all [/fo <Формат>] [/nh]\n\
+\n\
+ПРИКЛАДИ:\n\
+  whoami /groups /priv /nh /fo csv\n\
+  whoami /logonid\n\
+  whoami\n"
+END

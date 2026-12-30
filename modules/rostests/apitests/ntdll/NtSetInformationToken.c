@@ -368,25 +368,370 @@ SetTokenEmptyLabelTests(
     CloseHandle(Copy);
 }
 
+static
+HANDLE
+DuplicatePrimaryToken(
+    _In_ HANDLE Token)
+{
+    HANDLE Copy;
+
+    if (!DuplicateTokenEx(Token, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &Copy))
+    {
+        ok(0, "DuplicateTokenEx failed with %lu\n", GetLastError());
+        return NULL;
+    }
+
+    return Copy;
+}
+
+/* The privileges of the process depend on who runs the test, so the refusals are checked with none */
+static
+BOOL
+DropPrivileges(
+    _In_ HANDLE Token)
+{
+    HANDLE Caller;
+    BOOL Success;
+
+    Success = DuplicateTokenEx(Token, TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES | TOKEN_IMPERSONATE,
+                               NULL, SecurityImpersonation, TokenImpersonation, &Caller);
+    ok(Success, "DuplicateTokenEx failed with %lu\n", GetLastError());
+    if (!Success) return FALSE;
+
+    Success = AdjustTokenPrivileges(Caller, TRUE, NULL, 0, NULL, NULL) && SetThreadToken(NULL, Caller);
+    ok(Success, "Impersonating without privileges failed with %lu\n", GetLastError());
+    CloseHandle(Caller);
+    return Success;
+}
+
+static
+PVOID
+QueryTokenAlloc(
+    _In_ HANDLE Token,
+    _In_ TOKEN_INFORMATION_CLASS Class)
+{
+    NTSTATUS Status;
+    PVOID Buffer;
+    ULONG Length = 0;
+
+    Status = NtQueryInformationToken(Token, Class, NULL, 0, &Length);
+    if (Status != STATUS_BUFFER_TOO_SMALL || Length == 0)
+    {
+        ok(0, "Size query of class %d returned 0x%lx\n", Class, Status);
+        return NULL;
+    }
+
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    if (!Buffer)
+    {
+        ok(0, "Failed to allocate %lu bytes\n", Length);
+        return NULL;
+    }
+
+    Status = NtQueryInformationToken(Token, Class, Buffer, Length, &Length);
+    if (!NT_SUCCESS(Status))
+    {
+        ok(0, "Query of class %d returned 0x%lx\n", Class, Status);
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+        return NULL;
+    }
+
+    return Buffer;
+}
+
+static
+VOID
+SetTokenOwnerAndPrimaryGroupTests(
+    _In_ HANDLE Token)
+{
+    static SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
+    ULONG Foreign[(FIELD_OFFSET(SID, SubAuthority) + 4 * sizeof(ULONG)) / sizeof(ULONG)];
+    PTOKEN_USER User = NULL;
+    PTOKEN_GROUPS Groups = NULL;
+    PTOKEN_OWNER QueriedOwner;
+    PTOKEN_PRIMARY_GROUP QueriedGroup;
+    TOKEN_OWNER Owner;
+    TOKEN_PRIMARY_GROUP Group;
+    PSID NotOwner = NULL, CanOwn = NULL;
+    HANDLE Copy;
+    NTSTATUS Status;
+    ULONG i;
+
+    Copy = DuplicatePrimaryToken(Token);
+    if (!Copy) return;
+
+    User = QueryTokenAlloc(Copy, TokenUser);
+    Groups = QueryTokenAlloc(Copy, TokenGroups);
+    if (!User || !Groups) goto Done;
+
+    for (i = 0; i < Groups->GroupCount; i++)
+    {
+        ULONG Attributes = Groups->Groups[i].Attributes;
+
+        if (Attributes & (SE_GROUP_USE_FOR_DENY_ONLY | SE_GROUP_INTEGRITY | SE_GROUP_LOGON_ID)) continue;
+        if (!(Attributes & SE_GROUP_ENABLED)) continue;
+        if (RtlEqualSid(Groups->Groups[i].Sid, User->User.Sid)) continue;
+
+        if ((Attributes & SE_GROUP_OWNER) && !CanOwn) CanOwn = Groups->Groups[i].Sid;
+        if (!(Attributes & SE_GROUP_OWNER) && !NotOwner) NotOwner = Groups->Groups[i].Sid;
+    }
+
+    RtlInitializeSid((PSID)Foreign, &NtAuthority, 4);
+    *RtlSubAuthoritySid((PSID)Foreign, 0) = SECURITY_NT_NON_UNIQUE;
+    *RtlSubAuthoritySid((PSID)Foreign, 1) = 0x4c4e5401;
+    *RtlSubAuthoritySid((PSID)Foreign, 2) = 0x4c4e5402;
+    *RtlSubAuthoritySid((PSID)Foreign, 3) = 0x4c4e5403;
+
+    Owner.Owner = User->User.Sid;
+    Status = NtSetInformationToken(Copy, TokenOwner, &Owner, sizeof(Owner));
+    ok_ntstatus(Status, STATUS_SUCCESS);
+
+    if (CanOwn)
+    {
+        Owner.Owner = CanOwn;
+        Status = NtSetInformationToken(Copy, TokenOwner, &Owner, sizeof(Owner));
+        ok_ntstatus(Status, STATUS_SUCCESS);
+
+        Owner.Owner = User->User.Sid;
+        Status = NtSetInformationToken(Copy, TokenOwner, &Owner, sizeof(Owner));
+        ok_ntstatus(Status, STATUS_SUCCESS);
+    }
+    else
+    {
+        skip("The token has no group that may own objects\n");
+    }
+
+    Owner.Owner = (PSID)Foreign;
+    Status = NtSetInformationToken(Copy, TokenOwner, &Owner, sizeof(Owner));
+    ok_ntstatus(Status, STATUS_INVALID_OWNER);
+
+    if (NotOwner)
+    {
+        Owner.Owner = NotOwner;
+        Status = NtSetInformationToken(Copy, TokenOwner, &Owner, sizeof(Owner));
+        ok_ntstatus(Status, STATUS_INVALID_OWNER);
+    }
+    else
+    {
+        skip("The token has no enabled group without SE_GROUP_OWNER\n");
+    }
+
+    QueriedOwner = QueryTokenAlloc(Copy, TokenOwner);
+    if (QueriedOwner)
+    {
+        ok(RtlEqualSid(QueriedOwner->Owner, User->User.Sid), "A refused owner replaced the user\n");
+        RtlFreeHeap(RtlGetProcessHeap(), 0, QueriedOwner);
+    }
+
+    if (!NotOwner) goto Done;
+
+    Group.PrimaryGroup = NotOwner;
+    Status = NtSetInformationToken(Copy, TokenPrimaryGroup, &Group, sizeof(Group));
+    ok_ntstatus(Status, STATUS_SUCCESS);
+
+    Group.PrimaryGroup = (PSID)Foreign;
+    Status = NtSetInformationToken(Copy, TokenPrimaryGroup, &Group, sizeof(Group));
+    ok_ntstatus(Status, STATUS_INVALID_PRIMARY_GROUP);
+
+    QueriedGroup = QueryTokenAlloc(Copy, TokenPrimaryGroup);
+    if (QueriedGroup)
+    {
+        ok(RtlEqualSid(QueriedGroup->PrimaryGroup, NotOwner), "A refused primary group replaced the group\n");
+        RtlFreeHeap(RtlGetProcessHeap(), 0, QueriedGroup);
+    }
+
+    Group.PrimaryGroup = User->User.Sid;
+    Status = NtSetInformationToken(Copy, TokenPrimaryGroup, &Group, sizeof(Group));
+    ok_ntstatus(Status, STATUS_SUCCESS);
+
+Done:
+    if (Groups) RtlFreeHeap(RtlGetProcessHeap(), 0, Groups);
+    if (User) RtlFreeHeap(RtlGetProcessHeap(), 0, User);
+    CloseHandle(Copy);
+}
+
+static
+VOID
+SetTokenIntegrityLevelTests(
+    _In_ HANDLE Token)
+{
+    static SID_IDENTIFIER_AUTHORITY MandatoryAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
+    static SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
+    ULONG LabelSid[(FIELD_OFFSET(SID, SubAuthority) + sizeof(ULONG)) / sizeof(ULONG)];
+    ULONG OtherSid[(FIELD_OFFSET(SID, SubAuthority) + sizeof(ULONG)) / sizeof(ULONG)];
+    PTOKEN_MANDATORY_LABEL Queried;
+    TOKEN_MANDATORY_LABEL Label;
+    HANDLE Copy;
+    NTSTATUS Status;
+
+    Copy = DuplicatePrimaryToken(Token);
+    if (!Copy) return;
+
+    RtlInitializeSid((PSID)LabelSid, &MandatoryAuthority, 1);
+    *RtlSubAuthoritySid((PSID)LabelSid, 0) = SECURITY_MANDATORY_LOW_RID;
+    Label.Label.Sid = (PSID)LabelSid;
+    Label.Label.Attributes = SE_GROUP_INTEGRITY;
+    Status = NtSetInformationToken(Copy, TokenIntegrityLevel, &Label, sizeof(Label));
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status)) goto Done;
+
+    if (!DropPrivileges(Token)) goto Done;
+    *RtlSubAuthoritySid((PSID)LabelSid, 0) = SECURITY_MANDATORY_MEDIUM_RID;
+    Status = NtSetInformationToken(Copy, TokenIntegrityLevel, &Label, sizeof(Label));
+    ok_ntstatus(Status, STATUS_PRIVILEGE_NOT_HELD);
+    RevertToSelf();
+
+    RtlInitializeSid((PSID)OtherSid, &NtAuthority, 1);
+    *RtlSubAuthoritySid((PSID)OtherSid, 0) = SECURITY_LOCAL_SYSTEM_RID;
+    Label.Label.Sid = (PSID)OtherSid;
+    Status = NtSetInformationToken(Copy, TokenIntegrityLevel, &Label, sizeof(Label));
+    ok_ntstatus(Status, STATUS_INVALID_LABEL);
+
+    Queried = QueryTokenAlloc(Copy, TokenIntegrityLevel);
+    if (Queried)
+    {
+        ok(RtlEqualMemory(RtlIdentifierAuthoritySid(Queried->Label.Sid), &MandatoryAuthority, sizeof(MandatoryAuthority)),
+           "the label left the mandatory label authority\n");
+        ok(*RtlSubAuthorityCountSid(Queried->Label.Sid) == 1, "label has %u sub-authorities\n",
+           *RtlSubAuthorityCountSid(Queried->Label.Sid));
+        if (*RtlSubAuthorityCountSid(Queried->Label.Sid) == 1)
+            ok(*RtlSubAuthoritySid(Queried->Label.Sid, 0) <= SECURITY_MANDATORY_LOW_RID,
+               "label rose to 0x%lx\n", *RtlSubAuthoritySid(Queried->Label.Sid, 0));
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Queried);
+    }
+
+Done:
+    CloseHandle(Copy);
+}
+
+static
+VOID
+SetTokenPrivilegedClassTraces(
+    _In_ HANDLE Token)
+{
+    TOKEN_MANDATORY_POLICY Policy;
+    TOKEN_ORIGIN Origin;
+    ULONG Value, Length;
+    HANDLE Copy;
+    NTSTATUS Status;
+
+    Copy = DuplicatePrimaryToken(Token);
+    if (!Copy) return;
+
+    Status = NtQueryInformationToken(Copy, TokenMandatoryPolicy, &Policy, sizeof(Policy), &Length);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtSetInformationToken(Copy, TokenMandatoryPolicy, &Policy, sizeof(Policy));
+        trace("TokenMandatoryPolicy returned 0x%lx\n", Status);
+    }
+
+    if (!DropPrivileges(Token))
+    {
+        CloseHandle(Copy);
+        return;
+    }
+
+    Status = NtQueryInformationToken(Copy, TokenOrigin, &Origin, sizeof(Origin), &Length);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtSetInformationToken(Copy, TokenOrigin, &Origin, sizeof(Origin));
+        ok_ntstatus(Status, STATUS_PRIVILEGE_NOT_HELD);
+    }
+
+    Value = 1;
+    Status = NtSetInformationToken(Copy, TokenVirtualizationAllowed, &Value, sizeof(Value));
+    ok_ntstatus(Status, STATUS_PRIVILEGE_NOT_HELD);
+
+    Value = 1;
+    Status = NtSetInformationToken(Copy, TokenVirtualizationEnabled, &Value, sizeof(Value));
+    ok_ntstatus(Status, STATUS_SUCCESS);
+
+    Value = 1;
+    Status = NtSetInformationToken(Copy, TokenUIAccess, &Value, sizeof(Value));
+    ok_ntstatus(Status, STATUS_PRIVILEGE_NOT_HELD);
+
+    RevertToSelf();
+    CloseHandle(Copy);
+}
+
+static
+VOID
+SetTokenLengthTests(
+    _In_ HANDLE Token)
+{
+    static const struct { ULONG Class; ULONG Size; } Cases[] =
+    {
+        { TokenSessionId, sizeof(ULONG) },
+        { TokenSessionReference, sizeof(ULONG) },
+        { TokenOrigin, sizeof(TOKEN_ORIGIN) },
+        { TokenVirtualizationAllowed, sizeof(ULONG) },
+        { TokenVirtualizationEnabled, sizeof(ULONG) },
+        { TokenUIAccess, sizeof(ULONG) },
+        { TokenMandatoryPolicy, sizeof(ULONG) },
+    };
+    ULONG64 Space[2] = {0};
+    TOKEN_LINKED_TOKEN Linked;
+    ULONG Index, Length;
+    NTSTATUS Status;
+    HANDLE Copy;
+
+    Copy = DuplicatePrimaryToken(Token);
+    if (!Copy) return;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); Index++)
+    {
+        for (Length = 0; Length <= sizeof(Space); Length++)
+        {
+            if (Length == Cases[Index].Size) continue;
+            Status = NtSetInformationToken(Copy, Cases[Index].Class, Space, Length);
+            ok(Status == STATUS_INFO_LENGTH_MISMATCH, "class %lu with %lu bytes returned 0x%lx\n", Cases[Index].Class, Length, Status);
+        }
+
+        Status = NtSetInformationToken(Copy, Cases[Index].Class, NULL, sizeof(Space));
+        ok(Status == STATUS_INFO_LENGTH_MISMATCH, "class %lu without a buffer returned 0x%lx\n", Cases[Index].Class, Status);
+        Status = NtSetInformationToken(Copy, Cases[Index].Class, (PUCHAR)Space + 1, sizeof(Space) - 1);
+        ok(Status == STATUS_DATATYPE_MISALIGNMENT, "class %lu, unaligned and too long, returned 0x%lx\n", Cases[Index].Class, Status);
+        Status = NtSetInformationToken(NULL, Cases[Index].Class, Space, sizeof(Space));
+        ok(Status == STATUS_INVALID_HANDLE, "class %lu, no token and too long, returned 0x%lx\n", Cases[Index].Class, Status);
+    }
+
+    for (Length = 0; Length < sizeof(Linked); Length++)
+    {
+        Status = NtSetInformationToken(Copy, TokenLinkedToken, Space, Length);
+        ok(Status == STATUS_INFO_LENGTH_MISMATCH, "TokenLinkedToken with %lu bytes returned 0x%lx\n", Length, Status);
+    }
+
+    Linked.LinkedToken = Token;
+    Status = NtSetInformationToken(Copy, TokenLinkedToken, &Linked, sizeof(Linked));
+    ok_ntstatus(Status, STATUS_PRIVILEGE_NOT_HELD);
+
+    CloseHandle(Copy);
+}
+
 START_TEST(NtSetInformationToken)
 {
     NTSTATUS Status;
     ULONG DummyReturnLength = 0;
     HANDLE Token;
+    BOOL Wow64 = FALSE;
+
+    IsWow64Process(GetCurrentProcess(), &Wow64);
 
     /* Everything else is NULL */
     Status = NtSetInformationToken(NULL,
                                    TokenOwner,
                                    NULL,
                                    0);
-    ok_ntstatus(Status, STATUS_INVALID_HANDLE);
+    ok_ntstatus(Status, Wow64 ? STATUS_INFO_LENGTH_MISMATCH : STATUS_INVALID_HANDLE);
 
     /* We don't give a token */
     Status = NtSetInformationToken(NULL,
                                    TokenOwner,
                                    NULL,
                                    DummyReturnLength);
-    ok_ntstatus(Status, STATUS_INVALID_HANDLE);
+    ok_ntstatus(Status, Wow64 ? STATUS_INFO_LENGTH_MISMATCH : STATUS_INVALID_HANDLE);
 
     Token = OpenCurrentToken();
 
@@ -403,6 +748,10 @@ START_TEST(NtSetInformationToken)
     SetTokenBadPointerTests(Token);
     SetTokenNullSidTests(Token);
     SetTokenEmptyLabelTests(Token);
+    SetTokenOwnerAndPrimaryGroupTests(Token);
+    SetTokenIntegrityLevelTests(Token);
+    SetTokenPrivilegedClassTraces(Token);
+    SetTokenLengthTests(Token);
 
     CloseHandle(Token);
 }

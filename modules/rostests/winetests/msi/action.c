@@ -233,7 +233,11 @@ static const char env_environment_dat[] =
     "Var29\t-MSITESTVAR23\t2\tOne\n"
     "Var30\t*MSITESTVAR100\t1\tOne\n"
     "Var31\t-=MSITESTVAR24\t[SERVNAME]\tOne\n"
-    "Var32\t-=MSITESTVAR25\t[bogus_prop]\tOne\n";
+    "Var32\t-=MSITESTVAR25\t[bogus_prop]\tOne\n"
+    "Var33\t=-MSITESTVAR26\t%MSITESTVAR1%\tOne\n"
+    "Var34\t=-MSITESTVAR27\t%MSITESTVAR1%;[~]\tOne\n"
+    "Var35\t=-MSITESTVAR28\t1\tOne\n"
+    "Var36\t=-MSITESTVAR29\t1;[~]\tOne\n";
 
 static const char service_install_dat[] =
     "ServiceInstall\tName\tDisplayName\tServiceType\tStartType\tErrorControl\t"
@@ -362,6 +366,24 @@ static const char sis_custom_action_dat[] =
     "CustomAction\tAction\n"
     "sis_immediate\t1\tcustom.dll\tsis_absent\n"
     "sis_deferred\t1025\tcustom.dll\tsis_present\n";
+
+static const char sco_install_exec_seq_dat[] =
+    "Action\tCondition\tSequence\n"
+    "s72\tS255\tI2\n"
+    "InstallExecuteSequence\tAction\n"
+    "CostInitialize\t\t800\n"
+    "FileCost\t\t900\n"
+    "CostFinalize\t\t1000\n"
+    "InstallValidate\t\t1400\n"
+    "InstallInitialize\t\t1500\n"
+    "sco_deferred\tNOT REMOVE\t1600\n"
+    "InstallFinalize\t\t6000\n";
+
+static const char sco_custom_action_dat[] =
+    "Action\tType\tSource\tTarget\n"
+    "s72\ti2\tS64\tS0\n"
+    "CustomAction\tAction\n"
+    "sco_deferred\t3073\tcustom.dll\tsco_system_owner\n";
 
 static const char rof_component_dat[] =
     "Component\tComponentId\tDirectory_\tAttributes\tCondition\tKeyPath\n"
@@ -2139,6 +2161,19 @@ static const msi_table sis_tables[] =
     ADD_TABLE(property)
 };
 
+static const msi_table sco_tables[] =
+{
+    ADD_TABLE(component),
+    ADD_TABLE(directory),
+    ADD_TABLE(feature),
+    ADD_TABLE(feature_comp),
+    ADD_TABLE(file),
+    ADD_TABLE(sco_install_exec_seq),
+    ADD_TABLE(sco_custom_action),
+    ADD_TABLE(media),
+    ADD_TABLE(property)
+};
+
 static const msi_table sr_tables[] =
 {
     ADD_TABLE(sr_component),
@@ -2504,6 +2539,18 @@ static void check_reg_str(HKEY prodkey, LPCSTR name, LPCSTR expected, BOOL bcase
     }
 }
 
+static void check_reg_str_type(HKEY key, const char *name, const char *expect, DWORD expect_type)
+{
+    char val[MAX_PATH] = "";
+    DWORD size = sizeof(val), type = REG_NONE;
+    LONG res;
+
+    res = RegQueryValueExA(key, name, NULL, &type, (BYTE *)val, &size);
+    ok(!res, "%s: got %ld\n", name, res);
+    ok(type == expect_type, "%s: got type %lu\n", name, type);
+    ok(!strcmp(val, expect), "%s: got %s\n", name, debugstr_a(val));
+}
+
 static void check_reg_multi(HKEY prodkey, const char *name, const char *expect, DWORD line)
 {
     char val[MAX_PATH];
@@ -2533,7 +2580,11 @@ static void check_reg_dword(HKEY prodkey, LPCSTR name, DWORD expected, BOOL todo
     res = RegQueryValueExA(prodkey, name, NULL, &type, (BYTE *)&val, &size);
     ok_(__FILE__, line)(!res, "Failed to query value, error %ld\n", res);
     ok_(__FILE__, line)(type == REG_DWORD, "Got wrong type %lu\n", type);
+#ifdef __LIBERNT__
+    todo_wine_if (todo && strcmp(name, "EstimatedSize"))
+#else
     todo_wine_if (todo)
+#endif
         ok_(__FILE__, line)(val == expected, "Expected %lu, got %lu\n", expected, val);
 }
 
@@ -4919,7 +4970,10 @@ static void test_write_registry_values(void)
     res = RegQueryValueExA(hkey, "Value7", NULL, NULL, NULL, NULL);
     ok(res == ERROR_FILE_NOT_FOUND, "got %ld\n", res);
 
-todo_wine {
+#ifndef __LIBERNT__
+todo_wine
+#endif
+{
     CHECK_REG_MULTI(hkey, "Value2", "one\0");
     CHECK_REG_MULTI(hkey, "Value3", "two\0");
 }
@@ -4981,6 +5035,15 @@ static void test_envvar(void)
     res = reg_set_str(env, "MSITESTVAR21", "1");
     ok(res == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %ld\n", res);
 
+    res = reg_set_str(env, "MSITESTVAR27", "0");
+    ok(res == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %ld\n", res);
+
+    res = RegSetValueExA(env, "MSITESTVAR28", 0, REG_EXPAND_SZ, (const BYTE *)"0", 2);
+    ok(res == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %ld\n", res);
+
+    res = reg_set_str(env, "MSITESTVAR29", "%MSITESTVAR1%");
+    ok(res == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %ld\n", res);
+
     MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
 
     r = MsiInstallProductA(msifile, NULL);
@@ -5027,6 +5090,11 @@ static void test_envvar(void)
     CHECK_REG_STR(env, "MSITESTVAR21", "1");
     CHECK_REG_STR(env, "MSITESTVAR24", "TestService");
     CHECK_REG_STR(env2, "MSITESTVAR100", "1");
+    check_reg_str_type(env, "MSITESTVAR3", "1", REG_SZ);
+    check_reg_str_type(env, "MSITESTVAR26", "%MSITESTVAR1%", REG_EXPAND_SZ);
+    check_reg_str_type(env, "MSITESTVAR27", "%MSITESTVAR1%;0", REG_EXPAND_SZ);
+    check_reg_str_type(env, "MSITESTVAR28", "1", REG_SZ);
+    check_reg_str_type(env, "MSITESTVAR29", "1;%MSITESTVAR1%", REG_EXPAND_SZ);
 
     res = reg_set_str(env, "MSITESTVAR22", "1");
     ok(res == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %ld\n", res);
@@ -5047,6 +5115,14 @@ static void test_envvar(void)
     CHECK_DEL_REG_STR_TODO(env, "MSITESTVAR17", "1");
     CHECK_DEL_REG_STR_TODO(env, "MSITESTVAR18", "1");
     CHECK_DEL_REG_STR(env, "MSITESTVAR23", "1");
+    check_reg_str_type(env, "MSITESTVAR27", "0", REG_SZ);
+    check_reg_str_type(env, "MSITESTVAR29", "%MSITESTVAR1%", REG_EXPAND_SZ);
+
+    res = RegDeleteValueA(env, "MSITESTVAR26");
+    ok(res == ERROR_FILE_NOT_FOUND, "Expected ERROR_FILE_NOT_FOUND, got %ld\n", res);
+
+    res = RegDeleteValueA(env, "MSITESTVAR28");
+    ok(res == ERROR_FILE_NOT_FOUND, "Expected ERROR_FILE_NOT_FOUND, got %ld\n", res);
 
     for (i = 1; i <= 23; i++)
     {
@@ -5062,6 +5138,9 @@ error:
     RegDeleteValueA(env, "MSITESTVAR1");
     RegDeleteValueA(env, "MSITESTVAR2");
     RegDeleteValueA(env, "MSITESTVAR21");
+    RegDeleteValueA(env, "MSITESTVAR27");
+    RegDeleteValueA(env, "MSITESTVAR28");
+    RegDeleteValueA(env, "MSITESTVAR29");
     RegCloseKey(env);
     RegCloseKey(env2);
 
@@ -5385,6 +5464,41 @@ static void test_install_services(void)
 
 error:
     delete_test_service("TestService");
+    delete_test_files();
+    DeleteFileA(msifile);
+}
+
+/* A deferred custom action marked no-impersonate runs in the system context */
+static void test_system_context_owner(void)
+{
+    SID_IDENTIFIER_AUTHORITY nt = { SECURITY_NT_AUTHORITY };
+    PSID admins;
+    BOOL admin = FALSE;
+    UINT r;
+
+    if (AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0,
+                                 &admins))
+    {
+        CheckTokenMembership(NULL, admins, &admin);
+        FreeSid(admins);
+    }
+    if (!admin)
+    {
+        skip("not an administrator\n");
+        return;
+    }
+
+    create_test_files();
+    create_database(msifile, sco_tables, ARRAY_SIZE(sco_tables));
+
+    MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+
+    r = MsiInstallProductA(msifile, NULL);
+    if (r == ERROR_INSTALL_PACKAGE_REJECTED)
+        skip("Not enough rights to perform tests\n");
+    else
+        ok(r == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %u\n", r);
+
     delete_test_files();
     DeleteFileA(msifile);
 }
@@ -6697,6 +6811,7 @@ START_TEST(action)
     test_start_stop_services();
     test_delete_services();
     test_install_services();
+    test_system_context_owner();
     test_self_registration();
     test_register_font();
     test_validate_product_id();

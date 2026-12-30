@@ -608,6 +608,104 @@ TestSystemStoreCommands(VOID)
     DeleteFileW(Saved);
 }
 
+static VOID
+TestSwitchCommand(
+    _In_ PCWSTR Command,
+    _In_ PCSTR Element,
+    _In_ BOOL SystemOnly,
+    _In_ PCSTR Invalid)
+{
+    static const PCWSTR Arguments[] = { L"", ENTRY, ENTRY L" maybe", ENTRY L" on on", L"maybe", L"on " ENTRY, L"{unknown} on" };
+    char Line[64];
+    UINT i;
+
+    trace("/%ls\n", Command);
+    ok_long(Run(L"/store \"%s\" /%s " ENTRY L" on", Store, Command), 0);
+    ok_output(DONE);
+    ok_long(Run(L"/store \"%s\" /enum " ENTRY, Store), 0);
+    sprintf(Line, "\n%-23s Yes\n", Element);
+    ok_contains(Line);
+
+    ok_long(Run(L"/store \"%s\" /%s " ENTRY L" OFF", Store, Command), 0);
+    ok_output(DONE);
+    ok_long(Run(L"/store \"%s\" /enum " ENTRY, Store), 0);
+    sprintf(Line, "\n%-23s No\n", Element);
+    ok_contains(Line);
+
+    ok_long(Run(L"/store \"%s\" /%s " ENTRY L" yes", Store, Command), 0);
+    ok_output(DONE);
+    ok_long(Run(L"/store \"%s\" /%s " ENTRY L" 0", Store, Command), 0);
+    ok_output(DONE);
+    ok_long(Run(L"/store \"%s\" /enum " ENTRY, Store), 0);
+    ok_contains(Line);
+
+    sprintf(Expected, "%s" RUN_HELP "The parameter is incorrect.\n", Invalid);
+    for (i = 0; i < ARRAYSIZE(Arguments); i++)
+    {
+        ok_long(Run(L"/store \"%s\" /%s %s", Store, Command, Arguments[i]), 1);
+        ok_output(Expected);
+    }
+
+    ok_long(Run(L"/store \"%s\" /%s " SECTOR L" on", Store, Command), SystemOnly ? 1 : 0);
+    ok_output(SystemOnly ? "This command can only modify a Windows Boot Loader entry.\nThe parameter is incorrect.\n" : DONE);
+    ok_long(Run(L"/store \"%s\" /%s " STARTUP L" on", Store, Command), 1);
+    ok_output("An error occurred while attempting to access the specified entry.\nThe system cannot find the file specified.\n");
+
+    /* Without an identifier the command changes the running system's entry, which this store does not hold */
+    ok_long(Run(L"/store \"%s\" /%s on", Store, Command), 1);
+    ok_output("An error occurred while attempting to access the specified entry.\nThe system cannot find the file specified.\n");
+}
+
+static VOID
+TestCurrentEntry(VOID)
+{
+    BOOL Debug;
+
+    ok_long(Run(L"/store \"%s\" /set debug on", Store), 1);
+    ok_output("An error occurred while attempting to reference the specified entry.\nThe system cannot find the file specified.\n");
+    ok_long(Run(L"/store \"%s\" /set {current} debug on", Store), 1);
+    ok_output("An error occurred while attempting to reference the specified entry.\nThe system cannot find the file specified.\n");
+
+    if (Run(L"/enum {current}") != 0)
+    {
+        skip("The running system has no entry in the system store\n");
+        return;
+    }
+    Debug = strstr(Output, "\ndebug                   Yes\n") != NULL;
+    strcpy(Expected, Output);
+    ok_long(Run(L"/debug %s", Debug ? L"on" : L"off"), 0);
+    ok_output(DONE);
+    ok_long(Run(L"/set debug %s", Debug ? L"on" : L"off"), 0);
+    ok_output(DONE);
+    if (Debug)
+    {
+        ok_long(Run(L"/enum {current}"), 0);
+        ok_output(Expected);
+    }
+}
+
+START_TEST(bcdedit_switches)
+{
+    WCHAR Temp[MAX_PATH];
+
+    GetSystemDirectoryW(Bcdedit, ARRAYSIZE(Bcdedit));
+    wcscat(Bcdedit, L"\\bcdedit.exe");
+    ok(GetTempPathW(ARRAYSIZE(Temp), Temp) != 0, "GetTempPathW failed: %lu\n", GetLastError());
+    _snwprintf(Store, ARRAYSIZE(Store), L"%sbcdedit_switches.bcd", Temp);
+
+    DeleteStore();
+    ok_long(Run(L"/createstore \"%s\"", Store), 0);
+    ok_long(Run(L"/store \"%s\" /create " ENTRY L" /d \"System\" /application osloader", Store), 0);
+    ok_long(Run(L"/store \"%s\" /create " SECTOR L" /d \"Sector\" /application bootsector", Store), 0);
+
+    TestSwitchCommand(L"debug", "debug", TRUE, "The parameters are not valid.\n");
+    TestSwitchCommand(L"bootdebug", "bootdebug", FALSE, "The parameters are not valid.\n");
+    TestSwitchCommand(L"ems", "ems", TRUE, "The specified EMS settings are not valid.\n");
+    TestSwitchCommand(L"bootems", "bootems", FALSE, "The specified EMS settings are not valid.\n");
+    TestCurrentEntry();
+    DeleteStore();
+}
+
 START_TEST(bcdedit)
 {
     WCHAR Temp[MAX_PATH];

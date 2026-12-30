@@ -463,6 +463,7 @@ co_IntPaintWindows(PWND Wnd, ULONG Flags, BOOL Recurse)
 
          if (Wnd->head.pti == PsGetCurrentThreadWin32Thread())
          {
+            IntLayeredPaintBegin(Wnd);
             if (Wnd->state & WNDS_SENDNCPAINT)
             {
                TempRegion = IntGetNCUpdateRgn(Wnd, TRUE);
@@ -499,6 +500,7 @@ co_IntPaintWindows(PWND Wnd, ULONG Flags, BOOL Recurse)
                   UserReleaseDC(Wnd, hDC, FALSE);
                }
             }
+            IntLayeredPaintEnd(hWnd);
          }
 
       }
@@ -750,6 +752,9 @@ IntInvalidateWindows(PWND Wnd, PREGION Rgn, ULONG Flags)
     */
 
    HadPaintMessage = IntIsWindowDirty(Wnd);
+
+   if (Flags & RDW_INVALIDATE)
+      IntLayeredDraw(Wnd);
 
    /*
     * Update the region and flags
@@ -1238,6 +1243,32 @@ IntFindWindowToRepaint(PWND Window, PTHREADINFO Thread)
    return Window;
 }
 
+/* The desktop thread owns the window of every desktop, not only of the one it is on */
+static PWND
+IntFindDesktopToRepaint(PTHREADINFO Thread)
+{
+   PUSER_SESSION Session = UserGetDesktopThreadSession(Thread);
+   PLIST_ENTRY Head, Entry;
+   PDESKTOP Desktop;
+   PWND Window;
+
+   ASSERT(UserIsEnteredExclusive());
+   if (Session == NULL || Session->InputWindowStation == NULL)
+      return NULL;
+
+   Head = &Session->InputWindowStation->DesktopListHead;
+   for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
+   {
+      Desktop = CONTAINING_RECORD(Entry, DESKTOP, ListEntry);
+      if (Desktop->pDeskInfo == NULL || Desktop->pDeskInfo->spwnd == NULL)
+         continue;
+      Window = IntFindWindowToRepaint(Desktop->pDeskInfo->spwnd, Thread);
+      if (Window != NULL)
+         return Window;
+   }
+   return NULL;
+}
+
 //
 // Internal painting of windows.
 //
@@ -1286,6 +1317,8 @@ IntGetPaintMessage(
 
    StartWnd = UserGetDesktopWindow();
    PaintWnd = IntFindWindowToRepaint(StartWnd, Thread);
+   if (PaintWnd == NULL && Thread->cPaintsReady)
+      PaintWnd = IntFindDesktopToRepaint(Thread);
 
    Message->hwnd = PaintWnd ? UserHMGetHandle(PaintWnd) : NULL;
 
@@ -1331,6 +1364,49 @@ IntGetPaintMessage(
    return TRUE;
 }
 
+/* As on Windows 11, the full content of a visible window ignores the coordinates and the clip region of the target */
+static BOOL
+IntPrintCopy(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc, UINT nFlags)
+{
+    const BOOL Full = (nFlags & PW_RENDERFULLCONTENT) != 0;
+    BOOL Ret;
+
+    if (Full)
+    {
+        if (!NtGdiSaveDC(hdcDest))
+            return FALSE;
+        IntGdiCleanDC(hdcDest);
+    }
+    if (hdcSrc != NULL)
+        Ret = NtGdiBitBlt(hdcDest, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, SRCCOPY | NOMIRRORBITMAP, CLR_INVALID, 0);
+    else
+        Ret = NtGdiPatBlt(hdcDest, 0, 0, cx, cy, BLACKNESS);
+    if (Full)
+        NtGdiRestoreDC(hdcDest, -1);
+    return Ret;
+}
+
+static BOOL
+IntPrintWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc)
+{
+    HDC hdcMem = NtGdiCreateCompatibleDC(hdcSrc);
+    HBITMAP hbmMem = NtGdiCreateCompatibleBitmap(hdcSrc, cx, cy), hbmOld;
+    BOOL Ret = FALSE;
+
+    if (hdcMem != NULL && hbmMem != NULL)
+    {
+        hbmOld = NtGdiSelectBitmap(hdcMem, hbmMem);
+        Ret = IntGdiCopyWindowContent(hdcMem, cx, cy, hdcSrc, xSrc, ySrc) &&
+              IntPrintCopy(hdcDest, cx, cy, hdcMem, 0, 0, PW_RENDERFULLCONTENT);
+        NtGdiSelectBitmap(hdcMem, hbmOld);
+    }
+    if (hbmMem != NULL)
+        GreDeleteObject(hbmMem);
+    if (hdcMem != NULL)
+        IntGdiDeleteDC(hdcMem, FALSE);
+    return Ret;
+}
+
 BOOL
 FASTCALL
 co_IntPrintWindow(
@@ -1339,10 +1415,11 @@ co_IntPrintWindow(
     UINT nFlags)
 {
     HDC hdcSrc;
-    PWND pwndRoot;
+    PWND pwndRoot, pwndAside;
     INT cx, cy, xSrc, ySrc;
     BOOL Ret = FALSE;
     BOOL Redirected = FALSE;
+    BOOL Layered, Bare, Protected;
     USER_REFERENCE_ENTRY RootRef;
 
     ASSERT(UserIsEnteredExclusive());
@@ -1364,11 +1441,12 @@ co_IntPrintWindow(
        ySrc = 0;
     }
 
-    /* TODO: PW_RENDERFULLCONTENT does not capture DirectComposition or flip-model swap chain content */
     pwndRoot = UserGetAncestor(pwnd, GA_ROOT);
+    Layered = pwndRoot != NULL && IntIsUpdateLayeredWindow(pwndRoot);
 
     /* Without composition the window paints into a backing of its own, so windows above it do not show through */
-    if (pwndRoot != NULL && !IntCompositionIsEnabled() && IntIsWindowVisible(pwnd))
+    if (pwndRoot != NULL && IntIsWindowVisible(pwnd) &&
+        (Layered ? !(nFlags & PW_RENDERFULLCONTENT) : !IntCompositionIsEnabled()))
     {
         UserRefObjectCo(pwndRoot, &RootRef);
         Redirected = IntCompositionBeginPrintRedirect(pwndRoot);
@@ -1377,24 +1455,57 @@ co_IntPrintWindow(
     }
 
     co_UserRedrawWindow(pwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    if (Redirected && Layered && !IntLayeredMergePrint(pwndRoot))
+        ERR("The picture of layered window %p misses what it painted\n", UserHMGetHandle(pwndRoot));
 
-    if (!NtGdiPatBlt(hdcBlt, 0, 0, cx, cy, BLACKNESS))
+    Bare = pwndRoot != NULL && IntCompositionIsEnabled() && IntCompositionHasNoRedirectionBitmap(pwndRoot);
+    Protected = pwndRoot != NULL && IntGetWindowDisplayAffinity(pwndRoot) != WDA_NONE;
+    if (Protected && !Bare && !(nFlags & PW_RENDERFULLCONTENT) && IntIsWindowVisible(pwnd) &&
+        pwnd->head.pti->ppi != PsGetCurrentProcessWin32Process())
+    {
+        Ret = TRUE;
+    }
+    else if ((nFlags & PW_RENDERFULLCONTENT) && (cx <= 0 || cy <= 0) && IntIsWindowVisible(pwnd))
+    {
+        Ret = FALSE;
+    }
+    else if (!IntPrintCopy(hdcBlt, cx, cy, NULL, 0, 0, IntIsWindowVisible(pwnd) ? nFlags : 0))
     {
         Ret = FALSE;
     }
     /* FIXME: Windows 11 still sends WM_NCPAINT and WM_PAINT to a hidden window before leaving its area black */
     else if (!IntIsWindowVisible(pwnd) ||
-             (pwndRoot != NULL && IntGetWindowDisplayAffinity(pwndRoot) != WDA_NONE))
+             (Protected && (Bare || (nFlags & PW_RENDERFULLCONTENT))))
     {
         Ret = TRUE;
+    }
+    else if ((pwndAside = IntLayeredGetAside(pwnd)) != NULL && !(Redirected && pwndAside == pwndRoot))
+    {
+        RECTL Part;
+
+        RECTL_vSetRect(&Part, xSrc, ySrc, xSrc + cx, ySrc + cy);
+        RECTL_vOffsetRect(&Part, pwnd->rcWindow.left - pwndAside->rcWindow.left,
+                          pwnd->rcWindow.top - pwndAside->rcWindow.top);
+        Ret = IntLayeredPrintAside(pwndAside, hdcBlt, &Part);
     }
     else
     {
         hdcSrc = UserGetDCEx(pwnd, NULL, DCX_CACHE | DCX_WINDOW);
         if (hdcSrc != NULL)
         {
-            Ret = NtGdiBitBlt(hdcBlt, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, SRCCOPY, CLR_INVALID, 0);
-            UserReleaseDC(pwnd, hdcSrc, FALSE);
+            if ((nFlags & PW_RENDERFULLCONTENT) && IntCompositionIsEnabled())
+                Ret = IntPrintWindowContent(hdcBlt, cx, cy, hdcSrc, xSrc, ySrc);
+            /* The wait for the compositor released the lock: the window can be protected or closed now */
+            if (IntWindowFromDCEx(hdcSrc, DCX_WINDOW) == UserHMGetHandle(pwnd))
+            {
+                PWND Root = UserGetAncestor(pwnd, GA_ROOT);
+
+                Protected = Root != NULL && IntGetWindowDisplayAffinity(Root) != WDA_NONE;
+                if (!Ret)
+                    Ret = Bare || (Protected && (nFlags & PW_RENDERFULLCONTENT)) ||
+                          IntPrintCopy(hdcBlt, cx, cy, hdcSrc, xSrc, ySrc, nFlags);
+                UserReleaseDC(pwnd, hdcSrc, FALSE);
+            }
         }
     }
 
@@ -1402,7 +1513,8 @@ co_IntPrintWindow(
     {
         IntCompositionEndPrintRedirect(pwndRoot);
         /* The redirected paint used up the window's update region; the screen still needs its own */
-        co_UserRedrawWindow(pwndRoot, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        if (!Layered)
+            co_UserRedrawWindow(pwndRoot, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
         UserDerefObjectCo(pwndRoot);
     }
 
@@ -1550,6 +1662,7 @@ IntBeginPaint(PWND Window, PPAINTSTRUCT Ps)
    BOOL Erase = FALSE, bParentDC;
 
    co_UserHideCaret(Window);
+   IntLayeredPaintBegin(Window);
 
    Window->state2 |= WNDS2_STARTPAINT;
    Window->state &= ~WNDS_PAINTNOTPROCESSED;
@@ -1601,6 +1714,7 @@ IntBeginPaint(PWND Window, PPAINTSTRUCT Ps)
                              DCX_INTERSECTRGN | DCX_USESTYLE);
    if (!Ps->hdc)
    {
+      IntLayeredPaintEnd(UserHMGetHandle(Window));
       return NULL;
    }
 
@@ -1690,6 +1804,7 @@ IntEndPaint(PWND Wnd, PPAINTSTRUCT Ps)
 
    Wnd->state2 &= ~(WNDS2_WMPAINTSENT|WNDS2_STARTPAINT);
 
+   IntLayeredPaintEnd(UserHMGetHandle(Wnd));
    co_UserShowCaret(Wnd);
 
    /* Close the composition paint bracket. */
@@ -2320,8 +2435,8 @@ UserDrawCaptionText(
       r.right -= UserGetSystemMetrics(SM_CYCAPTION) - 1;
       if ((pWnd->style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX)) && !(pWnd->ExStyle & WS_EX_TOOLWINDOW))
       {
-         r.right -= UserGetSystemMetrics(SM_CXSIZE) + 1;
-         r.right -= UserGetSystemMetrics(SM_CXSIZE) + 1;
+         r.right -= UserGetSystemMetrics(SM_CYSIZE) + 1;
+         r.right -= UserGetSystemMetrics(SM_CYSIZE) + 1;
       }
    }
 

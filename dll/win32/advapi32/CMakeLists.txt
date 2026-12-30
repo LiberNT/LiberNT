@@ -3,17 +3,17 @@ spec2def(advapi32.dll advapi32.spec ADD_IMPORTLIB)
 add_definitions(-D_ADVAPI32_)
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers/ksecdd
-    ${REACTOS_SOURCE_DIR}/sdk/lib/cryptlib
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers/ksecdd
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/cryptlib
     ${CMAKE_CURRENT_BINARY_DIR})
 
 add_rpc_files(client
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/eventlogrpc.idl
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/lsa.idl
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/seclogon.idl
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/svcctl.idl
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/winreg.idl)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/eventlogrpc.idl
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/lsa.idl
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/seclogon.idl
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/svcctl.idl
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/winreg.idl)
 
 list(APPEND SOURCE
     misc/appmgmt.c
@@ -21,6 +21,7 @@ list(APPEND SOURCE
     misc/dllmain.c
     misc/encryption.c
     misc/evntrace.c
+    misc/tracecallback.c
     misc/hwprofiles.c
     misc/logon.c
     misc/msi.c
@@ -43,6 +44,7 @@ list(APPEND SOURCE
     service/rpc.c
     service/scm.c
     service/sctrl.c
+    service/svcsecurity.c
     service/winreg.c
     token/token.c
     wine/cred.c
@@ -77,6 +79,7 @@ target_compile_definitions(win32_registry_hkcr PRIVATE _KERNEL32_ UNICODE _UNICO
 # This static library is for kernelbase and vista APIs in kernel32
 add_library(win32_registry STATIC
     reg/reg.c
+    reg/regtx.c
 )
 
 add_dependencies(win32_registry advapi32_rpc_headers xdk)
@@ -95,4 +98,4 @@ target_link_libraries(advapi32 etwtrace)
 add_delay_importlibs(advapi32 cryptsp netapi32 secur32 user32 userenv)
 add_importlibs(advapi32 sechost kernelbase rpcrt4 msvcrt kernel32 ntdll)
 add_pch(advapi32 advapi32.h "${PCH_SKIP_SOURCE}")
-add_cd_file(TARGET advapi32 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET advapi32 DESTINATION libernt/system32 FOR all)

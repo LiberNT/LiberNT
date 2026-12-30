@@ -1,0 +1,16 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_SERVICE_START   "запуск"
+    IDS_SERVICE_STOP    "зупинка"
+    IDS_SERVICE_PAUSE   "призупинення"
+    IDS_SERVICE_RESUME  "відновлення"
+    IDS_SERVICE_RUNNING "Виконується"
+    IDS_SERVICE_STOPPED "Зупинено"
+    IDS_SERVICE_PAUSED  "Призупинено"
+    IDS_RECOVERY_NONE        "Не виконувати жодних дій"
+    IDS_RECOVERY_RESTART     "Перезапустити службу"
+    IDS_RECOVERY_REBOOT      "Перезавантажити комп'ютер"
+    IDS_RECOVERY_RUN_COMMAND "Запустити налаштовану програму відновлення"
+END

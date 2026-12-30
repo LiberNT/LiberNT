@@ -75,11 +75,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_SETCOMPOSITORSOURCEOWNER_PACKET, Generation) == 40);
  */
 PFILE_OBJECT   g_DxgkrnlFileObject   = NULL;
 PDEVICE_OBJECT g_DxgkrnlDeviceObject = NULL;
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_XPDM)
-static NTSTATUS g_WddmBridgeStatus = STATUS_NOT_SUPPORTED;
-#else
 static NTSTATUS g_WddmBridgeStatus = STATUS_DEVICE_NOT_CONNECTED;
-#endif
 static REACTOS_WIN32K_DXGKRNL_INTERFACE g_DxgkrnlInterface;
 static BOOLEAN g_DxgkrnlInterfaceValid = FALSE;
 static ULONG g_DxgkrnlInterfaceVersion = 0;
@@ -638,7 +634,7 @@ WddmBridgeInit(VOID)
      */
     ExchangeIn.Version = DXGKRNL_INTERFACE_VERSION_CURRENT;
     ExchangeIn.Size = DXGKRNL_INTERFACE_VERSION_CURRENT_SIZE;
-    ExchangeIn.ConfiguredWddmLevel = REACTOS_WDDM_TARGET_LEVEL;
+    ExchangeIn.ConfiguredWddmLevel = LIBERNT_WDDM_TARGET_LEVEL;
     RtlZeroMemory(&ExchangeOut, sizeof(ExchangeOut));
     Status = WddmBridgeSendIoctlToDevice(DeviceObject, IOCTL_DXGKRNL_EXCHANGE_INTERFACE, &ExchangeIn, sizeof(ExchangeIn), &ExchangeOut, sizeof(ExchangeOut), &Information);
 
@@ -728,7 +724,7 @@ WddmBridgeInit(VOID)
         Status = STATUS_INVALID_DEVICE_STATE;
     }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (NT_SUCCESS(Status) &&
         (ExchangeOut.RxgkIntPfnMakeResident == NULL ||
          ExchangeOut.RxgkIntPfnEvict == NULL ||
@@ -763,7 +759,7 @@ WddmBridgeInit(VOID)
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     if (NT_SUCCESS(Status) &&
         ExchangeIn.Version >= DXGKRNL_INTERFACE_VERSION_7 &&
         (ExchangeOut.RxgkIntPfnGetDwmVerticalBlankEvent == NULL ||
@@ -773,7 +769,7 @@ WddmBridgeInit(VOID)
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1105)
     if (NT_SUCCESS(Status) &&
         ExchangeIn.Version >= DXGKRNL_INTERFACE_VERSION_3 &&
         ExchangeOut.RxgkIntPfnCreateAllocation2 == NULL)
@@ -789,7 +785,7 @@ WddmBridgeInit(VOID)
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     if (NT_SUCCESS(Status) &&
         ExchangeIn.Version >= DXGKRNL_INTERFACE_VERSION_4 &&
         ExchangeOut.RxgkIntPfnGetAllocationPriority == NULL)
@@ -915,6 +911,33 @@ WddmBridgeValidateSharedResourceOwner(
     Packet.AdapterLuidHighPart = AdapterLuid->HighPart;
     return WddmBridgeSendIoctl(IOCTL_RXGK_VALIDATESHAREDRESOURCEOWNER,
                                &Packet, sizeof(Packet), NULL, 0);
+}
+
+NTSTATUS
+WddmBridgeResolveSharedResourceNtHandle(
+    _In_ HANDLE NtHandle,
+    _Out_ PULONG GlobalShare)
+{
+    RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET Packet;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    ASSERT(GlobalShare != NULL);
+    *GlobalShare = 0;
+    if (NtHandle == NULL)
+        return STATUS_INVALID_HANDLE;
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET_V1_SIZE;
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.NtHandle = (ULONGLONG)(ULONG_PTR)NtHandle;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE,
+                                                &Packet, sizeof(Packet), &Packet, sizeof(Packet), &Information);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Information != sizeof(Packet) || Packet.GlobalShareHandle == 0)
+        return STATUS_INVALID_HANDLE;
+    *GlobalShare = Packet.GlobalShareHandle;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -1077,7 +1100,7 @@ WddmBridgeIsExpectedControlStatus(
         return TRUE;
     if (IoControlCode == IOCTL_D3DKMT_PUBLIC_OPERATION && (Status == STATUS_INVALID_HANDLE || Status == STATUS_INVALID_PARAMETER || Status == STATUS_GRAPHICS_VAIL_STATE_CHANGED))
         return TRUE;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     if (Status == STATUS_NOT_IMPLEMENTED &&
         (IoControlCode == IOCTL_D3DKMT_CREATEHWCONTEXT ||
          IoControlCode == IOCTL_D3DKMT_DESTROYHWCONTEXT))

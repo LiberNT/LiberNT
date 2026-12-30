@@ -380,7 +380,7 @@ DxgkpBlockListFindStrings(
     if (ValueInfo == NULL)
     {
         ZwClose(Key);
-        return Status;
+        return STATUS_INSUFFICIENT_RESOURCES;
     }
 
     for (ValueIndex = 0; ValueIndex < KeyInfo.Values; ValueIndex++)

@@ -149,6 +149,7 @@ GetBuiltinAdministratorName(
 static LONG
 AddTimeZoneItem(
     IN HKEY hZoneKey,
+    IN PCWSTR KeyName,
     IN PVOID Context)
 {
     PTIMEZONE_LIST List = (PTIMEZONE_LIST)Context;
@@ -157,6 +158,8 @@ AddTimeZoneItem(
     REG_TZI_FORMAT TimeZoneInfo;
     ULONG DescriptionSize = sizeof(Item.Description);
     LONG Error;
+
+    UNREFERENCED_PARAMETER(KeyName);
 
     ZeroMemory(&Item, sizeof(Item));
     Error = QueryTimeZoneData(hZoneKey,

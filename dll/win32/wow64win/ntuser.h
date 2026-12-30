@@ -763,7 +763,7 @@ W32KAPI LRESULT WINAPI NtUserCallNextHookEx( HHOOK hhook, INT code, WPARAM wpara
 W32KAPI BOOL    WINAPI NtUserCallMsgFilter( MSG *msg, INT code );
 W32KAPI ULONG_PTR WINAPI NtUserCallNoParam( ULONG code );
 W32KAPI ULONG_PTR WINAPI NtUserCallOneParam( ULONG_PTR arg, ULONG code );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 W32KAPI DWORD WINAPI NtUserCallHwndLock( HWND hwnd, DWORD code );
 #endif
 W32KAPI ULONG_PTR WINAPI NtUserCallTwoParam( ULONG_PTR arg1, ULONG_PTR arg2, ULONG code );
@@ -780,7 +780,7 @@ W32KAPI INT     WINAPI NtUserCopyAcceleratorTable( HACCEL src, ACCEL *dst, INT c
 W32KAPI INT     WINAPI NtUserCountClipboardFormats(void);
 W32KAPI HACCEL  WINAPI NtUserCreateAcceleratorTable( ACCEL *table, INT count );
 W32KAPI BOOL    WINAPI NtUserCreateCaret( HWND hwnd, HBITMAP bitmap, int width, int height );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 W32KAPI HDESK   WINAPI NtUserCreateDesktop( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *device,
                                             DEVMODEW *devmode, DWORD flags, ACCESS_MASK access );
 #endif
@@ -890,6 +890,14 @@ W32KAPI BOOL    WINAPI NtUserGetPointerInfoList( UINT32 id, POINTER_INPUT_TYPE t
                                                  UINT32 *entry_count, UINT32 *pointer_count, void *pointer_info );
 W32KAPI BOOL    WINAPI NtUserGetPointerType( UINT32 id, POINTER_INPUT_TYPE *type );
 W32KAPI BOOL    WINAPI NtUserGetPointerDeviceRects( HANDLE handle, RECT *device_rect, RECT *display_rect );
+W32KAPI BOOL    WINAPI NtUserDrainThreadCoreMessagingCompletions2( HWND hwnd, void *context, DWORD count );
+W32KAPI BOOL    WINAPI NtUserDelegateInput( DWORD thread, void *callback, void *context, HWND hwnd, UINT flags, ULONG reserved );
+W32KAPI BOOL    WINAPI NtUserHandleDelegatedInput( const MSG *msg, UINT action );
+W32KAPI HANDLE  WINAPI NtUserInitThreadCoreMessagingIocp2( HWND hwnd, DWORD *reserved );
+W32KAPI DWORD   WINAPI NtUserScheduleDispatchNotification( HWND hwnd, LPARAM lparam, DWORD flags, DWORD reserved, DWORD type );
+W32KAPI BOOL    WINAPI NtUserGetPointerInputTransform( UINT32 id, UINT32 count, INPUT_TRANSFORM *transform );
+W32KAPI BOOL    WINAPI NtUserGetRawPointerDeviceData( UINT32 id, UINT32 history, UINT32 count,
+                                                      POINTER_DEVICE_PROPERTY *properties, LONG *values );
 W32KAPI INT     WINAPI NtUserGetPriorityClipboardFormat( UINT *list, INT count );
 W32KAPI BOOL    WINAPI NtUserGetProcessDefaultLayout( ULONG *layout );
 W32KAPI ULONG   WINAPI NtUserGetProcessDpiAwarenessContext( HANDLE process );
@@ -904,7 +912,7 @@ W32KAPI UINT    WINAPI NtUserGetRegisteredRawInputDevices( RAWINPUTDEVICE *devic
 W32KAPI BOOL    WINAPI NtUserGetScrollBarInfo( HWND hwnd, LONG id, SCROLLBARINFO *info );
 W32KAPI ULONG   WINAPI NtUserGetSystemDpiForProcess( HANDLE process );
 W32KAPI HMENU   WINAPI NtUserGetSystemMenu( HWND hwnd, BOOL revert );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 W32KAPI HDESK   WINAPI NtUserGetThreadDesktop( DWORD thread, HDESK console_desktop );
 #else
 W32KAPI HDESK   WINAPI NtUserGetThreadDesktop( DWORD thread );
@@ -983,7 +991,6 @@ W32KAPI BOOL    WINAPI NtUserRemoveClipboardFormatListener( HWND hwnd );
 W32KAPI BOOL    WINAPI NtUserRemoveMenu( HMENU menu, UINT id, UINT flags );
 W32KAPI HANDLE  WINAPI NtUserRemoveProp( HWND hwnd, const WCHAR *str );
 W32KAPI BOOL    WINAPI NtUserReplyMessage( LRESULT result );
-W32KAPI INT     WINAPI NtUserScheduleDispatchNotification( HWND hwnd );
 W32KAPI BOOL    WINAPI NtUserScrollDC( HDC hdc, INT dx, INT dy, const RECT *scroll, const RECT *clip,
                                        HRGN ret_update_rgn, RECT *update_rect );
 W32KAPI INT     WINAPI NtUserScrollWindowEx( HWND hwnd, INT dx, INT dy, const RECT *rect,
@@ -1245,7 +1252,7 @@ static inline BOOL NtUserGetMenuInfo( HMENU menu, MENUINFO *info )
     return NtUserCallTwoParam( HandleToUlong(menu), (ULONG_PTR)info, NtUserCallTwoParam_GetMenuInfo );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 W32KAPI BOOL WINAPI NtUserGetMonitorInfo( HMONITOR monitor, MONITORINFO *info );
 #else
 static inline BOOL NtUserGetMonitorInfo( HMONITOR monitor, MONITORINFO *info )
@@ -1259,7 +1266,7 @@ static inline INT NtUserGetSystemMetricsForDpi( INT index, UINT dpi )
     return NtUserCallTwoParam( index, dpi, NtUserCallTwoParam_GetSystemMetricsForDpi );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 W32KAPI HMONITOR WINAPI NtUserMonitorFromPoint( POINT point, DWORD flags );
 W32KAPI HMONITOR WINAPI NtUserMonitorFromRect( const RECT *rect, DWORD flags );
 #else
@@ -1579,7 +1586,7 @@ static inline BOOL NtUserMirrorRgn( HWND hwnd, HRGN hrgn )
     return NtUserCallHwndParam( hwnd, HandleToUlong(hrgn), NtUserCallHwndParam_MirrorRgn );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 W32KAPI HMONITOR WINAPI NtUserMonitorFromWindow( HWND hwnd, DWORD flags );
 #else
 static inline HMONITOR NtUserMonitorFromWindow( HWND hwnd, DWORD flags )

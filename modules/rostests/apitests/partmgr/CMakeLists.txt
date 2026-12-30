@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    DiskStatistics.c
     DriveLayout.c
     LogicalDrives.c
     PhysicalDriveRaw.c

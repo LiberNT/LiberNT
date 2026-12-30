@@ -298,6 +298,8 @@ struct _BTreeKey
 
 /* Private macros */
 #define NTFS_METADATA_BLOCK_SIZE 4096u
+#define NTFS_MAX_ATTRIBUTE_LIST_LENGTH (256u * 1024u)
+#define NTFS_UPCASE_CHARACTERS 65536u
 #define BytesPerCluster(Volume) (Volume->BytesPerSector * Volume->SectorsPerCluster)
 
 #define FileRef(Key) ((Key)->Entry->Data.Directory.IndexedFile)
@@ -642,6 +644,7 @@ public:
 
     ULONGLONG AllocationLimit = 0;
     ULONGLONG ReservedClusters = 0;
+    ULONGLONG StorageReserveClusters = 0;
     BOOLEAN ReservedClustersKnown = FALSE;
 
     /* Clear bits of $Bitmap, counted once and kept by every allocation and release */
@@ -781,10 +784,10 @@ public:
         _Out_ PNtfsVolumeInformation Information);
 
     ULONGLONG
-    GetReservedClusters();
+    GetReservedClusters(_Out_opt_ PULONGLONG StorageReserve = nullptr);
 
     ULONGLONG
-    ComputeReservedClusters();
+    ComputeReservedClusters(_Out_ PULONGLONG StorageReserve);
 
     ULONGLONG
     GetJournalReserveClusters();
@@ -1081,6 +1084,8 @@ NtfsResidentAllocatedSize(_In_ ULONGLONG DataLength)
     return (DataLength + 7) & ~(ULONGLONG)7;
 }
 
+struct NTFS_STREAM_SEGMENT;
+
 typedef class FileRecord
 {
 public:
@@ -1095,6 +1100,12 @@ public:
     ~FileRecord();
 
     NTSTATUS RefreshFrom(_In_ const FileRecord& Record);
+
+    NTSTATUS
+    CheckDurableState() const
+    {
+        return DurableStateUnknown ? STATUS_FILE_CORRUPT_ERROR : STATUS_SUCCESS;
+    }
 
     // ./find.cpp
     ULONGLONG SecurityAttributeStamp();
@@ -1219,8 +1230,18 @@ public:
     NTSTATUS
     TouchDirectory();
 
+    BOOLEAN
+    NamesAreOutdated();
+
     NTSTATUS
-    StampChangeTime();
+    RefreshNames();
+
+    NTSTATUS
+    StampChangeTime(
+        _In_ BOOLEAN MarkChanged);
+
+    UINT32
+    SecurityChangeFields() const;
 
     // ./write.cpp
     NTSTATUS
@@ -1235,6 +1256,24 @@ public:
 
     NTSTATUS
     DeleteNamedDataStream(_In_ PWSTR StreamName);
+
+    NTSTATUS
+    CollectStreamSegments(
+        _In_ PWSTR StreamName,
+        _Outptr_ NTFS_STREAM_SEGMENT** Segments,
+        _Out_ PULONG SegmentCount);
+
+    NTSTATUS
+    RemoveStreamFromBase(
+        _In_ PWSTR StreamName,
+        _In_reads_(SegmentCount) const NTFS_STREAM_SEGMENT* Segments,
+        _In_ ULONG SegmentCount);
+
+    NTSTATUS
+    RemoveStreamFromExtensions(
+        _In_ PWSTR StreamName,
+        _In_reads_(SegmentCount) const NTFS_STREAM_SEGMENT* Segments,
+        _In_ ULONG SegmentCount);
 
     NTSTATUS
     SetFileDataSize(_In_ AttributeType AttrType,
@@ -1335,6 +1374,8 @@ private:
     ULONG MappingReserve = 0;
     PUCHAR AttributeListData = NULL;
     ULONG AttributeListLength = 0;
+    PDataRun DurableListRuns = NULL;
+    PDataRun StagedListRuns = NULL;
     UINT32 AutomaticTimestampMask =
         NTFS_AUTOMATIC_TIMESTAMP_FIELDS;
     BOOLEAN FileNameUpdatesDeferred = FALSE;
@@ -1345,6 +1386,7 @@ private:
     ULONG PendingEaInformation = 0;
     ULONG PendingReparseTag = 0;
     ULONG PendingStorageFlags = 0;
+    BOOLEAN DurableStateUnknown = FALSE;
     UCHAR WofProbeState = 0; /* 0 unknown, 1 absent/non-file, 2 present, 3 backed by a WIM and parsed on each read */
     ULONG WofAlgorithm = 0;
     ULONG WofChunkSize = 0;
@@ -1385,6 +1427,9 @@ private:
 
     void
     ClearDataRunCache();
+
+    void
+    ClearMovedDataRuns();
 
     NTSTATUS
     LoadAttributeList();
@@ -1522,6 +1567,18 @@ private:
     RemoveListedAttribute(_In_ PAttribute TargetAttribute);
 
     NTSTATUS
+    StageAttributeList(
+        _In_reads_bytes_(Length) PUCHAR List,
+        _In_ ULONG Length);
+
+    void
+    SettleAttributeList(
+        _In_ BOOLEAN Written);
+
+    void
+    ForgetAttributeListRuns();
+
+    NTSTATUS
     ReplaceAttributeList(
         _In_reads_bytes_(NewLength) PUCHAR NewList,
         _In_ ULONG NewLength);
@@ -1592,7 +1649,8 @@ private:
                         _In_ ULONGLONG Offset,
                         _In_ ULONGLONG NewDataSize,
                         _In_ ULONGLONG RequestedAllocationSize,
-                        _In_opt_ NTFS_TRANSFER_RESIDENT_WRITE *Transfer = NULL, _In_opt_ void *Context = NULL);
+                        _In_opt_ NTFS_TRANSFER_RESIDENT_WRITE *Transfer = NULL, _In_opt_ void *Context = NULL,
+                        _Out_opt_ PDataRun *IndexRuns = NULL);
 
     NTSTATUS
     ExtendNonResidentData(_In_ PAttribute TargetAttribute,
@@ -1699,18 +1757,38 @@ private:
                          _In_ ULONG Length,
                          _In_ ULONGLONG Offset);
     NTSTATUS
-    ShrinkCompressedUnits(_Inout_ PAttribute* Attribute,
-                          _In_ ULONGLONG NewSize);
+    UndoCompressedGrowth(_In_opt_ PWSTR StreamName,
+                         _In_ ULONGLONG OldDataSize,
+                         _In_ ULONGLONG OldClusters);
+    NTSTATUS
+    SetCompressedUnits(_Inout_ PAttribute* Attribute,
+                       _In_ ULONGLONG NewSize,
+                       _In_ ULONGLONG ReservedClusters);
+    NTSTATUS
+    ReserveCompressedData(_In_opt_ PWSTR StreamName,
+                          _In_ ULONGLONG NewAllocationSize);
     NTSTATUS
     ResizeCompressedData(_In_opt_ PWSTR StreamName,
-                         _In_ ULONGLONG NewSize);
+                         _In_ ULONGLONG NewSize,
+                         _In_ ULONGLONG ReservedClusters = 0);
     NTSTATUS
     PromoteResidentCompressedData(_In_ PAttribute TargetAttribute,
                                   _In_opt_ PUCHAR Buffer,
                                   _In_ ULONG Length,
                                   _In_ ULONGLONG Offset,
-                                  _In_ ULONGLONG NewDataSize);
+                                  _In_ ULONGLONG NewDataSize,
+                                  _In_ ULONGLONG ReservedClusters = 0);
 } *PFileRecord;
+
+#define NTFS_FILE_RECORD_OPERATION(Fr) \
+    do { \
+        PFileRecord OperationRecord_ = reinterpret_cast<PFileRecord>(Fr); \
+        NTSTATUS OperationStatus_ = OperationRecord_ \
+            ? OperationRecord_->CheckDurableState() \
+            : STATUS_INVALID_PARAMETER; \
+        if (!NT_SUCCESS(OperationStatus_)) \
+            return OperationStatus_; \
+    } while (0)
 
 struct FileRecordExtentCacheEntry
 {
@@ -1820,7 +1898,8 @@ public:
     NTSTATUS
     FindNextFile(_In_  PFileRecord File,
                  _In_  PWCHAR FileName,
-                 _Out_ PULONGLONG FileRecordNumber);
+                 _Out_ PULONGLONG FileRecordNumber,
+                 _In_  BOOLEAN CanonicalizeName = FALSE);
 
     // ./get.cpp
     NTSTATUS
@@ -1927,7 +2006,8 @@ private:
         _In_ ULONG ListBytes,
         _In_ BOOLEAN ListInternal,
         _In_ ULONG RecordSize,
-        _In_ ULONGLONG AllocationUnit);
+        _In_ ULONGLONG AllocationUnit,
+        _Out_opt_ PBOOLEAN PublishAttempted = NULL);
 
     static NTSTATUS
     PlaceIndexAllocationInExtension(
@@ -1940,13 +2020,78 @@ private:
         _In_ ULONG RootValueLength);
 
     NTSTATUS
-    ReleaseEmptyIndexNode(
+    FindIndexLeafPath(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ const IndexSearchKey* PathKey,
+        _In_ ULONG RecordSize,
+        _In_ ULONGLONG AllocationUnit,
+        _Out_writes_bytes_(RecordSize) PUCHAR Image,
+        _Out_writes_bytes_(PathCapacity * sizeof(ULONGLONG)) ULONGLONG* Path,
+        _In_ ULONG PathCapacity,
+        _Out_ PULONG PathCount);
+
+    NTSTATUS
+    ReplaceIndexSeparator(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ BOOLEAN ViewIndex,
+        _In_ ULONG RecordSize,
+        _In_ ULONGLONG AllocationUnit,
+        _In_reads_(ParentLevel) const ULONGLONG* Path,
+        _In_ ULONG ParentLevel,
+        _Inout_ PUCHAR Parent,
+        _In_ ULONG Offset,
+        _In_opt_ PIndexEntry Replacement,
+        _In_ ULONG ReplacementLength,
+        _In_ ULONGLONG NextVcn);
+
+    NTSTATUS
+    JoinIndexNodes(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ BOOLEAN ViewIndex,
+        _In_ ULONG RecordSize,
+        _In_ ULONGLONG AllocationUnit,
+        _In_reads_(Level + 1) const ULONGLONG* Path,
+        _In_ ULONG Level,
+        _In_ ULONG ParentBytes,
+        _Inout_ PUCHAR Parent,
+        _In_ BOOLEAN MoveSeparator);
+
+    NTSTATUS
+    MoveIndexSeparatorDown(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ const IndexSearchKey* SearchKey);
+
+    NTSTATUS
+    PrepareIndexLeafRemoval(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ const IndexSearchKey* PathKey,
+        _In_ ULONG RecordSize,
+        _In_ ULONGLONG AllocationUnit,
+        _Out_ PBOOLEAN Joined,
+        _Out_ PBOOLEAN OnlyNode);
+
+    NTSTATUS
+    EmptyIndexRoot(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ ULONG RecordSize,
+        _In_ ULONGLONG AllocationUnit,
+        _In_reads_(PathCount) const ULONGLONG* Path,
+        _In_ ULONG PathCount);
+
+    NTSTATUS
+    RemoveIndexEntryOnce(
         _In_ PFileRecord DirectoryFile,
         _In_ PCWSTR IndexName,
         _In_ ULONG IndexedAttributeType,
-        _In_ const IndexSearchKey* PathKey,
-        _In_ ULONG IndexRecordSize,
-        _In_ ULONGLONG AllocationUnit);
+        _In_ const IndexSearchKey* SearchKey,
+        _In_ ULONGLONG FileReference,
+        _Out_ PBOOLEAN Joined);
 
     static NTSTATUS
     SplitAndPromote(
@@ -2092,7 +2237,8 @@ public:
     NTSTATUS
     GetFileRecordInDirectory(_In_  PFileRecord ParentDirectory,
                              _In_  PWCHAR Name,
-                             _Out_ PFileRecord* File);
+                             _Out_ PFileRecord* File,
+                             _In_  BOOLEAN CanonicalizeName = FALSE);
 
     NTSTATUS
     GetFileRecordFromMFTMirr(_In_  ULONG FileRecordNumber,
@@ -2103,7 +2249,8 @@ public:
                            _Out_ PFileRecord* File,
                            _In_ BOOLEAN ReturnReparse = FALSE,
                            _In_ BOOLEAN OpenFinalReparsePoint = TRUE,
-                           _Out_opt_ PULONG RemainingNameLength = NULL);
+                           _Out_opt_ PULONG RemainingNameLength = NULL,
+                           _In_ BOOLEAN CanonicalizeName = FALSE);
 
     NTSTATUS
     ReadFileRecord(
@@ -2352,8 +2499,7 @@ private:
     NTSTATUS
     CollectDistinctExtentReferences(
         _In_ PFileRecord File,
-        _Out_ PULONGLONG ExtentReferences,
-        _In_ ULONG Capacity,
+        _Out_ PULONGLONG* ExtentReferences,
         _Out_ PULONG ExtentCount);
 
     NTSTATUS
@@ -2379,7 +2525,10 @@ private:
     ReleaseFileRecordSet(
         _Inout_ PFileRecord File,
         _In_ ULONGLONG FileReference,
-        _Out_opt_ PBOOLEAN RecordDeleted);
+        _Out_opt_ PBOOLEAN RecordDeleted,
+        _In_reads_opt_(ExtentCount) PULONGLONG ExtentReferences,
+        _Out_opt_ PFileRecord* Extents,
+        _In_ ULONG ExtentCount);
 
     PVolume DiskVolume;
     UINT64 MFTLCN;

@@ -28,12 +28,13 @@ import "windows.foundation.idl";
 import "windows.graphics.idl";
 import "windows.graphics.directx.idl";
 import "windows.graphics.directx.direct3d11.idl";
-/* import "windows.security.authorization.appcapabilityaccess.idl"; */
+import "windows.security.authorization.appcapabilityaccess.idl";
 import "windows.system.idl";
 import "windows.ui.idl";
 import "windows.ui.composition.idl";
 
 namespace Windows.Graphics.Capture {
+    typedef enum GraphicsCaptureAccessKind GraphicsCaptureAccessKind;
     typedef enum GraphicsCaptureDirtyRegionMode GraphicsCaptureDirtyRegionMode;
 
     interface IDirect3D11CaptureFrame;
@@ -41,6 +42,7 @@ namespace Windows.Graphics.Capture {
     interface IDirect3D11CaptureFramePool;
     interface IDirect3D11CaptureFramePoolStatics;
     interface IDirect3D11CaptureFramePoolStatics2;
+    interface IGraphicsCaptureAccessStatics;
     interface IGraphicsCaptureItem;
     interface IGraphicsCaptureItemStatics;
     interface IGraphicsCaptureItemStatics2;
@@ -49,6 +51,7 @@ namespace Windows.Graphics.Capture {
     interface IGraphicsCaptureSession3;
     interface IGraphicsCaptureSessionStatics;
 
+    runtimeclass GraphicsCaptureAccess;
     runtimeclass Direct3D11CaptureFrame;
     runtimeclass Direct3D11CaptureFramePool;
     runtimeclass GraphicsCaptureItem;
@@ -60,6 +63,15 @@ namespace Windows.Graphics.Capture {
         interface Windows.Foundation.TypedEventHandler<Windows.Graphics.Capture.Direct3D11CaptureFramePool *, IInspectable *>;
         interface Windows.Foundation.TypedEventHandler<Windows.Graphics.Capture.GraphicsCaptureItem *, IInspectable *>;
     }
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 12.0)
+    ]
+    enum GraphicsCaptureAccessKind
+    {
+        Borderless = 0,
+        Programmatic = 1,
+    };
 
     [
         contract(Windows.Foundation.UniversalApiContract, 19.0)
@@ -144,6 +156,18 @@ namespace Windows.Graphics.Capture {
             [in] INT32 number_of_buffers,
             [in] Windows.Graphics.SizeInt32 size,
             [out, retval] Windows.Graphics.Capture.Direct3D11CaptureFramePool **result);
+    }
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 12.0),
+        exclusiveto(Windows.Graphics.Capture.GraphicsCaptureAccess),
+        uuid(743ed370-06ec-5040-a58a-901f0f757095)
+    ]
+    interface IGraphicsCaptureAccessStatics : IInspectable
+    {
+        HRESULT RequestAccessAsync(
+            [in] Windows.Graphics.Capture.GraphicsCaptureAccessKind request,
+            [out, retval] Windows.Foundation.IAsyncOperation<Windows.Security.Authorization.AppCapabilityAccess.AppCapabilityAccessStatus> **operation);
     }
 
     [
@@ -252,6 +276,16 @@ namespace Windows.Graphics.Capture {
     {
         [default] interface Windows.Graphics.Capture.IDirect3D11CaptureFramePool;
         interface Windows.Foundation.IClosable;
+    }
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 12.0),
+        marshaling_behavior(agile),
+        static(Windows.Graphics.Capture.IGraphicsCaptureAccessStatics, Windows.Foundation.UniversalApiContract, 12.0),
+        threading(both)
+    ]
+    runtimeclass GraphicsCaptureAccess
+    {
     }
 
     [
