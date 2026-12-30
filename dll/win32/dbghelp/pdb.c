@@ -1304,8 +1304,17 @@ static enum pdb_result pdb_reader_enum_lines_linetab2(struct pdb_reader *pdb, co
             }
             if (strlen(string) < ARRAY_SIZE(source_code_info->FileName))
                 strcpy(source_code_info->FileName, string);
+#ifdef __LIBERNT__
+            else
+            {
+                pdb_reader_free(pdb, string);
+                pdb_reader_free(pdb, lines);
+                return R_PDB_SUCCESS;
+            }
+#else
             else
                 source_code_info->FileName[0] = '\0';
+#endif
             pdb_reader_free(pdb, string);
 
             for (i = 0; i < files_hdr.nLines; i++)
@@ -1313,11 +1322,7 @@ static enum pdb_result pdb_reader_enum_lines_linetab2(struct pdb_reader *pdb, co
                 source_code_info->Address = lineblk_base + lines[i].offset;
                 source_code_info->LineNumber = lines[i].linenumStart;
 #ifdef __LIBERNT__
-                if (!cb(source_code_info, user))
-                {
-                    pdb_reader_free(pdb, lines);
-                    return R_PDB_NOT_FOUND;
-                }
+                if (!cb(source_code_info, user)) SetLastError(ERROR_CANCELLED);
 #else
                 if (!cb(source_code_info, user)) return R_PDB_NOT_FOUND;
 #endif
@@ -1327,11 +1332,7 @@ static enum pdb_result pdb_reader_enum_lines_linetab2(struct pdb_reader *pdb, co
                 sub_walker.offset += files_hdr.nLines * sizeof(struct CV_Column_t);
         }
     }
-#ifdef __LIBERNT__
-    return result == R_PDB_INVALID_ARGUMENT || result == R_PDB_NOT_FOUND ? R_PDB_SUCCESS : result;
-#else
     return result == R_PDB_INVALID_ARGUMENT ? R_PDB_SUCCESS : result;
-#endif
 }
 
 static BOOL pdb_method_enumerate_lines_internal(struct pdb_reader *pdb, const WCHAR* compiland_regex,
@@ -1351,17 +1352,22 @@ static BOOL pdb_method_enumerate_lines_internal(struct pdb_reader *pdb, const WC
 
         if ((result = pdb_reader_fetch_string_from_stream(pdb, &walker, source_code_info.Obj, sizeof(source_code_info.Obj))))
         {
+#ifdef __LIBERNT__
+            if (result == R_PDB_BUFFER_TOO_SMALL) continue;
+#else
             if (result == R_PDB_BUFFER_TOO_SMALL) FIXME("NOT EXPECTED --too small\n");
+#endif
             return result;
         }
 
+#ifdef __LIBERNT__
+        if (!symt_match_stringAW(source_code_info.Obj, compiland_regex, FALSE)) continue;
+#else
         /* FIXME should filter on compiland (if present) */
+#endif
         if (compiland_iter.dbi_cu_header.lineno2_size)
         {
             result = pdb_reader_enum_lines_linetab2(pdb, &compiland_iter.dbi_cu_header, source_file_regex, &source_code_info, cb, user);
-#ifdef __LIBERNT__
-            if (result == R_PDB_NOT_FOUND) return R_PDB_SUCCESS;
-#endif
         }
 
     } while (pdb_reader_compiland_iterator_next(pdb, &compiland_iter) == R_PDB_SUCCESS);

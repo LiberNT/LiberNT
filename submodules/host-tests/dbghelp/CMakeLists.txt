@@ -17,3 +17,7 @@ host_c_test(NAME dbghelp.pdb_lines SOURCE t_pdb_lines.c COMPONENT dbghelp
             DEFINES _WINSOCK2API_ _WINSOCKAPI_ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS
             OPTIONS -ffunction-sections -fdata-sections -fsanitize=address -fno-omit-frame-pointer
             LIBS -Wl,--gc-sections -fsanitize=address)
+host_c_test(NAME dbghelp.symbol_lines SOURCE t_symbol_lines.c COMPONENT dbghelp
+            DEFINES _WINSOCK2API_ _WINSOCKAPI_ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS
+            OPTIONS -ffunction-sections -fdata-sections -fsanitize=address -fno-omit-frame-pointer
+            LIBS -Wl,--gc-sections -fsanitize=address)

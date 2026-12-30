@@ -37,13 +37,16 @@ static struct pdb_reader Reader;
 static IMAGE_SECTION_HEADER Section;
 static int Allocations;
 static unsigned FileOffsets[3];
-static const char *const FileNames[3] = { "first.c", "second.inc", "third.c" };
+static const char *FileNames[3] = { "first.c", "second.inc", "third.c" };
+static const char *ObjectNames[2] = { "a.obj", "b.obj" };
+static char LongName[400];
+static DWORD LastError;
 
 static unsigned Reported;
 static DWORD64 ReportedAddress[32];
 static DWORD ReportedLine[32];
 static char ReportedFile[32][32];
-static unsigned StopAfter;
+static unsigned RefusedLine;
 
 LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Bytes)
 {
@@ -67,6 +70,11 @@ BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Block)
     return TRUE;
 }
 
+VOID WINAPI SetLastError(DWORD Error)
+{
+    LastError = Error;
+}
+
 BOOL lineinfo_set_nameA(struct process *Process, struct lineinfo_t *Info, char *Name)
 {
     (void)Process; (void)Info;
@@ -77,7 +85,7 @@ BOOL lineinfo_set_nameA(struct process *Process, struct lineinfo_t *Info, char *
 BOOL symt_match_stringAW(const char *Text, const WCHAR *Pattern, BOOL Case)
 {
     (void)Case;
-    return Text[0] == Pattern[0];
+    return Pattern[0] == '?' || Text[0] == Pattern[0];
 }
 
 static enum pdb_result Fetch(struct pdb_reader *Pdb, unsigned Block, void **Buffer)
@@ -185,7 +193,8 @@ static void Build(BOOL Columns)
     AddFiles(STREAM_FIRST_UNIT + 1);
     AddLines(STREAM_FIRST_UNIT + 1, 0x100, 0x40, Columns, Second, 1);
 
-    Dbi.module_size = 2 * (sizeof(PDB_SYMBOL_FILE_EX) + 4);
+    for (i = 0; i < 2; i++)
+        Dbi.module_size += (sizeof(PDB_SYMBOL_FILE_EX) + strlen(ObjectNames[i]) + 1 + 1 + 3) & ~3;
     Dbi.sectcontrib_size = sizeof(Version) + sizeof(Range);
     Add(PDB_STREAM_DBI, &Dbi, sizeof(Dbi));
     Reader.num_compilands = 2;
@@ -195,7 +204,9 @@ static void Build(BOOL Columns)
         PDB_SYMBOL_FILE_EX Unit = { .stream = STREAM_FIRST_UNIT + i, .lineno2_size = Toc.Data[1 + STREAM_FIRST_UNIT + i] };
 
         Add(PDB_STREAM_DBI, &Unit, sizeof(Unit));
-        Add(PDB_STREAM_DBI, "a\0b", 4);
+        Add(PDB_STREAM_DBI, ObjectNames[i], strlen(ObjectNames[i]) + 1);
+        Add(PDB_STREAM_DBI, "", 1);
+        Toc.Data[1 + PDB_STREAM_DBI] = (Toc.Data[1 + PDB_STREAM_DBI] + 3) & ~3;
         Reader.compilands[i].compiland_stream_id = Unit.stream;
         Reader.compilands[i].compiland_linetab2_size = Unit.lineno2_size;
     }
@@ -219,7 +230,7 @@ static BOOL CALLBACK Report(PSRCCODEINFO Information, PVOID Context)
         ReportedLine[Reported] = Information->LineNumber;
         snprintf(ReportedFile[Reported], sizeof(ReportedFile[0]), "%s", Information->FileName);
     }
-    return ++Reported != StopAfter;
+    return ++Reported != RefusedLine;
 }
 
 static void CheckReport(unsigned Index, unsigned Offset, unsigned Line, const char *File)
@@ -230,44 +241,77 @@ static void CheckReport(unsigned Index, unsigned Offset, unsigned Line, const ch
     HOST_CHECK_MSG(!strcmp(ReportedFile[Index], File), "line %u: file '%s', expected '%s'", Index, ReportedFile[Index], File);
 }
 
-static void Enumerate(const WCHAR *Pattern, unsigned Stop, unsigned Expected)
+static void Enumerate(WCHAR Object, WCHAR File, unsigned Refused, unsigned Expected)
 {
+    WCHAR ObjectPattern[] = { Object, '#', 0 }, FilePattern[] = { File, '#', 0 };
     enum pdb_result Result;
 
     Reported = 0;
-    StopAfter = Stop;
+    RefusedLine = Refused;
+    LastError = 0;
     memset(ReportedFile, 0, sizeof(ReportedFile));
-    Result = pdb_method_enumerate_lines_internal(&Reader, NULL, Pattern, Report, &Reported);
-    HOST_CHECK_MSG(Result == R_PDB_SUCCESS || Result == R_PDB_NOT_FOUND, "pattern %c stop %u: result %d",
-                   Pattern ? Pattern[0] : '-', Stop, Result);
-    HOST_CHECK_MSG(Reported == Expected, "pattern %c stop %u: %u lines, expected %u", Pattern ? Pattern[0] : '-', Stop,
-                   Reported, Expected);
-    HOST_CHECK_MSG(Allocations == 0, "pattern %c stop %u: %d blocks not freed", Pattern ? Pattern[0] : '-', Stop, Allocations);
+    Result = pdb_method_enumerate_lines_internal(&Reader, ObjectPattern, FilePattern, Report, &Reported);
+    HOST_CHECK_MSG(Result == R_PDB_SUCCESS, "object %c file %c: result %d", Object, File, Result);
+    HOST_CHECK_MSG(Reported == Expected, "object %c file %c: %u lines, expected %u", Object, File, Reported, Expected);
+    HOST_CHECK_MSG(LastError == (Refused ? ERROR_CANCELLED : 0), "object %c file %c: error %u", Object, File, LastError);
+    HOST_CHECK_MSG(Allocations == 0, "object %c file %c: %d blocks not freed", Object, File, Allocations);
     Allocations = 0;
 }
 
 static void CheckEnumeration(void)
 {
-    static const WCHAR FirstFile[] = { 'f', 0 }, SecondFile[] = { 's', 0 }, ThirdFile[] = { 't', 0 }, NoFile[] = { 'x', 0 };
-
-    Enumerate(NULL, 0, 13);
+    Enumerate('?', '?', 0, 13);
     CheckReport(0, 0, 100, "first.c");
     CheckReport(4, 16, 201, "second.inc");
     CheckReport(8, 32, 303, "third.c");
     CheckReport(10, 0x44, 301, "third.c");
     CheckReport(12, 0x104, 301, "third.c");
-    Enumerate(FirstFile, 0, 3);
+    Enumerate('?', 'f', 0, 3);
     CheckReport(2, 8, 102, "first.c");
-    Enumerate(SecondFile, 0, 2);
+    Enumerate('?', 's', 0, 2);
     CheckReport(0, 12, 200, "second.inc");
-    Enumerate(ThirdFile, 0, 8);
+    Enumerate('?', 't', 0, 8);
     CheckReport(0, 20, 300, "third.c");
     CheckReport(7, 0x104, 301, "third.c");
-    Enumerate(NoFile, 0, 0);
-    Enumerate(NULL, 1, 1);
-    Enumerate(NULL, 9, 9);
-    Enumerate(NULL, 11, 11);
-    Enumerate(ThirdFile, 5, 5);
+    Enumerate('?', 'x', 0, 0);
+    Enumerate('a', '?', 0, 11);
+    Enumerate('b', '?', 0, 2);
+    CheckReport(0, 0x100, 300, "third.c");
+    Enumerate('b', 'f', 0, 0);
+    Enumerate('x', '?', 0, 0);
+}
+
+/* A line that the callback refuses does not end the enumeration */
+static void CheckRefusedLine(void)
+{
+    Enumerate('?', '?', 1, 13);
+    Enumerate('?', '?', 9, 13);
+    Enumerate('?', 't', 5, 8);
+}
+
+/* A file name that does not fit ends the lines of its object file only */
+static void CheckLongNames(void)
+{
+    FileNames[1] = LongName + sizeof(LongName) - 1 - MAX_PATH;
+    Build(FALSE);
+    Enumerate('?', '?', 0, 13);
+    Release();
+
+    FileNames[1] = LongName + sizeof(LongName) - 1 - MAX_PATH - 1;
+    Build(FALSE);
+    Enumerate('?', '?', 0, 5);
+    CheckReport(2, 8, 102, "first.c");
+    CheckReport(3, 0x100, 300, "third.c");
+    Enumerate('?', 't', 0, 8);
+    Release();
+    FileNames[1] = "second.inc";
+
+    ObjectNames[0] = LongName;
+    Build(FALSE);
+    Enumerate('?', '?', 0, 2);
+    CheckReport(0, 0x100, 300, "third.c");
+    Release();
+    ObjectNames[0] = "a.obj";
 }
 
 static void CheckAddress(unsigned Offset, unsigned LineOffset, unsigned Line, const char *File)
@@ -300,7 +344,6 @@ static void CheckNeighbour(unsigned Offset, BOOL Forward, enum pdb_result Expect
 
 static void CheckDamagedCount(unsigned Count)
 {
-    static const WCHAR ThirdFile[] = { 't', 0 };
     struct CV_DebugSLinesFileBlockHeader_t *Block;
     struct lineinfo_t Information = { 0 };
     enum pdb_result Result;
@@ -312,7 +355,7 @@ static void CheckDamagedCount(unsigned Count)
     Result = pdb_reader_get_line_from_address_internal(&Reader, IMAGE_BASE + SECTION_RVA + 0x13f, &Information);
     HOST_CHECK_MSG(Result != R_PDB_SUCCESS, "count 0x%x: a line was found", Count);
     HOST_CHECK_MSG(Allocations == 0, "count 0x%x: %d blocks not freed", Count, Allocations);
-    Enumerate(ThirdFile, 7, 6);
+    Enumerate('?', 't', 0, 6);
     Block->nLines = 2;
 }
 
@@ -320,6 +363,7 @@ int main(void)
 {
     int Columns;
 
+    memset(LongName, 'l', sizeof(LongName) - 1);
     for (Columns = 0; Columns < 2; Columns++)
     {
         Build(Columns);
@@ -331,10 +375,12 @@ int main(void)
         CheckNeighbour(8, FALSE, R_PDB_SUCCESS, 101);
         CheckNeighbour(0, FALSE, R_PDB_INVALID_ARGUMENT, 0);
         CheckEnumeration();
+        CheckRefusedLine();
         CheckDamagedCount(4);
         CheckDamagedCount(0x20000001);
         CheckDamagedCount(0xffffffff);
         Release();
     }
+    CheckLongNames();
     return HOST_CHECK_DONE();
 }
