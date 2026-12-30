@@ -1665,6 +1665,10 @@ private:
     WriteLeavesSparseGap(_In_ PAttribute TargetAttribute, _In_ ULONGLONG Offset);
 
     NTSTATUS
+    WriteBehindSparseGap(_In_ AttributeType AttrType, _In_opt_ PWSTR StreamName, _In_ PUCHAR Buffer,
+                         _In_ ULONG Length, _In_ PLARGE_INTEGER Offset, _In_ ULONG OldDataLength);
+
+    NTSTATUS
     ResizeSparseData(_In_ PAttribute TargetAttribute,
                      _In_ ULONGLONG NewDataSize);
 

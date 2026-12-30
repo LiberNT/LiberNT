@@ -2658,6 +2658,26 @@ FileRecord::WriteLeavesSparseGap(_In_ PAttribute TargetAttribute, _In_ ULONGLONG
 }
 
 NTSTATUS
+FileRecord::WriteBehindSparseGap(_In_ AttributeType AttrType, _In_opt_ PWSTR StreamName, _In_ PUCHAR Buffer,
+                                 _In_ ULONG Length, _In_ PLARGE_INTEGER Offset, _In_ ULONG OldDataLength)
+{
+    NTSTATUS RestoreStatus;
+    NTSTATUS Status;
+
+    Status = SetFileDataSize(AttrType, StreamName, (ULONGLONG)Offset->QuadPart);
+    if (NT_SUCCESS(Status))
+        Status = WriteFileData(AttrType, StreamName, Buffer, &Length, Offset);
+    if (NT_SUCCESS(Status))
+        return Status;
+
+    RestoreStatus = SetFileDataSize(AttrType, StreamName, OldDataLength);
+    if (NT_SUCCESS(RestoreStatus))
+        return Status;
+    DurableStateUnknown = TRUE;
+    return RestoreStatus;
+}
+
+NTSTATUS
 FileRecord::WriteFileData(_In_     AttributeType AttrType,
                           _In_opt_ PWSTR StreamName,
                           _In_     PUCHAR Buffer,
@@ -2677,7 +2697,6 @@ FileRecord::WriteFileData(_In_     AttributeType AttrType,
     ULONG OldResidentDataLength;
     ULONG RequestedLength;
     BOOLEAN SpaceReleased = FALSE;
-    BOOLEAN GapMade = FALSE;
     BOOLEAN Unnamed;
 
     if (!Length || !Offset ||
@@ -2790,13 +2809,12 @@ Retry:
 
             if (WriteLeavesSparseGap(TargetAttribute, (ULONGLONG)Offset->QuadPart))
             {
-                ASSERT(!GapMade);
-                Status = SetFileDataSize(AttrType, StreamName, (ULONGLONG)Offset->QuadPart);
+                Status = WriteBehindSparseGap(AttrType, StreamName, Buffer, RequestedLength, Offset,
+                                              OldResidentDataLength);
                 if (NT_SUCCESS(Status))
                 {
-                    GapMade = TRUE;
                     *Length = RequestedLength;
-                    goto Retry;
+                    return Status;
                 }
             }
             else
@@ -3004,8 +3022,6 @@ RestoreResident:
             }
             if (NT_SUCCESS(Status))
                 *Length = RequestedLength;
-            else if (GapMade)
-                SetFileDataSize(AttrType, StreamName, OldResidentDataLength);
             return Status;
         }
 
