@@ -22,6 +22,12 @@ extern void func_AcceptNullAddress(void);
 extern void func_Wsock32Options(void);
 extern void func_SocketCreateFails(void);
 extern void func_SocketTimeouts(void);
+extern void func_AcceptInherits(void);
+extern void func_AddressStringErrors(void);
+extern void func_ConnectMessages(void);
+extern void func_OverlappedIoctl(void);
+extern void func_SocketOptionValues(void);
+extern void func_SocketStateErrors(void);
 extern void func_BindSharing(void);
 extern void func_ReuseDelivery(void);
 extern void func_SelectManySockets(void);
@@ -99,6 +105,12 @@ const struct test winetest_testlist[] =
     { "Wsock32Options", func_Wsock32Options },
     { "SocketCreateFails", func_SocketCreateFails },
     { "SocketTimeouts", func_SocketTimeouts },
+    { "AcceptInherits", func_AcceptInherits },
+    { "AddressStringErrors", func_AddressStringErrors },
+    { "ConnectMessages", func_ConnectMessages },
+    { "OverlappedIoctl", func_OverlappedIoctl },
+    { "SocketOptionValues", func_SocketOptionValues },
+    { "SocketStateErrors", func_SocketStateErrors },
     { "BindSharing", func_BindSharing },
     { "ReuseDelivery", func_ReuseDelivery },
     { "SelectManySockets", func_SelectManySockets },

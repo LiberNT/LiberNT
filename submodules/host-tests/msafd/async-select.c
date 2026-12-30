@@ -5,10 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "hostsocket.h"
-
-#include "dll/win32/msafd/misc/dllmain.c"
-#include "dll/win32/msafd/misc/error.c"
+#include "submodules/host-tests/msafd/sources.h"
 #include "dll/win32/msafd/misc/sndrcv.c"
 
 #define CHECK(e) do { Checks++; if (!(e)) { Failures++; printf("line %d: check failed: %s\n", __LINE__, #e); } } while (0)

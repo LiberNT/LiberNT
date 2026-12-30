@@ -5,10 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "hostsocket.h"
-
-#include "dll/win32/msafd/misc/dllmain.c"
-#include "dll/win32/msafd/misc/error.c"
+#include "submodules/host-tests/msafd/sources.h"
 #include "dll/win32/msafd/misc/stubs.c"
 #include <hostcheck.h>
 

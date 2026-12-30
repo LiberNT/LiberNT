@@ -20,6 +20,12 @@ list(APPEND SOURCE
     Wsock32Options.c
     SocketCreateFails.c
     SocketTimeouts.c
+    AcceptInherits.c
+    AddressStringErrors.c
+    ConnectMessages.c
+    OverlappedIoctl.c
+    SocketOptionValues.c
+    SocketStateErrors.c
     BindSharing.c
     ReuseDelivery.c
     addresslistsort.c
