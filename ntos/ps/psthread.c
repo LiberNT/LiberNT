@@ -230,6 +230,17 @@ PspReportThreadCreation(
     return Status;
 }
 
+static
+VOID
+PspStartTerminatedThread(
+    _In_ PETHREAD Thread)
+{
+    PspSetCrossThreadFlag(Thread, CT_TERMINATED_BIT);
+    KeStartThread(&Thread->Tcb);
+    KeForceResumeThread(&Thread->Tcb);
+    KeReadyThread(&Thread->Tcb);
+}
+
 /*
  * The whole of making a thread. A user thread needs a stack and a block of
  * its own in user memory; a kernel thread needs neither.
@@ -452,10 +463,7 @@ PspCreateThread(
          * it is already handed out, so it has to be killed rather than
          * dropped: it is started only to run its own termination.
          */
-        PspSetCrossThreadFlag(Thread, CT_TERMINATED_BIT);
-        KeForceResumeThread(&Thread->Tcb);
-        KeStartThread(&Thread->Tcb);
-        KeReadyThread(&Thread->Tcb);
+        PspStartTerminatedThread(Thread);
         ObDereferenceObject(Process);
         return Status;
     }
@@ -494,7 +502,7 @@ PspCreateThread(
         }
     }
 
-    if (ThreadHandle != NULL)
+    if (NT_SUCCESS(Status) && ThreadHandle != NULL)
     {
         if (PreviousMode != KernelMode)
         {
@@ -512,6 +520,14 @@ PspCreateThread(
         {
             *ThreadHandle = Handle;
         }
+    }
+
+    if (!NT_SUCCESS(Status))
+    {
+        ObCloseHandle(Handle, KernelMode);
+        PspStartTerminatedThread(Thread);
+        ObDereferenceObject(Process);
+        return Status;
     }
 
     /* From here the thread runs, so nothing of it may be touched again */
