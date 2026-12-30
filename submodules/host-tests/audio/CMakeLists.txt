@@ -33,9 +33,5 @@ host_c_test(NAME audio.hdaudio_levels SOURCE t_hdaudio_levels.cpp COMPONENT hdau
 host_c_test(NAME audio.hdaudbus_striping SOURCE t_hdaudbus_striping.cpp COMPONENT hdaudbus)
 host_c_test(NAME audio.hdaudbus_device_information SOURCE t_hdaudbus_device_information.cpp COMPONENT hdaudbus)
 host_c_test(NAME audio.hdaudbus_control_memory SOURCE t_hdaudbus_control_memory.cpp COMPONENT hdaudbus)
-host_extract("${CMAKE_CURRENT_BINARY_DIR}/hdaudbus_nhlt.h" SOURCE "${LIBERNT_HOST_SOURCE_ROOT}/drivers/wdm/audio/hdaudbus/nhlt.cpp"
-    BLOCKS "#define ACPI_RESOURCE_NAME_ADDRESS64" "} AML_RESOURCE_ADDRESS64" "void parseACPI(" "void parseACPI("
-    FUNCTIONS NHLTQueryTableAddress parseACPIMemory64 parseACPI)
-host_c_test(NAME audio.hdaudbus_nhlt SOURCE t_hdaudbus_nhlt.cpp COMPONENT hdaudbus INCLUDES "${CMAKE_CURRENT_BINARY_DIR}"
-    SOURCES "${CMAKE_CURRENT_BINARY_DIR}/hdaudbus_nhlt.h")
+host_c_test(NAME audio.hdaudbus_nhlt SOURCE t_hdaudbus_nhlt.cpp COMPONENT hdaudbus)
 host_c_test(NAME audio.portcls_queued_start SOURCE t_portcls_queued_start.cpp COMPONENT portcls)
