@@ -15,6 +15,8 @@
  */
 #define PSP_DEFAULT_STACK_RESERVE 0x100000
 
+#define PSP_DEFAULT_STACK_COMMIT 0x4000
+
 #define PSP_MINIMUM_INITIAL_STACK_RESERVE 0x40000
 
 /* How many attributes one creation may carry */

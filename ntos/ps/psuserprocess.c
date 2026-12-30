@@ -1836,9 +1836,7 @@ NtCreateUserProcess(
         Status = PspAllocateUserStack(
                      NewProcess,
                      0,
-                     (ImageInformation.MaximumStackSize != 0)
-                         ? max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE)
-                         : PSP_DEFAULT_STACK_RESERVE,
+                     max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE),
                      ImageInformation.CommittedStackSize,
                      0,
                      &InitialTeb);
@@ -1854,9 +1852,7 @@ NtCreateUserProcess(
         {
             Status = PspAllocateUserStack(NewProcess,
                                           MAXLONG,
-                                          (ImageInformation.MaximumStackSize != 0)
-                                              ? max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE)
-                                              : PSP_DEFAULT_STACK_RESERVE,
+                                          max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE),
                                           ImageInformation.CommittedStackSize,
                                           MM_WOW64_STACK_GUARD_PAGES * PAGE_SIZE,
                                           &Wow64InitialTeb);
