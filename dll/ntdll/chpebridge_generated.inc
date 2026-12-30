@@ -6086,7 +6086,7 @@ ULONG NTAPI ChpeAutoRtlNumberOfSetBits(PRTL_BITMAP a0)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlNumberOfSetBits), __typeof__(&RtlNumberOfSetBits)), "RtlNumberOfSetBits bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/bitmap.c */
+/* Native definition: sdk/lib/rtl/bitset.c */
 #ifdef RtlNumberOfSetBitsUlongPtr
 #undef RtlNumberOfSetBitsUlongPtr
 #endif
