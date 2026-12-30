@@ -8,7 +8,7 @@ spec2def(d3d12.dll d3d12.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     d3d12_main.c)
 
-remove_definitions(-DD3D_UMD_INTERFACE_VERSION=${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
+remove_definitions(-DD3D_UMD_INTERFACE_VERSION=${LIBERNT_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
 add_definitions(-DD3D_UMD_INTERFACE_VERSION=0x11000)
 list(APPEND NATIVE_SOURCE
     native12.cpp
@@ -24,7 +24,7 @@ list(APPEND NATIVE_SOURCE
     native12_video.cpp)
 set_source_files_properties(${NATIVE_SOURCE} PROPERTIES
     COMPILE_DEFINITIONS "WIDL_EXPLICIT_AGGREGATE_RETURNS"
-    INCLUDE_DIRECTORIES "${REACTOS_SOURCE_DIR}/sdk/include/ddk;${REACTOS_SOURCE_DIR}/sdk/include/psdk")
+    INCLUDE_DIRECTORIES "${LIBERNT_SOURCE_DIR}/sdk/include/ddk;${LIBERNT_SOURCE_DIR}/sdk/include/psdk")
 list(APPEND SOURCE ${NATIVE_SOURCE})
 
 add_subdirectory(runtime)
@@ -35,26 +35,26 @@ add_library(d3d12 MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/d3d12_stubs.c)
 
 set_module_type(d3d12 win32dll ENTRYPOINT 0)
-target_include_directories(d3d12 PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/vkd3d/include)
-target_compile_definitions(d3d12 PRIVATE REACTOS_D3D12_NATIVE_UMD __WINESRC__)
+target_include_directories(d3d12 PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/vkd3d/include)
+target_compile_definitions(d3d12 PRIVATE LIBERNT_D3D12_NATIVE_UMD __WINESRC__)
 target_link_libraries(d3d12 cpprt)
 target_link_libraries(d3d12 vkd3d_shader_core dx10guid uuid wine d3d12_runtime)
 add_importlibs(d3d12 win32u)
 add_importlibs(d3d12 dxgi gdi32 user32 ole32 advapi32 msvcrt kernel32 ntdll)
 add_dependencies(d3d12 d3d_idl_headers wineheaders)
-add_cd_file(TARGET d3d12 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET d3d12 DESTINATION libernt/system32 FOR all)
 
-include(${REACTOS_SOURCE_DIR}/submodules/dxilconv.cmake)
+include(${LIBERNT_SOURCE_DIR}/submodules/dxilconv.cmake)
 
 if(MSVC)
     # TODO: build native12_viewid.cpp with MSVC; the STLport library it uses has no C++11 classes. The stub accepts every pipeline
     target_sources(d3d12 PRIVATE native12_viewid_none.cpp)
 else()
     add_library(d3d12_viewid STATIC native12_viewid.cpp)
-    target_include_directories(d3d12_viewid PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/dxc/include)
+    target_include_directories(d3d12_viewid PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/dxc/include)
     target_compile_options(d3d12_viewid PRIVATE -Wno-unused-but-set-variable)
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-        target_compile_options(d3d12_viewid PRIVATE "SHELL:-include ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/libstdcxx_libernt.h")
+        target_compile_options(d3d12_viewid PRIVATE "SHELL:-include ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/libstdcxx_libernt.h")
     endif()
     target_link_libraries(d3d12_viewid cppstl)
     add_dependencies(d3d12_viewid psdk)

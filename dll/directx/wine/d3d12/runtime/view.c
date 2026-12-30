@@ -181,7 +181,8 @@ static BOOL d3d12_format_is_unordered_access(DXGI_FORMAT format)
     return d3d12_format_is_shader_view(format) && !d3d12_format_is_srgb(format) && !d3d12_format_is_compressed(format);
 }
 
-static BOOL d3d12_unordered_access_castable(const struct d3d12_runtime_resource *resource, DXGI_FORMAT view, UINT plane)
+static BOOL d3d12_unordered_access_castable(const struct d3d12_runtime *runtime,
+        const struct d3d12_runtime_resource *resource, DXGI_FORMAT view, UINT plane)
 {
     DXGI_FORMAT family = d3d12_format_family(resource->desc.Format);
 
@@ -190,6 +191,8 @@ static BOOL d3d12_unordered_access_castable(const struct d3d12_runtime_resource 
             || family == DXGI_FORMAT_B8G8R8A8_TYPELESS || family == DXGI_FORMAT_B8G8R8X8_TYPELESS
             || family == DXGI_FORMAT_R16G16_TYPELESS))
         return TRUE;
+    if (family == DXGI_FORMAT_R32G8X24_TYPELESS)
+        return !plane && view == DXGI_FORMAT_R32G32_UINT && runtime->depth_stencil_interleaved;
     return d3d12_view_castable(resource, view, plane);
 }
 
@@ -237,7 +240,8 @@ static BOOL d3d12_valid_buffer_uav(const struct d3d12_runtime_resource *resource
     return buffer->FirstElement <= count && buffer->NumElements <= count - buffer->FirstElement;
 }
 
-static BOOL d3d12_valid_uav(const struct d3d12_runtime_resource *resource, const struct d3d12_runtime_resource *counter,
+static BOOL d3d12_valid_uav(const struct d3d12_runtime *runtime, const struct d3d12_runtime_resource *resource,
+        const struct d3d12_runtime_resource *counter,
         const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc)
 {
     D3D12_RESOURCE_DIMENSION dimension;
@@ -275,29 +279,29 @@ static BOOL d3d12_valid_uav(const struct d3d12_runtime_resource *resource, const
     switch (desc->ViewDimension)
     {
         case D3D12_UAV_DIMENSION_TEXTURE1D:
-            return d3d12_unordered_access_castable(resource, format, 0) && desc->Texture1D.MipSlice < mips;
+            return d3d12_unordered_access_castable(runtime, resource, format, 0) && desc->Texture1D.MipSlice < mips;
         case D3D12_UAV_DIMENSION_TEXTURE1DARRAY:
-            return d3d12_unordered_access_castable(resource, format, 0) && desc->Texture1DArray.MipSlice < mips
+            return d3d12_unordered_access_castable(runtime, resource, format, 0) && desc->Texture1DArray.MipSlice < mips
                     && d3d12_valid_subresource_range(desc->Texture1DArray.FirstArraySlice,
                     desc->Texture1DArray.ArraySize, layers);
         case D3D12_UAV_DIMENSION_TEXTURE2D:
-            return d3d12_unordered_access_castable(resource, format, desc->Texture2D.PlaneSlice)
+            return d3d12_unordered_access_castable(runtime, resource, format, desc->Texture2D.PlaneSlice)
                     && desc->Texture2D.MipSlice < mips;
         case D3D12_UAV_DIMENSION_TEXTURE2DARRAY:
-            return d3d12_unordered_access_castable(resource, format, desc->Texture2DArray.PlaneSlice)
+            return d3d12_unordered_access_castable(runtime, resource, format, desc->Texture2DArray.PlaneSlice)
                     && desc->Texture2DArray.MipSlice < mips
                     && d3d12_valid_subresource_range(desc->Texture2DArray.FirstArraySlice,
                     desc->Texture2DArray.ArraySize, layers);
         case D3D12_UAV_DIMENSION_TEXTURE2DMS:
-            return d3d12_unordered_access_castable(resource, format, 0);
+            return d3d12_unordered_access_castable(runtime, resource, format, 0);
         case D3D12_UAV_DIMENSION_TEXTURE2DMSARRAY:
-            return d3d12_unordered_access_castable(resource, format, 0)
+            return d3d12_unordered_access_castable(runtime, resource, format, 0)
                     && d3d12_valid_subresource_range(desc->Texture2DMSArray.FirstArraySlice,
                     desc->Texture2DMSArray.ArraySize, layers);
         default:
             break;
     }
-    return d3d12_unordered_access_castable(resource, format, 0) && desc->Texture3D.MipSlice < mips
+    return d3d12_unordered_access_castable(runtime, resource, format, 0) && desc->Texture3D.MipSlice < mips
             && d3d12_valid_subresource_range(desc->Texture3D.FirstWSlice, desc->Texture3D.WSize,
             d3d12_resource_volume_slices(&resource->desc, desc->Texture3D.MipSlice));
 }
@@ -458,7 +462,7 @@ BOOL d3d12_runtime_check_srv(const struct d3d12_runtime *runtime, const struct d
 BOOL d3d12_runtime_check_uav(const struct d3d12_runtime *runtime, const struct d3d12_runtime_resource *resource,
         const struct d3d12_runtime_resource *counter, const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc)
 {
-    if (d3d12_valid_uav(resource, counter, desc))
+    if (d3d12_valid_uav(runtime, resource, counter, desc))
         return TRUE;
     d3d12_runtime_invalid_view(runtime, "unordered access view");
     return FALSE;

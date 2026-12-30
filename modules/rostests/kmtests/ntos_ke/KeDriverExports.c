@@ -33,7 +33,13 @@ CheckProcess(VOID)
     Status = ZwQueryInformationProcess(NtCurrentProcess(), ProcessWow64Information, &Wow64, sizeof(Wow64), NULL);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
+    {
+#ifdef _WIN64
         ok_eq_bool(PsGetProcessWow64Process(Process) != NULL, Wow64 != 0);
+#else
+        ok_eq_ulongptr(Wow64, 0);
+#endif
+    }
 
     Status = PsAcquireProcessExitSynchronization(Process);
     ok_eq_hex(Status, STATUS_SUCCESS);
@@ -53,6 +59,7 @@ CheckProcess(VOID)
     ok_irql(PASSIVE_LEVEL);
 }
 
+#ifdef _WIN64
 static
 VOID
 CheckImage(VOID)
@@ -76,6 +83,7 @@ CheckImage(VOID)
         ok_eq_pointer(Base, Result);
     }
 }
+#endif
 
 static
 VOID
@@ -121,6 +129,7 @@ CheckRemoveDpc(VOID)
     ok_eq_pointer(Dpc.SystemArgument2, &Calls);
 }
 
+#ifndef _M_IX86
 static
 VOID
 CheckDepth(VOID)
@@ -151,6 +160,7 @@ CheckDepth(VOID)
     ok_irql(DISPATCH_LEVEL);
     KeLowerIrql(OldIrql);
 }
+#endif
 
 static
 VOID
@@ -190,8 +200,12 @@ START_TEST(KeDriverExports)
     ok_eq_pointer(ObGetObjectType(KmtDriverObject->DeviceObject), IoDeviceObjectType);
     ok_irql(DISPATCH_LEVEL);
     KeLowerIrql(OldIrql);
+#ifdef _WIN64
     CheckImage();
+#endif
+#ifndef _M_IX86
     CheckDepth();
+#endif
     CheckRemoveDpc();
     Thread = KmtStartThread(CheckPriority, NULL);
     if (Thread)

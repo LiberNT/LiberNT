@@ -3232,7 +3232,7 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
     hr = Moniker->BindToStorage(Context, nullptr, IID_IStream, (void **)&Stream);
     if (SUCCEEDED(hr) && Stream)
     {
-        if (m_Loading == Callback)
+        if (m_Loading == Callback && !Callback->Started())
         {
             std::string Data = ReadStream(Stream);
 

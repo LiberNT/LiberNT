@@ -42,9 +42,11 @@ extern void func_CheckElevationEnabled(void);
 extern void func_CdfsVolume(void);
 extern void func_CreateSymbolicLink(void);
 extern void func_CreateSymbolicLinkDevMode(void);
+extern void func_UnstartedThreadExit(void);
 extern void func_VerifyPackageNames(void);
 extern void func_VirtualUnlock(void);
 extern void func_SataDiskAddress(void);
+extern void func_SmartIoctl(void);
 extern void func_ExportStubs(void);
 extern void func_DirectoryEntryUpdates(void);
 extern void func_Mailslot(void);
@@ -81,6 +83,8 @@ extern void func_ConsoleProcessInheritance(void);
 extern void func_ConsoleReadSharedInput(void);
 extern void func_ConsoleReadRemainder(void);
 extern void func_ConsoleScrollFill(void);
+extern void func_ConsoleUnicodeInput(void);
+extern void func_ConsoleWindowClass(void);
 extern void func_ConsoleVirtualTerminal(void);
 extern void func_CopyContext(void);
 extern void func_CopyFile(void);
@@ -89,6 +93,7 @@ extern void func_OplockCreate(void);
 extern void func_OplockFilter(void);
 extern void func_OplockLevel2Break(void);
 extern void func_CopyFileProgress(void);
+extern void func_CopyFileRestart(void);
 extern void func_CopyFileSharing(void);
 extern void func_CpuSetsApi(void);
 extern void func_CreateAfterMissingName(void);
@@ -103,7 +108,9 @@ extern void func_BatchShellPath(void);
 extern void func_JobCloseAssign(void);
 extern void func_ProcessIdToSessionId(void);
 extern void func_ProcessImageRename(void);
+extern void func_ProcessInitModuleName(void);
 extern void func_PipeRelisten(void);
+extern void func_PipeTransactMoreData(void);
 extern void func_PipeZeroLengthRead(void);
 extern void func_WaitNamedPipeName(void);
 extern void func_DefaultActCtx(void);
@@ -123,6 +130,7 @@ extern void func_DateTimeFormatFlags(void);
 extern void func_EnumDateTimeFormats(void);
 extern void func_EnumSystemCodePages(void);
 extern void func_EventLogMessages(void);
+extern void func_ExpandEnvironmentStrings(void);
 extern void func_FindActCtxSectionStringW(void);
 extern void func_FileStorageInfo(void);
 extern void func_FileIoOverlappedRange(void);
@@ -139,6 +147,7 @@ extern void func_FormatMessage(void);
 extern void func_GetComputerNameEx(void);
 extern void func_GetCPInfo(void);
 extern void func_GetCurrentDirectory(void);
+extern void func_GetCurrentThreadStackLimits(void);
 extern void func_GetCurrentThreadStackLimits(void);
 extern void func_GetDriveType(void);
 extern void func_GetEnvironmentVariable(void);
@@ -172,6 +181,7 @@ extern void func_InitOnce(void);
 extern void func_interlck(void);
 extern void func_IoCompletion(void);
 extern void func_CancelIoEx(void);
+extern void func_CancelWaitingOpen(void);
 extern void func_IsDBCSLeadByteEx(void);
 extern void func_JapaneseCalendar(void);
 extern void func_JobObject(void);
@@ -189,7 +199,9 @@ extern void func_LockFileEx(void);
 extern void func_QuantumRoundRobin(void);
 extern void func_RegisterWaitPeriodic(void);
 extern void func_ProcessMitigationPolicy(void);
+extern void func_ChildProcessPolicy(void);
 extern void func_PriorityBoost(void);
+extern void func_WakePriority(void);
 extern void func_ProcessWorkingSetSize(void);
 extern void func_RemoteThreadInit(void);
 extern void func_SandboxLaunch(void);
@@ -319,6 +331,7 @@ extern void func_ProcessPowerThrottling(void);
 extern void func_TransactedFileApis(void);
 extern void func_ProcessorEfficiency(void);
 extern void func_TunnelCache(void);
+extern void func_TimerPeriodRequests(void);
 extern void func_TimerResolutionSleep(void);
 extern void func_ThreadContextInCallback(void);
 extern void func_UEFIBootOption(void);
@@ -328,6 +341,7 @@ extern void func_WaitFileHandle(void);
 extern void func_WaitForMultipleObjects(void);
 extern void func_WakeIdleProcessor(void);
 extern void func_WorkItemException(void);
+extern void func_WorkItemLoaderLock(void);
 extern void func_WerRegisterFile(void);
 extern void func_WerRegistration(void);
 extern void func_WerCrashPrompt(void);
@@ -403,9 +417,11 @@ const struct test winetest_testlist[] =
     { "CdfsVolume", func_CdfsVolume },
     { "CreateSymbolicLink", func_CreateSymbolicLink },
     { "CreateSymbolicLinkDevMode", func_CreateSymbolicLinkDevMode },
+    { "UnstartedThreadExit",         func_UnstartedThreadExit },
     { "VerifyPackageNames", func_VerifyPackageNames },
     { "VirtualUnlock", func_VirtualUnlock },
     { "SataDiskAddress", func_SataDiskAddress },
+    { "SmartIoctl", func_SmartIoctl },
     { "Mailslot", func_Mailslot },
     { "DirectoryEntryUpdates", func_DirectoryEntryUpdates },
     { "Arm64ThreadContext",          func_Arm64ThreadContext },
@@ -442,6 +458,8 @@ const struct test winetest_testlist[] =
     { "ConsoleReadSharedInput",      func_ConsoleReadSharedInput },
     { "ConsoleReadRemainder",        func_ConsoleReadRemainder },
     { "ConsoleScrollFill",           func_ConsoleScrollFill },
+    { "ConsoleUnicodeInput", func_ConsoleUnicodeInput },
+    { "ConsoleWindowClass", func_ConsoleWindowClass },
     { "ConsoleVirtualTerminal",      func_ConsoleVirtualTerminal },
     { "CopyContext",                 func_CopyContext },
     { "CopyFile",                func_CopyFile },
@@ -450,6 +468,7 @@ const struct test winetest_testlist[] =
     { "OplockFilter",            func_OplockFilter },
     { "OplockLevel2Break",            func_OplockLevel2Break },
     { "CopyFileProgress",            func_CopyFileProgress },
+    { "CopyFileRestart",             func_CopyFileRestart },
     { "CopyFileSharing",             func_CopyFileSharing },
     { "CpuSetsApi",                  func_CpuSetsApi },
     { "CreateAfterMissingName",      func_CreateAfterMissingName },
@@ -464,7 +483,9 @@ const struct test winetest_testlist[] =
     { "JobCloseAssign",              func_JobCloseAssign },
     { "ProcessIdToSessionId",        func_ProcessIdToSessionId },
     { "ProcessImageRename",          func_ProcessImageRename },
+    { "ProcessInitModuleName",       func_ProcessInitModuleName },
     { "PipeRelisten",                func_PipeRelisten },
+    { "PipeTransactMoreData",        func_PipeTransactMoreData },
     { "PipeZeroLengthRead",          func_PipeZeroLengthRead },
     { "WaitNamedPipeName",           func_WaitNamedPipeName },
     { "DefaultActCtx",               func_DefaultActCtx },
@@ -484,6 +505,7 @@ const struct test winetest_testlist[] =
     { "EnumDateTimeFormats",         func_EnumDateTimeFormats },
     { "EnumSystemCodePages",         func_EnumSystemCodePages },
     { "EventLogMessages",            func_EventLogMessages },
+    { "ExpandEnvironmentStrings",    func_ExpandEnvironmentStrings },
     { "FindActCtxSectionStringW",    func_FindActCtxSectionStringW },
     { "FileStorageInfo",             func_FileStorageInfo },
     { "FileIoOverlappedRange",       func_FileIoOverlappedRange },
@@ -500,6 +522,7 @@ const struct test winetest_testlist[] =
     { "GetComputerNameEx",           func_GetComputerNameEx },
     { "GetCPInfo",                   func_GetCPInfo },
     { "GetCurrentDirectory",         func_GetCurrentDirectory },
+    { "GetCurrentThreadStackLimits", func_GetCurrentThreadStackLimits },
     { "GetCurrentThreadStackLimits", func_GetCurrentThreadStackLimits },
     { "GetDriveType",                func_GetDriveType },
     { "GetEnvironmentVariable",      func_GetEnvironmentVariable },
@@ -533,6 +556,7 @@ const struct test winetest_testlist[] =
     { "interlck",                    func_interlck },
     { "IoCompletion",                func_IoCompletion },
     { "CancelIoEx",                  func_CancelIoEx },
+    { "CancelWaitingOpen",           func_CancelWaitingOpen },
     { "IsDBCSLeadByteEx",            func_IsDBCSLeadByteEx },
     { "JapaneseCalendar",            func_JapaneseCalendar },
     { "JobObject",                   func_JobObject },
@@ -557,7 +581,9 @@ const struct test winetest_testlist[] =
     { "QuantumRoundRobin",           func_QuantumRoundRobin },
     { "RegisterWaitPeriodic",        func_RegisterWaitPeriodic },
     { "ProcessMitigationPolicy",     func_ProcessMitigationPolicy },
+    { "ChildProcessPolicy",          func_ChildProcessPolicy },
     { "PriorityBoost",               func_PriorityBoost },
+    { "WakePriority",                func_WakePriority },
     { "ProcessWorkingSetSize",       func_ProcessWorkingSetSize },
     { "RemoteThreadInit",            func_RemoteThreadInit },
     { "SandboxLaunch",               func_SandboxLaunch },
@@ -678,6 +704,7 @@ const struct test winetest_testlist[] =
     { "TransactedFileApis",          func_TransactedFileApis },
     { "ProcessorEfficiency",         func_ProcessorEfficiency },
     { "TunnelCache",                 func_TunnelCache },
+    { "TimerPeriodRequests",         func_TimerPeriodRequests },
     { "TimerResolutionSleep",        func_TimerResolutionSleep },
     { "ThreadContextInCallback",     func_ThreadContextInCallback },
     { "UEFIBootOption",              func_UEFIBootOption },
@@ -687,6 +714,7 @@ const struct test winetest_testlist[] =
     { "WaitForMultipleObjects",      func_WaitForMultipleObjects },
     { "WakeIdleProcessor",           func_WakeIdleProcessor },
     { "WorkItemException",           func_WorkItemException },
+    { "WorkItemLoaderLock",          func_WorkItemLoaderLock },
     { "WerRegisterFile",             func_WerRegisterFile },
     { "WerRegistration",             func_WerRegistration },
     { "WerCrashPrompt",              func_WerCrashPrompt },

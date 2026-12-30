@@ -1,7 +1,7 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/conutils)
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/fmifs)
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/storageutils)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/conutils)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/fmifs)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/storageutils)
 
 list(APPEND SOURCE
     active.c
@@ -46,7 +46,7 @@ list(APPEND SOURCE
     shrink.c
     uniqueid.c
     vdisk.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/storageutils/mountmgrutil.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/storageutils/mountmgrutil.c
     diskpart.h)
 
 add_executable(diskpart ${SOURCE} diskpart.rc)
@@ -62,4 +62,4 @@ if(MSVC)
     add_importlibs(diskpart ntdll)
 endif()
 
-add_cd_file(TARGET diskpart DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET diskpart DESTINATION libernt/system32 FOR all)

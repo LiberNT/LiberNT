@@ -19,6 +19,7 @@ extern void func_status_events(void);
 extern void func_swapchain_rules(void);
 extern void func_swapchain_size(void);
 extern void func_memory_query_cost(void);
+extern void func_mode_change_frame(void);
 extern void func_mode_matching(void);
 extern void func_d3d11_level9(void);
 extern void func_factory_opengl(void);
@@ -56,8 +57,10 @@ extern void func_hwnd_source(void);
 extern void func_frameless_present(void);
 extern void func_window_cloak(void);
 extern void func_window_frames(void);
+extern void func_child_frames(void);
 extern void func_hwnd_damage(void);
 extern void func_window_read(void);
+extern void func_print_children(void);
 extern void func_print_content(void);
 extern void func_print_state(void);
 extern void func_composition_lifetime(void);
@@ -102,6 +105,7 @@ const struct test winetest_testlist[] =
     { "swapchain_rules", func_swapchain_rules },
     { "swapchain_size", func_swapchain_size },
     { "memory_query_cost", func_memory_query_cost },
+    { "mode_change_frame", func_mode_change_frame },
     { "mode_matching", func_mode_matching },
     { "d3d11_level9", func_d3d11_level9 },
     { "factory_opengl", func_factory_opengl },
@@ -139,8 +143,10 @@ const struct test winetest_testlist[] =
     { "frameless_present", func_frameless_present },
     { "window_cloak", func_window_cloak },
     { "window_frames", func_window_frames },
+    { "child_frames", func_child_frames },
     { "hwnd_damage", func_hwnd_damage },
     { "window_read", func_window_read },
+    { "print_children", func_print_children },
     { "print_content", func_print_content },
     { "print_state", func_print_state },
     { "composition_lifetime", func_composition_lifetime },

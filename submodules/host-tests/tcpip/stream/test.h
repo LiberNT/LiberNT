@@ -80,7 +80,7 @@ typedef struct
     PTCP_PCB SocketContext;
     BOOLEAN SendShutdown, WfpSendFinHeld, ReceiveShutdown;
     BOOLEAN WfpReceiveFinHeld, WfpSendFinQueued, WfpLingering;
-    NTSTATUS ReceiveShutdownStatus;
+    NTSTATUS ReceiveShutdownStatus, ResetStatus;
     int Refs, Locked;
 } CONNECTION_ENDPOINT, *PCONNECTION_ENDPOINT;
 typedef struct { void (*Callback)(PDEVICE_OBJECT, PVOID); PVOID Context; } WORK, *PIO_WORKITEM;

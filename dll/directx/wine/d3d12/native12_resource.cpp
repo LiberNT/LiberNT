@@ -198,7 +198,8 @@ static void Native12ResourceArguments(UINT ddi_build, const D3D12_RESOURCE_DESC 
 }
 
 static void Native12AskAllocation(Native12Device *device, const D3D12_RESOURCE_DESC *desc,
-        const D3D12DDIARG_CREATERESOURCE_0109 *args, bool deterministic, D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *info)
+        const D3D12DDIARG_CREATERESOURCE_0109 *args, bool deterministic, D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *info,
+        D3D12_HEAP_FLAGS heap = D3D12_HEAP_FLAG_NONE)
 {
     const bool buffer = desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
     UINT flags = D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE;
@@ -210,7 +211,7 @@ static void Native12AskAllocation(Native12Device *device, const D3D12_RESOURCE_D
     if (buffer || deterministic) flags |= D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_DETERMINISTIC;
     ZeroMemory(info, sizeof(*info));
     device->functions.pfnCheckResourceAllocationInfo(device->driver_device, args,
-            static_cast<D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS>(flags), static_cast<UINT32>(desc->Alignment), 1, info);
+            Native12Optimization(flags, heap), static_cast<UINT32>(desc->Alignment), 1, info);
 }
 
 static void Native12ApplyCreationLayout(const Native12CreationLayout *layout, D3D12DDIARG_CREATERESOURCE_0109 *args)
@@ -302,7 +303,7 @@ void Native12ResourcePlan::Describe(const D3D12_RESOURCE_DESC *input)
 
 HRESULT Native12ResourcePlan::Committed(Native12Device *device, const D3D12_HEAP_PROPERTIES *properties,
         D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC *input, D3D12_RESOURCE_STATES initial_state,
-        const D3D12_MIP_REGION *mip_region, const Native12CreationLayout *layout)
+        const D3D12_MIP_REGION *mip_region, const Native12CreationLayout *layout, bool flip)
 {
     Describe(input);
     heap_properties = *properties;
@@ -320,7 +321,7 @@ HRESULT Native12ResourcePlan::Committed(Native12Device *device, const D3D12_HEAP
         memcpy(&resource_args.SamplerFeedbackMipRegion, mip_region, sizeof(resource_args.SamplerFeedbackMipRegion));
 
     D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 allocation;
-    Native12AskAllocation(device, &desc, &resource_args, false, &allocation);
+    Native12AskAllocation(device, &desc, &resource_args, false, &allocation, flip ? flags : D3D12_HEAP_FLAG_NONE);
     if (!allocation.ResourceDataSize || allocation.ResourceDataSize == ~(UINT64)0)
     {
         WARN("The driver rejected a %u x %u resource of format %#x.\n", static_cast<UINT>(desc.Width),
@@ -355,6 +356,8 @@ HRESULT Native12ResourcePlan::Committed(Native12Device *device, const D3D12_HEAP
         heap_args.Flags = D3D12DDI_HEAP_FLAG_RT_DS_TEXTURES;
     else heap_args.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
 
+    if (flip) heap_args.Flags = Native12HeapFlags(heap_args.Flags, flags);
+
     if (heap_args.Alignment)
         heap_args.ByteSize = (heap_args.ByteSize + heap_args.Alignment - 1) & ~(heap_args.Alignment - 1);
 
@@ -364,7 +367,8 @@ HRESULT Native12ResourcePlan::Committed(Native12Device *device, const D3D12_HEAP
     return S_OK;
 }
 
-HRESULT Native12Resource::Initialize(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value)
+HRESULT Native12Resource::Initialize(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value, D3DKMT_HANDLE *display,
+        D3DDDI_VIDEO_PRESENT_SOURCE_ID display_source)
 {
     desc = plan.desc;
     heap_properties = plan.heap_properties;
@@ -414,8 +418,11 @@ HRESULT Native12Resource::Initialize(const Native12ResourcePlan &plan, const D3D
         if (nt_sharing) shared_data = NULL;
         if (FAILED(registered)) return registered;
     }
+    NATIVE12_DISPLAY_REQUEST request;
+    if (display) Native12BeginDisplay(&device->display_requests, &request, identity, display_source);
     HRESULT hr = device->functions.pfnCreateHeapAndResource(device->driver_device, &plan.heap_args, driver_heap,
             runtime, &plan.resource_args, clear_value ? &clear : NULL, session, driver);
+    if (display) *display = Native12EndDisplay(&device->display_requests, &request);
     if (FAILED(hr))
     {
         WARN("The driver failed to create a %u x %u resource of format %#x, size %#I64x, hr %#lx.\n",

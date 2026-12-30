@@ -469,11 +469,11 @@ void AddFSClassKeysToArray(UINT cidl, PCUITEMID_CHILD_ARRAY apidl, HKEY* array, 
     if (_ILIsValue(pidl))
     {
         WCHAR buf[MAX_PATH];
-        PWSTR name;
+        LPCWSTR name;
         FileStructW* pFileData = _ILGetFileStructW(pidl);
         if (pFileData)
         {
-            name = pFileData->wszName;
+            name = _ILGetFileStructName(pFileData);
         }
         else
         {

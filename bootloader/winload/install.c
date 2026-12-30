@@ -36,6 +36,7 @@
 #define OSL_INSTALL_IMAGE_LINE "; Image "
 #define OSL_INSTALL_STATUS     "install.log"
 #define OSL_INSTALL_CHUNK      0x100000
+#define OSL_INSTALL_REREAD     0x8000
 #define OSL_INSTALL_ATTEMPTS   2
 #define OSL_INSTALL_MARGIN     (64ULL * 1024 * 1024)
 #define OSL_INSTALL_RECORD     4096
@@ -102,6 +103,9 @@ typedef struct _OSL_INSTALL
     PVOID Image;
     ULONGLONG ImageSize;
     UCHAR Hash[BL_SHA256_SIZE];
+    UCHAR Digest[BL_SHA256_SIZE];
+    ULONGLONG BadOffset;
+    ULONG Passes;
     PUCHAR Buffer;
     PCSTR Stage;
     NTSTATUS Result;
@@ -1822,20 +1826,28 @@ OslParseHash(
 
 static
 BOOLEAN
-OslVerifyImage(
-    _Inout_ POSL_INSTALL Install)
+OslHashImage(
+    _Inout_ POSL_INSTALL Install,
+    _In_range_(1, OSL_INSTALL_CHUNK) ULONG ChunkSize)
 {
-    UCHAR Digest[BL_SHA256_SIZE];
     BL_SHA256 Context;
     ULONGLONG Offset;
     ULONG Chunk, Percent, Shown = MAXULONG;
 
+    ASSERT(ChunkSize != 0 && ChunkSize <= OSL_INSTALL_CHUNK);
+    RtlZeroMemory(Install->Digest, sizeof(Install->Digest));
+    Install->Passes++;
+
     BlSha256Init(&Context);
     for (Offset = 0; Offset < Install->ImageSize; Offset += Chunk)
     {
-        Chunk = (ULONG)min(Install->ImageSize - Offset, (ULONGLONG)OSL_INSTALL_CHUNK);
+        Chunk = (ULONG)min(Install->ImageSize - Offset, (ULONGLONG)ChunkSize);
         if (!OslReadImage(Install, Offset, Install->Buffer, Chunk))
+        {
+            Install->BadOffset = Offset;
+            FwPrint(L"\r\nINSTALL: the image could not be read at offset %I64u.\r\n", Offset);
             return FALSE;
+        }
         BlSha256Update(&Context, Install->Buffer, Chunk);
         Percent = (ULONG)(Offset * 100 / Install->ImageSize);
         if (Percent != Shown)
@@ -1844,9 +1856,22 @@ OslVerifyImage(
             FwPrint(L"\rChecking the LiberNT update... %lu%%", Percent);
         }
     }
-    BlSha256Final(&Context, Digest);
+    BlSha256Final(&Context, Install->Digest);
     FwPrint(L"\r\n");
-    return RtlEqualMemory(Digest, Install->Hash, sizeof(Digest));
+    return RtlEqualMemory(Install->Digest, Install->Hash, sizeof(Install->Digest));
+}
+
+/* A firmware disk driver can fail on large transfers, so an image that does not match is read again in small ones */
+static
+BOOLEAN
+OslVerifyImage(
+    _Inout_ POSL_INSTALL Install)
+{
+    if (OslHashImage(Install, OSL_INSTALL_CHUNK))
+        return TRUE;
+
+    FwPrint(L"INSTALL: the image does not match its checksum; reading it again.\r\n");
+    return OslHashImage(Install, OSL_INSTALL_REREAD);
 }
 
 static
@@ -1985,16 +2010,21 @@ VOID
 OslWriteStatus(
     _In_ POSL_INSTALL Install)
 {
-    CHAR Path[OSL_INSTALL_PATH_CHARS], Text[256];
+    CHAR Path[OSL_INSTALL_PATH_CHARS], Text[384], Digest[BL_SHA256_SIZE * 2 + 1];
     NTSTATUS Status;
+    ULONG i;
 
     if (!Install->StageRoot[0] || !OslStagePath(Install, OSL_INSTALL_STATUS, Path))
         return;
 
+    for (i = 0; i < BL_SHA256_SIZE; i++)
+        RtlStringCbPrintfA(Digest + i * 2, sizeof(Digest) - i * 2, "%02x", Install->Digest[i]);
+
     if (!NT_SUCCESS(RtlStringCbPrintfA(Text, sizeof(Text),
-                                       "[Install]\r\nStage=%s\r\nResult=0x%08lx\r\nWritten=%lu\r\nRemoved=%lu\r\nFailed=%lu\r\n",
+                                       "[Install]\r\nStage=%s\r\nResult=0x%08lx\r\nWritten=%lu\r\nRemoved=%lu\r\nFailed=%lu\r\n"
+                                       "Passes=%lu\r\nDigest=%s\r\nBadOffset=%I64u\r\n",
                                        Install->Stage ? Install->Stage : "open", Install->Result, Install->Written,
-                                       Install->Removed, Install->Failed)))
+                                       Install->Removed, Install->Failed, Install->Passes, Digest, Install->BadOffset)))
     {
         return;
     }

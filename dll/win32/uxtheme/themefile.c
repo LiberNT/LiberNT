@@ -82,6 +82,14 @@ FindName(LPWSTR Names, LPCWSTR Name)
 }
 
 static LPWSTR
+NameOrDefault(LPWSTR Names, LPCWSTR Name)
+{
+    LPWSTR Entry = Name ? FindName(Names, Name) : NULL;
+
+    return Entry ? Entry : Names;
+}
+
+static LPWSTR
 LoadNames(HMODULE Module, LPCWSTR Type)
 {
     HRSRC Resource = FindResourceW(Module, MAKEINTRESOURCEW(1), Type);
@@ -217,8 +225,8 @@ MSSTYLES_IsActiveTheme(LPCWSTR pszThemeFile, LPCWSTR pszColorName, LPCWSTR pszSi
         return FALSE;
     Active = ThemeFile->loaded && GetFullPathNameW(pszThemeFile, ARRAY_SIZE(FullPath), FullPath, NULL) &&
              !lstrcmpiW(FullPath, ThemeFile->szThemeFile) &&
-             !lstrcmpiW(pszColorName ? pszColorName : ThemeFile->pszAvailColors, ThemeFile->pszSelectedColor) &&
-             !lstrcmpiW(pszSizeName ? pszSizeName : ThemeFile->pszAvailSizes, ThemeFile->pszSelectedSize) &&
+             NameOrDefault(ThemeFile->pszAvailColors, pszColorName) == ThemeFile->pszSelectedColor &&
+             NameOrDefault(ThemeFile->pszAvailSizes, pszSizeName) == ThemeFile->pszSelectedSize &&
              FileUnchanged(ThemeFile);
     if (Active)
     {

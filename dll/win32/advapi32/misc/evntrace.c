@@ -41,11 +41,11 @@ typedef struct _ETWP_TRACE
 {
     LIST_ENTRY Entry;
     TRACEHANDLE Handle;
-    PEVENT_TRACE_LOGFILEW Logfile;
+    EVENT_TRACE_LOGFILEW Logfile;
+    ULONG ProcessTraceMode;
     BOOL RealTime;
     BOOL Closing;
     LONG Busy;
-    PWSTR LoggerName;
     HANDLE File;
     ULONG BufferSize;
     ULONG BufferCount;
@@ -99,7 +99,8 @@ EtwpFreeTrace(PETWP_TRACE Trace)
         HeapFree(GetProcessHeap(), 0, Trace->Streams[Stream].Buffer);
     HeapFree(GetProcessHeap(), 0, Trace->Streams);
     HeapFree(GetProcessHeap(), 0, Trace->BufferStreams);
-    HeapFree(GetProcessHeap(), 0, Trace->LoggerName);
+    HeapFree(GetProcessHeap(), 0, Trace->Logfile.LogFileName);
+    HeapFree(GetProcessHeap(), 0, Trace->Logfile.LoggerName);
     HeapFree(GetProcessHeap(), 0, Trace);
 }
 
@@ -231,7 +232,7 @@ EtwpConvertTime(PETWP_TRACE Trace, LONGLONG Raw)
 {
     LONGLONG Delta;
 
-    if (Trace->Logfile->ProcessTraceMode & PROCESS_TRACE_MODE_RAW_TIMESTAMP)
+    if (Trace->ProcessTraceMode & PROCESS_TRACE_MODE_RAW_TIMESTAMP)
         return Raw;
 
     switch (Trace->ClockType)
@@ -258,7 +259,7 @@ static VOID
 EtwpDeliverEventRecord(PETWP_TRACE Trace)
 {
     PETWP_STREAM Stream = Trace->Current;
-    PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
+    PEVENT_TRACE_LOGFILEW Logfile = &Trace->Logfile;
     PWMI_BUFFER_HEADER Buffer = (PWMI_BUFFER_HEADER)Stream->Buffer;
     PETW_EVENT_HEADER_RECORD Source = (PETW_EVENT_HEADER_RECORD)Stream->Record;
     EVENT_HEADER_EXTENDED_DATA_ITEM Items[8];
@@ -291,7 +292,7 @@ EtwpDeliverEventRecord(PETWP_TRACE Trace)
         }
     }
 
-    if (Logfile->ProcessTraceMode & PROCESS_TRACE_MODE_EVENT_RECORD)
+    if (Trace->ProcessTraceMode & PROCESS_TRACE_MODE_EVENT_RECORD)
     {
         if (!Logfile->EventRecordCallback)
             return;
@@ -344,7 +345,7 @@ static VOID
 EtwpDeliverRecord(PETWP_TRACE Trace)
 {
     PETWP_STREAM Stream = Trace->Current;
-    PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
+    PEVENT_TRACE_LOGFILEW Logfile = &Trace->Logfile;
     PWMI_BUFFER_HEADER Buffer = (PWMI_BUFFER_HEADER)Stream->Buffer;
     EVENT_RECORD Record;
     EVENT_TRACE Event;
@@ -394,7 +395,7 @@ EtwpDeliverRecord(PETWP_TRACE Trace)
     Time = EtwpConvertTime(Trace, Stream->RawTime);
     Logfile->CurrentTime = Time;
 
-    if (Logfile->ProcessTraceMode & PROCESS_TRACE_MODE_EVENT_RECORD)
+    if (Trace->ProcessTraceMode & PROCESS_TRACE_MODE_EVENT_RECORD)
     {
         if (!Logfile->EventRecordCallback)
             return;
@@ -449,7 +450,7 @@ EtwpDeliverRecord(PETWP_TRACE Trace)
 static BOOL
 EtwpAdvance(PETWP_TRACE Trace, PETWP_STREAM Stream, PULONG Error)
 {
-    PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
+    PEVENT_TRACE_LOGFILEW Logfile = &Trace->Logfile;
     BOOL Failed;
 
     while (!EtwpParseRecord(Stream))
@@ -477,7 +478,7 @@ EtwpIndexStreams(PETWP_TRACE Trace, PUCHAR FirstBuffer)
     ULONG Index, Count;
     DWORD Read;
 
-    Count = Trace->Logfile->LogfileHeader.NumberOfProcessors;
+    Count = Trace->Logfile.LogfileHeader.NumberOfProcessors;
     Trace->StreamCount = Count == 0 ? 1 : min(Count, ETWP_MAX_STREAMS);
     Trace->Streams = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Trace->StreamCount * sizeof(*Trace->Streams));
     Trace->BufferStreams = HeapAlloc(GetProcessHeap(), 0, Trace->BufferCount * sizeof(*Trace->BufferStreams));
@@ -524,7 +525,7 @@ EtwpIndexStreams(PETWP_TRACE Trace, PUCHAR FirstBuffer)
 static ULONG
 EtwpParseLogfileHeader(PETWP_TRACE Trace, PETWP_STREAM First)
 {
-    PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
+    PEVENT_TRACE_LOGFILEW Logfile = &Trace->Logfile;
     PSYSTEM_TRACE_HEADER System;
     PUCHAR Data;
     ULONG PointerSize, Available, Zone, Boot;
@@ -615,9 +616,25 @@ EtwpQuerySession(PCWSTR LoggerName, PEVENT_TRACE_PROPERTIES Properties, ULONG Si
 }
 
 static ULONG
+EtwpCopyName(PWSTR *Copy, LPCWSTR Name)
+{
+    SIZE_T Length;
+
+    *Copy = NULL;
+    if (!Name)
+        return ERROR_SUCCESS;
+    Length = (wcslen(Name) + 1) * sizeof(WCHAR);
+    *Copy = HeapAlloc(GetProcessHeap(), 0, Length);
+    if (!*Copy)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    RtlCopyMemory(*Copy, Name, Length);
+    return ERROR_SUCCESS;
+}
+
+static ULONG
 EtwpConnectRealTime(PETWP_TRACE Trace)
 {
-    PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
+    PEVENT_TRACE_LOGFILEW Logfile = &Trace->Logfile;
     ETW_REALTIME_CONNECTION Connection;
     PEVENT_TRACE_PROPERTIES Properties;
     ULONG Size, LoggerId, Length;
@@ -628,7 +645,7 @@ EtwpConnectRealTime(PETWP_TRACE Trace)
     Properties = HeapAlloc(GetProcessHeap(), 0, Size);
     if (!Properties)
         return ERROR_NOT_ENOUGH_MEMORY;
-    if (!EtwpQuerySession(Trace->LoggerName, Properties, Size))
+    if (!EtwpQuerySession(Trace->Logfile.LoggerName, Properties, Size))
     {
         HeapFree(GetProcessHeap(), 0, Properties);
         return ERROR_SUCCESS;
@@ -672,8 +689,7 @@ static TRACEHANDLE
 EtwpOpenTrace(PEVENT_TRACE_LOGFILEW Logfile, LPCWSTR LogFileName, LPCWSTR LoggerName)
 {
     PETWP_TRACE Trace;
-    ULONG Error = ERROR_SUCCESS;
-    SIZE_T Length;
+    ULONG Error;
 
     Trace = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Trace));
     if (!Trace)
@@ -681,7 +697,6 @@ EtwpOpenTrace(PEVENT_TRACE_LOGFILEW Logfile, LPCWSTR LogFileName, LPCWSTR Logger
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return INVALID_PROCESSTRACE_HANDLE;
     }
-    Trace->Logfile = Logfile;
     Trace->File = INVALID_HANDLE_VALUE;
 
     Logfile->CurrentTime = 0;
@@ -690,32 +705,36 @@ EtwpOpenTrace(PEVENT_TRACE_LOGFILEW Logfile, LPCWSTR LogFileName, LPCWSTR Logger
     Logfile->Filled = 0;
     Logfile->EventsLost = 0;
 
-    if (Logfile->ProcessTraceMode & PROCESS_TRACE_MODE_REAL_TIME)
+    Trace->Logfile = *Logfile;
+    Trace->ProcessTraceMode = Logfile->ProcessTraceMode;
+    Trace->Logfile.LoggerName = NULL;
+    Error = EtwpCopyName(&Trace->Logfile.LogFileName, LogFileName);
+    if (Error == ERROR_SUCCESS)
+        Error = EtwpCopyName(&Trace->Logfile.LoggerName, LoggerName);
+
+    if (Error == ERROR_SUCCESS)
     {
-        if (!LoggerName || !*LoggerName)
+        if (Trace->ProcessTraceMode & PROCESS_TRACE_MODE_REAL_TIME)
         {
-            Error = ERROR_INVALID_PARAMETER;
+            if (!LoggerName || !*LoggerName)
+            {
+                Error = ERROR_INVALID_PARAMETER;
+            }
+            else
+            {
+                Trace->RealTime = TRUE;
+                Error = EtwpConnectRealTime(Trace);
+            }
+        }
+        else if (!LogFileName)
+        {
+            Error = ERROR_PATH_NOT_FOUND;
         }
         else
         {
-            Length = (wcslen(LoggerName) + 1) * sizeof(WCHAR);
-            Trace->LoggerName = HeapAlloc(GetProcessHeap(), 0, Length);
-            if (Trace->LoggerName)
-                RtlCopyMemory(Trace->LoggerName, LoggerName, Length);
-            else
-                Error = ERROR_NOT_ENOUGH_MEMORY;
-            Trace->RealTime = TRUE;
-            if (Error == ERROR_SUCCESS)
-                Error = EtwpConnectRealTime(Trace);
+            Error = EtwpOpenFile(Trace, LogFileName);
+            Trace->Logfile.LogFileMode = Trace->Logfile.LogfileHeader.LogFileMode;
         }
-    }
-    else if (!LogFileName)
-    {
-        Error = ERROR_PATH_NOT_FOUND;
-    }
-    else
-    {
-        Error = EtwpOpenFile(Trace, LogFileName);
     }
 
     if (Error != ERROR_SUCCESS)
@@ -724,6 +743,8 @@ EtwpOpenTrace(PEVENT_TRACE_LOGFILEW Logfile, LPCWSTR LogFileName, LPCWSTR Logger
         SetLastError(Error);
         return INVALID_PROCESSTRACE_HANDLE;
     }
+
+    Logfile->LogfileHeader = Trace->Logfile.LogfileHeader;
 
     RtlAcquireSRWLockExclusive(&EtwpTraceLock);
     Trace->Handle = EtwpNextHandle++;
@@ -781,7 +802,7 @@ OpenTraceW(IN PEVENT_TRACE_LOGFILEW Logfile)
 static ULONG
 EtwpDrainRealTime(PETWP_TRACE Trace, LONGLONG Start, LONGLONG End, PBOOL Ended)
 {
-    PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
+    PEVENT_TRACE_LOGFILEW Logfile = &Trace->Logfile;
     PETWP_STREAM Stream = &Trace->Streams[0];
     ULONG64 Handle = (ULONG64)(ULONG_PTR)Trace->Consumer;
     PWMI_BUFFER_HEADER Header;
@@ -858,7 +879,7 @@ EtwpProcessRealTime(PETWP_TRACE *Traces, ULONG Count, LONGLONG Start, LONGLONG E
     {
         if (!Traces[i]->RealTime)
             continue;
-        if (!Traces[i]->Consumer || !EtwpQuerySession(Traces[i]->LoggerName, Properties, Size))
+        if (!Traces[i]->Consumer || !EtwpQuerySession(Traces[i]->Logfile.LoggerName, Properties, Size))
         {
             Error = ERROR_WMI_INSTANCE_NOT_FOUND;
             continue;
@@ -930,7 +951,6 @@ QueryTraceProcessingHandle(IN PROCESSTRACE_HANDLE ProcessingHandle,
         RtlReleaseSRWLockShared(&EtwpTraceLock);
         return ERROR_INVALID_HANDLE;
     }
-    ASSERT(Trace->Logfile != NULL);
 
     switch (InformationClass)
     {
@@ -975,9 +995,9 @@ QueryTraceProcessingHandle(IN PROCESSTRACE_HANDLE ProcessingHandle,
                 Error = ERROR_INSUFFICIENT_BUFFER;
                 break;
             }
-            RtlCopyMemory(OutBuffer, &Trace->Logfile->LogfileHeader, Size);
+            RtlCopyMemory(OutBuffer, &Trace->Logfile.LogfileHeader, Size);
             *ReturnLength = Size;
-            if (Trace->Logfile->LogfileHeader.BufferSize == 0)
+            if (Trace->Logfile.LogfileHeader.BufferSize == 0)
                 Error = ERROR_NOT_READY;
             break;
 
@@ -1038,7 +1058,7 @@ ProcessTrace(IN PTRACEHANDLE HandleArray,
     {
         if (Traces[i]->RealTime)
             continue;
-        Traces[i]->Logfile->BuffersRead = 0;
+        Traces[i]->Logfile.BuffersRead = 0;
         for (s = 0; s < Traces[i]->StreamCount && Error == ERROR_SUCCESS; s++)
         {
             Stream = &Traces[i]->Streams[s];

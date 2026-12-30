@@ -132,8 +132,11 @@ AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status)
         AfdApplySendWindow(FCB);
     }
     FCB->PollState &= ~AFD_EVENT_SEND;
+    ASSERT(!NT_SUCCESS(Status));
     FCB->PollState |= AFD_EVENT_ABORT;
     FCB->PollStatus[FD_CLOSE_BIT] = Status;
+    /* The peer's orderly close, which was received before, no longer describes the connection */
+    FCB->LastReceiveStatus = Status;
 
     while (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]))
     {
@@ -726,6 +729,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         AFD_DbgPrint(MIN_TRACE,("Connection reset by remote peer\n"));
 
         /* This is an unexpected remote disconnect */
+        ASSERT(!NT_SUCCESS(FCB->PollStatus[FD_CLOSE_BIT]));
         return UnlockAndMaybeComplete(FCB, FCB->PollStatus[FD_CLOSE_BIT], Irp, 0);
     }
 
@@ -734,6 +738,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         AFD_DbgPrint(MIN_TRACE,("Connection aborted\n"));
 
         /* This is an abortive socket closure on our side */
+        ASSERT(!NT_SUCCESS(FCB->PollStatus[FD_CLOSE_BIT]));
         return UnlockAndMaybeComplete(FCB, FCB->PollStatus[FD_CLOSE_BIT], Irp, 0);
     }
 
