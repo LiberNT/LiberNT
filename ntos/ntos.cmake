@@ -555,6 +555,7 @@ elseif(ARCH STREQUAL "arm64")
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/cpuaudit.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/early_uart.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/earlyscreen.c
+        ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/emulsuspend.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/hypervisor.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/exceptinit.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/exp.c

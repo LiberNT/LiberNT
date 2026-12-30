@@ -131,6 +131,16 @@ KiContinueService(
     if (DeliverApc)
         Thread->ApcState.UserApcPending = TRUE;
 
+#ifdef _M_ARM64
+    if (PreviousMode != KernelMode)
+    {
+        KiChpeSuspendCheckpoint(Thread);
+        KeEnterGuardedRegion();
+        KiChpeContinueToEmulation(TrapFrame, ExceptionFrame);
+        KeLeaveGuardedRegion();
+    }
+#endif
+
     KiLeaveServiceException(Thread, TrapFrame);
     KiExceptionExit(TrapFrame, ExceptionFrame);
 }

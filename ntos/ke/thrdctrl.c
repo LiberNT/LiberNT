@@ -579,6 +579,11 @@ KiSuspendThread(
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
+#ifdef _M_ARM64
+    if (KiChpeDeferSuspension(KeGetCurrentThread()))
+        return;
+#endif
+
     KeWaitForSingleObject(&KeGetCurrentThread()->SuspendEvent,
                           Suspended,
                           KernelMode,

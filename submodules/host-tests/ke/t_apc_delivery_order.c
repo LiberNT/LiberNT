@@ -107,7 +107,7 @@ static PKTHREAD KeGetCurrentThread(VOID) { return &Target; }
 static KIRQL KeGetCurrentIrql(VOID) { return Queueing ? DISPATCH_LEVEL : APC_LEVEL; }
 static VOID KeLowerIrql(KIRQL Irql) { (void)Irql; }
 static VOID KfRaiseIrql(KIRQL Irql) { (void)Irql; }
-static VOID KeMemoryBarrier(VOID) { DrainStoreBuffer(); }
+static VOID KeMemoryBarrier(VOID) { if (!Queueing) DrainStoreBuffer(); }
 static VOID KiAcquireThreadLock(PKTHREAD Thread) { (void)Thread; }
 static VOID KiReleaseThreadLock(PKTHREAD Thread) { (void)Thread; }
 static VOID KiAcquireApcLockRaiseToSynch(PKTHREAD Thread, KLOCK_QUEUE_HANDLE *Handle)
