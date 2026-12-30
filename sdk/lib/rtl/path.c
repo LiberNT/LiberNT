@@ -1008,8 +1008,9 @@ RtlGetFullPathName_Ustr(
                 ASSERT(IS_PATH_SEPARATOR(CurDirName->Buffer[2]));
 
                 Prefix = CurDirName->Buffer;
-                PrefixLength = 3 * sizeof(WCHAR); // Skip "C:\"
-
+                ASSERT(IS_PATH_SEPARATOR(Source[0]));
+                PrefixLength = 2 * sizeof(WCHAR);
+                SourceLength = FileName->Length;
                 PrefixCut = 3;      // Source index location incremented of + 3
             }
             else
@@ -1041,6 +1042,12 @@ RtlGetFullPathName_Ustr(
     if (reqsize + SourceLength + sizeof(WCHAR) > Size)
     {
         /* Not enough space, return needed size (including terminating '\0') */
+        if (*PathType == RtlPathTypeRooted && CurDirName->Buffer[1] == L':')
+        {
+            ASSERT(PrefixLength == 2 * sizeof(WCHAR));
+            if (ShortName) *ShortName = NULL;
+            if (Size >= PrefixLength) Buffer[1] = Prefix[1];
+        }
         reqsize += SourceLength + sizeof(WCHAR);
         goto Quit;
     }
@@ -1051,7 +1058,10 @@ RtlGetFullPathName_Ustr(
     /* Copy the path's prefix */
     if (PrefixLength) RtlMoveMemory(Buffer, Prefix, PrefixLength);
     /* Copy the remaining part of the path */
-    RtlMoveMemory(Buffer + PrefixLength / sizeof(WCHAR), Source, SourceLength + sizeof(WCHAR));
+    ASSERT(PrefixLength + SourceLength + sizeof(WCHAR) <= Size);
+    ASSERT(SourceLength <= FileName->Length);
+    if (SourceLength) RtlMoveMemory(Buffer + PrefixLength / sizeof(WCHAR), Source, SourceLength);
+    ASSERT(Buffer[(PrefixLength + SourceLength) / sizeof(WCHAR)] == UNICODE_NULL);
 
     /* Some cleanup */
     Prefix = NULL;
