@@ -171,17 +171,31 @@ START_TEST(featurestate)
 {
     WCHAR Package[MAX_PATH];
     INSTALLUILEVEL Level;
+    DWORD Length;
+    UINT Status;
 
-    GetTempPathW(_countof(Root), Root);
-    StringCchCatW(Root, _countof(Root), L"msi_featurestate\\");
-    CreateDirectoryW(Root, NULL);
-    StringCchCopyW(Package, _countof(Package), InRoot(L"package.msi"));
-    ok(CreatePackage(Package), "Cannot create the package\n");
-    ok(CreateSourceFile(L"file.txt") && CreateSourceFile(L"source.txt"), "Cannot create the source files\n");
+    Length = GetTempPathW(_countof(Root), Root);
+    if (!Length || Length >= _countof(Root) ||
+        FAILED(StringCchPrintfW(Root + Length, _countof(Root) - Length, L"msi_featurestate%lu\\", GetCurrentProcessId())) ||
+        !CreateDirectoryW(Root, NULL))
+    {
+        ok(FALSE, "Cannot create the directory, error %lu\n", GetLastError());
+        return;
+    }
     Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    StringCchCopyW(Package, _countof(Package), InRoot(L"package.msi"));
+    if (!CreatePackage(Package) || !CreateSourceFile(L"file.txt") || !CreateSourceFile(L"source.txt"))
+    {
+        ok(FALSE, "Cannot create the package and its source files\n");
+        goto Cleanup;
+    }
     MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
 
-    ok_int(MsiInstallProductW(Package, L"ADDLOCAL=machine,user,file,both ADDSOURCE=source"), ERROR_SUCCESS);
+    Status = MsiInstallProductW(Package, L"ADDLOCAL=machine,user,file,both ADDSOURCE=source");
+    ok(Status == ERROR_SUCCESS, "Cannot install the package, error %u\n", Status);
+    if (Status != ERROR_SUCCESS)
+        goto Cleanup;
+
     CheckComponent(L"{C47D0A1E-96B3-4F58-A2E7-3B8C5D91F601}", L"02:\\", INSTALLSTATE_LOCAL);
     CheckComponent(L"{C47D0A1E-96B3-4F58-A2E7-3B8C5D91F602}", L"01:\\", INSTALLSTATE_LOCAL);
     CheckComponent(L"{C47D0A1E-96B3-4F58-A2E7-3B8C5D91F603}", Root, INSTALLSTATE_LOCAL);
@@ -195,6 +209,7 @@ START_TEST(featurestate)
     ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
     ok_int(MsiQueryFeatureStateW(PRODUCT_CODE, L"machine"), INSTALLSTATE_UNKNOWN);
 
+Cleanup:
     MsiSetInternalUI(Level, NULL);
     DeleteFileW(InRoot(L"app\\file.txt"));
     RemoveDirectoryW(InRoot(L"app"));
