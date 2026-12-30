@@ -47,6 +47,7 @@
 #define SMBC_STATUS_BUFFER_OVERFLOW            0x80000005
 #define SMBC_STATUS_STOPPED_ON_SYMLINK         0x8000002D
 #define SMBC_STATUS_PATH_NOT_COVERED           0xC0000257
+#define SMBC_STATUS_NETWORK_ACCESS_DENIED      0xC00000CA
 #define SMBC_STATUS_SYMLINK_CLASS_DISABLED     0xC0000715
 #define SMBC_STATUS_NO_MORE_FILES              0x80000006 /* :267 */
 #define SMBC_STATUS_PENDING                    0x00000103 /* a completion with it: the server has been asked */

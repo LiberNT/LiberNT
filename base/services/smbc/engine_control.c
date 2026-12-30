@@ -44,7 +44,7 @@ SmbcLinkData(const struct smb2_error_reply *Error, PUCHAR Buffer, ULONG Capacity
     ULONG Bytes = Error->byte_count, Tag, Flags, Needed, i;
     USHORT NameOffset, NameLength, Reparse, Unparsed;
     WCHAR Char;
-    BOOL Remote;
+    BOOL Remote = TRUE;
 
     *Length = 0;
     if (Data == NULL)
@@ -83,9 +83,10 @@ SmbcLinkData(const struct smb2_error_reply *Error, PUCHAR Buffer, ULONG Capacity
             memcpy(&Char, Data + SMBC_REPARSE_HEAD + SMBC_REPARSE_NAMES + NameOffset + i * sizeof(WCHAR), sizeof(Char));
             Remote = (Char >= 'a' && Char <= 'z' ? Char - 'a' + 'A' : Char) == Prefix[i];
         }
-        if (!SmbcLinkAllowed(Remote))
-            return SMBC_STATUS_SYMLINK_CLASS_DISABLED;
     }
+    /* Windows counts a relative link on a share as one from remote to remote, and tells the two refusals of that apart */
+    if (!SmbcLinkAllowed(Remote))
+        return Remote && SmbcLinkAllowed(FALSE) ? SMBC_STATUS_NETWORK_ACCESS_DENIED : SMBC_STATUS_SYMLINK_CLASS_DISABLED;
     *Length = Needed;
     if (Needed <= Capacity)
         memcpy(Buffer, Data, Needed);

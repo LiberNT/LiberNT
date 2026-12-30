@@ -57,6 +57,26 @@ WriteText(_In_ LPCWSTR Path, _In_ PCSTR Text)
     return Ret;
 }
 
+/* What the policy says about links on a share; Windows counts the relative ones as links from remote to remote */
+static BOOL
+IsLinkClassEnabled(_In_ BOOL RemoteToRemote)
+{
+    DWORD Data = 0, Size = sizeof(Data);
+
+    return RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\FileSystem",
+                        RemoteToRemote ? L"SymlinkRemoteToRemoteEvaluation" : L"SymlinkRemoteToLocalEvaluation",
+                        RRF_RT_REG_DWORD, NULL, &Data, &Size) == ERROR_SUCCESS && Data != 0;
+}
+
+static DWORD
+GetPolicyError(_In_ BOOL RemoteToRemote)
+{
+    /* Windows follows every link of the computer's own shares */
+    if (!wcsncmp(Dir, L"\\\\127.0.0.1\\", 12) || IsLinkClassEnabled(RemoteToRemote))
+        return ERROR_SUCCESS;
+    return RemoteToRemote && IsLinkClassEnabled(FALSE) ? ERROR_NETWORK_ACCESS_DENIED : ERROR_SYMLINK_CLASS_DISABLED;
+}
+
 static HANDLE
 OpenLink(_In_ LPCWSTR Path, _In_ DWORD Access)
 {
@@ -75,19 +95,18 @@ Test_Follow(void)
         { L"gone.lnk", L"nothing.txt", 0, ERROR_FILE_NOT_FOUND },
         { L"chain.lnk", L"rel.lnk", 0, ERROR_SUCCESS },
         { L"loop.lnk", L"loop.lnk", 0, ERROR_CANT_RESOLVE_FILENAME },
-        { L"local.lnk", L"C:\\Windows\\win.ini", 0, ERROR_SYMLINK_CLASS_DISABLED },
-        { L"remote.lnk", NULL, 0, ERROR_SYMLINK_CLASS_DISABLED },
+        { L"local.lnk", L"C:\\Windows\\win.ini", 0, ERROR_SUCCESS },
+        { L"remote.lnk", NULL, 0, ERROR_SUCCESS },
         { L"dirlink", L"sub", SYMBOLIC_LINK_FLAG_DIRECTORY, ERROR_SUCCESS },
     };
     WCHAR Remote[MAX_PATH], Path[MAX_PATH];
     CHAR Text[64];
     DWORD Error, Attributes, Expected;
+    BOOL Local, Written;
     ULONG i;
-    BOOL Own;
 
     StringCchCopyW(Remote, _countof(Remote), At(L"target.txt"));
-    /* Windows follows every link of the computer's own shares */
-    Own = !wcsncmp(Dir, L"\\\\127.0.0.1\\", 12);
+    trace("Links that are followed: remote to remote %d, remote to local %d\n", IsLinkClassEnabled(TRUE), IsLinkClassEnabled(FALSE));
     for (i = 0; i < _countof(Links); i++)
     {
         StringCchCopyW(Path, _countof(Path), At(Links[i].Link));
@@ -106,15 +125,23 @@ Test_Follow(void)
             ok(Attributes & FILE_ATTRIBUTE_DIRECTORY, "%S: attributes 0x%lx\n", Links[i].Link, Attributes);
         }
         Error = ReadText(Path, Text, sizeof(Text));
-        Expected = Own && Links[i].Error == ERROR_SYMLINK_CLASS_DISABLED ? ERROR_SUCCESS : Links[i].Error;
+        Local = Links[i].Target != NULL && Links[i].Target[1] == L':';
+        Expected = GetPolicyError(!Local);
+        if (Expected == ERROR_SUCCESS)
+            Expected = Links[i].Error;
         ok(Error == Expected, "%S: error %lu, expected %lu\n", Links[i].Link, Error, Expected);
-        if (Links[i].Error == ERROR_SUCCESS)
+        if (Expected == ERROR_SUCCESS && !Local)
             ok(!strcmp(Text, TARGET_TEXT), "%S: read '%s'\n", Links[i].Link, Text);
     }
 
-    ok(WriteText(At(L"rel.lnk"), "through"), "writing through the link failed: %lu\n", GetLastError());
+    Expected = GetPolicyError(TRUE);
+    SetLastError(ERROR_SUCCESS);
+    Written = WriteText(At(L"rel.lnk"), "through");
+    Error = Written ? ERROR_SUCCESS : GetLastError();
+    ok(Error == Expected, "writing through the link: error %lu, expected %lu\n", Error, Expected);
     Error = ReadText(At(L"target.txt"), Text, sizeof(Text));
-    ok(Error == ERROR_SUCCESS && !strcmp(Text, "through"), "error %lu, target holds '%s'\n", Error, Text);
+    ok(Error == ERROR_SUCCESS && !strcmp(Text, Expected == ERROR_SUCCESS ? "through" : TARGET_TEXT), "error %lu, target holds '%s'\n",
+       Error, Text);
     ok(GetFileAttributesW(At(L"rel.lnk")) & FILE_ATTRIBUTE_REPARSE_POINT, "the link was replaced\n");
     ok(WriteText(At(L"target.txt"), TARGET_TEXT), "error %lu\n", GetLastError());
 }
@@ -123,6 +150,7 @@ static void
 Test_Find(void)
 {
     WIN32_FIND_DATAW Data;
+    DWORD Error, Expected;
     HANDLE Find;
 
     Find = FindFirstFileW(At(L"rel.lnk"), &Data);
@@ -133,8 +161,10 @@ Test_Find(void)
         ok(Data.dwReserved0 == IO_REPARSE_TAG_SYMLINK, "tag 0x%lx\n", Data.dwReserved0);
         FindClose(Find);
     }
+    Expected = GetPolicyError(TRUE);
     Find = FindFirstFileW(At(L"dirlink\\*.txt"), &Data);
-    ok(Find != INVALID_HANDLE_VALUE, "error %lu\n", GetLastError());
+    Error = Find != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError();
+    ok(Error == Expected, "error %lu, expected %lu\n", Error, Expected);
     if (Find != INVALID_HANDLE_VALUE)
     {
         ok(!lstrcmpiW(Data.cFileName, L"inside.txt"), "found %S\n", Data.cFileName);

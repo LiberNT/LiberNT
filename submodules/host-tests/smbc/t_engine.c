@@ -1951,10 +1951,15 @@ static void TestLinks(void)
 {
     static const struct { PCWSTR Name; ULONG Flags; BOOL Local, Remote; NTSTATUS Status; } Links[] =
     {
-        { L"target.txt", 1, FALSE, FALSE, SMBC_STATUS_STOPPED_ON_SYMLINK },
+        { L"target.txt", 1, FALSE, FALSE, SMBC_STATUS_SYMLINK_CLASS_DISABLED },
+        { L"target.txt", 1, FALSE, TRUE, SMBC_STATUS_STOPPED_ON_SYMLINK },
+        { L"target.txt", 1, TRUE, FALSE, SMBC_STATUS_NETWORK_ACCESS_DENIED },
+        { L"\\dir\\target.txt", 1, FALSE, FALSE, SMBC_STATUS_SYMLINK_CLASS_DISABLED },
+        { L"\\dir\\target.txt", 1, FALSE, TRUE, SMBC_STATUS_STOPPED_ON_SYMLINK },
         { L"\\??\\C:\\file", 0, FALSE, TRUE, SMBC_STATUS_SYMLINK_CLASS_DISABLED },
         { L"\\??\\C:\\file", 0, TRUE, FALSE, SMBC_STATUS_STOPPED_ON_SYMLINK },
-        { L"\\??\\UNC\\s\\d", 0, TRUE, FALSE, SMBC_STATUS_SYMLINK_CLASS_DISABLED },
+        { L"\\??\\UNC\\s\\d", 0, FALSE, FALSE, SMBC_STATUS_SYMLINK_CLASS_DISABLED },
+        { L"\\??\\UNC\\s\\d", 0, TRUE, FALSE, SMBC_STATUS_NETWORK_ACCESS_DENIED },
         { L"\\??\\unc\\s\\d", 0, FALSE, TRUE, SMBC_STATUS_STOPPED_ON_SYMLINK },
         { L"\\??\\UNCLE", 0, FALSE, TRUE, SMBC_STATUS_SYMLINK_CLASS_DISABLED },
     };
@@ -2003,6 +2008,7 @@ static void TestLinks(void)
     }
 
     /* data that does not fit is not cut */
+    RemoteAllowed = TRUE;
     Expected = PutLink(Data, L"a name that is far too long for the room that the caller has for it, which is no more than an open needs", 1, 0, FALSE);
     memset(Buffer, 0xCC, sizeof(Buffer));
     HOST_CHECK(OpenLink(Buffer, sizeof(SMB2_CREATE_RESULT), &Length) == (NTSTATUS)SMBC_STATUS_STOPPED_ON_SYMLINK);
