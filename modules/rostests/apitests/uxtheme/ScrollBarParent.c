@@ -125,6 +125,8 @@ START_TEST(ScrollBarParent)
     }
     Theme = OpenThemeData(NULL, L"ScrollBar");
     ok(Theme != NULL, "OpenThemeData failed with %lu\n", GetLastError());
+    if (!Theme)
+        return;
     Transparent = IsThemeBackgroundPartiallyTransparent(Theme, SBP_ARROWBTN, ABS_UPNORMAL) &&
                   IsThemeBackgroundPartiallyTransparent(Theme, SBP_ARROWBTN, ABS_LEFTNORMAL);
     CloseThemeData(Theme);
