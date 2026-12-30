@@ -6,6 +6,7 @@
  */
 
 #define COBJMACROS
+#include <apitest.h>
 #include <windows.h>
 #include <initguid.h>
 #include <objbase.h>
@@ -22,75 +23,35 @@
 #include "package.h"
 
 typedef IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress DEPLOYMENT;
-typedef IAsyncOperationWithProgressCompletedHandler_DeploymentResult_DeploymentProgress DEPLOYMENT_HANDLER;
 
-static HANDLE CompletedEvent;
-
-static HRESULT WINAPI
-Handler_QueryInterface(DEPLOYMENT_HANDLER *Handler, REFIID Iid, void **Object)
-{
-    if (IsEqualGUID(Iid, &IID_IUnknown) || IsEqualGUID(Iid, &IID_IAgileObject) ||
-        IsEqualGUID(Iid, &IID_IAsyncOperationWithProgressCompletedHandler_DeploymentResult_DeploymentProgress))
-    {
-        *Object = Handler;
-        return S_OK;
-    }
-    *Object = NULL;
-    return E_NOINTERFACE;
-}
-
-static ULONG WINAPI
-Handler_AddRef(DEPLOYMENT_HANDLER *Handler)
-{
-    return 2;
-}
-
-static ULONG WINAPI
-Handler_Release(DEPLOYMENT_HANDLER *Handler)
-{
-    return 1;
-}
-
-static HRESULT WINAPI
-Handler_Invoke(DEPLOYMENT_HANDLER *Handler, DEPLOYMENT *Operation, AsyncStatus Status)
-{
-    SetEvent(CompletedEvent);
-    return S_OK;
-}
-
-static IAsyncOperationWithProgressCompletedHandler_DeploymentResult_DeploymentProgressVtbl HandlerVtbl =
-{
-    Handler_QueryInterface,
-    Handler_AddRef,
-    Handler_Release,
-    Handler_Invoke,
-};
-
-static DEPLOYMENT_HANDLER CompletedHandler = { &HandlerVtbl };
+#define DEPLOYMENT_TIMEOUT (60 * 1000)
 
 static HRESULT
 FinishDeployment(DEPLOYMENT *Operation)
 {
+    DWORD Start = GetTickCount();
+    AsyncStatus Status = Started;
     HRESULT hr, ErrorCode = E_UNEXPECTED;
     IAsyncInfo *Info;
 
-    CompletedEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    hr = CompletedEvent ? S_OK : HRESULT_FROM_WIN32(GetLastError());
-    if (SUCCEEDED(hr))
-        hr = IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress_put_Completed(Operation, &CompletedHandler);
+    hr = IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress_QueryInterface(Operation, &IID_IAsyncInfo, (void **)&Info);
     if (SUCCEEDED(hr))
     {
-        WaitForSingleObject(CompletedEvent, INFINITE);
-        hr = IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress_QueryInterface(Operation, &IID_IAsyncInfo, (void **)&Info);
-    }
-    if (SUCCEEDED(hr))
-    {
-        hr = IAsyncInfo_get_ErrorCode(Info, &ErrorCode);
+        while (SUCCEEDED(hr = IAsyncInfo_get_Status(Info, &Status)) && Status == Started)
+        {
+            if (GetTickCount() - Start > DEPLOYMENT_TIMEOUT)
+            {
+                IAsyncInfo_Cancel(Info);
+                hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+                break;
+            }
+            Sleep(10);
+        }
+        if (SUCCEEDED(hr))
+            hr = IAsyncInfo_get_ErrorCode(Info, &ErrorCode);
         IAsyncInfo_Release(Info);
     }
     IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress_Release(Operation);
-    if (CompletedEvent)
-        CloseHandle(CompletedEvent);
     return FAILED(hr) ? hr : ErrorCode;
 }
 
@@ -246,22 +207,44 @@ WriteTestFile(PCWSTR Path, const void *Data, DWORD Size)
     return Ret;
 }
 
+static LONG SetDeveloperMode(DWORD Value, DWORD *Previous);
+
 HRESULT
 RegisterTestPackage(PCWSTR Directory, PCSTR Name, PCSTR Version, PCSTR DisplayName)
 {
     static const BYTE Logo[] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
     WCHAR Path[MAX_PATH];
     char Manifest[2048];
+    DWORD Previous;
+    HRESULT hr;
+    LONG Error;
 
-    CreateDirectoryW(Directory, NULL);
+    if (!CreateDirectoryW(Directory, NULL))
+        return HRESULT_FROM_WIN32(GetLastError());
     StringCchPrintfW(Path, _countof(Path), L"%s\\logo.png", Directory);
-    if (!WriteTestFile(Path, Logo, sizeof(Logo)))
-        return E_FAIL;
+    hr = WriteTestFile(Path, Logo, sizeof(Logo)) ? S_OK : E_FAIL;
     StringCchPrintfA(Manifest, _countof(Manifest), MsixManifest, Name, Version, DisplayName);
     StringCchPrintfW(Path, _countof(Path), L"%s\\AppxManifest.xml", Directory);
-    if (!WriteTestFile(Path, Manifest, (DWORD)strlen(Manifest)))
-        return E_FAIL;
-    return RegisterUnpackedPackage(Path);
+    if (SUCCEEDED(hr) && !WriteTestFile(Path, Manifest, (DWORD)strlen(Manifest)))
+        hr = E_FAIL;
+    if (SUCCEEDED(hr))
+    {
+        Error = SetDeveloperMode(1, &Previous);
+        if (Error)
+        {
+            skip("developer mode cannot be turned on: %ld\n", Error);
+            hr = S_FALSE;
+        }
+        else
+        {
+            hr = RegisterUnpackedPackage(Path);
+            Error = SetDeveloperMode(Previous, NULL);
+            ok(Error == ERROR_SUCCESS, "developer mode was not restored: %ld\n", Error);
+        }
+    }
+    if (hr != S_OK)
+        DeleteTestPackage(Directory);
+    return hr;
 }
 
 void
@@ -278,7 +261,7 @@ DeleteTestPackage(PCWSTR Directory)
     RemoveDirectoryW(Directory);
 }
 
-LONG
+static LONG
 SetDeveloperMode(DWORD Value, DWORD *Previous)
 {
     static const WCHAR Name[] = L"AllowDevelopmentWithoutDevLicense";

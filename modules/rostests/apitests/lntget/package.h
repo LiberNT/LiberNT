@@ -7,7 +7,6 @@
 
 #pragma once
 
-LONG SetDeveloperMode(DWORD Value, DWORD *Previous);
 HRESULT RegisterTestPackage(PCWSTR Directory, PCSTR Name, PCSTR Version, PCSTR DisplayName);
 HRESULT RemoveRegisteredPackage(PCWSTR FullName);
 HRESULT QueryRegisteredPackage(PCWSTR FullName, BOOL *Registered);

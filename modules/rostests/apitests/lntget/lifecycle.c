@@ -964,7 +964,7 @@ START_TEST(installlock)
 
 #define MSIX_PUBLISHER_ID L"3m4fkjhr2ab88"
 #define MSIX_FIRST L"LntGet.Test_1.2.0.0_neutral__" MSIX_PUBLISHER_ID
-#define MSIX_SECOND L"LntGet.Other_3.0.0.4_neutral__" MSIX_PUBLISHER_ID
+#define MSIX_SECOND L"LntGet.OtherPackagedApplication_3.0.0.4_neutral__" MSIX_PUBLISHER_ID
 
 static void
 CheckRegistered(PCWSTR FullName, BOOL Expected)
@@ -985,16 +985,9 @@ NotFound(DWORD ExitCode)
 START_TEST(msix)
 {
     WCHAR First[MAX_PATH], Second[MAX_PATH], Base[MAX_PATH];
-    DWORD ExitCode, Previous;
+    DWORD ExitCode;
     HRESULT hr;
-    LONG Error;
 
-    Error = SetDeveloperMode(1, &Previous);
-    if (Error)
-    {
-        skip("developer mode cannot be turned on: %ld\n", Error);
-        return;
-    }
     hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     ok(hr == S_OK, "CoInitializeEx returned 0x%08lx\n", hr);
     ExpandEnvironmentStringsW(L"%ProgramData%", Base, _countof(Base));
@@ -1005,9 +998,13 @@ START_TEST(msix)
         ok(NotFound(ExitCode), "list finds a package that is not registered:\n%s\n", Output);
 
     hr = RegisterTestPackage(First, "LntGet.Test", "1.2.0.0", "LntGet Packaged Test");
-    ok(hr == S_OK, "registering the first package returned 0x%08lx\n", hr);
-    hr = RegisterTestPackage(Second, "LntGet.Other", "3.0.0.4", "LntGet Other Test");
+    ok(SUCCEEDED(hr), "registering the first package returned 0x%08lx\n", hr);
+    if (hr != S_OK)
+        goto Exit;
+    hr = RegisterTestPackage(Second, "LntGet.OtherPackagedApplication", "3.0.0.4", "LntGet Other Test");
     ok(hr == S_OK, "registering the second package returned 0x%08lx\n", hr);
+    if (hr != S_OK)
+        goto Cleanup;
     CheckRegistered(MSIX_FIRST, TRUE);
     CheckRegistered(MSIX_SECOND, TRUE);
 
@@ -1023,6 +1020,7 @@ START_TEST(msix)
     {
         ok(ExitCode == 0, "list by identifier returned 0x%08lx:\n%s\n", ExitCode, Output);
         ok(OutputContains(L"LntGet Other Test"), "list output has no second package:\n%s\n", Output);
+        ok(OutputContains(L"MSIX\\" MSIX_SECOND), "list output has no complete identifier:\n%s\n", Output);
     }
 
     if (RunTool(L"upgrade --name \"LntGet Packaged Test\" -e --accept-source-agreements --disable-interactivity", &ExitCode))
@@ -1043,10 +1041,161 @@ START_TEST(msix)
         ok(ExitCode == 0, "uninstall by identifier returned 0x%08lx:\n%s\n", ExitCode, Output);
     CheckRegistered(MSIX_SECOND, FALSE);
 
-    RemoveRegisteredPackage(MSIX_FIRST);
     RemoveRegisteredPackage(MSIX_SECOND);
-    DeleteTestPackage(First);
     DeleteTestPackage(Second);
+Cleanup:
+    RemoveRegisteredPackage(MSIX_FIRST);
+    DeleteTestPackage(First);
+Exit:
     CoUninitialize();
-    SetDeveloperMode(Previous, NULL);
+}
+
+#define MSIX_BOTH L"LntGet.Both_1.0.0.0_neutral__" MSIX_PUBLISHER_ID
+#define TRACKING_KEY L"Software\\LiberNT\\lntget\\Installed\\"
+
+static LONG
+CreateClassicEntry(PCWSTR KeyPath)
+{
+    static const WCHAR Name[] = L"LntGet Classic Both";
+    WCHAR Command[512];
+    HKEY Key;
+    LONG Error;
+
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, KeyPath, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL);
+    if (Error)
+        return Error;
+    StringCchPrintfW(Command, _countof(Command), L"reg.exe delete \"HKCU\\%s\" /f", KeyPath);
+    Error = RegSetValueExW(Key, L"DisplayName", 0, REG_SZ, (const BYTE *)Name, sizeof(Name));
+    if (!Error)
+        Error = RegSetValueExW(Key, L"UninstallString", 0, REG_SZ, (const BYTE *)Command, (lstrlenW(Command) + 1) * sizeof(WCHAR));
+    RegCloseKey(Key);
+    return Error;
+}
+
+static LONG
+CreateTrackingRecord(PCWSTR KeyPath, PCWSTR ClassicKeyName)
+{
+    static const PCWSTR Architectures[] = { L"X86", L"X64", L"Arm", L"Arm64", L"Riscv64" };
+    WCHAR Identities[1024];
+    PWSTR End = Identities;
+    size_t Remaining = _countof(Identities);
+    HKEY Key;
+    LONG Error;
+    UINT i;
+
+    for (i = 0; i < _countof(Architectures); i++)
+    {
+        StringCchPrintfExW(End, Remaining, &End, &Remaining, 0, L"ARP\\User\\%s\\%s", Architectures[i], ClassicKeyName);
+        End++;
+        Remaining--;
+    }
+    StringCchPrintfExW(End, Remaining, &End, &Remaining, 0, L"MSIX\\" MSIX_BOTH);
+    End[1] = L'\0';
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, KeyPath, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL);
+    if (Error)
+        return Error;
+    Error = RegSetValueExW(Key, L"Arp", 0, REG_MULTI_SZ, (const BYTE *)Identities, (DWORD)((End + 2 - Identities) * sizeof(WCHAR)));
+    RegCloseKey(Key);
+    return Error;
+}
+
+static BOOL
+FindListedIdentifier(PCSTR Name, PSTR Identifier, size_t Size)
+{
+    char Prefix[128];
+    PCSTR Start, End;
+
+    StringCchPrintfA(Prefix, _countof(Prefix), "  %s [", Name);
+    Start = strstr(Output, Prefix);
+    if (!Start)
+        return FALSE;
+    Start += strlen(Prefix);
+    End = strchr(Start, ']');
+    return End && SUCCEEDED(StringCchCopyNA(Identifier, Size, Start, End - Start));
+}
+
+static BOOL
+KeyExists(PCWSTR KeyPath)
+{
+    HKEY Key;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, KeyPath, 0, KEY_QUERY_VALUE, &Key))
+        return FALSE;
+    RegCloseKey(Key);
+    return TRUE;
+}
+
+START_TEST(msixclassic)
+{
+    WCHAR Directory[MAX_PATH], Base[MAX_PATH], ClassicName[64], ClassicPath[256], TrackingPath[256], Arguments[512];
+    char ClassicId[256] = "", PackagedId[256] = "";
+    DWORD ExitCode;
+    HRESULT hr;
+    LONG Error;
+
+    if (wcsstr(GetTool(), L"winget"))
+    {
+        skip("the installation record belongs to lntget\n");
+        return;
+    }
+    StringCchPrintfW(ClassicName, _countof(ClassicName), L"LntGetBoth%lu", GetCurrentProcessId());
+    StringCchPrintfW(ClassicPath, _countof(ClassicPath), L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\%s", ClassicName);
+    StringCchPrintfW(TrackingPath, _countof(TrackingPath), TRACKING_KEY L"LntGet.Both%lu", GetCurrentProcessId());
+    ExpandEnvironmentStringsW(L"%ProgramData%", Base, _countof(Base));
+    StringCchPrintfW(Directory, _countof(Directory), L"%s\\lntget-msixclassic-%lu", Base, GetCurrentProcessId());
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(hr == S_OK, "CoInitializeEx returned 0x%08lx\n", hr);
+    hr = RegisterTestPackage(Directory, "LntGet.Both", "1.0.0.0", "LntGet Packaged Both");
+    ok(SUCCEEDED(hr), "registering the package returned 0x%08lx\n", hr);
+    if (hr != S_OK)
+    {
+        CoUninitialize();
+        return;
+    }
+    Error = CreateClassicEntry(ClassicPath);
+    if (!Error)
+        Error = CreateTrackingRecord(TrackingPath, ClassicName);
+    ok(Error == ERROR_SUCCESS, "the classic program was not registered: %ld\n", Error);
+    if (Error)
+        goto Cleanup;
+
+    StringCchPrintfW(Arguments, _countof(Arguments), L"upgrade --id LntGet.Both%lu -e", GetCurrentProcessId());
+    if (RunTool(Arguments, &ExitCode))
+        ok(ExitCode == ERROR_NOT_FOUND && OutputContains(L"no applicable upgrade found for LntGet Classic Both"),
+           "upgrade returned 0x%08lx:\n%s\n", ExitCode, Output);
+
+    StringCchPrintfW(Arguments, _countof(Arguments), L"uninstall --id LntGet.Both%lu -e", GetCurrentProcessId());
+    if (RunTool(Arguments, &ExitCode))
+        ok(ExitCode == ERROR_MORE_DATA, "uninstall returned 0x%08lx:\n%s\n", ExitCode, Output);
+    ok(KeyExists(ClassicPath), "the classic program was removed\n");
+    CheckRegistered(MSIX_BOTH, TRUE);
+    ok(FindListedIdentifier("LntGet Classic Both", ClassicId, _countof(ClassicId)), "the classic program is not listed:\n%s\n", Output);
+    ok(FindListedIdentifier("LntGet Packaged Both", PackagedId, _countof(PackagedId)), "the package is not listed:\n%s\n", Output);
+
+    StringCchPrintfW(Arguments, _countof(Arguments), L"uninstall --id \"%S\" -e", ClassicId);
+    if (RunTool(Arguments, &ExitCode))
+        ok(ExitCode == 0, "uninstalling the classic program returned 0x%08lx:\n%s\n", ExitCode, Output);
+    ok(!KeyExists(ClassicPath), "the classic program is still registered\n");
+    CheckRegistered(MSIX_BOTH, TRUE);
+
+    Error = CreateClassicEntry(ClassicPath);
+    ok(Error == ERROR_SUCCESS, "the classic program was not registered again: %ld\n", Error);
+    StringCchPrintfW(Arguments, _countof(Arguments), L"uninstall --id \"%S\" -e", PackagedId);
+    if (RunTool(Arguments, &ExitCode))
+        ok(ExitCode == 0, "uninstalling the package returned 0x%08lx:\n%s\n", ExitCode, Output);
+    ok(KeyExists(ClassicPath), "the classic program was removed with the package\n");
+    CheckRegistered(MSIX_BOTH, FALSE);
+
+    StringCchPrintfW(Arguments, _countof(Arguments), L"uninstall --id LntGet.Both%lu -e", GetCurrentProcessId());
+    if (RunTool(Arguments, &ExitCode))
+        ok(ExitCode == 0, "uninstalling the only program left returned 0x%08lx:\n%s\n", ExitCode, Output);
+    ok(!KeyExists(ClassicPath), "the last program is still registered\n");
+
+Cleanup:
+    RegDeleteKeyW(HKEY_CURRENT_USER, ClassicPath);
+    RegDeleteKeyW(HKEY_CURRENT_USER, TrackingPath);
+    RemoveRegisteredPackage(MSIX_BOTH);
+    DeleteTestPackage(Directory);
+    CoUninitialize();
 }

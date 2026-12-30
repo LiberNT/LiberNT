@@ -534,7 +534,7 @@ Status ListCommand(SourceManager &source, const CommandOptions &options, bool up
     for (const InstalledPackage *package : rows)
     {
         nameWidth = std::min<std::size_t>(40, std::max(nameWidth, Utf8FromWide(package->entry.name).size()));
-        idWidth = std::min<std::size_t>(48, std::max(idWidth, InstalledId(*package).size()));
+        idWidth = std::max(idWidth, InstalledId(*package).size());
         versionWidth = std::min<std::size_t>(20, std::max(versionWidth, Utf8FromWide(package->entry.version).size()));
         availableWidth = std::min<std::size_t>(20, std::max(availableWidth, package->available.size()));
     }
@@ -556,7 +556,14 @@ Status ListCommand(SourceManager &source, const CommandOptions &options, bool up
     return Status::Ok();
 }
 
-Status SelectInstalledGroup(const std::vector<InstalledGroup> &groups, InstalledGroup &selected)
+bool SharesInstalledId(const std::vector<InstalledPackage> &packages, const InstalledGroup &group)
+{
+    return std::find_if(packages.begin(), packages.end(), [&group](const InstalledPackage &package) {
+        return package.entry.packageFullName.empty() == group.msix && AsciiEquals(InstalledId(package), group.id);
+    }) != packages.end();
+}
+
+Status SelectInstalledGroup(const std::vector<InstalledPackage> &packages, const std::vector<InstalledGroup> &groups, InstalledGroup &selected)
 {
     if (groups.empty())
         return Status::Fail(ERROR_NOT_FOUND, "no installed package found matching input criteria");
@@ -564,8 +571,16 @@ Status SelectInstalledGroup(const std::vector<InstalledGroup> &groups, Installed
     {
         std::printf("Multiple installed packages match:\n");
         for (const InstalledGroup &group : groups)
-            std::printf("  %s [%s]\n", group.name.c_str(), group.msix ? group.entries[0]->entry.Identity().c_str() : group.id.c_str());
-        return Status::Fail(ERROR_MORE_DATA, "multiple installed packages match; refine the query or use --id with -e");
+        {
+            if (!SharesInstalledId(packages, group))
+            {
+                std::printf("  %s [%s]\n", group.name.c_str(), group.id.c_str());
+                continue;
+            }
+            for (const InstalledPackage *package : group.entries)
+                std::printf("  %s [%s]\n", Utf8FromWide(package->entry.name).c_str(), package->entry.Identity().c_str());
+        }
+        return Status::Fail(ERROR_MORE_DATA, "multiple installed packages match; refine the query or use --id with -e and a listed identifier");
     }
     selected = groups[0];
     return Status::Ok();
@@ -581,7 +596,7 @@ Status UninstallCommand(SourceManager &source, const CommandOptions &options)
     std::vector<InstalledPackage> packages;
     CollectInstalled(source, packages);
     InstalledGroup group;
-    status = SelectInstalledGroup(GroupInstalled(packages, options), group);
+    status = SelectInstalledGroup(packages, GroupInstalled(packages, options), group);
     if (!status)
         return status;
 
@@ -655,7 +670,7 @@ Status UpgradeCommand(SourceManager &source, const CommandOptions &options)
     }
 
     InstalledGroup group;
-    status = SelectInstalledGroup(groups, group);
+    status = SelectInstalledGroup(packages, groups, group);
     if (!status)
         return status;
     if (group.available.empty() && !options.hasVersion)

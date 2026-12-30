@@ -1082,29 +1082,25 @@ START_TEST(guimsix)
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
     HWND Catalog, Notice, Installed, List, Uninstall, Box;
-    BOOL Registered = TRUE;
-    DWORD Previous;
+    BOOL Registered;
     HRESULT hr;
-    LONG Error;
 
     if (wcsstr(GetTool(), L"winget"))
     {
         skip("winget has no catalog window\n");
         return;
     }
-    Error = SetDeveloperMode(1, &Previous);
-    if (Error)
-    {
-        skip("developer mode cannot be turned on: %ld\n", Error);
-        return;
-    }
     hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     ok(hr == S_OK, "CoInitializeEx returned 0x%08lx\n", hr);
-    ExpandEnvironmentStringsW(L"%ProgramData%\\lntget-guimsix", Directory, _countof(Directory));
+    ExpandEnvironmentStringsW(L"%ProgramData%", Text, _countof(Text));
+    StringCchPrintfW(Directory, _countof(Directory), L"%s\\lntget-guimsix-%lu", Text, GetCurrentProcessId());
     hr = RegisterTestPackage(Directory, "LntGet.Window", "1.0.0.0", "LntGet Window Test");
-    ok(hr == S_OK, "registering the package returned 0x%08lx\n", hr);
-    if (FAILED(hr))
-        goto Cleanup;
+    ok(SUCCEEDED(hr), "registering the package returned 0x%08lx\n", hr);
+    if (hr != S_OK)
+    {
+        CoUninitialize();
+        return;
+    }
 
     StringCchPrintfW(CommandLine, _countof(CommandLine), L"\"%s\" gui", GetTool());
     if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process))
@@ -1156,9 +1152,7 @@ Exit:
     ok(hr == S_OK && !Registered, "the package is still registered after the window uninstalled it, 0x%08lx\n", hr);
 
 Cleanup:
-    if (Registered)
-        RemoveRegisteredPackage(FullName);
+    RemoveRegisteredPackage(FullName);
     DeleteTestPackage(Directory);
     CoUninitialize();
-    SetDeveloperMode(Previous, NULL);
 }

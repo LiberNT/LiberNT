@@ -15,6 +15,7 @@ extern void func_guiupdate(void);
 extern void func_inno(void);
 extern void func_installlock(void);
 extern void func_msix(void);
+extern void func_msixclassic(void);
 extern void func_nullsoft(void);
 extern void func_nullsoftdirectory(void);
 extern void func_options(void);
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "inno", func_inno },
     { "installlock", func_installlock },
     { "msix", func_msix },
+    { "msixclassic", func_msixclassic },
     { "nullsoft", func_nullsoft },
     { "nullsoftdirectory", func_nullsoftdirectory },
     { "options", func_options },
