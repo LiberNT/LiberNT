@@ -498,7 +498,7 @@ TestReconnectAfterIncompleteRoam(HANDLE Client, const GUID *Interface)
     BOOLEAN Connected;
     LONG Mark;
     LONG FirstRoam;
-    LONG SecondRoam;
+    LONG SecondRoam = -1;
     LONG RoamEnd;
     LONG Connect;
 
@@ -511,12 +511,21 @@ TestReconnectAfterIncompleteRoam(HANDLE Client, const GUID *Interface)
     ok(Reason == WLAN_REASON_CODE_SUCCESS, "Connection completed with reason 0x%lx\n", Reason);
     FirstRoam = WaitEventIndex(Mark, WLAN_NOTIFICATION_SOURCE_MSM, wlan_notification_msm_roaming_start, 5000);
     ok(FirstRoam >= 0, "No roaming start notification\n");
-    SecondRoam = (FirstRoam >= 0) ? WaitEventIndex(FirstRoam + 1, WLAN_NOTIFICATION_SOURCE_MSM,
-                                                  wlan_notification_msm_roaming_start, 5000) : -1;
-    ok(SecondRoam >= 0, "The simulated disassociation was not observed before the disconnect\n");
+    if (FirstRoam >= 0)
+    {
+        SecondRoam = WaitEventIndex(FirstRoam + 1, WLAN_NOTIFICATION_SOURCE_MSM,
+                                    wlan_notification_msm_roaming_start, 5000);
+        ok(SecondRoam >= 0, "The simulated disassociation was not observed before the disconnect\n");
+    }
+    if (SecondRoam < 0)
+    {
+        WlanDisconnect(Client, Interface, NULL);
+        WlanDeleteProfile(Client, Interface, L"ReactOS-Drop", NULL);
+        return;
+    }
+
     ok(WlanDisconnect(Client, Interface, NULL) == ERROR_SUCCESS, "WlanDisconnect failed\n");
-    RoamEnd = WaitEventIndex(SecondRoam > FirstRoam ? SecondRoam : FirstRoam, WLAN_NOTIFICATION_SOURCE_MSM,
-                             wlan_notification_msm_roaming_end, 5000);
+    RoamEnd = WaitEventIndex(SecondRoam, WLAN_NOTIFICATION_SOURCE_MSM, wlan_notification_msm_roaming_end, 5000);
     ok(RoamEnd >= 0, "No roaming end notification after the disconnect\n");
 
     Mark = EventMark();
