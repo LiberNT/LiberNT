@@ -253,9 +253,13 @@ static	void cvtSSms16K(const ACMDRVSTREAMINSTANCE *adsi,
          * invalid data after a valid sequence of blocks */
         if (*src > 6 || *(src + 1) > 6)
         {
+#ifdef __LIBERNT__
+            *ndst = 0;
+#else
             /* Recalculate the amount of used output buffer. We are not changing
              * nsrc, let's assume the bad data was parsed */
             *ndst -= nblock * nsamp_blk * adsi->pwfxDst->nBlockAlign;
+#endif
             WARN("Invalid ADPCM data, stopping conversion\n");
             break;
         }
@@ -355,6 +359,7 @@ static	void cvtMMms16K(const ACMDRVSTREAMINSTANCE *adsi,
         if (*src > 6)
         {
                 WARN("Invalid ADPCM data, stopping conversion\n");
+                written = 0;
                 break;
         }
         coeff = MSADPCM_CoeffSet[*src++];

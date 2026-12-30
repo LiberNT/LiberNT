@@ -5,6 +5,7 @@ list(APPEND SOURCE
     ImaAdpcm.c
     Mp3Size.c
     MsAdpcm.c
+    MsAdpcmBadBlock.c
     PcmFormats.c
     testlist.c)
 
