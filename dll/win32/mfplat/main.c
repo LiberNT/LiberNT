@@ -9805,6 +9805,20 @@ static HRESULT WINAPI dxgi_device_manager_OpenDeviceHandle(IMFDXGIDeviceManager 
         hr = MF_E_DXGI_DEVICE_NOT_INITIALIZED;
     else
     {
+#ifdef __LIBERNT__
+        i = 0;
+        while (i < manager->count && (manager->handles[i] & DXGI_DEVICE_HANDLE_FLAG_OPEN))
+            i++;
+
+        if (mf_array_reserve((void **)&manager->handles, &manager->capacity, i + 1, sizeof(*manager->handles)))
+        {
+            manager->handles[i] = DXGI_DEVICE_HANDLE_FLAG_OPEN;
+            manager->count = max(manager->count, i + 1);
+            *hdevice = ULongToHandle(i + 1);
+        }
+        else
+            hr = E_OUTOFMEMORY;
+#else
         for (i = 0; i < manager->count; ++i)
         {
             if (!(manager->handles[i] & DXGI_DEVICE_HANDLE_FLAG_OPEN))
@@ -9823,6 +9837,7 @@ static HRESULT WINAPI dxgi_device_manager_OpenDeviceHandle(IMFDXGIDeviceManager 
         }
         else
             hr = E_OUTOFMEMORY;
+#endif
     }
 
     LeaveCriticalSection(&manager->cs);
