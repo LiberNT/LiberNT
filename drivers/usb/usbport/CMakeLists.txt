@@ -4,6 +4,7 @@ spec2def(usbport.sys usbport.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     abort.c
     bandwidth.c
+    companion.c
     complete.c
     debug.c
     device.c

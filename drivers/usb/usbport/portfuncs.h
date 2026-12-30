@@ -234,11 +234,22 @@ VOID NTAPI USBPORT_UpdateAllocatedBwTt(_Inout_ PUSB2_TT_EXTENSION TtExtension);
 VOID NTAPI USB2_InitTT(_In_ PUSB2_HC_EXTENSION HcExtension, _Out_ PUSB2_TT Tt);
 VOID NTAPI USB2_InitController(_Out_ PUSB2_HC_EXTENSION HcExtension);
 
-/* usbport.c */
+/* companion.c */
+extern LIST_ENTRY USBPORT_USB1FdoList;
+extern LIST_ENTRY USBPORT_USB2FdoList;
 VOID USBPORT_ReferenceRootHubCallbackData(_Inout_opt_ PUSBPORT_ROOT_HUB_CALLBACK_DATA CallbackData);
 VOID USBPORT_DereferenceRootHubCallbackData(_Inout_opt_ PUSBPORT_ROOT_HUB_CALLBACK_DATA CallbackData);
+VOID NTAPI USBPORT_AddUSB1Fdo(_In_ PDEVICE_OBJECT FdoDevice);
+VOID NTAPI USBPORT_AddUSB2Fdo(_In_ PDEVICE_OBJECT FdoDevice);
+VOID NTAPI USBPORT_RemoveUSBxFdo(_In_ PDEVICE_OBJECT FdoDevice);
+BOOLEAN NTAPI USBPORT_FindUSB2Controller(_In_ PDEVICE_OBJECT FdoDevice);
+PDEVICE_RELATIONS NTAPI USBPORT_FindCompanionControllers(
+    _In_ PDEVICE_OBJECT USB2FdoDevice, _In_ BOOLEAN IsObRefer, _In_ BOOLEAN IsFDOsReturned);
+VOID USBPORT_StartRootHub(_In_ PDEVICE_OBJECT FdoDevice);
+VOID NTAPI USBPORT_SynchronizeControllersStart(_In_ PDEVICE_OBJECT FdoDevice);
+
+/* usbport.c */
 VOID USBPORT_StopControllerTimer(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
-VOID NTAPI USBPORT_SynchronizeRootHubCallback(_In_ PDEVICE_OBJECT FdoDevice, _In_opt_ PDEVICE_OBJECT Usb2FdoDevice);
 NTSTATUS NTAPI USBPORT_Wait(_In_ PVOID MiniPortExtension, _In_ ULONG Milliseconds);
 VOID NTAPI USBPORT_MapTransferDpc(
     _In_ PRKDPC Dpc, _In_opt_ PVOID DeferredContext, _In_opt_ PVOID SystemArgument1, _In_opt_ PVOID SystemArgument2);
@@ -261,12 +272,6 @@ NTSTATUS NTAPI USBPORT_SetRegistryKeyValue(
 NTSTATUS NTAPI USBPORT_GetRegistryKeyValueFullInfo(
     _In_ PDEVICE_OBJECT FdoDevice, _In_ PDEVICE_OBJECT PdoDevice, _In_ BOOL UseDriverKey, _In_ PCWSTR SourceString,
     _In_ ULONG LengthStr, _Out_writes_bytes_(NumberOfBytes) PVOID Buffer, _In_ ULONG NumberOfBytes);
-VOID NTAPI USBPORT_AddUSB1Fdo(_In_ PDEVICE_OBJECT FdoDevice);
-VOID NTAPI USBPORT_AddUSB2Fdo(_In_ PDEVICE_OBJECT FdoDevice);
-VOID NTAPI USBPORT_RemoveUSBxFdo(_In_ PDEVICE_OBJECT FdoDevice);
-PDEVICE_OBJECT NTAPI USBPORT_FindUSB2Controller(_In_ PDEVICE_OBJECT FdoDevice);
-PDEVICE_RELATIONS NTAPI USBPORT_FindCompanionControllers(
-    _In_ PDEVICE_OBJECT USB2FdoDevice, _In_ BOOLEAN IsObRefer, _In_ BOOLEAN IsFDOsReturned);
 NTSTATUS USBPORT_SetupTransferBounceBuffer(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_TRANSFER Transfer, _In_ PURB Urb);
 VOID NTAPI USBPORT_ResetEndpointIdle(_In_ PUSBPORT_ENDPOINT Endpoint);
 
