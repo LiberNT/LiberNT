@@ -306,7 +306,8 @@ NtUserCreateAcceleratorTable(
         ExFreePoolWithTag(Accel->Table, USERTAG_ACCEL);
         UserDereferenceObject(Accel);
         UserDeleteObject(hAccel, TYPE_ACCELTABLE);
-        SetLastNtError(Status);
+        if (Status == STATUS_DATATYPE_MISALIGNMENT)
+            SetLastNtError(Status);
         goto Exit; // Return NULL
     }
 
