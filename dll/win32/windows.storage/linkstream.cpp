@@ -65,14 +65,12 @@ HRESULT LinkReadString(IStream *Stream, BOOL Unicode, UINT Limit, PWSTR *String)
     return S_OK;
 }
 
+/* Of a length that does not fit into the count only the low 16 bits remain, and as many characters */
 HRESULT LinkWriteString(IStream *Stream, PCWSTR String)
 {
-    const SIZE_T Length = wcslen(String);
-    const USHORT Count = (USHORT)Length;
+    const USHORT Count = (USHORT)wcslen(String);
     HRESULT hr;
 
-    if (Count != Length)
-        return E_INVALIDARG;
     hr = Stream->Write(&Count, sizeof(Count), NULL);
     if (FAILED(hr))
         return hr;
@@ -241,17 +239,17 @@ static ULONG AnsiSize(PCWSTR String)
     return Size > 0 ? Size : 1;
 }
 
-/* Appends a string to a part and returns where it is */
+/* Appends a string to a part and returns where it is. A UTF-16 one starts on an even place */
 static ULONG AppendText(BYTE *Data, ULONG *Used, PCWSTR String, BOOL Unicode)
 {
-    const ULONG Offset = *Used;
+    const ULONG Offset = *Used + (Unicode ? *Used % sizeof(WCHAR) : 0);
     const ULONG Size = Unicode ? (ULONG)(wcslen(String) + 1) * sizeof(WCHAR) : AnsiSize(String);
 
     if (Unicode)
         CopyMemory(Data + Offset, String, Size);
     else
         WideCharToMultiByte(CP_ACP, 0, String, -1, (PSTR)Data + Offset, Size, NULL, NULL);
-    *Used += Size;
+    *Used = Offset + Size;
     return Offset;
 }
 
@@ -530,6 +528,8 @@ HRESULT STDMETHODCALLTYPE CShellLink::GetSizeMax(ULARGE_INTEGER *Size)
     Stream.Attach(SHCreateMemStream(NULL, 0));
     if (!Stream)
         return E_OUTOFMEMORY;
+    if (m_RelativeSource)
+        UpdateRelativePath(m_RelativeSource);
     hr = WriteContents(Stream);
     if (FAILED(hr))
         return hr;
