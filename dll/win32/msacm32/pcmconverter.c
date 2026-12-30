@@ -126,6 +126,8 @@ static BOOL PCM_IsSuggestableFormat(LPWAVEFORMATEX wfx)
 {
     unsigned int i;
 
+    if (wfx->wFormatTag != WAVE_FORMAT_PCM)
+        return FALSE;
     for (i = 0; i < ARRAY_SIZE(PCM_Formats); i++) {
         if (wfx->nChannels == PCM_Formats[i].nChannels &&
             wfx->wBitsPerSample == PCM_Formats[i].nBits)

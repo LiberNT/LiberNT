@@ -58,6 +58,22 @@ static void CheckSize(ULONG Index)
     acmStreamClose(Stream, 0);
 }
 
+static void CheckSuggest(ULONG Index)
+{
+    const PCM_SUGGEST_CASE *Case = &PcmSuggestCases[Index];
+    WAVEFORMATEX Source = Case->Source, Target = { Case->Tag };
+    MMRESULT Result;
+
+    Result = acmFormatSuggest(NULL, &Source, &Target, sizeof(Target), ACM_FORMATSUGGESTF_WFORMATTAG);
+    if (!Case->Accepted)
+    {
+        ok(Result != MMSYSERR_NOERROR, "Suggestion %lu: a format was suggested\n", Index);
+        return;
+    }
+    ok(Result == MMSYSERR_NOERROR, "Suggestion %lu: returned %u\n", Index, Result);
+    ok(!memcmp(&Target, &Source, sizeof(PCMWAVEFORMAT)), "Suggestion %lu: got another format\n", Index);
+}
+
 START_TEST(PcmFormats)
 {
     ULONG Index;
@@ -69,4 +85,6 @@ START_TEST(PcmFormats)
     }
     for (Index = 0; Index < _countof(PcmSizeCases); Index++)
         CheckSize(Index);
+    for (Index = 0; Index < _countof(PcmSuggestCases); Index++)
+        CheckSuggest(Index);
 }

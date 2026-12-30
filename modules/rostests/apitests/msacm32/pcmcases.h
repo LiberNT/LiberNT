@@ -68,3 +68,20 @@ static const PCM_SIZE_CASE PcmSizeCases[] =
     { PCM(1, 11111, 8), PCM(1, 22050, 8), 0x7ffffffc, 0xfe04bf05, 0x407fcd78 },
     { PCM(1, 1, 8), PCM(1, 22050, 8), 0x10000000, 0, 0x2f8e },
 };
+
+typedef struct _PCM_SUGGEST_CASE
+{
+    WAVEFORMATEX Source;
+    WORD Tag;
+    BOOL Accepted;
+} PCM_SUGGEST_CASE;
+
+static const PCM_SUGGEST_CASE PcmSuggestCases[] =
+{
+    { PCM(1, 8000, 8), WAVE_FORMAT_PCM, TRUE }, { PCM(2, 44100, 16), WAVE_FORMAT_PCM, TRUE },
+    { PCM(2, 12345, 16), WAVE_FORMAT_PCM, TRUE },
+    { { WAVE_FORMAT_DEVELOPMENT, 1, 8000, 8000, 1, 8, 0 }, WAVE_FORMAT_PCM, FALSE },
+    { { WAVE_FORMAT_DEVELOPMENT, 2, 44100, 176400, 4, 16, 0 }, WAVE_FORMAT_PCM, FALSE },
+    { { WAVE_FORMAT_UNKNOWN, 1, 8000, 8000, 1, 8, 0 }, WAVE_FORMAT_PCM, FALSE },
+    { PCM(1, 8000, 8), WAVE_FORMAT_DEVELOPMENT, FALSE },
+};

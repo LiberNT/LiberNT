@@ -106,6 +106,19 @@ static void CheckSize(unsigned Index)
     HOST_CHECK(Send(&Stream, ACMDM_STREAM_CLOSE, NULL) == MMSYSERR_NOERROR);
 }
 
+static void CheckSuggest(unsigned Index)
+{
+    const PCM_SUGGEST_CASE *Case = &PcmSuggestCases[Index];
+    WAVEFORMATEX Source = Case->Source, Target = { .wFormatTag = Case->Tag };
+    ACMDRVFORMATSUGGEST Request = { sizeof(Request), ACM_FORMATSUGGESTF_WFORMATTAG, &Source, sizeof(Source), &Target, sizeof(Target) };
+    LRESULT Result = PCM_DriverProc(1, NULL, ACMDM_FORMAT_SUGGEST, (LPARAM)&Request, 0);
+
+    HOST_CHECK_MSG(Result == (Case->Accepted ? MMSYSERR_NOERROR : ACMERR_NOTPOSSIBLE), "suggestion %u: result %d", Index,
+                   (int)Result);
+    if (Case->Accepted)
+        HOST_CHECK_MSG(!memcmp(&Target, &Source, sizeof(PCMWAVEFORMAT)), "suggestion %u: another format", Index);
+}
+
 static void CheckPackedSamples(void)
 {
     WAVEFORMATEX Source = PCM(2, 44100, 24), Target = PCM(2, 22050, 24);
@@ -130,6 +143,8 @@ int main(void)
     for (Index = 0; Index < ARRAY_SIZE(PcmSizeCases); Index++)
         CheckSize(Index);
     CheckPackedSamples();
+    for (Index = 0; Index < ARRAY_SIZE(PcmSuggestCases); Index++)
+        CheckSuggest(Index);
     for (Index = 0; Index < ARRAY_SIZE(PcmOpenCases); Index++)
     {
         CheckOpen(Index, FALSE);
