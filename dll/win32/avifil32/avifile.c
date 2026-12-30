@@ -752,10 +752,67 @@ static HRESULT WINAPI IAVIStream_fnInfo(IAVIStream *iface, AVISTREAMINFOW *psi, 
   return AVIERR_OK;
 }
 
+#ifdef __LIBERNT__
+/* the palette changes of a new file can be read once it is opened again */
+static DWORD AVIFILE_ReadableChanges(const IAVIStreamImpl *This)
+{
+  return (This->paf->uMode & OF_CREATE) ? 0 : This->nFmtChanges;
+}
+
+static LONG AVIFILE_BlockToSample(const IAVIStreamImpl *This, LONG block)
+{
+  DWORD size = 0;
+  LONG  n;
+
+  for (n = 0; n < block; n++)
+    size += This->idxFrames[n].dwChunkLength;
+
+  return This->sInfo.dwStart + size / This->sInfo.dwSampleSize;
+}
+
+static HRESULT AVIFILE_ReadPaletteChanges(const IAVIStreamImpl *This, LONG pos, LPBITMAPINFOHEADER lpbi)
+{
+  RGBQUAD       *colors = (RGBQUAD *)((BYTE *)lpbi + lpbi->biSize);
+  DWORD          buffer[1 + 256];
+  AVIPALCHANGE  *change = (AVIPALCHANGE *)buffer;
+  DWORD          count, entries, n, i;
+  LONG           size;
+
+  if (AVIFILE_ReadableChanges(This) == 0 || pos > This->lLastFrame || lpbi->biBitCount > 8)
+    return AVIERR_OK;
+
+  entries = lpbi->biClrUsed != 0 ? lpbi->biClrUsed : 1u << lpbi->biBitCount;
+  entries = min(entries, (This->cbFormat - lpbi->biSize) / sizeof(RGBQUAD));
+  for (n = 0; n < AVIFILE_ReadableChanges(This) && (LONG)This->idxFmtChanges[n].ckid <= pos; n++) {
+    size = min(This->idxFmtChanges[n].dwChunkLength, sizeof(buffer));
+    if (size < (LONG)sizeof(DWORD))
+      continue;
+    if (mmioSeek(This->paf->hmmio, This->idxFmtChanges[n].dwChunkOffset + 2 * sizeof(DWORD), SEEK_SET) == -1 ||
+	mmioRead(This->paf->hmmio, (HPSTR)buffer, size) != size)
+      return AVIERR_FILEREAD;
+
+    count = change->bNumEntries != 0 ? change->bNumEntries : 256;
+    if (change->bFirstEntry + count > entries || count > (size - sizeof(DWORD)) / sizeof(PALETTEENTRY))
+      continue;
+    for (i = 0; i < count; i++) {
+      colors[change->bFirstEntry + i].rgbRed      = change->peNew[i].peRed;
+      colors[change->bFirstEntry + i].rgbGreen    = change->peNew[i].peGreen;
+      colors[change->bFirstEntry + i].rgbBlue     = change->peNew[i].peBlue;
+      colors[change->bFirstEntry + i].rgbReserved = 0;
+    }
+  }
+
+  return AVIERR_OK;
+}
+
+#endif
 static LONG WINAPI IAVIStream_fnFindSample(IAVIStream *iface, LONG pos, LONG flags)
 {
   IAVIStreamImpl *This = impl_from_IAVIStream(iface);
   LONG offset = 0;
+#ifdef __LIBERNT__
+  LONG sample, block;
+#endif
 
   TRACE("(%p,%ld,0x%08lX)\n",iface,pos,flags);
 
@@ -765,10 +822,16 @@ static LONG WINAPI IAVIStream_fnFindSample(IAVIStream *iface, LONG pos, LONG fla
     flags |= FIND_NEXT;
   }
 
+#ifdef __LIBERNT__
+  sample = pos;
+#endif
   if (This->sInfo.dwSampleSize != 0) {
     /* convert samples into block number with offset */
     AVIFILE_SamplesToBlock(This, &pos, &offset);
   }
+#ifdef __LIBERNT__
+  block = pos;
+#endif
 
   if (flags & FIND_TYPE) {
     if (flags & FIND_KEY) {
@@ -793,19 +856,24 @@ static LONG WINAPI IAVIStream_fnFindSample(IAVIStream *iface, LONG pos, LONG fla
 
       };
 #ifdef __LIBERNT__
-    } else if ((flags & (FIND_TYPE | FIND_RET)) == FIND_FORMAT && This->nFmtChanges == 0) {
+    } else if ((flags & (FIND_TYPE | FIND_RET)) == FIND_FORMAT && AVIFILE_ReadableChanges(This) == 0) {
       if (0 <= pos && pos <= This->lLastFrame && (!(flags & FIND_NEXT) || (pos == 0 && offset == 0)))
 	return This->sInfo.dwStart;
 #endif
     } else if ((flags & FIND_FORMAT) && This->idxFmtChanges != NULL &&
 	       This->sInfo.fccType == streamtypeVIDEO) {
+#ifdef __LIBERNT__
+      if (pos > This->lLastFrame)
+	return -1;
+#endif
       if (flags & FIND_NEXT) {
 	ULONG n;
 
-	for (n = 0; n < FORMAT_CHANGE_COUNT(This); n++)
 #ifdef __LIBERNT__
+	for (n = 0; n < AVIFILE_ReadableChanges(This); n++)
 	  if ((LONG)This->idxFmtChanges[n].ckid > pos) {
 #else
+	for (n = 0; n < FORMAT_CHANGE_COUNT(This); n++)
 	  if (This->idxFmtChanges[n].ckid >= pos) {
 #endif
             pos = This->idxFmtChanges[n].ckid;
@@ -815,7 +883,7 @@ static LONG WINAPI IAVIStream_fnFindSample(IAVIStream *iface, LONG pos, LONG fla
 	LONG n;
 
 #ifdef __LIBERNT__
-	for (n = (LONG)This->nFmtChanges - 1; n >= 0; n--) {
+	for (n = (LONG)AVIFILE_ReadableChanges(This) - 1; n >= 0; n--) {
 #else
 	for (n = (LONG)This->sInfo.dwFormatChangeCount; n >= 0; n--) {
 #endif
@@ -842,9 +910,17 @@ static LONG WINAPI IAVIStream_fnFindSample(IAVIStream *iface, LONG pos, LONG fla
 #ifdef __LIBERNT__
   if (pos > This->lLastFrame)
     return -1;
+  if (pos != block)
+    offset = 0;
 #endif
 
   switch (flags & FIND_RET) {
+#ifdef __LIBERNT__
+  case FIND_POS:
+    if (This->sInfo.dwSampleSize != 0)
+      pos = pos == block ? sample : AVIFILE_BlockToSample(This, pos);
+    break;
+#endif
   case FIND_LENGTH:
     /* physical size */
     pos = This->idxFrames[pos].dwChunkLength;
@@ -894,6 +970,12 @@ static HRESULT WINAPI IAVIStream_fnReadFormat(IAVIStream *iface, LONG pos, void 
     return AVIERR_BUFFERTOOSMALL;
   }
 
+#ifdef __LIBERNT__
+  *formatsize = This->cbFormat;
+  if (This->sInfo.fccType != streamtypeVIDEO)
+    return AVIERR_OK;
+  return AVIFILE_ReadPaletteChanges(This, pos, format);
+#else
   /* Could format change? When yes will it change? */
   if ((This->sInfo.dwFlags & AVISTREAMINFO_FORMATCHANGES) &&
       pos > This->sInfo.dwStart) {
@@ -907,6 +989,7 @@ static HRESULT WINAPI IAVIStream_fnReadFormat(IAVIStream *iface, LONG pos, void 
 
   *formatsize = This->cbFormat;
   return AVIERR_OK;
+#endif
 }
 
 static HRESULT WINAPI IAVIStream_fnSetFormat(IAVIStream *iface, LONG pos, void *format,
@@ -1609,6 +1692,8 @@ static void    AVIFILE_DestructAVIStream(IAVIStreamImpl *This)
 }
 
 #ifdef __LIBERNT__
+#define MAX_BITMAP_HEADER 4096
+
 static HRESULT AVIFILE_CheckFormat(const IAVIStreamImpl *stream)
 {
   const BITMAPINFOHEADER *bitmap = stream->lpFormat;
@@ -1621,12 +1706,14 @@ static HRESULT AVIFILE_CheckFormat(const IAVIStreamImpl *stream)
   if (stream->sInfo.fccType != streamtypeVIDEO)
     return AVIERR_OK;
 
-  if (stream->cbFormat < sizeof(*bitmap))
+  /* TODO: refuse pictures without a size, with too large a size or with impossible bit masks */
+  if (stream->cbFormat < sizeof(*bitmap) || bitmap->biSize < sizeof(*bitmap) ||
+      bitmap->biSize > MAX_BITMAP_HEADER || bitmap->biSize > stream->cbFormat)
     return AVIERR_FILEREAD;
   colors = bitmap->biClrUsed;
   if (!colors && bitmap->biBitCount && bitmap->biBitCount <= 8)
     colors = 1u << bitmap->biBitCount;
-  if (colors > 256 || colors > (stream->cbFormat - sizeof(*bitmap)) / sizeof(RGBQUAD))
+  if (colors > 256 || colors > (stream->cbFormat - bitmap->biSize) / sizeof(RGBQUAD))
     return AVIERR_FILEREAD;
   return AVIERR_OK;
 }
@@ -1954,6 +2041,9 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 
   This->dwMoviChunkPos = ckLIST1.dwDataOffset;
   This->dwIdxChunkPos  = ckLIST1.cksize + ckLIST1.dwDataOffset;
+#ifdef __LIBERNT__
+  This->dwNextFramePos = This->dwIdxChunkPos;
+#endif
   if (mmioAscend(This->hmmio, &ckLIST1, 0) != S_OK)
     return AVIERR_FILEREAD;
 
@@ -2246,9 +2336,22 @@ static HRESULT AVIFILE_SaveFile(IAVIFileImpl *This)
 
   /* written one record too much? */
   if (This->ckLastRecord.dwFlags & MMIO_DIRTY) {
+#ifdef __LIBERNT__
+    if (This->dwNextFramePos == This->ckLastRecord.dwDataOffset + sizeof(DWORD))
+      This->dwNextFramePos -= 3 * sizeof(DWORD);
+    else {
+      if (mmioSeek(This->hmmio, This->dwNextFramePos, SEEK_SET) == -1 ||
+	  mmioAscend(This->hmmio, &This->ckLastRecord, 0) != S_OK)
+	return AVIERR_FILEWRITE;
+      hr = AVIFILE_AddRecord(This);
+      if (FAILED(hr))
+	return hr;
+    }
+#else
     This->dwNextFramePos -= 3 * sizeof(DWORD);
     if (This->nIdxRecords > 0)
       This->nIdxRecords--;
+#endif
   }
 
   AVIFILE_UpdateInfo(This);
@@ -2456,6 +2559,53 @@ static HRESULT AVIFILE_SaveFile(IAVIFileImpl *This)
 
 static HRESULT AVIFILE_SaveIndex(const IAVIFileImpl *This)
 {
+#ifdef __LIBERNT__
+  struct { const AVIINDEXENTRY *next; DWORD count; FOURCC ckid; } lists[1 + 2 * MAX_AVISTREAMS];
+  const IAVIStreamImpl *pStream;
+  AVIINDEXENTRY         idx;
+  MMCKINFO              ck;
+  DWORD                 nLists = 0, first, n;
+
+  ck.ckid   = ckidAVINEWINDEX;
+  ck.cksize = 0;
+  if (mmioCreateChunk(This->hmmio, &ck, 0) != S_OK)
+    return AVIERR_FILEWRITE;
+
+  lists[nLists].next    = This->idxRecords;
+  lists[nLists].count   = This->nIdxRecords;
+  lists[nLists++].ckid  = 0;
+  for (n = 0; n < This->fInfo.dwStreams; n++) {
+    pStream = This->ppStreams[n];
+    lists[nLists].next   = pStream->idxFmtChanges;
+    lists[nLists].count  = pStream->nFmtChanges;
+    lists[nLists++].ckid = MAKEAVICKID(cktypePALchange, pStream->nStream);
+    lists[nLists].next   = pStream->idxFrames;
+    lists[nLists].count  = pStream->lLastFrame + 1;
+    lists[nLists++].ckid = 0;
+  }
+
+  /* the entries follow the order of the chunks in the file */
+  for (;;) {
+    first = nLists;
+    for (n = 0; n < nLists; n++) {
+      if (lists[n].count != 0 &&
+	  (first == nLists || lists[n].next->dwChunkOffset < lists[first].next->dwChunkOffset))
+	first = n;
+    }
+    if (first == nLists)
+      break;
+
+    idx = *lists[first].next++;
+    lists[first].count--;
+    if (lists[first].ckid != 0) {
+      idx.ckid    = lists[first].ckid;
+      idx.dwFlags = AVIIF_NOTIME;
+    }
+    idx.dwChunkOffset -= This->dwMoviChunkPos;
+    if (mmioWrite(This->hmmio, (HPSTR)&idx, sizeof(idx)) != sizeof(idx))
+      return AVIERR_FILEWRITE;
+  }
+#else
   IAVIStreamImpl *pStream;
   AVIINDEXENTRY   idx;
   MMCKINFO        ck;
@@ -2577,6 +2727,7 @@ static HRESULT AVIFILE_SaveIndex(const IAVIFileImpl *This)
       }
     }
   } /* if not interleaved */
+#endif
 
   if (mmioAscend(This->hmmio, &ck, 0) != S_OK)
     return AVIERR_FILEWRITE;
