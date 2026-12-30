@@ -49,6 +49,7 @@ list(APPEND SOURCE
     altitude.c
     verifierstop.c
     assert.c
+    avltree.c
     atomtable.c
     balancedtable.c
     bitset.c

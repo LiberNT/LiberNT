@@ -384,7 +384,6 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ps/psthreadctx.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/psuserprocess.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/psw32callout.c
-    ${REACTOS_SOURCE_DIR}/ntos/rtl/avltree.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/guid.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/rtlextras.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/rtlsupp.c

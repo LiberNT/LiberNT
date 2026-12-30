@@ -1,15 +1,9 @@
 /*
- * PROJECT:     LiberNT Kernel
+ * PROJECT:     LiberNT Runtime Library
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Low-level RTL AVL tree insertion and removal
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif.ing@outlook.com>
  */
-
-/* INCLUDES ******************************************************************/
-
-#include <ntoskrnl.h>
-#define NDEBUG
-#include <debug.h>
 
 /* PRIVATE FUNCTIONS *********************************************************/
 
@@ -356,9 +350,9 @@ RtlAvlRemoveNode(
 {
     PRTL_BALANCED_NODE Parent;
     PRTL_BALANCED_NODE Replacement;
-    PRTL_BALANCED_NODE Successor;
-    PRTL_BALANCED_NODE SuccessorParent;
-    PRTL_BALANCED_NODE SuccessorRight;
+    PRTL_BALANCED_NODE ReplacementParent;
+    PRTL_BALANCED_NODE Orphan;
+    ULONG Side;
     LONG Delta;
 
     Parent = RtlpAvlParent(Node);
@@ -372,34 +366,33 @@ RtlAvlRemoveNode(
         return;
     }
 
-    Successor = Node->Right;
-    while (Successor->Left != NULL)
-        Successor = Successor->Left;
+    /* The neighbour from the higher side takes the place of the node */
+    Side = RtlpAvlBalance(Node) < 0 ? 0 : 1;
+    Replacement = Node->Children[Side];
+    while (Replacement->Children[!Side] != NULL)
+        Replacement = Replacement->Children[!Side];
 
-    SuccessorParent = RtlpAvlParent(Successor);
-    SuccessorRight = Successor->Right;
-    if (SuccessorParent != Node)
+    ReplacementParent = RtlpAvlParent(Replacement);
+    if (ReplacementParent != Node)
     {
-        SuccessorParent->Left = SuccessorRight;
-        if (SuccessorRight != NULL)
-            RtlpAvlSetParent(SuccessorRight, SuccessorParent);
+        Orphan = Replacement->Children[Side];
+        ReplacementParent->Children[!Side] = Orphan;
+        if (Orphan != NULL)
+            RtlpAvlSetParent(Orphan, ReplacementParent);
 
-        Successor->Right = Node->Right;
-        RtlpAvlSetParent(Successor->Right, Successor);
-        Delta = 1;
+        Replacement->Children[Side] = Node->Children[Side];
+        RtlpAvlSetParent(Replacement->Children[Side], Replacement);
+        Delta = Side ? 1 : -1;
     }
     else
     {
-        Delta = -1;
+        ReplacementParent = Replacement;
+        Delta = Side ? -1 : 1;
     }
 
-    Successor->Left = Node->Left;
-    RtlpAvlSetParent(Successor->Left, Successor);
-    RtlpAvlSetBalance(Successor, RtlpAvlBalance(Node));
-    RtlpAvlReplaceChild(Tree, Parent, Node, Successor);
-
-    if (SuccessorParent == Node)
-        RtlpAvlRebalanceAfterDelete(Tree, Successor, Delta);
-    else
-        RtlpAvlRebalanceAfterDelete(Tree, SuccessorParent, Delta);
+    Replacement->Children[!Side] = Node->Children[!Side];
+    RtlpAvlSetParent(Replacement->Children[!Side], Replacement);
+    RtlpAvlSetBalance(Replacement, RtlpAvlBalance(Node));
+    RtlpAvlReplaceChild(Tree, Parent, Node, Replacement);
+    RtlpAvlRebalanceAfterDelete(Tree, ReplacementParent, Delta);
 }

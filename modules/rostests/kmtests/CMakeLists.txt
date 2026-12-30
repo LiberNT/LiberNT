@@ -578,6 +578,7 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlCmResource.c
     rtl/RtlNameTablesKM.c
     rtl/RtlUnicodePrefixKM.c
+    rtl/RtlAvlRemoveKM.c
     rtl/RtlFrameChainKM.c
     rtl/RtlTraceDatabaseKM.c
     rtl/RtlRangeSetKM.c
