@@ -183,13 +183,12 @@ AtaReqCompleteRequest(
         }
 
         Srb->SrbStatus = SrbStatus;
-        Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = Information;
-        IoCompleteRequest(Irp, IO_DISK_INCREMENT);
+        AtaDevCompleteIrp(Device, Irp, Status, IO_DISK_INCREMENT);
     }
 
     if (Quiesce)
-        AtaDevCompleteQuiesce(Quiesce);
+        AtaDevCompleteQuiesce(Device, Quiesce);
 }
 
 VOID

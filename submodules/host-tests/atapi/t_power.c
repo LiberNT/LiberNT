@@ -449,7 +449,8 @@ static VOID TestGoneDevice(VOID)
 
     StartPort(DEPTH, 0);
     Irp = DevicePower(PowerDeviceD3);
-    AtaReqFreezeQueue(&Devices[1], QUEUE_FLAG_FROZEN_REMOVED);
+    IdentifyStatus[1] = DEV_STATUS_NO_DEVICE;
+    ChangeLink();
     REST("the device goes");
     COMPLETED(Irp, STATUS_NO_SUCH_DEVICE);
     Devices[1].ReportedMissing = TRUE;

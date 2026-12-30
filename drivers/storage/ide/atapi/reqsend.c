@@ -194,6 +194,7 @@ AtaReqSendRequest(
 {
     PATAPORT_IO_CONTEXT Device = (PATAPORT_IO_CONTEXT)Request->Device;
     BOOLEAN DmaOnly = (Device->DeviceFlags & DEVICE_PIO_VIA_DMA) != 0;
+    PULONG IdleCounter;
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
@@ -202,8 +203,10 @@ AtaReqSendRequest(
 
     ASSERT(!(Request->Flags & REQUEST_FLAG_DMA) || (Request->Flags & REQUEST_FLAG_PROGRAM_DMA));
 
-    if (!(Request->Flags & REQUEST_FLAG_NO_KEEP_AWAKE) && Device->PowerIdleCounter)
-        PoSetDeviceBusy(Device->PowerIdleCounter);
+    /* A removal takes the counter away while the last command is sent */
+    IdleCounter = ReadPointerNoFence((PVOID const volatile *)&Device->PowerIdleCounter);
+    if (IdleCounter && !(Request->Flags & REQUEST_FLAG_NO_KEEP_AWAKE))
+        PoSetDeviceBusy(IdleCounter);
 
     if (Request->Flags & REQUEST_FLAG_HAS_LOCAL_BUFFER)
     {

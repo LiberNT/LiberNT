@@ -68,10 +68,7 @@ AtaScsiSubmit(
 
     Status = AtaDevSubmitSrb(&DevExt->Device, Srb);
     if (Status != STATUS_PENDING)
-    {
-        Irp->IoStatus.Status = Status;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    }
+        AtaDevCompleteIrp(&DevExt->Device, Irp, Status, IO_NO_INCREMENT);
 
     return STATUS_PENDING;
 }
@@ -225,11 +222,7 @@ AtaDispatchScsi(
 
     Status = AtaScsiExecute(DevExt, Irp, Srb);
     if (Status != STATUS_PENDING)
-    {
-        Irp->IoStatus.Status = Status;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    }
+        AtaDevCompleteIrp(&DevExt->Device, Irp, Status, IO_NO_INCREMENT);
 
-    IoReleaseRemoveLock(&DevExt->Common.RemoveLock, Irp);
     return Status;
 }

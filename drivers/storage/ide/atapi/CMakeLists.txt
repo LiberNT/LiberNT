@@ -15,12 +15,15 @@ list(APPEND SOURCE
     dev_identify.c
     dev_power.c
     dev_timings.c
+    devid.c
+    device.h
     devlist.c
+    devobject.c
+    devpnp.c
     devqueue.c
     enum.c
     fdo.c
     ioctl.c
-    pdo.c
     portqueue.c
     portstate.c
     reqcomplete.c

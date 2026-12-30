@@ -23,9 +23,26 @@ AtaDevSrbFromIrp(
     return Srb;
 }
 
+/* Every request holds the device until it is completed, so that no removal frees the device before */
+VOID
+AtaDevCompleteIrp(
+    _In_ PATAPORT_IO_CONTEXT Device,
+    _Inout_ PIRP Irp,
+    _In_ NTSTATUS Status,
+    _In_ CCHAR PriorityBoost)
+{
+    PATAPORT_DEVICE_EXTENSION DevExt = CONTAINING_RECORD(Device, ATAPORT_DEVICE_EXTENSION, Device);
+
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, PriorityBoost);
+
+    IoReleaseRemoveLock(&DevExt->Common.RemoveLock, Irp);
+}
+
 static
 VOID
 AtaDevAbortIrp(
+    _In_ PATAPORT_IO_CONTEXT Device,
     _In_ PIRP Irp)
 {
     PSCSI_REQUEST_BLOCK Srb = AtaDevSrbFromIrp(Irp);
@@ -33,9 +50,8 @@ AtaDevAbortIrp(
     Srb->SrbStatus = SRB_STATUS_ABORTED;
     Srb->InternalStatus = STATUS_CANCELLED;
 
-    Irp->IoStatus.Status = STATUS_CANCELLED;
     Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    AtaDevCompleteIrp(Device, Irp, STATUS_CANCELLED, IO_NO_INCREMENT);
 }
 
 static
@@ -58,7 +74,7 @@ AtaDevCancelIrp(
         RemoveEntryList(&QueueEntry->ListEntry);
     KeReleaseSpinLock(&Device->QueueLock, OldIrql);
 
-    AtaDevAbortIrp(Irp);
+    AtaDevAbortIrp(Device, Irp);
 }
 
 _Requires_lock_held_(Device->QueueLock)
@@ -294,10 +310,10 @@ AtaDevReportStopped(
 
 VOID
 AtaDevCompleteQuiesce(
+    _In_ PATAPORT_IO_CONTEXT Device,
     _In_ PSCSI_REQUEST_BLOCK Srb)
 {
     PSCSI_REQUEST_BLOCK Next;
-    PIRP Irp;
 
     for (; Srb != NULL; Srb = Next)
     {
@@ -305,9 +321,7 @@ AtaDevCompleteQuiesce(
         Srb->NextSrb = NULL;
         Srb->SrbStatus = SRB_STATUS_SUCCESS;
 
-        Irp = Srb->OriginalRequest;
-        Irp->IoStatus.Status = STATUS_SUCCESS;
-        IoCompleteRequest(Irp, IO_DISK_INCREMENT);
+        AtaDevCompleteIrp(Device, Srb->OriginalRequest, STATUS_SUCCESS, IO_DISK_INCREMENT);
     }
 }
 
@@ -403,7 +417,7 @@ AtaReqWaitForOutstandingIoToComplete(
     if (Request)
         AtaDevEndWaitingRequest(Request, SRB_STATUS_BUSY);
     if (Quiesce)
-        AtaDevCompleteQuiesce(Quiesce);
+        AtaDevCompleteQuiesce(Device, Quiesce);
 
     if (!Srb)
         KeWaitForSingleObject(&Device->QueueStoppedEvent, Executive, KernelMode, FALSE, NULL);
@@ -440,7 +454,7 @@ AtaReqFlushDeviceQueue(
     while (!IsListEmpty(&Flushed))
     {
         QueueEntry = CONTAINING_RECORD(RemoveHeadList(&Flushed), REQUEST_QUEUE_ENTRY, ListEntry);
-        AtaDevAbortIrp(IRP_FROM_QUEUE_ENTRY(QueueEntry));
+        AtaDevAbortIrp(Device, IRP_FROM_QUEUE_ENTRY(QueueEntry));
     }
 
     if (Request)

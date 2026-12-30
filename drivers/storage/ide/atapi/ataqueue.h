@@ -12,6 +12,13 @@
 
 /* devqueue.c */
 
+VOID
+AtaDevCompleteIrp(
+    _In_ PATAPORT_IO_CONTEXT Device,
+    _Inout_ PIRP Irp,
+    _In_ NTSTATUS Status,
+    _In_ CCHAR PriorityBoost);
+
 _Requires_lock_held_(Device->QueueLock)
 NTSTATUS
 AtaDevQueueSrb(
@@ -35,6 +42,7 @@ AtaDevReportStopped(
 
 VOID
 AtaDevCompleteQuiesce(
+    _In_ PATAPORT_IO_CONTEXT Device,
     _In_ PSCSI_REQUEST_BLOCK Srb);
 
 /* portqueue.c */

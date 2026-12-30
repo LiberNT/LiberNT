@@ -164,7 +164,7 @@ VOID KeFlushQueuedDpcs(VOID)
 static pthread_t Thread;
 static PRKEVENT Waiting;
 static BOOLEAN ThreadEnded;
-static ULONG Runs, StoppedWaits;
+static ULONG Runs, StoppedWaits, WaitCount;
 static VOID PnpWait(PVOID Object);
 
 NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
@@ -177,6 +177,7 @@ NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MOD
         PnpWait(Object);
         return STATUS_SUCCESS;
     }
+    __atomic_fetch_add(&WaitCount, 1, __ATOMIC_SEQ_CST);
     __atomic_store_n(&Waiting, Event, __ATOMIC_SEQ_CST);
     while (!__atomic_load_n(&Event->Header.SignalState, __ATOMIC_SEQ_CST))
         usleep(20);
@@ -445,6 +446,9 @@ static VOID Notify(PORT_NOTIFICATION_TYPE Type, PATA_DEVICE_REQUEST Request)
 }
 static VOID End(PTEST_IO Io, UCHAR SrbStatus)
 {
+    HOST_CHECK_MSG(Io->Request != NULL, "a command of disk %u was never started, status %x", Io->Device, Io->Srb.SrbStatus);
+    if (!Io->Request)
+        return;
     HOST_CHECK(Port->ActiveSlotsBitmap & (1UL << Io->Request->Slot));
     Io->Request->SrbStatus = SrbStatus;
     Notify(SrbStatus == SRB_STATUS_SUCCESS ? AtaRequestComplete : AtaRequestFailed, Io->Request);
@@ -479,16 +483,22 @@ static PRKEVENT Settle(VOID)
 {
     time_t End = time(NULL) + 15;
     PRKEVENT Event;
+    ULONG Wait;
 
     while (time(NULL) < End)
     {
+        /* The thread may wake, queue a DPC and wait for the same event again while the DPCs are looked at */
+        Wait = __atomic_load_n(&WaitCount, __ATOMIC_SEQ_CST);
         Event = __atomic_load_n(&Waiting, __ATOMIC_SEQ_CST);
         if (RunDpc(&AtapCompletionDpc) || RunDpc(&Port->Worker.Dpc) || AnswerCommand())
             continue;
         if (__atomic_load_n(&ThreadEnded, __ATOMIC_SEQ_CST))
             return NULL;
-        if (Event && !__atomic_load_n(&Event->Header.SignalState, __ATOMIC_SEQ_CST) && Event == __atomic_load_n(&Waiting, __ATOMIC_SEQ_CST))
+        if (Event && !__atomic_load_n(&Event->Header.SignalState, __ATOMIC_SEQ_CST) && Event == __atomic_load_n(&Waiting, __ATOMIC_SEQ_CST) &&
+            Wait == __atomic_load_n(&WaitCount, __ATOMIC_SEQ_CST))
+        {
             return Event;
+        }
         usleep(20);
     }
     HostFail("the port thread does not come to rest");
@@ -722,13 +732,23 @@ static VOID ScanWhile(PCSTR What, VOID (*Event)(PTEST_IO Io))
     REST(What);
     HOST_CHECK(strstr(Log, "count") && Port->Worker.EnumerationEvent.Header.SignalState);
     HOST_CHECK(First->Starts == 2 || First->Done);
-    HOST_CHECK(Second->Starts == 2 && !Waits->Done);
+    HOST_CHECK(!Second->Done && !Waits->Done);
+    if (Second->Starts == 1)
+    {
+        /* The error of the first command froze the queue before the second one was sent again */
+        HOST_CHECK(First->Done && Devices[0].Device.QueueFlags == QUEUE_FLAG_FROZEN_QUEUE_FREEZE && Waits->Starts == 1);
+        End(Waits, SRB_STATUS_SUCCESS);
+        REST(What);
+        AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
+    }
+    HOST_CHECK(Second->Starts == 2);
     if (!First->Done)
         End(First, SRB_STATUS_SUCCESS);
     End(Second, SRB_STATUS_SUCCESS);
     REST(What);
     HOST_CHECK(First->Done == 1 && Second->Done == 1 && Waits->Starts == 1);
-    End(Waits, SRB_STATUS_SUCCESS);
+    if (!Waits->Done)
+        End(Waits, SRB_STATUS_SUCCESS);
     AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
     IDLE();
 }
@@ -848,6 +868,7 @@ static VOID TestLinkChange(VOID)
 }
 
 /* A device that is being removed is left alone, one that stays counts as busy */
+/* A device that is disabled is still there. It is found with the others, and its settings come with its next start */
 static VOID TestDeviceRemoved(VOID)
 {
     ULONG BusyCounter = 7;
@@ -857,9 +878,16 @@ static VOID TestDeviceRemoved(VOID)
     AtaReqFreezeQueue(&Devices[2], QUEUE_FLAG_FROZEN_REMOVED);
     ChangeLink();
     REST("link change after a removal");
-    EXPECT("reset count slow cmd(0:ec) cmd(1:ec) timings cmd(0:ef) cmd(1:ef)");
-    HOST_CHECK(BusyCounter == 0 && Devices[2].RemovalPending && Devices[2].Device.QueueFlags == QUEUE_FLAG_FROZEN_REMOVED);
+    EXPECT("reset count slow " SCAN " timings cmd(0:ef) cmd(1:ef)");
+    HOST_CHECK(BusyCounter == 0 && !Devices[2].RemovalPending && !Rescans && Devices[2].Device.QueueFlags == QUEUE_FLAG_FROZEN_REMOVED);
+    HOST_CHECK(Devices[2].Common.RemoveLock.Common.IoCount == 1);
     CheckIdle(__LINE__, 2);
+
+    /* Work of the port keeps the devices awake, also when no command is sent */
+    BusyCounter = 7;
+    Request(ACTION_PORT_TIMING, DEVICES);
+    REST("timings");
+    HOST_CHECK(BusyCounter == 0);
 }
 
 static VOID TestDeviceGone(VOID)
@@ -1771,17 +1799,40 @@ static VOID TestRemovalAfterFailedStart(VOID)
 static VOID TestRemovalWithoutSurprise(VOID)
 {
     PTEST_IO Io;
-    ULONG i;
 
     StartPort(1, 0);
     Io = Send(0, 0);
     PortRemoved = TRUE;
-    for (i = 0; i < DEVICES; i++)
-        Pnp(&Pdo[i], IRP_MN_REMOVE_DEVICE);
     Pnp(&Fdo, IRP_MN_REMOVE_DEVICE);
     EXPECT("reset detach");
     HOST_CHECK(ThreadEnded && FdoDeleted && Deleted[0] && Deleted[1] && Deleted[2]);
     CheckReturned(Io, "a command on the channel");
+}
+/* The devices go before the port, and the removal of a device waits for its command. The drive never answers */
+static VOID TimePasses(PVOID Object)
+{
+    if (Object != &Devices[0].Device.QueueStoppedEvent)
+        return;
+    WhilePnpWaits = NULL;
+    Tick(10);
+}
+static VOID TestRemovalInOrder(VOID)
+{
+    PTEST_IO Io;
+    ULONG i;
+
+    StartPort(1, 0);
+    Io = Send(0, 0);
+    WhilePnpWaits = TimePasses;
+    for (i = 0; i < DEVICES; i++)
+        Pnp(&Pdo[i], IRP_MN_REMOVE_DEVICE);
+    HOST_CHECK(Io->Done == 1 && Io->Starts == 1 && Io->Irp->IoStatus.Status != STATUS_SUCCESS);
+    REST("the devices are removed");
+    Log[0] = 0;
+    PortRemoved = TRUE;
+    Pnp(&Fdo, IRP_MN_REMOVE_DEVICE);
+    EXPECT("detach");
+    HOST_CHECK(ThreadEnded && FdoDeleted && Deleted[0] && Deleted[1] && Deleted[2]);
 }
 
 /* The next power request comes while the one before is completed */
@@ -1930,6 +1981,7 @@ int main(void)
     RUN_CASE(TestRemovalAfterStop);
     RUN_CASE(TestRemovalAfterFailedStart);
     RUN_CASE(TestRemovalWithoutSurprise);
+    RUN_CASE(TestRemovalInOrder);
     RUN_CASE(TestNextPowerRequest);
     RUN_CASE(TestSwappedDisk);
     return HOST_CHECK_DONE();

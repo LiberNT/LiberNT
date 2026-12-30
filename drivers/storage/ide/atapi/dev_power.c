@@ -6,6 +6,7 @@
  */
 
 #include "atapi.h"
+#include "device.h"
 
 #define ATA_FLUSH_TIMEOUT    30
 #define ATA_POWER_TIMEOUT    20
@@ -196,7 +197,7 @@ AtaPowerUp(
     AtaReqThawQueue(DevExt, QUEUE_FLAG_FROZEN_POWER);
 
     /* The settings may be lost. Those of a device that is not started are not known yet */
-    if (DevExt->Device.DeviceFlags & DEVICE_PNP_STARTED)
+    if (AtaDevIsStarted(DevExt))
     {
         _InterlockedOr(&DevExt->Worker.EventsPending, ACTION_DEVICE_CONFIG);
         _InterlockedOr(&PortData->Worker.EventsPending, ACTION_DEVICE_CONFIG);
@@ -336,7 +337,7 @@ AtaPdoSetSystemPower(
 
     if (OldState != PowerSystemWorking ||
         PowerState.SystemState == PowerSystemWorking ||
-        !(DevExt->Device.DeviceFlags & DEVICE_PNP_STARTED))
+        !AtaDevIsStarted(DevExt))
     {
         AtaPowerWakeForWork(DevExt);
         AtaPowerComplete(&DevExt->Common, Irp, STATUS_SUCCESS);

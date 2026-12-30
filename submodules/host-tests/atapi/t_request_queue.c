@@ -820,6 +820,10 @@ static VOID TestCompletionRoutine(VOID)
     Good(A);
     EXPECT("start(b0) complete(b) free(b)");
     HOST_CHECK(!A->Done);
+
+    /* Who keeps the IRP keeps the device with it */
+    HOST_CHECK(Devices[0].Common.RemoveLock.Common.IoCount == 2);
+    IoReleaseRemoveLock(&Devices[0].Common.RemoveLock, A->Irp);
     A = NewIo('c', SRB_FUNCTION_EXECUTE_SCSI);
     A->Complete = KeepIrp;
     A->Immediate = SRB_STATUS_ERROR;

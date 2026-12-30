@@ -634,7 +634,7 @@ AtaAhciStopPollingTimer(
     _In_ PCHANNEL_DATA_AHCI ChanData);
 KSERVICE_ROUTINE AtaAhciHbaIsr;
 
-/* pata_generic.c *************************************************************/
+/* pata_*.c, generic parts ****************************************************/
 
 CHANNEL_SET_MODE_EX SataSetTransferMode;
 

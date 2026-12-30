@@ -7,6 +7,7 @@
 
 #include "atapi.h"
 #include "ataqueue.h"
+#include "device.h"
 
 #define DEVICE_RESET_LIMIT 4
 #define PORT_RESET_LIMIT   10
@@ -160,9 +161,9 @@ AtaPortNoteReset(
         if (!(DeviceBitmap & (1UL << Address.TargetId)))
             continue;
 
-        /* The initial task file of a device is known only after its start */
+        /* The initial task file of a device is known only after its start, and the start configures the device */
         Events = ACTION_ENUM_DEVICE;
-        if (DevExt->Device.DeviceFlags & DEVICE_PNP_STARTED)
+        if (AtaDevIsStarted(DevExt))
             Events |= ACTION_DEVICE_CONFIG;
 
         _InterlockedOr(&DevExt->Worker.EventsPending, Events);
@@ -555,6 +556,10 @@ AtaPortServeDevice(
     if (Action == ACTION_DEVICE_POWER)
         return STATUS_SUCCESS;
 
+    /* A reset that comes before the PnP manager goes on with the start has to configure the device again */
+    if (Action == ACTION_DEVICE_CONFIG)
+        DevExt->Device.DeviceFlags |= DEVICE_PNP_STARTED;
+
     if (AtaPortClearEvent(&DevExt->Worker.EventsPending, Action) && Action == ACTION_DEVICE_CONFIG)
         KeSetEvent(&DevExt->Worker.ConfigureEvent, IO_NO_INCREMENT, FALSE);
 
@@ -690,24 +695,21 @@ AtaPortHoldDevices(
     PATAPORT_CHANNEL_EXTENSION ChanExt = CONTAINING_RECORD(PortData, ATAPORT_CHANNEL_EXTENSION, PortData);
     PATAPORT_DEVICE_EXTENSION DevExt;
     ATA_SCSI_ADDRESS Address;
+    PULONG IdleCounter;
 
+    /* A device that is disabled is held as well. It is still there, and it can be started again */
     Address.AsULONG = 0;
     while ((DevExt = AtaFdoFindNextDeviceByPath(ChanExt, &Address, FALSE, AtaPortWorkerThread)) != NULL)
     {
         DevExt->Worker.Flags = DEV_WORKER_FLAG_HOLD_REFERENCE | Flags;
         DevExt->Worker.ResetRetryCount = 0;
 
-        if (DevExt->Device.QueueFlags & QUEUE_FLAG_FROZEN_REMOVED)
-        {
-            DevExt->Worker.Flags |= DEV_WORKER_FLAG_REMOVED;
-            continue;
-        }
-
         AtaReqFreezeQueue(DevExt, QUEUE_FLAG_FROZEN_PORT_BUSY);
 
         /* A power down request in the middle of the work is less likely for a busy device */
-        if (DevExt->Device.PowerIdleCounter)
-            PoSetDeviceBusy(DevExt->Device.PowerIdleCounter);
+        IdleCounter = ReadPointerNoFence((PVOID const volatile *)&DevExt->Device.PowerIdleCounter);
+        if (IdleCounter)
+            PoSetDeviceBusy(IdleCounter);
     }
 }
 
