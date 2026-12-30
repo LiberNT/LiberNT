@@ -176,17 +176,23 @@ W32kClientAdjustWindowRect(
     RECT *Rect,
     const struct adjust_window_rect_params *Params)
 {
-    LONG Border;
+    LONG Border, Frame, Padding;
 
     if (Rect == NULL)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    Frame = W32kClientSystemMetricForDpi(SM_CXFRAME, Params->dpi);
+    Padding = W32kClientSystemMetricForDpi(SM_CXPADDEDBORDER, Params->dpi);
+    /* An old image knows no padded border: its sizing frame includes it, and a caption alone gets none */
+    if (NtCurrentTeb()->Peb->ImageSubSystemMajorVersion < 6)
+    {
+        Frame += Padding;
+        Padding = 0;
+    }
     Border = W32kFrameBorderWidth(Params->style & ~WS_MINIMIZE, Params->ex_style,
-                                  W32kClientSystemMetricForDpi(SM_CXDLGFRAME, Params->dpi),
-                                  W32kClientSystemMetricForDpi(SM_CXFRAME, Params->dpi),
-                                  W32kClientSystemMetricForDpi(SM_CXPADDEDBORDER, Params->dpi));
+                                  W32kClientSystemMetricForDpi(SM_CXDLGFRAME, Params->dpi), Frame, Padding);
     if (Params->ex_style & WS_EX_CLIENTEDGE)
         Border += W32kClientSystemMetricForDpi(SM_CXEDGE, Params->dpi);
     Rect->left -= Border;

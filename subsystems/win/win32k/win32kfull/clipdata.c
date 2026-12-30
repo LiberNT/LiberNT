@@ -74,7 +74,6 @@ NtUserConvertMemHandle(
     if (ClipData == NULL)
     {
         ASSERT(Handle == NULL);
-        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
     ASSERT(Handle != NULL);

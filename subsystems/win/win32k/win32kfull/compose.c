@@ -96,12 +96,12 @@ W32kIsCompositorAttached(VOID)
 static
 PW32K_PRESENT_GATE
 W32kReferencePresentGateLocked(
-    _Inout_ PW32K_COMPOSE_SESSION State)
+    _Inout_ PW32K_PRESENT_GATE *Slot)
 {
-    PW32K_PRESENT_GATE Gate = State->Gate;
+    PW32K_PRESENT_GATE Gate = *Slot;
     LONG References;
 
-    ASSERT(KeAreApcsDisabled());
+    ASSERT(W32kIsUserLocked());
 
     if (Gate == NULL)
     {
@@ -110,7 +110,7 @@ W32kReferencePresentGateLocked(
             return NULL;
         Gate->References = 1;
         KeInitializeEvent(&Gate->Event, NotificationEvent, FALSE);
-        State->Gate = Gate;
+        *Slot = Gate;
     }
     References = InterlockedIncrement(&Gate->References);
     ASSERT(References > 1);
@@ -138,6 +138,24 @@ W32kOpenPresentGate(
         return;
     KeSetEvent(&Gate->Event, IO_NO_INCREMENT, FALSE);
     W32kDereferencePresentGate(Gate);
+}
+
+/* The screen shows the frame the compositor took last */
+static
+VOID
+W32kFrameDone(
+    _Inout_ PW32K_COMPOSE_SESSION State)
+{
+    PW32K_PRESENT_GATE Gate;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kLockDamage(State);
+    Gate = State->PulledGate;
+    State->PulledGate = NULL;
+    State->FramePulled = FALSE;
+    W32kUnlockDamage(State);
+    W32kOpenPresentGate(Gate);
 }
 
 static
@@ -207,6 +225,7 @@ W32kDetachCompositor(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(State->Compositor != NULL);
 
+    W32kFlipEvent(State);
     while (!IsListEmpty(&State->Redirections))
         W32kDeleteRedirection(State, CONTAINING_RECORD(State->Redirections.Flink, W32K_REDIRECTION, Link));
     W32kDrainDxPublications(State, FALSE);
@@ -224,6 +243,7 @@ W32kDetachCompositor(
     State->Wake = NULL;
     State->Gate = NULL;
     State->PulledGate = NULL;
+    State->FramePulled = FALSE;
     State->Damaged = FALSE;
     State->FullDamage = FALSE;
     State->Occluded = FALSE;
@@ -372,7 +392,6 @@ W32kDwmAttachRequest(
     return Status;
 }
 
-static
 BOOLEAN
 W32kIsFrameWindow(
     _In_ PW32K_COMPOSE_SESSION State,
@@ -465,7 +484,6 @@ W32kScreenRectl(
     Out->bottom = Rect->bottom;
 }
 
-static
 BOOLEAN
 W32kHasFrameContent(
     _In_ PW32K_REDIRECTION Redirection)
@@ -597,6 +615,27 @@ W32kCompositionDesktopChanged(VOID)
 }
 
 /* The next frame reads the place, the order and the visibility of the windows itself, but has to be asked for */
+/* The frame of a window tells whether it is the active one */
+VOID
+W32kCompositionForegroundChanged(VOID)
+{
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+    PW32K_WINDOW Window = W32kGetForegroundWindow();
+    HWND Handle = W32kWindowHandle(Window);
+    PW32K_WINDOW Previous;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (State->Foreground == Handle)
+        return;
+    Previous = W32kValidateWindow(State->Foreground);
+    State->Foreground = Handle;
+    if (Previous != NULL)
+        W32kCompositionWindowChanged(Previous);
+    if (Window != NULL)
+        W32kCompositionWindowChanged(Window);
+}
+
 VOID
 W32kCompositionPlacementChanged(
     _In_ PW32K_WINDOW Window)
@@ -701,6 +740,7 @@ W32kBuildFrame(
     PW32K_PRESENT_GATE PulledGate;
     PW32K_REDIRECTION Redirection;
     PW32K_WINDOW DesktopWindow;
+    PW32K_WINDOW Direct;
     PW32K_REDIRECTION Child;
     PW32K_DESKTOP Desktop;
     PW32K_WINDOW Window;
@@ -721,6 +761,7 @@ W32kBuildFrame(
     const LNTWINDOWSHADOW *Shadow;
     ULONG Stacked = 0;
     ULONG Count = 0;
+    ULONG Retry;
     ULONG Index;
     POINT Cursor;
     HANDLE PointerHandle;
@@ -752,6 +793,7 @@ W32kBuildFrame(
     Frame->WinArrayBase = DWM_WINARRAY_BASE;
     Frame->BlurRectArrayBase = DWM_BLURRECTARRAY_BASE;
     Frame->ShapeRectArrayBase = DWM_SHAPERECTARRAY_BASE;
+    W32kFlipRecheck(State);
     if (W32kCompositionHeld(DesktopWindow))
     {
         Frame->Held = 1;
@@ -799,6 +841,7 @@ W32kBuildFrame(
     PulledGate = State->PulledGate;
     State->PulledGate = State->Gate;
     State->Gate = NULL;
+    State->FramePulled = TRUE;
     W32kUnlockDamage(State);
     W32kOpenPresentGate(PulledGate);
 
@@ -818,7 +861,9 @@ W32kBuildFrame(
             Stack[Stacked++] = Window;
     }
 
-    State->FrameSequence++;
+    Direct = W32kFlipStays(State, Frame, Stack, Stacked);
+    if (++State->FrameSequence == 0)
+        State->FrameSequence = 1;
     W32kClockFrameStarted(State, Pdev);
     Reordered = FALSE;
     for (Index = Stacked; Index-- != 0;)
@@ -827,7 +872,7 @@ W32kBuildFrame(
         ASSERT(Redirection != NULL);
         ASSERT(Redirection->Window == Stack[Index]);
         Damaged = W32kTakeRedirectionDirty(State, Redirection);
-        if (!W32kHasFrameContent(Redirection))
+        if (Stack[Index] == Direct || !W32kHasFrameContent(Redirection))
             continue;
         ASSERT(Count < DWM_MAX_WINDOWS);
         Window = Redirection->Window;
@@ -944,6 +989,15 @@ W32kBuildFrame(
     Frame->ContentT = Damage.top;
     Frame->ContentR = Damage.right;
     Frame->ContentB = Damage.bottom;
+    Retry = W32kFlipRetry(State);
+    if (Retry != 0 && (Frame->IdleRetryMs == 0 || Retry < Frame->IdleRetryMs))
+        Frame->IdleRetryMs = Retry;
+    if (Direct == NULL)
+        W32kFlipChoose(State, Frame, Windows, Stack, Stacked);
+    W32kFlipSnapshot(State, Frame, Windows);
+    /* A frame with nothing to draw is what the screen already shows */
+    if (Frame->Dirty == 0 && !Frame->DCompPending)
+        W32kFrameDone(State);
     return STATUS_SUCCESS;
 }
 
@@ -1105,132 +1159,131 @@ W32kDwmPresentedRequest(
     _In_ ULONG_PTR Presented)
 {
     PW32K_COMPOSE_SESSION State;
-    PW32K_PRESENT_GATE Gate;
 
     PAGED_CODE();
 
     if (Presented != DWM_PRESENTED_FRAME && Presented != DWM_PRESENTED_OCCLUDED)
         return STATUS_INVALID_PARAMETER;
 
-    W32kEnterUserShared();
+    W32kEnterUserExclusive();
     State = W32kComposeState();
     if (State->Compositor != PsGetCurrentProcess())
     {
         W32kLeaveUser();
         return STATUS_ACCESS_DENIED;
     }
+    if (Presented == DWM_PRESENTED_FRAME)
+        W32kFlipPresented(State);
+    else
+        W32kFlipEvent(State);
     W32kLockDamage(State);
     State->Occluded = Presented == DWM_PRESENTED_OCCLUDED;
     if (Presented == DWM_PRESENTED_FRAME)
         W32kClockFramePresented(State);
-    Gate = State->PulledGate;
-    State->PulledGate = NULL;
+    W32kUnlockDamage(State);
+    W32kFrameDone(State);
+    W32kLeaveUser();
+    return STATUS_SUCCESS;
+}
+
+/* A shown window has drawing the compositor has not taken */
+static
+BOOLEAN
+W32kHasUntakenDrawing(
+    _In_ PW32K_COMPOSE_SESSION State)
+{
+    PW32K_REDIRECTION Redirection;
+    PW32K_WINDOW Desktop = W32kComposedDesktopWindow();
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = State->Redirections.Flink; Entry != &State->Redirections; Entry = Entry->Flink)
+    {
+        Redirection = CONTAINING_RECORD(Entry, W32K_REDIRECTION, Link);
+        ASSERT(Redirection->Window != NULL);
+        if (Redirection->Dirty.left < Redirection->Dirty.right && Redirection->Dirty.top < Redirection->Dirty.bottom &&
+            Redirection->Window->Parent == Desktop && W32kIsFrameWindow(State, Redirection->Window))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/*
+ * Waits until the screen shows everything drawn so far, by any process. STATUS_NOT_FOUND: it already does, or it cannot
+ * while the output is occluded or held. STATUS_DEVICE_NOT_READY: nothing composes the screen.
+ */
+static
+NTSTATUS
+W32kWaitForPresent(
+    _In_opt_ PLARGE_INTEGER Timeout)
+{
+    PW32K_COMPOSE_SESSION State;
+    PW32K_PRESENT_GATE Gate = NULL;
+    PW32K_WINDOW Desktop;
+    NTSTATUS Status = STATUS_INSUFFICIENT_RESOURCES;
+
+    PAGED_CODE();
+    ASSERT(!W32kIsUserLocked());
+
+    W32kEnterUserExclusive();
+    State = W32kComposeState();
+    if (State->Compositor == NULL)
+    {
+        W32kLeaveUser();
+        return STATUS_DEVICE_NOT_READY;
+    }
+    Desktop = W32kComposedDesktopWindow();
+    if (State->Compositor == PsGetCurrentProcess() || (Desktop != NULL && W32kCompositionHeld(Desktop)))
+    {
+        W32kLeaveUser();
+        return STATUS_SUCCESS;
+    }
+    W32kLockDamage(State);
+    if (State->Occluded)
+    {
+        Status = STATUS_NOT_FOUND;
+    }
+    else if (State->Damaged || W32kHasUntakenDrawing(State))
+    {
+        Gate = W32kReferencePresentGateLocked(&State->Gate);
+        W32kAddDamageLocked(State, NULL, FALSE);
+    }
+    else if (State->FramePulled)
+    {
+        Gate = W32kReferencePresentGateLocked(&State->PulledGate);
+    }
+    else
+    {
+        Status = STATUS_NOT_FOUND;
+    }
     W32kUnlockDamage(State);
     W32kLeaveUser();
-    W32kOpenPresentGate(Gate);
-    return STATUS_SUCCESS;
+
+    if (Gate == NULL)
+        return Status;
+    /* TODO: whether DwmFlush gives up on a compositor that stays attached but stops presenting */
+    Status = KeWaitForSingleObject(&Gate->Event, WrUserRequest, UserMode, FALSE, Timeout);
+    W32kDereferencePresentGate(Gate);
+    return Status;
 }
 
 static
 NTSTATUS
 W32kDwmFlushRequest(VOID)
 {
-    PW32K_COMPOSE_SESSION State;
-    PW32K_REDIRECTION Redirection;
-    PW32K_PRESENT_GATE Gate = NULL;
-    PEPROCESS Process = PsGetCurrentProcess();
-    PW32K_WINDOW Desktop;
-    PW32K_WINDOW Window;
-    PLIST_ENTRY Entry;
-    BOOLEAN Pending = FALSE;
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    W32kEnterUserShared();
-    State = W32kComposeState();
-    if (State->Compositor == NULL || State->Compositor == Process)
-    {
-        W32kLeaveUser();
-        return STATUS_SUCCESS;
-    }
-    Desktop = W32kComposedDesktopWindow();
-    if (Desktop != NULL && W32kCompositionHeld(Desktop))
-    {
-        W32kLeaveUser();
-        return STATUS_SUCCESS;
-    }
-    W32kLockDamage(State);
-    for (Entry = State->Redirections.Flink; Entry != &State->Redirections && !Pending; Entry = Entry->Flink)
-    {
-        Redirection = CONTAINING_RECORD(Entry, W32K_REDIRECTION, Link);
-        Window = Redirection->Window;
-        if (Window->Thread != NULL && Window->Thread->Process->Process == Process &&
-            Redirection->Dirty.left < Redirection->Dirty.right && Redirection->Dirty.top < Redirection->Dirty.bottom)
-        {
-            Pending = TRUE;
-        }
-    }
-    if (Pending)
-    {
-        Gate = W32kReferencePresentGateLocked(State);
-        W32kAddDamageLocked(State, NULL, FALSE);
-    }
-    W32kUnlockDamage(State);
-    W32kLeaveUser();
-
-    if (!Pending)
-        return STATUS_SUCCESS;
-    if (Gate == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    /* TODO: whether DwmFlush gives up on a compositor that stays attached but stops presenting */
-    Status = KeWaitForSingleObject(&Gate->Event, UserRequest, UserMode, FALSE, NULL);
-    W32kDereferencePresentGate(Gate);
-    return Status == STATUS_WAIT_0 ? STATUS_SUCCESS : Status;
+    return W32kWaitForPresent(NULL);
 }
 
 NTSTATUS
 W32kWaitForComposedScreen(
     _In_opt_ PLARGE_INTEGER Timeout)
 {
-    PW32K_COMPOSE_SESSION State;
-    PW32K_PRESENT_GATE Gate = NULL;
-    PW32K_WINDOW Desktop;
-    BOOLEAN Pending;
-    NTSTATUS Status;
+    NTSTATUS Status = W32kWaitForPresent(Timeout);
 
-    PAGED_CODE();
-
-    W32kEnterUserShared();
-    State = W32kComposeState();
-    if (State->Compositor == NULL || State->Compositor == PsGetCurrentProcess())
-    {
-        W32kLeaveUser();
-        return STATUS_SUCCESS;
-    }
-    Desktop = W32kComposedDesktopWindow();
-    if (Desktop != NULL && W32kCompositionHeld(Desktop))
-    {
-        W32kLeaveUser();
-        return STATUS_SUCCESS;
-    }
-    W32kLockDamage(State);
-    Pending = State->Damaged;
-    if (Pending)
-    {
-        Gate = W32kReferencePresentGateLocked(State);
-        W32kAddDamageLocked(State, NULL, FALSE);
-    }
-    W32kUnlockDamage(State);
-    W32kLeaveUser();
-
-    if (!Pending)
-        return STATUS_SUCCESS;
-    if (Gate == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    Status = KeWaitForSingleObject(&Gate->Event, UserRequest, UserMode, FALSE, Timeout);
-    W32kDereferencePresentGate(Gate);
-    return Status == STATUS_WAIT_0 ? STATUS_SUCCESS : Status;
+    return Status == STATUS_NOT_FOUND || Status == STATUS_DEVICE_NOT_READY ? STATUS_SUCCESS : Status;
 }
 
 /* The requests an application makes have one layout in a 32-bit and a 64-bit process */
@@ -1336,6 +1389,11 @@ W32kComposeProcessExit(
     if (State->Compositor == Process)
         W32kDetachCompositor(State);
     ASSERT(State->Compositor != Process);
+    if (State->Flip.Surface < DWM_MAX_SURFACES && State->Surfaces[State->Flip.Surface] != NULL &&
+        State->Surfaces[State->Flip.Surface]->Dx.Producer == Process)
+    {
+        W32kFlipEvent(State);
+    }
     if (State->UpdatesLocker == Process)
     {
         State->UpdatesLocker = NULL;

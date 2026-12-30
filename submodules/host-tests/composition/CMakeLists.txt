@@ -14,5 +14,3 @@ host_c_test(NAME composition.unchanged_output SOURCE t_unchanged_output.cpp COMP
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/base/system/dwm/dxsurface.c ${LIBERNT_HOST_SOURCE_ROOT}/base/system/dwm/gpucomp.c)
 host_c_test(NAME composition.scanout_frames SOURCE t_scanout_frames.c COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_)
 host_c_test(NAME composition.view_prune SOURCE t_view_prune.c COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_ LIBS m)
-host_c_test(NAME composition.flip_observer SOURCE t_flip_observer.c COMPONENT win32k
-            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${LIBERNT_BINARY_DIR}/sdk/include/dxsdk)

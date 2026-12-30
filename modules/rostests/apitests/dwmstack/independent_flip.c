@@ -298,9 +298,13 @@ Events(int Width, int Height)
     Overlaps(Width, Height);
     if (Active.SoftwarePointer)
     {
+        /* Without any mouse input since the start the pointer is suppressed */
+        mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, 0);
         SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
         Seen = Observe();
-        ok(!Seen.Window && Seen.Pointers > Active.Pointers && Seen.EventRevocations > Active.EventRevocations, "Software pointer did not revoke\n");
+        ok(!Seen.Window && Seen.Pointers > Active.Pointers && Seen.EventRevocations > Active.EventRevocations,
+           "Software pointer did not revoke: window %I64x, pointers %I64u after %I64u, revocations %I64u after %I64u\n",
+           Seen.Window, Seen.Pointers, Active.Pointers, Seen.EventRevocations, Active.EventRevocations);
         SetCursor(NULL);
         Promote("pointer hidden", TRUE);
     }
@@ -417,7 +421,11 @@ ExitOwner(void)
     DWM_FLIP_STATS Before = Observe(), After;
     GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
     wsprintfW(Command, L"\"%s\" independent_flip child", Path);
-    if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &Start, &Process))
+    Start.dwFlags = STARTF_USESTDHANDLES;
+    Start.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    Start.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    Start.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    if (!CreateProcessW(Path, Command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Start, &Process))
     {
         ok(0, "Owner process failed %lu\n", GetLastError());
         return;

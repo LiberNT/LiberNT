@@ -11,6 +11,56 @@
 #define W32K_WINPROC_STEP 32UL
 #define W32K_WINPROC_LIMIT (0xFFFFUL - W32kProcCount)
 
+/* One procedure in one character set that a caller of the other one saw: it counts as an object until its class goes */
+typedef struct _W32K_CALL_PROC
+{
+    W32K_USER_OBJECT Header;
+    LIST_ENTRY Link;
+    ULONG_PTR Proc;
+    BOOLEAN Ansi;
+} W32K_CALL_PROC, *PW32K_CALL_PROC;
+
+static
+BOOLEAN
+W32kAddCallProc(
+    _In_ PW32K_FULL_PROCESS FullProcess,
+    _Inout_ PW32K_CLASS Class,
+    _In_ ULONG_PTR Proc,
+    _In_ BOOLEAN Ansi)
+{
+    PW32K_CALL_PROC CallProc;
+    PLIST_ENTRY Entry;
+    HANDLE Handle;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = Class->CallProcs.Flink; Entry != &Class->CallProcs; Entry = Entry->Flink)
+    {
+        CallProc = CONTAINING_RECORD(Entry, W32K_CALL_PROC, Link);
+        if (CallProc->Proc == Proc && CallProc->Ansi == Ansi)
+            return TRUE;
+    }
+    CallProc = W32kCreateUserObject(W32kUserCallProc, sizeof(*CallProc), FullProcess->Process, &Handle);
+    if (CallProc == NULL)
+        return FALSE;
+    CallProc->Proc = Proc;
+    CallProc->Ansi = Ansi;
+    InsertTailList(&Class->CallProcs, &CallProc->Link);
+    return TRUE;
+}
+
+VOID
+W32kFreeCallProcs(
+    _Inout_ PW32K_CLASS Class)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    while (!IsListEmpty(&Class->CallProcs))
+        W32kDestroyUserObject(CONTAINING_RECORD(RemoveHeadList(&Class->CallProcs), W32K_CALL_PROC, Link));
+}
+
 const W32K_PROC_ENTRY *
 W32kFindClientProc(
     _In_ PW32K_FULL_PROCESS FullProcess,
@@ -91,6 +141,7 @@ W32kFreeClientProcs(
 ULONG_PTR
 W32kClientProcFor(
     _Inout_opt_ PW32K_FULL_PROCESS FullProcess,
+    _Inout_ PW32K_CLASS Class,
     _In_ LONG ProcIndex,
     _In_ ULONG_PTR Proc,
     _In_ BOOLEAN ProcAnsi,
@@ -108,7 +159,9 @@ W32kClientProcFor(
             return Proc;
         return Ansi ? FullProcess->Pfns.ProcsA[ProcIndex] : FullProcess->Pfns.ProcsW[ProcIndex];
     }
-    return ProcAnsi == Ansi ? Proc : W32kGetClientProcHandle(FullProcess, Proc, ProcAnsi);
+    if (ProcAnsi == Ansi || Proc == 0 || !W32kAddCallProc(FullProcess, Class, Proc, ProcAnsi))
+        return Proc;
+    return W32kGetClientProcHandle(FullProcess, Proc, ProcAnsi);
 }
 
 /* A new procedure of a window or class: one of user32's own, one behind a handle, or an address of the caller's character set */
@@ -207,10 +260,10 @@ NtUserGetCPD(
             }
             Class = Window->Class;
             if (Flags & W32K_CPD_WINDOW)
-                Result = W32kClientProcFor(FullProcess, Window->ProcIndex, Window->WindowProc,
+                Result = W32kClientProcFor(FullProcess, Class, Window->ProcIndex, Window->WindowProc,
                                            !(Window->Flags & W32K_WINDOW_UNICODE), Ansi);
             else
-                Result = W32kClientProcFor(FullProcess, Class->ProcIndex, Class->WindowProc,
+                Result = W32kClientProcFor(FullProcess, Class, Class->ProcIndex, Class->WindowProc,
                                            (Class->Flags & W32K_CLASS_ANSI) != 0, Ansi);
             break;
 

@@ -811,6 +811,38 @@ W32kRecommendedDpi(
     return Dpis[Index];
 }
 
+/* USERProcessHandleQuota: how many user objects a process may own */
+ULONG
+W32kReadUserObjectQuota(
+    _In_ ULONG Default,
+    _In_ ULONG Minimum,
+    _In_ ULONG Maximum)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows");
+    OBJECT_ATTRIBUTES Attributes;
+    LONG Quota = (LONG)Default;
+    PVOID Buffer;
+    HANDLE Key;
+
+    PAGED_CODE();
+    ASSERT(Minimum <= Default);
+    ASSERT(Default <= Maximum);
+    ASSERT(Maximum <= MAXLONG);
+
+    Buffer = ExAllocatePoolZero(PagedPool, W32K_SPI_VALUE_BUFFER, W32K_TAG_SPI);
+    if (Buffer == NULL)
+        return Default;
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenKey(&Key, KEY_READ, &Attributes)))
+    {
+        if (!W32kQueryNumber(Key, L"USERProcessHandleQuota", Buffer, &Quota) || Quota < (LONG)Minimum || Quota > (LONG)Maximum)
+            Quota = (LONG)Default;
+        ZwClose(Key);
+    }
+    ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
+    return (ULONG)Quota;
+}
+
 VOID
 W32kLoadSystemDpi(VOID)
 {
@@ -1471,6 +1503,81 @@ W32kQueryCursorScheme(
     }
     ZwClose(Key);
     ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
+}
+
+/* The hot keys below Control Panel\Input Method\Hot Keys; each subkey is named after the hexadecimal identifier */
+ULONG
+NTAPI
+W32kQueryImeHotKeys(
+    _In_ BOOLEAN DefaultUser,
+    _In_ ULONG Count,
+    _Out_writes_to_(Count, return) PW32K_IME_HOTKEY_SETTING Settings)
+{
+    static UNICODE_STRING HotKeysName = RTL_CONSTANT_STRING(L"Control Panel\\Input Method\\Hot Keys");
+    static const PCWSTR ValueNames[] = { L"Key Modifiers", L"Virtual Key", L"Target IME" };
+    PKEY_BASIC_INFORMATION Basic;
+    PKEY_VALUE_PARTIAL_INFORMATION Info;
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING Name;
+    ULONG Values[RTL_NUMBER_OF(ValueNames)];
+    HANDLE Root, Key, SubKey;
+    ULONG Found = 0, Index, Length, Value;
+    PVOID Buffer;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Settings != NULL);
+
+    Buffer = ExAllocatePoolZero(PagedPool, W32K_SPI_VALUE_BUFFER, W32K_TAG_SPI);
+    if (Buffer == NULL)
+        return 0;
+    Status = W32kOpenUserRoot(DefaultUser, KEY_READ, &Root);
+    if (NT_SUCCESS(Status))
+    {
+        InitializeObjectAttributes(&Attributes, &HotKeysName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, Root, NULL);
+        Status = ZwOpenKey(&Key, KEY_ENUMERATE_SUB_KEYS, &Attributes);
+        ZwClose(Root);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
+        return 0;
+    }
+    Basic = Buffer;
+    for (Index = 0; Found < Count; Index++)
+    {
+        Status = ZwEnumerateKey(Key, Index, KeyBasicInformation, Basic, W32K_SPI_VALUE_BUFFER, &Length);
+        if (Status == STATUS_BUFFER_OVERFLOW || Status == STATUS_BUFFER_TOO_SMALL)
+            continue;
+        if (!NT_SUCCESS(Status))
+            break;
+        ASSERT(FIELD_OFFSET(KEY_BASIC_INFORMATION, Name) + Basic->NameLength <= W32K_SPI_VALUE_BUFFER);
+        Name.Buffer = Basic->Name;
+        Name.Length = Name.MaximumLength = (USHORT)Basic->NameLength;
+        if (!NT_SUCCESS(RtlUnicodeStringToInteger(&Name, 16, &Settings[Found].Id)))
+            continue;
+        InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, Key, NULL);
+        if (!NT_SUCCESS(ZwOpenKey(&SubKey, KEY_QUERY_VALUE, &Attributes)))
+            continue;
+        for (Value = 0; Value < RTL_NUMBER_OF(ValueNames); Value++)
+        {
+            Info = W32kQueryValue(SubKey, ValueNames[Value], Buffer);
+            if (Info == NULL || Info->Type != REG_BINARY || Info->DataLength != sizeof(ULONG))
+                break;
+            Values[Value] = *(UNALIGNED ULONG *)Info->Data;
+        }
+        ZwClose(SubKey);
+        if (Value != RTL_NUMBER_OF(ValueNames))
+            continue;
+        Settings[Found].Modifiers = Values[0];
+        Settings[Found].VirtualKey = Values[1];
+        Settings[Found].Layout = (HKL)(LONG_PTR)(LONG)Values[2];
+        Found++;
+    }
+    ZwClose(Key);
+    ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
+    ASSERT(Found <= Count);
+    return Found;
 }
 
 static
@@ -3182,6 +3289,8 @@ W32kReloadSystemParameters(
     W32kLoadSystemParametersLocked(DefaultUser);
     W32kNotifyWallpaperLocked(FALSE, 0);
     W32kNotifyCursorSchemeLocked(DefaultUser);
+    if (W32kFullCallbacks.ImeHotKeysChanged != NULL)
+        W32kFullCallbacks.ImeHotKeysChanged(DefaultUser);
     W32kLeaveUser();
 }
 

@@ -9,6 +9,7 @@
 #include <hostrt.h>
 #include <stdlib.h>
 #include <string.h>
+#include "flipcalls.h"
 
 #define MAX_REFS 8
 #define SURFACE_SLOT 7
@@ -403,8 +404,12 @@ static VOID TestShape(VOID)
     Request = Gpu(&Top, 284, 161, 0, EVENT_A);
     Request.Action = 0;
     HOST_CHECK(AppExchange(&Request) == STATUS_INVALID_PARAMETER);
-    Request.Action = 15;
+    Request.Action = 18;
     HOST_CHECK(AppExchange(&Request) == STATUS_INVALID_PARAMETER);
+    Request.Action = DWM_DX_SURFACE_NOMINATE;
+    HOST_CHECK(AppExchange(&Request) == STATUS_INVALID_PARAMETER);
+    Request.Action = DWM_DX_SURFACE_FLIP_STATS;
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
     Request.Action = DWM_DX_SURFACE_ISSUE_GDI;
     HOST_CHECK(AppExchange(&Request) == STATUS_NOT_SUPPORTED);
     Request.Action = DWM_DX_SURFACE_CANCEL_GDI;

@@ -205,6 +205,7 @@ W32kCompositionWindowChanged(
     if (Redirection == NULL)
         return;
     ASSERT(Redirection->Window == Window);
+    W32kFlipLookChanged(State, Window);
     Redirection->WholeDamaged = TRUE;
     W32kLockDamage(State);
     W32kAddDamageLocked(State, NULL, FALSE);
@@ -318,9 +319,11 @@ W32kSetBlurLocked(
         *Rects = NULL;
     }
 
+    W32kFlipLookChanged(State, Redirection->Window);
+    /* What the blur shows lies anywhere behind the window */
     Redirection->WholeDamaged = TRUE;
     W32kLockDamage(State);
-    W32kAddDamageLocked(State, NULL, FALSE);
+    W32kAddDamageLocked(State, NULL, TRUE);
     W32kUnlockDamage(State);
     return STATUS_SUCCESS;
 }

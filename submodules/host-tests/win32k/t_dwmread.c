@@ -8,6 +8,7 @@
 #include "subsystems/win/win32k/win32kfull/dwmread.c"
 #include <hostrt.h>
 #include <string.h>
+#include "flipcalls.h"
 
 #define TARGET_DC ((HDC)(ULONG_PTR)0x3004)
 #define MEMORY_DC ((HDC)(ULONG_PTR)0x3008)
@@ -263,7 +264,7 @@ BOOL APIENTRY NtGdiBitBlt(HDC Target, INT TargetX, INT TargetY, INT Width, INT H
                           INT SourceY, DWORD Rop, DWORD BackColor, FLONG Flags)
 {
     HOST_CHECK(Target == TARGET_DC && Source == MEMORY_DC && Selected && LockDepth == 1);
-    HOST_CHECK(TargetX == 0 && TargetY == 0 && Rop == SRCCOPY && BackColor == 0 && Flags == 0);
+    HOST_CHECK(TargetX == 0 && TargetY == 0 && Rop == SRCCOPY && BackColor == CLR_INVALID && Flags == 0);
     HOST_CHECK_MSG(ImageRefs == 0, "the image stays referenced while it is copied out");
     Blits++;
     BlitWidth = Width;
@@ -292,7 +293,7 @@ NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR
 {
     PDISPATCHER_HEADER Header = Object;
 
-    HOST_CHECK(WaitReason == UserRequest);
+    HOST_CHECK(WaitReason == WrUserRequest);
     HOST_CHECK_MSG(WaitMode == UserMode, "a window read cannot be interrupted by its thread's termination");
     HOST_CHECK(!Alertable && Timeout == NULL);
     HOST_CHECK_MSG(LockDepth == 0, "a window read waits holding the user lock");

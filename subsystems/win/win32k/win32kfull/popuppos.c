@@ -21,6 +21,16 @@ typedef struct _W32K_POPUP_AXIS
     BOOLEAN Centered;
 } W32K_POPUP_AXIS, *PW32K_POPUP_AXIS;
 
+/* Window coordinates wrap around */
+FORCEINLINE
+LONG
+W32kMovePopup(
+    _In_ LONG Start,
+    _In_ LONG Distance)
+{
+    return (LONG)((ULONG)Start + (ULONG)Distance);
+}
+
 static
 LONG
 W32kPopupAxisStart(
@@ -39,7 +49,7 @@ W32kPopupAxisFits(
     _In_ const W32K_POPUP_AXIS *Axis,
     _In_ LONG Start)
 {
-    return Start >= Axis->Min && Start + Axis->Length <= Axis->Max;
+    return Start >= Axis->Min && W32kMovePopup(Start, Axis->Length) <= Axis->Max;
 }
 
 static
@@ -51,12 +61,12 @@ W32kFitPopupAxis(
 
     if (!Axis->Centered && !W32kPopupAxisFits(Axis, Start))
     {
-        if (!Axis->EndAligned && Start + Axis->Length > Axis->Max && Axis->Anchor - Axis->Length >= Axis->Min)
+        if (!Axis->EndAligned && W32kMovePopup(Start, Axis->Length) > Axis->Max && Axis->Anchor - Axis->Length >= Axis->Min)
             Start = Axis->Anchor - Axis->Length;
-        else if (Axis->EndAligned && Start < Axis->Min && Axis->Anchor + Axis->Length <= Axis->Max)
+        else if (Axis->EndAligned && Start < Axis->Min && W32kMovePopup(Axis->Anchor, Axis->Length) <= Axis->Max)
             Start = Axis->Anchor;
     }
-    if (Start + Axis->Length > Axis->Max)
+    if (W32kMovePopup(Start, Axis->Length) > Axis->Max)
         Start = Axis->Max - Axis->Length;
     if (Start < Axis->Min)
         Start = Axis->Min;
@@ -98,8 +108,8 @@ W32kPopupOverlaps(
     _In_ const W32K_POPUP_AXIS *Horizontal,
     _In_ const W32K_POPUP_AXIS *Vertical)
 {
-    return X < Horizontal->ExcludeEnd && X + Horizontal->Length > Horizontal->ExcludeStart &&
-           Y < Vertical->ExcludeEnd && Y + Vertical->Length > Vertical->ExcludeStart;
+    return X < Horizontal->ExcludeEnd && W32kMovePopup(X, Horizontal->Length) > Horizontal->ExcludeStart &&
+           Y < Vertical->ExcludeEnd && W32kMovePopup(Y, Vertical->Length) > Vertical->ExcludeStart;
 }
 
 VOID
@@ -171,8 +181,8 @@ W32kCalculatePopupPosition(
 
     Position->left = X;
     Position->top = Y;
-    Position->right = X + Size->cx;
-    Position->bottom = Y + Size->cy;
+    Position->right = W32kMovePopup(X, Size->cx);
+    Position->bottom = W32kMovePopup(Y, Size->cy);
 }
 
 BOOL

@@ -983,6 +983,7 @@ W32kDesktopDisplayChanged(
     DesktopWindow = W32kGetDesktopWindow(Desktop);
     if (DesktopWindow == NULL)
         return;
+    W32kFlipDisplayChanged();
     W32kGetScreenRect(&Screen);
     DesktopWindow->WindowRect = Screen;
     DesktopWindow->ClientRect = Screen;

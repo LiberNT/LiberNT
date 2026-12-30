@@ -402,9 +402,6 @@ static LRESULT COMBO_Create( HWND hwnd, LPHEADCOMBO lphc, HWND hwndParent, LONG 
    */
   lphc->wState |= CBF_MEASUREITEM;
 
-  /* M$ IE 3.01 actually creates (and rapidly destroys) an ownerless combobox */
-
-  if( lphc->owner || !(style & WS_VISIBLE) )
   {
       UINT lbeStyle   = 0;
       UINT lbeExStyle = 0;
@@ -541,7 +538,7 @@ static LRESULT COMBO_Create( HWND hwnd, LPHEADCOMBO lphc, HWND hwndParent, LONG 
 	  }
 	  ERR("edit control failure.\n");
       } else ERR("listbox failure.\n");
-  } else ERR("no owner for visible combo.\n");
+  }
 
   /* CreateWindow() will send WM_NCDESTROY to cleanup */
 

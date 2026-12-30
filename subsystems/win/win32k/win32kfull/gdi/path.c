@@ -1955,8 +1955,10 @@ NtGdiPathToRegion(
     Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
     {
-        if (W32K_GDI_HANDLE_TYPE(Handle) != W32kGdiTypeMetaDc)
-            W32kSetLastError(W32K_GDI_HANDLE_TYPE(Handle) == W32kGdiTypeDc ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE);
+        if (W32K_GDI_HANDLE_TYPE(Handle) == W32kGdiTypeDc || W32K_GDI_HANDLE_TYPE(Handle) == W32kGdiTypeMemoryDc)
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+        else if (W32K_GDI_HANDLE_TYPE(Handle) != W32kGdiTypeMetaDc)
+            W32kSetLastError(ERROR_INVALID_HANDLE);
         return NULL;
     }
     Path = W32kTakeClosedPath(Dc);

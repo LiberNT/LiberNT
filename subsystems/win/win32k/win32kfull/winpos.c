@@ -1032,6 +1032,8 @@ W32kFinishPlacement(
         W32kRefreshFrame(Window);
     if (W32kWindowAlive(Window) && (Pos->flags & (SWP_NOSIZE | SWP_NOMOVE | SWP_FRAMECHANGED)) != (SWP_NOSIZE | SWP_NOMOVE))
         W32kNotifyWinEvent(EVENT_OBJECT_LOCATIONCHANGE, Window, OBJID_WINDOW, 0);
+    if (W32kWindowAlive(Window) && (Pos->flags & (SWP_NOSIZE | SWP_NOMOVE)) != (SWP_NOSIZE | SWP_NOMOVE))
+        W32kImeFollowsPlacement(Window);
     if (W32kWindowAlive(Window) && (Pos->flags & W32K_SWP_AGG_STATUSFLAGS) != W32K_SWP_AGG_NOPOSCHANGE)
         W32kNotifyStillMouse(Window->Desktop);
 }
@@ -2714,7 +2716,6 @@ NtUserBeginDeferWindowPos(
     {
         W32kLeaveUser();
         ExFreePoolWithTag(Positions, W32K_TAG_DEFERPOS);
-        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
     Defer->Count = 0;

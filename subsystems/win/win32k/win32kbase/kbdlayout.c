@@ -497,6 +497,16 @@ W32kThreadLayout(
     return W32kDefaultLayout;
 }
 
+HKL
+NTAPI
+W32kThreadLayoutHandle(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_KBD_LAYOUT Layout = W32kThreadLayout(W32Thread);
+
+    return Layout != NULL ? Layout->Handle : NULL;
+}
+
 /* The layout a thread gets before it selects one: the system default input language */
 HKL
 W32kDefaultLayoutHandleLocked(VOID)

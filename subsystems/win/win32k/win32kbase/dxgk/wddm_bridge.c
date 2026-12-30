@@ -34,6 +34,7 @@
 #include <ndk/rtlfuncs.h>
 #include <libernt/rddm/rxgkinterface.h>
 #include <libernt/rddm/rxgkioctl.h>
+#include <libernt/rddm/flipgrant.h>
 #include "wddm_bridge.h"
 #define NDEBUG
 #include <debug.h>
@@ -948,6 +949,18 @@ W32kSetCompositorSourceOwner(
 
     return WddmBridgeSetCompositorSourceOwner(AdapterLuid, VidPnSourceId, ProcessId, Window, Generation, Width, Height,
                                               Claim);
+}
+
+NTSTATUS
+NTAPI
+W32kSendFlipRequest(
+    _In_ RXGK_FLIP_REQUEST *Request)
+{
+    PAGED_CODE();
+    ASSERT(Request->Action >= RXGK_FLIP_GRANT);
+    ASSERT(Request->Action <= RXGK_FLIP_SUBMIT);
+
+    return WddmBridgeSendIoctl(IOCTL_RXGK_FLIPGRANT, Request, sizeof(*Request), NULL, 0);
 }
 
 NTSTATUS

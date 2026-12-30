@@ -163,7 +163,6 @@ W32kSetConsoleDisplayState(
 {
     ASSERT(W32kIsUserLockedExclusive());
     W32kSession.DisplayState = State;
-    InterlockedExchange(&W32kSession.DisplayWakePending, 0);
 }
 
 VOID
@@ -180,14 +179,13 @@ W32kRequestConsoleDisplayState(
         DPRINT1("win32kbase: console display state %lu not requested: 0x%08lx\n", State, Status);
 }
 
-/* Input turns the display on again, with one request until the display answers */
+/* The power manager owns the display state and compares; this session learns of a change only after it is over */
 VOID
-W32kWakeConsoleDisplay(VOID)
+W32kReportConsoleInput(VOID)
 {
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (W32kSession.DisplayState == PowerMonitorOff &&
-        InterlockedExchange(&W32kSession.DisplayWakePending, 1) == 0)
-        W32kRequestConsoleDisplayState(PowerMonitorOn);
+    if (PsGetCurrentProcessSessionId() == RtlGetActiveConsoleId())
+        PoSetSystemState(ES_USER_PRESENT);
 }

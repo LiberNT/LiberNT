@@ -9,6 +9,7 @@
 
 #include "gdi/gdip.h"
 #include <libernt/dwmframe.h>
+#include <libernt/dwmflip.h>
 #include "../include/w32kdwm.h"
 
 #define W32K_DX_LAYER_COORDINATE_LIMIT 0x1000000
@@ -23,6 +24,8 @@ typedef struct _W32K_DX_PUBLICATION
 {
     LIST_ENTRY Link;
     PKEVENT ReadyEvent;
+    /* The buffers of the swap chain when the display can show them as they are */
+    RXGK_PRIMARY_SET Primaries;
     ULONG SurfaceId;
     ULONG Generation;
     ULONGLONG UpdateId;
@@ -129,6 +132,36 @@ typedef struct _W32K_GPU_OUTPUT
     W32K_GPU_OUTPUT_OWNER Owner;
 } W32K_GPU_OUTPUT, *PW32K_GPU_OUTPUT;
 
+typedef enum _W32K_FLIP_PHASE
+{
+    W32kFlipComposed,
+    W32kFlipCandidate,
+    W32kFlipIndependent,
+    W32kFlipLeaving
+} W32K_FLIP_PHASE;
+
+/* The window that covers a monitor alone: nominated by the compositor, then shown by the display itself */
+typedef struct _W32K_FLIP_STATE
+{
+    W32K_FLIP_PHASE Phase;
+    DWM_FLIP_STATS Stats;
+    /* The number of the frame that offered the window, 0 when none waits for its present */
+    ULONG Snapshot;
+    ULONGLONG Window;
+    ULONGLONG Update;
+    ULONG Surface;
+    ULONG Generation;
+    BOOLEAN Nominated;
+    BOOLEAN Beside;
+    ULONG Output;
+    RECT Monitor;
+    /* When the grant was given with a newer frame waiting, which only the next direct frame replaces */
+    ULONGLONG BehindSince;
+    RXGK_PRIMARY_SET Refused;
+    RXGK_FLIP_REQUEST Grant;
+    W32K_GPU_OUTPUT Outputs[DWM_MAX_GPU_OUTPUTS];
+} W32K_FLIP_STATE, *PW32K_FLIP_STATE;
+
 typedef struct _W32K_WINDOW_READ
 {
     LIST_ENTRY Link;
@@ -172,6 +205,8 @@ typedef struct _W32K_COMPOSE_SESSION
     RECTL Damage;
     PW32K_PRESENT_GATE Gate;
     PW32K_PRESENT_GATE PulledGate;
+    /* The compositor took a frame with something to draw and has not presented it yet; protected by DamageLock */
+    BOOLEAN FramePulled;
     LIST_ENTRY Redirections;
     PW32K_REDIRECTION Surfaces[DWM_MAX_SURFACES];
     LIST_ENTRY Publications;
@@ -222,6 +257,9 @@ typedef struct _W32K_COMPOSE_SESSION
     ULONG ClockSourceId;
     BOOLEAN ClockTargetKnown;
     BOOLEAN MmcssSession;
+    W32K_FLIP_STATE Flip;
+    /* The foreground window the last damage was added for */
+    HWND Foreground;
 } W32K_COMPOSE_SESSION, *PW32K_COMPOSE_SESSION;
 
 PW32K_COMPOSE_SESSION W32kComposeState(VOID);
@@ -262,6 +300,26 @@ NTSTATUS W32kDwmCloakRequest(_In_ HWND Handle, _In_ BOOLEAN Cloak);
 INT W32kDwmIsCloakedRequest(_In_ HWND Handle);
 NTSTATUS W32kDwmSetGpuOutputRequest(_In_ PVOID User);
 VOID W32kReleaseGpuOutputs(_Inout_ PW32K_COMPOSE_SESSION State);
+BOOLEAN W32kHasFrameContent(_In_ PW32K_REDIRECTION Redirection);
+BOOLEAN W32kIsFrameWindow(_In_ PW32K_COMPOSE_SESSION State, _In_ PW32K_WINDOW Window);
+BOOLEAN W32kIsDxClientPlaced(_In_ PW32K_WINDOW Source, _In_ const W32K_DX_SURFACE *Dx);
+
+/* directflip.c */
+VOID W32kFlipEvent(_Inout_ PW32K_COMPOSE_SESSION State);
+VOID W32kFlipLookChanged(_Inout_ PW32K_COMPOSE_SESSION State, _In_ PW32K_WINDOW Window);
+VOID W32kFlipCapture(_Inout_ PW32K_COMPOSE_SESSION State);
+VOID W32kFlipPointerChanged(_Inout_ PW32K_COMPOSE_SESSION State);
+VOID W32kFlipSetOutput(_Inout_ PW32K_COMPOSE_SESSION State, _In_ ULONG Output, _In_opt_ const W32K_GPU_OUTPUT *Slot);
+VOID W32kFlipRecheck(_Inout_ PW32K_COMPOSE_SESSION State);
+PW32K_WINDOW W32kFlipStays(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PDWM_FRAME_HEADER Frame, _In_reads_(Count) PW32K_WINDOW const *Stack, _In_ ULONG Count);
+VOID W32kFlipChoose(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PDWM_FRAME_HEADER Frame, _In_ const DWM_WIN *Windows, _In_reads_(Count) PW32K_WINDOW const *Stack, _In_ ULONG Count);
+VOID W32kFlipSnapshot(_Inout_ PW32K_COMPOSE_SESSION State, _In_ const DWM_FRAME_HEADER *Frame, _In_ const DWM_WIN *Windows);
+ULONG W32kFlipRetry(_In_ PW32K_COMPOSE_SESSION State);
+NTSTATUS W32kFlipNominate(_Inout_ PW32K_COMPOSE_SESSION State, _In_ const DWM_DX_SURFACE_EXCHANGE *Request);
+VOID W32kFlipPresented(_Inout_ PW32K_COMPOSE_SESSION State);
+VOID W32kFlipResolveShares(_Inout_ RXGK_PRIMARY_FRAME *Frame, _In_ ULONG Handle, _In_ ULONG Share);
+BOOLEAN W32kFlipPublish(_Inout_ PW32K_COMPOSE_SESSION State, _In_ PW32K_WINDOW Source, _Inout_ PW32K_REDIRECTION Redirection, _In_ const DWM_DX_SURFACE_EXCHANGE *Request, _In_ const RXGK_PRIMARY_FRAME *Primary, _Inout_ PNTSTATUS Result);
+NTSTATUS W32kFlipQueryStats(_Out_ PVOID User);
 
 FORCEINLINE
 ULONG

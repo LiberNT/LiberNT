@@ -554,6 +554,7 @@ W32kClientGetRelative(
     case GW_ENABLEDPOPUP:
         return W32kClientEnabledPopup(Window, View);
     default:
+        SetLastError(ERROR_INVALID_GW_COMMAND);
         return NULL;
     }
 }

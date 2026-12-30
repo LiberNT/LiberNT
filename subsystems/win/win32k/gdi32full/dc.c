@@ -1144,7 +1144,11 @@ DWORD WINAPI SetMapperFlags( HDC hdc, DWORD flags )
     DC_ATTR *dc_attr;
     DWORD ret;
 
-    if (is_meta_dc( hdc )) return METADC_SetMapperFlags( hdc, flags );
+    if (is_meta_dc( hdc ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return GDI_ERROR;
+    }
     if (!(dc_attr = get_dc_attr_param( hdc ))) return GDI_ERROR;
     if (dc_attr->emf && !EMFDC_SetMapperFlags( dc_attr, flags )) return GDI_ERROR;
     ret = dc_attr->mapper_flags;

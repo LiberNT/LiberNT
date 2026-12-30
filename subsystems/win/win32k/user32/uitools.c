@@ -602,6 +602,20 @@ static BOOL UITOOLS95_DrawRectEdge(HDC hdc, LPRECT rc,
 }
 
 
+static BOOL is_dc( HDC hdc )
+{
+    switch (GetObjectType( hdc ))
+    {
+    case OBJ_DC:
+    case OBJ_MEMDC:
+    case OBJ_METADC:
+    case OBJ_ENHMETADC:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
 /**********************************************************************
  *          DrawEdge   (USER32.@)
  */
@@ -609,7 +623,7 @@ BOOL WINAPI DrawEdge( HDC hdc, LPRECT rc, UINT edge, UINT flags )
 {
     TRACE("%p %s %04x %04x\n", hdc, wine_dbgstr_rect(rc), edge, flags );
 
-    if (!GetObjectType( hdc ))
+    if (!is_dc( hdc ))
     {
         SetLastError( ERROR_INVALID_HANDLE );
         return FALSE;
@@ -1494,7 +1508,7 @@ INT WINAPI FillRect( HDC hdc, const RECT *rect, HBRUSH hbrush )
 
     if (hbrush <= (HBRUSH) (COLOR_MAX + 1)) hbrush = GetSysColorBrush( HandleToULong(hbrush) - 1 );
 
-    if (!GetObjectType( hdc ))
+    if (!is_dc( hdc ))
     {
         SetLastError( ERROR_INVALID_HANDLE );
         return 0;

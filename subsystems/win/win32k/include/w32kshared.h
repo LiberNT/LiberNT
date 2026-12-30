@@ -266,6 +266,22 @@ typedef enum _W32K_THREAD_STATE_CLASS
 } W32K_THREAD_STATE_CLASS;
 
 /* Wine's struct load_image_params: the LoadImage callback block */
+typedef struct _W32K_IME_KEY_PARAMS
+{
+    HWND Window;
+    HKL Layout;
+    UINT VirtualKey;
+    LPARAM KeyData;
+} W32K_IME_KEY_PARAMS, *PW32K_IME_KEY_PARAMS;
+
+typedef struct _W32K_IME_TRANSLATE_PARAMS
+{
+    HWND Window;
+    UINT Message;
+    WPARAM WParam;
+    LPARAM KeyData;
+} W32K_IME_TRANSLATE_PARAMS, *PW32K_IME_TRANSLATE_PARAMS;
+
 typedef struct _W32K_LOAD_IMAGE_PARAMS
 {
     HINSTANCE Instance;
@@ -690,6 +706,8 @@ W32kPickMonitor(
 
     if (Probe.right <= Probe.left || Probe.bottom <= Probe.top)
     {
+        Probe.left = min(Probe.left, MAXLONG - 1);
+        Probe.top = min(Probe.top, MAXLONG - 1);
         Probe.right = Probe.left + 1;
         Probe.bottom = Probe.top + 1;
     }

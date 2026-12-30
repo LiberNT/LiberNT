@@ -1535,7 +1535,7 @@ static BOOL default_face_matches( const LOGFONTW *lf )
 {
     BYTE family = lf->lfPitchAndFamily & 0xf0;
 
-    return !lf->lfHeight && !lf->lfWidth && !lf->lfItalic && lf->lfWeight <= 550 &&
+    return lf->lfCharSet != OEM_CHARSET && !lf->lfHeight && !lf->lfWidth && !lf->lfItalic && lf->lfWeight <= 550 &&
            !(lf->lfPitchAndFamily & FIXED_PITCH) && (family == FF_DONTCARE || family == FF_SWISS) &&
            lf->lfOutPrecision != OUT_TT_ONLY_PRECIS;
 }
@@ -3687,7 +3687,7 @@ VOID NTAPI W32kFontSmoothingChanged( ULONG smoothing, ULONG type, ULONG orientat
     subpixel_orientation = subpixel;
     if (!smoothing)
         font_smoothing = GGO_BITMAP;
-    else if (type == FE_FONTSMOOTHINGCLEARTYPE)
+    else if (type & FE_FONTSMOOTHINGCLEARTYPE)
         font_smoothing = subpixel;
     else
         font_smoothing = GGO_GRAY4_BITMAP;

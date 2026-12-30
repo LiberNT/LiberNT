@@ -306,11 +306,6 @@ BOOL METADC_SetTextCharacterExtra( HDC hdc, INT extra )
     return metadc_param1( hdc, META_SETTEXTCHAREXTRA, extra );
 }
 
-BOOL METADC_SetMapperFlags( HDC hdc, DWORD flags )
-{
-    return metadc_param2( hdc, META_SETMAPPERFLAGS, HIWORD(flags), LOWORD(flags) );
-}
-
 BOOL METADC_MoveTo( HDC hdc, INT x, INT y )
 {
     return metadc_param2( hdc, META_MOVETO, x, y );
@@ -1263,6 +1258,7 @@ BOOL METADC_ExtEscape( HDC hdc, INT escape, INT input_size, const void *input,
     BOOL ret;
 
     if (output_size) return FALSE;  /* escapes that require output cannot work in metafiles */
+    if (escape == QUERYESCSUPPORT) return FALSE;
 
     len = sizeof(*mr) + sizeof(WORD) + ((input_size + 1) & ~1);
     if (!(mr = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, len ))) return FALSE;

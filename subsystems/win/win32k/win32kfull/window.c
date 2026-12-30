@@ -163,6 +163,7 @@ W32kUpdateWindowView(
 
     if (View == NULL)
         return;
+    W32kFlipWindowChanged(Window);
 
     if (Window->Parent != NULL)
     {
@@ -443,7 +444,10 @@ W32kAllocateWindow(
 
     ClassView = W32kGetClassView(Class, Desktop);
     if (ClassView == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
+    }
 
     Window = W32kCreateUserObject(W32kUserWindow, sizeof(W32K_WINDOW), W32Thread, &Handle);
     if (Window == NULL)
@@ -750,6 +754,9 @@ W32kDestroyThreadWindows(
     _Inout_ PW32K_THREAD W32Thread)
 {
     PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
+    PW32K_WINDOW Foreground = W32kGetForegroundWindow();
+    BOOLEAN HadForeground = Foreground != NULL && Foreground->Thread == W32Thread;
+    HWND Next = W32kForegroundAfterThread(W32Thread);
     PW32K_WINDOW Window;
 
     PAGED_CODE();
@@ -762,6 +769,8 @@ W32kDestroyThreadWindows(
         W32kShellThreadWindowGone(Window);
         W32kFreeWindowTreeSilently(Window);
     }
+    if (HadForeground && W32Thread->Desktop != NULL)
+        W32kPassForegroundOn(W32Thread->Desktop, Next);
 }
 
 /* A thread that owns windows or hooks keeps its desktop */
@@ -1349,10 +1358,7 @@ W32kCreateWindowLocked(
 
     Window = W32kAllocateWindow(W32Thread, W32Thread->Desktop, Class, Ansi);
     if (Window == NULL)
-    {
-        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
-    }
     Handle = W32kWindowHandle(Window);
     W32kThreadLock(Window, &WindowLock);
 
@@ -1647,7 +1653,7 @@ W32kGetWindowProcFor(
     _In_ PW32K_WINDOW Window,
     _In_ BOOLEAN Ansi)
 {
-    return W32kClientProcFor(Window->Thread != NULL ? W32kFullProcess(Window->Thread->Process) : NULL, Window->ProcIndex,
+    return W32kClientProcFor(Window->Thread != NULL ? W32kFullProcess(Window->Thread->Process) : NULL, Window->Class, Window->ProcIndex,
                              Window->WindowProc, !(Window->Flags & W32K_WINDOW_UNICODE), Ansi);
 }
 
@@ -2026,7 +2032,6 @@ W32kFindWindowLocked(
     if (ClassName->Buffer != NULL && (IS_INTRESOURCE(ClassName->Buffer) || ClassName->Length != 0) &&
         !NT_SUCCESS(W32kLookupClassAtom(ClassName, &Atom)))
     {
-        W32kSetLastError(ERROR_CANNOT_FIND_WND_CLASS);
         return NULL;
     }
 
@@ -2059,8 +2064,6 @@ W32kFindWindowLocked(
         if (W32kWindowMatches(Window, Atom, Title))
             return W32kWindowHandle(Window);
     }
-
-    W32kSetLastError(ERROR_FILE_NOT_FOUND);
     return NULL;
 }
 

@@ -21,6 +21,7 @@ typedef struct _W32K_INPUT_SESSION
     BOOLEAN W32kMouseKeepsSuppression;
     PW32K_INPUT_QUEUE W32kPointerQueue;
     PW32K_INPUT_QUEUE W32kForegroundInput;
+    PW32K_INPUT_QUEUE W32kLastForegroundInput;
     UCHAR W32kAsyncKeyState[256];
     POINT W32kCursorPosition;
     BOOLEAN W32kCursorPositionSet;
@@ -46,6 +47,7 @@ W32K_DEFINE_SESSION_PART(W32kInputSession, W32K_INPUT_SESSION, NULL);
 #define W32kMouseKeepsSuppression (W32kInputSessionOf()->W32kMouseKeepsSuppression)
 #define W32kPointerQueue (W32kInputSessionOf()->W32kPointerQueue)
 #define W32kForegroundInput (W32kInputSessionOf()->W32kForegroundInput)
+#define W32kLastForegroundInput (W32kInputSessionOf()->W32kLastForegroundInput)
 #define W32kAsyncKeyState (W32kInputSessionOf()->W32kAsyncKeyState)
 #define W32kCursorPosition (W32kInputSessionOf()->W32kCursorPosition)
 #define W32kCursorPositionSet (W32kInputSessionOf()->W32kCursorPositionSet)
@@ -78,7 +80,7 @@ W32kUpdateLastInputTime(
     Tick = (ULONG)((Ticks.QuadPart * SharedUserData->TickCountMultiplier) >> 24);
     W32kLastInputTime = Tick;
     W32kLastInputMouse = Mouse;
-    W32kWakeConsoleDisplay();
+    W32kReportConsoleInput();
     /* FIXME: every session writes the one system-wide LastSystemRITEventTickCount */
     RtlSetSystemGlobalData(GlobalDataIdLastSystemRITEventTickCount, &Tick, sizeof(Tick));
 }
@@ -138,7 +140,7 @@ W32kAllocInputQueue(VOID)
     return Queue;
 }
 
-/* A program that loses the foreground cannot keep the cursor confined */
+/* The cursor stays confined while nothing is in the foreground, until another program takes it */
 static
 VOID
 W32kChangeForegroundInput(
@@ -146,9 +148,10 @@ W32kChangeForegroundInput(
 {
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (W32kForegroundInput == Queue)
-        return;
     W32kForegroundInput = Queue;
+    if (Queue == NULL || Queue == W32kLastForegroundInput)
+        return;
+    W32kLastForegroundInput = Queue;
     W32kCursorClipped = FALSE;
 }
 
@@ -170,6 +173,8 @@ W32kFreeInputQueue(
     W32kSetQueueWindow(&Queue->Caret.Window, NULL);
     if (W32kForegroundInput == Queue)
         W32kChangeForegroundInput(NULL);
+    if (W32kLastForegroundInput == Queue)
+        W32kLastForegroundInput = NULL;
     if (W32kPointerQueue == Queue)
         W32kPointerQueue = NULL;
     if (Queue->Cursor != NULL)
@@ -199,6 +204,8 @@ W32kReleaseInputQueue(
     ASSERT(IsListEmpty(&Queue->Messages));
     if (W32kForegroundInput == Queue)
         W32kChangeForegroundInput(NULL);
+    if (W32kLastForegroundInput == Queue)
+        W32kLastForegroundInput = NULL;
     if (W32kPointerQueue == Queue)
         W32kPointerQueue = NULL;
     if (Queue->Locks == 0)
@@ -638,6 +645,13 @@ W32kLockCursorPosition(
         W32kCursorLocked = TRUE;
     W32kGetCursorPosition(&Position);
     W32kSetCursorPosition(Position.x, Position.y);
+}
+
+VOID
+W32kEndCursorClip(VOID)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    W32kCursorClipped = FALSE;
 }
 
 BOOL

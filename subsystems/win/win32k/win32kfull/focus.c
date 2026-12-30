@@ -59,6 +59,7 @@ typedef struct _W32K_FOREGROUND_SESSION
     W32K_PROCESS_MARK W32kLastInputProcess;
     W32K_PROCESS_MARK W32kForegroundLock;
     HWND W32kFallbackForeground;
+    BOOLEAN DesktopInFront;
 } W32K_FOREGROUND_SESSION;
 
 static
@@ -477,7 +478,7 @@ W32kUseForegroundRight(
     return Allowed;
 }
 
-/* A shown or restored window takes the foreground only for the foreground queue, the process of the last input or with a right */
+/* A shown window takes the foreground when none has it and the desktop was not put there, for the foreground queue, the process of the last input or with a right */
 static
 BOOLEAN
 W32kMayActivateInForeground(
@@ -491,6 +492,8 @@ W32kMayActivateInForeground(
     if (Foreground != NULL && Foreground == W32kThreadInput(W32Thread))
         return TRUE;
     if (W32kUseForegroundRight(W32Thread))
+        return TRUE;
+    if (Window == NULL && !W32kForegroundSessionOf()->DesktopInFront)
         return TRUE;
     if (Window != NULL && Window->Thread != NULL &&
         (W32kIsMarkedProcess(&W32kForegroundLock, Window->Thread->Process->Process) || W32kThreadInMenuLoop(Window->Thread)))
@@ -1028,10 +1031,14 @@ W32kSetForegroundOtherQueue(
     if (Previous != NULL && Previous != Input && Previous->Active != NULL)
         PreviousThreadId = W32kThreadId(((PW32K_WINDOW)Previous->Active)->Thread);
     W32kSetForegroundInputQueue(Input);
+    if (Input != NULL)
+        W32kForegroundSessionOf()->DesktopInFront = FALSE;
     W32kUpdateForegroundBoost();
     W32kThreadLock(Window, &Lock);
     if (Previous != NULL && Previous != Input)
         W32kDeactivateQueue(Previous, W32kThreadId(Window->Thread));
+    if (Input == NULL && W32kGetForegroundInputQueue() == NULL)
+        W32kForegroundSessionOf()->DesktopInFront = TRUE;
     if (!W32kWindowAlive(Window))
         Result = FALSE;
     else if (Input == NULL)
@@ -1085,6 +1092,8 @@ W32kSetForegroundLocked(
     if (Previous != Input && Previous != NULL && Previous->Active != NULL)
         PreviousThreadId = W32kThreadId(((PW32K_WINDOW)Previous->Active)->Thread);
     W32kSetForegroundInputQueue(Window != NULL ? Input : NULL);
+    if (Window != NULL)
+        W32kForegroundSessionOf()->DesktopInFront = FALSE;
     W32kUpdateForegroundBoost();
     if (Previous != Input && Previous != NULL)
         W32kDeactivateQueue(Previous, W32kThreadId(W32Thread));
@@ -1261,6 +1270,53 @@ W32kPreviousForegroundOf(
         !W32kCanActivate(Previous) || (Previous->ExStyle & WS_EX_NOACTIVATE))
         return NULL;
     return Previous;
+}
+
+/* Who gets the foreground when the thread ends that holds it: the owner in another thread, or the window that had it before */
+HWND
+W32kForegroundAfterThread(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_WINDOW Foreground = W32kGetForegroundWindow();
+    PW32K_WINDOW Next;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Foreground == NULL || Foreground->Thread != W32Thread)
+        return NULL;
+    Next = W32kActivatableOwner(Foreground);
+    if (Next == NULL || Next->Thread == W32Thread)
+        Next = W32kPreviousForegroundOf(Foreground);
+    return (Next != NULL && Next->Thread != W32Thread) ? W32kWindowHandle(Next) : NULL;
+}
+
+/* The windows of an ended thread are gone without a message; the other programs hear of the new foreground window */
+VOID
+W32kPassForegroundOn(
+    _In_ PW32K_DESKTOP Desktop,
+    _In_opt_ HWND Next)
+{
+    PW32K_WINDOW DesktopWindow;
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kGetForegroundWindow() != NULL || Desktop != W32kGetInputDesktop() || Desktop->FullState == NULL)
+        return;
+    Window = W32kValidateWindow(Next);
+    if (Window == NULL || !W32kCanActivate(Window))
+    {
+        DesktopWindow = W32kGetDesktopWindow(Desktop);
+        if (DesktopWindow == NULL)
+            return;
+        Window = W32kFirstActivatable(DesktopWindow->Children.Flink, &DesktopWindow->Children, FALSE);
+        if (Window == NULL)
+            Window = W32kFirstActivatable(DesktopWindow->Children.Flink, &DesktopWindow->Children, TRUE);
+    }
+    if (Window != NULL && Window->Thread != NULL)
+        W32kSetForegroundOtherQueue(Window);
 }
 
 /* The input goes to another desktop: its window that was in front comes back, else its first window */
@@ -2104,6 +2160,13 @@ NtUserGetThreadState(
         return W32kReadReceiveFlags();
     if (W32Thread == NULL)
         return 0;
+    /* This call makes a GUI thread of the caller, and one comes with its default input context */
+    if (W32Thread->FullState == NULL)
+    {
+        W32kEnterUserExclusive();
+        W32kEnsureThreadState(W32Thread);
+        W32kLeaveUser();
+    }
     if (Class == W32kThreadStateDefaultInputContext)
     {
         W32kEnterUserExclusive();

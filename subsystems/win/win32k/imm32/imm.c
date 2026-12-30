@@ -819,7 +819,7 @@ static BOOL free_input_context_data( HIMC hIMC )
 
     TRACE( "Destroying %p\n", hIMC );
 
-    if ((ime = imc_select_ime( data ))) imc_release_ime( data, ime );
+    if ((ime = data->ime)) imc_release_ime( data, ime );
 
     ImmDestroyIMCC( data->IMC.hCompStr );
     ImmDestroyIMCC( data->IMC.hCandInfo );
@@ -1040,8 +1040,14 @@ static struct imc *create_input_context( HIMC default_imc )
         new_context->handle = default_imc;
     if (!new_context->handle)
     {
-        /* FIXME: query_imc_data finds no context for this pointer, so the context and its IMCCs are leaked */
-        free_input_context_data((HIMC)new_context);
+        DWORD error = GetLastError();
+
+        ImmDestroyIMCC( new_context->IMC.hCompStr );
+        ImmDestroyIMCC( new_context->IMC.hCandInfo );
+        ImmDestroyIMCC( new_context->IMC.hGuideLine );
+        ImmDestroyIMCC( new_context->IMC.hMsgBuf );
+        free( new_context );
+        SetLastError( error );
         return 0;
     }
 
@@ -3381,6 +3387,7 @@ DWORD WINAPI ImmProcessKey( HWND hwnd, HKL hkl, UINT vkey, LPARAM lparam, DWORD 
     if (hkl != GetKeyboardLayout( 0 )) return FALSE;
     if (!(imc = get_imc_data( ImmGetContext( hwnd ) ))) return FALSE;
     if (!(ime = imc_select_ime( imc ))) return FALSE;
+    if ((HIWORD( lparam ) & KF_ALTDOWN) && !(ime->info.fdwProperty & IME_PROP_NEED_ALTKEY)) return FALSE;
 
     GetKeyboardState( state );
 

@@ -791,7 +791,6 @@ NtUserSetWindowsHookEx(
         W32kLeaveUser();
         if (Module.Buffer != NULL)
             ExFreePoolWithTag(Module.Buffer, W32K_TAG_HOOK);
-        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
     Hook->Id = Id;

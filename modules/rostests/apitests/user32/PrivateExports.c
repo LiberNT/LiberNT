@@ -246,8 +246,8 @@ static void TestThreadState(void)
     BOOL (WINAPI *IsAttached)(DWORD) = ORDINAL(2528);
     BOOL (WINAPI *ForceNumpad)(BOOL) = ORDINAL(2600);
     BOOL (WINAPI *DisableCursorScaling)(void) = ORDINAL(2598);
-    HANDLE Events[2], Thread;
-    DWORD ThreadId;
+    HANDLE Events[2], Thread, Other;
+    DWORD ThreadId, OtherId;
 
     ok(IsAttached && ForceNumpad && DisableCursorScaling, "an export is missing\n");
     if (!IsAttached || !ForceNumpad || !DisableCursorScaling)
@@ -274,7 +274,30 @@ static void TestThreadState(void)
         ok(AttachThreadInput(GetCurrentThreadId(), ThreadId, TRUE), "AttachThreadInput failed\n");
         ok_int(IsAttached(ThreadId), TRUE);
         AttachThreadInput(GetCurrentThreadId(), ThreadId, FALSE);
+        ok_int(IsAttached(ThreadId), FALSE);
+        ResetEvent(Events[0]);
+        Other = CreateThread(NULL, 0, WaitThread, Events, 0, &OtherId);
+        ok(Other != NULL, "CreateThread failed with %lu\n", GetLastError());
+        if (Other)
+        {
+            WaitForSingleObject(Events[0], INFINITE);
+            ok(AttachThreadInput(ThreadId, OtherId, TRUE), "AttachThreadInput failed\n");
+            ok_int(IsAttached(ThreadId), FALSE);
+            ok_int(IsAttached(OtherId), FALSE);
+            ok(AttachThreadInput(GetCurrentThreadId(), ThreadId, TRUE), "AttachThreadInput failed\n");
+            ok_int(IsAttached(ThreadId), TRUE);
+            ok_int(IsAttached(OtherId), TRUE);
+            AttachThreadInput(ThreadId, OtherId, FALSE);
+            ok_int(IsAttached(ThreadId), TRUE);
+            ok_int(IsAttached(OtherId), FALSE);
+            AttachThreadInput(GetCurrentThreadId(), ThreadId, FALSE);
+        }
         SetEvent(Events[1]);
+        if (Other)
+        {
+            WaitForSingleObject(Other, INFINITE);
+            CloseHandle(Other);
+        }
         WaitForSingleObject(Thread, INFINITE);
         CloseHandle(Thread);
     }

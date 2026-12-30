@@ -23,6 +23,9 @@ typedef struct _W32K_USER_ENTRY
 
 #define W32K_USER_TABLE_INITIAL 0x400UL
 #define W32K_USER_FREE_END ((ULONG_PTR)0)
+#define W32K_USER_QUOTA_DEFAULT 10000UL
+#define W32K_USER_QUOTA_MIN 200UL
+#define W32K_USER_QUOTA_MAX 18000UL
 
 typedef struct _W32K_USER_HANDLE_SESSION
 {
@@ -31,6 +34,7 @@ typedef struct _W32K_USER_HANDLE_SESSION
     ULONG W32kUserUsed;
     ULONG_PTR W32kUserFreeHead;
     ULONG W32kUserLive;
+    ULONG W32kUserQuota;
     PVOID W32kUserSharedSection;
     PW32K_USER_SHARED_MEMORY W32kUserShared;
 } W32K_USER_HANDLE_SESSION;
@@ -43,6 +47,7 @@ W32K_DEFINE_SESSION_PART(W32kUserHandleSession, W32K_USER_HANDLE_SESSION, NULL);
 #define W32kUserUsed (W32kUserHandleSessionOf()->W32kUserUsed)
 #define W32kUserFreeHead (W32kUserHandleSessionOf()->W32kUserFreeHead)
 #define W32kUserLive (W32kUserHandleSessionOf()->W32kUserLive)
+#define W32kUserQuota (W32kUserHandleSessionOf()->W32kUserQuota)
 #define W32kUserSharedSection (W32kUserHandleSessionOf()->W32kUserSharedSection)
 #define W32kUserShared (W32kUserHandleSessionOf()->W32kUserShared)
 
@@ -57,7 +62,49 @@ W32kIsThreadOwnedType(
     _In_ W32K_USER_TYPE Type)
 {
     return Type == W32kUserWindow || Type == W32kUserHook || Type == W32kUserWindowPos || Type == W32kUserRawInput ||
-           Type == W32kUserWinEventHook || Type == W32kUserInputContext;
+           Type == W32kUserWinEventHook || Type == W32kUserInputContext || Type == W32kUserTimer;
+}
+
+static
+PW32K_PROCESS
+W32kUserOwnerProcess(
+    _In_ W32K_USER_TYPE Type,
+    _In_opt_ PVOID Owner)
+{
+    if (Owner == NULL)
+        return NULL;
+    return W32kIsThreadOwnedType(Type) ? ((PW32K_THREAD)Owner)->Process : (PW32K_PROCESS)Owner;
+}
+
+static
+VOID
+W32kUncountUserObject(
+    _In_ W32K_USER_TYPE Type,
+    _In_opt_ PVOID Owner)
+{
+    PW32K_PROCESS W32Process = W32kUserOwnerProcess(Type, Owner);
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32Process == NULL)
+        return;
+    ASSERT(W32Process->UserObjects > 0);
+    W32Process->UserObjects--;
+}
+
+/* Input and the clipboard go on at the limit: their objects are the system's, not the program's */
+static
+BOOLEAN
+W32kUserQuotaReached(
+    _In_ W32K_USER_TYPE Type,
+    _In_opt_ PW32K_PROCESS W32Process)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32kUserQuota >= W32K_USER_QUOTA_MIN);
+    ASSERT(W32kUserQuota <= W32K_USER_QUOTA_MAX);
+
+    return W32Process != NULL && Type != W32kUserRawInput && Type != W32kUserClipData &&
+           W32Process->UserObjects >= W32kUserQuota;
 }
 
 static
@@ -172,6 +219,7 @@ W32kInitializeUserHandles(VOID)
     W32kUserUsed = 1;
     W32kUserFreeHead = W32K_USER_FREE_END;
     W32kUserLive = 0;
+    W32kUserQuota = W32kReadUserObjectQuota(W32K_USER_QUOTA_DEFAULT, W32K_USER_QUOTA_MIN, W32K_USER_QUOTA_MAX);
     return STATUS_SUCCESS;
 }
 
@@ -245,6 +293,7 @@ W32kCreateUserObject(
     _In_opt_ PVOID Owner,
     _Out_ PHANDLE Handle)
 {
+    PW32K_PROCESS W32Process = W32kUserOwnerProcess(Type, Owner);
     PW32K_USER_OBJECT Object;
     PW32K_USER_ENTRY Entry;
     ULONG Index;
@@ -258,16 +307,27 @@ W32kCreateUserObject(
 
     *Handle = NULL;
 
+    if (W32kUserQuotaReached(Type, W32Process))
+    {
+        W32kSetLastError(ERROR_NO_MORE_USER_HANDLES);
+        return NULL;
+    }
     Object = ExAllocatePoolZero(PagedPool, Size, W32K_TAG_USER);
     if (Object == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
+    }
 
     Entry = W32kAllocateUserEntry(&Index);
     if (Entry == NULL)
     {
         ExFreePoolWithTag(Object, W32K_TAG_USER);
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
+    if (W32Process != NULL)
+        W32Process->UserObjects++;
 
     Entry->Unique = W32kNextUserUnique(Entry->Unique);
     Entry->Type = (UCHAR)Type;
@@ -575,6 +635,7 @@ W32kDestroyUserObject(
     ASSERT(Entry->Object == Header);
     ASSERT(!(Entry->Flags & W32K_USER_ENTRY_DESTROYED));
 
+    W32kUncountUserObject((W32K_USER_TYPE)Entry->Type, Header->Owner);
     Entry->Flags |= W32K_USER_ENTRY_DESTROYED;
     Header->Flags |= W32K_USER_OBJECT_DESTROYED;
     W32kPublishUserEntry(Index);
@@ -600,6 +661,7 @@ W32kDisownUserObject(
     ASSERT(W32kUserEntries[Index].Object == Header);
     ASSERT(!W32kIsThreadOwnedType((W32K_USER_TYPE)W32kUserEntries[Index].Type));
 
+    W32kUncountUserObject((W32K_USER_TYPE)W32kUserEntries[Index].Type, Header->Owner);
     Header->Owner = NULL;
     W32kUserShared->Handles[Index].OwnerThreadId = 0;
     W32kUserShared->Handles[Index].OwnerProcessId = 0;
@@ -632,12 +694,13 @@ W32kCountUserObjects(
         Owner = Entry->Object->Owner;
         if (Owner == NULL)
             continue;
-        W32Process = W32kIsThreadOwnedType((W32K_USER_TYPE)Entry->Type) ? ((PW32K_THREAD)Owner)->Process
-                                                                         : (PW32K_PROCESS)Owner;
+        W32Process = W32kUserOwnerProcess((W32K_USER_TYPE)Entry->Type, Owner);
         if (W32Process != NULL && W32Process->Process == Process)
             Count++;
     }
     ASSERT(Count <= W32kUserLive);
+    ASSERT(Process == NULL || PsGetProcessWin32Process(Process) == NULL ||
+           Count == ((PW32K_PROCESS)PsGetProcessWin32Process(Process))->UserObjects);
     return Count;
 }
 

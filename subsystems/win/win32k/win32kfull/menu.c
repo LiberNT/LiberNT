@@ -179,10 +179,7 @@ W32kCreateMenu(
 
     Menu = W32kCreateUserObject(W32kUserMenu, sizeof(*Menu), W32Thread->Process, &Handle);
     if (Menu == NULL)
-    {
-        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
-    }
     Menu->FocusedItem = W32K_NO_SELECTED_ITEM;
     if (Popup)
         Menu->Flags |= MF_POPUP;
@@ -4641,6 +4638,21 @@ W32kSendMenuHelp(
     W32kThreadUnlock(&Lock);
 }
 
+/* EndMenu, the end of the owner or of the open menu: what waits in the queue then is for the program */
+static
+BOOLEAN
+W32kIsMenuTrackingOver(
+    _In_ PVOID Context)
+{
+    PW32K_MENU_TRACKER Tracker = Context;
+    PW32K_MENU_STATE State = W32kCurrentMenuState();
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(State != NULL);
+
+    return State->Exit || W32kValidateWindow(Tracker->Owner) == NULL || W32kValidateMenu(Tracker->CurrentMenu) == NULL;
+}
+
 /* The menu loop: TPM_RETURNCMD makes it return the identifier of the chosen item, 0 for none */
 static
 INT
@@ -4691,7 +4703,7 @@ W32kTrackMenu(
     {
         /* Whether the click starts the tracking */
         Remove = W32kMenuButtonDown(&Tracker, WM_LBUTTONDOWN, Handle, Flags);
-        State->Exit = !Remove;
+        State->Exit |= !Remove;
     }
     if (EndMenu)
         State->Exit = TRUE;
@@ -4703,7 +4715,7 @@ W32kTrackMenu(
 
     while (!State->Exit)
     {
-        if (W32kValidateMenu(Tracker.CurrentMenu) == NULL)
+        if (W32kIsMenuTrackingOver(&Tracker))
             break;
 
         /* The message stays in the queue until it is clear that the menu goes on */
@@ -4718,23 +4730,24 @@ W32kTrackMenu(
                     EnterIdleSent = TRUE;
                     W32kSendMenuNotify(Tracker.Owner, WM_ENTERIDLE, MSGF_MENU,
                                        (LPARAM)((Menu != NULL && (Menu->Flags & MF_POPUP)) ? Menu->Window : NULL));
+                    if (W32kIsMenuTrackingOver(&Tracker))
+                        break;
                     continue;
                 }
-                Result = W32kGetLoopMessage(W32Thread, 0, 0, PM_NOREMOVE, TRUE, &Message);
+                Result = W32kPeekLoopMessage(W32Thread, W32kIsMenuTrackingOver, &Tracker, &Message);
             }
-            if (Result < 0)
+            if (Result <= 0)
                 break;
             if (!W32kCallMsgFilter(&Message, MSGF_MENU))
                 break;
             W32kRemoveLoopMessage(W32Thread, Message.message, NULL);
         }
-        if (Result < 0)
+        if (Result <= 0)
         {
             State->Exit = TRUE;
             break;
         }
 
-        /* EndMenu posts WM_CANCELMODE to stop the loop */
         if (Message.message == WM_CANCELMODE)
         {
             State->Exit = TRUE;
@@ -4798,7 +4811,7 @@ W32kTrackMenu(
                     }
                     /* A click outside the menus ends the tracking */
                     Remove = W32kMenuButtonDown(&Tracker, Message.message, PointMenu, Flags);
-                    State->Exit = !Remove;
+                    State->Exit |= !Remove;
                     break;
 
                 case WM_RBUTTONUP:
@@ -4820,12 +4833,12 @@ W32kTrackMenu(
                         /* An item identifier, or 0 when the job is done, ends the loop */
                         Executed = W32kMenuButtonUp(&Tracker, PointMenu, Flags);
                         Remove = Executed != -1;
-                        State->Exit = Remove;
+                        State->Exit |= Remove;
                     }
                     else
                     {
                         /* A release outside the menus keeps a TrackPopupMenu loop going */
-                        State->Exit = !Popup;
+                        State->Exit |= !Popup;
                     }
                     break;
 
@@ -4882,7 +4895,7 @@ W32kTrackMenu(
                             break;
 
                         case VK_ESCAPE:
-                            State->Exit = W32kMenuKeyEscape(&Tracker, Flags);
+                            State->Exit |= W32kMenuKeyEscape(&Tracker, Flags);
                             break;
 
                         case VK_F1:
@@ -4900,7 +4913,7 @@ W32kTrackMenu(
                     if (Message.wParam == L'\r' || Message.wParam == L' ')
                     {
                         Executed = W32kExecFocusedItem(&Tracker, Tracker.CurrentMenu, Flags);
-                        State->Exit = Executed != -2;
+                        State->Exit |= Executed != -2;
                         break;
                     }
                     /* Control characters select nothing */
@@ -4915,7 +4928,7 @@ W32kTrackMenu(
                     {
                         W32kSelectMenuItem(Tracker.Owner, Tracker.CurrentMenu, Position, TRUE, NULL);
                         Executed = W32kExecFocusedItem(&Tracker, Tracker.CurrentMenu, Flags);
-                        State->Exit = Executed != -2;
+                        State->Exit |= Executed != -2;
                     }
                     break;
             }
@@ -5218,12 +5231,9 @@ W32kEndMenuLocked(
 {
     ASSERT(W32kIsUserLockedExclusive());
 
-    /* The posted message wakes the menu loop, so a minimized or deactivated owner leaves no orphan menu */
-    if (!State->Exit && State->TopPopup != NULL)
-    {
+    /* The loop runs below the caller, in this thread, and looks at this before it waits again */
+    if (State->TopPopup != NULL)
         State->Exit = TRUE;
-        W32kPostMenuNotify(State->TopPopup, WM_CANCELMODE, 0, 0);
-    }
     return State->Exit;
 }
 
@@ -6166,6 +6176,7 @@ NtUserCopyAcceleratorTable(
     if (Accelerator == NULL)
     {
         W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_ACCEL_HANDLE);
         return 0;
     }
     if (UserTable == NULL)
@@ -6198,7 +6209,7 @@ NtUserCopyAcceleratorTable(
         return Count;
     _SEH2_TRY
     {
-        ProbeForWrite(UserTable, Count * sizeof(ACCEL), sizeof(UCHAR));
+        ProbeForWrite(UserTable, Count * sizeof(ACCEL), sizeof(WORD));
         RtlCopyMemory(UserTable, Table, Count * sizeof(ACCEL));
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -6244,7 +6255,7 @@ NtUserCreateAcceleratorTable(
     }
     _SEH2_TRY
     {
-        ProbeForRead(UserTable, Size, sizeof(UCHAR));
+        ProbeForRead(UserTable, Size, sizeof(WORD));
         RtlCopyMemory(Table, UserTable, Size);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -6255,6 +6266,8 @@ NtUserCreateAcceleratorTable(
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Table, W32K_TAG_MENU);
+        if (Status == STATUS_DATATYPE_MISALIGNMENT)
+            W32kSetLastNtError(Status);
         return NULL;
     }
 
@@ -6266,7 +6279,6 @@ NtUserCreateAcceleratorTable(
     {
         W32kLeaveUser();
         ExFreePoolWithTag(Table, W32K_TAG_MENU);
-        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
     Accelerator->Count = (ULONG)Count;
@@ -6290,6 +6302,7 @@ NtUserDestroyAcceleratorTable(
     if (Accelerator == NULL || Accelerator->Header.Owner != W32kGetCurrentProcess())
     {
         W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_ACCEL_HANDLE);
         return FALSE;
     }
     W32kDestroyUserObject(Accelerator);

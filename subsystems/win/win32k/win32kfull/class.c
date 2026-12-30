@@ -81,6 +81,7 @@ W32kAllocateClass(
         return NULL;
 
     InitializeListHead(&Class->Views);
+    InitializeListHead(&Class->CallProcs);
     InitializeListHead(&Class->Link);
     Class->ClassExtra = ClassExtra;
     Class->Extra = (PUCHAR)(Class + 1);
@@ -252,6 +253,8 @@ W32kFreeClass(
     W32kFreeClassDce(Class);
     W32kReleaseClassViewsOn(Class, NULL);
     ASSERT(IsListEmpty(&Class->Views));
+    W32kFreeCallProcs(Class);
+    ASSERT(IsListEmpty(&Class->CallProcs));
     RemoveEntryList(&Class->Link);
     if (Class->Atom >= MAXINTATOM)
     {
@@ -831,7 +834,7 @@ NtUserGetClassInfoEx(
     WndClass.hCursor = (HCURSOR)Class->Cursor;
     WndClass.hbrBackground = (HBRUSH)Class->Background;
     WndClass.lpszMenuName = Ansi ? (LPCWSTR)Class->MenuNameA : (LPCWSTR)Class->MenuNameW;
-    WndClass.lpfnWndProc = (WNDPROC)W32kClientProcFor(FullProcess, Class->ProcIndex, Class->WindowProc,
+    WndClass.lpfnWndProc = (WNDPROC)W32kClientProcFor(FullProcess, Class, Class->ProcIndex, Class->WindowProc,
                                                      (Class->Flags & W32K_CLASS_ANSI) != 0, Ansi != FALSE);
     MenuName.NameA = (PCHAR)Class->MenuNameA;
     MenuName.NameW = (PWCHAR)Class->MenuNameW;
@@ -1276,7 +1279,7 @@ W32kSetClassLongLocked(
             break;
         case GCLP_WNDPROC:
             FullProcess = Class->Owner != NULL ? W32kFullProcess(Class->Owner) : NULL;
-            Previous = W32kClientProcFor(FullProcess, Class->ProcIndex, Class->WindowProc,
+            Previous = W32kClientProcFor(FullProcess, Class, Class->ProcIndex, Class->WindowProc,
                                          (Class->Flags & W32K_CLASS_ANSI) != 0, Ansi != FALSE);
             W32kTakeClientProc(FullProcess, Value, Ansi != FALSE, &Class->ProcIndex, &Class->WindowProc, &AnsiProc);
             Class->Flags = (USHORT)((Class->Flags & ~W32K_CLASS_ANSI) | (AnsiProc ? W32K_CLASS_ANSI : 0));

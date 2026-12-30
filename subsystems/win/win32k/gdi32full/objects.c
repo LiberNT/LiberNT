@@ -954,7 +954,8 @@ HBITMAP WINAPI CreateDIBitmap( HDC hdc, const BITMAPINFOHEADER *header, DWORD in
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
-    if (hdc && !get_dc_attr_quiet( hdc )) return 0;
+    /* A DIB format with RGB colors needs nothing of the DC */
+    if (hdc && (!(init & CBM_CREATDIB) || coloruse != DIB_RGB_COLORS) && !get_dc_attr_quiet( hdc )) return 0;
 
     if (init & CBM_CREATDIB)
     {

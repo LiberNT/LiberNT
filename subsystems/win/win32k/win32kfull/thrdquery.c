@@ -64,10 +64,10 @@ NtUserThreadMessageQueueAttached(
     _In_ DWORD ThreadId)
 {
     PETHREAD Thread;
-    PW32K_THREAD W32Thread;
+    PW32K_THREAD W32Thread, Current;
     PW32K_INPUT_QUEUE Input;
     NTSTATUS Status;
-    BOOL Attached = FALSE;
+    BOOL Attached;
 
     PAGED_CODE();
 
@@ -77,12 +77,15 @@ NtUserThreadMessageQueueAttached(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    /* The thread shares the input of the calling thread */
+    Attached = Thread == PsGetCurrentThread();
     W32kEnterUserShared();
     W32Thread = PsGetThreadWin32Thread(Thread);
-    if (W32Thread != NULL && W32Thread->FullState != NULL)
+    Current = W32kGetCurrentThread();
+    if (!Attached && W32Thread != NULL && W32Thread->FullState != NULL && Current != NULL && Current->FullState != NULL)
     {
         Input = W32kThreadInput(W32Thread);
-        Attached = Input != NULL && Input->Threads > 1;
+        Attached = Input != NULL && Input == W32kThreadInput(Current);
     }
     W32kLeaveUser();
     ObDereferenceObject(Thread);

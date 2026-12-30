@@ -33,6 +33,7 @@ typedef enum _W32K_USER_TYPE
     W32kUserWinEventHook,
     W32kUserInputContext,
     W32kUserClipData,
+    W32kUserTimer,
     W32kUserTypeCount
 } W32K_USER_TYPE;
 
@@ -102,6 +103,7 @@ typedef struct _W32K_PROCESS
     /* The desktop handles CreateDesktop and OpenDesktop gave out: only CloseDesktop closes them */
     LIST_ENTRY DesktopHandles;
     PVOID CompositionState;
+    ULONG UserObjects;
 } W32K_PROCESS, *PW32K_PROCESS;
 
 #define W32K_PROCESS_CONNECTED 0x00000001UL
@@ -189,6 +191,7 @@ typedef struct _W32K_FULL_CALLBACKS
     VOID (NTAPI *KeyboardLayoutLeaving)(_In_ PW32K_THREAD W32Thread, _In_opt_ HKL Layout);
     VOID (NTAPI *WallpaperChanged)(_In_ const W32K_WALLPAPER_SETTINGS *Settings, _In_ BOOLEAN Load, _In_ UINT Flags);
     VOID (NTAPI *CursorSchemeChanged)(_In_ BOOLEAN DefaultUser);
+    VOID (NTAPI *ImeHotKeysChanged)(_In_ BOOLEAN DefaultUser);
     VOID (NTAPI *SysColorsSet)(_In_ PW32K_DESKTOP Desktop);
     VOID (NTAPI *SettingChanged)(_In_ PW32K_DESKTOP Desktop, _In_ UINT Action, _In_ PCWSTR Area);
     VOID (NTAPI *KeyboardIndicatorsChanged)(_In_ USHORT Indicators);
@@ -217,6 +220,7 @@ W32KBASEAPI HKL NTAPI W32kActivateKeyboardLayoutLocked(_In_ PW32K_THREAD W32Thre
 W32KBASEAPI PW32K_DESKTOP NTAPI W32kNextDesktop(_In_ PW32K_DESKTOP Desktop);
 W32KBASEAPI VOID NTAPI W32kSetForegroundLayout(_In_ HKL Layout);
 W32KBASEAPI VOID NTAPI W32kSetNewThreadLayout(_In_ HKL Layout);
+W32KBASEAPI HKL NTAPI W32kThreadLayoutHandle(_In_ PW32K_THREAD W32Thread);
 
 typedef enum _W32K_LAYOUT_FILTER
 {
@@ -267,6 +271,8 @@ W32KBASEAPI BOOLEAN NTAPI W32kDCompositionHasPending(VOID);
 W32KBASEAPI NTSTATUS NTAPI W32kValidateDxShareOwner(_In_ const LUID *AdapterLuid, _In_ ULONG GlobalShare);
 W32KBASEAPI NTSTATUS NTAPI W32kResolveDxShare(_In_ HANDLE Handle, _Out_ PULONG GlobalShare);
 W32KBASEAPI NTSTATUS NTAPI W32kQueryDisplaySource(_In_ PCWSTR DeviceName, _Out_ LUID *AdapterLuid, _Out_ ULONG *VidPnSourceId);
+struct _RXGK_FLIP_REQUEST;
+W32KBASEAPI NTSTATUS NTAPI W32kSendFlipRequest(_In_ struct _RXGK_FLIP_REQUEST *Request);
 W32KBASEAPI NTSTATUS NTAPI W32kSetCompositorSourceOwner(_In_ const LUID *AdapterLuid, _In_ ULONG VidPnSourceId, _In_ HANDLE ProcessId, _In_ ULONG_PTR Window, _In_ ULONGLONG Generation, _In_ ULONG Width, _In_ ULONG Height, _In_ BOOLEAN Claim);
 W32KBASEAPI BOOLEAN NTAPI W32kDCompositionHasInputRegions(VOID);
 W32KBASEAPI BOOLEAN NTAPI W32kDCompositionInputSinkLuidFromPoint(_In_ HWND Window, _In_ BOOLEAN Topmost, _In_ LONG X, _In_ LONG Y, _Out_ PLUID Luid);
@@ -407,6 +413,15 @@ struct tagNONCLIENTMETRICSW;
 W32KBASEAPI VOID NTAPI W32kGetNonClientMetricsLocked(_Out_ struct tagNONCLIENTMETRICSW *Metrics, _In_ ULONG Dpi);
 W32KBASEAPI ULONG NTAPI W32kGetSystemParameterLocked(_In_ UINT Action);
 W32KBASEAPI ULONG NTAPI W32kGetLowLevelHooksTimeout(VOID);
+typedef struct _W32K_IME_HOTKEY_SETTING
+{
+    DWORD Id;
+    UINT Modifiers;
+    UINT VirtualKey;
+    HKL Layout;
+} W32K_IME_HOTKEY_SETTING, *PW32K_IME_HOTKEY_SETTING;
+
+W32KBASEAPI ULONG NTAPI W32kQueryImeHotKeys(_In_ BOOLEAN DefaultUser, _In_ ULONG Count, _Out_writes_to_(Count, return) PW32K_IME_HOTKEY_SETTING Settings);
 W32KBASEAPI VOID NTAPI W32kQueryCursorScheme(_In_ BOOLEAN DefaultUser, _In_ ULONG Count, _In_reads_(Count) const PCWSTR *Names, _Out_writes_(Count * MAX_PATH) PWCHAR Paths);
 W32KBASEAPI BOOLEAN NTAPI W32kGetMonitorRectsLocked(_In_ const RECT *Rect, _In_ ULONG Flags, _Out_ PRECT Monitor, _Out_ PRECT Work);
 W32KBASEAPI LONG NTAPI W32kNextCascadeOffset(_In_ const RECT *Rect, _In_ ULONG Flags, _In_ LONG Step);

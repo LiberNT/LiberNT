@@ -273,7 +273,7 @@ W32kWaitForScreenRead(
     W32kWakeForRead(State);
 
     W32kLeaveUser();
-    Status = KeWaitForSingleObject(&Read->Done, UserRequest, UserMode, FALSE, Timeout);
+    Status = KeWaitForSingleObject(&Read->Done, WrUserRequest, UserMode, FALSE, Timeout);
     W32kEnterUserExclusive();
 
     if (W32kIsScreenReadListed(Read))
@@ -335,7 +335,12 @@ W32kPrepareScreenRead(
     if (Source == NULL || ExGetPreviousMode() != UserMode || W32kIsUserLocked() || !W32kIsDisplayDc(Source, &Screen))
         return;
     if (Screen)
+    {
+        W32kEnterUserExclusive();
+        W32kFlipCapture(W32kComposeState());
+        W32kLeaveUser();
         W32kWaitForScreenRead(NULL);
+    }
     else
         Handle = NtUserWindowFromDC(Source);
 
@@ -592,7 +597,7 @@ W32kPrintComposedWindow(
     W32kWakeForRead(State);
 
     W32kLeaveUser();
-    Status = KeWaitForSingleObject(&Read->Done, UserRequest, UserMode, FALSE, NULL);
+    Status = KeWaitForSingleObject(&Read->Done, WrUserRequest, UserMode, FALSE, NULL);
     W32kEnterUserExclusive();
 
     if (W32kIsReadListed(Read))

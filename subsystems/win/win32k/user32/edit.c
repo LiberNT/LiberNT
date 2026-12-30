@@ -5133,7 +5133,7 @@ LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, B
 		NtUserGetCaretPos(&pt);
 		EDIT_UpdateImmCompositionWindow(es, pt.x, pt.y);
 		EDIT_UpdateImmCompositionFont(es);
-		break;
+		return DefWindowProcW(hwnd, msg, wParam, lParam);
 
 	case WM_IME_COMPOSITION:
 		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);

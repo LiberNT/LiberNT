@@ -1990,8 +1990,8 @@ W32kDefWindowProc(
             Point.x = (SHORT)LOWORD(LParam);
             Point.y = (SHORT)HIWORD(LParam);
             HitTest = W32kDefNcHitTest(Window, Point);
-            /* A right click on the caption shows the system menu */
-            if (HitTest == HTCAPTION || HitTest == HTSYSMENU)
+            /* A right click on the caption or on its minimize button shows the system menu */
+            if (HitTest == HTCAPTION || HitTest == HTSYSMENU || HitTest == HTMINBUTTON)
                 W32kDefTrackSystemMenu(Window, Point.x, Point.y);
             return 0;
 

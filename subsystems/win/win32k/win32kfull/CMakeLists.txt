@@ -77,6 +77,7 @@ add_library(win32kfull MODULE
     compclock.c
     compose.c
     dxpub.c
+    directflip.c
     dwmattr.c
     gpuout.c
     frameattr.c

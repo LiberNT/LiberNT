@@ -87,6 +87,8 @@ typedef struct _W32K_MESSAGE_FILTER
     UINT First;
     UINT Last;
     UINT Flags;
+    PW32K_LOOP_IS_OVER IsOver;
+    PVOID Context;
 } W32K_MESSAGE_FILTER, *PW32K_MESSAGE_FILTER;
 
 BOOLEAN
@@ -1252,8 +1254,6 @@ W32kMessageLacksData(
             return WParam != 0;
         case WM_DEVICECHANGE:
             return (WParam & 0x8000) != 0;
-        case WM_POWERBROADCAST:
-            return WParam == PBT_POWERSETTINGCHANGE;
         case WM_GETMINMAXINFO:
         case W32K_WM_KLUDGEMINRECT:
         case WM_NCCALCSIZE:
@@ -1559,6 +1559,19 @@ W32kPostDdeThroughClient(
     return Status == STATUS_SUCCESS;
 }
 
+static
+VOID
+W32kRemoveTimer(
+    _Inout_ PW32K_TIMER Timer)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(!IsListEmpty(&Timer->Link));
+
+    RemoveEntryList(&Timer->Link);
+    InitializeListHead(&Timer->Link);
+    W32kDestroyUserObject(Timer);
+}
+
 VOID
 W32kRemoveWindowMessages(
     _In_ PW32K_WINDOW Window)
@@ -1596,8 +1609,7 @@ W32kRemoveWindowMessages(
         Timer = CONTAINING_RECORD(Entry, W32K_TIMER, Link);
         if (Timer->Window == Handle)
         {
-            RemoveEntryList(Entry);
-            ExFreePoolWithTag(Timer, W32K_TAG_TIMER);
+            W32kRemoveTimer(Timer);
         }
     }
     W32kRefreshQueueBits(Queue);
@@ -1685,7 +1697,7 @@ W32kIsThreadHung(
     if ((Queue->WakeMask & ~QS_SENDMESSAGE) != 0)
         return FALSE;
     FullProcess = W32kFullProcess(W32Thread->Process);
-    if (FullProcess != NULL && FullProcess->GuiImage && !KeReadStateEvent(&FullProcess->Idle->Event))
+    if (FullProcess != NULL && FullProcess->GuiImage && !FullProcess->StartedUp)
         return FALSE;
     return W32kGetTickCount() - Queue->LastReadTime > W32K_HUNG_APP_TIMEOUT;
 }
@@ -1697,7 +1709,6 @@ W32kDestroyQueue(
     PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
     PW32K_SENT_MESSAGE Sent;
     PW32K_POSTED_MESSAGE Posted;
-    PW32K_TIMER Timer;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -1759,8 +1770,7 @@ W32kDestroyQueue(
     W32kFreeQueueEvents(Queue);
     while (!IsListEmpty(&Queue->Timers))
     {
-        Timer = CONTAINING_RECORD(RemoveHeadList(&Queue->Timers), W32K_TIMER, Link);
-        ExFreePoolWithTag(Timer, W32K_TAG_TIMER);
+        W32kRemoveTimer(CONTAINING_RECORD(Queue->Timers.Flink, W32K_TIMER, Link));
     }
 
     W32kCloseCompletions(Queue);
@@ -2057,6 +2067,42 @@ W32kInputHookDiscards(
     return TRUE;
 }
 
+/* imm32 shows a removed key to the IME of the window first; one it takes reaches the program as VK_PROCESSKEY */
+static
+BOOLEAN
+W32kImeTakesKey(
+    _Inout_ PW32K_QUEUE Queue,
+    _Inout_ PW32K_INPUT_MESSAGE Entry)
+{
+    W32K_IME_KEY_PARAMS Params;
+    W32K_POOL_LOCK InputLock;
+    W32K_POOL_LOCK EntryLock;
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Entry->WakeBit == QS_KEY);
+    ASSERT(!Entry->Busy);
+    ASSERT(!Entry->Dead);
+
+    if (Entry->Message.message < WM_KEYDOWN || Entry->Message.message > WM_SYSKEYUP || Entry->Message.message == WM_CHAR ||
+        Entry->Message.message == WM_DEADCHAR || Entry->Message.wParam == VK_PACKET || Entry->Message.hwnd == NULL)
+    {
+        return FALSE;
+    }
+    RtlZeroMemory(&Params, sizeof(Params));
+    Params.Window = Entry->Message.hwnd;
+    Params.Layout = W32kThreadLayoutHandle(W32kGetCurrentThread());
+    Params.VirtualKey = LOWORD(Entry->Message.wParam);
+    Params.KeyData = Entry->Message.lParam;
+    Entry->Busy = TRUE;
+    W32kLockInputQueue(Queue->Input, &InputLock);
+    W32kPushReleaseLock(Entry, W32kReleaseHookedInput, &EntryLock);
+    Status = W32kCallClient(W32kCallbackImmProcessKey, &Params, sizeof(Params), NULL, NULL);
+    W32kPopAndFreePoolLock(&EntryLock);
+    W32kUnlockInputQueue(&InputLock);
+    return NT_SUCCESS(Status);
+}
+
 static
 BOOLEAN
 W32kPeekInput(
@@ -2070,6 +2116,7 @@ W32kPeekInput(
     PW32K_INPUT_QUEUE Input;
     PW32K_INPUT_MESSAGE Entry;
     BOOLEAN Translated;
+    BOOLEAN ImeKey;
     PLIST_ENTRY Link;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -2138,9 +2185,22 @@ W32kPeekInput(
                 Translated = TRUE;
                 break;
             }
+            ImeKey = FALSE;
+            if (Entry->WakeBit == QS_KEY && (Filter->Flags & PM_REMOVE))
+            {
+                ImeKey = W32kImeTakesKey(Queue, Entry);
+                if (Entry->Dead)
+                {
+                    W32kFreeInputMessage(Entry);
+                    Translated = TRUE;
+                    break;
+                }
+            }
             Input = Queue->Input;
 
             *Message = Entry->Message;
+            if (ImeKey)
+                Message->wParam = VK_PROCESSKEY;
             Queue->MessageExtra = Entry->ExtraInfo;
             Queue->MessageSource = Entry->Source;
             if (Entry->WakeBit == QS_POINTER)
@@ -2448,9 +2508,13 @@ W32kGetMessageLocked(
         {
             if (Filter->Window == W32K_HWND_TOPMOST)
                 W32kSetThreadIdle(W32Thread);
+            else if (!(Filter->Flags & PM_NOYIELD))
+                W32kPulseThreadIdle(W32Thread);
             return 0;
         }
 
+        if (Filter->IsOver != NULL && Filter->IsOver(Filter->Context))
+            return 0;
         if (W32kArrivedBeforeWait(Queue, Arrivals, &Idle))
             continue;
         Idle = FALSE;
@@ -2466,6 +2530,7 @@ W32kGetMessageLocked(
             Status = W32kWaitQueue(Queue, W32kCompletionWaitObject(Queue), NULL);
         }
         Queue->WakeMask = 0;
+        W32kClearThreadIdle(W32Thread);
         if (!NT_SUCCESS(Status))
         {
             W32kSetLastNtError(Status);
@@ -2514,7 +2579,7 @@ NtUserPeekMessage(
     _In_ UINT Flags,
     _In_ ULONG_PTR Argument6)
 {
-    W32K_MESSAGE_FILTER Filter;
+    W32K_MESSAGE_FILTER Filter = { 0 };
     PW32K_THREAD W32Thread;
     MSG Message;
     INT Result;
@@ -2558,7 +2623,7 @@ NtUserGetMessage(
     _In_ UINT First,
     _In_ UINT Last)
 {
-    W32K_MESSAGE_FILTER Filter;
+    W32K_MESSAGE_FILTER Filter = { 0 };
     PW32K_THREAD W32Thread;
     MSG Message;
     INT Result;
@@ -2601,7 +2666,7 @@ W32kGetLoopMessage(
     _In_ BOOLEAN Wait,
     _Out_ PMSG Message)
 {
-    W32K_MESSAGE_FILTER Filter;
+    W32K_MESSAGE_FILTER Filter = { 0 };
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(W32Thread == W32kGetCurrentThread());
@@ -2611,6 +2676,28 @@ W32kGetLoopMessage(
     Filter.Last = Last;
     Filter.Flags = Flags;
     return W32kGetMessageLocked(W32Thread, &Filter, Wait, Message);
+}
+
+/* Waits for the next message of a loop that a sent message can end: 0 when it is over, and the message stays in the queue */
+INT
+W32kPeekLoopMessage(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ PW32K_LOOP_IS_OVER IsOver,
+    _In_ PVOID Context,
+    _Out_ PMSG Message)
+{
+    W32K_MESSAGE_FILTER Filter = { 0 };
+    INT Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Thread == W32kGetCurrentThread());
+    ASSERT(IsOver != NULL);
+
+    Filter.Flags = PM_NOREMOVE;
+    Filter.IsOver = IsOver;
+    Filter.Context = Context;
+    Result = W32kGetMessageLocked(W32Thread, &Filter, TRUE, Message);
+    return (Result > 0 && IsOver(Context)) ? 0 : Result;
 }
 
 BOOL
@@ -2664,6 +2751,7 @@ NtUserWaitMessage(VOID)
         Timeout.QuadPart = -Delay * 10000;
         Status = W32kWaitQueue(Queue, W32kCompletionWaitObject(Queue), Delay >= 0 ? &Timeout : NULL);
         Queue->ChangedMask = 0;
+        W32kClearThreadIdle(W32Thread);
         if (!NT_SUCCESS(Status))
             break;
     }
@@ -3120,8 +3208,8 @@ W32kTimerQueue(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
-    /* Only the kernel's own system timers may run on the queue of another thread's window */
-    if (!AnyThread && (*Window)->Thread != W32kGetCurrentThread())
+    /* Only the kernel's own system timers may run for the window of another process */
+    if (!AnyThread && ((*Window)->Thread == NULL || (*Window)->Thread->Process != W32kGetCurrentProcess()))
     {
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return NULL;
@@ -3163,6 +3251,7 @@ W32kSetTimerLocked(
     PW32K_WINDOW Window;
     PW32K_QUEUE Queue;
     PW32K_TIMER Timer;
+    HANDLE Object;
     NTSTATUS Status;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -3198,12 +3287,9 @@ W32kSetTimerLocked(
 
     if (Timer == NULL)
     {
-        Timer = ExAllocatePoolZero(PagedPool, sizeof(*Timer), W32K_TAG_TIMER);
+        Timer = W32kCreateUserObject(W32kUserTimer, sizeof(*Timer), Queue->Thread, &Object);
         if (Timer == NULL)
-        {
-            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
             return 0;
-        }
         Timer->Window = Handle;
         Timer->Id = Id;
         Timer->Message = Message;
@@ -3290,8 +3376,7 @@ W32kKillTimerLocked(
         Timer = W32kFindTimer(Queue, Handle, Id, Message);
     if (Timer != NULL)
     {
-        RemoveEntryList(&Timer->Link);
-        ExFreePoolWithTag(Timer, W32K_TAG_TIMER);
+        W32kRemoveTimer(Timer);
         W32kRefreshQueueBits(Queue);
     }
     else if (Queue != NULL && !Kernel)
@@ -3396,6 +3481,26 @@ NtUserValidateTimerCallback(
     return Found;
 }
 
+/* The key the IME took becomes the messages of the IME */
+static
+BOOLEAN
+W32kImeTranslatesKey(
+    _In_ const MSG *Message)
+{
+    W32K_IME_TRANSLATE_PARAMS Params;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Message->wParam == VK_PROCESSKEY);
+
+    RtlZeroMemory(&Params, sizeof(Params));
+    Params.Window = Message->hwnd;
+    Params.Message = Message->message;
+    Params.WParam = Message->wParam;
+    Params.KeyData = Message->lParam;
+    return NT_SUCCESS(W32kCallClient(W32kCallbackImmTranslateMessage, &Params, sizeof(Params), NULL, NULL));
+}
+
 BOOL
 NTAPI
 NtUserTranslateMessage(
@@ -3429,7 +3534,9 @@ NtUserTranslateMessage(
         case WM_KEYUP:
         case WM_SYSKEYUP:
             W32kEnterUserExclusive();
-            Posted = W32kTranslateKeyMessage(&Message);
+            Posted = Message.wParam == VK_PROCESSKEY && W32kImeTranslatesKey(&Message);
+            if (!Posted)
+                Posted = W32kTranslateKeyMessage(&Message);
             W32kLeaveUser();
             return Posted;
         default:

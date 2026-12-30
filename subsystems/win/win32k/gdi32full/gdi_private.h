@@ -130,7 +130,6 @@ INT  METADC_SetDIBitsToDevice( HDC hdc, INT x_dest, INT y_dest, DWORD width, DWO
 BOOL METADC_SetLayout( HDC hdc, DWORD layout );
 BOOL METADC_SetTextCharacterExtra( HDC hdc, INT extra );
 BOOL METADC_SetMapMode( HDC hdc, INT mode );
-BOOL METADC_SetMapperFlags( HDC hdc, DWORD flags );
 BOOL METADC_SetPixel( HDC hdc, INT x, INT y, COLORREF color );
 BOOL METADC_SetPolyFillMode( HDC hdc, INT mode );
 BOOL METADC_SetRelAbs( HDC hdc, INT mode );

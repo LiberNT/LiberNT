@@ -10,6 +10,7 @@
 #include "session.h"
 #include <stdlib.h>
 #include <string.h>
+#include "flipcalls.h"
 
 #define MAX_REFS 16
 #define MAX_EVENTS 4
@@ -300,7 +301,7 @@ NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR
 {
     PDISPATCHER_HEADER Header = Object;
 
-    HOST_CHECK(WaitReason == UserRequest);
+    HOST_CHECK(WaitReason == WrUserRequest);
     HOST_CHECK_MSG(WaitMode == UserMode, "a DwmFlush wait cannot be interrupted by its thread's termination");
     HOST_CHECK(!Alertable && Timeout == NULL);
     HOST_CHECK_MSG(LockDepth == 0, "DwmFlush waits holding the user lock");
@@ -1357,6 +1358,17 @@ static VOID TestDesktopSettings(VOID)
     HOST_CHECK(LockDepth == 0);
 }
 
+static VOID PresentTakenWhileWaiting(PVOID Object)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    HOST_CHECK(Header->SignalState == 0);
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    HOST_CHECK(Header->SignalState != 0);
+}
+
 static VOID PresentWhileWaiting(PVOID Object)
 {
     PDISPATCHER_HEADER Header = Object;
@@ -1388,7 +1400,10 @@ static VOID TestFlushAndExit(VOID)
     CurrentProcess = (PEPROCESS)&AppProcessObject;
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     WaitCalls = 0;
-    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_NOT_FOUND);
     HOST_CHECK_MSG(WaitCalls == 0, "DwmFlush waits with nothing drawn");
 
     SetDirty(&RA, 0, 0, 1, 1);
@@ -1403,6 +1418,40 @@ static VOID TestFlushAndExit(VOID)
     HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns before the frame that takes its drawing is presented");
     HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
     HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Outstanding, "the present gate leaks");
+
+    WaitCalls = 0;
+    W32kEnterUserExclusive();
+    W32kCompositionDesktopChanged();
+    W32kLeaveUser();
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns before a change without drawing is presented");
+
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitCalls = 0;
+    CurrentProcess = (PEPROCESS)&OtherProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns before the drawing of another process is presented");
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitCalls = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Dirty != 0 && State->FramePulled);
+    WaitHook = PresentTakenWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    WaitHook = PresentWhileWaiting;
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns while the compositor still draws the last frame");
+    HOST_CHECK(!State->FramePulled && State->PulledGate == NULL);
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_OCCLUDED) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitCalls = 0;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_NOT_FOUND && WaitCalls == 0);
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
 
     SetDirty(&RA, 0, 0, 1, 1);
     WaitCalls = 0;
@@ -1440,7 +1489,7 @@ static VOID TestFlushAndExit(VOID)
     HOST_CHECK(DwmEscape(W32kDwmIsEnabled, 0) == 0);
     HOST_CHECK(Pull() == STATUS_ACCESS_DENIED);
     SetDirty(&RA, 0, 0, 1, 1);
-    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS && WaitCalls == 1);
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_DEVICE_NOT_READY && WaitCalls == 1);
     CurrentProcess = (PEPROCESS)&DwmProcessObject;
     HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_ACCESS_DENIED);
     HOST_CHECK(LockDepth == 0 && CriticalDepth == 0);

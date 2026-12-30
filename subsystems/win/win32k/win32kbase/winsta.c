@@ -435,11 +435,7 @@ W32kRetireDesktop(
         W32kLeaveUser();
         return;
     }
-    if (Desktop->WindowStation != NULL)
-    {
-        RemoveEntryList(&Desktop->WindowStationLink);
-        InitializeListHead(&Desktop->WindowStationLink);
-    }
+    ASSERT(IsListEmpty(&Desktop->WindowStationLink));
     if (W32kFullCallbacks.DesktopDelete != NULL)
         W32kFullCallbacks.DesktopDelete(Desktop);
     ASSERT(Desktop->FullState == NULL);
@@ -448,12 +444,59 @@ W32kRetireDesktop(
     W32kUnmapViewsOfDesktop(Desktop);
 }
 
+/* The input goes to another desktop; the reference of the one that had it goes to the caller */
+static
+PW32K_DESKTOP
+W32kMoveInputToDesktop(
+    _In_ PW32K_DESKTOP Desktop)
+{
+    PW32K_DESKTOP Previous = W32kSession.InputDesktop;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Desktop->FullState != NULL);
+    ASSERT(!Desktop->Closed);
+
+    W32kSession.InputDesktop = Desktop;
+    W32kEndCursorClip();
+    if (Previous != Desktop && W32kFullCallbacks.InputDesktopSwitched != NULL)
+        W32kFullCallbacks.InputDesktopSwitched(Desktop);
+    return Previous;
+}
+
+/* The input of a closed desktop goes to the newest one that is left, if there is one */
+static
+PW32K_DESKTOP
+W32kLeaveClosedInputDesktop(
+    _In_ PW32K_DESKTOP Desktop)
+{
+    PW32K_DESKTOP Next;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Desktop->Closed);
+    ASSERT(IsListEmpty(&Desktop->WindowStationLink));
+
+    if (Desktop != W32kSession.InputDesktop || Desktop->WindowStation == NULL)
+        return NULL;
+    for (Entry = Desktop->WindowStation->Desktops.Flink; Entry != &Desktop->WindowStation->Desktops; Entry = Entry->Flink)
+    {
+        Next = CONTAINING_RECORD(Entry, W32K_DESKTOP, WindowStationLink);
+        ASSERT(!Next->Closed);
+        if (Next->FullState != NULL && ObReferenceObjectSafeWithTag(Next, W32K_TAG_NAME))
+            return W32kMoveInputToDesktop(Next);
+    }
+    return NULL;
+}
+
 NTSTATUS
 NTAPI
 W32kDesktopClose(
     _In_ PW32_OBJECT_CLOSE_CALLOUT Parameters)
 {
     PW32K_DESKTOP Desktop = Parameters->Object;
+    PW32K_DESKTOP Left;
 
     PAGED_CODE();
     ASSERT(Desktop != NULL);
@@ -462,8 +505,14 @@ W32kDesktopClose(
         return STATUS_SUCCESS;
     W32kEnterUserExclusive();
     Desktop->Closed = TRUE;
+    RemoveEntryList(&Desktop->WindowStationLink);
+    InitializeListHead(&Desktop->WindowStationLink);
+    Left = W32kLeaveClosedInputDesktop(Desktop);
+    ASSERT(Left == NULL || Left == Desktop);
     W32kLeaveUser();
     W32kRetireDesktop(Desktop);
+    if (Left != NULL)
+        ObDereferenceObject(Left);
     return STATUS_SUCCESS;
 }
 
@@ -483,7 +532,7 @@ W32kDesktopDelete(
     WindowStation = Desktop->WindowStation;
     if (WindowStation != NULL)
     {
-        /* A retired desktop has left the list already */
+        /* A closed desktop has left the list already */
         if (!IsListEmpty(&Desktop->WindowStationLink))
             RemoveEntryList(&Desktop->WindowStationLink);
         Desktop->WindowStation = NULL;
@@ -1305,7 +1354,7 @@ W32kCreateStationDesktop(
     if (Existing == NULL)
     {
         Desktop->WindowStation = WindowStation;
-        InsertTailList(&WindowStation->Desktops, &Desktop->WindowStationLink);
+        InsertHeadList(&WindowStation->Desktops, &Desktop->WindowStationLink);
     }
     else
     {
@@ -1428,6 +1477,7 @@ NtUserOpenInputDesktop(
     _In_ ACCESS_MASK DesiredAccess)
 {
     PW32K_DESKTOP Desktop;
+    BOOLEAN Closed;
     HANDLE Handle;
     NTSTATUS Status;
 
@@ -1436,13 +1486,16 @@ NtUserOpenInputDesktop(
 
     W32kEnterUserShared();
     Desktop = W32kIsOnInteractiveStation() ? W32kSession.InputDesktop : NULL;
+    Closed = Desktop != NULL && Desktop->Closed;
+    if (Closed)
+        Desktop = NULL;
     if (Desktop != NULL)
         ObReferenceObject(Desktop);
     W32kLeaveUser();
 
     if (Desktop == NULL)
     {
-        W32kSetLastError(ERROR_INVALID_FUNCTION);
+        W32kSetLastError(Closed ? ERROR_ACCESS_DENIED : ERROR_INVALID_FUNCTION);
         return NULL;
     }
 
@@ -2025,7 +2078,7 @@ NtUserSwitchDesktop(
         return FALSE;
     }
 
-    if (Desktop->FullState == NULL)
+    if (Desktop->FullState == NULL || Desktop->Closed)
     {
         W32kLeaveUser();
         ObDereferenceObject(Desktop);
@@ -2033,11 +2086,7 @@ NtUserSwitchDesktop(
         return FALSE;
     }
 
-    /* TODO: the cursor clip of the previous input desktop */
-    Previous = W32kSession.InputDesktop;
-    W32kSession.InputDesktop = Desktop;
-    if (Previous != Desktop && W32kFullCallbacks.InputDesktopSwitched != NULL)
-        W32kFullCallbacks.InputDesktopSwitched(Desktop);
+    Previous = W32kMoveInputToDesktop(Desktop);
     W32kLeaveUser();
 
     if (Previous != NULL)

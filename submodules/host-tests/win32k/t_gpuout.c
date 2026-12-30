@@ -8,6 +8,7 @@
 #include "subsystems/win/win32k/win32kfull/gpuout.c"
 #include <hostrt.h>
 #include <string.h>
+#include "flipcalls.h"
 
 #define DWM_PID ((HANDLE)(ULONG_PTR)0x40)
 #define NEW_DWM_PID ((HANDLE)(ULONG_PTR)0x44)

@@ -95,10 +95,7 @@ W32kCreateInputContextLocked(
 
     Context = W32kCreateUserObject(W32kUserInputContext, sizeof(*Context), W32Thread, &Handle);
     if (Context == NULL)
-    {
-        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
-    }
     Context->Thread = W32Thread;
     Context->ClientPtr = ClientPtr;
     InsertTailList(&Queue->InputContexts, &Context->Link);
@@ -148,7 +145,7 @@ W32kCurrentClientInfo(VOID)
     return (PW32K_THREAD_INFO)Teb->Win32ClientInfo;
 }
 
-/* The default input context of the current thread, shared with imm32 through the client info */
+/* The default input context of the current thread, shared with imm32 through the client info; a thread gets one try for it */
 HANDLE
 W32kDefaultInputContext(
     _In_ PW32K_THREAD W32Thread)
@@ -163,8 +160,9 @@ W32kDefaultInputContext(
 
     if (Queue == NULL)
         return NULL;
-    if (Queue->DefaultInputContext != NULL)
+    if (Queue->DefaultInputContext != NULL || Queue->DefaultInputContextTried)
         return Queue->DefaultInputContext;
+    Queue->DefaultInputContextTried = TRUE;
 
     if (Info != NULL)
     {
@@ -469,6 +467,7 @@ NtUserBuildHimcList(
     PLIST_ENTRY ThreadEntry;
     HANDLE *Buffer = NULL;
     UINT Size = 0;
+    BOOLEAN Found = (ThreadId == (UINT)-1);
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
@@ -490,14 +489,23 @@ NtUserBuildHimcList(
     }
 
     W32kEnterUserShared();
-    for (ThreadEntry = W32Thread->Process->Threads.Flink; ThreadEntry != &W32Thread->Process->Threads;
-         ThreadEntry = ThreadEntry->Flink)
+    /* The newest thread comes first */
+    for (ThreadEntry = W32Thread->Process->Threads.Blink; ThreadEntry != &W32Thread->Process->Threads;
+         ThreadEntry = ThreadEntry->Blink)
     {
         Other = CONTAINING_RECORD(ThreadEntry, W32K_THREAD, ProcessLink);
-        if (ThreadId == (UINT)-1 || HandleToULong(PsGetThreadId(Other->Thread)) == ThreadId)
-            W32kListThreadInputContexts(Other, Buffer, Count, &Size);
+        if (ThreadId != (UINT)-1 && HandleToULong(PsGetThreadId(Other->Thread)) != ThreadId)
+            continue;
+        Found = TRUE;
+        W32kListThreadInputContexts(Other, Buffer, Count, &Size);
     }
     W32kLeaveUser();
+    if (!Found)
+    {
+        if (Buffer != NULL)
+            ExFreePoolWithTag(Buffer, W32K_TAG_FULL);
+        return STATUS_INVALID_PARAMETER;
+    }
 
     _SEH2_TRY
     {
@@ -701,6 +709,26 @@ W32kSendImeInternal(
         W32kOwnImeWindow(ImeWindow, W32kRootWindow(Window));
     W32kThreadLock(ImeWindow, &Lock);
     W32kSendMessage(ImeWindow, W32K_WM_IME_INTERNAL, Code, (LPARAM)HandleToULong(W32kWindowHandle(Window)), FALSE);
+    W32kThreadUnlock(&Lock);
+}
+
+/* The composition window belongs to the focus window and follows it and its ancestors */
+VOID
+W32kImeFollowsPlacement(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_INPUT_QUEUE Input = W32kWindowInput(Window);
+    PW32K_WINDOW Focus = (Input != NULL) ? (PW32K_WINDOW)Input->Focus : NULL;
+    W32K_THREAD_LOCK Lock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Focus == NULL || !W32kWindowAlive(Focus) || Focus->Thread != W32kGetCurrentThread())
+        return;
+    if (Input->MoveSize != NULL || (Focus != Window && !W32kIsChildOf(Focus, Window)))
+        return;
+    W32kThreadLock(Focus, &Lock);
+    W32kSendImeInternal(Focus, W32K_IME_INTERNAL_UPDATE_UI);
     W32kThreadUnlock(&Lock);
 }
 

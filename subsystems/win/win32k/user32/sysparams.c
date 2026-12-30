@@ -610,7 +610,8 @@ static BOOL is_valid_dpi_awareness_context( UINT context, UINT dpi )
         if (NTUSER_DPI_CONTEXT_GET_FLAGS( context ) & ~NTUSER_DPI_CONTEXT_FLAG_VALID_MASK) return FALSE;
         if (NTUSER_DPI_CONTEXT_GET_FLAGS( context ) & NTUSER_DPI_CONTEXT_FLAG_GDISCALED) return FALSE;
         if (NTUSER_DPI_CONTEXT_GET_VERSION( context ) != 1) return FALSE;
-        if (dpi && NTUSER_DPI_CONTEXT_GET_DPI( context ) != dpi) return FALSE;
+        if (dpi && NTUSER_DPI_CONTEXT_GET_DPI( context ) % 24) return FALSE;
+        if (dpi && (NTUSER_DPI_CONTEXT_GET_DPI( context ) < 96 || NTUSER_DPI_CONTEXT_GET_DPI( context ) > 480)) return FALSE;
         return TRUE;
 
     case DPI_AWARENESS_PER_MONITOR_AWARE:

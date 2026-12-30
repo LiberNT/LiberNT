@@ -102,7 +102,6 @@ typedef struct _W32K_SESSION
     FAST_MUTEX PowerRequestLock;
     LIST_ENTRY PowerRequests;
     ULONG DisplayState;
-    volatile LONG DisplayWakePending;
 } W32K_SESSION, *PW32K_SESSION;
 
 PW32K_SESSION W32kCurrentSession(VOID);
@@ -123,7 +122,7 @@ NTSTATUS W32kInitializeUserHandles(VOID);
 VOID W32kFreeDesktopHandles(_Inout_ PW32K_PROCESS W32Process);
 NTSTATUS W32kPowerEventCallout(_Inout_ PW32_POWER_EVENT_CALLOUT Parameters);
 VOID W32kSetPowerRequestEvent(_In_opt_ PKEVENT Event);
-VOID W32kWakeConsoleDisplay(VOID);
+VOID W32kReportConsoleInput(VOID);
 NTSTATUS W32kInitializeGdiHandles(VOID);
 NTSTATUS W32kEngInitialize(VOID);
 NTSTATUS W32kStartDisplayDevices(VOID);
@@ -154,7 +153,9 @@ PW32K_USER_SYSTEM_INFO W32kGetSharedSystemInfo(VOID);
 VOID W32kPublishSystemInfo(VOID);
 VOID W32kFitCursorToScreen(VOID);
 ULONG W32kGetSystemDpi(VOID);
+VOID W32kEndCursorClip(VOID);
 VOID W32kLoadSystemDpi(VOID);
+ULONG W32kReadUserObjectQuota(_In_ ULONG Default, _In_ ULONG Minimum, _In_ ULONG Maximum);
 NTSTATUS W32kCreateMonitors(VOID);
 #define W32K_SCALE_NAME_CHARS 80
 VOID W32kLoadMonitorScales(_In_ BOOLEAN DefaultUser);

@@ -8,6 +8,7 @@
 #include "subsystems/win/win32k/win32kfull/dwmattr.c"
 #include <hostrt.h>
 #include <string.h>
+#include "flipcalls.h"
 
 #define REGION_A ((ULONGLONG)0x2004)
 #define REGION_EMPTY ((ULONGLONG)0x2008)
@@ -68,11 +69,15 @@ VOID W32kUnlockDamage(PW32K_COMPOSE_SESSION Session)
     DamageLocks--;
 }
 
+static BOOLEAN ExpectFull = TRUE;
+
 VOID W32kAddDamageLocked(PW32K_COMPOSE_SESSION Session, const RECTL *Rect, BOOLEAN Full)
 {
     HOST_CHECK(Session == &State);
     HOST_CHECK_MSG(DamageLocks == 1, "the compositor is woken without the damage lock");
-    HOST_CHECK_MSG(Rect == NULL && !Full, "a blur change damages the screen itself");
+    HOST_CHECK(Rect == NULL);
+    HOST_CHECK_MSG(Full == ExpectFull, "%s", Full ? "a window's own look redraws the whole screen" :
+                   "a blur request leaves the rest of the screen");
     Wakes++;
 }
 
@@ -508,10 +513,12 @@ static VOID TestWindowShape(VOID)
 
     Saved = Wakes;
     RTop.WholeDamaged = FALSE;
+    ExpectFull = FALSE;
     W32kEnterUserExclusive();
     W32kCompositionWindowChanged(&Top);
     W32kCompositionWindowChanged(&Child);
     W32kLeaveUser();
+    ExpectFull = TRUE;
     HOST_CHECK_MSG(RTop.WholeDamaged && Wakes == Saved + 1, "a new window region does not redraw the window");
 }
 

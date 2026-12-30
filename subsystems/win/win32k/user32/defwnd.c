@@ -175,11 +175,11 @@ LRESULT WINAPI RealDefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         break;
 
     case WM_IME_KEYDOWN:
-        result = PostMessageA( hwnd, WM_KEYDOWN, wParam, lParam );
+        PostMessageA( hwnd, WM_KEYDOWN, wParam, lParam );
         break;
 
     case WM_IME_KEYUP:
-        result = PostMessageA( hwnd, WM_KEYUP, wParam, lParam );
+        PostMessageA( hwnd, WM_KEYUP, wParam, lParam );
         break;
 
     case WM_IME_COMPOSITION:
@@ -252,11 +252,11 @@ LRESULT WINAPI RealDefWindowProcW(
         break;
 
     case WM_IME_KEYDOWN:
-        result = PostMessageW( hwnd, WM_KEYDOWN, wParam, lParam );
+        PostMessageW( hwnd, WM_KEYDOWN, wParam, lParam );
         break;
 
     case WM_IME_KEYUP:
-        result = PostMessageW( hwnd, WM_KEYUP, wParam, lParam );
+        PostMessageW( hwnd, WM_KEYUP, wParam, lParam );
         break;
 
     case WM_IME_COMPOSITION:

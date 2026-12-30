@@ -236,6 +236,7 @@ W32kShowPointerStep(
     if (State->Composed)
     {
         ASSERT(!State->DeviceShape);
+        W32kFlipPointerChanged(W32kComposeState());
         W32kWakeCompositorForPointer();
     }
     else if (!Valid || !W32kGiveDeviceShape(State, &Image))
@@ -305,7 +306,10 @@ W32kScreenPointerMoved(
     if (State->Composed)
     {
         if (State->Cursor != NULL)
+        {
+            W32kFlipPointerChanged(W32kComposeState());
             W32kWakeCompositorForPointer();
+        }
         return;
     }
     if (!State->DeviceShape)
@@ -373,6 +377,14 @@ W32kSetPointerComposed(
         W32kHideDevicePointer(State);
     State->Composed = Composed;
     W32kShowPointerStep(State);
+}
+
+BOOLEAN
+W32kIsPointerComposed(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+
+    return W32kScreenPointerState()->Composed;
 }
 
 VOID

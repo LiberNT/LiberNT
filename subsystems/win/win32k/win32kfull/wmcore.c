@@ -338,8 +338,38 @@ W32kSetThreadIdle(
 
     ASSERT(W32kIsUserLocked());
 
+    if (FullProcess == NULL || FullProcess->Idle == NULL)
+        return;
+    FullProcess->StartedUp = TRUE;
+    KeSetEvent(&FullProcess->Idle->Event, IO_NO_INCREMENT, FALSE);
+}
+
+/* A PeekMessage that finds nothing lets go who waits now, but the process does not stay idle */
+VOID
+W32kPulseThreadIdle(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(W32Thread->Process);
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (FullProcess == NULL || FullProcess->Idle == NULL)
+        return;
+    FullProcess->StartedUp = TRUE;
+    if (!KeReadStateEvent(&FullProcess->Idle->Event))
+        KePulseEvent(&FullProcess->Idle->Event, IO_NO_INCREMENT, FALSE);
+}
+
+VOID
+W32kClearThreadIdle(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(W32Thread->Process);
+
+    ASSERT(W32kIsUserLockedExclusive());
+
     if (FullProcess != NULL && FullProcess->Idle != NULL)
-        KeSetEvent(&FullProcess->Idle->Event, IO_NO_INCREMENT, FALSE);
+        KeClearEvent(&FullProcess->Idle->Event);
 }
 
 ULONG
@@ -443,6 +473,8 @@ W32kEnsureThreadState(
         Status = W32kCreateQueue(W32Thread);
         if (!NT_SUCCESS(Status))
             return Status;
+        if (W32Thread == W32kGetCurrentThread() && PsGetCurrentThreadTeb() != NULL)
+            W32kDefaultInputContext(W32Thread);
     }
     if (!W32kThreadQueue(W32Thread)->WindowsPublished)
         W32kPublishThreadWindows(W32Thread);
@@ -580,6 +612,7 @@ static const W32K_FULL_CALLBACKS W32kCallbacks =
     W32kKeyboardLayoutLeaving,
     W32kWallpaperChanged,
     W32kCursorSchemeChanged,
+    W32kImeHotKeysChanged,
     W32kSysColorsSet,
     W32kSettingChanged,
     W32kKeyboardIndicatorsChanged,

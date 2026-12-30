@@ -90,6 +90,7 @@ W32kUnregisterGpuOutput(
     if (!Compositor)
         return STATUS_ACCESS_DENIED;
 
+    W32kFlipSetOutput(State, (ULONG)(Output - State->Outputs), NULL);
     Output->Window = 0;
     Output->Width = 0;
     Output->Height = 0;
@@ -132,6 +133,7 @@ W32kRegisterGpuOutput(
     }
 
     /* FIXME: the source of an output whose window was destroyed stays claimed until the compositor registers that output again or exits */
+    W32kFlipSetOutput(State, (ULONG)(Output - State->Outputs), NULL);
     Output->Window = 0;
     Output->Width = 0;
     Output->Height = 0;
@@ -157,6 +159,7 @@ W32kRegisterGpuOutput(
     Output->Window = Owner.Window;
     Output->Width = Request->Width;
     Output->Height = Request->Height;
+    W32kFlipSetOutput(State, (ULONG)(Output - State->Outputs), Output);
     return STATUS_SUCCESS;
 }
 
@@ -177,6 +180,7 @@ W32kReleaseGpuOutputs(
         ASSERT(Output->Window == 0 || Output->Owner.Generation != 0);
         if (Output->Owner.Generation == 0 || Output->Owner.ProcessId != ProcessId)
             continue;
+        W32kFlipSetOutput(State, Index, NULL);
         Output->Window = 0;
         Output->Width = 0;
         Output->Height = 0;

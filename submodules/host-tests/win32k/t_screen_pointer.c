@@ -9,6 +9,7 @@
 #include <hostrt.h>
 #include <string.h>
 #include "session.h"
+#include "flipcalls.h"
 
 #define MASK_ONE ((HBITMAP)(ULONG_PTR)0x4004)
 #define COLOR_ONE ((HBITMAP)(ULONG_PTR)0x4008)
