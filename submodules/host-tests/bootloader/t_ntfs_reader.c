@@ -34,6 +34,9 @@ static UCHAR Pristine[IMAGE_SIZE];
 static ULONG Cluster, RecordSize, Stride;
 static long Allocations;
 static int Checks, Failures;
+static BOOLEAN CdfsImageFileSeen;
+static ULONGLONG CdfsImageFileSize;
+static UCHAR CdfsImageFileData[16];
 
 #define CHECK(Condition, ...) \
     do { Checks++; if (!(Condition)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); Failures++; } } while (0)
@@ -52,7 +55,14 @@ PVOID FwAllocatePages(SIZE_T Size) { return FwAllocate(Size); }
 VOID FwFreePages(PVOID Memory, SIZE_T Size) { (void)Size; FwFree(Memory); }
 BOOLEAN ExFatMount(PDK_DEVICE Device) { (void)Device; return FALSE; }
 BOOLEAN CdfsMount(PDK_DEVICE Device) { (void)Device; return FALSE; }
-BOOLEAN CdfsMountFile(PVOID File, ULONGLONG Size) { (void)File; (void)Size; return FALSE; }
+BOOLEAN CdfsMountFile(PVOID File, ULONGLONG Size)
+{
+    CdfsImageFileSeen = TRUE;
+    CdfsImageFileSize = Size;
+    if (Size <= sizeof(CdfsImageFileData))
+        (void)FsReadFileAt(File, 0, CdfsImageFileData, (ULONG)Size);
+    return FALSE;
+}
 BOOLEAN ExFatIsExFat(VOID) { return FALSE; }
 PVOID ExFatReadFile(PCSTR Path, PULONG Size) { (void)Path; *Size = 0; return NULL; }
 PVOID CdfsReadFile(PCSTR Path, PULONG Size) { (void)Path; *Size = 0; return NULL; }
@@ -472,6 +482,35 @@ static void UnicodePath(void)
     CHECK(Allocations == 0, "%ld allocations left after a Unicode path", Allocations);
 }
 
+static void UnicodeImagePath(void)
+{
+    static const UCHAR Expected[] = "unicode";
+    ULONG Size;
+    DK_DEVICE Device = {Image, 0, IMAGE_SIZE, 512, NULL};
+    DK_DEVICE Reset = {NULL, 1, 0, 512, NULL};
+
+    Simple();
+    StartRecord(8, 0);
+    AddResident(8, TYPE_DATA, "", Expected, sizeof(Expected) - 1);
+    {
+        UCHAR Entries[256];
+        ULONG Length = AddWideEntry(Entries, L"Caf\u00E9", 8, -1);
+        Length += AddWideEntry(Entries + Length, NULL, 0, -1);
+        SetRoot(Entries, Length);
+    }
+    Seal();
+
+    CdfsImageFileSeen = FALSE;
+    CdfsImageFileSize = 0;
+    memset(CdfsImageFileData, 0, sizeof(CdfsImageFileData));
+    (void)FsReadImageFile(&Device, L"\\caf\u00E9", L"\\x", &Size);
+    CHECK(CdfsImageFileSeen && CdfsImageFileSize == sizeof(Expected) - 1 &&
+          memcmp(CdfsImageFileData, Expected, sizeof(Expected) - 1) == 0,
+          "a non-ASCII outer image path did not pass its stream to CDFS");
+    FsReadFile(&Reset, L"", &Size);
+    CHECK(Allocations == 0, "%ld allocations left after a Unicode image path", Allocations);
+}
+
 static void SplitStream(ULONG SecondVcn, unsigned Base, unsigned ListedSequence)
 {
     static const RUN First[] = {{2, DATA_CLUSTER}, {0, 0}}, Second[] = {{2, DATA_CLUSTER + 5}, {0, 0}};
@@ -728,6 +767,7 @@ int main(void)
     Extents();
     ManyExtents();
     UnicodePath();
+    UnicodeImagePath();
     Splits();
     Mirror();
     Descent();

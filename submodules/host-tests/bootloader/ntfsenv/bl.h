@@ -64,6 +64,8 @@ VOID FwFree(PVOID Memory);
 PVOID FwAllocatePages(SIZE_T Size);
 VOID FwFreePages(PVOID Memory, SIZE_T Size);
 PVOID FsReadFile(PDK_DEVICE Device, PCWSTR Path, PULONG Size);
+PVOID FsReadImageFile(PDK_DEVICE Parent, PCWSTR ImagePath, PCWSTR Path, PULONG Size);
+BOOLEAN FsReadFileAt(PVOID File, ULONGLONG Offset, PVOID Buffer, ULONG Length);
 BOOLEAN ExFatMount(PDK_DEVICE Device);
 BOOLEAN CdfsMount(PDK_DEVICE Device);
 BOOLEAN CdfsMountFile(PVOID File, ULONGLONG Size);
