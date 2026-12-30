@@ -17,8 +17,9 @@ typedef struct
 {
     DWORD dwForwardDest, dwForwardNextHop, dwForwardIfIndex, dwForwardMetric1;
     struct { DWORD dwForwardType; } u1;
+    DWORD dwForwardMask;
 } MIB_IPFORWARDROW;
-typedef struct { DWORD dwNumEntries; MIB_IPFORWARDROW table[4]; } MIB_IPFORWARDTABLE;
+typedef struct { DWORD dwNumEntries; MIB_IPFORWARDROW table[5]; } MIB_IPFORWARDTABLE;
 typedef struct { DWORD Family, InterfaceIndex, Metric; } MIB_IPINTERFACE_ROW;
 typedef struct { DWORD IpAddress; } IP_ADDR;
 typedef struct { DWORD Index; IP_ADDR *NewGw; } AdapterSettings;
@@ -86,7 +87,7 @@ static DWORD CreateIpForwardEntry(const MIB_IPFORWARDROW *Row)
             return ERROR_OBJECT_ALREADY_EXISTS;
         }
     }
-    assert(Routes.dwNumEntries < 4);
+    assert(Routes.dwNumEntries < 5);
     Routes.table[Routes.dwNumEntries++] = *Row;
     return NO_ERROR;
 }
@@ -110,7 +111,8 @@ static const MIB_IPFORWARDROW *FindDefault(DWORD Adapter)
 {
     for (DWORD Index = 0; Index < Routes.dwNumEntries; Index++)
     {
-        if (Routes.table[Index].dwForwardIfIndex == Adapter && !Routes.table[Index].dwForwardDest)
+        if (Routes.table[Index].dwForwardIfIndex == Adapter && !Routes.table[Index].dwForwardDest &&
+            !Routes.table[Index].dwForwardMask)
             return &Routes.table[Index];
     }
     return NULL;
@@ -140,6 +142,35 @@ static DWORD Replace(const AdapterSettings *Adapter, DWORD ExpectedLoss)
     assert(Loss == ExpectedLoss);
     assert(!Duplicates);
     return Error;
+}
+
+static void TestOtherPrefixes(AdapterSettings *Adapter)
+{
+    IP_ADDR *Gateway = Adapter->NewGw;
+    MIB_IPFORWARDTABLE Expected;
+
+    for (DWORD Length = 1; Length <= 32; Length++)
+    {
+        const MIB_IPFORWARDROW Other = { 0, 4, ADAPTER, 27, { 0 }, htonl(~0u << (32 - Length)) };
+        const MIB_IPFORWARDTABLE Alone = { 1, { Other } };
+        const MIB_IPFORWARDTABLE Both = { 2, { Other, { 0, 1, ADAPTER, 26 } } };
+
+        for (int Default = 0; Default < 2; Default++)
+        {
+            Expected = Alone;
+            Routes = Default ? Both : Alone;
+            Adapter->NewGw = NULL;
+            assert(Replace(Adapter, NO_ERROR) == NO_ERROR);
+            assert(HasRoutes(&Expected));
+
+            Routes = Default ? Both : Alone;
+            Adapter->NewGw = Gateway;
+            Expected.dwNumEntries = 2;
+            Expected.table[1] = (MIB_IPFORWARDROW){ 0, htonl(Gateway->IpAddress), ADAPTER, INTERFACE_METRIC + 1 };
+            assert(Replace(Adapter, NO_ERROR) == NO_ERROR);
+            assert(HasRoutes(&Expected));
+        }
+    }
 }
 
 static void TestFailures(const AdapterSettings *Adapter)
@@ -213,6 +244,7 @@ int main(void)
     assert(FindDefault(ADAPTER)->dwForwardMetric1 == INTERFACE_METRIC + 1);
 
     TestFailures(&Adapter);
+    TestOtherPrefixes(&Adapter);
 
     Routes = Before;
     Adapter.NewGw = NULL;

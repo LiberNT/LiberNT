@@ -3438,7 +3438,7 @@ ReplaceDefaultRoute(
     for (Index = 0; Index < Count && Error == NO_ERROR; Index++)
     {
         pRow = &pTable->table[Index];
-        if (pRow->dwForwardIfIndex != pAdapter->Index || pRow->dwForwardDest != 0)
+        if (pRow->dwForwardIfIndex != pAdapter->Index || pRow->dwForwardDest != 0 || pRow->dwForwardMask != 0)
             continue;
         Error = DeleteIpForwardEntry(pRow);
         if (Error == NO_ERROR)
