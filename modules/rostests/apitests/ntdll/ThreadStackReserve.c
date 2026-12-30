@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The size of a thread stack that is asked for as a reservation, and the right a caller needs to get one
+ * PURPOSE:     The size of a thread stack that is asked for as a reservation, and the right and the flags a caller needs to
+ *              get one
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -85,6 +86,31 @@ static VOID TestProcessAccess(VOID)
     TestCreate((HANDLE)(LONG_PTR)(LONG)0x80000004, TooLarge, STATUS_INVALID_HANDLE, "kernel handle");
 }
 
+static VOID TestCreateFlags(VOID)
+{
+    static const ULONG Flags[] = { 0x80, 0x81, 0x100, 0x80000000, 0xFFFFFF80 };
+    HANDLE Thread;
+    NTSTATUS Status;
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Flags); i++)
+    {
+        Thread = NULL;
+        Status = NtCreateThreadEx(&Thread, THREAD_ALL_ACCESS, NULL, NtCurrentProcess(), (PVOID)NativeRoutine, NULL,
+                                  Flags[i], 0, 0, 0, NULL);
+        ok(Status == STATUS_INVALID_PARAMETER_7, "flags %lx: status %lx\n", Flags[i], Status);
+        ok(Thread == NULL, "flags %lx: thread %p\n", Flags[i], Thread);
+        if (NT_SUCCESS(Status) && Thread != NULL)
+        {
+            WaitForSingleObject(Thread, INFINITE);
+            CloseHandle(Thread);
+        }
+
+        Status = NtCreateThreadEx((PHANDLE)1, THREAD_ALL_ACCESS, NULL, NULL, NULL, NULL, Flags[i], 0, 0, 0, NULL);
+        ok(Status == STATUS_INVALID_PARAMETER_7, "flags %lx, no handle and no process: status %lx\n", Flags[i], Status);
+    }
+}
+
 START_TEST(ThreadStackReserve)
 {
     static const ULONGLONG Sizes[] = { 0x200000, 0x210000, 0x100000000, 0x100010000, 0x300200000, 0x20000000000 };
@@ -120,4 +146,5 @@ START_TEST(ThreadStackReserve)
     }
 
     TestProcessAccess();
+    TestCreateFlags();
 }

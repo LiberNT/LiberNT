@@ -19,6 +19,8 @@
 
 #define PSP_MINIMUM_INITIAL_STACK_RESERVE 0x40000
 
+#define PSP_CREATE_THREAD_FLAGS 0x7F
+
 /* How many attributes one creation may carry */
 #define PSP_MAX_ATTRIBUTES 32
 

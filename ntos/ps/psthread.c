@@ -1053,6 +1053,8 @@ NtCreateThreadEx(
 
     PAGED_CODE();
 
+    if ((CreateFlags & ~PSP_CREATE_THREAD_FLAGS) != 0) return STATUS_INVALID_PARAMETER_7;
+
     if (PreviousMode != KernelMode)
     {
         _SEH2_TRY
