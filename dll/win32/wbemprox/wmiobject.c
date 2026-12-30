@@ -1779,35 +1779,44 @@ static HRESULT WINAPI
 WmiObject_GetObjectText(IWbemClassObject *Iface, LONG Flags, BSTR *Result)
 {
     WMI_OBJECT *Object = WmiObjectFromIface(Iface);
-    WCHAR *Text = _wcsdup(L""), Line[512];
     SIZE_T Length = 0;
+    WCHAR *Text;
     ULONG Index;
 
     if (!Result)
         return WBEM_E_INVALID_PARAMETER;
+    Text = _wcsdup(Object->Genus == WBEM_GENUS_CLASS ? L"class " : L"instance of ");
+    if (Text)
+        Length = wcslen(Text);
+    WmiTextAppend(&Text, &Length, Object->Class ? Object->Class : L"");
     if (Object->Genus == WBEM_GENUS_CLASS)
     {
-        swprintf(Line, ARRAYSIZE(Line), L"class %ls%ls%ls\n{\n", Object->Class ? Object->Class : L"",
-                 Object->Super ? L" : " : L"", Object->Super ? Object->Super : L"");
-        WmiTextAppend(&Text, &Length, Line);
+        if (Object->Super)
+        {
+            WmiTextAppend(&Text, &Length, L" : ");
+            WmiTextAppend(&Text, &Length, Object->Super);
+        }
+        WmiTextAppend(&Text, &Length, L"\n{\n");
         for (Index = 0; Index < Object->PropertyCount; Index++)
         {
             WMI_PROPERTY *Property = &Object->Properties[Index];
 
             if (WmiPropertyFlavor(Object, Property) != WBEM_FLAVOR_ORIGIN_LOCAL)
                 continue;
-            swprintf(Line, ARRAYSIZE(Line), L"\t%ls %ls%ls;\n", WmiTypeName(Property->Type), Property->Name,
-                     (Property->Type & CIM_FLAG_ARRAY) ? L"[]" : L"");
-            WmiTextAppend(&Text, &Length, Line);
+            WmiTextAppend(&Text, &Length, L"\t");
+            WmiTextAppend(&Text, &Length, WmiTypeName(Property->Type));
+            WmiTextAppend(&Text, &Length, L" ");
+            WmiTextAppend(&Text, &Length, Property->Name);
+            WmiTextAppend(&Text, &Length, (Property->Type & CIM_FLAG_ARRAY) ? L"[];\n" : L";\n");
         }
     }
     else
     {
-        swprintf(Line, ARRAYSIZE(Line), L"instance of %ls\n{\n", Object->Class ? Object->Class : L"");
-        WmiTextAppend(&Text, &Length, Line);
+        WmiTextAppend(&Text, &Length, L"\n{\n");
         for (Index = 0; Index < Object->PropertyCount; Index++)
         {
             WMI_PROPERTY *Property = &Object->Properties[Index];
+            BOOL Quoted = Property->Type == CIM_STRING || Property->Type == CIM_DATETIME;
             VARIANT Converted;
 
             if (V_VT(&Property->Value) == VT_NULL || (V_VT(&Property->Value) & VT_ARRAY) ||
@@ -1816,10 +1825,12 @@ WmiObject_GetObjectText(IWbemClassObject *Iface, LONG Flags, BSTR *Result)
             VariantInit(&Converted);
             if (FAILED(VariantChangeType(&Converted, &Property->Value, 0, VT_BSTR)))
                 continue;
-            swprintf(Line, ARRAYSIZE(Line), Property->Type == CIM_STRING || Property->Type == CIM_DATETIME ?
-                     L"\t%ls = \"%ls\";\n" : L"\t%ls = %ls;\n", Property->Name, V_BSTR(&Converted));
+            WmiTextAppend(&Text, &Length, L"\t");
+            WmiTextAppend(&Text, &Length, Property->Name);
+            WmiTextAppend(&Text, &Length, Quoted ? L" = \"" : L" = ");
+            WmiTextAppend(&Text, &Length, V_BSTR(&Converted) ? V_BSTR(&Converted) : L"");
+            WmiTextAppend(&Text, &Length, Quoted ? L"\";\n" : L";\n");
             VariantClear(&Converted);
-            WmiTextAppend(&Text, &Length, Line);
         }
     }
     WmiTextAppend(&Text, &Length, L"};\n");

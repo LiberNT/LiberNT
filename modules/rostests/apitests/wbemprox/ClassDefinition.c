@@ -9,13 +9,30 @@
 
 static
 void
+CheckObjectText(IWbemClassObject *Object, const WCHAR *Name, const WCHAR *Start, const WCHAR *Part)
+{
+    BSTR Text = NULL;
+    HRESULT hr;
+
+    hr = IWbemClassObject_GetObjectText(Object, 0, NULL);
+    ok(hr == WBEM_E_INVALID_PARAMETER, "%ls: GetObjectText without a result returned 0x%08lx\n", Name, hr);
+    hr = IWbemClassObject_GetObjectText(Object, 0, &Text);
+    ok(hr == S_OK, "%ls: GetObjectText returned 0x%08lx\n", Name, hr);
+    ok(Text && wcsstr(Text, Start), "%ls: the text does not name the object\n", Name);
+    ok(Text && wcsstr(Text, Part), "%ls: the text has no complete %.32ls\n", Name, Part);
+    SysFreeString(Text);
+}
+
+static
+void
 CheckClass(IWbemServices *Services, const WCHAR *Name, const WCHAR *Key)
 {
     IWbemClassObject *Class = NULL, *Instance = NULL;
     LONG Count = 0, Expected;
     CIMTYPE Type;
-    WCHAR Text[128];
+    WCHAR Text[128], Long[700], Assignment[800];
     VARIANT Value;
+    ULONG Index;
     HRESULT hr;
     BSTR Property;
 
@@ -55,9 +72,19 @@ CheckClass(IWbemServices *Services, const WCHAR *Name, const WCHAR *Key)
         ok(hr == S_OK, "%ls: Put returned 0x%08lx\n", Name, hr);
         VariantClear(&Value);
         WmiCheckString(Instance, Key, L"a key");
+        swprintf(Text, ARRAYSIZE(Text), L"instance of %ls", Name);
+        for (Index = 0; Index < ARRAYSIZE(Long) - 1; Index++)
+            Long[Index] = L'k';
+        Long[Index] = 0;
+        hr = WmiPutString(Instance, Key, Long);
+        ok(hr == S_OK, "%ls: Put of a long key returned 0x%08lx\n", Name, hr);
+        swprintf(Assignment, ARRAYSIZE(Assignment), L"%ls = \"%ls\";\n", Key, Long);
+        CheckObjectText(Instance, Name, Text, Assignment);
         IWbemClassObject_Release(Instance);
     }
     WmiCheckEmpty(Class, Key, CIM_STRING);
+    swprintf(Text, ARRAYSIZE(Text), L"class %ls", Name);
+    CheckObjectText(Class, Name, Text, Key);
     IWbemClassObject_Release(Class);
 }
 
