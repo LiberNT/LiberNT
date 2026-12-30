@@ -1417,7 +1417,6 @@ public:
     ID3D11Resource *tile_pool = NULL;
     HANDLE pending_release = NULL;
     HANDLE pending_scanout = NULL;
-    bool pending_any = false;
     NativeSwapChain *chain = NULL; /* the swap chain owning this back buffer, guarded by the device lock */
     explicit NativeTexture2D(NativeDevice *d)
         : NativeChild(d), runtime_handle(d->AllocateResourceIdentity()), dxgi_resource(this, d, &usage),
@@ -4331,18 +4330,13 @@ static NativeTexture2D *NativeTexture(ID3D11Resource *resource, NativeDevice *de
     return same ? static_cast<NativeTexture2D *>(static_cast<ID3D11Texture2D *>(resource)) : NULL;
 }
 
-static void NativeWaitForAnyBuffer(NativeTexture2D *texture);
-
 static void NativeWaitPendingRelease(NativeTexture2D *texture)
 {
     if (!texture || !texture->pending_release) return;
-    const bool any = texture->pending_any && texture->chain;
-    texture->pending_any = false;
-    if (any) NativeWaitForAnyBuffer(texture);
-    else WaitForSingleObject(texture->pending_release, texture->pending_scanout ? INFINITE : 5000);
+    WaitForSingleObject(texture->pending_release, texture->pending_scanout ? INFINITE : 5000);
     if (texture->pending_scanout)
     {
-        if (!any) WaitForSingleObject(texture->pending_scanout, INFINITE);
+        WaitForSingleObject(texture->pending_scanout, INFINITE);
         CloseHandle(texture->pending_scanout);
         texture->pending_scanout = NULL;
     }
@@ -8938,8 +8932,7 @@ public:
     HRESULT CropSource(NativeTexture2D *texture, NativeTexture2D **region);
     HANDLE BusyEvent(NativeTexture2D *texture);
     bool Released(NativeTexture2D *texture) { return !BusyEvent(texture); }
-    bool TakeFreeBuffer(HANDLE (&busy)[16], UINT *waiting);
-    void WaitForAnyBuffer();
+    HRESULT TakeFreeBuffer(DWORD timeout);
     HRESULT WaitForRelease(NativeTexture2D *texture);
     bool AllReleased(DWORD timeout);
     void CloseReleaseEvents();
@@ -9707,51 +9700,41 @@ HANDLE NativeSwapChain::BusyEvent(NativeTexture2D *texture)
     return scanout && WaitForSingleObject(scanout, 0) != WAIT_OBJECT_0 ? scanout : NULL;
 }
 
-/* Makes a free buffer the back buffer. Without one, busy holds an event of each buffer that can still come back. */
-bool NativeSwapChain::TakeFreeBuffer(HANDLE (&busy)[16], UINT *waiting)
+/* Makes the first buffer that is free the back buffer, or returns S_FALSE when none comes back in time.
+ * Only Present may call this: later the application can have drawn into the back buffer already. */
+HRESULT NativeSwapChain::TakeFreeBuffer(DWORD timeout)
 {
     const UINT count = desc.BufferCount + spare;
     assert(count > 2);
     assert(count <= ARRAYSIZE(buffers));
-    *waiting = 0;
-    for (UINT k = 0; k < count; ++k)
+    for (;;)
     {
-        if (k == desc.BufferCount - 1) continue;
-        if (HANDLE event = BusyEvent(buffers[k]))
+        HANDLE busy[ARRAYSIZE(buffers)];
+        UINT waiting = 0;
+        for (UINT k = 0; k < count; ++k)
         {
-            busy[(*waiting)++] = event;
-            continue;
+            if (k == desc.BufferCount - 1) continue;
+            if (HANDLE event = BusyEvent(buffers[k]))
+            {
+                busy[waiting++] = event;
+                continue;
+            }
+            if (!k) return S_OK;
+            DXGI_DDI_HRESOURCE pair_res[2] = {
+                reinterpret_cast<DXGI_DDI_HRESOURCE>(buffers[0]->handle.pDrvPrivate),
+                reinterpret_cast<DXGI_DDI_HRESOURCE>(buffers[k]->handle.pDrvPrivate)
+            };
+            HANDLE pair_rt[2] = { buffers[0]->runtime_handle.handle, buffers[k]->runtime_handle.handle };
+            DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES swap_pair = {
+                reinterpret_cast<DXGI_DDI_HDEVICE>(device->driver_device.pDrvPrivate), pair_res, 2 };
+            HRESULT hr = device->dxgi_functions.pfnRotateResourceIdentities(&swap_pair);
+            if (SUCCEEDED(hr)) hr = device->rotate_resources(device->runtime_device, pair_rt, 2);
+            if (FAILED(hr)) device->removed.Set(DXGI_ERROR_DRIVER_INTERNAL_ERROR);
+            return hr;
         }
-        if (!k) return true;
-        DXGI_DDI_HRESOURCE pair_res[2] = {
-            reinterpret_cast<DXGI_DDI_HRESOURCE>(buffers[0]->handle.pDrvPrivate),
-            reinterpret_cast<DXGI_DDI_HRESOURCE>(buffers[k]->handle.pDrvPrivate)
-        };
-        HANDLE pair_rt[2] = { buffers[0]->runtime_handle.handle, buffers[k]->runtime_handle.handle };
-        DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES swap_pair = {
-            reinterpret_cast<DXGI_DDI_HDEVICE>(device->driver_device.pDrvPrivate), pair_res, 2 };
-        return SUCCEEDED(device->dxgi_functions.pfnRotateResourceIdentities(&swap_pair)) &&
-               SUCCEEDED(device->rotate_resources(device->runtime_device, pair_rt, 2));
-    }
-    return false;
-}
-
-void NativeSwapChain::WaitForAnyBuffer()
-{
-    HANDLE busy[16];
-    UINT waiting;
-    while (!TakeFreeBuffer(busy, &waiting))
-    {
         assert(waiting);
-        const DWORD result = WaitForMultipleObjects(waiting, busy, FALSE, primaries.Count ? INFINITE : 5000);
-        if (result >= WAIT_OBJECT_0 + waiting) return;
+        if (!timeout || WaitForMultipleObjects(waiting, busy, FALSE, timeout) >= WAIT_OBJECT_0 + waiting) return S_FALSE;
     }
-}
-
-static void NativeWaitForAnyBuffer(NativeTexture2D *texture)
-{
-    assert(texture->chain);
-    texture->chain->WaitForAnyBuffer();
 }
 
 HRESULT NativeSwapChain::WaitForRelease(NativeTexture2D *texture)
@@ -11882,12 +11865,10 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
                 primary_in_flight[primary_slot] = false;
             }
         }
-        const bool any = TakesAnyBuffer(interval) && desc.BufferCount + spare > 2;
-        if (any)
+        if (TakesAnyBuffer(interval) && desc.BufferCount + spare > 2)
         {
-            HANDLE busy[16];
-            UINT waiting;
-            (void)TakeFreeBuffer(busy, &waiting);
+            hr = TakeFreeBuffer((flags & DXGI_PRESENT_DO_NOT_WAIT) ? 0 : 5000);
+            if (FAILED(hr)) return hr;
         }
         back_damage[back_presents++ % ARRAYSIZE(back_damage)] = NativePresentDamage(desc, parameters);
         /* The application renders into the new back buffer once Present
@@ -11904,10 +11885,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
                 if ((!scanout || DuplicateHandle(GetCurrentProcess(), scanout, GetCurrentProcess(), &buffers[0]->pending_scanout,
                         SYNCHRONIZE, FALSE, 0)) && DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(),
                         &buffers[0]->pending_release, SYNCHRONIZE, FALSE, 0))
-                {
-                    buffers[0]->pending_any = any;
                     InterlockedIncrement(&device->pending_releases);
-                }
                 else
                 {
                     if (buffers[0]->pending_scanout)
