@@ -442,6 +442,11 @@ BOOL WINAPI GetPointerInfo(UINT32 id, POINTER_INFO *info)
 
     TRACE( "id %d, info %p\n", id, info );
 
+    if (!info)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
     return NtUserGetPointerInfoList( id, PT_POINTER, 0, 0, sizeof(*info), &count, &count, info );
 }
 
