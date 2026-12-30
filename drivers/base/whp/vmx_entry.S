@@ -148,7 +148,7 @@ WhpVmxLoad:
 PUBLIC WhpVmxInvalidate
 WhpVmxInvalidate:
     /* INVEPT RCX, [RDX]. The descriptor is 16 bytes. */
-    .byte 0x66, 0x0f, 0x38, 0x80, 0x0a
+    .byte HEX(66), HEX(0f), HEX(38), HEX(80), HEX(0a)
     setbe al
     ret
 

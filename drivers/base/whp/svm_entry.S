@@ -37,11 +37,11 @@ PUBLIC WhpSvmEnter
     /* Save inputs in the caller's home area above the eight saved registers. */
     mov [rsp + 72], rcx
     mov [rsp + 80], r8
-    .byte 0x0f, 0x01, 0xdd /* CLGI */
+    .byte HEX(0f), HEX(01), HEX(dd) /* CLGI */
     mov rax, r8
-    .byte 0x0f, 0x01, 0xdb /* VMSAVE RAX: save FS, GS, TR, LDTR and syscall state */
+    .byte HEX(0f), HEX(01), HEX(db) /* VMSAVE RAX: save FS, GS, TR, LDTR and syscall state */
     mov rax, rdx
-    .byte 0x0f, 0x01, 0xda /* VMLOAD RAX: load corresponding guest state */
+    .byte HEX(0f), HEX(01), HEX(da) /* VMLOAD RAX: load corresponding guest state */
     mov rdx, [rcx + 32]
     mov rbx, [rcx + 48]
     mov rbp, [rcx + 80]
@@ -57,10 +57,10 @@ PUBLIC WhpSvmEnter
     mov r15, [rcx + 240]
     mov rcx, [rcx + 16]
 
-    .byte 0x0f, 0x01, 0xd8 /* VMRUN RAX: host RAX and RSP restored on VMEXIT */
-    .byte 0x0f, 0x01, 0xdb /* VMSAVE RAX: save remaining guest state */
+    .byte HEX(0f), HEX(01), HEX(d8) /* VMRUN RAX: host RAX and RSP restored on VMEXIT */
+    .byte HEX(0f), HEX(01), HEX(db) /* VMSAVE RAX: save remaining guest state */
     mov rax, [rsp + 80]
-    .byte 0x0f, 0x01, 0xda /* VMLOAD RAX: restore remaining host state */
+    .byte HEX(0f), HEX(01), HEX(da) /* VMLOAD RAX: restore remaining host state */
 
     mov rax, [rsp + 72]
     mov [rax + 16], rcx
@@ -79,7 +79,7 @@ PUBLIC WhpSvmEnter
     mov [rax + 240], r15
 
     cli /* The caller restores host flags after restoring CPU state. */
-    .byte 0x0f, 0x01, 0xdc /* STGI */
+    .byte HEX(0f), HEX(01), HEX(dc) /* STGI */
     pop r15
     pop r14
     pop r13
