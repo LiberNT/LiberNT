@@ -1974,7 +1974,7 @@ LxUnixRecvInternal(
     PLX_IOVEC Vectors;
     ULONG64 Total, Done = 0;
     ULONG OutFlags = 0;
-    LONG64 Result;
+    LONG64 Result, Deadline = 0;
     LARGE_INTEGER Timeout;
 
     Result = LxSocketGatherIov(Header, KernelIov, &Vectors, &Total);
@@ -1987,6 +1987,8 @@ LxUnixRecvInternal(
         return -LX_ENOTCONN;
     }
 
+    if (Socket->RecvTimeout != 0)
+        Deadline = (LONG64)KeQueryInterruptTime() + Socket->RecvTimeout;
     KeWaitForSingleObject(&Socket->ReceiveLock, Executive, KernelMode, FALSE, NULL);
     for (;;)
     {
@@ -2107,16 +2109,17 @@ LxUnixRecvInternal(
         }
         LxUnixUnlock(Socket);
 
-        if (Eof || (Done != 0))
+        if (Eof || ((Done != 0) && !(Options & LX_MSG_WAITALL)))
             break;
-        if (NonBlock)
+        if (Deadline != 0)
+            Timeout.QuadPart = (LONG64)KeQueryInterruptTime() - Deadline;
+        if (NonBlock || ((Deadline != 0) && (Timeout.QuadPart >= 0)))
         {
             Result = -LX_EAGAIN;
             break;
         }
-        Timeout.QuadPart = -Socket->RecvTimeout;
         KeSetEvent(&Socket->ReceiveLock, IO_NO_INCREMENT, FALSE);
-        Result = LxWaitHead(&Socket->Poll, LxUnixRecvReady, Socket, (Socket->RecvTimeout != 0) ? &Timeout : NULL);
+        Result = LxWaitHead(&Socket->Poll, LxUnixRecvReady, Socket, (Deadline != 0) ? &Timeout : NULL);
         KeWaitForSingleObject(&Socket->ReceiveLock, Executive, KernelMode, FALSE, NULL);
         if (Result != 0)
             break;
