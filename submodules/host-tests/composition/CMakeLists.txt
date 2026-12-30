@@ -13,6 +13,8 @@ host_c_test(NAME composition.display_change_loss SOURCE t_display_change_loss.c 
             INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${LIBERNT_BINARY_DIR}/sdk/include/dxsdk)
 host_c_test(NAME composition.display_change_redraw SOURCE t_display_change_redraw.c COMPONENT win32k
             INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${LIBERNT_BINARY_DIR}/sdk/include/dxsdk)
+host_c_test(NAME composition.display_change_read SOURCE t_display_change_read.c COMPONENT win32k
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${LIBERNT_BINARY_DIR}/sdk/include/dxsdk)
 host_c_test(NAME composition.gdi_blt_via_gdi SOURCE t_gdi_blt_via_gdi.c COMPONENT win32k
             INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${LIBERNT_BINARY_DIR}/sdk/include/dxsdk)
 host_c_test(NAME composition.foreign_surface SOURCE t_foreign_surface.cpp COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread
