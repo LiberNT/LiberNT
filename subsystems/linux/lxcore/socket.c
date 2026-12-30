@@ -42,6 +42,7 @@ struct _LX_UNIX_SOCKET
 {
     volatile LONG RefCount;
     KEVENT Lock;
+    KEVENT BindLock;
     ULONG Type;
     ULONG State;
     PLX_UNIX_SOCKET Peer;
@@ -171,6 +172,7 @@ LxUnixCreate(
         return NULL;
     Socket->RefCount = 1;
     KeInitializeEvent(&Socket->Lock, SynchronizationEvent, TRUE);
+    KeInitializeEvent(&Socket->BindLock, SynchronizationEvent, TRUE);
     Socket->Type = Type;
     InitializeListHead(&Socket->RecvQueue);
     InitializeListHead(&Socket->Backlog);
@@ -950,11 +952,9 @@ LX_SYSCALL(LxSysBind)
     Result = LxUnixParseAddress(Call->Args[1], (ULONG)Call->Args[2], &Address);
     if (Result == 0)
     {
-        LxUnixLock(Socket);
-        Result = (Socket->Bound) ? -LX_EINVAL : 0;
-        LxUnixUnlock(Socket);
-        if (Result == 0)
-            Result = LxUnixBindAddress(Call->Process, Socket, &Address);
+        KeWaitForSingleObject(&Socket->BindLock, Executive, KernelMode, FALSE, NULL);
+        Result = LxUnixBindAddress(Call->Process, Socket, &Address);
+        KeSetEvent(&Socket->BindLock, IO_NO_INCREMENT, FALSE);
     }
     LxFileDereference(File);
     return Result;
