@@ -127,6 +127,7 @@ struct preproc_ctx
 
     bool last_was_newline;
     bool last_was_defined;
+    bool end_of_input;
 
     bool error;
 };

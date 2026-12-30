@@ -373,7 +373,7 @@ UasResponseSucceeded(
 
     if (Length < UAS_RESPONSE_IU_SIZE || Iu[0] != UAS_IU_RESPONSE || UasIuTag(Iu) != Task->Tag)
         return FALSE;
-    if (Iu[7] != UAS_RC_TMF_COMPLETE && Iu[7] != UAS_RC_TMF_SUCCEEDED)
+    if (!UasTmfSucceeded(Iu[7]))
     {
         DPRINT1("lntuas: task management function %x was answered with response code %x\n", Task->CommandIu[4],
                 Iu[7]);

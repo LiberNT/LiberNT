@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Εμφάνιση Γρήγορης πρόσβασης"
     IDS_CAB_TITLE "Εξερεύνηση αρχείων"
     IDS_CAB_TITLE_FORMAT "%s - Εξερεύνηση αρχείων"
+    IDS_CAB_HOME "Αρχική"
+    IDS_CAB_PINNED "Καρφιτσωμένα"
+    IDS_CAB_LOCATION "Τοποθεσία"
+    IDS_CAB_NEW_FOLDER "Νέος φάκελος"
 END

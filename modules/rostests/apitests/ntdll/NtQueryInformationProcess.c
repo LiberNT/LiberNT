@@ -756,6 +756,125 @@ Test_ProcessVmCounters(void)
     VirtualFree(Touched, 0, MEM_RELEASE);
 }
 
+static
+void
+Test_ProcessCommandLineSuspended(void)
+{
+    WCHAR CommandLine[MAX_PATH + 64], Expected[MAX_PATH + 64];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    PUNICODE_STRING Info;
+    ULONG Size = 0, ReturnLength = 0;
+    NTSTATUS Status;
+
+    GetSystemDirectoryW(CommandLine, MAX_PATH);
+    wcscat(CommandLine, L"\\cmd.exe /d /c \"rem  suspended command line\" x");
+    wcscpy(Expected, CommandLine);
+    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, NULL, NULL,
+                        &Startup, &Process))
+    {
+        skip("CreateProcessW failed with %lu\n", GetLastError());
+        return;
+    }
+
+    {
+        PROCESS_BASIC_INFORMATION Basic;
+        PRTL_USER_PROCESS_PARAMETERS Remote = NULL;
+        RTL_USER_PROCESS_PARAMETERS Parameters;
+
+        Status = NtQueryInformationProcess(Process.hProcess, ProcessBasicInformation, &Basic, sizeof(Basic), NULL);
+        ok_hex(Status, STATUS_SUCCESS);
+        ok(ReadProcessMemory(Process.hProcess, &Basic.PebBaseAddress->ProcessParameters, &Remote, sizeof(Remote), NULL),
+           "Reading the PEB failed with %lu\n", GetLastError());
+        ok(ReadProcessMemory(Process.hProcess, Remote, &Parameters, sizeof(Parameters), NULL),
+           "Reading the parameters failed with %lu\n", GetLastError());
+        ok(Parameters.Flags & RTL_USER_PROCESS_PARAMETERS_NORMALIZED, "Flags are 0x%lx\n", Parameters.Flags);
+        ok((ULONG_PTR)Parameters.CommandLine.Buffer >= (ULONG_PTR)Remote &&
+           (ULONG_PTR)Parameters.CommandLine.Buffer < (ULONG_PTR)Remote + Parameters.Length,
+           "CommandLine.Buffer is %p, parameters at %p\n", Parameters.CommandLine.Buffer, Remote);
+    }
+
+    Status = NtQueryInformationProcess(Process.hProcess, ProcessCommandLineInformation, NULL, 0, &Size);
+    ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
+    ok(Size == sizeof(UNICODE_STRING) + (wcslen(Expected) + 1) * sizeof(WCHAR),
+       "Size is %lu, expected %Iu\n", Size, sizeof(UNICODE_STRING) + (wcslen(Expected) + 1) * sizeof(WCHAR));
+
+    Info = HeapAlloc(GetProcessHeap(), 0, max(Size, sizeof(UNICODE_STRING)));
+    if (Info)
+    {
+        Status = NtQueryInformationProcess(Process.hProcess, ProcessCommandLineInformation, Info, Size, &ReturnLength);
+        ok_hex(Status, STATUS_SUCCESS);
+        ok_long(ReturnLength, Size);
+        if (NT_SUCCESS(Status))
+        {
+            ok(Info->Length == wcslen(Expected) * sizeof(WCHAR), "Length is %u\n", Info->Length);
+            ok(Info->MaximumLength == Info->Length + sizeof(WCHAR), "MaximumLength is %u\n", Info->MaximumLength);
+            ok(Info->Buffer == (PWCH)(Info + 1), "Buffer is %p, expected %p\n", Info->Buffer, Info + 1);
+            ok(Info->Length == wcslen(Expected) * sizeof(WCHAR) && !memcmp(Info->Buffer, Expected, Info->Length),
+               "Command line is %.*ls\n", Info->Length / (int)sizeof(WCHAR), Info->Buffer);
+        }
+        HeapFree(GetProcessHeap(), 0, Info);
+    }
+
+    TerminateProcess(Process.hProcess, 0);
+    WaitForSingleObject(Process.hProcess, INFINITE);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+}
+
+static
+void
+Test_ProcessDebugObjectHandleReturnLength(void)
+{
+    ULONG_PTR Buffer[2];
+    PUCHAR Bytes = (PUCHAR)Buffer;
+    HANDLE DebugObject;
+    ULONG ReturnLength;
+    NTSTATUS Status;
+
+    /* TODO: pin the 32-bit results against Windows 11 WoW64 */
+    if (ProbeIsWow64())
+    {
+        skip("Debug object return lengths are not pinned under WoW64\n");
+        return;
+    }
+
+    DebugObject = (HANDLE)(ULONG_PTR)0x55;
+    ReturnLength = 0x77;
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, &DebugObject, sizeof(DebugObject), &ReturnLength);
+    ok_hex(Status, STATUS_PORT_NOT_SET);
+    ok(DebugObject == NULL, "plain: handle %p\n", DebugObject);
+    ok_long(ReturnLength, sizeof(HANDLE));
+
+    DebugObject = (HANDLE)(ULONG_PTR)0x55;
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, &DebugObject, sizeof(DebugObject), (PULONG)&DebugObject);
+    ok_hex(Status, STATUS_PORT_NOT_SET);
+    ok(DebugObject == (HANDLE)(ULONG_PTR)sizeof(HANDLE), "overlap: handle %p\n", DebugObject);
+
+    DebugObject = (HANDLE)(ULONG_PTR)0x55;
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, &DebugObject, sizeof(DebugObject), (PULONG)(ULONG_PTR)1);
+    ok_hex(Status, STATUS_ACCESS_VIOLATION);
+    ok(DebugObject == (HANDLE)(ULONG_PTR)0x55, "bad length pointer: handle %p\n", DebugObject);
+
+    Buffer[0] = Buffer[1] = 0x55;
+    ReturnLength = 0x77;
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, Bytes + 1, sizeof(HANDLE), &ReturnLength);
+    ok_hex(Status, STATUS_DATATYPE_MISALIGNMENT);
+    ok_long(ReturnLength, 0x77);
+
+    ReturnLength = 0x77;
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, &DebugObject, 0, &ReturnLength);
+    ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
+    ok_long(ReturnLength, 0x77);
+
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, &DebugObject, 0, (PULONG)(ULONG_PTR)1);
+    ok_hex(Status, STATUS_ACCESS_VIOLATION);
+
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugPort, Buffer, sizeof(ULONG_PTR), (PULONG)Buffer);
+    ok_hex(Status, STATUS_SUCCESS);
+    ok(Buffer[0] == sizeof(ULONG_PTR), "debug port overlap: value %lu\n", (ULONG)Buffer[0]);
+}
+
 START_TEST(NtQueryInformationProcess)
 {
     NTSTATUS Status;
@@ -774,4 +893,6 @@ START_TEST(NtQueryInformationProcess)
     Test_ProcessWx86Information();
     Test_ProcQueryAlignmentProbe();
     Test_ProcessVmCounters();
+    Test_ProcessCommandLineSuspended();
+    Test_ProcessDebugObjectHandleReturnLength();
 }

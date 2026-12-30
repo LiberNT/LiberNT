@@ -12,6 +12,7 @@
 #define CMP_KEY_NAME_MAX         0x8000
 #define CMP_KEY_COMPONENT_MAX    (256 * sizeof(WCHAR))
 #define CMP_KEY_DEPTH_MAX        512
+#define CMP_KEY_PATH_MAX         (MAXUSHORT - 1)
 #define CMP_CLASS_NAME_MAX       0x8000
 #define CMP_HASH_TABLE_DEFAULT   2048
 #define CMP_DELAYED_CLOSE_MAX    512
@@ -140,7 +141,10 @@ NTSTATUS NTAPI CmpAddUnloadEvent(_Inout_ PCMHIVE Hive, _In_ PKEVENT Event);
 VOID NTAPI CmpSignalUnloadEvents(_Inout_ PCMHIVE Hive);
 VOID NTAPI CmpDiscardUnloadEvents(_Inout_ PCMHIVE Hive);
 PCMHIVE NTAPI CmpFindLoadedHive(_In_ PHHIVE Hive);
-VOID NTAPI CmpQueueAppHiveClose(_In_ PCMHIVE Hive);
+VOID NTAPI CmpAcquireLoadHiveLock(VOID);
+VOID NTAPI CmpReleaseLoadHiveLock(VOID);
+BOOLEAN NTAPI CmpReferenceAppHiveForClose(_In_ PCMHIVE Hive);
+VOID NTAPI CmpCloseAppHive(_In_ PCMHIVE Hive);
 
 /* cmcompact.c */
 NTSTATUS NTAPI CmpCompactHive(_In_ PCMHIVE Hive);
@@ -188,25 +192,13 @@ HCELL_INDEX NTAPI CmpFindSecurityCellByDescriptor(
     _In_ HSTORAGE_TYPE StorageType,
     _In_reads_bytes_(Length) PVOID Descriptor,
     _In_ ULONG Length);
+BOOLEAN NTAPI CmpIsSecurityCellValid(_In_ PHHIVE Hive,
+                                     _In_ PCM_KEY_SECURITY Security);
 VOID NTAPI CmpPopulateSecurityCache(_In_ PCMHIVE Hive,
                                     _In_ HCELL_INDEX Anchor);
 VOID NTAPI CmpForgetCachedSecurity(_In_ PCM_KEY_SECURITY_CACHE Cached);
 
 /* cmbigdata.c */
-BOOLEAN NTAPI CmpGetBigValueData(_In_ PHHIVE Hive,
-                                 _In_ PCM_KEY_VALUE Value,
-                                 _In_ ULONG Length,
-                                 _Out_ PVOID *Buffer,
-                                 _Out_ PBOOLEAN Allocated);
-VOID NTAPI CmpFreeBigValueData(_In_ PHHIVE Hive, _In_ HCELL_INDEX BigCell);
-BOOLEAN NTAPI CmpMarkBigValueDataDirty(_In_ PHHIVE Hive,
-                                       _In_ HCELL_INDEX BigCell);
-NTSTATUS NTAPI CmpSetBigValueData(_In_ PHHIVE Hive,
-                                  _In_ HSTORAGE_TYPE StorageType,
-                                  _In_ HCELL_INDEX ValueCell,
-                                  _In_reads_bytes_(DataSize) PVOID Data,
-                                  _In_ ULONG DataSize,
-                                  _Out_ PHCELL_INDEX BigCell);
 VOID NTAPI CmpReleaseValueData(_In_ PHHIVE Hive, _In_ HCELL_INDEX ValueCell);
 NTSTATUS NTAPI CmpWriteValueData(_In_ PHHIVE Hive,
                                  _In_ HSTORAGE_TYPE StorageType,
@@ -332,7 +324,9 @@ extern KDPC CmpEnableLazyFlushDpc;
 
 BOOLEAN NTAPI CmpDoFlushNextHive(_In_ BOOLEAN ForceFlush,
                                  _Out_opt_ PBOOLEAN Error,
-                                 _Out_opt_ PULONG DirtyCount);
+                                 _Out_opt_ PULONG DirtyCount,
+                                 _Inout_updates_(CMP_LAZY_FLUSH_HIVES) PULONG_PTR Tried,
+                                 _In_ ULONG TriedCount);
 VOID NTAPI CmpLazyFlushWorker(_In_ PVOID Parameter);
 KDEFERRED_ROUTINE CmpLazyFlushDpcRoutine;
 KDEFERRED_ROUTINE CmpEnableLazyFlushDpcRoutine;

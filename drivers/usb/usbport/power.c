@@ -14,9 +14,10 @@ NTSTATUS
 NTAPI
 USBPORT_ResumeController(IN PDEVICE_OBJECT FdoDevice);
 
+static
 VOID
-NTAPI
-USBPORT_CompletePdoWaitWake(IN PDEVICE_OBJECT FdoDevice)
+USBPORT_EndPdoWaitWake(IN PDEVICE_OBJECT FdoDevice,
+                       IN NTSTATUS Status)
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension;
     PDEVICE_OBJECT PdoDevice;
@@ -41,7 +42,7 @@ USBPORT_CompletePdoWaitWake(IN PDEVICE_OBJECT FdoDevice)
 
         DPRINT("USBPORT_CompletePdoWaitWake: Complete Irp - %p\n", Irp);
 
-        Irp->IoStatus.Status = STATUS_SUCCESS;
+        Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = 0;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
 
@@ -49,6 +50,13 @@ USBPORT_CompletePdoWaitWake(IN PDEVICE_OBJECT FdoDevice)
     }
 
     KeReleaseSpinLock(&FdoExtension->PowerWakeSpinLock, OldIrql);
+}
+
+VOID
+NTAPI
+USBPORT_CompletePdoWaitWake(IN PDEVICE_OBJECT FdoDevice)
+{
+    USBPORT_EndPdoWaitWake(FdoDevice, STATUS_SUCCESS);
 }
 
 VOID
@@ -111,13 +119,16 @@ USBPORT_SuspendController(IN PDEVICE_OBJECT FdoDevice)
 {
     PUSBPORT_DEVICE_EXTENSION  FdoExtension;
     PUSBPORT_REGISTRATION_PACKET Packet;
+    KIRQL OldIrql;
 
     DPRINT("USBPORT_SuspendController \n");
 
     FdoExtension = FdoDevice->DeviceExtension;
     Packet = &FdoExtension->MiniPortInterface->Packet;
 
+    KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
     FdoExtension->TimerFlags |= USBPORT_TMFLAG_RH_SUSPENDED;
+    KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
 
     USBPORT_FlushController(FdoDevice);
 
@@ -126,7 +137,16 @@ USBPORT_SuspendController(IN PDEVICE_OBJECT FdoDevice)
         return;
     }
 
+    /* Another processor can have started a transfer after the flush */
+    KeAcquireSpinLock(&FdoExtension->FlushPendingTransferSpinLock, &OldIrql);
+    FdoExtension->PendingTransfersStopped = TRUE;
+    KeReleaseSpinLock(&FdoExtension->FlushPendingTransferSpinLock, OldIrql);
+
+    USBPORT_FlushController(FdoDevice);
+
+    KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
     FdoExtension->TimerFlags |= USBPORT_TMFLAG_HC_SUSPENDED;
+    KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
 
     if (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED)
     {
@@ -136,7 +156,10 @@ USBPORT_SuspendController(IN PDEVICE_OBJECT FdoDevice)
         Packet->SuspendController(FdoExtension->MiniPortExt);
     }
 
-    FdoExtension->Flags |= USBPORT_FLAG_HC_SUSPEND;
+    KeAcquireSpinLock(&FdoExtension->FlushPendingTransferSpinLock, &OldIrql);
+    InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_HC_SUSPEND);
+    FdoExtension->PendingTransfersStopped = FALSE;
+    KeReleaseSpinLock(&FdoExtension->FlushPendingTransferSpinLock, OldIrql);
 }
 
 NTSTATUS
@@ -168,7 +191,7 @@ USBPORT_ResumeController(IN PDEVICE_OBJECT FdoDevice)
 
     if (!(FdoExtension->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED))
     {
-        FdoExtension->Flags &= ~USBPORT_FLAG_HC_SUSPEND;
+        InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_HC_SUSPEND));
         return Status;
     }
 
@@ -178,7 +201,7 @@ USBPORT_ResumeController(IN PDEVICE_OBJECT FdoDevice)
     {
         Status = USBPORT_Wait(FdoDevice, 100);
 
-        FdoExtension->Flags &= ~USBPORT_FLAG_HC_SUSPEND;
+        InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_HC_SUSPEND));
         return Status;
     }
 
@@ -189,6 +212,7 @@ USBPORT_ResumeController(IN PDEVICE_OBJECT FdoDevice)
 
     USBPORT_MiniportInterrupts(FdoDevice, FALSE);
     USBPORT_StopIsrDpcRundown(FdoExtension);
+    USBPORT_DrainAsyncCallbacks(FdoExtension);
 
     Packet->StopController(FdoExtension->MiniPortExt, 1);
 
@@ -205,6 +229,7 @@ USBPORT_ResumeController(IN PDEVICE_OBJECT FdoDevice)
                                        &FdoExtension->UsbPortResources);
 
     FdoExtension->UsbPortResources.IsChirpHandled = FALSE;
+    USBPORT_AllowAsyncCallbacks(FdoExtension);
 
     if (!MpStatus)
     {
@@ -222,7 +247,7 @@ USBPORT_ResumeController(IN PDEVICE_OBJECT FdoDevice)
 
     Status = USBPORT_Wait(FdoDevice, 100);
 
-    FdoExtension->Flags &= ~USBPORT_FLAG_HC_SUSPEND;
+    InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_HC_SUSPEND));
 
     return Status;
 }
@@ -238,6 +263,7 @@ USBPORT_PdoDevicePowerState(IN PDEVICE_OBJECT PdoDevice,
     PIO_STACK_LOCATION IoStack;
     NTSTATUS Status = STATUS_SUCCESS;
     POWER_STATE State;
+    KIRQL OldIrql;
 
     PdoExtension = PdoDevice->DeviceExtension;
     FdoDevice = PdoExtension->FdoDevice;
@@ -297,7 +323,9 @@ USBPORT_PdoDevicePowerState(IN PDEVICE_OBJECT PdoDevice,
              State.DeviceState  == PowerDeviceD2 ||
              State.DeviceState  == PowerDeviceD3)
     {
+        KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
         FdoExtension->TimerFlags |= USBPORT_TMFLAG_WAKE;
+        KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
         USBPORT_SuspendController(FdoDevice);
         PdoExtension->CommonExtension.DevicePowerState = State.DeviceState;
     }
@@ -442,6 +470,7 @@ USBPORT_PdoPower(IN PDEVICE_OBJECT PdoDevice,
 
           DPRINT("USBPORT_PdoPower: IRP_MN_SET_POWER/SystemPowerState \n");
 
+          KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
           if (IoStack->Parameters.Power.State.SystemState == PowerSystemWorking)
           {
               FdoExtension->TimerFlags |= USBPORT_TMFLAG_WAKE;
@@ -450,6 +479,7 @@ USBPORT_PdoPower(IN PDEVICE_OBJECT PdoDevice,
           {
               FdoExtension->TimerFlags &= ~USBPORT_TMFLAG_WAKE;
           }
+          KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
 
           Status = STATUS_SUCCESS;
 
@@ -493,14 +523,13 @@ USBPORT_HcWakeComplete(IN PDEVICE_OBJECT DeviceObject,
     UNREFERENCED_PARAMETER(MinorFunction);
     UNREFERENCED_PARAMETER(PowerState);
 
-    if (InterlockedExchange(&FdoExtension->HcWakeState, 0) == 2)
+    if (InterlockedExchange(&FdoExtension->HcWakeState, USBPORT_HC_WAKE_IDLE) == USBPORT_HC_WAKE_CANCELLING)
     {
         KeSetEvent(&FdoExtension->HcWakeDone, IO_NO_INCREMENT, FALSE);
         return;
     }
 
-    if (NT_SUCCESS(IoStatus->Status))
-        USBPORT_CompletePdoWaitWake(FdoDevice);
+    USBPORT_EndPdoWaitWake(FdoDevice, IoStatus->Status);
 }
 
 VOID
@@ -509,21 +538,33 @@ USBPORT_ArmHcWake(IN PDEVICE_OBJECT FdoDevice)
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
     POWER_STATE PowerState;
+    IO_STATUS_BLOCK IoStatus;
 
     if (FdoExtension->Capabilities.SystemWake <= PowerSystemWorking ||
         FdoExtension->Capabilities.DeviceWake == PowerDeviceUnspecified ||
-        InterlockedCompareExchange(&FdoExtension->HcWakeState, 1, 0) != 0)
+        InterlockedCompareExchange(&FdoExtension->HcWakeState, USBPORT_HC_WAKE_ARMED, USBPORT_HC_WAKE_IDLE) != USBPORT_HC_WAKE_IDLE)
     {
         return;
     }
 
     PowerState.SystemState = FdoExtension->Capabilities.SystemWake;
-    PoRequestPowerIrp(FdoExtension->CommonExtension.LowerPdoDevice,
-                      IRP_MN_WAIT_WAKE,
-                      PowerState,
-                      USBPORT_HcWakeComplete,
-                      FdoDevice,
-                      &FdoExtension->HcWakeIrp);
+    IoStatus.Information = 0;
+    IoStatus.Status = PoRequestPowerIrp(FdoExtension->CommonExtension.LowerPdoDevice,
+                                        IRP_MN_WAIT_WAKE,
+                                        PowerState,
+                                        USBPORT_HcWakeComplete,
+                                        FdoDevice,
+                                        &FdoExtension->HcWakeIrp);
+
+    /* Nobody else calls it for a request that was not sent */
+    if (!NT_SUCCESS(IoStatus.Status))
+    {
+        USBPORT_HcWakeComplete(FdoExtension->CommonExtension.LowerPdoDevice,
+                               IRP_MN_WAIT_WAKE,
+                               PowerState,
+                               FdoDevice,
+                               &IoStatus);
+    }
 }
 
 VOID
@@ -531,13 +572,51 @@ NTAPI
 USBPORT_DisarmHcWake(IN PDEVICE_OBJECT FdoDevice)
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    LONG WakeState;
 
     KeClearEvent(&FdoExtension->HcWakeDone);
-    if (InterlockedCompareExchange(&FdoExtension->HcWakeState, 2, 1) == 1)
+    do
+    {
+        /* The request is not here yet, and is turned back when it comes, or it has ended already */
+        WakeState = InterlockedCompareExchange(&FdoExtension->HcWakeState, USBPORT_HC_WAKE_CANCELLING, USBPORT_HC_WAKE_ARMED);
+        if (WakeState != USBPORT_HC_WAKE_SENT)
+            break;
+    } while (InterlockedCompareExchange(&FdoExtension->HcWakeState, USBPORT_HC_WAKE_STOPPING, USBPORT_HC_WAKE_SENT) != USBPORT_HC_WAKE_SENT);
+
+    if (WakeState == USBPORT_HC_WAKE_SENT)
     {
         IoCancelIrp(FdoExtension->HcWakeIrp);
-        KeWaitForSingleObject(&FdoExtension->HcWakeDone, Executive, KernelMode, FALSE, NULL);
+        if (InterlockedExchange(&FdoExtension->HcWakeState, USBPORT_HC_WAKE_CANCELLING) == USBPORT_HC_WAKE_HELD)
+            IoCompleteRequest(FdoExtension->HcWakeIrp, IO_NO_INCREMENT);
     }
+
+    if (WakeState == USBPORT_HC_WAKE_SENT || WakeState == USBPORT_HC_WAKE_ARMED)
+        KeWaitForSingleObject(&FdoExtension->HcWakeDone, Executive, KernelMode, FALSE, NULL);
+}
+
+static IO_COMPLETION_ROUTINE USBPORT_HcWakeEnded;
+
+static
+NTSTATUS
+NTAPI
+USBPORT_HcWakeEnded(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp,
+    IN PVOID Context)
+{
+    PUSBPORT_DEVICE_EXTENSION FdoExtension = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+
+    /* A cancelled request that ends now is kept until IoCancelIrp has returned */
+    if (InterlockedCompareExchange(&FdoExtension->HcWakeState, USBPORT_HC_WAKE_ARMED, USBPORT_HC_WAKE_SENT) == USBPORT_HC_WAKE_STOPPING &&
+        InterlockedCompareExchange(&FdoExtension->HcWakeState, USBPORT_HC_WAKE_HELD, USBPORT_HC_WAKE_STOPPING) == USBPORT_HC_WAKE_STOPPING)
+    {
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+
+    return STATUS_CONTINUE_COMPLETION;
 }
 
 NTSTATUS
@@ -545,12 +624,27 @@ NTAPI
 USBPORT_HcWake(IN PDEVICE_OBJECT FdoDevice,
                IN PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    LONG WakeState = USBPORT_HC_WAKE_IDLE;
 
-    FdoExtension = FdoDevice->DeviceExtension;
+    if (Irp == FdoExtension->HcWakeIrp)
+        WakeState = InterlockedCompareExchange(&FdoExtension->HcWakeState, USBPORT_HC_WAKE_SENT, USBPORT_HC_WAKE_ARMED);
+
+    if (WakeState == USBPORT_HC_WAKE_CANCELLING)
+    {
+        Irp->IoStatus.Status = STATUS_CANCELLED;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_CANCELLED;
+    }
 
     IoCopyCurrentIrpStackLocationToNext(Irp);
-    return PoCallDriver(FdoExtension->CommonExtension.LowerDevice, Irp);
+    if (WakeState != USBPORT_HC_WAKE_ARMED)
+        return PoCallDriver(FdoExtension->CommonExtension.LowerDevice, Irp);
+
+    IoMarkIrpPending(Irp);
+    IoSetCompletionRoutine(Irp, USBPORT_HcWakeEnded, FdoExtension, TRUE, TRUE, TRUE);
+    PoCallDriver(FdoExtension->CommonExtension.LowerDevice, Irp);
+    return STATUS_PENDING;
 }
 
 NTSTATUS

@@ -149,8 +149,59 @@ static VOID TestRenamedModulePath(VOID)
     DeleteFileW(Moved);
 }
 
+static VOID TestLongPathModule(VOID)
+{
+    static const WCHAR Part[] = L"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+                                L"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+                                L"0123456789ABCDEF0123456789ABCDEF";
+    WCHAR SystemDir[MAX_PATH], TempDir[MAX_PATH], Source[MAX_PATH], Outer[512], Inner[512], Target[600], Name[600];
+    HMODULE Module;
+    DWORD Length;
+
+    GetSystemDirectoryW(SystemDir, ARRAYSIZE(SystemDir));
+    GetTempPathW(ARRAYSIZE(TempDir), TempDir);
+    StringCchPrintfW(Source, ARRAYSIZE(Source), L"%s\\version.dll", SystemDir);
+    StringCchPrintfW(Outer, ARRAYSIZE(Outer), L"\\\\?\\%s%s", TempDir, Part);
+    StringCchPrintfW(Inner, ARRAYSIZE(Inner), L"%s\\%s", Outer, Part);
+    StringCchPrintfW(Target, ARRAYSIZE(Target), L"%s\\ldrlong.dll", Inner);
+    ok(wcslen(Target) > MAX_PATH, "path of %Iu characters is not long\n", wcslen(Target));
+    CreateDirectoryW(Outer, NULL);
+    CreateDirectoryW(Inner, NULL);
+    if (!CopyFileW(Source, Target, FALSE))
+    {
+        skip("CopyFileW failed with error %lu\n", GetLastError());
+        RemoveDirectoryW(Inner);
+        RemoveDirectoryW(Outer);
+        return;
+    }
+
+    SetLastError(0xdeadbeef);
+    Module = LoadLibraryW(Target);
+    ok(Module != NULL, "LoadLibraryW failed with error %lu\n", GetLastError());
+    if (Module)
+    {
+        SetLastError(0xdeadbeef);
+        Length = GetModuleFileNameW(Module, Name, ARRAYSIZE(Name));
+        ok(Length > MAX_PATH && Length < ARRAYSIZE(Name), "GetModuleFileNameW returned %lu, error %lu\n", Length,
+           GetLastError());
+        ok(Length >= wcslen(L"\\ldrlong.dll") && !_wcsicmp(Name + Length - wcslen(L"\\ldrlong.dll"), L"\\ldrlong.dll"),
+           "module name %ls\n", Name);
+
+        SetLastError(0xdeadbeef);
+        Length = GetModuleFileNameW(Module, Name, MAX_PATH);
+        ok_long(Length, MAX_PATH);
+        ok_long(GetLastError(), ERROR_INSUFFICIENT_BUFFER);
+        FreeLibrary(Module);
+    }
+
+    DeleteFileW(Target);
+    RemoveDirectoryW(Inner);
+    RemoveDirectoryW(Outer);
+}
+
 START_TEST(LoadLibraryExW)
 {
     TestRenamedModulePath();
+    TestLongPathModule();
     TestDllRedirection();
 }

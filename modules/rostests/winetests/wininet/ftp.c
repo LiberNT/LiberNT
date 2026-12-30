@@ -1069,7 +1069,7 @@ START_TEST(ftp)
     test_getfile(hFtp, hHttp);
     test_openfile(hFtp, hHttp);
     test_putfile(hFtp, hHttp);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InternetCloseHandle(hHttp);
     InternetCloseHandle(hFtp);
     InternetCloseHandle(hInternet);
@@ -1105,7 +1105,7 @@ START_TEST(ftp_more)
     test_removedir(hFtp, hHttp);
     test_renamefile(hFtp, hHttp);
     test_command(hFtp);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InternetCloseHandle(hHttp);
     InternetCloseHandle(hFtp);
     InternetCloseHandle(hInternet);
@@ -1139,7 +1139,7 @@ START_TEST(ftp_find)
     }
 #endif
     test_find_first_file(hFtp, hHttp);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InternetCloseHandle(hHttp);
     InternetCloseHandle(hFtp);
     InternetCloseHandle(hInternet);

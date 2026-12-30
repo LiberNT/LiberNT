@@ -187,7 +187,7 @@ ScmCreateAcls(VOID)
 
     RtlAddAccessAllowedAce(pPipeDacl,
                            ACL_REVISION,
-                           GENERIC_ALL,
+                           (FILE_GENERIC_READ | FILE_GENERIC_WRITE) & ~FILE_CREATE_PIPE_INSTANCE,
                            pWorldSid);
 
     return ERROR_SUCCESS;
@@ -383,6 +383,10 @@ ScmInitializeSecurity(VOID)
         return dwError;
 
     dwError = ScmCreateDefaultSD();
+    if (dwError != ERROR_SUCCESS)
+        return dwError;
+
+    dwError = ScmLoadManagerDescriptor();
     if (dwError != ERROR_SUCCESS)
         return dwError;
 

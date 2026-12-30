@@ -162,12 +162,24 @@ int ShowConsoleStatus(VOID)
     HANDLE hConOut = GetStdHandle(STD_OUTPUT_HANDLE);
     CONSOLE_SCREEN_BUFFER_INFO csbi;
     DWORD dwKbdDelay, dwKbdSpeed;
+    BOOL bHaveInfo;
 
     ConPuts(StdOut, L"\n");
     UnderlinedResPrintf(StdOut, IDS_DEVICE_STATUS_HEADER, L"CON");
     ConPuts(StdOut, L"\n");
 
-    if (GetConsoleScreenBufferInfo(hConOut, &csbi))
+    bHaveInfo = GetConsoleScreenBufferInfo(hConOut, &csbi);
+    if (!bHaveInfo)
+    {
+        hConOut = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              NULL, OPEN_EXISTING, 0, NULL);
+        if (hConOut != INVALID_HANDLE_VALUE)
+        {
+            bHaveInfo = GetConsoleScreenBufferInfo(hConOut, &csbi);
+            CloseHandle(hConOut);
+        }
+    }
+    if (bHaveInfo)
     {
         ConResPrintf(StdOut, IDS_CONSOLE_STATUS_LINES, csbi.dwSize.Y);
         ConResPrintf(StdOut, IDS_CONSOLE_STATUS_COLS , csbi.dwSize.X);
@@ -1306,8 +1318,14 @@ int wmain(int argc, WCHAR* argv[])
 
             if (!*argStr || _wcsnicmp(argStr, L"/STA", 4) == 0)
                 ret = ShowConsoleCPStatus();
+            else if (*argStr == L'/')
+                goto invalid_console_switch;
             else
                 ret = SetConsoleCPState(argStr);
+        }
+        else if (*argStr == L'/')
+        {
+            goto invalid_console_switch;
         }
         else
         {
@@ -1325,6 +1343,14 @@ int wmain(int argc, WCHAR* argv[])
 
 show_status:
     EnumerateDevices();
+    goto Quit;
+
+invalid_console_switch:
+    while (argStr > ArgStr && argStr[-1] != L' ')
+        --argStr;
+    ((PWSTR)argStr)[wcscspn(argStr, L" ")] = UNICODE_NULL;
+    ConResPrintf(StdOut, IDS_ERROR_INVALID_PARAMETER, argStr);
+    ret = -1;
     goto Quit;
 
 invalid_parameter:

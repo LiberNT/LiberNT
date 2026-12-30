@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT Setup
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Russian (Russia) resources
+ * COPYRIGHT:   Copyright 2026 Armen Mkrtchyan <mkrtchyanarmen200@gmail.com>
+ */
+
 LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
 
 /* Dialogs */
@@ -22,7 +29,7 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL "", IDC_DISKLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 0, 290, 106
     LTEXT "", IDC_DISKINFO, 0, 110, 200, 9, SS_NOPREFIX | SS_ENDELLIPSIS
-    AUTOCHECKBOX "&Показать внешние диски", IDC_DISKSHOWEXT, 205, 109, 85, 10
+    AUTOCHECKBOX "Внешние диски", IDC_DISKSHOWEXT, 205, 109, 85, 10
     PUSHBUTTON "&Создать", IDC_DISKNEW, 0, 123, 36, 14
     PUSHBUTTON "&Удалить", IDC_DISKDELETE, 39, 123, 36, 14
     PUSHBUTTON "&Формат.", IDC_DISKFORMAT, 78, 123, 36, 14
@@ -52,8 +59,12 @@ BEGIN
     LTEXT "&Язык и регион:", IDC_STATIC, 0, 4, 95, 9
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "&Клавиатура или ввод:", IDC_STATIC, 0, 24, 95, 9
-    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Клавиатура начинает работать в программе установки сразу после выбора, поэтому с ней можно ввести имя и пароль учетной записи.", IDC_STATIC, 0, 128, 290, 26
+    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Вторая клавиатура:", IDC_SECONDLAYOUTLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_SECONDLAYOUTLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "The selected second keyboard or input method will take effect after first-boot setup (OOBE) finishes.", IDC_SECONDHINT, 0, 60, 290, 18
+    LTEXT "No built-in language input method is currently available. For optional external input methods such as Google Japanese Input, kindly select them for download on the upcoming optional components page.", IDC_IMEHINT, 0, 62, 290, 38
+    LTEXT "Клавиатура и метод ввода начинают работать в программе установки сразу после выбора, поэтому с их помощью можно ввести имя и пароль учетной записи.", IDC_STATIC, 0, 128, 290, 26
 END
 
 IDD_APPSPAGE DIALOGEX 0, 0, 290, 160
@@ -100,7 +111,7 @@ STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
     EDITTEXT IDC_READY_SUMMARY, 0, 0, 290, 90, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_TABSTOP
-    LTEXT "LiberNT находится в активной разработке. Используйте его для ознакомления и тестирования, а не как основную операционную систему. Он может повредить ваши данные или оборудование.", IDC_READY_WARNING, 0, 97, 290, 28
+    LTEXT "LiberNT находится в активной разработке. Используйте ее для ознакомления и тестирования, а не как основную операционную систему. Она может повредить ваши данные или оборудование.", IDC_READY_WARNING, 0, 97, 290, 28
     AUTOCHECKBOX "Я &понимаю это и сохранил резервную копию нужных мне данных.", IDC_CONFIRM_INSTALL, 0, 132, 290, 20, BS_MULTILINE | BS_TOP | WS_TABSTOP
 END
 
@@ -164,7 +175,7 @@ BEGIN
     IDS_DRIVETITLE "Куда вы хотите установить LiberNT?"
     IDS_PROCESSTITLE "Установка LiberNT"
     IDS_PROCESSSUBTITLE "Программа подготавливает диск, копирует файлы, настраивает LiberNT и устанавливает загрузчик. Это может занять несколько минут."
-    IDS_ABORTSETUP "LiberNT установлен на компьютер не полностью. Если выйти из программы установки сейчас, для установки LiberNT ее придется запустить снова. Действительно выйти?"
+    IDS_ABORTSETUP "LiberNT установлена на компьютер не полностью. Если выйти из программы установки сейчас, для установки LiberNT ее придется запустить снова. Действительно выйти?"
     IDS_ABORTSETUP2 "Прервать установку?"
     IDS_NO_TXTSETUP_SIF "Не удалось найти 'txtsetup.sif'.\nПродолжение установки невозможно."
     IDS_FINISH_NO_REBOOT "Перезагрузите компьютер, чтобы запустить LiberNT. Больше не загружайтесь с установочного носителя.\n\nНажмите «Перезагрузить», чтобы перезагрузить компьютер сейчас.\nНажмите «Отложить», чтобы выйти из программы установки и перезагрузить компьютер позже."
@@ -182,8 +193,8 @@ BEGIN
     IDS_ACCOUNTZONESUBTITLE "С этой учетной записью вы входите в LiberNT. LiberNT показывает время выбранного часового пояса."
     IDS_READYTITLE "Все готово к установке"
     IDS_READYSUBTITLE "Проверьте выбранные параметры. Изменение дисков начнется после нажатия «Установить»."
-    IDS_DONETITLE "LiberNT установлен"
-    IDS_ABORTTITLE "LiberNT не установлен"
+    IDS_DONETITLE "LiberNT установлена"
+    IDS_ABORTTITLE "LiberNT не установлена"
     IDS_DONE_REBOOT "Через несколько секунд компьютер перезагрузится и запустит LiberNT. Больше не загружайтесь с установочного носителя.\n\nНажмите «Перезагрузить», чтобы перезагрузить сейчас."
     IDS_ABORT_REBOOT "Установка не завершена. Через несколько секунд компьютер перезагрузится.\n\nНажмите «Перезагрузить», чтобы перезагрузить сейчас."
     IDS_BACKBTN "&Назад"
@@ -233,7 +244,7 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_READY_TARGET "LiberNT будет установлен на %s (%s)."
+    IDS_READY_TARGET "LiberNT будет установлена на %s (%s)."
     IDS_READY_ERASE "Диск %lu будет очищен."
     IDS_READY_DELETE "%s будет удален."
     IDS_READY_CREATE "%s (%s) будет создан и отформатирован в %s."
@@ -255,6 +266,7 @@ BEGIN
     IDS_FORMAT_FAILED "Не удалось отформатировать %s в %s.\n%s"
     IDS_CHECK_FAILED "На %s найдены ошибки, которые не удалось исправить (состояние 0x%08lx). Установка продолжается."
     IDS_SETUPLIB_MISSING "Не удается загрузить %s. Запустите libernt.exe из папки, в которой находятся его папка system32 и файл txtsetup.sif."
+    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
 END
 
 STRINGTABLE
@@ -266,6 +278,16 @@ BEGIN
     IDS_APPS_COL_NAME "Компонент"
     IDS_APPS_COL_SOURCE "Источник"
     IDS_APPS_INSTALLED "%s (установлено)"
+    IDS_PKGQ_QUEUED "Waiting"
+    IDS_PKGQ_DOWNLOADING "Downloading"
+    IDS_PKGQ_PERCENT "Downloading %lu%%"
+    IDS_PKGQ_DOWNLOADED "Waiting to install"
+    IDS_PKGQ_INSTALLING "Installing..."
+    IDS_PKGQ_INSTALLED "Installed"
+    IDS_PKGQ_FAILED "Could not install"
+    IDS_PKGQ_CANCELLED "Skipped"
+    IDS_PKGQ_SUMMARY "%lu of %lu installed"
+    IDS_PKGQ_ACTIVE "%lu in progress"
     IDS_OOBE_FINISHTITLE "Подготовка LiberNT"
     IDS_OOBE_FINISHSUBTITLE "Это может занять несколько минут. Не выключайте компьютер."
     IDS_OOBE_APPLY_REGION "Применение языка и клавиатуры..."
@@ -279,12 +301,23 @@ BEGIN
     IDS_OOBE_ACCOUNT_FAILED "LiberNT не удалось создать учетную запись (ошибка %lu). Вместо нее LiberNT входит во встроенную учетную запись «Пользователь»."
     IDS_OOBE_UNKNOWN_ERROR "Неизвестная ошибка"
     IDS_OOBE_STORAGETITLE "Используйте все хранилище"
-    IDS_OOBE_STORAGESUBTITLE "LiberNT может увеличить диск C: на все устройство хранения, с которого он работает."
+    IDS_OOBE_STORAGESUBTITLE "LiberNT может увеличить диск C: на все устройство хранения, с которого она работает."
     IDS_OOBE_STORAGE_INFO "Диск C: имеет размер %I64u МБ, свободно %I64u МБ. Остальная часть устройства хранения пока не используется."
     IDS_OOBE_EXPAND_FAILED "LiberNT не удалось расширить диск C: (код выхода lntexpandstorage: %lu). Настройка продолжается; позже можно повторить попытку с помощью lntexpandstorage в командной строке."
     IDS_OOBE_APPS_SPACE "Выбранным компонентам нужно около %lu МБ. На диске C: свободно %I64u МБ."
     IDS_OOBE_APPS_NOSPACE "Недостаточно свободного места для выбранных компонентов"
     IDS_OOBE_APPS_NOSPACE_TEXT "Им нужно около %lu МБ, а на диске C: свободно %I64u МБ. Снимите некоторые флажки, чтобы продолжить. Чтобы установить их позже, расширьте диск C: с помощью lntexpandstorage в командной строке, затем запустите %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
+    IDS_OOBE_NO_SOFTGPU "Программные графические драйверы не выбраны"
+    IDS_OOBE_NO_SOFTGPU_TEXT "Без них программы, использующие Direct3D 12, Vulkan или современный OpenGL, не будут работать, если у этого компьютера или виртуальной машины нет собственного графического драйвера.\n\nЧтобы установить их позже, выполните %SystemRoot%\\system32\\oobe\\oobe.exe /components.\n\nПродолжить без них?"
+    IDS_LICENSE_CAPTION "Условия лицензии"
+    IDS_LICENSE_INTRO "%s устанавливается на условиях лицензии издателя. Прочитайте их, прежде чем продолжить."
+    IDS_LICENSE_CONFIRM "У меня есть лицензия на Windows, и я принимаю эти условия"
+    IDS_LICENSE_ACCEPT "Принять"
+    IDS_LICENSE_DECLINE "Отклонить"
+    IDS_TERMS_INTRO "Прочитайте и примите условия лицензии издателя, чтобы установить: %s"
+    IDS_TERMS_CONFIRM "Я принимаю эти условия"
+    IDS_OOBE_APP_SUBSTITUTED "Компонент %s не установлен. Вместо него установлен %s."
+    IDS_OOBE_SECOND_NONE "Нет"
 END
 
 /* Progress Strings */
@@ -309,7 +342,7 @@ BEGIN
 
     IDS_CREATE_REGISTRY "Создание реестра..."
 
-    // IDS_INSTALL_FINALIZE "Finalizing the installation..."
+    // IDS_INSTALL_FINALIZE "Завершение установки..."
     IDS_INSTALL_BOOTLOADER "Установка загрузчика..."
 END
 
@@ -319,7 +352,6 @@ BEGIN
     IDS_REG_DONE "Готово"
     IDS_REG_REGHIVEUPDATE "Обновление кустов реестра"
     IDS_REG_IMPORTFILE "Импорт %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Обновление параметров экрана в реестре"
     IDS_REG_LOCALESETTINGSUPDATE "Обновление региональных параметров"
     IDS_REG_ADDKBLAYOUTS "Добавление раскладок клавиатуры"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Обновление параметров раскладки клавиатуры"
@@ -388,7 +420,7 @@ BEGIN
     IDS_TYPE_HIBERNATED "%s находится в режиме гибернации или была завершена с быстрым запуском, поэтому ее раздел нельзя безопасно изменить. Запустите %s, выберите «Перезагрузка» в меню «Пуск», затем снова запустите установку. Быстрый запуск также можно отключить в разделе Панель управления > Электропитание."
     IDS_TYPE_NOSPACE "У %s недостаточно свободного места для LiberNT, которому нужно не менее %I64u ГБ. Освободите место или выберите «Другой вариант»."
     IDS_TYPE_NORESIZE "Размер раздела %s изменить нельзя. Выберите «Другой вариант», чтобы указать другое место для LiberNT."
-    IDS_TYPE_PLANNED "Размер %s изменен до %s. LiberNT будет установлен в новый раздел размером %s."
+    IDS_TYPE_PLANNED "Размер %s изменен до %s. LiberNT будет установлена в новый раздел размером %s."
     IDS_TYPE_WARNING "По умолчанию загружается %s. Чтобы запустить LiberNT, откройте меню загрузки компьютера во время запуска, обычно клавишей F12, F11, F9 или Esc, и выберите LiberNT Boot Manager. В Windows также можно использовать Параметры > Система > Восстановление > Расширенные параметры запуска > Использовать устройство."
     IDS_TYPE_CONFIRM_TITLE "Изменить размер %s сейчас?"
     IDS_TYPE_CONFIRM "%s сразу сожмется с %s до %s, до остальной установки, а LiberNT получит %s. Убедитесь, что у нужных вам файлов есть резервные копии."
@@ -403,7 +435,7 @@ IDD_UPGRADEPAGE DIALOGEX 0, 0, 290, 160
 STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
-    AUTORADIOBUTTON "&Обновить: установить эту версию и сохранить файлы, параметры и приложения", IDC_UPGRADE_KEEP, 0, 0, 290, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Обновление: установить эту версию и оставить файлы, настройки и приложения", IDC_UPGRADE_KEEP, 0, 0, 290, 10, WS_GROUP | WS_TABSTOP
     COMBOBOX IDC_UPGRADE_LIST, 12, 14, 278, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "", IDC_UPGRADE_NEW, 0, 36, 290, 10, WS_GROUP | WS_TABSTOP
     LTEXT "", IDC_UPGRADE_NOTE, 0, 56, 290, 44, SS_NOPREFIX
@@ -417,20 +449,20 @@ STRINGTABLE
 BEGIN
     IDS_UPGRADETITLE "Обновить LiberNT"
     IDS_UPGRADESUBTITLE "LiberNT уже установлена на этом компьютере."
-    IDS_UPGRADE_NEW_INSTALL "&Выборочно: установить новую копию LiberNT (дополнительно)"
-    IDS_UPGRADE_NEW_COPY "&Не обновлять: установить эту копию LiberNT вместо этого"
+    IDS_UPGRADE_NEW_INSTALL "&Выборочная: установить новую копию LiberNT (для опытных пользователей)"
+    IDS_UPGRADE_NEW_COPY "&Не обновлять: вместо этого настроить эту копию LiberNT"
     IDS_UPGRADE_ENTRY "%s - %s"
     IDS_UPGRADE_EARLIER "более ранняя сборка LiberNT"
-    IDS_UPGRADE_NOTE "Обновление заменяет системные файлы LiberNT этой версией и сохраняет ваши файлы, установленные вами приложения, учетные записи пользователей и параметры.\n\nЭта версия: %s"
-    IDS_UPGRADE_HIBERNATED "LiberNT на %s находится в спящем режиме, поэтому его невозможно безопасно обновить. Запустите его, полностью выключите, затем снова запустите установку."
+    IDS_UPGRADE_NOTE "При обновлении системные файлы LiberNT заменяются этой версией, а ваши файлы, установленные приложения, учетные записи пользователей и параметры сохраняются.\n\nЭта версия: %s"
+    IDS_UPGRADE_HIBERNATED "LiberNT на %s находится в режиме гибернации, поэтому ее нельзя безопасно обновить. Запустите ее, полностью завершите работу, затем снова запустите программу установки."
     IDS_UPGRADE_READYTITLE "Все готово к обновлению"
-    IDS_UPGRADE_READYSUBTITLE "Проверьте выбранные параметры. Программа установки начинает обновление LiberNT, когда вы нажимаете «Обновить»."
+    IDS_UPGRADE_READYSUBTITLE "Проверьте выбранные параметры. Обновление LiberNT начнется после нажатия «Обновить»."
     IDS_UPGRADEBTN "&Обновить"
-    IDS_READY_UPGRADE "LiberNT на %s обновлен с %s до %s."
-    IDS_READY_UPGRADE_KEEP "Ваши файлы, приложения, учетные записи пользователей и настройки сохраняются. Заменяются системные файлы LiberNT, записи реестра системы и загрузчик. Ни один раздел не создается, не удаляется и не форматируется."
+    IDS_READY_UPGRADE "LiberNT на %s будет обновлена. Текущая версия: %s. Новая версия: %s."
+    IDS_READY_UPGRADE_KEEP "Ваши файлы, приложения, учетные записи пользователей и параметры сохранятся. Системные файлы LiberNT, системные записи реестра и загрузчик будут заменены. Разделы не создаются, не удаляются и не форматируются."
     IDS_UPGRADE_PROCESSTITLE "Обновление LiberNT"
-    IDS_UPGRADE_PROCESSSUBTITLE "Программа установки заменяет системные файлы, обновляет реестр и устанавливает загрузчик. Ваши файлы, приложения и настройки сохраняются. Это может занять несколько минут."
-    IDS_UPGRADE_DONETITLE "LiberNT обновлен"
+    IDS_UPGRADE_PROCESSSUBTITLE "Программа установки заменяет системные файлы, обновляет реестр и устанавливает загрузчик. Ваши файлы, приложения и параметры сохраняются. Это может занять несколько минут."
+    IDS_UPGRADE_DONETITLE "LiberNT обновлена"
 END
 
 IDD_UPDATECHECKPAGE DIALOGEX 0, 0, 290, 160
@@ -462,98 +494,99 @@ STRINGTABLE
 BEGIN
     IDS_UPDATE_CHECKTITLE "Обновление LiberNT"
     IDS_UPDATE_CHECKSUBTITLE "LiberNT ищет более новую версию."
-    IDS_UPDATE_CHECKING "Проверяем наличие обновлений..."
-    IDS_UPDATE_UPTODATE "LiberNT обновлена (сборка %lu)."
-    IDS_UPDATE_CHECKFAILED "LiberNT не удалось проверить наличие обновлений (ошибка 0x%08lx). Проверьте сетевое соединение и повторите попытку позже."
+    IDS_UPDATE_CHECKING "Проверка наличия обновлений..."
+    IDS_UPDATE_UNKNOWNBUILD "LiberNT не может проверить наличие обновлений, так как номер установленной сборки неизвестен."
+    IDS_UPDATE_UPTODATE "Установлена последняя версия LiberNT (сборка %lu)."
+    IDS_UPDATE_CHECKFAILED "LiberNT не удалось проверить наличие обновлений (ошибка 0x%08lx). Проверьте подключение к сети и повторите попытку позже."
     IDS_UPDATE_TITLE "Доступно обновление LiberNT"
     IDS_UPDATE_SUBTITLE "%s (обновление %lu)"
-    IDS_UPDATE_SIZE "Размер загрузки: %s"
+    IDS_UPDATE_SIZE "Размер скачивания: %s"
     IDS_UPDATE_DOWNLOADBTN "&Скачать"
     IDS_UPDATE_LATERBTN "Перезагрузить &позже"
-    IDS_UPDATE_DOWNLOADTITLE "Готовим обновление"
-    IDS_UPDATE_DOWNLOADSUBTITLE "Вы можете продолжать пользоваться своим компьютером, пока LiberNT загружает и готовит обновление."
-    IDS_UPDATE_DOWNLOADING "Загрузка %s"
+    IDS_UPDATE_DOWNLOADTITLE "Подготовка обновления"
+    IDS_UPDATE_DOWNLOADSUBTITLE "Вы можете продолжить использовать компьютер, пока LiberNT скачивает и готовит обновление."
+    IDS_UPDATE_DOWNLOADING "Скачивание %s"
     IDS_UPDATE_DOWNLOADED "%s из %s"
-    IDS_UPDATE_VERIFYING "Проверяем загрузку %s"
+    IDS_UPDATE_VERIFYING "Проверка скачивания %s"
     IDS_UPDATE_EXTRACTING "Распаковка %s"
-    IDS_UPDATE_PREPARING "Подготовка перезапуска в программе установки для %s"
+    IDS_UPDATE_PREPARING "Подготовка перезагрузки в программу установки %s"
     IDS_UPDATE_STAGEFAILED "Не удалось подготовить обновление (ошибка 0x%08lx)."
-    IDS_UPDATE_READYTITLE "Перезапустите, чтобы установить обновление"
-    IDS_UPDATE_READYSUBTITLE "LiberNT устанавливает обновление при перезапуске."
-    IDS_UPDATE_READYTEXT "%s готово. Когда ваш компьютер перезагружается, LiberNT устанавливает его перед запуском, сохраняет ваши файлы, приложения и параметры и перезагружается еще раз для завершения. Это займет несколько минут. \n\nСохраните свою работу перед перезапуском."
+    IDS_UPDATE_READYTITLE "Перезагрузите компьютер для установки обновления"
+    IDS_UPDATE_READYSUBTITLE "LiberNT установит обновление во время перезагрузки."
+    IDS_UPDATE_READYTEXT "Обновление %s готово. После перезагрузки компьютера LiberNT установит его перед запуском, сохранит ваши файлы, приложения и параметры, а затем перезагрузится еще раз, чтобы завершить установку. Это займет несколько минут.\n\nПеред перезагрузкой сохраните свою работу."
     IDS_UPDATE_NOTIFYTITLE "Доступно обновление LiberNT"
-    IDS_UPDATE_NOTIFYTEXT "%s доступен. Выберите это уведомление, чтобы узнать, что нового, и загрузить его."
-    IDS_UPDATE_NOTIFYSTAGED "%s готов к установке. Перезагрузите компьютер, чтобы установить его."
+    IDS_UPDATE_NOTIFYTEXT "Доступно обновление %s. Выберите это уведомление, чтобы узнать, что нового, и скачать его."
+    IDS_UPDATE_NOTIFYSTAGED "%s готова к установке. Перезагрузите компьютер для установки."
     IDS_UPDATE_COMPLETETITLE "Завершение обновления LiberNT"
-    IDS_UPDATE_COMPLETESUBTITLE "Ваши файлы, приложения и настройки сохраняются. Когда это будет сделано, ваш компьютер перезагрузится."
-    IDS_UPDATE_COMPLETE_REGISTRY "Обновление настроек системы"
-    IDS_UPDATE_COMPLETE_COMPONENTS "Настройка компонентов системы"
+    IDS_UPDATE_COMPLETESUBTITLE "Ваши приложения, файлы и настройки сохранены. Ваш компьютер будет перезагружен, когда установка закончится."
+    IDS_UPDATE_COMPLETE_REGISTRY "Обновление системных параметров"
+    IDS_UPDATE_COMPLETE_COMPONENTS "Настройка системных компонентов"
     IDS_UPDATE_COMPLETE_CLEANUP "Очистка"
-    IDS_UPDATE_COMPLETE_FAILED "%s не удалось установить. LiberNT сохраняет вашу версию."
-    IDS_UPDATE_COMPLETE_RETRYBOOT "LiberNT не удалось завершить установку %s. Попытка будет повторена, когда вы перезагрузите компьютер."
-    IDS_UPDATE_COMPLETE_RETRYLOGON "LiberNT не удалось завершить настройку %s. Попытка будет повторена в следующий раз, когда администратор войдет в систему."
-    IDS_UPDATE_COMPLETE_NOSPACE "%s не удалось установить, поскольку на системном диске недостаточно свободного места. LiberNT сохраняет вашу предыдущую версию и снова предлагает обновление."
-    IDS_UPDATE_COMPLETE_DAMAGED "%s не удалось установить, поскольку загруженная копия повреждена. LiberNT сохранит имеющуюся у вас версию и снова загрузит обновление."
+    IDS_UPDATE_COMPLETE_FAILED "Не удалось установить %s. LiberNT продолжит работать в прежней версии."
+    IDS_UPDATE_COMPLETE_RETRYBOOT "LiberNT не удалось завершить установку %s. Повторная попытка будет выполнена при следующей перезагрузке компьютера."
+    IDS_UPDATE_COMPLETE_RETRYLOGON "LiberNT не удалось завершить настройку %s. Повторная попытка будет выполнена при следующем входе администратора."
+    IDS_UPDATE_COMPLETE_NOSPACE "Не удалось установить %s: на системном диске недостаточно свободного места. LiberNT сохранит текущую версию и предложит обновление снова."
+    IDS_UPDATE_COMPLETE_DAMAGED "Не удалось установить %s: скачанная копия повреждена. LiberNT сохранит текущую версию и скачает обновление заново."
 END
 
 STRINGTABLE
 BEGIN
-    IDS_HOST_STARTTITLE "Установите или обновите LiberNT"
+    IDS_HOST_STARTTITLE "Установить или обновить LiberNT"
     IDS_HOST_STARTSUBTITLE "LiberNT уже установлена на этом компьютере."
     IDS_HOST_INSTALLNEW "&Установить новую копию LiberNT рядом с %s"
-    IDS_HOST_UPGRADENOTE "Обновление заменяет системные файлы LiberNT этой версией и сохраняет ваши файлы, установленные вами приложения, учетные записи пользователей и параметры. Компьютер перезагружается, и LiberNT устанавливает обновление во время запуска.\n\nЭта версия: %s"
-    IDS_HOST_INSTALLNOTE "%s отдает часть своего пространства новому разделу, и компьютер перезапускается в программе установки LiberNT, которая устанавливает туда LiberNT.\n\nЭта версия: %s"
-    IDS_HOST_SHRINKNOTE "Перетащите ползунок, чтобы разделить пространство. %s сохраняет свои программы и файлы. Windows сжимает свой раздел при запуске установки."
-    IDS_HOST_NOSPACE "%s не хватает свободного места для установки LiberNT, для которой требуется не менее %I64u ГБ. Освободите место в %s, затем снова запустите установку."
-    IDS_HOST_NORESIZE "Windows не может определить, насколько сильно может уменьшиться раздел %s (ошибка 0x%08lx), поэтому программа установки не может освободить место для LiberNT."
-    IDS_HOST_READYSUBTITLE "Просмотрите свой выбор. Программа установки начнет менять ваш диск, когда вы нажмете «Установить»."
-    IDS_HOST_READY_SHRINK "%s (%s) сжимается с %s до %s."
-    IDS_HOST_READY_CREATE "После этого для LiberNT создается новый раздел %s."
-    IDS_HOST_READY_PREPARED "LiberNT устанавливается в раздел %s, подготовленный программой установки ранее."
-    IDS_HOST_READY_RESTART "Программа установки копирует образ LiberNT (%s) в этот раздел, затем перезагружает компьютер в программу установки LiberNT, которая устанавливает туда LiberNT. До тех пор больше ничего не меняется."
-    IDS_HOST_READY_UPGRADE "Программа установки копирует образ LiberNT (%s) в раздел LiberNT и перезагружает компьютер. LiberNT устанавливает обновление во время его запуска и завершает его, когда администратор входит в систему."
-    IDS_HOST_PROCESSTITLE "Подготовка установки LiberNT"
-    IDS_HOST_PROCESSSUBTITLE "Программа установки подготавливает диск и загрузочное меню. После этого компьютер перезагрузится."
-    IDS_HOST_STEP_SHRINK "Сокращение %s..."
-    IDS_HOST_STEP_CREATE "Создание раздела LiberNT..."
-    IDS_HOST_STEP_FORMAT "Форматирование раздела LiberNT..."
+    IDS_HOST_UPGRADENOTE "Обновление заменяет системные файлы этой версии LiberNT новыми и сохраняет ваши файлы, установленные приложения, учетные записи пользователей и параметры. Компьютер перезагрузится, и LiberNT установит обновление при запуске.\n\nЭта версия: %s"
+    IDS_HOST_INSTALLNOTE "%s отдаст часть своего места новому разделу, а компьютер перезагрузится в программу установки LiberNT, которая установит туда LiberNT.\n\nЭта версия: %s"
+    IDS_HOST_SHRINKNOTE "Перетащите ползунок, чтобы распределить место. %s сохранит свои программы и файлы. Windows сожмет свой раздел, когда вы начнете установку."
+    IDS_HOST_NOSPACE "У %s недостаточно свободного места для LiberNT, которой нужно не менее %I64u ГБ. Освободите место на %s, затем снова запустите программу установки."
+    IDS_HOST_NORESIZE "Windows не удается определить, насколько можно сжать раздел %s (ошибка 0x%08lx), поэтому программа установки не может освободить место для LiberNT."
+    IDS_HOST_READYSUBTITLE "Проверьте выбранные параметры. Изменение диска начнется после нажатия «Установить»."
+    IDS_HOST_READY_SHRINK "Размер %s (%s) будет уменьшен с %s до %s."
+    IDS_HOST_READY_CREATE "Новый раздел %s будет создан для LiberNT после этого."
+    IDS_HOST_READY_PREPARED "LiberNT будет установлена в раздел %s, ранее подготовленный программой установки."
+    IDS_HOST_READY_RESTART "Программа установки скопирует образ LiberNT (%s) в этот раздел, а затем перезагрузит компьютер в программу установки LiberNT, которая установит туда LiberNT. До этого больше ничего не изменится."
+    IDS_HOST_READY_UPGRADE "Программа установки скопирует образ LiberNT (%s) в раздел LiberNT и перезагрузит компьютер. LiberNT установит обновление при запуске и завершит его, когда войдет администратор."
+    IDS_HOST_PROCESSTITLE "Подготовка программы установки LiberNT"
+    IDS_HOST_PROCESSSUBTITLE "Программа установки готовит диск и меню загрузки. Компьютер будет перезагружен, когда это закончится."
+    IDS_HOST_STEP_SHRINK "Сжатие %s..."
+    IDS_HOST_STEP_CREATE "Создание раздела под LiberNT..."
+    IDS_HOST_STEP_FORMAT "Форматирование раздела под LiberNT..."
     IDS_HOST_STEP_COPY "Копирование образа LiberNT..."
-    IDS_HOST_STEP_CHECK "Проверка скопированного изображения..."
-    IDS_HOST_STEP_BOOT "Добавление установки LiberNT в меню загрузки..."
+    IDS_HOST_STEP_CHECK "Проверка скопированного образа..."
+    IDS_HOST_STEP_BOOT "Добавление программы установки LiberNT в меню загрузки..."
     IDS_HOST_STEP_STAGE "Подготовка обновления..."
     IDS_HOST_PROGRESS "%I64u МБ из %I64u МБ"
-    IDS_HOST_DONETITLE "Установка LiberNT готова."
-    IDS_HOST_DONE "Программа установки подготовила установку. Компьютер перезагрузится в программу установки LiberNT через несколько секунд. Сначала сохраните свою работу в других приложениях или выберите «Отложить»: установка LiberNT запустится при следующей перезагрузке компьютера."
+    IDS_HOST_DONETITLE "Программа установки LiberNT готова"
+    IDS_HOST_DONE "Программа установки подготовила установку. Через несколько секунд компьютер перезагрузится в программу установки LiberNT. Сначала сохраните работу в других приложениях или нажмите «Отложить», и программа установки LiberNT запустится при следующей перезагрузке компьютера."
     IDS_HOST_UPGRADEDONETITLE "Обновление готово"
-    IDS_HOST_UPGRADEDONE "Программа установки подготовила обновление. Компьютер перезагрузится через несколько секунд, и LiberNT установит обновление во время запуска. Сначала сохраните свою работу в других приложениях или выберите «Отложить»: обновление начнется при следующей перезагрузке компьютера."
-    IDS_HOST_FAILEDTITLE "Программе установки не удалось подготовить LiberNT"
-    IDS_HOST_FAILED "Установка остановилась на этом шаге: %s\n\nError %lu (0x%08lx)."
-    IDS_HOST_CANNOTTITLE "LiberNT невозможно установить из Windows"
-    IDS_HOST_NOTMEDIA "Запустите установку из образа LiberNT: откройте файл LiberNT .iso в проводнике, затем запустите setup.exe с открывшегося диска."
-    IDS_HOST_WRONGARCH "Этот образ LiberNT создан для другой архитектуры процессора, отличной от этого компьютера. Загрузите образ LiberNT, созданный для этого компьютера."
-    IDS_HOST_NOUEFI "Windows запустила этот компьютер в устаревшем режиме BIOS. Программа установки может установить LiberNT из Windows только на компьютерах, которые запускаются в режиме UEFI. Вместо этого запустите компьютер из образа LiberNT."
-    IDS_HOST_NOGPT "Windows находится на диске, который не использует стиль разделов GPT. Программа установки может установить LiberNT из Windows только на GPT-диски. Вместо этого запустите компьютер из образа LiberNT."
-    IDS_HOST_NOESP "Программа установки не может найти системный раздел EFI, на котором запускается Windows (ошибка %lu)."
-    IDS_HOST_ESPFULL "Системному разделу EFI требуется %s свободного места для загрузочных файлов установки LiberNT."
-    IDS_HOST_SECUREBOOT_TITLE "Сначала отключите безопасную загрузку"
-    IDS_HOST_SECUREBOOT "Безопасная загрузка включена. Загрузчик LiberNT не подписан для безопасной загрузки, поэтому этот компьютер откажется его запускать. Отключите безопасную загрузку в настройках прошивки, запустите Windows, затем снова запустите программу установки."
-    IDS_HOST_FIRMWAREBTN "Перезагрузитесь в настройки прошивки"
-    IDS_HOST_PENDING_TITLE "Установка LiberNT готова продолжить"
-    IDS_HOST_PENDING "Программа установки уже подготовила раздел %s для LiberNT на этом компьютере. Продолжайте копировать образ еще раз и перезапустите программу установки LiberNT или отмените подготовку, чтобы вернуть место %s."
+    IDS_HOST_UPGRADEDONE "Программа установки подготовила обновление. Через несколько секунд компьютер перезагрузится, и LiberNT установит обновление при запуске. Сначала сохраните работу в других приложениях или нажмите «Отложить», и обновление начнется при следующей перезагрузке компьютера."
+    IDS_HOST_FAILEDTITLE "Программа установки не смогла подготовить LiberNT"
+    IDS_HOST_FAILED "Установка остановилась на этапе: %s\n\nОшибка %lu (0x%08lx)."
+    IDS_HOST_CANNOTTITLE "LiberNT не может быть установлена из Windows"
+    IDS_HOST_NOTMEDIA "Запустите программу установки из образа LiberNT: откройте .iso файл LiberNT в Проводнике и запустите setup.exe из открывшегося диска."
+    IDS_HOST_WRONGARCH "Этот образ LiberNT предназначен для процессора другой архитектуры. Скачайте образ LiberNT для этого компьютера."
+    IDS_HOST_NOUEFI "Windows запустила этот компьютер в режиме BIOS (Legacy). Из Windows LiberNT можно установить только на компьютеры, загружающиеся в режиме UEFI. Загрузите компьютер с образа LiberNT."
+    IDS_HOST_NOGPT "Windows установлена на диск, который не использует стиль разделов GPT. Из Windows LiberNT можно установить только на диски GPT. Загрузите компьютер с образа LiberNT."
+    IDS_HOST_NOESP "Программе установки не удается найти системный раздел EFI, с которого загружается Windows (ошибка %lu)."
+    IDS_HOST_ESPFULL "Для загрузочных файлов программы установки LiberNT на системном разделе EFI нужно %s свободного места."
+    IDS_HOST_SECUREBOOT_TITLE "Сначала выключите Secure Boot"
+    IDS_HOST_SECUREBOOT "Включена безопасная загрузка (Secure Boot). Загрузчик LiberNT не подписан для нее, поэтому компьютер откажется его запускать. Отключите Secure Boot в настройках прошивки, запустите Windows, затем снова запустите программу установки."
+    IDS_HOST_FIRMWAREBTN "Перезагрузить в настройки прошивки"
+    IDS_HOST_PENDING_TITLE "Программа установки LiberNT готова к продолжению"
+    IDS_HOST_PENDING "Программа установки уже подготовила для LiberNT раздел размером %s. Продолжите, чтобы снова скопировать образ и перезагрузиться в программу установки LiberNT, или отмените подготовку, чтобы вернуть место %s."
     IDS_HOST_CONTINUEBTN "Продолжить установку"
-    IDS_HOST_UNDOBTN "Отменить подготовку"
-    IDS_HOST_UNDONE "Подготовка была отменена, и %s вернул себе место."
-    IDS_HOST_UNDOFAILED "Не удалось полностью отменить подготовку (ошибка %lu, 0x%08lx). Используйте «Управление дисками», чтобы удалить раздел LiberNT и расширить %s."
-    IDS_HOST_INUSE "Обновление LiberNT на %s не завершено. Запустите LiberNT, чтобы завершить или откатить его, затем снова запустите установку."
-    IDS_HOST_NOSTORE "Программа установки не может найти конфигурацию загрузки установки LiberNT на %s, поэтому она не может обновить ее из Windows. Запустите LiberNT и обновите его с помощью LiberNT Update или запустите компьютер из образа LiberNT."
-    IDS_HOST_NOTADMIN "Для установки необходимы права администратора. Запустите его снова и примите приглашение администратора."
-    IDS_HOST_LOWSPACE "Разделу LiberNT на %s требуется %s свободного места для образа обновления."
-    IDS_HOST_VOLUMEERRORS "%s содержит ошибки файловой системы, поэтому Windows не может сжать его. Запустите «chkdsk %s /f» от имени администратора, перезагрузите компьютер, чтобы Windows восстановила диск, затем снова запустите программу установки."
-    IDS_HOST_CHECKINGSIZE "Windows проверяет, сколько места %s может предоставить LiberNT..."
-    IDS_HOST_IMAGENOTE "%s отдает часть своего пространства новому разделу, и программа установки устанавливает туда LiberNT из этого образа. Затем компьютер перезагружается в LiberNT.\n\nЭта версия: %s"
-    IDS_HOST_READY_IMAGE "Программа установки устанавливает LiberNT из образа (%s) в этот раздел и добавляет его в меню загрузки, а затем перезагружает компьютер в LiberNT."
+    IDS_HOST_UNDOBTN "Остановить подготовку"
+    IDS_HOST_UNDONE "Подготовка отменена, место возвращено %s."
+    IDS_HOST_UNDOFAILED "Не удалось полностью отменить подготовку (ошибка %lu, 0x%08lx). С помощью оснастки «Управление дисками» удалите раздел LiberNT и расширьте %s."
+    IDS_HOST_INUSE "Обновление LiberNT на %s не завершено. Запустите LiberNT, чтобы завершить или отменить его, затем снова запустите программу установки."
+    IDS_HOST_NOSTORE "Программе установки не удается найти конфигурацию загрузки LiberNT на %s, поэтому ее нельзя обновить из Windows. Запустите LiberNT и обновите ее через LiberNT Update или загрузите компьютер с образа LiberNT."
+    IDS_HOST_NOTADMIN "Программе установки нужны права администратора. Запустите ее снова и подтвердите запрос администратора."
+    IDS_HOST_LOWSPACE "Для образа обновления в разделе LiberNT на %s нужно %s свободного места."
+    IDS_HOST_VOLUMEERRORS "На %s есть ошибки файловой системы, поэтому Windows не может сжать этот раздел. Запустите ""chkdsk %s /f"" от имени администратора, перезагрузите компьютер, чтобы Windows исправила диск, затем снова запустите программу установки."
+    IDS_HOST_CHECKINGSIZE "Windows проверяет, сколько места %s может отдать LiberNT..."
+    IDS_HOST_IMAGENOTE "%s отдаст часть своего места новому разделу, и программа установки установит туда LiberNT из этого образа. Затем компьютер перезагрузится в LiberNT.\n\nЭта версия: %s"
+    IDS_HOST_READY_IMAGE "Программа установки установит LiberNT из образа (%s) в этот раздел, добавит ее в меню загрузки, а затем перезагрузит компьютер в LiberNT."
     IDS_HOST_IMAGEPROCESSTITLE "Установка LiberNT"
     IDS_HOST_STEP_INSTALLBOOT "Добавление LiberNT в меню загрузки..."
-    IDS_HOST_INSTALLEDTITLE "LiberNT установлен."
-    IDS_HOST_INSTALLED "Программа установки установила LiberNT. Компьютер перезагрузится в LiberNT через несколько секунд. Сначала сохраните свою работу в других приложениях или выберите «Отложить»: LiberNT запустится при следующей перезагрузке компьютера."
+    IDS_HOST_INSTALLEDTITLE "LiberNT установлена"
+    IDS_HOST_INSTALLED "Установка LiberNT завершена. Через несколько секунд компьютер перезагрузится в LiberNT. Сначала сохраните работу в других приложениях или нажмите «Отложить», и LiberNT запустится при следующей перезагрузке компьютера."
 END

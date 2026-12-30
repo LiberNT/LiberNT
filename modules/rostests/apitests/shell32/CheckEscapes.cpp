@@ -101,7 +101,7 @@ static const TESTENTRYW s_entriesW[] =
     { __LINE__, L"AB C", 3, L"AB C" },
     { __LINE__, L"AB C", 4, L"AB C" },
     { __LINE__, L"AB C", 5, L"AB C" },
-    { __LINE__, L"AB C", 6, L"\"AB C\"" },
+    { __LINE__, L"AB C", 6, L"\"AB C" },
     { __LINE__, L"AB C ", 1, L"AB C " },
     { __LINE__, L"AB C ", 2, L"AB C " },
     { __LINE__, L"AB C ", 3, L"AB C " },
@@ -112,33 +112,32 @@ static const TESTENTRYW s_entriesW[] =
     { __LINE__, L"AB,", 2, L"AB," },
     { __LINE__, L"AB,", 3, L"AB," },
     { __LINE__, L"AB,", 4, L"AB," },
-    { __LINE__, L"AB,", 5, L"\"AB,\"" },
+    { __LINE__, L"AB,", 5, L"\"AB," },
     { __LINE__, L"AB,", 6, L"\"AB,\"" },
     { __LINE__, L"AB\"", 1, L"AB\"" },
     { __LINE__, L"AB\"", 2, L"AB\"" },
     { __LINE__, L"AB\"", 3, L"AB\"" },
     { __LINE__, L"AB\"", 4, L"AB\"" },
-    { __LINE__, L"AB\"", 5, L"\"AB\"\"" },
+    { __LINE__, L"AB\"", 5, L"\"AB\"" },
     { __LINE__, L"AB\"", 6, L"\"AB\"\"" },
     { __LINE__, L"AB;", 1, L"AB;" },
     { __LINE__, L"AB;", 2, L"AB;" },
     { __LINE__, L"AB;", 3, L"AB;" },
     { __LINE__, L"AB;", 4, L"AB;" },
-    { __LINE__, L"AB;", 5, L"\"AB;\"" },
+    { __LINE__, L"AB;", 5, L"\"AB;" },
     { __LINE__, L"AB;", 6, L"\"AB;\"" },
     { __LINE__, L"AB^", 1, L"AB^" },
     { __LINE__, L"AB^", 2, L"AB^" },
     { __LINE__, L"AB^", 3, L"AB^" },
     { __LINE__, L"AB^", 4, L"AB^" },
-    { __LINE__, L"AB^", 5, L"\"AB^\"" },
+    { __LINE__, L"AB^", 5, L"\"AB^" },
     { __LINE__, L"AB^", 6, L"\"AB^\"" },
 };
 
-static void JustDoIt(void)
+static void TestCheckEscapesA(void)
 {
     SIZE_T i, count;
     CHAR bufA[MAX_PATH];
-    WCHAR bufW[MAX_PATH];
 
     count = _countof(s_entriesA);
     for (i = 0; i < count; ++i)
@@ -149,15 +148,25 @@ static void JustDoIt(void)
            "Line %d: output expected '%s' vs got '%s'\n",
            s_entriesA[i].lineno, s_entriesA[i].output, bufA);
     }
+}
+
+static void TestCheckEscapesW(void)
+{
+    SIZE_T i, count;
+    WCHAR bufW[MAX_PATH];
 
     count = _countof(s_entriesW);
     for (i = 0; i < count; ++i)
     {
+        FillMemory(bufW, sizeof(bufW), 0xCC);
         lstrcpynW(bufW, s_entriesW[i].input, _countof(bufW));
         s_pCheckEscapesW(bufW, s_entriesW[i].len);
         ok(lstrcmpW(bufW, s_entriesW[i].output) == 0,
            "Line %d: output expected '%ls' vs got '%ls'\n",
            s_entriesW[i].lineno, s_entriesW[i].output, bufW);
+        if (s_entriesW[i].len > (DWORD)lstrlenW(s_entriesW[i].input))
+            ok(bufW[s_entriesW[i].len] == 0xCCCC, "Line %d: wrote 0x%04x past the length\n",
+               s_entriesW[i].lineno, bufW[s_entriesW[i].len]);
     }
 }
 
@@ -166,12 +175,12 @@ START_TEST(CheckEscapes)
     HINSTANCE hShell32 = GetModuleHandleA("shell32");
     s_pCheckEscapesA = (FN_CheckEscapesA)GetProcAddress(hShell32, "CheckEscapesA");
     s_pCheckEscapesW = (FN_CheckEscapesW)GetProcAddress(hShell32, "CheckEscapesW");
-    if (s_pCheckEscapesA && s_pCheckEscapesW)
-    {
-        JustDoIt();
-    }
+    if (s_pCheckEscapesA)
+        TestCheckEscapesA();
     else
-    {
-        skip("There is no CheckEscapesA/W\n");
-    }
+        skip("There is no CheckEscapesA\n");
+    if (s_pCheckEscapesW)
+        TestCheckEscapesW();
+    else
+        skip("There is no CheckEscapesW\n");
 }

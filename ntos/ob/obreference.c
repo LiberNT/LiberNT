@@ -314,12 +314,12 @@ ObReferenceObjectByName(
 
     *Object = NULL;
 
-    if (ObjectName == NULL || ObjectName->Length == 0)
-        return STATUS_OBJECT_NAME_INVALID;
+    if (ObjectName == NULL) return STATUS_OBJECT_NAME_INVALID;
 
     /* The lookup walks the name as it goes, so it gets a copy of its own */
     Status = ObpCaptureObjectName(&Captured, ObjectName, AccessMode, TRUE);
     if (!NT_SUCCESS(Status)) return Status;
+    if (Captured.Length == 0) return STATUS_OBJECT_NAME_INVALID;
 
     if (AccessState == NULL)
     {
@@ -506,7 +506,7 @@ ObReferenceObjectByHandle(
         return STATUS_OBJECT_TYPE_MISMATCH;
     }
 
-    Granted = Entry->GrantedAccess & ~ObpAccessProtectCloseBit;
+    Granted = Entry->GrantedAccessBits;
 
     /* The kernel is trusted with whatever the handle names */
     if (AccessMode != KernelMode && (DesiredAccess & ~Granted) != 0)
@@ -520,8 +520,7 @@ ObReferenceObjectByHandle(
 
     if (HandleInformation != NULL)
     {
-        HandleInformation->HandleAttributes =
-            (ULONG)(Entry->ObAttributes & OBJ_HANDLE_ATTRIBUTES);
+        HandleInformation->HandleAttributes = ExGetEntryAttributes(Entry);
         HandleInformation->GrantedAccess = Granted;
     }
 

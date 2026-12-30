@@ -455,7 +455,7 @@
     /* in debug mode, we use a global object that survives this routine */
 
     AF_GlyphHints  hints = af_debug_hints_rec_;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     AF_LoaderRec  *loader = malloc(sizeof(*loader));
     if (!loader)
       return FT_Err_Out_Of_Memory;
@@ -488,14 +488,14 @@
 
     af_loader_done( loader );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free(loader);
 #endif
     return error;
 
 #else /* !FT_DEBUG_AUTOFIT */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     AF_GlyphHintsRec *hints = malloc(sizeof(*hints));
     AF_LoaderRec *loader = malloc(sizeof(*loader));
     if (!hints || !loader)
@@ -520,7 +520,7 @@
     af_loader_done( loader );
     af_glyph_hints_done( hints );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 Exit:
     free(hints);
     free(loader);

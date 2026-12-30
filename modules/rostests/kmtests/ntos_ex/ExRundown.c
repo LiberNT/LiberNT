@@ -45,6 +45,48 @@ TestRundownBasic(VOID)
     ok_bool_false(Acquired, "acquire after completed");
 }
 
+static
+VOID
+TestRundownAtDispatchLevel(VOID)
+{
+    EX_RUNDOWN_REF Ref;
+    BOOLEAN Acquired;
+    KIRQL OldIrql;
+
+    ExInitializeRundownProtection(&Ref);
+    ExWaitForRundownProtectionRelease(&Ref);
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    Acquired = ExAcquireRundownProtection(&Ref);
+    ok_bool_false(Acquired, "acquire after rundown at DISPATCH_LEVEL");
+    ExReInitializeRundownProtection(&Ref);
+    Acquired = ExAcquireRundownProtection(&Ref);
+    ok_bool_true(Acquired, "acquire after reinit at DISPATCH_LEVEL");
+    if (Acquired)
+        ExReleaseRundownProtection(&Ref);
+    Acquired = ExAcquireRundownProtectionEx(&Ref, 2);
+    ok_bool_true(Acquired, "acquire ex after reinit at DISPATCH_LEVEL");
+    if (Acquired)
+        ExReleaseRundownProtectionEx(&Ref, 2);
+    KeLowerIrql(OldIrql);
+
+    ExWaitForRundownProtectionRelease(&Ref);
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    ExRundownCompleted(&Ref);
+    Acquired = ExAcquireRundownProtection(&Ref);
+    ok_bool_false(Acquired, "acquire after completed at DISPATCH_LEVEL");
+    ExReInitializeRundownProtection(&Ref);
+    ExInitializeRundownProtection(&Ref);
+    Acquired = ExAcquireRundownProtection(&Ref);
+    ok_bool_true(Acquired, "acquire after init at DISPATCH_LEVEL");
+    if (Acquired)
+        ExReleaseRundownProtection(&Ref);
+    KeLowerIrql(OldIrql);
+
+    ok_eq_ulongptr(Ref.Count, (ULONG_PTR)0);
+}
+
 static EX_RUNDOWN_REF SharedRef;
 static KEVENT RundownFinished;
 static volatile LONG RundownDone;
@@ -202,6 +244,7 @@ Free:
 START_TEST(ExRundown)
 {
     TestRundownBasic();
+    TestRundownAtDispatchLevel();
     TestRundownBlocking();
     TestCacheRundownBlocking();
 }

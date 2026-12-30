@@ -57,7 +57,7 @@ TestValidation(_locale_t Locale)
 }
 
 static void
-TestC(_locale_t Locale)
+TestC(_locale_t Locale, BOOL CCharacterType)
 {
     static const unsigned char ABC[] = "abc";
     static const unsigned char ABD[] = "abd";
@@ -76,11 +76,19 @@ TestC(_locale_t Locale)
     CheckBoth(ABC, ABD, 3, Locale, -1, -1, 0);
     CheckBoth(PairX, PairY, 1, Locale, 0, 0, 0);
     CheckBoth(PairX, PairY, 2, Locale, 0, 0, 0);
+#ifdef _M_IX86
+    CheckBoth(A, AA, 1, Locale, 'a' - 'A', 0, 0);
+    CheckBoth(Hyphen, AB, 3, Locale, -53, CCharacterType ? -1 : -53, 0);
+    CheckBoth(Invalid, Invalid, 1, Locale, 0, 0, 0);
+    CheckBoth(Invalid, A, 1, Locale, 33, CCharacterType ? 1 : 33, 0);
+    CheckBoth(Dangling, A, 2, Locale, 130, CCharacterType ? 1 : 130, 0);
+#else
     CheckBoth(A, AA, 1, Locale, 1, 0, 0);
     CheckBoth(Hyphen, AB, 3, Locale, -1, -53, 0);
     CheckBoth(Invalid, Invalid, 1, Locale, 0, 0, 0);
     CheckBoth(Invalid, A, 1, Locale, 1, 33, 0);
     CheckBoth(Dangling, A, 2, Locale, 1, 130, 0);
+#endif
     CheckBoth(FullUpper, FullLower, 1, Locale, 0, 0, 0);
 }
 
@@ -153,13 +161,13 @@ START_TEST(_mbsncoll_l)
         return;
 
     TestValidation(JapaneseLocale);
-    TestC(CLocale);
+    TestC(CLocale, TRUE);
     TestJapanese(JapaneseLocale);
 
     ok(setlocale(LC_CTYPE, "C") != NULL, "setlocale C failed\n");
-    TestC(NULL);
+    TestC(NULL, TRUE);
     ok(setlocale(LC_CTYPE, "Japanese_Japan.932") != NULL, "setlocale Japanese failed\n");
-    TestC(NULL);
+    TestC(NULL, FALSE);
     Codepage = _getmbcp();
     ok(_setmbcp(932) == 0, "_setmbcp(932) failed\n");
     TestCurrentCodePage();

@@ -100,10 +100,6 @@ VOID
 NTAPI
 PopHiberPagingFileCreated(VOID);
 
-VOID
-NTAPI
-PopHiberPlatformSupported(VOID);
-
 NTSTATUS
 NTAPI
 PopHiberPrepare(
@@ -112,6 +108,10 @@ PopHiberPrepare(
 VOID
 NTAPI
 PopHiberRelease(VOID);
+
+VOID
+NTAPI
+PopHiberStart(VOID);
 
 NTSTATUS
 NTAPI
@@ -197,6 +197,14 @@ PopGracefulShutdown(
 VOID
 NTAPI
 PopInitShutdownList(VOID);
+
+BOOLEAN
+NTAPI
+PopBeginSleep(VOID);
+
+VOID
+NTAPI
+PopEndSleep(VOID);
 
 VOID
 NTAPI
@@ -285,13 +293,15 @@ NTSTATUS
 PopSendQuerySystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction);
+    POWER_ACTION PowerAction,
+    ULONG SystemContext);
 
 NTSTATUS
 PopSendSetSystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction);
+    POWER_ACTION PowerAction,
+    ULONG SystemContext);
 
 NTSTATUS
 NTAPI
@@ -328,6 +338,14 @@ PopEnterConsoleSession(
 VOID
 NTAPI
 PopInitializeSleepSupport(VOID);
+
+VOID
+NTAPI
+PopInitializeWakeAlarm(VOID);
+
+BOOLEAN
+NTAPI
+PopWakeTimerSupported(VOID);
 
 VOID
 NTAPI

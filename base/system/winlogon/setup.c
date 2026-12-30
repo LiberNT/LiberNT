@@ -170,11 +170,15 @@ RunSetupThreadProc(
     /* Wait for process termination */
     WaitForSingleObject(ProcessInformation.hProcess, INFINITE);
 
-    GetExitCodeProcess(ProcessInformation.hProcess, &dwExitCode);
+    Result = GetExitCodeProcess(ProcessInformation.hProcess, &dwExitCode);
 
     /* Close handles */
     CloseHandle(ProcessInformation.hThread);
     CloseHandle(ProcessInformation.hProcess);
+
+    /* The live system has no logon: its setup exits once it has started the shell */
+    if (WLSession->LiveSystem && Result && dwExitCode == ERROR_SUCCESS)
+        ReportBootOk();
 
     // SwitchDesktop(WLSession->WinlogonDesktop);
 

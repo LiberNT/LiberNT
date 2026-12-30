@@ -85,6 +85,47 @@ PfnLockIrql(PMI_PFN_DATABASE Db)
 
 static
 VOID
+PfnZeroingKeepsContiguousRuns(VOID)
+{
+    static TEST_WORLD World;
+    static ULONG Frames[2048];
+    PMI_PFN_DATABASE Db;
+    ULONG Count = 0, Round, i, First;
+
+    WorldCreate(&World, MI_PFN_SHARDS << 12, 1, 100000);
+    Db = &World.System.Pfn;
+    if (Db->RegionRotation)
+    {
+        WorldDestroy(&World);
+        return;
+    }
+
+    for (Round = 0; Round < 32; Round++)
+    {
+        for (i = 0; i < 64; i++)
+        {
+            Frames[Count] = MiPfnAllocatePage(Db, 0);
+            CHECK(Frames[Count] != MI_FRAME_INVALID);
+            Count++;
+        }
+        MiPfnZeroFreePages(Db, 512);
+    }
+
+    First = MiPfnAllocateContiguous(Db, MI_PFN_SHARDS << 10, 0, 0xFFFFFFFFUL, 0);
+    CHECK(First != MI_FRAME_INVALID);
+    if (First != MI_FRAME_INVALID)
+    {
+        for (i = 0; i < (MI_PFN_SHARDS << 10); i++)
+            MiPfnShareDecrement(Db, First + i, TRUE);
+    }
+    for (i = 0; i < Count; i++)
+        MiPfnShareDecrement(Db, Frames[i], TRUE);
+    CHECK(MiPfnDbCheck(Db) == 0);
+    WorldDestroy(&World);
+}
+
+static
+VOID
 PfnRegionRotation(VOID)
 {
     static TEST_WORLD World;
@@ -111,7 +152,9 @@ PfnRegionRotation(VOID)
         if ((Frames[i] >> Db->RegionShift) == (Frames[i - 1] >> Db->RegionShift))
         {
             if (Db->DirectFrames == Db->FrameCount)
-                CHECK(Frames[i] == Frames[i - 1] + 1);
+                CHECK(Frames[i] == Frames[i - 1] + 1 ||
+                      (Frames[i - 1] + 1 == World.System.SystemSpace.RootFrame &&
+                       Frames[i] == World.System.SystemSpace.RootFrame + MiPtRootFrames(World.System.Arch)));
             Streak++;
             CHECK(Streak <= MI_PFN_CACHE_RUN);
         }
@@ -391,6 +434,78 @@ PfnReserveFloor(VOID)
     WorldDestroy(&World);
 }
 
+typedef struct _PFN_REUSE
+{
+    PMI_PFN_DATABASE Db;
+    ULONG Frame;
+    BOOLEAN ToFile;
+    BOOLEAN Ran;
+} PFN_REUSE, *PPFN_REUSE;
+
+static
+void
+PfnQueueModified(PMI_PFN_DATABASE Db, ULONG Frame, BOOLEAN File)
+{
+    if (File)
+        MiPfnInitializePage(Db, Frame, 0x9000, 7, MiSoftMake(MiSoftSubsection, MI_PROT_READWRITE, 8), MI_PFN_FLAG_PROTOTYPE);
+    else
+        MiPfnInitializePage(Db, Frame, 0x9000, 7, MiSoftMake(MiSoftDemandZero, MI_PROT_READWRITE, 0), 0);
+    MiPfnSetModified(Db, Frame);
+    MiPfnShareDecrement(Db, Frame, FALSE);
+}
+
+/* Stands for another processor that frees the page and gives it to a new owner */
+static
+VOID
+PfnReuseFrame(PVOID Context)
+{
+    PPFN_REUSE Reuse = Context;
+    ULONG Cursor = 0;
+
+    CHECK(MiPfnReactivate(Reuse->Db, Reuse->Frame, 0x9000));
+    MiPfnShareDecrement(Reuse->Db, Reuse->Frame, TRUE);
+    MiPfnDrainCaches(Reuse->Db);
+    CHECK(MiPfnAllocatePageInRange(Reuse->Db, Reuse->Frame, Reuse->Frame, &Cursor) == Reuse->Frame);
+    PfnQueueModified(Reuse->Db, Reuse->Frame, Reuse->ToFile);
+    Reuse->Ran = TRUE;
+}
+
+static
+void
+PfnTakeModifiedReuse(void)
+{
+    TEST_WORLD World;
+    PMI_PFN_DATABASE Db;
+    ULONG Case;
+
+    WorldCreate(&World, 512, 1, 1000);
+    Db = &World.System.Pfn;
+    for (Case = 0; Case < 2; Case++)
+    {
+        BOOLEAN FilePages = (BOOLEAN)Case;
+        PFN_REUSE Reuse = { Db, MiPfnAllocatePage(Db, 0), (BOOLEAN)!FilePages, FALSE };
+        ULONG Taken;
+
+        CHECK(Reuse.Frame != MI_FRAME_INVALID);
+        PfnQueueModified(Db, Reuse.Frame, FilePages);
+        Db->ModifiedCursor = (LONG)((Reuse.Frame >> MI_PFN_LIST_SHARD_SHIFT) & (MI_PFN_SHARDS - 1));
+        MiHostIrql = 2;
+        MiHostQueueDpc(PfnReuseFrame, &Reuse);
+        MiHostIrql = 0;
+        Taken = MiPfnTakeModified(Db, FilePages);
+        CHECK(Reuse.Ran);
+        CHECK(Taken == MI_FRAME_INVALID);
+        if (Taken != MI_FRAME_INVALID)
+            MiPfnWriteComplete(Db, Taken, 0, FALSE);
+        CHECK(Db->Pfn[Reuse.Frame].State == MiPageModified);
+        CHECK(MiPfnDbCheck(Db) == 0);
+        CHECK(MiPfnTakeModified(Db, (BOOLEAN)!FilePages) == Reuse.Frame);
+        MiPfnWriteComplete(Db, Reuse.Frame, MiSoftMake(MiSoftPageFile, MI_PROT_READWRITE, 9), TRUE);
+    }
+    CHECK(MiPfnDbCheck(Db) == 0);
+    WorldDestroy(&World);
+}
+
 void
 TestPfn(void)
 {
@@ -401,15 +516,17 @@ TestPfn(void)
     ULONG i;
 
     PfnRegionRotation();
+    PfnZeroingKeepsContiguousRuns();
     PfnZeroPages();
     PfnPurgeStandby();
     PfnReserveFloor();
+    PfnTakeModifiedReuse();
 
     WorldCreate(&World, 4096, 4, 100000);
     Db = &World.System.Pfn;
     CHECK(MiPfnDbCheck(Db) == 0);
     Baseline = (LONG64)MiPfnAvailablePages(Db);
-    CHECK(Baseline == 4096 - 1 - 1 - (LONG64)World.WindowPages);
+    CHECK(Baseline == 4096 - WORLD_RESERVED_FRAMES - (LONG64)World.WindowPages);
     PfnLockIrql(Db);
 
     for (i = 0; i < 64; i++)
@@ -482,7 +599,7 @@ TestPfn(void)
     CHECK(Db->Pfn[Frames[16]].Flags & MI_PFN_FLAG_MODIFIED);
 
     {
-        ULONG Writing = MiPfnTakeModified(Db);
+        ULONG Writing = MiPfnTakeModified(Db, FALSE);
         KIRQL OldIrql;
 
         CHECK(Writing != MI_FRAME_INVALID && (Db->Pfn[Writing].Flags & MI_PFN_FLAG_IN_FLIGHT));
@@ -497,7 +614,7 @@ TestPfn(void)
         MiPfnShareDecrement(Db, Writing, FALSE);
         CHECK(Db->Pfn[Writing].State == MiPageStandby);
 
-        Writing = MiPfnTakeModified(Db);
+        Writing = MiPfnTakeModified(Db, FALSE);
         CHECK(Writing != MI_FRAME_INVALID);
         MiPfnWriteComplete(Db, Writing, 0, FALSE);
         CHECK(Db->Pfn[Writing].State == MiPageModified);

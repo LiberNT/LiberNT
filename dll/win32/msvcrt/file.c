@@ -284,6 +284,7 @@ static int MSVCRT_umask = 0;
 /* INTERNAL: static data for tmpnam and _wtmpname functions */
 static LONG tmpnam_unique;
 static LONG tmpnam_s_unique;
+static LONG wtmpnam_s_unique;
 
 #define TOUL(x) (ULONGLONG)(x)
 static const ULONGLONG WCEXE = TOUL('e') << 32 | TOUL('x') << 16 | TOUL('e');
@@ -2836,7 +2837,7 @@ static int read_utf8(ioinfo *fdinfo, wchar_t *buf, unsigned int count)
         }
     }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     /* NOTE: this case is broken in native dll, reading
      *        sometimes fails when small buffer is passed
      */
@@ -5214,7 +5215,7 @@ static int wtmpnam_helper(wchar_t *s, size_t size, LONG *tmpnam_unique, int tmp_
  */
 int CDECL _wtmpnam_s(wchar_t *s, size_t size)
 {
-    return wtmpnam_helper(s, size, &tmpnam_s_unique, TMP_MAX_S);
+    return wtmpnam_helper(s, size, &wtmpnam_s_unique, TMP_MAX_S);
 }
 
 /*********************************************************************

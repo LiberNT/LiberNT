@@ -8,10 +8,12 @@ list(APPEND SOURCE
     policy.c
     port.c
     profile.c
+    rules.c
     service.c)
 
 add_library(hnetcfg MODULE
     ${SOURCE}
+    elevation.rc
     ${CMAKE_CURRENT_BINARY_DIR}/hnetcfg.def)
 
 add_idl_reg_scripts(hnetcfg registry hnetcfg.idl)

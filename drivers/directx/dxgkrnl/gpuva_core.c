@@ -81,21 +81,32 @@ DxgkGpuVaCoreIsPageAligned(
     return (Value & (DXGK_GPUVA_CORE_PAGE_SIZE - 1)) == 0;
 }
 
-/* A user placement whose window is the whole address space starts above 4 GB, so the low range stays free for
- * requests bounded to it, such as a driver's context allocations. */
+/* The end of the low addresses the driver needs for its context allocations, after one that must end by MaxAddress. */
+ULONGLONG
+DxgkGpuVaCoreDriverWindow(
+    _In_ ULONGLONG DriverWindow,
+    _In_ ULONGLONG MaxAddress,
+    _In_ ULONGLONG SpaceEnd)
+{
+    if (MaxAddress >= SpaceEnd || MaxAddress > DXGK_GPUVA_CORE_DRIVER_WINDOW_LIMIT)
+        return DriverWindow;
+    return max(DriverWindow, MaxAddress);
+}
+
+/* A user placement whose window is the whole address space starts above the addresses the driver needs. */
 BOOLEAN
 DxgkGpuVaCoreUnboundedFloor(
     _In_ ULONGLONG MinAddress,
     _In_ ULONGLONG MaxAddress,
     _In_ ULONGLONG SpaceStart,
     _In_ ULONGLONG SpaceEnd,
+    _In_ ULONGLONG DriverWindow,
     _Out_ PULONGLONG Floor)
 {
     *Floor = MinAddress;
-    if (MinAddress > SpaceStart || MaxAddress < SpaceEnd || SpaceEnd <= DXGK_GPUVA_CORE_UNBOUNDED_FLOOR)
+    if (MinAddress > SpaceStart || MaxAddress < SpaceEnd || DriverWindow <= SpaceStart || DriverWindow >= SpaceEnd)
         return FALSE;
-    /* TODO: INFO_NEEDED: the base Windows 11 uses for unbounded user placements */
-    *Floor = DXGK_GPUVA_CORE_UNBOUNDED_FLOOR;
+    *Floor = DriverWindow;
     return TRUE;
 }
 
@@ -207,6 +218,40 @@ DxgkGpuVaCoreNextMapPiece(
 }
 
 /* --- page-table geometry --------------------------------------------- */
+
+/*
+ * DxgkGpuVaCoreResizableRootIndexBits
+ *
+ * WDDM 2.0 allows a 2-level MMU to declare a resizable root page table
+ * whose initial PageTableIndexBitCount (and initial size) is smaller than
+ * full VA coverage, including 0.  Resolve the full root index width needed
+ * to cover the declared VA width above the 4 KB page offset and leaf level.
+ */
+BOOLEAN
+DxgkGpuVaCoreResizableRootIndexBits(
+    _In_ ULONG LevelCount,
+    _In_ ULONG VirtualAddressBitCount,
+    _In_ ULONG LeafIndexBitCount,
+    _In_ ULONG DeclaredRootIndexBitCount,
+    _Out_ PULONG FullRootIndexBitCount)
+{
+    ULONG Remaining;
+
+    ASSERT(FullRootIndexBitCount != NULL);
+    *FullRootIndexBitCount = 0;
+
+    if (LevelCount != 2 || LeafIndexBitCount == 0 || LeafIndexBitCount >= 32)
+        return FALSE;
+    if (VirtualAddressBitCount <= DXGK_GPUVA_CORE_PAGE_SHIFT + LeafIndexBitCount)
+        return FALSE;
+
+    Remaining = VirtualAddressBitCount - (DXGK_GPUVA_CORE_PAGE_SHIFT + LeafIndexBitCount);
+    if (Remaining == 0 || Remaining >= 32 || DeclaredRootIndexBitCount > Remaining)
+        return FALSE;
+
+    *FullRootIndexBitCount = Remaining;
+    return TRUE;
+}
 
 NTSTATUS
 DxgkGpuVaCoreValidateGeometry(

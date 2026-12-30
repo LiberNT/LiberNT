@@ -4621,7 +4621,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_NETWORK_UNREACHABLE
 Language=German
-ERROR_NETWORK_UNREACHABLE - The network location cannot be reached. For information about network troubleshooting, see ReactOS Help.
+ERROR_NETWORK_UNREACHABLE - The network location cannot be reached. For information about network troubleshooting, see LiberNT Help.
 .
 
 MessageId=1232
@@ -4629,7 +4629,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_HOST_UNREACHABLE
 Language=German
-ERROR_HOST_UNREACHABLE - The network location cannot be reached. For information about network troubleshooting, see ReactOS Help.
+ERROR_HOST_UNREACHABLE - The network location cannot be reached. For information about network troubleshooting, see LiberNT Help.
 .
 
 MessageId=1233
@@ -4637,7 +4637,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_PROTOCOL_UNREACHABLE
 Language=German
-ERROR_PROTOCOL_UNREACHABLE - The network location cannot be reached. For information about network troubleshooting, see ReactOS Help.
+ERROR_PROTOCOL_UNREACHABLE - The network location cannot be reached. For information about network troubleshooting, see LiberNT Help.
 .
 
 MessageId=1234
@@ -4821,7 +4821,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_HOST_DOWN
 Language=German
-ERROR_HOST_DOWN - The remote system is not available. For information about network troubleshooting, see ReactOS Help.
+ERROR_HOST_DOWN - The remote system is not available. For information about network troubleshooting, see LiberNT Help.
 .
 
 MessageId=1257
@@ -6477,7 +6477,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_INSTALL_SERVICE_FAILURE
 Language=German
-ERROR_INSTALL_SERVICE_FAILURE - The ReactOS Installer service could not be accessed. This can occur if you are running LiberNT in safe mode, or if the ReactOS Installer is not correctly installed. Contact your support personnel for assistance.
+ERROR_INSTALL_SERVICE_FAILURE - The LiberNT Installer service could not be accessed. This can occur if you are running LiberNT in safe mode, or if the LiberNT Installer is not correctly installed. Contact your support personnel for assistance.
 .
 
 MessageId=1602
@@ -6573,7 +6573,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_INSTALL_PACKAGE_VERSION
 Language=German
-ERROR_INSTALL_PACKAGE_VERSION - This installation package cannot be installed by the ReactOS Installer service. You must install a LiberNT service pack that contains a newer version of the ReactOS Installer service.
+ERROR_INSTALL_PACKAGE_VERSION - This installation package cannot be installed by the LiberNT Installer service. You must install a LiberNT service pack that contains a newer version of the LiberNT Installer service.
 .
 
 MessageId=1614
@@ -6621,7 +6621,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_INSTALL_PACKAGE_OPEN_FAILED
 Language=German
-ERROR_INSTALL_PACKAGE_OPEN_FAILED - This installation package could not be opened. Verify that the package exists and that you can access it, or contact the application vendor to verify that this is a valid ReactOS Installer package.
+ERROR_INSTALL_PACKAGE_OPEN_FAILED - This installation package could not be opened. Verify that the package exists and that you can access it, or contact the application vendor to verify that this is a valid LiberNT Installer package.
 .
 
 MessageId=1620
@@ -6629,7 +6629,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_INSTALL_PACKAGE_INVALID
 Language=German
-ERROR_INSTALL_PACKAGE_INVALID - This installation package could not be opened. Contact the application vendor to verify that this is a valid ReactOS Installer package.
+ERROR_INSTALL_PACKAGE_INVALID - This installation package could not be opened. Contact the application vendor to verify that this is a valid LiberNT Installer package.
 .
 
 MessageId=1621
@@ -6637,7 +6637,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_INSTALL_UI_FAILURE
 Language=German
-ERROR_INSTALL_UI_FAILURE - There was an error starting the ReactOS Installer service user interface. Contact your support personnel.
+ERROR_INSTALL_UI_FAILURE - There was an error starting the LiberNT Installer service user interface. Contact your support personnel.
 .
 
 MessageId=1622
@@ -6717,7 +6717,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_CREATE_FAILED
 Language=German
-ERROR_CREATE_FAILED - The ReactOS Installer service failed to start. Contact your support personnel.
+ERROR_CREATE_FAILED - The LiberNT Installer service failed to start. Contact your support personnel.
 .
 
 MessageId=1632
@@ -6749,7 +6749,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_PATCH_PACKAGE_OPEN_FAILED
 Language=German
-ERROR_PATCH_PACKAGE_OPEN_FAILED - This patch package could not be opened. Verify that the patch package exists and that you can access it, or contact the application vendor to verify that this is a valid ReactOS Installer patch package.
+ERROR_PATCH_PACKAGE_OPEN_FAILED - This patch package could not be opened. Verify that the patch package exists and that you can access it, or contact the application vendor to verify that this is a valid LiberNT Installer patch package.
 .
 
 MessageId=1636
@@ -6757,7 +6757,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_PATCH_PACKAGE_INVALID
 Language=German
-ERROR_PATCH_PACKAGE_INVALID - This patch package could not be opened. Contact the application vendor to verify that this is a valid ReactOS Installer patch package.
+ERROR_PATCH_PACKAGE_INVALID - This patch package could not be opened. Contact the application vendor to verify that this is a valid LiberNT Installer patch package.
 .
 
 MessageId=1637
@@ -6765,7 +6765,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_PATCH_PACKAGE_UNSUPPORTED
 Language=German
-ERROR_PATCH_PACKAGE_UNSUPPORTED - This patch package cannot be processed by the ReactOS Installer service. You must install a LiberNT service pack that contains a newer version of the ReactOS Installer service.
+ERROR_PATCH_PACKAGE_UNSUPPORTED - This patch package cannot be processed by the LiberNT Installer service. You must install a LiberNT service pack that contains a newer version of the LiberNT Installer service.
 .
 
 MessageId=1638
@@ -6781,7 +6781,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_INVALID_COMMAND_LINE
 Language=German
-ERROR_INVALID_COMMAND_LINE - Invalid command line argument. Consult the ReactOS Installer SDK for detailed command line help.
+ERROR_INVALID_COMMAND_LINE - Invalid command line argument. Consult the LiberNT Installer SDK for detailed command line help.
 .
 
 MessageId=1640
@@ -6805,7 +6805,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_PATCH_TARGET_NOT_FOUND
 Language=German
-ERROR_PATCH_TARGET_NOT_FOUND - The upgrade patch cannot be installed by the ReactOS Installer service because the program to be upgraded may be missing, or the upgrade patch may update a different version of the program. Verify that the program to be upgraded exists on your computer and that you have the correct upgrade patch.
+ERROR_PATCH_TARGET_NOT_FOUND - The upgrade patch cannot be installed by the LiberNT Installer service because the program to be upgraded may be missing, or the upgrade patch may update a different version of the program. Verify that the program to be upgraded exists on your computer and that you have the correct upgrade patch.
 .
 
 MessageId=1643
@@ -6829,7 +6829,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_INSTALL_REMOTE_PROHIBITED
 Language=German
-ERROR_INSTALL_REMOTE_PROHIBITED - The ReactOS Installer does not permit installation from a Remote Desktop Connection.
+ERROR_INSTALL_REMOTE_PROHIBITED - The LiberNT Installer does not permit installation from a Remote Desktop Connection.
 .
 
 MessageId=1700

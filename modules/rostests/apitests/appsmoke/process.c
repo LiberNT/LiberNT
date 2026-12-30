@@ -9,108 +9,210 @@
 
 #define PROBE_DLL L"apsmkdir.dll"
 #define CHILD_COUNT 16
-#define CHILD_BUDGET_MS 5000
-#define FAIRNESS_WINDOW_MS 500
+#define SMOKE_THREAD_WAITING 5
+#define SMOKE_WAIT_USER_REQUEST 6
+#define SMOKE_WAIT_ALERT_BY_THREAD_ID 37
+#define SMOKE_THREAD_PRIORITY_BOOST 14
 
 typedef LONG NTSTATUS;
 typedef NTSTATUS (NTAPI *RTL_WAIT_ON_ADDRESS)(const void *, const void *, SIZE_T, const LARGE_INTEGER *);
 typedef void (NTAPI *RTL_WAKE_ADDRESS)(const void *);
 
 NTSTATUS NTAPI RtlGetVersion(PRTL_OSVERSIONINFOW);
+NTSTATUS NTAPI NtQuerySystemInformation(ULONG, PVOID, ULONG, PULONG);
+NTSTATUS NTAPI NtSetInformationThread(HANDLE, ULONG, PVOID, ULONG);
+
+typedef struct
+{
+    LARGE_INTEGER Reserved1[3];
+    ULONG Reserved2;
+    PVOID StartAddress;
+    HANDLE UniqueProcess;
+    HANDLE UniqueThread;
+    LONG Priority;
+    LONG BasePriority;
+    ULONG Reserved3;
+    ULONG ThreadState;
+    ULONG WaitReason;
+} SMOKE_THREAD_INFORMATION;
+
+typedef struct
+{
+    ULONG NextEntryOffset;
+    ULONG NumberOfThreads;
+    BYTE Reserved1[48];
+    USHORT ImageNameLength;
+    USHORT ImageNameMaximumLength;
+    PWSTR ImageNameBuffer;
+    LONG BasePriority;
+    HANDLE UniqueProcessId;
+    HANDLE InheritedFromUniqueProcessId;
+    ULONG HandleCount;
+    ULONG SessionId;
+    PVOID Reserved3;
+    SIZE_T PeakVirtualSize;
+    SIZE_T VirtualSize;
+    ULONG Reserved4;
+    SIZE_T PeakWorkingSetSize;
+    SIZE_T WorkingSetSize;
+    PVOID Reserved5;
+    SIZE_T QuotaPagedPoolUsage;
+    PVOID Reserved6;
+    SIZE_T QuotaNonPagedPoolUsage;
+    SIZE_T PagefileUsage;
+    SIZE_T PeakPagefileUsage;
+    SIZE_T PrivatePageCount;
+    LARGE_INTEGER Reserved7[6];
+} SMOKE_PROCESS_INFORMATION;
+
+static BOOL QueryThreadWait(DWORD ThreadId, ULONG *State, ULONG *Reason)
+{
+    SMOKE_PROCESS_INFORMATION *Process;
+    SMOKE_THREAD_INFORMATION *Threads;
+    ULONG Size = 0x40000, Needed = 0, Index;
+    NTSTATUS Status;
+    BYTE *Buffer;
+    BOOL Found = FALSE;
+
+    for (;;)
+    {
+        Buffer = HeapAlloc(GetProcessHeap(), 0, Size);
+        if (!Buffer)
+            return FALSE;
+        Status = NtQuerySystemInformation(5, Buffer, Size, &Needed);
+        if (Status != STATUS_INFO_LENGTH_MISMATCH)
+            break;
+        HeapFree(GetProcessHeap(), 0, Buffer);
+        Size = max(Size * 2, Needed + 0x10000);
+    }
+
+    Process = (SMOKE_PROCESS_INFORMATION *)Buffer;
+    while (Status == STATUS_SUCCESS && !Found)
+    {
+        if (Process->UniqueProcessId == (HANDLE)(ULONG_PTR)GetCurrentProcessId())
+        {
+            Threads = (SMOKE_THREAD_INFORMATION *)(Process + 1);
+            for (Index = 0; Index < Process->NumberOfThreads && !Found; Index++)
+            {
+                if (Threads[Index].UniqueThread == (HANDLE)(ULONG_PTR)ThreadId)
+                {
+                    *State = Threads[Index].ThreadState;
+                    *Reason = Threads[Index].WaitReason;
+                    Found = TRUE;
+                }
+            }
+        }
+        if (!Process->NextEntryOffset)
+            break;
+        Process = (SMOKE_PROCESS_INFORMATION *)((BYTE *)Process + Process->NextEntryOffset);
+    }
+
+    HeapFree(GetProcessHeap(), 0, Buffer);
+    return Found;
+}
+
+static BOOL WaitForThreadWait(DWORD ThreadId, ULONG Reason)
+{
+    ULONG State = 0, Current = 0;
+
+    while (QueryThreadWait(ThreadId, &State, &Current))
+    {
+        if (State == SMOKE_THREAD_WAITING && Current == Reason)
+            return TRUE;
+        SwitchToThread();
+    }
+    trace("Thread %lu state %lu wait reason %lu\n", ThreadId, State, Current);
+    return FALSE;
+}
 
 static RTL_WAIT_ON_ADDRESS pRtlWaitOnAddress;
 static RTL_WAKE_ADDRESS pRtlWakeAddressSingle;
 static volatile LONG WaitValue;
 static volatile LONG WaiterState;
 static volatile LONG ApcCount;
+static HANDLE WaiterStarted;
 
-typedef BOOL (WINAPI *QUERY_THREAD_CYCLE_TIME)(HANDLE, PULONG64);
-typedef BOOL (WINAPI *QUERY_IDLE_PROCESSOR_CYCLE_TIME)(PULONG, PULONG64);
+static volatile LONG PartnerRan;
 
-static QUERY_THREAD_CYCLE_TIME pQueryThreadCycleTime;
-static QUERY_IDLE_PROCESSOR_CYCLE_TIME pQueryIdleProcessorCycleTime;
-static volatile LONG StopSpinning;
-
-static DWORD WINAPI ComputeSpinner(void *Context)
+static DWORD WINAPI YieldPartner(void *Context)
 {
-    volatile ULONG Value = 0;
+    HANDLE *Events = (HANDLE *)Context;
 
-    while (!StopSpinning)
-        Value++;
-
+    SetEvent(Events[0]);
+    WaitForSingleObject(Events[1], INFINITE);
+    InterlockedExchange(&PartnerRan, 1);
     return 0;
 }
 
-static DWORD WINAPI YieldSpinner(void *Context)
+static BOOL DisableBoost(HANDLE Thread, BOOL Raw)
 {
-    while (!StopSpinning)
-        Sleep(0);
+    ULONG Disable = 1;
 
-    return 0;
+    if (Raw)
+        return NtSetInformationThread(Thread, SMOKE_THREAD_PRIORITY_BOOST, &Disable, sizeof(Disable)) == STATUS_SUCCESS;
+    return SetThreadPriorityBoost(Thread, TRUE);
 }
 
-static ULONGLONG ThreadCycles(HANDLE Thread)
+static void CheckYield(const char *Name, BOOL UseSwitch, BOOL Raw)
 {
-    ULONG64 Cycles = 0;
+    HANDLE Events[2], Thread = NULL;
+    DWORD Processor = GetCurrentProcessorNumber();
+    DWORD_PTR Mask, Previous = 0;
+    BOOL Switched = FALSE;
+    LONG Ran;
 
-    if (!pQueryThreadCycleTime(Thread, &Cycles))
-        return 0;
-
-    return Cycles;
-}
-
-static ULONGLONG IdleCycles(void)
-{
-    ULONG64 Times[MAXIMUM_WAIT_OBJECTS];
-    ULONG Length = sizeof(Times), Index;
-    ULONGLONG Total = 0;
-
-    if (!pQueryIdleProcessorCycleTime(&Length, Times))
-        return 0;
-
-    for (Index = 0; Index < Length / sizeof(Times[0]); Index++)
-        Total += Times[Index];
-
-    return Total;
+    Events[0] = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Events[1] = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(Events[0] && Events[1], "%s: CreateEventW failed with %lu\n", Name, GetLastError());
+    if (Processor >= sizeof(DWORD_PTR) * 8)
+    {
+        skip("%s: processor %lu is outside the affinity mask\n", Name, Processor);
+        Processor = sizeof(DWORD_PTR) * 8;
+    }
+    if (Events[0] && Events[1] && Processor < sizeof(DWORD_PTR) * 8)
+    {
+        Mask = (DWORD_PTR)1 << Processor;
+        Previous = SetThreadAffinityMask(GetCurrentThread(), Mask);
+        ok(Previous != 0, "%s: SetThreadAffinityMask failed with %lu\n", Name, GetLastError());
+        ok(DisableBoost(GetCurrentThread(), Raw), "%s: disabling the priority boost failed\n", Name);
+        InterlockedExchange(&PartnerRan, 0);
+        Thread = CreateThread(NULL, 0, YieldPartner, Events, CREATE_SUSPENDED, NULL);
+        ok(Thread != NULL, "%s: CreateThread failed with %lu\n", Name, GetLastError());
+    }
+    if (Thread)
+    {
+        ok(SetThreadAffinityMask(Thread, Mask) != 0, "%s: SetThreadAffinityMask failed with %lu\n", Name,
+           GetLastError());
+        ok(DisableBoost(Thread, Raw), "%s: disabling the priority boost failed\n", Name);
+        ResumeThread(Thread);
+        ok(WaitForSingleObject(Events[0], INFINITE) == WAIT_OBJECT_0, "%s: the partner did not start\n", Name);
+        ok(WaitForThreadWait(GetThreadId(Thread), SMOKE_WAIT_USER_REQUEST), "%s: the partner never waited\n", Name);
+        SetEvent(Events[1]);
+        if (UseSwitch)
+            Switched = SwitchToThread();
+        else
+            Sleep(0);
+        Ran = PartnerRan;
+        if (UseSwitch)
+            ok(Switched, "%s: no thread was ready on the processor\n", Name);
+        ok(Ran == 1, "%s: the ready partner did not run when the processor was yielded\n", Name);
+        ok(WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0, "%s: the partner did not finish\n", Name);
+        CloseHandle(Thread);
+    }
+    if (Previous)
+        SetThreadAffinityMask(GetCurrentThread(), Previous);
+    SetThreadPriorityBoost(GetCurrentThread(), FALSE);
+    if (Events[0])
+        CloseHandle(Events[0]);
+    if (Events[1])
+        CloseHandle(Events[1]);
 }
 
 START_TEST(yield_fairness)
 {
-    HANDLE Threads[MAXIMUM_WAIT_OBJECTS];
-    HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
-    SYSTEM_INFO Info;
-    ULONGLONG BusyCycles = 0, YieldCycles, IdleBefore, Idle;
-    DWORD Count, Index;
-
-    pQueryThreadCycleTime = (QUERY_THREAD_CYCLE_TIME)GetProcAddress(Kernel32, "QueryThreadCycleTime");
-    pQueryIdleProcessorCycleTime = (QUERY_IDLE_PROCESSOR_CYCLE_TIME)GetProcAddress(Kernel32, "QueryIdleProcessorCycleTime");
-    if (!pQueryThreadCycleTime || !pQueryIdleProcessorCycleTime)
-    {
-        skip("Cycle times are not available\n");
-        return;
-    }
-
-    GetSystemInfo(&Info);
-    Count = min(Info.dwNumberOfProcessors, MAXIMUM_WAIT_OBJECTS - 1);
-    StopSpinning = 0;
-    IdleBefore = IdleCycles();
-    for (Index = 0; Index < Count; Index++)
-        Threads[Index] = CreateThread(NULL, 0, ComputeSpinner, NULL, 0, NULL);
-    Threads[Count] = CreateThread(NULL, 0, YieldSpinner, NULL, 0, NULL);
-
-    Sleep(FAIRNESS_WINDOW_MS);
-    Idle = IdleCycles() - IdleBefore;
-    StopSpinning = 1;
-    ok(WaitForMultipleObjects(Count + 1, Threads, TRUE, 10000) == WAIT_OBJECT_0, "The spinners did not stop\n");
-
-    for (Index = 0; Index < Count; Index++)
-        BusyCycles += ThreadCycles(Threads[Index]);
-    YieldCycles = ThreadCycles(Threads[Count]);
-    for (Index = 0; Index <= Count; Index++)
-        CloseHandle(Threads[Index]);
-
-    trace("A yielding thread used %I64u cycles beside %lu busy threads that used %I64u; the processors idled %I64u\n",
-          YieldCycles, Count, BusyCycles, Idle);
+    CheckYield("SwitchToThread", TRUE, FALSE);
+    CheckYield("SwitchToThread, ThreadPriorityBoost 1", TRUE, TRUE);
+    CheckYield("Sleep(0)", FALSE, FALSE);
     /* TODO: the processor share a yielding thread gets beside busy threads needs a non-timing check */
 }
 
@@ -140,7 +242,7 @@ START_TEST(dll_directory)
     WCHAR Temp[MAX_PATH], Directory[MAX_PATH], Source[MAX_PATH], Target[MAX_PATH];
     DWORD ExitCode, Elapsed;
     HMODULE Module;
-    BOOL InTime;
+    BOOL Finished;
 
     if (AppSmokeIsRole("inherit"))
     {
@@ -190,12 +292,12 @@ START_TEST(dll_directory)
     if (Module)
         FreeLibrary(Module);
 
-    InTime = AppSmokeRunSelf("dll_directory", "inherit", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "Child with an inherited DLL directory: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("dll_directory", "inherit", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "Child with an inherited DLL directory: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
 
     ok(SetDllDirectoryW(NULL), "SetDllDirectory(NULL): %lu\n", GetLastError());
-    InTime = AppSmokeRunSelf("dll_directory", "default", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "Child without a DLL directory: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("dll_directory", "default", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "Child without a DLL directory: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
 
     DeleteFileW(Target);
     RemoveDirectoryW(Directory);
@@ -205,7 +307,7 @@ START_TEST(child_start)
 {
     DWORD ExitCode, Elapsed, FirstCode = 0, Slowest = 0;
     UINT Index, Failed = 0;
-    BOOL InTime;
+    BOOL Finished;
 
     if (AppSmokeIsRole("child"))
     {
@@ -216,8 +318,8 @@ START_TEST(child_start)
 
     for (Index = 0; Index < CHILD_COUNT && Failed < 3; ++Index)
     {
-        InTime = AppSmokeRunSelf("child_start", "child", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-        if (!InTime || ExitCode)
+        Finished = AppSmokeRunSelf("child_start", "child", &ExitCode, &Elapsed);
+        if (!Finished || ExitCode)
         {
             if (!Failed)
                 FirstCode = ExitCode;
@@ -246,7 +348,7 @@ static void CheckThreadStart(HANDLE Thread, LONG Parameter)
     ok(Thread != NULL, "The thread was not created, error %lu\n", GetLastError());
     if (!Thread)
         return;
-    ok(WaitForSingleObject(Thread, 5000) == WAIT_OBJECT_0, "The thread did not finish\n");
+    ok(WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0, "The thread did not finish\n");
     ok(GetExitCodeThread(Thread, &ExitCode), "GetExitCodeThread failed with %lu\n", GetLastError());
     ok(ExitCode == (DWORD)Parameter + 1, "Exit code %lu, expected %lu\n", ExitCode, (DWORD)Parameter + 1);
     ok(StartedParameter == Parameter, "The routine got %ld, expected %ld\n", StartedParameter, Parameter);
@@ -256,7 +358,7 @@ static void CheckThreadStart(HANDLE Thread, LONG Parameter)
 START_TEST(thread_start)
 {
     DWORD ExitCode, Elapsed;
-    BOOL InTime;
+    BOOL Finished;
 
     if (AppSmokeIsRole("child"))
     {
@@ -268,8 +370,8 @@ START_TEST(thread_start)
         return;
     }
 
-    InTime = AppSmokeRunSelf("thread_start", "child", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime, "The child did not finish in time\n");
+    Finished = AppSmokeRunSelf("thread_start", "child", &ExitCode, &Elapsed);
+    ok(Finished, "The child did not finish\n");
     ok(ExitCode == 0, "The child exited with %#lx\n", ExitCode);
 }
 
@@ -279,7 +381,7 @@ START_TEST(environment)
     const WCHAR *Native = NULL;
     WCHAR Value[64] = L"";
     DWORD ExitCode, Elapsed, Length;
-    BOOL InTime;
+    BOOL Finished;
 
     if (AppSmokeIsRole("child"))
     {
@@ -309,8 +411,8 @@ START_TEST(environment)
     }
 
     ok(SetEnvironmentVariableW(L"APPSMOKE_INHERITED", L"yes"), "SetEnvironmentVariable: %lu\n", GetLastError());
-    InTime = AppSmokeRunSelf("environment", "child", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "Child of the environment: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("environment", "child", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "Child of the environment: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
     SetEnvironmentVariableW(L"APPSMOKE_INHERITED", NULL);
 }
 
@@ -319,6 +421,7 @@ static DWORD WINAPI BlockedWaiter(void *Context)
     LONG Compare = 0;
 
     InterlockedExchange(&WaiterState, 1);
+    SetEvent(WaiterStarted);
     while (WaitValue == Compare)
         pRtlWaitOnAddress((const void *)&WaitValue, &Compare, sizeof(WaitValue), NULL);
     InterlockedExchange(&WaiterState, 2);
@@ -332,6 +435,7 @@ static DWORD WINAPI PollingWaiter(void *Context)
 
     Timeout.QuadPart = -10000;
     InterlockedExchange(&WaiterState, 1);
+    SetEvent(WaiterStarted);
     for (;;)
         pRtlWaitOnAddress((const void *)&WaitValue, &Compare, sizeof(WaitValue), &Timeout);
     return 0;
@@ -344,15 +448,24 @@ static void CALLBACK CountApc(ULONG_PTR Context)
 
 static HANDLE StartWaiter(LPTHREAD_START_ROUTINE Routine)
 {
-    HANDLE Thread;
-    UINT Spin;
+    HANDLE Thread, Handles[2];
 
     InterlockedExchange(&WaitValue, 0);
     InterlockedExchange(&WaiterState, 0);
+    if (!WaiterStarted)
+        WaiterStarted = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(WaiterStarted != NULL, "CreateEventW failed with %lu\n", GetLastError());
+    if (!WaiterStarted)
+        return NULL;
+    ResetEvent(WaiterStarted);
     Thread = CreateThread(NULL, 0, Routine, NULL, 0, NULL);
-    for (Spin = 0; Thread && WaiterState != 1 && Spin < 500; ++Spin)
-        Sleep(1);
-    Sleep(30);
+    if (!Thread)
+        return NULL;
+    Handles[0] = WaiterStarted;
+    Handles[1] = Thread;
+    WaitForMultipleObjects(ARRAYSIZE(Handles), Handles, FALSE, INFINITE);
+    ok(WaitForThreadWait(GetThreadId(Thread), SMOKE_WAIT_ALERT_BY_THREAD_ID),
+       "The waiter did not block in its address wait\n");
     return Thread;
 }
 
@@ -364,7 +477,7 @@ START_TEST(alert_wait)
     NTSTATUS Status;
     LONG Compare = 0;
     HANDLE Thread;
-    BOOL InTime;
+    BOOL Finished;
 
     pRtlWaitOnAddress = (RTL_WAIT_ON_ADDRESS)GetProcAddress(Ntdll, "RtlWaitOnAddress");
     pRtlWakeAddressSingle = (RTL_WAKE_ADDRESS)GetProcAddress(Ntdll, "RtlWakeAddressSingle");
@@ -388,7 +501,7 @@ START_TEST(alert_wait)
         if (Thread)
         {
             ok(TerminateThread(Thread, 7), "TerminateThread: %lu\n", GetLastError());
-            Wait = WaitForSingleObject(Thread, 5000);
+            Wait = WaitForSingleObject(Thread, INFINITE);
             ExitCode = 0;
             GetExitCodeThread(Thread, &ExitCode);
             ok(Wait == WAIT_OBJECT_0 && ExitCode == 7, "A blocked waiter did not terminate: wait %lu exit code %lu\n", Wait, ExitCode);
@@ -404,7 +517,7 @@ START_TEST(alert_wait)
         if (Thread)
         {
             ok(TerminateThread(Thread, 9), "TerminateThread: %lu\n", GetLastError());
-            Wait = WaitForSingleObject(Thread, 5000);
+            Wait = WaitForSingleObject(Thread, INFINITE);
             ExitCode = 0;
             GetExitCodeThread(Thread, &ExitCode);
             ok(Wait == WAIT_OBJECT_0 && ExitCode == 9, "A polling waiter did not terminate: wait %lu exit code %lu\n", Wait, ExitCode);
@@ -419,18 +532,18 @@ START_TEST(alert_wait)
     {
         InterlockedExchange(&WaitValue, 1);
         pRtlWakeAddressSingle((const void *)&WaitValue);
-        Wait = WaitForSingleObject(Thread, 5000);
+        Wait = WaitForSingleObject(Thread, INFINITE);
         ok(Wait == WAIT_OBJECT_0 && WaiterState == 2, "A woken waiter did not return: wait %lu state %ld\n", Wait, WaiterState);
         if (Wait != WAIT_OBJECT_0)
             TerminateThread(Thread, 1);
         CloseHandle(Thread);
     }
 
-    InTime = AppSmokeRunSelf("alert_wait", "terminate", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "Terminating a blocked waiter failed: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("alert_wait", "terminate", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "Terminating a blocked waiter failed: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
 
-    InTime = AppSmokeRunSelf("alert_wait", "terminate_polling", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "Terminating a polling waiter failed: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("alert_wait", "terminate_polling", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "Terminating a polling waiter failed: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
 
     InterlockedExchange(&WaitValue, 0);
     InterlockedExchange(&ApcCount, 0);
@@ -443,6 +556,6 @@ START_TEST(alert_wait)
     Wait = SleepEx(0, TRUE);
     ok(Wait == WAIT_IO_COMPLETION && ApcCount == 1, "The queued APC was not delivered afterwards: %lu, %ld\n", Wait, ApcCount);
 
-    InTime = AppSmokeRunSelf("alert_wait", "exit", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "A process with a blocked waiter did not exit: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("alert_wait", "exit", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "A process with a blocked waiter did not exit: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
 }

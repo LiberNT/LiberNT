@@ -4,6 +4,7 @@ list(APPEND SOURCE
     coredump.c
     cred.c
     driver.c
+    drvfs.c
     exec.c
     fdobj.c
     file.c
@@ -17,6 +18,8 @@ list(APPEND SOURCE
     drm.c
     loop.c
     inet.c
+    interop.c
+    binfmt.c
     klog.c
     netlink.c
     mm.c

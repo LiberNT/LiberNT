@@ -234,6 +234,8 @@ typedef struct _FONT_MATCH_ENTRY
 
 static FONT_MATCH_ENTRY g_FontMatchCache[FONT_MATCH_CACHE_SIZE];
 static ULONG g_FontMatchCount;
+static LOGFONTW g_FontMatchEvictedKey;
+static BOOL g_FontMatchEvicted;
 static ULONG g_FontMatchNext;
 static BOOL             g_RenderingEnabled = TRUE;
 
@@ -462,7 +464,7 @@ SharedFace_Create(FT_Face Face, PSHARED_MEM Memory)
         Ptr->Face = Face;
         Ptr->RefCount = 1;
         Ptr->Memory = Memory;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         Ptr->CmapCached = FALSE;
         Ptr->CmapFirst = 0;
         Ptr->CmapLast = 0;
@@ -1003,8 +1005,9 @@ static NTSTATUS FontLink_PopulateEntries(VOID)
 {
     NTSTATUS Status;
     HKEY hKey;
-    DWORD cchName, cbData, dwType;
-    WCHAR szName[LF_FACESIZE], szzFontLink[300];
+    DWORD cchName, cbData, dwType, cchFontLink = 512;
+    WCHAR szName[LF_FACESIZE];
+    PWSTR pszzFontLink;
 
     // Open the registry key
     Status = RegOpenKey(
@@ -1013,22 +1016,36 @@ static NTSTATUS FontLink_PopulateEntries(VOID)
     if (!NT_SUCCESS(Status))
         return Status;
 
-    for (DWORD dwIndex = 0;; ++dwIndex)
+    pszzFontLink = ExAllocatePoolWithTag(PagedPool, cchFontLink * sizeof(WCHAR), TAG_FONT);
+    for (DWORD dwIndex = 0; pszzFontLink; ++dwIndex)
     {
+        const DWORD cbMax = (cchFontLink - 2) * sizeof(WCHAR);
+
         cchName = _countof(szName);
-        cbData = sizeof(szzFontLink);
-        Status = RegEnumValueW(hKey, dwIndex, szName, &cchName, &dwType, szzFontLink, &cbData);
+        cbData = cbMax;
+        Status = RegEnumValueW(hKey, dwIndex, szName, &cchName, &dwType, pszzFontLink, &cbData);
+        if (Status == STATUS_BUFFER_OVERFLOW && cbData > cbMax)
+        {
+            ExFreePoolWithTag(pszzFontLink, TAG_FONT);
+            cchFontLink = cbData / sizeof(WCHAR) + 3;
+            pszzFontLink = ExAllocatePoolWithTag(PagedPool, cchFontLink * sizeof(WCHAR), TAG_FONT);
+            --dwIndex;
+            continue;
+        }
+        if (Status == STATUS_BUFFER_OVERFLOW)
+            continue;
         if (!NT_SUCCESS(Status))
             break;
         if (dwType != REG_MULTI_SZ)
             continue;
 
-        // Ensure double-NUL-terminated
-        szzFontLink[_countof(szzFontLink) - 1] = UNICODE_NULL;
-        szzFontLink[_countof(szzFontLink) - 2] = UNICODE_NULL;
-
-        FontLink_AddEntry(szName, szzFontLink);
+        ASSERT(cbData <= cbMax);
+        pszzFontLink[cbData / sizeof(WCHAR)] = UNICODE_NULL;
+        pszzFontLink[cbData / sizeof(WCHAR) + 1] = UNICODE_NULL;
+        FontLink_AddEntry(szName, pszzFontLink);
     }
+    if (pszzFontLink)
+        ExFreePoolWithTag(pszzFontLink, TAG_FONT);
 
     ZwClose(hKey); // Close the registry key
     return STATUS_SUCCESS;
@@ -1872,7 +1889,7 @@ static BOOL select_charmap(FT_Face ft_face, FT_Encoding encoding)
                     break;
             }
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 // Wine bug: for each loop iteration, a FT_Set_Charmap() call is made.
 // ReactOS fix: Instead, loop until we retrieve all the cmap pointers
 // of interest, then do one single FT_Set_Charmap() call using the
@@ -2134,6 +2151,62 @@ IntGdiLoadFontsFromMemory(PGDI_LOAD_FONT pLoadFont,
         }
     }
 
+    if (CharSetIndex == -1 && !IsVertical)
+    {
+        USHORT NameLength = Entry->FaceName.Length;
+
+        if (Entry->StyleName.Length)
+            NameLength += Entry->StyleName.Length + sizeof(WCHAR);
+
+        if (pLoadFont->RegValueName.Length == 0)
+        {
+            pValueName->Length = 0;
+            pValueName->MaximumLength = NameLength + sizeof(WCHAR);
+            pValueName->Buffer = ExAllocatePoolWithTag(PagedPool,
+                                                       pValueName->MaximumLength,
+                                                       TAG_USTR);
+            if (!pValueName->Buffer)
+            {
+                EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+                RtlFreeUnicodeString(&Entry->StyleName);
+                RtlFreeUnicodeString(&Entry->FaceName);
+                goto CleanupAndFail;
+            }
+            pValueName->Buffer[0] = UNICODE_NULL;
+            RtlAppendUnicodeStringToString(pValueName, &Entry->FaceName);
+        }
+        else
+        {
+            UNICODE_STRING NewString;
+            USHORT Length = pValueName->Length + 3 * sizeof(WCHAR) + NameLength;
+            NewString.Length = 0;
+            NewString.MaximumLength = Length + sizeof(WCHAR);
+            NewString.Buffer = ExAllocatePoolWithTag(PagedPool,
+                                                     NewString.MaximumLength,
+                                                     TAG_USTR);
+            if (!NewString.Buffer)
+            {
+                EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+                RtlFreeUnicodeString(&Entry->StyleName);
+                RtlFreeUnicodeString(&Entry->FaceName);
+                goto CleanupAndFail;
+            }
+            NewString.Buffer[0] = UNICODE_NULL;
+
+            RtlAppendUnicodeStringToString(&NewString, pValueName);
+            RtlAppendUnicodeToString(&NewString, L" & ");
+            RtlAppendUnicodeStringToString(&NewString, &Entry->FaceName);
+
+            RtlFreeUnicodeString(pValueName);
+            *pValueName = NewString;
+        }
+        if (Entry->StyleName.Length)
+        {
+            RtlAppendUnicodeToString(pValueName, L" ");
+            RtlAppendUnicodeStringToString(pValueName, &Entry->StyleName);
+        }
+    }
+
     ++FaceCount;
     DPRINT("Font loaded: %s (%s)\n",
            Face->family_name ? Face->family_name : "<NULL>",
@@ -2161,48 +2234,6 @@ IntGdiLoadFontsFromMemory(PGDI_LOAD_FONT pLoadFont,
         g_FontMatchCount = 0;
     }
     IntUnLockFreeType();
-
-    if (CharSetIndex == -1 && !IsVertical)
-    {
-        USHORT NameLength = Entry->FaceName.Length;
-
-        if (Entry->StyleName.Length)
-            NameLength += Entry->StyleName.Length + sizeof(WCHAR);
-
-        if (pLoadFont->RegValueName.Length == 0)
-        {
-            pValueName->Length = 0;
-            pValueName->MaximumLength = NameLength + sizeof(WCHAR);
-            pValueName->Buffer = ExAllocatePoolWithTag(PagedPool,
-                                                       pValueName->MaximumLength,
-                                                       TAG_USTR);
-            pValueName->Buffer[0] = UNICODE_NULL;
-            RtlAppendUnicodeStringToString(pValueName, &Entry->FaceName);
-        }
-        else
-        {
-            UNICODE_STRING NewString;
-            USHORT Length = pValueName->Length + 3 * sizeof(WCHAR) + NameLength;
-            NewString.Length = 0;
-            NewString.MaximumLength = Length + sizeof(WCHAR);
-            NewString.Buffer = ExAllocatePoolWithTag(PagedPool,
-                                                     NewString.MaximumLength,
-                                                     TAG_USTR);
-            NewString.Buffer[0] = UNICODE_NULL;
-
-            RtlAppendUnicodeStringToString(&NewString, pValueName);
-            RtlAppendUnicodeToString(&NewString, L" & ");
-            RtlAppendUnicodeStringToString(&NewString, &Entry->FaceName);
-
-            RtlFreeUnicodeString(pValueName);
-            *pValueName = NewString;
-        }
-        if (Entry->StyleName.Length)
-        {
-            RtlAppendUnicodeToString(pValueName, L" ");
-            RtlAppendUnicodeStringToString(pValueName, &Entry->StyleName);
-        }
-    }
 
     if (CharSetIndex == -1)
     {
@@ -3301,6 +3332,7 @@ IntGetGlyphLoadFlags(FT_Face face)
     Length = 0;
     if (FT_Load_Sfnt_Table(face, TTAG_prep, 0, NULL, &Length) == 0)
         return FT_LOAD_NO_AUTOHINT;
+    /* FIXME: GDI never autohints; fonts without a hinting program are autohinted here until they ship their own */
     return FT_LOAD_FORCE_AUTOHINT | FT_LOAD_TARGET_LIGHT;
 }
 
@@ -3342,23 +3374,17 @@ IntApplyGaspRenderMode(FT_Face face, BYTE RenderMode)
 
 /* pmat may be NULL when the transform is known to be identity */
 static FT_Render_Mode
-IntGetFontRenderModeForTransform(LOGFONTW *logfont, const FT_Matrix *pmat)
+IntGetFontRenderModeForTransform(FT_Face face, LOGFONTW *logfont, const FT_Matrix *pmat)
 {
     FT_Render_Mode RenderMode;
 
     if (!IntIsFontRenderingEnabled())
         return FT_RENDER_MODE_MONO;
 
+    UNREFERENCED_PARAMETER(pmat);
     RenderMode = IntGetFontRenderMode(logfont);
-
-    /* FT_Matrix contains only the linear part, so identity also permits translation. */
-    if (pmat != NULL &&
-        RenderMode == FT_RENDER_MODE_LCD &&
-        (pmat->xx != identityMat.xx || pmat->xy != identityMat.xy ||
-         pmat->yx != identityMat.yx || pmat->yy != identityMat.yy))
-    {
-        RenderMode = FT_RENDER_MODE_NORMAL;
-    }
+    if (RenderMode == FT_RENDER_MODE_LCD && face->family_name && !_stricmp(face->family_name, "Marlett"))
+        return FT_RENDER_MODE_MONO;
 
     return RenderMode;
 }
@@ -3462,7 +3488,7 @@ static BOOL face_has_symbol_charmap(FT_Face ft_face)
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static USHORT
 IntCmapWord(_In_reads_bytes_(Size) const UCHAR *Cmap, _In_ ULONG Size, _In_ ULONG Offset)
 {
@@ -3775,7 +3801,7 @@ FillTM(TEXTMETRICW *TM, PFONTGDI FontGDI,
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* The char range comes from the cmap, while the break char
            is derived from the OS/2 table's first char field */
         IntGetCmapRange(FontGDI->SharedFace);
@@ -4311,13 +4337,11 @@ FontFamilyFillInfo(PFONTFAMILYINFO Info, LPCWSTR FaceName,
 {
     TT_OS2 *pOS2;
     FONTSIGNATURE fs;
-    CHARSETINFO CharSetInfo;
     unsigned i, Size;
     OUTLINETEXTMETRICW *Otm;
     LOGFONTW *Lf;
     TEXTMETRICW *TM;
     NEWTEXTMETRICW *Ntm;
-    DWORD fs0;
     PSHARED_FACE SharedFace = FontGDI->SharedFace;
     FT_Face Face = SharedFace->Face;
     UNICODE_STRING NameW;
@@ -4409,6 +4433,15 @@ FontFamilyFillInfo(PFONTFAMILYINFO Info, LPCWSTR FaceName,
                      sizeof(Info->EnumLogFontEx.elfStyle),
                      (WCHAR*)((ULONG_PTR)Otm + (ULONG_PTR)Otm->otmpStyleName));
     Info->EnumLogFontEx.elfScript[0] = UNICODE_NULL;
+    for (i = 0; i < MAXTCIINDEX; i++)
+    {
+        if (g_ElfScripts[i] && g_FontTci[i].ciCharset == Lf->lfCharSet)
+        {
+            RtlStringCbCopyW(Info->EnumLogFontEx.elfScript, sizeof(Info->EnumLogFontEx.elfScript),
+                             g_ElfScripts[i]);
+            break;
+        }
+    }
 
     pOS2 = FT_Get_Sfnt_Table(Face, ft_sfnt_os2);
 
@@ -4420,7 +4453,7 @@ FontFamilyFillInfo(PFONTFAMILYINFO Info, LPCWSTR FaceName,
 
     Ntm->ntmSizeEM = Otm->otmEMSquare;
     Ntm->ntmCellHeight = (FT_Short)pOS2->usWinAscent + (FT_Short)pOS2->usWinDescent;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Ntm->ntmAvgWidth = pOS2->xAvgCharWidth;
 
     /* For scalable fonts the enumerated metrics describe a nominal
@@ -4488,26 +4521,6 @@ FontFamilyFillInfo(PFONTFAMILYINFO Info, LPCWSTR FaceName,
         }
     }
 
-    for (i = 0; i < MAXTCIINDEX; i++)
-    {
-        fs0 = 1UL << i;
-        if (fs.fsCsb[0] & fs0)
-        {
-            if (!IntTranslateCharsetInfo(&fs0, &CharSetInfo, TCI_SRCFONTSIG))
-            {
-                CharSetInfo.ciCharset = DEFAULT_CHARSET;
-            }
-            if (DEFAULT_CHARSET != CharSetInfo.ciCharset)
-            {
-                if (g_ElfScripts[i])
-                    wcscpy(Info->EnumLogFontEx.elfScript, g_ElfScripts[i]);
-                else
-                {
-                    DPRINT1("Unknown elfscript for bit %u\n", i);
-                }
-            }
-        }
-    }
     Info->NewTextMetricEx.ntmFontSig = fs;
 }
 
@@ -4520,6 +4533,7 @@ IntFontMatchesSecondFamilyName(PSHARED_FACE SharedFace, PCWSTR pszName, PCWSTR p
     INT i, Count, FamilyIndex = -1, SecondIndex = -1;
     BOOL bPrimarySeen = FALSE, bEnglishSeen = FALSE, bMatch = FALSE;
     UNICODE_STRING SecondW, NameW, FamilyW;
+    WCHAR SecondName[LF_FACESIZE - 1];
 
     Count = FT_Get_Sfnt_Name_Count(Face);
     for (i = 0; i < Count; ++i)
@@ -4565,24 +4579,17 @@ IntFontMatchesSecondFamilyName(PSHARED_FACE SharedFace, PCWSTR pszName, PCWSTR p
     if (SecondIndex < 0 || FT_Get_Sfnt_Name(Face, SecondIndex, &Name))
         return FALSE;
 
-    SecondW.Length = 0;
-    SecondW.MaximumLength = Name.string_len + sizeof(WCHAR);
-    SecondW.Buffer = ExAllocatePoolWithTag(PagedPool, SecondW.MaximumLength, TAG_USTR);
-    if (!SecondW.Buffer)
-        return FALSE;
-
-    RtlCopyMemory(SecondW.Buffer, Name.string, Name.string_len);
-    SecondW.Length = (USHORT)Name.string_len;
+    SecondW.Buffer = SecondName;
+    SecondW.MaximumLength = sizeof(SecondName);
+    SecondW.Length = (USHORT)min(Name.string_len & ~1, sizeof(SecondName));
+    RtlCopyMemory(SecondW.Buffer, Name.string, SecondW.Length);
     IntSwapEndian(SecondW.Buffer, SecondW.Length);
-    if (SecondW.Length > (LF_FACESIZE - 1) * sizeof(WCHAR))
-        SecondW.Length = (LF_FACESIZE - 1) * sizeof(WCHAR);
 
     RtlInitUnicodeString(&FamilyW, pszFamily);
     RtlInitUnicodeString(&NameW, pszName);
     if (!RtlEqualUnicodeString(&SecondW, &FamilyW, TRUE))
         bMatch = RtlEqualUnicodeString(&SecondW, &NameW, TRUE);
 
-    ExFreePoolWithTag(SecondW.Buffer, TAG_USTR);
     return bMatch;
 }
 
@@ -4617,6 +4624,13 @@ GetFontFamilyInfoForList(const LOGFONTW *LogFont,
 
         /* get one info entry */
         FontFamilyFillInfo(&InfoEntry, NULL, NULL, FontGDI);
+
+        /* TrueType fonts are listed only under the charsets of their code page bits, not the Mac or OEM ones */
+        if ((InfoEntry.FontType & TRUETYPE_FONTTYPE) &&
+            (FontGDI->CharSet == MAC_CHARSET || FontGDI->CharSet == OEM_CHARSET))
+        {
+            continue;
+        }
 
         if (LogFont->lfFaceName[0] != UNICODE_NULL)
         {
@@ -4845,6 +4859,107 @@ IntScaleGlyphBitmap(
     return 0;
 }
 
+/*
+ * ClearType coverage: each pixel row holds five sample rows and each subpixel
+ * two sample columns; a sample is set when its centre is inside the outline.
+ * A subpixel's alpha counts the set samples under the three subpixels centred
+ * on it and is rounded to sixths.
+ */
+static BOOL
+IntRenderClearTypeGlyph(
+    _In_ FT_Library Library,
+    _In_ const FT_Outline *pOutline,
+    _Out_ FT_Bitmap *pBitmap,
+    _Out_ FT_Int *pLeft,
+    _Out_ FT_Int *pTop)
+{
+    FT_BBox Box;
+    FT_Outline Copy;
+    FT_Bitmap Mono;
+    FT_Matrix Scale = { 6 << 16, 0, 0, 5 << 16 };
+    LONG Left, Right, Top, Bottom, Width, Height, MonoWidth, MonoHeight, MonoPitch, x, y, s;
+    PBYTE MonoBuffer, LcdBuffer;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+
+    FT_Outline_Get_CBox(pOutline, &Box);
+    Left = (LONG)((Box.xMin & -64) / 64) - 1;
+    Right = (LONG)(((Box.xMax + 63) & -64) / 64) + 1;
+    Bottom = (LONG)((Box.yMin & -64) / 64);
+    Top = (LONG)(((Box.yMax + 63) & -64) / 64);
+    Width = Right - Left;
+    Height = Top - Bottom;
+    if (Width <= 0 || Height <= 0 || Width > 4096 || Height > 4096)
+        return FALSE;
+
+    MonoWidth = Width * 6;
+    MonoHeight = Height * 5;
+    MonoPitch = ((MonoWidth + 31) >> 5) << 2;
+    MonoBuffer = ExAllocatePoolZero(PagedPool, (SIZE_T)MonoPitch * MonoHeight, GDITAG_TEXT);
+    if (!MonoBuffer)
+        return FALSE;
+    LcdBuffer = ExAllocatePoolZero(PagedPool, (SIZE_T)Width * 3 * Height, GDITAG_TEXT);
+    if (!LcdBuffer)
+    {
+        ExFreePoolWithTag(MonoBuffer, GDITAG_TEXT);
+        return FALSE;
+    }
+    if (FT_Outline_New(Library, pOutline->n_points, pOutline->n_contours, &Copy))
+    {
+        ExFreePoolWithTag(LcdBuffer, GDITAG_TEXT);
+        ExFreePoolWithTag(MonoBuffer, GDITAG_TEXT);
+        return FALSE;
+    }
+    FT_Outline_Copy(pOutline, &Copy);
+    FT_Outline_Translate(&Copy, -(FT_Pos)Left * 64, -(FT_Pos)Bottom * 64);
+    FT_Outline_Transform(&Copy, &Scale);
+
+    RtlZeroMemory(&Mono, sizeof(Mono));
+    Mono.width = MonoWidth;
+    Mono.rows = MonoHeight;
+    Mono.pitch = MonoPitch;
+    Mono.pixel_mode = FT_PIXEL_MODE_MONO;
+    Mono.num_grays = 2;
+    Mono.buffer = MonoBuffer;
+    FT_Outline_Get_Bitmap(Library, &Copy, &Mono);
+    FT_Outline_Done(Library, &Copy);
+
+    for (y = 0; y < Height; y++)
+    {
+        for (x = 0; x < Width; x++)
+        {
+            for (s = 0; s < 3; s++)
+            {
+                LONG First = x * 6 + s * 2 - 2, Last = First + 5, Count = 0, sx, sy;
+
+                First = max(First, 0);
+                Last = min(Last, MonoWidth - 1);
+                for (sy = y * 5; sy < y * 5 + 5; sy++)
+                {
+                    const BYTE *Row = MonoBuffer + (SIZE_T)sy * MonoPitch;
+
+                    for (sx = First; sx <= Last; sx++)
+                        Count += (Row[sx >> 3] >> (7 - (sx & 7))) & 1;
+                }
+                ASSERT(Count >= 0 && Count <= 30);
+                LcdBuffer[(SIZE_T)y * Width * 3 + x * 3 + s] = (BYTE)(((2 * Count + 5) / 10) * 255 / 6);
+            }
+        }
+    }
+    ExFreePoolWithTag(MonoBuffer, GDITAG_TEXT);
+
+    RtlZeroMemory(pBitmap, sizeof(*pBitmap));
+    pBitmap->width = Width * 3;
+    pBitmap->rows = Height;
+    pBitmap->pitch = Width * 3;
+    pBitmap->pixel_mode = FT_PIXEL_MODE_LCD;
+    pBitmap->num_grays = 256;
+    pBitmap->buffer = LcdBuffer;
+    *pLeft = Left;
+    *pTop = Top;
+    return TRUE;
+}
+
 static FT_BitmapGlyph
 IntGetBitmapGlyphWithCache(
     IN OUT PFONT_CACHE_ENTRY Cache,
@@ -4855,8 +4970,10 @@ IntGetBitmapGlyphWithCache(
     FT_Glyph GlyphCopy;
     INT error;
     PFONT_CACHE_ENTRY NewEntry;
-    FT_Bitmap AlignedBitmap;
+    FT_Bitmap AlignedBitmap, ClearType;
     FT_BitmapGlyph BitmapGlyph;
+    FT_Int ClearTypeLeft = 0, ClearTypeTop = 0;
+    BOOL bClearType = FALSE;
 
     ASSERT_FREETYPE_LOCK_HELD();
 
@@ -4867,6 +4984,14 @@ IntGetBitmapGlyphWithCache(
         return NULL;
     };
 
+    if (Cache->Hashed.Aspect.RenderMode == FT_RENDER_MODE_LCD &&
+        GlyphCopy->format == FT_GLYPH_FORMAT_OUTLINE &&
+        ((FT_OutlineGlyph)GlyphCopy)->outline.n_points > 0)
+    {
+        bClearType = IntRenderClearTypeGlyph(GlyphSlot->library, &((FT_OutlineGlyph)GlyphCopy)->outline,
+                                             &ClearType, &ClearTypeLeft, &ClearTypeTop);
+    }
+
     error = FT_Glyph_To_Bitmap(&GlyphCopy, Cache->Hashed.Aspect.RenderMode, 0, 1);
     if (error && GlyphCopy->format == FT_GLYPH_FORMAT_OUTLINE)
     {
@@ -4876,6 +5001,8 @@ IntGetBitmapGlyphWithCache(
     }
     if (error)
     {
+        if (bClearType)
+            ExFreePoolWithTag(ClearType.buffer, GDITAG_TEXT);
         FT_Done_Glyph(GlyphCopy);
         DPRINT1("Failure rendering glyph.\n");
         return NULL;
@@ -4885,14 +5012,23 @@ IntGetBitmapGlyphWithCache(
     if (!NewEntry)
     {
         DPRINT1("Alloc failure caching glyph.\n");
+        if (bClearType)
+            ExFreePoolWithTag(ClearType.buffer, GDITAG_TEXT);
         FT_Done_Glyph(GlyphCopy);
         return NULL;
     }
 
     BitmapGlyph = (FT_BitmapGlyph)GlyphCopy;
     FT_Bitmap_New(&AlignedBitmap);
-    if (FT_Bitmap_Convert_ReactOS_Hack(GlyphSlot->library, &BitmapGlyph->bitmap,
-                                       &AlignedBitmap, 4, TRUE))
+    error = FT_Bitmap_Convert_ReactOS_Hack(GlyphSlot->library, bClearType ? &ClearType : &BitmapGlyph->bitmap,
+                                           &AlignedBitmap, 4, TRUE);
+    if (bClearType)
+    {
+        ExFreePoolWithTag(ClearType.buffer, GDITAG_TEXT);
+        BitmapGlyph->left = ClearTypeLeft;
+        BitmapGlyph->top = ClearTypeTop;
+    }
+    if (error)
     {
         DPRINT1("Conversion failed\n");
         ExFreePoolWithTag(NewEntry, TAG_FONT);
@@ -4902,7 +5038,7 @@ IntGetBitmapGlyphWithCache(
     }
 
     /* Preserve the LCD layout tag; embedded bitmap strikes can stay gray or mono. */
-    if (BitmapGlyph->bitmap.pixel_mode == FT_PIXEL_MODE_LCD)
+    if (bClearType || BitmapGlyph->bitmap.pixel_mode == FT_PIXEL_MODE_LCD)
         AlignedBitmap.pixel_mode = FT_PIXEL_MODE_LCD;
 
     FT_Bitmap_Done(GlyphSlot->library, &BitmapGlyph->bitmap);
@@ -6117,6 +6253,62 @@ IntIsIdentityMat2(
 }
 
 static VOID
+IntScanMonoInk(
+    _In_ const BYTE *Buffer,
+    _In_ INT Pitch,
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _Inout_ LONG *px0,
+    _Inout_ LONG *px1,
+    _Inout_ LONG *py0,
+    _Inout_ LONG *py1)
+{
+    ULONG cBytes = (Width + 7) >> 3, y, iFirst, iLast;
+    BYTE jLastMask = (BYTE)(0xFF << ((8 - (Width & 7)) & 7));
+    const BYTE *Row;
+    BYTE jFirst, jLast;
+    LONG xFirst, xLast;
+
+    for (y = 0; y < Height; y++)
+    {
+        Row = Buffer + y * Pitch;
+        iFirst = 0;
+        while (iFirst < cBytes && !(iFirst == cBytes - 1 ? Row[iFirst] & jLastMask : Row[iFirst]))
+            iFirst++;
+        if (iFirst == cBytes)
+            continue;
+
+        iLast = cBytes - 1;
+        while (!(iLast == cBytes - 1 ? Row[iLast] & jLastMask : Row[iLast]))
+            iLast--;
+        ASSERT(iLast >= iFirst);
+
+        jFirst = iFirst == cBytes - 1 ? Row[iFirst] & jLastMask : Row[iFirst];
+        jLast = iLast == cBytes - 1 ? Row[iLast] & jLastMask : Row[iLast];
+        ASSERT(jFirst && jLast);
+
+        xFirst = iFirst * 8;
+        while (!(jFirst & 0x80))
+        {
+            jFirst <<= 1;
+            xFirst++;
+        }
+        xLast = iLast * 8 + 7;
+        while (!(jLast & 1))
+        {
+            jLast >>= 1;
+            xLast--;
+        }
+        ASSERT(xFirst <= xLast && (ULONG)xLast < Width);
+
+        if (xFirst < *px0) *px0 = xFirst;
+        if (xLast > *px1) *px1 = xLast;
+        if ((LONG)y < *py0) *py0 = y;
+        if ((LONG)y > *py1) *py1 = y;
+    }
+}
+
+static VOID
 IntGetMonoInkBox(
     _In_ FT_GlyphSlot Glyph,
     _In_opt_ const FT_Matrix *Transform,
@@ -6127,7 +6319,7 @@ IntGetMonoInkBox(
 {
     FT_Outline Outline;
     FT_Bitmap Bitmap;
-    ULONG Width, Height, Pitch, x, y;
+    ULONG Width, Height, Pitch;
     LONG x0 = MAXLONG, x1 = -1, y0 = MAXLONG, y1 = -1;
     PBYTE Buffer;
 
@@ -6136,19 +6328,8 @@ IntGetMonoInkBox(
         if (Glyph->bitmap.pixel_mode != FT_PIXEL_MODE_MONO)
             return;
 
-        for (y = 0; y < Glyph->bitmap.rows; y++)
-        {
-            for (x = 0; x < Glyph->bitmap.width; x++)
-            {
-                if (Glyph->bitmap.buffer[y * Glyph->bitmap.pitch + (x >> 3)] & (0x80 >> (x & 7)))
-                {
-                    if ((LONG)x < x0) x0 = x;
-                    if ((LONG)x > x1) x1 = x;
-                    if ((LONG)y < y0) y0 = y;
-                    if ((LONG)y > y1) y1 = y;
-                }
-            }
-        }
+        IntScanMonoInk(Glyph->bitmap.buffer, Glyph->bitmap.pitch, Glyph->bitmap.width, Glyph->bitmap.rows,
+                       &x0, &x1, &y0, &y1);
 
         if (x1 < 0)
             return;
@@ -6193,19 +6374,7 @@ IntGetMonoInkBox(
     FT_Outline_Get_Bitmap(g_FreeTypeLibrary, &Outline, &Bitmap);
     FT_Outline_Done(g_FreeTypeLibrary, &Outline);
 
-    for (y = 0; y < Height; y++)
-    {
-        for (x = 0; x < Width; x++)
-        {
-            if (Buffer[y * Pitch + (x >> 3)] & (0x80 >> (x & 7)))
-            {
-                if ((LONG)x < x0) x0 = x;
-                if ((LONG)x > x1) x1 = x;
-                if ((LONG)y < y0) y0 = y;
-                if ((LONG)y > y1) y1 = y;
-            }
-        }
-    }
+    IntScanMonoInk(Buffer, (INT)Pitch, Width, Height, &x0, &x1, &y0, &y1);
     ExFreePoolWithTag(Buffer, GDITAG_TEXT);
 
     if (x1 < 0)
@@ -6217,14 +6386,144 @@ IntGetMonoInkBox(
     *Top = *Top - y0 * 64;
 }
 
+#define HEAD_FLAG_POINT_SIZE_INSTRUCTIONS   0x0004
+#define HEAD_FLAG_ADVANCE_INSTRUCTIONS      0x0010
+
+#define HDMX_HEADER_SIZE        8
+#define HDMX_RECORD_HEADER_SIZE 2
+
+static BOOL
+IntReadHdmx(
+    _In_ FT_Face Face,
+    _In_ ULONGLONG Offset,
+    _In_ ULONG TableLength,
+    _Out_writes_bytes_(Length) PUCHAR Buffer,
+    _In_ ULONG Length)
+{
+    FT_ULong Read = Length;
+
+    return Offset + Length <= TableLength &&
+           !FT_Load_Sfnt_Table(Face, TTAG_hdmx, (FT_Long)Offset, Buffer, &Read);
+}
+
+static BOOL
+IntGetHdmxAdvance64(
+    _In_ FT_Face Face,
+    _In_ UINT GlyphIndex,
+    _Out_ FT_Pos *pAdvance64)
+{
+    UCHAR Header[HDMX_HEADER_SIZE], Value;
+    FT_ULong TableLength = 0;
+    ULONG RecordSize, Index, Count;
+    ULONGLONG Offset = HDMX_HEADER_SIZE;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+
+    if (!FT_IS_SFNT(Face) || Face->size->metrics.x_ppem != Face->size->metrics.y_ppem ||
+        FT_Load_Sfnt_Table(Face, TTAG_hdmx, 0, NULL, &TableLength) ||
+        !IntReadHdmx(Face, 0, TableLength, Header, sizeof(Header)))
+    {
+        return FALSE;
+    }
+
+    Count = (Header[2] << 8) | Header[3];
+    RecordSize = ((ULONG)Header[4] << 24) | (Header[5] << 16) | (Header[6] << 8) | Header[7];
+    if (RecordSize < HDMX_RECORD_HEADER_SIZE || GlyphIndex >= RecordSize - HDMX_RECORD_HEADER_SIZE)
+        return FALSE;
+
+    for (Index = 0; Index < Count; Index++, Offset += RecordSize)
+    {
+        if (!IntReadHdmx(Face, Offset, TableLength, &Value, sizeof(Value)))
+            return FALSE;
+        if (Value != Face->size->metrics.x_ppem)
+            continue;
+        if (!IntReadHdmx(Face, Offset + HDMX_RECORD_HEADER_SIZE + GlyphIndex, TableLength, &Value, sizeof(Value)))
+            return FALSE;
+        *pAdvance64 = (FT_Pos)Value << 6;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* Replaces the glyph in the slot of the face */
+static BOOL
+IntGetDeviceAdvance64(
+    _In_ FT_Face Face,
+    _In_ UINT GlyphIndex,
+    _Out_ FT_Pos *pAdvance64)
+{
+    INT Index;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+    ASSERT(pAdvance64 != NULL);
+
+    if (!FT_IS_SCALABLE(Face))
+        return FALSE;
+
+    for (Index = 0; Index < Face->num_fixed_sizes; Index++)
+    {
+        if (Face->available_sizes[Index].x_ppem != (FT_Pos)Face->size->metrics.x_ppem << 6 ||
+            Face->available_sizes[Index].y_ppem != (FT_Pos)Face->size->metrics.y_ppem << 6)
+        {
+            continue;
+        }
+        if (!FT_Load_Glyph(Face, GlyphIndex, FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT) &&
+            Face->glyph->format == FT_GLYPH_FORMAT_BITMAP)
+        {
+            *pAdvance64 = Face->glyph->metrics.horiAdvance;
+            return TRUE;
+        }
+        break;
+    }
+
+    return IntGetHdmxAdvance64(Face, GlyphIndex, pAdvance64);
+}
+
 static FT_Pos
-IntGetGlyphAdvance64(
+IntGetScaledAdvance64(
+    _In_ FT_Face Face,
     _In_ FT_GlyphSlot Glyph)
 {
+    FT_Size_Metrics *Metrics = &Face->size->metrics;
+    TT_Header *Head;
+    FT_Long Advance;
+    FT_Fixed Scale;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+
     if (Glyph->format != FT_GLYPH_FORMAT_OUTLINE)
         return Glyph->advance.x;
 
-    return ((Glyph->linearHoriAdvance + 0x8000) >> 16) << 6;
+    Head = FT_IS_SFNT(Face) ? FT_Get_Sfnt_Table(Face, FT_SFNT_HEAD) : NULL;
+    if (!Head || !Head->Units_Per_EM || Metrics->x_scale <= 0)
+        return ((Glyph->linearHoriAdvance + 0x8000) >> 16) << 6;
+
+    Advance = FT_MulDiv(Glyph->linearHoriAdvance, 64, Metrics->x_scale);
+    if (Head->Flags & (HEAD_FLAG_POINT_SIZE_INSTRUCTIONS | HEAD_FLAG_ADVANCE_INSTRUCTIONS))
+        return (FT_MulFix(Advance, Metrics->x_scale) + 32) & -64;
+
+    if (Metrics->x_scale == FT_DivFix((FT_Long)Metrics->x_ppem << 6, Head->Units_Per_EM))
+        Scale = FT_DivFix(Metrics->x_ppem, Head->Units_Per_EM);
+    else
+        Scale = (Metrics->x_scale + 32) >> 6;
+    return FT_MulFix(Advance, Scale) << 6;
+}
+
+static FT_Error
+IntLoadGlyphAndAdvance(
+    _In_ FT_Face Face,
+    _In_ UINT GlyphIndex,
+    _In_ FT_Int32 LoadFlags,
+    _Out_ FT_Pos *pAdvance64)
+{
+    BOOL bDevice = IntGetDeviceAdvance64(Face, GlyphIndex, pAdvance64);
+    FT_Error error = FT_Load_Glyph(Face, GlyphIndex, LoadFlags);
+
+    if (error)
+        error = FT_Load_Glyph(Face, GlyphIndex, LoadFlags | FT_LOAD_NO_HINTING);
+    if (!error && !bDevice)
+        *pAdvance64 = IntGetScaledAdvance64(Face, Face->glyph);
+    return error;
 }
 
 ULONG
@@ -6261,6 +6560,7 @@ ftGdiGetGlyphOutline(
     INT orientation;
     LONG aveWidth;
     INT adv, lsb, bbx; /* These three hold to widths of the unrotated chars */
+    FT_Pos Advance64 = 0;
     OUTLINETEXTMETRICW *potm;
     XFORMOBJ xo;
     XFORML xform;
@@ -6285,10 +6585,15 @@ ftGdiGetGlyphOutline(
     }
     FontGDI = ObjToGDI(TextObj->Font, FONT);
     ft_face = FontGDI->SharedFace->Face;
+    if (!FT_IS_SCALABLE(ft_face))
+    {
+        TEXTOBJ_UnlockText(TextObj);
+        return GDI_ERROR;
+    }
 
     plf = &TextObj->logfont.elfEnumLogfontEx.elfLogFont;
-    aveWidth = FT_IS_SCALABLE(ft_face) ? abs(plf->lfWidth) : 0;
-    orientation = FT_IS_SCALABLE(ft_face) ? IntGetFontOrientation(plf) : 0;
+    aveWidth = abs(plf->lfWidth);
+    orientation = IntGetFontOrientation(plf);
     bEmuBold = EMUBOLD_NEEDED(FontGDI->OriginalWeight, plf->lfWeight);
 
     ASSERT_FREETYPE_LOCK_NOT_HELD();
@@ -6324,7 +6629,7 @@ ftGdiGetGlyphOutline(
     TEXTOBJ_UnlockText(TextObj);
 
     glyph_index = get_glyph_index_flagged(ft_face, wch, (iFormat & GGO_GLYPH_INDEX));
-    if (FontGDI->IsVertical && !(iFormat & GGO_GLYPH_INDEX) && glyph_index && FT_IS_SCALABLE(ft_face))
+    if (FontGDI->IsVertical && !(iFormat & GGO_GLYPH_INDEX) && glyph_index)
     {
         FT_UInt HoriIndex = glyph_index;
 
@@ -6346,9 +6651,7 @@ ftGdiGetGlyphOutline(
 
     /* Glyph outlines and metrics come from the font's own hinting only, never the autohinter */
     load_flags |= FT_LOAD_NO_AUTOHINT;
-    error = FT_Load_Glyph(ft_face, glyph_index, load_flags);
-    if (error && !(load_flags & FT_LOAD_NO_HINTING))
-        error = FT_Load_Glyph(ft_face, glyph_index, load_flags | FT_LOAD_NO_HINTING);
+    error = IntLoadGlyphAndAdvance(ft_face, glyph_index, load_flags, &Advance64);
     if (error)
     {
         DPRINT1("WARNING: Failed to load and render glyph! [index: %u]\n", glyph_index);
@@ -6356,7 +6659,7 @@ ftGdiGetGlyphOutline(
         if (potm) ExFreePoolWithTag(potm, GDITAG_TEXT);
         return GDI_ERROR;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Some glyphs exceed the boundaries set by the text metrics;
        Windows clips the glyph metrics to the ascent and descent */
     {
@@ -6409,7 +6712,7 @@ ftGdiGetGlyphOutline(
     FLOATOBJ_AddLong(&eTemp, 63);
     adv = FLOATOBJ_GetLong(&eTemp) >> 6;
     if (!aveWidth)
-        adv = (IntGetGlyphAdvance64(ft_face->glyph) + 32) >> 6;
+        adv = (Advance64 + 32) >> 6;
 
     lsb = left >> 6;
     bbx = (right - left) >> 6;
@@ -6597,7 +6900,7 @@ ftGdiGetGlyphOutline(
 
     if (iFormat == GGO_METRICS)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Windows returns sizeof(GLYPHMETRICS) plus a step for each
            black box dimension above the step size (empirical, see the
            gdi32:GetGlyphOutline apitest) */
@@ -6850,6 +7153,9 @@ IntGetRealGlyph(
     FT_BitmapGlyph realglyph;
     FT_WinFNT_HeaderRec WinFNT;
     LONG ScaleX = 1, ScaleY = 1;
+    FT_Int32 LoadFlags;
+    FT_Pos Advance64 = 0;
+    BOOL bIdentity;
 
     ASSERT_FREETYPE_LOCK_HELD();
 
@@ -6859,10 +7165,11 @@ IntGetRealGlyph(
     if (realglyph)
         return realglyph;
 
-    error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, IntGetGlyphLoadFlags(Cache->Hashed.Face));
-    if (error)
-        error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex,
-                              IntGetGlyphLoadFlags(Cache->Hashed.Face) | FT_LOAD_NO_HINTING);
+    bIdentity = RtlEqualMemory(&Cache->Hashed.matTransform, &identityMat, sizeof(identityMat));
+    LoadFlags = bIdentity ? IntGetGlyphLoadFlags(Cache->Hashed.Face) : FT_LOAD_NO_AUTOHINT;
+    if (Cache->Hashed.Aspect.RenderMode == FT_RENDER_MODE_LCD)
+        LoadFlags |= FT_LOAD_NO_BITMAP;
+    error = IntLoadGlyphAndAdvance(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags, &Advance64);
     if (error)
     {
         DPRINT1("WARNING: Failed to load and render glyph! [index: %d]\n", Cache->Hashed.GlyphIndex);
@@ -6871,17 +7178,13 @@ IntGetRealGlyph(
 
     glyph = Cache->Hashed.Face->glyph;
 
-    if (RtlEqualMemory(&Cache->Hashed.matTransform, &identityMat, sizeof(identityMat)))
-        glyph->advance.x = IntGetGlyphAdvance64(glyph);
-
     if (Cache->Hashed.Aspect.Emu.Bold)
     {
-        FT_Pos AdvanceX = glyph->advance.x;
-
         FT_GlyphSlot_Embolden(glyph); /* Emulate Bold */
-        if (RtlEqualMemory(&Cache->Hashed.matTransform, &identityMat, sizeof(identityMat)))
-            glyph->advance.x = AdvanceX + (1 << 6);
+        Advance64 += 1 << 6;
     }
+    if (bIdentity)
+        glyph->advance.x = Advance64;
 
     if (Cache->Hashed.Aspect.Emu.Italic)
         FT_GlyphSlot_Oblique(glyph); /* Emulate Italic */
@@ -6895,6 +7198,50 @@ IntGetRealGlyph(
         DPRINT1("Failed to render glyph! [index: %d]\n", Cache->Hashed.GlyphIndex);
 
     return realglyph;
+}
+
+static BOOL
+IntGetRealGlyphAdvance(
+    _Inout_ PFONT_CACHE_ENTRY Cache,
+    _Out_ FT_Pos *pAdvance64)
+{
+    FT_BitmapGlyph realglyph;
+    FT_WinFNT_HeaderRec WinFNT;
+    LONG ScaleX = 1, ScaleY = 1;
+    FT_Int32 LoadFlags;
+    INT error;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+    ASSERT(pAdvance64 != NULL);
+    ASSERT(RtlEqualMemory(&Cache->Hashed.matTransform, &identityMat, sizeof(identityMat)));
+
+    Cache->dwHash = IntGetHash(&Cache->Hashed, sizeof(Cache->Hashed) / sizeof(DWORD));
+
+    realglyph = IntFindGlyphCache(Cache);
+    if (realglyph)
+    {
+        *pAdvance64 = realglyph->root.advance.x >> 10;
+        return TRUE;
+    }
+
+    LoadFlags = IntGetGlyphLoadFlags(Cache->Hashed.Face);
+    if (Cache->Hashed.Aspect.RenderMode == FT_RENDER_MODE_LCD)
+        LoadFlags |= FT_LOAD_NO_BITMAP;
+    error = IntLoadGlyphAndAdvance(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags, pAdvance64);
+    if (error)
+    {
+        DPRINT1("WARNING: Failed to load glyph! [index: %d]\n", Cache->Hashed.GlyphIndex);
+        return FALSE;
+    }
+
+    if (Cache->Hashed.Aspect.Emu.Bold)
+        *pAdvance64 += 1 << 6;
+
+    if (!FT_IS_SCALABLE(Cache->Hashed.Face) && !FT_Get_WinFNT_Header(Cache->Hashed.Face, &WinFNT))
+        IntGetRasterFontScale(&WinFNT, Cache->Hashed.lfHeight, Cache->Hashed.lfWidth, &ScaleX, &ScaleY);
+    ASSERT(ScaleX >= 1);
+    *pAdvance64 *= ScaleX;
+    return TRUE;
 }
 
 BOOL
@@ -6911,7 +7258,7 @@ TextIntGetTextExtentPoint(
     _In_ FLONG fl)
 {
     PFONTGDI FontGDI;
-    FT_BitmapGlyph realglyph;
+    FT_Pos Advance64;
     INT glyph_index, i, nTenthsOfDegrees;
     ULONGLONG TotalWidth64 = 0;
     LOGFONTW *plf;
@@ -6924,6 +7271,8 @@ TextIntGetTextExtentPoint(
     WCHAR BreakChar = 0x20;
     FONT_DC_SCALE Scale;
     LONG lExtent;
+    LONG cBreak = ReadNoFence(&dc->pdcattr->cBreak);
+    LONG lBreakExtra = ReadNoFence(&dc->pdcattr->lBreakExtra);
 
     FontGDI = ObjToGDI(TextObj->Font, FONT);
     IntFontInitDcScale(dc, &Scale);
@@ -6934,12 +7283,12 @@ TextIntGetTextExtentPoint(
         *Fit = 0;
     }
 
-    if (dc->pdcattr->cBreak > 0 && dc->pdcattr->lBreakExtra)
+    if (cBreak > 0 && lBreakExtra)
     {
-        LONG Extra = IntFontScaleValue(&Scale, abs(dc->pdcattr->lBreakExtra), TRUE, TRUE);
+        LONG Extra = IntFontScaleValue(&Scale, abs(lBreakExtra), TRUE, TRUE);
 
-        BreakExtra = Extra / dc->pdcattr->cBreak;
-        BreakRem = Extra - dc->pdcattr->cBreak * BreakExtra;
+        BreakExtra = Extra / cBreak;
+        BreakRem = Extra - cBreak * BreakExtra;
     }
 
     plf = &TextObj->logfont.elfEnumLogfontEx.elfLogFont;
@@ -6953,7 +7302,7 @@ TextIntGetTextExtentPoint(
     bVerticalWriting = ((nTenthsOfDegrees == 90 * 10) || (nTenthsOfDegrees == 270 * 10));
 
     /* The transform stays identity below, so pass no matrix */
-    Cache.Hashed.Aspect.RenderMode = (BYTE)IntGetFontRenderModeForTransform(plf, NULL);
+    Cache.Hashed.Aspect.RenderMode = (BYTE)IntGetFontRenderModeForTransform(Cache.Hashed.Face, plf, NULL);
 
     // NOTE: GetTextExtentPoint32 simply ignores lfEscapement and XFORM.
     IntLockFreeType();
@@ -7005,12 +7354,12 @@ TextIntGetTextExtentPoint(
                                                (fl & GTEF_INDICES));
         Cache.Hashed.GlyphIndex = glyph_index;
 
-        realglyph = IntGetRealGlyph(&Cache);
-        if (!realglyph)
+        if (!IntGetRealGlyphAdvance(&Cache, &Advance64))
             break;
+        ASSERT(Advance64 >= 0);
 
         /* Retrieve kerning distance */
-        TotalWidth64 += realglyph->root.advance.x >> 10;
+        TotalWidth64 += Advance64;
         if (!Scale.bScaled)
             TotalWidth64 += (ULONGLONG)((LONGLONG)dc->pdcattr->lTextExtra * 64);
 
@@ -8008,9 +8357,23 @@ FindBestFontFromList(FONTOBJ **FontObj, ULONG *MatchPenalty,
     if (Head == &g_FontListHead)
     {
         if (g_FontMatchCount < FONT_MATCH_CACHE_SIZE)
+        {
+            g_FontMatchEvicted = FALSE;
             Match = &g_FontMatchCache[g_FontMatchCount++];
+        }
         else
-            Match = &g_FontMatchCache[g_FontMatchNext++ % FONT_MATCH_CACHE_SIZE];
+        {
+            /* When the last victim is requested again, reuse its slot.
+             * Advancing the hand would evict the next key in a replay. */
+            if (g_FontMatchEvicted && RtlEqualMemory(&g_FontMatchEvictedKey, &Key, sizeof(Key)))
+                Index = (g_FontMatchNext - 1) % FONT_MATCH_CACHE_SIZE;
+            else
+                Index = g_FontMatchNext++ % FONT_MATCH_CACHE_SIZE;
+
+            Match = &g_FontMatchCache[Index];
+            g_FontMatchEvictedKey = Match->LogFont;
+            g_FontMatchEvicted = TRUE;
+        }
         Match->LogFont = Key;
         Match->Font = BestFont;
         Match->Penalty = BestPenalty;
@@ -9122,30 +9485,38 @@ IntGetTextDisposition(
 /*
  * GM_ADVANCED text whose escapement runs 270 degrees from its orientation is
  * laid out with upright glyphs: each glyph is centred across the line on its
- * advance, its top sits one sixteenth of the em past the pen, and the pen moves
- * on by the glyph's height above the baseline plus one eighth of the em.
+ * advance, its top sits one sixteenth of the ascent past the pen, and the pen
+ * moves on by the glyph's height above the baseline, rounded to a pixel, plus
+ * one eighth of the ascent. The pen positions are rounded to whole logical
+ * units before they are transformed.
  */
 static VOID
 IntGetVerticalLayoutStep(
     _In_ FT_Face Face,
     _In_ FT_UInt GlyphIndex,
+    _In_ LONG tmAscent,
     _In_ const FT_Matrix *pmatGlyph,
     _In_ const FT_Matrix *pmatWorld,
     _In_ const FT_Vector *pvecEsc,
     _In_ const FT_Vector *pvecOrient,
     _Out_opt_ FT_Vector *pvecOffset,
-    _Out_ FT_Vector *pvecStep)
+    _Out_ FT_Pos *pStep64)
 {
     FT_Pos Ascent = 0, Advance = 0, Gap;
-    FT_Vector vec;
 
     ASSERT_FREETYPE_LOCK_HELD();
+    ASSERT(tmAscent >= 0);
 
-    Gap = ((FT_Pos)Face->size->metrics.y_ppem << 6) / 16;
+    Gap = ((FT_Pos)tmAscent << 6) / 16;
     FT_Set_Transform(Face, NULL, NULL);
-    if (!FT_Load_Glyph(Face, GlyphIndex, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING))
+    if (!FT_Load_Glyph(Face, GlyphIndex, FT_LOAD_NO_BITMAP | FT_LOAD_NO_AUTOHINT) ||
+        !FT_Load_Glyph(Face, GlyphIndex, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING))
     {
-        Ascent = Face->glyph->metrics.horiBearingY;
+        FT_BBox Box;
+
+        FT_Outline_Get_CBox(&Face->glyph->outline, &Box);
+        /* TODO: round the top at the device em (font realized at the rounded device height), not the logical one */
+        Ascent = (Box.yMax + 32) & -64;
         Advance = Face->glyph->metrics.horiAdvance;
     }
     FT_Set_Transform(Face, (FT_Matrix *)pmatGlyph, NULL);
@@ -9157,10 +9528,83 @@ IntGetVerticalLayoutStep(
         FT_Vector_Transform(pvecOffset, pmatWorld);
     }
 
-    vec.x = FT_MulFix(Ascent + 2 * Gap, pvecEsc->x);
-    vec.y = FT_MulFix(Ascent + 2 * Gap, pvecEsc->y);
-    FT_Vector_Transform(&vec, pmatWorld);
-    *pvecStep = vec;
+    *pStep64 = Ascent + 2 * Gap;
+}
+
+/* Move a vertical layout pen from one rounded logical position to the next */
+static VOID
+IntVerticalLayoutAdvance(
+    _Inout_ FT_Pos *pSum64,
+    _In_ FT_Pos Step64,
+    _In_ const FT_Matrix *pmatWorld,
+    _In_ const FT_Vector *pvecEsc,
+    _Out_ FT_Vector *pvecDelta)
+{
+    FT_Pos Prev64 = (*pSum64 + 32) & -64, Next64;
+
+    ASSERT(*pSum64 >= 0);
+    ASSERT(Step64 >= 0);
+
+    *pSum64 += Step64;
+    Next64 = (*pSum64 + 32) & -64;
+    ASSERT(Next64 >= Prev64);
+    pvecDelta->x = FT_MulFix(Next64 - Prev64, pvecEsc->x);
+    pvecDelta->y = FT_MulFix(Next64 - Prev64, pvecEsc->y);
+    FT_Vector_Transform(pvecDelta, pmatWorld);
+}
+
+static BOOL
+IntAddTextExtra(
+    _In_ PDC dc,
+    _In_ PTEXTOBJ TextObj,
+    _In_ PFONT_DC_SCALE Scale,
+    _In_reads_(Count) PCWCH String,
+    _In_ INT Count,
+    _In_ UINT fuOptions,
+    _In_ LONG lTextExtra,
+    _In_opt_ const INT *Dx,
+    _Inout_ PINT *ppDxDevice)
+{
+    INT cDx = (Dx && (fuOptions & ETO_PDY)) ? Count * 2 : Count;
+    INT Step = cDx / Count, Extra = IntFontScaleValue(Scale, lTextExtra, TRUE, TRUE);
+    INT i, Position, Previous = 0;
+    PINT pDx = *ppDxDevice;
+    SIZE Size;
+
+    ASSERT(Count > 0);
+    ASSERT(!pDx || pDx == Dx);
+
+    if (!pDx)
+    {
+        pDx = ExAllocatePoolWithTag(PagedPool, cDx * sizeof(INT), GDITAG_TEXT);
+        if (!pDx)
+            return FALSE;
+        *ppDxDevice = pDx;
+        if (Dx)
+            RtlCopyMemory(pDx, Dx, cDx * sizeof(INT));
+    }
+
+    if (Dx)
+    {
+        for (i = 0; i < cDx; i += Step)
+            pDx[i] += Extra;
+        return TRUE;
+    }
+
+    for (i = 0; i < Count; i++)
+        pDx[i] = MINLONG;
+    if (!TextIntGetTextExtentPoint(dc, TextObj, String, Count, 0, NULL, pDx, &Size,
+                                   (fuOptions & ETO_GLYPH_INDEX) ? GTEF_INDICES : 0))
+    {
+        return FALSE;
+    }
+    for (i = 0; i < Count; i++)
+    {
+        Position = (pDx[i] == (INT)MINLONG) ? Previous : IntFontScaleValue(Scale, pDx[i], TRUE, TRUE);
+        pDx[i] = Position - Previous;
+        Previous = Position;
+    }
+    return TRUE;
 }
 
 
@@ -9197,22 +9641,25 @@ IntExtTextOutW(
     PFONTGDI FontGDI;
     PTEXTOBJ TextObj = NULL;
     EXLATEOBJ exloRGB2Dst, exloDst2RGB;
-    POINT Start;
+    POINT Start, PenEnd;
+    LONG lTextExtra;
+    LONGLONG PenDeltaX64, PenDeltaY64;
     PMATRIX pmxWorldToDevice;
     FT_Vector vecAscent64, vecDescent64, vec;
     LOGFONTW *plf;
     BOOL bResult, DoBreak;
     FONT_CACHE_ENTRY Cache;
     FT_Matrix mat;
-    BOOL bNoTransform, bSubpixel, bStandardSmoothing;
+    BOOL bNoTransform, bSubpixel, bStandardSmoothing, bClipGlyphs;
     DWORD ch0, ch1;
     const DWORD del = 0x7f, nbsp = 0xa0; // DEL is ASCII DELETE and nbsp is a non-breaking space
+    UINT HorizontalAlign;
     FONTLINK_CHAIN Chain;
-    SIZE spaceWidth;
     FONT_DC_SCALE Scale;
     PINT pDxDevice = NULL;
     BOOL bVertLayout;
     FT_Vector vecEsc, vecOrient, vecGlyphOffset = { 0, 0 }, vecGlyphStep = { 0, 0 };
+    FT_Pos VertStep64 = 0, VertSum64 = 0;
 
     /* Check if String is valid */
     if (Count > 0xFFFF || (Count > 0 && String == NULL))
@@ -9260,6 +9707,8 @@ IntExtTextOutW(
         }
         Dx = pDxDevice;
     }
+
+    lTextExtra = pdcattr->lTextExtra;
 
     if (pdcattr->flTextAlign & TA_UPDATECP)
     {
@@ -9328,19 +9777,22 @@ IntExtTextOutW(
     FontGDI = ObjToGDI(FontObj, FONT);
     ASSERT(FontGDI);
 
-    if (pdcattr->flTextAlign & TA_UPDATECP)
+    plf = &TextObj->logfont.elfEnumLogfontEx.elfLogFont;
+    /* TODO: The vertical layout of GM_ADVANCED ignores the character and break extra */
+    if (Count > 0 && (lTextExtra || (!Dx && pdcattr->lBreakExtra)) &&
+        (pdcattr->iGraphicsMode != GM_ADVANCED || IntNormalizeAngle(plf->lfEscapement - plf->lfOrientation) != 2700))
     {
-        if (!TextIntGetTextExtentPoint(dc, TextObj, L" ", 1, 0, NULL, NULL, &spaceWidth, 0))
+        if (!IntAddTextExtra(dc, TextObj, &Scale, String, Count, fuOptions, lTextExtra, Dx, &pDxDevice))
         {
             bResult = FALSE;
             goto Cleanup;
         }
+        Dx = pDxDevice;
     }
 
     IntLockFreeType();
     Cache.Hashed.Face = face = FontGDI->SharedFace->Face;
 
-    plf = &TextObj->logfont.elfEnumLogfontEx.elfLogFont;
     Cache.Hashed.lfHeight = IntFontScaleValue(&Scale, plf->lfHeight, FALSE, TRUE);
     Cache.Hashed.lfWidth = IntFontScaleValue(&Scale, plf->lfWidth, FALSE, TRUE);
     Cache.Hashed.Aspect.Emu.Bold = EMUBOLD_NEEDED(FontGDI->OriginalWeight, plf->lfWeight);
@@ -9377,7 +9829,7 @@ IntExtTextOutW(
     FT_Set_Transform(face, &Cache.Hashed.matTransform, NULL);
 
     Cache.Hashed.Aspect.RenderMode =
-        (BYTE)IntGetFontRenderModeForTransform(plf, &Cache.Hashed.matTransform);
+        (BYTE)IntGetFontRenderModeForTransform(face, plf, &Cache.Hashed.matTransform);
     Cache.Hashed.Aspect.RenderMode = IntApplyGaspRenderMode(face, Cache.Hashed.Aspect.RenderMode);
     if (BitsPerFormat(psoDest->iBitmapFormat) <= 8)
         Cache.Hashed.Aspect.RenderMode = FT_RENDER_MODE_MONO;
@@ -9385,8 +9837,12 @@ IntExtTextOutW(
                           IntGetFontRenderMode(plf) == FT_RENDER_MODE_NORMAL);
 
     /* Is there no transformation? */
-    bNoTransform = ((mat.xy == 0) && (mat.yx == 0) &&
-                    (mat.xx == (1 << 16)) && (mat.yy == (1 << 16)));
+    bNoTransform = ((Cache.Hashed.matTransform.xy == 0) && (Cache.Hashed.matTransform.yx == 0) &&
+                    (Cache.Hashed.matTransform.xx == (1 << 16)) && (Cache.Hashed.matTransform.yy == (1 << 16)));
+    /* TODO: Glyphs of vertical fonts and glyphs turned by other angles than quarter circles are not cut yet */
+    bClipGlyphs = FT_IS_SCALABLE(face) && !FontGDI->IsVertical &&
+                  ((Cache.Hashed.matTransform.xy == 0 && Cache.Hashed.matTransform.yx == 0) ||
+                   (Cache.Hashed.matTransform.xx == 0 && Cache.Hashed.matTransform.yy == 0));
 
     /* Calculate the ascent point and the descent point */
     vecAscent64.x = 0;
@@ -9414,8 +9870,10 @@ IntExtTextOutW(
     }
 #undef VALIGN_MASK
 
+    HorizontalAlign = pdcattr->flTextAlign & (TA_LEFT | TA_CENTER | TA_RIGHT);
+
     /* Calculate the text width if necessary */
-    if (bVertLayout && (pdcattr->flTextAlign & (TA_CENTER | TA_RIGHT)))
+    if (bVertLayout && (pdcattr->flTextAlign & (TA_CENTER | TA_RIGHT | TA_UPDATECP)))
     {
         PCWCH pch = String;
 
@@ -9425,23 +9883,25 @@ IntExtTextOutW(
 
             glyph_index = FontLink_Chain_FindGlyph(&Chain, &Cache, &StepFace, *pch++,
                                                    (fuOptions & ETO_GLYPH_INDEX));
-            IntGetVerticalLayoutStep(StepFace, glyph_index, &Cache.Hashed.matTransform, &mat,
-                                     &vecEsc, &vecOrient, NULL, &vecGlyphStep);
+            IntGetVerticalLayoutStep(StepFace, glyph_index, FontGDI->tmAscent, &Cache.Hashed.matTransform,
+                                     &mat, &vecEsc, &vecOrient, NULL, &VertStep64);
+            IntVerticalLayoutAdvance(&VertSum64, VertStep64, &mat, &vecEsc, &vecGlyphStep);
             DeltaX64 += vecGlyphStep.x;
             DeltaY64 -= vecGlyphStep.y;
         }
-        if ((pdcattr->flTextAlign & TA_CENTER) == TA_CENTER)
+        VertSum64 = 0;
+        if (HorizontalAlign == TA_CENTER)
         {
             RealXStart64 -= DeltaX64 / 2;
             RealYStart64 -= DeltaY64 / 2;
         }
-        else
+        else if (HorizontalAlign == TA_RIGHT)
         {
             RealXStart64 -= DeltaX64;
             RealYStart64 -= DeltaY64;
         }
     }
-    else if ((fuOptions & ETO_OPAQUE) || (pdcattr->flTextAlign & (TA_CENTER | TA_RIGHT)))
+    else if ((fuOptions & ETO_OPAQUE) || (pdcattr->flTextAlign & (TA_CENTER | TA_RIGHT | TA_UPDATECP)))
     {
         if (!IntGetTextDisposition(&DeltaX64, &DeltaY64, String, Count, Dx, &Cache,
                                    fuOptions, bNoTransform, &Chain))
@@ -9492,6 +9952,9 @@ IntExtTextOutW(
         }
     }
 
+    PenDeltaX64 = DeltaX64;
+    PenDeltaY64 = DeltaY64;
+
     EXLATEOBJ_vInitialize(&exloRGB2Dst, &gpalRGB, psurf->ppal, 0, 0, 0);
     EXLATEOBJ_vInitialize(&exloDst2RGB, psurf->ppal, &gpalRGB, 0, 0, 0);
 
@@ -9525,8 +9988,8 @@ IntExtTextOutW(
 
         if (bVertLayout)
         {
-            IntGetVerticalLayoutStep(face, glyph_index, &Cache.Hashed.matTransform, &mat,
-                                     &vecEsc, &vecOrient, &vecGlyphOffset, &vecGlyphStep);
+            IntGetVerticalLayoutStep(face, glyph_index, FontGDI->tmAscent, &Cache.Hashed.matTransform,
+                                     &mat, &vecEsc, &vecOrient, &vecGlyphOffset, &VertStep64);
         }
 
         realglyph = IntGetRealGlyph(&Cache);
@@ -9554,16 +10017,6 @@ IntExtTextOutW(
                     face->family_name, ch0);
         }
 
-        /* Don't ignore spaces or non-breaking spaces when computing offset.
-         * This completes the fix of CORE-11787. */
-        if ((pdcattr->flTextAlign & TA_UPDATECP) && glyphSize.cx == 0 &&
-            (ch0 == L' ' || ch0 == nbsp)) // Space chars needing x-dim widths
-        { 
-            /* Get the width of the space character */
-            glyphSize.cx = IntFontScaleValue(&Scale, spaceWidth.cx, TRUE, TRUE);
-            realglyph->left = 0;
-        }
-
         MaskRect.left = 0;
         MaskRect.top = 0;
         MaskRect.right = realglyph->bitmap.width;
@@ -9573,6 +10026,33 @@ IntExtTextOutW(
         DestRect.right  = DestRect.left + glyphSize.cx;
         DestRect.top    = ((Y64 - vecGlyphOffset.y + 32) >> 6) - realglyph->top;
         DestRect.bottom = DestRect.top + glyphSize.cy;
+
+        /* Windows draws no part of a glyph outside of the ascent and descent of its font */
+        if (bClipGlyphs && face == FontGDI->SharedFace->Face)
+        {
+            INT Ascent, Descent;
+
+            if (Cache.Hashed.matTransform.xy == 0)
+            {
+                INT Baseline = (Y64 - vecGlyphOffset.y + 32) >> 6;
+
+                Ascent = Baseline - ((vecAscent64.y + 32) >> 6);
+                Descent = Baseline - ((vecDescent64.y + 32) >> 6);
+                MaskRect.top = max(min(Ascent, Descent) - DestRect.top, 0);
+                DestRect.top += MaskRect.top;
+                DestRect.bottom = min(DestRect.bottom, max(Ascent, Descent));
+            }
+            else
+            {
+                INT Baseline = (X64 + vecGlyphOffset.x + 32) >> 6;
+
+                Ascent = Baseline + ((vecAscent64.x + 32) >> 6);
+                Descent = Baseline + ((vecDescent64.x + 32) >> 6);
+                MaskRect.left = max(min(Ascent, Descent) - DestRect.left, 0);
+                DestRect.left += MaskRect.left;
+                DestRect.right = min(DestRect.right, max(Ascent, Descent));
+            }
+        }
 
         /* Check if the bitmap has any pixels */
         if ((maskSize.cx != 0) && (maskSize.cy != 0))
@@ -9623,13 +10103,13 @@ IntExtTextOutW(
 
                 if (DestRect.left < lprc->left)
                 {
-                    MaskRect.left = lprc->left - DestRect.left;
+                    MaskRect.left += lprc->left - DestRect.left;
                     DestRect.left = lprc->left;
                 }
 
                 if (DestRect.top < lprc->top)
                 {
-                    MaskRect.top = lprc->top - DestRect.top;
+                    MaskRect.top += lprc->top - DestRect.top;
                     DestRect.top = lprc->top;
                 }
             }
@@ -9659,6 +10139,7 @@ IntExtTextOutW(
 
         if (bVertLayout)
         {
+            IntVerticalLayoutAdvance(&VertSum64, VertStep64, &mat, &vecEsc, &vecGlyphStep);
             X64 += vecGlyphStep.x;
             Y64 -= vecGlyphStep.y;
         }
@@ -9689,8 +10170,17 @@ IntExtTextOutW(
         DPRINT("New X64, New Y64: %I64d, %I64d\n", X64, Y64);
     }
     /* Don't update position if String == NULL. Fixes CORE-19721. */
-    if ((pdcattr->flTextAlign & TA_UPDATECP) && String)
-        pdcattr->ptlCurrent.x = DestRect.right - dc->ptlDCOrig.x;
+    if ((pdcattr->flTextAlign & TA_UPDATECP) && String && HorizontalAlign != TA_CENTER)
+    {
+        INT Direction = (HorizontalAlign == TA_RIGHT) ? -1 : 1;
+
+        PenEnd.x = Start.x + (LONG)((Direction * PenDeltaX64 + 32) >> 6);
+        PenEnd.y = Start.y + (LONG)((Direction * PenDeltaY64 + 32) >> 6);
+        pdcattr->ptfxCurrent = PenEnd;
+        IntDPtoLP(dc, &PenEnd, 1);
+        pdcattr->ptlCurrent = PenEnd;
+        pdcattr->ulDirty_ &= ~(DIRTY_PTLCURRENT | DIRTY_PTFXCURRENT);
+    }
 
     if (plf->lfUnderline || plf->lfStrikeOut) /* Underline or strike-out? */
     {
@@ -9875,6 +10365,7 @@ NtGdiExtTextOutW(
     if (fuOptions & ~ValidOptions)
         return FALSE;
 
+    IntCompositionMergeFrame(hDC);
     /* Check if String is valid */
     if ((Count > 0xFFFF) || (Count > 0 && UnsafeString == NULL))
     {
@@ -10136,18 +10627,19 @@ GreGetCharABCWidthsW(
     for (i = FirstChar; i < FirstChar+Count; i++)
     {
         int adv, lsb, bbx, left, right;
+        FT_Pos Advance64;
 
         if (Safepwch)
             glyph_index = get_glyph_index_flagged(face, Safepwch[i - FirstChar], (fl & GCABCW_INDICES));
         else
             glyph_index = get_glyph_index_flagged(face, i, (fl & GCABCW_INDICES));
 
-        if (FT_Load_Glyph(face, glyph_index, IntGetGlyphLoadFlags(face)))
-            FT_Load_Glyph(face, glyph_index, IntGetGlyphLoadFlags(face) | FT_LOAD_NO_HINTING);
+        if (IntLoadGlyphAndAdvance(face, glyph_index, IntGetGlyphLoadFlags(face), &Advance64))
+            Advance64 = 0;
 
         left = (INT)face->glyph->metrics.horiBearingX  & -64;
         right = (INT)((face->glyph->metrics.horiBearingX + face->glyph->metrics.width) + 63) & -64;
-        adv  = (IntGetGlyphAdvance64(face->glyph) + 32) >> 6;
+        adv  = (Advance64 + 32) >> 6;
 
 //      int test = (INT)(face->glyph->metrics.horiAdvance + 63) >> 6;
 //      DPRINT1("Advance Wine %d and Advance Ros %d\n",test, adv ); /* It's the same! */
@@ -10211,6 +10703,7 @@ GreGetCharWidthW(
     INT Width;
     LONG RasterScaleX = 1, RasterScaleY = 1;
     FT_WinFNT_HeaderRec WinFNT;
+    FT_Pos Advance64;
 
     dc = DC_LockDc(hDC);
     if (dc == NULL)
@@ -10264,16 +10757,16 @@ GreGetCharWidthW(
         else
             glyph_index = get_glyph_index_flagged(face, i, (fl & GCW_INDICES));
 
-        if (FT_Load_Glyph(face, glyph_index, IntGetGlyphLoadFlags(face)))
-            FT_Load_Glyph(face, glyph_index, IntGetGlyphLoadFlags(face) | FT_LOAD_NO_HINTING);
+        if (IntLoadGlyphAndAdvance(face, glyph_index, IntGetGlyphLoadFlags(face), &Advance64))
+            Advance64 = 0;
 
-        Width = ((IntGetGlyphAdvance64(face->glyph) + 32) >> 6) * RasterScaleX;
+        Width = ((Advance64 + 32) >> 6) * RasterScaleX;
         if (EMUBOLD_NEEDED(FontGDI->OriginalWeight, plf->lfWeight))
             Width++;
         Width = IntFontScaleValue(&Scale, Width, TRUE, FALSE);
         if (!fl)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* The float width is the integer width in 1/16 units
                (GetCharWidthFloat returns exactly GetCharWidth / 16) */
             SafeBuffF[i - FirstChar] = (FLOAT)Width / 16.0f;

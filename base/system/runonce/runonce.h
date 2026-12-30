@@ -6,6 +6,7 @@
 #include <winbase.h>
 #include <winreg.h>
 #include <winuser.h>
-#include <tchar.h>
+#include <shlobj.h>
+#include <strsafe.h>
 
 #include "resource.h"

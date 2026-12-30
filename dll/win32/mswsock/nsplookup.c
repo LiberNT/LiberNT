@@ -12,6 +12,7 @@
 #include <strsafe.h>
 #include <winreg.h>
 #include <iphlpapi.h>
+#include <netioapi.h>
 
 #include "mswhelper.h"
 
@@ -667,52 +668,137 @@ NSP_IsLocalHostName(_In_ PCWSTR name)
     return GetComputerNameExW(ComputerNameDnsFullyQualified, host, &length) && !_wcsicmp(name, host);
 }
 
+typedef struct _NSP_LOCAL_INTERFACE
+{
+    NET_LUID Luid;
+    ULONG Metric;
+    ULONG Order;
+} NSP_LOCAL_INTERFACE, *PNSP_LOCAL_INTERFACE;
+
+static
+int
+__cdecl
+NSP_CompareLocalInterfaces(const void *left, const void *right)
+{
+    const NSP_LOCAL_INTERFACE *a = left, *b = right;
+
+    if (a->Metric != b->Metric)
+        return a->Metric < b->Metric ? -1 : 1;
+    return a->Order < b->Order ? -1 : a->Order > b->Order;
+}
+
+static
+ULONG
+NSP_InterfaceMetric(_In_opt_ PMIB_IPINTERFACE_TABLE table,
+                    _In_ const NET_LUID *luid)
+{
+    ULONG i;
+
+    for (i = 0; table && i < table->NumEntries; i++)
+    {
+        if (table->Table[i].InterfaceLuid.Value == luid->Value)
+            return table->Table[i].Metric;
+    }
+    return 0;
+}
+
+static
+BOOL
+NSP_IsLocalAddress(_In_ const MIB_UNICASTIPADDRESS_ROW *row,
+                   _In_ const NET_LUID *luid,
+                   _In_ ADDRESS_FAMILY family)
+{
+    return row->InterfaceLuid.Value == luid->Value && row->Address.si_family == family &&
+           (row->DadState == IpDadStatePreferred || row->DadState == IpDadStateDeprecated);
+}
+
 static
 INT
 NSP_GetLocalHostAddresses(_In_ PWSHANDLEINTERN data,
                           _Out_ PWSHOSTINFOINTERN hostinfo)
 {
-    ULONG size = 16384;
-    PIP_ADAPTER_ADDRESSES list, adapter;
-    DWORD err;
+    static const ADDRESS_FAMILY order[] = { AF_INET6, AF_INET };
+    PMIB_IF_TABLE2 interfaces = NULL;
+    PMIB_UNICASTIPADDRESS_TABLE addresses = NULL;
+    PMIB_IPINTERFACE_TABLE metrics4 = NULL, metrics6 = NULL;
+    PNSP_LOCAL_INTERFACE up = NULL;
+    ULONG count = 0, i, j, k;
     SOCKADDR_IN loopback4 = {AF_INET};
     SOCKADDR_IN6 loopback6 = {AF_INET6};
     BOOL wantInet = (data->families & NSP_FAMILY_INET) != 0;
     BOOL wantInet6 = (data->families & NSP_FAMILY_INET6) != 0;
+    ADDRESS_FAMILY family = (wantInet && wantInet6) ? AF_UNSPEC : wantInet ? AF_INET : AF_INET6;
 
-    for (;;)
+    if (GetIfTable2(&interfaces) == NO_ERROR &&
+        GetUnicastIpAddressTable(family, &addresses) == NO_ERROR)
     {
-        list = HeapAlloc(GetProcessHeap(), 0, size);
-        if (!list)
-            return WSA_NOT_ENOUGH_MEMORY;
-        err = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
-                                   GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_FRIENDLY_NAME,
-                                   NULL, list, &size);
-        if (err != ERROR_BUFFER_OVERFLOW)
-            break;
-        HeapFree(GetProcessHeap(), 0, list);
-    }
-
-    if (err == ERROR_SUCCESS)
-    {
-        for (adapter = list; adapter; adapter = adapter->Next)
+        up = HeapAlloc(GetProcessHeap(), 0, max(interfaces->NumEntries, 1) * sizeof(*up));
+        if (!up)
         {
-            PIP_ADAPTER_UNICAST_ADDRESS unicast;
+            FreeMibTable(addresses);
+            FreeMibTable(interfaces);
+            return WSA_NOT_ENOUGH_MEMORY;
+        }
+        for (i = 0; i < interfaces->NumEntries; i++)
+        {
+            const MIB_IF_ROW2 *row = &interfaces->Table[i];
+            BOOL contributes = FALSE;
 
-            if (adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK || adapter->OperStatus != IfOperStatusUp)
+            if (row->Type == IF_TYPE_SOFTWARE_LOOPBACK || row->OperStatus != IfOperStatusUp)
                 continue;
-            for (unicast = adapter->FirstUnicastAddress; unicast; unicast = unicast->Next)
+            for (k = 0; k < addresses->NumEntries && !contributes; k++)
             {
-                const SOCKADDR *addr = unicast->Address.lpSockaddr;
+                contributes = (wantInet && NSP_IsLocalAddress(&addresses->Table[k], &row->InterfaceLuid, AF_INET)) ||
+                              (wantInet6 && NSP_IsLocalAddress(&addresses->Table[k], &row->InterfaceLuid, AF_INET6));
+            }
+            if (!contributes)
+                continue;
+            up[count].Luid = row->InterfaceLuid;
+            up[count].Metric = 0;
+            up[count].Order = i;
+            count++;
+        }
+        if (count > 1)
+        {
+            if (GetIpInterfaceTable(AF_INET, &metrics4) != NO_ERROR)
+                metrics4 = NULL;
+            if (GetIpInterfaceTable(AF_INET6, &metrics6) != NO_ERROR)
+                metrics6 = NULL;
+            for (i = 0; i < count; i++)
+            {
+                up[i].Metric = min(NSP_InterfaceMetric(metrics4, &up[i].Luid),
+                                   NSP_InterfaceMetric(metrics6, &up[i].Luid));
+            }
+            qsort(up, count, sizeof(*up), NSP_CompareLocalInterfaces);
+        }
 
-                if (unicast->DadState != IpDadStatePreferred && unicast->DadState != IpDadStateDeprecated)
+        for (i = 0; i < count; i++)
+        {
+            for (j = 0; j < ARRAYSIZE(order); j++)
+            {
+                if ((order[j] == AF_INET && !wantInet) || (order[j] == AF_INET6 && !wantInet6))
                     continue;
-                if ((addr->sa_family == AF_INET && wantInet) || (addr->sa_family == AF_INET6 && wantInet6))
-                    NSP_AddAddress(hostinfo, addr, unicast->Address.iSockaddrLength);
+                for (k = 0; k < addresses->NumEntries; k++)
+                {
+                    const MIB_UNICASTIPADDRESS_ROW *row = &addresses->Table[k];
+
+                    if (NSP_IsLocalAddress(row, &up[i].Luid, order[j]))
+                        NSP_AddAddress(hostinfo, (const SOCKADDR *)&row->Address,
+                                       order[j] == AF_INET ? sizeof(SOCKADDR_IN) : sizeof(SOCKADDR_IN6));
+                }
             }
         }
     }
-    HeapFree(GetProcessHeap(), 0, list);
+    if (metrics6)
+        FreeMibTable(metrics6);
+    if (metrics4)
+        FreeMibTable(metrics4);
+    if (addresses)
+        FreeMibTable(addresses);
+    if (interfaces)
+        FreeMibTable(interfaces);
+    if (up)
+        HeapFree(GetProcessHeap(), 0, up);
 
     if (!hostinfo->addressCount)
     {
@@ -736,39 +822,27 @@ static
 BOOL
 NSP_HasGlobalIpv6(VOID)
 {
-    ULONG size = 16384;
-    PIP_ADAPTER_ADDRESSES list, adapter;
+    PMIB_UNICASTIPADDRESS_TABLE table;
     BOOL found = FALSE;
-    DWORD err;
+    ULONG i;
 
-    for (;;)
+    if (GetUnicastIpAddressTable(AF_INET6, &table) != NO_ERROR)
+        return FALSE;
+
+    for (i = 0; i < table->NumEntries && !found; i++)
     {
-        list = HeapAlloc(GetProcessHeap(), 0, size);
-        if (!list)
-            return FALSE;
-        err = GetAdaptersAddresses(AF_INET6, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
-                                   GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_FRIENDLY_NAME,
-                                   NULL, list, &size);
-        if (err != ERROR_BUFFER_OVERFLOW)
-            break;
-        HeapFree(GetProcessHeap(), 0, list);
-    }
+        const MIB_UNICASTIPADDRESS_ROW *row = &table->Table[i];
+        MIB_IF_ROW2 entry;
 
-    for (adapter = (err == ERROR_SUCCESS) ? list : NULL; adapter && !found; adapter = adapter->Next)
-    {
-        PIP_ADAPTER_UNICAST_ADDRESS unicast;
-
-        if (adapter->OperStatus != IfOperStatusUp)
+        if (row->DadState != IpDadStatePreferred && row->DadState != IpDadStateDeprecated)
             continue;
-        for (unicast = adapter->FirstUnicastAddress; unicast && !found; unicast = unicast->Next)
-        {
-            const SOCKADDR_IN6 *addr = (const SOCKADDR_IN6 *)unicast->Address.lpSockaddr;
-
-            found = (unicast->DadState == IpDadStatePreferred || unicast->DadState == IpDadStateDeprecated) &&
-                    !IN6_IS_ADDR_LINKLOCAL(&addr->sin6_addr) && !IN6_IS_ADDR_LOOPBACK(&addr->sin6_addr);
-        }
+        if (IN6_IS_ADDR_LINKLOCAL(&row->Address.Ipv6.sin6_addr) || IN6_IS_ADDR_LOOPBACK(&row->Address.Ipv6.sin6_addr))
+            continue;
+        ZeroMemory(&entry, sizeof(entry));
+        entry.InterfaceLuid = row->InterfaceLuid;
+        found = GetIfEntry2(&entry) == NO_ERROR && entry.OperStatus == IfOperStatusUp;
     }
-    HeapFree(GetProcessHeap(), 0, list);
+    FreeMibTable(table);
     return found;
 }
 

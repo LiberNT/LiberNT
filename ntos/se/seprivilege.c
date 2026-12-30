@@ -59,30 +59,81 @@ SepInitPrivileges(VOID)
     /* Every privilege is a constant of its own, so there is nothing to build */
 }
 
-/* Answers whether a token holds a privilege, and whether it is turned on */
-static
-BOOLEAN
-SepTokenHoldsPrivilege(
-    _In_ PTOKEN Token,
-    _In_ const LUID *Privilege,
-    _Out_ PBOOLEAN Enabled)
+/* The errors are the ones Windows 11 gives, and the first entry that has one decides */
+NTSTATUS
+SepPackPrivileges(
+    _In_reads_(Count) const LUID_AND_ATTRIBUTES *Privileges,
+    _In_ ULONG Count,
+    _Out_ PSEP_TOKEN_PRIVILEGES Packed)
 {
+    ULONG64 Bit;
     ULONG Index;
 
-    *Enabled = FALSE;
+    PAGED_CODE();
+    ASSERT(Count == 0 || Privileges != NULL);
 
-    if (Token == NULL) return FALSE;
+    RtlZeroMemory(Packed, sizeof(*Packed));
 
-    for (Index = 0; Index < Token->PrivilegeCount; Index++)
+    for (Index = 0; Index < Count; Index++)
     {
-        if (!RtlEqualLuid(&Token->Privileges[Index].Luid, Privilege)) continue;
+        if (Privileges[Index].Attributes & ~SE_PRIVILEGE_VALID_ATTRIBUTES) return STATUS_INVALID_PARAMETER;
+        if (Privileges[Index].Luid.LowPart > SE_MAX_WELL_KNOWN_PRIVILEGE) return STATUS_NO_SUCH_PRIVILEGE;
 
-        *Enabled = (Token->Privileges[Index].Attributes &
-                    SE_PRIVILEGE_ENABLED) != 0;
-        return TRUE;
+        Bit = SepPrivilegeBit(&Privileges[Index].Luid);
+        if (Packed->Present & Bit) return STATUS_DUPLICATE_PRIVILEGES;
+
+        Packed->Present |= Bit;
+        if (Privileges[Index].Attributes & SE_PRIVILEGE_ENABLED) Packed->Enabled |= Bit;
+        if (Privileges[Index].Attributes & SE_PRIVILEGE_ENABLED_BY_DEFAULT) Packed->EnabledByDefault |= Bit;
     }
 
-    return FALSE;
+    ASSERT(SepCountPrivileges(Packed->Present) == Count);
+    return STATUS_SUCCESS;
+}
+
+ULONG
+SepCountPrivileges(
+    _In_ ULONG64 Privileges)
+{
+    ULONG Count = 0;
+
+    for (; Privileges != 0; Privileges &= Privileges - 1) Count++;
+
+    return Count;
+}
+
+ULONG
+SepPrivilegeAttributes(
+    _In_ const SEP_TOKEN_PRIVILEGES *Privileges,
+    _In_ ULONG64 Bit)
+{
+    ASSERT((Privileges->Enabled & ~Privileges->Present) == 0);
+    ASSERT((Privileges->EnabledByDefault & ~Privileges->Present) == 0);
+    ASSERT(Privileges->Present & Bit);
+
+    return ((Privileges->Enabled & Bit) ? SE_PRIVILEGE_ENABLED : 0) |
+           ((Privileges->EnabledByDefault & Bit) ? SE_PRIVILEGE_ENABLED_BY_DEFAULT : 0);
+}
+
+VOID
+SepListPrivileges(
+    _In_ const SEP_TOKEN_PRIVILEGES *Privileges,
+    _In_ ULONG64 Listed,
+    _Out_ PLUID_AND_ATTRIBUTES List)
+{
+    ULONG Privilege;
+
+    ASSERT((Listed & ~Privileges->Present) == 0);
+
+    for (Privilege = 0; Listed != 0; Privilege++, Listed >>= 1)
+    {
+        if (!(Listed & 1)) continue;
+
+        List->Luid.LowPart = Privilege;
+        List->Luid.HighPart = 0;
+        List->Attributes = SepPrivilegeAttributes(Privileges, SEP_PRIVILEGE_BIT(Privilege));
+        List++;
+    }
 }
 
 /*
@@ -106,7 +157,6 @@ SepPrivilegeCheck(
 
     for (Index = 0; Index < PrivilegeCount; Index++)
     {
-        BOOLEAN Enabled = FALSE;
         BOOLEAN Counts;
 
         /* The kernel is trusted with every privilege there is */
@@ -116,9 +166,7 @@ SepPrivilegeCheck(
         }
         else
         {
-            Counts = SepTokenHoldsPrivilege(Token,
-                                            &Privileges[Index].Luid,
-                                            &Enabled) && Enabled;
+            Counts = Token != NULL && (Token->Privileges.Enabled & SepPrivilegeBit(&Privileges[Index].Luid)) != 0;
         }
 
         if (Counts)
@@ -508,8 +556,7 @@ NtPrivilegeCheck(
         Control = RequiredPrivileges->Control;
     }
 
-    if (Count > MAXULONG / sizeof(LUID_AND_ATTRIBUTES))
-        return STATUS_INVALID_PARAMETER;
+    if (Count > SEP_MAX_PRIVILEGE_ENTRIES) return STATUS_INVALID_PARAMETER;
 
     Status = ObReferenceObjectByHandle(ClientToken,
                                        TOKEN_QUERY,

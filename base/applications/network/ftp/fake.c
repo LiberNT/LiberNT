@@ -100,13 +100,13 @@ int fgetcSocket(int s)
        if (total == SOCKET_ERROR)
      {
        total = 0;
-       return ERROR;
+       return EOF;
      }
 
        if (total == 0)
      return EOF;
      }
-   return buffer[index++];
+   return (unsigned char)buffer[index++];
 }
 
 #endif
@@ -117,7 +117,8 @@ const char *fprintfSocket(int s, const char *format, ...)
    char buffer[10009];
 
    va_start(argptr, format);
-   vsprintf(buffer, format, argptr);
+   vsnprintf(buffer, sizeof(buffer), format, argptr);
+   buffer[sizeof(buffer) - 1] = 0;
    va_end(argptr);
 
    send(s, buffer, strlen(buffer), 0);

@@ -11,6 +11,7 @@ list(APPEND SOURCE
     filedlg.c
     filedlg31.c
     filedlgbrowser.c
+    filedlgitem.c
     finddlg.c
     fontdlg.c
     itemdlg.c

@@ -54,18 +54,21 @@ KdbpLoadWatchRegisters(
     ULONG Processor;
 
     /* A stop that came through the debug trap goes back through it, and it reloads them from here */
-    Context->Dr0 = KdbpWatchAddress[0];
-    Context->Dr1 = KdbpWatchAddress[1];
-    Context->Dr2 = KdbpWatchAddress[2];
-    Context->Dr3 = KdbpWatchAddress[3];
-    Context->Dr7 = KdbpWatchControl;
+    if ((Context->SegCs & MODE_MASK) == KernelMode)
+    {
+        Context->Dr0 = KdbpWatchAddress[0];
+        Context->Dr1 = KdbpWatchAddress[1];
+        Context->Dr2 = KdbpWatchAddress[2];
+        Context->Dr3 = KdbpWatchAddress[3];
+        Context->Dr7 = KdbpWatchControl;
+    }
 
     __writedr(7, 0);
-    __writedr(0, Context->Dr0);
-    __writedr(1, Context->Dr1);
-    __writedr(2, Context->Dr2);
-    __writedr(3, Context->Dr3);
-    __writedr(7, Context->Dr7);
+    __writedr(0, KdbpWatchAddress[0]);
+    __writedr(1, KdbpWatchAddress[1]);
+    __writedr(2, KdbpWatchAddress[2]);
+    __writedr(3, KdbpWatchAddress[3]);
+    __writedr(7, KdbpWatchControl);
 
     for (Processor = 0; Processor < (ULONG)(UCHAR)KeNumberProcessors; Processor++)
     {
@@ -74,19 +77,19 @@ KdbpLoadWatchRegisters(
         if (Prcb == NULL)
             continue;
 
-        Prcb->ProcessorState.SpecialRegisters.KernelDr0 = Context->Dr0;
-        Prcb->ProcessorState.SpecialRegisters.KernelDr1 = Context->Dr1;
-        Prcb->ProcessorState.SpecialRegisters.KernelDr2 = Context->Dr2;
-        Prcb->ProcessorState.SpecialRegisters.KernelDr3 = Context->Dr3;
-        Prcb->ProcessorState.SpecialRegisters.KernelDr7 = Context->Dr7;
+        Prcb->ProcessorState.SpecialRegisters.KernelDr0 = KdbpWatchAddress[0];
+        Prcb->ProcessorState.SpecialRegisters.KernelDr1 = KdbpWatchAddress[1];
+        Prcb->ProcessorState.SpecialRegisters.KernelDr2 = KdbpWatchAddress[2];
+        Prcb->ProcessorState.SpecialRegisters.KernelDr3 = KdbpWatchAddress[3];
+        Prcb->ProcessorState.SpecialRegisters.KernelDr7 = KdbpWatchControl;
 
-        if (Prcb != Current)
+        if (Prcb != Current && (Prcb->ProcessorState.ContextFrame.SegCs & MODE_MASK) == KernelMode)
         {
-            Prcb->ProcessorState.ContextFrame.Dr0 = Context->Dr0;
-            Prcb->ProcessorState.ContextFrame.Dr1 = Context->Dr1;
-            Prcb->ProcessorState.ContextFrame.Dr2 = Context->Dr2;
-            Prcb->ProcessorState.ContextFrame.Dr3 = Context->Dr3;
-            Prcb->ProcessorState.ContextFrame.Dr7 = Context->Dr7;
+            Prcb->ProcessorState.ContextFrame.Dr0 = KdbpWatchAddress[0];
+            Prcb->ProcessorState.ContextFrame.Dr1 = KdbpWatchAddress[1];
+            Prcb->ProcessorState.ContextFrame.Dr2 = KdbpWatchAddress[2];
+            Prcb->ProcessorState.ContextFrame.Dr3 = KdbpWatchAddress[3];
+            Prcb->ProcessorState.ContextFrame.Dr7 = KdbpWatchControl;
         }
     }
 }
@@ -162,7 +165,6 @@ KdbpArchSetHardwareBreakPoint(
     Control &= ~((ULONG_PTR)0xF << (16 + (Index * 4)));
     Control |= (ReadWrite | (Length << 2)) << (16 + (Index * 4));
 
-    /* TODO: a processor frozen while it ran user code keeps its own watch registers */
     Control |= ((ULONG_PTR)1 << (Index * 2));
 
     KdbpWatchControl = Control;
@@ -180,25 +182,47 @@ NTAPI
 KdbpArchHardwareBreakPointHit(
     _Inout_ PCONTEXT Context)
 {
+    PKSPECIAL_REGISTERS Registers = &KeGetCurrentPrcb()->ProcessorState.SpecialRegisters;
     ULONG_PTR Addresses[4];
+    ULONG_PTR Control = Context->Dr7;
+    ULONG_PTR Status = Context->Dr6;
+    BOOLEAN KernelWatch = (Context->SegCs & MODE_MASK) != KernelMode;
     ULONG Index;
 
     if (KdbpWatchControl == 0)
         return -1;
 
-    Addresses[0] = Context->Dr0;
-    Addresses[1] = Context->Dr1;
-    Addresses[2] = Context->Dr2;
-    Addresses[3] = Context->Dr3;
+    if (KernelWatch)
+    {
+        if (Control || Status)
+            return -1;
+
+        Control = Registers->KernelDr7;
+        Status = Registers->KernelDr6;
+        Addresses[0] = Registers->KernelDr0;
+        Addresses[1] = Registers->KernelDr1;
+        Addresses[2] = Registers->KernelDr2;
+        Addresses[3] = Registers->KernelDr3;
+    }
+    else
+    {
+        Addresses[0] = Context->Dr0;
+        Addresses[1] = Context->Dr1;
+        Addresses[2] = Context->Dr2;
+        Addresses[3] = Context->Dr3;
+    }
 
     for (Index = 0; Index < 4; Index++)
     {
         if (((KdbpWatchControl & ((ULONG_PTR)3 << (Index * 2))) != 0) &&
-            ((Context->Dr6 & ((ULONG_PTR)1 << Index)) != 0) &&
-            ((Context->Dr7 & ((ULONG_PTR)3 << (Index * 2))) != 0) &&
+            ((Status & ((ULONG_PTR)1 << Index)) != 0) &&
+            ((Control & ((ULONG_PTR)3 << (Index * 2))) != 0) &&
             (Addresses[Index] == KdbpWatchAddress[Index]))
         {
-            Context->Dr6 &= ~0xF;
+            if (KernelWatch)
+                Registers->KernelDr6 &= ~((ULONG_PTR)1 << Index);
+            else
+                Context->Dr6 &= ~((ULONG_PTR)1 << Index);
             return (LONG)Index;
         }
     }

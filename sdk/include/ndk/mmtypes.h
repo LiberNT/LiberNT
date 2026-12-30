@@ -51,6 +51,10 @@ extern "C" {
 #else
 #define MM_USER_STACK_GUARD_PAGES 1
 #endif
+#define MM_WOW64_STACK_GUARD_PAGES 2
+#define MM_CURRENT_STACK_GUARD_PAGES                        \
+    ((sizeof(PVOID) == sizeof(ULONG) && NtCurrentTeb()->WowTebOffset != 0) ? \
+     MM_WOW64_STACK_GUARD_PAGES : MM_USER_STACK_GUARD_PAGES)
 
 //
 // PFN Identity Uses

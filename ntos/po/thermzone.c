@@ -13,6 +13,7 @@
 
 #define POP_THERMAL_TAG                 'zThP'
 #define POP_THERMAL_NO_TRIP             MAXULONG
+#define POP_THERMAL_MIN_VALID_TRIP      2732
 #define POP_THERMAL_NO_ACTIVE_POINT     0xFF
 #define POP_THERMAL_FULL_PERFORMANCE    100
 #define POP_THERMAL_DEFAULT_SAMPLING    10
@@ -58,6 +59,14 @@ static LIST_ENTRY PopThermalZones;
 static PVOID PopThermalZoneNotification;
 static PVOID PopThermalCoolingWatch;
 static UCHAR PopThermalCoolingMode = ACTIVE_COOLING;
+
+static
+BOOLEAN
+PopThermalTripPointValid(
+    _In_ ULONG TripPoint)
+{
+    return (TripPoint > POP_THERMAL_MIN_VALID_TRIP && TripPoint != POP_THERMAL_NO_TRIP);
+}
 static volatile LONG PopThermalShutdownStarted;
 
 C_ASSERT(FIELD_OFFSET(ACPI_THERMAL_INFORMATION_EX, CurrentTemperature) == 16);
@@ -226,7 +235,7 @@ PopThermalPassive(
     ASSERT(PopThermalLockHeld());
     ASSERT(Zone->Throttle >= 0 && Zone->Throttle <= POP_THERMAL_FULL_PERFORMANCE);
 
-    if (Info->PassiveTripPoint == POP_THERMAL_NO_TRIP || !Info->PassiveCoolingDevicesPresent)
+    if (!PopThermalTripPointValid(Info->PassiveTripPoint) || !Info->PassiveCoolingDevicesPresent)
         return;
     if (!Zone->Passive && Temperature < Trip)
         return;
@@ -280,14 +289,14 @@ PopThermalApply(
     ASSERT(PopThermalLockHeld());
     ASSERT(!Zone->Removing);
 
-    if (Temperature >= Info->CriticalTripPoint)
+    if (PopThermalTripPointValid(Info->CriticalTripPoint) && Temperature >= Info->CriticalTripPoint)
     {
         DPRINT1("Thermal zone %p is at %lu, its critical trip point is %lu (tenths of a kelvin): shutting down\n",
                 Zone, Temperature, Info->CriticalTripPoint);
         return PopThermalShutdownAction;
     }
 
-    if (Temperature < Info->S4TransitionTripPoint)
+    if (!PopThermalTripPointValid(Info->S4TransitionTripPoint) || Temperature < Info->S4TransitionTripPoint)
     {
         Zone->Hibernate = FALSE;
     }
@@ -304,7 +313,7 @@ PopThermalApply(
     Count = min(Info->ActiveTripPointCount, MAX_ACTIVE_COOLING_LEVELS);
     for (Level = 0; Level < Count; Level++)
     {
-        if (Temperature >= Info->ActiveTripPoint[Level])
+        if (PopThermalTripPointValid(Info->ActiveTripPoint[Level]) && Temperature >= Info->ActiveTripPoint[Level])
             break;
     }
     if (Count != 0 && Level != Zone->ActivePoint)
