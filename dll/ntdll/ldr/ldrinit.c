@@ -2906,6 +2906,11 @@ LdrpInitializeProcess(IN PCONTEXT Context,
         HeapCommit = NtHeader->OptionalHeader.SizeOfHeapCommit;
     }
 
+    /* Save the NTDLL base address: the application verifier engine is
+       mini-loaded inside LdrpInitializeExecutionOptions, before the
+       process heap exists, and its imports resolve against this ntdll */
+    NtDllBase = SystemArgument1;
+
     /* Get the execution options */
     Status = LdrpInitializeExecutionOptions(&ImagePathName, Peb, &OptionsKey);
 
@@ -2925,9 +2930,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
             IsCorILOnlyImage = TRUE;
         }
     }
-
-    /* Save the NTDLL Base address */
-    NtDllBase = SystemArgument1;
 
     /* If this is a Native Image */
     if (NtHeader->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_NATIVE)
@@ -3165,7 +3167,8 @@ LdrpInitializeProcess(IN PCONTEXT Context,
             /* Reset DPH if requested */
             if (RtlpPageHeapEnabled && DebugProcessHeapOnly)
             {
-                RtlpDphGlobalFlags &= ~DPH_FLAG_DLL_NOTIFY;
+                if (RtlpVerifierPageHeapFlags)
+                    *RtlpVerifierPageHeapFlags &= ~DPH_FLAG_DLL_NOTIFY;
                 RtlpPageHeapEnabled = FALSE;
             }
         }
@@ -3439,6 +3442,18 @@ LdrpInitializeProcess(IN PCONTEXT Context,
         LdrpLdrDatabaseIsSetup = TRUE;
         RtlpInitializeActCtx(&OldShimData);
         RtlpInitializeThreadPooling();
+
+        if (Peb->NtGlobalFlag & (FLG_APPLICATION_VERIFIER | FLG_HEAP_PAGE_ALLOCS))
+        {
+            Status = AVrfInitializeVerifier((Peb->NtGlobalFlag & FLG_APPLICATION_VERIFIER) != 0);
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("LDR: AVrfInitializeVerifier failed (ntstatus 0x%x)\n", Status);
+                if (OptionsKey) NtClose(OptionsKey);
+                return Status;
+            }
+        }
+
         Status = LdrpInitializeWow64(Context);
         if (OptionsKey) NtClose(OptionsKey);
         if (NT_SUCCESS(Status) && Peb->BeingDebugged) LdrpDoDebuggerBreak();
@@ -3449,10 +3464,9 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     ASSERT(LdrpImageEntry->DllBase == Peb->ImageBaseAddress);
     RtlpInitializeActCtx(&OldShimData);
 
-    /* Check if the Application Verifier was enabled */
-    if (Peb->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
+    if (Peb->NtGlobalFlag & (FLG_APPLICATION_VERIFIER | FLG_HEAP_PAGE_ALLOCS))
     {
-        Status = AVrfInitializeVerifier();
+        Status = AVrfInitializeVerifier((Peb->NtGlobalFlag & FLG_APPLICATION_VERIFIER) != 0);
         if (!NT_SUCCESS(Status))
         {
             DPRINT1("LDR: AVrfInitializeVerifier failed (ntstatus 0x%x)\n", Status);
