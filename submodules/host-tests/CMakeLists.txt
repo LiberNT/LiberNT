@@ -177,6 +177,7 @@ option(HOST_TEST_SETUPAPI "Build native device installation library tests" ON)
 option(HOST_TEST_WININET "Build native Internet client library tests" ON)
 option(HOST_TEST_PO "Build native power manager tests" ON)
 option(HOST_TEST_WINDOWSCODECS "Build native imaging library tests" ON)
+option(HOST_TEST_USRMGR "Build native user manager tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -778,4 +779,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINDOWSCODECS)
     add_subdirectory(windowscodecs)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_USRMGR)
+    add_subdirectory(usrmgr)
 endif()
