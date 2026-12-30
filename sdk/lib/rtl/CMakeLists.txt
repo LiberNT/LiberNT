@@ -83,7 +83,8 @@ list(APPEND SOURCE
     locale.c
     localid.c
     memory.c
-    memstream.c
+    mappedcopy.c
+    memorystream.c
     message.c
     netaddr.c
     nls.c

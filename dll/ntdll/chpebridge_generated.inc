@@ -4755,6 +4755,24 @@ void NTAPI ChpeAutoRtlFinalReleaseOutOfProcessMemoryStream(PRTL_MEMORY_STREAM a0
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlFinalReleaseOutOfProcessMemoryStream), __typeof__(&RtlFinalReleaseOutOfProcessMemoryStream)), "RtlFinalReleaseOutOfProcessMemoryStream bridge signature mismatch");
 
+void NTAPI ChpeAutoRtlInitMemoryStream(PRTL_MEMORY_STREAM a0)
+{
+    RtlInitMemoryStream(a0);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlInitMemoryStream), __typeof__(&RtlInitMemoryStream)), "RtlInitMemoryStream bridge signature mismatch");
+
+void NTAPI ChpeAutoRtlInitOutOfProcessMemoryStream(PRTL_MEMORY_STREAM a0)
+{
+    RtlInitOutOfProcessMemoryStream(a0);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlInitOutOfProcessMemoryStream), __typeof__(&RtlInitOutOfProcessMemoryStream)), "RtlInitOutOfProcessMemoryStream bridge signature mismatch");
+
+ULONG NTAPI ChpeAutoRtlReleaseMemoryStream(struct IStream * a0)
+{
+    return RtlReleaseMemoryStream(a0);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlReleaseMemoryStream), __typeof__(&RtlReleaseMemoryStream)), "RtlReleaseMemoryStream bridge signature mismatch");
+
 ULONG_PTR NTAPI ChpeStubRtlFindAceByType(ULONG a0, ULONG a1, PVOID a2)
 {
     return 0;

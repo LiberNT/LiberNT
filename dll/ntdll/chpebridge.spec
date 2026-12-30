@@ -264,9 +264,9 @@
 1921 cdecl _setjmp(ptr ptr) ChpeSetJmpX64
 1922 cdecl _setjmpex(ptr ptr) ChpeSetJmpX64
 1982 cdecl longjmp(ptr long) ChpeLongJmp
-994 stdcall RtlInitMemoryStream(ptr) ChpeRtlInitMemoryStream
-996 stdcall RtlInitOutOfProcessMemoryStream(ptr) ChpeRtlInitOutOfProcessMemoryStream
-1183 stdcall RtlReleaseMemoryStream(ptr) ChpeRtlReleaseMemoryStream
+994 stdcall RtlInitMemoryStream(ptr) ChpeAutoRtlInitMemoryStream
+996 stdcall RtlInitOutOfProcessMemoryStream(ptr) ChpeAutoRtlInitOutOfProcessMemoryStream
+1183 stdcall RtlReleaseMemoryStream(ptr) ChpeAutoRtlReleaseMemoryStream
 99 stdcall ExpInterlockedPopEntrySListEnd() ChpeUnsupportedKernelEntry
 101 stdcall ExpInterlockedPopEntrySListFault() ChpeUnsupportedKernelEntry
 103 stdcall ExpInterlockedPopEntrySListResume() ChpeUnsupportedKernelEntry

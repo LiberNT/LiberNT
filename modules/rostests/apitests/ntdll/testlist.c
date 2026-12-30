@@ -318,6 +318,7 @@ extern void func_RtlIsNameLegalDOS8Dot3(void);
 extern void func_RtlLocale(void);
 extern void func_RtlLocateExtendedFeature(void);
 extern void func_RtlMemoryStream(void);
+extern void func_RtlCopyMappedMemoryError(void);
 extern void func_PfxPrefixTable(void);
 extern void func_RtlSetTimeZoneInformation(void);
 extern void func_RtlApplicationVerifierStop(void);
@@ -743,6 +744,7 @@ const struct test winetest_testlist[] =
     { "RtlLocale",                      func_RtlLocale },
     { "RtlLocateExtendedFeature",       func_RtlLocateExtendedFeature },
     { "RtlMemoryStream",                func_RtlMemoryStream },
+    { "RtlCopyMappedMemoryError", func_RtlCopyMappedMemoryError },
     { "PfxPrefixTable", func_PfxPrefixTable },
     { "RtlSetTimeZoneInformation", func_RtlSetTimeZoneInformation },
     { "RtlApplicationVerifierStop", func_RtlApplicationVerifierStop },
