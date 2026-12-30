@@ -442,7 +442,7 @@ static NTSTATUS Drain(ULONG Id, BOOLEAN Flip)
     }
     HOST_CHECK(DxgkDeviceWorkCreate(Entry->Device, FALSE, &Entry->DeviceWork) == STATUS_SUCCESS);
     HOST_CHECK(DxgkDeviceWorkActivate(Entry->DeviceWork) == STATUS_SUCCESS);
-    return DxgkpProcessPresentQueue(&Adapter, 0, 0);
+    return DxgkpProcessPresentQueue(&Adapter, 0, Id);
 }
 
 static VOID Client(ULONG Id, LONG Priority)
