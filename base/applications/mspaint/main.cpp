@@ -1,1402 +1,1654 @@
 /*
- * PROJECT:    PAINT for ReactOS
- * LICENSE:    LGPL-2.0-or-later (https://spdx.org/licenses/LGPL-2.0-or-later)
- * PURPOSE:    The main window and wWinMain etc.
- * COPYRIGHT:  Copyright 2015 Benedikt Freisen <b.freisen@gmx.net>
- *             Copyright 2017-2023 Katayama Hirofumi MZ <katayama.hirofumi.mz@gmail.com>
- *             Copyright 2018 Stanislav Motylkov <x86corez@gmail.com>
+ * PROJECT:     LiberNT Paint
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     Application window, dialogs, files and printing
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "precomp.h"
+#include "codec.h"
+#include "effectdialog.h"
+#include "psd.h"
+#include "recovery.h"
+#include "resource.h"
+#include "studio.h"
 
-#include <dlgs.h>
-#include <mapi.h>
-#include <assert.h>
+#include <windowsx.h>
+#include <commctrl.h>
+#include <commdlg.h>
+#include <dwmapi.h>
+#include <objbase.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <strsafe.h>
+#include <uxtheme.h>
+#include <vssym32.h>
+#include <gdiplus.h>
+#include <libernt/dwmsettings.h>
 
-BOOL g_askBeforeEnlarging = FALSE;  // TODO: initialize from registry
-HINSTANCE g_hinstExe = NULL;
-WCHAR g_szFileName[MAX_LONG_PATH] = { 0 };
-WCHAR g_szMailTempFile[MAX_LONG_PATH] = { 0 };
-BOOL g_isAFile = FALSE;
-BOOL g_imageSaved = FALSE;
-BOOL g_showGrid = FALSE;
-HWND g_hStatusBar = NULL;
-
-CMainWindow mainWindow;
-
-typedef HWND (WINAPI *FN_HtmlHelpW)(HWND, LPCWSTR, UINT, DWORD_PTR);
-
-static HINSTANCE s_hHHCTRL_OCX = NULL; // HtmlHelpW needs "hhctrl.ocx"
-static FN_HtmlHelpW s_pHtmlHelpW = NULL;
-
-/* FUNCTIONS ********************************************************/
-
-void ShowOutOfMemory(void)
+namespace Paint
 {
-    WCHAR szText[256];
-    ::FormatMessageW(FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_FROM_SYSTEM,
-                     NULL,
-                     ERROR_OUTOFMEMORY,
-                     0,
-                     szText, _countof(szText),
-                     NULL);
-    mainWindow.MessageBox(szText, NULL, MB_ICONERROR);
+
+static const wchar_t ClassName[] = L"LiberNTPaint";
+static const wchar_t SettingsKey[] = L"Software\\LiberNT\\Paint";
+static const int MinWidth = 960, MinHeight = 640, LayerMenu = 3;
+static const UINT_PTR BlinkTimer = 1, RecoveryTimer = 2;
+
+static inline Pixel FromColor(COLORREF color)
+{
+    return MakePixel(255, GetRValue(color), GetGValue(color), GetBValue(color));
 }
 
-// get file name extension from filter string
-static BOOL
-FileExtFromFilter(LPWSTR pExt, OPENFILENAME *pOFN)
+static inline COLORREF ToColor(Pixel color)
 {
-    LPWSTR pchExt = pExt;
-    *pchExt = 0;
+    return RGB(RedOf(color), GreenOf(color), BlueOf(color));
+}
 
-    DWORD nIndex = 1;
-    for (LPCWSTR pch = pOFN->lpstrFilter; *pch; ++nIndex)
+struct FontEntry
+{
+    LOGFONTW Key;
+    HFONT Handle;
+};
+
+class Shell : public Device
+{
+public:
+    explicit Shell(HINSTANCE instance);
+    virtual ~Shell();
+
+    int Run(int argc, wchar_t **argv, int show);
+
+    int TextWidth(const wchar_t *text, int count, const Face &face);
+    int LineHeight(const Face &face);
+    void PaintText(const Surface &target, const Box &box, const Box &clip, const wchar_t *text, int count,
+                   const Face &face, Align align, Pixel color);
+    Mask *TextMask(const wchar_t *text, int count, const Face &face, int margin);
+    const char *IconData(Icon icon, int *size);
+    void Text(int id, wchar_t *out, int size);
+    void Invalidate(const Box &area);
+    void Menu(int id, const Box &anchor);
+    void EditLayerName(int index, const Box &box);
+    void EditColorCode(const Box &box);
+    void Run(int command);
+    void TitleChanged();
+
+private:
+    static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
+    static LRESULT CALLBACK EditProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id,
+                                     DWORD_PTR context);
+    static INT_PTR CALLBACK SizeProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
+
+    LRESULT Handle(UINT message, WPARAM wParam, LPARAM lParam);
+    bool HandlePointer(UINT message, WPARAM wParam);
+    void OnPaint();
+    void OnSize();
+    void PrepareMenu(HMENU menu);
+    void UpdateTip(float x, float y);
+    void StartEdit(int index, const Box &box, const wchar_t *text);
+    void FinishEdit(bool keep);
+    HFONT FontFor(const Face &face);
+    void Scale(UINT dpi);
+    int Ask(int id, const wchar_t *name, UINT flags);
+
+    void Open(const wchar_t *path);
+    void OpenDialog();
+    bool Save(int tab);
+    bool SaveAs(int tab, bool copy);
+    bool Close(int tab);
+    bool CloseAll();
+    void Print(const wchar_t *printer, const wchar_t *device, bool ask);
+    void PrintTo(HDC dc, const wchar_t *title);
+    void SetWallpaper();
+    void NewPicture();
+    void SizeDialog(bool canvas);
+    void RunEffect(Effect kind, bool onLayer);
+    void NewAdjustment(Effect kind);
+    bool AcceptsLoss(Tab *item, const wchar_t *path);
+    void Recover();
+    void ChooseTextFont();
+    void Copy(bool merged, bool cut);
+    void Paste();
+    void LoadSettings();
+    void SaveSettings();
+    void RefreshCursor();
+    void LoadTheme();
+    static int Modifiers();
+
+    HINSTANCE m_Instance;
+    HWND m_Window, m_Tips, m_Edit;
+    HACCEL m_Keys;
+    HDC m_Dc;
+    HBITMAP m_Bitmap, m_OldBitmap;
+    Surface m_Surface;
+    UINT m_Dpi;
+    Studio *m_Studio;
+    FontEntry m_Fonts[32];
+    int m_FontCount;
+    int m_EditIndex;
+    bool m_EditClosing;
+    bool m_TrackingMouse;
+    bool m_Releasing;
+    bool m_AltUsed;
+    HBRUSH m_BarBrush, m_EditBrush;
+    Control m_TipControl;
+    bool m_SizeCanvas, m_SizeBusy;
+    int m_SizeWidth, m_SizeHeight;
+    Sampling m_SizeMethod;
+    Recovery m_Recovery;
+};
+
+static wchar_t *FileName(const wchar_t *path)
+{
+    return PathFindFileNameW(path);
+}
+
+Shell::Shell(HINSTANCE instance) :
+    m_Instance(instance), m_Window(NULL), m_Tips(NULL), m_Edit(NULL), m_Keys(NULL), m_Dc(CreateCompatibleDC(NULL)),
+    m_Bitmap(NULL), m_OldBitmap(NULL), m_Dpi(96), m_Studio(NULL), m_FontCount(0), m_EditIndex(-1),
+    m_EditClosing(false), m_TrackingMouse(false), m_Releasing(false), m_AltUsed(false), m_BarBrush(NULL),
+    m_EditBrush(NULL), m_SizeCanvas(false), m_SizeBusy(false),
+    m_SizeWidth(0), m_SizeHeight(0), m_SizeMethod(Sampling::Sharp)
+{
+    ZeroMemory(&m_Surface, sizeof(m_Surface));
+    ZeroMemory(m_Fonts, sizeof(m_Fonts));
+    ZeroMemory(&m_TipControl, sizeof(m_TipControl));
+    m_Studio = new Studio(this);
+}
+
+Shell::~Shell()
+{
+    delete m_Studio;
+    if (m_BarBrush)
+        DeleteObject(m_BarBrush);
+    if (m_EditBrush)
+        DeleteObject(m_EditBrush);
+    if (m_Bitmap)
     {
-        pch += lstrlen(pch) + 1;
-        if (pOFN->nFilterIndex == nIndex)
+        SelectObject(m_Dc, m_OldBitmap);
+        DeleteObject(m_Bitmap);
+    }
+    DeleteDC(m_Dc);
+    for (int i = 0; i < m_FontCount; i++)
+        DeleteObject(m_Fonts[i].Handle);
+}
+
+int Shell::Modifiers()
+{
+    return (GetKeyState(VK_SHIFT) < 0 ? ModShift : 0) | (GetKeyState(VK_CONTROL) < 0 ? ModControl : 0) |
+           (GetKeyState(VK_MENU) < 0 ? ModAlt : 0);
+}
+
+HFONT Shell::FontFor(const Face &face)
+{
+    LOGFONTW key;
+    static const wchar_t *Interface;
+
+    if (!Interface)
+    {
+        static const wchar_t *const Names[] = { L"Segoe UI Variable Text", L"Segoe UI" };
+        Interface = Names[1];
+        for (int i = 0; i < 2; i++)
         {
-            for (++pch; *pch && *pch != L';'; ++pch)
+            wchar_t real[LF_FACESIZE];
+            HFONT font = CreateFontW(-20, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, Names[i]);
+            HGDIOBJ old = SelectObject(m_Dc, font);
+            GetTextFaceW(m_Dc, LF_FACESIZE, real);
+            SelectObject(m_Dc, old);
+            DeleteObject(font);
+            if (!lstrcmpiW(real, Names[i]))
             {
-                *pchExt++ = *pch;
+                Interface = Names[i];
+                break;
             }
-            *pchExt = 0;
-            CharLower(pExt);
+        }
+    }
+    ZeroMemory(&key, sizeof(key));
+    key.lfHeight = -Max(1, Paint::Round(face.Size));
+    key.lfWeight = face.Weight;
+    key.lfItalic = face.Italic;
+    key.lfUnderline = face.Underline;
+    key.lfCharSet = DEFAULT_CHARSET;
+    key.lfQuality = face.Family ? ANTIALIASED_QUALITY : CLEARTYPE_QUALITY;
+    StringCchCopyW(key.lfFaceName, LF_FACESIZE, face.Family ? face.Family : Interface);
+    for (int i = 0; i < m_FontCount; i++)
+    {
+        if (!memcmp(&m_Fonts[i].Key, &key, sizeof(key)))
+            return m_Fonts[i].Handle;
+    }
+    if (m_FontCount == (int)ARRAYSIZE(m_Fonts))
+    {
+        DeleteObject(m_Fonts[0].Handle);
+        memmove(&m_Fonts[0], &m_Fonts[1], sizeof(m_Fonts) - sizeof(m_Fonts[0]));
+        m_FontCount--;
+    }
+    m_Fonts[m_FontCount].Key = key;
+    m_Fonts[m_FontCount].Handle = CreateFontIndirectW(&key);
+    return m_Fonts[m_FontCount++].Handle;
+}
+
+int Shell::TextWidth(const wchar_t *text, int count, const Face &face)
+{
+    SIZE size = { 0, 0 };
+    HGDIOBJ old = SelectObject(m_Dc, FontFor(face));
+
+    if (count > 0)
+        GetTextExtentPoint32W(m_Dc, text, count, &size);
+    SelectObject(m_Dc, old);
+    return size.cx;
+}
+
+int Shell::LineHeight(const Face &face)
+{
+    TEXTMETRICW metrics;
+    HGDIOBJ old = SelectObject(m_Dc, FontFor(face));
+
+    ZeroMemory(&metrics, sizeof(metrics));
+    GetTextMetricsW(m_Dc, &metrics);
+    SelectObject(m_Dc, old);
+    return Max(1, (int)(metrics.tmHeight + metrics.tmExternalLeading));
+}
+
+void Shell::PaintText(const Surface &target, const Box &box, const Box &clip, const wchar_t *text, int count,
+                      const Face &face, Align align, Pixel color)
+{
+    RECT rect = { box.Left, box.Top, box.Right, box.Bottom };
+    HGDIOBJ old;
+
+    if (clip.Empty() || target.Data != m_Surface.Data)
+        return;
+    SaveDC(m_Dc);
+    old = SelectObject(m_Dc, FontFor(face));
+    IntersectClipRect(m_Dc, clip.Left, clip.Top, clip.Right, clip.Bottom);
+    SetBkMode(m_Dc, TRANSPARENT);
+    SetTextColor(m_Dc, RGB(RedOf(color), GreenOf(color), BlueOf(color)));
+    DrawTextW(m_Dc, text, count, &rect, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP |
+              (align == Align::Left ? DT_LEFT : align == Align::Right ? DT_RIGHT : DT_CENTER));
+    GdiFlush();
+    SelectObject(m_Dc, old);
+    RestoreDC(m_Dc, -1);
+}
+
+Mask *Shell::TextMask(const wchar_t *text, int count, const Face &face, int margin)
+{
+    int width = TextWidth(text, count, face) + 2 * margin, height = LineHeight(face);
+    Mask *mask = Mask::Create(width, height);
+    HDC dc = CreateCompatibleDC(NULL);
+    void *bits;
+    HBITMAP bitmap = mask ? MakeSection(dc, width, height, &bits) : NULL;
+
+    if (!bitmap)
+    {
+        DeleteDC(dc);
+        Drop(mask);
+        return NULL;
+    }
+    HGDIOBJ oldBitmap = SelectObject(dc, bitmap), oldFont = SelectObject(dc, FontFor(face));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    ExtTextOutW(dc, margin, 0, 0, NULL, text, (UINT)count, NULL);
+    GdiFlush();
+    for (size_t i = 0; i < mask->Bytes(); i++)
+        mask->Data[i] = (uint8_t)GreenOf(((const Pixel *)bits)[i]);
+    SelectObject(dc, oldFont);
+    SelectObject(dc, oldBitmap);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    return mask;
+}
+
+const char *Shell::IconData(Icon icon, int *size)
+{
+    HRSRC resource = FindResourceW(m_Instance, MAKEINTRESOURCEW(IDR_ICON_FIRST + (int)icon), (LPCWSTR)RT_RCDATA);
+    HGLOBAL data = resource ? LoadResource(m_Instance, resource) : NULL;
+
+    *size = resource ? (int)SizeofResource(m_Instance, resource) : 0;
+    return data ? (const char *)LockResource(data) : NULL;
+}
+
+void Shell::Text(int id, wchar_t *out, int size)
+{
+    int at = 0;
+
+    out[0] = 0;
+    if (id < CMD_NEW)
+    {
+        LoadStringW(m_Instance, (UINT)id, out, size);
+        return;
+    }
+    GetMenuStringW(GetMenu(m_Window), (UINT)id, out, size, MF_BYCOMMAND);
+    for (int i = 0; out[i] && out[i] != '\t' && out[i] != '.'; i++)
+    {
+        if (out[i] != '&')
+            out[at++] = out[i];
+    }
+    out[at] = 0;
+}
+
+void Shell::Invalidate(const Box &area)
+{
+    RECT rect = { area.Left, area.Top, area.Right, area.Bottom };
+
+    if (m_Window && !area.Empty())
+        InvalidateRect(m_Window, &rect, FALSE);
+}
+
+int Shell::Ask(int id, const wchar_t *name, UINT flags)
+{
+    wchar_t format[512], text[1024], title[64];
+
+    Text(id, format, ARRAYSIZE(format));
+    Format(text, ARRAYSIZE(text), format, name, 0, 0);
+    Text(IDS_APP, title, ARRAYSIZE(title));
+    return MessageBoxW(m_Window, text, title, flags);
+}
+
+void Shell::PrepareMenu(HMENU menu)
+{
+    int count = GetMenuItemCount(menu);
+
+    for (int i = 0; i < count; i++)
+    {
+        HMENU sub = GetSubMenu(menu, i);
+        UINT id = GetMenuItemID(menu, i);
+        bool enabled, checked;
+        if (sub)
+        {
+            PrepareMenu(sub);
+            continue;
+        }
+        if (!id || !m_Studio->Query((int)id, &enabled, &checked))
+            continue;
+        EnableMenuItem(menu, (UINT)i, MF_BYPOSITION | (enabled ? MF_ENABLED : MF_GRAYED));
+        CheckMenuItem(menu, (UINT)i, MF_BYPOSITION | (checked ? MF_CHECKED : MF_UNCHECKED));
+    }
+}
+
+void Shell::Menu(int id, const Box &anchor)
+{
+    HMENU bar = id == IDM_LAYER ? NULL : LoadMenuW(m_Instance, MAKEINTRESOURCEW(id));
+    HMENU menu = bar ? GetSubMenu(bar, 0) : GetSubMenu(GetMenu(m_Window), LayerMenu);
+    POINT at = { anchor.Left, anchor.Bottom };
+    TPMPARAMS avoid = { sizeof(avoid), { anchor.Left, anchor.Top, anchor.Right, anchor.Bottom } };
+    UINT command;
+    MSG click;
+
+    if (!menu)
+        return;
+    ClientToScreen(m_Window, &at);
+    MapWindowPoints(m_Window, NULL, (POINT *)&avoid.rcExclude, 2);
+    UpdateWindow(m_Window);
+    command = (UINT)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_LEFTBUTTON |
+                                     TPM_VERTICAL, at.x, at.y, m_Window, &avoid);
+    if (bar)
+        DestroyMenu(bar);
+    if (!command && PeekMessageW(&click, m_Window, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE) &&
+        anchor.Contains(GET_X_LPARAM(click.lParam), GET_Y_LPARAM(click.lParam)))
+        PeekMessageW(&click, m_Window, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_REMOVE);
+    m_Studio->PointerCancel();
+    if (command)
+        PostMessageW(m_Window, WM_COMMAND, command, 0);
+}
+
+void Shell::StartEdit(int index, const Box &box, const wchar_t *text)
+{
+    Face face = { NULL, 14.0f * m_Dpi / 96, index < 0 ? 400 : 600, false, false };
+
+    FinishEdit(true);
+    m_EditIndex = index;
+    m_Edit = CreateWindowExW(0, L"EDIT", text, WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, box.Left, box.Top,
+                             box.Width(), box.Height(), m_Window, NULL, m_Instance, NULL);
+    if (!m_Edit)
+        return;
+    SetWindowTheme(m_Edit, L"DarkMode_CFD", NULL);
+    SendMessageW(m_Edit, WM_SETFONT, (WPARAM)FontFor(face), FALSE);
+    SendMessageW(m_Edit, EM_SETLIMITTEXT, index < 0 ? 9 : MaxName - 1, 0);
+    SetWindowSubclass(m_Edit, EditProc, 0, (DWORD_PTR)this);
+    SendMessageW(m_Edit, EM_SETSEL, 0, -1);
+    SetFocus(m_Edit);
+}
+
+static bool ParseColor(const wchar_t *text, Pixel *color)
+{
+    unsigned value = 0;
+    int digits = 0;
+
+    for (; *text; text++)
+    {
+        int digit = *text >= '0' && *text <= '9' ? *text - '0' : *text >= 'a' && *text <= 'f' ? *text - 'a' + 10 :
+                    *text >= 'A' && *text <= 'F' ? *text - 'A' + 10 : -1;
+        if (*text == '#' || *text == ' ')
+            continue;
+        if (digit < 0 || ++digits > 6)
+            return false;
+        value = value << 4 | (unsigned)digit;
+    }
+    if (digits == 3)
+        value = ((value >> 8 & 15) * 0x110000) | ((value >> 4 & 15) * 0x1100) | ((value & 15) * 0x11);
+    else if (digits != 6)
+        return false;
+    *color = 0xFF000000 | value;
+    return true;
+}
+
+void Shell::FinishEdit(bool keep)
+{
+    wchar_t text[MaxName];
+    HWND edit = m_Edit;
+    Pixel color;
+
+    if (!edit || m_EditClosing)
+        return;
+    m_EditClosing = true;
+    GetWindowTextW(edit, text, ARRAYSIZE(text));
+    m_Edit = NULL;
+    DestroyWindow(edit);
+    m_EditClosing = false;
+    if (GetForegroundWindow() == m_Window)
+        SetFocus(m_Window);
+    if (!keep)
+        return;
+    if (m_EditIndex >= 0)
+        m_Studio->RenameLayer(m_EditIndex, text);
+    else if (ParseColor(text, &color))
+        m_Studio->SetColor(0, color);
+}
+
+void Shell::EditLayerName(int index, const Box &box)
+{
+    StartEdit(index, box, m_Studio->Doc()->LayerAt(index).Name);
+}
+
+void Shell::EditColorCode(const Box &box)
+{
+    wchar_t text[16];
+
+    StringCchPrintfW(text, ARRAYSIZE(text), L"%06X", m_Studio->Options().Colors[0] & 0xFFFFFF);
+    StartEdit(-1, box, text);
+}
+
+LRESULT CALLBACK Shell::EditProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id,
+                                 DWORD_PTR context)
+{
+    Shell *self = (Shell *)context;
+
+    switch (message)
+    {
+        case WM_KEYDOWN:
+            if (wParam == VK_RETURN || wParam == VK_ESCAPE || wParam == VK_TAB)
+            {
+                self->FinishEdit(wParam != VK_ESCAPE);
+                return 0;
+            }
+            break;
+        case WM_CHAR:
+            if (wParam == VK_RETURN || wParam == VK_ESCAPE || wParam == VK_TAB)
+                return 0;
+            break;
+        case WM_KILLFOCUS:
+        {
+            LRESULT result = DefSubclassProc(window, message, wParam, lParam);
+            self->FinishEdit(true);
+            return result;
+        }
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(window, EditProc, id);
+            break;
+    }
+    return DefSubclassProc(window, message, wParam, lParam);
+}
+
+void Shell::TitleChanged()
+{
+    wchar_t title[256], app[64];
+
+    if (!m_Window)
+        return;
+    Text(IDS_APP, app, ARRAYSIZE(app));
+    if (m_Studio->Doc())
+        StringCchPrintfW(title, ARRAYSIZE(title), L"%s - %s", m_Studio->At(m_Studio->CurrentTab())->Title, app);
+    else
+        StringCchCopyW(title, ARRAYSIZE(title), app);
+    SetWindowTextW(m_Window, title);
+}
+
+void Shell::Open(const wchar_t *path)
+{
+    wchar_t full[MaxPathText], name[MaxName];
+    Document *document;
+    LoadResult result;
+
+    if (!GetFullPathNameW(path, ARRAYSIZE(full), full, NULL))
+        StringCchCopyW(full, ARRAYSIZE(full), path);
+    for (int i = 0; i < m_Studio->TabCount(); i++)
+    {
+        if (!lstrcmpiW(m_Studio->At(i)->Path, full))
+        {
+            m_Studio->SelectTab(i);
+            return;
+        }
+    }
+    SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    Text(IDS_BACKGROUND_LAYER, name, ARRAYSIZE(name));
+    result = LoadPicture(full, name, &document);
+    SetCursor(LoadCursorW(NULL, IDC_ARROW));
+    if (result == LoadResult::Empty)
+        document = Document::Create(1152, 648, name, true);
+    if (!document)
+    {
+        Ask(result == LoadResult::TooLarge ? IDS_TOO_LARGE : IDS_OPEN_FAILED, FileName(full), MB_OK | MB_ICONWARNING);
+        return;
+    }
+    if (m_Studio->TabCount() == 1 && !m_Studio->At(0)->Path[0] && !m_Studio->Doc()->Modified())
+        m_Studio->CloseTab(0);
+    if (m_Studio->AddTab(document, full, FileName(full)) < 0)
+        Ask(IDS_NO_MEMORY, NULL, MB_OK | MB_ICONWARNING);
+    else
+        SHAddToRecentDocs(SHARD_PATHW, full);
+}
+
+static bool HasLayers(const Document *document)
+{
+    return document->LayerCount() > 1 || document->LayerAt(0).Cover || !IsPlain(document->LayerAt(0));
+}
+
+bool Shell::AcceptsLoss(Tab *item, const wchar_t *path)
+{
+    bool photoshop = IsPsdName(path);
+
+    if (item->FlatSaveAccepted || (photoshop ? FitsPsd(item->Doc) : KeepsLayers(path) || !HasLayers(item->Doc)))
+        return true;
+    if (Ask(photoshop ? IDS_PSD_LOST : IDS_LAYERS_LOST, NULL, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK)
+        return false;
+    item->FlatSaveAccepted = true;
+    return true;
+}
+
+static void SplitFilter(wchar_t *filter)
+{
+    for (; *filter; filter++)
+    {
+        if (*filter == '|')
+            *filter = 0;
+    }
+}
+
+void Shell::OpenDialog()
+{
+    static const DWORD Room = 32768;
+    wchar_t filter[512], *files = (wchar_t *)Allocate(Room, sizeof(wchar_t));
+    OPENFILENAMEW open;
+
+    if (!files)
+        return;
+    Text(IDS_FILTER_OPEN, filter, ARRAYSIZE(filter) - 1);
+    filter[lstrlenW(filter) + 1] = 0;
+    SplitFilter(filter);
+    ZeroMemory(&open, sizeof(open));
+    open.lStructSize = sizeof(open);
+    open.hwndOwner = m_Window;
+    open.lpstrFilter = filter;
+    open.lpstrFile = files;
+    open.nMaxFile = Room;
+    open.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_ALLOWMULTISELECT;
+    if (GetOpenFileNameW(&open))
+    {
+        const wchar_t *name = files + open.nFileOffset;
+        if (open.nFileOffset && files[open.nFileOffset - 1])
+            Open(files);
+        else
+        {
+            for (; *name; name += lstrlenW(name) + 1)
+            {
+                wchar_t path[MaxPathText];
+                StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\%s", files, name);
+                Open(path);
+            }
+        }
+    }
+    Free(files);
+}
+
+bool Shell::Save(int tab)
+{
+    Tab *item = m_Studio->At(tab);
+    static const wchar_t *const Saved[] = { L".lpaint", L".png", L".jpg", L".jpeg", L".jpe", L".jfif", L".bmp",
+                                            L".dib", L".gif", L".tif", L".tiff", L".psd" };
+    const wchar_t *extension = PathFindExtensionW(item->Path);
+    bool known = false;
+
+    m_Studio->FinishPending();
+    for (int i = 0; i < (int)ARRAYSIZE(Saved); i++)
+        known |= !lstrcmpiW(extension, Saved[i]);
+    if (!item->Path[0] || !known)
+        return SaveAs(tab, false);
+    if (!AcceptsLoss(item, item->Path))
+        return SaveAs(tab, false);
+    if (!SavePicture(item->Doc, item->Path))
+    {
+        Ask(IDS_SAVE_FAILED, item->Title, MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    item->Doc->MarkSaved();
+    m_Recovery.Forget(item);
+    m_Studio->Refresh();
+    return true;
+}
+
+bool Shell::SaveAs(int tab, bool copy)
+{
+    static const wchar_t *const Extensions[] = { L".lpaint", L".png", L".jpg", L".bmp", L".gif", L".tif",
+                                                 L".psd" };
+    int first = copy ? 1 : 0;
+    Tab *item = m_Studio->At(tab);
+    wchar_t filter[512], path[MaxPathText];
+    OPENFILENAMEW save;
+
+    m_Studio->FinishPending();
+    Text(copy ? IDS_FILTER_EXPORT : IDS_FILTER_SAVE, filter, ARRAYSIZE(filter) - 1);
+    filter[lstrlenW(filter) + 1] = 0;
+    SplitFilter(filter);
+    StringCchCopyW(path, ARRAYSIZE(path), item->Path[0] ? item->Path : item->Title);
+    if (item->Path[0])
+        PathRemoveExtensionW(path);
+    ZeroMemory(&save, sizeof(save));
+    save.lStructSize = sizeof(save);
+    save.hwndOwner = m_Window;
+    save.lpstrFilter = filter;
+    save.nFilterIndex = 1;
+    save.lpstrFile = path;
+    save.nMaxFile = ARRAYSIZE(path);
+    save.Flags = OFN_EXPLORER | OFN_HIDEREADONLY | OFN_PATHMUSTEXIST;
+    if (!copy && !HasLayers(item->Doc))
+    {
+        save.nFilterIndex = 2;
+        for (int i = 0; i < (int)ARRAYSIZE(Extensions); i++)
+        {
+            if (!lstrcmpiW(PathFindExtensionW(item->Path), Extensions[i]))
+                save.nFilterIndex = (DWORD)i + 1;
+        }
+    }
+    if (!GetSaveFileNameW(&save))
+        return false;
+    if (save.nFilterIndex >= 1 && (int)save.nFilterIndex + first <= (int)ARRAYSIZE(Extensions))
+    {
+        const wchar_t *wanted = Extensions[save.nFilterIndex - 1 + first], *given = PathFindExtensionW(path);
+        bool known = false;
+        for (int i = first; i < (int)ARRAYSIZE(Extensions); i++)
+            known |= !lstrcmpiW(given, Extensions[i]);
+        known |= !lstrcmpiW(given, L".jpeg") || !lstrcmpiW(given, L".tiff") || !lstrcmpiW(given, L".dib");
+        if (!known)
+            StringCchCatW(path, ARRAYSIZE(path), wanted);
+    }
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES &&
+        Ask(IDS_REPLACE, FileName(path), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+        return false;
+    if ((!copy || IsPsdName(path)) && !AcceptsLoss(item, path))
+        return false;
+    SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    if (!SavePicture(item->Doc, path))
+    {
+        Ask(IDS_SAVE_FAILED, FileName(path), MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    SHAddToRecentDocs(SHARD_PATHW, path);
+    if (copy)
+        return true;
+    item->Doc->MarkSaved();
+    m_Recovery.Forget(item);
+    m_Studio->SetTabPath(tab, path, FileName(path));
+    return true;
+}
+
+bool Shell::Close(int tab)
+{
+    m_Studio->FinishPending();
+    if (m_Studio->At(tab)->Doc->Modified())
+    {
+        int answer;
+        m_Studio->SelectTab(tab);
+        answer = Ask(IDS_SAVE_CHANGES, m_Studio->At(tab)->Title, MB_YESNOCANCEL | MB_ICONQUESTION);
+        if (answer != IDYES && answer != IDNO)
+            return false;
+        if (answer == IDYES && !Save(tab))
+            return false;
+    }
+    m_Recovery.Forget(m_Studio->At(tab));
+    m_Studio->CloseTab(tab);
+    return true;
+}
+
+bool Shell::CloseAll()
+{
+    FinishEdit(true);
+    while (m_Studio->TabCount())
+    {
+        if (!Close(m_Studio->CurrentTab()))
+            return false;
+    }
+    return true;
+}
+
+void Shell::NewPicture()
+{
+    wchar_t name[MaxName];
+
+    Text(IDS_BACKGROUND_LAYER, name, ARRAYSIZE(name));
+    if (m_Studio->AddTab(Document::Create(1152, 648, name, true), L"", NULL) < 0)
+        Ask(IDS_NO_MEMORY, NULL, MB_OK | MB_ICONWARNING);
+}
+
+void Shell::PrintTo(HDC dc, const wchar_t *title)
+{
+    const Image *flat = m_Studio->Doc()->Flat();
+    int pageWidth = GetDeviceCaps(dc, HORZRES), pageHeight = GetDeviceCaps(dc, VERTRES);
+    int width = pageWidth, height = MulDiv(pageWidth, flat->Height, flat->Width);
+    Image *paper = flat->Clone();
+    DOCINFOW job;
+    BITMAPINFO info;
+    bool good;
+
+    if (height > pageHeight)
+    {
+        height = pageHeight;
+        width = MulDiv(pageHeight, flat->Width, flat->Height);
+    }
+    ZeroMemory(&job, sizeof(job));
+    job.cbSize = sizeof(job);
+    job.lpszDocName = title;
+    ZeroMemory(&info, sizeof(info));
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = flat->Width;
+    info.bmiHeader.biHeight = -flat->Height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    for (size_t i = 0; paper && i < (size_t)flat->Width * flat->Height; i++)
+        paper->Data[i] = Over(paper->Data[i], 0xFFFFFFFF);
+    good = paper && StartDocW(dc, &job) > 0;
+    if (good)
+    {
+        SetStretchBltMode(dc, HALFTONE);
+        SetBrushOrgEx(dc, 0, 0, NULL);
+        good = StartPage(dc) > 0 &&
+               StretchDIBits(dc, (pageWidth - width) / 2, (pageHeight - height) / 2, width, height, 0, 0, flat->Width,
+                             flat->Height, paper->Data, &info, DIB_RGB_COLORS, SRCCOPY) != (int)GDI_ERROR &&
+               EndPage(dc) > 0;
+        if (good)
+            good = EndDoc(dc) > 0;
+        else
+            AbortDoc(dc);
+    }
+    Drop(paper);
+    if (!good)
+        Ask(IDS_PRINT_FAILED, NULL, MB_OK | MB_ICONWARNING);
+}
+
+void Shell::Print(const wchar_t *printer, const wchar_t *device, bool ask)
+{
+    PRINTDLGW print;
+    HDC dc;
+
+    if (!m_Studio->Doc())
+        return;
+    m_Studio->FinishPending();
+    if (printer)
+        dc = CreateDCW(device ? device : L"WINSPOOL", printer, NULL, NULL);
+    else
+    {
+        ZeroMemory(&print, sizeof(print));
+        print.lStructSize = sizeof(print);
+        print.hwndOwner = m_Window;
+        print.Flags = PD_RETURNDC | PD_NOPAGENUMS | PD_NOSELECTION | (ask ? 0 : PD_RETURNDEFAULT);
+        if (!PrintDlgW(&print))
+            return;
+        dc = print.hDC;
+        GlobalFree(print.hDevMode);
+        GlobalFree(print.hDevNames);
+    }
+    if (!dc)
+    {
+        Ask(IDS_PRINT_FAILED, NULL, MB_OK | MB_ICONWARNING);
+        return;
+    }
+    PrintTo(dc, m_Studio->At(m_Studio->CurrentTab())->Title);
+    DeleteDC(dc);
+}
+
+void Shell::SetWallpaper()
+{
+    wchar_t path[MAX_PATH];
+
+    m_Studio->FinishPending();
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA | CSIDL_FLAG_CREATE, NULL, SHGFP_TYPE_CURRENT, path)) ||
+        !PathAppendW(path, L"LiberNT Paint") ||
+        (!CreateDirectoryW(path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) ||
+        !PathAppendW(path, L"Wallpaper.bmp") || !SaveImage(m_Studio->Doc()->Flat(), path) ||
+        !SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, path, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE))
+        Ask(IDS_SAVE_FAILED, L"Wallpaper.bmp", MB_OK | MB_ICONWARNING);
+}
+
+INT_PTR CALLBACK Shell::SizeProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    Shell *self = (Shell *)GetWindowLongPtrW(dialog, DWLP_USER);
+
+    switch (message)
+    {
+        case WM_INITDIALOG:
+        {
+            wchar_t text[64], label[96];
+            int length;
+            self = (Shell *)lParam;
+            SetWindowLongPtrW(dialog, DWLP_USER, lParam);
+            label[0] = 0;
+            GetMenuStringW(GetMenu(self->m_Window), self->m_SizeCanvas ? CMD_CANVAS_SIZE : CMD_RESIZE, label,
+                           ARRAYSIZE(label), MF_BYCOMMAND);
+            for (length = 0; label[length] && label[length] != '\t' && label[length] != '.'; length++)
+                ;
+            label[length] = 0;
+            for (int from = 0, to = 0; from <= length; from++)
+            {
+                if (label[from] != '&')
+                    text[Min(to++, 63)] = label[from];
+            }
+            SetWindowTextW(dialog, text);
+            self->m_SizeBusy = true;
+            SetDlgItemInt(dialog, IDC_WIDTH, (UINT)self->m_SizeWidth, FALSE);
+            SetDlgItemInt(dialog, IDC_HEIGHT, (UINT)self->m_SizeHeight, FALSE);
+            self->m_SizeBusy = false;
+            CheckDlgButton(dialog, IDC_KEEP_RATIO, self->m_SizeCanvas ? BST_UNCHECKED : BST_CHECKED);
+            CheckDlgButton(dialog, IDC_CENTER, BST_CHECKED);
+            ShowWindow(GetDlgItem(dialog, self->m_SizeCanvas ? IDC_KEEP_RATIO : IDC_CENTER), SW_HIDE);
+            for (int i = 0; i < 3; i++)
+            {
+                self->Text(IDS_SHARP + i, label, ARRAYSIZE(label));
+                SendDlgItemMessageW(dialog, IDC_METHOD, CB_ADDSTRING, 0, (LPARAM)label);
+            }
+            SendDlgItemMessageW(dialog, IDC_METHOD, CB_SETCURSEL, (WPARAM)self->m_SizeMethod, 0);
+            ShowWindow(GetDlgItem(dialog, IDC_METHOD), self->m_SizeCanvas ? SW_HIDE : SW_SHOW);
+            ShowWindow(GetDlgItem(dialog, IDC_METHOD_LABEL), self->m_SizeCanvas ? SW_HIDE : SW_SHOW);
+            SendDlgItemMessageW(dialog, IDC_WIDTH, EM_SETLIMITTEXT, 5, 0);
+            SendDlgItemMessageW(dialog, IDC_HEIGHT, EM_SETLIMITTEXT, 5, 0);
             return TRUE;
         }
-        pch += wcslen(pch) + 1;
+
+        case WM_COMMAND:
+            if (HIWORD(wParam) == EN_CHANGE && self && !self->m_SizeBusy &&
+                IsDlgButtonChecked(dialog, IDC_KEEP_RATIO))
+            {
+                bool wide = LOWORD(wParam) == IDC_WIDTH;
+                int value = (int)GetDlgItemInt(dialog, LOWORD(wParam), NULL, FALSE);
+                int other = wide ? MulDiv(value, self->m_SizeHeight, self->m_SizeWidth) :
+                                   MulDiv(value, self->m_SizeWidth, self->m_SizeHeight);
+                self->m_SizeBusy = true;
+                SetDlgItemInt(dialog, wide ? IDC_HEIGHT : IDC_WIDTH, (UINT)Max(1, other), FALSE);
+                self->m_SizeBusy = false;
+                return TRUE;
+            }
+            if (LOWORD(wParam) == IDCANCEL)
+                EndDialog(dialog, IDCANCEL);
+            else if (LOWORD(wParam) == IDOK)
+            {
+                int width = (int)GetDlgItemInt(dialog, IDC_WIDTH, NULL, FALSE);
+                int height = (int)GetDlgItemInt(dialog, IDC_HEIGHT, NULL, FALSE);
+                if (width < 1 || height < 1 || width > MaxSide || height > MaxSide ||
+                    (int64_t)width * height > MaxPixels)
+                {
+                    self->Ask(IDS_TOO_LARGE, NULL, MB_OK | MB_ICONWARNING);
+                    return TRUE;
+                }
+                self->m_SizeWidth = width;
+                self->m_SizeHeight = height;
+                self->m_SizeMethod = (Sampling)Clamp((int)SendDlgItemMessageW(dialog, IDC_METHOD, CB_GETCURSEL, 0, 0),
+                                                     0, 2);
+                EndDialog(dialog, IsDlgButtonChecked(dialog, IDC_CENTER) ? IDYES : IDOK);
+            }
+            return TRUE;
     }
     return FALSE;
 }
 
-// Hook procedure for OPENFILENAME to change the file name extension
-static UINT_PTR APIENTRY
-OFNHookProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+void Shell::SizeDialog(bool canvas)
 {
-    HWND hParent;
-    OFNOTIFYW *pon;
-    WCHAR Path[MAX_PATH];
-    switch (uMsg)
-    {
-    case WM_NOTIFY:
-        pon = (OFNOTIFYW *)lParam;
-        if (pon->hdr.code == CDN_TYPECHANGE)
-        {
-            hParent = GetParent(hwnd);
-            SendMessageW(hParent, CDM_GETFILEPATH, _countof(Path), (LPARAM)Path);
-            FileExtFromFilter(PathFindExtensionW(Path), pon->lpOFN);
-            SendMessageW(hParent, CDM_SETCONTROLTEXT, cmb13, (LPARAM)PathFindFileNameW(Path));
-            StringCchCopyW(pon->lpOFN->lpstrFile, pon->lpOFN->nMaxFile, Path);
-        }
-        break;
-    }
-    return 0;
-}
-
-typedef ULONG (WINAPI *FN_MAPISendMail)(LHANDLE, ULONG_PTR, lpMapiMessage, FLAGS, ULONG);
-typedef ULONG (WINAPI *FN_MAPISendMailW)(LHANDLE, ULONG_PTR, lpMapiMessageW, FLAGS, ULONG);
-
-BOOL OpenMailer(HWND hWnd, LPCWSTR pszPathName)
-{
-    // Delete the temporary file if any
-    if (g_szMailTempFile[0])
-    {
-        ::DeleteFileW(g_szMailTempFile);
-        g_szMailTempFile[0] = UNICODE_NULL;
-    }
-
-    CStringW strFileTitle;
-    if (PathFileExistsW(pszPathName) && imageModel.IsImageSaved())
-    {
-        strFileTitle = PathFindFileNameW(pszPathName);
-    }
-    else // Not existing or not saved
-    {
-        // Get the name of a temporary file
-        WCHAR szTempDir[MAX_PATH];
-        ::GetTempPathW(_countof(szTempDir), szTempDir);
-        if (!::GetTempFileNameW(szTempDir, L"afx", 0, g_szMailTempFile))
-            return FALSE; // Failure
-
-        if (PathFileExistsW(g_szFileName))
-        {
-            // Set file title
-            strFileTitle = PathFindFileNameW(g_szFileName);
-
-            // Copy to the temporary file
-            if (!::CopyFileW(g_szFileName, g_szMailTempFile, FALSE))
-            {
-                g_szMailTempFile[0] = UNICODE_NULL;
-                return FALSE; // Failure
-            }
-        }
-        else
-        {
-            // Set file title
-            strFileTitle.LoadString(IDS_DEFAULTFILENAME);
-            strFileTitle += L".png";
-
-            // Save it to the temporary file
-            HBITMAP hbmLocked = imageModel.LockBitmap();
-            BOOL ret = SaveDIBToFile(hbmLocked, g_szMailTempFile, FALSE, Gdiplus::ImageFormatPNG);
-            imageModel.UnlockBitmap(hbmLocked);
-            if (!ret)
-            {
-                g_szMailTempFile[0] = UNICODE_NULL;
-                return FALSE; // Failure
-            }
-        }
-
-        // Use the temporary file 
-        pszPathName = g_szMailTempFile;
-    }
-
-    // Load "mapi32.dll"
-    HINSTANCE hMAPI = LoadLibraryW(L"mapi32.dll");
-    if (!hMAPI)
-        return FALSE; // Failure
-
-    // Attachment
-    MapiFileDescW attachmentW = { 0 };
-    attachmentW.nPosition = (ULONG)-1;
-    attachmentW.lpszPathName = (LPWSTR)pszPathName;
-    attachmentW.lpszFileName = (LPWSTR)(LPCWSTR)strFileTitle;
-
-    // Message with attachment
-    MapiMessageW messageW = { 0 };
-    messageW.lpszSubject = NULL;
-    messageW.nFileCount = 1;
-    messageW.lpFiles = &attachmentW;
-
-    // First, try to open the mailer by the function of Unicode version
-    FN_MAPISendMailW pMAPISendMailW = (FN_MAPISendMailW)::GetProcAddress(hMAPI, "MAPISendMailW");
-    if (pMAPISendMailW)
-    {
-        pMAPISendMailW(0, (ULONG_PTR)hWnd, &messageW, MAPI_DIALOG | MAPI_LOGON_UI, 0);
-        ::FreeLibrary(hMAPI);
-        return TRUE; // MAPISendMailW will show an error message on failure
-    }
-
-    // Convert to ANSI strings
-    CStringA szPathNameA(pszPathName), szFileTitleA(strFileTitle);
-
-    MapiFileDesc attachment = { 0 };
-    attachment.nPosition = (ULONG)-1;
-    attachment.lpszPathName = (LPSTR)(LPCSTR)szPathNameA;
-    attachment.lpszFileName = (LPSTR)(LPCSTR)szFileTitleA;
-
-    MapiMessage message = { 0 };
-    message.lpszSubject = NULL;
-    message.nFileCount = 1;
-    message.lpFiles = &attachment;
-
-    // Try again but in ANSI version
-    FN_MAPISendMail pMAPISendMail = (FN_MAPISendMail)::GetProcAddress(hMAPI, "MAPISendMail");
-    if (pMAPISendMail)
-    {
-        pMAPISendMail(0, (ULONG_PTR)hWnd, &message, MAPI_DIALOG | MAPI_LOGON_UI, 0);
-        ::FreeLibrary(hMAPI);
-        return TRUE; // MAPISendMail will show an error message on failure
-    }
-
-    ::FreeLibrary(hMAPI);
-    return FALSE; // Failure
-}
-
-BOOL CMainWindow::GetOpenFileName(IN OUT LPWSTR pszFile, INT cchMaxFile)
-{
-    static OPENFILENAMEW ofn = { 0 };
-    static CStringW strFilter;
-
-    if (ofn.lStructSize == 0)
-    {
-        // The "All Files" item text
-        CStringW strAllPictureFiles;
-        strAllPictureFiles.LoadString(g_hinstExe, IDS_ALLPICTUREFILES);
-
-        // Get the import filter
-        CSimpleArray<GUID> aguidFileTypesI;
-        CImage::GetImporterFilterString(strFilter, aguidFileTypesI, strAllPictureFiles,
-                                        CImage::excludeDefaultLoad, L'|');
-        strFilter.Replace(L'|', UNICODE_NULL);
-
-        // Initializing the OPENFILENAME structure for GetOpenFileName
-        ZeroMemory(&ofn, sizeof(ofn));
-        ofn.lStructSize = sizeof(ofn);
-        ofn.hwndOwner   = m_hWnd;
-        ofn.hInstance   = g_hinstExe;
-        ofn.lpstrFilter = strFilter;
-        ofn.Flags       = OFN_EXPLORER | OFN_HIDEREADONLY;
-        ofn.lpstrDefExt = L"png";
-    }
-
-    ofn.lpstrFile = pszFile;
-    ofn.nMaxFile  = cchMaxFile;
-    return ::GetOpenFileNameW(&ofn);
-}
-
-BOOL CMainWindow::GetSaveFileName(IN OUT LPWSTR pszFile, INT cchMaxFile)
-{
-    static OPENFILENAMEW sfn = { 0 };
-    static CStringW strFilter;
-
-    if (sfn.lStructSize == 0)
-    {
-        // Get the export filter
-        CSimpleArray<GUID> aguidFileTypesE;
-        CImage::GetExporterFilterString(strFilter, aguidFileTypesE, NULL,
-                                        CImage::excludeDefaultSave, L'|');
-        strFilter.Replace(L'|', UNICODE_NULL);
-
-        // Initializing the OPENFILENAME structure for GetSaveFileName
-        ZeroMemory(&sfn, sizeof(sfn));
-        sfn.lStructSize = sizeof(sfn);
-        sfn.hwndOwner   = m_hWnd;
-        sfn.hInstance   = g_hinstExe;
-        sfn.lpstrFilter = strFilter;
-        sfn.Flags       = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_ENABLEHOOK;
-        sfn.lpfnHook    = OFNHookProc;
-        sfn.lpstrDefExt = L"png";
-
-        LPWSTR pchDotExt = PathFindExtensionW(pszFile);
-        if (*pchDotExt == UNICODE_NULL)
-        {
-            // Choose PNG
-            StringCchCatW(pszFile, cchMaxFile, L".png");
-            for (INT i = 0; i < aguidFileTypesE.GetSize(); ++i)
-            {
-                if (aguidFileTypesE[i] == Gdiplus::ImageFormatPNG)
-                {
-                    sfn.nFilterIndex = i + 1;
-                    break;
-                }
-            }
-        }
-    }
-
-    sfn.lpstrFile = pszFile;
-    sfn.nMaxFile  = cchMaxFile;
-    return ::GetSaveFileNameW(&sfn);
-}
-
-BOOL CMainWindow::ChooseColor(IN OUT COLORREF *prgbColor)
-{
-    static CHOOSECOLOR choosecolor = { 0 };
-    static COLORREF custColors[16] =
-    {
-        0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff,
-        0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff
-    };
-
-    if (choosecolor.lStructSize == 0)
-    {
-        // Initializing the CHOOSECOLOR structure for ChooseColor
-        ZeroMemory(&choosecolor, sizeof(choosecolor));
-        choosecolor.lStructSize  = sizeof(choosecolor);
-        choosecolor.hwndOwner    = m_hWnd;
-        choosecolor.lpCustColors = custColors;
-    }
-
-    choosecolor.Flags = CC_RGBINIT;
-    choosecolor.rgbResult = *prgbColor;
-    if (!::ChooseColor(&choosecolor))
-        return FALSE;
-
-    *prgbColor = choosecolor.rgbResult;
-    return TRUE;
-}
-
-HWND CMainWindow::DoCreate()
-{
-    ::LoadStringW(g_hinstExe, IDS_DEFAULTFILENAME, g_szFileName, _countof(g_szFileName));
-
-    CStringW strTitle;
-    strTitle.Format(IDS_WINDOWTITLE, PathFindFileName(g_szFileName));
-
-    RECT& rc = registrySettings.WindowPlacement.rcNormalPosition;
-    return Create(HWND_DESKTOP, rc, strTitle, WS_OVERLAPPEDWINDOW, WS_EX_ACCEPTFILES);
-}
-
-// A wrapper function for HtmlHelpW
-static HWND DoHtmlHelpW(HWND hwndCaller, LPCWSTR pszFile, UINT uCommand, DWORD_PTR dwData)
-{
-    WCHAR szPath[MAX_PATH];
-
-    if (!s_hHHCTRL_OCX && (uCommand != HH_CLOSE_ALL))
-    {
-        // The function loads the system library, not local
-        GetSystemDirectoryW(szPath, _countof(szPath));
-        StringCchCatW(szPath, _countof(szPath), L"\\hhctrl.ocx");
-        s_hHHCTRL_OCX = LoadLibraryW(szPath);
-        if (s_hHHCTRL_OCX)
-            s_pHtmlHelpW = (FN_HtmlHelpW)GetProcAddress(s_hHHCTRL_OCX, "HtmlHelpW");
-    }
-
-    if (!s_pHtmlHelpW)
-        return NULL;
-
-    return s_pHtmlHelpW(hwndCaller, pszFile, uCommand, dwData);
-}
-
-void CMainWindow::alignChildrenToMainWindow()
-{
-    RECT clientRect, rc;
-    GetClientRect(&clientRect);
-    RECT rcSpace = clientRect;
-    const UINT uFlags = (SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREPOSITION | SWP_NOCOPYBITS);
-
-    if (::IsWindowVisible(g_hStatusBar))
-    {
-        ::GetWindowRect(g_hStatusBar, &rc);
-        rcSpace.bottom -= rc.bottom - rc.top;
-    }
-
-    HDWP hDWP = ::BeginDeferWindowPos(3);
-
-    if (::IsWindowVisible(toolBoxContainer))
-    {
-        if (registrySettings.Bar2ID == BAR2ID_RIGHT)
-        {
-            hDWP = ::DeferWindowPos(hDWP, toolBoxContainer, NULL,
-                                    rcSpace.right - CX_TOOLBAR, rcSpace.top,
-                                    CX_TOOLBAR, rcSpace.bottom - rcSpace.top,
-                                    uFlags);
-            rcSpace.right -= CX_TOOLBAR;
-        }
-        else
-        {
-            hDWP = ::DeferWindowPos(hDWP, toolBoxContainer, NULL,
-                                    rcSpace.left, rcSpace.top,
-                                    CX_TOOLBAR, rcSpace.bottom - rcSpace.top,
-                                    uFlags);
-            rcSpace.left += CX_TOOLBAR;
-        }
-    }
-
-    if (::IsWindowVisible(paletteWindow))
-    {
-        if (registrySettings.Bar1ID == BAR1ID_BOTTOM)
-        {
-            hDWP = ::DeferWindowPos(hDWP, paletteWindow, NULL,
-                                    rcSpace.left, rcSpace.bottom - CY_PALETTE,
-                                    rcSpace.right - rcSpace.left, CY_PALETTE,
-                                    uFlags);
-            rcSpace.bottom -= CY_PALETTE;
-        }
-        else
-        {
-            hDWP = ::DeferWindowPos(hDWP, paletteWindow, NULL,
-                                    rcSpace.left, rcSpace.top,
-                                    rcSpace.right - rcSpace.left, CY_PALETTE,
-                                    uFlags);
-            rcSpace.top += CY_PALETTE;
-        }
-    }
-
-    if (canvasWindow.IsWindow())
-    {
-        hDWP = ::DeferWindowPos(hDWP, canvasWindow, NULL,
-                                rcSpace.left, rcSpace.top,
-                                rcSpace.right - rcSpace.left, rcSpace.bottom - rcSpace.top,
-                                uFlags);
-    }
-
-    ::EndDeferWindowPos(hDWP);
-}
-
-void CMainWindow::saveImage(BOOL overwrite)
-{
-    canvasWindow.OnEndDraw(FALSE);
-
-    // Is the extension not supported?
-    PWCHAR pchDotExt = PathFindExtensionW(g_szFileName);
-    if (pchDotExt && *pchDotExt && !CImageDx::IsExtensionSupported(pchDotExt))
-    {
-        // Remove the extension
-        PathRemoveExtensionW(g_szFileName);
-        // No overwrite
-        overwrite = FALSE;
-    }
-
-    if (g_isAFile && overwrite)
-    {
-        imageModel.SaveImage(g_szFileName);
-    }
-    else if (GetSaveFileName(g_szFileName, _countof(g_szFileName)))
-    {
-        imageModel.SaveImage(g_szFileName);
-    }
-}
-
-void CMainWindow::InsertSelectionFromHBITMAP(HBITMAP bitmap, HWND window)
-{
-    int width = GetDIBWidth(bitmap);
-    int height = GetDIBHeight(bitmap);
-    int curWidth = imageModel.GetWidth();
-    int curHeight = imageModel.GetHeight();
-
-    if (width > curWidth || height > curHeight)
-    {
-        BOOL shouldEnlarge = TRUE;
-
-        if (g_askBeforeEnlarging)
-        {
-            WCHAR programname[20];
-            WCHAR shouldEnlargePromptText[100];
-
-            ::LoadStringW(g_hinstExe, IDS_PROGRAMNAME, programname, _countof(programname));
-            ::LoadStringW(g_hinstExe, IDS_ENLARGEPROMPTTEXT, shouldEnlargePromptText, _countof(shouldEnlargePromptText));
-
-            switch (MessageBox(shouldEnlargePromptText, programname, MB_YESNOCANCEL | MB_ICONQUESTION))
-            {
-                case IDYES:
-                    break;
-                case IDNO:
-                    shouldEnlarge = FALSE;
-                    break;
-                case IDCANCEL:
-                    return;
-            }
-        }
-
-        if (shouldEnlarge)
-        {
-            if (width > curWidth)
-                curWidth = width;
-
-            if (height > curHeight)
-                curHeight = height;
-
-            imageModel.Crop(curWidth, curHeight, 0, 0);
-        }
-    }
-
-    toolsModel.SetActiveTool(TOOL_RECTSEL);
-
-    selectionModel.InsertFromHBITMAP(bitmap, 0, 0);
-    selectionModel.m_bShow = TRUE;
-    imageModel.NotifyImageChanged();
-}
-
-LRESULT CMainWindow::OnMouseWheel(UINT nMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-{
-    INT zDelta = (SHORT)HIWORD(wParam);
-
-    if (::GetKeyState(VK_CONTROL) < 0) // Ctrl+Wheel
-    {
-        if (zDelta < 0)
-        {
-            if (toolsModel.GetZoom() > MIN_ZOOM)
-                canvasWindow.zoomTo(toolsModel.GetZoom() / 2);
-        }
-        else if (zDelta > 0)
-        {
-            if (toolsModel.GetZoom() < MAX_ZOOM)
-                canvasWindow.zoomTo(toolsModel.GetZoom() * 2);
-        }
-    }
-    else // Wheel only
-    {
-        UINT nCount = 3;
-        if (::GetAsyncKeyState(VK_SHIFT) < 0)
-        {
-#ifndef SPI_GETWHEELSCROLLCHARS
-    #define SPI_GETWHEELSCROLLCHARS 0x006C  // Needed for pre-NT6 PSDK
-#endif
-            SystemParametersInfoW(SPI_GETWHEELSCROLLCHARS, 0, &nCount, 0);
-            for (UINT i = 0; i < nCount; ++i)
-            {
-                if (zDelta < 0)
-                    ::PostMessageW(canvasWindow, WM_HSCROLL, MAKEWPARAM(SB_LINERIGHT, 0), 0);
-                else if (zDelta > 0)
-                    ::PostMessageW(canvasWindow, WM_HSCROLL, MAKEWPARAM(SB_LINELEFT, 0), 0);
-            }
-        }
-        else
-        {
-            SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &nCount, 0);
-            for (UINT i = 0; i < nCount; ++i)
-            {
-                if (zDelta < 0)
-                    ::PostMessageW(canvasWindow, WM_VSCROLL, MAKEWPARAM(SB_LINEDOWN, 0), 0);
-                else if (zDelta > 0)
-                    ::PostMessageW(canvasWindow, WM_VSCROLL, MAKEWPARAM(SB_LINEUP, 0), 0);
-            }
-        }
-    }
-
-    return 0;
-}
-
-LRESULT CMainWindow::OnDropFiles(UINT nMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-{
-    WCHAR droppedfile[MAX_PATH];
-
-    HDROP hDrop = (HDROP)wParam;
-    DragQueryFile(hDrop, 0, droppedfile, _countof(droppedfile));
-    DragFinish(hDrop);
-
-    ConfirmSave() && DoLoadImageFile(m_hWnd, droppedfile, TRUE);
-
-    return 0;
-}
-
-LRESULT CMainWindow::OnCreate(UINT nMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-{
-    // Loading and setting the window menu from resource
-    m_hMenu = ::LoadMenuW(g_hinstExe, MAKEINTRESOURCEW(ID_MENU));
-    SetMenu(m_hMenu);
-
-    // Create the status bar
-    DWORD style = SBARS_SIZEGRIP | WS_CHILD | (registrySettings.ShowStatusBar ? WS_VISIBLE : 0);
-    g_hStatusBar = ::CreateWindowExW(0, STATUSCLASSNAME, NULL, style, 0, 0, 0, 0, m_hWnd,
-                                     NULL, g_hinstExe, NULL);
-    ::SendMessageW(g_hStatusBar, SB_SETMINHEIGHT, 21, 0);
-
-    // Create the tool box
-    toolBoxContainer.DoCreate(m_hWnd);
-
-    // Create the palette window
-    RECT rcEmpty = { 0, 0, 0, 0 }; // Rely on WM_SIZE
-    style = WS_CHILD | (registrySettings.ShowPalette ? WS_VISIBLE : 0);
-    paletteWindow.Create(m_hWnd, rcEmpty, NULL, style, WS_EX_STATICEDGE);
-
-    // Create the canvas
-    style = WS_CHILD | WS_GROUP | WS_HSCROLL | WS_VSCROLL | WS_VISIBLE;
-    canvasWindow.Create(m_hWnd, rcEmpty, NULL, style, WS_EX_CLIENTEDGE);
-
-    // Create and show the miniature if necessary
-    if (registrySettings.ShowThumbnail)
-    {
-        miniature.DoCreate(m_hWnd);
-        miniature.ShowWindow(SW_SHOWNOACTIVATE);
-    }
-
-    // Set icon
-    SendMessage(WM_SETICON, ICON_BIG, (LPARAM)::LoadIconW(g_hinstExe, MAKEINTRESOURCEW(IDI_APPICON)));
-    SendMessage(WM_SETICON, ICON_SMALL, (LPARAM)::LoadIconW(g_hinstExe, MAKEINTRESOURCEW(IDI_APPICON)));
-
-    return 0;
-}
-
-LRESULT CMainWindow::OnDestroy(UINT nMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-{
-    registrySettings.WindowPlacement.length = sizeof(WINDOWPLACEMENT);
-    GetWindowPlacement(&(registrySettings.WindowPlacement));
-
-    DoHtmlHelpW(NULL, NULL, HH_CLOSE_ALL, 0);
-
-    if (s_hHHCTRL_OCX)
-    {
-        FreeLibrary(s_hHHCTRL_OCX);
-        s_hHHCTRL_OCX = NULL;
-        s_pHtmlHelpW = NULL;
-    }
-
-    SetMenu(NULL);
-    if (m_hMenu)
-    {
-        ::DestroyMenu(m_hMenu);
-        m_hMenu = NULL;
-    }
-
-    PostQuitMessage(0); /* send a WM_QUIT to the message queue */
-    return 0;
-}
-
-BOOL CMainWindow::ConfirmSave()
-{
-    canvasWindow.OnEndDraw(FALSE);
-
-    if (imageModel.IsImageSaved())
-        return TRUE;
-
-    CStringW strProgramName;
-    strProgramName.LoadString(IDS_PROGRAMNAME);
-
-    CStringW strSavePromptText;
-    strSavePromptText.Format(IDS_SAVEPROMPTTEXT, PathFindFileName(g_szFileName));
-
-    switch (MessageBox(strSavePromptText, strProgramName, MB_YESNOCANCEL | MB_ICONQUESTION))
-    {
-        case IDYES:
-            saveImage(TRUE);
-            return imageModel.IsImageSaved();
-        case IDNO:
-            return TRUE;
-        case IDCANCEL:
-            return FALSE;
-    }
-
-    return TRUE;
-}
-
-LRESULT CMainWindow::OnClose(UINT nMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-{
-    if (ConfirmSave())
-    {
-        DestroyWindow();
-    }
-    return 0;
-}
-
-void CMainWindow::ProcessFileMenu(HMENU hPopupMenu)
-{
-    for (INT iItem = 0; iItem < MAX_RECENT_FILES; ++iItem)
-        RemoveMenu(hPopupMenu, IDM_FILE1 + iItem, MF_BYCOMMAND);
-
-    if (registrySettings.strFiles[0].IsEmpty())
+    INT_PTR answer;
+    int width, height;
+    bool good;
+
+    m_Studio->FinishPending();
+    m_SizeCanvas = canvas;
+    m_SizeWidth = width = m_Studio->Doc()->Width();
+    m_SizeHeight = height = m_Studio->Doc()->Height();
+    answer = DialogBoxParamW(m_Instance, MAKEINTRESOURCEW(IDD_SIZE), m_Window, SizeProc, (LPARAM)this);
+    if ((answer != IDOK && answer != IDYES) || (width == m_SizeWidth && height == m_SizeHeight))
         return;
+    SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    good = canvas ? m_Studio->ResizeCanvas(m_SizeWidth, m_SizeHeight, answer == IDYES) :
+                    m_Studio->ResizeImage(m_SizeWidth, m_SizeHeight, m_SizeMethod);
+    if (!good)
+        Ask(IDS_NO_MEMORY, NULL, MB_OK | MB_ICONWARNING);
+}
 
-    RemoveMenu(hPopupMenu, IDM_FILEMOSTRECENTLYUSEDFILE, MF_BYCOMMAND);
+void Shell::RunEffect(Effect kind, bool onLayer)
+{
+    const Slider *sliders;
+    Tuning tuning;
+    bool keep;
 
-    INT cMenuItems = GetMenuItemCount(hPopupMenu);
+    if (!m_Studio->StartEffect(kind, onLayer, &tuning))
+        return;
+    keep = !SlidersOf(tuning.Kind, &sliders) || AskEffect(m_Instance, m_Window, m_Studio, &tuning);
+    SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    m_Studio->EndEffect(tuning, keep);
+}
 
-    for (INT iItem = 0; iItem < MAX_RECENT_FILES; ++iItem)
+void Shell::NewAdjustment(Effect kind)
+{
+    const Settings &settings = m_Studio->Options();
+    const Slider *sliders;
+    Tuning tuning;
+    bool keep;
+
+    DefaultTuning(kind, settings.Colors[0], settings.Colors[1], &tuning);
+    if (!m_Studio->AddAdjustment(tuning) || !SlidersOf(kind, &sliders) ||
+        !m_Studio->StartEffect(Effect::None, true, &tuning))
+        return;
+    keep = AskEffect(m_Instance, m_Window, m_Studio, &tuning);
+    if (!m_Studio->EndEffect(tuning, false))
+        return;
+    m_Studio->DropAdjustment();
+    if (keep)
+        m_Studio->AddAdjustment(tuning);
+}
+
+void Shell::Recover()
+{
+    wchar_t path[MAX_PATH], format[64];
+
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA | CSIDL_FLAG_CREATE, NULL, SHGFP_TYPE_CURRENT, path)) ||
+        !PathAppendW(path, L"LiberNT Paint") ||
+        (!CreateDirectoryW(path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) ||
+        !PathAppendW(path, L"Recovery") || !m_Recovery.Open(path))
+        return;
+    Text(IDS_RECOVERED, format, ARRAYSIZE(format));
+    m_Recovery.Restore(m_Studio, format);
+    SetTimer(m_Window, RecoveryTimer, 5000, NULL);
+}
+
+void Shell::ChooseTextFont()
+{
+    const Settings &settings = m_Studio->Options();
+    LOGFONTW font;
+    CHOOSEFONTW choose;
+
+    ZeroMemory(&font, sizeof(font));
+    font.lfHeight = -Paint::Round(settings.FontSize);
+    font.lfWeight = settings.FontWeight;
+    font.lfItalic = settings.FontItalic;
+    font.lfUnderline = settings.FontUnderline;
+    font.lfCharSet = DEFAULT_CHARSET;
+    StringCchCopyW(font.lfFaceName, LF_FACESIZE, settings.FontName);
+    ZeroMemory(&choose, sizeof(choose));
+    choose.lStructSize = sizeof(choose);
+    choose.hwndOwner = m_Window;
+    choose.lpLogFont = &font;
+    choose.Flags = CF_SCREENFONTS | CF_INITTOLOGFONTSTRUCT | CF_EFFECTS | CF_NOVERTFONTS;
+    choose.rgbColors = RGB(RedOf(settings.Colors[0]), GreenOf(settings.Colors[0]), BlueOf(settings.Colors[0]));
+    if (!ChooseFontW(&choose))
+        return;
+    if (choose.rgbColors != RGB(RedOf(settings.Colors[0]), GreenOf(settings.Colors[0]), BlueOf(settings.Colors[0])))
+        m_Studio->SetColor(0, FromColor(choose.rgbColors));
+    m_Studio->SetFont(font.lfFaceName, (float)abs((int)font.lfHeight), font.lfWeight, font.lfItalic != 0,
+                      font.lfUnderline != 0);
+}
+
+void Shell::Copy(bool merged, bool cut)
+{
+    Image *image;
+
+    m_Studio->FinishPending();
+    image = m_Studio->Doc()->CopySelection(merged);
+    if (!image || !CopyImage(m_Window, image))
+        Ask(IDS_NO_MEMORY, NULL, MB_OK | MB_ICONWARNING);
+    else if (cut)
+        m_Studio->Command(CMD_CLEAR);
+    Drop(image);
+}
+
+void Shell::Paste()
+{
+    Image *image;
+
+    if (m_Studio->Typing())
     {
-        CStringW& strFile = registrySettings.strFiles[iItem];
-        if (strFile.IsEmpty())
+        if (OpenClipboard(m_Window))
+        {
+            HANDLE data = GetClipboardData(CF_UNICODETEXT);
+            const wchar_t *text = data ? (const wchar_t *)GlobalLock(data) : NULL;
+            for (; text && *text; text++)
+            {
+                if (*text != '\n')
+                    m_Studio->Char(*text);
+            }
+            if (data)
+                GlobalUnlock(data);
+            CloseClipboard();
+        }
+        return;
+    }
+    if (IsClipboardFormatAvailable(CF_HDROP) && OpenClipboard(m_Window))
+    {
+        HDROP drop = (HDROP)GetClipboardData(CF_HDROP);
+        wchar_t path[MaxPathText];
+        bool found = drop && DragQueryFileW(drop, 0, path, ARRAYSIZE(path));
+        CloseClipboard();
+        if (found)
+            Open(path);
+        return;
+    }
+    image = PasteClipboard(m_Window);
+    if (!image || !m_Studio->PasteImage(image))
+        Ask(IDS_PASTE_FAILED, NULL, MB_OK | MB_ICONINFORMATION);
+}
+
+void Shell::Run(int command)
+{
+    int tab = m_Studio->CurrentTab();
+    bool enabled, checked;
+
+    if (m_Studio->Tracking())
+        return;
+    m_Studio->Query(command, &enabled, &checked);
+    if (!enabled)
+        return;
+    if (command > CMD_EFFECT_FIRST && command < CMD_EFFECT_FIRST + (int)Effect::Count)
+    {
+        RunEffect((Effect)(command - CMD_EFFECT_FIRST), false);
+        return;
+    }
+    if (command > CMD_ADJUST_FIRST && command < CMD_ADJUST_FIRST + (int)Effect::Count)
+    {
+        NewAdjustment((Effect)(command - CMD_ADJUST_FIRST));
+        return;
+    }
+    switch (command)
+    {
+        case CMD_ADJUST_EDIT: RunEffect(Effect::None, true); break;
+        case CMD_NEW: NewPicture(); break;
+        case CMD_OPEN: OpenDialog(); break;
+        case CMD_SAVE: Save(tab); break;
+        case CMD_SAVE_AS: SaveAs(tab, false); break;
+        case CMD_EXPORT: SaveAs(tab, true); break;
+        case CMD_PRINT: Print(NULL, NULL, true); break;
+        case CMD_WALLPAPER: SetWallpaper(); break;
+        case CMD_CLOSE: Close(tab); break;
+        case CMD_EXIT: PostMessageW(m_Window, WM_CLOSE, 0, 0); break;
+        case CMD_CUT: Copy(false, true); break;
+        case CMD_COPY: Copy(false, false); break;
+        case CMD_COPY_MERGED: Copy(true, false); break;
+        case CMD_PASTE: Paste(); break;
+        case CMD_RESIZE: SizeDialog(false); break;
+        case CMD_CANVAS_SIZE: SizeDialog(true); break;
+        case CMD_FONT: ChooseTextFont(); break;
+        case CMD_ABOUT:
+        {
+            wchar_t app[64], about[96];
+            Text(IDS_APP, app, ARRAYSIZE(app));
+            Text(IDS_ABOUT, about, ARRAYSIZE(about));
+            ShellAboutW(m_Window, app, about, LoadIconW(m_Instance, MAKEINTRESOURCEW(IDI_PAINT)));
             break;
-
-        // Condense the lengthy pathname by using '...'
-#define MAX_RECENT_PATHNAME_DISPLAY 30
-        CPath pathFile(strFile);
-        pathFile.CompactPathEx(MAX_RECENT_PATHNAME_DISPLAY);
-        assert(wcslen((LPCWSTR)pathFile) <= MAX_RECENT_PATHNAME_DISPLAY);
-
-        // Add an accelerator (by '&') to the item number for quick access
-        WCHAR szText[4 + MAX_RECENT_PATHNAME_DISPLAY + 1];
-        StringCchPrintfW(szText, _countof(szText), L"&%u %s", iItem + 1, (LPCWSTR)pathFile);
-
-        INT iMenuItem = (cMenuItems - 2) + iItem;
-        InsertMenu(hPopupMenu, iMenuItem, MF_BYPOSITION | MF_STRING, IDM_FILE1 + iItem, szText);
+        }
+        default: m_Studio->Command(command); break;
     }
 }
 
-BOOL CMainWindow::CanUndo() const
+void Shell::LoadSettings()
 {
-    if (toolsModel.GetActiveTool() == TOOL_TEXT && ::IsWindowVisible(textEditWindow))
-        return (BOOL)textEditWindow.SendMessage(EM_CANUNDO);
-    if (selectionModel.m_bShow && toolsModel.IsSelection())
-        return TRUE;
-    return imageModel.CanUndo();
-}
+    Settings saved;
+    DWORD size = sizeof(saved), type = 0;
+    HKEY key;
 
-BOOL CMainWindow::CanRedo() const
-{
-    if (toolsModel.GetActiveTool() == TOOL_TEXT && ::IsWindowVisible(textEditWindow))
-        return FALSE; // There is no "WM_REDO" in EDIT control
-    return imageModel.CanRedo();
-}
-
-BOOL CMainWindow::CanPaste() const
-{
-    if (toolsModel.GetActiveTool() == TOOL_TEXT && ::IsWindowVisible(textEditWindow))
-        return ::IsClipboardFormatAvailable(CF_UNICODETEXT);
-
-    return (::IsClipboardFormatAvailable(CF_ENHMETAFILE) ||
-            ::IsClipboardFormatAvailable(CF_DIB) ||
-            ::IsClipboardFormatAvailable(CF_BITMAP));
-}
-
-LRESULT CMainWindow::OnInitMenuPopup(UINT nMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-{
-    HMENU menu = (HMENU)wParam;
-    BOOL trueSelection = (selectionModel.m_bShow && toolsModel.IsSelection());
-    BOOL textShown = (toolsModel.GetActiveTool() == TOOL_TEXT && ::IsWindowVisible(textEditWindow));
-    DWORD dwStart = 0, dwEnd = 0;
-    if (textShown)
-        textEditWindow.SendMessage(EM_GETSEL, (WPARAM)&dwStart, (LPARAM)&dwEnd);
-    BOOL hasTextSel = (dwStart < dwEnd);
-
-    //
-    // File menu
-    //
-    if (::GetSubMenu(GetMenu(), 0) == menu)
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, SettingsKey, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return;
+    if (RegQueryValueExW(key, L"Tools", NULL, &type, (BYTE *)&saved, &size) == ERROR_SUCCESS && type == REG_BINARY &&
+        size == sizeof(saved))
     {
-        ProcessFileMenu(menu);
+        if (ValidSettings(&saved))
+        {
+            saved.FontName[31] = 0;
+            saved.Shown[(int)GroupOf((Tool)saved.CurrentTool)] = saved.CurrentTool;
+            if (saved.CurrentTool == (int)Tool::Crop || saved.CurrentTool == (int)Tool::Ruler)
+                saved.CurrentTool = (int)Tool::Brush;
+            if (saved.Preset == BrushCount - 1)
+                saved.Preset = 0;
+            m_Studio->Options() = saved;
+            m_Studio->SetColor(1, saved.Colors[1]);
+            m_Studio->SetColor(0, saved.Colors[0]);
+        }
     }
-
-    //
-    // Edit menu
-    //
-    EnableMenuItem(menu, IDM_EDITUNDO, ENABLED_IF(CanUndo()));
-    EnableMenuItem(menu, IDM_EDITREDO, ENABLED_IF(CanRedo()));
-    EnableMenuItem(menu, IDM_EDITCUT, ENABLED_IF(textShown ? hasTextSel : trueSelection));
-    EnableMenuItem(menu, IDM_EDITCOPY, ENABLED_IF(textShown ? hasTextSel : trueSelection));
-    EnableMenuItem(menu, IDM_EDITDELETESELECTION,
-                   ENABLED_IF(textShown ? hasTextSel : trueSelection));
-    EnableMenuItem(menu, IDM_EDITINVERTSELECTION, ENABLED_IF(trueSelection));
-    EnableMenuItem(menu, IDM_EDITCOPYTO, ENABLED_IF(trueSelection));
-    EnableMenuItem(menu, IDM_EDITPASTE, ENABLED_IF(CanPaste()));
-    EnableMenuItem(menu, IDM_CROPSELECTION, ENABLED_IF(trueSelection));
-
-    //
-    // View menu
-    //
-    CheckMenuItem(menu, IDM_VIEWTOOLBOX, CHECKED_IF(::IsWindowVisible(toolBoxContainer)));
-    CheckMenuItem(menu, IDM_VIEWCOLORPALETTE, CHECKED_IF(::IsWindowVisible(paletteWindow)));
-    CheckMenuItem(menu, IDM_VIEWSTATUSBAR,    CHECKED_IF(::IsWindowVisible(g_hStatusBar)));
-    CheckMenuItem(menu, IDM_FORMATICONBAR, CHECKED_IF(::IsWindowVisible(fontsDialog)));
-    EnableMenuItem(menu, IDM_FORMATICONBAR, ENABLED_IF(toolsModel.GetActiveTool() == TOOL_TEXT));
-    CheckMenuItem(menu, IDM_VIEWZOOM125, CHECKED_IF(toolsModel.GetZoom() == 125));
-    CheckMenuItem(menu, IDM_VIEWZOOM25,  CHECKED_IF(toolsModel.GetZoom() == 250));
-    CheckMenuItem(menu, IDM_VIEWZOOM50,  CHECKED_IF(toolsModel.GetZoom() == 500));
-    CheckMenuItem(menu, IDM_VIEWZOOM100, CHECKED_IF(toolsModel.GetZoom() == 1000));
-    CheckMenuItem(menu, IDM_VIEWZOOM200, CHECKED_IF(toolsModel.GetZoom() == 2000));
-    CheckMenuItem(menu, IDM_VIEWZOOM400, CHECKED_IF(toolsModel.GetZoom() == 4000));
-    CheckMenuItem(menu, IDM_VIEWZOOM800, CHECKED_IF(toolsModel.GetZoom() == 8000));
-    CheckMenuItem(menu, IDM_VIEWSHOWGRID,      CHECKED_IF(g_showGrid));
-    CheckMenuItem(menu, IDM_VIEWSHOWMINIATURE, CHECKED_IF(registrySettings.ShowThumbnail));
-
-    //
-    // Image menu
-    //
-    EnableMenuItem(menu, IDM_IMAGECROP, ENABLED_IF(selectionModel.m_bShow));
-    EnableMenuItem(menu, IDM_IMAGEDELETEIMAGE, ENABLED_IF(!selectionModel.m_bShow));
-    CheckMenuItem(menu, IDM_IMAGEDRAWOPAQUE, CHECKED_IF(!toolsModel.IsBackgroundTransparent()));
-
-    //
-    // Palette menu
-    //
-    CheckMenuItem(menu, IDM_COLORSMODERNPALETTE, CHECKED_IF(paletteModel.SelectedPalette() == PAL_MODERN));
-    CheckMenuItem(menu, IDM_COLORSOLDPALETTE,    CHECKED_IF(paletteModel.SelectedPalette() == PAL_OLDTYPE));
-    CheckMenuItem(menu, IDM_COLORSGRAYSCALE,     CHECKED_IF(paletteModel.SelectedPalette() == PAL_GRAYSCALE));
-    CheckMenuItem(menu, IDM_COLORSMONOCHROME,    CHECKED_IF(paletteModel.SelectedPalette() == PAL_MONOCHROME));
-    return 0;
+    RegCloseKey(key);
 }
 
-LRESULT CMainWindow::OnSize(UINT nMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+void Shell::SaveSettings()
 {
-    int test[] = { LOWORD(lParam) - 260, LOWORD(lParam) - 140, LOWORD(lParam) - 20 };
-    if (::IsWindow(g_hStatusBar))
+    HKEY key;
+    WINDOWPLACEMENT placement = { sizeof(placement) };
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, SettingsKey, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL) != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(key, L"Tools", 0, REG_BINARY, (const BYTE *)&m_Studio->Options(), sizeof(Settings));
+    if (GetWindowPlacement(m_Window, &placement))
+        RegSetValueExW(key, L"Window", 0, REG_BINARY, (const BYTE *)&placement, sizeof(placement));
+    RegCloseKey(key);
+}
+
+void Shell::OnSize()
+{
+    RECT client;
+    void *bits = NULL;
+    HBITMAP bitmap;
+
+    GetClientRect(m_Window, &client);
+    if (client.right < 1 || client.bottom < 1)
+        return;
+    if (client.right != m_Surface.Width || client.bottom != m_Surface.Height)
     {
-        ::SendMessageW(g_hStatusBar, WM_SIZE, 0, 0);
-        ::SendMessageW(g_hStatusBar, SB_SETPARTS, 3, (LPARAM)&test);
+        bitmap = MakeSection(m_Dc, client.right, client.bottom, &bits);
+        if (!bitmap)
+            return;
+        if (m_Bitmap)
+        {
+            SelectObject(m_Dc, bitmap);
+            DeleteObject(m_Bitmap);
+        }
+        else
+            m_OldBitmap = (HBITMAP)SelectObject(m_Dc, bitmap);
+        m_Bitmap = bitmap;
+        m_Surface.Data = (Pixel *)bits;
+        m_Surface.Width = client.right;
+        m_Surface.Height = client.bottom;
     }
-    alignChildrenToMainWindow();
-    return 0;
+    FinishEdit(true);
+    m_Studio->SetActive(GetForegroundWindow() == m_Window);
+    m_Studio->Resize(client.right, client.bottom, m_Dpi / 96.0f);
+    InvalidateRect(m_Window, NULL, FALSE);
 }
 
-LRESULT CMainWindow::OnGetMinMaxInfo(UINT nMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+void Shell::OnPaint()
 {
-    MINMAXINFO *mm = (MINMAXINFO*)lParam;
-    mm->ptMinTrackSize = { 330, 360 };
-    return 0;
-}
+    PAINTSTRUCT paint;
+    HDC dc = BeginPaint(m_Window, &paint);
+    Box area = MakeBox(paint.rcPaint.left, paint.rcPaint.top, paint.rcPaint.right, paint.rcPaint.bottom);
 
-LRESULT CMainWindow::OnKeyDown(UINT nMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-{
-    switch (wParam)
+    if (m_Surface.Data && !area.Empty())
     {
-        case VK_ESCAPE:
-            canvasWindow.PostMessage(nMsg, wParam, lParam);
-            break;
-        case VK_LEFT:
-            selectionModel.moveSelection(-1, 0);
-            break;
-        case VK_RIGHT:
-            selectionModel.moveSelection(+1, 0);
-            break;
-        case VK_UP:
-            selectionModel.moveSelection(0, -1);
-            break;
-        case VK_DOWN:
-            selectionModel.moveSelection(0, +1);
-            break;
-        default:
-            break;
+        m_Studio->Paint(m_Surface, area);
+        GdiFlush();
+        BitBlt(dc, area.Left, area.Top, area.Width(), area.Height(), m_Dc, area.Left, area.Top, SRCCOPY);
     }
-    return 0;
+    EndPaint(m_Window, &paint);
 }
 
-LRESULT CMainWindow::OnSysColorChange(UINT nMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+typedef BOOL (WINAPI *GetPointerTypeProc)(UINT32, POINTER_INPUT_TYPE *);
+typedef BOOL (WINAPI *GetPointerPenInfoProc)(UINT32, POINTER_PEN_INFO *);
+
+bool Shell::HandlePointer(UINT message, WPARAM wParam)
 {
-    /* Redirect message to common controls */
-    HWND hToolbar = FindWindowEx(toolBoxContainer.m_hWnd, NULL, TOOLBARCLASSNAME, NULL);
-    ::SendMessageW(hToolbar, WM_SYSCOLORCHANGE, 0, 0);
-    return 0;
+    static HMODULE user = GetModuleHandleW(L"user32.dll");
+    static GetPointerTypeProc getType = (GetPointerTypeProc)GetProcAddress(user, "GetPointerType");
+    static GetPointerPenInfoProc getPen = (GetPointerPenInfoProc)GetProcAddress(user, "GetPointerPenInfo");
+    POINTER_INPUT_TYPE type;
+    POINTER_PEN_INFO pen;
+    POINT at;
+    float pressure;
+
+    if (!getType || !getPen || !getType(GET_POINTERID_WPARAM(wParam), &type) || type != PT_PEN ||
+        !getPen(GET_POINTERID_WPARAM(wParam), &pen))
+        return false;
+    at = pen.pointerInfo.ptPixelLocation;
+    ScreenToClient(m_Window, &at);
+    if (message == WM_POINTERDOWN && m_Studio->HitTest((float)at.x, (float)at.y).Id != Part::Canvas)
+        return false;
+    if (message != WM_POINTERDOWN && !m_Studio->Tracking())
+        return false;
+    pressure = pen.penMask & PEN_MASK_PRESSURE ? pen.pressure / 1024.0f : 1;
+    if (message == WM_POINTERDOWN)
+        m_Studio->PointerDown((float)at.x, (float)at.y, pen.penFlags & PEN_FLAG_BARREL ? 1 : 0, Modifiers(), pressure);
+    else if (message == WM_POINTERUPDATE)
+        m_Studio->PointerMove((float)at.x, (float)at.y, Modifiers(), pressure);
+    else
+        m_Studio->PointerUp((float)at.x, (float)at.y, Modifiers());
+    return true;
 }
 
-LRESULT CMainWindow::OnCommand(UINT nMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+void Shell::UpdateTip(float x, float y)
 {
-    // Disable commands while dragging mouse
-    if (canvasWindow.m_drawing && ::GetCapture())
+    Control control = m_Studio->HitTest(x, y);
+    TOOLINFOW tool;
+    wchar_t text[MaxPathText];
+
+    if (control.Id == m_TipControl.Id && control.Index == m_TipControl.Index)
+        return;
+    m_TipControl = control;
+    ZeroMemory(&tool, sizeof(tool));
+    tool.cbSize = sizeof(tool);
+    tool.hwnd = m_Window;
+    tool.uId = 1;
+    tool.hinst = m_Instance;
+    SendMessageW(m_Tips, TTM_POP, 0, 0);
+    if (m_Studio->Tracking() || !m_Studio->Hint(control, text, ARRAYSIZE(text)))
+        text[0] = 0;
+    SetRect(&tool.rect, control.Area.Left, control.Area.Top, control.Area.Right, control.Area.Bottom);
+    tool.lpszText = text;
+    SendMessageW(m_Tips, TTM_NEWTOOLRECTW, 0, (LPARAM)&tool);
+    SendMessageW(m_Tips, TTM_UPDATETIPTEXTW, 0, (LPARAM)&tool);
+}
+
+void Shell::RefreshCursor()
+{
+    POINT at;
+
+    if (GetCursorPos(&at) && WindowFromPoint(at) == m_Window &&
+        SendMessageW(m_Window, WM_NCHITTEST, 0, MAKELPARAM(at.x, at.y)) == HTCLIENT)
+        SendMessageW(m_Window, WM_SETCURSOR, (WPARAM)m_Window, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+}
+
+void Shell::LoadTheme()
+{
+    COLORREF base, highlight = GetSysColor(COLOR_HIGHLIGHT), text = GetSysColor(COLOR_MENUTEXT);
+    HBRUSH bar = m_BarBrush, edit = m_EditBrush;
+    MENUINFO info;
+    INT opacity;
+
+    if (!DwmSettingsLoadShellMaterial(DWM_COLOR_SCHEME_DARK, &base, &opacity))
+        base = RGB(28, 32, 40);
+    m_Studio->SetTheme(FromColor(base), FromColor(highlight));
+    m_BarBrush = CreateSolidBrush(base);
+    m_EditBrush = CreateSolidBrush(ToColor(m_Studio->Colors().Desk));
+    ZeroMemory(&info, sizeof(info));
+    info.cbSize = sizeof(info);
+    info.fMask = MIM_BACKGROUND;
+    info.hbrBack = LumaOf(FromColor(text)) >= LumaOf(FromColor(base)) + 120 ? m_BarBrush : NULL;
+    SetMenuInfo(GetMenu(m_Window), &info);
+    DrawMenuBar(m_Window);
+    if (bar)
+        DeleteObject(bar);
+    if (edit)
+        DeleteObject(edit);
+}
+
+void Shell::Scale(UINT dpi)
+{
+    m_Dpi = dpi;
+    OnSize();
+}
+
+LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
+{
+    float x = (float)GET_X_LPARAM(lParam), y = (float)GET_Y_LPARAM(lParam);
+
+    switch (message)
     {
-        ATLTRACE("locking!\n");
+        case WM_CREATE:
+        {
+            BOOL dark = TRUE;
+            TOOLINFOW tool;
+            m_Dpi = GetDpiForWindow(m_Window);
+            DwmSetWindowAttribute(m_Window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+            m_Tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0,
+                                     0, 0, 0, m_Window, NULL, m_Instance, NULL);
+            SetWindowTheme(m_Tips, L"DarkMode_Explorer", NULL);
+            ZeroMemory(&tool, sizeof(tool));
+            tool.cbSize = sizeof(tool);
+            tool.uFlags = TTF_SUBCLASS;
+            tool.hwnd = m_Window;
+            tool.uId = 1;
+            tool.hinst = m_Instance;
+            tool.lpszText = (LPWSTR)L"";
+            SendMessageW(m_Tips, TTM_ADDTOOLW, 0, (LPARAM)&tool);
+            SendMessageW(m_Tips, TTM_SETMAXTIPWIDTH, 0, 600);
+            LoadTheme();
+            DragAcceptFiles(m_Window, TRUE);
+            SetTimer(m_Window, BlinkTimer, Clamp(GetCaretBlinkTime(), 200u, 2000u), NULL);
+            return 0;
+        }
+
+        case WM_GETMINMAXINFO:
+        {
+            MINMAXINFO *info = (MINMAXINFO *)lParam;
+            info->ptMinTrackSize.x = MulDiv(MinWidth, m_Dpi, 96);
+            info->ptMinTrackSize.y = MulDiv(MinHeight, m_Dpi, 96);
+            return 0;
+        }
+
+        case WM_DPICHANGED:
+        {
+            const RECT *rect = (const RECT *)lParam;
+            m_Dpi = HIWORD(wParam);
+            SetWindowPos(m_Window, NULL, rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            Scale(HIWORD(wParam));
+            return 0;
+        }
+
+        case WM_SIZE:
+            if (wParam != SIZE_MINIMIZED)
+                OnSize();
+            return 0;
+
+        case WM_ACTIVATE:
+            m_Studio->SetActive(LOWORD(wParam) != WA_INACTIVE);
+            break;
+
+        case WM_ERASEBKGND:
+            return 1;
+
+        case WM_PAINT:
+            OnPaint();
+            return 0;
+
+        case WM_SETCURSOR:
+            if (LOWORD(lParam) == HTCLIENT && (HWND)wParam == m_Window)
+            {
+                static const LPCWSTR Cursors[] = { IDC_ARROW, IDC_HAND, IDC_CROSS, IDC_SIZEALL, IDC_IBEAM, NULL,
+                                                   IDC_SIZEALL };
+                POINT at;
+                GetCursorPos(&at);
+                ScreenToClient(m_Window, &at);
+                LPCWSTR name = Cursors[(int)m_Studio->CursorAt((float)at.x, (float)at.y)];
+                SetCursor(name ? LoadCursorW(NULL, name) : NULL);
+                return TRUE;
+            }
+            break;
+
+        case WM_LBUTTONDOWN:
+        case WM_RBUTTONDOWN:
+        case WM_MBUTTONDOWN:
+            if (m_Edit)
+                FinishEdit(true);
+            SetFocus(m_Window);
+            m_AltUsed = GetKeyState(VK_MENU) < 0;
+            m_Studio->PointerDown(x, y, message == WM_LBUTTONDOWN ? 0 : message == WM_RBUTTONDOWN ? 1 : 2,
+                                  Modifiers(), 1);
+            if (m_Studio->Tracking())
+                SetCapture(m_Window);
+            UpdateTip(-1, -1);
+            return 0;
+
+        case WM_LBUTTONDBLCLK:
+            m_Studio->PointerDown(x, y, 0, Modifiers(), 1);
+            m_Studio->DoubleClick(x, y);
+            if (m_Studio->Tracking())
+                SetCapture(m_Window);
+            return 0;
+
+        case WM_MOUSEMOVE:
+            if (!m_TrackingMouse)
+            {
+                TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, m_Window, 0 };
+                m_TrackingMouse = TrackMouseEvent(&track) != FALSE;
+            }
+            m_Studio->PointerMove(x, y, Modifiers(), 1);
+            UpdateTip(x, y);
+            return 0;
+
+        case WM_MOUSELEAVE:
+            m_TrackingMouse = false;
+            m_Studio->PointerLeave();
+            return 0;
+
+        case WM_LBUTTONUP:
+        case WM_RBUTTONUP:
+        case WM_MBUTTONUP:
+        {
+            if (GetCapture() == m_Window)
+            {
+                m_Releasing = true;
+                ReleaseCapture();
+                m_Releasing = false;
+            }
+            m_Studio->PointerUp(x, y, Modifiers());
+            return 0;
+        }
+
+        case WM_CAPTURECHANGED:
+            if (!m_Releasing)
+                m_Studio->PointerCancel();
+            return 0;
+
+        case WM_POINTERDOWN:
+        case WM_POINTERUPDATE:
+        case WM_POINTERUP:
+            if (HandlePointer(message, wParam))
+                return 0;
+            break;
+
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL:
+        {
+            POINT at = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            ScreenToClient(m_Window, &at);
+            m_AltUsed = m_AltUsed || GetKeyState(VK_MENU) < 0;
+            m_Studio->Wheel((float)at.x, (float)at.y, GET_WHEEL_DELTA_WPARAM(wParam) / (float)WHEEL_DELTA, Modifiers(),
+                            message == WM_MOUSEHWHEEL);
+            return 0;
+        }
+
+        case WM_KEYDOWN:
+            if (m_Studio->Key((int)wParam, Modifiers()))
+                RefreshCursor();
+            else if (wParam == VK_DELETE || (wParam == VK_BACK && !m_Studio->Typing()))
+                m_Studio->Command(CMD_CLEAR);
+            return 0;
+
+        case WM_KEYUP:
+            m_Studio->KeyReleased((int)wParam);
+            RefreshCursor();
+            return 0;
+
+        case WM_CHAR:
+            m_Studio->Char((wchar_t)wParam);
+            return 0;
+
+        case WM_SYSKEYDOWN:
+            if (wParam == VK_MENU && !(HIWORD(lParam) & KF_REPEAT))
+                m_AltUsed = false;
+            break;
+
+        case WM_SYSKEYUP:
+            if (wParam != VK_MENU || !m_AltUsed)
+                break;
+            m_AltUsed = false;
+            return 0;
+
+        case WM_INITMENUPOPUP:
+            if (HIWORD(lParam))
+                break;
+            PrepareMenu((HMENU)wParam);
+            return 0;
+
+        case WM_TIMER:
+            if (wParam == BlinkTimer)
+                m_Studio->Blink();
+            else if (wParam == RecoveryTimer)
+                m_Recovery.Save(m_Studio, GetTickCount());
+            return 0;
+
+        case WM_CTLCOLOREDIT:
+            SetTextColor((HDC)wParam, ToColor(m_Studio->Colors().Ink));
+            SetBkColor((HDC)wParam, ToColor(m_Studio->Colors().Desk));
+            return (LRESULT)m_EditBrush;
+
+        case WM_THEMECHANGED:
+        case WM_SYSCOLORCHANGE:
+            LoadTheme();
+            break;
+
+        case WM_COMMAND:
+            if (!lParam)
+                Run((int)LOWORD(wParam));
+            return 0;
+
+        case WM_DROPFILES:
+        {
+            HDROP drop = (HDROP)wParam;
+            UINT count = IsWindowEnabled(m_Window) ? DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0) : 0;
+            for (UINT i = 0; i < count; i++)
+            {
+                wchar_t path[MaxPathText];
+                if (DragQueryFileW(drop, i, path, ARRAYSIZE(path)))
+                    Open(path);
+            }
+            DragFinish(drop);
+            return 0;
+        }
+
+        case WM_QUERYENDSESSION:
+            return IsWindowEnabled(m_Window) && CloseAll();
+
+        case WM_CLOSE:
+            if (!IsWindowEnabled(m_Window))
+            {
+                SetForegroundWindow(GetLastActivePopup(m_Window));
+                return 0;
+            }
+            SaveSettings();
+            if (CloseAll())
+                DestroyWindow(m_Window);
+            return 0;
+
+        case WM_DESTROY:
+            KillTimer(m_Window, BlinkTimer);
+            KillTimer(m_Window, RecoveryTimer);
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(m_Window, message, wParam, lParam);
+}
+
+LRESULT CALLBACK Shell::WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    Shell *self = (Shell *)GetWindowLongPtrW(window, GWLP_USERDATA);
+
+    if (message == WM_NCCREATE)
+    {
+        self = (Shell *)((CREATESTRUCTW *)lParam)->lpCreateParams;
+        self->m_Window = window;
+        self->m_Dpi = GetDpiForWindow(window);
+        SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)self);
+    }
+    if (!self)
+        return DefWindowProcW(window, message, wParam, lParam);
+    if (message == WM_NCDESTROY)
+    {
+        LRESULT result = DefWindowProcW(window, message, wParam, lParam);
+        SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+        self->m_Window = NULL;
+        return result;
+    }
+    return self->Handle(message, wParam, lParam);
+}
+
+int Shell::Run(int argc, wchar_t **argv, int show)
+{
+    typedef int (WINAPI *PreferredAppModeProc)(int);
+    PreferredAppModeProc setMode = (PreferredAppModeProc)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"),
+                                                                       MAKEINTRESOURCEA(135));
+    WNDCLASSEXW window;
+    WINDOWPLACEMENT placement;
+    DWORD size = sizeof(placement);
+    MSG message;
+    UINT dpi = GetDpiForSystem();
+    bool print = false;
+    int first = 1;
+
+    if (setMode)
+        setMode(2);
+    LoadSettings();
+    ZeroMemory(&window, sizeof(window));
+    window.cbSize = sizeof(window);
+    window.style = CS_DBLCLKS;
+    window.lpfnWndProc = WindowProc;
+    window.hInstance = m_Instance;
+    window.hIcon = LoadIconW(m_Instance, MAKEINTRESOURCEW(IDI_PAINT));
+    window.hIconSm = (HICON)LoadImageW(m_Instance, MAKEINTRESOURCEW(IDI_PAINT), IMAGE_ICON,
+                                       GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+    window.lpszClassName = ClassName;
+    if (!RegisterClassExW(&window))
+        return 1;
+    m_Keys = LoadAcceleratorsW(m_Instance, MAKEINTRESOURCEW(IDA_KEYS));
+    if (!CreateWindowExW(0, ClassName, L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
+                         MulDiv(1280, dpi, 96), MulDiv(800, dpi, 96), NULL,
+                         LoadMenuW(m_Instance, MAKEINTRESOURCEW(IDM_MAIN)), m_Instance, this))
+        return 1;
+
+    if (argc > 1 && (!lstrcmpiW(argv[1], L"/p") || !lstrcmpiW(argv[1], L"/pt")))
+    {
+        print = true;
+        first = 2;
+    }
+    for (int i = first; i < argc; i++)
+    {
+        if (print && i > first)
+            break;
+        Open(argv[i]);
+    }
+    if (print)
+    {
+        if (argc > 3)
+            Print(argv[3], argc > 4 ? argv[4] : NULL, false);
+        else
+            Print(NULL, NULL, false);
+        DestroyWindow(m_Window);
         return 0;
     }
+    Recover();
+    if (!m_Studio->TabCount())
+        NewPicture();
 
-    BOOL textShown = (toolsModel.GetActiveTool() == TOOL_TEXT && ::IsWindowVisible(textEditWindow));
-    switch (LOWORD(wParam))
+    if (RegGetValueW(HKEY_CURRENT_USER, SettingsKey, L"Window", RRF_RT_REG_BINARY, NULL, &placement, &size) ==
+        ERROR_SUCCESS && size == sizeof(placement) && placement.length == sizeof(placement) &&
+        MonitorFromRect(&placement.rcNormalPosition, MONITOR_DEFAULTTONULL))
     {
-        case IDM_HELPINFO:
-        {
-            WCHAR infotitle[100], infotext[200];
-            ::LoadStringW(g_hinstExe, IDS_INFOTITLE, infotitle, _countof(infotitle));
-            ::LoadStringW(g_hinstExe, IDS_INFOTEXT, infotext, _countof(infotext));
-            ::ShellAboutW(m_hWnd, infotitle, infotext,
-                          LoadIconW(g_hinstExe, MAKEINTRESOURCEW(IDI_APPICON)));
-            break;
-        }
-        case IDM_HELPHELPTOPICS:
-            DoHtmlHelpW(m_hWnd, L"%SystemRoot%\\Help\\mspaint.chm", HH_DISPLAY_TOPIC, 0);
-            break;
-        case IDM_FILEEXIT:
-            SendMessage(WM_CLOSE, wParam, lParam);
-            break;
-        case IDM_FILENEW:
-            if (ConfirmSave())
-            {
-                InitializeImage(NULL, NULL, FALSE);
-            }
-            break;
-        case IDM_FILEOPEN:
-            {
-                WCHAR szFileName[MAX_LONG_PATH] = L"";
-                if (ConfirmSave() && GetOpenFileName(szFileName, _countof(szFileName)))
-                {
-                    DoLoadImageFile(m_hWnd, szFileName, TRUE);
-                }
-                break;
-            }
-        case IDM_FILESAVE:
-            saveImage(TRUE);
-            break;
-        case IDM_FILESAVEAS:
-            saveImage(FALSE);
-            break;
-        case IDM_FILEPAGESETUP:
-            // DUMMY: Shows the dialog only, no functionality
-            PAGESETUPDLG psd;
-            ZeroMemory(&psd, sizeof(psd));
-            psd.lStructSize = sizeof(psd);
-            psd.hwndOwner = m_hWnd;
-            PageSetupDlg(&psd);
-            break;
-        case IDM_FILEPRINT:
-            // TODO: Test whether it actually works
-            PRINTDLG pd;
-            ZeroMemory(&pd, sizeof(pd));
-            pd.lStructSize = sizeof(pd);
-            pd.hwndOwner = m_hWnd;
-            pd.hDevMode = NULL;  // freed by user
-            pd.hDevNames = NULL;  // freed by user
-            pd.Flags = PD_USEDEVMODECOPIESANDCOLLATE | PD_RETURNDC;
-            pd.nCopies = 1;
-            pd.nFromPage = 0xffff;
-            pd.nToPage = 0xffff;
-            pd.nMinPage = 1;
-            pd.nMaxPage = 0xffff;
-            if (PrintDlg(&pd) == TRUE)
-            {
-                ::BitBlt(pd.hDC, 0, 0, imageModel.GetWidth(), imageModel.GetHeight(), imageModel.GetDC(), 0, 0, SRCCOPY);
-                DeleteDC(pd.hDC);
-            }
-            if (pd.hDevMode)
-                GlobalFree(pd.hDevMode);
-            if (pd.hDevNames)
-                GlobalFree(pd.hDevNames);
-            break;
-        case IDM_FILESEND:
-            canvasWindow.OnEndDraw(FALSE);
-            if (!OpenMailer(m_hWnd, g_szFileName))
-            {
-                ShowError(IDS_CANTSENDMAIL);
-            }
-            break;
-        case IDM_FILEASWALLPAPERPLANE:
-            RegistrySettings::SetWallpaper(g_szFileName, RegistrySettings::TILED);
-            break;
-        case IDM_FILEASWALLPAPERCENTERED:
-            RegistrySettings::SetWallpaper(g_szFileName, RegistrySettings::CENTERED);
-            break;
-        case IDM_FILEASWALLPAPERSTRETCHED:
-            RegistrySettings::SetWallpaper(g_szFileName, RegistrySettings::STRETCHED);
-            break;
-        case IDM_FILE1:
-        case IDM_FILE2:
-        case IDM_FILE3:
-        case IDM_FILE4:
-        {
-            INT iFile = LOWORD(wParam) - IDM_FILE1;
-            if (ConfirmSave())
-                DoLoadImageFile(m_hWnd, registrySettings.strFiles[iFile], TRUE);
-            break;
-        }
-        case IDM_EDITUNDO:
-            if (textShown)
-            {
-                textEditWindow.PostMessage(WM_UNDO, 0, 0);
-                break;
-            }
-            canvasWindow.OnEndDraw(FALSE);
-            imageModel.Undo();
-            break;
-        case IDM_EDITREDO:
-            if (textShown)
-            {
-                // There is no "WM_REDO" in EDIT control
-                break;
-            }
-            canvasWindow.OnEndDraw(FALSE);
-            imageModel.Redo();
-            break;
-        case IDM_EDITCOPY:
-            if (textShown)
-            {
-                textEditWindow.SendMessage(WM_COPY);
-                break;
-            }
-            if (!selectionModel.m_bShow || !OpenClipboard())
-                break;
-
-            EmptyClipboard();
-
-            selectionModel.TakeOff();
-
-            {
-                HBITMAP hbmCopy = selectionModel.GetSelectionContents();
-                HGLOBAL hGlobal = BitmapToClipboardDIB(hbmCopy);
-                if (hGlobal)
-                {
-                    ::SetClipboardData(CF_DIB, hGlobal);
-                }
-                else
-                {
-                    ShowOutOfMemory();
-                    imageModel.ClearHistory();
-                }
-                ::DeleteObject(hbmCopy);
-            }
-
-            CloseClipboard();
-            break;
-        case IDM_EDITCUT:
-            if (textShown)
-            {
-                textEditWindow.SendMessage(WM_CUT);
-                break;
-            }
-            /* Copy */
-            SendMessage(WM_COMMAND, IDM_EDITCOPY, 0);
-            /* Delete selection */
-            SendMessage(WM_COMMAND, IDM_EDITDELETESELECTION, 0);
-            break;
-        case IDM_EDITPASTE:
-            if (textShown)
-            {
-                textEditWindow.SendMessage(WM_PASTE);
-                break;
-            }
-
-            if (!OpenClipboard())
-                break;
-
-            // In many cases, CF_ENHMETAFILE provides a better image than CF_DIB
-            if (::IsClipboardFormatAvailable(CF_ENHMETAFILE))
-            {
-                HENHMETAFILE hEMF = (HENHMETAFILE)::GetClipboardData(CF_ENHMETAFILE);
-                if (hEMF)
-                {
-                    HBITMAP hbm = BitmapFromHEMF(hEMF);
-                    ::DeleteEnhMetaFile(hEMF);
-                    if (hbm)
-                    {
-                        InsertSelectionFromHBITMAP(hbm, m_hWnd);
-                        CloseClipboard();
-                        break;
-                    }
-                }
-            }
-
-            // In many cases, CF_DIB provides a better image than CF_BITMAP
-            if (::IsClipboardFormatAvailable(CF_DIB))
-            {
-                HBITMAP hbm = BitmapFromClipboardDIB(::GetClipboardData(CF_DIB));
-                if (hbm)
-                {
-                    InsertSelectionFromHBITMAP(hbm, m_hWnd);
-                    CloseClipboard();
-                    break;
-                }
-            }
-
-            // The last resort
-            if (::IsClipboardFormatAvailable(CF_BITMAP))
-            {
-                HBITMAP hbm = (HBITMAP)::GetClipboardData(CF_BITMAP);
-                if (hbm)
-                {
-                    InsertSelectionFromHBITMAP(hbm, m_hWnd);
-                    CloseClipboard();
-                    break;
-                }
-            }
-
-            // Failed to paste
-            {
-                CStringW strText, strTitle;
-                strText.LoadString(IDS_CANTPASTE);
-                strTitle.LoadString(IDS_PROGRAMNAME);
-                MessageBox(strText, strTitle, MB_ICONINFORMATION);
-            }
-
-            CloseClipboard();
-            break;
-        case IDM_CROPSELECTION:
-        {
-            HBITMAP hbmSelection = selectionModel.GetSelectionContents();
-            if (hbmSelection)
-            {
-                imageModel.PushImageForUndo(hbmSelection);
-                selectionModel.HideSelection();
-                imageModel.NotifyImageChanged();
-            }
-            break;
-        }
-        case IDM_EDITDELETESELECTION:
-        {
-            if (textShown)
-            {
-                textEditWindow.SendMessage(WM_CLEAR);
-                break;
-            }
-            switch (toolsModel.GetActiveTool())
-            {
-                case TOOL_FREESEL:
-                case TOOL_RECTSEL:
-                    selectionModel.DeleteSelection();
-                    break;
-
-                case TOOL_TEXT:
-                    canvasWindow.OnEndDraw(TRUE);
-                    break;
-                default:
-                    break;
-            }
-            break;
-        }
-        case IDM_EDITSELECTALL:
-        {
-            if (textShown)
-            {
-                textEditWindow.SendMessage(EM_SETSEL, 0, -1);
-                break;
-            }
-            HWND hToolbar = FindWindowEx(toolBoxContainer.m_hWnd, NULL, TOOLBARCLASSNAME, NULL);
-            ::SendMessageW(hToolbar, TB_CHECKBUTTON, ID_RECTSEL, MAKELPARAM(TRUE, 0));
-            toolsModel.selectAll();
-            canvasWindow.Invalidate(TRUE);
-            break;
-        }
-        case IDM_EDITCOPYTO:
-        {
-            WCHAR szFileName[MAX_LONG_PATH];
-            ::LoadStringW(g_hinstExe, IDS_DEFAULTFILENAME, szFileName, _countof(szFileName));
-            if (GetSaveFileName(szFileName, _countof(szFileName)))
-            {
-                HBITMAP hbmSelection = selectionModel.GetSelectionContents();
-                if (!hbmSelection)
-                {
-                    ShowOutOfMemory();
-                    imageModel.ClearHistory();
-                    break;
-                }
-                SaveDIBToFile(hbmSelection, szFileName, FALSE);
-                DeleteObject(hbmSelection);
-            }
-            break;
-        }
-        case IDM_EDITPASTEFROM:
-        {
-            WCHAR szFileName[MAX_LONG_PATH] = L"";
-            if (GetOpenFileName(szFileName, _countof(szFileName)))
-            {
-                HBITMAP hbmNew = DoLoadImageFile(m_hWnd, szFileName, FALSE);
-                if (hbmNew)
-                    InsertSelectionFromHBITMAP(hbmNew, m_hWnd);
-            }
-            break;
-        }
-        case IDM_COLORSEDITPALETTE:
-        {
-            COLORREF rgbColor = paletteModel.GetFgColor();
-            if (ChooseColor(&rgbColor))
-                paletteModel.SetFgColor(rgbColor);
-            break;
-        }
-        case IDM_COLORSMODERNPALETTE:
-            paletteModel.SelectPalette(PAL_MODERN);
-            break;
-        case IDM_COLORSOLDPALETTE:
-            paletteModel.SelectPalette(PAL_OLDTYPE);
-            break;
-        case IDM_COLORSGRAYSCALE:
-            paletteModel.SelectPalette(PAL_GRAYSCALE);
-            break;
-        case IDM_COLORSMONOCHROME:
-            paletteModel.SelectPalette(PAL_MONOCHROME);
-            break;
-        case IDM_IMAGEINVERTCOLORS:
-        {
-            if (selectionModel.m_bShow)
-                selectionModel.InvertSelection();
-            else
-                imageModel.InvertColors();
-            break;
-        }
-        case IDM_IMAGEDELETEIMAGE:
-            imageModel.PushImageForUndo();
-            Rect(imageModel.GetDC(), 0, 0, imageModel.GetWidth(), imageModel.GetHeight(), paletteModel.GetBgColor(), paletteModel.GetBgColor(), 0, TRUE);
-            imageModel.NotifyImageChanged();
-            break;
-        case IDM_IMAGEROTATEMIRROR:
-            {
-                CWaitCursor waitCursor;
-                canvasWindow.updateScrollPos();
-                switch (mirrorRotateDialog.DoModal(mainWindow.m_hWnd))
-                {
-                    case 1: /* flip horizontally */
-                    {
-                        if (selectionModel.m_bShow)
-                            selectionModel.FlipHorizontally();
-                        else
-                            imageModel.FlipHorizontally();
-                        break;
-                    }
-                    case 2: /* flip vertically */
-                    {
-                        if (selectionModel.m_bShow)
-                            selectionModel.FlipVertically();
-                        else
-                            imageModel.FlipVertically();
-                        break;
-                    }
-                    case 3: /* rotate 90 degrees */
-                    {
-                        if (selectionModel.m_bShow)
-                            selectionModel.RotateNTimes90Degrees(1);
-                        else
-                            imageModel.RotateNTimes90Degrees(1);
-                        break;
-                    }
-                    case 4: /* rotate 180 degrees */
-                    {
-                        if (selectionModel.m_bShow)
-                            selectionModel.RotateNTimes90Degrees(2);
-                        else
-                            imageModel.RotateNTimes90Degrees(2);
-                        break;
-                    }
-                    case 5: /* rotate 270 degrees */
-                    {
-                        if (selectionModel.m_bShow)
-                            selectionModel.RotateNTimes90Degrees(3);
-                        else
-                            imageModel.RotateNTimes90Degrees(3);
-                        break;
-                    }
-                }
-            }
-            break;
-        case IDM_IMAGEATTRIBUTES:
-        {
-            if (attributesDialog.DoModal(mainWindow.m_hWnd))
-            {
-                CWaitCursor waitCursor;
-                if (attributesDialog.m_bBlackAndWhite && !imageModel.IsBlackAndWhite())
-                {
-                    CStringW strText(MAKEINTRESOURCEW(IDS_LOSECOLOR));
-                    CStringW strTitle(MAKEINTRESOURCEW(IDS_PROGRAMNAME));
-                    INT id = MessageBox(strText, strTitle, MB_ICONINFORMATION | MB_YESNOCANCEL);
-                    if (id != IDYES)
-                        break;
-
-                    imageModel.PushBlackAndWhite();
-                }
-
-                if (imageModel.GetWidth() != attributesDialog.newWidth ||
-                    imageModel.GetHeight() != attributesDialog.newHeight)
-                {
-                    imageModel.Crop(attributesDialog.newWidth, attributesDialog.newHeight);
-                }
-            }
-            break;
-        }
-        case IDM_IMAGESTRETCHSKEW:
-        {
-            if (stretchSkewDialog.DoModal(mainWindow.m_hWnd))
-            {
-                CWaitCursor waitCursor;
-                if (selectionModel.m_bShow)
-                {
-                    selectionModel.StretchSkew(stretchSkewDialog.percentage.x, stretchSkewDialog.percentage.y,
-                                               stretchSkewDialog.angle.x, stretchSkewDialog.angle.y);
-                }
-                else
-                {
-                    imageModel.StretchSkew(stretchSkewDialog.percentage.x, stretchSkewDialog.percentage.y,
-                                           stretchSkewDialog.angle.x, stretchSkewDialog.angle.y);
-                }
-            }
-            break;
-        }
-        case IDM_IMAGEDRAWOPAQUE:
-            toolsModel.SetBackgroundTransparent(!toolsModel.IsBackgroundTransparent());
-            break;
-        case IDM_IMAGECROP:
-        {
-            HBITMAP hbmCopy = selectionModel.GetSelectionContents();
-            imageModel.PushImageForUndo(hbmCopy);
-            selectionModel.HideSelection();
-            break;
-        }
-        case IDM_VIEWTOOLBOX:
-            registrySettings.ShowToolBox = !toolBoxContainer.IsWindowVisible();
-            toolBoxContainer.ShowWindow(registrySettings.ShowToolBox ? SW_SHOWNOACTIVATE : SW_HIDE);
-            alignChildrenToMainWindow();
-            break;
-        case IDM_VIEWCOLORPALETTE:
-            registrySettings.ShowPalette = !paletteWindow.IsWindowVisible();
-            paletteWindow.ShowWindow(registrySettings.ShowPalette ? SW_SHOWNOACTIVATE : SW_HIDE);
-            alignChildrenToMainWindow();
-            break;
-        case IDM_VIEWSTATUSBAR:
-            registrySettings.ShowStatusBar = !::IsWindowVisible(g_hStatusBar);
-            ::ShowWindow(g_hStatusBar, (registrySettings.ShowStatusBar ? SW_SHOWNOACTIVATE : SW_HIDE));
-            alignChildrenToMainWindow();
-            break;
-        case IDM_FORMATICONBAR:
-            if (toolsModel.GetActiveTool() == TOOL_TEXT)
-            {
-                if (!fontsDialog.IsWindow())
-                {
-                    fontsDialog.Create(mainWindow);
-                }
-                registrySettings.ShowTextTool = !::IsWindowVisible(fontsDialog);
-                fontsDialog.ShowWindow(registrySettings.ShowTextTool ? SW_SHOW : SW_HIDE);
-                fontsDialog.SendMessage(DM_REPOSITION, 0, 0);
-            }
-            break;
-        case IDM_VIEWSHOWGRID:
-            g_showGrid = !g_showGrid;
-            canvasWindow.Invalidate(FALSE);
-            break;
-        case IDM_VIEWSHOWMINIATURE:
-            registrySettings.ShowThumbnail = !::IsWindowVisible(miniature);
-            miniature.DoCreate(m_hWnd);
-            miniature.ShowWindow(registrySettings.ShowThumbnail ? SW_SHOWNOACTIVATE : SW_HIDE);
-            break;
-
-        case IDM_VIEWZOOM125:
-            canvasWindow.zoomTo(125);
-            break;
-        case IDM_VIEWZOOM25:
-            canvasWindow.zoomTo(250);
-            break;
-        case IDM_VIEWZOOM50:
-            canvasWindow.zoomTo(500);
-            break;
-        case IDM_VIEWZOOM100:
-            canvasWindow.zoomTo(1000);
-            break;
-        case IDM_VIEWZOOM200:
-            canvasWindow.zoomTo(2000);
-            break;
-        case IDM_VIEWZOOM400:
-            canvasWindow.zoomTo(4000);
-            break;
-        case IDM_VIEWZOOM800:
-            canvasWindow.zoomTo(8000);
-            break;
-
-        case IDM_VIEWFULLSCREEN:
-            // Create and show the fullscreen window
-            fullscreenWindow.DoCreate();
-            fullscreenWindow.ShowWindow(SW_SHOWMAXIMIZED);
-            break;
-
-        case IDM_CTRL_PLUS:
-            toolsModel.SpecialTweak(FALSE);
-            break;
-        case IDM_CTRL_MINUS:
-            toolsModel.SpecialTweak(TRUE);
-            break;
+        if (show != SW_SHOWNORMAL && show != SW_SHOWDEFAULT)
+            placement.showCmd = (UINT)show;
+        else if (placement.showCmd == SW_SHOWMINIMIZED)
+            placement.showCmd = SW_SHOWNORMAL;
+        SetWindowPlacement(m_Window, &placement);
     }
-    return 0;
-}
-
-VOID CMainWindow::TrackPopupMenu(POINT ptScreen, INT iSubMenu)
-{
-    HMENU hMenu = ::LoadMenuW(g_hinstExe, MAKEINTRESOURCEW(ID_POPUPMENU));
-    HMENU hSubMenu = ::GetSubMenu(hMenu, iSubMenu);
-
-    ::SetForegroundWindow(m_hWnd);
-    INT_PTR id = ::TrackPopupMenu(hSubMenu, TPM_RIGHTBUTTON | TPM_RETURNCMD,
-                                  ptScreen.x, ptScreen.y, 0, m_hWnd, NULL);
-    PostMessage(WM_NULL);
-    if (id != 0)
-        PostMessage(WM_COMMAND, id);
-
-    ::DestroyMenu(hMenu);
-}
-
-// entry point
-INT WINAPI
-wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, INT nCmdShow)
-{
-    g_hinstExe = hInstance;
-
-    // Initialize common controls library
-    INITCOMMONCONTROLSEX iccx;
-    iccx.dwSize = sizeof(iccx);
-    iccx.dwICC = ICC_STANDARD_CLASSES | ICC_USEREX_CLASSES | ICC_BAR_CLASSES;
-    InitCommonControlsEx(&iccx);
-
-    // Load settings from registry
-    registrySettings.Load(nCmdShow);
-
-    // Create the main window
-    if (!mainWindow.DoCreate())
+    else
+        ShowWindow(m_Window, show);
+    UpdateWindow(m_Window);
+    TitleChanged();
+    while (GetMessageW(&message, NULL, 0, 0) > 0)
     {
-        MessageBox(NULL, L"Failed to create main window.", NULL, MB_ICONERROR);
+        if (message.hwnd == m_Window && TranslateAcceleratorW(m_Window, m_Keys, &message))
+            continue;
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return (int)message.wParam;
+}
+
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show)
+{
+    INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES };
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token = 0;
+    int argc = 0, result = 1;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+
+    if (!argv || FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)))
         return 1;
-    }
-
-    // Initialize imageModel
-    if (__argc < 2 || !DoLoadImageFile(mainWindow, __targv[1], TRUE))
-        InitializeImage(NULL, NULL, FALSE);
-
-    // Make the window visible on the screen
-    mainWindow.ShowWindow(registrySettings.WindowPlacement.showCmd);
-
-    // Load the access keys
-    HACCEL hAccel = ::LoadAcceleratorsW(hInstance, MAKEINTRESOURCEW(800));
-
-    // The message loop
-    MSG msg;
-    while (::GetMessage(&msg, NULL, 0, 0))
+    InitCommonControlsEx(&controls);
+    if (Gdiplus::GdiplusStartup(&token, &input, NULL) == Gdiplus::Ok)
     {
-        if (fontsDialog.IsWindow() && fontsDialog.IsDialogMessage(&msg))
-            continue;
-
-        if (::TranslateAcceleratorW(mainWindow, hAccel, &msg))
-            continue;
-
-        ::TranslateMessage(&msg);
-        ::DispatchMessage(&msg);
+        {
+            Paint::Shell shell(instance);
+            result = shell.Run(argc, argv, show);
+        }
+        Gdiplus::GdiplusShutdown(token);
     }
-
-    // Unload the access keys
-    ::DestroyAcceleratorTable(hAccel);
-
-    // Write back settings to registry
-    registrySettings.Store();
-
-    if (g_szMailTempFile[0])
-        ::DeleteFileW(g_szMailTempFile);
-
-    // Return the value that PostQuitMessage() gave
-    return (INT)msg.wParam;
+    LocalFree(argv);
+    CoUninitialize();
+    return result;
 }

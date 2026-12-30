@@ -29,6 +29,9 @@ FwGetBootDeviceHandle(VOID);
 VOID
 UefiExitBootServices(VOID);
 
+VOID
+UefiLattePandaPrepareNic(VOID);
+
 EFI_DEVICE_PATH_PROTOCOL*
 UefiFileDevicePath(
     _In_ EFI_HANDLE Device,

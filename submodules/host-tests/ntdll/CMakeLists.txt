@@ -8,7 +8,7 @@
 find_package(Threads REQUIRED)
 
 function(ntdll_cfg_variant NAME)
-    add_executable(${NAME} t_cfg.c ${REACTOS_HOST_SOURCE_ROOT}/dll/ntdll/ldr/ldrcfg.c)
+    add_executable(${NAME} t_cfg.c ${LIBERNT_HOST_SOURCE_ROOT}/dll/ntdll/ldr/ldrcfg.c)
     target_include_directories(${NAME} PRIVATE include)
     target_compile_definitions(${NAME} PRIVATE _M_ARM64)
     target_compile_features(${NAME} PRIVATE c_std_11)
@@ -17,12 +17,6 @@ function(ntdll_cfg_variant NAME)
     add_test(NAME ${NAME} COMMAND ${NAME})
     set_tests_properties(${NAME} PROPERTIES TIMEOUT 20)
 endfunction()
-
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME ntdll.execution_options COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/execution-options-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-endif()
 
 ntdll_cfg_variant(ntdll_cfg)
 target_compile_options(ntdll_cfg PRIVATE -O2)

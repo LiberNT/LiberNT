@@ -20,8 +20,14 @@ typedef enum _DWM_GPU_RESULT
     DWM_GPU_RETRY
 } DWM_GPU_RESULT;
 
+#ifdef __cplusplus
+extern "C"
+#endif
+BOOL DwmGpuComposeReadChrome(const struct _DWM_WIN *Window, ULONGLONG Request, ULONG Content,
+                             LONG OriginX, LONG OriginY);
 BOOL DwmGpuComposePrepare(void);
 BOOL DwmGpuComposePreparing(void);
+BOOL DwmGpuComposeWaitPrepared(HANDLE Stop);
 DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG Width, LONG Height);
 BOOL DwmGpuComposeResize(LONG Width, LONG Height);
 BOOL DwmGpuComposeOutputMoved(void);
@@ -51,6 +57,9 @@ BOOL DwmGpuComposeHasClosedWindow(const struct _DWM_WIN *Window);
  */
 BOOL DwmGpuComposeWindow(const struct _DWM_WIN *Window, const BYTE *Pixels,
                          LONG OriginX, LONG OriginY);
+BOOL DwmGpuComposeAnimatedWindow(const struct _DWM_WIN *Window, const BYTE *Pixels,
+                                 LONG OriginX, LONG OriginY);
+void DwmGpuComposeCommitStableWindow(const struct _DWM_WIN *Window);
 BOOL DwmGpuComposeVisualTree(const struct _DWM_WIN *Window, BOOL Topmost,
                              LONG OriginX, LONG OriginY);
 
@@ -93,6 +102,7 @@ BOOL DwmGpuComposeMirror(HDC Screen, ULONG ReadRequest);
 /* COMPLETE means presentation was accepted. DEFERRED means the output is
  * temporarily unavailable and GPU reads have completed, so client copies
  * may be acknowledged without counting the frame as presented. */
+void DwmGpuComposeDirectOutput(const RECT *Output);
 DWM_GPU_RESULT DwmGpuComposeEnd(void);
 
 /* Discards an unpresented frame. A stale GDI FRONT import may be retried

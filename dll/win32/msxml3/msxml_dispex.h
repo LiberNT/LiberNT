@@ -61,7 +61,7 @@ typedef enum tid_t
     IXMLDOMSelection_tid,
     IXMLDOMText_tid,
     IXMLElement2_tid,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IXMLAttribute_tid,
 #endif
     IXMLDocument2_tid,
@@ -83,7 +83,7 @@ typedef enum tid_t
     IMXWriter_tid,
     IVBMXNamespaceManager_tid,
     IServerXMLHTTPRequest_tid,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IMXNamespacePrefixes_tid,
     IServerXMLHTTPRequest2_tid,
 #endif
@@ -91,7 +91,7 @@ typedef enum tid_t
 } tid_t;
 
 extern HRESULT get_typeinfo(tid_t tid, ITypeInfo **typeinfo);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT get_class_typeinfo(const CLSID *clsid, ITypeInfo **typeinfo);
 #endif
 extern void release_typelib(void);
@@ -121,7 +121,7 @@ typedef struct
     dispex_static_data_t *data;
 } DispatchEx;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct enumvariant_funcs
 {
     HRESULT (*get_item)(IUnknown*, LONG, VARIANT*);
@@ -168,7 +168,10 @@ static inline HRESULT return_bstrn(const WCHAR *value, int len, BSTR *p)
 }
 
 extern HRESULT dom_document_create(MSXML_VERSION class_version, void **document);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+extern void dom_document_set_safety(IXMLDOMDocument3 *iface, DWORD safeopt, IUri *base_uri);
+#endif
+#ifdef __LIBERNT__
 extern HRESULT dom_freethreaded_document_create(MSXML_VERSION class_version, void **document);
 
 struct dom_builder;
@@ -185,6 +188,11 @@ typedef struct bsc_t bsc_t;
 HRESULT create_moniker_from_url(LPCWSTR, IMoniker**);
 HRESULT create_uri(IUri *base, const WCHAR *, IUri **);
 HRESULT bind_url(IMoniker*, HRESULT (*onDataAvailable)(void*,char*,DWORD), void*, bsc_t**);
+#ifdef __LIBERNT__
+HRESULT bind_url_from(IMoniker*, IUri *origin, HRESULT (*onDataAvailable)(void*,char*,DWORD), void*, bsc_t**);
+HRESULT check_uri_origin(IUri *origin, IUri *uri);
+IUri *get_client_site_uri(IUnknown *site);
+#endif
 HRESULT detach_bsc(bsc_t*);
 IUri *get_base_uri(IUnknown *site);
 

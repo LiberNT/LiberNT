@@ -2,10 +2,6 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    IDS_HLP_INTERFACE_SHOW "Displays information.\n"
-    IDS_HLP_INTERFACE_SHOW_INTERFACE "Displays interfaces.\n"
-    IDS_HLP_INTERFACE_SHOW_INTERFACE_EX "\nUsage:\n"
-
     IDS_HLP_IP_ADD "Adds a configuration entry to a table.\n"
     IDS_HLP_IP_ADD_ADDRESS     "Adds an IP address to the specified interface.\n"
     IDS_HLP_IP_ADD_ADDRESS_EX  "\nUsage: %1!s! [name=]<string> [[addr=]IP address [mask=]IP subnet mask]\n\

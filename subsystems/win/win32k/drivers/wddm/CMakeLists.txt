@@ -5,25 +5,17 @@
 # PURPOSE:     Build rules for the static WDDM bridge library
 # COPYRIGHT:   Copyright 2025 ReactOS Contributors
 #
-# This library is linked statically into win32k.sys. WDDM builds own the full
-# bridge and use the selected WDDM DDI layouts. XPDM builds retain only the
-# link surface needed by the always-built win32k thunk source; those entry
-# points truthfully report that WDDM is unavailable.
+# This library is linked statically into win32k.sys.
 #
 
-if(REACTOS_USE_WDDM)
-    add_definitions(
-        -DREACTOS_WDDM_TARGET_LEVEL=${REACTOS_WDDM_TARGET_LEVEL})
+add_definitions(
+    -DLIBERNT_WDDM_TARGET_LEVEL=${LIBERNT_WDDM_TARGET_LEVEL})
 
-    list(APPEND SOURCE
-        wddm_bridge.c
-        dxgk_handover.c
-        d3dkmt_stubs.c
-        ntgdi_dxg.c)
-else()
-    list(APPEND SOURCE
-        xpdm_stubs.c)
-endif()
+list(APPEND SOURCE
+    wddm_bridge.c
+    dxgk_handover.c
+    d3dkmt_stubs.c
+    ntgdi_dxg.c)
 
 add_library(wddm_bridge STATIC ${SOURCE})
 add_dependencies(wddm_bridge bugcodes xdk)
@@ -38,8 +30,8 @@ target_link_libraries(wddm_bridge PRIVATE pseh)
 target_include_directories(wddm_bridge PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../..           # win32ss root  -> pch.h / win32k.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../../include   # subsystems/win/win32k/include -> ntwin32.h, ntusrtyp.h
-    ${REACTOS_SOURCE_DIR}/ntos/include
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers)
+    ${LIBERNT_SOURCE_DIR}/ntos/include
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers)
 
 # win32k already imports ntoskrnl; the static lib is linked into win32k so it
 # picks up all ntoskrnl symbols through win32k's import table.

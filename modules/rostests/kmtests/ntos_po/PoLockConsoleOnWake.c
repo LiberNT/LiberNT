@@ -7,6 +7,7 @@
 
 #include <kmt_test.h>
 
+static KEVENT Called;
 static LONG CallbackCount;
 static ULONG LastLength;
 static ULONG LastValue;
@@ -28,6 +29,7 @@ LockConsoleSettingChanged(
         LastValue = *(PULONG)Value;
 
     InterlockedIncrement(&CallbackCount);
+    KeSetEvent(&Called, IO_NO_INCREMENT, FALSE);
     return STATUS_SUCCESS;
 }
 
@@ -36,6 +38,7 @@ START_TEST(PoLockConsoleOnWake)
     PVOID Handle = NULL;
     NTSTATUS Status;
 
+    KeInitializeEvent(&Called, NotificationEvent, FALSE);
     CallbackCount = 0;
     LastLength = 0;
     LastValue = MAXULONG;
@@ -45,6 +48,7 @@ START_TEST(PoLockConsoleOnWake)
     if (!NT_SUCCESS(Status) || (Handle == NULL))
         return;
 
+    KeWaitForSingleObject(&Called, Executive, KernelMode, FALSE, NULL);
     ok_eq_long(CallbackCount, 1);
     ok_eq_ulong(LastLength, sizeof(ULONG));
     ok_eq_ulong(LastValue, 1UL);

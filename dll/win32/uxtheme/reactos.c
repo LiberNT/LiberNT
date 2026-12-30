@@ -18,6 +18,16 @@ BOOL UXTHEME_UsesDefaultSysColors(void)
     return (BOOL)NtUserCallNoParam(NOPARAM_ROUTINE_ROS_ISDEFAULTSYSCOLORS);
 }
 
+void UXTHEME_NotifyWin32kThemeActive(BOOL Active)
+{
+    NtUserCallOneParam(Active ? TRUE : FALSE, ONEPARAM_ROUTINE_ROS_SETTHEMEACTIVE);
+}
+
+BOOL UXTHEME_IsDwmComposing(void)
+{
+    return NtUserCallOneParam(0, ONEPARAM_ROUTINE_DWMISENABLED) != 0;
+}
+
 BOOL UXTHEME_LoadThemeHooks(void)
 {
     if (!g_bThemeHooksActive && !RtlIsThreadWithinLoaderCallout())
@@ -73,7 +83,7 @@ HRESULT WINAPI SetSystemVisualStyle(const WCHAR *style_file, const WCHAR *color,
 
     if (style_file)
     {
-        if (!g_bThemeHooksActive)
+        if (!g_bThemeHooksActive && !UXTHEME_LoadThemeHooks())
             return E_FAIL;
         if (color && !*color)
             color = NULL;

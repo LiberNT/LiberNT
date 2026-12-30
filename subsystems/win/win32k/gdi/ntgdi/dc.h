@@ -32,8 +32,9 @@ typedef enum _DCFLAGS
     DC_REDIRECTION       = 0x2000,
     DC_SHAREACCESS       = 0x4000,
 #if DBG
-    DC_PREPARED          = 0x8000
+    DC_PREPARED          = 0x8000,
 #endif
+    DC_PHYSICAL_DPI      = 0x10000
 } DCFLAGS;
 
 typedef enum _DCTYPE
@@ -265,6 +266,14 @@ DC_UnlockDc(PDC pdc)
     ASSERT(GDI_HANDLE_GET_TYPE(((POBJ)pdc->dclevel.plfnt)->hHmgr) == GDILoObjType_LO_FONT_TYPE);
 
     GDIOBJ_vUnlockObject(&pdc->BaseObject);
+}
+
+/* The surface can still be the one from before a display change: DC_vPrepareDCsForBlit replaces it */
+FORCEINLINE
+BOOL
+DC_bIsScreen(PDC pdc)
+{
+    return pdc->dctype == DCTYPE_DIRECT && !(pdc->fs & DC_REDIRECTION) && pdc->ppdev != NULL && pdc->dclevel.pSurface != NULL;
 }
 
 FORCEINLINE

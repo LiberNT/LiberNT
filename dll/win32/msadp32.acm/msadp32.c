@@ -57,7 +57,7 @@ typedef struct tagAcmAdpcmData
 {
     void (*convert)(const ACMDRVSTREAMINSTANCE *adsi,
 		    const unsigned char*, LPDWORD, unsigned char*, LPDWORD);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL partial_block;
 #endif
 } AcmAdpcmData;
@@ -302,7 +302,7 @@ static	void cvtSSms16K(const ACMDRVSTREAMINSTANCE *adsi,
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline void put_mono_sample(const ACMDRVSTREAMINSTANCE *adsi, unsigned char **dst,
                                    DWORD *written, DWORD max_out, int sample)
 {
@@ -570,7 +570,7 @@ static	LRESULT	ADPCM_FormatDetails(PACMFORMATDETAILSW afd, DWORD dwQuery)
 	    break;
 	case WAVE_FORMAT_ADPCM:
 	    if (afd->dwFormatIndex >= ARRAY_SIZE(ADPCM_Formats)) return ACMERR_NOTPOSSIBLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 DWORD buffer[(sizeof(ADPCMWAVEFORMAT) + 7 * sizeof(ADPCMCOEFSET) + sizeof(DWORD) - 1) / sizeof(DWORD)];
                 ADPCMWAVEFORMAT *adpcm = (ADPCMWAVEFORMAT *)buffer;
@@ -878,7 +878,7 @@ static LRESULT ADPCM_StreamConvert(PACMDRVSTREAMINSTANCE adsi, PACMDRVSTREAMHEAD
 	ADPCM_Reset(adsi, aad);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     aad->partial_block = !(adsh->fdwConvert & ACM_STREAMCONVERTF_BLOCKALIGN);
 #endif
     aad->convert(adsi, adsh->pbSrc, &nsrc, adsh->pbDst, &ndst);

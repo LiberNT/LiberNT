@@ -74,7 +74,7 @@ static HRESULT WINAPI WebBrowser_QueryInterface(IUnknown *iface, REFIID riid, vo
     }else if(IsEqualGUID(&IID_IPersistStorage, riid)) {
         TRACE("(%p)->(IID_IPersistStorage %p)\n", This, ppv);
         *ppv = &This->IPersistStorage_iface;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     }else if(IsEqualGUID(&IID_IPersistMemory, riid)) {
         TRACE("(%p)->(IID_IPersistStorage %p)\n", This, ppv);
         *ppv = &This->IPersistMemory_iface;
@@ -109,7 +109,7 @@ static HRESULT WINAPI WebBrowser_QueryInterface(IUnknown *iface, REFIID riid, vo
     }else if(IsEqualGUID(&IID_IDataObject, riid)) {
         *ppv = &This->IDataObject_iface;
         TRACE("(%p)->(IID_IDataObject %p)\n", This, ppv);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }else if(IsEqualGUID(&IID_IPersistStream, riid)) {
         TRACE("(%p)->(IID_IPersistStream %p)\n", This, ppv);
         *ppv = &This->IPersistStreamInit_iface;
@@ -1029,7 +1029,7 @@ static HRESULT WINAPI WebBrowser_get_RegisterAsDropTarget(IWebBrowser2 *iface,
 {
     WebBrowser *This = impl_from_IWebBrowser2(iface);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("(%p)->(%p)\n", This, pbRegister);
 #else
     FIXME("(%p)->(%p)\n", This, pbRegister);
@@ -1038,7 +1038,7 @@ static HRESULT WINAPI WebBrowser_get_RegisterAsDropTarget(IWebBrowser2 *iface,
     if(!pbRegister)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *pbRegister = This->register_drop_target;
 #else
     *pbRegister=0;
@@ -1051,7 +1051,7 @@ static HRESULT WINAPI WebBrowser_put_RegisterAsDropTarget(IWebBrowser2 *iface,
 {
     WebBrowser *This = impl_from_IWebBrowser2(iface);
     FIXME("(%p)->(%x)\n", This, bRegister);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->register_drop_target = bRegister ? VARIANT_TRUE : VARIANT_FALSE;
 #endif
     return S_OK;
@@ -1297,7 +1297,7 @@ static void DocHostContainer_get_docobj_rect(DocHost *This, RECT *rc)
 
 static HRESULT DocHostContainer_set_status_text(DocHost *This, const WCHAR *text)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     VARIANTARG arg;
     DISPPARAMS dispparams = {&arg, NULL, 1, 0};
 
@@ -1342,7 +1342,7 @@ static HRESULT create_webbrowser(int version, IUnknown *outer, REFIID riid, void
         return CLASS_E_NOAGGREGATION;
 
     ret = calloc(1, sizeof(WebBrowser));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1366,7 +1366,7 @@ static HRESULT create_webbrowser(int version, IUnknown *outer, REFIID riid, void
     WebBrowser_ViewObject_Init(ret);
     WebBrowser_Persist_Init(ret);
     WebBrowser_ClassInfo_Init(ret);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WebBrowser_Ext_Init(ret);
 #endif
 

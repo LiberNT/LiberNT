@@ -18,7 +18,7 @@
  */
 
 #include "private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "robuffer.h"
 #endif
 
@@ -183,13 +183,13 @@ static HRESULT voice_information_create( const WCHAR *display_name, const WCHAR 
 
     if (!(voice_info = calloc(1, sizeof(*voice_info)))) return E_OUTOFMEMORY;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     len = wcslen(display_name);
 #else
     len = wcslen(display_name) + 3;
 #endif
     langlen = GetLocaleInfoEx(locale, LOCALE_SLOCALIZEDDISPLAYNAME, NULL, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!langlen)
     {
         hr = HRESULT_FROM_WIN32(GetLastError());
@@ -205,7 +205,7 @@ static HRESULT voice_information_create( const WCHAR *display_name, const WCHAR 
     len += 3;
 #endif
     description = malloc((len + langlen)  * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!description)
     {
         voice_information_delete(voice_info);
@@ -214,7 +214,7 @@ static HRESULT voice_information_create( const WCHAR *display_name, const WCHAR 
 #endif
     wcscpy(description, display_name);
     wcscat(description, L" - ");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!GetLocaleInfoEx(locale, LOCALE_SLOCALIZEDDISPLAYNAME, description + len, langlen))
     {
         hr = HRESULT_FROM_WIN32(GetLastError());
@@ -467,13 +467,13 @@ struct synthesis_stream
     ISpeechSynthesisStream ISpeechSynthesisStream_iface;
     IRandomAccessStream IRandomAccessStream_iface;
     IInputStream IInputStream_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IContentTypeProvider IContentTypeProvider_iface;
 #endif
     LONG ref;
 
     IVector_IMediaMarker *markers;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BYTE *data;
     UINT64 size;
     UINT64 position;
@@ -513,7 +513,7 @@ HRESULT WINAPI synthesis_stream_QueryInterface( ISpeechSynthesisStream *iface, R
         *out = &impl->IInputStream_iface;
         return S_OK;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID(iid, &IID_IContentTypeProvider))
     {
         IContentTypeProvider_AddRef(&impl->IContentTypeProvider_iface);
@@ -544,7 +544,7 @@ ULONG WINAPI synthesis_stream_Release( ISpeechSynthesisStream *iface )
 
     if (!ref)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (impl->markers) IVector_IMediaMarker_Release(impl->markers);
         free(impl->data);
 #endif
@@ -644,7 +644,7 @@ static HRESULT WINAPI synthesis_stream_random_access_GetTrustLevel( IRandomAcces
 
 static HRESULT WINAPI synthesis_stream_random_access_get_Size( IRandomAccessStream *iface, UINT64 *value )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct synthesis_stream *impl = impl_from_IRandomAccessStream(iface);
 
     TRACE( "iface %p, value %p.\n", iface, value );
@@ -685,7 +685,7 @@ static HRESULT WINAPI synthesis_stream_random_access_GetOutputStreamAt( IRandomA
 
 static HRESULT WINAPI synthesis_stream_random_access_get_Position( IRandomAccessStream *iface, UINT64 *value )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct synthesis_stream *impl = impl_from_IRandomAccessStream(iface);
 
     TRACE( "iface %p, value %p.\n", iface, value );
@@ -702,7 +702,7 @@ static HRESULT WINAPI synthesis_stream_random_access_get_Position( IRandomAccess
 
 static HRESULT WINAPI synthesis_stream_random_access_Seek( IRandomAccessStream *iface, UINT64 position )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct synthesis_stream *impl = impl_from_IRandomAccessStream(iface);
 
     TRACE( "iface %p, position %I64u.\n", iface, position );
@@ -726,7 +726,7 @@ static HRESULT WINAPI synthesis_stream_random_access_CloneStream( IRandomAccessS
 
 static HRESULT WINAPI synthesis_stream_random_access_get_CanRead( IRandomAccessStream *iface, BOOLEAN *value )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "iface %p, value %p.\n", iface, value );
 
     *value = TRUE;
@@ -741,7 +741,7 @@ static HRESULT WINAPI synthesis_stream_random_access_get_CanRead( IRandomAccessS
 
 static HRESULT WINAPI synthesis_stream_random_access_get_CanWrite( IRandomAccessStream *iface, BOOLEAN *value )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "iface %p, value %p.\n", iface, value );
 
     *value = FALSE;
@@ -1061,7 +1061,7 @@ static HRESULT WINAPI synthesis_stream_input_GetTrustLevel( IInputStream *iface,
 static HRESULT WINAPI synthesis_stream_input_ReadAsync( IInputStream *iface, IBuffer *buffer, UINT32 count,
         InputStreamOptions options, IAsyncOperationWithProgress_IBuffer_UINT32 **operation)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct synthesis_stream *impl = impl_from_IInputStream(iface);
     IBufferByteAccess *byte_access;
     UINT32 capacity, length = 0;
@@ -1105,7 +1105,7 @@ static const struct IInputStreamVtbl synthesis_stream_input_vtbl =
 };
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DEFINE_IINSPECTABLE(synthesis_stream_content_type, IContentTypeProvider, struct synthesis_stream, ISpeechSynthesisStream_iface)
 
 static HRESULT WINAPI synthesis_stream_content_type_get_ContentType( IContentTypeProvider *iface, HSTRING *value )
@@ -1154,13 +1154,13 @@ static HRESULT synthesis_stream_create( ISpeechSynthesisStream **out )
     impl->ISpeechSynthesisStream_iface.lpVtbl = &synthesis_stream_vtbl;
     impl->IRandomAccessStream_iface.lpVtbl = &synthesis_stream_random_access_vtbl;
     impl->IInputStream_iface.lpVtbl = &synthesis_stream_input_vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     impl->IContentTypeProvider_iface.lpVtbl = &synthesis_stream_content_type_vtbl;
 #endif
     impl->ref = 1;
     if (FAILED(hr = vector_inspectable_create(&markers_iids, (IVector_IInspectable**)&impl->markers)))
         goto error;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     impl->data = data;
     impl->size = size;
 #endif
@@ -1495,7 +1495,7 @@ struct synthesizer
 
     struct synthesizer_options *options;
     IVoiceInformation *current_voice;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LONG async_id;
 #endif
 };
@@ -1585,7 +1585,7 @@ static HRESULT WINAPI synthesizer_GetTrustLevel( ISpeechSynthesizer *iface, Trus
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT synthesizer_synthesize_to_stream( IUnknown *invoker, IUnknown *param, PROPVARIANT *result, BOOL called_async )
 {
     ISpeechSynthesisStream *stream;
@@ -1647,7 +1647,7 @@ static HRESULT synthesizer_synthesize_text_to_stream_async( IUnknown *invoker, I
 static HRESULT WINAPI synthesizer_SynthesizeTextToStreamAsync( ISpeechSynthesizer *iface, HSTRING text,
                                                                IAsyncOperation_SpeechSynthesisStream **operation )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct synthesizer *impl = impl_from_ISpeechSynthesizer(iface);
 
     TRACE("iface %p, text %p, operation %p.\n", iface, text, operation);
@@ -1659,7 +1659,7 @@ static HRESULT WINAPI synthesizer_SynthesizeTextToStreamAsync( ISpeechSynthesize
 #endif
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static HRESULT synthesizer_synthesize_ssml_to_stream_async( IUnknown *invoker, IUnknown *param, PROPVARIANT *result, BOOL called_async )
 {
     ISpeechSynthesisStream *stream;
@@ -1679,7 +1679,7 @@ static HRESULT synthesizer_synthesize_ssml_to_stream_async( IUnknown *invoker, I
 static HRESULT WINAPI synthesizer_SynthesizeSsmlToStreamAsync( ISpeechSynthesizer *iface, HSTRING ssml,
                                                                IAsyncOperation_SpeechSynthesisStream **operation )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct synthesizer *impl = impl_from_ISpeechSynthesizer(iface);
 
     TRACE("iface %p, ssml %p, operation %p.\n", iface, ssml, operation);
@@ -1972,7 +1972,7 @@ static HRESULT static_installed_voices_init(void)
 {
     WCHAR locale[LOCALE_NAME_MAX_LENGTH];
     HRESULT hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct voice_token *tokens;
     UINT32 count, i;
 #endif
@@ -1980,7 +1980,7 @@ static HRESULT static_installed_voices_init(void)
     if (all_voices.provider.num_voices)
         return S_OK;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = voice_tokens_enumerate(&tokens, &count)))
         return hr;
     if (count && !(all_voices.provider.voices = calloc(count, sizeof(all_voices.provider.voices[0]))))

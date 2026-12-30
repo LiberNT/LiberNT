@@ -148,7 +148,6 @@ SpiUnscaleFromSystemDpi(INT Value)
 #define SPI_MIN_EFFECTIVE_WIDTH     1280
 #define SPI_MIN_EFFECTIVE_HEIGHT    1000
 
-static
 BOOLEAN
 SpiIsPortableChassis(VOID)
 {
@@ -322,6 +321,21 @@ SpiLoadUserPrefMask(ULONGLONG ullValue)
         return ullValue;
     }
     return Result;
+}
+
+static
+BOOL
+SpiLoadThemeActive(VOID)
+{
+    WCHAR awcBuffer[8];
+
+    RtlZeroMemory(awcBuffer, sizeof(awcBuffer));
+    if (!RegReadUserSetting(L"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager",
+                            L"ThemeActive", REG_SZ, awcBuffer, sizeof(awcBuffer)))
+    {
+        return FALSE;
+    }
+    return awcBuffer[0] != L'\0' && awcBuffer[0] != L'0';
 }
 
 static
@@ -541,6 +555,7 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.uiSystemDpi = SpiLoadSystemDpi();
     if (gpsi)
         gpsi->dmLogPixels = (USHORT)gspv.uiSystemDpi;
+    UserLoadMonitorDpis();
 
     /* Load mouse settings */
     gspv.caiMouse.FirstThreshold = SpiLoadMouse(VAL_MOUSE1, 6);
@@ -564,6 +579,9 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.dwKbdSpeed = SpiLoadInt(KEY_KBD, VAL_KBDSPD, 31);
     gspv.iKbdDelay = SpiLoadInt(KEY_KBD, VAL_KBDDELAY, 1);
 
+    /* Load theme state before metrics so Classic ignores Aero padded borders */
+    gspv.bThemeActive = SpiLoadThemeActive();
+
     /* Load NONCLIENTMETRICS */
     gspv.ncm.cbSize = sizeof(NONCLIENTMETRICSW);
     gspv.ncm.iBorderWidth = SpiLoadMetric(VAL_BORDER, 1);
@@ -575,7 +593,7 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.ncm.iSmCaptionHeight = SpiLoadMetric(L"SmCaptionHeight", 15);
     gspv.ncm.iMenuWidth = SpiLoadMetric(L"MenuWidth", 18);
     gspv.ncm.iMenuHeight = SpiLoadMetric(L"MenuHeight", 18);
-    gspv.ncm.iPaddedBorderWidth = SpiLoadMetric(L"PaddedBorderWidth", 4);
+    gspv.ncm.iPaddedBorderWidth = gspv.bThemeActive ? SpiLoadMetric(L"PaddedBorderWidth", 4) : 0;
     SpiLoadFont(&gspv.ncm.lfCaptionFont, L"CaptionFont", &lf1);
     SpiLoadFont(&gspv.ncm.lfSmCaptionFont, L"SmCaptionFont", &lf1);
     SpiLoadFont(&gspv.ncm.lfMenuFont, L"MenuFont", &lf1);
@@ -1016,6 +1034,8 @@ SpiGetNonClientMetrics(PVOID pvParam, FLONG fl)
     }
 
     Metrics = gspv.ncm;
+    if (!gspv.bThemeActive)
+        Metrics.iPaddedBorderWidth = 0;
     Metrics.cbSize = cbSize;
     Metrics.iCaptionWidth = max(SPI_CAPTION_BUTTON_WIDTH(Metrics.iCaptionHeight), 8);
     pti = PsGetCurrentThreadWin32Thread();
@@ -1333,7 +1353,7 @@ ReplaceWallpaper:
     gspv.bBootScreenWallpaper = FALSE;
     gspv.bWallpaperApplied = TRUE;
 
-    NtUserRedrawWindow(UserGetShellWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+    NtUserRedrawWindow(UserGetShellWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     IntCompositionDamageWindow(UserGetInputDesktopWindow());
 
 
@@ -1861,9 +1881,13 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             RECTL rcWorkArea, rcIntersect;
 
             if (!pvParam)
+            {
+                EngSetLastError(ERROR_NOACCESS);
                 return 0;
+            }
 
-            RtlCopyMemory(&rcWorkArea, pvParam, sizeof(rcWorkArea));
+            if (!SpiMemCopy(&rcWorkArea, pvParam, sizeof(rcWorkArea), fl & SPIF_PROTECT))
+                return 0;
 
             /* fail if empty */
             if (RECTL_bIsEmptyRect(&rcWorkArea))
@@ -2588,7 +2612,16 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiGetInt(pvParam, &gspv.uiFontSmoothingType, fl);
 
         case SPI_SETFONTSMOOTHINGTYPE:
-            return SpiSetDWord(&gspv.uiFontSmoothingType, PtrToUlong(pvParam), KEY_DESKTOP, VAL_FONTSMOOTHINGTYPE, fl);
+        {
+            ULONG Type = PtrToUlong(pvParam);
+            if (Type > (FE_FONTSMOOTHINGSTANDARD | FE_FONTSMOOTHINGCLEARTYPE))
+            {
+                if (SpiCallerMayWrite(fl))
+                    EngSetLastError(ERROR_INVALID_PARAMETER);
+                return 0;
+            }
+            return SpiSetDWord(&gspv.uiFontSmoothingType, Type, KEY_DESKTOP, VAL_FONTSMOOTHINGTYPE, fl);
+        }
 
         case SPI_GETFONTSMOOTHINGCONTRAST:
             return SpiGetInt(pvParam, &gspv.uiFontSmoothingContrast, fl);
@@ -2612,7 +2645,17 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiGetInt(pvParam, &gspv.uiFontSmoothingOrientation, fl);
 
         case SPI_SETFONTSMOOTHINGORIENTATION:
-            return SpiSetDWord(&gspv.uiFontSmoothingOrientation, PtrToUlong(pvParam), KEY_DESKTOP, VAL_FONTSMOOTHINGORIENTATION, fl);
+        {
+            ULONG Orientation = PtrToUlong(pvParam);
+            if (Orientation > FE_FONTSMOOTHINGORIENTATIONRGB)
+            {
+                if (SpiCallerMayWrite(fl))
+                    EngSetLastError(ERROR_INVALID_PARAMETER);
+                return 0;
+            }
+            return SpiSetDWord(&gspv.uiFontSmoothingOrientation, Orientation, KEY_DESKTOP,
+                               VAL_FONTSMOOTHINGORIENTATION, fl);
+        }
 
         case SPI_GETWINARRANGING:
             return SpiGetInt(pvParam, &g_bWindowSnapEnabled, fl);

@@ -25,14 +25,23 @@ PKWIN32_POWEREVENT_CALLOUT PopEventCallout = NULL;
 typedef struct _POP_SETTING_WATCHER
 {
     LIST_ENTRY Entry;
+    LIST_ENTRY PendingEntry;
+    ULONG64 Turn;
     GUID Setting;
     PPOWER_SETTING_CALLBACK Callback;
     PVOID Context;
     PDEVICE_OBJECT DeviceObject;
     PVOID Session;
     ULONG SessionId;
-    BOOLEAN Unregistered;
+    BOOLEAN Pending;
+    BOOLEAN UnregisteredItself;
 } POP_SETTING_WATCHER, *PPOP_SETTING_WATCHER;
+
+typedef struct _POP_SETTING_WAITER
+{
+    LIST_ENTRY Entry;
+    KEVENT CallEnded;
+} POP_SETTING_WAITER, *PPOP_SETTING_WAITER;
 
 /* What one setting is worth on each power source */
 typedef struct _POP_CACHED_SETTING
@@ -47,7 +56,15 @@ static KGUARDED_MUTEX PopSettingLock;
 static POP_CACHED_SETTING PopCachedSettings[POP_MAX_CACHED_POWER_SETTINGS];
 static ULONG PopCachedSettingCount;
 static SYSTEM_POWER_CONDITION PopPowerSource = PoAc;
-static ULONG PopSettingWalks;
+static LIST_ENTRY PopPendingWatchers;
+static WORK_QUEUE_ITEM PopSettingWork;
+static BOOLEAN PopSettingWorkQueued;
+static PPOP_SETTING_WATCHER PopCalledWatcher;
+static PKTHREAD PopSettingCaller;
+static ULONG64 PopSettingTurn;
+static ULONG64 PopCalledTurn;
+static LIST_ENTRY PopSettingWaiters;
+static DECLSPEC_ALIGN(8) UCHAR PopCalledValue[POP_MAX_POWER_SETTING_VALUE_LENGTH];
 static EX_PUSH_LOCK PopIdlenessLock;
 static ULONG64 PopIdlenessTime;
 static ULONG64 PopIdlenessIdleTicks;
@@ -65,7 +82,8 @@ PopAskDevice(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ UCHAR MinorFunction,
     _In_ SYSTEM_POWER_STATE SystemState,
-    _In_ POWER_ACTION PowerAction)
+    _In_ POWER_ACTION PowerAction,
+    _In_ ULONG SystemContext)
 {
     IO_STATUS_BLOCK IoStatusBlock;
     PIO_STACK_LOCATION Stack;
@@ -96,6 +114,7 @@ PopAskDevice(
     Stack = IoGetNextIrpStackLocation(Irp);
     Stack->MajorFunction = IRP_MJ_POWER;
     Stack->MinorFunction = MinorFunction;
+    Stack->Parameters.Power.SystemContext = SystemContext;
     Stack->Parameters.Power.Type = SystemPowerState;
     Stack->Parameters.Power.State.SystemState = SystemState;
     Stack->Parameters.Power.ShutdownType = PowerAction;
@@ -116,24 +135,28 @@ NTSTATUS
 PopSendQuerySystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction)
+    POWER_ACTION PowerAction,
+    ULONG SystemContext)
 {
     return PopAskDevice(DeviceObject,
                         IRP_MN_QUERY_POWER,
                         SystemState,
-                        PowerAction);
+                        PowerAction,
+                        SystemContext);
 }
 
 NTSTATUS
 PopSendSetSystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction)
+    POWER_ACTION PowerAction,
+    ULONG SystemContext)
 {
     return PopAskDevice(DeviceObject,
                         IRP_MN_SET_POWER,
                         SystemState,
-                        PowerAction);
+                        PowerAction,
+                        SystemContext);
 }
 
 /*
@@ -167,7 +190,8 @@ PopWalkDevices(
     return PopAskDevice(Node->PhysicalDeviceObject,
                         MinorFunction,
                         SystemState,
-                        PowerAction);
+                        PowerAction,
+                        0);
 }
 
 NTSTATUS
@@ -213,9 +237,6 @@ PopSetSystemPowerState(
     NTSTATUS Status;
 
     PAGED_CODE();
-
-    PopAction.Action = PowerAction;
-    PopAction.SystemState = PowerState;
 
     if (PopSystemPowerDeviceNode == NULL) return STATUS_SUCCESS;
 
@@ -297,7 +318,9 @@ PopCallSettingWatcher(
     if (Watcher->Session == NULL ||
         PsGetProcessSessionIdEx(PsGetCurrentProcess()) == Watcher->SessionId)
     {
+        PopNoteDisplayCallback((PVOID)(ULONG_PTR)Watcher->Callback);
         Watcher->Callback(Setting, Value, Length, Watcher->Context);
+        PopNoteDisplayCallback(NULL);
         return;
     }
 
@@ -308,93 +331,159 @@ PopCallSettingWatcher(
     MmDetachSession(Watcher->Session, &ApcState);
 }
 
-/*
- * A walk lets go of the lock around every callback, and a callback may take
- * its own registration away. Nothing is unlinked while a walk is under way:
- * a registration that went is only marked, and the last walk to finish frees
- * the marked ones.
- */
+/* Callbacks run one at a time on a system worker, as on Windows 11, so one callback never waits for another. Called with the lock held */
 static
 VOID
-PopEndSettingWalk(VOID)
+PopTellSettingWatcher(
+    _In_ PPOP_SETTING_WATCHER Watcher)
 {
-    PPOP_SETTING_WATCHER Watcher;
-    PLIST_ENTRY Entry, Next;
+    ASSERT(PopSettingLock.Owner == KeGetCurrentThread());
+    ASSERT(!Watcher->UnregisteredItself);
 
-    if (--PopSettingWalks != 0) return;
-
-    for (Entry = PopSettingWatchers.Flink;
-         Entry != &PopSettingWatchers;
-         Entry = Next)
+    if (!Watcher->Pending)
     {
-        Next = Entry->Flink;
-        Watcher = CONTAINING_RECORD(Entry, POP_SETTING_WATCHER, Entry);
+        Watcher->Pending = TRUE;
+        Watcher->Turn = ++PopSettingTurn;
+        InsertTailList(&PopPendingWatchers, &Watcher->PendingEntry);
+    }
 
-        if (!Watcher->Unregistered) continue;
-
-        RemoveEntryList(&Watcher->Entry);
-        PopFreeSettingWatcher(Watcher);
+    if (!PopSettingWorkQueued)
+    {
+        PopSettingWorkQueued = TRUE;
+        ExQueueWorkItem(&PopSettingWork, DelayedWorkQueue);
     }
 }
 
-/* Tells everyone watching one setting what it is worth now */
+/* Tells everyone watching one setting that it changed. Called with the lock held */
 static
 VOID
 PopNotifySettingWatchers(
-    _In_ LPCGUID Setting,
-    _In_reads_bytes_(Length) PVOID Value,
-    _In_ ULONG Length)
+    _In_ LPCGUID Setting)
 {
     PPOP_SETTING_WATCHER Watcher;
     PLIST_ENTRY Entry;
 
-    KeAcquireGuardedMutex(&PopSettingLock);
-    PopSettingWalks++;
+    ASSERT(PopSettingLock.Owner == KeGetCurrentThread());
 
     for (Entry = PopSettingWatchers.Flink;
          Entry != &PopSettingWatchers;
          Entry = Entry->Flink)
     {
         Watcher = CONTAINING_RECORD(Entry, POP_SETTING_WATCHER, Entry);
+        if (IsEqualGUIDAligned(&Watcher->Setting, Setting))
+            PopTellSettingWatcher(Watcher);
+    }
+}
 
-        if (Watcher->Unregistered) continue;
-        if (!IsEqualGUIDAligned(&Watcher->Setting, Setting)) continue;
+static
+VOID
+PopWakeSettingWaiters(VOID)
+{
+    PPOP_SETTING_WAITER Waiter;
 
+    ASSERT(PopSettingLock.Owner == KeGetCurrentThread());
+
+    while (!IsListEmpty(&PopSettingWaiters))
+    {
+        Waiter = CONTAINING_RECORD(RemoveHeadList(&PopSettingWaiters), POP_SETTING_WAITER, Entry);
+        KeSetEvent(&Waiter->CallEnded, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+static
+VOID
+NTAPI
+PopSettingWorker(
+    _In_ PVOID Context)
+{
+    PPOP_SETTING_WATCHER Watcher;
+    PPOP_CACHED_SETTING Cached;
+    ULONG Length;
+
+    UNREFERENCED_PARAMETER(Context);
+    PAGED_CODE();
+
+    KeAcquireGuardedMutex(&PopSettingLock);
+    ASSERT(PopSettingWorkQueued);
+    ASSERT(PopCalledWatcher == NULL);
+
+    while (!IsListEmpty(&PopPendingWatchers))
+    {
+        Watcher = CONTAINING_RECORD(RemoveHeadList(&PopPendingWatchers), POP_SETTING_WATCHER, PendingEntry);
+        ASSERT(Watcher->Pending);
+        Watcher->Pending = FALSE;
+
+        Cached = PopFindCachedSetting(&Watcher->Setting);
+        if (Cached == NULL || Cached->Value[PopPowerSource] == NULL) continue;
+
+        Length = Cached->Length[PopPowerSource];
+        ASSERT(Length <= sizeof(PopCalledValue));
+        RtlCopyMemory(PopCalledValue, Cached->Value[PopPowerSource], Length);
+
+        PopCalledWatcher = Watcher;
+        PopCalledTurn = Watcher->Turn;
+        PopSettingCaller = KeGetCurrentThread();
+        PopWakeSettingWaiters();
         KeReleaseGuardedMutex(&PopSettingLock);
-        PopCallSettingWatcher(Watcher, Setting, Value, Length);
+
+        PopCallSettingWatcher(Watcher, &Watcher->Setting, PopCalledValue, Length);
+
         KeAcquireGuardedMutex(&PopSettingLock);
+        ASSERT(PopCalledWatcher == Watcher);
+        ASSERT(PopSettingCaller == KeGetCurrentThread());
+        PopCalledWatcher = NULL;
+        PopSettingCaller = NULL;
+
+        if (Watcher->UnregisteredItself)
+        {
+            ASSERT(!Watcher->Pending);
+            PopFreeSettingWatcher(Watcher);
+        }
     }
 
-    PopEndSettingWalk();
+    PopSettingWorkQueued = FALSE;
+    PopWakeSettingWaiters();
     KeReleaseGuardedMutex(&PopSettingLock);
 }
 
-/* Copies what a setting is worth on the source in use; the caller frees it */
+/* Lets go of the lock until the worker has ended a call */
 static
-PVOID
-PopCopyCurrentSettingValue(
-    _In_ LPCGUID Setting,
-    _Out_ PULONG Length)
+VOID
+PopWaitForSettingCall(VOID)
 {
-    PPOP_CACHED_SETTING Cached;
-    PVOID Copy = NULL;
+    POP_SETTING_WAITER Waiter;
 
-    *Length = 0;
+    ASSERT(PopSettingLock.Owner == KeGetCurrentThread());
+    ASSERT(PopSettingCaller != KeGetCurrentThread());
+    ASSERT(PopSettingWorkQueued);
 
-    Cached = PopFindCachedSetting(Setting);
-    if (Cached == NULL || Cached->Value[PopPowerSource] == NULL) return NULL;
+    KeInitializeEvent(&Waiter.CallEnded, NotificationEvent, FALSE);
+    InsertTailList(&PopSettingWaiters, &Waiter.Entry);
+    KeReleaseGuardedMutex(&PopSettingLock);
+    KeWaitForSingleObject(&Waiter.CallEnded, Executive, KernelMode, FALSE, NULL);
+    KeAcquireGuardedMutex(&PopSettingLock);
+}
 
-    Copy = ExAllocatePoolWithTag(NonPagedPool,
-                                 Cached->Length[PopPowerSource],
-                                 'vPoP');
-    if (Copy == NULL) return NULL;
+/* Returns when every change made so far has been told. Not for callbacks */
+VOID
+NTAPI
+PopWaitForSettingCalls(VOID)
+{
+    ULONG64 Turn;
 
-    RtlCopyMemory(Copy,
-                  Cached->Value[PopPowerSource],
-                  Cached->Length[PopPowerSource]);
-    *Length = Cached->Length[PopPowerSource];
+    PAGED_CODE();
 
-    return Copy;
+    KeAcquireGuardedMutex(&PopSettingLock);
+    Turn = PopSettingTurn;
+
+    while ((PopCalledWatcher != NULL && PopCalledTurn <= Turn) ||
+           (!IsListEmpty(&PopPendingWatchers) &&
+            CONTAINING_RECORD(PopPendingWatchers.Flink, POP_SETTING_WATCHER, PendingEntry)->Turn <= Turn))
+    {
+        PopWaitForSettingCall();
+    }
+
+    KeReleaseGuardedMutex(&PopSettingLock);
 }
 
 static
@@ -448,39 +537,16 @@ VOID
 PopSwitchPowerSource(
     _In_ SYSTEM_POWER_CONDITION PowerCondition)
 {
-    GUID Settings[POP_MAX_CACHED_POWER_SETTINGS];
-    ULONG Count, Index, Length;
-    PVOID Value;
+    ULONG Index;
 
-    KeAcquireGuardedMutex(&PopSettingLock);
+    ASSERT(PopSettingLock.Owner == KeGetCurrentThread());
 
-    if (PopPowerSource == PowerCondition)
-    {
-        KeReleaseGuardedMutex(&PopSettingLock);
-        return;
-    }
+    if (PopPowerSource == PowerCondition) return;
 
     PopPowerSource = PowerCondition;
 
-    Count = PopCachedSettingCount;
-    for (Index = 0; Index < Count; Index++)
-    {
-        Settings[Index] = PopCachedSettings[Index].Setting;
-    }
-
-    KeReleaseGuardedMutex(&PopSettingLock);
-
-    for (Index = 0; Index < Count; Index++)
-    {
-        KeAcquireGuardedMutex(&PopSettingLock);
-        Value = PopCopyCurrentSettingValue(&Settings[Index], &Length);
-        KeReleaseGuardedMutex(&PopSettingLock);
-
-        if (Value == NULL) continue;
-
-        PopNotifySettingWatchers(&Settings[Index], Value, Length);
-        ExFreePoolWithTag(Value, 'vPoP');
-    }
+    for (Index = 0; Index < PopCachedSettingCount; Index++)
+        PopNotifySettingWatchers(&PopCachedSettings[Index].Setting);
 }
 
 NTSTATUS
@@ -491,7 +557,6 @@ PopSetPowerSettingValue(
     _In_reads_bytes_(ValueLength) PVOID Value,
     _In_ ULONG ValueLength)
 {
-    BOOLEAN Current;
     NTSTATUS Status;
     ULONG Source;
 
@@ -530,12 +595,11 @@ PopSetPowerSettingValue(
                                           Value,
                                           ValueLength);
         }
+        if (NT_SUCCESS(Status))
+            PopSwitchPowerSource((SYSTEM_POWER_CONDITION)Source);
         KeReleaseGuardedMutex(&PopSettingLock);
 
-        if (!NT_SUCCESS(Status)) return Status;
-
-        PopSwitchPowerSource((SYSTEM_POWER_CONDITION)Source);
-        return STATUS_SUCCESS;
+        return Status;
     }
 
     KeAcquireGuardedMutex(&PopSettingLock);
@@ -543,17 +607,13 @@ PopSetPowerSettingValue(
                                   PowerCondition,
                                   Value,
                                   ValueLength);
-    Current = (BOOLEAN)(PowerCondition == PopPowerSource);
-    KeReleaseGuardedMutex(&PopSettingLock);
-
-    if (!NT_SUCCESS(Status)) return Status;
 
     /* A value filed for the source not in use changes nothing anyone sees yet */
-    if (!Current) return STATUS_SUCCESS;
+    if (NT_SUCCESS(Status) && PowerCondition == PopPowerSource)
+        PopNotifySettingWatchers(SettingGuid);
 
-    PopNotifySettingWatchers(SettingGuid, Value, ValueLength);
-
-    return STATUS_SUCCESS;
+    KeReleaseGuardedMutex(&PopSettingLock);
+    return Status;
 }
 
 NTSTATUS
@@ -566,8 +626,6 @@ PoRegisterPowerSettingCallback(
     _Outptr_opt_ PVOID *Handle)
 {
     PPOP_SETTING_WATCHER Watcher;
-    ULONG Length;
-    PVOID Value;
 
     PAGED_CODE();
 
@@ -583,7 +641,8 @@ PoRegisterPowerSettingCallback(
     Watcher->DeviceObject = DeviceObject;
     Watcher->Session = NULL;
     Watcher->SessionId = 0;
-    Watcher->Unregistered = FALSE;
+    Watcher->Pending = FALSE;
+    Watcher->UnregisteredItself = FALSE;
 
     if (MmIsSessionAddress((PVOID)Callback))
     {
@@ -602,24 +661,9 @@ PoRegisterPowerSettingCallback(
 
     InsertTailList(&PopSettingWatchers, &Watcher->Entry);
 
-    /* Whoever starts watching is told at once what the setting is worth */
-    Value = PopCopyCurrentSettingValue(SettingGuid, &Length);
-    if (Value == NULL)
-    {
-        KeReleaseGuardedMutex(&PopSettingLock);
-        return STATUS_SUCCESS;
-    }
-
-    PopSettingWalks++;
+    /* Whoever starts watching is told what the setting is worth */
+    PopTellSettingWatcher(Watcher);
     KeReleaseGuardedMutex(&PopSettingLock);
-
-    PopCallSettingWatcher(Watcher, SettingGuid, Value, Length);
-
-    KeAcquireGuardedMutex(&PopSettingLock);
-    PopEndSettingWalk();
-    KeReleaseGuardedMutex(&PopSettingLock);
-
-    ExFreePoolWithTag(Value, 'vPoP');
 
     return STATUS_SUCCESS;
 }
@@ -650,23 +694,37 @@ PoUnregisterPowerSettingCallback(
         }
     }
 
-    if (Watcher == NULL || Watcher->Unregistered)
+    if (Watcher == NULL)
     {
         KeReleaseGuardedMutex(&PopSettingLock);
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (PopSettingWalks != 0)
+    ASSERT(!Watcher->UnregisteredItself);
+    RemoveEntryList(&Watcher->Entry);
+
+    if (Watcher->Pending)
     {
-        Watcher->Unregistered = TRUE;
-        KeReleaseGuardedMutex(&PopSettingLock);
-        return STATUS_SUCCESS;
+        RemoveEntryList(&Watcher->PendingEntry);
+        Watcher->Pending = FALSE;
     }
 
-    RemoveEntryList(&Watcher->Entry);
-    KeReleaseGuardedMutex(&PopSettingLock);
+    if (PopCalledWatcher == Watcher && PopSettingCaller == KeGetCurrentThread())
+    {
+        /* The worker frees it when the callback has returned */
+        Watcher->UnregisteredItself = TRUE;
+    }
+    else
+    {
+        /* The caller may free what the callback uses */
+        while (PopCalledWatcher == Watcher)
+            PopWaitForSettingCall();
 
-    PopFreeSettingWatcher(Watcher);
+        ASSERT(!Watcher->Pending);
+        PopFreeSettingWatcher(Watcher);
+    }
+
+    KeReleaseGuardedMutex(&PopSettingLock);
     return STATUS_SUCCESS;
 }
 
@@ -745,6 +803,9 @@ PopInitializeEventSupport(VOID)
     PAGED_CODE();
 
     InitializeListHead(&PopSettingWatchers);
+    InitializeListHead(&PopPendingWatchers);
+    ExInitializeWorkItem(&PopSettingWork, PopSettingWorker, NULL);
+    InitializeListHead(&PopSettingWaiters);
     KeInitializeGuardedMutex(&PopSettingLock);
 
     /* FIXME: the energy preference of the power plan in use is not sourced from Windows 11; the middle of the range stands in */
@@ -839,6 +900,7 @@ PoInitSystem(
 
         PopInitializeButtons();
         PopInitializePowerSource();
+        PopInitializeWakeAlarm();
         PopInitializeThermalZones();
         return TRUE;
     }
@@ -1163,7 +1225,7 @@ NtSetThreadExecutionState(
     }
 
     if (NewFlags & ES_DISPLAY_REQUIRED)
-        PopNoteDisplayActivity();
+        PopNoteDisplayActivity(ES_DISPLAY_REQUIRED);
 
     _SEH2_TRY
     {

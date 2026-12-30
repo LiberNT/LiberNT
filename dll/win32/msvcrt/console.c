@@ -647,7 +647,7 @@ int CDECL __conio_common_vcwprintf(unsigned __int64 options, const wchar_t* form
 
 #endif /* _MSVCR_VER>=140 */
 
-#if defined(__REACTOS__) && _MSVCR_VER<=120
+#if defined(__LIBERNT__) && _MSVCR_VER<=120
 static int vcprintf_p_opt_a(const char *format, DWORD options, _locale_t locale, va_list valist)
 {
     printf_arg args_ctx[_ARGMAX+1];

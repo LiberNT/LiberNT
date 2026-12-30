@@ -149,7 +149,8 @@ static void TestRender(HWND Parent, LPCWSTR SubApp, COLORREF Background)
         ok(Found > 0, "%ls: no text was drawn\n", SubApp ? SubApp : L"-");
         if (Found > 0)
         {
-            ok(Colors[Best] == GetSysColor(COLOR_BTNTEXT), "%ls: text 0x%06lx, expected 0x%06lx\n",
+            /* The text is black in every theme and with every system text color. */
+            ok(Colors[Best] == RGB(0, 0, 0), "%ls: text 0x%06lx with the system color 0x%06lx\n",
                SubApp ? SubApp : L"-", Colors[Best], GetSysColor(COLOR_BTNTEXT));
         }
         DeleteObject(Bitmap);
@@ -157,6 +158,20 @@ static void TestRender(HWND Parent, LPCWSTR SubApp, COLORREF Background)
     DeleteDC(Memory);
     ReleaseDC(NULL, Screen);
     DestroyWindow(Bar);
+}
+
+static void TestTextColor(HWND Parent)
+{
+    INT Element = COLOR_BTNTEXT;
+    COLORREF Old = GetSysColor(COLOR_BTNTEXT);
+    COLORREF Color = RGB(18, 86, 154);
+
+    /* FIXME: a run that is stopped here leaves the system text color changed */
+    ok(SetSysColors(1, &Element, &Color), "SetSysColors failed with %lu\n", GetLastError());
+    ok(GetSysColor(COLOR_BTNTEXT) == Color, "text color 0x%06lx\n", GetSysColor(COLOR_BTNTEXT));
+    TestRender(Parent, NULL, RGB(255, 255, 255));
+    TestRender(Parent, L"DarkMode", RGB(28, 28, 28));
+    ok(SetSysColors(1, &Element, &Old), "SetSysColors failed with %lu\n", GetLastError());
 }
 
 static HANDLE ActivateCommonControls6(ULONG_PTR *Cookie)
@@ -220,6 +235,7 @@ START_TEST(StatusBarTheme)
     {
         TestRender(Parent, NULL, RGB(255, 255, 255));
         TestRender(Parent, L"DarkMode", RGB(28, 28, 28));
+        TestTextColor(Parent);
         DestroyWindow(Parent);
     }
     DeactivateActCtx(0, Cookie);

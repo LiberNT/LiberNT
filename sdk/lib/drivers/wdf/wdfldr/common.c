@@ -103,7 +103,7 @@ GetImageName(
     if (!NT_SUCCESS(status))
     {
         __DBGPRINT(("ERROR: GetImageName failed with status 0x%x\n", status));
-        return status;
+        goto clean;
     }
 
     if (pKeyValPartial->Type != REG_SZ &&
@@ -111,6 +111,7 @@ GetImageName(
     {
         status = STATUS_OBJECT_TYPE_MISMATCH;
         __DBGPRINT(("ERROR: GetImageName failed with status 0x%x\n", status));
+        goto clean;
     }
 
     if (pKeyValPartial->DataLength == 0 ||
@@ -118,6 +119,7 @@ GetImageName(
     {
         status = STATUS_INVALID_PARAMETER;
         __DBGPRINT(("ERROR: GetImageName failed with status 0x%x\n", status));
+        goto clean;
     }
 
     path.Buffer = (PWCH)pKeyValPartial->Data;

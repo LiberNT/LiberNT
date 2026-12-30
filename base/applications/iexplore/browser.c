@@ -74,6 +74,155 @@ Compose(char *Url, size_t Size, const char *Scheme, const char *Host, const char
     return 1;
 }
 
+static int
+Append(char *Target, size_t Size, size_t *Used, char Character)
+{
+    if (*Used + 1 >= Size)
+        return 0;
+    Target[(*Used)++] = Character;
+    return 1;
+}
+
+static int
+HexValue(char Character)
+{
+    if (Character >= '0' && Character <= '9')
+        return Character - '0';
+    if (Character >= 'a' && Character <= 'f')
+        return Character - 'a' + 10;
+    if (Character >= 'A' && Character <= 'F')
+        return Character - 'A' + 10;
+    return -1;
+}
+
+static int
+ComposeFileUrl(char *Url, size_t Size, const char *Prefix, const char *Start, const char *End)
+{
+    static const char Hex[] = "0123456789ABCDEF";
+    size_t Used = 0;
+
+    for (; *Prefix; Prefix++)
+    {
+        if (!Append(Url, Size, &Used, *Prefix))
+            return 0;
+    }
+    for (; Start < End; Start++)
+    {
+        unsigned char Character = (unsigned char)*Start;
+
+        if (Character < 0x20 || Character == 0x7F)
+            return 0;
+        if (Character == '\\')
+            Character = '/';
+        if (Character == ' ' || Character == '#' || Character == '%' || Character == '?' || Character > 0x7F)
+        {
+            if (!Append(Url, Size, &Used, '%') || !Append(Url, Size, &Used, Hex[Character >> 4]) ||
+                !Append(Url, Size, &Used, Hex[Character & 15]))
+            {
+                return 0;
+            }
+        }
+        else if (!Append(Url, Size, &Used, (char)Character))
+        {
+            return 0;
+        }
+    }
+    Url[Used] = 0;
+    return 1;
+}
+
+static int
+DecodeFilePath(const char *Url, char *Path, size_t Size)
+{
+    const char *Scan, *End;
+    size_t Used = 0;
+
+    if (!StartsWithNoCase(Url, "file://"))
+        return 0;
+    Scan = Url + 7;
+    End = Scan + strcspn(Scan, "?#");
+    if (StartsWithNoCase(Scan, "localhost/"))
+        Scan += 9;
+    if (*Scan == '/')
+    {
+        Scan++;
+        if (End - Scan < 3 || !isalpha((unsigned char)Scan[0]) || Scan[1] != ':' || Scan[2] != '/')
+            return 0;
+    }
+    else
+    {
+        const char *Slash = memchr(Scan, '/', (size_t)(End - Scan));
+        if (!Slash || Slash == Scan || Slash + 1 == End)
+            return 0;
+        if (Size < 3)
+            return 0;
+        Path[Used++] = '\\';
+        Path[Used++] = '\\';
+    }
+    for (; Scan < End; Scan++)
+    {
+        char Character = *Scan;
+
+        if (Character == '%')
+        {
+            int High = HexValue(Scan[1]), Low = High < 0 ? -1 : HexValue(Scan[2]);
+            if (Low < 0 || (!High && !Low))
+                return 0;
+            Character = (char)(High * 16 + Low);
+            Scan += 2;
+        }
+        if (Character == '/')
+            Character = '\\';
+        if (!Append(Path, Size, &Used, Character))
+            return 0;
+    }
+    Path[Used] = 0;
+    return 1;
+}
+
+int
+BrowserFilePath(const char *Url, char *Path, size_t Size)
+{
+    if (!Path || !Size)
+        return 0;
+    if (!Url || !DecodeFilePath(Url, Path, Size))
+    {
+        Path[0] = 0;
+        return 0;
+    }
+    return 1;
+}
+
+static int
+NormalizeFileUrl(char *Url, size_t Size, const char *Start, size_t Length)
+{
+    char *Path;
+    int Valid;
+
+    if (!Copy(Url, Size, Start, Length))
+        return 0;
+    memcpy(Url, "file:", 5);
+    Path = malloc(Size);
+    Valid = Path && DecodeFilePath(Url, Path, Size);
+    free(Path);
+    if (!Valid)
+        Url[0] = 0;
+    return Valid;
+}
+
+static int
+IsDrivePath(const char *Start, size_t Length)
+{
+    return Length >= 3 && isalpha((unsigned char)Start[0]) && Start[1] == ':' && (Start[2] == '\\' || Start[2] == '/');
+}
+
+static int
+IsUncPath(const char *Start, size_t Length)
+{
+    return Length >= 3 && Start[0] == '\\' && Start[1] == '\\' && Start[2] != '\\' && Start[2] != '/' &&
+           Start[2] != '?' && Start[2] != '.';
+}
+
 int
 BrowserNormalizeUrl(const char *Input, char *Url, size_t Size)
 {
@@ -102,6 +251,11 @@ BrowserNormalizeUrl(const char *Input, char *Url, size_t Size)
     Length = (size_t)(End - Start);
     if (!Length)
         return 0;
+    if (IsDrivePath(Start, Length) && ComposeFileUrl(Url, Size, "file:///", Start, End))
+        return 1;
+    if (IsUncPath(Start, Length) && ComposeFileUrl(Url, Size, "file://", Start + 2, End))
+        return 1;
+    Url[0] = 0;
     for (const char *Scan = Start; Scan < End; Scan++)
     {
         if (isspace((unsigned char)*Scan))
@@ -110,6 +264,8 @@ BrowserNormalizeUrl(const char *Input, char *Url, size_t Size)
 
     if (Length == 11 && StartsWithNoCase(Start, "about:blank"))
         return Copy(Url, Size, "about:blank", 11);
+    if (StartsWithNoCase(Start, "file:"))
+        return NormalizeFileUrl(Url, Size, Start, Length);
     if (StartsWithNoCase(Start, "http://") || StartsWithNoCase(Start, "https://"))
     {
         size_t SchemeLength = tolower((unsigned char)Start[4]) == 's' ? 8 : 7;
@@ -134,7 +290,7 @@ BrowserNormalizeUrl(const char *Input, char *Url, size_t Size)
                     return 0;
             }
         }
-        if (*Start == '/' || *Start == '.')
+        if (*Start == '/' || *Start == '.' || *Start == '\\')
             return 0;
         return Compose(Url, Size, "http://", Start, End);
     }
@@ -575,4 +731,83 @@ BrowserMessagePage(const char *Heading, const char *Detail, size_t *PageLength)
     free(EscapedHeading);
     free(EscapedDetail);
     return Page;
+}
+
+const char *
+BrowserFileType(const char *Path)
+{
+    static const struct
+    {
+        const char *Extension;
+        const char *Type;
+    } Types[] = {
+        { "html", "text/html" },  { "htm", "text/html" },       { "xhtml", "application/xhtml+xml" },
+        { "xht", "application/xhtml+xml" },                      { "txt", "text/plain" },
+        { "log", "text/plain" },  { "ini", "text/plain" },      { "csv", "text/csv" },
+        { "css", "text/css" },    { "js", "text/javascript" },  { "json", "application/json" },
+        { "xml", "text/xml" },    { "png", "image/png" },       { "jpg", "image/jpeg" },
+        { "jpeg", "image/jpeg" }, { "gif", "image/gif" },       { "bmp", "image/bmp" },
+        { "ico", "image/x-icon" }, { "svg", "image/svg+xml" },
+    };
+    const char *Name = Path, *Extension;
+
+    if (!Path)
+        return "application/octet-stream";
+    for (const char *Scan = Path; *Scan; Scan++)
+    {
+        if (*Scan == '\\' || *Scan == '/')
+            Name = Scan + 1;
+    }
+    Extension = strrchr(Name, '.');
+    if (!Extension || !Extension[1])
+        return "application/octet-stream";
+    Extension++;
+    for (size_t Index = 0; Index < sizeof(Types) / sizeof(Types[0]); Index++)
+    {
+        if (strlen(Extension) == strlen(Types[Index].Extension) && StartsWithNoCase(Extension, Types[Index].Extension))
+            return Types[Index].Type;
+    }
+    return "application/octet-stream";
+}
+
+int
+BrowserAllowedTarget(const char *PageUrl, const char *Target)
+{
+    if (!PageUrl || !Target)
+        return 0;
+    if (StartsWithNoCase(Target, "http://") || StartsWithNoCase(Target, "https://"))
+        return 1;
+    return StartsWithNoCase(Target, "file:") && StartsWithNoCase(PageUrl, "file:");
+}
+
+int
+BrowserCommandLineAddress(const char *Tail, char *Address, size_t Size)
+{
+    const char *Start = Tail, *End;
+
+    if (!Address || !Size)
+        return 0;
+    Address[0] = 0;
+    if (!Tail)
+        return 0;
+    for (;;)
+    {
+        while (*Start && isspace((unsigned char)*Start))
+            Start++;
+        if (*Start != '-' && *Start != '/')
+            break;
+        while (*Start && !isspace((unsigned char)*Start))
+            Start++;
+    }
+    End = Start + strlen(Start);
+    while (End > Start && isspace((unsigned char)End[-1]))
+        End--;
+    if (End - Start >= 2 && *Start == '"' && End[-1] == '"')
+    {
+        Start++;
+        End--;
+    }
+    if (Start == End)
+        return 0;
+    return Copy(Address, Size, Start, (size_t)(End - Start));
 }

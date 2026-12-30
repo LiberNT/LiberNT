@@ -386,6 +386,10 @@ ScmInitializeSecurity(VOID)
     if (dwError != ERROR_SUCCESS)
         return dwError;
 
+    dwError = ScmLoadManagerDescriptor();
+    if (dwError != ERROR_SUCCESS)
+        return dwError;
+
     dwError = ScmCreatePipeSD();
     if (dwError != ERROR_SUCCESS)
         return dwError;

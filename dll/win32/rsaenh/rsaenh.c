@@ -2197,9 +2197,14 @@ BOOL WINAPI RSAENH_CPAcquireContext(HCRYPTPROV *phProv, LPSTR pszContainer,
                    DWORD dwFlags, PVTableProvStruc pVTable)
 {
     CHAR szKeyContainerName[MAX_PATH];
+    HMODULE module;
 
     TRACE("(phProv=%p, pszContainer=%s, dwFlags=%08lx, pVTable=%p)\n", phProv,
           debugstr_a(pszContainer), dwFlags, pVTable);
+
+    /* advapi32 frees the provider with each context, and programs open one per random number */
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                       (LPCWSTR)RSAENH_CPAcquireContext, &module);
 
     if (pszContainer && *pszContainer)
     {
@@ -2290,7 +2295,7 @@ BOOL WINAPI RSAENH_CPCreateHash(HCRYPTPROV hProv, ALG_ID Algid, HCRYPTKEY hKey, 
     TRACE("(hProv=%08Ix, Algid=%08x, hKey=%08Ix, dwFlags=%08lx, phHash=%p)\n", hProv, Algid, hKey,
           dwFlags, phHash);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GET_ALG_CLASS(Algid) != ALG_CLASS_HASH && Algid != CALG_SCHANNEL_MASTER_HASH)
     {
         SetLastError(ERROR_NOT_SUPPORTED);
@@ -3274,7 +3279,7 @@ static BOOL import_public_key(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwData
      * available, so only signature verification is possible.
      */
     algID = pBlobHeader->aiKeyAlg;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         const PROV_ENUMALGS_EX *info = get_algid_info(hProv, algID);
 
@@ -3376,7 +3381,11 @@ static BOOL import_symmetric_key(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwD
             *phKey = (HCRYPTKEY)INVALID_HANDLE_VALUE;
             SetLastError(NTE_BAD_DATA);
         }
+#ifdef __LIBERNT__
+        else if ((*phKey = alloc_key(hProv, pBlobHeader->aiKeyAlg, dwFlags & CRYPT_NO_SALT, dwKeyLen << 3, &pCryptKey))
+#else
         else if ((*phKey = alloc_key(hProv, pBlobHeader->aiKeyAlg, 0, dwKeyLen << 3, &pCryptKey))
+#endif
                   != (HCRYPTKEY)INVALID_HANDLE_VALUE && info->dwDefaultLen == 40 && dwKeyLen > info->dwMaxLen / 8)
         {
             pCryptKey->dwEffectiveKeyLen = 40;
@@ -3384,7 +3393,11 @@ static BOOL import_symmetric_key(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwD
     }
     else
     {
+#ifdef __LIBERNT__
+        *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, dwKeyLen<<19 | (dwFlags & CRYPT_NO_SALT), &pCryptKey);
+#else
         *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, dwKeyLen<<19, &pCryptKey);
+#endif
     }
     if (*phKey == (HCRYPTKEY)INVALID_HANDLE_VALUE)
     {
@@ -3468,7 +3481,11 @@ static BOOL import_plaintext_key(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwD
     }
     else
     {
+#ifdef __LIBERNT__
+        *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, *pKeyLen<<19 | (dwFlags & CRYPT_NO_SALT), &pCryptKey);
+#else
         *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, *pKeyLen<<19, &pCryptKey);
+#endif
         if (*phKey == (HCRYPTKEY)INVALID_HANDLE_VALUE)
             return FALSE;
         memcpy(pCryptKey->abKeyValue, pbKeyStream, *pKeyLen);
@@ -3619,7 +3636,7 @@ BOOL WINAPI RSAENH_CPGenKey(HCRYPTPROV hProv, ALG_ID Algid, DWORD dwFlags, HCRYP
                 setup_key(pCryptKey);
                 release_and_install_key(hProv, *phKey,
                                         &pKeyContainer->hSignatureKeyPair,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                                         !(pKeyContainer->dwFlags & CRYPT_VERIFYCONTEXT));
 #else
                                         FALSE);
@@ -3635,7 +3652,7 @@ BOOL WINAPI RSAENH_CPGenKey(HCRYPTPROV hProv, ALG_ID Algid, DWORD dwFlags, HCRYP
                 setup_key(pCryptKey);
                 release_and_install_key(hProv, *phKey,
                                         &pKeyContainer->hKeyExchangeKeyPair,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                                         !(pKeyContainer->dwFlags & CRYPT_VERIFYCONTEXT));
 #else
                                         FALSE);

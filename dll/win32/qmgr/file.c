@@ -216,7 +216,7 @@ static HRESULT hresult_from_http_response(DWORD code)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void update_job_bytes_total(BackgroundCopyJobImpl *job)
 {
     BackgroundCopyFileImpl *file;
@@ -341,7 +341,7 @@ static void CALLBACK progress_callback_http(HINTERNET handle, DWORD_PTR context,
         if (WinHttpQueryHeaders(handle, WINHTTP_QUERY_CONTENT_LENGTH|WINHTTP_QUERY_FLAG_NUMBER,
                                 NULL, &len, &size, NULL))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             EnterCriticalSection(&job->cs);
             file->fileProgress.BytesTotal = len;
             update_job_bytes_total(job);
@@ -360,7 +360,7 @@ static void CALLBACK progress_callback_http(HINTERNET handle, DWORD_PTR context,
     case WINHTTP_CALLBACK_STATUS_REQUEST_ERROR:
     {
         WINHTTP_ASYNC_RESULT *result = (WINHTTP_ASYNC_RESULT *)buf;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         set_remote_file_error(job, file, HRESULT_FROM_WIN32(result->dwError));
 #else
         job->error.code = HRESULT_FROM_WIN32(result->dwError);
@@ -494,7 +494,7 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
         EnterCriticalSection(&job->cs);
         file->fileProgress.BytesTransferred += file->read_size;
         job->jobProgress.BytesTransferred += file->read_size;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         job->transient_since = 0;
 #endif
         LeaveCriticalSection(&job->cs);
@@ -503,7 +503,7 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
     CloseHandle(handle);
 
 done:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret && !FAILED(job->error.code))
     {
         DWORD error = GetLastError();
@@ -513,7 +513,7 @@ done:
     WinHttpCloseHandle(req);
     WinHttpCloseHandle(con);
     WinHttpCloseHandle(ses);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         fail_transfer(job);
 #else
@@ -541,7 +541,7 @@ static DWORD CALLBACK progress_callback_local(LARGE_INTEGER totalSize, LARGE_INT
     file->fileProgress.BytesTotal = totalSize.QuadPart;
     file->fileProgress.BytesTransferred = totalTransferred.QuadPart;
     job->jobProgress.BytesTransferred += diff;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     update_job_bytes_total(job);
 #endif
     LeaveCriticalSection(&job->cs);
@@ -598,7 +598,7 @@ BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job)
     }
 
     EnterCriticalSection(&job->cs);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     job->jobProgress.BytesTransferred -= file->fileProgress.BytesTransferred;
 #endif
     file->fileProgress.BytesTotal = BG_SIZE_UNKNOWN;

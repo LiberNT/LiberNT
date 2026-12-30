@@ -1,0 +1,49 @@
+/*
+ * PROJECT:     LiberNT Sort Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nSORT [/R] [/+n] [/L locale] [/REC characters] [/M kilobytes] [/T [drive:][path]]\n\
+     [[drive:][path]file] [/O [drive:][path]file]\n\
+\n\
+Sorts the lines of a file, or of the standard input, and writes them to the\n\
+standard output or to a file. Lines that differ only in case sort together.\n\
+\n\
+Options:\n\
+    /R[EVERSE]                Sorts from Z to A and from 9 to 0.\n\
+\n\
+    /+n                       Compares the lines from their nth character.\n\
+                              Shorter lines come first.\n\
+\n\
+    /L[OCALE] C               Compares character codes instead of the rules\n\
+                              of the user's language.\n\
+\n\
+    /REC[ORD_MAXIMUM] count   Longest line accepted, 128 to 65535 characters.\n\
+                              4096 is the default.\n\
+\n\
+    /M[EMORY] kilobytes       Memory to use, 160 kilobytes at least.\n\
+\n\
+    /T[EMPORARY] path         Folder for temporary data.\n\
+\n\
+    [drive:][path]file        File to sort. The standard input is sorted\n\
+                              when no file is given.\n\
+\n\
+    /O[UTPUT] file            File that receives the sorted lines.\n\
+\n\
+    /?                        Shows this help.\n"
+    IDS_LONG_RECORD  "Input record exceeds maximum length.  Specify larger maximum.\r\n"
+    IDS_BAD_LOCALE   "Invalid locale.\r\n"
+    IDS_BAD_POSITION "Sort position must be greater than zero.\r\n"
+    IDS_BAD_SWITCH   "Invalid switch.\r\n"
+    IDS_BAD_RECORD   "Record maximum cannot exceed 65535.\r\n"
+    IDS_INPUT_TWICE  "Input file specified two times.\r\n"
+    IDS_NO_MEMORY    "Not enough main memory to complete the sort.\r\n"
+    IDS_LOW_MEMORY   "Warning: the specified memory size is too low and will be adjusted to the minimum.\r\n"
+    IDS_INPUT_FILE   "<input file>"
+END

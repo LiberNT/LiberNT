@@ -199,6 +199,7 @@ PspReportThreadCreation(
 
         RtlZeroMemory(&Info, sizeof(Info));
         Info.Size = sizeof(Info);
+        Info.IsSubsystemProcess = Process->PicoCreated;
         Info.ParentProcessId = Process->InheritedFromUniqueProcessId;
         Info.CreatingThreadId = PsGetCurrentThread()->Cid;
         Info.FileObject = FileObject;
@@ -311,6 +312,8 @@ PspCreateThread(
     InitializeListHead(&Thread->BoostList);
     InitializeListHead(&Thread->DeboostList);
     InitializeListHead(&Thread->AlpcWaitListEntry);
+    InitializeListHead(&Thread->OwnerEntryListHead);
+    InitializeListHead(&Thread->DisownedOwnerEntryListHead);
     KeInitializeSemaphore(&Thread->AlpcWaitSemaphore, 0, 1);
     KeInitializeSpinLock(&Thread->ActiveTimerListLock);
     ExInitializePushLock(&Thread->ThreadLock);
@@ -419,7 +422,15 @@ PspCreateThread(
      * it never executes an instruction the caller did not allow.
      */
     if ((CreateFlags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED) != 0)
+    {
+        /* A creator stopped halfway would leave a thread that was told to end suspended */
+        KeEnterCriticalRegion();
         KeSuspendThread(&Thread->Tcb);
+
+        /* The process may have been ended since the thread went on its list, and that end released the thread only once */
+        if (PspThreadTerminationCommitted(Thread)) KeForceResumeThread(&Thread->Tcb);
+        KeLeaveCriticalRegion();
+    }
 
     /*
      * This reference is what keeps the thread object alive while the thread
@@ -442,6 +453,7 @@ PspCreateThread(
          * dropped: it is started only to run its own termination.
          */
         PspSetCrossThreadFlag(Thread, CT_TERMINATED_BIT);
+        KeForceResumeThread(&Thread->Tcb);
         KeStartThread(&Thread->Tcb);
         KeReadyThread(&Thread->Tcb);
         ObDereferenceObject(Process);
@@ -545,6 +557,85 @@ PsCreateSystemThread(
                            StartContext,
                            NULL,
                            NULL);
+}
+
+NTSTATUS
+NTAPI
+PsCreateSystemThreadEx(
+    _Out_ PHANDLE ThreadHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ HANDLE ProcessHandle,
+    _Out_opt_ PCLIENT_ID ClientId,
+    _In_ PKSTART_ROUTINE StartRoutine,
+    _In_opt_ PVOID StartContext,
+    _In_opt_ PGROUP_AFFINITY GroupAffinity,
+    _In_opt_ PULONG IdealProcessor)
+{
+    PROCESSOR_NUMBER Ideal, Previous;
+    PETHREAD Thread;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (GroupAffinity != NULL &&
+        (GroupAffinity->Mask == 0 ||
+         GroupAffinity->Group >= KeQueryActiveGroupCount() ||
+         (GroupAffinity->Mask & ~KeQueryGroupAffinity(GroupAffinity->Group)) != 0))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (IdealProcessor != NULL && !NT_SUCCESS(KeGetProcessorNumberFromIndex(*IdealProcessor, &Ideal)))
+        return STATUS_INVALID_PARAMETER;
+
+    if (GroupAffinity == NULL && IdealProcessor == NULL)
+    {
+        return PsCreateSystemThread(ThreadHandle,
+                                    DesiredAccess,
+                                    ObjectAttributes,
+                                    ProcessHandle,
+                                    ClientId,
+                                    StartRoutine,
+                                    StartContext);
+    }
+
+    /* The thread is held until it is placed, so it never runs anywhere else first */
+    Status = PspCreateThread(ThreadHandle,
+                             DesiredAccess,
+                             ObjectAttributes,
+                             ProcessHandle,
+                             (ProcessHandle == NULL) ? PsInitialSystemProcess : NULL,
+                             ClientId,
+                             NULL,
+                             NULL,
+                             NULL,
+                             THREAD_CREATE_FLAGS_CREATE_SUSPENDED,
+                             StartRoutine,
+                             StartContext,
+                             NULL,
+                             NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ObReferenceObjectByHandle(*ThreadHandle,
+                                       0,
+                                       PsThreadType,
+                                       KernelMode,
+                                       (PVOID *)&Thread,
+                                       NULL);
+    ASSERT(NT_SUCCESS(Status));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (GroupAffinity != NULL)
+        KeSetGroupAffinityThread(&Thread->Tcb, GroupAffinity->Group, GroupAffinity->Mask);
+    if (IdealProcessor != NULL)
+        KeSetIdealProcessorThreadEx(&Thread->Tcb, &Ideal, &Previous);
+
+    PsResumeThread(Thread, NULL);
+    ObDereferenceObject(Thread);
+    return STATUS_SUCCESS;
 }
 
 #ifdef _WIN64
@@ -750,7 +841,7 @@ PspCreateWow64ThreadState(
     ObDereferenceObject(Process);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Status = PspAllocateUserStack(ProcessHandle, MAXLONG, Reserve, Commit, 0, Wow64InitialTeb);
+    Status = PspAllocateUserStack(ProcessHandle, MAXLONG, Reserve, Commit, MM_WOW64_STACK_GUARD_PAGES * PAGE_SIZE, Wow64InitialTeb);
     if (!NT_SUCCESS(Status)) return Status;
 
     Status = PspCreateWow64CpuArea(ProcessHandle,

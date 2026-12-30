@@ -136,6 +136,7 @@ DxgkContextSyncCoreAdmitFenceValues(
     _In_reads_opt_(ObjectCount) PDXGK_CONTEXT_SYNC_CORE_OBJECT Objects,
     _In_ ULONG ObjectCount,
     _In_ ULONG SignalFlags,
+    _In_ UINT64 FenceValue,
     _In_reads_opt_(ObjectCount) CONST UINT64 *FenceValueArray);
 
 VOID

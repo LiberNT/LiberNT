@@ -1,0 +1,49 @@
+; PROJECT:     LiberNT Tegra I2C driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Tegra I2C driver installation file
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%ProviderName%
+CatalogFile=tegrai2c.cat
+DriverVer=12/16/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%ManufacturerName%=NvidiaMfg,NTARM
+
+[NvidiaMfg.NTARM]
+%TEGRAI2C.DeviceDesc%=TEGRAI2C_Inst,ACPI\NVDA0101
+
+[TEGRAI2C_Inst.NT]
+CopyFiles=TEGRAI2C_CopyFiles.NT
+
+[TEGRAI2C_CopyFiles.NT]
+tegrai2c.sys
+
+[TEGRAI2C_Inst.NT.Services]
+AddService=tegrai2c,0x00000002,TEGRAI2C_Service_Inst
+
+[TEGRAI2C_Service_Inst]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\tegrai2c.sys
+LoadOrderGroup=Extended Base
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+tegrai2c.sys=1
+
+[Strings]
+ProviderName="LiberNT"
+ManufacturerName="NVIDIA"
+DiskName="Tegra I2C Driver Disk"
+TEGRAI2C.DeviceDesc="Tegra I2C controller"

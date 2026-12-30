@@ -130,6 +130,83 @@ CheckDirectorySecurity__(
     ObCloseHandle(DirectoryHandle, KernelMode);
 }
 
+static
+VOID
+TestForceAccessCheck(VOID)
+{
+    static UNICODE_STRING EventName = RTL_CONSTANT_STRING(L"\\BaseNamedObjects\\KmtestObForceAccessCheck");
+    SECURITY_DESCRIPTOR SecurityDescriptor;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE EventHandle;
+    HANDLE Handle;
+    PKEVENT Event;
+    ACL EmptyDacl;
+    NTSTATUS Status;
+
+    Status = RtlCreateSecurityDescriptor(&SecurityDescriptor, SECURITY_DESCRIPTOR_REVISION);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = RtlCreateAcl(&EmptyDacl, sizeof(EmptyDacl), ACL_REVISION);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = RtlSetDaclSecurityDescriptor(&SecurityDescriptor, TRUE, &EmptyDacl, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    InitializeObjectAttributes(&ObjectAttributes, &EventName, OBJ_KERNEL_HANDLE, NULL, &SecurityDescriptor);
+    Status = ZwCreateEvent(&EventHandle, EVENT_ALL_ACCESS, &ObjectAttributes, NotificationEvent, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    InitializeObjectAttributes(&ObjectAttributes, &EventName, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Handle = KmtInvalidPointer;
+    Status = ZwOpenEvent(&Handle, EVENT_MODIFY_STATE, &ObjectAttributes);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = ObReferenceObjectByHandle(Handle, EVENT_MODIFY_STATE, *ExEventObjectType, KernelMode,
+                                           (PVOID *)&Event, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+            ObDereferenceObject(Event);
+        ObCloseHandle(Handle, KernelMode);
+    }
+
+    InitializeObjectAttributes(&ObjectAttributes, &EventName, OBJ_KERNEL_HANDLE | OBJ_FORCE_ACCESS_CHECK, NULL, NULL);
+    Handle = KmtInvalidPointer;
+    Status = ZwOpenEvent(&Handle, EVENT_MODIFY_STATE, &ObjectAttributes);
+    ok_eq_hex(Status, STATUS_ACCESS_DENIED);
+    if (NT_SUCCESS(Status))
+        ObCloseHandle(Handle, KernelMode);
+
+    Status = ObReferenceObjectByHandle(EventHandle, 0, *ExEventObjectType, KernelMode, (PVOID *)&Event, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Handle = KmtInvalidPointer;
+        Status = ObOpenObjectByPointer(Event, OBJ_KERNEL_HANDLE, NULL, EVENT_MODIFY_STATE, *ExEventObjectType,
+                                       KernelMode, &Handle);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+            ObCloseHandle(Handle, KernelMode);
+
+        Handle = KmtInvalidPointer;
+        Status = ObOpenObjectByPointer(Event, OBJ_KERNEL_HANDLE | OBJ_FORCE_ACCESS_CHECK, NULL, EVENT_MODIFY_STATE,
+                                       *ExEventObjectType, KernelMode, &Handle);
+        ok_eq_hex(Status, STATUS_ACCESS_DENIED);
+        if (NT_SUCCESS(Status))
+            ObCloseHandle(Handle, KernelMode);
+
+        ObDereferenceObject(Event);
+    }
+
+    Status = ObReferenceObjectByHandle(EventHandle, EVENT_MODIFY_STATE, *ExEventObjectType, KernelMode,
+                                       (PVOID *)&Event, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        ObDereferenceObject(Event);
+
+    ZwClose(EventHandle);
+}
+
 START_TEST(ObSecurity)
 {
     NTSTATUS Status;
@@ -255,4 +332,6 @@ START_TEST(ObSecurity)
     CheckDirectorySecurity(L"\\ObjectTypes",
                            2, ACCESS_ALLOWED_ACE_TYPE, 0, SeExports->SeLocalSystemSid, DIRECTORY_ALL_ACCESS,
                               ACCESS_ALLOWED_ACE_TYPE, 0, SeExports->SeAliasAdminsSid, DIRECTORY_GENERIC_READ);
+
+    TestForceAccessCheck();
 }

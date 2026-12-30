@@ -432,6 +432,11 @@ co_IntCallWindowProc(WNDPROC Proc,
    {
       ERR("Error Callback to User space Status %lx Message %d\n",Status,Message);
       UserEnterCo();
+      IntRestoreTebWndCallback (Wnd, pWnd, pActCtx);
+      if (lParamBufferSize != -1)
+      {
+         IntCbFreeMemory(Arguments);
+      }
       return 0;
    }
 
@@ -767,6 +772,7 @@ co_IntCallHookProc(INT HookId,
    Common->lParamSize = lParamSize;
    if (ModuleName->Buffer && ModuleName->Length)
    {
+      ASSERT(ModuleName->Length < sizeof(Common->ModuleName));
       RtlCopyMemory(&Common->ModuleName, ModuleName->Buffer, ModuleName->Length);
       // If ModuleName->Buffer NULL while in destroy,
       //    this will make User32:Hook.c complain about not loading the library module.
@@ -1497,6 +1503,36 @@ co_ClientImmLoadLayout(
     _SEH2_END;
 
     return ret;
+}
+
+INT
+APIENTRY
+co_IntCallDelegateProc(
+    _In_ PVOID Proc,
+    _In_ const MSG *Msg,
+    _In_opt_ PVOID Context)
+{
+    DELEGATEPROC_CALLBACK_ARGUMENTS Common;
+    PVOID ResultPointer = NULL;
+    ULONG ResultLength = 0;
+    NTSTATUS Status;
+    INT Result = 0;
+
+    RtlZeroMemory(&Common, sizeof(Common));
+    Common.Proc = Proc;
+    Common.Context = Context;
+    Common.Msg = *Msg;
+
+    UserLeaveCo();
+    Status = KeUserModeCallback(USER32_CALLBACK_DELEGATEPROC, &Common, sizeof(Common), &ResultPointer, &ResultLength);
+    UserEnterCo();
+
+    if (!NT_SUCCESS(Status) || !ResultPointer || ResultLength != sizeof(Result) ||
+        !NT_SUCCESS(IntCaptureCallbackResult(&Result, ResultPointer, sizeof(Result))))
+    {
+        return 0;
+    }
+    return Result;
 }
 
 BOOL

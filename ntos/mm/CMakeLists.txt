@@ -24,8 +24,8 @@ add_library(nvs_neutral STATIC ${NVS_CORE_SOURCES} ${NVS_NT_SOURCES} ${NVS_ARCH_
 target_compile_definitions(nvs_neutral PRIVATE CONFIG_SMP)
 
 target_include_directories(nvs_neutral PRIVATE
-    ${REACTOS_SOURCE_DIR}/sdk/lib/apisets
-    ${REACTOS_SOURCE_DIR}/ntos
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/apisets
+    ${LIBERNT_SOURCE_DIR}/ntos
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 add_dependencies(nvs_neutral bugcodes xdk)

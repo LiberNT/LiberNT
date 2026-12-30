@@ -19,7 +19,7 @@
 
 #include <stdarg.h>
 #define WINSCARDAPI
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WINSCARDDATA
 #endif
 #include "windef.h"
@@ -28,14 +28,14 @@
 #include "winternl.h"
 
 #include "wine/debug.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "wine/unixlib.h"
 #endif
 #include "unixlib.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(winscard);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 LONG ScardBackendCall( ULONG func, void *params );
 #define UNIX_CALL( func, params ) ScardBackendCall( unix_ ## func, params )
 #else
@@ -196,7 +196,7 @@ LONG WINAPI SCardIsValidContext( SCARDCONTEXT context )
     return ret;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 LONG WINAPI SCardListCardsA( SCARDCONTEXT context, const BYTE *atr, const GUID *interfaces, DWORD interface_count,
                              char *cards, DWORD *cards_len )
 {
@@ -591,7 +591,7 @@ static LONG map_states_inA( const SCARD_READERSTATEA *src, struct reader_state *
     {
         if (src[i].szReader && ansi_to_utf8( src[i].szReader, (char **)&dst[i].reader ) < 0)
             return SCARD_E_NO_MEMORY;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         dst[i].current_state = src[i].dwCurrentState;
         dst[i].userdata = (ULONG_PTR)src[i].pvUserData;
 #endif
@@ -658,7 +658,7 @@ static LONG map_states_inW( SCARD_READERSTATEW *src, struct reader_state *dst, D
     {
         if (src[i].szReader && utf16_to_utf8( src[i].szReader, (char **)&dst[i].reader ) < 0)
             return SCARD_E_NO_MEMORY;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         dst[i].current_state = src[i].dwCurrentState;
         dst[i].userdata = (ULONG_PTR)src[i].pvUserData;
 #endif
@@ -907,7 +907,7 @@ LONG WINAPI SCardTransmit( SCARDHANDLE connect, const SCARD_IO_REQUEST *send, co
         }
         *recv_buflen = recv_buflen64;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (ret == SCARD_E_INSUFFICIENT_BUFFER)
     {
         *recv_buflen = recv_buflen64;
@@ -998,7 +998,7 @@ BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, void *reserved )
     {
     case DLL_PROCESS_ATTACH:
         DisableThreadLibraryCalls( hinst );
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         if (__wine_init_unix_call()) ERR( "no pcsclite support, expect problems\n" );
 #endif
 

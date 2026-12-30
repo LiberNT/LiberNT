@@ -4,7 +4,7 @@
 #include <windows.h>
 
 #define STANDALONE
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <oleauto.h>
 #endif
 #include "wine/test.h"

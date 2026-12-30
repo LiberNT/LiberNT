@@ -1,27 +1,8 @@
 /*
- *  ReactOS kernel
- *  Copyright (C) 2006 ReactOS Team
- *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License as published by
- *  the Free Software Foundation; either version 2 of the License, or
- *  (at your option) any later version.
- *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *  GNU General Public License for more details.
- *
- *  You should have received a copy of the GNU General Public License along
- *  with this program; if not, write to the Free Software Foundation, Inc.,
- *  51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
- */
-/*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            dll/win32/userenv/gpolicy.c
- * PURPOSE:         Group policy functions
- * PROGRAMMER:      Thomas Weidenmueller <w3seek@reactos.com>
+ * PROJECT:     LiberNT User Environment
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Group Policy notifications, refresh and critical sections
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "precomp.h"
@@ -29,574 +10,272 @@
 #define NDEBUG
 #include <debug.h>
 
-typedef struct _GP_NOTIFY
+typedef struct _GP_NOTIFICATION
 {
-    struct _GP_NOTIFY *Next;
-    HANDLE hEvent;
-    BOOL bMachine;
-} GP_NOTIFY, *PGP_NOTIFY;
+    struct _GP_NOTIFICATION *Next;
+    HANDLE Event;
+    BOOL Machine;
+} GP_NOTIFICATION, *PGP_NOTIFICATION;
 
-typedef enum
+typedef struct _GP_SECTION
 {
-    gpaUpdate = 0,
-    gpaTerminate
-} GP_ACTION;
+    HANDLE Mutex;
+    HANDLE Entered;
+    HANDLE Leave;
+    HANDLE Owner;
+    DWORD Wait;
+} GP_SECTION, *PGP_SECTION;
 
-static const WCHAR szLocalGPApplied[] = L"userenv: User Group Policy has been applied";
-static const WCHAR szLocalGPMutex[] = L"userenv: user policy mutex";
-static const WCHAR szLocalGPRefreshEvent[] = L"userenv: user policy refresh event";
-static const WCHAR szLocalGPForceRefreshEvent[] = L"userenv: user policy force refresh event";
-static const WCHAR szLocalGPDoneEvent[] = L"userenv: User Policy Foreground Done Event";
-static const WCHAR szMachineGPApplied[] = L"Global\\userenv: Machine Group Policy has been applied";
-static const WCHAR szMachineGPMutex[] = L"Global\\userenv: machine policy mutex";
-static const WCHAR szMachineGPRefreshEvent[] = L"Global\\userenv: machine policy refresh event";
-static const WCHAR szMachineGPForceRefreshEvent[] = L"Global\\userenv: machine policy force refresh event";
-static const WCHAR szMachineGPDoneEvent[] = L"Global\\userenv: Machine Policy Foreground Done Event";
-
-static CRITICAL_SECTION GPNotifyLock;
-static PGP_NOTIFY NotificationList = NULL;
-static GP_ACTION GPNotificationAction = gpaUpdate;
-static HANDLE hNotificationThread = NULL;
-static HANDLE hNotificationThreadEvent = NULL;
-static HANDLE hLocalGPAppliedEvent = NULL;
-static HANDLE hMachineGPAppliedEvent = NULL;
+static CRITICAL_SECTION NotificationLock;
+static PGP_NOTIFICATION Notifications;
 
 VOID
 InitializeGPNotifications(VOID)
 {
-    InitializeCriticalSection(&GPNotifyLock);
+    InitializeCriticalSection(&NotificationLock);
+    Notifications = NULL;
 }
 
 VOID
 UninitializeGPNotifications(VOID)
 {
-    EnterCriticalSection(&GPNotifyLock);
+    PGP_NOTIFICATION Notification;
 
-    /* rundown the notification thread */
-    if (hNotificationThread != NULL)
+    EnterCriticalSection(&NotificationLock);
+    while (Notifications != NULL)
     {
-        ASSERT(hNotificationThreadEvent != NULL);
-
-        /* notify the thread */
-        GPNotificationAction = gpaTerminate;
-        SetEvent(hNotificationThreadEvent);
-
-        LeaveCriticalSection(&GPNotifyLock);
-
-        /* wait for the thread to terminate itself */
-        WaitForSingleObject(hNotificationThread,
-                            INFINITE);
-
-        EnterCriticalSection(&GPNotifyLock);
-
-        if (hNotificationThread != NULL)
-        {
-            /* the handle should be closed by the thread,
-               just in case that didn't happen for an unknown reason */
-            CloseHandle(hNotificationThread);
-            hNotificationThread = NULL;
-        }
+        Notification = Notifications;
+        Notifications = Notification->Next;
+        LocalFree(Notification);
     }
-
-    if (hNotificationThreadEvent != NULL)
-    {
-        CloseHandle(hNotificationThreadEvent);
-        hNotificationThreadEvent = NULL;
-    }
-
-    LeaveCriticalSection(&GPNotifyLock);
-
-    DeleteCriticalSection(&GPNotifyLock);
-}
-
-static
-VOID
-NotifyGPEvents(IN BOOL bMachine)
-{
-    PGP_NOTIFY Notify = NotificationList;
-
-    while (Notify != NULL)
-    {
-        if (Notify->bMachine == bMachine)
-        {
-            SetEvent(Notify->hEvent);
-        }
-
-        Notify = Notify->Next;
-    }
-}
-
-static
-DWORD
-WINAPI
-GPNotificationThreadProc(IN LPVOID lpParameter)
-{
-    HMODULE hModule;
-    DWORD WaitResult, WaitCount;
-    HANDLE WaitHandles[3];
-
-    /* reference the library so we don't screw up if the application
-       causes the DLL to unload while this thread is still running */
-    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                           (LPCWSTR)hInstance,
-                           &hModule))
-    {
-        ASSERT(hModule == hInstance);
-
-        EnterCriticalSection(&GPNotifyLock);
-
-        ASSERT(hNotificationThreadEvent != NULL);
-        WaitHandles[0] = hNotificationThreadEvent;
-        for (;;)
-        {
-            ASSERT(hMachineGPAppliedEvent != NULL);
-
-            if (NotificationList == NULL)
-                break;
-
-            WaitCount = 2;
-            WaitHandles[1] = hMachineGPAppliedEvent;
-
-            if (hLocalGPAppliedEvent != NULL)
-            {
-                WaitHandles[2] = hLocalGPAppliedEvent;
-                WaitCount++;
-            }
-
-            LeaveCriticalSection(&GPNotifyLock);
-
-            WaitResult = WaitForMultipleObjects(WaitCount,
-                                                WaitHandles,
-                                                FALSE,
-                                                INFINITE);
-
-            EnterCriticalSection(&GPNotifyLock);
-
-            if (WaitResult != WAIT_FAILED)
-            {
-                if (WaitResult == WAIT_OBJECT_0)
-                {
-                    ResetEvent(hNotificationThreadEvent);
-
-                    if (GPNotificationAction == gpaTerminate)
-                    {
-                        /* terminate the thread */
-                        break;
-                    }
-                }
-                else if (WaitResult == WAIT_OBJECT_0 + 1 || WaitResult == WAIT_OBJECT_0 + 2)
-                {
-                    /* group policies have been applied */
-                    if (NotificationList != NULL)
-                    {
-                        NotifyGPEvents((WaitResult == WAIT_OBJECT_0 + 1));
-                    }
-                }
-                else if (WaitResult == WAIT_ABANDONED_0 + 2)
-                {
-                    /* In case the local group policies event was abandoned, keep watching!
-                       But close the handle as it's no longer of any use. */
-                    if (hLocalGPAppliedEvent != NULL)
-                    {
-                        CloseHandle(hLocalGPAppliedEvent);
-                        hLocalGPAppliedEvent = NULL;
-                    }
-                }
-                else if (WaitResult == WAIT_ABANDONED_0 || WaitResult == WAIT_ABANDONED_0 + 1)
-                {
-                    /* terminate the thread if the machine group policies event was abandoned
-                       or for some reason the rundown event got abandoned. */
-                    break;
-                }
-                else
-                {
-                    DPRINT("Unexpected wait result watching the group policy events: 0x%x\n", WaitResult);
-                    ASSERT(FALSE);
-                    break;
-                }
-
-                if (NotificationList == NULL)
-                    break;
-            }
-            else
-                break;
-
-        }
-
-        /* cleanup handles no longer used */
-        ASSERT(hNotificationThread != NULL);
-        ASSERT(hNotificationThreadEvent != NULL);
-
-        CloseHandle(hNotificationThread);
-        CloseHandle(hNotificationThreadEvent);
-        hNotificationThread = NULL;
-        hNotificationThreadEvent = NULL;
-
-        if (hLocalGPAppliedEvent != NULL)
-        {
-            CloseHandle(hLocalGPAppliedEvent);
-            hLocalGPAppliedEvent = NULL;
-        }
-        if (hMachineGPAppliedEvent != NULL)
-        {
-            CloseHandle(hMachineGPAppliedEvent);
-            hMachineGPAppliedEvent = NULL;
-        }
-
-        LeaveCriticalSection(&GPNotifyLock);
-
-        /* dereference the library and exit */
-        FreeLibraryAndExitThread(hModule,
-                                 0);
-    }
-    else
-    {
-        DPRINT1("Referencing the library failed!\n");
-    }
-
-    return 1;
-}
-
-static
-HANDLE
-CreateGPEvent(IN BOOL bMachine,
-              IN PSECURITY_DESCRIPTOR lpSecurityDescriptor)
-{
-    HANDLE hEvent;
-    SECURITY_ATTRIBUTES SecurityAttributes;
-
-    SecurityAttributes.nLength = sizeof(SECURITY_ATTRIBUTES);
-    SecurityAttributes.lpSecurityDescriptor = lpSecurityDescriptor;
-    SecurityAttributes.bInheritHandle = FALSE;
-
-    hEvent = CreateEventW(&SecurityAttributes,
-                          TRUE,
-                          FALSE,
-                          (bMachine ? szMachineGPApplied : szLocalGPApplied));
-
-    return hEvent;
+    LeaveCriticalSection(&NotificationLock);
+    DeleteCriticalSection(&NotificationLock);
 }
 
 BOOL
 WINAPI
-RegisterGPNotification(IN HANDLE hEvent,
-                       IN BOOL bMachine)
+RegisterGPNotification(
+    _In_ HANDLE hEvent,
+    _In_ BOOL bMachine)
 {
-    PGP_NOTIFY Notify;
-    PSECURITY_DESCRIPTOR lpSecurityDescriptor = NULL;
-    BOOL Ret = FALSE;
+    PGP_NOTIFICATION Notification;
 
-    EnterCriticalSection(&GPNotifyLock);
+    Notification = LocalAlloc(LMEM_FIXED, sizeof(*Notification));
+    if (Notification == NULL)
+        return FALSE;
+    Notification->Event = hEvent;
+    Notification->Machine = bMachine;
 
-    /* create the thread notification event */
-    if (hNotificationThreadEvent == NULL)
-    {
-        hNotificationThreadEvent = CreateEvent(NULL,
-                                               TRUE,
-                                               FALSE,
-                                               NULL);
-        if (hNotificationThreadEvent == NULL)
-        {
-            goto Cleanup;
-        }
-    }
-
-    /* create or open the machine group policy event */
-    if (hMachineGPAppliedEvent == NULL)
-    {
-        lpSecurityDescriptor = CreateDefaultSecurityDescriptor();
-        if (lpSecurityDescriptor == NULL)
-        {
-            goto Cleanup;
-        }
-
-        hMachineGPAppliedEvent = CreateGPEvent(TRUE,
-                                               lpSecurityDescriptor);
-        if (hMachineGPAppliedEvent == NULL)
-        {
-            goto Cleanup;
-        }
-    }
-
-    /* create or open the local group policy event only if necessary */
-    if (!bMachine && hLocalGPAppliedEvent == NULL)
-    {
-        if (lpSecurityDescriptor == NULL)
-        {
-            lpSecurityDescriptor = CreateDefaultSecurityDescriptor();
-            if (lpSecurityDescriptor == NULL)
-            {
-                goto Cleanup;
-            }
-        }
-
-        hLocalGPAppliedEvent = CreateGPEvent(FALSE,
-                                             lpSecurityDescriptor);
-        if (hLocalGPAppliedEvent == NULL)
-        {
-            goto Cleanup;
-        }
-    }
-
-    if (hNotificationThread == NULL)
-    {
-        hNotificationThread = CreateThread(NULL,
-                                           0,
-                                           GPNotificationThreadProc,
-                                           NULL,
-                                           0,
-                                           NULL);
-    }
-
-    if (hNotificationThread != NULL)
-    {
-        Notify = (PGP_NOTIFY)LocalAlloc(LMEM_FIXED,
-                                        sizeof(GP_NOTIFY));
-        if (Notify != NULL)
-        {
-            /* add the item to the beginning of the list */
-            Notify->Next = NotificationList;
-            Notify->hEvent = hEvent;
-            Notify->bMachine = bMachine;
-
-            NotificationList = Notify;
-
-            /* notify the thread */
-            GPNotificationAction = gpaUpdate;
-            SetEvent(hNotificationThreadEvent);
-
-            Ret = TRUE;
-        }
-    }
-
-Cleanup:
-    LeaveCriticalSection(&GPNotifyLock);
-
-    if (lpSecurityDescriptor != NULL)
-    {
-        LocalFree((HLOCAL)lpSecurityDescriptor);
-    }
-
-    /* NOTE: don't delete the events or close the handles created */
-
-    return Ret;
+    /* TODO: signal the registered events when the Group Policy service applies a policy */
+    EnterCriticalSection(&NotificationLock);
+    Notification->Next = Notifications;
+    Notifications = Notification;
+    LeaveCriticalSection(&NotificationLock);
+    return TRUE;
 }
 
 BOOL
 WINAPI
-UnregisterGPNotification(IN HANDLE hEvent)
+UnregisterGPNotification(
+    _In_ HANDLE hEvent)
 {
-    PGP_NOTIFY Notify = NULL, *NotifyLink;
-    BOOL Ret = FALSE;
+    PGP_NOTIFICATION Notification = NULL, *Link;
 
-    EnterCriticalSection(&GPNotifyLock);
-
-    Notify = NotificationList;
-    NotifyLink = &NotificationList;
-
-    while (Notify != NULL)
+    EnterCriticalSection(&NotificationLock);
+    for (Link = &Notifications; *Link != NULL; Link = &(*Link)->Next)
     {
-        if (Notify->hEvent == hEvent)
+        if ((*Link)->Event == hEvent)
         {
-            /* remove and free the item */
-            *NotifyLink = Notify->Next;
-            LocalFree((HLOCAL)Notify);
-
-            /* notify the thread */
-            if (hNotificationThread != NULL &&
-                hNotificationThreadEvent != NULL)
-            {
-                GPNotificationAction = gpaUpdate;
-                SetEvent(hNotificationThreadEvent);
-            }
-
-            Ret = TRUE;
+            Notification = *Link;
+            *Link = Notification->Next;
             break;
         }
-
-        NotifyLink = &Notify->Next;
-        Notify = Notify->Next;
     }
+    LeaveCriticalSection(&NotificationLock);
 
-    LeaveCriticalSection(&GPNotifyLock);
-
-    return Ret;
+    if (Notification == NULL)
+        return FALSE;
+    LocalFree(Notification);
+    return TRUE;
 }
 
 BOOL
 WINAPI
-RefreshPolicy(IN BOOL bMachine)
+RefreshPolicy(
+    _In_ BOOL bMachine)
 {
-    HANDLE hEvent;
-    BOOL Ret = TRUE;
-
-    hEvent = OpenEventW(EVENT_MODIFY_STATE,
-                        FALSE,
-                        (bMachine ? szMachineGPRefreshEvent : szLocalGPRefreshEvent));
-    if (hEvent != NULL)
-    {
-        Ret = SetEvent(hEvent);
-        CloseHandle(hEvent);
-    }
-
-    /* return TRUE even if the mutex doesn't exist! */
-    return Ret;
+    /* TODO: ask the Group Policy service to apply the policy now */
+    return TRUE;
 }
 
 BOOL
 WINAPI
-RefreshPolicyEx(IN BOOL bMachine,
-                IN DWORD dwOptions)
+RefreshPolicyEx(
+    _In_ BOOL bMachine,
+    _In_ DWORD dwOptions)
 {
     if (dwOptions & ~RP_FORCE)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-
-    if (dwOptions & RP_FORCE)
-    {
-        HANDLE hEvent;
-        BOOL Ret = TRUE;
-
-        hEvent = OpenEventW(EVENT_MODIFY_STATE,
-                            FALSE,
-                            (bMachine ? szMachineGPForceRefreshEvent : szLocalGPForceRefreshEvent));
-        if (hEvent != NULL)
-        {
-            Ret = SetEvent(hEvent);
-            CloseHandle(hEvent);
-        }
-
-        /* return TRUE even if the mutex doesn't exist! */
-        return Ret;
-    }
-    else
-    {
-        return RefreshPolicy(bMachine);
-    }
+    return RefreshPolicy(bMachine);
 }
 
+static
+DWORD
+WINAPI
+CriticalPolicySectionOwner(
+    _In_ LPVOID Parameter)
+{
+    PGP_SECTION Section = Parameter;
+    DWORD Wait;
+
+    ASSERT(Section->Mutex != NULL);
+    ASSERT(Section->Entered != NULL);
+    ASSERT(Section->Leave != NULL);
+    Wait = WaitForSingleObject(Section->Mutex, 600000);
+    Section->Wait = Wait;
+    SetEvent(Section->Entered);
+    if (Wait != WAIT_OBJECT_0 && Wait != WAIT_ABANDONED)
+        return 0;
+
+    WaitForSingleObject(Section->Leave, INFINITE);
+    ReleaseMutex(Section->Mutex);
+    return 0;
+}
+
+static
+VOID
+FreeCriticalPolicySection(
+    _In_ PGP_SECTION Section)
+{
+    if (Section->Owner != NULL)
+    {
+        SetEvent(Section->Leave);
+        WaitForSingleObject(Section->Owner, INFINITE);
+        CloseHandle(Section->Owner);
+    }
+    if (Section->Leave != NULL)
+        CloseHandle(Section->Leave);
+    if (Section->Entered != NULL)
+        CloseHandle(Section->Entered);
+    if (Section->Mutex != NULL)
+        CloseHandle(Section->Mutex);
+    LocalFree(Section);
+}
+
+/* TODO: the Group Policy service holds the section; an owner thread per entry stands in for it */
 HANDLE
 WINAPI
-EnterCriticalPolicySection(IN BOOL bMachine)
+EnterCriticalPolicySection(
+    _In_ BOOL bMachine)
 {
-    SECURITY_ATTRIBUTES SecurityAttributes;
-    PSECURITY_DESCRIPTOR lpSecurityDescriptor;
-    HANDLE hSection;
+    SECURITY_ATTRIBUTES Attributes;
+    PSECURITY_DESCRIPTOR Descriptor;
+    PGP_SECTION Section;
+    DWORD Error;
 
-    /* create or open the mutex */
-    lpSecurityDescriptor = CreateDefaultSecurityDescriptor();
-    if (lpSecurityDescriptor != NULL)
+    Section = LocalAlloc(LPTR, sizeof(*Section));
+    if (Section == NULL)
+        return NULL;
+
+    Descriptor = CreateDefaultSecurityDescriptor();
+    if (Descriptor != NULL)
     {
-        SecurityAttributes.nLength = sizeof(SECURITY_ATTRIBUTES);
-        SecurityAttributes.lpSecurityDescriptor = lpSecurityDescriptor;
-        SecurityAttributes.bInheritHandle = FALSE;
-
-        hSection = CreateMutexW(&SecurityAttributes,
-                                FALSE,
-                                (bMachine ? szMachineGPMutex : szLocalGPMutex));
-
-        LocalFree((HLOCAL)lpSecurityDescriptor);
-
-        if (hSection != NULL)
-        {
-            /* wait up to 10 minutes */
-            if (WaitForSingleObject(hSection,
-                                    600000) != WAIT_FAILED)
-            {
-                return hSection;
-            }
-
-            CloseHandle(hSection);
-        }
+        Attributes.nLength = sizeof(Attributes);
+        Attributes.lpSecurityDescriptor = Descriptor;
+        Attributes.bInheritHandle = FALSE;
+        Section->Mutex = CreateMutexW(&Attributes, FALSE,
+                                      bMachine ? L"Global\\userenv: machine policy mutex"
+                                               : L"userenv: user policy mutex");
+        LocalFree(Descriptor);
+    }
+    if (Section->Mutex != NULL)
+        Section->Entered = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (Section->Entered != NULL)
+        Section->Leave = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Section->Leave != NULL)
+        Section->Owner = CreateThread(NULL, 0, CriticalPolicySectionOwner, Section, 0, NULL);
+    if (Section->Owner != NULL && WaitForSingleObject(Section->Entered, INFINITE) == WAIT_OBJECT_0 &&
+        Section->Wait != WAIT_FAILED)
+    {
+        return (HANDLE)Section;
     }
 
+    Error = GetLastError();
+    FreeCriticalPolicySection(Section);
+    SetLastError(Error);
     return NULL;
 }
 
 BOOL
 WINAPI
-LeaveCriticalPolicySection(IN HANDLE hSection)
+LeaveCriticalPolicySection(
+    _In_ HANDLE hSection)
 {
-    BOOL Ret;
-
     if (hSection == NULL)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    FreeCriticalPolicySection((PGP_SECTION)hSection);
+    return TRUE;
+}
 
-    Ret = ReleaseMutex(hSection);
-    CloseHandle(hSection);
+static
+BOOL
+WaitForForegroundProcessing(
+    _In_ PCWSTR EventName)
+{
+    HANDLE Event;
+    BOOL Result;
 
-    return Ret;
+    /* TODO: the Group Policy service signals the end of its foreground processing */
+    Event = OpenEventW(SYNCHRONIZE, FALSE, EventName);
+    if (Event == NULL)
+        return FALSE;
+    Result = WaitForSingleObject(Event, INFINITE) != WAIT_FAILED;
+    CloseHandle(Event);
+    return Result;
 }
 
 BOOL
 WINAPI
 WaitForUserPolicyForegroundProcessing(VOID)
 {
-    HANDLE hEvent;
-    BOOL Ret = FALSE;
-
-    hEvent = OpenEventW(SYNCHRONIZE,
-                        FALSE,
-                        szLocalGPDoneEvent);
-    if (hEvent != NULL)
-    {
-        Ret = WaitForSingleObject(hEvent,
-                                  INFINITE) != WAIT_FAILED;
-        CloseHandle(hEvent);
-    }
-
-    return Ret;
+    return WaitForForegroundProcessing(L"userenv: User Policy Foreground Done Event");
 }
 
 BOOL
 WINAPI
 WaitForMachinePolicyForegroundProcessing(VOID)
 {
-    HANDLE hEvent;
-    BOOL Ret = FALSE;
-
-    hEvent = OpenEventW(SYNCHRONIZE,
-                        FALSE,
-                        szMachineGPDoneEvent);
-    if (hEvent != NULL)
-    {
-        Ret = WaitForSingleObject(hEvent,
-                                  INFINITE) != WAIT_FAILED;
-        CloseHandle(hEvent);
-    }
-
-    return Ret;
+    return WaitForForegroundProcessing(L"Global\\userenv: Machine Policy Foreground Done Event");
 }
 
 DWORD
 WINAPI
 GetAppliedGPOListA(
-    _In_   DWORD dwFlags,
-    _In_   LPCSTR pMachineName,
-    _In_   PSID pSidUser,
-    _In_   GUID *pGuidExtension,
-    _Out_  PGROUP_POLICY_OBJECTA *ppGPOList
-)
+    _In_ DWORD dwFlags,
+    _In_ LPCSTR pMachineName,
+    _In_ PSID pSidUser,
+    _In_ GUID *pGuidExtension,
+    _Out_ PGROUP_POLICY_OBJECTA *ppGPOList)
 {
-    DPRINT1("GetAppliedGPOListA is UNIMPLEMENTED!\n");
+    /* TODO: the list of the policy objects applied by the Group Policy service */
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
 DWORD
 WINAPI
 GetAppliedGPOListW(
-    _In_   DWORD dwFlags,
-    _In_   LPCWSTR pMachineName,
-    _In_   PSID pSidUser,
-    _In_   GUID *pGuidExtension,
-    _Out_  PGROUP_POLICY_OBJECTW *ppGPOList
-)
+    _In_ DWORD dwFlags,
+    _In_ LPCWSTR pMachineName,
+    _In_ PSID pSidUser,
+    _In_ GUID *pGuidExtension,
+    _Out_ PGROUP_POLICY_OBJECTW *ppGPOList)
 {
-    DPRINT1("GetAppliedGPOListW is UNIMPLEMENTED!\n");
+    /* TODO: the list of the policy objects applied by the Group Policy service */
     return ERROR_CALL_NOT_IMPLEMENTED;
 }

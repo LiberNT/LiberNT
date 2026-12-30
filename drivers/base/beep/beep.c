@@ -386,6 +386,8 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
                             &DeviceObject);
     if (!NT_SUCCESS(Status)) return Status;
 
+    IoSetStartIoAttributes(DeviceObject, TRUE, FALSE);
+
     /* Make it use buffered I/O */
     DeviceObject->Flags |= DO_BUFFERED_IO;
 

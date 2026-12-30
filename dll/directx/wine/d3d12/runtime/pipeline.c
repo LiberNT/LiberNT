@@ -96,10 +96,10 @@ HRESULT d3d12_runtime_check_compute_pipeline(const struct d3d12_runtime *runtime
     return S_OK;
 }
 
-static BOOL d3d12_runtime_vertex_format(const struct d3d12_runtime *runtime, DXGI_FORMAT format)
+static BOOL d3d12_runtime_vertex_format(const struct d3d12_runtime_formats *formats, DXGI_FORMAT format)
 {
-    return (UINT)format < ARRAYSIZE(runtime->format_support)
-            && (runtime->format_support[format] & D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER);
+    return (UINT)format < ARRAYSIZE(formats->support1)
+            && (formats->support1[format] & D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER);
 }
 
 UINT d3d12_runtime_format_bytes(DXGI_FORMAT format)
@@ -140,6 +140,7 @@ static BOOL d3d12_fed_input(const D3D12_INPUT_LAYOUT_DESC *layout, const char *n
 BOOL d3d12_runtime_valid_input_layout(const struct d3d12_runtime *runtime, const D3D12_INPUT_LAYOUT_DESC *layout,
         const struct d3d12_runtime_signature *inputs, BOOL assembler)
 {
+    const struct d3d12_runtime_formats *formats = d3d12_runtime_formats(runtime);
     UINT classes[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT], rates[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
     UINT next[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT], moduli[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
     UINT residues[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT], used = 0, i, j;
@@ -159,7 +160,7 @@ BOOL d3d12_runtime_valid_input_layout(const struct d3d12_runtime *runtime, const
                 || element->InputSlotClass > D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
                 || (element->InputSlotClass == D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA
                 && element->InstanceDataStepRate)
-                || !d3d12_runtime_vertex_format(runtime, element->Format))
+                || !d3d12_runtime_vertex_format(formats, element->Format))
             return FALSE;
         for (j = 0; j < i; ++j)
         {
@@ -318,6 +319,8 @@ static BOOL d3d12_geometry_input_matches(D3D12_PRIMITIVE_TOPOLOGY_TYPE topology,
             return primitive == D3D_PRIMITIVE_LINE || primitive == D3D_PRIMITIVE_LINE_ADJ;
         case D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE:
             return primitive == D3D_PRIMITIVE_TRIANGLE || primitive == D3D_PRIMITIVE_TRIANGLE_ADJ;
+        case D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH:
+            return primitive >= D3D_PRIMITIVE_1_CONTROL_POINT_PATCH && primitive <= D3D_PRIMITIVE_32_CONTROL_POINT_PATCH;
         default:
             return FALSE;
     }
@@ -331,7 +334,11 @@ BOOL d3d12_runtime_stages_link(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, c
             && (desc->DepthStencilState.DepthEnable || desc->DepthStencilState.StencilEnable);
 
     if (hull->present != domain->present
-            || hull->present != (desc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH))
+            || (hull->present && desc->PrimitiveTopologyType != D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH))
+        return FALSE;
+    /* Patches that are not tessellated cannot be drawn. */
+    if (!hull->present && desc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH
+            && (stages->pixel.present || depth))
         return FALSE;
     if (hull->present)
     {

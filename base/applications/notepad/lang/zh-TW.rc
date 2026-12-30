@@ -127,12 +127,12 @@ BEGIN
 END
 
 DIALOG_PRINTING DIALOG 0, 0, 160, 100
-CAPTION "Now printing"
+CAPTION "正在列印"
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU
 FONT 9, "新細明體"
 BEGIN
     CTEXT "正在開始列印工作...", IDC_PRINTING_STATUS, 5, 10, 150, 15
-    CTEXT "(Filename)", IDC_PRINTING_FILENAME, 5, 35, 150, 15
+    CTEXT "（檔案名稱）", IDC_PRINTING_FILENAME, 5, 35, 150, 15
     CTEXT "第 %u 頁", IDC_PRINTING_PAGE, 5, 55, 150, 15
     PUSHBUTTON "取消", IDCANCEL, 50, 75, 60, 20
 END
@@ -162,12 +162,12 @@ BEGIN
     STRING_CANNOTFIND "找不到「%s」"
     STRING_ANSI "ANSI"
     STRING_UNICODE "Unicode"
-    STRING_UNICODE_BE "Unicode (big endian)"
+    STRING_UNICODE_BE "Unicode（大端序）"
     STRING_UTF8 "UTF-8"
-    STRING_UTF8_BOM "UTF-8 with BOM"
-    STRING_CRLF "Windows (CR + LF)"
-    STRING_LF "Unix (LF)"
-    STRING_CR "Mac (CR)"
+    STRING_UTF8_BOM "具備 BOM 的 UTF-8"
+    STRING_CRLF "Windows（CR + LF）"
+    STRING_LF "Unix（LF）"
+    STRING_CR "Mac（CR）"
     STRING_ENCODING_LABEL "編碼："
     STRING_EOLN_LABEL "換行格式："
     STRING_LINE_COLUMN "第 %d 行，第 %d 字元"
@@ -181,5 +181,5 @@ BEGIN
     STRING_PRINTFAILED "列印失敗。"
 
     STRING_TEXT_DOCUMENT "純文字檔案"
-    STRING_NOTEPAD_AUTHORS "Copyright 1997,98 Marcel Baur, 2000 Mike McCormack, 2002 Sylvain Petreolle, 2002 Andriy Palamarchuk\r\n"
+    STRING_NOTEPAD_AUTHORS "版權所有 1997,98 Marcel Baur, 2000 Mike McCormack, 2002 Sylvain Petreolle, 2002 Andriy Palamarchuk\r\n"
 END

@@ -643,14 +643,14 @@ typedef struct _LOADER_PARAMETER_EXTENSION
     ULONG IumEnabled:1;
 #endif
 #if (OSVER(NTDDI_VERSION) == NTDDI_LONGHORN)
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
     ULONG BootViaEFI:1;
     ULONG Reserved:30;
 #else
     ULONG Reserved:31;
 #endif
 #elif (NTDDI_VERSION == NTDDI_WIN7)
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
     /* ReactOS-specific flags consumed by freeldr/ntoskrnl UEFI path */
     ULONG BootViaWinload:1;
     ULONG BootViaEFI:1;
@@ -663,7 +663,7 @@ typedef struct _LOADER_PARAMETER_EXTENSION
 #elif (NTDDI_VERSION == NTDDI_WINBLUE)
     ULONG Reserved:25;
 #elif (NTDDI_VERSION == NTDDI_WIN10)
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
     /* Keep the ReactOS loader flags within this version's existing flag word. */
     ULONG BootViaWinload:1;
     ULONG BootViaEFI:1;
@@ -671,7 +671,7 @@ typedef struct _LOADER_PARAMETER_EXTENSION
 #else
     ULONG Reserved:22;
 #endif
-#elif defined(__REACTOS__)
+#elif defined(__LIBERNT__)
     ULONG BootViaWinload:1;
     ULONG BootViaEFI:1;
     ULONG Reserved:30;
@@ -733,7 +733,7 @@ typedef struct _LOADER_PARAMETER_EXTENSION
     LOADER_PARAMETER_CI_EXTENSION *CodeIntegrityData;
     ULONG CodeIntegrityDataSize;
 #endif
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
     /* ReactOS extension: placed after all Windows-defined fields to preserve
      * Windows-compatible offsets for WINBLUE+ and WIN10+ fields above. */
     LOADER_PARAMETER_FRAMEBUFFER GopFramebuffer;
@@ -850,6 +850,8 @@ typedef struct _PPC_LOADER_BLOCK
 #define ARM_LOADER_TTBR_ATTRIBUTES        0x0000006AUL
 #define ARM_LOADER_PRRR                   0xFF0AAAA2UL
 #define ARM_LOADER_NMRR                   0x55015501UL
+#define ARM_LOADER_PRRR_FIXED_MASK        0x000FCFFFUL
+#define ARM_LOADER_NMRR_FIXED_MASK        0xCFFFCFFFUL
 #define ARM_LOADER_DACR                   0x55555555UL
 
 #define ARM_EARLY_UART_NONE               0
@@ -873,6 +875,7 @@ typedef struct _ARM_LOADER_BLOCK
     ULONGLONG DeviceTree;
     ULONG DeviceTreeSize;
     ULONG DeviceWindowUsed;
+    ULONG FramebufferAddress;           /* Device window view of the GOP framebuffer on a screen debug boot, 0 if none. */
 #else
     ULONG PlaceHolder;
 #endif

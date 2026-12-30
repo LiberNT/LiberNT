@@ -234,7 +234,7 @@ FileRecord::RenameDataStream(
         Status = SynchronizeFileNameSizes(AllocatedSize, DataSize);
     }
     if (NT_SUCCESS(Status))
-        Status = PrepareAutomaticTimestamps(NTFS_BASIC_INFO_CHANGE_TIME, NULL);
+        Status = PrepareAutomaticTimestamps(NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES, NULL);
     if (NT_SUCCESS(Status))
     {
         Status = DiskVolume->MFT->WriteFileRecordToMFT(this);
