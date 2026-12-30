@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Regression tests for Ninja path escaping in sdk/tools/depcheck.py."""
+
+import importlib.util
+import pathlib
+import tempfile
+import unittest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+MODULE_PATH = ROOT / "sdk" / "tools" / "depcheck.py"
+SPEC = importlib.util.spec_from_file_location("depcheck", MODULE_PATH)
+DEPCHECK = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(DEPCHECK)
+
+
+class DepcheckPathTests(unittest.TestCase):
+    def test_braced_workdir(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = pathlib.Path(directory)
+            (build / "build.ninja").write_text(
+                "cmake_ninja_workdir = generated/\n"
+                "build ${cmake_ninja_workdir}file.h: phony\n",
+                encoding="utf-8",
+            )
+            graph = DEPCHECK.Graph(directory)
+            self.assertIn(str(build / "generated" / "file.h"), graph.producer)
+
+    def test_unbraced_workdir(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = pathlib.Path(directory)
+            (build / "build.ninja").write_text(
+                "cmake_ninja_workdir = generated/\n"
+                "build $cmake_ninja_workdir/file.h: phony\n",
+                encoding="utf-8",
+            )
+            graph = DEPCHECK.Graph(directory)
+            self.assertIn(str(build / "generated" / "file.h"), graph.producer)
+
+    def test_default_reaches_generated_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = pathlib.Path(directory)
+            (build / "build.ninja").write_text(
+                "cmake_ninja_workdir = generated/\n"
+                "build generated.h | ${cmake_ninja_workdir}generated.h: phony\n"
+                "build consumer.o: phony | ${cmake_ninja_workdir}generated.h\n"
+                "default consumer.o\n",
+                encoding="utf-8",
+            )
+            graph = DEPCHECK.Graph(directory)
+            generated = str(build / "generated" / "generated.h")
+            self.assertIn(generated, graph.default_nodes)
+            self.assertIsNotNone(graph.producer[generated])
+
+    def test_literal_dollar(self):
+        self.assertEqual(DEPCHECK.unescape("$$literal"), "$literal")
+
+    def test_ordinary_escape(self):
+        self.assertEqual(DEPCHECK.unescape("directory$ with"), "directory with")
+
+    def test_variable_name_boundary(self):
+        self.assertEqual(
+            DEPCHECK.unescape(
+                "$cmake_ninja_workdir-extra/generated.h",
+                {"cmake_ninja_workdir": "generated/"},
+            ),
+            "cmake_ninja_workdir-extra/generated.h",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
