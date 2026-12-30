@@ -9,6 +9,7 @@
 #include <apitest.h>
 
 extern void func_AudioStreamFormats(void);
+extern void func_AudioStreamStatus(void);
 extern void func_AudioStreamTimes(void);
 extern void func_DecoderFrameSize(void);
 extern void func_FilterGraphPosition(void);
@@ -18,6 +19,7 @@ extern void func_StreamSampleFormat(void);
 const struct test winetest_testlist[] =
 {
     { "AudioStreamFormats", func_AudioStreamFormats },
+    { "AudioStreamStatus", func_AudioStreamStatus },
     { "AudioStreamTimes", func_AudioStreamTimes },
     { "DecoderFrameSize", func_DecoderFrameSize },
     { "FilterGraphPosition", func_FilterGraphPosition },

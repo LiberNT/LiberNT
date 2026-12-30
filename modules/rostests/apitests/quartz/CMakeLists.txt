@@ -5,6 +5,7 @@
 
 list(APPEND SOURCE
     AudioStreamFormats.c
+    AudioStreamStatus.c
     AudioStreamTimes.c
     DecoderFrameSize.c
     FilterGraphPosition.c

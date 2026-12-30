@@ -73,6 +73,9 @@ struct audio_sample
     STREAM_TIME start_time;
     STREAM_TIME end_time;
     HANDLE update_event;
+#ifdef __LIBERNT__
+    CONDITION_VARIABLE update_cv;
+#endif
 
     struct list entry;
     DWORD length;
@@ -98,6 +101,9 @@ static void remove_queued_update(struct audio_sample *sample)
 
     list_remove(&sample->entry);
     SetEvent(sample->update_event);
+#ifdef __LIBERNT__
+    WakeAllConditionVariable(&sample->update_cv);
+#endif
 }
 
 static void flush_receive_queue(struct audio_stream *stream)
@@ -334,13 +340,38 @@ static HRESULT WINAPI audio_sample_CompletionStatus(IAudioStreamSample *iface, D
 
     TRACE("sample %p, flags %#lx, milliseconds %lu.\n", sample, flags, milliseconds);
 
+#ifndef __LIBERNT__
     if (flags)
     {
         FIXME("Unhandled flags %#lx.\n", flags);
         return E_NOTIMPL;
     }
+#endif
 
     EnterCriticalSection(&sample->parent->cs);
+
+#ifdef __LIBERNT__
+    if (flags & (COMPSTAT_NOUPDATEOK | COMPSTAT_ABORT))
+    {
+        if (sample->update_hr == MS_S_PENDING)
+        {
+            sample->update_hr = MS_S_NOUPDATE;
+            remove_queued_update(sample);
+        }
+    }
+    else if (flags & COMPSTAT_WAIT)
+    {
+        DWORD start_time = GetTickCount();
+        DWORD elapsed = 0;
+
+        while (sample->update_hr == MS_S_PENDING && elapsed < milliseconds)
+        {
+            if (!SleepConditionVariableCS(&sample->update_cv, &sample->parent->cs, milliseconds - elapsed))
+                break;
+            elapsed = GetTickCount() - start_time;
+        }
+    }
+#endif
 
     hr = sample->update_hr;
 
@@ -397,6 +428,9 @@ static HRESULT audiostreamsample_create(struct audio_stream *parent, IAudioData 
     object->audio_data = audio_data;
     IAudioData_AddRef(audio_data);
     object->update_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+#ifdef __LIBERNT__
+    InitializeConditionVariable(&object->update_cv);
+#endif
 
     *audio_stream_sample = &object->IAudioStreamSample_iface;
 

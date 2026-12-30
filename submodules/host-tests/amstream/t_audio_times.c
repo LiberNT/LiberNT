@@ -62,6 +62,10 @@ BOOL WINAPI ResetEvent(HANDLE Event)
     return TRUE;
 }
 
+void WINAPI WakeAllConditionVariable(PCONDITION_VARIABLE Variable)
+{
+}
+
 int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File,
                 const char *Function, const int Line, const char *Format, ...)
 {
