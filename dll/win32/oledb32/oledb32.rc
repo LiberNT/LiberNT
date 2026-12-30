@@ -43,6 +43,16 @@ STRINGTABLE
     IDS_PROVIDER_NOT_AVAIL  "Provider is no longer available. Ensure that the provider is installed properly."
 }
 
+#ifdef __LIBERNT__
+STRINGTABLE
+{
+    IDS_ERROR_SOURCE             "LiberNT OLE DB Service Components"
+    IDS_ERROR_BADINITSTRING      "The connection string is not a valid OLE DB initialization string."
+    IDS_ERROR_PROPERTIES         "The provider did not accept one or more values of the connection string."
+    IDS_ERROR_MISMATCHEDPROVIDER "The connection string names a different provider from the one already in use."
+}
+#endif
+
 IDD_PROVIDER DIALOG 0, 0, 227, 225
 STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 CAPTION "Provider"
@@ -106,3 +116,14 @@ BEGIN
     LTEXT           "These are the initialization properties for this type of data. To edit a value, select a property, then choose Edit Value below.",-1,7,7,213,23
     PUSHBUTTON      "&Edit Value...",IDC_BTN_EDIT_ALL,7,194,100,14
 END
+
+#ifdef __LIBERNT__
+#define WINE_FILEDESCRIPTION_STR "OLE DB Core Services"
+#define WINE_FILENAME_STR "oledb32.dll"
+#define WINE_FILEVERSION 10,0,26100,0
+#define WINE_FILEVERSION_STR "10.0.26100.0"
+#define WINE_PRODUCTVERSION 10,0,26100,0
+#define WINE_PRODUCTVERSION_STR "10.0.26100.0"
+
+#include <wine/wine_common_ver.rc>
+#endif

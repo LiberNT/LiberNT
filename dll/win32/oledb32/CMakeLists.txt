@@ -1,13 +1,15 @@
 spec2def(oledb32.dll oledb32.spec)
 
 add_library(oledb32 MODULE
-    convert.c
+    dataconvert.c
     datainit.c
     dslocator.c
+    enumerator.c
     errorinfo.c
+    initstring.c
     main.c
     oledb32.rc
-    rowpos.c
+    rowposition.c
     ${CMAKE_CURRENT_BINARY_DIR}/oledb32_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/oledb32.def)
 

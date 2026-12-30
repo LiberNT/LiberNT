@@ -70,6 +70,10 @@ static HRESULT WINAPI CF_QueryInterface(IClassFactory *iface, REFIID riid, void 
 
     TRACE("(%p, %s, %p)\n", This, debugstr_guid(riid), obj);
 
+#ifdef __LIBERNT__
+    if (!obj)
+        return E_POINTER;
+#endif
     if( IsEqualCLSID( riid, &IID_IUnknown ) ||
         IsEqualCLSID( riid, &IID_IClassFactory ) )
     {
@@ -77,6 +81,9 @@ static HRESULT WINAPI CF_QueryInterface(IClassFactory *iface, REFIID riid, void 
         *obj = iface;
         return S_OK;
     }
+#ifdef __LIBERNT__
+    *obj = NULL;
+#endif
     return E_NOINTERFACE;
 }
 
@@ -97,6 +104,14 @@ static HRESULT WINAPI CF_CreateInstance(IClassFactory *iface, IUnknown *pOuter, 
     HRESULT r;
 
     TRACE("(%p, %p, %s, %p)\n", This, pOuter, debugstr_guid(riid), obj);
+
+#ifdef __LIBERNT__
+    if (!obj)
+        return E_POINTER;
+    *obj = NULL;
+    if (pOuter && !IsEqualIID(riid, &IID_IUnknown))
+        return CLASS_E_NOAGGREGATION;
+#endif
 
     r = This->create_object( pOuter, (void **) &unk );
     if (SUCCEEDED(r))
@@ -127,6 +142,9 @@ static cf oledb_datainit_cf = { { &CF_Vtbl }, create_data_init };
 static cf oledb_errorinfo_cf = { { &CF_Vtbl }, create_error_object };
 static cf oledb_rowpos_cf = { { &CF_Vtbl }, create_oledb_rowpos };
 static cf oledb_dslocator_cf = { { &CF_Vtbl }, create_dslocator };
+#ifdef __LIBERNT__
+static cf oledb_enumerator_cf = { { &CF_Vtbl }, create_enumerator };
+#endif
 
 /******************************************************************
  * DllGetClassObject
@@ -137,6 +155,11 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void **obj)
     HRESULT hr;
 
     TRACE("(%s, %s, %p)\n", debugstr_guid(rclsid), debugstr_guid(riid), obj);
+
+#ifdef __LIBERNT__
+    if (!obj)
+        return E_INVALIDARG;
+#endif
 
     if ( IsEqualCLSID (rclsid, &CLSID_OLEDB_CONVERSIONLIBRARY) )
     {
@@ -158,6 +181,12 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void **obj)
     {
         factory = &oledb_dslocator_cf.IClassFactory_iface;
     }
+#ifdef __LIBERNT__
+    else if ( IsEqualCLSID (rclsid, &CLSID_OLEDB_ENUMERATOR) )
+    {
+        factory = &oledb_enumerator_cf.IClassFactory_iface;
+    }
+#endif
     else
     {
         *obj = NULL;

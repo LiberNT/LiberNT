@@ -26,4 +26,33 @@ HRESULT create_dslocator(IUnknown *outer, void **obj);
 HRESULT get_data_source(IUnknown *outer, DWORD clsctx, LPCOLESTR initstring, REFIID riid,
     IUnknown **datasource);
 
+#ifdef __LIBERNT__
+#ifndef DB_E_BADORDINAL
+#define DB_E_BADORDINAL ((HRESULT)0x80040E55)
+#endif
+#ifndef DB_E_BADCONVERTFLAG
+#define DB_E_BADCONVERTFLAG ((HRESULT)0x80040E5C)
+#endif
+#ifndef DB_E_BADINITSTRING
+#define DB_E_BADINITSTRING ((HRESULT)0x80040E73)
+#endif
+#ifndef DB_S_UNWANTEDPHASE
+#define DB_S_UNWANTEDPHASE ((HRESULT)0x00040ECE)
+#endif
+#ifndef DB_S_UNWANTEDREASON
+#define DB_S_UNWANTEDREASON ((HRESULT)0x00040ECF)
+#endif
+#ifndef DB_INVALIDCOLUMN
+#define DB_INVALIDCOLUMN ((DBORDINAL)-1)
+#endif
+
+HRESULT create_enumerator(IUnknown *outer, void **obj);
+HRESULT create_db_instance(REFCLSID clsid, IUnknown *outer, DWORD clsctx, REFIID riid, IUnknown **datasource);
+HRESULT create_db_instance_ex(REFCLSID clsid, IUnknown *outer, DWORD clsctx, COSERVERINFO *server_info, DWORD cmq,
+    MULTI_QI *results);
+HRESULT get_initialization_string(IUnknown *datasource, BOOL include_password, WCHAR **initstring);
+HRESULT load_string_from_storage(const WCHAR *filename, WCHAR **initstring);
+HRESULT write_string_to_storage(const WCHAR *filename, const WCHAR *initstring, DWORD disposition);
+#endif
+
 extern HINSTANCE instance;

@@ -50,6 +50,9 @@ struct datasource
     IDBProperties *provider;
     DBPROPINFOSET *propinfoset;
     WCHAR *description;
+#ifdef __LIBERNT__
+    ULONG propinfocount;
+#endif
 };
 
 static struct datasource *create_datasource(WCHAR *guid)
@@ -69,6 +72,17 @@ static void destroy_datasource(struct datasource *data)
     {
         ULONG i;
 
+#ifdef __LIBERNT__
+        for (i = 1; i < data->propinfocount; i++)
+        {
+            ULONG j;
+
+            for (j = 0; j < data->propinfoset[i].cPropertyInfos; j++)
+                VariantClear(&data->propinfoset[i].rgPropertyInfos[j].vValues);
+            CoTaskMemFree(data->propinfoset[i].rgPropertyInfos);
+        }
+
+#endif
         for (i = 0; i < data->propinfoset->cPropertyInfos; i++)
             VariantClear(&data->propinfoset->rgPropertyInfos[i].vValues);
 
@@ -89,6 +103,11 @@ static BOOL initialize_datasource(struct datasource *data)
     DBPROPIDSET propidset;
     ULONG infocount;
 
+#ifdef __LIBERNT__
+    if (data->provider)
+        return TRUE;
+#endif
+
     hr = CoCreateInstance(&data->clsid, NULL, CLSCTX_INPROC_SERVER, &IID_IDBProperties, (void**)&data->provider);
     if (FAILED(hr))
     {
@@ -100,7 +119,14 @@ static BOOL initialize_datasource(struct datasource *data)
     propidset.cPropertyIDs  = 0;
     propidset.guidPropertySet = DBPROPSET_DBINITALL;
 
+#ifdef __LIBERNT__
+    if (data->propinfoset) return FALSE;
+    infocount = 0;
+#endif
     hr = IDBProperties_GetPropertyInfo(data->provider, 1, &propidset, &infocount, &data->propinfoset, &data->description);
+#ifdef __LIBERNT__
+    data->propinfocount = infocount;
+#endif
     if (FAILED(hr))
     {
         WARN("Failed to get DB Properties (0x%08lx)\n", hr);
@@ -117,6 +143,11 @@ typedef struct DSLocatorImpl
 {
     IDataSourceLocator IDataSourceLocator_iface;
     IDataInitialize IDataInitialize_iface;
+#ifdef __LIBERNT__
+    ISupportErrorInfo ISupportErrorInfo_iface;
+    IUnknown IUnknown_inner;
+    IUnknown *outer;
+#endif
     LONG ref;
 
     HWND hwnd;
@@ -149,6 +180,12 @@ static HRESULT WINAPI dslocator_QueryInterface(IDataSourceLocator *iface, REFIID
     {
       *ppvoid = &This->IDataInitialize_iface;
     }
+#ifdef __LIBERNT__
+    else if (IsEqualIID(riid, &IID_ISupportErrorInfo))
+    {
+      *ppvoid = &This->ISupportErrorInfo_iface;
+    }
+#endif
     else if (IsEqualIID(riid, &IID_IRunnableObject))
     {
       TRACE("IID_IRunnableObject returning NULL\n");
@@ -202,43 +239,115 @@ static ULONG WINAPI dslocator_Release(IDataSourceLocator *iface)
     return ref;
 }
 
+#ifdef __LIBERNT__
+static HRESULT get_locator_typeinfo(ITypeInfo **typeinfo)
+{
+    ITypeLib *typelib;
+    HRESULT hr;
+
+    hr = LoadRegTypeLib(&LIBID_MSDASC, 1, 0, LOCALE_NEUTRAL, &typelib);
+    if (FAILED(hr))
+        return hr;
+    hr = ITypeLib_GetTypeInfoOfGuid(typelib, &IID_IDataSourceLocator, typeinfo);
+    ITypeLib_Release(typelib);
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI dslocator_GetTypeInfoCount(IDataSourceLocator *iface, UINT *pctinfo)
 {
+#ifdef __LIBERNT__
+    DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
+
+    TRACE("(%p)->(%p)\n", This, pctinfo);
+
+    if (!pctinfo)
+        return E_INVALIDARG;
+    *pctinfo = 1;
+    return S_OK;
+#else
     DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
 
     FIXME("(%p)->()\n", This);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI dslocator_GetTypeInfo(IDataSourceLocator *iface, UINT iTInfo, LCID lcid, ITypeInfo **ppTInfo)
 {
+#ifdef __LIBERNT__
+    DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
+
+    TRACE("(%p)->(%u %lu %p)\n", This, iTInfo, lcid, ppTInfo);
+
+    if (!ppTInfo)
+        return E_INVALIDARG;
+    *ppTInfo = NULL;
+    if (iTInfo)
+        return DISP_E_BADINDEX;
+    return get_locator_typeinfo(ppTInfo);
+#else
     DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
 
     FIXME("(%p)->(%u %lu %p)\n", This, iTInfo, lcid, ppTInfo);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI dslocator_GetIDsOfNames(IDataSourceLocator *iface, REFIID riid, LPOLESTR *rgszNames,
     UINT cNames, LCID lcid, DISPID *rgDispId)
 {
+#ifdef __LIBERNT__
+    DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
+    ITypeInfo *typeinfo;
+    HRESULT hr;
+
+    TRACE("(%p)->(%s %p %u %lu %p)\n", This, debugstr_guid(riid), rgszNames, cNames, lcid, rgDispId);
+
+    hr = get_locator_typeinfo(&typeinfo);
+    if (SUCCEEDED(hr))
+    {
+        hr = ITypeInfo_GetIDsOfNames(typeinfo, rgszNames, cNames, rgDispId);
+        ITypeInfo_Release(typeinfo);
+    }
+    return hr;
+#else
     DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
 
     FIXME("(%p)->(%s %p %u %lu %p)\n", This, debugstr_guid(riid), rgszNames, cNames, lcid, rgDispId);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI dslocator_Invoke(IDataSourceLocator *iface, DISPID dispIdMember, REFIID riid,
     LCID lcid, WORD wFlags, DISPPARAMS *pDispParams, VARIANT *pVarResult, EXCEPINFO *pExcepInfo, UINT *puArgErr)
 {
+#ifdef __LIBERNT__
+    DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
+    ITypeInfo *typeinfo;
+    HRESULT hr;
+
+    TRACE("(%p)->(%ld %s %ld %d %p %p %p %p)\n", This, dispIdMember, debugstr_guid(riid),
+           lcid, wFlags, pDispParams, pVarResult, pExcepInfo, puArgErr);
+
+    hr = get_locator_typeinfo(&typeinfo);
+    if (SUCCEEDED(hr))
+    {
+        hr = ITypeInfo_Invoke(typeinfo, iface, dispIdMember, wFlags, pDispParams, pVarResult, pExcepInfo, puArgErr);
+        ITypeInfo_Release(typeinfo);
+    }
+    return hr;
+#else
     DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
 
     FIXME("(%p)->(%ld %s %ld %d %p %p %p %p)\n", This, dispIdMember, debugstr_guid(riid),
            lcid, wFlags, pDispParams, pVarResult, pExcepInfo, puArgErr);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI dslocator_get_hWnd(IDataSourceLocator *iface, COMPATIBLE_LONG *phwndParent)
@@ -285,7 +394,11 @@ static void add_connections_providers(HWND lv)
     DWORD index = 0;
     LONG next_key;
     WCHAR provider[MAX_PATH];
+#ifdef __LIBERNT__
+    WCHAR guidkey[MAX_PATH + ARRAY_SIZE(L"\\OLE DB Provider")];
+#else
     WCHAR guidkey[MAX_PATH];
+#endif
     LONG size;
 
     res = RegOpenKeyExW(HKEY_CLASSES_ROOT, L"CLSID", 0, KEY_READ, &key);
@@ -313,6 +426,13 @@ static void add_connections_providers(HWND lv)
                 struct datasource *data;
 
                 data = create_datasource(provider);
+#ifdef __LIBERNT__
+                if (!data)
+                {
+                    RegCloseKey(subkey);
+                    break;
+                }
+#endif
 
                 item.mask = LVIF_TEXT | LVIF_PARAM;
                 item.iItem = SendMessageW(lv, LVM_GETITEMCOUNT, 0, 0);
@@ -390,7 +510,11 @@ static INT_PTR CALLBACK data_link_properties_dlg_proc(HWND hwnd, UINT msg, WPARA
                         return TRUE;
                     }
 
+#ifdef __LIBERNT__
+                    item.iItem = SendMessageW(lv, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
+#else
                     item.iItem = 0;
+#endif
                     item.iSubItem = 0;
                     item.stateMask = LVIS_SELECTED;
                     item.mask = LVIF_PARAM | LVIF_STATE;
@@ -667,7 +791,13 @@ static HRESULT WINAPI dslocator_PromptNew(IDataSourceLocator *iface, IDispatch *
     hdr.nPages = ARRAY_SIZE(pages);
     ret = PropertySheetW(&hdr);
 
+#ifdef __LIBERNT__
+    if (!ret) return S_FALSE;
+    /* TODO: create the ADO connection */
+    return ret < 0 ? E_FAIL : E_NOTIMPL;
+#else
     return ret ? S_OK : S_FALSE;
+#endif
 }
 
 static HRESULT WINAPI dslocator_PromptEdit(IDataSourceLocator *iface, IDispatch **ppADOConnection, VARIANT_BOOL *success)
@@ -679,11 +809,71 @@ static HRESULT WINAPI dslocator_PromptEdit(IDataSourceLocator *iface, IDispatch 
     return E_NOTIMPL;
 }
 
+#ifdef __LIBERNT__
+static inline DSLocatorImpl *impl_from_inner_IUnknown(IUnknown *iface)
+{
+    return CONTAINING_RECORD(iface, DSLocatorImpl, IUnknown_inner);
+}
+
+static HRESULT WINAPI dslocator_inner_QueryInterface(IUnknown *iface, REFIID riid, void **obj)
+{
+    DSLocatorImpl *This = impl_from_inner_IUnknown(iface);
+
+    if (!obj)
+        return E_POINTER;
+    if (This->outer != iface && IsEqualIID(riid, &IID_IUnknown))
+    {
+        *obj = iface;
+        IUnknown_AddRef(iface);
+        return S_OK;
+    }
+    return dslocator_QueryInterface(&This->IDataSourceLocator_iface, riid, obj);
+}
+
+static ULONG WINAPI dslocator_inner_AddRef(IUnknown *iface)
+{
+    return dslocator_AddRef(&impl_from_inner_IUnknown(iface)->IDataSourceLocator_iface);
+}
+
+static ULONG WINAPI dslocator_inner_Release(IUnknown *iface)
+{
+    return dslocator_Release(&impl_from_inner_IUnknown(iface)->IDataSourceLocator_iface);
+}
+
+static const IUnknownVtbl dslocator_inner_vtbl =
+{
+    dslocator_inner_QueryInterface,
+    dslocator_inner_AddRef,
+    dslocator_inner_Release
+};
+
+static HRESULT WINAPI dslocator_outer_QueryInterface(IDataSourceLocator *iface, REFIID riid, void **obj)
+{
+    return IUnknown_QueryInterface(impl_from_IDataSourceLocator(iface)->outer, riid, obj);
+}
+
+static ULONG WINAPI dslocator_outer_AddRef(IDataSourceLocator *iface)
+{
+    return IUnknown_AddRef(impl_from_IDataSourceLocator(iface)->outer);
+}
+
+static ULONG WINAPI dslocator_outer_Release(IDataSourceLocator *iface)
+{
+    return IUnknown_Release(impl_from_IDataSourceLocator(iface)->outer);
+}
+#endif
+
 static const IDataSourceLocatorVtbl DSLocatorVtbl =
 {
+#ifdef __LIBERNT__
+    dslocator_outer_QueryInterface,
+    dslocator_outer_AddRef,
+    dslocator_outer_Release,
+#else
     dslocator_QueryInterface,
     dslocator_AddRef,
     dslocator_Release,
+#endif
     dslocator_GetTypeInfoCount,
     dslocator_GetTypeInfo,
     dslocator_GetIDsOfNames,
@@ -724,37 +914,64 @@ static HRESULT WINAPI datainitialize_GetDataSource(IDataInitialize *iface,
 static HRESULT WINAPI datainitialize_GetInitializationString(IDataInitialize *iface, IUnknown *datasource,
     boolean include_password, LPWSTR *initstring)
 {
+#ifdef __LIBERNT__
+    TRACE("(%p)->(%p %d %p)\n", iface, datasource, include_password, initstring);
+    return get_initialization_string(datasource, include_password, initstring);
+#else
     FIXME("(%p)->(%d %p): stub\n", iface, include_password, initstring);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI datainitialize_CreateDBInstance(IDataInitialize *iface, REFCLSID prov, IUnknown *outer,
     DWORD clsctx, LPWSTR reserved, REFIID riid, IUnknown **datasource)
 {
+#ifdef __LIBERNT__
+    TRACE("(%p)->(%s %p %#lx %p %s %p)\n", iface, debugstr_guid(prov), outer, clsctx, reserved,
+        debugstr_guid(riid), datasource);
+    return create_db_instance(prov, outer, clsctx, riid, datasource);
+#else
     FIXME("(%p)->(%s %p %#lx %p %s %p): stub\n", iface, debugstr_guid(prov), outer, clsctx, reserved,
         debugstr_guid(riid), datasource);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI datainitialize_CreateDBInstanceEx(IDataInitialize *iface, REFCLSID prov, IUnknown *outer,
     DWORD clsctx, LPWSTR reserved, COSERVERINFO *server_info, DWORD cmq, MULTI_QI *results)
 {
+#ifdef __LIBERNT__
+    TRACE("(%p)->(%s %p %#lx %p %p %lu %p)\n", iface, debugstr_guid(prov), outer, clsctx, reserved,
+        server_info, cmq, results);
+    return create_db_instance_ex(prov, outer, clsctx, server_info, cmq, results);
+#else
     FIXME("(%p)->(%s %p %#lx %p %p %lu %p): stub\n", iface, debugstr_guid(prov), outer, clsctx, reserved,
         server_info, cmq, results);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI datainitialize_LoadStringFromStorage(IDataInitialize *iface, LPCOLESTR filename, LPWSTR *initstring)
 {
+#ifdef __LIBERNT__
+    TRACE("(%p)->(%s %p)\n", iface, debugstr_w(filename), initstring);
+    return load_string_from_storage(filename, initstring);
+#else
     FIXME("(%p)->(%s %p): stub\n", iface, debugstr_w(filename), initstring);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI datainitialize_WriteStringToStorage(IDataInitialize *iface, LPCOLESTR filename, LPCOLESTR initstring,
     DWORD disposition)
 {
+#ifdef __LIBERNT__
+    TRACE("(%p)->(%s %p %#lx)\n", iface, debugstr_w(filename), initstring, disposition);
+    return write_string_to_storage(filename, initstring, disposition);
+#else
     FIXME("(%p)->(%s %s %#lx): stub\n", iface, debugstr_w(filename), debugstr_w(initstring), disposition);
     return E_NOTIMPL;
+#endif
 }
 
 static const IDataInitializeVtbl ds_datainitialize_vtbl =
@@ -770,6 +987,45 @@ static const IDataInitializeVtbl ds_datainitialize_vtbl =
     datainitialize_WriteStringToStorage,
 };
 
+#ifdef __LIBERNT__
+static inline DSLocatorImpl *impl_from_ISupportErrorInfo(ISupportErrorInfo *iface)
+{
+    return CONTAINING_RECORD(iface, DSLocatorImpl, ISupportErrorInfo_iface);
+}
+
+static HRESULT WINAPI supporterror_QueryInterface(ISupportErrorInfo *iface, REFIID riid, void **obj)
+{
+    DSLocatorImpl *This = impl_from_ISupportErrorInfo(iface);
+    return IDataSourceLocator_QueryInterface(&This->IDataSourceLocator_iface, riid, obj);
+}
+
+static ULONG WINAPI supporterror_AddRef(ISupportErrorInfo *iface)
+{
+    DSLocatorImpl *This = impl_from_ISupportErrorInfo(iface);
+    return IDataSourceLocator_AddRef(&This->IDataSourceLocator_iface);
+}
+
+static ULONG WINAPI supporterror_Release(ISupportErrorInfo *iface)
+{
+    DSLocatorImpl *This = impl_from_ISupportErrorInfo(iface);
+    return IDataSourceLocator_Release(&This->IDataSourceLocator_iface);
+}
+
+static HRESULT WINAPI supporterror_InterfaceSupportsErrorInfo(ISupportErrorInfo *iface, REFIID riid)
+{
+    TRACE("(%p)->(%s)\n", iface, debugstr_guid(riid));
+    return IsEqualIID(riid, &IID_IDataSourceLocator) ? S_OK : S_FALSE;
+}
+
+static const ISupportErrorInfoVtbl ds_supporterror_vtbl =
+{
+    supporterror_QueryInterface,
+    supporterror_AddRef,
+    supporterror_Release,
+    supporterror_InterfaceSupportsErrorInfo
+};
+#endif
+
 HRESULT create_dslocator(IUnknown *outer, void **obj)
 {
     DSLocatorImpl *This;
@@ -778,17 +1034,28 @@ HRESULT create_dslocator(IUnknown *outer, void **obj)
 
     *obj = NULL;
 
+#ifndef __LIBERNT__
     if(outer) return CLASS_E_NOAGGREGATION;
+#endif
 
     This = malloc(sizeof(*This));
     if(!This) return E_OUTOFMEMORY;
 
     This->IDataSourceLocator_iface.lpVtbl = &DSLocatorVtbl;
     This->IDataInitialize_iface.lpVtbl = &ds_datainitialize_vtbl;
+#ifdef __LIBERNT__
+    This->ISupportErrorInfo_iface.lpVtbl = &ds_supporterror_vtbl;
+#endif
     This->ref = 1;
     This->hwnd = 0;
 
+#ifdef __LIBERNT__
+    This->IUnknown_inner.lpVtbl = &dslocator_inner_vtbl;
+    This->outer = outer ? outer : &This->IUnknown_inner;
+    *obj = &This->IUnknown_inner;
+#else
     *obj = &This->IDataSourceLocator_iface;
+#endif
 
     return S_OK;
 }

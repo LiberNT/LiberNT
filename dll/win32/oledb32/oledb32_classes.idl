@@ -55,3 +55,17 @@ coclass OLEDB_ROWPOSITIONLIBRARY
 {
     interface IRowPosition;
 }
+
+#ifdef __LIBERNT__
+[
+    helpstring("OLE DB Root Enumerator"),
+    threading(both),
+    progid("MSDAENUM.1"),
+    vi_progid("MSDAENUM"),
+    uuid(c8b522d0-5cf3-11ce-ade5-00aa0044773d)
+]
+coclass OLEDB_ENUMERATOR
+{
+    interface ISourcesRowset;
+}
+#endif

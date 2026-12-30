@@ -162,7 +162,11 @@ static HRESULT error_info_fetch_description(struct error_info *info)
 {
     IErrorLookup *lookup_service;
     struct error_record *record;
+#ifdef __LIBERNT__
+    BSTR source = NULL, description = NULL;
+#else
     BSTR source, description;
+#endif
     HRESULT hr;
 
     if (FAILED(hr = errorrecords_get_record(info->records, info->index, &record)))
@@ -188,8 +192,13 @@ static HRESULT error_info_fetch_helpinfo(struct error_info *info)
 {
     IErrorLookup *lookup_service;
     struct error_record *record;
+#ifdef __LIBERNT__
+    DWORD helpcontext = 0;
+    BSTR helpfile = NULL;
+#else
     DWORD helpcontext;
     BSTR helpfile;
+#endif
     HRESULT hr;
 
     if (FAILED(hr = errorrecords_get_record(info->records, info->index, &record)))
@@ -352,6 +361,28 @@ static ULONG WINAPI errorrecords_AddRef(IErrorInfo* iface)
     return ref;
 }
 
+#ifdef __LIBERNT__
+static void release_dynamic_error(errorrecords *records, unsigned int index)
+{
+    struct error_record *other, *record = &records->records[index];
+    IErrorLookup *lookup_service;
+
+    if (!record->dynamic_id)
+        return;
+
+    for (other = records->records; other < record; other++)
+        if (other->dynamic_id == record->dynamic_id
+            && IsEqualCLSID(&other->info.clsid, &record->info.clsid))
+            return;
+
+    if (SUCCEEDED(error_record_get_lookup_service(record, &lookup_service)))
+    {
+        IErrorLookup_ReleaseErrors(lookup_service, record->dynamic_id);
+        IErrorLookup_Release(lookup_service);
+    }
+}
+
+#endif
 static ULONG WINAPI errorrecords_Release(IErrorInfo* iface)
 {
     errorrecords *records = impl_records_from_IErrorInfo(iface);
@@ -376,13 +407,24 @@ static ULONG WINAPI errorrecords_Release(IErrorInfo* iface)
             CoTaskMemFree(record->dispparams.rgvarg);
             CoTaskMemFree(record->dispparams.rgdispidNamedArgs);
 
+#ifdef __LIBERNT__
+            release_dynamic_error(records, i);
+#else
             if (record->lookup_service)
             {
                 if (record->dynamic_id)
                     IErrorLookup_ReleaseErrors(record->lookup_service, record->dynamic_id);
                 IErrorLookup_Release(record->lookup_service);
             }
+#endif
         }
+#ifdef __LIBERNT__
+        for (i = 0; i < records->count; i++)
+            if (records->records[i].lookup_service)
+                IErrorLookup_Release(records->records[i].lookup_service);
+        if (records->error_info)
+            IErrorInfo_Release(records->error_info);
+#endif
         free(records->records);
         free(records);
     }
@@ -569,10 +611,21 @@ static HRESULT dup_dispparams(DISPPARAMS *src, DISPPARAMS *dest)
     }
 
     *dest = *src;
+#ifdef __LIBERNT__
+    dest->rgvarg = NULL;
+    dest->rgdispidNamedArgs = NULL;
+#endif
 
     if (src->cArgs)
     {
         dest->rgvarg = CoTaskMemAlloc(dest->cArgs * sizeof(*dest->rgvarg));
+#ifdef __LIBERNT__
+        if (!dest->rgvarg)
+        {
+            memset(dest, 0, sizeof(*dest));
+            return E_OUTOFMEMORY;
+        }
+#endif
         for (i = 0; i < src->cArgs; i++)
         {
             VariantInit(&dest->rgvarg[i]);
@@ -583,6 +636,17 @@ static HRESULT dup_dispparams(DISPPARAMS *src, DISPPARAMS *dest)
     if (src->cNamedArgs)
     {
         dest->rgdispidNamedArgs = CoTaskMemAlloc(dest->cNamedArgs * sizeof(*dest->rgdispidNamedArgs));
+#ifdef __LIBERNT__
+        if (!dest->rgdispidNamedArgs)
+        {
+            for (i = 0; i < src->cArgs; i++)
+                VariantClear(&dest->rgvarg[i]);
+            if (src->cArgs)
+                CoTaskMemFree(dest->rgvarg);
+            memset(dest, 0, sizeof(*dest));
+            return E_OUTOFMEMORY;
+        }
+#endif
         memcpy(dest->rgdispidNamedArgs, src->rgdispidNamedArgs, dest->cNamedArgs * sizeof(*dest->rgdispidNamedArgs));
     }
 
@@ -683,12 +747,29 @@ static HRESULT WINAPI errorrec_GetErrorInfo(IErrorRecords *iface, ULONG index,
 
     if (!ppErrorInfo)
         return E_INVALIDARG;
+#ifdef __LIBERNT__
+    *ppErrorInfo = NULL;
+#endif
 
     if (index >= records->count)
         return DB_E_BADRECORDNUM;
 
     if (!index)
+#ifdef __LIBERNT__
+    {
+        IErrorInfo *error_info;
+        HRESULT hr;
+
+        if (FAILED(hr = create_error_info(records, 0, lcid, ERROR_INFO_NO_PARENT_REF, &error_info)))
+            return hr;
+        if (records->error_info)
+            IErrorInfo_Release(records->error_info);
+        records->error_info = error_info;
         return IErrorInfo_QueryInterface(&records->IErrorInfo_iface, &IID_IErrorInfo, (void **)ppErrorInfo);
+    }
+#else
+        return IErrorInfo_QueryInterface(&records->IErrorInfo_iface, &IID_IErrorInfo, (void **)ppErrorInfo);
+#endif
 
     return create_error_info(records, index, lcid, 0, ppErrorInfo);
 }

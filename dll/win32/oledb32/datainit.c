@@ -56,6 +56,10 @@ DEFINE_GUID(DBPROPSET_PROPERTIESINERROR, 0xc8b522d4, 0x5cf3, 0x11ce, 0xad, 0xe5,
 typedef struct datainit
 {
     IDataInitialize IDataInitialize_iface;
+#ifdef __LIBERNT__
+    IUnknown IUnknown_inner;
+    IUnknown *outer;
+#endif
 
     LONG ref;
 } datainit;
@@ -65,6 +69,7 @@ static inline datainit *impl_from_IDataInitialize(IDataInitialize *iface)
     return CONTAINING_RECORD(iface, datainit, IDataInitialize_iface);
 }
 
+#ifndef __LIBERNT__
 typedef struct
 {
     IDBInitialize IDBInitialize_iface;
@@ -240,6 +245,7 @@ static HRESULT create_db_init(IUnknown **obj)
 
     return S_OK;
 }
+#endif
 
 static HRESULT WINAPI datainit_QueryInterface(IDataInitialize *iface, REFIID riid, void **obj)
 {
@@ -285,6 +291,7 @@ static ULONG WINAPI datainit_Release(IDataInitialize *iface)
     return ref;
 }
 
+#ifndef __LIBERNT__
 static void free_dbpropset(ULONG count, DBPROPSET *propset)
 {
     ULONG i;
@@ -801,6 +808,7 @@ HRESULT get_data_source(IUnknown *outer, DWORD clsctx, LPCOLESTR initstring, REF
 
     return hr;
 }
+#endif
 
 static HRESULT WINAPI datainit_GetDataSource(IDataInitialize *iface, IUnknown *outer, DWORD clsctx,
                                 LPCOLESTR initstring, REFIID riid, IUnknown **datasource)
@@ -812,6 +820,7 @@ static HRESULT WINAPI datainit_GetDataSource(IDataInitialize *iface, IUnknown *o
     return get_data_source(outer, clsctx, initstring, riid, datasource);
 }
 
+#ifndef __LIBERNT__
 /* returns character length of string representation */
 static int get_propvalue_length(DBPROP *prop)
 {
@@ -939,10 +948,18 @@ static BOOL skip_property(const DBPROPSET *propset, unsigned int prop_index, boo
 
     return FALSE;
 }
+#endif
 
 static HRESULT WINAPI datainit_GetInitializationString(IDataInitialize *iface, IUnknown *datasource,
                                 boolean include_pass, LPWSTR *init_string)
 {
+#ifdef __LIBERNT__
+    datainit *This = impl_from_IDataInitialize(iface);
+
+    TRACE("(%p)->(%p %d %p)\n", This, datasource, include_pass, init_string);
+
+    return get_initialization_string(datasource, include_pass, init_string);
+#else
     static const WCHAR providerW[] = L"Provider=";
     datainit *This = impl_from_IDataInitialize(iface);
     DBPROPINFOSET *propinfoset;
@@ -1055,6 +1072,7 @@ static HRESULT WINAPI datainit_GetInitializationString(IDataInitialize *iface, I
     if (!include_pass)
         TRACE("%s\n", debugstr_w(*init_string));
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI datainit_CreateDBInstance(IDataInitialize *iface, REFCLSID provider,
@@ -1066,46 +1084,135 @@ static HRESULT WINAPI datainit_CreateDBInstance(IDataInitialize *iface, REFCLSID
     TRACE("(%p)->(%s %p 0x%08lx %s %s %p)\n", This, debugstr_guid(provider), outer, clsctx, debugstr_w(reserved),
         debugstr_guid(riid), datasource);
 
+#ifdef __LIBERNT__
+    return create_db_instance(provider, outer, clsctx, riid, datasource);
+#else
     return CoCreateInstance(provider, outer, clsctx, riid, (void**)datasource);
+#endif
 }
 
 static HRESULT WINAPI datainit_CreateDBInstanceEx(IDataInitialize *iface, REFCLSID provider, IUnknown *outer,
     DWORD clsctx, LPWSTR reserved, COSERVERINFO *server_info, DWORD cmq, MULTI_QI *results)
 {
+#ifdef __LIBERNT__
+    datainit *This = impl_from_IDataInitialize(iface);
+
+    TRACE("(%p)->(%s %p %#lx %s %p %lu %p)\n", This, debugstr_guid(provider), outer, clsctx,
+        debugstr_w(reserved), server_info, cmq, results);
+
+    return create_db_instance_ex(provider, outer, clsctx, server_info, cmq, results);
+#else
     datainit *This = impl_from_IDataInitialize(iface);
 
     FIXME("(%p)->(%s %p %#lx %s %p %lu %p)\n", This, debugstr_guid(provider), outer, clsctx,
         debugstr_w(reserved), server_info, cmq, results);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI datainit_LoadStringFromStorage(IDataInitialize *iface, LPCOLESTR pwszFileName,
                                 LPWSTR *ppwszInitializationString)
 {
+#ifdef __LIBERNT__
+    datainit *This = impl_from_IDataInitialize(iface);
+
+    TRACE("(%p)->(%s %p)\n", This, debugstr_w(pwszFileName), ppwszInitializationString);
+
+    return load_string_from_storage(pwszFileName, ppwszInitializationString);
+#else
     datainit *This = impl_from_IDataInitialize(iface);
 
     FIXME("(%p)->(%s %p)\n", This, debugstr_w(pwszFileName), ppwszInitializationString);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI datainit_WriteStringToStorage(IDataInitialize *iface, LPCOLESTR pwszFileName,
                                 LPCOLESTR pwszInitializationString, DWORD dwCreationDisposition)
 {
+#ifdef __LIBERNT__
+    datainit *This = impl_from_IDataInitialize(iface);
+
+    TRACE("(%p)->(%s %p %ld)\n", This, debugstr_w(pwszFileName), pwszInitializationString, dwCreationDisposition);
+
+    return write_string_to_storage(pwszFileName, pwszInitializationString, dwCreationDisposition);
+#else
     datainit *This = impl_from_IDataInitialize(iface);
 
     FIXME("(%p)->(%s %s %ld)\n", This, debugstr_w(pwszFileName), debugstr_w(pwszInitializationString), dwCreationDisposition);
 
     return E_NOTIMPL;
+#endif
 }
 
 
+#ifdef __LIBERNT__
+static inline datainit *impl_from_inner_IUnknown(IUnknown *iface)
+{
+    return CONTAINING_RECORD(iface, datainit, IUnknown_inner);
+}
+
+static HRESULT WINAPI datainit_inner_QueryInterface(IUnknown *iface, REFIID riid, void **obj)
+{
+    datainit *This = impl_from_inner_IUnknown(iface);
+
+    if (!obj)
+        return E_POINTER;
+    if (This->outer != iface && IsEqualIID(riid, &IID_IUnknown))
+    {
+        *obj = iface;
+        IUnknown_AddRef(iface);
+        return S_OK;
+    }
+    return datainit_QueryInterface(&This->IDataInitialize_iface, riid, obj);
+}
+
+static ULONG WINAPI datainit_inner_AddRef(IUnknown *iface)
+{
+    return datainit_AddRef(&impl_from_inner_IUnknown(iface)->IDataInitialize_iface);
+}
+
+static ULONG WINAPI datainit_inner_Release(IUnknown *iface)
+{
+    return datainit_Release(&impl_from_inner_IUnknown(iface)->IDataInitialize_iface);
+}
+
+static const IUnknownVtbl datainit_inner_vtbl =
+{
+    datainit_inner_QueryInterface,
+    datainit_inner_AddRef,
+    datainit_inner_Release
+};
+
+static HRESULT WINAPI datainit_outer_QueryInterface(IDataInitialize *iface, REFIID riid, void **obj)
+{
+    return IUnknown_QueryInterface(impl_from_IDataInitialize(iface)->outer, riid, obj);
+}
+
+static ULONG WINAPI datainit_outer_AddRef(IDataInitialize *iface)
+{
+    return IUnknown_AddRef(impl_from_IDataInitialize(iface)->outer);
+}
+
+static ULONG WINAPI datainit_outer_Release(IDataInitialize *iface)
+{
+    return IUnknown_Release(impl_from_IDataInitialize(iface)->outer);
+}
+#endif
+
 static const struct IDataInitializeVtbl datainit_vtbl =
 {
+#ifdef __LIBERNT__
+    datainit_outer_QueryInterface,
+    datainit_outer_AddRef,
+    datainit_outer_Release,
+#else
     datainit_QueryInterface,
     datainit_AddRef,
     datainit_Release,
+#endif
     datainit_GetDataSource,
     datainit_GetInitializationString,
     datainit_CreateDBInstance,
@@ -1120,7 +1227,9 @@ HRESULT create_data_init(IUnknown *outer, void **obj)
 
     TRACE("(%p)\n", obj);
 
+#ifndef __LIBERNT__
     if(outer) return CLASS_E_NOAGGREGATION;
+#endif
 
     *obj = NULL;
 
@@ -1130,7 +1239,13 @@ HRESULT create_data_init(IUnknown *outer, void **obj)
     This->IDataInitialize_iface.lpVtbl = &datainit_vtbl;
     This->ref = 1;
 
+#ifdef __LIBERNT__
+    This->IUnknown_inner.lpVtbl = &datainit_inner_vtbl;
+    This->outer = outer ? outer : &This->IUnknown_inner;
+    *obj = &This->IUnknown_inner;
+#else
     *obj = &This->IDataInitialize_iface;
+#endif
 
     return S_OK;
 }

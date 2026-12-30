@@ -66,3 +66,10 @@
 #define IDC_LST_PROPERTIES    5012
 #define IDS_COL_NAME          5013
 #define IDS_COL_VALUE         5014
+
+#ifdef __LIBERNT__
+#define IDS_ERROR_SOURCE             6000
+#define IDS_ERROR_BADINITSTRING      6001
+#define IDS_ERROR_PROPERTIES         6002
+#define IDS_ERROR_MISMATCHEDPROVIDER 6003
+#endif
