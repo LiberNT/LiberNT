@@ -463,7 +463,8 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
     ASSERT(ExIsResourceAcquiredSharedLite(NtfsGetMainResource(FileCB)));
     ASSERT(!FastIo || FileCB->StreamCB != NULL);
     if (FastIo &&
-        (Extending || EndOffset > OldSize || !FileObj->PrivateCacheMap ||
+        (!NT_SUCCESS(NtfsQueryVolumeOpenState(VolCB)) ||
+         Extending || EndOffset > OldSize || !FileObj->PrivateCacheMap ||
          FileCB->StreamCB->Deleted || FileCB->StreamCB->DirectExtending || FileCB->StreamCB->PagingFile ||
          FsRtlAreThereCurrentOrInProgressFileLocks(&FileCB->StreamCB->FileLock) ||
          FsRtlCurrentOplock(&FileCB->StreamCB->Oplock) ||

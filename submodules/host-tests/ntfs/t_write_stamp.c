@@ -12,7 +12,7 @@ static PVolumeContextBlock StampedVolume;
 static PFileContextBlock StampedFile;
 static ULONG Stamps;
 static NTSTATUS StampStatus, DurableStatus;
-static BOOLEAN ReadOnly, OplockBlocked, Throttled, CopyFailed;
+static BOOLEAN ReadOnly, OplockBlocked, Throttled, CopyFailed, RaiseFault, RemoveDuringWait;
 static ULONG Copies;
 static PIRP TopLevel;
 static UCHAR Data[PAGE_SIZE];
@@ -32,7 +32,17 @@ BOOLEAN NTAPI FsRtlAreThereCurrentOrInProgressFileLocks(PFILE_LOCK Lock)
 BOOLEAN NTAPI KeAreApcsDisabled(VOID) { return TRUE; }
 VOID FASTCALL ExfAcquirePushLockExclusive(PEX_PUSH_LOCK PushLock) { }
 VOID FASTCALL ExfReleasePushLockExclusive(PEX_PUSH_LOCK PushLock) { }
-BOOLEAN NTAPI CcCanIWrite(PFILE_OBJECT FileObject, ULONG BytesToWrite, BOOLEAN Wait, BOOLEAN Retrying) { return !Throttled; }
+BOOLEAN NTAPI FsRtlIsNtstatusExpected(NTSTATUS Status) { return Status == STATUS_INVALID_USER_BUFFER; }
+BOOLEAN NTAPI CcCanIWrite(PFILE_OBJECT FileObject, ULONG BytesToWrite, BOOLEAN Wait, BOOLEAN Retrying)
+{
+    if (RemoveDuringWait)
+    {
+        ASSERT(Wait);
+        WriteBooleanRelease(&StampedVolume->Dismounted, TRUE);
+    }
+    return !Throttled;
+}
+
 BOOLEAN NTAPI CcCopyWrite(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, BOOLEAN Wait, PVOID Buffer)
 {
     ASSERT(Wait);
@@ -46,6 +56,8 @@ BOOLEAN NTAPI CcCopyWrite(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, UL
     ASSERT(Length <= PAGE_SIZE);
     ASSERT(FileOffset->QuadPart >= 0);
     ASSERT(FileOffset->QuadPart <= PAGE_SIZE - Length);
+    if (RaiseFault)
+        ExRaiseStatus(STATUS_INVALID_USER_BUFFER);
     if (CopyFailed)
         return FALSE;
     RtlCopyMemory(Data + FileOffset->QuadPart, Buffer, Length);
@@ -85,6 +97,7 @@ static void CheckFastWrite(PFILE_OBJECT Object, LONGLONG Position, ULONG Length,
     Device.DeviceExtension = StampedVolume;
     Offset.QuadPart = Position;
     BOOLEAN Handled = NtfsFastIoWrite(Object, &Offset, Length, Wait, 0, Bytes, &IoStatus, &Device);
+    HOST_CHECK(Offset.QuadPart == Position);
     HOST_CHECK(TopLevel == InitialTop);
     HOST_CHECK(Handled == Expected);
     HOST_CHECK(Copies == Before + Expected);
@@ -165,9 +178,9 @@ int main(void)
     CheckFastWrite(&Object, MAXLONGLONG, 2, TRUE, FALSE);
     CheckFastWrite(&Object, 0, 0, TRUE, FALSE);
     CheckFastWrite(&Object, PAGE_SIZE - 1, 2, TRUE, FALSE);
-    Stream.CommonFCBHeader.AllocationSize.QuadPart = 2 * PAGE_SIZE;
-    Stream.CommonFCBHeader.FileSize.QuadPart = 2 * PAGE_SIZE;
-    Stream.CommonFCBHeader.ValidDataLength.QuadPart = 2 * PAGE_SIZE;
+    Stream.CommonFCBHeader.AllocationSize.QuadPart = 2LL * PAGE_SIZE;
+    Stream.CommonFCBHeader.FileSize.QuadPart = 2LL * PAGE_SIZE;
+    Stream.CommonFCBHeader.ValidDataLength.QuadPart = 2LL * PAGE_SIZE;
     CheckFastWrite(&Object, PAGE_SIZE - 1, 2, TRUE, FALSE);
     Stream.CommonFCBHeader.FileSize.QuadPart = PAGE_SIZE;
     Stream.CommonFCBHeader.ValidDataLength.QuadPart = 1;
@@ -186,7 +199,8 @@ int main(void)
         CheckFastWrite(&Object, 0, 2, TRUE, FALSE);
         Object.Flags &= ~Flags[i];
     }
-    BOOLEAN *Reject[] = { &ReadOnly, &OplockBlocked, &Throttled, &CopyFailed, &File.IsVolumeOpen,
+    BOOLEAN *Reject[] = { &ReadOnly, &OplockBlocked, &Throttled, &CopyFailed, &RaiseFault,
+                          &File.IsVolumeOpen,
                           &File.PagingFileOpen, &Stream.PagingFile,
                           &Stream.Deleted, &Stream.DirectExtending, &Stream.FileLock.FastIoIsQuestionable,
                           &Volume.Dismounted, &Volume.Dismounting };
@@ -226,6 +240,11 @@ int main(void)
     DurableStatus = STATUS_FILE_CORRUPT_ERROR;
     CheckFastWrite(&Object, 0, 2, TRUE, FALSE);
     DurableStatus = STATUS_SUCCESS;
+    RemoveDuringWait = TRUE;
+    CheckFastWrite(&Object, 0, 2, TRUE, FALSE);
+    HOST_CHECK(Volume.Dismounted);
+    RemoveDuringWait = FALSE;
+    WriteBooleanRelease(&Volume.Dismounted, FALSE);
     HOST_CHECK(Data[0] == 'x' && Data[1] == 0);
     CheckFastWrite(&Object, 0, 2, TRUE, TRUE);
     static DEVICE_OBJECT Device;
