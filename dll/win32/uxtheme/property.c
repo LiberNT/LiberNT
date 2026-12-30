@@ -37,7 +37,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(uxtheme);
 /***********************************************************************
  *      GetThemeBool                                        (UXTHEME.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 PTHEME_PROPERTY
 UXTHEME_FindPropertyValue(HTHEME hTheme, int iPartId, int iStateId, int iPrimitive, int iPropId,
                           PTHEME_PROPERTY pEngine, LPWSTR pszValue)
@@ -53,7 +53,7 @@ HRESULT WINAPI GetThemeBool(HTHEME hTheme, int iPartId, int iStateId,
                             int iPropId, BOOL *pfVal)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -63,7 +63,7 @@ HRESULT WINAPI GetThemeBool(HTHEME hTheme, int iPartId, int iStateId,
         return E_HANDLE;
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_BOOL, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_BOOL, iPropId)
@@ -80,7 +80,7 @@ HRESULT WINAPI GetThemeColor(HTHEME hTheme, int iPartId, int iStateId,
                              int iPropId, COLORREF *pColor)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -89,13 +89,13 @@ HRESULT WINAPI GetThemeColor(HTHEME hTheme, int iPartId, int iStateId,
     if(!MSSTYLES_ValidateHandle(hTheme))
         return E_HANDLE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (iPropId == TMT_TEXTCOLOR && pColor &&
         UXTHEME_GetWidgetTextColor((PTHEME_CLASS)hTheme, iPartId, iStateId, pColor))
         return S_OK;
 #endif
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_COLOR, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_COLOR, iPropId)
@@ -114,7 +114,7 @@ HRESULT WINAPI GetThemeEnumValue(HTHEME hTheme, int iPartId, int iStateId,
     HRESULT hr;
     WCHAR val[60];
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -124,7 +124,7 @@ HRESULT WINAPI GetThemeEnumValue(HTHEME hTheme, int iPartId, int iStateId,
         return E_HANDLE;
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_ENUM, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_ENUM, iPropId)
@@ -148,7 +148,7 @@ HRESULT WINAPI GetThemeFilename(HTHEME hTheme, int iPartId, int iStateId,
                                 int cchMaxBuffChars)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -158,7 +158,7 @@ HRESULT WINAPI GetThemeFilename(HTHEME hTheme, int iPartId, int iStateId,
         return E_HANDLE;
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_FILENAME, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FILENAME, iPropId)
@@ -175,7 +175,7 @@ HRESULT WINAPI GetThemeFont(HTHEME hTheme, HDC hdc, int iPartId,
                             int iStateId, int iPropId, LOGFONTW *pFont)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -185,7 +185,7 @@ HRESULT WINAPI GetThemeFont(HTHEME hTheme, HDC hdc, int iPartId,
         return E_HANDLE;
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_FONT, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FONT, iPropId)
@@ -202,7 +202,7 @@ HRESULT WINAPI GetThemeInt(HTHEME hTheme, int iPartId, int iStateId,
                            int iPropId, int *piVal)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -212,7 +212,7 @@ HRESULT WINAPI GetThemeInt(HTHEME hTheme, int iPartId, int iStateId,
         return E_HANDLE;
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_INT, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_INT, iPropId)
@@ -229,7 +229,7 @@ HRESULT WINAPI GetThemeIntList(HTHEME hTheme, int iPartId, int iStateId,
                                int iPropId, INTLIST *pIntList)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -239,7 +239,7 @@ HRESULT WINAPI GetThemeIntList(HTHEME hTheme, int iPartId, int iStateId,
         return E_HANDLE;
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_INTLIST, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_INTLIST, iPropId)
@@ -256,7 +256,7 @@ HRESULT WINAPI GetThemePosition(HTHEME hTheme, int iPartId, int iStateId,
                                 int iPropId, POINT *pPoint)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -266,7 +266,7 @@ HRESULT WINAPI GetThemePosition(HTHEME hTheme, int iPartId, int iStateId,
         return E_HANDLE;
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_POSITION, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_POSITION, iPropId)
@@ -283,7 +283,7 @@ HRESULT WINAPI GetThemeRect(HTHEME hTheme, int iPartId, int iStateId,
                             int iPropId, RECT *pRect)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -293,7 +293,7 @@ HRESULT WINAPI GetThemeRect(HTHEME hTheme, int iPartId, int iStateId,
         return E_HANDLE;
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_RECT, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_RECT, iPropId)
@@ -310,7 +310,7 @@ HRESULT WINAPI GetThemeString(HTHEME hTheme, int iPartId, int iStateId,
                               int iPropId, LPWSTR pszBuff, int cchMaxBuffChars)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -320,7 +320,7 @@ HRESULT WINAPI GetThemeString(HTHEME hTheme, int iPartId, int iStateId,
         return E_HANDLE;
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_STRING, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_STRING, iPropId)
@@ -338,18 +338,24 @@ HRESULT WINAPI GetThemeMargins(HTHEME hTheme, HDC hdc, int iPartId,
                                MARGINS *pMargins)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
 
     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
+#ifdef __LIBERNT__
+    if(!MSSTYLES_ValidateHandle(hTheme))
+        return E_HANDLE;
+    memset (pMargins, 0, sizeof (MARGINS));
+#else
     memset (pMargins, 0, sizeof (MARGINS));
     if(!MSSTYLES_ValidateHandle(hTheme))
         return E_HANDLE;
+#endif
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_MARGINS, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_MARGINS, iPropId)
@@ -366,7 +372,7 @@ HRESULT WINAPI GetThemeMetric(HTHEME hTheme, HDC hdc, int iPartId,
                               int iStateId, int iPropId, int *piVal)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -378,7 +384,7 @@ HRESULT WINAPI GetThemeMetric(HTHEME hTheme, HDC hdc, int iPartId,
         return E_HANDLE;
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, 0, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, 0, iPropId)
@@ -418,7 +424,7 @@ HRESULT WINAPI GetThemePropertyOrigin(HTHEME hTheme, int iPartId, int iStateId,
                                       int iPropId, PROPERTYORIGIN *pOrigin)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -428,7 +434,7 @@ HRESULT WINAPI GetThemePropertyOrigin(HTHEME hTheme, int iPartId, int iStateId,
         return E_HANDLE;
 
     if(!(tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, 0, iPropId, &engineProperty, engineValue)
 #else
         MSSTYLES_FindProperty(hTheme, iPartId, iStateId, 0, iPropId)

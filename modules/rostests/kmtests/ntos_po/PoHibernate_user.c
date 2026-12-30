@@ -26,6 +26,19 @@ HibernateEnabledValue(VOID)
 
 static
 BOOLEAN
+HibernateOffered(VOID)
+{
+    SYSTEM_POWER_CAPABILITIES Capabilities;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Capabilities, sizeof(Capabilities));
+    Status = NtPowerInformation(SystemPowerCapabilities, NULL, 0, &Capabilities, sizeof(Capabilities));
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    return Capabilities.SystemS4;
+}
+
+static
+BOOLEAN
 HiberFilePresent(VOID)
 {
     SYSTEM_POWER_CAPABILITIES Capabilities;
@@ -55,6 +68,12 @@ START_TEST(PoHibernate)
     Status = NtPowerInformation(SystemReserveHiberFile, Enable, sizeof(BOOLEAN), NULL, 0);
     ok(!NT_SUCCESS(Status), "the hibernation file changed without the privilege: 0x%08lx\n", Status);
     ok_eq_uint(HiberFilePresent(), Present);
+    if (!HibernateOffered())
+    {
+        RtlAdjustPrivilege(SE_CREATE_PAGEFILE_PRIVILEGE, Original, FALSE, &Ignored);
+        skip(FALSE, "The system does not offer S4\n");
+        return;
+    }
     Status = RtlAdjustPrivilege(SE_CREATE_PAGEFILE_PRIVILEGE, TRUE, FALSE, &Ignored);
     ok_eq_hex(Status, STATUS_SUCCESS);
 

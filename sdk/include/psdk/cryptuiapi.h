@@ -252,7 +252,7 @@ BOOL WINAPI CryptUIWizDigitalSign(DWORD dwFlags, HWND hwndParent,
  PCCRYPTUI_WIZ_DIGITAL_SIGN_CONTEXT *ppSignContext);
 
 BOOL WINAPI CryptUIWizFreeDigitalSignContext(
- PCRYPTUI_WIZ_DIGITAL_SIGN_CONTEXT pSignContext);
+ PCCRYPTUI_WIZ_DIGITAL_SIGN_CONTEXT pSignContext);
 
 /* Values for CRYPTUI_WIZ_EXPORT_INFO's dwSubjectChoice */
 #define CRYPTUI_WIZ_EXPORT_CERT_CONTEXT                 1

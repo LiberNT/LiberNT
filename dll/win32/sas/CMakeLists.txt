@@ -7,4 +7,4 @@ add_library(sas MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/sas.def)
 
 set_module_type(sas win32dll ENTRYPOINT 0 UNICODE)
-add_cd_file(TARGET sas DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET sas DESTINATION libernt/system32 FOR all)

@@ -317,6 +317,10 @@ HRESULT d3d10_effect_parse(struct d3d10_effect *effect, const void *data, SIZE_T
 /* D3D10Core */
 HRESULT WINAPI D3D10CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapter,
         unsigned int flags, D3D_FEATURE_LEVEL feature_level, ID3D10Device **device);
+#ifdef __LIBERNT__
+HRESULT WINAPI RosD3D10CoreCreateDevice(IDXGIAdapter *adapter, unsigned int flags, D3D_FEATURE_LEVEL feature_level,
+        ID3D10Device **device);
+#endif
 
 /* d3dcompiler_39 function prototypes */
 HRESULT WINAPI D3DCompileFromMemory(const void *data, SIZE_T data_size, const char *filename,

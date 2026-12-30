@@ -817,6 +817,62 @@ RegisterTestClass(void)
     return RegisterClassW(&Class) != 0;
 }
 
+static void
+CheckManifestHasDpiAwareness(LPCWSTR FileName, LPCWSTR ResourceId, BOOL Required)
+{
+    typedef BOOL (WINAPI *PQUERYACTCTXSETTINGSW)(DWORD, HANDLE, LPCWSTR, LPCWSTR, PWSTR, SIZE_T, SIZE_T *);
+    PQUERYACTCTXSETTINGSW pQueryActCtxSettingsW;
+    WCHAR Path[MAX_PATH];
+    ACTCTXW ActCtx = { sizeof(ACTCTXW), ACTCTX_FLAG_RESOURCE_NAME_VALID };
+    HANDLE hCtx;
+    WCHAR Buffer[128] = {0};
+    BOOL Has2016 = FALSE, Has2005 = FALSE;
+
+    pQueryActCtxSettingsW = (PQUERYACTCTXSETTINGSW)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
+                                                                 "QueryActCtxSettingsW");
+    if (!pQueryActCtxSettingsW)
+        return;
+
+    if (!SearchPathW(NULL, FileName, NULL, ARRAYSIZE(Path), Path, NULL))
+    {
+        if (Required)
+            ok(FALSE, "SearchPathW failed for %ls\n", FileName);
+        return;
+    }
+
+    ActCtx.lpSource = Path;
+    ActCtx.lpResourceName = ResourceId;
+    hCtx = CreateActCtxW(&ActCtx);
+    if (hCtx == INVALID_HANDLE_VALUE)
+    {
+        if (Required)
+            ok(FALSE, "CreateActCtxW failed for %ls (res %p, err %lu)\n", FileName, ResourceId, GetLastError());
+        return;
+    }
+
+    Has2016 = pQueryActCtxSettingsW(0, hCtx, L"http://schemas.microsoft.com/SMI/2016/WindowsSettings",
+                                    L"dpiAwareness", Buffer, ARRAYSIZE(Buffer), NULL);
+    if (!Has2016)
+    {
+        Has2005 = pQueryActCtxSettingsW(0, hCtx, L"http://schemas.microsoft.com/SMI/2005/WindowsSettings",
+                                        L"dpiAware", Buffer, ARRAYSIZE(Buffer), NULL);
+    }
+    ReleaseActCtx(hCtx);
+
+    ok(Has2016 || Has2005, "%ls manifest (res %p) lacks dpiAwareness/dpiAware\n", FileName, ResourceId);
+    if (Has2016)
+        ok(_wcsicmp(Buffer, L"unaware") != 0, "%ls dpiAwareness is '%ls'\n", FileName, Buffer);
+    else if (Has2005)
+        ok(_wcsicmp(Buffer, L"false") != 0, "%ls dpiAware is '%ls'\n", FileName, Buffer);
+}
+
+static void
+TestSystemManifestDpiAwareness(void)
+{
+    CheckManifestHasDpiAwareness(L"notepad.exe", (LPCWSTR)CREATEPROCESS_MANIFEST_RESOURCE_ID, TRUE);
+    CheckManifestHasDpiAwareness(L"desk.cpl", (LPCWSTR)123, FALSE);
+}
+
 START_TEST(DpiAwareness)
 {
     UINT Dpi;
@@ -844,6 +900,7 @@ START_TEST(DpiAwareness)
     TestDefaultWindow(Dpi);
     TestNonClient(Dpi);
     TestHooks();
+    TestSystemManifestDpiAwareness();
 }
 
 START_TEST(DpiProcessDefault)

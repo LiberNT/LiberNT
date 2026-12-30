@@ -50,7 +50,7 @@ CmpMarkKeyDirty(IN PHHIVE Hive,
     HvReleaseCell(Hive, Cell);
 
     /* Check if we have a class */
-    if (CellData->Class != HCELL_NIL)
+    if (CellData->ClassLength > 0)
     {
         /* Mark it dirty */
         HvMarkCellDirty(Hive, CellData->Class, FALSE);

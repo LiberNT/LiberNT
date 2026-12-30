@@ -57,7 +57,7 @@ static HRESULT WINAPI ClientSite_QueryInterface(IOleClientSite *iface, REFIID ri
     }else if(IsEqualGUID(&IID_IDocHostUIHandler2, riid)) {
         TRACE("(%p)->(IID_IDocHostUIHandler2 %p)\n", This, ppv);
         *ppv = &This->IDocHostUIHandler2_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }else if(IsEqualGUID(&IID_IDocHostShowUI, riid)) {
         TRACE("(%p)->(IID_IDocHostShowUI %p)\n", This, ppv);
         *ppv = &This->IDocHostShowUI_iface;
@@ -220,7 +220,7 @@ static HRESULT WINAPI InPlaceSite_OnInPlaceActivate(IOleInPlaceSiteEx *iface)
 static HRESULT WINAPI InPlaceSite_OnUIActivate(IOleInPlaceSiteEx *iface)
 {
     DocHost *This = impl_from_IOleInPlaceSiteEx(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IOleInPlaceSiteEx *container_site;
     IOleClientSite *client_site;
     IOleObject *wb_obj;
@@ -515,7 +515,7 @@ static HRESULT WINAPI ControlSite_TranslateAccelerator(IOleControlSite *iface, M
         IOleObject_Release(wb_obj);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Tab and F6 move the focus out of the document and are handled whatever the container answered */
     if(pMsg && pMsg->message == WM_KEYDOWN && (pMsg->wParam == VK_TAB || pMsg->wParam == VK_F6))
         return S_OK;

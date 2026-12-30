@@ -6,23 +6,33 @@
  */
 
 #include <apitest.h>
+#include <winsock2.h>
 #include <windows.h>
+#include <iphlpapi.h>
 #include <shlwapi.h>
 #include <commctrl.h>
+#include <dwmapi.h>
+#include "backdrop.h"
 #include "builtintheme.h"
 
 #define DIP(x) MulDiv((x), (int)Dpi, 96)
+/* A Settings process that hangs is ended after this time, which also ends every wait for it */
+#define GUARD_TIME 300000
 #define PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 
 typedef struct _SETTINGS
 {
     PROCESS_INFORMATION Info;
+    HANDLE Guard;
+    LONG Ended;
     HWND Window;
     UINT Dpi;
     LONG Left;
     LONG Right;
     COLORREF Page;
 } SETTINGS;
+
+static HANDLE SettingsProcess;
 
 typedef struct _ROWS
 {
@@ -54,14 +64,75 @@ ContentGutter(HWND Window)
 }
 
 static BOOL
+MeasureSettings(SETTINGS *Settings)
+{
+    UINT Dpi = Settings->Dpi = GetDpiForWindow(Settings->Window);
+    RECT Client;
+    LONG Space, Width;
+    HDC Dc;
+
+    if (!Dpi || !GetClientRect(Settings->Window, &Client))
+    {
+        ok(0, "The Settings window could not be measured: %lu\n", GetLastError());
+        return FALSE;
+    }
+    Space = max(0, Client.right - DIP(248) - 2 * DIP(44) - ContentGutter(Settings->Window));
+    Width = min(Space, DIP(800));
+    Settings->Left = DIP(248) + DIP(44) + (Space - Width) / 2;
+    Settings->Right = Settings->Left + Width;
+    RedrawWindow(Settings->Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    Dc = GetDC(Settings->Window);
+    Settings->Page = Dc ? GetPixel(Dc, Settings->Left - DIP(20), DIP(200)) : CLR_INVALID;
+    if (Dc)
+        ReleaseDC(Settings->Window, Dc);
+    ok(Settings->Page != CLR_INVALID, "The page colour of the Settings window could not be read\n");
+    return Settings->Page != CLR_INVALID;
+}
+
+/* The window is larger on a larger screen: there the texts don't wrap and the pages don't scroll */
+static BOOL
+ShrinkSettings(SETTINGS *Settings)
+{
+    UINT Dpi = Settings->Dpi;
+    BOOL Shrunk;
+
+    Shrunk = SetWindowPos(Settings->Window, NULL, 0, 0, DIP(760), DIP(560),
+                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ok(Shrunk, "The Settings window could not be made smaller: %lu\n", GetLastError());
+    return Shrunk && MeasureSettings(Settings);
+}
+
+static VOID CALLBACK
+EndHungSettings(PVOID Param, BOOLEAN Fired)
+{
+    SETTINGS *Settings = (SETTINGS *)Param;
+
+    UNREFERENCED_PARAMETER(Fired);
+    InterlockedExchange(&Settings->Ended, 1);
+    TerminateProcess(Settings->Info.hProcess, 1);
+}
+
+/* Dispatches one message at a time until the Settings process ends or the window has shown up */
+static VOID
+PumpMessages(const HWND *Shown)
+{
+    MSG Message;
+
+    while ((!Shown || !*Shown) &&
+           MsgWaitForMultipleObjectsEx(1, &SettingsProcess, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) ==
+               WAIT_OBJECT_0 + 1)
+    {
+        if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    }
+}
+
+static BOOL
 OpenSettings(PCWSTR Uri, SETTINGS *Settings)
 {
     WCHAR Path[MAX_PATH], Command[MAX_PATH * 2];
     STARTUPINFOW Startup = { sizeof(Startup) };
-    RECT Client;
-    LONG Space, Width;
-    HDC Dc;
-    UINT Dpi;
+    DWORD Process = 0, Wait;
 
     ZeroMemory(Settings, sizeof(*Settings));
     GetWindowsDirectoryW(Path, _countof(Path));
@@ -72,22 +143,26 @@ OpenSettings(PCWSTR Uri, SETTINGS *Settings)
         ok(0, "systemsettings.exe did not start: %lu\n", GetLastError());
         return FALSE;
     }
-    WaitForInputIdle(Settings->Info.hProcess, INFINITE);
-    Settings->Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
+    SettingsProcess = Settings->Info.hProcess;
+    if (!CreateTimerQueueTimer(&Settings->Guard, NULL, EndHungSettings, Settings, GUARD_TIME, 0, WT_EXECUTEONLYONCE))
+    {
+        ok(0, "Settings could not be guarded: %lu\n", GetLastError());
+        Settings->Guard = NULL;
+        TerminateProcess(Settings->Info.hProcess, 1);
+        return FALSE;
+    }
+    Wait = WaitForInputIdle(Settings->Info.hProcess, GUARD_TIME);
+    ok(Wait == 0, "Settings did not become idle: %lu\n", Wait);
+    while ((Settings->Window = FindWindowExW(NULL, Settings->Window, L"LiberNTSettingsWindow", NULL)) != NULL)
+    {
+        GetWindowThreadProcessId(Settings->Window, &Process);
+        if (Process == Settings->Info.dwProcessId)
+            break;
+    }
     ok(Settings->Window != NULL, "The Settings window for %ls is missing\n", Uri);
     if (!Settings->Window)
         return TRUE;
-    Dpi = Settings->Dpi = GetDpiForWindow(Settings->Window);
-    GetClientRect(Settings->Window, &Client);
-    Space = max(0, Client.right - DIP(248) - 2 * DIP(44) - ContentGutter(Settings->Window));
-    Width = min(Space, DIP(800));
-    Settings->Left = DIP(248) + DIP(44) + (Space - Width) / 2;
-    Settings->Right = Settings->Left + Width;
-    RedrawWindow(Settings->Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
-    Dc = GetDC(Settings->Window);
-    Settings->Page = GetPixel(Dc, Settings->Left - DIP(20), DIP(200));
-    ReleaseDC(Settings->Window, Dc);
-    return TRUE;
+    return MeasureSettings(Settings);
 }
 
 static VOID
@@ -97,7 +172,12 @@ CloseSettings(SETTINGS *Settings)
         return;
     if (Settings->Window)
         PostMessageW(Settings->Window, WM_CLOSE, 0, 0);
-    WaitForSingleObject(Settings->Info.hProcess, INFINITE);
+    /* A button that was moved to a window of this thread may still be asking it to draw */
+    PumpMessages(NULL);
+    if (Settings->Guard)
+        DeleteTimerQueueTimer(NULL, Settings->Guard, INVALID_HANDLE_VALUE);
+    ok(!Settings->Ended, "Settings hung and was ended\n");
+    SettingsProcess = NULL;
     CloseHandle(Settings->Info.hThread);
     CloseHandle(Settings->Info.hProcess);
 }
@@ -469,10 +549,7 @@ ExpectShown(PCWSTR First, PCWSTR Second, BOOL Prefix)
 static HWND
 WaitShown(VOID)
 {
-    MSG Message;
-
-    while (!ShownWindow && GetMessageW(&Message, NULL, 0, 0))
-        DispatchMessageW(&Message);
+    PumpMessages(&ShownWindow);
     return ShownWindow;
 }
 
@@ -664,6 +741,138 @@ InkContrast(HWND Window, LONG Left, LONG Right, LONG Top, LONG Bottom, COLORREF 
     return Best;
 }
 
+static HWND
+CreateHost(const SETTINGS *Settings, PCWSTR Class, WNDPROC Proc)
+{
+    WNDCLASSW Host = { 0 };
+    DPI_AWARENESS_CONTEXT Context;
+    HWND Window;
+
+    Host.lpfnWndProc = Proc;
+    Host.hInstance = GetModuleHandleW(NULL);
+    Host.lpszClassName = Class;
+    if (!RegisterClassW(&Host))
+    {
+        ok(0, "The window class could not be registered: %lu\n", GetLastError());
+        return NULL;
+    }
+    /* A button takes over the DPI awareness of its new parent and can't go back to Settings with another one */
+    Context = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(Settings->Window));
+    Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, Class, L"Host", WS_POPUP | WS_VISIBLE, 0, 0, 400, 200,
+                             NULL, NULL, Host.hInstance, NULL);
+    ok(Window != NULL, "The window could not be created: %lu\n", GetLastError());
+    SetThreadDpiAwarenessContext(Context);
+    if (!Window)
+        UnregisterClassW(Class, Host.hInstance);
+    return Window;
+}
+
+static VOID
+DestroyHost(HWND Window, PCWSTR Class)
+{
+    DestroyWindow(Window);
+    UnregisterClassW(Class, GetModuleHandleW(NULL));
+}
+
+static HWND HoverRow, HoverCrumb;
+static POINT HoverPoint;
+static COLORREF HoverInside, HoverCorner;
+
+/* The Settings thread waits for this procedure, so it can't handle the WM_MOUSELEAVE that a sent move makes it post */
+static LRESULT CALLBACK
+HoverHostProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_DRAWITEM && HoverCrumb && ((const DRAWITEMSTRUCT *)LParam)->hwndItem == HoverRow)
+    {
+        HWND Crumb = HoverCrumb;
+
+        HoverCrumb = NULL;
+        SendMessageW(Crumb, WM_MOUSEMOVE, 0, MAKELPARAM(HoverPoint.x, HoverPoint.y));
+        RedrawWindow(Crumb, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        HoverInside = RowPixel(Crumb, HoverPoint.x, HoverPoint.y);
+        HoverCorner = RowPixel(Crumb, 0, 0);
+    }
+    return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static BOOL
+HoverCrumbOf(const SETTINGS *Settings, HWND Crumb, LONG X, LONG Y)
+{
+    static const WCHAR Class[] = L"LiberNTSettingsHover";
+    HWND Host;
+    BOOL Moved, Drawn = FALSE;
+
+    HoverInside = HoverCorner = CLR_INVALID;
+    /* Any other button that the Settings thread draws will do, wherever the page puts it */
+    HoverRow = NULL;
+    while ((HoverRow = FindWindowExW(Settings->Window, HoverRow, L"Button", NULL)) != NULL)
+    {
+        if (HoverRow != Crumb && (GetWindowLongW(HoverRow, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW &&
+            IsWindowVisible(HoverRow))
+            break;
+    }
+    ok(HoverRow != NULL, "Settings shows no button besides the crumb\n");
+    if (!HoverRow)
+        return FALSE;
+    Host = CreateHost(Settings, Class, HoverHostProc);
+    if (!Host)
+        return FALSE;
+    HoverPoint.x = X;
+    HoverPoint.y = Y;
+    Moved = SetParent(HoverRow, Host) == Settings->Window;
+    ok(Moved, "The row could not be moved: %lu\n", GetLastError());
+    if (Moved)
+    {
+        ok(SetWindowPos(HoverRow, NULL, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE),
+           "The row could not be placed: %lu\n", GetLastError());
+        HoverCrumb = Crumb;
+        RedrawWindow(HoverRow, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        Drawn = HoverCrumb == NULL;
+        ok(Drawn, "The row was not drawn\n");
+        HoverCrumb = NULL;
+        ok(SetParent(HoverRow, Settings->Window) == Host && GetParent(HoverRow) == Settings->Window,
+           "The row could not be put back: %lu\n", GetLastError());
+    }
+    HoverRow = NULL;
+    DestroyHost(Host, Class);
+    return Drawn;
+}
+
+static VOID
+TestCrumbHover(VOID)
+{
+    SETTINGS Settings;
+    TILES Crumbs;
+    LONG Height;
+    COLORREF Before;
+    HDC Dc;
+    UINT Dpi;
+
+    SetCursorPos(0, 0);
+    /* The Storage page always has a drawn row, which HoverCrumbOf needs */
+    if (!OpenSettings(L"ms-settings:storagesense", &Settings) || !Settings.Window)
+        goto Done;
+    Dpi = Settings.Dpi;
+    ZeroMemory(&Crumbs, sizeof(Crumbs));
+    Crumbs.Parent = Settings.Window;
+    Crumbs.Top = DIP(50);
+    Crumbs.Bottom = DIP(86);
+    EnumChildWindows(Settings.Window, FindCrumb, (LPARAM)&Crumbs);
+    ok(Crumbs.Count == 1, "The Storage page shows %u parent crumbs\n", Crumbs.Count);
+    if (Crumbs.Count != 1)
+        goto Done;
+    Height = Crumbs.Box[0].bottom - Crumbs.Box[0].top;
+    Dc = GetDC(Crumbs.Tile[0]);
+    Before = GetPixel(Dc, DIP(4), Height / 2);
+    ReleaseDC(Crumbs.Tile[0], Dc);
+    if (HoverCrumbOf(&Settings, Crumbs.Tile[0], DIP(4), Height / 2))
+        ok(Before == Settings.Page && HoverInside != CLR_INVALID && HoverInside != Settings.Page && HoverCorner == Settings.Page,
+           "Hovering the parent crumb does not fill its radius 8 box with fill-subtle-hover: 0x%06lx became 0x%06lx, the "
+           "corner is 0x%06lx and the page 0x%06lx\n", Before, HoverInside, HoverCorner, Settings.Page);
+Done:
+    CloseSettings(&Settings);
+}
+
 static VOID
 TestBreadcrumb(VOID)
 {
@@ -675,10 +884,10 @@ TestBreadcrumb(VOID)
     HDC Dc;
     SIZE Text;
     RECT Box;
-    LONG Right, Parent, Current, First, Height;
-    COLORREF Before;
+    LONG Right, Parent, Current, First;
     UINT Dpi;
 
+    SetCursorPos(0, 0);
     if (!OpenSettings(L"ms-settings:display", &Settings) || !Settings.Window)
         goto Done;
     Dpi = Settings.Dpi;
@@ -722,24 +931,6 @@ TestBreadcrumb(VOID)
     ok(Current > 0 && Parent > 0 && Parent < Current,
        "The parent crumb ink contrast %ld is not below the current page's %ld (text-2 against text-1)\n", Parent, Current);
 
-    Height = Box.bottom - Box.top;
-    Dc = GetDC(Crumbs.Tile[0]);
-    Before = GetPixel(Dc, DIP(4), Height / 2);
-    ReleaseDC(Crumbs.Tile[0], Dc);
-    SetCursorPos(0, 0);
-    {
-        POINT Inside = { (Box.left + Box.right) / 2, Box.top + DIP(4) };
-
-        ClientToScreen(Settings.Window, &Inside);
-        SetCursorPos(Inside.x, Inside.y);
-    }
-    SendMessageW(Crumbs.Tile[0], WM_MOUSEMOVE, 0, MAKELPARAM(DIP(4), DIP(4)));
-    RedrawWindow(Crumbs.Tile[0], NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-    Dc = GetDC(Crumbs.Tile[0]);
-    ok(Before == Settings.Page && GetPixel(Dc, DIP(4), Height / 2) != Settings.Page && GetPixel(Dc, 0, 0) == Settings.Page,
-       "Hovering the parent crumb does not fill its radius 8 box with fill-subtle-hover\n");
-    ReleaseDC(Crumbs.Tile[0], Dc);
-
     Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, WindowShown, Settings.Info.dwProcessId, 0,
                            WINEVENT_OUTOFCONTEXT);
     ok(Hook != NULL, "The page changes could not be watched\n");
@@ -752,6 +943,8 @@ TestBreadcrumb(VOID)
         ROWS Rows;
         INT Display;
 
+        if (!MeasureSettings(&Settings))
+            goto Done;
         ListRows(&Settings, &Rows);
         Display = FindRow(&Rows, L"Display");
         ok(Display >= 0, "The System page lists no Display row\n");
@@ -774,6 +967,86 @@ Done:
     if (Hook)
         UnhookWinEvent(Hook);
     CloseSettings(&Settings);
+}
+
+#define ERASE_MARK RGB(255, 0, 255)
+
+static HWND ErasedButton;
+static COLORREF ErasePixel;
+static UINT EraseDraws;
+
+/* The Settings thread waits for this procedure before it draws, so the button shows what was painted until then */
+static LRESULT CALLBACK
+EraseParentProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_DRAWITEM && ((const DRAWITEMSTRUCT *)LParam)->hwndItem == ErasedButton)
+    {
+        ErasePixel = RowPixel(ErasedButton, 0, 0);
+        EraseDraws++;
+    }
+    return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static VOID
+TestCrumbErase(VOID)
+{
+    static const WCHAR Class[] = L"LiberNTSettingsErase";
+    SETTINGS Settings;
+    TILES Crumbs;
+    HWND Parent = NULL;
+    HBRUSH Brush;
+    BOOL Moved = FALSE, Marked;
+    RECT Box;
+    HDC Dc;
+    UINT Dpi;
+
+    ErasePixel = CLR_INVALID;
+    if (!OpenSettings(L"ms-settings:display", &Settings) || !Settings.Window)
+        goto Done;
+    Dpi = Settings.Dpi;
+    ZeroMemory(&Crumbs, sizeof(Crumbs));
+    Crumbs.Parent = Settings.Window;
+    Crumbs.Top = DIP(50);
+    Crumbs.Bottom = DIP(86);
+    EnumChildWindows(Settings.Window, FindCrumb, (LPARAM)&Crumbs);
+    ok(Crumbs.Count == 1, "The Display page shows %u parent crumbs\n", Crumbs.Count);
+    if (Crumbs.Count != 1)
+        goto Done;
+    Parent = CreateHost(&Settings, Class, EraseParentProc);
+    if (!Parent)
+        goto Done;
+    ErasedButton = Crumbs.Tile[0];
+    Moved = SetParent(ErasedButton, Parent) == Settings.Window;
+    ok(Moved, "The crumb could not be moved: %lu\n", GetLastError());
+    if (!Moved)
+        goto Done;
+    ok(RedrawWindow(ErasedButton, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW),
+       "The moved crumb could not be redrawn\n");
+    Dc = GetDC(ErasedButton);
+    Brush = CreateSolidBrush(ERASE_MARK);
+    Marked = Dc && Brush && GetClientRect(ErasedButton, &Box) && !IsRectEmpty(&Box) && FillRect(Dc, &Box, Brush);
+    if (Brush)
+        DeleteObject(Brush);
+    if (Dc)
+        ReleaseDC(ErasedButton, Dc);
+    Marked = Marked && RowPixel(ErasedButton, 0, 0) == ERASE_MARK;
+    ok(Marked, "The crumb could not be marked\n");
+    if (!Marked)
+        goto Done;
+    EraseDraws = 0;
+    ok(RedrawWindow(ErasedButton, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW),
+       "The marked crumb could not be redrawn\n");
+    ok(EraseDraws > 0, "The crumb was not drawn\n");
+    if (EraseDraws > 0)
+        ok(ErasePixel == ERASE_MARK, "The crumb is filled with %06lx before it is drawn\n", ErasePixel);
+Done:
+    if (Moved)
+        ok(SetParent(ErasedButton, Settings.Window) == Parent && GetParent(ErasedButton) == Settings.Window,
+           "The crumb could not be put back: %lu\n", GetLastError());
+    CloseSettings(&Settings);
+    ErasedButton = NULL;
+    if (Parent)
+        DestroyHost(Parent, Class);
 }
 
 static VOID
@@ -810,6 +1083,178 @@ TestHeroMargin(VOID)
         ReleaseDC(Settings.Window, Dc);
     }
 Done:
+    CloseSettings(&Settings);
+}
+
+static VOID
+CheckNeutralText(HWND Window, PCSTR Name, LONG Left, LONG Top, LONG Right, LONG Bottom)
+{
+    HDC Dc = GetDC(Window);
+    LONG Tinted = 0, Light = 0, Dark = 255;
+
+    for (LONG Y = Top; Y < Bottom; Y++)
+    {
+        for (LONG X = Left; X < Right; X++)
+        {
+            COLORREF Color = GetPixel(Dc, X, Y);
+            LONG Red = GetRValue(Color), Green = GetGValue(Color), Blue = GetBValue(Color);
+
+            Tinted += Color == CLR_INVALID || max(Red, max(Green, Blue)) - min(Red, min(Green, Blue)) > 1;
+            Light = max(Light, Green);
+            Dark = min(Dark, Green);
+        }
+    }
+    ReleaseDC(Window, Dc);
+    ok(Light - Dark > 64 && !Tinted, "The %s spans %ld to %ld with %ld tinted pixels\n", Name, Dark, Light, Tinted);
+}
+
+static PBYTE
+TextBitmap(HDC *Dc, HBITMAP *Bitmap, HGDIOBJ *Old, LONG Width, LONG Height)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+    PVOID Bits = NULL;
+
+    *Dc = CreateCompatibleDC(NULL);
+    *Bitmap = CreateDIBSection(*Dc, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
+    *Old = SelectObject(*Dc, *Bitmap);
+    return Bits;
+}
+
+static LONG
+NeutralAt(const BYTE *Bits, LONG Width, LONG Height, LONG X, LONG Y, COLORREF Back)
+{
+    const BYTE *Pixel;
+
+    if (X < 0 || Y < 0 || X >= Width || Y >= Height)
+        return GetGValue(Back);
+    Pixel = Bits + ((SIZE_T)Y * Width + X) * 4;
+    return (Pixel[0] + Pixel[1] + Pixel[2] + 1) / 3;
+}
+
+static BOOL
+InkBox(const BYTE *Bits, LONG Width, LONG Height, LONG Top, LONG Bottom, COLORREF Back, RECT *Box)
+{
+    SetRect(Box, Width, Bottom, -1, -1);
+    for (LONG Y = Top; Y < Bottom; Y++)
+    {
+        for (LONG X = 0; X < Width; X++)
+        {
+            if (labs(NeutralAt(Bits, Width, Height, X, Y, Back) - GetGValue(Back)) <= 1)
+                continue;
+            Box->left = min(Box->left, X);
+            Box->top = min(Box->top, Y);
+            Box->right = max(Box->right, X + 1);
+            Box->bottom = max(Box->bottom, Y + 1);
+        }
+    }
+    return Box->right > Box->left;
+}
+
+static LONG
+TextMismatch(const BYTE *Seen, LONG Top, LONG Bottom, const BYTE *Drawn, LONG ShiftX, LONG ShiftY, LONG Width,
+             LONG Height, COLORREF Back)
+{
+    LONG Mismatch = 0;
+
+    for (LONG Y = Top; Y < Bottom; Y++)
+    {
+        for (LONG X = 0; X < Width; X++)
+        {
+            const BYTE *Pixel = Seen + ((SIZE_T)Y * Width + X) * 4;
+            LONG Mean = NeutralAt(Drawn, Width, Height, X - ShiftX, Y - ShiftY, Back);
+
+            Mismatch += labs(Pixel[0] - Mean) > 1 || labs(Pixel[1] - Mean) > 1 || labs(Pixel[2] - Mean) > 1;
+        }
+    }
+    return Mismatch;
+}
+
+static VOID
+CheckClearTypeTitle(HWND Row, UINT Dpi, LONG Left, LONG Right, LONG Height, COLORREF Back)
+{
+    static const BYTE Qualities[] = { CLEARTYPE_QUALITY, ANTIALIASED_QUALITY };
+    WCHAR Title[128] = L"";
+    LONG Width = Right - Left, Top = -1, Bottom = -1, Best[2] = { MAXLONG, MAXLONG };
+    HDC Window, Shot, Plain;
+    HBITMAP ShotMap, PlainMap;
+    HGDIOBJ OldShot, OldPlain;
+    PBYTE Seen, Drawn;
+    RECT Shown;
+
+    GetWindowTextW(Row, Title, _countof(Title));
+    Seen = TextBitmap(&Shot, &ShotMap, &OldShot, Width, Height);
+    Drawn = TextBitmap(&Plain, &PlainMap, &OldPlain, Width, Height);
+    if (!Seen || !Drawn || !Title[0])
+    {
+        ok(FALSE, "The row title '%ls' could not be compared with GDI text\n", Title);
+        goto Done;
+    }
+    Window = GetDC(Row);
+    BitBlt(Shot, 0, 0, Width, Height, Window, Left, 0, SRCCOPY);
+    ReleaseDC(Row, Window);
+    GdiFlush();
+    for (LONG Y = DIP(4); Y < Height - DIP(4) && Bottom < 0; Y++)
+    {
+        RECT Line;
+
+        if (InkBox(Seen, Width, Height, Y, Y + 1, Back, &Line))
+            Top = Top < 0 ? Y : Top;
+        else if (Top >= 0)
+            Bottom = Y;
+    }
+    if (Bottom < 0 || !InkBox(Seen, Width, Height, Top, Bottom, Back, &Shown))
+    {
+        ok(FALSE, "The row title '%ls' has no line of its own above the description\n", Title);
+        goto Done;
+    }
+    for (UINT q = 0; q < _countof(Qualities); q++)
+    {
+        HFONT Font = CreateFontW(-DIP(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                 CLIP_DEFAULT_PRECIS, Qualities[q], DEFAULT_PITCH | FF_SWISS, L"Segoe UI Variable Text");
+        HGDIOBJ OldFont = SelectObject(Plain, Font);
+        HBRUSH Brush = CreateSolidBrush(Back);
+
+        SetBkMode(Plain, TRANSPARENT);
+        for (LONG Grey = 0; Grey < 128 && Best[q]; Grey++)
+        {
+            RECT Fill = { 0, 0, Width, Height }, Expected;
+
+            FillRect(Plain, &Fill, Brush);
+            SetTextColor(Plain, RGB(Grey, Grey, Grey));
+            DrawTextW(Plain, Title, -1, &Fill, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+            GdiFlush();
+            if (!InkBox(Drawn, Width, Height, 0, Height, Back, &Expected))
+                continue;
+            for (LONG Shift = 0; Shift < 9; Shift++)
+                Best[q] = min(Best[q], TextMismatch(Seen, Top, Bottom, Drawn, Shown.left - Expected.left + Shift % 3 - 1,
+                                                    Shown.top - Expected.top + Shift / 3 - 1, Width, Height, Back));
+        }
+        DeleteObject(Brush);
+        SelectObject(Plain, OldFont);
+        DeleteObject(Font);
+    }
+    ok(Best[0] == 0, "The row title '%ls' differs in %ld pixels from the neutral grey of ClearType text, and in %ld "
+       "from grayscale text\n", Title, Best[0], Best[1]);
+Done:
+    SelectObject(Shot, OldShot);
+    DeleteObject(ShotMap);
+    DeleteDC(Shot);
+    SelectObject(Plain, OldPlain);
+    DeleteObject(PlainMap);
+    DeleteDC(Plain);
+}
+
+static VOID
+TestNetworkText(VOID)
+{
+    SETTINGS Settings;
+
+    if (OpenSettings(L"ms-settings:network", &Settings) && Settings.Window)
+    {
+        UINT Dpi = Settings.Dpi;
+
+        CheckNeutralText(Settings.Window, "Network title", Settings.Left, DIP(52), Settings.Left + DIP(120), DIP(86));
+    }
     CloseSettings(&Settings);
 }
 
@@ -883,6 +1328,8 @@ TestSystemRows(VOID)
         ok(!ColumnsInked(First, DIP(37), DIP(52), DIP(12), Height - DIP(12), Back),
            "The row draws between its icon and its text\n");
         ok(ColumnsInked(First, DIP(52), DIP(60), DIP(12), Height - DIP(12), Back), "The row text does not start at 52\n");
+        CheckNeutralText(First, "System row", DIP(52), DIP(12), DIP(112), Height - DIP(12));
+        CheckClearTypeTitle(First, Dpi, DIP(52), Width - DIP(40), Height, Back);
         ok(ColumnsInked(First, Width - DIP(32), Width - DIP(16), DIP(12), Height - DIP(12), Back),
            "The navigation row has no chevron before its 16 pixel padding\n");
         ok(!ColumnsInked(First, Width - DIP(16), Width - 2, DIP(12), Height - DIP(12), Back),
@@ -899,25 +1346,46 @@ TestGroupTitle(VOID)
     ROWS Rows;
     UINT Dpi;
     INT Last, Link;
+    UINT Try;
+    BOOL Stable = FALSE;
+    COLORREF LastBottom, LinkTop, LinkBottom;
 
     if (!OpenSettings(L"ms-settings:apps", &Settings) || !Settings.Window)
         goto Done;
     Dpi = Settings.Dpi;
-    ListRows(&Settings, &Rows);
+    Last = 2;
+    Link = 3;
+    /* A device or settings change makes the app create its rows again */
+    for (Try = 0; Try < 10 && !Stable; Try++)
+    {
+        if (!SendMessageTimeoutW(Settings.Window, WM_NULL, 0, 0, SMTO_NORMAL, GUARD_TIME, NULL))
+        {
+            ok(0, "The Settings window does not answer: %lu\n", GetLastError());
+            goto Done;
+        }
+        ListRows(&Settings, &Rows);
+        if (Rows.Count != 4)
+            continue;
+        LastBottom = RowPixel(Rows.Row[Last], 1, Rows.Box[Last].bottom - Rows.Box[Last].top - 2);
+        LinkTop = RowPixel(Rows.Row[Link], 1, 1);
+        LinkBottom = RowPixel(Rows.Row[Link], 1, Rows.Box[Link].bottom - Rows.Box[Link].top - 2);
+        Stable = IsWindow(Rows.Row[Last]) && IsWindow(Rows.Row[Link]);
+    }
     ok(Rows.Count == 4, "The Apps page shows %u full rows instead of three pages and a link\n", Rows.Count);
     if (Rows.Count != 4)
         goto Done;
-    Last = 2;
-    Link = 3;
+    ok(Stable, "The rows were created again during each of %u reads\n", Try);
+    if (!Stable)
+        goto Done;
     ok(Rows.Box[0].top == DIP(112), "The first group starts at %ld instead of 112\n", Rows.Box[0].top);
     ok(Rows.Box[Link].top == Rows.Box[Last].bottom + DIP(24) + DIP(20) + DIP(8),
        "A titled group starts %ld below the previous group instead of 24 + a 20 pixel title + 8\n",
        Rows.Box[Link].top - Rows.Box[Last].bottom);
-    ok(RowPixel(Rows.Row[Last], 1, Rows.Box[Last].bottom - Rows.Box[Last].top - 2) == Settings.Page,
+    ok(LastBottom == Settings.Page,
        "The last row's bottom corner is not rounded by 10\n");
-    ok(RowPixel(Rows.Row[Link], 1, 1) == Settings.Page &&
-           RowPixel(Rows.Row[Link], 1, Rows.Box[Link].bottom - Rows.Box[Link].top - 2) == Settings.Page,
-       "A group of one row is not rounded by 10 at both ends\n");
+    ok(LinkTop == Settings.Page && LinkBottom == Settings.Page,
+       "A group of one row is not rounded by 10 at both ends: 0x%06lx and 0x%06lx on the page 0x%06lx\n", LinkTop,
+       LinkBottom, Settings.Page);
     {
         HDC Dc = GetDC(Settings.Window);
         LONG X, Y, First = -1, Final = -1, Column = -1;
@@ -959,6 +1427,8 @@ TestContentGutter(VOID)
     SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0);
     if (!OpenSettings(L"ms-settings:display", &Settings) || !Settings.Window)
         goto Done;
+    if (!ShrinkSettings(&Settings))
+        goto Done;
     Dpi = Settings.Dpi;
     GetClientRect(Settings.Window, &Client);
     while ((Bar = FindWindowExW(Settings.Window, Bar, L"ScrollBar", NULL)) != NULL && !IsWindowVisible(Bar))
@@ -978,10 +1448,10 @@ TestContentGutter(VOID)
     ok(Tree != NULL, "The navigation list is missing\n");
     if (Tree && (GetWindowLongW(Tree, GWL_STYLE) & WS_VSCROLL))
     {
-        typedef HRESULT(WINAPI * PFN_FLUSH)(VOID);
-        PFN_FLUSH pFlush = (PFN_FLUSH)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
         LONG Y = DIP(19), X, Right = -1, Row = (LONG)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0);
+        COLORREF Last = CLR_INVALID, Below = CLR_INVALID;
         RECT TreeClient;
+        HWND Backdrop;
         POINT Origin = { 0, 0 };
         HDC Dc;
 
@@ -989,9 +1459,16 @@ TestContentGutter(VOID)
         MapWindowPoints(NULL, Settings.Window, (POINT *)&TreeBox, 2);
         GetClientRect(Tree, &TreeClient);
         SetWindowPos(Settings.Window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        /* The navigation list is glass: one plain colour behind the window keeps its rows comparable */
+        Backdrop = PlaceBackdrop(Settings.Window, DIP(100));
+        if (!Backdrop)
+            goto Done;
         RedrawWindow(Tree, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-        if (pFlush)
-            pFlush();
+        if (!WaitForFrames())
+        {
+            DestroyWindow(Backdrop);
+            goto Done;
+        }
         ClientToScreen(Tree, &Origin);
         Dc = GetDC(NULL);
         for (X = 0; X < TreeClient.right; X++)
@@ -1000,11 +1477,17 @@ TestContentGutter(VOID)
 
             if (labs((LONG)GetRValue(Selected) - GetRValue(Plain)) + labs((LONG)GetGValue(Selected) - GetGValue(Plain)) +
                     labs((LONG)GetBValue(Selected) - GetBValue(Plain)) > 20)
+            {
                 Right = X;
+                Last = Selected;
+                Below = Plain;
+            }
         }
         ReleaseDC(NULL, Dc);
         ok(TreeBox.left + Right + 1 == DIP(248) - GetSystemMetricsForDpi(SM_CXVSCROLL, Dpi) - DIP(8),
-           "The selected navigation item ends at %ld instead of 8 before the scrollbar gutter\n", TreeBox.left + Right + 1);
+           "The selected navigation item ends at %ld instead of 8 before the scrollbar gutter, with 0x%06lx over 0x%06lx\n",
+           TreeBox.left + Right + 1, Last, Below);
+        DestroyWindow(Backdrop);
     }
 Done:
     CloseSettings(&Settings);
@@ -1119,6 +1602,8 @@ TestWrappedTitle(VOID)
 
     if (!OpenSettings(L"ms-settings:powersleep", &Settings) || !Settings.Window)
         goto Done;
+    if (!ShrinkSettings(&Settings))
+        goto Done;
     Dpi = Settings.Dpi;
     while (!Select && (Combo = FindWindowExW(Settings.Window, Combo, L"ComboBox", NULL)) != NULL)
     {
@@ -1150,6 +1635,31 @@ Done:
     CloseSettings(&Settings);
 }
 
+/* The theme rows at the top of the Taskbar page can push the rows under test out of the window */
+static VOID
+ShowControl(HWND Window, HWND Control)
+{
+    HWND Bar = NULL;
+    RECT Client, Box = { 0 }, Last;
+
+    while ((Bar = FindWindowExW(Window, Bar, L"ScrollBar", NULL)) != NULL && !IsWindowVisible(Bar))
+        ;
+    if (!Bar)
+        return;
+    GetClientRect(Window, &Client);
+    do
+    {
+        Last = Box;
+        GetWindowRect(Control, &Box);
+        MapWindowPoints(NULL, Window, (POINT *)&Box, 2);
+        if (Box.bottom + (Box.bottom - Box.top) * 2 <= Client.bottom || EqualRect(&Box, &Last))
+            break;
+        SendMessageW(Window, WM_VSCROLL, SB_LINEDOWN, (LPARAM)Bar);
+        UpdateWindow(Window);
+    } while (TRUE);
+    RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+}
+
 static VOID
 TestWrappedDetail(VOID)
 {
@@ -1165,11 +1675,14 @@ TestWrappedDetail(VOID)
 
     if (!OpenSettings(L"ms-settings:taskbar", &Settings) || !Settings.Window)
         goto Done;
+    if (!ShrinkSettings(&Settings))
+        goto Done;
     Dpi = Settings.Dpi;
     Switch = FindWindowExW(Settings.Window, NULL, L"Button", L"Centre the Start menu");
     ok(Switch != NULL, "The Taskbar page has no Start menu switch\n");
     if (!Switch)
         goto Done;
+    ShowControl(Settings.Window, Switch);
     GetWindowRect(Switch, &Box);
     MapWindowPoints(NULL, Settings.Window, (POINT *)&Box, 2);
     Lines = WrappedLines(Detail, Dpi, Box.left - DIP(16) - (Settings.Left + DIP(52)));
@@ -1231,6 +1744,9 @@ START_TEST(SettingsRows)
     TestWrappedDetail();
     TestContentGutter();
     TestWrappedTitle();
+    SetMode(L"AppsUseLightTheme", 0);
+    SetMode(L"SystemUsesLightTheme", 0);
+    TestNetworkText();
     SetMode(L"AppsUseLightTheme", Apps);
     SetMode(L"SystemUsesLightTheme", System);
     EndBuiltinTheme(Global);
@@ -1250,7 +1766,9 @@ START_TEST(SettingsCrumbs)
 {
     DWORD Apps = SetMode(L"AppsUseLightTheme", 1), System = SetMode(L"SystemUsesLightTheme", 1);
 
+    TestCrumbHover();
     TestBreadcrumb();
+    TestCrumbErase();
     SetMode(L"AppsUseLightTheme", Apps);
     SetMode(L"SystemUsesLightTheme", System);
 }
@@ -1367,7 +1885,8 @@ CheckNavSelection(PCWSTR Theme, BOOL Highlight, BOOL Exact)
             {
                 typedef HRESULT(WINAPI * PFN_FLUSH)(VOID);
                 PFN_FLUSH pFlush = (PFN_FLUSH)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
-                POINT Pill = { Box.left + DIP(30), Y }, Side = { Box.left + DIP(30), Y + (Box.bottom - Box.top) };
+                /* What lies behind the glass differs from row to row, so compare the two lines at the pill's lower edge */
+                POINT Pill = { Box.left + DIP(30), Box.bottom - DIP(2) - 1 }, Side = { Box.left + DIP(30), Box.bottom - DIP(2) };
                 COLORREF Under, Beside, Want;
                 HDC Screen;
 
@@ -1470,4 +1989,101 @@ START_TEST(SettingsNavSelection)
     CheckNavSelection(L"org.kde.oxygen", TRUE, FALSE);
     CheckNavSelection(L"org.libernt.earzu", FALSE, FALSE);
     CheckNavSelection(L"org.libernt.earzudark", FALSE, FALSE);
+}
+
+typedef ULONG (WINAPI *PFN_GET_ADAPTERS_ADDRESSES)(ULONG, ULONG, PVOID, PIP_ADAPTER_ADDRESSES, PULONG);
+
+typedef struct _ADAPTER_ROW
+{
+    PCWSTR Name;
+    WCHAR Address[16];
+    WCHAR Gateway[16];
+    HWND Row;
+} ADAPTER_ROW;
+
+static BOOL
+Ipv4Text(const SOCKET_ADDRESS *Address, PWSTR Text)
+{
+    const BYTE *Bytes;
+
+    if (!Address->lpSockaddr || Address->lpSockaddr->sa_family != AF_INET)
+        return FALSE;
+    Bytes = (const BYTE *)&((const SOCKADDR_IN *)Address->lpSockaddr)->sin_addr;
+    wsprintfW(Text, L"%u.%u.%u.%u", Bytes[0], Bytes[1], Bytes[2], Bytes[3]);
+    return TRUE;
+}
+
+static BOOL CALLBACK
+FindAdapterRow(HWND Window, LPARAM Param)
+{
+    ADAPTER_ROW *Adapter = (ADAPTER_ROW *)Param;
+    WCHAR Class[32], Text[512];
+
+    if (GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpiW(Class, L"Button") &&
+        GetWindowTextW(Window, Text, _countof(Text)) && !StrCmpNW(Text, Adapter->Name, lstrlenW(Adapter->Name)) &&
+        StrStrW(Text, Adapter->Address) && StrStrW(Text, Adapter->Gateway))
+    {
+        Adapter->Row = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+START_TEST(SettingsNetwork)
+{
+    const ULONG Flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
+    HMODULE IpHelper = LoadLibraryW(L"iphlpapi.dll");
+    PFN_GET_ADAPTERS_ADDRESSES pGetAdaptersAddresses =
+        IpHelper ? (PFN_GET_ADAPTERS_ADDRESSES)GetProcAddress(IpHelper, "GetAdaptersAddresses") : NULL;
+    ULONG Size = 0, Result;
+    PIP_ADAPTER_ADDRESSES Table = NULL, Entry;
+    ADAPTER_ROW Adapter = { NULL };
+    SETTINGS Settings;
+
+    ok(pGetAdaptersAddresses != NULL, "GetAdaptersAddresses is missing\n");
+    if (!pGetAdaptersAddresses)
+        return;
+    Result = pGetAdaptersAddresses(AF_UNSPEC, Flags, NULL, NULL, &Size);
+    ok(Result == ERROR_BUFFER_OVERFLOW, "GetAdaptersAddresses returned %lu for its size\n", Result);
+    if (Result == ERROR_BUFFER_OVERFLOW)
+        Table = (PIP_ADAPTER_ADDRESSES)HeapAlloc(GetProcessHeap(), 0, Size);
+    Result = Table ? pGetAdaptersAddresses(AF_UNSPEC, Flags, NULL, Table, &Size) : ERROR_NOT_ENOUGH_MEMORY;
+    ok(Result == ERROR_SUCCESS, "GetAdaptersAddresses returned %lu\n", Result);
+    for (Entry = Result == ERROR_SUCCESS ? Table : NULL; Entry && !Adapter.Name; Entry = Entry->Next)
+    {
+        PIP_ADAPTER_UNICAST_ADDRESS Unicast;
+        PIP_ADAPTER_GATEWAY_ADDRESS Gateway;
+
+        if (Entry->IfType == IF_TYPE_SOFTWARE_LOOPBACK || Entry->IfType == IF_TYPE_TUNNEL ||
+            Entry->OperStatus != IfOperStatusUp || !Entry->FriendlyName || !Entry->FriendlyName[0])
+            continue;
+        for (Unicast = Entry->FirstUnicastAddress; Unicast; Unicast = Unicast->Next)
+        {
+            if (Ipv4Text(&Unicast->Address, Adapter.Address))
+                break;
+        }
+        for (Gateway = Entry->FirstGatewayAddress; Gateway; Gateway = Gateway->Next)
+        {
+            if (Ipv4Text(&Gateway->Address, Adapter.Gateway))
+                break;
+        }
+        if (Unicast && Gateway)
+            Adapter.Name = Entry->FriendlyName;
+    }
+    if (!Adapter.Name)
+    {
+        skip("No connected adapter has an IPv4 address and an IPv4 gateway\n");
+        HeapFree(GetProcessHeap(), 0, Table);
+        FreeLibrary(IpHelper);
+        return;
+    }
+    if (OpenSettings(L"ms-settings:network", &Settings) && Settings.Window)
+    {
+        EnumChildWindows(Settings.Window, FindAdapterRow, (LPARAM)&Adapter);
+        ok(Adapter.Row != NULL, "The Network page has no row for %ls with %ls through gateway %ls\n", Adapter.Name,
+           Adapter.Address, Adapter.Gateway);
+    }
+    CloseSettings(&Settings);
+    HeapFree(GetProcessHeap(), 0, Table);
+    FreeLibrary(IpHelper);
 }

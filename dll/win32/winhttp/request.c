@@ -100,7 +100,7 @@ static void reset_data_stream( struct request *request )
     request->read.pos = request->read.size = 0;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD request_recv( struct request *request, void *buf, size_t len, int flags, int *ret_len )
 {
     DWORD ret = netconn_recv( request->netconn, buf, len, flags, ret_len );
@@ -243,7 +243,7 @@ static DWORD chunked_fill_buffer( struct data_stream *stream, struct request *re
                 chunked_stream->buf.pos = 0;
                 ret = netconn_recv( request->netconn, chunked_stream->buf.buf, sizeof(chunked_stream->buf.buf), 0,
                                     &read_bytes );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (ret == ERROR_SUCCESS && read_bytes)
 #else
                 if (ret == ERROR_SUCCESS)
@@ -448,7 +448,7 @@ static DWORD gzip_fill_buffer( struct data_stream *stream, struct request *reque
             TRACE( "end of data\n" );
             gzip_stream->end_of_data = TRUE;
             inflateEnd( zstream );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (gzip_stream->parent != &request->netconn_stream.data_stream)
             {
                 while (!gzip_stream->parent->vtbl->end_of_data( gzip_stream->parent, request ))
@@ -1179,7 +1179,7 @@ static DWORD query_headers( struct request *request, DWORD level, const WCHAR *n
         }
         else
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             lstrcpyW( buffer, request->status_text ? request->status_text : L"" );
 #else
             lstrcpyW( buffer, request->status_text );
@@ -1605,7 +1605,7 @@ static BOOL do_authorization( struct request *request, DWORD target, DWORD schem
         else
         {
             if (!has_auth_value) return FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             username = request->username;
             password = request->password;
 #else
@@ -1743,7 +1743,11 @@ static BOOL do_authorization( struct request *request, DWORD target, DWORD schem
         {
             int len = lstrlenW( ++p );
             in.cbBuffer = decode_base64( p, len, NULL );
+#ifdef __LIBERNT__
+            if ((len && !in.cbBuffer) || !(in.pvBuffer = malloc( in.cbBuffer ))) {
+#else
             if (!(in.pvBuffer = malloc( in.cbBuffer ))) {
+#endif
                 destroy_authinfo( authinfo );
                 *auth_ptr = NULL;
                 return FALSE;
@@ -2035,7 +2039,7 @@ static int get_receive_response_timeout( struct request *request )
     return request->receive_response_timeout;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD secure_failure_flag( DWORD error )
 {
     switch (error)
@@ -2052,6 +2056,40 @@ static DWORD secure_failure_flag( DWORD error )
 }
 #endif
 
+#ifdef __LIBERNT__
+static INTERNET_PORT get_target_port( const struct connect *connect )
+{
+    return connect->hostport ? connect->hostport : INTERNET_DEFAULT_HTTPS_PORT;
+}
+
+static BOOL set_connection_policy( struct netconn *netconn, const struct request *request )
+{
+    if (!(netconn->target_host = wcsdup( request->connect->hostname ))) return FALSE;
+    netconn->target_port = get_target_port( request->connect );
+    netconn->session_id = request->connect->session->id;
+    netconn->security_flags = request->security_flags;
+    netconn->secure_protocols = request->connect->session->secure_protocols;
+    netconn->check_revocation = request->check_revocation;
+    if (request->client_cert) netconn->client_cert = CertDuplicateCertificateContext( request->client_cert );
+    return TRUE;
+}
+
+static BOOL match_connection_policy( const struct netconn *netconn, const struct request *request )
+{
+    const CERT_CONTEXT *cert = request->client_cert;
+
+    if (!netconn->secure) return TRUE;
+    if (netconn->target_port != get_target_port( request->connect ) ||
+        wcsicmp( netconn->target_host, request->connect->hostname )) return FALSE;
+    if (netconn->session_id == request->connect->session->id) return TRUE;
+    if (netconn->security_flags & ~request->security_flags) return FALSE;
+    if (request->check_revocation && !netconn->check_revocation) return FALSE;
+    if (netconn->secure_protocols != request->connect->session->secure_protocols) return FALSE;
+    if (!cert || !netconn->client_cert) return cert == netconn->client_cert;
+    return CertCompareCertificate( X509_ASN_ENCODING, cert->pCertInfo, netconn->client_cert->pCertInfo );
+}
+#endif
+
 static DWORD open_connection( struct request *request )
 {
     BOOL is_secure = request->hdr.flags & WINHTTP_FLAG_SECURE;
@@ -2061,7 +2099,8 @@ static DWORD open_connection( struct request *request )
     WCHAR *addressW = NULL;
     INTERNET_PORT port;
     DWORD ret, len;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    struct netconn *next;
     DWORD secure_failure;
 #endif
 
@@ -2109,11 +2148,21 @@ static DWORD open_connection( struct request *request )
     for (;;)
     {
         EnterCriticalSection( &connection_pool_cs );
+#ifdef __LIBERNT__
+        LIST_FOR_EACH_ENTRY( next, &host->connections, struct netconn, entry )
+        {
+            if (!match_connection_policy( next, request )) continue;
+            netconn = next;
+            list_remove( &netconn->entry );
+            break;
+        }
+#else
         if (!list_empty( &host->connections ))
         {
             netconn = LIST_ENTRY( list_head( &host->connections ), struct netconn, entry );
             list_remove( &netconn->entry );
         }
+#endif
         LeaveCriticalSection( &connection_pool_cs );
         if (!netconn) break;
 
@@ -2197,7 +2246,7 @@ static DWORD open_connection( struct request *request )
                 request->netconn = NULL;
                 free( addressW );
                 netconn_release( netconn );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if ((secure_failure = secure_failure_flag( ret )))
                 {
                     send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_SECURE_FAILURE, &secure_failure,
@@ -2207,6 +2256,15 @@ static DWORD open_connection( struct request *request )
 #endif
                 return ret;
             }
+#ifdef __LIBERNT__
+            if (!set_connection_policy( netconn, request ))
+            {
+                request->netconn = NULL;
+                free( addressW );
+                netconn_release( netconn );
+                return ERROR_OUTOFMEMORY;
+            }
+#endif
         }
 
         send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_CONNECTED_TO_SERVER, addressW, lstrlenW(addressW) + 1 );
@@ -2233,7 +2291,7 @@ done:
     return ERROR_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void finished_reading( struct request * );
 #endif
 
@@ -2241,7 +2299,7 @@ void close_connection( struct request *request )
 {
     if (!request->netconn) return;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (request->state >= REQUEST_STATE_RESPONSE_RECEIVED &&
         !(request->flags & REQUEST_FLAG_WEBSOCKET_UPGRADE) &&
         request->data_stream == &request->netconn_stream.data_stream &&
@@ -2296,34 +2354,35 @@ static void clear_response_headers( struct request *request )
 
 static void finished_reading( struct request *request )
 {
-    BOOL close = FALSE, close_request_headers;
+    BOOL close = FALSE, close_request_headers = FALSE;
     WCHAR connection[20];
-    DWORD size = sizeof(connection);
+    DWORD size = sizeof(connection), size2 = size;
 
     if (!request->netconn) return;
 
     if (request->netconn->socket == -1) close = TRUE;
     else if (request->hdr.disable_flags & WINHTTP_DISABLE_KEEP_ALIVE) close = TRUE;
     else if (!query_headers( request, WINHTTP_QUERY_CONNECTION, NULL, connection, &size, NULL ) ||
-             !query_headers( request, WINHTTP_QUERY_PROXY_CONNECTION, NULL, connection, &size, NULL ))
+             !query_headers( request, WINHTTP_QUERY_PROXY_CONNECTION, NULL, connection, &size2, NULL ))
     {
         if (!wcsicmp( connection, L"close" )) close = TRUE;
     }
     else if (!wcscmp( request->version, L"HTTP/1.0" )) close = TRUE;
 
-    size = sizeof(connection);
-    close_request_headers =
-            (!query_headers( request, WINHTTP_QUERY_CONNECTION | WINHTTP_QUERY_FLAG_REQUEST_HEADERS, NULL, connection, &size, NULL )
-             || !query_headers( request, WINHTTP_QUERY_PROXY_CONNECTION | WINHTTP_QUERY_FLAG_REQUEST_HEADERS, NULL, connection, &size, NULL ))
-             && !wcsicmp( connection, L"close" );
+    size = size2 = sizeof(connection);
+    if (!query_headers( request, WINHTTP_QUERY_CONNECTION | WINHTTP_QUERY_FLAG_REQUEST_HEADERS, NULL, connection, &size, NULL ) ||
+        !query_headers( request, WINHTTP_QUERY_PROXY_CONNECTION | WINHTTP_QUERY_FLAG_REQUEST_HEADERS, NULL, connection, &size2, NULL ))
+    {
+        if (!wcsicmp( connection, L"close" )) close_request_headers = TRUE;
+    }
+
     if (close || close_request_headers)
     {
         if (close_request_headers) send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_CLOSING_CONNECTION, 0, 0 );
         netconn_release( request->netconn );
         if (close_request_headers) send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_CONNECTION_CLOSED, 0, 0 );
     }
-    else
-        cache_connection( request->netconn );
+    else cache_connection( request->netconn );
     request->netconn = NULL;
 }
 
@@ -2432,6 +2491,10 @@ static char *build_wire_path( struct request *request, DWORD *ret_len )
 
     if (request->hdr.flags & WINHTTP_FLAG_ESCAPE_DISABLE_QUERY) query_flags = ESCAPE_MASK_DISABLE;
     else query_flags = path_flags;
+#ifdef __LIBERNT__
+    /* A location is sent as the server wrote it */
+    if (request->redirected) path_flags = query_flags = ESCAPE_MASK_DISABLE;
+#endif
 
     *ret_len = str_to_wire( full_path, len - len_path - len_query, NULL, 0 );
     if (path) *ret_len += str_to_wire( path, len_path, NULL, path_flags );
@@ -2526,6 +2589,9 @@ static DWORD send_request( struct request *request, const WCHAR *headers, DWORD 
     char *wire_req;
     int bytes_sent;
     BOOL chunked;
+#ifdef __LIBERNT__
+    BOOL recursive = request->state == REQUEST_STATE_RECURSIVE_REQUEST;
+#endif
 
     TRACE( "request state %d.\n", request->state );
 
@@ -2550,7 +2616,13 @@ static DWORD send_request( struct request *request, const WCHAR *headers, DWORD 
         add_host_header( request, WINHTTP_ADDREQ_FLAG_ADD_IF_NEW );
 
     if (request->creds[TARGET_SERVER][SCHEME_NTLM].username)
+#ifdef __LIBERNT__
+    {
+        if (!recursive) do_authorization( request, WINHTTP_AUTH_TARGET_SERVER, WINHTTP_AUTH_SCHEME_NTLM );
+    }
+#else
         do_authorization( request, WINHTTP_AUTH_TARGET_SERVER, WINHTTP_AUTH_SCHEME_NTLM );
+#endif
     else if (request->creds[TARGET_SERVER][SCHEME_BASIC].username)
         do_authorization( request, WINHTTP_AUTH_TARGET_SERVER, WINHTTP_AUTH_SCHEME_BASIC );
 
@@ -2972,23 +3044,26 @@ static DWORD read_line( struct request *request, char *buffer, DWORD *len )
     }
     buffer[*len - 1] = 0;
     TRACE("returning %s\n", debugstr_a(buffer));
+#ifdef __LIBERNT__
+    if (strchr( buffer, '\r' )) return ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
+#endif
     return ERROR_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define MAX_REPLY_LEN   0x10000
 #else
 #define MAX_REPLY_LEN   1460
 #endif
 #define INITIAL_HEADER_BUFFER_LEN  512
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD read_reply_lines( struct request *request, char *buffer )
 #else
 static DWORD read_reply( struct request *request )
 #endif
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     char buffer[MAX_REPLY_LEN];
 #endif
     DWORD ret, buflen, len, offset, crlf_len = 2; /* lstrlenW(crlf) */
@@ -3054,10 +3129,19 @@ static DWORD read_reply( struct request *request )
         int lenW;
 
         buflen = MAX_REPLY_LEN;
+#ifdef __LIBERNT__
+        if ((ret = read_line( request, buffer, &buflen )))
+            return ret == ERROR_WINHTTP_INVALID_SERVER_RESPONSE && buflen ? ret : ERROR_SUCCESS;
+#else
         if (read_line( request, buffer, &buflen )) return ERROR_SUCCESS;
+#endif
         if (!*buffer) buflen = 1;
 
+#ifdef __LIBERNT__
+        while (len - offset < buflen + crlf_len + 1)
+#else
         while (len - offset < buflen + crlf_len)
+#endif
         {
             WCHAR *tmp;
             len *= 2;
@@ -3071,7 +3155,15 @@ static DWORD read_reply( struct request *request )
         }
         lenW = MultiByteToWideChar( CP_ACP, 0, buffer, buflen, raw_headers + offset, buflen );
 
+#ifdef __LIBERNT__
+        if (!(header = parse_header( raw_headers + offset, lenW - 1, TRUE )))
+        {
+            raw_headers[offset] = 0;
+            return ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
+        }
+#else
         if (!(header = parse_header( raw_headers + offset, lenW - 1, TRUE ))) break;
+#endif
         if ((ret = process_header( request, header->field, header->value, WINHTTP_ADDREQ_FLAG_ADD, FALSE )))
         {
             free_header( header );
@@ -3106,7 +3198,7 @@ static DWORD read_reply( struct request *request )
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD read_reply( struct request *request )
 {
     char *buffer;
@@ -3151,6 +3243,22 @@ static DWORD get_redirect_url( struct request *request, WCHAR **ret_url, DWORD *
     return ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
+/* The fragment stays in the URL of the request, but it is not sent; after a query it is part of what is sent */
+static DWORD split_fragment( struct request *request )
+{
+    WCHAR *hash = request->path ? wcspbrk( request->path, L"?#" ) : NULL;
+
+    free( request->fragment );
+    request->fragment = NULL;
+    request->redirected = TRUE;
+    if (!hash || *hash != '#') return ERROR_SUCCESS;
+    if (!(request->fragment = wcsdup( hash ))) return ERROR_OUTOFMEMORY;
+    *hash = 0;
+    return ERROR_SUCCESS;
+}
+#endif
+
 static DWORD handle_redirect( struct request *request, DWORD status )
 {
     DWORD ret, len, len_loc = 0;
@@ -3178,16 +3286,26 @@ static DWORD handle_redirect( struct request *request, DWORD status )
         }
         else
         {
+#ifdef __LIBERNT__
+            if ((p = wcschr( request->path, '?' ))) *p = 0;
+#endif
             if ((p = wcsrchr( request->path, '/' ))) *p = 0;
             len = lstrlenW( request->path ) + 1 + len_loc;
             if (!(path = malloc( (len + 1) * sizeof(WCHAR) ))) goto end;
             lstrcpyW( path, request->path );
             lstrcatW( path, L"/" );
             memcpy( path + lstrlenW(path), location, len_loc * sizeof(WCHAR) );
+#ifdef __LIBERNT__
+            path[len] = 0;
+#else
             path[len_loc] = 0;
+#endif
         }
         free( request->path );
         request->path = path;
+#ifdef __LIBERNT__
+        if ((ret = split_fragment( request ))) goto end;
+#endif
         ret = ERROR_SUCCESS;
 
         send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_REDIRECT, location, len_loc + 1 );
@@ -3252,6 +3370,9 @@ static DWORD handle_redirect( struct request *request, DWORD status )
             request->path[len] = 0;
         }
         else request->path = wcsdup( L"/" );
+#ifdef __LIBERNT__
+        if ((ret = split_fragment( request ))) goto end;
+#endif
     }
 
     if (status != HTTP_STATUS_REDIRECT_KEEP_VERB && status != HTTP_STATUS_PERMANENT_REDIRECT &&
@@ -3353,6 +3474,13 @@ static DWORD receive_response( struct request *request )
 
     netconn_set_timeout( request->netconn, FALSE, get_receive_response_timeout( request ));
     ret = read_reply( request );
+#ifdef __LIBERNT__
+    if (ret && request->netconn)
+    {
+        netconn_release( request->netconn );
+        request->netconn = NULL;
+    }
+#endif
 
     request->state = REQUEST_STATE_RESPONSE_RECEIVED;
     send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_RESPONSE_RECEIVED, &request->reply_len, sizeof(request->reply_len) );
@@ -3402,7 +3530,7 @@ done:
         request->state = REQUEST_STATE_RESPONSE_RECEIVED;
         if (request->netconn) netconn_set_timeout( request->netconn, FALSE, request->receive_timeout );
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (ret == ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED && request->netconn)
     {
         netconn_release( request->netconn );
@@ -3772,7 +3900,7 @@ BOOL WINAPI WinHttpWriteData( HINTERNET hrequest, const void *buffer, DWORD to_w
         SetLastError( ERROR_WINHTTP_INCORRECT_HANDLE_TYPE );
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!request->netconn)
     {
         release_object( &request->hdr );
@@ -3846,12 +3974,12 @@ struct winhttp_request
     BOOL async;
     UINT url_codepage;
     DWORD security_flags;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *user_agent;
 #endif
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR default_user_agentW[] = L"Mozilla/4.0 (compatible; Win32; WinHttp.WinHttpRequest.5)";
 #endif
 
@@ -3898,7 +4026,7 @@ static void free_request( struct winhttp_request *request )
     free( request->proxy.lpszProxyBypass );
     free( request->buffer );
     free( request->verb );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free( request->user_agent );
     request->user_agent = NULL;
 #endif
@@ -4307,7 +4435,7 @@ static HRESULT WINAPI winhttp_request_Open(
 
     if (!request->hsession)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!(request->hsession = WinHttpOpen( request->user_agent ? request->user_agent : user_agentW,
                                                WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, WINHTTP_FLAG_ASYNC )))
 #else
@@ -5178,7 +5306,7 @@ static HRESULT WINAPI winhttp_request_get_Option(
         V_I4( value ) = request->security_flags;
         break;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WinHttpRequestOption_UserAgentString:
         V_VT( value ) = VT_BSTR;
         V_BSTR( value ) = SysAllocString( request->user_agent ? request->user_agent : default_user_agentW );
@@ -5215,7 +5343,7 @@ static HRESULT WINAPI winhttp_request_put_Option(
             request->disable_feature |= WINHTTP_DISABLE_REDIRECTS;
         break;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WinHttpRequestOption_UserAgentString:
     {
         VARIANT str;

@@ -41,7 +41,7 @@ typedef struct _dom_pi
     IXMLDOMProcessingInstruction IXMLDOMProcessingInstruction_iface;
     LONG refcount;
     struct domnode *node;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct node_tearoff tearoff;
 #endif
 } dom_pi;
@@ -60,7 +60,7 @@ static inline dom_pi *impl_from_IXMLDOMProcessingInstruction( IXMLDOMProcessingI
     return CONTAINING_RECORD(iface, dom_pi, IXMLDOMProcessingInstruction_iface);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const IID * const dom_pi_typed_iids[] =
 {
     &IID_IXMLDOMProcessingInstruction,
@@ -73,7 +73,7 @@ static HRESULT WINAPI dom_pi_QueryInterface(IXMLDOMProcessingInstruction *iface,
     dom_pi *pi = impl_from_IXMLDOMProcessingInstruction(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (node_tearoff_query_interface(&pi->tearoff, (IUnknown *)iface, &pi->dispex, pi->node,
             dom_pi_typed_iids, riid, obj))
         return *obj ? S_OK : E_NOINTERFACE;
@@ -116,7 +116,7 @@ static ULONG WINAPI dom_pi_AddRef(IXMLDOMProcessingInstruction *iface)
 
     TRACE("%p, refcount %lu.\n", iface, refcount);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return node_tearoff_refcount(&pi->tearoff, pi->node, refcount);
 #else
     return refcount;
@@ -126,7 +126,7 @@ static ULONG WINAPI dom_pi_AddRef(IXMLDOMProcessingInstruction *iface)
 static ULONG WINAPI dom_pi_Release(IXMLDOMProcessingInstruction *iface)
 {
     dom_pi *pi = impl_from_IXMLDOMProcessingInstruction(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG reported;
     ULONG refcount = node_tearoff_decrement(&pi->tearoff, pi->node, &pi->refcount, &reported);
 #else
@@ -137,14 +137,14 @@ static ULONG WINAPI dom_pi_Release(IXMLDOMProcessingInstruction *iface)
 
     if (!refcount)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         node_tearoff_cleanup(&pi->tearoff);
 #endif
         domnode_release(pi->node);
         free(pi);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return reported;
 #else
     return refcount;

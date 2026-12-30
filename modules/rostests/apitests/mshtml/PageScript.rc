@@ -1,0 +1,54 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     HTML page with named and numbered script resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+101 23
+BEGIN
+    "<!doctype html><html><head><title>start</title>"
+    "<script src='../SC/first'></script>"
+    "<script src='../SC/201'></script>"
+    "<script src='../10/202'></script>"
+    "<script src='../10/501'></script>"
+    "<script src='../SC/201x'></script>"
+    "<script src='../SC/65737'></script>"
+    "</head><body></body></html>"
+END
+
+FIRST SC
+BEGIN
+    "document.title += '-named';"
+END
+
+201 SC
+BEGIN
+    "document.title += '-numbered';"
+END
+
+202 10
+BEGIN
+    "document.title += '-both';"
+END
+
+102 23
+BEGIN
+    "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'><title>start</title>"
+    "<script defer src='../SC/203'></script>"
+    "<script>document.title += document.getElementById('target') ? '-early' : '-head';</script>"
+    "<script defer='defer' src='../SC/204'></script>"
+    "<script defer>document.title += '-inline';</script>"
+    "</head><body><div id='target'></div>"
+    "<script>document.title += '-body';</script></body></html>"
+END
+
+203 SC
+BEGIN
+    "document.title += document.getElementById('target') ? '-first' : '-missing';"
+END
+
+204 SC
+BEGIN
+    "document.title += '-second';"
+END

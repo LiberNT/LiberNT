@@ -3,14 +3,14 @@ LANGUAGE LANG_GERMAN, SUBLANG_NEUTRAL
 STRINGTABLE
 BEGIN
     IDS_USAGE "\n\
-Benutzung: %s [Laufwerk:] [-F] [-V] [-R] [-C]\n\n\
+Benutzung: %s [Laufwerk:] [/F] [/V] [/R] [/C]\n\n\
   [Laufwerk:] Gibt das zu überprüfende Laufwerk an.\n\
-  -F          Behebt Fehler auf dem Datenträger.\n\
-  -V          Zeigt den vollständigen Pfad jeder Datei\n\
+  /F          Behebt Fehler auf dem Datenträger.\n\
+  /V          Zeigt den vollständigen Pfad jeder Datei\n\
               auf dem Datenträger an.\n\
-  -R          Findet fehlerhafte Sektoren und stellt lesbare\n\
+  /R          Findet fehlerhafte Sektoren und stellt lesbare\n\
               Informationen wieder her.\n\
-  -C          Überprüft das Laufwerk nur, wenn es beschädigt ist.\n\
+  /C          Überprüft das Laufwerk nur, wenn es beschädigt ist.\n\
 \n"
 
     IDS_PERCENT_COMPL "%d Prozent abgeschlossen.\r"

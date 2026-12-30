@@ -1,27 +1,22 @@
-# The Raspberry Pi 5 VC4 OpenGL ICD. Sources live beside the XPDM miniport
-# but the DLL itself is display-model agnostic user mode: it talks to
-# whichever kernel driver answers the RPI5VC4_ESCAPE_* DC escapes (the XPDM
-# rpi5vc4disp display driver, or the framebuf bridge over the WDDM stack),
-# so it must build and ship under both display models. That is why the build
-# rules live here rather than in the XPDM-gated miniport directory.
+# The Raspberry Pi 5 VC4 OpenGL ICD. It talks to the rpi5vc4 kernel driver
+# through the RPI5VC4_ESCAPE_* DC escapes.
 
-set(VC4OGL_DIR ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/drivers/miniport/rpi5vc4)
-set(RPI5VC4_MESA_V3D_ICD "$ENV{REACTOS_MESA_V3D_ICD}" CACHE FILEPATH
+set(RPI5VC4_MESA_V3D_ICD "$ENV{LIBERNT_MESA_V3D_ICD}" CACHE FILEPATH
     "Optional modern Mesa V3D WGL ICD to deploy for the Raspberry Pi 5")
 
 include_directories(BEFORE
-    ${REACTOS_SOURCE_DIR}/dll/opengl/mesa
-    ${REACTOS_SOURCE_DIR}/dll/opengl/opengl32)
+    ${LIBERNT_SOURCE_DIR}/dll/opengl/mesa
+    ${LIBERNT_SOURCE_DIR}/dll/opengl/opengl32)
 
-spec2def(rpi5vc4ogl.dll ../../../subsystems/win/win32k/drivers/miniport/rpi5vc4/rpi5vc4ogl.spec)
+spec2def(rpi5vc4ogl.dll rpi5vc4ogl.spec)
 add_library(rpi5vc4ogl MODULE
-    ${VC4OGL_DIR}/rpi5vc4ogl.c
-    ${VC4OGL_DIR}/rpi5vc4ogl_buffer.c
-    ${VC4OGL_DIR}/rpi5vc4ogl_buffer.h
-    ${VC4OGL_DIR}/rpi5vc4ogl_fbo.c
-    ${VC4OGL_DIR}/rpi5vc4ogl_fbo.h
-    ${VC4OGL_DIR}/rpi5vc4ogl_gl2.c
-    ${VC4OGL_DIR}/rpi5vc4ogl_gl2.h
+    rpi5vc4ogl.c
+    rpi5vc4ogl_buffer.c
+    rpi5vc4ogl_buffer.h
+    rpi5vc4ogl_fbo.c
+    rpi5vc4ogl_fbo.h
+    rpi5vc4ogl_gl2.c
+    rpi5vc4ogl_gl2.h
     ${CMAKE_CURRENT_BINARY_DIR}/rpi5vc4ogl.def)
 target_compile_definitions(rpi5vc4ogl PRIVATE
     _GDI32_
@@ -64,7 +59,7 @@ if(RPI5VC4_MESA_V3D_ICD)
     add_cd_file(
         FILE "${RPI5VC4_MESA_ICD_STAGE}"
         TARGET rpi5vc4_mesa_icd_stage
-        DESTINATION reactos/system32
+        DESTINATION libernt/system32
         FOR all)
 endif()
 
@@ -88,8 +83,8 @@ if(RPI5VC4_MESA_V3D_ICD OR TARGET mesa_gallium)
     add_cd_file(
         FILE "${RPI5VC4_LEGACY_ICD_STAGE}"
         TARGET rpi5vc4_legacy_icd_stage
-        DESTINATION reactos/system32
+        DESTINATION libernt/system32
         FOR all)
 else()
-    add_cd_file(TARGET rpi5vc4ogl DESTINATION reactos/system32 FOR all)
+    add_cd_file(TARGET rpi5vc4ogl DESTINATION libernt/system32 FOR all)
 endif()

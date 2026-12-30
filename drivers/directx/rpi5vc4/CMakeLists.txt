@@ -9,10 +9,6 @@ remove_definitions(-DDXGKDDI_INTERFACE_VERSION=0x11007)
 # declares only the WDDM 2.0 callback/behavior contract it implements.
 add_definitions(-DDXGKDDI_INTERFACE_VERSION=0xF003)
 
-# rpi5vc4_v3d_exec.c reuses the offline-compiled terrain shader blobs from
-# the XPDM miniport tree (local quote-includes shadow same-named headers).
-include_directories(${REACTOS_SOURCE_DIR}/subsystems/win/win32k/drivers/miniport/rpi5vc4)
-
 list(APPEND SOURCE
     rpi5vc4.c
     rpi5vc4_scanout.c
@@ -37,7 +33,7 @@ target_link_libraries(rpi5vc4 displib libcntpr)
 # make this binary less Win11-portable, not more.
 add_importlibs(rpi5vc4 ntoskrnl hal)
 add_pch(rpi5vc4 rpi5vc4.h "${SOURCE}")
-add_cd_file(TARGET rpi5vc4 DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET rpi5vc4 DESTINATION libernt/system32/drivers FOR all)
 set(RPI5VC4_OPENGL_ICD rpi5vc4ogl.dll)
 if(TARGET mesa_gallium AND NOT RPI5VC4_MESA_V3D_ICD)
     set(RPI5VC4_OPENGL_ICD mesa_gallium.dll)

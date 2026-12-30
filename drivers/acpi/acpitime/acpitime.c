@@ -19,6 +19,11 @@ C_ASSERT(sizeof(ACPITIME_TIME_INFORMATION) == 16);
 
 static BOOLEAN AcpiTimeValidateClock(_In_ PACPITIME_TIME_INFORMATION Time, _In_ BOOLEAN RequireValid);
 
+typedef NTSTATUS (NTAPI *PACPITIME_REGISTER_CLOCK)(_In_ const HAL_ARM64_REAL_TIME_CLOCK *Clock);
+typedef VOID (NTAPI *PACPITIME_UNREGISTER_CLOCK)(_In_ const HAL_ARM64_REAL_TIME_CLOCK *Clock);
+
+static PACPITIME_DEVICE_EXTENSION AcpiTimeClockDevice;
+
 static
 NTSTATUS
 NTAPI
@@ -574,7 +579,12 @@ AcpiTimeWorker(
 
     KeWaitForSingleObject(&DeviceExtension->MethodMutex, Executive, KernelMode, FALSE, NULL);
     if (DeviceExtension->Started && !DeviceExtension->Removing)
-        AcpiTimeRefresh(DeviceExtension);
+    {
+        if (DeviceExtension->Sleeping)
+            DeviceExtension->RefreshPending = TRUE;
+        else
+            AcpiTimeRefresh(DeviceExtension);
+    }
     KeReleaseMutex(&DeviceExtension->MethodMutex, FALSE);
     if (InterlockedDecrement(&DeviceExtension->WorkCount) == 0)
         KeSetEvent(&DeviceExtension->WorkIdleEvent, IO_NO_INCREMENT, FALSE);
@@ -608,6 +618,26 @@ AcpiTimeNotification(
         KeClearEvent(&DeviceExtension->WorkIdleEvent);
     DPRINT1("ACPITIME: ACPI notification 0x%02lx; refreshing alarm state\n", NotifyCode);
     ExQueueWorkItem(&WorkContext->WorkItem, DelayedWorkQueue);
+}
+
+static VOID NTAPI
+AcpiTimeSystemState(PVOID Context, PVOID Action, PVOID Working)
+{
+    PACPITIME_DEVICE_EXTENSION Extension = Context;
+
+    if (Action != (PVOID)PO_CB_SYSTEM_STATE_LOCK)
+        return;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeWaitForSingleObject(&Extension->MethodMutex, Executive, KernelMode, FALSE, NULL);
+    Extension->Sleeping = Working == NULL;
+    if (!Extension->Sleeping && Extension->RefreshPending)
+    {
+        Extension->RefreshPending = FALSE;
+        if (Extension->Started && !Extension->Removing)
+            AcpiTimeRefresh(Extension);
+    }
+    KeReleaseMutex(&Extension->MethodMutex, FALSE);
 }
 
 static
@@ -684,6 +714,118 @@ AcpiTimeSetDeviceInterface(
 
 static
 NTSTATUS
+NTAPI
+AcpiTimeQueryPlatformClock(
+    _Out_ PTIME_FIELDS TimeFields)
+{
+    PACPITIME_DEVICE_EXTENSION DeviceExtension = AcpiTimeClockDevice;
+    ACPITIME_TIME_INFORMATION Time;
+    NTSTATUS MethodStatus;
+    BOOLEAN Valid;
+
+    ASSERT(DeviceExtension);
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STATUS_UNSUCCESSFUL;
+
+    KeWaitForSingleObject(&DeviceExtension->MethodMutex, Executive, KernelMode, FALSE, NULL);
+    Valid = AcpiTimeReadClock(DeviceExtension, &Time, &MethodStatus);
+    KeReleaseMutex(&DeviceExtension->MethodMutex, FALSE);
+    if (!Valid)
+        return NT_SUCCESS(MethodStatus) ? STATUS_DEVICE_DATA_ERROR : MethodStatus;
+
+    /* FIXME: a timezone other than 0 or 2047 (unspecified) is not applied; the wall clock is reported as read */
+    RtlZeroMemory(TimeFields, sizeof(*TimeFields));
+    TimeFields->Year = (CSHORT)Time.Year;
+    TimeFields->Month = Time.Month;
+    TimeFields->Day = Time.Day;
+    TimeFields->Hour = Time.Hour;
+    TimeFields->Minute = Time.Minute;
+    TimeFields->Second = Time.Second;
+    TimeFields->Milliseconds = Time.Milliseconds > 999 ? 999 : Time.Milliseconds;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NTAPI
+AcpiTimeSetPlatformClock(
+    _In_ PTIME_FIELDS TimeFields)
+{
+    PACPITIME_DEVICE_EXTENSION DeviceExtension = AcpiTimeClockDevice;
+    ACPITIME_TIME_INFORMATION Time;
+    BOOLEAN Written;
+
+    ASSERT(DeviceExtension);
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STATUS_UNSUCCESSFUL;
+
+    RtlZeroMemory(&Time, sizeof(Time));
+    Time.Year = (USHORT)TimeFields->Year;
+    Time.Month = (UCHAR)TimeFields->Month;
+    Time.Day = (UCHAR)TimeFields->Day;
+    Time.Hour = (UCHAR)TimeFields->Hour;
+    Time.Minute = (UCHAR)TimeFields->Minute;
+    Time.Second = (UCHAR)TimeFields->Second;
+    Time.Valid = 1;
+    Time.Milliseconds = (USHORT)TimeFields->Milliseconds;
+    Time.Timezone = 2047;
+
+    KeWaitForSingleObject(&DeviceExtension->MethodMutex, Executive, KernelMode, FALSE, NULL);
+    Written = AcpiTimeWriteClock(DeviceExtension, &Time);
+    KeReleaseMutex(&DeviceExtension->MethodMutex, FALSE);
+    return Written ? STATUS_SUCCESS : STATUS_IO_DEVICE_ERROR;
+}
+
+static const HAL_ARM64_REAL_TIME_CLOCK AcpiTimePlatformClock = { "ACPI time and alarm device", AcpiTimeQueryPlatformClock, AcpiTimeSetPlatformClock };
+
+static
+VOID
+AcpiTimeRegisterPlatformClock(
+    _Inout_ PACPITIME_DEVICE_EXTENSION DeviceExtension)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"HalArm64RegisterRealTimeClock");
+    PACPITIME_REGISTER_CLOCK Register;
+
+    ASSERT(!DeviceExtension->ClockRegistered);
+    if (!(DeviceExtension->Capabilities & ACPITIME_CAP_REAL_TIME))
+        return;
+
+    Register = (PACPITIME_REGISTER_CLOCK)MmGetSystemRoutineAddress(&Name);
+    if (!Register)
+        return;
+
+    if (InterlockedCompareExchangePointer((PVOID volatile *)&AcpiTimeClockDevice, DeviceExtension, NULL) != NULL)
+        return;
+
+    if (NT_SUCCESS(Register(&AcpiTimePlatformClock)))
+    {
+        DeviceExtension->ClockRegistered = TRUE;
+        return;
+    }
+    InterlockedExchangePointer((PVOID volatile *)&AcpiTimeClockDevice, NULL);
+}
+
+static
+VOID
+AcpiTimeUnregisterPlatformClock(
+    _Inout_ PACPITIME_DEVICE_EXTENSION DeviceExtension)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"HalArm64UnregisterRealTimeClock");
+    PACPITIME_UNREGISTER_CLOCK Unregister;
+
+    if (!DeviceExtension->ClockRegistered)
+        return;
+
+    Unregister = (PACPITIME_UNREGISTER_CLOCK)MmGetSystemRoutineAddress(&Name);
+    ASSERT(Unregister);
+    ASSERT(AcpiTimeClockDevice == DeviceExtension);
+    Unregister(&AcpiTimePlatformClock);
+    InterlockedExchangePointer((PVOID volatile *)&AcpiTimeClockDevice, NULL);
+    DeviceExtension->ClockRegistered = FALSE;
+}
+
+static
+NTSTATUS
 AcpiTimeStart(
     _Inout_ PACPITIME_DEVICE_EXTENSION DeviceExtension)
 {
@@ -716,7 +858,9 @@ AcpiTimeStart(
     {
         InterlockedExchange(&DeviceExtension->Started, FALSE);
         AcpiTimeReleaseInterface(DeviceExtension);
+        return Status;
     }
+    AcpiTimeRegisterPlatformClock(DeviceExtension);
     return Status;
 }
 
@@ -902,6 +1046,7 @@ AcpiTimePnp(
 
         case IRP_MN_STOP_DEVICE:
             InterlockedExchange(&DeviceExtension->Started, FALSE);
+            AcpiTimeUnregisterPlatformClock(DeviceExtension);
             AcpiTimeSetDeviceInterface(DeviceExtension, FALSE);
             AcpiTimeReleaseInterface(DeviceExtension);
             KeWaitForSingleObject(&DeviceExtension->WorkIdleEvent, Executive, KernelMode, FALSE, NULL);
@@ -912,6 +1057,7 @@ AcpiTimePnp(
         case IRP_MN_SURPRISE_REMOVAL:
             InterlockedExchange(&DeviceExtension->Started, FALSE);
             InterlockedExchange(&DeviceExtension->Removing, TRUE);
+            AcpiTimeUnregisterPlatformClock(DeviceExtension);
             AcpiTimeSetDeviceInterface(DeviceExtension, FALSE);
             AcpiTimeReleaseInterface(DeviceExtension);
             break;
@@ -926,8 +1072,10 @@ AcpiTimePnp(
             }
             InterlockedExchange(&DeviceExtension->Started, FALSE);
             InterlockedExchange(&DeviceExtension->Removing, TRUE);
+            AcpiTimeUnregisterPlatformClock(DeviceExtension);
             AcpiTimeSetDeviceInterface(DeviceExtension, FALSE);
             AcpiTimeReleaseInterface(DeviceExtension);
+            ExUnregisterCallback(DeviceExtension->PowerRegistration);
             IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);
             Status = AcpiTimeForwardSynchronously(DeviceExtension, Irp);
             IoDetachDevice(DeviceExtension->LowerDevice);
@@ -968,6 +1116,9 @@ AcpiTimeAddDevice(
 {
     PACPITIME_DEVICE_EXTENSION DeviceExtension;
     PDEVICE_OBJECT DeviceObject;
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Callback\\PowerState");
+    OBJECT_ATTRIBUTES Attributes;
+    PCALLBACK_OBJECT Callback;
     NTSTATUS Status;
 
     Status = IoCreateDevice(DriverObject, sizeof(*DeviceExtension), NULL, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN, FALSE, &DeviceObject);
@@ -988,6 +1139,22 @@ AcpiTimeAddDevice(
     Status = IoRegisterDeviceInterface(PhysicalDeviceObject, &GUID_DEVINTERFACE_REACTOS_ACPITIME, NULL, &DeviceExtension->InterfaceName);
     if (!NT_SUCCESS(Status))
     {
+        IoDetachDevice(DeviceExtension->LowerDevice);
+        IoDeleteDevice(DeviceObject);
+        return Status;
+    }
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ExCreateCallback(&Callback, &Attributes, FALSE, TRUE);
+    if (NT_SUCCESS(Status))
+    {
+        DeviceExtension->PowerRegistration = ExRegisterCallback(Callback, AcpiTimeSystemState, DeviceExtension);
+        ObDereferenceObject(Callback);
+        if (!DeviceExtension->PowerRegistration)
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
         IoDetachDevice(DeviceExtension->LowerDevice);
         IoDeleteDevice(DeviceObject);
         return Status;

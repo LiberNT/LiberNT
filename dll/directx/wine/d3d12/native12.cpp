@@ -7,8 +7,11 @@
 
 #include "native12.h"
 #include "../d3d11/nativeerror.h"
+#include "../d3d11/nativeadapter.h"
 #include "native12_device.h"
 #include "native12_objects.h"
+#include "native12_depth.h"
+#include <assert.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 
@@ -234,8 +237,49 @@ static void APIENTRY Native12SetError(D3D10DDI_HRTDEVICE handle, HRESULT hr)
     Native12Device *device = Native12Device::FromRuntime(handle.handle);
     WARN("Driver reported device error %#lx.\n", hr);
     hr = NativeDriverErrorToApi(hr);
-    if (device && FAILED(hr) && hr != E_OUTOFMEMORY)
-        InterlockedCompareExchange(reinterpret_cast<LONG *>(&device->removed_reason), hr, S_OK);
+    if (device && FAILED(hr)) device->ReportError(hr);
+}
+
+/* An error the driver reports while it creates an object on this thread fails that creation. */
+void Native12Device::BeginCreation(CreationError *creation)
+{
+    creation->thread = GetCurrentThreadId();
+    creation->error = S_OK;
+    AcquireSRWLockExclusive(&creation_lock);
+    creation->next = creation_errors;
+    creation_errors = creation;
+    ReleaseSRWLockExclusive(&creation_lock);
+}
+
+HRESULT Native12Device::EndCreation(CreationError *creation)
+{
+    CreationError **link = &creation_errors;
+
+    assert(creation->thread == GetCurrentThreadId());
+    AcquireSRWLockExclusive(&creation_lock);
+    while (*link != creation)
+    {
+        assert(*link);
+        link = &(*link)->next;
+    }
+    *link = creation->next;
+    ReleaseSRWLockExclusive(&creation_lock);
+    if (FAILED(creation->error)) return creation->error;
+    return d3d12_runtime_device_removed(&validation) ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
+}
+
+void Native12Device::ReportError(HRESULT hr)
+{
+    const DWORD thread = GetCurrentThreadId();
+    CreationError *creation;
+
+    assert(FAILED(hr));
+    AcquireSRWLockShared(&creation_lock);
+    for (creation = creation_errors; creation && creation->thread != thread; creation = creation->next);
+    if (creation && SUCCEEDED(creation->error)) creation->error = hr;
+    ReleaseSRWLockShared(&creation_lock);
+    if (hr != E_OUTOFMEMORY && SUCCEEDED(RefreshRemovedReason()))
+        InterlockedCompareExchange(reinterpret_cast<LONG *>(&removed_reason), hr, S_OK);
 }
 
 static void APIENTRY Native12SetCommandListError(D3D12DDI_HRTCOMMANDLIST handle, HRESULT hr)
@@ -255,7 +299,7 @@ static HRESULT APIENTRY Native12CreateContext(D3D12DDI_HRTCOMMANDQUEUE queue, D3
     HRESULT hr = device->kernel_callbacks.pfnCreateContextCb(device->runtime_device, args);
     TRACE("queue %p, node %u, engine affinity %#x, flags %#x, context %p, hr %#lx.\n", queue.handle,
             args->NodeOrdinal, args->EngineAffinity, args->Flags.Value, args->hContext, hr);
-    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext);
+    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext, args->NodeOrdinal);
     return hr;
 }
 
@@ -267,7 +311,7 @@ static HRESULT APIENTRY Native12CreateContextVirtual(D3D12DDI_HRTCOMMANDQUEUE qu
     HRESULT hr = device->kernel_callbacks.pfnCreateContextVirtualCb(device->runtime_device, args);
     TRACE("queue %p, node %u, engine affinity %#x, flags %#x, context %p, hr %#lx.\n", queue.handle,
             args->NodeOrdinal, args->EngineAffinity, args->Flags.Value, args->hContext, hr);
-    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext);
+    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext, args->NodeOrdinal);
     return hr;
 }
 
@@ -381,6 +425,7 @@ static HRESULT APIENTRY Native12Allocate(D3D12DDI_HRTDEVICE handle, D3D12DDICB_A
         }
     }
 
+    Native12NameDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
     D3DDDICB_ALLOCATE allocate = {};
     allocate.pPrivateDriverData = args->pPrivateDriverData;
     allocate.PrivateDriverDataSize = args->PrivateDriverDataSize;
@@ -393,6 +438,7 @@ static HRESULT APIENTRY Native12Allocate(D3D12DDI_HRTDEVICE handle, D3D12DDICB_A
     if (SUCCEEDED(hr))
     {
         args->hKMResource = allocate.hKMResource;
+        Native12RecordDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
         for (UINT i = 0; i < args->NumAllocations; ++i)
         {
             args->pAllocationInfo[i].hAllocation = info[i].hAllocation;
@@ -435,6 +481,7 @@ static HRESULT APIENTRY Native12KernelAllocate(HANDLE handle, D3DDDICB_ALLOCATE 
         info[i].Flags.Stereo = source.Flags.Stereo;
     }
 
+    Native12NameDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
     D3DDDICB_ALLOCATE allocate = *args;
     allocate.pAllocationInfo2 = info;
     HRESULT hr = device->kernel_callbacks.pfnAllocateCb(handle, &allocate);
@@ -443,6 +490,7 @@ static HRESULT APIENTRY Native12KernelAllocate(HANDLE handle, D3DDDICB_ALLOCATE 
     if (SUCCEEDED(hr))
     {
         args->hKMResource = allocate.hKMResource;
+        Native12RecordDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
         for (UINT i = 0; i < args->NumAllocations; ++i)
             args->pAllocationInfo[i].hAllocation = info[i].hAllocation;
     }
@@ -569,12 +617,12 @@ static D3D_FEATURE_LEVEL Native12LevelFromPipeline(D3D12DDI_3DPIPELINELEVEL leve
         case D3D12DDI_3DPIPELINELEVEL_11_1: return D3D_FEATURE_LEVEL_11_1;
         case D3D12DDI_3DPIPELINELEVEL_12_0: return D3D_FEATURE_LEVEL_12_0;
         case D3D12DDI_3DPIPELINELEVEL_12_1: return D3D_FEATURE_LEVEL_12_1;
-        case D3D12DDI_3DPIPELINELEVEL_12_2: return D3D_FEATURE_LEVEL_12_1;
+        case D3D12DDI_3DPIPELINELEVEL_12_2: return D3D_FEATURE_LEVEL_12_2;
         default: return static_cast<D3D_FEATURE_LEVEL>(0);
     }
 }
 
-HRESULT Native12Device::QueryCaps(D3D12DDICAPS_TYPE type, void *info, void *data, UINT size)
+HRESULT Native12Driver::QueryCaps(D3D12DDICAPS_TYPE type, void *info, void *data, UINT size)
 {
     D3D12DDIARG_GETCAPS caps = {};
     caps.Type = type;
@@ -606,20 +654,17 @@ HRESULT Native12Device::QueryFeature106(D3D12DDICAPS_TYPE type, void *data, UINT
     return S_OK;
 }
 
-HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_LEVEL minimum_level, BOOL *driver_found)
+static const ROS_UMD_ADAPTER_CALLBACKS Native12AdapterCallbacks = { Native12QueryAdapter, NULL, Native12QueryAdapter2 };
+
+HRESULT Native12Driver::Open(IDXGIAdapter *selected_adapter, D3D_FEATURE_LEVEL minimum_level, BOOL *driver_found)
 {
-    d3d12_runtime_init(&validation, &Native12RuntimeCallbacks, this, &removed_reason, GetNodeCount());
     DXGI_ADAPTER_DESC desc;
     HRESULT hr = selected_adapter->GetDesc(&desc);
     if (FAILED(hr)) return hr;
     luid = desc.AdapterLuid;
-    d3d12_dred_enablement(&dred_auto_breadcrumbs, &dred_page_fault);
-    configuration_flags = d3d12_device_configuration_flags();
+    render_luid = luid;
 
-    D3DKMT_OPENADAPTERFROMLUID open = {};
-    open.AdapterLuid = desc.AdapterLuid;
-    if (FAILED(hr = Native12StatusToHresult(D3DKMTOpenAdapterFromLuid(&open)))) return DXGI_ERROR_UNSUPPORTED;
-    km_adapter = open.hAdapter;
+    if (FAILED(NativeOpenRenderAdapter(&render_luid, &km_adapter))) return DXGI_ERROR_UNSUPPORTED;
 
     D3DKMT_UMDFILENAMEINFO name = {};
     name.Version = KMTUMDVERSION_DX12;
@@ -640,11 +685,9 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
             reinterpret_cast<PFND3D12DDI_OPENADAPTER>(GetProcAddress(umd, "OpenAdapter12"));
     if (!open_adapter) return DXGI_ERROR_UNSUPPORTED;
 
-    adapter_callbacks.pfnQueryAdapterInfoCb = Native12QueryAdapter;
-    adapter_callbacks.pfnQueryAdapterInfoCb2 = Native12QueryAdapter2;
     D3D12DDIARG_OPENADAPTER args = {};
     args.hRTAdapter.handle = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(km_adapter));
-    args.pAdapterCallbacks = reinterpret_cast<const D3DDDI_ADAPTERCALLBACKS *>(&adapter_callbacks);
+    args.pAdapterCallbacks = reinterpret_cast<const D3DDDI_ADAPTERCALLBACKS *>(&Native12AdapterCallbacks);
     args.pAdapterFuncs = reinterpret_cast<D3D12DDI_ADAPTERFUNCS *>(&adapter_functions);
     if (FAILED(hr = open_adapter(&args)))
     {
@@ -676,14 +719,56 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
         return DXGI_ERROR_UNSUPPORTED;
     }
     *driver_found = TRUE;
-    validation.anisotropic_point_mip = ddi_build >= D3D12DDI_BUILD_VERSION_0102;
 
     D3D12DDI_3DPIPELINELEVEL pipeline_level = static_cast<D3D12DDI_3DPIPELINELEVEL>(0);
     if (FAILED(hr = QueryCaps(D3D12DDICAPS_TYPE_3DPIPELINESUPPORT, NULL, &pipeline_level, sizeof(pipeline_level))))
         return DXGI_ERROR_UNSUPPORTED;
-    /* TODO: ask 3DPIPELINESUPPORT1 for levels above 12_1 once the runtime creates them */
+    D3D12DDI_3DPIPELINESUPPORT1_DATA_0081 support = { NATIVE12_MAXIMUM_PIPELINE_LEVEL, pipeline_level };
+    hr = QueryCaps(D3D12DDICAPS_TYPE_0081_3DPIPELINESUPPORT1, NULL, &support, sizeof(support));
+    pipeline_level = Native12SelectPipelineLevel(pipeline_level, hr, support.MaximumDriverSupportedFeatureLevel);
     feature_level = Native12LevelFromPipeline(pipeline_level);
     if (!feature_level || feature_level < minimum_level) return DXGI_ERROR_UNSUPPORTED;
+
+    D3D12DDIARG_CALCPRIVATEDEVICESIZE size_args = {};
+    size_args.Interface = NATIVE12_DDI_INTERFACE;
+    size_args.Version = ddi_build << 16;
+    device_size = adapter_functions.pfnCalcPrivateDeviceSize(driver_adapter, &size_args);
+    return device_size ? S_OK : E_FAIL;
+}
+
+void Native12Driver::CloseAdapter()
+{
+    if (adapter_open && adapter_functions.pfnCloseAdapter) adapter_functions.pfnCloseAdapter(driver_adapter);
+    adapter_open = false;
+}
+
+void Native12Driver::Close()
+{
+    CloseAdapter();
+    if (km_adapter)
+    {
+        D3DKMT_CLOSEADAPTER close = {};
+        close.hAdapter = km_adapter;
+        D3DKMTCloseAdapter(&close);
+        km_adapter = 0;
+    }
+    if (umd) FreeLibrary(umd);
+    umd = NULL;
+}
+
+Native12Device::Native12Device(const Native12Driver &opened) : Native12Driver(opened)
+{
+    driver_device.pDrvPrivate = reinterpret_cast<BYTE *>(this) + Native12PartOffset<Native12Device>();
+}
+
+HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter)
+{
+    HRESULT hr;
+
+    d3d12_runtime_init(&validation, &Native12RuntimeCallbacks, this, &removed_reason, GetNodeCount());
+    validation.anisotropic_point_mip = ddi_build >= D3D12DDI_BUILD_VERSION_0102;
+    d3d12_dred_enablement(&dred_auto_breadcrumbs, &dred_page_fault);
+    configuration_flags = d3d12_device_configuration_flags();
 
     D3DKMT_CREATEDEVICE create = {};
     create.hAdapter = km_adapter;
@@ -705,8 +790,6 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
             GetProcAddress(runtime, "D3DUmdRtGetResourceHandles"));
     adopt_resource = reinterpret_cast<HRESULT (WINAPI *)(HANDLE, HANDLE, D3DKMT_HANDLE, D3DKMT_HANDLE, D3DKMT_HANDLE)>(
             GetProcAddress(runtime, "D3DUmdRtAdoptResource"));
-    enqueue_set_event = reinterpret_cast<HRESULT (WINAPI *)(HANDLE, HANDLE)>(
-            GetProcAddress(runtime, "D3DUmdRtEnqueueSetEvent"));
     open_sync_from_nt_handle = reinterpret_cast<HRESULT (WINAPI *)(HANDLE, HANDLE, D3DKMT_HANDLE *, PVOID *,
             D3DGPU_VIRTUAL_ADDRESS *)>(GetProcAddress(runtime, "D3DUmdRtOpenSyncObjectFromNtHandle"));
     if (!create_callbacks || !destroy_callbacks || !release_resource) return E_NOINTERFACE;
@@ -747,19 +830,10 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     core_callbacks.pfnCreateHwQueueCb = Native12CreateHwQueue;
     core_callbacks.pfnQueueBackgroundProcessingWorkCb = Native12QueueBackgroundWork;
 
-    D3D12DDIARG_CALCPRIVATEDEVICESIZE size_args = {};
-    size_args.Interface = NATIVE12_DDI_INTERFACE;
-    size_args.Version = ddi_build << 16;
-    SIZE_T private_size = adapter_functions.pfnCalcPrivateDeviceSize(driver_adapter, &size_args);
-    if (!private_size) return E_FAIL;
-    driver_device_storage = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, private_size);
-    if (!driver_device_storage) return E_OUTOFMEMORY;
-    driver_device.pDrvPrivate = driver_device_storage;
-
     D3D12DDIARG_CREATEDEVICE_0109 create_args = {};
     create_args.hRTDevice.handle = runtime_device;
-    create_args.Interface = size_args.Interface;
-    create_args.Version = size_args.Version;
+    create_args.Interface = NATIVE12_DDI_INTERFACE;
+    create_args.Version = ddi_build << 16;
     driver_callbacks = kernel_callbacks;
     driver_callbacks.pfnAllocateCb = Native12KernelAllocate;
     create_args.pKTCallbacks = &driver_callbacks;
@@ -808,9 +882,16 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     }
     if (FAILED(hr = FillListTables(list_table_size))) return hr;
 
+    D3D12DDI_TEXTURE_LAYOUT_CAPS_0026 layouts = {};
     QueryCaps(D3D12DDICAPS_TYPE_D3D12_OPTIONS, NULL, &options, sizeof(options));
     validation.mesh_shaders = options.MeshShaderTier != D3D12DDI_MESH_SHADER_TIER_NOT_SUPPORTED;
     validation.dynamic_pipeline_flags = ddi_build >= D3D12DDI_BUILD_VERSION_0099;
+    if (ddi_build >= D3D12DDI_BUILD_VERSION_0102)
+    {
+        D3D12DDI_OPTIONS_DATA_0102 limits = {};
+        if (SUCCEEDED(QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0102, NULL, &limits, sizeof(limits))))
+            validation.outputless_sample_counts = limits.SupportedSampleCountsWithNoOutputs;
+    }
     if (ddi_build >= D3D12DDI_BUILD_VERSION_0090)
         QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0090, NULL, &relaxed_casting, sizeof(relaxed_casting));
     background_supported = options.BackgroundProcessingSupported && functions.pfnSetBackgroundProcessingMode;
@@ -827,13 +908,26 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     QueryCaps(D3D12DDICAPS_TYPE_GPUVA_CAPS, &node, &gpuva, sizeof(gpuva));
     if (ddi_build >= D3D12DDI_BUILD_VERSION_0098)
         QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0098, NULL, &gpu_upload, sizeof(gpu_upload));
-    else
-        gpu_upload.L1MemoryFullyCpuAccessible = memory.UMA;
+    /* GPU upload heaps of a UMA adapter are in L0. */
+    if (memory.UMA) gpu_upload.L1MemoryFullyCpuAccessible = TRUE;
     TRACE("UMA %u, cache coherent %u, L1 fully CPU accessible %u.\n", memory.UMA, memory.CacheCoherent,
             gpu_upload.L1MemoryFullyCpuAccessible);
+    if (FAILED(QueryCaps(D3D12DDICAPS_TYPE_0022_TEXTURE_LAYOUT, NULL, &layouts, sizeof(layouts))))
+        layouts.SupportsRowMajorTexture = FALSE;
+    validation.cross_adapter_row_major = !!layouts.SupportsRowMajorTexture;
     validation.resource_heap_tier = options.ResourceHeapTier;
+    validation.raytracing_tier = options.RaytracingTier;
     validation.uma = memory.UMA;
     validation.gpu_upload_heaps = gpu_upload.L1MemoryFullyCpuAccessible;
+    validation.sample_positions_tier = options.ProgrammableSamplePositionsTier;
+    validation.tiled_resources_tier = options.TiledResourcesTier;
+    FillFormatSupport(&initial_formats);
+    if (ddi_build >= D3D12DDI_BUILD_VERSION_0091)
+    {
+        D3D12DDI_OPTIONS_DATA_0091 relaxed = {};
+        if (SUCCEEDED(QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0091, NULL, &relaxed, sizeof(relaxed))))
+            validation.unrestricted_copy_pitch = relaxed.UnrestrictedBufferTextureCopyPitchSupported;
+    }
 
     UINT model_count = 0;
     D3D12DDI_D3D12_SHADER_MODELS_DATA_0011 models = {};
@@ -853,11 +947,22 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
             }
     }
     if (highest_shader_model > D3D_HIGHEST_SHADER_MODEL) highest_shader_model = D3D_HIGHEST_SHADER_MODEL;
+    validation.sampler_feedback_tier = SamplerFeedbackTier();
+    UINT depth_answer[2] = {NATIVE12_DEPTH_UNANSWERED, NATIVE12_DEPTH_UNANSWERED};
+    hr = QueryCaps(static_cast<D3D12DDICAPS_TYPE>(NATIVE12_CAPS_TYPE_DEPTH_UNORDERED_ACCESS), NULL, depth_answer, sizeof(depth_answer));
+    Native12DepthAnswer(hr, depth_answer, &validation.depth_unordered_access, &validation.depth_stencil_interleaved);
+    TRACE("Unordered access to depth: hr %#lx, answer %#x %#x.\n", hr, depth_answer[0], depth_answer[1]);
+    if (highest_shader_model >= D3D_SHADER_MODEL_6_7)
+    {
+        D3D12DDI_OPTIONS_DATA_0093 texture_ops = {};
+        if (SUCCEEDED(QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0093, NULL, &texture_ops, sizeof(texture_ops))))
+            validation.writeable_msaa = texture_ops.WriteableMSAATexturesSupported;
+    }
 
     adapter = selected_adapter;
     adapter->AddRef();
-    TRACE("Native UMD %s created D3D12 device %p, feature level %#x.\n",
-            debugstr_w(name.UmdFileName), this, feature_level);
+    TRACE("Native UMD %p created D3D12 device %p, feature level %#x.\n",
+            umd, this, feature_level);
     return S_OK;
 }
 
@@ -939,8 +1044,7 @@ Native12Device::~Native12Device()
         ReleaseSRWLockExclusive(&Native12DeviceListLock);
     }
     if (runtime_device && destroy_callbacks) destroy_callbacks(runtime_device);
-    if (adapter_open && adapter_functions.pfnCloseAdapter) adapter_functions.pfnCloseAdapter(driver_adapter);
-    if (driver_device_storage) HeapFree(GetProcessHeap(), 0, driver_device_storage);
+    CloseAdapter();
     if (list_tables) HeapFree(GetProcessHeap(), 0, list_tables);
     if (km_device)
     {
@@ -948,15 +1052,9 @@ Native12Device::~Native12Device()
         destroy.hDevice = km_device;
         D3DKMTDestroyDevice(&destroy);
     }
-    if (km_adapter)
-    {
-        D3DKMT_CLOSEADAPTER close = {};
-        close.hAdapter = km_adapter;
-        D3DKMTCloseAdapter(&close);
-    }
     if (adapter) adapter->Release();
     if (runtime) FreeLibrary(runtime);
-    if (umd) FreeLibrary(umd);
+    Close();
 }
 
 HRESULT STDMETHODCALLTYPE Native12Device::QueryInterface(REFIID iid, void **out)
@@ -1009,8 +1107,8 @@ HRESULT Native12Device::RefreshRemovedReason()
         state.hDevice = km_device;
         state.StateType = D3DKMT_DEVICESTATE_EXECUTION;
         state.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
-        D3DKMTGetDeviceState(&state);
-        if (state.ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE)
+        NTSTATUS status = D3DKMTGetDeviceState(&state);
+        if (status == STATUS_DEVICE_REMOVED || state.ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE)
             InterlockedCompareExchange(reinterpret_cast<LONG *>(&removed_reason), DXGI_ERROR_DEVICE_REMOVED, S_OK);
     }
     return removed_reason;
@@ -1378,6 +1476,52 @@ template <typename T> static bool Native12FeatureData(void *data, UINT size, T *
     return true;
 }
 
+HRESULT Native12Device::GetFormatSupport(D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps, UINT video)
+{
+    UINT ddi_support = 0, support1 = 0, support2 = 0;
+
+    if (caps->Format != DXGI_FORMAT_UNKNOWN && d3d12_runtime_known_format(caps->Format))
+    {
+        functions.pfnCheckFormatSupport(driver_device, caps->Format, &ddi_support);
+        Native12FormatSupport(caps->Format, ddi_support, &support1, &support2);
+    }
+    return d3d12_runtime_format_support(caps, ddi_support == D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED, support1, support2,
+            !!options.OutputMergerLogicOp, options.TiledResourcesTier != 0, SamplerFeedbackTier() != D3D12_SAMPLER_FEEDBACK_TIER_NOT_SUPPORTED, video);
+}
+
+void Native12Device::FillFormatSupport(struct d3d12_runtime_formats *formats)
+{
+    for (UINT format = DXGI_FORMAT_UNKNOWN + 1; format < ARRAYSIZE(formats->support1); ++format)
+    {
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT caps = { static_cast<DXGI_FORMAT>(format) };
+
+        formats->support1[format] = SUCCEEDED(GetFormatSupport(&caps, 0)) ? caps.Support1 : 0;
+    }
+    d3d12_runtime_set_formats(&validation, formats);
+}
+
+D3D12_COMMAND_LIST_SUPPORT_FLAGS Native12Device::ImmediateWriteLists() const
+{
+    static const struct
+    {
+        UINT queue;
+        UINT lists;
+    } lists[] =
+    {
+        { D3D12DDI_COMMAND_QUEUE_FLAG_3D, D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT | D3D12_COMMAND_LIST_SUPPORT_FLAG_BUNDLE },
+        { D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE, D3D12_COMMAND_LIST_SUPPORT_FLAG_COMPUTE },
+        { D3D12DDI_COMMAND_QUEUE_FLAG_COPY, D3D12_COMMAND_LIST_SUPPORT_FLAG_COPY },
+        { D3D12DDI_COMMAND_QUEUE_FLAG_0022_VIDEO_DECODE, D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_DECODE },
+        { D3D12DDI_COMMAND_QUEUE_FLAG_0022_VIDEO_PROCESS, D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_PROCESS },
+        { D3D12DDI_COMMAND_QUEUE_FLAG_0053_VIDEO_ENCODE, D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_ENCODE },
+    };
+    UINT flags = D3D12_COMMAND_LIST_SUPPORT_FLAG_NONE;
+
+    for (UINT i = 0; i < ARRAYSIZE(lists); ++i)
+        if (options.WriteBufferImmediateQueueFlags & lists[i].queue) flags |= lists[i].lists;
+    return static_cast<D3D12_COMMAND_LIST_SUPPORT_FLAGS>(flags);
+}
+
 HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feature, void *data, UINT size)
 {
     switch (feature)
@@ -1400,7 +1544,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             caps->MaxGPUVirtualAddressBitsPerResource = gpuva.MaxGPUVirtualAddressBitsPerResource;
             caps->StandardSwizzle64KBSupported = FALSE;
             caps->CrossNodeSharingTier = D3D12_CROSS_NODE_SHARING_TIER_NOT_SUPPORTED;
-            caps->CrossAdapterRowMajorTextureSupported = TRUE;
+            caps->CrossAdapterRowMajorTextureSupported = validation.cross_adapter_row_major;
             caps->VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation =
                     !!options.VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation;
             caps->ResourceHeapTier = static_cast<D3D12_RESOURCE_HEAP_TIER>(options.ResourceHeapTier);
@@ -1470,29 +1614,20 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            UINT ddi_support = 0, support1 = 0, support2 = 0;
-            if (caps->Format != DXGI_FORMAT_UNKNOWN)
-            {
-                functions.pfnCheckFormatSupport(driver_device, caps->Format, &ddi_support);
-                Native12FormatSupport(caps->Format, ddi_support, &support1, &support2);
-            }
             UINT video = (EnsureVideo() ? D3D12_FORMAT_SUPPORT1_DECODER_OUTPUT : 0)
                     | (EnsureVideoProcess() ? D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT
                             | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT : 0)
                     | (EnsureVideoEncode() ? D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER : 0);
-            return d3d12_runtime_format_support(caps, TRUE, support1, support2, !!options.OutputMergerLogicOp,
-                    options.TiledResourcesTier != 0, video);
+            if (video) video |= D3D12_RUNTIME_FORMAT_CAPTURE;
+            return GetFormatSupport(caps, video);
         }
         case D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS:
         {
             D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS *caps;
-            D3D12_FEATURE_DATA_FORMAT_SUPPORT format_support = {};
             BOOL query_driver;
             HRESULT hr;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            format_support.Format = caps->Format;
-            hr = CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &format_support, sizeof(format_support));
-            hr = d3d12_runtime_multisample_levels(caps, SUCCEEDED(hr), options.TiledResourcesTier != 0, &query_driver);
+            hr = d3d12_runtime_multisample_levels(caps, options.TiledResourcesTier != 0, &query_driver);
             if (FAILED(hr) || !query_driver) return hr;
             functions.pfnCheckMultisampleQualityLevels(driver_device, caps->Format, caps->SampleCount,
                     static_cast<D3D12DDI_MULTISAMPLE_QUALITY_LEVEL_FLAGS>(caps->Flags), &caps->NumQualityLevels);
@@ -1545,13 +1680,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             caps->CastingFullyTypedFormatSupported = TRUE;
             caps->BarycentricsSupported = !!options.BarycentricsSupported;
             caps->ViewInstancingTier = static_cast<D3D12_VIEW_INSTANCING_TIER>(options.ViewInstancingTier);
-            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_3D)
-                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT
-                        | D3D12_COMMAND_LIST_SUPPORT_FLAG_BUNDLE;
-            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE)
-                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_COMPUTE;
-            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_COPY)
-                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_COPY;
+            caps->WriteBufferImmediateSupportFlags = ImmediateWriteLists();
             return S_OK;
         }
         case D3D12_FEATURE_D3D12_OPTIONS4:
@@ -1569,9 +1698,10 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             D3D12_FEATURE_DATA_D3D12_OPTIONS5 *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
             ZeroMemory(caps, sizeof(*caps));
-            caps->SRVOnlyTiledResourceTier3 = !!options.SRVOnlyTiledResourceTier3;
+            caps->SRVOnlyTiledResourceTier3 = options.SRVOnlyTiledResourceTier3
+                    || options.TiledResourcesTier >= D3D12DDI_TILED_RESOURCES_TIER_3;
             caps->RenderPassesTier = D3D12_RENDER_PASS_TIER_0;
-            caps->RaytracingTier = D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+            caps->RaytracingTier = static_cast<D3D12_RAYTRACING_TIER>(validation.raytracing_tier);
             return S_OK;
         }
         case D3D12_FEATURE_D3D12_OPTIONS6:
@@ -1579,11 +1709,10 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             D3D12_FEATURE_DATA_D3D12_OPTIONS6 *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
             ZeroMemory(caps, sizeof(*caps));
-            if (options.VariableShadingRateTier != D3D12DDI_VARIABLE_SHADING_RATE_TIER_NOT_SUPPORTED)
-            {
-                caps->VariableShadingRateTier = D3D12_VARIABLE_SHADING_RATE_TIER_1;
-                caps->AdditionalShadingRatesSupported = !!options.AdditionalShadingRatesSupported;
-            }
+            caps->AdditionalShadingRatesSupported = !!options.AdditionalShadingRatesSupported;
+            caps->PerPrimitiveShadingRateSupportedWithViewportIndexing = !!options.PerPrimitiveShadingRateSupportedWithViewportIndexing;
+            caps->VariableShadingRateTier = static_cast<D3D12_VARIABLE_SHADING_RATE_TIER>(options.VariableShadingRateTier);
+            caps->ShadingRateImageTileSize = options.ShadingRateImageTileSize;
             caps->BackgroundProcessingSupported = background_supported;
             return S_OK;
         }
@@ -1696,9 +1825,13 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         }
         case D3D12_FEATURE_D3D12_OPTIONS10:
         {
+            const bool image_rates = options.VariableShadingRateTier >= D3D12DDI_VARIABLE_SHADING_RATE_TIER_2;
             D3D12_FEATURE_DATA_D3D12_OPTIONS10 *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            ZeroMemory(caps, sizeof(*caps));
+            caps->VariableRateShadingSumCombinerSupported = image_rates && options.VariableRateShadingSumCombinerSupported;
+            caps->MeshShaderPerPrimitiveShadingRateSupported = image_rates
+                    && options.MeshShaderTier != D3D12DDI_MESH_SHADER_TIER_NOT_SUPPORTED
+                    && options.MeshShaderPerPrimitiveShadingRateSupported;
             return S_OK;
         }
         case D3D12_FEATURE_D3D12_OPTIONS11:
@@ -1712,7 +1845,9 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_D3D12_OPTIONS12 *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            caps->MSPrimitivesPipelineStatisticIncludesCulledPrimitives = D3D12_TRI_STATE_UNKNOWN;
+            caps->MSPrimitivesPipelineStatisticIncludesCulledPrimitives = ddi_build < D3D12DDI_BUILD_VERSION_0086
+                    ? D3D12_TRI_STATE_UNKNOWN : options.MSPrimitivesPipelineStatisticIncludesCulledPrimitives
+                    ? D3D12_TRI_STATE_TRUE : D3D12_TRI_STATE_FALSE;
             caps->EnhancedBarriersSupported = EnhancedBarriersSupported();
             caps->RelaxedFormatCastingSupported = EnhancedBarriersSupported() && relaxed_casting.RelaxedFormatCastingSupported;
             return S_OK;
@@ -1848,6 +1983,14 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
             return QueryFeature106(D3D12DDI_FEATURE_HARDWARE_COPY_106, caps, sizeof(*caps), &caps->Supported);
         }
+        case D3D12_FEATURE_UAV_OF_DEPTH_STENCIL:
+        {
+            D3D12_FEATURE_DATA_UAV_OF_DEPTH_STENCIL *caps;
+            if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
+            caps->UAVOfDepthStencilSupported = validation.depth_unordered_access;
+            caps->D32S8Interleaved = validation.depth_stencil_interleaved;
+            return S_OK;
+        }
         default:
             WARN("Unknown feature %#x.\n", feature);
             return E_INVALIDARG;
@@ -1912,13 +2055,19 @@ HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level,
     }
     else
     {
-        device = new Native12Device();
+        Native12Driver driver;
+        if (SUCCEEDED(hr = driver.Open(selected, minimum_level, driver_found)))
+        {
+            const Native12DriverPart part = { Native12PartOffset<Native12Device>(), driver.device_size };
+            if (!(device = new (part) Native12Device(driver))) hr = E_OUTOFMEMORY;
+        }
         if (!device)
         {
+            driver.Close();
             selected->Release();
-            return E_OUTOFMEMORY;
+            return hr;
         }
-        hr = device->Initialize(selected, minimum_level, driver_found);
+        hr = device->Initialize(selected);
         if (SUCCEEDED(hr) && independent)
         {
             device->dred_auto_breadcrumbs = auto_breadcrumbs;

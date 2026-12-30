@@ -310,14 +310,19 @@ IntSynthesizeBitmap(PWINSTATION_OBJECT pWinStaObj, PCLIP pBmEl)
 
     pBmi = (BITMAPINFO*)pMemObj->Data;
 
-    if (pMemObj->cbData < sizeof(DWORD) && pMemObj->cbData < pBmi->bmiHeader.biSize)
+    if (pMemObj->cbData < sizeof(BITMAPCOREHEADER) || pMemObj->cbData < pBmi->bmiHeader.biSize)
+        goto cleanup;
+
+    if (pBmi->bmiHeader.biSize != sizeof(BITMAPCOREHEADER) && pBmi->bmiHeader.biSize < sizeof(BITMAPINFOHEADER))
+        goto cleanup;
+
+    Offset = DIB_BitmapInfoSize(pBmi, DIB_RGB_COLORS);
+    if (Offset > pMemObj->cbData)
         goto cleanup;
 
     pConvertedBmi = DIB_ConvertBitmapInfo(pBmi, DIB_RGB_COLORS);
     if (!pConvertedBmi)
         goto cleanup;
-
-    Offset = DIB_BitmapInfoSize(pBmi, DIB_RGB_COLORS);
 
     hdc = UserGetDCEx(NULL, NULL, DCX_USESTYLE);
     if (!hdc)
@@ -1079,7 +1084,7 @@ NtUserGetPriorityClipboardFormat(UINT *paFormatPriorityList, INT cFormats)
     {
         _SEH2_TRY
         {
-            ProbeForRead(paFormatPriorityList, cFormats * sizeof(UINT), sizeof(UINT));
+            ProbeArrayForRead(paFormatPriorityList, sizeof(UINT), cFormats, sizeof(UINT));
 
             iRet = -1;
 
@@ -1183,12 +1188,12 @@ NtUserGetClipboardData(UINT fmt, PGETCLIPBDATA pgcd)
             case CF_OEMTEXT:
                 uSourceFmt = CF_UNICODETEXT;
                 pElement = IntGetFormatElement(pWinStaObj, uSourceFmt);
-                if (IS_DATA_SYNTHESIZED(pElement))
+                if (!pElement || IS_DATA_SYNTHESIZED(pElement))
                 {
                     uSourceFmt = CF_TEXT;
                     pElement = IntGetFormatElement(pWinStaObj, uSourceFmt);
                 }
-                if (IS_DATA_SYNTHESIZED(pElement))
+                if (!pElement || IS_DATA_SYNTHESIZED(pElement))
                 {
                     uSourceFmt = CF_OEMTEXT;
                     pElement = IntGetFormatElement(pWinStaObj, uSourceFmt);
@@ -1571,6 +1576,13 @@ NtUserConvertMemHandle(
     NTSTATUS Status = STATUS_SUCCESS;
 
     UserEnterExclusive();
+
+    /* UserCreateObject takes a 32-bit size */
+    if (cbData > MAXULONG - sizeof(CLIPBOARDDATA))
+    {
+        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        goto cleanup;
+    }
 
     /* Create Clipboard data object */
     pMemObj = UserCreateObject(gHandleTable, NULL, NULL, &hMem, TYPE_CLIPDATA, sizeof(CLIPBOARDDATA) + cbData);

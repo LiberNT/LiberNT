@@ -30,6 +30,18 @@ SameString(
     return Actual && !wcscmp(Actual, Expected);
 }
 
+/* A 32-bit process on Windows 11 leaves the two bytes that pad the header uninitialized, characters 34 to 37 */
+static
+BOOL
+SameMarshaled(
+    _In_ PCWSTR Actual,
+    _In_ ULONG Size,
+    _In_ PCWSTR Expected)
+{
+    return Size == wcslen(Expected) * sizeof(WCHAR) && !memcmp(Actual, Expected, 34 * sizeof(WCHAR)) &&
+           !memcmp(Actual + 38, Expected + 38, Size - 38 * sizeof(WCHAR));
+}
+
 static
 VOID
 CheckInfo(
@@ -67,7 +79,7 @@ RoundTrip(
     ok(Status == STATUS_SUCCESS, "%s: marshal %lx\n", What, Status);
     if (Status != STATUS_SUCCESS)
         return;
-    ok(Size == wcslen(Expected) * sizeof(WCHAR) && !memcmp(Buffer, Expected, Size), "%s: marshaled [%.*ls] %lu\n",
+    ok(SameMarshaled((PCWSTR)Buffer, Size, Expected), "%s: marshaled [%.*ls] %lu\n",
        What, (int)(Size / sizeof(WCHAR)), (PCWSTR)Buffer, Size);
 
     Actual = 0x5555;

@@ -47,9 +47,15 @@ std::string WideToUtf8(const std::wstring &Text);
 std::wstring Utf8ToWide(const std::string &Text);
 bool ReadWholeFile(const std::wstring &Path, std::string &Data);
 bool FileExists(const std::wstring &Path);
+/* No theme file is larger than this, packed or not */
+const size_t MaxFileSize = 64 * 1024 * 1024;
+
 bool Gunzip(const std::string &Compressed, std::string &Data);
 std::vector<std::wstring> ThemeRoots(VOID);
 bool ReadSelection(PCWSTR Value, std::wstring &Name);
+bool ReadOption(LNT_THEME_OPTION Option, ULONG &Value);
+bool ReadThemeModes(const std::wstring &Id, std::wstring (&Modes)[2]);
+void NotifyThemeChange(void);
 bool TextStyleFont(std::wstring &Value);
 bool FindDirectory(const std::wstring &Relative, std::wstring &Path);
 bool KvantumWidgetOpaque(HLNTWIDGETS Widgets, PCWSTR Section, PCWSTR State, DWORD Flags, UINT Dpi);
@@ -108,6 +114,8 @@ void OklchToRgb(const double Lch[3], int Rgb[3]);
 void ShiftRgb(const AccentShift &Shift, int &R, int &G, int &B);
 double ShiftHue(const AccentShift &Shift, double Hue);
 void ShiftConfigColors(const AccentShift &Shift, Config &Source);
+bool TintSurface(int &R, int &G, int &B);
+void TintScheme(HLNTCOLORS Colors);
 std::string ShiftSvgColors(const AccentShift &Shift, const std::string &Text);
 
 struct ColorSetData
@@ -196,5 +204,6 @@ namespace LntTheme
 
 std::shared_ptr<SvgImage> StyleImage(HLNTSTYLE Style, const std::wstring &Image, LNT_COLOR_SET Set,
                                      LNT_SVG_STATUS Status);
+void WallpaperLumaCells(HLNTSTYLE Style, const RECT *Screen, const std::vector<RECT> &Cells, std::vector<ULONG> &Luma);
 
 }

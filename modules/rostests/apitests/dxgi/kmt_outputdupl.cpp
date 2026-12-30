@@ -34,6 +34,7 @@ START_TEST(kmt_outputdupl)
     PSHAPE Shape = LOAD(PSHAPE, "D3DKMTOutputDuplGetPointerShapeData");
     PRELEASE Release = LOAD(PRELEASE, "D3DKMTOutputDuplReleaseFrame");
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
+    DISPLAY_DEVICEW Display = {sizeof(Display)};
     D3DKMT_CREATE_OUTPUTDUPL Dupl = {};
     D3DKMT_DESTROY_OUTPUTDUPL DestroyArgs = {};
     ID3D11Device *Device = NULL;
@@ -48,7 +49,14 @@ START_TEST(kmt_outputdupl)
         skip("duplication entry points are not exported\n");
         return;
     }
-    wcscpy(Open.DeviceName, L"\\\\.\\DISPLAY1");
+    for (DWORD Index = 0; EnumDisplayDevicesW(NULL, Index, &Display, 0); ++Index)
+    {
+        if (Display.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+        {
+            lstrcpynW(Open.DeviceName, Display.DeviceName, ARRAYSIZE(Open.DeviceName));
+            break;
+        }
+    }
     Status = OpenName(&Open);
     ok(Status == 0, "OpenAdapterFromGdiDisplayName: 0x%lx\n", Status);
     if (Status) return;

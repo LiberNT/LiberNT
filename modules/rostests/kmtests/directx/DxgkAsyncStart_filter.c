@@ -1,11 +1,14 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Lower filter of the display-only test adapter that reports the first device state query
+ * PURPOSE:     Lower filter of the display-only test adapter that reports the first device state query and holds bus relations queries on request
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#include <ntddk.h>
+#include <ntifs.h>
+
+/* A test releases the query long before this; it frees the PnP thread when a test was interrupted */
+#define HOLD_TIMEOUT_100NS (-60LL * 10 * 1000 * 1000)
 
 DRIVER_INITIALIZE DriverEntry;
 
@@ -14,8 +17,51 @@ typedef struct _FILTER_EXTENSION
     PDEVICE_OBJECT LowerDevice;
     PKEVENT Queried;
     HANDLE QueriedHandle;
+    PKEVENT HoldRelations;
+    HANDLE HoldRelationsHandle;
+    PKEVENT RelationsHeld;
+    HANDLE RelationsHeldHandle;
+    PKEVENT ReleaseRelations;
+    HANDLE ReleaseRelationsHandle;
     volatile LONG QuerySeen;
 } FILTER_EXTENSION, *PFILTER_EXTENSION;
+
+static VOID FilterCloseEvents(PFILTER_EXTENSION Extension)
+{
+    if (Extension->QueriedHandle)
+        ZwClose(Extension->QueriedHandle);
+    if (Extension->HoldRelationsHandle)
+        ZwClose(Extension->HoldRelationsHandle);
+    if (Extension->RelationsHeldHandle)
+        ZwClose(Extension->RelationsHeldHandle);
+    if (Extension->ReleaseRelationsHandle)
+        ZwClose(Extension->ReleaseRelationsHandle);
+}
+
+static PKEVENT FilterOpenEvent(PCWSTR Name, PHANDLE Handle)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING EventName;
+    PKEVENT Event;
+    NTSTATUS Status;
+
+    /* An event the test did not create starts reset, so it asks for nothing */
+    RtlInitUnicodeString(&EventName, Name);
+    InitializeObjectAttributes(&Attributes, &EventName, OBJ_OPENIF | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateEvent(Handle, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        *Handle = NULL;
+        return NULL;
+    }
+    Status = ObReferenceObjectByHandle(*Handle, EVENT_ALL_ACCESS, *ExEventObjectType, KernelMode, (PVOID *)&Event, NULL);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+
+    /* The open handle keeps the event */
+    ObDereferenceObject(Event);
+    return Event;
+}
 
 static NTSTATUS NTAPI FilterPassThrough(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
@@ -39,6 +85,7 @@ static NTSTATUS NTAPI FilterPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     PFILTER_EXTENSION Extension = DeviceObject->DeviceExtension;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     PDEVICE_OBJECT Lower = Extension->LowerDevice;
+    LARGE_INTEGER Timeout;
     NTSTATUS Status;
 
     /* The device state is queried only once the start request has completed */
@@ -46,6 +93,16 @@ static NTSTATUS NTAPI FilterPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         InterlockedExchange(&Extension->QuerySeen, 1) == 0 && Extension->Queried)
     {
         KeSetEvent(Extension->Queried, IO_NO_INCREMENT, FALSE);
+    }
+
+    if (Stack->MinorFunction == IRP_MN_QUERY_DEVICE_RELATIONS &&
+        Stack->Parameters.QueryDeviceRelations.Type == BusRelations &&
+        KeReadStateEvent(Extension->HoldRelations))
+    {
+        KeSetEvent(Extension->RelationsHeld, IO_NO_INCREMENT, FALSE);
+        Timeout.QuadPart = HOLD_TIMEOUT_100NS;
+        KeWaitForSingleObject(Extension->ReleaseRelations, Executive, KernelMode, FALSE, &Timeout);
+        KeClearEvent(Extension->RelationsHeld);
     }
 
     if (Stack->MinorFunction != IRP_MN_REMOVE_DEVICE)
@@ -57,15 +114,13 @@ static NTSTATUS NTAPI FilterPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     IoSkipCurrentIrpStackLocation(Irp);
     Status = IoCallDriver(Lower, Irp);
     IoDetachDevice(Lower);
-    if (Extension->QueriedHandle)
-        ZwClose(Extension->QueriedHandle);
+    FilterCloseEvents(Extension);
     IoDeleteDevice(DeviceObject);
     return Status;
 }
 
 static NTSTATUS NTAPI FilterAddDevice(PDRIVER_OBJECT DriverObject, PDEVICE_OBJECT Pdo)
 {
-    UNICODE_STRING EventName = RTL_CONSTANT_STRING(L"\\BaseNamedObjects\\KmtestDxgkStartQueried");
     PFILTER_EXTENSION Extension;
     PDEVICE_OBJECT Filter;
     NTSTATUS Status;
@@ -77,9 +132,16 @@ static NTSTATUS NTAPI FilterAddDevice(PDRIVER_OBJECT DriverObject, PDEVICE_OBJEC
 
     Extension = Filter->DeviceExtension;
     RtlZeroMemory(Extension, sizeof(*Extension));
-    Extension->Queried = IoCreateNotificationEvent(&EventName, &Extension->QueriedHandle);
-    if (!Extension->Queried)
+    Extension->Queried = FilterOpenEvent(L"\\BaseNamedObjects\\KmtestDxgkStartQueried", &Extension->QueriedHandle);
+    Extension->HoldRelations = FilterOpenEvent(L"\\BaseNamedObjects\\KmtestDxgkHoldRelations",
+                                               &Extension->HoldRelationsHandle);
+    Extension->RelationsHeld = FilterOpenEvent(L"\\BaseNamedObjects\\KmtestDxgkRelationsHeld",
+                                               &Extension->RelationsHeldHandle);
+    Extension->ReleaseRelations = FilterOpenEvent(L"\\BaseNamedObjects\\KmtestDxgkReleaseRelations",
+                                                  &Extension->ReleaseRelationsHandle);
+    if (!Extension->Queried || !Extension->HoldRelations || !Extension->RelationsHeld || !Extension->ReleaseRelations)
     {
+        FilterCloseEvents(Extension);
         IoDeleteDevice(Filter);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -87,7 +149,7 @@ static NTSTATUS NTAPI FilterAddDevice(PDRIVER_OBJECT DriverObject, PDEVICE_OBJEC
     Extension->LowerDevice = IoAttachDeviceToDeviceStack(Filter, Pdo);
     if (!Extension->LowerDevice)
     {
-        ZwClose(Extension->QueriedHandle);
+        FilterCloseEvents(Extension);
         IoDeleteDevice(Filter);
         return STATUS_NO_SUCH_DEVICE;
     }

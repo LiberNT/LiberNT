@@ -2213,14 +2213,24 @@ static int CDECL fci_delete(char *pszFile, int *err, void *pv)
 BOOL is_process_elevated(void)
 {
     HANDLE token;
+#ifdef __LIBERNT__
+    TOKEN_ELEVATION elevation = { 0 };
+#else
     TOKEN_ELEVATION_TYPE type = TokenElevationTypeDefault;
+#endif
     DWORD size;
     BOOL ret;
 
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return FALSE;
+#ifdef __LIBERNT__
+    ret = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size);
+    CloseHandle(token);
+    return (ret && elevation.TokenIsElevated);
+#else
     ret = GetTokenInformation(token, TokenElevationType, &type, sizeof(type), &size);
     CloseHandle(token);
     return (ret && type == TokenElevationTypeFull);
+#endif
 }
 
 static BOOL check_record(MSIHANDLE rec, UINT field, LPCSTR val)

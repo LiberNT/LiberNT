@@ -10,42 +10,6 @@
 
 LONG
 WINAPI
-GetPackagesByPackageFamily(
-    _In_ PCWSTR packageFamilyName,
-    _Inout_ UINT32 *count,
-    _Out_writes_opt_(*count) PWSTR *packageFullNames,
-    _Inout_ UINT32 *bufferLength,
-    _Out_writes_opt_(*bufferLength) WCHAR *buffer)
-{
-    UNREFERENCED_PARAMETER(packageFamilyName);
-    UNREFERENCED_PARAMETER(packageFullNames);
-    UNREFERENCED_PARAMETER(buffer);
-
-    if (!count || !bufferLength)
-        return ERROR_INVALID_PARAMETER;
-
-    *count = 0;
-    *bufferLength = 0;
-    return ERROR_SUCCESS;
-}
-
-LONG
-WINAPI
-GetPackagePathByFullName(
-    _In_ PCWSTR packageFullName,
-    _Inout_ UINT32 *pathLength,
-    _Out_writes_opt_(*pathLength) PWSTR path)
-{
-    UNREFERENCED_PARAMETER(path);
-
-    if (!packageFullName || !pathLength)
-        return ERROR_INVALID_PARAMETER;
-
-    return APPMODEL_ERROR_NO_PACKAGE;
-}
-
-LONG
-WINAPI
 GetPackageApplicationIds(
     _In_ PACKAGE_INFO_REFERENCE packageInfoReference,
     _Inout_ UINT32 *bufferLength,

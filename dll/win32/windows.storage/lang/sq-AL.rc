@@ -47,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Dokumente Programi"
     IDS_SHORTCUT_INFOTIP_LOCATION "Vendnodhje: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Dokumente Programi\\Dokumente Zakonshëm"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

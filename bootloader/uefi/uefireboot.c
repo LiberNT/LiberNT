@@ -1,5 +1,5 @@
 /*
- * PROJECT:     FreeLoader UEFI Support
+ * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Request firmware setup menu on next boot
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif.img@outlook.com>

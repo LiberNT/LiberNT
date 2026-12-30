@@ -31,7 +31,8 @@ Gunzip(const std::string &Compressed, std::string &Data)
         Stream.next_out = (Bytef *)Buffer;
         Stream.avail_out = sizeof(Buffer);
         Status = inflate(&Stream, Z_NO_FLUSH);
-        if (Status != Z_OK && Status != Z_STREAM_END)
+        if ((Status != Z_OK && Status != Z_STREAM_END) ||
+            Data.size() + (sizeof(Buffer) - Stream.avail_out) > MaxFileSize)
         {
             inflateEnd(&Stream);
             return false;

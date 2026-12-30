@@ -425,16 +425,6 @@ DxgkCreateOverlayWithAccessMode(
     }
     Overlay->hMiniportOverlay = Args.hOverlay;
 
-    Status = DxgkCreateOwnedHandle(DxgkHandleTypeOverlay,
-                                    Overlay,
-                                    Adapter,
-                                    Overlay->OwnerProcess,
-                                    &Overlay->Destroying,
-                                    &Overlay->TeardownClaimed,
-                                    &Overlay->Handle);
-    if (!NT_SUCCESS(Status))
-        goto RollbackMiniport;
-
     ExAcquireFastMutex(&Device->DeviceMutex);
     if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 ||
         InterlockedCompareExchange(&Device->ExecutionState, 0, 0) !=
@@ -444,17 +434,25 @@ DxgkCreateOverlayWithAccessMode(
     }
     else
     {
+        /* The overlay can be destroyed through its handle, which waits for DeviceMutex */
+        Status = DxgkCreateOwnedHandle(DxgkHandleTypeOverlay,
+                                        Overlay,
+                                        Adapter,
+                                        Overlay->OwnerProcess,
+                                        &Overlay->Destroying,
+                                        &Overlay->TeardownClaimed,
+                                        &Overlay->Handle);
+    }
+    if (NT_SUCCESS(Status))
+    {
         InsertTailList(&Device->OverlayListHead,
                        &Overlay->DeviceOverlayListEntry);
+        Data->hOverlay = Overlay->Handle;
     }
     ExReleaseFastMutex(&Device->DeviceMutex);
     if (!NT_SUCCESS(Status))
-    {
-        DxgkRemoveOwnedHandleObject(DxgkHandleTypeOverlay, Overlay);
         goto RollbackMiniport;
-    }
 
-    Data->hOverlay = Overlay->Handle;
     if (CapturedPrivateData != NULL)
         ExFreePoolWithTag(CapturedPrivateData, TAG_DXGK_CAPTURE);
     return STATUS_SUCCESS;

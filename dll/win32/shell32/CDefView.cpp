@@ -35,6 +35,7 @@ TODO:
 */
 
 #include "precomp.h"
+#include "backgroundicons.h"
 #include <libernt/lnttheme.h>
 #include "prop.h"
 
@@ -367,6 +368,8 @@ private:
     INT                       m_HeaderHot;
     HIMAGELIST                m_ViewImageList;
     INT                       m_ViewImageListSlot;
+    CIconLoader              *m_IconLoader;
+    BOOL                      m_PeekImage;
     HWND                      m_hWndParent;
     FOLDERSETTINGS            m_FolderSettings;
     HMENU                     m_hMenu;                // Handle to the menu bar of the browser
@@ -472,8 +475,14 @@ private:
     HRESULT ContinueFillList(ULONG Generation);
     void FinishFillList();
     void ClearSavedItemPositions();
+    POINT GetItemPositionOrigin();
     void CaptureItemPositions();
     void ApplySavedItemPositions();
+    void UpdateSavedItemPosition(INT nItem);
+    void SaveItemPosition(PCUITEMID_CHILD pidl, const POINT &point);
+    int AddChangedItem(PCUITEMID_CHILD pidl);
+    BOOL RestoreItemPosition(INT nItem);
+    void SetExactItemPosition(INT nItem, POINT *ppt);
     void MoveItemToFreeSlot(INT nItem, const POINT *desired = NULL);
     UINT GetListWorkAreas(RECT *prcAreas);
     void PlaceItemsInWorkAreas();
@@ -569,6 +578,11 @@ public:
     BOOL LV_UpdateItem(INT nItem, PCUITEMID_CHILD pidl);
     BOOL LV_UpdateItem(PCUITEMID_CHILD pidl);
     void LV_RefreshItem(INT iItem);
+    BOOL LoadsIconsInBackground();
+    BOOL LoadItemIcon(PCUITEMID_CHILD pidl);
+    void ForgetItemIcon(PCUITEMID_CHILD pidl);
+    INT PeekItemImage(INT iItem);
+    INT GetPlaceholderImage(PCUITEMID_CHILD pidl);
     void LV_RefreshItems();
     HRESULT FillList(BOOL IsRefreshCommand = TRUE);
     HRESULT FillFileMenu();
@@ -773,6 +787,7 @@ public:
     LRESULT OnShowWindow(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnGetDlgCode(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnIconsLoaded(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnEraseBackground(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
@@ -794,6 +809,7 @@ public:
     LRESULT OnArrangeComputer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnMenuMessage(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnInitMenuPopup(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnChangeCBChain(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnDrawClipboard(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
@@ -843,6 +859,7 @@ public:
     MESSAGE_HANDLER(SHV_CHANGE_NOTIFY, OnChangeNotify)
     MESSAGE_HANDLER(SHV_UPDATESTATUSBAR, OnUpdateStatusbar)
     MESSAGE_HANDLER(SHV_FILL_LIST, OnFillList)
+    MESSAGE_HANDLER(SHV_ICONS_LOADED, OnIconsLoaded)
     MESSAGE_HANDLER(SHV_ARRANGE_COMPUTER, OnArrangeComputer)
     MESSAGE_HANDLER(SHV_FILL_BACKGROUND_MENU, OnFillBackgroundMenu)
     MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
@@ -857,6 +874,7 @@ public:
     MESSAGE_HANDLER(WM_THEMECHANGED, OnThemeChanged)
     MESSAGE_HANDLER(CWM_GETISHELLBROWSER, OnGetShellBrowser)
     MESSAGE_HANDLER(WM_SETTINGCHANGE, OnSettingChange)
+    MESSAGE_HANDLER(WM_DISPLAYCHANGE, OnDisplayChange)
     MESSAGE_HANDLER(WM_INITMENUPOPUP, OnInitMenuPopup)
     MESSAGE_HANDLER(WM_CHANGECBCHAIN, OnChangeCBChain)
     MESSAGE_HANDLER(WM_DRAWCLIPBOARD, OnDrawClipboard)
@@ -906,6 +924,8 @@ CDefView::CDefView() :
     m_HeaderHot(-1),
     m_ViewImageList(NULL),
     m_ViewImageListSlot(LVSIL_NORMAL),
+    m_IconLoader(NULL),
+    m_PeekImage(FALSE),
     m_hWndParent(NULL),
     m_hMenu(NULL),
     m_hMenuArrangeModes(NULL),
@@ -2598,21 +2618,44 @@ BOOLEAN CDefView::LV_RenameItem(PCUITEMID_CHILD pidlOld, PCUITEMID_CHILD pidlNew
 
     if (-1 != nItem)
     {
+        CComHeapPtr<ITEMIDLIST_RELATIVE> newPidl(ILClone(pidlNew));
+        if (!newPidl)
+            return FALSE;
+
+        int nExisting = LV_FindItemByPidl(pidlNew);
+        if (nExisting >= 0 && nExisting != nItem)
+        {
+            PCUITEMID_CHILD existingPidl = _PidlByItem(nExisting);
+            if (existingPidl)
+                _DoFolderViewCB(SFVM_REMOVINGOBJECT, 0, (LPARAM)existingPidl);
+            if (!m_ListView.DeleteItem(nExisting))
+                return FALSE;
+            if (nExisting < nItem)
+                --nItem;
+        }
+
         lvItem.mask = LVIF_PARAM; // only the pidl
         lvItem.iItem = nItem;
         lvItem.iSubItem = 0;
-        m_ListView.GetItem(&lvItem);
+        if (!m_ListView.GetItem(&lvItem))
+            return FALSE;
 
         // Store old pidl until new item is replaced
         LPVOID oldPidl = reinterpret_cast<LPVOID>(lvItem.lParam);
 
-        lvItem.mask = LVIF_PARAM | LVIF_IMAGE | LVIF_TEXT;
+        ForgetItemIcon(static_cast<PCUITEMID_CHILD>(oldPidl));
+        const BOOL background = PeekItemImage(nItem) != I_IMAGECALLBACK && LoadsIconsInBackground();
+        lvItem.mask = LVIF_PARAM | LVIF_TEXT | (background ? 0 : LVIF_IMAGE);
         lvItem.iItem = nItem;
         lvItem.iSubItem = 0;
-        lvItem.lParam = reinterpret_cast<LPARAM>(ILClone(pidlNew)); // set item's data
+        lvItem.lParam = reinterpret_cast<LPARAM>(newPidl.m_pData);
         lvItem.pszText = LPSTR_TEXTCALLBACKW;
-        lvItem.iImage = SHMapPIDLToSystemImageListIndex(m_pSFParent, pidlNew, 0);
-        m_ListView.SetItem(&lvItem);
+        lvItem.iImage = I_IMAGECALLBACK;
+        if (!m_ListView.SetItem(&lvItem))
+            return FALSE;
+        if (background)
+            LoadItemIcon(newPidl);
+        newPidl.Detach();
         m_ListView.Update(nItem);
 
         // Now that the new item is in place, we can safely release the old pidl
@@ -2632,10 +2675,12 @@ BOOL CDefView::LV_UpdateItem(INT nItem, PCUITEMID_CHILD pidl)
     {
         _DoFolderViewCB(SFVM_UPDATINGOBJECT, nItem, (LPARAM)pidl);
 
-        lvItem.mask = LVIF_IMAGE;
+        ForgetItemIcon(_PidlByItem(nItem));
+        const BOOL background = PeekItemImage(nItem) != I_IMAGECALLBACK && LoadsIconsInBackground();
+        lvItem.mask = background ? 0 : LVIF_IMAGE;
         lvItem.iItem = nItem;
         lvItem.iSubItem = 0;
-        lvItem.iImage = SHMapPIDLToSystemImageListIndex(m_pSFParent, pidl, 0);
+        lvItem.iImage = I_IMAGECALLBACK;
         lvItem.stateMask = LVIS_CUT;
         if (m_HasCutItems)
         {
@@ -2648,6 +2693,8 @@ BOOL CDefView::LV_UpdateItem(INT nItem, PCUITEMID_CHILD pidl)
         bResult = m_ListView.SetItem(&lvItem);
         if (bResult && lvItem.lParam && pidlOld)
             ILFree(const_cast<PUITEMID_CHILD>(pidlOld));
+        if (background)
+            LoadItemIcon(_PidlByItem(nItem));
         for (UINT i = 0; m_ListView.SetItemText(nItem, i, LPSTR_TEXTCALLBACK); ++i) {} // Update all columns
     }
     return bResult;
@@ -2661,14 +2708,88 @@ BOOL CDefView::LV_UpdateItem(PCUITEMID_CHILD pidl)
     return nItem >= 0 ? LV_UpdateItem(nItem, pidl) : FALSE;
 }
 
+/* A folder that another thread can bind to by its ID list and use */
+BOOL CDefView::LoadsIconsInBackground()
+{
+    CLSID clsid;
+
+    if (m_IconLoader)
+        return TRUE;
+    if (m_Destroyed || !m_pidlParent || FAILED(IUnknown_GetClassID(m_pSFParent, &clsid)) ||
+        (!IsEqualCLSID(clsid, CLSID_ShellFSFolder) && !IsEqualCLSID(clsid, CLSID_ShellDesktop)))
+    {
+        return FALSE;
+    }
+    m_IconLoader = CreateIconLoader(m_pidlParent, m_hWnd, SHV_ICONS_LOADED);
+    return m_IconLoader != NULL;
+}
+
+/* pidl is the item's own, whose address finds the item again */
+BOOL CDefView::LoadItemIcon(PCUITEMID_CHILD pidl)
+{
+    return pidl && LoadsIconsInBackground() && RequestIcon(m_IconLoader, pidl, reinterpret_cast<LPARAM>(pidl));
+}
+
+void CDefView::ForgetItemIcon(PCUITEMID_CHILD pidl)
+{
+    if (m_IconLoader && pidl)
+        ForgetIcon(m_IconLoader, reinterpret_cast<LPARAM>(pidl));
+}
+
+INT CDefView::PeekItemImage(INT iItem)
+{
+    LVITEMW lvItem = { LVIF_IMAGE, iItem };
+
+    m_PeekImage = TRUE;
+    if (!m_ListView.GetItem(&lvItem))
+        lvItem.iImage = I_IMAGECALLBACK;
+    m_PeekImage = FALSE;
+    return lvItem.iImage;
+}
+
+INT CDefView::GetPlaceholderImage(PCUITEMID_CHILD pidl)
+{
+    const BOOL folder = _ILIsFolder(pidl) || _ILIsSpecialFolder(pidl);
+
+    return SIC_GetIconIndex(swShell32Name, folder ? -IDI_SHELL_FOLDER : 0, SHELL_IsShortcut(pidl) ? GIL_FORSHORTCUT : 0);
+}
+
+LRESULT CDefView::OnIconsLoaded(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    PITEMID_CHILD pidl;
+    LPARAM cookie;
+    INT image;
+
+    while (m_IconLoader && TakeLoadedIcon(m_IconLoader, &pidl, &cookie, &image))
+    {
+        LVFINDINFOW find = { LVFI_PARAM };
+        INT iItem;
+
+        find.lParam = cookie;
+        iItem = image >= 0 ? (INT)m_ListView.SendMessageW(LVM_FINDITEMW, -1, (LPARAM)&find) : -1;
+        /* the address may belong to a newer item by now */
+        if (iItem >= 0 && ILGetSize(_PidlByItem(iItem)) == ILGetSize(pidl) &&
+            !memcmp(_PidlByItem(iItem), pidl, ILGetSize(pidl)))
+        {
+            ApplyLoadedIcon(m_ListView, iItem, PeekItemImage(iItem), image);
+        }
+        ILFree(pidl);
+    }
+    return 0;
+}
+
 void CDefView::LV_RefreshItem(INT iItem)
 {
     ASSERT(m_ListView);
 
-    LVITEMW lvItem = { LVIF_IMAGE };
-    lvItem.iItem = iItem;
-    lvItem.iImage = I_IMAGECALLBACK;
-    m_ListView.SetItem(&lvItem);
+    ForgetItemIcon(_PidlByItem(iItem));
+    if (PeekItemImage(iItem) == I_IMAGECALLBACK || !LoadItemIcon(_PidlByItem(iItem)))
+    {
+        LVITEMW lvItem = { LVIF_IMAGE };
+        lvItem.iItem = iItem;
+        lvItem.iImage = I_IMAGECALLBACK;
+        m_ListView.SetItem(&lvItem);
+    }
     for (UINT iCol = 0; m_ListView.SetItemText(iItem, iCol, LPSTR_TEXTCALLBACK); ++iCol) {}
     m_ListView.Update(iItem);
 }
@@ -2752,8 +2873,33 @@ void CDefView::ClearSavedItemPositions()
     m_SavedItemPositions.RemoveAll();
 }
 
+/* Places are saved from the main display's corner, because the desktop's own corner moves with the other displays */
+POINT CDefView::GetItemPositionOrigin()
+{
+    RECT rcAreas[LV_MAX_WORKAREAS];
+    MONITORINFO info = { sizeof(info) };
+    POINT origin = { 0, 0 };
+
+    if (!IsDesktop())
+        return origin;
+    if (GetListWorkAreas(rcAreas))
+    {
+        origin.x = rcAreas[0].left;
+        origin.y = rcAreas[0].top;
+    }
+    else if (GetSystemMetrics(SM_CMONITORS) > 1 &&
+             GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &info))
+    {
+        origin.x = info.rcWork.left - GetSystemMetrics(SM_XVIRTUALSCREEN);
+        origin.y = info.rcWork.top - GetSystemMetrics(SM_YVIRTUALSCREEN);
+    }
+    return origin;
+}
+
 void CDefView::CaptureItemPositions()
 {
+    const POINT origin = GetItemPositionOrigin();
+
     ClearSavedItemPositions();
     if (!m_ListView || GetAutoArrange() == S_OK || IsComputerTileView())
         return;
@@ -2764,10 +2910,86 @@ void CDefView::CaptureItemPositions()
         PCUITEMID_CHILD pidl = _PidlByItem(i);
         if (!pidl || !m_ListView.GetItemPosition(i, &position.point))
             continue;
+        position.point.x -= origin.x;
+        position.point.y -= origin.y;
         position.pidl = ILClone(pidl);
         if (position.pidl && !m_SavedItemPositions.Add(position))
             ILFree(position.pidl);
     }
+}
+
+void CDefView::UpdateSavedItemPosition(INT nItem)
+{
+    POINT point;
+    PCUITEMID_CHILD pidl = _PidlByItem(nItem);
+    if (pidl && m_ListView.GetItemPosition(nItem, &point))
+        SaveItemPosition(pidl, point);
+}
+
+void CDefView::SaveItemPosition(PCUITEMID_CHILD pidl, const POINT &point)
+{
+    if ((m_FillComplete && !m_SavedItemPositions.GetSize()) || GetAutoArrange() == S_OK || IsComputerTileView())
+        return;
+
+    const POINT origin = GetItemPositionOrigin();
+    const POINT saved = { point.x - origin.x, point.y - origin.y };
+    const LPARAM lParam = m_pSF2Parent ? SHCIDS_CANONICALONLY : 0;
+    for (int i = 0; i < m_SavedItemPositions.GetSize(); ++i)
+    {
+        if (m_pSFParent->CompareIDs(lParam, m_SavedItemPositions[i].pidl, pidl) == S_EQUAL)
+        {
+            m_SavedItemPositions[i].point = saved;
+            return;
+        }
+    }
+
+    ITEM_POSITION position;
+    position.point = saved;
+    position.pidl = ILClone(pidl);
+    if (position.pidl && !m_SavedItemPositions.Add(position))
+        ILFree(position.pidl);
+}
+
+void CDefView::SetExactItemPosition(INT nItem, POINT *ppt)
+{
+    const DWORD ExStyle = m_ListView.SetExtendedListViewStyle(0, LVS_EX_SNAPTOGRID);
+    m_ListView.SetItemPosition(nItem, ppt);
+    if (ExStyle & LVS_EX_SNAPTOGRID)
+        m_ListView.SetExtendedListViewStyle(LVS_EX_SNAPTOGRID, LVS_EX_SNAPTOGRID);
+}
+
+BOOL CDefView::RestoreItemPosition(INT nItem)
+{
+    PCUITEMID_CHILD pidl = nItem >= 0 && m_SavedItemPositions.GetSize() ? _PidlByItem(nItem) : NULL;
+    if (!pidl || GetAutoArrange() == S_OK || IsComputerTileView() ||
+        (m_FolderSettings.ViewMode != FVM_ICON && m_FolderSettings.ViewMode != FVM_SMALLICON))
+    {
+        return FALSE;
+    }
+
+    const LPARAM lParam = m_pSF2Parent ? SHCIDS_CANONICALONLY : 0;
+    for (int i = 0; i < m_SavedItemPositions.GetSize(); ++i)
+    {
+        if (m_pSFParent->CompareIDs(lParam, m_SavedItemPositions[i].pidl, pidl) == S_EQUAL)
+        {
+            const POINT origin = GetItemPositionOrigin();
+            POINT point = { m_SavedItemPositions[i].point.x + origin.x, m_SavedItemPositions[i].point.y + origin.y };
+            SetExactItemPosition(nItem, &point);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+int CDefView::AddChangedItem(PCUITEMID_CHILD pidl)
+{
+    if (m_pEnumIDList)
+        m_ChangeAddedDuringFill = TRUE;
+
+    const int nItem = LV_AddItem(pidl);
+    if (!RestoreItemPosition(nItem))
+        MoveItemToFreeSlot(nItem);
+    return nItem;
 }
 
 void CDefView::ApplySavedItemPositions()
@@ -2775,6 +2997,7 @@ void CDefView::ApplySavedItemPositions()
     if (m_ListView && GetAutoArrange() == S_FALSE && !IsComputerTileView())
     {
         const INT nCount = m_ListView.GetItemCount();
+        const POINT origin = GetItemPositionOrigin();
         CComHeapPtr<BOOL> pbPlaced;
         if (nCount > 0)
             pbPlaced.AllocateBytes(nCount * sizeof(BOOL));
@@ -2786,7 +3009,8 @@ void CDefView::ApplySavedItemPositions()
             int nItem = LV_FindItemByPidl(m_SavedItemPositions[i].pidl);
             if (nItem >= 0)
             {
-                m_ListView.SetItemPosition(nItem, &m_SavedItemPositions[i].point);
+                POINT point = { m_SavedItemPositions[i].point.x + origin.x, m_SavedItemPositions[i].point.y + origin.y };
+                SetExactItemPosition(nItem, &point);
                 if (pbPlaced && nItem < nCount)
                     pbPlaced[nItem] = TRUE;
             }
@@ -2833,8 +3057,10 @@ static BOOL PointInWorkAreas(const RECT *prcAreas, UINT nAreas, POINT pt)
 void CDefView::PlaceItemsInWorkAreas()
 {
     RECT rcAreas[LV_MAX_WORKAREAS];
-    const UINT nAreas = GetListWorkAreas(rcAreas);
+    UINT nAreas = GetListWorkAreas(rcAreas);
 
+    if (!nAreas && IsDesktop() && m_ListView && m_ListView.GetClientRect(&rcAreas[0]))
+        nAreas = 1;
     if (!nAreas || GetAutoArrange() == S_OK || IsComputerTileView())
         return;
     for (INT i = 0; i < m_ListView.GetItemCount(); ++i)
@@ -2882,7 +3108,7 @@ void CDefView::MoveItemToFreeSlot(INT nItem, const POINT *desired)
 
     RECT rcAreas[LV_MAX_WORKAREAS];
     UINT nAreas = GetListWorkAreas(rcAreas);
-    if (!desired && IsFree(ptItem) && PointInWorkAreas(rcAreas, nAreas, ptItem))
+    if (!desired && IsFree(ptItem) && PointInWorkAreas(nAreas ? rcAreas : &rcClient, nAreas ? nAreas : 1, ptItem))
         return;
 
     RECT rcBounds;
@@ -2897,17 +3123,22 @@ void CDefView::MoveItemToFreeSlot(INT nItem, const POINT *desired)
         if (!nAreas)
             rcAreas[nAreas++] = rcClient;
 
-        RECT requested = rcBounds;
-        OffsetRect(&requested, desired->x - ptItem.x, desired->y - ptItem.y);
-        for (UINT i = 0; i < nAreas; ++i)
+        /* A free point can snap onto an occupied cell. Only free positioning
+         * can use the drop coordinates without checking the grid below. */
+        if (_GetSnapToGrid() != S_OK)
         {
-            const RECT &area = rcAreas[i];
-            if (requested.left >= area.left && requested.top >= area.top &&
-                requested.right <= area.right && requested.bottom <= area.bottom)
+            RECT requested = rcBounds;
+            OffsetRect(&requested, desired->x - ptItem.x, desired->y - ptItem.y);
+            for (UINT i = 0; i < nAreas; ++i)
             {
-                POINT position = *desired;
-                m_ListView.SetItemPosition(nItem, &position);
-                return;
+                const RECT &area = rcAreas[i];
+                if (requested.left >= area.left && requested.top >= area.top &&
+                    requested.right <= area.right && requested.bottom <= area.bottom)
+                {
+                    POINT position = *desired;
+                    m_ListView.SetItemPosition(nItem, &position);
+                    return;
+                }
             }
         }
 
@@ -2995,6 +3226,7 @@ HRESULT CDefView::LoadItemPositions(IStream *pStream)
 
 HRESULT CDefView::SaveItemPositions(IStream *pStream)
 {
+    const POINT origin = GetItemPositionOrigin();
     HRESULT hr = S_OK;
     for (int i = 0; SUCCEEDED(hr) && i < m_ListView.GetItemCount(); ++i)
     {
@@ -3002,6 +3234,8 @@ HRESULT CDefView::SaveItemPositions(IStream *pStream)
         PCUITEMID_CHILD pidl = _PidlByItem(i);
         if (!pidl || !m_ListView.GetItemPosition(i, &point))
             continue;
+        point.x -= origin.x;
+        point.y -= origin.y;
         hr = ILSaveToStream(pStream, pidl);
         if (SUCCEEDED(hr))
             hr = pStream->Write(&point, sizeof(point), NULL);
@@ -3069,7 +3303,7 @@ HRESULT CDefView::ContinueFillList(ULONG Generation)
         if (IncludeObject(pidl) == S_OK && m_ListView &&
             !(m_ChangeAddedDuringFill && LV_FindItemByPidl(pidl) >= 0))
         {
-            LV_AddItem(pidl);
+            RestoreItemPosition(LV_AddItem(pidl));
         }
         SHFree(pidl);
         ++BatchCount;
@@ -3189,6 +3423,11 @@ LRESULT CDefView::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHand
     if (!m_Destroyed)
     {
         m_Destroyed = TRUE;
+        if (m_IconLoader)
+        {
+            CloseIconLoader(m_IconLoader);
+            m_IconLoader = NULL;
+        }
         if (m_ViewImageList)
         {
             INT list = m_ViewImageListSlot == LVSIL_NORMAL ? SHIL_LARGE : SHIL_SMALL;
@@ -3284,6 +3523,9 @@ LRESULT CDefView::OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
 {
     /* Update desktop labels color */
     RefreshExplorerContentAppearance();
+
+    if (!m_ListView)
+        return 0;
 
     /* Forward WM_SYSCOLORCHANGE to common controls */
     return m_ListView.SendMessageW(uMsg, 0, 0);
@@ -3856,7 +4098,9 @@ HRESULT CDefView::OpenSelectedItems(PCSTR pszVerb)
     if (!pszVerb)
         pszVerb = MAKEINTRESOURCEA(uCommand);
 
-    InvokeContextMenuCommand(pCM, pszVerb, NULL);
+    POINT pt;
+    BOOL bPointer = IsDesktop() && GetCursorPos(&pt);
+    InvokeContextMenuCommand(pCM, pszVerb, bPointer ? &pt : NULL);
 
     return hResult;
 }
@@ -4042,19 +4286,31 @@ LRESULT CDefView::OnExplorerCommand(UINT uCommand, BOOL bUseSelection)
 
 LRESULT CDefView::OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
-    WORD wWidth, wHeight;
+    RECT Client, Current;
+    HWND List;
+    BOOL Moved;
+    UINT Pass;
 
-    wWidth  = LOWORD(lParam);
-    wHeight = HIWORD(lParam);
-
-    TRACE("%p width=%u height=%u\n", this, wWidth, wHeight);
+    TRACE("%p width=%u height=%u\n", this, LOWORD(lParam), HIWORD(lParam));
 
     // WM_SIZE can come before WM_CREATE
     if (!m_ListView)
         return 0;
 
-    /* Resize the ListView to fit our window */
-    ::MoveWindow(m_ListView, 0, 0, wWidth, wHeight, TRUE);
+    if (!GetClientRect(&Client))
+        return 0;
+
+    /* The view can be resized again while its list is moved */
+    for (Pass = 0; Pass < MAX_RESIZE_PASSES; Pass++)
+    {
+        List = m_ListView;
+        Moved = ::MoveWindow(List, 0, 0, Client.right, Client.bottom, TRUE);
+        if (!m_ListView || !GetClientRect(&Current))
+            return 0;
+        if (m_ListView == List && (!Moved || EqualRect(&Client, &Current)))
+            break;
+        Client = Current;
+    }
     if (IsCabinetContentView())
         ResizeContentRows();
     ArrangeComputerView();
@@ -4613,7 +4869,13 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
             }
             if (lpdi->item.mask & LVIF_IMAGE)
             {
-                lpdi->item.iImage = SHMapPIDLToSystemImageListIndex(m_pSFParent, pidl, 0);
+                if (m_PeekImage)
+                {
+                    lpdi->item.iImage = I_IMAGECALLBACK;
+                    break;
+                }
+                lpdi->item.iImage = LoadItemIcon(pidl) ? GetPlaceholderImage(pidl)
+                                                       : SHMapPIDLToSystemImageListIndex(m_pSFParent, pidl, 0);
             }
             if (lpdi->item.mask & LVIF_STATE)
             {
@@ -4662,13 +4924,14 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
 
                     m_pSourceDataObject = pda;
                     m_ptFirstMousePos = params->ptAction;
-                    ClientToScreen(&m_ptFirstMousePos);
                     ::ClientToListView(m_ListView, &m_ptFirstMousePos);
 
                     HIMAGELIST big_icons, small_icons;
                     Shell_GetImageLists(&big_icons, &small_icons);
                     PCUITEMID_CHILD pidl = _PidlByItem(params->iItem);
-                    int iIcon = SHMapPIDLToSystemImageListIndex(m_pSFParent, pidl, 0);
+                    int iIcon = PeekItemImage(params->iItem);
+                    if (iIcon == I_IMAGECALLBACK)
+                        iIcon = GetPlaceholderImage(pidl);
                     SHDRAGIMAGE shdi = {};
                     RECT rcIcon;
 
@@ -4818,7 +5081,8 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
         m_ListView.InvalidateRect(NULL, FALSE);
     }
 
-    if (_DoFolderViewCB(SFVM_FSNOTIFY, (WPARAM)Pidls, lEvent) == S_FALSE)
+    if (_DoFolderViewCB(SFVM_FSNOTIFY, (WPARAM)Pidls, lEvent) == S_FALSE ||
+        ((lEvent == SHCNE_DRIVEADD || lEvent == SHCNE_DRIVEREMOVED) && !ILIsParent(m_pidlParent, Pidls[0], TRUE)))
     {
         SHChangeNotification_Unlock(hLock);
         return FALSE;
@@ -4856,9 +5120,7 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
                 break;
             if (LV_FindItemByPidl(child0) < 0)
             {
-                if (m_pEnumIDList)
-                    m_ChangeAddedDuringFill = TRUE;
-                MoveItemToFreeSlot(LV_AddItem(child0));
+                AddChangedItem(child0);
             }
             else
             {
@@ -4879,9 +5141,11 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
                 LV_DeleteItem(child0);
             else if (child1)
             {
-                if (m_pEnumIDList)
-                    m_ChangeAddedDuringFill = TRUE;
-                MoveItemToFreeSlot(LV_AddItem(child1));
+                int nItem = LV_FindItemByPidl(child1);
+                if (nItem < 0)
+                    AddChangedItem(child1);
+                else
+                    LV_UpdateItem(nItem, child1);
             }
             break;
         case SHCNE_UPDATEITEM:
@@ -4930,6 +5194,9 @@ LRESULT CDefView::OnMenuMessage(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &b
 
 LRESULT CDefView::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
+    if (!m_ListView)
+        return S_OK;
+
     m_HostSpecLook = -1;
     ClearComputerTiles();
 
@@ -4968,6 +5235,12 @@ LRESULT CDefView::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL 
         m_ListView.SetExtendedListViewStyle(ListExBits, ListExMask);
     m_ListView.SendMessage(uMsg, wParam, lParam);
     return S_OK;
+}
+
+LRESULT CDefView::OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    PlaceItemsInWorkAreas();
+    return 0;
 }
 
 LRESULT CDefView::OnInitMenuPopup(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
@@ -5798,6 +6071,11 @@ HRESULT STDMETHODCALLTYPE CDefView::ItemCount(UINT uFlags, int *pcItems)
     TRACE("(%p)->(%u %p)\n", this, uFlags, pcItems);
     if (uFlags != SVGIO_ALLVIEW && uFlags != SVGIO_SELECTION)
         FIXME("some flags unsupported, %x\n", uFlags & ~(SVGIO_ALLVIEW | SVGIO_SELECTION));
+    if (!m_ListView)
+    {
+        *pcItems = 0;
+        return E_FAIL;
+    }
     if ((uFlags & SVGIO_TYPE_MASK) == SVGIO_SELECTION)
         *pcItems = m_ListView.GetSelectedCount();
     else
@@ -6654,6 +6932,8 @@ HRESULT STDMETHODCALLTYPE CDefView::SelectAndPositionItems(UINT cidl, PCUITEMID_
         int lvIndex = LV_FindItemByPidl(apidl[i]);
         if (lvIndex != -1)
             SelectAndPositionItem(lvIndex, dwFlags, apt ? &apt[i] : NULL);
+        else if (apt && !m_FillComplete)
+            SaveItemPosition(apidl[i], apt[i]);
     }
     return S_OK;
 }
@@ -7119,6 +7399,7 @@ HRESULT CDefView::SelectAndPositionItem(int Idx, UINT fSVSI, POINT *ppt)
         m_ListView.SetItemPosition(Idx, ppt);
         if (ExStyle & LVS_EX_SNAPTOGRID)
             m_ListView.SetExtendedListViewStyle(LVS_EX_SNAPTOGRID, LVS_EX_SNAPTOGRID);
+        UpdateSavedItemPosition(Idx);
     }
     return SelectItem(Idx, fSVSI); // After SetItemPosition for SVSI_ENSUREVISIBLE
 }
@@ -7168,7 +7449,7 @@ HRESULT STDMETHODCALLTYPE CDefView::AddObject(PITEMID_CHILD pidl, UINT *item)
         ERR("!m_ListView\n");
         return E_FAIL;
     }
-    *item = LV_AddItem(pidl);
+    *item = AddChangedItem(pidl);
     return (int)*item >= 0 ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -7867,6 +8148,7 @@ HRESULT WINAPI CDefView::Drop(IDataObject* pDataObject, DWORD grfKeyState, POINT
                         MoveItemToFreeSlot(iItem, &ptItem);
                     else
                         m_ListView.SetItemPosition(iItem, &ptItem);
+                    UpdateSavedItemPosition(iItem);
                 }
             }
         }

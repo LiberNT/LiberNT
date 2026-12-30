@@ -56,7 +56,7 @@ CheckMica(HWND Window, PCSTR Where, COLORREF Tint, ULONG Alpha)
 
     ok(Colorization == (ULONG_PTR)Tint + 1 && Opacity == Alpha + 1,
        "Over %s the frame mica is 0x%06Ix at alpha %Iu instead of the spec's 0x%06lx at %lu\n", Where,
-       Colorization ? Colorization - 1 : 0, Opacity ? Opacity - 1 : 0, (ULONG)Tint, Alpha);
+       (size_t)(Colorization ? Colorization - 1 : 0), (size_t)(Opacity ? Opacity - 1 : 0), (ULONG)Tint, Alpha);
 }
 
 START_TEST(FrameMica)

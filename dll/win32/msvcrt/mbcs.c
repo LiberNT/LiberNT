@@ -57,7 +57,7 @@ static struct cp_extra_info_t g_cpextrainfo[] =
     {0, {1, 255, 0, 0}}       /* match all with FIXME */
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BYTE johab_lead_bytes[MAX_LEADBYTES] = {0x81, 0xd3, 0xd8, 0xde, 0xe0, 0xf9, 0, 0};
 
 #endif
@@ -185,7 +185,7 @@ static inline unsigned char *u__strnset( unsigned char *s, unsigned char c, size
  */
 unsigned char* CDECL __p__mbctype(void)
 {
-#if defined(__REACTOS__) && _MSVCR_VER == 0
+#if defined(__LIBERNT__) && _MSVCR_VER == 0
   return MSVCRT_mbctype;
 #else
   return get_mbcinfo()->mbctype;
@@ -331,7 +331,7 @@ threadmbcinfo* create_mbcinfo(int cp, LCID lcid, threadmbcinfo *old_mbcinfo)
   memset(mbcinfo->mbcasemap, 0, sizeof(unsigned char[256]));
 
   bytes = cpi.LeadByte;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (newcp == 1361)
     bytes = johab_lead_bytes;
 #endif
@@ -1319,8 +1319,13 @@ int CDECL _mbsnbicoll_l(const unsigned char *str1, const unsigned char *str2, si
             return _NLSCMPERROR;
         }
 
+#ifdef __LIBERNT__
+        result = CompareStringA(mbcinfo->mblcid, NORM_IGNORECASE | SORT_STRINGSORT,
+                (const char*)str1, len1, (const char*)str2, len2);
+#else
         result = CompareStringA(mbcinfo->mblcid, NORM_IGNORECASE,
                 (const char*)str1, len1, (const char*)str2, len2);
+#endif
     }
     if (!result)
         return _NLSCMPERROR;
@@ -3348,7 +3353,7 @@ unsigned char* CDECL _mbsnbcat_l(unsigned char *dst, const unsigned char *src, s
 {
     pthreadmbcinfo mbcinfo;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!len)
         return dst;
 #endif
@@ -4745,7 +4750,7 @@ int CDECL _ismbcl2(unsigned int c)
     return _ismbcl2_l(c, NULL);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 int CDECL _isalnum_l(int c, _locale_t locale);
 int CDECL _isalpha_l(int c, _locale_t locale);
 int CDECL _isgraph_l(int c, _locale_t locale);

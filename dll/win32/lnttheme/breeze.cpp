@@ -778,6 +778,12 @@ RenderBreezeControl(const BreezePalette &Palette, const std::string &Control, co
         Paint.SetBrush(Control == "base" ? Palette.Roles[Group(Value)][BreezeBase] : FrameBackground(Palette, Group(Value)));
         Paint.Rect(Bounds);
     }
+    else if (Control == "window")
+    {
+        Paint.NoPen();
+        Paint.SetBrush(Palette.Roles[Group(Value)][BreezeWindow]);
+        Paint.Rect(Bounds);
+    }
     else if (Control == "groupbox")
         DrawGroupBox(Paint, Palette, Value, Bounds);
     else if (Control == "tabpane")

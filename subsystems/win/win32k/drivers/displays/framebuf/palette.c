@@ -118,6 +118,11 @@ IntSetPalette(
 
    ClutSize = sizeof(VIDEO_CLUT) + (cColors * sizeof(ULONG));
    pClut = EngAllocMem(0, ClutSize, ALLOC_TAG);
+   if (pClut == NULL)
+   {
+      return FALSE;
+   }
+
    pClut->FirstEntry = iStart;
    pClut->NumEntries = cColors;
    memcpy(&pClut->LookupTable[0].RgbLong, ppalent, sizeof(ULONG) * cColors);

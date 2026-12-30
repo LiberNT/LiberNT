@@ -77,6 +77,7 @@ void             tcp_txnow   (void);
 void             tcp_input   (struct pbuf *p, struct netif *inp);
 /* Used within the TCP code only: */
 struct tcp_pcb * tcp_alloc   (u8_t prio);
+struct tcp_pcb * tcp_alloc_spare(u8_t prio);
 void             tcp_free    (struct tcp_pcb *pcb);
 void             tcp_abandon (struct tcp_pcb *pcb, int reset);
 err_t            tcp_send_empty_ack(struct tcp_pcb *pcb);
@@ -140,7 +141,7 @@ err_t            tcp_process_refused_data(struct tcp_pcb *pcb);
 #endif
 
 #ifndef  TCP_KEEPINTVL_DEFAULT
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* According to https://learn.microsoft.com/en-us/windows/win32/winsock/sio-keepalive-vals, default keep alive interval is 1 second */
 #define  TCP_KEEPINTVL_DEFAULT    1000UL   /* Default Time between KEEPALIVE probes in milliseconds */
 #else
@@ -149,7 +150,7 @@ err_t            tcp_process_refused_data(struct tcp_pcb *pcb);
 #endif
 
 #ifndef  TCP_KEEPCNT_DEFAULT
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* According to https://learn.microsoft.com/en-us/windows/win32/winsock/sio-keepalive-vals, default probe count is 10 for vista+ */
 #define  TCP_KEEPCNT_DEFAULT      10U        /* Default Counter for KEEPALIVE probes */
 #else
@@ -466,9 +467,10 @@ struct tcp_seg *tcp_seg_copy(struct tcp_seg *seg);
 #define tcp_ack_now(pcb)                           \
   tcp_set_flags(pcb, TF_ACK_NOW)
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define TCP_QUICKACK_SEGMENTS   16
 #define TCP_QUICKACK_IDLE_TICKS (200 / TCP_SLOW_INTERVAL)
+#define TCP_SYN_REFUSED_TICKS   (500 / TCP_SLOW_INTERVAL)
 #endif
 
 err_t tcp_send_fin(struct tcp_pcb *pcb);
@@ -481,7 +483,7 @@ void tcp_rst(const struct tcp_pcb* pcb, u32_t seqno, u32_t ackno,
        u16_t local_port, u16_t remote_port);
 void tcp_rst_netif(struct netif *netif, u32_t seqno, u32_t ackno,
                    const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
-                   u16_t local_port, u16_t remote_port);
+                   u16_t local_port, u16_t remote_port, u32_t reset_option);
 
 u32_t tcp_next_iss(struct tcp_pcb *pcb);
 
@@ -490,11 +492,24 @@ err_t tcp_split_unsent_seg(struct tcp_pcb *pcb, u16_t split);
 err_t tcp_zero_window_probe(struct tcp_pcb *pcb);
 void  tcp_trigger_input_pcb_close(void);
 
+static inline u16_t
+tcp_mss_limit(const struct tcp_pcb *pcb)
+{
+#if LWIP_IPV4 && defined(LWIP_LOOPBACK_MTU)
+  if (IP_IS_V4(&pcb->remote_ip) && ip4_addr_isloopback(ip_2_ip4(&pcb->remote_ip))) {
+    return LWIP_LOOPBACK_MTU - IP_HLEN - TCP_HLEN;
+  }
+#else
+  LWIP_UNUSED_ARG(pcb);
+#endif
+  return TCP_MSS;
+}
+
 #if TCP_CALCULATE_EFF_SEND_MSS
 u16_t tcp_eff_send_mss_netif(u16_t sendmss, struct netif *outif,
-                             const ip_addr_t *dest);
-#define tcp_eff_send_mss(sendmss, src, dest) \
-    tcp_eff_send_mss_netif(sendmss, ip_route(src, dest), dest)
+                             const struct tcp_pcb *pcb);
+#define tcp_eff_send_mss(sendmss, pcb) \
+    tcp_eff_send_mss_netif(sendmss, ip_route(&(pcb)->local_ip, &(pcb)->remote_ip), pcb)
 #endif /* TCP_CALCULATE_EFF_SEND_MSS */
 
 #if LWIP_CALLBACK_API

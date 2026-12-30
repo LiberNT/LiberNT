@@ -415,7 +415,8 @@ BuildTokenGroups(OUT PTOKEN_GROUPS *Groups,
         Sid = AppendRidToSid(AccountDomainSid, RelativeId);
         if (Sid == NULL)
         {
-
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto done;
         }
 
         TokenGroups->Groups[GroupCount].Sid = Sid;
@@ -424,17 +425,20 @@ BuildTokenGroups(OUT PTOKEN_GROUPS *Groups,
         GroupCount++;
 
         /* Member of 'Users' alias */
-        RtlAllocateAndInitializeSid(&SystemAuthority,
-                                    2,
-                                    SECURITY_BUILTIN_DOMAIN_RID,
-                                    DOMAIN_ALIAS_RID_USERS,
-                                    SECURITY_NULL_RID,
-                                    SECURITY_NULL_RID,
-                                    SECURITY_NULL_RID,
-                                    SECURITY_NULL_RID,
-                                    SECURITY_NULL_RID,
-                                    SECURITY_NULL_RID,
-                                    &Sid);
+        Status = RtlAllocateAndInitializeSid(&SystemAuthority,
+                                             2,
+                                             SECURITY_BUILTIN_DOMAIN_RID,
+                                             DOMAIN_ALIAS_RID_USERS,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             &Sid);
+        if (!NT_SUCCESS(Status))
+            goto done;
+
         TokenGroups->Groups[GroupCount].Sid = Sid;
         TokenGroups->Groups[GroupCount].Attributes =
             SE_GROUP_ENABLED | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_MANDATORY;
@@ -446,7 +450,8 @@ BuildTokenGroups(OUT PTOKEN_GROUPS *Groups,
         Sid = AppendRidToSid(AccountDomainSid, DOMAIN_GROUP_RID_USERS);
         if (Sid == NULL)
         {
-
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto done;
         }
 
         TokenGroups->Groups[GroupCount].Sid = Sid;
@@ -456,22 +461,26 @@ BuildTokenGroups(OUT PTOKEN_GROUPS *Groups,
     }
 
     /* Member of 'Authenticated users' */
-    RtlAllocateAndInitializeSid(&SystemAuthority,
-                                1,
-                                SECURITY_AUTHENTICATED_USER_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                &Sid);
+    Status = RtlAllocateAndInitializeSid(&SystemAuthority,
+                                         1,
+                                         SECURITY_AUTHENTICATED_USER_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         &Sid);
+    if (!NT_SUCCESS(Status))
+        goto done;
+
     TokenGroups->Groups[GroupCount].Sid = Sid;
     TokenGroups->Groups[GroupCount].Attributes =
         SE_GROUP_ENABLED | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_MANDATORY;
     GroupCount++;
 
+done:
     TokenGroups->GroupCount = GroupCount;
     ASSERT(TokenGroups->GroupCount <= MaxGroups);
 
@@ -1455,6 +1464,31 @@ LsaApLogonUserEx2_Network(
     return Status;
 }
 
+/* FIXME: Windows 11 lets a blank password through only for the console Winlogon; the test it makes is unknown */
+static
+BOOL
+MsvpIsConsoleWinlogon(
+    _In_ ULONG ProcessId)
+{
+    WCHAR Path[MAX_PATH];
+    DWORD Session, Length = ARRAYSIZE(Path);
+    HANDLE Process;
+    PCWSTR Name;
+    BOOL Found;
+
+    if (!ProcessIdToSessionId(ProcessId, &Session) || Session != WTSGetActiveConsoleSessionId())
+        return FALSE;
+    Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId);
+    if (!Process)
+        return FALSE;
+    Found = QueryFullProcessImageNameW(Process, 0, Path, &Length);
+    CloseHandle(Process);
+    if (!Found)
+        return FALSE;
+    Name = wcsrchr(Path, L'\\');
+    return Name && !_wcsicmp(Name + 1, L"winlogon.exe");
+}
+
 /*
  * @implemented
  */
@@ -1481,7 +1515,7 @@ LsaApLogonUserEx2(IN PLSA_CLIENT_REQUEST ClientRequest,
     UNICODE_STRING ComputerName;
     WCHAR ComputerNameData[MAX_COMPUTERNAME_LENGTH + 1];
     PUNICODE_STRING LogonUserName = NULL;
-    LSA_SAM_PWD_DATA LogonPwdData = { FALSE, FALSE, NULL };
+    LSA_SAM_PWD_DATA LogonPwdData = { FALSE, FALSE, FALSE, NULL };
     SECPKG_CLIENT_INFO ClientInfo;
     PUNICODE_STRING LogonDomain = NULL;
     SAMPR_HANDLE UserHandle = NULL;
@@ -1645,7 +1679,12 @@ LsaApLogonUserEx2(IN PLSA_CLIENT_REQUEST ClientRequest,
         if (!PlainNetwork &&
             (LsaGetClientInfo != NULL) &&
             NT_SUCCESS(LsaGetClientInfo(&ClientInfo)))
+        {
             LogonPwdData.TrustedClient = ClientInfo.HasTcbPrivilege;
+            LogonPwdData.ConsoleLogon = ClientInfo.HasTcbPrivilege &&
+                                        (LogonType == Interactive || LogonType == Unlock) &&
+                                        MsvpIsConsoleWinlogon(ClientInfo.ProcessID);
+        }
 
         TRACE("Domain: %wZ\n", &LogonInfo->LogonDomainName);
         TRACE("User: %wZ\n", &LogonInfo->UserName);

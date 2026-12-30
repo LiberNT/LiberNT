@@ -7,6 +7,7 @@
  */
 
 #include "precomp.h"
+#include "sinksnapshot.h"
 
 #include <wine/debug.h>
 WINE_DEFAULT_DEBUG_CHANNEL(msctf);
@@ -113,6 +114,7 @@ protected:
     VARIANT m_variant; // Only VT_I4, VT_UNKNOWN and VT_BSTR data types are allowed
     CompartmentValue *m_valueData;
     struct list m_CompartmentEventSink;
+    BOOL m_bNotifying;
 };
 
 ////////////////////////////////////////////////////////////////////////////
@@ -410,6 +412,7 @@ STDMETHODIMP CCompartmentEnumGuid::Clone(_Out_ IEnumGUID **ppenum)
 CCompartment::CCompartment(CompartmentValue *valueData)
     : m_cRefs(1)
     , m_valueData(valueData)
+    , m_bNotifying(FALSE)
 {
     VariantInit(&m_variant);
     list_init(&m_CompartmentEventSink);
@@ -467,8 +470,8 @@ STDMETHODIMP_(ULONG) CCompartment::Release()
 
 STDMETHODIMP CCompartment::SetValue(_In_ TfClientId tid, _In_ const VARIANT *pvarValue)
 {
-    ITfCompartmentEventSink *sink;
-    struct list *cursor;
+    CSinkSnapshot sinks;
+    HRESULT hr;
 
     TRACE("(%p) %i %p\n", this, tid, pvarValue);
 
@@ -477,6 +480,9 @@ STDMETHODIMP CCompartment::SetValue(_In_ TfClientId tid, _In_ const VARIANT *pva
 
     if (!(V_VT(pvarValue) == VT_BSTR || V_VT(pvarValue) == VT_I4 || V_VT(pvarValue) == VT_UNKNOWN))
         return E_INVALIDARG;
+
+    if (m_bNotifying)
+        return E_UNEXPECTED;
 
     if (!m_valueData->owner)
         m_valueData->owner = tid;
@@ -496,10 +502,16 @@ STDMETHODIMP CCompartment::SetValue(_In_ TfClientId tid, _In_ const VARIANT *pva
         V_UNKNOWN(&m_variant)->AddRef();
     }
 
-    SINK_FOR_EACH(cursor, &m_CompartmentEventSink, ITfCompartmentEventSink, sink)
-    {
-        sink->OnChange(m_valueData->guid);
-    }
+    hr = sinks.Capture(&m_CompartmentEventSink);
+    if (FAILED(hr))
+        return hr;
+
+    AddRef();
+    m_bNotifying = TRUE;
+    for (ULONG i = 0; i < sinks.Count(); ++i)
+        static_cast<ITfCompartmentEventSink *>(sinks[i])->OnChange(m_valueData->guid);
+    m_bNotifying = FALSE;
+    Release();
 
     return S_OK;
 }

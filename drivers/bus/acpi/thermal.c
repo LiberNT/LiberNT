@@ -673,7 +673,6 @@ static VOID NTAPI AcpiThermalNotify(PVOID Context, ULONG Value)
         return;
 
     InterlockedIncrement(&DeviceData->ThermalStamp);
-    DPRINT1("ACPI: Thermal notification 0x%lx, stamp %ld\n", Value, DeviceData->ThermalStamp);
     AcpiThermalQueueQueryWork(DeviceData);
 }
 

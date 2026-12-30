@@ -24,7 +24,7 @@
 
 #include "d3dukmdt.h"
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 #define NTSTATUS                int32_t
 
@@ -89,7 +89,7 @@ typedef enum _DEVICE_POWER_STATE {
 typedef LONG NTSTATUS;
 #endif
 
-#endif // !__REACTOS__
+#endif // !__LIBERNT__
 
 #pragma region Desktop Family
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
@@ -102,7 +102,7 @@ typedef LONG NTSTATUS;
 // Available only for Vista (LONGHORN) and later and for
 // multiplatform tools such as debugger extensions
 //
-#if defined(__REACTOS__) || ((NTDDI_VERSION >= NTDDI_LONGHORN) || defined(D3DKMDT_SPECIAL_MULTIPLATFORM_TOOL))
+#if defined(__LIBERNT__) || ((NTDDI_VERSION >= NTDDI_LONGHORN) || defined(D3DKMDT_SPECIAL_MULTIPLATFORM_TOOL))
 
 //
 // Hardcoded overlay count
@@ -617,7 +617,7 @@ typedef struct _D3DKMDT_VIDEO_SIGNAL_INFO
         struct
         {
             // Scan line ordering (e.g. progressive, interlaced).
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             UINT ScanLineOrdering : 3; // D3DDDI_VIDEO_SIGNAL_SCANLINE_ORDERING
 #else
             D3DDDI_VIDEO_SIGNAL_SCANLINE_ORDERING ScanLineOrdering : 3;

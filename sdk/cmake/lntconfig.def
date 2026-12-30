@@ -298,23 +298,6 @@ endmenu
 
 menu "System"
 
-config ENABLE_ALPC
-    prompt "ALPC (Advanced Local Procedure Call)"
-    type bool
-    default y
-    help
-      Build the ALPC port implementation in place of the classic LPC one.
-      Disable to keep the established LPC kernel path.
-
-config ISAPNP_ENABLE
-    prompt "ISA Plug and Play support"
-    type bool
-    default auto
-    depends ARCH=i386
-    depends PROFILE_I386!=xbox
-    help
-      Build ISA Plug and Play support. "auto" enables it on i386 PCs.
-
 config ENABLE_RT2800USB
     prompt "Ralink RT2870/RT2770 USB Wi-Fi driver"
     type bool
@@ -354,32 +337,18 @@ config MESA_GALLIUM_FROM_SOURCE
       Build and package mesa_gallium.dll with Clang against the SDK. AMD64 and
       i386 use softpipe for CPU rendering. ARM64 includes the V3D and VC4
       Raspberry Pi hardware drivers in the same DLL, followed by softpipe.
-      No LLVM runtime is needed unless LLVMpipe is enabled below.
+      The prebuilt BasicRender package supplies its own LLVM implementation.
 
-config ENABLE_MESA_LLVMPIPE
-    prompt "LLVMpipe OpenGL and Lavapipe Vulkan"
+config MESA_LLVMPIPE_FROM_SOURCE
+    prompt "Build BasicRender from source instead of using prebuilt drivers"
     type bool
     default n
     depends TOOLCHAIN=clang
-    depends ARCH=amd64 || ARCH=arm64
+    depends ARCH=amd64 || ARCH=arm64 || ARCH=i386 || ARCH=riscv64
     help
-      Package the LLVMpipe OpenGL ICD (mesa_llvmpipe.dll, the software
-      OpenGL driver) and the Lavapipe Vulkan ICD. Configure downloads the
-      prebuilt, SHA-256-pinned mesa-llvmpipe release payload from the
-      LiberNT GitHub releases; on ARM64 its OpenGL ICD is an ARM64X image
-      that also serves x64 applications. mesa_gallium.dll keeps the V3D and
-      VC4 hardware drivers and softpipe. opengl32.dll is not replaced.
-
-config MESA_LLVMPIPE_FROM_SOURCE
-    prompt "Build LLVMpipe from source"
-    type bool
-    default n
-    depends ENABLE_MESA_LLVMPIPE=y
-    depends MESA_GALLIUM_FROM_SOURCE=y
-    help
-      Instead of the release payload, replace softpipe with LLVMpipe in
-      mesa_gallium.dll and package the Lavapipe Vulkan ICD with the Khronos
-      Vulkan loader. LLVM's Windows static libraries and native
+      Build the shared BasicRender core and four drivers as one system
+      package, independently of the hardware Gallium ICD. LiberNT supplies
+      the Vulkan loader. LLVM's Windows static libraries and native
       code-generation tools are built automatically; the first build
       downloads pinned sources and needs several GB of free space.
 
@@ -430,17 +399,6 @@ config VALIDATE_COMPAT_BINARIES
 
 endmenu
 
-menu "Desktop and applications"
-
-config ENABLE_ROSAPPS
-    prompt "Extra applications (rosapps)"
-    type bool
-    default n
-    help
-      Build the optional applications from modules/rosapps.
-
-endmenu
-
 menu "Submodules"
 
 config ENABLE_FFMPEG
@@ -484,6 +442,17 @@ config RDPSERVER_FROM_SOURCE
     help
       Instead of the release payload, build OpenSSL and FreeRDP from the
       openssl and freerdp source feeds.
+
+config ENABLE_WINUI
+    prompt "WinUI 3 source (not built yet)"
+    type bool
+    default n
+    depends ARCH=i386 || ARCH=amd64 || ARCH=arm64
+    help
+      Check out the WinUI 3 source into submodules/winui, about 900 MB.
+      Nothing is built from it yet: WinUI needs the Windows App SDK
+      compositor, input and messaging libraries, which Microsoft only
+      publishes as binaries.
 
 endmenu
 
