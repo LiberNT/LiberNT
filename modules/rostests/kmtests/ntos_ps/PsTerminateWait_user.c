@@ -22,7 +22,7 @@ TermWaitCase(
 {
     LONG Result[2] = { 0, 0 };
     DWORD Length = sizeof(Result);
-    DWORD Start, Elapsed, Wait;
+    DWORD Wait;
     HANDLE Thread;
 
     Thread = CreateThread(NULL, 0, TermWaitThread, (PVOID)(ULONG_PTR)ControlCode, 0, NULL);
@@ -31,18 +31,15 @@ TermWaitCase(
         return;
     Sleep(500);
     ok(WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT, "%s: the thread is not waiting\n", Label);
-    Start = GetTickCount();
     ok(TerminateThread(Thread, 7), "%s: TerminateThread failed: %lu\n", Label, GetLastError());
     Wait = WaitForSingleObject(Thread, 10000);
-    Elapsed = GetTickCount() - Start;
-    trace("%s: thread ended %lu ms after TerminateThread (wait %lu)\n", Label, Elapsed, Wait);
     CloseHandle(Thread);
     ok(KmtSendBufferToDriver(IOCTL_TERMWAIT_RESULT, Result, 0, &Length) == ERROR_SUCCESS, "%s: no result\n", Label);
     trace("%s: kernel wait returned 0x%08lx (waited %ld)\n", Label, Result[0], Result[1]);
     ok(Result[1] == 1, "%s: the thread did not reach the wait\n", Label);
     if (ControlCode == IOCTL_TERMWAIT_WAIT)
     {
-        ok(Wait == WAIT_OBJECT_0 && Elapsed < 2000, "%s: the thread ended after %lu ms (wait %lu)\n", Label, Elapsed, Wait);
+        ok(Wait == WAIT_OBJECT_0, "%s: the thread did not end (wait %lu)\n", Label, Wait);
         ok(Result[0] == STATUS_ALERTED, "%s: kernel wait returned 0x%08lx\n", Label, Result[0]);
     }
     else

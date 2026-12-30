@@ -1,16 +1,5 @@
 LANGUAGE LANG_INDONESIAN, SUBLANG_DEFAULT
 
-IDD_END_NOW DIALOGEX 0, 0, 200, 95
-STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Akhir Program - "
-FONT 8, "MS Shell Dlg"
-BEGIN
-    LTEXT "Mengakhiri Program... Harap menunggu", IDC_STATIC, 7, 7, 186, 11
-    CONTROL "Progres", IDC_PROGRESS, "msctls_progress32", WS_BORDER, 7, 20, 186, 13
-    LTEXT "Jika anda memilih untuk segera mengakhiri program, anda akan kehilangan data yang belum disimpan. Untuk mengakhiri program sekarang, klik Akhiri Sekarang.", IDC_STATIC, 7, 40, 186, 26
-    DEFPUSHBUTTON "&Akhiri Sekarang", IDC_END_NOW, 130, 71, 63, 17
-END
-
 IDD_NOT_RESPONDING DIALOGEX 0, 0, 192, 122
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Mengakhiri Program - "

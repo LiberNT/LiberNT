@@ -12,3 +12,4 @@ target_include_directories(acpival_table PRIVATE
     ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_options(acpival_table PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/shim.h -Wall -Wextra)
 add_test(NAME acpival.table COMMAND acpival_table)
+

@@ -195,7 +195,7 @@ static DWORD finish_enumeration(struct nsi_enumerate_all_ex *params, UINT_PTR to
 
 static ULONG64 interface_speed(UINT index);
 
-static BOOL ip4_query_interface(UINT index, IP4_INTERFACE_INFO *info);
+static ULONG_PTR ip4_query_interface(UINT index, IP4_INTERFACE_INFO *info, ULONG size);
 
 static BOOL fill_ndis_entry(UINT index, NET_LUID *key, struct nsi_ndis_ifinfo_rw *rw,
                             struct nsi_ndis_ifinfo_dynamic *dynamic, struct nsi_ndis_ifinfo_static *stat)
@@ -207,12 +207,15 @@ static BOOL fill_ndis_entry(UINT index, NET_LUID *key, struct nsi_ndis_ifinfo_rw
     char description[MAXLEN_IFDESCR + 1];
     WCHAR alias[IF_MAX_STRING_SIZE + 1], driver[IF_MAX_STRING_SIZE + 1];
     BOOL found, has_alias = FALSE, has_driver = FALSE;
-    IP4_INTERFACE_INFO medium;
+    IP4_INTERFACE_INFO_EX medium;
+    ULONG_PTR returned = 0;
     GUID guid;
 
     memset(&row, 0, sizeof(row));
     row.dwIndex = index;
     found = !getInterfaceEntryByIndex(index, &row);
+    if (dynamic || stat)
+        returned = ip4_query_interface(index, &medium.Base, sizeof(medium));
     if (found)
     {
         type = row.dwType;
@@ -224,7 +227,13 @@ static BOOL fill_ndis_entry(UINT index, NET_LUID *key, struct nsi_ndis_ifinfo_rw
         name = description;
     }
     guid = interface_guid(index, name);
-    if (type != MIB_IF_TYPE_LOOPBACK && (rw || stat))
+    if (type == MIB_IF_TYPE_LOOPBACK)
+    {
+        wcscpy(alias, L"Loopback Pseudo-Interface 1");
+        wcscpy(driver, L"Software Loopback Interface 1");
+        has_alias = has_driver = TRUE;
+    }
+    else if (rw || stat)
     {
         has_alias = interface_alias(&guid, alias, sizeof(alias));
         has_driver = interface_description(&guid, driver, sizeof(driver));
@@ -253,10 +262,10 @@ static BOOL fill_ndis_entry(UINT index, NET_LUID *key, struct nsi_ndis_ifinfo_rw
         dynamic->rcv_speed = dynamic->xmit_speed;
         dynamic->in_discards = row.dwInDiscards;
         dynamic->in_errors = row.dwInErrors;
-        dynamic->in_octets = row.dwInOctets;
+        dynamic->in_octets = returned >= sizeof(medium) ? medium.InOctets : row.dwInOctets;
         dynamic->in_ucast_pkts = row.dwInUcastPkts;
         dynamic->in_mcast_pkts = row.dwInNUcastPkts;
-        dynamic->out_octets = row.dwOutOctets;
+        dynamic->out_octets = returned >= sizeof(medium) ? medium.OutOctets : row.dwOutOctets;
         dynamic->out_ucast_pkts = row.dwOutUcastPkts;
         dynamic->out_mcast_pkts = row.dwOutNUcastPkts;
         dynamic->out_errors = row.dwOutErrors;
@@ -278,8 +287,8 @@ static BOOL fill_ndis_entry(UINT index, NET_LUID *key, struct nsi_ndis_ifinfo_rw
         stat->perm_phys_addr.Length = physical_length;
         memcpy(stat->perm_phys_addr.Address, physical, stat->perm_phys_addr.Length);
         stat->flags.hw = type != MIB_IF_TYPE_LOOPBACK;
-        if (ip4_query_interface(index, &medium))
-            stat->phys_medium_type = medium.PhysicalMedium;
+        if (returned >= sizeof(medium.Base))
+            stat->phys_medium_type = medium.Base.PhysicalMedium;
     }
     return found;
 }
@@ -346,7 +355,7 @@ static void fill_zone_indices(ULONG *zones, UINT index, BOOL loopback)
     zones[ScopeLevelGlobal] = 0;
 }
 
-static BOOL ip4_query_interface(UINT index, IP4_INTERFACE_INFO *info)
+static ULONG_PTR ip4_query_interface(UINT index, IP4_INTERFACE_INFO *info, ULONG size)
 {
     UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\Device\\Ip");
     OBJECT_ATTRIBUTES attr;
@@ -361,9 +370,9 @@ static BOOL ip4_query_interface(UINT index, IP4_INTERFACE_INFO *info)
                         FILE_SYNCHRONOUS_IO_NONALERT);
     if (!NT_SUCCESS(status)) return FALSE;
     status = NtDeviceIoControlFile(file, NULL, NULL, NULL, &iosb, IOCTL_IP_QUERY_INTERFACE,
-                                   info, sizeof(*info), info, sizeof(*info));
+                                   info, sizeof(*info), info, size);
     NtClose(file);
-    return NT_SUCCESS(status);
+    return NT_SUCCESS(status) ? iosb.Information : 0;
 }
 
 static void ip4_address_info(UINT index, DWORD address, struct nsi_ip_unicast_dynamic *dynamic,
@@ -408,7 +417,7 @@ static void fill_ip_interface(UINT index, struct nsi_ip_interface_key *key, stru
     DWORD mtu = 0, status = 0;
     BOOL loopback = interface_type(index) == MIB_IF_TYPE_LOOPBACK;
     IP4_INTERFACE_INFO info;
-    BOOL have_info = ip4_query_interface(index, &info);
+    BOOL have_info = ip4_query_interface(index, &info, sizeof(info)) >= sizeof(info);
 
     getInterfaceMtuByIndex(index, &mtu);
     getInterfaceStatusByIndex(index, &status);
@@ -1097,6 +1106,7 @@ struct ipv4_interface_addresses
     DWORD *addresses;
     DWORD *masks;
     DWORD count;
+    BOOL disconnected;
     NET_LUID luid;
 };
 
@@ -1144,8 +1154,22 @@ static DWORD enumerate_ipv4_forward(struct nsi_enumerate_all_ex *params)
     capacity = table ? table->numRoutes : 0;
     for (i = 0; i < if_count; i++)
     {
-        ifaddrs[i].count = interface_ipv4_addresses(indexes->indexes[i], &ifaddrs[i].addresses, &ifaddrs[i].masks);
-        ifaddrs[i].luid = interface_luid(indexes->indexes[i]);
+        DWORD index = indexes->indexes[i];
+        MIB_IFROW row;
+
+        if (!getInterfaceEntryByIndex(index, &row))
+        {
+            if (oper_status(row.dwOperStatus) == NET_IF_OPER_STATUS_DOWN)
+            {
+                ifaddrs[i].disconnected = TRUE;
+                continue;
+            }
+            ifaddrs[i].luid = make_luid(index, row.dwType);
+        }
+        else
+            ifaddrs[i].luid = interface_luid(index);
+
+        ifaddrs[i].count = interface_ipv4_addresses(index, &ifaddrs[i].addresses, &ifaddrs[i].masks);
         capacity += ifaddrs[i].count * 3 + 2;
     }
 
@@ -1186,7 +1210,7 @@ static DWORD enumerate_ipv4_forward(struct nsi_enumerate_all_ex *params)
 
         for (j = 0; j < if_count; j++)
             if (indexes->indexes[j] == row->ifIndex) break;
-        if (j == if_count) continue;
+        if (j == if_count || ifaddrs[j].disconnected) continue;
         if (row->gateway == INADDR_ANY || ipv4_interface_has_address(&ifaddrs[j], row->gateway))
         {
             if (ipv4_interface_has_local_route(&ifaddrs[j], ifaddrs[j].count, row->dest, row->mask))
@@ -1623,7 +1647,10 @@ DWORD nsi_reactos_enumerate_all(struct nsi_enumerate_all_ex *params)
     if ((error = validate_sizes(table, sizes))) return error;
     if ((params->key_size && !params->key_data) || (params->rw_size && !params->rw_data) ||
         (params->dynamic_size && !params->dynamic_data) || (params->static_size && !params->static_data)) return ERROR_INVALID_PARAMETER;
-    return table->enumerate(params);
+    enterInterfaceSnapshot();
+    error = table->enumerate(params);
+    leaveInterfaceSnapshot();
+    return error;
 }
 
 static DWORD get_from_enumeration(const struct nsi_table *table, struct nsi_get_all_parameters_ex *params)
@@ -1692,9 +1719,11 @@ DWORD nsi_reactos_get_all(struct nsi_get_all_parameters_ex *params)
     if (params->key_size != table->sizes[0] || (params->key_size && !params->key)) return ERROR_INVALID_PARAMETER;
     if ((params->rw_size && !params->rw_data) || (params->dynamic_size && !params->dynamic_data) ||
         (params->static_size && !params->static_data)) return ERROR_INVALID_PARAMETER;
-    if (table->get) return table->get(params);
-    if (!table->enumerate) return ERROR_INVALID_PARAMETER;
-    return get_from_enumeration(table, params);
+    if (!table->get && !table->enumerate) return ERROR_INVALID_PARAMETER;
+    enterInterfaceSnapshot();
+    error = table->get ? table->get(params) : get_from_enumeration(table, params);
+    leaveInterfaceSnapshot();
+    return error;
 }
 
 DWORD nsi_reactos_get_parameter(struct nsi_get_parameter_ex *params)
@@ -1720,6 +1749,22 @@ DWORD nsi_reactos_get_parameter(struct nsi_get_parameter_ex *params)
         if (getInterfaceEntryByIndex(index, &row)) return ERROR_FILE_NOT_FOUND;
         luid = make_luid(index, row.dwType);
         memcpy(params->data, (BYTE *)&luid + params->data_offset, params->data_size);
+        return ERROR_SUCCESS;
+    }
+    if (module_equal(params->module, &NPI_MS_NDIS_MODULEID) && params->table == NSI_NDIS_IFINFO_TABLE &&
+        params->param_type == NSI_PARAM_TYPE_STATIC &&
+        (UINT)(params->data_offset - FIELD_OFFSET(struct nsi_ndis_ifinfo_static, if_index)) < sizeof(UINT) &&
+        params->data_size <= sizeof(UINT) - (UINT)(params->data_offset - FIELD_OFFSET(struct nsi_ndis_ifinfo_static, if_index)))
+    {
+        UINT start = (UINT)(params->data_offset - FIELD_OFFSET(struct nsi_ndis_ifinfo_static, if_index));
+        const NET_LUID *key = params->key;
+        UINT index = key->Info.NetLuidIndex;
+        MIB_IFROW row;
+
+        memset(&row, 0, sizeof(row));
+        if (getInterfaceEntryByIndex(index, &row) || make_luid(index, row.dwType).Value != key->Value)
+            return ERROR_FILE_NOT_FOUND;
+        memcpy(params->data, (BYTE *)&index + start, params->data_size);
         return ERROR_SUCCESS;
     }
     if (!(block = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size))) return ERROR_OUTOFMEMORY;
@@ -1784,7 +1829,7 @@ static ULONG hash_data(ULONG hash, const void *data, SIZE_T size)
     return hash;
 }
 
-static DWORD table_hash(const NPI_MODULEID *module, UINT table_id, ULONG *result)
+static DWORD compute_table_hash(const NPI_MODULEID *module, UINT table_id, ULONG *result)
 {
     const struct nsi_table *table = find_table(module, table_id);
     struct nsi_enumerate_all_ex params;
@@ -1859,6 +1904,16 @@ done:
     HeapFree(GetProcessHeap(), 0, rw);
     HeapFree(GetProcessHeap(), 0, dynamic);
     HeapFree(GetProcessHeap(), 0, stat);
+    return error;
+}
+
+static DWORD table_hash(const NPI_MODULEID *module, UINT table_id, ULONG *result)
+{
+    DWORD error;
+
+    enterInterfaceSnapshot();
+    error = compute_table_hash(module, table_id, result);
+    leaveInterfaceSnapshot();
     return error;
 }
 
@@ -1942,6 +1997,7 @@ static DWORD WINAPI notification_worker(void *arg)
         if (wait == WAIT_OBJECT_0) break;
         if (wait == WAIT_OBJECT_0 + 2) change_pending = FALSE;
         EnterCriticalSection(&notification_cs);
+        enterInterfaceSnapshot();
         cursor = &notifications;
         while (*cursor)
         {
@@ -1958,6 +2014,7 @@ static DWORD WINAPI notification_worker(void *arg)
             }
             cursor = &notification->next;
         }
+        leaveInterfaceSnapshot();
         LeaveCriticalSection(&notification_cs);
     }
     if (change_file)
@@ -1999,6 +2056,7 @@ void nsi_reactos_cleanup(void)
     CloseHandle(notification_stop);
     CloseHandle(notification_wake);
     DeleteCriticalSection(&notification_cs);
+    freeInterfaceSnapshotTls();
 }
 
 DWORD nsi_reactos_cancel_change_notification(OVERLAPPED *overlapped)

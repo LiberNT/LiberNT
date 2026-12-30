@@ -936,6 +936,18 @@ static BOOL FindDfltProvRegVals(DWORD dwProvType, DWORD dwFlags, LPSTR *pszProvN
 	return TRUE;
 }
 
+static int sentinel_buffer_intact(const CHAR *buf, DWORD len)
+{
+	DWORD i;
+
+	for (i = 0; i < len; i++)
+	{
+		if ((UCHAR)buf[i] != 0xAA)
+			return 0;
+	}
+	return 1;
+}
+
 static void test_get_default_provider(void)
 {
 	/* expected results */
@@ -948,6 +960,7 @@ static void test_get_default_provider(void)
 	DWORD provType = PROV_RSA_FULL;
 	DWORD flags = CRYPT_MACHINE_DEFAULT;
 	LPSTR provName = NULL;
+	CHAR provBuf[256];
 	DWORD provNameSize;
 	DWORD result;
 	DWORD notNull = 5;
@@ -958,32 +971,74 @@ static void test_get_default_provider(void)
 	    return;
 	}
 	
-	if(!FindDfltProvRegVals(dwProvType, dwFlags, &pszProvName, &cbProvName))
-	{
-	    skip("Could not find default provider in registry\n");
-	    return;
-	}
-	
 	/* check pdwReserved for NULL */
+	provNameSize = 0xdeadbeef;
 	result = pCryptGetDefaultProviderA(provType, &notNull, flags, provName, &provNameSize);
 	ok(!result && GetLastError()==ERROR_INVALID_PARAMETER, "expected %i, got %ld\n",
 		ERROR_INVALID_PARAMETER, GetLastError());
+	ok(provNameSize == 0xdeadbeef, "provNameSize changed to %ld on failure\n", provNameSize);
 	
 	/* check for invalid flag */
 	flags = 0xdeadbeef;
+	provNameSize = 0xdeadbeef;
 	result = pCryptGetDefaultProviderA(provType, NULL, flags, provName, &provNameSize);
 	ok(!result && GetLastError()==NTE_BAD_FLAGS, "expected %ld, got %ld\n",
 		NTE_BAD_FLAGS, GetLastError());
+	ok(provNameSize == 0xdeadbeef, "provNameSize changed to %ld on failure\n", provNameSize);
 	flags = CRYPT_MACHINE_DEFAULT;
 	
 	/* check for invalid prov type */
 	provType = 0xdeadbeef;
+	provNameSize = 0xdeadbeef;
 	result = pCryptGetDefaultProviderA(provType, NULL, flags, provName, &provNameSize);
 	ok(!result && (GetLastError() == NTE_BAD_PROV_TYPE ||
 	               GetLastError() == ERROR_INVALID_PARAMETER),
 		"expected NTE_BAD_PROV_TYPE or ERROR_INVALID_PARAMETER, got %ld/%ld\n",
 		result, GetLastError());
+	ok(provNameSize == 0xdeadbeef, "provNameSize changed to %ld on failure\n", provNameSize);
 	provType = PROV_RSA_FULL;
+	
+	/* the same invalid inputs with initialized caller storage exercise the
+	 * early exit on the conversion path: error, size and buffer contents
+	 * must stay untouched */
+	memset(provBuf, 0xAA, sizeof(provBuf));
+	provNameSize = sizeof(provBuf);
+	result = pCryptGetDefaultProviderA(provType, &notNull, flags, provBuf, &provNameSize);
+	ok(!result && GetLastError()==ERROR_INVALID_PARAMETER, "expected %i, got %ld\n",
+		ERROR_INVALID_PARAMETER, GetLastError());
+	ok(provNameSize == sizeof(provBuf), "provNameSize changed to %ld with caller storage\n", provNameSize);
+	ok(sentinel_buffer_intact(provBuf, sizeof(provBuf)),
+		"caller buffer modified on failure\n");
+	
+	flags = 0xdeadbeef;
+	memset(provBuf, 0xAA, sizeof(provBuf));
+	provNameSize = sizeof(provBuf);
+	result = pCryptGetDefaultProviderA(provType, NULL, flags, provBuf, &provNameSize);
+	ok(!result && GetLastError()==NTE_BAD_FLAGS, "expected %ld, got %ld\n",
+		NTE_BAD_FLAGS, GetLastError());
+	ok(provNameSize == sizeof(provBuf), "provNameSize changed to %ld with caller storage\n", provNameSize);
+	ok(sentinel_buffer_intact(provBuf, sizeof(provBuf)),
+		"caller buffer modified on failure\n");
+	flags = CRYPT_MACHINE_DEFAULT;
+	
+	provType = 0xdeadbeef;
+	memset(provBuf, 0xAA, sizeof(provBuf));
+	provNameSize = sizeof(provBuf);
+	result = pCryptGetDefaultProviderA(provType, NULL, flags, provBuf, &provNameSize);
+	ok(!result && (GetLastError() == NTE_BAD_PROV_TYPE ||
+	               GetLastError() == ERROR_INVALID_PARAMETER),
+		"expected NTE_BAD_PROV_TYPE or ERROR_INVALID_PARAMETER, got %ld/%ld\n",
+		result, GetLastError());
+	ok(provNameSize == sizeof(provBuf), "provNameSize changed to %ld with caller storage\n", provNameSize);
+	ok(sentinel_buffer_intact(provBuf, sizeof(provBuf)),
+		"caller buffer modified on failure\n");
+	provType = PROV_RSA_FULL;
+	
+	if(!FindDfltProvRegVals(dwProvType, dwFlags, &pszProvName, &cbProvName))
+	{
+	    skip("Could not find default provider in registry\n");
+	    return;
+	}
 	
 	SetLastError(0);
 	
@@ -996,10 +1051,12 @@ static void test_get_default_provider(void)
 	result = pCryptGetDefaultProviderA(provType, NULL, flags, provName, &provNameSize);
 	ok(!result && GetLastError()==ERROR_MORE_DATA, "expected %i, got %ld\n",
 		ERROR_MORE_DATA, GetLastError());
+	ok(provNameSize == cbProvName, "expected required size %ld, got %ld\n", cbProvName, provNameSize);
 		
 	LocalFree(provName);
 	
 	/* check expected versus actual values returned */
+	provNameSize = 0;
 	result = pCryptGetDefaultProviderA(provType, NULL, flags, NULL, &provNameSize);
 	ok(result && provNameSize==cbProvName, "expected %ld, got %ld\n", cbProvName, provNameSize);
 	provNameSize = cbProvName;
@@ -1007,7 +1064,6 @@ static void test_get_default_provider(void)
 	if (!(provName = LocalAlloc(LMEM_ZEROINIT, provNameSize)))
 		return;
 	
-	provNameSize = 0xdeadbeef;
 	result = pCryptGetDefaultProviderA(provType, NULL, flags, provName, &provNameSize);
 	ok(result, "expected TRUE, got %ld\n", result);
 	if(pszProvName)

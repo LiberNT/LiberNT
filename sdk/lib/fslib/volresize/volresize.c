@@ -18,6 +18,7 @@
 #include <ndk/iofuncs.h>
 #include <ndk/obfuncs.h>
 #include <ndk/rtlfuncs.h>
+#include <ndk/setypes.h>
 #include <ntstatus.h>
 #include <fslib/volresize.h>
 
@@ -687,6 +688,12 @@ VrWalkDirectory(
                         VrWalkDirectory(Context, Child, Depth + 1);
                     NtClose(Child);
                 }
+                else
+                {
+                    DPRINT1("Opening %.*S failed (Status 0x%08lx)\n",
+                            NameBytes / sizeof(WCHAR), Entry->FileName, Status);
+                    VrRecordFailure(Context, Status);
+                }
             }
             if (Entry->NextEntryOffset == 0)
                 break;
@@ -1103,6 +1110,8 @@ VolResizeShrink(
     HANDLE Volume;
     HANDLE Root;
     NTSTATUS Status;
+    NTSTATUS Privilege;
+    BOOLEAN Enabled;
     ULONG Pass;
 
     RtlZeroMemory(&Context, sizeof(Context));
@@ -1116,6 +1125,10 @@ VolResizeShrink(
         DPRINT1("Opening %wZ failed (Status 0x%08lx)\n", VolumePath, Status);
         return Status;
     }
+    /* Files whose security descriptor lets nobody in have to move too */
+    Privilege = RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, TRUE, FALSE, &Enabled);
+    if (!NT_SUCCESS(Privilege))
+        DPRINT1("No backup privilege (Status 0x%08lx)\n", Privilege);
     Status = VrQueryVolume(VolumePath, Volume, &Context, &Info);
     if (!NT_SUCCESS(Status))
     {
@@ -1237,6 +1250,8 @@ Abort:
     VrFsctl(Volume, FSCTL_SHRINK_VOLUME, &Shrink, sizeof(Shrink), NULL, 0);
 
 Done:
+    if (NT_SUCCESS(Privilege))
+        RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, Enabled, FALSE, &Enabled);
     NtClose(Volume);
     VrCleanup(&Context);
     return Status;

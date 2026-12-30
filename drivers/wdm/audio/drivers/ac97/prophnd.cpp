@@ -170,7 +170,7 @@ NTSTATUS CAC97MiniportTopology::GetDBValues
     {
         // These nodes could have 5bit or 6bit controls, so we first
         // have to check this.
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         case NODE_MASTEROUT_VOLUME:
 #endif
         case NODE_FRONT_VOLUME:
@@ -232,7 +232,7 @@ NTSTATUS CAC97MiniportTopology::GetDBValues
         case NODE_VIDEO_VOLUME:
         case NODE_AUX_VOLUME:
         case NODE_WAVEOUT_VOLUME:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         // ReactOS change: use the same Decibel range as for WaveOut,
         // to fix incorrect volume level change scaling. CORE-14780
         case NODE_MASTEROUT_VOLUME:

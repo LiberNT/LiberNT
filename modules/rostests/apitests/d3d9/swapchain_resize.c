@@ -16,19 +16,16 @@
 #define RESIZE_CY 282
 #define RESIZE_SMALL_CY 157
 
-static void ResizePump(DWORD Milliseconds)
+#define RESIZE_HANG_GUARD_MS 10000
+
+static void ResizeDrain(void)
 {
-    DWORD Start = GetTickCount();
     MSG Msg;
 
-    while (GetTickCount() - Start < Milliseconds)
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
     {
-        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-        {
-            TranslateMessage(&Msg);
-            DispatchMessageW(&Msg);
-        }
-        Sleep(10);
+        TranslateMessage(&Msg);
+        DispatchMessageW(&Msg);
     }
 }
 
@@ -39,6 +36,21 @@ static COLORREF ResizeScreenPixel(int X, int Y)
 
     ReleaseDC(NULL, Screen);
     return Pixel;
+}
+
+static COLORREF ResizeWaitPixel(int X, int Y, COLORREF Expected)
+{
+    DWORD Start = GetTickCount();
+    COLORREF Pixel;
+
+    for (;;)
+    {
+        Pixel = ResizeScreenPixel(X, Y);
+        if (Pixel == Expected || GetTickCount() - Start >= RESIZE_HANG_GUARD_MS)
+            return Pixel;
+        ResizeDrain();
+        Sleep(10);
+    }
 }
 
 static IDirect3DSwapChain9 *ResizeCreateChain(IDirect3DDevice9 *Device, HWND Window, UINT Cx, UINT Cy)
@@ -123,7 +135,7 @@ static void ResizeRenderPresent(IDirect3DDevice9 *Device, IDirect3DSwapChain9 *C
     IDirect3DSurface9_Release(Back);
     hr = IDirect3DSwapChain9_Present(Chain, Rect, Rect, Window, NULL, 0);
     ok(hr == D3D_OK, "Present returned 0x%08lx\n", hr);
-    ResizePump(400);
+    ResizeDrain();
 }
 
 typedef struct
@@ -192,6 +204,7 @@ static void TestSwapChainResize(IDirect3D9 *D3D, BOOL KeepOldChain, BOOL Present
     RESIZE_OWNER Owner = {0};
     HANDLE Thread = NULL;
     RECT Dirty = {40, 100, 140, 110};
+    COLORREF Pixel;
     HWND Window;
 
     winetest_push_context("keep %d first %d draw %d hidden %d thread %d device %d", KeepOldChain,
@@ -210,7 +223,7 @@ static void TestSwapChainResize(IDirect3D9 *D3D, BOOL KeepOldChain, BOOL Present
     {
         Window = ResizeCreateWindow(Hidden);
     }
-    ResizePump(300);
+    ResizeDrain();
     Device = ResizeCreateDevice(D3D, DeviceOnWindow ? Window : GetDesktopWindow());
     if (Device == NULL)
         goto Cleanup;
@@ -221,8 +234,8 @@ static void TestSwapChainResize(IDirect3D9 *D3D, BOOL KeepOldChain, BOOL Present
         if (PresentFirst)
         {
             ResizeRenderPresent(Device, Chain, Window, NULL, D3DCOLOR_XRGB(0, 0, 255), Draw);
-            ok(ResizeScreenPixel(440, 30) == RGB(0, 0, 255), "first frame pixel is 0x%06lx\n",
-               ResizeScreenPixel(440, 30));
+            Pixel = ResizeWaitPixel(440, 30, RGB(0, 0, 255));
+            ok(Pixel == RGB(0, 0, 255), "first frame pixel is 0x%06lx\n", Pixel);
         }
         if (KeepOldChain)
             OldChain = Chain;
@@ -235,22 +248,22 @@ static void TestSwapChainResize(IDirect3D9 *D3D, BOOL KeepOldChain, BOOL Present
     if (Hidden)
     {
         ShowWindow(Window, SW_SHOWNOACTIVATE);
-        ResizePump(300);
+        ResizeDrain();
     }
     Chain = ResizeCreateChain(Device, Window, RESIZE_CX, RESIZE_SMALL_CY);
     if (Chain != NULL)
     {
         ResizeRenderPresent(Device, Chain, Window, NULL, D3DCOLOR_XRGB(255, 255, 255), Draw);
-        ok(ResizeScreenPixel(440, 30) == RGB(255, 255, 255), "resized frame pixel is 0x%06lx\n",
-           ResizeScreenPixel(440, 30));
-        ok(ResizeScreenPixel(20, 140) == RGB(255, 255, 255), "resized frame bottom pixel is 0x%06lx\n",
-           ResizeScreenPixel(20, 140));
+        Pixel = ResizeWaitPixel(440, 30, RGB(255, 255, 255));
+        ok(Pixel == RGB(255, 255, 255), "resized frame pixel is 0x%06lx\n", Pixel);
+        Pixel = ResizeWaitPixel(20, 140, RGB(255, 255, 255));
+        ok(Pixel == RGB(255, 255, 255), "resized frame bottom pixel is 0x%06lx\n", Pixel);
 
         ResizeRenderPresent(Device, Chain, Window, &Dirty, D3DCOLOR_XRGB(255, 0, 0), Draw);
-        ok(ResizeScreenPixel(60, 105) == RGB(255, 0, 0), "dirty rect pixel is 0x%06lx\n",
-           ResizeScreenPixel(60, 105));
-        ok(ResizeScreenPixel(440, 30) == RGB(255, 255, 255), "pixel outside the dirty rect is 0x%06lx\n",
-           ResizeScreenPixel(440, 30));
+        Pixel = ResizeWaitPixel(60, 105, RGB(255, 0, 0));
+        ok(Pixel == RGB(255, 0, 0), "dirty rect pixel is 0x%06lx\n", Pixel);
+        Pixel = ResizeScreenPixel(440, 30);
+        ok(Pixel == RGB(255, 255, 255), "pixel outside the dirty rect is 0x%06lx\n", Pixel);
         IDirect3DSwapChain9_Release(Chain);
     }
     if (OldChain != NULL)

@@ -1,68 +1,71 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Cover wcscat_s capacity handling
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Tests for wcscat_s
  * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
  */
 
-#include <apitest.h>
-#include <errno.h>
-#include <stdlib.h>
-#include <wchar.h>
+#include "secure_wstring_copy_append.h"
 
-static unsigned InvalidParameters;
+typedef errno_t (__cdecl *AppendFn)(wchar_t *, size_t, const wchar_t *);
+static AppendFn Append;
 
-static void __cdecl
-CountInvalidParameter(const wchar_t *Expression, const wchar_t *Function,
-                      const wchar_t *File, unsigned Line, uintptr_t Reserved)
+static void CheckAppend(const char *Name,
+                        int NullDestination,
+                        size_t Size,
+                        int NullSource,
+                        const wchar_t *Source,
+                        int NoTerminator,
+                        int ExpectedResult,
+                        int ExpectedErrno,
+                        unsigned ExpectedInvalidParameters,
+                        const char *ExpectedHex)
 {
-    ++InvalidParameters;
+    wchar_t Destination[12];
+    size_t Index;
+    int Result;
+    int Error;
+
+    for (Index = 0; Index < ARRAYSIZE(Destination); ++Index)
+        Destination[Index] = 0x5555;
+    Destination[0] = L'a';
+    Destination[1] = L'b';
+    if (!NoTerminator)
+        Destination[2] = 0;
+
+    InvalidParameters = 0;
+    errno = 7;
+    Result = Append(NullDestination ? NULL : Destination,
+                    Size,
+                    NullSource ? NULL : Source);
+    Error = errno;
+
+    ok_int(Result, ExpectedResult);
+    ok(Error == ExpectedErrno, "%s errno=%d expected=%d\n", Name, Error, ExpectedErrno);
+    ok(InvalidParameters == ExpectedInvalidParameters,
+       "%s invalid parameter count=%u expected=%u\n",
+       Name, InvalidParameters, ExpectedInvalidParameters);
+    CheckWords(Name, Destination, ExpectedHex);
 }
 
 START_TEST(wcscat_s)
 {
-    typedef errno_t (__cdecl *AppendFn)(wchar_t *, size_t, const wchar_t *);
-    typedef _invalid_parameter_handler (__cdecl *SetHandlerFn)(_invalid_parameter_handler);
     HMODULE Module = GetModuleHandleW(L"ucrtbase.dll");
-    AppendFn Append = (AppendFn)GetProcAddress(Module, "wcscat_s");
-    SetHandlerFn SetHandler = (SetHandlerFn)GetProcAddress(Module, "_set_thread_local_invalid_parameter_handler");
-    wchar_t Exact[] = { L'A', 0, L'!', L'!', L'!' };
-    wchar_t Empty[] = { 0, L'!', L'!', L'!' };
-    wchar_t Small[] = { L'A', 0, L'!', L'!' };
-    const wchar_t Suffix[] = { 0x03b2, 0x03b3, 0 };
     _invalid_parameter_handler Previous;
-    errno_t Result;
-    int Error;
 
+    Append = (AppendFn)GetProcAddress(Module, "wcscat_s");
     ok(Append != NULL, "wcscat_s export is missing\n");
-    ok(SetHandler != NULL, "thread-local invalid parameter handler export is missing\n");
-    if (!Append || !SetHandler)
+    if (!Append)
         return;
 
-    ok_int(Append(Exact, ARRAYSIZE(Exact) - 1, Suffix), 0);
-    ok_int(Exact[0], L'A');
-    ok_int(Exact[1], Suffix[0]);
-    ok_int(Exact[2], Suffix[1]);
-    ok_int(Exact[3], 0);
-    ok_int(Exact[4], L'!');
-    ok_int(Append(Exact, ARRAYSIZE(Exact) - 1, L""), 0);
-    ok_int(Exact[3], 0);
-
-    ok_int(Append(Empty, ARRAYSIZE(Empty) - 1, Suffix), 0);
-    ok_int(Empty[0], Suffix[0]);
-    ok_int(Empty[1], Suffix[1]);
-    ok_int(Empty[2], 0);
-    ok_int(Empty[3], L'!');
-
-    Previous = SetHandler(CountInvalidParameter);
-    errno = 0;
-    Result = Append(Small, ARRAYSIZE(Small) - 1, Suffix);
-    Error = errno;
-    SetHandler(Previous);
-
-    ok_int(Result, ERANGE);
-    ok_int(Error, ERANGE);
-    ok_int(InvalidParameters, 1);
-    ok_int(Small[0], 0);
-    ok_int(Small[3], L'!');
+    Previous = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    CheckAppend("basic", 0, 7, 0, L"cd", 0, 0, 7, 0, "00610062006300640000555555555555");
+    CheckAppend("exact", 0, 5, 0, L"cd", 0, 0, 7, 0, "00610062006300640000555555555555");
+    CheckAppend("tight", 0, 4, 0, L"cd", 0, ERANGE, ERANGE, 1, "00000062006300645555555555555555");
+    CheckAppend("noterm", 0, 4, 0, L"cd", 1, EINVAL, EINVAL, 1, "00000062555555555555555555555555");
+    CheckAppend("size0", 0, ZeroSize, 0, L"cd", 0, EINVAL, EINVAL, 1, "00610062000055555555555555555555");
+    CheckAppend("nulldest", 1, 6, 0, L"cd", 0, EINVAL, EINVAL, 1, "00610062000055555555555555555555");
+    CheckAppend("nullsrc", 0, 6, 1, L"cd", 0, EINVAL, EINVAL, 1, "00000062000055555555555555555555");
+    CheckAppend("empty", 0, 6, 0, L"", 0, 0, 7, 0, "00610062000055555555555555555555");
+    _set_thread_local_invalid_parameter_handler(Previous);
 }

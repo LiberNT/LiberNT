@@ -78,12 +78,16 @@ str_to_uni(TCHAR * sizex, char * size1)
 
 /*****************************************************************************/
 static void
-uni_to_str(char * sizex, TCHAR * size1)
+uni_to_str(char * sizex, TCHAR * size1, int size)
 {
   int len;
   int i;
 
   len = lstrlen(size1);
+  if (len >= size)
+  {
+    len = 0;
+  }
   for (i = 0; i < len; i++)
   {
     sizex[i] = (char)size1[i];
@@ -1127,12 +1131,12 @@ wWinMain(HINSTANCE hInstance,
                     char szValue[MAXVALUE];
                     DWORD dwSize = MAXVALUE;
 
-                    uni_to_str(szValue, GetStringFromSettings(pRdpSettings, L"full address"));
+                    uni_to_str(szValue, GetStringFromSettings(pRdpSettings, L"full address"), sizeof(szValue));
 
                     /* GetPortNumber also removes possible trailing port number from address */
                     g_tcp_port_rdp = GetPortNumber(szValue);
                     strcpy(g_servername, szValue);
-                    uni_to_str(szValue, GetStringFromSettings(pRdpSettings, L"username"));
+                    uni_to_str(szValue, GetStringFromSettings(pRdpSettings, L"username"), sizeof(szValue));
                     SetDomainAndUsername(szValue);
                     strcpy(g_password, "");
                     if (GetComputerNameA(szValue, &dwSize))

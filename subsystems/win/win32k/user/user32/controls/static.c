@@ -283,7 +283,7 @@ static VOID STATIC_TryPaintFcn(HWND hwnd, LONG full_style)
 
 static HBRUSH STATIC_SendWmCtlColorStatic(HWND hwnd, HDC hdc)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return GetControlBrush( hwnd, hdc, WM_CTLCOLORSTATIC);
 #else
     HBRUSH hBrush;
@@ -339,7 +339,7 @@ LRESULT WINAPI StaticWndProc_common( HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM
     LRESULT lResult = 0;
     LONG full_style = GetWindowLongW( hwnd, GWL_STYLE );
     LONG style = full_style & SS_TYPEMASK;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     PWND pWnd;
 
     pWnd = ValidateHwnd(hwnd);
@@ -375,7 +375,7 @@ LRESULT WINAPI StaticWndProc_common( HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM
         break;
 
     case WM_NCDESTROY:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         NtUserSetWindowFNID(hwnd, FNID_DESTROY);
 #endif
         if (style == SS_ICON) {
@@ -591,7 +591,7 @@ LRESULT WINAPI StaticWndProc_common( HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM
         STATIC_TryPaintFcn( hwnd, full_style );
         break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WM_UPDATEUISTATE:
         if (unicode)
             DefWindowProcW(hwnd, uMsg, wParam, lParam);
@@ -782,7 +782,7 @@ static void STATIC_PaintRectfn( HWND hwnd, HDC hdc, DWORD style )
     GetClientRect( hwnd, &rc);
 
     /* FIXME: send WM_CTLCOLORSTATIC */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hBrush = STATIC_SendWmCtlColorStatic(hwnd, hdc); // Always sent....
 #endif
     switch (style & SS_TYPEMASK)

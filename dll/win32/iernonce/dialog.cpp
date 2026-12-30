@@ -45,7 +45,10 @@ void ProgressDlg::CalcTextRect(
     ::GetClientRect(m_hListBox, pRect);
 
     pRect->bottom = pRect->top;
-    pRect->left += ITEM_LEFTPADDING;
+    if (!pRect)
+        return;
+
+    pRect->left += MulDiv(ITEM_LEFTPADDING, GetDpiForWindow(m_hWnd), 96);
 
     HFONT OldFont = SelectFont(hdc, GetFont());
     DrawTextW(hdc, lpText, -1, pRect, DT_CALCRECT | DT_WORDBREAK);
@@ -110,9 +113,6 @@ ProgressDlg::ProcessWindowMessage(
 
             m_hBoldFont = CreateBoldFont(GetFont());
 
-            m_hArrowBmp = LoadBitmapW(NULL, MAKEINTRESOURCE(OBM_MNARROW));
-            GetObjectW(m_hArrowBmp, sizeof(BITMAP), &m_ArrowBmp);
-
             // Add all sections with non-empty title into listbox
             int TotalHeight = 0;
             for (int i = 0; i < m_RunOnceExInst.m_SectionList.GetSize(); i++)
@@ -176,26 +176,39 @@ ProgressDlg::ProcessWindowMessage(
 
             SetBkMode(pDrawItem->hDC, TRANSPARENT);
 
+            UINT Dpi = GetDpiForWindow(m_hWnd);
+            INT LeftPadding = MulDiv(ITEM_LEFTPADDING, Dpi, 96);
+            INT VPadding = MulDiv(ITEM_VPADDING, Dpi, 96);
+
             HFONT hOldFont = NULL;
             if (m_PointedItem == (INT)pDrawItem->itemData)
             {
-                HDC hCompDC = CreateCompatibleDC(pDrawItem->hDC);
+                INT TriW = MulDiv(5, Dpi, 96);
+                INT TriH = MulDiv(9, Dpi, 96) | 1;
+                if (TriW < 4)
+                    TriW = 4;
+                if (TriH < 7)
+                    TriH = 7;
+                INT ArrowX = (LeftPadding - TriW) / 2;
+                INT ArrowY = pDrawItem->rcItem.top + (pDrawItem->rcItem.bottom - pDrawItem->rcItem.top - TriH) / 2;
+                POINT Pts[3] = {
+                    { ArrowX, ArrowY },
+                    { ArrowX + TriW, ArrowY + TriH / 2 },
+                    { ArrowX, ArrowY + TriH - 1 }
+                };
+                HPEN hOldPen = (HPEN)SelectObject(pDrawItem->hDC, GetStockObject(NULL_PEN));
+                HBRUSH hOldBrush = (HBRUSH)SelectObject(pDrawItem->hDC, GetSysColorBrush(COLOR_WINDOWTEXT));
 
-                SelectBitmap(hCompDC, m_hArrowBmp);
+                Polygon(pDrawItem->hDC, Pts, 3);
 
-                int IconLeftPadding = (ITEM_LEFTPADDING - m_ArrowBmp.bmWidth) / 2;
-                int IconTopPadding = (pDrawItem->rcItem.bottom - pDrawItem->rcItem.top - m_ArrowBmp.bmHeight) / 2;
-
-                BitBlt(pDrawItem->hDC, IconLeftPadding, pDrawItem->rcItem.top + IconTopPadding,
-                       m_ArrowBmp.bmWidth, m_ArrowBmp.bmHeight, hCompDC, 0, 0, SRCAND);
-
-                DeleteDC(hCompDC);
+                SelectObject(pDrawItem->hDC, hOldBrush);
+                SelectObject(pDrawItem->hDC, hOldPen);
 
                 hOldFont = SelectFont(pDrawItem->hDC, m_hBoldFont);
             }
 
-            pDrawItem->rcItem.left += ITEM_LEFTPADDING;
-            pDrawItem->rcItem.top += ITEM_VPADDING;
+            pDrawItem->rcItem.left += LeftPadding;
+            pDrawItem->rcItem.top += VPadding;
             DrawTextW(pDrawItem->hDC, ItemText, -1,
                       &(pDrawItem->rcItem), DT_WORDBREAK);
 
@@ -228,7 +241,6 @@ ProgressDlg::ProcessWindowMessage(
 
         case WM_DESTROY:
         {
-            DeleteObject(m_hArrowBmp);
             DeleteFont(m_hBoldFont);
             break;
         }

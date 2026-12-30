@@ -295,9 +295,9 @@ OslLoadNlsData(
 
         RtlStringCbPrintfA(Path, sizeof(Path), "%s%s", SystemRoot, Names[i]);
         Files[i] = FsReadFileA(Device, Path, &Sizes[i]);
-        if (!Files[i])
+        if (!Files[i] || !Sizes[i] || Sizes[i] > MAXULONG - Total - (MM_PAGE_SIZE - 1))
         {
-            FwPrint(L"%hs could not be read.\r\n", Path);
+            FwPrint(L"%hs could not be read or has an invalid size.\r\n", Path);
             Loaded = FALSE;
             break;
         }
@@ -314,7 +314,12 @@ OslLoadNlsData(
             continue;
 
         if (Block)
+        {
+            ULONG Padding = ALIGN_UP_BY(Sizes[i], MM_PAGE_SIZE) - Sizes[i];
+
             RtlCopyMemory(Block + Offsets[i], Files[i], Sizes[i]);
+            RtlZeroMemory(Block + Offsets[i] + Sizes[i], Padding);
+        }
 
         FwFreePages(Files[i], Sizes[i]);
     }
@@ -334,7 +339,6 @@ static const PCWSTR OslLegacyBootServices[] =
     L"Vga",
     L"VgaSave",
     L"Sacdrv",
-    L"BusLogic",
 };
 
 static
@@ -376,6 +380,28 @@ OslDisableLegacyBootServices(VOID)
     }
 }
 
+/* A RAM disk boot takes its image from the boot partition */
+static
+ULONG
+OslGetBootScenarioFlags(
+    _In_ PDK_DEVICE Device)
+{
+    DK_DEVICE BootPartition;
+    BOOLEAN Xhci;
+
+    if (Device->Memory)
+    {
+        if (!DkLocateBootPartition(&BootPartition))
+            return 0;
+        Device = &BootPartition;
+    }
+
+    if (!FwIsUsbDisk(Device, &Xhci))
+        return 0;
+
+    return CM_SERVICE_USB_DISK_BOOT_LOAD | (Xhci ? CM_SERVICE_USB3_DISK_BOOT_LOAD : 0);
+}
+
 BOOLEAN
 OslLoadBootDrivers(
     _Inout_ PLOADER_PARAMETER_BLOCK LoaderBlock,
@@ -389,10 +415,13 @@ OslLoadBootDrivers(
     PBOOT_DRIVER_LIST_ENTRY Driver;
     PKLDR_DATA_TABLE_ENTRY Module;
     PSTR FileName;
+    ULONG BootFlags;
 
     OslDisableLegacyBootServices();
 
-    if (!CmpFindDrivers(OslSystemHive, OslControlSet, BootLoad, FsGetDriverName(Device), Head) ||
+    BootFlags = OslGetBootScenarioFlags(Device);
+    OslTrace("OS loader: boot scenario flags 0x%lx", BootFlags);
+    if (!CmpFindDrivers(OslSystemHive, OslControlSet, BootLoad, BootFlags, FsGetDriverName(Device), Head) ||
         !CmpSortDriverList(OslSystemHive, OslControlSet, Head) ||
         !CmpResolveDriverDependencies(Head))
     {

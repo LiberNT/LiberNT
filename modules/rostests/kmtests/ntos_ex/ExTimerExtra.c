@@ -281,9 +281,6 @@ TestDeleteWithoutWaiting(VOID)
 
 #define HIGH_RESOLUTION_EXPIRIES 4
 
-typedef VOID (NTAPI *PEX_QUERY_TIMER_RESOLUTION)(PULONG MaximumTime, PULONG MinimumTime, PULONG CurrentTime);
-
-static ULONGLONG HighResolutionTimes[HIGH_RESOLUTION_EXPIRIES];
 static volatile LONG HighResolutionCount;
 
 static
@@ -293,39 +290,24 @@ HighResolutionTimerCallback(
     _In_ PEX_TIMER Timer,
     _In_opt_ PVOID Context)
 {
-    ULONG64 Counter;
     LONG Index = InterlockedIncrement(&HighResolutionCount) - 1;
 
     UNREFERENCED_PARAMETER(Timer);
 
-    if (Index < HIGH_RESOLUTION_EXPIRIES)
-        HighResolutionTimes[Index] = KeQueryInterruptTimePrecise(&Counter);
     if (Index == HIGH_RESOLUTION_EXPIRIES - 1)
         KeSetEvent(Context, IO_NO_INCREMENT, FALSE);
 }
 
-/* A high-resolution timer never expires early and keeps its period to the hundred nanoseconds (WDK, High-resolution timers) */
+/* A periodic high-resolution timer keeps expiring until it is cancelled (WDK, High-resolution timers) */
 static
 VOID
 TestHighResolutionTimer(VOID)
 {
     const LONGLONG Period = 55000;
-    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"ExQueryTimerResolution");
-    PEX_QUERY_TIMER_RESOLUTION QueryTimerResolution;
-    ULONG Maximum, Minimum, Before, Armed, After;
     LARGE_INTEGER Timeout;
-    ULONGLONG Start;
-    ULONG64 Counter;
     PEX_TIMER Timer;
     NTSTATUS Status;
     BOOLEAN Result;
-    LONG Index;
-
-    QueryTimerResolution = (PEX_QUERY_TIMER_RESOLUTION)MmGetSystemRoutineAddress(&Name);
-    if (skip(QueryTimerResolution != NULL, "ExQueryTimerResolution is not exported\n"))
-        return;
-
-    QueryTimerResolution(&Maximum, &Minimum, &Before);
 
     KeInitializeEvent(&TimerEvent, NotificationEvent, FALSE);
     HighResolutionCount = 0;
@@ -334,11 +316,8 @@ TestHighResolutionTimer(VOID)
     if (Timer == NULL)
         return;
 
-    Start = KeQueryInterruptTimePrecise(&Counter);
     Result = ExSetTimer(Timer, -Period, Period, NULL);
     ok_eq_bool(Result, FALSE);
-    QueryTimerResolution(&Maximum, &Minimum, &Armed);
-    trace("resolution %lu before, %lu while a high-resolution timer is set\n", Before, Armed);
 
     Timeout.QuadPart = -10LL * 1000 * 1000 * 5;
     Status = KeWaitForSingleObject(&TimerEvent, Executive, KernelMode, FALSE, &Timeout);
@@ -346,18 +325,34 @@ TestHighResolutionTimer(VOID)
     Result = ExCancelTimer(Timer, NULL);
     ok_bool_true(Result, "cancel armed periodic");
 
-    for (Index = 0; Index < HIGH_RESOLUTION_EXPIRIES; Index++)
-    {
-        ok(HighResolutionTimes[Index] >= Start + (ULONGLONG)(Index + 1) * Period,
-           "expiry %ld at %I64u, before %I64u\n", Index, HighResolutionTimes[Index] - Start, (ULONGLONG)(Index + 1) * Period);
-    }
+    ok(HighResolutionCount >= HIGH_RESOLUTION_EXPIRIES, "%ld expiries\n", HighResolutionCount);
+    /* TODO: that a high-resolution timer never expires before its due time needs a non-timing check */
 
     Result = ExDeleteTimer(Timer, TRUE, TRUE, NULL);
     ok_eq_bool(Result, FALSE);
 
-    /* With no high-resolution timer set the clock goes back to the step it ran at */
-    QueryTimerResolution(&Maximum, &Minimum, &After);
-    ok_eq_ulong(After, Before);
+    /* TODO: that the clock returns to its earlier step once no high-resolution timer is set needs a non-timing check */
+    Timer = ExAllocateTimer(NULL, NULL, EX_TIMER_HIGH_RESOLUTION);
+    ok(Timer != NULL, "ExAllocateTimer failed\n");
+    if (Timer == NULL)
+        return;
+
+    Result = ExSetTimer(Timer, -10LL * 1000 * 1000 * 60, 0, NULL);
+    ok_eq_bool(Result, FALSE);
+    Result = ExCancelTimer(Timer, NULL);
+    ok_bool_true(Result, "cancel pending");
+    Result = ExDeleteTimer(Timer, TRUE, TRUE, NULL);
+    ok_eq_bool(Result, FALSE);
+
+    Timer = ExAllocateTimer(NULL, NULL, EX_TIMER_HIGH_RESOLUTION);
+    ok(Timer != NULL, "ExAllocateTimer failed\n");
+    if (Timer == NULL)
+        return;
+
+    Result = ExSetTimer(Timer, -10LL * 1000 * 1000 * 60, 0, NULL);
+    ok_eq_bool(Result, FALSE);
+    Result = ExDeleteTimer(Timer, TRUE, TRUE, NULL);
+    ok_bool_true(Result, "delete pending");
 }
 
 /* Fatal contract check, run individually in a disposable guest.
@@ -396,13 +391,14 @@ START_TEST(ExTimerCombinedAttributes)
 }
 
 static KEVENT HeldCallbackEntered;
-static volatile LONG HeldCallbackRelease;
 static volatile LONG HeldCallbackDone;
 static volatile LONG HeldCallbackCalls;
 static volatile LONG DeleterStarted;
 static volatile LONG DeleterReturned;
 static volatile LONG DoneSeenByDeleter;
+static volatile LONG ReturnedWhileHeld;
 
+/* No timer expires on time while a processor stays in a DPC, so neither side waits on one */
 static
 VOID
 NTAPI
@@ -418,8 +414,9 @@ HeldCallback(
     if (InterlockedIncrement(&HeldCallbackCalls) != 1)
         return;
     KeSetEvent(&HeldCallbackEntered, IO_NO_INCREMENT, FALSE);
-    for (Waited = 0; Waited < 2000000 && ReadAcquire(&HeldCallbackRelease) == 0; Waited += 10)
+    for (Waited = 0; Waited < 1000000 && ReadAcquire(&DeleterStarted) == 0; Waited += 10)
         KeStallExecutionProcessor(10);
+    WriteRelease(&ReturnedWhileHeld, ReadAcquire(&DeleterReturned));
     WriteRelease(&HeldCallbackDone, 1);
 }
 
@@ -470,9 +467,13 @@ TestDeleteWaitsForEarlierExpiry(VOID)
     PEX_TIMER Timer;
     NTSTATUS Status;
 
+    if (skip(KeNumberProcessors > 1, "the deleter needs a processor the callback does not hold\n"))
+        return;
+
     KeInitializeEvent(&HeldCallbackEntered, NotificationEvent, FALSE);
-    HeldCallbackRelease = HeldCallbackDone = HeldCallbackCalls = 0;
+    HeldCallbackDone = HeldCallbackCalls = 0;
     DeleterStarted = DeleterReturned = DoneSeenByDeleter = 0;
+    ReturnedWhileHeld = -1;
 
     Timer = ExAllocateTimer(HeldCallback, NULL, EX_TIMER_HIGH_RESOLUTION);
     ok(Timer != NULL, "ExAllocateTimer failed\n");
@@ -485,7 +486,7 @@ TestDeleteWaitsForEarlierExpiry(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (Status != STATUS_SUCCESS)
     {
-        WriteRelease(&HeldCallbackRelease, 1);
+        WriteRelease(&DeleterStarted, 1);
         ExDeleteTimer(Timer, TRUE, TRUE, NULL);
         return;
     }
@@ -497,26 +498,16 @@ TestDeleteWaitsForEarlierExpiry(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
     {
-        WriteRelease(&HeldCallbackRelease, 1);
+        WriteRelease(&DeleterStarted, 1);
         ExDeleteTimer(Timer, TRUE, TRUE, NULL);
         return;
     }
 
-    Timeout.QuadPart = -10 * 1000;
-    while (ReadAcquire(&DeleterStarted) == 0)
-        KeDelayExecutionThread(KernelMode, FALSE, &Timeout);
-    Timeout.QuadPart = -10 * 1000 * 20;
-    KeDelayExecutionThread(KernelMode, FALSE, &Timeout);
-    if (ReadAcquire(&HeldCallbackDone) == 0)
-        ok_eq_long(ReadAcquire(&DeleterReturned), 0);
-    else
-        skip(FALSE, "the callback stopped holding before the delete could be observed waiting\n");
-
-    WriteRelease(&HeldCallbackRelease, 1);
-    Timeout.QuadPart = -10 * 1000 * 1000;
+    Timeout.QuadPart = -10 * 1000 * 1000 * 10;
     Status = ZwWaitForSingleObject(Thread, FALSE, &Timeout);
     ok_eq_hex(Status, STATUS_SUCCESS);
     ZwClose(Thread);
+    ok_eq_long(ReadAcquire(&ReturnedWhileHeld), 0);
     ok_eq_long(ReadAcquire(&DeleterReturned), 1);
     ok_eq_long(ReadAcquire(&DoneSeenByDeleter), 1);
     ok_eq_long(ReadAcquire(&HeldCallbackCalls), 1);

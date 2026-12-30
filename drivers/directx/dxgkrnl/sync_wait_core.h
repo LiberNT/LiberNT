@@ -8,6 +8,8 @@
 
 #include <ntifs.h>
 
+#define DXGK_SYNC_WAIT_CORE_MAX_BATCH 32
+
 typedef struct _DXGK_SYNC_WAIT_CORE_REQUEST DXGK_SYNC_WAIT_CORE_REQUEST, *PDXGK_SYNC_WAIT_CORE_REQUEST;
 
 typedef struct _DXGK_SYNC_WAIT_CORE_TARGET
@@ -53,10 +55,14 @@ struct _DXGK_SYNC_WAIT_CORE_REQUEST
     PVOID CompletionContext;
 };
 
+#define DXGK_SYNC_WAIT_CORE_BUCKETS 64
+
 typedef struct _DXGK_SYNC_WAIT_CORE_REGISTRY
 {
     KSPIN_LOCK Lock;
     LIST_ENTRY RequestList;
+    LIST_ENTRY SingleBuckets[DXGK_SYNC_WAIT_CORE_BUCKETS];
+    ULONG SingleCount;
     BOOLEAN ShuttingDown;
     NTSTATUS ShutdownStatus;
 } DXGK_SYNC_WAIT_CORE_REGISTRY, *PDXGK_SYNC_WAIT_CORE_REGISTRY;
@@ -89,6 +95,12 @@ DxgkSyncWaitCorePublishBatch(
     _In_opt_ PDXGK_SYNC_WAIT_CORE_PUBLISH_ADMISSION AdmissionRoutine,
     _In_opt_ PVOID AdmissionContext);
 
+NTSTATUS
+DxgkSyncWaitCoreRetiredStatus(
+    _In_ NTSTATUS PublishStatus,
+    _In_ volatile LONG64 *FenceValue,
+    _In_ UINT64 RetiredValue);
+
 VOID
 DxgkSyncWaitCoreReevaluate(
     _Inout_ PDXGK_SYNC_WAIT_CORE_REGISTRY Registry);
@@ -97,6 +109,12 @@ VOID
 DxgkSyncWaitCoreCancelObject(
     _Inout_ PDXGK_SYNC_WAIT_CORE_REGISTRY Registry,
     _In_ PVOID Object,
+    _In_ NTSTATUS Status);
+
+VOID
+DxgkSyncWaitCoreCancelAdmitted(
+    _Inout_ PDXGK_SYNC_WAIT_CORE_REGISTRY Registry,
+    _In_ PDXGK_SYNC_WAIT_CORE_ADMISSION AdmissionRoutine,
     _In_ NTSTATUS Status);
 
 VOID

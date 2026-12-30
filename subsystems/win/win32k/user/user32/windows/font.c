@@ -302,6 +302,8 @@ INT WINAPI DrawTextExA( HDC hdc, LPSTR str, INT count,
         else
             lh = tm.tmHeight;
 
+        if (dtp)
+            dtp->uiLengthDrawn = 0;
         if( flags & DT_CALCRECT)
         {
             rect->right = rect->left;

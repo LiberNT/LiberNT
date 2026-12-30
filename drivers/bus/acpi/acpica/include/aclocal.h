@@ -278,6 +278,7 @@ typedef struct acpi_create_field_info
     ACPI_NAMESPACE_NODE             *DataRegisterNode;
     ACPI_NAMESPACE_NODE             *ConnectionNode;
     UINT8                           *ResourceBuffer;
+    char                            *ConnectionPath;
     UINT32                          BankValue;
     UINT32                          FieldBitPosition;
     UINT32                          FieldBitLength;
@@ -792,6 +793,9 @@ typedef struct acpi_notify_info
     union acpi_operand_object       *HandlerListHead;
     ACPI_GLOBAL_NOTIFY_HANDLER      *Global;
     ACPI_OWNER_ID                   OwnerId;
+    UINT32                          Generation;
+    ACPI_THREAD_ID                  ThreadId;
+    union acpi_generic_state        *RunningNext;
 
 } ACPI_NOTIFY_INFO;
 

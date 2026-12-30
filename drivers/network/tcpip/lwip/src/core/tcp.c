@@ -423,7 +423,7 @@ tcp_close_shutdown_fin(struct tcp_pcb *pcb)
     case ESTABLISHED:
       err = tcp_send_fin(pcb);
       if (err == ERR_OK) {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         MIB2_STATS_INC(mib2.tcpestabresets);
 #endif
         pcb->state = FIN_WAIT_1;
@@ -432,7 +432,7 @@ tcp_close_shutdown_fin(struct tcp_pcb *pcb)
     case CLOSE_WAIT:
       err = tcp_send_fin(pcb);
       if (err == ERR_OK) {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         MIB2_STATS_INC(mib2.tcpestabresets);
 #endif
         pcb->state = LAST_ACK;
@@ -601,7 +601,7 @@ tcp_abandon(struct tcp_pcb *pcb, int reset)
         TCP_RMV(&tcp_bound_pcbs, pcb);
       }
     } else {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (pcb->state == ESTABLISHED || pcb->state == CLOSE_WAIT) {
         MIB2_STATS_INC(mib2.tcpestabresets);
       }
@@ -991,6 +991,9 @@ tcp_recved(struct tcp_pcb *pcb, u16_t len)
   LWIP_ASSERT("don't call tcp_recved for listen-pcbs",
               pcb->state != LISTEN);
 
+#ifdef LWIP_HOOK_TCP_PATH_CREDIT
+  len = LWIP_HOOK_TCP_PATH_CREDIT(pcb, len);
+#endif
   rcv_wnd = (tcpwnd_size_t)(pcb->rcv_wnd + len);
   if ((rcv_wnd > TCP_WND_MAX(pcb)) || (rcv_wnd < pcb->rcv_wnd)) {
     /* window got too big or tcpwnd_size_t overflow */
@@ -1002,11 +1005,12 @@ tcp_recved(struct tcp_pcb *pcb, u16_t len)
 
   wnd_inflation = tcp_update_rcv_ann_wnd(pcb);
 
-  /* If the change in the right edge of window is significant (default
-   * watermark is TCP_WND/4), then send an explicit update now.
-   * Otherwise wait for a packet to be sent in the normal course of
-   * events (or more window to be available later) */
-  if (wnd_inflation >= TCP_WND_UPDATE_THRESHOLD) {
+  /* When the peer still has more than half a scaled window, let the
+   * next regular ACK carry small increases. Keep the low-window update
+   * threshold for a sender running out of space, including zero windows. */
+  if (wnd_inflation >= TCP_WND_UPDATE_THRESHOLD &&
+      (TCP_WND_MAX(pcb) <= 0xffffU || wnd_inflation >= TCP_WND_MAX(pcb) / 4 ||
+       TCP_SEQ_LEQ(pcb->rcv_ann_right_edge, pcb->rcv_nxt + TCP_WND_MAX(pcb) / 2))) {
     tcp_ack_now(pcb);
     tcp_output(pcb);
   }
@@ -1169,7 +1173,7 @@ tcp_connect(struct tcp_pcb *pcb, const ip_addr_t *ipaddr, u16_t port,
      The send MSS is updated when an MSS option is received. */
   pcb->mss = INITIAL_MSS;
 #if TCP_CALCULATE_EFF_SEND_MSS
-  pcb->mss = tcp_eff_send_mss_netif(pcb->mss, netif, &pcb->remote_ip);
+  pcb->mss = tcp_eff_send_mss_netif(pcb->mss, netif, pcb);
 #endif /* TCP_CALCULATE_EFF_SEND_MSS */
   pcb->cwnd = 1;
 #if LWIP_CALLBACK_API
@@ -1238,13 +1242,18 @@ tcp_slowtmr_start:
     pcb_remove = 0;
     pcb_reset = 0;
 
-    if (pcb->state == SYN_SENT && pcb->nrtx >= TCP_SYNMAXRTX) {
+    if ((pcb->state == SYN_SENT || pcb->state == SYN_RCVD) && pcb->syn_attempts) {
+      if (pcb->nrtx + 1 >= pcb->syn_attempts && pcb->rtime >= 0 && pcb->rtime + 1 >= pcb->rto) {
+        ++pcb_remove;
+      }
+    } else if (pcb->state == SYN_SENT && pcb->nrtx >= TCP_SYNMAXRTX) {
       ++pcb_remove;
       LWIP_DEBUGF(TCP_DEBUG, ("tcp_slowtmr: max SYN retries reached\n"));
     } else if (pcb->nrtx >= TCP_MAXRTX) {
       ++pcb_remove;
       LWIP_DEBUGF(TCP_DEBUG, ("tcp_slowtmr: max DATA retries reached\n"));
-    } else {
+    }
+    if (!pcb_remove) {
       if (pcb->persist_backoff > 0) {
         LWIP_ASSERT("tcp_slowtimr: persist ticking with in-flight data", pcb->unacked == NULL);
         LWIP_ASSERT("tcp_slowtimr: persist ticking with empty send buffer", pcb->unsent != NULL);
@@ -1372,7 +1381,8 @@ tcp_slowtmr_start:
 #endif /* TCP_QUEUE_OOSEQ */
 
     /* Check if this PCB has stayed too long in SYN-RCVD */
-    if (pcb->state == SYN_RCVD) {
+    if (pcb->state == SYN_RCVD &&
+        (!pcb->syn_attempts || pcb->rtime < 0 || pcb->rtime >= pcb->rto)) {
       if ((u32_t)(tcp_ticks - pcb->tmr) >
           TCP_SYN_RCVD_TIMEOUT / TCP_SLOW_INTERVAL) {
         ++pcb_remove;
@@ -1391,6 +1401,9 @@ tcp_slowtmr_start:
     /* If the PCB should be removed, do it. */
     if (pcb_remove) {
       struct tcp_pcb *pcb2;
+#ifdef LWIP_HOOK_TCP_PATH_LOST
+      LWIP_HOOK_TCP_PATH_LOST(pcb);
+#endif
 #if LWIP_CALLBACK_API
       tcp_err_fn err_fn = pcb->errf;
 #endif /* LWIP_CALLBACK_API */
@@ -1502,6 +1515,13 @@ tcp_fasttmr_start:
     if (pcb->last_timer != tcp_timer_ctr) {
       struct tcp_pcb *next;
       pcb->last_timer = tcp_timer_ctr;
+#ifdef LWIP_HOOK_TCP_PATH_TIMER
+      tcp_active_pcbs_changed = 0;
+      LWIP_HOOK_TCP_PATH_TIMER(pcb);
+      if (tcp_active_pcbs_changed) {
+        goto tcp_fasttmr_start;
+      }
+#endif
       /* send delayed ACKs */
       if (pcb->flags & TF_ACK_DELAY) {
         LWIP_DEBUGF(TCP_DEBUG, ("tcp_fasttmr: delayed ACK\n"));
@@ -1576,7 +1596,15 @@ tcp_process_refused_data(struct tcp_pcb *pcb)
     LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_input: notify kept packet\n"));
     TCP_EVENT_RECV(pcb, refused_data, ERR_OK, err);
     if (err == ERR_OK) {
-      /* did refused_data include a FIN? */
+      /* A deferred DATA_FIN has no TCP receive-window credit of its own. */
+#ifdef LWIP_HOOK_TCP_DATA_FIN
+      if (!(refused_flags & PBUF_FLAG_TCP_FIN) && !pcb->refused_data && LWIP_HOOK_TCP_DATA_FIN(pcb, 0)) {
+        TCP_EVENT_CLOSED(pcb, err);
+        if (err == ERR_ABRT) {
+          return ERR_ABRT;
+        }
+      }
+#endif
       if ((refused_flags & PBUF_FLAG_TCP_FIN)
 #if TCP_QUEUE_OOSEQ && LWIP_WND_SCALE
           && (rest == NULL)
@@ -1843,15 +1871,30 @@ tcp_handle_closepend(void)
  * @param prio priority for the new pcb
  * @return a new tcp_pcb that initially is in state CLOSED
  */
+static struct tcp_pcb *tcp_alloc_internal(u8_t prio, u8_t reclaim);
+
 struct tcp_pcb *
 tcp_alloc(u8_t prio)
+{
+  return tcp_alloc_internal(prio, 1);
+}
+
+/* Optional subflows must never evict a live connection, including their parent. */
+struct tcp_pcb *
+tcp_alloc_spare(u8_t prio)
+{
+  return tcp_alloc_internal(prio, 0);
+}
+
+static struct tcp_pcb *
+tcp_alloc_internal(u8_t prio, u8_t reclaim)
 {
   struct tcp_pcb *pcb;
 
   LWIP_ASSERT_CORE_LOCKED();
 
   pcb = (struct tcp_pcb *)memp_malloc(MEMP_TCP_PCB);
-  if (pcb == NULL) {
+  if ((pcb == NULL) && reclaim) {
     /* Try to send FIN for all pcbs stuck in TF_CLOSEPEND first */
     tcp_handle_closepend();
 
@@ -1917,7 +1960,7 @@ tcp_alloc(u8_t prio)
     pcb->rtime = -1;
     pcb->cwnd = 1;
     pcb->tmr = tcp_ticks;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     pcb->quickack = TCP_QUICKACK_SEGMENTS;
 #endif
     pcb->last_timer = tcp_timer_ctr;
@@ -2257,8 +2300,9 @@ tcp_next_iss(struct tcp_pcb *pcb)
  * netif (if not NULL).
  */
 u16_t
-tcp_eff_send_mss_netif(u16_t sendmss, struct netif *outif, const ip_addr_t *dest)
+tcp_eff_send_mss_netif(u16_t sendmss, struct netif *outif, const struct tcp_pcb *pcb)
 {
+  const ip_addr_t *dest = &pcb->remote_ip;
   u16_t mss_s;
   u16_t mtu;
 
@@ -2284,7 +2328,7 @@ tcp_eff_send_mss_netif(u16_t sendmss, struct netif *outif, const ip_addr_t *dest
       return sendmss;
     }
 #ifdef LWIP_HOOK_IP4_PATH_MTU
-    mtu = LWIP_HOOK_IP4_PATH_MTU(ip_2_ip4(dest), outif);
+    mtu = LWIP_HOOK_IP4_PATH_MTU(pcb, outif);
 #else
     mtu = outif->mtu;
 #endif
@@ -2340,6 +2384,9 @@ tcp_netif_ip_addr_changed_pcblist(const ip_addr_t *old_addr, struct tcp_pcb *pcb
       /* this connection must be aborted */
       struct tcp_pcb *next = pcb->next;
       LWIP_DEBUGF(NETIF_DEBUG | LWIP_DBG_STATE, ("netif_set_ipaddr: aborting TCP pcb %p\n", (void *)pcb));
+#ifdef LWIP_HOOK_TCP_PATH_LOST
+      LWIP_HOOK_TCP_PATH_LOST(pcb);
+#endif
       tcp_abort(pcb);
       pcb = next;
     } else {

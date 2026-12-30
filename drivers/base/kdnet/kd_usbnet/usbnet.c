@@ -121,41 +121,6 @@ UsbNetSetLink(
     *Adapter->KdNet->LinkState = Up && Adapter->Carrier;
 }
 
-#if DBG
-static
-VOID
-UsbNetWaitForCarrier(
-    _In_ PUSBNET_ADAPTER Adapter)
-{
-    ULONG Waited;
-
-    if (!Adapter->StatusActive)
-        return;
-
-    for (Waited = 0; Waited < USBNET_CARRIER_WAIT; Waited += USBNET_CARRIER_STEP)
-    {
-        UsbNetPollStatus(Adapter);
-        if (!Adapter->StatusActive)
-            return;
-
-        if (Adapter->StatusSeen && Adapter->Carrier)
-        {
-            UsbNetTrace("USB debugger: Ethernet link up after %lu ms\n", Waited);
-            return;
-        }
-
-        if (!(Waited % USBNET_CARRIER_REMIND))
-            UsbNetTrace("USB debugger: waiting for the Ethernet link on root port %lu\n", Adapter->Devices[0].Port);
-
-        XhciStall(USBNET_CARRIER_STEP * 1000);
-    }
-
-    /* FIXME: a device that never reports its connection state counts as linked, so it cannot lose to a PCI NIC */
-    UsbNetTrace("USB debugger: no Ethernet link after %lu ms, reported %lu, carrier %lu\n", Waited,
-                (ULONG)Adapter->StatusSeen, (ULONG)Adapter->Carrier);
-}
-#endif
-
 NTSTATUS
 NTAPI
 UsbNetInitializeController(
@@ -190,19 +155,6 @@ UsbNetInitializeController(
     if (NT_SUCCESS(Status))
         Status = UsbFindFunction(Adapter);
 
-    if (!NT_SUCCESS(Status) && (Adapter->PhonePort || Status == STATUS_DEVICE_NOT_CONNECTED))
-    {
-#if DBG
-        if (!UsbNetLocalBroadcast)
-            Status = UsbWaitForTethering(Adapter);
-        else if (Adapter->PhonePort)
-            UsbNetTrace("USB debugger: the phone on root port %lu is not tethering, and this boot entry does not wait for it\n",
-                        Adapter->PhonePort);
-#endif
-        if (!NT_SUCCESS(Status))
-            Status = UsbStartEthernet(Adapter);
-    }
-
     if (!NT_SUCCESS(Status))
     {
         XhciHalt(Adapter);
@@ -217,11 +169,8 @@ UsbNetInitializeController(
     UsbNetTrace("USB debugger: using %04lx:%04lx on root port %lu, %lu hub(s) away, %lu Mbit/s\n",
                 (ULONG)Adapter->VendorId, (ULONG)Adapter->ProductId, Adapter->Devices[0].Port, Adapter->Tier,
                 UsbNetLinkSpeed(Adapter->Device->Speed));
-#if DBG
-    if (!UsbNetLocalBroadcast)
-        UsbNetWaitForCarrier(Adapter);
-#endif
 
+    /* FIXME: a device that never reports its connection state counts as linked, so it cannot lose to a PCI NIC */
     /* The transfer pending now reports to interrupter 0, which the OS owns once the controller is shared */
     if (Adapter->StatusActive)
         XhciRecoverEndpoint(Adapter, Adapter->Device, &Adapter->Status);
@@ -230,6 +179,51 @@ UsbNetInitializeController(
     if (Adapter->StatusActive)
         UsbNetStartStatus(Adapter);
 
+    UsbNetSetLink(Adapter, TRUE);
+    return STATUS_SUCCESS;
+}
+
+/* The network keeps the address it already has, so an adapter taken here must pass frames for another address */
+NTSTATUS
+NTAPI
+UsbNetDeviceControl(
+    _In_ PVOID Context,
+    _In_ ULONG RequestCode,
+    _In_reads_bytes_(InputBufferLength) PVOID InputBuffer,
+    _In_ ULONG InputBufferLength,
+    _Out_writes_bytes_(OutputBufferLength) PVOID OutputBuffer,
+    _In_ ULONG OutputBufferLength)
+{
+    PUSBNET_ADAPTER Adapter = Context;
+    PKD_USB_ADOPT Adopt = InputBuffer;
+    NTSTATUS Status;
+    ULONG i;
+
+    UNREFERENCED_PARAMETER(OutputBuffer);
+    UNREFERENCED_PARAMETER(OutputBufferLength);
+
+    if (RequestCode != KD_USB_ADOPT_PORT || InputBufferLength != sizeof(*Adopt))
+        return STATUS_NOT_SUPPORTED;
+
+    for (i = 0; i < sizeof(*Adapter); i++)
+        ((volatile UCHAR *)Adapter)[i] = 0;
+
+    Adapter->KdNet = Adopt->KdNet;
+    Adapter->Registers = Adopt->KdNet->Device->BaseAddress[0].TranslatedAddress;
+    UsbNetLayout(Adapter);
+    Adapter->Host = Adopt->Offer->Host;
+    Adapter->HostCommand = Adopt->Offer->Command;
+    Status = XhciAttach(Adapter, Adopt->Offer->Dcbaa);
+    if (NT_SUCCESS(Status))
+        Status = UsbAdoptPort(Adapter, Adopt->Offer->Port);
+
+    /* The OS driver gives the slots back when the port is lost; nothing else needs a command */
+    Adapter->HostCommand = NULL;
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    XhciShareController(Adapter);
+    Adopt->Offer->Share = Adapter->Share;
     UsbNetSetLink(Adapter, TRUE);
     return STATUS_SUCCESS;
 }
@@ -257,7 +251,7 @@ UsbNetRecover(
 
     if (Adapter->Shared)
     {
-        if (Completion != XHCI_CC_TIMEOUT)
+        if (Completion != XHCI_CC_TIMEOUT && Completion != XHCI_CC_STOPPED)
             UsbNetSetLink(Adapter, FALSE);
 
         return;

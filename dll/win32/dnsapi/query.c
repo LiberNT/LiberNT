@@ -13,6 +13,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+#include <netioapi.h>
 #include <strsafe.h>
 
 #define NDEBUG
@@ -80,7 +81,7 @@ CreateRecordForIpAddress(
             pRecord->pName = RtlAllocateHeap(RtlGetProcessHeap(),
                                              0,
                                              (wcslen(Name) + 1) * sizeof(WCHAR));
-            if (pRecord == NULL)
+            if (pRecord->pName == NULL)
             {
                 RtlFreeHeap(RtlGetProcessHeap(), 0, pRecord);
                 return NULL;
@@ -111,7 +112,7 @@ CreateRecordForIpAddress(
             pRecord->pName = RtlAllocateHeap(RtlGetProcessHeap(),
                                              0,
                                              (wcslen(Name) + 1) * sizeof(WCHAR));
-            if (pRecord == NULL)
+            if (pRecord->pName == NULL)
             {
                 RtlFreeHeap(RtlGetProcessHeap(), 0, pRecord);
                 return NULL;
@@ -309,6 +310,45 @@ IsResolverMarshalledType(WORD Type)
     }
 }
 
+static
+VOID
+SetNativeDataLengths(PDNS_RECORD Record)
+{
+    for (; Record; Record = Record->pNext)
+    {
+        switch (Record->wType)
+        {
+        case DNS_TYPE_NS:
+        case DNS_TYPE_MD:
+        case DNS_TYPE_MF:
+        case DNS_TYPE_CNAME:
+        case DNS_TYPE_MB:
+        case DNS_TYPE_MG:
+        case DNS_TYPE_MR:
+        case DNS_TYPE_PTR:
+            Record->wDataLength = sizeof(DNS_PTR_DATAW);
+            break;
+        case DNS_TYPE_SOA:
+            Record->wDataLength = sizeof(DNS_SOA_DATAW);
+            break;
+        case DNS_TYPE_MINFO:
+        case DNS_TYPE_RP:
+            Record->wDataLength = sizeof(DNS_MINFO_DATAW);
+            break;
+        case DNS_TYPE_MX:
+        case DNS_TYPE_AFSDB:
+        case DNS_TYPE_RT:
+            Record->wDataLength = sizeof(DNS_MX_DATAW);
+            break;
+        case DNS_TYPE_SRV:
+            Record->wDataLength = sizeof(DNS_SRV_DATAW);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
 DNS_STATUS
 WINAPI
 DnsQuery_W(LPCWSTR Name,
@@ -378,6 +418,8 @@ DnsQuery_W(LPCWSTR Name,
                                  &dwRecords,
                                  (DNS_RECORDW **)QueryResultSet);
         DPRINT("R_ResolverQuery() returned %lu\n", Status);
+        if (Status == ERROR_SUCCESS)
+            SetNativeDataLengths(*QueryResultSet);
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -434,11 +476,9 @@ BOOL
 IsLocalHostName(LPCWSTR Name)
 {
     WCHAR Host[MAX_HOSTNAME_LEN + 1], Domain[MAX_DOMAIN_NAME_LEN + 1], Full[MAX_HOSTNAME_LEN + MAX_DOMAIN_NAME_LEN + 2];
-    PFIXED_INFO Info;
-    ULONG Size = 0;
+    DWORD HostLength = ARRAYSIZE(Host), DomainLength = ARRAYSIZE(Domain);
     SIZE_T Length = wcslen(Name);
     WCHAR Query[DNS_MAX_NAME_BUFFER_LENGTH];
-    BOOL Found = FALSE;
 
     if (!Length || Length >= ARRAYSIZE(Query))
         return FALSE;
@@ -446,22 +486,13 @@ IsLocalHostName(LPCWSTR Name)
     if (Query[Length - 1] == L'.')
         Query[Length - 1] = UNICODE_NULL;
 
-    if (GetNetworkParams(NULL, &Size) != ERROR_BUFFER_OVERFLOW)
+    if (!GetComputerNameExW(ComputerNameDnsHostname, Host, &HostLength))
         return FALSE;
-    Info = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size);
-    if (!Info)
+    if (!_wcsicmp(Query, Host))
+        return TRUE;
+    if (!GetComputerNameExW(ComputerNameDnsDomain, Domain, &DomainLength) || !Domain[0])
         return FALSE;
-    if (GetNetworkParams(Info, &Size) == ERROR_SUCCESS)
-    {
-        MultiByteToWideChar(CP_ACP, 0, Info->HostName, -1, Host, ARRAYSIZE(Host));
-        MultiByteToWideChar(CP_ACP, 0, Info->DomainName, -1, Domain, ARRAYSIZE(Domain));
-        Found = !_wcsicmp(Query, Host);
-        if (!Found && Domain[0] &&
-            SUCCEEDED(StringCchPrintfW(Full, ARRAYSIZE(Full), L"%s.%s", Host, Domain)))
-            Found = !_wcsicmp(Query, Full);
-    }
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Info);
-    return Found;
+    return SUCCEEDED(StringCchPrintfW(Full, ARRAYSIZE(Full), L"%s.%s", Host, Domain)) && !_wcsicmp(Query, Full);
 }
 
 static
@@ -497,15 +528,111 @@ AppendAddressRecord(LPCWSTR Name, WORD Type, const VOID *Address, PDNS_RECORD **
     return TRUE;
 }
 
+typedef struct _LOCAL_INTERFACE
+{
+    NET_LUID Luid;
+    ULONG Metric;
+    ULONG Order;
+} LOCAL_INTERFACE, *PLOCAL_INTERFACE;
+
+static
+int
+__cdecl
+CompareLocalInterfaces(const void *Left, const void *Right)
+{
+    const LOCAL_INTERFACE *A = Left, *B = Right;
+
+    if (A->Metric != B->Metric)
+        return A->Metric < B->Metric ? -1 : 1;
+    return A->Order < B->Order ? -1 : A->Order > B->Order;
+}
+
+static
+ULONG
+InterfaceMetric(PMIB_IPINTERFACE_TABLE Table, const NET_LUID *Luid)
+{
+    ULONG i;
+
+    for (i = 0; Table && i < Table->NumEntries; i++)
+    {
+        if (Table->Table[i].InterfaceLuid.Value == Luid->Value)
+            return Table->Table[i].Metric;
+    }
+    return 0;
+}
+
+static
+BOOL
+IsLocalAddress(const MIB_UNICASTIPADDRESS_ROW *Row, const NET_LUID *Luid, ADDRESS_FAMILY Family)
+{
+    return Row->InterfaceLuid.Value == Luid->Value && Row->Address.si_family == Family &&
+           (Row->DadState == IpDadStatePreferred || Row->DadState == IpDadStateDeprecated);
+}
+
+static
+LPCWSTR
+FindLoopbackReverseName(LPCWSTR Name)
+{
+    static const LPCWSTR Names[] =
+    {
+        L"1.0.0.127.in-addr.arpa.",
+        L"1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa."
+    };
+    SIZE_T Length = wcslen(Name);
+    ULONG Index;
+
+    if (Length && Name[Length - 1] == L'.')
+        Length--;
+    for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+    {
+        if (Length == wcslen(Names[Index]) - 1 && !_wcsnicmp(Name, Names[Index], Length))
+            return Names[Index];
+    }
+    return NULL;
+}
+
+static
+DNS_STATUS
+QueryLoopbackPointer(LPCWSTR Name, PDNS_RECORD *Result)
+{
+    WCHAR Host[MAX_HOSTNAME_LEN + 1];
+    DWORD HostLength = ARRAYSIZE(Host);
+    PDNS_RECORD Record;
+
+    ASSERT(*Result == NULL);
+    if (!GetComputerNameExW(ComputerNameDnsHostname, Host, &HostLength))
+        return GetLastError();
+    Record = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(DNS_RECORD));
+    if (!Record)
+        return ERROR_OUTOFMEMORY;
+    Record->wType = DNS_TYPE_PTR;
+    Record->wDataLength = sizeof(DNS_PTR_DATAW);
+    Record->Flags.S.Section = DnsSectionQuestion;
+    Record->Flags.S.CharSet = DnsCharSetUnicode;
+    Record->dwTtl = 1200;
+    Record->pName = (LPSTR)xstrsave(Name);
+    Record->Data.PTR.pNameHost = (LPSTR)xstrsave(Host);
+    if (!Record->pName || !Record->Data.PTR.pNameHost)
+    {
+        DnsIntFreeRecordList(Record);
+        return ERROR_OUTOFMEMORY;
+    }
+    *Result = Record;
+    return ERROR_SUCCESS;
+}
+
 static
 DNS_STATUS
 QueryLocalName(LPCWSTR Name, WORD Type, PDNS_RECORD *Result)
 {
     static const IN6_ADDR Loopback6 = {{IN6ADDR_LOOPBACK_INIT}};
     PDNS_RECORD *Tail = Result;
-    PIP_ADAPTER_ADDRESSES List, Adapter;
-    ULONG Size = 16384;
-    DWORD Error;
+    PMIB_IF_TABLE2 Interfaces = NULL;
+    PMIB_UNICASTIPADDRESS_TABLE Addresses = NULL;
+    PMIB_IPINTERFACE_TABLE Metrics4 = NULL, Metrics6 = NULL;
+    PLOCAL_INTERFACE Up = NULL;
+    ULONG Count = 0, i, j;
+    ADDRESS_FAMILY Family;
     IP4_ADDRESS Loopback4 = htonl(INADDR_LOOPBACK);
 
     if (!Name[0])
@@ -532,45 +659,79 @@ QueryLocalName(LPCWSTR Name, WORD Type, PDNS_RECORD *Result)
         return DNS_INFO_NO_RECORDS;
     }
 
+    if (Type == DNS_TYPE_PTR)
+    {
+        Name = FindLoopbackReverseName(Name);
+        return Name ? QueryLoopbackPointer(Name, Result) : ERROR_FILE_NOT_FOUND;
+    }
+
     if ((Type != DNS_TYPE_A && Type != DNS_TYPE_AAAA) || !IsLocalHostName(Name))
         return ERROR_FILE_NOT_FOUND;
 
-    for (;;)
+    Family = Type == DNS_TYPE_A ? AF_INET : AF_INET6;
+    if (GetIfTable2(&Interfaces) == NO_ERROR && GetUnicastIpAddressTable(Family, &Addresses) == NO_ERROR)
     {
-        List = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size);
-        if (!List)
-            return ERROR_OUTOFMEMORY;
-        Error = GetAdaptersAddresses(Type == DNS_TYPE_A ? AF_INET : AF_INET6,
-                                     GAA_FLAG_SKIP_FRIENDLY_NAME | GAA_FLAG_SKIP_DNS_SERVER |
-                                     GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST,
-                                     NULL, List, &Size);
-        if (Error != ERROR_BUFFER_OVERFLOW)
-            break;
-        RtlFreeHeap(RtlGetProcessHeap(), 0, List);
-    }
-
-    if (Error == ERROR_SUCCESS)
-    {
-        for (Adapter = List; Adapter; Adapter = Adapter->Next)
+        Up = RtlAllocateHeap(RtlGetProcessHeap(), 0, max(Interfaces->NumEntries, 1) * sizeof(*Up));
+        if (!Up)
         {
-            PIP_ADAPTER_UNICAST_ADDRESS Unicast;
+            FreeMibTable(Addresses);
+            FreeMibTable(Interfaces);
+            return ERROR_OUTOFMEMORY;
+        }
+        for (i = 0; i < Interfaces->NumEntries; i++)
+        {
+            const MIB_IF_ROW2 *Row = &Interfaces->Table[i];
 
-            if (Adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK || Adapter->OperStatus != IfOperStatusUp)
+            if (Row->Type == IF_TYPE_SOFTWARE_LOOPBACK || Row->OperStatus != IfOperStatusUp)
                 continue;
-            for (Unicast = Adapter->FirstUnicastAddress; Unicast; Unicast = Unicast->Next)
+            for (j = 0; j < Addresses->NumEntries; j++)
             {
-                const SOCKADDR *Address = Unicast->Address.lpSockaddr;
+                if (IsLocalAddress(&Addresses->Table[j], &Row->InterfaceLuid, Family))
+                    break;
+            }
+            if (j == Addresses->NumEntries)
+                continue;
+            Up[Count].Luid = Row->InterfaceLuid;
+            Up[Count].Metric = 0;
+            Up[Count].Order = i;
+            Count++;
+        }
+        if (Count > 1)
+        {
+            if (GetIpInterfaceTable(AF_INET, &Metrics4) != NO_ERROR)
+                Metrics4 = NULL;
+            if (GetIpInterfaceTable(AF_INET6, &Metrics6) != NO_ERROR)
+                Metrics6 = NULL;
+            for (i = 0; i < Count; i++)
+                Up[i].Metric = min(InterfaceMetric(Metrics4, &Up[i].Luid), InterfaceMetric(Metrics6, &Up[i].Luid));
+            qsort(Up, Count, sizeof(*Up), CompareLocalInterfaces);
+        }
 
-                if (Unicast->DadState != IpDadStatePreferred && Unicast->DadState != IpDadStateDeprecated)
+        for (i = 0; i < Count; i++)
+        {
+            for (j = 0; j < Addresses->NumEntries; j++)
+            {
+                const MIB_UNICASTIPADDRESS_ROW *Row = &Addresses->Table[j];
+
+                if (!IsLocalAddress(Row, &Up[i].Luid, Family))
                     continue;
-                if (Type == DNS_TYPE_A && Address->sa_family == AF_INET)
-                    AppendAddressRecord(Name, Type, &((const SOCKADDR_IN *)Address)->sin_addr, &Tail, 0, DnsSectionAnswer);
-                else if (Type == DNS_TYPE_AAAA && Address->sa_family == AF_INET6)
-                    AppendAddressRecord(Name, Type, &((const SOCKADDR_IN6 *)Address)->sin6_addr, &Tail, 0, DnsSectionAnswer);
+                if (Family == AF_INET)
+                    AppendAddressRecord(Name, Type, &Row->Address.Ipv4.sin_addr, &Tail, 0, DnsSectionAnswer);
+                else
+                    AppendAddressRecord(Name, Type, &Row->Address.Ipv6.sin6_addr, &Tail, 0, DnsSectionAnswer);
             }
         }
     }
-    RtlFreeHeap(RtlGetProcessHeap(), 0, List);
+    if (Metrics6)
+        FreeMibTable(Metrics6);
+    if (Metrics4)
+        FreeMibTable(Metrics4);
+    if (Addresses)
+        FreeMibTable(Addresses);
+    if (Interfaces)
+        FreeMibTable(Interfaces);
+    if (Up)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Up);
 
     if (!*Result)
     {

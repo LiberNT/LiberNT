@@ -98,6 +98,18 @@ LdrpInitializeNode(PLDR_DATA_TABLE_ENTRY Entry)
 }
 
 VOID
+LdrpFreePendingImports(PLDR_DATA_TABLE_ENTRY LdrEntry)
+{
+    PLDRP_PENDING_IMPORT Pending;
+
+    while ((Pending = *LdrpPendingImports(LdrEntry)) != NULL)
+    {
+        *LdrpPendingImports(LdrEntry) = Pending->Next;
+        RtlFreeHeap(LdrpHeap, 0, Pending);
+    }
+}
+
+VOID
 LdrpDestroyNode(PLDR_DATA_TABLE_ENTRY Entry)
 {
     PLDR_DDAG_NODE Node = Entry->DdagNode;
@@ -196,10 +208,12 @@ LdrpAdjustReference(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Release, BOOLEAN AllowL
 }
 
 BOOLEAN
-LdrpReferenceModule(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin)
+LdrpReferenceModuleLocked(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin)
 {
     BOOLEAN Live;
-    RtlAcquireSRWLockExclusive(&LdrpModuleDatatableLock);
+
+    ASSERT(Entry != NULL);
+    ASSERT(LdrpModuleDatatableLock.Ptr != NULL);
     Live = Entry->DdagNode->State >= LdrModulesMapping;
     if (Live && Entry->DdagNode->LoadCount != MAXULONG)
     {
@@ -214,6 +228,16 @@ LdrpReferenceModule(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin)
         else
             ++Entry->DdagNode->LoadCount;
     }
+    return Live;
+}
+
+BOOLEAN
+LdrpReferenceModule(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin)
+{
+    BOOLEAN Live;
+
+    RtlAcquireSRWLockExclusive(&LdrpModuleDatatableLock);
+    Live = LdrpReferenceModuleLocked(Entry, Pin);
     RtlReleaseSRWLockExclusive(&LdrpModuleDatatableLock);
     return Live;
 }
@@ -291,7 +315,7 @@ LdrpAddDependency(PLDR_DATA_TABLE_ENTRY OwnerEntry, PLDR_DATA_TABLE_ENTRY Target
     PLDR_DDAG_NODE Owner, Target;
     PLDR_DEPENDENCY_RECORD Edge;
     BOOLEAN Transfer = Reason != LoadReasonStaticDependency;
-    BOOLEAN StaticTarget;
+    BOOLEAN StaticTarget, Linked;
     NTSTATUS Status = STATUS_SUCCESS;
 
     RtlAcquireSRWLockExclusive(&LdrpModuleDatatableLock);
@@ -299,9 +323,29 @@ LdrpAddDependency(PLDR_DATA_TABLE_ENTRY OwnerEntry, PLDR_DATA_TABLE_ENTRY Target
     Target = TargetEntry->DdagNode;
     StaticTarget = TargetEntry->ProcessStaticImport && !OwnerEntry->ProcessStaticImport &&
                    OwnerEntry->DllBase != NtCurrentPeb()->ImageBaseAddress;
-    if (Target->LoadCount == MAXULONG || StaticTarget || LdrpNodesLinked(Owner, Target))
+    Linked = LdrpNodesLinked(Owner, Target);
+    if (Target->LoadCount == MAXULONG || StaticTarget || Linked)
     {
-        if (Transfer) LdrpReleaseNode(Target);
+        if (Transfer)
+        {
+            LdrpReleaseNode(Target);
+        }
+        else if (!Linked && LdrpIsInitializationPending(TargetEntry))
+        {
+            PLDRP_PENDING_IMPORT Pending = RtlAllocateHeap(LdrpHeap, 0, sizeof(*Pending));
+
+            ASSERT(LdrpInLdrInit || LdrpOwnsLoaderLock());
+            if (!Pending)
+            {
+                Status = STATUS_NO_MEMORY;
+            }
+            else
+            {
+                Pending->Target = TargetEntry;
+                Pending->Next = *LdrpPendingImports(OwnerEntry);
+                *LdrpPendingImports(OwnerEntry) = Pending;
+            }
+        }
     }
     else
     {

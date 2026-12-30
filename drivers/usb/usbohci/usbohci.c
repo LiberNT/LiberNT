@@ -139,6 +139,7 @@ OHCI_InsertEndpointInSchedule(IN POHCI_ENDPOINT OhciEndpoint)
         else if (HeadED->Type == OHCI_STATIC_ED_TYPE_INTERRUPT)
         {
             ED->HwED.NextED = *HeadED->pNextED;
+            KeMemoryBarrier();
             *HeadED->pNextED = ED->PhysicalAddress;
         }
         else
@@ -155,7 +156,8 @@ OHCI_InsertEndpointInSchedule(IN POHCI_ENDPOINT OhciEndpoint)
 
         InsertTailList(HeadLink, &ED->HcdEDLink);
 
-        ED->HwED.NextED = 0;
+        ED->HwED.NextED = PrevED->HwED.NextED;
+        KeMemoryBarrier();
         PrevED->HwED.NextED = ED->PhysicalAddress;
     }
 }
@@ -1758,7 +1760,8 @@ OHCI_AbortTransfer(IN PVOID ohciExtension,
             LastTD = TD;
         }
 
-        for (; TD->OhciTransfer == OhciTransfer; TD = TD->NextTDVa)
+        /* Without a TD there is nothing left to take off the endpoint */
+        for (; TD && TD->OhciTransfer == OhciTransfer; TD = TD->NextTDVa)
         {
             if (TD == OhciEndpoint->HcdTailP)
                 break;
@@ -1769,7 +1772,7 @@ OHCI_AbortTransfer(IN PVOID ohciExtension,
                 OHCI_ProcessDoneTD(OhciExtension, TD, FALSE);
         }
 
-        if (LastTD)
+        if (TD && LastTD)
         {
             LastTD->OhciTransfer->NextTD = TD;
             LastTD->NextTDVa = TD;
@@ -1998,8 +2001,8 @@ OHCI_PollAsyncEndpoint(IN POHCI_EXTENSION OhciExtension,
 
                             do
                             {
-                                transfer = transfer->NextTD->OhciTransfer;
                                 NextTD = transfer->NextTD;
+                                transfer = NextTD->OhciTransfer;
                             }
                             while (transfer && TransferNumber ==
                                    transfer->TransferParameters->TransferCounter);

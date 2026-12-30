@@ -43,6 +43,7 @@ START_TEST(va_bits)
     }
     ok(va.MaxGPUVirtualAddressBitsPerProcess >= va.MaxGPUVirtualAddressBitsPerResource, "resource %u, process %u\n",
        va.MaxGPUVirtualAddressBitsPerResource, va.MaxGPUVirtualAddressBitsPerProcess);
+    ok(va.MaxGPUVirtualAddressBitsPerResource >= 31, "a resource has %u address bits\n", va.MaxGPUVirtualAddressBitsPerResource);
     if (SUCCEEDED(ID3D11Device_QueryInterface(device, &IID_IDXGIDevice, (void **)&dxgi_device))
             && SUCCEEDED(IDXGIDevice_GetAdapter(dxgi_device, &adapter)) && SUCCEEDED(IDXGIAdapter_GetDesc(adapter, &desc)))
     {

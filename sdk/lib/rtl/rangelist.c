@@ -651,6 +651,47 @@ RtlInvertRangeList(OUT PRTL_RANGE_LIST InvertedRangeList,
 }
 
 
+NTSTATUS
+NTAPI
+RtlInvertRangeListEx(
+    _Out_ PRTL_RANGE_LIST InvertedRangeList,
+    _In_ PRTL_RANGE_LIST RangeList,
+    _In_ UCHAR Attributes,
+    _In_opt_ PVOID UserData,
+    _In_opt_ PVOID Owner)
+{
+    PRTL_RANGE_ENTRY Current;
+    PLIST_ENTRY Entry;
+    ULONGLONG Start = 0;
+    BOOLEAN Wrapped = FALSE;
+    NTSTATUS Status;
+
+    if (RangeList->Count == 0)
+        return RtlAddRange(InvertedRangeList, 0, (ULONGLONG)-1, Attributes, 0, UserData, Owner);
+
+    for (Entry = RangeList->ListHead.Flink; Entry != &RangeList->ListHead; Entry = Entry->Flink)
+    {
+        Current = CONTAINING_RECORD(Entry, RTL_RANGE_ENTRY, Entry);
+
+        if (Current->Range.Start > Start)
+        {
+            Status = RtlAddRange(InvertedRangeList, Start, Current->Range.Start - 1, Attributes, 0, UserData, Owner);
+            if (!NT_SUCCESS(Status))
+                return Status;
+        }
+
+        Start = Current->Range.End + 1;
+        Wrapped = (Start == 0);
+    }
+
+    if (Wrapped)
+        return STATUS_SUCCESS;
+
+    Status = RtlAddRange(InvertedRangeList, Start, (ULONGLONG)-1, Attributes, 0, UserData, Owner);
+    return NT_SUCCESS(Status) ? STATUS_SUCCESS : Status;
+}
+
+
 /**********************************************************************
  * NAME							EXPORTED
  * 	RtlIsRangeAvailable

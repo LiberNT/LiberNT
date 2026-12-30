@@ -261,6 +261,33 @@ DkFlush(
     return Device->Memory || FwFlushBlocks(Device->Firmware);
 }
 
+BOOLEAN
+DkOpenPartition(
+    _In_ PDK_DEVICE Disk,
+    _In_ ULONGLONG Offset,
+    _In_ ULONGLONG Length,
+    _In_ ULONG Number,
+    _Out_ PDK_DEVICE Partition)
+{
+    DK_DEVICE Found = *Disk;
+    UCHAR Last;
+
+    ASSERT(Length != 0);
+    Found.Offset = Offset;
+    Found.Length = Length;
+    Found.PartitionNumber = Number;
+
+    /* A BIOS can report whole cylinders only: a partition may end past the size of the disk if its last block reads */
+    if ((Offset > Disk->Length || Length > Disk->Length - Offset) &&
+        !DkRead(&Found, Length - 1, sizeof(Last), &Last))
+    {
+        return FALSE;
+    }
+
+    *Partition = Found;
+    return TRUE;
+}
+
 static
 BOOLEAN
 DkFindMbrPartition(
@@ -293,14 +320,7 @@ DkFindMbrPartition(
             continue;
 
         Length = (ULONGLONG)LeUlong(Entry + DK_MBR_LENGTH_OFFSET) * Disk->BlockSize;
-        if (Length == 0 || Offset > Disk->Length || Length > Disk->Length - Offset)
-            return FALSE;
-
-        *Partition = *Disk;
-        Partition->Offset = Offset;
-        Partition->Length = Length;
-        Partition->PartitionNumber = Number;
-        return TRUE;
+        return Length != 0 && DkOpenPartition(Disk, Offset, Length, Number, Partition);
     }
 
     return FALSE;

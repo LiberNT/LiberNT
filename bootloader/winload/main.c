@@ -143,6 +143,9 @@ OslSelectEntry(VOID)
         else if (i - Start == RTL_NUMBER_OF(BM_UNDO_UPDATE_OPTION) - 1 &&
                  _wcsnicmp(&Options[Start], BM_UNDO_UPDATE_OPTION, i - Start) == 0)
             OslStartup.UndoUpdate = TRUE;
+        else if (i - Start == RTL_NUMBER_OF(BM_LAST_START_FAILED_OPTION) - 1 &&
+                 _wcsnicmp(&Options[Start], BM_LAST_START_FAILED_OPTION, i - Start) == 0)
+            OslStartup.LastStartFailed = TRUE;
     }
 
     if (StorePath[0] != UNICODE_NULL)
@@ -162,6 +165,7 @@ OslSelectEntry(VOID)
         if (BcdOpenObject(Id, &OslEntries[0].Object) &&
             OslEntries[0].Object.Type == BCD_OBJECT_OSLOADER)
         {
+            RtlStringCchCopyW(OslEntries[0].Id, RTL_NUMBER_OF(OslEntries[0].Id), Id);
             OslEntries[0].EditedOptions = Override;
             return &OslEntries[0];
         }
@@ -332,7 +336,7 @@ OslLoadDebugTransport(
     _In_ PCSTR Directory,
     _In_ BOOLEAN Network)
 {
-    PCSTR FileName = Network ? OSL_NETWORK_DEBUG_FILE : "kdserial.dll";
+    PCSTR FileName = Network ? OSL_NETWORK_DEBUG_FILE : OSL_DEBUG_MODULE;
     PKLDR_DATA_TABLE_ENTRY Entry;
     ULONG i;
 
@@ -376,11 +380,12 @@ OslLoadCoreImage(
     _In_ PCSTR ModuleName,
     _In_ TYPE_OF_MEMORY MemoryType)
 {
-    CHAR Path[OSL_PATH_CHARS];
+    CHAR Path[OSL_PATH_CHARS], FullName[OSL_PATH_CHARS];
     PKLDR_DATA_TABLE_ENTRY Entry;
     PVOID Base;
 
-    if (!NT_SUCCESS(RtlStringCbPrintfA(Path, sizeof(Path), "%s%ws", Directory, FileName)))
+    if (!NT_SUCCESS(RtlStringCbPrintfA(Path, sizeof(Path), "%s%ws", Directory, FileName)) ||
+        !PeGetSystemPath(Path, FullName, sizeof(FullName)))
         return NULL;
 
     Base = PeLoadImage(Device, Path, MemoryType);
@@ -392,7 +397,7 @@ OslLoadCoreImage(
 
     if (!PeLdrAllocateDataTableEntry(&LoaderBlock->LoadOrderListHead,
                                      ModuleName,
-                                     ModuleName,
+                                     FullName,
                                      PaToVa(Base),
                                      &Entry))
     {
@@ -401,6 +406,16 @@ OslLoadCoreImage(
 
     PeInitializeSecurityCookie(Entry);
     return Entry;
+}
+
+static
+BOOLEAN
+OslUsesFrameBufferVideo(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    ASSERT(LoaderBlock != NULL);
+
+    return (FrameBufferData != NULL) || (LoaderBlock->FirmwareInformation.FirmwareTypeEfi != 0);
 }
 
 static
@@ -419,6 +434,7 @@ OslMain(VOID)
     PBM_ENTRY Entry;
     KD_BOOT_DEBUGGER Debugger;
     DK_DEVICE OsDevice;
+    UNICODE_STRING EntryId;
     SIZE_T Length;
 
     OslTrace("OS loader: selecting the boot entry");
@@ -477,6 +493,8 @@ OslMain(VOID)
 
     OslTrace("OS loader: system root %s, options %s", SystemRoot, Debugger == KdBootWinDbgNet ? "(KDNET)" : Options);
 
+    FwPrepareNetworkAdapters();
+
     if (OslParameters.OsDevice.Ramdisk)
     {
 #if DBG
@@ -486,6 +504,8 @@ OslMain(VOID)
                                    OslGetOption(Options, OSL_DOWNLOAD_ADDRESS_OPTION, Address, sizeof(Address))
                                        ? Address : NULL,
                                    TRUE,
+                                   NULL,
+                                   NULL,
                                    &ImageSize);
         }
 #endif
@@ -538,6 +558,10 @@ OslMain(VOID)
         return;
     }
 
+    RtlInitUnicodeString(&EntryId, Entry->Id);
+    if (!NT_SUCCESS(RtlGUIDFromString(&EntryId, &LoaderBlock->Extension->BootIdentifier)))
+        OslTrace("OS loader: the boot entry %ls has no GUID identifier", Entry->Id);
+
     LoaderBlock->ConfigurationRoot = OslBuildConfigurationTree(LoaderBlock);
 
     OslTrace("OS loader: loading the SYSTEM hive");
@@ -570,7 +594,7 @@ OslMain(VOID)
         OslLoadDebugTransport(LoaderBlock, &OsDevice, Directory, TRUE);
 
     if (!Hal ||
-        (FrameBufferData &&
+        (OslUsesFrameBufferVideo(LoaderBlock) &&
          !PeLoadModule(&LoaderBlock->LoadOrderListHead,
                        &OsDevice,
                        Directory,

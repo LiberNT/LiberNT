@@ -105,11 +105,19 @@ TestC(void)
     Check(ABC, ABD, 3, -1, -1, 0);
     Check(PairX, PairY, 1, 0, 0, 0);
     Check(PairX, PairY, 2, 0, 0, 0);
+#ifdef _M_IX86
+    Check(A, AA, 1, 'a' - 'A', 0, 0);
+    Check(Hyphen, AB, 3, -53, -1, 0);
+    Check(Invalid, Invalid, 1, 0, 0, 0);
+    Check(Invalid, A, 1, 33, 1, 0);
+    Check(Dangling, A, 2, 130, 1, 0);
+#else
     Check(A, AA, 1, 1, 0, 0);
     Check(Hyphen, AB, 3, -1, -53, 0);
     Check(Invalid, Invalid, 1, 0, 0, 0);
     Check(Invalid, A, 1, 1, 33, 0);
     Check(Dangling, A, 2, 1, 130, 0);
+#endif
     Check(FullUpper, FullLower, 1, 0, 0, 0);
 }
 

@@ -88,6 +88,14 @@ static void test_SetupDiInstallClassExA(void)
     ok(!ret, "Expected failure\n");
     ok(GetLastError() == ERROR_SECTION_NOT_FOUND,
        "Expected ERROR_SECTION_NOT_FOUND, got %08x\n", (int)GetLastError());
+    del = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Class\\{3B409830-5F9D-432A-ABF5-7D2E4E102467}",
+                        0, KEY_QUERY_VALUE, &RegHandle);
+    ok(del == ERROR_FILE_NOT_FOUND, "Expected no class key, got %lu\n", del);
+    if (del == ERROR_SUCCESS)
+    {
+        RegCloseKey(RegHandle);
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Class\\{3B409830-5F9D-432A-ABF5-7D2E4E102467}");
+    }
     DeleteFileA(inffile);
 
     /* [Version]Signature+Class+ClassGUID;[ClassInstall32.NT]Empty */

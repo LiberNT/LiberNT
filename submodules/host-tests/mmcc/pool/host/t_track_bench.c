@@ -168,6 +168,33 @@ TestTrack(void)
     CHECK(PoolTagQuery(&Tracker, POOL_TAG_OVERFLOW, &One));
     CHECK(One.Allocations[0] == 101);
 
+    PoolTagTrackerInitialize(&Tracker);
+    CHECK(PoolTagTrackerAddTable(&Tracker, &Tables[0]));
+    CHECK(PoolTagTrackerAddTable(&Tracker, &Tables[1]));
+    PoolHostProcessor = 0;
+    PoolTagCharge(&Tracker, POOL_TAG_OVERFLOW, 1, 32);
+    PoolHostProcessor = 1;
+    PoolTagRelease(&Tracker, POOL_TAG_OVERFLOW, 1, 32);
+    PoolHostProcessor = 0;
+    CHECK(PoolTagQuery(&Tracker, POOL_TAG_OVERFLOW, &One));
+    CHECK(One.Allocations[1] == 1);
+    CHECK(One.Frees[1] == 1);
+    CHECK(One.Bytes[1] == 0);
+
+    PoolTagTrackerInitialize(&Tracker);
+    CHECK(PoolTagTrackerAddTable(&Tracker, &Tables[0]));
+    CHECK(PoolTagTrackerAddTable(&Tracker, &Tables[1]));
+    PoolHostProcessor = 1;
+    PoolTagRelease(&Tracker, POOL_TAG_OVERFLOW, 0, 16);
+    PoolHostProcessor = 0;
+    PoolTagCharge(&Tracker, POOL_TAG_OVERFLOW, 0, 16);
+    Count = PoolTagSnapshot(&Tracker, Usage, POOL_TAG_TABLE_ENTRIES);
+    CHECK(Count == 1);
+    CHECK(Usage[0].Tag == POOL_TAG_OVERFLOW);
+    CHECK(Usage[0].Allocations[0] == 1);
+    CHECK(Usage[0].Frees[0] == 1);
+    CHECK(Usage[0].Bytes[0] == 0);
+
     free(Tables);
 }
 

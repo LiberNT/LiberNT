@@ -144,6 +144,11 @@ TestTinyFreeChargesItsBlock(VOID)
     ULONG Cycle, First;
 
     /* A 4-byte request counts in the smallest size class, its 32-byte block is released from the next one */
+    if (sizeof(PVOID) != sizeof(ULONG64))
+    {
+        skip("With 8-byte heap granularity a 4-byte request and its block share one size class\n");
+        return;
+    }
     Heap = HeapCreate(0, 0, 0);
     ok(Heap != NULL, "HeapCreate failed: %lu\n", GetLastError());
     if (!Heap)

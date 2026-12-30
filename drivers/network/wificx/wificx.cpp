@@ -46,7 +46,7 @@ typedef struct _WX_TASK
 {
     LIST_ENTRY Link;
     UINT32 TransactionId;
-    UINT16 MessageId;
+    UINT16 CompletionId;
     NDIS_STATUS Status;
     KEVENT Done;
 } WX_TASK;
@@ -298,7 +298,7 @@ WxSendCommand(
     _In_ UINT16 PortId,
     _In_reads_bytes_(TlvLength) const UCHAR *Tlvs,
     _In_ ULONG TlvLength,
-    _In_ BOOLEAN Task)
+    _In_ UINT16 CompletionId)
 {
     WDF_OBJECT_ATTRIBUTES Attributes;
     WDI_MESSAGE_HEADER *Header;
@@ -310,6 +310,9 @@ WxSendCommand(
     PUCHAR Buffer;
     NTSTATUS Status;
     KIRQL OldIrql;
+
+    NT_ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    NT_ASSERT(CompletionId != MessageId);
 
     if (Dev->Config.SendCommand == NULL)
         return STATUS_INVALID_DEVICE_STATE;
@@ -343,10 +346,10 @@ WxSendCommand(
     Request->Status = STATUS_PENDING;
     KeInitializeEvent(&Request->Done, NotificationEvent, FALSE);
 
-    if (Task)
+    if (CompletionId != 0)
     {
         TaskEntry.TransactionId = Header->TransactionId;
-        TaskEntry.MessageId = MessageId;
+        TaskEntry.CompletionId = CompletionId;
         TaskEntry.Status = NDIS_STATUS_PENDING;
         KeInitializeEvent(&TaskEntry.Done, NotificationEvent, FALSE);
         KeAcquireSpinLock(&Dev->TaskLock, &OldIrql);
@@ -370,7 +373,7 @@ WxSendCommand(
             Status = NdisConvertNdisStatusToNtStatus(((WDI_MESSAGE_HEADER *)Request->Buffer)->Status);
     }
 
-    if (Task && NT_SUCCESS(Status))
+    if (CompletionId != 0 && NT_SUCCESS(Status))
     {
         Timeout.QuadPart = -(LONGLONG)WX_TASK_TIMEOUT_MS * 10000;
         if (KeWaitForSingleObject(&TaskEntry.Done, Executive, KernelMode, FALSE, &Timeout) == STATUS_TIMEOUT)
@@ -384,7 +387,7 @@ WxSendCommand(
         }
     }
 
-    if (Task)
+    if (CompletionId != 0)
     {
         KeAcquireSpinLock(&Dev->TaskLock, &OldIrql);
         RemoveEntryList(&TaskEntry.Link);
@@ -679,13 +682,13 @@ WxInitializeAdapterState(
     WxTlvAppend(Tlvs, sizeof(Tlvs), &Length, WDI_TLV_LINK_QUALITY_BAR_MAP, BarMap, sizeof(BarMap));
     if (Dev->Config.WdiVersion >= WDI_VERSION_1_0_10)
         WxTlvAppend(Tlvs, sizeof(Tlvs), &Length, WDI_TLV_PLDR_SUPPORT, &PldrSupport, sizeof(PldrSupport));
-    Status = WxSendCommand(Dev, WDI_SET_ADAPTER_CONFIGURATION, WDI_PORT_ID_ADAPTER, Tlvs, Length, FALSE);
+    Status = WxSendCommand(Dev, WDI_SET_ADAPTER_CONFIGURATION, WDI_PORT_ID_ADAPTER, Tlvs, Length, 0);
     if (!NT_SUCCESS(Status))
         return Status;
 
     Length = 0;
     WxTlvAppend(Tlvs, sizeof(Tlvs), &Length, WDI_TLV_RADIO_STATE_PARAMETERS, &RadioOn, sizeof(RadioOn));
-    return WxSendCommand(Dev, WDI_TASK_SET_RADIO_STATE, WDI_PORT_ID_ADAPTER, Tlvs, Length, TRUE);
+    return WxSendCommand(Dev, WDI_TASK_SET_RADIO_STATE, WDI_PORT_ID_ADAPTER, Tlvs, Length, WDI_INDICATION_SET_RADIO_STATE_COMPLETE);
 }
 
 static
@@ -734,6 +737,7 @@ WxEvtPostD0EntryPostHardwareEnabled(
     ((PFN_NETADAPTEREXTENSIONINITSETOIDREQUESTPREPROCESSCALLBACK)
         NetFunctions[NetAdapterExtensionInitSetOidRequestPreprocessCallbackTableIndex])(
         NetDriverGlobals, ExtensionInit, WxPreprocessOid);
+    NT_ASSERT(ReadPointerAcquire(&Dev->Engine) == NULL);
     ExReInitializeRundownProtection(&Dev->EngineRundown);
     Dev->EngineFailed = FALSE;
 
@@ -742,6 +746,8 @@ WxEvtPostD0EntryPostHardwareEnabled(
     Status = Dev->Config.CreateAdapter(Device, AdapterInit);
     Dev->CreatingAdapterInit = NULL;
     NetAdapterInitFree(AdapterInit);
+    if (Dev->StationAdapter == NULL)
+        ExWaitForRundownProtectionRelease(&Dev->EngineRundown);
     if (!NT_SUCCESS(Status))
     {
         DbgPrint("WifiCx: EvtWifiDeviceCreateAdapter failed 0x%08lx\n", Status);
@@ -754,7 +760,14 @@ WxEvtPostD0EntryPostHardwareEnabled(
         return STATUS_INVALID_DEVICE_STATE;
     }
 
-    return WxInitializeAdapterState(Dev);
+    Status = WxInitializeAdapterState(Dev);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = NetAdapterStart(Dev->StationAdapter);
+    if (!NT_SUCCESS(Status))
+        DbgPrint("WifiCx: NetAdapterStart failed 0x%08lx\n", Status);
+    return Status;
 }
 
 static
@@ -963,6 +976,7 @@ WxDeviceInitialize(
     InitializeListHead(&Dev->Tasks);
     ExInitializeFastMutex(&Dev->EngineMutex);
     ExInitializeRundownProtection(&Dev->EngineRundown);
+    ExWaitForRundownProtectionRelease(&Dev->EngineRundown);
     return STATUS_SUCCESS;
 }
 
@@ -1001,7 +1015,7 @@ WxDeviceReceiveIndication(
         {
             WX_TASK *Task = CONTAINING_RECORD(Entry, WX_TASK, Link);
 
-            if (Task->TransactionId == Header->TransactionId && Task->MessageId == MessageId)
+            if (Task->TransactionId == Header->TransactionId && Task->CompletionId == MessageId)
             {
                 Task->Status = Header->Status;
                 KeSetEvent(&Task->Done, IO_NO_INCREMENT, FALSE);

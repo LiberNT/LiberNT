@@ -97,7 +97,15 @@ PspAffinityToCpuSetIds(
 
     if (Length < *ReturnLength) return STATUS_BUFFER_TOO_SMALL;
 
-    RtlCopyMemory(Buffer, Ids, *ReturnLength);
+    _SEH2_TRY
+    {
+        RtlCopyMemory(Buffer, Ids, *ReturnLength);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
     return STATUS_SUCCESS;
 }
 

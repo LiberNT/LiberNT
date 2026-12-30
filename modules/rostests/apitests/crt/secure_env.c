@@ -22,12 +22,12 @@ static void fillw(wchar_t *d) { memset(d, 0x55, 16 * sizeof(*d)); }
 static void putres(const char *n, int got, int err, int ret)
 {
     ok(got == ret, "%s ret=%d expected=%d\n", n, got, ret);
-    ok(err == ret, "%s errno=%d expected=%d\n", n, err, ret);
+    ok(err == (ret == 0 ? 7 : ret), "%s errno=%d expected=%d\n", n, err, ret == 0 ? 7 : ret);
 }
 static void getres8(const char *n, int got, int err, int ret, size_t len, size_t explen, const char *d, const char *exp)
 {
     ok(got == ret, "%s ret=%d expected=%d\n", n, got, ret);
-    ok(err == (ret == ERANGE ? 0 : ret), "%s errno=%d expected=%d\n", n, err, ret == ERANGE ? 0 : ret);
+    ok(err == (ret == EINVAL ? EINVAL : 7), "%s errno=%d expected=%d\n", n, err, ret == EINVAL ? EINVAL : 7);
     ok(len == explen, "%s len=%u expected=%u\n", n, (unsigned)len, (unsigned)explen);
     if (exp)
     {
@@ -44,7 +44,7 @@ static void getres8(const char *n, int got, int err, int ret, size_t len, size_t
 static void getresw(const char *n, int got, int err, int ret, size_t len, size_t explen, const wchar_t *d, const wchar_t *exp)
 {
     ok(got == ret, "%s ret=%d expected=%d\n", n, got, ret);
-    ok(err == (ret == ERANGE ? 0 : ret), "%s errno=%d expected=%d\n", n, err, ret == ERANGE ? 0 : ret);
+    ok(err == (ret == EINVAL ? EINVAL : 7), "%s errno=%d expected=%d\n", n, err, ret == EINVAL ? EINVAL : 7);
     ok(len == explen, "%s len=%u expected=%u\n", n, (unsigned)len, (unsigned)explen);
     if (exp)
     {
@@ -69,29 +69,35 @@ START_TEST(secure_env)
     char c[16]; wchar_t w[16]; size_t n; int r, e;
     if (!load()) { skip("secure environment exports missing\n"); return; }
 
-#define P8(name,value,expect) do{errno=0;r=p_putenv_s(name,value);e=errno;putres("put8-" #expect,r,e,expect);}while(0)
-#define PW(name,value,expect) do{errno=0;r=p_wputenv_s(name,value);e=errno;putres("putw-" #expect,r,e,expect);}while(0)
-#define G8(name,len,expect,explen,exp) do{fillc(c);n=77;errno=0;r=pgetenv_s(&n,c,len,name);e=errno;getres8("get8-" name "-" #len,r,e,expect,n,explen,c,exp);}while(0)
-#define GW(name,len,expect,explen,exp) do{fillw(w);n=77;errno=0;r=p_wgetenv_s(&n,w,len,name);e=errno;getresw("getw-" #len,r,e,expect,n,explen,w,exp);}while(0)
+#define P8(name,value,expect) do{errno=7;r=p_putenv_s(name,value);e=errno;putres("put8-" #expect,r,e,expect);}while(0)
+#define PW(name,value,expect) do{errno=7;r=p_wputenv_s(name,value);e=errno;putres("putw-" #expect,r,e,expect);}while(0)
+#define G8(name,len,expect,explen,exp) do{fillc(c);n=77;errno=7;r=pgetenv_s(&n,c,len,name);e=errno;getres8("get8-" name "-" #len,r,e,expect,n,explen,c,exp);}while(0)
+#define GW(name,len,expect,explen,exp) do{fillw(w);n=77;errno=7;r=p_wgetenv_s(&n,w,len,name);e=errno;getresw("getw-" #len,r,e,expect,n,explen,w,exp);}while(0)
     P8("SECENV_D_TEST","abc",0);
     G8("SECENV_D_TEST",16,0,4,"abc");
     G8("SECENV_D_TEST",4,0,4,"abc");
     G8("SECENV_D_TEST",3,ERANGE,4,"");
-    errno=0;n=77;r=pgetenv_s(&n,NULL,0,"SECENV_D_TEST");e=errno;getres8("get8-query",r,e,0,n,4,c,NULL);
+    errno=7;n=77;r=pgetenv_s(&n,NULL,0,"SECENV_D_TEST");e=errno;getres8("get8-query",r,e,0,n,4,c,NULL);
     G8("SECENV_D_MISSING",16,0,0,"");
     G8("secenv_d_test",16,0,4,"abc");
     PW(L"SECENV_D_WTEST",L"wxyz",0);
     GW(L"SECENV_D_WTEST",16,0,5,L"wxyz");
     GW(L"SECENV_D_WTEST",5,0,5,L"wxyz");
     GW(L"SECENV_D_WTEST",4,ERANGE,5,L"");
-    errno=0;n=77;r=p_wgetenv_s(&n,NULL,0,L"SECENV_D_WTEST");e=errno;getresw("getw-query",r,e,0,n,5,w,NULL);
+    errno=7;n=77;r=p_wgetenv_s(&n,NULL,0,L"SECENV_D_WTEST");e=errno;getresw("getw-query",r,e,0,n,5,w,NULL);
     GW(L"secenv_d_wtest",16,0,5,L"wxyz");
+    G8("SECENV_D_WTEST",16,0,5,"wxyz");
+    GW(L"SECENV_D_TEST",16,0,4,L"abc");
 
-    errno=0;n=77;r=pgetenv_s(&n,c,16,NULL);e=errno;ok(r==0,"get8-null-name ret=%d\n",r);ok(e==0,"get8-null-name errno=%d\n",e);ok(n==0,"get8-null-name len=%u\n",(unsigned)n);
-    errno=0;n=77;r=p_wgetenv_s(&n,w,16,NULL);e=errno;ok(r==0,"getw-null-name ret=%d\n",r);ok(e==0,"getw-null-name errno=%d\n",e);ok(n==0,"getw-null-name len=%u\n",(unsigned)n);
+    errno=7;n=77;r=pgetenv_s(&n,c,16,NULL);e=errno;ok(r==0,"get8-null-name ret=%d\n",r);ok(e==7,"get8-null-name errno=%d\n",e);ok(n==0,"get8-null-name len=%u\n",(unsigned)n);
+    errno=7;n=77;r=p_wgetenv_s(&n,w,16,NULL);e=errno;ok(r==0,"getw-null-name ret=%d\n",r);ok(e==7,"getw-null-name errno=%d\n",e);ok(n==0,"getw-null-name len=%u\n",(unsigned)n);
     errno=0;n=77;r=pgetenv_s(&n,NULL,4,"SECENV_D_TEST");e=errno;ok(r==EINVAL,"get8-null-buffer ret=%d\n",r);ok(e==EINVAL,"get8-null-buffer errno=%d\n",e);ok(n==0,"get8-null-buffer len=%u\n",(unsigned)n);
     fillc(c);errno=0;n=77;r=pgetenv_s(&n,c,0,"SECENV_D_TEST");e=errno;ok(r==EINVAL,"get8-zero-buffer ret=%d\n",r);ok(e==EINVAL,"get8-zero-buffer errno=%d\n",e);ok(n==0,"get8-zero-buffer len=%u\n",(unsigned)n);ok((unsigned char)c[0]==0x55,"get8-zero-buffer first=%02x\n",(unsigned char)c[0]);
     errno=0;r=pgetenv_s(NULL,c,16,"SECENV_D_TEST");e=errno;ok(r==EINVAL,"get8-null-len ret=%d\n",r);ok(e==EINVAL,"get8-null-len errno=%d\n",e);
+
+    P8("SECENV_D_CASE","one",0);
+    P8("secenv_d_case","two",0);
+    G8("SECENV_D_CASE",16,0,4,"two");
 
     P8(NULL,"x",EINVAL);
     P8("SECENV_D_TEST",NULL,EINVAL);
@@ -105,6 +111,8 @@ START_TEST(secure_env)
     GW(L"SECENV",16,0,8,L"D_BAD=x");
     P8("SECENV_D_TEST","",0);
     G8("SECENV_D_TEST",16,0,0,"");
+    ok(getenv("SECENV_D_TEST") == NULL,"get8-empty plain result is not NULL\n");
     PW(L"SECENV_D_WTEST",L"",0);
     GW(L"SECENV_D_WTEST",16,0,0,L"");
+    ok(_wgetenv(L"SECENV_D_WTEST") == NULL,"getw-empty plain result is not NULL\n");
 }

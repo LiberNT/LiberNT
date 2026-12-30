@@ -856,7 +856,7 @@ IntAnimatePalette(HPALETTE hPal,
    I leave the whole thing here, to scare people away, who want to "fix" it. */
 
         /* Immediately apply the new palette if current window uses it */
-        Wnd = UserGetDesktopWindow();
+        Wnd = UserGetInputDesktopWindow();
         hDC =  UserGetWindowDC(Wnd);
         dc = DC_LockDc(hDC);
         if (NULL != dc)

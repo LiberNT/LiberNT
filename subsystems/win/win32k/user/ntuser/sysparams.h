@@ -1,5 +1,7 @@
 #pragma once
 
+#include <libernt/lntspi.h>
+
 // Create one struct
 // Make usable for different users (multiple structs!)
 
@@ -40,13 +42,16 @@ typedef enum _USERPREFMASKS
     UPM_DEFAULT = 0x80003E9E
 } USERPREFMASKS;
 
+#define UPM_CLIENTAREAANIMATION ((ULONGLONG)1 << 33)
+
 typedef enum
 {
     wmCenter = 0,
     wmTile,
     wmStretch,
     wmFit,
-    wmFill
+    wmFill,
+    wmSpan
 } WALLPAPER_MODE;
 
 typedef struct _SPIVALUES
@@ -64,7 +69,6 @@ typedef struct _SPIVALUES
     HIGHCONTRASTW highcontrast;
     BOOL bScreenReader;
     AUDIODESCRIPTION audiodescription;
-    BOOL bClientAreaAnimation;
     BOOL bDisableOverlappedContent;
     ULONG ulMsgDuration;
     BOOL bSpeechRecognition;
@@ -76,6 +80,8 @@ typedef struct _SPIVALUES
 
     /* Mouse */
     CURSORACCELERATION_INFO caiMouse;
+    LONGLONG SmoothMouseXCurve[5];
+    LONGLONG SmoothMouseYCurve[5];
     MOUSEKEYS mousekeys;
     BOOL bMouseClickLock;
     BOOL bMouseCursorShadow;
@@ -120,7 +126,7 @@ typedef struct _SPIVALUES
     BOOL bPwrOffActive;
 
     /* UI Effects */
-    DWORD dwUserPrefMask;
+    ULONGLONG dwUserPrefMask;
     BOOL bFontSmoothing;
     UINT uiFontSmoothingType;
     UINT uiFontSmoothingContrast;
@@ -160,8 +166,15 @@ typedef struct _SPIVALUES
     /* Snap */
     // BOOL bWinArranging; (g_bWindowSnapEnabled)
     BOOL bDockMoving;
+    BOOL bThemeActive;
     // BOOL bSnapSizing;
     // BOOL bDragFromMaximize;
+
+    LNTMENUMETRICS lntmenu;
+    LNTMENUGLASS lntmenuglass;
+    LNTMENUARROW lntmenuarrow;
+    LNTWINDOWSHADOW lntshadow;
+    LNTSCROLLMETRICS lntscroll;
 
 //    SPI_LANGDRIVER
 //    SPI_SETDESKPATTERN
@@ -200,6 +213,7 @@ extern BOOL g_PaintDesktopVersion;
 
 BOOL InitSysParams();
 VOID SpiSetBootScreenWallpaper(VOID);
+BOOLEAN SpiIsPortableChassis(VOID);
 UINT UserGetSystemDpi(VOID);
 INT UserScaleForDpi(INT Value, UINT Dpi);
 INT UserScaleForSystemDpi(INT Value);

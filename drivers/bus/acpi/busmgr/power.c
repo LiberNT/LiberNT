@@ -79,7 +79,7 @@ struct acpi_power_resource
 	acpi_bus_id		name;
 	UINT32			system_level;
 	UINT32			order;
-	FAST_MUTEX		resource_lock;
+	KMUTEX			resource_lock;
 	struct list_head reference;
 };
 
@@ -153,6 +153,7 @@ acpi_power_get_list_state (
 {
 	int result = 0, state1;
 	UINT32 i = 0;
+	struct acpi_power_resource *resource = NULL;
 
 	if (!list || !state)
 		return_VALUE(-1);
@@ -160,14 +161,21 @@ acpi_power_get_list_state (
 	/* The state of the list is 'on' IFF all resources are 'on'. */
 
 	for (i=0; i<list->count; i++) {
-		/*
-		 * The state of the power resource can be obtained by
-		 * using the ACPI handle. In such case it is unnecessary to
-		 * get the Power resource first and then get its state again.
-		 */
-		result = acpi_power_get_state(list->handles[i], &state1);
-		if (result)
-			return result;
+		/* _STA may read a GeneralPurposeIo pin that the resource's _ON has not written yet, fixing its direction */
+		if (acpi_power_get_context(list->handles[i], &resource)) {
+			result = acpi_power_get_state(list->handles[i], &state1);
+			if (result)
+				return result;
+		} else {
+			KeWaitForSingleObject(&resource->resource_lock, Executive, KernelMode, FALSE, NULL);
+			ASSERT(resource->device->power.state == ACPI_STATE_D0 ||
+			       resource->device->power.state == ACPI_STATE_D3_HOT ||
+			       resource->device->power.state == ACPI_STATE_UNKNOWN);
+			ASSERT(list_empty(&resource->reference) || resource->device->power.state == ACPI_STATE_D0);
+			state1 = (resource->device->power.state == ACPI_STATE_D0) ?
+				ACPI_POWER_RESOURCE_STATE_ON : ACPI_POWER_RESOURCE_STATE_OFF;
+			KeReleaseMutex(&resource->resource_lock, FALSE);
+		}
 
 		*state = state1;
 
@@ -197,13 +205,13 @@ acpi_power_on (
 	if (result)
 		return result;
 
-	ExAcquireFastMutex(&resource->resource_lock);
+	KeWaitForSingleObject(&resource->resource_lock, Executive, KernelMode, FALSE, NULL);
 	list_for_each_safe(node, next, &resource->reference) {
 		ref = container_of(node, struct acpi_power_reference, node);
 		if (dev->handle == ref->device->handle) {
 			ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Device [%s] already referenced by resource [%s]\n",
 				  dev->pnp.bus_id, resource->name));
-			ExReleaseFastMutex(&resource->resource_lock);
+			KeReleaseMutex(&resource->resource_lock, FALSE);
 			return 0;
 		}
 	}
@@ -212,7 +220,7 @@ acpi_power_on (
 	ref = ExAllocatePoolWithTag(NonPagedPool, sizeof(struct acpi_power_reference), 'IPCA');
 	if (!ref) {
 		ACPI_DEBUG_PRINT((ACPI_DB_INFO, "kmalloc() failed\n"));
-		ExReleaseFastMutex(&resource->resource_lock);
+		KeReleaseMutex(&resource->resource_lock, FALSE);
 		return -1;
 	}
 	ref->device = dev;
@@ -225,14 +233,14 @@ acpi_power_on (
 		if (ACPI_FAILURE(status)) {
 			list_del(&ref->node);
 			ExFreePoolWithTag(ref, 'IPCA');
-			ExReleaseFastMutex(&resource->resource_lock);
+			KeReleaseMutex(&resource->resource_lock, FALSE);
 			return_VALUE(-15);
 		}
 	}
 
 	/* Update the power resource's _device_ power state */
 	resource->device->power.state = ACPI_STATE_D0;
-	ExReleaseFastMutex(&resource->resource_lock);
+	KeReleaseMutex(&resource->resource_lock, FALSE);
 
 	return 0;
 }
@@ -253,7 +261,7 @@ acpi_power_off_device (
 	if (result)
 		return result;
 
-	ExAcquireFastMutex(&resource->resource_lock);
+	KeWaitForSingleObject(&resource->resource_lock, Executive, KernelMode, FALSE, NULL);
 	list_for_each_safe(node, next, &resource->reference) {
 		ref = container_of(node, struct acpi_power_reference, node);
 		if (dev->handle == ref->device->handle) {
@@ -265,7 +273,7 @@ acpi_power_off_device (
 		ref = NULL;
 	}
 	if (!ref) {
-		ExReleaseFastMutex(&resource->resource_lock);
+		KeReleaseMutex(&resource->resource_lock, FALSE);
 		return 0;
 	}
 
@@ -273,21 +281,21 @@ acpi_power_off_device (
 		ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Cannot turn resource [%s] off - resource is in use\n",
 		    resource->name));
 		ExFreePoolWithTag(ref, 'IPCA');
-		ExReleaseFastMutex(&resource->resource_lock);
+		KeReleaseMutex(&resource->resource_lock, FALSE);
 		return 0;
 	}
 
 	status = AcpiEvaluateObject(resource->device->handle, "_OFF", NULL, NULL);
 	if (ACPI_FAILURE(status)) {
 		list_add_tail(&ref->node, &resource->reference);
-		ExReleaseFastMutex(&resource->resource_lock);
+		KeReleaseMutex(&resource->resource_lock, FALSE);
 		return -1;
 	}
 
 	/* Update the power resource's _device_ power state */
 	resource->device->power.state = ACPI_STATE_D3_HOT;
 	ExFreePoolWithTag(ref, 'IPCA');
-	ExReleaseFastMutex(&resource->resource_lock);
+	KeReleaseMutex(&resource->resource_lock, FALSE);
 
 	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Resource [%s] turned off\n",
 			  resource->name));
@@ -372,7 +380,7 @@ int acpi_enable_wakeup_device_power(struct acpi_device *dev, int sleep_state)
 	if (!dev || !dev->wakeup.flags.valid)
 		return -1;
 
-	ExAcquireFastMutex(&dev->power_lock);
+	KeWaitForSingleObject(&dev->power_lock, Executive, KernelMode, FALSE, NULL);
 
 	if (dev->wakeup.prepare_count++)
 		goto out;
@@ -399,7 +407,7 @@ int acpi_enable_wakeup_device_power(struct acpi_device *dev, int sleep_state)
 		dev->wakeup.prepare_count = 0;
 
  out:
-	ExReleaseFastMutex(&dev->power_lock);
+	KeReleaseMutex(&dev->power_lock, FALSE);
 	return err;
 }
 
@@ -417,7 +425,7 @@ int acpi_disable_wakeup_device_power(struct acpi_device *dev)
 	if (!dev || !dev->wakeup.flags.valid)
 		return -1;
 
-	ExAcquireFastMutex(&dev->power_lock);
+	KeWaitForSingleObject(&dev->power_lock, Executive, KernelMode, FALSE, NULL);
 
 	if (--dev->wakeup.prepare_count > 0)
 		goto out;
@@ -446,7 +454,7 @@ int acpi_disable_wakeup_device_power(struct acpi_device *dev)
 	}
 
  out:
-	ExReleaseFastMutex(&dev->power_lock);
+	KeReleaseMutex(&dev->power_lock, FALSE);
 	return err;
 }
 
@@ -588,7 +596,7 @@ acpi_power_add (
 		return_VALUE(-4);
 
 	resource->device = device;
-	ExInitializeFastMutex(&resource->resource_lock);
+	KeInitializeMutex(&resource->resource_lock, 0);
 	INIT_LIST_HEAD(&resource->reference);
 
 	strcpy(resource->name, device->pnp.bus_id);
@@ -648,13 +656,13 @@ acpi_power_remove (
 
 	resource = acpi_driver_data(device);
 
-	ExAcquireFastMutex(&resource->resource_lock);
+	KeWaitForSingleObject(&resource->resource_lock, Executive, KernelMode, FALSE, NULL);
 	list_for_each_safe(node, next, &resource->reference) {
 		struct acpi_power_reference *ref = container_of(node, struct acpi_power_reference, node);
 		list_del(&ref->node);
 		ExFreePoolWithTag(ref, 'IPCA');
 	}
-	ExReleaseFastMutex(&resource->resource_lock);
+	KeReleaseMutex(&resource->resource_lock, FALSE);
 	device->driver_data = NULL;
 	ExFreePoolWithTag(resource, 'IPCA');
 
@@ -676,7 +684,7 @@ static int acpi_power_resume(struct acpi_device *device, int state)
 	if (result)
 		return result;
 
-	ExAcquireFastMutex(&resource->resource_lock);
+	KeWaitForSingleObject(&resource->resource_lock, Executive, KernelMode, FALSE, NULL);
 	if (state == ACPI_POWER_RESOURCE_STATE_OFF &&
 	    !list_empty(&resource->reference)) {
 		ref = container_of(resource->reference.next, struct acpi_power_reference, node);
@@ -687,7 +695,7 @@ static int acpi_power_resume(struct acpi_device *device, int state)
 			resource->device->power.state = ACPI_STATE_D0;
 	}
 
-	ExReleaseFastMutex(&resource->resource_lock);
+	KeReleaseMutex(&resource->resource_lock, FALSE);
 	return result;
 }
 

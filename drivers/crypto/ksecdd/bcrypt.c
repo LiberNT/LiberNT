@@ -11,6 +11,7 @@
  */
 
 #include "ksecdd.h"
+#include "hashinput.h"
 
 #include <bcrypt.h>
 #include "symcrypt.h"
@@ -33,10 +34,13 @@
 #define KSEC_HASH_REUSABLE       0x00000004
 #define KSEC_KEY_PRIVATE         0x00000008
 #define KSEC_KEY_PENDING         0x00000010
+#define KSEC_HASH_FINISHED       0x00000020
 
 #define KSEC_P256_BYTES          32
 
 #define KSEC_AES_BLOCK_SIZE      16
+
+#define KSEC_RSA_MAX_ENCODING    128
 
 static const WCHAR KsecAesCmacAlgorithm[] = L"AES-CMAC";
 static const WCHAR KsecSp800108Algorithm[] = L"SP800_108_CTR_HMAC";
@@ -512,19 +516,19 @@ KsecHashBlockLength(
 }
 
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoSha256 =
-    {{KSEC_MAGIC_ALGORITHM, 0}, KsecAlgSha256, KsecChainCbc};
+    {{KSEC_MAGIC_ALGORITHM, BCRYPT_HASH_REUSABLE_FLAG}, KsecAlgSha256, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoSha384 =
-    {{KSEC_MAGIC_ALGORITHM, 0}, KsecAlgSha384, KsecChainCbc};
+    {{KSEC_MAGIC_ALGORITHM, BCRYPT_HASH_REUSABLE_FLAG}, KsecAlgSha384, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoSha512 =
-    {{KSEC_MAGIC_ALGORITHM, 0}, KsecAlgSha512, KsecChainCbc};
+    {{KSEC_MAGIC_ALGORITHM, BCRYPT_HASH_REUSABLE_FLAG}, KsecAlgSha512, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoHmacSha256 =
-    {{KSEC_MAGIC_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG}, KsecAlgSha256, KsecChainCbc};
+    {{KSEC_MAGIC_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG | BCRYPT_HASH_REUSABLE_FLAG}, KsecAlgSha256, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoHmacSha384 =
-    {{KSEC_MAGIC_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG}, KsecAlgSha384, KsecChainCbc};
+    {{KSEC_MAGIC_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG | BCRYPT_HASH_REUSABLE_FLAG}, KsecAlgSha384, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoHmacSha512 =
-    {{KSEC_MAGIC_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG}, KsecAlgSha512, KsecChainCbc};
+    {{KSEC_MAGIC_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG | BCRYPT_HASH_REUSABLE_FLAG}, KsecAlgSha512, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoAesCmac =
-    {{KSEC_MAGIC_ALGORITHM, 0}, KsecAlgAesCmac, KsecChainCbc};
+    {{KSEC_MAGIC_ALGORITHM, BCRYPT_HASH_REUSABLE_FLAG}, KsecAlgAesCmac, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoAesCbc =
     {{KSEC_MAGIC_ALGORITHM, 0}, KsecAlgAes, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoAesEcb =
@@ -622,14 +626,15 @@ KsecCreateObject(
     _Out_ PULONG Flags)
 {
     PVOID Result;
+    SIZE_T Skipped;
 
     *Flags = 0;
     if (Object != NULL)
     {
-        if (ObjectSize < RequiredSize ||
-            ((ULONG_PTR)Object & (TYPE_ALIGNMENT(PVOID) - 1)) != 0)
+        Result = ALIGN_UP_POINTER_BY(Object, KSEC_BCRYPT_ALIGNMENT);
+        Skipped = (ULONG_PTR)Result - (ULONG_PTR)Object;
+        if (ObjectSize < Skipped || ObjectSize - Skipped < RequiredSize)
             return NULL;
-        Result = Object;
         *Flags = KSEC_OBJECT_EXTERNAL;
         RtlZeroMemory(Result, RequiredSize);
         return Result;
@@ -700,7 +705,7 @@ BCryptOpenAlgorithmProvider(
     if (Implementation != NULL &&
         !KsecEqualWideString(Implementation, MS_PRIMITIVE_PROVIDER))
         return STATUS_NOT_SUPPORTED;
-    if (Flags & ~(BCRYPT_ALG_HANDLE_HMAC_FLAG | BCRYPT_HASH_REUSABLE_FLAG))
+    if (Flags & ~(BCRYPT_ALG_HANDLE_HMAC_FLAG | BCRYPT_HASH_REUSABLE_FLAG | BCRYPT_PROV_DISPATCH))
         return STATUS_NOT_SUPPORTED;
 
     Id = KsecAlgorithmIdFromName(AlgorithmId);
@@ -841,23 +846,14 @@ BCryptHashData(
 {
     KSEC_BCRYPT_HASH *Hash = KsecGetHash(Handle);
 
-    if (Hash == NULL)
+    if (Hash == NULL || (Hash->Header.Flags & KSEC_HASH_FINISHED))
         return STATUS_INVALID_HANDLE;
     if (Flags != 0)
         return STATUS_NOT_SUPPORTED;
     if (InputSize != 0 && Input == NULL)
         return STATUS_INVALID_PARAMETER;
 
-    /*
-     * A kernel caller can hand over a range that is no longer mapped: the
-     * Intel display miniport hashes its own image sections after DriverEntry,
-     * including the INIT section the loader has already discarded.  SymCrypt
-     * reads the whole buffer in one pass, so the fault would land inside the
-     * copy with the caller's identity lost.  MmIsAddressValid tests residency,
-     * not ownership, so this only refuses a range with nothing behind it.
-     */
-    if (InputSize != 0 &&
-        (!MmIsAddressValid(Input) || !MmIsAddressValid(Input + InputSize - 1)))
+    if (InputSize != 0 && !KsecIsHashInputReadable(Input, InputSize))
     {
         DPRINT1("BCryptHashData: input %p+0x%lx is not mapped, refusing\n",
                 Input, InputSize);
@@ -883,7 +879,7 @@ BCryptFinishHash(
 {
     KSEC_BCRYPT_HASH *Hash = KsecGetHash(Handle);
 
-    if (Hash == NULL)
+    if (Hash == NULL || (Hash->Header.Flags & KSEC_HASH_FINISHED))
         return STATUS_INVALID_HANDLE;
     if (Flags != 0)
         return STATUS_NOT_SUPPORTED;
@@ -902,6 +898,57 @@ BCryptFinishHash(
 
     if (Hash->Header.Flags & KSEC_HASH_REUSABLE)
         KsecResetHash(Hash);
+    else
+        Hash->Header.Flags |= KSEC_HASH_FINISHED;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+WINAPI
+BCryptDuplicateHash(
+    BCRYPT_HASH_HANDLE Handle,
+    BCRYPT_HASH_HANDLE *CopyHandle,
+    PUCHAR Object,
+    ULONG ObjectSize,
+    ULONG Flags)
+{
+    KSEC_BCRYPT_HASH *Hash = KsecGetHash(Handle);
+    KSEC_BCRYPT_HASH *Copy;
+    ULONG ObjectFlags;
+
+    if (Hash == NULL)
+        return STATUS_INVALID_HANDLE;
+    if (CopyHandle == NULL || Flags != 0 || (Object == NULL && ObjectSize != 0))
+        return STATUS_INVALID_PARAMETER;
+
+    Copy = KsecCreateObject(sizeof(*Copy), Object, ObjectSize, &ObjectFlags);
+    if (Copy == NULL)
+        return Object != NULL ? STATUS_BUFFER_TOO_SMALL : STATUS_INSUFFICIENT_RESOURCES;
+    ASSERT(Copy != Hash);
+    Copy->Header.Magic = KSEC_MAGIC_HASH;
+    Copy->Header.Flags = (Hash->Header.Flags & ~KSEC_OBJECT_EXTERNAL) | ObjectFlags;
+    Copy->Id = Hash->Id;
+    Copy->ResultLength = Hash->ResultLength;
+    Copy->HashAlgorithm = Hash->HashAlgorithm;
+
+    if (Hash->Id == KsecAlgAesCmac)
+        SymCryptAesCmacKeyCopy(&Hash->State.Cmac.Key, &Copy->State.Cmac.Key);
+    else if (Hash->Header.Flags & KSEC_HASH_HMAC)
+        SymCryptHmacKeyCopy(&Hash->State.Hmac.Key, &Copy->State.Hmac.Key);
+    else
+        ASSERT(Hash->HashAlgorithm != NULL);
+
+    /* The library clears a state when it gives the result, so there is nothing to copy then */
+    if (Hash->Header.Flags & KSEC_HASH_FINISHED)
+        KsecResetHash(Copy);
+    else if (Hash->Id == KsecAlgAesCmac)
+        SymCryptAesCmacStateCopy(&Hash->State.Cmac.State, &Copy->State.Cmac.Key, &Copy->State.Cmac.State);
+    else if (Hash->Header.Flags & KSEC_HASH_HMAC)
+        SymCryptHmacStateCopy(&Hash->State.Hmac.State, &Copy->State.Hmac.Key, &Copy->State.Hmac.State);
+    else
+        SymCryptHashStateCopy(Hash->HashAlgorithm, &Hash->State.Hash, &Copy->State.Hash);
+
+    *CopyHandle = Copy;
     return STATUS_SUCCESS;
 }
 
@@ -927,8 +974,10 @@ BCryptGenRandom(
     ULONG Flags)
 {
     KSEC_BCRYPT_ALGORITHM *Algorithm;
+    KIRQL Irql = KeGetCurrentIrql();
 
-    if (KeGetCurrentIrql() > APC_LEVEL)
+    if (Irql > DISPATCH_LEVEL ||
+        (Irql > APC_LEVEL && (AlgorithmHandle == NULL || KsecGetPseudoAlgorithm(AlgorithmHandle) != NULL)))
         return STATUS_NOT_SUPPORTED;
     if (Buffer == NULL && BufferSize != 0)
         return STATUS_INVALID_PARAMETER;
@@ -945,6 +994,8 @@ BCryptGenRandom(
     {
         Algorithm = KsecGetAlgorithm(AlgorithmHandle);
         if (Algorithm == NULL || Algorithm->Id != KsecAlgRng)
+            return STATUS_INVALID_HANDLE;
+        if (Irql > APC_LEVEL && !(Algorithm->Header.Flags & BCRYPT_PROV_DISPATCH))
             return STATUS_INVALID_HANDLE;
     }
 
@@ -2277,6 +2328,157 @@ BCryptVerifySignature(
     return Error == SYMCRYPT_NO_ERROR ? STATUS_SUCCESS : STATUS_INTERNAL_ERROR;
 }
 
+static NTSTATUS
+KsecSignStatus(
+    _In_ SYMCRYPT_ERROR Error)
+{
+    switch (Error)
+    {
+        case SYMCRYPT_NO_ERROR: return STATUS_SUCCESS;
+        case SYMCRYPT_INVALID_ARGUMENT: return STATUS_INVALID_PARAMETER;
+        case SYMCRYPT_MEMORY_ALLOCATION_FAILURE: return STATUS_INSUFFICIENT_RESOURCES;
+        default: return STATUS_INTERNAL_ERROR;
+    }
+}
+
+static NTSTATUS
+KsecSignEcdsa(
+    _In_ KSEC_BCRYPT_KEY *Key,
+    _In_opt_ PVOID Padding,
+    _In_reads_bytes_(HashSize) PUCHAR Hash,
+    _In_ ULONG HashSize,
+    _Out_writes_bytes_to_opt_(SignatureSize, *ResultSize) PUCHAR Signature,
+    _In_ ULONG SignatureSize,
+    _Out_ PULONG ResultSize,
+    _In_ ULONG Flags)
+{
+    SYMCRYPT_ERROR Error;
+
+    /* The paddings of RSA are let through, as they mean nothing to this algorithm */
+    if (Padding != NULL || (Flags != 0 && Flags != BCRYPT_PAD_PKCS1 && Flags != BCRYPT_PAD_PSS))
+        return STATUS_INVALID_PARAMETER;
+    if ((Key->Header.Flags & (KSEC_KEY_PENDING | KSEC_KEY_PRIVATE)) != KSEC_KEY_PRIVATE || Hash == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    *ResultSize = KSEC_P256_BYTES * 2;
+    if (Signature == NULL)
+        return STATUS_SUCCESS;
+    if (SignatureSize < KSEC_P256_BYTES * 2)
+        return STATUS_BUFFER_TOO_SMALL;
+
+    ASSERT(Key->Data.Ecc.Key != NULL);
+    Error = SymCryptEcDsaSign(Key->Data.Ecc.Key,
+                              Hash,
+                              HashSize,
+                              SYMCRYPT_NUMBER_FORMAT_MSB_FIRST,
+                              0,
+                              Signature,
+                              KSEC_P256_BYTES * 2);
+    return KsecSignStatus(Error);
+}
+
+static NTSTATUS
+KsecSignRsa(
+    _In_ KSEC_BCRYPT_KEY *Key,
+    _In_opt_ PVOID Padding,
+    _In_reads_bytes_opt_(HashSize) PUCHAR Hash,
+    _In_ ULONG HashSize,
+    _Out_writes_bytes_to_opt_(SignatureSize, *ResultSize) PUCHAR Signature,
+    _In_ ULONG SignatureSize,
+    _Out_ PULONG ResultSize,
+    _In_ ULONG Flags)
+{
+    ULONG Size = (Key->BitLength + 7) / 8;
+    SIZE_T Written = 0;
+    SYMCRYPT_ERROR Error;
+
+    *ResultSize = 0;
+    if (Flags == 0 || (Flags & ~(BCRYPT_PAD_PKCS1 | BCRYPT_PAD_PSS)) != 0)
+        return STATUS_INVALID_PARAMETER;
+    if (Key->Header.Flags & KSEC_KEY_PENDING)
+        return STATUS_INVALID_PARAMETER;
+
+    *ResultSize = Size;
+    if (Signature == NULL)
+        return STATUS_SUCCESS;
+    if (SignatureSize < Size)
+        return STATUS_BUFFER_TOO_SMALL;
+    if (Hash == NULL || Padding == NULL || !(Key->Header.Flags & KSEC_KEY_PRIVATE))
+        return STATUS_INVALID_PARAMETER;
+
+    ASSERT(Key->Data.Rsa.Key != NULL);
+    ASSERT(SymCryptRsakeySizeofModulus(Key->Data.Rsa.Key) == Size);
+    if (Flags & BCRYPT_PAD_PKCS1)
+    {
+        BCRYPT_PKCS1_PADDING_INFO *Info = Padding;
+        PCSYMCRYPT_HASH HashAlgorithm = KsecHashFromWideString(Info->pszAlgId);
+        PCSYMCRYPT_OID Oids;
+        SIZE_T OidCount;
+
+        /* TODO: SHA-1 and MD5 signatures are not made, as the provider lacks these hashes */
+        if (!NT_SUCCESS(KsecGetRsaOid(Info->pszAlgId, &Oids, &OidCount)))
+            return STATUS_NOT_SUPPORTED;
+        if (HashAlgorithm != NULL ? HashSize != SymCryptHashResultSize(HashAlgorithm) : HashSize > KSEC_RSA_MAX_ENCODING)
+            return STATUS_INVALID_PARAMETER;
+        Error = SymCryptRsaPkcs1Sign(Key->Data.Rsa.Key,
+                                     Hash,
+                                     HashSize,
+                                     Oids,
+                                     OidCount,
+                                     Oids == NULL ? SYMCRYPT_FLAG_RSA_PKCS1_NO_ASN1 : 0,
+                                     SYMCRYPT_NUMBER_FORMAT_MSB_FIRST,
+                                     Signature,
+                                     Size,
+                                     &Written);
+    }
+    else
+    {
+        BCRYPT_PSS_PADDING_INFO *Info = Padding;
+        PCSYMCRYPT_HASH HashAlgorithm = KsecHashFromWideString(Info->pszAlgId);
+
+        if (HashAlgorithm == NULL)
+            return STATUS_INVALID_PARAMETER;
+        /* TODO: a hash value longer than the key is refused by the library */
+        Error = SymCryptRsaPssSign(Key->Data.Rsa.Key,
+                                   Hash,
+                                   HashSize,
+                                   HashAlgorithm,
+                                   Info->cbSalt,
+                                   0,
+                                   SYMCRYPT_NUMBER_FORMAT_MSB_FIRST,
+                                   Signature,
+                                   Size,
+                                   &Written);
+    }
+    ASSERT(Error != SYMCRYPT_NO_ERROR || Written == Size);
+    return KsecSignStatus(Error);
+}
+
+NTSTATUS
+WINAPI
+BCryptSignHash(
+    BCRYPT_KEY_HANDLE Handle,
+    PVOID Padding,
+    PUCHAR Hash,
+    ULONG HashSize,
+    PUCHAR Signature,
+    ULONG SignatureSize,
+    ULONG *ResultSize,
+    ULONG Flags)
+{
+    KSEC_BCRYPT_KEY *Key = KsecGetAnyKey(Handle);
+
+    if (Key == NULL)
+        return STATUS_INVALID_HANDLE;
+    if (ResultSize == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (Key->Id == KsecAlgEcdsaP256)
+        return KsecSignEcdsa(Key, Padding, Hash, HashSize, Signature, SignatureSize, ResultSize, Flags);
+    if (Key->Id == KsecAlgRsa || Key->Id == KsecAlgRsaSign)
+        return KsecSignRsa(Key, Padding, Hash, HashSize, Signature, SignatureSize, ResultSize, Flags);
+    return STATUS_NOT_SUPPORTED;
+}
+
 NTSTATUS
 WINAPI
 BCryptDestroyKey(
@@ -2426,11 +2628,12 @@ BCryptGetProperty(
         {
             Value = KsecHashLength(Id) != 0 ? sizeof(KSEC_BCRYPT_HASH) :
                     sizeof(KSEC_BCRYPT_KEY);
-            return KsecWriteDwordProperty(Output, OutputSize, ResultSize, Value);
+            return KsecWriteDwordProperty(Output, OutputSize, ResultSize,
+                                          Value + KSEC_BCRYPT_ALIGNMENT - 1);
         }
         if (KsecEqualWideString(Property, BCRYPT_KEY_OBJECT_LENGTH))
             return KsecWriteDwordProperty(Output, OutputSize, ResultSize,
-                                          sizeof(KSEC_BCRYPT_KEY));
+                                          sizeof(KSEC_BCRYPT_KEY) + KSEC_BCRYPT_ALIGNMENT - 1);
         if (KsecEqualWideString(Property, BCRYPT_HASH_LENGTH) &&
             (Value = KsecHashLength(Id)) != 0)
             return KsecWriteDwordProperty(Output, OutputSize, ResultSize, Value);
