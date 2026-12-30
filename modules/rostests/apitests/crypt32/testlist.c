@@ -37,6 +37,7 @@ extern void func_RootProgram(void);
 extern void func_StoredKeySign(void);
 extern void func_StrToName(void);
 extern void func_SystemStoreCa(void);
+extern void func_SelfSignedCert(void);
 extern void func_SerializedStore(void);
 extern void func_SystemStoreService(void);
 extern void func_SystemStoreLowIntegrity(void);
@@ -82,6 +83,7 @@ const struct test winetest_testlist[] =
     { "StoredKeySign", func_StoredKeySign },
     { "StrToName", func_StrToName },
     { "SystemStoreCa", func_SystemStoreCa },
+    { "SelfSignedCert", func_SelfSignedCert },
     { "SerializedStore", func_SerializedStore },
     { "SystemStoreService", func_SystemStoreService },
     { "SystemStoreLowIntegrity", func_SystemStoreLowIntegrity },
