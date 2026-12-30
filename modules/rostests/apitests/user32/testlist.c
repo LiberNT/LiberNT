@@ -22,6 +22,8 @@ extern void func_TouchProximity(void);
 extern void func_DeleteItemMessage(void);
 extern void func_RegisterTouchWindow(void);
 extern void func_AcceleratorAlignment(void);
+extern void func_ForeignObjectOwner(void);
+extern void func_PositionListOwner(void);
 extern void func_AltTabHook(void);
 extern void func_AnimatedCursor(void);
 extern void func_AttachThreadInput(void);
@@ -152,6 +154,7 @@ extern void func_HiddenChildWindowPos(void);
 extern void func_HiddenTopmostActivation(void);
 extern void func_ImeWindow(void);
 extern void func_ImeWindowZOrder(void);
+extern void func_HookChainRemoval(void);
 extern void func_HookEntry(void);
 extern void func_InitializeLpkHooks(void);
 extern void func_KeyboardAttachedThread(void);
@@ -341,6 +344,8 @@ const struct test winetest_testlist[] =
     { "DeleteItemMessage", func_DeleteItemMessage },
     { "RegisterTouchWindow", func_RegisterTouchWindow },
     { "AcceleratorAlignment", func_AcceleratorAlignment },
+    { "ForeignObjectOwner", func_ForeignObjectOwner },
+    { "PositionListOwner", func_PositionListOwner },
     { "AltTabHook", func_AltTabHook },
     { "AnimatedCursor", func_AnimatedCursor },
     { "AttachThreadInput", func_AttachThreadInput },
@@ -469,6 +474,7 @@ const struct test winetest_testlist[] =
     { "HiddenTopmostActivation", func_HiddenTopmostActivation },
     { "ImeWindow", func_ImeWindow },
     { "ImeWindowZOrder", func_ImeWindowZOrder },
+    { "HookChainRemoval", func_HookChainRemoval },
     { "HookEntry", func_HookEntry },
     { "InitializeLpkHooks", func_InitializeLpkHooks },
     { "KeyboardAttachedThread", func_KeyboardAttachedThread },

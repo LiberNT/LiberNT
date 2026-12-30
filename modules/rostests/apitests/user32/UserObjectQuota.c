@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include <winreg.h>
+#include <imm.h>
 
 static HWND Window;
 
@@ -31,6 +32,9 @@ static BOOL DestroyThreadTimer(HANDLE Object) { return KillTimer(NULL, (UINT_PTR
 static HANDLE CreateWindowTimer(void) { return (HANDLE)SetTimer(Window, 77, USER_TIMER_MAXIMUM, NULL); }
 static BOOL DestroyWindowTimer(HANDLE Object) { return KillTimer(Window, 77); }
 static HANDLE CreatePopup(void) { return CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL, NULL, NULL); }
+static HANDLE CreateEdit(void) { return CreateWindowExW(0, L"EDIT", L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL, NULL, NULL); }
+static HANDLE CreateAnsiEdit(void) { return CreateWindowExA(0, "EDIT", "", WS_POPUP, 0, 0, 1, 1, NULL, NULL, NULL, NULL); }
+static HANDLE CreateInputContext(void) { return ImmCreateContext(); }
 static HANDLE CreateBarMenu(void) { return CreateMenu(); }
 static HANDLE CreateContextMenu(void) { return CreatePopupMenu(); }
 static HANDLE CreateThreadHook(void) { return SetWindowsHookExW(WH_GETMESSAGE, HookProc, NULL, GetCurrentThreadId()); }
@@ -76,6 +80,9 @@ static const struct
     { "thread timer", CreateThreadTimer, DestroyThreadTimer },
     { "window timer", CreateWindowTimer, DestroyWindowTimer },
     { "window", CreatePopup, (BOOL (*)(HANDLE))DestroyWindow },
+    { "edit control", CreateEdit, (BOOL (*)(HANDLE))DestroyWindow },
+    { "ANSI edit control", CreateAnsiEdit, (BOOL (*)(HANDLE))DestroyWindow },
+    { "input context", CreateInputContext, (BOOL (*)(HANDLE))ImmDestroyContext },
     { "menu", CreateBarMenu, (BOOL (*)(HANDLE))DestroyMenu },
     { "popup menu", CreateContextMenu, (BOOL (*)(HANDLE))DestroyMenu },
     { "cursor", CreateBlankCursor, (BOOL (*)(HANDLE))DestroyCursor },
@@ -206,6 +213,92 @@ TestThreadEnd(HANDLE (*Create)(void), const char *Name, DWORD Left)
        (LONG)(CountObjects() - Count), Left);
 }
 
+static LRESULT CALLBACK
+OwnProcedure(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+/* Each other form of a window procedure is an object that stays longer than the window */
+static void
+TestCallProcedures(void)
+{
+    WNDCLASSW Class = { 0 };
+    DWORD Count;
+    HWND Popup;
+
+    Class.lpfnWndProc = OwnProcedure;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"UserObjectQuotaProcedure";
+    ok(RegisterClassW(&Class) != 0, "RegisterClass failed with %lu\n", GetLastError());
+    Popup = CreateWindowExW(0, Class.lpszClassName, NULL, WS_POPUP, 0, 0, 1, 1, NULL, NULL, Class.hInstance, NULL);
+    Count = CountObjects();
+    ok(Popup != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
+    if (!Popup)
+        return;
+    SetWindowLongPtrA(Popup, GWLP_WNDPROC, (LONG_PTR)DefWindowProcA);
+    ok(CountObjects() == Count + 1, "%lu objects instead of %lu\n", CountObjects(), Count + 1);
+    GetWindowLongPtrW(Popup, GWLP_WNDPROC);
+    ok(CountObjects() == Count + 2, "%lu objects instead of %lu\n", CountObjects(), Count + 2);
+    GetWindowLongPtrW(Popup, GWLP_WNDPROC);
+    ok(CountObjects() == Count + 2, "%lu objects instead of %lu\n", CountObjects(), Count + 2);
+    DestroyWindow(Popup);
+    ok(CountObjects() == Count + 1, "%lu objects instead of %lu\n", CountObjects(), Count + 1);
+    ok(UnregisterClassW(Class.lpszClassName, Class.hInstance), "UnregisterClass failed with %lu\n", GetLastError());
+    ok(CountObjects() == Count - 1, "%lu objects instead of %lu\n", CountObjects(), Count - 1);
+}
+
+static HANDLE ThreadStarted, ThreadContinue;
+
+static DWORD WINAPI
+LookForInputContext(PVOID Parameter)
+{
+    HWND Popup;
+    HIMC Context = NULL;
+
+    ok(IsGUIThread(TRUE), "IsGUIThread failed with %lu\n", GetLastError());
+    SetEvent(ThreadStarted);
+    WaitForSingleObject(ThreadContinue, INFINITE);
+    Popup = CreatePopup();
+    ok(Popup != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
+    if (Popup)
+    {
+        Context = ImmGetContext(Popup);
+        if (Context)
+            ImmReleaseContext(Popup, Context);
+        DestroyWindow(Popup);
+    }
+    return Context != NULL;
+}
+
+/* A thread that starts at the limit goes on without a default input context, also when there is room later */
+static void
+TestInputContextOfThread(HMENU *Menus, DWORD *Created)
+{
+    DWORD i, Found, Count = CountObjects();
+    HANDLE Thread;
+
+    ThreadStarted = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ThreadContinue = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(ThreadStarted && ThreadContinue, "CreateEvent failed with %lu\n", GetLastError());
+    Thread = CreateThread(NULL, 0, LookForInputContext, NULL, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (Thread)
+    {
+        WaitForSingleObject(ThreadStarted, INFINITE);
+        ok(CountObjects() == Count + (Menus ? 0 : 1), "%lu objects instead of %lu\n", CountObjects(), Count + (Menus ? 0 : 1));
+        for (i = 0; Menus && i < 100 && *Created; i++)
+            DestroyMenu(Menus[--*Created]);
+        SetEvent(ThreadContinue);
+        WaitForSingleObject(Thread, INFINITE);
+        GetExitCodeThread(Thread, &Found);
+        CloseHandle(Thread);
+        ok(Found == !Menus, "an input context was %sfound\n", Found ? "" : "not ");
+    }
+    CloseHandle(ThreadStarted);
+    CloseHandle(ThreadContinue);
+}
+
 START_TEST(UserObjectQuota)
 {
     char **Arguments;
@@ -227,6 +320,8 @@ START_TEST(UserObjectQuota)
     TestThreadEnd(CreatePositions, "window position list", 0);
 
     TestHugePositionList();
+    TestCallProcedures();
+    TestInputContextOfThread(NULL, NULL);
 
     Quota = ReadQuota();
     Start = CountObjects();
@@ -251,6 +346,11 @@ START_TEST(UserObjectQuota)
         if (Created)
             ok(DestroyMenu(Menus[--Created]), "DestroyMenu failed with %lu\n", GetLastError());
         TestOneOfEach(ERROR_SUCCESS);
+        Menus[Created] = CreateMenu();
+        ok(Menus[Created] != NULL, "CreateMenu failed with %lu\n", GetLastError());
+        if (Menus[Created])
+            Created++;
+        TestInputContextOfThread(Menus, &Created);
         for (i = 0; i < Created; i++)
             DestroyMenu(Menus[i]);
         ok(CountObjects() == Start, "%lu objects are left instead of %lu\n", CountObjects(), Start);
