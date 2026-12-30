@@ -114,6 +114,7 @@ list(APPEND SOURCE
     ShellHook.cpp
     ShellInfo.cpp
     ShellItemProperties.cpp
+    ShellItemZone.cpp
     Shell_NotifyIconGetRect.cpp
     ShellState.cpp
     ShellStateDefaults.cpp
