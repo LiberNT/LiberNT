@@ -78,8 +78,12 @@ ReleaseReadLock(IN PWAH_SEARCH_TABLE Table,
     /* Decrement the count. If we went below 0, someone is waiting... */
     if (InterlockedDecrement(Count) < 0)
     {
-        /* We use pulse since this is a shared event */
-        PulseEvent(ghWriterEvent);
+        /*
+         * Set the shared auto-reset event: the signal stays latched until
+         * a wait consumes it, so the release can not be missed the way a
+         * PulseEvent is lost when the waiter leaves its wait for an APC.
+         */
+        SetEvent(ghWriterEvent);
     }
 }
 
@@ -103,7 +107,7 @@ DoWaitForReaders(IN PWAH_SEARCH_TABLE Table,
         if (!ghWriterEvent)
         {
             /* We don't even have an event! Allocate one manually... */
-            EventHandle = CreateEvent(NULL, TRUE, FALSE, NULL);
+            EventHandle = CreateEvent(NULL, FALSE, FALSE, NULL);
             if (EventHandle)
             {
                 /* Save the event handle atomically */
@@ -132,7 +136,11 @@ DoWaitForReaders(IN PWAH_SEARCH_TABLE Table,
             /* Keep looping */
             do
             {
-                /* Wait in tiny bursts, so we can catch the PulseEvent */
+                /*
+                 * Wait in tiny bursts: the event is shared between writers,
+                 * so another writer can consume the signal. The counter
+                 * re-check is the correctness condition either way.
+                 */
                 WaitForSingleObject(ghWriterEvent, 10);
             } while (*Counter >= 0);
         }
