@@ -86,8 +86,14 @@ class DepcheckPathTests(unittest.TestCase):
                 "$cmake_ninja_workdir-extra/generated.h",
                 {"cmake_ninja_workdir": "generated/"},
             ),
-            "cmake_ninja_workdir-extra/generated.h",
+            "$cmake_ninja_workdir-extra/generated.h",
         )
+
+    def test_unknown_variable_is_preserved(self):
+        self.assertEqual(DEPCHECK.unescape("$unknown/path", {"cmake_ninja_workdir": "generated/"}), "$unknown/path")
+
+    def test_dotted_braced_variable_is_preserved(self):
+        self.assertEqual(DEPCHECK.unescape("${unknown.value}/path", {"cmake_ninja_workdir": "generated/"}), "${unknown.value}/path")
 
     def test_malformed_variable_and_trailing_dollar(self):
         self.assertEqual(DEPCHECK.unescape("${cmake_ninja_workdir"), "{cmake_ninja_workdir")
