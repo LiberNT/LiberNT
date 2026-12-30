@@ -96,6 +96,7 @@ static const STEP TwoScripts[] =
 {
     { L"ProcessComponents", 510 }, { L"InstallExecute", 600 }, { L"WriteRegistryValues", 605 }, { NULL }
 };
+static const STEP FilesOnly[] = { { L"InstallFiles", 600 }, { NULL } };
 static const STEP Nothing[] = { { NULL } };
 
 static WCHAR SourceDir[MAX_PATH], Package[MAX_PATH];
@@ -251,6 +252,22 @@ Install(PCSTR Name, const STEP *Steps, BOOL Registered, UINT Expected, int First
     Check(Name, MsiInstallProductW(Package, L""), Expected, First, Second);
 }
 
+static void
+RemoveInstalledFiles(PCWSTR TempPath)
+{
+    static const PCWSTR Names[] = { L"main.txt", L"second.txt" };
+    WCHAR Path[MAX_PATH];
+    UINT i;
+
+    for (i = 0; i < _countof(Names); i++)
+    {
+        StringCchPrintfW(Path, _countof(Path), L"%lsmsi_scriptprogress_target\\%ls", TempPath, Names[i]);
+        ok(DeleteFileW(Path), "%ls was not installed, error %lu\n", Names[i], GetLastError());
+    }
+    StringCchPrintfW(Path, _countof(Path), L"%lsmsi_scriptprogress_target", TempPath);
+    ok(RemoveDirectoryW(Path), "Cannot remove the target directory, error %lu\n", GetLastError());
+}
+
 START_TEST(scriptprogress)
 {
     INSTALLUI_HANDLER_RECORD Previous;
@@ -272,6 +289,8 @@ START_TEST(scriptprogress)
     Reset();
     Check("removal", MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), 1,
           2 * 24000 + 3 * 13200 + 2 * 175000, 0);
+    Install("files only", FilesOnly, FALSE, 1, 300000 + 5000, 0);
+    RemoveInstalledFiles(Path);
     MsiSetExternalUIRecord(Previous, 0, NULL, NULL);
     MsiSetInternalUI(Level, NULL);
 
