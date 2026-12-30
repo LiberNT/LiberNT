@@ -153,6 +153,7 @@ static VOID TestInsertStatus(VOID)
     InsertStatus = STATUS_DEVICE_REMOVED;
     HOST_CHECK(IoCsqInsertIrpEx(&Csq, Irp, NULL, NULL) == STATUS_DEVICE_REMOVED);
     HOST_CHECK(!Irp->CancelRoutine && Completions == 0 && IoCsqRemoveNextIrp(&Csq, NULL) == NULL);
+    HOST_CHECK_MSG(!Pending(Irp), "an IRP that the driver refused is marked pending");
 
     Irp = HostAllocateIrp(1);
     InsertStatus = STATUS_PENDING;
