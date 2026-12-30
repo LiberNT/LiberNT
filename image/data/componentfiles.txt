@@ -798,6 +798,7 @@ windows/system32/odbccp32.dll
 windows/system32/ole32.dll
 windows/system32/oleacc.dll
 windows/system32/oleaut32.dll
+windows/system32/oledb32.dll
 windows/system32/oledlg.dll
 windows/system32/opcservices.dll
 windows/system32/opengl32.dll
@@ -1381,6 +1382,7 @@ windows/syswow64/ole32.dll
 windows/syswow64/oleacc.dll
 windows/syswow64/oleaut32.dll
 windows/syswow64/olecli32.dll
+windows/syswow64/oledb32.dll
 windows/syswow64/oledlg.dll
 windows/syswow64/olepro32.dll
 windows/syswow64/olesvr32.dll
