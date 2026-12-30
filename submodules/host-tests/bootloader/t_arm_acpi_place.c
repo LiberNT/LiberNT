@@ -32,7 +32,7 @@ typedef union { struct { ULONG LowPart; LONG HighPart; }; LONGLONG QuadPart; } L
 #define ANYSIZE_ARRAY 1
 #define DUMMYUNIONNAME
 #define FIELD_OFFSET(t, f) ((ULONG)offsetof(t, f))
-#define ROUND_UP(n, a) (((n) + (a) - 1) & ~((a) - 1))
+#define ALIGN_UP_BY(n, a) (((n) + (a) - 1) & ~((a) - 1))
 #define RtlCopyMemory(d, s, n) memcpy((d), (s), (n))
 #define OslTrace(...) ((void)0)
 
@@ -92,7 +92,7 @@ static PVOID MmAllocateMemoryWithType(SIZE_T Size, TYPE_OF_MEMORY Type)
 {
     PVOID Memory;
     (void)Type;
-    Size = ROUND_UP(Size, 0x1000);
+    Size = ALIGN_UP_BY(Size, 0x1000);
     if (RamUsed + Size > RAM_BYTES) return NULL;
     Memory = Ram + RamUsed;
     RamUsed += (ULONG)Size;

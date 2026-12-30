@@ -6,6 +6,7 @@
  */
 
 #include <bl.h>
+#include "hive.h"
 
 #define BCD_ELEMENT_DEVICE_OFFSET   0x10
 #define BCD_DEVICE_SIZE_OFFSET      0x08
@@ -31,87 +32,25 @@
 #define BCD_PARTITION_GPT    0
 #define BCD_PARTITION_MBR    1
 
-static CMHIVE BcdHive;
-static HCELL_INDEX BcdObjects = HCELL_NIL;
-
-HCELL_INDEX
-BlRegSubKey(
-    _In_ PHHIVE Hive,
-    _In_ HCELL_INDEX Key,
-    _In_ PCWSTR Name)
-{
-    UNICODE_STRING String;
-    PCM_KEY_NODE Node;
-    HCELL_INDEX Cell;
-
-    if (Key == HCELL_NIL)
-        return HCELL_NIL;
-
-    Node = (PCM_KEY_NODE)HvGetCell(Hive, Key);
-    if (!Node)
-        return HCELL_NIL;
-
-    RtlInitUnicodeString(&String, Name);
-    Cell = CmpFindSubKeyByName(Hive, Node, &String);
-    HvReleaseCell(Hive, Key);
-    return Cell;
-}
-
-PUCHAR
-BlRegValue(
-    _In_ PHHIVE Hive,
-    _In_ HCELL_INDEX Key,
-    _In_ PCWSTR Name,
-    _Out_ PULONG Type,
-    _Out_ PULONG Length)
-{
-    UNICODE_STRING String;
-    PCM_KEY_NODE Node;
-    PCM_KEY_VALUE Value;
-    HCELL_INDEX Cell;
-    PUCHAR Data;
-
-    if (Key == HCELL_NIL)
-        return NULL;
-
-    Node = (PCM_KEY_NODE)HvGetCell(Hive, Key);
-    if (!Node)
-        return NULL;
-
-    RtlInitUnicodeString(&String, Name);
-    Cell = CmpFindValueByName(Hive, Node, &String);
-    HvReleaseCell(Hive, Key);
-    if (Cell == HCELL_NIL)
-        return NULL;
-
-    Value = (PCM_KEY_VALUE)HvGetCell(Hive, Cell);
-    if (!Value)
-        return NULL;
-
-    *Type = Value->Type;
-    Data = (PUCHAR)CmpValueToData(Hive, Value, Length);
-    HvReleaseCell(Hive, Cell);
-    return Data;
-}
-
-static
-HCELL_INDEX
-BcdSubKey(
-    _In_ HCELL_INDEX Key,
-    _In_ PCWSTR Name)
-{
-    return BlRegSubKey(&BcdHive.Hive, Key, Name);
-}
+static RG_HIVE BcdHive;
+static ULONG BcdObjects = RG_NONE;
 
 static
 PUCHAR
 BcdValueData(
-    _In_ HCELL_INDEX Key,
+    _In_ ULONG Key,
     _In_ PCWSTR Name,
     _Out_ PULONG Type,
     _Out_ PULONG Length)
 {
-    return BlRegValue(&BcdHive.Hive, Key, Name, Type, Length);
+    RG_VALUE Value;
+
+    if (!RgFindValue(&BcdHive, Key, Name, &Value))
+        return NULL;
+
+    *Type = Value.Type;
+    *Length = Value.Length;
+    return Value.Data;
 }
 
 static
@@ -142,17 +81,17 @@ BcdListEntry(
 static
 PUCHAR
 BcdElementData(
-    _In_ HCELL_INDEX Elements,
+    _In_ ULONG Elements,
     _In_ ULONG Element,
     _Out_ PULONG Type,
     _Out_ PULONG Length)
 {
     WCHAR Name[9];
-    HCELL_INDEX Key;
+    ULONG Key;
 
     RtlStringCbPrintfW(Name, sizeof(Name), L"%08lx", Element);
-    Key = BcdSubKey(Elements, Name);
-    if (Key == HCELL_NIL)
+    Key = RgFindKey(&BcdHive, Elements, Name);
+    if (Key == RG_NONE)
         return NULL;
 
     return BcdValueData(Key, L"Element", Type, Length);
@@ -161,13 +100,13 @@ BcdElementData(
 static
 PUCHAR
 BcdFindElement(
-    _In_ HCELL_INDEX Elements,
+    _In_ ULONG Elements,
     _In_ ULONG Element,
     _Out_ PULONG Type,
     _Out_ PULONG Length,
     _In_ ULONG Depth)
 {
-    HCELL_INDEX Key;
+    ULONG Key;
     PUCHAR Data;
     PCWSTR List, Id;
     ULONG ListType, ListLength, Index;
@@ -185,8 +124,8 @@ BcdFindElement(
 
     for (Index = 0; (Id = BcdListEntry(List, ListLength, Index)) != NULL; Index++)
     {
-        Key = BcdSubKey(BcdSubKey(BcdObjects, Id), L"Elements");
-        if (Key == HCELL_NIL)
+        Key = RgFindKey(&BcdHive, RgFindKey(&BcdHive, BcdObjects, Id), L"Elements");
+        if (Key == RG_NONE)
             continue;
 
         Data = BcdFindElement(Key, Element, Type, Length, Depth - 1);
@@ -218,7 +157,7 @@ BcdApplyLog(
 {
     WCHAR LogPath[BCD_PATH_CHARS];
     PVOID Log, Grown;
-    ULONG LogSize, Required, NewSize;
+    ULONG LogSize, NewSize;
     BOOLEAN Applied = FALSE;
 
     if (!NT_SUCCESS(RtlStringCchPrintfW(LogPath, RTL_NUMBER_OF(LogPath), L"%s%s", Path, Suffix)))
@@ -228,9 +167,8 @@ BcdApplyLog(
     if (!Log)
         return FALSE;
 
-    if (HvpApplyIncrementalLog(*Store, 0, Log, LogSize, FALSE, NULL, &Required))
+    if (RgMeasureLog(*Store, *Size, Log, LogSize, &NewSize))
     {
-        NewSize = HBLOCK_SIZE + Required;
         if (NewSize > *Size)
         {
             Grown = FwAllocatePages(NewSize);
@@ -245,7 +183,7 @@ BcdApplyLog(
         }
 
         if (NewSize <= *Size)
-            Applied = HvpApplyIncrementalLog(*Store, Required, Log, LogSize, TRUE, NULL, &Required);
+            Applied = RgReplayLog(*Store, *Size, Log, LogSize);
     }
 
     FwFreePages(Log, LogSize);
@@ -261,8 +199,8 @@ BcdReadStoreFile(
     PVOID Store = BcdReadFile(Device, Path, Size);
 
     if (Store &&
-        *Size >= HBLOCK_SIZE &&
-        ((PHBASE_BLOCK)Store)->Sequence1 != ((PHBASE_BLOCK)Store)->Sequence2 &&
+        *Size >= RG_BASE_SIZE &&
+        ((PRG_BASE)Store)->Sequence1 != ((PRG_BASE)Store)->Sequence2 &&
         !BcdApplyLog(Device, Path, L".LOG1", &Store, Size))
     {
         BcdApplyLog(Device, Path, L".LOG2", &Store, Size);
@@ -276,37 +214,13 @@ BcdOpenStore(
     _In_reads_bytes_(Size) PVOID HiveBase,
     _In_ ULONG Size)
 {
-    PHHIVE Hive = &BcdHive.Hive;
-    CM_CHECK_REGISTRY_STATUS CheckStatus;
-    NTSTATUS Status;
+    BcdObjects = RG_NONE;
 
-    BcdObjects = HCELL_NIL;
-
-    if (Size < HBLOCK_SIZE || ((PHBASE_BLOCK)HiveBase)->Length > Size - HBLOCK_SIZE)
+    if (!RgOpen(&BcdHive, HiveBase, Size))
         return FALSE;
 
-    Status = HvInitialize(Hive,
-                          HINIT_FLAT,
-                          0,
-                          HFILE_TYPE_PRIMARY,
-                          HiveBase,
-                          CmpAllocate,
-                          CmpFree,
-                          NULL,
-                          NULL,
-                          1,
-                          NULL);
-    if (!NT_SUCCESS(Status))
-        return FALSE;
-
-    CheckStatus = CmCheckRegistry(&BcdHive,
-                                  CM_CHECK_REGISTRY_BOOTLOADER_PURGE_VOLATILES |
-                                  CM_CHECK_REGISTRY_VALIDATE_HIVE);
-    if (!CM_CHECK_REGISTRY_SUCCESS(CheckStatus))
-        return FALSE;
-
-    BcdObjects = BcdSubKey(Hive->BaseBlock->RootCell, L"Objects");
-    return BcdObjects != HCELL_NIL;
+    BcdObjects = RgFindKey(&BcdHive, BcdHive.Base->RootCell, L"Objects");
+    return BcdObjects != RG_NONE;
 }
 
 BOOLEAN
@@ -314,14 +228,14 @@ BcdOpenObject(
     _In_ PCWSTR Id,
     _Out_ PBCD_OBJECT Object)
 {
-    HCELL_INDEX Key, Description;
+    ULONG Key, Description;
     PUCHAR Data;
     ULONG Type, Length;
 
-    Key = BcdSubKey(BcdObjects, Id);
-    Description = BcdSubKey(Key, L"Description");
-    Object->Elements = BcdSubKey(Key, L"Elements");
-    if (Description == HCELL_NIL || Object->Elements == HCELL_NIL)
+    Key = RgFindKey(&BcdHive, BcdObjects, Id);
+    Description = RgFindKey(&BcdHive, Key, L"Description");
+    Object->Elements = RgFindKey(&BcdHive, Key, L"Elements");
+    if (Description == RG_NONE || Object->Elements == RG_NONE)
         return FALSE;
 
     Data = BcdValueData(Description, L"Type", &Type, &Length);
@@ -530,159 +444,22 @@ BcdGetDevice(
                           &Size);
 }
 
-static
-PHCELL
-BcdCellHeader(
-    _In_ HCELL_INDEX Cell)
-{
-    return (PHCELL)HvGetCell(&BcdHive.Hive, Cell) - 1;
-}
-
-static
-VOID
-BcdFreeCell(
-    _In_ HCELL_INDEX Cell)
-{
-    PHCELL Header = BcdCellHeader(Cell);
-
-    ASSERT(Header->Size < 0);
-    Header->Size = -Header->Size;
-}
-
-static
-BOOLEAN
-BcdFindIndexEntry(
-    _In_ HCELL_INDEX List,
-    _In_ HCELL_INDEX Key,
-    _Out_ PULONG Position)
-{
-    PCM_KEY_FAST_INDEX Fast;
-    PCM_KEY_INDEX Index;
-    ULONG i;
-
-    if (List == HCELL_NIL)
-        return FALSE;
-    Fast = (PCM_KEY_FAST_INDEX)HvGetCell(&BcdHive.Hive, List);
-    Index = (PCM_KEY_INDEX)Fast;
-    for (i = 0; i < Fast->Count; i++)
-    {
-        if (((Fast->Signature == CM_KEY_FAST_LEAF || Fast->Signature == CM_KEY_HASH_LEAF) &&
-             Fast->List[i].Cell == Key) ||
-            (Fast->Signature == CM_KEY_INDEX_LEAF && Index->List[i] == Key))
-        {
-            *Position = i;
-            return TRUE;
-        }
-    }
-    return FALSE;
-}
-
-static
-BOOLEAN
-BcdCanFreeKey(
-    _In_ PCM_KEY_NODE Node)
-{
-    PHCELL_INDEX Values;
-    PCM_KEY_VALUE Value;
-    PCM_KEY_SECURITY Security;
-    ULONG i;
-
-    if (Node->SubKeyCounts[Stable] != 0 || Node->SubKeyCounts[Volatile] != 0)
-        return FALSE;
-    if (Node->ValueList.Count != 0)
-    {
-        Values = (PHCELL_INDEX)HvGetCell(&BcdHive.Hive, Node->ValueList.List);
-        for (i = 0; i < Node->ValueList.Count; i++)
-        {
-            Value = (PCM_KEY_VALUE)HvGetCell(&BcdHive.Hive, Values[i]);
-            if (Value->Signature != CM_KEY_VALUE_SIGNATURE || CmpIsKeyValueBig(&BcdHive.Hive, Value->DataLength))
-                return FALSE;
-        }
-    }
-    if (Node->Security == HCELL_NIL)
-        return TRUE;
-    Security = (PCM_KEY_SECURITY)HvGetCell(&BcdHive.Hive, Node->Security);
-    return Security->Signature == CM_KEY_SECURITY_SIGNATURE && Security->ReferenceCount > 1;
-}
-
-static
-VOID
-BcdFreeKey(
-    _In_ HCELL_INDEX Key)
-{
-    PCM_KEY_NODE Node = (PCM_KEY_NODE)HvGetCell(&BcdHive.Hive, Key);
-    PCM_KEY_SECURITY Security;
-    PHCELL_INDEX Values;
-    PCM_KEY_VALUE Value;
-    ULONG i;
-
-    if (Node->ValueList.Count != 0)
-    {
-        Values = (PHCELL_INDEX)HvGetCell(&BcdHive.Hive, Node->ValueList.List);
-        for (i = 0; i < Node->ValueList.Count; i++)
-        {
-            Value = (PCM_KEY_VALUE)HvGetCell(&BcdHive.Hive, Values[i]);
-            if (Value->DataLength != 0 && !(Value->DataLength & CM_KEY_VALUE_SPECIAL_SIZE))
-                BcdFreeCell(Value->Data);
-            BcdFreeCell(Values[i]);
-        }
-        BcdFreeCell(Node->ValueList.List);
-    }
-    if (Node->Class != HCELL_NIL)
-        BcdFreeCell(Node->Class);
-    if (Node->Security != HCELL_NIL)
-    {
-        Security = (PCM_KEY_SECURITY)HvGetCell(&BcdHive.Hive, Node->Security);
-        ASSERT(Security->ReferenceCount > 1);
-        Security->ReferenceCount--;
-    }
-    BcdFreeCell(Key);
-}
-
 BOOLEAN
 BcdDeleteElement(
     _In_ PBCD_OBJECT Object,
     _In_ ULONG Element)
 {
-    PCM_KEY_FAST_INDEX Fast;
-    PCM_KEY_INDEX Index;
-    PCM_KEY_NODE Parent;
-    HCELL_INDEX Key, List;
     WCHAR Name[9];
-    ULONG Position;
+    ULONG Key;
 
     if (!NT_SUCCESS(RtlStringCbPrintfW(Name, sizeof(Name), L"%08lx", Element)))
         return FALSE;
-    Key = BcdSubKey(Object->Elements, Name);
-    if (Key == HCELL_NIL)
+
+    Key = RgFindKey(&BcdHive, Object->Elements, Name);
+    if (Key == RG_NONE || !RgDeleteKey(&BcdHive, Object->Elements, Key))
         return FALSE;
 
-    Parent = (PCM_KEY_NODE)HvGetCell(&BcdHive.Hive, Object->Elements);
-    List = Parent->SubKeyLists[Stable];
-    /* TODO: an element under a key whose subkeys need an index root (ri) cannot be deleted */
-    if (!BcdFindIndexEntry(List, Key, &Position) ||
-        !BcdCanFreeKey((PCM_KEY_NODE)HvGetCell(&BcdHive.Hive, Key)))
-    {
-        return FALSE;
-    }
-
-    Fast = (PCM_KEY_FAST_INDEX)HvGetCell(&BcdHive.Hive, List);
-    Index = (PCM_KEY_INDEX)Fast;
-    ASSERT(Position < Fast->Count);
-    ASSERT(Parent->SubKeyCounts[Stable] == Fast->Count);
-    if (Fast->Signature == CM_KEY_INDEX_LEAF)
-        RtlMoveMemory(&Index->List[Position], &Index->List[Position + 1], (Fast->Count - Position - 1) * sizeof(HCELL_INDEX));
-    else
-        RtlMoveMemory(&Fast->List[Position], &Fast->List[Position + 1], (Fast->Count - Position - 1) * sizeof(CM_INDEX));
-    Fast->Count--;
-    Parent->SubKeyCounts[Stable]--;
-    if (Fast->Count == 0)
-    {
-        Parent->SubKeyLists[Stable] = HCELL_NIL;
-        BcdFreeCell(List);
-    }
-    BcdFreeKey(Key);
-    ASSERT(BcdSubKey(Object->Elements, Name) == HCELL_NIL);
+    ASSERT(RgFindKey(&BcdHive, Object->Elements, Name) == RG_NONE);
     return TRUE;
 }
 
@@ -690,15 +467,7 @@ PVOID
 BcdGetStoreImage(
     _Out_ PULONG Size)
 {
-    PHBASE_BLOCK BaseBlock = BcdHive.Hive.BaseBlock;
-    ULONG Sequence;
-
-    ASSERT(BcdHive.Hive.Flat);
-    ASSERT(BaseBlock != NULL);
-    Sequence = max(BaseBlock->Sequence1, BaseBlock->Sequence2) + 1;
-    BaseBlock->Sequence1 = Sequence;
-    BaseBlock->Sequence2 = Sequence;
-    BaseBlock->CheckSum = HvpHiveHeaderChecksum(BaseBlock);
-    *Size = HBLOCK_SIZE + BaseBlock->Length;
-    return BaseBlock;
+    RgSeal(&BcdHive);
+    *Size = RG_BASE_SIZE + BcdHive.Length;
+    return BcdHive.Base;
 }

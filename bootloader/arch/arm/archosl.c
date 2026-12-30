@@ -255,7 +255,7 @@ OslArchPlaceAcpiTables(
         return Rsdp;
     Count = (Root->Length - sizeof(*Root)) / (Extended ? sizeof(ULONGLONG) : sizeof(ULONG));
     Outside = !ArmIsInKseg0(ArmAcpiAddress(Rsdp), RsdpLength) || !ArmIsInKseg0(RootAddress, Root->Length);
-    Size = ROUND_UP(RsdpLength, 8) + ROUND_UP(Root->Length, 8);
+    Size = ALIGN_UP_BY(RsdpLength, 8) + ALIGN_UP_BY(Root->Length, 8);
     for (Index = 0; Index < Count; Index++)
     {
         Address = ArmAcpiEntry(Root, Extended, Index);
@@ -265,7 +265,7 @@ OslArchPlaceAcpiTables(
         if (Table->Length < sizeof(*Table))
             return Rsdp;
         Outside |= !ArmIsInKseg0(Address, Table->Length);
-        Size += ROUND_UP(Table->Length, 8);
+        Size += ALIGN_UP_BY(Table->Length, 8);
         if (Table->Signature != FADT_SIGNATURE || DsdtAddress != 0)
             continue;
 
@@ -276,7 +276,7 @@ OslArchPlaceAcpiTables(
             return Rsdp;
         Table = ArmAcpiPointer(DsdtAddress);
         Outside |= !ArmIsInKseg0(DsdtAddress, Table->Length);
-        Size += ROUND_UP(Table->Length, 8);
+        Size += ALIGN_UP_BY(Table->Length, 8);
     }
 
     if (!Outside)
@@ -292,15 +292,15 @@ OslArchPlaceAcpiTables(
 
     NewRsdp = (PRSDP)Copy;
     RtlCopyMemory(NewRsdp, Rsdp, RsdpLength);
-    NewRoot = (PDESCRIPTION_HEADER)(Copy + ROUND_UP(RsdpLength, 8));
+    NewRoot = (PDESCRIPTION_HEADER)(Copy + ALIGN_UP_BY(RsdpLength, 8));
     RtlCopyMemory(NewRoot, Root, Root->Length);
-    Next = (PUCHAR)NewRoot + ROUND_UP(Root->Length, 8);
+    Next = (PUCHAR)NewRoot + ALIGN_UP_BY(Root->Length, 8);
     if (DsdtAddress != 0)
     {
         Table = ArmAcpiPointer(DsdtAddress);
         RtlCopyMemory(Next, Table, Table->Length);
         DsdtCopy = ArmAcpiAddress(Next);
-        Next += ROUND_UP(Table->Length, 8);
+        Next += ALIGN_UP_BY(Table->Length, 8);
     }
 
     for (Index = 0; Index < Count; Index++)
@@ -324,7 +324,7 @@ OslArchPlaceAcpiTables(
             }
             ArmAcpiChecksum(Fadt, Fadt->Header.Length, &Fadt->Header.Checksum);
         }
-        Next += ROUND_UP(Table->Length, 8);
+        Next += ALIGN_UP_BY(Table->Length, 8);
     }
     ASSERT(Next == Copy + Size);
 
@@ -636,7 +636,7 @@ ArmAllocateResident(
     PVOID Memory = MmAllocateMemoryWithType(Size, Type);
 
     if (Memory)
-        RtlZeroMemory(Memory, ROUND_UP(Size, MM_PAGE_SIZE));
+        RtlZeroMemory(Memory, ALIGN_UP_BY(Size, MM_PAGE_SIZE));
     return Memory;
 }
 
@@ -690,7 +690,7 @@ WinLdrSetupMachineDependent(
     ArmLoader.KernelStack = ArmAllocateResident(KERNEL_STACK_SIZE, LoaderStartupKernelStack);
     ArmLoader.DpcStack = ArmAllocateResident(KERNEL_STACK_SIZE, LoaderStartupDpcStack);
     ArmLoader.PanicStack = ArmAllocateResident(KERNEL_STACK_SIZE, LoaderStartupPanicStack);
-    ArmLoader.Pcr = ArmAllocateResident(ROUND_UP(sizeof(KIPCR), MM_PAGE_SIZE), LoaderStartupPcrPage);
+    ArmLoader.Pcr = ArmAllocateResident(ALIGN_UP_BY(sizeof(KIPCR), MM_PAGE_SIZE), LoaderStartupPcrPage);
     ArmLoader.Process = ArmAllocateResident(MM_PAGE_SIZE, LoaderMemoryData);
     ArmLoader.Thread = ArmAllocateResident(MM_PAGE_SIZE, LoaderMemoryData);
     ArmLoader.SharedPage = ArmAllocateResident(MM_PAGE_SIZE, LoaderStartupPcrPage);

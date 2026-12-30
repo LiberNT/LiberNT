@@ -24,7 +24,6 @@
 #include <ntdddisk.h>
 #include <winerror.h>
 #include <ntstrsafe.h>
-#include <cmlib.h>
 #include <debug.h>
 
 #define DBG_DEFAULT_CHANNEL(Channel)

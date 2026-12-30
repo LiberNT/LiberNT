@@ -29,43 +29,6 @@ BlFree(
 
 PVOID
 NTAPI
-CmpAllocate(
-    IN SIZE_T Size,
-    IN BOOLEAN Paged,
-    IN ULONG Tag)
-{
-    UNREFERENCED_PARAMETER(Paged);
-    UNREFERENCED_PARAMETER(Tag);
-    return BlAllocate(Size);
-}
-
-VOID
-NTAPI
-CmpFree(
-    IN PVOID Ptr,
-    IN ULONG Quota)
-{
-    UNREFERENCED_PARAMETER(Quota);
-    BlFree(Ptr);
-}
-
-BOOLEAN
-NTAPI
-CmpFileFlush(
-    IN PHHIVE RegistryHive,
-    IN ULONG FileType,
-    IN PLARGE_INTEGER FileOffset,
-    IN ULONG Length)
-{
-    UNREFERENCED_PARAMETER(RegistryHive);
-    UNREFERENCED_PARAMETER(FileType);
-    UNREFERENCED_PARAMETER(FileOffset);
-    UNREFERENCED_PARAMETER(Length);
-    return FALSE;
-}
-
-PVOID
-NTAPI
 RtlpAllocateMemory(
     SIZE_T Bytes,
     ULONG Tag)

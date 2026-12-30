@@ -6,20 +6,21 @@
  */
 
 #include "winload.h"
+#include "../lib/hive.h"
+#include "drivers.h"
 
 #define OSL_SYSTEM_HIVE     "system32\\config\\SYSTEM"
 #define OSL_SYSTEM_HIVE_LOG "system32\\config\\SYSTEM.LOG1"
 #define OSL_NLS_NAME_CHARS 32
+#define OSL_RECOVERED_BY_LOG 1
 #define OSL_NLS_ANSI       0
 #define OSL_NLS_OEM        1
 #define OSL_NLS_CASE       2
 #define OSL_NLS_FILES      3
 #define OSL_DEFAULT_DPI    LOADER_PARAMETER_FRAMEBUFFER_DPI_DEFAULT
 
-static CMHIVE OslHive;
-
-PHHIVE OslSystemHive;
-HCELL_INDEX OslControlSet = HCELL_NIL;
+static RG_HIVE OslHive;
+static ULONG OslControlSet = RG_NONE;
 
 static
 PVOID
@@ -60,7 +61,7 @@ OslRecoverSystemHive(
 {
     CHAR Path[OSL_PATH_CHARS];
     PVOID Log, Grown;
-    ULONG LogSize, Required, NewSize;
+    ULONG LogSize, NewSize;
     BOOLEAN Recovered = FALSE;
 
     if (!NT_SUCCESS(RtlStringCbPrintfA(Path, sizeof(Path), "%s%s", SystemRoot, OSL_SYSTEM_HIVE_LOG)))
@@ -70,9 +71,8 @@ OslRecoverSystemHive(
     if (!Log)
         return FALSE;
 
-    if (HvpApplyIncrementalLog(*Hive, 0, Log, LogSize, FALSE, NULL, &Required))
+    if (RgMeasureLog(*Hive, *Size, Log, LogSize, &NewSize))
     {
-        NewSize = HBLOCK_SIZE + Required;
         if (NewSize > *Size)
         {
             Grown = MmAllocateMemoryWithType(NewSize, LoaderRegistryData);
@@ -87,45 +87,11 @@ OslRecoverSystemHive(
         }
 
         if (NewSize <= *Size)
-            Recovered = HvpApplyIncrementalLog(*Hive, Required, Log, LogSize, TRUE, NULL, &Required);
+            Recovered = RgReplayLog(*Hive, *Size, Log, LogSize);
     }
 
     FwFreePages(Log, LogSize);
     return Recovered;
-}
-
-static
-BOOLEAN
-OslInitializeSystemHive(
-    _In_ PVOID Hive,
-    _In_ ULONG Size)
-{
-    CM_CHECK_REGISTRY_STATUS CheckStatus;
-
-    if (((PHBASE_BLOCK)Hive)->Length > Size - HBLOCK_SIZE)
-        return FALSE;
-
-    RtlZeroMemory(&OslHive, sizeof(OslHive));
-
-    if (!NT_SUCCESS(HvInitialize(&OslHive.Hive,
-                                 HINIT_FLAT,
-                                 0,
-                                 HFILE_TYPE_PRIMARY,
-                                 Hive,
-                                 CmpAllocate,
-                                 CmpFree,
-                                 NULL,
-                                 NULL,
-                                 1,
-                                 NULL)))
-    {
-        return FALSE;
-    }
-
-    CheckStatus = CmCheckRegistry(&OslHive,
-                                  CM_CHECK_REGISTRY_BOOTLOADER_PURGE_VOLATILES |
-                                  CM_CHECK_REGISTRY_VALIDATE_HIVE);
-    return CM_CHECK_REGISTRY_SUCCESS(CheckStatus);
 }
 
 BOOLEAN
@@ -134,24 +100,22 @@ OslLoadSystemHive(
     _In_ PDK_DEVICE Device,
     _In_ PCSTR SystemRoot)
 {
-    UNICODE_STRING Default = RTL_CONSTANT_STRING(L"Default");
-    BOOLEAN AutoSelect;
     BOOLEAN Recovered = FALSE;
     PVOID Hive;
     ULONG Size;
 
     Hive = OslLoadFile(Device, SystemRoot, OSL_SYSTEM_HIVE, LoaderRegistryData, &Size);
-    if (!Hive || Size < HBLOCK_SIZE)
+    if (!Hive || Size < RG_BASE_SIZE)
         return FALSE;
 
-    if (((PHBASE_BLOCK)Hive)->Sequence1 != ((PHBASE_BLOCK)Hive)->Sequence2)
+    if (((PRG_BASE)Hive)->Sequence1 != ((PRG_BASE)Hive)->Sequence2)
         Recovered = OslRecoverSystemHive(Device, SystemRoot, &Hive, &Size);
 
-    if (!OslInitializeSystemHive(Hive, Size))
+    if (!RgOpen(&OslHive, Hive, Size))
     {
         if (Recovered ||
             !OslRecoverSystemHive(Device, SystemRoot, &Hive, &Size) ||
-            !OslInitializeSystemHive(Hive, Size))
+            !RgOpen(&OslHive, Hive, Size))
         {
             return FALSE;
         }
@@ -159,15 +123,10 @@ OslLoadSystemHive(
         Recovered = TRUE;
     }
 
-    ((PHBASE_BLOCK)Hive)->BootRecover = Recovered ? HBOOT_BOOT_RECOVERED_BY_HIVE_LOG
-                                                  : HBOOT_NO_BOOT_RECOVER;
+    ((PRG_BASE)Hive)->BootRecover = Recovered ? OSL_RECOVERED_BY_LOG : 0;
 
-    OslSystemHive = &OslHive.Hive;
-    OslControlSet = CmpFindControlSet(OslSystemHive,
-                                      OslSystemHive->BaseBlock->RootCell,
-                                      &Default,
-                                      &AutoSelect);
-    if (OslControlSet == HCELL_NIL)
+    OslControlSet = OslFindControlSet(&OslHive);
+    if (OslControlSet == RG_NONE)
         return FALSE;
 
     LoaderBlock->RegistryBase = PaToVa(Hive);
@@ -176,18 +135,18 @@ OslLoadSystemHive(
 }
 
 static
-HCELL_INDEX
+ULONG
 OslOpenControlKey(
     _In_ PCWSTR First,
     _In_opt_ PCWSTR Second,
     _In_opt_ PCWSTR Third)
 {
-    HCELL_INDEX Key = BlRegSubKey(OslSystemHive, OslControlSet, First);
+    ULONG Key = RgFindKey(&OslHive, OslControlSet, First);
 
     if (Second)
-        Key = BlRegSubKey(OslSystemHive, Key, Second);
+        Key = RgFindKey(&OslHive, Key, Second);
     if (Third)
-        Key = BlRegSubKey(OslSystemHive, Key, Third);
+        Key = RgFindKey(&OslHive, Key, Third);
 
     return Key;
 }
@@ -195,49 +154,48 @@ OslOpenControlKey(
 static
 BOOLEAN
 OslQueryString(
-    _In_ HCELL_INDEX Key,
+    _In_ ULONG Key,
     _In_ PCWSTR Name,
     _Out_writes_z_(Chars) PWSTR Buffer,
     _In_ ULONG Chars)
 {
-    PUCHAR Data;
-    ULONG Type, Length;
+    RG_VALUE Value;
 
-    Data = BlRegValue(OslSystemHive, Key, Name, &Type, &Length);
-    if (!Data || Type != REG_SZ)
+    if (!RgFindValue(&OslHive, Key, Name, &Value) || Value.Type != REG_SZ)
         return FALSE;
 
-    return NT_SUCCESS(RtlStringCchCopyNW(Buffer, Chars, (PCWSTR)Data, Length / sizeof(WCHAR)));
+    return NT_SUCCESS(RtlStringCchCopyNW(Buffer, Chars, (PCWSTR)Value.Data, Value.Length / sizeof(WCHAR)));
 }
 
 ULONG
 OslQueryDpi(VOID)
 {
     WCHAR Profile[8];
-    HCELL_INDEX Key;
-    PUCHAR Data;
-    ULONG Type, Length;
+    RG_VALUE Value;
+    ULONG Key;
     ULONG Current = 0;
 
     Key = OslOpenControlKey(L"Control", L"IDConfigDB", NULL);
-    Data = BlRegValue(OslSystemHive, Key, L"CurrentConfig", &Type, &Length);
-    if (Data && Type == REG_DWORD && Length == sizeof(ULONG))
-        Current = LeUlong(Data);
+    if (RgFindValue(&OslHive, Key, L"CurrentConfig", &Value) &&
+        Value.Type == REG_DWORD &&
+        Value.Length == sizeof(ULONG))
+    {
+        Current = LeUlong(Value.Data);
+    }
 
     RtlStringCchPrintfW(Profile, RTL_NUMBER_OF(Profile), L"%04lu", Current);
     Key = OslOpenControlKey(L"Hardware Profiles", Profile, L"Software");
-    Key = BlRegSubKey(OslSystemHive, Key, L"Fonts");
-    Data = BlRegValue(OslSystemHive, Key, L"LogPixels", &Type, &Length);
-    if (!Data ||
-        Type != REG_DWORD ||
-        Length != sizeof(ULONG) ||
-        LeUlong(Data) < LOADER_PARAMETER_FRAMEBUFFER_DPI_MIN ||
-        LeUlong(Data) > LOADER_PARAMETER_FRAMEBUFFER_DPI_MAX)
+    Key = RgFindKey(&OslHive, Key, L"Fonts");
+    if (!RgFindValue(&OslHive, Key, L"LogPixels", &Value) ||
+        Value.Type != REG_DWORD ||
+        Value.Length != sizeof(ULONG) ||
+        LeUlong(Value.Data) < LOADER_PARAMETER_FRAMEBUFFER_DPI_MIN ||
+        LeUlong(Value.Data) > LOADER_PARAMETER_FRAMEBUFFER_DPI_MAX)
     {
         return OSL_DEFAULT_DPI;
     }
 
-    return LeUlong(Data);
+    return LeUlong(Value.Data);
 }
 
 static
@@ -250,7 +208,7 @@ OslQueryNlsFile(
 {
     WCHAR Name[OSL_NLS_NAME_CHARS];
     WCHAR File[OSL_NLS_NAME_CHARS];
-    HCELL_INDEX Key = OslOpenControlKey(L"Control", L"NLS", Group);
+    ULONG Key = OslOpenControlKey(L"Control", L"NLS", Group);
 
     if (!OslQueryString(Key, Selector, Name, RTL_NUMBER_OF(Name)) ||
         !OslQueryString(Key, Name, File, RTL_NUMBER_OF(File)))
@@ -345,38 +303,19 @@ static
 VOID
 OslDisableLegacyBootServices(VOID)
 {
-    UNICODE_STRING StartName = RTL_CONSTANT_STRING(L"Start");
-    HCELL_INDEX Services, Service, Cell;
-    PCM_KEY_NODE Node;
-    PCM_KEY_VALUE Value;
-    ULONG Length, Index;
+    ULONG Services, Service, Index;
+    RG_VALUE Start;
 
-    Services = BlRegSubKey(OslSystemHive, OslControlSet, L"Services");
+    Services = RgFindKey(&OslHive, OslControlSet, L"Services");
     for (Index = 0; Index < RTL_NUMBER_OF(OslLegacyBootServices); Index++)
     {
-        Service = BlRegSubKey(OslSystemHive, Services, OslLegacyBootServices[Index]);
-        if (Service == HCELL_NIL)
-            continue;
-
-        Node = (PCM_KEY_NODE)HvGetCell(OslSystemHive, Service);
-        if (!Node)
-            continue;
-        Cell = CmpFindValueByName(OslSystemHive, Node, &StartName);
-        HvReleaseCell(OslSystemHive, Service);
-        if (Cell == HCELL_NIL)
-            continue;
-
-        Value = (PCM_KEY_VALUE)HvGetCell(OslSystemHive, Cell);
-        if (!Value)
-            continue;
-        if (Value->Type == REG_DWORD &&
-            CmpIsKeyValueSmall(&Length, Value->DataLength) &&
-            Length == sizeof(ULONG) &&
-            Value->Data != SERVICE_DISABLED)
+        Service = RgFindKey(&OslHive, Services, OslLegacyBootServices[Index]);
+        if (RgFindValue(&OslHive, Service, L"Start", &Start) &&
+            Start.Type == REG_DWORD &&
+            Start.Length == sizeof(ULONG))
         {
-            Value->Data = SERVICE_DISABLED;
+            *(PULONG)Start.Data = SERVICE_DISABLED;
         }
-        HvReleaseCell(OslSystemHive, Cell);
     }
 }
 
@@ -411,7 +350,6 @@ OslLoadBootDrivers(
     CHAR Directory[OSL_PATH_CHARS], RelativePath[OSL_PATH_CHARS];
     PLIST_ENTRY Head = &LoaderBlock->BootDriverListHead;
     PLIST_ENTRY Link, Next;
-    PBOOT_DRIVER_NODE Node;
     PBOOT_DRIVER_LIST_ENTRY Driver;
     PKLDR_DATA_TABLE_ENTRY Module;
     PSTR FileName;
@@ -421,18 +359,13 @@ OslLoadBootDrivers(
 
     BootFlags = OslGetBootScenarioFlags(Device);
     OslTrace("OS loader: boot scenario flags 0x%lx", BootFlags);
-    if (!CmpFindDrivers(OslSystemHive, OslControlSet, BootLoad, BootFlags, FsGetDriverName(Device), Head) ||
-        !CmpSortDriverList(OslSystemHive, OslControlSet, Head) ||
-        !CmpResolveDriverDependencies(Head))
-    {
+    if (!OslListBootDrivers(&OslHive, OslControlSet, BootFlags, FsGetDriverName(Device), Head))
         return FALSE;
-    }
 
     for (Link = Head->Flink; Link != Head; Link = Next)
     {
         Next = Link->Flink;
-        Node = CONTAINING_RECORD(Link, BOOT_DRIVER_NODE, ListEntry.Link);
-        Driver = &Node->ListEntry;
+        Driver = CONTAINING_RECORD(Link, BOOT_DRIVER_LIST_ENTRY, Link);
 
         if (!NT_SUCCESS(RtlStringCbPrintfA(RelativePath, sizeof(RelativePath), "%wZ", &Driver->FilePath)))
         {
@@ -467,9 +400,6 @@ OslLoadBootDrivers(
         Driver->LdrEntry = PaToVa(Module);
         Driver->RegistryPath.Buffer = PaToVa(Driver->RegistryPath.Buffer);
         Driver->FilePath.Buffer = PaToVa(Driver->FilePath.Buffer);
-        Node->Name.Buffer = PaToVa(Node->Name.Buffer);
-        if (Node->Group.Buffer)
-            Node->Group.Buffer = PaToVa(Node->Group.Buffer);
     }
 
     return TRUE;
@@ -487,16 +417,18 @@ OslLoadHalExtensions(
     PVOID Initialize;
     CHAR FileName[OSL_PATH_CHARS];
     PCWSTR Name, End;
-    PUCHAR Data;
-    ULONG Type, Length, Index;
+    RG_VALUE Value;
+    ULONG Index;
 
     /* FIXME: Windows registers its HAL extensions in a way it does not document; this list is LiberNT's. */
-    Data = BlRegValue(OslSystemHive, OslOpenControlKey(L"Control", L"HAL", NULL), L"Extensions", &Type, &Length);
-    if (!Data || Type != REG_MULTI_SZ)
+    if (!RgFindValue(&OslHive, OslOpenControlKey(L"Control", L"HAL", NULL), L"Extensions", &Value) ||
+        Value.Type != REG_MULTI_SZ)
+    {
         return;
+    }
 
-    Name = (PCWSTR)Data;
-    End = Name + Length / sizeof(WCHAR);
+    Name = (PCWSTR)Value.Data;
+    End = Name + Value.Length / sizeof(WCHAR);
     for (; Name < End && *Name != UNICODE_NULL; Name += Index + 1)
     {
         for (Index = 0; Name + Index < End && Name[Index] != UNICODE_NULL; Index++);
