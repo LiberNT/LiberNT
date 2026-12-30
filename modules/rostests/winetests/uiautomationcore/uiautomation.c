@@ -14645,7 +14645,6 @@ static void test_get_focused_elem_(IUIAutomation *uia_iface, IUIAutomationCacheR
 #define WM_PATTERN_GET_CALLS       (WM_APP + 2)
 #define WM_PATTERN_SET_READ_ONLY   (WM_APP + 3)
 #define WM_PATTERN_DISCONNECT      (WM_APP + 4)
-#define WM_PATTERN_STOP            (WM_APP + 5)
 
 enum pattern_test_action
 {
@@ -15048,11 +15047,6 @@ static LRESULT WINAPI pattern_test_wnd_proc(HWND hwnd, UINT message, WPARAM wpar
     case WM_PATTERN_DISCONNECT:
         pattern_test_prov.disconnect_hr = pUiaDisconnectProvider(&pattern_test_prov.IRawElementProviderSimple_iface);
         SetEvent(pattern_test_prov.disconnected);
-        return 0;
-
-    case WM_PATTERN_STOP:
-        DestroyWindow(hwnd);
-        PostQuitMessage(0);
         return 0;
 
     default:
@@ -15464,6 +15458,8 @@ static void test_element_patterns_client_proc(void)
 struct pattern_test_window_args
 {
     HANDLE ready;
+    HANDLE stop;
+    HANDLE thread;
     HWND hwnd;
 };
 
@@ -15475,33 +15471,65 @@ static DWORD WINAPI pattern_test_window_thread(LPVOID param)
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     args->hwnd = create_pattern_test_window();
     SetEvent(args->ready);
-    while (args->hwnd && GetMessageA(&msg, NULL, 0, 0) > 0)
+    while (args->hwnd && MsgWaitForMultipleObjects(1, &args->stop, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
     {
-        TranslateMessage(&msg);
-        DispatchMessageA(&msg);
+        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
     }
+    if (args->hwnd)
+        DestroyWindow(args->hwnd);
     CoUninitialize();
 
     return 0;
 }
 
-static HANDLE start_pattern_test_window_thread(struct pattern_test_window_args *args)
+static void stop_pattern_test_window_thread(struct pattern_test_window_args *args)
 {
-    HANDLE thread;
+    DWORD wait;
 
-    args->hwnd = NULL;
-    args->ready = CreateEventA(NULL, FALSE, FALSE, NULL);
-    thread = CreateThread(NULL, 0, pattern_test_window_thread, args, 0, NULL);
-    ok(WaitForSingleObject(args->ready, 10000) == WAIT_OBJECT_0, "Provider window thread did not start\n");
-    CloseHandle(args->ready);
-    return thread;
+    if (args->thread)
+    {
+        SetEvent(args->stop);
+        wait = WaitForSingleObject(args->thread, INFINITE);
+        ok(wait == WAIT_OBJECT_0, "Provider window thread did not exit, wait %#lx\n", wait);
+        CloseHandle(args->thread);
+    }
+    if (args->ready)
+        CloseHandle(args->ready);
+    if (args->stop)
+        CloseHandle(args->stop);
 }
 
-static void stop_pattern_test_window_thread(struct pattern_test_window_args *args, HANDLE thread)
+static BOOL start_pattern_test_window_thread(struct pattern_test_window_args *args)
 {
-    PostMessageA(args->hwnd, WM_PATTERN_STOP, 0, 0);
-    ok(WaitForSingleObject(thread, 10000) == WAIT_OBJECT_0, "Provider window thread did not exit\n");
-    CloseHandle(thread);
+    HANDLE handles[2];
+    DWORD wait;
+
+    memset(args, 0, sizeof(*args));
+    args->ready = CreateEventA(NULL, FALSE, FALSE, NULL);
+    ok(!!args->ready, "Failed to create the ready event, error %lu\n", GetLastError());
+    args->stop = CreateEventA(NULL, TRUE, FALSE, NULL);
+    ok(!!args->stop, "Failed to create the stop event, error %lu\n", GetLastError());
+    if (args->ready && args->stop)
+    {
+        args->thread = CreateThread(NULL, 0, pattern_test_window_thread, args, 0, NULL);
+        ok(!!args->thread, "Failed to create the window thread, error %lu\n", GetLastError());
+    }
+    if (args->thread)
+    {
+        handles[0] = args->ready;
+        handles[1] = args->thread;
+        wait = WaitForMultipleObjects(ARRAY_SIZE(handles), handles, FALSE, INFINITE);
+        ok(wait == WAIT_OBJECT_0, "Provider window thread did not start, wait %#lx\n", wait);
+        if (wait == WAIT_OBJECT_0 && args->hwnd)
+            return TRUE;
+    }
+
+    stop_pattern_test_window_thread(args);
+    return FALSE;
 }
 
 static void test_element_patterns_disconnect(HWND hwnd)
@@ -15574,8 +15602,8 @@ static void test_element_patterns(const char *name)
     PROCESS_INFORMATION proc;
     char cmdline[MAX_PATH];
     STARTUPINFOA startup;
-    HANDLE thread;
     HWND hwnd;
+    BOOL ret;
 
     pattern_test_prov.IRawElementProviderSimple_iface.lpVtbl = &pattern_test_raw_vtbl;
     pattern_test_prov.IValueProvider_iface.lpVtbl = &pattern_test_value_vtbl;
@@ -15583,7 +15611,11 @@ static void test_element_patterns(const char *name)
     pattern_test_prov.ISelectionItemProvider_iface.lpVtbl = &pattern_test_selection_item_vtbl;
     pattern_test_prov.ref = 1;
     pattern_test_prov.released = CreateEventA(NULL, FALSE, FALSE, NULL);
+    ok(!!pattern_test_prov.released, "Failed to create the released event, error %lu\n", GetLastError());
     pattern_test_prov.disconnected = CreateEventA(NULL, FALSE, FALSE, NULL);
+    ok(!!pattern_test_prov.disconnected, "Failed to create the disconnected event, error %lu\n", GetLastError());
+    if (!pattern_test_prov.released || !pattern_test_prov.disconnected)
+        goto exit;
 
     winetest_push_context("same thread");
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -15596,8 +15628,7 @@ static void test_element_patterns(const char *name)
     CoUninitialize();
     winetest_pop_context();
 
-    thread = start_pattern_test_window_thread(&args);
-    if (args.hwnd)
+    if (start_pattern_test_window_thread(&args))
     {
         winetest_push_context("other thread");
         CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -15611,36 +15642,43 @@ static void test_element_patterns(const char *name)
         sprintf(cmdline, "\"%s\" uiautomation element_patterns_client_proc", name);
         memset(&startup, 0, sizeof(startup));
         startup.cb = sizeof(startup);
-        CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &proc);
-        wait_child_process(proc.hProcess);
-        CloseHandle(proc.hThread);
-        CloseHandle(proc.hProcess);
+        ret = CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &proc);
+        ok(ret, "CreateProcessA failed, error %lu\n", GetLastError());
+        if (ret)
+        {
+            wait_child_process(proc.hProcess);
+            CloseHandle(proc.hThread);
+            CloseHandle(proc.hProcess);
+        }
         winetest_pop_context();
+        stop_pattern_test_window_thread(&args);
     }
-    stop_pattern_test_window_thread(&args, thread);
 
     wait_pattern_test_refs(1);
     ok(pattern_test_prov.ref == 1, "Unexpected refcnt %ld\n", pattern_test_prov.ref);
 
     if (pUiaDisconnectProvider)
     {
-        thread = start_pattern_test_window_thread(&args);
-        if (args.hwnd)
+        if (start_pattern_test_window_thread(&args))
         {
             winetest_push_context("disconnected provider");
             CoInitializeEx(NULL, COINIT_MULTITHREADED);
             test_element_patterns_disconnect(args.hwnd);
             CoUninitialize();
             winetest_pop_context();
+            stop_pattern_test_window_thread(&args);
         }
-        stop_pattern_test_window_thread(&args, thread);
     }
     else
         win_skip("UiaDisconnectProvider not exported by uiautomationcore.dll\n");
 
     UnregisterClassA(PATTERN_TEST_CLASS, NULL);
-    CloseHandle(pattern_test_prov.disconnected);
-    CloseHandle(pattern_test_prov.released);
+
+exit:
+    if (pattern_test_prov.disconnected)
+        CloseHandle(pattern_test_prov.disconnected);
+    if (pattern_test_prov.released)
+        CloseHandle(pattern_test_prov.released);
 }
 #endif
 
