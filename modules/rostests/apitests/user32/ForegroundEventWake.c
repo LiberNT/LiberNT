@@ -25,6 +25,7 @@ static const WAKE_CASE Cases[] =
     { "activation, then sent message", TRUE, TRUE, FALSE, FALSE },
     { "sent message, then activation", TRUE, TRUE, TRUE, FALSE },
     { "sent message received in SendMessage", TRUE, TRUE, FALSE, TRUE },
+    { "activation, SendMessage without a sent message", TRUE, FALSE, FALSE, TRUE },
 };
 
 static const WAKE_CASE HandshakeCase[] = { { "handshake", FALSE, TRUE, FALSE, FALSE } };
@@ -53,6 +54,7 @@ static LONG ActivatedAt, SentAt;
 static DWORD ActivatedStatus, SentStatus;
 static DWORD WaitResult, QueueStatus, StatusAfterPump;
 static LONG ActivatedBeforePump, SentBeforePump;
+static BOOL Tracking, Left;
 
 static LRESULT CALLBACK TargetProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
@@ -106,8 +108,8 @@ static DWORD WINAPI TargetThread(PVOID Parameter)
 {
     UINT i;
 
-    TargetWindow = CreateWindowExW(0, L"ForegroundEventWakeTarget", L"target", WS_OVERLAPPEDWINDOW, 300, 0, 200, 100,
-                                   NULL, NULL, GetModuleHandleW(NULL), NULL);
+    TargetWindow = CreateWindowExW(WS_EX_TOOLWINDOW, L"ForegroundEventWakeTarget", L"target", WS_OVERLAPPEDWINDOW,
+                                   300, 0, 200, 100, NULL, NULL, GetModuleHandleW(NULL), NULL);
     if (!TargetWindow)
         return 0;
     ShowWindow(TargetWindow, SW_SHOWNOACTIVATE);
@@ -142,6 +144,102 @@ static DWORD WINAPI TargetThread(PVOID Parameter)
 
     DestroyWindow(TargetWindow);
     return 0;
+}
+
+static BOOL PumpUntil(HWND Window, UINT Awaited)
+{
+    DWORD End = GetTickCount() + 10000;
+    LONG Remaining;
+    MSG Message;
+
+    for (;;)
+    {
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        {
+            DispatchMessageW(&Message);
+            if (Message.message == Awaited && Message.hwnd == Window)
+                return TRUE;
+        }
+        Remaining = (LONG)(End - GetTickCount());
+        if (Remaining <= 0 || MsgWaitForMultipleObjects(0, NULL, FALSE, Remaining, QS_ALLINPUT) != WAIT_OBJECT_0)
+            return FALSE;
+    }
+}
+
+static BOOL MoveMouseInto(HWND Window)
+{
+    POINT Point;
+    RECT Rect;
+
+    if (!GetClientRect(Window, &Rect))
+        return FALSE;
+    Point.x = Rect.right / 2;
+    Point.y = Rect.bottom / 2;
+    return ClientToScreen(Window, &Point) && SetCursorPos(Point.x, Point.y) && PumpUntil(Window, WM_MOUSEMOVE);
+}
+
+static DWORD WINAPI TrackThread(PVOID Parameter)
+{
+    TRACKMOUSEEVENT Track = { sizeof(Track), TME_LEAVE };
+
+    TargetWindow = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"ForegroundEventWake", L"target",
+                                   WS_OVERLAPPEDWINDOW, 300, 0, 200, 100, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    if (!TargetWindow)
+        return 0;
+    ShowWindow(TargetWindow, SW_SHOWNOACTIVATE);
+    Track.hwndTrack = TargetWindow;
+    Tracking = MoveMouseInto(TargetWindow) && TrackMouseEvent(&Track);
+    Pump();
+    SetEvent(Ready);
+    if (TargetWait(Go, FAULT_TARGET_GO))
+    {
+        WaitResult = MsgWaitForMultipleObjects(0, NULL, FALSE, 0, QS_ALLINPUT);
+        QueueStatus = GetQueueStatus(QS_ALLINPUT);
+        SendMessageW(SourceWindow, WM_NULL, 0, 0);
+        StatusAfterSend = GetQueueStatus(QS_SENDMESSAGE);
+        Left = PumpUntil(TargetWindow, WM_MOUSELEAVE);
+        Pump();
+        StatusAfterPump = GetQueueStatus(QS_SENDMESSAGE);
+        SetEvent(Done);
+    }
+    DestroyWindow(TargetWindow);
+    return 0;
+}
+
+static void TestMouseLeave(void)
+{
+    Fault = FAULT_NONE;
+    ResetEvent(Ready);
+    ResetEvent(Go);
+    ResetEvent(Done);
+    ResetEvent(Stop);
+    SetWindowPos(SourceWindow, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    Thread = CreateThread(NULL, 0, TrackThread, NULL, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (!Thread)
+        return;
+
+    if (!SourceWait(Ready, FAULT_SOURCE_READY) || !Tracking)
+        ok(FALSE, "mouse leave: the mouse could not be tracked in the target\n");
+    else if (!MoveMouseInto(SourceWindow))
+        ok(FALSE, "mouse leave: the source got no WM_MOUSEMOVE\n");
+    else
+    {
+        SetEvent(Go);
+        ok(SourceWait(Done, FAULT_SOURCE_DONE), "mouse leave: the target did not finish\n");
+        trace("mouse leave: wait %lu, status %#lx, after SendMessage %#lx, after pump %#lx\n", WaitResult, QueueStatus,
+              StatusAfterSend, StatusAfterPump);
+        ok(WaitResult == WAIT_OBJECT_0, "mouse leave: MsgWaitForMultipleObjects returned %lu\n", WaitResult);
+        ok(HIWORD(QueueStatus) & QS_SENDMESSAGE, "mouse leave: GetQueueStatus returned %#lx\n", QueueStatus);
+        ok(LOWORD(QueueStatus) & QS_SENDMESSAGE, "mouse leave: GetQueueStatus returned %#lx\n", QueueStatus);
+        ok(StatusAfterSend == 0, "mouse leave: QS_SENDMESSAGE set after SendMessage (%#lx)\n", StatusAfterSend);
+        ok(Left, "mouse leave: the target got no WM_MOUSELEAVE\n");
+        ok(StatusAfterPump == 0, "mouse leave: QS_SENDMESSAGE set after the queue was read (%#lx)\n", StatusAfterPump);
+    }
+    SetEvent(Stop);
+    while (MsgWaitForMultipleObjects(1, &Thread, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        Pump();
+    CloseHandle(Thread);
 }
 
 static BOOL TestCase(const WAKE_CASE *Case, HWND Window)
@@ -181,7 +279,8 @@ static BOOL TestCase(const WAKE_CASE *Case, HWND Window)
     {
         trace("%s: after SendMessage activated %ld, sent %ld, status %#lx, wait %lu\n", Case->Name,
               ActivatedAfterSend, SentAfterSend, StatusAfterSend, WaitAfterSend);
-        ok(SentAfterSend == 1, "%s: sent message handled at %ld during SendMessage\n", Case->Name, SentAfterSend);
+        ok(SentAfterSend == (Case->Send ? 1 : 0), "%s: sent message handled at %ld during SendMessage\n", Case->Name,
+           SentAfterSend);
         ok(ActivatedAfterSend == 0, "%s: activated during SendMessage\n", Case->Name);
         ok(!(LOWORD(SentStatus) & QS_SENDMESSAGE), "%s: QS_SENDMESSAGE set in the sent message handler (%#lx)\n",
            Case->Name, SentStatus);
@@ -264,6 +363,7 @@ static BOOL RunAll(void)
         if (!RunCases(HandshakeCase, ARRAYSIZE(HandshakeCase), Point))
             return FALSE;
     }
+    TestMouseLeave();
     return TRUE;
 }
 
@@ -289,8 +389,8 @@ START_TEST(ForegroundEventWake)
     }
     ok(Created, "CreateEvent failed: %lu\n", GetLastError());
 
-    SourceWindow = CreateWindowExW(0, L"ForegroundEventWake", L"source", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200,
-                                   100, NULL, NULL, Class.hInstance, NULL);
+    SourceWindow = CreateWindowExW(WS_EX_TOOLWINDOW, L"ForegroundEventWake", L"source",
+                                   WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 100, NULL, NULL, Class.hInstance, NULL);
     ok(SourceWindow != NULL, "CreateWindowEx failed: %lu\n", GetLastError());
 
     if (Created && SourceWindow)

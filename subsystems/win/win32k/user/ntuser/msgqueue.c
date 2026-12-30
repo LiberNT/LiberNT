@@ -1200,6 +1200,19 @@ MsqRemoveWindowMessagesFromQueue(PWND Window)
    }
 }
 
+static VOID
+MsqForgetReceivedMessages(_In_ PTHREADINFO pti)
+{
+   BOOLEAN Domain = UserDomainLockExclusive(DLT_QUEUE);
+
+   if (pti->nCntsQBits[QSRosSendMessage] == 0)
+   {
+      pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE;
+      pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
+   }
+   UserDomainUnlockExclusive(DLT_QUEUE, Domain);
+}
+
 BOOLEAN FASTCALL
 co_MsqDispatchOneSentMessage(
     _In_ PTHREADINFO pti)
@@ -1667,6 +1680,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
 
          while (co_MsqDispatchOneSentMessage(pti))
             ;
+         MsqForgetReceivedMessages(pti);
       } while (WaitStatus == STATUS_WAIT_1 || WaitStatus == STATUS_TIMEOUT);
    }
 
